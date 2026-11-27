@@ -1,6 +1,6 @@
 <template>
   <div class="agent-config-page dsh-page">
-    <UiAlert v-if="reloadRequired" type="warning" class="mb-4">配置已写入，请点击刷新核对；刷新成功后才能继续编辑或保存。</UiAlert>
+    <UiAlert v-if="reloadRequired" type="warning" class="mb-4">{{ clientSettingsReloadNotice }}</UiAlert>
     <DraftGuard :dirty="draftDirty || routeIdDraft !== selectedProviderKey || promptState.dirty" :busy="editorBusy || promptState.busy" />
     <AgentConfigHeader title="DSH 配置">
       <template #default>
@@ -308,7 +308,7 @@
 <script setup lang="ts">
 import DraftGuard from '@/shared/components/overlay/DraftGuard.vue'
 import { useDraftSnapshot } from '@/shared/composables/useDraftSnapshot'
-import { ApiError, apiErrorText } from '@/shared/services/http'
+import { useClientSettingsSave, clientSettingsReloadNotice } from '@/features/clients/composables/useClientSettingsSave'
 import UiButton from '@/shared/ui/button/Button.vue'
 import UiCard from '@/shared/ui/card/Card.vue'
 import UiCheckbox from '@/shared/ui/check/Checkbox.vue'
@@ -372,10 +372,10 @@ const reasoningLevels = [
 // ---- 状态 ----
 
 const { dirty: draftDirty, markSaved } = useDraftSnapshot(() => [providers.value, providerKeys.value, defaultModelProvider.value, defaultModelModel.value])
+const { reloadRequired, reportSaveError, confirmReloaded, requireReload } = useClientSettingsSave(markSaved, showToast)
 const loading = ref(false)
 const saving = ref(false)
 const importing = ref(false)
-const reloadRequired = ref(false)
 const editorBusy = computed(() => loading.value || saving.value || importing.value || protocolLoading.value)
 const promptState = ref({ dirty: false, busy: false })
 const error = ref('')
@@ -533,9 +533,9 @@ const loadSettings = async (afterSave = false) => {
     selectedProviderKey.value = providerKeys.value[0] ?? ''
     routeIdDraft.value = selectedProviderKey.value
     markSaved()
-    reloadRequired.value = false
+    confirmReloaded()
   } catch (loadError) {
-    if (afterSave) reloadRequired.value = true
+    if (afterSave) requireReload()
     error.value = loadError instanceof Error ? loadError.message : '加载 DSH 配置失败'
   } finally {
     loading.value = false
@@ -703,12 +703,8 @@ const saveSettings = async () => {
     markSaved()
     await loadSettings(true)
   } catch (saveError) {
-    if (saveError instanceof ApiError && saveError.committed) { reloadRequired.value = true; markSaved() }
-    showToast(apiErrorText(saveError), saveError instanceof ApiError && saveError.committed ? 'warning' : 'error')
     // 原子写入已过提交点时，先重新读取两份文件的实际状态，避免页面继续展示旧快照。
-    if (saveError instanceof ApiError && saveError.committed) {
-      await loadSettings(true)
-    }
+    if (reportSaveError(saveError)) await loadSettings(true)
   } finally {
     saving.value = false
   }

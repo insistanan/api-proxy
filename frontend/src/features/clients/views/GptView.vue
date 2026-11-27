@@ -1,6 +1,6 @@
 <template>
   <div class="agent-config-page gpt-page">
-    <UiAlert v-if="reloadRequired" type="warning" class="mb-4">配置已写入，请点击刷新核对；刷新成功后才能继续编辑或保存。</UiAlert>
+    <UiAlert v-if="reloadRequired" type="warning" class="mb-4">{{ clientSettingsReloadNotice }}</UiAlert>
     <DraftGuard :dirty="draftDirty || promptState.dirty" :busy="editorBusy || promptState.busy" />
     <AgentConfigHeader title="GPT 配置">
       <template #default>
@@ -106,7 +106,8 @@ v-model="provider" searchable
 <script setup lang="ts">
 import DraftGuard from '@/shared/components/overlay/DraftGuard.vue'
 import { useDraftSnapshot } from '@/shared/composables/useDraftSnapshot'
-import { ApiError, apiErrorText } from '@/shared/services/http'
+import { apiErrorText } from '@/shared/services/http'
+import { useClientSettingsSave, clientSettingsReloadNotice } from '@/features/clients/composables/useClientSettingsSave'
 import UiButton from '@/shared/ui/button/Button.vue'
 import UiCard from '@/shared/ui/card/Card.vue'
 import UiAlert from '@/shared/ui/feedback/Alert.vue'
@@ -135,7 +136,7 @@ const { showToast } = useToast()
 const { dirty: draftDirty, markSaved } = useDraftSnapshot(() => [provider.value, baseUrl.value, apiKey.value, apiKeyAction.value])
 const loading = ref(false)
 const saving = ref(false)
-const reloadRequired = ref(false)
+const { reloadRequired, reportSaveError, confirmReloaded, requireReload } = useClientSettingsSave(markSaved, showToast)
 const editorBusy = computed(() => loading.value || saving.value || connecting.value)
 const connecting = ref(false)
 const promptState = ref({ dirty: false, busy: false })
@@ -181,10 +182,10 @@ const loadSettings = async (afterSave = false) => {
     apiKeyDeleteRequested.value = false
     apiKeyAction.value = 'keep'
     markSaved()
-    reloadRequired.value = false
+    confirmReloaded()
     void proxyResponsesBaseUrl().then(url => { defaultBaseUrl.value = url }).catch(error => showToast(apiErrorText(error), 'warning'))
   } catch (loadError) {
-    if (afterSave) reloadRequired.value = true
+    if (afterSave) requireReload()
     error.value = loadError instanceof Error ? loadError.message : '加载 GPT 配置失败'
   } finally {
     loading.value = false
@@ -251,8 +252,7 @@ const saveSettings = async () => {
     markSaved()
     await loadSettings(true)
   } catch (saveError) {
-    if (saveError instanceof ApiError && saveError.committed) { reloadRequired.value = true; markSaved() }
-    showToast(apiErrorText(saveError), saveError instanceof ApiError && saveError.committed ? 'warning' : 'error')
+    reportSaveError(saveError)
   } finally {
     saving.value = false
   }

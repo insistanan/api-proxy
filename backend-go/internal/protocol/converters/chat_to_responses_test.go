@@ -102,6 +102,45 @@ func TestConvertOpenAIChatToResponses_Stream(t *testing.T) {
 	}
 }
 
+// Gemini 风格 usageMetadata（thinking 模型）：candidatesTokenCount 不含
+// thoughtsTokenCount，output_tokens 必须合并两者；thoughts 同时作为显式
+// reasoning 明细，优先于本地字符估算（与 parseGeminiUsage 同口径）。
+func TestConvertOpenAIChatToResponses_GeminiThoughtsMergedIntoOutput(t *testing.T) {
+	ctx := context.Background()
+	originalReq := []byte(`{"model":"gpt-4o","input":"Hi"}`)
+
+	// 流式：早期 chunk 只报 prompt+thoughts（无 candidates），尾 chunk 报 candidates。
+	sseLines := []string{
+		`data: {"id":"c1","object":"chat.completion.chunk","created":1,"model":"gpt-4o","choices":[{"index":0,"delta":{"role":"assistant"},"finish_reason":null}],"usage":{"promptTokenCount":1000,"cachedContentTokenCount":900,"thoughtsTokenCount":7}}`,
+		`data: {"id":"c1","object":"chat.completion.chunk","created":1,"model":"gpt-4o","choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}],"usage":{"promptTokenCount":1000,"cachedContentTokenCount":900,"candidatesTokenCount":20,"thoughtsTokenCount":7}}`,
+		`data: [DONE]`,
+	}
+	var state any
+	var allEvents []string
+	for _, line := range sseLines {
+		allEvents = append(allEvents, ConvertOpenAIChatToResponses(ctx, "gpt-4o", originalReq, nil, []byte(line), &state)...)
+	}
+	var completed gjson.Result
+	for _, ev := range allEvents {
+		if strings.Contains(ev, "response.completed") {
+			completed = gjson.Parse(extractSSEPayload(ev))
+		}
+	}
+	require.True(t, completed.Exists(), "应产生 response.completed 事件")
+	usage := completed.Get("response.usage")
+	require.Equal(t, int64(100), usage.Get("input_tokens").Int(), "input 应为 prompt(1000)-cached(900)")
+	require.Equal(t, int64(27), usage.Get("output_tokens").Int(), "output 应为 candidates(20)+thoughts(7)")
+	require.Equal(t, int64(7), usage.Get("output_tokens_details.reasoning_tokens").Int(), "thoughts 应作为显式 reasoning 明细")
+
+	// 非流式：同一合并口径。
+	nonStream := `{"id":"c2","object":"chat.completion","created":1,"model":"gpt-4o","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"promptTokenCount":1000,"cachedContentTokenCount":900,"candidatesTokenCount":20,"thoughtsTokenCount":7}}`
+	result, convertErr := ConvertOpenAIChatToResponsesNonStream(ctx, "gpt-4o", originalReq, nil, []byte(nonStream), nil)
+	require.NoError(t, convertErr)
+	nonUsage := gjson.Get(result, "usage")
+	require.Equal(t, int64(27), nonUsage.Get("output_tokens").Int())
+	require.Equal(t, int64(7), nonUsage.Get("output_tokens_details.reasoning_tokens").Int())
+}
+
 func TestConvertOpenAIChatToResponses_ToolCall(t *testing.T) {
 	ctx := context.Background()
 

@@ -5,6 +5,7 @@ import { api } from '@/api'
 import { usePreferencesStore } from '@/shared/stores/preferences'
 import type { ClientDisguiseStatus } from '@/types'
 import type { SettingsNotice as Notice, SettingsSection } from '@/features/settings/composables/types'
+import { reportSettingsSaveError } from '@/features/settings/composables/reportSettingsSaveError'
 import { formatDateTime } from '@/shared/utils/datetime'
 
 export function useDisguiseSettings(saving: Ref<boolean>, reloadRequired: Ref<boolean>, activeSection: Ref<SettingsSection>) {
@@ -142,8 +143,7 @@ export function useDisguiseSettings(saving: Ref<boolean>, reloadRequired: Ref<bo
       disguiseNotice.value = { type: 'success', message: '客户端伪装设置已保存' }
       await loadDisguiseStatus()
     } catch (error) {
-      if (error instanceof ApiError && error.committed) reloadRequired.value = true
-      disguiseNotice.value = { type: reloadRequired.value ? 'warning' : 'error', message: apiErrorText(error) }
+      disguiseNotice.value = reportSettingsSaveError(error, reloadRequired)
     } finally {
       saving.value = false
     }

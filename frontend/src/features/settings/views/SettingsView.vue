@@ -443,7 +443,7 @@
 
 <script setup lang="ts">
 import DraftGuard from '@/shared/components/overlay/DraftGuard.vue'
-import { ApiError, apiErrorText } from '@/shared/services/http'
+import { ApiError } from '@/shared/services/http'
 import UiButton from '@/shared/ui/button/Button.vue'
 import UiToggleGroup from '@/shared/ui/button/ToggleGroup.vue'
 import UiCheckbox from '@/shared/ui/check/Checkbox.vue'
@@ -480,6 +480,7 @@ import { defaultContentSafety, normalizeContentSafety } from '@/features/setting
 import SemanticSafetySettings from '@/features/settings/components/SemanticSafetySettings.vue'
 import ThemePanel from '@/shared/theme/components/ThemePanel.vue'
 import type { SettingsSection, SettingsNotice as Notice } from '@/features/settings/composables/types'
+import { reportSettingsSaveError } from '@/features/settings/composables/reportSettingsSaveError'
 
 const sensitiveInfoRules: Array<{ value: SensitiveInfoRule; label: string }> = [
   { value: 'phone', label: '手机号' },
@@ -710,8 +711,7 @@ const saveNetworkSettings = async () => {
     proxyEnabled.value = enabled
     notice.value = { type: 'success', message: '网络设置已保存' }
   } catch (error) {
-    if (error instanceof ApiError && error.committed) reloadRequired.value = true
-    notice.value = { type: reloadRequired.value ? 'warning' : 'error', message: apiErrorText(error) }
+    notice.value = reportSettingsSaveError(error, reloadRequired)
   } finally {
     saving.value = false
   }
@@ -787,8 +787,7 @@ const saveContentSafetySettings = async () => {
     notice.value = { type: 'success', message: '内容安全设置已保存' }
     legacyWordFilterEnabled.value = contentSafety.value.sensitiveWord.enabled
   } catch (error) {
-    if (error instanceof ApiError && error.committed) reloadRequired.value = true
-    notice.value = { type: reloadRequired.value ? 'warning' : 'error', message: apiErrorText(error) }
+    notice.value = reportSettingsSaveError(error, reloadRequired)
   } finally {
     saving.value = false
   }

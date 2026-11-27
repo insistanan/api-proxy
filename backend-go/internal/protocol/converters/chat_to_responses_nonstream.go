@@ -277,8 +277,17 @@ func ConvertOpenAIChatToResponsesNonStream(_ context.Context, _ string, original
 			inputTokens = int64(tokenusage.UncachedInputTokens(int(promptTokens), int(geminiCached)))
 			cachedTokens = geminiCached
 		}
+		geminiThoughts := usage.Get("thoughtsTokenCount").Int()
+		if geminiThoughts > 0 {
+			// 已计入 output_tokens；作为上游显式 reasoning 明细，优先于本地字符估算
+			// （与 parseGeminiUsage、流式路径同口径）。
+			reasoningTokensFromUsage = geminiThoughts
+		}
 		if v := usage.Get("candidatesTokenCount"); v.Exists() {
-			outputTokens = v.Int()
+			// candidatesTokenCount 不含 thoughtsTokenCount，合并口径收敛在
+			// tokenusage.GeminiOutputTokens；Responses 语义下 output_tokens 含 reasoning，
+			// 不加就把 thinking 模型的输出系统性低报。
+			outputTokens = int64(tokenusage.GeminiOutputTokens(int(v.Int()), int(geminiThoughts)))
 		}
 
 		// 计算总量

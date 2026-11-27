@@ -42,6 +42,7 @@ type chatToResponsesState struct {
 	OutputTokens    int64
 	CachedTokens    int64 // input_tokens_details.cached_tokens / cache_read_input_tokens
 	ReasoningTokens int64 // output_tokens_details.reasoning_tokens
+	ThoughtsTokens  int64 // Gemini thoughtsTokenCount（last-wins，candidates 分支合并进 output_tokens）
 	UsageSeen       bool
 	// Claude 缓存 TTL 细分
 	CacheCreationTokens   int64  // cache_creation_input_tokens
@@ -391,7 +392,18 @@ func (st *chatToResponsesState) collectUsage(usage gjson.Result) {
 		st.InputTokens = int64(tokenusage.UncachedInputTokens(int(promptTokens), int(cachedTokens)))
 		st.CachedTokens = cachedTokens
 	}
+	// last-wins：thinking 模型的早期 chunk 只报 thoughtsTokenCount（没有
+	// candidatesTokenCount），first-wins 会把 thoughts 锁在 0。
+	if v := usage.Get("thoughtsTokenCount"); v.Exists() {
+		st.ThoughtsTokens = v.Int()
+		// 已计入 output_tokens；作为上游显式 reasoning 明细，优先于本地字符估算
+		// （与 parseGeminiUsage、非流式路径同口径）。
+		st.ReasoningTokens = st.ThoughtsTokens
+	}
 	if v := usage.Get("candidatesTokenCount"); v.Exists() {
-		st.OutputTokens = v.Int()
+		// candidatesTokenCount 不含 thoughtsTokenCount，合并口径收敛在
+		// tokenusage.GeminiOutputTokens；Responses 语义下 output_tokens 含 reasoning，
+		// 不加就把 thinking 模型的输出系统性低报。
+		st.OutputTokens = int64(tokenusage.GeminiOutputTokens(int(v.Int()), int(st.ThoughtsTokens)))
 	}
 }

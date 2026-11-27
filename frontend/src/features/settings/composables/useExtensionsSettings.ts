@@ -1,9 +1,10 @@
-import { ApiError, apiErrorText } from '@/shared/services/http'
+import { ApiError } from '@/shared/services/http'
 // extensions 设置与 Git 同步的草稿与操作编排。
 import { computed, ref, watch, type Ref } from 'vue'
 import { api } from '@/api'
 import type { ExtensionsGitStatus, ExtensionsGitSyncResponse } from '@/types'
 import type { SettingsNotice as Notice, SettingsSection } from '@/features/settings/composables/types'
+import { reportSettingsSaveError } from '@/features/settings/composables/reportSettingsSaveError'
 
 export function useExtensionsSettings(saving: Ref<boolean>, reloadRequired: Ref<boolean>, activeSection: Ref<SettingsSection>) {
   const extensionsFormRef = ref()
@@ -104,11 +105,7 @@ export function useExtensionsSettings(saving: Ref<boolean>, reloadRequired: Ref<
       }
       await loadGitStatus()
     } catch (error) {
-      if (error instanceof ApiError && error.committed) reloadRequired.value = true
-      extensionsNotice.value = {
-        type: reloadRequired.value ? 'warning' : 'error',
-        message: apiErrorText(error)
-      }
+      extensionsNotice.value = reportSettingsSaveError(error, reloadRequired)
     } finally {
       saving.value = false
     }

@@ -4,6 +4,7 @@ import { computed, ref, type Ref } from 'vue'
 import { api } from '@/api'
 import type { GatewaySettings } from '@/types'
 import type { SettingsNotice as Notice } from '@/features/settings/composables/types'
+import { reportSettingsSaveError } from '@/features/settings/composables/reportSettingsSaveError'
 import { useLogsStore } from '@/features/observability'
 
 export function useGatewaySettings(saving: Ref<boolean>, reloadRequired: Ref<boolean>) {
@@ -54,8 +55,7 @@ export function useGatewaySettings(saving: Ref<boolean>, reloadRequired: Ref<boo
       gatewayNotice.value = { type: 'success', message: '设置已保存；日志路径和指标持久化开关在重启后生效' }
       void logs.loadStorageStatus().catch(error => { gatewayNotice.value = { type: 'warning', message: '设置已保存，但日志状态刷新失败：' + apiErrorText(error) } })
     } catch (error) {
-      if (error instanceof ApiError && error.committed) reloadRequired.value = true
-      gatewayNotice.value = { type: reloadRequired.value ? 'warning' : 'error', message: apiErrorText(error) }
+      gatewayNotice.value = reportSettingsSaveError(error, reloadRequired)
     } finally {
       saving.value = false
     }

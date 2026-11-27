@@ -1,9 +1,10 @@
-import { ApiError, apiErrorText } from '@/shared/services/http'
+import { ApiError } from '@/shared/services/http'
 // prompts 设置的草稿与操作编排；草稿仅供本设置页使用，保存以服务端响应回填。
 import { computed, ref, type Ref } from 'vue'
 import { api } from '@/api'
 import type { PromptEntry } from '@/types'
 import type { SettingsNotice as Notice } from '@/features/settings/composables/types'
+import { reportSettingsSaveError } from '@/features/settings/composables/reportSettingsSaveError'
 import { formatDateTime } from '@/shared/utils/datetime'
 
 export function usePromptSettings(saving: Ref<boolean>, reloadRequired: Ref<boolean>) {
@@ -81,8 +82,7 @@ export function usePromptSettings(saving: Ref<boolean>, reloadRequired: Ref<bool
       savedPromptsSnapshot.value = JSON.stringify(promptEntries.value)
       promptNotice.value = { type: 'success', message: '通用提示词已保存' }
     } catch (error) {
-      if (error instanceof ApiError && error.committed) reloadRequired.value = true
-      promptNotice.value = { type: reloadRequired.value ? 'warning' : 'error', message: apiErrorText(error) }
+      promptNotice.value = reportSettingsSaveError(error, reloadRequired)
     } finally {
       saving.value = false
     }
