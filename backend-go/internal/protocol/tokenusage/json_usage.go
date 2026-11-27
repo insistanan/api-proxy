@@ -53,7 +53,9 @@ func ParseJSONUsage(raw []byte) (*types.Usage, error) {
 		usage.CacheReadInputTokens = cached
 		usage.UnattributedCacheInput = UnattributedCacheInput(usage.InputTokens, cached)
 		if usage.UnattributedCacheInput == nil {
-			usage.InputTokens -= cached
+			// 守卫保证 cached <= input（UnattributedCacheInput 命中时不会走到这里），
+			// 钳制分支不会触发，扣减口径与其它路径共用 UncachedInputTokens。
+			usage.InputTokens = UncachedInputTokens(usage.InputTokens, cached)
 			usage.PromptTokens = usage.InputTokens
 		}
 	}

@@ -8,6 +8,7 @@ import (
 	"github.com/tidwall/gjson"
 	"insistanan/api-proxy/internal/protocol/contract"
 	"insistanan/api-proxy/internal/protocol/sse"
+	"insistanan/api-proxy/internal/protocol/tokenusage"
 	"insistanan/api-proxy/internal/protocol/types"
 )
 
@@ -362,24 +363,20 @@ func (s *responsesStreamState) captureUsage(usage gjson.Result) {
 		if s.Usage.CacheReadInputTokens == 0 {
 			s.Usage.CacheReadInputTokens = cachedTokens
 		}
+		// 流式累积快照可能合法地出现 cached >= input（跨请求累积），此时保留原值
+		// 不做钳制归零；只在确定可减时走 tokenusage 的 subset 扣减。
 		if s.Usage.InputTokens > cachedTokens && usage.Get("cache_read_input_tokens").Exists() == false {
-			s.Usage.InputTokens -= cachedTokens
+			s.Usage.InputTokens = tokenusage.UncachedInputTokens(s.Usage.InputTokens, cachedTokens)
 		}
 	}
 	if v := usage.Get("prompt_tokens_details.cached_tokens"); v.Exists() && v.Int() > 0 && s.Usage.CacheReadInputTokens == 0 {
 		cachedTokens := int(v.Int())
 		s.Usage.CacheReadInputTokens = cachedTokens
 		if s.Usage.InputTokens > cachedTokens {
-			s.Usage.InputTokens -= cachedTokens
+			s.Usage.InputTokens = tokenusage.UncachedInputTokens(s.Usage.InputTokens, cachedTokens)
 		}
 	}
-	if s.Usage.CacheCreation5mInputTokens > 0 && s.Usage.CacheCreation1hInputTokens > 0 {
-		s.Usage.CacheTTL = "mixed"
-	} else if s.Usage.CacheCreation1hInputTokens > 0 {
-		s.Usage.CacheTTL = "1h"
-	} else if s.Usage.CacheCreation5mInputTokens > 0 {
-		s.Usage.CacheTTL = "5m"
-	}
+	s.Usage.CacheTTL = tokenusage.ClaudeCacheTTL(s.Usage.CacheCreation5mInputTokens, s.Usage.CacheCreation1hInputTokens)
 	if s.Usage.CacheReadInputTokens > 0 {
 		s.Usage.InputTokensDetails = &types.InputTokensDetails{CachedTokens: s.Usage.CacheReadInputTokens}
 	}

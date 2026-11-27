@@ -11,6 +11,7 @@ import (
 	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/contract"
 	"insistanan/api-proxy/internal/protocol/sse"
+	"insistanan/api-proxy/internal/protocol/tokenusage"
 	"insistanan/api-proxy/internal/protocol/types"
 )
 
@@ -133,14 +134,10 @@ func ConvertGeminiStreamToResponses(_ context.Context, model string, originalReq
 	// promptTokenCount/thoughtsTokenCount 的 usageMetadata（没有 candidatesTokenCount），
 	// first-wins 会把 output_tokens 永久锁在 0。
 	if chunk.UsageMetadata != nil {
-		st.Usage.InputTokens = chunk.UsageMetadata.PromptTokenCount - chunk.UsageMetadata.CachedContentTokenCount
-		if st.Usage.InputTokens < 0 {
-			st.Usage.InputTokens = 0
-		}
-		// candidatesTokenCount 不含 thoughtsTokenCount，而 Responses 语义下 output_tokens
-		// 含 reasoning，所以必须相加（三家语义对照见 types.ClaudeOutputTokensDetails）。
-		// 与非流式 parseGeminiUsage 同口径，两条路径不允许分叉。
-		st.Usage.OutputTokens = chunk.UsageMetadata.CandidatesTokenCount + chunk.UsageMetadata.ThoughtsTokenCount
+		// Gemini 扣减与 thoughts 合并口径收敛在 tokenusage（与非流式 parseGeminiUsage
+		// 同一出处）。
+		st.Usage.InputTokens = tokenusage.UncachedInputTokens(chunk.UsageMetadata.PromptTokenCount, chunk.UsageMetadata.CachedContentTokenCount)
+		st.Usage.OutputTokens = tokenusage.GeminiOutputTokens(chunk.UsageMetadata.CandidatesTokenCount, chunk.UsageMetadata.ThoughtsTokenCount)
 		st.Usage.TotalTokens = st.Usage.InputTokens + st.Usage.OutputTokens
 		if chunk.UsageMetadata.CachedContentTokenCount > 0 {
 			st.Usage.CacheReadInputTokens = chunk.UsageMetadata.CachedContentTokenCount

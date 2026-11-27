@@ -4,6 +4,7 @@ package providers
 import (
 	"encoding/json"
 
+	"insistanan/api-proxy/internal/protocol/tokenusage"
 	"insistanan/api-proxy/internal/protocol/types"
 )
 
@@ -66,19 +67,14 @@ func normalizeOpenAIUsage(base *types.Usage, details *openAIUsageDetails) types.
 		//     input 是总量，必须减。
 		//   - cache_read_input_tokens 是 Anthropic 式命名，上游本就按 uncached 报 input，
 		//     再减一次就是双减（对照 converters.TestExtractUsageMetrics_ClaudeCacheReadDoesNotDoubleSubtract）。
-		// 与 converters.ExtractUsageMetrics 同一判据，两条路径不允许分叉。
+		// 判据与扣减口径收敛在 tokenusage.UncachedInputTokens。
 		//
 		// 减法绑定在"本次 details 报出的 input 量"而非最终 usage.InputTokens，因此对流式
 		// mergeOpenAIUsageFromChunk 的反复调用幂等：本 chunk 报了 input 就重算一次完整减法，
 		// 没报就保留上一轮已减的值，不会二次相减。
 		reportedInput := firstPositiveInt(details.InputTokens, details.PromptTokens)
 		if reportedInput > 0 && cacheReadFromDetails > 0 && details.CacheReadInputTokens == 0 {
-			usage.InputTokens = reportedInput - cacheReadFromDetails
-			if usage.InputTokens < 0 {
-				// 上游异常回包（cached > prompt）。钳制到 0 而不是放行负数：
-				// 负数会流进客户端的上下文估算与 sqlite 指标日志。
-				usage.InputTokens = 0
-			}
+			usage.InputTokens = tokenusage.UncachedInputTokens(reportedInput, cacheReadFromDetails)
 		}
 	}
 	return usage

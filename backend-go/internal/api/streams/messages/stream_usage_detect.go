@@ -172,19 +172,10 @@ func extractUsageFromMap(usage map[string]interface{}) CollectedUsageData {
 		}
 	}
 
-	var has5m, has1h bool
 	data.CacheCreation5mInputTokens = usageTokenValue(usage, "cache_creation_5m_input_tokens")
 	data.CacheCreation1hInputTokens = usageTokenValue(usage, "cache_creation_1h_input_tokens")
-	has5m = data.CacheCreation5mInputTokens > 0
-	has1h = data.CacheCreation1hInputTokens > 0
 
-	if has5m && has1h {
-		data.CacheTTL = "mixed"
-	} else if has1h {
-		data.CacheTTL = "1h"
-	} else if has5m {
-		data.CacheTTL = "5m"
-	}
+	data.CacheTTL = tokenusage.ClaudeCacheTTL(data.CacheCreation5mInputTokens, data.CacheCreation1hInputTokens)
 
 	return data
 }

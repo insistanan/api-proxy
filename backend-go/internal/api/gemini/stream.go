@@ -159,21 +159,18 @@ func streamGeminiToGemini(
 				return totalUsage, fmt.Errorf("解析 Gemini 流式数据失败: %w", err)
 			} else {
 				if chunk.UsageMetadata != nil {
-					// promptTokenCount 含 cachedContentTokenCount，扣除后才是新增输入。
-					// 与非流式路径（handler.go 的同名扣减）保持同一口径，含 <0 钳制：
-					// 上游异常回包（cached > prompt）不能让负数流进指标与 sqlite 日志。
-					actualInputTokens := chunk.UsageMetadata.PromptTokenCount - chunk.UsageMetadata.CachedContentTokenCount
-					if actualInputTokens < 0 {
-						actualInputTokens = 0
-					}
-					// candidatesTokenCount 不含 thoughtsTokenCount，指标按两者之和记，
-					// 与非流式 handler.go 同口径（理由与官方证据见
-					// types.ClaudeOutputTokensDetails）。透传给客户端的原生 SSE 不改。
+					// promptTokenCount 含 cachedContentTokenCount，扣减口径收敛在
+					// tokenusage.UncachedInputTokens（与非流式路径 handler.go 同一出处）：
+					// 上游异常回包（cached > prompt）钳制到 0，不能让负数流进指标与 sqlite 日志。
+					actualInputTokens := tokenusage.UncachedInputTokens(chunk.UsageMetadata.PromptTokenCount, chunk.UsageMetadata.CachedContentTokenCount)
+					// candidatesTokenCount 不含 thoughtsTokenCount，指标按合并口径记
+					// （tokenusage.GeminiOutputTokens，与非流式 handler.go 同一出处）。
+					// 透传给客户端的原生 SSE 不改。
 					thoughtsTokens := chunk.UsageMetadata.ThoughtsTokenCount
 					totalUsage = &types.Usage{
 						UnattributedCacheInput: tokenusage.UnattributedCacheInput(chunk.UsageMetadata.PromptTokenCount, chunk.UsageMetadata.CachedContentTokenCount),
 						InputTokens:            actualInputTokens,
-						OutputTokens:           chunk.UsageMetadata.CandidatesTokenCount + thoughtsTokens,
+						OutputTokens:           tokenusage.GeminiOutputTokens(chunk.UsageMetadata.CandidatesTokenCount, thoughtsTokens),
 						CacheReadInputTokens:   chunk.UsageMetadata.CachedContentTokenCount,
 					}
 					if thoughtsTokens > 0 {

@@ -56,7 +56,10 @@ func parseProtocolResponse(protocol string, body []byte, status int) (*types.Usa
 				responseErr = errors.Join(responseErr, errors.New("Gemini 未正常完成保活生成"))
 			}
 		}
-		usage := &types.Usage{InputTokens: input - cached, CacheReadInputTokens: cached, OutputTokens: output + thinking}
+		// input 侧不做钳制：cached 超过 input 的异常回包要让 usageNumbers 按范围校验
+		// 显式失败停止保活，不能归零后静默接受。output 侧合并口径与其它 Gemini 路径
+		// 一致，收敛在 tokenusage.GeminiOutputTokens。
+		usage := &types.Usage{InputTokens: input - cached, CacheReadInputTokens: cached, OutputTokens: tokenusage.GeminiOutputTokens(output, thinking)}
 		_, _, _, _, err := usageNumbers(usage)
 		return usage, errors.Join(responseErr, err)
 	}

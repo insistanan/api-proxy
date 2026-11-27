@@ -10,6 +10,7 @@ import (
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 	"insistanan/api-proxy/internal/protocol/contract"
+	"insistanan/api-proxy/internal/protocol/tokenusage"
 	"insistanan/api-proxy/internal/protocol/types"
 )
 
@@ -230,13 +231,10 @@ func ConvertOpenAIChatToResponsesNonStream(_ context.Context, _ string, original
 		if v := usage.Get("prompt_tokens_details.cached_tokens"); v.Exists() {
 			openaiCachedTokens = v.Int()
 		}
-		// OpenAI 的 prompt_tokens 包含缓存，需要扣除计算实际计费 input
+		// OpenAI 的 prompt_tokens 包含缓存，扣减口径收敛在 tokenusage.UncachedInputTokens
 		subsetSubtracted := false
 		if openaiPromptTokens > 0 {
-			inputTokens = openaiPromptTokens - openaiCachedTokens
-			if inputTokens < 0 {
-				inputTokens = 0
-			}
+			inputTokens = int64(tokenusage.UncachedInputTokens(int(openaiPromptTokens), int(openaiCachedTokens)))
 			cachedTokens = openaiCachedTokens
 			subsetSubtracted = openaiCachedTokens > 0
 		}
@@ -268,24 +266,15 @@ func ConvertOpenAIChatToResponsesNonStream(_ context.Context, _ string, original
 		}
 
 		// 设置缓存 TTL 标识
-		if cacheCreation5m > 0 && cacheCreation1h > 0 {
-			cacheTTL = "mixed"
-		} else if cacheCreation1h > 0 {
-			cacheTTL = "1h"
-		} else if cacheCreation5m > 0 {
-			cacheTTL = "5m"
-		}
+		cacheTTL = tokenusage.ClaudeCacheTTL(int(cacheCreation5m), int(cacheCreation1h))
 
 		// Gemini 格式（自动去重）
 		if v := usage.Get("promptTokenCount"); v.Exists() {
 			promptTokens := v.Int()
 			geminiCached := usage.Get("cachedContentTokenCount").Int()
-			// Gemini 的 promptTokenCount 已包含 cachedContentTokenCount，需要扣除
-			actualInput := promptTokens - geminiCached
-			if actualInput < 0 {
-				actualInput = 0
-			}
-			inputTokens = actualInput
+			// Gemini 的 promptTokenCount 已包含 cachedContentTokenCount，扣减口径
+			// 收敛在 tokenusage.UncachedInputTokens
+			inputTokens = int64(tokenusage.UncachedInputTokens(int(promptTokens), int(geminiCached)))
 			cachedTokens = geminiCached
 		}
 		if v := usage.Get("candidatesTokenCount"); v.Exists() {

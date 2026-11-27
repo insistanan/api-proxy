@@ -25,6 +25,7 @@ import (
 	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/contract"
 	"insistanan/api-proxy/internal/protocol/sse"
+	"insistanan/api-proxy/internal/protocol/tokenusage"
 	"insistanan/api-proxy/internal/protocol/types"
 )
 
@@ -100,24 +101,22 @@ func (s *geminiToClaudeStreamState) captureUsage(chunk map[string]interface{}) {
 	}
 	if v, ok := meta["promptTokenCount"].(float64); ok {
 		// promptTokenCount 含 cachedContentTokenCount，扣除后才是新增输入。
-		// 与非流式 ConvertResponse、api/gemini 两条路径、converters
-		// responses_stream 同一口径，含 <0 钳制防上游异常回包污染指标。
-		s.usageInput = int(v) - s.usageCacheRead
-		if s.usageInput < 0 {
-			s.usageInput = 0
-		}
+		// 扣减口径收敛在 tokenusage.UncachedInputTokens（与非流式 ConvertResponse、
+		// api/gemini、converters responses_stream 同一出处），含 <0 钳制防上游异常回包污染指标。
+		s.usageInput = tokenusage.UncachedInputTokens(int(v), s.usageCacheRead)
 	}
 	if v, ok := meta["thoughtsTokenCount"].(float64); ok {
 		s.usageThoughts = int(v)
 	}
 	// candidatesTokenCount 不含 thoughtsTokenCount，而 Anthropic 的 output_tokens
-	// 含 thinking，必须相加；不加就把 thinking 模型的输出系统性低报（reasoning 重的
-	// 场景缺口可达 86%）。三家 output 侧语义与官方证据见 types.ClaudeOutputTokensDetails。
+	// 含 thinking，合并口径收敛在 tokenusage.GeminiOutputTokens；不加就把 thinking
+	// 模型的输出系统性低报（reasoning 重的场景缺口可达 86%），官方证据见
+	// types.ClaudeOutputTokensDetails。
 	//
 	// thoughts 必须先于 candidates 赋值：同一个 meta 内相加要用本轮的 thoughts。
 	// 只报 thoughts 不报 candidates 的早期 chunk，output 就等于 thoughts。
 	if v, ok := meta["candidatesTokenCount"].(float64); ok {
-		s.usageOutput = int(v) + s.usageThoughts
+		s.usageOutput = tokenusage.GeminiOutputTokens(int(v), s.usageThoughts)
 	} else if s.usageThoughts > 0 {
 		s.usageOutput = s.usageThoughts
 	}

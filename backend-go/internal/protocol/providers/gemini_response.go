@@ -7,6 +7,7 @@ import (
 
 	"github.com/tidwall/gjson"
 	"insistanan/api-proxy/internal/protocol/contract"
+	"insistanan/api-proxy/internal/protocol/tokenusage"
 	"insistanan/api-proxy/internal/protocol/types"
 )
 
@@ -114,19 +115,19 @@ func (p *GeminiProvider) ConvertToClaudeResponse(providerResp *types.ProviderRes
 		}
 
 		if promptTokens, ok := usageMetadata["promptTokenCount"].(float64); ok {
-			usage.InputTokens = int(promptTokens) - cachedTokens
-			if usage.InputTokens < 0 {
-				usage.InputTokens = 0
-			}
+			// promptTokenCount 含 cachedContentTokenCount，扣减口径收敛在
+			// tokenusage.UncachedInputTokens。
+			usage.InputTokens = tokenusage.UncachedInputTokens(int(promptTokens), cachedTokens)
 		}
 		thoughtsTokens := 0
 		if v, ok := usageMetadata["thoughtsTokenCount"].(float64); ok {
 			thoughtsTokens = int(v)
 		}
 		// candidatesTokenCount 不含 thoughtsTokenCount，而 Anthropic 的 output_tokens
-		// 含 thinking，必须相加（三家语义对照与官方证据见 types.ClaudeOutputTokensDetails）。
+		// 含 thinking，合并口径收敛在 tokenusage.GeminiOutputTokens（官方证据见
+		// types.ClaudeOutputTokensDetails）。
 		if candidatesTokens, ok := usageMetadata["candidatesTokenCount"].(float64); ok {
-			usage.OutputTokens = int(candidatesTokens) + thoughtsTokens
+			usage.OutputTokens = tokenusage.GeminiOutputTokens(int(candidatesTokens), thoughtsTokens)
 		} else if thoughtsTokens > 0 {
 			// 上游只报了 thoughts、没报 candidates。输出确实已经产生，不能记 0。
 			usage.OutputTokens = thoughtsTokens

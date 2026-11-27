@@ -2,6 +2,7 @@
 package converters
 
 import (
+	"insistanan/api-proxy/internal/protocol/tokenusage"
 	"insistanan/api-proxy/internal/protocol/types"
 )
 
@@ -70,13 +71,9 @@ func parseResponsesUsage(usageRaw interface{}) types.ResponsesUsage {
 			}
 			usage.InputTokensDetails.CachedTokens = v
 			usage.CacheReadInputTokens = v
-			// OpenAI 的 cached_tokens 是 input_tokens 的子集。
-			// 必须覆盖相等和 cached_tokens 超过 input_tokens 的异常回包，
-			// 否则客户端会继续看到一份虚高的上下文计数。
-			usage.InputTokens -= v
-			if usage.InputTokens < 0 {
-				usage.InputTokens = 0
-			}
+			// OpenAI 的 cached_tokens 是 input_tokens 的子集，扣减口径（含异常回包钳制）
+			// 收敛在 tokenusage.UncachedInputTokens。
+			usage.InputTokens = tokenusage.UncachedInputTokens(usage.InputTokens, v)
 			usage.TotalTokens = usage.InputTokens + usage.OutputTokens
 		}
 	}
@@ -118,7 +115,6 @@ func parseClaudeUsage(usageRaw interface{}) types.ResponsesUsage {
 
 	// Claude 缓存创建统计（区分 TTL）
 	var cacheCreation, cacheCreation5m, cacheCreation1h int
-	var has5m, has1h bool
 
 	// 总缓存创建量
 	if v, ok := getIntFromMap(usageMap, "cache_creation_input_tokens"); ok {
@@ -130,14 +126,12 @@ func parseClaudeUsage(usageRaw interface{}) types.ResponsesUsage {
 	if v, ok := getIntFromMap(usageMap, "cache_creation_5m_input_tokens"); ok {
 		cacheCreation5m = v
 		usage.CacheCreation5mInputTokens = cacheCreation5m
-		has5m = cacheCreation5m > 0
 	}
 
 	// 1小时 TTL 缓存创建
 	if v, ok := getIntFromMap(usageMap, "cache_creation_1h_input_tokens"); ok {
 		cacheCreation1h = v
 		usage.CacheCreation1hInputTokens = cacheCreation1h
-		has1h = cacheCreation1h > 0
 	}
 
 	// 缓存读取
@@ -148,13 +142,7 @@ func parseClaudeUsage(usageRaw interface{}) types.ResponsesUsage {
 	}
 
 	// 设置缓存 TTL 标识
-	if has5m && has1h {
-		usage.CacheTTL = "mixed"
-	} else if has1h {
-		usage.CacheTTL = "1h"
-	} else if has5m {
-		usage.CacheTTL = "5m"
-	}
+	usage.CacheTTL = tokenusage.ClaudeCacheTTL(cacheCreation5m, cacheCreation1h)
 
 	// 同时设置 InputTokensDetails（兼容 OpenAI 格式）
 	// CachedTokens = cache_read（仅缓存读取，不包含缓存创建）
@@ -195,19 +183,13 @@ func parseGeminiUsage(usageRaw interface{}) types.ResponsesUsage {
 		thoughtsTokens = v
 	}
 
-	// 关键处理：Gemini 的 promptTokenCount 已包含 cachedContentTokenCount
-	// 为避免重复计费，实际输入 token = promptTokenCount - cachedContentTokenCount
-	actualInputTokens := promptTokens - cachedTokens
-	if actualInputTokens < 0 {
-		actualInputTokens = 0
-	}
-
-	usage.InputTokens = actualInputTokens
-	// candidatesTokenCount 不含 thoughtsTokenCount，两者相加才是完整输出；而 Responses
-	// 语义下 output_tokens 含 reasoning（官方三家语义对照见 types.ClaudeOutputTokensDetails）。
-	// 不加就把 thinking 模型的输出系统性低报，reasoning 重的场景缺口可达 86%。
-	usage.OutputTokens = outputTokens + thoughtsTokens
-	usage.TotalTokens = actualInputTokens + usage.OutputTokens
+	// 关键处理：Gemini 的 promptTokenCount 已包含 cachedContentTokenCount，
+	// 扣减口径（含异常回包钳制）收敛在 tokenusage.UncachedInputTokens。
+	usage.InputTokens = tokenusage.UncachedInputTokens(promptTokens, cachedTokens)
+	// candidatesTokenCount 不含 thoughtsTokenCount，合并口径收敛在
+	// tokenusage.GeminiOutputTokens；Responses 语义下 output_tokens 含 reasoning。
+	usage.OutputTokens = tokenusage.GeminiOutputTokens(outputTokens, thoughtsTokens)
+	usage.TotalTokens = usage.InputTokens + usage.OutputTokens
 
 	// 缓存读取统计
 	if cachedTokens > 0 {

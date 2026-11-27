@@ -11,6 +11,7 @@ import (
 	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/contract"
 	"insistanan/api-proxy/internal/protocol/sse"
+	"insistanan/api-proxy/internal/protocol/tokenusage"
 )
 
 // chatToResponsesState 流式转换状态
@@ -379,26 +380,15 @@ func (st *chatToResponsesState) collectUsage(usage gjson.Result) {
 	}
 
 	// 设置缓存 TTL 标识
-	has5m := st.CacheCreation5mTokens > 0
-	has1h := st.CacheCreation1hTokens > 0
-	if has5m && has1h {
-		st.CacheTTL = "mixed"
-	} else if has1h {
-		st.CacheTTL = "1h"
-	} else if has5m {
-		st.CacheTTL = "5m"
-	}
+	st.CacheTTL = tokenusage.ClaudeCacheTTL(int(st.CacheCreation5mTokens), int(st.CacheCreation1hTokens))
 
 	// Gemini 格式（自动去重）
 	if v := usage.Get("promptTokenCount"); v.Exists() {
 		promptTokens := v.Int()
 		cachedTokens := usage.Get("cachedContentTokenCount").Int()
-		// Gemini 的 promptTokenCount 已包含 cachedContentTokenCount，需要扣除
-		actualInput := promptTokens - cachedTokens
-		if actualInput < 0 {
-			actualInput = 0
-		}
-		st.InputTokens = actualInput
+		// Gemini 的 promptTokenCount 已包含 cachedContentTokenCount，扣减口径
+		// 收敛在 tokenusage.UncachedInputTokens。
+		st.InputTokens = int64(tokenusage.UncachedInputTokens(int(promptTokens), int(cachedTokens)))
 		st.CachedTokens = cachedTokens
 	}
 	if v := usage.Get("candidatesTokenCount"); v.Exists() {

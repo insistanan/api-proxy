@@ -326,10 +326,9 @@ func extractResponsesUsageFromMap(usage map[string]interface{}) responsesStreamU
 		// 累积式上游（cached_tokens 超过本次 input_tokens）不满足子集前提，
 		// 按子集去减会把上报的输入量压到 0，指标与计费都会失真。
 		if !hasExplicitCacheRead && !openAICacheLooksAccumulated(openAICachedTokens, data.InputTokens) {
-			data.InputTokens -= openAICachedTokens
-			if data.InputTokens < 0 {
-				data.InputTokens = 0
-			}
+			// 扣减口径收敛在 tokenusage.UncachedInputTokens；累积守卫是本入口
+			// （previous_response_id 链式请求）的职责，留在调用方。
+			data.InputTokens = tokenusage.UncachedInputTokens(data.InputTokens, openAICachedTokens)
 			// cached_tokens 已从 input_tokens 中拆出；total_tokens 也必须
 			// 使用同一口径，不能保留包含缓存子集的原始总量。
 			data.TotalTokens = data.InputTokens + data.OutputTokens
@@ -338,20 +337,7 @@ func extractResponsesUsageFromMap(usage map[string]interface{}) responsesStreamU
 	}
 
 	// 设置 CacheTTL
-	var has5m, has1h bool
-	if data.CacheCreation5mInputTokens > 0 {
-		has5m = true
-	}
-	if data.CacheCreation1hInputTokens > 0 {
-		has1h = true
-	}
-	if has5m && has1h {
-		data.CacheTTL = "mixed"
-	} else if has1h {
-		data.CacheTTL = "1h"
-	} else if has5m {
-		data.CacheTTL = "5m"
-	}
+	data.CacheTTL = tokenusage.ClaudeCacheTTL(data.CacheCreation5mInputTokens, data.CacheCreation1hInputTokens)
 
 	return data
 }
