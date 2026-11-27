@@ -29,6 +29,8 @@ type RequestInput struct {
 	// llmgate 和 visionlayer 的内部调用不记录会话，传入空串。
 	ConversationID  string
 	ResponseSession *types.Session
+	// HistoryBoundary 由入口在展开网关摘要引用后设置，禁止再次拼接旧历史。
+	HistoryBoundary bool
 
 	// 客户端伪装开关（入口按配置解析）。
 	ClaudeCodeDisguise bool

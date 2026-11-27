@@ -13,10 +13,8 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
-	"insistanan/api-proxy/internal/dialogue/routing/intent"
 	"insistanan/api-proxy/internal/dialogue/session"
 	"insistanan/api-proxy/internal/infra/config"
-	"insistanan/api-proxy/internal/infra/middleware"
 	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"insistanan/api-proxy/internal/orchestration/scheduler"
 	"insistanan/api-proxy/internal/orchestration/upstreamcontrol"
@@ -36,8 +34,7 @@ type compactError struct {
 	body            []byte
 	shouldFailover  bool
 	responseWritten bool
-	localAdmission  bool // 本地排队、预算或配置删除，不标记 Key/渠道失败
-	budgetExhausted bool // 全请求预算耗尽，不能继续轮换 Key 或渠道
+	localAdmission  bool // 本地排队或配置删除，不标记 Key/渠道失败
 }
 
 // CompactHandler Responses API compact 端点处理器
@@ -49,72 +46,7 @@ func CompactHandler(
 	channelScheduler *scheduler.ChannelScheduler,
 	contentSafetyPipelines ...*pipeline.Pipeline,
 ) gin.HandlerFunc {
-	contentSafetyPipeline := pipeline.ResolveContentSafetyPipeline(cfgManager, contentSafetyPipelines...)
-	if sessionManager != nil && channelScheduler != nil {
-		if err := sessionManager.BindRegistry(channelScheduler.GetConversationRegistry()); err != nil {
-			return func(c *gin.Context) { c.JSON(http.StatusServiceUnavailable, gin.H{"error": err.Error()}) }
-		}
-	}
-	return gin.HandlerFunc(func(c *gin.Context) {
-		defer closeResponsesTurn(c)
-		// 认证
-		middleware.ProxyAuthMiddleware(envCfg)(c)
-		if c.IsAborted() {
-			return
-		}
-		c.Set(upstreamreq.ContextKeyCodexDisguise, cfgManager.GetCodexDisguiseEnabled())
-		c.Request = c.Request.WithContext(upstreamcontrol.WithScope(c.Request.Context()))
-
-		// 读取请求体
-		maxBodySize := envCfg.Current().MaxRequestBodySize
-		bodyBytes, err := proxycore.ReadRequestBody(c, maxBodySize)
-		if err != nil {
-			return
-		}
-		requestID := proxycore.BindRequestLogID(c)
-		finishLog := proxycore.BeginCompactionLog(c, envCfg, bodyBytes)
-		defer finishLog()
-		if _, err := proxycore.BindCompactionRequest(c, "responses", bodyBytes); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "INVALID_COMPACTION_REQUEST"})
-			return
-		}
-
-		// compact 是控制面操作：只复用主请求已经建立的内部会话，不创建新的会话记录。
-		// 这样不会改变客户端协议，同时避免外部 conversation ID 与内部记录 ID 分裂。
-		identity := proxycore.ResolveConversationIdentity(c, bodyBytes)
-		conversationID, err := proxycore.ResolveExistingConversationID(c.Request.Context(),
-			channelScheduler, scheduler.ChannelKindResponses, identity)
-		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error(), "code": "CONVERSATION_STORE_ERROR"})
-			return
-		}
-		model := compactRequestModel(bodyBytes)
-		pipeline.AttachHookPipeline(c, contentSafetyPipeline, pipeline.HookContext{
-			RedactionScope: proxycore.RedactionScope(identity, envCfg.Current().ProxyAccessKey),
-			APIType:        string(scheduler.ChannelKindResponses),
-			Model:          model,
-			Stream:         false,
-			RequestID:      requestID,
-			ConversationID: conversationID,
-		})
-		defer pipeline.ClearAttachedSensitiveData(c)
-		if err := pipeline.AssignAttachedConversation(c.Request.Context(), c, conversationID); err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "关联内容安全记录会话失败", "code": "CONTENT_SAFETY_LOG_ERROR"})
-			return
-		}
-
-		// 检查是否为多渠道模式
-		if service := intent.FromContext(c.Request.Context()); service != nil && cfgManager.GetIntentRouting("responses").Enabled {
-			ctx, release, err := service.BeginControl(c.Request.Context(), conversationID, requestID, bodyBytes)
-			if err != nil {
-				c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "code": "INTENT_COMPACT_BLOCKED"})
-				return
-			}
-			defer release()
-			c.Request = c.Request.WithContext(ctx)
-		}
-		handleSingleChannelCompact(c, envCfg, cfgManager, sessionManager, channelScheduler, bodyBytes, conversationID, model)
-	})
+	return responsesHandler(envCfg, cfgManager, sessionManager, channelScheduler, true, contentSafetyPipelines...)
 }
 
 // handleSingleChannelCompact 固定主会话渠道，原生压缩不做跨渠道故障转移。
@@ -191,7 +123,7 @@ func compactRequestModel(body []byte) string {
 }
 
 // compactAttempt 仅注入 compact 专属载荷和成功事务；模型、目标渠道、URL、Key、
-// 预算和准入保持普通 Responses 的唯一编排，目标渠道不会再次解析其映射。
+// 准入保持普通 Responses 的唯一编排，目标渠道不会再次解析其映射。
 func compactAttempt(
 	c *gin.Context,
 	upstream *config.UpstreamConfig,

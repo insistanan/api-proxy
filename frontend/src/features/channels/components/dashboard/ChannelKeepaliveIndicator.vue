@@ -5,10 +5,12 @@
         v-bind="tooltipProps"
         type="button"
         class="inline-flex size-7 shrink-0 items-center justify-center rounded-control text-destructive hover:bg-destructive/10 focus-visible:outline-2 focus-visible:outline-ring"
-        aria-label="正在保活，查看各会话的上下文和心跳时间"
+        :aria-label="liveSessions > 0 ? `正在保活 ${liveSessions} 个会话` : '已开启缓存保活，查看会话心跳'"
         @click.stop
       >
-        <UiIcon size="18" class="keepalive-heart" aria-hidden="true">mdi-heart-pulse</UiIcon>
+        <span class="keepalive-heart" :class="{ 'is-live': liveSessions > 0 }" aria-hidden="true">
+          <UiIcon size="18">mdi-heart</UiIcon>
+        </span>
       </button>
     </template>
     <div class="w-80 max-w-full">
@@ -53,7 +55,7 @@
 </template>
 
 <script setup lang="ts">
-import { onUnmounted, ref } from 'vue'
+import { computed, onUnmounted, ref } from 'vue'
 import UiIcon from '@/shared/ui/icon/Icon.vue'
 import UiTooltip from '@/shared/ui/overlay/Tooltip.vue'
 import { apiRequest } from '@/shared/services/http'
@@ -61,7 +63,8 @@ import { formatDateTime } from '@/shared/utils/datetime'
 import { cacheKeepaliveStateLabels } from '@/features/channels/utils/cacheKeepalive'
 import type { CacheKeepaliveConfig, CacheKeepaliveStatus } from '@/types/channel'
 
-const props = defineProps<{ channelId: string; policy: CacheKeepaliveConfig }>()
+const props = defineProps<{ channelId: string; policy: CacheKeepaliveConfig; liveSessions?: number }>()
+const liveSessions = computed(() => props.liveSessions ?? 0)
 const sessions = ref<CacheKeepaliveStatus[]>([])
 const visible = ref(false)
 const loading = ref(false)
@@ -132,11 +135,18 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
-.keepalive-heart { animation: keepalive-beat 1.6s ease-in-out infinite; transform-origin: center; }
+.keepalive-heart {
+  display: inline-flex;
+  transform-origin: center;
+  animation: keepalive-beat 1.35s ease-in-out infinite;
+}
+.keepalive-heart.is-live { animation-duration: 0.9s; }
 @keyframes keepalive-beat {
-  0%, 40%, 100% { transform: scale(1); }
-  12%, 28% { transform: scale(1.18); }
-  20% { transform: scale(1.04); }
+  0%, 100% { transform: scale(1); }
+  14% { transform: scale(1.28); }
+  28% { transform: scale(1); }
+  42% { transform: scale(1.16); }
+  70% { transform: scale(1); }
 }
 @media (prefers-reduced-motion: reduce) {
   .keepalive-heart { animation: none; }

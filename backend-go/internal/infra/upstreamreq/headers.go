@@ -13,10 +13,12 @@ import (
 )
 
 const (
-	// ContextKeyAuxiliaryTask 标记不参与主会话持久化的独立文本摘要。
-	ContextKeyAuxiliaryTask      = "auxiliary-summary-task"
-	ContextKeyClaudeCodeDisguise = "client-disguise-claude-code"
-	ContextKeyCodexDisguise      = "client-disguise-codex"
+	// ContextKeyAuxiliaryTask 标记跳过普通主会话交付与持久化流程的摘要调用。
+	ContextKeyAuxiliaryTask             = "auxiliary-summary-task"
+	ContextKeyLocalCompaction           = "local-compaction-expanded"
+	ContextKeyLocalCompactionResponseID = "local-compaction-response-id"
+	ContextKeyClaudeCodeDisguise        = "client-disguise-claude-code"
+	ContextKeyCodexDisguise             = "client-disguise-codex"
 	// ContextKeyConversationUserID 由 RunProxyRequest 在会话观测后写入，
 	// 供协议回调（如 HandleSuccess）取用注册表生成的会话记录 ID。
 	ContextKeyConversationUserID = "conversation-user-id"

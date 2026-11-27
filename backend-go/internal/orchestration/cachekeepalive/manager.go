@@ -238,7 +238,12 @@ func (t *Turn) Capture(source Source) {
 	u := source.Upstream
 	e.status.ConversationID, e.status.ChannelID = source.ConversationID, u.ID
 	e.status.EntryProtocol, e.status.UpstreamProtocol = source.Kind, u.ServiceType
-	if !u.CacheKeepalive.Enabled || !config.SupportsCacheKeepalive(source.Kind, u.ServiceType) || u.LowQuality || u.BuiltinProvider != "" {
+	if !u.CacheKeepalive.Enabled {
+		// 未开启保活的渠道不保留停止记录，避免编辑页把无关会话列出来。
+		delete(m.entries, e.key)
+		return
+	}
+	if !config.SupportsCacheKeepalive(source.Kind, u.ServiceType) || u.LowQuality || u.BuiltinProvider != "" {
 		m.stopEntry(e, "实际目标未启用受支持的缓存保活")
 		return
 	}
@@ -352,7 +357,7 @@ func (t *Turn) End() {
 		}
 		e.snapshot.deadline = e.deadline
 		e.status.State = "waiting"
-		m.schedule(e, e.updated.Add(idleDelay))
+		m.schedule(e, prepareAt(e))
 	})
 }
 
@@ -363,7 +368,7 @@ func (m *Manager) schedule(e *entry, at time.Time) {
 	if s := e.snapshot; s != nil {
 		heartbeatAt := at
 		if s.body == nil {
-			heartbeatAt = e.updated.Add(time.Duration(s.policy.IntervalSeconds) * time.Second)
+			heartbeatAt = firstHeartbeatDue(e, at)
 		}
 		// 准备快照、达到期限和发送心跳是不同事件，不能把清理期限展示为心跳时间。
 		if (e.deadline.IsZero() || heartbeatAt.Before(e.deadline)) &&
@@ -376,6 +381,30 @@ func (m *Manager) schedule(e *entry, at time.Time) {
 	} else {
 		heap.Fix(&m.queue, e.index)
 	}
+}
+
+func prepareAt(e *entry) time.Time {
+	at := e.updated.Add(idleDelay)
+	if last := e.snapshot.lastSent; !last.IsZero() && last.After(at) {
+		at = last
+	}
+	return at
+}
+
+func firstHeartbeatDue(e *entry, now time.Time) time.Time {
+	s := e.snapshot
+	idleReady := e.updated.Add(idleDelay)
+	due := now
+	if last := s.lastSent; !last.IsZero() {
+		due = last.Add(time.Duration(s.policy.IntervalSeconds) * time.Second)
+	}
+	if due.Before(now) {
+		due = now
+	}
+	if due.Before(idleReady) {
+		due = idleReady
+	}
+	return due
 }
 
 func (m *Manager) release(s *snapshot) {

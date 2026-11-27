@@ -203,11 +203,12 @@ func (m *Manager) run(job work) {
 			m.stopEntry(e, reason)
 			return
 		}
-		// 第一轮遵守用户配置的空闲时间；不能因真实请求响应较慢而提前发送。
-		due := e.updated.Add(time.Duration(s.policy.IntervalSeconds) * time.Second)
-		if due.Before(m.now()) {
-			due = m.now()
+		due := firstHeartbeatDue(e, m.now())
+		if s.ttl > 0 && !due.Before(s.lastSent.Add(s.ttl-expiryMargin)) {
+			m.stopEntry(e, "已错过缓存续期窗口，不重建过期缓存")
+			return
 		}
+		// 第一轮从请求发出后计算间隔；若尚未空闲满一分钟，则等到空闲后再发送。
 		m.schedule(e, minTime(due, e.deadline))
 		return
 	}

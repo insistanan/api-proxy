@@ -233,6 +233,7 @@ export interface ChannelDashboardResponse {
     circuitRecoveryTime: string
   }
   recentActivity?: ChannelRecentActivity[] // 最近 15 分钟分段活跃度
+  otherPoolActivity?: Record<string, ChannelRecentActivity> // 其他协议有流量的公共池渠道，按稳定 ID 索引
 }
 
 export interface PingResult {

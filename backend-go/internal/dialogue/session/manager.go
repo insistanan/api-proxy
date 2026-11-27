@@ -275,7 +275,7 @@ func cloneResponsesItems(items []types.ResponsesItem) ([]types.ResponsesItem, er
 	return copied, nil
 }
 
-func (sm *SessionManager) commitSnapshot(ctx context.Context, current *Session, items []types.ResponsesItem, tokens int, vision bool, responseID, owner string, replace bool) error {
+func (sm *SessionManager) commitSnapshot(ctx context.Context, current *Session, items []types.ResponsesItem, tokens int, vision bool, responseID, owner string, replace bool, compaction ...*CompactionReference) error {
 	if current == nil {
 		return fmt.Errorf("会话快照不能为空")
 	}
@@ -323,10 +323,13 @@ func (sm *SessionManager) commitSnapshot(ctx context.Context, current *Session, 
 			alias = conversation.ResponseAliasKey(responseID)
 		}
 		if sm.store != nil {
-			if err := sm.store.commit(ctx, &next, messages, current.Version, replace, responseID, owner, alias); err != nil {
+			if err := sm.store.commit(ctx, &next, messages, current.Version, replace, responseID, owner, alias, compaction...); err != nil {
 				return err
 			}
 		} else {
+			if len(compaction) > 0 {
+				return fmt.Errorf("摘要引用需要持久化会话存储")
+			}
 			cached := sm.sessions[current.ID]
 			if cached == nil {
 				return fmt.Errorf("会话已删除")

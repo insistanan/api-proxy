@@ -36,8 +36,6 @@
       <template #free-activity="{ channel }">
         <ChannelActivityChart
           :bars="getActivityBars(channel.index)"
-          :channel-id="channel.index"
-          :channel-type="channelType"
         />
       </template>
       <template #channel="{ channel: element, index, pool, move_to_top, move_to_bottom }">
@@ -83,10 +81,11 @@
               </div>
               <div class="channel-actions" @click.stop>
                 <ChannelKeepaliveIndicator
-                  v-if="element.cacheKeepalive?.enabled && element.id && (getChannelMetrics(element.index)?.activeKeepaliveSessions ?? 0) > 0"
+                  v-if="element.cacheKeepalive?.enabled && element.id"
                   :key="element.id"
                   :channel-id="element.id"
                   :policy="element.cacheKeepalive"
+                  :live-sessions="getChannelMetrics(element.index)?.activeKeepaliveSessions ?? 0"
                 />
                 <UiButton
                   size="x-small"
@@ -158,8 +157,6 @@
                 <ChannelActivityChart
                   class="channel-sparkline"
                   :bars="getActivityBars(element.index)"
-                  :channel-id="element.index"
-                  :channel-type="channelType"
                 />
               </div>
             </div>

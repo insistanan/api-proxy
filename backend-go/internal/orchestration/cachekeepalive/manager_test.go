@@ -175,7 +175,7 @@ func TestKeepalive_StopsOnMissingUsageAndExpiredCache(t *testing.T) {
 		change  func(*Source)
 		elapsed time.Duration
 	}{
-		{"长响应导致过期", func(*Source) {}, 4 * time.Minute},
+		{"长响应导致过期", func(*Source) {}, 5 * time.Minute},
 		{"实际 TTL 不允许间隔", func(s *Source) { s.Upstream.CacheKeepalive.IntervalSeconds = 300 }, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -203,6 +203,51 @@ func TestKeepalive_StopsOnMissingUsageAndExpiredCache(t *testing.T) {
 	turn.End()
 	if m.bytes != 0 || len(m.queue) != 0 {
 		t.Fatal("缺少用量时不应安排付费探测")
+	}
+}
+
+func TestKeepalive_FirstHeartbeatUsesSendTimeAndKeepsIdleInsideInterval(t *testing.T) {
+	m, now, _ := fixture(t)
+	started := *now
+	reads := 0
+	turn := m.Begin("session")
+	turn.Capture(sampleSource(sampleBody, "attempt", &reads))
+	turn.Result("attempt", true, &types.Usage{InputTokens: 10, CacheCreationInputTokens: 1000, OutputTokens: 5})
+	*now = now.Add(45 * time.Second)
+	turn.End()
+	*now = now.Add(time.Minute)
+	runDue(t, m)
+	status := m.Status("channel-test")[0]
+	want := started.Add(280 * time.Second).UnixMilli()
+	if status.State != "ready" || status.NextHeartbeatAt != want {
+		t.Fatalf("首跳应从请求发出后计算间隔: %+v want=%d", status, want)
+	}
+	if m.ActiveChannels()["channel-test"] != 1 {
+		t.Fatal("仍在窗口内的会话应展示保活图标")
+	}
+}
+
+func TestKeepalive_DoesNotPrepareEarlyWhenFiveMinuteWindowWouldBeMissed(t *testing.T) {
+	m, now, _ := fixture(t)
+	reads := 0
+	turn := m.Begin("session")
+	turn.Capture(sampleSource(sampleBody, "attempt", &reads))
+	turn.Result("attempt", true, &types.Usage{InputTokens: 10, CacheCreationInputTokens: 1000, OutputTokens: 5})
+	*now = now.Add(4 * time.Minute)
+	turn.End()
+	if len(m.queue) != 1 {
+		t.Fatal("请求结束后应先安排一分钟空闲准备")
+	}
+	*now = now.Add(25 * time.Second)
+	m.dispatch()
+	if reads != 0 || len(m.jobs) != 0 {
+		t.Fatal("空闲未满一分钟时提前读取了上下文")
+	}
+	*now = now.Add(35 * time.Second)
+	runDue(t, m)
+	status := m.Status("channel-test")
+	if reads != 1 || len(status) == 0 || status[0].State != "stopped" || m.bytes != 0 {
+		t.Fatalf("等满一分钟空闲后已错过窗口时应停止而不是提前准备: reads=%d status=%+v bytes=%d", reads, status, m.bytes)
 	}
 }
 
@@ -336,16 +381,30 @@ func TestKeepalive_FirstHeartbeatWaitsFullIdleInterval(t *testing.T) {
 	sourceBody := strings.ReplaceAll(sampleBody, `"type":"ephemeral"`, `"type":"ephemeral","ttl":"1h"`)
 	source := sampleSource(sourceBody, "attempt", &reads)
 	turn := m.Begin("session")
+	started := *now
 	turn.Capture(source)
 	*now = now.Add(2 * time.Minute)
 	turn.Result("attempt", true, &types.Usage{CacheReadInputTokens: 1000})
 	turn.End()
-	ended := *now
 	*now = now.Add(time.Minute)
 	runDue(t, m)
-	want := ended.Add(280 * time.Second).UnixMilli()
+	want := started.Add(280 * time.Second).UnixMilli()
 	if status := m.Status("channel-test")[0]; status.NextAt != want {
-		t.Fatalf("首次心跳没有等待完整空闲间隔: next=%d want=%d", status.NextAt, want)
+		t.Fatalf("首次心跳没有从请求发出后等待完整间隔: next=%d want=%d", status.NextAt, want)
+	}
+}
+
+func TestKeepalive_DisabledUpstreamDoesNotLeaveStoppedRecord(t *testing.T) {
+	m, _, _ := fixture(t)
+	reads := 0
+	source := sampleSource(sampleBody, "attempt", &reads)
+	source.Upstream.CacheKeepalive.Enabled = false
+	finishReal(m.Begin("session"), source)
+	if _, ok := m.entries["session"]; ok {
+		t.Fatal("未开启保活的渠道不应保留会话条目")
+	}
+	if status := m.Status("channel-test"); len(status) != 0 || m.bytes != 0 || len(m.queue) != 0 {
+		t.Fatalf("未开启保活仍留下了状态: %+v bytes=%d queue=%d", status, m.bytes, len(m.queue))
 	}
 }
 

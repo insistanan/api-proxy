@@ -35,6 +35,11 @@ type ProtocolSpec struct {
 	// 也会检查图片理解层新生成的文本。
 	HookPipeline *pipeline.Pipeline
 
+	// PrepareRequest 在认证后展开网关持有的历史引用，所有后续阶段共用展开后的正文。
+	PrepareRequest func(c *gin.Context, body []byte) ([]byte, error)
+	// PrepareCompaction 将原生控制转换成摘要池请求，并提供原生结果交付回调。
+	PrepareCompaction func(c *gin.Context, body []byte, conversationID string) (ProtocolSpec, []byte, error)
+
 	// AllowContentPolicyChannelFailover 仅多渠道分派生效：内容审核错误时
 	// 跨渠道转移（不计入渠道故障）。单渠道保持按 Key 分类。
 	AllowContentPolicyChannelFailover bool
@@ -111,6 +116,15 @@ func RunProxyRequest(
 		bodyBytes = filteredBytes
 	}
 	RestoreRequestBody(c, bodyBytes)
+
+	if spec.PrepareRequest != nil {
+		bodyBytes, err = spec.PrepareRequest(c, bodyBytes)
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "INVALID_COMPACTION_REFERENCE"})
+			return
+		}
+		RestoreRequestBody(c, bodyBytes)
+	}
 
 	// 3. 解析请求
 	model, stream, prompts, ok := spec.ParseRequest(c, bodyBytes)
@@ -311,7 +325,7 @@ func RunProxyRequest(
 // 五个协议级闭包（NextAPIKey/BuildRequest/DeprioritizeKey/HandleSuccess/
 // LogContext）只写一份，调用方只补差异点。差异经参数表达：
 //   - urlResults：单渠道为配置序（BuildDefaultURLResults），多渠道按 URL 健康排序
-//   - deprioritizeKind：密钥降级目标池，按实际 kind 写池
+//   - channelKind：实际渠道所属协议，用于指标、渠道日志与密钥管理；协议转换仍由入口 spec 负责
 //   - markURL：多渠道需回写 URL 健康状态（MarkURLFailure/Success），
 //     单渠道不参与 URL 健康统计，传 nil 即省略
 //   - allowContentPolicyChannelFailover：内容审核错误跨渠道转移开关；
@@ -330,14 +344,14 @@ func buildProtocolAttempt(
 	channelIndex int,
 	startTime time.Time,
 	urlResults []urlhealth.Candidate,
-	deprioritizeKind scheduler.ChannelKind,
+	channelKind scheduler.ChannelKind,
 	markURLFailure func(url string),
 	markURLSuccess func(url string),
 	allowContentPolicyChannelFailover bool,
 ) UpstreamAttempt {
 	attempt := NewUpstreamAttempt(
 		c, envCfg, cfgManager, channelScheduler,
-		spec.Kind, spec.LogName, upstream, model, bodyBytes, stream,
+		channelKind, spec.LogName, upstream, model, bodyBytes, stream,
 		channelIndex, conversationID,
 	)
 	attempt.URLResults = urlResults
@@ -356,7 +370,7 @@ func buildProtocolAttempt(
 		if upstream.BuiltinProvider != "" {
 			return
 		}
-		if err := cfgManager.MoveAPIKeyToBottomForKind(string(deprioritizeKind), channelIndex, apiKey); err != nil {
+		if err := cfgManager.MoveAPIKeyToBottomForKind(string(channelKind), channelIndex, apiKey); err != nil {
 			log.Printf("[%s-Key] 警告: 密钥降级失败: %v", spec.LogName, err)
 		}
 	}

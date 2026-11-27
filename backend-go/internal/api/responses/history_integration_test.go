@@ -31,6 +31,7 @@ type historyRouteFixture struct {
 	manager  *session.SessionManager
 	registry *conversation.Registry
 	metrics  *metrics.MetricsManager
+	config   *config.ConfigManager
 	close    func()
 }
 
@@ -48,10 +49,15 @@ func newHistoryRouteFixture(t *testing.T, path, url, key string) *historyRouteFi
 	_, err = cfg.AddChannel("responses", config.UpstreamConfig{Name: "upstream", BaseURL: url, ServiceType: "responses", APIKeys: []string{key, "reserve-key"}})
 	require.NoError(t, err)
 	mm := metrics.NewMetricsManager()
-	sch := scheduler.NewChannelScheduler(cfg, map[scheduler.ChannelKind]*metrics.MetricsManager{scheduler.ChannelKindResponses: mm}, nil, nil)
+	sch := scheduler.NewChannelScheduler(cfg, map[scheduler.ChannelKind]*metrics.MetricsManager{
+		scheduler.ChannelKindResponses: mm,
+		scheduler.ChannelKindMessages:  metrics.NewMetricsManager(),
+	}, nil, nil)
 	sch.SetConversationRegistry(registry)
 	router := gin.New()
-	router.POST("/v1/responses", Handler(&config.EnvConfig{ProxyAccessKey: "test-access", RequestTimeout: 5000, ResponseHeaderTimeout: 5, MaxRequestBodySize: 10 << 20}, cfg, manager, sch))
+	env := &config.EnvConfig{ProxyAccessKey: "test-access", RequestTimeout: 5000, ResponseHeaderTimeout: 5, MaxRequestBodySize: 10 << 20}
+	router.POST("/v1/responses", Handler(env, cfg, manager, sch))
+	router.POST("/v1/responses/compact", CompactHandler(env, cfg, manager, sch))
 	once := &sync.Once{}
 	close := func() {
 		once.Do(func() {
@@ -64,7 +70,7 @@ func newHistoryRouteFixture(t *testing.T, path, url, key string) *historyRouteFi
 		})
 	}
 	t.Cleanup(close)
-	return &historyRouteFixture{router: router, db: db, manager: manager, registry: registry, metrics: mm, close: close}
+	return &historyRouteFixture{router: router, db: db, manager: manager, registry: registry, metrics: mm, config: cfg, close: close}
 }
 func sendHistoryRequest(router http.Handler, body string) *httptest.ResponseRecorder {
 	recorder := httptest.NewRecorder()

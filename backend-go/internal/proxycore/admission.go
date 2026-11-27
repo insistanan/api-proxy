@@ -14,9 +14,8 @@ func isLocalAdmissionError(err error) bool {
 }
 
 // 本地容量不足只排除当前 URL 的 Key，不更新持久化失败或渠道健康指标。
-// 全请求预算耗尽必须穿透所有轮转层，不能继续尝试其他组合。
 func skipLocalAdmissionCandidate(err error, state *upstreamFailoverState, retryState *candidateRetryState, apiKey string) bool {
-	if !upstreamcontrol.IsLocalError(err) || errors.Is(err, upstreamcontrol.ErrBudget) {
+	if !upstreamcontrol.IsLocalError(err) {
 		return false
 	}
 	state.lastError = err
@@ -27,10 +26,6 @@ func skipLocalAdmissionCandidate(err error, state *upstreamFailoverState, retryS
 
 func localAdmissionResult(c *gin.Context, err error, allowFailover bool) UpstreamAttemptResult {
 	result := newUpstreamAttemptResult(false, "", 0, nil, nil, err).withHealth(channelHealthNeutral)
-	if errors.Is(err, upstreamcontrol.ErrBudget) {
-		allowFailover = false
-		result.AbortFailover = true
-	}
 	if !allowFailover {
 		code := "local_capacity_error"
 		if errors.Is(err, scheduler.ErrBranchCapacity) {

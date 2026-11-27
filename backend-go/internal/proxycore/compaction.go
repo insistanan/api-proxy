@@ -5,6 +5,7 @@ import (
 	"log"
 	"net/http"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -129,10 +130,16 @@ func ResolveCompactionSource(c *gin.Context, cfg *config.ConfigManager, sch *sch
 	return cfg.GetCurrentUpstreamWithIndexForModelForKind(string(kind), model)
 }
 
+// RunCompactionRequest 供原生 compact 端点与普通协议入口复用摘要池调度。
+func RunCompactionRequest(c *gin.Context, env *config.EnvConfig, cfg *config.ConfigManager, sch *scheduler.ChannelScheduler, spec ProtocolSpec, body []byte, model string, stream bool, start time.Time) {
+	runIndependentCompactionRequest(c, env, cfg, sch, spec, body, model, stream, start)
+}
+
 // runIndependentCompactionRequest 复用正常协议交付与计费，不增加主会话轮次或启动缓存保活。
-// 只有原生控制允许通过协议回调提交压缩后的历史，文本摘要完全隔离。
+// Responses 控制委托摘要池时，由协议回调原子提交摘要引用及新的历史边界。
 func runIndependentCompactionRequest(c *gin.Context, env *config.EnvConfig, cfg *config.ConfigManager, sch *scheduler.ChannelScheduler, spec ProtocolSpec, body []byte, model string, stream bool, start time.Time) {
-	native := compactionRequest(c).Kind == "native"
+	task := compactionRequest(c)
+	native := task.Kind == "native"
 	c.Set(upstreamreq.ContextKeyAuxiliaryTask, !native)
 	identity := ResolveConversationIdentity(c, body)
 	conversationID, err := ResolveExistingConversationID(c.Request.Context(), sch, spec.Kind, identity)
@@ -167,10 +174,26 @@ func runIndependentCompactionRequest(c *gin.Context, env *config.EnvConfig, cfg 
 		c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "code": "COMPACTION_SOURCE_UNAVAILABLE"})
 		return
 	}
+	delegated := native && spec.Kind == scheduler.ChannelKindResponses && owner.Compaction.SummaryPool && spec.PrepareCompaction != nil
+	if delegated {
+		spec, body, err = spec.PrepareCompaction(c, body, conversationID)
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "COMPACTION_HISTORY_UNAVAILABLE"})
+			return
+		}
+		stream = false
+		c.Set(upstreamreq.ContextKeyAuxiliaryTask, true)
+		c.Set(compactionRequestKey, contract.CompactionRequest{Kind: "summary", Evidence: "native:summary-pool"})
+		RestoreRequestBody(c, body)
+	}
 	if native {
 		c.Set(upstreamreq.ContextKeyConversationUserID, conversationID)
 		if service := intent.FromContext(c.Request.Context()); service != nil && cfg.GetIntentRouting(string(spec.Kind)).Enabled {
-			ctx, release, err := service.BeginProtocolControl(c.Request.Context(), string(spec.Kind), conversationID, RequestLogID(c), body)
+			begin := service.BeginProtocolControl
+			if delegated {
+				begin = service.BeginSummaryControl
+			}
+			ctx, release, err := begin(c.Request.Context(), string(spec.Kind), conversationID, RequestLogID(c), body)
 			if err != nil {
 				intentRouteError(c, err)
 				return
@@ -179,14 +202,22 @@ func runIndependentCompactionRequest(c *gin.Context, env *config.EnvConfig, cfg 
 			c.Request = c.Request.WithContext(ctx)
 		}
 	}
-	usePool := !native && owner.Compaction.SummaryPool &&
-		(compactionRequest(c).Evidence == "X-Api-Proxy-Task" || owner.Compaction.DetectClientPrompts)
+	usePool := delegated || !native && owner.Compaction.SummaryPool &&
+		(strings.TrimSpace(c.GetHeader("X-Api-Proxy-Task")) == "compact" || owner.Compaction.DetectClientPrompts)
 	type summaryCandidate struct {
 		kind scheduler.ChannelKind
 		up   config.UpstreamConfig
 	}
 	candidates := []summaryCandidate{{kind: spec.Kind, up: *owner}}
+	c.Header("X-Api-Proxy-Compaction-Route", "source")
 	if usePool {
+		c.Header("X-Api-Proxy-Compaction-Route", "summary_pool")
+		body, err = task.SummaryPoolBody(body)
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "INVALID_COMPACTION_REQUEST"})
+			return
+		}
+		RestoreRequestBody(c, body)
 		refs := cfg.PublicSummaryChannels()
 		candidates = nil
 		for _, ref := range refs {
@@ -231,12 +262,8 @@ func runIndependentCompactionRequest(c *gin.Context, env *config.EnvConfig, cfg 
 			}
 			up.DefaultModel, up.ModelMapping, up.ModelMappingChannels = up.Compaction.SummaryModel, nil, nil
 		}
-		if !native {
+		if !native || delegated {
 			up.EnablePreviousResponseID = false
-		}
-		c.Header("X-Api-Proxy-Compaction-Route", "source")
-		if usePool {
-			c.Header("X-Api-Proxy-Compaction-Route", "summary_pool")
 		}
 		log.Printf("[Compaction] requestId=%s source=%s target=%s kind=%s model=%s attempt=%d", RequestLogID(c), owner.ID, up.ID, candidate.kind, config.ResolveUpstreamModel(model, up), offset+1)
 		urls := BuildDefaultURLResults(up.GetAllBaseURLs())

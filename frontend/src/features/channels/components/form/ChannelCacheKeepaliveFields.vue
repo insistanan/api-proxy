@@ -3,7 +3,7 @@
     <div class="flex items-center justify-between gap-4">
       <div>
         <div class="text-base font-medium">缓存保活</div>
-        <p class="mt-1 text-sm text-muted-foreground">有会话 ID 的对话空闲一分钟后准备保活，每次基于最后一次真实请求发送。</p>
+        <p class="mt-1 text-sm text-muted-foreground">有会话 ID 的对话在请求发出后按间隔保活；一分钟空闲含在间隔内，每次基于最后一次真实请求发送。</p>
       </div>
       <UiSwitch v-model="draft.enabled" aria-label="开启缓存保活" />
     </div>
@@ -14,7 +14,7 @@
       <p class="text-xs leading-5 text-muted-foreground md:col-span-2">{{ protocolHint }}</p>
       <UiInput
         v-model="draft.intervalSeconds" type="number" min="180" max="3540" step="1" label="心跳间隔（秒）"
-        hint="最少 180 秒；默认 280 秒，即 4 分 40 秒。已知 5 分钟缓存窗口需小于 285 秒，更长间隔需要更长缓存窗口。" />
+        hint="最少 180 秒；默认 280 秒。间隔从请求发出时起算，一分钟空闲含在间隔内。Claude 默认 5 分钟缓存若等满空闲仍会错过窗口，则停止这一轮。" />
       <UiInput
         v-model="draft.maxAttempts" type="number" min="0" max="10000" step="1" label="最多发送次数"
         hint="每个会话每轮独立计算。0 表示只按持续时间限制；与时间上限任一达到即停止。Gemini 显式缓存按检查及续期轮次计算。" />
@@ -32,11 +32,11 @@
         hint="最多 2048 字节。回复仅用于检查用量，不进入真实对话；可改为“仅回复 OK。”减少输出。" />
       <UiAlert v-if="validationError" type="error" class="md:col-span-2" role="alert">{{ validationError }}</UiAlert>
       <p class="text-xs leading-5 text-muted-foreground md:col-span-2">
-        每个会话只保留最新候选，正文不落盘。全局最多 512 个会话、64 MiB 快照预算，原始正文最多 2 MiB。首次心跳等待真实请求结束并空闲满设定间隔，后续从心跳发送时刻计算；若已错过已知缓存窗口则停止。协议互转后沿用最终模型、凭据和缓存前缀。
+        每个会话只保留最新候选，正文不落盘。全局最多 512 个会话、64 MiB 快照预算，原始正文最多 2 MiB。首次心跳从请求发出后计算间隔，并等到真实请求结束后空闲满一分钟；空闲时间含在间隔内，不为赶 5 分钟窗口提前准备。后续从心跳发送时刻计算。协议互转后沿用最终模型、凭据和缓存前缀。
       </p>
     </div>
 
-    <div v-if="channelId" class="mt-4 border-t border-border pt-3">
+    <div v-if="channelId && draft.enabled" class="mt-4 border-t border-border pt-3">
       <div class="flex items-center justify-between gap-3">
         <span class="text-sm font-medium">当前保活状态</span>
         <UiButton type="button" size="small" variant="text" :loading="loading" @click="refresh">刷新</UiButton>
@@ -71,7 +71,7 @@
         </div>
         <p v-if="session.reason" class="mt-2 text-muted-foreground">{{ session.reason }}</p>
       </div>
-      <p v-if="sessions.length" class="mt-2 text-xs text-muted-foreground">每 10 秒更新。停止记录最多保留一小时；开启用量手账后，保活推理用量也会入账。停止不会撤销已经发出的请求或缩短已有缓存期限。</p>
+      <p v-if="sessions.length" class="mt-2 text-xs text-muted-foreground">每 10 秒更新。停止记录最多保留一小时；开启用量统计后，保活推理用量也会入账。停止不会撤销已经发出的请求或缩短已有缓存期限。</p>
     </div>
   </div>
 </template>
@@ -118,7 +118,11 @@ async function refresh() {
   controller?.abort()
   loading.value = false
   loadError.value = ''
-  if (!props.channelId) return
+  if (!props.channelId || !draft.value.enabled) {
+    sessions.value = []
+    capacityRejections.value = 0
+    return
+  }
   const current = new AbortController()
   controller = current
   loading.value = true
@@ -154,7 +158,7 @@ async function stopSession(sessionId = '') {
   }
 }
 
-watch(() => props.channelId, () => {
+watch([() => props.channelId, () => draft.value.enabled], () => {
   stopController?.abort()
   stopping.value = false
   stopError.value = ''

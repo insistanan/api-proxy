@@ -200,9 +200,10 @@ func TestKeepalive_SameChannelSessionsKeepSeparateBodiesCountersAndIdleTimes(t *
 	oldA.Capture(source("conv-A", "old-A", &readsA))
 	turnB := m.Begin("session-B")
 	turnB.Capture(source("conv-B", "request-B", &readsB))
-	finishReal(m.Begin("session-A"), source("conv-A", "latest-A", &readsA))
 	turnB.Result("request-B", true, &types.Usage{InputTokens: 10, CacheReadInputTokens: 1000})
 	turnB.End()
+	*now = started.Add(20 * time.Second)
+	finishReal(m.Begin("session-A"), source("conv-A", "latest-A", &readsA))
 	*now = started.Add(time.Minute)
 	runDue(t, m)
 	require.Zero(t, readsA, "A 仍有真实请求在途，不能提前准备")
@@ -214,7 +215,7 @@ func TestKeepalive_SameChannelSessionsKeepSeparateBodiesCountersAndIdleTimes(t *
 	runDue(t, m)
 	require.Equal(t, 1, readsA)
 	require.Equal(t, "latest-A", m.entries["session-A"].snapshot.source.AttemptID)
-	require.Equal(t, started.Add(360*time.Second).UnixMilli(), m.entries["session-A"].status.NextAt)
+	require.Equal(t, started.Add(300*time.Second).UnixMilli(), m.entries["session-A"].status.NextAt)
 	require.Equal(t, started.Add(280*time.Second).UnixMilli(), m.entries["session-B"].status.NextAt)
 	sent := map[string][]string{}
 	m.send = func(_ context.Context, s *snapshot) sendResult {

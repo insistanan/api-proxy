@@ -450,14 +450,30 @@ func GetChannelDashboard(cfgManager *config.ConfigManager, sch *scheduler.Channe
 			recentActivity = append(recentActivity, metricsManager.GetRecentActivityMultiURL(i, upstream.GetAllBaseURLs(), upstream.APIKeys))
 		}
 
-		// 返回合并数据
-		c.JSON(200, gin.H{
+		dashboard := gin.H{
 			"channels":       channels,
 			"loadBalance":    loadBalance,
 			"metrics":        metricsResult,
 			"stats":          stats,
 			"recentActivity": recentActivity,
-		})
+		}
+		if config.IsConversationChannelKind(string(kind)) {
+			// 本协议复用 recentActivity，其他协议用全局唯一的渠道 ID，避免相同索引串线。
+			foreign := make(map[string]*metrics.ChannelRecentActivity)
+			for _, ref := range cfgManager.OtherPublicPoolChannels(string(kind)) {
+				manager := sch.MetricsManager(scheduler.ChannelKind(ref.Kind))
+				if manager == nil {
+					c.JSON(500, gin.H{"error": fmt.Sprintf("公共池渠道 %q 的 %s 指标未初始化", ref.Upstream.Name, ref.Kind)})
+					return
+				}
+				a := manager.GetRecentActivityMultiURL(ref.Index, ref.Upstream.GetAllBaseURLs(), ref.Upstream.APIKeys)
+				if a.RPM > 0 {
+					foreign[ref.Upstream.ID] = a
+				}
+			}
+			dashboard["otherPoolActivity"] = foreign
+		}
+		c.JSON(200, dashboard)
 	}
 }
 

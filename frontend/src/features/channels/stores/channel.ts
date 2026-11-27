@@ -1,13 +1,14 @@
 import { defineStore } from 'pinia'
 import { ref, shallowRef, computed, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { api, ApiError, API_TABS, channelApiByType, type ApiTab, type Channel, type ChannelsResponse, type ChannelMetrics, type ChannelDashboardResponse, type VisionChannel } from '@/api'
+import { api, ApiError, API_TABS, channelApiByType, type ApiTab, type Channel, type ChannelsResponse, type ChannelMetrics, type ChannelRecentActivity, type ChannelDashboardResponse, type VisionChannel } from '@/api'
 import type { ChannelPool } from '@/types/channel'
 
 // Dashboard 是只读响应快照，整体替换；不为大量统计段创建深层响应式代理。
 interface DashboardCache {
   metrics: ChannelMetrics[]
   recentActivity: ChannelDashboardResponse['recentActivity'] | undefined
+  otherPoolActivity?: ChannelDashboardResponse['otherPoolActivity']
 }
 
 const perTab = <T>(create: () => T) =>
@@ -76,6 +77,16 @@ export const useChannelStore = defineStore('channel', () => {
   // 根据当前 Tab 返回对应的 Dashboard 数据（独立缓存，避免切换闪烁）
   const currentDashboardMetrics = computed(() => dashboardCache.value[activeTab.value].metrics)
   const currentDashboardRecentActivity = computed(() => dashboardCache.value[activeTab.value].recentActivity)
+  const poolActivityByID = computed(() => {
+    const snapshot = dashboardCache.value[activeTab.value]
+    const activity = new Map<string, ChannelRecentActivity>(Object.entries(snapshot.otherPoolActivity ?? {}))
+    const local = new Map((snapshot.recentActivity ?? []).map(a => [a.channelIndex, a]))
+    for (const channel of currentChannelsData.value.channels) {
+      const a = local.get(channel.index)
+      if (channel.id && channel.excludeFromConversation && a && a.rpm > 0) activity.set(channel.id, a)
+    }
+    return activity
+  })
 
   // 活跃渠道数（仅 active 状态）
   const activeChannelCount = computed(() => {
@@ -169,7 +180,7 @@ export const useChannelStore = defineStore('channel', () => {
         // shallowRef 必须替换根对象；其余协议继续复用各自快照。
         dashboardCache.value = {
           ...dashboardCache.value,
-          [tab]: { metrics: dashboard.metrics, recentActivity: dashboard.recentActivity }
+          [tab]: { metrics: dashboard.metrics, recentActivity: dashboard.recentActivity, otherPoolActivity: dashboard.otherPoolActivity }
         }
 
         lastRefreshSuccess.value = true
@@ -373,6 +384,7 @@ export const useChannelStore = defineStore('channel', () => {
     currentChannelsData,
     currentDashboardMetrics,
     currentDashboardRecentActivity,
+    poolActivityByID,
     activeChannelCount,
     failoverChannelCount,
 

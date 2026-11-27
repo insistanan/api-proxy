@@ -161,7 +161,7 @@
           {{ protocolLabel(channel.kind) }}
         </UiBadge>
         <span class="text-xs text-muted-foreground">{{ channelServiceLabel(channel.kind ?? props.channelType, channel.serviceType) }}</span>
-        <span class="flex-1" ></span>
+        <PoolChannelActivity :activity="channel.id ? channelStore.poolActivityByID.get(channel.id) : undefined" />
         <UiBadge size="x-small" variant="outlined">
           <UiIcon start size="x-small">mdi-key</UiIcon>{{ channel.apiKeys?.length || 0 }}
         </UiBadge>
@@ -207,7 +207,7 @@
         </UiBadge>
         <span class="text-xs text-muted-foreground">{{ channelServiceLabel(channel.kind ?? props.channelType, channel.serviceType) }}</span>
         <span class="text-xs text-muted-foreground truncate">{{ channel.compaction?.summaryModel }}</span>
-        <span class="flex-1"></span>
+        <PoolChannelActivity :activity="channel.id ? channelStore.poolActivityByID.get(channel.id) : undefined" />
         <UiButton size="x-small" variant="text" @click="emit('edit', channel)">配置</UiButton>
         <UiButton size="x-small" color="error" variant="text" @click="emit('delete', channel.index, channel.kind)">删除</UiButton>
       </div>
@@ -254,6 +254,7 @@ import draggable from 'vuedraggable'
 import { api, ApiError, type Channel, type ChannelPool, type ChannelDeletionImpact, type VisionChannel } from '@/api'
 import { deletionImpactWarning } from '@/features/channels/utils/deletionImpact'
 import ChannelStatusBadge from '@/features/channels/components/dashboard/ChannelStatusBadge.vue'
+import PoolChannelActivity from '@/features/channels/components/dashboard/PoolChannelActivity.vue'
 import ChannelWebsiteLink from '@/features/channels/components/dashboard/ChannelWebsiteLink.vue'
 import { channelServiceLabel } from '@/features/channels/utils/imagesChannelProtocol'
 import { API_TAB_LABELS, isConversationProtocol, type ApiTab } from '@/features/channels/services/channel-api'

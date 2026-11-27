@@ -229,9 +229,6 @@ func applyCompatibilityRetryResult(
 		if upstreamcontrol.IsLocalError(retryResult.Err) {
 			finishRetryContentSafety(retryResult.Err)
 			abort := newUpstreamAttemptResult(false, "", 0, nil, nil, retryResult.Err).withHealth(channelHealthNeutral)
-			if errors.Is(retryResult.Err, upstreamcontrol.ErrBudget) {
-				abort = abort.withAbortFailover()
-			}
 			return resp, respBodyBytes, retrySucceeded, &abort
 		}
 		if isClientSideError(retryResult.Err) {

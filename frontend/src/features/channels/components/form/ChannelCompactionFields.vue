@@ -32,14 +32,17 @@
       </template>
 
       <template v-else>
-        <UiSwitch v-model="model.summaryPool" label="把独立文本摘要交给文本摘要池" />
+        <UiSwitch v-model="model.summaryPool" label="把上下文压缩交给文本摘要池" />
         <template v-if="model.summaryPool">
           <p class="text-sm text-muted-foreground">
             默认识别带请求头 <code>X-Api-Proxy-Task: compact</code> 的纯文本摘要请求；按摘要池顺序尝试，池为空或全部失败时直接报错，不回退主模型。
           </p>
           <UiSwitch v-model="model.detectClientPrompts" label="自动识别客户端压缩摘要请求" />
           <p class="text-sm text-muted-foreground">
-            无须改请求头，自动识别 OpenCode、pi 等客户端发出的纯文本历史压缩请求（需满足无工具调用、系统提示词明确为对话摘要任务）；普通聊天里的“总结一下”不会误触发。
+            可识别 OpenCode、pi 的独立文本摘要，以及 Codex 本地 /compact 的默认交接提示。Codex 历史中的文本和已完成的文本工具调用可交给摘要池。
+          </p>
+          <p class="text-sm text-muted-foreground">
+            Codex 的 <code>/responses/compact</code> 和 <code>compaction_trigger</code> 同样交给摘要池。网关保存摘要引用，续聊时自动展开为文本；无法读取的厂商密文、上游托管历史和未解释图片会明确报错。
           </p>
         </template>
       </template>

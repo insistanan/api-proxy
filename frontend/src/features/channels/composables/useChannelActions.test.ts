@@ -21,6 +21,21 @@ const deferred = <T>() => {
   return { promise, resolve, reject }
 }
 
+it('公共池按稳定渠道 ID 展示同索引的跨协议流量，下一次快照移除已过期的柱子', async () => {
+  const store = useChannelStore()
+  const local = { ...channel, excludeFromConversation: true, visionCapable: true }
+  const view = dashboard([local])
+  const activity = { channelIndex: 0, segments: [], rpm: 1, tpm: 0 }
+  vi.spyOn(api, 'getChannelDashboard')
+    .mockResolvedValueOnce({ ...view, recentActivity: [activity], otherPoolActivity: { summary: { ...activity, rpm: 2 } } })
+    .mockResolvedValueOnce({ ...view, recentActivity: [activity], otherPoolActivity: {} })
+  await store.refreshChannels()
+  expect(store.poolActivityByID.get('stable')?.rpm).toBe(1)
+  expect(store.poolActivityByID.get('summary')?.rpm).toBe(2)
+  await store.refreshChannels()
+  expect(store.poolActivityByID.has('summary')).toBe(false)
+})
+
 beforeEach(() => { setActivePinia(createPinia()) })
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
 

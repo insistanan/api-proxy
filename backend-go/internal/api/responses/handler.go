@@ -40,6 +40,17 @@ func Handler(
 	channelScheduler *scheduler.ChannelScheduler,
 	contentSafetyPipelines ...*pipeline.Pipeline,
 ) gin.HandlerFunc {
+	return responsesHandler(envCfg, cfgManager, sessionManager, channelScheduler, false, contentSafetyPipelines...)
+}
+
+func responsesHandler(
+	envCfg *config.EnvConfig,
+	cfgManager *config.ConfigManager,
+	sessionManager *session.SessionManager,
+	channelScheduler *scheduler.ChannelScheduler,
+	compact bool,
+	contentSafetyPipelines ...*pipeline.Pipeline,
+) gin.HandlerFunc {
 	contentSafetyPipeline := pipeline.ResolveContentSafetyPipeline(cfgManager, contentSafetyPipelines...)
 	provider := &providers.ResponsesProvider{SessionManager: sessionManager}
 	if sessionManager != nil && channelScheduler != nil {
@@ -61,7 +72,7 @@ func Handler(
 					c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("解析 Responses 请求失败: %v", err)})
 					return "", false, nil, false
 				}
-				if _, err := parseInputToItems(responsesReq.Input); err != nil {
+				if _, err := parseInputToItems(responsesReq.Input); err != nil && !(compact && responsesReq.Input == nil && responsesReq.PreviousResponseID != "") {
 					c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("解析 Responses input 失败: %v", err)})
 					return responsesReq.Model, false, nil, false
 				}
@@ -96,6 +107,22 @@ func Handler(
 			conversationID, _ := conversationValue.(string)
 			return handleSuccess(c, resp, provider, up.ServiceType, envCfg, sessionManager, startTime, &responsesReq, body, channelScheduler, conversationID)
 		},
+	}
+	spec.PrepareRequest = func(c *gin.Context, body []byte) ([]byte, error) {
+		return expandCompactionReferences(c, envCfg, sessionManager, body)
+	}
+	summarySpec := spec
+	spec.PrepareCompaction = func(c *gin.Context, body []byte, conversationID string) (proxycore.ProtocolSpec, []byte, error) {
+		return prepareSummaryCompaction(c, envCfg, sessionManager, summarySpec, body, conversationID, compact)
+	}
+	if compact {
+		spec.BuildUpstreamRequest = func(c *gin.Context, up *config.UpstreamConfig, apiKey string, body []byte) (*http.Request, error) {
+			return buildCompactRequest(c, up, apiKey, body, cfgManager, sessionManager, c.GetString(upstreamreq.ContextKeyConversationUserID))
+		}
+		spec.HandleSuccess = func(c *gin.Context, resp *http.Response, up *config.UpstreamConfig, apiKey string, body []byte, startTime time.Time) (*types.Usage, error) {
+			defer resp.Body.Close()
+			return finishCompactResponse(c, resp, body, sessionManager, channelScheduler, c.GetString(upstreamreq.ContextKeyConversationUserID))
+		}
 	}
 	return gin.HandlerFunc(func(c *gin.Context) {
 		defer closeResponsesTurn(c)

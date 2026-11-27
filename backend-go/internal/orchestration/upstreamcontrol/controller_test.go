@@ -180,15 +180,15 @@ func TestCancelAndGrantRaceDoesNotLeak(t *testing.T) {
 	}
 }
 
-// 辅助上下文：同一请求的多个候选共享总预算；后台准入只使用空闲名额且不排队。
-func TestAuxiliaryAdmissionSharesBudgetAndYieldsToForeground(t *testing.T) {
-	t.Run("预算跨候选共享", func(t *testing.T) {
+// 同一请求跨候选累计发送次数，后台准入只使用空闲名额且不排队。
+func TestAuxiliaryAdmissionSharesScopeAndYieldsToForeground(t *testing.T) {
+	t.Run("跨候选超过十二次仍可发送", func(t *testing.T) {
 		first := NewIdentity("https://example.com", "openai", "first-key")
 		second := NewIdentity("https://example.com", "responses", "second-key")
 		c := NewController()
 		c.Reconcile(map[Identity]int{first: 1, second: 1})
 		ctx := WithScope(context.Background())
-		for i := range MaxAttempts {
+		for i := range 24 {
 			id := first
 			if i%2 == 1 {
 				id = second
@@ -199,8 +199,6 @@ func TestAuxiliaryAdmissionSharesBudgetAndYieldsToForeground(t *testing.T) {
 			require.Equal(t, i+1, attempts)
 			lease.Release()
 		}
-		_, _, _, err := AcquireRequest(WithCandidate(ctx, c, first, false))
-		require.ErrorIs(t, err, ErrBudget)
 	})
 	t.Run("后台只用空闲名额", func(t *testing.T) {
 		c := NewController()

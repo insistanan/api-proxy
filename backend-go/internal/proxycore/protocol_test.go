@@ -26,7 +26,7 @@ import (
 )
 
 // runProxyTestEnv 提供 RunProxyRequest 特征测试所需的最小运行环境。
-// 只装配 messages 一种渠道类型，其余协议管理器保持 nil。
+// 默认只装配 Messages，跨协议场景补入实际使用的指标管理器。
 type runProxyTestEnv struct {
 	envCfg           *config.EnvConfig
 	cfgManager       *config.ConfigManager
@@ -268,7 +268,7 @@ func TestRunProxyRequestTracksBranchesWithinOneConversation(t *testing.T) {
 	}
 }
 
-func newRunProxyTestEnv(t *testing.T) *runProxyTestEnv {
+func newRunProxyTestEnv(t *testing.T, extraKinds ...scheduler.ChannelKind) *runProxyTestEnv {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 
@@ -278,10 +278,11 @@ func newRunProxyTestEnv(t *testing.T) *runProxyTestEnv {
 	}
 	t.Cleanup(func() { _ = cfgManager.Close() })
 
-	metricsManager := metrics.NewMetricsManager()
-	t.Cleanup(func() { metricsManager.Stop() })
-
-	channelScheduler := scheduler.NewChannelScheduler(cfgManager, map[scheduler.ChannelKind]*metrics.MetricsManager{scheduler.ChannelKindMessages: metricsManager}, nil, nil)
+	managers := map[scheduler.ChannelKind]*metrics.MetricsManager{scheduler.ChannelKindMessages: metrics.NewMetricsManager()}
+	for _, kind := range extraKinds {
+		managers[kind] = metrics.NewMetricsManager()
+	}
+	channelScheduler := scheduler.NewChannelScheduler(cfgManager, managers, nil, nil)
 	t.Cleanup(func() { channelScheduler.Stop() })
 
 	return &runProxyTestEnv{

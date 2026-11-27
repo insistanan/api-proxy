@@ -95,10 +95,12 @@ func commitResponsesTurn(c *gin.Context, manager *session.SessionManager, reques
 	turn := value.(*session.Turn)
 	ctx := c.Request.Context()
 	if delivered {
-		ctx = context.WithoutCancel(ctx)
+		// 只有已交付工具后的收尾脱离请求取消，并设置独立上限。
+		// 正常提交沿用请求 Context，避免长历史编码与锁等待耗尽额外的 10 秒预算。
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
 	}
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
 	replace := compact || c.GetBool(upstreamreq.ContextKeyResponsesHistoryBoundary)
 	if err := turn.Commit(ctx, items, tokens, visionmedia.DetectImageContent(body), responseID, owner, replace); err != nil {
 		return &sessionCommitError{Err: fmt.Errorf("保存 Responses 历史失败: %w", err)}

@@ -133,7 +133,7 @@ func (a UpstreamAttempt) tryWithAllKeys() UpstreamAttemptResult {
 				if req != nil && req.Body != nil {
 					_ = req.Body.Close()
 				}
-				finishAttempt(c, logCtx, upstream, apiType, requestLogID, currentBaseURL, apiKey, "failed", http.StatusServiceUnavailable, false, attemptStart, "local_admission", err.Error(), !errors.Is(err, upstreamcontrol.ErrBudget), isStream, nil)
+				finishAttempt(c, logCtx, upstream, apiType, requestLogID, currentBaseURL, apiKey, "failed", http.StatusServiceUnavailable, false, attemptStart, "local_admission", err.Error(), true, isStream, nil)
 				if skipLocalAdmissionCandidate(err, &failoverState, retryState, apiKey) {
 					continue
 				}
@@ -221,7 +221,7 @@ func (a UpstreamAttempt) tryWithAllKeys() UpstreamAttemptResult {
 			if err != nil {
 				if upstreamcontrol.IsLocalError(err) {
 					lifecycle.finalizeNeutral()
-					finishAttempt(c, logCtx, upstream, apiType, requestLogID, currentBaseURL, apiKey, "failed", http.StatusServiceUnavailable, false, attemptStart, "local_admission", err.Error(), !errors.Is(err, upstreamcontrol.ErrBudget), isStream, nil)
+					finishAttempt(c, logCtx, upstream, apiType, requestLogID, currentBaseURL, apiKey, "failed", http.StatusServiceUnavailable, false, attemptStart, "local_admission", err.Error(), true, isStream, nil)
 					if skipLocalAdmissionCandidate(err, &failoverState, retryState, apiKey) {
 						continue
 					}

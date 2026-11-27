@@ -34,13 +34,12 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, useId } from 'vue'
 import { useTheme } from '@/shared/theme'
 import type { ActivityBar } from '@/features/channels/composables/useChannelActivity'
-import type { ApiTab } from '@/api'
 
 // 波形单独接收稳定的派生数组，指标、弹窗和延迟检查不再重新构建其 SVG 子树。
-const props = defineProps<{ bars: ActivityBar[]; channelId: number; channelType: ApiTab }>()
+const props = defineProps<{ bars: ActivityBar[] }>()
 const theme = useTheme()
 // 只有使用端点装饰的主题才创建额外节点，其他主题仍保持每段一个矩形。
 const decoratedBars = computed(() => ['pop', 'forest'].includes(theme.settings.palette)
@@ -50,7 +49,9 @@ const gradients = computed(() => {
   const colors = new Map(props.bars.map(bar => [bar.gradientKey, bar.color]))
   return Array.from(colors, ([key, color]) => ({ key, color }))
 })
-const gradientID = (key: string) => `gradient-${props.channelType}-${props.channelId}-${key}`
+// 同一个渠道可以同时出现在摘要池和图片理解池，两份 SVG 不能共用渐变 ID。
+const chartId = useId()
+const gradientID = (key: string) => `gradient-${chartId}-${key}`
 </script>
 
 <style scoped>

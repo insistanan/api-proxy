@@ -113,7 +113,7 @@ func (step candidateAttempt) finishRetryPreparation(preparationErr error) {
 	}
 	if upstreamcontrol.IsLocalError(preparationErr) {
 		lifecycle.finalizeNeutral()
-		finishAttempt(c, logCtx, upstream, apiType, requestLogID, currentBaseURL, apiKey, "failed", http.StatusServiceUnavailable, false, attemptStart, "local_admission", preparationErr.Error(), !errors.Is(preparationErr, upstreamcontrol.ErrBudget), isStream, nil)
+		finishAttempt(c, logCtx, upstream, apiType, requestLogID, currentBaseURL, apiKey, "failed", http.StatusServiceUnavailable, false, attemptStart, "local_admission", preparationErr.Error(), true, isStream, nil)
 		return
 	}
 	if isClientSideError(preparationErr) {

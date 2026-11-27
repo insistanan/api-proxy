@@ -73,6 +73,9 @@ func DetectCompaction(protocol, path, task string, body []byte) (CompactionReque
 	if r.Kind != "" {
 		return r, nil
 	}
+	if protocol == "responses" && isCodexCheckpoint(root, items) {
+		return CompactionRequest{Kind: "summary", Evidence: codexCheckpointEvidence}, nil
+	}
 	if task == "compact" {
 		if err := validateTextSummary(protocol, root); err != nil {
 			return r, err
@@ -417,13 +420,23 @@ func validateSummaryContent(protocol string, raw json.RawMessage) error {
 	}
 	for _, block := range blocks {
 		var typ string
-		_ = json.Unmarshal(block["type"], &typ)
+		if rawType, exists := block["type"]; exists && json.Unmarshal(rawType, &typ) != nil {
+			return fmt.Errorf("摘要内容块 type 必须是字符串")
+		}
 		if typ != "text" && typ != "input_text" && !(protocol == "gemini" && typ == "") {
 			return fmt.Errorf("独立摘要不允许图片、工具或不透明块")
 		}
-		for key := range block {
-			if key != "type" && key != "text" && key != "cache_control" {
-				return fmt.Errorf("独立摘要文本包含不支持的字段 %s", key)
+		// 文本扩展字段不影响摘要分类；签名和 Gemini 无 type 的非文本载荷需单独识别。
+		for _, key := range []string{"signature", "thoughtSignature", "thought_signature", "encrypted_content"} {
+			if value := block[key]; len(value) > 0 && string(value) != "null" {
+				return fmt.Errorf("独立摘要不能携带签名或不透明内容 %s", key)
+			}
+		}
+		if protocol == "gemini" {
+			for _, key := range []string{"inlineData", "fileData", "functionCall", "functionResponse", "executableCode", "codeExecutionResult"} {
+				if value := block[key]; len(value) > 0 && string(value) != "null" {
+					return fmt.Errorf("独立摘要不能携带非文本内容 %s", key)
+				}
 			}
 		}
 		if len(block["text"]) == 0 || block["text"][0] != '"' || json.Unmarshal(block["text"], &plain) != nil {

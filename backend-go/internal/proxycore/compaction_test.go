@@ -18,7 +18,7 @@ import (
 )
 
 func TestSummaryPoolKeepsMainConversationAndDoesNotFallback(t *testing.T) {
-	env := newRunProxyTestEnv(t)
+	env := newRunProxyTestEnv(t, scheduler.ChannelKindResponses)
 	registry := conversation.NewRegistry()
 	t.Cleanup(func() { registry.Stop() })
 	env.channelScheduler.SetConversationRegistry(registry)
@@ -75,6 +75,10 @@ func TestSummaryPoolKeepsMainConversationAndDoesNotFallback(t *testing.T) {
 	require.Equal(t, 200, response.Code, response.Body.String())
 	require.Equal(t, "summary_pool", response.Header().Get("X-Api-Proxy-Compaction-Route"))
 	require.Equal(t, []string{"small-key", "cross-key"}, small.receivedKeys())
+	cross := env.channelScheduler.MetricsManager(scheduler.ChannelKindResponses).GetRecentActivityMultiURL(0, []string{small.URL()}, []string{"cross-key"})
+	entry := env.channelScheduler.MetricsManager(scheduler.ChannelKindMessages).GetRecentActivityMultiURL(0, []string{small.URL()}, []string{"cross-key"})
+	require.Positive(t, cross.RPM, "摘要流量必须出现在实际渠道所属的协议")
+	require.Zero(t, entry.RPM, "入口协议同索引的渠道不能收到摘要流量")
 	_, err = env.cfgManager.UpdateChannel("responses", 0, config.UpstreamUpdate{Status: &status})
 	require.NoError(t, err)
 	response = invoke("compact")

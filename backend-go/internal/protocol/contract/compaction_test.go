@@ -2,8 +2,39 @@ package contract
 
 import (
 	"encoding/json"
+	"fmt"
 	"testing"
 )
+
+func TestCodexCheckpoint_RequiresPortableHistoryAndExplicitFinalPrompt(t *testing.T) {
+	last, err := json.Marshal(codexCheckpointPrompt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ name, extra, history, finalRole, finalText, want string }{
+		{"本地文本", `"tool_choice":"auto","tools":[],`, `{"role":"assistant","content":[{"type":"output_text","text":"进展"}]}`, "user", string(last), "summary"},
+		{"可见推理", "", `{"type":"reasoning","summary":[{"type":"summary_text","text":"进展"}]}`, "user", string(last), "summary"},
+		{"旧会话引用", `"previous_response_id":"old",`, `{"role":"user","content":"历史"}`, "user", string(last), ""},
+		{"仍有工具定义", `"tools":[{"type":"function","name":"read"}],`, `{"role":"user","content":"历史"}`, "user", string(last), ""},
+		{"工具尚无结果", "", `{"type":"function_call","name":"read","call_id":"a","arguments":"{}"}`, "user", string(last), ""},
+		{"结果没有调用", "", `{"type":"function_call_output","call_id":"a","output":"结果"}`, "user", string(last), ""},
+		{"历史图片", "", `{"role":"user","content":[{"type":"input_image","image_url":"https://example.invalid/image"}]}`, "user", string(last), ""},
+		{"推理密文", "", `{"type":"reasoning","summary":[],"encrypted_content":"opaque"}`, "user", string(last), ""},
+		{"消息签名", "", `{"role":"assistant","content":"进展","signature":"signed"}`, "user", string(last), ""},
+		{"模板出现在历史中", "", `{"role":"user","content":` + string(last) + `}`, "user", `"继续"`, ""},
+		{"普通交接请求", "", `{"role":"user","content":"历史"}`, "user", `"Create a handoff summary"`, ""},
+		{"模板出现在助手回复", "", `{"role":"user","content":"历史"}`, "assistant", string(last), ""},
+		{"原生触发项优先", "", `{"type":"compaction_trigger"}`, "user", string(last), "native"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := fmt.Sprintf(`{%s"input":[%s,{"role":%q,"content":%s}]}`, tc.extra, tc.history, tc.finalRole, tc.finalText)
+			got, err := DetectCompaction("responses", "/v1/responses", "", []byte(body))
+			if err != nil || got.Kind != tc.want {
+				t.Fatalf("压缩分类=%+v，错误=%v，期望=%q", got, err, tc.want)
+			}
+		})
+	}
+}
 
 func TestCompactionClassification(t *testing.T) {
 	for _, tc := range []struct {
@@ -19,9 +50,18 @@ func TestCompactionClassification(t *testing.T) {
 		{"普通总结", "messages", "/v1/messages", "", `{"messages":[{"role":"user","content":"请总结 compaction_trigger"}]}`, "", false},
 		{"显式文本摘要", "chat", "/v1/chat/completions", "compact", `{"messages":[{"role":"system","content":"总结"},{"role":"user","content":"历史"}]}`, "summary", false},
 		{"Gemini文本", "gemini", "/v1beta/models/a:generateContent", "compact", `{"contents":[{"role":"user","parts":[{"text":"历史"}]}]}`, "summary", false},
+		{"文本扩展字段", "messages", "/v1/messages", "compact", `{"system":[{"type":"text","text":"总结","metadata":{"source":"client"}}],"messages":[{"role":"user","content":[{"type":"text","text":"历史","annotations":[{"label":"资料"}],"future_extension":{"enabled":true}}]}]}`, "summary", false},
+		{"Responses文本扩展字段", "responses", "/v1/responses", "compact", `{"input":[{"role":"user","content":[{"type":"input_text","text":"历史","metadata":{"source":"client"}}]}]}`, "summary", false},
+		{"Gemini文本扩展字段", "gemini", "/v1beta/models/a:generateContent", "compact", `{"systemInstruction":{"parts":[{"text":"总结","metadata":{"source":"client"}}]},"contents":[{"role":"user","parts":[{"text":"历史","future_extension":true}]}]}`, "summary", false},
+		{"拒绝非字符串类型", "gemini", "/v1beta/models/a:generateContent", "compact", `{"contents":[{"role":"user","parts":[{"type":123,"text":"历史"}]}]}`, "", true},
+		{"拒绝非字符串文本", "messages", "/v1/messages", "compact", `{"messages":[{"role":"user","content":[{"type":"text","text":null}]}]}`, "", true},
+		{"拒绝图片块", "messages", "/v1/messages", "compact", `{"messages":[{"role":"user","content":[{"type":"image","text":"历史"}]}]}`, "", true},
+		{"拒绝Gemini混合图片", "gemini", "/v1beta/models/a:generateContent", "compact", `{"contents":[{"role":"user","parts":[{"text":"历史","inlineData":{"mimeType":"image/png","data":"AA=="}}]}]}`, "", true},
+		{"拒绝Gemini混合工具", "gemini", "/v1beta/models/a:generateContent", "compact", `{"contents":[{"role":"user","parts":[{"text":"历史","functionCall":{"name":"read","args":{}}}]}]}`, "", true},
 		{"拒绝工具续轮", "chat", "/v1/chat/completions", "compact", `{"messages":[{"role":"tool","content":"result"}]}`, "", true},
 		{"拒绝有状态引用", "responses", "/v1/responses", "compact", `{"input":"历史","previous_response_id":"resp-x"}`, "", true},
 		{"拒绝签名part", "gemini", "/v1beta/models/a:generateContent", "compact", `{"contents":[{"role":"user","parts":[{"text":"历史","thoughtSignature":"opaque"}]}]}`, "", true},
+		{"拒绝兼容签名part", "gemini", "/v1beta/models/a:generateContent", "compact", `{"contents":[{"role":"user","parts":[{"text":"历史","thought_signature":"opaque"}]}]}`, "", true},
 		{"拒绝工具定义", "messages", "/v1/messages", "compact", `{"tools":[{"name":"exec"}],"messages":[{"role":"user","content":"历史"}]}`, "", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

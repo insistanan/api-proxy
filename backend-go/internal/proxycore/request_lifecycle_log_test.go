@@ -74,7 +74,7 @@ func TestSingleModelCancelledAttemptDoesNotSelectKey(t *testing.T) {
 }
 
 func TestUnavailableCombinationRotatesWithinChannel(t *testing.T) {
-	for _, mode := range []string{"其他Key", "其他URL", "全部不可用", "预算耗尽"} {
+	for _, mode := range []string{"其他Key", "其他URL", "全部不可用", "多次发送后轮转"} {
 		t.Run(mode, func(t *testing.T) {
 			h := newCompatRetryHarness(t)
 			var sent atomic.Int32
@@ -105,9 +105,9 @@ func TestUnavailableCombinationRotatesWithinChannel(t *testing.T) {
 				rules = map[upstreamcontrol.Identity]int{}
 			}
 			candidate.Controller.Reconcile(rules)
-			if mode == "预算耗尽" {
+			if mode == "多次发送后轮转" {
 				budgetCtx := h.cfgManager.UpstreamRequestContext(scope, available, key)
-				for range upstreamcontrol.MaxAttempts {
+				for range 24 {
 					lease, _, _, err := upstreamcontrol.AcquireRequest(budgetCtx)
 					require.NoError(t, err)
 					lease.Release()
@@ -140,12 +140,8 @@ func TestUnavailableCombinationRotatesWithinChannel(t *testing.T) {
 					return nil, err
 				},
 			}).TryWithModelMappingFailover()
-			if mode == "全部不可用" || mode == "预算耗尽" {
+			if mode == "全部不可用" {
 				want := upstreamcontrol.ErrRemoved
-				if mode == "预算耗尽" {
-					want = upstreamcontrol.ErrBudget
-					require.Equal(t, 1, selected)
-				}
 				require.ErrorIs(t, result.LastError, want)
 				require.True(t, result.Handled)
 				require.Equal(t, channelHealthNeutral, result.Health)

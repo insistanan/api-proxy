@@ -7,7 +7,7 @@ import (
 )
 
 // commit 将正文、版本、response 归属及 registry 别名放入同一事务。
-func (s *sqliteStore) commit(ctx context.Context, next *Session, messages []byte, expected int64, replace bool, responseID, owner, alias string) error {
+func (s *sqliteStore) commit(ctx context.Context, next *Session, messages []byte, expected int64, replace bool, responseID, owner, alias string, compaction ...*CompactionReference) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -41,6 +41,19 @@ func (s *sqliteStore) commit(ctx context.Context, next *Session, messages []byte
 			return err
 		}
 	}
+	for _, ref := range compaction {
+		if ref == nil || ref.ID != responseID || ref.Scope == "" || len(ref.Items) == 0 {
+			return fmt.Errorf("摘要引用缺少有效身份或正文")
+		}
+		content, err := json.Marshal(ref.Items)
+		if err != nil {
+			return fmt.Errorf("序列化摘要引用失败: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO response_compactions(id,session_id,scope,items_json) VALUES (?,?,?,?)`,
+			ref.ID, committed.ID, ref.Scope, string(content)); err != nil {
+			return fmt.Errorf("保存摘要引用失败: %w", err)
+		}
+	}
 	boundary, err := json.Marshal(boundaryOf(&committed))
 	if err != nil {
 		return err
@@ -60,11 +73,12 @@ func (s *sqliteStore) commit(ctx context.Context, next *Session, messages []byte
 	}
 	if replace {
 		if alias != "" {
-			if _, err = tx.ExecContext(ctx, `DELETE FROM conversation_aliases WHERE alias_key IN (SELECT alias_key FROM response_session_mappings WHERE session_id=? AND response_id!=?)`, committed.ID, responseID); err != nil {
+			if _, err = tx.ExecContext(ctx, `DELETE FROM conversation_aliases WHERE alias_key IN (SELECT alias_key FROM response_session_mappings WHERE session_id=? AND response_id!=? AND response_id NOT IN (SELECT id FROM response_compactions))`, committed.ID, responseID); err != nil {
 				return err
 			}
 		}
-		if _, err = tx.ExecContext(ctx, `DELETE FROM response_session_mappings WHERE session_id=? AND response_id!=?`, committed.ID, responseID); err != nil {
+		// 本地摘要引用仍可重放旧分支，保留其历史边界和会话别名直到所属会话被清理。
+		if _, err = tx.ExecContext(ctx, `DELETE FROM response_session_mappings WHERE session_id=? AND response_id!=? AND response_id NOT IN (SELECT id FROM response_compactions)`, committed.ID, responseID); err != nil {
 			return err
 		}
 	}

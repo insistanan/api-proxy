@@ -189,6 +189,19 @@ func (s *Service) BeginProtocolControl(ctx context.Context, kind, conversation, 
 	return s.begin(ctx, kind, conversation, requestID, body, "", true)
 }
 
+// BeginSummaryControl 保留主会话锁及来源，摘要资料已展开成独立文本，可交给公共池执行。
+func (s *Service) BeginSummaryControl(ctx context.Context, kind, conversation, requestID string, body []byte) (context.Context, func(), error) {
+	ctx, release, err := s.begin(ctx, kind, conversation, requestID, body, "", true)
+	if err != nil {
+		return ctx, release, err
+	}
+	if turn := TurnFrom(ctx); turn != nil {
+		turn.strict = false
+		turn.event.Decision.PoolID = ""
+	}
+	return scheduler.WithPoolConstraint(ctx, scheduler.PoolConstraint{}), release, nil
+}
+
 func (s *Service) begin(ctx context.Context, kind, conversation, requestID string, body []byte, manualPool string, control bool) (context.Context, func(), error) {
 	ctx = WithProtocol(ctx, kind)
 	cfg := s.Cfg.GetIntentRouting(kind)

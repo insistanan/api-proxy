@@ -42,11 +42,16 @@ func (cfg *Config) conversationSlice(kind string) ([]UpstreamConfig, bool) {
 	return *cs.upstreams, true
 }
 
-// publicVisionChannels 返回四个会话切片中未删除的公用纯图片理解渠道。
-func (cfg *Config) publicVisionChannels() []VisionChannelRef {
+// publicPoolChannels 在同一快照内枚举公共池成员；看板可跳过已取得本地指标的协议。
+func (cm *ConfigManager) publicPoolChannels(skipKind string, vision, summary bool) []VisionChannelRef {
+	cm.mu.RLock()
+	defer cm.mu.RUnlock()
 	result := make([]VisionChannelRef, 0)
 	for _, kind := range conversationChannelKinds {
-		upstreams, ok := cfg.conversationSlice(kind)
+		if kind == skipKind {
+			continue
+		}
+		upstreams, ok := cm.config.conversationSlice(kind)
 		if !ok {
 			continue
 		}
@@ -55,7 +60,7 @@ func (cfg *Config) publicVisionChannels() []VisionChannelRef {
 			if GetChannelStatus(&upstream) == ChannelStatusDeleted {
 				continue
 			}
-			if !upstream.ExcludeFromConversation || !upstream.VisionCapable {
+			if !upstream.ExcludeFromConversation || !(vision && upstream.VisionCapable || summary && upstream.Compaction.SummaryCapable) {
 				continue
 			}
 			cloned := upstream.Clone()
@@ -70,43 +75,17 @@ func (cfg *Config) publicVisionChannels() []VisionChannelRef {
 
 // PublicVisionChannels 返回跨四个会话协议的共享公用图片理解渠道快照。
 func (cm *ConfigManager) PublicVisionChannels() []VisionChannelRef {
-	cm.mu.RLock()
-	defer cm.mu.RUnlock()
-	return cm.config.publicVisionChannels()
-}
-
-// publicSummaryChannels 返回四个会话切片中未删除的共享文本摘要池渠道。
-// 各协议内的渠道仍保留各自 Priority 顺序，跨协议按 conversationChannelKinds 稳定排列。
-func (cfg *Config) publicSummaryChannels() []VisionChannelRef {
-	result := make([]VisionChannelRef, 0)
-	for _, kind := range conversationChannelKinds {
-		upstreams, ok := cfg.conversationSlice(kind)
-		if !ok {
-			continue
-		}
-		for index := range upstreams {
-			upstream := upstreams[index]
-			if GetChannelStatus(&upstream) == ChannelStatusDeleted {
-				continue
-			}
-			if !upstream.ExcludeFromConversation || !upstream.Compaction.SummaryCapable {
-				continue
-			}
-			cloned := upstream.Clone()
-			if cloned == nil {
-				continue
-			}
-			result = append(result, VisionChannelRef{Kind: kind, Index: index, Upstream: *cloned})
-		}
-	}
-	return result
+	return cm.publicPoolChannels("", true, false)
 }
 
 // PublicSummaryChannels 返回跨四个会话协议的共享文本摘要池快照。
 func (cm *ConfigManager) PublicSummaryChannels() []VisionChannelRef {
-	cm.mu.RLock()
-	defer cm.mu.RUnlock()
-	return cm.config.publicSummaryChannels()
+	return cm.publicPoolChannels("", false, true)
+}
+
+// OtherPublicPoolChannels 返回其他协议的图片理解和摘要渠道，双重身份只返回一次。
+func (cm *ConfigManager) OtherPublicPoolChannels(kind string) []VisionChannelRef {
+	return cm.publicPoolChannels(kind, true, true)
 }
 
 // locateVisionChannel 按稳定 ID 跨七类渠道切片查找图片理解渠道。

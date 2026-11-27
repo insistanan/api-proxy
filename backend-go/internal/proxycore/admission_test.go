@@ -65,14 +65,11 @@ func TestSingleChannelCapacityIsExplicitAndNeutral(t *testing.T) {
 	require.Equal(t, channelHealthNeutral, branch.Health)
 }
 
-func TestMultiChannelCapacityCanTransferButBudgetCannot(t *testing.T) {
+func TestMultiChannelCapacityCanTransfer(t *testing.T) {
 	ctx := newAttemptTestContext(context.Background())
 	result := localAdmissionResult(ctx, upstreamcontrol.ErrQueueTimeout, true)
 	require.False(t, result.Handled)
 	require.False(t, result.AbortFailover)
-	result = localAdmissionResult(ctx, upstreamcontrol.ErrBudget, true)
-	require.True(t, result.Handled)
-	require.True(t, result.AbortFailover)
 }
 
 func TestMissingResponseHistoryIsClientErrorAndDoesNotRotateKeys(t *testing.T) {

@@ -2,7 +2,6 @@ package visionlayer
 
 import (
 	"bytes"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -126,7 +125,7 @@ func requestImageDescriptions(
 					channelScheduler.RecordRequestEnd(baseURL, apiKey, selection.ChannelIndex, channelKind)
 					recordVisionAttempt(channelScheduler, selection, upstream, visionRequestID, visionModel, baseURL, apiKey, "cancelled", 0, false, attemptStart, "local_admission", requestErr.Error(), false, nil)
 					return visionAttemptResult{
-						retryable: c.Request.Context().Err() == nil && !errors.Is(requestErr, upstreamcontrol.ErrBudget),
+						retryable: c.Request.Context().Err() == nil,
 						err:       requestErr,
 					}
 				}
