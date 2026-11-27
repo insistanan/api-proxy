@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
@@ -22,12 +23,12 @@ import (
 
 const keepaliveTurnKey = "__cache_keepalive_turn"
 
-func beginCacheKeepalive(c *gin.Context, sch *scheduler.ChannelScheduler, kind scheduler.ChannelKind, identity conversation.Identity, accessKey string, quickTest bool) *cachekeepalive.Turn {
+func beginCacheKeepalive(c *gin.Context, sch *scheduler.ChannelScheduler, kind scheduler.ChannelKind, identity conversation.Identity, accessKey string, quickTest bool, startedAt time.Time) *cachekeepalive.Turn {
 	m := sch.CacheKeepalive()
 	if m == nil || quickTest || !keepaliveConversationKind(kind) || identity.ExplicitID == "" || identity.Source == "previous_response" {
 		return nil
 	}
-	turn := m.Begin(cacheKeepaliveKey(identity, accessKey))
+	turn := m.BeginAt(cacheKeepaliveKey(identity, accessKey), startedAt)
 	c.Set(keepaliveTurnKey, turn)
 	return turn
 }

@@ -33,15 +33,29 @@ const setupPromotion = async (dashboardMetrics: ChannelMetrics[] = []) => {
 const resume = vi.fn()
 const status = vi.fn()
 const promote = vi.fn()
+const updateChannel = vi.fn()
 beforeEach(() => {
   refreshChannels.mockReset().mockResolvedValue(undefined)
   resume.mockReset().mockResolvedValue(undefined)
   status.mockReset().mockResolvedValue(undefined)
   promote.mockReset().mockResolvedValue(undefined)
+  updateChannel.mockReset().mockResolvedValue(undefined)
   const factory = api.channelApi.bind(api)
-  vi.spyOn(api, 'channelApi').mockImplementation(type => ({ ...factory(type), resumeChannel: resume, setStatus: status, setPromotion: promote }))
+  vi.spyOn(api, 'channelApi').mockImplementation(type => ({ ...factory(type), resumeChannel: resume, setStatus: status, setPromotion: promote, updateChannel }))
 })
 afterEach(() => { vi.restoreAllMocks() })
+
+it('点击爱心只切换指定渠道的保活，写入期间重复点击不重复提交', async () => {
+  const { state } = await setupPromotion()
+  const toggle = state.toggleKeepalive as (channel: Channel) => Promise<void>
+  await Promise.all([toggle(suspended), toggle(suspended)])
+  await toggle({ ...suspended, cacheKeepalivePaused: true })
+  expect(updateChannel.mock.calls).toEqual([
+    [suspended.index, { cacheKeepalivePaused: true }, suspended.id],
+    [suspended.index, { cacheKeepalivePaused: false }, suspended.id]
+  ])
+  expect(status).not.toHaveBeenCalled()
+})
 
 describe('手动恢复渠道', () => {
   it('相同指标快照复用引用，实际变化后才向子组件提供新快照', async () => {

@@ -3,8 +3,10 @@ package config
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
+	"time"
 
 	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"insistanan/api-proxy/internal/orchestration/upstreamcontrol"
@@ -98,25 +100,37 @@ func (cm *ConfigManager) publishConfigLocked(candidate Config) {
 	cm.admission.Reconcile(rules)
 	previousDisguise := cm.config.Settings.Disguise
 	keepaliveEnabled := false
+	keepaliveSince := make(map[string]time.Time)
+	now := time.Now()
 	for _, set := range candidate.channelSets() {
 		for _, upstream := range *set.upstreams {
-			if upstream.CacheKeepalive.Enabled && SupportsCacheKeepalive(set.kind, upstream.ServiceType) && GetChannelStatus(&upstream) == ChannelStatusActive {
+			status := GetChannelStatus(&upstream)
+			if !upstream.CacheKeepalive.Enabled || upstream.CacheKeepalivePaused || status == ChannelStatusDeleted || !SupportsCacheKeepalive(set.kind, upstream.ServiceType) {
+				continue
+			}
+			since, ok := cm.keepaliveSince[upstream.ID]
+			if !ok {
+				since = now
+			}
+			keepaliveSince[upstream.ID] = since
+			if status == ChannelStatusActive {
 				keepaliveEnabled = true
-				break
 			}
 		}
 	}
 	// 有效配置更新后旧请求不再用于付费重放；忽略促销计数等运行字段。
-	if (cm.keepaliveEnabled || keepaliveEnabled) && cacheKeepaliveConfigChanged(cm.config, candidate) {
+	configChanged := (len(cm.keepaliveSince) != 0 || len(keepaliveSince) != 0) && cacheKeepaliveConfigChanged(cm.config, candidate)
+	if configChanged {
 		cm.keepaliveRevision++
-		if cm.keepaliveChanges != nil {
-			select {
-			case cm.keepaliveChanges <- struct{}{}:
-			default:
-			}
+	}
+	if cm.keepaliveChanges != nil && (configChanged || !maps.Equal(cm.keepaliveSince, keepaliveSince)) {
+		select {
+		case cm.keepaliveChanges <- struct{}{}:
+		default:
 		}
 	}
 	cm.keepaliveEnabled = keepaliveEnabled
+	cm.keepaliveSince = keepaliveSince
 	cm.config = candidate
 	disguise := candidate.Settings.Disguise
 	upstreamreq.SetDisguiseSettings(disguise.ClaudeCodeVersion, disguise.CodexVersion, disguise.AutoUpdateFromRegistry)

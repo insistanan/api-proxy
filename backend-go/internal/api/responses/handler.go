@@ -101,11 +101,11 @@ func responsesHandler(
 		HandleSuccess: func(c *gin.Context, resp *http.Response, up *config.UpstreamConfig, apiKey string, body []byte, startTime time.Time) (*types.Usage, error) {
 			var responsesReq types.ResponsesRequest
 			if len(body) > 0 {
-				_ = json.Unmarshal(body, &responsesReq)
+				if err := json.Unmarshal(body, &responsesReq); err != nil {
+					return nil, fmt.Errorf("解析 Responses 请求失败: %w", err)
+				}
 			}
-			conversationValue, _ := c.Get(upstreamreq.ContextKeyConversationUserID)
-			conversationID, _ := conversationValue.(string)
-			return handleSuccess(c, resp, provider, up.ServiceType, envCfg, sessionManager, startTime, &responsesReq, body, channelScheduler, conversationID)
+			return handleSuccess(c, resp, provider, up.ServiceType, envCfg, sessionManager, startTime, &responsesReq, body)
 		},
 	}
 	spec.PrepareRequest = func(c *gin.Context, body []byte) ([]byte, error) {
@@ -141,8 +141,6 @@ func handleSuccess(
 	startTime time.Time,
 	originalReq *types.ResponsesRequest,
 	originalRequestJSON []byte,
-	channelScheduler *scheduler.ChannelScheduler,
-	conversationID string,
 ) (*types.Usage, error) {
 	envCfg = proxycore.RequestLogEnv(c, envCfg)
 	defer resp.Body.Close()
@@ -158,7 +156,17 @@ func handleSuccess(
 	}
 
 	if isStream {
-		return handleStreamSuccess(c, resp, upstreamType, envCfg, sessionManager, startTime, originalReq, originalRequestJSON, usageRequestJSON, channelScheduler, conversationID)
+		return handleStreamSuccess(responsesStreamInput{
+			GinCtx:              c,
+			Resp:                resp,
+			UpstreamType:        upstreamType,
+			EnvConfig:           envCfg,
+			SessionManager:      sessionManager,
+			StartTime:           startTime,
+			OriginalReq:         originalReq,
+			OriginalRequestJSON: originalRequestJSON,
+			UsageRequestJSON:    usageRequestJSON,
+		})
 	}
 
 	// 非流式响应处理

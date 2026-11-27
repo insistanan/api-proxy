@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"insistanan/api-proxy/internal/protocol/codec"
+	"insistanan/api-proxy/internal/protocol/sse"
 	"io"
 	"strings"
 
@@ -122,16 +123,11 @@ func buildOpenAIMessageDeltaEvent(stopReason string, usage types.Usage, hasUsage
 			usageMap["cache_ttl"] = usage.CacheTTL
 		}
 	}
-	deltaEvent := map[string]interface{}{
-		"type": "message_delta",
-		"delta": map[string]interface{}{
-			"stop_reason":   stopReason,
-			"stop_sequence": nil,
-		},
-		"usage": usageMap,
-	}
-	deltaJSON, _ := json.Marshal(deltaEvent)
-	return fmt.Sprintf("event: message_delta\ndata: %s\n\n", deltaJSON)
+	return sse.Event{Name: "message_delta", Payload: sse.ClaudeMessageDelta{
+		Type:  "message_delta",
+		Delta: sse.ClaudeStopDelta{StopReason: stopReason},
+		Usage: usageMap,
+	}}.Encode()
 }
 
 func shouldFlushOpenAITextDelta(buffer string, latest string) bool {
@@ -156,44 +152,25 @@ func shouldFlushOpenAITextDelta(buffer string, latest string) bool {
 
 // processToolUsePart 处理工具使用部分
 func processToolUsePart(id, name string, input interface{}, index int) []string {
-	events := []string{}
-
-	// content_block_start
-	startEvent := map[string]interface{}{
-		"type":  "content_block_start",
-		"index": index,
-		"content_block": map[string]interface{}{
-			"type":  "tool_use",
-			"id":    id,
-			"name":  name,
-			"input": map[string]interface{}{},
-		},
+	// input 恒来自上游 JSON 解码结果或已校验的 JSON 文本，序列化不可能失败；
+	// 失败只能是代码缺陷，显式失败，绝不静默下发空参数。
+	inputJSON, err := json.Marshal(input)
+	if err != nil {
+		panic(fmt.Sprintf("tool_use input 序列化失败: %v", err))
 	}
-	startJSON, _ := json.Marshal(startEvent)
-	events = append(events, fmt.Sprintf("event: content_block_start\ndata: %s\n\n", startJSON))
-
-	// content_block_delta
-	inputJSON, _ := json.Marshal(input)
-	deltaEvent := map[string]interface{}{
-		"type":  "content_block_delta",
-		"index": index,
-		"delta": map[string]string{
-			"type":         "input_json_delta",
-			"partial_json": string(inputJSON),
-		},
+	return []string{
+		sse.Event{Name: "content_block_start", Payload: sse.ClaudeContentBlockStart{
+			Type: "content_block_start", Index: index,
+			ContentBlock: sse.ClaudeToolUseBlock{Type: "tool_use", ID: id, Name: name, Input: map[string]interface{}{}},
+		}}.Encode(),
+		sse.Event{Name: "content_block_delta", Payload: sse.ClaudeContentBlockDelta{
+			Type: "content_block_delta", Index: index,
+			Delta: sse.ClaudeInputJSONDelta{Type: "input_json_delta", PartialJSON: string(inputJSON)},
+		}}.Encode(),
+		sse.Event{Name: "content_block_stop", Payload: sse.ClaudeContentBlockStop{
+			Type: "content_block_stop", Index: index,
+		}}.Encode(),
 	}
-	deltaJSON, _ := json.Marshal(deltaEvent)
-	events = append(events, fmt.Sprintf("event: content_block_delta\ndata: %s\n\n", deltaJSON))
-
-	// content_block_stop
-	stopEvent := map[string]interface{}{
-		"type":  "content_block_stop",
-		"index": index,
-	}
-	stopJSON, _ := json.Marshal(stopEvent)
-	events = append(events, fmt.Sprintf("event: content_block_stop\ndata: %s\n\n", stopJSON))
-
-	return events
 }
 
 // 辅助函数

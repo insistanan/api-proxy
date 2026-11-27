@@ -79,6 +79,7 @@ export interface CompactionConfig {
 export interface Channel {
   compaction?: CompactionConfig
   cacheKeepalive?: CacheKeepaliveConfig
+  cacheKeepalivePaused?: boolean
   builtinProvider?: 'kilo'
   maxConcurrency?: number // 每个 URL、实际协议、Key 组合的配置并发，默认 5
   maxBranchConcurrency?: number // 渠道分支并发上限，默认 3，同分支重复请求不额外占用

@@ -20,6 +20,7 @@ import (
 type UpstreamConfig struct {
 	Compaction           CompactionConfig     `json:"compaction,omitempty"`
 	CacheKeepalive       CacheKeepaliveConfig `json:"cacheKeepalive,omitempty"`
+	CacheKeepalivePaused bool                 `json:"cacheKeepalivePaused,omitempty"`
 	BuiltinProvider      string               `json:"builtinProvider,omitempty"`
 	MaxBranchConcurrency int                  `json:"maxBranchConcurrency"` // 渠道同时处理的独立分支上限，默认 3
 	// MaxConcurrency 保存用户设置的并发上限。生效上限和实际上游协议
@@ -136,6 +137,7 @@ type UpstreamUpdate struct {
 	ExpectedChannelID    *string               `json:"expectedChannelId,omitempty"`
 	MaxBranchConcurrency *int                  `json:"maxBranchConcurrency,omitempty"`
 	CacheKeepalive       *CacheKeepaliveConfig `json:"cacheKeepalive"`
+	CacheKeepalivePaused *bool                 `json:"cacheKeepalivePaused"`
 	MaxConcurrency       *int                  `json:"maxConcurrency"`
 	ClientIdentityMode   *string               `json:"clientIdentityMode"`
 	Name                 *string               `json:"name"`
@@ -526,6 +528,7 @@ type FailedKey struct {
 type ConfigManager struct {
 	keepaliveEnabled  bool
 	keepaliveRevision uint64
+	keepaliveSince    map[string]time.Time // 按渠道记录本次允许采集上下文的起点，不随快照持久化。
 	keepaliveChanges  chan struct{}
 	admission         *upstreamcontrol.Controller
 	mu                sync.RWMutex

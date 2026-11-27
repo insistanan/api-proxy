@@ -22,6 +22,7 @@ import (
 	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/contract"
+	"insistanan/api-proxy/internal/protocol/sse"
 	"insistanan/api-proxy/internal/protocol/types"
 )
 
@@ -293,7 +294,7 @@ func (s *chatToClaudeStreamState) Finish() []string {
 			out = append(out, delta)
 		}
 	}
-	out = append(out, "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n")
+	out = append(out, sse.Event{Name: "message_stop", Payload: sse.ClaudeMessageStop{Type: "message_stop"}}.Encode())
 	return out
 }
 
@@ -334,17 +335,15 @@ func (s *chatToClaudeStreamState) acceptReasoning(text string) []string {
 		s.thinkingBlockIndex = s.nextBlockIndex
 		s.nextBlockIndex++
 		s.thinkingBlockStarted = true
-		payload, _ := json.Marshal(map[string]interface{}{
-			"type": "content_block_start", "index": s.thinkingBlockIndex,
-			"content_block": map[string]string{"type": "thinking", "thinking": ""},
-		})
-		out = append(out, fmt.Sprintf("event: content_block_start\ndata: %s\n\n", payload))
+		out = append(out, sse.Event{Name: "content_block_start", Payload: sse.ClaudeContentBlockStart{
+			Type: "content_block_start", Index: s.thinkingBlockIndex,
+			ContentBlock: sse.ClaudeThinkingBlock{Type: "thinking"},
+		}}.Encode())
 	}
-	payload, _ := json.Marshal(map[string]interface{}{
-		"type": "content_block_delta", "index": s.thinkingBlockIndex,
-		"delta": map[string]string{"type": "thinking_delta", "thinking": text},
-	})
-	return append(out, fmt.Sprintf("event: content_block_delta\ndata: %s\n\n", payload))
+	return append(out, sse.Event{Name: "content_block_delta", Payload: sse.ClaudeContentBlockDelta{
+		Type: "content_block_delta", Index: s.thinkingBlockIndex,
+		Delta: sse.ClaudeThinkingDelta{Type: "thinking_delta", Thinking: text},
+	}}.Encode())
 }
 
 func (s *chatToClaudeStreamState) closeThinkingBlock() []string {
@@ -376,51 +375,35 @@ func chatStopReasonFromFinish(finishReason string) string {
 }
 
 func (s *chatToClaudeStreamState) emitMessageStart() string {
-	msgStart := map[string]interface{}{
-		"type": "message_start",
-		"message": map[string]interface{}{
-			"id":            fmt.Sprintf("msg_%s", uuid.New().String()),
-			"type":          "message",
-			"role":          "assistant",
-			"content":       []interface{}{},
-			"model":         s.streamModel,
-			"stop_reason":   nil,
-			"stop_sequence": nil,
-			"usage":         map[string]interface{}{"input_tokens": 0, "output_tokens": 1},
-		},
-	}
-	startJSON, _ := json.Marshal(msgStart)
 	s.messageStartEmitted = true
-	return fmt.Sprintf("event: message_start\ndata: %s\n\n", startJSON)
+	return sse.Event{Name: "message_start", Payload: sse.ClaudeMessageStart{
+		Type: "message_start",
+		Message: sse.ClaudeMessage{
+			ID:      fmt.Sprintf("msg_%s", uuid.New().String()),
+			Type:    "message",
+			Role:    "assistant",
+			Content: []interface{}{},
+			Model:   s.streamModel,
+			Usage:   map[string]interface{}{"input_tokens": 0, "output_tokens": 1},
+		},
+	}}.Encode()
 }
 
 func (s *chatToClaudeStreamState) emitTextBlockStart() string {
-	startEvent := map[string]interface{}{
-		"type":  "content_block_start",
-		"index": s.textBlockIndex,
-		"content_block": map[string]string{
-			"type": "text",
-			"text": "",
-		},
-	}
-	startJSON, _ := json.Marshal(startEvent)
-	return fmt.Sprintf("event: content_block_start\ndata: %s\n\n", startJSON)
+	return sse.Event{Name: "content_block_start", Payload: sse.ClaudeContentBlockStart{
+		Type: "content_block_start", Index: s.textBlockIndex,
+		ContentBlock: sse.ClaudeTextBlock{Type: "text"},
+	}}.Encode()
 }
 
 func (s *chatToClaudeStreamState) emitTextDelta(text string) string {
 	if text == "" {
 		return ""
 	}
-	deltaEvent := map[string]interface{}{
-		"type":  "content_block_delta",
-		"index": s.textBlockIndex,
-		"delta": map[string]string{
-			"type": "text_delta",
-			"text": text,
-		},
-	}
-	deltaJSON, _ := json.Marshal(deltaEvent)
-	return fmt.Sprintf("event: content_block_delta\ndata: %s\n\n", deltaJSON)
+	return sse.Event{Name: "content_block_delta", Payload: sse.ClaudeContentBlockDelta{
+		Type: "content_block_delta", Index: s.textBlockIndex,
+		Delta: sse.ClaudeTextDelta{Type: "text_delta", Text: text},
+	}}.Encode()
 }
 
 func (s *chatToClaudeStreamState) flushTextDelta() []string {
@@ -440,12 +423,7 @@ func (s *chatToClaudeStreamState) closeTextBlock() []string {
 		return nil
 	}
 	out := s.flushTextDelta()
-	stopEvent := map[string]interface{}{
-		"type":  "content_block_stop",
-		"index": s.textBlockIndex,
-	}
-	stopJSON, _ := json.Marshal(stopEvent)
-	out = append(out, fmt.Sprintf("event: content_block_stop\ndata: %s\n\n", stopJSON))
+	out = append(out, emitChatContentBlockStop(s.textBlockIndex))
 	s.textBlockStarted = false
 	s.textBlockIndex = -1
 	return out
@@ -453,43 +431,26 @@ func (s *chatToClaudeStreamState) closeTextBlock() []string {
 
 // emitChatToolCallStart 发送工具调用 content_block_start（要求 acc 已分配块索引）。
 func emitChatToolCallStart(acc *ToolCallAccumulator) string {
-	startEvent := map[string]interface{}{
-		"type":  "content_block_start",
-		"index": acc.BlockIndex,
-		"content_block": map[string]interface{}{
-			"type":  "tool_use",
-			"id":    acc.ID,
-			"name":  acc.Name,
-			"input": map[string]interface{}{},
-		},
-	}
-	startJSON, _ := json.Marshal(startEvent)
-	return fmt.Sprintf("event: content_block_start\ndata: %s\n\n", startJSON)
+	return sse.Event{Name: "content_block_start", Payload: sse.ClaudeContentBlockStart{
+		Type: "content_block_start", Index: acc.BlockIndex,
+		ContentBlock: sse.ClaudeToolUseBlock{Type: "tool_use", ID: acc.ID, Name: acc.Name, Input: map[string]interface{}{}},
+	}}.Encode()
 }
 
 func emitChatToolArgumentDelta(acc *ToolCallAccumulator, partialJSON string) string {
 	if partialJSON == "" {
 		return ""
 	}
-	deltaEvent := map[string]interface{}{
-		"type":  "content_block_delta",
-		"index": acc.BlockIndex,
-		"delta": map[string]string{
-			"type":         "input_json_delta",
-			"partial_json": partialJSON,
-		},
-	}
-	deltaJSON, _ := json.Marshal(deltaEvent)
-	return fmt.Sprintf("event: content_block_delta\ndata: %s\n\n", deltaJSON)
+	return sse.Event{Name: "content_block_delta", Payload: sse.ClaudeContentBlockDelta{
+		Type: "content_block_delta", Index: acc.BlockIndex,
+		Delta: sse.ClaudeInputJSONDelta{Type: "input_json_delta", PartialJSON: partialJSON},
+	}}.Encode()
 }
 
 func emitChatContentBlockStop(index int) string {
-	stopEvent := map[string]interface{}{
-		"type":  "content_block_stop",
-		"index": index,
-	}
-	stopJSON, _ := json.Marshal(stopEvent)
-	return fmt.Sprintf("event: content_block_stop\ndata: %s\n\n", stopJSON)
+	return sse.Event{Name: "content_block_stop", Payload: sse.ClaudeContentBlockStop{
+		Type: "content_block_stop", Index: index,
+	}}.Encode()
 }
 
 // ensureChatToolCallStarted 延迟 start：id/name 未齐时不发 start 事件，

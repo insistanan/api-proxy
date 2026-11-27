@@ -24,6 +24,7 @@ import (
 	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/contract"
+	"insistanan/api-proxy/internal/protocol/sse"
 	"insistanan/api-proxy/internal/protocol/types"
 )
 
@@ -77,14 +78,12 @@ func (s *geminiToClaudeStreamState) closeTextBlock() []string {
 	if !s.textBlockStarted {
 		return nil
 	}
-	stopEvent := map[string]interface{}{
-		"type":  "content_block_stop",
-		"index": s.textBlockIndex,
-	}
-	stopJSON, _ := json.Marshal(stopEvent)
+	stop := sse.Event{Name: "content_block_stop", Payload: sse.ClaudeContentBlockStop{
+		Type: "content_block_stop", Index: s.textBlockIndex,
+	}}.Encode()
 	s.textBlockStarted = false
 	s.textBlockIndex = -1
-	return []string{fmt.Sprintf("event: content_block_stop\ndata: %s\n\n", stopJSON)}
+	return []string{stop}
 }
 
 // captureUsage last-wins 覆盖，不能改成"首个非空生效"：thinking 模型的早期
@@ -149,16 +148,11 @@ func (s *geminiToClaudeStreamState) buildMessageDeltaUsage() map[string]interfac
 
 // emitMessageDelta 定稿事件（stop_reason + usage），只发一次。
 func (s *geminiToClaudeStreamState) emitMessageDelta(stopReason string) string {
-	deltaEvent := map[string]interface{}{
-		"type": "message_delta",
-		"delta": map[string]interface{}{
-			"stop_reason":   stopReason,
-			"stop_sequence": nil,
-		},
-		"usage": s.buildMessageDeltaUsage(),
-	}
-	deltaJSON, _ := json.Marshal(deltaEvent)
-	return fmt.Sprintf("event: message_delta\ndata: %s\n\n", deltaJSON)
+	return sse.Event{Name: "message_delta", Payload: sse.ClaudeMessageDelta{
+		Type:  "message_delta",
+		Delta: sse.ClaudeStopDelta{StopReason: stopReason},
+		Usage: s.buildMessageDeltaUsage(),
+	}}.Encode()
 }
 
 // ProcessChunk 处理一个上游 SSE data JSON，返回要发给客户端的 Claude SSE 事件。
@@ -207,22 +201,18 @@ func (s *geminiToClaudeStreamState) ProcessChunk(jsonStr string) []string {
 		if m, ok := chunk["model"].(string); ok {
 			s.streamModel = m
 		}
-		msgStart := map[string]interface{}{
-			"type": "message_start",
-			"message": map[string]interface{}{
-				"id":            fmt.Sprintf("msg_%s", uuid.New().String()),
-				"type":          "message",
-				"role":          "assistant",
-				"content":       []interface{}{},
-				"model":         s.streamModel,
-				"stop_reason":   nil,
-				"stop_sequence": nil,
-				"usage":         map[string]interface{}{"input_tokens": 0, "output_tokens": 1},
-			},
-		}
-		startJSON, _ := json.Marshal(msgStart)
 		s.messageStartEmitted = true
-		out = append(out, fmt.Sprintf("event: message_start\ndata: %s\n\n", startJSON))
+		out = append(out, sse.Event{Name: "message_start", Payload: sse.ClaudeMessageStart{
+			Type: "message_start",
+			Message: sse.ClaudeMessage{
+				ID:      fmt.Sprintf("msg_%s", uuid.New().String()),
+				Type:    "message",
+				Role:    "assistant",
+				Content: []interface{}{},
+				Model:   s.streamModel,
+				Usage:   map[string]interface{}{"input_tokens": 0, "output_tokens": 1},
+			},
+		}}.Encode())
 	}
 
 	// usage 抓取必须在 candidates 守卫之前（见 struct 注释）。
@@ -267,16 +257,10 @@ func (s *geminiToClaudeStreamState) ProcessChunk(jsonStr string) []string {
 			if !s.textBlockStarted {
 				s.textBlockIndex = s.nextBlockIndex
 				s.nextBlockIndex++
-				startEvent := map[string]interface{}{
-					"type":  "content_block_start",
-					"index": s.textBlockIndex,
-					"content_block": map[string]string{
-						"type": "text",
-						"text": "",
-					},
-				}
-				startJSON, _ := json.Marshal(startEvent)
-				out = append(out, fmt.Sprintf("event: content_block_start\ndata: %s\n\n", startJSON))
+				out = append(out, sse.Event{Name: "content_block_start", Payload: sse.ClaudeContentBlockStart{
+					Type: "content_block_start", Index: s.textBlockIndex,
+					ContentBlock: sse.ClaudeTextBlock{Type: "text"},
+				}}.Encode())
 				s.textBlockStarted = true
 			}
 			if text != "" {
@@ -284,16 +268,10 @@ func (s *geminiToClaudeStreamState) ProcessChunk(jsonStr string) []string {
 				s.shadowParts = append(s.shadowParts, cloneMapStringInterface(part))
 			}
 
-			deltaEvent := map[string]interface{}{
-				"type":  "content_block_delta",
-				"index": s.textBlockIndex,
-				"delta": map[string]string{
-					"type": "text_delta",
-					"text": text,
-				},
-			}
-			deltaJSON, _ := json.Marshal(deltaEvent)
-			out = append(out, fmt.Sprintf("event: content_block_delta\ndata: %s\n\n", deltaJSON))
+			out = append(out, sse.Event{Name: "content_block_delta", Payload: sse.ClaudeContentBlockDelta{
+				Type: "content_block_delta", Index: s.textBlockIndex,
+				Delta: sse.ClaudeTextDelta{Type: "text_delta", Text: text},
+			}}.Encode())
 		}
 
 		// 处理函数调用
@@ -373,6 +351,6 @@ func (s *geminiToClaudeStreamState) Finish() []string {
 		log.Printf("[Gemini-Stream-Token] 警告: 上游整条流未提供 usageMetadata, usage 记为 0")
 	}
 
-	out = append(out, "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n")
+	out = append(out, sse.Event{Name: "message_stop", Payload: sse.ClaudeMessageStop{Type: "message_stop"}}.Encode())
 	return out
 }

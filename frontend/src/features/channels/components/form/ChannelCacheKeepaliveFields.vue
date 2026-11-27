@@ -47,7 +47,8 @@
       <UiAlert v-if="capacityRejections" type="warning" class="mt-2">
         本次服务运行期间，全局已有 {{ capacityRejections }} 次请求因会话容量已满而跳过建立保活候选。
       </UiAlert>
-      <p v-if="!loadError && !loading && !sessions.length" class="mt-2 text-xs text-muted-foreground">暂无保活记录。保存配置后，需要新的带会话 ID 的成功请求。</p>
+      <p v-if="paused" class="mt-2 text-xs text-muted-foreground">此渠道已暂停保活。点击渠道卡片上的爱心恢复后，才会为新的用户消息记录上下文。</p>
+      <p v-else-if="!loadError && !loading && !sessions.length" class="mt-2 text-xs text-muted-foreground">暂无保活记录。保存配置后，需要新的带会话 ID 的成功请求。</p>
       <p v-if="sessions.length" class="mt-2 text-xs text-muted-foreground">心跳次数、下次时间和停止原因显示在这里；渠道请求日志只统计真实请求。</p>
       <div v-for="session in sessions" :key="session.id" class="mt-3 rounded-control border border-border p-3 text-xs">
         <div class="flex flex-wrap items-center justify-between gap-2">
@@ -100,6 +101,7 @@ const protocolHint = computed(() => {
 })
 const validationError = computed(() => validateCacheKeepalive(draft.value))
 const sessions = ref<CacheKeepaliveStatus[]>([])
+const paused = ref(false)
 const capacityRejections = ref(0)
 const loading = ref(false)
 const loadError = ref('')
@@ -128,9 +130,10 @@ async function refresh() {
   loading.value = true
   loadError.value = ''
   try {
-    const result = await apiRequest<{ sessions: CacheKeepaliveStatus[]; capacityRejections: number }>(`/channels/${encodeURIComponent(props.channelId)}/cache-keepalive`, { signal: current.signal })
+    const result = await apiRequest<{ paused: boolean; sessions: CacheKeepaliveStatus[]; capacityRejections: number }>(`/channels/${encodeURIComponent(props.channelId)}/cache-keepalive`, { signal: current.signal })
     if (!current.signal.aborted) {
       sessions.value = result.sessions
+      paused.value = result.paused
       capacityRejections.value = result.capacityRejections
     }
   } catch (error) {
@@ -163,6 +166,7 @@ watch([() => props.channelId, () => draft.value.enabled], () => {
   stopping.value = false
   stopError.value = ''
   sessions.value = []
+  paused.value = false
   capacityRejections.value = 0
   void refresh()
 }, { immediate: true })

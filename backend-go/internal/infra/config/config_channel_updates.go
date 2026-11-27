@@ -6,40 +6,78 @@ import (
 	"time"
 )
 
-// applyCommonUpdates 应用通用的 UpstreamUpdate 字段到上游配置
-// 返回 shouldResetMetrics 标识是否需要重置指标
+// applyCommonUpdates 应用通用的 UpstreamUpdate 字段到上游配置。
+// 按阶段拆分：先集中校验，再依次应用基础字段、运维字段和推理选项，
+// 各阶段保持与原顺序一致，校验失败时由调用方整体回滚候选快照。
+// 返回 shouldResetMetrics 标识是否需要重置指标。
 func applyCommonUpdates(upstream *UpstreamConfig, index int, updates UpstreamUpdate, label string) (bool, error) {
-	if updates.Compaction != nil {
-		upstream.Compaction = *updates.Compaction
+	if err := validateChannelUpdates(updates); err != nil {
+		return false, err
 	}
+	resetFromKeys, err := applyChannelBasicUpdates(upstream, index, updates, label)
+	if err != nil {
+		return false, err
+	}
+	resetFromStatus, err := applyChannelOpsUpdates(upstream, updates)
+	if err != nil {
+		return false, err
+	}
+	if err := applyChannelReasoningUpdates(upstream, updates); err != nil {
+		return false, err
+	}
+	return resetFromKeys || resetFromStatus, nil
+}
+
+// validateChannelUpdates 集中校验有约束关系的更新字段。
+func validateChannelUpdates(updates UpstreamUpdate) error {
 	if updates.MaxBranchConcurrency != nil {
 		if err := validateBranchConcurrency(*updates.MaxBranchConcurrency); err != nil {
-			return false, err
+			return err
 		}
-		upstream.MaxBranchConcurrency = *updates.MaxBranchConcurrency
 	}
-	if updates.CacheKeepalive != nil {
-		upstream.CacheKeepalive = *updates.CacheKeepalive
-	}
-	if updates.MaxConcurrency != nil {
-		if *updates.MaxConcurrency < 1 {
-			return false, proxyConfigErrorf("最大并发必须是正整数")
-		}
-		upstream.MaxConcurrency = *updates.MaxConcurrency
+	if updates.MaxConcurrency != nil && *updates.MaxConcurrency < 1 {
+		return proxyConfigErrorf("最大并发必须是正整数")
 	}
 	if updates.ClientIdentityMode != nil {
 		mode := strings.TrimSpace(*updates.ClientIdentityMode)
 		if mode != "" && mode != "inherit" && mode != "api" && mode != "compatibility" {
-			return false, proxyConfigErrorf("客户端身份模式无效")
+			return proxyConfigErrorf("客户端身份模式无效")
 		}
-		upstream.ClientIdentityMode = mode
 	}
 	if updates.VisionCapable != nil && *updates.VisionCapable &&
 		updates.VisionLayerEnabled != nil && *updates.VisionLayerEnabled {
-		return false, proxyConfigErrorf("渠道不能同时标记为支持图片理解并启用图片理解层")
+		return proxyConfigErrorf("渠道不能同时标记为支持图片理解并启用图片理解层")
 	}
-	shouldResetMetrics := false
+	return nil
+}
 
+// applyChannelBasicUpdates 应用身份、地址、模型映射与代理等基础字段。
+// 返回 API Keys 变更是否要求重置指标。
+func applyChannelBasicUpdates(upstream *UpstreamConfig, index int, updates UpstreamUpdate, label string) (bool, error) {
+	if updates.Compaction != nil {
+		upstream.Compaction = *updates.Compaction
+	}
+	if updates.MaxBranchConcurrency != nil {
+		upstream.MaxBranchConcurrency = *updates.MaxBranchConcurrency
+	}
+	if updates.CacheKeepalive != nil {
+		upstream.CacheKeepalive = *updates.CacheKeepalive
+		if !upstream.CacheKeepalive.Enabled {
+			upstream.CacheKeepalivePaused = false
+		}
+	}
+	if updates.CacheKeepalivePaused != nil {
+		if *updates.CacheKeepalivePaused && !upstream.CacheKeepalive.Enabled {
+			return false, proxyConfigErrorf("渠道未开启缓存保活")
+		}
+		upstream.CacheKeepalivePaused = *updates.CacheKeepalivePaused
+	}
+	if updates.MaxConcurrency != nil {
+		upstream.MaxConcurrency = *updates.MaxConcurrency
+	}
+	if updates.ClientIdentityMode != nil {
+		upstream.ClientIdentityMode = strings.TrimSpace(*updates.ClientIdentityMode)
+	}
 	if updates.Name != nil {
 		upstream.Name = *updates.Name
 	}
@@ -92,6 +130,7 @@ func applyCommonUpdates(upstream *UpstreamConfig, index int, updates UpstreamUpd
 	if updates.Website != nil {
 		upstream.Website = *updates.Website
 	}
+	shouldResetMetrics := false
 	if updates.APIKeys != nil {
 		shouldResetMetrics = applyAPIKeysUpdate(upstream, index, updates.APIKeys, label)
 	}
@@ -118,6 +157,13 @@ func applyCommonUpdates(upstream *UpstreamConfig, index int, updates UpstreamUpd
 	if err := validateUpstreamProxyConfig(upstream); err != nil {
 		return false, err
 	}
+	return shouldResetMetrics, nil
+}
+
+// applyChannelOpsUpdates 应用调度与生命周期字段。
+// 返回状态变更是否要求重置指标；状态非法时返回错误。
+func applyChannelOpsUpdates(upstream *UpstreamConfig, updates UpstreamUpdate) (bool, error) {
+	shouldResetMetrics := false
 	if updates.Priority != nil {
 		upstream.Priority = *updates.Priority
 	}
@@ -175,6 +221,11 @@ func applyCommonUpdates(upstream *UpstreamConfig, index int, updates UpstreamUpd
 		upstream.DeprecatedAt = updates.DeprecatedAt
 	}
 	prepareUpstreamLifecycle(upstream, time.Now())
+	return shouldResetMetrics, nil
+}
+
+// applyChannelReasoningUpdates 应用推理输出相关选项并整体校验。
+func applyChannelReasoningUpdates(upstream *UpstreamConfig, updates UpstreamUpdate) error {
 	if updates.InjectDummyThoughtSignature != nil {
 		upstream.InjectDummyThoughtSignature = *updates.InjectDummyThoughtSignature
 	}
@@ -203,12 +254,12 @@ func applyCommonUpdates(upstream *UpstreamConfig, index int, updates UpstreamUpd
 		upstream.ParseEmbeddedReasoning = *updates.ParseEmbeddedReasoning
 	}
 	if err := ValidateReasoningOptions(upstream); err != nil {
-		return false, err
+		return err
 	}
 	if updates.EnablePreviousResponseID != nil {
 		upstream.EnablePreviousResponseID = *updates.EnablePreviousResponseID
 	}
-	return shouldResetMetrics, nil
+	return nil
 }
 
 // applyCommonUpdatesToList 应用渠道更新，并在状态池发生变化时同步调整优先级。

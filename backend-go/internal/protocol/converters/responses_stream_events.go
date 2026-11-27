@@ -1,13 +1,13 @@
 package converters
 
 import (
-	"encoding/json"
 	"fmt"
 	"sort"
 	"time"
 
 	"github.com/tidwall/gjson"
 	"insistanan/api-proxy/internal/protocol/contract"
+	"insistanan/api-proxy/internal/protocol/sse"
 	"insistanan/api-proxy/internal/protocol/types"
 )
 
@@ -16,19 +16,20 @@ func (s *responsesStreamState) nextSeq() int {
 	return s.Seq
 }
 
-func (s *responsesStreamState) start(id string, originalRequestJSON []byte) []string {
+func (s *responsesStreamState) start(id string, originalRequestJSON []byte) []sse.Event {
 	if s.Started {
 		return nil
 	}
 	s.Started = true
 	s.ResponseID = id
 	s.CreatedAt = time.Now().Unix()
-	created := map[string]interface{}{"type": "response.created", "sequence_number": s.nextSeq(), "response": s.responseEnvelope("in_progress", originalRequestJSON)}
-	inProgress := map[string]interface{}{"type": "response.in_progress", "sequence_number": s.nextSeq(), "response": s.responseEnvelope("in_progress", originalRequestJSON)}
-	return []string{emitMapEvent("response.created", created), emitMapEvent("response.in_progress", inProgress)}
+	return []sse.Event{
+		{Name: "response.created", Payload: sse.ResponsesLifecycle{Type: "response.created", SequenceNumber: s.nextSeq(), Response: s.responseEnvelope("in_progress", originalRequestJSON)}},
+		{Name: "response.in_progress", Payload: sse.ResponsesLifecycle{Type: "response.in_progress", SequenceNumber: s.nextSeq(), Response: s.responseEnvelope("in_progress", originalRequestJSON)}},
+	}
 }
 
-func (s *responsesStreamState) ensureStarted(originalRequestJSON []byte) []string {
+func (s *responsesStreamState) ensureStarted(originalRequestJSON []byte) []sse.Event {
 	if s.Started {
 		return nil
 	}
@@ -48,7 +49,7 @@ func (s *responsesStreamState) responseEnvelope(status string, originalRequestJS
 	return resp
 }
 
-func (s *responsesStreamState) startClaudeBlock(index int, block gjson.Result) []string {
+func (s *responsesStreamState) startClaudeBlock(index int, block gjson.Result) []sse.Event {
 	blockType := block.Get("type").String()
 	switch blockType {
 	case "text":
@@ -69,7 +70,7 @@ func (s *responsesStreamState) startClaudeBlock(index int, block gjson.Result) [
 	}
 }
 
-func (s *responsesStreamState) deltaClaudeBlock(index int, delta gjson.Result) []string {
+func (s *responsesStreamState) deltaClaudeBlock(index int, delta gjson.Result) []sse.Event {
 	deltaType := delta.Get("type").String()
 	switch deltaType {
 	case "text_delta":
@@ -85,21 +86,25 @@ func (s *responsesStreamState) deltaClaudeBlock(index int, delta gjson.Result) [
 	}
 }
 
-func (s *responsesStreamState) startTextBlock(index int) []string {
+func (s *responsesStreamState) startTextBlock(index int) []sse.Event {
 	itemID := fmt.Sprintf("msg_%s_%d", s.ResponseID, index)
 	s.Blocks[index] = &responsesStreamBlock{ItemID: itemID, Type: "text"}
 	item := map[string]interface{}{"id": itemID, "type": "message", "status": "in_progress", "role": "assistant", "content": []interface{}{}}
-	return []string{emitMapEvent("response.output_item.added", map[string]interface{}{"type": "response.output_item.added", "sequence_number": s.nextSeq(), "output_index": index, "item": item})}
+	return []sse.Event{{Name: "response.output_item.added", Payload: sse.ResponsesOutputItemAdded{
+		Type: "response.output_item.added", SequenceNumber: s.nextSeq(), OutputIndex: index, Item: item,
+	}}}
 }
 
-func (s *responsesStreamState) startReasoningBlock(index int) []string {
+func (s *responsesStreamState) startReasoningBlock(index int) []sse.Event {
 	itemID := fmt.Sprintf("rs_%s_%d", s.ResponseID, index)
 	s.Blocks[index] = &responsesStreamBlock{ItemID: itemID, Type: "reasoning"}
 	item := map[string]interface{}{"id": itemID, "type": "reasoning", "status": "in_progress", "summary": []interface{}{}}
-	return []string{emitMapEvent("response.output_item.added", map[string]interface{}{"type": "response.output_item.added", "sequence_number": s.nextSeq(), "output_index": index, "item": item})}
+	return []sse.Event{{Name: "response.output_item.added", Payload: sse.ResponsesOutputItemAdded{
+		Type: "response.output_item.added", SequenceNumber: s.nextSeq(), OutputIndex: index, Item: item,
+	}}}
 }
 
-func (s *responsesStreamState) startFunctionBlock(index int, callID string, name string) []string {
+func (s *responsesStreamState) startFunctionBlock(index int, callID string, name string) []sse.Event {
 	if callID == "" {
 		callID = fmt.Sprintf("call_%d", index)
 	}
@@ -112,15 +117,17 @@ func (s *responsesStreamState) startFunctionBlock(index int, callID string, name
 	} else {
 		item["arguments"] = ""
 	}
-	return []string{emitMapEvent("response.output_item.added", map[string]interface{}{"type": "response.output_item.added", "sequence_number": s.nextSeq(), "output_index": index, "item": item})}
+	return []sse.Event{{Name: "response.output_item.added", Payload: sse.ResponsesOutputItemAdded{
+		Type: "response.output_item.added", SequenceNumber: s.nextSeq(), OutputIndex: index, Item: item,
+	}}}
 }
 
 // Gemini 没有 block index；按实际到达顺序分配连续的输出条目。
-func (s *responsesStreamState) geminiBlock(kind string) (int, []string) {
+func (s *responsesStreamState) geminiBlock(kind string) (int, []sse.Event) {
 	if s.ActiveGeminiKind == kind {
 		return s.ActiveGeminiIndex, nil
 	}
-	var out []string
+	var out []sse.Event
 	if s.ActiveGeminiKind != "" {
 		out = s.stopBlock(s.ActiveGeminiIndex)
 	}
@@ -129,16 +136,16 @@ func (s *responsesStreamState) geminiBlock(kind string) (int, []string) {
 	s.ActiveGeminiKind, s.ActiveGeminiIndex = kind, index
 	return index, out
 }
-func (s *responsesStreamState) emitTextDelta(text string) []string {
+func (s *responsesStreamState) emitTextDelta(text string) []sse.Event {
 	index, out := s.geminiBlock("text")
 	return append(out, s.emitIndexedTextDelta(index, text)...)
 }
-func (s *responsesStreamState) emitReasoningDelta(text string) []string {
+func (s *responsesStreamState) emitReasoningDelta(text string) []sse.Event {
 	index, out := s.geminiBlock("reasoning")
 	return append(out, s.emitIndexedReasoningDelta(index, text)...)
 }
 
-func (s *responsesStreamState) emitIndexedTextDelta(index int, text string) []string {
+func (s *responsesStreamState) emitIndexedTextDelta(index int, text string) []sse.Event {
 	if text == "" {
 		return nil
 	}
@@ -149,11 +156,13 @@ func (s *responsesStreamState) emitIndexedTextDelta(index int, text string) []st
 	}
 	block := s.Blocks[index]
 	block.Text.WriteString(text)
-	payload := map[string]interface{}{"type": "response.output_text.delta", "sequence_number": s.nextSeq(), "item_id": block.ItemID, "output_index": index, "content_index": 0, "delta": text}
-	return []string{emitMapEvent("response.output_text.delta", payload)}
+	return []sse.Event{{Name: "response.output_text.delta", Payload: sse.ResponsesTextDelta{
+		Type: "response.output_text.delta", SequenceNumber: s.nextSeq(), ItemID: block.ItemID,
+		OutputIndex: index, ContentIndex: 0, Delta: text,
+	}}}
 }
 
-func (s *responsesStreamState) emitIndexedReasoningDelta(index int, text string) []string {
+func (s *responsesStreamState) emitIndexedReasoningDelta(index int, text string) []sse.Event {
 	if text == "" {
 		return nil
 	}
@@ -164,15 +173,17 @@ func (s *responsesStreamState) emitIndexedReasoningDelta(index int, text string)
 	}
 	block := s.Blocks[index]
 	block.Text.WriteString(text)
-	payload := map[string]interface{}{"type": "response.reasoning_summary_text.delta", "sequence_number": s.nextSeq(), "item_id": block.ItemID, "output_index": index, "summary_index": 0, "delta": text}
-	return []string{emitMapEvent("response.reasoning_summary_text.delta", payload)}
+	return []sse.Event{{Name: "response.reasoning_summary_text.delta", Payload: sse.ResponsesReasoningTextDelta{
+		Type: "response.reasoning_summary_text.delta", SequenceNumber: s.nextSeq(), ItemID: block.ItemID,
+		OutputIndex: index, SummaryIndex: 0, Delta: text,
+	}}}
 }
 
-func (s *responsesStreamState) captureReasoningSignature(index int, signature string) []string {
+func (s *responsesStreamState) captureReasoningSignature(index int, signature string) []sse.Event {
 	if signature == "" {
 		return nil
 	}
-	var out []string
+	var out []sse.Event
 	if _, ok := s.Blocks[index]; !ok {
 		out = append(out, s.startReasoningBlock(index)...)
 	}
@@ -182,8 +193,8 @@ func (s *responsesStreamState) captureReasoningSignature(index int, signature st
 	return out
 }
 
-func (s *responsesStreamState) emitFunctionCall(callID, name, args string) []string {
-	var out []string
+func (s *responsesStreamState) emitFunctionCall(callID, name, args string) []sse.Event {
+	var out []sse.Event
 	if s.ActiveGeminiKind != "" {
 		out = s.stopBlock(s.ActiveGeminiIndex)
 		s.ActiveGeminiKind = ""
@@ -197,7 +208,7 @@ func (s *responsesStreamState) emitFunctionCall(callID, name, args string) []str
 	return append(out, s.emitIndexedFunctionArgsDelta(index, args)...)
 }
 
-func (s *responsesStreamState) emitIndexedFunctionArgsDelta(index int, delta string) []string {
+func (s *responsesStreamState) emitIndexedFunctionArgsDelta(index int, delta string) []sse.Event {
 	if delta == "" {
 		return nil
 	}
@@ -209,11 +220,13 @@ func (s *responsesStreamState) emitIndexedFunctionArgsDelta(index int, delta str
 	if spec, ok := s.Tools[block.Name]; ok && spec.Kind != responseToolKindFunction {
 		return nil
 	}
-	payload := map[string]interface{}{"type": "response.function_call_arguments.delta", "sequence_number": s.nextSeq(), "item_id": block.ItemID, "output_index": index, "delta": delta}
-	return []string{emitMapEvent("response.function_call_arguments.delta", payload)}
+	return []sse.Event{{Name: "response.function_call_arguments.delta", Payload: sse.ResponsesFunctionCallArgsDelta{
+		Type: "response.function_call_arguments.delta", SequenceNumber: s.nextSeq(), ItemID: block.ItemID,
+		OutputIndex: index, Delta: delta,
+	}}}
 }
 
-func (s *responsesStreamState) stopBlock(index int) []string {
+func (s *responsesStreamState) stopBlock(index int) []sse.Event {
 	block, ok := s.Blocks[index]
 	if !ok {
 		return nil
@@ -221,19 +234,33 @@ func (s *responsesStreamState) stopBlock(index int) []string {
 	delete(s.Blocks, index)
 	switch block.Type {
 	case "text":
-		done := map[string]interface{}{"type": "response.output_text.done", "sequence_number": s.nextSeq(), "item_id": block.ItemID, "output_index": index, "content_index": 0, "text": block.Text.String()}
 		item := map[string]interface{}{"id": block.ItemID, "type": "message", "status": s.Completion.Status, "role": "assistant", "content": []interface{}{map[string]interface{}{"type": "output_text", "text": block.Text.String()}}}
 		s.Output[index] = item
-		return []string{emitMapEvent("response.output_text.done", done), emitMapEvent("response.output_item.done", map[string]interface{}{"type": "response.output_item.done", "sequence_number": s.nextSeq(), "output_index": index, "item": item})}
+		return []sse.Event{
+			{Name: "response.output_text.done", Payload: sse.ResponsesTextDone{
+				Type: "response.output_text.done", SequenceNumber: s.nextSeq(), ItemID: block.ItemID,
+				OutputIndex: index, ContentIndex: 0, Text: block.Text.String(),
+			}},
+			{Name: "response.output_item.done", Payload: sse.ResponsesOutputItemDone{
+				Type: "response.output_item.done", SequenceNumber: s.nextSeq(), OutputIndex: index, Item: item,
+			}},
+		}
 	case "reasoning":
 		text := block.Text.String()
-		done := map[string]interface{}{"type": "response.reasoning_summary_text.done", "sequence_number": s.nextSeq(), "item_id": block.ItemID, "output_index": index, "summary_index": 0, "text": text}
-		item := map[string]interface{}{"id": block.ItemID, "type": "reasoning", "status": s.Completion.Status, "summary": []interface{}{map[string]interface{}{"type": "summary_text", "text": block.Text.String()}}}
+		item := map[string]interface{}{"id": block.ItemID, "type": "reasoning", "status": s.Completion.Status, "summary": []interface{}{map[string]interface{}{"type": "summary_text", "text": text}}}
 		if block.Signature != "" {
 			item["encrypted_content"] = block.Signature
 		}
 		s.Output[index] = item
-		return []string{emitMapEvent("response.reasoning_summary_text.done", done), emitMapEvent("response.output_item.done", map[string]interface{}{"type": "response.output_item.done", "sequence_number": s.nextSeq(), "output_index": index, "item": item})}
+		return []sse.Event{
+			{Name: "response.reasoning_summary_text.done", Payload: sse.ResponsesReasoningTextDone{
+				Type: "response.reasoning_summary_text.done", SequenceNumber: s.nextSeq(), ItemID: block.ItemID,
+				OutputIndex: index, SummaryIndex: 0, Text: text,
+			}},
+			{Name: "response.output_item.done", Payload: sse.ResponsesOutputItemDone{
+				Type: "response.output_item.done", SequenceNumber: s.nextSeq(), OutputIndex: index, Item: item,
+			}},
+		}
 	case "function_call":
 		args, err := contract.StreamArguments(block.InitialArgs, block.Args.String(), block.CallID)
 		if err != nil {
@@ -246,23 +273,37 @@ func (s *responsesStreamState) stopBlock(index int) []string {
 			return nil
 		}
 		s.Output[index] = item
-		event, field, value := "response.function_call_arguments.done", "arguments", interface{}(args)
-		var out []string
-		if item.Type == "custom_tool_call" {
-			event, field, value = "response.custom_tool_call_input.done", "input", item.Content
-			out = append(out, emitMapEvent("response.custom_tool_call_input.delta", map[string]interface{}{"type": "response.custom_tool_call_input.delta", "sequence_number": s.nextSeq(), "item_id": item.ID, "output_index": index, "delta": value}))
+		var out []sse.Event
+		switch item.Type {
+		case "custom_tool_call":
+			// custom_tool_call_input.done：自定义工具的参数终止事件，input 携带
+			// 还原后的自由文本，与 function_call_arguments.done 互斥。
+			out = append(out, sse.Event{Name: "response.custom_tool_call_input.delta", Payload: sse.ResponsesCustomToolCallInputDelta{
+				Type: "response.custom_tool_call_input.delta", SequenceNumber: s.nextSeq(), ItemID: item.ID,
+				OutputIndex: index, Delta: item.Content,
+			}})
+			out = append(out, sse.Event{Name: "response.custom_tool_call_input.done", Payload: sse.ResponsesCustomToolCallInputDone{
+				Type: "response.custom_tool_call_input.done", SequenceNumber: s.nextSeq(), ItemID: item.ID,
+				OutputIndex: index, Input: item.Content,
+			}})
+		case "tool_search_call":
+			// tool_search_call 没有参数终止事件，只发 item 定稿。
+		default:
+			out = append(out, sse.Event{Name: "response.function_call_arguments.done", Payload: sse.ResponsesFunctionCallArgsDone{
+				Type: "response.function_call_arguments.done", SequenceNumber: s.nextSeq(), ItemID: item.ID,
+				OutputIndex: index, Arguments: args,
+			}})
 		}
-		if item.Type != "tool_search_call" {
-			out = append(out, emitMapEvent(event, map[string]interface{}{"type": event, "sequence_number": s.nextSeq(), "item_id": item.ID, "output_index": index, field: value}))
-		}
-		out = append(out, emitMapEvent("response.output_item.done", map[string]interface{}{"type": "response.output_item.done", "sequence_number": s.nextSeq(), "output_index": index, "item": item}))
+		out = append(out, sse.Event{Name: "response.output_item.done", Payload: sse.ResponsesOutputItemDone{
+			Type: "response.output_item.done", SequenceNumber: s.nextSeq(), OutputIndex: index, Item: item,
+		}})
 		return out
 	}
 	return nil
 }
 
-func (s *responsesStreamState) closeAllBlocks() []string {
-	var out []string
+func (s *responsesStreamState) closeAllBlocks() []sse.Event {
+	var out []sse.Event
 	indexes := make([]int, 0, len(s.Blocks))
 	for idx := range s.Blocks {
 		indexes = append(indexes, idx)
@@ -274,7 +315,7 @@ func (s *responsesStreamState) closeAllBlocks() []string {
 	return out
 }
 
-func (s *responsesStreamState) completed(originalRequestJSON []byte) []string {
+func (s *responsesStreamState) completed(originalRequestJSON []byte) []sse.Event {
 	if s.Completed || s.Err != nil {
 		return nil
 	}
@@ -292,8 +333,9 @@ func (s *responsesStreamState) completed(originalRequestJSON []byte) []string {
 	}
 	resp["output"], resp["usage"] = output, s.Usage
 	event := "response." + s.Completion.Status
-	payload := map[string]interface{}{"type": event, "sequence_number": s.nextSeq(), "response": resp}
-	return []string{emitMapEvent(event, payload)}
+	return []sse.Event{{Name: event, Payload: sse.ResponsesLifecycle{
+		Type: event, SequenceNumber: s.nextSeq(), Response: resp,
+	}}}
 }
 
 func (s *responsesStreamState) captureUsage(usage gjson.Result) {
@@ -342,9 +384,4 @@ func (s *responsesStreamState) captureUsage(usage gjson.Result) {
 		s.Usage.InputTokensDetails = &types.InputTokensDetails{CachedTokens: s.Usage.CacheReadInputTokens}
 	}
 	s.Usage.TotalTokens = s.Usage.InputTokens + s.Usage.OutputTokens
-}
-
-func emitMapEvent(event string, payload map[string]interface{}) string {
-	data, _ := json.Marshal(payload)
-	return emitResponsesEvent(event, string(data))
 }

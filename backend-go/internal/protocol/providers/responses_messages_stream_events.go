@@ -8,6 +8,7 @@ import (
 
 	"github.com/tidwall/gjson"
 	"insistanan/api-proxy/internal/protocol/contract"
+	"insistanan/api-proxy/internal/protocol/sse"
 	"insistanan/api-proxy/internal/protocol/types"
 )
 
@@ -54,19 +55,17 @@ func (s *responsesToClaudeStreamState) ensureMessageStart(root gjson.Result) []s
 	if s.cacheCreationInputTokens > 0 {
 		startUsage["cache_creation_input_tokens"] = s.cacheCreationInputTokens
 	}
-	return []string{buildClaudeSSE("message_start", map[string]interface{}{
-		"type": "message_start",
-		"message": map[string]interface{}{
-			"id":            s.responseID,
-			"type":          "message",
-			"role":          "assistant",
-			"content":       []interface{}{},
-			"model":         s.model,
-			"stop_reason":   nil,
-			"stop_sequence": nil,
-			"usage":         startUsage,
+	return []string{sse.Event{Name: "message_start", Payload: sse.ClaudeMessageStart{
+		Type: "message_start",
+		Message: sse.ClaudeMessage{
+			ID:      s.responseID,
+			Type:    "message",
+			Role:    "assistant",
+			Content: []interface{}{},
+			Model:   s.model,
+			Usage:   startUsage,
 		},
-	})}
+	}}.Encode()}
 }
 
 func (s *responsesToClaudeStreamState) emitTextDelta(text string) []string {
@@ -79,20 +78,15 @@ func (s *responsesToClaudeStreamState) emitTextDelta(text string) []string {
 		s.textBlockIndex = s.nextBlockIndex
 		s.nextBlockIndex++
 		s.textBlockOpen = true
-		out = append(out, buildClaudeSSE("content_block_start", map[string]interface{}{
-			"type":  "content_block_start",
-			"index": s.textBlockIndex,
-			"content_block": map[string]interface{}{
-				"type": "text",
-				"text": "",
-			},
-		}))
+		out = append(out, sse.Event{Name: "content_block_start", Payload: sse.ClaudeContentBlockStart{
+			Type: "content_block_start", Index: s.textBlockIndex,
+			ContentBlock: sse.ClaudeTextBlock{Type: "text"},
+		}}.Encode())
 	}
-	out = append(out, buildClaudeSSE("content_block_delta", map[string]interface{}{
-		"type":  "content_block_delta",
-		"index": s.textBlockIndex,
-		"delta": map[string]interface{}{"type": "text_delta", "text": text},
-	}))
+	out = append(out, sse.Event{Name: "content_block_delta", Payload: sse.ClaudeContentBlockDelta{
+		Type: "content_block_delta", Index: s.textBlockIndex,
+		Delta: sse.ClaudeTextDelta{Type: "text_delta", Text: text},
+	}}.Encode())
 	return out
 }
 
@@ -276,10 +270,9 @@ func (s *responsesToClaudeStreamState) closeTextBlock() []string {
 		return nil
 	}
 	s.textBlockOpen = false
-	return []string{buildClaudeSSE("content_block_stop", map[string]interface{}{
-		"type":  "content_block_stop",
-		"index": s.textBlockIndex,
-	})}
+	return []string{sse.Event{Name: "content_block_stop", Payload: sse.ClaudeContentBlockStop{
+		Type: "content_block_stop", Index: s.textBlockIndex,
+	}}.Encode()}
 }
 
 func (s *responsesToClaudeStreamState) emitReasoningDelta(text string) []string {
@@ -291,21 +284,16 @@ func (s *responsesToClaudeStreamState) emitReasoningDelta(text string) []string 
 		s.reasoningBlockIndex = s.nextBlockIndex
 		s.nextBlockIndex++
 		s.reasoningBlockOpen = true
-		out = append(out, buildClaudeSSE("content_block_start", map[string]interface{}{
-			"type":  "content_block_start",
-			"index": s.reasoningBlockIndex,
-			"content_block": map[string]interface{}{
-				"type":     "thinking",
-				"thinking": "",
-			},
-		}))
+		out = append(out, sse.Event{Name: "content_block_start", Payload: sse.ClaudeContentBlockStart{
+			Type: "content_block_start", Index: s.reasoningBlockIndex,
+			ContentBlock: sse.ClaudeThinkingBlock{Type: "thinking"},
+		}}.Encode())
 	}
 	s.reasoningEmittedLen += len(text)
-	return append(out, buildClaudeSSE("content_block_delta", map[string]interface{}{
-		"type":  "content_block_delta",
-		"index": s.reasoningBlockIndex,
-		"delta": map[string]interface{}{"type": "thinking_delta", "thinking": text},
-	}))
+	return append(out, sse.Event{Name: "content_block_delta", Payload: sse.ClaudeContentBlockDelta{
+		Type: "content_block_delta", Index: s.reasoningBlockIndex,
+		Delta: sse.ClaudeThinkingDelta{Type: "thinking_delta", Thinking: text},
+	}}.Encode())
 }
 
 func (s *responsesToClaudeStreamState) closeReasoningBlock() []string {
@@ -313,10 +301,9 @@ func (s *responsesToClaudeStreamState) closeReasoningBlock() []string {
 		return nil
 	}
 	s.reasoningBlockOpen = false
-	return []string{buildClaudeSSE("content_block_stop", map[string]interface{}{
-		"type":  "content_block_stop",
-		"index": s.reasoningBlockIndex,
-	})}
+	return []string{sse.Event{Name: "content_block_stop", Payload: sse.ClaudeContentBlockStop{
+		Type: "content_block_stop", Index: s.reasoningBlockIndex,
+	}}.Encode()}
 }
 
 func responsesStreamOutputItem(item gjson.Result) (types.ResponsesItem, bool) {
@@ -365,14 +352,11 @@ func (s *responsesToClaudeStreamState) emitMessageDelta() []string {
 	if s.cacheCreationInputTokens > 0 {
 		usageMap["cache_creation_input_tokens"] = s.cacheCreationInputTokens
 	}
-	return []string{buildClaudeSSE("message_delta", map[string]interface{}{
-		"type": "message_delta",
-		"delta": map[string]interface{}{
-			"stop_reason":   s.stopReason,
-			"stop_sequence": nil,
-		},
-		"usage": usageMap,
-	})}
+	return []string{sse.Event{Name: "message_delta", Payload: sse.ClaudeMessageDelta{
+		Type:  "message_delta",
+		Delta: sse.ClaudeStopDelta{StopReason: s.stopReason},
+		Usage: usageMap,
+	}}.Encode()}
 }
 
 // captureResponsesUsage extracts usage/cache fields from Responses SSE payloads.
@@ -448,9 +432,4 @@ func (s *responsesToClaudeStreamState) captureResponsesUsage(root gjson.Result) 
 			s.inputTokens = 0
 		}
 	}
-}
-
-func buildClaudeSSE(event string, data map[string]interface{}) string {
-	dataJSON, _ := json.Marshal(data)
-	return fmt.Sprintf("event: %s\ndata: %s\n\n", event, dataJSON)
 }

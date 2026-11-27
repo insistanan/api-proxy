@@ -147,12 +147,12 @@ func (m *Manager) validWork(job work, revision uint64) bool {
 // 全局版本仅作为快速失效通知；实际保活资格由本目标及安全策略决定。
 func (m *Manager) matchesRevision(e *entry, revision uint64) bool {
 	if e.revision == revision {
-		return true
+		return e.snapshot == nil || m.accepts == nil || m.accepts(e.status.ChannelID, e.startedAt)
 	}
 	if m.targetDigest == nil || e.snapshot == nil || e.snapshot.configDigest == "" {
 		return false
 	}
-	digest, current := m.targetDigest(e.snapshot.source.Kind, e.snapshot.source.Upstream.ID)
+	digest, current := m.targetDigest(e.snapshot.source.Kind, e.snapshot.source.Upstream.ID, e.startedAt)
 	if digest != e.snapshot.configDigest || current != revision {
 		return false
 	}
@@ -175,11 +175,18 @@ func (m *Manager) run(job work) {
 		return
 	}
 	if job.prepare {
+		_, revision := m.state()
+		m.mu.Lock()
+		valid := m.validWork(job, revision)
+		m.mu.Unlock()
+		if !valid {
+			return
+		}
 		body, model, ttl, err := prepareBody(job.snapshot)
 		if err == nil && job.snapshot.mode != "explicit" && m.checkPrompt != nil {
 			err = m.checkPrompt(job.ctx, job.snapshot.policy.Prompt, job.snapshot.source.ConversationID)
 		}
-		_, revision := m.state()
+		_, revision = m.state()
 		m.mu.Lock()
 		defer m.mu.Unlock()
 		if !m.validWork(job, revision) {

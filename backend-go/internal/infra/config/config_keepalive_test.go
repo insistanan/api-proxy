@@ -9,28 +9,29 @@ import (
 func TestKeepaliveTargetDigest_OnlyRelevantConfigurationInvalidatesTarget(t *testing.T) {
 	manager := &ConfigManager{}
 	manager.publishConfigLocked(Config{Upstream: []UpstreamConfig{
-		{ID: "a", BaseURL: "https://a.example", APIKeys: []string{"a"}},
+		{ID: "a", BaseURL: "https://a.example", ServiceType: "claude", CacheKeepalive: CacheKeepaliveConfig{Enabled: true}, APIKeys: []string{"a"}},
 		{ID: "b", BaseURL: "https://b.example", APIKeys: []string{"b"}},
 	}})
-	digest, _ := manager.CacheKeepaliveTargetDigest("messages", "a")
+	startedAt := time.Now()
+	digest, _ := manager.CacheKeepaliveTargetDigest("messages", "a", startedAt)
 	cfg := manager.GetConfig()
 	cfg.Upstream[1].APIKeys = []string{"rotated"}
 	manager.publishConfigLocked(cfg)
-	other, _ := manager.CacheKeepaliveTargetDigest("messages", "a")
+	other, _ := manager.CacheKeepaliveTargetDigest("messages", "a", startedAt)
 	if digest != other {
 		t.Fatal("其他渠道变更不应废弃本目标")
 	}
 	cfg = manager.GetConfig()
 	cfg.Upstream[0].APIKeys = []string{"rotated"}
 	manager.publishConfigLocked(cfg)
-	changed, _ := manager.CacheKeepaliveTargetDigest("messages", "a")
+	changed, _ := manager.CacheKeepaliveTargetDigest("messages", "a", startedAt)
 	if digest == changed {
 		t.Fatal("目标凭据变更未使候选失效")
 	}
 	cfg = manager.GetConfig()
 	cfg.Settings.ContentSafety.Enabled = !cfg.Settings.ContentSafety.Enabled
 	manager.publishConfigLocked(cfg)
-	safety, _ := manager.CacheKeepaliveTargetDigest("messages", "a")
+	safety, _ := manager.CacheKeepaliveTargetDigest("messages", "a", startedAt)
 	if safety == changed {
 		t.Fatal("安全策略变更未使候选失效")
 	}

@@ -1,10 +1,9 @@
 package mediasanitizer
 
 import (
-	"bytes"
-	"encoding/json"
-	"insistanan/api-proxy/internal/protocol/codec"
 	"strings"
+
+	"insistanan/api-proxy/internal/protocol/codec"
 )
 
 // UnsupportedImageMarker 是图片被降级为纯文本时的占位提示符。
@@ -85,68 +84,14 @@ func SanitizeImagesWithMarker(requestBodyBytes []byte) ([]byte, bool, int) {
 		return requestBodyBytes, false, 0
 	}
 
-	var payload map[string]interface{}
-	decoder := json.NewDecoder(bytes.NewReader(requestBodyBytes))
-	decoder.UseNumber()
-	if err := decoder.Decode(&payload); err != nil {
+	payload, ok := codec.DecodeJSONObject(requestBodyBytes)
+	if !ok {
 		return requestBodyBytes, false, 0
 	}
 
-	totalReplaced := 0
-
-	// 1. Anthropic & OpenAI messages
-	if rawMessages, exists := payload["messages"]; exists {
-		if messagesSlice, ok := rawMessages.([]interface{}); ok {
-			for _, rawMsg := range messagesSlice {
-				if msgMap, ok := rawMsg.(map[string]interface{}); ok {
-					totalReplaced += sanitizeContent(msgMap)
-				}
-			}
-		}
-	}
-
-	// 2. Responses input items
-	if rawInput, exists := payload["input"]; exists {
-		if inputSlice, ok := rawInput.([]interface{}); ok {
-			for _, rawItem := range inputSlice {
-				if itemMap, ok := rawItem.(map[string]interface{}); ok {
-					itemType, _ := itemMap["type"].(string)
-					if itemType == "input_image" || itemType == "image" {
-						itemMap["type"] = "input_text"
-						itemMap["text"] = UnsupportedImageMarker
-						delete(itemMap, "image_url")
-						delete(itemMap, "source")
-						totalReplaced++
-					}
-				}
-			}
-		}
-	}
-
-	// 3. Gemini contents
-	if rawContents, exists := payload["contents"]; exists {
-		if contentsSlice, ok := rawContents.([]interface{}); ok {
-			for _, rawContent := range contentsSlice {
-				if contentMap, ok := rawContent.(map[string]interface{}); ok {
-					if rawParts, hasParts := contentMap["parts"]; hasParts {
-						if partsSlice, ok := rawParts.([]interface{}); ok {
-							for i, rawPart := range partsSlice {
-								if partMap, ok := rawPart.(map[string]interface{}); ok {
-									if isGeminiImagePart(partMap) {
-										partsSlice[i] = map[string]interface{}{
-											"text": UnsupportedImageMarker,
-										}
-										totalReplaced++
-									}
-								}
-							}
-						}
-					}
-				}
-			}
-		}
-	}
-
+	totalReplaced := sanitizeMessageImages(payload) +
+		sanitizeResponsesInputImages(payload) +
+		sanitizeGeminiContentImages(payload)
 	if totalReplaced == 0 {
 		return requestBodyBytes, false, 0
 	}
@@ -155,76 +100,153 @@ func SanitizeImagesWithMarker(requestBodyBytes []byte) ([]byte, bool, int) {
 	if err != nil {
 		return requestBodyBytes, false, 0
 	}
-
 	return modifiedBytes, true, totalReplaced
 }
 
-func sanitizeContent(msgMap map[string]interface{}) int {
-	rawContent, hasContent := msgMap["content"]
-	if !hasContent {
+// sanitizeMessageImages 处理 Anthropic 与 OpenAI messages 中的图片块。
+func sanitizeMessageImages(payload map[string]interface{}) int {
+	messages, ok := codec.SliceField(payload, "messages")
+	if !ok {
 		return 0
 	}
+	replaced := 0
+	for _, rawMessage := range messages {
+		message, ok := codec.AsMap(rawMessage)
+		if !ok {
+			continue
+		}
+		replaced += sanitizeContent(message)
+	}
+	return replaced
+}
 
-	blocksSlice, isSlice := rawContent.([]interface{})
-	if !isSlice || len(blocksSlice) == 0 {
+// sanitizeResponsesInputImages 处理 Responses input items 中的顶层图片。
+func sanitizeResponsesInputImages(payload map[string]interface{}) int {
+	items, ok := codec.SliceField(payload, "input")
+	if !ok {
+		return 0
+	}
+	replaced := 0
+	for _, rawItem := range items {
+		item, ok := codec.AsMap(rawItem)
+		if !ok {
+			continue
+		}
+		if replaceImageItem(item) {
+			replaced++
+		}
+	}
+	return replaced
+}
+
+func replaceImageItem(item map[string]interface{}) bool {
+	itemType, _ := codec.StringField(item, "type")
+	if itemType != "input_image" && itemType != "image" {
+		return false
+	}
+	item["type"] = "input_text"
+	item["text"] = UnsupportedImageMarker
+	delete(item, "image_url")
+	delete(item, "source")
+	return true
+}
+
+// sanitizeGeminiContentImages 处理 Gemini contents[].parts[] 中的图片。
+func sanitizeGeminiContentImages(payload map[string]interface{}) int {
+	contents, ok := codec.SliceField(payload, "contents")
+	if !ok {
+		return 0
+	}
+	replaced := 0
+	for _, rawContent := range contents {
+		content, ok := codec.AsMap(rawContent)
+		if !ok {
+			continue
+		}
+		parts, ok := codec.SliceField(content, "parts")
+		if !ok {
+			continue
+		}
+		for i, rawPart := range parts {
+			part, ok := codec.AsMap(rawPart)
+			if !ok {
+				continue
+			}
+			if isGeminiImagePart(part) {
+				parts[i] = map[string]interface{}{"text": UnsupportedImageMarker}
+				replaced++
+			}
+		}
+	}
+	return replaced
+}
+
+func sanitizeContent(message map[string]interface{}) int {
+	blocks, ok := codec.SliceField(message, "content")
+	if !ok || len(blocks) == 0 {
 		return 0
 	}
 
 	replaced := 0
-	for _, rawBlock := range blocksSlice {
-		blockMap, ok := rawBlock.(map[string]interface{})
+	for _, rawBlock := range blocks {
+		block, ok := codec.AsMap(rawBlock)
 		if !ok {
 			continue
 		}
-
-		blockType, _ := blockMap["type"].(string)
-		if blockType == "image" || blockType == "image_url" {
-			blockMap["type"] = "text"
-			blockMap["text"] = UnsupportedImageMarker
-			delete(blockMap, "source")
-			delete(blockMap, "image_url")
+		if replaceImageBlock(block) {
 			replaced++
 			continue
 		}
-
-		// 处理嵌套在 tool_result 中的图片
-		if blockType == "tool_result" {
-			if rawNested, hasNested := blockMap["content"]; hasNested {
-				if nestedSlice, ok := rawNested.([]interface{}); ok {
-					for _, rawNestedBlock := range nestedSlice {
-						if nestedMap, ok := rawNestedBlock.(map[string]interface{}); ok {
-							nestedType, _ := nestedMap["type"].(string)
-							if nestedType == "image" || nestedType == "image_url" {
-								nestedMap["type"] = "text"
-								nestedMap["text"] = UnsupportedImageMarker
-								delete(nestedMap, "source")
-								delete(nestedMap, "image_url")
-								replaced++
-							}
-						}
-					}
-				}
-			}
-		}
+		replaced += sanitizeToolResultImages(block)
 	}
-
 	return replaced
 }
 
-func isGeminiImagePart(partMap map[string]interface{}) bool {
-	if rawInline, exists := partMap["inlineData"]; exists {
-		if inlineMap, ok := rawInline.(map[string]interface{}); ok {
-			if mime, _ := inlineMap["mimeType"].(string); strings.HasPrefix(strings.ToLower(mime), "image/") {
-				return true
-			}
+// replaceImageBlock 把单个 image / image_url 块改写为文本占位符。
+func replaceImageBlock(block map[string]interface{}) bool {
+	blockType, _ := codec.StringField(block, "type")
+	if blockType != "image" && blockType != "image_url" {
+		return false
+	}
+	block["type"] = "text"
+	block["text"] = UnsupportedImageMarker
+	delete(block, "source")
+	delete(block, "image_url")
+	return true
+}
+
+// sanitizeToolResultImages 处理嵌套在 tool_result 中的图片。
+func sanitizeToolResultImages(block map[string]interface{}) int {
+	blockType, _ := codec.StringField(block, "type")
+	if blockType != "tool_result" {
+		return 0
+	}
+	nestedBlocks, ok := codec.SliceField(block, "content")
+	if !ok {
+		return 0
+	}
+	replaced := 0
+	for _, rawNested := range nestedBlocks {
+		nested, ok := codec.AsMap(rawNested)
+		if !ok {
+			continue
+		}
+		if replaceImageBlock(nested) {
+			replaced++
 		}
 	}
-	if rawFile, exists := partMap["fileData"]; exists {
-		if fileMap, ok := rawFile.(map[string]interface{}); ok {
-			if mime, _ := fileMap["mimeType"].(string); strings.HasPrefix(strings.ToLower(mime), "image/") {
-				return true
-			}
-		}
+	return replaced
+}
+
+func isGeminiImagePart(part map[string]interface{}) bool {
+	return hasImageMimeType(part, "inlineData") || hasImageMimeType(part, "fileData")
+}
+
+func hasImageMimeType(part map[string]interface{}, key string) bool {
+	payload, ok := codec.MapField(part, key)
+	if !ok {
+		return false
 	}
-	return false
+	mime, _ := codec.StringField(payload, "mimeType")
+	return strings.HasPrefix(strings.ToLower(mime), "image/")
 }

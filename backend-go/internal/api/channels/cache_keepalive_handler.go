@@ -19,7 +19,7 @@ func GetCacheKeepalive(cfg *config.ConfigManager, manager *cachekeepalive.Manage
 			c.JSON(http.StatusNotFound, gin.H{"error": "渠道不存在"})
 			return
 		}
-		c.JSON(http.StatusOK, gin.H{"sessions": manager.Status(located.Upstream.ID), "capacityRejections": manager.CapacityRejections()})
+		c.JSON(http.StatusOK, gin.H{"paused": located.Upstream.CacheKeepalivePaused, "sessions": manager.Status(located.Upstream.ID), "capacityRejections": manager.CapacityRejections()})
 	}
 }
 

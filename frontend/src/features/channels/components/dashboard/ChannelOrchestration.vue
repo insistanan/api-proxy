@@ -85,7 +85,10 @@
                   :key="element.id"
                   :channel-id="element.id"
                   :policy="element.cacheKeepalive"
+                  :paused="!!element.cacheKeepalivePaused"
+                  :saving="pendingKeepalive.has(element.id)"
                   :live-sessions="getChannelMetrics(element.index)?.activeKeepaliveSessions ?? 0"
+                  @toggle="toggleKeepalive(element)"
                 />
                 <UiButton
                   size="x-small"
@@ -222,6 +225,7 @@ import UiIcon from '@/shared/ui/icon/Icon.vue'
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { api, ApiError, channelApiByType, type ApiTab, type Channel, type ChannelMetrics, type ChannelStatus, type ChannelRecentActivity, type VisionChannel } from '@/api'
 import { useChannelActivity } from '@/features/channels/composables/useChannelActivity'
+import { useChannelStore } from '@/features/channels/stores/channel'
 import { useClipboard } from '@/shared/composables/useClipboard'
 import { defineLazyChart } from '@/shared/utils/lazyChart'
 import { channelServiceLabel } from '@/features/channels/utils/imagesChannelProtocol'
@@ -290,6 +294,34 @@ defineExpose({ revealChannel })
 
 // 共享图片理解渠道可能来自其他协议；所有写操作必须回到渠道自身协议。
 const kindOf = (channel: Channel): ApiTab => channel.kind ?? props.channelType
+const channelStore = useChannelStore()
+const pendingKeepalive = ref(new Set<string>())
+
+async function toggleKeepalive(channel: Channel) {
+  const id = channel.id
+  if (!id || pendingKeepalive.value.has(id)) return
+  const tab = kindOf(channel)
+  const paused = !channel.cacheKeepalivePaused
+  pendingKeepalive.value.add(id)
+  try {
+    try {
+      await channelApiByType(tab).updateChannel(channel.index, { cacheKeepalivePaused: paused }, id)
+      emit('success', paused ? '已暂停此渠道的缓存保活' : '已恢复缓存保活，等待下一条用户消息')
+    } catch (error) {
+      if (!(error instanceof ApiError && error.committed)) {
+        emit('error', error instanceof Error ? error.message : '切换缓存保活失败')
+        return
+      }
+      emit('error', `${error.message}（保活状态已写入，请勿重复提交）`)
+    }
+    await channelStore.refreshChannels(tab)
+  } catch (error) {
+    emit('error', `保活状态已写入，但刷新渠道失败：${error instanceof Error ? error.message : '未知错误'}`)
+  } finally {
+    pendingKeepalive.value.delete(id)
+  }
+}
+
 const handlePoolDelete = (channelId: number, kind?: ApiTab) => emit('delete', channelId, kind)
 
 // 快捷测试弹窗状态

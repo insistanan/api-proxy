@@ -2,11 +2,13 @@ package cachekeepalive
 
 import (
 	"context"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/protocol/types"
 )
 
@@ -21,6 +23,76 @@ func TestKeepalive_RejectsUnboundedPolicyBeforeRetainingBody(t *testing.T) {
 	require.Zero(t, m.bytes)
 	require.Empty(t, m.queue)
 	require.Equal(t, "stopped", m.Status("channel-test")[0].State)
+}
+
+func TestKeepalive_ChannelPauseResumesOnlyFromNewUserRequests(t *testing.T) {
+	cfg, err := config.NewConfigManager(filepath.Join(t.TempDir(), "config.json"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, cfg.Close()) })
+	m, now, _ := fixture(t)
+	m.state, m.targetDigest = cfg.CacheKeepaliveState, cfg.CacheKeepaliveTargetDigest
+	m.accepts = cfg.AcceptsCacheKeepalive
+	reads := 0
+	addChannel := func(id string) Source {
+		source := sampleSource(sampleBody, id+"-attempt", &reads)
+		source.Upstream.ID, source.Upstream.Name = id, id
+		source.Upstream.BaseURL, source.Upstream.APIKeys = "https://example.test", []string{id}
+		source.Upstream.MaxConcurrency = 5
+		_, err := cfg.AddChannel("messages", *source.Upstream)
+		require.NoError(t, err)
+		return source
+	}
+	target, other := addChannel("target"), addChannel("other")
+	channel, ok := cfg.FindChannelByID("target")
+	require.True(t, ok)
+	setPaused := func(paused bool) {
+		_, err := cfg.UpdateChannel(channel.Kind, channel.Index, config.UpstreamUpdate{
+			ExpectedChannelID: &channel.Upstream.ID, CacheKeepalivePaused: &paused,
+		})
+		require.NoError(t, err)
+	}
+
+	finishReal(m.Begin("ready"), target)
+	*now = now.Add(time.Minute)
+	runDue(t, m)
+	*now = now.Add(220 * time.Second)
+	m.dispatch()
+	require.Len(t, m.jobs, 1)
+	job := <-m.jobs
+	unaffected := m.Begin("unaffected")
+	old := m.Begin("inflight")
+	old.Capture(target)
+	setPaused(true)
+	finishReal(unaffected, other)
+	duringPause := time.Now()
+	finishReal(m.BeginAt("paused", duringPause), target) // 选渠仍持有暂停前的配置副本。
+	require.Len(t, m.queue, 1, "暂停期间的请求不能排入队列，只有另一渠道仍在等待")
+
+	// 两次发布合并为一次后台检查，也必须作废已出队的心跳及尚未返回的真实请求。
+	setPaused(false)
+	m.invalidate()
+	require.ErrorIs(t, job.ctx.Err(), context.Canceled)
+	m.run(job)
+	old.Result(target.AttemptID, true, &types.Usage{CacheReadInputTokens: 1000})
+	old.End()
+	finishReal(m.BeginAt("slow-upload", duringPause), target)
+	for _, status := range m.Status("target") {
+		require.Equal(t, "stopped", status.State)
+		require.Zero(t, status.NextHeartbeatAt)
+	}
+	require.Equal(t, "waiting", m.Status("other")[0].State)
+	require.Equal(t, 1, reads)
+
+	finishReal(m.Begin("ready"), target)
+	require.Equal(t, "waiting", m.entries["ready"].status.State)
+	require.Zero(t, m.entries["ready"].status.SnapshotAt)
+	require.Nil(t, m.BeginAt("ready", duringPause), "晚完成解析的旧消息不能替换新一轮")
+	*now = now.Add(time.Minute)
+	runDue(t, m)
+	*now = now.Add(time.Second)
+	runDue(t, m)
+	require.Equal(t, "ready", m.entries["ready"].status.State)
+	require.NotZero(t, m.entries["ready"].status.SnapshotAt)
 }
 
 func TestKeepalive_ActiveChannelsExcludeRoundsThatCannotSend(t *testing.T) {

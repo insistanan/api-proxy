@@ -10,6 +10,7 @@ import (
 	"github.com/tidwall/gjson"
 	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/contract"
+	"insistanan/api-proxy/internal/protocol/sse"
 	"insistanan/api-proxy/internal/protocol/types"
 )
 
@@ -62,7 +63,7 @@ func ConvertClaudeStreamToResponses(_ context.Context, model string, originalReq
 		return nil, fmt.Errorf("上游 Claude SSE 数据不是有效 JSON 对象")
 	}
 	eventType := root.Get("type").String()
-	var out []string
+	var out []sse.Event
 
 	switch eventType {
 	case "message_start":
@@ -105,7 +106,7 @@ func ConvertClaudeStreamToResponses(_ context.Context, model string, originalReq
 	if st.Err != nil {
 		return nil, st.Err
 	}
-	return out, nil
+	return sse.EncodeAll(out), nil
 }
 
 func ConvertGeminiStreamToResponses(_ context.Context, model string, originalRequestJSON []byte, line []byte, state *any, toolContexts ...*ResponseToolContext) ([]string, error) {
@@ -194,7 +195,7 @@ func ConvertGeminiStreamToResponses(_ context.Context, model string, originalReq
 	if st.Err != nil {
 		return nil, st.Err
 	}
-	return out, nil
+	return sse.EncodeAll(out), nil
 }
 
 func ensureResponsesStreamState(state *any, model string) *responsesStreamState {

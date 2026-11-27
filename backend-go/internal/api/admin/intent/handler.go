@@ -12,7 +12,15 @@ import (
 )
 
 // RegisterIntentAPI 必须在绑定 AdminAuthMiddleware 的管理路由组上调用。
+// 路由按职责分组注册：总览/本地助手/协议路由配置与运维。
 func RegisterIntentAPI(api *gin.RouterGroup, service *intent.Service) {
+	registerIntentOverviewRoutes(api, service)
+	registerIntentLocalRoutes(api, service)
+	registerIntentProtocolRoutes(api, service)
+}
+
+// registerIntentOverviewRoutes 注册意图选项、本地状态与缓存/准备任务入口。
+func registerIntentOverviewRoutes(api *gin.RouterGroup, service *intent.Service) {
 	api.GET("/intent/options", func(c *gin.Context) {
 		options, err := service.Caller.ChannelOptions(c.Request.Context())
 		if err != nil {
@@ -67,6 +75,10 @@ func RegisterIntentAPI(api *gin.RouterGroup, service *intent.Service) {
 		}
 		c.JSON(http.StatusAccepted, task)
 	})
+}
+
+// registerIntentLocalRoutes 注册本地向量助手的安装与生命周期接口。
+func registerIntentLocalRoutes(api *gin.RouterGroup, service *intent.Service) {
 	api.GET("/intent/local/presets", func(c *gin.Context) { c.JSON(http.StatusOK, service.Local.Presets(c.Request.Context())) })
 	api.POST("/intent/local/import", func(c *gin.Context) {
 		if service.PreparationStatus().Running {
@@ -139,6 +151,10 @@ func RegisterIntentAPI(api *gin.RouterGroup, service *intent.Service) {
 		}
 		c.JSON(http.StatusOK, service.Local.Status())
 	})
+}
+
+// registerIntentProtocolRoutes 注册按协议区分的意图路由配置接口。
+func registerIntentProtocolRoutes(api *gin.RouterGroup, service *intent.Service) {
 	group := api.Group("/intent/:protocol", func(c *gin.Context) {
 		if !config.SupportsIntentRouting(c.Param("protocol")) {
 			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "该协议不支持意图匹配"})
@@ -146,6 +162,12 @@ func RegisterIntentAPI(api *gin.RouterGroup, service *intent.Service) {
 		}
 		c.Next()
 	})
+	registerIntentConfigRoutes(group, service)
+	registerIntentOpsRoutes(group, service)
+}
+
+// registerIntentConfigRoutes 注册配置读取、校验、保存、预演与索引构建接口。
+func registerIntentConfigRoutes(group *gin.RouterGroup, service *intent.Service) {
 	group.GET("", func(c *gin.Context) { c.JSON(http.StatusOK, service.Cfg.GetIntentRouting(c.Param("protocol"))) })
 	group.GET("/status", func(c *gin.Context) {
 		cfg := service.Cfg.GetIntentRouting(c.Param("protocol"))
@@ -270,6 +292,35 @@ func RegisterIntentAPI(api *gin.RouterGroup, service *intent.Service) {
 		}
 		c.JSON(http.StatusOK, gin.H{"ready": true})
 	})
+	group.POST("/index", func(c *gin.Context) {
+		var cfg config.IntentRoutingConfig
+		if err := c.ShouldBindJSON(&cfg); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "索引配置无效"})
+			return
+		}
+		if err := service.ValidateVector(config.SemanticEmbeddingConfig{Source: cfg.EmbeddingSource, Channel: cfg.EmbeddingChannel, Model: cfg.EmbeddingModel}); err != nil {
+			if !respondVectorRequired(c, err) {
+				c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			}
+			return
+		}
+		if err := config.ValidateIntentRouting(cfg, service.Cfg.GetChannelPools(c.Param("protocol"))); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+		if err := service.BuildIndex(intent.WithProtocol(c.Request.Context(), c.Param("protocol")), cfg); err != nil {
+			if respondVectorRequired(c, err) {
+				return
+			}
+			c.JSON(http.StatusBadGateway, gin.H{"error": err.Error()})
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"success": true})
+	})
+}
+
+// registerIntentOpsRoutes 注册事件、评测、纠正与反馈接口。
+func registerIntentOpsRoutes(group *gin.RouterGroup, service *intent.Service) {
 	group.GET("/events", func(c *gin.Context) { c.JSON(http.StatusOK, service.Events(c.Param("protocol"))) })
 	group.POST("/evaluate", func(c *gin.Context) {
 		var req struct {
@@ -310,31 +361,6 @@ func RegisterIntentAPI(api *gin.RouterGroup, service *intent.Service) {
 			return
 		}
 		c.JSON(http.StatusOK, gin.H{"datasetId": id})
-	})
-	group.POST("/index", func(c *gin.Context) {
-		var cfg config.IntentRoutingConfig
-		if err := c.ShouldBindJSON(&cfg); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "索引配置无效"})
-			return
-		}
-		if err := service.ValidateVector(config.SemanticEmbeddingConfig{Source: cfg.EmbeddingSource, Channel: cfg.EmbeddingChannel, Model: cfg.EmbeddingModel}); err != nil {
-			if !respondVectorRequired(c, err) {
-				c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-			}
-			return
-		}
-		if err := config.ValidateIntentRouting(cfg, service.Cfg.GetChannelPools(c.Param("protocol"))); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-			return
-		}
-		if err := service.BuildIndex(intent.WithProtocol(c.Request.Context(), c.Param("protocol")), cfg); err != nil {
-			if respondVectorRequired(c, err) {
-				return
-			}
-			c.JSON(http.StatusBadGateway, gin.H{"error": err.Error()})
-			return
-		}
-		c.JSON(http.StatusOK, gin.H{"success": true})
 	})
 	group.POST("/feedback", func(c *gin.Context) {
 		var req struct {

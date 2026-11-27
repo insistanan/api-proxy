@@ -2,14 +2,15 @@ package converters
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
 
 	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
 	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/contract"
+	"insistanan/api-proxy/internal/protocol/sse"
 )
 
 // chatToResponsesState 流式转换状态
@@ -54,8 +55,22 @@ type chatToResponsesState struct {
 	CustomTools   map[string]customToolSpec
 }
 
-func emitResponsesEvent(event string, payload string) string {
-	return fmt.Sprintf("event: %s\ndata: %s\n\n", event, payload)
+func newChatToResponsesState() *chatToResponsesState {
+	return &chatToResponsesState{
+		FuncArgsBuf:      make(map[int]*strings.Builder),
+		FuncNames:        make(map[int]string),
+		FuncCallIDs:      make(map[int]string),
+		ToolAdded:        make(map[int]bool),
+		ToolArgumentSent: make(map[int]int),
+		FirstChunk:       true,
+		Completion:       contract.Completion{Status: "completed"},
+	}
+}
+
+// seqNext 推进并返回事件序号。
+func (st *chatToResponsesState) seqNext() int {
+	st.Seq++
+	return st.Seq
 }
 
 // ConvertOpenAIChatToResponses 将 OpenAI Chat Completions SSE 转换为 Responses SSE 事件
@@ -67,13 +82,7 @@ func emitResponsesEvent(event string, payload string) string {
 // param: 状态指针（在多次调用间保持状态）
 func ConvertOpenAIChatToResponses(ctx context.Context, modelName string, originalRequestRawJSON, requestRawJSON, rawJSON []byte, param *any, toolContexts ...*ResponseToolContext) []string {
 	if *param == nil {
-		*param = &chatToResponsesState{
-			FuncArgsBuf: make(map[int]*strings.Builder),
-			FuncNames:   make(map[int]string),
-			FuncCallIDs: make(map[int]string),
-			FirstChunk:  true,
-			Completion:  contract.Completion{Status: "completed"},
-		}
+		*param = newChatToResponsesState()
 	}
 	st := (*param).(*chatToResponsesState)
 	if st.Completed || st.Failed || st.Err != nil {
@@ -90,291 +99,309 @@ func ConvertOpenAIChatToResponses(ctx context.Context, modelName string, origina
 	// 检查 [DONE] 标记
 	if string(rawJSON) == codec.SSEDoneMarker {
 		// 生成完成事件
-		return st.generateCompletedEvents(originalRequestRawJSON)
+		return sse.EncodeAll(st.generateCompletedEvents(originalRequestRawJSON))
 	}
 
 	root := gjson.ParseBytes(rawJSON)
 	if !gjson.ValidBytes(rawJSON) || !root.IsObject() {
-		st.Err = fmt.Errorf("Chat SSE 必须是有效 JSON 对象")
+		st.Err = fmt.Errorf("chat SSE 必须是有效 JSON 对象")
 		return nil
 	}
-	var out []string
+	return sse.EncodeAll(st.applyChatChunk(root, originalRequestRawJSON, toolContexts...))
+}
 
-	nextSeq := func() int { st.Seq++; return st.Seq }
-
+// applyChatChunk 处理单个 Chat chunk，展开为 Responses 事件序列。
+func (st *chatToResponsesState) applyChatChunk(root gjson.Result, originalRequestRawJSON []byte, toolContexts ...*ResponseToolContext) []sse.Event {
 	// 上游错误 chunk（带 error 字段、无 choices）：转成 response.failed 交给
 	// 消费端（responsesStreamEventError 按该 type 上报并终止流），不再静默丢弃
 	// 后于 [DONE] 伪造 response.completed。model at capacity 类容量错误的识别
 	// 由消费端按事件载荷统一判定。
 	if errObj := root.Get("error"); errObj.Exists() && errObj.Type != gjson.Null {
-		st.Failed = true
-		failed := `{"type":"response.failed","sequence_number":0,"response":{"id":"","object":"response","created_at":0,"status":"failed","error":null}}`
-		failed, _ = sjson.Set(failed, "sequence_number", nextSeq())
-		failed, _ = sjson.Set(failed, "response.id", st.ResponseID)
-		failed, _ = sjson.Set(failed, "response.created_at", st.CreatedAt)
-		failed, _ = sjson.SetRaw(failed, "response.error", errObj.Raw)
-		out = append(out, emitResponsesEvent("response.failed", failed))
-		return out
+		return st.emitFailedEvent(errObj)
 	}
 
-	// 处理首次 chunk - 初始化并生成 response.created 和 response.in_progress
+	var out []sse.Event
+	// 处理首次 chunk - 初始化身份并发送 response.created / response.in_progress
 	if st.FirstChunk {
+		st.beginResponse(root, originalRequestRawJSON, toolContexts...)
+		out = append(out, st.emitResponseLifecycleEvents()...)
 		st.FirstChunk = false
-		st.CustomTools = responseTools(originalRequestRawJSON, toolContexts...)
-		// 从 chunk 中提取 id
-		if id := root.Get("id"); id.Exists() {
-			st.ResponseID = id.String()
-		} else {
-			st.ResponseID = fmt.Sprintf("resp_%d", time.Now().UnixNano())
-		}
-		st.CreatedAt = time.Now().Unix()
-
-		// 重置状态
-		st.TextBuf.Reset()
-		st.ReasoningBuf.Reset()
-		st.ReasoningActive = false
-		st.InTextBlock = false
-		st.InFuncBlock = false
-		st.CurrentMsgID = ""
-		st.ReasoningItemID = ""
-		st.ReasoningIndex = 0
-		st.ReasoningPartAdded = false
-		st.FuncArgsBuf = make(map[int]*strings.Builder)
-		st.FuncNames = make(map[int]string)
-		st.FuncCallIDs = make(map[int]string)
-		st.ToolAdded = make(map[int]bool)
-		st.ToolArgumentSent = make(map[int]int)
-		st.InputTokens = 0
-		st.OutputTokens = 0
-		st.CachedTokens = 0
-		st.ReasoningTokens = 0
-		st.CacheCreationTokens = 0
-		st.CacheCreation5mTokens = 0
-		st.CacheCreation1hTokens = 0
-		st.CacheTTL = ""
-		st.UsageSeen = false
-
-		// 发送 response.created
-		created := `{"type":"response.created","sequence_number":0,"response":{"id":"","object":"response","created_at":0,"status":"in_progress","background":false,"error":null,"instructions":""}}`
-		created, _ = sjson.Set(created, "sequence_number", nextSeq())
-		created, _ = sjson.Set(created, "response.id", st.ResponseID)
-		created, _ = sjson.Set(created, "response.created_at", st.CreatedAt)
-		out = append(out, emitResponsesEvent("response.created", created))
-
-		// 发送 response.in_progress
-		inprog := `{"type":"response.in_progress","sequence_number":0,"response":{"id":"","object":"response","created_at":0,"status":"in_progress"}}`
-		inprog, _ = sjson.Set(inprog, "sequence_number", nextSeq())
-		inprog, _ = sjson.Set(inprog, "response.id", st.ResponseID)
-		inprog, _ = sjson.Set(inprog, "response.created_at", st.CreatedAt)
-		out = append(out, emitResponsesEvent("response.in_progress", inprog))
 	}
 
-	// 解析 choices
 	choices := root.Get("choices")
 	if !choices.Exists() || !choices.IsArray() {
 		return out
 	}
-
 	if len(choices.Array()) > 1 {
-		st.Err = fmt.Errorf("Chat → Responses 不支持多个候选")
+		st.Err = fmt.Errorf("chat → Responses 不支持多个候选")
 		return nil
 	}
 	for _, choice := range choices.Array() {
-		index := int(choice.Get("index").Int())
-		if st.Candidate != nil && *st.Candidate != index {
-			st.Err = fmt.Errorf("Chat 流中出现第二个候选")
+		events := st.applyChoice(choice)
+		if events == nil && st.Err != nil {
 			return nil
 		}
-		st.Candidate = &index
-		if st.FinishPending {
-			break
-		}
-		delta := choice.Get("delta")
-
-		finishReason := choice.Get("finish_reason").String()
-
-		// 处理 reasoning_content（OpenAI o1 模型的 reasoning）
-		if reasoning := delta.Get("reasoning_content"); reasoning.Exists() && reasoning.String() != "" {
-			reasoningText := reasoning.String()
-
-			// 开始 reasoning block
-			if !st.ReasoningActive {
-				st.ReasoningActive = true
-				st.ReasoningIndex = 0
-				st.ReasoningBuf.Reset()
-				st.ReasoningItemID = fmt.Sprintf("rs_%s_0", st.ResponseID)
-
-				// response.output_item.added for reasoning
-				item := `{"type":"response.output_item.added","sequence_number":0,"output_index":0,"item":{"id":"","type":"reasoning","status":"in_progress","summary":[]}}`
-				item, _ = sjson.Set(item, "sequence_number", nextSeq())
-				item, _ = sjson.Set(item, "output_index", st.ReasoningIndex)
-				item, _ = sjson.Set(item, "item.id", st.ReasoningItemID)
-				out = append(out, emitResponsesEvent("response.output_item.added", item))
-
-				// response.reasoning_summary_part.added
-				part := `{"type":"response.reasoning_summary_part.added","sequence_number":0,"item_id":"","output_index":0,"summary_index":0,"part":{"type":"summary_text","text":""}}`
-				part, _ = sjson.Set(part, "sequence_number", nextSeq())
-				part, _ = sjson.Set(part, "item_id", st.ReasoningItemID)
-				part, _ = sjson.Set(part, "output_index", st.ReasoningIndex)
-				out = append(out, emitResponsesEvent("response.reasoning_summary_part.added", part))
-				st.ReasoningPartAdded = true
-			}
-
-			// 发送 reasoning delta
-			st.ReasoningBuf.WriteString(reasoningText)
-			msg := `{"type":"response.reasoning_summary_text.delta","sequence_number":0,"item_id":"","output_index":0,"summary_index":0,"delta":""}`
-			msg, _ = sjson.Set(msg, "sequence_number", nextSeq())
-			msg, _ = sjson.Set(msg, "item_id", st.ReasoningItemID)
-			msg, _ = sjson.Set(msg, "output_index", st.ReasoningIndex)
-			msg, _ = sjson.Set(msg, "delta", reasoningText)
-			out = append(out, emitResponsesEvent("response.reasoning_summary_text.delta", msg))
-		}
-
-		// 处理 content（文本内容）
-		if content := delta.Get("content"); content.Exists() && content.String() != "" {
-			contentText := content.String()
-
-			// 如果 reasoning 还在活跃状态，先关闭它
-			if st.ReasoningActive {
-				out = append(out, st.closeReasoningBlock(nextSeq)...)
-			}
-
-			// 开始 text block
-			if !st.InTextBlock {
-				st.InTextBlock = true
-				// 计算 output_index：如果有 reasoning 则为 1，否则为 0
-				outputIndex := 0
-				if st.ReasoningPartAdded {
-					outputIndex = 1
-				}
-				st.CurrentMsgID = fmt.Sprintf("msg_%s_%d", st.ResponseID, outputIndex)
-
-				// response.output_item.added for message
-				item := `{"type":"response.output_item.added","sequence_number":0,"output_index":0,"item":{"id":"","type":"message","status":"in_progress","content":[],"role":"assistant"}}`
-				item, _ = sjson.Set(item, "sequence_number", nextSeq())
-				item, _ = sjson.Set(item, "output_index", outputIndex)
-				item, _ = sjson.Set(item, "item.id", st.CurrentMsgID)
-				out = append(out, emitResponsesEvent("response.output_item.added", item))
-
-				// response.content_part.added
-				part := `{"type":"response.content_part.added","sequence_number":0,"item_id":"","output_index":0,"content_index":0,"part":{"type":"output_text","annotations":[],"logprobs":[],"text":""}}`
-				part, _ = sjson.Set(part, "sequence_number", nextSeq())
-				part, _ = sjson.Set(part, "item_id", st.CurrentMsgID)
-				part, _ = sjson.Set(part, "output_index", outputIndex)
-				out = append(out, emitResponsesEvent("response.content_part.added", part))
-			}
-
-			// 发送 text delta
-			st.TextBuf.WriteString(contentText)
-			outputIndex := 0
-			if st.ReasoningPartAdded {
-				outputIndex = 1
-			}
-			msg := `{"type":"response.output_text.delta","sequence_number":0,"item_id":"","output_index":0,"content_index":0,"delta":"","logprobs":[]}`
-			msg, _ = sjson.Set(msg, "sequence_number", nextSeq())
-			msg, _ = sjson.Set(msg, "item_id", st.CurrentMsgID)
-			msg, _ = sjson.Set(msg, "output_index", outputIndex)
-			msg, _ = sjson.Set(msg, "delta", contentText)
-			out = append(out, emitResponsesEvent("response.output_text.delta", msg))
-		}
-
-		// 处理 tool_calls
-		if toolCalls := delta.Get("tool_calls"); toolCalls.IsArray() {
-			out = append(out, st.receiveToolCalls(toolCalls, nextSeq)...)
-			if st.Err != nil {
-				return nil
-			}
-		}
-
-		// 处理 finish_reason
-		if finishReason != "" && finishReason != "null" && finishReason != "none" {
-			st.Completion, st.Err = contract.Finish("openai", finishReason)
-			if st.Err != nil {
-				return nil
-			}
-			st.FinishPending = true
-			// 关闭所有打开的 blocks
-			if st.ReasoningActive {
-				out = append(out, st.closeReasoningBlock(nextSeq)...)
-			}
-			if st.InTextBlock {
-				out = append(out, st.closeTextBlock(nextSeq)...)
-			}
-			if st.InFuncBlock {
-				out = append(out, st.closeFuncBlocks(nextSeq)...)
-			}
-		}
+		out = append(out, events...)
 	}
 
 	// 处理 usage（完整支持多格式详细字段，参考 claude-code-hub）
-	if usage := root.Get("usage"); usage.Exists() {
-		st.UsageSeen = true
+	st.collectUsage(root.Get("usage"))
+	return out
+}
 
-		// OpenAI 格式基础字段
-		if v := usage.Get("prompt_tokens"); v.Exists() {
-			st.InputTokens = v.Int()
-		}
-		if v := usage.Get("completion_tokens"); v.Exists() {
-			st.OutputTokens = v.Int()
-		}
+// applyChoice 处理单个 choice 的 delta 与 finish_reason。
+func (st *chatToResponsesState) applyChoice(choice gjson.Result) []sse.Event {
+	index := int(choice.Get("index").Int())
+	if st.Candidate != nil && *st.Candidate != index {
+		st.Err = fmt.Errorf("chat 流中出现第二个候选")
+		return nil
+	}
+	st.Candidate = &index
+	if st.FinishPending {
+		return nil
+	}
+	delta := choice.Get("delta")
 
-		// OpenAI 格式详细字段
-		if v := usage.Get("prompt_tokens_details.cached_tokens"); v.Exists() {
-			st.CachedTokens = v.Int()
-		}
-		if v := usage.Get("completion_tokens_details.reasoning_tokens"); v.Exists() {
-			st.ReasoningTokens = v.Int()
-		}
+	var out []sse.Event
+	// 处理 reasoning_content（OpenAI o1 模型的 reasoning）
+	if reasoning := delta.Get("reasoning_content"); reasoning.Exists() && reasoning.String() != "" {
+		out = append(out, st.emitReasoningDelta(reasoning.String())...)
+	}
 
-		// Claude 格式基础字段（优先级高于 OpenAI）
-		if v := usage.Get("input_tokens"); v.Exists() {
-			st.InputTokens = v.Int()
-		}
-		if v := usage.Get("output_tokens"); v.Exists() {
-			st.OutputTokens = v.Int()
-		}
+	// 处理 content（文本内容）
+	if content := delta.Get("content"); content.Exists() && content.String() != "" {
+		out = append(out, st.emitTextDelta(content.String())...)
+	}
 
-		// Claude 格式缓存字段
-		if v := usage.Get("cache_read_input_tokens"); v.Exists() {
-			st.CachedTokens = v.Int()
-		}
-		if v := usage.Get("cache_creation_input_tokens"); v.Exists() {
-			st.CacheCreationTokens = v.Int()
-		}
-		if v := usage.Get("cache_creation_5m_input_tokens"); v.Exists() {
-			st.CacheCreation5mTokens = v.Int()
-		}
-		if v := usage.Get("cache_creation_1h_input_tokens"); v.Exists() {
-			st.CacheCreation1hTokens = v.Int()
-		}
-
-		// 设置缓存 TTL 标识
-		has5m := st.CacheCreation5mTokens > 0
-		has1h := st.CacheCreation1hTokens > 0
-		if has5m && has1h {
-			st.CacheTTL = "mixed"
-		} else if has1h {
-			st.CacheTTL = "1h"
-		} else if has5m {
-			st.CacheTTL = "5m"
-		}
-
-		// Gemini 格式（自动去重）
-		if v := usage.Get("promptTokenCount"); v.Exists() {
-			promptTokens := v.Int()
-			cachedTokens := usage.Get("cachedContentTokenCount").Int()
-			// Gemini 的 promptTokenCount 已包含 cachedContentTokenCount，需要扣除
-			actualInput := promptTokens - cachedTokens
-			if actualInput < 0 {
-				actualInput = 0
-			}
-			st.InputTokens = actualInput
-			st.CachedTokens = cachedTokens
-		}
-		if v := usage.Get("candidatesTokenCount"); v.Exists() {
-			st.OutputTokens = v.Int()
+	// 处理 tool_calls
+	if toolCalls := delta.Get("tool_calls"); toolCalls.IsArray() {
+		out = append(out, st.receiveToolCalls(toolCalls)...)
+		if st.Err != nil {
+			return nil
 		}
 	}
 
+	// 处理 finish_reason
+	if finishReason := choice.Get("finish_reason").String(); finishReason != "" && finishReason != "null" && finishReason != "none" {
+		events, err := st.closeForFinish(finishReason)
+		if err != nil {
+			st.Err = err
+			return nil
+		}
+		out = append(out, events...)
+	}
 	return out
+}
+
+// beginResponse 从首个 chunk 初始化响应身份与工具集。
+func (st *chatToResponsesState) beginResponse(root gjson.Result, originalRequestRawJSON []byte, toolContexts ...*ResponseToolContext) {
+	st.CustomTools = responseTools(originalRequestRawJSON, toolContexts...)
+	// 从 chunk 中提取 id
+	if id := root.Get("id"); id.Exists() {
+		st.ResponseID = id.String()
+	} else {
+		st.ResponseID = fmt.Sprintf("resp_%d", time.Now().UnixNano())
+	}
+	st.CreatedAt = time.Now().Unix()
+}
+
+// emitResponseLifecycleEvents 发送 response.created 与 response.in_progress。
+func (st *chatToResponsesState) emitResponseLifecycleEvents() []sse.Event {
+	createdEnvelope := map[string]interface{}{
+		"id": st.ResponseID, "object": "response", "created_at": st.CreatedAt,
+		"status": "in_progress", "background": false, "error": nil, "instructions": "",
+	}
+	inProgressEnvelope := map[string]interface{}{
+		"id": st.ResponseID, "object": "response", "created_at": st.CreatedAt,
+		"status": "in_progress",
+	}
+	return []sse.Event{
+		{Name: "response.created", Payload: sse.ResponsesLifecycle{Type: "response.created", SequenceNumber: st.seqNext(), Response: createdEnvelope}},
+		{Name: "response.in_progress", Payload: sse.ResponsesLifecycle{Type: "response.in_progress", SequenceNumber: st.seqNext(), Response: inProgressEnvelope}},
+	}
+}
+
+// emitFailedEvent 把上游错误 chunk 转为 response.failed。
+func (st *chatToResponsesState) emitFailedEvent(errObj gjson.Result) []sse.Event {
+	st.Failed = true
+	envelope := map[string]interface{}{
+		"id": st.ResponseID, "object": "response", "created_at": st.CreatedAt,
+		"status": "failed", "error": json.RawMessage(errObj.Raw),
+	}
+	return []sse.Event{{Name: "response.failed", Payload: sse.ResponsesLifecycle{
+		Type: "response.failed", SequenceNumber: st.seqNext(), Response: envelope,
+	}}}
+}
+
+// textOutputIndex 计算 message 块的 output_index：有 reasoning 前缀则为 1，否则为 0。
+func (st *chatToResponsesState) textOutputIndex() int {
+	if st.ReasoningPartAdded {
+		return 1
+	}
+	return 0
+}
+
+// emitReasoningDelta 维护 reasoning block 的开启与增量输出。
+func (st *chatToResponsesState) emitReasoningDelta(text string) []sse.Event {
+	var out []sse.Event
+	if !st.ReasoningActive {
+		st.ReasoningActive = true
+		st.ReasoningIndex = 0
+		st.ReasoningBuf.Reset()
+		st.ReasoningItemID = fmt.Sprintf("rs_%s_0", st.ResponseID)
+
+		// response.output_item.added for reasoning
+		item := map[string]interface{}{"id": st.ReasoningItemID, "type": "reasoning", "status": "in_progress", "summary": []interface{}{}}
+		out = append(out, sse.Event{Name: "response.output_item.added", Payload: sse.ResponsesOutputItemAdded{
+			Type: "response.output_item.added", SequenceNumber: st.seqNext(), OutputIndex: st.ReasoningIndex, Item: item,
+		}})
+
+		// response.reasoning_summary_part.added
+		out = append(out, sse.Event{Name: "response.reasoning_summary_part.added", Payload: sse.ResponsesReasoningPartAdded{
+			Type: "response.reasoning_summary_part.added", SequenceNumber: st.seqNext(), ItemID: st.ReasoningItemID,
+			OutputIndex: st.ReasoningIndex, SummaryIndex: 0, Part: sse.SummaryPart{Type: "summary_text"},
+		}})
+		st.ReasoningPartAdded = true
+	}
+
+	// 发送 reasoning delta
+	st.ReasoningBuf.WriteString(text)
+	out = append(out, sse.Event{Name: "response.reasoning_summary_text.delta", Payload: sse.ResponsesReasoningTextDelta{
+		Type: "response.reasoning_summary_text.delta", SequenceNumber: st.seqNext(), ItemID: st.ReasoningItemID,
+		OutputIndex: st.ReasoningIndex, SummaryIndex: 0, Delta: text,
+	}})
+	return out
+}
+
+// emitTextDelta 维护 text block 的开启与增量输出。
+func (st *chatToResponsesState) emitTextDelta(contentText string) []sse.Event {
+	var out []sse.Event
+
+	// 如果 reasoning 还在活跃状态，先关闭它
+	if st.ReasoningActive {
+		out = append(out, st.closeReasoningBlock()...)
+	}
+
+	// 开始 text block
+	if !st.InTextBlock {
+		st.InTextBlock = true
+		outputIndex := st.textOutputIndex()
+		st.CurrentMsgID = fmt.Sprintf("msg_%s_%d", st.ResponseID, outputIndex)
+
+		// response.output_item.added for message
+		item := map[string]interface{}{"id": st.CurrentMsgID, "type": "message", "status": "in_progress", "content": []interface{}{}, "role": "assistant"}
+		out = append(out, sse.Event{Name: "response.output_item.added", Payload: sse.ResponsesOutputItemAdded{
+			Type: "response.output_item.added", SequenceNumber: st.seqNext(), OutputIndex: outputIndex, Item: item,
+		}})
+
+		// response.content_part.added
+		out = append(out, sse.Event{Name: "response.content_part.added", Payload: sse.ResponsesContentPartAdded{
+			Type: "response.content_part.added", SequenceNumber: st.seqNext(), ItemID: st.CurrentMsgID,
+			OutputIndex: outputIndex, ContentIndex: 0,
+			Part: sse.OutputTextPart{Type: "output_text", Annotations: []interface{}{}, Logprobs: []interface{}{}},
+		}})
+	}
+
+	// 发送 text delta
+	st.TextBuf.WriteString(contentText)
+	out = append(out, sse.Event{Name: "response.output_text.delta", Payload: sse.ResponsesTextDelta{
+		Type: "response.output_text.delta", SequenceNumber: st.seqNext(), ItemID: st.CurrentMsgID,
+		OutputIndex: st.textOutputIndex(), ContentIndex: 0, Delta: contentText, Logprobs: []interface{}{},
+	}})
+	return out
+}
+
+// closeForFinish 处理 finish_reason：记录终态并关闭所有打开的 blocks。
+func (st *chatToResponsesState) closeForFinish(finishReason string) ([]sse.Event, error) {
+	completion, err := contract.Finish("openai", finishReason)
+	if err != nil {
+		return nil, err
+	}
+	st.Completion = completion
+	st.FinishPending = true
+
+	var out []sse.Event
+	if st.ReasoningActive {
+		out = append(out, st.closeReasoningBlock()...)
+	}
+	if st.InTextBlock {
+		out = append(out, st.closeTextBlock()...)
+	}
+	if st.InFuncBlock {
+		out = append(out, st.closeFuncBlocks()...)
+	}
+	return out, nil
+}
+
+// collectUsage 解析 Chat chunk 的 usage 字段，兼容 OpenAI / Claude / Gemini 三种格式。
+func (st *chatToResponsesState) collectUsage(usage gjson.Result) {
+	if !usage.Exists() {
+		return
+	}
+	st.UsageSeen = true
+
+	// OpenAI 格式基础字段
+	if v := usage.Get("prompt_tokens"); v.Exists() {
+		st.InputTokens = v.Int()
+	}
+	if v := usage.Get("completion_tokens"); v.Exists() {
+		st.OutputTokens = v.Int()
+	}
+
+	// OpenAI 格式详细字段
+	if v := usage.Get("prompt_tokens_details.cached_tokens"); v.Exists() {
+		st.CachedTokens = v.Int()
+	}
+	if v := usage.Get("completion_tokens_details.reasoning_tokens"); v.Exists() {
+		st.ReasoningTokens = v.Int()
+	}
+
+	// Claude 格式基础字段（优先级高于 OpenAI）
+	if v := usage.Get("input_tokens"); v.Exists() {
+		st.InputTokens = v.Int()
+	}
+	if v := usage.Get("output_tokens"); v.Exists() {
+		st.OutputTokens = v.Int()
+	}
+
+	// Claude 格式缓存字段
+	if v := usage.Get("cache_read_input_tokens"); v.Exists() {
+		st.CachedTokens = v.Int()
+	}
+	if v := usage.Get("cache_creation_input_tokens"); v.Exists() {
+		st.CacheCreationTokens = v.Int()
+	}
+	if v := usage.Get("cache_creation_5m_input_tokens"); v.Exists() {
+		st.CacheCreation5mTokens = v.Int()
+	}
+	if v := usage.Get("cache_creation_1h_input_tokens"); v.Exists() {
+		st.CacheCreation1hTokens = v.Int()
+	}
+
+	// 设置缓存 TTL 标识
+	has5m := st.CacheCreation5mTokens > 0
+	has1h := st.CacheCreation1hTokens > 0
+	if has5m && has1h {
+		st.CacheTTL = "mixed"
+	} else if has1h {
+		st.CacheTTL = "1h"
+	} else if has5m {
+		st.CacheTTL = "5m"
+	}
+
+	// Gemini 格式（自动去重）
+	if v := usage.Get("promptTokenCount"); v.Exists() {
+		promptTokens := v.Int()
+		cachedTokens := usage.Get("cachedContentTokenCount").Int()
+		// Gemini 的 promptTokenCount 已包含 cachedContentTokenCount，需要扣除
+		actualInput := promptTokens - cachedTokens
+		if actualInput < 0 {
+			actualInput = 0
+		}
+		st.InputTokens = actualInput
+		st.CachedTokens = cachedTokens
+	}
+	if v := usage.Get("candidatesTokenCount"); v.Exists() {
+		st.OutputTokens = v.Int()
+	}
 }

@@ -1,8 +1,6 @@
 package cacheinject
 
 import (
-	"bytes"
-	"encoding/json"
 	"insistanan/api-proxy/internal/protocol/codec"
 )
 
@@ -26,51 +24,45 @@ func makeCacheControl() map[string]string {
 // CountExistingBreakpoints 计算请求体中已有的 cache_control 断点总数。
 func CountExistingBreakpoints(payload map[string]interface{}) int {
 	count := 0
+	if tools, ok := codec.SliceField(payload, "tools"); ok {
+		count += countCacheControlBlocks(tools)
+	}
+	if system, ok := codec.SliceField(payload, "system"); ok {
+		count += countCacheControlBlocks(system)
+	}
+	if messages, ok := codec.SliceField(payload, "messages"); ok {
+		count += countMessageBreakpoints(messages)
+	}
+	return count
+}
 
-	if rawTools, exists := payload["tools"]; exists {
-		if toolsSlice, ok := rawTools.([]interface{}); ok {
-			for _, rawTool := range toolsSlice {
-				if toolMap, ok := rawTool.(map[string]interface{}); ok {
-					if _, has := toolMap["cache_control"]; has {
-						count++
-					}
-				}
-			}
+func countCacheControlBlocks(blocks []interface{}) int {
+	count := 0
+	for _, rawBlock := range blocks {
+		block, ok := codec.AsMap(rawBlock)
+		if !ok {
+			continue
+		}
+		if _, has := block["cache_control"]; has {
+			count++
 		}
 	}
+	return count
+}
 
-	if rawSystem, exists := payload["system"]; exists {
-		if systemSlice, ok := rawSystem.([]interface{}); ok {
-			for _, rawBlock := range systemSlice {
-				if blockMap, ok := rawBlock.(map[string]interface{}); ok {
-					if _, has := blockMap["cache_control"]; has {
-						count++
-					}
-				}
-			}
+func countMessageBreakpoints(messages []interface{}) int {
+	count := 0
+	for _, rawMessage := range messages {
+		message, ok := codec.AsMap(rawMessage)
+		if !ok {
+			continue
 		}
-	}
-
-	if rawMessages, exists := payload["messages"]; exists {
-		if messagesSlice, ok := rawMessages.([]interface{}); ok {
-			for _, rawMsg := range messagesSlice {
-				if msgMap, ok := rawMsg.(map[string]interface{}); ok {
-					if rawContent, has := msgMap["content"]; has {
-						if blocksSlice, ok := rawContent.([]interface{}); ok {
-							for _, rawBlock := range blocksSlice {
-								if blockMap, ok := rawBlock.(map[string]interface{}); ok {
-									if _, has := blockMap["cache_control"]; has {
-										count++
-									}
-								}
-							}
-						}
-					}
-				}
-			}
+		blocks, ok := codec.SliceField(message, "content")
+		if !ok {
+			continue
 		}
+		count += countCacheControlBlocks(blocks)
 	}
-
 	return count
 }
 
@@ -87,10 +79,8 @@ func InjectPromptCacheBreakpoints(requestBodyBytes []byte) ([]byte, bool, Inject
 		return requestBodyBytes, false, stats
 	}
 
-	var payload map[string]interface{}
-	decoder := json.NewDecoder(bytes.NewReader(requestBodyBytes))
-	decoder.UseNumber()
-	if err := decoder.Decode(&payload); err != nil {
+	payload, ok := codec.DecodeJSONObject(requestBodyBytes)
+	if !ok {
 		return requestBodyBytes, false, stats
 	}
 
@@ -100,95 +90,30 @@ func InjectPromptCacheBreakpoints(requestBodyBytes []byte) ([]byte, bool, Inject
 	}
 
 	budget := MaxCacheBreakpoints - stats.ExistingCount
-	var modified bool
+	modified := false
 
-	// (a) tools 末尾
-	if budget > 0 {
-		if rawTools, exists := payload["tools"]; exists {
-			if toolsSlice, ok := rawTools.([]interface{}); ok && len(toolsSlice) > 0 {
-				lastToolIdx := len(toolsSlice) - 1
-				if toolMap, ok := toolsSlice[lastToolIdx].(map[string]interface{}); ok {
-					if _, has := toolMap["cache_control"]; !has {
-						toolMap["cache_control"] = makeCacheControl()
-						budget--
-						stats.InjectedCount++
-						stats.InjectedTools = true
-						modified = true
-					}
-				}
-			}
-		}
+	if budget > 0 && injectToolsBreakpoint(payload) {
+		budget--
+		stats.InjectedCount++
+		stats.InjectedTools = true
+		modified = true
 	}
-
-	// (b) system 末尾
-	if budget > 0 {
-		if rawSystem, exists := payload["system"]; exists {
-			if systemStr, isStr := rawSystem.(string); isStr && systemStr != "" {
-				payload["system"] = []interface{}{
-					map[string]interface{}{
-						"type":          "text",
-						"text":          systemStr,
-						"cache_control": makeCacheControl(),
-					},
-				}
-				budget--
-				stats.InjectedCount++
-				stats.InjectedSystem = true
-				modified = true
-			} else if systemSlice, isSlice := rawSystem.([]interface{}); isSlice && len(systemSlice) > 0 {
-				lastBlockIdx := len(systemSlice) - 1
-				if blockMap, ok := systemSlice[lastBlockIdx].(map[string]interface{}); ok {
-					if _, has := blockMap["cache_control"]; !has {
-						blockMap["cache_control"] = makeCacheControl()
-						budget--
-						stats.InjectedCount++
-						stats.InjectedSystem = true
-						modified = true
-					}
-				}
-			}
-		}
+	if budget > 0 && injectSystemBreakpoint(payload) {
+		budget--
+		stats.InjectedCount++
+		stats.InjectedSystem = true
+		modified = true
 	}
-
-	// (c) & (d) messages 断点注入
-	if budget > 0 {
-		if rawMessages, exists := payload["messages"]; exists {
-			if messagesSlice, ok := rawMessages.([]interface{}); ok && len(messagesSlice) > 0 {
-				// (c) 最后一条可缓存消息的最后一个非 thinking 块
-				for i := len(messagesSlice) - 1; i >= 0; i-- {
-					if msgMap, ok := messagesSlice[i].(map[string]interface{}); ok {
-						if injectMessageBreakpoint(msgMap) {
-							budget--
-							stats.InjectedCount++
-							stats.InjectedLatestMsg = true
-							modified = true
-							break
-						}
-					}
-				}
-
-				// (d) 倒数第 2 条 user 消息
-				if budget > 0 && len(messagesSlice) >= 4 {
-					userCount := 0
-					for i := len(messagesSlice) - 1; i >= 0; i-- {
-						if msgMap, ok := messagesSlice[i].(map[string]interface{}); ok {
-							if role, _ := msgMap["role"].(string); role == "user" {
-								userCount++
-								if userCount == 2 {
-									if injectMessageBreakpoint(msgMap) {
-										budget--
-										stats.InjectedCount++
-										stats.InjectedPriorUserMsg = true
-										modified = true
-									}
-									break
-								}
-							}
-						}
-					}
-				}
-			}
-		}
+	if budget > 0 && injectLatestMessageBreakpoint(payload) {
+		budget--
+		stats.InjectedCount++
+		stats.InjectedLatestMsg = true
+		modified = true
+	}
+	if budget > 0 && injectPriorUserMessageBreakpoint(payload) {
+		stats.InjectedCount++
+		stats.InjectedPriorUserMsg = true
+		modified = true
 	}
 
 	if !modified {
@@ -199,8 +124,101 @@ func InjectPromptCacheBreakpoints(requestBodyBytes []byte) ([]byte, bool, Inject
 	if err != nil {
 		return requestBodyBytes, false, stats
 	}
-
 	return modifiedBytes, true, stats
+}
+
+// injectToolsBreakpoint 在 tools 末尾注入断点；返回是否实际注入。
+func injectToolsBreakpoint(payload map[string]interface{}) bool {
+	tools, ok := codec.SliceField(payload, "tools")
+	if !ok || len(tools) == 0 {
+		return false
+	}
+	tool, ok := codec.AsMap(tools[len(tools)-1])
+	if !ok {
+		return false
+	}
+	if _, has := tool["cache_control"]; has {
+		return false
+	}
+	tool["cache_control"] = makeCacheControl()
+	return true
+}
+
+// injectSystemBreakpoint 在 system 末尾注入断点；字符串会包装为 text block。
+func injectSystemBreakpoint(payload map[string]interface{}) bool {
+	rawSystem, exists := payload["system"]
+	if !exists {
+		return false
+	}
+	if system, isString := codec.AsString(rawSystem); isString {
+		if system == "" {
+			return false
+		}
+		payload["system"] = []interface{}{
+			map[string]interface{}{
+				"type":          "text",
+				"text":          system,
+				"cache_control": makeCacheControl(),
+			},
+		}
+		return true
+	}
+	system, ok := codec.AsSlice(rawSystem)
+	if !ok || len(system) == 0 {
+		return false
+	}
+	block, ok := codec.AsMap(system[len(system)-1])
+	if !ok {
+		return false
+	}
+	if _, has := block["cache_control"]; has {
+		return false
+	}
+	block["cache_control"] = makeCacheControl()
+	return true
+}
+
+// injectLatestMessageBreakpoint 在最后一条可缓存消息上注入断点。
+func injectLatestMessageBreakpoint(payload map[string]interface{}) bool {
+	messages, ok := codec.SliceField(payload, "messages")
+	if !ok {
+		return false
+	}
+	for i := len(messages) - 1; i >= 0; i-- {
+		message, ok := codec.AsMap(messages[i])
+		if !ok {
+			continue
+		}
+		if injectMessageBreakpoint(message) {
+			return true
+		}
+	}
+	return false
+}
+
+// injectPriorUserMessageBreakpoint 在倒数第二条 user 消息上注入断点，
+// 覆盖长工具轮次中的历史前缀。
+func injectPriorUserMessageBreakpoint(payload map[string]interface{}) bool {
+	messages, ok := codec.SliceField(payload, "messages")
+	if !ok || len(messages) < 4 {
+		return false
+	}
+	userCount := 0
+	for i := len(messages) - 1; i >= 0; i-- {
+		message, ok := codec.AsMap(messages[i])
+		if !ok {
+			continue
+		}
+		role, _ := codec.StringField(message, "role")
+		if role != "user" {
+			continue
+		}
+		userCount++
+		if userCount == 2 {
+			return injectMessageBreakpoint(message)
+		}
+	}
+	return false
 }
 
 func injectMessageBreakpoint(msgMap map[string]interface{}) bool {
@@ -210,39 +228,37 @@ func injectMessageBreakpoint(msgMap map[string]interface{}) bool {
 	}
 
 	// 字符串 content 转换为 block array
-	if strContent, isStr := rawContent.(string); isStr {
+	if text, isString := codec.AsString(rawContent); isString {
 		msgMap["content"] = []interface{}{
 			map[string]interface{}{
 				"type":          "text",
-				"text":          strContent,
+				"text":          text,
 				"cache_control": makeCacheControl(),
 			},
 		}
 		return true
 	}
 
-	// block 数组
-	blocksSlice, isSlice := rawContent.([]interface{})
-	if !isSlice || len(blocksSlice) == 0 {
+	blocks, ok := codec.AsSlice(rawContent)
+	if !ok || len(blocks) == 0 {
 		return false
 	}
 
 	// 倒序寻找第一个非 thinking / redacted_thinking 块
-	for i := len(blocksSlice) - 1; i >= 0; i-- {
-		blockMap, ok := blocksSlice[i].(map[string]interface{})
+	for i := len(blocks) - 1; i >= 0; i-- {
+		block, ok := codec.AsMap(blocks[i])
 		if !ok {
 			continue
 		}
-		blockType, _ := blockMap["type"].(string)
+		blockType, _ := codec.StringField(block, "type")
 		if blockType == "thinking" || blockType == "redacted_thinking" {
 			continue
 		}
-		if _, has := blockMap["cache_control"]; has {
+		if _, has := block["cache_control"]; has {
 			return false
 		}
-		blockMap["cache_control"] = makeCacheControl()
+		block["cache_control"] = makeCacheControl()
 		return true
 	}
-
 	return false
 }

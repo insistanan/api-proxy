@@ -44,7 +44,17 @@ func runResponsesLifecycleStream(t *testing.T, c *gin.Context, upstream string, 
 	requestJSON := []byte(`{"model":"m","input":"hello"}`)
 	require.NoError(t, beginResponsesTurn(c, manager, requestJSON, ""))
 	defer closeResponsesTurn(c)
-	return handleStreamSuccess(c, &http.Response{StatusCode: 200, Header: make(http.Header), Body: body}, upstream, &config.EnvConfig{}, manager, time.Now(), &types.ResponsesRequest{Model: "m", Input: "hello"}, requestJSON, requestJSON, nil, "")
+	return handleStreamSuccess(responsesStreamInput{
+		GinCtx:              c,
+		Resp:                &http.Response{StatusCode: 200, Header: make(http.Header), Body: body},
+		UpstreamType:        upstream,
+		EnvConfig:           &config.EnvConfig{},
+		SessionManager:      manager,
+		StartTime:           time.Now(),
+		OriginalReq:         &types.ResponsesRequest{Model: "m", Input: "hello"},
+		OriginalRequestJSON: requestJSON,
+		UsageRequestJSON:    requestJSON,
+	})
 }
 
 func TestResponsesStreamLifecycle(t *testing.T) {
@@ -228,7 +238,17 @@ func TestResponsesToolCancellationOnlyPersistsDeliveredCompletePrefix(t *testing
 				c.Writer = &responsesLifecycleWriter{ResponseWriter: c.Writer, cancel: cancel, cancelOnType: "response.function_call_arguments.delta"}
 			}
 			body := "data: " + strings.Join(events, "\n\ndata: ") + "\n\n"
-			_, err = handleStreamSuccess(c, &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body))}, "responses", &config.EnvConfig{}, manager, time.Now(), &types.ResponsesRequest{Model: "m", Input: "hello", Stream: true}, request, request, nil, "")
+			_, err = handleStreamSuccess(responsesStreamInput{
+				GinCtx:              c,
+				Resp:                &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body))},
+				UpstreamType:        "responses",
+				EnvConfig:           &config.EnvConfig{},
+				SessionManager:      manager,
+				StartTime:           time.Now(),
+				OriginalReq:         &types.ResponsesRequest{Model: "m", Input: "hello", Stream: true},
+				OriginalRequestJSON: request,
+				UsageRequestJSON:    request,
+			})
 			if blockedPrefix {
 				require.ErrorContains(t, err, "未完成条目")
 				_, known, readErr := manager.ResponseOwner(context.Background(), "tool-prefix")
@@ -260,7 +280,7 @@ func TestResponsesCommitFailurePreservesReportedUsage(t *testing.T) {
 			if stream {
 				body = "data: {\"type\":\"response.completed\",\"response\":" + body + "}\n\n"
 			}
-			usage, err := handleSuccess(c, &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body))}, &providers.ResponsesProvider{SessionManager: manager}, "responses", &config.EnvConfig{}, manager, time.Now(), &types.ResponsesRequest{Model: "m", Input: "hello", Stream: stream}, request, nil, "")
+			usage, err := handleSuccess(c, &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body))}, &providers.ResponsesProvider{SessionManager: manager}, "responses", &config.EnvConfig{}, manager, time.Now(), &types.ResponsesRequest{Model: "m", Input: "hello", Stream: stream}, request)
 			var commitErr *sessionCommitError
 			require.ErrorAs(t, err, &commitErr)
 			require.NotNil(t, usage)

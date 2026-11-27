@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"time"
 )
 
 // CacheKeepaliveConfig 只控制后台保活；零值保持关闭，不能影响正常代理请求。
@@ -96,6 +97,8 @@ func cacheKeepaliveConfigChanged(previous, candidate Config) bool {
 		for _, set := range value.channelSets() {
 			list := slices.Clone(*set.upstreams)
 			for i := range list {
+				// 单渠道暂停由采集起点单独校验，不打断其他渠道尚在选渠的请求。
+				list[i].CacheKeepalivePaused = false
 				list[i].PromotionCount = 0
 				list[i].PromotionUntil = nil
 				list[i].HistoricalAPIKeys = nil
@@ -106,10 +109,25 @@ func cacheKeepaliveConfigChanged(previous, candidate Config) bool {
 	return !reflect.DeepEqual(previous, candidate)
 }
 
-// CacheKeepaliveTargetDigest 在同一配置锁内读取目标及版本；无关渠道更新不失效此目标。
-func (cm *ConfigManager) CacheKeepaliveTargetDigest(kind, id string) (string, uint64) {
+// AcceptsCacheKeepalive 在准备或发送心跳前检查采集起点，无需重算配置摘要。
+func (cm *ConfigManager) AcceptsCacheKeepalive(id string, startedAt time.Time) bool {
 	cm.mu.RLock()
 	defer cm.mu.RUnlock()
+	return cm.acceptsCacheKeepaliveLocked(id, startedAt)
+}
+
+func (cm *ConfigManager) acceptsCacheKeepaliveLocked(id string, startedAt time.Time) bool {
+	since, ok := cm.keepaliveSince[id]
+	return ok && !startedAt.Before(since)
+}
+
+// CacheKeepaliveTargetDigest 对照真实请求的到达时间；即使暂停和恢复通知被合并，旧请求和快照仍失效。
+func (cm *ConfigManager) CacheKeepaliveTargetDigest(kind, id string, startedAt time.Time) (string, uint64) {
+	cm.mu.RLock()
+	defer cm.mu.RUnlock()
+	if !cm.acceptsCacheKeepaliveLocked(id, startedAt) {
+		return "", cm.keepaliveRevision
+	}
 	for _, set := range cm.config.channelSets() {
 		if set.kind != kind {
 			continue

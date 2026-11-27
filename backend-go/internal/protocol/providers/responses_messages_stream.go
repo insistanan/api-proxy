@@ -11,6 +11,7 @@ import (
 	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/contract"
+	"insistanan/api-proxy/internal/protocol/sse"
 	"insistanan/api-proxy/internal/protocol/types"
 )
 
@@ -192,7 +193,7 @@ func (s *responsesToClaudeStreamState) finish() []string {
 			s.stopReason = "end_turn"
 			out = append(out, s.emitMessageDelta()...)
 		}
-		out = append(out, buildClaudeSSE("message_stop", map[string]interface{}{"type": "message_stop"}))
+		out = append(out, sse.Event{Name: "message_stop", Payload: sse.ClaudeMessageStop{Type: "message_stop"}}.Encode())
 	}
 	return out
 }

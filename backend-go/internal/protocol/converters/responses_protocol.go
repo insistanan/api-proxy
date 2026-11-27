@@ -15,6 +15,7 @@ import (
 	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/contract"
 	"insistanan/api-proxy/internal/protocol/items"
+	"insistanan/api-proxy/internal/protocol/sse"
 	"insistanan/api-proxy/internal/protocol/types"
 )
 
@@ -143,9 +144,9 @@ func ConvertUpstreamStreamLineToResponses(ctx context.Context, serviceType strin
 		}
 		if serviceType != ResponsesUpstreamResponses && (root.Get("type").String() == "error" ||
 			(root.Get("error").Exists() && root.Get("error").Type != gjson.Null)) {
-			return []string{emitMapEvent("response.failed", map[string]interface{}{
-				"type": "response.failed", "response": map[string]interface{}{"error": root.Value()},
-			})}, nil
+			return sse.EncodeAll([]sse.Event{{Name: "response.failed", Payload: sse.ResponsesLifecycle{
+				Type: "response.failed", Response: map[string]interface{}{"error": root.Value()},
+			}}}), nil
 		}
 	}
 	switch serviceType {
@@ -173,13 +174,13 @@ func FinishUpstreamStreamToResponses(serviceType string, originalRequestJSON []b
 	case ResponsesUpstreamOpenAI:
 		if st, ok := (*state).(*chatToResponsesState); ok && st.FinishPending {
 			out := st.generateCompletedEvents(originalRequestJSON)
-			return out, st.Err
+			return sse.EncodeAll(out), st.Err
 		}
 	case ResponsesUpstreamGemini:
 		if st, ok := (*state).(*responsesStreamState); ok && st.FinishPending {
 			out := st.closeAllBlocks()
 			out = append(out, st.completed(originalRequestJSON)...)
-			return out, st.Err
+			return sse.EncodeAll(out), st.Err
 		}
 	case ResponsesUpstreamClaude, ResponsesUpstreamResponses:
 		// 这两种协议已经在显式终止事件处定稿。

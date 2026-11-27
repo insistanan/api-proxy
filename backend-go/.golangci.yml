@@ -1,0 +1,38 @@
+version: "2"
+
+run:
+  timeout: 10m
+  tests: true
+
+linters:
+  # standard 已包含 errcheck / govet / ineffassign / staticcheck / unused。
+  default: standard
+  enable:
+    - gochecknoglobals
+    - misspell
+  settings:
+    errcheck:
+      # 显式把 `_ = err` 这类吞错写法纳入检查，而不是只检查遗漏的返回值。
+      check-blank: true
+  exclusions:
+    generated: lax
+    presets:
+      - comments
+      - common-false-positives
+      - legacy
+      - std-error-handling
+    rules:
+      # 测试夹具允许包级变量与清理用的忽略错误。
+      - path: _test\.go
+        linters:
+          - errcheck
+          - gochecknoglobals
+
+issues:
+  # 存量约 800 条问题先按“只拦新增”落地，避免门禁一上来就红：
+  # 工作区有未提交改动时只检查改动，干净工作区检查 HEAD~。
+  # 全量清点或最终收敛时用 `golangci-lint run --new=false`。
+  new: true
+  # 不再截断同类问题，便于用全量报告做存量清点。
+  max-issues-per-linter: 0
+  max-same-issues: 0

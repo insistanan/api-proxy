@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
@@ -60,10 +61,10 @@ func TestCacheKeepalive_ProxyAttemptCapturesFinalRequestAndUsage(t *testing.T) {
 		{conversation.Identity{ScopeID: "only-window"}, scheduler.ChannelKindMessages, false},
 		{conversation.Identity{ExplicitID: "response", Source: "previous_response"}, scheduler.ChannelKindMessages, false},
 	} {
-		require.Nil(t, beginCacheKeepalive(newAttemptTestContext(context.Background()), h.channelScheduler, tc.kind, tc.identity, "access", tc.quick))
+		require.Nil(t, beginCacheKeepalive(newAttemptTestContext(context.Background()), h.channelScheduler, tc.kind, tc.identity, "access", tc.quick, time.Now()))
 	}
 	c := newAttemptTestContext(context.Background())
-	turn := beginCacheKeepalive(c, h.channelScheduler, scheduler.ChannelKindMessages, identity, "access", false)
+	turn := beginCacheKeepalive(c, h.channelScheduler, scheduler.ChannelKindMessages, identity, "access", false, time.Now())
 	require.NotNil(t, turn)
 	defer turn.End()
 	turn.BindConversation("conversation-test")

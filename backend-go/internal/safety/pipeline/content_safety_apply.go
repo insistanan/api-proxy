@@ -11,6 +11,20 @@ import (
 	"insistanan/api-proxy/internal/safety/sensitive"
 )
 
+// segmentSafetyPass 承载一轮分段检测的共享状态。
+// 逐段处理拆为：放行判定 → 敏感词 → 凭据 → 个人信息 → 自定义规则 →
+// 未分类来源末尾校验，每步一个方法，主循环只做编排。
+type segmentSafetyPass struct {
+	ctx      context.Context
+	metadata HookContext
+	snapshot *contentSafetySnapshot
+	recorder BlockedLogRecorder
+	vault    *sensitive.Vault
+	prompts  *[]string
+	skipped  []bool
+	changed  bool
+}
+
 // applyContentSafetySegments 对提取出的文本片段依次执行敏感词、凭据、
 // 敏感信息与自定义规则检测，按配置 mask/block/audit 模式改写或拦截。
 // segmentsPreReserved 表示段文本已被调用方整体登记过占位符冲突保护
@@ -27,6 +41,7 @@ func applyContentSafetySegments(
 	segmentsPreReserved bool,
 ) (changed bool, resultErr error) {
 	redactionEnabled := reversibleRedactionEnabled(snapshot.settings)
+	metadata.preRequestSnapshot = snapshot
 	if recorder != nil {
 		metadata.auditBatch = &safetyAuditBatch{recorder: recorder, deduper: metadata.eventDeduper}
 		defer func() {
@@ -35,219 +50,307 @@ func applyContentSafetySegments(
 			}
 		}()
 	}
-	metadata.preRequestSnapshot = snapshot
+	pass := newSegmentSafetyPass(ctx, metadata, segments, snapshot, recorder, prompts)
+
+	originals := make([]string, len(segments))
+	// JSON 转义可能把占位符隐藏在原始字节中，解码后的文本仍需冲突登记。
+	for index := range segments {
+		originals[index] = segments[index].Text
+		if redactionEnabled && (!segmentsPreReserved || strings.Contains(segments[index].Text, "MASKED_")) {
+			pass.vault.ReserveText(segments[index].Text)
+		}
+	}
+	if err := pass.vault.Err(); err != nil {
+		return false, err
+	}
+
+	for index := range segments {
+		if err := ctx.Err(); err != nil {
+			return pass.changed, err
+		}
+		if err := pass.processSegment(&segments[index], index); err != nil {
+			return pass.changed, err
+		}
+	}
+	if err := pass.applyKnownMask(segments, originals, redactionEnabled); err != nil {
+		return pass.changed, err
+	}
+	if err := pass.commitChanges(segments); err != nil {
+		return pass.changed, err
+	}
+	return pass.changed, pass.vault.CommitScope()
+}
+
+func newSegmentSafetyPass(
+	ctx context.Context,
+	metadata HookContext,
+	segments []SafetySegment,
+	snapshot *contentSafetySnapshot,
+	recorder BlockedLogRecorder,
+	prompts *[]string,
+) *segmentSafetyPass {
 	vault := metadata.redactionVault
 	if vault == nil {
 		vault = sensitive.NewVaultWithContext(ctx)
 	}
-	// JSON 转义可能把占位符隐藏在原始字节中，解码后的文本仍需冲突登记。
-	for index := range segments {
-		if redactionEnabled && (!segmentsPreReserved || strings.Contains(segments[index].Text, "MASKED_")) {
-			vault.ReserveText(segments[index].Text)
+	return &segmentSafetyPass{
+		ctx:      ctx,
+		metadata: metadata,
+		snapshot: snapshot,
+		recorder: recorder,
+		vault:    vault,
+		prompts:  prompts,
+		skipped:  make([]bool, len(segments)),
+	}
+}
+
+// processSegment 对单个片段执行全部检测维度；index 用于记录放行状态。
+func (p *segmentSafetyPass) processSegment(segment *SafetySegment, index int) error {
+	// 白名单放行：命中工具名的 tool_result / tool_argument 跳过全部检测维度，
+	// 并记录一条 whitelist 审计事件，让拦截记录页可见"已放行"的条目。
+	// 放行字面量（整段相等）：segment 文本与某条目完全相等时同样跳过全部
+	// 检测维度，覆盖"整个字段就是 localhost 这类值"的最常见场景。
+	skipped, err := p.trySkipSegment(segment)
+	if err != nil {
+		return err
+	}
+	if skipped {
+		p.skipped[index] = true
+		return nil
+	}
+
+	if err := p.blockSensitiveWords(segment); err != nil {
+		return err
+	}
+	if err := p.applyCredentialMatches(segment); err != nil {
+		return err
+	}
+	infoChecked, err := p.applyInfoMatches(segment)
+	if err != nil {
+		return err
+	}
+	if err := p.applyCustomMatches(segment); err != nil {
+		return err
+	}
+	return p.verifyUnclassifiedRemnants(segment, infoChecked)
+}
+
+// trySkipSegment 判定白名单与放行字面量；命中时登记审计并回写原文。
+func (p *segmentSafetyPass) trySkipSegment(segment *SafetySegment) (bool, error) {
+	switch {
+	case isWhitelistedSegment(p.snapshot, segment):
+		if err := recordWhitelistAllowed(p.ctx, p.metadata, p.recorder, *segment); err != nil {
+			return false, err
+		}
+	case allowlistSkipsWholeSegment(p.snapshot.settings.Allowlist, segment.Text):
+		if err := recordAllowlistAllowed(p.ctx, p.metadata, p.recorder, *segment); err != nil {
+			return false, err
+		}
+	default:
+		return false, nil
+	}
+	if segment.Mutable && segment.Text != "" {
+		segment.replace(segment.Text)
+	}
+	return true, nil
+}
+
+// blockSensitiveWords 对 user/system 来源执行敏感词拦截。
+func (p *segmentSafetyPass) blockSensitiveWords(segment *SafetySegment) error {
+	if segment.Source != safetySourceUser && segment.Source != safetySourceSystem {
+		return nil
+	}
+	if match, ok := p.snapshot.words.FindFirst(segment.Text); ok {
+		return &ContentSafetyError{
+			BlockType: sensitive.BlockTypeSensitiveWord,
+			RuleName:  string(match.Category),
+			Snippet: safetyHitSnippet("block", *segment, segment.Text, safetyHit{
+				rule:   string(match.Category),
+				start:  match.Start,
+				end:    match.End,
+				reveal: match.Word,
+			}),
 		}
 	}
-	if err := vault.Err(); err != nil {
-		return false, err
+	return nil
+}
+
+// applyCredentialMatches 检测凭据：block 或不可变段拦截，mask 模式改写并登记审计。
+// credentialSource 是检测时的原文；掩码会改写 segment.Text，命中偏移只对原文有效。
+func (p *segmentSafetyPass) applyCredentialMatches(segment *SafetySegment) error {
+	credentialSource := segment.Text
+	credentialMatches := p.snapshot.credentialMatches(segment.Field, segment.Text)
+	credentialMatches = filterAllowlistedCredentialMatches(credentialMatches, credentialSource, p.snapshot.settings.Allowlist)
+	if len(credentialMatches) == 0 {
+		return nil
 	}
-	skipped := make([]bool, len(segments))
-	originals := make([]string, len(segments))
+
+	mode := p.snapshot.settings.SensitiveData.Mode
+	if mode == config.ContentSafetyModeBlock || mode == config.ContentSafetyModeMask && (!segment.Mutable || segment.Signed) {
+		first := credentialMatches[0]
+		return &ContentSafetyError{
+			BlockType: sensitive.BlockTypeCredential,
+			RuleName:  first.Rule,
+			Snippet: safetyHitSnippet("block", *segment, credentialSource, safetyHit{
+				rule:   first.Rule,
+				start:  first.Start,
+				end:    first.End,
+				reveal: "[凭据已隐藏:" + first.Rule + "]",
+			}),
+		}
+	}
+	if mode == config.ContentSafetyModeMask {
+		masked, maskErr := p.vault.Mask(segment.Text, credentialRedactionMatches(credentialMatches))
+		if maskErr != nil {
+			return maskErr
+		}
+		segment.Text = masked
+		p.changed = true
+	}
+	return recordSafetyMatches(p.ctx, p.metadata, p.recorder, sensitive.BlockTypeCredential, mode, *segment, credentialSource, credentialHits(credentialMatches))
+}
+
+// applyInfoMatches 检测个人信息：在凭据掩码之后执行，命中偏移相对当前文本。
+// 返回该片段是否属于参与个人信息检测的来源。
+func (p *segmentSafetyPass) applyInfoMatches(segment *SafetySegment) (bool, error) {
+	infoChecked := segment.Source == safetySourceUser || segment.Source == safetySourceSystem || segment.Source == safetySourceAssistant ||
+		segment.Source == safetySourceToolResult || segment.Source == safetySourceToolArgument
+	if !infoChecked {
+		return false, nil
+	}
+
+	infoSource := segment.Text
+	infoMatches := p.snapshot.infoMatches(segment.Field, segment.Text)
+	infoMatches = filterAllowlistedInfoMatches(infoMatches, infoSource, p.snapshot.settings.Allowlist)
+	if len(infoMatches) == 0 {
+		return true, nil
+	}
+
+	mode := p.snapshot.settings.SensitiveData.Mode
+	if mode == config.ContentSafetyModeBlock || mode == config.ContentSafetyModeMask && (!segment.Mutable || segment.Signed) {
+		first := infoMatches[0]
+		return true, &ContentSafetyError{
+			BlockType: sensitive.BlockTypeSensitiveInfo,
+			RuleName:  first.Rule,
+			Snippet: safetyHitSnippet("block", *segment, infoSource, safetyHit{
+				rule:   first.Rule,
+				start:  first.Start,
+				end:    first.End,
+				reveal: first.Original,
+			}),
+		}
+	}
+	if mode == config.ContentSafetyModeMask {
+		masked, maskErr := p.vault.Mask(segment.Text, infoRedactionMatches(infoMatches))
+		if maskErr != nil {
+			return true, maskErr
+		}
+		segment.Text = masked
+		p.changed = true
+	}
+	return true, recordSafetyMatches(p.ctx, p.metadata, p.recorder, sensitive.BlockTypeSensitiveInfo, mode, *segment, infoSource, infoHits(infoMatches))
+}
+
+// applyCustomMatches 应用自定义规则（可逆脱敏，最低优先级）：仅 mask 模式参与，
+// 且在凭据/个人信息之后执行——内置规则先占住各自区间，自定义规则只处理剩余
+// 文本；且它是最后的掩码步骤，宽正则不会把已生成的占位符再包一层。
+// 放行字面量过滤同样生效（命中原文与条目相等则丢弃）。
+func (p *segmentSafetyPass) applyCustomMatches(segment *SafetySegment) error {
+	if !reversibleRedactionEnabled(p.snapshot.settings) || p.snapshot.custom == nil || !p.snapshot.custom.Enabled() {
+		return nil
+	}
+	customSource := segment.Text
+	customMatches := p.snapshot.customMatches(segment.Text)
+	customMatches = filterAllowlistedCustomMatches(customMatches, p.snapshot.settings.Allowlist)
+	if len(customMatches) == 0 {
+		return nil
+	}
+	if !segment.Mutable || segment.Signed {
+		return &ContentSafetyError{BlockType: sensitive.BlockTypeCustomRule, RuleName: customMatches[0].Rule}
+	}
+	masked, maskErr := p.vault.Mask(segment.Text, customRedactionMatches(customMatches))
+	if maskErr != nil {
+		return maskErr
+	}
+	segment.Text = masked
+	p.changed = true
+	return recordSafetyMatches(p.ctx, p.metadata, p.recorder, sensitive.BlockTypeCustomRule,
+		config.ContentSafetyModeMask, *segment, customSource, customHits(customMatches))
+}
+
+// verifyUnclassifiedRemnants 对未分类来源做末尾校验：这些片段没有经过前面的
+// 个人信息检测，保留原有校验；已改写片段不再复检，避免重复扫描。
+// 校验同样过放行字面量过滤：被放行的值（如 localhost）本来就应留在文本里，
+// 不能被此处误报为命中。
+func (p *segmentSafetyPass) verifyUnclassifiedRemnants(segment *SafetySegment, infoChecked bool) error {
+	if !reversibleRedactionEnabled(p.snapshot.settings) || infoChecked {
+		return nil
+	}
+	if matches := p.snapshot.credential.FindAll(segment.Text); len(matches) > 0 {
+		matches = filterAllowlistedCredentialMatches(matches, segment.Text, p.snapshot.settings.Allowlist)
+		if len(matches) > 0 {
+			return fmt.Errorf("凭据脱敏后仍命中规则 %q", matches[0].Rule)
+		}
+	}
+	if matches := p.snapshot.info.FindAll(segment.Text); len(matches) > 0 {
+		matches = filterAllowlistedInfoMatches(matches, segment.Text, p.snapshot.settings.Allowlist)
+		if len(matches) > 0 {
+			return fmt.Errorf("敏感信息脱敏后仍命中规则 %q", matches[0].Rule)
+		}
+	}
+	return nil
+}
+
+// applyKnownMask 全部检测结束后再覆盖已知原值，包含出现在较早片段和不同
+// 语境的同值。此步骤不缓存，后续轮次新识别出的秘密也必须重新保护旧历史。
+// 随后回写可变片段并收集 user/system 提示词。
+func (p *segmentSafetyPass) applyKnownMask(segments []SafetySegment, originals []string, redactionEnabled bool) error {
 	for index := range segments {
 		segment := &segments[index]
-		originals[index] = segment.Text
-		if err := ctx.Err(); err != nil {
-			return changed, err
-		}
-		// 白名单放行：命中工具名的 tool_result / tool_argument 跳过全部检测维度，
-		// 并记录一条 whitelist 审计事件，让拦截记录页可见"已放行"的条目。
-		if isWhitelistedSegment(snapshot, segment) {
-			skipped[index] = true
-			if err := recordWhitelistAllowed(ctx, metadata, recorder, *segment); err != nil {
-				return changed, err
-			}
-			if segment.Mutable && segment.Text != "" {
-				segment.replace(segment.Text)
-			}
+		if p.skipped[index] || !redactionEnabled {
 			continue
 		}
-		// 放行字面量（整段相等）：segment 文本与某条目完全相等时跳过全部检测维度，
-		// 写一条 allowlist 审计事件。覆盖"整个字段就是 localhost 这类值"的最常见场景。
-		if allowlistSkipsWholeSegment(snapshot.settings.Allowlist, segment.Text) {
-			skipped[index] = true
-			if err := recordAllowlistAllowed(ctx, metadata, recorder, *segment); err != nil {
-				return changed, err
-			}
-			if segment.Mutable && segment.Text != "" {
-				segment.replace(segment.Text)
-			}
+		masked := p.vault.MaskKnown(originals[index])
+		if err := p.vault.ValidateRequestPlaceholders(masked); err != nil {
+			return err
+		}
+		if masked == segment.Text {
 			continue
 		}
-		if segment.Source == safetySourceUser || segment.Source == safetySourceSystem {
-			if match, ok := snapshot.words.FindFirst(segment.Text); ok {
-				return changed, &ContentSafetyError{
-					BlockType: sensitive.BlockTypeSensitiveWord,
-					RuleName:  string(match.Category),
-					Snippet: safetyHitSnippet("block", *segment, segment.Text, safetyHit{
-						rule:   string(match.Category),
-						start:  match.Start,
-						end:    match.End,
-						reveal: match.Word,
-					}),
-				}
-			}
+		if !segment.Mutable || segment.Signed {
+			return &ContentSafetyError{BlockType: sensitive.BlockTypeSensitiveInfo, RuleName: "known_sensitive_immutable"}
 		}
-
-		credentialMode := snapshot.settings.SensitiveData.Mode
-
-		// credentialSource 是凭据检测时的原文；掩码会改写 segment.Text，
-		// 命中偏移只对原文有效，必须先留存。
-		credentialSource := segment.Text
-		credentialMatches := snapshot.credentialMatches(segment.Field, segment.Text)
-		credentialMatches = filterAllowlistedCredentialMatches(credentialMatches, credentialSource, snapshot.settings.Allowlist)
-		if len(credentialMatches) > 0 {
-			if credentialMode == config.ContentSafetyModeBlock || credentialMode == config.ContentSafetyModeMask && (!segment.Mutable || segment.Signed) {
-				first := credentialMatches[0]
-				return changed, &ContentSafetyError{
-					BlockType: sensitive.BlockTypeCredential,
-					RuleName:  first.Rule,
-					Snippet: safetyHitSnippet("block", *segment, credentialSource, safetyHit{
-						rule:   first.Rule,
-						start:  first.Start,
-						end:    first.End,
-						reveal: "[凭据已隐藏:" + first.Rule + "]",
-					}),
-				}
-			}
-			if credentialMode == config.ContentSafetyModeMask {
-				masked, maskErr := vault.Mask(segment.Text, credentialRedactionMatches(credentialMatches))
-				if maskErr != nil {
-					return changed, maskErr
-				}
-				segment.Text = masked
-				changed = true
-			}
-			if err := recordSafetyMatches(ctx, metadata, recorder, sensitive.BlockTypeCredential, credentialMode, *segment, credentialSource, credentialHits(credentialMatches)); err != nil {
-				return changed, err
-			}
-		}
-
-		infoChecked := segment.Source == safetySourceUser || segment.Source == safetySourceSystem || segment.Source == safetySourceAssistant ||
-			segment.Source == safetySourceToolResult || segment.Source == safetySourceToolArgument
-		if infoChecked {
-			// 敏感信息检测在凭据掩码之后执行，命中偏移相对当前文本；
-			// 以此为窗口基准，改写前再留存一份。
-			infoSource := segment.Text
-			infoMatches := snapshot.infoMatches(segment.Field, segment.Text)
-			infoMatches = filterAllowlistedInfoMatches(infoMatches, infoSource, snapshot.settings.Allowlist)
-			if len(infoMatches) > 0 {
-				mode := snapshot.settings.SensitiveData.Mode
-				if mode == config.ContentSafetyModeBlock || mode == config.ContentSafetyModeMask && (!segment.Mutable || segment.Signed) {
-					first := infoMatches[0]
-					return changed, &ContentSafetyError{
-						BlockType: sensitive.BlockTypeSensitiveInfo,
-						RuleName:  first.Rule,
-						Snippet: safetyHitSnippet("block", *segment, infoSource, safetyHit{
-							rule:   first.Rule,
-							start:  first.Start,
-							end:    first.End,
-							reveal: first.Original,
-						}),
-					}
-				}
-				if mode == config.ContentSafetyModeMask {
-					masked, maskErr := vault.Mask(segment.Text, infoRedactionMatches(infoMatches))
-					if maskErr != nil {
-						return changed, maskErr
-					}
-					segment.Text = masked
-					changed = true
-				}
-				if err := recordSafetyMatches(ctx, metadata, recorder, sensitive.BlockTypeSensitiveInfo, mode, *segment, infoSource, infoHits(infoMatches)); err != nil {
-					return changed, err
-				}
-			}
-		}
-
-		// 自定义规则（可逆脱敏，最低优先级）：仅 mask 模式参与，且在凭据/个人信息
-		// 之后执行——内置规则先占住各自区间，自定义规则只处理剩余文本；且它是最后的
-		// 掩码步骤，宽正则不会把已生成的占位符再包一层。
-		// 放行字面量过滤同样生效（命中原文与条目相等则丢弃）。
-		if redactionEnabled && snapshot.custom != nil && snapshot.custom.Enabled() {
-			customSource := segment.Text
-			customMatches := snapshot.customMatches(segment.Text)
-			customMatches = filterAllowlistedCustomMatches(customMatches, snapshot.settings.Allowlist)
-			if len(customMatches) > 0 {
-				if !segment.Mutable || segment.Signed {
-					return changed, &ContentSafetyError{BlockType: sensitive.BlockTypeCustomRule, RuleName: customMatches[0].Rule}
-				}
-				masked, maskErr := vault.Mask(segment.Text, customRedactionMatches(customMatches))
-				if maskErr != nil {
-					return changed, maskErr
-				}
-				segment.Text = masked
-				changed = true
-				if err := recordSafetyMatches(ctx, metadata, recorder, sensitive.BlockTypeCustomRule,
-					config.ContentSafetyModeMask, *segment, customSource, customHits(customMatches)); err != nil {
-					return changed, err
-				}
-			}
-		}
-
-		if redactionEnabled && !infoChecked {
-			// 未分类来源没有经过前面的个人信息检测，保留原有末尾校验；
-			// 已改写片段不再复检，避免重复扫描。
-			// 校验同样过放行字面量过滤：被放行的值（如 localhost）本来就应留在
-			// 文本里，不能被此处误报为命中。
-			if matches := snapshot.credential.FindAll(segment.Text); len(matches) > 0 {
-				matches = filterAllowlistedCredentialMatches(matches, segment.Text, snapshot.settings.Allowlist)
-				if len(matches) > 0 {
-					return changed, fmt.Errorf("凭据脱敏后仍命中规则 %q", matches[0].Rule)
-				}
-			}
-			if matches := snapshot.info.FindAll(segment.Text); len(matches) > 0 {
-				matches = filterAllowlistedInfoMatches(matches, segment.Text, snapshot.settings.Allowlist)
-				if len(matches) > 0 {
-					return changed, fmt.Errorf("敏感信息脱敏后仍命中规则 %q", matches[0].Rule)
-				}
-			}
-		}
+		segment.Text = masked
+		p.changed = true
 	}
-	// 全部检测结束后再覆盖已知原值，包含出现在较早片段和不同语境的同值。
-	// 此步骤不缓存，后续轮次新识别出的秘密也必须重新保护旧历史。
 	for index := range segments {
 		segment := &segments[index]
-		if !skipped[index] && redactionEnabled {
-			masked := vault.MaskKnown(originals[index])
-			if err := vault.ValidateRequestPlaceholders(masked); err != nil {
-				return changed, err
-			}
-			if masked != segment.Text {
-				if !segment.Mutable || segment.Signed {
-					return changed, &ContentSafetyError{BlockType: sensitive.BlockTypeSensitiveInfo, RuleName: "known_sensitive_immutable"}
-				}
-				segment.Text = masked
-				changed = true
-			}
-		}
 		if segment.Mutable && !segment.Signed {
 			segment.replace(segment.Text)
 		}
 		if (segment.Source == safetySourceUser || segment.Source == safetySourceSystem) && strings.TrimSpace(segment.Text) != "" {
-			*prompts = append(*prompts, segment.Text)
+			*p.prompts = append(*p.prompts, segment.Text)
 		}
 	}
-	if changed {
-		for _, segment := range segments {
-			if segment.Signed {
-				continue
-			}
-			for _, commit := range segment.commits {
-				if err := commit(); err != nil {
-					return changed, err
-				}
+	return nil
+}
+
+// commitChanges 提交全部已改写片段的写回钩子；带签名的片段不参与。
+func (p *segmentSafetyPass) commitChanges(segments []SafetySegment) error {
+	if !p.changed {
+		return nil
+	}
+	for _, segment := range segments {
+		if segment.Signed {
+			continue
+		}
+		for _, commit := range segment.commits {
+			if err := commit(); err != nil {
+				return err
 			}
 		}
 	}
-	return changed, vault.CommitScope()
+	return nil
 }
 
 func credentialRedactionMatches(matches []sensitive.CredentialMatch) []sensitive.RedactionMatch {

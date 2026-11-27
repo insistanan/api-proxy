@@ -5,20 +5,21 @@ import (
 	"strings"
 
 	"github.com/tidwall/gjson"
+	"insistanan/api-proxy/internal/protocol/sse"
 )
 
 // 工具名称可能晚于 ID 到达。在身份齐全前累计参数，避免先猜成 function，
 // 再在完成时改成 custom 或 tool_search，导致同一次调用的事件类型发生变化。
-func (st *chatToResponsesState) receiveToolCalls(calls gjson.Result, nextSeq func() int) []string {
+func (st *chatToResponsesState) receiveToolCalls(calls gjson.Result) []sse.Event {
 	if st.ToolAdded == nil {
 		st.ToolAdded = make(map[int]bool)
 		st.ToolArgumentSent = make(map[int]int)
 	}
-	var out []string
+	var out []sse.Event
 	for _, call := range calls.Array() {
 		index := int(call.Get("index").Int())
-		out = append(out, st.closeReasoningBlock(nextSeq)...)
-		out = append(out, st.closeTextBlock(nextSeq)...)
+		out = append(out, st.closeReasoningBlock()...)
+		out = append(out, st.closeTextBlock()...)
 		st.InFuncBlock = true
 		if st.FuncArgsBuf[index] == nil {
 			st.FuncArgsBuf[index] = &strings.Builder{}
@@ -54,9 +55,9 @@ func (st *chatToResponsesState) receiveToolCalls(calls gjson.Result, nextSeq fun
 			if item["type"] == "function_call" {
 				item["arguments"] = ""
 			}
-			out = append(out, emitMapEvent("response.output_item.added", map[string]interface{}{
-				"type": "response.output_item.added", "sequence_number": nextSeq(), "output_index": outputIndex, "item": item,
-			}))
+			out = append(out, sse.Event{Name: "response.output_item.added", Payload: sse.ResponsesOutputItemAdded{
+				Type: "response.output_item.added", SequenceNumber: st.seqNext(), OutputIndex: outputIndex, Item: item,
+			}})
 			st.ToolAdded[index] = true
 		}
 		// custom 的 input 和 tool_search 的对象参数必须在 JSON 完整后交付。
@@ -65,10 +66,12 @@ func (st *chatToResponsesState) receiveToolCalls(calls gjson.Result, nextSeq fun
 		}
 		arguments := st.FuncArgsBuf[index].String()
 		if sent := st.ToolArgumentSent[index]; sent < len(arguments) {
-			out = append(out, emitMapEvent("response.function_call_arguments.delta", map[string]interface{}{
-				"type": "response.function_call_arguments.delta", "sequence_number": nextSeq(),
-				"item_id": item["id"], "output_index": outputIndex, "delta": arguments[sent:],
-			}))
+			// item["id"] 由 classifyChatToolCall 构造，恒为 string；断言失败直接 panic（代码缺陷）。
+			itemID := item["id"].(string)
+			out = append(out, sse.Event{Name: "response.function_call_arguments.delta", Payload: sse.ResponsesFunctionCallArgsDelta{
+				Type: "response.function_call_arguments.delta", SequenceNumber: st.seqNext(),
+				ItemID: itemID, OutputIndex: outputIndex, Delta: arguments[sent:],
+			}})
 			st.ToolArgumentSent[index] = len(arguments)
 		}
 	}

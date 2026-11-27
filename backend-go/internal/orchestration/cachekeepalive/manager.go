@@ -91,6 +91,7 @@ type entry struct {
 	key        string
 	generation uint64
 	revision   uint64
+	startedAt  time.Time
 	active     int
 	success    bool
 	snapshot   *snapshot
@@ -123,7 +124,8 @@ type Manager struct {
 	workers            sync.WaitGroup
 	jobs               chan work
 	state              func() (bool, uint64)
-	targetDigest       func(string, string) (string, uint64)
+	accepts            func(string, time.Time) bool
+	targetDigest       func(string, string, time.Time) (string, uint64)
 	now                func() time.Time
 	send               func(context.Context, *snapshot) sendResult
 	checkPrompt        func(context.Context, string, string) error
@@ -131,6 +133,7 @@ type Manager struct {
 
 func New(cfg *config.ConfigManager, checkPrompt func(context.Context, string, string) error, recorders ...func(tokenusage.Fact)) *Manager {
 	m := newManager(cfg.CacheKeepaliveState, time.Now)
+	m.accepts = cfg.AcceptsCacheKeepalive
 	m.targetDigest = cfg.CacheKeepaliveTargetDigest
 	m.send = newSender(cfg, recorders...)
 	m.checkPrompt = checkPrompt
@@ -159,6 +162,10 @@ type Turn struct {
 }
 
 func (m *Manager) Begin(key string) *Turn {
+	return m.BeginAt(key, time.Now())
+}
+
+func (m *Manager) BeginAt(key string, startedAt time.Time) *Turn {
 	if m == nil || key == "" {
 		return nil
 	}
@@ -169,6 +176,10 @@ func (m *Manager) Begin(key string) *Turn {
 		return nil
 	}
 	e := m.entries[key]
+	if e != nil && startedAt.Before(e.startedAt) {
+		// 慢请求可能较晚完成解析，不能清掉实际更晚到达的用户消息。
+		return nil
+	}
 	if !enabled {
 		if e != nil && e.snapshot != nil {
 			m.stopEntry(e, "配置已关闭保活")
@@ -198,6 +209,7 @@ func (m *Manager) Begin(key string) *Turn {
 	m.clearSnapshot(e)
 	m.sequence++
 	e.generation, e.revision = m.sequence, revision
+	e.startedAt = startedAt
 	e.active++
 	e.success = false
 	e.updated = m.now()
@@ -229,7 +241,7 @@ func (t *Turn) Capture(source Source) {
 	_, revision := m.state()
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if !t.current() || !m.matchesRevision(t.entry, revision) {
+	if !t.current() || t.entry.revision != revision && !m.matchesRevision(t.entry, revision) {
 		return
 	}
 	e := t.entry
@@ -239,8 +251,12 @@ func (t *Turn) Capture(source Source) {
 	e.status.ConversationID, e.status.ChannelID = source.ConversationID, u.ID
 	e.status.EntryProtocol, e.status.UpstreamProtocol = source.Kind, u.ServiceType
 	if !u.CacheKeepalive.Enabled {
-		// 未开启保活的渠道不保留停止记录，避免编辑页把无关会话列出来。
 		delete(m.entries, e.key)
+		return
+	}
+	if u.CacheKeepalivePaused {
+		// 暂停期间也不登记上下文；同一真实请求仍可能故障转移到其他渠道。
+		e.status = Status{ID: e.key, ConversationID: source.ConversationID, State: "active", UpdatedAt: e.updated.UnixMilli()}
 		return
 	}
 	if !config.SupportsCacheKeepalive(source.Kind, u.ServiceType) || u.LowQuality || u.BuiltinProvider != "" {
@@ -288,7 +304,7 @@ func (t *Turn) Capture(source Source) {
 	digest := ""
 	if m.targetDigest != nil {
 		var targetRevision uint64
-		digest, targetRevision = m.targetDigest(source.Kind, u.ID)
+		digest, targetRevision = m.targetDigest(source.Kind, u.ID, e.startedAt)
 		if digest == "" || targetRevision != e.revision {
 			m.stopEntry(e, "配置已更新，等待新的真实请求")
 			return
