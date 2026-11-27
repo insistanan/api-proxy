@@ -2,8 +2,14 @@ package chat
 
 import (
 	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"testing"
+	"time"
 
+	"github.com/gin-gonic/gin"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/protocol/types"
 )
@@ -76,3 +82,33 @@ func TestApplyChatModelMapping_RejectsInvalidModalities(t *testing.T) {
 		t.Fatal("不能将非法 modalities 静默修改")
 	}
 }
+
+func TestHandleSuccess_ReadFailureUsesDecodeEnvelope(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+	readErr := errors.New("upstream body closed")
+	_, err := handleSuccess(c, &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     make(http.Header),
+		Body:       io.NopCloser(failingBody{readErr}),
+	}, &config.EnvConfig{}, time.Now(), false, []byte(`{"model":"m"}`))
+	if !errors.Is(err, readErr) {
+		t.Fatalf("应保留读取错误: %v", err)
+	}
+	if recorder.Code != http.StatusBadGateway {
+		t.Fatalf("状态码 = %d, 期望 502", recorder.Code)
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(recorder.Body.Bytes(), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload["error"] != "Failed to decode upstream response" {
+		t.Fatalf("错误信封 = %#v", payload)
+	}
+}
+
+type failingBody struct{ err error }
+
+func (b failingBody) Read([]byte) (int, error) { return 0, b.err }

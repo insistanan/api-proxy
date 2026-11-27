@@ -9,7 +9,6 @@ import (
 	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/contract"
 	"insistanan/api-proxy/internal/protocol/tokenusage"
-	"io"
 	"log"
 	"net/http"
 	"time"
@@ -101,26 +100,16 @@ func handleNormalResponse(
 	envCfg = proxycore.RequestLogEnv(c, envCfg)
 	defer resp.Body.Close()
 
-	bodyBytes, err := io.ReadAll(resp.Body)
+	bodyBytes, err := common.ReadDecodedUpstreamBody(resp, envCfg.Current().MaxRequestBodySize)
 	if err != nil {
-		c.JSON(500, gin.H{"error": "Failed to read response"})
-		return nil, err
-	}
-
-	decompressedBytes, wasDecoded, decompressErr := codec.DecompressResponseBodyIfNeeded(resp, bodyBytes, envCfg.Current().MaxRequestBodySize)
-	if decompressErr != nil && errors.Is(decompressErr, codec.ErrDecompressedBodyTooLarge) {
-		log.Printf("[Messages-Response] 错误: 解压响应体超过大小限制: %v", decompressErr)
-		c.JSON(http.StatusBadGateway, gin.H{"error": "Decompressed response body too large"})
-		return nil, decompressErr
-	}
-	if decompressErr != nil {
+		if errors.Is(err, codec.ErrDecompressedBodyTooLarge) {
+			log.Printf("[Messages-Response] 错误: 解压响应体超过大小限制: %v", err)
+			c.JSON(http.StatusBadGateway, gin.H{"error": "Decompressed response body too large"})
+			return nil, err
+		}
+		log.Printf("[Messages-Response] 错误: 解码上游响应体失败: %v", err)
 		c.JSON(http.StatusBadGateway, gin.H{"error": "Failed to decode upstream response"})
-		return nil, decompressErr
-	}
-	if wasDecoded {
-		bodyBytes = decompressedBytes
-		upstreamreq.StripEntityHeadersForRebuiltBody(resp.Header)
-		resp.Header.Del("Content-Encoding")
+		return nil, err
 	}
 
 	if envCfg.Current().EnableResponseLogs {

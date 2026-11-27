@@ -41,19 +41,21 @@ describe('官方渠道快捷接入', () => {
   })
 
   it.each([
-    ['responses', 'anthropic', 'claude', 'Claude Code'],
-    ['messages', 'openai', 'responses', 'Codex']
-  ] as const)('%s 入口选 %s 时使用目标协议和目标身份', async (entry, vendor, upstream, identity) => {
+    ['responses', 'anthropic', 'claude', 'claude-code', 'Claude Code'],
+    ['messages', 'openai', 'responses', 'codex', 'Codex']
+  ] as const)('%s 入口选 %s 时使用目标协议和目标身份', async (entry, vendor, upstream, mode, identity) => {
     const { editor, emit } = await setup(entry)
     editor.quickInput.value = 'sk-existing-fixture'
     editor.parseQuickInput()
     editor.applyProviderPreset(preset(vendor))
-    editor.form.clientIdentityMode = 'compatibility'
+    editor.form.clientIdentityMode = mode
     expect(editor.quickServiceType.value).toBe(upstream)
-    expect(editor.clientIdentityModeItems.value[0].title).toContain(identity)
+    // 身份选项与上游协议解耦：固定四项，显式身份可跨协议选择。
+    expect(editor.clientIdentityModeItems.value.map(item => item.value)).toEqual(['inherit', 'api', 'claude-code', 'codex'])
+    expect(editor.clientIdentityModeItems.value.find(item => item.value === mode)?.title).toContain(identity)
     editor.handleQuickSubmit()
     expect(emit).toHaveBeenCalledWith('save', expect.objectContaining({
-      serviceType: upstream, clientIdentityMode: 'compatibility'
+      serviceType: upstream, clientIdentityMode: mode
     }), { isQuickAdd: true })
     editor.toggleMode()
     await nextTick()

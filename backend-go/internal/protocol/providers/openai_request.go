@@ -11,6 +11,7 @@ import (
 
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/protocol/codec"
+	"insistanan/api-proxy/internal/protocol/converters"
 	"insistanan/api-proxy/internal/protocol/types"
 	"insistanan/api-proxy/internal/protocol/visionmedia"
 )
@@ -178,19 +179,12 @@ func (p *OpenAIProvider) convertMessage(msg types.ClaudeMessage) []types.OpenAIM
 
 			toolUseID, _ := content["tool_use_id"].(string)
 			resultContent := content["content"]
-
-			var contentStr string
-			if str, ok := resultContent.(string); ok {
-				contentStr = str
-			} else {
-				contentJSON, _ := json.Marshal(resultContent)
-				contentStr = string(contentJSON)
-			}
+			isError, _ := content["is_error"].(bool)
 
 			messages = append(messages, types.OpenAIMessage{
 				Role:       "tool",
 				ToolCallID: toolUseID,
-				Content:    contentStr,
+				Content:    converters.EncodeToolResultText(resultContent, isError),
 			})
 		}
 	}

@@ -111,6 +111,44 @@ func TestClaudeProviderBuildRequest_FinalBodyIsReplayable(t *testing.T) {
 	}
 }
 
+// 工具结果 is_error 与图片在各目标协议中的表达。
+func TestToolResultErrorAndImagesAcrossTargets(t *testing.T) {
+	errorBody := `{"model":"claude","max_tokens":128,"messages":[{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"read_file","input":{}}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","is_error":true,"content":"boom"}]}]}`
+	for _, target := range []string{"openai", "responses", "gemini"} {
+		t.Run(target+"/is_error", func(t *testing.T) {
+			upstream := &config.UpstreamConfig{BaseURL: "https://upstream.example.com", ServiceType: target, DisablePromptCacheInjection: true}
+			outcome, err := GetProvider(target).BuildRequest(RequestInput{
+				Ctx: context.Background(), Method: http.MethodPost, Path: "/v1/messages", Body: []byte(errorBody),
+			}, upstream, "fixture")
+			require.NoError(t, err)
+			sent := assertRequestBodyReplay(t, outcome.Request)
+			switch target {
+			case "openai":
+				require.Equal(t, "tool", gjson.GetBytes(sent, "messages.1.role").String())
+				require.Equal(t, "Error: boom", gjson.GetBytes(sent, "messages.1.content").String())
+			case "responses":
+				require.Equal(t, "t1", gjson.GetBytes(sent, "input.1.call_id").String())
+				require.Equal(t, "Error: boom", gjson.GetBytes(sent, "input.1.output").String())
+			case "gemini":
+				require.True(t, gjson.GetBytes(sent, "contents.1.parts.0.functionResponse.response.error").Bool())
+				require.Equal(t, "boom", gjson.GetBytes(sent, "contents.1.parts.0.functionResponse.response.content").String())
+			}
+		})
+	}
+
+	// Responses 的 function_call_output 支持内容数组，图片工具结果改为多模态输出。
+	imageBody := `{"model":"claude","max_tokens":128,"messages":[{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"read_file","input":{}}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":[{"type":"text","text":"see"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"AQID"}}]}]}]}`
+	upstream := &config.UpstreamConfig{BaseURL: "https://upstream.example.com", ServiceType: "responses", DisablePromptCacheInjection: true}
+	outcome, err := GetProvider("responses").BuildRequest(RequestInput{
+		Ctx: context.Background(), Method: http.MethodPost, Path: "/v1/messages", Body: []byte(imageBody),
+	}, upstream, "fixture")
+	require.NoError(t, err)
+	sent := assertRequestBodyReplay(t, outcome.Request)
+	require.Len(t, gjson.GetBytes(sent, "input.1.output").Array(), 2)
+	require.Equal(t, "input_text", gjson.GetBytes(sent, "input.1.output.0.type").String())
+	require.Equal(t, "input_image", gjson.GetBytes(sent, "input.1.output.1.type").String())
+}
+
 func assertRequestBodyReplay(t *testing.T, req *http.Request) []byte {
 	t.Helper()
 	if req.Body == nil {

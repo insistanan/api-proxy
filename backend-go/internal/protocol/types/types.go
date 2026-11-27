@@ -49,6 +49,7 @@ type ClaudeRequest struct {
 	MaxCompletionTokens int                    `json:"max_completion_tokens,omitempty"`
 	Temperature         *float64               `json:"temperature,omitempty"`
 	TopP                *float64               `json:"top_p,omitempty"`
+	TopK                *int                   `json:"top_k,omitempty"`
 	StopSequences       []string               `json:"stop_sequences,omitempty"`
 	Stream              bool                   `json:"stream,omitempty"`
 	Tools               []ClaudeTool           `json:"tools,omitempty"`
@@ -68,6 +69,7 @@ func (r *ClaudeRequest) UnmarshalJSON(data []byte) error {
 		MaxCompletionTokens int                    `json:"max_completion_tokens,omitempty"`
 		Temperature         *float64               `json:"temperature,omitempty"`
 		TopP                *float64               `json:"top_p,omitempty"`
+		TopK                *int                   `json:"top_k,omitempty"`
 		StopSequences       []string               `json:"stop_sequences,omitempty"`
 		Stream              bool                   `json:"stream,omitempty"`
 		Tools               json.RawMessage        `json:"tools,omitempty"`
@@ -94,6 +96,7 @@ func (r *ClaudeRequest) UnmarshalJSON(data []byte) error {
 	r.MaxCompletionTokens = wire.MaxCompletionTokens
 	r.Temperature = wire.Temperature
 	r.TopP = wire.TopP
+	r.TopK = wire.TopK
 	r.StopSequences = wire.StopSequences
 	r.Stream = wire.Stream
 	r.Tools = tools
@@ -221,7 +224,9 @@ type OpenAIRequest struct {
 	Stream              bool            `json:"stream,omitempty"`
 	StreamOptions       interface{}     `json:"stream_options,omitempty"`
 	Tools               []OpenAITool    `json:"tools,omitempty"`
-	ToolChoice          interface{}     `json:"tool_choice,omitempty"`      // string 或 object
+	ToolChoice          interface{}     `json:"tool_choice,omitempty"` // string 或 object
+	ParallelToolCalls   *bool           `json:"parallel_tool_calls,omitempty"`
+	ResponseFormat      interface{}     `json:"response_format,omitempty"`  // JSON Schema 结构化输出
 	ReasoningEffort     string          `json:"reasoning_effort,omitempty"` // none/minimal/low/medium/high/xhigh
 	PromptCacheKey      string          `json:"prompt_cache_key,omitempty"` // OpenAI Prompt Caching 路由键
 }

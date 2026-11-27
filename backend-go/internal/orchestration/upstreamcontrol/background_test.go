@@ -11,7 +11,7 @@ func TestBackgroundAdmission_OnlyUsesIdleUpstreamAndReleasesLease(t *testing.T) 
 	c := NewController()
 	id := NewIdentity("https://example.test/v1/messages", "claude", "key")
 	c.Reconcile(map[Identity]int{id: 2})
-	background := WithBackgroundAdmission(WithCandidate(WithScope(context.Background()), c, id, false))
+	background := WithBackgroundAdmission(WithCandidate(WithScope(context.Background()), c, id, false, ""))
 	foreground, _, err := c.Acquire(context.Background(), id)
 	if err != nil {
 		t.Fatal(err)

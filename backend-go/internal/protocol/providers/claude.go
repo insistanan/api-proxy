@@ -112,20 +112,24 @@ func (p *ClaudeProvider) buildRequest(input RequestInput, upstream *config.Upstr
 	// 使用统一的头部处理逻辑
 	req.Header = upstreamreq.PrepareUpstreamHeadersFromHeader(input.Header, req.URL.Host)
 
-	compatibility := upstream.UseClientCompatibility(input.ClaudeCodeDisguise)
-	upstreamreq.PrepareTargetIdentity(req.Header, "claude", compatibility)
+	compatibility, identity := upstream.ResolveClientIdentity(input.ClaudeCodeDisguise)
+	upstreamreq.PrepareTargetIdentity(req.Header, "claude", compatibility, identity)
 	if compatibility {
-		upstreamreq.SeedDisguiseSession(req.Header, input.ConversationID, "claude")
+		upstreamreq.SeedDisguiseSession(req.Header, input.ConversationID, identity)
 		var streamRequest struct {
 			Stream bool `json:"stream"`
 		}
 		_ = json.Unmarshal(bodyBytes, &streamRequest)
-		upstreamreq.ApplyClaudeCodeDisguise(req.Header, streamRequest.Stream)
-
-		bodyBytes = upstreamreq.ApplyClaudeCodeBodyDisguise(
-			bodyBytes,
-			req.Header.Get("X-Claude-Code-Session-Id"),
-		)
+		switch identity {
+		case upstreamreq.IdentityKindClaude:
+			upstreamreq.ApplyClaudeCodeDisguise(req.Header, streamRequest.Stream)
+			bodyBytes = upstreamreq.ApplyClaudeCodeBodyDisguise(
+				bodyBytes,
+				req.Header.Get("X-Claude-Code-Session-Id"),
+			)
+		case upstreamreq.IdentityKindCodex:
+			upstreamreq.ApplyCodexDisguise(req.Header, streamRequest.Stream)
+		}
 	}
 
 	// 设置认证头（会覆盖客户端的认证头）

@@ -36,7 +36,7 @@ export interface ChannelModalEmit {
 export function useChannelModal(props: ChannelModalProps, emit: ChannelModalEmit) {
   // 表单引用
   const formRef = ref()
-  const detailedSections = reactive({ connection: false, compatibility: false, advanced: false })
+  const detailedSections = reactive({ connection: false, identity: false, compatibility: false, advanced: false })
   const submitError = ref('')
   // 从公用池入口进入时保留预设标记，供详细表单切换到精简布局。
   const draftPreset = computed(() => props.draftPreset ?? null)
@@ -170,7 +170,7 @@ export function useChannelModal(props: ChannelModalProps, emit: ChannelModalEmit
     resetFormDraft()
     form.poolId = props.initialPoolId ?? 'default'
     submitError.value = ''
-    Object.assign(detailedSections, { connection: false, compatibility: false, advanced: false })
+    Object.assign(detailedSections, { connection: false, identity: false, compatibility: false, advanced: false })
     quickValuesBeforeReturn.value = null
     providerDrawerOpen.value = false
     quickPresetEndpoint.value = undefined
@@ -195,7 +195,7 @@ export function useChannelModal(props: ChannelModalProps, emit: ChannelModalEmit
   const loadChannelData = (channel: Channel) => {
     loadChannelDataDraft(channel)
     submitError.value = ''
-    Object.assign(detailedSections, { connection: false, compatibility: false, advanced: false })
+    Object.assign(detailedSections, { connection: false, identity: false, compatibility: false, advanced: false })
     quickValuesBeforeReturn.value = null
     if (channel.baseUrls && channel.baseUrls.length > 0) {
       baseUrlsText.value = channel.baseUrls.join('\n')

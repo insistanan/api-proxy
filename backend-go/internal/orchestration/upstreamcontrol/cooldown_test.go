@@ -15,7 +15,7 @@ func TestCooldownSnapshot_MatchesActualAdmissionWait(t *testing.T) {
 		id := NewIdentity("https://example.com/v1/responses", "responses", "key")
 		controller := NewController()
 		controller.Reconcile(map[Identity]int{id: 1})
-		ctx := WithCandidate(WithScope(context.Background()), controller, id, false)
+		ctx := WithCandidate(WithScope(context.Background()), controller, id, false, "")
 		now := time.Now()
 		Record429(ctx, http.Header{})
 		until := controller.Cooldowns()[id]
@@ -34,7 +34,7 @@ func TestCooldownSnapshot_PreservesLongestActiveDeadline(t *testing.T) {
 		id := NewIdentity("https://example.com/v1/responses", "responses", "key")
 		controller := NewController()
 		controller.Reconcile(map[Identity]int{id: 1})
-		ctx := WithCandidate(WithScope(context.Background()), controller, id, false)
+		ctx := WithCandidate(WithScope(context.Background()), controller, id, false, "")
 		Record429(ctx, http.Header{"Retry-After": {"60"}})
 		until := time.Now().Add(time.Minute)
 		Record429(ctx, http.Header{"Retry-After": {"1"}})

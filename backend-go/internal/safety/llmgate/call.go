@@ -275,11 +275,7 @@ func (c *Caller) callOnChannel(ctx context.Context, selection *SelectedChannel, 
 	}
 	// 模型已解析：清空映射，防止 Provider 再次重定向（与 visionlayer 同约定）。
 	gateUpstream := upstream.Clone()
-	if c.CfgManager.ClientCompatibilityEnabled(upstream) {
-		gateUpstream.ClientIdentityMode = "compatibility"
-	} else {
-		gateUpstream.ClientIdentityMode = "api"
-	}
+	gateUpstream.ClientIdentityMode = c.CfgManager.ClientIdentityModeFor(upstream)
 	gateUpstream.DefaultModel = model
 	gateUpstream.ModelMapping = nil
 

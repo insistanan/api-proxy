@@ -8,7 +8,6 @@ import (
 	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/tokenusage"
-	"io"
 	"log"
 	"net/http"
 	"strings"
@@ -212,21 +211,11 @@ func handleSuccess(c *gin.Context, resp *http.Response, envCfg *config.EnvConfig
 		return handleStreamSuccess(c, resp, envCfg, startTime)
 	}
 
-	bodyBytes, err := io.ReadAll(resp.Body)
+	bodyBytes, err := common.ReadDecodedUpstreamBody(resp, envCfg.Current().MaxRequestBodySize)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to read response"})
-		return nil, err
-	}
-	decompressedBytes, wasDecoded, decompressErr := codec.DecompressResponseBodyIfNeeded(resp, bodyBytes, envCfg.Current().MaxRequestBodySize)
-	if decompressErr != nil {
-		log.Printf("[Chat-Response] 错误: 解码上游响应体失败: %v", decompressErr)
+		log.Printf("[Chat-Response] 错误: 解码上游响应体失败: %v", err)
 		c.JSON(http.StatusBadGateway, gin.H{"error": "Failed to decode upstream response"})
-		return nil, decompressErr
-	}
-	if wasDecoded {
-		bodyBytes = decompressedBytes
-		upstreamreq.StripEntityHeadersForRebuiltBody(resp.Header)
-		resp.Header.Del("Content-Encoding")
+		return nil, err
 	}
 
 	if envCfg.Current().EnableResponseLogs {

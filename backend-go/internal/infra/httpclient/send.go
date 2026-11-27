@@ -98,13 +98,22 @@ func PrepareInferenceHeaders(req *http.Request, stream bool) {
 		return
 	}
 	req.Header = upstreamreq.PrepareUpstreamHeadersFromHeader(req.Header, req.URL.Host)
-	upstreamreq.PrepareTargetIdentity(req.Header, candidate.Identity.Protocol, candidate.Compatibility)
+	upstreamreq.PrepareTargetIdentity(req.Header, candidate.Identity.Protocol, candidate.Compatibility, candidate.IdentityKind)
 	if candidate.Compatibility {
-		switch candidate.Identity.Protocol {
-		case "claude":
+		// 显式身份与上游协议可能不同（跨协议伪装），优先按身份类型注入；
+		// 未携带身份的调用方回退协议匹配。
+		switch candidate.IdentityKind {
+		case upstreamreq.IdentityKindClaude:
 			upstreamreq.ApplyClaudeCodeDisguise(req.Header, stream)
-		case "responses":
+		case upstreamreq.IdentityKindCodex:
 			upstreamreq.ApplyCodexDisguise(req.Header, stream)
+		default:
+			switch candidate.Identity.Protocol {
+			case "claude":
+				upstreamreq.ApplyClaudeCodeDisguise(req.Header, stream)
+			case "responses":
+				upstreamreq.ApplyCodexDisguise(req.Header, stream)
+			}
 		}
 	}
 	// 下游留下的其他认证头一律剥除；已有上游认证按目标协议保留。

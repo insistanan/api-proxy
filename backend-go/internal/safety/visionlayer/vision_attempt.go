@@ -63,11 +63,7 @@ func requestImageDescriptions(
 	}
 	// 缓存和发送使用同一次解析的模型，清空映射以防 Provider 二次重定向。
 	visionUpstream := upstream.Clone()
-	if cfgManager.ClientCompatibilityEnabled(upstream) {
-		visionUpstream.ClientIdentityMode = "compatibility"
-	} else {
-		visionUpstream.ClientIdentityMode = "api"
-	}
+	visionUpstream.ClientIdentityMode = cfgManager.ClientIdentityModeFor(upstream)
 	visionUpstream.DefaultModel = visionModel
 	visionUpstream.ModelMapping = nil
 

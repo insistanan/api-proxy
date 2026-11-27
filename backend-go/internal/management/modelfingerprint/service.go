@@ -29,6 +29,7 @@ type Target struct {
 	URLIndex      int    `json:"urlIndex"`
 	KeyIndex      int    `json:"keyIndex"`
 	Compatibility bool   `json:"compatibility"`
+	IdentityKind  string `json:"identityKind,omitempty"`
 	Effort        string `json:"effort"`
 	ConfigDigest  string `json:"configDigest,omitempty"`
 	upstream      *config.UpstreamConfig
@@ -122,23 +123,21 @@ func (s *Service) Prepare(channelID string, input Request) (*Target, error) {
 	u.BaseURL = urls[input.URLIndex]
 	u.BaseURLs = []string{u.BaseURL}
 	u.APIKeys = []string{key}
-	// 冻结本轮伪装开关，沿用快捷测试的身份规则，但不进入路由和正文处理管线。
-	compatibility := (u.ServiceType == "claude" || u.ServiceType == "responses") && s.cfg.ClientCompatibilityEnabled(u)
-	u.ClientIdentityMode = "api"
-	if compatibility {
-		u.ClientIdentityMode = "compatibility"
-	}
+	// 冻结本轮具体身份模式，沿用主链路的解析规则，但不进入路由和正文处理管线。
+	u.ClientIdentityMode = s.cfg.ClientIdentityModeFor(u)
+	compatibility := u.ClientIdentityMode != config.ClientIdentityAPI
 	u.ModelMapping = nil
 	u.ModelMappingChannels = nil
 	u.DefaultModel = ""
 	target := &Target{ChannelID: u.ID, ChannelName: u.Name, Protocol: u.ServiceType,
 		Model: model, URLIndex: input.URLIndex, KeyIndex: input.KeyIndex, Compatibility: compatibility,
-		Effort: effort, upstream: u, apiKey: key, proxyURL: proxyURL}
+		IdentityKind: clientIdentityKindOf(u.ClientIdentityMode),
+		Effort:       effort, upstream: u, apiKey: key, proxyURL: proxyURL}
 	// 仅记录目标配置的摘要，重启后核验地址与凭据未变化，不把密钥写入任务文件。
 	identity, err := json.Marshal(struct {
-		URL, Key, Proxy, Protocol, Model, Effort string
-		Compatibility, InsecureTLS, FullURL      bool
-	}{u.BaseURL, key, proxyURL, u.ServiceType, model, effort, compatibility, u.InsecureSkipVerify, u.UseFullURL})
+		URL, Key, Proxy, Protocol, Model, Effort, IdentityKind string
+		Compatibility, InsecureTLS, FullURL                    bool
+	}{u.BaseURL, key, proxyURL, u.ServiceType, model, effort, target.IdentityKind, compatibility, u.InsecureSkipVerify, u.UseFullURL})
 	if err != nil {
 		return nil, fmt.Errorf("编码采样目标摘要失败：%w", err)
 	}

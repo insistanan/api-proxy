@@ -289,3 +289,21 @@ func TestResponsesCommitFailurePreservesReportedUsage(t *testing.T) {
 		})
 	}
 }
+
+func TestHandleSuccess_ReadFailureUsesDecodeEnvelope(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+	readErr := errors.New("upstream body closed")
+	_, err := handleSuccess(c, &http.Response{
+		StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(failingBody{readErr}),
+	}, nil, "responses", &config.EnvConfig{}, nil, time.Now(), &types.ResponsesRequest{Model: "m"}, []byte(`{"model":"m"}`))
+	require.ErrorIs(t, err, readErr)
+	require.Equal(t, http.StatusBadGateway, recorder.Code)
+	require.Contains(t, recorder.Body.String(), `"error":"Failed to decode upstream response"`)
+}
+
+type failingBody struct{ err error }
+
+func (b failingBody) Read([]byte) (int, error) { return 0, b.err }

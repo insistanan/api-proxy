@@ -24,6 +24,18 @@ import (
 const sampleTimeout = 180 * time.Second
 const maxSampleBytes = 2 << 20
 
+// clientIdentityKindOf 把固化的身份模式映射为身份类型。
+func clientIdentityKindOf(mode string) string {
+	switch mode {
+	case config.ClientIdentityClaudeCode:
+		return upstreamreq.IdentityKindClaude
+	case config.ClientIdentityCodex:
+		return upstreamreq.IdentityKindCodex
+	default:
+		return ""
+	}
+}
+
 // buildRequest 只构造原生协议正文和既有客户端伪装；不调用会改写模型、提示或历史的 Provider。
 func buildRequest(ctx context.Context, target *Target, prompt string) (*http.Request, error) {
 	u := target.upstream
@@ -61,7 +73,7 @@ func buildRequest(ctx context.Context, target *Target, prompt string) (*http.Req
 	header := make(http.Header)
 	header.Set("Content-Type", "application/json")
 	header.Set("Accept", "text/event-stream")
-	upstreamreq.PrepareTargetIdentity(header, target.Protocol, target.Compatibility)
+	upstreamreq.PrepareTargetIdentity(header, target.Protocol, target.Compatibility, target.IdentityKind)
 	payload, err := json.Marshal(body)
 	if err != nil {
 		return nil, fmt.Errorf("编码采样请求失败：%w", err)
@@ -76,12 +88,15 @@ func buildRequest(ctx context.Context, target *Target, prompt string) (*http.Req
 		}
 	}
 	if target.Compatibility {
-		upstreamreq.SeedDisguiseSession(header, uuid.NewString(), target.Protocol)
-		switch target.Protocol {
-		case "claude":
+		upstreamreq.SeedDisguiseSession(header, uuid.NewString(), target.IdentityKind)
+		switch target.IdentityKind {
+		case upstreamreq.IdentityKindClaude:
 			upstreamreq.ApplyClaudeCodeDisguise(header, true)
-			payload = upstreamreq.ApplyClaudeCodeBodyDisguise(payload, header.Get("X-Claude-Code-Session-Id"))
-		case "responses":
+			// 体伪装只对 Messages 格式正文有效；responses 体 + claude 身份仅注入头。
+			if target.Protocol == "claude" {
+				payload = upstreamreq.ApplyClaudeCodeBodyDisguise(payload, header.Get("X-Claude-Code-Session-Id"))
+			}
+		case upstreamreq.IdentityKindCodex:
 			upstreamreq.ApplyCodexDisguise(header, true)
 		}
 	}

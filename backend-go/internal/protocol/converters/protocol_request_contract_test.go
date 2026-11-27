@@ -166,6 +166,43 @@ func TestHistoryToolArgumentsAreClientErrorsAcrossTargets(t *testing.T) {
 	}
 }
 
+func TestClaudeContractAllowsRepresentableFields(t *testing.T) {
+	messages := func(content string) []byte {
+		return []byte(`{"model":"m","max_tokens":4096,"messages":[{"role":"user","content":[` + content + `]}]}`)
+	}
+	// is_error 会被编码进工具结果文本，三个目标协议都能表达。
+	toolError := `{"type":"tool_result","tool_use_id":"x","is_error":true,"content":"boom"}`
+	for _, target := range []string{"openai", "responses", "gemini"} {
+		require.NoError(t, ValidateClaudeConversion(messages(toolError), target), target)
+	}
+
+	// 多模态工具结果只有 Responses 的 function_call_output 能承载。
+	multiModal := `{"type":"tool_result","tool_use_id":"x","content":[{"type":"text","text":"see"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"AQID"}}]}`
+	require.NoError(t, ValidateClaudeConversion(messages(multiModal), "responses"))
+	for _, target := range []string{"openai", "gemini"} {
+		require.True(t, types.IsUnsupportedProtocol(ValidateClaudeConversion(messages(multiModal), target)), target)
+	}
+
+	// top_k 只有 Gemini 有等价字段。
+	topK := `"model":"m","max_tokens":4096,"top_k":40,"messages":[]`
+	require.NoError(t, ValidateClaudeConversion([]byte(`{`+topK+`}`), "gemini"))
+	require.True(t, types.IsUnsupportedProtocol(ValidateClaudeConversion([]byte(`{`+topK+`}`), "openai")))
+
+	// disable_parallel_tool_use → parallel_tool_calls=false（Responses / Chat）。
+	parallel := `"model":"m","max_tokens":4096,"tool_choice":{"type":"auto","disable_parallel_tool_use":true},"messages":[]`
+	for _, target := range []string{"openai", "responses"} {
+		require.NoError(t, ValidateClaudeConversion([]byte(`{`+parallel+`}`), target), target)
+	}
+	require.True(t, types.IsUnsupportedProtocol(ValidateClaudeConversion([]byte(`{`+parallel+`}`), "gemini")))
+
+	// output_config.format → response_format / text.format。
+	format := `"model":"m","max_tokens":4096,"output_config":{"format":{"type":"json_schema","schema":{"type":"object"}}},"messages":[]`
+	for _, target := range []string{"openai", "responses"} {
+		require.NoError(t, ValidateClaudeConversion([]byte(`{`+format+`}`), target), target)
+	}
+	require.True(t, types.IsUnsupportedProtocol(ValidateClaudeConversion([]byte(`{`+format+`}`), "gemini")))
+}
+
 func TestRequestMediaChecksMatchActualConversion(t *testing.T) {
 	for _, block := range []string{`{"type":"image_url","image_url":{"url":"https://example.test/a.png"}}`, `{"type":"input_image","image_url":"https://example.test/a.png"}`} {
 		err := ValidateClaudeConversion([]byte(`{"messages":[{"role":"user","content":[{"type":"text","text":"look"},`+block+`]}]}`), "gemini")

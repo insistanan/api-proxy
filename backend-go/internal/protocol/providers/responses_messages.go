@@ -42,6 +42,8 @@ type claudeResponsesRequest struct {
 	Stop                 []string      `json:"stop,omitempty"`
 	Tools                []interface{} `json:"tools,omitempty"`
 	ToolChoice           interface{}   `json:"tool_choice,omitempty"`
+	ParallelToolCalls    *bool         `json:"parallel_tool_calls,omitempty"`
+	Text                 interface{}   `json:"text,omitempty"`
 	Reasoning            interface{}   `json:"reasoning,omitempty"`
 	PromptCacheKey       string        `json:"prompt_cache_key,omitempty"`
 	PromptCacheRetention string        `json:"prompt_cache_retention,omitempty"`
@@ -112,11 +114,17 @@ func (p *MessagesResponsesProvider) buildRequest(input RequestInput, upstream *c
 		return nil, fmt.Errorf("创建Responses请求失败: %w", err)
 	}
 	req.Header = upstreamreq.PrepareUpstreamHeadersFromHeader(input.Header, req.URL.Host)
-	compatibility := upstream.UseClientCompatibility(input.CodexDisguise)
-	upstreamreq.PrepareTargetIdentity(req.Header, "responses", compatibility)
+	compatibility, identity := upstream.ResolveClientIdentity(input.CodexDisguise)
+	upstreamreq.PrepareTargetIdentity(req.Header, "responses", compatibility, identity)
 	if compatibility {
-		upstreamreq.SeedDisguiseSession(req.Header, conversationID, "responses")
-		upstreamreq.ApplyCodexDisguise(req.Header, claudeReq.Stream)
+		upstreamreq.SeedDisguiseSession(req.Header, conversationID, identity)
+		// 正文固定为 Responses 格式：claude 身份注入头但跳过 Messages 体伪装。
+		switch identity {
+		case upstreamreq.IdentityKindClaude:
+			upstreamreq.ApplyClaudeCodeDisguise(req.Header, claudeReq.Stream)
+		case upstreamreq.IdentityKindCodex:
+			upstreamreq.ApplyCodexDisguise(req.Header, claudeReq.Stream)
+		}
 	}
 	upstreamreq.SetAuthenticationHeader(req.Header, apiKey)
 	req.Header.Set("Content-Type", "application/json")

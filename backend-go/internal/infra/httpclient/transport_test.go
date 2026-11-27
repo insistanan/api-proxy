@@ -19,7 +19,7 @@ func TestHeaderTimeout_CancelsBlockedSendAndReleasesAdmission(t *testing.T) {
 		id := upstreamcontrol.NewIdentity("https://example.com", "responses", "key")
 		controller := upstreamcontrol.NewController()
 		controller.Reconcile(map[upstreamcontrol.Identity]int{id: 1})
-		ctx := upstreamcontrol.WithCandidate(upstreamcontrol.WithScope(context.Background()), controller, id, false)
+		ctx := upstreamcontrol.WithCandidate(upstreamcontrol.WithScope(context.Background()), controller, id, false, "")
 		request, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://example.com", strings.NewReader("large upload"))
 		require.NoError(t, err)
 		client := &http.Client{Transport: &responseHeaderTransport{timeout: time.Second, inner: roundTripFunc(func(req *http.Request) (*http.Response, error) {

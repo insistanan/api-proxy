@@ -187,6 +187,9 @@ func (p *GeminiProvider) convertToGeminiRequest(claudeReq *types.ClaudeRequest, 
 	if claudeReq.TopP != nil {
 		genConfig["topP"] = *claudeReq.TopP
 	}
+	if claudeReq.TopK != nil {
+		genConfig["topK"] = *claudeReq.TopK
+	}
 	if len(claudeReq.StopSequences) > 0 {
 		genConfig["stopSequences"] = claudeReq.StopSequences
 	}
@@ -433,7 +436,7 @@ func (p *GeminiProvider) convertMessage(msg types.ClaudeMessage, toolNameByID ma
 
 			functionResponse := map[string]interface{}{
 				"name":     name,
-				"response": normalizeGeminiFunctionResponse(content["content"]),
+				"response": geminiFunctionResponse(content),
 			}
 			if toolUseID != "" && shouldSendGeminiFunctionID(toolUseID) {
 				functionResponse["id"] = toolUseID
@@ -451,6 +454,15 @@ func (p *GeminiProvider) convertMessage(msg types.ClaudeMessage, toolNameByID ma
 		"role":  role,
 		"parts": parts,
 	}, nil
+}
+
+// geminiFunctionResponse 构造 functionResponse.response；is_error 以 error 标记保留失败语义。
+func geminiFunctionResponse(block map[string]interface{}) map[string]interface{} {
+	response := normalizeGeminiFunctionResponse(block["content"])
+	if isError, _ := block["is_error"].(bool); isError {
+		response["error"] = true
+	}
+	return response
 }
 
 func normalizeGeminiFunctionResponse(content interface{}) map[string]interface{} {

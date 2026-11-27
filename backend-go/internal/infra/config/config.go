@@ -27,7 +27,7 @@ type UpstreamConfig struct {
 	// 在发布配置时计算，不写入配置文件。
 	MaxConcurrency       int                         `json:"maxConcurrency"`               // URL、协议、Key 相同的配置共享最小上限
 	EffectiveConcurrency []EffectiveConcurrencyLimit `json:"-"`                            // 仅管理接口输出
-	ClientIdentityMode   string                      `json:"clientIdentityMode,omitempty"` // inherit、api、compatibility
+	ClientIdentityMode   string                      `json:"clientIdentityMode,omitempty"` // inherit、api、claude-code、codex；compatibility 为遗留值
 	upstreamProtocol     string                      // 实际上游协议，Images 的 openai 与 Chat 区分
 
 	// noClientIdentity 表示渠道所属协议池不支持客户端伪装（Gemini / Chat / Images / Embeddings / Decisions），
@@ -139,7 +139,7 @@ type UpstreamUpdate struct {
 	CacheKeepalive       *CacheKeepaliveConfig `json:"cacheKeepalive"`
 	CacheKeepalivePaused *bool                 `json:"cacheKeepalivePaused"`
 	MaxConcurrency       *int                  `json:"maxConcurrency"`
-	ClientIdentityMode   *string               `json:"clientIdentityMode"`
+	ClientIdentityMode   *string               `json:"clientIdentityMode"` // inherit、api、claude-code、codex；compatibility 为遗留值
 	Name                 *string               `json:"name"`
 	PoolID               *string               `json:"poolId"`
 	ServiceType          *string               `json:"serviceType"`

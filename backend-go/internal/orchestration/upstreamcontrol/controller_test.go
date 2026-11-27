@@ -193,7 +193,7 @@ func TestAuxiliaryAdmissionSharesScopeAndYieldsToForeground(t *testing.T) {
 			if i%2 == 1 {
 				id = second
 			}
-			child := WithCandidate(WithScope(ctx), c, id, false)
+			child := WithCandidate(WithScope(ctx), c, id, false, "")
 			lease, _, attempts, err := AcquireRequest(child)
 			require.NoError(t, err)
 			require.Equal(t, i+1, attempts)
@@ -204,7 +204,7 @@ func TestAuxiliaryAdmissionSharesScopeAndYieldsToForeground(t *testing.T) {
 		c := NewController()
 		id := NewIdentity("https://example.test/v1/messages", "claude", "key")
 		c.Reconcile(map[Identity]int{id: 2})
-		background := WithBackgroundAdmission(WithCandidate(WithScope(context.Background()), c, id, false))
+		background := WithBackgroundAdmission(WithCandidate(WithScope(context.Background()), c, id, false, ""))
 		foreground, _, err := c.Acquire(context.Background(), id)
 		require.NoError(t, err)
 		if lease, _, _, err := AcquireRequest(background); !errors.Is(err, ErrBackgroundBusy) || lease != nil {
@@ -230,7 +230,7 @@ func TestRetryAfterOnlyCoolsMatchingTuple(t *testing.T) {
 	second := NewIdentity("https://example.com", "responses", "second-key")
 	c := NewController()
 	c.Reconcile(map[Identity]int{first: 1, second: 1})
-	ctx := WithCandidate(WithScope(context.Background()), c, first, false)
+	ctx := WithCandidate(WithScope(context.Background()), c, first, false, "")
 	started := time.Now()
 	Record429(ctx, http.Header{"Retry-After": []string{"60"}})
 	c.mu.Lock()

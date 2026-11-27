@@ -209,15 +209,17 @@ export function useChannelQuickMode(deps: UseChannelQuickModeDeps) {
 
   const identityServiceType = computed(() => isQuickMode.value && !props.channel ? quickServiceType.value : form.serviceType)
   const supportsClientIdentity = computed(() => supportsChannelClientIdentity(props.channelType, identityServiceType.value))
+  // 显式身份与上游协议解耦，可跨协议选择；仅「继承全局设置」仍按上游协议跟随对应全局开关。
   const clientIdentityFollowsClaude = computed(() => identityServiceType.value === 'claude')
   const clientIdentityModeItems = computed(() => [
     { title: `继承全局设置（${clientIdentityFollowsClaude.value ? 'Claude Code' : 'Codex'}）`, value: 'inherit' },
     { title: '不伪装（普通 API）', value: 'api' },
-    { title: `伪装为 ${clientIdentityFollowsClaude.value ? 'Claude Code' : 'Codex CLI'}`, value: 'compatibility' }
+    { title: '伪装为 Claude Code', value: 'claude-code' },
+    { title: '伪装为 Codex CLI', value: 'codex' }
   ])
   const clientIdentityHint = computed(() => clientIdentityFollowsClaude.value
-    ? '按 Messages 上游使用 Claude Code 身份；继承时跟随 Claude 伪装开关。'
-    : '按 Responses 上游使用 Codex 身份；继承时跟随 Codex 伪装开关。')
+    ? '显式选择与上游协议无关、无视全局开关；继承时跟随 Claude 伪装开关。跨协议伪装由上游自行判定。'
+    : '显式选择与上游协议无关、无视全局开关；继承时跟随 Codex 伪装开关。跨协议伪装由上游自行判定。')
 
   return {
     isQuickMode,

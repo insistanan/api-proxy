@@ -240,9 +240,9 @@ func buildCompactRequest(c *gin.Context, upstream *config.UpstreamConfig, apiKey
 	}
 	req.Header = upstreamreq.PrepareUpstreamHeaders(c, req.URL.Host)
 	compatibility := cfgManager != nil && cfgManager.ClientCompatibilityEnabled(upstream)
-	upstreamreq.PrepareTargetIdentity(req.Header, "responses", compatibility)
+	upstreamreq.PrepareTargetIdentity(req.Header, "responses", compatibility, "")
 	if compatibility {
-		upstreamreq.SeedDisguiseSession(req.Header, conversationID, "responses")
+		upstreamreq.SeedDisguiseSession(req.Header, conversationID, upstreamreq.IdentityKindCodex)
 		upstreamreq.ApplyCodexDisguise(req.Header, false)
 	}
 	req.Header.Del("authorization")

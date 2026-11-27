@@ -211,14 +211,21 @@ func (p *ResponsesProvider) buildRequest(input RequestInput, upstream *config.Up
 	if upstream.ServiceType == "claude" {
 		inherited = input.ClaudeCodeDisguise
 	}
-	compatibility := upstream.UseClientCompatibility(inherited) && (upstream.ServiceType == "responses" || upstream.ServiceType == "claude")
-	upstreamreq.PrepareTargetIdentity(req.Header, upstream.ServiceType, compatibility)
+	compatibility, identity := upstream.ResolveClientIdentity(inherited)
+	if compatibility && upstream.ServiceType != "responses" && upstream.ServiceType != "claude" {
+		compatibility, identity = false, ""
+	}
+	upstreamreq.PrepareTargetIdentity(req.Header, upstream.ServiceType, compatibility, identity)
 	if compatibility {
-		upstreamreq.SeedDisguiseSession(req.Header, input.ConversationID, upstream.ServiceType)
-		if upstream.ServiceType == "claude" {
+		upstreamreq.SeedDisguiseSession(req.Header, input.ConversationID, identity)
+		switch identity {
+		case upstreamreq.IdentityKindClaude:
 			upstreamreq.ApplyClaudeCodeDisguise(req.Header, isStream)
-			reqBody = upstreamreq.ApplyClaudeCodeBodyDisguise(reqBody, req.Header.Get("X-Claude-Code-Session-Id"))
-		} else {
+			// 体伪装只对 Messages 格式正文有效；responses 体 + claude 身份仅注入头。
+			if upstream.ServiceType == "claude" {
+				reqBody = upstreamreq.ApplyClaudeCodeBodyDisguise(reqBody, req.Header.Get("X-Claude-Code-Session-Id"))
+			}
+		case upstreamreq.IdentityKindCodex:
 			upstreamreq.ApplyCodexDisguise(req.Header, isStream)
 		}
 	}

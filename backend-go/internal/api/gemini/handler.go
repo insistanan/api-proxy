@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"io"
 	"log"
 	"net/http"
 	"strings"
@@ -19,7 +18,6 @@ import (
 	"insistanan/api-proxy/internal/infra/middleware"
 	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"insistanan/api-proxy/internal/orchestration/scheduler"
-	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/contract"
 	"insistanan/api-proxy/internal/protocol/converters"
 	"insistanan/api-proxy/internal/protocol/converters/togemini"
@@ -388,21 +386,9 @@ func handleSuccess(
 	}
 
 	// 非流式响应处理
-	bodyBytes, err := io.ReadAll(resp.Body)
+	bodyBytes, err := common.ReadDecodedUpstreamBody(resp, envCfg.Current().MaxRequestBodySize)
 	if err != nil {
-		c.JSON(500, types.GeminiError{
-			Error: types.GeminiErrorDetail{
-				Code:    500,
-				Message: "Failed to read response",
-				Status:  "INTERNAL",
-			},
-		})
-		return nil, err
-	}
-
-	decompressedBytes, wasDecoded, decompressErr := codec.DecompressResponseBodyIfNeeded(resp, bodyBytes, envCfg.Current().MaxRequestBodySize)
-	if decompressErr != nil {
-		log.Printf("[Gemini-Response] 错误: 解码上游响应体失败: %v", decompressErr)
+		log.Printf("[Gemini-Response] 错误: 解码上游响应体失败: %v", err)
 		c.JSON(http.StatusBadGateway, types.GeminiError{
 			Error: types.GeminiErrorDetail{
 				Code:    502,
@@ -410,12 +396,7 @@ func handleSuccess(
 				Status:  "UNAVAILABLE",
 			},
 		})
-		return nil, decompressErr
-	}
-	if wasDecoded {
-		bodyBytes = decompressedBytes
-		upstreamreq.StripEntityHeadersForRebuiltBody(resp.Header)
-		resp.Header.Del("Content-Encoding")
+		return nil, err
 	}
 
 	if envCfg.Current().EnableResponseLogs {

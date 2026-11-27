@@ -105,6 +105,22 @@ func (p *OpenAIProvider) buildRequest(input RequestInput, upstream *config.Upstr
 	if len(openaiReq.Tools) == 0 {
 		openaiReq.ToolChoice = nil
 	}
+	// disable_parallel_tool_use → parallel_tool_calls=false。
+	if claudeDisablesParallelTools(claudeReq.ToolChoice) {
+		disabled := false
+		openaiReq.ParallelToolCalls = &disabled
+	}
+	// output_config.format → response_format（JSON Schema 结构化输出）。
+	if format, ok := claudeOutputFormatSchema(claudeReq.OutputConfig); ok {
+		openaiReq.ResponseFormat = map[string]interface{}{
+			"type": "json_schema",
+			"json_schema": map[string]interface{}{
+				"name":   format["name"],
+				"schema": format["schema"],
+				"strict": true,
+			},
+		}
+	}
 
 	// 转换 thinking / output_config.effort → reasoning_effort
 	// "auto" 在 OpenAI Chat Completions 无等价字段：省略即交由上游默认策略，避免硬塞无效值触发 400。
@@ -153,7 +169,7 @@ func (p *OpenAIProvider) buildRequest(input RequestInput, upstream *config.Upstr
 	req.Header.Del("X-App")
 
 	upstreamreq.SetAuthenticationHeader(req.Header, apiKey)
-	upstreamreq.PrepareTargetIdentity(req.Header, "openai", false)
+	upstreamreq.PrepareTargetIdentity(req.Header, "openai", false, "")
 
 	return &RequestOutcome{Request: req, OriginalBody: originalBodyBytes}, nil
 }

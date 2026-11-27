@@ -1,6 +1,8 @@
 package gemini
 
 import (
+	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -9,6 +11,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/require"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/protocol/types"
 )
@@ -60,6 +63,28 @@ func TestHandleSuccess_GeminiThoughtsCountedIntoUsage(t *testing.T) {
 		t.Errorf("原生响应体的 candidatesTokenCount 不应被改写为含 thoughts 的值；实际: %s", body)
 	}
 }
+
+func TestHandleSuccess_ReadFailureUsesGeminiDecodeEnvelope(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1beta/models/m:generateContent", nil)
+	readErr := errors.New("upstream body closed")
+	_, err := handleSuccess(c, &http.Response{
+		StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(failingBody{readErr}),
+	}, "gemini", &config.EnvConfig{}, time.Now(), &types.GeminiRequest{}, "m", false)
+	require.ErrorIs(t, err, readErr)
+	require.Equal(t, http.StatusBadGateway, recorder.Code)
+	var payload types.GeminiError
+	require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &payload))
+	require.Equal(t, "Failed to decode upstream response", payload.Error.Message)
+	require.Equal(t, "UNAVAILABLE", payload.Error.Status)
+	require.Equal(t, 502, payload.Error.Code)
+}
+
+type failingBody struct{ err error }
+
+func (b failingBody) Read([]byte) (int, error) { return 0, b.err }
 
 // 流式指标与非流式同口径。
 func TestStreamGeminiToGemini_ThoughtsCountedIntoUsage(t *testing.T) {

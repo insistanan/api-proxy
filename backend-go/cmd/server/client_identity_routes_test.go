@@ -29,13 +29,16 @@ func TestConvertedRequestIdentityFollowsUpstream(t *testing.T) {
 	t.Cleanup(func() { gin.SetMode(previousMode) })
 	for _, entry := range []string{"messages", "responses"} {
 		for _, mode := range []struct {
-			name, identity              string
-			targetEnabled, wantDisguise bool
+			name, identity, wantIdentity string
+			targetEnabled                bool
 		}{
-			{"inherit-on", "inherit", true, true},
-			{"inherit-off", "inherit", false, false},
-			{"api", "api", true, false},
-			{"compatibility", "compatibility", false, true},
+			{"inherit-on", "inherit", "", true},
+			{"inherit-off", "inherit", "", false},
+			{"api", "api", "", true},
+			{"compatibility-forced", "compatibility", "", false},
+			// 显式身份无视全局开关，并可跨协议注入。
+			{"claude-code-forced", "claude-code", "claude", false},
+			{"codex-forced", "codex", "codex", false},
 		} {
 			t.Run(entry+"/"+mode.name, func(t *testing.T) {
 				r, app := newChannelAdminTestRouter(t)
@@ -45,6 +48,17 @@ func TestConvertedRequestIdentityFollowsUpstream(t *testing.T) {
 				if entry == "messages" {
 					target, upstream, sourceUA = "responses", "responses", "claude-cli/2.1.0"
 					body = `{"model":"fixture","max_tokens":128,"messages":[{"role":"user","content":"hello"}]}`
+				}
+				// 继承/兼容模式按上游协议选择默认身份；显式身份直接生效。
+				defaultIdentity := "codex"
+				if entry == "responses" {
+					defaultIdentity = "claude"
+				}
+				wantIdentity := mode.wantIdentity
+				if wantIdentity == "" {
+					if mode.identity == "compatibility" || (mode.identity == "inherit" && mode.targetEnabled) {
+						wantIdentity = defaultIdentity
+					}
 				}
 				require.NoError(t, app.cfgManager.SetClientDisguiseEnabled(target, mode.targetEnabled))
 				require.NoError(t, app.cfgManager.SetClientDisguiseEnabled(entry, !mode.targetEnabled))
@@ -86,26 +100,41 @@ func TestConvertedRequestIdentityFollowsUpstream(t *testing.T) {
 					require.True(t, bytes.Equal(data, replayed))
 					require.Empty(t, req.Header.Get("Chatgpt-Account-Id"))
 					if target == "messages" {
-						require.Empty(t, req.Header.Get("Originator"))
-						require.Empty(t, req.Header.Get("Session_id"))
+						// codex 身份跨协议注入 claude 上游时会写入 Originator / session_id。
+						if wantIdentity != "codex" {
+							require.Empty(t, req.Header.Get("Originator"))
+							require.Empty(t, req.Header.Get("Session_id"))
+						}
 						require.Equal(t, "2023-06-01", req.Header.Get("Anthropic-Version"))
 						require.True(t, gjson.GetBytes(data, "messages").IsArray())
-						require.Equal(t, mode.wantDisguise, gjson.GetBytes(data, "metadata.user_id").Exists())
-						if mode.wantDisguise {
-							require.True(t, strings.HasPrefix(req.Header.Get("User-Agent"), "claude-cli/"))
-							require.Contains(t, req.Header.Get("Anthropic-Beta"), "claude-code-")
+						// 体伪装只对 Messages 格式正文生效，Codex 身份无体伪装。
+						require.Equal(t, wantIdentity == "claude", gjson.GetBytes(data, "metadata.user_id").Exists())
+					} else {
+						require.True(t, gjson.GetBytes(data, "input").IsArray())
+						// Responses 体 + claude 身份仅注入头，体伪装跳过。
+						require.False(t, gjson.GetBytes(data, "metadata.user_id").Exists())
+					}
+					switch wantIdentity {
+					case "claude":
+						require.True(t, strings.HasPrefix(req.Header.Get("User-Agent"), "claude-cli/"))
+						require.Contains(t, req.Header.Get("Anthropic-Beta"), "claude-code-")
+						if target == "messages" {
 							require.Contains(t, string(data), "x-anthropic-billing-header:")
 						}
-					} else {
-						require.Empty(t, req.Header.Get("X-App"))
-						require.Empty(t, req.Header.Get("Anthropic-Beta"))
-						require.True(t, gjson.GetBytes(data, "input").IsArray())
-						if mode.wantDisguise {
-							require.True(t, strings.HasPrefix(req.Header.Get("User-Agent"), "codex_cli_rs/"))
-						}
-					}
-					if !mode.wantDisguise {
+					case "codex":
+						require.True(t, strings.HasPrefix(req.Header.Get("User-Agent"), "codex_cli_rs/"))
+						require.NotEmpty(t, req.Header.Get("Originator"))
+						require.NotEmpty(t, req.Header.Get("Session_id"))
+						require.Empty(t, req.Header.Get("X-Claude-Code-Session-Id"))
+					default:
 						require.Equal(t, "api-proxy", req.Header.Get("User-Agent"))
+						require.Empty(t, req.Header.Get("X-App"))
+						if target == "messages" {
+							// 不伪装时仅保留协议级 anthropic-* 头，客户端传入值原样透传。
+							require.Equal(t, "source-beta", req.Header.Get("Anthropic-Beta"))
+						} else {
+							require.Empty(t, req.Header.Get("Anthropic-Beta"))
+						}
 					}
 					return &http.Response{StatusCode: 400, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(`{"error":{"code":"context_length_exceeded","message":"fixture end"}}`)), Request: req}, nil
 				})

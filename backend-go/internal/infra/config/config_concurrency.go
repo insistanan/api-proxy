@@ -41,7 +41,9 @@ func validateConcurrency(candidate *Config) error {
 			if err := validateBranchConcurrency(upstream.BranchConcurrencyLimit()); err != nil {
 				return fmt.Errorf("渠道 %q: %w", upstream.Name, err)
 			}
-			if upstream.ClientIdentityMode != "" && upstream.ClientIdentityMode != "inherit" && upstream.ClientIdentityMode != "api" && upstream.ClientIdentityMode != "compatibility" {
+			switch upstream.ClientIdentityMode {
+			case "", ClientIdentityInherit, ClientIdentityAPI, ClientIdentityLegacy, ClientIdentityClaudeCode, ClientIdentityCodex:
+			default:
 				return fmt.Errorf("渠道 %q 的客户端身份模式无效", upstream.Name)
 			}
 		}
@@ -151,18 +153,12 @@ func (cm *ConfigManager) DisguiseChanges() <-chan struct{} {
 func (cm *ConfigManager) UpstreamRequestContext(ctx context.Context, upstream *UpstreamConfig, apiKey string) context.Context {
 	cm.mu.RLock()
 	controller := cm.admission
-	inherited := cm.config.CodexDisguiseEnabled
-	if upstream.ServiceType == "claude" {
-		inherited = cm.config.ClaudeCodeDisguiseEnabled
-	}
+	claudeEnabled := cm.config.ClaudeCodeDisguiseEnabled
+	codexEnabled := cm.config.CodexDisguiseEnabled
 	cm.mu.RUnlock()
-	protocol := upstream.upstreamProtocol
-	if protocol == "" {
-		protocol = upstream.ServiceType
-	}
 	id := upstreamIdentity(upstream, upstream.GetEffectiveBaseURL(), apiKey)
-	compatibility := upstream.UseClientCompatibility(inherited) && (protocol == "claude" || protocol == "responses")
-	return upstreamcontrol.WithCandidate(ctx, controller, id, compatibility)
+	compatibility, identity := ResolveUpstreamClientIdentity(upstream, claudeEnabled, codexEnabled)
+	return upstreamcontrol.WithCandidate(ctx, controller, id, compatibility, identity)
 }
 
 func upstreamIdentity(upstream *UpstreamConfig, baseURL, apiKey string) upstreamcontrol.Identity {
@@ -193,31 +189,98 @@ func (cm *ConfigManager) UpstreamCooldowns() map[string]int64 {
 }
 
 // ClientCompatibilityEnabled 让辅助推理的正文构建与最终发送使用同一身份模式。
+// 不含协议 gate：openai / gemini 上游的 Provider 不消费该模式，调用方无需重复判断。
 func (cm *ConfigManager) ClientCompatibilityEnabled(upstream *UpstreamConfig) bool {
 	cm.mu.RLock()
-	inherited := cm.config.CodexDisguiseEnabled
-	if upstream.ServiceType == "claude" {
-		inherited = cm.config.ClaudeCodeDisguiseEnabled
-	}
+	claudeEnabled := cm.config.ClaudeCodeDisguiseEnabled
+	codexEnabled := cm.config.CodexDisguiseEnabled
 	cm.mu.RUnlock()
-	return upstream.UseClientCompatibility(inherited)
+	compatibility, _ := upstream.ResolveClientIdentity(inheritedDisguiseEnabled(claudeEnabled, codexEnabled, upstream.ServiceType))
+	return compatibility
 }
 
-// UseClientCompatibility 允许渠道覆盖旧的全局伪装设置。
-// 伪装只属于 Messages / Responses 渠道：其他协议池无论全局开关与渠道设置如何都不启用，
-// 这是所有伪装判断的唯一入口，调用方不得绕过。
-func (u *UpstreamConfig) UseClientCompatibility(inherited bool) bool {
+// ClientIdentityModeFor 返回上游当前生效的具体身份模式，供固化点写入请求副本，
+// 避免全局热更新导致正文与发送头不一致。含协议 gate：不支持伪装的上游返回 "api"。
+func (cm *ConfigManager) ClientIdentityModeFor(upstream *UpstreamConfig) string {
+	cm.mu.RLock()
+	claudeEnabled := cm.config.ClaudeCodeDisguiseEnabled
+	codexEnabled := cm.config.CodexDisguiseEnabled
+	cm.mu.RUnlock()
+	compatibility, identity := ResolveUpstreamClientIdentity(upstream, claudeEnabled, codexEnabled)
+	if !compatibility {
+		return ClientIdentityAPI
+	}
+	if identity == upstreamreq.IdentityKindClaude {
+		return ClientIdentityClaudeCode
+	}
+	return ClientIdentityCodex
+}
+
+// inheritedDisguiseEnabled 按上游协议选择对应的全局伪装开关。
+func inheritedDisguiseEnabled(claudeEnabled, codexEnabled bool, serviceType string) bool {
+	if serviceType == "claude" {
+		return claudeEnabled
+	}
+	return codexEnabled
+}
+
+// 客户端身份模式取值。compatibility 为遗留值，等价「按上游协议强制伪装」，
+// 仅供旧配置解析；前端保存时写新值 claude-code / codex。
+const (
+	ClientIdentityInherit    = "inherit"
+	ClientIdentityAPI        = "api"
+	ClientIdentityLegacy     = "compatibility"
+	ClientIdentityClaudeCode = "claude-code"
+	ClientIdentityCodex      = "codex"
+)
+
+// defaultIdentityKind 返回继承模式下按上游协议选择的客户端身份。
+func defaultIdentityKind(serviceType string) string {
+	if serviceType == "claude" {
+		return upstreamreq.IdentityKindClaude
+	}
+	return upstreamreq.IdentityKindCodex
+}
+
+// ResolveClientIdentity 把渠道身份模式解析为「是否伪装 + 身份类型」。
+// inheritedEnabled 是调用方按上游协议选好的全局伪装开关；身份类型与上游协议解耦，
+// 显式指定 claude-code / codex 时跨协议生效。
+func (u *UpstreamConfig) ResolveClientIdentity(inheritedEnabled bool) (compatibility bool, identity string) {
 	if u.noClientIdentity {
-		return false
+		return false, ""
 	}
 	switch strings.TrimSpace(u.ClientIdentityMode) {
-	case "api":
-		return false
-	case "compatibility":
-		return true
-	default:
-		return inherited
+	case ClientIdentityAPI:
+		return false, ""
+	case ClientIdentityClaudeCode:
+		return true, upstreamreq.IdentityKindClaude
+	case ClientIdentityCodex:
+		return true, upstreamreq.IdentityKindCodex
+	case ClientIdentityLegacy:
+		return true, defaultIdentityKind(u.ServiceType)
+	default: // "" / inherit
+		if inheritedEnabled {
+			return true, defaultIdentityKind(u.ServiceType)
+		}
+		return false, ""
 	}
+}
+
+// ResolveUpstreamClientIdentity 是身份解析的统一入口：按上游协议选取全局开关完成
+// 继承，再叠加协议 gate（仅 claude / responses 上游可伪装）。
+func ResolveUpstreamClientIdentity(upstream *UpstreamConfig, claudeEnabled, codexEnabled bool) (bool, string) {
+	compatibility, identity := upstream.ResolveClientIdentity(inheritedDisguiseEnabled(claudeEnabled, codexEnabled, upstream.ServiceType))
+	if !compatibility {
+		return false, ""
+	}
+	protocol := upstream.upstreamProtocol
+	if protocol == "" {
+		protocol = upstream.ServiceType
+	}
+	if protocol != "claude" && protocol != "responses" {
+		return false, ""
+	}
+	return compatibility, identity
 }
 
 func cloneEffectiveConcurrency(limits []EffectiveConcurrencyLimit) []EffectiveConcurrencyLimit {

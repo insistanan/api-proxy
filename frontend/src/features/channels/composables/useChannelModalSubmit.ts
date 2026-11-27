@@ -22,7 +22,7 @@ interface UseChannelModalSubmitDeps {
   isFormValid: ComputedRef<boolean | ''>
   apiKeyError: Ref<string>
   submitError: Ref<string>
-  detailedSections: { connection: boolean; compatibility: boolean; advanced: boolean }
+  detailedSections: { connection: boolean; identity: boolean; compatibility: boolean; advanced: boolean }
   imagesOutputError: Ref<string>
   imagesExtraParamsError: Ref<string>
   buildPayload: (isEditing: boolean, imagesExtraParams?: Record<string, string>) => Omit<Channel, 'id' | 'index' | 'latency'>
@@ -37,7 +37,7 @@ export function useChannelModalSubmit(deps: UseChannelModalSubmitDeps) {
     const formElement = formRef.value?.$el as HTMLElement | undefined
     if (!formElement) return
     const errorSelector = '[aria-invalid="true"], [data-form-error="true"]'
-    for (const section of ['connection', 'compatibility', 'advanced'] as const) {
+    for (const section of ['connection', 'identity', 'compatibility', 'advanced'] as const) {
       if (formElement.querySelector(`[data-form-section="${section}"]`)?.querySelector(errorSelector)) {
         detailedSections[section] = true
       }

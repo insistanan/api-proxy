@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
 	"net/url"
 	"strings"
 
@@ -47,6 +46,15 @@ func claudeRequestToResponsesRequest(claudeReq *types.ClaudeRequest, upstream *c
 	}
 	if toolChoice := claudeToolChoiceToResponses(claudeReq.ToolChoice); toolChoice != nil {
 		req.ToolChoice = toolChoice
+	}
+	// disable_parallel_tool_use → parallel_tool_calls=false。
+	if claudeDisablesParallelTools(claudeReq.ToolChoice) {
+		disabled := false
+		req.ParallelToolCalls = &disabled
+	}
+	// output_config.format → text.format（JSON Schema 结构化输出）。
+	if format, ok := claudeOutputFormatSchema(claudeReq.OutputConfig); ok {
+		req.Text = map[string]interface{}{"format": format}
 	}
 	if reasoning, err := claudeReasoningToResponsesReasoning(claudeReq); err != nil {
 		return nil, err
@@ -175,11 +183,7 @@ func claudeUserMessageToResponsesItems(msg types.ClaudeMessage) []interface{} {
 				textBlocks = nil
 			}
 			content := block["content"]
-			items = append(items, map[string]interface{}{
-				"type":    "function_call_output",
-				"call_id": block["tool_use_id"],
-				"output":  responsesToolOutput(content),
-			})
+			items = append(items, claudeToolResultToResponsesItem(block, content))
 			continue
 		}
 		if text, ok := visionmedia.ExtractTextFromBlock(block); ok {
@@ -270,11 +274,7 @@ func claudeToolMessageToResponsesItems(msg types.ClaudeMessage) []interface{} {
 			continue
 		}
 		content := block["content"]
-		items = append(items, map[string]interface{}{
-			"type":    "function_call_output",
-			"call_id": block["tool_use_id"],
-			"output":  responsesToolOutput(content),
-		})
+		items = append(items, claudeToolResultToResponsesItem(block, content))
 	}
 	return items
 }
@@ -295,29 +295,82 @@ func claudeToolsToResponsesTools(tools []types.ClaudeTool) []interface{} {
 	return out
 }
 
+// claudeToolResultToResponsesItem 构造 function_call_output。
+// is_error 编码为文本前缀；带图片时输出内容数组（Responses 原生支持多模态工具结果）。
+func claudeToolResultToResponsesItem(block map[string]interface{}, content interface{}) map[string]interface{} {
+	isError, _ := block["is_error"].(bool)
+	item := map[string]interface{}{
+		"type":    "function_call_output",
+		"call_id": block["tool_use_id"],
+	}
+	images := toolResultResponsesImages(content)
+	if len(images) == 0 {
+		item["output"] = converters.EncodeToolResultText(content, isError)
+		return item
+	}
+	outputs := make([]interface{}, 0, len(images)+1)
+	outputs = append(outputs, map[string]interface{}{
+		"type": "input_text", "text": converters.EncodeToolResultText(content, isError),
+	})
+	for _, image := range images {
+		outputs = append(outputs, image)
+	}
+	item["output"] = outputs
+	return item
+}
+
+func toolResultResponsesImages(content interface{}) []map[string]interface{} {
+	blocks := visionmedia.NormalizeContentBlocks(content)
+	if len(blocks) == 0 {
+		return nil
+	}
+	images := make([]map[string]interface{}, 0, len(blocks))
+	for _, block := range blocks {
+		if converted, ok := toResponsesImageContentBlock(block); ok {
+			images = append(images, converted)
+		}
+	}
+	return images
+}
+
+// responsesToolOutput 从已存响应项提取工具输出文本（无 is_error 信息）。
 func responsesToolOutput(content interface{}) string {
-	if content == nil {
-		return ""
+	return converters.ToolResultText(content)
+}
+
+// claudeOutputFormatSchema 提取 Claude output_config.format 的 JSON Schema。
+func claudeOutputFormatSchema(outputConfig map[string]interface{}) (map[string]interface{}, bool) {
+	if outputConfig == nil {
+		return nil, false
 	}
-	if str, ok := content.(string); ok {
-		return str
+	format, ok := outputConfig["format"].(map[string]interface{})
+	if !ok {
+		return nil, false
 	}
-	if blocks := visionmedia.NormalizeContentBlocks(content); len(blocks) > 0 {
-		texts := make([]string, 0, len(blocks))
-		for _, block := range blocks {
-			if text, ok := visionmedia.ExtractTextFromBlock(block); ok {
-				texts = append(texts, text)
-			}
-		}
-		if len(texts) > 0 {
-			return strings.Join(texts, "\n")
-		}
+	schema, ok := format["schema"]
+	if !ok || schema == nil {
+		return nil, false
 	}
-	contentJSON, err := codec.MarshalJSONNoEscape(content)
-	if err != nil {
-		return fmt.Sprint(content)
+	name, _ := format["name"].(string)
+	if strings.TrimSpace(name) == "" {
+		name = "response"
 	}
-	return string(contentJSON)
+	return map[string]interface{}{
+		"type":   "json_schema",
+		"name":   name,
+		"schema": schema,
+		"strict": true,
+	}, true
+}
+
+// claudeDisablesParallelTools 读取 Claude tool_choice.disable_parallel_tool_use。
+func claudeDisablesParallelTools(toolChoice interface{}) bool {
+	choice, ok := toolChoice.(map[string]interface{})
+	if !ok {
+		return false
+	}
+	disabled, _ := choice["disable_parallel_tool_use"].(bool)
+	return disabled
 }
 
 func toResponsesImageContentBlock(block map[string]interface{}) (map[string]interface{}, bool) {

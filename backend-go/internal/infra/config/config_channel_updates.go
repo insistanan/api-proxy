@@ -40,7 +40,7 @@ func validateChannelUpdates(updates UpstreamUpdate) error {
 	}
 	if updates.ClientIdentityMode != nil {
 		mode := strings.TrimSpace(*updates.ClientIdentityMode)
-		if mode != "" && mode != "inherit" && mode != "api" && mode != "compatibility" {
+		if mode != "" && mode != ClientIdentityInherit && mode != ClientIdentityAPI && mode != ClientIdentityLegacy && mode != ClientIdentityClaudeCode && mode != ClientIdentityCodex {
 			return proxyConfigErrorf("客户端身份模式无效")
 		}
 	}

@@ -17,7 +17,7 @@ export type ChannelFormState = {
   cacheKeepalive: CacheKeepaliveDraft
   maxConcurrency: number | string | null
   maxBranchConcurrency: number | string | null
-  clientIdentityMode: 'inherit' | 'api' | 'compatibility'
+  clientIdentityMode: 'inherit' | 'api' | 'claude-code' | 'codex'
   name: string
   serviceType: 'openai' | 'gemini' | 'claude' | 'responses' | 'chat' | ''
   status: ChannelStatus
@@ -87,6 +87,13 @@ export function validateEmbeddingsDimensions(value: unknown): string {
  */
 export function supportsChannelClientIdentity(channelType: string, serviceType: string): boolean {
   return ['messages', 'responses'].includes(channelType) && ['claude', 'responses'].includes(serviceType)
+}
+
+/** 把接口返回的身份模式规整为表单值：旧版 compatibility 按上游协议映射为等价的新值。 */
+function normalizeClientIdentityMode(mode: string | undefined, serviceType: string): 'inherit' | 'api' | 'claude-code' | 'codex' {
+  if (mode === 'api' || mode === 'claude-code' || mode === 'codex') return mode
+  if (mode === 'compatibility') return serviceType === 'claude' ? 'claude-code' : 'codex'
+  return 'inherit'
 }
 
 /** 新渠道的默认草稿。responses 协议默认启用图片理解（历史行为）。 */
@@ -316,8 +323,9 @@ export function useChannelEditor(channelType: MaybeRefOrGetter<string>) {
     form.name = channel.name
     form.serviceType = channel.serviceType
     // 只对真正会注入伪装的入口 + 上游组合保留配置，避免误显示与回写。
+    // 旧版 compatibility（按协议强制伪装）无损映射为新值，保存后不再产生旧值。
     form.clientIdentityMode = supportsChannelClientIdentity(currentChannelType, channel.serviceType)
-      ? channel.clientIdentityMode || 'inherit'
+      ? normalizeClientIdentityMode(channel.clientIdentityMode, channel.serviceType)
       : 'inherit'
     // 前端 Channel.status 含运行时衍生值（''/error/healthy 等，来自 dashboard 合并）；
     // 表单只接受持久化状态，其余回退 active。

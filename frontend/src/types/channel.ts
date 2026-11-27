@@ -84,7 +84,8 @@ export interface Channel {
   maxConcurrency?: number // 每个 URL、实际协议、Key 组合的配置并发，默认 5
   maxBranchConcurrency?: number // 渠道分支并发上限，默认 3，同分支重复请求不额外占用
   effectiveConcurrency?: { baseUrl: string; protocol: string; keyIndex: number; maxConcurrency: number }[]
-  clientIdentityMode?: 'inherit' | 'api' | 'compatibility'
+  // compatibility 为旧版遗留值（按上游协议强制伪装），仅编辑回显时映射，保存不再产生。
+  clientIdentityMode?: 'inherit' | 'api' | 'claude-code' | 'codex' | 'compatibility'
   id?: string
   // 共享图片理解池返回的渠道自身协议；普通渠道接口不返回此字段。
   kind?: ApiTab

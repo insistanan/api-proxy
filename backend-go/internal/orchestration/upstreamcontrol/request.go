@@ -23,6 +23,9 @@ type Candidate struct {
 	Controller    *Controller
 	Identity      Identity
 	Compatibility bool
+	// IdentityKind 是本候选实际应用的客户端伪装身份（"claude"/"codex"）；
+	// 空值表示不伪装或按协议默认，发送层据此回退协议匹配。
+	IdentityKind string
 }
 
 func WithScope(ctx context.Context) context.Context {
@@ -37,8 +40,8 @@ func ScopeFromContext(ctx context.Context) *Scope {
 	return scope
 }
 
-func WithCandidate(ctx context.Context, c *Controller, id Identity, compatibility bool) context.Context {
-	bound := Candidate{Controller: c, Identity: id, Compatibility: compatibility}
+func WithCandidate(ctx context.Context, c *Controller, id Identity, compatibility bool, identityKind string) context.Context {
+	bound := Candidate{Controller: c, Identity: id, Compatibility: compatibility, IdentityKind: identityKind}
 	return context.WithValue(ctx, candidateKey{}, bound)
 }
 

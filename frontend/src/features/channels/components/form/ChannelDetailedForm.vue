@@ -6,7 +6,7 @@
     <div class="min-w-0 col-span-12" >
       <div class="form-section-heading">
         <h3>连接信息</h3>
-        <p>入口接收客户端请求；上游服务类型决定网关如何连接供应商。</p>
+        <p>客户端接入地址与凭据；上游服务类型决定网关的对接方式。</p>
       </div>
     </div>    <!-- 基本信息 -->
     <div class="min-w-0 col-span-12 md:col-span-6"  >
@@ -96,7 +96,7 @@
     <div v-if="!summaryDraftMode" class="min-w-0 col-span-12" >
       <div class="form-section-heading">
         <h3>模型与路由</h3>
-        <p>{{ channelType === 'chat' ? '默认模型可覆盖客户端请求；留空时保留原模型。' : '将客户端请求的模型名称映射到上游模型；连接信息无需重复填写。' }}</p>
+        <p>{{ channelType === 'chat' ? '默认模型可覆盖客户端请求；留空则保留原模型。' : '把客户端模型名映射到上游模型。' }}</p>
       </div>
     </div>
 
@@ -329,7 +329,7 @@ v-model="form.defaultModel" searchable
     </div>
 
     <div v-if="!summaryDraftMode" class="min-w-0 col-span-12" >
-      <DisclosureSection v-model="detailedSections.connection" title="连接与并发" :description="connectionSummary" icon="mdi-web" data-form-section="connection">
+      <DisclosureSection v-model="detailedSections.connection" title="调度与容量" :description="connectionSummary" icon="mdi-speedometer" data-form-section="connection">
         <div class="grid grid-cols-12 gap-4 pt-3">
           <div class="min-w-0 col-span-12 md:col-span-6">
             <UiInput
@@ -338,7 +338,7 @@ v-model="form.defaultModel" searchable
               type="number"
               min="1"
               step="1"
-              hint="默认 3。同一分支的重复请求只计一次；额度用尽时尝试下一可用渠道。"
+              hint="默认 3；同分支重复请求只计一次。"
               persistent-hint
               :rules="[(value: unknown) => isPositiveInteger(value) || '请输入大于零的整数']"
             />
@@ -351,22 +351,11 @@ v-model="form.defaultModel" searchable
               type="number"
               min="1"
               step="1"
-              hint="相同地址、上游协议和密钥共用最小并发上限。"
+              hint="同地址、同协议、同密钥共享上限。"
               persistent-hint
               variant="outlined"
               density="comfortable"
               :rules="[(value: unknown) => Number.isSafeInteger(Number(value)) && Number(value) > 0 || '请输入正整数']"
-            />
-          </div>
-          <div v-if="supportsClientIdentity" class="min-w-0 col-span-12 md:col-span-6"  >
-            <UiSelect
-              v-model="form.clientIdentityMode"
-              label="客户端身份"
-              :items="clientIdentityModeItems"
-              :hint="clientIdentityHint"
-              persistent-hint
-              variant="outlined"
-              density="comfortable"
             />
           </div>
 
@@ -385,6 +374,30 @@ v-model="form.defaultModel" searchable
                 {{ limit.baseUrl }} · {{ limit.protocol }} · Key {{ limit.keyIndex + 1 }}：{{ limit.maxConcurrency }} 并发
               </div>
             </details>
+          </div>
+
+          <!-- 缓存保活与并发同属调度策略，收在同一个分区里。 -->
+          <div v-if="supportsCacheKeepalive(channelType, form.serviceType) && !channel?.builtinProvider" class="min-w-0 col-span-12">
+            <ChannelCacheKeepaliveFields v-model="form.cacheKeepalive" :service-type="form.serviceType" :channel-id="isEditing ? channel?.id : undefined" />
+          </div>
+        </div>
+      </DisclosureSection>
+    </div>
+
+    <!-- 客户端身份与出站代理：只在需要伪装或独立代理时调整。 -->
+    <div v-if="!summaryDraftMode" class="min-w-0 col-span-12">
+      <DisclosureSection v-model="detailedSections.identity" title="客户端身份与出站代理" :description="identitySummary" icon="mdi-shield-lock" data-form-section="identity">
+        <div class="grid grid-cols-12 gap-4 pt-3">
+          <div v-if="supportsClientIdentity" class="min-w-0 col-span-12 md:col-span-6">
+            <UiSelect
+              v-model="form.clientIdentityMode"
+              label="客户端身份"
+              :items="clientIdentityModeItems"
+              :hint="clientIdentityHint"
+              persistent-hint
+              variant="outlined"
+              density="comfortable"
+            />
           </div>
 
           <!-- 出站代理策略 -->
@@ -413,15 +426,11 @@ v-model="form.defaultModel" searchable
               :rules="[rules.proxyUrl]"
             />
           </div>
-
         </div>
       </DisclosureSection>
     </div>
-    <div v-if="!summaryDraftMode && supportsCacheKeepalive(channelType, form.serviceType) && !channel?.builtinProvider" class="min-w-0 col-span-12">
-      <ChannelCacheKeepaliveFields v-model="form.cacheKeepalive" :service-type="form.serviceType" :channel-id="isEditing ? channel?.id : undefined" />
-    </div>
     <div v-if="supportsConversationFeatures && !summaryDraftMode" class="min-w-0 col-span-12" >
-      <DisclosureSection v-model="detailedSections.compatibility" title="图片理解、上下文压缩与兼容" :description="compatibilitySummary" icon="mdi-image-search-outline" data-form-section="compatibility">
+      <DisclosureSection v-model="detailedSections.compatibility" title="图片理解与压缩" :description="compatibilitySummary" icon="mdi-image-search-outline" data-form-section="compatibility">
         <div class="grid grid-cols-12 gap-4 pt-3">
           <!-- 图片理解能力与图片理解层 -->
           <div class="min-w-0 col-span-12" >
@@ -768,11 +777,15 @@ const endpointPreviewSummary = computed(() => endpointPreviews.value.length > 1
 
 // 摘要读取当前草稿，让收起的分区仍能表达已选择的策略，不额外维护状态。
 const connectionSummary = computed(() => {
+  const keepalive = form.cacheKeepalive.enabled ? '缓存保活开启' : undefined
+  return [`分支上限 ${form.maxBranchConcurrency}`, `请求上限 ${form.maxConcurrency}`, keepalive].filter(Boolean).join(' · ')
+})
+const identitySummary = computed(() => {
   const proxy = proxyModeOptions.find(option => option.value === form.proxyMode)?.title
   const identity = supportsClientIdentity.value
     ? clientIdentityModeItems.value.find(option => option.value === form.clientIdentityMode)?.title
     : undefined
-  return [`分支上限 ${form.maxBranchConcurrency}`, `请求上限 ${form.maxConcurrency}`, proxy ? `代理：${proxy}` : undefined, identity].filter(Boolean).join(' · ')
+  return [`身份：${identity ?? '不适用'}`, proxy ? `代理：${proxy}` : undefined].filter(Boolean).join(' · ')
 })
 const compatibilitySummary = computed(() => {
   const items = [form.excludeFromConversation ? '仅用于辅助任务' : '参与对话调度']

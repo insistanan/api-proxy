@@ -15,13 +15,25 @@ func ValidateClaudeConversion(body []byte, target string) error {
 		return contract.Invalid("Messages 请求必须是 JSON 对象")
 	}
 	if format := root.Get("output_config.format"); format.Exists() {
-		return contract.Unsupported("Messages → %s 尚不支持 output_config.format", target)
+		// Responses 的 text.format 与 Chat 的 response_format 都能承载 JSON Schema。
+		if target != "responses" && target != "openai" {
+			return contract.Unsupported("Messages → %s 尚不支持 output_config.format", target)
+		}
+		if !format.IsObject() {
+			return contract.Invalid("output_config.format 必须是对象")
+		}
 	}
 	if root.Get("top_k").Exists() {
-		return contract.Unsupported("Messages → %s 尚不支持 top_k", target)
+		// 只有 Gemini 的 generationConfig.topK 有等价字段。
+		if target != "gemini" {
+			return contract.Unsupported("Messages → %s 尚不支持 top_k", target)
+		}
 	}
 	if root.Get("tool_choice.disable_parallel_tool_use").Bool() {
-		return contract.Unsupported("Messages → %s 无法保证 disable_parallel_tool_use", target)
+		// Responses / Chat 用 parallel_tool_calls=false 表达；Gemini 无等价开关。
+		if target != "responses" && target != "openai" {
+			return contract.Unsupported("Messages → %s 无法保证 disable_parallel_tool_use", target)
+		}
 	}
 	for _, block := range arrayContentBlocks(root.Get("system")) {
 		if block.Get("type").String() != "text" {
@@ -119,12 +131,21 @@ func validateContentBlocks(content gjson.Result, target string, claude bool) err
 				return err
 			}
 		case "tool_result":
-			if block.Get("is_error").Bool() {
-				return contract.Unsupported("Messages → %s 尚不支持工具结果 is_error", target)
-			}
+			// is_error 由转换器编码进工具结果文本，所有目标协议都能表达。
 			for _, result := range arrayContentBlocks(block.Get("content")) {
-				if result.Get("type").String() != "text" {
-					return contract.Unsupported("Messages → %s 尚不支持多模态工具结果", target)
+				switch result.Get("type").String() {
+				case "text":
+				case "image", "input_image", "image_url":
+					// 只有 Responses 的 function_call_output 支持内容数组。
+					if target != "responses" {
+						return contract.Unsupported("Messages → %s 尚不支持多模态工具结果", target)
+					}
+					image, _ := result.Value().(map[string]interface{})
+					if _, ok := visionmedia.ToClaudeImageContentBlock(image); !ok {
+						return contract.Invalid("工具结果中的图片缺少有效图片数据或 URL")
+					}
+				default:
+					return contract.Unsupported("Messages → %s 尚不支持工具结果内容块 %q", target, result.Get("type").String())
 				}
 			}
 		default:

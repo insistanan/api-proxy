@@ -20,6 +20,55 @@ func TestConcurrencyDefaultsAndInvalidExplicitValue(t *testing.T) {
 	require.Error(t, json.Unmarshal([]byte(`{"maxConcurrency":-1}`), &upstream))
 }
 
+func TestResolveClientIdentityModes(t *testing.T) {
+	for _, tc := range []struct {
+		name, mode, serviceType string
+		inherited, noIdentity   bool
+		wantEnabled             bool
+		wantIdentity            string
+	}{
+		{"空值继承开", "", "claude", true, false, true, "claude"},
+		{"空值继承关", "", "responses", false, false, false, ""},
+		{"inherit跟随开关", "inherit", "responses", true, false, true, "codex"},
+		{"inherit关闭", "inherit", "responses", false, false, false, ""},
+		{"api强制关闭", "api", "claude", true, false, false, ""},
+		{"compatibility按协议claude", "compatibility", "claude", false, false, true, "claude"},
+		{"compatibility按协议codex", "compatibility", "responses", false, false, true, "codex"},
+		{"显式claude-code跨协议", "claude-code", "responses", false, false, true, "claude"},
+		{"显式codex跨协议", "codex", "claude", false, false, true, "codex"},
+		{"不支持伪装的协议池", "claude-code", "claude", true, true, false, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			upstream := &UpstreamConfig{ServiceType: tc.serviceType, ClientIdentityMode: tc.mode, noClientIdentity: tc.noIdentity}
+			upstream.upstreamProtocol = tc.serviceType
+			enabled, identity := upstream.ResolveClientIdentity(tc.inherited)
+			require.Equal(t, tc.wantEnabled, enabled)
+			require.Equal(t, tc.wantIdentity, identity)
+		})
+	}
+
+	t.Run("openai上游协议被gate拦截", func(t *testing.T) {
+		upstream := &UpstreamConfig{ServiceType: "openai", ClientIdentityMode: ClientIdentityClaudeCode, upstreamProtocol: "openai"}
+		enabled, identity := ResolveUpstreamClientIdentity(upstream, true, true)
+		require.False(t, enabled)
+		require.Empty(t, identity)
+	})
+
+	t.Run("模式值忽略首尾空白", func(t *testing.T) {
+		upstream := &UpstreamConfig{ServiceType: "responses", ClientIdentityMode: " codex "}
+		upstream.upstreamProtocol = "responses"
+		enabled, identity := upstream.ResolveClientIdentity(false)
+		require.True(t, enabled)
+		require.Equal(t, "codex", identity)
+	})
+
+	t.Run("校验放行新值并拒绝未知值", func(t *testing.T) {
+		require.NoError(t, validateConcurrency(&Config{Upstream: []UpstreamConfig{{Name: "ok", MaxConcurrency: 1, ClientIdentityMode: ClientIdentityClaudeCode}}}))
+		require.NoError(t, validateConcurrency(&Config{ResponsesUpstream: []UpstreamConfig{{Name: "ok", MaxConcurrency: 1, ClientIdentityMode: ClientIdentityCodex}}}))
+		require.Error(t, validateConcurrency(&Config{Upstream: []UpstreamConfig{{Name: "bad", MaxConcurrency: 1, ClientIdentityMode: "unknown"}}}))
+	})
+}
+
 func TestConcurrencyMergesAcrossEntrypointsAndUsesMinimum(t *testing.T) {
 	first := UpstreamConfig{BaseURL: "https://EXAMPLE.com/", APIKeys: []string{"fixture"}, ServiceType: "responses", MaxConcurrency: 5}
 	second := first
