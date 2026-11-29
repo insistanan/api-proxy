@@ -49,7 +49,7 @@ const gradients = computed(() => {
   const colors = new Map(props.bars.map(bar => [bar.gradientKey, bar.color]))
   return Array.from(colors, ([key, color]) => ({ key, color }))
 })
-// 同一个渠道可以同时出现在摘要池和图片理解池，两份 SVG 不能共用渐变 ID。
+// 每个图表实例使用独立的渐变 ID。
 const chartId = useId()
 const gradientID = (key: string) => `gradient-${chartId}-${key}`
 </script>

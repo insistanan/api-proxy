@@ -35,11 +35,6 @@ type ProtocolSpec struct {
 	// 也会检查图片理解层新生成的文本。
 	HookPipeline *pipeline.Pipeline
 
-	// PrepareRequest 在认证后展开网关持有的历史引用，所有后续阶段共用展开后的正文。
-	PrepareRequest func(c *gin.Context, body []byte) ([]byte, error)
-	// PrepareCompaction 将原生控制转换成摘要池请求，并提供原生结果交付回调。
-	PrepareCompaction func(c *gin.Context, body []byte, conversationID string) (ProtocolSpec, []byte, error)
-
 	// AllowContentPolicyChannelFailover 仅多渠道分派生效：内容审核错误时
 	// 跨渠道转移（不计入渠道故障）。单渠道保持按 Key 分类。
 	AllowContentPolicyChannelFailover bool
@@ -117,15 +112,6 @@ func RunProxyRequest(
 	}
 	RestoreRequestBody(c, bodyBytes)
 
-	if spec.PrepareRequest != nil {
-		bodyBytes, err = spec.PrepareRequest(c, bodyBytes)
-		if err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "INVALID_COMPACTION_REFERENCE"})
-			return
-		}
-		RestoreRequestBody(c, bodyBytes)
-	}
-
 	// 3. 解析请求
 	model, stream, prompts, ok := spec.ParseRequest(c, bodyBytes)
 	if !ok {
@@ -143,13 +129,13 @@ func RunProxyRequest(
 		c.JSON(http.StatusBadRequest, gin.H{"error": "无法解析会话请求", "code": "INVALID_CONVERSATION_REQUEST"})
 		return
 	}
-	if config.IsConversationChannelKind(string(spec.Kind)) {
+	if spec.Kind == scheduler.ChannelKindMessages || spec.Kind == scheduler.ChannelKindResponses {
 		compaction, err := BindCompactionRequest(c, string(spec.Kind), bodyBytes)
 		if err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "INVALID_COMPACTION_REQUEST"})
 			return
 		}
-		if compaction.Kind == "summary" || compaction.Kind == "native" {
+		if compaction.Kind == "native" {
 			runIndependentCompactionRequest(c, envCfg, cfgManager, channelScheduler, spec, bodyBytes, model, stream, startTime)
 			return
 		}

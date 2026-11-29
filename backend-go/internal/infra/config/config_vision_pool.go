@@ -43,7 +43,7 @@ func (cfg *Config) conversationSlice(kind string) ([]UpstreamConfig, bool) {
 }
 
 // publicPoolChannels 在同一快照内枚举公共池成员；看板可跳过已取得本地指标的协议。
-func (cm *ConfigManager) publicPoolChannels(skipKind string, vision, summary bool) []VisionChannelRef {
+func (cm *ConfigManager) publicPoolChannels(skipKind string) []VisionChannelRef {
 	cm.mu.RLock()
 	defer cm.mu.RUnlock()
 	result := make([]VisionChannelRef, 0)
@@ -60,7 +60,7 @@ func (cm *ConfigManager) publicPoolChannels(skipKind string, vision, summary boo
 			if GetChannelStatus(&upstream) == ChannelStatusDeleted {
 				continue
 			}
-			if !upstream.ExcludeFromConversation || !(vision && upstream.VisionCapable || summary && upstream.Compaction.SummaryCapable) {
+			if !upstream.ExcludeFromConversation || !upstream.VisionCapable {
 				continue
 			}
 			cloned := upstream.Clone()
@@ -75,17 +75,12 @@ func (cm *ConfigManager) publicPoolChannels(skipKind string, vision, summary boo
 
 // PublicVisionChannels 返回跨四个会话协议的共享公用图片理解渠道快照。
 func (cm *ConfigManager) PublicVisionChannels() []VisionChannelRef {
-	return cm.publicPoolChannels("", true, false)
+	return cm.publicPoolChannels("")
 }
 
-// PublicSummaryChannels 返回跨四个会话协议的共享文本摘要池快照。
-func (cm *ConfigManager) PublicSummaryChannels() []VisionChannelRef {
-	return cm.publicPoolChannels("", false, true)
-}
-
-// OtherPublicPoolChannels 返回其他协议的图片理解和摘要渠道，双重身份只返回一次。
+// OtherPublicPoolChannels 返回其他协议的公用图片理解渠道。
 func (cm *ConfigManager) OtherPublicPoolChannels(kind string) []VisionChannelRef {
-	return cm.publicPoolChannels(kind, true, true)
+	return cm.publicPoolChannels(kind)
 }
 
 // locateVisionChannel 按稳定 ID 跨七类渠道切片查找图片理解渠道。

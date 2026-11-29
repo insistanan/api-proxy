@@ -29,62 +29,57 @@ func PatchTokensInEvent(event string, estimatedInputTokens, estimatedOutputToken
 }
 
 func PatchTokensInEventData(data map[string]interface{}, estimatedInputTokens, estimatedOutputTokens int, enableLog bool) {
-	if usage, ok := data["usage"].(map[string]interface{}); ok {
-		patchUsageFieldsWithLog(usage, estimatedInputTokens, estimatedOutputTokens, enableLog, "顶层usage")
-	}
-	if msg, ok := data["message"].(map[string]interface{}); ok {
-		if usage, ok := msg["usage"].(map[string]interface{}); ok {
-			patchUsageFieldsWithLog(usage, estimatedInputTokens, estimatedOutputTokens, enableLog, "message.usage")
-		}
+	for _, object := range tokenusage.UsageObjectsInEvent(data) {
+		patchUsageFieldsWithLog(object.Object, estimatedInputTokens, estimatedOutputTokens, enableLog, object.Location)
 	}
 }
 
 func patchUsageFieldsWithLog(usage map[string]interface{}, estimatedInput, estimatedOutput int, enableLog bool, location string) {
-	if iterations, ok := usage["iterations"].([]interface{}); ok && len(iterations) > 0 {
+	if iterations, ok := usage[tokenusage.FieldIterations].([]interface{}); ok && len(iterations) > 0 {
 		return
 	}
-	originalInput := usage["input_tokens"]
-	originalOutput := usage["output_tokens"]
+	originalInput := usage[tokenusage.FieldInputTokens]
+	originalOutput := usage[tokenusage.FieldOutputTokens]
 	inputPatched := false
 	outputPatched := false
 
 	// 仅补全缺失或接近零的输入量，避免用全量历史估算扩大客户端上下文计数。
 	// 指标与管理日志读取独立的 UpstreamUsage，不使用此处修补后的值。
 
-	if v, ok := usage["input_tokens"].(float64); ok {
+	if v, ok := usage[tokenusage.FieldInputTokens].(float64); ok {
 		currentInput := int(v)
 		if currentInput <= 1 && estimatedInput > 1 {
 			// 估算仍走公共约束，避免调用方传入全量历史导致计数膨胀。
 			safeEstimate := tokenusage.SafeEstimatedInputTokens(estimatedInput)
 			if safeEstimate > 1 {
-				usage["input_tokens"] = safeEstimate
+				usage[tokenusage.FieldInputTokens] = safeEstimate
 				inputPatched = true
 			}
 		}
-	} else if usage["input_tokens"] == nil {
+	} else if usage[tokenusage.FieldInputTokens] == nil {
 		// 没有可靠补全值时保留缺失字段。
 		safeEstimate := tokenusage.SafeEstimatedInputTokens(estimatedInput)
 		if safeEstimate > 1 {
-			usage["input_tokens"] = safeEstimate
+			usage[tokenusage.FieldInputTokens] = safeEstimate
 			inputPatched = true
 		}
 	}
 
-	if v, ok := usage["output_tokens"].(float64); ok {
+	if v, ok := usage[tokenusage.FieldOutputTokens].(float64); ok {
 		currentOutput := int(v)
 		if currentOutput <= 1 && estimatedOutput > currentOutput && estimatedOutput > 1 {
-			usage["output_tokens"] = estimatedOutput
+			usage[tokenusage.FieldOutputTokens] = estimatedOutput
 			outputPatched = true
 		}
-	} else if usage["output_tokens"] == nil && estimatedOutput > 0 {
-		usage["output_tokens"] = estimatedOutput
+	} else if usage[tokenusage.FieldOutputTokens] == nil && estimatedOutput > 0 {
+		usage[tokenusage.FieldOutputTokens] = estimatedOutput
 		outputPatched = true
 	}
 
 	if enableLog {
 		if inputPatched || outputPatched {
 			log.Printf("[Messages-Stream-Token-Patch] %s: InputTokens %v -> %v, OutputTokens %v -> %v",
-				location, originalInput, usage["input_tokens"], originalOutput, usage["output_tokens"])
+				location, originalInput, usage[tokenusage.FieldInputTokens], originalOutput, usage[tokenusage.FieldOutputTokens])
 		}
 	}
 }
@@ -113,7 +108,7 @@ func sanityCheckMessageStreamInputTokens(event string, requestBody []byte, enabl
 		if usage == nil {
 			return "", false
 		}
-		if iterations, ok := usage["iterations"].([]interface{}); ok && len(iterations) > 0 {
+		if iterations, ok := usage[tokenusage.FieldIterations].([]interface{}); ok && len(iterations) > 0 {
 			return "", false
 		}
 		upstreamUsage := extractUsageFromMap(usage)
@@ -129,9 +124,9 @@ func sanityCheckMessageStreamInputTokens(event string, requestBody []byte, enabl
 		if !need {
 			return "", false
 		}
-		usage["input_tokens"] = correction.InputTokens
+		usage[tokenusage.FieldInputTokens] = correction.InputTokens
 		if correction.ClearCache {
-			clearAnthropicCacheUsageFields(usage)
+			tokenusage.ClearAnthropicCacheFields(usage)
 		}
 		// Anthropic usage 无 total_tokens 字段；若上游带了就同步，避免留下与 input 矛盾的值
 		if _, hasTotal := usage["total_tokens"]; hasTotal {
@@ -160,27 +155,9 @@ func sanityCheckMessageStreamInputTokens(event string, requestBody []byte, enabl
 }
 
 func claudeUsageFromEvent(root map[string]interface{}) map[string]interface{} {
-	if usage, ok := root["usage"].(map[string]interface{}); ok {
-		return usage
-	}
-	message, ok := root["message"].(map[string]interface{})
+	object, ok := tokenusage.FirstUsageObject(root)
 	if !ok {
 		return nil
 	}
-	usage, _ := message["usage"].(map[string]interface{})
-	return usage
-}
-
-func clearAnthropicCacheUsageFields(usage map[string]interface{}) {
-	for _, key := range []string{
-		"cache_read_input_tokens",
-		"cache_creation_input_tokens",
-		"cache_creation_5m_input_tokens",
-		"cache_creation_1h_input_tokens",
-		"cache_ttl",
-		"input_tokens_details",
-		"prompt_tokens_details",
-	} {
-		delete(usage, key)
-	}
+	return object.Object
 }

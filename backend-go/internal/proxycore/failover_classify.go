@@ -195,12 +195,16 @@ func classifyMessage(msg string) (bool, bool) {
 		}
 	}
 
+	// 模型容量错误措辞由 upstreamreq 单点维护，避免此处与响应体分类各写一份后漂移。
+	if upstreamreq.IsUpstreamModelCapacityMessage(msg) {
+		return true, false
+	}
+
 	// 临时错误关键词 (failover + 非 quota)
 	transientKeywords := []string{
 		"timeout", "timed out", "temporarily",
 		"overloaded", "unavailable", "retry",
 		"server error", "internal error",
-		"selected model is at capacity", "model is at capacity",
 		"超时", "暂时", "重试",
 	}
 	for _, keyword := range transientKeywords {

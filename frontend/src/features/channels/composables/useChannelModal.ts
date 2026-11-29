@@ -4,7 +4,7 @@ import { ref, reactive, computed, watch, onMounted, onUnmounted, toRaw } from 'v
 import type { Channel } from '@/api'
 import { imagesProtocolLabel, isImagesServiceType } from '@/features/channels/utils/imagesChannelProtocol'
 import { DEFAULT_CUSTOM_PROXY_URL, useChannelEditor, type ChannelFormState } from '@/features/channels/composables/useChannelEditor'
-import { applyChannelDraftPreset, type ChannelDraftPreset } from '@/features/channels/utils/channelDraftPreset'
+import { applyVisionChannelPreset, type ChannelDraftPreset } from '@/features/channels/utils/channelDraftPreset'
 import { isConversationProtocol, type ApiTab } from '@/features/channels/services/channel-api'
 import type { ChannelPresetEndpoint } from '@/features/channels/utils/channelPresets'
 import { useChannelModels } from '@/features/channels/composables/useChannelModels'
@@ -110,7 +110,7 @@ export function useChannelModal(props: ChannelModalProps, emit: ChannelModalEmit
     keyModelsStatus,
     handleFetchModels,
     loadMappingTargetChannels
-  } = useChannelModels(props, form, isQuickMode, quickDraft, quickServiceType)
+  } = useChannelModels(props, form, isQuickMode, quickDraft)
 
   const { handleSubmit } = useChannelModalSubmit({
     props, formRef, form, emit, isEditing, isFormValid, apiKeyError, submitError, detailedSections,
@@ -157,9 +157,9 @@ export function useChannelModal(props: ChannelModalProps, emit: ChannelModalEmit
       // 从公用池的新建入口进入时保持默认快速模式，同时把渠道身份写进草稿，
       // 切到详细配置或直接快速提交都会带上对应池的身份。
       if (props.draftPreset) {
-        applyChannelDraftPreset(form, props.draftPreset)
+        applyVisionChannelPreset(form)
         if (!form.serviceType) form.serviceType = getDefaultServiceTypeValue()
-        detailedSections.compatibility = props.draftPreset === 'vision'
+        detailedSections.compatibility = true
       }
     }
     draftType = props.channelType
@@ -221,34 +221,6 @@ export function useChannelModal(props: ChannelModalProps, emit: ChannelModalEmit
       form.visionLayerEnabled = false
       form.visionLayerChannelId = ''
       form.visionLayerModel = ''
-    } else if (!form.compaction.summaryCapable) {
-      form.excludeFromConversation = false
-    }
-  })
-
-  watch(() => form.excludeFromConversation, enabled => {
-    if (enabled && !form.compaction.summaryCapable) {
-      form.visionCapable = true
-    }
-  })
-
-  watch(() => form.compaction.summaryCapable, enabled => {
-    if (enabled) {
-      form.excludeFromConversation = true
-      form.compaction.summaryPool = false
-    } else if (!form.visionCapable) {
-      form.excludeFromConversation = false
-    }
-  })
-
-  watch(() => [form.baseUrl, form.baseUrls.join('\n'), form.apiKeys.join('\n'), form.serviceType, form.useFullUrl,
-    form.compaction.nativeSourceModel, form.compaction.nativeModel], () => {
-    const original = props.channel
-    if (!original || form.baseUrl !== original.baseUrl || form.baseUrls.join('\n') !== (original.baseUrls || []).join('\n') ||
-      form.apiKeys.join('\n') !== original.apiKeys.join('\n') || form.serviceType !== original.serviceType ||
-      form.useFullUrl !== !!original.useFullUrl || form.compaction.nativeSourceModel !== original.compaction?.nativeSourceModel ||
-      form.compaction.nativeModel !== original.compaction?.nativeModel) {
-      form.compaction.nativeCompatibilityConfirmed = false
     }
   })
 

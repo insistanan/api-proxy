@@ -93,7 +93,7 @@
       <ChannelApiKeysFields :editor="editor" />
     </div>
 
-    <div v-if="!summaryDraftMode" class="min-w-0 col-span-12" >
+    <div class="min-w-0 col-span-12" >
       <div class="form-section-heading">
         <h3>模型与路由</h3>
         <p>{{ channelType === 'chat' ? '默认模型可覆盖客户端请求；留空则保留原模型。' : '把客户端模型名映射到上游模型。' }}</p>
@@ -111,8 +111,8 @@
       />
     </div>
 
-    <!-- 渠道分组（文本摘要池渠道不参与常规分组调度，按默认分组落盘即可） -->
-    <div v-if="!summaryDraftMode" :class="supportsConversationFeatures || channelType === 'embeddings' ? 'md:col-span-6' : ''" class="min-w-0 col-span-12" >
+    <!-- 渠道分组 -->
+    <div :class="supportsConversationFeatures || channelType === 'embeddings' ? 'md:col-span-6' : ''" class="min-w-0 col-span-12" >
       <UiSelect
         v-model="form.poolId"
         label="渠道分组"
@@ -124,40 +124,7 @@
       />
     </div>
 
-    <!-- 文本摘要池入口只保留摘要相关配置 -->
-    <div v-if="summaryDraftMode" class="min-w-0 col-span-12">
-      <UiCard variant="outlined" rounded="lg">
-        <div class="ui-card-title px-4 pt-4 text-base font-semibold flex items-center gap-2 p-4 pb-2">
-          <UiIcon color="primary">mdi-chat-outline</UiIcon>
-          <span class="text-base font-bold">摘要模型</span>
-          <UiBadge size="small" color="secondary" variant="tonal">必填</UiBadge>
-        </div>
-        <div class="p-4 pt-2">
-          <p class="text-sm text-muted-foreground mb-3">该渠道已加入文本摘要池并退出常规对话调度；模型列表从上方连接信息探测。</p>
-          <UiSelect
-            v-model="form.compaction.summaryModel"
-            searchable
-            creatable
-            label="上游摘要模型"
-            placeholder="点击拉取或输入上游实际模型 ID"
-            :items="targetModelOptions"
-            item-title="title"
-            item-value="value"
-            :return-object="false"
-            :loading="fetchingModels"
-            variant="outlined"
-            density="comfortable"
-            :rules="[rules.required]"
-            required
-            @focus="handleFetchModels('')"
-            @update:menu="(open: boolean) => { if (open) handleFetchModels('') }"
-          />
-          <div v-if="fetchModelsError" class="text-destructive text-xs mt-2" role="alert">{{ fetchModelsError }}</div>
-        </div>
-      </UiCard>
-    </div>
-
-    <div v-if="supportsConversationFeatures && !summaryDraftMode" class="min-w-0 col-span-12 md:col-span-6">
+    <div v-if="supportsConversationFeatures" class="min-w-0 col-span-12 md:col-span-6">
       <UiSelect
         v-model="form.reasoningEffort"
         label="思考控制"
@@ -196,7 +163,7 @@
     </div>
 
     <!-- Chat 默认模型 -->
-    <div v-if="channelType === 'chat' && form.serviceType && !summaryDraftMode" class="min-w-0 col-span-12" >
+    <div v-if="channelType === 'chat' && form.serviceType" class="min-w-0 col-span-12" >
       <UiCard variant="outlined" rounded="lg">
         <div class="ui-card-title px-4 pt-4 text-base font-semibold flex items-center justify-between p-4 pb-2">
           <div class="flex items-center gap-2">
@@ -232,7 +199,7 @@ v-model="form.defaultModel" searchable
     </div>
 
     <!-- 模型重定向配置 -->
-    <div v-if="form.serviceType && channelType !== 'chat' && !summaryDraftMode" class="min-w-0 col-span-12" >
+    <div v-if="form.serviceType && channelType !== 'chat'" class="min-w-0 col-span-12" >
       <ModelMappingEditor
         v-model="form.modelMapping"
         v-model:channel-value="form.modelMappingChannels"
@@ -328,7 +295,7 @@ v-model="form.defaultModel" searchable
       </UiCard>
     </div>
 
-    <div v-if="!summaryDraftMode" class="min-w-0 col-span-12" >
+    <div class="min-w-0 col-span-12" >
       <DisclosureSection v-model="detailedSections.connection" title="调度与容量" :description="connectionSummary" icon="mdi-speedometer" data-form-section="connection">
         <div class="grid grid-cols-12 gap-4 pt-3">
           <div class="min-w-0 col-span-12 md:col-span-6">
@@ -385,7 +352,7 @@ v-model="form.defaultModel" searchable
     </div>
 
     <!-- 客户端身份与出站代理：只在需要伪装或独立代理时调整。 -->
-    <div v-if="!summaryDraftMode" class="min-w-0 col-span-12">
+    <div class="min-w-0 col-span-12">
       <DisclosureSection v-model="detailedSections.identity" title="客户端身份与出站代理" :description="identitySummary" icon="mdi-shield-lock" data-form-section="identity">
         <div class="grid grid-cols-12 gap-4 pt-3">
           <div v-if="supportsClientIdentity" class="min-w-0 col-span-12 md:col-span-6">
@@ -429,8 +396,8 @@ v-model="form.defaultModel" searchable
         </div>
       </DisclosureSection>
     </div>
-    <div v-if="supportsConversationFeatures && !summaryDraftMode" class="min-w-0 col-span-12" >
-      <DisclosureSection v-model="detailedSections.compatibility" title="图片理解与压缩" :description="compatibilitySummary" icon="mdi-image-search-outline" data-form-section="compatibility">
+    <div v-if="supportsConversationFeatures" class="min-w-0 col-span-12" >
+      <DisclosureSection v-model="detailedSections.compatibility" title="图片理解与对话" :description="compatibilitySummary" icon="mdi-image-search-outline" data-form-section="compatibility">
         <div class="grid grid-cols-12 gap-4 pt-3">
           <!-- 图片理解能力与图片理解层 -->
           <div class="min-w-0 col-span-12" >
@@ -489,16 +456,6 @@ v-model="form.defaultModel" searchable
           </div>
 
           <!-- 对话与缓存兼容性 -->
-          <div class="min-w-0 col-span-12">
-            <ChannelCompactionFields
-              v-model="form.compaction"
-              :native-protocol="(channelType === 'messages' && form.serviceType === 'claude') || (channelType === 'responses' && form.serviceType === 'responses')"
-              :model-options="targetModelOptions"
-              :models-loading="fetchingModels"
-              :models-error="fetchModelsError"
-              @fetch-models="handleFetchModels('')"
-            />
-          </div>
           <div class="min-w-0 col-span-12" >
             <UiCard variant="outlined" rounded="lg">
               <div class="ui-card-title px-4 pt-4 text-base font-semibold flex items-center gap-2 p-4 pb-2">
@@ -510,10 +467,10 @@ v-model="form.defaultModel" searchable
                   <div>
                     <div class="text-base font-medium">不参与对话</div>
                     <div class="text-sm text-muted-foreground mt-1">
-                      {{ form.compaction.summaryCapable ? '已随“加入文本摘要池”自动开启，仅负责摘要，不参与常规对话。' : '仅用作图片理解或文本摘要，退出常规对话调度。' }}
+                      退出常规对话调度；同时开启图片理解时加入公用图片理解池。
                     </div>
                   </div>
-                  <UiSwitch v-model="form.excludeFromConversation" :disabled="form.compaction.summaryCapable" aria-label="不参与对话调度" inset color="primary" hide-details />
+                  <UiSwitch v-model="form.excludeFromConversation" aria-label="不参与对话调度" inset color="primary" hide-details />
                 </div>
 
                 <template v-if="form.serviceType === 'openai' || form.serviceType === 'responses'">
@@ -556,7 +513,7 @@ v-model="form.defaultModel" searchable
         </div>
       </DisclosureSection>
     </div>
-    <div v-if="!summaryDraftMode" class="min-w-0 col-span-12" >
+    <div class="min-w-0 col-span-12" >
       <DisclosureSection v-model="detailedSections.advanced" title="高级选项与备注" :description="advancedSummary" icon="mdi-tune" data-form-section="advanced">
         <div class="grid grid-cols-12 gap-4 pt-3">
           <!-- 官网/控制台（可选） -->
@@ -683,7 +640,6 @@ import ModelMappingEditor from '@/features/channels/components/form/ModelMapping
 import ImagesChannelProtocolFields from '@/features/channels/components/form/ImagesChannelProtocolFields.vue'
 import ImagesOutputFields from '@/features/channels/components/form/ImagesOutputFields.vue'
 import ChannelCacheKeepaliveFields from '@/features/channels/components/form/ChannelCacheKeepaliveFields.vue'
-import ChannelCompactionFields from '@/features/channels/components/form/ChannelCompactionFields.vue'
 import { supportsCacheKeepalive } from '@/features/channels/utils/cacheKeepalive'
 import { validateEmbeddingsDimensions } from '@/features/channels/composables/useChannelEditor'
 import { buildEndpointPreviews } from '@/features/channels/utils/upstreamEndpointPreview'
@@ -712,7 +668,6 @@ const {
   errors,
   rules,
   isEditing,
-  draftPreset,
   visionChannelsLoading,
   poolsLoading,
   poolLoadError,
@@ -740,8 +695,6 @@ const {
 const supportsConversationFeatures = computed(() =>
   isConversationProtocol(channelType.value)
 )
-// 从文本摘要池入口进入时只保留创建摘要渠道必需的字段。
-const summaryDraftMode = computed(() => draftPreset.value === 'summary')
 const reasoningEffortItems = [
   { title: '跟随请求', value: 'inherit' },
   { title: '自动（模型默认）', value: 'auto' },
@@ -788,9 +741,7 @@ const identitySummary = computed(() => {
   return [`身份：${identity ?? '不适用'}`, proxy ? `代理：${proxy}` : undefined].filter(Boolean).join(' · ')
 })
 const compatibilitySummary = computed(() => {
-  const items = [form.excludeFromConversation ? '仅用于辅助任务' : '参与对话调度']
-  if (form.compaction.summaryCapable) items.push('摘要池')
-  if (form.compaction.summaryPool) items.push('委托摘要池')
+  const items = [form.excludeFromConversation ? '不参与对话调度' : '参与对话调度']
   if (form.visionCapable) items.push('支持图片理解')
   if (form.visionLayerEnabled) items.push('指定图片理解渠道')
   if (['openai', 'responses'].includes(form.serviceType) && form.disablePromptCacheKey) items.push('移除缓存键')

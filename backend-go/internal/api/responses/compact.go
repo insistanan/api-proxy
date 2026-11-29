@@ -72,7 +72,6 @@ func handleSingleChannelCompact(
 	}
 	defer selection.Permit.Release()
 	upstream, channelIndex = selection.Upstream, selection.ChannelIndex
-	c.Header("X-Api-Proxy-Compaction-Route", "source")
 	result := compactAttempt(c, upstream, channelIndex, selection.Permit, cfgManager, sessionManager,
 		channelScheduler, bodyBytes, conversationID, envCfg).TryWithModelMappingFailover()
 	result.RecordPermitHealth(selection.Permit)

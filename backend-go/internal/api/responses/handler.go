@@ -82,9 +82,6 @@ func responsesHandler(
 			return responsesReq.Model, responsesReq.Stream, proxycore.ExtractPromptsFromResponsesInput(responsesReq.Input), true
 		},
 		BuildUpstreamRequest: func(c *gin.Context, up *config.UpstreamConfig, apiKey string, body []byte) (*http.Request, error) {
-			if c.GetBool(upstreamreq.ContextKeyAuxiliaryTask) {
-				providers.BindResponseSession(c, &types.Session{})
-			}
 			if err := beginResponsesTurn(c, sessionManager, body, c.GetString(upstreamreq.ContextKeyConversationUserID)); err != nil {
 				return nil, err
 			}
@@ -106,13 +103,6 @@ func responsesHandler(
 			}
 			return handleSuccess(c, resp, provider, up.ServiceType, envCfg, sessionManager, startTime, &responsesReq, body)
 		},
-	}
-	spec.PrepareRequest = func(c *gin.Context, body []byte) ([]byte, error) {
-		return expandCompactionReferences(c, envCfg, sessionManager, body)
-	}
-	summarySpec := spec
-	spec.PrepareCompaction = func(c *gin.Context, body []byte, conversationID string) (proxycore.ProtocolSpec, []byte, error) {
-		return prepareSummaryCompaction(c, envCfg, sessionManager, summarySpec, body, conversationID, compact)
 	}
 	if compact {
 		spec.BuildUpstreamRequest = func(c *gin.Context, up *config.UpstreamConfig, apiKey string, body []byte) (*http.Request, error) {

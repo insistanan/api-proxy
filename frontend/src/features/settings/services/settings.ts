@@ -1,5 +1,5 @@
 // 网关设置 API：复用统一 HTTP 基础层，保留端点与返回契约。
-import { apiRequest } from '@/shared/services/http'
+import { apiRequest, apiStreamRequest } from '@/shared/services/http'
 import type {
   AppSettings,
   ClientDisguiseStatus,
@@ -9,6 +9,14 @@ import type {
 import type { ApiTab } from '@/types'
 
 export const settingsApi = {
+  async exportConfig(): Promise<Blob> {
+    const response = await apiStreamRequest('/settings/export', { cache: 'no-store', signal: AbortSignal.timeout(30_000) })
+    if (response.headers.get('Content-Type')?.split(';')[0] !== 'application/json') {
+      throw new Error('服务器未返回配置文件')
+    }
+    return response.blob()
+  },
+
   // 获取网关设置
   async getSettings(): Promise<AppSettings> {
     return apiRequest('/settings')

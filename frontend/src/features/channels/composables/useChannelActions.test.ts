@@ -27,13 +27,13 @@ it('公共池按稳定渠道 ID 展示同索引的跨协议流量，下一次快
   const view = dashboard([local])
   const activity = { channelIndex: 0, segments: [], rpm: 1, tpm: 0 }
   vi.spyOn(api, 'getChannelDashboard')
-    .mockResolvedValueOnce({ ...view, recentActivity: [activity], otherPoolActivity: { summary: { ...activity, rpm: 2 } } })
+    .mockResolvedValueOnce({ ...view, recentActivity: [activity], otherPoolActivity: { otherVision: { ...activity, rpm: 2 } } })
     .mockResolvedValueOnce({ ...view, recentActivity: [activity], otherPoolActivity: {} })
   await store.refreshChannels()
   expect(store.poolActivityByID.get('stable')?.rpm).toBe(1)
-  expect(store.poolActivityByID.get('summary')?.rpm).toBe(2)
+  expect(store.poolActivityByID.get('otherVision')?.rpm).toBe(2)
   await store.refreshChannels()
-  expect(store.poolActivityByID.has('summary')).toBe(false)
+  expect(store.poolActivityByID.has('otherVision')).toBe(false)
 })
 
 beforeEach(() => { setActivePinia(createPinia()) })

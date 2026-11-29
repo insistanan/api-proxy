@@ -21,7 +21,7 @@ export function channelSearchResults(protocol: ApiTab, channels: Channel[], pool
     const poolId = channel.poolId || 'default'
     const poolName = pools.find(pool => pool.id === poolId)?.name ?? `未登记分组（${poolId}）`
     const location = channel.builtinProvider ? '免费分组'
-      : channel.excludeFromConversation ? '公用纯图片理解池'
+      : channel.excludeFromConversation ? (channel.visionCapable ? '公用纯图片理解池' : '未参与调度的渠道')
         : channel.status === 'disabled' ? '备用渠道'
           : channel.status === 'deprecated' ? '弃用渠道' : ''
     const models = [...new Set([

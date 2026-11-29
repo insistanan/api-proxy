@@ -58,7 +58,6 @@ func (p *ResponsesProvider) ConvertToProviderRequest(
 		Body:               bodyBytes,
 		ConversationID:     conversationID,
 		ResponseSession:    ResponseSessionForRequest(c),
-		HistoryBoundary:    c.GetBool(upstreamreq.ContextKeyLocalCompaction),
 		CodexDisguise:      c.GetBool(upstreamreq.ContextKeyCodexDisguise),
 		ClaudeCodeDisguise: c.GetBool(upstreamreq.ContextKeyClaudeCodeDisguise),
 	}, upstream, apiKey)
@@ -94,7 +93,7 @@ func (p *ResponsesProvider) buildRequest(input RequestInput, upstream *config.Up
 		model := config.ResolveUpstreamModel(responsesReq.Model, upstream)
 		targetModel = model
 		isStream = converters.ResponsesRequestStream(bodyBytes)
-		historyBoundary := input.HistoryBoundary || responsesRequestStartsNewHistoryBoundary(&responsesReq)
+		historyBoundary := responsesRequestStartsNewHistoryBoundary(&responsesReq)
 		effectiveRequest := responsesReq
 		effectiveBody := bodyBytes
 		if historyBoundary {
@@ -147,7 +146,7 @@ func (p *ResponsesProvider) buildRequest(input RequestInput, upstream *config.Up
 		isStream = responsesReq.Stream
 
 		conversationID := input.ConversationID
-		historyBoundary := input.HistoryBoundary || responsesRequestStartsNewHistoryBoundary(&responsesReq)
+		historyBoundary := responsesRequestStartsNewHistoryBoundary(&responsesReq)
 		effectiveRequest := responsesReq
 		effectiveBody := bodyBytes
 		if historyBoundary {

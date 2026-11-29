@@ -35,8 +35,10 @@ func validateChannelUpdates(updates UpstreamUpdate) error {
 			return err
 		}
 	}
-	if updates.MaxConcurrency != nil && *updates.MaxConcurrency < 1 {
-		return proxyConfigErrorf("最大并发必须是正整数")
+	if updates.MaxConcurrency != nil {
+		if err := validateMaxConcurrency(*updates.MaxConcurrency); err != nil {
+			return proxyConfigErrorf("最大并发必须是正整数")
+		}
 	}
 	if updates.ClientIdentityMode != nil {
 		mode := strings.TrimSpace(*updates.ClientIdentityMode)
@@ -54,9 +56,6 @@ func validateChannelUpdates(updates UpstreamUpdate) error {
 // applyChannelBasicUpdates 应用身份、地址、模型映射与代理等基础字段。
 // 返回 API Keys 变更是否要求重置指标。
 func applyChannelBasicUpdates(upstream *UpstreamConfig, index int, updates UpstreamUpdate, label string) (bool, error) {
-	if updates.Compaction != nil {
-		upstream.Compaction = *updates.Compaction
-	}
 	if updates.MaxBranchConcurrency != nil {
 		upstream.MaxBranchConcurrency = *updates.MaxBranchConcurrency
 	}

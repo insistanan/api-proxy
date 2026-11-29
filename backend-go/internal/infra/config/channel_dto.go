@@ -22,7 +22,6 @@ func ChannelToDTO(up *UpstreamConfig, index int) map[string]interface{} {
 		reasoningEffort = "inherit"
 	}
 	return map[string]interface{}{
-		"compaction":                  up.Compaction,
 		"cacheKeepalive":              up.CacheKeepalive,
 		"cacheKeepalivePaused":        up.CacheKeepalivePaused,
 		"maxConcurrency":              up.MaxConcurrency,

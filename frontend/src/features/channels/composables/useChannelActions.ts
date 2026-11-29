@@ -22,10 +22,10 @@ export function useChannelActions(notify: ToastFn) {
     }
   }
 
-  // 公用图片理解池与文本摘要池跨协议共享，任一协议的渠道修改都可能改变它们。
+  // 公用图片理解池跨协议共享。
   const refreshVisionChannelPool = async () => {
     try {
-      await Promise.all([channelStore.refreshVisionChannels(), channelStore.refreshSummaryChannels()])
+      await channelStore.refreshVisionChannels()
     } catch (error) {
       handleAuthError(error)
     }

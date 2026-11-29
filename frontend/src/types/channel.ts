@@ -66,18 +66,7 @@ export interface ChannelMetrics {
   }
 }
 
-export interface CompactionConfig {
-  summaryPool: boolean
-  summaryCapable: boolean
-  summaryModel: string
-  detectClientPrompts: boolean
-  nativeSourceModel: string
-  nativeModel: string
-  nativeCompatibilityConfirmed: boolean
-}
-
 export interface Channel {
-  compaction?: CompactionConfig
   cacheKeepalive?: CacheKeepaliveConfig
   cacheKeepalivePaused?: boolean
   builtinProvider?: 'kilo'
@@ -125,7 +114,7 @@ export interface Channel {
   latencyTestTime?: number // 延迟测试时间戳（用于 5 分钟后自动清除显示）
   lowQuality?: boolean // 低质量渠道标记：启用后强制本地估算 token，偏差>5%时使用本地值
   visionCapable?: boolean // 渠道是否原生支持图片理解
-  excludeFromConversation?: boolean // 不参与常规对话调度，仅作为图片理解渠道使用
+  excludeFromConversation?: boolean // 不参与常规对话调度
   disablePromptCacheKey?: boolean // 不向上游发送 prompt_cache_key
   reasoningOutputMode?: 'preserve' | 'hide' // Messages→Chat：默认保留思考
   reasoningEffort?: 'inherit' | 'auto' | 'none' | 'low' | 'high' | 'xhigh' | 'max' // inherit 跟随请求；auto 不传思考控制

@@ -176,42 +176,15 @@
     </div>
   </section>
 
-  <section v-if="isConversationProtocol(channelType)" class="vision-pool-section">
-    <header class="vision-pool-header">
-      <div class="flex items-center gap-2">
-        <span class="text-sm font-medium">文本摘要池</span>
-        <UiBadge size="x-small">{{ summaryChannels.length }}</UiBadge>
-      </div>
-      <div class="flex items-center gap-2">
-        <span class="section-inline-label">跨协议共享 · 独立摘要</span>
-        <UiButton
-          icon="mdi-plus"
-          size="x-small"
-          color="primary"
-          variant="tonal"
-          title="添加文本摘要渠道"
-          aria-label="添加文本摘要渠道"
-          @click="emit('addPresetChannel', 'summary')"
-        />
-      </div>
-    </header>
+  <section v-if="excludedChannels.length" class="vision-pool-section">
+    <header class="vision-pool-header"><span class="text-sm font-medium">未参与调度的渠道</span></header>
     <div class="vision-channel-list">
-      <div v-for="channel in summaryChannels" :id="channel.id && !channel.visionCapable ? channelAnchorId(channel.kind ?? channelType, channel.id) : undefined" :key="`${channel.kind ?? channelType}-${channel.index}`" class="vision-channel-row" tabindex="-1">
-        <button v-if="canToggleVisionStatus(channel)" type="button" class="vision-status-toggle" :aria-label="`切换 ${channel.name} 状态`" @click="emit('toggleVisionStatus', channel)">
-          <ChannelStatusBadge :status="channel.status || 'active'" />
-        </button>
-        <ChannelStatusBadge v-else :status="channel.status || 'active'" />
-        <button type="button" class="font-medium truncate" @click="emit('edit', channel)">{{ channel.name }}</button>
-        <UiBadge v-if="channel.kind && channel.kind !== props.channelType" size="x-small" variant="text">
-          {{ protocolLabel(channel.kind) }}
-        </UiBadge>
-        <span class="text-xs text-muted-foreground">{{ channelServiceLabel(channel.kind ?? props.channelType, channel.serviceType) }}</span>
-        <span class="text-xs text-muted-foreground truncate">{{ channel.compaction?.summaryModel }}</span>
-        <PoolChannelActivity :activity="channel.id ? channelStore.poolActivityByID.get(channel.id) : undefined" />
+      <div v-for="channel in excludedChannels" :id="channel.id ? channelAnchorId(channelType, channel.id) : undefined" :key="channel.index" class="vision-channel-row" tabindex="-1">
+        <ChannelStatusBadge :status="channel.status || 'active'" />
+        <span class="font-medium truncate">{{ channel.name }}</span>
         <UiButton size="x-small" variant="text" @click="emit('edit', channel)">配置</UiButton>
-        <UiButton size="x-small" color="error" variant="text" @click="emit('delete', channel.index, channel.kind)">删除</UiButton>
+        <UiButton size="x-small" color="error" variant="text" @click="emit('delete', channel.index, channelType)">删除</UiButton>
       </div>
-      <EmptyState v-if="summaryChannels.length === 0" variant="inline" icon="mdi-chat-outline" title="暂无文本摘要渠道" description="点击右上角 + 新建，或在渠道的上下文压缩设置中加入摘要池并指定模型。" />
     </div>
   </section>
 
@@ -270,9 +243,8 @@ import ConfirmDialog from '@/shared/components/overlay/ConfirmDialog.vue'
 const props = defineProps<{
   channels: Channel[]
   channelType: ApiTab
-  // 四个会话协议共享的公用纯图片理解池与文本摘要池；渠道自带所属协议。
+  // 四个会话协议共享的公用纯图片理解池；渠道自带所属协议。
   sharedVisionChannels?: VisionChannel[]
-  sharedSummaryChannels?: VisionChannel[]
 }>()
 const emit = defineEmits<{
   addChannel: [poolId: string]
@@ -383,12 +355,9 @@ const visionChannels = computed(() => {
   const source = props.sharedVisionChannels ?? props.channels.filter(channel => channel.excludeFromConversation && channel.visionCapable)
   return source.filter(channel => channel.status !== 'deleted')
 })
-const summaryChannels = computed(() => {
-  const source = props.sharedSummaryChannels ?? props.channels
-    .filter(channel => channel.excludeFromConversation && channel.compaction?.summaryCapable)
-    .sort((a, b) => (a.priority ?? 0) - (b.priority ?? 0))
-  return source.filter(channel => channel.status !== 'deleted')
-})
+const excludedChannels = computed(() => props.channels.filter(channel =>
+  channel.excludeFromConversation && !channel.visionCapable && channel.status !== 'deleted'
+))
 const protocolLabel = (kind?: ApiTab) => (kind ? API_TAB_LABELS[kind] : '')
 const canToggleVisionStatus = (channel: Channel) => ['active', 'suspended'].includes(channel.status || 'active')
 const deletePoolMessage = computed(() => {

@@ -35,7 +35,7 @@ func validateConcurrency(candidate *Config) error {
 			if GetChannelStatus(&upstream) == ChannelStatusDeleted {
 				continue
 			}
-			if upstream.MaxConcurrency < 1 {
+			if err := validateMaxConcurrency(upstream.MaxConcurrency); err != nil {
 				return fmt.Errorf("渠道 %q 的最大并发必须是正整数", upstream.Name)
 			}
 			if err := validateBranchConcurrency(upstream.BranchConcurrencyLimit()); err != nil {
@@ -47,6 +47,15 @@ func validateConcurrency(candidate *Config) error {
 				return fmt.Errorf("渠道 %q 的客户端身份模式无效", upstream.Name)
 			}
 		}
+	}
+	return nil
+}
+
+// validateMaxConcurrency 是 maxConcurrency 正整数规则的唯一出处；
+// 解码、更新与整包校验都调用它，避免三处各写一份判断。
+func validateMaxConcurrency(value int) error {
+	if value < 1 {
+		return fmt.Errorf("maxConcurrency 必须是正整数")
 	}
 	return nil
 }

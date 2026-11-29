@@ -102,6 +102,7 @@ func cacheKeepaliveConfigChanged(previous, candidate Config) bool {
 				list[i].PromotionCount = 0
 				list[i].PromotionUntil = nil
 				list[i].HistoricalAPIKeys = nil
+				list[i].retiredOptions = ""
 			}
 			*set.upstreams = list
 		}
@@ -138,6 +139,7 @@ func (cm *ConfigManager) CacheKeepaliveTargetDigest(kind, id string, startedAt t
 			}
 			upstream.PromotionCount, upstream.PromotionUntil, upstream.HistoricalAPIKeys = 0, nil, nil
 			upstream.Priority = 0
+			upstream.retiredOptions = ""
 			data, err := json.Marshal(struct {
 				Upstream                    UpstreamConfig
 				Safety                      ContentSafetyConfig

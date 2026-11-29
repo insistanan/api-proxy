@@ -17,6 +17,20 @@ import (
 	"insistanan/api-proxy/internal/storage/atomicfile"
 )
 
+// ExportConfig 仅通过管理鉴权入口提供完整配置，含还原所需的渠道凭据。
+func ExportConfig(cfgManager *config.ConfigManager) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		c.Header("Cache-Control", "no-store")
+		data, err := cfgManager.ExportConfig()
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("导出配置失败: %v", err)})
+			return
+		}
+		c.Header("Content-Disposition", `attachment; filename="config.json"`)
+		c.Data(http.StatusOK, "application/json; charset=utf-8", data)
+	}
+}
+
 // GetSettings 获取可由管理界面维护的全局设置。
 func GetSettings(cfgManager *config.ConfigManager) gin.HandlerFunc {
 	return func(c *gin.Context) {

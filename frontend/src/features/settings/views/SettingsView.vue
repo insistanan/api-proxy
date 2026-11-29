@@ -21,6 +21,17 @@
           <h2 id="appearance-title" class="mb-5 text-lg font-semibold">外观</h2>
           <ThemePanel />
         </section>
+        <section v-else-if="activeSection === 'export'" aria-labelledby="export-title">
+          <h2 id="export-title" class="mb-5 text-lg font-semibold">导出配置</h2>
+          <p>下载网关当前生效的配置，包含所有渠道、分组和全局设置。页面上未保存的修改不会导出。</p>
+          <p class="mt-2 text-sm text-muted-foreground">将下载的 <code>config.json</code> 替换到程序运行目录下的 <code>.config/config.json</code> 即可。文件包含渠道密钥，请妥善保管。</p>
+          <UiAlert v-if="exportNotice" :type="exportNotice.type" variant="tonal" density="compact" class="mt-5">
+            {{ exportNotice.message }}
+          </UiAlert>
+          <div class="settings-actions">
+            <UiButton color="primary" prepend-icon="mdi-download" :loading="exporting" @click="downloadConfig">下载 config.json</UiButton>
+          </div>
+        </section>
         <template v-else>
         <UiAlert v-if="loadError" type="error" variant="tonal" density="compact" class="mb-5">
           {{ loadError }}
@@ -545,7 +556,8 @@ const settingsSections: Array<{ key: SettingsSection; label: string; icon: strin
   { key: 'content-safety', label: '内容安全', icon: 'mdi-shield-alert' },
   { key: 'disguise', label: '客户端伪装', icon: 'mdi-incognito' },
   { key: 'prompts', label: '通用提示词', icon: 'mdi-text' },
-  { key: 'extensions', label: '技能与 MCP', icon: 'mdi-puzzle-outline' }
+  { key: 'extensions', label: '技能与 MCP', icon: 'mdi-puzzle-outline' },
+  { key: 'export', label: '导出配置', icon: 'mdi-download' }
 ]
 const route = useRoute()
 const router = useRouter()
@@ -580,6 +592,33 @@ const savedProxyEnabled = ref(false)
 const contentSafety = ref<ContentSafetySettings>(defaultContentSafety())
 const savedContentSafety = ref('')
 const notice = ref<Notice>(null)
+const exporting = ref(false)
+const exportNotice = ref<Notice>(null)
+
+async function downloadConfig() {
+  if (exporting.value) return
+  exporting.value = true
+  exportNotice.value = null
+  try {
+    const blob = await api.exportConfig()
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    try {
+      link.href = url
+      link.download = 'config.json'
+      document.body.appendChild(link)
+      link.click()
+      exportNotice.value = { type: 'success', message: '已发起浏览器下载。' }
+    } finally {
+      link.remove()
+      window.setTimeout(() => URL.revokeObjectURL(url), 0)
+    }
+  } catch (error) {
+    exportNotice.value = { type: 'error', message: '导出失败：' + (error instanceof Error ? error.message : String(error)) }
+  } finally {
+    exporting.value = false
+  }
+}
 const legacyWordFilterEnabled = ref(false)
 const advancedSafetyActive = computed(() => contentSafety.value.whitelist.enabled || contentSafety.value.customRules.enabled ||
   (contentSafety.value.allowlist.enabled && contentSafety.value.allowlist.entries.some(entry => !['127.0.0.1', 'localhost', '0.0.0.0', '::1'].includes(entry))))
@@ -608,6 +647,7 @@ const networkDirty = computed(() =>
 const contentSafetyDirty = computed(() => JSON.stringify(contentSafety.value) !== savedContentSafety.value)
 const dirtySections = computed<Record<SettingsSection, boolean>>(() => ({
   appearance: false,
+  export: false,
   network: networkDirty.value,
   gateway: gatewayEditor.gatewayDirty.value,
   'content-safety': contentSafetyDirty.value,

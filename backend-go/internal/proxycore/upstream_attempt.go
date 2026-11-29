@@ -23,8 +23,9 @@ type BuildRequestFunc func(c *gin.Context, upstreamCopy *config.UpstreamConfig, 
 // DeprioritizeKeyFunc 对 quota 相关失败的 key 做降级（实现可选择是否记录日志）
 type DeprioritizeKeyFunc func(apiKey string)
 
-// HandleSuccessFunc 处理成功响应（负责写回客户端），并返回 usage（可为 nil）
-// 注意：实现方需要自行关闭 resp.Body（与现有 handlers 保持一致）。
+// HandleSuccessFunc 处理成功响应（负责写回客户端），并返回 usage（可为 nil）。
+// resp.Body 的所有权在调用方：回调返回后由上游尝试统一关闭（upstream_attempt_response.go），
+// 实现方只消费响应，不要再关一次；需要提前中断读取时按流式取消路径处理。
 type HandleSuccessFunc func(c *gin.Context, resp *http.Response, upstreamCopy *config.UpstreamConfig, apiKey string) (*types.Usage, error)
 
 // UpstreamAttempt 聚合一次上游故障转移所需的依赖、目标和协议回调。

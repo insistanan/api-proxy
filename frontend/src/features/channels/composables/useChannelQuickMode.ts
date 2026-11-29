@@ -116,11 +116,10 @@ export function useChannelQuickMode(deps: UseChannelQuickModeDeps) {
     return detectedServiceType.value || getDefaultServiceTypeValue()
   })
 
-  // 快速模式表单验证：公用辅助池渠道不依赖常规分组加载，避免分组异常挡住快速创建。
+  // 快速模式表单验证：公用图片理解渠道不依赖常规分组加载，避免分组异常挡住快速创建。
   const isQuickFormValid = computed(() => {
     const poolReady = !!props.draftPreset || (!poolsLoading.value && !poolLoadError.value)
-    const summaryValid = props.draftPreset !== 'summary' || form.compaction.summaryModel.trim().length > 0
-    return poolReady && detectedBaseUrls.value.length > 0 && detectedApiKeys.value.length > 0 && isImagesProtocolValid.value && summaryValid && (
+    return poolReady && detectedBaseUrls.value.length > 0 && detectedApiKeys.value.length > 0 && isImagesProtocolValid.value && (
       props.channelType !== 'images' || !validateImagesOutputSettings(form)
     )
   })
@@ -131,7 +130,6 @@ export function useChannelQuickMode(deps: UseChannelQuickModeDeps) {
     if (!isQuickFormValid.value) return
 
     const isVisionPreset = props.draftPreset === 'vision'
-    const isSummaryPreset = props.draftPreset === 'summary'
     const channelData = {
       maxConcurrency: 5,
       maxBranchConcurrency: DEFAULT_BRANCH_CONCURRENCY,
@@ -149,24 +147,16 @@ export function useChannelQuickMode(deps: UseChannelQuickModeDeps) {
       modelMapping: {},
       defaultModel: '',
       poolId: form.poolId,
-      visionCapable: isVisionPreset ? true : isSummaryPreset ? false : props.channelType === 'responses',
-      excludeFromConversation: isVisionPreset || isSummaryPreset,
+      visionCapable: isVisionPreset || props.channelType === 'responses',
+      excludeFromConversation: isVisionPreset,
       visionLayerEnabled: false,
       disablePromptCacheKey: false,
       proxyMode: 'direct' as const,
-      proxyUrl: '',
-      ...(isSummaryPreset ? {
-        compaction: {
-          ...form.compaction,
-          summaryCapable: true,
-          summaryPool: false,
-          summaryModel: form.compaction.summaryModel.trim()
-        }
-      } : {})
+      proxyUrl: ''
     }
 
-    // 公用辅助池渠道不参与常规对话促销；常规渠道继续沿用快速创建后的促销设置。
-    emit('save', channelData, { isQuickAdd: !isVisionPreset && !isSummaryPreset })
+    // 公用图片理解渠道不参与常规对话促销；常规渠道继续沿用快速创建后的促销设置。
+    emit('save', channelData, { isQuickAdd: !isVisionPreset })
   }
 
   // 选择渠道商预设：把端点与身份写进草稿，并同步快速输入内容。

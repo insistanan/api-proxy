@@ -66,7 +66,10 @@ func (u UpstreamConfig) MarshalJSON() ([]byte, error) {
 	}
 	type plain UpstreamConfig
 	u.MaxBranchConcurrency = u.BranchConcurrencyLimit()
-	return json.Marshal(plain(u))
+	return json.Marshal(struct {
+		plain
+		Retired json.RawMessage `json:"compaction,omitempty"`
+	}{plain(u), json.RawMessage(u.retiredOptions)})
 }
 
 func (cm *ConfigManager) EnsureFreeChannels() error {

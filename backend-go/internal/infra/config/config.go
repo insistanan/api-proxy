@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/json"
 	"fmt"
 	"insistanan/api-proxy/internal/protocol/codec"
 	"log"
@@ -18,7 +19,6 @@ import (
 
 // UpstreamConfig 上游配置
 type UpstreamConfig struct {
-	Compaction           CompactionConfig     `json:"compaction,omitempty"`
 	CacheKeepalive       CacheKeepaliveConfig `json:"cacheKeepalive,omitempty"`
 	CacheKeepalivePaused bool                 `json:"cacheKeepalivePaused,omitempty"`
 	BuiltinProvider      string               `json:"builtinProvider,omitempty"`
@@ -29,6 +29,7 @@ type UpstreamConfig struct {
 	EffectiveConcurrency []EffectiveConcurrencyLimit `json:"-"`                            // 仅管理接口输出
 	ClientIdentityMode   string                      `json:"clientIdentityMode,omitempty"` // inherit、api、claude-code、codex；compatibility 为遗留值
 	upstreamProtocol     string                      // 实际上游协议，Images 的 openai 与 Chat 区分
+	retiredOptions       string                      // 普通保存保留的旧字段，不参与调度或导出。
 
 	// noClientIdentity 表示渠道所属协议池不支持客户端伪装（Gemini / Chat / Images / Embeddings / Decisions），
 	// 由 publishConfigLocked 在发布快照时设置；只有 Messages / Responses 渠道保留伪装能力。
@@ -76,7 +77,7 @@ type UpstreamConfig struct {
 	PromotionCount          int        `json:"promotionCount,omitempty"`          // 促销期剩余请求次数，每次成功请求递减，到0自动清除
 	LowQuality              bool       `json:"lowQuality,omitempty"`              // 低质量渠道标记：启用后强制本地估算 token，偏差>5%时使用本地值
 	VisionCapable           bool       `json:"visionCapable"`                     // 渠道是否原生支持图片理解，可直接接收图片，也可被图片理解层调用
-	ExcludeFromConversation bool       `json:"excludeFromConversation,omitempty"` // 不参与常规对话调度，仅可作为图片理解渠道使用
+	ExcludeFromConversation bool       `json:"excludeFromConversation,omitempty"` // 不参与常规对话调度
 	VisionLayerEnabled      bool       `json:"visionLayerEnabled,omitempty"`      // 是否为不支持图片的当前渠道指定优先图片理解渠道
 	VisionLayerChannelID    string     `json:"visionLayerChannelId,omitempty"`    // 优先调用的稳定渠道标识；未启用时自动使用公共图片理解池
 	VisionLayerModel        string     `json:"visionLayerModel,omitempty"`        // 可选：覆盖透传给图片理解渠道的模型名
@@ -100,16 +101,23 @@ type UpstreamConfig struct {
 func (u *UpstreamConfig) UnmarshalJSON(data []byte) error {
 	type upstreamConfigAlias UpstreamConfig
 	alias := upstreamConfigAlias{MaxConcurrency: upstreamcontrol.DefaultConcurrency, MaxBranchConcurrency: DefaultBranchConcurrency}
-	if err := decodeStrictConfigJSON(data, &alias); err != nil {
+	fields := struct {
+		*upstreamConfigAlias
+		Retired json.RawMessage `json:"compaction"`
+	}{upstreamConfigAlias: &alias}
+	if err := decodeStrictConfigJSON(data, &fields); err != nil {
 		return err
 	}
 	if err := validateExplicitBranchConcurrency(data); err != nil {
 		return err
 	}
-	if alias.MaxConcurrency < 1 && alias.Status != ChannelStatusDeleted {
-		return fmt.Errorf("maxConcurrency 必须是正整数")
+	if alias.Status != ChannelStatusDeleted {
+		if err := validateMaxConcurrency(alias.MaxConcurrency); err != nil {
+			return err
+		}
 	}
 	*u = UpstreamConfig(alias)
+	u.retiredOptions = string(fields.Retired)
 	return ValidateReasoningOptions(u)
 }
 
@@ -133,7 +141,6 @@ func ValidateReasoningOptions(upstream *UpstreamConfig) error {
 
 // UpstreamUpdate 用于部分更新 UpstreamConfig
 type UpstreamUpdate struct {
-	Compaction           *CompactionConfig     `json:"compaction"`
 	ExpectedChannelID    *string               `json:"expectedChannelId,omitempty"`
 	MaxBranchConcurrency *int                  `json:"maxBranchConcurrency,omitempty"`
 	CacheKeepalive       *CacheKeepaliveConfig `json:"cacheKeepalive"`

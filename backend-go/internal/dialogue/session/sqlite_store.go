@@ -94,11 +94,7 @@ func (s *sqliteStore) initSchema() error {
 		return err
 	}
 
-	_, err := s.db.Exec(`CREATE TABLE IF NOT EXISTS response_compactions (
-		id TEXT PRIMARY KEY, session_id TEXT NOT NULL, scope TEXT NOT NULL, items_json TEXT NOT NULL,
-		FOREIGN KEY(session_id) REFERENCES response_sessions(id) ON DELETE CASCADE
-	)`)
-	return err
+	return nil
 }
 
 const sessionColumns = `rs.id, rs.conversation_id, rs.messages_json, rs.last_response_id,

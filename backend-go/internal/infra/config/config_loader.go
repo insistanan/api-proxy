@@ -644,6 +644,19 @@ func validateUpstreamKeys(upstreams []UpstreamConfig, label string) bool {
 	return changed
 }
 
+// ExportConfig 生成可替换配置文件的快照，不触发落盘、归一化或历史 Key 同步。
+func (cm *ConfigManager) ExportConfig() ([]byte, error) {
+	snapshot := cm.GetConfig()
+	snapshot.CurrentUpstream, snapshot.CurrentResponsesUpstream = 0, 0
+	clearRuntimePromotions(&snapshot)
+	for _, set := range snapshot.channelSets() {
+		for index := range *set.upstreams {
+			(*set.upstreams)[index].retiredOptions = ""
+		}
+	}
+	return json.MarshalIndent(snapshot, "", "  ")
+}
+
 // saveConfigLocked 提交配置变更（R3 唯一提交入口，调用方必须已持锁）。
 // 顺序：序列化候选 → 备份旧文件 → 原子替换（提交点）→ 发布新快照。
 //   - 提交点前失败：原文件保持原样，当前快照不变，返回普通错误（未提交）；

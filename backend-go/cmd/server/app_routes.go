@@ -100,6 +100,7 @@ func (a *app) setupAdminAPI(apiGroup *gin.RouterGroup) {
 	// 管理界面设置
 	apiGroup.GET("/settings/fuzzy-mode", adminsettings.GetFuzzyMode(a.cfgManager))
 	apiGroup.PUT("/settings/fuzzy-mode", adminsettings.SetFuzzyMode(a.cfgManager))
+	apiGroup.GET("/settings/export", adminsettings.ExportConfig(a.cfgManager))
 	apiGroup.GET("/settings", adminsettings.GetSettings(a.cfgManager))
 	apiGroup.PUT("/settings", adminsettings.UpdateSettings(a.cfgManager, a.skillsAPI, a.mcpAPI))
 	apiGroup.POST("/upstream/models", channels.DiscoverUpstreamModels(a.cfgManager))
@@ -176,9 +177,8 @@ func (a *app) setupChannelAdminAPI(apiGroup *gin.RouterGroup) {
 		LogStoreByKind: a.channelScheduler.GetChannelLogStore,
 	}
 
-	// 四个会话协议共享的公用图片理解池与文本摘要池，带每条渠道自身的 kind。
+	// 四个会话协议共享的公用图片理解池，带每条渠道自身的 kind。
 	apiGroup.GET("/vision-channels", channels.GetVisionChannels(a.cfgManager))
-	apiGroup.GET("/summary-channels", channels.GetSummaryChannels(a.cfgManager))
 
 	for _, kind := range scheduler.ChannelKinds() {
 		opts := channels.ChannelRouteOptions{

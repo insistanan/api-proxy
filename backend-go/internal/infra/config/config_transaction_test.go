@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
 	"insistanan/api-proxy/internal/orchestration/upstreamcontrol"
 )
 
@@ -48,6 +49,52 @@ func blockTransactionBackup(t *testing.T, cm *ConfigManager) {
 }
 
 var allChannelKinds = []string{"messages", "responses", "gemini", "chat", "images", "embeddings", "decisions"}
+
+func TestExportConfigRoundTripPreservesSavedSettings(t *testing.T) {
+	cm := newTransactionTestManager(t, "messages")
+	settings := cm.GetSettings()
+	settings.Network = NetworkSettings{UpstreamProxyEnabled: true, UpstreamProxyURL: "http://127.0.0.1:7897"}
+	require.NoError(t, cm.UpdateSettings(settings))
+
+	original, err := os.ReadFile(cm.configFile)
+	require.NoError(t, err)
+	var source map[string]any
+	require.NoError(t, json.Unmarshal(original, &source))
+	channel := source["upstream"].([]any)[0].(map[string]any)
+	channel["compaction"] = map[string]any{"obsolete": true}
+	channel["excludeFromConversation"] = true
+	channel["visionCapable"] = false
+	legacy, err := json.Marshal(source)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(cm.configFile, legacy, 0600))
+	require.NoError(t, cm.loadConfig())
+
+	// 用户保存其他设置仍保留原文件的旧字段，只有主动下载的文件跳过它。
+	require.NoError(t, cm.SaveConfig())
+	before, err := os.ReadFile(cm.configFile)
+	require.NoError(t, err)
+	source = nil
+	require.NoError(t, json.Unmarshal(before, &source))
+	channel = source["upstream"].([]any)[0].(map[string]any)
+	require.Contains(t, channel, "compaction")
+	delete(channel, "compaction")
+	want, err := json.Marshal(source)
+	require.NoError(t, err)
+
+	exported, err := cm.ExportConfig()
+	require.NoError(t, err)
+	require.JSONEq(t, string(want), string(exported))
+	after, err := os.ReadFile(cm.configFile)
+	require.NoError(t, err)
+	require.Equal(t, before, after)
+	reloaded, _, err := cm.prepareCandidate(exported)
+	require.NoError(t, err)
+	require.Equal(t, settings.Network, reloaded.Settings.Network)
+	require.Equal(t, []string{"k1", "k2"}, reloaded.Upstream[0].APIKeys)
+	require.Equal(t, ChannelStatusActive, reloaded.Upstream[0].Status)
+	require.True(t, reloaded.Upstream[0].ExcludeFromConversation)
+	require.False(t, reloaded.Upstream[0].VisionCapable)
+}
 
 func TestSettingsPatchPreservesConcurrentCategories(t *testing.T) {
 	cm := newTransactionTestManager(t, "messages")

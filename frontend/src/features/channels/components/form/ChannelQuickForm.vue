@@ -14,11 +14,9 @@
 
   <p class="quick-form-note">
     {{
-      draftPreset === 'summary'
-        ? '已加入跨协议共享文本摘要池并退出常规对话调度；粘贴地址和密钥后即可下拉拉取摘要模型。'
-        : draftPreset === 'vision'
-          ? '已加入跨协议共享图片理解池并退出常规对话调度；需要独立代理或更多设置可切到详细配置。'
-          : '需要模型映射或独立代理时，请切换到详细配置并在那里保存。'
+      draftPreset === 'vision'
+        ? '已加入跨协议共享图片理解池并退出常规对话调度；需要独立代理或更多设置可切到详细配置。'
+        : '需要模型映射或独立代理时，请切换到详细配置并在那里保存。'
     }}
   </p>
 
@@ -62,28 +60,6 @@
       variant="outlined"
       density="comfortable"
     />
-  </div>
-
-  <!-- 文本摘要池快速模式：粘贴连接信息后可直接拉取或填写摘要模型 -->
-  <div v-if="draftPreset === 'summary'" class="mt-4">
-    <UiSelect
-      v-model="form.compaction.summaryModel"
-      searchable
-      creatable
-      label="摘要模型 *"
-      placeholder="粘贴地址和密钥后点击拉取，或直接输入模型 ID"
-      :items="targetModelOptions"
-      item-title="title"
-      item-value="value"
-      :return-object="false"
-      :loading="fetchingModels"
-      variant="outlined"
-      density="comfortable"
-      required
-      @focus="handleFetchModels('')"
-      @update:menu="(open: boolean) => { if (open) handleFetchModels('') }"
-    />
-    <div v-if="fetchModelsError" class="text-destructive text-xs mt-1" role="alert">{{ fetchModelsError }}</div>
   </div>
 
   <!-- 检测状态提示 -->

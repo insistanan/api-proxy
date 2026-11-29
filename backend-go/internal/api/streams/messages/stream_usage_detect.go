@@ -61,149 +61,89 @@ func CheckEventUsageStatus(event string, enableLog bool) (bool, bool, bool, Coll
 
 // CheckEventUsageStatusFromData 检测已解析事件中是否包含 usage 字段。
 func CheckEventUsageStatusFromData(data map[string]interface{}, enableLog bool) (bool, bool, bool, CollectedUsageData) {
-	if data == nil {
-		return false, false, false, CollectedUsageData{}
-	}
-
-	// 检查顶层 usage 字段
-	if hasUsage, needInputPatch, needOutputPatch := checkUsageFieldsWithPatch(data["usage"]); hasUsage {
-		var usageData CollectedUsageData
-		if usage, ok := data["usage"].(map[string]interface{}); ok {
-			if enableLog {
-				logUsageDetection("顶层usage", usage, needInputPatch || needOutputPatch)
-			}
-			usageData = extractUsageFromMap(usage)
+	for _, object := range tokenusage.UsageObjectsInEvent(data) {
+		hasUsage, needInputPatch, needOutputPatch := checkUsageFieldsWithPatch(object.Object)
+		if !hasUsage {
+			continue
 		}
-		return true, needInputPatch, needOutputPatch, usageData
-	}
-
-	// 检查 message.usage
-	if msg, ok := data["message"].(map[string]interface{}); ok {
-		if hasUsage, needInputPatch, needOutputPatch := checkUsageFieldsWithPatch(msg["usage"]); hasUsage {
-			var usageData CollectedUsageData
-			if usage, ok := msg["usage"].(map[string]interface{}); ok {
-				if enableLog {
-					logUsageDetection("message.usage", usage, needInputPatch || needOutputPatch)
-				}
-				usageData = extractUsageFromMap(usage)
-			}
-			return true, needInputPatch, needOutputPatch, usageData
+		if enableLog {
+			logUsageDetection(object.Location, object.Object, needInputPatch || needOutputPatch)
 		}
+		return true, needInputPatch, needOutputPatch, extractUsageFromMap(object.Object)
 	}
-
 	return false, false, false, CollectedUsageData{}
 }
 
-// checkUsageFieldsWithPatch 检查 usage 对象是否包含 token 字段
-func checkUsageFieldsWithPatch(usage interface{}) (bool, bool, bool) {
-	if u, ok := usage.(map[string]interface{}); ok {
-		if iterations, ok := u["iterations"].([]interface{}); ok && len(iterations) > 0 {
-			return true, false, false
-		}
-		inputTokens, hasInput := u["input_tokens"]
-		outputTokens, hasOutput := u["output_tokens"]
-		if hasInput || hasOutput {
-			needInputPatch := false
-			needOutputPatch := false
+// checkUsageFieldsWithPatch 检查 usage 对象是否包含 token 字段。
+func checkUsageFieldsWithPatch(usage map[string]interface{}) (bool, bool, bool) {
+	if iterations, ok := usage[tokenusage.FieldIterations].([]interface{}); ok && len(iterations) > 0 {
+		return true, false, false
+	}
+	inputTokens, hasInput := usage[tokenusage.FieldInputTokens]
+	outputTokens, hasOutput := usage[tokenusage.FieldOutputTokens]
+	if !hasInput && !hasOutput {
+		return false, false, false
+	}
 
-			cacheCreation := usageTokenValue(u, "cache_creation_input_tokens")
-			cacheCreation5m := usageTokenValue(u, "cache_creation_5m_input_tokens")
-			cacheCreation1h := usageTokenValue(u, "cache_creation_1h_input_tokens")
-			cacheRead := usageTokenValue(u, "cache_read_input_tokens")
-			if cacheRead <= 0 {
-				cacheRead = int(nestedCachedTokens(u["input_tokens_details"]))
-			}
-			if cacheRead <= 0 {
-				cacheRead = int(nestedCachedTokens(u["prompt_tokens_details"]))
-			}
-			hasCacheTokens := tokenusage.AnthropicCachedInputTokens(
-				cacheRead,
-				cacheCreation,
-				cacheCreation5m,
-				cacheCreation1h,
-			) > 0
+	needInputPatch := false
+	needOutputPatch := false
 
-			if hasInput {
-				if inputTokens == nil {
-					// input_tokens 为 nil 时需要修补
-					needInputPatch = true
-				} else if v, ok := inputTokens.(float64); ok && v <= 1 && !hasCacheTokens {
-					needInputPatch = true
-				}
-			}
-			if hasOutput {
-				if v, ok := outputTokens.(float64); ok && v <= 1 {
-					needOutputPatch = true
-				}
-			}
-			return true, needInputPatch, needOutputPatch
+	cacheRead := tokenusage.TokenValue(usage, tokenusage.FieldCacheRead)
+	if cacheRead <= 0 {
+		cacheRead = tokenusage.CachedTokens(usage)
+	}
+	hasCacheTokens := tokenusage.AnthropicCachedInputTokens(
+		cacheRead,
+		tokenusage.TokenValue(usage, tokenusage.FieldCacheCreation),
+		tokenusage.TokenValue(usage, tokenusage.FieldCacheCreation5m),
+		tokenusage.TokenValue(usage, tokenusage.FieldCacheCreation1h),
+	) > 0
+
+	if hasInput {
+		if inputTokens == nil {
+			// input_tokens 为 nil 时需要修补
+			needInputPatch = true
+		} else if v, ok := inputTokens.(float64); ok && v <= 1 && !hasCacheTokens {
+			needInputPatch = true
 		}
 	}
-	return false, false, false
+	if hasOutput {
+		if v, ok := outputTokens.(float64); ok && v <= 1 {
+			needOutputPatch = true
+		}
+	}
+	return true, needInputPatch, needOutputPatch
 }
 
 // extractUsageFromMap 从 usage map 中提取 token 数据
 func extractUsageFromMap(usage map[string]interface{}) CollectedUsageData {
 	var data CollectedUsageData
-	if iterations, ok := usage["iterations"].([]interface{}); ok {
+	if iterations, ok := usage[tokenusage.FieldIterations].([]interface{}); ok {
 		for _, raw := range iterations {
 			if item, ok := raw.(map[string]interface{}); ok {
 				data.Iterations = append(data.Iterations, types.UsageIteration{Usage: types.Usage{
-					InputTokens: usageTokenValue(item, "input_tokens"), OutputTokens: usageTokenValue(item, "output_tokens"),
-					CacheReadInputTokens: usageTokenValue(item, "cache_read_input_tokens"), CacheCreationInputTokens: usageTokenValue(item, "cache_creation_input_tokens"),
-					CacheCreation5mInputTokens: usageTokenValue(item, "cache_creation_5m_input_tokens"), CacheCreation1hInputTokens: usageTokenValue(item, "cache_creation_1h_input_tokens"),
+					InputTokens: tokenusage.TokenValue(item, tokenusage.FieldInputTokens), OutputTokens: tokenusage.TokenValue(item, tokenusage.FieldOutputTokens),
+					CacheReadInputTokens: tokenusage.TokenValue(item, tokenusage.FieldCacheRead), CacheCreationInputTokens: tokenusage.TokenValue(item, tokenusage.FieldCacheCreation),
+					CacheCreation5mInputTokens: tokenusage.TokenValue(item, tokenusage.FieldCacheCreation5m), CacheCreation1hInputTokens: tokenusage.TokenValue(item, tokenusage.FieldCacheCreation1h),
 				}})
 			}
 		}
 	}
 
-	data.InputTokens = usageTokenValue(usage, "input_tokens")
-	data.OutputTokens = usageTokenValue(usage, "output_tokens")
-	data.CacheCreationInputTokens = usageTokenValue(usage, "cache_creation_input_tokens")
-	data.CacheReadInputTokens = usageTokenValue(usage, "cache_read_input_tokens")
+	data.InputTokens = tokenusage.TokenValue(usage, tokenusage.FieldInputTokens)
+	data.OutputTokens = tokenusage.TokenValue(usage, tokenusage.FieldOutputTokens)
+	data.CacheCreationInputTokens = tokenusage.TokenValue(usage, tokenusage.FieldCacheCreation)
+	data.CacheReadInputTokens = tokenusage.TokenValue(usage, tokenusage.FieldCacheRead)
 	if data.CacheReadInputTokens == 0 {
-		if cached := nestedCachedTokens(usage["input_tokens_details"]); cached > 0 {
-			data.CacheReadInputTokens = int(cached)
-		}
-	}
-	if data.CacheReadInputTokens == 0 {
-		if cached := nestedCachedTokens(usage["prompt_tokens_details"]); cached > 0 {
-			data.CacheReadInputTokens = int(cached)
-		}
+		data.CacheReadInputTokens = tokenusage.CachedTokens(usage)
 	}
 
-	data.CacheCreation5mInputTokens = usageTokenValue(usage, "cache_creation_5m_input_tokens")
-	data.CacheCreation1hInputTokens = usageTokenValue(usage, "cache_creation_1h_input_tokens")
+	data.CacheCreation5mInputTokens = tokenusage.TokenValue(usage, tokenusage.FieldCacheCreation5m)
+	data.CacheCreation1hInputTokens = tokenusage.TokenValue(usage, tokenusage.FieldCacheCreation1h)
 
 	data.CacheTTL = tokenusage.ClaudeCacheTTL(data.CacheCreation5mInputTokens, data.CacheCreation1hInputTokens)
 
 	return data
-}
-
-func usageTokenValue(usage map[string]interface{}, key string) int {
-	switch value := usage[key].(type) {
-	case float64:
-		return int(value)
-	case int:
-		return value
-	case int64:
-		return int(value)
-	case json.Number:
-		parsed, err := value.Int64()
-		if err == nil {
-			return int(parsed)
-		}
-	}
-	return 0
-}
-
-func nestedCachedTokens(raw interface{}) float64 {
-	if details, ok := raw.(map[string]interface{}); ok {
-		if cached, ok := details["cached_tokens"].(float64); ok {
-			return cached
-		}
-	}
-	return 0
 }
 
 // logUsageDetection 统一格式输出 usage 检测日志
@@ -230,14 +170,8 @@ func HasEventWithUsage(event string) bool {
 			continue
 		}
 
-		if _, ok := data["usage"].(map[string]interface{}); ok {
+		if len(tokenusage.UsageObjectsInEvent(data)) > 0 {
 			return true
-		}
-
-		if msg, ok := data["message"].(map[string]interface{}); ok {
-			if _, ok := msg["usage"].(map[string]interface{}); ok {
-				return true
-			}
 		}
 	}
 	return false
@@ -257,19 +191,15 @@ func ExtractInputTokensFromEvent(event string) int {
 			continue
 		}
 
-		// 检查 message.usage.input_tokens (message_start 事件)
-		if msg, ok := data["message"].(map[string]interface{}); ok {
-			if usage, ok := msg["usage"].(map[string]interface{}); ok {
-				if v, ok := usage["input_tokens"].(float64); ok && v > 0 {
-					return int(v)
-				}
+		// message_start 先看 message.usage，message_delta 再看顶层 usage。
+		if usage, ok := tokenusage.MessageUsage(data); ok {
+			if v := tokenusage.TokenValue(usage, tokenusage.FieldInputTokens); v > 0 {
+				return v
 			}
 		}
-
-		// 检查顶层 usage.input_tokens (message_delta 事件)
-		if usage, ok := data["usage"].(map[string]interface{}); ok {
-			if v, ok := usage["input_tokens"].(float64); ok && v > 0 {
-				return int(v)
+		if usage, ok := tokenusage.TopLevelUsage(data); ok {
+			if v := tokenusage.TokenValue(usage, tokenusage.FieldInputTokens); v > 0 {
+				return v
 			}
 		}
 	}

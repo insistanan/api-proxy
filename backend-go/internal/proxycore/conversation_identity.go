@@ -11,7 +11,6 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"insistanan/api-proxy/internal/dialogue/conversation"
-	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"insistanan/api-proxy/internal/infra/utils"
 	"insistanan/api-proxy/internal/protocol/visionmedia"
 )
@@ -182,13 +181,6 @@ func resolveConversationIdentity(c *gin.Context, bodyBytes []byte, root map[stri
 	if identity.ExplicitID == "" && identity.ThreadID != "" {
 		identity.ExplicitID = identity.ThreadID
 		identity.Source = "thread_header"
-	}
-	// 引用展开会删除线上 previous_response_id，仍通过本地别名恢复原会话路由。
-	if identity.ExplicitID == "" && c != nil {
-		if id := c.GetString(upstreamreq.ContextKeyLocalCompactionResponseID); id != "" {
-			identity.ExplicitID = id
-			identity.Source = "previous_response"
-		}
 	}
 	identity.ScopeID = firstConversationValue(identity.ScopeID,
 		firstMapString(root, "prompt_cache_key", "promptCacheKey", "user"),

@@ -189,19 +189,6 @@ func (s *Service) BeginProtocolControl(ctx context.Context, kind, conversation, 
 	return s.begin(ctx, kind, conversation, requestID, body, "", true)
 }
 
-// BeginSummaryControl 保留主会话锁及来源，摘要资料已展开成独立文本，可交给公共池执行。
-func (s *Service) BeginSummaryControl(ctx context.Context, kind, conversation, requestID string, body []byte) (context.Context, func(), error) {
-	ctx, release, err := s.begin(ctx, kind, conversation, requestID, body, "", true)
-	if err != nil {
-		return ctx, release, err
-	}
-	if turn := TurnFrom(ctx); turn != nil {
-		turn.strict = false
-		turn.event.Decision.PoolID = ""
-	}
-	return scheduler.WithPoolConstraint(ctx, scheduler.PoolConstraint{}), release, nil
-}
-
 func (s *Service) begin(ctx context.Context, kind, conversation, requestID string, body []byte, manualPool string, control bool) (context.Context, func(), error) {
 	ctx = WithProtocol(ctx, kind)
 	cfg := s.Cfg.GetIntentRouting(kind)
@@ -349,13 +336,7 @@ func (t *Turn) CheckTarget(up *config.UpstreamConfig, key, model string) error {
 	if pool := t.event.Decision.PoolID; pool != "" && target.PoolID != pool {
 		return &HistoryError{"模型映射目标超出了意图选择的分组，已阻止发送"}
 	}
-	comparison := target
-	cfg := up.Compaction
-	if t.event.Control && cfg.NativeCompatibilityConfirmed && model == cfg.NativeModel &&
-		len(up.APIKeys) == 1 && len(up.GetAllBaseURLs()) == 1 && cfg.NativeSourceModel == t.previous.Target.Model {
-		comparison.Model = cfg.NativeSourceModel
-	}
-	if t.strict && comparison != t.previous.Target {
+	if t.strict && target != t.previous.Target {
 		return &HistoryError{"工具或加密历史与候选渠道、模型或凭据不兼容，已阻止切换；不会删除思考块重试"}
 	}
 	return nil
