@@ -100,13 +100,13 @@ export async function refreshSkillTranslation() {
   }
 }
 
-export async function startSkillTranslation(channelId: string, protocol: string, model: string) {
+export async function startSkillTranslation(channelId: string, protocol: string, model: string, names?: string[]) {
   if (batchStarting.value || batchRunning.value || translationInProgress.value) return
   const revision = ++requestRevision
   clearTimeout(pollTimer)
   batchStarting.value = true
   try {
-    const { task } = await skillsApi.startSkillTranslation({ channelId, protocol, model })
+    const { task } = await skillsApi.startSkillTranslation({ channelId, protocol, model, names })
     if (revision !== requestRevision || !useAuthStore().isAuthenticated) return
     batchStatusError.value = ''
     applyTask(task)

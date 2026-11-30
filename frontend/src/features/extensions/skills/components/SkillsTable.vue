@@ -6,6 +6,41 @@
         <UiButton size="small" variant="tonal" prepend-icon="mdi-account-group-outline" @click="openBatchGroup"
           >设置分组</UiButton
         >
+        <UiTooltip text="复制到其他 Agent" location="top" theme="dark"
+          ><template #activator="{ props }"
+            ><UiButton
+              v-bind="props"
+              size="small"
+              variant="text"
+              icon="mdi-content-copy"
+              :disabled="batchRunning || translationInProgress"
+              :aria-label="`复制 ${selectedCount} 个 Skill 到其他 Agent`"
+              @click="openBatchCopy" /></template
+        ></UiTooltip>
+        <UiTooltip text="批量翻译选中技能" location="top" theme="dark"
+          ><template #activator="{ props }"
+            ><UiButton
+              v-bind="props"
+              size="small"
+              variant="text"
+              icon="mdi-translate"
+              color="primary"
+              :disabled="batchRunning || batchStarting || translationInProgress"
+              :aria-label="`批量翻译 ${selectedCount} 个选中的 Skill`"
+              @click="translateSelected" /></template
+        ></UiTooltip>
+        <UiTooltip text="删除选中技能的全部副本" location="top" theme="dark"
+          ><template #activator="{ props }"
+            ><UiButton
+              v-bind="props"
+              size="small"
+              variant="text"
+              icon="mdi-delete"
+              color="error"
+              :disabled="batchRunning || translationInProgress"
+              :aria-label="`删除 ${selectedCount} 个选中的 Skill`"
+              @click="openBatchDelete" /></template
+        ></UiTooltip>
         <UiButton size="small" variant="text" @click="clearSelection">取消选择</UiButton>
       </div>
     </div>
@@ -221,7 +256,7 @@ import { sourceName } from '@/features/extensions/skills/composables/skillsCatal
 import { skillStateKey } from '@/features/extensions/skills/composables/skillTranslation'
 import { useSkillsPage } from '@/features/extensions/skills/composables/skillsPage'
 
-const { catalog, translation } = useSkillsPage()
+const { catalog, translation, batch } = useSkillsPage()
 const {
   loading,
   filteredSkills,
@@ -243,14 +278,19 @@ const {
   confirmDelete,
   copySkillPath,
   selectedCount,
+  selectedNames,
   isNameSelected,
   toggleSelectName,
   allVisibleSelected,
   toggleSelectAllVisible,
   clearSelection,
-  openBatchGroup
+  openBatchGroup,
+  openBatchCopy,
+  openBatchDelete
 } = catalog
 const { translationStates, openSkill, translateSkillFromList } = translation
+const { openBatchTranslation } = batch
+const translateSelected = () => openBatchTranslation([...selectedNames.value])
 </script>
 
 <style scoped>

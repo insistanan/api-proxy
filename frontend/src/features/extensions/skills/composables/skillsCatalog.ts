@@ -268,6 +268,95 @@ export function createSkillsCatalog(channels: TranslationCatalog) {
     }
   }
 
+  // ============== 批量删除 ==============
+  const batchDeleteDialog = ref(false)
+  const batchDeleting = ref(false)
+  const openBatchDelete = () => {
+    if (selectedCount.value === 0) return
+    batchDeleteDialog.value = true
+  }
+  const deleteBatchSkills = async () => {
+    const names = [...selectedNames.value]
+    if (names.length === 0) return
+    batchDeleting.value = true
+    try {
+      const failures: string[] = []
+      for (const name of names) {
+        const copies = skills.value.filter(skill => skill.name === name)
+        // Agent 目录副本先删，项目副本最后删，保证 manifest 收敛
+        const ordered = [...copies.filter(copy => copy.locationKey !== 'project'), ...copies.filter(copy => copy.locationKey === 'project')]
+        for (const copy of ordered) {
+          if (copy.readOnly) continue
+          try {
+            await api.deleteSkill(copy.locationKey, name)
+          } catch (deleteError) {
+            failures.push(`${name} / ${sourceName(copy.agent)}: ${deleteError instanceof Error ? deleteError.message : String(deleteError)}`)
+          }
+        }
+      }
+      if (failures.length) {
+        showToast(`批量删除存在失败：${failures.join('；')}`, 'error')
+      } else {
+        showToast(`已删除 ${names.length} 个 Skill 的全部副本`, 'success')
+      }
+      batchDeleteDialog.value = false
+      clearSelection()
+      await loadSkills()
+    } finally {
+      batchDeleting.value = false
+    }
+  }
+
+  // ============== 批量复制到其他 Agent ==============
+  const batchCopyDialog = ref(false)
+  const batchCopyTargets = ref<string[]>([])
+  const batchCopying = ref(false)
+  const openBatchCopy = () => {
+    if (selectedCount.value === 0) return
+    batchCopyTargets.value = []
+    batchCopyDialog.value = true
+  }
+  const batchSourceFor = (name: string) => {
+    const writable = skills.value.filter(skill => skill.name === name && !skill.readOnly)
+    return writable.find(skill => skill.locationKey === 'project') ?? writable[0]
+  }
+  const applyBatchCopy = async () => {
+    if (batchCopyTargets.value.length === 0 || selectedCount.value === 0) return
+    batchCopying.value = true
+    try {
+      const failures: string[] = []
+      let copied = 0
+      for (const name of [...selectedNames.value]) {
+        const source = batchSourceFor(name)
+        if (!source) {
+          failures.push(`${name}: 没有可写的来源副本`)
+          continue
+        }
+        const targets = batchCopyTargets.value.filter(key => key !== source.locationKey)
+        if (targets.length === 0) {
+          failures.push(`${name}: 复制目标与来源目录相同`)
+          continue
+        }
+        try {
+          await api.copySkill(source.locationKey, name, targets)
+          copied++
+        } catch (copyError) {
+          failures.push(`${name}: ${copyError instanceof Error ? copyError.message : String(copyError)}`)
+        }
+      }
+      if (failures.length) {
+        showToast(`批量复制存在失败（成功 ${copied}）：${failures.join('；')}`, 'error')
+      } else {
+        showToast(`已将 ${copied} 个 Skill 复制到 ${batchCopyTargets.value.length} 个 Agent`, 'success')
+      }
+      batchCopyDialog.value = false
+      clearSelection()
+      await loadSkills()
+    } finally {
+      batchCopying.value = false
+    }
+  }
+
   const importSelected = async () => {
     if (!importFile.value) return
     importing.value = true
@@ -388,6 +477,15 @@ export function createSkillsCatalog(channels: TranslationCatalog) {
     groupSaving,
     openBatchGroup,
     applyBatchGroup,
+    batchDeleteDialog,
+    batchDeleting,
+    openBatchDelete,
+    deleteBatchSkills,
+    batchCopyDialog,
+    batchCopyTargets,
+    batchCopying,
+    openBatchCopy,
+    applyBatchCopy,
     importSelected,
     openCopy,
     openSelectedCopy,

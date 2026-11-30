@@ -44,9 +44,10 @@ func NewSkillTranslator(caller *llmgate.Caller) SkillTranslator {
 }
 
 type skillTranslationRequest struct {
-	ChannelID string `json:"channelId"`
-	Protocol  string `json:"protocol"`
-	Model     string `json:"model"`
+	ChannelID string   `json:"channelId"`
+	Protocol  string   `json:"protocol"`
+	Model     string   `json:"model"`
+	Names     []string `json:"names,omitempty"`
 }
 
 type skillTranslationFailure struct {
@@ -140,6 +141,12 @@ func (s *SkillsAPI) StartSkillTranslation(translate SkillTranslator) gin.Handler
 			c.JSON(http.StatusBadRequest, gin.H{"error": "翻译协议无效"})
 			return
 		}
+		for _, name := range req.Names {
+			if !skills.ValidName(name) {
+				c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("Skill 名称无效: %s", name)})
+				return
+			}
+		}
 		jobs := &s.translations
 		jobs.mu.Lock()
 		defer jobs.mu.Unlock()
@@ -151,12 +158,16 @@ func (s *SkillsAPI) StartSkillTranslation(translate SkillTranslator) gin.Handler
 			c.JSON(http.StatusConflict, gin.H{"error": "已有项目技能翻译任务正在运行"})
 			return
 		}
-		root, targets, skipped, err := s.projectTranslationTargets()
+		root, targets, skipped, err := s.projectTranslationTargets(req.Names)
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return
 		}
 		if len(targets) == 0 {
+			if len(req.Names) > 0 {
+				c.JSON(http.StatusConflict, gin.H{"error": "选中的技能均已有译文或不是有效项目技能"})
+				return
+			}
 			c.JSON(http.StatusConflict, gin.H{"error": "项目中没有待翻译的有效技能"})
 			return
 		}
@@ -171,7 +182,8 @@ func (s *SkillsAPI) StartSkillTranslation(translate SkillTranslator) gin.Handler
 	}
 }
 
-func (s *SkillsAPI) projectTranslationTargets() (string, []skills.Item, int, error) {
+// projectTranslationTargets 枚举项目目录中待翻译的技能；names 非空时只保留指定技能。
+func (s *SkillsAPI) projectTranslationTargets(names []string) (string, []skills.Item, int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	opts, err := s.locationOptions()
@@ -186,10 +198,17 @@ func (s *SkillsAPI) projectTranslationTargets() (string, []skills.Item, int, err
 	if err != nil {
 		return "", nil, 0, fmt.Errorf("读取项目技能失败: %w", err)
 	}
+	wanted := make(map[string]bool, len(names))
+	for _, name := range names {
+		wanted[name] = true
+	}
 	targets := make([]skills.Item, 0, len(items))
 	skipped := 0
 	seen := make(map[string]bool)
 	for _, item := range items {
+		if len(wanted) > 0 && !wanted[item.Name] {
+			continue
+		}
 		if !item.Valid || seen[item.Name] {
 			continue
 		}

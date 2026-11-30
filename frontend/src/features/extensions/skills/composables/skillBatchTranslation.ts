@@ -21,7 +21,14 @@ export function createSkillBatchTranslation(channels: TranslationCatalog, catalo
   const batchResultDialog = ref(false)
   const batchConfig = reactive(createTranslationState())
   const batchChannel = toRef(batchConfig, 'channel')
-  const batchTargets = computed(() => pendingProjectTranslations(catalog.skills.value))
+  // null 表示翻译全部待翻译项目技能；数组表示只翻译选中的技能
+  const batchNames = ref<string[] | null>(null)
+  const batchTargets = computed(() => {
+    const pending = pendingProjectTranslations(catalog.skills.value)
+    if (!batchNames.value) return pending
+    const wanted = new Set(batchNames.value)
+    return pending.filter(skill => wanted.has(skill.name))
+  })
 
   const batchModel = toRef(batchConfig, 'model')
   const batchModelOptions = computed(() => batchConfig.modelOptions)
@@ -34,8 +41,10 @@ export function createSkillBatchTranslation(channels: TranslationCatalog, catalo
     void channels.loadTranslationModels(channel, batchConfig)
   })
 
-  const openBatchTranslation = () => {
-    if (translationInProgress.value || batchRunning.value || !batchTargets.value.length) return
+  const openBatchTranslation = (names?: string[]) => {
+    if (translationInProgress.value || batchRunning.value) return
+    batchNames.value = names && names.length ? names : null
+    if (!batchTargets.value.length) return
     batchStartError.value = ''
     batchChannel.value = channels.defaultChannelKey.value
     batchDialog.value = true
@@ -52,7 +61,7 @@ export function createSkillBatchTranslation(channels: TranslationCatalog, catalo
       return
     batchStartError.value = ''
     try {
-      await startSkillTranslation(selected.channel.id, selected.protocol, model)
+      await startSkillTranslation(selected.channel.id, selected.protocol, model, batchNames.value ?? undefined)
       batchDialog.value = false
     } catch (error) {
       batchStartError.value = error instanceof Error ? error.message : String(error)
@@ -69,6 +78,7 @@ export function createSkillBatchTranslation(channels: TranslationCatalog, catalo
     batchStartError,
     batchChannel,
     batchResultDialog,
+    batchNames,
     batchTargets,
     batchModel,
     batchModelOptions,

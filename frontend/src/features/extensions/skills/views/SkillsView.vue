@@ -37,7 +37,7 @@
           variant="text"
           prepend-icon="mdi-translate"
           :disabled="loading || translationInProgress || batchRunning || batchStarting || !batchTargets.length"
-          @click="openBatchTranslation"
+          @click="openBatchTranslation()"
           >批量翻译项目技能</UiButton
         >
         <UiButton
@@ -87,6 +87,7 @@
     <SkillDetailDialog />
     <SkillCopyDialog />
     <SkillGroupDialog />
+    <SkillBatchCopyDialog />
 
     <ConfirmDialog
       v-model="deleteDialog"
@@ -95,6 +96,14 @@
       confirm-text="删除"
       :loading="deleting"
       @confirm="deleteSelected"
+    />
+    <ConfirmDialog
+      v-model="batchDeleteDialog"
+      title="批量删除 Skill"
+      :message="`确认删除选中的 ${selectedCount} 个 Skill 吗？将移除其在各 Agent 目录与项目目录中的全部副本（只读来源除外）。`"
+      confirm-text="全部删除"
+      :loading="batchDeleting"
+      @confirm="deleteBatchSkills"
     />
   </div>
 </template>
@@ -119,6 +128,7 @@ import SkillBatchResultDialog from '@/features/extensions/skills/components/Skil
 import SkillDetailDialog from '@/features/extensions/skills/components/SkillDetailDialog.vue'
 import SkillCopyDialog from '@/features/extensions/skills/components/SkillCopyDialog.vue'
 import SkillGroupDialog from '@/features/extensions/skills/components/SkillGroupDialog.vue'
+import SkillBatchCopyDialog from '@/features/extensions/skills/components/SkillBatchCopyDialog.vue'
 import {
   batchProgress,
   batchResult,
@@ -145,7 +155,11 @@ const {
   deleteDialog,
   selectedSkill,
   deleting,
-  deleteSelected
+  deleteSelected,
+  batchDeleteDialog,
+  batchDeleting,
+  selectedCount,
+  deleteBatchSkills
 } = catalog
 const { openDiscover } = discovery
 const { openBatchTranslation, batchTargets, batchResultDialog } = batch

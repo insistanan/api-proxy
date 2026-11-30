@@ -27,7 +27,7 @@ func TestSkillTranslationDoesNotRepeatFailedGenerationAndSkipsSavedTranslation(t
 	_, err = skills.SaveTranslationBackup(root, saved, original, skills.BackupInput{Translated: "---\nname: saved\ndisplay_name: Saved Skill\ndescription: Project skill description\n---\n# Workflow\n"})
 	require.NoError(t, err)
 
-	jobRoot, targets, skipped, err := api.projectTranslationTargets()
+	jobRoot, targets, skipped, err := api.projectTranslationTargets(nil)
 	require.NoError(t, err)
 	require.Equal(t, 1, skipped)
 	require.Len(t, targets, 3)
@@ -66,7 +66,7 @@ func TestSkillTranslationDoesNotRepeatFailedGenerationAndSkipsSavedTranslation(t
 	require.Len(t, result.Failures, 2)
 	require.Equal(t, "alpha", result.Failures[0].Name)
 	require.Equal(t, "beta", result.Failures[1].Name)
-	_, remaining, skipped, err := api.projectTranslationTargets()
+	_, remaining, skipped, err := api.projectTranslationTargets(nil)
 	require.NoError(t, err)
 	require.Equal(t, 2, skipped)
 	require.Len(t, remaining, 2)

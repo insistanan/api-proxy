@@ -1,5 +1,5 @@
 <template>
-  <AppDialog v-model="batchDialog" title="批量翻译项目技能" size="md">
+  <AppDialog v-model="batchDialog" :title="batchNames ? `批量翻译选中的 ${batchNames.length} 个技能` : '批量翻译项目技能'" size="md">
     <p class="mb-4 text-sm text-muted-foreground">
       将在后台翻译 {{ batchTargets.length }} 项尚无译文的项目技能。关闭页面不会中断任务，失败项不会自动重试。
     </p>
@@ -57,6 +57,7 @@ const {
   batchConfigLoading,
   batchConfigError,
   batchStartError,
+  batchNames,
   batchTargets,
   translateAllSkills
 } = batch

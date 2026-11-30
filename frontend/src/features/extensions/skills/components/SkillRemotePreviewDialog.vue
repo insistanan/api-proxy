@@ -53,7 +53,7 @@
       :disabled="remoteInstalling"
     />
     <UiAlert type="warning" density="compact" variant="tonal" class="mb-4"
-      >安装当前预览的版本，并更新已启用的托管副本。同名冲突会停止安装；预览过期后需重新预览。远程脚本仅保存为文件。</UiAlert
+      >安装当前预览的版本，并更新已启用的托管副本。同名 Skill 会整体替换现有目录（含未托管副本和本地修改）；预览过期后需重新预览。远程脚本仅保存为文件。</UiAlert
     >
     <div v-if="remotePreview" class="file-list">
       <div class="text-xs text-muted-foreground mb-2">将安装的文件</div>

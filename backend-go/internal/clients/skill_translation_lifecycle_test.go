@@ -22,7 +22,7 @@ func TestSkillTranslation_CancellationPublishesFailuresAndRemainingWork(t *testi
 		require.NoError(t, os.Mkdir(path, 0700))
 		require.NoError(t, os.WriteFile(filepath.Join(path, "SKILL.md"), []byte(fmt.Sprintf("---\nname: %s\ndescription: test\n---\n# Instructions\n", name)), 0600))
 	}
-	_, targets, _, err := api.projectTranslationTargets()
+	_, targets, _, err := api.projectTranslationTargets(nil)
 	require.NoError(t, err)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

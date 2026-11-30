@@ -118,7 +118,18 @@ func directorySnapshot(path string) (string, map[string][32]byte, error) {
 	return ContentSHA256(raw), hashes, nil
 }
 
-func (state *ownershipState) prepare(agent, name, path, next string, explicitDelete bool) error {
+// prepareMode 区分对已存在 Skill 目录的处理语义。
+// 托管记录只存本机（.state/ 不入 Git），早期安装或换机克隆的同名目录会“尚未托管”；
+// 显式安装/导入/复制允许完整替换并接管，同步与更新仍拒绝覆盖托管之外或被本地修改的内容。
+type prepareMode uint8
+
+const (
+	prepareSync    prepareMode = iota // 同步/开关 Agent：未托管或被修改的目标拒绝覆盖
+	prepareInstall                    // 显式安装/导入/复制：完整替换现有目录并记录托管
+	prepareDelete                     // 显式删除：跳过内容比对
+)
+
+func (state *ownershipState) prepare(agent, name, path, next string, mode prepareMode) error {
 	identity, err := filetxn.Identity(path)
 	if err != nil {
 		return err
@@ -129,11 +140,13 @@ func (state *ownershipState) prepare(agent, name, path, next string, explicitDel
 	}
 	key := agent + ":" + name
 	previous, owned := state.Entries[key]
-	if !explicitDelete && owned && (previous.Path != identity || current != previous.Before && current != previous.After) {
-		return fmt.Errorf("%w: Skill %s / %s 已被本地修改或路径改变", filetxn.ErrConflict, agent, name)
-	}
-	if !owned && current != "" && current != next && !explicitDelete {
-		return fmt.Errorf("%w: Skill %s / %s 尚未托管", filetxn.ErrConflict, agent, name)
+	if mode == prepareSync {
+		if owned && (previous.Path != identity || current != previous.Before && current != previous.After) {
+			return fmt.Errorf("%w: Skill %s / %s 已被本地修改或路径改变", filetxn.ErrConflict, agent, name)
+		}
+		if !owned && current != "" && current != next {
+			return fmt.Errorf("%w: Skill %s / %s 尚未托管", filetxn.ErrConflict, agent, name)
+		}
 	}
 	state.Entries[key] = appliedSkill{Agent: agent, Name: name, Path: identity, Before: current, After: next}
 	return nil
@@ -240,7 +253,7 @@ func syncSkillTargetAt(opts LocationOptions, name, agent string, enabled bool, e
 		// 未曾托管的目录不属于关闭操作的清理范围。
 		return false, nil
 	}
-	if err := state.prepare(agent, name, destination, next, false); err != nil {
+	if err := state.prepare(agent, name, destination, next, prepareSync); err != nil {
 		return false, err
 	}
 	if err := state.write(); err != nil {

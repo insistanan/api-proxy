@@ -120,6 +120,7 @@ export const skillsApi = {
     channelId: string
     protocol: string
     model: string
+    names?: string[]
   }): Promise<{ task: SkillTranslationTask }> {
     return apiRequest('/skills/translation', { method: 'POST', body: JSON.stringify(payload) })
   },

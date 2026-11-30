@@ -84,6 +84,9 @@ func installLocations(opts LocationOptions, selected []Location, name, source st
 	return locations, nil
 }
 
+// prepareManagedInstall 暂存并提交一次托管安装。
+// expected 为空表示显式安装/导入/复制：完整替换已存在的目录（即使尚未托管或被本地修改）；
+// expected 非空表示更新：保留既有保护，要求目标与托管基线一致。
 func prepareManagedInstall(opts LocationOptions, locations []Location, name, source string, files map[string][]byte, modes map[string]fs.FileMode, remote *RemoteSource, expected string) error {
 	if !ValidName(name) {
 		return errors.New("Skill 名称无效")
@@ -95,6 +98,10 @@ func prepareManagedInstall(opts LocationOptions, locations []Location, name, sou
 	state, err := readOwnership(opts.ProjectDir)
 	if err != nil {
 		return err
+	}
+	mode := prepareInstall
+	if expected != "" {
+		mode = prepareSync
 	}
 	staged, err := stageInstallTargets(locations, name, source, files, modes)
 	if err != nil {
@@ -123,7 +130,7 @@ func prepareManagedInstall(opts LocationOptions, locations []Location, name, sou
 		packageRevision = next
 		key := location.Key + ":" + name
 		previous := state.Entries[key]
-		if err := state.prepare(location.Key, name, item.destination, next, false); err != nil {
+		if err := state.prepare(location.Key, name, item.destination, next, mode); err != nil {
 			return err
 		}
 		entry := state.Entries[key]
@@ -180,7 +187,7 @@ func DeleteManaged(opts LocationOptions, ref Item) error {
 	if err != nil {
 		return err
 	}
-	if err := state.prepare(ref.LocationKey, ref.Name, ref.Path, "", true); err != nil {
+	if err := state.prepare(ref.LocationKey, ref.Name, ref.Path, "", prepareDelete); err != nil {
 		return err
 	}
 	if ref.LocationKey == "project" {
