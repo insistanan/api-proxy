@@ -45,6 +45,8 @@ type SessionManager struct {
 	stopCh            chan struct{}
 	doneCh            chan struct{}
 	stopOnce          sync.Once
+	timingMu          sync.Mutex
+	timings           CommitTimings
 }
 
 func NewPersistentSessionManager(path string, maxAge time.Duration, maxMessages int, maxTokens int) (*SessionManager, error) {
@@ -255,9 +257,13 @@ func (sm *SessionManager) activeIDsLocked() []string {
 }
 
 func (sm *SessionManager) cacheLoadedSessionLocked(current *Session) {
+	sm.cacheSizedSessionLocked(current, sessionCacheBytes(current))
+}
+
+func (sm *SessionManager) cacheSizedSessionLocked(current *Session, size int) {
 	sm.loadedBytes -= sm.sessionBytes[current.ID]
-	sm.sessionBytes[current.ID] = sessionCacheBytes(current)
-	sm.loadedBytes += sm.sessionBytes[current.ID]
+	sm.sessionBytes[current.ID] = size
+	sm.loadedBytes += size
 	sm.sessions[current.ID] = current
 	// 调用方尚在使用当前项；快照取得或提交完成后再次检查完整预算。
 	sm.pruneCacheLocked(current.ID)
@@ -300,6 +306,8 @@ func (sm *SessionManager) commitSnapshot(ctx context.Context, current *Session, 
 	if current == nil {
 		return fmt.Errorf("会话快照不能为空")
 	}
+	var timing CommitTimings
+	defer sm.recordCommitTimings(&timing)
 	next := *current
 	replace = replace || respitems.ResponsesItemsContainCompaction(items)
 	if replace {
@@ -325,23 +333,35 @@ func (sm *SessionManager) commitSnapshot(ctx context.Context, current *Session, 
 	next.LastAccessAt = time.Now()
 	next.Version++
 	// 所有历史编码在全局锁外完成，失败不会留下任何半更新状态。
+	encodingStart := time.Now()
 	messages, err := encodeSessionHistory(next.Messages)
+	timing.Encoding = time.Since(encodingStart)
 	if err != nil {
 		return err
 	}
 	sm.mu.RLock()
-	cacheHistory := sm.store == nil || sm.maxLoadedBytes <= 0 || sessionCacheBytes(&next) <= sm.maxLoadedBytes
+	budget := sm.maxLoadedBytes
 	sm.mu.RUnlock()
+	cacheHistory := sm.store == nil || budget <= 0 || sessionCacheBytes(&next) <= budget
+	var size int
+	originalIDBytes := len(next.ID)
 	if cacheHistory {
 		// 只有发布到缓存的正文才需脱离调用方；超预算历史直接持久化，不再复制后丢弃。
 		next.Messages, err = cloneResponsesItems(next.Messages)
 		if err != nil {
 			return fmt.Errorf("复制已提交会话历史失败: %w", err)
 		}
+		// 类型化输入可能在复制时转成 JSON 容器，预算按实际要发布的快照记账。
+		size = sessionCacheBytes(&next)
 	}
-	return sm.withConversation(ctx, next.ConversationID, func() error {
-		if err := sm.mu.LockContext(ctx); err != nil {
-			return err
+	lockStart := time.Now()
+	lockAttempted := false
+	err = sm.withConversation(ctx, next.ConversationID, func() error {
+		lockErr := sm.mu.LockContext(ctx)
+		timing.LockWait = time.Since(lockStart)
+		lockAttempted = true
+		if lockErr != nil {
+			return lockErr
 		}
 		defer sm.mu.Unlock()
 		if err := ctx.Err(); err != nil {
@@ -352,8 +372,11 @@ func (sm *SessionManager) commitSnapshot(ctx context.Context, current *Session, 
 			alias = conversation.ResponseAliasKey(responseID)
 		}
 		if sm.store != nil {
-			if err := sm.store.commit(ctx, &next, messages, current.Version, replace, responseID, owner, alias); err != nil {
-				return err
+			sqliteStart := time.Now()
+			commitErr := sm.store.commit(ctx, &next, messages, current.Version, replace, responseID, owner, alias)
+			timing.SQLite = time.Since(sqliteStart)
+			if commitErr != nil {
+				return commitErr
 			}
 		} else {
 			cached := sm.sessions[current.ID]
@@ -379,7 +402,7 @@ func (sm *SessionManager) commitSnapshot(ctx context.Context, current *Session, 
 			}
 		}
 		if cacheHistory {
-			sm.cacheLoadedSessionLocked(&next)
+			sm.cacheSizedSessionLocked(&next, size+len(next.ID)-originalIDBytes)
 			if responseID != "" {
 				sm.responseMapping[responseID] = responseReference{SessionID: next.ID, Owner: owner, Boundary: boundaryOf(&next)}
 			}
@@ -389,6 +412,10 @@ func (sm *SessionManager) commitSnapshot(ctx context.Context, current *Session, 
 		sm.pruneCacheLocked("")
 		return nil
 	})
+	if !lockAttempted {
+		timing.LockWait = time.Since(lockStart)
+	}
+	return err
 }
 
 func (sm *SessionManager) cleanupLoop() {

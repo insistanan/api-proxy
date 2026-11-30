@@ -293,10 +293,17 @@ func (r *responsesStreamRun) convertUpstreamLine(finalizing bool, line string, u
 // 返回 usage 仅用于提交失败时保留已上报统计，其余错误返回 nil。
 func (r *responsesStreamRun) processEvents(events []string) (usage *types.Usage, resultErr error) {
 	for _, event := range events {
-		if err := r.collectUsage(event); err != nil {
+		info, err := inspectResponsesStreamEvent(event, r.envCfg.Current().EnableResponseLogs && r.envCfg.ShouldLog("debug"))
+		r.collectUsage(info)
+		if err != nil {
 			return nil, err
 		}
-		eventToSend, err := r.prepareEventForClient(event)
+		terminal := isResponsesTerminalType(info.kind)
+		var terminalAt time.Time
+		if terminal {
+			terminalAt = time.Now()
+		}
+		eventToSend, err := r.prepareEventForClient(event, info.kind)
 		if err != nil {
 			return nil, err
 		}
@@ -304,7 +311,7 @@ func (r *responsesStreamRun) processEvents(events []string) (usage *types.Usage,
 			continue
 		}
 		if r.buffering && !r.exitBuffering(eventToSend) {
-			if isResponsesTerminalEvent(event) {
+			if terminal {
 				log.Printf("[Responses-Stream] 检测到空响应 (model at capacity)，buffered=%d, written=%v",
 					len(r.bufferedEvents), r.in.GinCtx.Writer.Written())
 				if r.envCfg.Current().EnableResponseLogs {
@@ -321,17 +328,27 @@ func (r *responsesStreamRun) processEvents(events []string) (usage *types.Usage,
 			continue
 		}
 
-		if isResponsesTerminalEvent(eventToSend) {
+		deliveredTerminal := terminal
+		if eventToSend != event {
+			deliveredTerminal = isResponsesTerminalType(responsesEventType(eventToSend))
+		}
+		if deliveredTerminal {
+			if terminalAt.IsZero() {
+				terminalAt = time.Now()
+			}
 			r.sessionCollector.consumeEvent(eventToSend)
 			if err := r.commitStream(false); err != nil {
 				return r.upstreamUsage.snapshot(false), err
 			}
 		}
-		if r.writeEvent(eventToSend) {
+		if r.writeEvent(eventToSend, deliveredTerminal) {
+			if deliveredTerminal {
+				r.in.SessionManager.ObserveTerminalWrite(time.Since(terminalAt))
+			}
 			if r.sessionCollector.output.HasCompletedTool() {
 				r.toolCallDelivered = true
 			}
-			if isResponsesTerminalEvent(event) {
+			if terminal {
 				r.streamCompleted = true
 			}
 		}
@@ -340,20 +357,18 @@ func (r *responsesStreamRun) processEvents(events []string) (usage *types.Usage,
 }
 
 // collectUsage 检测并累积事件中的 usage；首见时记录是否需要末尾补齐。
-func (r *responsesStreamRun) collectUsage(event string) error {
-	detected, needPatch, usageData := checkResponsesEventUsage(event, r.envCfg.Current().EnableResponseLogs && r.envCfg.ShouldLog("debug"))
-	if detected {
+func (r *responsesStreamRun) collectUsage(info responsesStreamEventInfo) {
+	if info.hasUsage {
 		if !r.hasUsage {
 			r.hasUsage = true
-			r.needTokenPatch = needPatch
-			if r.envCfg.Current().EnableResponseLogs && r.envCfg.ShouldLog("debug") && needPatch {
+			r.needTokenPatch = info.needPatch
+			if r.envCfg.Current().EnableResponseLogs && r.envCfg.ShouldLog("debug") && info.needPatch {
 				log.Printf("[Responses-Stream-Token] 检测到缺失统计，延迟到流结束补全")
 			}
 		}
-		updateResponsesStreamUsage(&r.collectedUsage, usageData)
-		updateResponsesStreamUsage(&r.upstreamUsage, usageData)
+		updateResponsesStreamUsage(&r.collectedUsage, info.usage)
+		updateResponsesStreamUsage(&r.upstreamUsage, info.usage)
 	}
-	return responsesStreamEventError(event)
 }
 
 // exitBuffering 在收到首个内容事件时退出缓冲并 flush 暂存事件。
@@ -369,27 +384,31 @@ func (r *responsesStreamRun) exitBuffering(event string) bool {
 }
 
 // prepareEventForClient 完成 usage 注入、ID 清洗与脱敏还原。
-func (r *responsesStreamRun) prepareEventForClient(event string) (string, error) {
+func (r *responsesStreamRun) prepareEventForClient(event, kind string) (string, error) {
 	eventToSend := event
-	if isResponsesTerminalEvent(event) {
+	native := r.in.UpstreamType == converters.ResponsesUpstreamResponses
+	if kind == "response.completed" && (!r.hasUsage || r.needTokenPatch || native) {
 		// 仅按 Responses output item 的语义字段估算 output_tokens。
 		// 不能把 reasoning/function-call/audio 的 SSE delta 与完整
 		// response.completed JSON envelope 混成普通文本，否则无 usage
 		// 的上游会把 envelope 字段也算进输出，且大响应会额外占用内存。
-		snapshot, err := r.sessionCollector.output.Snapshot()
-		if err != nil {
-			return "", err
+		var estimatedOutputTokens int
+		if !r.hasUsage || r.needTokenPatch && r.collectedUsage.OutputTokens <= 0 {
+			snapshot, err := r.sessionCollector.output.Snapshot()
+			if err != nil {
+				return "", err
+			}
+			estimatedOutputTokens = estimateResponsesOutputFromItems(snapshot)
 		}
-		estimatedOutputTokens := estimateResponsesOutputFromItems(snapshot)
 		eventToSend = finalizeResponsesCompletedUsage(
 			eventToSend, r.in.UsageRequestJSON, estimatedOutputTokens, &r.collectedUsage,
-			r.hasUsage, r.needTokenPatch, r.in.UpstreamType == converters.ResponsesUpstreamResponses, r.envCfg,
+			r.hasUsage, r.needTokenPatch, native, r.envCfg,
 		)
 	}
 	if r.streamResponseID == "" {
 		r.streamResponseID = extractResponsesStreamResponseID(eventToSend)
 	}
-	if isResponsesCompletedEvent(eventToSend) && r.in.OriginalReq != nil &&
+	if kind == "response.completed" && r.in.OriginalReq != nil &&
 		(respitems.ResponsesItemsContainCompactionFromInput(r.in.OriginalReq.Input) ||
 			r.in.GinCtx.GetBool(upstreamreq.ContextKeyResponsesPreviousIDDropped)) {
 		eventToSend = clearResponsesPreviousIDsFromCompletedEvent(eventToSend)
@@ -429,7 +448,7 @@ func (r *responsesStreamRun) startStream() {
 	r.streamStarted = true
 }
 
-func (r *responsesStreamRun) writeEvent(event string) bool {
+func (r *responsesStreamRun) writeEvent(event string, terminal bool) bool {
 	if r.clientGone {
 		return false
 	}
@@ -448,7 +467,7 @@ func (r *responsesStreamRun) writeEvent(event string) bool {
 		}
 		return false
 	}
-	if !isResponsesTerminalEvent(event) {
+	if !terminal {
 		r.sessionCollector.consumeEvent(event)
 	}
 	return true
@@ -456,7 +475,7 @@ func (r *responsesStreamRun) writeEvent(event string) bool {
 
 func (r *responsesStreamRun) flushBufferedEvents() {
 	for _, buffered := range r.bufferedEvents {
-		if !r.writeEvent(buffered) {
+		if !r.writeEvent(buffered, isResponsesTerminalType(responsesEventType(buffered))) {
 			break
 		}
 	}
@@ -547,7 +566,7 @@ func (r *responsesStreamRun) finalize() (*types.Usage, error) {
 		return nil, err
 	}
 	for _, event := range remaining {
-		if !r.writeEvent(event) && !toolCallCompletedCancellation {
+		if !r.writeEvent(event, isResponsesTerminalType(responsesEventType(event))) && !toolCallCompletedCancellation {
 			return nil, r.streamWriteErr
 		}
 	}
@@ -651,21 +670,45 @@ func hasResponsesContent(event string) bool {
 	return false
 }
 
-func responsesStreamEventError(event string) error {
-	for _, line := range strings.Split(event, "\n") {
+type responsesStreamEventInfo struct {
+	kind      string
+	hasUsage  bool
+	needPatch bool
+	usage     responsesStreamUsage
+}
+
+// 改写前的错误、用量和类型共享解码结果；即使事件失败，也保留其中已报告的用量。
+func inspectResponsesStreamEvent(event string, enableLog bool) (info responsesStreamEventInfo, firstErr error) {
+	typed := false
+	for line := range strings.SplitSeq(event, "\n") {
 		payload, isData := codec.SSEDataJSON(line)
 		if !isData {
 			continue
 		}
 		var data map[string]interface{}
 		if err := json.Unmarshal([]byte(payload), &data); err != nil {
-			return fmt.Errorf("解析 Responses SSE 数据失败: %w", err)
+			if firstErr == nil {
+				firstErr = fmt.Errorf("解析 Responses SSE 数据失败: %w", err)
+			}
+			continue
 		}
 		if data == nil {
-			return fmt.Errorf("上游 Responses SSE 数据不是 JSON 对象")
+			if firstErr == nil {
+				firstErr = fmt.Errorf("上游 Responses SSE 数据不是 JSON 对象")
+			}
+			continue
 		}
-		eventType, _ := data["type"].(string)
-		failed := eventType == "response.failed" || eventType == "error" || data["error"] != nil
+		kind, isString := data["type"].(string)
+		if !typed && (isString || data["type"] == nil) {
+			info.kind, typed = kind, true
+		}
+		if !info.hasUsage {
+			info.hasUsage, info.needPatch, info.usage = responsesEventUsage(data, kind, enableLog)
+		}
+		if firstErr != nil {
+			continue
+		}
+		failed := kind == "response.failed" || kind == "error" || data["error"] != nil
 		if response, ok := data["response"].(map[string]interface{}); ok && response["status"] == "failed" {
 			failed = true
 		}
@@ -673,11 +716,12 @@ func responsesStreamEventError(event string) error {
 			continue
 		}
 		if proxycore.IsUpstreamModelCapacityError([]byte(payload)) {
-			return proxycore.NewRetrySameCandidateError(ErrEmptyStreamResponse)
+			firstErr = proxycore.NewRetrySameCandidateError(ErrEmptyStreamResponse)
+		} else {
+			firstErr = fmt.Errorf("upstream stream failed: %s", payload)
 		}
-		return fmt.Errorf("upstream stream failed: %s", payload)
 	}
-	return nil
+	return info, firstErr
 }
 
 func (u responsesStreamUsage) snapshot(estimated bool) *types.Usage {
@@ -805,18 +849,12 @@ func responsesStreamToolArgumentKey(data map[string]interface{}, fallback int) s
 	return fmt.Sprintf("responses.tool.default.%d", fallback)
 }
 
-// isResponsesCompletedEvent 检测是否为 response.completed 事件
-func isResponsesCompletedEvent(event string) bool {
-	return responsesEventType(event) == "response.completed"
-}
-
-func isResponsesTerminalEvent(event string) bool {
-	eventType := responsesEventType(event)
-	return eventType == "response.completed" || eventType == "response.incomplete"
+func isResponsesTerminalType(kind string) bool {
+	return kind == "response.completed" || kind == "response.incomplete"
 }
 
 func responsesEventType(event string) string {
-	for _, line := range strings.Split(event, "\n") {
+	for line := range strings.SplitSeq(event, "\n") {
 		payload, isData := codec.SSEDataJSON(line)
 		if !isData {
 			continue

@@ -74,10 +74,16 @@ func Handler(
 			if !ok {
 				return nil, fmt.Errorf("invalid Messages provider state for service type: %s", up.ServiceType)
 			}
-			var claudeReq types.ClaudeRequest
-			_ = json.Unmarshal(body, &claudeReq)
-			if claudeReq.Stream {
-				return messagestreams.HandleStreamResponse(c, resp, resolvedProvider, envCfg, startTime, up, body, claudeReq.Model)
+			// 成功回调只需要改写后的模型与流式标志，不再解码请求历史和工具定义。
+			var delivery struct {
+				Model  string `json:"model"`
+				Stream bool   `json:"stream"`
+			}
+			if err := json.Unmarshal(body, &delivery); err != nil {
+				return nil, fmt.Errorf("解析 Messages 交付参数失败: %w", err)
+			}
+			if delivery.Stream {
+				return messagestreams.HandleStreamResponse(c, resp, resolvedProvider, envCfg, startTime, up, body, delivery.Model)
 			}
 			return handleNormalResponse(c, resp, resolvedProvider, envCfg, startTime, body, up, apiKey)
 		},

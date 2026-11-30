@@ -7,6 +7,7 @@ import (
 	"log"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -63,6 +64,8 @@ type app struct {
 	extensionsGitAPI      *adminextensions.ExtensionsGitAPI
 	disguiseSyncer        *adminsettings.DisguiseSyncer
 	engine                *gin.Engine
+	adminRequests         atomic.Uint64
+	dashboardRequests     atomic.Uint64
 	cleanups              []appCleanup
 	workers               []appCleanup
 	shutdownOnce          sync.Once

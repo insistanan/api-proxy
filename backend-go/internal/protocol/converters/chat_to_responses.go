@@ -115,7 +115,7 @@ func ConvertOpenAIChatToResponses(ctx context.Context, modelName string, origina
 // applyChatChunk 处理单个 Chat chunk，展开为 Responses 事件序列。
 func (st *chatToResponsesState) applyChatChunk(root gjson.Result, originalRequestRawJSON []byte, toolContexts ...*ResponseToolContext) []sse.Event {
 	// 上游错误 chunk（带 error 字段、无 choices）：转成 response.failed 交给
-	// 消费端（responsesStreamEventError 按该 type 上报并终止流），不再静默丢弃
+	// 交付层识别该类型并终止流，保留上游错误语义。
 	// 后于 [DONE] 伪造 response.completed。model at capacity 类容量错误的识别
 	// 由消费端按事件载荷统一判定。
 	if errObj := root.Get("error"); errObj.Exists() && errObj.Type != gjson.Null {

@@ -182,6 +182,7 @@ func (m *Manager) run(job work) {
 		if !valid {
 			return
 		}
+		m.preparations.Add(1)
 		body, model, ttl, err := prepareBody(job.snapshot)
 		if err == nil && job.snapshot.mode != "explicit" && m.checkPrompt != nil {
 			err = m.checkPrompt(job.ctx, job.snapshot.policy.Prompt, job.snapshot.source.ConversationID)
@@ -238,6 +239,7 @@ func (m *Manager) run(job work) {
 		return
 	}
 	m.mu.Unlock()
+	m.heartbeats.Add(1)
 	result := m.send(job.ctx, job.snapshot)
 	_, revision = m.state()
 	m.mu.Lock()

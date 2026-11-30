@@ -226,50 +226,35 @@ func estimateResponsesContentTokens(content interface{}) int {
 	return tokenusage.EstimateTokens(string(data))
 }
 
-// checkResponsesEventUsage 检测 Responses 事件是否包含 usage
-func checkResponsesEventUsage(event string, enableLog bool) (bool, bool, responsesStreamUsage) {
-	lines := strings.Split(event, "\n")
-	for _, line := range lines {
-		jsonStr, isData := codec.SSEDataJSON(line)
-		if !isData {
-			continue
-		}
-
-		var data map[string]interface{}
-		if err := json.Unmarshal([]byte(jsonStr), &data); err != nil {
-			continue
-		}
-
-		eventType, _ := data["type"].(string)
-
-		// 终止事件可能在失败或达到输出限制时也提供已消耗用量。
-		if eventType == "response.completed" || eventType == "response.incomplete" || eventType == "response.failed" {
-			if response, ok := data["response"].(map[string]interface{}); ok {
-				if usage, ok := response["usage"].(map[string]interface{}); ok {
-					usageData := extractResponsesUsageFromMap(usage)
-					// 拆分缓存后，未缓存输入可以合法地为 0；是否缺失应看上游原字段。
-					rawInput, _ := usage["input_tokens"].(float64)
-					needPatch := rawInput <= 0 && !usageData.HasClaudeCache || usageData.OutputTokens <= 0
-
-					// 检查 total_tokens 是否需要补全（有效 input/output 但 total=0）
-					if !needPatch && usageData.TotalTokens == 0 && (usageData.InputTokens > 0 || usageData.OutputTokens > 0) {
-						needPatch = true
-					}
-
-					if enableLog {
-						log.Printf("[Responses-Stream-Token] %s: InputTokens=%d, OutputTokens=%d, TotalTokens=%d, CacheCreation=%d, CacheRead=%d, HasClaudeCache=%v, 需补全=%v",
-							eventType, usageData.InputTokens, usageData.OutputTokens, usageData.TotalTokens, usageData.CacheCreationInputTokens, usageData.CacheReadInputTokens, usageData.HasClaudeCache, needPatch)
-					}
-					return true, needPatch, usageData
-				} else if enableLog {
-					log.Printf("[Responses-Stream-Token] %s 事件中无 usage 字段", eventType)
-				}
-			} else if enableLog {
-				log.Printf("[Responses-Stream-Token] %s 事件中无 response 字段", eventType)
-			}
-		}
+// 失败和达到输出限制的事件也可能报告已消耗用量。
+func responsesEventUsage(data map[string]interface{}, kind string, enableLog bool) (bool, bool, responsesStreamUsage) {
+	if !isResponsesTerminalType(kind) && kind != "response.failed" {
+		return false, false, responsesStreamUsage{}
 	}
-	return false, false, responsesStreamUsage{}
+	response, ok := data["response"].(map[string]interface{})
+	if !ok {
+		if enableLog {
+			log.Printf("[Responses-Stream-Token] %s 事件中无 response 字段", kind)
+		}
+		return false, false, responsesStreamUsage{}
+	}
+	usage, ok := response["usage"].(map[string]interface{})
+	if !ok {
+		if enableLog {
+			log.Printf("[Responses-Stream-Token] %s 事件中无 usage 字段", kind)
+		}
+		return false, false, responsesStreamUsage{}
+	}
+	usageData := extractResponsesUsageFromMap(usage)
+	// 拆分缓存后，未缓存输入可以合法地为 0；是否缺失应看上游原字段。
+	rawInput, _ := usage["input_tokens"].(float64)
+	needPatch := rawInput <= 0 && !usageData.HasClaudeCache || usageData.OutputTokens <= 0 ||
+		usageData.TotalTokens == 0 && (usageData.InputTokens > 0 || usageData.OutputTokens > 0)
+	if enableLog {
+		log.Printf("[Responses-Stream-Token] %s: InputTokens=%d, OutputTokens=%d, TotalTokens=%d, CacheCreation=%d, CacheRead=%d, HasClaudeCache=%v, 需补全=%v",
+			kind, usageData.InputTokens, usageData.OutputTokens, usageData.TotalTokens, usageData.CacheCreationInputTokens, usageData.CacheReadInputTokens, usageData.HasClaudeCache, needPatch)
+	}
+	return true, needPatch, usageData
 }
 
 // extractResponsesUsageFromMap 从 usage map 中提取数据

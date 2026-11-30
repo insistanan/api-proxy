@@ -1,7 +1,5 @@
 # 前端约定
 
-Vue 3 + TypeScript strict + Tailwind CSS 4 管理台。Go 嵌入前端构建产物。主题和组件维护方式见 [前端设计系统与主题](../docs/前端设计系统与主题.md)。
-
 ## src 目录
 
 | 路径 | 职责 |
@@ -21,7 +19,8 @@ Vue 3 + TypeScript strict + Tailwind CSS 4 管理台。Go 嵌入前端构建产�
 | `shared/theme/` | 外观偏好、预设、根节点同步、主题面板、图表颜色适配 |
 | `types/` | 前后端契约类型，不依赖业务服务 |
 | `styles/`、`styles/theme/` | Tailwind CSS 入口、基础样式、字体声明及主题令牌 |
-| `public/` | 需要固定 URL 的 favicon 和字体；有需经 Vite 处理的资源时放 `src/assets/` |
+
+静态 favicon 和字体放 `frontend/public/`；需经 Vite 处理的资源放 `src/assets/`。
 
 业务文件跟随所属 feature，只创建实际需要的 views / components / services 等子目录。shared 不依赖 features、app 或业务 API 门面；跨模块编排放应用入口或 app。业务服务调用 shared HTTP 层，契约类型从 `@/types` 获取。
 
@@ -29,25 +28,4 @@ Vue 3 + TypeScript strict + Tailwind CSS 4 管理台。Go 嵌入前端构建产�
 
 跨业务静态导入走模块公开出口（index.ts；数据集组件走 datasets/ui.ts，纯默认配置走 datasets/config.ts），由 ESLint 检查。模块内部、测试和应用装配可直引实现；新增业务模块同步 eslint.config.js 的模块列表。
 
-## 日常约定
-
-- 全局数据用 Pinia；弹窗和设置页维护草稿，保存成功再同步 Store。复用 useDraftSnapshot 与 DraftGuard，保存时锁定编辑区；认证变化取消旧请求并清理受保护状态。
-- 新图标先在 `shared/ui/icon/icons.ts` 注册；路由视图保留单个真实 DOM 根节点。
-- 使用 Tailwind 语义类与基础控件处理布局和外观。业务特有的选择器和容器查询留在相应 feature 内，引用 `styles/index.css` 中的 Tailwind 配置。
-- 管理请求走 `shared/services/http.ts`；鉴权流走 `shared/utils/sse.ts`。
-- 提示、确认框、剪贴板、日期和图表工具复用 shared；新代码使用 `@/` 别名。
-- 七种渠道协议的 `ApiTab` 在 `types/channel.ts`，`API_TABS` 在渠道 service 中。
-- `committed: true` 表示配置已落盘，不能自动重试，提示刷新核对。
-
-## 命令（在 frontend 执行）
-
-| 命令 | 作用 |
-|---|---|
-| `npm run dev` | Vite（5173），代理到后端 3000 |
-| `npm run build` | 构建到 dist |
-| `npm run check` | 类型检查与图标扫描 |
-| `npm test` | Vitest |
-| `npm run lint` / `lint:fix` | ESLint；门禁要求零警告 |
-| `npm run format` | Prettier |
-
-依赖变更须同步 package-lock.json 与 bun.lock。提交前在根目录执行全量门禁，前端 check 不能替代它。
+七种渠道协议的 `ApiTab` 在 `types/channel.ts`，`API_TABS` 在 `features/channels/services/channel-api.ts`。

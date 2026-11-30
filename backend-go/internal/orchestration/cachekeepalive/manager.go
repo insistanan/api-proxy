@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"sort"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"insistanan/api-proxy/internal/infra/config"
@@ -122,6 +123,8 @@ type Manager struct {
 	ctx                context.Context
 	cancel             context.CancelFunc
 	workers            sync.WaitGroup
+	preparations       atomic.Uint64
+	heartbeats         atomic.Uint64
 	jobs               chan work
 	state              func() (bool, uint64)
 	accepts            func(string, time.Time) bool
@@ -129,6 +132,14 @@ type Manager struct {
 	now                func() time.Time
 	send               func(context.Context, *snapshot) sendResult
 	checkPrompt        func(context.Context, string, string) error
+}
+
+// WorkCounts 返回进程启动以来开始准备和尝试发送的后台任务数。
+func (m *Manager) WorkCounts() (preparations, heartbeats uint64) {
+	if m != nil {
+		return m.preparations.Load(), m.heartbeats.Load()
+	}
+	return 0, 0
 }
 
 func New(cfg *config.ConfigManager, checkPrompt func(context.Context, string, string) error, recorders ...func(tokenusage.Fact)) *Manager {

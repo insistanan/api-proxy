@@ -45,6 +45,9 @@ type Context struct {
 	TerminalDelivered bool
 	HasUsage          bool
 	NeedTokenPatch    bool
+	compactionReady   bool
+	onDemandCompact   bool
+	preserveUsage     bool
 	// 客户端出口使用的 token 统计，允许做安全补全和缓存字段整理。
 	CollectedUsage CollectedUsageData
 	// 上游原始 token 快照，仅用于指标与调用方统计，不接受客户端出口修补。
@@ -98,6 +101,15 @@ func NewStreamContext(requestCtx context.Context, envCfg *config.EnvConfig) *Con
 		ctx.Synthesizer = codec.NewStreamSynthesizer("claude", ctx.LogBuffer.Limit)
 	}
 	return ctx
+}
+
+// 压缩设置来自同一份不可变请求；上游返回的 iterations 仍逐事件检查。
+func (ctx *Context) bindCompaction(requestBody []byte) {
+	if !ctx.compactionReady {
+		ctx.onDemandCompact = contract.IsClaudeOnDemandCompaction(requestBody)
+		ctx.preserveUsage = ctx.onDemandCompact || tokenusage.PreserveCompactionUsage(requestBody)
+		ctx.compactionReady = true
+	}
 }
 
 // seedSynthesizerFromRequest 将请求里预置的 assistant 文本拼接进合成器（仅用于日志可读性）
@@ -293,6 +305,7 @@ func ProcessStreamEvents(
 	startTime time.Time,
 	requestBody []byte,
 ) (*types.Usage, error) {
+	ctx.bindCompaction(requestBody)
 	// 事件和错误由两个通道交付。必须等两者都关闭后才能认定成功，
 	// 否则 eventChan 的关闭信号可能抢在已缓冲的错误之前被选中。
 	for eventChan != nil || errChan != nil {
@@ -355,7 +368,7 @@ func ProcessStreamEvents(
 	if err := pipeline.FlushAttachedStreamHooks(c); err != nil {
 		return ctx.upstreamUsageSnapshot(), err
 	}
-	if contract.IsClaudeOnDemandCompaction(requestBody) && !ctx.Compaction.Complete {
+	if ctx.onDemandCompact && !ctx.Compaction.Complete {
 		return ctx.upstreamUsageSnapshot(), fmt.Errorf("Claude 压缩流缺少完整终态，保留旧历史")
 	}
 	return logStreamCompletion(c, ctx, envCfg, startTime), nil
@@ -371,6 +384,7 @@ func ProcessStreamEvent(
 	envCfg *config.EnvConfig,
 	requestBody []byte,
 ) error {
+	ctx.bindCompaction(requestBody)
 	if err := pipeline.AttachedStreamVetoError(c); err != nil {
 		return err
 	}
@@ -442,7 +456,7 @@ func ProcessStreamEvent(
 	} else {
 		hasUsage, needInputPatch, needOutputPatch, usageData = CheckEventUsageStatus(event, envCfg.Current().EnableResponseLogs && envCfg.ShouldLog("debug"))
 	}
-	preserveCompactionUsage := tokenusage.PreserveCompactionUsage(requestBody) || len(usageData.Iterations) > 0 || len(ctx.UpstreamUsage.Iterations) > 0
+	preserveCompactionUsage := ctx.preserveUsage || len(usageData.Iterations) > 0 || len(ctx.UpstreamUsage.Iterations) > 0
 	needPatch := (needInputPatch || needOutputPatch) && !preserveCompactionUsage
 	if hasUsage {
 		if !ctx.HasUsage {
@@ -461,7 +475,7 @@ func ProcessStreamEvent(
 	}
 
 	// 日志缓存（带内存上限保护）
-	if hasEventData && contract.IsClaudeOnDemandCompaction(requestBody) {
+	if hasEventData && ctx.onDemandCompact {
 		if err := ctx.Compaction.Observe(eventData); err != nil {
 			return err
 		}
@@ -525,7 +539,7 @@ func ProcessStreamEvent(
 	// 只改客户端事件，ctx.UpstreamUsage 保持上游原值用于指标。
 	//
 	if eventHasUsage && !preserveCompactionUsage {
-		if corrected, ok := sanityCheckMessageStreamInputTokens(eventToSend, requestBody, envCfg.Current().EnableResponseLogs); ok {
+		if corrected, ok := ctx.sanityCheckMessageStreamInputTokens(eventToSend, requestBody, envCfg.Current().EnableResponseLogs); ok {
 			eventToSend = corrected
 		}
 	}

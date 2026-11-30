@@ -70,16 +70,19 @@ func TestResponsesTurnItemsCompactionWindows(t *testing.T) {
 
 func TestResponsesStreamEventError(t *testing.T) {
 	t.Run("response.failed yields error", func(t *testing.T) {
-		event := "data: {\"type\":\"response.failed\",\"response\":{\"error\":{\"message\":\"boom\"}}}\n\n"
-		err := responsesStreamEventError(event)
+		event := "data: {\"type\":\"response.failed\",\"response\":{\"error\":{\"message\":\"boom\"},\"usage\":{\"input_tokens\":8,\"output_tokens\":2,\"total_tokens\":10}}}\n\n"
+		info, err := inspectResponsesStreamEvent(event, false)
 		if err == nil || !strings.Contains(err.Error(), "upstream stream failed") {
 			t.Fatalf("err = %v, want upstream stream failed", err)
+		}
+		if !info.hasUsage || info.usage.TotalTokens != 10 {
+			t.Fatalf("失败事件仍须保留上游用量: %+v", info.usage)
 		}
 	})
 
 	t.Run("capacity error maps to retry-same-candidate", func(t *testing.T) {
 		event := "data: {\"type\":\"error\",\"code\":\"overloaded\",\"message\":\"selected model is at capacity\"}\n\n"
-		err := responsesStreamEventError(event)
+		_, err := inspectResponsesStreamEvent(event, false)
 		if err == nil {
 			t.Fatal("容量错误应产生 error")
 		}
@@ -90,7 +93,7 @@ func TestResponsesStreamEventError(t *testing.T) {
 	})
 
 	t.Run("ordinary event yields nil", func(t *testing.T) {
-		if err := responsesStreamEventError("data: {\"type\":\"response.output_text.delta\"}\n\n"); err != nil {
+		if _, err := inspectResponsesStreamEvent("data: {\"type\":\"response.output_text.delta\"}\n\n", false); err != nil {
 			t.Fatalf("err = %v, want nil", err)
 		}
 	})

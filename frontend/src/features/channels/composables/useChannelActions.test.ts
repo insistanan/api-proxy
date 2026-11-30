@@ -186,6 +186,30 @@ describe('渠道刷新与稳定身份', () => {
     expect(store.channelsDataMap.messages.channels).toEqual([channel])
   })
 
+  it('看板空闲时放慢轮询，观察到流量后恢复原刷新频率', async () => {
+    vi.useFakeTimers()
+    vi.stubGlobal('document', { hidden: false })
+    const store = useChannelStore()
+    const recentActivity = [{ channelIndex: 0, rpm: 1, tpm: 1, segments: [{ requestCount: 1, successCount: 1, failureCount: 0, inputTokens: 1, outputTokens: 1 }] }]
+    const refresh = vi.spyOn(api, 'getChannelDashboard')
+      .mockResolvedValueOnce(dashboard())
+      .mockResolvedValue({ ...dashboard([channel]), recentActivity })
+    try {
+      store.startAutoRefresh()
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(refresh).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(5999)
+      expect(refresh).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(refresh).toHaveBeenCalledTimes(2)
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(refresh).toHaveBeenCalledTimes(3)
+    } finally {
+      store.stopAutoRefresh()
+      vi.useRealTimers()
+    }
+  })
+
   it('某协议刷新失败不阻断另一协议，也不把错误传播给另一协议', async () => {
     const store = useChannelStore()
     const first = deferred<ChannelDashboardResponse>()

@@ -266,11 +266,23 @@ type ChannelRecentActivity struct {
 
 // GetRecentActivityMultiURL 按 6 秒分段统计最近 15 分钟，包含当前未结束的分段。
 func (m *MetricsManager) GetRecentActivityMultiURL(channelIndex int, baseURLs []string, activeKeys []string) *ChannelRecentActivity {
+	return m.recentActivity(channelIndex, baseURLs, activeKeys, true)
+}
+
+// GetNonemptyRecentActivityMultiURL 供只显示有记录渠道的看板区块使用。
+func (m *MetricsManager) GetNonemptyRecentActivityMultiURL(channelIndex int, baseURLs []string, activeKeys []string) *ChannelRecentActivity {
+	return m.recentActivity(channelIndex, baseURLs, activeKeys, false)
+}
+
+func (m *MetricsManager) recentActivity(channelIndex int, baseURLs []string, activeKeys []string, includeEmpty bool) *ChannelRecentActivity {
 	const segmentDuration = 6 * time.Second
 	const numSegments = 150
 	const duration = numSegments * segmentDuration
 
-	activity := &ChannelRecentActivity{ChannelIndex: channelIndex, Segments: make([]ActivitySegment, numSegments)}
+	var activity *ChannelRecentActivity
+	if includeEmpty {
+		activity = &ChannelRecentActivity{ChannelIndex: channelIndex, Segments: make([]ActivitySegment, numSegments)}
+	}
 	if len(baseURLs) == 0 || len(activeKeys) == 0 {
 		return activity
 	}
@@ -298,6 +310,9 @@ func (m *MetricsManager) GetRecentActivityMultiURL(channelIndex int, baseURLs []
 				if index < 0 {
 					continue
 				}
+				if activity == nil {
+					activity = &ChannelRecentActivity{ChannelIndex: channelIndex, Segments: make([]ActivitySegment, numSegments)}
+				}
 				segment := &activity.Segments[index]
 				segment.RequestCount++
 				if record.Success {
@@ -311,6 +326,9 @@ func (m *MetricsManager) GetRecentActivityMultiURL(channelIndex int, baseURLs []
 				totalOutputTokens += record.OutputTokens
 			}
 		}
+	}
+	if activity == nil {
+		return nil
 	}
 	activity.RPM = float64(totalRequests) / duration.Minutes()
 	// TPM 只计输出（含思考），输入用量仍保留在各分段中。

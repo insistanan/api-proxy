@@ -319,8 +319,7 @@ func GetChannelDashboard(cfgManager *config.ConfigManager, sch *scheduler.Channe
 					c.JSON(500, gin.H{"error": fmt.Sprintf("公共池渠道 %q 的 %s 指标未初始化", ref.Upstream.Name, ref.Kind)})
 					return
 				}
-				a := manager.GetRecentActivityMultiURL(ref.Index, ref.Upstream.GetAllBaseURLs(), ref.Upstream.APIKeys)
-				if a.RPM > 0 {
+				if a := manager.GetNonemptyRecentActivityMultiURL(ref.Index, ref.Upstream.GetAllBaseURLs(), ref.Upstream.APIKeys); a != nil {
 					foreign[ref.Upstream.ID] = a
 				}
 			}

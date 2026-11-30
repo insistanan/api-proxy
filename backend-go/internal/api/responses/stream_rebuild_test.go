@@ -25,8 +25,8 @@ func TestResponsesUsagePreservesOneTokenCounts(t *testing.T) {
 		`{"input_tokens":1,"output_tokens":1,"total_tokens":2,"input_tokens_details":{"cached_tokens":1}}`,
 	} {
 		event := "data: {\"type\":\"response.completed\",\"response\":{\"usage\":" + usage + "}}\n\n"
-		found, needsPatch, _ := checkResponsesEventUsage(event, false)
-		if !found || needsPatch {
+		info, err := inspectResponsesStreamEvent(event, false)
+		if err != nil || !info.hasUsage || info.needPatch {
 			t.Fatalf("有效统计无需补全，全部输入命中缓存也一样: %s", event)
 		}
 	}
@@ -44,7 +44,11 @@ func TestResponsesUsageOutputEstimateUpdatesTotal(t *testing.T) {
 	}
 	for _, cached := range []int{0, 42} {
 		event := "data: {\"type\":\"response.completed\",\"response\":{\"usage\":{\"input_tokens\":42,\"output_tokens\":0,\"total_tokens\":42,\"input_tokens_details\":{\"cached_tokens\":" + strconv.Itoa(cached) + "}}}}\n\n"
-		_, _, collected := checkResponsesEventUsage(event, false)
+		info, err := inspectResponsesStreamEvent(event, false)
+		if err != nil || !info.hasUsage {
+			t.Fatalf("读取上游用量失败: %v", err)
+		}
+		collected := info.usage
 		patched := patchResponsesCompletedEventUsageWithTokens(event, []byte(`{"input":"do not estimate this input"}`), 7, &collected, envCfg)
 		assertResponsesUsage(t, patched, 42, 7)
 		payload := extractCompletedPayload(t, patched)

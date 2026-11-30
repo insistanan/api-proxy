@@ -92,11 +92,9 @@ func patchUsageFieldsWithLog(usage map[string]interface{}, estimatedInput, estim
 // 缺失时才求和。若缓存量本身不可信，则连同缓存明细一起从客户端副本清除。
 //
 // 只改返回的事件字符串；ctx.UpstreamUsage 与指标路径保持上游原值。
-func sanityCheckMessageStreamInputTokens(event string, requestBody []byte, enableLog bool) (string, bool) {
-	if len(requestBody) == 0 || tokenusage.PreserveCompactionUsage(requestBody) {
-		return event, false
-	}
-	if !strings.Contains(event, "input_tokens") {
+func (ctx *Context) sanityCheckMessageStreamInputTokens(event string, requestBody []byte, enableLog bool) (string, bool) {
+	ctx.bindCompaction(requestBody)
+	if ctx.preserveUsage || len(requestBody) == 0 || !strings.Contains(event, "input_tokens") {
 		return event, false
 	}
 	rewritten, changed := codec.RewriteSSEDataLines(event, func(payload string) (string, bool) {

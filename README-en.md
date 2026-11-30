@@ -1,90 +1,91 @@
 # api-proxy
 
-api-proxy is a self-hosted LLM API gateway that manages upstream channels, converts protocols, handles failover, and checks content for sensitive data and dangerous commands. The web admin UI is embedded in the Go application, so deployment requires a single executable.
+api-proxy (called claude-proxy before v3.3.0) is a self-hosted LLM API gateway. One Go binary serves the API and Vue admin UI on the same port. You don't need Node.js or a separate database service to run it.
 
-[中文](README.md) | Current version: see [VERSION](VERSION)
+[中文](README.md) · [Current version](VERSION) · The detailed docs under `docs/` are in Chinese.
 
-> Note: the detailed documentation under `docs/` is maintained in Chinese.
-
-## Features
-
-- **Protocol support**: accepts Claude Messages, OpenAI Responses, OpenAI Chat, Gemini, and Images requests. Conversion is limited by the selected entry point and upstream capabilities. Embeddings and Decisions have separate pass-through endpoints. Images can use native Images API or Responses image-generation upstreams, with operations limited by the upstream protocol.
-- **Channel scheduling**: tries channels by pool and configuration order, supports failover and circuit breakers, and lets healthy channels temporarily take priority within their pool. Requests sharing a URL, upstream protocol, and API key share concurrency slots and a FIFO queue. Retries respect 429 cooldowns and request budgets. Scheduling also manages multiple BaseURLs and session affinity.
-- **Client setup**: configuration pages for Claude Code, Codex (the GPT page), OpenCode, pi-agent, and DSH help connect each client to the proxy and configure client disguise versions.
-- **Content security**: disabled by default through a dedicated master switch. Once enabled, configure detection rules and choose blocking or reversible redaction. AI and manual command review are separate options; redaction mappings use AES-256-GCM.
-- **Logs and metrics**: tracks metrics by channel and model. Request and system logs are stored in SQLite and can also be queried through the CLI. Interception records are grouped by session.
-- **Usage journal and forest**: an independent ledger records new usage after activation. A yearly calendar and daily receipts accompany trees grown from reported usage, active focus, and confirmed rest. Clearing request logs keeps the journal intact.
-- **Extensions**: revision checks protect client file edits. Skills supports per-skill update checks, distribution, and Git backups with a change preview. Batch translation supports cancellation, and MCP discovery reads native client configurations.
-- **Deployment**: the Vue 3 admin UI is embedded via `go:embed`. One port, 3000 by default, serves both the proxy API and the web UI.
+- **Connect to models**: convert chat and image requests where both sides support it. The gateway reports unsupported content and passes Embeddings and Decisions through unchanged.
+- **Manage channels**: route by group, with failover, circuit breakers, intent routing, and session affinity.
+- **Protect content**: off by default. Enable blocking or reversible redaction, and optionally use AI and human review for dangerous commands.
+- **See usage**: view runtime, request, and interception logs from SQLite in the admin UI, or query request records with `api-proxy logs`. Model fingerprinting gives a reference ranking only. Enable the usage journal for a yearly heatmap, daily receipts, and a forest.
+- **Set up clients**: configure Claude Code, Codex (the GPT page), OpenCode, pi-agent, and DSH, including client version overrides. Check for updates to Skills, distribute, back up, or translate them, and discover each client's MCP configuration in read-only mode.
 
 ## Quick Start
 
+Start the gateway using one of these options, then open `http://localhost:3000` and sign in with your access key.
+
 ### Docker (recommended)
 
-Set your own `PROXY_ACCESS_KEY` in [docker-compose.yml](docker-compose.yml), then run:
+Replace `PROXY_ACCESS_KEY` in [docker-compose.yml](docker-compose.yml) with your own key, then run this in the same directory:
 
 ```bash
 docker compose up -d
 ```
 
-Open `http://localhost:3000` to use the admin UI.
-
-| Variable | Description |
-|---|---|
-| `PROXY_ACCESS_KEY` | Shared by the proxy and admin UI. Production requires a custom key and rejects the public example |
-| `ENABLE_WEB_UI` | `true` (default) all-in-one mode / `false` API-only mode |
-| `PORT` / `ENV` | Default: port 3000 in production. `ENV=development` binds to `127.0.0.1` |
-| `LOG_LEVEL` / `LOG_TO_CONSOLE` | Log level (default info) and console logging (default false) |
-
-Configuration and databases default to `./.config` under the working directory. Manage logging, timeouts, and CORS in Settings. Changing the log database path or metrics persistence requires a restart. Saved settings take precedence over legacy environment variables. See the [development guide](docs/开发说明.md#docker) for Docker builds.
-
 ### Download a Release
 
-Download the executable for your platform from [Releases](../../releases). Linux, macOS, and Windows builds are available for amd64 and arm64. Set your access key, start the application, and open `http://localhost:3000` in a browser for the admin UI.
+Get the binary for your OS and architecture from [Releases](https://github.com/insistanan/api-proxy/releases). Linux, macOS, and Windows builds are available for amd64 and arm64. For example:
+
+```bash
+export PROXY_ACCESS_KEY="your-secure-key"
+./api-proxy-linux-amd64
+```
+
+```powershell
+$env:PROXY_ACCESS_KEY = 'your-secure-key'
+.\api-proxy-windows-amd64.exe
+```
 
 ### Build from Source
 
-Local builds require Go, Node.js, npm, and make. See the [toolchain](docs/技术栈.md) for versions and the [development guide](docs/开发说明.md#常用命令) for PowerShell commands.
+Install Go, Node.js, npm, and make ([version sources](docs/技术栈.md); [Windows PowerShell build](docs/开发说明.md#常用命令)). From the repository root:
 
 ```bash
 npm --prefix frontend ci
 make build
 ```
 
-The executable is written to `dist/api-proxy-go`.
+The binary is at `dist/api-proxy-go`. Set your access key and run it.
+
+## Startup Settings
+
+| Environment variable | Application default | Purpose |
+|---|---|---|
+| `PROXY_ACCESS_KEY` | Built-in placeholder | Shared by the proxy and admin UI. Production rejects the built-in placeholder; replace the Compose placeholder yourself. |
+| `ENABLE_WEB_UI` | `true` | Set to `false` to serve only the proxy API and health check. |
+| `PORT` | `3000` | Listening port. |
+| `ENV` | `production` | `development` listens on `127.0.0.1` only. |
+| `LOG_LEVEL` | `info` | Runtime log level. The supplied Compose file sets it to `warn`. |
+| `LOG_TO_CONSOLE` | `false` | Also print runtime logs to the terminal. |
+
+Configuration and databases go in `.config/` under the working directory by default. Manage body capture, timeouts, body size limits, and CORS in Settings → Requests and Logs. Saved settings override their legacy environment variables. Restart after changing the log database path or metrics persistence.
 
 ## Endpoints
 
 | Endpoint | Purpose |
 |---|---|
-| `POST /v1/messages`, `/v1/messages/count_tokens` | Claude Messages protocol |
-| `POST /v1/responses` (incl. `/compact`) | OpenAI Responses protocol |
-| `POST /v1/chat/completions` | OpenAI Chat protocol |
-| `POST /v1/images/{generations,edits,variations}` | Images protocol |
-| `POST /v1beta/models/*` | Gemini protocol |
-| `POST /v1/embeddings`, `/v1/decisions` | Pass-through endpoints |
+| `POST /v1/messages`, `/v1/messages/count_tokens` | Claude Messages (including streaming) and token counting |
+| `POST /v1/responses`, `/v1/responses/compact` | OpenAI Responses and history compaction |
+| `POST /v1/chat/completions` | OpenAI Chat Completions |
+| `POST /v1beta/models/*` | Gemini |
+| `POST /v1/images/{generations,edits,variations}` | Generate, edit, or make variations of images |
+| `POST /v1/embeddings`, `/v1/decisions` | Embeddings and Decisions pass-through |
 | `GET /v1/models` | Model catalog |
-| `/api/*` | Admin API (requires the access key via the `x-api-key` header) |
-| `/health` | Health check (public; used by the Docker HEALTHCHECK) |
+| `/api/*`, `/admin/*` | Admin endpoints; send the access key in `x-api-key` |
+| `GET /health` | Public health check for containers and load balancers |
 
-Images channels support either native **Images API** or **Responses API** upstreams. Responses image generation requires a `responsesModel` main model; the client model and mappings select the image-generation tool model. JSON and SSE results are converted to Images format with `b64_json`. Hosted image URLs and variations require a native Images API channel.
+## Development and Docs
 
-## Documentation
-
-| Document | Contents |
+| Document | When to read it |
 |---|---|
-| [docs/开发说明.md](docs/开发说明.md) | Environment setup, commands, quality gate, release flow, Docker deployment |
-| [docs/架构说明.md](docs/架构说明.md) | Architecture diagrams, request flow, scheduling, data storage, auth model |
-| [docs/规范与不变量.md](docs/规范与不变量.md) | Code conventions and key invariants |
-| [docs/技术栈.md](docs/技术栈.md) | Dependencies and toolchain overview |
-| [个人森林与用量手账](docs/个人森林与用量手账方案.md) | Growth rules, usage accounting, and timers |
-| [前端设计系统与主题](docs/前端设计系统与主题.md) | Theme controls, frontend structure, components, and styling |
-
-For the full version history see [CHANGELOG.md](CHANGELOG.md) (Chinese).
-
-## Contributing
-
-Start with [AGENTS.md](AGENTS.md). Run `npm run check` (or `make check`) before committing.
+| [Development guide](docs/开发说明.md) | Local development, troubleshooting, building a container image, or releasing |
+| [Architecture](docs/架构说明.md) | How requests travel, how channels are picked, how failures are handled, and where data lives |
+| [Rules and invariants](docs/规范与不变量.md) | Rules to follow when changing code |
+| [Tech stack](docs/技术栈.md) | Tool and dependency versions |
+| [Forest and usage journal](docs/个人森林与用量手账方案.md) | How usage is counted, trees grow, and focus and rest are recorded |
+| [Frontend design and themes](docs/前端设计系统与主题.md) | Changing appearance, or maintaining components and themes |
+| [AGENTS.md](AGENTS.md) | Repository map and project rules |
+| [CHANGELOG.md](CHANGELOG.md) | Version history |
 
 ## License
 

@@ -64,7 +64,7 @@ func TestSanityCheckMessageStreamUsageClearsImpossibleCacheTuple(t *testing.T) {
 	estimatedInputTokens := tokenusage.EstimateRequestTokens(requestBody)
 	event := "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":500,\"output_tokens\":1,\"cache_read_input_tokens\":204800,\"cache_creation_input_tokens\":1000,\"cache_creation_5m_input_tokens\":400,\"cache_creation_1h_input_tokens\":600,\"cache_ttl\":\"mixed\",\"input_tokens_details\":{\"cached_tokens\":204800}}}}\n\n"
 
-	correctedEvent, changed := sanityCheckMessageStreamInputTokens(event, requestBody, false)
+	correctedEvent, changed := (&Context{}).sanityCheckMessageStreamInputTokens(event, requestBody, false)
 	if !changed {
 		t.Fatal("不可能的缓存元组应被校正")
 	}
@@ -156,7 +156,7 @@ func TestSanityCheckMessageStreamInputTokens(t *testing.T) {
 
 	t.Run("少报: 校正后 input 回到估算量级", func(t *testing.T) {
 		event := "event: message_delta\ndata: {\"type\":\"message_delta\",\"usage\":{\"input_tokens\":7723,\"output_tokens\":188,\"cache_read_input_tokens\":0}}\n\n"
-		out, ok := sanityCheckMessageStreamInputTokens(event, largeBody, false)
+		out, ok := (&Context{}).sanityCheckMessageStreamInputTokens(event, largeBody, false)
 		if !ok {
 			t.Fatalf("应触发校正")
 		}
@@ -175,7 +175,7 @@ func TestSanityCheckMessageStreamInputTokens(t *testing.T) {
 	t.Run("多报: 压缩后假大值应被压回估算量级", func(t *testing.T) {
 		smallBody := []byte(`{"model":"claude-opus-4-6","messages":[{"role":"user","content":"summary + new"}]}`)
 		event := "event: message_delta\ndata: {\"type\":\"message_delta\",\"usage\":{\"input_tokens\":209736,\"output_tokens\":188}}\n\n"
-		out, ok := sanityCheckMessageStreamInputTokens(event, smallBody, false)
+		out, ok := (&Context{}).sanityCheckMessageStreamInputTokens(event, smallBody, false)
 		if !ok {
 			t.Fatalf("多报场景应触发校正")
 		}
@@ -187,7 +187,7 @@ func TestSanityCheckMessageStreamInputTokens(t *testing.T) {
 
 	t.Run("上游回报可信: 原样返回", func(t *testing.T) {
 		event := "event: message_delta\ndata: {\"type\":\"message_delta\",\"usage\":{\"input_tokens\":" + strconv.Itoa(estimated) + ",\"output_tokens\":188}}\n\n"
-		if out, ok := sanityCheckMessageStreamInputTokens(event, largeBody, false); ok || out != event {
+		if out, ok := (&Context{}).sanityCheckMessageStreamInputTokens(event, largeBody, false); ok || out != event {
 			t.Fatalf("可信回报应原样返回 (changed=%v)", ok)
 		}
 	})
@@ -195,14 +195,14 @@ func TestSanityCheckMessageStreamInputTokens(t *testing.T) {
 	t.Run("Anthropic 语义分开报缓存: 不得误判", func(t *testing.T) {
 		cacheRead := estimated - 1000
 		event := "event: message_delta\ndata: {\"type\":\"message_delta\",\"usage\":{\"input_tokens\":271,\"output_tokens\":188,\"cache_read_input_tokens\":" + strconv.Itoa(cacheRead) + ",\"cache_creation_input_tokens\":500}}\n\n"
-		if out, ok := sanityCheckMessageStreamInputTokens(event, largeBody, false); ok || out != event {
+		if out, ok := (&Context{}).sanityCheckMessageStreamInputTokens(event, largeBody, false); ok || out != event {
 			t.Fatalf("Claude 语义分开报缓存应原样返回 (changed=%v)", ok)
 		}
 	})
 
 	t.Run("上游确实少报且有缓存: 校正值扣掉缓存", func(t *testing.T) {
 		event := "event: message_delta\ndata: {\"type\":\"message_delta\",\"usage\":{\"input_tokens\":100,\"output_tokens\":188,\"cache_read_input_tokens\":1000,\"cache_creation_input_tokens\":0}}\n\n"
-		out, ok := sanityCheckMessageStreamInputTokens(event, largeBody, false)
+		out, ok := (&Context{}).sanityCheckMessageStreamInputTokens(event, largeBody, false)
 		if !ok {
 			t.Fatalf("应触发校正")
 		}
@@ -222,7 +222,7 @@ func TestSanityCheckMessageStreamInputTokens(t *testing.T) {
 
 	t.Run("不带 input_tokens: 原样返回", func(t *testing.T) {
 		event := "event: message_delta\ndata: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":188}}\n\n"
-		if out, ok := sanityCheckMessageStreamInputTokens(event, largeBody, false); ok || out != event {
+		if out, ok := (&Context{}).sanityCheckMessageStreamInputTokens(event, largeBody, false); ok || out != event {
 			t.Fatalf("无 input_tokens 时不应触发 (changed=%v)", ok)
 		}
 	})

@@ -58,7 +58,8 @@ export const useChannelStore = defineStore('channel', () => {
   let autoRefreshGeneration = 0
   let lifetime = 0
   let visionRevision = 0
-  const AUTO_REFRESH_INTERVAL = 2000 // 2秒
+  const ACTIVE_REFRESH_INTERVAL = 2000
+  const IDLE_REFRESH_INTERVAL = 6000 // 与后端活跃度分段间隔一致
 
   // 刷新按发起协议排队；每次调用仅接收自己协议的结果，某项失败不阻断后续刷新。
   let refreshLoopPromise: Promise<void> | null = null
@@ -305,16 +306,23 @@ export const useChannelStore = defineStore('channel', () => {
         console.warn('自动刷新失败:', error)
       } finally {
         if (generation === autoRefreshGeneration) {
+          const snapshot = dashboardCache.value[activeTab.value]
+          const latestBucketHasRequests = (item: ChannelRecentActivity) => (item.segments[item.segments.length - 1]?.requestCount ?? 0) > 0
+          const active = (typeof document === 'undefined' || !document.hidden) && (
+            snapshot.metrics.some(item => (item.activeConversations ?? 0) > 0 || (item.activeKeepaliveSessions ?? 0) > 0) ||
+            snapshot.recentActivity?.some(latestBucketHasRequests) ||
+            Object.values(snapshot.otherPoolActivity ?? {}).some(latestBucketHasRequests)
+          )
           autoRefreshTimer = setTimeout(() => {
             void tick()
-          }, AUTO_REFRESH_INTERVAL)
+          }, active ? ACTIVE_REFRESH_INTERVAL : IDLE_REFRESH_INTERVAL)
         }
       }
     }
 
     autoRefreshTimer = setTimeout(() => {
       void tick()
-    }, AUTO_REFRESH_INTERVAL)
+    }, ACTIVE_REFRESH_INTERVAL)
   }
 
   /**

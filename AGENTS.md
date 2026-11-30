@@ -1,9 +1,5 @@
 # AGENTS.md
 
-**api-proxy**：自托管 LLM API 代理网关，v3.3.0 起由 claude-proxy 更名，MIT 协议。Go 后端与 Vue 管理台合成单个二进制，默认端口 3000。
-
-支持 Messages / Responses / Gemini / Chat / Images 五类编排入口，以及 Embeddings / Decisions 原样透传；转换能力受上游限制。另提供渠道池与故障转移、客户端配置、可逆脱敏和命令安全审核。
-
 ## 仓库导航
 
 | 路径 | 职责 |
@@ -29,23 +25,26 @@
 - 前端主题与组件维护：[前端设计系统与主题](docs/前端设计系统与主题.md)。
 - 用量手账与森林规则：[个人森林与用量手账](docs/个人森林与用量手账方案.md)。
 
-## 常用命令
+## Agent skills
 
-| 命令 | 作用 |
-|---|---|
-| `make dev` | 启动前端 Vite 与后端 Air |
-| `make build` | 构建前端、复制产物、编译后端 |
-| `npm run check` / `make check` | 全量门禁，含暂存区隔离构建 |
-| `make run` | 构建并嵌入前端后运行 Go 源码 |
+### Issue tracker
 
-Windows 无 make 时的构建命令见开发说明。
+读取、创建或更新议题时，按 [GitHub Issues 约定](docs/agents/issue-tracker.md)操作。
+
+### Triage labels
+
+分诊时按 [状态标签映射](docs/agents/triage-labels.md)选择标签。
+
+### Domain docs
+
+涉及领域术语或架构决策时，按[单一上下文（single-context）约定](docs/agents/domain.md)查阅术语表和 ADR。
 
 ## 必须遵守
 
-1. 提交前暂存完整改动，并通过全量门禁；仓库没有分支 push / PR 检查 CI。
+1. 提交前暂存完整改动并通过全量门禁。
 2. Windows 工作区使用 CRLF；Go、shell、钩子和 `scripts/*.mjs` 使用 LF，遵循 `.gitattributes` 和行尾脚本。
-3. 前端产物只走 `frontend/dist` → `scripts/copy-frontend.mjs` → `backend-go/frontend/dist` → `go:embed`，不要手工复制。
-4. 发布：version-bump 升版本并提交 → 推送 `v*` tag → workflow 生成 draft release → github-release 从 CHANGELOG 生成公告。普通重构提交不自动升版本。
+3. 前端产物用 `scripts/copy-frontend.mjs` 复制。
+4. 普通重构提交不自动升版本。
 5. `.config/`、`.ccb_config/` 含运行数据或密钥，绝不能提交或写入文档。
 
-最后核对：v3.3.20。升级版本时核对目录与协议口径；门禁会检查目录登记。
+修改 `README.md` 或 `README-en.md` 时同步更新另一份，确保两份只差语言，事实、限制、步骤和示例一致。
