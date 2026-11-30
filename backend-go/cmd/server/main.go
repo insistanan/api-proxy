@@ -87,6 +87,7 @@ func runApplication(ctx context.Context) (err error) {
 
 	addr := application.envCfg.ListenAddress()
 	application.logStartupInfo()
+	application.startMemoryDiagnostics(ctx)
 	srv := &http.Server{
 		Addr:              addr,
 		Handler:           application.engine,

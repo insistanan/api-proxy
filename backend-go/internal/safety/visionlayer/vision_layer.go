@@ -12,6 +12,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"insistanan/api-proxy/internal/infra/config"
+	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"insistanan/api-proxy/internal/orchestration/scheduler"
 	"insistanan/api-proxy/internal/orchestration/upstreamcontrol"
 	"insistanan/api-proxy/internal/protocol/codec"
@@ -48,12 +49,10 @@ func PrepareRequest(
 			return nil
 		}
 	}
-	body, err := io.ReadAll(request.Body)
+	body, err := upstreamreq.ReadBufferedBody(request)
 	if err != nil {
 		return wrapRequestError(http.StatusInternalServerError, "VISION_LAYER_INTERNAL_ERROR", fmt.Errorf("读取最终上游请求失败: %w", err))
 	}
-	request.Body = io.NopCloser(bytes.NewReader(body))
-
 	var payload interface{}
 	decoder := json.NewDecoder(bytes.NewReader(body))
 	decoder.UseNumber()
@@ -150,7 +149,7 @@ func PrepareRequest(
 	if err != nil {
 		return wrapRequestError(http.StatusInternalServerError, "VISION_LAYER_INTERNAL_ERROR", fmt.Errorf("序列化图片理解层请求失败: %w", err))
 	}
-	request.Body = io.NopCloser(bytes.NewReader(transformedBody))
+	upstreamreq.SetBufferedBody(request, transformedBody)
 	// 重放与保活必须读取实际发送的最终正文，不能沿用图片替换前的 GetBody。
 	request.GetBody = func() (io.ReadCloser, error) {
 		return io.NopCloser(bytes.NewReader(transformedBody)), nil

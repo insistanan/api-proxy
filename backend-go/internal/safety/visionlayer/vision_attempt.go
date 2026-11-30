@@ -1,7 +1,6 @@
 package visionlayer
 
 import (
-	"bytes"
 	"fmt"
 	"io"
 	"net/http"
@@ -12,6 +11,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/infra/httpclient"
+	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"insistanan/api-proxy/internal/orchestration/scheduler"
 	"insistanan/api-proxy/internal/orchestration/upstreamcontrol"
 	"insistanan/api-proxy/internal/protocol/codec"
@@ -237,12 +237,10 @@ func validateConvertedVisionRequest(request *http.Request, images []visionImage)
 	if request == nil || request.Body == nil {
 		return fmt.Errorf("图片理解渠道转换后缺少请求体")
 	}
-	body, err := io.ReadAll(request.Body)
+	body, err := upstreamreq.ReadBufferedBody(request)
 	if err != nil {
 		return fmt.Errorf("读取图片理解渠道转换结果失败: %w", err)
 	}
-	request.Body = io.NopCloser(bytes.NewReader(body))
-
 	actual := make(map[string]struct{})
 	for _, fingerprint := range visionmedia.ExtractImageFingerprints(body) {
 		actual[fingerprint] = struct{}{}

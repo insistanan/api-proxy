@@ -2,16 +2,14 @@ package config
 
 import "strings"
 
-// LocatedChannel 是按稳定 ID 跨渠道切片只读查到的渠道。
-// Kind 使用调度层的渠道类型字符串：messages / responses / gemini / chat / images。
-// Index 仍是该切片内的数组下标，仅供熔断查询等仍以 index 为键的旧接口使用。
+// LocatedChannel 保留渠道所属协议和其在配置切片中的原始下标。
 type LocatedChannel struct {
 	Kind     string
 	Index    int
 	Upstream UpstreamConfig
 }
 
-// FindChannelByID 按 UpstreamConfig.ID 跨五类切片只读查找。
+// FindChannelByID 按稳定 ID 跨协议查找。
 // 返回的 Upstream 是深拷贝，调用方可以安全持有。ID 为空视为未找到。
 func (cm *ConfigManager) FindChannelByID(id string) (LocatedChannel, bool) {
 	id = strings.TrimSpace(id)
@@ -23,26 +21,52 @@ func (cm *ConfigManager) FindChannelByID(id string) (LocatedChannel, bool) {
 	defer cm.mu.RUnlock()
 
 	for _, set := range cm.config.channelSets() {
-		if located, ok := findChannelInSlice(*set.upstreams, set.kind, id); ok {
+		if located, ok := findChannelInSlice(*set.upstreams, set.kind, id, false); ok {
 			return located, true
 		}
 	}
 	return LocatedChannel{}, false
 }
 
-func findChannelInSlice(upstreams []UpstreamConfig, kind, id string) (LocatedChannel, bool) {
+// FindChannelByIDForKind 在指定协议内精确匹配 ID，只复制命中的渠道。
+func (cm *ConfigManager) FindChannelByIDForKind(kind, id string) (LocatedChannel, bool, error) {
+	cm.mu.RLock()
+	defer cm.mu.RUnlock()
+
+	set, err := cm.config.channelSetFor(kind)
+	if err != nil || id == "" {
+		return LocatedChannel{}, false, err
+	}
+	located, ok := findChannelInSlice(*set.upstreams, set.kind, id, true)
+	return located, ok, nil
+}
+
+// GetChannelAtIndex 只复制指定下标的渠道，保留删除占位；下标不存在时返回 nil。
+func (cm *ConfigManager) GetChannelAtIndex(kind string, index int) (*UpstreamConfig, error) {
+	cm.mu.RLock()
+	defer cm.mu.RUnlock()
+
+	set, err := cm.config.channelSetFor(kind)
+	if err != nil {
+		return nil, err
+	}
+	upstreams := *set.upstreams
+	if index < 0 || index >= len(upstreams) {
+		return nil, nil
+	}
+	return upstreams[index].Clone(), nil
+}
+
+func findChannelInSlice(upstreams []UpstreamConfig, kind, id string, exactID bool) (LocatedChannel, bool) {
 	for index := range upstreams {
-		if strings.TrimSpace(upstreams[index].ID) != id {
+		upstream := &upstreams[index]
+		if upstream.ID != id && (exactID || strings.TrimSpace(upstream.ID) != id) {
 			continue
-		}
-		cloned := upstreams[index].Clone()
-		if cloned == nil {
-			return LocatedChannel{}, false
 		}
 		return LocatedChannel{
 			Kind:     kind,
 			Index:    index,
-			Upstream: *cloned,
+			Upstream: *upstream.Clone(),
 		}, true
 	}
 	return LocatedChannel{}, false

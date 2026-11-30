@@ -327,7 +327,7 @@ func finishCompactResponse(c *gin.Context, resp *http.Response, requestBody []by
 		return usage, &sessionCommitError{Err: err}
 	}
 	if sessionManager != nil {
-		if err := commitResponsesTurn(c, sessionManager, nil, requestBody, items, 0, responseID, responseUpstreamOwner(resp), true, false); err != nil {
+		if err := commitResponsesTurn(c, sessionManager, nil, items, 0, responseID, responseUpstreamOwner(resp), true, false); err != nil {
 			return usage, err
 		}
 	}

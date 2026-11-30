@@ -26,7 +26,6 @@ func DiscoverUpstreamModels(cfgManager *config.ConfigManager) gin.HandlerFunc {
 			return
 		}
 		baseURL := strings.TrimSpace(req.BaseURL)
-		apiKey := strings.TrimSpace(req.APIKey)
 		if baseURL == "" {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "上游地址不能为空"})
 			return
@@ -41,15 +40,19 @@ func DiscoverUpstreamModels(cfgManager *config.ConfigManager) gin.HandlerFunc {
 			ProxyMode:          req.ProxyMode,
 			ProxyURL:           req.ProxyURL,
 		}
-		response, err := modelcatalog.DiscoverUpstreamModels(c.Request.Context(), cfgManager, &upstream, apiKey)
-		if err != nil {
-			status := http.StatusBadGateway
-			if config.IsConfigError(err) {
-				status = http.StatusBadRequest
-			}
-			c.JSON(status, gin.H{"error": err.Error()})
-			return
-		}
-		c.JSON(http.StatusOK, response)
+		writeDiscoveredModels(c, cfgManager, &upstream, strings.TrimSpace(req.APIKey))
 	}
+}
+
+func writeDiscoveredModels(c *gin.Context, cfg *config.ConfigManager, upstream *config.UpstreamConfig, apiKey string) {
+	response, err := modelcatalog.DiscoverUpstreamModels(c.Request.Context(), cfg, upstream, apiKey)
+	if err != nil {
+		status := http.StatusBadGateway
+		if config.IsConfigError(err) {
+			status = http.StatusBadRequest
+		}
+		c.JSON(status, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, response)
 }

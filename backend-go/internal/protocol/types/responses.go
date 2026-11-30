@@ -145,13 +145,25 @@ func (r *ResponsesResponse) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &wire); err != nil {
 		return err
 	}
-	var extra map[string]interface{}
-	if err := json.Unmarshal(data, &extra); err != nil {
+	// 已知字段已由 wire 解码；扩展字段先保留原文，避免再次构造整份 output JSON 树后丢弃。
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
 		return err
 	}
-	_, usagePresent := extra["usage"]
+	_, usagePresent := raw["usage"]
 	for _, key := range []string{"id", "object", "model", "output", "status", "previous_id", "previous_response_id", "usage", "created", "created_at", "incomplete_details"} {
-		delete(extra, key)
+		delete(raw, key)
+	}
+	var extra map[string]interface{}
+	if raw != nil {
+		extra = make(map[string]interface{}, len(raw))
+	}
+	for key, value := range raw {
+		var decoded interface{}
+		if err := json.Unmarshal(value, &decoded); err != nil {
+			return err
+		}
+		extra[key] = decoded
 	}
 	*r = ResponsesResponse{ID: wire.ID, Object: wire.Object, Model: wire.Model, Output: wire.Output, Status: wire.Status,
 		PreviousID: wire.PreviousID, PreviousResponseID: wire.PreviousResponseID, Usage: wire.Usage,

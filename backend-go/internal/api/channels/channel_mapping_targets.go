@@ -6,7 +6,6 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"insistanan/api-proxy/internal/infra/config"
-	"insistanan/api-proxy/internal/management/modelcatalog"
 	"insistanan/api-proxy/internal/orchestration/circuit"
 	"insistanan/api-proxy/internal/orchestration/scheduler"
 )
@@ -78,23 +77,16 @@ func ListMappingTargetChannelModels(cfgManager *config.ConfigManager, kind sched
 			c.JSON(http.StatusBadRequest, gin.H{"error": "缺少目标渠道 ID"})
 			return
 		}
-		upstreams, _, err := cfgManager.GetChannelConfig(string(kind))
+		located, found, err := cfgManager.FindChannelByIDForKind(string(kind), channelID)
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return
 		}
-
-		var target *config.UpstreamConfig
-		for index := range upstreams {
-			if upstreams[index].ID == channelID {
-				target = upstreams[index].Clone()
-				break
-			}
-		}
-		if target == nil {
+		if !found {
 			c.JSON(http.StatusNotFound, gin.H{"error": "目标渠道不存在"})
 			return
 		}
+		target := &located.Upstream
 		if target.BuiltinProvider != "" {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "免费模型请在免费分组同步，不支持跨渠道映射"})
 			return
@@ -104,15 +96,6 @@ func ListMappingTargetChannelModels(cfgManager *config.ConfigManager, kind sched
 			return
 		}
 
-		response, err := modelcatalog.DiscoverUpstreamModels(c.Request.Context(), cfgManager, target, target.APIKeys[0])
-		if err != nil {
-			status := http.StatusBadGateway
-			if config.IsConfigError(err) {
-				status = http.StatusBadRequest
-			}
-			c.JSON(status, gin.H{"error": err.Error()})
-			return
-		}
-		c.JSON(http.StatusOK, response)
+		writeDiscoveredModels(c, cfgManager, target, target.APIKeys[0])
 	}
 }

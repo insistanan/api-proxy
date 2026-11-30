@@ -32,16 +32,16 @@ func (h *Handlers) PingChannel(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "无效的渠道 ID"})
 		return
 	}
-	list, _, err := h.cfg.GetChannelConfig(string(h.kind))
+	channel, err := h.cfg.GetChannelAtIndex(string(h.kind), index)
 	if err != nil {
 		respondConfigError(c, err)
 		return
 	}
-	if index < 0 || index >= len(list) || config.GetChannelStatus(&list[index]) == config.ChannelStatusDeleted {
+	if channel == nil || config.GetChannelStatus(channel) == config.ChannelStatusDeleted {
 		c.JSON(http.StatusNotFound, gin.H{"error": "渠道不存在"})
 		return
 	}
-	c.JSON(http.StatusOK, h.pingChannel(c.Request.Context(), &list[index]))
+	c.JSON(http.StatusOK, h.pingChannel(c.Request.Context(), channel))
 }
 
 func (h *Handlers) PingAllChannels(c *gin.Context) {

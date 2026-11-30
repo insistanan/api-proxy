@@ -9,21 +9,10 @@ import (
 )
 
 // GetCircuitBreakers 返回全部渠道熔断器快照。
-// 可选查询参数 kind 过滤协议类型（messages/responses/gemini/chat/images）。
+// 可选查询参数 kind 按渠道协议筛选。
 func GetCircuitBreakers(sch *scheduler.ChannelScheduler) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		kindFilter := c.Query("kind")
-		entries := sch.CircuitManagerSnapshot()
-		if kindFilter != "" {
-			filtered := make([]interface{}, 0)
-			for _, entry := range entries {
-				if entry.Kind == kindFilter {
-					filtered = append(filtered, entry)
-				}
-			}
-			c.JSON(http.StatusOK, gin.H{"entries": filtered})
-			return
-		}
+		entries := sch.CircuitManagerSnapshotForKind(c.Query("kind"))
 		c.JSON(http.StatusOK, gin.H{"entries": entries})
 	}
 }

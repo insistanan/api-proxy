@@ -425,10 +425,9 @@ func handleSingleChannelProxy(
 	if !isQuickTest {
 		circuitResult := channelScheduler.CircuitAllow(spec.Kind, channelIndex, upstream.Name)
 		if !circuitResult.Allowed {
-			snapMap := channelScheduler.GetCircuitSnapshotForKind(spec.Kind)
 			cooldown := 0
-			if snap, ok := snapMap[channelIndex]; ok {
-				cooldown = snap.CooldownRemainingSec
+			if manager := channelScheduler.CircuitManager(); manager != nil && channelIndex >= 0 {
+				cooldown = manager.SnapshotEntry(string(spec.Kind), channelIndex).CooldownRemainingSec
 			}
 			c.JSON(http.StatusServiceUnavailable, gin.H{
 				"error": fmt.Sprintf("当前渠道 [%d] %s 处于熔断保护状态 (冷却剩余 %d 秒)，请稍后重试或切换渠道", channelIndex, upstream.Name, cooldown),

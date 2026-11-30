@@ -1,7 +1,3 @@
-// useChannelActivity 渠道实时活跃度可视化（R5，方案 8.1：
-// ChannelOrchestration 的活跃度数据处理收敛到 composable）。
-// 数据本体（recentActivity）由父级持有传入；本文件负责
-// 活跃度索引、历史峰值与波形柱的派生计算。
 import { computed, ref, watch, type Ref } from 'vue'
 import type { ChannelRecentActivity } from '@/api'
 import { chartColor } from '@/shared/theme'
@@ -21,9 +17,30 @@ export type ActivityBar = {
   latest: boolean
 }
 
-/**
- * @param recentActivity 父级持有的活跃度数据（每渠道一列）。
- */
+function barAppearance(role: 'success' | 'warning' | 'failure', level: ActivityLevel) {
+  const color = chartColor(role)
+  return { color, level, gradientKey: color.replace(/[^a-zA-Z0-9]+/g, '-') }
+}
+
+const idleBar = barAppearance('success', 'idle')
+const failedBar = barAppearance('failure', 'bad')
+const poorBar = barAppearance('warning', 'bad')
+const warningBar = barAppearance('warning', 'warn')
+const healthyBar = barAppearance('success', 'ok')
+
+function appearanceFor(requests: number, failures: number) {
+  if (!(requests > 0)) return idleBar
+  const successRate = ((requests - failures) / requests) * 100
+  if (successRate < 20) return failedBar
+  if (successRate < 40) return poorBar
+  if (successRate < 80) return warningBar
+  return healthyBar
+}
+
+function peakRequests(segments: ChannelRecentActivity['segments'], minimum: number) {
+  return segments.reduce((peak, segment) => Math.max(peak, segment.requestCount), minimum)
+}
+
 export function useChannelActivity(recentActivity: Ref<ChannelRecentActivity[]>) {
   // 活跃度数据 Map 缓存（避免线性查找）
   const activityMap = computed(() => {
@@ -45,7 +62,7 @@ export function useChannelActivity(recentActivity: Ref<ChannelRecentActivity[]>)
     for (const [channelIndex, activity] of newMap.entries()) {
       if (!activity.segments || activity.segments.length === 0) continue
 
-      const currentMax = Math.max(...activity.segments.map(s => s.requestCount), 0)
+      const currentMax = peakRequests(activity.segments, 0)
       const historicalMax = maxRequestsHistory.value.get(channelIndex) ?? 0
 
       if (currentMax > historicalMax) {
@@ -75,22 +92,19 @@ export function useChannelActivity(recentActivity: Ref<ChannelRecentActivity[]>)
     }
 
     for (const [channelIndex, activity] of activityMap.value.entries()) {
-      if (!activity || !activity.segments || activity.segments.length === 0) {
+      if (!activity.segments?.length) {
         storeBars(channelIndex, [])
         continue
       }
 
       const segments = activity.segments
-      const numSegments = segments.length // 150（后端已聚合为每 6 秒一段）
-
-      // 每个段一个柱子
+      const numSegments = segments.length
       const barWidth = 150 / numSegments
-      const barGap = barWidth * 0.2 // 20% 间隙
+      const barGap = barWidth * 0.2
       const actualBarWidth = barWidth - barGap
 
       // 使用历史最大值作为归一化基准（避免高流量段离开后柱子突然变高）
-      const maxRequests =
-        maxRequestsHistory.value.get(channelIndex) ?? Math.max(...segments.map(s => s.requestCount), 1)
+      const maxRequests = maxRequestsHistory.value.get(channelIndex) ?? peakRequests(segments, 1)
 
       const bars: ActivityBar[] = []
 
@@ -100,43 +114,15 @@ export function useChannelActivity(recentActivity: Ref<ChannelRecentActivity[]>)
         // 空段仍通过原始下标保留时间位置，但不生成不可见的 SVG 节点。
         if (requests === 0) continue
 
-        // 计算柱子高度（最小高度 2，避免完全消失）
-        const heightPercent = requests / maxRequests
-        const height = Math.max(heightPercent * 85, requests > 0 ? 2 : 0)
-        const y = 100 - height
-
-        // 保留成功率的健康分级，柱状图使用低饱和的统一状态色。
-        let color: string = chartColor('success')
-        let level: ActivityLevel = 'idle'
-
-        if (requests > 0) {
-          const successCount = requests - segment.failureCount
-          const successRate = (successCount / requests) * 100
-
-          if (successRate < 20) {
-            color = chartColor('failure')
-            level = 'bad'
-          } else if (successRate < 40) {
-            color = chartColor('warning')
-            level = 'bad'
-          } else if (successRate < 80) {
-            color = chartColor('warning')
-            level = 'warn'
-          } else {
-            color = chartColor('success')
-            level = 'ok'
-          }
-        }
+        const height = Math.max((requests / maxRequests) * 85, requests > 0 ? 2 : 0)
 
         bars.push({
+          ...appearanceFor(requests, segment.failureCount),
           x: i * barWidth + barGap / 2,
-          y,
+          y: 100 - height,
           width: actualBarWidth,
           height,
           radius: Math.min(actualBarWidth / 2, 1.5),
-          color,
-          level,
-          gradientKey: color.replace(/[^a-zA-Z0-9]+/g, '-'),
           latest: i === numSegments - 1
         })
       }

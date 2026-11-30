@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"runtime"
 	"sync"
 	"time"
 
@@ -28,11 +29,49 @@ func (a *app) logStartupInfo() {
 	fmt.Printf("  管理台  http://localhost:%d\n", a.envCfg.Port)
 	fmt.Printf("  API     http://localhost:%d/v1\n", a.envCfg.Port)
 	fmt.Printf("  健康    http://localhost:%d/health\n", a.envCfg.Port)
+	fmt.Printf("  内存    http://localhost:%d/api/diagnostics/memory（需管理密钥）\n", a.envCfg.Port)
 	// 检查是否使用默认密码，给予提示
 	if a.envCfg.ProxyAccessKey == "your-proxy-access-key" {
 		fmt.Printf("  警告    访问密钥仍是默认值，建议在 .env 中修改\n")
 	}
 	fmt.Println()
+}
+
+// 直接输出到终端，不写入日志队列；低频采样不触发 GC，也不遍历历史正文。
+func (a *app) logMemoryStats() {
+	var stats runtime.MemStats
+	runtime.ReadMemStats(&stats)
+	cache := a.sessionManager.CacheStatus()
+	const mib = 1 << 20
+	fmt.Printf("%s [Memory-Stats] Go堆=%.1f MiB | Go保留=%.1f MiB | 堆空闲未归还=%.1f MiB | Responses缓存≈%.1f MiB（%d会话/%d活动轮次）| goroutine=%d | GC=%d\n",
+		time.Now().Format("2006/01/02 15:04:05"),
+		float64(stats.HeapAlloc)/mib, float64(stats.Sys-stats.HeapReleased)/mib,
+		float64(stats.HeapIdle-stats.HeapReleased)/mib, float64(cache.HistoryBytes)/mib,
+		cache.Sessions, cache.ActiveTurns, runtime.NumGoroutine(), stats.NumGC)
+}
+
+func (a *app) startMemoryDiagnostics(parent context.Context) {
+	ctx, cancel := context.WithCancel(parent)
+	done := make(chan struct{})
+	a.registerWorker("内存诊断", func() error {
+		cancel()
+		<-done
+		return nil
+	})
+	a.logMemoryStats()
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(time.Minute)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				a.logMemoryStats()
+			}
+		}
+	}()
 }
 
 // logInitf 输出装配细节。常规启动只保留摘要，LOG_LEVEL=debug 时才展开。

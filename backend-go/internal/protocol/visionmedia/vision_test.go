@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestBase64Fingerprint_EncodingAndValidation(t *testing.T) {
@@ -127,6 +129,57 @@ func TestImageFingerprinter_PreservesIdentityAcrossProtocolsAndChanges(t *testin
 	for range 2 {
 		if got := fingerprints.ForBlock(gemini); got != "" {
 			t.Fatalf("无效图片不应产生指纹: %q", got)
+		}
+	}
+}
+
+func TestImageConversion_PreservesPayloadReferencePriorityAndMediaType(t *testing.T) {
+	for _, tc := range []struct {
+		name, raw, uri, mime, data string
+	}{
+		{"Claude 内嵌", `{"type":"image","source":{"type":"base64","media_type":"image/jpeg","data":"aGVsbG8="}}`, "data:image/jpeg;base64,aGVsbG8=", "image/jpeg", "aGVsbG8="},
+		{"Responses 内嵌", `{"type":"input_image","data":"aGVsbG8="}`, "data:image/png;base64,aGVsbG8=", "image/png", "aGVsbG8="},
+		{"Responses source", `{"type":"input_image","source":{"media_type":"image/webp","data":"aGVsbG8="}}`, "data:image/webp;base64,aGVsbG8=", "image/webp", "aGVsbG8="},
+		{"URL 优先于 data", `{"type":"input_image","image_url":"data:image/gif;base64,d29ybGQ=","data":"aGVsbG8="}`, "data:image/gif;base64,d29ybGQ=", "image/gif", "d29ybGQ="},
+		{"嵌套 URL 优先", `{"type":"input_image","image_url":{"url":"data:image/gif;base64,d29ybGQ="},"url":"data:image/png;base64,aGVsbG8="}`, "data:image/gif;base64,d29ybGQ=", "image/gif", "d29ybGQ="},
+		{"媒体类型参数", `{"type":"input_image","media_type":"image/png;charset=utf-8","data":"aGVsbG8="}`, "data:image/png;charset=utf-8;base64,aGVsbG8=", "image/png;charset=utf-8", "aGVsbG8="},
+		{"媒体类型带 base64", `{"type":"input_image","media_type":"image/png;base64;extra","data":"aGVsbG8="}`, "data:image/png;base64;extra;base64,aGVsbG8=", "image/png", "aGVsbG8="},
+		{"媒体类型带逗号", `{"type":"input_image","media_type":"image/png,QUFB","data":"aGVsbG8="}`, "data:image/png,QUFB;base64,aGVsbG8=", "image/png", "QUFB;base64,aGVsbG8="},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var block map[string]any
+			require.NoError(t, json.Unmarshal([]byte(tc.raw), &block))
+			typ := block["type"].(string)
+			uri, ok := extractImageURL(block, typ)
+			require.True(t, ok)
+			require.Equal(t, tc.uri, uri)
+			part, ok := ToGeminiImagePart(block, false)
+			require.True(t, ok)
+			require.NotNil(t, part.InlineData)
+			require.Equal(t, tc.mime, part.InlineData.MimeType)
+			require.Equal(t, tc.data, part.InlineData.Data)
+			require.Equal(t, base64Fingerprint(tc.data), ImageFingerprintForBlock(block))
+			require.Equal(t, ExtractImageFingerprints([]byte(tc.raw)), ExtractImageFingerprintsFromValue(block))
+		})
+	}
+	remote := map[string]any{"type": "input_image", "image_url": "https://example.test/image.png"}
+	_, ok := ToGeminiImagePart(remote, false)
+	require.False(t, ok, "不能把不允许的远程 URL 静默转成文件引用")
+	part, ok := ToGeminiImagePart(remote, true)
+	require.True(t, ok)
+	require.NotNil(t, part.FileData)
+	require.Equal(t, remote["image_url"], part.FileData.FileURI)
+	_, ok = ToGeminiImagePart(map[string]any{"type": "input_image"}, true)
+	require.False(t, ok)
+}
+
+func BenchmarkToGeminiImagePart_InlinePayload(b *testing.B) {
+	block := map[string]any{"type": "input_image", "data": strings.Repeat("QUFB", 256<<10)}
+	b.ReportAllocs()
+	for b.Loop() {
+		part, ok := ToGeminiImagePart(block, false)
+		if !ok || part.InlineData == nil {
+			b.Fatal("内嵌图片转换失败")
 		}
 	}
 }

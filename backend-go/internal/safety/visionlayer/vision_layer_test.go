@@ -13,6 +13,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"insistanan/api-proxy/internal/infra/config"
+	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"insistanan/api-proxy/internal/orchestration/scheduler"
 	"insistanan/api-proxy/internal/protocol/visionmedia"
 )
@@ -111,6 +112,73 @@ func TestPrepareRequest_AcceptsCompleteJSONObject(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, body, string(actual))
 		})
+	}
+}
+
+func TestPrepareRequest_ReusesBufferedBodyAndPreservesReplay(t *testing.T) {
+	body := []byte(`{"messages":[{"role":"user","content":"普通文字"}]}`)
+	request := httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+	upstreamreq.SetBufferedBody(request, body)
+	request.ContentLength = int64(len(body))
+	request.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(body)), nil }
+	for range 2 {
+		require.NoError(t, PrepareRequest(nil, nil, nil, nil, scheduler.ChannelKindMessages,
+			&config.UpstreamConfig{ServiceType: "claude"}, "test", "", request))
+		got, err := upstreamreq.ReadBufferedBody(request)
+		require.NoError(t, err)
+		require.Equal(t, body, got)
+		require.True(t, &got[0] == &body[0], "无图片时不能重复复制已缓冲的正文")
+		require.EqualValues(t, len(body), request.ContentLength)
+		replay, err := request.GetBody()
+		require.NoError(t, err)
+		replayed, err := io.ReadAll(replay)
+		require.NoError(t, err)
+		require.NoError(t, replay.Close())
+		require.Equal(t, body, replayed)
+	}
+}
+
+func TestExtractUserText_PreservesTrimJoinAndUTF8Tail(t *testing.T) {
+	for _, parts := range [][]string{
+		nil,
+		{" \t中文😀\u3000"},
+		{strings.Repeat("长历史", 10000)},
+		{strings.Repeat("较早问题", 10000), "最后的问题"},
+		{"较早问题", strings.Repeat("a", 1999)},
+		{"较早问题", strings.Repeat("a", 2000)},
+		{"较早问题", " " + strings.Repeat("a", 1999)},
+		{strings.Repeat("a", 997), "中文😀" + strings.Repeat("b", 998)},
+		{strings.Repeat(" ", 10000) + "问题", "末尾\u3000\n"},
+	} {
+		input := make([]any, len(parts))
+		for i, part := range parts {
+			input[i] = part
+		}
+		want := strings.TrimSpace(strings.Join(parts, "\n"))
+		if len(want) > 2000 {
+			start := len(want) - 2000
+			for start < len(want) && !utf8.RuneStart(want[start]) {
+				start++
+			}
+			want = want[start:]
+		}
+		got := extractUserText(input)
+		require.Equal(t, want, got)
+		require.LessOrEqual(t, len(got), 2000)
+		require.True(t, utf8.ValidString(got))
+	}
+}
+
+func BenchmarkExtractUserText_LongHistory(b *testing.B) {
+	input := make([]any, 128)
+	for i := range input {
+		input[i] = strings.Repeat("用户历史问题", 4096)
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		if text := extractUserText(input); len(text) == 0 || len(text) > 2000 {
+			b.Fatal("分析文本的字节预算不正确")
+		}
 	}
 }
 

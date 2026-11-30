@@ -493,7 +493,7 @@ func (r *responsesStreamRun) commitStream(delivered bool) error {
 			return &sessionCommitError{Err: fmt.Errorf("已交付工具前仍有未完成条目，无法提交完整历史前缀")}
 		}
 	}
-	if err := commitResponsesTurn(r.in.GinCtx, r.in.SessionManager, r.in.OriginalReq, r.in.OriginalRequestJSON,
+	if err := commitResponsesTurn(r.in.GinCtx, r.in.SessionManager, r.in.OriginalReq,
 		outputItems, sessionTokens, r.streamResponseID, responseUpstreamOwner(r.in.Resp), false, delivered); err != nil {
 		return err
 	}

@@ -224,4 +224,25 @@ describe('渠道刷新与稳定身份', () => {
     expect(store.channelsDataMap.messages.channels[0].latency).toBeUndefined()
     expect(store.channelsDataMap.messages.channels[1].latency).toBe(456)
   })
+
+  it('批量测速只回填仍存在的原渠道，即使协议已切换且旧下标已被占用', async () => {
+    const store = useChannelStore()
+    store.channelsDataMap.messages.channels = [channel, { ...channel, id: 'removed', index: 1 }]
+    const pending = deferred<Array<{ id: number; name: string; latency: number; status: string }>>()
+    const originalApi = api.channelApi.bind(api)
+    vi.spyOn(api, 'channelApi').mockImplementation(type => ({ ...originalApi(type), pingAllChannels: () => pending.promise }))
+
+    const ping = store.pingAllChannels()
+    store.activeTab = 'chat'
+    store.channelsDataMap.chat.channels = [{ ...channel, id: 'chat-target' }]
+    store.channelsDataMap.messages.channels = [{ ...channel, id: 'replacement' }, { ...channel, index: 2 }]
+    pending.resolve([
+      { id: 0, name: '原渠道', latency: 123, status: 'healthy' },
+      { id: 1, name: '已删除', latency: 456, status: 'healthy' }
+    ])
+
+    await ping
+    expect(store.channelsDataMap.messages.channels.map(row => row.latency)).toEqual([undefined, 123])
+    expect(store.channelsDataMap.chat.channels[0].latency).toBeUndefined()
+  })
 })

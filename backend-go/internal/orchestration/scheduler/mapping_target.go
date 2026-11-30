@@ -20,22 +20,15 @@ func (s *ChannelScheduler) SelectMappedChannel(kind ChannelKind, channelID strin
 		return nil, fmt.Errorf("映射目标渠道 ID 为空")
 	}
 
-	upstreams, _, err := s.configManager.GetChannelConfig(string(kind))
+	target, found, err := s.configManager.FindChannelByIDForKind(string(kind), channelID)
 	if err != nil {
 		return nil, err
 	}
-	index := -1
-	for i := range upstreams {
-		if upstreams[i].ID == channelID {
-			index = i
-			break
-		}
-	}
-	if index < 0 {
+	if !found {
 		return nil, fmt.Errorf("映射目标渠道 %q 不存在", channelID)
 	}
 
-	upstream := &upstreams[index]
+	upstream := &target.Upstream
 	if status := config.GetChannelStatus(upstream); status != config.ChannelStatusActive {
 		return nil, fmt.Errorf("映射目标渠道 %q 当前状态为 %s", upstream.Name, status)
 	}
@@ -44,8 +37,8 @@ func (s *ChannelScheduler) SelectMappedChannel(kind ChannelKind, channelID strin
 	}
 
 	result, err := s.reserveAndReturn(&SelectionResult{
-		Upstream:     upstream.Clone(),
-		ChannelIndex: index,
+		Upstream:     upstream,
+		ChannelIndex: target.Index,
 		Reason:       "model_mapping_target",
 	}, kind)
 	if err != nil {

@@ -21,17 +21,6 @@ export function useChannelLogs(props: { channelType: ApiTab }) {
   ] as const
   const trendMode = ref<(typeof trendModes)[number]['value']>('traffic')
 
-  const logSummary = computed(() => {
-    const records = channelLogs.value
-    const durations = records.map(log => log.durationMs).filter(ms => ms > 0).sort((a, b) => a - b)
-    return {
-      success: records.filter(log => log.success).length,
-      unfinished: records.filter(log => !log.success).length,
-      retried: records.filter(log => log.retried).length,
-      p95: durations.length ? durations[Math.ceil(durations.length * 0.95) - 1] : undefined
-    }
-  })
-
   type LogTrendBucket = {
     x: number
     success: number
@@ -44,15 +33,29 @@ export function useChannelLogs(props: { channelType: ApiTab }) {
     durationCount: number
   }
 
-  const logTrendBuckets = computed(() => {
+  const logStats = computed(() => {
+    const records = channelLogs.value
     const buckets = new Map<number, LogTrendBucket>()
-    for (const log of channelLogs.value) {
+    const durations: number[] = []
+    let success = 0
+    let retried = 0
+    for (const log of records) {
+      const duration = log.durationMs
+      if (log.success) success++
+      if (log.retried) retried++
+      if (duration > 0) durations.push(duration)
+
+      // 时间无效的记录只计入摘要，无法放进趋势分段。
       const timestamp = new Date(log.timestamp).getTime()
       if (!Number.isFinite(timestamp)) continue
       const x = Math.floor(timestamp / 60000) * 60000
-      const bucket = buckets.get(x) ?? {
-        x, success: 0, unfinished: 0, inputTokens: 0, outputTokens: 0,
-        cacheCreationTokens: 0, cacheReadTokens: 0, durationMs: 0, durationCount: 0
+      let bucket = buckets.get(x)
+      if (!bucket) {
+        bucket = {
+          x, success: 0, unfinished: 0, inputTokens: 0, outputTokens: 0,
+          cacheCreationTokens: 0, cacheReadTokens: 0, durationMs: 0, durationCount: 0
+        }
+        buckets.set(x, bucket)
       }
       if (log.success) bucket.success++
       else bucket.unfinished++
@@ -60,17 +63,22 @@ export function useChannelLogs(props: { channelType: ApiTab }) {
       bucket.outputTokens += log.outputTokens ?? 0
       bucket.cacheCreationTokens += log.cacheCreationTokens ?? 0
       bucket.cacheReadTokens += log.cacheReadTokens ?? 0
-      if (log.durationMs > 0) {
-        bucket.durationMs += log.durationMs
+      if (duration > 0) {
+        bucket.durationMs += duration
         bucket.durationCount++
       }
-      buckets.set(x, bucket)
     }
-    return [...buckets.values()].sort((a, b) => a.x - b.x)
+    durations.sort((a, b) => a - b)
+    const p95 = durations.length ? durations[Math.ceil(durations.length * 0.95) - 1] : undefined
+    return {
+      summary: { success, unfinished: records.length - success, retried, p95 },
+      buckets: [...buckets.values()].sort((a, b) => a.x - b.x)
+    }
   })
+  const logSummary = computed(() => logStats.value.summary)
 
   const logTrendSeries = computed(() => {
-    const points = logTrendBuckets.value
+    const points = logStats.value.buckets
     const series = (name: string, value: (point: LogTrendBucket) => number | null) => ({
       name, data: points.map(point => ({ x: point.x, y: value(point) }))
     })
@@ -87,20 +95,20 @@ export function useChannelLogs(props: { channelType: ApiTab }) {
   })
 
   const logTrendChartOptions = computed<ApexOptions>(() => {
-    const mode = chartColors.value.isDark ? 'dark' : 'light'
     const colors = chartColors.value
+    const mode = colors.isDark ? 'dark' : 'light'
     const axisLabel = trendMode.value === 'duration' ? (value: number) => value === 0 ? '0' : formatDurationMs(value) : formatCompactNumber
     const valueLabel = trendMode.value === 'duration' ? formatDurationMs : formatNumber
-    const points = logTrendBuckets.value
+    const points = logStats.value.buckets
     const first = points[0]?.x
     const last = points[points.length - 1]?.x
     const padding = points.length === 1 ? 60000 : 30000
     const longRange = first !== undefined && last !== undefined && last - first > 24 * 3600000
     const seriesColors = {
-      traffic: [chartColors.value.success, chartColors.value.failure],
-      tokens: [chartColors.value.violet, chartColors.value.copper],
-      cache: [chartColors.value.teal, chartColors.value.ochre],
-      duration: [chartColors.value.indigo]
+      traffic: [colors.success, colors.failure],
+      tokens: [colors.violet, colors.copper],
+      cache: [colors.teal, colors.ochre],
+      duration: [colors.indigo]
     }
     return {
       theme: { mode },

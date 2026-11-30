@@ -152,8 +152,9 @@ export const useChannelStore = defineStore('channel', () => {
     const queued = queuedRefreshes.get(tab)
     if (queued) return queued
 
-    const doRefresh = async (tab: ApiTab) => {
+    const runRefresh = async () => {
       if (generation !== lifetime) return
+      queuedRefreshes.delete(tab)
       try {
         const dashboard = await api.getChannelDashboard(tab)
         if (generation !== lifetime) return
@@ -180,11 +181,6 @@ export const useChannelStore = defineStore('channel', () => {
       }
     }
 
-    const runRefresh = () => {
-      if (generation !== lifetime) return
-      queuedRefreshes.delete(tab)
-      return doRefresh(tab)
-    }
     // 前项成功或失败都继续排队，但失败仍由前项自己的调用方接收。
     const request = (refreshLoopPromise ?? Promise.resolve()).then(runRefresh, runRefresh)
     const completion = request.finally(() => {
@@ -208,33 +204,27 @@ export const useChannelStore = defineStore('channel', () => {
     const generation = lifetime
 
     if (editingChannelIndex !== null) {
-      // 更新现有渠道
       if (!options?.expectedChannelId) throw new Error('编辑目标缺少稳定渠道 ID，请重新打开编辑器')
       await ca.updateChannel(editingChannelIndex, channel, options.expectedChannelId)
       return { message: '渠道更新成功' }
-    } else {
-      // 添加新渠道
-      const createdChannel = await ca.addChannel(channel)
-      if (generation !== lifetime) throw new DOMException('认证会话已结束', 'AbortError')
+    }
 
-      // 创建与促销是两个提交点，后一步失败不能让用户重复创建渠道。
-      if (options?.isQuickAdd) {
-        try {
-          const channelIndex = createdChannel.channel.index
-          await ca.setPromotion(channelIndex, 300, 0, createdChannel.channel.id)
+    const created = await ca.addChannel(channel)
+    if (generation !== lifetime) throw new DOMException('认证会话已结束', 'AbortError')
+    const result = { message: '渠道添加成功' }
+    if (!options?.isQuickAdd) return result
 
-          return {
-            message: '渠道添加成功',
-            quickAddMessage: `渠道 ${channel.name} 已设置促销（5分钟内优先使用，仍受健康检查与熔断限制）`
-          }
-        } catch (err) {
-          const message = err instanceof Error ? err.message : '未知错误'
-          const detail = err instanceof ApiError && err.committed ? '促销已写入，但收尾失败' : '促销设置失败'
-          return { message: '渠道添加成功', warning: `${detail}: ${message}。渠道已创建，请勿重复添加` }
-        }
+    // 创建与促销是两个提交点，后一步失败不能让用户重复创建渠道。
+    try {
+      await ca.setPromotion(created.channel.index, 300, 0, created.channel.id)
+      return {
+        ...result,
+        quickAddMessage: `渠道 ${channel.name} 已设置促销（5分钟内优先使用，仍受健康检查与熔断限制）`
       }
-
-      return { message: '渠道添加成功' }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : '未知错误'
+      const detail = err instanceof ApiError && err.committed ? '促销已写入，但收尾失败' : '促销设置失败'
+      return { ...result, warning: `${detail}: ${message}。渠道已创建，请勿重复添加` }
     }
   }
 
@@ -279,15 +269,19 @@ export const useChannelStore = defineStore('channel', () => {
       const results = await tabApi(tab).pingAllChannels()
       if (generation !== lifetime) return { success: false }
 
+      const currentByID = new Map<string, Channel>()
+      for (const channel of channelsDataMap.value[tab].channels) {
+        if (channel.id !== undefined && !currentByID.has(channel.id)) currentByID.set(channel.id, channel)
+      }
       const now = Date.now()
-      results.forEach(result => {
+      for (const result of results) {
         const targetId = targets.get(result.id)
-        const channel = targetId === undefined ? undefined : channelsDataMap.value[tab].channels.find(c => c.id === targetId)
+        const channel = targetId === undefined ? undefined : currentByID.get(targetId)
         if (channel) {
           channel.latency = result.latency
-          channel.latencyTestTime = now  // 记录测试时间，用于 5 分钟后清除
+          channel.latencyTestTime = now
         }
-      })
+      }
 
       return { success: true }
     } finally {

@@ -63,23 +63,22 @@ func channelMetricsItem(manager *metrics.MetricsManager, index int, upstream *co
 // ResumeChannelByKind 恢复指定一等公民渠道的熔断状态
 func ResumeChannelByKind(sch *scheduler.ChannelScheduler, cfg *config.ConfigManager, kind scheduler.ChannelKind) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		idStr := c.Param("id")
-		id, err := strconv.Atoi(idStr)
+		id, err := strconv.Atoi(c.Param("id"))
 		if err != nil {
 			c.JSON(400, gin.H{"error": "Invalid channel ID"})
 			return
 		}
 
-		channels, _, err := cfg.GetChannelConfig(string(kind))
+		channel, err := cfg.GetChannelAtIndex(string(kind), id)
 		if err != nil {
 			c.JSON(500, gin.H{"error": err.Error()})
 			return
 		}
-		if id < 0 || id >= len(channels) || config.GetChannelStatus(&channels[id]) == config.ChannelStatusDeleted {
+		if channel == nil || config.GetChannelStatus(channel) == config.ChannelStatusDeleted {
 			c.JSON(404, gin.H{"error": "渠道不存在或已删除"})
 			return
 		}
-		if expected := c.GetHeader("X-Channel-ID"); expected == "" || channels[id].ID != expected {
+		if expected := c.GetHeader("X-Channel-ID"); expected == "" || channel.ID != expected {
 			c.JSON(409, gin.H{"error": config.ErrChannelIdentityConflict.Error()})
 			return
 		}
@@ -208,21 +207,20 @@ func GetChannelKeyMetricsHistoryByKind(metricsManager *metrics.MetricsManager, c
 			return
 		}
 
-		upstreams, _, err := cfgManager.GetChannelConfig(string(kind))
+		upstream, err := cfgManager.GetChannelAtIndex(string(kind), channelID)
 		if err != nil {
 			c.JSON(500, gin.H{"error": err.Error()})
 			return
 		}
 
-		if channelID < 0 || channelID >= len(upstreams) {
+		if upstream == nil {
 			c.JSON(400, gin.H{"error": "Channel not found"})
 			return
 		}
 
 		const maxDisplayKeys = 10
-		upstream := upstreams[channelID]
 		baseURLs := upstream.GetAllBaseURLs()
-		keyInfos := metricsManager.GetChannelKeyUsageInfoMultiURL(baseURLs, channelHistoryKeys(upstream), channelID)
+		keyInfos := metricsManager.GetChannelKeyUsageInfoMultiURL(baseURLs, channelHistoryKeys(*upstream), channelID)
 		displayKeys := metrics.SelectTopKeys(keyInfos, maxDisplayKeys)
 
 		result := ChannelKeyMetricsHistoryResponse{

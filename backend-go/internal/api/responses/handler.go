@@ -248,7 +248,7 @@ func handleSuccess(
 		if err != nil {
 			return &metricsUsage, err
 		}
-		if err := commitResponsesTurn(c, sessionManager, originalReq, originalRequestJSON, historyOutput, sessionTokens, responsesResp.ID, responseUpstreamOwner(resp), false, false); err != nil {
+		if err := commitResponsesTurn(c, sessionManager, originalReq, historyOutput, sessionTokens, responsesResp.ID, responseUpstreamOwner(resp), false, false); err != nil {
 			return &metricsUsage, err
 		}
 		if snapshot := providers.ResponseSessionForRequest(c); snapshot != nil && snapshot.LastResponseID != "" && !c.GetBool(upstreamreq.ContextKeyResponsesPreviousIDDropped) {

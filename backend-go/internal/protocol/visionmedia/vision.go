@@ -149,8 +149,8 @@ func extractImageFingerprintsFromValue(payload any, fingerprints *ImageFingerpri
 				}
 			}
 			if typeValue == "image_url" || typeValue == "input_image" {
-				if url, ok := extractImageURL(v, typeValue); ok {
-					add(fingerprints.reference(url))
+				if reference, mediaType, data, ok := extractImageParts(v, typeValue); ok {
+					add(fingerprints.parts(reference, mediaType, data))
 				}
 			}
 			if fileData, ok := v["fileData"].(map[string]interface{}); ok {
@@ -204,8 +204,8 @@ func imageFingerprintForBlock(block map[string]interface{}, fingerprints *ImageF
 		}
 	}
 	if typeValue == "image_url" || typeValue == "input_image" {
-		if url, ok := extractImageURL(block, typeValue); ok {
-			return fingerprints.reference(url)
+		if reference, mediaType, data, ok := extractImageParts(block, typeValue); ok {
+			return fingerprints.parts(reference, mediaType, data)
 		}
 	}
 	if fileData, ok := block["fileData"].(map[string]interface{}); ok {
@@ -248,6 +248,17 @@ func base64Fingerprint(value string) string {
 		return ""
 	}
 	return "sha256:" + hex.EncodeToString(hash.Sum(nil))
+}
+
+func (f *ImageFingerprinter) parts(reference, mediaType, data string) string {
+	if data == "" {
+		return f.reference(reference)
+	}
+	if strings.ContainsAny(mediaType, ",;") {
+		// 保留非标准媒体类型经 data URL 解析后的历史指纹语义。
+		return f.reference(fmt.Sprintf("data:%s;base64,%s", mediaType, data))
+	}
+	return f.fingerprint(data, true)
 }
 
 func (f *ImageFingerprinter) reference(reference string) string {
@@ -495,6 +506,18 @@ func isVisionContentType(typeVal string) bool {
 }
 
 func extractImageURL(block map[string]interface{}, typeVal string) (string, bool) {
+	reference, mediaType, data, ok := extractImageParts(block, typeVal)
+	if !ok {
+		return "", false
+	}
+	if data != "" {
+		return fmt.Sprintf("data:%s;base64,%s", mediaType, data), true
+	}
+	return reference, true
+}
+
+// extractImageParts 区分原始引用与内嵌载荷；只有目标协议要求 URL 时才拼接大字符串。
+func extractImageParts(block map[string]interface{}, typeVal string) (reference, mediaType, data string, ok bool) {
 	switch typeVal {
 	case "image":
 		if source, ok := block["source"].(map[string]interface{}); ok {
@@ -504,47 +527,47 @@ func extractImageURL(block map[string]interface{}, typeVal string) (string, bool
 				mediaType, _ := source["media_type"].(string)
 				data, _ := source["data"].(string)
 				if data == "" {
-					return "", false
+					return "", "", "", false
 				}
 				if mediaType == "" {
 					mediaType = DefaultImageMediaType
 				}
-				return fmt.Sprintf("data:%s;base64,%s", mediaType, data), true
+				return "", mediaType, data, true
 			case "url":
 				url, ok := source["url"].(string)
-				return url, ok && url != ""
+				return url, "", "", ok && url != ""
 			}
 		}
 	case "image_url":
 		if nested, ok := block["image_url"].(map[string]interface{}); ok {
 			if url, ok := nested["url"].(string); ok && url != "" {
-				return url, true
+				return url, "", "", true
 			}
 		}
 		if url, ok := block["image_url"].(string); ok && url != "" {
-			return url, true
+			return url, "", "", true
 		}
 		if url, ok := block["url"].(string); ok && url != "" {
-			return url, true
+			return url, "", "", true
 		}
 	case "input_image":
 		if nested, ok := block["image_url"].(map[string]interface{}); ok {
 			if url, ok := nested["url"].(string); ok && url != "" {
-				return url, true
+				return url, "", "", true
 			}
 		}
 		if url, ok := block["image_url"].(string); ok && url != "" {
-			return url, true
+			return url, "", "", true
 		}
 		if url, ok := block["url"].(string); ok && url != "" {
-			return url, true
+			return url, "", "", true
 		}
 		if mediaType, data, ok := extractBase64Payload(block); ok {
-			return fmt.Sprintf("data:%s;base64,%s", mediaType, data), true
+			return "", mediaType, data, true
 		}
 	}
 
-	return "", false
+	return "", "", "", false
 }
 
 func extractBase64Payload(block map[string]interface{}) (string, string, bool) {

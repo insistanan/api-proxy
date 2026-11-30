@@ -5,8 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 
@@ -17,13 +18,17 @@ import (
 
 func GetFreeChannels(cfg *config.ConfigManager) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		snapshot, err := cfg.GetFreeChannels()
-		if err != nil {
-			c.JSON(503, gin.H{"error": err.Error()})
-			return
-		}
-		c.JSON(200, snapshot)
+		writeFreeChannelsSnapshot(c, cfg)
 	}
+}
+
+func writeFreeChannelsSnapshot(c *gin.Context, cfg *config.ConfigManager) {
+	snapshot, err := cfg.GetFreeChannels()
+	if err != nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, snapshot)
 }
 
 func UpdateKiloFreeChannel(cfg *config.ConfigManager) gin.HandlerFunc {
@@ -58,7 +63,7 @@ func UpdateKiloFreeChannel(cfg *config.ConfigManager) gin.HandlerFunc {
 			writeFreeConfigError(c, err)
 			return
 		}
-		GetFreeChannels(cfg)(c)
+		writeFreeChannelsSnapshot(c, cfg)
 	}
 }
 
@@ -88,33 +93,34 @@ func SyncKiloFreeModels(cfg *config.ConfigManager) gin.HandlerFunc {
 			return
 		}
 		request.Header.Set("Accept", "application/json")
-		response, err := client.Do(request)
+		models, err := readKiloFreeModels(client, request)
 		if err != nil {
-			c.JSON(502, gin.H{"error": "读取 Kilo 模型目录失败：" + err.Error()})
-			return
-		}
-		defer response.Body.Close()
-		if response.StatusCode != http.StatusOK {
-			c.JSON(502, gin.H{"error": fmt.Sprintf("Kilo 模型目录返回 HTTP %d", response.StatusCode)})
-			return
-		}
-		const maxBody = 4 << 20
-		body, err := io.ReadAll(io.LimitReader(response.Body, maxBody+1))
-		if err != nil || len(body) > maxBody {
-			c.JSON(502, gin.H{"error": "Kilo 模型目录读取失败或超出大小限制"})
-			return
-		}
-		models, err := parseKiloFreeModels(body)
-		if err != nil {
-			c.JSON(502, gin.H{"error": err.Error()})
+			c.JSON(http.StatusBadGateway, gin.H{"error": err.Error()})
 			return
 		}
 		if err := cfg.SetKiloModels(models, time.Now().UTC().Format(time.RFC3339)); err != nil {
 			writeFreeConfigError(c, err)
 			return
 		}
-		GetFreeChannels(cfg)(c)
+		writeFreeChannelsSnapshot(c, cfg)
 	}
+}
+
+func readKiloFreeModels(client *http.Client, request *http.Request) ([]string, error) {
+	const maxBody = 4 << 20
+	response, err := client.Do(request)
+	if err != nil {
+		return nil, fmt.Errorf("读取 Kilo 模型目录失败：%w", err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("Kilo 模型目录返回 HTTP %d", response.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(response.Body, maxBody+1))
+	if err != nil || len(body) > maxBody {
+		return nil, fmt.Errorf("Kilo 模型目录读取失败或超出大小限制")
+	}
+	return parseKiloFreeModels(body)
 }
 
 func parseKiloFreeModels(body []byte) ([]string, error) {
@@ -127,8 +133,7 @@ func parseKiloFreeModels(body []byte) ([]string, error) {
 	if err := json.Unmarshal(body, &payload); err != nil {
 		return nil, fmt.Errorf("Kilo 模型目录格式无效：%w", err)
 	}
-	models := make([]string, 0)
-	seen := make(map[string]bool)
+	models := make(map[string]struct{})
 	for _, model := range payload.Data {
 		if !model.IsFree {
 			continue
@@ -136,14 +141,10 @@ func parseKiloFreeModels(body []byte) ([]string, error) {
 		if model.ID == "" || strings.TrimSpace(model.ID) != model.ID || strings.ContainsAny(model.ID, "\r\n\t") {
 			return nil, fmt.Errorf("Kilo 免费模型 ID 格式无效")
 		}
-		if !seen[model.ID] {
-			models = append(models, model.ID)
-			seen[model.ID] = true
-		}
+		models[model.ID] = struct{}{}
 	}
 	if len(models) == 0 {
 		return nil, fmt.Errorf("Kilo 目录没有明确标为免费的模型，保留原清单")
 	}
-	sort.Strings(models)
-	return models, nil
+	return slices.Sorted(maps.Keys(models)), nil
 }

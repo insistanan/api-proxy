@@ -53,7 +53,7 @@ func (e *sessionCommitError) Unwrap() error            { return e.Err }
 func (e *sessionCommitError) LocalResponseError() bool { return true }
 
 // commitResponsesTurn 共用普通、流式和 compact 的提交责任；已交付工具后的收尾有独立上限。
-func commitResponsesTurn(c *gin.Context, manager *session.SessionManager, request *types.ResponsesRequest, body []byte, output []types.ResponsesItem, tokens int, responseID, owner string, compact, delivered bool) error {
+func commitResponsesTurn(c *gin.Context, manager *session.SessionManager, request *types.ResponsesRequest, output []types.ResponsesItem, tokens int, responseID, owner string, compact, delivered bool) error {
 	validateCompaction := compact || respitems.ResponsesItemsContainCompaction(output)
 	var input []types.ResponsesItem
 	if !compact {
@@ -99,7 +99,9 @@ func commitResponsesTurn(c *gin.Context, manager *session.SessionManager, reques
 		defer cancel()
 	}
 	replace := compact || c.GetBool(upstreamreq.ContextKeyResponsesHistoryBoundary)
-	if err := turn.Commit(ctx, items, tokens, visionmedia.DetectImageContent(body), responseID, owner, replace); err != nil {
+	// input 已按协议解析，图片检测无需再次解码含 base64 的整份请求正文。
+	vision := !compact && visionmedia.ValueHasVisionContent(request.Input)
+	if err := turn.Commit(ctx, items, tokens, vision, responseID, owner, replace); err != nil {
 		return &sessionCommitError{Err: fmt.Errorf("保存 Responses 历史失败: %w", err)}
 	}
 	if replace || respitems.ResponsesItemsContainCompaction(items) {

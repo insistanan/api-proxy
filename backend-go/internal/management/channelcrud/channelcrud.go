@@ -17,6 +17,7 @@ import (
 
 type channelConfig interface {
 	GetChannelConfig(string) ([]config.UpstreamConfig, string, error)
+	GetChannelAtIndex(string, int) (*config.UpstreamConfig, error)
 	AddChannel(string, config.UpstreamConfig) (config.AddedUpstream, error)
 	UpdateChannel(string, int, config.UpstreamUpdate) (bool, error)
 	RemoveChannel(string, int, ...string) (*config.UpstreamConfig, error)

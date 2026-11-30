@@ -12,7 +12,6 @@
 package circuit
 
 import (
-	"fmt"
 	"log"
 	"sync"
 	"time"
@@ -363,8 +362,13 @@ type Manager struct {
 	mu       sync.Mutex
 	config   Config
 	enabled  bool
-	breakers map[string]*Breaker
-	names    map[string]string // key -> 渠道名（API 展示用）
+	breakers map[channelKey]*Breaker
+	names    map[channelKey]string
+}
+
+type channelKey struct {
+	kind  string
+	index int
 }
 
 // NewManager 创建熔断器管理器。enabled=false 时所有 Allow 直接放行（一键回滚开关）。
@@ -372,17 +376,13 @@ func NewManager(config Config, enabled bool) *Manager {
 	return &Manager{
 		config:   config.withDefaults(),
 		enabled:  enabled,
-		breakers: make(map[string]*Breaker),
-		names:    make(map[string]string),
+		breakers: make(map[channelKey]*Breaker),
+		names:    make(map[channelKey]string),
 	}
 }
 
-func managerKey(kind string, channelIndex int) string {
-	return fmt.Sprintf("%s:%d", kind, channelIndex)
-}
-
 func (m *Manager) getOrCreateLocked(kind string, channelIndex int) *Breaker {
-	key := managerKey(kind, channelIndex)
+	key := channelKey{kind, channelIndex}
 	breaker, exists := m.breakers[key]
 	if !exists {
 		breaker = NewBreaker(m.config)
@@ -484,7 +484,7 @@ func (m *Manager) RecordNeutralGeneration(kind string, channelIndex int, generat
 func (m *Manager) Reset(kind string, channelIndex int) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	key := managerKey(kind, channelIndex)
+	key := channelKey{kind, channelIndex}
 	breaker, exists := m.breakers[key]
 	if !exists {
 		return false
@@ -497,7 +497,7 @@ func (m *Manager) Reset(kind string, channelIndex int) bool {
 func (m *Manager) SetChannelName(kind string, channelIndex int, name string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.names[managerKey(kind, channelIndex)] = name
+	m.names[channelKey{kind, channelIndex}] = name
 }
 
 // Entry Snapshot 的单条导出（附带 kind/channelIndex/channelName）。
@@ -510,15 +510,30 @@ type Entry struct {
 
 // Snapshot 导出全部熔断器状态。
 func (m *Manager) Snapshot() []Entry {
+	return m.snapshot("", false)
+}
+
+// SnapshotForKind 只读取指定协议的熔断器状态。
+func (m *Manager) SnapshotForKind(kind string) []Entry {
+	return m.snapshot(kind, true)
+}
+
+func (m *Manager) snapshot(kind string, filter bool) []Entry {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	entries := make([]Entry, 0, len(m.breakers))
+	capacity := 0
+	if !filter {
+		capacity = len(m.breakers)
+	}
+	entries := make([]Entry, 0, capacity)
 	for key, breaker := range m.breakers {
-		kind, index := parseManagerKey(key)
+		if filter && key.kind != kind {
+			continue
+		}
 		entries = append(entries, Entry{
-			Kind:         kind,
-			ChannelIndex: index,
+			Kind:         key.kind,
+			ChannelIndex: key.index,
 			ChannelName:  m.names[key],
 			Snapshot:     breaker.Snapshot(),
 		})
@@ -529,9 +544,10 @@ func (m *Manager) Snapshot() []Entry {
 // SnapshotEntry 返回单个渠道的快照；渠道不存在时返回 Closed 零值快照。
 // 用于日志等只需要单渠道状态的场景，避免为读一个状态导出全量。
 func (m *Manager) SnapshotEntry(kind string, channelIndex int) Snapshot {
+	key := channelKey{kind, channelIndex}
 	m.mu.Lock()
-	breaker, exists := m.breakers[managerKey(kind, channelIndex)]
-	name := m.names[managerKey(kind, channelIndex)]
+	breaker, exists := m.breakers[key]
+	name := m.names[key]
 	m.mu.Unlock()
 	if !exists {
 		return Snapshot{State: StateClosed}
@@ -539,20 +555,4 @@ func (m *Manager) SnapshotEntry(kind string, channelIndex int) Snapshot {
 	snap := breaker.Snapshot()
 	snap.ChannelName = name
 	return snap
-}
-
-// parseManagerKey 拆分 "kind:channelIndex"。冒号只按最后一个出现位置拆分，
-// kind 本身不含冒号（ChannelKind 枚举值），channelIndex 为十进制整数。
-func parseManagerKey(key string) (string, int) {
-	for i := len(key) - 1; i >= 0; i-- {
-		if key[i] == ':' {
-			kind := key[:i]
-			index := -1
-			if _, err := fmt.Sscanf(key[i+1:], "%d", &index); err != nil {
-				return key, -1
-			}
-			return kind, index
-		}
-	}
-	return key, -1
 }

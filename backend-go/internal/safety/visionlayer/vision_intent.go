@@ -2,6 +2,7 @@ package visionlayer
 
 import (
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"insistanan/api-proxy/internal/protocol/types"
@@ -10,16 +11,38 @@ import (
 func extractUserText(value interface{}) string {
 	var parts []string
 	collectText(value, &parts)
-	result := strings.TrimSpace(strings.Join(parts, "\n"))
-	if len(result) > 2000 {
-		start := len(result) - 2000
-		// 保留原有字节预算，从完整字符的起点截取，避免切断中文或 emoji。
-		for start < len(result) && !utf8.RuneStart(result[start]) {
-			start++
-		}
-		return result[start:]
+	if len(parts) == 0 {
+		return ""
 	}
-	return result
+	// 先定位需要的末尾片段，避免为了最多 2000 字节的分析问题拼接整份历史。
+	parts[0] = strings.TrimLeftFunc(parts[0], unicode.IsSpace)
+	parts[len(parts)-1] = strings.TrimRightFunc(parts[len(parts)-1], unicode.IsSpace)
+	remaining := 2000
+	clipped := false
+	for start := len(parts) - 1; start >= 0; start-- {
+		if len(parts[start]) > remaining {
+			offset := len(parts[start]) - remaining
+			// 保留原有字节预算，从完整字符的起点截取，避免切断中文或 emoji。
+			for offset < len(parts[start]) && !utf8.RuneStart(parts[start][offset]) {
+				offset++
+			}
+			parts[start] = parts[start][offset:]
+			parts = parts[start:]
+			clipped = true
+			break
+		}
+		remaining -= len(parts[start])
+		if remaining == 0 {
+			parts = parts[start:]
+			break
+		}
+		remaining-- // 多个片段之间保留原有换行，包括截断点恰好落在换行上的情况。
+	}
+	if len(parts) == 1 && clipped {
+		// 单片段的 Join 不分配，需复制短结果，避免截断后的问题持有整段长正文。
+		return strings.Clone(parts[0])
+	}
+	return strings.Join(parts, "\n")
 }
 
 func resolveVisionAnalysisProfile(userText string) visionAnalysisProfile {

@@ -32,6 +32,8 @@ import (
 
 // setupAdminAPI 注册 Web 管理界面 API 路由（/api 组）。
 func (a *app) setupAdminAPI(apiGroup *gin.RouterGroup) {
+	apiGroup.GET("/diagnostics/memory", system.MemoryDiagnostics(a.sessionManager))
+	apiGroup.GET("/diagnostics/heap", system.HeapDiagnostics())
 	adminusage.Register(apiGroup, a.usageLedger)
 	adminforest.Register(apiGroup, a.forest)
 	adminintent.RegisterIntentAPI(apiGroup, a.intentService)

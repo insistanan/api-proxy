@@ -41,13 +41,9 @@ func getChannelName(cfgManager *config.ConfigManager, kind scheduler.ChannelKind
 		return "", false
 	}
 
-	upstreams, _, err := cfgManager.GetChannelConfig(string(kind))
-	if err != nil {
+	upstream, err := cfgManager.GetChannelAtIndex(string(kind), channelID)
+	if err != nil || upstream == nil {
 		return "", false
 	}
-
-	if channelID < 0 || channelID >= len(upstreams) {
-		return "", false
-	}
-	return upstreams[channelID].Name, true
+	return upstream.Name, true
 }

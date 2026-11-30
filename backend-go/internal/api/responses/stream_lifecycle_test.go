@@ -2,6 +2,7 @@ package responses
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"insistanan/api-proxy/internal/protocol/providers"
@@ -83,6 +84,34 @@ func runResponsesLifecycleStream(t *testing.T, c *gin.Context, upstream string, 
 		OriginalRequestJSON: requestJSON,
 		UsageRequestJSON:    requestJSON,
 	})
+}
+
+func TestResponsesHistory_VisionFlagUsesParsedInput(t *testing.T) {
+	for _, tc := range []struct {
+		name, input string
+		vision      bool
+	}{
+		{"纯文本", `"hello"`, false},
+		{"消息图片", `[{"type":"message","role":"user","content":[{"type":"input_image","image_url":"data:image/png;base64,aGVsbG8="}]}]`, true},
+		{"工具结果图片", `[{"type":"function_call_output","call_id":"call1","output":[{"type":"input_image","image_url":"https://example.test/a.png"}]}]`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			manager, err := session.NewPersistentSessionManager(filepath.Join(t.TempDir(), "sessions.db"), time.Hour, 0, 0)
+			require.NoError(t, err)
+			t.Cleanup(manager.Stop)
+			body := []byte(`{"model":"m","input":` + tc.input + `}`)
+			var request types.ResponsesRequest
+			require.NoError(t, json.Unmarshal(body, &request))
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+			require.NoError(t, beginResponsesTurn(c, manager, body, ""))
+			defer closeResponsesTurn(c)
+			require.NoError(t, commitResponsesTurn(c, manager, &request, []types.ResponsesItem{{Type: "message", Role: "assistant", Content: "answer"}}, 0, "r1", "owner", false, false))
+			history, err := manager.GetOrCreateSessionForConversation(context.Background(), "r1", "")
+			require.NoError(t, err)
+			require.Equal(t, tc.vision, history.HasVisionContent)
+		})
+	}
 }
 
 func TestResponsesStreamLifecycle(t *testing.T) {

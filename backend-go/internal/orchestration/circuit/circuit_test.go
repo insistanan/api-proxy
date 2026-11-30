@@ -147,4 +147,11 @@ func TestManagerIsolatesChannelsAndReset(t *testing.T) {
 	if got := m.Allow("chat", 0); !got.Allowed {
 		t.Fatalf("chat:0 不应受影响: %+v", got)
 	}
+	chat := m.SnapshotForKind("chat")
+	if len(chat) != 1 || chat[0].Kind != "chat" || chat[0].ChannelIndex != 0 || chat[0].Snapshot.State != StateClosed {
+		t.Fatalf("同下标的其他协议不能混入快照: %+v", chat)
+	}
+	if missing := m.SnapshotForKind("responses"); missing == nil || len(missing) != 0 {
+		t.Fatalf("无记录的协议应返回空列表: %#v", missing)
+	}
 }
