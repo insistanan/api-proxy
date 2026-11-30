@@ -14,7 +14,7 @@ api-proxy is a self-hosted LLM API gateway that manages upstream channels, conve
 - **Content security**: disabled by default through a dedicated master switch. Once enabled, configure detection rules and choose blocking or reversible redaction. AI and manual command review are separate options; redaction mappings use AES-256-GCM.
 - **Logs and metrics**: tracks metrics by channel and model. Request and system logs are stored in SQLite and can also be queried through the CLI. Interception records are grouped by session.
 - **Usage journal and forest**: an independent ledger records new usage after activation. A yearly calendar and daily receipts accompany trees grown from reported usage, active focus, and confirmed rest. Clearing request logs keeps the journal intact.
-- **Extensions**: revision checks protect client file edits; Skills and MCP synchronization track managed copies. Batch translation supports cancellation, and Git export requires a reviewed file preview.
+- **Extensions**: revision checks protect client file edits. Skills supports per-skill update checks, distribution, and Git backups with a change preview. Batch translation supports cancellation, and MCP discovery reads native client configurations.
 - **Deployment**: the Vue 3 admin UI is embedded via `go:embed`. One port, 3000 by default, serves both the proxy API and the web UI.
 
 ## Quick Start

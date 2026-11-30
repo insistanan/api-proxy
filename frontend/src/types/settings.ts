@@ -12,11 +12,11 @@ export interface AppSettings {
   gateway: GatewaySettings
   /** 通用提示词版本库：可一键写入各智能体客户端的全局提示词文件 */
   prompts: PromptSettings
-  /** 项目 Skills / MCP 统一目录与 Git 同步设置 */
+  /** 项目 Skills 目录与 Git 同步设置 */
   extensions?: ExtensionsSettings
 }
 
-/** 扩展与同步：项目 Skills / MCP 统一目录与 Git 仓库 */
+/** 项目 Skills 目录与 Git 仓库 */
 export interface ExtensionsSettings {
   skillsDir: string
   skillsRepoUrl: string
@@ -37,6 +37,10 @@ export interface ExtensionsGitStatus {
   remoteUrl?: string
   dirty: boolean
   changedFiles?: string[]
+  changeGroups?: Array<{
+    skill?: string
+    files: Array<{ path: string; kind: 'added' | 'modified' | 'deleted' | 'conflict' }>
+  }>
   ahead: number
   behind: number
   hasCommits: boolean
@@ -52,13 +56,6 @@ export interface ExtensionsGitSyncResponse {
     skipped: number
     errors?: string[]
   }
-  mcpAgents?: Array<{
-    key: string
-    name: string
-    path?: string
-    ok: boolean
-    error?: string
-  }>
 }
 
 /** 通用提示词版本库 */

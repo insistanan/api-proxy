@@ -30,7 +30,22 @@ export interface ManagedSkill {
   valid: boolean
   issue?: string
   sourceType: string
+  repository?: string
   readOnly: boolean
+}
+
+export interface SkillUpdate {
+  name: string
+  repository: string
+  installed: string
+  latest?: string
+  upstreamUrl?: string
+  status: 'available' | 'current' | 'local-modified' | 'error'
+  localModified: boolean
+  revision?: string
+  changes?: Array<{ path: string; kind: 'added' | 'modified' | 'deleted' }>
+  localChanges?: SkillUpdate['changes']
+  error?: string
 }
 
 export interface SkillTranslationTask {

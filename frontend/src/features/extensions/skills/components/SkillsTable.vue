@@ -54,6 +54,9 @@
               >{{ sourceName(skill.agent) }}</UiBadge
             >
             <div v-if="skill.readOnly" class="text-xs text-muted-foreground mt-1">只读来源</div>
+            <div v-if="skill.locationKey === 'project'" class="mt-1 break-all text-xs text-muted-foreground">
+              {{ skill.repository || '未关联上游' }}
+            </div>
           </td>
           <td class="status-cell">
             <UiBadge size="small" :color="skill.valid ? 'success' : 'warning'" label>{{

@@ -110,6 +110,31 @@ func TestTurnSurvivesCachePressureAndBlocksCapacityEviction(t *testing.T) {
 	require.NoError(t, turn.Commit(ctx, []types.ResponsesItem{{Type: "message", Content: "answer"}}, 0, false, "response", "owner", false))
 }
 
+func TestIndependentTurn_DoesNotRecoverHistoryByConversationID(t *testing.T) {
+	m, _, _, id := newTurnFixture(t)
+	m.maxLoadedBytes = 1
+	ctx := context.Background()
+	old, err := m.BeginTurn(ctx, "", id)
+	require.NoError(t, err)
+	t.Cleanup(old.Close)
+	require.NoError(t, old.Commit(ctx, []types.ResponsesItem{{Type: "message", Content: "旧窗口"}}, 0, false, "old", "owner", false))
+	old.Close()
+	current, err := m.BeginIndependentTurn(ctx, id)
+	require.NoError(t, err)
+	t.Cleanup(current.Close)
+	require.Empty(t, current.Snapshot.Messages)
+	require.Empty(t, current.Snapshot.LastResponseID)
+	require.NotEqual(t, old.Snapshot.ID, current.Snapshot.ID)
+	require.NoError(t, current.Commit(ctx, []types.ResponsesItem{{Type: "message", Content: "客户端本次窗口"}}, 0, false, "current", "owner", false))
+	for _, test := range []struct{ response, content string }{{"old", "旧窗口"}, {"current", "客户端本次窗口"}} {
+		history, err := m.BeginTurn(ctx, test.response, id)
+		require.NoError(t, err)
+		t.Cleanup(history.Close)
+		require.Len(t, history.Snapshot.Messages, 1)
+		require.Equal(t, test.content, history.Snapshot.Messages[0].Content)
+	}
+}
+
 func TestDeleteAndLateCommitShareLifecycleBoundary(t *testing.T) {
 	m, r, db, id := newTurnFixture(t)
 	ctx := context.Background()

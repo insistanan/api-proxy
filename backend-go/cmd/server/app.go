@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log"
 	"net/http"
-	"path/filepath"
 	"sync"
 	"time"
 
@@ -61,7 +60,6 @@ type app struct {
 	piAgentAPI            *clients.PiAgentAPI
 	skillsAPI             *clients.SkillsAPI
 	skillTranslator       clients.SkillTranslator
-	mcpAPI                *clients.MCPAPI
 	extensionsGitAPI      *adminextensions.ExtensionsGitAPI
 	disguiseSyncer        *adminsettings.DisguiseSyncer
 	engine                *gin.Engine
@@ -370,22 +368,11 @@ func (a *app) initClients(gateCaller *llmgate.Caller) error {
 	a.registerWorker("技能翻译任务", a.skillsAPI.CloseSkillTranslations)
 	a.skillTranslator = clients.NewSkillTranslator(gateCaller)
 
-	// MCP 统一列表与智能体分发（存放在项目 Skills 目录下 mcp.json，便于与 Skills 一起 Git 管理）
-	a.mcpAPI = clients.NewDynamicMCPAPI(func() (string, error) {
-		dir, err := skillsDirFn()
-		if err != nil {
-			return "", err
-		}
-		return filepath.Join(dir, "mcp.json"), nil
-	})
 	if report, syncErr := a.skillsAPI.SyncOnStartup(); syncErr != nil {
 		log.Printf("[Skills-Sync] 启动同步项目 Skills 到 Agent 失败: %v", syncErr)
 	} else if report.Synced > 0 || report.Removed > 0 || len(report.Errors) > 0 {
 		logInitf(a.envCfg, "[Skills-Sync] 启动同步完成: synced=%d removed=%d skipped=%d errors=%d", report.Synced, report.Removed, report.Skipped, len(report.Errors))
 	}
-	if syncErr := a.mcpAPI.SyncOnStartup(".config/mcp.json"); syncErr != nil {
-		log.Printf("[MCP-Sync] 启动分发 MCP 到 Agent 失败: %v", syncErr)
-	}
-	a.extensionsGitAPI = adminextensions.NewExtensionsGitAPI(a.cfgManager, a.skillsAPI, a.mcpAPI)
+	a.extensionsGitAPI = adminextensions.NewExtensionsGitAPI(a.cfgManager, a.skillsAPI)
 	return nil
 }

@@ -6,21 +6,16 @@ import { reportSettingsSaveError, requireSavedSection } from '@/features/setting
 
 type GitAction = 'init' | 'clone' | 'pull' | 'push'
 
-function gitSyncNotice({ message, skillsReport, mcpAgents }: ExtensionsGitSyncResponse): NonNullable<Notice> {
+function gitSyncNotice({ message, skillsReport }: ExtensionsGitSyncResponse): NonNullable<Notice> {
   const parts: string[] = []
   const skillFailures = skillsReport?.errors?.length ?? 0
-  let mcpFailures = 0
   if (message) parts.push(message)
   if (skillsReport) {
     const { synced, removed, skipped } = skillsReport
     parts.push(`Skills：同步 ${synced}，清理 ${removed}，跳过 ${skipped}${skillFailures ? `，失败 ${skillFailures}` : ''}`)
   }
-  if (mcpAgents?.length) {
-    mcpFailures = mcpAgents.reduce((count, agent) => count + Number(!agent.ok), 0)
-    parts.push(`MCP：${mcpAgents.length - mcpFailures} 个智能体成功${mcpFailures ? `，${mcpFailures} 个失败` : ''}`)
-  }
   return {
-    type: skillFailures || mcpFailures ? 'warning' : 'success',
+    type: skillFailures ? 'warning' : 'success',
     message: parts.join(' · ') || 'Git 操作完成'
   }
 }

@@ -15,11 +15,13 @@ import (
 
 // 托管关系只存本机，不随可分享的启用清单导出。Before/After 兼容中断在文件替换两侧的恢复。
 type appliedSkill struct {
-	Agent  string `json:"agent"`
-	Name   string `json:"name"`
-	Path   string `json:"path"`
-	Before string `json:"before"`
-	After  string `json:"after"`
+	Agent          string        `json:"agent"`
+	Name           string        `json:"name"`
+	Path           string        `json:"path"`
+	Before         string        `json:"before"`
+	After          string        `json:"after"`
+	Remote         *RemoteSource `json:"remote,omitempty"`
+	PreviousRemote *RemoteSource `json:"previousRemote,omitempty"`
 }
 
 type ownershipState struct {
@@ -90,25 +92,30 @@ func (state *ownershipState) write() error {
 }
 
 func directoryFingerprint(path string) (string, error) {
+	revision, _, err := directorySnapshot(path)
+	return revision, err
+}
+
+func directorySnapshot(path string) (string, map[string][32]byte, error) {
 	info, err := os.Lstat(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return "", nil
+		return "", nil, nil
 	}
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	if !info.IsDir() || info.Mode()&fs.ModeSymlink != 0 {
-		return "", fmt.Errorf("Skill 路径必须是普通目录: %s", path)
+		return "", nil, fmt.Errorf("Skill 路径必须是普通目录: %s", path)
 	}
 	hashes, err := collectSkillFileHashes(path, true)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	raw, err := json.Marshal(hashes)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
-	return ContentSHA256(raw), nil
+	return ContentSHA256(raw), hashes, nil
 }
 
 func (state *ownershipState) prepare(agent, name, path, next string, explicitDelete bool) error {
@@ -140,6 +147,7 @@ func (state *ownershipState) confirm(agent, name string) {
 		return
 	}
 	entry.Before = entry.After
+	entry.PreviousRemote = nil
 	state.Entries[key] = entry
 }
 
@@ -188,6 +196,10 @@ func ToggleAgent(opts LocationOptions, name, agent string, enabled bool) (Manife
 }
 
 func syncSkillTarget(opts LocationOptions, name, agent string, enabled bool) (bool, error) {
+	return syncSkillTargetAt(opts, name, agent, enabled, "")
+}
+
+func syncSkillTargetAt(opts LocationOptions, name, agent string, enabled bool, expected string) (bool, error) {
 	locations, err := BaseLocations(opts)
 	if err != nil {
 		return false, err
@@ -217,6 +229,9 @@ func syncSkillTarget(opts LocationOptions, name, agent string, enabled bool) (bo
 		}
 		if next == "" {
 			return false, fmt.Errorf("项目 Skill 不存在: %s", name)
+		}
+		if expected != "" && expected != next {
+			return false, fmt.Errorf("%w: 项目 Skill 在分发前已变化", filetxn.ErrConflict)
 		}
 		if pending, exists := state.Entries["project:"+name]; exists && pending.Before != pending.After && pending.After != "" && pending.After != next {
 			return false, fmt.Errorf("%w: 项目副本发布未完成，请重试原安装或复制操作", filetxn.ErrConflict)

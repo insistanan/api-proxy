@@ -20,7 +20,6 @@ import (
 	adminshared "insistanan/api-proxy/internal/api/admin/shared"
 	"insistanan/api-proxy/internal/clients"
 	extensionfiles "insistanan/api-proxy/internal/clients/extensions"
-	"insistanan/api-proxy/internal/clients/mcpsync"
 	"insistanan/api-proxy/internal/clients/skills"
 	"insistanan/api-proxy/internal/infra/config"
 )
@@ -29,20 +28,18 @@ const gitCommandTimeout = 90 * time.Second
 
 var errOriginRemoteMismatch = errors.New("仓库 origin 地址与设置中的仓库地址不一致，已停止操作且未修改 origin；请将设置改为当前仓库地址，或确认换仓库后手动修改 origin")
 
-// ExtensionsGitAPI 为项目 Skills / MCP 目录提供显式的 Git 状态查询、初始化、克隆、拉取与推送接口。
+// ExtensionsGitAPI 为项目 Skills 目录提供显式的 Git 状态查询、初始化、克隆、拉取与推送接口。
 // 与 PUT /api/settings 解耦：配置保存在离线时始终可用，Git 网络同步由用户显式触发。
 type ExtensionsGitAPI struct {
 	cfgManager *config.ConfigManager
 	skillsAPI  *clients.SkillsAPI
-	mcpAPI     *clients.MCPAPI
 }
 
 // NewExtensionsGitAPI 创建扩展目录 Git 同步处理器。
-func NewExtensionsGitAPI(cfgManager *config.ConfigManager, skillsAPI *clients.SkillsAPI, mcpAPI *clients.MCPAPI) *ExtensionsGitAPI {
+func NewExtensionsGitAPI(cfgManager *config.ConfigManager, skillsAPI *clients.SkillsAPI) *ExtensionsGitAPI {
 	return &ExtensionsGitAPI{
 		cfgManager: cfgManager,
 		skillsAPI:  skillsAPI,
-		mcpAPI:     mcpAPI,
 	}
 }
 
@@ -62,6 +59,7 @@ type ExtensionsGitStatus struct {
 	RemoteURL      string                         `json:"remoteUrl,omitempty"`
 	Dirty          bool                           `json:"dirty"`
 	ChangedFiles   []string                       `json:"changedFiles,omitempty"`
+	ChangeGroups   []gitChangeGroup               `json:"changeGroups,omitempty"`
 	Ahead          int                            `json:"ahead"`
 	Behind         int                            `json:"behind"`
 	HasCommits     bool                           `json:"hasCommits"`
@@ -69,17 +67,16 @@ type ExtensionsGitStatus struct {
 }
 
 type extensionsGitSyncResponse struct {
-	Status       ExtensionsGitStatus   `json:"status"`
-	Message      string                `json:"message,omitempty"`
-	SkillsReport *skills.SyncReport    `json:"skillsReport,omitempty"`
-	MCPAgents    []mcpsync.AgentResult `json:"mcpAgents,omitempty"`
+	Status       ExtensionsGitStatus `json:"status"`
+	Message      string              `json:"message,omitempty"`
+	SkillsReport *skills.SyncReport  `json:"skillsReport,omitempty"`
 }
 
 // Status 返回当前项目 Skills 目录的 Git 仓库状态。
 func (api *ExtensionsGitAPI) Status() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		var status ExtensionsGitStatus
-		err := adminshared.WithExtensionsLocks(api.skillsAPI, api.mcpAPI, func() error {
+		err := adminshared.WithSkillsLock(api.skillsAPI, func() error {
 			var inspectErr error
 			status, inspectErr = api.inspectStatus(c.Request.Context())
 			return inspectErr
@@ -102,7 +99,7 @@ func (api *ExtensionsGitAPI) Init() gin.HandlerFunc {
 
 		var status ExtensionsGitStatus
 		var completed []string
-		err := adminshared.WithExtensionsLocks(api.skillsAPI, api.mcpAPI, func() error {
+		err := adminshared.WithSkillsLock(api.skillsAPI, func() error {
 			settings := api.cfgManager.GetSettings().Extensions
 			repoURL := requestedURL
 			if repoURL == "" {
@@ -158,7 +155,7 @@ func (api *ExtensionsGitAPI) Init() gin.HandlerFunc {
 	}
 }
 
-// Clone 将远程仓库克隆到项目 Skills 目录（仅当目录不存在或为空时允许），并立即同步 Skills 与 MCP 到各 Agent。
+// Clone 将远程仓库克隆到空的项目 Skills 目录，并按启用清单分发 Skills。
 func (api *ExtensionsGitAPI) Clone() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		requestedURL, ok := readGitRepoURL(c)
@@ -169,7 +166,7 @@ func (api *ExtensionsGitAPI) Clone() gin.HandlerFunc {
 		httpCode := http.StatusInternalServerError
 		var status ExtensionsGitStatus
 		var completed []string
-		err := adminshared.WithExtensionsLocks(api.skillsAPI, api.mcpAPI, func() error {
+		err := adminshared.WithSkillsLock(api.skillsAPI, func() error {
 			settings := api.cfgManager.GetSettings().Extensions
 			repoURL := requestedURL
 			if repoURL == "" {
@@ -227,7 +224,7 @@ func (api *ExtensionsGitAPI) Clone() gin.HandlerFunc {
 	}
 }
 
-// Pull 从远程仓库 fast-forward 拉取最新 Skills 与 MCP 配置，并立即同步到各 Agent。
+// Pull 从远程仓库快进拉取最新 Skills，并立即同步到各 Agent。
 func (api *ExtensionsGitAPI) Pull() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if !requireGit(c) {
@@ -236,7 +233,7 @@ func (api *ExtensionsGitAPI) Pull() gin.HandlerFunc {
 		httpCode := http.StatusInternalServerError
 		var status ExtensionsGitStatus
 		var completed []string
-		err := adminshared.WithExtensionsLocks(api.skillsAPI, api.mcpAPI, func() error {
+		err := adminshared.WithSkillsLock(api.skillsAPI, func() error {
 			settings := api.cfgManager.GetSettings().Extensions
 			skillsDir, err := config.ResolveSkillsDir(settings.SkillsDir)
 			if err != nil {
@@ -298,7 +295,7 @@ func (api *ExtensionsGitAPI) Push() gin.HandlerFunc {
 		var completed []string
 		message := "已推送到远程仓库"
 
-		err := adminshared.WithExtensionsLocks(api.skillsAPI, api.mcpAPI, func() error {
+		err := adminshared.WithSkillsLock(api.skillsAPI, func() error {
 			settings := api.cfgManager.GetSettings().Extensions
 			skillsDir, err := config.ResolveSkillsDir(settings.SkillsDir)
 			if err != nil {
@@ -474,13 +471,6 @@ func (api *ExtensionsGitAPI) syncAgentsAfterUpdate(status ExtensionsGitStatus, m
 		}
 		result.SkillsReport = &report
 	}
-	if api.mcpAPI != nil {
-		agents, err := api.mcpAPI.SyncToAgents(status.SkillsDir)
-		if err != nil {
-			agents = []mcpsync.AgentResult{{Name: "MCP", OK: false, Error: err.Error()}}
-		}
-		result.MCPAgents = agents
-	}
 	return result
 }
 
@@ -551,14 +541,13 @@ func (api *ExtensionsGitAPI) inspectStatusFor(ctx context.Context, settings conf
 	if err != nil && !gitExitCode(err, 1) {
 		return status, err
 	}
-	porcelain, err := runGit(ctx, skillsDir, "status", "--porcelain=v1")
+	porcelain, err := runGit(ctx, skillsDir, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames")
 	if err != nil {
 		return status, err
 	}
-	for _, line := range strings.Split(strings.TrimRight(porcelain, "\r\n"), "\n") {
-		if trimmed := strings.TrimSpace(line); trimmed != "" {
-			status.ChangedFiles = append(status.ChangedFiles, trimmed)
-		}
+	status.ChangeGroups, status.ChangedFiles, err = groupGitChanges(porcelain, status.ExportFiles)
+	if err != nil {
+		return status, err
 	}
 	status.Dirty = len(status.ChangedFiles) > 0
 	if status.HasCommits && status.Branch != "HEAD" {

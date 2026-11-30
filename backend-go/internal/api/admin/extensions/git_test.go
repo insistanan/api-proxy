@@ -45,7 +45,6 @@ func setupExtensionsAdminTest(t *testing.T) (
 	homeDir string,
 	cfgManager *config.ConfigManager,
 	skillsAPI *clients.SkillsAPI,
-	mcpAPI *clients.MCPAPI,
 	gitAPI *ExtensionsGitAPI,
 	router *gin.Engine,
 ) {
@@ -81,23 +80,16 @@ func setupExtensionsAdminTest(t *testing.T) (
 		return config.ResolveSkillsDir(cfgManager.GetSettings().Extensions.SkillsDir)
 	}
 	skillsAPI = clients.NewSkillsAPI(skillsDirFn)
-	mcpAPI = clients.NewDynamicMCPAPI(func() (string, error) {
-		dir, resolveErr := skillsDirFn()
-		if resolveErr != nil {
-			return "", resolveErr
-		}
-		return filepath.Join(dir, "mcp.json"), nil
-	})
-	gitAPI = NewExtensionsGitAPI(cfgManager, skillsAPI, mcpAPI)
+	gitAPI = NewExtensionsGitAPI(cfgManager, skillsAPI)
 
 	router = gin.New()
-	router.PUT("/settings", adminsettings.UpdateSettings(cfgManager, skillsAPI, mcpAPI))
+	router.PUT("/settings", adminsettings.UpdateSettings(cfgManager, skillsAPI))
 	router.GET("/extensions/git/status", gitAPI.Status())
 	router.POST("/extensions/git/init", gitAPI.Init())
 	router.POST("/extensions/git/clone", gitAPI.Clone())
 	router.POST("/extensions/git/pull", gitAPI.Pull())
 	router.POST("/extensions/git/push", gitAPI.Push())
-	return root, homeDir, cfgManager, skillsAPI, mcpAPI, gitAPI, router
+	return root, homeDir, cfgManager, skillsAPI, gitAPI, router
 }
 
 func doJSONRequest(t *testing.T, router *gin.Engine, method, path string, body any) *httptest.ResponseRecorder {
@@ -137,7 +129,7 @@ func fileGitURL(dir string) string {
 }
 
 func TestUpdateSettingsSkillsDirValidation(t *testing.T) {
-	root, _, cfgManager, _, _, _, router := setupExtensionsAdminTest(t)
+	root, _, cfgManager, _, _, router := setupExtensionsAdminTest(t)
 	t.Chdir(root)
 	oldDir := cfgManager.GetSettings().Extensions.SkillsDir
 
@@ -163,7 +155,7 @@ func TestUpdateSettingsSkillsDirValidation(t *testing.T) {
 }
 
 func TestUpdateSettingsMigratesSkillsDirAndRejectsNonEmptyTarget(t *testing.T) {
-	root, _, cfgManager, _, _, _, router := setupExtensionsAdminTest(t)
+	root, _, cfgManager, _, _, router := setupExtensionsAdminTest(t)
 
 	oldDir := cfgManager.GetSettings().Extensions.SkillsDir
 	skillDir := filepath.Join(oldDir, "hello-skill")
@@ -208,7 +200,7 @@ func TestExtensionsGitLifecycleInitPushClonePull(t *testing.T) {
 		t.Skip("git 未安装，跳过 Git 集成测试")
 	}
 
-	root, homeDir, cfgManager, _, _, _, router := setupExtensionsAdminTest(t)
+	root, homeDir, cfgManager, _, _, router := setupExtensionsAdminTest(t)
 	ctx := context.Background()
 
 	// 创建裸远程仓库
@@ -243,6 +235,14 @@ func TestExtensionsGitLifecycleInitPushClonePull(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(childSkills, "demo-skill", "SKILL.md"), []byte("---\nname: demo-skill\ndescription: v1\n---\n\nv1\n"), 0600))
 	require.NoError(t, os.WriteFile(filepath.Join(childSkills, "skills-manifest.json"), []byte("{\n  \"version\": 1,\n  \"skills\": {\n    \"demo-skill\": [\"claude-code\"]\n  }\n}\n"), 0600))
 	require.NoError(t, os.WriteFile(filepath.Join(childSkills, "mcp.json"), []byte(`{"version":1,"servers":[{"name":"demo-mcp","transport":"stdio","command":"npx","args":["-y","demo"],"agents":["claude-code"]}]}`), 0600))
+
+	rec = doJSONRequest(t, router, http.MethodGet, "/extensions/git/status", nil)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &status))
+	require.Contains(t, status.ChangeGroups, gitChangeGroup{
+		Skill: "demo-skill",
+		Files: []gitFileChange{{Path: "demo-skill/SKILL.md", Kind: "added"}},
+	})
 
 	rec = doJSONRequest(t, router, http.MethodPost, "/extensions/git/push", map[string]string{"message": "init skills"})
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())

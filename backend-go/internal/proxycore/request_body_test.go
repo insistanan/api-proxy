@@ -12,7 +12,35 @@ import (
 	"github.com/klauspost/compress/zstd"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"insistanan/api-proxy/internal/orchestration/scheduler"
 )
+
+func TestProxyRequestMemory_TracksOverlappingRequestsAndReleasesBytes(t *testing.T) {
+	read := func() ProtocolMemoryStatus {
+		for _, status := range ProxyRequestMemoryStatus() {
+			if status.Protocol == scheduler.ChannelKindResponses {
+				return status
+			}
+		}
+		t.Fatal("Responses 入口没有登记内存计数")
+		return ProtocolMemoryStatus{}
+	}
+	before := read()
+	first := trackProxyRequestMemory(scheduler.ChannelKindResponses, 1024)
+	second := trackProxyRequestMemory(scheduler.ChannelKindResponses, 2048)
+	active := read()
+	require.Equal(t, before.ActiveRequests+2, active.ActiveRequests)
+	require.Equal(t, before.ActiveBodyBytes+3072, active.ActiveBodyBytes)
+	require.Equal(t, before.Requests+2, active.Requests)
+	require.Equal(t, max(before.LargestBodyBytes, 2048), active.LargestBodyBytes)
+	first()
+	require.Equal(t, before.ActiveBodyBytes+2048, read().ActiveBodyBytes)
+	second()
+	after := read()
+	require.Equal(t, before.ActiveRequests, after.ActiveRequests)
+	require.Equal(t, before.ActiveBodyBytes, after.ActiveBodyBytes)
+	require.Equal(t, active.LargestBodyBytes, after.LargestBodyBytes)
+}
 
 func TestReadRequestBody_ZstdCompressed(t *testing.T) {
 	gin.SetMode(gin.TestMode)

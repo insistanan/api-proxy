@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"insistanan/api-proxy/internal/clients/filetxn"
 )
 
 func setupSkillsTestEnv(t *testing.T) (projectDir string, homeDir string, opts LocationOptions) {
@@ -38,6 +40,58 @@ func writeTestSkill(t *testing.T, baseDir, name, body string) string {
 	content := "---\nname: " + name + "\ndescription: test " + name + "\n---\n\n" + body
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte(content), 0600))
 	return dir
+}
+
+func TestRemoteUpdatePreservesLocalChangesAndContinuesOtherAgents(t *testing.T) {
+	projectDir, homeDir, opts := setupSkillsTestEnv(t)
+	const name = "demo-skill"
+	data := func(body string) map[string][]byte {
+		return map[string][]byte{"SKILL.md": []byte("---\nname: demo-skill\ndescription: test\n---\n\n" + body)}
+	}
+	claudeDir := filepath.Join(homeDir, ".claude", "skills")
+	codexDir := filepath.Join(homeDir, ".codex", "skills")
+	origin := RemoteSource{Repository: "owner/repository", Path: "skills/demo-skill/SKILL.md", Commit: "old"}
+	require.NoError(t, InstallRemote(opts, []Location{
+		{Key: "claude-code", Path: claudeDir},
+		{Key: "codex", Path: codexDir},
+	}, name, data("旧上游"), nil, origin))
+
+	installed, err := ProjectRemoteInstallations(projectDir)
+	require.NoError(t, err)
+	require.Equal(t, "old", installed[name].Source.Commit)
+	revision := installed[name].Revision
+	projectFile := filepath.Join(projectDir, name, "SKILL.md")
+	claudeFile := filepath.Join(claudeDir, name, "SKILL.md")
+	codexFile := filepath.Join(codexDir, name, "SKILL.md")
+	require.NoError(t, os.WriteFile(projectFile, data("项目手改")["SKILL.md"], 0600))
+	modified, err := installed[name].InspectLocal(projectDir, name)
+	require.NoError(t, err)
+	require.True(t, modified.LocalModified)
+	require.NotEqual(t, modified.Source.LocalFiles["SKILL.md"], modified.LocalFiles["SKILL.md"])
+	origin.Commit = "new"
+	_, err = UpdateRemote(opts, name, revision, data("新上游"), nil, origin)
+	require.ErrorIs(t, err, filetxn.ErrConflict)
+	read := func(path string) string {
+		contents, err := os.ReadFile(path)
+		require.NoError(t, err)
+		return string(contents)
+	}
+	require.Contains(t, read(projectFile), "项目手改")
+	require.Contains(t, read(codexFile), "旧上游")
+
+	require.NoError(t, os.WriteFile(projectFile, data("旧上游")["SKILL.md"], 0600))
+	require.NoError(t, os.WriteFile(claudeFile, data("Agent 手改")["SKILL.md"], 0600))
+	report, err := UpdateRemote(opts, name, revision, data("新上游"), nil, origin)
+	require.NoError(t, err)
+	require.Equal(t, 1, report.Synced)
+	require.Len(t, report.Errors, 1)
+	require.Contains(t, report.Errors[0], "claude-code")
+	require.Contains(t, read(projectFile), "新上游")
+	require.Contains(t, read(codexFile), "新上游")
+	require.Contains(t, read(claudeFile), "Agent 手改")
+	installed, err = ProjectRemoteInstallations(projectDir)
+	require.NoError(t, err)
+	require.Equal(t, "new", installed[name].Source.Commit)
 }
 
 func TestToggleAgentAndSyncManifest(t *testing.T) {

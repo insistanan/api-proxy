@@ -97,6 +97,7 @@ type remoteSkillPreview struct {
 }
 
 type remoteSkillPackage struct {
+	Origin          skills.RemoteSource
 	Modes           map[string]fs.FileMode
 	ID              string
 	Name            string
@@ -130,6 +131,7 @@ type githubTreeResponse struct {
 }
 
 type githubTreeEntry struct {
+	SHA  string `json:"sha"`
 	Mode string `json:"mode"`
 	Path string `json:"path"`
 	Type string `json:"type"`
@@ -253,7 +255,7 @@ func (s *SkillsAPI) InstallRemote() gin.HandlerFunc {
 			}
 			targetLocations = append(targetLocations, location)
 		}
-		if err := skills.InstallManaged(opts, targetLocations, pkg.Name, pkg.Files, pkg.Modes); err != nil {
+		if err := skills.InstallRemote(opts, targetLocations, pkg.Name, pkg.Files, pkg.Modes, pkg.Origin); err != nil {
 			respondClientFileError(c, err)
 			return
 		}
@@ -298,25 +300,44 @@ func (s *SkillsAPI) loadRemoteSkill(ctx context.Context, id string) (*remoteSkil
 }
 
 func loadRemoteSkillFromGitHub(ctx context.Context, owner, repository, requestedPath, id string) (*remoteSkillPackage, error) {
+	repositoryInfo, commit, err := fetchRemoteSkillHead(ctx, owner, repository)
+	if err != nil {
+		return nil, err
+	}
+	tree, err := fetchRemoteSkillTree(ctx, owner, repository, commit)
+	if err != nil {
+		return nil, err
+	}
+	skillFile, _, err := findRemoteSkillFile(tree, requestedPath)
+	if err != nil {
+		return nil, err
+	}
+	return loadRemoteSkillAt(ctx, owner, repository, commit, skillFile, id, repositoryInfo, tree)
+}
+
+func fetchRemoteSkillHead(ctx context.Context, owner, repository string) (githubRepositoryResponse, string, error) {
 	var repositoryInfo githubRepositoryResponse
 	if err := fetchJSON(ctx, githubAPIPath("repos", owner, repository), maxSkillSearchResponse, &repositoryInfo); err != nil {
-		return nil, fmt.Errorf("读取 GitHub 仓库信息失败: %w", err)
+		return repositoryInfo, "", fmt.Errorf("读取 GitHub 仓库信息失败: %w", err)
 	}
 	branch := strings.TrimSpace(repositoryInfo.DefaultBranch)
 	if branch == "" {
-		return nil, errors.New("GitHub 仓库没有默认分支")
+		return repositoryInfo, "", errors.New("GitHub 仓库没有默认分支")
 	}
 
 	// 先固定 commit，再用同一 commit 读取文件树和归档，保证预览内容与安装内容一致。
 	var commitInfo githubCommitResponse
 	if err := fetchJSON(ctx, githubAPIPath("repos", owner, repository, "commits", branch), maxSkillSearchResponse, &commitInfo); err != nil {
-		return nil, fmt.Errorf("读取 GitHub 提交信息失败: %w", err)
+		return repositoryInfo, "", fmt.Errorf("读取 GitHub 提交信息失败: %w", err)
 	}
 	commit := strings.TrimSpace(commitInfo.SHA)
 	if !commitSHAPattern.MatchString(commit) {
-		return nil, fmt.Errorf("GitHub 返回的提交哈希无效: %q", commit)
+		return repositoryInfo, "", fmt.Errorf("GitHub 返回的提交哈希无效: %q", commit)
 	}
+	return repositoryInfo, commit, nil
+}
 
+func fetchRemoteSkillTree(ctx context.Context, owner, repository, commit string) ([]githubTreeEntry, error) {
 	var tree githubTreeResponse
 	if err := fetchJSON(ctx, githubAPIPath("repos", owner, repository, "git", "trees", commit)+"?recursive=1", maxGitHubTreeResponse, &tree); err != nil {
 		return nil, fmt.Errorf("读取 GitHub 文件树失败: %w", err)
@@ -324,20 +345,14 @@ func loadRemoteSkillFromGitHub(ctx context.Context, owner, repository, requested
 	if tree.Truncated {
 		return nil, errors.New("GitHub 文件树过大，无法安全定位 Skill；请直接上传 ZIP")
 	}
-	skillFile, skillRoot, err := findRemoteSkillFile(tree.Tree, requestedPath)
-	if err != nil {
-		return nil, err
-	}
+	return tree.Tree, nil
+}
 
-	fileEntries, err := collectRemoteSkillFiles(tree.Tree, skillFile, skillRoot)
+func loadRemoteSkillAt(ctx context.Context, owner, repository, commit, skillFile, id string, repositoryInfo githubRepositoryResponse, tree []githubTreeEntry) (*remoteSkillPackage, error) {
+	skillRoot := pathpkg.Dir(skillFile)
+	fileEntries, versions, err := remoteSkillVersions(tree, skillFile)
 	if err != nil {
 		return nil, err
-	}
-	if len(fileEntries) == 0 {
-		return nil, errors.New("远程 Skill 没有可安装的文件")
-	}
-	if len(fileEntries) > maxRemoteSkillFiles {
-		return nil, fmt.Errorf("远程 Skill 文件数量超过 %d 个", maxRemoteSkillFiles)
 	}
 
 	wanted := make(map[string]string, len(fileEntries))
@@ -348,11 +363,6 @@ func loadRemoteSkillFromGitHub(ctx context.Context, owner, repository, requested
 			modes[file.relative] = 0700
 		case "100644":
 			modes[file.relative] = 0600
-		default:
-			return nil, fmt.Errorf("远程 Skill 文件模式不受支持: %s (%s)", file.relative, file.entry.Mode)
-		}
-		if file.entry.Size > maxRemoteSkillFileBytes {
-			return nil, fmt.Errorf("远程 Skill 文件过大: %s", file.relative)
 		}
 		wanted[file.entry.Path] = file.relative
 	}
@@ -399,6 +409,7 @@ func loadRemoteSkillFromGitHub(ctx context.Context, owner, repository, requested
 	}
 	sort.Slice(fileInfo, func(i, j int) bool { return fileInfo[i].Path < fileInfo[j].Path })
 	return &remoteSkillPackage{
+		Origin:          skills.RemoteSource{Repository: owner + "/" + repository, Path: skillFile, Commit: commit, Files: versions},
 		Modes:           modes,
 		ID:              id,
 		Name:            name,

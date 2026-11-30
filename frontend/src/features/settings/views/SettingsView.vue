@@ -554,7 +554,7 @@ const settingsSections: Array<{ key: SettingsSection; label: string; icon: strin
   { key: 'content-safety', label: '内容安全', icon: 'mdi-shield-alert' },
   { key: 'disguise', label: '客户端伪装', icon: 'mdi-incognito' },
   { key: 'prompts', label: '通用提示词', icon: 'mdi-text' },
-  { key: 'extensions', label: '技能与 MCP', icon: 'mdi-puzzle-outline' },
+  { key: 'extensions', label: 'Skills', icon: 'mdi-puzzle-outline' },
   { key: 'export', label: '导出配置', icon: 'mdi-download' }
 ]
 const route = useRoute()

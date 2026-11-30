@@ -43,7 +43,7 @@ func GetSettings(cfgManager *config.ConfigManager) gin.HandlerFunc {
 }
 
 // UpdateSettings 更新管理界面开放的全局设置。未提交的设置分类保持原值。
-func UpdateSettings(cfgManager *config.ConfigManager, skillsAPI *clients.SkillsAPI, mcpAPI *clients.MCPAPI) gin.HandlerFunc {
+func UpdateSettings(cfgManager *config.ConfigManager, skillsAPI *clients.SkillsAPI) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		var patch config.SettingsPatch
 		if err := c.ShouldBindJSON(&patch); err != nil {
@@ -56,7 +56,7 @@ func UpdateSettings(cfgManager *config.ConfigManager, skillsAPI *clients.SkillsA
 		if patch.Extensions == nil {
 			err = save()
 		} else {
-			err = adminshared.WithExtensionsLocks(skillsAPI, mcpAPI, func() error {
+			err = adminshared.WithSkillsLock(skillsAPI, func() error {
 				previous := cfgManager.GetSettings().Extensions
 				next := config.NormalizeExtensionsSettings(*patch.Extensions)
 				if err := config.ValidateExtensionsSettings(next); err != nil {

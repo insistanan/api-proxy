@@ -5,23 +5,16 @@
     <template v-if="status">
       <div class="mb-4 flex flex-wrap items-center gap-2">
         <UiBadge :color="status.isGitRepo ? 'success' : 'warning'">{{ status.isGitRepo ? status.branch || 'Git 仓库' : '未初始化 Git' }}</UiBadge>
-        <UiBadge v-if="status.dirty" color="warning">{{ status.changedFiles?.length }} 项未提交修改</UiBadge>
+        <UiBadge v-if="status.dirty" color="warning">{{ status.changeGroups?.length }} 组未提交变更</UiBadge>
         <UiBadge v-if="status.ahead">领先 {{ status.ahead }} 提交</UiBadge>
         <UiBadge v-if="status.behind">落后 {{ status.behind }} 提交</UiBadge>
         <UiButton icon="mdi-folder-marker-outline" variant="text" size="small" aria-label="复制仓库路径" title="复制仓库路径" @click="copyText(status.skillsDir, '仓库路径已复制')" />
       </div>
       <p v-if="status.remoteUrl || status.repoUrl" class="mb-4 text-sm [overflow-wrap:anywhere]">远程仓库：{{ status.remoteUrl || status.repoUrl }}</p>
       <UiAlert v-if="!status.gitAvailable" type="error" class="mb-4">未检测到 Git，请先在网关所在机器安装 Git。</UiAlert>
-      <UiAlert v-else-if="!status.isGitRepo || (!status.remoteUrl && !status.repoUrl)" type="info" class="mb-4">请先在设置 → 技能与 MCP 中配置仓库，并初始化或克隆。</UiAlert>
+      <UiAlert v-else-if="!status.isGitRepo || (!status.remoteUrl && !status.repoUrl)" type="info" class="mb-4">请先在设置 → Skills 中配置仓库，并初始化或克隆。</UiAlert>
       <UiInput v-if="status.isGitRepo" v-model="commitMessage" label="提交说明（可选）" :disabled="action !== null" />
-      <UiAlert v-if="status.exportError" type="error" class="mt-4">{{ status.exportError }}</UiAlert>
-      <details v-else-if="status.exportRevision" class="mt-4 text-sm">
-        <summary>将导出 {{ status.exportFiles?.length || 0 }} 个 Skill 资源及清单文件</summary>
-        <p class="my-2 text-muted-foreground">MCP 配置、本机托管记录和翻译备份不在导出范围内。</p>
-        <ul><li v-for="path in status.exportFiles" :key="path" class="break-all">{{ path }}</li></ul>
-        <p v-if="status.exportExcluded?.length" class="mt-2">以下文件保留在本机：</p>
-        <ul><li v-for="item in status.exportExcluded" :key="item.path" class="break-all">{{ item.path }}：{{ item.reason }}</li></ul>
-      </details>
+      <SkillsGitChanges v-if="status.isGitRepo" :status="status" class="mt-4" />
     </template>
     <div class="mt-4 space-y-2 text-sm leading-6 text-muted-foreground">
       <p>远程领先且本地无修改：先「拉取并同步」，再推送。本地和远程都新增了提交：在仓库目录执行 <code>git fetch origin</code>，再 <code>git merge '@{upstream}'</code> 合并历史。</p>
@@ -40,6 +33,7 @@
 import { computed, ref, watch } from 'vue'
 import { api } from '@/api'
 import type { ExtensionsGitStatus } from '@/types'
+import SkillsGitChanges from '@/features/extensions/components/SkillsGitChanges.vue'
 import AppDialog from '@/shared/components/overlay/AppDialog.vue'
 import UiButton from '@/shared/ui/button/Button.vue'
 import UiBadge from '@/shared/ui/feedback/Badge.vue'
@@ -74,7 +68,7 @@ async function runAction(next: 'pull' | 'push') {
   try {
     const response = next === 'pull' ? await api.pullExtensionsGit() : await api.pushExtensionsGit(commitMessage.value.trim(), status.value?.exportRevision || '')
     status.value = response.status
-    const failures = [...(response.skillsReport?.errors || []), ...(response.mcpAgents || []).filter(item => !item.ok).map(item => `${item.name}：${item.error || '分发失败'}`)]
+    const failures = response.skillsReport?.errors ?? []
     showToast(`${response.message || '仓库操作完成'}${failures.length ? `\n${failures.join('\n')}` : ''}`, failures.length ? 'warning' : 'success')
     if (next === 'push') commitMessage.value = ''
     if (next === 'pull') emit('updated')

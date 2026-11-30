@@ -148,3 +148,16 @@ func BenchmarkResponsesPrefixMatch_NewMessage(b *testing.B) {
 		}
 	}
 }
+
+func TestResponsesCompaction_BorrowedInputMatchesDecodedInput(t *testing.T) {
+	for _, source := range []string{
+		`"text"`, `[]`, `[{"type":"message","content":"text"}]`,
+		`[{"type":"message"},{"type":"compaction","encrypted_content":"opaque"}]`,
+		`[{"type":"compaction_summary","encrypted_content":"opaque"}]`,
+		`[{"type":"future_tool","payload":{"type":"compaction"}}]`,
+	} {
+		var input any
+		require.NoError(t, json.Unmarshal([]byte(source), &input))
+		require.Equal(t, ResponsesItemsContainCompactionFromInput(input), ResponsesItemsContainCompactionFromInput(json.RawMessage(source)), source)
+	}
+}

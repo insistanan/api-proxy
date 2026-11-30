@@ -59,7 +59,7 @@ export const settingsApi = {
     })
   },
 
-  // 获取项目扩展目录（Skills / MCP）Git 状态
+  // 获取项目 Skills 目录 Git 状态
   async getExtensionsGitStatus(): Promise<ExtensionsGitStatus> {
     return apiRequest('/extensions/git/status')
   },

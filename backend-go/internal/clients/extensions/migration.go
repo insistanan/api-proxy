@@ -1,4 +1,4 @@
-// Package extensions 管理 Skills / MCP 扩展目录的文件迁移，不依赖 HTTP。
+// Package extensions 管理 Skills 目录的文件迁移，不依赖 HTTP。
 package extensions
 
 import (
@@ -14,7 +14,7 @@ import (
 	"insistanan/api-proxy/internal/infra/config"
 )
 
-// MigrateSkillsDir 将旧目录内容（含 .git、.metadata、.backups、skills-manifest.json、mcp.json）完整复制到新目录，配置提交前始终保留源目录。
+// MigrateSkillsDir 完整复制旧目录，保留 Git、备份、托管记录和旧版文件；配置提交前保留源目录。
 // 返回 migrated 表示是否已发布目标副本，以及在配置保存失败时用于恢复的 rollback 回调。
 func MigrateSkillsDir(oldDir, newDir string) (bool, func() error, error) {
 	oldClean, err := filetxn.Identity(oldDir)

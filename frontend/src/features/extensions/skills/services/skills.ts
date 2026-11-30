@@ -7,6 +7,7 @@ import type {
   SkillSearchResponse,
   SkillSyncReport,
   SkillTranslationTask,
+  SkillUpdate,
   SkillsResponse
 } from '@/types'
 
@@ -60,6 +61,19 @@ export const skillsApi = {
     commit: string
   ): Promise<{ success: boolean; name: string; source: string; repositoryUrl: string; commit: string }> {
     return apiRequest('/skills/remote/install', { method: 'POST', body: JSON.stringify({ id, targets, commit }) })
+  },
+
+  async checkSkillUpdates(signal: AbortSignal): Promise<{ updates: SkillUpdate[] }> {
+    return apiRequest('/skills/updates/check', { method: 'POST', signal })
+  },
+
+  async applySkillUpdate(
+    name: string,
+    commit: string,
+    revision: string,
+    signal: AbortSignal
+  ): Promise<{ report: SkillSyncReport }> {
+    return apiRequest('/skills/updates/apply', { method: 'POST', body: JSON.stringify({ name, commit, revision }), signal })
   },
 
   async copySkill(

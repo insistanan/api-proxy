@@ -46,7 +46,17 @@ func (sm *SessionManager) withConversation(ctx context.Context, id string, opera
 }
 
 func (sm *SessionManager) BeginTurn(ctx context.Context, previous, conversationID string) (*Turn, error) {
-	current, err := sm.snapshot(ctx, previous, conversationID, true)
+	return sm.beginTurn(ctx, previous, conversationID, false)
+}
+
+// BeginIndependentTurn 不凭会话身份推断历史；无 previous_response_id 的请求以本次 input 为根。
+// 独立保存响应边界，已有 response ID 的分支仍可继续恢复。
+func (sm *SessionManager) BeginIndependentTurn(ctx context.Context, conversationID string) (*Turn, error) {
+	return sm.beginTurn(ctx, "", conversationID, true)
+}
+
+func (sm *SessionManager) beginTurn(ctx context.Context, previous, conversationID string, independent bool) (*Turn, error) {
+	current, err := sm.snapshot(ctx, previous, conversationID, true, independent)
 	if err != nil {
 		return nil, err
 	}

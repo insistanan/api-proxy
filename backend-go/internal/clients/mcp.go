@@ -2,7 +2,6 @@ package clients
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -10,170 +9,26 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"insistanan/api-proxy/internal/clients/filetxn"
 	"insistanan/api-proxy/internal/clients/mcpsync"
 	"insistanan/api-proxy/internal/clients/piagent"
 )
 
-// MCPAPI 提供 MCP 统一列表的读写接口，保存时把启用条目分发到各智能体的配置文件。
-// 列表与分发逻辑在 internal/clients/mcpsync；本文件只负责路径解析与 HTTP 语义。
-type MCPAPI struct {
-	service *mcpsync.Service
+// ListClientMCP 只发现各客户端原生配置中的 MCP。
+func ListClientMCP() gin.HandlerFunc {
+	return listClientMCP([]mcpsync.Adapter{
+		mcpsync.NewClaudeCodeAdapter(resolveClaudeCodeMCPPath),
+		mcpsync.NewCodexAdapter(resolveCodexMCPPath),
+		mcpsync.NewOpenCodeAdapter(resolveOpenCodeMCPPath, decodeOpenCodeMCPConfig),
+		mcpsync.NewPiAdapter(resolvePiMCPPath),
+		mcpsync.NewDSHAdapter(resolveDSHMCPPath),
+	})
 }
 
-// NewMCPAPI 创建 MCP 管理 API。listPath 为固定列表文件路径。
-func NewMCPAPI(listPath string) *MCPAPI {
-	return newMCPAPIWithStore(mcpsync.NewStore(listPath))
-}
-
-// NewDynamicMCPAPI 创建基于动态路径解析的 MCP 管理 API（如跟随项目 Skills 目录设置）。
-func NewDynamicMCPAPI(listPathFn func() (string, error)) *MCPAPI {
-	return newMCPAPIWithStore(mcpsync.NewDynamicStore(listPathFn))
-}
-
-func newMCPAPIWithStore(store *mcpsync.Store) *MCPAPI {
-	return &MCPAPI{
-		service: mcpsync.NewService(
-			store,
-			mcpsync.NewClaudeCodeAdapter(resolveClaudeCodeMCPPath),
-			mcpsync.NewCodexAdapter(resolveCodexMCPPath),
-			mcpsync.NewOpenCodeAdapter(resolveOpenCodeMCPPath, decodeOpenCodeMCPConfig),
-			mcpsync.NewPiAdapter(resolvePiMCPPath),
-			mcpsync.NewDSHAdapter(resolveDSHMCPPath),
-		),
-	}
-}
-
-// WithLock 在 MCP 服务锁保护下执行目录迁移或 Git 操作。
-func (api *MCPAPI) WithLock(fn func() error) error {
-	return api.service.WithLock(fn)
-}
-
-// MigrateLegacy 将旧路径的统一 MCP 列表迁移到当前项目路径。
-func (api *MCPAPI) MigrateLegacy(legacyPath string) (bool, error) {
-	return api.service.MigrateLegacy(legacyPath)
-}
-
-// SyncToAgents 根据当前存储的 mcp.json 将启用的 MCP 分发到各智能体配置文件。
-func (api *MCPAPI) SyncToAgents(expectedDirectory ...string) ([]mcpsync.AgentResult, error) {
-	return api.service.SyncToAgents(expectedDirectory...)
-}
-
-// SyncOnStartup 先迁移旧列表，再分发当前列表；逐项保留失败原因。
-func (api *MCPAPI) SyncOnStartup(legacyPath string) error {
-	if _, err := api.MigrateLegacy(legacyPath); err != nil {
-		return fmt.Errorf("迁移旧 MCP 列表失败: %w", err)
-	}
-	results, err := api.SyncToAgents()
-	if err != nil {
-		return err
-	}
-	var failures []error
-	for _, result := range results {
-		if !result.OK {
-			failures = append(failures, fmt.Errorf("%s (%s): %s", result.Name, result.Key, result.Error))
-		}
-	}
-	return errors.Join(failures...)
-}
-
-type mcpStateResponse struct {
-	Revision string                   `json:"revision"`
-	Servers  []mcpsync.Server         `json:"servers"`
-	Agents   []mcpsync.AgentStatus    `json:"agents"`
-	Detected []mcpsync.DetectedServer `json:"detected"`
-}
-
-type saveMCPRequest struct {
-	Revision  *string            `json:"revision"`
-	Servers   []mcpsync.Server   `json:"servers" binding:"required"`
-	Adoptions []mcpsync.Adoption `json:"adoptions,omitempty"`
-}
-
-// Toggle 只切换一个应用中的一条 MCP，保留其它列表草稿和应用配置。
-func (api *MCPAPI) Toggle() gin.HandlerFunc {
+func listClientMCP(adapters []mcpsync.Adapter) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		var req struct {
-			Revision      *string          `json:"revision"`
-			AgentRevision *string          `json:"agentRevision"`
-			Agent         mcpsync.AgentKey `json:"agent"`
-			Server        mcpsync.Server   `json:"server"`
-			Enabled       *bool            `json:"enabled"`
-		}
-		if err := c.ShouldBindJSON(&req); err != nil || req.Revision == nil || req.AgentRevision == nil || req.Enabled == nil {
-			c.JSON(400, gin.H{"error": "MCP 开关请求缺少版本、应用、配置或启用状态"})
-			return
-		}
-		result, err := api.service.Toggle(mcpsync.ToggleRequest{Revision: *req.Revision, AgentRevision: *req.AgentRevision, Agent: req.Agent, Server: req.Server, Enabled: *req.Enabled})
-		if err != nil {
-			if filetxn.Committed(err) || errors.Is(err, filetxn.ErrConflict) {
-				respondClientFileError(c, err)
-				return
-			}
-			switch {
-			case errors.Is(err, mcpsync.ErrInvalidServers):
-				c.JSON(400, gin.H{"error": err.Error()})
-			case errors.Is(err, mcpsync.ErrRevisionConflict):
-				c.JSON(409, gin.H{"error": err.Error(), "code": "revision_conflict"})
-			case errors.Is(err, mcpsync.ErrAgentConflict):
-				c.JSON(409, gin.H{"error": err.Error(), "code": "agent_config_conflict"})
-			default:
-				c.JSON(500, gin.H{"error": err.Error()})
-			}
-			return
-		}
-		c.JSON(200, gin.H{"success": true, "revision": result.Revision, "agents": result.Agents})
-	}
-}
-
-// List 返回统一列表、版本号与各智能体配置文件的状态。
-func (api *MCPAPI) List() gin.HandlerFunc {
-	return func(c *gin.Context) {
-		state, err := api.service.State()
-		if err != nil {
-			c.JSON(500, gin.H{"error": fmt.Sprintf("读取 MCP 列表失败: %v", err)})
-			return
-		}
-		c.JSON(200, mcpStateResponse{Revision: state.Revision, Servers: state.Servers, Agents: state.Agents, Detected: state.Detected})
-	}
-}
-
-// Save 校验并保存统一列表，然后分发到各智能体。
-// 列表已保存但某个智能体写入失败时仍返回 200，由 agents[].ok 表达；
-// 智能体配置无法解析时整体中止，不写入任何文件。
-func (api *MCPAPI) Save() gin.HandlerFunc {
-	return func(c *gin.Context) {
-		var req saveMCPRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(400, gin.H{"error": "MCP 配置请求无效"})
-			return
-		}
-		if req.Revision == nil {
-			c.JSON(428, gin.H{"error": "保存需要列表版本，请先刷新", "code": "revision_required"})
-			return
-		}
-
-		result, err := api.service.Save(*req.Revision, req.Servers, req.Adoptions...)
-		if err != nil {
-			if filetxn.Committed(err) || errors.Is(err, filetxn.ErrConflict) {
-				respondClientFileError(c, err)
-				return
-			}
-			switch {
-			case errors.Is(err, mcpsync.ErrInvalidServers):
-				c.JSON(400, gin.H{"error": err.Error()})
-			case errors.Is(err, mcpsync.ErrRevisionConflict):
-				c.JSON(409, gin.H{"error": err.Error(), "code": "revision_conflict"})
-			case errors.Is(err, mcpsync.ErrAgentConflict):
-				c.JSON(409, gin.H{"error": err.Error(), "code": "agent_config_conflict"})
-			case errors.Is(err, mcpsync.ErrAgentPrepare):
-				c.JSON(500, gin.H{"error": err.Error(), "code": "agent_config_invalid"})
-			default:
-				c.JSON(500, gin.H{"error": err.Error()})
-			}
-			return
-		}
-		c.JSON(200, gin.H{"success": true, "revision": result.Revision, "agents": result.Agents})
+		agents, detected := mcpsync.Discover(adapters...)
+		c.Header("Cache-Control", "no-store")
+		c.JSON(200, gin.H{"agents": agents, "detected": detected})
 	}
 }
 

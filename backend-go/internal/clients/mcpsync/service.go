@@ -310,36 +310,8 @@ func (s *Service) State() (State, error) {
 	agents := make([]AgentStatus, 0, len(s.adapters))
 	detected := make([]DetectedServer, 0)
 	for _, adapter := range s.adapters {
-		status := AgentStatus{Key: adapter.Key(), Name: adapter.Name()}
-		path, err := adapter.Path()
-		if err != nil {
-			status.Error = err.Error()
-			agents = append(agents, status)
-			continue
-		}
-		status.Path = path
-		if _, err := os.Stat(path); err == nil {
-			status.Exists = true
-		} else if !errors.Is(err, fs.ErrNotExist) {
-			status.Error = fmt.Sprintf("检查配置文件失败: %v", err)
-		}
-		if status.Exists {
-			current, err := os.ReadFile(path)
-			if err != nil {
-				status.Error = fmt.Sprintf("读取配置文件失败: %v", err)
-			} else if entries, err := adapter.Read(current); err != nil {
-				status.Error = err.Error()
-			} else {
-				status.Revision = Revision(current)
-				status.Count = len(entries)
-				for _, entry := range entries {
-					if entry.Enabled {
-						status.Active++
-					}
-				}
-				detected = append(detected, entries...)
-			}
-		}
+		status, entries := discoverAgent(adapter)
+		detected = append(detected, entries...)
 		// 停用快照只在目标应用中已不存在同名条目时展示；写入失败时以实际文件为准。
 		if status.Error == "" {
 			for _, saved := range file.Disabled {
@@ -377,6 +349,55 @@ func (s *Service) State() (State, error) {
 		agents = append(agents, status)
 	}
 	return State{Revision: Revision(raw), Servers: servers, Agents: agents, Detected: detected}, nil
+}
+
+// Discover 只读取各客户端当前配置，不读取统一列表，也不返回连接配置或凭据。
+func Discover(adapters ...Adapter) ([]AgentStatus, []DetectedServer) {
+	agents := make([]AgentStatus, 0, len(adapters))
+	detected := make([]DetectedServer, 0)
+	for _, adapter := range adapters {
+		status, entries := discoverAgent(adapter)
+		status.Revision = ""
+		agents = append(agents, status)
+		for _, entry := range entries {
+			entry.Server = nil
+			entry.Warning = ""
+			detected = append(detected, entry)
+		}
+	}
+	return agents, detected
+}
+
+func discoverAgent(adapter Adapter) (AgentStatus, []DetectedServer) {
+	status := AgentStatus{Key: adapter.Key(), Name: adapter.Name()}
+	path, err := adapter.Path()
+	if err != nil {
+		status.Error = err.Error()
+		return status, nil
+	}
+	status.Path = path
+	current, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return status, nil
+	}
+	if err != nil {
+		status.Error = fmt.Sprintf("读取配置文件失败: %v", err)
+		return status, nil
+	}
+	status.Exists = true
+	entries, err := adapter.Read(current)
+	if err != nil {
+		status.Error = err.Error()
+		return status, nil
+	}
+	status.Revision = Revision(current)
+	status.Count = len(entries)
+	for _, entry := range entries {
+		if entry.Enabled {
+			status.Active++
+		}
+	}
+	return status, entries
 }
 
 // Save 校验并保存统一列表，然后把启用的条目分发到各智能体。

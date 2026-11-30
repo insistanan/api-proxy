@@ -7,11 +7,41 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 )
+
+func TestRemoteSkillVersionsIgnoreOtherSkillsInSameRepository(t *testing.T) {
+	blob := func(path, digit string) githubTreeEntry {
+		return githubTreeEntry{Path: path, Type: "blob", Mode: "100644", SHA: strings.Repeat(digit, 40)}
+	}
+	const skillPath = "skills/one/SKILL.md"
+	before := []githubTreeEntry{
+		blob(skillPath, "1"),
+		blob("skills/one/old.md", "2"),
+		blob("skills/two/SKILL.md", "3"),
+	}
+	_, installed, err := remoteSkillVersions(before, skillPath)
+	require.NoError(t, err)
+
+	_, versions, err := remoteSkillVersions([]githubTreeEntry{before[0], before[1], blob("skills/two/SKILL.md", "4")}, skillPath)
+	require.NoError(t, err)
+	require.Empty(t, compareSkillVersions(installed, versions))
+
+	_, versions, err = remoteSkillVersions([]githubTreeEntry{blob(skillPath, "5"), blob("skills/one/new.md", "6"), before[2]}, skillPath)
+	require.NoError(t, err)
+	require.Equal(t, []skillFileChange{
+		{Path: "SKILL.md", Kind: "modified"},
+		{Path: "new.md", Kind: "added"},
+		{Path: "old.md", Kind: "deleted"},
+	}, compareSkillVersions(installed, versions))
+
+	_, _, err = remoteSkillVersions(before[2:], skillPath)
+	require.ErrorContains(t, err, "找不到原 Skill 路径")
+}
 
 func TestFindRemoteSkillFileSupportsRootAndSingleSkillLayouts(t *testing.T) {
 	tests := []struct {

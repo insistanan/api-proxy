@@ -112,10 +112,10 @@ func (sm *SessionManager) SetMaxSessions(limit int) {
 
 // GetOrCreateSessionForConversation 返回隔离快照；生产请求通过 BeginTurn 同时固定版本和保留租约。
 func (sm *SessionManager) GetOrCreateSessionForConversation(ctx context.Context, previous, conversationID string) (*Session, error) {
-	return sm.snapshot(ctx, previous, conversationID, false)
+	return sm.snapshot(ctx, previous, conversationID, false, false)
 }
 
-func (sm *SessionManager) snapshot(ctx context.Context, previous, conversationID string, pin bool) (*Session, error) {
+func (sm *SessionManager) snapshot(ctx context.Context, previous, conversationID string, pin, independent bool) (*Session, error) {
 	var result *Session
 	var owned bool
 	err := sm.withConversation(ctx, conversationID, func() error {
@@ -124,7 +124,7 @@ func (sm *SessionManager) snapshot(ctx context.Context, previous, conversationID
 		}
 		defer sm.mu.Unlock()
 		var err error
-		result, owned, err = sm.getOrCreateLocked(ctx, strings.TrimSpace(previous), strings.TrimSpace(conversationID))
+		result, owned, err = sm.getOrCreateLocked(ctx, strings.TrimSpace(previous), strings.TrimSpace(conversationID), independent)
 		if err == nil && pin {
 			sm.active[result.ID]++
 		}
@@ -152,7 +152,7 @@ func (sm *SessionManager) snapshot(ctx context.Context, previous, conversationID
 	return cloned, err
 }
 
-func (sm *SessionManager) getOrCreateLocked(ctx context.Context, previous, conversationID string) (*Session, bool, error) {
+func (sm *SessionManager) getOrCreateLocked(ctx context.Context, previous, conversationID string, independent bool) (*Session, bool, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, false, err
 	}
@@ -170,7 +170,7 @@ func (sm *SessionManager) getOrCreateLocked(ctx context.Context, previous, conve
 			}
 		}
 		current = sm.sessions[ref.SessionID]
-	} else if conversationID != "" {
+	} else if !independent && conversationID != "" {
 		for _, candidate := range sm.sessions {
 			if candidate.ConversationID == conversationID && (current == nil || candidate.LastAccessAt.After(current.LastAccessAt)) {
 				current = candidate
@@ -181,7 +181,7 @@ func (sm *SessionManager) getOrCreateLocked(ctx context.Context, previous, conve
 		var err error
 		if previous != "" {
 			current, err = sm.store.load(ctx, `WHERE rs.id=?`, ref.SessionID)
-		} else if conversationID != "" {
+		} else if !independent && conversationID != "" {
 			current, err = sm.store.load(ctx, `WHERE rs.conversation_id=? ORDER BY COALESCE(rsa.last_access_at,rs.last_access_at) DESC,rs.id DESC LIMIT 1`, conversationID)
 		}
 		if err != nil {

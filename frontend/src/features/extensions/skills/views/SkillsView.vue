@@ -3,6 +3,12 @@
     <div class="skills-header-sticky">
       <PageHeader title="Skills" description="发现、安装并管理各客户端使用的技能。">
         <UiButton variant="text" prepend-icon="mdi-refresh" :loading="loading" @click="loadSkills">刷新</UiButton>
+        <UiButton
+          variant="tonal"
+          prepend-icon="mdi-cloud-download-outline"
+          :disabled="loading || batchRunning || translationInProgress"
+          @click="updatesDialog = true"
+        >检查更新</UiButton>
         <UiButton variant="text" prepend-icon="mdi-sync" :loading="syncing" @click="syncManifest"
           >同步到 Agent</UiButton
         >
@@ -65,6 +71,7 @@
     }}</UiAlert>
 
     <ExtensionsGitDialog v-model="gitDialog" @updated="loadSkills" />
+    <SkillUpdatesDialog v-model="updatesDialog" @updated="loadSkills" />
     <SkillsLocationsPanel />
     <SkillsFilterBar />
 
@@ -99,6 +106,7 @@ import UiProgress from '@/shared/ui/feedback/Progress.vue'
 import PageHeader from '@/shared/components/layout/PageHeader.vue'
 import ConfirmDialog from '@/shared/components/overlay/ConfirmDialog.vue'
 import ExtensionsGitDialog from '@/features/extensions/components/ExtensionsGitDialog.vue'
+import SkillUpdatesDialog from '@/features/extensions/skills/components/SkillUpdatesDialog.vue'
 import SkillsLocationsPanel from '@/features/extensions/skills/components/SkillsLocationsPanel.vue'
 import SkillsFilterBar from '@/features/extensions/skills/components/SkillsFilterBar.vue'
 import SkillsTable from '@/features/extensions/skills/components/SkillsTable.vue'
@@ -140,6 +148,7 @@ const {
 const { openDiscover } = discovery
 const { openBatchTranslation, batchTargets, batchResultDialog } = batch
 const gitDialog = ref(false)
+const updatesDialog = ref(false)
 </script>
 
 <style scoped>

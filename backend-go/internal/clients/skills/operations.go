@@ -12,6 +12,14 @@ import (
 
 // InstallManaged 把文件、目标启用清单和本机托管意图串成可恢复操作。
 func InstallManaged(opts LocationOptions, locations []Location, name string, files map[string][]byte, modes map[string]fs.FileMode) error {
+	return installManaged(opts, locations, name, files, modes, nil)
+}
+
+func InstallRemote(opts LocationOptions, locations []Location, name string, files map[string][]byte, modes map[string]fs.FileMode, remote RemoteSource) error {
+	return installManaged(opts, locations, name, files, modes, &remote)
+}
+
+func installManaged(opts LocationOptions, locations []Location, name string, files map[string][]byte, modes map[string]fs.FileMode, remote *RemoteSource) error {
 	manifest, err := ReadManifest(opts.ProjectDir)
 	if err != nil {
 		return err
@@ -20,7 +28,7 @@ func InstallManaged(opts LocationOptions, locations []Location, name string, fil
 	if err != nil {
 		return err
 	}
-	return prepareManagedInstall(opts, locations, name, "", files, modes)
+	return prepareManagedInstall(opts, locations, name, "", files, modes, remote, "")
 }
 
 func CopyManaged(opts LocationOptions, locations []Location, name, source string) error {
@@ -28,7 +36,7 @@ func CopyManaged(opts LocationOptions, locations []Location, name, source string
 	if err != nil {
 		return err
 	}
-	return prepareManagedInstall(opts, locations, name, source, nil, nil)
+	return prepareManagedInstall(opts, locations, name, source, nil, nil, nil, "")
 }
 
 // 每份托管安装都有项目来源；导入更新同时覆盖原先启用的目标，并统一检查冲突。
@@ -76,7 +84,7 @@ func installLocations(opts LocationOptions, selected []Location, name, source st
 	return locations, nil
 }
 
-func prepareManagedInstall(opts LocationOptions, locations []Location, name, source string, files map[string][]byte, modes map[string]fs.FileMode) error {
+func prepareManagedInstall(opts LocationOptions, locations []Location, name, source string, files map[string][]byte, modes map[string]fs.FileMode, remote *RemoteSource, expected string) error {
 	if !ValidName(name) {
 		return errors.New("Skill 名称无效")
 	}
@@ -101,8 +109,11 @@ func prepareManagedInstall(opts LocationOptions, locations []Location, name, sou
 	}()
 	for _, item := range staged {
 		location := item.location
+		if location.Key == "project" && expected != "" && expected != item.before {
+			return fmt.Errorf("%w: 项目 Skill %s 已被本地修改", filetxn.ErrConflict, name)
+		}
 		destinations = append(destinations, item.destination)
-		next, err := directoryFingerprint(item.staging)
+		next, hashes, err := directorySnapshot(item.staging)
 		if err != nil {
 			return err
 		}
@@ -110,11 +121,27 @@ func prepareManagedInstall(opts LocationOptions, locations []Location, name, sou
 			return fmt.Errorf("%w: 多目标暂存期间 Skill 来源发生变化", filetxn.ErrConflict)
 		}
 		packageRevision = next
+		key := location.Key + ":" + name
+		previous := state.Entries[key]
 		if err := state.prepare(location.Key, name, item.destination, next, false); err != nil {
 			return err
 		}
-		if state.Entries[location.Key+":"+name].Before != item.before {
+		entry := state.Entries[key]
+		if entry.Before != item.before {
 			return fmt.Errorf("%w: Skill 暂存期间目标发生变化", filetxn.ErrConflict)
+		}
+		if location.Key == "project" {
+			if remote != nil {
+				installed := *remote
+				installed.LocalFiles = localFileVersions(hashes)
+				entry.Remote = &installed
+			}
+			if item.before == previous.After {
+				entry.PreviousRemote = previous.Remote
+			} else if item.before == previous.Before {
+				entry.PreviousRemote = previous.PreviousRemote
+			}
+			state.Entries[key] = entry
 		}
 		if IsManagedAgentKey(location.Key) {
 			manifest.Skills[name] = normalizeAgentList(append(manifest.Skills[name], location.Key))

@@ -3,6 +3,7 @@ package responses
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -24,14 +25,20 @@ func beginResponsesTurn(c *gin.Context, manager *session.SessionManager, body []
 	if _, exists := c.Get(responsesTurnKey); exists {
 		return nil
 	}
-	previous := gjson.GetBytes(body, "previous_response_id").String()
+	previous := strings.TrimSpace(gjson.GetBytes(body, "previous_response_id").String())
 	for _, item := range gjson.GetBytes(body, "input").Array() {
 		if respitems.IsResponsesCompactionType(item.Get("type").String()) {
 			previous = ""
 			break
 		}
 	}
-	turn, err := manager.BeginTurn(c.Request.Context(), previous, conversationID)
+	var turn *session.Turn
+	var err error
+	if previous == "" {
+		turn, err = manager.BeginIndependentTurn(c.Request.Context(), conversationID)
+	} else {
+		turn, err = manager.BeginTurn(c.Request.Context(), previous, conversationID)
+	}
 	if err != nil {
 		return err
 	}
@@ -100,7 +107,13 @@ func commitResponsesTurn(c *gin.Context, manager *session.SessionManager, reques
 	}
 	replace := compact || c.GetBool(upstreamreq.ContextKeyResponsesHistoryBoundary)
 	// input 已按协议解析，图片检测无需再次解码含 base64 的整份请求正文。
-	vision := !compact && visionmedia.ValueHasVisionContent(request.Input)
+	vision := false
+	for _, item := range input {
+		if visionmedia.ResponsesItemHasVisionContent(item) {
+			vision = true
+			break
+		}
+	}
 	if err := turn.Commit(ctx, items, tokens, vision, responseID, owner, replace); err != nil {
 		return &sessionCommitError{Err: fmt.Errorf("保存 Responses 历史失败: %w", err)}
 	}

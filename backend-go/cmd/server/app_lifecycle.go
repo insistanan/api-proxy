@@ -8,10 +8,14 @@ import (
 	"log"
 	"net/http"
 	"runtime"
+	"runtime/metrics"
+	"strings"
 	"sync"
 	"time"
 
 	"insistanan/api-proxy/internal/infra/config"
+	"insistanan/api-proxy/internal/proxycore"
+	"insistanan/api-proxy/internal/storage/logger"
 )
 
 // logStartupInfo 输出紧凑的启动摘要：地址与构建信息一次展示。
@@ -37,17 +41,55 @@ func (a *app) logStartupInfo() {
 	fmt.Println()
 }
 
+type memoryLogSample struct {
+	at         time.Time
+	totalAlloc uint64
+	gcCount    uint32
+}
+
 // 直接输出到终端，不写入日志队列；低频采样不触发 GC，也不遍历历史正文。
-func (a *app) logMemoryStats() {
+func (a *app) logMemoryStats(previous *memoryLogSample) {
 	var stats runtime.MemStats
 	runtime.ReadMemStats(&stats)
+	now := time.Now()
 	cache := a.sessionManager.CacheStatus()
 	const mib = 1 << 20
 	fmt.Printf("%s [Memory-Stats] Go堆=%.1f MiB | Go保留=%.1f MiB | 堆空闲未归还=%.1f MiB | Responses缓存≈%.1f MiB（%d会话/%d活动轮次）| 在途历史≈%.1f MiB | goroutine=%d | GC=%d\n",
-		time.Now().Format("2006/01/02 15:04:05"),
+		now.Format("2006/01/02 15:04:05"),
 		float64(stats.HeapAlloc)/mib, float64(stats.Sys-stats.HeapReleased)/mib,
 		float64(stats.HeapIdle-stats.HeapReleased)/mib, float64(cache.HistoryBytes)/mib,
 		cache.Sessions, cache.ActiveTurns, float64(cache.ActiveSnapshotBytes)/mib, runtime.NumGoroutine(), stats.NumGC)
+	var allocationRate float64
+	var gcDelta uint32
+	if !previous.at.IsZero() {
+		allocationRate = float64(stats.TotalAlloc-previous.totalAlloc) / now.Sub(previous.at).Seconds() / mib
+		gcDelta = stats.NumGC - previous.gcCount
+	}
+	*previous = memoryLogSample{at: now, totalAlloc: stats.TotalAlloc, gcCount: stats.NumGC}
+	samples := []metrics.Sample{{Name: "/gc/heap/live:bytes"}}
+	metrics.Read(samples)
+	queueText := "未启用"
+	if store := logger.Default(); store != nil {
+		queue := store.QueueSnapshot()
+		queueText = fmt.Sprintf("%d条/%.1f MiB", queue.PendingEntries, float64(queue.PendingBytes)/mib)
+	}
+	fmt.Printf("%s [Memory-Load] 分配=%.1f MiB/s | 本周期GC=%d | GC后存活=%.1f MiB | 栈=%.1f MiB | 日志待写=%s\n",
+		now.Format("2006/01/02 15:04:05"), allocationRate, gcDelta,
+		float64(samples[0].Value.Uint64())/mib, float64(stats.StackInuse)/mib, queueText)
+	var requests strings.Builder
+	for _, status := range proxycore.ProxyRequestMemoryStatus() {
+		if status.Requests == 0 {
+			continue
+		}
+		if requests.Len() > 0 {
+			requests.WriteString(" | ")
+		}
+		fmt.Fprintf(&requests, "%s=%d请求/%.1f MiB（最大入站=%.1f MiB）", status.Protocol,
+			status.ActiveRequests, float64(status.ActiveBodyBytes)/mib, float64(status.LargestBodyBytes)/mib)
+	}
+	if requests.Len() > 0 {
+		fmt.Printf("%s [Memory-Requests] %s\n", now.Format("2006/01/02 15:04:05"), requests.String())
+	}
 }
 
 func (a *app) startMemoryDiagnostics(parent context.Context) {
@@ -58,7 +100,8 @@ func (a *app) startMemoryDiagnostics(parent context.Context) {
 		<-done
 		return nil
 	})
-	a.logMemoryStats()
+	var previous memoryLogSample
+	a.logMemoryStats(&previous)
 	go func() {
 		defer close(done)
 		ticker := time.NewTicker(time.Minute)
@@ -68,7 +111,7 @@ func (a *app) startMemoryDiagnostics(parent context.Context) {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				a.logMemoryStats()
+				a.logMemoryStats(&previous)
 			}
 		}
 	}()

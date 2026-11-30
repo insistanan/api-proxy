@@ -101,6 +101,9 @@ func (s *Store) writeLoop() {
 		}
 		err := s.writeBatchWithRetry(batch)
 		s.completeBatch(batch, err)
+		// 重试和通知已结束，清除复用数组，避免空闲写入循环保留旧正文。
+		clear(batch)
+		batch = batch[:0]
 		if err != nil {
 			// 只有关闭期间仍无法落库才结束重试；Close 返回错误并释放内存。
 			for {

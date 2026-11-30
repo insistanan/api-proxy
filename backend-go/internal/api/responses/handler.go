@@ -2,11 +2,13 @@
 package responses
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -67,19 +69,22 @@ func responsesHandler(
 		ParseRequest: func(c *gin.Context, body []byte) (string, bool, []string, bool) {
 			var responsesReq types.ResponsesRequest
 			if len(body) > 0 {
-				if err := json.Unmarshal(body, &responsesReq); err != nil {
+				var err error
+				responsesReq, err = types.ParseResponsesRequestEnvelope(body)
+				if err != nil {
 					c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("解析 Responses 请求失败: %v", err)})
 					return "", false, nil, false
 				}
-				if _, err := parseInputToItems(responsesReq.Input); err != nil && !(compact && responsesReq.Input == nil && responsesReq.PreviousResponseID != "") {
+				prompts, err := validateResponsesInput(responsesReq.Input)
+				if err != nil && !(compact && responsesReq.Input == nil && responsesReq.PreviousResponseID != "") {
 					c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("解析 Responses input 失败: %v", err)})
 					return responsesReq.Model, false, nil, false
 				}
+				return responsesReq.Model, responsesReq.Stream, prompts, true
 			} else {
 				c.JSON(http.StatusBadRequest, gin.H{"error": "Responses 请求体不能为空"})
 				return "", false, nil, false
 			}
-			return responsesReq.Model, responsesReq.Stream, proxycore.ExtractPromptsFromResponsesInput(responsesReq.Input), true
 		},
 		BuildUpstreamRequest: func(c *gin.Context, up *config.UpstreamConfig, apiKey string, body []byte) (*http.Request, error) {
 			if err := beginResponsesTurn(c, sessionManager, body, c.GetString(upstreamreq.ContextKeyConversationUserID)); err != nil {
@@ -97,7 +102,9 @@ func responsesHandler(
 		HandleSuccess: func(c *gin.Context, resp *http.Response, up *config.UpstreamConfig, apiKey string, body []byte, startTime time.Time) (*types.Usage, error) {
 			var responsesReq types.ResponsesRequest
 			if len(body) > 0 {
-				if err := json.Unmarshal(body, &responsesReq); err != nil {
+				var err error
+				responsesReq, err = types.ParseResponsesRequestEnvelope(body)
+				if err != nil {
 					return nil, fmt.Errorf("解析 Responses 请求失败: %w", err)
 				}
 			}
@@ -312,6 +319,31 @@ func isResponsesImageGenerationRequest(bodyBytes []byte) bool {
 // parseInputToItems 解析 input 为 ResponsesItem 数组
 func parseInputToItems(input interface{}) ([]types.ResponsesItem, error) {
 	switch v := input.(type) {
+	case json.RawMessage:
+		v = bytes.TrimSpace(v)
+		if len(v) == 0 {
+			return nil, fmt.Errorf("Responses input 不能为空")
+		}
+		if v[0] == '"' {
+			var text string
+			if err := json.Unmarshal(v, &text); err != nil {
+				return nil, err
+			}
+			return []types.ResponsesItem{{Type: "text", Content: text}}, nil
+		}
+		if v[0] != '[' {
+			return nil, fmt.Errorf("Responses input 必须为字符串或数组")
+		}
+		var items []types.ResponsesItem
+		if err := json.Unmarshal(v, &items); err != nil {
+			return nil, err
+		}
+		for index := range items {
+			if items[index].Type == "" {
+				return nil, fmt.Errorf("input 第 %d 项缺少 type", index)
+			}
+		}
+		return items, nil
 	case string:
 		return []types.ResponsesItem{{Type: "text", Content: v}}, nil
 	case []interface{}:
@@ -334,4 +366,51 @@ func parseInputToItems(input interface{}) ([]types.ResponsesItem, error) {
 	default:
 		return nil, fmt.Errorf("unsupported input type")
 	}
+}
+
+// 入口逐条校验，只保留标题所需的少量提示词，避免为验证再构造一份完整历史。
+func validateResponsesInput(input any) ([]string, error) {
+	raw, ok := input.(json.RawMessage)
+	if !ok {
+		return nil, fmt.Errorf("Responses input 必须为字符串或数组")
+	}
+	raw = bytes.TrimSpace(raw)
+	if len(raw) == 0 {
+		return nil, fmt.Errorf("Responses input 不能为空")
+	}
+	if raw[0] == '"' {
+		var text string
+		if err := json.Unmarshal(raw, &text); err != nil {
+			return nil, err
+		}
+		return proxycore.ExtractPromptsFromResponsesInput(text), nil
+	}
+	if raw[0] != '[' {
+		return nil, fmt.Errorf("Responses input 必须为字符串或数组")
+	}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	if _, err := decoder.Token(); err != nil {
+		return nil, err
+	}
+	var prompts []string
+	for index := 0; decoder.More(); index++ {
+		var item types.ResponsesItem
+		if err := decoder.Decode(&item); err != nil {
+			return nil, fmt.Errorf("input 第 %d 项: %w", index, err)
+		}
+		if item.Type == "" {
+			return nil, fmt.Errorf("input 第 %d 项缺少 type", index)
+		}
+		if len(prompts) < 3 && (item.Type == "message" || item.Type == "text" || item.Type == "input_text") {
+			for _, text := range proxycore.ExtractPromptsFromResponsesInput([]types.ResponsesItem{item}) {
+				if len(prompts) < 3 && !slices.Contains(prompts, text) {
+					prompts = append(prompts, text)
+				}
+			}
+		}
+	}
+	if _, err := decoder.Token(); err != nil {
+		return nil, err
+	}
+	return prompts, nil
 }

@@ -1,39 +1,43 @@
 package clients
 
 import (
-	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
+
 	"insistanan/api-proxy/internal/clients/mcpsync"
 )
 
-func TestMCPSyncOnStartup_ReportsEachAgentFailure(t *testing.T) {
+func TestListClientMCPOnlyReportsNativeEntries(t *testing.T) {
 	dir := t.TempDir()
-	listPath := filepath.Join(dir, "mcp.json")
-	require.NoError(t, os.WriteFile(listPath, []byte(`{"version":1,"servers":[]}`), 0600))
-	api := &MCPAPI{service: mcpsync.NewService(mcpsync.NewStore(listPath),
-		startupFailureAdapter{key: "claude", reason: "无法解析配置路径"},
-		startupFailureAdapter{key: "codex", reason: "没有读取权限"},
-	)}
-	err := api.SyncOnStartup(filepath.Join(dir, "legacy.json"))
-	require.ErrorContains(t, err, "claude (claude): 无法解析配置路径")
-	require.ErrorContains(t, err, "codex (codex): 没有读取权限")
-}
+	nativePath := filepath.Join(dir, ".claude.json")
+	native := []byte(`{"mcpServers":{"native-demo":{"command":"secret-launcher","env":{"TOKEN":"secret-value"}}}}`)
+	require.NoError(t, os.WriteFile(nativePath, native, 0600))
+	legacyPath := filepath.Join(dir, "mcp.json")
+	legacy := []byte(`{"version":1,"servers":[{"name":"legacy-demo","transport":"stdio","command":"legacy-command"}]}`)
+	require.NoError(t, os.WriteFile(legacyPath, legacy, 0600))
 
-type startupFailureAdapter struct {
-	key    mcpsync.AgentKey
-	reason string
-}
+	router := gin.New()
+	router.GET("/mcp", listClientMCP([]mcpsync.Adapter{
+		mcpsync.NewClaudeCodeAdapter(func() (string, error) { return nativePath, nil }),
+	}))
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/mcp", nil))
 
-func (a startupFailureAdapter) Key() mcpsync.AgentKey { return a.key }
-func (a startupFailureAdapter) Name() string          { return string(a.key) }
-func (a startupFailureAdapter) Path() (string, error) { return "", errors.New(a.reason) }
-func (a startupFailureAdapter) Read([]byte) ([]mcpsync.DetectedServer, error) {
-	return nil, errors.New("路径解析失败后不应读取配置")
-}
-func (a startupFailureAdapter) Render([]byte, map[string]mcpsync.Server, map[string]struct{}) ([]byte, bool, error) {
-	return nil, false, errors.New("路径解析失败后不应生成配置")
+	require.Equal(t, http.StatusOK, response.Code)
+	require.Contains(t, response.Body.String(), "native-demo")
+	for _, value := range []string{"legacy-demo", "secret-launcher", "secret-value"} {
+		require.NotContains(t, response.Body.String(), value)
+	}
+	actual, err := os.ReadFile(nativePath)
+	require.NoError(t, err)
+	require.Equal(t, native, actual)
+	actual, err = os.ReadFile(legacyPath)
+	require.NoError(t, err)
+	require.Equal(t, legacy, actual)
 }

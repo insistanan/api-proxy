@@ -104,7 +104,7 @@ func (a *app) setupAdminAPI(apiGroup *gin.RouterGroup) {
 	apiGroup.PUT("/settings/fuzzy-mode", adminsettings.SetFuzzyMode(a.cfgManager))
 	apiGroup.GET("/settings/export", adminsettings.ExportConfig(a.cfgManager))
 	apiGroup.GET("/settings", adminsettings.GetSettings(a.cfgManager))
-	apiGroup.PUT("/settings", adminsettings.UpdateSettings(a.cfgManager, a.skillsAPI, a.mcpAPI))
+	apiGroup.PUT("/settings", adminsettings.UpdateSettings(a.cfgManager, a.skillsAPI))
 	apiGroup.POST("/upstream/models", channels.DiscoverUpstreamModels(a.cfgManager))
 	apiGroup.GET("/settings/client-disguise", adminsettings.GetClientDisguise(a.cfgManager, a.disguiseSyncer))
 	apiGroup.POST("/settings/client-disguise/sync", adminsettings.RefreshClientDisguise(a.disguiseSyncer))
@@ -145,6 +145,8 @@ func (a *app) setupAdminAPI(apiGroup *gin.RouterGroup) {
 	apiGroup.GET("/skills/search", a.skillsAPI.Search())
 	apiGroup.POST("/skills/remote/inspect", a.skillsAPI.InspectRemote())
 	apiGroup.POST("/skills/remote/install", a.skillsAPI.InstallRemote())
+	apiGroup.POST("/skills/updates/check", a.skillsAPI.CheckUpdates())
+	apiGroup.POST("/skills/updates/apply", a.skillsAPI.ApplyUpdate())
 	apiGroup.POST("/skills/copy", a.skillsAPI.Copy())
 	apiGroup.POST("/skills/toggle", a.skillsAPI.Toggle())
 	apiGroup.POST("/skills/sync", a.skillsAPI.Sync())
@@ -153,11 +155,9 @@ func (a *app) setupAdminAPI(apiGroup *gin.RouterGroup) {
 	apiGroup.GET("/skills/translation", a.skillsAPI.SkillTranslationStatus)
 	apiGroup.POST("/skills/translation", a.skillsAPI.StartSkillTranslation(a.skillTranslator))
 	apiGroup.DELETE("/skills/translation/:taskId", a.skillsAPI.CancelSkillTranslation)
-	// MCP 统一列表与智能体分发（沿用 apiGroup 的统一鉴权）
-	apiGroup.GET("/mcp", a.mcpAPI.List())
-	apiGroup.PUT("/mcp", a.mcpAPI.Save())
-	apiGroup.POST("/mcp/toggle", a.mcpAPI.Toggle())
-	// 项目扩展目录（Skills / MCP）Git 同步
+	// MCP 只读发现（沿用 apiGroup 的统一鉴权）
+	apiGroup.GET("/mcp", clients.ListClientMCP())
+	// 项目 Skills 目录 Git 同步
 	apiGroup.GET("/extensions/git/status", a.extensionsGitAPI.Status())
 	apiGroup.POST("/extensions/git/init", a.extensionsGitAPI.Init())
 	apiGroup.POST("/extensions/git/clone", a.extensionsGitAPI.Clone())

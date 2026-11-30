@@ -1,6 +1,7 @@
 package providers
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -67,11 +68,22 @@ func restoreNativeResponseHistory(ctx context.Context, manager *session.SessionM
 	if text, ok := req.Input.(string); ok {
 		current = []types.ResponsesItem{{Type: "message", Role: "user", Content: text}}
 	} else {
-		encoded, err := json.Marshal(req.Input)
-		if err != nil {
-			return nil, false, fmt.Errorf("序列化 Responses 当前输入失败: %w", err)
+		encoded, raw := req.Input.(json.RawMessage)
+		if !raw {
+			var err error
+			encoded, err = json.Marshal(req.Input)
+			if err != nil {
+				return nil, false, fmt.Errorf("序列化 Responses 当前输入失败: %w", err)
+			}
 		}
-		if err := json.Unmarshal(encoded, &current); err != nil {
+		encoded = bytes.TrimSpace(encoded)
+		if len(encoded) > 0 && encoded[0] == '"' {
+			var text string
+			if err := json.Unmarshal(encoded, &text); err != nil {
+				return nil, false, fmt.Errorf("解析 Responses 当前文本失败: %w", err)
+			}
+			current = []types.ResponsesItem{{Type: "message", Role: "user", Content: text}}
+		} else if err := json.Unmarshal(encoded, &current); err != nil {
 			return nil, false, &ResponseHistoryError{Message: "Responses 当前输入格式不支持恢复完整历史"}
 		}
 	}

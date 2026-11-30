@@ -76,6 +76,7 @@ type Item struct {
 	Valid                 bool   `json:"valid"`
 	Issue                 string `json:"issue,omitempty"`
 	SourceType            string `json:"sourceType"`
+	Repository            string `json:"repository,omitempty"`
 	ReadOnly              bool   `json:"readOnly"`
 }
 

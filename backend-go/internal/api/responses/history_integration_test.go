@@ -81,6 +81,39 @@ func sendHistoryRequest(router http.Handler, body string) *httptest.ResponseReco
 	return recorder
 }
 
+func TestNativeRequests_WithoutPreviousIDKeepIndependentInputRoots(t *testing.T) {
+	var calls atomic.Int64
+	bodies := make(chan string, 2)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		bodies <- string(body)
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprintf(w, `{"id":"independent-%d","model":"m","status":"completed","output":[{"type":"message","role":"assistant","content":"answer"}],"usage":{"input_tokens":1,"output_tokens":1}}`, calls.Add(1))
+	}))
+	defer server.Close()
+	fixture := newHistoryRouteFixture(t, filepath.Join(t.TempDir(), "history.db"), server.URL, "key")
+	for _, text := range []string{"旧窗口", "客户端新窗口"} {
+		body := fmt.Sprintf(`{"model":"m","conversation_id":"same-thread","input":[{"role":"user","content":%q}],"future_field":{"number":9007199254740993}}`, text)
+		response := sendHistoryRequest(fixture.router, body)
+		require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+		require.Equal(t, body, <-bodies, "原生请求无需改写时，应保留全部原始字段与数字")
+	}
+	first, err := fixture.manager.GetOrCreateSessionForConversation(context.Background(), "independent-1", "")
+	require.NoError(t, err)
+	second, err := fixture.manager.GetOrCreateSessionForConversation(context.Background(), "independent-2", "")
+	require.NoError(t, err)
+	require.Equal(t, first.ConversationID, second.ConversationID)
+	require.NotEqual(t, first.ID, second.ID)
+	require.Len(t, first.Messages, 2)
+	require.Len(t, second.Messages, 2)
+	require.Equal(t, "旧窗口", first.Messages[0].Content)
+	require.Equal(t, "客户端新窗口", second.Messages[0].Content)
+}
+
 func TestAutomaticCompaction_ValidatesBeforeReplacingHistory(t *testing.T) {
 	for _, typ := range []string{"compaction", "compaction_summary"} {
 		for _, stream := range []bool{false, true} {

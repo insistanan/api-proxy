@@ -64,7 +64,7 @@
 | `dialogue/conversation/image_store.go` | 带请求 Context 的对话内图片理解结果存取 |
 | `dialogue/internal/syncstate` | 可取消状态锁，保持 Registry → Session 锁序 |
 
-`clients/` 子包：`clients/filetxn` 统一真实路径身份、版本校验、备份及文件提交结果；`clients/piagent` 处理 pi-agent 配置，`clients/mcpsync` 通过适配器条目接口和持久托管记录同步 MCP，`clients/skills` 管理 Skill 安装计划与目标所有权，`clients/extensions` 负责 Skills / MCP 统一目录迁移及恢复阶段。顶层各客户端的 `*_edit.go` 编排配置保存，HTTP handler 适配输入和结果。
+`clients/` 子包：`clients/filetxn` 统一真实路径身份、版本校验、备份及文件提交结果；`clients/piagent` 处理 pi-agent 配置，`clients/mcpsync` 提供各客户端的 MCP 读取适配器，`clients/skills` 管理 Skill 安装、上游来源和目标所有权，`clients/extensions` 负责 Skills 目录迁移及恢复阶段。顶层各客户端的 `*_edit.go` 编排配置保存，HTTP handler 适配输入和结果。
 
 ## 依赖边界
 

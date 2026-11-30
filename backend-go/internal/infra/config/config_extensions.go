@@ -9,10 +9,9 @@ import (
 	"strings"
 )
 
-// ExtensionsSettings 管理项目 Skills / MCP 统一目录与 Git 远程仓库地址。
+// ExtensionsSettings 管理项目 Skills 目录与 Git 远程仓库地址。
 // SkillsDir 保存时仅接受绝对路径或空值；空值使用 <workspace>/skills。
 // 加载阶段将旧的相对路径与 ~ 路径转换为绝对路径后回写。
-// 该目录同时存储包含 env/headers 密钥的 mcp.json，配置远程仓库时应使用私有仓库。
 type ExtensionsSettings struct {
 	SkillsDir     string `json:"skillsDir"`
 	SkillsRepoURL string `json:"skillsRepoUrl"`

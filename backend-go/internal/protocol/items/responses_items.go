@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"strings"
 
+	"github.com/tidwall/gjson"
 	"insistanan/api-proxy/internal/protocol/types"
 )
 
@@ -189,6 +190,13 @@ func ResponsesTurnItems(input, output []types.ResponsesItem) []types.ResponsesIt
 // 需要切换会话根，不会修改 input，也不会把不透明字段重新编码。
 func ResponsesItemsContainCompactionFromInput(input interface{}) bool {
 	switch value := input.(type) {
+	case json.RawMessage:
+		found := false
+		gjson.GetBytes(value, "#.type").ForEach(func(_, item gjson.Result) bool {
+			found = IsResponsesCompactionType(item.String())
+			return !found
+		})
+		return found
 	case []types.ResponsesItem:
 		return ResponsesItemsContainCompaction(value)
 	case []interface{}:

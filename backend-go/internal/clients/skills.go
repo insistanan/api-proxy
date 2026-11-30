@@ -141,12 +141,22 @@ func (s *SkillsAPI) List() gin.HandlerFunc {
 			return
 		}
 
+		remote, err := skills.ProjectRemoteInstallations(opts.ProjectDir)
+		if err != nil {
+			respondClientFileError(c, err)
+			return
+		}
 		items := make([]skills.Item, 0)
 		for index, location := range locations {
 			found, err := skills.Scan(location, opts.ProjectDir)
 			if err != nil {
 				locations[index].Error = err.Error()
 				continue
+			}
+			if location.Key == "project" {
+				for i := range found {
+					found[i].Repository = remote[found[i].Name].Source.Repository
+				}
 			}
 			items = append(items, found...)
 		}

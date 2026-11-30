@@ -85,8 +85,8 @@ func (p *ResponsesProvider) buildRequest(input RequestInput, upstream *config.Up
 
 	// 根据 Responses 上游协议转换请求体
 	if upstream.ServiceType == converters.ResponsesUpstreamResponses {
-		var responsesReq types.ResponsesRequest
-		if err := json.Unmarshal(bodyBytes, &responsesReq); err != nil {
+		responsesReq, err := types.ParseResponsesRequestEnvelope(bodyBytes)
+		if err != nil {
 			return outcome, &types.InvalidRequestError{Err: fmt.Errorf("解析 Responses 请求失败: %w", err)}
 		}
 		model := config.ResolveUpstreamModel(responsesReq.Model, upstream)
@@ -107,7 +107,6 @@ func (p *ResponsesProvider) buildRequest(input RequestInput, upstream *config.Up
 		}
 		conversationID := input.ConversationID
 		sess := input.ResponseSession
-		var err error
 		if sess == nil && p.SessionManager != nil && strings.TrimSpace(effectiveRequest.PreviousResponseID) != "" {
 			sess, err = p.SessionManager.GetOrCreateSessionForConversation(input.Ctx, effectiveRequest.PreviousResponseID, conversationID)
 			if err != nil {
