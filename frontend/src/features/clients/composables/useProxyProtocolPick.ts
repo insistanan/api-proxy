@@ -1,4 +1,4 @@
-import { ref, watch, onScopeDispose } from 'vue'
+import { ref, watch, onScopeDispose, type Ref } from 'vue'
 import { fetchHealth } from '@/shared/services/health'
 import { useToast } from '@/shared/composables/useToast'
 import type { ApiTab } from '@/types'
@@ -57,10 +57,11 @@ export async function fetchProxyBaseUrl(): Promise<string> {
 /**
  * 协议选择 composable。
  *
- * @param onTypeChange 选定协议后的回调（由调用方实现协议映射与 baseUrl 填充）
+ * @param onTypeChange 获取代理地址后，同步更新当前客户端草稿
  */
 export function useProxyProtocolPick(
-  onTypeChange?: (type: ApiTab, defaultBaseUrl: Promise<string>) => void | Promise<void>
+  providerId: Ref<string>,
+  onTypeChange: (type: ApiTab, baseUrl: string) => void
 ) {
   const selectedType = ref<ApiTab | null>(null)
   const defaultBaseUrl = ref('')
@@ -69,6 +70,13 @@ export function useProxyProtocolPick(
   let revision = 0
   let disposed = false
 
+  // 连接操作属于发起时的提供商；切换后丢弃未完成结果，并重新选择协议。
+  watch(providerId, () => {
+    revision++
+    selectedType.value = null
+    loading.value = false
+  }, { flush: 'sync' })
+
   // 初始化默认 Base URL
   fetchProxyBaseUrl().then(url => {
     if (!disposed) defaultBaseUrl.value = url
@@ -76,13 +84,17 @@ export function useProxyProtocolPick(
 
   watch(selectedType, async (type) => {
     const current = ++revision
-    if (!type) { loading.value = false; return }
+    if (!type) {
+      loading.value = false
+      return
+    }
     loading.value = true
     try {
       const url = await fetchProxyBaseUrl()
       if (disposed || revision !== current) return
       defaultBaseUrl.value = url
-      await onTypeChange?.(type, Promise.resolve(url))
+      loading.value = false
+      onTypeChange(type, url)
     } catch (error) {
       if (disposed || revision !== current) return
       selectedType.value = null
@@ -90,7 +102,7 @@ export function useProxyProtocolPick(
     } finally {
       if (revision === current) loading.value = false
     }
-  })
+  }, { flush: 'sync' })
   onScopeDispose(() => { disposed = true; revision++ })
 
   return {

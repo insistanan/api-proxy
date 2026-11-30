@@ -19,7 +19,7 @@ interface UseChannelModalSubmitDeps {
   form: ChannelFormState
   emit: ChannelModalEmit
   isEditing: ComputedRef<boolean>
-  isFormValid: ComputedRef<boolean | ''>
+  isFormValid: ComputedRef<boolean>
   apiKeyError: Ref<string>
   submitError: Ref<string>
   detailedSections: { connection: boolean; identity: boolean; compatibility: boolean; advanced: boolean }
@@ -32,9 +32,10 @@ export function useChannelModalSubmit(deps: UseChannelModalSubmitDeps) {
   const { props, formRef, form, emit, isEditing, isFormValid, apiKeyError, submitError, detailedSections, imagesOutputError, imagesExtraParamsError, buildPayload } = deps
 
   // 字段校验和自定义参数校验共用展开和定位流程。
-  const revealFormError = async () => {
+  const revealFormError = async (message: string) => {
+    submitError.value = message
     await nextTick()
-    const formElement = formRef.value?.$el as HTMLElement | undefined
+    const formElement = formRef.value?.$el
     if (!formElement) return
     const errorSelector = '[aria-invalid="true"], [data-form-error="true"]'
     for (const section of ['connection', 'identity', 'compatibility', 'advanced'] as const) {
@@ -50,46 +51,39 @@ export function useChannelModalSubmit(deps: UseChannelModalSubmitDeps) {
     target?.scrollIntoView({ block: 'center', behavior: 'instant' })
   }
 
+  const getCacheKeepaliveError = () => {
+    if (!supportsCacheKeepalive(props.channelType, form.serviceType)) return ''
+    const error = validateCacheKeepalive(form.cacheKeepalive)
+    if (error) return error
+    return form.cacheKeepalive.enabled && form.lowQuality ? '缓存保活需要真实上游用量，请先关闭低质量渠道标记' : ''
+  }
+
+  const prepareImagesParams = () => {
+    imagesOutputError.value = validateImagesOutputSettings(form)
+    if (imagesOutputError.value) return { error: imagesOutputError.value, params: undefined }
+
+    const compiled = compileImagesExtraParams(form.imagesExtraParams)
+    imagesExtraParamsError.value = compiled.error
+    return compiled
+  }
+
   const handleSubmit = async () => {
-    if (props.saving || !formRef.value) return
+    const formInstance = formRef.value
+    if (props.saving || !formInstance) return
 
-    submitError.value = ''
-    if (supportsCacheKeepalive(props.channelType, form.serviceType)) {
-      submitError.value = validateCacheKeepalive(form.cacheKeepalive)
-      if (!submitError.value && form.cacheKeepalive.enabled && form.lowQuality) {
-        submitError.value = '缓存保活需要真实上游用量，请先关闭低质量渠道标记'
-      }
-      if (submitError.value) return
-    }
+    submitError.value = getCacheKeepaliveError()
+    if (submitError.value) return
     if (!form.apiKeys.length) apiKeyError.value = '请至少添加一个 API 密钥'
-    const { valid } = await formRef.value.validate()
+    const { valid } = await formInstance.validate()
     if (!valid || !isFormValid.value) {
-      submitError.value = '尚有配置未完成，请检查标出的字段；折叠区域中的错误会自动展开。'
-      await revealFormError()
-      return
+      return revealFormError('尚有配置未完成，请检查标出的字段；折叠区域中的错误会自动展开。')
     }
 
-    let imagesExtraParams: Record<string, string> | undefined
-    if (props.channelType === 'images') {
-      imagesOutputError.value = validateImagesOutputSettings(form)
-      if (imagesOutputError.value) {
-        submitError.value = imagesOutputError.value
-        await revealFormError()
-        return
-      }
-      const compiled = compileImagesExtraParams(form.imagesExtraParams)
-      if (compiled.error) {
-        imagesExtraParamsError.value = compiled.error
-        submitError.value = compiled.error
-        await revealFormError()
-        return
-      }
-      imagesExtraParamsError.value = ''
-      imagesExtraParams = compiled.params
-    }
+    const images = props.channelType === 'images' ? prepareImagesParams() : undefined
+    if (images?.error) return revealFormError(images.error)
 
     try {
-      emit('save', buildPayload(isEditing.value, imagesExtraParams))
+      emit('save', buildPayload(isEditing.value, images?.params))
     } catch (error) {
       submitError.value = error instanceof Error ? error.message : '渠道配置无法保存，请检查参数'
     }

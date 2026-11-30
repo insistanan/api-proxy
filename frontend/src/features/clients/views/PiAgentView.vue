@@ -291,8 +291,8 @@ import { api, type ApiError, type PiAgentProvider, type PiAgentStatus, type ApiT
 import type { PiAgentModel } from '@/types'
 import ProxyProtocolPicker from '@/features/clients/components/ProxyProtocolPicker.vue'
 import { useProxyProtocolPick } from '@/features/clients/composables/useProxyProtocolPick'
-import { fetchProxyModelIds } from '@/features/clients/services/client-config'
-import { importProxyModels, buildPiAgentModel } from '@/features/clients/utils/proxyModelImport'
+import { useProxyModelImport } from '@/features/clients/composables/useProxyModelImport'
+import { buildPiAgentModel } from '@/features/clients/utils/proxyModelImport'
 import { useAuthStore } from '@/shared/stores/auth'
 import { parseJSONObject } from '@/shared/utils/parseJSONObject'
 
@@ -398,7 +398,15 @@ const providerToDelete = ref<{
 } | null>(null)
 const testing = ref(false)
 const discovering = ref(false)
-const preparingProvider = ref(false)
+const modelSettings = ref({ defaultProvider: '', defaultModel: '', defaultThinkingLevel: '', enabledModels: [] as string[] })
+const { dirty: settingsDirty, markSaved: markSettingsSaved } = useDraftSnapshot(() => modelSettings.value)
+const settingsRevision = ref('')
+const savingSettings = ref(false)
+const { importing, importModels } = useProxyModelImport(
+  message => { notice.value = { visible: true, type: 'success', message } },
+  (error, fallback) => handleApiError(error, fallback)
+)
+const editorBusy = computed(() => savingProvider.value || savingSettings.value || deletingProvider.value || testing.value || discovering.value || importing.value || protocolLoading.value)
 
 const selectedProvider = computed(() => providers.value.find(p => p.localId === selectedProviderId.value) ?? null)
 const isExistingProvider = computed(() => Boolean(selectedProvider.value?.persisted))
@@ -415,29 +423,18 @@ const toJSON = (v: unknown): string => {
 }
 
 // 连接本代理（协议选择）
-const applyProtocol = async (type: ApiTab, defaultBaseUrl: Promise<string>) => {
+const applyProtocol = (type: ApiTab, baseUrl: string) => {
   const provider = selectedProvider.value
   if (!provider || editorBusy.value || loading.value) return
-  preparingProvider.value = true
-  try {
-    const proxyBaseUrl = (await defaultBaseUrl).replace(/\/$/, '')
-    // 自动切换协议
-    provider.api = protocolForChannelType[type]
-    // Base URL 默认填本代理地址，可手动改；OpenAI 协议 SDK 不会自动补 /v1，需要显式带上
-    provider.baseUrl = provider.api.startsWith('openai-') ? `${proxyBaseUrl}/v1` : proxyBaseUrl
-    // 密钥填本代理访问 key（Web 鉴权与代理鉴权共用同一 key）
-    const authStore = useAuthStore()
-    if (authStore.apiKey) {
-      provider.apiKey = authStore.apiKey
-    }
-  } catch (error) {
-    handleApiError(error, '连接本代理失败')
-  } finally {
-    preparingProvider.value = false
-  }
+  const proxyBaseUrl = baseUrl.replace(/\/$/, '')
+  const { apiKey } = useAuthStore()
+  provider.api = protocolForChannelType[type]
+  // OpenAI 协议的 SDK 需要显式指定 /v1。
+  provider.baseUrl = provider.api.startsWith('openai-') ? `${proxyBaseUrl}/v1` : proxyBaseUrl
+  if (apiKey) provider.apiKey = apiKey
 }
 
-const { selectedType: quickPickType, defaultBaseUrl } = useProxyProtocolPick(applyProtocol)
+const { selectedType: quickPickType, defaultBaseUrl, loading: protocolLoading } = useProxyProtocolPick(selectedProviderId, applyProtocol)
 
 const toEditableModel = (m: PiAgentModel): EditableModel => {
   const tlMap = m.thinkingLevelMap ?? {}
@@ -563,22 +560,13 @@ const addModel = () => {
 }
 
 // 一键导入本代理模型（按所选协议分组，导入即替换）
-const importProxyModelsToProvider = async () => {
+const importProxyModelsToProvider = () => {
   const provider = selectedProvider.value
   const type = quickPickType.value
   if (!provider || !type || editorBusy.value || loading.value) return
-  preparingProvider.value = true
-  try {
-    const modelIds = await fetchProxyModelIds(type)
-    const count = importProxyModels(type, modelIds, buildPiAgentModel, (models) => {
-      provider.models = models.map(m => toEditableModel({ ...m, thinkingLevelMap: { minimal: null, low: null } }))
-    })
-    notice.value = { visible: true, type: 'success', message: `已导入本代理 ${type} 分组的 ${count} 个模型（已替换原有模型）` }
-  } catch (importError) {
-    handleApiError(importError, '获取本代理模型列表失败')
-  } finally {
-    preparingProvider.value = false
-  }
+  return importModels(type, buildPiAgentModel, models => {
+    provider.models = models.map(model => toEditableModel({ ...model, thinkingLevelMap: { minimal: null, low: null } }))
+  })
 }
 
 const removeModel = (index: number) => {
@@ -708,12 +696,6 @@ const discoverModels = async () => {
 }
 
 // ---- 默认模型设置 ----
-const modelSettings = ref({ defaultProvider: '', defaultModel: '', defaultThinkingLevel: '', enabledModels: [] as string[] })
-const { dirty: settingsDirty, markSaved: markSettingsSaved } = useDraftSnapshot(() => modelSettings.value)
-const settingsRevision = ref('')
-const savingSettings = ref(false)
-const editorBusy = computed(() => savingProvider.value || savingSettings.value || deletingProvider.value || testing.value || discovering.value || preparingProvider.value)
-
 const saveModelSettings = async () => {
   if (editorBusy.value || loading.value || deleteProviderDialog.value) return
   savingSettings.value = true

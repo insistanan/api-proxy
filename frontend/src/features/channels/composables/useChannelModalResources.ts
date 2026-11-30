@@ -27,19 +27,21 @@ export function useChannelModalResources({ props, form, protocolLabel }: UseChan
 
   const visionChannelOptions = computed(() => {
     const currentChannelID = props.channel?.id
-    return visionChannels.value
-      .filter((channel): channel is Channel & { id: string } => {
-        if (!channel.id || channel.id === currentChannelID || !channel.visionCapable || channel.status !== 'active') return false
-        const channelKind = channel.kind ?? props.channelType
-        // 公用纯图片理解渠道可跨协议选择；其余渠道仍限本协议当前分组。
-        if (channel.excludeFromConversation) return true
-        return channelKind === props.channelType && (channel.poolId || 'default') === form.poolId
-      })
-      .map(channel => {
-        const channelKind = channel.kind ?? props.channelType
-        const scope = channelKind === props.channelType ? '' : `${protocolLabel(channelKind)} · `
-        return { title: `${channel.name}（${scope}${channel.serviceType}）`, value: channel.id }
-      })
+    const options: Array<{ title: string; value: string }> = []
+    for (const channel of visionChannels.value) {
+      const { id, name, serviceType } = channel
+      if (!id || id === currentChannelID || !channel.visionCapable || channel.status !== 'active') continue
+
+      const kind = channel.kind ?? props.channelType
+      const sameProtocol = kind === props.channelType
+      const samePool = (channel.poolId || 'default') === form.poolId
+      // 公用纯图片理解渠道可跨协议选择；其余渠道仍限本协议当前分组。
+      if (!channel.excludeFromConversation && !(sameProtocol && samePool)) continue
+
+      const scope = sameProtocol ? '' : `${protocolLabel(kind)} · `
+      options.push({ title: `${name}（${scope}${serviceType}）`, value: id })
+    }
+    return options
   })
 
   const visionLayerChannelError = computed(() => {

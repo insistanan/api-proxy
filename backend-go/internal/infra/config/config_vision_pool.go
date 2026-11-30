@@ -84,13 +84,9 @@ func (cm *ConfigManager) OtherPublicPoolChannels(kind string) []VisionChannelRef
 }
 
 // locateVisionChannel 按稳定 ID 跨七类渠道切片查找图片理解渠道。
-// pendingKind/pendingUpstreams 表示尚未写回 cfg 的候选切片，用于保存前校验。
-func (cfg *Config) locateVisionChannel(id string, pendingKind string, pendingUpstreams []UpstreamConfig) (VisionChannelRef, bool) {
+func (cfg *Config) locateVisionChannel(id string) (VisionChannelRef, bool) {
 	for _, set := range cfg.channelSets() {
 		upstreams := *set.upstreams
-		if set.kind == pendingKind && pendingUpstreams != nil {
-			upstreams = pendingUpstreams
-		}
 		for index := range upstreams {
 			if strings.TrimSpace(upstreams[index].ID) != id {
 				continue

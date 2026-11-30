@@ -12,7 +12,7 @@ import type { ChannelApi } from '@/features/channels/services/channel-api'
 export { ApiError } from '@/shared/services/http'
 export { fetchHealth, type HealthResponse } from '@/shared/services/health'
 export { testChannel, testChannelWithModel, type TestChannelContext } from '@/features/channels/services/channel-test'
-export { API_TABS } from '@/features/channels/services/channel-api'
+export { API_TABS, API_TAB_LABELS } from '@/features/channels/services/channel-api'
 export type { ChannelApi } from '@/features/channels/services/channel-api'
 export * from '@/types'
 

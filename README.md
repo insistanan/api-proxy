@@ -1,13 +1,13 @@
 # api-proxy
 
-api-proxy（v3.3.0 前叫 claude-proxy）是自托管的 LLM API 网关。一个 Go 二进制让 API 和 Vue 管理台共用一个端口，运行时不需要 Node.js 或单独的数据库服务。
+api-proxy（v3.3.0 前叫 claude-proxy）是自托管 LLM API 网关。API 和 Vue 管理台共用一个 Go 二进制和端口，无需 Node.js 或独立数据库服务。
 
 [English](README-en.md) · [当前版本](VERSION) · `docs/` 下的详细文档使用中文
 
 - **接入模型**：对话和图片请求可按上下游能力转换协议，无法表达的内容会报错；Embeddings 和 Decisions 原样透传。
 - **管理渠道**：按组调度，支持故障转移、熔断、意图路由和会话绑定。
 - **保护内容**：默认关闭。开启后可阻断或可逆脱敏；危险命令也可交给 AI 和人工审核。
-- **查看用量**：运行、调用和拦截记录存在 SQLite，可在管理台查看；`api-proxy logs` 可查调用记录。模型指纹只能给参考排名。开启用量手账后，可查看年度热力图、每日票据和森林。
+- **查看用量**：运行、调用和拦截记录存在 SQLite，可在管理台查看；`api-proxy logs` 可查调用记录。模型指纹结果仅供参考。开启用量手账后，可查看年度热力图、每日票据和森林。
 - **配置客户端**：支持 Claude Code、Codex（GPT 页）、OpenCode、pi-agent 和 DSH，也可设置客户端伪装版本。Skills 可检查更新、分发、备份和翻译；MCP 只读发现各客户端配置。
 
 ## 快速开始
@@ -52,7 +52,7 @@ make build
 | 环境变量 | 程序默认值 | 用途 |
 |---|---|---|
 | `PROXY_ACCESS_KEY` | 内置占位值 | 代理和管理台共用。生产模式拒绝内置占位值；Compose 的占位值也要主动替换。 |
-| `ENABLE_WEB_UI` | `true` | `false` 时只提供代理 API 和健康检查。 |
+| `ENABLE_WEB_UI` | `true` | `false` 关闭管理台和管理接口，保留代理 API 和健康检查。 |
 | `PORT` | `3000` | 监听端口。 |
 | `ENV` | `production` | `development` 只监听 `127.0.0.1`。 |
 | `LOG_LEVEL` | `info` | 运行日志级别；随附的 Compose 文件设为 `warn`。 |

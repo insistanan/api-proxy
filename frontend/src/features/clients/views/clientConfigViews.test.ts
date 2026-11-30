@@ -11,7 +11,7 @@ import PiAgentView from '@/features/clients/views/PiAgentView.vue'
 vi.mock('@/shared/stores/auth', () => ({ useAuthStore: () => ({ apiKey: null, clearAuth: vi.fn() }) }))
 vi.mock('@/features/clients/composables/useProxyProtocolPick', () => ({
   defaultQuickPickTypeOptions: [],
-  useProxyProtocolPick: () => ({ selectedType: ref(null), defaultBaseUrl: ref('') })
+  useProxyProtocolPick: () => ({ selectedType: ref(null), defaultBaseUrl: ref(''), loading: ref(false) })
 }))
 
 type State = Record<string, unknown>
@@ -104,6 +104,24 @@ describe('pi 配置草稿与提交阶段', () => {
 })
 
 describe('OpenCode 配置提交阶段', () => {
+  it.each([-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY])('容量 %s 无效时保留草稿，不提交配置', async limit => {
+    vi.spyOn(api, 'getOpenCodeConfig').mockResolvedValue(openConfig())
+    const write = vi.spyOn(api, 'saveOpenCodeConfig')
+    const state = await setupView(OpenCodeView)
+    await run(state, 'loadConfig')
+    const provider = value<OpenCodeConfig['providers']>(state, 'providers')[0]
+    const addModel = state.addModel as (provider: unknown) => void
+    addModel(provider)
+    provider.models[0].key = 'configured-model'
+    provider.models[0].contextLimit = limit
+    await run(state, 'saveConfig')
+    expect(write).not.toHaveBeenCalled()
+    expect(provider.models[0].contextLimit).toBe(limit)
+    expect(value<boolean>(state, 'draftDirty')).toBe(true)
+    const { toasts } = useToast()
+    expect(toasts.value[toasts.value.length - 1].message).toContain('必须是非负整数')
+  })
+
   it.each([
     ['messages', 'http://localhost:9996', 'http://localhost:9996/v1', '@ai-sdk/anthropic'],
     ['responses', 'http://localhost:9996/', 'http://localhost:9996/v1', '@ai-sdk/openai'],
@@ -113,7 +131,8 @@ describe('OpenCode 配置提交阶段', () => {
     vi.spyOn(api, 'getOpenCodeConfig').mockResolvedValue(openConfig())
     const state = await setupView(OpenCodeView)
     await run(state, 'loadConfig')
-    await (state.applyProtocol as (type: ApiTab, url: Promise<string>) => Promise<void>)(protocol as ApiTab, Promise.resolve(root))
+    const applyProtocol = state.applyProtocol as (type: ApiTab, url: string) => void
+    applyProtocol(protocol as ApiTab, root)
     expect(value<OpenCodeConfig['providers']>(state, 'providers')[0]).toMatchObject({ protocol, npm, baseUrl: expectedUrl })
   })
 
@@ -147,5 +166,11 @@ describe('OpenCode 配置提交阶段', () => {
     expect(write).toHaveBeenCalledTimes(1)
     expect(value<OpenCodeConfig>(state, 'config').revision).toBe('r2')
     expect(toasts.value[toasts.value.length - 1]).toMatchObject({ type: 'warning', message: expect.stringContaining('配置已保存，但刷新失败') })
+    expect(value<boolean>(state, 'reloadRequired')).toBe(true)
+    await run(state, 'saveConfig')
+    expect(write).toHaveBeenCalledTimes(1)
+    read.mockResolvedValue(openConfig('r2'))
+    await run(state, 'loadConfig')
+    expect(value<boolean>(state, 'reloadRequired')).toBe(false)
   })
 })

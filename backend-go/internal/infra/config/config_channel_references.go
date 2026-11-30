@@ -3,34 +3,36 @@ package config
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 )
 
-// validateAllVisionLayerConfigs 跨全部渠道切片校验图片理解层引用。
-// pendingKind/pendingUpstreams 表示尚未写回 cfg 的候选切片，传 nil 时完全使用 cfg。
-func validateAllVisionLayerConfigs(cfg *Config, pendingKind string, pendingUpstreams []UpstreamConfig) error {
+func validateChannelReferences(cfg *Config, updated *channelSet) error {
+	if err := validateAllVisionLayerConfigs(cfg); err != nil {
+		return err
+	}
+	return validateAllModelMappingChannels(*updated.upstreams)
+}
+
+// validateAllVisionLayerConfigs 在同一配置快照中校验跨渠道引用。
+func validateAllVisionLayerConfigs(cfg *Config) error {
 	for _, set := range cfg.channelSets() {
 		upstreams := *set.upstreams
-		if set.kind == pendingKind && pendingUpstreams != nil {
-			upstreams = pendingUpstreams
-		}
 		for index := range upstreams {
-			if GetChannelStatus(&upstreams[index]) == ChannelStatusDeleted {
+			owner := &upstreams[index]
+			if GetChannelStatus(owner) == ChannelStatusDeleted {
 				continue
 			}
-			if err := validateVisionLayerConfig(cfg, set.kind, upstreams, index, pendingKind, pendingUpstreams); err != nil {
-				return fmt.Errorf("渠道 %q 配置无效: %w", upstreams[index].Name, err)
+			if err := validateVisionLayerConfig(cfg, set.kind, index, owner); err != nil {
+				return fmt.Errorf("渠道 %q 配置无效: %w", owner.Name, err)
 			}
 		}
 	}
 	return nil
 }
 
-func validateVisionLayerConfig(cfg *Config, ownerKind string, upstreams []UpstreamConfig, ownerIndex int, pendingKind string, pendingUpstreams []UpstreamConfig) error {
-	if ownerIndex < 0 || ownerIndex >= len(upstreams) {
-		return fmt.Errorf("图片理解层所属渠道索引无效: %d", ownerIndex)
-	}
-	owner := &upstreams[ownerIndex]
+func validateVisionLayerConfig(cfg *Config, ownerKind string, ownerIndex int, owner *UpstreamConfig) error {
 	if owner.VisionCapable && owner.VisionLayerEnabled {
 		return fmt.Errorf("渠道不能同时标记为支持图片理解并启用图片理解层")
 	}
@@ -41,7 +43,7 @@ func validateVisionLayerConfig(cfg *Config, ownerKind string, upstreams []Upstre
 	if targetID == "" {
 		return fmt.Errorf("启用图片理解层后必须选择图片理解渠道")
 	}
-	target, ok := cfg.locateVisionChannel(targetID, pendingKind, pendingUpstreams)
+	target, ok := cfg.locateVisionChannel(targetID)
 	if !ok {
 		return fmt.Errorf("图片理解渠道 %q 不存在", targetID)
 	}
@@ -71,9 +73,39 @@ func validateVisionLayerConfig(cfg *Config, ownerKind string, upstreams []Upstre
 	return nil
 }
 
-// normalizeModelMappingChannels 归一化"映射目标渠道"并量化为与 ModelMapping 一致的集合：
-// 只保留仍然存在于 mapping 中的 源模型 -> 目标模型 条目，丢弃空渠道 ID。
-// 映射被删除或目标模型被去重移除后，对应的渠道登记随之失效，避免残留的悬空配置。
+func normalizeModelMapping(mapping map[string][]string) map[string][]string {
+	if mapping == nil {
+		return nil
+	}
+
+	normalized := make(map[string][]string, len(mapping))
+	// 原始源名去空格后可能合并，按原始键排序以保持目标优先级稳定。
+	for _, rawSource := range slices.Sorted(maps.Keys(mapping)) {
+		source := strings.TrimSpace(rawSource)
+		if source == "" {
+			continue
+		}
+		targets := mapping[rawSource]
+		seen := make(map[string]struct{}, len(targets)+len(normalized[source]))
+		for _, target := range normalized[source] {
+			seen[target] = struct{}{}
+		}
+		for _, target := range targets {
+			target = strings.TrimSpace(target)
+			if target == "" {
+				continue
+			}
+			if _, exists := seen[target]; exists {
+				continue
+			}
+			seen[target] = struct{}{}
+			normalized[source] = append(normalized[source], target)
+		}
+	}
+	return normalized
+}
+
+// normalizeModelMappingChannels 丢弃空渠道 ID 和已不在模型映射中的目标渠道登记。
 func normalizeModelMappingChannels(channels map[string]map[string]string, mapping map[string][]string) map[string]map[string]string {
 	if len(channels) == 0 || len(mapping) == 0 {
 		return nil

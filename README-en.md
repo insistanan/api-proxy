@@ -1,18 +1,18 @@
 # api-proxy
 
-api-proxy (called claude-proxy before v3.3.0) is a self-hosted LLM API gateway. One Go binary serves the API and Vue admin UI on the same port. You don't need Node.js or a separate database service to run it.
+api-proxy (claude-proxy before v3.3.0) is a self-hosted LLM API gateway. The API and Vue admin UI share one Go binary and port, with no Node.js or separate database service required at runtime.
 
 [中文](README.md) · [Current version](VERSION) · The detailed docs under `docs/` are in Chinese.
 
 - **Connect to models**: convert chat and image requests where both sides support it. The gateway reports unsupported content and passes Embeddings and Decisions through unchanged.
 - **Manage channels**: route by group, with failover, circuit breakers, intent routing, and session affinity.
 - **Protect content**: off by default. Enable blocking or reversible redaction, and optionally use AI and human review for dangerous commands.
-- **See usage**: view runtime, request, and interception logs from SQLite in the admin UI, or query request records with `api-proxy logs`. Model fingerprinting gives a reference ranking only. Enable the usage journal for a yearly heatmap, daily receipts, and a forest.
+- **See usage**: view runtime, request, and interception logs from SQLite in the admin UI, or query request records with `api-proxy logs`. Model fingerprinting is for reference only. Enable the usage journal for a yearly heatmap, daily receipts, and a forest.
 - **Set up clients**: configure Claude Code, Codex (the GPT page), OpenCode, pi-agent, and DSH, including client version overrides. Check for updates to Skills, distribute, back up, or translate them, and discover each client's MCP configuration in read-only mode.
 
 ## Quick Start
 
-Start the gateway using one of these options, then open `http://localhost:3000` and sign in with your access key.
+Pick a setup option, then open `http://localhost:3000` and sign in with your access key.
 
 ### Docker (recommended)
 
@@ -52,7 +52,7 @@ The binary is at `dist/api-proxy-go`. Set your access key and run it.
 | Environment variable | Application default | Purpose |
 |---|---|---|
 | `PROXY_ACCESS_KEY` | Built-in placeholder | Shared by the proxy and admin UI. Production rejects the built-in placeholder; replace the Compose placeholder yourself. |
-| `ENABLE_WEB_UI` | `true` | Set to `false` to serve only the proxy API and health check. |
+| `ENABLE_WEB_UI` | `true` | `false` disables the admin UI and endpoints, leaving the proxy API and health check available. |
 | `PORT` | `3000` | Listening port. |
 | `ENV` | `production` | `development` listens on `127.0.0.1` only. |
 | `LOG_LEVEL` | `info` | Runtime log level. The supplied Compose file sets it to `warn`. |
@@ -71,7 +71,7 @@ Configuration and databases go in `.config/` under the working directory by defa
 | `POST /v1/images/{generations,edits,variations}` | Generate, edit, or make variations of images |
 | `POST /v1/embeddings`, `/v1/decisions` | Embeddings and Decisions pass-through |
 | `GET /v1/models` | Model catalog |
-| `/api/*`, `/admin/*` | Admin endpoints; send the access key in `x-api-key` |
+| `/api/*`, `/admin/*` | Admin endpoints; you can pass the access key in `x-api-key` |
 | `GET /health` | Public health check for containers and load balancers |
 
 ## Development and Docs

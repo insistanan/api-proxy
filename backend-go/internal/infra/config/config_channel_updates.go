@@ -41,8 +41,9 @@ func validateChannelUpdates(updates UpstreamUpdate) error {
 		}
 	}
 	if updates.ClientIdentityMode != nil {
-		mode := strings.TrimSpace(*updates.ClientIdentityMode)
-		if mode != "" && mode != ClientIdentityInherit && mode != ClientIdentityAPI && mode != ClientIdentityLegacy && mode != ClientIdentityClaudeCode && mode != ClientIdentityCodex {
+		switch strings.TrimSpace(*updates.ClientIdentityMode) {
+		case "", ClientIdentityInherit, ClientIdentityAPI, ClientIdentityLegacy, ClientIdentityClaudeCode, ClientIdentityCodex:
+		default:
 			return proxyConfigErrorf("客户端身份模式无效")
 		}
 	}
@@ -135,9 +136,9 @@ func applyChannelBasicUpdates(upstream *UpstreamConfig, index int, updates Upstr
 	}
 	if updates.ModelMapping != nil {
 		upstream.ModelMapping = normalizeModelMapping(updates.ModelMapping)
-		// 映射整体替换时，目标渠道登记以请求为准（未传则清空），再按新映射修剪。
-		upstream.ModelMappingChannels = normalizeModelMappingChannels(updates.ModelMappingChannels, upstream.ModelMapping)
-	} else if updates.ModelMappingChannels != nil {
+	}
+	// 映射整体替换时，以请求的目标渠道登记为准，未传则清空。
+	if updates.ModelMapping != nil || updates.ModelMappingChannels != nil {
 		upstream.ModelMappingChannels = normalizeModelMappingChannels(updates.ModelMappingChannels, upstream.ModelMapping)
 	}
 	if updates.DefaultModel != nil {
@@ -261,31 +262,22 @@ func applyChannelReasoningUpdates(upstream *UpstreamConfig, updates UpstreamUpda
 	return nil
 }
 
-// applyCommonUpdatesToList 应用渠道更新，并在状态池发生变化时同步调整优先级。
+// applyCommonUpdatesToList 在独立候选上更新渠道，失败时由调用方丢弃候选。
 func applyCommonUpdatesToList(cfg *Config, cs *channelSet, index int, updates UpstreamUpdate) (bool, error) {
 	upstreams := *cs.upstreams
-	pools := *cs.pools
-	label := cs.name
-	original := upstreams[index].Clone()
-	previousPool := channelStatusPool(&upstreams[index])
-	shouldResetMetrics, err := applyCommonUpdates(&upstreams[index], index, updates, label)
+	upstream := &upstreams[index]
+	previousPool := channelStatusPool(upstream)
+	shouldResetMetrics, err := applyCommonUpdates(upstream, index, updates, cs.name)
 	if err != nil {
-		upstreams[index] = *original
 		return false, err
 	}
-	if err := ValidateChannelPoolAssignment(pools, upstreams[index].PoolID); err != nil {
-		upstreams[index] = *original
+	if err := ValidateChannelPoolAssignment(*cs.pools, upstream.PoolID); err != nil {
 		return false, err
 	}
-	if err := validateAllVisionLayerConfigs(cfg, cs.kind, upstreams); err != nil {
-		upstreams[index] = *original
+	if err := validateChannelReferences(cfg, cs); err != nil {
 		return false, err
 	}
-	if err := validateAllModelMappingChannels(upstreams); err != nil {
-		upstreams[index] = *original
-		return false, err
-	}
-	if previousPool != channelStatusPool(&upstreams[index]) {
+	if previousPool != channelStatusPool(upstream) {
 		moveChannelToStatusPoolTail(upstreams, index)
 	}
 	return shouldResetMetrics, nil

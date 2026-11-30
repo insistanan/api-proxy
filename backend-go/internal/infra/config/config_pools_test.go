@@ -266,13 +266,13 @@ func TestValidateAllVisionLayerConfigsChecksDependents(t *testing.T) {
 
 	cfg := Config{Upstream: upstreams}
 
-	if err := validateAllVisionLayerConfigs(&cfg, "messages", cfg.Upstream); err == nil {
+	if err := validateAllVisionLayerConfigs(&cfg); err == nil {
 		t.Fatal("validateAllVisionLayerConfigs() error = nil")
 	}
 
 	upstreams[1].ExcludeFromConversation = true
 	cfg.Upstream = upstreams
-	if err := validateAllVisionLayerConfigs(&cfg, "messages", cfg.Upstream); err != nil {
+	if err := validateAllVisionLayerConfigs(&cfg); err != nil {
 		t.Fatalf("public vision channel should be valid: %v", err)
 	}
 }

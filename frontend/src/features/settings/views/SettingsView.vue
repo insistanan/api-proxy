@@ -67,7 +67,7 @@
                   density="comfortable"
                   autocomplete="off"
                   spellcheck="false"
-                  :rules="[proxyUrlRule]"
+                  :rules="[validateProxyUrl]"
                 />
               </div>
             </Transition>
@@ -89,6 +89,8 @@
         <DisguiseSettingsSection v-else-if="activeSection === 'disguise'" :editor="disguiseEditor" />
 
         <PromptSettingsSection v-else-if="activeSection === 'prompts'" :editor="promptsEditor" />
+
+        <ModelSuggestionsSection v-else-if="activeSection === 'model-suggestions'" :editor="modelSuggestionsEditor" />
 
         <ExtensionsSettingsSection v-else-if="activeSection === 'extensions'" :editor="extensionsEditor" />
 
@@ -466,6 +468,7 @@ import UiList from '@/shared/ui/navigation/List.vue'
 import UiListItem from '@/shared/ui/navigation/ListItem.vue'
 import UiSelect from '@/shared/ui/select/Select.vue'
 import { computed, onMounted, ref, watch } from 'vue'
+import { validateProxyUrl } from '@/shared/utils/proxyUrl'
 import { useRoute, useRouter } from 'vue-router'
 import PageHeader from '@/shared/components/layout/PageHeader.vue'
 import ChannelPicker from '@/shared/components/domain/ChannelPicker.vue'
@@ -483,6 +486,8 @@ import DisguiseSettingsSection from '@/features/settings/components/DisguiseSett
 import { useDisguiseSettings } from '@/features/settings/composables/useDisguiseSettings'
 import PromptSettingsSection from '@/features/settings/components/PromptSettingsSection.vue'
 import { usePromptSettings } from '@/features/settings/composables/usePromptSettings'
+import ModelSuggestionsSection from '@/features/settings/components/ModelSuggestionsSection.vue'
+import { useModelSuggestions } from '@/features/settings/composables/useModelSuggestions'
 import ExtensionsSettingsSection from '@/features/settings/components/ExtensionsSettingsSection.vue'
 import { useExtensionsSettings } from '@/features/settings/composables/useExtensionsSettings'
 import { defaultContentSafety, normalizeContentSafety, validateContentSafetyForSave } from '@/features/settings/utils/contentSafetyForm'
@@ -554,6 +559,7 @@ const settingsSections: Array<{ key: SettingsSection; label: string; icon: strin
   { key: 'content-safety', label: '内容安全', icon: 'mdi-shield-alert' },
   { key: 'disguise', label: '客户端伪装', icon: 'mdi-incognito' },
   { key: 'prompts', label: '通用提示词', icon: 'mdi-text' },
+  { key: 'model-suggestions', label: '模型建议', icon: 'mdi-format-list-bulleted' },
   { key: 'extensions', label: 'Skills', icon: 'mdi-puzzle-outline' },
   { key: 'export', label: '导出配置', icon: 'mdi-download' }
 ]
@@ -577,7 +583,12 @@ const loadError = ref('')
 const gatewayEditor = useGatewaySettings(saving, reloadRequired)
 const disguiseEditor = useDisguiseSettings(saving, reloadRequired, activeSection)
 const promptsEditor = usePromptSettings(saving, reloadRequired)
+const modelSuggestionsEditor = useModelSuggestions(saving)
 const extensionsEditor = useExtensionsSettings(saving, reloadRequired, activeSection)
+
+watch(activeSection, section => {
+  if (section === 'model-suggestions') void modelSuggestionsEditor.load()
+}, { immediate: true })
 
 const proxyEnabled = ref(false)
 const proxyUrl = ref('')
@@ -647,26 +658,9 @@ const dirtySections = computed<Record<SettingsSection, boolean>>(() => ({
   'content-safety': contentSafetyDirty.value,
   disguise: disguiseEditor.disguiseDirty.value,
   prompts: promptsEditor.promptsDirty.value,
+  'model-suggestions': modelSuggestionsEditor.dirty.value,
   extensions: extensionsEditor.extensionsDirty.value
 }))
-
-const proxyUrlRule = (value: string) => {
-  const raw = value?.trim()
-  if (!raw) return '请输入代理地址'
-  try {
-    const parsed = new URL(raw)
-    if (!['http:', 'https:', 'socks5:', 'socks5h:'].includes(parsed.protocol)) {
-      return '仅支持 http、https、socks5 和 socks5h 协议'
-    }
-    if (!parsed.hostname) return '代理地址必须包含主机'
-    if ((parsed.pathname && parsed.pathname !== '/') || parsed.search || parsed.hash) {
-      return '代理地址不能包含路径、查询参数或片段'
-    }
-    return true
-  } catch {
-    return '请输入有效的代理地址'
-  }
-}
 
 function applyNetwork(url: string, enabled: boolean) {
   savedProxyUrl.value = url

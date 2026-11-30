@@ -23,45 +23,23 @@ type AddedUpstream struct {
 // channelType 使用内部渠道类型：messages、responses、gemini、chat、images。
 // 调用方已经从上游的明确参数校验错误中确认该能力，故需要立即持久化，避免后续请求重复探测。
 func (cm *ConfigManager) MarkPromptCacheKeyUnsupported(channelType, upstreamID string) error {
-	if strings.TrimSpace(upstreamID) == "" {
-		return fmt.Errorf("无法记录缓存键能力：渠道 ID 为空")
-	}
-
-	cm.mu.Lock()
-	defer cm.mu.Unlock()
-
-	candidate := cloneConfig(cm.config)
-	cs, err := candidate.channelSetFor(channelType)
-	if err != nil {
-		return err
-	}
-	upstreams := *cs.upstreams
-
-	for index := range upstreams {
-		if upstreams[index].ID != upstreamID {
-			continue
-		}
-		if upstreams[index].DisablePromptCacheKey {
-			return nil
-		}
-
-		upstreams[index].DisablePromptCacheKey = true
-		if err := cm.saveConfigLocked(candidate); err != nil {
-			return fmt.Errorf("保存渠道缓存键能力失败: %w", err)
-		}
-		log.Printf("[Config-ChannelCapability] 渠道 %s (%s) 不支持 prompt_cache_key，已自动禁用", upstreams[index].Name, upstreamID)
-		return nil
-	}
-
-	return fmt.Errorf("未找到渠道 ID: %s", upstreamID)
+	return cm.markChannelCapability(channelType, upstreamID, "缓存键", "不支持 prompt_cache_key，已自动禁用", func(upstream *UpstreamConfig) *bool {
+		return &upstream.DisablePromptCacheKey
+	})
 }
 
 // MarkReasoningContentRequired 记录渠道会拒绝缺少 reasoning_content 的 assistant 历史。
 // 该能力只在收到上游明确的字段校验错误后启用；后续 Messages/Responses 请求
 // 在转换阶段校验原始推理，无法恢复时明确拒绝，不能用占位思考续接。
 func (cm *ConfigManager) MarkReasoningContentRequired(channelType, upstreamID string) error {
+	return cm.markChannelCapability(channelType, upstreamID, "推理字段", "要求原始 reasoning_content，已自动启用严格历史校验", func(upstream *UpstreamConfig) *bool {
+		return &upstream.RequireReasoningContent
+	})
+}
+
+func (cm *ConfigManager) markChannelCapability(channelType, upstreamID, label, detail string, flag func(*UpstreamConfig) *bool) error {
 	if strings.TrimSpace(upstreamID) == "" {
-		return fmt.Errorf("无法记录推理字段能力：渠道 ID 为空")
+		return fmt.Errorf("无法记录%s能力：渠道 ID 为空", label)
 	}
 
 	cm.mu.Lock()
@@ -73,24 +51,22 @@ func (cm *ConfigManager) MarkReasoningContentRequired(channelType, upstreamID st
 		return err
 	}
 	upstreams := *cs.upstreams
-
-	for index := range upstreams {
-		if upstreams[index].ID != upstreamID {
-			continue
-		}
-		if upstreams[index].RequireReasoningContent {
-			return nil
-		}
-
-		upstreams[index].RequireReasoningContent = true
-		if err := cm.saveConfigLocked(candidate); err != nil {
-			return fmt.Errorf("保存渠道推理字段能力失败: %w", err)
-		}
-		log.Printf("[Config-ChannelCapability] 渠道 %s (%s) 要求原始 reasoning_content，已自动启用严格历史校验", upstreams[index].Name, upstreamID)
+	index := findUpstreamIndexByID(upstreams, upstreamID)
+	if index < 0 {
+		return fmt.Errorf("未找到渠道 ID: %s", upstreamID)
+	}
+	upstream := &upstreams[index]
+	value := flag(upstream)
+	if *value {
 		return nil
 	}
 
-	return fmt.Errorf("未找到渠道 ID: %s", upstreamID)
+	*value = true
+	if err := cm.saveConfigLocked(candidate); err != nil {
+		return fmt.Errorf("保存渠道%s能力失败: %w", label, err)
+	}
+	log.Printf("[Config-ChannelCapability] 渠道 %s (%s) %s", upstream.Name, upstreamID, detail)
+	return nil
 }
 
 // prepareNewUpstream 准备新增渠道的公共字段
@@ -116,45 +92,6 @@ func prepareNewUpstream(upstream *UpstreamConfig) {
 	upstream.ModelMapping = normalizeModelMapping(upstream.ModelMapping)
 	upstream.ModelMappingChannels = normalizeModelMappingChannels(upstream.ModelMappingChannels, upstream.ModelMapping)
 	normalizeUpstreamProxyConfig(upstream)
-}
-
-func normalizeModelMapping(mapping map[string][]string) map[string][]string {
-	if mapping == nil {
-		return nil
-	}
-
-	normalized := make(map[string][]string, len(mapping))
-	rawSources := make([]string, 0, len(mapping))
-	for source := range mapping {
-		rawSources = append(rawSources, source)
-	}
-	sort.Strings(rawSources)
-	for _, rawSource := range rawSources {
-		source := strings.TrimSpace(rawSource)
-		if source == "" {
-			continue
-		}
-		targets := mapping[rawSource]
-		seen := make(map[string]struct{}, len(targets)+len(normalized[source]))
-		for _, target := range normalized[source] {
-			seen[target] = struct{}{}
-		}
-		for _, target := range targets {
-			target = strings.TrimSpace(target)
-			if target == "" {
-				continue
-			}
-			if _, exists := seen[target]; exists {
-				continue
-			}
-			seen[target] = struct{}{}
-			normalized[source] = append(normalized[source], target)
-		}
-		if len(normalized[source]) == 0 {
-			delete(normalized, source)
-		}
-	}
-	return normalized
 }
 
 func newUpstreamID() string {
@@ -237,8 +174,9 @@ func ensureUpstreamIDs(upstreams []UpstreamConfig) bool {
 func addUpstreamOp(upstreams []UpstreamConfig, upstream UpstreamConfig) ([]UpstreamConfig, AddedUpstream) {
 	prepareNewUpstream(&upstream)
 	normalizeUpstreamPriorities(upstreams)
+	scope := upstreamPriorityScope(&upstream)
 	for i := range upstreams {
-		if upstreamPriorityScope(&upstreams[i]) == upstreamPriorityScope(&upstream) {
+		if upstreamPriorityScope(&upstreams[i]) == scope {
 			upstreams[i].Priority++
 		}
 	}
@@ -247,22 +185,21 @@ func addUpstreamOp(upstreams []UpstreamConfig, upstream UpstreamConfig) ([]Upstr
 	return upstreams, AddedUpstream{ID: upstream.ID, Index: len(upstreams) - 1}
 }
 
-func addValidatedUpstreamOp(cfg *Config, cs *channelSet, upstream UpstreamConfig) ([]UpstreamConfig, AddedUpstream, error) {
-	candidate := cloneUpstreamList(*cs.upstreams)
-	candidate, result := addUpstreamOp(candidate, upstream)
-	if err := ValidateChannelPoolAssignment(*cs.pools, candidate[result.Index].PoolID); err != nil {
-		return nil, AddedUpstream{}, err
+// addValidatedUpstreamOp 只修改待提交的独立配置；有误时调用方丢弃整个候选。
+func addValidatedUpstreamOp(cfg *Config, cs *channelSet, upstream UpstreamConfig) (AddedUpstream, error) {
+	upstreams, result := addUpstreamOp(*cs.upstreams, upstream)
+	*cs.upstreams = upstreams
+	added := &upstreams[result.Index]
+	if err := ValidateChannelPoolAssignment(*cs.pools, added.PoolID); err != nil {
+		return AddedUpstream{}, err
 	}
-	if err := validateUpstreamProxyConfig(&candidate[result.Index]); err != nil {
-		return nil, AddedUpstream{}, err
+	if err := validateUpstreamProxyConfig(added); err != nil {
+		return AddedUpstream{}, err
 	}
-	if err := validateAllVisionLayerConfigs(cfg, cs.kind, candidate); err != nil {
-		return nil, AddedUpstream{}, err
+	if err := validateChannelReferences(cfg, cs); err != nil {
+		return AddedUpstream{}, err
 	}
-	if err := validateAllModelMappingChannels(candidate); err != nil {
-		return nil, AddedUpstream{}, err
-	}
-	return candidate, result, nil
+	return result, nil
 }
 
 func cloneUpstreamList(upstreams []UpstreamConfig) []UpstreamConfig {

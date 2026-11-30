@@ -14,7 +14,7 @@ export interface QuickTransferValues {
   urls: string
   keys: string
   name: string
-  serviceType: 'openai' | 'gemini' | 'claude' | 'responses' | 'chat'
+  serviceType: Channel['serviceType']
 }
 
 interface UseChannelQuickModeDeps {
@@ -37,46 +37,50 @@ export function useChannelQuickMode(deps: UseChannelQuickModeDeps) {
   const isQuickMode = ref(true)
   const providerDrawerOpen = ref(false)
   const quickPresetEndpoint = ref<ChannelPresetEndpoint>()
+  const quickValuesBeforeReturn = ref<QuickTransferValues | null>(null)
 
   const quickDraft = useQuickChannelDraft()
   const { quickInput, quickChannelName, detectedBaseUrl, detectedBaseUrls, detectedApiKeys, detectedChannelName, detectedServiceType, generatedChannelName } = quickDraft
 
   // Embeddings / Decisions 只接受 OpenAI 兼容上游，不允许从快速输入推断服务类型。
-  const isFixedOpenAIProtocol = () => props.channelType === 'embeddings' || props.channelType === 'decisions'
-
+  const isFixedOpenAIProtocol = computed(() => props.channelType === 'embeddings' || props.channelType === 'decisions')
   const getDefaultServiceTypeValue = () => channelEditorOptions(props.channelType).quickDefault
+  const inferredServiceType = computed(() => isFixedOpenAIProtocol.value ? 'openai' : detectedServiceType.value || getDefaultServiceTypeValue())
+  const detectedKeySnapshot = computed(() => JSON.stringify(detectedApiKeys.value))
   const quickTransferValues = (): QuickTransferValues => ({
     urls: detectedBaseUrls.value.length ? detectedBaseUrls.value.join('\n') : detectedBaseUrl.value,
-    keys: JSON.stringify(detectedApiKeys.value),
+    keys: detectedKeySnapshot.value,
     name: generatedChannelName.value,
-    serviceType: isFixedOpenAIProtocol() ? 'openai' as const : detectedServiceType.value || getDefaultServiceTypeValue()
+    serviceType: inferredServiceType.value
   })
-  const quickValuesBeforeReturn = ref<QuickTransferValues | null>(null)
 
   // 返回详细模式时，只同步本次在快速模式中改变的字段，保留详细草稿的其余编辑。
   const toggleMode = () => {
     if (props.saving || props.copySource) return
     providerDrawerOpen.value = false
-    if (isQuickMode.value) {
-      const next = quickTransferValues()
-      if (next.urls && next.urls !== quickValuesBeforeReturn.value?.urls) {
-        form.baseUrl = detectedBaseUrls.value[0] || detectedBaseUrl.value
-        form.baseUrls = [...detectedBaseUrls.value]
-        baseUrlsText.value = next.urls
-      }
-      if (detectedApiKeys.value.length > 0 && next.keys !== quickValuesBeforeReturn.value?.keys) {
-        form.apiKeys = [...detectedApiKeys.value]
-      }
-      if (next.name && next.name !== quickValuesBeforeReturn.value?.name) {
-        form.name = next.name
-      }
-      if (props.channelType !== 'images' && next.serviceType !== quickValuesBeforeReturn.value?.serviceType) {
-        form.serviceType = next.serviceType
-      }
-    } else {
+    if (!isQuickMode.value) {
       quickValuesBeforeReturn.value = quickTransferValues()
+      isQuickMode.value = true
+      return
     }
-    isQuickMode.value = !isQuickMode.value
+
+    const previous = quickValuesBeforeReturn.value
+    const next = quickTransferValues()
+    if (next.urls && next.urls !== previous?.urls) {
+      form.baseUrl = detectedBaseUrls.value[0] || detectedBaseUrl.value
+      form.baseUrls = [...detectedBaseUrls.value]
+      baseUrlsText.value = next.urls
+    }
+    if (detectedApiKeys.value.length && next.keys !== previous?.keys) {
+      form.apiKeys = [...detectedApiKeys.value]
+    }
+    if (next.name && next.name !== previous?.name) {
+      form.name = next.name
+    }
+    if (props.channelType !== 'images' && next.serviceType !== previous?.serviceType) {
+      form.serviceType = next.serviceType
+    }
+    isQuickMode.value = false
   }
 
   // 解析快速输入内容
@@ -88,20 +92,18 @@ export function useChannelQuickMode(deps: UseChannelQuickModeDeps) {
     if (preset && !detectedServiceType.value && detectedBaseUrl.value === preset.url) {
       detectedServiceType.value = preset.serviceType
     }
-    if (props.channelType === 'images' && detectedServiceType.value && isImagesServiceType(detectedServiceType.value)) {
-      form.serviceType = detectedServiceType.value
-    }
-    if (props.draftPreset && detectedServiceType.value && serviceTypeOptions.value.some(option => option.value === detectedServiceType.value)) {
-      form.serviceType = detectedServiceType.value
-    }
+    const detected = detectedServiceType.value
+    if (!detected) return
+    const matchesImages = props.channelType === 'images' && isImagesServiceType(detected)
+    const matchesPreset = props.draftPreset && serviceTypeOptions.value.some(option => option.value === detected)
+    if (matchesImages || matchesPreset) form.serviceType = detected
   }
 
   // 快速模式的预览和提交使用同一协议，避免界面只显示入口默认值。
   const quickServiceType = computed(() => {
-    if (isFixedOpenAIProtocol()) return 'openai'
-    if (props.channelType === 'images') return form.serviceType
-    if (props.draftPreset && form.serviceType) return form.serviceType
-    return detectedServiceType.value || getDefaultServiceTypeValue()
+    if (isFixedOpenAIProtocol.value) return inferredServiceType.value
+    if (props.channelType === 'images' || (props.draftPreset && form.serviceType)) return form.serviceType
+    return inferredServiceType.value
   })
 
   // 快速模式表单验证：公用图片理解渠道不依赖常规分组加载，避免分组异常挡住快速创建。
@@ -156,7 +158,7 @@ export function useChannelQuickMode(deps: UseChannelQuickModeDeps) {
       return
     }
     // 详细模式修改过的密钥不能被快速模式中未变的旧输入覆盖。
-    const quickChanged = !quickValuesBeforeReturn.value || quickTransferValues().keys !== quickValuesBeforeReturn.value.keys
+    const quickChanged = detectedKeySnapshot.value !== quickValuesBeforeReturn.value?.keys
     const keys = isQuickMode.value && quickChanged ? [...detectedApiKeys.value] : [...form.apiKeys]
     const name = isQuickMode.value ? quickChannelName.value.trim() || detectedChannelName.value || form.name : form.name
     form.name = name || preset.name
@@ -195,9 +197,9 @@ export function useChannelQuickMode(deps: UseChannelQuickModeDeps) {
     { title: '伪装为 Claude Code', value: 'claude-code' },
     { title: '伪装为 Codex CLI', value: 'codex' }
   ])
-  const clientIdentityHint = computed(() => clientIdentityFollowsClaude.value
-    ? '显式选择与上游协议无关、无视全局开关；继承时跟随 Claude 伪装开关。跨协议伪装由上游自行判定。'
-    : '显式选择与上游协议无关、无视全局开关；继承时跟随 Codex 伪装开关。跨协议伪装由上游自行判定。')
+  const clientIdentityHint = computed(() =>
+    `显式选择与上游协议无关、无视全局开关；继承时跟随 ${clientIdentityFollowsClaude.value ? 'Claude' : 'Codex'} 伪装开关。跨协议伪装由上游自行判定。`
+  )
 
   return {
     isQuickMode,

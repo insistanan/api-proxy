@@ -1,4 +1,5 @@
-import { computed, ref, type Ref } from 'vue'
+import { ref, type Ref } from 'vue'
+import { useDraftSnapshot } from '@/shared/composables/useDraftSnapshot'
 import { api } from '@/api'
 import type { PromptEntry } from '@/types'
 import type { SettingsNotice as Notice } from '@/features/settings/composables/types'
@@ -10,13 +11,10 @@ export function usePromptSettings(saving: Ref<boolean>, reloadRequired: Ref<bool
   const promptActiveVersion = ref('')
   // 选中条目按对象引用而非版本号定位：重命名版本号时编辑器不会失焦丢失
   const selectedPromptEntry = ref<PromptEntry | null>(null)
-  const savedPromptsSnapshot = ref('')
-  const savedPromptActiveVersion = ref('')
   const promptNotice = ref<Notice>(null)
+  const { dirty: promptsDirty, markSaved } = useDraftSnapshot(() => [promptEntries.value, promptActiveVersion.value])
 
   const promptEntryTitle = (entry: PromptEntry): string => entry.version + (entry.note ? ` · ${entry.note}` : '')
-
-  const promptsDirty = computed(() => JSON.stringify(promptEntries.value) !== savedPromptsSnapshot.value || promptActiveVersion.value !== savedPromptActiveVersion.value)
 
   const formatPromptTime = (millis: number): string => {
     if (!millis) return '从未保存'
@@ -59,9 +57,8 @@ export function usePromptSettings(saving: Ref<boolean>, reloadRequired: Ref<bool
   function applySaved(entries: PromptEntry[], activeVersion: string) {
     promptEntries.value = entries
     promptActiveVersion.value = activeVersion
-    savedPromptActiveVersion.value = activeVersion
     selectedPromptEntry.value = promptEntries.value.find(entry => entry.version === activeVersion) ?? promptEntries.value[0] ?? null
-    savedPromptsSnapshot.value = JSON.stringify(promptEntries.value)
+    markSaved()
   }
 
   const savePromptSettings = async () => {
@@ -92,8 +89,6 @@ export function usePromptSettings(saving: Ref<boolean>, reloadRequired: Ref<bool
     promptEntries,
     promptActiveVersion,
     selectedPromptEntry,
-    savedPromptsSnapshot,
-    savedPromptActiveVersion,
     promptNotice,
     promptEntryTitle,
     promptsDirty,

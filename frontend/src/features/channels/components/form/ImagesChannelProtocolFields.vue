@@ -12,11 +12,12 @@
       @update:model-value="$emit('update:serviceType', $event)"
     />
     <UiSelect
-v-if="serviceType === 'responses'" searchable
+      v-if="serviceType === 'responses'"
+      searchable
       creatable
       :model-value="responsesModel"
       label="Responses 主模型（上游对话模型）*"
-      placeholder="点选输入框查询上游模型，例如：gpt-6.1-sol"
+      placeholder="点击查询上游模型，也可手动输入"
       :items="modelOptions"
       item-title="title"
       item-value="value"

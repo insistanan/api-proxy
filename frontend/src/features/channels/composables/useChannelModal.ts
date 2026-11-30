@@ -9,7 +9,7 @@ import { isConversationProtocol, type ApiTab } from '@/features/channels/service
 import type { ChannelPresetEndpoint } from '@/features/channels/utils/channelPresets'
 import { useChannelModels } from '@/features/channels/composables/useChannelModels'
 import { useChannelModalOptions } from '@/features/channels/composables/useChannelModalOptions'
-import { useChannelFormValidation } from '@/features/channels/composables/useChannelFormValidation'
+import { splitChannelBaseUrls, useChannelFormValidation } from '@/features/channels/composables/useChannelFormValidation'
 import { useChannelApiKeys } from '@/features/channels/composables/useChannelApiKeys'
 import { useChannelImagesForm } from '@/features/channels/composables/useChannelImagesForm'
 import { useChannelModalResources } from '@/features/channels/composables/useChannelModalResources'
@@ -49,16 +49,13 @@ export function useChannelModal(props: ChannelModalProps, emit: ChannelModalEmit
 
   // 监听 baseUrlsText 变化，同步到 form（仅做基本同步，不修改用户输入）
   watch(baseUrlsText, val => {
-    const urls = val
-      .split('\n')
-      .map(s => s.trim())
-      .filter(Boolean)
+    const urls = splitChannelBaseUrls(val)
     form.baseUrl = urls[0] ?? ''
     form.baseUrls = urls.length > 1 ? urls : []
   })
 
   const {
-    serviceTypeOptions, sourceModelOptions, targetModelPlaceholder,
+    serviceTypeOptions, configuredModelOptions, modelSuggestionsError,
     channelStatusOptions, proxyModeOptions, protocolLabel
   } = useChannelModalOptions(props)
 
@@ -68,7 +65,7 @@ export function useChannelModal(props: ChannelModalProps, emit: ChannelModalEmit
     loadVisionChannels, loadPools, resetResourceState
   } = useChannelModalResources({ props, form, protocolLabel })
 
-  const { errors, rules, isFormValid, isImagesProtocolValid } = useChannelFormValidation({ props, form, poolsLoading, poolLoadError })
+  const { rules, isFormValid, isImagesProtocolValid } = useChannelFormValidation({ props, form, poolsLoading, poolLoadError })
 
   const {
     isQuickMode, providerDrawerOpen, quickPresetEndpoint, quickValuesBeforeReturn, quickDraft,
@@ -95,8 +92,7 @@ export function useChannelModal(props: ChannelModalProps, emit: ChannelModalEmit
     targetChannelOptions,
     mappingTargetChannelsError,
     clearModelCandidates,
-    targetModelOptionsByChannel,
-    targetStatusByChannel,
+    targetModelsByChannel,
     keyModelsStatus,
     handleFetchModels,
     loadMappingTargetChannels
@@ -173,9 +169,6 @@ export function useChannelModal(props: ChannelModalProps, emit: ChannelModalEmit
     apiKeyError.value = ''
     duplicateKeyIndex.value = -1
     clearModelCandidates()
-    errors.name = ''
-    errors.serviceType = ''
-    errors.baseUrl = ''
     quickDraft.reset()
   }
 
@@ -230,33 +223,25 @@ export function useChannelModal(props: ChannelModalProps, emit: ChannelModalEmit
     void loadMappingTargetChannels()
   }
 
-  // 监听props变化
-  watch(
-    () => props.show,
-    newShow => {
-      if (!newShow) {
-        providerDrawerOpen.value = false
-        protocolDrafts.clear()
-        draftType = null
-      }
-      if (newShow) {
-        // 无论是编辑还是新增，都先清理密钥错误状态
-        resetKeyFeedback()
-        imagesExtraParamsError.value = ''
-        imagesOutputError.value = ''
-        protocolDrafts.clear()
-        if (props.channel) {
-          // 编辑模式：使用表单模式
-          isQuickMode.value = false
-          loadChannelData(props.channel)
-        } else {
-          loadProtocolDraft()
-        }
-        loadProtocolResources()
-      }
-    },
-    { immediate: true }
-  )
+  watch(() => props.show, show => {
+    protocolDrafts.clear()
+    if (!show) {
+      providerDrawerOpen.value = false
+      draftType = null
+      return
+    }
+
+    resetKeyFeedback()
+    imagesExtraParamsError.value = ''
+    imagesOutputError.value = ''
+    if (props.channel) {
+      isQuickMode.value = false
+      loadChannelData(props.channel)
+    } else {
+      loadProtocolDraft()
+    }
+    loadProtocolResources()
+  }, { immediate: true })
 
   watch(() => props.channelType, (_kind, previousKind) => {
     if (!props.show || props.channel || (!props.copySource && !props.allowProtocolChange) || draftType !== previousKind) return
@@ -320,8 +305,8 @@ export function useChannelModal(props: ChannelModalProps, emit: ChannelModalEmit
     isQuickFormValid,
     handleQuickSubmit,
     serviceTypeOptions,
-    sourceModelOptions,
-    targetModelPlaceholder,
+    configuredModelOptions,
+    modelSuggestionsError,
     autoCompleteUrl,
     imagesExtraParamsError,
     imagesOutputError,
@@ -339,10 +324,8 @@ export function useChannelModal(props: ChannelModalProps, emit: ChannelModalEmit
     duplicateKeyIndex,
     handleApiKeyInput,
     copiedKeyIndex,
-    errors,
     rules,
     isEditing,
-    isFormValid,
     visionChannelsLoading,
     poolsLoading,
     poolLoadError,
@@ -368,8 +351,7 @@ export function useChannelModal(props: ChannelModalProps, emit: ChannelModalEmit
     fetchModelsError,
     targetChannelOptions,
     mappingTargetChannelsError,
-    targetModelOptionsByChannel,
-    targetStatusByChannel,
+    targetModelsByChannel,
     keyModelsStatus,
     handleFetchModels,
     imagesProtocolLabel,

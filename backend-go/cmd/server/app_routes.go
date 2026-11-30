@@ -103,6 +103,8 @@ func (a *app) setupAdminAPI(apiGroup *gin.RouterGroup) {
 	apiGroup.GET("/settings/fuzzy-mode", adminsettings.GetFuzzyMode(a.cfgManager))
 	apiGroup.PUT("/settings/fuzzy-mode", adminsettings.SetFuzzyMode(a.cfgManager))
 	apiGroup.GET("/settings/export", adminsettings.ExportConfig(a.cfgManager))
+	apiGroup.GET("/settings/model-suggestions", adminsettings.GetModelSuggestions(a.modelSuggestions))
+	apiGroup.PUT("/settings/model-suggestions", adminsettings.SaveModelSuggestions(a.modelSuggestions))
 	apiGroup.GET("/settings", adminsettings.GetSettings(a.cfgManager))
 	apiGroup.PUT("/settings", adminsettings.UpdateSettings(a.cfgManager, a.skillsAPI))
 	apiGroup.POST("/upstream/models", channels.DiscoverUpstreamModels(a.cfgManager))

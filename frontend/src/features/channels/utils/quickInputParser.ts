@@ -1,45 +1,9 @@
-/**
- * 快速添加渠道 - 输入解析工具
- *
- * 用于识别 API Key 和 URL 格式
- */
+// 快速添加从粘贴文本中提取连接地址、密钥和渠道名称。
+const MAX_BASE_URLS = 10
 
-/**
- * 检测字符串是否看起来像配置键名（全大写 + 下划线分隔的单词）
- * 例如：API_TIMEOUT_MS, ANTHROPIC_BASE_URL, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC
- */
-const looksLikeConfigKey = (token: string): boolean => {
-  // 全大写字母 + 下划线，且由多个单词组成（至少包含一个下划线分隔的段）
-  // 且每个段都是 2+ 字符的大写字母单词
-  if (/^[A-Z][A-Z0-9]*(_[A-Z][A-Z0-9]*)+$/.test(token)) {
-    return true
-  }
-  return false
-}
+const looksLikeConfigKey = (token: string): boolean => /^[A-Z][A-Z0-9]*(_[A-Z][A-Z0-9]*)+$/.test(token)
 
-/**
- * 各平台 API Key 格式的专用正则匹配
- *
- * 国际主流:
- * - OpenAI Legacy: sk-[a-zA-Z0-9]{48}
- * - OpenAI Project: sk-proj-[a-zA-Z0-9-]{100,}
- * - Anthropic: sk-ant-api03-[a-zA-Z0-9-]{80,}
- * - Google Gemini: AIza[0-9A-Za-z-_]{35}
- * - Azure OpenAI: 32位十六进制
- *
- * 新兴生态:
- * - Hugging Face: hf_[a-zA-Z0-9]{34}
- * - Groq: gsk_[a-zA-Z0-9]{52}
- * - Perplexity: pplx-[a-zA-Z0-9]{40,}
- * - Replicate: r8_[a-zA-Z0-9]+
- * - OpenRouter: sk-or-v1-[a-zA-Z0-9]{50,}
- *
- * 国内平台:
- * - DeepSeek/Moonshot/01.AI/SiliconFlow: sk-[a-zA-Z0-9]{48} (兼容 OpenAI)
- * - 智谱 AI: [a-z0-9]{32}\.[a-z0-9]+ (id.secret 格式)
- * - 火山引擎 Ark: UUID 格式
- * - 火山引擎 IAM: AK 开头
- */
+// 先识别已知密钥格式，再用通用规则判断代理和自定义密钥。
 const PLATFORM_KEY_PATTERNS: RegExp[] = [
   // OpenAI Project Key (新格式，最长，优先匹配)
   /^sk-proj-[a-zA-Z0-9_-]{50,}$/,
@@ -67,34 +31,24 @@ const PLATFORM_KEY_PATTERNS: RegExp[] = [
   /^AK[A-Z]{2,4}[a-zA-Z0-9]{20,}$/
 ]
 
-/**
- * 检测字符串是否为有效的 API Key
- *
- * 支持的格式：
- * 1. 平台特定格式（优先匹配，准确度最高）
- * 2. 通用前缀格式：xx-xxx 或 xx_xxx（如 sk-xxx, ut_xxx, api-xxx）
- * 3. JWT 格式：eyJ 开头，包含两个点分隔的 base64 段
- * 4. 长随机字符串：≥32 字符的字母数字串（必须包含字母和数字）
- * 5. 宽松兜底：常见前缀 + 任意后缀（当以上都不匹配时）
- *
- * 排除的格式：
- * - 配置键名：全大写 + 下划线分隔（如 API_TIMEOUT_MS）
- */
+// 顺序决定同一路径命中多个端点时用哪个端点推断协议。
+const UPSTREAM_ENDPOINTS = [
+  ['/messages', 'claude'],
+  ['/chat/completions', 'openai'],
+  ['/responses', 'responses'],
+  ['/images/generations', 'openai'],
+  ['/images/edits', 'openai'],
+  ['/images/variations', 'openai'],
+  ['/generatecontent', 'gemini']
+] as const
+
+type DetectedServiceType = (typeof UPSTREAM_ENDPOINTS)[number][1] | null
+
 export const isValidApiKey = (token: string): boolean => {
-  // 首先排除配置键名格式
-  if (looksLikeConfigKey(token)) {
-    return false
-  }
+  if (looksLikeConfigKey(token)) return false
+  if (PLATFORM_KEY_PATTERNS.some(pattern => pattern.test(token))) return true
 
-  // 1. 平台特定格式匹配（最准确）
-  for (const pattern of PLATFORM_KEY_PATTERNS) {
-    if (pattern.test(token)) {
-      return true
-    }
-  }
-
-  // 2. 通用前缀格式（前缀 2-6 字母 + 连字符/下划线 + 至少 10 字符后缀）
-  // 后缀必须包含数字或混合大小写（随机特征）
+  // 通用前缀的后缀需要有随机特征，避免把普通单词当成密钥。
   if (/^[a-zA-Z]{2,6}[-_][a-zA-Z0-9_-]{10,}$/.test(token)) {
     const suffix = token.replace(/^[a-zA-Z]{2,6}[-_]/, '')
     const hasDigit = /\d/.test(suffix)
@@ -104,24 +58,16 @@ export const isValidApiKey = (token: string): boolean => {
     }
   }
 
-  // 3. JWT 格式 (eyJ 开头，包含两个点分隔的 base64 段，总长度 >= 20)
+  // 保留对 JWT 和没有前缀的长密钥的识别。
   if (/^eyJ[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+\./.test(token) && token.length >= 20) {
     return true
   }
 
-  // 4. 长随机字符串（≥32 字符，必须同时包含字母和数字）
   if (token.length >= 32 && /^[a-zA-Z0-9_-]+$/.test(token) && /[a-zA-Z]/.test(token) && /\d/.test(token)) {
     return true
   }
 
-  // 5. 宽松兜底：常见 API Key 前缀 + 任意后缀（至少 1 个字符）
-  // 当以上严格规则都不匹配时，放松标准识别常见格式
-  // 支持：sk-xxx, api-xxx, key-xxx, ut_xxx, hf_xxx, gsk_xxx 等
-  if (/^(sk|api|key|ut|hf|gsk|cr|ms|r8|pplx)[-_].+$/i.test(token)) {
-    return true
-  }
-
-  return false
+  return /^(sk|api|key|ut|hf|gsk|cr|ms|r8|pplx)[-_].+$/i.test(token)
 }
 
 /**
@@ -175,60 +121,29 @@ const extractChannelName = (input: string): string => {
   return ''
 }
 
-/**
- * 根据 URL 路径检测服务类型，并返回清理后的 baseUrl
- * /messages → claude, /chat/completions → openai, /responses → responses
- */
+// 去除匹配的端点路径，保留版本前缀和用户添加的 # 标记。
 const detectServiceTypeAndCleanUrl = (
   url: string
-): { serviceType: 'openai' | 'gemini' | 'claude' | 'responses' | null; cleanedUrl: string } => {
+): { serviceType: DetectedServiceType; cleanedUrl: string } => {
+  const unchanged = { serviceType: null, cleanedUrl: url }
+  let parsed: URL
   try {
-    const cleanUrl = url.replace(/#$/, '')
-    const parsed = new URL(cleanUrl)
-    const path = parsed.pathname.toLowerCase()
-
-    // 检测端点并移除
-    const endpoints = ['/messages', '/chat/completions', '/responses', '/images/generations', '/images/edits', '/images/variations', '/generatecontent']
-    for (const ep of endpoints) {
-      if (path.includes(ep)) {
-        // 移除端点路径，保留 /v1 等版本前缀
-        const idx = path.indexOf(ep)
-        parsed.pathname = path.slice(0, idx) || '/'
-        const serviceType =
-          ep === '/messages'
-            ? 'claude'
-            : ep === '/chat/completions' || ep.startsWith('/images/')
-              ? 'openai'
-              : ep === '/responses'
-                ? 'responses'
-                : 'gemini'
-        let result = parsed.toString().replace(/\/$/, '')
-        if (url.endsWith('#')) result += '#'
-        return { serviceType, cleanedUrl: result }
-      }
-    }
+    parsed = new URL(url.replace(/#$/, ''))
   } catch {
-    // 忽略解析错误
+    return unchanged
   }
-  return { serviceType: null, cleanedUrl: url }
+
+  const path = parsed.pathname.toLowerCase()
+  for (const [endpoint, serviceType] of UPSTREAM_ENDPOINTS) {
+    const index = path.indexOf(endpoint)
+    if (index < 0) continue
+    parsed.pathname = path.slice(0, index) || '/'
+    const suffix = url.endsWith('#') ? '#' : ''
+    return { serviceType, cleanedUrl: parsed.toString().replace(/\/$/, '') + suffix }
+  }
+  return unchanged
 }
 
-// 保留导出以兼容可能的外部使用
-export const detectServiceType = (url: string): 'openai' | 'gemini' | 'claude' | 'responses' | null => {
-  return detectServiceTypeAndCleanUrl(url).serviceType
-}
-
-/** Base URL 最大数量限制 */
-const MAX_BASE_URLS = 10
-
-/**
- * 解析快速输入内容，提取 URL 和 API Keys
- *
- * 支持的格式：
- * 1. 纯文本：URL 和 API Key 以空白/逗号/分号/等号分隔
- * 2. 引号包裹：从 "xxx" 或 'xxx' 中提取内容（支持 JSON 配置格式）
- * 3. 多 Base URL：所有符合 HTTP 链接格式的都作为 baseUrl（最多 10 个）
- */
 export const parseQuickInput = (
   input: string,
   options: { useFullUrl?: boolean } = {}
@@ -237,49 +152,33 @@ export const parseQuickInput = (
   detectedBaseUrls: string[]
   detectedApiKeys: string[]
   detectedChannelName: string
-  detectedServiceType: 'openai' | 'gemini' | 'claude' | 'responses' | null
+  detectedServiceType: DetectedServiceType
 } => {
   const detectedBaseUrls: string[] = []
-  let detectedServiceType: 'openai' | 'gemini' | 'claude' | 'responses' | null = null
   const detectedApiKeys: string[] = []
   const detectedChannelName = extractChannelName(input)
+  const useFullUrl = options.useFullUrl
+  let detectedServiceType: DetectedServiceType = null
 
   // 完整地址中的等号和 %20 属于 URL 内容，不能按普通配置分隔符拆开。
-  const tokens = options.useFullUrl
+  const tokens = useFullUrl
     ? input.match(/https?:\/\/[^\s"'“”‘’，,；;]+|[^\s,;，；：="“”'‘’]+/g) || []
     : extractTokens(input)
 
   for (const token of tokens) {
-    if (isValidUrl(token)) {
-      // 限制最大 URL 数量
-      if (detectedBaseUrls.length >= MAX_BASE_URLS) {
-        continue
-      }
-
-      const endsWithHash = token.endsWith('#')
-      let url = endsWithHash ? token.slice(0, -1) : token
-      url = url.replace(/\/$/, '')
-      const fullUrl = options.useFullUrl ? token : endsWithHash ? url + '#' : url
-
-      // 检测协议并清理 URL（移除端点路径）
-      const detected = detectServiceTypeAndCleanUrl(fullUrl)
-      const serviceType = detected.serviceType
-      const cleanedUrl = options.useFullUrl ? fullUrl : detected.cleanedUrl
-
-      // 避免重复
-      if (!detectedBaseUrls.includes(cleanedUrl)) {
-        detectedBaseUrls.push(cleanedUrl)
-        // 使用第一个 URL 的服务类型
-        if (!detectedServiceType) {
-          detectedServiceType = serviceType
-        }
-      }
+    if (!isValidUrl(token)) {
+      if (isValidApiKey(token) && !detectedApiKeys.includes(token)) detectedApiKeys.push(token)
       continue
     }
+    if (detectedBaseUrls.length >= MAX_BASE_URLS) continue
 
-    if (isValidApiKey(token) && !detectedApiKeys.includes(token)) {
-      detectedApiKeys.push(token)
-    }
+    const url = useFullUrl ? token : token.replace(/\/(#?)$/, '$1')
+    const detected = detectServiceTypeAndCleanUrl(url)
+    const baseUrl = useFullUrl ? url : detected.cleanedUrl
+    if (detectedBaseUrls.includes(baseUrl)) continue
+
+    detectedBaseUrls.push(baseUrl)
+    detectedServiceType ??= detected.serviceType
   }
 
   return {

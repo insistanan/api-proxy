@@ -20,6 +20,7 @@ import (
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/infra/httpclient"
 	"insistanan/api-proxy/internal/management/forest"
+	"insistanan/api-proxy/internal/management/modelsuggestions"
 	"insistanan/api-proxy/internal/orchestration/cachekeepalive"
 	"insistanan/api-proxy/internal/orchestration/circuit"
 	"insistanan/api-proxy/internal/orchestration/scheduler"
@@ -46,6 +47,7 @@ type app struct {
 	requestLogStore       *metrics.RequestLogStore
 	usageLedger           *usageledger.Store
 	forest                *forest.Store
+	modelSuggestions      *modelsuggestions.Store
 	blockedStore          *sensitive.BlockedStore
 	gateStore             *sensitive.GateStore
 	mappingStore          *sensitive.MappingStore
@@ -91,6 +93,7 @@ func newApp() (_ *app, err error) {
 		return nil, err
 	}
 	a.initUsageJournal()
+	a.initModelSuggestions()
 	if err := a.initStores(); err != nil {
 		return nil, err
 	}
@@ -181,6 +184,16 @@ func (a *app) initUsageJournal() {
 			a.registerWorker("个人森林", forestStore.Close)
 		}
 	}
+}
+
+func (a *app) initModelSuggestions() {
+	modelSuggestions, err := modelsuggestions.Open(context.Background(), ".config/model-suggestions.db")
+	if err != nil {
+		log.Printf("[ModelSuggestions-Open] 模型建议不可用: %v", err)
+		return
+	}
+	a.modelSuggestions = modelSuggestions
+	a.registerCleanup("模型建议存储", modelSuggestions.Close)
 }
 
 func (a *app) initStores() error {

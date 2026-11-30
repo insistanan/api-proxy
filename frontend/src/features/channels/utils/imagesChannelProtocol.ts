@@ -46,19 +46,6 @@ export function validateImagesOutputSettings(settings: {
   return duration === true ? '' : duration
 }
 
-// 固定图片模型目录；上游查询只用于选择 Responses 主模型。
-export const imagesModelOptions = [
-  { title: 'gpt-image-2.6-sunburst', value: 'gpt-image-2.6-sunburst' },
-  { title: 'gpt-image-2.6-flare', value: 'gpt-image-2.6-flare' },
-  { title: 'gpt-image-2.5-sunburst', value: 'gpt-image-2.5-sunburst' },
-  { title: 'gpt-image-2.5-flare', value: 'gpt-image-2.5-flare' },
-  { title: 'gpt-image-2.5', value: 'gpt-image-2.5' },
-  { title: 'gpt-image-2', value: 'gpt-image-2' },
-  { title: 'gpt-image-1.5', value: 'gpt-image-1.5' },
-  { title: 'gpt-image-1-mini', value: 'gpt-image-1-mini' },
-  { title: 'chatgpt-image-latest', value: 'chatgpt-image-latest' }
-] as const
-
 export function isImagesServiceType(value: string): value is 'openai' | 'responses' {
   return value === 'openai' || value === 'responses'
 }

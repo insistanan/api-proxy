@@ -19,7 +19,6 @@
         density="comfortable"
         :rules="[rules.required]"
         required
-        :error-messages="errors.name"
       />
     </div>
 
@@ -43,7 +42,6 @@
         density="comfortable"
         :rules="[rules.required]"
         required
-        :error-messages="errors.serviceType"
       />
     </div>
 
@@ -79,7 +77,6 @@
         no-resize
         :rules="[rules.required, rules.baseUrls]"
         required
-        :error-messages="errors.baseUrl"
         hide-details="auto"
       />
       <div class="text-xs text-muted-foreground mt-2">{{ form.useFullUrl ? '按填写的完整地址请求，不再追加版本号或接口路径。' : '填写上游基础地址，每行一个；网关自动补全对应接口路径。' }}</div>
@@ -99,6 +96,9 @@
         <p>{{ channelType === 'chat' ? '默认模型可覆盖客户端请求；留空则保留原模型。' : '把客户端模型名映射到上游模型。' }}</p>
       </div>
     </div>
+    <UiAlert v-if="modelSuggestionsError" type="warning" variant="tonal" class="col-span-12" role="status">
+      读取模型建议失败：{{ modelSuggestionsError }}
+    </UiAlert>
 
     <!-- 渠道状态（仅编辑时显示） -->
     <div v-if="isEditing" class="min-w-0 col-span-12" >
@@ -158,7 +158,7 @@
         persistent-hint
         variant="outlined"
         density="comfortable"
-        :rules="[embeddingsDimensionsRule]"
+        :rules="[rules.embeddingsDimensions]"
       />
     </div>
 
@@ -177,11 +177,12 @@
           <!-- 设置默认模型后，Chat 请求会使用该模型；未设置时保留客户端传入的模型。
                上游模型列表的探测由父级编辑器负责。 -->
           <UiSelect
-v-model="form.defaultModel" searchable
+            v-model="form.defaultModel"
+            searchable
             creatable
             label="默认模型"
-            placeholder="例如：gpt-4.1"
-            :items="targetModelOptions"
+            placeholder="选择或输入默认模型名"
+            :items="chatModelOptions"
             item-title="title"
             item-value="value"
             :return-object="false"
@@ -203,15 +204,10 @@ v-model="form.defaultModel" searchable
       <ModelMappingEditor
         v-model="form.modelMapping"
         v-model:channel-value="form.modelMappingChannels"
-        :source-options="sourceModelOptions"
-        :target-options-by-channel="targetModelOptionsByChannel"
+        :model-suggestions="configuredModelOptions"
+        :target-models-by-channel="targetModelsByChannel"
         :target-channel-options="targetChannelOptions"
-        :target-status-by-channel="targetStatusByChannel"
-        :target-placeholder="targetModelPlaceholder"
-        :strict-source-selection="channelType === 'images'"
-        :strict-target-selection="channelType === 'images'"
-        :allow-wildcard="true"
-        :allow-target-channel="channelType !== 'images'"
+        :image-mode="channelType === 'images'"
         @fetch-models="handleFetchModels"
       />
     </div>
@@ -307,7 +303,7 @@ v-model="form.defaultModel" searchable
               step="1"
               hint="默认 3；同分支重复请求只计一次。"
               persistent-hint
-              :rules="[(value: unknown) => isPositiveInteger(value) || '请输入大于零的整数']"
+              :rules="[rules.maxBranchConcurrency]"
             />
           </div>
           <!-- 并发按 URL、上游协议和 Key 共享最小上限，默认 5，FIFO 最多排队 3 个、等待 10 秒。 -->
@@ -322,7 +318,7 @@ v-model="form.defaultModel" searchable
               persistent-hint
               variant="outlined"
               density="comfortable"
-              :rules="[(value: unknown) => Number.isSafeInteger(Number(value)) && Number(value) > 0 || '请输入正整数']"
+              :rules="[rules.maxConcurrency]"
             />
           </div>
 
@@ -527,7 +523,6 @@ v-model="form.defaultModel" searchable
               density="comfortable"
               type="url"
               :rules="[rules.urlOptional]"
-              :error-messages="errors.website"
             />
           </div>
 
@@ -621,7 +616,6 @@ v-model="form.defaultModel" searchable
 </template>
 
 <script setup lang="ts">
-import { isPositiveInteger } from '@/features/channels/utils/branchConcurrency'
 import UiButton from '@/shared/ui/button/Button.vue'
 import UiCard from '@/shared/ui/card/Card.vue'
 import UiSwitch from '@/shared/ui/check/Switch.vue'
@@ -641,20 +635,17 @@ import ImagesChannelProtocolFields from '@/features/channels/components/form/Ima
 import ImagesOutputFields from '@/features/channels/components/form/ImagesOutputFields.vue'
 import ChannelCacheKeepaliveFields from '@/features/channels/components/form/ChannelCacheKeepaliveFields.vue'
 import { supportsCacheKeepalive } from '@/features/channels/utils/cacheKeepalive'
-import { validateEmbeddingsDimensions } from '@/features/channels/composables/useChannelEditor'
 import { buildEndpointPreviews } from '@/features/channels/utils/upstreamEndpointPreview'
 import { isConversationProtocol } from '@/features/channels/services/channel-api'
 
 const props = defineProps<{ editor: ReturnType<typeof useChannelModal> }>()
-// 字段校验规则返回 true 或错误文案。
-const embeddingsDimensionsRule = (value: unknown) => validateEmbeddingsDimensions(value) || true
 const {
   formRef,
   detailedSections,
   submitError,
   serviceTypeOptions,
-  sourceModelOptions,
-  targetModelPlaceholder,
+  configuredModelOptions,
+  modelSuggestionsError,
   autoCompleteUrl,
   imagesExtraParamsError,
   imagesOutputError,
@@ -665,7 +656,6 @@ const {
   proxyModeOptions,
   handleProxyModeChange,
   baseUrlsText,
-  errors,
   rules,
   isEditing,
   visionChannelsLoading,
@@ -681,8 +671,7 @@ const {
   fetchModelsError,
   targetChannelOptions,
   mappingTargetChannelsError,
-  targetModelOptionsByChannel,
-  targetStatusByChannel,
+  targetModelsByChannel,
   handleFetchModels,
   channelType,
   channel,
@@ -690,6 +679,12 @@ const {
   clientIdentityModeItems,
   clientIdentityHint
 } = props.editor
+
+const chatModelOptions = computed(() => {
+  const discovered = targetModelOptions.value
+  const names = new Set(discovered.map(option => option.value))
+  return [...discovered, ...configuredModelOptions.value.filter(option => !names.has(option.value))]
+})
 
 // 图片理解与对话缓存只属于对话类入口协议，Embeddings / Decisions 为纯透传。
 const supportsConversationFeatures = computed(() =>

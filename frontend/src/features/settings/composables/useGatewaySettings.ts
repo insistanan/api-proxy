@@ -1,5 +1,6 @@
 import { apiErrorText } from '@/shared/services/http'
-import { computed, ref, type Ref } from 'vue'
+import { ref, type Ref } from 'vue'
+import { useDraftSnapshot } from '@/shared/composables/useDraftSnapshot'
 import { api } from '@/api'
 import type { GatewaySettings } from '@/types'
 import type { SettingsNotice as Notice } from '@/features/settings/composables/types'
@@ -10,9 +11,8 @@ export function useGatewaySettings(saving: Ref<boolean>, reloadRequired: Ref<boo
   const logs = useLogsStore()
   const gatewayFormRef = ref()
   const gateway = ref<GatewaySettings | null>(null)
-  const savedGateway = ref('')
   const gatewayNotice = ref<Notice>(null)
-  const gatewayDirty = computed(() => gateway.value !== null && JSON.stringify(gateway.value) !== savedGateway.value)
+  const { dirty: gatewayDirty, markSaved } = useDraftSnapshot(() => gateway.value)
   const gatewayNumberFields: Array<{
     key: 'requestTimeout' | 'responseHeaderTimeout' | 'streamIdleTimeout' | 'maxRequestBodySizeMB'
     label: string
@@ -33,7 +33,7 @@ export function useGatewaySettings(saving: Ref<boolean>, reloadRequired: Ref<boo
 
   function applySaved(saved: GatewaySettings) {
     gateway.value = saved
-    savedGateway.value = JSON.stringify(saved)
+    markSaved()
   }
 
   const saveGatewaySettings = async () => {
@@ -66,7 +66,6 @@ export function useGatewaySettings(saving: Ref<boolean>, reloadRequired: Ref<boo
     applySaved,
     gatewayFormRef,
     gateway,
-    savedGateway,
     gatewayNotice,
     gatewayDirty,
     gatewayNumberFields,

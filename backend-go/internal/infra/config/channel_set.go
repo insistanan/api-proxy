@@ -96,12 +96,10 @@ func (cm *ConfigManager) AddChannel(kind string, up UpstreamConfig) (AddedUpstre
 	if kind == "images" {
 		up.ResponsesModel = strings.TrimSpace(up.ResponsesModel)
 	}
-	next, result, err := addValidatedUpstreamOp(&candidate, cs, up)
+	result, err := addValidatedUpstreamOp(&candidate, cs, up)
 	if err != nil {
 		return AddedUpstream{}, err
 	}
-	*cs.upstreams = next
-
 	err = cm.saveConfigLocked(candidate)
 	if err != nil && !IsCommittedError(err) {
 		return AddedUpstream{}, err

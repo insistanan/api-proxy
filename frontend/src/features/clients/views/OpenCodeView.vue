@@ -1,10 +1,11 @@
 <template>
   <div class="agent-config-page opencode-page">
+    <UiAlert v-if="reloadRequired" type="warning" class="mb-4">{{ clientSettingsReloadNotice }}</UiAlert>
     <DraftGuard :dirty="draftDirty || promptState.dirty" :busy="loading || editorBusy || promptState.busy" />
     <AgentConfigHeader title="OpenCode 配置">
       <template #default>
         <UiButton variant="text" prepend-icon="mdi-refresh" :loading="loading" :disabled="editorBusy" @click="loadConfig">刷新</UiButton>
-        <UiButton color="primary" prepend-icon="mdi-content-save" :loading="saving" :disabled="loading || editorBusy || !config" @click="saveConfig">保存配置</UiButton>
+        <UiButton color="primary" prepend-icon="mdi-content-save" :loading="saving" :disabled="loading || editorBusy || reloadRequired || !config" @click="saveConfig">保存配置</UiButton>
       </template>
     </AgentConfigHeader>
 
@@ -16,7 +17,7 @@
 
     <UiProgress v-if="loading" indeterminate color="primary" class="mb-5" />
 
-    <fieldset v-else :disabled="editorBusy" :inert="editorBusy" class="agent-config-editor">
+    <fieldset v-else :disabled="editorBusy || reloadRequired" :inert="editorBusy || reloadRequired" class="agent-config-editor">
       <AgentConfigLocation
         :label="config?.exists ? '当前配置文件' : '首次保存将创建配置文件'"
         :path="config?.path"
@@ -229,7 +230,6 @@
 <script setup lang="ts">
 import DraftGuard from '@/shared/components/overlay/DraftGuard.vue'
 import { useDraftSnapshot } from '@/shared/composables/useDraftSnapshot'
-import { ApiError, apiErrorText } from '@/shared/services/http'
 import UiButton from '@/shared/ui/button/Button.vue'
 import UiCard from '@/shared/ui/card/Card.vue'
 import UiCheckbox from '@/shared/ui/check/Checkbox.vue'
@@ -256,8 +256,10 @@ import EmptyState from '@/shared/components/feedback/EmptyState.vue'
 import { api, type OpenCodeConfig, type OpenCodeProtocol, type OpenCodeProvider, type OpenCodeVariant, type SaveOpenCodeProvider, type ApiTab } from '@/api'
 import ProxyProtocolPicker from '@/features/clients/components/ProxyProtocolPicker.vue'
 import { useProxyProtocolPick } from '@/features/clients/composables/useProxyProtocolPick'
-import { fetchProxyModelIds } from '@/features/clients/services/client-config'
-import { importProxyModels, buildOpenCodeModel } from '@/features/clients/utils/proxyModelImport'
+import { useProxyModelImport } from '@/features/clients/composables/useProxyModelImport'
+import { useClientSettingsSave, clientSettingsReloadNotice } from '@/features/clients/composables/useClientSettingsSave'
+import { buildOpenCodeModel } from '@/features/clients/utils/proxyModelImport'
+import { optionalModelLimit } from '@/features/clients/utils/modelLimit'
 import { PROTOCOL_DEFAULTS } from '@/features/clients/utils/protocolDefaults'
 import { useAuthStore } from '@/shared/stores/auth'
 import { useToast } from '@/shared/composables/useToast'
@@ -322,16 +324,20 @@ const reasoningEfforts = [
 // 思考等级从低到高的标准排序，用于加载后端配置时保证 variants 显示顺序一致
 const reasoningEffortOrder = reasoningEfforts.map(effort => effort.value)
 
-const { dirty: draftDirty, markSaved } = useDraftSnapshot(() => providers.value)
 const promptState = ref({ dirty: false, busy: false })
 const loading = ref(false)
 const saving = ref(false)
-const preparingProvider = ref(false)
-const editorBusy = computed(() => saving.value || preparingProvider.value)
+const { importing, importModels } = useProxyModelImport(
+  message => showToast(message, 'success'),
+  (error, fallback) => showToast(error instanceof Error ? error.message : fallback, 'error')
+)
+const editorBusy = computed(() => saving.value || importing.value || protocolLoading.value)
 const loadError = ref('')
 const config = ref<OpenCodeConfig | null>(null)
 const providers = ref<EditableProvider[]>([])
 const selectedProviderId = ref('')
+const { dirty: draftDirty, markSaved } = useDraftSnapshot(() => providers.value)
+const { reloadRequired, reportSaveError, confirmReloaded, requireReload } = useClientSettingsSave(markSaved, showToast)
 
 // 渠道协议 -> OpenCode 协议映射
 const protocolForChannelType: Record<ApiTab, OpenCodeProtocol> = {
@@ -344,32 +350,23 @@ const protocolForChannelType: Record<ApiTab, OpenCodeProtocol> = {
   decisions: 'chat'
 }
 
-const applyProtocol = async (type: ApiTab, defaultBaseUrl: Promise<string>) => {
+const applyProtocol = (type: ApiTab, baseUrl: string) => {
   const provider = selectedProvider.value
-  if (!provider || editorBusy.value || loading.value) return
-  preparingProvider.value = true
-  try {
-    const baseUrl = await defaultBaseUrl
-    // 自动切换协议与 SDK 包
-    provider.protocol = protocolForChannelType[type]
-    applyProtocolNpm(provider)
-    // AI SDK 在 baseURL 后直接追加资源路径，需在这里补齐对应协议的版本前缀。
-    const root = baseUrl.replace(/\/+$/, '').replace(/\/v1(?:beta)?$/, '')
-    provider.baseUrl = `${root}/${type === 'gemini' ? 'v1beta' : 'v1'}`
-    // 密钥填本代理访问 key（Web 鉴权与代理鉴权共用同一 key）
-    const authStore = useAuthStore()
-    if (authStore.apiKey) {
-      provider.apiKey = authStore.apiKey
-      provider.apiKeyAction = 'replace'
-    }
-  } catch (error) {
-    showToast(error instanceof Error ? error.message : '连接本代理失败', 'error')
-  } finally {
-    preparingProvider.value = false
+  if (!provider || editorBusy.value || loading.value || reloadRequired.value) return
+
+  // AI SDK 在 baseURL 后直接追加资源路径，需在这里补齐对应协议的版本前缀。
+  const root = baseUrl.replace(/\/+$/, '').replace(/\/v1(?:beta)?$/, '')
+  const { apiKey } = useAuthStore()
+  provider.protocol = protocolForChannelType[type]
+  applyProtocolNpm(provider)
+  provider.baseUrl = `${root}/${type === 'gemini' ? 'v1beta' : 'v1'}`
+  if (apiKey) {
+    provider.apiKey = apiKey
+    provider.apiKeyAction = 'replace'
   }
 }
 
-const { selectedType: quickPickType } = useProxyProtocolPick(applyProtocol)
+const { selectedType: quickPickType, loading: protocolLoading } = useProxyProtocolPick(selectedProviderId, applyProtocol)
 
 const selectedProvider = computed(() => providers.value.find(provider => provider.id === selectedProviderId.value) ?? null)
 const providerIdInUse = computed(() => Boolean(selectedProvider.value && config.value?.providers.some(provider => provider.id === selectedProvider.value?.id)))
@@ -442,6 +439,7 @@ const applyLoadedConfig = (loaded: OpenCodeConfig) => {
   selectedProviderId.value = providers.value.some(provider => provider.id === selectedId)
     ? selectedId : providers.value[0]?.id ?? ''
   markSaved()
+  confirmReloaded()
 }
 
 const addProvider = () => {
@@ -494,22 +492,13 @@ const addModel = (provider: EditableProvider) => {
 }
 
 // 一键导入本代理模型（按所选协议分组，导入即替换）
-const importProxyModelsToProvider = async () => {
+const importProxyModelsToProvider = () => {
   const provider = selectedProvider.value
   const type = quickPickType.value
-  if (!provider || !type || editorBusy.value || loading.value) return
-  preparingProvider.value = true
-  try {
-    const modelIds = await fetchProxyModelIds(type)
-    const count = importProxyModels(type, modelIds, buildOpenCodeModel, (models) => {
-      provider.models = models.map(model => newModelDraft(model, true))
-    })
-    showToast(`已导入本代理 ${type} 分组的 ${count} 个模型（已替换原有模型）`, 'success')
-  } catch (importError) {
-    showToast(importError instanceof Error ? importError.message : '获取本代理模型列表失败', 'error')
-  } finally {
-    preparingProvider.value = false
-  }
+  if (!provider || !type || editorBusy.value || loading.value || reloadRequired.value) return
+  return importModels(type, buildOpenCodeModel, models => {
+    provider.models = models.map(model => newModelDraft(model, true))
+  })
 }
 
 const removeModel = (provider: EditableProvider, localId: string) => {
@@ -576,9 +565,9 @@ const prepareProvider = (provider: EditableProvider): SaveOpenCodeProvider => {
         key: model.key.trim(),
         apiModelId: model.apiModelId.trim(),
         name: model.name.trim(),
-        contextLimit: Number(model.contextLimit) || 0,
-        inputLimit: Number(model.inputLimit) || 0,
-        outputLimit: Number(model.outputLimit) || 0,
+        contextLimit: optionalModelLimit(model.contextLimit, '模型 ' + model.key + ' 的上下文窗口') ?? 0,
+        inputLimit: optionalModelLimit(model.inputLimit, '模型 ' + model.key + ' 的最大输入') ?? 0,
+        outputLimit: optionalModelLimit(model.outputLimit, '模型 ' + model.key + ' 的最大输出') ?? 0,
         options,
         variants: model.variantsEnabled ? variants : {}
       }
@@ -587,7 +576,7 @@ const prepareProvider = (provider: EditableProvider): SaveOpenCodeProvider => {
 }
 
 const saveConfig = async () => {
-  if (editorBusy.value || loading.value || !config.value) return
+  if (editorBusy.value || loading.value || reloadRequired.value || !config.value) return
   saving.value = true
   try {
     const payload = { providers: providers.value.map(prepareProvider), revision: config.value.revision }
@@ -598,11 +587,11 @@ const saveConfig = async () => {
     try {
       applyLoadedConfig(await api.getOpenCodeConfig())
     } catch (error) {
+      requireReload()
       showToast(`配置已保存，但刷新失败: ${error instanceof Error ? error.message : '未知错误'}。请刷新查看实际状态，请勿重复提交`, 'warning')
     }
   } catch (error) {
-    const committed = error instanceof ApiError && error.committed
-    showToast(apiErrorText(error) + (committed ? '' : '。当前编辑已保留'), committed ? 'warning' : 'error')
+    reportSaveError(error)
   } finally {
     saving.value = false
   }

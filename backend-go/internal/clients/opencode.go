@@ -233,9 +233,6 @@ func mergeOpenCodeProviders(existing map[string]interface{}, providers []saveOpe
 	result := make(map[string]interface{}, len(providers))
 	for _, provider := range providers {
 		oldProvider := objectValue(existing[provider.ID])
-		if oldProvider == nil {
-			oldProvider = make(map[string]interface{})
-		}
 		oldProvider["npm"] = npmForOpenCodeProtocol(provider.Protocol, provider.NPM)
 		setOptionalString(oldProvider, "name", provider.Name)
 
@@ -249,85 +246,54 @@ func mergeOpenCodeProviders(existing map[string]interface{}, providers []saveOpe
 			options[key] = value
 		}
 		setOptionalString(options, "baseURL", provider.BaseURL)
-		if len(provider.Headers) == 0 {
-			delete(options, "headers")
-		} else {
-			options["headers"] = provider.Headers
-		}
+		setOptionalObject(options, "headers", provider.Headers)
 		switch provider.APIKeyAction {
 		case "replace":
 			setOptionalString(options, "apiKey", provider.APIKey)
 		case "remove":
 			delete(options, "apiKey")
 		}
-		if len(options) == 0 {
-			delete(oldProvider, "options")
-		} else {
-			oldProvider["options"] = options
-		}
+		setOptionalObject(oldProvider, "options", options)
 
 		oldModels := objectValue(oldProvider["models"])
 		models := make(map[string]interface{}, len(provider.Models))
 		for _, model := range provider.Models {
-			oldModel := objectValue(oldModels[model.Key])
-			if oldModel == nil {
-				oldModel = make(map[string]interface{})
-			}
-			applyOpenCodeImageDefaults(oldModel)
-			setOptionalString(oldModel, "id", model.APIModelID)
-			setOptionalString(oldModel, "name", model.Name)
-			limits := copyObject(objectValue(oldModel["limit"]))
-			for _, key := range []string{"context", "input", "output"} {
-				delete(limits, key)
-			}
-			if model.ContextLimit > 0 {
-				limits["context"] = model.ContextLimit
-			}
-			if model.InputLimit > 0 {
-				limits["input"] = model.InputLimit
-			}
-			if model.OutputLimit > 0 {
-				limits["output"] = model.OutputLimit
-			}
-			if len(limits) == 0 {
-				delete(oldModel, "limit")
-			} else {
-				oldModel["limit"] = limits
-			}
-			if len(model.Options) == 0 {
-				delete(oldModel, "options")
-			} else {
-				oldModel["options"] = model.Options
-			}
-			// variants
-			if len(model.Variants) == 0 {
-				delete(oldModel, "variants")
-			} else {
-				oldVariants := objectValue(oldModel["variants"])
-				variants := make(map[string]interface{}, len(model.Variants))
-				for variantName, variant := range model.Variants {
-					v := copyObject(objectValue(oldVariants[variantName]))
-					setOptionalString(v, "reasoningEffort", variant.ReasoningEffort)
-					if len(v) > 0 {
-						variants[variantName] = v
-					}
-				}
-				if len(variants) == 0 {
-					delete(oldModel, "variants")
-				} else {
-					oldModel["variants"] = variants
-				}
-			}
-			models[model.Key] = oldModel
+			models[model.Key] = mergeOpenCodeModel(objectValue(oldModels[model.Key]), model)
 		}
-		if len(models) == 0 {
-			delete(oldProvider, "models")
-		} else {
-			oldProvider["models"] = models
-		}
+		setOptionalObject(oldProvider, "models", models)
 		result[provider.ID] = oldProvider
 	}
 	return result
+}
+
+// mergeOpenCodeModel 只替换编辑器拥有的字段，保留模型及思考变体中的扩展字段。
+func mergeOpenCodeModel(existing map[string]interface{}, model saveOpenCodeModel) map[string]interface{} {
+	limits := copyObject(objectValue(existing["limit"]))
+	oldVariants := objectValue(existing["variants"])
+	variants := make(map[string]interface{}, len(model.Variants))
+
+	applyOpenCodeImageDefaults(existing)
+	setOptionalString(existing, "id", model.APIModelID)
+	setOptionalString(existing, "name", model.Name)
+	for key, value := range map[string]int{
+		"context": model.ContextLimit,
+		"input":   model.InputLimit,
+		"output":  model.OutputLimit,
+	} {
+		delete(limits, key)
+		if value > 0 {
+			limits[key] = value
+		}
+	}
+	for name, variant := range model.Variants {
+		value := copyObject(objectValue(oldVariants[name]))
+		setOptionalString(value, "reasoningEffort", variant.ReasoningEffort)
+		setOptionalObject(variants, name, value)
+	}
+	setOptionalObject(existing, "limit", limits)
+	setOptionalObject(existing, "options", model.Options)
+	setOptionalObject(existing, "variants", variants)
+	return existing
 }
 
 // applyOpenCodeImageDefaults declares image attachment support without replacing configured capabilities.

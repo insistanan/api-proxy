@@ -79,7 +79,7 @@ func validateConfig(candidate *Config) (err error) {
 			return err
 		}
 	}
-	return validateAllVisionLayerConfigs(candidate, "", nil)
+	return validateAllVisionLayerConfigs(candidate)
 }
 
 func validateChannelBasics(kind string, upstream *UpstreamConfig) error {

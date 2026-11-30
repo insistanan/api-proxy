@@ -1,12 +1,23 @@
 // 网关设置 API：复用统一 HTTP 基础层，保留端点与返回契约。
 import { apiRequest, apiStreamRequest } from '@/shared/services/http'
 import type {
+  ApiTab,
   AppSettings,
   ClientDisguiseStatus,
   ExtensionsGitStatus,
-  ExtensionsGitSyncResponse
+  ExtensionsGitSyncResponse,
+  ModelSuggestion
 } from '@/types'
-import type { ApiTab } from '@/types'
+
+function readModelSuggestions(entries: ModelSuggestion[]): ModelSuggestion[] {
+  if (!Array.isArray(entries) || entries.some(entry =>
+    !entry || typeof entry.name !== 'string' || !Array.isArray(entry.protocols) ||
+    entry.protocols.some(protocol => typeof protocol !== 'string')
+  )) {
+    throw new Error('服务端未返回有效的模型建议列表')
+  }
+  return entries
+}
 
 export const settingsApi = {
   async exportConfig(): Promise<Blob> {
@@ -27,6 +38,15 @@ export const settingsApi = {
       method: 'PUT',
       body: JSON.stringify(settings)
     })
+  },
+
+  async getModelSuggestions(signal?: AbortSignal): Promise<ModelSuggestion[]> {
+    return readModelSuggestions(await apiRequest<ModelSuggestion[]>('/settings/model-suggestions', { signal }))
+  },
+
+  async saveModelSuggestions(entries: ModelSuggestion[]): Promise<ModelSuggestion[]> {
+    const saved = await apiRequest<ModelSuggestion[]>('/settings/model-suggestions', { method: 'PUT', body: JSON.stringify(entries) })
+    return readModelSuggestions(saved)
   },
 
   // 获取 Fuzzy 模式状态

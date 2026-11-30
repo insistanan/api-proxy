@@ -1,4 +1,4 @@
-// useClientSettingsSave 收敛 clients 设置视图（Claude Code / GPT / DSH）共用的保存收尾状态机。
+// useClientSettingsSave 收敛客户端配置视图共用的保存收尾状态机。
 // committed 错误表示配置已落盘但收尾失败：提示刷新核对、保留草稿基线并锁定编辑区，
 // 不自动重试（与 useChannelActions 的提交边界约定一致）。
 import { ref } from 'vue'

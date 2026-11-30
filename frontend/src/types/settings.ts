@@ -1,5 +1,11 @@
 // 应用设置与内容安全类型。
 import type { SemanticSafetyConfig } from '@/types/datasets'
+import type { ApiTab } from '@/types/channel'
+
+export interface ModelSuggestion {
+  name: string
+  protocols: ApiTab[]
+}
 
 export interface AppSettings {
   configReload?: { revision: string; lastAttempt: string; lastSuccess: string; error?: string }

@@ -316,8 +316,9 @@ import EmptyState from '@/shared/components/feedback/EmptyState.vue'
 import { api, type DSHSettings, type DSHProvider, type DSHModel, type SaveDSHSettings, type ApiTab } from '@/api'
 import ProxyProtocolPicker from '@/features/clients/components/ProxyProtocolPicker.vue'
 import { useProxyProtocolPick } from '@/features/clients/composables/useProxyProtocolPick'
-import { fetchProxyModelIds } from '@/features/clients/services/client-config'
-import { importProxyModels, buildDSHModel } from '@/features/clients/utils/proxyModelImport'
+import { useProxyModelImport } from '@/features/clients/composables/useProxyModelImport'
+import { buildDSHModel } from '@/features/clients/utils/proxyModelImport'
+import { optionalModelLimit } from '@/features/clients/utils/modelLimit'
 import { useAuthStore } from '@/shared/stores/auth'
 import { useToast } from '@/shared/composables/useToast'
 import { useConfirm } from '@/shared/composables/useConfirm'
@@ -354,11 +355,12 @@ const reasoningLevels = [
 
 // ---- 状态 ----
 
-const { dirty: draftDirty, markSaved } = useDraftSnapshot(() => [providers.value, providerKeys.value, defaultModelProvider.value, defaultModelModel.value])
-const { reloadRequired, reportSaveError, confirmReloaded, requireReload } = useClientSettingsSave(markSaved, showToast)
 const loading = ref(false)
 const saving = ref(false)
-const importing = ref(false)
+const { importing, importModels } = useProxyModelImport(
+  message => showToast(message, 'success'),
+  (error, fallback) => showToast(error instanceof Error ? error.message : fallback, 'error')
+)
 const editorBusy = computed(() => loading.value || saving.value || importing.value || protocolLoading.value)
 const promptState = ref({ dirty: false, busy: false })
 const error = ref('')
@@ -368,6 +370,8 @@ const providerKeys = ref<string[]>([])
 const selectedProviderKey = ref('')
 const defaultModelProvider = ref('')
 const defaultModelModel = ref('')
+const { dirty: draftDirty, markSaved } = useDraftSnapshot(() => [providers.value, providerKeys.value, defaultModelProvider.value, defaultModelModel.value])
+const { reloadRequired, reportSaveError, confirmReloaded, requireReload } = useClientSettingsSave(markSaved, showToast)
 
 // 路由标识编辑草稿
 const routeIdDraft = ref('')
@@ -403,27 +407,21 @@ const ensureAPIKeyReference = (provider: DSHProvider, routeId = selectedProvider
   }
 }
 
-const applyProtocol = async (type: ApiTab, defaultBaseUrl: Promise<string>) => {
+const applyProtocol = (type: ApiTab, baseUrl: string) => {
   const provider = selectedProvider.value
-  if (!provider) return
-  // 自动设置协议
+  if (!provider || editorBusy.value || reloadRequired.value) return
+  const { apiKey } = useAuthStore()
   provider.api = protocolForChannelType[type]
-  // Base URL 默认填本代理地址，可手动改
-  provider.baseURL = await defaultBaseUrl
-  // 生成 apiKeyEnv 引用名；引用名不是密钥值，实际值由下方凭据字段保存。
-  if (!provider.apiKeyEnv?.trim()) {
-    provider.apiKeyEnv = generatedAPIKeyReference(selectedProviderKey.value)
-  }
-  // 与 OpenCode / Codex / pi-agent 一致：连接本代理时复用当前管理页面访问密钥。
-  const authStore = useAuthStore()
-  if (authStore.apiKey) {
-    provider.apiKey = authStore.apiKey
+  provider.baseURL = baseUrl
+  ensureAPIKeyReference(provider)
+  if (apiKey) {
+    provider.apiKey = apiKey
     provider.apiKeyPresent = true
     provider.apiKeyAction = 'replace'
   }
 }
 
-const { selectedType: quickPickType, loading: protocolLoading } = useProxyProtocolPick(applyProtocol)
+const { selectedType: quickPickType, loading: protocolLoading } = useProxyProtocolPick(selectedProviderKey, applyProtocol)
 
 // ---- 侦听器 ----
 
@@ -435,23 +433,12 @@ watch(selectedProviderKey, () => {
 // ---- 方法 ----
 
 // 一键导入本代理模型（按所选协议分组，导入即替换）
-const importProxyModelsToProvider = async () => {
+const importProxyModelsToProvider = () => {
   if (editorBusy.value || reloadRequired.value) return
   const provider = selectedProvider.value
   const type = quickPickType.value
   if (!provider || !type) return
-  importing.value = true
-  try {
-    const modelIds = await fetchProxyModelIds(type)
-    const count = importProxyModels(type, modelIds, buildDSHModel, (models) => {
-      provider.models = models as DSHModel[]
-    })
-    showToast(`已导入本代理 ${type} 分组的 ${count} 个模型（已替换原有模型）`, 'success')
-  } catch (importError) {
-    showToast(importError instanceof Error ? importError.message : '获取本代理模型列表失败', 'error')
-  } finally {
-    importing.value = false
-  }
+  return importModels(type, buildDSHModel, models => { provider.models = models })
 }
 
 // 直接编辑所属模型的草稿，避免同名模型跨提供商共享临时状态。
@@ -610,20 +597,12 @@ const clearAPIKey = (provider: DSHProvider) => {
   provider.apiKeyAction = 'remove'
 }
 
-// 将最大上下文/最大输出长度的输入值归一化：空值、非正数或非法数值统一转为 undefined，
-// 回传后端时省略该字段，不写入 settings.yaml。
-const normalizeModelNumber = (value: unknown): number | undefined => {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return undefined
-  if (value <= 0) return undefined
-  return Math.trunc(value)
-}
-
 // 从 UI 状态收集模型配置
 const collectModelConfig = (model: DSHModel): DSHModel => ({
   ...model,
   name: model.name || undefined,
-  contextWindow: normalizeModelNumber(model.contextWindow),
-  maxTokens: normalizeModelNumber(model.maxTokens)
+  contextWindow: optionalModelLimit(model.contextWindow, '模型 ' + model.id + ' 的上下文窗口'),
+  maxTokens: optionalModelLimit(model.maxTokens, '模型 ' + model.id + ' 的最大输出')
 })
 const saveSettings = async () => {
   if (editorBusy.value || reloadRequired.value || !settings.value) return

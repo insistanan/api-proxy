@@ -74,37 +74,47 @@ func validateOpenCodeShape(root map[string]interface{}) error {
 			if err != nil {
 				return err
 			}
-			if err := configStringFields(model, modelPath, "id", "name"); err != nil {
+			if err := validateOpenCodeModelShape(model, modelPath); err != nil {
 				return err
 			}
-			if _, err := configObjectField(model, "options", modelPath+".options"); err != nil {
-				return err
-			}
-			limits, err := configObjectField(model, "limit", modelPath+".limit")
-			if err != nil {
-				return err
-			}
-			for _, field := range []string{"context", "input", "output"} {
-				if value, exists := limits[field]; exists {
-					number, ok := value.(float64)
-					if !ok || number < 0 || math.Trunc(number) != number {
-						return fmt.Errorf("%s.limit.%s 必须是非负整数", modelPath, field)
-					}
-				}
-			}
-			variants, err := configObjectField(model, "variants", modelPath+".variants")
-			if err != nil {
-				return err
-			}
-			for variantName := range variants {
-				variant, err := configObjectField(variants, variantName, modelPath+".variants."+variantName)
-				if err != nil {
-					return err
-				}
-				if err := configStringFields(variant, modelPath+".variants."+variantName, "reasoningEffort"); err != nil {
-					return err
-				}
-			}
+		}
+	}
+	return nil
+}
+
+func validateOpenCodeModelShape(model map[string]interface{}, path string) error {
+	if err := configStringFields(model, path, "id", "name"); err != nil {
+		return err
+	}
+	if _, err := configObjectField(model, "options", path+".options"); err != nil {
+		return err
+	}
+	limits, err := configObjectField(model, "limit", path+".limit")
+	if err != nil {
+		return err
+	}
+	for _, field := range []string{"context", "input", "output"} {
+		value, exists := limits[field]
+		if !exists {
+			continue
+		}
+		number, ok := value.(float64)
+		if !ok || number < 0 || math.Trunc(number) != number {
+			return fmt.Errorf("%s.limit.%s 必须是非负整数", path, field)
+		}
+	}
+	variants, err := configObjectField(model, "variants", path+".variants")
+	if err != nil {
+		return err
+	}
+	for name := range variants {
+		variantPath := path + ".variants." + name
+		variant, err := configObjectField(variants, name, variantPath)
+		if err != nil {
+			return err
+		}
+		if err := configStringFields(variant, variantPath, "reasoningEffort"); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -141,27 +151,8 @@ func validateDSHShape(root map[string]interface{}) error {
 			if !ok {
 				return fmt.Errorf("%s 必须是对象", path)
 			}
-			if err := configStringFields(model, path, "id", "name"); err != nil {
+			if err := validateDSHModelShape(model, path); err != nil {
 				return err
-			}
-			for _, field := range []string{"contextWindow", "maxTokens"} {
-				if value, exists := model[field]; exists {
-					number, ok := value.(int)
-					if !ok || number <= 0 {
-						return fmt.Errorf("%s.%s 必须是正整数", path, field)
-					}
-				}
-			}
-			if value, exists := model["input"]; exists {
-				items, ok := value.([]interface{})
-				if !ok {
-					return fmt.Errorf("%s.input 必须是字符串数组", path)
-				}
-				for _, item := range items {
-					if _, ok := item.(string); !ok {
-						return fmt.Errorf("%s.input 必须是字符串数组", path)
-					}
-				}
 			}
 		}
 	}
@@ -172,6 +163,36 @@ func validateDSHShape(root map[string]interface{}) error {
 		}
 		if err := configStringFields(object, key, fields...); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+func validateDSHModelShape(model map[string]interface{}, path string) error {
+	if err := configStringFields(model, path, "id", "name"); err != nil {
+		return err
+	}
+	for _, field := range []string{"contextWindow", "maxTokens"} {
+		value, exists := model[field]
+		if !exists {
+			continue
+		}
+		number, ok := value.(int)
+		if !ok || number <= 0 {
+			return fmt.Errorf("%s.%s 必须是正整数", path, field)
+		}
+	}
+	value, exists := model["input"]
+	if !exists {
+		return nil
+	}
+	items, ok := value.([]interface{})
+	if !ok {
+		return fmt.Errorf("%s.input 必须是字符串数组", path)
+	}
+	for _, item := range items {
+		if _, ok := item.(string); !ok {
+			return fmt.Errorf("%s.input 必须是字符串数组", path)
 		}
 	}
 	return nil

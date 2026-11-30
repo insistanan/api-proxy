@@ -18,8 +18,8 @@ func stringMapValue(value interface{}) map[string]string {
 	object := objectValue(value)
 	result := make(map[string]string, len(object))
 	for key, raw := range object {
-		if codec.StringValue(raw) != "" {
-			result[key] = codec.StringValue(raw)
+		if value := codec.StringValue(raw); value != "" {
+			result[key] = value
 		}
 	}
 	return result
@@ -43,6 +43,14 @@ func intValue(value interface{}) int {
 
 func setOptionalString(object map[string]interface{}, key, value string) {
 	if value = strings.TrimSpace(value); value == "" {
+		delete(object, key)
+		return
+	}
+	object[key] = value
+}
+
+func setOptionalObject[T any](object map[string]interface{}, key string, value map[string]T) {
+	if len(value) == 0 {
 		delete(object, key)
 		return
 	}

@@ -68,26 +68,26 @@
       </div>
 
       <!-- 添加新映射 -->
-      <div v-if="allowWildcard" class="flex items-center gap-2 mb-3">
+      <div class="flex items-center gap-2 mb-3">
         <UiButton size="small" color="primary" variant="tonal" @click="localSource = '*'">
           使用 * 匹配任意源模型
         </UiButton>
       </div>
       <div class="flex items-center gap-2">
         <UiSelect
-          :key="strictSourceSelection ? 'source-list' : 'source-input'"
+          :key="imageMode ? 'source-list' : 'source-input'"
           v-model="localSource"
-          :searchable="!strictSourceSelection"
-          :creatable="!strictSourceSelection"
-          :label="strictSourceSelection ? '客户端图片模型' : '源模型名'"
-          :placeholder="strictSourceSelection ? undefined : '选择或输入源模型名'"
+          :searchable="!imageMode"
+          :creatable="!imageMode"
+          :label="imageMode ? '客户端图片模型' : '源模型名'"
+          :placeholder="imageMode ? undefined : '选择或输入源模型名'"
           :items="sourceOptions"
           variant="outlined"
           density="comfortable"
           hide-details
           class="flex-1-1"
           clearable
-          @keyup.enter="!strictSourceSelection && addMapping()"
+          @keyup.enter="!imageMode && addMapping()"
         />
         <UiIcon color="primary">mdi-arrow-right</UiIcon>
         <UiSelect
@@ -107,14 +107,14 @@
         />
         <UiIcon v-if="allowTargetChannel" color="primary">mdi-arrow-right</UiIcon>
         <UiSelect
-          :key="targetListOnly ? 'target-list' : strictTargetSelection ? 'image-input' : 'model-input'"
+          :key="imageMode ? 'image-input' : 'model-input'"
           v-model="localTarget"
-          :searchable="!targetListOnly"
-          :creatable="!targetListOnly"
-          :label="strictTargetSelection ? '图片生成工具模型' : '目标模型名'"
-          :placeholder="targetPlaceholder"
+          searchable
+          creatable
+          :label="imageMode ? '图片生成工具模型' : '目标模型名'"
+          :placeholder="imageMode ? '选择或输入图片生成工具模型' : '选择或输入上游模型名'"
           :items="availableTargetOptions"
-          :loading="activeTargetStatus?.loading ?? false"
+          :loading="activeTargetModels?.loading ?? false"
           :no-data-text="targetEmptyText"
           variant="outlined"
           density="comfortable"
@@ -122,7 +122,7 @@
           class="flex-1-1"
           clearable
           @update:menu="onTargetMenuChange"
-          @keyup.enter="!targetListOnly && addMapping()"
+          @keyup.enter="addMapping"
         />
         <UiButton
           color="secondary"
@@ -133,8 +133,8 @@
           添加
         </UiButton>
       </div>
-      <div v-if="targetError" class="text-destructive text-xs mt-2">
-        {{ targetError }}
+      <div v-if="activeTargetModels?.error" class="text-destructive text-xs mt-2">
+        {{ activeTargetModels.error }}
       </div>
       <div v-else-if="localSource && existingTargets.length" class="text-xs text-muted-foreground mt-2">
         当前源模型已配置 {{ existingTargets.length }} 个目标，可继续追加。
@@ -154,6 +154,7 @@ import UiSelect from '@/shared/ui/select/Select.vue'
 import { ref, computed, watch } from 'vue'
 import draggable from 'vuedraggable'
 import { modelOptionValue } from '@/features/channels/composables/useChannelEditor'
+import type { TargetModelCandidates } from '@/features/channels/composables/useChannelModels'
 
 type Option = { title: string; value: string }
 
@@ -162,18 +163,12 @@ const props = defineProps<{
   modelValue: Record<string, string[]>
   /** 源模型 -> 目标模型 -> 目标渠道 ID（未登记即沿用本渠道） */
   channelValue: Record<string, Record<string, string>>
-  sourceOptions: Option[]
-  /** 目标模型候选：键为目标渠道 ID，空串表示本渠道 */
-  targetOptionsByChannel: Record<string, Option[]>
+  modelSuggestions: Option[]
+  /** 目标模型候选、加载状态和错误按渠道归在一起；空键表示本渠道。 */
+  targetModelsByChannel: Partial<Record<string, TargetModelCandidates>>
   /** 目标渠道候选（同协议、可用） */
   targetChannelOptions: Option[]
-  /** 目标模型候选的加载状态与错误：键同 targetOptionsByChannel */
-  targetStatusByChannel: Record<string, { loading: boolean; error: string }>
-  targetPlaceholder: string
-  strictSourceSelection?: boolean
-  strictTargetSelection?: boolean
-  allowWildcard?: boolean
-  allowTargetChannel?: boolean
+  imageMode?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -187,27 +182,25 @@ const localSource = ref('')
 const localTarget = ref('')
 const localChannelId = ref<string | null>(null)
 
-const allowTargetChannel = computed(() => props.allowTargetChannel !== false)
-const targetListOnly = computed(() => props.strictTargetSelection && allowTargetChannel.value)
-const selectedChannelId = computed(() => localChannelId.value ?? '')
+const allowTargetChannel = computed(() => !props.imageMode)
+const selectedChannelId = computed(() => props.imageMode ? '' : localChannelId.value ?? '')
 const selectedSource = computed(() => modelOptionValue(localSource.value))
 const selectedTarget = computed(() => modelOptionValue(localTarget.value))
 
 const channelNameById = computed(() => new Map(props.targetChannelOptions.map(option => [option.value, option.title])))
 
-const activeTargetStatus = computed(() => props.targetStatusByChannel[selectedChannelId.value])
-
-const targetError = computed(() => activeTargetStatus.value?.error ?? '')
+const activeTargetModels = computed(() => props.targetModelsByChannel[selectedChannelId.value])
+const sourceOptions = computed(() => [{ title: '*（任意源模型）', value: '*' }, ...props.modelSuggestions])
 
 const targetEmptyText = computed(() => {
-  if (props.strictTargetSelection) return undefined
-  return activeTargetStatus.value?.loading ? '正在获取模型…' : '暂无模型，可输入模型名'
+  if (props.imageMode) return undefined
+  return activeTargetModels.value?.loading ? '正在获取模型…' : '暂无模型，可输入模型名'
 })
 const existingTargets = computed(() => (selectedSource.value && props.modelValue[selectedSource.value]) || [])
 
 const availableTargetOptions = computed(() => {
   const existing = new Set(existingTargets.value)
-  const candidates = props.targetOptionsByChannel[selectedChannelId.value] ?? []
+  const candidates = props.imageMode ? props.modelSuggestions : activeTargetModels.value?.options ?? []
   return candidates.filter(opt => !existing.has(opt.value))
 })
 
@@ -216,7 +209,7 @@ const isValid = computed(() =>
 )
 
 // 切换目标渠道后，已选目标模型属于旧渠道的候选，必须清空
-watch(localChannelId, () => {
+watch(selectedChannelId, () => {
   localTarget.value = ''
 })
 
@@ -237,7 +230,7 @@ const getTargetChannelLabel = (source: string, target: string): string => {
 }
 
 const onTargetMenuChange = (open: boolean) => {
-  if (open && !props.strictTargetSelection) emit('fetch-models', selectedChannelId.value)
+  if (open && !props.imageMode) emit('fetch-models', selectedChannelId.value)
 }
 
 /** 返回登记了目标渠道的副本：channelId 为空时移除该目标的登记，并剪掉空的源条目。 */

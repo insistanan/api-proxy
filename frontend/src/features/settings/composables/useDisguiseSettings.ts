@@ -6,6 +6,7 @@ import type { ClientDisguiseStatus, DisguiseSettings } from '@/types'
 import type { SettingsNotice as Notice, SettingsSection } from '@/features/settings/composables/types'
 import { reportSettingsSaveError, requireSavedSection } from '@/features/settings/composables/reportSettingsSaveError'
 import { formatDateTime } from '@/shared/utils/datetime'
+import { useDraftSnapshot } from '@/shared/composables/useDraftSnapshot'
 
 export function useDisguiseSettings(saving: Ref<boolean>, reloadRequired: Ref<boolean>, activeSection: Ref<SettingsSection>) {
   // 全局伪装开关与渠道页顶部快捷开关共用同一 Pinia 状态，任一处切换后另一处即时同步。
@@ -14,9 +15,6 @@ export function useDisguiseSettings(saving: Ref<boolean>, reloadRequired: Ref<bo
   const versions = reactive({ claudeCodeVersion: '', codexVersion: '' })
   const { claudeCodeVersion: disguiseClaudeVersion, codexVersion: disguiseCodexVersion } = toRefs(versions)
   const disguiseAutoUpdate = ref(true)
-  const savedDisguiseClaudeVersion = ref('')
-  const savedDisguiseCodexVersion = ref('')
-  const savedDisguiseAutoUpdate = ref(true)
   const disguiseNotice = ref<Notice>(null)
   const disguiseInfo = ref<ClientDisguiseStatus | null>(null)
   const disguiseStatusError = ref('')
@@ -33,12 +31,7 @@ export function useDisguiseSettings(saving: Ref<boolean>, reloadRequired: Ref<bo
     autoUpdateFromRegistry: disguiseAutoUpdate.value
   }))
 
-  const disguiseDirty = computed(() => {
-    const draft = disguiseDraft.value
-    return draft.claudeCodeVersion !== savedDisguiseClaudeVersion.value ||
-      draft.codexVersion !== savedDisguiseCodexVersion.value ||
-      draft.autoUpdateFromRegistry !== savedDisguiseAutoUpdate.value
-  })
+  const { dirty: disguiseDirty, markSaved } = useDraftSnapshot(() => disguiseDraft.value)
 
   // 开关本体持久化在服务端配置中，这里只镜像到 preferences store 供两个页面共同渲染。
   const claudeCodeDisguiseEnabled = computed(() => preferencesStore.claudeCodeDisguiseEnabled)
@@ -120,12 +113,10 @@ export function useDisguiseSettings(saving: Ref<boolean>, reloadRequired: Ref<bo
   })
 
   function applySaved(saved: DisguiseSettings) {
-    savedDisguiseClaudeVersion.value = saved.claudeCodeVersion
-    savedDisguiseCodexVersion.value = saved.codexVersion
-    savedDisguiseAutoUpdate.value = saved.autoUpdateFromRegistry
     disguiseClaudeVersion.value = saved.claudeCodeVersion
     disguiseCodexVersion.value = saved.codexVersion
     disguiseAutoUpdate.value = saved.autoUpdateFromRegistry
+    markSaved()
   }
 
   const saveDisguiseSettings = async () => {
@@ -157,9 +148,6 @@ export function useDisguiseSettings(saving: Ref<boolean>, reloadRequired: Ref<bo
     codexDisguiseEnabled,
     disguiseToggleLoading,
     setClientDisguiseEnabled,
-    savedDisguiseClaudeVersion,
-    savedDisguiseCodexVersion,
-    savedDisguiseAutoUpdate,
     disguiseNotice,
     disguiseInfo,
     disguiseStatusError,
