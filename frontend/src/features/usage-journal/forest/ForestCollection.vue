@@ -61,7 +61,7 @@
             <p class="mt-2 min-h-10 text-sm leading-5 text-muted-foreground">{{ item.description }}</p>
             <div class="mt-4 flex flex-wrap items-center justify-between gap-2 text-sm">
               <strong class="text-primary">✦ {{ item.price }}</strong>
-              <span class="text-xs text-muted-foreground">{{ costText(item) || `Lv. ${item.level}` }}</span>
+              <span class="text-xs text-muted-foreground">{{ resourceText(item.cost) || `Lv. ${item.level}` }}</span>
             </div>
           </div>
         </button>
@@ -131,7 +131,7 @@
         <p class="text-center leading-7">{{ selectedItem.description }}</p>
         <p class="mt-4 text-center text-sm text-muted-foreground">
           Lv. {{ selectedItem.level }} · {{ selectedItem.price }} 成就点
-          <span v-if="costText(selectedItem)">· {{ costText(selectedItem) }}</span>
+          <span v-if="resourceText(selectedItem.cost)">· {{ resourceText(selectedItem.cost) }}</span>
         </p>
         <p class="mt-3 text-center text-sm text-primary">
           {{
@@ -203,7 +203,7 @@ import UiAlert from '@/shared/ui/feedback/Alert.vue'
 import AppDialog from '@/shared/components/overlay/AppDialog.vue'
 import type { ForestAchievement, ForestShopItem } from '@/types/forest'
 import { number } from '@/features/usage-journal/presentation'
-import { forestApi, styles, useForest } from '@/features/usage-journal/forest/store'
+import { forestApi, hasMaterials, resourceText, styles, useForest } from '@/features/usage-journal/forest/store'
 import ForestArt from '@/features/usage-journal/forest/ForestArt.vue'
 const props = defineProps<{ shop: boolean; timeZone: string }>()
 const emit = defineEmits<{ locate: [id: number]; forest: [] }>()
@@ -237,24 +237,9 @@ const symbols: Record<string, string> = {
   'rest-grove': '♧'
 }
 const date = (at: number) => new Date(at).toLocaleDateString('zh-CN', { timeZone: props.timeZone })
-const costText = (item: ForestShopItem) =>
-  [
-    item.cost.wood && `${item.cost.wood} 枝木`,
-    item.cost.seeds && `${item.cost.seeds} 花种`,
-    item.cost.dew && `${item.cost.dew} 晨露`
-  ]
-    .filter(Boolean)
-    .join(' · ')
 function affordable(item: ForestShopItem) {
   const w = world.value
-  return (
-    !!w &&
-    w.level >= item.level &&
-    w.balance >= item.price &&
-    w.resources.wood >= item.cost.wood &&
-    w.resources.seeds >= item.cost.seeds &&
-    w.resources.dew >= item.cost.dew
-  )
+  return !!w && w.level >= item.level && w.balance >= item.price && hasMaterials(w.resources, item.cost)
 }
 watch(selectedItem, () => {
   purchaseError.value = ''

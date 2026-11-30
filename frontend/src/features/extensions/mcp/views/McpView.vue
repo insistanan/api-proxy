@@ -75,14 +75,8 @@
             </td>
             <td v-for="agent in AGENT_OPTIONS" :key="agent.key" class="text-center">
               <UiButton
-                :icon="actualEnabled(server, agent.key) ? 'mdi-checkbox-marked' : 'mdi-checkbox-blank-outline'"
-                :color="actualEnabled(server, agent.key) ? 'primary' : undefined"
+                v-bind="toggleButtonProps(server, agent)"
                 variant="text"
-                :loading="toggling === toggleKey(server, agent.key)"
-                :disabled="!editable || !!toggleBlockReason(server, agent.key)"
-                :title="toggleBlockReason(server, agent.key) || `${actualEnabled(server, agent.key) ? '禁用' : '启用'} ${agent.label}`"
-                :aria-label="`${server.name} 在 ${agent.label} 中${actualEnabled(server, agent.key) ? '禁用' : '启用'}`"
-                :aria-pressed="actualEnabled(server, agent.key)"
                 @click="setAgentEnabled(index, agent.key, !actualEnabled(server, agent.key))"
               />
             </td>
@@ -108,14 +102,8 @@
             <td v-for="agent in AGENT_OPTIONS" :key="agent.key" class="text-center">
               <UiButton
                 v-if="row.server"
-                :icon="actualEnabled(row.server, agent.key) ? 'mdi-checkbox-marked' : 'mdi-checkbox-blank-outline'"
-                :color="actualEnabled(row.server, agent.key) ? 'primary' : undefined"
+                v-bind="toggleButtonProps(row.server, agent, row.name)"
                 variant="text"
-                :loading="toggling === toggleKey(row.server, agent.key)"
-                :disabled="!editable || !!toggleBlockReason(row.server, agent.key)"
-                :title="toggleBlockReason(row.server, agent.key) || `${actualEnabled(row.server, agent.key) ? '禁用' : '启用'} ${agent.label}`"
-                :aria-label="`${row.name} 在 ${agent.label} 中${actualEnabled(row.server, agent.key) ? '禁用' : '启用'}`"
-                :aria-pressed="actualEnabled(row.server, agent.key)"
                 @click="toggleServer(row.server, agent.key, !actualEnabled(row.server, agent.key))"
               />
               <span v-else class="text-xs text-muted-foreground">{{ row.sources.includes(agent.key) ? '无法识别' : '—' }}</span>
@@ -212,7 +200,8 @@ import ExtensionsGitDialog from '@/features/extensions/components/ExtensionsGitD
 import { useConfirm } from '@/shared/composables/useConfirm'
 import { useClipboard } from '@/shared/composables/useClipboard'
 import { api, ApiError } from '@/api'
-import { AGENT_OPTIONS, emptyForm, parseKeyValueLines, parseArgs, validateHttpUrl, toPayload, connectionOf, configForAgent, configKey, identityKey, formFromServer, type McpFormState } from '@/features/extensions/mcp/utils/mcpForm'
+import { AGENT_OPTIONS, emptyForm, parseKeyValueLines, parseArgs, validateHttpUrl, toPayload, connectionOf, configForAgent, configKey, formFromServer, type McpFormState } from '@/features/extensions/mcp/utils/mcpForm'
+import { discoverRows, sourceKey, withDetectedConfigs, type DiscoveredRow } from '@/features/extensions/mcp/utils/mcpDiscovery'
 import { formatMcpCommand, parseMcpCommand } from '@/features/extensions/mcp/utils/mcpCommand'
 import type { AgentResult, AgentStatus, DetectedMcpServer, McpAdoption, McpAgentKey, McpServer, McpTransport } from '@/types'
 
@@ -266,57 +255,11 @@ const dirty = computed(() => loaded.value && (pendingChanges.value.length > 0 ||
 const saveResultsAllOk = computed(() => saveResults.value?.every(result => result.ok) ?? false)
 const deletingServer = computed(() => deletingSource.value?.server ?? (deletingIndex.value === null ? null : servers.value[deletingIndex.value] ?? null))
 
-interface DiscoveredRow {
-  key: string
-  name: string
-  server?: McpServer
-  sources: McpAgentKey[]
-  error?: string
-  warning?: string
-  conflict: boolean
-}
-
 const variantDetails = (server: McpServer): string => AGENT_OPTIONS
   .filter(agent => server.agentConfigs?.[agent.key])
   .map(agent => `${agent.label}：${targetText(configForAgent(server, agent.key))}`).join('\n')
 
-const discoveredRows = computed<DiscoveredRow[]>(() => {
-  const groups = new Map<string, DiscoveredRow>()
-  for (const entry of detected.value) {
-    if (pendingChanges.value.some(change => change.agent === entry.agent && change.server.name === entry.name)) continue
-    // 已托管的来源在主列表显示，外部漂移由主列表标记，避免同一来源重复出现。
-    const owned = baseline.value.some(server => server.name === entry.name && server.agents.includes(entry.agent))
-    const candidate = entry.server
-    const staged = candidate && servers.value.some(server => identityKey(server) === identityKey(candidate))
-    if (owned || staged) continue
-    const key = entry.server ? identityKey(entry.server) : `${entry.agent}:${entry.name}`
-    const existing = groups.get(key)
-    if (existing) {
-      existing.sources.push(entry.agent)
-      if (entry.enabled && !existing.server?.agents.includes(entry.agent)) existing.server?.agents.push(entry.agent)
-      if (entry.warning) existing.warning = entry.warning
-      if (existing.server && entry.server) {
-        existing.server.agentConfigs = { ...existing.server.agentConfigs, [entry.agent]: connectionOf(entry.server) }
-      }
-    } else {
-      groups.set(key, {
-        key,
-        name: entry.name,
-        server: entry.server ? toPayload({ ...entry.server, agentConfigs: { [entry.agent]: connectionOf(entry.server) } }) : undefined,
-        sources: [entry.agent],
-        error: entry.error,
-        warning: entry.warning,
-        conflict: false
-      })
-    }
-  }
-  const rows = [...groups.values()]
-  for (const row of rows) {
-    row.conflict = servers.value.some(server => server.name === row.name && identityKey(server) !== row.key)
-      || rows.some(other => other !== row && other.name === row.name && other.key !== row.key)
-  }
-  return rows.sort((a, b) => a.name.localeCompare(b.name))
-})
+const discoveredRows = computed(() => discoverRows(detected.value, baseline.value, servers.value, pendingChanges.value))
 
 const matchesSearch = (name: string, server?: McpServer) => {
   const query = (search.value ?? '').trim().toLocaleLowerCase()
@@ -333,26 +276,40 @@ const activeLabel = (agent: McpAgentKey) => {
   if (!status || status.error) return '状态未知'
   return `${status.active} 个启用`
 }
-const actualEnabled = (server: McpServer, agent: McpAgentKey) => detected.value.some(entry =>
-  entry.agent === agent && entry.enabled && entry.server && configKey(entry.server) === configKey(configForAgent(server, agent)))
-const withDetectedConfigs = (server: McpServer, entries: DetectedMcpServer[]): McpServer => {
-  const result = toPayload(server)
-  for (const entry of entries) {
-    if (!entry.server || entry.name !== server.name || identityKey(entry.server) !== identityKey(server)) continue
-    // 已保存的应用差异优先，不能用外部漂移静默改写用户草稿。
-    if (!result.agentConfigs?.[entry.agent]) {
-      result.agentConfigs = { ...result.agentConfigs, [entry.agent]: connectionOf(entry.server) }
-    }
+const detectedSources = computed(() => {
+  const bySource = new Map<string, DetectedMcpServer>()
+  const enabledConfigs = new Set<string>()
+  for (const entry of detected.value) {
+    const key = sourceKey(entry.agent, entry.name)
+    if (!bySource.has(key)) bySource.set(key, entry)
+    if (entry.enabled && entry.server) enabledConfigs.add(sourceKey(entry.agent, configKey(entry.server)))
   }
-  return toPayload(result)
-}
+  return { bySource, enabledConfigs }
+})
+const actualEnabled = (server: McpServer, agent: McpAgentKey) =>
+  detectedSources.value.enabledConfigs.has(sourceKey(agent, configKey(configForAgent(server, agent))))
 const toggleKey = (server: McpServer, agent: McpAgentKey) => `${agent}:${configKey(server)}`
 const toggleBlockReason = (server: McpServer, agent: McpAgentKey) => {
   const status = agentStatuses.value.find(item => item.key === agent)
   if (!status || status.error || !status.path) return status?.error || '应用配置状态未知，请刷新'
-  const entry = detected.value.find(item => item.agent === agent && item.name === server.name)
+  const entry = detectedSources.value.bySource.get(sourceKey(agent, server.name))
   if (entry && (!entry.server || configKey(entry.server) !== configKey(configForAgent(server, agent)))) return '该应用中存在不同的同名配置，请更名后再启用'
   return ''
+}
+
+const toggleButtonProps = (server: McpServer, agent: (typeof AGENT_OPTIONS)[number], name = server.name) => {
+  const enabled = actualEnabled(server, agent.key)
+  const blocked = toggleBlockReason(server, agent.key)
+  const action = enabled ? '禁用' : '启用'
+  return {
+    icon: enabled ? 'mdi-checkbox-marked' : 'mdi-checkbox-blank-outline',
+    color: enabled ? 'primary' : undefined,
+    loading: toggling.value === toggleKey(server, agent.key),
+    disabled: !editable.value || !!blocked,
+    title: blocked || `${action} ${agent.label}`,
+    'aria-label': `${name} 在 ${agent.label} 中${action}`,
+    'aria-pressed': enabled
+  }
 }
 
 const toggleServer = async (server: McpServer, agent: McpAgentKey, enabled: boolean) => {
@@ -388,12 +345,12 @@ const toggleServer = async (server: McpServer, agent: McpAgentKey, enabled: bool
     try {
       const state = await api.getMcp()
       revision.value = state.revision
-      baseline.value = state.servers.map(server => withDetectedConfigs(server, state.detected))
+      baseline.value = withDetectedConfigs(state.servers, state.detected)
       agentStatuses.value = state.agents
       detected.value = state.detected
       // 本页开关改变了文件版本；只有原始条目仍一致时才推进草稿的来源版本。
       for (const change of pendingChanges.value) {
-        const entry = state.detected.find(item => item.agent === change.agent && item.name === change.server.name)
+        const entry = detectedSources.value.bySource.get(sourceKey(change.agent, change.server.name))
         const status = state.agents.find(item => item.key === change.agent)
         if (entry?.server && status && !status.error && configKey(entry.server) === configKey(change.server)) change.agentRevision = status.revision
       }
@@ -408,15 +365,20 @@ const toggleServer = async (server: McpServer, agent: McpAgentKey, enabled: bool
     saving.value = false
   }
 }
-const hasDrift = (server: McpServer) => {
-  const saved = baseline.value.find(item => item.name === server.name)
-  if (!saved) return false
-  return saved.agents.some(agent => {
-    if (agentStatuses.value.find(status => status.key === agent)?.error) return true
-    const entry = detected.value.find(item => item.agent === agent && item.name === saved.name)
-    return !entry?.server || !entry.enabled || configKey(entry.server) !== configKey(configForAgent(saved, agent))
-  })
-}
+const driftByName = computed(() => {
+  const drift = new Map<string, boolean>()
+  for (const server of baseline.value) {
+    if (drift.has(server.name)) continue
+    const changed = server.agents.some(agent => {
+      if (agentStatuses.value.find(status => status.key === agent)?.error) return true
+      const entry = detectedSources.value.bySource.get(sourceKey(agent, server.name))
+      return !entry?.server || !entry.enabled || configKey(entry.server) !== configKey(configForAgent(server, agent))
+    })
+    drift.set(server.name, changed)
+  }
+  return drift
+})
+const hasDrift = (server: McpServer) => driftByName.value.get(server.name) ?? false
 const needsSync = computed(() => (saveResults.value?.some(result => !result.ok) ?? false) || baseline.value.some(hasDrift))
 
 // 只记录用户操作过的来源及原始版本，保存时才能接管这些具体条目。
@@ -544,7 +506,7 @@ const loadList = async () => {
   loadError.value = ''
   try {
     const data = await api.getMcp()
-    const normalized = data.servers.map(server => withDetectedConfigs(server, data.detected))
+    const normalized = withDetectedConfigs(data.servers, data.detected)
     revision.value = data.revision
     baseline.value = normalized
     servers.value = normalized.map(toPayload)

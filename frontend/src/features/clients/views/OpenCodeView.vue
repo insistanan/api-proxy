@@ -70,24 +70,7 @@
             <hr class="border-0 border-t border-border" />
 
             <div class="p-4 p-5">
-              <!-- 连接本代理 -->
-              <section class="agent-config-callout mb-5 channel-quick-pick">
-                <div class="agent-config-callout__title">
-                  <UiIcon size="18">mdi-lightning-bolt</UiIcon>
-                  连接本代理
-                </div>
-                <div>
-                  <UiSelect
-                    v-model="quickPickType"
-                    label="模型协议"
-                    variant="outlined"
-                    density="comfortable"
-                    :items="quickPickTypeOptions"
-                    item-title="title"
-                    item-value="value"
-                  />
-                </div>
-              </section>
+              <ProxyProtocolPicker v-model="quickPickType" />
 
               <div class="grid grid-cols-12 gap-4">
                 <div class="min-w-0 col-span-12 sm:col-span-6"  >
@@ -271,8 +254,10 @@ import ToolInstallBanner from '@/features/clients/components/ToolInstallBanner.v
 import ConfirmDialog from '@/shared/components/overlay/ConfirmDialog.vue'
 import EmptyState from '@/shared/components/feedback/EmptyState.vue'
 import { api, type OpenCodeConfig, type OpenCodeProtocol, type OpenCodeProvider, type OpenCodeVariant, type SaveOpenCodeProvider, type ApiTab } from '@/api'
-import { useProxyProtocolPick, defaultQuickPickTypeOptions } from '@/features/clients/composables/useProxyProtocolPick'
-import { filterProxyModelsByKind, importProxyModels, buildOpenCodeModel } from '@/features/clients/utils/proxyModelImport'
+import ProxyProtocolPicker from '@/features/clients/components/ProxyProtocolPicker.vue'
+import { useProxyProtocolPick } from '@/features/clients/composables/useProxyProtocolPick'
+import { fetchProxyModelIds } from '@/features/clients/services/client-config'
+import { importProxyModels, buildOpenCodeModel } from '@/features/clients/utils/proxyModelImport'
 import { PROTOCOL_DEFAULTS } from '@/features/clients/utils/protocolDefaults'
 import { useAuthStore } from '@/shared/stores/auth'
 import { useToast } from '@/shared/composables/useToast'
@@ -335,13 +320,7 @@ const reasoningEfforts = [
 ]
 
 // 思考等级从低到高的标准排序，用于加载后端配置时保证 variants 显示顺序一致
-const reasoningEffortOrder = ['none', 'low', 'medium', 'high', 'xhigh', 'max']
-
-const defaultVariantNames = ['none', 'low', 'medium', 'high', 'xhigh', 'max']
-
-function makeDefaultVariants(): EditableVariant[] {
-  return defaultVariantNames.map(name => ({ name, reasoningEffort: name, enabled: true }))
-}
+const reasoningEffortOrder = reasoningEfforts.map(effort => effort.value)
 
 const { dirty: draftDirty, markSaved } = useDraftSnapshot(() => providers.value)
 const promptState = ref({ dirty: false, busy: false })
@@ -353,9 +332,6 @@ const loadError = ref('')
 const config = ref<OpenCodeConfig | null>(null)
 const providers = ref<EditableProvider[]>([])
 const selectedProviderId = ref('')
-
-// 连接本代理（协议选择）
-const quickPickTypeOptions = defaultQuickPickTypeOptions
 
 // 渠道协议 -> OpenCode 协议映射
 const protocolForChannelType: Record<ApiTab, OpenCodeProtocol> = {
@@ -393,7 +369,7 @@ const applyProtocol = async (type: ApiTab, defaultBaseUrl: Promise<string>) => {
   }
 }
 
-const { selectedType: quickPickType, defaultBaseUrl } = useProxyProtocolPick(applyProtocol)
+const { selectedType: quickPickType } = useProxyProtocolPick(applyProtocol)
 
 const selectedProvider = computed(() => providers.value.find(provider => provider.id === selectedProviderId.value) ?? null)
 const providerIdInUse = computed(() => Boolean(selectedProvider.value && config.value?.providers.some(provider => provider.id === selectedProvider.value?.id)))
@@ -425,37 +401,22 @@ const toEditableProvider = (provider: OpenCodeProvider): EditableProvider => ({
     // 识图字段从 options 中剥离，由专门开关管理
     delete options.attachment
     delete options.modalities
-    // From model.variants build editable variants; sort by standard effort order (low to high)
     const rawVariants = model.variants ?? {}
     const variantNames = Object.keys(rawVariants).sort((a, b) => {
       const indexA = reasoningEffortOrder.indexOf(a)
       const indexB = reasoningEffortOrder.indexOf(b)
-      // Known levels sort by predefined order; unknown levels sort last, stable
+      // 自定义等级排在已知等级之后，再按名称排序。
       if (indexA === -1 && indexB === -1) return a.localeCompare(b)
       if (indexA === -1) return 1
       if (indexB === -1) return -1
       return indexA - indexB
     })
-    let variants: EditableVariant[]
-    let variantsEnabled: boolean
-    if (variantNames.length > 0) {
-      variantsEnabled = true
-      variants = variantNames.map(name => ({
-        name,
-        reasoningEffort: rawVariants[name]?.reasoningEffort ?? 'high',
-        enabled: true
-      }))
-    } else {
-      // Migrate from legacy model.options.reasoningEffort
-      const oldEffort = typeof model.options.reasoningEffort === 'string' ? model.options.reasoningEffort : ''
-      if (oldEffort) {
-        variantsEnabled = true
-        variants = makeDefaultVariants().map(v => ({ ...v, enabled: v.name === oldEffort }))
-      } else {
-        variantsEnabled = false
-        variants = makeDefaultVariants()
-      }
-    }
+    // 旧配置只记录单个 reasoningEffort；已有 variants 时以它们为准。
+    const oldEffort = !variantNames.length && typeof model.options.reasoningEffort === 'string' ? model.options.reasoningEffort : ''
+    const variantsEnabled = variantNames.length > 0 || Boolean(oldEffort)
+    const variants = variantNames.length
+      ? variantNames.map(name => ({ name, reasoningEffort: rawVariants[name]?.reasoningEffort ?? 'high', enabled: true }))
+      : reasoningEffortOrder.map(name => ({ name, reasoningEffort: name, enabled: !oldEffort || name === oldEffort }))
     return { ...model, localId: localID(), variantsEnabled, variants, supportsImage, optionsText: stringifyJSON(options) }
   })
 })
@@ -520,22 +481,16 @@ const removeProvider = (id: string) => {
   })
 }
 
-// 新增模型默认值：用 protocolDefaults 的 chat 协议默认值（未选渠道时的合理兜底）
+const newModelDraft = (model: ReturnType<typeof buildOpenCodeModel>, variantsEnabled: boolean): EditableModel => ({
+  ...model,
+  localId: localID(),
+  variantsEnabled,
+  variants: Object.entries(model.variants).map(([name, variant]) => ({ name, reasoningEffort: variant.reasoningEffort, enabled: true })),
+  optionsText: ''
+})
+
 const addModel = (provider: EditableProvider) => {
-  const defaults = PROTOCOL_DEFAULTS.chat
-  provider.models.push({
-    localId: localID(),
-    key: '',
-    apiModelId: '',
-    name: '',
-    contextLimit: defaults.contextLimit,
-    inputLimit: defaults.inputLimit,
-    outputLimit: defaults.outputLimit,
-    variantsEnabled: false,
-    variants: makeDefaultVariants(),
-    supportsImage: true,
-    optionsText: ''
-  })
+  provider.models.push(newModelDraft(buildOpenCodeModel('', PROTOCOL_DEFAULTS.chat), false))
 }
 
 // 一键导入本代理模型（按所选协议分组，导入即替换）
@@ -545,26 +500,9 @@ const importProxyModelsToProvider = async () => {
   if (!provider || !type || editorBusy.value || loading.value) return
   preparingProvider.value = true
   try {
-    const response = await api.getProxyModels(type)
-    const modelIds = filterProxyModelsByKind(response.data, type)
-    if (modelIds.length === 0) {
-      showToast(`本代理 ${type} 协议分组下暂无模型，请先在渠道管理中配置分组`, 'error')
-      return
-    }
+    const modelIds = await fetchProxyModelIds(type)
     const count = importProxyModels(type, modelIds, buildOpenCodeModel, (models) => {
-      provider.models = models.map(m => ({
-        localId: localID(),
-        key: m.key,
-        apiModelId: m.apiModelId,
-        name: m.name,
-        contextLimit: m.contextLimit,
-        inputLimit: m.inputLimit,
-        outputLimit: m.outputLimit,
-        variantsEnabled: true,
-        variants: Object.entries(m.variants).map(([name, v]) => ({ name, reasoningEffort: v.reasoningEffort, enabled: true })),
-        supportsImage: m.supportsImage,
-        optionsText: ''
-      }))
+      provider.models = models.map(model => newModelDraft(model, true))
     })
     showToast(`已导入本代理 ${type} 分组的 ${count} 个模型（已替换原有模型）`, 'success')
   } catch (importError) {

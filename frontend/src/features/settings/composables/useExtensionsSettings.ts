@@ -1,10 +1,8 @@
-import { ApiError } from '@/shared/services/http'
-// extensions 设置与 Git 同步的草稿与操作编排。
 import { computed, ref, watch, type Ref } from 'vue'
 import { api } from '@/api'
 import type { ExtensionsGitStatus, ExtensionsGitSyncResponse } from '@/types'
 import type { SettingsNotice as Notice, SettingsSection } from '@/features/settings/composables/types'
-import { reportSettingsSaveError } from '@/features/settings/composables/reportSettingsSaveError'
+import { reportSettingsSaveError, requireSavedSection } from '@/features/settings/composables/reportSettingsSaveError'
 
 export function useExtensionsSettings(saving: Ref<boolean>, reloadRequired: Ref<boolean>, activeSection: Ref<SettingsSection>) {
   const extensionsFormRef = ref()
@@ -79,6 +77,13 @@ export function useExtensionsSettings(saving: Ref<boolean>, reloadRequired: Ref<
     { immediate: true }
   )
 
+  function applySaved(dir: string, url: string) {
+    savedSkillsDir.value = dir
+    savedSkillsRepoUrl.value = url
+    skillsDir.value = dir
+    skillsRepoUrl.value = url
+  }
+
   const saveExtensionsSettings = async () => {
     if (saving.value || reloadRequired.value) return
     extensionsNotice.value = null
@@ -93,12 +98,8 @@ export function useExtensionsSettings(saving: Ref<boolean>, reloadRequired: Ref<
           skillsRepoUrl: skillsRepoUrl.value.trim()
         }
       })
-      if (!settings.extensions) throw new ApiError('服务端未返回扩展设置', 200, undefined, 'INVALID_RESPONSE', true)
-      const saved = settings.extensions
-      savedSkillsDir.value = saved.skillsDir
-      savedSkillsRepoUrl.value = saved.skillsRepoUrl
-      skillsDir.value = saved.skillsDir
-      skillsRepoUrl.value = saved.skillsRepoUrl
+      const saved = requireSavedSection(settings.extensions, '扩展')
+      applySaved(saved.skillsDir, saved.skillsRepoUrl)
       extensionsNotice.value = {
         type: 'success',
         message: dirChanged ? '扩展目录已迁移并保存' : '扩展与同步设置已保存'
@@ -167,6 +168,7 @@ export function useExtensionsSettings(saving: Ref<boolean>, reloadRequired: Ref<
     runGitAction('push', () => api.pushExtensionsGit(commitMessage.value.trim(), gitStatus.value?.exportRevision || ''))
 
   return {
+    applySaved,
     extensionsFormRef,
     skillsDir,
     skillsRepoUrl,

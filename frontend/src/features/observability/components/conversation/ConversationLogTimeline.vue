@@ -80,7 +80,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { conversationVersion, summaryVersion } from '@/features/observability/stores/logs'
 import { useLogSession } from '@/features/observability/composables/useLogSession'
 import type { SystemLogSummary } from '@/types/logs'
-import { getLogAttempts, getRequestDelta, logStatus, requestInputLog } from '@/features/observability/utils/logConversation'
+import { getLogAttempts, getRequestDelta, latestStreamOutput, logStatus, requestInputLog } from '@/features/observability/utils/logConversation'
 import JsonBodyPane from '@/features/observability/components/common/JsonBodyPane.vue'
 import SessionInspector from '@/features/observability/components/conversation/SessionInspector.vue'
 import ContextSnapshotPanel from '@/features/observability/components/context/ContextSnapshotPanel.vue'
@@ -97,18 +97,25 @@ const now = ref(Date.now())
 let generation = 0
 let loadedGroupKey = ''
 let latestRequestId = ''
+const requestIndexes = computed(() => {
+  const indexes = new Map<string, number>()
+  props.requests.forEach(({ requestId }, index) => {
+    if (!indexes.has(requestId)) indexes.set(requestId, index)
+  })
+  return indexes
+})
 const visible = computed(() => props.requests.slice(-shownCount.value))
 const rows = computed(() => visible.value.map(summary => {
   const detail = logs.details[summary.requestId]
   // 已结束的摘要优先，避免折叠卡片的旧详情让计时继续增长。
   const detailEnded = detail && ['completed', 'cancelled', 'failed', 'blocked', 'interrupted'].includes(detail.summary.status || '')
   const current = isRequestActive(summary) && detail && detailEnded ? detail.summary : summary
-  const index = props.requests.findIndex(item => item.requestId === summary.requestId)
+  const index = requestIndexes.value.get(summary.requestId)!
   const previous = index > 0 ? logs.details[props.requests[index - 1]!.requestId] : undefined
   const input = detail ? requestInputLog(detail.trafficLogs) : undefined
   const attempts = getLogAttempts(detail?.trafficLogs || [])
   const finalAttempt = attempts[attempts.length - 1]
-  const synthesized = detail ? [...detail.trafficLogs].reverse().find(log => log.phase === 'stream_synth' && (!finalAttempt?.request?.attemptId || log.attemptId === finalAttempt.request.attemptId)) : undefined
+  const synthesized = detail && latestStreamOutput(detail.trafficLogs, finalAttempt?.request?.attemptId)
   return {
     summary: current,
     active: isRequestActive(current),
@@ -178,10 +185,12 @@ async function loadEarlier() {
   shownCount.value += 3
 }
 async function revealHighlight() {
-  const index = props.requests.findIndex(summary => summary.requestId === props.highlightRequestId)
-  if (index < 0) return
+  const id = props.highlightRequestId
+  if (id === undefined) return
+  const index = requestIndexes.value.get(id)
+  if (index === undefined) return
   shownCount.value = Math.max(shownCount.value, props.requests.length - index)
-  opened.value = new Set([...opened.value, props.highlightRequestId!])
+  opened.value = new Set([...opened.value, id])
   await loadOpened()
   await nextTick()
   document.getElementById(`log-round-${props.highlightRequestId}`)?.scrollIntoView({ block: 'nearest' })

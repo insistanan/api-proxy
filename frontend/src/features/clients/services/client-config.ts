@@ -1,9 +1,10 @@
 // 智能体配置 API：复用统一 HTTP 基础层，保留端点与返回契约。
 import { apiRequest } from '@/shared/services/http'
-import type { ApiTab } from '@/types'
+import { filterProxyModelsByKind } from '@/features/clients/utils/proxyModelImport'
 import type {
   AgentPromptAgent,
   AgentPromptFile,
+  ApiTab,
   ClaudeCodeSettings,
   CodexSettings,
   DSHSettings,
@@ -197,4 +198,11 @@ export const clientConfigApi = {
       body: JSON.stringify(payload)
     })
   },
+}
+
+export async function fetchProxyModelIds(kind: ApiTab): Promise<string[]> {
+  const { data } = await clientConfigApi.getProxyModels(kind)
+  const ids = filterProxyModelsByKind(data, kind)
+  if (!ids.length) throw new Error(`本代理 ${kind} 协议分组下暂无模型，请先在渠道管理中配置分组`)
+  return ids
 }

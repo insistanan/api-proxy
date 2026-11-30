@@ -42,7 +42,6 @@ export function useChannelModal(props: ChannelModalProps, emit: ChannelModalEmit
   const draftPreset = computed(() => props.draftPreset ?? null)
   const isEditing = computed(() => !!props.channel)
 
-  // 表单草稿经 useChannelEditor（R5，方案 8.1）：草稿独立于 store，取消不落盘。
   const { form, resetForm: resetFormDraft, loadChannelData: loadChannelDataDraft, loadChannelCopy, buildPayload } = useChannelEditor(() => props.channelType)
 
   // 多 BaseURL 文本输入（独立变量，保留用户输入的换行）
@@ -54,16 +53,8 @@ export function useChannelModal(props: ChannelModalProps, emit: ChannelModalEmit
       .split('\n')
       .map(s => s.trim())
       .filter(Boolean)
-    if (urls.length === 0) {
-      form.baseUrl = ''
-      form.baseUrls = []
-    } else if (urls.length === 1) {
-      form.baseUrl = urls[0]
-      form.baseUrls = []
-    } else {
-      form.baseUrl = urls[0]
-      form.baseUrls = urls
-    }
+    form.baseUrl = urls[0] ?? ''
+    form.baseUrls = urls.length > 1 ? urls : []
   })
 
   const {
@@ -103,8 +94,7 @@ export function useChannelModal(props: ChannelModalProps, emit: ChannelModalEmit
     fetchModelsError,
     targetChannelOptions,
     mappingTargetChannelsError,
-    targetChannelModelOptions,
-    targetChannelModelStatus,
+    clearModelCandidates,
     targetModelOptionsByChannel,
     targetStatusByChannel,
     keyModelsStatus,
@@ -165,13 +155,16 @@ export function useChannelModal(props: ChannelModalProps, emit: ChannelModalEmit
     draftType = props.channelType
   }
 
-  // resetForm：草稿重置 + 组件内 UI 状态（错误提示、模型缓存、快速添加输入）清理。
-  const resetForm = () => {
-    resetFormDraft()
-    form.poolId = props.initialPoolId ?? 'default'
+  const resetFormFeedback = () => {
     submitError.value = ''
     Object.assign(detailedSections, { connection: false, identity: false, compatibility: false, advanced: false })
     quickValuesBeforeReturn.value = null
+  }
+
+  const resetForm = () => {
+    resetFormDraft()
+    form.poolId = props.initialPoolId ?? 'default'
+    resetFormFeedback()
     providerDrawerOpen.value = false
     quickPresetEndpoint.value = undefined
     newApiKey.value = ''
@@ -179,36 +172,19 @@ export function useChannelModal(props: ChannelModalProps, emit: ChannelModalEmit
     originalKeyMap.value.clear()
     apiKeyError.value = ''
     duplicateKeyIndex.value = -1
-    targetModelOptions.value = []
-    fetchingModels.value = false
-    fetchModelsError.value = ''
-    targetChannelModelOptions.value = {}
-    targetChannelModelStatus.value = {}
-    keyModelsStatus.value.clear()
+    clearModelCandidates()
     errors.name = ''
     errors.serviceType = ''
     errors.baseUrl = ''
     quickDraft.reset()
   }
 
-  // loadChannelData：载入编辑目标 + 组件内 UI 状态同步（baseUrl 预览、模型缓存重置）。
   const loadChannelData = (channel: Channel) => {
     loadChannelDataDraft(channel)
-    submitError.value = ''
-    Object.assign(detailedSections, { connection: false, identity: false, compatibility: false, advanced: false })
-    quickValuesBeforeReturn.value = null
-    if (channel.baseUrls && channel.baseUrls.length > 0) {
-      baseUrlsText.value = channel.baseUrls.join('\n')
-    } else {
-      baseUrlsText.value = channel.baseUrl || ''
-    }
+    resetFormFeedback()
+    baseUrlsText.value = channel.baseUrls?.length ? channel.baseUrls.join('\n') : channel.baseUrl || ''
     originalKeyMap.value.clear()
-    targetModelOptions.value = []
-    fetchingModels.value = false
-    fetchModelsError.value = ''
-    targetChannelModelOptions.value = {}
-    targetChannelModelStatus.value = {}
-    keyModelsStatus.value.clear()
+    clearModelCandidates()
   }
 
   // 切到独立代理时填入真实默认地址，避免输入框只靠占位提示且校验立即报错。

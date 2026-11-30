@@ -89,7 +89,7 @@ import UiSelect from '@/shared/ui/select/Select.vue'
 // 完整详情按需加载，共用日志 store 缓存；一次只挂载一个阶段的正文。
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { useLogSession } from '@/features/observability/composables/useLogSession'
-import { getLogAttempts, logStatus } from '@/features/observability/utils/logConversation'
+import { getLogAttempts, latestStreamOutput, logStatus, requestInputLog } from '@/features/observability/utils/logConversation'
 import type { RequestLogEntry, SystemLogDetail } from '@/types/logs'
 import SessionInspector from '@/features/observability/components/conversation/SessionInspector.vue'
 import JsonBodyPane from '@/features/observability/components/common/JsonBodyPane.vue'
@@ -115,7 +115,10 @@ const attemptItems = computed(() => attempts.value.map((attempt, index) => ({ ti
 const currentAttempt = computed(() => attempts.value[selectedAttempt.value])
 const callAttempts = computed(() => detail.value?.requestLogs || [])
 const currentCallAttempt = computed(() => callAttempts.value.find(attempt => attempt.attemptId === selectedCallAttemptId.value) || callAttempts.value[callAttempts.value.length - 1])
-const currentLog = computed(() => phase.value === 'client' ? detail.value?.trafficLogs.find(log => log.phase === 'client_input') || detail.value?.trafficLogs.find(log => log.phase === 'client_request') : phase.value === 'upstream' ? currentAttempt.value?.request : currentAttempt.value?.response)
+const currentLog = computed(() => {
+  if (phase.value === 'client') return requestInputLog(detail.value?.trafficLogs ?? [])
+  return phase.value === 'upstream' ? currentAttempt.value?.request : currentAttempt.value?.response
+})
 const bodyAvailable = computed(() => !['disabled', 'metadata', 'budget', 'expired'].includes(currentLog.value?.bodyState || ''))
 const bodyNotice = computed(() => {
   const state = currentLog.value?.bodyState
@@ -127,7 +130,7 @@ const bodyNotice = computed(() => {
   return currentLog.value?.truncated ? '正文超过采集上限或不完整；这里展示实际保存的内容。' : ''
 })
 const currentContext = computed(() => phase.value === 'response' ? undefined : detail.value?.contexts?.find(snapshot => snapshot.trafficId === currentLog.value?.id))
-const synth = computed(() => [...(detail.value?.trafficLogs || [])].reverse().find(log => log.phase === 'stream_synth' && (!currentAttempt.value?.request?.attemptId || log.attemptId === currentAttempt.value.request.attemptId)))
+const synth = computed(() => latestStreamOutput(detail.value?.trafficLogs || [], currentAttempt.value?.request?.attemptId))
 const parentRequestId = computed(() => detail.value?.requestLogs?.find(log => log.parentRequestId)?.parentRequestId || '')
 
 async function load(force = false) {
@@ -138,7 +141,7 @@ async function load(force = false) {
     const result = await logs.loadDetail(props.requestId, undefined, force)
     if (version !== revision) return
     detail.value = result
-    selectedAttempt.value = Math.max(0, getLogAttempts(result.trafficLogs).length - 1)
+    selectedAttempt.value = Math.max(0, attempts.value.length - 1)
     selectedCallAttemptId.value = result.requestLogs?.[result.requestLogs.length - 1]?.attemptId || ''
   } catch (failure) { if (version === revision) error.value = failure instanceof Error ? failure.message : '加载请求详情失败' }
   finally { if (version === revision) loading.value = false }

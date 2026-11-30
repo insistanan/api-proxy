@@ -21,7 +21,7 @@ func TestHandleSuccess_ReadFailureUsesDecodeEnvelope(t *testing.T) {
 	readErr := errors.New("upstream body closed")
 	_, err := handleSuccess(c, &http.Response{
 		StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(failingBody{readErr}),
-	}, &config.EnvConfig{}, time.Now(), []byte(`{"model":"m"}`))
+	}, &config.EnvConfig{MaxRequestBodySize: 1024 * 1024}, time.Now(), []byte(`{"model":"m"}`))
 	require.ErrorIs(t, err, readErr)
 	require.Equal(t, http.StatusBadGateway, recorder.Code)
 	require.Contains(t, recorder.Body.String(), `"error":"Failed to decode upstream response"`)

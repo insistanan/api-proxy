@@ -278,7 +278,7 @@ import UiAlert from '@/shared/ui/feedback/Alert.vue'
 import UiButton from '@/shared/ui/button/Button.vue'
 import AppDialog from '@/shared/components/overlay/AppDialog.vue'
 import type { ForestGroup, ForestIsland, ForestIslandView, ForestTree } from '@/types/forest'
-import { number } from '@/features/usage-journal/presentation'
+import { countTrees, number } from '@/features/usage-journal/presentation'
 import ForestMap from '@/features/usage-journal/forest/ForestMap.vue'
 import ForestTimer from '@/features/usage-journal/forest/ForestTimer.vue'
 import ForestArt from '@/features/usage-journal/forest/ForestArt.vue'
@@ -294,6 +294,7 @@ import {
   forestApi,
   conditionNames,
   groupOf,
+  hasMaterials,
   islandName,
   origins,
   resourceText,
@@ -345,47 +346,41 @@ const islandDirty = computed(
     island.value &&
     (islandDraft.value.name !== island.value.island.name || islandDraft.value.favorite !== island.value.island.favorite)
 )
-const freeSlots = computed(() =>
-  plotPositions.flatMap((_, slot) => (trees.value.some(tree => tree.slot === slot) ? [] : [slot]))
-)
-const totalTrees = computed(() => Object.values(world.value?.counts ?? {}).reduce((total, count) => total + count, 0))
-const recoveryCost = computed(() =>
-  !world.value || !selected.value || selected.value.condition === 'healthy'
-    ? undefined
-    : selected.value.condition === 'destroyed'
-      ? world.value.ecology.replantCost
-      : world.value.ecology.repairCost
-)
+const freeSlots = computed(() => {
+  const occupied = new Set(trees.value.map(tree => tree.slot))
+  return plotPositions.flatMap((_, slot) => (occupied.has(slot) ? [] : [slot]))
+})
+const totalTrees = computed(() => countTrees(world.value?.counts ?? {}))
+const recoveryCost = computed(() => {
+  const tree = selected.value
+  if (!tree || !world.value || tree.condition === 'healthy') return
+  return tree.condition === 'destroyed' ? world.value.ecology.replantCost : world.value.ecology.repairCost
+})
 const canRecover = computed(() => {
-  const cost = recoveryCost.value,
-    available = world.value?.resources
-  return (
-    !!cost && !!available && available.wood >= cost.wood && available.seeds >= cost.seeds && available.dew >= cost.dew
-  )
+  const cost = recoveryCost.value
+  const available = world.value?.resources
+  return !!cost && !!available && hasMaterials(available, cost)
 })
 const groupName = (id: number) => `群岛 ${id + 1}`
 const plantedOn = (time: number) => new Date(time).toLocaleDateString('zh-CN', { timeZone: props.timeZone })
-const caption = computed(() =>
-  scene.value.view === 'world'
-    ? '森林海图'
-    : scene.value.view === 'group'
-      ? groupName(scene.value.id)
-      : island.value
-        ? islandName(island.value.island)
-        : '第一座岛'
-)
+const caption = computed(() => {
+  if (scene.value.view === 'world') return '森林海图'
+  if (scene.value.view === 'group') return groupName(scene.value.id)
+  return island.value ? islandName(island.value.island) : '第一座岛'
+})
 const owned = computed(() => new Set(world.value?.ornaments.filter(item => item.owned).map(item => item.id)))
 const accessories = computed(
   () => world.value?.ornaments.filter(item => item.category === 'accessory' && item.owned) ?? []
 )
 const availableStyles = computed(() => {
   const tree = selected.value
-  if (!tree || !world.value) return []
+  const snapshot = world.value
+  if (!tree || !snapshot) return []
   return styles[tree.kind].flatMap((name, index) => {
     const allowed =
       index < 4
-        ? tree.kind !== 'usage' || world.value!.level >= [1, 5, 15, 30][index]
-        : world.value!.ornaments.some(
+        ? tree.kind !== 'usage' || snapshot.level >= [1, 5, 15, 30][index]
+        : snapshot.ornaments.some(
             item => item.owned && item.category === 'species' && item.kind === tree.kind && item.style === index
           )
     return allowed ? [{ name, index }] : []
@@ -436,23 +431,27 @@ let navigationRevision = 0,
   locationRevision = 0
 let mounted = false
 let active = true
+const editableTree = ({ name, style, accessory }: ForestTree) => ({ name, style, accessory })
+const editableIsland = ({ name, favorite }: ForestIsland) => ({ name, favorite })
+
 async function loadScene(view: View, id: number, accept: () => boolean) {
   if (view === 'world') {
     const value = await forestApi.groups()
     if (accept()) groups.value = value
-  } else if (view === 'group') {
+    return
+  }
+  if (view === 'group') {
     const value = await forestApi.islands(id)
     if (accept()) islands.value = value
-  } else {
-    const value = await forestApi.island(id)
-    if (!accept()) return
-    const preserve = islandOpen.value && island.value?.island.id === id && islandDirty.value
-    const preserveTree = treeOpen.value && treeDirty.value
-    island.value = value
-    if (!preserve) islandDraft.value = { name: value.island.name, favorite: value.island.favorite }
-    if (selected.value && !preserveTree)
-      treeDraft.value = { name: selected.value.name, style: selected.value.style, accessory: selected.value.accessory }
+    return
   }
+  const value = await forestApi.island(id)
+  if (!accept()) return
+  const preserveIsland = islandOpen.value && island.value?.island.id === id && islandDirty.value
+  const preserveTree = treeOpen.value && treeDirty.value
+  island.value = value
+  if (!preserveIsland) islandDraft.value = editableIsland(value.island)
+  if (selected.value && !preserveTree) treeDraft.value = editableTree(selected.value)
 }
 async function open(view: View, id: number, treeId?: number) {
   if (saving.value) return
@@ -501,7 +500,7 @@ function followMark(id: number) {
 function chooseTree(tree: ForestTree) {
   if (saving.value) return
   selectedId.value = tree.id
-  treeDraft.value = { name: tree.name, style: tree.style, accessory: tree.accessory }
+  treeDraft.value = editableTree(tree)
   treeOpen.value = true
   moving.value = false
   operationError.value = ''
@@ -579,7 +578,7 @@ watch(
 )
 watch(islandOpen, value => {
   if (value && island.value)
-    islandDraft.value = { name: island.value.island.name, favorite: island.value.island.favorite }
+    islandDraft.value = editableIsland(island.value.island)
 })
 watch(
   () => (world.value ? `${world.value.ecology.damaged}:${world.value.ecology.destroyed}` : ''),

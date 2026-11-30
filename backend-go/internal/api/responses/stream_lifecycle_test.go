@@ -280,7 +280,7 @@ func TestResponsesCommitFailurePreservesReportedUsage(t *testing.T) {
 			if stream {
 				body = "data: {\"type\":\"response.completed\",\"response\":" + body + "}\n\n"
 			}
-			usage, err := handleSuccess(c, &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body))}, &providers.ResponsesProvider{SessionManager: manager}, "responses", &config.EnvConfig{}, manager, time.Now(), &types.ResponsesRequest{Model: "m", Input: "hello", Stream: stream}, request)
+			usage, err := handleSuccess(c, &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body))}, &providers.ResponsesProvider{SessionManager: manager}, "responses", &config.EnvConfig{MaxRequestBodySize: 1024 * 1024}, manager, time.Now(), &types.ResponsesRequest{Model: "m", Input: "hello", Stream: stream}, request)
 			var commitErr *sessionCommitError
 			require.ErrorAs(t, err, &commitErr)
 			require.NotNil(t, usage)
@@ -298,7 +298,7 @@ func TestHandleSuccess_ReadFailureUsesDecodeEnvelope(t *testing.T) {
 	readErr := errors.New("upstream body closed")
 	_, err := handleSuccess(c, &http.Response{
 		StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(failingBody{readErr}),
-	}, nil, "responses", &config.EnvConfig{}, nil, time.Now(), &types.ResponsesRequest{Model: "m"}, []byte(`{"model":"m"}`))
+	}, nil, "responses", &config.EnvConfig{MaxRequestBodySize: 1024 * 1024}, nil, time.Now(), &types.ResponsesRequest{Model: "m"}, []byte(`{"model":"m"}`))
 	require.ErrorIs(t, err, readErr)
 	require.Equal(t, http.StatusBadGateway, recorder.Code)
 	require.Contains(t, recorder.Body.String(), `"error":"Failed to decode upstream response"`)

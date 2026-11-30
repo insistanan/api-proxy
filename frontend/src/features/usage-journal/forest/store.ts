@@ -30,6 +30,8 @@ export const styles = {
 export const islandName = (island: ForestIsland) => island.name || `岛屿 ${island.id}`
 export const treeName = (tree: ForestTree) => tree.name || styles[tree.kind][tree.style]
 export const conditionNames = { healthy: '枝叶舒展', damaged: '枝叶受损', destroyed: '只剩残桩' } as const
+export const hasMaterials = (available: ForestResources, cost: ForestResources) =>
+  available.wood >= cost.wood && available.seeds >= cost.seeds && available.dew >= cost.dew
 export const resourceText = (value: ForestResources) =>
   [value.wood && `${value.wood} 枝木`, value.seeds && `${value.seeds} 花种`, value.dew && `${value.dew} 晨露`]
     .filter(Boolean)

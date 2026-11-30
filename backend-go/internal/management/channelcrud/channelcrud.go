@@ -112,10 +112,8 @@ func (h *Handlers) AddUpstream(c *gin.Context) {
 
 // UpdateUpstream 更新上游
 func (h *Handlers) UpdateUpstream(c *gin.Context) {
-	idStr := c.Param("id")
-	id, err := strconv.Atoi(idStr)
-	if err != nil {
-		c.JSON(400, gin.H{"error": "Invalid upstream ID"})
+	id, ok := parseUpstreamID(c)
+	if !ok {
 		return
 	}
 
@@ -143,10 +141,8 @@ func (h *Handlers) UpdateUpstream(c *gin.Context) {
 
 // DeleteUpstream 删除上游
 func (h *Handlers) DeleteUpstream(c *gin.Context) {
-	idStr := c.Param("id")
-	id, err := strconv.Atoi(idStr)
-	if err != nil {
-		c.JSON(400, gin.H{"error": "Invalid upstream ID"})
+	id, ok := parseUpstreamID(c)
+	if !ok {
 		return
 	}
 
@@ -166,22 +162,12 @@ func (h *Handlers) DeleteUpstream(c *gin.Context) {
 
 // AddApiKey 添加 API 密钥
 func (h *Handlers) AddApiKey(c *gin.Context) {
-	idStr := c.Param("id")
-	id, err := strconv.Atoi(idStr)
-	if err != nil {
-		c.JSON(400, gin.H{"error": "Invalid upstream ID"})
+	id, apiKey, ok := readChannelKey(c, "Invalid request body")
+	if !ok {
 		return
 	}
 
-	var req struct {
-		APIKey string `json:"apiKey" binding:"required"`
-	}
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(400, gin.H{"error": "Invalid request body"})
-		return
-	}
-
-	if err := h.cfg.AddChannelKey(string(h.kind), id, req.APIKey, c.GetHeader("X-Channel-ID")); err != nil {
+	if err := h.cfg.AddChannelKey(string(h.kind), id, apiKey, c.GetHeader("X-Channel-ID")); err != nil {
 		respondConfigError(c, err)
 		return
 	}
@@ -191,21 +177,10 @@ func (h *Handlers) AddApiKey(c *gin.Context) {
 
 // DeleteApiKey 删除 API 密钥
 func (h *Handlers) DeleteApiKey(c *gin.Context) {
-	idStr := c.Param("id")
-	id, err := strconv.Atoi(idStr)
-	if err != nil {
-		c.JSON(400, gin.H{"error": "Invalid upstream ID"})
+	id, apiKey, ok := readChannelKey(c, "必须提供 API 密钥")
+	if !ok {
 		return
 	}
-
-	var req struct {
-		APIKey string `json:"apiKey" binding:"required"`
-	}
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(400, gin.H{"error": "必须提供 API 密钥"})
-		return
-	}
-	apiKey := req.APIKey
 
 	if err := h.cfg.RemoveChannelKey(string(h.kind), id, apiKey, c.GetHeader("X-Channel-ID")); err != nil {
 		respondConfigError(c, err)
@@ -217,21 +192,10 @@ func (h *Handlers) DeleteApiKey(c *gin.Context) {
 
 // MoveApiKeyToTop 将 API 密钥移到顶部
 func (h *Handlers) MoveApiKeyToTop(c *gin.Context) {
-	idStr := c.Param("id")
-	id, err := strconv.Atoi(idStr)
-	if err != nil {
-		c.JSON(400, gin.H{"error": "Invalid upstream ID"})
+	id, apiKey, ok := readChannelKey(c, "必须提供 API 密钥")
+	if !ok {
 		return
 	}
-
-	var req struct {
-		APIKey string `json:"apiKey" binding:"required"`
-	}
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(400, gin.H{"error": "必须提供 API 密钥"})
-		return
-	}
-	apiKey := req.APIKey
 
 	if err := h.cfg.MoveChannelKeyTop(string(h.kind), id, apiKey, c.GetHeader("X-Channel-ID")); err != nil {
 		respondConfigError(c, err)
@@ -243,21 +207,10 @@ func (h *Handlers) MoveApiKeyToTop(c *gin.Context) {
 
 // MoveApiKeyToBottom 将 API 密钥移到底部
 func (h *Handlers) MoveApiKeyToBottom(c *gin.Context) {
-	idStr := c.Param("id")
-	id, err := strconv.Atoi(idStr)
-	if err != nil {
-		c.JSON(400, gin.H{"error": "Invalid upstream ID"})
+	id, apiKey, ok := readChannelKey(c, "必须提供 API 密钥")
+	if !ok {
 		return
 	}
-
-	var req struct {
-		APIKey string `json:"apiKey" binding:"required"`
-	}
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(400, gin.H{"error": "必须提供 API 密钥"})
-		return
-	}
-	apiKey := req.APIKey
 
 	if err := h.cfg.MoveChannelKeyBottom(string(h.kind), id, apiKey, c.GetHeader("X-Channel-ID")); err != nil {
 		respondConfigError(c, err)
@@ -265,6 +218,30 @@ func (h *Handlers) MoveApiKeyToBottom(c *gin.Context) {
 	}
 
 	c.JSON(200, gin.H{"message": "API密钥已移到底部"})
+}
+
+func parseUpstreamID(c *gin.Context) (int, bool) {
+	id, err := strconv.Atoi(c.Param("id"))
+	if err != nil {
+		c.JSON(400, gin.H{"error": "Invalid upstream ID"})
+		return 0, false
+	}
+	return id, true
+}
+
+func readChannelKey(c *gin.Context, invalidBody string) (int, string, bool) {
+	id, ok := parseUpstreamID(c)
+	if !ok {
+		return 0, "", false
+	}
+	var req struct {
+		APIKey string `json:"apiKey" binding:"required"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(400, gin.H{"error": invalidBody})
+		return 0, "", false
+	}
+	return id, req.APIKey, true
 }
 
 // UpdateLoadBalance 更新负载均衡策略

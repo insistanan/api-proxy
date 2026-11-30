@@ -317,10 +317,7 @@ func (s *Store) RecoverTree(ctx context.Context, id int64, cmd RecoveryCommand, 
 		return err
 	}
 	defer tx.Rollback()
-	tree, err := scanTree(tx.QueryRowContext(ctx, `SELECT `+treeColumns+` FROM trees WHERE id=?`, id))
-	if errors.Is(err, sql.ErrNoRows) {
-		return ErrInvalid
-	}
+	tree, err := readTree(ctx, tx, id)
 	if err != nil {
 		return err
 	}
@@ -343,14 +340,7 @@ func (s *Store) RecoverTree(ctx context.Context, id int64, cmd RecoveryCommand, 
 	default:
 		return fmt.Errorf("%w：这棵树现在不需要照料", ErrInvalid)
 	}
-	resources, err := readResources(ctx, tx)
-	if err != nil {
-		return err
-	}
-	if resources.Wood < cost.Wood || resources.Seeds < cost.Seeds || resources.Dew < cost.Dew {
-		return fmt.Errorf("%w：照料这棵树所需的材料不足", ErrInvalid)
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO forest_resources VALUES(?,?,?,?)`, key, -cost.Wood, -cost.Seeds, -cost.Dew); err != nil {
+	if err := spendResources(ctx, tx, key, cost, "照料这棵树所需的材料不足"); err != nil {
 		return err
 	}
 	if err := event(ctx, tx, key, s.usage.GrowthDate(now), now, tree.Island, title, "你带来了材料，也带回了这片树荫。"); err != nil {

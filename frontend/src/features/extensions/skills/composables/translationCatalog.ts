@@ -75,6 +75,16 @@ const availabilitySample = (row: ModelAvailabilityRow) => {
   return total > 0 ? { counts: row, total, period: 1, label: '24 小时' } : null
 }
 
+const channelKeyFor = (protocol: TranslationApiTab, id: string | number | undefined) => JSON.stringify([protocol, id])
+
+function protocolErrors(results: PromiseSettledResult<unknown>[], action: string) {
+  return results.flatMap((result, index) => {
+    if (result.status === 'fulfilled') return []
+    const reason = result.reason instanceof Error ? result.reason.message : String(result.reason)
+    return [`${TRANSLATION_PROTOCOL_LABELS[TRANSLATION_PROTOCOLS[index]]} ${action}：${reason}`]
+  }).join('；')
+}
+
 export function createTranslationCatalog() {
   const translationChannels = ref<TranslationChannel[]>([])
   const modelAvailabilityRows = ref<TranslationAvailability[]>([])
@@ -84,12 +94,15 @@ export function createTranslationCatalog() {
   let modelAvailabilityController: AbortController | null = null
   const translationModelRequestIds = new WeakMap<TranslationState, number>()
 
-  const rankedAvailabilityRows = computed(() =>
-    modelAvailabilityRows.value
+  const rankedAvailabilityRows = computed(() => {
+    const channelsById = new Map<string, TranslationChannel>()
+    for (const item of translationChannels.value) {
+      const key = channelKeyFor(item.protocol, item.channel.id)
+      if (!channelsById.has(key)) channelsById.set(key, item)
+    }
+    return modelAvailabilityRows.value
       .flatMap(({ protocol, row }) => {
-        const target = translationChannels.value.find(
-          item => item.protocol === protocol && item.channel.id === row.channelId
-        )
+        const target = channelsById.get(channelKeyFor(protocol, row.channelId))
         const sample = availabilitySample(row)
         return target && sample ? [{ target, row, sample }] : []
       })
@@ -100,20 +113,24 @@ export function createTranslationCatalog() {
           right.sample.total - left.sample.total ||
           right.row.lastSeen - left.row.lastSeen
       )
-  )
+  })
   const recommendedTranslation = computed(() => rankedAvailabilityRows.value[0] ?? null)
+  const defaultChannelKey = computed(() =>
+    recommendedTranslation.value?.target.key ??
+    translationChannels.value.find(item => item.channel.defaultModel?.trim())?.key ??
+    translationChannels.value[0]?.key ?? null
+  )
   const translationRecommendation = computed(() => {
     if (modelAvailabilityLoading.value) return '正在读取模型观测数据，并为翻译推荐可用率最高的模型。'
     const best = recommendedTranslation.value
+    const errors = [translationChannelError.value, modelAvailabilityError.value].filter(Boolean).join('；')
     if (!best) {
-      const errors = [translationChannelError.value, modelAvailabilityError.value].filter(Boolean).join('；')
       return errors
         ? `无法读取完整的模型统计：${errors}。将使用渠道默认模型或首个可用模型。`
         : '暂无有效请求样本，将使用渠道默认模型或首个可用模型。'
     }
     const rate = ((100 * best.sample.counts.success) / best.sample.total).toFixed(1)
-    const partialError = [translationChannelError.value, modelAvailabilityError.value].filter(Boolean).join('；')
-    return `按模型观测推荐：${TRANSLATION_PROTOCOL_LABELS[best.target.protocol]} · ${best.target.channel.name} · ${best.row.model}（${best.sample.label}成功率 ${rate}%，${best.sample.total} 次有效请求）${partialError ? `。部分协议统计不可用：${partialError}` : '。'}`
+    return `按模型观测推荐：${TRANSLATION_PROTOCOL_LABELS[best.target.protocol]} · ${best.target.channel.name} · ${best.row.model}（${best.sample.label}成功率 ${rate}%，${best.sample.total} 次有效请求）${errors ? `。部分协议统计不可用：${errors}` : '。'}`
   })
   const translationChannelOptions = computed(() =>
     translationChannels.value.map(item => ({
@@ -122,14 +139,20 @@ export function createTranslationCatalog() {
     }))
   )
   const translationChannelByKey = (key: string) => translationChannels.value.find(item => item.key === key)
-  const availabilityModelTitle = (model: string, channelKey: string) => {
-    const item = rankedAvailabilityRows.value.find(
-      candidate => candidate.target.key === channelKey && candidate.row.model === model
-    )
-    if (!item) return model
-    const rate = ((100 * item.sample.counts.success) / item.sample.total).toFixed(1)
-    return `${model} · ${item.sample.label} ${rate}%（${item.sample.total} 次）`
-  }
+  const modelTitlesByChannel = computed(() => {
+    const byChannel = new Map<string, Map<string, string>>()
+    for (const { target, row, sample } of rankedAvailabilityRows.value) {
+      let titles = byChannel.get(target.key)
+      if (!titles) {
+        titles = new Map()
+        byChannel.set(target.key, titles)
+      }
+      if (titles.has(row.model)) continue
+      const rate = ((100 * sample.counts.success) / sample.total).toFixed(1)
+      titles.set(row.model, `${row.model} · ${sample.label} ${rate}%（${sample.total} 次）`)
+    }
+    return byChannel
+  })
 
   const loadTranslationChannels = async () => {
     const channelResults = await Promise.allSettled(
@@ -146,17 +169,9 @@ export function createTranslationCatalog() {
             channel.status !== 'disabled' &&
             channel.status !== 'suspended'
         )
-        .map(channel => ({ protocol, channel, key: JSON.stringify([protocol, channel.id || channel.index]) }))
+        .map(channel => ({ protocol, channel, key: channelKeyFor(protocol, channel.id || channel.index) }))
     })
-    translationChannelError.value = channelResults
-      .flatMap((result, index) =>
-        result.status === 'rejected'
-          ? [
-              `${TRANSLATION_PROTOCOL_LABELS[TRANSLATION_PROTOCOLS[index]]} 渠道加载失败：${result.reason instanceof Error ? result.reason.message : String(result.reason)}`
-            ]
-          : []
-      )
-      .join('；')
+    translationChannelError.value = protocolErrors(channelResults, '渠道加载失败')
   }
 
   const loadTranslationAvailability = async () => {
@@ -175,15 +190,7 @@ export function createTranslationCatalog() {
           ? result.value.rows.map(row => ({ protocol: TRANSLATION_PROTOCOLS[index], row }))
           : []
       )
-      modelAvailabilityError.value = results
-        .flatMap((result, index) =>
-          result.status === 'rejected'
-            ? [
-                `${TRANSLATION_PROTOCOL_LABELS[TRANSLATION_PROTOCOLS[index]]} 统计读取失败：${result.reason instanceof Error ? result.reason.message : String(result.reason)}`
-              ]
-            : []
-        )
-        .join('；')
+      modelAvailabilityError.value = protocolErrors(results, '统计读取失败')
     } catch (availabilityError) {
       if (controller.signal.aborted || modelAvailabilityController !== controller) return
       modelAvailabilityRows.value = []
@@ -196,24 +203,25 @@ export function createTranslationCatalog() {
   const loadTranslationModels = async (channelKey: string | null, state: TranslationState) => {
     const requestId = (translationModelRequestIds.get(state) || 0) + 1
     translationModelRequestIds.set(state, requestId)
-    const selectedChannel = channelKey ? translationChannelByKey(channelKey) : undefined
-    const channel = selectedChannel?.channel
+    const channel = channelKey ? translationChannelByKey(channelKey)?.channel : undefined
     state.modelOptions = []
     state.modelsError = ''
     state.modelsLoading = false
 
-    if (!channelKey || !channel || !selectedChannel) {
+    if (!channelKey || !channel) {
       state.modelsError = '未找到所选协议渠道'
       return
     }
     const apiKey = channel.apiKeys.find(key => key.trim())
-    const observedModels = rankedAvailabilityRows.value
-      .filter(item => item.target.key === channelKey)
-      .map(item => item.row.model)
+    const models = new Set(modelTitlesByChannel.value.get(channelKey)?.keys())
     const configuredModel = channel.defaultModel?.trim()
-    const knownModels = [...new Set([...observedModels, ...(configuredModel ? [configuredModel] : [])])]
-    state.modelOptions = knownModels.map(id => ({ title: availabilityModelTitle(id, channelKey), value: id }))
-    state.model ||= knownModels[0] ?? ''
+    if (configuredModel) models.add(configuredModel)
+    const applyModelOptions = () => {
+      const titles = modelTitlesByChannel.value.get(channelKey)
+      state.modelOptions = Array.from(models, value => ({ title: titles?.get(value) ?? value, value }))
+      state.model ||= state.modelOptions[0]?.value ?? ''
+    }
+    applyModelOptions()
     if (!apiKey) {
       state.modelsError = '所选渠道未配置 API Key'
       return
@@ -229,9 +237,11 @@ export function createTranslationCatalog() {
       })
       if (translationModelRequestIds.get(state) !== requestId) return
 
-      const models = new Set([...knownModels, ...result.data.map(model => model.id.trim()).filter(Boolean)])
-      state.modelOptions = [...models].map(id => ({ title: availabilityModelTitle(id, channelKey), value: id }))
-      state.model ||= state.modelOptions[0]?.value ?? ''
+      for (const model of result.data) {
+        const id = model.id.trim()
+        if (id) models.add(id)
+      }
+      applyModelOptions()
       if (!models.size) state.modelsError = '未找到可用模型，可手动输入模型 ID'
     } catch (modelError) {
       if (translationModelRequestIds.get(state) !== requestId) return
@@ -251,6 +261,7 @@ export function createTranslationCatalog() {
     modelAvailabilityLoading,
     modelAvailabilityError,
     recommendedTranslation,
+    defaultChannelKey,
     translationRecommendation,
     translationChannelOptions,
     translationChannelByKey,

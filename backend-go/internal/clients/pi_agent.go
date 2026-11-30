@@ -358,32 +358,50 @@ type piAgentProbeRequest struct {
 	API     string `json:"api"`
 }
 
-// DiscoverPiAgentModels 从 provider 的 baseUrl 探测可用模型候选，不自动保存。
+func (p *PiAgentAPI) readProbeTarget(c *gin.Context) (piAgentProbeRequest, *piagent.ProviderConfig) {
+	var req piAgentProbeRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "请求体无效"})
+		return req, nil
+	}
+	providers, _, _, _, err := p.store.ReadProviders()
+	if err != nil {
+		piAgentError(c, err)
+		return req, nil
+	}
+	provider, exists := providers[c.Param("id")]
+	if !exists {
+		c.JSON(http.StatusNotFound, gin.H{"error": "provider 不存在"})
+		return req, nil
+	}
+	req.BaseURL = strings.TrimSpace(req.BaseURL)
+	if req.BaseURL == "" {
+		req.BaseURL = strings.TrimSpace(provider.BaseURL)
+	}
+	if req.BaseURL == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "缺少 Base URL"})
+		return req, nil
+	}
+	return req, &provider
+}
+
+func (p *PiAgentAPI) probeAPIKey(c *gin.Context, supplied string) (string, bool) {
+	if supplied != "" {
+		return supplied, true
+	}
+	key, err := p.apiKeyFor(c.Param("id"))
+	if err != nil {
+		piAgentError(c, err)
+		return "", false
+	}
+	return key, true
+}
+
+// DiscoverModels 从 provider 的 baseUrl 探测可用模型候选，不自动保存。
 func (p *PiAgentAPI) DiscoverModels() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		id := c.Param("id")
-		var req piAgentProbeRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "请求体无效"})
-			return
-		}
-		store := p.store
-		providers, _, _, _, err := store.ReadProviders()
-		if err != nil {
-			piAgentError(c, err)
-			return
-		}
-		provider, exists := providers[id]
-		if !exists {
-			c.JSON(http.StatusNotFound, gin.H{"error": "provider 不存在"})
-			return
-		}
-		baseURL := strings.TrimSpace(req.BaseURL)
-		if baseURL == "" {
-			baseURL = strings.TrimSpace(provider.BaseURL)
-		}
-		if baseURL == "" {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "缺少 Base URL"})
+		req, provider := p.readProbeTarget(c)
+		if provider == nil {
 			return
 		}
 		protocol := strings.TrimSpace(req.API)
@@ -394,16 +412,12 @@ func (p *PiAgentAPI) DiscoverModels() gin.HandlerFunc {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "当前仅支持 OpenAI 兼容协议的模型发现"})
 			return
 		}
-		apiKey := req.APIKey
-		if apiKey == "" {
-			apiKey, err = p.apiKeyFor(id)
-			if err != nil {
-				piAgentError(c, err)
-				return
-			}
+		apiKey, ok := p.probeAPIKey(c, req.APIKey)
+		if !ok {
+			return
 		}
 		provider.API = protocol
-		models, method, err := probeOpenAIModels(c.Request.Context(), baseURL, apiKey, provider)
+		models, method, err := probeOpenAIModels(c.Request.Context(), req.BaseURL, apiKey, *provider)
 		if err != nil {
 			c.JSON(http.StatusBadGateway, gin.H{"error": fmt.Sprintf("模型探测失败: %v", err)})
 			return
@@ -412,48 +426,23 @@ func (p *PiAgentAPI) DiscoverModels() gin.HandlerFunc {
 	}
 }
 
-// TestPiAgentProvider 对 provider 执行连通性测试（HTTP(S)，限制超时/重定向/响应大小）。
+// TestProvider 对 provider 执行连通性测试（HTTP(S)，限制超时/重定向/响应大小）。
 func (p *PiAgentAPI) TestProvider() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		id := c.Param("id")
-		var req piAgentProbeRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "请求体无效"})
+		req, provider := p.readProbeTarget(c)
+		if provider == nil {
 			return
 		}
-		store := p.store
-		providers, _, _, _, err := store.ReadProviders()
-		if err != nil {
-			piAgentError(c, err)
+		apiKey, ok := p.probeAPIKey(c, req.APIKey)
+		if !ok {
 			return
-		}
-		provider, exists := providers[id]
-		if !exists {
-			c.JSON(http.StatusNotFound, gin.H{"error": "provider 不存在"})
-			return
-		}
-		baseURL := strings.TrimSpace(req.BaseURL)
-		if baseURL == "" {
-			baseURL = strings.TrimSpace(provider.BaseURL)
-		}
-		if baseURL == "" {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "缺少 Base URL"})
-			return
-		}
-		apiKey := req.APIKey
-		if apiKey == "" {
-			apiKey, err = p.apiKeyFor(id)
-			if err != nil {
-				piAgentError(c, err)
-				return
-			}
 		}
 
 		if req.API != "" {
 			provider.API = strings.TrimSpace(req.API)
 		}
 		start := time.Now()
-		statusCode, err := probeConnectivity(c.Request.Context(), baseURL, apiKey, provider)
+		statusCode, err := probeConnectivity(c.Request.Context(), req.BaseURL, apiKey, *provider)
 		latencyMs := time.Since(start).Milliseconds()
 		if err != nil {
 			c.JSON(http.StatusOK, gin.H{"success": false, "latencyMs": latencyMs, "error": err.Error()})

@@ -1,7 +1,4 @@
-// useChannelEditor 渠道编辑表单的草稿生命周期（R5，方案 8.1：
-// AddChannelModal 的编辑、校验与 payload 组装收敛）。
-// 职责边界：表单草稿持有独立状态；取消不修改 store；保存成功后由
-// 调用方以服务端结果刷新。本文件不发起任何网络请求。
+// 渠道表单编辑独立草稿，提交时才组装请求。
 import { reactive, toValue, type MaybeRefOrGetter } from 'vue'
 import { DEFAULT_BRANCH_CONCURRENCY, isPositiveInteger } from '@/features/channels/utils/branchConcurrency'
 import type { Channel, ChannelStatus } from '@/api'
@@ -179,27 +176,19 @@ export function cloneModelMappingChannels(
 
 /** BaseURL 集合：自动补全模式规整末尾；完整地址模式保留路径和查询参数。 */
 export function deduplicateBaseUrls(input: { baseUrl: string; baseUrls: string[]; useFullUrl?: boolean }): string[] {
-  const seen = new Set<string>()
-  const raw = input.baseUrls.length > 0 ? input.baseUrls : [input.baseUrl]
-  const result: string[] = []
-  for (const url of raw) {
-    const trimmed = input.useFullUrl ? url.trim() : url.trim().replace(/[#/]+$/, '')
-    if (!trimmed) continue
-    const normalized = trimmed
-    if (seen.has(normalized)) continue
-    seen.add(normalized)
-    result.push(trimmed)
+  const urls = input.baseUrls.length ? input.baseUrls : [input.baseUrl]
+  const normalized = new Set<string>()
+  for (const url of urls) {
+    const value = input.useFullUrl ? url.trim() : url.trim().replace(/[#/]+$/, '')
+    if (value) normalized.add(value)
   }
-  return result
+  return [...normalized]
 }
 
 // 保留 combobox 的字符串和选项对象两种取值形式，清空选项时写回空字符串。
-function modelValueString(value: unknown): string {
-  if (!value) return ''
+export function modelOptionValue(value: unknown): string {
   if (typeof value === 'string') return value
-  if (typeof value === 'object' && 'value' in value) {
-    return typeof value.value === 'string' ? value.value : ''
-  }
+  if (value && typeof value === 'object' && 'value' in value && typeof value.value === 'string') return value.value
   return ''
 }
 
@@ -260,7 +249,7 @@ export function buildChannelPayload(
     apiKeys: form.apiKeys.filter(key => key.trim()),
     modelMapping: mapping,
     modelMappingChannels: isChat ? {} : cloneModelMappingChannels(mapping, form.modelMappingChannels),
-    defaultModel: isChat ? modelValueString(form.defaultModel).trim() : '',
+    defaultModel: isChat ? modelOptionValue(form.defaultModel).trim() : '',
     ...(isImages ? { imagesForceNonStream: form.imagesForceNonStream } : {}),
     ...(isImages ? buildImagesOutputSettings(form) : {}),
     // 只有 Embeddings 渠道使用该字段；其他协议固定为 0，即不覆盖。

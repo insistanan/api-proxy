@@ -1,5 +1,5 @@
 // 批量翻译项目技能：弹窗配置、渠道/模型选择与任务启动。
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, reactive, ref, toRef, watch } from 'vue'
 import {
   batchResult,
   batchRunning,
@@ -11,25 +11,19 @@ import {
 import {
   createTranslationState,
   normalizeTranslationModel,
-  type TranslationCatalog,
-  type TranslationState
+  type TranslationCatalog
 } from '@/features/extensions/skills/composables/translationCatalog'
 import type { SkillsCatalog } from '@/features/extensions/skills/composables/skillsCatalog'
 
 export function createSkillBatchTranslation(channels: TranslationCatalog, catalog: SkillsCatalog) {
   const batchDialog = ref(false)
   const batchStartError = ref('')
-  const batchChannel = ref<string | null>(null)
   const batchResultDialog = ref(false)
-  const batchConfig = reactive<TranslationState>({ ...createTranslationState() })
+  const batchConfig = reactive(createTranslationState())
+  const batchChannel = toRef(batchConfig, 'channel')
   const batchTargets = computed(() => pendingProjectTranslations(catalog.skills.value))
 
-  const batchModel = computed({
-    get: () => batchConfig.model,
-    set: value => {
-      batchConfig.model = value
-    }
-  })
+  const batchModel = toRef(batchConfig, 'model')
   const batchModelOptions = computed(() => batchConfig.modelOptions)
   const batchConfigLoading = computed(() => batchConfig.modelsLoading)
   const batchConfigError = computed(() => batchConfig.modelsError)
@@ -42,13 +36,8 @@ export function createSkillBatchTranslation(channels: TranslationCatalog, catalo
 
   const openBatchTranslation = () => {
     if (translationInProgress.value || batchRunning.value || !batchTargets.value.length) return
-    const recommendation = channels.recommendedTranslation.value
     batchStartError.value = ''
-    batchChannel.value =
-      recommendation?.target.key ??
-      channels.translationChannels.value.find(item => item.channel.defaultModel?.trim())?.key ??
-      channels.translationChannels.value[0]?.key ??
-      null
+    batchChannel.value = channels.defaultChannelKey.value
     batchDialog.value = true
   }
 

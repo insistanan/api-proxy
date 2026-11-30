@@ -362,7 +362,7 @@ func plant(ctx context.Context, tx *sql.Tx, kind, day string, now time.Time, lev
 	styles := int64(4)
 	if kind == "usage" {
 		styles = 1
-		for _, unlocked := range []int64{5, 15, 30} {
+		for _, unlocked := range usageStyleLevels[1:] {
 			if level >= unlocked {
 				styles++
 			}
@@ -376,8 +376,8 @@ func plant(ctx context.Context, tx *sql.Tx, kind, day string, now time.Time, lev
 		if item.Category != "species" || item.Kind != kind {
 			continue
 		}
-		var owned bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM rewards WHERE key=?)`, "ornament:"+item.ID).Scan(&owned); err != nil {
+		owned, err := ornamentOwned(ctx, tx, item.ID)
+		if err != nil {
 			return err
 		}
 		if owned {

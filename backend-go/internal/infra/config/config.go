@@ -714,10 +714,27 @@ func (cm *ConfigManager) GetFuzzyModeEnabled() bool {
 func (cm *ConfigManager) GetFuzzyModeEnabledForProtocol(protocol string) bool {
 	cm.mu.RLock()
 	defer cm.mu.RUnlock()
-	if enabled, exists := cm.config.FuzzyModeByProtocol[protocol]; exists {
+	return cm.config.fuzzyModeForProtocol(protocol)
+}
+
+func (cfg *Config) fuzzyModeForProtocol(protocol string) bool {
+	if enabled, ok := cfg.FuzzyModeByProtocol[protocol]; ok {
 		return enabled
 	}
-	return cm.config.FuzzyModeEnabled
+	return cfg.FuzzyModeEnabled
+}
+
+// FuzzyModeSnapshot 在同一把读锁下取全局及各协议的有效值，返回的映射归调用方。
+func (cm *ConfigManager) FuzzyModeSnapshot() (bool, map[string]bool) {
+	cm.mu.RLock()
+	defer cm.mu.RUnlock()
+
+	sets := cm.config.channelSets()
+	modes := make(map[string]bool, len(sets))
+	for _, set := range sets {
+		modes[set.kind] = cm.config.fuzzyModeForProtocol(set.kind)
+	}
+	return cm.config.FuzzyModeEnabled, modes
 }
 
 func validateFuzzyModeProtocols(candidate *Config) error {

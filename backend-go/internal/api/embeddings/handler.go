@@ -4,20 +4,17 @@ package embeddings
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"insistanan/api-proxy/internal/infra/upstreamreq"
-	"insistanan/api-proxy/internal/protocol/codec"
-	"insistanan/api-proxy/internal/protocol/tokenusage"
-	"log"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"insistanan/api-proxy/internal/api/common"
+	"insistanan/api-proxy/internal/api/streams"
 	"insistanan/api-proxy/internal/infra/config"
+	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"insistanan/api-proxy/internal/orchestration/scheduler"
+	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/types"
 	"insistanan/api-proxy/internal/proxycore"
 )
@@ -125,31 +122,5 @@ func extractEmbeddingPrompts(input interface{}) []string {
 }
 
 func handleSuccess(c *gin.Context, resp *http.Response, envCfg *config.EnvConfig, startTime time.Time, originalBody []byte) (*types.Usage, error) {
-	envCfg = proxycore.RequestLogEnv(c, envCfg)
-	defer resp.Body.Close()
-
-	bodyBytes, err := common.ReadDecodedUpstreamBody(resp, envCfg.Current().MaxRequestBodySize)
-	if err != nil {
-		if errors.Is(err, codec.ErrDecompressedBodyTooLarge) {
-			log.Printf("[Embeddings-Response] 错误: 解压响应体超过大小限制: %v", err)
-			c.JSON(http.StatusBadGateway, gin.H{"error": "Decompressed response body too large"})
-			return nil, err
-		}
-		log.Printf("[Embeddings-Response] 错误: 解码上游响应体失败: %v", err)
-		c.JSON(http.StatusBadGateway, gin.H{"error": "Failed to decode upstream response"})
-		return nil, err
-	}
-
-	if envCfg.Current().EnableResponseLogs {
-		log.Printf("[Embeddings-Timing] Embeddings 响应完成: %dms, 状态: %d", time.Since(startTime).Milliseconds(), resp.StatusCode)
-		proxycore.LogResponseDetails(resp, bodyBytes, envCfg, "Embeddings")
-	}
-
-	usage := tokenusage.ExtractJSONUsage(bodyBytes)
-	if usage == nil {
-		usage = &types.Usage{InputTokens: tokenusage.EstimateTokens(string(originalBody)), Estimated: true}
-	}
-	upstreamreq.ForwardResponseHeaders(resp.Header, c.Writer)
-	proxycore.MarkRequestLogFirstToken(c)
-	return usage, common.WriteJSONResponse(c, resp.StatusCode, bodyBytes)
+	return streams.ForwardJSONWithUsage(c, resp, envCfg, startTime, originalBody, "Embeddings")
 }

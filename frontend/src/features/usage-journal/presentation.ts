@@ -4,6 +4,8 @@ import type { ForestDay } from '@/types/forest'
 export const number = new Intl.NumberFormat('zh-CN')
 const percent = new Intl.NumberFormat('zh-CN', { style: 'percent', maximumFractionDigits: 1 })
 
+export const countTrees = (counts: Record<string, number>) => Object.values(counts).reduce((sum, count) => sum + count, 0)
+
 export const inputTotal = (usage: JournalUsage) => usage.input + usage.cacheCreation + usage.cacheRead
 export const allTokens = (usage: JournalUsage) => inputTotal(usage) + usage.output
 export const tokenShare = (part: number, total: number) => total ? percent.format(part / total) : '—'
@@ -82,7 +84,7 @@ export async function exportTicket(detail: JournalDetail, timeZone: string, grow
   context.font = `600 26px ${font}`
   context.fillText('森林足迹', 120, growthY)
   context.font = `22px ${font}`
-  context.fillText(growth ? `这一天，海上多了 ${number.format(Object.values(growth.counts).reduce((sum, count) => sum + count, 0))} 棵树。` : '森林记录暂不可用', 120, growthY + 40, 650)
+  context.fillText(growth ? `这一天，海上多了 ${number.format(countTrees(growth.counts))} 棵树。` : '森林记录暂不可用', 120, growthY + 40, 650)
   context.font = `20px ${font}`
   context.textAlign = 'left'
   context.fillText(ticketVersion(detail), 120, canvas.height - 76, 650)

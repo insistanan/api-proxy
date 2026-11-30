@@ -69,7 +69,8 @@ func (s *Store) Calendar(ctx context.Context, year int, now time.Time) ([]Day, e
 	}
 	from := time.Date(year, 1, 1, 0, 0, 0, 0, time.UTC)
 	to := from.AddDate(1, 0, 0)
-	today := now.In(active.zone).Format(dayFormat)
+	coverage := active.coverageWindow(now)
+	fromDay, toDay := from.Format(dayFormat), to.Format(dayFormat)
 	query := `SELECT day,
 SUM(CASE WHEN source = 'upstream' THEN input + output + creation + cache_read ELSE 0 END),
 MAX(CASE WHEN source != 'upstream' THEN 1 ELSE 0 END)
@@ -79,7 +80,7 @@ FROM usage_buckets WHERE day >= ? AND day < ? GROUP BY day`
 		return nil, err
 	}
 	defer tx.Rollback()
-	rows, err := tx.QueryContext(ctx, query, from.Format(dayFormat), to.Format(dayFormat))
+	rows, err := tx.QueryContext(ctx, query, fromDay, toDay)
 	if err != nil {
 		return nil, err
 	}
@@ -99,15 +100,16 @@ FROM usage_buckets WHERE day >= ? AND day < ? GROUP BY day`
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	rows, err = tx.QueryContext(ctx, `SELECT start_day, end_day FROM usage_gaps WHERE end_day >= ? AND start_day < ?`, from.Format(dayFormat), to.Format(dayFormat))
+	rows, err = tx.QueryContext(ctx, `SELECT start_day, end_day FROM usage_gaps WHERE end_day >= ? AND start_day < ? ORDER BY start_day`, fromDay, toDay)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var gaps [][2]string
+	type dateRange struct{ start, end string }
+	var gaps []dateRange
 	for rows.Next() {
-		var bounds [2]string
-		if err := rows.Scan(&bounds[0], &bounds[1]); err != nil {
+		var bounds dateRange
+		if err := rows.Scan(&bounds.start, &bounds.end); err != nil {
 			return nil, err
 		}
 		gaps = append(gaps, bounds)
@@ -120,30 +122,39 @@ FROM usage_buckets WHERE day >= ? AND day < ? GROUP BY day`
 		key := at.Format(dayFormat)
 		day := values[key]
 		day.Date = key
-		incomplete := day.Coverage == "partial"
-		for _, gap := range gaps {
-			if key >= gap[0] && key <= gap[1] {
-				incomplete = true
-				break
-			}
+		// 日期和缺口都按起点递增；已结束的缺口不会再覆盖后续日期。
+		for len(gaps) > 0 && gaps[0].end < key {
+			gaps = gaps[1:]
 		}
-		day.Coverage = active.coverage(key, today, incomplete)
+		inGap := len(gaps) > 0 && gaps[0].start <= key
+		day.Coverage = coverage.status(key, day.Coverage == "partial" || inGap)
 		result = append(result, day)
 	}
 	return result, tx.Commit()
 }
 
-func (active *recording) coverage(date, today string, incomplete bool) string {
+type coverageWindow struct {
+	first, today string
+	partialFirst bool
+}
+
+func (active *recording) coverageWindow(now time.Time) coverageWindow {
 	start := time.UnixMilli(active.start).In(active.zone)
-	first := start.Format(dayFormat)
-	if date > today || date < first {
+	return coverageWindow{
+		first:        start.Format(dayFormat),
+		today:        now.In(active.zone).Format(dayFormat),
+		partialFirst: start.Hour() != 0 || start.Minute() != 0 || start.Second() != 0 || start.Nanosecond() != 0,
+	}
+}
+
+func (w coverageWindow) status(date string, incomplete bool) string {
+	if date > w.today || date < w.first {
 		return "unrecorded"
 	}
-	atMidnight := start.Hour() == 0 && start.Minute() == 0 && start.Second() == 0 && start.Nanosecond() == 0
-	if incomplete || (date == first && !atMidnight) {
+	if incomplete || (date == w.first && w.partialFirst) {
 		return "partial"
 	}
-	if date == today {
+	if date == w.today {
 		return "open"
 	}
 	return "complete"
@@ -159,8 +170,8 @@ func (s *Store) Daily(ctx context.Context, date string, now time.Time) (Detail, 
 	if _, err := time.Parse(dayFormat, date); err != nil {
 		return detail, fmt.Errorf("无效的统计日期: %w", err)
 	}
-	today := now.In(active.zone).Format(dayFormat)
-	if active.coverage(date, today, false) == "unrecorded" {
+	coverage := active.coverageWindow(now)
+	if coverage.status(date, false) == "unrecorded" {
 		return detail, nil
 	}
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
@@ -199,7 +210,7 @@ FROM usage_buckets WHERE day = ? GROUP BY source`, date)
 	if err := rows.Err(); err != nil {
 		return detail, err
 	}
-	detail.Coverage = active.coverage(date, today, gap || detail.Estimated.Attempts > 0 || detail.MissingAttempts > 0)
+	detail.Coverage = coverage.status(date, gap || detail.Estimated.Attempts > 0 || detail.MissingAttempts > 0)
 	detail.Tokens = detail.Upstream.Input + detail.Upstream.Output + detail.Upstream.CacheCreation + detail.Upstream.CacheRead
 	// 由已去重的事实与覆盖缺口推导，已有账本也能得到稳定的票据版本。
 	detail.Revision = 1 + detail.Upstream.Attempts + detail.Estimated.Attempts + detail.MissingAttempts

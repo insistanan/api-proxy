@@ -145,7 +145,7 @@
       <div v-for="channel in visionChannels" :id="channel.id ? channelAnchorId(channel.kind ?? channelType, channel.id) : undefined" :key="`${channel.kind ?? channelType}-${channel.index}`" class="vision-channel-row" tabindex="-1" @click="emit('edit', channel)">
         <UiIcon size="small" color="primary">mdi-image-search-outline</UiIcon>
         <button
-          v-if="canToggleVisionStatus(channel)"
+          v-if="isActiveOrSuspended(channel)"
           type="button"
           class="vision-status-toggle"
           :title="channel.status === 'suspended' ? '点击恢复为活跃' : '点击切换为熔断'"
@@ -330,11 +330,20 @@ onBeforeUnmount(() => {
 })
 watch(() => props.channelType, () => { deletePoolDialog.value = false; void loadPools() })
 
+const isActiveOrSuspended = (channel: Channel) => ['active', 'suspended'].includes(channel.status || 'active')
+
 const syncPoolViews = () => {
+  const members = new Map<string, Channel[]>()
+  for (const channel of props.channels) {
+    if (channel.excludeFromConversation || !isActiveOrSuspended(channel)) continue
+    const poolId = channel.poolId || 'default'
+    const group = members.get(poolId)
+    if (group) group.push(channel)
+    else members.set(poolId, [channel])
+  }
   poolViews.value = pools.value.map(pool => ({
     ...pool,
-    channels: props.channels
-      .filter(channel => !channel.excludeFromConversation && (channel.poolId || 'default') === pool.id && ['active', 'suspended'].includes(channel.status || 'active'))
+    channels: (members.get(pool.id) ?? []).slice()
       .sort((left, right) => (left.priority || left.index + 1) - (right.priority || right.index + 1))
   }))
 }
@@ -359,7 +368,6 @@ const excludedChannels = computed(() => props.channels.filter(channel =>
   channel.excludeFromConversation && !channel.visionCapable && channel.status !== 'deleted'
 ))
 const protocolLabel = (kind?: ApiTab) => (kind ? API_TAB_LABELS[kind] : '')
-const canToggleVisionStatus = (channel: Channel) => ['active', 'suspended'].includes(channel.status || 'active')
 const deletePoolMessage = computed(() => {
   const impact = deletingPoolImpact.value
   if (!impact) return ''

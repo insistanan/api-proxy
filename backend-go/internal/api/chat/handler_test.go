@@ -93,7 +93,7 @@ func TestHandleSuccess_ReadFailureUsesDecodeEnvelope(t *testing.T) {
 		StatusCode: http.StatusOK,
 		Header:     make(http.Header),
 		Body:       io.NopCloser(failingBody{readErr}),
-	}, &config.EnvConfig{}, time.Now(), false, []byte(`{"model":"m"}`))
+	}, &config.EnvConfig{MaxRequestBodySize: 1024 * 1024}, time.Now(), false, []byte(`{"model":"m"}`))
 	if !errors.Is(err, readErr) {
 		t.Fatalf("应保留读取错误: %v", err)
 	}

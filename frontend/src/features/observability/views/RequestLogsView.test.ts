@@ -5,6 +5,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { api } from '@/api'
 import RequestLogsView from '@/features/observability/views/RequestLogsView.vue'
 import type { RequestLogEntry } from '@/types/logs'
+import type { RequestStatsDrill } from '@/types/metrics'
 
 const replace = vi.hoisted(() => vi.fn())
 vi.mock('vue-router', () => ({ useRoute: () => ({ query: {} }), useRouter: () => ({ replace }) }))
@@ -32,6 +33,30 @@ describe('模型调用逐次尝试', () => {
     expect((state.callDetailId as Ref<string>).value).toBe('request')
     expect((state.callDetailVersion as Ref<string>).value).toContain('try-1')
     expect(replace).not.toHaveBeenCalled()
+  })
+
+  it('统计下钻沿用同一组筛选和毫秒边界，清除后恢复全部调用', async () => {
+    const fetch = vi.spyOn(api, 'getRequestLogs').mockResolvedValue({ logs: [], limit: 50 })
+    const state = await setupView()
+    const load = state.loadLogs as () => Promise<void>
+    const drill: RequestStatsDrill = {
+      type: 'llmgate', channel: '复核', model: 'review', status: 'failed', errorType: 'network',
+      upstream: 'review-upstream', keyMask: '***', from: '2026-11-01T01:02:03.456Z', to: '2026-11-01T02:03:04.567Z'
+    }
+    vi.useFakeTimers()
+    try {
+      ;(state.applyStatsDrill as (value: RequestStatsDrill) => void)(drill)
+      await load()
+      expect(fetch).toHaveBeenLastCalledWith(expect.objectContaining(drill))
+      ;(state.clearFilters as () => void)()
+      await load()
+      expect(fetch).toHaveBeenLastCalledWith(expect.objectContaining({
+        type: '', channel: '', model: '', status: '', errorType: '', upstream: '', keyMask: '', from: '', to: ''
+      }))
+    } finally {
+      vi.clearAllTimers()
+      vi.useRealTimers()
+    }
   })
 
   it('读取失败保留已加载尝试并明确显示错误', async () => {

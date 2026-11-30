@@ -67,7 +67,12 @@ const props = defineProps<{
   channelType: ApiTab
 }>()
 
-type ViewMode = 'traffic' | 'tokens' | 'cache'
+const trendMetrics = {
+  traffic: [{ label: '', field: 'requestCount' }],
+  tokens: [{ label: 'Input', field: 'inputTokens' }, { label: 'Output', field: 'outputTokens' }],
+  cache: [{ label: 'Cache Read', field: 'cacheReadTokens' }, { label: 'Cache Write', field: 'cacheCreationTokens' }]
+} as const
+type ViewMode = keyof typeof trendMetrics
 
 const chartColors = useChartColors()
 const { showToast } = useToast()
@@ -169,8 +174,6 @@ const failureAnnotations = computed(() => {
   })
   return annotations
 })
-
-const getThemeColors = computed(() => chartColors.value)
 
 const getChartColors = (): string[] => {
   const keyCount = historyData.value?.keys?.length || 0
@@ -284,6 +287,7 @@ const buildDualTooltip = ({ seriesIndex, dataPointIndex, w }: any): string => {
   const timestamp = w.globals.seriesX[seriesIndex][dataPointIndex]
   const timeStr = formatShortDateTime(timestamp)
   const mode = selectedView.value
+  const [first, second] = mode === 'tokens' ? trendMetrics.tokens : trendMetrics.cache
   const interval = getAggregationInterval(selectedDuration.value)
   const alignedTimestamp = alignToBucket(timestamp, interval)
 
@@ -296,8 +300,8 @@ const buildDualTooltip = ({ seriesIndex, dataPointIndex, w }: any): string => {
     }) || []
     if (matchingPoints.length > 0) {
       const aggregated = matchingPoints.reduce((acc, dp) => {
-        if (mode === 'tokens') { acc.val1 += dp.inputTokens; acc.val2 += dp.outputTokens }
-        else { acc.val1 += dp.cacheReadTokens; acc.val2 += dp.cacheCreationTokens }
+        acc.val1 += dp[first.field]
+        acc.val2 += dp[second.field]
         if (dp.model) acc.models.push(dp.model)
         return acc
       }, { val1: 0, val2: 0, models: [] as string[] })
@@ -316,9 +320,6 @@ const buildDualTooltip = ({ seriesIndex, dataPointIndex, w }: any): string => {
   })
   if (keyStats.length === 0) return ''
 
-  const label1 = mode === 'tokens' ? 'Input' : 'Cache Read'
-  const label2 = mode === 'tokens' ? 'Output' : 'Cache Write'
-
   let html = `<div style="padding: 10px 14px; font-size: 12px; min-width: 240px;">`
   html += `<div style="font-weight: 600; margin-bottom: 8px; border-bottom: 1px solid var(--border); padding-bottom: 6px;">${timeStr}</div>`
   keyStats.forEach(stat => {
@@ -328,8 +329,8 @@ const buildDualTooltip = ({ seriesIndex, dataPointIndex, w }: any): string => {
     html += `<span style="flex: 1;">${stat.keyMask}${stat.model ? ` <span style="font-size: 10px; color: var(--muted-foreground); font-weight: normal;">(${stat.model})</span>` : ''}</span>`
     html += `</div>`
     html += `<div style="padding-left: 14px; display: flex; gap: 16px; font-size: 11px; color: var(--muted-foreground);">`
-    html += `<span>${label1}: <b style="color: var(--foreground);">${formatNumber(stat.val1)}</b></span>`
-    html += `<span>${label2}: <b style="color: var(--foreground);">${formatNumber(stat.val2)}</b></span>`
+    html += `<span>${first.label}: <b style="color: var(--foreground);">${formatNumber(stat.val1)}</b></span>`
+    html += `<span>${second.label}: <b style="color: var(--foreground);">${formatNumber(stat.val2)}</b></span>`
     html += `</div>`
     if (stat.cacheHitRate !== undefined) {
       const hitColor = stat.cacheHitRate >= 50 ? chartColors.value.jade : stat.cacheHitRate >= 20 ? chartColors.value.indigo : chartColors.value.copper
@@ -343,31 +344,28 @@ const buildDualTooltip = ({ seriesIndex, dataPointIndex, w }: any): string => {
 
 const chartOptions = computed<ApexOptions>(() => {
   const mode = selectedView.value
-  const tc = getThemeColors.value
+  const tc = chartColors.value
+  const valueAxis = () => ({
+    labels: { formatter: (val: number) => formatAxisValue(val, mode), style: { fontSize: '11px', colors: tc.text } },
+    min: 0, axisBorder: { show: false }, axisTicks: { show: false }
+  })
 
-  let yaxisConfig: any
+  let yaxisConfig: ApexOptions['yaxis']
   if (mode === 'tokens' || mode === 'cache') {
-    const keyCount = historyData.value?.keys?.length || 1
+    const keys = historyData.value?.keys
     yaxisConfig = []
-    for (let i = 0; i < keyCount; i++) {
-      yaxisConfig.push({
-        seriesName: historyData.value?.keys?.[i]?.keyMask ? `${historyData.value.keys[i].keyMask} ${mode === 'tokens' ? 'Input' : 'Cache Read'}` : undefined,
-        show: i === 0,
-        labels: { formatter: (val: number) => formatAxisValue(val, mode), style: { fontSize: '11px', colors: tc.text } },
-        min: 0, axisBorder: { show: false }, axisTicks: { show: false }
-      })
-      yaxisConfig.push({
-        seriesName: historyData.value?.keys?.[i]?.keyMask ? `${historyData.value.keys[i].keyMask} ${mode === 'tokens' ? 'Output' : 'Cache Write'}` : undefined,
-        opposite: true, show: i === 0,
-        labels: { formatter: (val: number) => formatAxisValue(val, mode), style: { fontSize: '11px', colors: tc.text } },
-        min: 0, axisBorder: { show: false }, axisTicks: { show: false }
-      })
+    // 没有数据时也保留第一对坐标轴。
+    for (let i = 0; i < (keys?.length || 1); i++) {
+      const mask = keys?.[i]?.keyMask
+      for (const [side, metric] of trendMetrics[mode].entries()) {
+        yaxisConfig.push({
+          ...valueAxis(), seriesName: mask ? `${mask} ${metric.label}` : undefined,
+          show: i === 0, ...(side === 1 ? { opposite: true } : {})
+        })
+      }
     }
   } else {
-    yaxisConfig = {
-      labels: { formatter: (val: number) => formatAxisValue(val, mode), style: { fontSize: '11px', colors: tc.text } },
-      min: 0, axisBorder: { show: false }, axisTicks: { show: false }
-    }
+    yaxisConfig = valueAxis()
   }
 
   return {
@@ -430,33 +428,15 @@ const chartOptions = computed<ApexOptions>(() => {
   }
 })
 
-const buildChartSeries = (data: ChannelKeyMetricsHistoryResponse | null) => {
-  if (!data?.keys) return []
-  const mode = selectedView.value
-  const result: { name: string; data: { x: number; y: number }[] }[] = []
-  data.keys.forEach((keyData, keyIndex) => {
-    if (mode === 'traffic') {
-      result.push({
-        name: keyData.keyMask,
-        data: keyData.dataPoints.map(dp => ({ x: new Date(dp.timestamp).getTime(), y: dp.requestCount }))
-      })
-    } else {
-      const inLabel = mode === 'tokens' ? 'Input' : 'Cache Read'
-      const outLabel = mode === 'tokens' ? 'Output' : 'Cache Write'
-      result.push({
-        name: `${keyData.keyMask} ${inLabel}`,
-        data: keyData.dataPoints.map(dp => ({ x: new Date(dp.timestamp).getTime(), y: mode === 'tokens' ? dp.inputTokens : dp.cacheReadTokens }))
-      })
-      result.push({
-        name: `${keyData.keyMask} ${outLabel}`,
-        data: keyData.dataPoints.map(dp => ({ x: new Date(dp.timestamp).getTime(), y: mode === 'tokens' ? dp.outputTokens : dp.cacheCreationTokens }))
-      })
-    }
-  })
-  return result
-}
-
-const chartSeries = computed(() => buildChartSeries(historyData.value))
+const chartSeries = computed(() => {
+  const keys = historyData.value?.keys
+  if (!keys) return []
+  const metrics = trendMetrics[selectedView.value]
+  return keys.flatMap(key => metrics.map(({ label, field }) => ({
+    name: label ? `${key.keyMask} ${label}` : key.keyMask,
+    data: key.dataPoints.map(point => ({ x: new Date(point.timestamp).getTime(), y: point[field] }))
+  })))
+})
 
 const refreshData = async (isAutoRefresh = false) => {
   const requestId = ++refreshRequestId

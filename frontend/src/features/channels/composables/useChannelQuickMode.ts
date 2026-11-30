@@ -4,6 +4,7 @@ import type { Channel } from '@/api'
 import { DEFAULT_BRANCH_CONCURRENCY } from '@/features/channels/utils/branchConcurrency'
 import { isImagesServiceType, validateImagesOutputSettings } from '@/features/channels/utils/imagesChannelProtocol'
 import { EMBEDDINGS_DIMENSIONS_DEFAULT, supportsChannelClientIdentity, buildImagesOutputSettings, type ChannelFormState } from '@/features/channels/composables/useChannelEditor'
+import { channelEditorOptions } from '@/features/channels/composables/useChannelModalOptions'
 import { useQuickChannelDraft } from '@/features/channels/composables/useQuickChannelDraft'
 import { resolveChannelPreset, type ChannelPreset, type ChannelPresetEndpoint } from '@/features/channels/utils/channelPresets'
 import type { ChannelModalProps, ChannelModalEmit } from '@/features/channels/composables/useChannelModal'
@@ -43,6 +44,7 @@ export function useChannelQuickMode(deps: UseChannelQuickModeDeps) {
   // Embeddings / Decisions 只接受 OpenAI 兼容上游，不允许从快速输入推断服务类型。
   const isFixedOpenAIProtocol = () => props.channelType === 'embeddings' || props.channelType === 'decisions'
 
+  const getDefaultServiceTypeValue = () => channelEditorOptions(props.channelType).quickDefault
   const quickTransferValues = (): QuickTransferValues => ({
     urls: detectedBaseUrls.value.length ? detectedBaseUrls.value.join('\n') : detectedBaseUrl.value,
     keys: JSON.stringify(detectedApiKeys.value),
@@ -92,20 +94,6 @@ export function useChannelQuickMode(deps: UseChannelQuickModeDeps) {
     if (props.draftPreset && detectedServiceType.value && serviceTypeOptions.value.some(option => option.value === detectedServiceType.value)) {
       form.serviceType = detectedServiceType.value
     }
-  }
-
-  // 获取默认服务类型值
-  const getDefaultServiceTypeValue = (): 'openai' | 'gemini' | 'claude' | 'responses' | 'chat' => {
-    if (props.channelType === 'gemini') {
-      return 'gemini'
-    }
-    if (props.channelType === 'responses') {
-      return 'responses'
-    }
-    if (props.channelType === 'chat' || props.channelType === 'images' || isFixedOpenAIProtocol()) {
-      return 'openai'
-    }
-    return 'claude'
   }
 
   // 快速模式的预览和提交使用同一协议，避免界面只显示入口默认值。

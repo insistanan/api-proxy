@@ -2,16 +2,21 @@ package streams
 
 import (
 	"errors"
-	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"io"
+	"log"
 	"mime"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"insistanan/api-proxy/internal/api/common"
+	"insistanan/api-proxy/internal/infra/config"
+	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"insistanan/api-proxy/internal/infra/utils"
 	"insistanan/api-proxy/internal/protocol/codec"
+	"insistanan/api-proxy/internal/protocol/tokenusage"
+	"insistanan/api-proxy/internal/protocol/types"
 	"insistanan/api-proxy/internal/proxycore"
 )
 
@@ -86,4 +91,34 @@ func ForwardUpstreamResponseBody(c *gin.Context, resp *http.Response, defaultCon
 			return readErr
 		}
 	}
+}
+
+// ForwardJSONWithUsage 解码透传接口的完整 JSON 响应；上游未报告用量时按原始请求估算。
+func ForwardJSONWithUsage(c *gin.Context, resp *http.Response, env *config.EnvConfig, start time.Time, requestBody []byte, protocol string) (*types.Usage, error) {
+	env = proxycore.RequestLogEnv(c, env)
+	defer resp.Body.Close()
+
+	body, err := common.ReadDecodedUpstreamBody(resp, env.Current().MaxRequestBodySize)
+	if err != nil {
+		if errors.Is(err, codec.ErrDecompressedBodyTooLarge) {
+			log.Printf("[%s-Response] 错误: 解压响应体超过大小限制: %v", protocol, err)
+			c.JSON(http.StatusBadGateway, gin.H{"error": "Decompressed response body too large"})
+			return nil, err
+		}
+		log.Printf("[%s-Response] 错误: 解码上游响应体失败: %v", protocol, err)
+		c.JSON(http.StatusBadGateway, gin.H{"error": "Failed to decode upstream response"})
+		return nil, err
+	}
+
+	if env.Current().EnableResponseLogs {
+		log.Printf("[%s-Timing] %s 响应完成: %dms, 状态: %d", protocol, protocol, time.Since(start).Milliseconds(), resp.StatusCode)
+		proxycore.LogResponseDetails(resp, body, env, protocol)
+	}
+	usage := tokenusage.ExtractJSONUsage(body)
+	if usage == nil {
+		usage = &types.Usage{InputTokens: tokenusage.EstimateTokens(string(requestBody)), Estimated: true}
+	}
+	upstreamreq.ForwardResponseHeaders(resp.Header, c.Writer)
+	proxycore.MarkRequestLogFirstToken(c)
+	return usage, common.WriteJSONResponse(c, resp.StatusCode, body)
 }

@@ -1,8 +1,7 @@
 <template>
   <AppDialog v-model="batchDialog" title="批量翻译项目技能" size="md">
     <p class="mb-4 text-sm text-muted-foreground">
-      将翻译
-      {{ batchTargets.length }} 项尚无译文的项目技能。首轮结束后重试失败项一次。关闭弹窗或浏览器后，服务端会继续翻译。
+      将在后台翻译 {{ batchTargets.length }} 项尚无译文的项目技能。关闭页面不会中断任务，失败项不会自动重试。
     </p>
     <UiSelect
       v-model="batchChannel"

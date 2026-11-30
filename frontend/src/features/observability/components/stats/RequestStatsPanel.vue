@@ -28,13 +28,13 @@
       <UiSwitch v-model="comparePrevious" label="对比上期" color="primary" density="compact" hide-details class="compare-switch" />
     </div>
     <div v-if="showFilters" class="stats-filters extra-filters">
-      <UiSelect v-if="showProtocol" v-model="selectedType" :items="protocolItems" label="协议" density="compact" hide-details clearable class="filter-field" />
-      <UiSelect v-model="selectedChannel" searchable :items="stats?.facets.channels || []" label="渠道" density="compact" hide-details clearable class="filter-field" />
-      <UiSelect v-model="selectedModel" searchable :items="stats?.facets.models || []" label="模型" density="compact" hide-details clearable class="filter-field" />
-      <UiSelect v-model="selectedStatus" :items="statusItems" label="状态" density="compact" hide-details class="filter-field" />
-      <UiSelect v-model="selectedErrorType" :items="stats?.errors.map(item => item.name) || []" label="错误类型" density="compact" hide-details clearable class="filter-field" />
-      <UiSelect v-model="selectedUpstream" searchable creatable :items="stats?.upstreams?.map(item => item.name) || []" label="上游地址" density="compact" hide-details clearable class="filter-field" />
-      <UiSelect v-model="selectedKeyMask" searchable creatable :items="stats?.keys?.map(item => item.name) || []" label="密钥掩码" density="compact" hide-details clearable class="filter-field" />
+      <UiSelect v-if="showProtocol" v-model="dimensions.type" :items="protocolItems" label="协议" density="compact" hide-details clearable class="filter-field" />
+      <UiSelect v-model="dimensions.channel" searchable :items="stats?.facets.channels || []" label="渠道" density="compact" hide-details clearable class="filter-field" />
+      <UiSelect v-model="dimensions.model" searchable :items="stats?.facets.models || []" label="模型" density="compact" hide-details clearable class="filter-field" />
+      <UiSelect v-model="dimensions.status" :items="logStatusItems" label="状态" density="compact" hide-details class="filter-field" />
+      <UiSelect v-model="dimensions.errorType" :items="stats?.errors.map(item => item.name) || []" label="错误类型" density="compact" hide-details clearable class="filter-field" />
+      <UiSelect v-model="dimensions.upstream" searchable creatable :items="stats?.upstreams?.map(item => item.name) || []" label="上游地址" density="compact" hide-details clearable class="filter-field" />
+      <UiSelect v-model="dimensions.keyMask" searchable creatable :items="stats?.keys?.map(item => item.name) || []" label="密钥掩码" density="compact" hide-details clearable class="filter-field" />
       <UiButton size="small" variant="text" :disabled="!activeFilterCount" @click="clearFilters">清除筛选</UiButton>
     </div>
 
@@ -74,12 +74,13 @@ import UiProgress from '@/shared/ui/feedback/Progress.vue'
 import UiSpinner from '@/shared/ui/feedback/Spinner.vue'
 import UiInput from '@/shared/ui/field/Input.vue'
 import UiSelect from '@/shared/ui/select/Select.vue'
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, toRefs, watch } from 'vue'
 import { api, type LogAPIType, type RequestStatsDrill, type RequestStatsParams, type RequestStatsResponse, type StatsDuration } from '@/api'
 import type { RequestStatsDimensionSort } from '@/types/metrics'
 import StatsMetricCards from '@/features/observability/components/stats/StatsMetricCards.vue'
 import StatsTrendChart, { type StatsTrendMode } from '@/features/observability/components/stats/StatsTrendChart.vue'
 import StatsBreakdown, { type StatsBreakdownKind } from '@/features/observability/components/stats/StatsBreakdown.vue'
+import { dimensionQuery, logProtocolOptions, logStatusItems, requestDimensions } from '@/features/observability/utils/logFilters'
 import { downloadCsv } from '@/features/observability/utils/exportCsv'
 import { formatDateTime, toDateTimeLocal } from '@/shared/utils/datetime'
 
@@ -96,16 +97,7 @@ const durationItems: Array<{ title: string; value: StatsDuration }> = [
   { title: '1h', value: '1h' }, { title: '6h', value: '6h' }, { title: '24h', value: '24h' },
   { title: '今日', value: 'today' }, { title: '7天', value: '7d' }, { title: '30天', value: '30d' }, { title: '自定义', value: 'custom' }
 ]
-const protocolItems = [
-  { title: '全部协议', value: '' }, { title: 'Messages', value: 'messages' }, { title: 'Responses', value: 'responses' },
-  { title: 'Gemini', value: 'gemini' }, { title: 'Chat', value: 'chat' }, { title: 'Images', value: 'images' },
-  { title: 'Embeddings', value: 'embeddings' }, { title: 'Decisions', value: 'decisions' },
-  { title: '命令 AI 复核', value: 'cmd_gate' }, { title: '内部 AI 调用', value: 'llmgate' }
-]
-const statusItems = [
-  { title: '全部状态', value: '' }, { title: '已完成', value: 'completed' }, { title: '失败', value: 'failed' },
-  { title: '已取消', value: 'cancelled' }, { title: '未正常收尾', value: 'interrupted' }, { title: '已拦截', value: 'blocked' }, { title: '状态未知', value: 'unknown' }
-]
+const protocolItems = logProtocolOptions()
 const refreshItems = [
   { title: '关闭', value: 0 }, { title: '5 秒', value: 5 }, { title: '15 秒', value: 15 },
   { title: '30 秒', value: 30 }, { title: '60 秒', value: 60 }
@@ -115,29 +107,16 @@ const stats = shallowRef<RequestStatsResponse | null>(null)
 const loading = ref(false)
 const errorMessage = ref('')
 const selectedDuration = ref<StatsDuration>(props.defaultDuration)
-const selectedType = ref<LogAPIType | ''>(props.apiType)
-const selectedChannel = ref<string | null>(null)
-const selectedModel = ref<string | null>(null)
-const selectedStatus = ref('')
-const selectedErrorType = ref<string | null>(null)
-const selectedUpstream = ref<string | null>(null)
-const selectedKeyMask = ref<string | null>(null)
+const dimensions = reactive(requestDimensions({ type: props.apiType }))
 const showFilters = ref(false)
 const dimensionSort = ref<RequestStatsDimensionSort>('failures')
 const activeFilterCount = computed(() => [
-  selectedType.value && selectedType.value !== props.apiType,
-  selectedChannel.value, selectedModel.value, selectedStatus.value,
-  selectedErrorType.value, selectedUpstream.value, selectedKeyMask.value
+  dimensions.type && dimensions.type !== props.apiType, dimensions.channel, dimensions.model,
+  dimensions.status, dimensions.errorType, dimensions.upstream, dimensions.keyMask
 ].filter(Boolean).length)
 
 function clearFilters() {
-  selectedType.value = props.apiType
-  selectedChannel.value = null
-  selectedModel.value = null
-  selectedStatus.value = ''
-  selectedErrorType.value = null
-  selectedUpstream.value = null
-  selectedKeyMask.value = null
+  Object.assign(dimensions, requestDimensions({ type: props.apiType }))
 }
 
 const comparePrevious = ref(true)
@@ -163,15 +142,8 @@ function savePreference(name: string, value: string) {
   try { window.localStorage.setItem(`requestStats:${props.apiType || 'all'}:${name}`, value) } catch { /* 存储不可用时不影响查询 */ }
 }
 
-function filters(): RequestStatsDrill {
-  return {
-    type: selectedType.value || '', channel: selectedChannel.value || '', model: selectedModel.value || '',
-    status: selectedStatus.value, errorType: selectedErrorType.value || '',
-    upstream: selectedUpstream.value || '', keyMask: selectedKeyMask.value || ''
-  }
-}
 function queryParams(): RequestStatsParams {
-  const params: RequestStatsParams = { ...filters(), compare: comparePrevious.value, dimensionSort: dimensionSort.value }
+  const params: RequestStatsParams = { ...dimensionQuery(dimensions), compare: comparePrevious.value, dimensionSort: dimensionSort.value }
   if (selectedDuration.value === 'custom') {
     const from = new Date(fromTime.value)
     const to = new Date(toTime.value)
@@ -223,27 +195,19 @@ function drillPoint(index: number) {
   const next = points?.[index + 1]
   openLogs({ from: point.timestamp, to: next ? new Date(new Date(next.timestamp).getTime() - 1).toISOString() : stats.value.to })
 }
-function selectDimension(payload: { kind: StatsBreakdownKind; name: string; drill: boolean }) {
-  const name = payload.name
-  const extra: Record<StatsBreakdownKind, RequestStatsDrill> = {
-    channels: { channel: name }, models: { model: name }, errors: { errorType: name },
-    protocols: { type: name as LogAPIType }, statuses: { status: name },
-    upstreams: { upstream: name }, keys: { keyMask: name }
-  }
-  if (payload.drill) {
-    openLogs(extra[payload.kind])
+const breakdownFields = {
+  channels: 'channel', models: 'model', errors: 'errorType', protocols: 'type',
+  statuses: 'status', upstreams: 'upstream', keys: 'keyMask'
+} satisfies Record<StatsBreakdownKind, keyof typeof dimensions>
+
+function selectDimension({ kind, name, drill }: { kind: StatsBreakdownKind; name: string; drill: boolean }) {
+  const change = { [breakdownFields[kind]]: name }
+  if (drill) {
+    openLogs(change)
     return
   }
   showFilters.value = true
-  switch (payload.kind) {
-    case 'channels': selectedChannel.value = name; break
-    case 'models': selectedModel.value = name; break
-    case 'errors': selectedErrorType.value = name; break
-    case 'protocols': selectedType.value = name as LogAPIType; break
-    case 'statuses': selectedStatus.value = name; break
-    case 'upstreams': selectedUpstream.value = name; break
-    case 'keys': selectedKeyMask.value = name; break
-  }
+  Object.assign(dimensions, change)
 }
 function exportStats() {
   if (!stats.value) return
@@ -252,7 +216,7 @@ function exportStats() {
     stats.value.dataPoints.map(point => [point.timestamp, point.requestCount, point.successCount, point.failureCount, point.inputTokens, point.outputTokens, point.cacheCreationTokens, point.cacheReadTokens, point.retriedCount, Math.round(point.avgDurationMs), Math.round(point.avgFirstTokenMs)]))
 }
 
-watch([selectedType, selectedChannel, selectedModel, selectedStatus, selectedErrorType, selectedUpstream, selectedKeyMask, comparePrevious, dimensionSort], () => { void loadStats() })
+watch([...Object.values(toRefs(dimensions)), comparePrevious, dimensionSort], () => { void loadStats() })
 watch(selectedDuration, value => {
   savePreference('duration', value)
   if (value !== 'custom') void loadStats()
@@ -264,7 +228,7 @@ watch(autoRefreshSeconds, (seconds, _previous, onCleanup) => {
   onCleanup(() => window.clearInterval(timer))
 })
 watch(() => props.apiType, value => {
-  selectedType.value = value || ''
+  dimensions.type = value || ''
   stats.value = null
   void loadStats()
 })

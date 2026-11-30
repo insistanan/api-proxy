@@ -27,38 +27,38 @@ func GetChannelMetricsWithKind(metricsManager *metrics.MetricsManager, cfgManage
 			if config.GetChannelStatus(&upstream) == config.ChannelStatusDeleted {
 				continue
 			}
-			// 使用多 URL 聚合方法获取渠道指标（支持 failover 多端点场景）
-			resp := metricsManager.ToResponseMultiURL(i, upstream.GetAllBaseURLs(), upstream.APIKeys, 0, upstream.HistoricalAPIKeys)
-
-			item := gin.H{
-				"channelIndex":        i,
-				"channelName":         upstream.Name,
-				"requestCount":        resp.RequestCount,
-				"successCount":        resp.SuccessCount,
-				"failureCount":        resp.FailureCount,
-				"successRate":         resp.SuccessRate,
-				"errorRate":           resp.ErrorRate,
-				"consecutiveFailures": resp.ConsecutiveFailures,
-				"latency":             resp.Latency,
-				"keyMetrics":          resp.KeyMetrics,  // 各 Key 的详细指标
-				"timeWindows":         resp.TimeWindows, // 分时段统计 (15m, 1h, 6h, 24h)
-			}
-
-			if resp.LastSuccessAt != nil {
-				item["lastSuccessAt"] = *resp.LastSuccessAt
-			}
-			if resp.LastFailureAt != nil {
-				item["lastFailureAt"] = *resp.LastFailureAt
-			}
-			if resp.CircuitBrokenAt != nil {
-				item["circuitBrokenAt"] = *resp.CircuitBrokenAt
-			}
-
-			result = append(result, item)
+			result = append(result, channelMetricsItem(metricsManager, i, &upstream))
 		}
 
 		c.JSON(200, result)
 	}
+}
+
+func channelMetricsItem(manager *metrics.MetricsManager, index int, upstream *config.UpstreamConfig) gin.H {
+	resp := manager.ToResponseMultiURL(index, upstream.GetAllBaseURLs(), upstream.APIKeys, 0, upstream.HistoricalAPIKeys)
+	item := gin.H{
+		"channelIndex":        index,
+		"channelName":         upstream.Name,
+		"requestCount":        resp.RequestCount,
+		"successCount":        resp.SuccessCount,
+		"failureCount":        resp.FailureCount,
+		"successRate":         resp.SuccessRate,
+		"errorRate":           resp.ErrorRate,
+		"consecutiveFailures": resp.ConsecutiveFailures,
+		"latency":             resp.Latency,
+		"keyMetrics":          resp.KeyMetrics,
+		"timeWindows":         resp.TimeWindows,
+	}
+	if resp.LastSuccessAt != nil {
+		item["lastSuccessAt"] = *resp.LastSuccessAt
+	}
+	if resp.LastFailureAt != nil {
+		item["lastFailureAt"] = *resp.LastFailureAt
+	}
+	if resp.CircuitBrokenAt != nil {
+		item["circuitBrokenAt"] = *resp.CircuitBrokenAt
+	}
+	return item
 }
 
 // ResumeChannelByKind 恢复指定一等公民渠道的熔断状态
@@ -116,19 +116,20 @@ func GetSchedulerStats(sch *scheduler.ChannelScheduler) gin.HandlerFunc {
 			return
 		}
 
-		metricsManager := sch.MetricsManager(kind)
+		c.JSON(200, schedulerStats(sch, kind))
+	}
+}
 
-		stats := gin.H{
-			"multiChannelMode":    sch.IsMultiChannelMode(kind),
-			"activeChannelCount":  sch.GetActiveChannelCount(kind),
-			"traceAffinityCount":  sch.GetTraceAffinityManager().SizeForKind(string(kind)),
-			"traceAffinityTTL":    sch.GetTraceAffinityManager().GetTTL().String(),
-			"failureThreshold":    metricsManager.GetFailureThreshold() * 100,
-			"windowSize":          metricsManager.GetWindowSize(),
-			"circuitRecoveryTime": metricsManager.GetCircuitRecoveryTime().String(),
-		}
-
-		c.JSON(200, stats)
+func schedulerStats(sch *scheduler.ChannelScheduler, kind scheduler.ChannelKind) gin.H {
+	manager := sch.MetricsManager(kind)
+	return gin.H{
+		"multiChannelMode":    sch.IsMultiChannelMode(kind),
+		"activeChannelCount":  sch.GetActiveChannelCount(kind),
+		"traceAffinityCount":  sch.GetTraceAffinityManager().SizeForKind(string(kind)),
+		"traceAffinityTTL":    sch.GetTraceAffinityManager().GetTTL().String(),
+		"failureThreshold":    manager.GetFailureThreshold() * 100,
+		"windowSize":          manager.GetWindowSize(),
+		"circuitRecoveryTime": manager.GetCircuitRecoveryTime().String(),
 	}
 }
 
@@ -155,33 +156,9 @@ func GetChannelMetricsHistoryByKind(metricsManager *metrics.MetricsManager, cfgM
 			duration = 24 * time.Hour
 		}
 
-		// 解析或自动选择 interval
-		intervalStr := c.Query("interval")
-		var interval time.Duration
-		if intervalStr != "" {
-			interval, err = time.ParseDuration(intervalStr)
-			if err != nil || interval <= 0 {
-				c.JSON(400, gin.H{"error": "Invalid interval parameter"})
-				return
-			}
-			// 限制 interval 最小值为 1 分钟，防止生成过多 bucket
-			if interval < time.Minute {
-				interval = time.Minute
-			}
-		} else {
-			// 根据 duration 自动选择合适的聚合粒度
-			// 目标：每个时间段约 60-100 个数据点，保持图表清晰
-			// 1h = 60 points (1m interval)
-			// 6h = 72 points (5m interval)
-			// 24h = 96 points (15m interval)
-			switch {
-			case duration <= time.Hour:
-				interval = time.Minute
-			case duration <= 6*time.Hour:
-				interval = 5 * time.Minute
-			default:
-				interval = 15 * time.Minute
-			}
+		interval, ok := parseChannelHistoryInterval(c, duration)
+		if !ok {
+			return
 		}
 
 		upstreams, _, err := cfgManager.GetChannelConfig(string(kind))
@@ -206,6 +183,27 @@ func GetChannelMetricsHistoryByKind(metricsManager *metrics.MetricsManager, cfgM
 		}
 
 		c.JSON(200, result)
+	}
+}
+
+func parseChannelHistoryInterval(c *gin.Context, duration time.Duration) (time.Duration, bool) {
+	if raw := c.Query("interval"); raw != "" {
+		interval, err := time.ParseDuration(raw)
+		if err != nil || interval <= 0 {
+			c.JSON(400, gin.H{"error": "Invalid interval parameter"})
+			return 0, false
+		}
+		return max(interval, time.Minute), true
+	}
+
+	// 时间范围越长，分段越粗，避免图表过密。
+	switch {
+	case duration <= time.Hour:
+		return time.Minute, true
+	case duration <= 6*time.Hour:
+		return 5 * time.Minute, true
+	default:
+		return 15 * time.Minute, true
 	}
 }
 
@@ -261,33 +259,9 @@ func GetChannelKeyMetricsHistoryByKind(metricsManager *metrics.MetricsManager, c
 			duration = 24 * time.Hour
 		}
 
-		// 解析或自动选择 interval
-		intervalStr := c.Query("interval")
-		var interval time.Duration
-		if intervalStr != "" {
-			interval, err = time.ParseDuration(intervalStr)
-			if err != nil || interval <= 0 {
-				c.JSON(400, gin.H{"error": "Invalid interval parameter"})
-				return
-			}
-			// 限制 interval 最小值为 1 分钟，防止生成过多 bucket
-			if interval < time.Minute {
-				interval = time.Minute
-			}
-		} else {
-			// 根据 duration 自动选择合适的聚合粒度
-			// 目标：每个时间段约 60-100 个数据点，保持图表清晰
-			// 1h = 60 points (1m interval)
-			// 6h = 72 points (5m interval)
-			// 24h = 96 points (15m interval)
-			switch {
-			case duration <= time.Hour:
-				interval = time.Minute
-			case duration <= 6*time.Hour:
-				interval = 5 * time.Minute
-			default:
-				interval = 15 * time.Minute
-			}
+		interval, ok := parseChannelHistoryInterval(c, duration)
+		if !ok {
+			return
 		}
 
 		// 解析 channel ID
@@ -384,26 +358,12 @@ func GetChannelDashboard(cfgManager *config.ConfigManager, sch *scheduler.Channe
 			if config.GetChannelStatus(&upstream) == config.ChannelStatusDeleted {
 				continue
 			}
-			resp := metricsManager.ToResponseMultiURL(i, upstream.GetAllBaseURLs(), upstream.APIKeys, 0, upstream.HistoricalAPIKeys)
+			item := channelMetricsItem(metricsManager, i, &upstream)
 			activity := sch.ActiveChannelActivity(kind, upstream.ID)
-
-			item := gin.H{
-				"channelIndex":                    i,
-				"channelName":                     upstream.Name,
-				"requestCount":                    resp.RequestCount,
-				"successCount":                    resp.SuccessCount,
-				"failureCount":                    resp.FailureCount,
-				"successRate":                     resp.SuccessRate,
-				"errorRate":                       resp.ErrorRate,
-				"consecutiveFailures":             resp.ConsecutiveFailures,
-				"latency":                         resp.Latency,
-				"keyMetrics":                      resp.KeyMetrics,
-				"timeWindows":                     resp.TimeWindows,
-				"activeConversations":             activity.Conversations,
-				"activeKeepaliveSessions":         keepaliveCounts[upstream.ID],
-				"activeBranches":                  activity.Branches,
-				"unidentifiedBranchConversations": activity.UnidentifiedConversations,
-			}
+			item["activeConversations"] = activity.Conversations
+			item["activeKeepaliveSessions"] = keepaliveCounts[upstream.ID]
+			item["activeBranches"] = activity.Branches
+			item["unidentifiedBranchConversations"] = activity.UnidentifiedConversations
 
 			// 渠道级熔断状态（internal/orchestration/circuit 运行时态；无记录时为 closed 零值）
 			if snap, ok := circuitSnapshots[i]; ok {
@@ -417,29 +377,11 @@ func GetChannelDashboard(cfgManager *config.ConfigManager, sch *scheduler.Channe
 				item["circuitConsecutiveFailures"] = 0
 			}
 
-			if resp.LastSuccessAt != nil {
-				item["lastSuccessAt"] = *resp.LastSuccessAt
-			}
-			if resp.LastFailureAt != nil {
-				item["lastFailureAt"] = *resp.LastFailureAt
-			}
-			if resp.CircuitBrokenAt != nil {
-				item["circuitBrokenAt"] = *resp.CircuitBrokenAt
-			}
-
 			metricsResult = append(metricsResult, item)
 		}
 
 		// 3. 构建 stats 数据
-		stats := gin.H{
-			"multiChannelMode":    sch.IsMultiChannelMode(kind),
-			"activeChannelCount":  sch.GetActiveChannelCount(kind),
-			"traceAffinityCount":  sch.GetTraceAffinityManager().SizeForKind(string(kind)),
-			"traceAffinityTTL":    sch.GetTraceAffinityManager().GetTTL().String(),
-			"failureThreshold":    metricsManager.GetFailureThreshold() * 100,
-			"windowSize":          metricsManager.GetWindowSize(),
-			"circuitRecoveryTime": metricsManager.GetCircuitRecoveryTime().String(),
-		}
+		stats := schedulerStats(sch, kind)
 
 		// 4. 构建 recentActivity 数据（最近 15 分钟分段活跃度）
 		recentActivity := make([]*metrics.ChannelRecentActivity, 0, len(upstreams))

@@ -26,21 +26,16 @@ func Register(parent *gin.RouterGroup, store *domain.Store) {
 	r.POST("/visit", func(c *gin.Context) {
 		reply(c, nil, store.Visit(c.Request.Context(), time.Now()))
 	})
-	r.POST("/trees/:id/recover", func(c *gin.Context) {
-		id, ok := parseID(c)
-		if !ok {
-			return
-		}
+	r.POST("/trees/:id/recover", withID(func(c *gin.Context, id int64) {
 		var input domain.RecoveryCommand
 		if !bind(c, &input) {
 			return
 		}
 		reply(c, nil, store.RecoverTree(c.Request.Context(), id, input, time.Now()))
-	})
+	}))
 	r.GET("/events", func(c *gin.Context) {
-		after, err := strconv.ParseInt(c.DefaultQuery("after", "0"), 10, 64)
-		if err != nil || after < 0 {
-			reply(c, nil, domain.ErrInvalid)
+		after, ok := nonnegative(c, c.DefaultQuery("after", "0"))
+		if !ok {
 			return
 		}
 		value, err := store.Events(c.Request.Context(), after)
@@ -50,60 +45,39 @@ func Register(parent *gin.RouterGroup, store *domain.Store) {
 		value, err := store.Event(c.Request.Context(), c.Param("id"))
 		reply(c, value, err)
 	})
-	r.GET("/trees/:id", func(c *gin.Context) {
-		id, ok := parseID(c)
-		if !ok {
-			return
-		}
+	r.GET("/trees/:id", withID(func(c *gin.Context, id int64) {
 		value, err := store.Tree(c.Request.Context(), id)
 		reply(c, value, err)
-	})
+	}))
 	r.GET("/groups", func(c *gin.Context) {
 		value, err := store.Groups(c.Request.Context())
 		reply(c, value, err)
 	})
-	r.GET("/groups/:id", func(c *gin.Context) {
-		id, ok := parseID(c)
-		if !ok {
-			return
-		}
+	r.GET("/groups/:id", withID(func(c *gin.Context, id int64) {
 		value, err := store.Islands(c.Request.Context(), id)
 		reply(c, value, err)
-	})
-	r.GET("/islands/:id", func(c *gin.Context) {
-		id, ok := parseID(c)
-		if !ok {
-			return
-		}
+	}))
+	r.GET("/islands/:id", withID(func(c *gin.Context, id int64) {
 		value, err := store.Island(c.Request.Context(), id)
 		reply(c, value, err)
-	})
-	r.PATCH("/islands/:id", func(c *gin.Context) {
-		id, ok := parseID(c)
-		if !ok {
-			return
-		}
+	}))
+	r.PATCH("/islands/:id", withID(func(c *gin.Context, id int64) {
 		var input domain.IslandEdit
 		if !bind(c, &input) {
 			return
 		}
 		reply(c, nil, store.EditIsland(c.Request.Context(), id, input))
-	})
-	r.PATCH("/trees/:id", func(c *gin.Context) {
-		id, ok := parseID(c)
-		if !ok {
-			return
-		}
+	}))
+	r.PATCH("/trees/:id", withID(func(c *gin.Context, id int64) {
 		var input domain.TreeEdit
 		if !bind(c, &input) {
 			return
 		}
 		reply(c, nil, store.EditTree(c.Request.Context(), id, input))
-	})
+	}))
 	r.GET("/days/:date", func(c *gin.Context) {
-		after, err := strconv.ParseInt(c.DefaultQuery("after", "0"), 10, 64)
-		if err != nil || after < 0 {
-			reply(c, nil, domain.ErrInvalid)
+		after, ok := nonnegative(c, c.DefaultQuery("after", "0"))
+		if !ok {
 			return
 		}
 		value, err := store.Day(c.Request.Context(), c.Param("date"), after)
@@ -135,13 +109,21 @@ func bind(c *gin.Context, input any) bool {
 	return true
 }
 
-func parseID(c *gin.Context) (int64, bool) {
-	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
-	if err != nil || id < 0 {
+func withID(handle func(*gin.Context, int64)) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if id, ok := nonnegative(c, c.Param("id")); ok {
+			handle(c, id)
+		}
+	}
+}
+
+func nonnegative(c *gin.Context, raw string) (int64, bool) {
+	value, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || value < 0 {
 		reply(c, nil, domain.ErrInvalid)
 		return 0, false
 	}
-	return id, true
+	return value, true
 }
 
 func reply(c *gin.Context, value any, err error) {

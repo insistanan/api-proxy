@@ -107,6 +107,52 @@ func TestCoverageRestoresUnavailableIntervalAfterCleanShutdown(t *testing.T) {
 	}
 }
 
+func TestCalendar_OverlappingGapsMatchDailyCoverage(t *testing.T) {
+	ctx := context.Background()
+	store, err := Open(filepath.Join(t.TempDir(), "usage.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	zone, err := time.LoadLocation("Asia/Shanghai")
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Date(2025, 1, 1, 13, 0, 0, 0, zone)
+	now := time.Date(2025, 1, 10, 1, 0, 0, 0, zone).UTC()
+	if err := store.Enable(ctx, zone, start); err != nil {
+		t.Fatal(err)
+	}
+	_, err = store.db.ExecContext(ctx, `INSERT INTO usage_gaps VALUES
+('2025-01-09','2025-01-09'),('2025-01-04','2025-01-04'),
+('2025-01-03','2025-01-05'),('2025-01-05','2025-01-07')`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	days, err := store.Calendar(ctx, 2025, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"partial", "complete", "partial", "partial", "partial", "partial", "partial", "complete", "partial", "open", "unrecorded"}
+	if len(days) != 365 {
+		t.Fatalf("2025 年日历天数 = %d", len(days))
+	}
+	for i, coverage := range want {
+		date := start.AddDate(0, 0, i).Format(dayFormat)
+		detail, err := store.Daily(ctx, date, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if days[i].Date != date || days[i].Coverage != coverage || detail.Coverage != coverage {
+			t.Errorf("%s：日历 %v，票据 %s，期望 %s", date, days[i], detail.Coverage, coverage)
+		}
+	}
+}
+
 func TestDaily_LateFactsAdvanceVersionOnce(t *testing.T) {
 	ctx := context.Background()
 	store, err := Open(filepath.Join(t.TempDir(), "usage.db"))

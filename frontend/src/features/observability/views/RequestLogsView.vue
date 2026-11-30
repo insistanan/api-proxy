@@ -24,8 +24,8 @@
           @keyup.enter="resetAndLoad"
         />
         <UiSelect v-model="datePreset" :items="datePresetItems" label="时间范围" density="compact" variant="outlined" hide-details class="date-preset-select" />
-        <UiSelect v-model="typeFilter" :items="typeItems" label="入口类型" density="compact" hide-details class="type-filter-select" />
-        <UiSelect v-model="statusFilter" :items="logStatusItems" label="状态" density="compact" hide-details class="type-filter-select" />
+        <UiSelect v-model="dimensions.type" :items="typeItems" label="入口类型" density="compact" hide-details class="type-filter-select" />
+        <UiSelect v-model="dimensions.status" :items="logStatusItems" label="状态" density="compact" hide-details class="type-filter-select" />
         <UiSelect v-model="sortField" :items="sortItems" label="排序字段" density="compact" hide-details class="type-filter-select" />
         <UiButton variant="outlined" size="small" class="sort-order-button" @click="sortOrder = sortOrder === 'desc' ? 'asc' : 'desc'">
           {{ sortOrder === 'desc' ? '降序' : '升序' }}
@@ -39,11 +39,11 @@
       <details class="advanced-filters mb-4">
         <summary>更多筛选与自定义时间</summary>
         <div class="advanced-filters__grid">
-          <UiInput v-model="channelFilter" label="渠道名称（精确）" density="compact" hide-details clearable />
-          <UiInput v-model="modelFilter" label="实际模型（精确）" density="compact" hide-details clearable />
-          <UiInput v-model="errorTypeFilter" label="错误类型" density="compact" hide-details clearable />
-          <UiInput v-model="upstreamFilter" label="上游地址" density="compact" hide-details clearable />
-          <UiInput v-model="keyMaskFilter" label="密钥掩码" density="compact" hide-details clearable />
+          <UiInput v-model="dimensions.channel" label="渠道名称（精确）" density="compact" hide-details clearable />
+          <UiInput v-model="dimensions.model" label="实际模型（精确）" density="compact" hide-details clearable />
+          <UiInput v-model="dimensions.errorType" label="错误类型" density="compact" hide-details clearable />
+          <UiInput v-model="dimensions.upstream" label="上游地址" density="compact" hide-details clearable />
+          <UiInput v-model="dimensions.keyMask" label="密钥掩码" density="compact" hide-details clearable />
           <UiSelect v-model="retriedFilter" :items="booleanFilterItems" label="是否重试" density="compact" hide-details />
           <UiSelect v-model="streamFilter" :items="booleanFilterItems" label="是否流式" density="compact" hide-details />
           <UiInput v-if="datePreset === 'custom'" v-model="fromTime" type="datetime-local" label="开始时间" density="compact" hide-details />
@@ -250,7 +250,7 @@ import UiIcon from '@/shared/ui/icon/Icon.vue'
 import UiTabs from '@/shared/ui/navigation/Tabs.vue'
 import UiTooltip from '@/shared/ui/overlay/Tooltip.vue'
 import UiSelect from '@/shared/ui/select/Select.vue'
-import { computed, onMounted, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import { computed, onMounted, onBeforeUnmount, reactive, ref, shallowRef, toRefs, watch } from 'vue'
 import PageHeader from '@/shared/components/layout/PageHeader.vue'
 import AppDialog from '@/shared/components/overlay/AppDialog.vue'
 import EmptyState from '@/shared/components/feedback/EmptyState.vue'
@@ -261,6 +261,7 @@ import SystemLogsPanel from '@/features/observability/components/log-panels/Syst
 import RuntimeLogsPanel from '@/features/observability/components/log-panels/RuntimeLogsPanel.vue'
 import RequestLogDetail from '@/features/observability/components/log-panels/RequestLogDetail.vue'
 import RequestStatsPanel from '@/features/observability/components/stats/RequestStatsPanel.vue'
+import { dimensionQuery, logProtocol, logProtocolOptions, logStatusItems, requestDimensions } from '@/features/observability/utils/logFilters'
 import { downloadCsv } from '@/features/observability/utils/exportCsv'
 import { useLogsStore } from '@/features/observability/stores/logs'
 import { formatDateTime, toDateTimeLocal } from '@/shared/utils/datetime'
@@ -270,22 +271,7 @@ type TypeFilter = LogAPIType | ''
 type LogsTab = 'request' | 'stats' | 'system' | 'runtime'
 type DatePreset = 'today' | 'yesterday' | 'all' | 'custom'
 
-const typeLabelMap: Record<LogAPIType, string> = {
-  messages: 'Messages',
-  responses: 'Responses',
-  gemini: 'Gemini',
-  chat: 'Chat',
-  images: 'Images',
-  embeddings: 'Embeddings',
-  decisions: 'Decisions',
-  cmd_gate: '命令 AI 复核',
-  llmgate: '内部 AI 调用'
-}
-
-const typeItems: Array<{ title: string; value: TypeFilter }> = [
-  { title: '全部', value: '' },
-  ...Object.entries(typeLabelMap).map(([value, title]) => ({ title, value: value as LogAPIType }))
-]
+const typeItems = logProtocolOptions('全部')
 
 const datePresetItems: Array<{ title: string; value: DatePreset }> = [
   { title: '今天', value: 'today' },
@@ -294,7 +280,15 @@ const datePresetItems: Array<{ title: string; value: DatePreset }> = [
   { title: '自定义', value: 'custom' }
 ]
 
-const typeFilter = ref<TypeFilter>('')
+const route = useRoute()
+const router = useRouter()
+
+const routeValue = (key: string): string => String(route.query[key] || '')
+const dimensions = reactive(requestDimensions({
+  type: routeValue('type') as TypeFilter,
+  channel: routeValue('channel'), model: routeValue('model'), status: routeValue('status'),
+  errorType: routeValue('errorType'), upstream: routeValue('upstream'), keyMask: routeValue('keyMask')
+}))
 const logsStore = useLogsStore()
 const callDetailOpen = ref(false)
 const callDetailId = ref('')
@@ -313,12 +307,6 @@ function setCustomRange(range: DateRange) {
   toTime.value = range.to ? toDateTimeLocal(range.to) : ''
 }
 const searchText = ref('')
-const channelFilter = ref<string | null>(null)
-const modelFilter = ref<string | null>(null)
-const statusFilter = ref('')
-const errorTypeFilter = ref<string | null>(null)
-const upstreamFilter = ref<string | null>(null)
-const keyMaskFilter = ref<string | null>(null)
 const retriedFilter = ref('')
 const streamFilter = ref('')
 const sortField = ref<'timestamp' | 'durationMs' | 'firstTokenMs' | 'inputTokens' | 'outputTokens' | 'totalTokens'>('timestamp')
@@ -327,10 +315,6 @@ const page = ref(1)
 const pageSize = ref(50)
 const totalLogs = ref(0)
 const totalPages = computed(() => Math.max(1, Math.ceil(totalLogs.value / pageSize.value)))
-const logStatusItems = [
-  { title: '全部状态', value: '' }, { title: '已完成', value: 'completed' }, { title: '失败', value: 'failed' },
-  { title: '已取消', value: 'cancelled' }, { title: '未正常收尾', value: 'interrupted' }, { title: '已拦截', value: 'blocked' }, { title: '状态未知', value: 'unknown' }
-]
 const booleanFilterItems = [{ title: '全部', value: '' }, { title: '是', value: 'true' }, { title: '否', value: 'false' }]
 const sortItems = [
   { title: '按时间', value: 'timestamp' }, { title: '按总耗时', value: 'durationMs' }, { title: '按首字耗时', value: 'firstTokenMs' },
@@ -351,27 +335,14 @@ const purgeDatesLoading = ref(false)
 const purging = computed(() => logsStore.purging)
 const purgeError = ref('')
 
-const route = useRoute()
-const router = useRouter()
-
-const routeValue = (key: string): string => String(route.query[key] || '')
-if (routeValue('type')) typeFilter.value = routeValue('type') as TypeFilter
-channelFilter.value = routeValue('channel') || null
-modelFilter.value = routeValue('model') || null
-statusFilter.value = routeValue('status')
-errorTypeFilter.value = routeValue('errorType') || null
-upstreamFilter.value = routeValue('upstream') || null
-keyMaskFilter.value = routeValue('keyMask') || null
 if (routeValue('from') || routeValue('to')) {
   setCustomRange({ from: routeValue('from'), to: routeValue('to') })
 }
 
 const activeTab = computed({
   get: (): LogsTab => {
-    if (route.query.tab === 'system') return 'system'
-    if (route.query.tab === 'runtime') return 'runtime'
-    if (route.query.tab === 'stats') return 'stats'
-    return 'request'
+    const tab = route.query.tab
+    return tab === 'system' || tab === 'runtime' || tab === 'stats' ? tab : 'request'
   },
   set: (tab: LogsTab) => {
     const query = { ...route.query }
@@ -465,19 +436,13 @@ const loadLogs = async () => {
   error.value = ''
   try {
     const response = await api.getRequestLogs({
-      type: typeFilter.value,
+      ...dimensionQuery(dimensions),
       limit: 50,
       page: page.value,
       pageSize: pageSize.value,
       from: range.from,
       to: range.to,
       q: searchText.value.trim(),
-      channel: channelFilter.value || '',
-      model: modelFilter.value || '',
-      status: statusFilter.value,
-      errorType: errorTypeFilter.value || '',
-      upstream: upstreamFilter.value || '',
-      keyMask: keyMaskFilter.value || '',
       retried: retriedFilter.value ? retriedFilter.value === 'true' : undefined,
       stream: streamFilter.value ? streamFilter.value === 'true' : undefined,
       sort: sortField.value,
@@ -509,21 +474,19 @@ function exportCurrentPage() {
     ]))
 }
 
+function resetCallFilters(filters: RequestStatsDrill = {}) {
+  Object.assign(dimensions, requestDimensions(filters))
+  searchText.value = ''
+  retriedFilter.value = ''
+  streamFilter.value = ''
+}
+
 function clearFilters() {
   datePreset.value = 'all'
   exactCustomRange = undefined
   fromTime.value = ''
   toTime.value = ''
-  searchText.value = ''
-  typeFilter.value = ''
-  channelFilter.value = null
-  modelFilter.value = null
-  statusFilter.value = ''
-  errorTypeFilter.value = null
-  upstreamFilter.value = null
-  keyMaskFilter.value = null
-  retriedFilter.value = ''
-  streamFilter.value = ''
+  resetCallFilters()
   scheduleLoad()
 }
 
@@ -534,16 +497,7 @@ function applyStatsDrill(filters: RequestStatsDrill) {
     datePreset.value = 'all'
     exactCustomRange = undefined
   }
-  typeFilter.value = (filters.type || '') as TypeFilter
-  channelFilter.value = filters.channel || null
-  modelFilter.value = filters.model || null
-  statusFilter.value = filters.status || ''
-  errorTypeFilter.value = filters.errorType || null
-  upstreamFilter.value = filters.upstream || null
-  keyMaskFilter.value = filters.keyMask || null
-  searchText.value = ''
-  retriedFilter.value = ''
-  streamFilter.value = ''
+  resetCallFilters(filters)
   activeTab.value = 'request'
   scheduleLoad()
 }
@@ -599,20 +553,8 @@ watch(purgeNotice, (value, _oldValue, onCleanup) => {
   onCleanup(() => window.clearTimeout(timer))
 })
 
-const typeColorMap: Record<LogAPIType, string> = {
-  messages: 'primary',
-  responses: 'secondary',
-  gemini: 'success',
-  chat: 'info',
-  images: 'warning',
-  embeddings: 'info',
-  decisions: 'success',
-  cmd_gate: 'warning',
-  llmgate: 'secondary'
-}
-
-const entryLabel = (value?: string) => typeLabelMap[(value || '').toLowerCase() as LogAPIType] || value || '未知'
-const entryColor = (value?: string) => typeColorMap[(value || '').toLowerCase() as LogAPIType] || 'secondary'
+const entryLabel = (value?: string) => logProtocol(value)?.title || value || '未知'
+const entryColor = (value?: string) => logProtocol(value)?.color || 'secondary'
 
 const statusColor = (status: string) => {
   if (status === 'completed') return 'success'
@@ -688,7 +630,7 @@ function resetAndLoad() {
   void loadLogs()
 }
 
-watch([typeFilter, statusFilter, channelFilter, modelFilter, errorTypeFilter, upstreamFilter, keyMaskFilter, retriedFilter, streamFilter, sortField, sortOrder], () => scheduleLoad())
+watch([...Object.values(toRefs(dimensions)), retriedFilter, streamFilter, sortField, sortOrder], () => scheduleLoad())
 watch(searchText, () => scheduleLoad())
 watch(datePreset, () => { if (datePreset.value !== 'custom') scheduleLoad() })
 watch([fromTime, toTime], () => { if (datePreset.value === 'custom') scheduleLoad() })

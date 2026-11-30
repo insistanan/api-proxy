@@ -86,6 +86,14 @@ var catalog = []Ornament{
 	{ID: "fireflies", Name: "萤火星环", Price: 70, Level: 7, Category: "accessory", Description: "一圈不会熄灭的小星星，围着树冠打转。", Rarity: "稀有", Cost: Resources{Seeds: 2, Dew: 3}},
 }
 
+var usageStyleLevels = [...]int64{1, 5, 15, 30}
+
+func ornamentOwned(ctx context.Context, db growthReader, id string) (bool, error) {
+	var owned bool
+	err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM rewards WHERE key=?)`, "ornament:"+id).Scan(&owned)
+	return owned, err
+}
+
 type World struct {
 	Tokens        int64            `json:"tokens"`
 	Seed          int64            `json:"seed"`
@@ -117,14 +125,12 @@ const treeColumns = `id,kind,style,name,island,slot,variant,planted,asset_versio
 
 type scanner interface{ Scan(...any) error }
 
-func scanTree(row scanner) (Tree, error) {
-	var t Tree
-	err := row.Scan(&t.ID, &t.Kind, &t.Style, &t.Name, &t.Island, &t.Slot, &t.Variant, &t.Planted, &t.AssetVersion, &t.Accessory, &t.Condition, &t.ConditionRevision)
-	return t, err
+func scanTree(row scanner, t *Tree) error {
+	return row.Scan(&t.ID, &t.Kind, &t.Style, &t.Name, &t.Island, &t.Slot, &t.Variant, &t.Planted, &t.AssetVersion, &t.Accessory, &t.Condition, &t.ConditionRevision)
 }
 
 func (s *Store) World(ctx context.Context, now time.Time) (World, error) {
-	w := World{Counts: map[string]int64{"usage": 0, "focus": 0, "rest": 0}, Ornaments: append([]Ornament{}, catalog...), Favorites: []Island{}, SyncIssue: s.syncIssue.Load()}
+	w := World{Counts: newTreeCounts(), Ornaments: append([]Ornament{}, catalog...), Favorites: []Island{}, SyncIssue: s.syncIssue.Load()}
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return w, err
@@ -147,26 +153,14 @@ func (s *Store) World(ctx context.Context, now time.Time) (World, error) {
 	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM islands`).Scan(&w.Islands); err != nil {
 		return w, err
 	}
-	tree, err := scanTree(tx.QueryRowContext(ctx, `SELECT `+treeColumns+` FROM trees ORDER BY id DESC LIMIT 1`))
+	var tree Tree
+	err = scanTree(tx.QueryRowContext(ctx, `SELECT `+treeColumns+` FROM trees ORDER BY id DESC LIMIT 1`), &tree)
 	if err == nil {
 		w.Latest = &tree
 	} else if !errors.Is(err, sql.ErrNoRows) {
 		return w, err
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT kind,COUNT(*) FROM trees WHERE `+conditionSchemaColumn+`!='destroyed' GROUP BY kind`)
-	if err != nil {
-		return w, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var kind string
-		var count int64
-		if err := rows.Scan(&kind, &count); err != nil {
-			return w, err
-		}
-		w.Counts[kind] = count
-	}
-	if err := rows.Err(); err != nil {
+	if err := readTreeCounts(ctx, tx, w.Counts, conditionSchemaColumn+`!='destroyed'`); err != nil {
 		return w, err
 	}
 	w.Discoveries, err = queryDiscoveries(ctx, tx)
@@ -174,7 +168,8 @@ func (s *Store) World(ctx context.Context, now time.Time) (World, error) {
 		return w, err
 	}
 	for i := range w.Ornaments {
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM rewards WHERE key=?)`, "ornament:"+w.Ornaments[i].ID).Scan(&w.Ornaments[i].Owned); err != nil {
+		w.Ornaments[i].Owned, err = ornamentOwned(ctx, tx, w.Ornaments[i].ID)
+		if err != nil {
 			return w, err
 		}
 	}
@@ -205,16 +200,16 @@ type listReader interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 }
 
-func queryDiscoveries(ctx context.Context, db listReader) ([]Discovery, error) {
-	rows, err := db.QueryContext(ctx, `SELECT kind,style,first_planted FROM discoveries ORDER BY kind,style`)
+func queryList[T any](ctx context.Context, db listReader, scan func(scanner, *T) error, query string, args ...any) ([]T, error) {
+	rows, err := db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []Discovery{}
+	items := []T{}
 	for rows.Next() {
-		var item Discovery
-		if err := rows.Scan(&item.Kind, &item.Style, &item.FirstPlanted); err != nil {
+		var item T
+		if err := scan(rows, &item); err != nil {
 			return nil, err
 		}
 		items = append(items, item)
@@ -222,43 +217,51 @@ func queryDiscoveries(ctx context.Context, db listReader) ([]Discovery, error) {
 	return items, rows.Err()
 }
 
-func queryIslands(ctx context.Context, db listReader, condition string, args ...any) ([]Island, error) {
-	rows, err := db.QueryContext(ctx, `SELECT islands.id,islands.name,islands.favorite,
-COUNT(trees.id)-COALESCE(SUM(tree_condition.state='destroyed'),0),
-COALESCE(SUM(tree_condition.state='damaged'),0),COALESCE(SUM(tree_condition.state='destroyed'),0)
-FROM islands LEFT JOIN trees ON trees.island=islands.id LEFT JOIN tree_condition ON tree_condition.tree_id=trees.id `+condition+` GROUP BY islands.id ORDER BY islands.id`, args...)
+func newTreeCounts() map[string]int64 {
+	return map[string]int64{"usage": 0, "focus": 0, "rest": 0}
+}
+
+func readTreeCounts(ctx context.Context, db listReader, counts map[string]int64, where string, args ...any) error {
+	rows, err := db.QueryContext(ctx, `SELECT kind,COUNT(*) FROM trees WHERE `+where+` GROUP BY kind`, args...)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer rows.Close()
-	result := []Island{}
 	for rows.Next() {
-		var i Island
-		if err := rows.Scan(&i.ID, &i.Name, &i.Favorite, &i.Count, &i.Damaged, &i.Destroyed); err != nil {
-			return nil, err
+		var kind string
+		var count int64
+		if err := rows.Scan(&kind, &count); err != nil {
+			return err
 		}
-		result = append(result, i)
+		counts[kind] = count
 	}
-	return result, rows.Err()
+	return rows.Err()
+}
+
+func queryDiscoveries(ctx context.Context, db listReader) ([]Discovery, error) {
+	query := `SELECT kind,style,first_planted FROM discoveries ORDER BY kind,style`
+	return queryList(ctx, db, func(row scanner, d *Discovery) error {
+		return row.Scan(&d.Kind, &d.Style, &d.FirstPlanted)
+	}, query)
+}
+
+func queryIslands(ctx context.Context, db listReader, condition string, args ...any) ([]Island, error) {
+	query := `SELECT islands.id,islands.name,islands.favorite,
+COUNT(trees.id)-COALESCE(SUM(tree_condition.state='destroyed'),0),
+COALESCE(SUM(tree_condition.state='damaged'),0),COALESCE(SUM(tree_condition.state='destroyed'),0)
+FROM islands LEFT JOIN trees ON trees.island=islands.id LEFT JOIN tree_condition ON tree_condition.tree_id=trees.id ` + condition + ` GROUP BY islands.id ORDER BY islands.id`
+	return queryList(ctx, db, func(row scanner, i *Island) error {
+		return row.Scan(&i.ID, &i.Name, &i.Favorite, &i.Count, &i.Damaged, &i.Destroyed)
+	}, query, args...)
 }
 
 func (s *Store) Groups(ctx context.Context) ([]Group, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT (islands.id-1)/? AS area,COUNT(DISTINCT islands.id),
+	query := `SELECT (islands.id-1)/? AS area,COUNT(DISTINCT islands.id),
 COUNT(trees.id)-COALESCE(SUM(tree_condition.state='destroyed'),0),COALESCE(SUM(tree_condition.state='damaged'),0),COALESCE(SUM(tree_condition.state='destroyed'),0)
-FROM islands LEFT JOIN trees ON trees.island=islands.id LEFT JOIN tree_condition ON tree_condition.tree_id=trees.id GROUP BY area ORDER BY area`, GroupCapacity)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	result := []Group{}
-	for rows.Next() {
-		var g Group
-		if err := rows.Scan(&g.ID, &g.Islands, &g.Trees, &g.Damaged, &g.Destroyed); err != nil {
-			return nil, err
-		}
-		result = append(result, g)
-	}
-	return result, rows.Err()
+FROM islands LEFT JOIN trees ON trees.island=islands.id LEFT JOIN tree_condition ON tree_condition.tree_id=trees.id GROUP BY area ORDER BY area`
+	return queryList(ctx, s.db, func(row scanner, g *Group) error {
+		return row.Scan(&g.ID, &g.Islands, &g.Trees, &g.Damaged, &g.Destroyed)
+	}, query, GroupCapacity)
 }
 
 func (s *Store) Islands(ctx context.Context, group int64) ([]Island, error) {
@@ -303,37 +306,11 @@ func (s *Store) Island(ctx context.Context, id int64) (IslandView, error) {
 }
 
 func queryTrees(ctx context.Context, db listReader, where string, args ...any) ([]Tree, error) {
-	rows, err := db.QueryContext(ctx, `SELECT `+treeColumns+` FROM trees `+where+` ORDER BY id LIMIT 200`, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	trees := []Tree{}
-	for rows.Next() {
-		t, err := scanTree(rows)
-		if err != nil {
-			return nil, err
-		}
-		trees = append(trees, t)
-	}
-	return trees, rows.Err()
+	return queryList(ctx, db, scanTree, `SELECT `+treeColumns+` FROM trees `+where+` ORDER BY id LIMIT 200`, args...)
 }
 
 func queryEvents(ctx context.Context, db listReader, where string, args ...any) ([]Event, error) {
-	rows, err := db.QueryContext(ctx, `SELECT `+eventColumns+` FROM forest_events `+where+` ORDER BY rowid DESC LIMIT 20`, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	events := []Event{}
-	for rows.Next() {
-		var e Event
-		if err := scanEvent(rows, &e); err != nil {
-			return nil, err
-		}
-		events = append(events, e)
-	}
-	return events, rows.Err()
+	return queryList(ctx, db, scanEvent, `SELECT `+eventColumns+` FROM forest_events `+where+` ORDER BY rowid DESC LIMIT 20`, args...)
 }
 
 type DayView struct {
@@ -343,7 +320,7 @@ type DayView struct {
 }
 
 func (s *Store) Day(ctx context.Context, day string, after int64) (DayView, error) {
-	result := DayView{Counts: map[string]int64{"usage": 0, "focus": 0, "rest": 0}}
+	result := DayView{Counts: newTreeCounts()}
 	if _, err := time.Parse("2006-01-02", day); err != nil {
 		return result, ErrInvalid
 	}
@@ -356,20 +333,7 @@ func (s *Store) Day(ctx context.Context, day string, after int64) (DayView, erro
 	if err != nil {
 		return result, err
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT kind,COUNT(*) FROM trees WHERE day=? GROUP BY kind`, day)
-	if err != nil {
-		return result, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var kind string
-		var count int64
-		if err := rows.Scan(&kind, &count); err != nil {
-			return result, err
-		}
-		result.Counts[kind] = count
-	}
-	if err := rows.Err(); err != nil {
+	if err := readTreeCounts(ctx, tx, result.Counts, "day=?", day); err != nil {
 		return result, err
 	}
 	result.Events, err = queryEvents(ctx, tx, `WHERE day=?`, day)
@@ -392,10 +356,7 @@ func (s *Store) EditTree(ctx context.Context, id int64, edit TreeEdit) error {
 		return err
 	}
 	defer tx.Rollback()
-	t, err := scanTree(tx.QueryRowContext(ctx, `SELECT `+treeColumns+` FROM trees WHERE id=?`, id))
-	if errors.Is(err, sql.ErrNoRows) {
-		return ErrInvalid
-	}
+	t, err := readTree(ctx, tx, id)
 	if err != nil {
 		return err
 	}
@@ -406,43 +367,21 @@ func (s *Store) EditTree(ctx context.Context, id int64, edit TreeEdit) error {
 		}
 	}
 	if edit.Style != nil {
-		if *edit.Style < 0 || *edit.Style > 5 || (t.Kind != "usage" && *edit.Style > 4) {
-			return ErrInvalid
-		}
-		if *edit.Style >= 4 {
-			var itemID string
-			for _, item := range catalog {
-				if item.Category == "species" && item.Kind == t.Kind && item.Style == *edit.Style {
-					itemID = item.ID
-				}
-			}
-			var owned bool
-			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM rewards WHERE key=?)`, "ornament:"+itemID).Scan(&owned); err != nil {
-				return err
-			}
-			if itemID == "" || !owned {
-				return ErrInvalid
-			}
-		} else if t.Kind == "usage" {
-			g, err := readGrowth(ctx, tx)
-			if err != nil {
-				return err
-			}
-			if g.level < []int64{1, 5, 15, 30}[*edit.Style] {
-				return ErrInvalid
-			}
+		if err := validateTreeStyle(ctx, tx, t.Kind, *edit.Style); err != nil {
+			return err
 		}
 		t.Style = *edit.Style
 	}
 	if edit.Accessory != nil {
 		if *edit.Accessory != "" {
-			var valid, owned bool
+			var valid bool
 			for _, item := range catalog {
 				if item.ID == *edit.Accessory && item.Category == "accessory" {
 					valid = true
 				}
 			}
-			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM rewards WHERE key=?)`, "ornament:"+*edit.Accessory).Scan(&owned); err != nil {
+			owned, err := ornamentOwned(ctx, tx, *edit.Accessory)
+			if err != nil {
 				return err
 			}
 			if !valid || !owned {
@@ -475,6 +414,40 @@ func (s *Store) EditTree(ctx context.Context, id int64, edit TreeEdit) error {
 		}
 	}
 	return tx.Commit()
+}
+
+func validateTreeStyle(ctx context.Context, db growthReader, kind string, style int) error {
+	if style < 0 || style > 5 || (kind != "usage" && style > 4) {
+		return ErrInvalid
+	}
+	if style < len(usageStyleLevels) {
+		if kind != "usage" {
+			return nil
+		}
+		g, err := readGrowth(ctx, db)
+		if err != nil {
+			return err
+		}
+		if g.level < usageStyleLevels[style] {
+			return ErrInvalid
+		}
+		return nil
+	}
+
+	var id string
+	for _, item := range catalog {
+		if item.Category == "species" && item.Kind == kind && item.Style == style {
+			id = item.ID
+		}
+	}
+	owned, err := ornamentOwned(ctx, db, id)
+	if err != nil {
+		return err
+	}
+	if id == "" || !owned {
+		return ErrInvalid
+	}
+	return nil
 }
 
 type IslandEdit struct {
@@ -533,14 +506,7 @@ func (s *Store) Redeem(ctx context.Context, id string, now time.Time) error {
 	if level < item.Level || balance < item.Price {
 		return fmt.Errorf("%w：等级或成就点不足", ErrInvalid)
 	}
-	resources, err := readResources(ctx, tx)
-	if err != nil {
-		return err
-	}
-	if resources.Wood < item.Cost.Wood || resources.Seeds < item.Cost.Seeds || resources.Dew < item.Cost.Dew {
-		return fmt.Errorf("%w：材料不足", ErrInvalid)
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO forest_resources VALUES(?,?,?,?)`, key, -item.Cost.Wood, -item.Cost.Seeds, -item.Cost.Dew); err != nil {
+	if err := spendResources(ctx, tx, key, item.Cost, "材料不足"); err != nil {
 		return err
 	}
 	if err := reward(ctx, tx, key, -item.Price); err != nil {

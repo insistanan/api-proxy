@@ -159,3 +159,43 @@ export const normalizeContentSafety = (
     }
   }
 }
+
+const validateCustomRulesForSave = (rules: CustomRuleItem[]): string | null => {
+  const seenNames = new Set<string>()
+  const seenTypes = new Set<string>()
+  for (const rule of rules) {
+    if (!rule.name.trim()) return '自定义规则名不能为空'
+    if (rule.name.length > 64) return `自定义规则名 ${rule.name} 超过 64 个字符`
+    if (seenNames.has(rule.name)) return `自定义规则名 ${rule.name} 重复`
+    seenNames.add(rule.name)
+    if (!/^[A-Z0-9_]{1,16}$/.test(rule.type)) return `自定义规则 ${rule.name} 的类型前缀只能包含大写字母、数字和下划线（1-16 位）`
+    if (seenTypes.has(rule.type)) return `自定义规则类型前缀 ${rule.type} 重复`
+    seenTypes.add(rule.type)
+    if (!rule.pattern.trim()) return `自定义规则 ${rule.name} 缺少正则表达式`
+  }
+  return null
+}
+
+export function validateContentSafetyForSave(settings: ContentSafetySettings): string | null {
+  if (!settings.enabled) return null
+  const { sensitiveInfo, credential, dangerousCmd, customRules, sensitiveData } = settings
+  const gate = dangerousCmd.aiGate
+
+  for (const [group, label] of [
+    [sensitiveInfo, '个人信息保护'],
+    [credential, '凭据保护'],
+    [dangerousCmd, '危险命令检测']
+  ] as const) {
+    if (group.enabled && group.enabledRules.length === 0) return `${label}已启用，但未选择任何规则`
+  }
+  if (gate.enabled && !dangerousCmd.enabled) return '危险命令 AI 闸门依赖危险命令检测：请先启用危险命令检测'
+  if (customRules.enabled && sensitiveData.mode !== 'mask') return '自定义检测规则依赖可逆脱敏：请将敏感数据处置切换为可逆脱敏'
+  if (customRules.enabled && customRules.rules.length === 0) return '自定义检测规则已启用，但没有配置任何规则'
+
+  const customRuleError = validateCustomRulesForSave(customRules.rules)
+  if (customRuleError) return customRuleError
+  if (gate.enabled && (gate.waitSeconds < 3 || gate.waitSeconds > 120 || !Number.isInteger(gate.waitSeconds))) {
+    return '危险命令 AI 闸门等待秒数必须是 3 到 120 之间的整数'
+  }
+  return null
+}

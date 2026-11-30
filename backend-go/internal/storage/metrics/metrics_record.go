@@ -440,6 +440,14 @@ func (m *MetricsManager) cleanupHistoryLocked(metrics *KeyMetrics) {
 			}
 		}
 	}
+
+	// 3. 收缩底层大数组：截断只前移切片起点，峰值容量的数组不会被 append 复用释放。
+	// 仅在容量远大于长度时重建，避免每次清理都产生分配。
+	if cap(metrics.requestHistory) > maxRequestHistoryPerKey/2 && cap(metrics.requestHistory) > 4*len(metrics.requestHistory) {
+		shrunken := make([]RequestRecord, len(metrics.requestHistory))
+		copy(shrunken, metrics.requestHistory)
+		metrics.requestHistory = shrunken
+	}
 }
 
 // appendToHistoryKeyWithUsage 向 Key 历史记录添加请求（带 Usage 数据）

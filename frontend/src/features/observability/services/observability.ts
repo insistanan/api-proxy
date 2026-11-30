@@ -28,17 +28,28 @@ import type {
   SystemLogsResponse
 } from '@/types'
 
+function logSearch<T extends object>(params: T, fields: readonly (keyof T & string)[], initial?: Record<string, string>): URLSearchParams {
+  const search = new URLSearchParams(initial)
+  for (const field of fields) {
+    const value = params[field]
+    if (value) search.set(field, String(value))
+  }
+  return search
+}
+
+function querySuffix(search: URLSearchParams): string {
+  const query = search.toString()
+  return query ? `?${query}` : ''
+}
+
+const blockedLogFields = ['apiType', 'blockType', 'category', 'activeOnly', 'from', 'to', 'page'] as const
+
 export const observabilityApi = {
   async getLogStorageStatus(): Promise<LogStorageStatus> {
     return apiRequest('/logs/storage')
   },
   async getLogCalls(params: LogCallFilters & { cursor?: string; limit?: number } = {}): Promise<LogCallsResponse> {
-    const search = new URLSearchParams()
-    for (const key of ['type', 'q', 'status', 'from', 'to', 'cursor'] as const) {
-      const value = params[key]
-      if (value) search.set(key, value)
-    }
-    if (params.limit) search.set('limit', String(params.limit))
+    const search = logSearch(params, ['type', 'q', 'status', 'from', 'to', 'cursor', 'limit'])
     return apiRequest(`/log-calls?${search}`)
   },
 
@@ -47,37 +58,26 @@ export const observabilityApi = {
   },
 
   async getRequestLogs(params: RequestLogQueryParams = {}): Promise<RequestLogsResponse> {
-    const search = new URLSearchParams()
-    for (const key of ['type', 'from', 'to', 'q', 'channel', 'model', 'status', 'errorType', 'upstream', 'keyMask', 'requestId', 'sort', 'order'] as const) {
-      const value = params[key]
-      if (value) search.set(key, value)
-    }
-    if (params.limit) search.set('limit', String(params.limit))
-    if (params.page) search.set('page', String(params.page))
-    if (params.pageSize) search.set('pageSize', String(params.pageSize))
+    const search = logSearch(params, [
+      'type', 'from', 'to', 'q', 'channel', 'model', 'status', 'errorType', 'upstream', 'keyMask', 'requestId',
+      'sort', 'order', 'limit', 'page', 'pageSize'
+    ])
     if (params.retried !== undefined) search.set('retried', String(params.retried))
     if (params.stream !== undefined) search.set('stream', String(params.stream))
-    const query = search.toString()
-    return apiRequest(`/request-logs${query ? `?${query}` : ''}`)
+    return apiRequest(`/request-logs${querySuffix(search)}`)
   },
 
   async getRequestStats(params: RequestStatsParams = {}, signal?: AbortSignal): Promise<RequestStatsResponse> {
-    const search = new URLSearchParams()
-    for (const key of ['duration', 'from', 'to', 'interval', 'type', 'channel', 'model', 'status', 'errorType', 'upstream', 'keyMask', 'dimensionSort', 'q'] as const) {
-      const value = params[key]
-      if (value) search.set(key, value)
-    }
+    const search = logSearch(params, [
+      'duration', 'from', 'to', 'interval', 'type', 'channel', 'model', 'status', 'errorType', 'upstream', 'keyMask', 'dimensionSort', 'q'
+    ])
     if (params.compare !== undefined) search.set('compare', String(params.compare))
-    const query = search.toString()
-    return apiRequest(`/request-stats${query ? `?${query}` : ''}`, { signal })
+    return apiRequest(`/request-stats${querySuffix(search)}`, { signal })
   },
 
   async getSystemLogs(params: { type?: LogAPIType | ''; limit?: number } = {}): Promise<SystemLogsResponse> {
-    const search = new URLSearchParams()
-    if (params.type) search.set('type', params.type)
-    if (params.limit) search.set('limit', String(params.limit))
-    const query = search.toString()
-    return apiRequest(`/system-logs${query ? `?${query}` : ''}`)
+    const search = logSearch(params, ['type', 'limit'])
+    return apiRequest(`/system-logs${querySuffix(search)}`)
   },
 
   async getSystemLog(requestId: string): Promise<SystemLogDetail> {
@@ -85,22 +85,12 @@ export const observabilityApi = {
   },
 
   async getLogConversations(params: { type?: LogAPIType | ''; cursor?: string; limit?: number; q?: string; status?: string; from?: string; to?: string } = {}): Promise<LogConversationsResponse> {
-    const search = new URLSearchParams()
-    if (params.type) search.set('type', params.type)
-    if (params.cursor) search.set('cursor', params.cursor)
-    if (params.q) search.set('q', params.q)
-    if (params.status) search.set('status', params.status)
-    if (params.from) search.set('from', params.from)
-    if (params.to) search.set('to', params.to)
-    if (params.limit) search.set('limit', String(params.limit))
+    const search = logSearch(params, ['type', 'cursor', 'q', 'status', 'from', 'to', 'limit'])
     return apiRequest(`/log-conversations?${search}`)
   },
 
   async getLogConversationRequests(params: { key: string; before?: string; anchor?: string; limit?: number }): Promise<LogConversationRequestsResponse> {
-    const search = new URLSearchParams({ key: params.key })
-    if (params.before) search.set('before', params.before)
-    if (params.anchor) search.set('anchor', params.anchor)
-    if (params.limit) search.set('limit', String(params.limit))
+    const search = logSearch(params, ['before', 'anchor', 'limit'], { key: params.key })
     return apiRequest(`/log-conversation-requests?${search}`)
   },
 
@@ -109,41 +99,20 @@ export const observabilityApi = {
   },
 
   async getRuntimeLogs(params: { q?: string; before?: string } = {}): Promise<RuntimeLogsResponse> {
-    const search = new URLSearchParams()
-    if (params.q) search.set('q', params.q)
-    if (params.before) search.set('before', params.before)
+    const search = logSearch(params, ['q', 'before'])
     return apiRequest(`/runtime-logs?${search}`)
   },
 
   async getBlockedLogs(params: BlockedLogFilters = {}): Promise<BlockedLogsResponse> {
-    const search = new URLSearchParams()
-    if (params.apiType) search.set('apiType', params.apiType)
-    if (params.blockType) search.set('blockType', params.blockType)
-    if (params.category) search.set('category', params.category)
-    if (params.activeOnly) search.set('activeOnly', 'true')
-    if (params.from) search.set('from', params.from)
-    if (params.to) search.set('to', params.to)
-    if (params.page) search.set('page', String(params.page))
-    if (params.pageSize) search.set('pageSize', String(params.pageSize))
-    if (params.groupBy) search.set('groupBy', params.groupBy)
-    if (params.groupKey) search.set('groupKey', params.groupKey)
-    const query = search.toString()
-    return apiRequest(`/blocked-logs${query ? `?${query}` : ''}`)
+    const search = logSearch(params, [...blockedLogFields, 'pageSize', 'groupBy', 'groupKey'])
+    return apiRequest(`/blocked-logs${querySuffix(search)}`)
   },
 
   async getBlockedLogGroupEntries(params: BlockedLogFilters): Promise<BlockedLogGroupEntriesResponse> {
-    const search = new URLSearchParams()
-    if (params.apiType) search.set('apiType', params.apiType)
-    if (params.blockType) search.set('blockType', params.blockType)
-    if (params.category) search.set('category', params.category)
-    if (params.activeOnly) search.set('activeOnly', 'true')
-    if (params.from) search.set('from', params.from)
-    if (params.to) search.set('to', params.to)
-    if (params.page) search.set('page', String(params.page))
+    const search = logSearch(params, blockedLogFields)
     search.set('pageSize', String(params.pageSize ?? 50))
     search.set('groupKey', params.groupKey ?? '')
-    const query = search.toString()
-    return apiRequest(`/blocked-logs?${query}`)
+    return apiRequest(`/blocked-logs?${search}`)
   },
 
   async getBlockedLog(id: number): Promise<BlockedLogEntry> {
@@ -167,15 +136,9 @@ export const observabilityApi = {
   },
 
   async getConversations(params?: { q?: string; kind?: ConversationKind; page?: number; pageSize?: number; status?: 'all' | 'active' | 'idle'; order?: 'created' | 'status' }): Promise<ConversationsResponse> {
-    const search = new URLSearchParams()
-    if (params?.q) search.set('q', params.q)
-    if (params?.kind) search.set('kind', params.kind)
-    if (params?.page) search.set('page', String(params.page))
-    if (params?.pageSize) search.set('pageSize', String(params.pageSize))
-    if (params?.status) search.set('status', params.status)
-    if (params?.order) search.set('order', params.order)
-    const suffix = search.toString() ? `?${search.toString()}` : ''
-    return apiRequest(`/conversations${suffix}`)
+    if (!params) return apiRequest('/conversations')
+    const search = logSearch(params, ['q', 'kind', 'page', 'pageSize', 'status', 'order'])
+    return apiRequest(`/conversations${querySuffix(search)}`)
   },
 
   async getConversation(id: string): Promise<ConversationEntry> {

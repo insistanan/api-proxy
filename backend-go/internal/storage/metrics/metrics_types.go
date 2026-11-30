@@ -7,8 +7,9 @@ import (
 
 const (
 	// maxRequestHistoryPerKey 每个 Key 在内存中保留的最大请求记录数
-	// 超过此限制时，自动截断最早的记录，防止高频调用导致 OOM
-	maxRequestHistoryPerKey = 100000
+	// 超过此限制时，自动截断最早的记录，防止高频调用导致 OOM。
+	// 每条记录约 90 字节，5 千条已远超图表聚合（最多 24h 分桶）所需粒度。
+	maxRequestHistoryPerKey = 5000
 )
 
 type RequestRecord struct {

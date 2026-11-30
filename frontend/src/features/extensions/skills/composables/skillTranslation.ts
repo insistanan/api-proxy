@@ -93,13 +93,8 @@ export function createSkillTranslation(channels: TranslationCatalog, catalog: Sk
       return
     }
     if (!state.channel || !channels.translationChannelByKey(state.channel)) {
-      const recommendation = channels.recommendedTranslation.value
-      const fallbackChannel =
-        channels.translationChannels.value.find(item => item.channel.defaultModel?.trim()) ??
-        channels.translationChannels.value[0]
-      const defaultChannel = recommendation?.target ?? fallbackChannel
-      state.channel = defaultChannel?.key ?? null
-      state.model = recommendation?.row.model ?? ''
+      state.channel = channels.defaultChannelKey.value
+      state.model = channels.recommendedTranslation.value?.row.model ?? ''
       state.modelOptions = []
     }
     const modelLoad =
@@ -220,10 +215,12 @@ export function createSkillTranslation(channels: TranslationCatalog, catalog: Sk
     }
   }
 
+  const canTranslate = (skill: ManagedSkill | null): skill is ManagedSkill =>
+    !!skill?.valid && !skill.hasTranslation && !batchStarting.value && !batchRunning.value && !translationInProgress.value
+
   const translateSkill = async () => {
     const skill = catalog.selectedSkill.value
-    if (!skill?.valid || skill.hasTranslation || batchStarting.value || batchRunning.value || translationInProgress.value)
-      return
+    if (!canTranslate(skill)) return
     try {
       await performTranslation(skill)
       return true
@@ -233,8 +230,7 @@ export function createSkillTranslation(channels: TranslationCatalog, catalog: Sk
     }
   }
   const translateSkillFromList = (skill: ManagedSkill) => {
-    if (!skill.valid || skill.hasTranslation || batchStarting.value || batchRunning.value || translationInProgress.value)
-      return
+    if (!canTranslate(skill)) return
     return openSkill(skill, true)
   }
 

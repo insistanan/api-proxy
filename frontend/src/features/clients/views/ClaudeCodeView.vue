@@ -126,7 +126,7 @@ import ToolInstallBanner from '@/features/clients/components/ToolInstallBanner.v
 import { api, type ClaudeCodeModelDefault, type ClaudeCodeSettings } from '@/api'
 import { buildClaudeCodeModelDefaults } from '@/features/clients/utils/proxyModelImport'
 import { fetchProxyBaseUrl } from '@/features/clients/composables/useProxyProtocolPick'
-import { filterProxyModelsByKind } from '@/features/clients/utils/proxyModelImport'
+import { fetchProxyModelIds } from '@/features/clients/services/client-config'
 import { useAuthStore } from '@/shared/stores/auth'
 import { useToast } from '@/shared/composables/useToast'
 
@@ -211,12 +211,7 @@ const importModelDefaultsFromProxy = async () => {
   if (editorBusy.value || reloadRequired.value) return
   importing.value = true
   try {
-    const response = await api.getProxyModels('messages')
-    const modelIds = filterProxyModelsByKind(response.data, 'messages')
-    if (modelIds.length === 0) {
-      showToast('本代理 messages 协议分组下暂无模型，请先在渠道管理中配置分组', 'error')
-      return
-    }
+    const modelIds = await fetchProxyModelIds('messages')
     // 导入时不自动追加 [1m]；1M 支持由用户在每行单独勾选，保留各 family 原有 supports1M 状态
     const imported = buildClaudeCodeModelDefaults(modelIds, false)
     if (imported.length === 0) {

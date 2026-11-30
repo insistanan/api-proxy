@@ -1,15 +1,13 @@
-import { ApiError, apiErrorText } from '@/shared/services/http'
-// gateway 设置的草稿与操作编排；草稿仅供本设置页使用，保存以服务端响应回填。
+import { apiErrorText } from '@/shared/services/http'
 import { computed, ref, type Ref } from 'vue'
 import { api } from '@/api'
 import type { GatewaySettings } from '@/types'
 import type { SettingsNotice as Notice } from '@/features/settings/composables/types'
-import { reportSettingsSaveError } from '@/features/settings/composables/reportSettingsSaveError'
+import { reportSettingsSaveError, requireSavedSection } from '@/features/settings/composables/reportSettingsSaveError'
 import { useLogsStore } from '@/features/observability'
 
 export function useGatewaySettings(saving: Ref<boolean>, reloadRequired: Ref<boolean>) {
   const logs = useLogsStore()
-  // ===== 请求、日志与存储策略 =====
   const gatewayFormRef = ref()
   const gateway = ref<GatewaySettings | null>(null)
   const savedGateway = ref('')
@@ -33,6 +31,11 @@ export function useGatewaySettings(saving: Ref<boolean>, reloadRequired: Ref<boo
   const nonEmptyHeaderRule = (value: string) => !!value.trim() && !value.includes('\r') && !value.includes('\n') && !value.includes('\0') || '不能为空或包含控制字符'
   const logBudgetRule = (value: unknown) => value !== '' && value !== null && (Number(value) === 0 || integerRangeRule(64, 1048576)(value) === true) || '请输入 0 或 64 至 1048576 之间的整数'
 
+  function applySaved(saved: GatewaySettings) {
+    gateway.value = saved
+    savedGateway.value = JSON.stringify(saved)
+  }
+
   const saveGatewaySettings = async () => {
     if (saving.value || reloadRequired.value) return
     const current = gateway.value
@@ -49,9 +52,7 @@ export function useGatewaySettings(saving: Ref<boolean>, reloadRequired: Ref<boo
         return
       }
       const settings = await api.updateSettings({ gateway: { ...current } })
-      if (!settings.gateway) throw new ApiError('服务端未返回请求与日志设置', 200, undefined, 'INVALID_RESPONSE', true)
-      gateway.value = settings.gateway
-      savedGateway.value = JSON.stringify(settings.gateway)
+      applySaved(requireSavedSection(settings.gateway, '请求与日志'))
       gatewayNotice.value = { type: 'success', message: '设置已保存；日志路径和指标持久化开关在重启后生效' }
       void logs.loadStorageStatus().catch(error => { gatewayNotice.value = { type: 'warning', message: '设置已保存，但日志状态刷新失败：' + apiErrorText(error) } })
     } catch (error) {
@@ -62,6 +63,7 @@ export function useGatewaySettings(saving: Ref<boolean>, reloadRequired: Ref<boo
   }
 
   return {
+    applySaved,
     gatewayFormRef,
     gateway,
     savedGateway,

@@ -3,34 +3,25 @@ package config
 
 import (
 	"fmt"
-	"insistanan/api-proxy/internal/protocol/codec"
 	"log"
+	"slices"
 	"strings"
 
 	"insistanan/api-proxy/internal/infra/utils"
+	"insistanan/api-proxy/internal/protocol/codec"
 )
 
 // applyAPIKeysUpdate 更新密钥与历史记录；用户暂停状态只由显式状态命令恢复。
 func applyAPIKeysUpdate(upstream *UpstreamConfig, index int, newAPIKeys []string, label string) bool {
-	shouldResetMetrics := false
 	newKeys := make(map[string]bool)
 	for _, key := range newAPIKeys {
 		newKeys[key] = true
 	}
 
 	for _, key := range upstream.APIKeys {
-		if !newKeys[key] {
-			alreadyInHistory := false
-			for _, hk := range upstream.HistoricalAPIKeys {
-				if hk == key {
-					alreadyInHistory = true
-					break
-				}
-			}
-			if !alreadyInHistory {
-				upstream.HistoricalAPIKeys = append(upstream.HistoricalAPIKeys, key)
-				log.Printf("[Config-Upstream] %s渠道 [%d] %s: Key %s 已移入历史列表", label, index, upstream.Name, codec.MaskAPIKey(key))
-			}
+		if !newKeys[key] && !slices.Contains(upstream.HistoricalAPIKeys, key) {
+			upstream.HistoricalAPIKeys = append(upstream.HistoricalAPIKeys, key)
+			log.Printf("[Config-Upstream] %s渠道 [%d] %s: Key %s 已移入历史列表", label, index, upstream.Name, codec.MaskAPIKey(key))
 		}
 	}
 
@@ -44,9 +35,7 @@ func applyAPIKeysUpdate(upstream *UpstreamConfig, index int, newAPIKeys []string
 	}
 	upstream.HistoricalAPIKeys = newHistoricalKeys
 
-	if len(upstream.APIKeys) == 1 && len(newAPIKeys) == 1 && upstream.APIKeys[0] != newAPIKeys[0] {
-		shouldResetMetrics = true
-	}
+	shouldResetMetrics := len(upstream.APIKeys) == 1 && len(newAPIKeys) == 1 && upstream.APIKeys[0] != newAPIKeys[0]
 	upstream.APIKeys = utils.DedupeStrings(newAPIKeys)
 	return shouldResetMetrics
 }
@@ -87,10 +76,8 @@ func addAPIKeyOp(upstreams []UpstreamConfig, index int, apiKey string, label str
 	if index < 0 || index >= len(upstreams) {
 		return fmt.Errorf("%w: 上游索引 %d", ErrChannelNotFound, index)
 	}
-	for _, key := range upstreams[index].APIKeys {
-		if key == apiKey {
-			return &ConfigError{Message: "API密钥已存在"}
-		}
+	if slices.Contains(upstreams[index].APIKeys, apiKey) {
+		return &ConfigError{Message: "API密钥已存在"}
 	}
 	upstreams[index].APIKeys = append(upstreams[index].APIKeys, apiKey)
 
@@ -114,26 +101,13 @@ func removeAPIKeyOp(upstreams []UpstreamConfig, index int, apiKey string, label 
 		return fmt.Errorf("%w: 上游索引 %d", ErrChannelNotFound, index)
 	}
 	keys := upstreams[index].APIKeys
-	found := false
-	for i, key := range keys {
-		if key == apiKey {
-			upstreams[index].APIKeys = append(keys[:i], keys[i+1:]...)
-			found = true
-			break
-		}
-	}
-	if !found {
+	i := slices.Index(keys, apiKey)
+	if i < 0 {
 		return &ConfigError{Message: "API密钥不存在"}
 	}
+	upstreams[index].APIKeys = append(keys[:i], keys[i+1:]...)
 
-	alreadyInHistory := false
-	for _, hk := range upstreams[index].HistoricalAPIKeys {
-		if hk == apiKey {
-			alreadyInHistory = true
-			break
-		}
-	}
-	if !alreadyInHistory {
+	if !slices.Contains(upstreams[index].HistoricalAPIKeys, apiKey) {
 		upstreams[index].HistoricalAPIKeys = append(upstreams[index].HistoricalAPIKeys, apiKey)
 		log.Printf("[%s-Key] 上游 [%d] %s: Key %s 已移入历史列表", label, index, upstreams[index].Name, codec.MaskAPIKey(apiKey))
 	}
@@ -148,13 +122,7 @@ func moveKeyToTopOp(upstreams []UpstreamConfig, upstreamIndex int, apiKey string
 		return fmt.Errorf("%w: 上游索引 %d", ErrChannelNotFound, upstreamIndex)
 	}
 	upstream := &upstreams[upstreamIndex]
-	index := -1
-	for i, key := range upstream.APIKeys {
-		if key == apiKey {
-			index = i
-			break
-		}
-	}
+	index := slices.Index(upstream.APIKeys, apiKey)
 	if index < 0 {
 		return proxyConfigErrorf("API密钥不存在")
 	}
@@ -171,13 +139,7 @@ func moveKeyToBottomOp(upstreams []UpstreamConfig, upstreamIndex int, apiKey str
 		return fmt.Errorf("%w: 上游索引 %d", ErrChannelNotFound, upstreamIndex)
 	}
 	upstream := &upstreams[upstreamIndex]
-	index := -1
-	for i, key := range upstream.APIKeys {
-		if key == apiKey {
-			index = i
-			break
-		}
-	}
+	index := slices.Index(upstream.APIKeys, apiKey)
 	if index < 0 {
 		return proxyConfigErrorf("API密钥不存在")
 	}

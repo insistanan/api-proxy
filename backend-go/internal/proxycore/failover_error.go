@@ -35,108 +35,65 @@ func mergeFailoverFailure(previous *FailoverError, previousError error, current 
 	return previous, previousError
 }
 
-// HandleAllChannelsFailed 处理所有渠道都失败的情况
-// fuzzyMode: 是否启用模糊模式（返回通用错误）
-// lastFailoverError: 最后一个故障转移错误
-// lastError: 最后一个错误
-// apiType: API 类型（用于错误消息）
-func HandleAllChannelsFailed(c *gin.Context, fuzzyMode bool, lastFailoverError *FailoverError, lastError error, apiType string) {
-	if types.IsUnsupportedProtocol(lastError) {
-		c.JSON(400, gin.H{"error": gin.H{"message": lastError.Error(), "type": "unsupported_protocol", "code": "unsupported_protocol"}})
+// HandleAllChannelsFailed 在没有上游状态时返回渠道不可用（503）。
+func HandleAllChannelsFailed(c *gin.Context, fuzzyMode bool, failure *FailoverError, lastError error, apiType string) {
+	if writeFailoverError(c, fuzzyMode, failure, lastError, 503) {
 		return
 	}
-	if isLocalAdmissionError(lastError) {
-		localAdmissionResult(c, lastError, false)
-		return
+	details := "所有渠道都不可用"
+	if lastError != nil {
+		details = lastError.Error()
 	}
-	// Fuzzy 模式下返回通用错误，不透传上游详情
-	if fuzzyMode {
-		c.JSON(503, gin.H{
-			"type": "error",
-			"error": gin.H{
-				"type":    "service_unavailable",
-				"message": "All upstream channels are currently unavailable",
-			},
-		})
-		return
-	}
-
-	// 非 Fuzzy 模式：透传最后一个错误的详情
-	if lastFailoverError != nil {
-		status := lastFailoverError.Status
-		if status == 0 {
-			status = 503
-		}
-		body, err := pipeline.RestoreAttachedResponseBody(c, lastFailoverError.Body)
-		if err != nil {
-			c.JSON(500, gin.H{"error": "敏感信息还原失败", "code": "CONTENT_SAFETY_HOOK_ERROR"})
-			return
-		}
-		var errBody map[string]interface{}
-		if err := json.Unmarshal(body, &errBody); err == nil {
-			c.JSON(status, errBody)
-		} else {
-			c.JSON(status, gin.H{"error": string(body)})
-		}
-	} else {
-		errMsg := "所有渠道都不可用"
-		if lastError != nil {
-			errMsg = lastError.Error()
-		}
-		c.JSON(503, gin.H{
-			"error":   "所有" + apiType + "渠道都不可用",
-			"details": errMsg,
-		})
-	}
+	c.JSON(503, gin.H{"error": "所有" + apiType + "渠道都不可用", "details": details})
 }
 
-// HandleAllKeysFailed 处理所有密钥都失败的情况（单渠道模式）
-func HandleAllKeysFailed(c *gin.Context, fuzzyMode bool, lastFailoverError *FailoverError, lastError error, apiType string) {
+// HandleAllKeysFailed 在没有上游状态时保留单渠道的密钥错误（500）。
+func HandleAllKeysFailed(c *gin.Context, fuzzyMode bool, failure *FailoverError, lastError error, apiType string) {
+	if writeFailoverError(c, fuzzyMode, failure, lastError, 500) {
+		return
+	}
+	details := "未知错误"
+	if lastError != nil {
+		details = lastError.Error()
+	}
+	c.JSON(500, gin.H{"error": "所有上游" + apiType + "API密钥都不可用", "details": details})
+}
+
+// 没有可交付的具体错误时，由调用方补上渠道或密钥的终态说明。
+func writeFailoverError(c *gin.Context, fuzzyMode bool, failure *FailoverError, lastError error, defaultStatus int) bool {
 	if types.IsUnsupportedProtocol(lastError) {
 		c.JSON(400, gin.H{"error": gin.H{"message": lastError.Error(), "type": "unsupported_protocol", "code": "unsupported_protocol"}})
-		return
+		return true
 	}
 	if isLocalAdmissionError(lastError) {
 		localAdmissionResult(c, lastError, false)
-		return
+		return true
 	}
-	// Fuzzy 模式下返回通用错误
 	if fuzzyMode {
 		c.JSON(503, gin.H{
-			"type": "error",
-			"error": gin.H{
-				"type":    "service_unavailable",
-				"message": "All upstream channels are currently unavailable",
-			},
+			"type":  "error",
+			"error": gin.H{"type": "service_unavailable", "message": "All upstream channels are currently unavailable"},
 		})
-		return
+		return true
+	}
+	if failure == nil {
+		return false
 	}
 
-	// 非 Fuzzy 模式：透传最后一个错误的详情
-	if lastFailoverError != nil {
-		status := lastFailoverError.Status
-		if status == 0 {
-			status = 500
-		}
-		body, err := pipeline.RestoreAttachedResponseBody(c, lastFailoverError.Body)
-		if err != nil {
-			c.JSON(500, gin.H{"error": "敏感信息还原失败", "code": "CONTENT_SAFETY_HOOK_ERROR"})
-			return
-		}
-		var errBody map[string]interface{}
-		if err := json.Unmarshal(body, &errBody); err == nil {
-			c.JSON(status, errBody)
-		} else {
-			c.JSON(status, gin.H{"error": string(body)})
-		}
-	} else {
-		errMsg := "未知错误"
-		if lastError != nil {
-			errMsg = lastError.Error()
-		}
-		c.JSON(500, gin.H{
-			"error":   "所有上游" + apiType + "API密钥都不可用",
-			"details": errMsg,
-		})
+	status := failure.Status
+	if status == 0 {
+		status = defaultStatus
 	}
+	body, err := pipeline.RestoreAttachedResponseBody(c, failure.Body)
+	if err != nil {
+		c.JSON(500, gin.H{"error": "敏感信息还原失败", "code": "CONTENT_SAFETY_HOOK_ERROR"})
+		return true
+	}
+	var upstreamError map[string]any
+	if err := json.Unmarshal(body, &upstreamError); err != nil {
+		c.JSON(status, gin.H{"error": string(body)})
+		return true
+	}
+	c.JSON(status, upstreamError)
+	return true
 }

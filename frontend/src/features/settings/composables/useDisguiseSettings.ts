@@ -1,20 +1,18 @@
 import { ApiError, apiErrorText } from '@/shared/services/http'
-// disguise 设置的草稿与操作编排；草稿仅供本设置页使用，保存以服务端响应回填。
-import { computed, onUnmounted, ref, watch, type Ref } from 'vue'
+import { computed, onUnmounted, reactive, ref, toRefs, watch, type Ref } from 'vue'
 import { api } from '@/api'
 import { usePreferencesStore } from '@/shared/stores/preferences'
-import type { ClientDisguiseStatus } from '@/types'
+import type { ClientDisguiseStatus, DisguiseSettings } from '@/types'
 import type { SettingsNotice as Notice, SettingsSection } from '@/features/settings/composables/types'
-import { reportSettingsSaveError } from '@/features/settings/composables/reportSettingsSaveError'
+import { reportSettingsSaveError, requireSavedSection } from '@/features/settings/composables/reportSettingsSaveError'
 import { formatDateTime } from '@/shared/utils/datetime'
 
 export function useDisguiseSettings(saving: Ref<boolean>, reloadRequired: Ref<boolean>, activeSection: Ref<SettingsSection>) {
   // 全局伪装开关与渠道页顶部快捷开关共用同一 Pinia 状态，任一处切换后另一处即时同步。
   const preferencesStore = usePreferencesStore()
-  // ===== 客户端伪装设置 =====
   const disguiseFormRef = ref()
-  const disguiseClaudeVersion = ref('')
-  const disguiseCodexVersion = ref('')
+  const versions = reactive({ claudeCodeVersion: '', codexVersion: '' })
+  const { claudeCodeVersion: disguiseClaudeVersion, codexVersion: disguiseCodexVersion } = toRefs(versions)
   const disguiseAutoUpdate = ref(true)
   const savedDisguiseClaudeVersion = ref('')
   const savedDisguiseCodexVersion = ref('')
@@ -118,6 +116,15 @@ export function useDisguiseSettings(saving: Ref<boolean>, reloadRequired: Ref<bo
     if (disguisePollTimer) clearInterval(disguisePollTimer)
   })
 
+  function applySaved(saved: DisguiseSettings) {
+    savedDisguiseClaudeVersion.value = saved.claudeCodeVersion
+    savedDisguiseCodexVersion.value = saved.codexVersion
+    savedDisguiseAutoUpdate.value = saved.autoUpdateFromRegistry
+    disguiseClaudeVersion.value = saved.claudeCodeVersion
+    disguiseCodexVersion.value = saved.codexVersion
+    disguiseAutoUpdate.value = saved.autoUpdateFromRegistry
+  }
+
   const saveDisguiseSettings = async () => {
     if (saving.value || reloadRequired.value) return
     disguiseNotice.value = null
@@ -132,14 +139,7 @@ export function useDisguiseSettings(saving: Ref<boolean>, reloadRequired: Ref<bo
           autoUpdateFromRegistry: disguiseAutoUpdate.value
         }
       })
-      if (!settings.disguise) throw new ApiError('服务端未返回伪装设置', 200, undefined, 'INVALID_RESPONSE', true)
-      const saved = settings.disguise
-      savedDisguiseClaudeVersion.value = saved.claudeCodeVersion
-      savedDisguiseCodexVersion.value = saved.codexVersion
-      savedDisguiseAutoUpdate.value = saved.autoUpdateFromRegistry
-      disguiseClaudeVersion.value = savedDisguiseClaudeVersion.value
-      disguiseCodexVersion.value = savedDisguiseCodexVersion.value
-      disguiseAutoUpdate.value = savedDisguiseAutoUpdate.value
+      applySaved(requireSavedSection(settings.disguise, '伪装'))
       disguiseNotice.value = { type: 'success', message: '客户端伪装设置已保存' }
       await loadDisguiseStatus()
     } catch (error) {
@@ -150,6 +150,8 @@ export function useDisguiseSettings(saving: Ref<boolean>, reloadRequired: Ref<bo
   }
 
   return {
+    applySaved,
+    versions,
     disguiseFormRef,
     disguiseClaudeVersion,
     disguiseCodexVersion,

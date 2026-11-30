@@ -136,6 +136,23 @@ describe('日志状态与会话缓存', () => {
     }
   })
 
+  it('强制刷新只替换原详情，超出总预算时先淘汰更早写入的请求', async () => {
+    const store = freshStore()
+    const body = 'x'.repeat(3 * 1024 * 1024)
+    const fetch = vi.spyOn(api, 'getSystemLog').mockImplementation(async id => ({
+      ...detail(id), trafficLogs: [{ requestId: id, timestamp: '', phase: 'client_request', body }]
+    }))
+    await store.loadDetail('one')
+    await store.loadDetail('two')
+    await store.loadDetail('one', undefined, true)
+    expect(Object.keys(store.details).sort()).toEqual(['one', 'two'])
+
+    await store.loadDetail('three')
+    expect(Object.keys(store.details).sort()).toEqual(['one', 'three'])
+    await store.loadDetail('one')
+    expect(fetch).toHaveBeenCalledTimes(4)
+  })
+
   it('合并验证筛选竞态、删除清理、会话更新和旧请求定位', async () => {
     {
       let resolve!: (_page: { conversations: []; total: number }) => void

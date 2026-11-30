@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"time"
 )
 
@@ -17,6 +18,19 @@ func readResources(ctx context.Context, db growthReader) (Resources, error) {
 	var r Resources
 	err := db.QueryRowContext(ctx, `SELECT COALESCE(SUM(wood),0),COALESCE(SUM(seeds),0),COALESCE(SUM(dew),0) FROM forest_resources`).Scan(&r.Wood, &r.Seeds, &r.Dew)
 	return r, err
+}
+
+// 兑换和照料都须足额扣除；库存不足时不登记流水。
+func spendResources(ctx context.Context, tx *sql.Tx, key string, cost Resources, shortage string) error {
+	available, err := readResources(ctx, tx)
+	if err != nil {
+		return err
+	}
+	if available.Wood < cost.Wood || available.Seeds < cost.Seeds || available.Dew < cost.Dew {
+		return fmt.Errorf("%w：%s", ErrInvalid, shortage)
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO forest_resources VALUES(?,?,?,?)`, key, -cost.Wood, -cost.Seeds, -cost.Dew)
+	return err
 }
 
 type Achievement struct {
@@ -191,7 +205,12 @@ func (s *Store) Event(ctx context.Context, id string) (Event, error) {
 }
 
 func (s *Store) Tree(ctx context.Context, id int64) (Tree, error) {
-	t, err := scanTree(s.db.QueryRowContext(ctx, `SELECT `+treeColumns+` FROM trees WHERE id=?`, id))
+	return readTree(ctx, s.db, id)
+}
+
+func readTree(ctx context.Context, db growthReader, id int64) (Tree, error) {
+	var t Tree
+	err := scanTree(db.QueryRowContext(ctx, `SELECT `+treeColumns+` FROM trees WHERE id=?`, id), &t)
 	if errors.Is(err, sql.ErrNoRows) {
 		return t, ErrInvalid
 	}

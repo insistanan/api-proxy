@@ -124,74 +124,52 @@ func initRequestIndex(db *sql.DB) error {
 	if err := db.QueryRow(`SELECT COALESCE((SELECT MAX(id) FROM traffic_logs), 0), COALESCE((SELECT MAX(id) FROM request_logs), 0)`).Scan(&trafficEnd, &requestEnd); err != nil {
 		return fmt.Errorf("读取日志索引回填边界失败: %w", err)
 	}
-	lastKey := ""
-	for {
-		rows, err := db.Query(`SELECT request_id FROM (
+	if err := backfillIndexPages(db, "读取待回填日志失败", `SELECT request_id FROM (
 			SELECT request_id FROM traffic_logs WHERE id > ? AND id <= ?
 			UNION SELECT request_id FROM request_logs WHERE id > ? AND id <= ?
 		) WHERE request_id != '' AND request_id > ? ORDER BY request_id LIMIT 256`,
-			trafficAfter, trafficEnd, requestAfter, requestEnd, lastKey)
-		if err != nil {
-			return fmt.Errorf("读取待回填日志失败: %w", err)
-		}
-		ids := make([]string, 0, 256)
-		for rows.Next() {
-			var id string
-			if err := rows.Scan(&id); err != nil {
-				rows.Close()
-				return err
-			}
-			ids = append(ids, id)
-		}
-		err = rows.Err()
-		rows.Close()
-		if err != nil {
-			return err
-		}
-		if len(ids) == 0 {
-			break
-		}
-		if err := backfillRequestIndex(db, ids); err != nil {
-			return err
-		}
-		lastKey = ids[len(ids)-1]
+		trafficAfter, trafficEnd, requestAfter, requestEnd); err != nil {
+		return err
 	}
 	if _, err := db.Exec(`UPDATE log_index_state SET traffic_id = ?, request_id = ? WHERE singleton = 1`, trafficEnd, requestEnd); err != nil {
 		return fmt.Errorf("保存日志索引回填进度失败: %w", err)
 	}
 	// 旧索引曾跳过只有尝试指标的请求；分批补齐，不改写正文或已存在的摘要。
-	lastKey = ""
-	for {
-		rows, err := db.Query(`SELECT DISTINCT r.request_id FROM request_logs r
+	return backfillIndexPages(db, "读取缺失的调用索引失败", `SELECT DISTINCT r.request_id FROM request_logs r
 			WHERE r.request_id != '' AND r.request_id > ?
 			AND NOT EXISTS (SELECT 1 FROM log_request_index i WHERE i.request_id = r.request_id)
-			ORDER BY r.request_id LIMIT 256`, lastKey)
+			ORDER BY r.request_id LIMIT 256`)
+}
+
+// 两轮回填各自从首个 ID 开始；读完并关闭本页游标后才开启写事务。
+func backfillIndexPages(db *sql.DB, readError, query string, args ...any) error {
+	for lastKey := ""; ; {
+		rows, err := db.Query(query, append(args, lastKey)...)
 		if err != nil {
-			return fmt.Errorf("读取缺失的调用索引失败: %w", err)
+			return fmt.Errorf("%s: %w", readError, err)
 		}
-		ids := make([]string, 0, 256)
-		for rows.Next() {
-			var id string
-			if err := rows.Scan(&id); err != nil {
-				rows.Close()
-				return err
-			}
-			ids = append(ids, id)
-		}
-		err = rows.Err()
-		rows.Close()
-		if err != nil {
+		ids, err := readBackfillIDs(rows)
+		if err != nil || len(ids) == 0 {
 			return err
-		}
-		if len(ids) == 0 {
-			break
 		}
 		if err := backfillRequestIndex(db, ids); err != nil {
 			return err
 		}
 		lastKey = ids[len(ids)-1]
 	}
-	return nil
+}
+
+func readBackfillIDs(rows *sql.Rows) ([]string, error) {
+	defer rows.Close()
+	ids := make([]string, 0, 256)
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
 }
 
 func backfillRequestIndex(db *sql.DB, ids []string) error {

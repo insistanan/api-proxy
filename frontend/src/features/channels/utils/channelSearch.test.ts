@@ -8,6 +8,16 @@ const channel = (patch: Partial<Channel> = {}): Channel => ({
 const pools = [{ id: 'code', name: '代码分组', modelMatcher: 'gpt', priority: 0 }]
 
 describe('跨协议渠道搜索', () => {
+  it('名称命中优先，组内维持输入顺序，名称和模型可以组合匹配', () => {
+    const rows = channelSearchResults('chat', [
+      channel({ id: 'mixed', name: 'GPT', defaultModel: 'vision' }),
+      channel({ id: 'named-a', name: 'Vision GPT' }),
+      channel({ id: 'model', defaultModel: 'gpt-vision' }),
+      channel({ id: 'named-b', name: 'gpt VISION' })
+    ], pools)
+    expect(filterChannelSearch(rows, 'gpt vision').map(row => row.id)).toEqual(['named-a', 'named-b', 'mixed', 'model'])
+  })
+
   it('合并验证组合筛选、同名渠道、敏感字段保护和无效引用提示', () => {
     const results = [
       ...channelSearchResults('messages', [channel()], pools),

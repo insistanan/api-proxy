@@ -6,6 +6,18 @@ import type { ChannelFormState } from '@/features/channels/composables/useChanne
 import type { ChannelModalProps } from '@/features/channels/composables/useChannelModal'
 import type { useQuickChannelDraft } from '@/features/channels/composables/useQuickChannelDraft'
 
+type ModelOption = { title: string; value: string }
+interface KeyModelsStatus {
+  loading: boolean
+  success: boolean
+  statusCode?: number
+  error?: string
+  modelCount?: number
+}
+
+const sortedModelOptions = (ids: string[]): ModelOption[] =>
+  ids.sort().map(value => ({ title: value, value }))
+
 export function useChannelModels(
   props: ChannelModalProps,
   form: ChannelFormState,
@@ -15,36 +27,26 @@ export function useChannelModels(
   const { detectedBaseUrl, detectedBaseUrls, detectedApiKeys } = quick
 
   // 目标模型列表（从上游获取）
-  const targetModelOptions = ref<Array<{ title: string; value: string }>>([])
+  const targetModelOptions = ref<ModelOption[]>([])
   const fetchingModels = ref(false)
   const fetchModelsError = ref('')
 
   // 模型映射的目标渠道：候选渠道列表（同协议、可用、排除本渠道），以及各目标渠道的模型候选缓存。
   // 键为目标渠道 ID；本渠道的候选沿用上面的 targetModelOptions（键为空串）。
-  const targetChannelOptions = ref<Array<{ title: string; value: string }>>([])
+  const targetChannelOptions = ref<ModelOption[]>([])
   const mappingTargetChannelsError = ref('')
-  const targetChannelModelOptions = ref<Record<string, Array<{ title: string; value: string }>>>({})
+  const targetChannelModelOptions = ref<Record<string, ModelOption[]>>({})
   const targetChannelModelStatus = ref<Record<string, { loading: boolean; error: string }>>({})
-  const targetModelOptionsByChannel = computed(() => ({
-    '': props.channelType === 'images' ? [...imagesModelOptions] : targetModelOptions.value,
-    ...Object.fromEntries(Object.keys(targetChannelModelOptions.value).map(channelId => [
-      channelId,
-      props.channelType === 'images' ? [...imagesModelOptions] : targetChannelModelOptions.value[channelId]
-    ]))
-  }))
+  const targetModelOptionsByChannel = computed<Record<string, ModelOption[]>>(() => {
+    const options = { '': targetModelOptions.value, ...targetChannelModelOptions.value }
+    if (props.channelType !== 'images') return options
+    return Object.fromEntries(Object.keys(options).map(id => [id, [...imagesModelOptions]]))
+  })
   const targetStatusByChannel = computed(() => ({
     '': { loading: fetchingModels.value, error: fetchModelsError.value },
     ...targetChannelModelStatus.value
   }))
 
-  // API Key 的 models 状态管理
-  interface KeyModelsStatus {
-    loading: boolean
-    success: boolean
-    statusCode?: number
-    error?: string
-    modelCount?: number
-  }
   const keyModelsStatus = ref<Map<string, KeyModelsStatus>>(new Map())
   let requestRevision = 0
   let modelRequestRevision = 0
@@ -60,22 +62,29 @@ export function useChannelModels(
       proxyUrl: form.proxyMode === 'custom' ? form.proxyUrl.trim() : ''
     }
   })
-  const resetLocalModels = () => {
-    modelRequestRevision++
+  const clearLocalModels = () => {
     targetModelOptions.value = []
     fetchingModels.value = false
     fetchModelsError.value = ''
     keyModelsStatus.value.clear()
   }
+  const clearModelCandidates = () => {
+    clearLocalModels()
+    targetChannelModelOptions.value = {}
+    targetChannelModelStatus.value = {}
+  }
+
   // 连接信息变更后不能复用旧上游的候选，也不能让迟到响应写回新草稿。
-  watch(modelConnection, resetLocalModels, { flush: 'sync' })
+  watch(modelConnection, () => {
+    modelRequestRevision++
+    clearLocalModels()
+  }, { flush: 'sync' })
   watch([() => props.show, () => props.channelType], () => {
     requestRevision++
     targetChannelOptions.value = []
     mappingTargetChannelsError.value = ''
-    resetLocalModels()
-    targetChannelModelOptions.value = {}
-    targetChannelModelStatus.value = {}
+    modelRequestRevision++
+    clearModelCandidates()
   }, { flush: 'sync' })
 
   const handleFetchModels = (channelId: string) => {
@@ -113,30 +122,21 @@ export function useChannelModels(
       return
     }
 
-    targetChannelModelStatus.value = {
-      ...targetChannelModelStatus.value,
-      [channelId]: { loading: true, error: '' }
+    const setStatus = (loading: boolean, error = '') => {
+      targetChannelModelStatus.value = { ...targetChannelModelStatus.value, [channelId]: { loading, error } }
     }
+    setStatus(true)
 
     try {
       const response = await channelApiByType(props.channelType).listMappingTargetModels(channelId)
       if (revision !== requestRevision) return
-      const options = response.data
-        .map(model => model.id)
-        .sort()
-        .map(id => ({ title: id, value: id }))
+      const options = sortedModelOptions(response.data.map(model => model.id))
       targetChannelModelOptions.value = { ...targetChannelModelOptions.value, [channelId]: options }
-      targetChannelModelStatus.value = {
-        ...targetChannelModelStatus.value,
-        [channelId]: { loading: false, error: '' }
-      }
+      setStatus(false)
     } catch (error) {
       if (revision !== requestRevision) return
       const message = error instanceof Error ? error.message : '未知错误'
-      targetChannelModelStatus.value = {
-        ...targetChannelModelStatus.value,
-        [channelId]: { loading: false, error: `无法获取目标渠道的模型列表: ${message}` }
-      }
+      setStatus(false, `无法获取目标渠道的模型列表: ${message}`)
     }
   }
 
@@ -180,23 +180,12 @@ export function useChannelModels(
         return response.data
       } catch (error) {
         if (revision !== modelRequestRevision) return []
-        let errorMsg = '未知错误'
-        let statusCode = 0
-
-        if (error instanceof ApiError) {
-          errorMsg = error.message
-          statusCode = error.status
-        } else if (error instanceof Error) {
-          errorMsg = error.message
-        }
-
         keyModelsStatus.value.set(apiKey, {
           loading: false,
           success: false,
-          statusCode,
-          error: errorMsg
+          statusCode: error instanceof ApiError ? error.status : 0,
+          error: error instanceof Error ? error.message : '未知错误'
         })
-
         return []
       }
     }
@@ -214,26 +203,15 @@ export function useChannelModels(
       }))
       if (revision !== modelRequestRevision) return
 
-      // 合并新获取的模型列表到现有列表
-      const allModels = new Set<string>(targetModelOptions.value.map(opt => opt.value))
-      results.forEach(models => {
-        models.forEach(m => allModels.add(m.id))
-      })
+      const allModels = new Set(targetModelOptions.value.map(option => option.value))
+      for (const models of results) {
+        for (const model of models) allModels.add(model.id)
+      }
+      targetModelOptions.value = sortedModelOptions([...allModels])
 
-      targetModelOptions.value = Array.from(allModels)
-        .sort()
-        .map(id => ({ title: id, value: id }))
-
-      // 如果所有 key 都失败了,显示错误
-      const allFailed = keysToCheck.every(key => {
-        const status = keyModelsStatus.value.get(key)
-        return status && !status.success
-      })
-
-      if (allFailed) {
-        const firstError = keysToCheck
-          .map(key => keyModelsStatus.value.get(key)?.error)
-          .find(Boolean)
+      const statuses = keysToCheck.map(key => keyModelsStatus.value.get(key))
+      if (statuses.every(status => status && !status.success)) {
+        const firstError = statuses.find(status => status?.error)?.error
         fetchModelsError.value = firstError
           ? `无法获取模型列表: ${firstError}`
           : '所有 API Key 都无法获取模型列表,请检查 API 密钥列表中的错误信息'
@@ -255,6 +233,7 @@ export function useChannelModels(
     targetStatusByChannel,
     keyModelsStatus,
     handleFetchModels,
+    clearModelCandidates,
     loadMappingTargetChannels,
     fetchChannelTargetModels,
     fetchTargetModels

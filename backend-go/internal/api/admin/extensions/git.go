@@ -95,16 +95,8 @@ func (api *ExtensionsGitAPI) Status() gin.HandlerFunc {
 // Init 在项目 Skills 目录初始化独立的 Git 仓库，并按需配置 origin 远程地址。
 func (api *ExtensionsGitAPI) Init() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		var req struct {
-			RepoURL string `json:"repoUrl"`
-		}
-		if err := c.ShouldBindJSON(&req); err != nil && !errors.Is(err, io.EOF) {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "无效的 Git 请求参数"})
-			return
-		}
-
-		if _, err := exec.LookPath("git"); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "未检测到 git 命令，请先安装 Git"})
+		requestedURL, ok := readGitRepoURL(c)
+		if !ok || !requireGit(c) {
 			return
 		}
 
@@ -112,7 +104,7 @@ func (api *ExtensionsGitAPI) Init() gin.HandlerFunc {
 		var completed []string
 		err := adminshared.WithExtensionsLocks(api.skillsAPI, api.mcpAPI, func() error {
 			settings := api.cfgManager.GetSettings().Extensions
-			repoURL := strings.TrimSpace(req.RepoURL)
+			repoURL := requestedURL
 			if repoURL == "" {
 				repoURL = settings.SkillsRepoURL
 			}
@@ -169,16 +161,8 @@ func (api *ExtensionsGitAPI) Init() gin.HandlerFunc {
 // Clone 将远程仓库克隆到项目 Skills 目录（仅当目录不存在或为空时允许），并立即同步 Skills 与 MCP 到各 Agent。
 func (api *ExtensionsGitAPI) Clone() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		var req struct {
-			RepoURL string `json:"repoUrl"`
-		}
-		if err := c.ShouldBindJSON(&req); err != nil && !errors.Is(err, io.EOF) {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "无效的 Git 请求参数"})
-			return
-		}
-
-		if _, err := exec.LookPath("git"); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "未检测到 git 命令，请先安装 Git"})
+		requestedURL, ok := readGitRepoURL(c)
+		if !ok || !requireGit(c) {
 			return
 		}
 
@@ -187,7 +171,7 @@ func (api *ExtensionsGitAPI) Clone() gin.HandlerFunc {
 		var completed []string
 		err := adminshared.WithExtensionsLocks(api.skillsAPI, api.mcpAPI, func() error {
 			settings := api.cfgManager.GetSettings().Extensions
-			repoURL := strings.TrimSpace(req.RepoURL)
+			repoURL := requestedURL
 			if repoURL == "" {
 				repoURL = settings.SkillsRepoURL
 			}
@@ -239,21 +223,14 @@ func (api *ExtensionsGitAPI) Clone() gin.HandlerFunc {
 			return
 		}
 
-		skillsReport, mcpAgents := api.syncAgentsAfterUpdate(status.SkillsDir)
-		c.JSON(http.StatusOK, extensionsGitSyncResponse{
-			Status:       status,
-			Message:      "克隆完成，Agent 同步结果见详情",
-			SkillsReport: skillsReport,
-			MCPAgents:    mcpAgents,
-		})
+		c.JSON(http.StatusOK, api.syncAgentsAfterUpdate(status, "克隆完成，Agent 同步结果见详情"))
 	}
 }
 
 // Pull 从远程仓库 fast-forward 拉取最新 Skills 与 MCP 配置，并立即同步到各 Agent。
 func (api *ExtensionsGitAPI) Pull() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if _, err := exec.LookPath("git"); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "未检测到 git 命令，请先安装 Git"})
+		if !requireGit(c) {
 			return
 		}
 		httpCode := http.StatusInternalServerError
@@ -269,21 +246,9 @@ func (api *ExtensionsGitAPI) Pull() gin.HandlerFunc {
 			ctx, cancel := context.WithTimeout(c.Request.Context(), gitCommandTimeout)
 			defer cancel()
 
-			repo, err := isStandaloneGitRepo(ctx, skillsDir)
-			if err != nil {
+			if code, err := checkSyncRepository(ctx, skillsDir, settings.SkillsRepoURL); err != nil {
+				httpCode = code
 				return err
-			}
-			if !repo {
-				httpCode = http.StatusBadRequest
-				return errors.New("当前 Skills 目录尚未初始化 Git 仓库")
-			}
-			if settings.SkillsRepoURL != "" {
-				if err := ensureOriginRemote(ctx, skillsDir, settings.SkillsRepoURL); err != nil {
-					if errors.Is(err, errOriginRemoteMismatch) {
-						httpCode = http.StatusConflict
-					}
-					return err
-				}
 			}
 			porcelain, err := runGit(ctx, skillsDir, "status", "--porcelain=v1")
 			if err != nil {
@@ -305,13 +270,7 @@ func (api *ExtensionsGitAPI) Pull() gin.HandlerFunc {
 			return
 		}
 
-		skillsReport, mcpAgents := api.syncAgentsAfterUpdate(status.SkillsDir)
-		c.JSON(http.StatusOK, extensionsGitSyncResponse{
-			Status:       status,
-			Message:      "已拉取更新，Agent 同步结果见详情",
-			SkillsReport: skillsReport,
-			MCPAgents:    mcpAgents,
-		})
+		c.JSON(http.StatusOK, api.syncAgentsAfterUpdate(status, "已拉取更新，Agent 同步结果见详情"))
 	}
 }
 
@@ -330,8 +289,7 @@ func (api *ExtensionsGitAPI) Push() gin.HandlerFunc {
 		if commitMsg == "" {
 			commitMsg = "chore: sync shareable skills"
 		}
-		if _, err := exec.LookPath("git"); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "未检测到 git 命令，请先安装 Git"})
+		if !requireGit(c) {
 			return
 		}
 
@@ -350,21 +308,9 @@ func (api *ExtensionsGitAPI) Push() gin.HandlerFunc {
 			ctx, cancel := context.WithTimeout(c.Request.Context(), gitCommandTimeout)
 			defer cancel()
 
-			repo, err := isStandaloneGitRepo(ctx, skillsDir)
-			if err != nil {
+			if code, err := checkSyncRepository(ctx, skillsDir, settings.SkillsRepoURL); err != nil {
+				httpCode = code
 				return err
-			}
-			if !repo {
-				httpCode = http.StatusBadRequest
-				return errors.New("当前 Skills 目录尚未初始化 Git 仓库")
-			}
-			if settings.SkillsRepoURL != "" {
-				if err := ensureOriginRemote(ctx, skillsDir, settings.SkillsRepoURL); err != nil {
-					if errors.Is(err, errOriginRemoteMismatch) {
-						httpCode = http.StatusConflict
-					}
-					return err
-				}
 			}
 			if _, err := runGit(ctx, skillsDir, "remote", "get-url", "origin"); err != nil {
 				httpCode = http.StatusBadRequest
@@ -480,24 +426,62 @@ func (api *ExtensionsGitAPI) Push() gin.HandlerFunc {
 	}
 }
 
-func (api *ExtensionsGitAPI) syncAgentsAfterUpdate(directory string) (*skills.SyncReport, []mcpsync.AgentResult) {
-	var skillsReport *skills.SyncReport
+func readGitRepoURL(c *gin.Context) (string, bool) {
+	var req struct {
+		RepoURL string `json:"repoUrl"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil && !errors.Is(err, io.EOF) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "无效的 Git 请求参数"})
+		return "", false
+	}
+	return strings.TrimSpace(req.RepoURL), true
+}
+
+func requireGit(c *gin.Context) bool {
+	if _, err := exec.LookPath("git"); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "未检测到 git 命令，请先安装 Git"})
+		return false
+	}
+	return true
+}
+
+func checkSyncRepository(ctx context.Context, dir, repoURL string) (int, error) {
+	repo, err := isStandaloneGitRepo(ctx, dir)
+	if err != nil {
+		return http.StatusInternalServerError, err
+	}
+	if !repo {
+		return http.StatusBadRequest, errors.New("当前 Skills 目录尚未初始化 Git 仓库")
+	}
+	if repoURL == "" {
+		return http.StatusOK, nil
+	}
+	if err := ensureOriginRemote(ctx, dir, repoURL); err != nil {
+		if errors.Is(err, errOriginRemoteMismatch) {
+			return http.StatusConflict, err
+		}
+		return http.StatusInternalServerError, err
+	}
+	return http.StatusOK, nil
+}
+
+func (api *ExtensionsGitAPI) syncAgentsAfterUpdate(status ExtensionsGitStatus, message string) extensionsGitSyncResponse {
+	result := extensionsGitSyncResponse{Status: status, Message: message}
 	if api.skillsAPI != nil {
-		if report, err := api.skillsAPI.SyncOnStartup(directory); err == nil {
-			skillsReport = &report
-		} else {
-			skillsReport = &skills.SyncReport{Errors: []string{err.Error()}}
+		report, err := api.skillsAPI.SyncOnStartup(status.SkillsDir)
+		if err != nil {
+			report = skills.SyncReport{Errors: []string{err.Error()}}
 		}
+		result.SkillsReport = &report
 	}
-	var mcpAgents []mcpsync.AgentResult
 	if api.mcpAPI != nil {
-		if results, err := api.mcpAPI.SyncToAgents(directory); err == nil {
-			mcpAgents = results
-		} else {
-			mcpAgents = []mcpsync.AgentResult{{Name: "MCP", OK: false, Error: err.Error()}}
+		agents, err := api.mcpAPI.SyncToAgents(status.SkillsDir)
+		if err != nil {
+			agents = []mcpsync.AgentResult{{Name: "MCP", OK: false, Error: err.Error()}}
 		}
+		result.MCPAgents = agents
 	}
-	return skillsReport, mcpAgents
+	return result
 }
 
 func (api *ExtensionsGitAPI) inspectStatus(ctx context.Context) (ExtensionsGitStatus, error) {

@@ -3,6 +3,8 @@ package metrics
 import (
 	"strings"
 	"time"
+
+	"insistanan/api-proxy/internal/infra/utils"
 )
 
 // ============ 历史数据查询方法（用于图表可视化）============
@@ -31,221 +33,128 @@ type KeyHistoryDataPoint struct {
 	CacheHitRate             float64   `json:"cacheHitRate"`
 }
 
-// GetHistoricalStatsMultiURL 获取多 URL 聚合的历史统计数据
+type historyWindow struct {
+	start, end time.Time
+	interval   time.Duration
+	count      int
+}
+
+func newHistoryWindow(duration, interval time.Duration) historyWindow {
+	now := time.Now()
+	return historyWindow{
+		start:    now.Add(-duration).Truncate(interval),
+		end:      now.Truncate(interval).Add(interval),
+		interval: interval,
+		count:    max(1, int(duration/interval)) + 1,
+	}
+}
+
+// 渠道历史包含起点，Key 和全局历史不包含；三个接口都排除终点。
+func (w historyWindow) index(stamp time.Time, includeStart bool) int {
+	if stamp.Before(w.start) || (!includeStart && stamp.Equal(w.start)) || !stamp.Before(w.end) {
+		return -1
+	}
+	offset := stamp.Sub(w.start) / w.interval
+	if offset < 0 || int64(offset) >= int64(w.count) {
+		return -1
+	}
+	return int(offset)
+}
+
+func historyPercent(part, total int64) float64 {
+	if total <= 0 {
+		return 0
+	}
+	return float64(part) / float64(total) * 100
+}
+
+// GetHistoricalStatsMultiURL 按桶起点展示渠道历史。
 func (m *MetricsManager) GetHistoricalStatsMultiURL(baseURLs []string, activeKeys []string, channelIndex int, duration, interval time.Duration) []HistoryDataPoint {
-	// 参数验证
 	if interval <= 0 || duration <= 0 || len(baseURLs) == 0 {
 		return []HistoryDataPoint{}
 	}
-
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 
-	now := time.Now()
-	// 时间对齐到 interval 边界
-	startTime := now.Add(-duration).Truncate(interval)
-	// endTime 延伸一个 interval，确保当前时间段的请求也被包含
-	endTime := now.Truncate(interval).Add(interval)
-
-	// 计算需要多少个数据点（+1 用于包含延伸的当前时间段）
-	numPoints := int(duration / interval)
-	if numPoints <= 0 {
-		numPoints = 1
-	}
-	numPoints++ // 额外的一个桶用于当前时间段
-
-	// 使用 map 按时间分桶，优化性能：O(records) 而不是 O(records * numPoints)
-	buckets := make(map[int64]*bucketData)
-	for i := 0; i < numPoints; i++ {
-		buckets[int64(i)] = &bucketData{}
-	}
-
-	// 收集所有 BaseURL 和 Key 组合的请求历史并放入对应桶
+	window := newHistoryWindow(duration, interval)
+	points := make([]HistoryDataPoint, window.count)
 	for _, baseURL := range baseURLs {
 		for _, apiKey := range activeKeys {
-			metricsKey := generateMetricsKey(baseURL, apiKey, channelIndex)
-			if metrics, exists := m.keyMetrics[metricsKey]; exists {
-				for _, record := range metrics.requestHistory {
-					// 使用 [startTime, endTime) 的区间，避免 endTime 处 offset 越界
-					if !record.Timestamp.Before(startTime) && record.Timestamp.Before(endTime) {
-						// 计算记录应该属于哪个桶
-						offset := int64(record.Timestamp.Sub(startTime) / interval)
-						if offset >= 0 && offset < int64(numPoints) {
-							b := buckets[offset]
-							b.requestCount++
-							if record.Success {
-								b.successCount++
-							} else {
-								b.failureCount++
-							}
-						}
-					}
+			key, ok := m.keyMetrics[generateMetricsKey(baseURL, apiKey, channelIndex)]
+			if !ok {
+				continue
+			}
+			for _, record := range key.requestHistory {
+				index := window.index(record.Timestamp, true)
+				if index < 0 {
+					continue
+				}
+				point := &points[index]
+				point.RequestCount++
+				if record.Success {
+					point.SuccessCount++
+				} else {
+					point.FailureCount++
 				}
 			}
 		}
 	}
-
-	// 构建结果
-	result := make([]HistoryDataPoint, numPoints)
-	for i := 0; i < numPoints; i++ {
-		b := buckets[int64(i)]
-		// 空桶成功率默认为 0，避免误导（100% 暗示完美成功）
-		successRate := float64(0)
-		if b.requestCount > 0 {
-			successRate = float64(b.successCount) / float64(b.requestCount) * 100
-		}
-		result[i] = HistoryDataPoint{
-			Timestamp:    startTime.Add(time.Duration(i) * interval),
-			RequestCount: b.requestCount,
-			SuccessCount: b.successCount,
-			FailureCount: b.failureCount,
-			SuccessRate:  successRate,
-		}
+	for i := range points {
+		point := &points[i]
+		point.Timestamp = window.start.Add(time.Duration(i) * interval)
+		point.SuccessRate = historyPercent(point.SuccessCount, point.RequestCount)
 	}
-
-	return result
+	return points
 }
 
-// bucketData 用于时间分桶的辅助结构
-type bucketData struct {
-	requestCount int64
-	successCount int64
-	failureCount int64
-}
-
-// GetKeyHistoricalStatsMultiURL 获取单个 Key 的多 URL 聚合历史统计
+// GetKeyHistoricalStatsMultiURL 按桶终点展示单个 Key 的多 URL 历史。
 func (m *MetricsManager) GetKeyHistoricalStatsMultiURL(baseURLs []string, apiKey string, channelIndex int, duration, interval time.Duration) []KeyHistoryDataPoint {
-	// 参数验证
 	if interval <= 0 || duration <= 0 || len(baseURLs) == 0 {
 		return []KeyHistoryDataPoint{}
 	}
-
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 
-	now := time.Now()
-	// 时间对齐到 interval 边界
-	startTime := now.Add(-duration).Truncate(interval)
-	// endTime 延伸一个 interval，确保当前时间段的请求也被包含
-	endTime := now.Truncate(interval).Add(interval)
-
-	numPoints := int(duration / interval)
-	if numPoints <= 0 {
-		numPoints = 1
-	}
-	numPoints++ // 额外的一个桶用于当前时间段
-
-	// 使用 map 按时间分桶
-	buckets := make(map[int64]*keyBucketData)
-	for i := 0; i < numPoints; i++ {
-		buckets[int64(i)] = &keyBucketData{}
-	}
-
-	// 遍历所有 BaseURL 聚合同一 Key 的历史数据
-	hasData := false
+	window := newHistoryWindow(duration, interval)
+	buckets := make([]struct {
+		usage  GlobalHistoryDataPoint
+		models []string
+	}, window.count)
 	for _, baseURL := range baseURLs {
-		metricsKey := generateMetricsKey(baseURL, apiKey, channelIndex)
-		metrics, exists := m.keyMetrics[metricsKey]
-		if !exists {
+		key, ok := m.keyMetrics[generateMetricsKey(baseURL, apiKey, channelIndex)]
+		if !ok {
 			continue
 		}
-		hasData = true
-
-		// 收集该 URL+Key 组合的请求历史并放入对应桶
-		for _, record := range metrics.requestHistory {
-			// 使用 Before(endTime) 排除恰好落在 endTime 的记录，避免 offset 越界
-			if record.Timestamp.After(startTime) && record.Timestamp.Before(endTime) {
-				offset := int64(record.Timestamp.Sub(startTime) / interval)
-				if offset >= 0 && offset < int64(numPoints) {
-					b := buckets[offset]
-					b.requestCount++
-					if record.Success {
-						b.successCount++
-					} else {
-						b.failureCount++
-					}
-					// 累加 Token 数据
-					b.inputTokens += record.InputTokens
-					b.outputTokens += record.OutputTokens
-					b.cacheCreationTokens += record.CacheCreationInputTokens
-					b.cacheReadTokens += record.CacheReadInputTokens
-					if record.Model != "" {
-						b.models = append(b.models, record.Model)
-					}
-				}
+		for _, record := range key.requestHistory {
+			index := window.index(record.Timestamp, false)
+			if index < 0 {
+				continue
+			}
+			bucket := &buckets[index]
+			bucket.usage.addRecord(record)
+			if record.Model != "" {
+				bucket.models = append(bucket.models, record.Model)
 			}
 		}
 	}
-
-	// 如果没有任何数据，返回空数据点
-	if !hasData {
-		result := make([]KeyHistoryDataPoint, numPoints)
-		for i := 0; i < numPoints; i++ {
-			result[i] = KeyHistoryDataPoint{
-				Timestamp: startTime.Add(time.Duration(i+1) * interval),
-			}
-		}
-		return result
-	}
-
-	// 构建结果
-	result := make([]KeyHistoryDataPoint, numPoints)
-	for i := 0; i < numPoints; i++ {
-		b := buckets[int64(i)]
-		// 空桶成功率默认为 0，避免误导（100% 暗示完美成功）
-		successRate := float64(0)
-		if b.requestCount > 0 {
-			successRate = float64(b.successCount) / float64(b.requestCount) * 100
-		}
-
-		// 去重并逗号连接 models
-		var modelStr string
-		if len(b.models) > 0 {
-			uniqueModels := make(map[string]bool)
-			var modelList []string
-			for _, mdl := range b.models {
-				if mdl != "" && !uniqueModels[mdl] {
-					uniqueModels[mdl] = true
-					modelList = append(modelList, mdl)
-				}
-			}
-			modelStr = strings.Join(modelList, ", ")
-		}
-
-		// 计算缓存命中率
-		var cacheHitRate float64
-		if b.cacheReadTokens+b.inputTokens > 0 {
-			cacheHitRate = float64(b.cacheReadTokens) / float64(b.cacheReadTokens+b.inputTokens) * 100
-		}
-
-		result[i] = KeyHistoryDataPoint{
-			Timestamp:                startTime.Add(time.Duration(i+1) * interval),
-			RequestCount:             b.requestCount,
-			SuccessCount:             b.successCount,
-			FailureCount:             b.failureCount,
-			SuccessRate:              successRate,
-			InputTokens:              b.inputTokens,
-			OutputTokens:             b.outputTokens,
-			CacheCreationInputTokens: b.cacheCreationTokens,
-			CacheReadInputTokens:     b.cacheReadTokens,
-			Model:                    modelStr,
-			CacheHitRate:             cacheHitRate,
+	points := make([]KeyHistoryDataPoint, window.count)
+	for i, bucket := range buckets {
+		b := bucket.usage
+		points[i] = KeyHistoryDataPoint{
+			Timestamp:                window.start.Add(time.Duration(i+1) * interval),
+			RequestCount:             b.RequestCount,
+			SuccessCount:             b.SuccessCount,
+			FailureCount:             b.FailureCount,
+			SuccessRate:              historyPercent(b.SuccessCount, b.RequestCount),
+			InputTokens:              b.InputTokens,
+			OutputTokens:             b.OutputTokens,
+			CacheCreationInputTokens: b.CacheCreationTokens,
+			CacheReadInputTokens:     b.CacheReadTokens,
+			Model:                    strings.Join(utils.DedupeStrings(bucket.models), ", "),
+			CacheHitRate:             historyPercent(b.CacheReadTokens, b.CacheReadTokens+b.InputTokens),
 		}
 	}
-
-	return result
-}
-
-// keyBucketData Key 级别时间分桶的辅助结构（包含 Token 数据）
-type keyBucketData struct {
-	requestCount        int64
-	successCount        int64
-	failureCount        int64
-	inputTokens         int64
-	outputTokens        int64
-	cacheCreationTokens int64
-	cacheReadTokens     int64
-	models              []string
+	return points
 }
 
 // ============ 全局统计数据结构和方法（用于全局流量统计图表）============
@@ -282,131 +191,51 @@ type GlobalStatsHistoryResponse struct {
 	Summary    GlobalStatsSummary       `json:"summary"`
 }
 
-// GetGlobalHistoricalStatsWithTokens 获取全局历史统计（包含 Token 数据）
-// 聚合所有 Key 的数据，按时间间隔分桶。
-func (m *MetricsManager) GetGlobalHistoricalStatsWithTokens(duration, interval time.Duration) GlobalStatsHistoryResponse {
-	// 参数验证
-	if interval <= 0 || duration <= 0 {
-		return GlobalStatsHistoryResponse{
-			DataPoints: []GlobalHistoryDataPoint{},
-			Summary:    GlobalStatsSummary{Duration: duration.String()},
-		}
+func (p *GlobalHistoryDataPoint) addRecord(record RequestRecord) {
+	p.RequestCount++
+	if record.Success {
+		p.SuccessCount++
+	} else {
+		p.FailureCount++
 	}
+	p.InputTokens += record.InputTokens
+	p.OutputTokens += record.OutputTokens
+	p.CacheCreationTokens += record.CacheCreationInputTokens
+	p.CacheReadTokens += record.CacheReadInputTokens
+}
 
+// GetGlobalHistoricalStatsWithTokens 聚合所有 Key 的请求与用量，汇总取自同一组桶。
+func (m *MetricsManager) GetGlobalHistoricalStatsWithTokens(duration, interval time.Duration) GlobalStatsHistoryResponse {
+	summary := GlobalStatsSummary{Duration: duration.String()}
+	if interval <= 0 || duration <= 0 {
+		return GlobalStatsHistoryResponse{DataPoints: []GlobalHistoryDataPoint{}, Summary: summary}
+	}
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 
-	now := time.Now()
-	// 时间对齐到 interval 边界
-	startTime := now.Add(-duration).Truncate(interval)
-	// endTime 延伸一个 interval，确保当前时间段的请求也被包含
-	endTime := now.Truncate(interval).Add(interval)
-
-	numPoints := int(duration / interval)
-	if numPoints <= 0 {
-		numPoints = 1
-	}
-	numPoints++ // 额外的一个桶用于当前时间段
-
-	// 使用 map 按时间分桶
-	buckets := make(map[int64]*globalBucketData)
-	for i := 0; i < numPoints; i++ {
-		buckets[int64(i)] = &globalBucketData{}
-	}
-
-	// 汇总统计
-	var totalRequests, totalSuccess, totalFailure int64
-	var totalInputTokens, totalOutputTokens, totalCacheCreation, totalCacheRead int64
-
-	// 遍历所有 Key 的请求历史
-	for _, metrics := range m.keyMetrics {
-		for _, record := range metrics.requestHistory {
-			// 使用 Before(endTime) 排除恰好落在 endTime 的记录，避免 offset 越界
-			if record.Timestamp.After(startTime) && record.Timestamp.Before(endTime) {
-				offset := int64(record.Timestamp.Sub(startTime) / interval)
-				if offset >= 0 && offset < int64(numPoints) {
-					b := buckets[offset]
-					b.requestCount++
-					if record.Success {
-						b.successCount++
-					} else {
-						b.failureCount++
-					}
-					b.inputTokens += record.InputTokens
-					b.outputTokens += record.OutputTokens
-					b.cacheCreationTokens += record.CacheCreationInputTokens
-					b.cacheReadTokens += record.CacheReadInputTokens
-
-					// 累加汇总
-					totalRequests++
-					if record.Success {
-						totalSuccess++
-					} else {
-						totalFailure++
-					}
-					totalInputTokens += record.InputTokens
-					totalOutputTokens += record.OutputTokens
-					totalCacheCreation += record.CacheCreationInputTokens
-					totalCacheRead += record.CacheReadInputTokens
-				}
+	window := newHistoryWindow(duration, interval)
+	points := make([]GlobalHistoryDataPoint, window.count)
+	for _, key := range m.keyMetrics {
+		for _, record := range key.requestHistory {
+			if index := window.index(record.Timestamp, false); index >= 0 {
+				points[index].addRecord(record)
 			}
 		}
 	}
-
-	// 构建数据点结果
-	dataPoints := make([]GlobalHistoryDataPoint, numPoints)
-	for i := 0; i < numPoints; i++ {
-		b := buckets[int64(i)]
-		successRate := float64(0)
-		if b.requestCount > 0 {
-			successRate = float64(b.successCount) / float64(b.requestCount) * 100
-		}
-		dataPoints[i] = GlobalHistoryDataPoint{
-			Timestamp:           startTime.Add(time.Duration(i+1) * interval),
-			RequestCount:        b.requestCount,
-			SuccessCount:        b.successCount,
-			FailureCount:        b.failureCount,
-			SuccessRate:         successRate,
-			InputTokens:         b.inputTokens,
-			OutputTokens:        b.outputTokens,
-			CacheCreationTokens: b.cacheCreationTokens,
-			CacheReadTokens:     b.cacheReadTokens,
-		}
+	for i := range points {
+		point := &points[i]
+		point.Timestamp = window.start.Add(time.Duration(i+1) * interval)
+		point.SuccessRate = historyPercent(point.SuccessCount, point.RequestCount)
+		summary.TotalRequests += point.RequestCount
+		summary.TotalSuccess += point.SuccessCount
+		summary.TotalFailure += point.FailureCount
+		summary.TotalInputTokens += point.InputTokens
+		summary.TotalOutputTokens += point.OutputTokens
+		summary.TotalCacheCreationTokens += point.CacheCreationTokens
+		summary.TotalCacheReadTokens += point.CacheReadTokens
 	}
-
-	// 计算平均成功率
-	avgSuccessRate := float64(0)
-	if totalRequests > 0 {
-		avgSuccessRate = float64(totalSuccess) / float64(totalRequests) * 100
-	}
-
-	summary := GlobalStatsSummary{
-		TotalRequests:            totalRequests,
-		TotalSuccess:             totalSuccess,
-		TotalFailure:             totalFailure,
-		TotalInputTokens:         totalInputTokens,
-		TotalOutputTokens:        totalOutputTokens,
-		TotalCacheCreationTokens: totalCacheCreation,
-		TotalCacheReadTokens:     totalCacheRead,
-		AvgSuccessRate:           avgSuccessRate,
-		Duration:                 duration.String(),
-	}
-
-	return GlobalStatsHistoryResponse{
-		DataPoints: dataPoints,
-		Summary:    summary,
-	}
-}
-
-// globalBucketData 全局统计时间分桶的辅助结构
-type globalBucketData struct {
-	requestCount        int64
-	successCount        int64
-	failureCount        int64
-	inputTokens         int64
-	outputTokens        int64
-	cacheCreationTokens int64
-	cacheReadTokens     int64
+	summary.AvgSuccessRate = historyPercent(summary.TotalSuccess, summary.TotalRequests)
+	return GlobalStatsHistoryResponse{DataPoints: points, Summary: summary}
 }
 
 // CalculateTodayDuration 计算"今日"时间范围（从今天 0 点到现在）
@@ -435,100 +264,56 @@ type ChannelRecentActivity struct {
 	TPM          float64           `json:"tpm"`      // 15分钟平均 TPM
 }
 
-// GetRecentActivityMultiURL 获取渠道最近活跃度数据（支持多 URL 和多 Key 聚合）
-// 参数：
-//   - channelIndex: 渠道索引
-//   - baseURLs: 渠道的所有故障转移 URL（支持多个）
-//   - activeKeys: 渠道的所有活跃 API Key（支持多个）
-//
-// 返回：
-//   - 150 段活跃度数据（每段 6 秒，共 15 分钟）
-//   - 自动聚合所有 URL × Key 组合的请求数据
-//   - RPM/TPM 为 15 分钟平均值
+// GetRecentActivityMultiURL 按 6 秒分段统计最近 15 分钟，包含当前未结束的分段。
 func (m *MetricsManager) GetRecentActivityMultiURL(channelIndex int, baseURLs []string, activeKeys []string) *ChannelRecentActivity {
-	// 150 段，每段 6 秒 = 900 秒 = 15 分钟
-	const numSegments = 150
 	const segmentDuration = 6 * time.Second
+	const numSegments = 150
+	const duration = numSegments * segmentDuration
 
+	activity := &ChannelRecentActivity{ChannelIndex: channelIndex, Segments: make([]ActivitySegment, numSegments)}
 	if len(baseURLs) == 0 || len(activeKeys) == 0 {
-		return &ChannelRecentActivity{
-			ChannelIndex: channelIndex,
-			Segments:     make([]ActivitySegment, numSegments),
-			RPM:          0,
-			TPM:          0,
-		}
+		return activity
 	}
-
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 
-	now := time.Now()
-
-	// 时间边界对齐：将 endTime 向上对齐到下一个 segmentDuration 边界
-	// 这样每次请求的分段边界都是固定的，不会因为 now 的微小变化而导致数据跳动
-	// 例如：segmentDuration=6s，now=12:34:57，则 endTime=12:35:00（包含当前正在进行的段）
-	endTimeUnix := now.Unix()
-	segmentSeconds := int64(segmentDuration.Seconds())
-	alignedEndUnix := ((endTimeUnix / segmentSeconds) + 1) * segmentSeconds
-	endTime := time.Unix(alignedEndUnix, 0)
-	startTime := endTime.Add(-time.Duration(numSegments) * segmentDuration)
-
-	// 初始化分段数据
-	segments := make([]ActivitySegment, numSegments)
-
-	// 汇总统计
-	var totalRequests, totalInputTokens, totalOutputTokens int64
-
-	// 遍历所有 BaseURL 和 Key 的组合
+	segmentSeconds := int64(segmentDuration / time.Second)
+	end := time.Unix((time.Now().Unix()/segmentSeconds+1)*segmentSeconds, 0)
+	window := historyWindow{start: end.Add(-duration), end: end, interval: segmentDuration, count: numSegments}
+	var totalRequests, totalOutputTokens int64
 	for _, baseURL := range baseURLs {
 		for _, apiKey := range activeKeys {
-			metricsKey := generateMetricsKey(baseURL, apiKey, channelIndex)
-			metrics, exists := m.keyMetrics[metricsKey]
-			if !exists {
+			key, ok := m.keyMetrics[generateMetricsKey(baseURL, apiKey, channelIndex)]
+			if !ok {
 				continue
 			}
-
-			// 遍历该 Key 的请求历史，放入对应分段
-			for _, record := range metrics.requestHistory {
-				// 检查是否在 [startTime, endTime) 范围内
-				if record.Timestamp.Before(startTime) || !record.Timestamp.Before(endTime) {
+			// 记录按时间升序存储；倒序扫描到窗口起点即可提前结束，
+			// 避免 24h 历史在每次活跃度轮询中被完整遍历。
+			for i := len(key.requestHistory) - 1; i >= 0; i-- {
+				record := key.requestHistory[i]
+				if record.Timestamp.Before(window.start) {
+					break
+				}
+				index := window.index(record.Timestamp, true)
+				if index < 0 {
 					continue
 				}
-
-				// 计算属于哪个分段
-				offset := int(record.Timestamp.Sub(startTime) / segmentDuration)
-				if offset < 0 || offset >= numSegments {
-					continue
-				}
-
-				seg := &segments[offset]
-				seg.RequestCount++
+				segment := &activity.Segments[index]
+				segment.RequestCount++
 				if record.Success {
-					seg.SuccessCount++
+					segment.SuccessCount++
 				} else {
-					seg.FailureCount++
+					segment.FailureCount++
 				}
-				seg.InputTokens += record.InputTokens
-				seg.OutputTokens += record.OutputTokens
-
-				// 累加汇总
+				segment.InputTokens += record.InputTokens
+				segment.OutputTokens += record.OutputTokens
 				totalRequests++
-				totalInputTokens += record.InputTokens
 				totalOutputTokens += record.OutputTokens
 			}
 		}
 	}
-
-	// 计算 RPM 和 TPM（基于实际窗口时长）
-	// TPM 只计算输出 tokens（包含思考），不包含输入 tokens 和缓存 tokens
-	windowMinutes := float64(numSegments) * segmentDuration.Minutes()
-	rpm := float64(totalRequests) / windowMinutes
-	tpm := float64(totalOutputTokens) / windowMinutes
-
-	return &ChannelRecentActivity{
-		ChannelIndex: channelIndex,
-		Segments:     segments,
-		RPM:          rpm,
-		TPM:          tpm,
-	}
+	activity.RPM = float64(totalRequests) / duration.Minutes()
+	// TPM 只计输出（含思考），输入用量仍保留在各分段中。
+	activity.TPM = float64(totalOutputTokens) / duration.Minutes()
+	return activity
 }

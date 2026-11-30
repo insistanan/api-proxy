@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { SystemLogSummary, TrafficLog } from '@/types/logs'
-import { getLogAttempts, getRequestDelta, groupLogConversations, logStatus, requestInputLog } from '@/features/observability/utils/logConversation'
+import { getLogAttempts, getRequestDelta, groupLogConversations, latestStreamOutput, logStatus, requestInputLog } from '@/features/observability/utils/logConversation'
 
 const traffic = (body: unknown, extra: Partial<TrafficLog> = {}): TrafficLog => ({ requestId: 'request', timestamp: '', phase: 'client_request', body: JSON.stringify(body), ...extra })
 const summary = (requestId: string, conversationId?: string, unixMilli = 1): SystemLogSummary => ({ requestId, conversationId, unixMilli, timestamp: '', apiType: 'messages', phases: [], stream: false, truncated: false })
@@ -85,6 +85,16 @@ describe('日志会话与请求摘要', () => {
     const original = traffic({}, { body: '[正文已省略]', truncated: true })
     const compact = snapshot(10, ['新增'], hash(200))
     expect(requestInputLog([original, compact])).toBe(compact)
+  })
+
+  it('只取所选尝试的最后一段合成输出，无尝试 ID 时沿用最后一段', () => {
+    const first = traffic('部分', { phase: 'stream_synth', attemptId: 'one' })
+    const final = traffic('完整', { phase: 'stream_synth', attemptId: 'one' })
+    const next = traffic('下一次', { phase: 'stream_synth', attemptId: 'two' })
+    const logs = [first, final, next, traffic({}, { phase: 'upstream_response', attemptId: 'one' })]
+    expect(latestStreamOutput(logs, 'one')).toBe(final)
+    expect(latestStreamOutput(logs)).toBe(next)
+    expect(latestStreamOutput(logs, 'missing')).toBeUndefined()
   })
 
   it('关联多次上游尝试并展示处理、取消和未知状态', () => {

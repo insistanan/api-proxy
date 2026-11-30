@@ -67,7 +67,8 @@ import ContextTrend from '@/features/observability/components/context/ContextTre
 import { conversationVersion, useLogsStore } from '@/features/observability/stores/logs'
 import { logStatus } from '@/features/observability/utils/logConversation'
 import { formatClockTime } from '@/shared/utils/datetime'
-import type { LogAPIType, LogConversationSummary } from '@/types/logs'
+import { logProtocolOptions } from '@/features/observability/utils/logFilters'
+import type { LogConversationSummary } from '@/types/logs'
 
 const props = defineProps<{ requestId?: string; highlightRequestId?: string }>()
 const emit = defineEmits<{ select: [requestId: string]; back: [] }>()
@@ -81,13 +82,7 @@ let disposed = false
 let locateRevision = 0
 let timer: ReturnType<typeof setTimeout> | undefined
 
-const typeItems: { title: string; value: LogAPIType | '' }[] = [
-  { title: '全部协议', value: '' }, { title: 'Messages', value: 'messages' },
-  { title: 'Responses', value: 'responses' }, { title: 'Gemini', value: 'gemini' },
-  { title: 'Chat', value: 'chat' }, { title: 'Images', value: 'images' },
-  { title: 'Embeddings', value: 'embeddings' }, { title: 'Decisions', value: 'decisions' },
-  { title: '命令 AI 复核', value: 'cmd_gate' }, { title: '内部 AI 调用', value: 'llmgate' }
-]
+const typeItems = logProtocolOptions()
 const entryLabel = (kind?: string) => typeItems.find(item => item.value === kind?.toLowerCase())?.title || kind || '未知协议'
 const statusItems = [
   { title: '全部状态', value: '' }, { title: '有失败调用', value: 'failed' },

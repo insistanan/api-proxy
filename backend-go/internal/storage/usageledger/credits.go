@@ -60,6 +60,7 @@ func (s *Store) GrowthBaseline(ctx context.Context, now time.Time) (value int64,
 		return 0, false, err
 	}
 	first := today.AddDate(0, 0, -28)
+	firstDay := first.Format(dayFormat)
 	var total, recorded, activeDays int64
 	for year := first.Year(); year <= today.Year(); year++ {
 		days, err := s.Calendar(ctx, year, now)
@@ -67,7 +68,7 @@ func (s *Store) GrowthBaseline(ctx context.Context, now time.Time) (value int64,
 			return 0, false, err
 		}
 		for _, day := range days {
-			if day.Date < first.Format(dayFormat) || day.Date >= status.Today || day.Coverage != "complete" {
+			if day.Date < firstDay || day.Date >= status.Today || day.Coverage != "complete" {
 				continue
 			}
 			recorded++

@@ -27,10 +27,7 @@ import (
 	"insistanan/api-proxy/internal/safety/pipeline"
 )
 
-// Handler Gemini API 代理处理器
-// 支持多渠道调度：当配置多个渠道时自动启用
-// Handler Gemini API 代理处理器。
-// 使用通用 RunProxyRequest 骨架，通过 ProtocolSpec 注入协议特有逻辑。
+// Handler 通过公共调度器处理 Gemini 请求，countTokens 在本地执行。
 func Handler(
 	envCfg *config.EnvConfig,
 	cfgManager *config.ConfigManager,
@@ -80,53 +77,11 @@ func Handler(
 			model, action := parseModelAction(c.Param("modelAction"))
 			return handleSuccess(c, resp, up.ServiceType, envCfg, startTime, geminiReq, model, action == actionStreamGenerateContent)
 		},
-		HandleAllFailed: func(c *gin.Context, failoverErr *proxycore.FailoverError, lastError error) {
-			if failoverErr != nil {
-				body, err := pipeline.RestoreAttachedResponseBody(c, failoverErr.Body)
-				if err != nil {
-					c.JSON(http.StatusInternalServerError, types.GeminiError{Error: types.GeminiErrorDetail{Code: 500, Message: "Sensitive data restoration failed", Status: "INTERNAL"}})
-					return
-				}
-				c.JSON(failoverErr.Status, types.GeminiError{
-					Error: types.GeminiErrorDetail{
-						Code:    failoverErr.Status,
-						Message: string(body),
-						Status:  "UNAVAILABLE",
-					},
-				})
-				return
-			}
-			c.JSON(503, types.GeminiError{
-				Error: types.GeminiErrorDetail{
-					Code:    503,
-					Message: "All channels failed",
-					Status:  "UNAVAILABLE",
-				},
-			})
+		HandleAllFailed: func(c *gin.Context, failure *proxycore.FailoverError, _ error) {
+			writeGeminiFailoverError(c, failure, "All channels failed")
 		},
-		HandleAllKeysFailed: func(c *gin.Context, fuzzyMode bool, failoverErr *proxycore.FailoverError, lastError error) {
-			if failoverErr != nil {
-				body, err := pipeline.RestoreAttachedResponseBody(c, failoverErr.Body)
-				if err != nil {
-					c.JSON(http.StatusInternalServerError, types.GeminiError{Error: types.GeminiErrorDetail{Code: 500, Message: "Sensitive data restoration failed", Status: "INTERNAL"}})
-					return
-				}
-				c.JSON(failoverErr.Status, types.GeminiError{
-					Error: types.GeminiErrorDetail{
-						Code:    failoverErr.Status,
-						Message: string(body),
-						Status:  "UNAVAILABLE",
-					},
-				})
-				return
-			}
-			c.JSON(503, types.GeminiError{
-				Error: types.GeminiErrorDetail{
-					Code:    503,
-					Message: "All keys failed",
-					Status:  "UNAVAILABLE",
-				},
-			})
+		HandleAllKeysFailed: func(c *gin.Context, _ bool, failure *proxycore.FailoverError, _ error) {
+			writeGeminiFailoverError(c, failure, "All keys failed")
 		},
 	}
 	return func(c *gin.Context) {
@@ -168,7 +123,19 @@ func handleCountTokens(c *gin.Context, envCfg *config.EnvConfig) {
 	c.JSON(http.StatusOK, gin.H{"totalTokens": totalTokens})
 }
 
-// writeGeminiError 按 Gemini 错误信封格式返回错误，避免各分支重复五段结构。
+func writeGeminiFailoverError(c *gin.Context, failure *proxycore.FailoverError, fallback string) {
+	if failure == nil {
+		writeGeminiError(c, http.StatusServiceUnavailable, fallback, "UNAVAILABLE")
+		return
+	}
+	body, err := pipeline.RestoreAttachedResponseBody(c, failure.Body)
+	if err != nil {
+		writeGeminiError(c, http.StatusInternalServerError, "Sensitive data restoration failed", "INTERNAL")
+		return
+	}
+	writeGeminiError(c, failure.Status, string(body), "UNAVAILABLE")
+}
+
 func writeGeminiError(c *gin.Context, status int, message string, statusText string) {
 	c.JSON(status, types.GeminiError{
 		Error: types.GeminiErrorDetail{

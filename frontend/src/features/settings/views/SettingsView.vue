@@ -454,7 +454,6 @@
 
 <script setup lang="ts">
 import DraftGuard from '@/shared/components/overlay/DraftGuard.vue'
-import { ApiError } from '@/shared/services/http'
 import UiButton from '@/shared/ui/button/Button.vue'
 import UiToggleGroup from '@/shared/ui/button/ToggleGroup.vue'
 import UiCheckbox from '@/shared/ui/check/Checkbox.vue'
@@ -474,7 +473,6 @@ import {
   api,
   type ContentSafetySettings,
   type CredentialRule,
-  type CustomRuleItem,
   type DangerousCommandRule,
   type SensitiveInfoRule
 } from '@/api'
@@ -487,11 +485,11 @@ import PromptSettingsSection from '@/features/settings/components/PromptSettings
 import { usePromptSettings } from '@/features/settings/composables/usePromptSettings'
 import ExtensionsSettingsSection from '@/features/settings/components/ExtensionsSettingsSection.vue'
 import { useExtensionsSettings } from '@/features/settings/composables/useExtensionsSettings'
-import { defaultContentSafety, normalizeContentSafety } from '@/features/settings/utils/contentSafetyForm'
+import { defaultContentSafety, normalizeContentSafety, validateContentSafetyForSave } from '@/features/settings/utils/contentSafetyForm'
 import SemanticSafetySettings from '@/features/settings/components/SemanticSafetySettings.vue'
 import ThemePanel from '@/shared/theme/components/ThemePanel.vue'
 import type { SettingsSection, SettingsNotice as Notice } from '@/features/settings/composables/types'
-import { reportSettingsSaveError } from '@/features/settings/composables/reportSettingsSaveError'
+import { reportSettingsSaveError, requireSavedSection } from '@/features/settings/composables/reportSettingsSaveError'
 
 const sensitiveInfoRules: Array<{ value: SensitiveInfoRule; label: string }> = [
   { value: 'phone', label: '手机号' },
@@ -577,13 +575,9 @@ const loadError = ref('')
 
 // 各分区共用保存标记，草稿在独立编辑器中持有；切换分类不丢失未保存内容。
 const gatewayEditor = useGatewaySettings(saving, reloadRequired)
-const { gateway, savedGateway } = gatewayEditor
 const disguiseEditor = useDisguiseSettings(saving, reloadRequired, activeSection)
-const { disguiseClaudeVersion, disguiseCodexVersion, disguiseAutoUpdate, savedDisguiseClaudeVersion, savedDisguiseCodexVersion, savedDisguiseAutoUpdate, loadDisguiseStatus } = disguiseEditor
 const promptsEditor = usePromptSettings(saving, reloadRequired)
-const { promptEntries, promptActiveVersion, selectedPromptEntry, savedPromptsSnapshot, savedPromptActiveVersion } = promptsEditor
 const extensionsEditor = useExtensionsSettings(saving, reloadRequired, activeSection)
-const { skillsDir, skillsRepoUrl, savedSkillsDir, savedSkillsRepoUrl, loadGitStatus } = extensionsEditor
 
 const proxyEnabled = ref(false)
 const proxyUrl = ref('')
@@ -674,6 +668,18 @@ const proxyUrlRule = (value: string) => {
   }
 }
 
+function applyNetwork(url: string, enabled: boolean) {
+  savedProxyUrl.value = url
+  savedProxyEnabled.value = enabled
+  proxyUrl.value = url
+  proxyEnabled.value = enabled
+}
+
+function applyContentSafety(saved: ContentSafetySettings) {
+  contentSafety.value = normalizeContentSafety(saved)
+  savedContentSafety.value = JSON.stringify(contentSafety.value)
+}
+
 const loadSettings = async () => {
   if (saving.value || loading.value) return
   loading.value = true
@@ -682,42 +688,18 @@ const loadSettings = async () => {
     const settings = await api.getSettings()
     configReloadError.value = settings.configReload?.error ?? ''
     if (!settings.gateway) throw new Error('服务端未返回请求与日志设置，请确认后端版本')
-    gateway.value = settings.gateway
-    savedGateway.value = JSON.stringify(settings.gateway)
-    const current = settings.network?.upstreamProxyUrl?.trim() || ''
-    const enabled = settings.network?.upstreamProxyEnabled ?? false
-    savedProxyUrl.value = current
-    savedProxyEnabled.value = enabled
-    proxyUrl.value = current
-    proxyEnabled.value = enabled
-    contentSafety.value = normalizeContentSafety(settings.contentSafety)
-    savedContentSafety.value = JSON.stringify(contentSafety.value)
+    gatewayEditor.applySaved(settings.gateway)
+    applyNetwork(settings.network?.upstreamProxyUrl?.trim() || '', settings.network?.upstreamProxyEnabled ?? false)
+    applyContentSafety(settings.contentSafety)
     legacyWordFilterEnabled.value = contentSafety.value.sensitiveWord.enabled
-    // 伪装设置
     if (!settings.disguise) throw new Error('服务端未返回伪装设置，请确认后端版本')
-    const savedDisguise = settings.disguise
-    savedDisguiseClaudeVersion.value = savedDisguise.claudeCodeVersion
-    savedDisguiseCodexVersion.value = savedDisguise.codexVersion
-    savedDisguiseAutoUpdate.value = savedDisguise.autoUpdateFromRegistry
-    disguiseClaudeVersion.value = savedDisguiseClaudeVersion.value
-    disguiseCodexVersion.value = savedDisguiseCodexVersion.value
-    disguiseAutoUpdate.value = savedDisguiseAutoUpdate.value
-    await loadDisguiseStatus()
-    // 通用提示词版本库，未配置时为空
-    promptEntries.value = settings.prompts?.entries ?? []
-    promptActiveVersion.value = settings.prompts?.activeVersion ?? ''
-    savedPromptActiveVersion.value = promptActiveVersion.value
-    selectedPromptEntry.value =
-      promptEntries.value.find(entry => entry.version === promptActiveVersion.value) ?? promptEntries.value[0] ?? null
-    savedPromptsSnapshot.value = JSON.stringify(promptEntries.value)
-    // 扩展与同步设置
-    savedSkillsDir.value = settings.extensions?.skillsDir ?? ''
-    savedSkillsRepoUrl.value = settings.extensions?.skillsRepoUrl ?? ''
-    skillsDir.value = savedSkillsDir.value
-    skillsRepoUrl.value = savedSkillsRepoUrl.value
+    disguiseEditor.applySaved(settings.disguise)
+    await disguiseEditor.loadDisguiseStatus()
+    promptsEditor.applySaved(settings.prompts?.entries ?? [], settings.prompts?.activeVersion ?? '')
+    extensionsEditor.applySaved(settings.extensions?.skillsDir ?? '', settings.extensions?.skillsRepoUrl ?? '')
     reloadRequired.value = false
     if (activeSection.value === 'extensions') {
-      await loadGitStatus()
+      await extensionsEditor.loadGitStatus()
     }
   } catch (error) {
     loadError.value = error instanceof Error ? error.message : '加载设置失败'
@@ -742,13 +724,8 @@ const saveNetworkSettings = async () => {
         upstreamProxyEnabled: proxyEnabled.value
       }
     })
-    if (!settings.network) throw new ApiError('服务端未返回网络设置', 200, undefined, 'INVALID_RESPONSE', true)
-    const saved = settings.network.upstreamProxyUrl.trim()
-    const enabled = settings.network.upstreamProxyEnabled
-    savedProxyUrl.value = saved
-    savedProxyEnabled.value = enabled
-    proxyUrl.value = saved
-    proxyEnabled.value = enabled
+    const saved = requireSavedSection(settings.network, '网络')
+    applyNetwork(saved.upstreamProxyUrl.trim(), saved.upstreamProxyEnabled)
     notice.value = { type: 'success', message: '网络设置已保存' }
   } catch (error) {
     notice.value = reportSettingsSaveError(error, reloadRequired)
@@ -761,69 +738,22 @@ const addCustomRule = () => {
   contentSafety.value.customRules.rules.push({ name: '', type: '', pattern: '' })
 }
 
-const validateCustomRulesForSave = (rules: CustomRuleItem[]): string | null => {
-  const seenNames = new Set<string>()
-  const seenTypes = new Set<string>()
-  for (const rule of rules) {
-    if (!rule.name.trim()) return '自定义规则名不能为空'
-    if (rule.name.length > 64) return `自定义规则名 ${rule.name} 超过 64 个字符`
-    if (seenNames.has(rule.name)) return `自定义规则名 ${rule.name} 重复`
-    seenNames.add(rule.name)
-    if (!/^[A-Z0-9_]{1,16}$/.test(rule.type)) return `自定义规则 ${rule.name} 的类型前缀只能包含大写字母、数字和下划线（1-16 位）`
-    if (seenTypes.has(rule.type)) return `自定义规则类型前缀 ${rule.type} 重复`
-    seenTypes.add(rule.type)
-    if (!rule.pattern.trim()) return `自定义规则 ${rule.name} 缺少正则表达式`
-  }
-  return null
-}
-
 const saveContentSafetySettings = async () => {
   if (saving.value || loading.value || reloadRequired.value) return
   notice.value = null
   const settingsToSave = normalizeContentSafety(contentSafety.value)
   settingsToSave.dangerousCmd.aiGate.model = settingsToSave.dangerousCmd.aiGate.model?.trim() ?? ''
-  if (settingsToSave.enabled) {
-    settingsToSave.sensitiveWord.enabled = false
-    for (const [enabled, rules, label] of [
-      [settingsToSave.sensitiveInfo.enabled, settingsToSave.sensitiveInfo.enabledRules, '个人信息保护'],
-      [settingsToSave.credential.enabled, settingsToSave.credential.enabledRules, '凭据保护'],
-      [settingsToSave.dangerousCmd.enabled, settingsToSave.dangerousCmd.enabledRules, '危险命令检测']
-    ] as const) {
-      if (enabled && rules.length === 0) {
-        notice.value = { type: 'error', message: `${label}已启用，但未选择任何规则` }
-        return
-      }
-    }
-    if (settingsToSave.dangerousCmd.aiGate.enabled && !settingsToSave.dangerousCmd.enabled) {
-      notice.value = { type: 'error', message: '危险命令 AI 闸门依赖危险命令检测：请先启用危险命令检测' }
-      return
-    }
-    if (settingsToSave.customRules.enabled && settingsToSave.sensitiveData.mode !== 'mask') {
-      notice.value = { type: 'error', message: '自定义检测规则依赖可逆脱敏：请将敏感数据处置切换为可逆脱敏' }
-      return
-    }
-    if (settingsToSave.customRules.enabled && settingsToSave.customRules.rules.length === 0) {
-      notice.value = { type: 'error', message: '自定义检测规则已启用，但没有配置任何规则' }
-      return
-    }
-    const customRuleError = validateCustomRulesForSave(settingsToSave.customRules.rules)
-    if (customRuleError) {
-      notice.value = { type: 'error', message: customRuleError }
-      return
-    }
-    const waitSeconds = settingsToSave.dangerousCmd.aiGate.waitSeconds
-    if (settingsToSave.dangerousCmd.aiGate.enabled && (waitSeconds < 3 || waitSeconds > 120 || !Number.isInteger(waitSeconds))) {
-      notice.value = { type: 'error', message: '危险命令 AI 闸门等待秒数必须是 3 到 120 之间的整数' }
-      return
-    }
+  if (settingsToSave.enabled) settingsToSave.sensitiveWord.enabled = false
+  const validationError = validateContentSafetyForSave(settingsToSave)
+  if (validationError) {
+    notice.value = { type: 'error', message: validationError }
+    return
   }
 
   saving.value = true
   try {
     const settings = await api.updateSettings({ contentSafety: settingsToSave })
-    if (!settings.contentSafety) throw new ApiError('服务端未返回内容安全设置', 200, undefined, 'INVALID_RESPONSE', true)
-    contentSafety.value = normalizeContentSafety(settings.contentSafety)
-    savedContentSafety.value = JSON.stringify(contentSafety.value)
+    applyContentSafety(requireSavedSection(settings.contentSafety, '内容安全'))
     notice.value = { type: 'success', message: '内容安全设置已保存' }
     legacyWordFilterEnabled.value = contentSafety.value.sensitiveWord.enabled
   } catch (error) {

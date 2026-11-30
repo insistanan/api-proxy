@@ -132,6 +132,9 @@ func (m *MetricsManager) loadFromStore() error {
 	// 避免历史失败记录导致渠道长期处于不健康状态
 	windowCutoff := time.Now().Add(-15 * time.Minute)
 	for _, metrics := range m.keyMetrics {
+		// 加载完成后同步执行 24h/数量上限清理并收缩数组，
+		// 避免持久化中的高流量 Key 一启动就占满内存历史。
+		m.cleanupHistoryLocked(metrics)
 		metrics.recentResults = make([]bool, 0, m.windowSize)
 		// 从历史记录中筛选最近 15 分钟内的记录
 		var recentRecords []bool

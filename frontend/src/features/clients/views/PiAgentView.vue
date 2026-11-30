@@ -95,27 +95,9 @@
             </div>
             <hr class="border-0 border-t border-border" />
             <div class="p-4 p-5">
-              <!-- 连接本代理 -->
-              <section class="agent-config-callout mb-5 channel-quick-pick">
-                <div class="agent-config-callout__title">
-                  <UiIcon size="18">mdi-lightning-bolt</UiIcon>
-                  连接本代理
-                </div>
-                <div>
-                  <UiSelect
-                    v-model="quickPickType"
-                    label="模型协议"
-                    variant="outlined"
-                    density="comfortable"
-                    :items="quickPickTypeOptions"
-                    item-title="title"
-                    item-value="value"
-                  />
-                  <div class="text-xs text-muted-foreground mt-1">
-                    选择协议后将自动连接本代理（{{ defaultBaseUrl }}）：协议、Base URL 与密钥自动填充，模型可一键导入
-                  </div>
-                </div>
-              </section>
+              <ProxyProtocolPicker v-model="quickPickType">
+                选择协议后将自动连接本代理（{{ defaultBaseUrl }}）：协议、Base URL 与密钥自动填充，模型可一键导入
+              </ProxyProtocolPicker>
 
               <div class="grid grid-cols-12 gap-4">
                 <div class="min-w-0 col-span-12 sm:col-span-6"  >
@@ -306,8 +288,11 @@ import ToolInstallBanner from '@/features/clients/components/ToolInstallBanner.v
 import ConfirmDialog from '@/shared/components/overlay/ConfirmDialog.vue'
 import EmptyState from '@/shared/components/feedback/EmptyState.vue'
 import { api, type ApiError, type PiAgentProvider, type PiAgentStatus, type ApiTab } from '@/api'
-import { useProxyProtocolPick, defaultQuickPickTypeOptions } from '@/features/clients/composables/useProxyProtocolPick'
-import { filterProxyModelsByKind, importProxyModels, buildPiAgentModel } from '@/features/clients/utils/proxyModelImport'
+import type { PiAgentModel } from '@/types'
+import ProxyProtocolPicker from '@/features/clients/components/ProxyProtocolPicker.vue'
+import { useProxyProtocolPick } from '@/features/clients/composables/useProxyProtocolPick'
+import { fetchProxyModelIds } from '@/features/clients/services/client-config'
+import { importProxyModels, buildPiAgentModel } from '@/features/clients/utils/proxyModelImport'
 import { useAuthStore } from '@/shared/stores/auth'
 import { parseJSONObject } from '@/shared/utils/parseJSONObject'
 
@@ -341,12 +326,7 @@ const thinkingLevelsList = [
 
 const thinkingLevelsSettings = [
   { title: '关闭', value: 'off' },
-  { title: '最低', value: 'minimal' },
-  { title: '低', value: 'low' },
-  { title: '中', value: 'medium' },
-  { title: '高', value: 'high' },
-  { title: '极高', value: 'xhigh' },
-  { title: '最高', value: 'max' }
+  ...thinkingLevelsList.map(({ key, label }) => ({ title: label, value: key }))
 ]
 
 // 渠道类型 -> pi-agent 协议映射
@@ -435,8 +415,6 @@ const toJSON = (v: unknown): string => {
 }
 
 // 连接本代理（协议选择）
-const quickPickTypeOptions = defaultQuickPickTypeOptions
-
 const applyProtocol = async (type: ApiTab, defaultBaseUrl: Promise<string>) => {
   const provider = selectedProvider.value
   if (!provider || editorBusy.value || loading.value) return
@@ -461,9 +439,8 @@ const applyProtocol = async (type: ApiTab, defaultBaseUrl: Promise<string>) => {
 
 const { selectedType: quickPickType, defaultBaseUrl } = useProxyProtocolPick(applyProtocol)
 
-// 后端模型 → 编辑模型
-const toEditableModel = (m: Record<string, unknown>): EditableModel => {
-  const tlMap = (m.thinkingLevelMap as Record<string, string | null>) ?? {}
+const toEditableModel = (m: PiAgentModel): EditableModel => {
+  const tlMap = m.thinkingLevelMap ?? {}
   const tlEnabled: Record<string, boolean> = {}
   const tlValue: Record<string, string> = {}
   for (const { key } of thinkingLevelsList) {
@@ -472,17 +449,17 @@ const toEditableModel = (m: Record<string, unknown>): EditableModel => {
     tlEnabled[key] = val !== null
     tlValue[key] = typeof val === 'string' ? val : ''
   }
-  const cost = m.cost as Record<string, number> | undefined
-  const input = (m.input as string[]) ?? []
+  const cost = m.cost
+  const input = m.input ?? []
   return {
     localId: localID(),
     id: s(m.id),
     name: s(m.name),
     api: s(m.api),
     baseUrl: s(m.baseUrl),
-    reasoning: (m.reasoning as boolean | null) ?? null,
-    contextWindow: (m.contextWindow as number | null) ?? null,
-    maxTokens: (m.maxTokens as number | null) ?? null,
+    reasoning: m.reasoning ?? null,
+    contextWindow: m.contextWindow ?? null,
+    maxTokens: m.maxTokens ?? null,
     costInput: cost?.input ?? null,
     costOutput: cost?.output ?? null,
     costCacheRead: cost?.cacheRead ?? null,
@@ -497,7 +474,7 @@ const toEditableModel = (m: Record<string, unknown>): EditableModel => {
 
 // 后端 provider → 编辑 provider
 const toEditableProvider = (p: PiAgentProvider): EditableProvider => {
-  const models = ((p.models as unknown as Record<string, unknown>[]) ?? []).map(toEditableModel)
+  const models = (p.models ?? []).map(toEditableModel)
   return {
     localId: localID(),
     persisted: true,
@@ -576,21 +553,13 @@ const addProvider = () => {
   selectedProviderId.value = draft.localId
 }
 
-const makeDefaultTL = () => {
-  const tlEnabled: Record<string, boolean> = {}
-  const tlValue: Record<string, string> = {}
-  for (const { key } of thinkingLevelsList) { tlEnabled[key] = false; tlValue[key] = '' }
-  return { tlEnabled, tlValue }
-}
+// 手动新增和上游发现的模型只启用文本输入，思考等级由用户选择。
+const newModelDraft = (id: string) => toEditableModel({
+  id, input: ['text'], thinkingLevelMap: Object.fromEntries(thinkingLevelsList.map(({ key }) => [key, null]))
+})
 
 const addModel = () => {
-  if (!selectedProvider.value) return
-  selectedProvider.value.models.push({
-    localId: localID(), id: '', name: '', api: '', baseUrl: '',
-    reasoning: null, contextWindow: null, maxTokens: null,
-    costInput: null, costOutput: null, costCacheRead: null, costCacheWrite: null,
-    ...makeDefaultTL(), inputTextEnabled: true, inputImage: false, headersText: '', compatText: ''
-  })
+  selectedProvider.value?.models.push(newModelDraft(''))
 }
 
 // 一键导入本代理模型（按所选协议分组，导入即替换）
@@ -600,35 +569,9 @@ const importProxyModelsToProvider = async () => {
   if (!provider || !type || editorBusy.value || loading.value) return
   preparingProvider.value = true
   try {
-    const response = await api.getProxyModels(type)
-    const modelIds = filterProxyModelsByKind(response.data, type)
-    if (modelIds.length === 0) {
-      notice.value = { visible: true, type: 'error', message: `本代理 ${type} 协议分组下暂无模型，请先在渠道管理中配置分组` }
-      return
-    }
+    const modelIds = await fetchProxyModelIds(type)
     const count = importProxyModels(type, modelIds, buildPiAgentModel, (models) => {
-      provider.models = models.map(m => ({
-        localId: localID(),
-        id: m.id,
-        name: m.name,
-        api: '',
-        baseUrl: '',
-        reasoning: m.reasoning,
-        contextWindow: m.contextWindow,
-        maxTokens: m.maxTokens,
-        costInput: null,
-        costOutput: null,
-        costCacheRead: null,
-        costCacheWrite: null,
-        ...makeDefaultTL(),
-        // 思考等级映射默认支持 medium/high/xhigh/max（取值即等级名，同 DSH 默认）
-        tlEnabled: { minimal: false, low: false, medium: true, high: true, xhigh: true, max: true },
-        tlValue: { minimal: '', low: '', medium: '', high: '', xhigh: '', max: '' },
-        inputTextEnabled: m.input.includes('text'),
-        inputImage: m.input.includes('image'),
-        headersText: '',
-        compatText: ''
-      }))
+      provider.models = models.map(m => toEditableModel({ ...m, thinkingLevelMap: { minimal: null, low: null } }))
     })
     notice.value = { visible: true, type: 'success', message: `已导入本代理 ${type} 分组的 ${count} 个模型（已替换原有模型）` }
   } catch (importError) {
@@ -750,12 +693,7 @@ const discoverModels = async () => {
       const existing = new Set(provider.models.map(m => m.id).filter(Boolean))
       for (const modelID of result.models) {
         if (existing.has(modelID)) continue
-        provider.models.push({
-          localId: localID(), id: modelID, name: '', api: '', baseUrl: '',
-          reasoning: null, contextWindow: null, maxTokens: null,
-          costInput: null, costOutput: null, costCacheRead: null, costCacheWrite: null,
-          ...makeDefaultTL(), inputTextEnabled: true, inputImage: false, headersText: '', compatText: ''
-        })
+        provider.models.push(newModelDraft(modelID))
         existing.add(modelID)
       }
       notice.value = { visible: true, type: 'success', message: `发现 ${result.models.length} 个模型候选，已加入列表（未保存）` }

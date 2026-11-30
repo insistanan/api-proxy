@@ -85,7 +85,7 @@ func TestGeminiConversion_RetainsActualCacheUsageForKeepaliveBaseline(t *testing
 			c, _ := gin.CreateTestContext(httptest.NewRecorder())
 			c.Request = httptest.NewRequest(http.MethodPost, "/test", nil)
 			response := &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(tc.body))}
-			usage, err := handleSuccess(c, response, tc.protocol, &config.EnvConfig{}, time.Now(), &types.GeminiRequest{}, "m", false)
+			usage, err := handleSuccess(c, response, tc.protocol, &config.EnvConfig{MaxRequestBodySize: 1024 * 1024}, time.Now(), &types.GeminiRequest{}, "m", false)
 			require.NoError(t, err)
 			require.NotNil(t, usage)
 			require.Equal(t, tc.input, usage.InputTokens)

@@ -106,24 +106,7 @@
             <hr class="border-0 border-t border-border" />
 
             <div class="p-4 p-5">
-              <!-- 连接本代理 -->
-              <section class="agent-config-callout mb-5 channel-quick-pick">
-                <div class="agent-config-callout__title">
-                  <UiIcon size="18">mdi-lightning-bolt</UiIcon>
-                  连接本代理
-                </div>
-                <div>
-                  <UiSelect
-                    v-model="quickPickType"
-                    label="模型协议"
-                    variant="outlined"
-                    density="comfortable"
-                    :items="quickPickTypeOptions"
-                    item-title="title"
-                    item-value="value"
-                  />
-                </div>
-              </section>
+              <ProxyProtocolPicker v-model="quickPickType" />
 
               <div class="grid grid-cols-12 gap-4">
                 <div class="min-w-0 col-span-12 sm:col-span-6"  >
@@ -331,8 +314,10 @@ import ToolInstallBanner from '@/features/clients/components/ToolInstallBanner.v
 import ConfirmDialog from '@/shared/components/overlay/ConfirmDialog.vue'
 import EmptyState from '@/shared/components/feedback/EmptyState.vue'
 import { api, type DSHSettings, type DSHProvider, type DSHModel, type SaveDSHSettings, type ApiTab } from '@/api'
-import { useProxyProtocolPick, defaultQuickPickTypeOptions } from '@/features/clients/composables/useProxyProtocolPick'
-import { filterProxyModelsByKind, importProxyModels, buildDSHModel } from '@/features/clients/utils/proxyModelImport'
+import ProxyProtocolPicker from '@/features/clients/components/ProxyProtocolPicker.vue'
+import { useProxyProtocolPick } from '@/features/clients/composables/useProxyProtocolPick'
+import { fetchProxyModelIds } from '@/features/clients/services/client-config'
+import { importProxyModels, buildDSHModel } from '@/features/clients/utils/proxyModelImport'
 import { useAuthStore } from '@/shared/stores/auth'
 import { useToast } from '@/shared/composables/useToast'
 import { useConfirm } from '@/shared/composables/useConfirm'
@@ -348,8 +333,6 @@ const apiProtocols = [
   { title: 'OpenAI Responses', value: 'openai-responses' },
   { title: 'Gemini Generate Content', value: 'gemini-generate-content' }
 ]
-
-const quickPickTypeOptions = defaultQuickPickTypeOptions
 
 // 渠道协议 -> DSH 协议映射
 const protocolForChannelType: Record<ApiTab, string> = {
@@ -440,7 +423,7 @@ const applyProtocol = async (type: ApiTab, defaultBaseUrl: Promise<string>) => {
   }
 }
 
-const { selectedType: quickPickType, defaultBaseUrl, loading: protocolLoading } = useProxyProtocolPick(applyProtocol)
+const { selectedType: quickPickType, loading: protocolLoading } = useProxyProtocolPick(applyProtocol)
 
 // ---- 侦听器 ----
 
@@ -459,12 +442,7 @@ const importProxyModelsToProvider = async () => {
   if (!provider || !type) return
   importing.value = true
   try {
-    const response = await api.getProxyModels(type)
-    const modelIds = filterProxyModelsByKind(response.data, type)
-    if (modelIds.length === 0) {
-      showToast(`本代理 ${type} 协议分组下暂无模型，请先在渠道管理中配置分组`, 'error')
-      return
-    }
+    const modelIds = await fetchProxyModelIds(type)
     const count = importProxyModels(type, modelIds, buildDSHModel, (models) => {
       provider.models = models as DSHModel[]
     })

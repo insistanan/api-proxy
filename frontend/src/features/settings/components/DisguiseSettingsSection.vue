@@ -51,71 +51,39 @@
         <UiSwitch v-model="disguiseAutoUpdate" color="primary" inset hide-details aria-label="自动跟随官方最新版本" />
       </div>
 
-      <hr class="border-0 border-t border-border my-4" />
-
-      <div class="disguise-section">
-        <div class="text-base font-medium font-bold mb-2">Claude Code 伪装</div>
-        <div class="text-sm text-muted-foreground mb-4">
-          当前生效版本：<code>{{ disguiseInfo?.effectiveClaudeVersion ?? '尚未读取' }}</code>
-          <span v-if="disguiseInfo?.latestClaudeVersion" class="ml-3">
-            (npm 最新: <code>{{ disguiseInfo.latestClaudeVersion }}</code>)
-          </span>
+      <template v-for="field in versionFields" :key="field.version">
+        <hr class="border-0 border-t border-border my-4" />
+        <div class="disguise-section">
+          <div class="text-base font-medium font-bold mb-2">{{ field.title }}</div>
+          <div class="text-sm text-muted-foreground mb-4">
+            当前生效版本：<code>{{ disguiseInfo?.[field.effective] ?? '尚未读取' }}</code>
+            <span v-if="disguiseInfo?.[field.latest]" class="ml-3">
+              (npm 最新: <code>{{ disguiseInfo[field.latest] }}</code>)
+            </span>
+          </div>
+          <div class="flex items-center gap-3">
+            <UiInput
+              v-model="versions[field.version]"
+              :label="field.label"
+              :placeholder="disguiseAutoUpdate ? '留空则自动跟随最新版本' : '留空则使用内置默认版本'"
+              prepend-inner-icon="mdi-tag"
+              variant="outlined"
+              density="comfortable"
+              autocomplete="off"
+              spellcheck="false"
+              :rules="[disguiseVersionRule]"
+            />
+            <UiButton
+              v-if="disguiseInfo?.[field.latest]"
+              variant="tonal"
+              color="primary"
+              @click="versions[field.version] = disguiseInfo[field.latest]"
+            >
+              填入最新版本
+            </UiButton>
+          </div>
         </div>
-        <div class="flex items-center gap-3">
-          <UiInput
-            v-model="disguiseClaudeVersion"
-            label="Claude Code 伪装版本号"
-            :placeholder="disguiseAutoUpdate ? '留空则自动跟随最新版本' : '留空则使用内置默认版本'"
-            prepend-inner-icon="mdi-tag"
-            variant="outlined"
-            density="comfortable"
-            autocomplete="off"
-            spellcheck="false"
-            :rules="[disguiseVersionRule]"
-          />
-          <UiButton
-            v-if="disguiseInfo?.latestClaudeVersion"
-            variant="tonal"
-            color="primary"
-            @click="disguiseClaudeVersion = disguiseInfo.latestClaudeVersion"
-          >
-            填入最新版本
-          </UiButton>
-        </div>
-      </div>
-
-      <hr class="border-0 border-t border-border my-4" />
-
-      <div class="disguise-section">
-        <div class="text-base font-medium font-bold mb-2">Codex / GPT 伪装</div>
-        <div class="text-sm text-muted-foreground mb-4">
-          当前生效版本：<code>{{ disguiseInfo?.effectiveCodexVersion ?? '尚未读取' }}</code>
-          <span v-if="disguiseInfo?.latestCodexVersion" class="ml-3">
-            (npm 最新: <code>{{ disguiseInfo.latestCodexVersion }}</code>)
-          </span>
-        </div>
-        <div class="flex items-center gap-3">
-          <UiInput
-            v-model="disguiseCodexVersion"
-            label="Codex 伪装版本号"
-            :placeholder="disguiseAutoUpdate ? '留空则自动跟随最新版本' : '留空则使用内置默认版本'"
-            prepend-inner-icon="mdi-tag"
-            variant="outlined"
-            density="comfortable"
-            autocomplete="off"
-            spellcheck="false"
-            :rules="[disguiseVersionRule]"
-          />
-          <UiButton
-            v-if="disguiseInfo?.latestCodexVersion"
-            variant="tonal"
-            color="primary"
-            @click="disguiseCodexVersion = disguiseInfo.latestCodexVersion"
-          >
-            填入最新版本
-          </UiButton>
-        </div>
-      </div>
+      </template>
 
       <div class="mt-4">
         <UiButton variant="tonal" :loading="disguiseChecking || disguiseInfo?.sync.syncing" @click="refreshDisguiseVersions">
@@ -166,8 +134,7 @@ import type { useDisguiseSettings } from '@/features/settings/composables/useDis
 const props = defineProps<{ editor: ReturnType<typeof useDisguiseSettings> }>()
 const {
   disguiseFormRef,
-  disguiseClaudeVersion,
-  disguiseCodexVersion,
+  versions,
   disguiseAutoUpdate,
   claudeCodeDisguiseEnabled,
   codexDisguiseEnabled,
@@ -184,6 +151,11 @@ const {
   saveDisguiseSettings,
   saving
 } = props.editor
+
+const versionFields = [
+  { version: 'claudeCodeVersion', effective: 'effectiveClaudeVersion', latest: 'latestClaudeVersion', title: 'Claude Code 伪装', label: 'Claude Code 伪装版本号' },
+  { version: 'codexVersion', effective: 'effectiveCodexVersion', latest: 'latestCodexVersion', title: 'Codex / GPT 伪装', label: 'Codex 伪装版本号' }
+] as const
 </script>
 
 <style scoped src="@/features/settings/styles/settings.css"></style>

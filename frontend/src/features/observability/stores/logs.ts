@@ -17,7 +17,6 @@ export function conversationVersion(group: LogConversationSummary | null): strin
 }
 
 export function createLogsState() {
-  // ===== 状态 =====
   const typeFilter = ref<LogAPIType | ''>('')
   const searchFilter = ref('')
   const statusFilter = ref('')
@@ -43,56 +42,68 @@ export function createLogsState() {
   const purging = ref(false)
   const compactionError = ref('')
   let storageRevision = 0
-  const loadedAt = new Map<string, number>()
   // 非响应式的请求句柄与缓存记账，不承载 UI 状态。
   const pending = new Map<string, { version: string; relatedVersion: string; promise: Promise<SystemLogDetail> }>()
-  const sizes = new Map<string, number>()
-  const relatedVersions = new Map<string, string>()
+  const cacheEntries = new Map<string, { bytes: number; loadedAt: number; relatedVersion: string }>()
+  let cacheBytes = 0
   let listRevision = 0
   let roundsRevision = 0
   let selectionRevision = 0
   let lifetime = 0
 
-  // ===== 计算属性 =====
   const active = computed(() => conversations.value.some(group => ['processing', 'retrying'].includes(group.latest.status || '')))
 
-  function cacheDetail(detail: SystemLogDetail) {
+  function forgetCacheEntry(id: string) {
+    const entry = cacheEntries.get(id)
+    if (!entry) return
+    cacheBytes -= entry.bytes
+    cacheEntries.delete(id)
+  }
+
+  function clearDetailCache() {
+    pending.clear()
+    cacheEntries.clear()
+    cacheBytes = 0
+    details.value = {}
+  }
+
+  function cacheDetail(detail: SystemLogDetail, relatedVersion: string) {
     const id = detail.requestId
-    // 按 UTF-16 字符保守估算正文与头部占用，不为计数重新序列化整个详情。
-    const bytes = 2048 + 2 * (JSON.stringify(detail.requestLogs || []).length + JSON.stringify(detail.summary).length + JSON.stringify(detail.contexts || []).length + JSON.stringify(detail.toolLinks || {}).length) + detail.trafficLogs.reduce((sum, log) => sum + 512 + 2 * ((log.body?.length || 0) + (log.headers?.length || 0) + (log.url?.length || 0)), 0)
+    // 正文和头部直接计 UTF-16 长度，避免为了估算大小再复制整份详情。
+    const metadata = [detail.requestLogs || [], detail.summary, detail.contexts || [], detail.toolLinks || {}]
+    const metadataChars = metadata.reduce<number>((sum, value) => sum + JSON.stringify(value).length, 0)
+    const trafficBytes = detail.trafficLogs.reduce((sum, log) =>
+      sum + 512 + 2 * ((log.body?.length || 0) + (log.headers?.length || 0) + (log.url?.length || 0)), 0)
+    const bytes = 2048 + 2 * metadataChars + trafficBytes
     if (bytes > MAX_CACHE_BYTES) throw new Error('单次请求详情超过 16 MiB 浏览器缓存预算，请使用 CLI 查询。')
-    sizes.delete(id)
-    sizes.set(id, bytes)
-    loadedAt.set(id, Date.now())
+    forgetCacheEntry(id)
+    cacheEntries.set(id, { bytes, loadedAt: Date.now(), relatedVersion })
+    cacheBytes += bytes
     const next = { ...details.value, [id]: detail }
-    let total = Array.from(sizes.values()).reduce((sum, size) => sum + size, 0)
-    for (const [key, size] of sizes) {
-      if (total <= MAX_CACHE_BYTES && sizes.size <= MAX_CACHE_ENTRIES) break
-      if (key === id) continue
+    for (const key of cacheEntries.keys()) {
+      if (cacheBytes <= MAX_CACHE_BYTES && cacheEntries.size <= MAX_CACHE_ENTRIES) break
+      forgetCacheEntry(key)
       delete next[key]
-      sizes.delete(key)
-      loadedAt.delete(key)
-      relatedVersions.delete(key)
-      total -= size
     }
     details.value = next
   }
 
   async function loadDetail(id: string, summary?: SystemLogSummary, force = false): Promise<SystemLogDetail> {
     const cached = details.value[id]
+    const entry = cacheEntries.get(id)
     const version = summary ? summaryVersion(summary) : ''
     const knownSummary = summary || cached?.summary
     const relatedVersion = knownSummary && logConversationKey(knownSummary) === selectedKey.value ? conversationVersion(selectedConversation.value) : ''
-    if (!force && cached && Date.now() - (loadedAt.get(id) || 0) < 30000 && relatedVersions.get(id) === relatedVersion && (summary ? summaryVersion(cached.summary) === version : !['processing', 'retrying'].includes(cached.summary.status || ''))) {
-      return cached
+    if (!force && cached && entry && entry.relatedVersion === relatedVersion && Date.now() - entry.loadedAt < 30000) {
+      const unchanged = summary ? summaryVersion(cached.summary) === version : !['processing', 'retrying'].includes(cached.summary.status || '')
+      if (unchanged) return cached
     }
     const inFlight = pending.get(id)
     if (!force && inFlight && inFlight.relatedVersion === relatedVersion && (!version || inFlight.version === version)) return inFlight.promise
     const epoch = lifetime
     const promise: Promise<SystemLogDetail> = api.getSystemLog(id).then(detail => {
       if (epoch === lifetime && pending.get(id)?.promise === promise) {
-        cacheDetail(detail)
-        relatedVersions.set(id, relatedVersion)
+        cacheDetail(detail, relatedVersion)
         delete detailErrors.value[id]
       }
       return detail
@@ -132,11 +143,7 @@ export function createLogsState() {
       const next = await api.getLogStorageStatus()
       if (revision !== storageRevision) return
       if (storage.value && (next.maintenance.expiredBodies !== storage.value.maintenance.expiredBodies || next.maintenance.deletedRows !== storage.value.maintenance.deletedRows)) {
-        loadedAt.clear()
-        pending.clear()
-        sizes.clear()
-        relatedVersions.clear()
-        details.value = {}
+        clearDetailCache()
       }
       storage.value = next
       storageError.value = ''
@@ -169,6 +176,14 @@ export function createLogsState() {
     }
   }
 
+  function setSelection(group: LogConversationSummary | null) {
+    selectedKey.value = group?.key ?? ''
+    selectedConversation.value = group
+    requests.value = []
+    nextRequestCursor.value = ''
+    anchored.value = false
+  }
+
   async function loadRounds(options: { more?: boolean; anchor?: string; latest?: boolean } = {}) {
     const key = selectedKey.value
     if (!key) return
@@ -182,18 +197,12 @@ export function createLogsState() {
       if (!options.more && !options.anchor && page.logs.length === 0) {
         selectionRevision++
         conversations.value = conversations.value.filter(group => group.key !== key)
-        selectedKey.value = ''
-        selectedConversation.value = null
-        requests.value = []
-        nextRequestCursor.value = ''
-        anchored.value = false
+        setSelection(null)
         const remaining = { ...details.value }
         for (const [id, detail] of Object.entries(remaining)) {
           if (logConversationKey(detail.summary) !== key) continue
           delete remaining[id]
-          sizes.delete(id)
-          loadedAt.delete(id)
-          relatedVersions.delete(id)
+          forgetCacheEntry(id)
           pending.delete(id)
           delete detailErrors.value[id]
         }
@@ -215,11 +224,7 @@ export function createLogsState() {
   async function chooseConversation(group: LogConversationSummary) {
     if (selectedKey.value === group.key) return
     roundsRevision++
-    selectedKey.value = group.key
-    selectedConversation.value = group
-    requests.value = []
-    nextRequestCursor.value = ''
-    anchored.value = false
+    setSelection(group)
     await loadRounds({ latest: true })
   }
 
@@ -251,24 +256,16 @@ export function createLogsState() {
     selectionRevision++
     listRevision++
     roundsRevision++
-    pending.clear()
-    sizes.clear()
-    loadedAt.clear()
-    relatedVersions.clear()
-    details.value = {}
+    clearDetailCache()
     detailErrors.value = {}
     conversations.value = []
-    requests.value = []
-    selectedKey.value = ''
-    selectedConversation.value = null
+    setSelection(null)
     nextConversationCursor.value = ''
     totalConversations.value = null
-    nextRequestCursor.value = ''
     listLoading.value = false
     roundsLoading.value = false
     listError.value = ''
     roundsError.value = ''
-    anchored.value = false
   }
 
   return { typeFilter, searchFilter, statusFilter, fromFilter, toFilter, totalConversations, conversations, nextConversationCursor, selectedKey, selectedConversation, requests, nextRequestCursor, anchored, listLoading, roundsLoading, listError, roundsError, details, detailErrors, active, storage, storageLoading, storageError, purging, compactionError, retryCompaction, purgeLogs, loadStorageStatus, loadDetail, loadConversations, loadRounds, selectConversation, locateRequest, refresh, reset }

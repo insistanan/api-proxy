@@ -223,6 +223,7 @@ import { useAutoRefresh } from '@/shared/composables/useAutoRefresh'
 import type { ForestDay, ForestEvent, ForestTree } from '@/types/forest'
 import { useUsageJournal } from '@/features/usage-journal/store'
 import {
+  countTrees,
   coverageText,
   exportTicket,
   inputTotal,
@@ -288,8 +289,8 @@ const overviewTokens = computed(() =>
     ? days.value.find(day => day.date === status.value?.today)?.tokens || 0
     : days.value.reduce((sum, day) => sum + day.tokens, 0)
 )
-const totalTrees = computed(() => Object.values(world.value?.counts || {}).reduce((sum, count) => sum + count, 0))
-const dayTrees = computed(() => Object.values(growth.value?.counts || {}).reduce((sum, count) => sum + count, 0))
+const totalTrees = computed(() => countTrees(world.value?.counts ?? {}))
+const dayTrees = computed(() => countTrees(growth.value?.counts ?? {}))
 const rows = computed(() => (detail.value && status.value ? reportRows(detail.value, status.value.timeZone) : []))
 const message = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause))
 

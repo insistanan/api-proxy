@@ -39,7 +39,7 @@ func TestHandleSuccess_GeminiThoughtsCountedIntoUsage(t *testing.T) {
 		Body:       io.NopCloser(strings.NewReader(geminiUsageBody)),
 	}
 
-	usage, err := handleSuccess(c, resp, "gemini", &config.EnvConfig{}, time.Now(),
+	usage, err := handleSuccess(c, resp, "gemini", &config.EnvConfig{MaxRequestBodySize: 1024 * 1024}, time.Now(),
 		&types.GeminiRequest{}, "gemini-2.5-pro", false)
 	if err != nil {
 		t.Fatalf("handleSuccess 失败: %v", err)
@@ -72,7 +72,7 @@ func TestHandleSuccess_ReadFailureUsesGeminiDecodeEnvelope(t *testing.T) {
 	readErr := errors.New("upstream body closed")
 	_, err := handleSuccess(c, &http.Response{
 		StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(failingBody{readErr}),
-	}, "gemini", &config.EnvConfig{}, time.Now(), &types.GeminiRequest{}, "m", false)
+	}, "gemini", &config.EnvConfig{MaxRequestBodySize: 1024 * 1024}, time.Now(), &types.GeminiRequest{}, "m", false)
 	require.ErrorIs(t, err, readErr)
 	require.Equal(t, http.StatusBadGateway, recorder.Code)
 	var payload types.GeminiError

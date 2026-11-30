@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 
 	"github.com/gin-gonic/gin"
 
@@ -107,17 +108,9 @@ func UpdateSettings(cfgManager *config.ConfigManager, skillsAPI *clients.SkillsA
 // GetFuzzyMode 获取 Fuzzy 模式状态
 func GetFuzzyMode(cfgManager *config.ConfigManager) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		cfg := cfgManager.GetConfig()
-		modes := make(map[string]bool)
-		for _, protocol := range []string{"messages", "responses", "gemini", "chat", "images", "embeddings", "decisions"} {
-			enabled, exists := cfg.FuzzyModeByProtocol[protocol]
-			if !exists {
-				enabled = cfg.FuzzyModeEnabled
-			}
-			modes[protocol] = enabled
-		}
+		enabled, modes := cfgManager.FuzzyModeSnapshot()
 		c.JSON(200, gin.H{
-			"fuzzyModeEnabled":    cfg.FuzzyModeEnabled,
+			"fuzzyModeEnabled":    enabled,
 			"fuzzyModeByProtocol": modes,
 		})
 	}
@@ -136,16 +129,14 @@ func SetFuzzyMode(cfgManager *config.ConfigManager) gin.HandlerFunc {
 		}
 
 		var err error
-		if req.Protocol == nil {
+		switch {
+		case req.Protocol == nil:
 			err = cfgManager.SetFuzzyModeEnabled(*req.Enabled)
-		} else {
-			switch *req.Protocol {
-			case "messages", "responses", "gemini", "chat", "images", "embeddings", "decisions":
-				err = cfgManager.SetFuzzyModeForProtocol(*req.Protocol, *req.Enabled)
-			default:
-				c.JSON(400, gin.H{"error": "不支持的渠道协议"})
-				return
-			}
+		case slices.Contains(config.ChannelKinds(), *req.Protocol):
+			err = cfgManager.SetFuzzyModeForProtocol(*req.Protocol, *req.Enabled)
+		default:
+			c.JSON(400, gin.H{"error": "不支持的渠道协议"})
+			return
 		}
 		if err != nil {
 			common.WriteSaveError(c, "保存自动故障转移设置失败", err)

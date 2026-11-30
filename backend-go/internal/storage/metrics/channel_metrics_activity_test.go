@@ -23,37 +23,38 @@ func TestGetRecentActivityMultiURL_SegmentBoundaries(t *testing.T) {
 	m.mu.Lock()
 	metrics := m.getOrCreateKey(baseURL, apiKey, 1)
 
-	// 添加当前 6 秒段的请求（应该在最后一个 segment）
-	metrics.requestHistory = append(metrics.requestHistory, RequestRecord{
-		Timestamp:    now,
-		Success:      true,
-		InputTokens:  100,
-		OutputTokens: 50,
-	})
-
-	// 添加 5 分钟前的请求（5*60/6 = 50 段前）
-	metrics.requestHistory = append(metrics.requestHistory, RequestRecord{
-		Timestamp:    now.Add(-5 * time.Minute),
-		Success:      true,
-		InputTokens:  200,
-		OutputTokens: 100,
-	})
-
-	// 添加 14 分钟前的请求（14*60/6 = 140 段前）
-	metrics.requestHistory = append(metrics.requestHistory, RequestRecord{
-		Timestamp:    now.Add(-14 * time.Minute),
-		Success:      false,
-		InputTokens:  50,
-		OutputTokens: 25,
-	})
-
-	// 添加 16 分钟前的请求（应该被排除，超出 15 分钟窗口）
-	metrics.requestHistory = append(metrics.requestHistory, RequestRecord{
-		Timestamp:    now.Add(-16 * time.Minute),
-		Success:      true,
-		InputTokens:  1000,
-		OutputTokens: 500,
-	})
+	// 模拟在不同时间点的请求；生产路径按时间升序追加记录，
+	// 活跃度查询依赖该不变量做倒序提前终止。
+	metrics.requestHistory = append(metrics.requestHistory,
+		// 16 分钟前的请求（应该被排除，超出 15 分钟窗口）
+		RequestRecord{
+			Timestamp:    now.Add(-16 * time.Minute),
+			Success:      true,
+			InputTokens:  1000,
+			OutputTokens: 500,
+		},
+		// 14 分钟前的请求（14*60/6 = 140 段前）
+		RequestRecord{
+			Timestamp:    now.Add(-14 * time.Minute),
+			Success:      false,
+			InputTokens:  50,
+			OutputTokens: 25,
+		},
+		// 5 分钟前的请求（5*60/6 = 50 段前）
+		RequestRecord{
+			Timestamp:    now.Add(-5 * time.Minute),
+			Success:      true,
+			InputTokens:  200,
+			OutputTokens: 100,
+		},
+		// 当前 6 秒段的请求（应该在最后一个 segment）
+		RequestRecord{
+			Timestamp:    now,
+			Success:      true,
+			InputTokens:  100,
+			OutputTokens: 50,
+		},
+	)
 	m.mu.Unlock()
 
 	result := m.GetRecentActivityMultiURL(1, []string{baseURL}, []string{apiKey})

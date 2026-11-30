@@ -34,6 +34,22 @@ func TestFuzzyModeProtocolIsolationAndPersistence(t *testing.T) {
 	}
 }
 
+func TestFuzzyModeSnapshot_InheritsGlobalWithoutSharingOverrides(t *testing.T) {
+	cm := &ConfigManager{config: Config{
+		FuzzyModeEnabled:    true,
+		FuzzyModeByProtocol: map[string]bool{"messages": false},
+	}}
+	enabled, modes := cm.FuzzyModeSnapshot()
+	require.True(t, enabled)
+	require.Equal(t, map[string]bool{
+		"messages": false, "responses": true, "gemini": true, "chat": true,
+		"images": true, "embeddings": true, "decisions": true,
+	}, modes)
+
+	modes["messages"] = true
+	require.False(t, cm.GetFuzzyModeEnabledForProtocol("messages"))
+}
+
 func TestFuzzyModeSaveFailureKeepsProtocolSnapshot(t *testing.T) {
 	cm := newTransactionTestManager(t, "messages")
 	cm.config.FuzzyModeByProtocol = map[string]bool{"messages": true, "responses": false}
