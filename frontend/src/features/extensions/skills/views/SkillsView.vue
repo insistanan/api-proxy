@@ -86,6 +86,7 @@
     <SkillBatchResultDialog />
     <SkillDetailDialog />
     <SkillCopyDialog />
+    <SkillGroupDialog />
 
     <ConfirmDialog
       v-model="deleteDialog"
@@ -117,6 +118,7 @@ import SkillBatchTranslationDialog from '@/features/extensions/skills/components
 import SkillBatchResultDialog from '@/features/extensions/skills/components/SkillBatchResultDialog.vue'
 import SkillDetailDialog from '@/features/extensions/skills/components/SkillDetailDialog.vue'
 import SkillCopyDialog from '@/features/extensions/skills/components/SkillCopyDialog.vue'
+import SkillGroupDialog from '@/features/extensions/skills/components/SkillGroupDialog.vue'
 import {
   batchProgress,
   batchResult,

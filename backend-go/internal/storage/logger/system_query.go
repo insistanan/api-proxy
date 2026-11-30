@@ -306,9 +306,16 @@ func (s *Store) loadRequestLogMeta(ctx context.Context, requestIDs []string) (ma
 
 func loadRequestLogMetaFrom(ctx context.Context, db logQuerier, requestIDs []string) (map[string]*requestLogMeta, error) {
 	placeholders, args := sqlInPlaceholders(requestIDs)
-	query := `SELECT id, request_id, unix_milli, timestamp, api_type, payload_json FROM request_logs
-		WHERE request_id IN (` + placeholders + `)
-		ORDER BY unix_milli DESC, id DESC`
+	// 旧尝试只参与最早时间统计；通过现有 request_id/time/id 索引取最新一条正文。
+	// 不把故障转移的整条尝试链读回 Go 后再丢弃。
+	query := `WITH first_attempt AS (
+		SELECT request_id, MIN(unix_milli) AS first_at FROM request_logs
+		WHERE request_id IN (` + placeholders + `) GROUP BY request_id
+	) SELECT r.id, r.request_id, r.unix_milli, r.timestamp, r.api_type, r.payload_json, f.first_at
+		FROM first_attempt f JOIN request_logs r ON r.id = (
+			SELECT latest.id FROM request_logs latest WHERE latest.request_id = f.request_id
+			ORDER BY latest.unix_milli DESC, latest.id DESC LIMIT 1
+		)`
 	rows, err := db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("查询系统日志元数据失败: %w", err)
@@ -317,22 +324,19 @@ func loadRequestLogMetaFrom(ctx context.Context, db logQuerier, requestIDs []str
 
 	result := make(map[string]*requestLogMeta, len(requestIDs))
 	for rows.Next() {
-		var requestID, payload string
-		var id, stamp int64
+		var requestID string
+		var payload []byte
+		var id, stamp, firstAt int64
 		var timestamp, apiType string
-		if err := rows.Scan(&id, &requestID, &stamp, &timestamp, &apiType, &payload); err != nil {
+		if err := rows.Scan(&id, &requestID, &stamp, &timestamp, &apiType, &payload, &firstAt); err != nil {
 			return nil, err
-		}
-		if meta, exists := result[requestID]; exists {
-			meta.FirstAt = min(meta.FirstAt, stamp)
-			continue
 		}
 		result[requestID], err = parseRequestLogMeta(json.RawMessage(payload))
 		if err != nil {
 			return nil, err
 		}
 		meta := result[requestID]
-		meta.LogID, meta.UnixMilli, meta.FirstAt = id, stamp, stamp
+		meta.LogID, meta.UnixMilli, meta.FirstAt = id, stamp, firstAt
 		meta.Timestamp, meta.APIType = timestamp, apiType
 	}
 	return result, rows.Err()

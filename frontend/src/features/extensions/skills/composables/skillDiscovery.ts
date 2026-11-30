@@ -28,6 +28,8 @@ export function createSkillDiscovery(catalog: SkillsCatalog) {
   const remotePreviewDialog = ref(false)
   const remotePreview = ref<RemoteSkillPreview | null>(null)
   const remoteTargets = ref<string[]>([])
+  // 安装时可选分组；跨预览保留上次选择，便于连续安装同一组的技能
+  const remoteGroup = ref('')
   const remoteError = ref('')
   const remoteSearching = ref(false)
   const remoteInstalling = ref(false)
@@ -92,7 +94,7 @@ export function createSkillDiscovery(catalog: SkillsCatalog) {
     remoteInstalling.value = true
     remoteError.value = ''
     try {
-      const result = await api.installRemoteSkill(preview.id, targets, preview.commit)
+      const result = await api.installRemoteSkill(preview.id, targets, preview.commit, (remoteGroup.value || '').trim())
       showToast(`已安装 ${result.name}`, 'success')
       remotePreviewDialog.value = false
       await catalog.loadSkills()
@@ -143,6 +145,7 @@ export function createSkillDiscovery(catalog: SkillsCatalog) {
     remotePreviewDialog,
     remotePreview,
     remoteTargets,
+    remoteGroup,
     remoteError,
     remoteInstalling,
     openDiscover,

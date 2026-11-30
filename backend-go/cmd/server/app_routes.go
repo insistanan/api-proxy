@@ -140,6 +140,7 @@ func (a *app) setupAdminAPI(apiGroup *gin.RouterGroup) {
 	apiGroup.POST("/skills/content", a.skillsAPI.GetContent())
 	apiGroup.POST("/skills/backup/latest", a.skillsAPI.GetLatestBackup())
 	apiGroup.POST("/skills/note", a.skillsAPI.UpdateNote())
+	apiGroup.POST("/skills/group", a.skillsAPI.SetGroup())
 	apiGroup.POST("/skills/consolidate", a.skillsAPI.Consolidate())
 	apiGroup.POST("/skills/import", a.skillsAPI.Import())
 	apiGroup.GET("/skills/search", a.skillsAPI.Search())

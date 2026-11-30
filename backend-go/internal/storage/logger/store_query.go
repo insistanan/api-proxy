@@ -118,7 +118,7 @@ func (s *Store) queryRequestLogs(ctx context.Context, opts QueryOptions, maxByte
 	entries := make([]json.RawMessage, 0)
 	bytes := 0
 	for rows.Next() {
-		var payload string
+		var payload []byte
 		if err := rows.Scan(&payload); err != nil {
 			return nil, err
 		}

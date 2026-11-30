@@ -3,6 +3,7 @@ package logger
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"path/filepath"
 	"testing"
 	"time"
@@ -126,4 +127,74 @@ func TestRequestStats_FilteredBucketsAndFacets(t *testing.T) {
 		require.Equal(t, count, point.RequestCount)
 		require.Equal(t, float64(count)*100, point.SuccessRate)
 	}
+}
+
+func TestRequestStats_DimensionsAndFacetsAreComplete(t *testing.T) {
+	store, err := Open(filepath.Join(t.TempDir(), "logs.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	stamp := time.Now().UnixMilli()
+	for i := 0; i < 205; i++ {
+		name := fmt.Sprintf("item-%03d", i)
+		recordStatsAttempt(t, store, stamp, name, name, "chat", map[string]any{
+			"channelName": name, "resolvedModel": name, "inputTokens": i, "success": true,
+		})
+	}
+	require.NoError(t, store.Flush())
+	result, err := store.QueryRequestStats(context.Background(), RequestStatsFilter{
+		From: stamp - 1, To: stamp + 1, APIType: "chat", DimensionSort: "tokens",
+	}, time.Minute, nil)
+	require.NoError(t, err)
+	require.Len(t, result.Channels, 205)
+	require.Len(t, result.Models, 205)
+	require.Len(t, result.Facets.Channels, 205)
+	require.Len(t, result.Facets.Models, 205)
+	require.Equal(t, "item-204", result.Models[0].Name)
+	require.Equal(t, "item-000", result.Models[204].Name)
+	var attempts, tokens int64
+	for _, item := range result.Models {
+		attempts += item.RequestCount
+		tokens += item.TotalTokens
+	}
+	require.Equal(t, result.Summary.TotalRequests, attempts)
+	require.Equal(t, result.Summary.TotalInputTokens, tokens)
+}
+
+func TestRequestStats_PercentilesUsePositiveNearestRankSamples(t *testing.T) {
+	store, err := Open(filepath.Join(t.TempDir(), "logs.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	stamp := time.Now().UnixMilli()
+	for _, test := range []struct {
+		name  string
+		count int
+		p50   float64
+		p95   float64
+	}{
+		{"empty", 0, 0, 0}, {"single", 1, 1.25, 1.25}, {"even", 2, 1.25, 2.25},
+		{"odd", 3, 2.25, 3.25}, {"exact95", 20, 10.25, 19.25}, {"ceil95", 21, 11.25, 20.25},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			for i := -1; i <= test.count; i++ {
+				value := float64(i)
+				if i > 0 {
+					value += .25
+				}
+				id := fmt.Sprintf("%s-%d", test.name, i)
+				recordStatsAttempt(t, store, stamp, id, id, "chat", map[string]any{
+					"channelName": test.name, "durationMs": value, "firstTokenMs": value,
+				})
+			}
+			require.NoError(t, store.Flush())
+			where, args := requestLogWhere(RequestLogPageOptions{From: stamp - 1, To: stamp + 1, Channel: test.name})
+			for _, field := range []string{"durationMs", "firstTokenMs"} {
+				p50, p95, err := queryRequestLogPercentiles(context.Background(), store.readDB, where, args, field)
+				require.NoError(t, err)
+				require.Equal(t, test.p50, p50, field)
+				require.Equal(t, test.p95, p95, field)
+			}
+		})
+	}
+	_, _, err = queryRequestLogPercentiles(context.Background(), store.readDB, "", nil, "untrusted")
+	require.ErrorContains(t, err, "不支持的统计字段")
 }

@@ -144,7 +144,7 @@ func (s *Store) QueryRequestLogPage(ctx context.Context, opts RequestLogPageOpti
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var payload string
+		var payload []byte
 		if err := rows.Scan(&payload); err != nil {
 			return page, err
 		}
@@ -153,21 +153,20 @@ func (s *Store) QueryRequestLogPage(ctx context.Context, opts RequestLogPageOpti
 	return page, rows.Err()
 }
 
-// queryRequestLogPercentile 只读取有有效数值的记录，避免无耗时的历史数据把分位数拉成零。
-func queryRequestLogPercentile(ctx context.Context, db *sql.DB, where string, args []any, field string, percentile float64) (float64, error) {
+// queryRequestLogPercentiles 在数据库内共用一次排序计算 P50/P95，不把耗时样本载入 Go 堆。
+func queryRequestLogPercentiles(ctx context.Context, db *sql.DB, where string, args []any, field string) (float64, float64, error) {
 	if field != "durationMs" && field != "firstTokenMs" {
-		return 0, fmt.Errorf("不支持的统计字段 %s", field)
+		return 0, 0, fmt.Errorf("不支持的统计字段 %s", field)
 	}
 	expression := `COALESCE(CAST(json_extract(payload_json, '$.` + field + `') AS REAL), 0)`
 	filteredWhere := where + ` AND ` + expression + ` > 0`
-	query := `WITH samples AS (SELECT ` + expression + ` AS value FROM request_logs` + filteredWhere + `)
-		SELECT value FROM samples ORDER BY value LIMIT 1 OFFSET (SELECT CAST(COUNT(*) * ? + 0.999999 AS INTEGER) - 1 FROM samples)`
-	var value float64
-	if err := db.QueryRowContext(ctx, query, append(append([]any(nil), args...), percentile)...).Scan(&value); err != nil {
-		if err == sql.ErrNoRows {
-			return 0, nil
-		}
-		return 0, err
+	query := `WITH samples AS (SELECT ` + expression + ` AS value FROM request_logs` + filteredWhere + `),
+		ranked AS (SELECT value, ROW_NUMBER() OVER (ORDER BY value) AS rank, COUNT(*) OVER () AS total FROM samples)
+		SELECT COALESCE(MAX(CASE WHEN rank = (total + 1) / 2 THEN value END), 0),
+		COALESCE(MAX(CASE WHEN rank = (total * 95 + 99) / 100 THEN value END), 0) FROM ranked`
+	var p50, p95 float64
+	if err := db.QueryRowContext(ctx, query, args...).Scan(&p50, &p95); err != nil {
+		return 0, 0, err
 	}
-	return value, nil
+	return p50, p95, nil
 }

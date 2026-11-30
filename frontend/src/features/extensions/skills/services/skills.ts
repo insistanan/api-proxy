@@ -32,6 +32,10 @@ export const skillsApi = {
     return apiRequest('/skills/note', { method: 'POST', body: JSON.stringify({ name, note }) })
   },
 
+  async setSkillGroup(names: string[], group: string): Promise<{ success: boolean; group: string; names: string[] }> {
+    return apiRequest('/skills/group', { method: 'POST', body: JSON.stringify({ names, group }) })
+  },
+
   async consolidateSkills(): Promise<{ success: boolean; total: number; imported: number; duplicates: number }> {
     return apiRequest('/skills/consolidate', { method: 'POST' })
   },
@@ -58,9 +62,10 @@ export const skillsApi = {
   async installRemoteSkill(
     id: string,
     targets: string[],
-    commit: string
+    commit: string,
+    group = ''
   ): Promise<{ success: boolean; name: string; source: string; repositoryUrl: string; commit: string }> {
-    return apiRequest('/skills/remote/install', { method: 'POST', body: JSON.stringify({ id, targets, commit }) })
+    return apiRequest('/skills/remote/install', { method: 'POST', body: JSON.stringify({ id, targets, commit, group }) })
   },
 
   async checkSkillUpdates(signal: AbortSignal): Promise<{ updates: SkillUpdate[] }> {

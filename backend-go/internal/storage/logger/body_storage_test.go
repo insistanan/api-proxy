@@ -62,6 +62,39 @@ func TestSharedBodyRoundTripAndPurge(t *testing.T) {
 	require.Zero(t, references)
 }
 
+func TestLogBatch_BodyReferenceFailureRollsBackAndCanRetry(t *testing.T) {
+	store, err := Open(filepath.Join(t.TempDir(), "logs.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	_, err = store.db.Exec(`CREATE TRIGGER reject_test_body_ref BEFORE INSERT ON traffic_body_refs
+		WHEN (SELECT request_id FROM traffic_logs WHERE id = NEW.traffic_id) = 'fail'
+		BEGIN SELECT RAISE(ABORT, 'test reference failure'); END`)
+	require.NoError(t, err)
+	body := strings.Repeat("shared body ", 600)
+	batch := []queuedWrite{
+		{kind: writeTraffic, traffic: normalizeTrafficLog(TrafficLog{RequestID: "first", Phase: PhaseUpstreamRequest, Body: body})},
+		{kind: writeTraffic, traffic: normalizeTrafficLog(TrafficLog{RequestID: "fail", Phase: PhaseUpstreamRequest, Body: body})},
+	}
+	require.ErrorContains(t, store.applyBatch(batch), "test reference failure")
+	for _, table := range []string{"traffic_logs", "traffic_bodies", "traffic_body_refs", "traffic_body_state", "log_request_index"} {
+		var count int
+		require.NoError(t, store.readDB.QueryRow(`SELECT COUNT(*) FROM `+table).Scan(&count))
+		require.Zero(t, count, table+" 不能留下半批数据")
+	}
+	_, err = store.db.Exec(`DROP TRIGGER reject_test_body_ref`)
+	require.NoError(t, err)
+	require.NoError(t, store.applyBatch(batch))
+	for _, id := range []string{"first", "fail"} {
+		entries, err := store.QueryTrafficByRequestID(context.Background(), id)
+		require.NoError(t, err)
+		require.Len(t, entries, 1)
+		require.Equal(t, batch[0].traffic.Body, entries[0].Body)
+	}
+	var bodies int
+	require.NoError(t, store.readDB.QueryRow(`SELECT COUNT(*) FROM traffic_bodies`).Scan(&bodies))
+	require.Equal(t, 1, bodies)
+}
+
 func TestMissingReferencedBodyReturnsError(t *testing.T) {
 	store, err := Open(filepath.Join(t.TempDir(), "logs.db"))
 	require.NoError(t, err)

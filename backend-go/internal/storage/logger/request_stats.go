@@ -151,19 +151,13 @@ func (s *Store) queryRequestStatsSummary(ctx context.Context, filter requestStat
 		summary.CacheHitRate = float64(summary.TotalCacheReadTokens) / float64(denominator) * 100
 	}
 	if summary.DurationSamples > 0 {
-		if summary.P50DurationMs, err = queryRequestLogPercentile(ctx, s.readDB, filter.where, filter.args, "durationMs", .50); err != nil {
-			return summary, fmt.Errorf("计算耗时 P50 失败: %w", err)
-		}
-		if summary.P95DurationMs, err = queryRequestLogPercentile(ctx, s.readDB, filter.where, filter.args, "durationMs", .95); err != nil {
-			return summary, fmt.Errorf("计算耗时 P95 失败: %w", err)
+		if summary.P50DurationMs, summary.P95DurationMs, err = queryRequestLogPercentiles(ctx, s.readDB, filter.where, filter.args, "durationMs"); err != nil {
+			return summary, fmt.Errorf("计算耗时分位数失败: %w", err)
 		}
 	}
 	if summary.FirstTokenSamples > 0 {
-		if summary.P50FirstTokenMs, err = queryRequestLogPercentile(ctx, s.readDB, filter.where, filter.args, "firstTokenMs", .50); err != nil {
-			return summary, fmt.Errorf("计算首字 P50 失败: %w", err)
-		}
-		if summary.P95FirstTokenMs, err = queryRequestLogPercentile(ctx, s.readDB, filter.where, filter.args, "firstTokenMs", .95); err != nil {
-			return summary, fmt.Errorf("计算首字 P95 失败: %w", err)
+		if summary.P50FirstTokenMs, summary.P95FirstTokenMs, err = queryRequestLogPercentiles(ctx, s.readDB, filter.where, filter.args, "firstTokenMs"); err != nil {
+			return summary, fmt.Errorf("计算首字分位数失败: %w", err)
 		}
 	}
 	return summary, nil
@@ -230,7 +224,7 @@ func (s *Store) queryRequestStatsDimensions(ctx context.Context, filter requestS
 		COALESCE(SUM(COALESCE(CAST(json_extract(payload_json, '$.inputTokens') AS INTEGER), 0)), 0) AS input_tokens,
 		COALESCE(SUM(COALESCE(CAST(json_extract(payload_json, '$.outputTokens') AS INTEGER), 0)), 0) AS output_tokens,
 		COALESCE(AVG(CASE WHEN COALESCE(json_extract(payload_json, '$.durationMs'), 0) > 0 THEN json_extract(payload_json, '$.durationMs') END), 0) AS avg_duration
-		FROM request_logs` + where + ` GROUP BY name ORDER BY ` + orderBy + `, name LIMIT 20`
+		FROM request_logs` + where + ` GROUP BY name ORDER BY ` + orderBy + `, name`
 	rows, err := s.readDB.QueryContext(ctx, query, filter.args...)
 	if err != nil {
 		return nil, fmt.Errorf("查询统计维度失败: %w", err)
@@ -260,7 +254,7 @@ func (s *Store) queryRequestStatsFacets(ctx context.Context, filter RequestStats
 		expression string
 		target     *[]string
 	}{{requestChannelExpr, &facets.Channels}, {requestModelExpr, &facets.Models}} {
-		rows, err := s.readDB.QueryContext(ctx, `SELECT DISTINCT `+item.expression+` AS name FROM request_logs`+where+` ORDER BY name LIMIT 200`, args...)
+		rows, err := s.readDB.QueryContext(ctx, `SELECT DISTINCT `+item.expression+` AS name FROM request_logs`+where+` ORDER BY name`, args...)
 		if err != nil {
 			return facets, fmt.Errorf("读取统计筛选项失败: %w", err)
 		}

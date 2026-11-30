@@ -46,6 +46,7 @@ export function createSkillsCatalog(channels: TranslationCatalog) {
   const error = ref('')
   const query = ref('')
   const agentFilter = ref('project')
+  const groupFilter = ref('')
   const locations = ref<SkillLocation[]>([])
   const skills = ref<ManagedSkill[]>([])
   const manifest = ref<Record<string, string[]>>({})
@@ -66,6 +67,13 @@ export function createSkillsCatalog(channels: TranslationCatalog) {
     { title: '全部来源', value: '' },
     ...locations.value.map(location => ({ title: sourceName(location.agent), value: location.key }))
   ])
+  // 分组列表由所有 Skill 的 group 字段派生，与后端 .metadata 一一对应。
+  const groupOptions = computed(() => [
+    { title: '全部分组', value: '' },
+    ...[...new Set(skills.value.map(skill => skill.group).filter((group): group is string => !!group))]
+      .sort((left, right) => left.localeCompare(right, 'zh-Hans-CN'))
+      .map(group => ({ title: group, value: group }))
+  ])
   const writableLocations = computed(() =>
     locations.value
       .filter(location => !location.readOnly)
@@ -79,8 +87,9 @@ export function createSkillsCatalog(channels: TranslationCatalog) {
     return skills.value.filter(
       skill =>
         (!agentFilter.value || skill.locationKey === agentFilter.value) &&
+        (!groupFilter.value || skill.group === groupFilter.value) &&
         (!keyword ||
-          `${skill.name} ${skill.displayName ?? ''} ${skill.description} ${skill.translatedName ?? ''} ${skill.translatedDescription ?? ''} ${skill.agent} ${skill.path}`
+          `${skill.name} ${skill.displayName ?? ''} ${skill.description} ${skill.translatedName ?? ''} ${skill.translatedDescription ?? ''} ${skill.agent} ${skill.path} ${skill.group ?? ''}`
             .toLowerCase()
             .includes(keyword))
     )
@@ -92,7 +101,7 @@ export function createSkillsCatalog(channels: TranslationCatalog) {
   const visibleSkills = computed(() =>
     filteredSkills.value.slice((skillsPage.value - 1) * skillsPageSize, skillsPage.value * skillsPageSize)
   )
-  watch([query, agentFilter], () => {
+  watch([query, agentFilter, groupFilter], () => {
     skillsPage.value = 1
   })
   watch(skillsPageCount, count => {
@@ -197,6 +206,67 @@ export function createSkillsCatalog(channels: TranslationCatalog) {
   const filterByAgent = (locationKey: string) => {
     agentFilter.value = agentFilter.value === locationKey ? '' : locationKey
   }
+  const filterByGroup = (group: string) => {
+    groupFilter.value = groupFilter.value === group ? '' : group
+  }
+
+  // ============== 批量选择与批量分组 ==============
+  // 选择按 Skill 名聚合：同名 Skill 的分组是项目级共享元数据，跨目录副本视为同一条。
+  const selectedNames = ref<Set<string>>(new Set())
+  const groupDialog = ref(false)
+  const groupInput = ref('')
+  const groupSaving = ref(false)
+  const selectedCount = computed(() => selectedNames.value.size)
+  const isNameSelected = (name: string) => selectedNames.value.has(name)
+  const toggleSelectName = (name: string, selected: boolean) => {
+    const next = new Set(selectedNames.value)
+    if (selected) next.add(name)
+    else next.delete(name)
+    selectedNames.value = next
+  }
+  const allVisibleSelected = computed(
+    () => visibleSkills.value.length > 0 && visibleSkills.value.every(skill => selectedNames.value.has(skill.name))
+  )
+  const toggleSelectAllVisible = (selected: boolean) => {
+    const next = new Set(selectedNames.value)
+    for (const skill of visibleSkills.value) {
+      if (selected) next.add(skill.name)
+      else next.delete(skill.name)
+    }
+    selectedNames.value = next
+  }
+  const clearSelection = () => {
+    selectedNames.value = new Set()
+  }
+  const openBatchGroup = () => {
+    if (selectedNames.value.size === 0) return
+    // 选中项已在同一分组时预填该组，便于直接改名或清空
+    const groups = new Set(
+      skills.value.filter(skill => selectedNames.value.has(skill.name)).map(skill => skill.group || '')
+    )
+    groupInput.value = groups.size === 1 ? [...groups][0]! : ''
+    groupDialog.value = true
+  }
+  const applyBatchGroup = async () => {
+    const names = [...selectedNames.value]
+    if (names.length === 0) return
+    const group = (groupInput.value || '').trim()
+    groupSaving.value = true
+    try {
+      await api.setSkillGroup(names, group)
+      showToast(
+        group ? `已将 ${names.length} 个 Skill 归入「${group}」` : `已清除 ${names.length} 个 Skill 的分组`,
+        'success'
+      )
+      groupDialog.value = false
+      clearSelection()
+      await loadSkills()
+    } catch (groupError) {
+      showToast(groupError instanceof Error ? groupError.message : '保存分组失败', 'error')
+    } finally {
+      groupSaving.value = false
+    }
+  }
 
   const importSelected = async () => {
     if (!importFile.value) return
@@ -271,6 +341,7 @@ export function createSkillsCatalog(channels: TranslationCatalog) {
     error,
     query,
     agentFilter,
+    groupFilter,
     locations,
     skills,
     selectedSkill,
@@ -285,6 +356,7 @@ export function createSkillsCatalog(channels: TranslationCatalog) {
     deleteDialog,
     deleting,
     agentOptions,
+    groupOptions,
     writableLocations,
     copyTargetLocations,
     filteredSkills,
@@ -303,6 +375,19 @@ export function createSkillsCatalog(channels: TranslationCatalog) {
     openImport,
     consolidateInstalledSkills,
     filterByAgent,
+    filterByGroup,
+    selectedNames,
+    selectedCount,
+    isNameSelected,
+    toggleSelectName,
+    allVisibleSelected,
+    toggleSelectAllVisible,
+    clearSelection,
+    groupDialog,
+    groupInput,
+    groupSaving,
+    openBatchGroup,
+    applyBatchGroup,
     importSelected,
     openCopy,
     openSelectedCopy,

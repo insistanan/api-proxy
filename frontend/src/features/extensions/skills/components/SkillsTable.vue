@@ -1,7 +1,17 @@
 <template>
   <UiCard elevation="0" class="skills-list-card">
+    <div v-if="selectedCount > 0" class="batch-bar">
+      <span class="text-sm text-muted-foreground" role="status">已选 {{ selectedCount }} 个 Skill</span>
+      <div class="flex items-center gap-1">
+        <UiButton size="small" variant="tonal" prepend-icon="mdi-account-group-outline" @click="openBatchGroup"
+          >设置分组</UiButton
+        >
+        <UiButton size="small" variant="text" @click="clearSelection">取消选择</UiButton>
+      </div>
+    </div>
     <UiTable fixed-header density="comfortable" class="skills-table">
       <colgroup>
+        <col class="select-column" />
         <col class="skill-column" />
         <col class="source-column" />
         <col class="status-column" />
@@ -11,6 +21,15 @@
       </colgroup>
       <thead>
         <tr>
+          <th scope="col">
+            <UiCheckbox
+              :model-value="allVisibleSelected"
+              density="comfortable"
+              hide-details
+              aria-label="全选当前页 Skill"
+              @update:model-value="toggleSelectAllVisible"
+            />
+          </th>
           <th scope="col">Skill</th>
           <th scope="col">来源</th>
           <th scope="col">状态</th>
@@ -21,24 +40,45 @@
       </thead>
       <tbody>
         <tr v-if="!loading && filteredSkills.length === 0">
-          <td colspan="6" class="text-center text-muted-foreground py-10">未发现符合条件的 Skill</td>
+          <td colspan="7" class="text-center text-muted-foreground py-10">未发现符合条件的 Skill</td>
         </tr>
         <tr v-for="skill in visibleSkills" :key="`${skill.locationKey}:${skill.name}`">
+          <td class="select-cell">
+            <UiCheckbox
+              :model-value="isNameSelected(skill.name)"
+              density="comfortable"
+              hide-details
+              :aria-label="`选择 ${skill.name}`"
+              @update:model-value="value => toggleSelectName(skill.name, !!value)"
+            />
+          </td>
           <td>
-            <UiTooltip :text="skill.note || ''" :disabled="!skill.note" location="top" theme="dark"
-              ><template #activator="{ props }"
-                ><button v-bind="props" type="button" class="skill-name-button font-medium" @click="openSkill(skill)">
-                  {{ displaySkillName(skill)
-                  }}<UiTooltip v-if="skill.hasTranslation" text="已翻译" location="top" theme="dark"
-                    ><template #activator="{ props: tipProps }"
-                      ><UiIcon
-                        v-bind="tipProps"
-                        icon="mdi-translate"
-                        size="x-small"
-                        color="primary"
-                        class="ml-1" /></template
-                  ></UiTooltip></button></template
-            ></UiTooltip>
+            <div class="flex items-center flex-wrap gap-1">
+              <UiTooltip :text="skill.note || ''" :disabled="!skill.note" location="top" theme="dark"
+                ><template #activator="{ props }"
+                  ><button v-bind="props" type="button" class="skill-name-button font-medium" @click="openSkill(skill)">
+                    {{ displaySkillName(skill)
+                    }}<UiTooltip v-if="skill.hasTranslation" text="已翻译" location="top" theme="dark"
+                      ><template #activator="{ props: tipProps }"
+                        ><UiIcon
+                          v-bind="tipProps"
+                          icon="mdi-translate"
+                          size="x-small"
+                          color="primary"
+                          class="ml-1" /></template
+                    ></UiTooltip></button></template
+              ></UiTooltip>
+              <UiBadge
+                v-if="skill.group"
+                size="x-small"
+                label
+                prepend-icon="mdi-account-group-outline"
+                :class="['group-chip', { 'group-chip--active': groupFilter === skill.group }]"
+                title="点击筛选此分组"
+                @click="filterByGroup(skill.group)"
+                >{{ skill.group }}</UiBadge
+              >
+            </div>
             <div class="text-xs text-muted-foreground skill-description">
               {{ displaySkillDescription(skill) || '未读取到说明' }}
             </div>
@@ -170,6 +210,7 @@
 <script setup lang="ts">
 import UiButton from '@/shared/ui/button/Button.vue'
 import UiCard from '@/shared/ui/card/Card.vue'
+import UiCheckbox from '@/shared/ui/check/Checkbox.vue'
 import UiPagination from '@/shared/ui/data/Pagination.vue'
 import UiTable from '@/shared/ui/data/Table.vue'
 import UiBadge from '@/shared/ui/feedback/Badge.vue'
@@ -189,7 +230,9 @@ const {
   skillsPageSize,
   skillsPageCount,
   agentFilter,
+  groupFilter,
   filterByAgent,
+  filterByGroup,
   managedAgentItems,
   isAgentEnabled,
   togglingKey,
@@ -198,7 +241,14 @@ const {
   displaySkillDescription,
   openCopy,
   confirmDelete,
-  copySkillPath
+  copySkillPath,
+  selectedCount,
+  isNameSelected,
+  toggleSelectName,
+  allVisibleSelected,
+  toggleSelectAllVisible,
+  clearSelection,
+  openBatchGroup
 } = catalog
 const { translationStates, openSkill, translateSkillFromList } = translation
 </script>
@@ -208,6 +258,12 @@ const { translationStates, openSkill, translateSkillFromList } = translation
 
 .skills-list-card {
   @apply overflow-hidden;
+}
+.batch-bar {
+  @apply flex items-center justify-between flex-wrap gap-3 px-4 py-2 [border-bottom:1px_solid_color-mix(in_srgb,_var(--outline)_20%,_transparent)];
+}
+.select-column {
+  width: 3%;
 }
 .skills-table {
   @apply [max-height:min(72vh,_760px)] overflow-auto;
@@ -219,7 +275,7 @@ const { translationStates, openSkill, translateSkillFromList } = translation
   @apply sticky top-0 [z-index:2] whitespace-nowrap [background:var(--surface)] [box-shadow:0_1px_0_color-mix(in_srgb,_var(--outline)_28%,_transparent)];
 }
 .skill-column {
-  width: 30%;
+  width: 28%;
 }
 .source-column {
   width: 13%;
@@ -256,6 +312,18 @@ const { translationStates, openSkill, translateSkillFromList } = translation
 }
 .agent-toggle-chip {
   @apply min-h-8 cursor-pointer whitespace-nowrap;
+}
+.select-cell {
+  @apply w-10;
+}
+.group-chip {
+  @apply cursor-pointer;
+}
+.group-chip:hover {
+  @apply [filter:brightness(0.96)];
+}
+.group-chip--active {
+  @apply [outline:2px_solid_var(--primary)] [outline-offset:1px];
 }
 .source-chip {
   @apply cursor-pointer;

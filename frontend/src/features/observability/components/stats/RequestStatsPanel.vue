@@ -3,14 +3,20 @@
     <div v-if="showTitle || !compact" class="stats-heading">
       <div v-if="showTitle">
         <h2>调用统计</h2>
-        <p>从持久化调用日志聚合，按上游尝试计数，可逐层反查原始记录。</p>
+        <p>按上游尝试统计</p>
       </div>
       <div class="stats-actions">
         <UiSelect v-model="autoRefreshSeconds" :items="refreshItems" label="自动刷新" density="compact" hide-details class="refresh-select" />
-        <UiButton variant="tonal" size="small" prepend-icon="mdi-download" :disabled="loading || !stats?.dataPoints.length" @click="exportStats">导出统计</UiButton>
+        <UiButton variant="tonal" size="small" prepend-icon="mdi-download" :disabled="loading || !stats?.dataPoints.length" @click="exportStats">导出趋势</UiButton>
         <UiButton variant="tonal" size="small" prepend-icon="mdi-refresh" :loading="loading" @click="refreshData()">刷新</UiButton>
         <UiButton size="small" color="primary" variant="outlined" prepend-icon="mdi-text-box-search-outline" :disabled="loading || !stats" @click="openLogs()">查看日志</UiButton>
       </div>
+    </div>
+    <div v-if="activeFilters.length" class="active-filters" aria-label="已选筛选">
+      <UiButton v-for="filter in activeFilters" :key="filter.key" size="small" variant="tonal" :aria-label="`移除${filter.label}筛选：${filter.value}`" @click="clearDimension(filter.key)">
+        <span>{{ filter.label }}：{{ filter.value }}</span><span aria-hidden="true">×</span>
+      </UiButton>
+      <UiButton size="small" variant="text" @click="clearFilters">全部清除</UiButton>
     </div>
 
     <div class="stats-filters">
@@ -57,7 +63,7 @@
       />
       <StatsBreakdown v-if="!compact" v-model:sort="dimensionSort" :stats="stats" :loading="loading" class="mt-3" @select="selectDimension" />
       <div class="stats-footnote">
-        <span>聚合粒度 {{ stats.interval }} · 调用日志保留 {{ stats.retentionDays }} 天；超出保留期的数据不会被估算。</span>
+        <span>粒度 {{ stats.interval }} · 保留 {{ stats.retentionDays }} 天 · 更新 {{ formatDateTime(lastUpdated) }}</span>
         <span>{{ formatDateTime(stats.from) }} — {{ formatDateTime(stats.to) }}</span>
       </div>
     </template>
@@ -83,6 +89,7 @@ import StatsBreakdown, { type StatsBreakdownKind } from '@/features/observabilit
 import { dimensionQuery, logProtocolOptions, logStatusItems, requestDimensions } from '@/features/observability/utils/logFilters'
 import { downloadCsv } from '@/features/observability/utils/exportCsv'
 import { formatDateTime, toDateTimeLocal } from '@/shared/utils/datetime'
+import { useAuthStore } from '@/shared/stores/auth'
 
 const props = withDefaults(defineProps<{
   apiType?: LogAPIType | ''
@@ -92,6 +99,7 @@ const props = withDefaults(defineProps<{
   defaultDuration?: Exclude<StatsDuration, 'custom'>
 }>(), { apiType: '', compact: false, showTitle: true, showProtocol: false, defaultDuration: '24h' })
 const emit = defineEmits<{ drill: [filters: RequestStatsDrill] }>()
+const auth = useAuthStore()
 
 const durationItems: Array<{ title: string; value: StatsDuration }> = [
   { title: '1h', value: '1h' }, { title: '6h', value: '6h' }, { title: '24h', value: '24h' },
@@ -106,15 +114,25 @@ const refreshItems = [
 const loaded = shallowRef<{ result: RequestStatsResponse; filters: RequestStatsDrill } | null>(null)
 const stats = computed(() => loaded.value?.result ?? null)
 const loading = ref(false)
+const lastUpdated = ref(0)
 const errorMessage = ref('')
 const selectedDuration = ref<StatsDuration>(props.defaultDuration)
 const dimensions = reactive(requestDimensions({ type: props.apiType }))
 const showFilters = ref(false)
 const dimensionSort = ref<RequestStatsDimensionSort>('failures')
-const activeFilterCount = computed(() => [
-  dimensions.type && dimensions.type !== props.apiType, dimensions.channel, dimensions.model,
-  dimensions.status, dimensions.errorType, dimensions.upstream, dimensions.keyMask
-].filter(Boolean).length)
+const filterLabels: Record<keyof typeof dimensions, string> = {
+  type: '协议', channel: '渠道', model: '模型', status: '状态', errorType: '错误类型', upstream: '上游', keyMask: '密钥'
+}
+const activeFilters = computed(() => (Object.keys(filterLabels) as Array<keyof typeof dimensions>)
+  .filter(key => dimensions[key] && (key !== 'type' || dimensions.type !== props.apiType))
+  .map(key => ({ key, label: filterLabels[key], value: dimensions[key] })))
+const activeFilterCount = computed(() => activeFilters.value.length)
+
+function clearDimension(key: keyof typeof dimensions) {
+  if (key === 'type') dimensions.type = props.apiType
+  else if (key === 'status') dimensions.status = ''
+  else dimensions[key] = null
+}
 
 function clearFilters() {
   Object.assign(dimensions, requestDimensions({ type: props.apiType }))
@@ -125,18 +143,21 @@ const trendMode = ref<StatsTrendMode>('traffic')
 const autoRefreshSeconds = ref(0)
 const fromTime = ref(toDateTimeLocal(Date.now() - 3600000))
 const toTime = ref(toDateTimeLocal(Date.now()))
+const appliedDuration = ref<StatsDuration>(props.defaultDuration)
+const appliedRange = shallowRef<{ from: string; to: string } | null>(null)
 let revision = 0
 let inFlight = 0
 let statsController: AbortController | undefined
+let queryTimer: ReturnType<typeof setTimeout> | undefined
 
 function readPreferences() {
   if (typeof window === 'undefined') return
   try {
     const key = `requestStats:${props.apiType || 'all'}`
     const savedDuration = window.localStorage.getItem(`${key}:duration`) as StatsDuration | null
-    if (savedDuration && durationItems.some(item => item.value === savedDuration)) selectedDuration.value = savedDuration
+    if (savedDuration && savedDuration !== 'custom' && durationItems.some(item => item.value === savedDuration)) selectedDuration.value = savedDuration
     const savedMode = window.localStorage.getItem(`${key}:mode`) as StatsTrendMode | null
-    if (savedMode && ['traffic', 'tokens', 'cache', 'latency', 'errors'].includes(savedMode)) trendMode.value = savedMode
+    if (savedMode && ['traffic', 'tokens', 'cache', 'latency', 'errors', 'rates'].includes(savedMode)) trendMode.value = savedMode
   } catch { /* 隐私模式下使用默认偏好 */ }
 }
 function savePreference(name: string, value: string) {
@@ -145,24 +166,23 @@ function savePreference(name: string, value: string) {
 }
 
 function queryParams(filters: RequestStatsDrill): RequestStatsParams {
-  const params: RequestStatsParams = { ...filters, compare: comparePrevious.value, dimensionSort: dimensionSort.value }
-  const duration = selectedDuration.value
+  const params: RequestStatsParams = { ...filters, compare: comparePrevious.value }
+  const duration = appliedDuration.value
   if (duration !== 'custom') {
     params.duration = duration
     return params
   }
 
-  const from = new Date(fromTime.value)
-  const to = new Date(toTime.value)
-  if (!fromTime.value || !toTime.value || Number.isNaN(from.getTime()) || Number.isNaN(to.getTime())) throw new Error('请选择有效的自定义开始和结束时间')
-  if (from >= to) throw new Error('开始时间必须早于结束时间')
-  params.from = from.toISOString()
-  params.to = to.toISOString()
+  if (!appliedRange.value) throw new Error('请先应用自定义时间范围')
+  params.from = appliedRange.value.from
+  params.to = appliedRange.value.to
   return params
 }
 
 async function loadStats(silent = false) {
-  if (silent && inFlight > 0) return
+  if (silent && (inFlight > 0 || queryTimer !== undefined)) return
+  clearTimeout(queryTimer)
+  queryTimer = undefined
   statsController?.abort()
   const controller = new AbortController()
   statsController = controller
@@ -173,7 +193,10 @@ async function loadStats(silent = false) {
   try {
     const filters = dimensionQuery(dimensions)
     const result = await api.getRequestStats(queryParams(filters), controller.signal)
-    if (current === revision) loaded.value = { result, filters }
+    if (current === revision) {
+      loaded.value = { result, filters }
+      lastUpdated.value = Date.now()
+    }
   } catch (error) {
     if (current === revision) errorMessage.value = error instanceof Error ? error.message : '读取调用统计失败'
   } finally {
@@ -181,7 +204,32 @@ async function loadStats(silent = false) {
     if (current === revision) loading.value = false
   }
 }
-function applyCustomRange() { void loadStats() }
+function scheduleLoad() {
+  // 筛选连动只查询最终状态，并立即禁止旧请求回填。
+  clearTimeout(queryTimer)
+  revision++
+  statsController?.abort()
+  loading.value = true
+  queryTimer = setTimeout(() => { void loadStats() }, 200)
+}
+function applyCustomRange() {
+  const from = new Date(fromTime.value)
+  const to = new Date(toTime.value)
+  if (!fromTime.value || !toTime.value || Number.isNaN(from.getTime()) || Number.isNaN(to.getTime())) {
+    errorMessage.value = '请选择有效的自定义开始和结束时间'
+    return
+  }
+  if (from >= to) {
+    errorMessage.value = '开始时间必须早于结束时间'
+    return
+  }
+  if (to.getTime() - from.getTime() > 366 * 86400000) {
+    errorMessage.value = '单次统计范围不能超过 366 天'
+    return
+  }
+  appliedRange.value = { from: from.toISOString(), to: to.toISOString() }
+  appliedDuration.value = 'custom'
+}
 function openLogs(extra: RequestStatsDrill = {}) {
   const snapshot = loaded.value
   if (!snapshot || loading.value) return
@@ -211,14 +259,17 @@ function selectDimension({ kind, name, drill }: { kind: StatsBreakdownKind; name
 function exportStats() {
   if (!stats.value) return
   downloadCsv(`调用统计-${toDateTimeLocal(stats.value.from).replace(/:/g, '-')}.csv`,
-    ['时间', '上游尝试', '成功', '失败/中止', '输入 Token', '输出 Token', '缓存创建', '缓存读取', '重试', '平均耗时(ms)', '平均首字(ms)'],
-    stats.value.dataPoints.map(point => [point.timestamp, point.requestCount, point.successCount, point.failureCount, point.inputTokens, point.outputTokens, point.cacheCreationTokens, point.cacheReadTokens, point.retriedCount, Math.round(point.avgDurationMs), Math.round(point.avgFirstTokenMs)]))
+    ['时间', '上游尝试', '成功', '成功率(%)', '失败/中止', '输入 Token', '输出 Token', '缓存创建', '缓存读取', '重试', '平均耗时(ms)', '平均首字(ms)'],
+    stats.value.dataPoints.map(point => [point.timestamp, point.requestCount, point.successCount, point.requestCount ? point.successRate : null, point.failureCount, point.inputTokens, point.outputTokens, point.cacheCreationTokens, point.cacheReadTokens, point.retriedCount, point.avgDurationMs, point.avgFirstTokenMs]))
 }
 
-watch([...Object.values(toRefs(dimensions)), comparePrevious, dimensionSort], () => { void loadStats() })
+readPreferences()
+appliedDuration.value = selectedDuration.value
+
+watch([...Object.values(toRefs(dimensions)), comparePrevious, appliedDuration, appliedRange], scheduleLoad)
 watch(selectedDuration, value => {
   savePreference('duration', value)
-  if (value !== 'custom') void loadStats()
+  if (value !== 'custom') appliedDuration.value = value
 })
 watch(trendMode, value => savePreference('mode', value))
 watch(autoRefreshSeconds, (seconds, _previous, onCleanup) => {
@@ -227,12 +278,26 @@ watch(autoRefreshSeconds, (seconds, _previous, onCleanup) => {
   onCleanup(() => window.clearInterval(timer))
 })
 watch(() => props.apiType, value => {
-  dimensions.type = value || ''
+  Object.assign(dimensions, requestDimensions({ type: value }))
   loaded.value = null
-  void loadStats()
+  selectedDuration.value = props.defaultDuration
+  trendMode.value = 'traffic'
+  readPreferences()
+  appliedDuration.value = selectedDuration.value
+  scheduleLoad()
 })
-onMounted(() => { readPreferences(); void loadStats() })
-onBeforeUnmount(() => { revision++; statsController?.abort() })
+watch(() => auth.generation, () => {
+  revision++
+  statsController?.abort()
+  clearTimeout(queryTimer)
+  queryTimer = undefined
+  loaded.value = null
+  loading.value = false
+  errorMessage.value = ''
+  autoRefreshSeconds.value = 0
+}, { flush: 'sync' })
+onMounted(() => { void loadStats() })
+onBeforeUnmount(() => { revision++; clearTimeout(queryTimer); statsController?.abort() })
 
 async function refreshData(silent = false) { await loadStats(silent) }
 function startAutoRefresh() { if (!autoRefreshSeconds.value) autoRefreshSeconds.value = 15 }
@@ -251,6 +316,9 @@ defineExpose({ refreshData, startAutoRefresh, stopAutoRefresh })
 .refresh-select { @apply w-28 [flex:0_0_112px]; }
 .stats-filters { @apply flex items-center gap-2.5 flex-wrap p-3 [border:1px_solid_color-mix(in_srgb,_var(--outline)_18%,_transparent)] rounded-card [background:color-mix(in_srgb,_var(--surface-bright)_35%,_transparent)]; }
 .extra-filters { @apply mt-1.5; }
+.active-filters { @apply flex flex-wrap gap-2 mt-2; }
+.active-filters :deep(.ui-button) { @apply max-w-full h-auto text-start whitespace-normal [overflow-wrap:anywhere]; }
+.active-filters :deep(.ui-button > span:first-child) { @apply min-w-0; }
 .duration-toggle { @apply shrink-0; }
 .filter-field { @apply [flex:1_1_145px] [min-width:135px] max-w-55; }
 .compare-switch { @apply [flex:0_0_auto] ml-1; }

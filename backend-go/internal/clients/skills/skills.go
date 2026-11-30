@@ -4,8 +4,11 @@
 package skills
 
 import (
+	"fmt"
 	"path/filepath"
 	"regexp"
+	"strings"
+	"unicode/utf8"
 )
 
 // MaxImportBytes 限制单次导入的文件大小（含 ZIP 内单个文件）。
@@ -69,6 +72,7 @@ type Item struct {
 	TranslatedDescription string `json:"translatedDescription,omitempty"`
 	TranslationLanguage   string `json:"translationLanguage,omitempty"`
 	Note                  string `json:"note,omitempty"`
+	Group                 string `json:"group,omitempty"`
 	Description           string `json:"description"`
 	Path                  string `json:"path"`
 	Size                  int64  `json:"size"`
@@ -91,8 +95,25 @@ type BackupMetadata struct {
 	CreatedAt    string `json:"createdAt"`
 }
 
-// GlobalMetadata 是项目级、跨 Agent 共享的 Skill 备注。
+// GlobalMetadata 是项目级、跨 Agent 共享的 Skill 备注。Group 为用户自定义分组名，
+// 留空表示未分组；Skill 内容更新只改写 Skill 目录，分组信息保存在 .metadata 中不受影响。
 type GlobalMetadata struct {
 	Note      string `json:"note"`
+	Group     string `json:"group,omitempty"`
 	UpdatedAt string `json:"updatedAt"`
+}
+
+// MaxGroupNameBytes 限制单个分组名的长度（按字符计）。
+const MaxGroupNameRunes = 50
+
+// NormalizeGroupName 去除首尾空白并校验分组名；空串表示清除分组。
+func NormalizeGroupName(group string) (string, error) {
+	group = strings.TrimSpace(group)
+	if group == "" {
+		return "", nil
+	}
+	if runes := utf8.RuneCountInString(group); runes > MaxGroupNameRunes {
+		return "", fmt.Errorf("分组名不能超过 %d 个字符", MaxGroupNameRunes)
+	}
+	return group, nil
 }

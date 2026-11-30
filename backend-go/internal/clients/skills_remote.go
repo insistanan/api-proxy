@@ -76,6 +76,7 @@ type remoteSkillInstallRequest struct {
 	Commit  string   `json:"commit"`
 	ID      string   `json:"id"`
 	Targets []string `json:"targets"`
+	Group   string   `json:"group,omitempty"`
 }
 
 type remoteSkillFileInfo struct {
@@ -214,6 +215,11 @@ func (s *SkillsAPI) InstallRemote() gin.HandlerFunc {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "至少选择一个安装目标"})
 			return
 		}
+		group, err := skills.NormalizeGroupName(req.Group)
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
 		owner, repository, requestedPath, err := parseRemoteSkillID(req.ID)
 		if err != nil || !commitSHAPattern.MatchString(req.Commit) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "安装需要有效的 Skill ID 和预览提交号"})
@@ -258,6 +264,20 @@ func (s *SkillsAPI) InstallRemote() gin.HandlerFunc {
 		if err := skills.InstallRemote(opts, targetLocations, pkg.Name, pkg.Files, pkg.Modes, pkg.Origin); err != nil {
 			respondClientFileError(c, err)
 			return
+		}
+		if group != "" {
+			// 安装时指定分组：保留已有备注，只写分组字段；失败不影响安装结果，但错误要暴露给前端。
+			metadata, metaErr := skills.ReadGlobalMetadata(opts.ProjectDir, pkg.Name)
+			if metaErr != nil {
+				respondClientFileError(c, fmt.Errorf("安装完成，但读取 Skill 元数据失败: %w", metaErr))
+				return
+			}
+			metadata.Group = group
+			metadata.UpdatedAt = time.Now().Format(time.RFC3339)
+			if err := skills.WriteGlobalMetadata(opts.ProjectDir, pkg.Name, metadata); err != nil {
+				respondClientFileError(c, fmt.Errorf("安装完成，但保存 Skill 分组失败: %w", err))
+				return
+			}
 		}
 		c.JSON(http.StatusOK, gin.H{
 			"success":       true,

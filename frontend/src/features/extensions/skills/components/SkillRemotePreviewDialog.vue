@@ -39,6 +39,19 @@
       chips
       :disabled="remoteInstalling"
     />
+    <UiSelect
+      v-model="remoteGroup"
+      :items="existingGroupOptions"
+      item-title="title"
+      item-value="value"
+      label="分组（可选，可输入新建）"
+      variant="outlined"
+      searchable
+      creatable
+      clearable
+      class="mt-4"
+      :disabled="remoteInstalling"
+    />
     <UiAlert type="warning" density="compact" variant="tonal" class="mb-4"
       >安装当前预览的版本，并更新已启用的托管副本。同名冲突会停止安装；预览过期后需重新预览。远程脚本仅保存为文件。</UiAlert
     >
@@ -63,6 +76,7 @@
 </template>
 
 <script setup lang="ts">
+import { computed } from 'vue'
 import UiButton from '@/shared/ui/button/Button.vue'
 import UiAlert from '@/shared/ui/feedback/Alert.vue'
 import UiBadge from '@/shared/ui/feedback/Badge.vue'
@@ -72,8 +86,11 @@ import { formatBytes } from '@/features/extensions/skills/composables/skillDisco
 import { useSkillsPage } from '@/features/extensions/skills/composables/skillsPage'
 
 const { discovery, catalog } = useSkillsPage()
-const { remotePreviewDialog, remotePreview, remoteTargets, remoteError, remoteInstalling, installRemote } = discovery
-const { writableLocations } = catalog
+const { remotePreviewDialog, remotePreview, remoteTargets, remoteGroup, remoteError, remoteInstalling, installRemote } =
+  discovery
+const { writableLocations, groupOptions } = catalog
+// 只列已有分组，「全部分组」是筛选专用项；新建组名通过 creatable 直接输入
+const existingGroupOptions = computed(() => groupOptions.value.filter(option => option.value !== ''))
 </script>
 
 <style scoped>

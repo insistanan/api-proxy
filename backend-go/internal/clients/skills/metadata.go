@@ -105,7 +105,8 @@ func metadataPath(projectDir, name string) (string, error) {
 	return filepath.Join(root, ".metadata", name+".json"), nil
 }
 
-func readGlobalMetadata(projectDir, name string) (GlobalMetadata, error) {
+// ReadGlobalMetadata 读取项目级 Skill 元数据；不存在时返回零值。
+func ReadGlobalMetadata(projectDir, name string) (GlobalMetadata, error) {
 	path, err := metadataPath(projectDir, name)
 	if err != nil {
 		return GlobalMetadata{}, err
@@ -125,6 +126,45 @@ func readGlobalMetadata(projectDir, name string) (GlobalMetadata, error) {
 		return GlobalMetadata{}, errors.New("Skill 备注必须是对象，不能是 null")
 	}
 	return *metadata, nil
+}
+
+// SetSkillGroup 把一批 Skill 归入同一分组（group 为空表示清除分组），
+// 保留各自已有的备注；单个失败不阻断其余，最终汇总报错。
+func SetSkillGroup(projectDir string, names []string, group string) error {
+	group, err := NormalizeGroupName(group)
+	if err != nil {
+		return err
+	}
+	if len(names) == 0 {
+		return errors.New("至少选择一个 Skill")
+	}
+	unique := make([]string, 0, len(names))
+	seen := make(map[string]struct{}, len(names))
+	for _, name := range names {
+		if !ValidName(name) {
+			return fmt.Errorf("Skill 名称无效: %s", name)
+		}
+		if _, exists := seen[name]; exists {
+			continue
+		}
+		seen[name] = struct{}{}
+		unique = append(unique, name)
+	}
+	now := time.Now().Format(time.RFC3339)
+	var writeErrors []error
+	for _, name := range unique {
+		metadata, err := ReadGlobalMetadata(projectDir, name)
+		if err != nil {
+			writeErrors = append(writeErrors, fmt.Errorf("读取 %s 元数据失败: %w", name, err))
+			continue
+		}
+		metadata.Group = group
+		metadata.UpdatedAt = now
+		if err := WriteGlobalMetadata(projectDir, name, metadata); err != nil {
+			writeErrors = append(writeErrors, fmt.Errorf("保存 %s 分组失败: %w", name, err))
+		}
+	}
+	return errors.Join(writeErrors...)
 }
 
 func WriteGlobalMetadata(projectDir, name string, metadata GlobalMetadata) error {

@@ -112,6 +112,11 @@ type skillNoteRequest struct {
 	Note string `json:"note"`
 }
 
+type skillGroupRequest struct {
+	Names []string `json:"names"`
+	Group string   `json:"group"`
+}
+
 type skillCopyRequest struct {
 	LocationKey string   `json:"locationKey"`
 	Name        string   `json:"name"`
@@ -241,6 +246,7 @@ func (s *SkillsAPI) GetLatestBackup() gin.HandlerFunc {
 }
 
 // UpdateSkillNote 保存项目级备注。同名 Skill 无论位于哪个 Agent 目录都会读取这份备注。
+// 备注保存为读改写，避免覆盖已设置的分组。
 func (s *SkillsAPI) UpdateNote() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		var req skillNoteRequest
@@ -264,11 +270,46 @@ func (s *SkillsAPI) UpdateNote() gin.HandlerFunc {
 			c.JSON(500, gin.H{"error": err.Error()})
 			return
 		}
-		if err := skills.WriteGlobalMetadata(opts.ProjectDir, req.Name, skills.GlobalMetadata{Note: note, UpdatedAt: time.Now().Format(time.RFC3339)}); err != nil {
+		metadata, err := skills.ReadGlobalMetadata(opts.ProjectDir, req.Name)
+		if err != nil {
+			respondClientFileError(c, fmt.Errorf("读取 Skill 备注失败: %w", err))
+			return
+		}
+		metadata.Note = note
+		metadata.UpdatedAt = time.Now().Format(time.RFC3339)
+		if err := skills.WriteGlobalMetadata(opts.ProjectDir, req.Name, metadata); err != nil {
 			respondClientFileError(c, fmt.Errorf("保存 Skill 备注失败: %w", err))
 			return
 		}
 		c.JSON(200, gin.H{"success": true, "note": note})
+	}
+}
+
+// SetSkillGroup 把一批 Skill 归入同一分组，group 为空表示清除分组。
+func (s *SkillsAPI) SetGroup() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		var req skillGroupRequest
+		if err := c.ShouldBindJSON(&req); err != nil {
+			c.JSON(400, gin.H{"error": "Skill 分组请求无效"})
+			return
+		}
+		group, err := skills.NormalizeGroupName(req.Group)
+		if err != nil {
+			c.JSON(400, gin.H{"error": err.Error()})
+			return
+		}
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		opts, err := s.locationOptions()
+		if err != nil {
+			c.JSON(500, gin.H{"error": err.Error()})
+			return
+		}
+		if err := skills.SetSkillGroup(opts.ProjectDir, req.Names, group); err != nil {
+			respondClientFileError(c, fmt.Errorf("保存 Skill 分组失败: %w", err))
+			return
+		}
+		c.JSON(200, gin.H{"success": true, "group": group, "names": req.Names})
 	}
 }
 

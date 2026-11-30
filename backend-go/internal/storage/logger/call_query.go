@@ -116,7 +116,7 @@ func (s *Store) GetLogCallAttempts(ctx context.Context, requestID string) (LogCa
 	defer rows.Close()
 	bytes := 0
 	for rows.Next() {
-		var body string
+		var body []byte
 		if err := rows.Scan(&body); err != nil {
 			return page, err
 		}
@@ -127,7 +127,7 @@ func (s *Store) GetLogCallAttempts(ctx context.Context, requestID string) (LogCa
 		if len(body) > 1<<20 {
 			return page, fmt.Errorf("单条尝试指标超过 1 MiB 查询上限，请使用 CLI 查询")
 		}
-		if !json.Valid([]byte(body)) {
+		if !json.Valid(body) {
 			return page, fmt.Errorf("调用尝试指标不是有效 JSON")
 		}
 		bytes += len(body)

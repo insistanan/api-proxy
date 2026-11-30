@@ -32,8 +32,9 @@ func Scan(location Location, projectDir string) ([]Item, error) {
 		content, err := os.ReadFile(filepath.Join(path, "SKILL.md"))
 		item := Item{LocationKey: location.Key, Agent: location.Agent, Name: entry.Name(), Path: path, SourceType: location.SourceType, ReadOnly: location.ReadOnly}
 		var issues []error
-		if metadata, metadataErr := readGlobalMetadata(projectDir, item.Name); metadataErr == nil {
+		if metadata, metadataErr := ReadGlobalMetadata(projectDir, item.Name); metadataErr == nil {
 			item.Note = metadata.Note
+			item.Group = metadata.Group
 		} else {
 			issues = append(issues, fmt.Errorf("读取备注失败: %w", metadataErr))
 		}

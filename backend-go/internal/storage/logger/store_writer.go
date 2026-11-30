@@ -184,7 +184,7 @@ func (s *Store) applyBatchLocked(batch []queuedWrite) error {
 		return fmt.Errorf("开始日志写入事务失败: %w", err)
 	}
 	defer tx.Rollback()
-	statements := make(map[writeKind]*sql.Stmt, 3)
+	statements := make(map[string]*sql.Stmt, 8)
 	defer func() {
 		for _, statement := range statements {
 			_ = statement.Close()
@@ -222,7 +222,21 @@ func (s *Store) applyBatchLocked(batch []queuedWrite) error {
 	return nil
 }
 
-func applyLogWrite(ctx context.Context, tx *sql.Tx, statements map[writeKind]*sql.Stmt, item queuedWrite) error {
+// 语句只在当前批次事务内复用，提交或回滚后统一关闭，不持有正文参数。
+func execLogWrite(ctx context.Context, tx *sql.Tx, statements map[string]*sql.Stmt, query string, args ...any) (sql.Result, error) {
+	statement := statements[query]
+	if statement == nil {
+		var err error
+		statement, err = tx.PrepareContext(ctx, query)
+		if err != nil {
+			return nil, fmt.Errorf("准备日志写入语句失败: %w", err)
+		}
+		statements[query] = statement
+	}
+	return statement.ExecContext(ctx, args...)
+}
+
+func applyLogWrite(ctx context.Context, tx *sql.Tx, statements map[string]*sql.Stmt, item queuedWrite) error {
 	var query string
 	var args []any
 	var bodyHash string
@@ -264,16 +278,7 @@ func applyLogWrite(ctx context.Context, tx *sql.Tx, statements map[writeKind]*sq
 	default:
 		return fmt.Errorf("未知日志类型 %d", item.kind)
 	}
-	statement := statements[item.kind]
-	if statement == nil {
-		var err error
-		statement, err = tx.PrepareContext(ctx, query)
-		if err != nil {
-			return fmt.Errorf("准备日志写入语句失败: %w", err)
-		}
-		statements[item.kind] = statement
-	}
-	result, err := statement.ExecContext(ctx, args...)
+	result, err := execLogWrite(ctx, tx, statements, query, args...)
 	if err != nil {
 		return fmt.Errorf("写入日志类型 %d 失败: %w", item.kind, err)
 	}
@@ -282,10 +287,10 @@ func applyLogWrite(ctx context.Context, tx *sql.Tx, statements map[writeKind]*sq
 		if err != nil {
 			return fmt.Errorf("读取流量日志 ID 失败: %w", err)
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO traffic_bodies (body_hash, body, created_at) VALUES (?, ?, ?) ON CONFLICT(body_hash) DO NOTHING`, bodyHash, item.traffic.Body, item.traffic.UnixMilli); err != nil {
+		if _, err := execLogWrite(ctx, tx, statements, `INSERT INTO traffic_bodies (body_hash, body, created_at) VALUES (?, ?, ?) ON CONFLICT(body_hash) DO NOTHING`, bodyHash, item.traffic.Body, item.traffic.UnixMilli); err != nil {
 			return fmt.Errorf("写入去重正文失败: %w", err)
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO traffic_body_refs (traffic_id, body_hash) VALUES (?, ?)`, id, bodyHash); err != nil {
+		if _, err := execLogWrite(ctx, tx, statements, `INSERT INTO traffic_body_refs (traffic_id, body_hash) VALUES (?, ?)`, id, bodyHash); err != nil {
 			return fmt.Errorf("写入正文引用失败: %w", err)
 		}
 	}
@@ -301,7 +306,7 @@ func applyLogWrite(ctx context.Context, tx *sql.Tx, statements map[writeKind]*sq
 				state = "truncated"
 			}
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO traffic_body_state (traffic_id, unix_milli, state) VALUES (?, ?, ?)`, id, item.traffic.UnixMilli, state); err != nil {
+		if _, err := execLogWrite(ctx, tx, statements, `INSERT INTO traffic_body_state (traffic_id, unix_milli, state) VALUES (?, ?, ?)`, id, item.traffic.UnixMilli, state); err != nil {
 			return fmt.Errorf("写入正文采集状态失败: %w", err)
 		}
 	}
@@ -311,7 +316,7 @@ func applyLogWrite(ctx context.Context, tx *sql.Tx, statements map[writeKind]*sq
 		if err != nil {
 			return fmt.Errorf("读取可用性请求日志 ID 失败: %w", err)
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO availability_samples
+		if _, err := execLogWrite(ctx, tx, statements, `INSERT INTO availability_samples
 			(request_log_id, unix_milli, kind, channel_id, model, candidate_id, outcome, reason, cooldown_until)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, id, item.request.UnixMilli, sample.Kind,
 			sample.ChannelID, sample.Model, sample.CandidateID, sample.Outcome, sample.Reason, sample.CooldownUntil); err != nil {
@@ -328,7 +333,7 @@ func applyLogWrite(ctx context.Context, tx *sql.Tx, statements map[writeKind]*sq
 			if err != nil {
 				return fmt.Errorf("编码工具关联失败: %w", err)
 			}
-			if _, err := tx.ExecContext(ctx, `INSERT INTO log_tool_observations (traffic_id, ordinal, request_id, call_id, payload_json) VALUES (?, ?, ?, ?, ?)`,
+			if _, err := execLogWrite(ctx, tx, statements, `INSERT INTO log_tool_observations (traffic_id, ordinal, request_id, call_id, payload_json) VALUES (?, ?, ?, ?, ?)`,
 				id, ordinal, item.traffic.RequestID, observation.CallID, string(body)); err != nil {
 				return fmt.Errorf("写入工具关联失败: %w", err)
 			}

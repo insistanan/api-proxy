@@ -21,6 +21,40 @@ func recordIndexedRound(t *testing.T, store *Store, id, conversationID string, s
 	require.NoError(t, store.RecordTraffic(TrafficLog{RequestID: id, APIType: "Responses", Phase: PhaseRequestEnd, UnixMilli: started + 1, Body: string(body)}))
 }
 
+func TestRequestMetadata_KeepsLatestAttemptAndEarliestTime(t *testing.T) {
+	store, err := Open(filepath.Join(t.TempDir(), "logs.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	now := time.Now().UnixMilli()
+	// 写入顺序不等于记录时间；同一毫秒以更大的行 ID 为最新记录。
+	for _, entry := range []RequestLogRecord{
+		{RequestID: "retry", UnixMilli: now + 100, APIType: "responses", Payload: []byte(`{"model":"first","status":"failed"}`)},
+		{RequestID: "retry", UnixMilli: now + 200, APIType: "responses", Payload: []byte(`{"model":"same-time-old","status":"failed"}`)},
+		{RequestID: "other", UnixMilli: now + 300, APIType: "chat", Payload: []byte(`{"model":"other","status":"failed"}`)},
+		{RequestID: "retry", UnixMilli: now, APIType: "responses", Payload: []byte(`{"model":"late-old","status":"failed"}`)},
+		{RequestID: "retry", UnixMilli: now + 200, APIType: "responses", Payload: []byte(`{"model":"latest","status":"completed","channelName":"最终渠道"}`)},
+	} {
+		require.NoError(t, store.RecordRequest(entry))
+	}
+	require.NoError(t, store.Flush())
+	metas, err := store.loadRequestLogMeta(context.Background(), []string{"retry", "other", "missing"})
+	require.NoError(t, err)
+	require.Len(t, metas, 2)
+	require.Equal(t, now, metas["retry"].FirstAt)
+	require.Equal(t, now+200, metas["retry"].UnixMilli)
+	require.Equal(t, "latest", metas["retry"].Model)
+	require.Equal(t, "completed", metas["retry"].Status)
+	require.Equal(t, "最终渠道", metas["retry"].ChannelName)
+	require.Equal(t, "other", metas["other"].Model)
+	require.Equal(t, "chat", metas["other"].APIType)
+	page, err := store.ListLogCalls(context.Background(), LogConversationListOptions{})
+	require.NoError(t, err)
+	require.Len(t, page.Calls, 2)
+	require.Equal(t, "retry", page.Calls[1].Summary.RequestID)
+	require.Equal(t, now, page.Calls[1].Summary.StartedAt)
+	require.Equal(t, "latest", page.Calls[1].Summary.Model)
+}
+
 func TestConversationIndexPagesBeyondTwoHundredRequests(t *testing.T) {
 	store, err := Open(filepath.Join(t.TempDir(), "logs.db"))
 	require.NoError(t, err)

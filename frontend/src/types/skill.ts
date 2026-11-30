@@ -23,6 +23,7 @@ export interface ManagedSkill {
   translatedDescription?: string
   translationLanguage?: SkillLanguage
   note?: string
+  group?: string
   description: string
   path: string
   size: number
