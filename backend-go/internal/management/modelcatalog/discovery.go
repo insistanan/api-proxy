@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"insistanan/api-proxy/internal/infra/upstreamreq"
-	"insistanan/api-proxy/internal/protocol/codec"
 	"io"
 	"log"
 	"net/http"
@@ -14,7 +12,9 @@ import (
 
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/infra/httpclient"
+	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"insistanan/api-proxy/internal/infra/utils"
+	"insistanan/api-proxy/internal/protocol/codec"
 )
 
 const (
@@ -23,29 +23,20 @@ const (
 	// maxModelListPages caps pagination loops against misbehaving upstreams.
 	maxModelListPages     = 20
 	maxModelListBodyBytes = 8 << 20
-	// maxModelListPageSize asks Anthropic/Gemini for larger pages when supported.
-	maxModelListPageSize = 1000
 )
 
-// discoveryMethod describes one upstream models-list strategy.
-type discoveryMethod struct {
-	Name string
-	// Kind selects URL builder, auth and parser family.
-	Kind string
-}
-
-func orderedDiscoveryMethods(serviceType string) []discoveryMethod {
+func orderedDiscoveryMethods(serviceType string) []string {
 	switch strings.ToLower(strings.TrimSpace(serviceType)) {
 	case "claude", "anthropic":
-		return []discoveryMethod{{Name: "anthropic", Kind: "anthropic"}}
+		return []string{"anthropic"}
 	case "gemini":
-		return []discoveryMethod{{Name: "gemini", Kind: "gemini"}}
+		return []string{"gemini"}
 	case "ollama":
-		return []discoveryMethod{{Name: "ollama", Kind: "ollama"}}
+		return []string{"ollama"}
 	case "azure":
-		return []discoveryMethod{{Name: "azure", Kind: "azure"}}
+		return []string{"azure"}
 	case "openai", "responses", "chat", "images", "embeddings", "decisions":
-		return []discoveryMethod{{Name: "openai-v1", Kind: "openai-v1"}, {Name: "openai-root", Kind: "openai-root"}}
+		return []string{"openai-v1", "openai-root"}
 	default:
 		return nil
 	}
@@ -63,10 +54,10 @@ func discoverModelsForKey(
 	upstream *config.UpstreamConfig,
 	apiKey string,
 	baseURLs []string,
-) ([]string, string, string, error) {
+) ([]string, string, error) {
 	methods := orderedDiscoveryMethods(upstream.ServiceType)
 	if len(methods) == 0 {
-		return nil, "", "", fmt.Errorf("不支持的模型发现协议 %q", upstream.ServiceType)
+		return nil, "", fmt.Errorf("不支持的模型发现协议 %q", upstream.ServiceType)
 	}
 	attemptErrors := make([]string, 0, len(baseURLs)*len(methods))
 
@@ -76,218 +67,153 @@ func discoverModelsForKey(
 			if err != nil {
 				var statusErr *modelsHTTPError
 				if !errors.As(err, &statusErr) || statusErr.status != http.StatusNotFound {
-					return nil, "", "", upstreamreq.RedactError(err, []string{baseURL}, apiKey)
+					return nil, "", upstreamreq.RedactError(err, []string{baseURL}, apiKey)
 				}
-				attemptErrors = append(attemptErrors, fmt.Sprintf("%s@%s: %v", method.Name, upstreamreq.RedactURL(baseURL), err))
+				attemptErrors = append(attemptErrors, fmt.Sprintf("%s@%s: %v", method, upstreamreq.RedactURL(baseURL), err))
 				continue
 			}
 			models = utils.DedupeSortedStrings(models)
 			log.Printf("[Models-Discover] 渠道 %s key=%s baseURL=%s method=%s 获取模型 %d 个",
-				upstream.Name, keyFingerprint(apiKey), upstreamreq.RedactURL(baseURL), method.Name, len(models))
-			return models, baseURL, method.Name, nil
+				upstream.Name, keyFingerprint(apiKey), upstreamreq.RedactURL(baseURL), method, len(models))
+			return models, method, nil
 		}
 	}
 
 	if len(attemptErrors) == 0 {
-		return nil, "", "", fmt.Errorf("models endpoint returned no models")
+		return nil, "", fmt.Errorf("models endpoint returned no models")
 	}
 	// Keep the error message useful but bounded.
 	const maxErrorParts = 8
 	if len(attemptErrors) > maxErrorParts {
 		attemptErrors = append(attemptErrors[:maxErrorParts], fmt.Sprintf("...(%d more)", len(attemptErrors)-maxErrorParts))
 	}
-	return nil, "", "", fmt.Errorf("all discovery methods failed: %s", strings.Join(attemptErrors, "; "))
+	return nil, "", fmt.Errorf("all discovery methods failed: %s", strings.Join(attemptErrors, "; "))
 }
 
 func fetchModelsByMethod(
 	ctx context.Context,
 	cfgManager *config.ConfigManager,
 	upstream *config.UpstreamConfig,
-	apiKey string,
-	baseURL string,
-	method discoveryMethod,
+	apiKey, baseURL, method string,
 ) ([]string, error) {
-	switch method.Kind {
-	case "anthropic":
-		return fetchAnthropicModelsPaginated(ctx, cfgManager, upstream, apiKey, baseURL)
-	case "gemini":
-		return fetchGeminiModelsPaginated(ctx, cfgManager, upstream, apiKey, baseURL)
+	var reqURL string
+	authStyle := "bearer"
+	parse := parseModelsFlexible
+	switch method {
+	case "anthropic", "gemini":
+		return fetchPaginatedModels(ctx, cfgManager, upstream, apiKey, baseURL, method)
 	case "ollama":
-		return fetchSingleModelsPage(ctx, cfgManager, upstream, apiKey, method.Kind, buildOllamaTagsURL(baseURL), "bearer")
+		reqURL = buildOllamaTagsURL(baseURL)
+		parse = parseOllamaModels
 	case "azure":
-		return fetchSingleModelsPage(ctx, cfgManager, upstream, apiKey, method.Kind, buildAzureModelsURL(baseURL), "azure")
+		reqURL = buildAzureModelsURL(baseURL)
+		authStyle = "azure"
 	case "openai-v1":
-		return fetchSingleModelsPage(ctx, cfgManager, upstream, apiKey, method.Kind, buildVersionedModelsURL(baseURL), "bearer")
+		reqURL = buildVersionedModelsURL(baseURL)
 	case "openai-root":
-		return fetchSingleModelsPage(ctx, cfgManager, upstream, apiKey, method.Kind, buildRootModelsURL(baseURL), "bearer")
+		reqURL = buildRootModelsURL(baseURL)
 	default:
-		return nil, fmt.Errorf("unknown discovery method: %s", method.Kind)
+		return nil, fmt.Errorf("unknown discovery method: %s", method)
 	}
-}
 
-func fetchSingleModelsPage(
-	ctx context.Context,
-	cfgManager *config.ConfigManager,
-	upstream *config.UpstreamConfig,
-	apiKey string,
-	kind string,
-	reqURL string,
-	authStyle string,
-) ([]string, error) {
-	body, statusCode, err := doModelsRequest(ctx, cfgManager, upstream, apiKey, reqURL, authStyle)
+	body, err := fetchModelsBody(ctx, cfgManager, upstream, apiKey, reqURL, authStyle)
 	if err != nil {
 		return nil, err
 	}
-	if statusCode < 200 || statusCode >= 300 {
-		return nil, &modelsHTTPError{status: statusCode}
-	}
-	models, err := parseBodyByKind(kind, body)
+	models, err := parse(body)
 	if err != nil {
-		return nil, fmt.Errorf("%s 目录解析失败: %w", kind, err)
+		return nil, fmt.Errorf("%s 目录解析失败: %w", method, err)
 	}
 	return models, nil
 }
 
-func fetchAnthropicModelsPaginated(
+func fetchPaginatedModels(
 	ctx context.Context,
 	cfgManager *config.ConfigManager,
 	upstream *config.UpstreamConfig,
-	apiKey string,
-	baseURL string,
+	apiKey, baseURL, method string,
 ) ([]string, error) {
-	allModels := make([]string, 0, 64)
-	afterID := ""
-	seen := make(map[string]bool)
-
-	for page := 0; page < maxModelListPages; page++ {
-		reqURL := buildAnthropicModelsURL(baseURL)
-		query := url.Values{}
-		query.Set("limit", fmt.Sprintf("%d", maxModelListPageSize))
-		if afterID != "" {
-			query.Set("after_id", afterID)
-		}
-		reqURL = appendQuery(reqURL, query)
-
-		body, statusCode, err := doModelsRequest(ctx, cfgManager, upstream, apiKey, reqURL, "anthropic")
-		if err != nil {
-			return nil, err
-		}
-		if statusCode < 200 || statusCode >= 300 {
-			return nil, &modelsHTTPError{status: statusCode}
-		}
-
-		models, meta, parseErr := parseAnthropicPage(body)
-		if parseErr != nil {
-			return nil, fmt.Errorf("anthropic parse: %w", parseErr)
-		}
-		allModels = append(allModels, models...)
-		if !meta.HasMore {
-			return utils.DedupeSortedStrings(allModels), nil
-		}
-		if meta.LastID == "" || seen[meta.LastID] {
-			return nil, fmt.Errorf("Anthropic 模型目录分页未完成：游标缺失或重复")
-		}
-		seen[meta.LastID] = true
-		afterID = meta.LastID
-	}
-
-	return nil, fmt.Errorf("模型目录超过 %d 页，结果未完整取得", maxModelListPages)
-}
-
-func fetchGeminiModelsPaginated(
-	ctx context.Context,
-	cfgManager *config.ConfigManager,
-	upstream *config.UpstreamConfig,
-	apiKey string,
-	baseURL string,
-) ([]string, error) {
-	allModels := make([]string, 0, 64)
-	pageToken := ""
-	seen := make(map[string]bool)
-
-	for page := 0; page < maxModelListPages; page++ {
-		reqURL := buildGeminiModelsURL(baseURL, apiKey)
-		query := url.Values{}
-		query.Set("pageSize", "100")
-		if pageToken != "" {
-			query.Set("pageToken", pageToken)
-		}
-		reqURL = appendQuery(reqURL, query)
-
-		body, statusCode, err := doModelsRequest(ctx, cfgManager, upstream, apiKey, reqURL, "gemini")
-		if err != nil {
-			return nil, err
-		}
-		if statusCode < 200 || statusCode >= 300 {
-			return nil, &modelsHTTPError{status: statusCode}
-		}
-
-		models, meta, parseErr := parseGeminiPage(body)
-		if parseErr != nil {
-			return nil, fmt.Errorf("gemini parse: %w", parseErr)
-		}
-		allModels = append(allModels, models...)
-		if meta.NextPageToken == "" {
-			return utils.DedupeSortedStrings(allModels), nil
-		}
-		if seen[meta.NextPageToken] {
-			return nil, fmt.Errorf("Gemini 模型目录分页未完成：游标重复")
-		}
-		seen[meta.NextPageToken] = true
-		pageToken = meta.NextPageToken
-	}
-
-	return nil, fmt.Errorf("模型目录超过 %d 页，结果未完整取得", maxModelListPages)
-}
-
-func parseBodyByKind(kind string, body []byte) ([]string, error) {
-	switch kind {
+	var reqURL, cursorParam, cursorError string
+	var query url.Values
+	var parse func([]byte) (modelsPage, error)
+	switch method {
+	case "anthropic":
+		reqURL = buildVersionedModelsURL(baseURL)
+		query = url.Values{"limit": {"1000"}}
+		cursorParam, cursorError = "after_id", "Anthropic 模型目录分页未完成：游标缺失或重复"
+		parse = parseAnthropicPage
 	case "gemini":
-		return parseGeminiModels(body)
-	case "ollama":
-		return parseOllamaModels(body)
+		reqURL = buildGeminiModelsURL(baseURL)
+		query = url.Values{"pageSize": {"100"}}
+		cursorParam, cursorError = "pageToken", "Gemini 模型目录分页未完成：游标重复"
+		parse = parseGeminiPage
 	default:
-		// openai-*, azure, gemini-openai, anthropic single-page
-		return parseModelsFlexible(body)
+		return nil, fmt.Errorf("unknown discovery method: %s", method)
 	}
+
+	allModels := make([]string, 0, 64)
+	seen := make(map[string]bool)
+	for range maxModelListPages {
+		body, err := fetchModelsBody(ctx, cfgManager, upstream, apiKey, appendQuery(reqURL, query), method)
+		if err != nil {
+			return nil, err
+		}
+		page, err := parse(body)
+		if err != nil {
+			return nil, fmt.Errorf("%s parse: %w", method, err)
+		}
+		allModels = append(allModels, page.models...)
+		if !page.hasMore {
+			return allModels, nil
+		}
+		if page.cursor == "" || seen[page.cursor] {
+			return nil, errors.New(cursorError)
+		}
+		seen[page.cursor] = true
+		query.Set(cursorParam, page.cursor)
+	}
+	return nil, fmt.Errorf("模型目录超过 %d 页，结果未完整取得", maxModelListPages)
 }
 
-func doModelsRequest(
+func fetchModelsBody(
 	ctx context.Context,
 	cfgManager *config.ConfigManager,
 	upstream *config.UpstreamConfig,
 	apiKey string,
 	reqURL string,
 	authStyle string,
-) ([]byte, int, error) {
+) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
 	applyModelsAuth(req, apiKey, authStyle)
 
 	client, err := httpclient.GetManager().GetStandardClientForUpstream(modelsRequestTimeout, cfgManager, upstream)
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
 	defer resp.Body.Close()
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxModelListBodyBytes+1))
 	if err != nil {
-		return nil, resp.StatusCode, err
+		return nil, err
 	}
 	if len(body) > maxModelListBodyBytes {
-		return nil, resp.StatusCode, fmt.Errorf("模型目录单页超过 8 MiB")
+		return nil, fmt.Errorf("模型目录单页超过 8 MiB")
 	}
 	body, _, err = codec.DecompressBodyWithLimit(resp.Header.Get("Content-Encoding"), body, maxModelListBodyBytes)
 	if err != nil {
-		return nil, resp.StatusCode, fmt.Errorf("模型目录解压失败: %w", err)
+		return nil, fmt.Errorf("模型目录解压失败: %w", err)
 	}
-	return body, resp.StatusCode, nil
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, &modelsHTTPError{status: resp.StatusCode}
+	}
+	return body, nil
 }
 
 func applyModelsAuth(req *http.Request, apiKey string, authStyle string) {
@@ -330,10 +256,6 @@ func buildRootModelsURL(baseURL string) string {
 	return baseURL + "/models"
 }
 
-func buildAnthropicModelsURL(baseURL string) string {
-	return buildVersionedModelsURL(baseURL)
-}
-
 func buildAzureModelsURL(baseURL string) string {
 	baseURL, _ = normalizeBaseURL(baseURL)
 	// Azure OpenAI: {endpoint}/openai/models?api-version=...
@@ -354,7 +276,7 @@ func buildAzureModelsURL(baseURL string) string {
 	return appendQuery(reqURL, query)
 }
 
-func buildGeminiModelsURL(baseURL, _ string) string {
+func buildGeminiModelsURL(baseURL string) string {
 	baseURL, _ = normalizeBaseURL(baseURL)
 	baseURL = stripGeminiVersionSuffix(baseURL)
 	return baseURL + "/v1beta/models"

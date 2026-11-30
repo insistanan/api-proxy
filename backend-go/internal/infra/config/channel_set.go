@@ -182,41 +182,39 @@ func (cm *ConfigManager) RemoveChannel(kind string, index int, expectedID ...str
 
 // AddChannelKey 为指定渠道添加 API 密钥。
 func (cm *ConfigManager) AddChannelKey(kind string, index int, apiKey string, expectedID ...string) error {
-	return cm.mutateChannelSet(kind, func(cs *channelSet) error {
-		if err := rejectBuiltinChannel(*cs.upstreams, index, expectedID...); err != nil {
-			return err
-		}
-		return addAPIKeyOp(*cs.upstreams, index, apiKey, cs.name)
+	return cm.changeChannelKey(kind, index, expectedID, func(upstream *UpstreamConfig, label string) error {
+		return addAPIKeyOp(upstream, index, apiKey, label)
 	})
 }
 
 // RemoveChannelKey 从指定渠道移除 API 密钥。
 func (cm *ConfigManager) RemoveChannelKey(kind string, index int, apiKey string, expectedID ...string) error {
-	return cm.mutateChannelSet(kind, func(cs *channelSet) error {
-		if err := rejectBuiltinChannel(*cs.upstreams, index, expectedID...); err != nil {
-			return err
-		}
-		return removeAPIKeyOp(*cs.upstreams, index, apiKey, cs.name)
+	return cm.changeChannelKey(kind, index, expectedID, func(upstream *UpstreamConfig, label string) error {
+		return removeAPIKeyOp(upstream, index, apiKey, label)
 	})
 }
 
 // MoveChannelKeyTop 将 API 密钥移到列表顶部。
 func (cm *ConfigManager) MoveChannelKeyTop(kind string, index int, apiKey string, expectedID ...string) error {
-	return cm.mutateChannelSet(kind, func(cs *channelSet) error {
-		if err := rejectBuiltinChannel(*cs.upstreams, index, expectedID...); err != nil {
-			return err
-		}
-		return moveKeyToTopOp(*cs.upstreams, index, apiKey)
+	return cm.changeChannelKey(kind, index, expectedID, func(upstream *UpstreamConfig, _ string) error {
+		return moveAPIKey(upstream.APIKeys, apiKey, true)
 	})
 }
 
 // MoveChannelKeyBottom 将 API 密钥移到底部。
 func (cm *ConfigManager) MoveChannelKeyBottom(kind string, index int, apiKey string, expectedID ...string) error {
+	return cm.changeChannelKey(kind, index, expectedID, func(upstream *UpstreamConfig, _ string) error {
+		return moveAPIKey(upstream.APIKeys, apiKey, false)
+	})
+}
+
+func (cm *ConfigManager) changeChannelKey(kind string, index int, expectedID []string, change func(*UpstreamConfig, string) error) error {
 	return cm.mutateChannelSet(kind, func(cs *channelSet) error {
-		if err := rejectBuiltinChannel(*cs.upstreams, index, expectedID...); err != nil {
+		upstreams := *cs.upstreams
+		if err := rejectBuiltinChannel(upstreams, index, expectedID...); err != nil {
 			return err
 		}
-		return moveKeyToBottomOp(*cs.upstreams, index, apiKey)
+		return change(&upstreams[index], cs.name)
 	})
 }
 

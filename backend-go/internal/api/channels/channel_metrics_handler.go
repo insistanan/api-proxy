@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/gin-gonic/gin"
 	"insistanan/api-proxy/internal/infra/config"
@@ -27,15 +26,15 @@ func GetChannelMetricsWithKind(metricsManager *metrics.MetricsManager, cfgManage
 			if config.GetChannelStatus(&upstream) == config.ChannelStatusDeleted {
 				continue
 			}
-			result = append(result, channelMetricsItem(metricsManager, i, &upstream))
+			result = append(result, channelMetricsItem(metricsManager, i, &upstream, upstream.GetAllBaseURLs()))
 		}
 
 		c.JSON(200, result)
 	}
 }
 
-func channelMetricsItem(manager *metrics.MetricsManager, index int, upstream *config.UpstreamConfig) gin.H {
-	resp := manager.ToResponseMultiURL(index, upstream.GetAllBaseURLs(), upstream.APIKeys, 0, upstream.HistoricalAPIKeys)
+func channelMetricsItem(manager *metrics.MetricsManager, index int, upstream *config.UpstreamConfig, baseURLs []string) gin.H {
+	resp := manager.ToResponseMultiURL(index, baseURLs, upstream.APIKeys, 0, upstream.HistoricalAPIKeys)
 	item := gin.H{
 		"channelIndex":        index,
 		"channelName":         upstream.Name,
@@ -143,20 +142,7 @@ type MetricsHistoryResponse struct {
 // GetChannelMetricsHistoryByKind 获取指定一等公民渠道的指标历史数据
 func GetChannelMetricsHistoryByKind(metricsManager *metrics.MetricsManager, cfgManager *config.ConfigManager, kind scheduler.ChannelKind) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		// 解析 duration 参数
-		durationStr := c.DefaultQuery("duration", "24h")
-		duration, err := time.ParseDuration(durationStr)
-		if err != nil || duration <= 0 {
-			c.JSON(400, gin.H{"error": "Invalid duration parameter"})
-			return
-		}
-
-		// 限制最大查询范围为 24 小时
-		if duration > 24*time.Hour {
-			duration = 24 * time.Hour
-		}
-
-		interval, ok := parseChannelHistoryInterval(c, duration)
+		window, ok := readHistoryRange(c, historyRangeOptions{defaultDuration: "24h"})
 		if !ok {
 			return
 		}
@@ -172,8 +158,7 @@ func GetChannelMetricsHistoryByKind(metricsManager *metrics.MetricsManager, cfgM
 			if config.GetChannelStatus(&upstream) == config.ChannelStatusDeleted {
 				continue
 			}
-			// 使用多 URL 聚合方法获取历史数据（支持 failover 多端点场景）
-			dataPoints := metricsManager.GetHistoricalStatsMultiURL(upstream.GetAllBaseURLs(), channelHistoryKeys(upstream), i, duration, interval)
+			dataPoints := metricsManager.GetHistoricalStatsMultiURL(upstream.GetAllBaseURLs(), channelHistoryKeys(upstream), i, window.duration, window.interval)
 
 			result = append(result, MetricsHistoryResponse{
 				ChannelIndex: i,
@@ -183,27 +168,6 @@ func GetChannelMetricsHistoryByKind(metricsManager *metrics.MetricsManager, cfgM
 		}
 
 		c.JSON(200, result)
-	}
-}
-
-func parseChannelHistoryInterval(c *gin.Context, duration time.Duration) (time.Duration, bool) {
-	if raw := c.Query("interval"); raw != "" {
-		interval, err := time.ParseDuration(raw)
-		if err != nil || interval <= 0 {
-			c.JSON(400, gin.H{"error": "Invalid interval parameter"})
-			return 0, false
-		}
-		return max(interval, time.Minute), true
-	}
-
-	// 时间范围越长，分段越粗，避免图表过密。
-	switch {
-	case duration <= time.Hour:
-		return time.Minute, true
-	case duration <= 6*time.Hour:
-		return 5 * time.Minute, true
-	default:
-		return 15 * time.Minute, true
 	}
 }
 
@@ -233,40 +197,12 @@ var keyColors = []string{
 // GetChannelKeyMetricsHistoryByKind 获取指定一等公民渠道下各 Key 的历史数据
 func GetChannelKeyMetricsHistoryByKind(metricsManager *metrics.MetricsManager, cfgManager *config.ConfigManager, kind scheduler.ChannelKind) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		// 解析 duration 参数
-		durationStr := c.DefaultQuery("duration", "6h")
-
-		var duration time.Duration
-		var err error
-
-		// 特殊处理 "today" 参数
-		if durationStr == "today" {
-			duration = metrics.CalculateTodayDuration()
-			// 如果刚过零点，duration 可能非常小，设置最小值
-			if duration < time.Minute {
-				duration = time.Minute
-			}
-		} else {
-			duration, err = time.ParseDuration(durationStr)
-			if err != nil || duration <= 0 {
-				c.JSON(400, gin.H{"error": "Invalid duration parameter. Use: 1h, 6h, 24h, or today"})
-				return
-			}
-		}
-
-		// 限制最大查询范围为 24 小时
-		if duration > 24*time.Hour {
-			duration = 24 * time.Hour
-		}
-
-		interval, ok := parseChannelHistoryInterval(c, duration)
+		window, ok := readHistoryRange(c, historyRangeOptions{defaultDuration: "6h", allowToday: true})
 		if !ok {
 			return
 		}
 
-		// 解析 channel ID
-		channelIDStr := c.Param("id")
-		channelID, err := strconv.Atoi(channelIDStr)
+		channelID, err := strconv.Atoi(c.Param("id"))
 		if err != nil {
 			c.JSON(400, gin.H{"error": "Invalid channel ID"})
 			return
@@ -278,42 +214,31 @@ func GetChannelKeyMetricsHistoryByKind(metricsManager *metrics.MetricsManager, c
 			return
 		}
 
-		// 检查 channel ID 是否有效
 		if channelID < 0 || channelID >= len(upstreams) {
 			c.JSON(400, gin.H{"error": "Channel not found"})
 			return
 		}
 
-		upstream := upstreams[channelID]
-
-		// 获取所有 Key 的使用信息并筛选（最多显示 10 个）
 		const maxDisplayKeys = 10
-		// 使用多 URL 聚合方法获取 Key 使用信息（支持 failover 多端点场景）
-		allKeyInfos := metricsManager.GetChannelKeyUsageInfoMultiURL(upstream.GetAllBaseURLs(), channelHistoryKeys(upstream), channelID)
-		displayKeys := metrics.SelectTopKeys(allKeyInfos, maxDisplayKeys)
+		upstream := upstreams[channelID]
+		baseURLs := upstream.GetAllBaseURLs()
+		keyInfos := metricsManager.GetChannelKeyUsageInfoMultiURL(baseURLs, channelHistoryKeys(upstream), channelID)
+		displayKeys := metrics.SelectTopKeys(keyInfos, maxDisplayKeys)
 
-		// 构建响应
 		result := ChannelKeyMetricsHistoryResponse{
 			ChannelIndex: channelID,
 			ChannelName:  upstream.Name,
 			Keys:         make([]KeyMetricsHistoryResult, 0, len(displayKeys)),
 		}
 
-		// 为筛选后的 Key 获取历史数据
 		for i, keyInfo := range displayKeys {
-			// 使用多 URL 聚合方法获取单个 Key 的历史数据（支持 failover 多端点场景）
-			dataPoints := metricsManager.GetKeyHistoricalStatsMultiURL(upstream.GetAllBaseURLs(), keyInfo.APIKey, channelID, duration, interval)
-
-			// 获取 Key 的颜色
-			color := keyColors[i%len(keyColors)]
-
+			dataPoints := metricsManager.GetKeyHistoricalStatsMultiURL(baseURLs, keyInfo.APIKey, channelID, window.duration, window.interval)
 			// 摘要标识避免相同前缀的密钥曲线重名。
 			digest := sha256.Sum256([]byte(keyInfo.APIKey))
-			keyMask := fmt.Sprintf("Key-%x", digest[:6])
 
 			result.Keys = append(result.Keys, KeyMetricsHistoryResult{
-				KeyMask:    keyMask,
-				Color:      color,
+				KeyMask:    fmt.Sprintf("Key-%x", digest[:6]),
+				Color:      keyColors[i%len(keyColors)],
 				DataPoints: dataPoints,
 			})
 		}
@@ -347,18 +272,17 @@ func GetChannelDashboard(cfgManager *config.ConfigManager, sch *scheduler.Channe
 		}
 		metricsManager := sch.MetricsManager(kind)
 
-		// 1. 构建 channels 数据（统一使用 ChannelListToDTO）
 		channels := config.ChannelListToDTO(upstreams)
-
-		// 2. 构建 metrics 数据
 		circuitSnapshots := sch.GetCircuitSnapshotForKind(kind)
 		keepaliveCounts := sch.CacheKeepalive().ActiveChannels()
 		metricsResult := make([]gin.H, 0, len(upstreams))
+		recentActivity := make([]*metrics.ChannelRecentActivity, 0, len(upstreams))
 		for i, upstream := range upstreams {
 			if config.GetChannelStatus(&upstream) == config.ChannelStatusDeleted {
 				continue
 			}
-			item := channelMetricsItem(metricsManager, i, &upstream)
+			baseURLs := upstream.GetAllBaseURLs()
+			item := channelMetricsItem(metricsManager, i, &upstream, baseURLs)
 			activity := sch.ActiveChannelActivity(kind, upstream.ID)
 			item["activeConversations"] = activity.Conversations
 			item["activeKeepaliveSessions"] = keepaliveCounts[upstream.ID]
@@ -378,25 +302,14 @@ func GetChannelDashboard(cfgManager *config.ConfigManager, sch *scheduler.Channe
 			}
 
 			metricsResult = append(metricsResult, item)
-		}
-
-		// 3. 构建 stats 数据
-		stats := schedulerStats(sch, kind)
-
-		// 4. 构建 recentActivity 数据（最近 15 分钟分段活跃度）
-		recentActivity := make([]*metrics.ChannelRecentActivity, 0, len(upstreams))
-		for i, upstream := range upstreams {
-			if config.GetChannelStatus(&upstream) == config.ChannelStatusDeleted {
-				continue
-			}
-			recentActivity = append(recentActivity, metricsManager.GetRecentActivityMultiURL(i, upstream.GetAllBaseURLs(), upstream.APIKeys))
+			recentActivity = append(recentActivity, metricsManager.GetRecentActivityMultiURL(i, baseURLs, upstream.APIKeys))
 		}
 
 		dashboard := gin.H{
 			"channels":       channels,
 			"loadBalance":    loadBalance,
 			"metrics":        metricsResult,
-			"stats":          stats,
+			"stats":          schedulerStats(sch, kind),
 			"recentActivity": recentActivity,
 		}
 		if config.IsConversationChannelKind(string(kind)) {

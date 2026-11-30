@@ -91,12 +91,13 @@ type Row struct {
 
 // Summarize 只接受当前配置仍存在的候选；换 Key、URL 或协议后不会继承旧故障。
 func Summarize(channelID, name, model string, candidates []Candidate, aggregates []Aggregate, now time.Time) Row {
-	row := Row{ChannelID: channelID, ChannelName: name, Model: model, State: "unknown", Candidates: append([]Candidate{}, candidates...), Buckets: make([]Bucket, 24)}
-	start := now.UnixMilli()/BucketMillis*BucketMillis - 23*BucketMillis
+	row := Row{ChannelID: channelID, ChannelName: name, Model: model, Candidates: append([]Candidate{}, candidates...), Buckets: make([]Bucket, 24)}
+	nowMillis, recentFrom := now.UnixMilli(), now.Add(-time.Hour).UnixMilli()
+	start := nowMillis/BucketMillis*BucketMillis - 23*BucketMillis
+	indices := make(map[string]int, len(candidates))
 	for i := range row.Buckets {
 		row.Buckets[i].From = start + int64(i)*BucketMillis
 	}
-	indices := make(map[string]int, len(candidates))
 	for i, candidate := range candidates {
 		indices[candidate.ID] = i
 	}
@@ -105,20 +106,7 @@ func Summarize(channelID, name, model string, candidates []Candidate, aggregates
 		if !ok || a.ChannelID != channelID || a.Model != model {
 			continue
 		}
-		candidate := &row.Candidates[i]
-		candidate.Counts.add(a.Outcome, a.Count)
-		candidate.Recent.add(a.Outcome, a.Recent)
-		candidate.LastSeen = max(candidate.LastSeen, a.LastSeen)
-		if a.Outcome != Ignored && (a.LastSeen > candidate.lastEffective || a.LastSeen == candidate.lastEffective && a.LastSequence > candidate.lastSequence) {
-			candidate.lastEffective = a.LastSeen
-			candidate.lastSequence = a.LastSequence
-			candidate.LastOutcome = a.Outcome
-			candidate.LastReason = a.Reason
-			candidate.modelCooldown = 0
-			if a.Outcome == RateLimited && a.Reason == ModelCapacity {
-				candidate.modelCooldown = a.CooldownUntil
-			}
-		}
+		row.Candidates[i].addAggregate(a)
 		row.Counts.add(a.Outcome, a.Count)
 		row.Recent.add(a.Outcome, a.Recent)
 		row.LastSeen = max(row.LastSeen, a.LastSeen)
@@ -131,24 +119,7 @@ func Summarize(channelID, name, model string, candidates []Candidate, aggregates
 	degraded := false
 	for i := range row.Candidates {
 		c := &row.Candidates[i]
-		c.State = "unknown"
-		// 输入携带当前共享冷却；模型成功只能清除模型冷却，不能改写共享准入状态。
-		c.CooldownUntil = max(c.CooldownUntil, c.modelCooldown)
-		if c.CooldownUntil <= now.UnixMilli() {
-			c.CooldownUntil = 0
-		}
-		if c.CooldownUntil > 0 {
-			c.State = "cooling"
-		} else if c.lastEffective >= now.Add(-time.Hour).UnixMilli() {
-			switch c.LastOutcome {
-			case Unsupported:
-				c.State = "unsupported"
-			case Credential, Failure:
-				c.State = "degraded"
-			default:
-				c.State = rateState(c.Recent)
-			}
-		}
+		c.refreshState(nowMillis, recentFrom)
 		allUnsupported = allUnsupported && c.State == "unsupported"
 		allCooling = allCooling && c.State == "cooling"
 		degraded = degraded || c.State == "degraded" || c.State == "unsupported" || c.State == "cooling"
@@ -167,11 +138,49 @@ func Summarize(channelID, name, model string, candidates []Candidate, aggregates
 	return row
 }
 
+func (c *Candidate) addAggregate(a Aggregate) {
+	c.Counts.add(a.Outcome, a.Count)
+	c.Recent.add(a.Outcome, a.Recent)
+	c.LastSeen = max(c.LastSeen, a.LastSeen)
+
+	newer := a.LastSeen > c.lastEffective || (a.LastSeen == c.lastEffective && a.LastSequence > c.lastSequence)
+	if a.Outcome == Ignored || !newer {
+		return
+	}
+	c.lastEffective, c.lastSequence = a.LastSeen, a.LastSequence
+	c.LastOutcome, c.LastReason = a.Outcome, a.Reason
+	c.modelCooldown = 0
+	if a.Outcome == RateLimited && a.Reason == ModelCapacity {
+		c.modelCooldown = a.CooldownUntil
+	}
+}
+
+func (c *Candidate) refreshState(nowMillis, recentFrom int64) {
+	// 模型成功只能清除模型冷却，不能改写共享准入状态。
+	c.CooldownUntil = max(c.CooldownUntil, c.modelCooldown)
+	if c.CooldownUntil <= nowMillis {
+		c.CooldownUntil = 0
+	}
+	switch {
+	case c.CooldownUntil > 0:
+		c.State = "cooling"
+	case c.lastEffective < recentFrom:
+		c.State = "unknown"
+	case c.LastOutcome == Unsupported:
+		c.State = "unsupported"
+	case c.LastOutcome == Credential || c.LastOutcome == Failure:
+		c.State = "degraded"
+	default:
+		c.State = rateState(c.Recent)
+	}
+}
+
 func rateState(counts Counts) string {
-	if counts.Eligible() < MinSamples {
+	eligible := counts.Eligible()
+	if eligible < MinSamples {
 		return "unknown"
 	}
-	if float64(counts.Success)/float64(counts.Eligible()) >= 0.95 {
+	if float64(counts.Success)/float64(eligible) >= 0.95 {
 		return "healthy"
 	}
 	return "degraded"

@@ -27,6 +27,34 @@ type responsesResetBody struct {
 	err error
 }
 
+func TestResponsesSessionCollectorReusesReaderAcrossEvents(t *testing.T) {
+	collector := newResponsesStreamSessionCollector()
+	collector.consumeEvent("event: response.output_text.delta\ndata: {\ndata: \"type\":\"response.output_text.delta\",\"output_index\":0,\"delta\":\"甲\"}\n\n")
+	require.NoError(t, collector.Err())
+	collector.consumeEvent("data: {\"type\":\"response.output_text.delta\",\"output_index\":0,\"delta\":\"乙\"}")
+	require.NoError(t, collector.Err())
+	collector.consumeEvent("data: {\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"message\",\"status\":\"completed\"}}\n\n")
+	require.NoError(t, collector.Err())
+	items := collector.Items()
+	require.NoError(t, collector.Err())
+	require.Len(t, items, 1)
+	require.Equal(t, "甲乙", items[0].Content.([]interface{})[0].(map[string]interface{})["text"])
+}
+
+func BenchmarkResponsesSessionCollectorDeltas(b *testing.B) {
+	const event = "data: {\"type\":\"response.output_text.delta\",\"output_index\":0,\"delta\":\"上下文 example\"}\n\n"
+	b.ReportAllocs()
+	for b.Loop() {
+		collector := newResponsesStreamSessionCollector()
+		for range 2000 {
+			collector.consumeEvent(event)
+		}
+		if err := collector.Err(); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
 func (b *responsesResetBody) Read(p []byte) (int, error) {
 	n, err := b.Reader.Read(p)
 	if err == io.EOF {

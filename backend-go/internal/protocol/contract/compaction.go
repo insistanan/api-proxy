@@ -15,9 +15,18 @@ func (r CompactionRequest) Native() bool {
 	return r.Kind == "native" || r.Kind == "automatic" || r.Kind == "history"
 }
 
+// compactionJSONView 仅供同步识别过程借用入参中的字段，不复制长正文。
+// 只能配合 json.Unmarshal 使用；视图不得逃逸到请求状态或交给会复用缓冲的 Decoder。
+type compactionJSONView []byte
+
+func (v *compactionJSONView) UnmarshalJSON(data []byte) error {
+	*v = data
+	return nil
+}
+
 // DetectCompaction 只检查协议位置；工具数据和用户文本中的同名字段不是控制信号。
 func DetectCompaction(protocol, path string, body []byte) (CompactionRequest, error) {
-	var root map[string]json.RawMessage
+	var root map[string]compactionJSONView
 	if err := json.Unmarshal(body, &root); err != nil {
 		return CompactionRequest{}, err
 	}
@@ -34,16 +43,16 @@ func DetectCompaction(protocol, path string, body []byte) (CompactionRequest, er
 	if r.Kind == "" && hasCompactionPolicy(root["context_management"]) {
 		r.Kind, r.Evidence = "automatic", "context_management"
 	}
-	var items []map[string]json.RawMessage
+	var items []map[string]compactionJSONView
 	if protocol == "responses" {
 		_ = json.Unmarshal(root["input"], &items)
 	} else {
 		var messages []struct {
-			Content json.RawMessage `json:"content"`
+			Content compactionJSONView `json:"content"`
 		}
 		_ = json.Unmarshal(root["messages"], &messages)
 		for _, message := range messages {
-			var blocks []map[string]json.RawMessage
+			var blocks []map[string]compactionJSONView
 			if json.Unmarshal(message.Content, &blocks) == nil {
 				items = append(items, blocks...)
 			}
@@ -62,7 +71,7 @@ func DetectCompaction(protocol, path string, body []byte) (CompactionRequest, er
 	return r, nil
 }
 
-func hasCompactionPolicy(raw json.RawMessage) bool {
+func hasCompactionPolicy(raw []byte) bool {
 	var policies []struct {
 		Type string `json:"type"`
 	}

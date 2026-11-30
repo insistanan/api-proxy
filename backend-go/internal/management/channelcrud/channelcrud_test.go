@@ -6,11 +6,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/require"
 	"insistanan/api-proxy/internal/dialogue/session"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/orchestration/circuit"
@@ -42,6 +44,58 @@ func (s *stubChannelConfig) SetChannelStatusFor(kind string, index int, status s
 
 func (s *stubChannelConfig) SetChannelPromotionFor(kind string, index int, duration time.Duration, count int, expectedID ...string) error {
 	return s.promote(kind, index, duration, count)
+}
+
+func TestChannelKeyEdits_CheckIdentityAndPreserveOrder(t *testing.T) {
+	cm, err := config.NewConfigManager(filepath.Join(t.TempDir(), "config.json"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, cm.Close()) })
+	initial := []string{"key-a", "key-b", "key-c"}
+	channel, err := cm.AddChannel("messages", config.UpstreamConfig{
+		Name: "渠道", BaseURL: "https://example.com", ServiceType: "openai", APIKeys: initial,
+	})
+	require.NoError(t, err)
+	h := New(cm, nil, scheduler.ChannelKindMessages)
+
+	write := func(handler gin.HandlerFunc, expectedID, key string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Params = gin.Params{{Key: "id", Value: strconv.Itoa(channel.Index)}}
+		c.Request = httptest.NewRequest(http.MethodPost, "/keys", strings.NewReader(`{"apiKey":"`+key+`"}`))
+		c.Request.Header.Set("Content-Type", "application/json")
+		c.Request.Header.Set("X-Channel-ID", expectedID)
+		handler(c)
+		return w
+	}
+	current := func() config.UpstreamConfig {
+		channels, _, err := cm.GetChannelConfig("messages")
+		require.NoError(t, err)
+		return channels[channel.Index]
+	}
+
+	previous := initial
+	for _, tc := range []struct {
+		handler gin.HandlerFunc
+		key     string
+		keys    []string
+		body    string
+	}{
+		{h.AddApiKey, "key-d", []string{"key-a", "key-b", "key-c", "key-d"}, `{"message":"API密钥已添加","success":true}`},
+		{h.MoveApiKeyToTop, "key-c", []string{"key-c", "key-a", "key-b", "key-d"}, `{"message":"API密钥已移到顶部"}`},
+		{h.MoveApiKeyToBottom, "key-a", []string{"key-c", "key-b", "key-d", "key-a"}, `{"message":"API密钥已移到底部"}`},
+		{h.DeleteApiKey, "key-d", []string{"key-c", "key-b", "key-a"}, `{"message":"API密钥已删除"}`},
+	} {
+		conflict := write(tc.handler, "stale-channel", tc.key)
+		require.Equal(t, http.StatusConflict, conflict.Code)
+		require.Equal(t, previous, current().APIKeys)
+
+		response := write(tc.handler, channel.ID, tc.key)
+		require.Equal(t, http.StatusOK, response.Code)
+		require.JSONEq(t, tc.body, response.Body.String())
+		require.Equal(t, tc.keys, current().APIKeys)
+		previous = tc.keys
+	}
+	require.Equal(t, []string{"key-d"}, current().HistoricalAPIKeys)
 }
 
 func TestPromotionInputValidationBeforeWrite(t *testing.T) {

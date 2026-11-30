@@ -34,6 +34,57 @@ func TestCacheBudgetPreservesActiveHistoryAndRestoresEvictedHistory(t *testing.T
 	require.Zero(t, manager.loadedBytes)
 }
 
+func TestCacheBudget_TracksFullHistoryAcrossHitsCommitsAndReloads(t *testing.T) {
+	manager, _, _, conversationID := newTurnFixture(t)
+	ctx := context.Background()
+	first, err := manager.BeginTurn(ctx, "", conversationID)
+	require.NoError(t, err)
+	t.Cleanup(first.Close)
+	require.NoError(t, first.Commit(ctx, []types.ResponsesItem{{Type: "message", Content: "first"}}, 0, false, "r1", "owner", false))
+	id := first.Snapshot.ID
+	initialBytes := manager.loadedBytes
+	require.Equal(t, sessionCacheBytes(manager.sessions[id]), initialBytes)
+	first.Close()
+
+	for _, previous := range []string{"r1", "", "r1"} {
+		history, err := manager.GetOrCreateSessionForConversation(ctx, previous, conversationID)
+		require.NoError(t, err)
+		require.Len(t, history.Messages, 1)
+		require.Equal(t, initialBytes, manager.loadedBytes)
+		require.Equal(t, initialBytes, manager.sessionBytes[id])
+	}
+
+	second, err := manager.BeginTurn(ctx, "r1", conversationID)
+	require.NoError(t, err)
+	t.Cleanup(second.Close)
+	require.NoError(t, second.Commit(ctx, []types.ResponsesItem{{Type: "message", Content: strings.Repeat("next", 1024)}}, 0, false, "r2", "owner", false))
+	fullBytes := sessionCacheBytes(manager.sessions[id])
+	require.Greater(t, fullBytes, initialBytes)
+	require.Equal(t, fullBytes, manager.loadedBytes)
+	second.Close()
+
+	// 旧 response ID 只恢复前缀，缓存仍应按完整历史记账。
+	history, err := manager.GetOrCreateSessionForConversation(ctx, "r1", conversationID)
+	require.NoError(t, err)
+	require.Len(t, history.Messages, 1)
+	require.Equal(t, fullBytes, manager.loadedBytes)
+
+	manager.mu.Lock()
+	manager.maxLoadedBytes = 1
+	manager.pruneCacheLocked("")
+	manager.mu.Unlock()
+	require.Empty(t, manager.sessions)
+	require.Zero(t, manager.loadedBytes)
+	restored, err := manager.BeginTurn(ctx, "r1", conversationID)
+	require.NoError(t, err)
+	t.Cleanup(restored.Close)
+	require.Len(t, restored.Snapshot.Messages, 1)
+	require.Equal(t, fullBytes, manager.loadedBytes)
+	require.Equal(t, fullBytes, manager.sessionBytes[id])
+	restored.Close()
+	require.Zero(t, manager.loadedBytes)
+}
+
 func TestHistoryCloneOwnsNestedAndOpaqueFields(t *testing.T) {
 	input := []types.ResponsesItem{{Type: "message", Content: []any{map[string]any{"text": "original"}}, ToolUse: &types.ToolUse{Input: map[string]any{"key": []any{"original"}}}, Extra: map[string]json.RawMessage{"opaque": json.RawMessage(`{"value":1}`)}}}
 	cloned, err := cloneResponsesItems(input)

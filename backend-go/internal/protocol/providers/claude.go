@@ -55,11 +55,10 @@ func redirectModelInBody(bodyBytes []byte, upstream *config.UpstreamConfig) []by
 // ConvertToProviderRequest 转换为 Claude 请求（实现真正的透传）。
 // 解析入站请求后交给 BuildRequest。
 func (p *ClaudeProvider) ConvertToProviderRequest(c *gin.Context, upstream *config.UpstreamConfig, apiKey string) (*http.Request, []byte, error) {
-	bodyBytes, err := io.ReadAll(c.Request.Body)
+	bodyBytes, err := upstreamreq.ReadBufferedBody(c.Request)
 	if err != nil {
 		return nil, nil, err
 	}
-	c.Request.Body = io.NopCloser(bytes.NewReader(bodyBytes)) // 恢复body
 
 	outcome, err := p.BuildRequest(RequestInput{
 		Ctx:                c.Request.Context(),

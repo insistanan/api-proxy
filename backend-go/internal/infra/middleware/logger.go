@@ -20,6 +20,18 @@ var defaultSkipPrefixes = []string{
 	"/api/gemini/global/stats",
 }
 
+// ReleaseRequestData 必须放在最外层，等其他中间件收尾后再释放请求数据。
+// Gin 入池时不会清空 Request 和 Keys，不能让空闲 Context 继续持有正文和会话快照。
+func ReleaseRequestData() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		defer func() {
+			c.Request = nil
+			c.Keys = nil
+		}()
+		c.Next()
+	}
+}
+
 // FilteredLogger 根据 QuietPollingLogs 选择访问日志的输出方式。
 // 开启时，指定前缀的 GET 请求、健康检查和 OPTIONS 预检不输出访问日志，
 // 其余请求记录开始、结束、状态码和耗时；日志只记录路由模板，避免路径参数泄露凭据。

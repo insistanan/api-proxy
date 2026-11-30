@@ -2,9 +2,60 @@ package visionmedia
 
 import (
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
+	"strings"
 	"testing"
 )
+
+func TestBase64Fingerprint_EncodingAndValidation(t *testing.T) {
+	for _, tc := range []struct {
+		name, input, payload string
+		valid                bool
+	}{
+		{"标准填充", "aGVsbG8=", "hello", true},
+		{"无填充", "aGVsbG8", "hello", true},
+		{"完整四字节组", "QUFB", "AAA", true},
+		{"空白", "\u3000 aG\tVs\r\nbG8= \u3000", "hello", true},
+		{"非严格填充位", "Zh==", "f", true},
+		{"空载荷", " \r\n\t", "", false},
+		{"非法字符", "aGVsbG8!", "", false},
+		{"截断分组", "A", "", false},
+		{"多余填充", "QQ===", "", false},
+		{"填充后追加数据", "QQ==QQ==", "", false},
+		{"分块边界后追加数据", strings.Repeat("QUFB", 255) + "QQ==QUFB", "", false},
+		{"载荷内部不支持的空白", "aGVs\vbG8=", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			want := ""
+			if tc.valid {
+				sum := sha256.Sum256([]byte(tc.payload))
+				want = "sha256:" + hex.EncodeToString(sum[:])
+			}
+			if got := base64Fingerprint(tc.input); got != want {
+				t.Fatalf("fingerprint = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+func TestBase64Fingerprint_ChunkBoundaries(t *testing.T) {
+	for _, size := range []int{767, 768, 769, 3071, 3072, 3073, 65537} {
+		payload := strings.Repeat("x", size)
+		sum := sha256.Sum256([]byte(payload))
+		want := "sha256:" + hex.EncodeToString(sum[:])
+		for _, encoding := range []*base64.Encoding{base64.StdEncoding, base64.RawStdEncoding} {
+			input := encoding.EncodeToString([]byte(payload))
+			if got := base64Fingerprint(input); got != want {
+				t.Fatalf("size=%d fingerprint = %q, want %q", size, got, want)
+			}
+			if got := base64Fingerprint(input + "!"); got != "" {
+				t.Fatalf("size=%d 不应接受末尾损坏的载荷: %q", size, got)
+			}
+		}
+	}
+}
 
 func TestExtractImageFingerprints(t *testing.T) {
 	body := []byte(`{
@@ -26,6 +77,57 @@ func TestExtractImageFingerprints(t *testing.T) {
 	}
 	if fingerprints[0] != wantImage || fingerprints[1] != wantURL {
 		t.Fatalf("fingerprints = %#v, want [%q %q]", fingerprints, wantImage, wantURL)
+	}
+}
+
+func TestImageFingerprinter_PreservesIdentityAcrossProtocolsAndChanges(t *testing.T) {
+	var fingerprints ImageFingerprinter
+	blocks := []any{
+		map[string]any{"type": "image", "source": map[string]any{"type": "base64", "data": "aGVsbG8="}},
+		map[string]any{"type": "input_image", "image_url": "data:image/png;base64,aGVsbG8="},
+		map[string]any{"inlineData": map[string]any{"mimeType": "image/png", "data": "aGVsbG8="}},
+	}
+	before, err := json.Marshal(blocks)
+	if err != nil {
+		t.Fatal(err)
+	}
+	helloSum := sha256.Sum256([]byte("hello"))
+	want := "sha256:" + hex.EncodeToString(helloSum[:])
+	for _, block := range blocks {
+		if got := fingerprints.ForBlock(block.(map[string]any)); got != want {
+			t.Fatalf("跨协议指纹 = %q, want %q", got, want)
+		}
+	}
+	got := fingerprints.FromValue(blocks)
+	if len(got) != 1 || got[0] != want {
+		t.Fatalf("同一图片未正确去重: %v", got)
+	}
+	after, err := json.Marshal(blocks)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(before) != string(after) {
+		t.Fatal("计算指纹不能改写图片内容")
+	}
+	// 相同字符串分别作为 URL 和内嵌载荷时，指纹域不能串用。
+	urlSum := sha256.Sum256([]byte("aGVsbG8="))
+	urlBlock := map[string]any{"type": "input_image", "image_url": "aGVsbG8="}
+	if got := fingerprints.ForBlock(urlBlock); got != "url-sha256:"+hex.EncodeToString(urlSum[:]) {
+		t.Fatalf("URL 错误复用了内嵌图片指纹: %q", got)
+	}
+
+	gemini := blocks[2].(map[string]any)
+	inline := gemini["inlineData"].(map[string]any)
+	inline["data"] = "d29ybGQ="
+	worldSum := sha256.Sum256([]byte("world"))
+	if got := fingerprints.ForBlock(gemini); got != "sha256:"+hex.EncodeToString(worldSum[:]) {
+		t.Fatalf("块内容修改后复用了旧指纹: %q", got)
+	}
+	inline["data"] = "invalid!"
+	for range 2 {
+		if got := fingerprints.ForBlock(gemini); got != "" {
+			t.Fatalf("无效图片不应产生指纹: %q", got)
+		}
 	}
 }
 

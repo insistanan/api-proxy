@@ -340,6 +340,7 @@ func applyConfigDefaultsTo(candidate *Config, rawJSON []byte) (bool, error) {
 	var fields struct {
 		FuzzyModeEnabled  json.RawMessage              `json:"fuzzyModeEnabled"`
 		ResponsesUpstream []map[string]json.RawMessage `json:"responsesUpstream"`
+		GeminiUpstream    []map[string]json.RawMessage `json:"geminiUpstream"`
 		Settings          struct {
 			ContentSafety json.RawMessage            `json:"contentSafety"`
 			Network       map[string]json.RawMessage `json:"network"`
@@ -352,23 +353,31 @@ func applyConfigDefaultsTo(candidate *Config, rawJSON []byte) (bool, error) {
 		candidate.FuzzyModeEnabled = true
 		needSave = true
 	}
-	for index := range candidate.ResponsesUpstream {
-		if index >= len(fields.ResponsesUpstream) {
-			break
-		}
-		// 墓碑只落盘四个身份字段，图片能力字段必然缺失；跳过才能避免每次启动
-		// 都判定为待迁移、写回、再被墓碑序列化剥离的循环。
-		if GetChannelStatus(&candidate.ResponsesUpstream[index]) == ChannelStatusDeleted {
-			continue
-		}
-		_, capabilityConfigured := fields.ResponsesUpstream[index]["visionCapable"]
-		_, layerConfigured := fields.ResponsesUpstream[index]["visionLayerEnabled"]
-		if !capabilityConfigured && !layerConfigured {
-			candidate.ResponsesUpstream[index].VisionCapable = true
-			candidate.ResponsesUpstream[index].VisionLayerEnabled = false
-			candidate.ResponsesUpstream[index].VisionLayerChannelID = ""
-			candidate.ResponsesUpstream[index].VisionLayerModel = ""
-			needSave = true
+	for _, group := range []struct {
+		upstreams []UpstreamConfig
+		fields    []map[string]json.RawMessage
+	}{
+		{candidate.ResponsesUpstream, fields.ResponsesUpstream},
+		{candidate.GeminiUpstream, fields.GeminiUpstream},
+	} {
+		for index := range group.upstreams {
+			if index >= len(group.fields) {
+				break
+			}
+			upstream := &group.upstreams[index]
+			// 墓碑只保存身份字段，不能为其补入每次序列化都会丢弃的能力默认值。
+			if GetChannelStatus(upstream) == ChannelStatusDeleted {
+				continue
+			}
+			_, capabilityConfigured := group.fields[index]["visionCapable"]
+			_, layerConfigured := group.fields[index]["visionLayerEnabled"]
+			if !capabilityConfigured && !layerConfigured {
+				upstream.VisionCapable = true
+				upstream.VisionLayerEnabled = false
+				upstream.VisionLayerChannelID = ""
+				upstream.VisionLayerModel = ""
+				needSave = true
+			}
 		}
 	}
 	if len(fields.Settings.ContentSafety) == 0 {

@@ -86,6 +86,17 @@ describe('官方渠道快捷接入', () => {
     expect(emit).toHaveBeenCalledWith('save', expect.objectContaining({ serviceType: 'gemini', useFullUrl: false }), { isQuickAdd: true })
   })
 
+  it('Gemini 入口快速添加默认支持原生图片理解', async () => {
+    const { editor, emit } = await setup('gemini')
+    editor.applyProviderPreset(preset('google'))
+    editor.quickInput.value += '\nsk-gemini-fixture-1234567890'
+    editor.parseQuickInput()
+    editor.handleQuickSubmit()
+    expect(emit).toHaveBeenCalledWith('save', expect.objectContaining({
+      serviceType: 'gemini', visionCapable: true, visionLayerEnabled: false
+    }), { isQuickAdd: true })
+  })
+
   it('粘贴整段中文配置时按本次输入解析名称、地址和密钥', async () => {
     const { editor } = await setup('messages')
     editor.parseQuickInput('名称：商汤\nURL：https://token.sensenova.cn/v1\n密钥：sk-fixture-0123456789abcdefghij')

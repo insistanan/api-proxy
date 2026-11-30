@@ -2,6 +2,7 @@ package modelapi
 
 import (
 	"fmt"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -20,8 +21,8 @@ type options struct {
 	format string
 }
 
-func queryValue(c *gin.Context, name string) (string, bool, error) {
-	values, exists := c.Request.URL.Query()[name]
+func queryValue(query url.Values, name string) (string, bool, error) {
+	values, exists := query[name]
 	if !exists {
 		return "", false, nil
 	}
@@ -31,8 +32,8 @@ func queryValue(c *gin.Context, name string) (string, bool, error) {
 	return strings.TrimSpace(values[0]), true, nil
 }
 
-func requestKind(c *gin.Context) (string, error) {
-	kind, _, err := queryValue(c, "type")
+func requestKind(c *gin.Context, query url.Values) (string, error) {
+	kind, _, err := queryValue(query, "type")
 	if err != nil {
 		return "", err
 	}
@@ -51,14 +52,14 @@ func requestKind(c *gin.Context) (string, error) {
 	return kind, nil
 }
 
-func requestOptions(c *gin.Context, nativeGemini bool) (options, error) {
+func requestOptions(c *gin.Context, query url.Values, nativeGemini bool) (options, error) {
 	result := options{format: formatOpenAI}
 	if nativeGemini {
 		result.format = formatGemini
 	} else if c.GetHeader("anthropic-version") != "" {
 		result.format = formatAnthropic
 	}
-	format, hasFormat, err := queryValue(c, "format")
+	format, hasFormat, err := queryValue(query, "format")
 	if err != nil {
 		return result, err
 	}
@@ -72,7 +73,7 @@ func requestOptions(c *gin.Context, nativeGemini bool) (options, error) {
 		}
 		result.format = format
 	}
-	result.kind, err = requestKind(c)
+	result.kind, err = requestKind(c, query)
 	if err != nil {
 		return result, err
 	}
@@ -88,8 +89,8 @@ func requestOptions(c *gin.Context, nativeGemini bool) (options, error) {
 	return result, nil
 }
 
-func pageSize(c *gin.Context, name string, defaultSize int) (int, error) {
-	value, exists, err := queryValue(c, name)
+func pageSize(query url.Values, name string, defaultSize int) (int, error) {
+	value, exists, err := queryValue(query, name)
 	if err != nil {
 		return 0, err
 	}

@@ -116,14 +116,24 @@ const requestSummarySelect = `SELECT
 	COALESCE(SUM(CASE WHEN COALESCE(json_extract(payload_json, '$.firstTokenMs'), 0) > 0 THEN 1 ELSE 0 END), 0)
 	FROM request_logs`
 
-func (s *Store) queryRequestStatsSummary(ctx context.Context, filter RequestStatsFilter) (RequestStatsSummary, error) {
-	summary := RequestStatsSummary{Duration: (time.Duration(max(filter.To-filter.From, 0)) * time.Millisecond).String()}
-	where, args := requestLogWhere(requestLogFilter{
+type requestStatsQuery struct {
+	RequestStatsFilter
+	where string
+	args  []any
+}
+
+func (filter RequestStatsFilter) query() requestStatsQuery {
+	where, args := requestLogWhere(RequestLogPageOptions{
 		From: filter.From, To: filter.To, APIType: filter.APIType, Search: filter.Search,
 		Channel: filter.Channel, Model: filter.Model, Status: filter.Status, ErrorType: filter.ErrorType,
 		Upstream: filter.Upstream, KeyMask: filter.KeyMask,
 	})
-	err := s.readDB.QueryRowContext(ctx, requestSummarySelect+where, args...).Scan(
+	return requestStatsQuery{RequestStatsFilter: filter, where: where, args: args}
+}
+
+func (s *Store) queryRequestStatsSummary(ctx context.Context, filter requestStatsQuery) (RequestStatsSummary, error) {
+	summary := RequestStatsSummary{Duration: (time.Duration(max(filter.To-filter.From, 0)) * time.Millisecond).String()}
+	err := s.readDB.QueryRowContext(ctx, requestSummarySelect+filter.where, filter.args...).Scan(
 		&summary.TotalRequests, &summary.TotalCalls, &summary.TotalSuccess, &summary.TotalFailure,
 		&summary.TotalRetried, &summary.TotalInputTokens, &summary.TotalOutputTokens,
 		&summary.TotalCacheCreationTokens, &summary.TotalCacheReadTokens,
@@ -141,30 +151,25 @@ func (s *Store) queryRequestStatsSummary(ctx context.Context, filter RequestStat
 		summary.CacheHitRate = float64(summary.TotalCacheReadTokens) / float64(denominator) * 100
 	}
 	if summary.DurationSamples > 0 {
-		if summary.P50DurationMs, err = queryRequestLogPercentile(ctx, s.readDB, where, args, "durationMs", .50); err != nil {
+		if summary.P50DurationMs, err = queryRequestLogPercentile(ctx, s.readDB, filter.where, filter.args, "durationMs", .50); err != nil {
 			return summary, fmt.Errorf("计算耗时 P50 失败: %w", err)
 		}
-		if summary.P95DurationMs, err = queryRequestLogPercentile(ctx, s.readDB, where, args, "durationMs", .95); err != nil {
+		if summary.P95DurationMs, err = queryRequestLogPercentile(ctx, s.readDB, filter.where, filter.args, "durationMs", .95); err != nil {
 			return summary, fmt.Errorf("计算耗时 P95 失败: %w", err)
 		}
 	}
 	if summary.FirstTokenSamples > 0 {
-		if summary.P50FirstTokenMs, err = queryRequestLogPercentile(ctx, s.readDB, where, args, "firstTokenMs", .50); err != nil {
+		if summary.P50FirstTokenMs, err = queryRequestLogPercentile(ctx, s.readDB, filter.where, filter.args, "firstTokenMs", .50); err != nil {
 			return summary, fmt.Errorf("计算首字 P50 失败: %w", err)
 		}
-		if summary.P95FirstTokenMs, err = queryRequestLogPercentile(ctx, s.readDB, where, args, "firstTokenMs", .95); err != nil {
+		if summary.P95FirstTokenMs, err = queryRequestLogPercentile(ctx, s.readDB, filter.where, filter.args, "firstTokenMs", .95); err != nil {
 			return summary, fmt.Errorf("计算首字 P95 失败: %w", err)
 		}
 	}
 	return summary, nil
 }
 
-func (s *Store) queryRequestStatsPoints(ctx context.Context, filter RequestStatsFilter, interval time.Duration) ([]RequestStatsPoint, error) {
-	where, args := requestLogWhere(requestLogFilter{
-		From: filter.From, To: filter.To, APIType: filter.APIType, Search: filter.Search,
-		Channel: filter.Channel, Model: filter.Model, Status: filter.Status, ErrorType: filter.ErrorType,
-		Upstream: filter.Upstream, KeyMask: filter.KeyMask,
-	})
+func (s *Store) queryRequestStatsPoints(ctx context.Context, filter requestStatsQuery, interval time.Duration) ([]RequestStatsPoint, error) {
 	intervalMs := interval.Milliseconds()
 	bucketExpr := `(((unix_milli - ?) / ?) * ? + ?)`
 	bucketArgs := []any{filter.From, intervalMs, intervalMs, filter.From}
@@ -178,56 +183,36 @@ func (s *Store) queryRequestStatsPoints(ctx context.Context, filter RequestStats
 		COALESCE(SUM(CASE WHEN COALESCE(json_extract(payload_json, '$.retried'), 0) = 1 THEN 1 ELSE 0 END), 0),
 		COALESCE(AVG(CASE WHEN COALESCE(json_extract(payload_json, '$.durationMs'), 0) > 0 THEN json_extract(payload_json, '$.durationMs') END), 0),
 		COALESCE(AVG(CASE WHEN COALESCE(json_extract(payload_json, '$.firstTokenMs'), 0) > 0 THEN json_extract(payload_json, '$.firstTokenMs') END), 0)
-		FROM request_logs` + where + ` GROUP BY bucket ORDER BY bucket`
-	queryArgs := append(bucketArgs, args...)
+		FROM request_logs` + filter.where + ` GROUP BY bucket ORDER BY bucket`
+	queryArgs := append(bucketArgs, filter.args...)
 	rows, err := s.readDB.QueryContext(ctx, query, queryArgs...)
 	if err != nil {
 		return nil, fmt.Errorf("查询请求趋势失败: %w", err)
 	}
 	defer rows.Close()
-	type aggregate struct {
-		requests, success, input, output, creation, read, retried int64
-		duration, firstToken                                      float64
-	}
-	aggregates := make(map[int64]aggregate)
+	points := make([]RequestStatsPoint, (filter.To-filter.From)/intervalMs+1)
 	for rows.Next() {
 		var bucket int64
-		var item aggregate
-		if err := rows.Scan(&bucket, &item.requests, &item.success, &item.input, &item.output, &item.creation, &item.read, &item.retried, &item.duration, &item.firstToken); err != nil {
+		var point RequestStatsPoint
+		if err := rows.Scan(&bucket, &point.RequestCount, &point.SuccessCount, &point.InputTokens, &point.OutputTokens,
+			&point.CacheCreationTokens, &point.CacheReadTokens, &point.RetriedCount, &point.AvgDurationMs, &point.AvgFirstTokenMs); err != nil {
 			return nil, err
 		}
-		aggregates[bucket] = item
+		point.FailureCount = point.RequestCount - point.SuccessCount
+		point.SuccessRate = float64(point.SuccessCount) / float64(point.RequestCount) * 100
+		points[(bucket-filter.From)/intervalMs] = point
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	points := make([]RequestStatsPoint, 0, max(1, int((filter.To-filter.From)/intervalMs)+1))
-	for start := filter.From; start <= filter.To; start += intervalMs {
-		item := aggregates[start]
-		point := RequestStatsPoint{
-			Timestamp: time.UnixMilli(start), RequestCount: item.requests, SuccessCount: item.success,
-			FailureCount: item.requests - item.success, InputTokens: item.input, OutputTokens: item.output,
-			CacheCreationTokens: item.creation, CacheReadTokens: item.read, RetriedCount: item.retried,
-			AvgDurationMs: item.duration, AvgFirstTokenMs: item.firstToken,
-		}
-		if point.RequestCount > 0 {
-			point.SuccessRate = float64(point.SuccessCount) / float64(point.RequestCount) * 100
-		}
-		points = append(points, point)
-		if intervalMs <= 0 {
-			break
-		}
+	for i := range points {
+		points[i].Timestamp = time.UnixMilli(filter.From + int64(i)*intervalMs)
 	}
 	return points, nil
 }
 
-func (s *Store) queryRequestStatsDimensions(ctx context.Context, filter RequestStatsFilter, expression, extraWhere string) ([]RequestStatsDimension, error) {
-	where, args := requestLogWhere(requestLogFilter{
-		From: filter.From, To: filter.To, APIType: filter.APIType, Search: filter.Search,
-		Channel: filter.Channel, Model: filter.Model, Status: filter.Status, ErrorType: filter.ErrorType,
-		Upstream: filter.Upstream, KeyMask: filter.KeyMask,
-	})
-	where += extraWhere
+func (s *Store) queryRequestStatsDimensions(ctx context.Context, filter requestStatsQuery, expression, extraWhere string) ([]RequestStatsDimension, error) {
+	where := filter.where + extraWhere
 	orderBy := "COUNT(*) DESC"
 	switch filter.DimensionSort {
 	case "failures":
@@ -246,7 +231,7 @@ func (s *Store) queryRequestStatsDimensions(ctx context.Context, filter RequestS
 		COALESCE(SUM(COALESCE(CAST(json_extract(payload_json, '$.outputTokens') AS INTEGER), 0)), 0) AS output_tokens,
 		COALESCE(AVG(CASE WHEN COALESCE(json_extract(payload_json, '$.durationMs'), 0) > 0 THEN json_extract(payload_json, '$.durationMs') END), 0) AS avg_duration
 		FROM request_logs` + where + ` GROUP BY name ORDER BY ` + orderBy + `, name LIMIT 20`
-	rows, err := s.readDB.QueryContext(ctx, query, args...)
+	rows, err := s.readDB.QueryContext(ctx, query, filter.args...)
 	if err != nil {
 		return nil, fmt.Errorf("查询统计维度失败: %w", err)
 	}
@@ -269,11 +254,12 @@ func (s *Store) queryRequestStatsDimensions(ctx context.Context, filter RequestS
 
 func (s *Store) queryRequestStatsFacets(ctx context.Context, filter RequestStatsFilter) (RequestStatsFacets, error) {
 	facets := RequestStatsFacets{Channels: []string{}, Models: []string{}}
+	// 候选项只受时间和协议限制，当前选中的渠道或模型不能把其他选项隐藏。
+	where, args := requestLogWhere(RequestLogPageOptions{From: filter.From, To: filter.To, APIType: filter.APIType})
 	for _, item := range []struct {
 		expression string
 		target     *[]string
 	}{{requestChannelExpr, &facets.Channels}, {requestModelExpr, &facets.Models}} {
-		where, args := requestLogWhere(requestLogFilter{From: filter.From, To: filter.To, APIType: filter.APIType})
 		rows, err := s.readDB.QueryContext(ctx, `SELECT DISTINCT `+item.expression+` AS name FROM request_logs`+where+` ORDER BY name LIMIT 200`, args...)
 		if err != nil {
 			return facets, fmt.Errorf("读取统计筛选项失败: %w", err)
@@ -313,11 +299,12 @@ func (s *Store) QueryRequestStats(ctx context.Context, filter RequestStatsFilter
 		return result, fmt.Errorf("统计数据点超过 200 个，请增大聚合粒度")
 	}
 	result.RetentionDays = s.storagePolicy().CallDays
+	query := filter.query()
 	var err error
-	if result.Summary, err = s.queryRequestStatsSummary(ctx, filter); err != nil {
+	if result.Summary, err = s.queryRequestStatsSummary(ctx, query); err != nil {
 		return result, err
 	}
-	if result.DataPoints, err = s.queryRequestStatsPoints(ctx, filter, interval); err != nil {
+	if result.DataPoints, err = s.queryRequestStatsPoints(ctx, query, interval); err != nil {
 		return result, err
 	}
 	for _, dimension := range []struct {
@@ -333,7 +320,7 @@ func (s *Store) QueryRequestStats(ctx context.Context, filter RequestStatsFilter
 		{&result.Upstreams, requestUpstreamExpr, ""},
 		{&result.Keys, requestKeyMaskExpr, ""},
 	} {
-		if *dimension.items, err = s.queryRequestStatsDimensions(ctx, filter, dimension.expression, dimension.predicate); err != nil {
+		if *dimension.items, err = s.queryRequestStatsDimensions(ctx, query, dimension.expression, dimension.predicate); err != nil {
 			return result, err
 		}
 	}
@@ -341,7 +328,7 @@ func (s *Store) QueryRequestStats(ctx context.Context, filter RequestStatsFilter
 		return result, err
 	}
 	if previous != nil {
-		value, err := s.queryRequestStatsSummary(ctx, *previous)
+		value, err := s.queryRequestStatsSummary(ctx, previous.query())
 		if err != nil {
 			return result, err
 		}

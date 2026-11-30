@@ -48,7 +48,8 @@ func RedactionScope(identity conversation.Identity, accessKey string) string {
 func ResolveConversationIdentity(c *gin.Context, bodyBytes []byte) conversation.Identity {
 	var root map[string]interface{}
 	_ = json.Unmarshal(bodyBytes, &root)
-	return resolveConversationIdentity(c, bodyBytes, root)
+	var images visionmedia.ImageFingerprinter
+	return resolveConversationIdentity(c, bodyBytes, root, &images)
 }
 
 // 会话身份、历史指纹和图片指纹共享一次解码；只用于当前观测阶段，不缓存可变请求正文。
@@ -57,10 +58,11 @@ func parseConversationObservation(c *gin.Context, kind string, body []byte) (con
 	if err := json.Unmarshal(body, &root); err != nil {
 		return conversation.Identity{}, conversation.Transcript{}, nil, err
 	}
-	return resolveConversationIdentity(c, body, root), buildConversationTranscript(kind, root), visionmedia.ExtractImageFingerprintsFromValue(root), nil
+	var images visionmedia.ImageFingerprinter
+	return resolveConversationIdentity(c, body, root, &images), buildConversationTranscript(kind, root, &images), images.FromValue(root), nil
 }
 
-func resolveConversationIdentity(c *gin.Context, bodyBytes []byte, root map[string]any) conversation.Identity {
+func resolveConversationIdentity(c *gin.Context, bodyBytes []byte, root map[string]any, images *visionmedia.ImageFingerprinter) conversation.Identity {
 	identity := conversation.Identity{ClientFamily: detectConversationClient(c, bodyBytes)}
 	metadata, _ := root["metadata"].(map[string]interface{})
 
@@ -185,7 +187,7 @@ func resolveConversationIdentity(c *gin.Context, bodyBytes []byte, root map[stri
 	identity.ScopeID = firstConversationValue(identity.ScopeID,
 		firstMapString(root, "prompt_cache_key", "promptCacheKey", "user"),
 		firstMapString(metadata, "scope_id", "scopeId"))
-	identity.LaneHash = buildConversationLaneHash(root)
+	identity.LaneHash = buildConversationLaneHash(root, images)
 	return identity
 }
 
@@ -196,15 +198,16 @@ func BuildConversationTranscript(apiKind string, bodyBytes []byte) conversation.
 	if json.Unmarshal(bodyBytes, &root) != nil {
 		return conversation.Transcript{}
 	}
-	return buildConversationTranscript(apiKind, root)
+	var images visionmedia.ImageFingerprinter
+	return buildConversationTranscript(apiKind, root, &images)
 }
 
-func buildConversationTranscript(apiKind string, root map[string]any) conversation.Transcript {
+func buildConversationTranscript(apiKind string, root map[string]any, images *visionmedia.ImageFingerprinter) conversation.Transcript {
 	items := conversationItems(strings.ToLower(strings.TrimSpace(apiKind)), root)
 	prefixes := make([]string, 0, len(items))
 	state := []byte("conversation-transcript-v1")
 	for _, item := range items {
-		normalized := normalizeConversationItem(item)
+		normalized := normalizeConversationItem(item, images)
 		if normalized == nil || !hasConversationSemanticContent(normalized) {
 			continue
 		}
@@ -242,20 +245,20 @@ func conversationItems(apiKind string, root map[string]interface{}) []interface{
 	}
 }
 
-func normalizeConversationItem(value interface{}) interface{} {
+func normalizeConversationItem(value interface{}, images *visionmedia.ImageFingerprinter) interface{} {
 	stripInjected := false
 	if item, ok := value.(map[string]interface{}); ok {
 		role, _ := item["role"].(string)
 		stripInjected = strings.EqualFold(role, "user")
 	}
-	return normalizeConversationValueMode(value, stripInjected)
+	return normalizeConversationValueMode(value, stripInjected, images)
 }
 
-func normalizeConversationLaneValue(value interface{}) interface{} {
-	return normalizeConversationValueMode(value, false)
+func normalizeConversationLaneValue(value interface{}, images *visionmedia.ImageFingerprinter) interface{} {
+	return normalizeConversationValueMode(value, false, images)
 }
 
-func normalizeConversationValueMode(value interface{}, stripInjected bool) interface{} {
+func normalizeConversationValueMode(value interface{}, stripInjected bool, images *visionmedia.ImageFingerprinter) interface{} {
 	switch current := value.(type) {
 	case nil:
 		return nil
@@ -275,7 +278,7 @@ func normalizeConversationValueMode(value interface{}, stripInjected bool) inter
 	case []interface{}:
 		result := make([]interface{}, 0, len(current))
 		for _, item := range current {
-			if normalized := normalizeConversationValueMode(item, stripInjected); normalized != nil {
+			if normalized := normalizeConversationValueMode(item, stripInjected, images); normalized != nil {
 				result = append(result, normalized)
 			}
 		}
@@ -284,7 +287,7 @@ func normalizeConversationValueMode(value interface{}, stripInjected bool) inter
 		if blockType, _ := current["type"].(string); strings.EqualFold(blockType, "thinking") || strings.EqualFold(blockType, "redacted_thinking") {
 			return nil
 		}
-		if fingerprint := visionmedia.ImageFingerprintForBlock(current); fingerprint != "" {
+		if fingerprint := images.ForBlock(current); fingerprint != "" {
 			return map[string]interface{}{"type": "image", "fingerprint": fingerprint}
 		}
 		result := make(map[string]interface{}, len(current))
@@ -293,7 +296,7 @@ func normalizeConversationValueMode(value interface{}, stripInjected bool) inter
 			case "cache_control", "signature", "thought_signature", "reasoning", "reasoning_content":
 				continue
 			}
-			if normalized := normalizeConversationValueMode(item, stripInjected); normalized != nil {
+			if normalized := normalizeConversationValueMode(item, stripInjected, images); normalized != nil {
 				result[key] = normalized
 			}
 		}
@@ -332,11 +335,11 @@ func hasConversationSemanticContent(value interface{}) bool {
 	}
 }
 
-func buildConversationLaneHash(root map[string]interface{}) string {
+func buildConversationLaneHash(root map[string]interface{}, images *visionmedia.ImageFingerprinter) string {
 	lane := make(map[string]interface{})
 	for _, key := range []string{"system", "instructions", "systemInstruction"} {
 		if value, ok := root[key]; ok {
-			lane[key] = normalizeConversationLaneValue(value)
+			lane[key] = normalizeConversationLaneValue(value, images)
 		}
 	}
 	if tools, ok := root["tools"]; ok {

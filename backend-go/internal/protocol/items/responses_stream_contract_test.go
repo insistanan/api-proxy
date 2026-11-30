@@ -101,3 +101,35 @@ func TestResponsesTerminalCannotCompleteAnUnfinishedTool(t *testing.T) {
 		})
 	}
 }
+
+func TestResponsesCollectorSnapshotsDoNotInterruptDeltas(t *testing.T) {
+	c := NewResponsesOutputCollector()
+	feedOutput(t, c,
+		`{"type":"response.output_text.delta","output_index":0,"content_index":0,"delta":"甲"}`,
+		`{"type":"response.function_call_arguments.delta","output_index":1,"delta":"{\"value\":"}`,
+		`{"type":"response.custom_tool_call_input.delta","output_index":2,"delta":"echo "}`)
+	before, err := c.Snapshot()
+	require.NoError(t, err)
+	feedOutput(t, c,
+		`{"type":"response.output_text.delta","output_index":0,"content_index":0,"delta":"乙"}`,
+		`{"type":"response.function_call_arguments.delta","output_index":1,"delta":"1}"}`,
+		`{"type":"response.custom_tool_call_input.delta","output_index":2,"delta":"中文"}`)
+	after, err := c.Snapshot()
+	require.NoError(t, err)
+	require.Equal(t, "甲", before[0].Content.([]interface{})[0].(map[string]interface{})["text"])
+	require.Equal(t, "甲乙", after[0].Content.([]interface{})[0].(map[string]interface{})["text"])
+	require.Equal(t, `{"value":`, before[1].Arguments)
+	require.Equal(t, `{"value":1}`, after[1].Arguments)
+	require.Equal(t, "echo ", before[2].Content)
+	require.Equal(t, "echo 中文", after[2].Content)
+
+	// 权威快照替换已累计的片段，之后仍能从新快照追加。
+	feedOutput(t, c,
+		`{"type":"response.output_text.done","output_index":0,"text":"最终"}`,
+		`{"type":"response.output_text.delta","output_index":0,"delta":"文本"}`,
+		`{"type":"response.function_call_arguments.done","output_index":1,"arguments":"{}"}`)
+	after, err = c.Snapshot()
+	require.NoError(t, err)
+	require.Equal(t, "最终文本", after[0].Content.([]interface{})[0].(map[string]interface{})["text"])
+	require.Equal(t, "{}", after[1].Arguments)
+}

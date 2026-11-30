@@ -179,9 +179,7 @@ func cloneMapStringInterface(in map[string]interface{}) map[string]interface{} {
 
 func cloneInterface(in interface{}) interface{} {
 	switch v := in.(type) {
-	case nil:
-		return nil
-	case json.Number:
+	case nil, string, bool, float64, json.Number:
 		return v
 	case map[string]interface{}:
 		out := make(map[string]interface{}, len(v))

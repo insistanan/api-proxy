@@ -62,3 +62,25 @@ func TestNormalizedEventsRemainSeparate(t *testing.T) {
 	require.Equal(t, "second", parsed.Event().Name)
 	require.False(t, parsed.Scan())
 }
+
+func TestSSEEventReaderResetClearsPreviousInputAndError(t *testing.T) {
+	reader := NewSSEEventReader(context.Background(), iotest.ErrReader(io.ErrUnexpectedEOF))
+	require.False(t, reader.Scan())
+	require.ErrorIs(t, reader.Err(), io.ErrUnexpectedEOF)
+
+	reader.Reset(strings.NewReader("data: first\n\ndata: unread\n\n"))
+	require.NoError(t, reader.Err())
+	require.Empty(t, reader.Event().Raw)
+	require.True(t, reader.Scan())
+	require.Equal(t, "first", reader.Event().Data)
+
+	// 前一输入已预读的事件不能混入下一输入；EOF 之后也允许复用。
+	reader.Reset(strings.NewReader("data: second"))
+	require.True(t, reader.Scan())
+	require.Equal(t, "second", reader.Event().Data)
+	require.False(t, reader.Scan())
+	require.NoError(t, reader.Err())
+	reader.Reset(strings.NewReader("data: third\n\n"))
+	require.True(t, reader.Scan())
+	require.Equal(t, "third", reader.Event().Data)
+}

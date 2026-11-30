@@ -100,16 +100,8 @@ func parseBlockedLogListOptions(c *gin.Context, registry *conversation.Registry)
 		c.JSON(http.StatusBadRequest, gin.H{"error": "拦截类型与类别不能同时筛选"})
 		return sensitive.BlockedLogListOptions{}, false
 	}
-	from, ok := parseBlockedLogTime(c, "from")
+	from, to, ok := parseLogListRange(c)
 	if !ok {
-		return sensitive.BlockedLogListOptions{}, false
-	}
-	to, ok := parseBlockedLogTime(c, "to")
-	if !ok {
-		return sensitive.BlockedLogListOptions{}, false
-	}
-	if !from.IsZero() && !to.IsZero() && from.After(to) {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "开始时间不能晚于结束时间"})
 		return sensitive.BlockedLogListOptions{}, false
 	}
 	options := sensitive.BlockedLogListOptions{
@@ -203,29 +195,11 @@ func ClearBlockedLogs(store *sensitive.BlockedStore) gin.HandlerFunc {
 }
 
 func parseBlockedLogPositiveInt(c *gin.Context, name string, defaultValue, maximum int) (int, bool) {
-	raw := strings.TrimSpace(c.Query(name))
-	if raw == "" {
-		return defaultValue, true
-	}
-	value, err := strconv.Atoi(raw)
-	if err != nil || value < 1 || maximum > 0 && value > maximum {
+	value, ok := positiveLogInt(strings.TrimSpace(c.Query(name)), defaultValue, maximum)
+	if !ok {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "无效的分页参数 " + name})
-		return 0, false
 	}
-	return value, true
-}
-
-func parseBlockedLogTime(c *gin.Context, name string) (time.Time, bool) {
-	raw := strings.TrimSpace(c.Query(name))
-	if raw == "" {
-		return time.Time{}, true
-	}
-	value, err := time.Parse(time.RFC3339Nano, raw)
-	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "无效的时间参数 " + name})
-		return time.Time{}, false
-	}
-	return value, true
+	return value, ok
 }
 
 func parseBlockedLogID(c *gin.Context) (int64, bool) {

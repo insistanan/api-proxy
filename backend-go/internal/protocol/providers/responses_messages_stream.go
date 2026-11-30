@@ -33,7 +33,7 @@ type responsesToClaudeStreamState struct {
 	reasoningBlockOpen  bool
 	reasoningEmittedLen int
 	assistantText       strings.Builder
-	deliveredParts      map[responsesPartKey]string
+	deliveredParts      map[responsesPartKey]*strings.Builder
 	itemIndexes         map[string]int
 	indexItems          map[int]string
 	completedOutput     []types.ResponsesItem
@@ -58,7 +58,7 @@ type responsesToClaudeStreamState struct {
 type responsesStreamToolCall struct {
 	CallID    string
 	Name      string
-	Arguments string
+	Arguments strings.Builder
 }
 
 func newResponsesToClaudeStreamState() *responsesToClaudeStreamState {
@@ -66,7 +66,7 @@ func newResponsesToClaudeStreamState() *responsesToClaudeStreamState {
 		responseID:       fmt.Sprintf("msg_%s", uuid.New().String()),
 		toolCalls:        make(map[string]*responsesStreamToolCall),
 		emittedToolCalls: make(map[string]bool),
-		deliveredParts:   make(map[responsesPartKey]string),
+		deliveredParts:   make(map[responsesPartKey]*strings.Builder),
 		itemIndexes:      make(map[string]int),
 		indexItems:       make(map[int]string),
 	}

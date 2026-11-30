@@ -3,9 +3,9 @@ package modelapi
 import (
 	"encoding/base64"
 	"fmt"
+	"net/url"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	"insistanan/api-proxy/internal/management/modelcatalog"
 )
 
@@ -55,12 +55,12 @@ func formatModel(model modelcatalog.ModelEntry, format string) any {
 	}
 }
 
-func listResponse(c *gin.Context, models modelcatalog.ModelsResponse, format string) (any, error) {
+func listResponse(query url.Values, models modelcatalog.ModelsResponse, format string) (any, error) {
 	switch format {
 	case formatAnthropic:
-		return anthropicPage(c, models.Data)
+		return anthropicPage(query, models.Data)
 	case formatGemini:
-		return geminiPage(c, models.Data)
+		return geminiPage(query, models.Data)
 	default:
 		return models, nil
 	}
@@ -75,17 +75,17 @@ func modelIndex(models []modelcatalog.ModelEntry, id string) (int, error) {
 	return 0, fmt.Errorf("分页游标不在当前入口目录中，请重新获取模型列表")
 }
 
-func anthropicPage(c *gin.Context, models []modelcatalog.ModelEntry) (anthropicList, error) {
+func anthropicPage(query url.Values, models []modelcatalog.ModelEntry) (anthropicList, error) {
 	result := anthropicList{Data: []anthropicModel{}}
-	limit, err := pageSize(c, "limit", 20)
+	limit, err := pageSize(query, "limit", 20)
 	if err != nil {
 		return result, err
 	}
-	after, hasAfter, err := queryValue(c, "after_id")
+	after, hasAfter, err := queryValue(query, "after_id")
 	if err != nil {
 		return result, err
 	}
-	before, hasBefore, err := queryValue(c, "before_id")
+	before, hasBefore, err := queryValue(query, "before_id")
 	if err != nil {
 		return result, err
 	}
@@ -123,13 +123,13 @@ func anthropicPage(c *gin.Context, models []modelcatalog.ModelEntry) (anthropicL
 	return result, nil
 }
 
-func geminiPage(c *gin.Context, models []modelcatalog.ModelEntry) (geminiList, error) {
+func geminiPage(query url.Values, models []modelcatalog.ModelEntry) (geminiList, error) {
 	result := geminiList{Models: []geminiModel{}}
-	limit, err := pageSize(c, "pageSize", 50)
+	limit, err := pageSize(query, "pageSize", 50)
 	if err != nil {
 		return result, err
 	}
-	token, exists, err := queryValue(c, "pageToken")
+	token, exists, err := queryValue(query, "pageToken")
 	if err != nil {
 		return result, err
 	}

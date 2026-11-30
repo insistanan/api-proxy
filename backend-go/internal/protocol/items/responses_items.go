@@ -31,8 +31,13 @@ func ResponsesItemsPrefixMatch(history, current []types.ResponsesItem) (int, boo
 	if len(history) == 0 || len(current) == 0 {
 		return 0, false
 	}
+	// 每个候选起点都会比较当前首项，只规范一次；不缓存整份历史的 JSON 树。
+	first, err := canonicalResponsesItem(current[0])
+	if err != nil {
+		return 0, false
+	}
 	for start := range history {
-		end, stable, ok := matchResponsesPrefix(history[start:], current)
+		end, stable, ok := matchResponsesPrefix(history[start:], current, first)
 		if ok && (start == 0 || stable) {
 			return end, true
 		}
@@ -40,14 +45,22 @@ func ResponsesItemsPrefixMatch(history, current []types.ResponsesItem) (int, boo
 	return 0, false
 }
 
-func matchResponsesPrefix(history, current []types.ResponsesItem) (end int, stable, ok bool) {
+func matchResponsesPrefix(history, current []types.ResponsesItem, first map[string]interface{}) (end int, stable, ok bool) {
 	matched := 0
 	for _, previous := range history {
 		// 只允许省略历史推理，不能略过客户端显式提供的不同推理。
 		if isResponsesReasoningItem(previous) && (end >= len(current) || !isResponsesReasoningItem(current[end])) {
 			continue
 		}
-		if end >= len(current) || !responsesItemEqual(previous, current[end]) {
+		if end >= len(current) {
+			return 0, false, false
+		}
+		if end == 0 {
+			canonical, err := canonicalResponsesItem(previous)
+			if err != nil || !reflect.DeepEqual(canonical, first) {
+				return 0, false, false
+			}
+		} else if !responsesItemEqual(previous, current[end]) {
 			return 0, false, false
 		}
 		next := current[end]

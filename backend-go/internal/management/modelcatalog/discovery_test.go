@@ -14,6 +14,66 @@ import (
 	"insistanan/api-proxy/internal/infra/upstreamreq"
 )
 
+func TestDiscoverUpstreamModels_CollectsAllPages(t *testing.T) {
+	cm := newTestConfigManager(t, config.Config{})
+	for _, tc := range []struct {
+		service string
+		first   string
+		second  string
+		bodies  [2]string
+		want    []string
+	}{
+		{
+			service: "anthropic",
+			first:   "/v1/models?limit=1000",
+			second:  "/v1/models?after_id=claude-sonnet-4&limit=1000",
+			bodies: [2]string{
+				`{"data":[{"id":"claude-sonnet-4"}],"has_more":true,"last_id":"claude-sonnet-4"}`,
+				`{"data":[{"id":"claude-sonnet-4"},{"id":"claude-opus-4"}]}`,
+			},
+			want: []string{"claude-opus-4", "claude-sonnet-4"},
+		},
+		{
+			service: "gemini",
+			first:   "/v1beta/models?pageSize=100",
+			second:  "/v1beta/models?pageSize=100&pageToken=next",
+			bodies: [2]string{
+				`{"models":[{"name":"models/gemini-2.5-pro"}],"nextPageToken":"next"}`,
+				`{"models":[{"name":"models/gemini-2.5-pro"},{"name":"models/gemini-2.5-flash"}]}`,
+			},
+			want: []string{"gemini-2.5-flash", "gemini-2.5-pro"},
+		},
+	} {
+		t.Run(tc.service, func(t *testing.T) {
+			seen := make(chan string, maxModelListPages)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				path := r.URL.RequestURI()
+				seen <- path
+				switch path {
+				case tc.first:
+					_, _ = w.Write([]byte(tc.bodies[0]))
+				case tc.second:
+					_, _ = w.Write([]byte(tc.bodies[1]))
+				default:
+					http.Error(w, "unexpected models request", http.StatusBadRequest)
+				}
+			}))
+			defer server.Close()
+
+			upstream := &config.UpstreamConfig{ServiceType: tc.service, BaseURL: server.URL, ProxyMode: "direct"}
+			result, err := DiscoverUpstreamModels(context.Background(), cm, upstream, "fixture-key")
+			require.NoError(t, err)
+			require.Len(t, seen, 2)
+			require.Equal(t, tc.first, <-seen)
+			require.Equal(t, tc.second, <-seen)
+			require.Equal(t, tc.want, modelIDs(result.Data))
+			for _, model := range result.Data {
+				require.Equal(t, tc.service, model.OwnedBy)
+			}
+		})
+	}
+}
+
 func TestDiscoveryDoesNotRetryAuthenticationOrMalformedPages(t *testing.T) {
 	cm := newTestConfigManager(t, config.Config{})
 	for _, status := range []int{http.StatusUnauthorized, http.StatusTooManyRequests, http.StatusOK} {
@@ -172,12 +232,9 @@ func TestBuildModelsURLs(t *testing.T) {
 		t.Fatalf("azure url missing api-version: %s", azureURL)
 	}
 
-	geminiURL := buildGeminiModelsURL("https://generativelanguage.googleapis.com/v1beta", "secret-key")
+	geminiURL := buildGeminiModelsURL("https://generativelanguage.googleapis.com/v1beta")
 	if geminiURL != "https://generativelanguage.googleapis.com/v1beta/models" {
 		t.Fatalf("unexpected gemini url: %s", geminiURL)
-	}
-	if strings.Contains(geminiURL, "secret-key") {
-		t.Fatalf("Gemini 目录 URL 泄露了密钥: %s", geminiURL)
 	}
 }
 
@@ -189,29 +246,29 @@ func TestParseAnthropicAndGeminiPages(t *testing.T) {
 		"has_more":true,
 		"last_id":"claude-sonnet-4"
 	}`)
-	models, meta, err := parseAnthropicPage(anthropicBody)
+	anthropic, err := parseAnthropicPage(anthropicBody)
 	if err != nil {
 		t.Fatalf("parseAnthropicPage error: %v", err)
 	}
-	if !meta.HasMore || meta.LastID != "claude-sonnet-4" {
-		t.Fatalf("unexpected anthropic meta: %+v", meta)
+	if !anthropic.hasMore || anthropic.cursor != "claude-sonnet-4" {
+		t.Fatalf("unexpected anthropic meta: %+v", anthropic)
 	}
-	if len(models) != 2 {
-		t.Fatalf("anthropic models=%v", models)
+	if len(anthropic.models) != 2 {
+		t.Fatalf("anthropic models=%v", anthropic.models)
 	}
 
 	geminiBody := []byte(`{
 		"models":[{"name":"models/gemini-2.5-pro","supportedGenerationMethods":["generateContent"]},{"name":"models/embedding-001","supportedGenerationMethods":["embedContent"]}],
 		"nextPageToken":"page-2"
 	}`)
-	gModels, gMeta, gErr := parseGeminiPage(geminiBody)
+	gemini, gErr := parseGeminiPage(geminiBody)
 	if gErr != nil {
 		t.Fatalf("parseGeminiPage error: %v", gErr)
 	}
-	if gMeta.NextPageToken != "page-2" {
-		t.Fatalf("unexpected gemini meta: %+v", gMeta)
+	if !gemini.hasMore || gemini.cursor != "page-2" {
+		t.Fatalf("unexpected gemini meta: %+v", gemini)
 	}
-	if len(gModels) != 1 || gModels[0] != "gemini-2.5-pro" {
-		t.Fatalf("gemini models=%v", gModels)
+	if len(gemini.models) != 1 || gemini.models[0] != "gemini-2.5-pro" {
+		t.Fatalf("gemini models=%v", gemini.models)
 	}
 }

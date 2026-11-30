@@ -160,64 +160,24 @@ func (h *Handlers) DeleteUpstream(c *gin.Context) {
 	c.JSON(200, gin.H{"message": "上游已删除", "removed": removed})
 }
 
-// AddApiKey 添加 API 密钥
+// AddApiKey 添加 API 密钥。
 func (h *Handlers) AddApiKey(c *gin.Context) {
-	id, apiKey, ok := readChannelKey(c, "Invalid request body")
-	if !ok {
-		return
-	}
-
-	if err := h.cfg.AddChannelKey(string(h.kind), id, apiKey, c.GetHeader("X-Channel-ID")); err != nil {
-		respondConfigError(c, err)
-		return
-	}
-
-	c.JSON(200, gin.H{"message": "API密钥已添加", "success": true})
+	h.changeChannelKey(c, h.cfg.AddChannelKey, "Invalid request body", gin.H{"message": "API密钥已添加", "success": true})
 }
 
-// DeleteApiKey 删除 API 密钥
+// DeleteApiKey 删除 API 密钥。
 func (h *Handlers) DeleteApiKey(c *gin.Context) {
-	id, apiKey, ok := readChannelKey(c, "必须提供 API 密钥")
-	if !ok {
-		return
-	}
-
-	if err := h.cfg.RemoveChannelKey(string(h.kind), id, apiKey, c.GetHeader("X-Channel-ID")); err != nil {
-		respondConfigError(c, err)
-		return
-	}
-
-	c.JSON(200, gin.H{"message": "API密钥已删除"})
+	h.changeChannelKey(c, h.cfg.RemoveChannelKey, "必须提供 API 密钥", gin.H{"message": "API密钥已删除"})
 }
 
-// MoveApiKeyToTop 将 API 密钥移到顶部
+// MoveApiKeyToTop 将 API 密钥移到顶部。
 func (h *Handlers) MoveApiKeyToTop(c *gin.Context) {
-	id, apiKey, ok := readChannelKey(c, "必须提供 API 密钥")
-	if !ok {
-		return
-	}
-
-	if err := h.cfg.MoveChannelKeyTop(string(h.kind), id, apiKey, c.GetHeader("X-Channel-ID")); err != nil {
-		respondConfigError(c, err)
-		return
-	}
-
-	c.JSON(200, gin.H{"message": "API密钥已移到顶部"})
+	h.changeChannelKey(c, h.cfg.MoveChannelKeyTop, "必须提供 API 密钥", gin.H{"message": "API密钥已移到顶部"})
 }
 
-// MoveApiKeyToBottom 将 API 密钥移到底部
+// MoveApiKeyToBottom 将 API 密钥移到底部。
 func (h *Handlers) MoveApiKeyToBottom(c *gin.Context) {
-	id, apiKey, ok := readChannelKey(c, "必须提供 API 密钥")
-	if !ok {
-		return
-	}
-
-	if err := h.cfg.MoveChannelKeyBottom(string(h.kind), id, apiKey, c.GetHeader("X-Channel-ID")); err != nil {
-		respondConfigError(c, err)
-		return
-	}
-
-	c.JSON(200, gin.H{"message": "API密钥已移到底部"})
+	h.changeChannelKey(c, h.cfg.MoveChannelKeyBottom, "必须提供 API 密钥", gin.H{"message": "API密钥已移到底部"})
 }
 
 func parseUpstreamID(c *gin.Context) (int, bool) {
@@ -229,19 +189,23 @@ func parseUpstreamID(c *gin.Context) (int, bool) {
 	return id, true
 }
 
-func readChannelKey(c *gin.Context, invalidBody string) (int, string, bool) {
+func (h *Handlers) changeChannelKey(c *gin.Context, change func(string, int, string, ...string) error, invalidBody string, response gin.H) {
 	id, ok := parseUpstreamID(c)
 	if !ok {
-		return 0, "", false
+		return
 	}
 	var req struct {
 		APIKey string `json:"apiKey" binding:"required"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(400, gin.H{"error": invalidBody})
-		return 0, "", false
+		c.JSON(http.StatusBadRequest, gin.H{"error": invalidBody})
+		return
 	}
-	return id, req.APIKey, true
+	if err := change(string(h.kind), id, req.APIKey, c.GetHeader("X-Channel-ID")); err != nil {
+		respondConfigError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, response)
 }
 
 // UpdateLoadBalance 更新负载均衡策略

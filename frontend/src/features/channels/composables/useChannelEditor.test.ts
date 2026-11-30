@@ -11,6 +11,13 @@ const source: Channel = {
 }
 
 describe('渠道编辑器草稿与提交', () => {
+  it.each(['responses', 'gemini'])('%s 新渠道默认支持原生图片，编辑保留显式关闭', protocol => {
+    expect(defaultChannelForm(protocol).visionCapable).toBe(true)
+    const editor = useChannelEditor(protocol)
+    editor.loadChannelData({ ...source, visionCapable: false })
+    expect(editor.form.visionCapable).toBe(false)
+  })
+
   it('分支并发默认 3，编辑和复制保留已配置上限', () => {
     const form = defaultChannelForm('messages')
     expect(form.maxBranchConcurrency).toBe(3)

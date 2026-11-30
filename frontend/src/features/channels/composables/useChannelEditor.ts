@@ -87,7 +87,7 @@ function normalizeClientIdentityMode(mode: string | undefined, serviceType: stri
   return 'inherit'
 }
 
-/** 新渠道的默认草稿。responses 协议默认启用图片理解（历史行为）。 */
+/** 新渠道的默认草稿。Responses 和 Gemini 默认支持原生图片理解。 */
 export function defaultChannelForm(channelType: string): ChannelFormState {
   return {
     cacheKeepalive: defaultCacheKeepalive(),
@@ -105,7 +105,7 @@ export function defaultChannelForm(channelType: string): ChannelFormState {
     proxyMode: 'direct',
     proxyUrl: '',
     lowQuality: false,
-    visionCapable: channelType === 'responses',
+    visionCapable: channelType === 'responses' || channelType === 'gemini',
     poolId: 'default',
     excludeFromConversation: false,
     visionLayerEnabled: false,

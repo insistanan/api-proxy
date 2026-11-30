@@ -38,6 +38,23 @@ func TestPrepareRequestSkipsImagesProtocolImageToImage(t *testing.T) {
 	}
 }
 
+func TestPrepareRequest_NativeVisionDoesNotRebuildBody(t *testing.T) {
+	for _, kind := range []scheduler.ChannelKind{scheduler.ChannelKindResponses, scheduler.ChannelKindGemini} {
+		t.Run(string(kind), func(t *testing.T) {
+			const body = `{"image":"原生图片正文由上游处理"}`
+			request := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body))
+			originalBody := request.Body
+			require.NoError(t, PrepareRequest(nil, nil, nil, nil, kind, &config.UpstreamConfig{
+				ServiceType: string(kind), VisionCapable: true,
+			}, "test", "", request))
+			require.True(t, originalBody == request.Body)
+			actual, err := io.ReadAll(request.Body)
+			require.NoError(t, err)
+			require.Equal(t, body, string(actual))
+		})
+	}
+}
+
 func TestPrepareRequest_RejectsMalformedJSON(t *testing.T) {
 	for _, testCase := range []struct {
 		name        string
@@ -121,7 +138,7 @@ func TestTransformImages_ResponsesToolOutputsPreserveBusinessFields(t *testing.T
 			require.NoError(t, err)
 			require.Len(t, images, 1)
 			fingerprint := visionmedia.ImageFingerprintForBlock(images[0])
-			_, err = transformImagesForUpstream(payload, "responses", map[string]string{fingerprint: "工具截图"})
+			_, err = transformImagesForUpstream(payload, "responses", map[string]string{fingerprint: "工具截图"}, nil)
 			require.NoError(t, err)
 			require.Equal(t, itemType, item["type"])
 			require.Equal(t, "call-1", item["call_id"])
@@ -140,7 +157,7 @@ func TestTransformImages_ClaudeNestedToolResult(t *testing.T) {
 	var payload map[string]interface{}
 	require.NoError(t, json.Unmarshal([]byte(`{"messages":[{"role":"user","content":[{"type":"tool_result","tool_use_id":"call-1","content":[{"type":"text","text":"说明"},{"type":"image","source":{"type":"url","url":"https://example.com/tool.png"}}]}]}]}`), &payload))
 	image := map[string]interface{}{"type": "image", "source": map[string]interface{}{"type": "url", "url": "https://example.com/tool.png"}}
-	_, err := transformImagesForUpstream(payload, "claude", map[string]string{visionmedia.ImageFingerprintForBlock(image): "工具截图"})
+	_, err := transformImagesForUpstream(payload, "claude", map[string]string{visionmedia.ImageFingerprintForBlock(image): "工具截图"}, nil)
 	require.NoError(t, err)
 	message := payload["messages"].([]interface{})[0].(map[string]interface{})
 	result := message["content"].([]interface{})[0].(map[string]interface{})
@@ -158,7 +175,7 @@ func TestTransformImages_MissingDescriptionDoesNotPartiallyRewrite(t *testing.T)
 	images, err := collectImagesForUpstream(payload, "responses")
 	require.NoError(t, err)
 	require.Len(t, images, 2)
-	_, err = transformImagesForUpstream(payload, "responses", map[string]string{visionmedia.ImageFingerprintForBlock(images[0]): "只有第一张结果"})
+	_, err = transformImagesForUpstream(payload, "responses", map[string]string{visionmedia.ImageFingerprintForBlock(images[0]): "只有第一张结果"}, nil)
 	require.ErrorContains(t, err, "未找到图片指纹对应的理解结果")
 	after, err := json.Marshal(payload)
 	require.NoError(t, err)
@@ -191,7 +208,7 @@ func TestReplaceImagesUsesEachImageOwnDescription(t *testing.T) {
 		visionmedia.ImageFingerprintForBlock(second): "第二张图片：世界",
 	}
 
-	transformed, err := transformImagesForUpstream(payload, "claude", descriptions)
+	transformed, err := transformImagesForUpstream(payload, "claude", descriptions, nil)
 	if err != nil {
 		t.Fatalf("transformImagesForUpstream() error = %v", err)
 	}
@@ -331,10 +348,11 @@ func TestTransformImagesForTargetProtocols(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			payload := tt.payload(tt.image)
-			fingerprint := visionmedia.ImageFingerprintForBlock(tt.image)
+			var fingerprints visionmedia.ImageFingerprinter
+			fingerprint := fingerprints.ForBlock(tt.image)
 			transformed, err := transformImagesForUpstream(payload, tt.serviceType, map[string]string{
 				fingerprint: "稳定的图片描述",
-			})
+			}, &fingerprints)
 			if err != nil {
 				t.Fatalf("transformImagesForUpstream() error = %v", err)
 			}

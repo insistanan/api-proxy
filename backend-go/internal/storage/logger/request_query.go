@@ -37,22 +37,6 @@ type RequestLogPayloadPage struct {
 	PageSize int               `json:"pageSize"`
 }
 
-type requestLogFilter struct {
-	From      int64
-	To        int64
-	APIType   string
-	Search    string
-	Channel   string
-	Model     string
-	Status    string
-	ErrorType string
-	Upstream  string
-	KeyMask   string
-	RequestID string
-	Retried   *bool
-	Stream    *bool
-}
-
 const (
 	requestChannelExpr  = `COALESCE(NULLIF(json_extract(payload_json, '$.channelName'), ''), '#' || COALESCE(CAST(json_extract(payload_json, '$.channelIndex') AS TEXT), '?'))`
 	requestStatusExpr   = `COALESCE(NULLIF(json_extract(payload_json, '$.status'), ''), 'unknown')`
@@ -63,7 +47,7 @@ const (
 	requestModelExpr    = `COALESCE(NULLIF(json_extract(payload_json, '$.resolvedModel'), ''), NULLIF(json_extract(payload_json, '$.model'), ''), '未知模型')`
 )
 
-func requestLogWhere(filter requestLogFilter) (string, []any) {
+func requestLogWhere(filter RequestLogPageOptions) (string, []any) {
 	query := ` WHERE 1=1`
 	args := make([]any, 0, 16)
 	if filter.From > 0 {
@@ -91,30 +75,18 @@ func requestLogWhere(filter requestLogFilter) (string, []any) {
 			COALESCE(json_extract(payload_json, '$.errorMessage'), '')), lower(?)) > 0`
 		args = append(args, value)
 	}
-	if value := strings.TrimSpace(filter.Channel); value != "" {
-		query += ` AND ` + requestChannelExpr + ` = ?`
-		args = append(args, value)
+	addText := func(condition, raw string) {
+		if value := strings.TrimSpace(raw); value != "" {
+			query += condition
+			args = append(args, value)
+		}
 	}
-	if value := strings.TrimSpace(filter.Model); value != "" {
-		query += ` AND ` + requestModelExpr + ` = ?`
-		args = append(args, value)
-	}
-	if value := strings.TrimSpace(filter.Status); value != "" {
-		query += ` AND ` + requestStatusExpr + ` = ?`
-		args = append(args, value)
-	}
-	if value := strings.TrimSpace(filter.ErrorType); value != "" {
-		query += requestErrorWhere + ` AND ` + requestErrorExpr + ` = ?`
-		args = append(args, value)
-	}
-	if value := strings.TrimSpace(filter.Upstream); value != "" {
-		query += ` AND ` + requestUpstreamExpr + ` = ?`
-		args = append(args, value)
-	}
-	if value := strings.TrimSpace(filter.KeyMask); value != "" {
-		query += ` AND ` + requestKeyMaskExpr + ` = ?`
-		args = append(args, value)
-	}
+	addText(` AND `+requestChannelExpr+` = ?`, filter.Channel)
+	addText(` AND `+requestModelExpr+` = ?`, filter.Model)
+	addText(` AND `+requestStatusExpr+` = ?`, filter.Status)
+	addText(requestErrorWhere+` AND `+requestErrorExpr+` = ?`, filter.ErrorType)
+	addText(` AND `+requestUpstreamExpr+` = ?`, filter.Upstream)
+	addText(` AND `+requestKeyMaskExpr+` = ?`, filter.KeyMask)
 	if filter.Retried != nil {
 		query += ` AND COALESCE(json_extract(payload_json, '$.retried'), 0) = ?`
 		args = append(args, boolInt(*filter.Retried))
@@ -133,6 +105,15 @@ func boolInt(value bool) int {
 	return 0
 }
 
+var requestLogSortColumns = map[string]string{
+	"timestamp":    "unix_milli",
+	"durationMs":   "COALESCE(CAST(json_extract(payload_json, '$.durationMs') AS INTEGER), 0)",
+	"firstTokenMs": "COALESCE(CAST(json_extract(payload_json, '$.firstTokenMs') AS INTEGER), 0)",
+	"inputTokens":  "COALESCE(CAST(json_extract(payload_json, '$.inputTokens') AS INTEGER), 0)",
+	"outputTokens": "COALESCE(CAST(json_extract(payload_json, '$.outputTokens') AS INTEGER), 0)",
+	"totalTokens":  "COALESCE(CAST(json_extract(payload_json, '$.inputTokens') AS INTEGER), 0) + COALESCE(CAST(json_extract(payload_json, '$.outputTokens') AS INTEGER), 0)",
+}
+
 func (s *Store) QueryRequestLogPage(ctx context.Context, opts RequestLogPageOptions) (RequestLogPayloadPage, error) {
 	page := RequestLogPayloadPage{Payloads: []json.RawMessage{}, Page: max(opts.Page, 1), PageSize: opts.PageSize}
 	if page.PageSize <= 0 {
@@ -142,34 +123,21 @@ func (s *Store) QueryRequestLogPage(ctx context.Context, opts RequestLogPageOpti
 	if s == nil || s.readDB == nil {
 		return page, fmt.Errorf("请求日志存储未初始化")
 	}
-	where, args := requestLogWhere(requestLogFilter{
-		From: opts.From, To: opts.To, APIType: opts.APIType, Search: opts.Search,
-		Channel: opts.Channel, Model: opts.Model, Status: opts.Status, ErrorType: opts.ErrorType,
-		Upstream: opts.Upstream, KeyMask: opts.KeyMask,
-		RequestID: opts.RequestID, Retried: opts.Retried, Stream: opts.Stream,
-	})
+	where, args := requestLogWhere(opts)
 	if err := s.readDB.QueryRowContext(ctx, `SELECT COUNT(*) FROM request_logs`+where, args...).Scan(&page.Total); err != nil {
 		return page, fmt.Errorf("统计请求日志数量失败: %w", err)
 	}
 
-	order := map[string]string{
-		"timestamp":    "unix_milli",
-		"durationMs":   "COALESCE(CAST(json_extract(payload_json, '$.durationMs') AS INTEGER), 0)",
-		"firstTokenMs": "COALESCE(CAST(json_extract(payload_json, '$.firstTokenMs') AS INTEGER), 0)",
-		"inputTokens":  "COALESCE(CAST(json_extract(payload_json, '$.inputTokens') AS INTEGER), 0)",
-		"outputTokens": "COALESCE(CAST(json_extract(payload_json, '$.outputTokens') AS INTEGER), 0)",
-		"totalTokens":  "COALESCE(CAST(json_extract(payload_json, '$.inputTokens') AS INTEGER), 0) + COALESCE(CAST(json_extract(payload_json, '$.outputTokens') AS INTEGER), 0)",
-	}
-	sortExpression := order[opts.Sort]
+	sortExpression := requestLogSortColumns[opts.Sort]
 	if sortExpression == "" {
-		sortExpression = order["timestamp"]
+		sortExpression = requestLogSortColumns["timestamp"]
 	}
 	direction := "DESC"
 	if strings.EqualFold(opts.Order, "asc") {
 		direction = "ASC"
 	}
 	query := `SELECT payload_json FROM request_logs` + where + ` ORDER BY ` + sortExpression + ` ` + direction + `, id ` + direction + ` LIMIT ? OFFSET ?`
-	queryArgs := append(append([]any(nil), args...), page.PageSize, (page.Page-1)*page.PageSize)
+	queryArgs := append(args, page.PageSize, (page.Page-1)*page.PageSize)
 	rows, err := s.readDB.QueryContext(ctx, query, queryArgs...)
 	if err != nil {
 		return page, fmt.Errorf("查询请求日志分页失败: %w", err)

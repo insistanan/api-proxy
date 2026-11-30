@@ -42,17 +42,18 @@ func GetModelAvailability(store *logger.Store, cfgManager *config.ConfigManager)
 }
 
 func buildAvailabilityRows(upstreams []config.UpstreamConfig, aggregates []availability.Aggregate, cooldowns map[string]int64, now time.Time) []availability.Row {
-	models := make(map[string]map[string]bool)
-	byChannel := make(map[string]map[string][]availability.Aggregate)
-	addModel := func(channelID, model string) {
+	modelsByChannel := make(map[string]map[string][]availability.Aggregate)
+	addModel := func(channelID, model string, samples ...availability.Aggregate) {
 		model = strings.TrimSpace(model)
 		if channelID == "" || model == "" {
 			return
 		}
-		if models[channelID] == nil {
-			models[channelID] = make(map[string]bool)
+		channelModels := modelsByChannel[channelID]
+		if channelModels == nil {
+			channelModels = make(map[string][]availability.Aggregate)
+			modelsByChannel[channelID] = channelModels
 		}
-		models[channelID][model] = true
+		channelModels[model] = append(channelModels[model], samples...)
 	}
 	for _, upstream := range upstreams {
 		addModel(upstream.ID, upstream.DefaultModel)
@@ -69,21 +70,18 @@ func buildAvailabilityRows(upstreams []config.UpstreamConfig, aggregates []avail
 			}
 		}
 	}
-	for _, a := range aggregates {
-		addModel(a.ChannelID, a.Model)
-		if byChannel[a.ChannelID] == nil {
-			byChannel[a.ChannelID] = make(map[string][]availability.Aggregate)
-		}
-		byChannel[a.ChannelID][a.Model] = append(byChannel[a.ChannelID][a.Model], a)
+	for _, sample := range aggregates {
+		addModel(sample.ChannelID, sample.Model, sample)
 	}
 	rows := make([]availability.Row, 0)
 	for _, upstream := range upstreams {
-		if upstream.Status == "deleted" || upstream.ID == "" {
+		channelModels := modelsByChannel[upstream.ID]
+		if upstream.Status == config.ChannelStatusDeleted || len(channelModels) == 0 {
 			continue
 		}
 		candidates := availabilityCandidates(upstream, cooldowns)
-		for model := range models[upstream.ID] {
-			rows = append(rows, availability.Summarize(upstream.ID, upstream.Name, model, candidates, byChannel[upstream.ID][model], now))
+		for model, samples := range channelModels {
+			rows = append(rows, availability.Summarize(upstream.ID, upstream.Name, model, candidates, samples, now))
 		}
 	}
 	sort.Slice(rows, func(i, j int) bool {
@@ -100,9 +98,18 @@ func buildAvailabilityRows(upstreams []config.UpstreamConfig, aggregates []avail
 
 func availabilityCandidates(upstream config.UpstreamConfig, cooldowns map[string]int64) []availability.Candidate {
 	result := make([]availability.Candidate, 0)
+	if len(upstream.APIKeys) == 0 {
+		return result
+	}
+
 	seen := make(map[string]bool)
 	for _, baseURL := range upstream.GetAllBaseURLs() {
 		upstream.BaseURL = baseURL
+		endpoint := "地址格式异常"
+		if parsed, err := url.Parse(baseURL); err == nil {
+			// 只展示主机，避免把 URL 用户信息、路径凭据或查询密钥带到界面。
+			endpoint = parsed.Scheme + "://" + parsed.Host
+		}
 		for keyIndex, key := range upstream.APIKeys {
 			identity := upstream.RequestIdentity(key)
 			id := identity.Fingerprint()
@@ -110,11 +117,6 @@ func availabilityCandidates(upstream config.UpstreamConfig, cooldowns map[string
 				continue
 			}
 			seen[id] = true
-			endpoint := "地址格式异常"
-			if parsed, err := url.Parse(baseURL); err == nil {
-				// 只展示主机，避免把 URL 用户信息、路径凭据或查询密钥带到界面。
-				endpoint = parsed.Scheme + "://" + parsed.Host
-			}
 			label := fmt.Sprintf("Key %d · %s", keyIndex+1, id[:8])
 			if upstream.BuiltinProvider != "" {
 				label = "免 Key · " + id[:8]

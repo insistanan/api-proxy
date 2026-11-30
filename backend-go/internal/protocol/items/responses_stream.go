@@ -127,19 +127,16 @@ func (c *ResponsesOutputCollector) consume(data map[string]interface{}) error {
 		if itemKind == "custom_tool_call" {
 			field = "input"
 		}
+		delta := strings.HasSuffix(kind, ".delta")
 		valueField := "delta"
-		if strings.HasSuffix(kind, ".done") {
+		if !delta {
 			valueField = field
 		}
 		value, ok := data[valueField].(string)
 		if !ok {
 			return fmt.Errorf("%s 的 %s 必须是字符串", kind, valueField)
 		}
-		if strings.HasSuffix(kind, ".delta") {
-			previous, _ := entry.raw[field].(string)
-			value = previous + value
-		}
-		entry.raw[field] = value
+		setCollectedText(entry.raw, field, value, delta)
 		return nil
 	}
 	section, indexField := "content", "content_index"
@@ -173,18 +170,32 @@ func (c *ResponsesOutputCollector) consume(data map[string]interface{}) error {
 		part["type"] = "refusal"
 		delete(part, "text")
 	}
+	delta := strings.HasSuffix(kind, ".delta")
 	valueField := field
-	if strings.HasSuffix(kind, ".delta") {
+	if delta {
 		valueField = "delta"
 	}
 	value, ok := data[valueField].(string)
 	if !ok {
 		return fmt.Errorf("%s 的 %s 必须是字符串", kind, valueField)
 	}
-	if strings.HasSuffix(kind, ".delta") {
-		previous, _ := part[field].(string)
-		value = previous + value
-	}
-	part[field] = value
+	setCollectedText(part, field, value, delta)
 	return nil
+}
+
+// 流式片段追加到可增长的缓冲区，快照覆盖同一字段时直接丢弃旧缓冲。
+func setCollectedText(fields map[string]interface{}, field, value string, delta bool) {
+	if !delta {
+		fields[field] = value
+		return
+	}
+	buffer, ok := fields[field].(*strings.Builder)
+	if !ok {
+		buffer = new(strings.Builder)
+		if previous, ok := fields[field].(string); ok {
+			buffer.WriteString(previous)
+		}
+		fields[field] = buffer
+	}
+	buffer.WriteString(value)
 }

@@ -161,7 +161,7 @@ func toClaudeImageBlock(block map[string]interface{}) (map[string]interface{}, b
 	}, true
 }
 
-func transformImagesForUpstream(payload interface{}, serviceType string, descriptions map[string]string) (interface{}, error) {
+func transformImagesForUpstream(payload interface{}, serviceType string, descriptions map[string]string, fingerprints *visionmedia.ImageFingerprinter) (interface{}, error) {
 	targets, err := collectImagesForUpstream(payload, serviceType)
 	if err != nil {
 		return nil, err
@@ -174,7 +174,7 @@ func transformImagesForUpstream(payload interface{}, serviceType string, descrip
 	// 提取和写回共用内容边界，避免两套递归同时漏字段却通过数量校验。
 	replacements := make([]map[string]interface{}, len(targets))
 	for index, image := range targets {
-		fingerprint := visionmedia.ImageFingerprintForBlock(image)
+		fingerprint := fingerprints.ForBlock(image)
 		result, ok := descriptions[fingerprint]
 		if fingerprint == "" || !ok {
 			return nil, fmt.Errorf("未找到图片指纹对应的理解结果")

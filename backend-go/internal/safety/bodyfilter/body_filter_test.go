@@ -126,3 +126,26 @@ func TestFilterPrivateParams(t *testing.T) {
 		}
 	})
 }
+
+func TestFilterPrivateParamsPreservesSchemaNamesAndOriginalBytes(t *testing.T) {
+	input := []byte(`{"tools":[{"parameters":{"$defs":{"_record":{"type":"object","_internal":true,"properties":{"_id":{"type":"string","_debug":true}}}}}}],"_debug":true,"value":9007199254740993}`)
+	original := string(input)
+	filtered, modified, removed := FilterPrivateParams(input)
+	if !modified || len(removed) != 3 {
+		t.Fatalf("应删除三处私有字段: modified=%t removed=%v", modified, removed)
+	}
+	if string(input) != original {
+		t.Fatal("过滤不能修改调用方的原始请求字节")
+	}
+	text := string(filtered)
+	if !strings.Contains(text, `"_record"`) || !strings.Contains(text, `"_id"`) ||
+		!strings.Contains(text, "9007199254740993") || strings.Contains(text, `"_debug"`) ||
+		strings.Contains(text, `"_internal"`) {
+		t.Fatalf("过滤破坏了 schema 名称或数字精度: %s", text)
+	}
+	unchanged := []byte(`{"messages":[{"content":"原样保留"}]}`)
+	result, modified, _ := FilterPrivateParams(unchanged)
+	if modified || len(result) == 0 || &result[0] != &unchanged[0] {
+		t.Fatal("无私有字段时应复用原始请求字节")
+	}
+}

@@ -2,6 +2,7 @@ package respitems
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -33,4 +34,49 @@ func TestHistoryDedupDoesNotSkipExplicitReasoning(t *testing.T) {
 	current[0].EncryptedContent = "two"
 	_, matched = ResponsesItemsPrefixMatch(history, current)
 	require.False(t, matched)
+}
+
+func TestHistoryDedup_RequiresStableIdentityForSuffix(t *testing.T) {
+	for _, stableID := range []bool{false, true} {
+		t.Run(map[bool]string{false: "无稳定身份", true: "有稳定身份"}[stableID], func(t *testing.T) {
+			replayed := types.ResponsesItem{Type: "message", Role: "assistant", Content: "answer"}
+			if stableID {
+				replayed.ID = "msg_answer"
+			}
+			history := []types.ResponsesItem{
+				{Type: "message", Role: "user", Content: "older"},
+				{Type: "reasoning", EncryptedContent: "opaque"},
+				replayed,
+				{Type: "message", Role: "user", Content: "follow up"},
+			}
+			current := append([]types.ResponsesItem(nil), history[2:]...)
+			current = append(current, types.ResponsesItem{Type: "message", Role: "assistant", Content: "new answer"})
+			end, matched := ResponsesItemsPrefixMatch(history, current)
+			require.Equal(t, stableID, matched)
+			if stableID {
+				require.Equal(t, 2, end)
+			}
+			merged := MergeResponsesItemsDedup(history, current)
+			if stableID {
+				require.Len(t, merged, len(history)+1)
+			} else {
+				require.Len(t, merged, len(history)+len(current))
+			}
+		})
+	}
+}
+
+func BenchmarkResponsesPrefixMatch_NewMessage(b *testing.B) {
+	history := make([]types.ResponsesItem, 256)
+	for i := range history {
+		history[i] = types.ResponsesItem{Type: "message", Role: "user", Content: strings.Repeat("历史内容 ", 128)}
+	}
+	current := []types.ResponsesItem{{Type: "message", Role: "user", Content: strings.Repeat("本轮新增内容 ", 128)}}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		if _, matched := ResponsesItemsPrefixMatch(history, current); matched {
+			b.Fatal("新增消息不应匹配历史")
+		}
+	}
 }

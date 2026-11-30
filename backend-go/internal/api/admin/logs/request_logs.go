@@ -17,42 +17,23 @@ func GetRequestLogs(store *metrics.RequestLogStore) gin.HandlerFunc {
 		if !validateLogQuery(c, false) {
 			return
 		}
-		pageSize := 50
-		if rawLimit := c.Query("limit"); rawLimit != "" {
-			parsed, err := strconv.Atoi(rawLimit)
-			if err != nil || parsed < 1 || parsed > 50 {
-				c.JSON(http.StatusBadRequest, gin.H{"error": "limit 必须在 1～50 之间"})
-				return
-			}
-			pageSize = parsed
-		}
-		if rawSize := c.Query("pageSize"); rawSize != "" {
-			parsed, err := strconv.Atoi(rawSize)
-			if err != nil || parsed < 1 || parsed > 100 {
-				c.JSON(http.StatusBadRequest, gin.H{"error": "pageSize 必须在 1～100 之间"})
-				return
-			}
-			pageSize = parsed
-		}
-		page := 1
-		if rawPage := c.Query("page"); rawPage != "" {
-			parsed, err := strconv.Atoi(rawPage)
-			if err != nil || parsed < 1 {
-				c.JSON(http.StatusBadRequest, gin.H{"error": "invalid page"})
-				return
-			}
-			page = parsed
-		}
-		from, ok := parseRequestLogTime(c, "from")
+		limit, ok := positiveLogInt(c.Query("limit"), 50, 50)
 		if !ok {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "limit 必须在 1～50 之间"})
 			return
 		}
-		to, ok := parseRequestLogTime(c, "to")
+		pageSize, ok := positiveLogInt(c.Query("pageSize"), limit, 100)
 		if !ok {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "pageSize 必须在 1～100 之间"})
 			return
 		}
-		if !from.IsZero() && !to.IsZero() && from.After(to) {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "开始时间不能晚于结束时间"})
+		page, ok := positiveLogInt(c.Query("page"), 1, 0)
+		if !ok {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid page"})
+			return
+		}
+		from, to, ok := parseLogListRange(c)
+		if !ok {
 			return
 		}
 		retried, ok := parseOptionalBool(c, "retried")
@@ -86,7 +67,7 @@ func GetRequestLogs(store *metrics.RequestLogStore) gin.HandlerFunc {
 // 列表与统计共用过滤语义；显式未知值不能变成空结果或默认排序。
 func validateLogQuery(c *gin.Context, stats bool) bool {
 	choices := map[string][]string{
-		"type":   {"messages", "responses", "gemini", "chat", "images", "embeddings", "decisions"},
+		"type":   {"messages", "responses", "gemini", "chat", "images", "embeddings", "decisions", "cmd_gate", "llmgate"},
 		"status": {"completed", "failed", "cancelled", "interrupted", "blocked", "unknown"},
 	}
 	if stats {
@@ -104,6 +85,17 @@ func validateLogQuery(c *gin.Context, stats bool) bool {
 	return true
 }
 
+func positiveLogInt(raw string, fallback, maximum int) (int, bool) {
+	if raw == "" {
+		return fallback, true
+	}
+	value, err := strconv.Atoi(raw)
+	if err != nil || value < 1 || maximum > 0 && value > maximum {
+		return 0, false
+	}
+	return value, true
+}
+
 func parseOptionalBool(c *gin.Context, name string) (*bool, bool) {
 	raw := strings.TrimSpace(c.Query(name))
 	if raw == "" {
@@ -117,7 +109,23 @@ func parseOptionalBool(c *gin.Context, name string) (*bool, bool) {
 	return &value, true
 }
 
-// parseRequestLogTime 解析 RFC3339 时间参数；缺零值表示不限制。
+// 列表允许开放区间和相同的起止时间；自定义统计要求两个端点且起点严格早于终点。
+func parseLogListRange(c *gin.Context) (time.Time, time.Time, bool) {
+	from, ok := parseRequestLogTime(c, "from")
+	if !ok {
+		return time.Time{}, time.Time{}, false
+	}
+	to, ok := parseRequestLogTime(c, "to")
+	if !ok {
+		return time.Time{}, time.Time{}, false
+	}
+	if !from.IsZero() && !to.IsZero() && from.After(to) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "开始时间不能晚于结束时间"})
+		return time.Time{}, time.Time{}, false
+	}
+	return from, to, true
+}
+
 func parseRequestLogTime(c *gin.Context, name string) (time.Time, bool) {
 	raw := strings.TrimSpace(c.Query(name))
 	if raw == "" {

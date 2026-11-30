@@ -21,16 +21,25 @@ import (
 func TestGetDashboard_IncludesStripThoughtSignature(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
+	const liveIndex = 1
 	cfg := config.Config{
 		Settings: config.SettingsConfig{Gateway: config.DefaultGatewaySettings()},
 		GeminiUpstream: []config.UpstreamConfig{
 			{
+				ID:                   "removed-gemini",
+				Name:                 "removed-gemini",
+				Status:               config.ChannelStatusDeleted,
+				MaxBranchConcurrency: config.DefaultBranchConcurrency,
+			},
+			{
 				Name:                  "gemini-test",
+				Status:                config.ChannelStatusActive,
 				ServiceType:           "gemini",
 				BaseURL:               "https://example.com",
 				APIKeys:               []string{"test-key"},
 				StripThoughtSignature: true,
 				MaxConcurrency:        upstreamcontrol.DefaultConcurrency,
+				MaxBranchConcurrency:  config.DefaultBranchConcurrency,
 			},
 		},
 		GeminiLoadBalance: "round-robin",
@@ -76,14 +85,15 @@ func TestGetDashboard_IncludesStripThoughtSignature(t *testing.T) {
 	}, traceAffinity, urlManager)
 	t.Cleanup(sch.Stop)
 	upstreams, _, err := cfgManager.GetChannelConfig("gemini")
-	if err != nil || len(upstreams) != 1 {
+	if err != nil || len(upstreams) != 2 {
 		t.Fatalf("读取渠道失败: %v", err)
 	}
-	finishMain := sch.TrackChannelConversation(scheduler.ChannelKindGemini, upstreams[0].ID, "one-conversation", "main")
+	channelID := upstreams[liveIndex].ID
+	finishMain := sch.TrackChannelConversation(scheduler.ChannelKindGemini, channelID, "one-conversation", "main")
 	defer finishMain()
-	finishSide := sch.TrackChannelConversation(scheduler.ChannelKindGemini, upstreams[0].ID, "one-conversation", "side")
+	finishSide := sch.TrackChannelConversation(scheduler.ChannelKindGemini, channelID, "one-conversation", "side")
 	defer finishSide()
-	finishRetry := sch.TrackChannelConversation(scheduler.ChannelKindGemini, upstreams[0].ID, "one-conversation", "side")
+	finishRetry := sch.TrackChannelConversation(scheduler.ChannelKindGemini, channelID, "one-conversation", "side")
 	defer finishRetry()
 
 	r := gin.New()
@@ -100,10 +110,12 @@ func TestGetDashboard_IncludesStripThoughtSignature(t *testing.T) {
 	var resp struct {
 		Channels []map[string]any `json:"channels"`
 		Metrics  []struct {
+			ChannelIndex  int  `json:"channelIndex"`
 			Conversations *int `json:"activeConversations"`
 			Branches      *int `json:"activeBranches"`
 			Unidentified  *int `json:"unidentifiedBranchConversations"`
 		} `json:"metrics"`
+		RecentActivity []metrics.ChannelRecentActivity `json:"recentActivity"`
 	}
 	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
 		t.Fatalf("解析响应失败: %v", err)
@@ -113,6 +125,12 @@ func TestGetDashboard_IncludesStripThoughtSignature(t *testing.T) {
 	}
 	if len(resp.Metrics) != 1 || resp.Metrics[0].Conversations == nil || resp.Metrics[0].Branches == nil || resp.Metrics[0].Unidentified == nil {
 		t.Fatalf("响应未包含完整的并发快照: %+v", resp.Metrics)
+	}
+	if len(resp.RecentActivity) != 1 {
+		t.Fatalf("近期活跃度应跳过已删除渠道，得到 %d 项", len(resp.RecentActivity))
+	}
+	if resp.Metrics[0].ChannelIndex != liveIndex || resp.RecentActivity[0].ChannelIndex != liveIndex {
+		t.Fatalf("指标索引=%d，活跃度索引=%d，预期均为 %d", resp.Metrics[0].ChannelIndex, resp.RecentActivity[0].ChannelIndex, liveIndex)
 	}
 	if *resp.Metrics[0].Conversations != 1 || *resp.Metrics[0].Branches != 2 || *resp.Metrics[0].Unidentified != 0 {
 		t.Fatalf("同会话两分支的重复请求不应增加并发: %+v", resp.Metrics[0])

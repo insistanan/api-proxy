@@ -89,3 +89,41 @@ func TestRequestStatsAndLogPageUsePersistentRichFields(t *testing.T) {
 	require.Equal(t, int64(1), page.Total)
 	require.Contains(t, string(page.Payloads[0]), "attempt-2")
 }
+
+func TestRequestStats_FilteredBucketsAndFacets(t *testing.T) {
+	store, err := Open(filepath.Join(t.TempDir(), "logs.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+
+	start := time.Now().Add(-2 * time.Minute).UnixMilli()
+	step := time.Minute.Milliseconds()
+	for _, row := range []struct {
+		id      string
+		offset  int64
+		channel string
+	}{
+		{"previous", -1, "A"}, {"first", 0, "A"}, {"middle", step, "B"}, {"last", 2 * step, "A"},
+	} {
+		recordStatsAttempt(t, store, start+row.offset, row.id, row.id, "chat", map[string]any{"channelName": row.channel, "success": true})
+	}
+	require.NoError(t, store.Flush())
+
+	filter := RequestStatsFilter{From: start, To: start + 2*step, APIType: "chat", Channel: "A"}
+	previous := filter
+	previous.From, previous.To = start-step, start-1
+	result, err := store.QueryRequestStats(context.Background(), filter, time.Minute, &previous)
+	require.NoError(t, err)
+	require.Equal(t, int64(2), result.Summary.TotalRequests)
+	require.NotNil(t, result.PreviousSummary)
+	require.Equal(t, int64(1), result.PreviousSummary.TotalRequests)
+	require.Len(t, result.Channels, 1)
+	require.Equal(t, "A", result.Channels[0].Name)
+	require.ElementsMatch(t, []string{"A", "B"}, result.Facets.Channels)
+	require.Len(t, result.DataPoints, 3)
+	for i, count := range []int64{1, 0, 1} {
+		point := result.DataPoints[i]
+		require.Equal(t, start+int64(i)*step, point.Timestamp.UnixMilli())
+		require.Equal(t, count, point.RequestCount)
+		require.Equal(t, float64(count)*100, point.SuccessRate)
+	}
+}

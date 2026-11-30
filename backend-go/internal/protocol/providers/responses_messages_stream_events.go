@@ -131,7 +131,7 @@ func (s *responsesToClaudeStreamState) emitToolUse(root gjson.Result) []string {
 		}
 	}
 	if arguments == "" && stored != nil {
-		arguments = stored.Arguments
+		arguments = stored.Arguments.String()
 	}
 	if callID == "" {
 		callID = fmt.Sprintf("call_%d", s.nextBlockIndex)
@@ -146,7 +146,11 @@ func (s *responsesToClaudeStreamState) emitToolUse(root gjson.Result) []string {
 	if stored != nil {
 		stored.CallID = callID
 		stored.Name = name
-		stored.Arguments = arguments
+		// captureToolCall 已保存完成快照，相同参数不再分配并复制一遍。
+		if stored.Arguments.String() != arguments {
+			stored.Arguments.Reset()
+			stored.Arguments.WriteString(arguments)
+		}
 	}
 	index := s.nextBlockIndex
 	s.nextBlockIndex++
@@ -183,15 +187,19 @@ func (s *responsesToClaudeStreamState) captureToolCall(root gjson.Result) {
 		call.Name = name
 	}
 	if arguments := root.Get("item.arguments").String(); arguments != "" {
-		call.Arguments = arguments
+		call.Arguments.Reset()
+		call.Arguments.WriteString(arguments)
 	} else if arguments := root.Get("arguments").String(); arguments != "" {
-		call.Arguments = arguments
+		call.Arguments.Reset()
+		call.Arguments.WriteString(arguments)
 	} else if input := root.Get("item.input"); input.Exists() {
 		if input.Type == gjson.String {
 			inputJSON, _ := json.Marshal(map[string]string{"input": input.String()})
-			call.Arguments = string(inputJSON)
+			call.Arguments.Reset()
+			call.Arguments.Write(inputJSON)
 		} else if strings.TrimSpace(input.Raw) != "" {
-			call.Arguments = input.Raw
+			call.Arguments.Reset()
+			call.Arguments.WriteString(input.Raw)
 		}
 	}
 }
@@ -214,7 +222,7 @@ func (s *responsesToClaudeStreamState) captureToolArgumentDelta(root gjson.Resul
 		call.Name = name
 	}
 	if delta := root.Get("delta").String(); delta != "" {
-		call.Arguments += delta
+		call.Arguments.WriteString(delta)
 	}
 }
 
@@ -240,7 +248,7 @@ func (s *responsesToClaudeStreamState) outputFingerprint() string {
 			continue
 		}
 		items = append(items, types.ResponsesItem{
-			Type: "function_call", CallID: call.CallID, Name: call.Name, Arguments: call.Arguments,
+			Type: "function_call", CallID: call.CallID, Name: call.Name, Arguments: call.Arguments.String(),
 		})
 	}
 	return responsesAssistantOutputFingerprint(items)

@@ -68,85 +68,59 @@ func removeFromSlice(upstreams []UpstreamConfig, index int, label string) ([]Ups
 	return upstreams, &removed, nil
 }
 
-// addAPIKeyOp 向指定渠道添加 API 密钥（调用方必须持锁）
-func addAPIKeyOp(upstreams []UpstreamConfig, index int, apiKey string, label string) error {
+// addAPIKeyOp 向指定渠道添加 API 密钥（渠道已在配置候选中校验）
+func addAPIKeyOp(upstream *UpstreamConfig, index int, apiKey string, label string) error {
 	if strings.TrimSpace(apiKey) == "" || strings.ContainsAny(apiKey, "\r\n") {
 		return proxyConfigErrorf("API 密钥不能为空或包含换行")
 	}
-	if index < 0 || index >= len(upstreams) {
-		return fmt.Errorf("%w: 上游索引 %d", ErrChannelNotFound, index)
-	}
-	if slices.Contains(upstreams[index].APIKeys, apiKey) {
+	if slices.Contains(upstream.APIKeys, apiKey) {
 		return &ConfigError{Message: "API密钥已存在"}
 	}
-	upstreams[index].APIKeys = append(upstreams[index].APIKeys, apiKey)
+	upstream.APIKeys = append(upstream.APIKeys, apiKey)
 
 	var newHistoricalKeys []string
-	for _, hk := range upstreams[index].HistoricalAPIKeys {
+	for _, hk := range upstream.HistoricalAPIKeys {
 		if hk != apiKey {
 			newHistoricalKeys = append(newHistoricalKeys, hk)
 		} else {
-			log.Printf("[%s-Key] 上游 [%d] %s: Key %s 已从历史列表恢复", label, index, upstreams[index].Name, codec.MaskAPIKey(hk))
+			log.Printf("[%s-Key] 上游 [%d] %s: Key %s 已从历史列表恢复", label, index, upstream.Name, codec.MaskAPIKey(hk))
 		}
 	}
-	upstreams[index].HistoricalAPIKeys = newHistoricalKeys
+	upstream.HistoricalAPIKeys = newHistoricalKeys
 
-	log.Printf("[%s-Key] 已添加API密钥到上游 [%d] %s", label, index, upstreams[index].Name)
+	log.Printf("[%s-Key] 已添加API密钥到上游 [%d] %s", label, index, upstream.Name)
 	return nil
 }
 
-// removeAPIKeyOp 从指定渠道删除 API 密钥（调用方必须持锁）
-func removeAPIKeyOp(upstreams []UpstreamConfig, index int, apiKey string, label string) error {
-	if index < 0 || index >= len(upstreams) {
-		return fmt.Errorf("%w: 上游索引 %d", ErrChannelNotFound, index)
-	}
-	keys := upstreams[index].APIKeys
+// removeAPIKeyOp 从指定渠道删除 API 密钥（渠道已在配置候选中校验）
+func removeAPIKeyOp(upstream *UpstreamConfig, index int, apiKey string, label string) error {
+	keys := upstream.APIKeys
 	i := slices.Index(keys, apiKey)
 	if i < 0 {
 		return &ConfigError{Message: "API密钥不存在"}
 	}
-	upstreams[index].APIKeys = append(keys[:i], keys[i+1:]...)
+	upstream.APIKeys = append(keys[:i], keys[i+1:]...)
 
-	if !slices.Contains(upstreams[index].HistoricalAPIKeys, apiKey) {
-		upstreams[index].HistoricalAPIKeys = append(upstreams[index].HistoricalAPIKeys, apiKey)
-		log.Printf("[%s-Key] 上游 [%d] %s: Key %s 已移入历史列表", label, index, upstreams[index].Name, codec.MaskAPIKey(apiKey))
+	if !slices.Contains(upstream.HistoricalAPIKeys, apiKey) {
+		upstream.HistoricalAPIKeys = append(upstream.HistoricalAPIKeys, apiKey)
+		log.Printf("[%s-Key] 上游 [%d] %s: Key %s 已移入历史列表", label, index, upstream.Name, codec.MaskAPIKey(apiKey))
 	}
 
-	log.Printf("[%s-Key] 已从上游 [%d] %s 删除API密钥", label, index, upstreams[index].Name)
+	log.Printf("[%s-Key] 已从上游 [%d] %s 删除API密钥", label, index, upstream.Name)
 	return nil
 }
 
-// moveKeyToTopOp 将密钥移到列表顶部（调用方必须持锁）
-func moveKeyToTopOp(upstreams []UpstreamConfig, upstreamIndex int, apiKey string) error {
-	if upstreamIndex < 0 || upstreamIndex >= len(upstreams) {
-		return fmt.Errorf("%w: 上游索引 %d", ErrChannelNotFound, upstreamIndex)
-	}
-	upstream := &upstreams[upstreamIndex]
-	index := slices.Index(upstream.APIKeys, apiKey)
+func moveAPIKey(keys []string, apiKey string, toTop bool) error {
+	index := slices.Index(keys, apiKey)
 	if index < 0 {
 		return proxyConfigErrorf("API密钥不存在")
 	}
-	if index == 0 {
+	if toTop {
+		copy(keys[1:index+1], keys[:index])
+		keys[0] = apiKey
 		return nil
 	}
-	upstream.APIKeys = append([]string{apiKey}, append(upstream.APIKeys[:index], upstream.APIKeys[index+1:]...)...)
-	return nil
-}
-
-// moveKeyToBottomOp 将密钥移到列表底部（调用方必须持锁）
-func moveKeyToBottomOp(upstreams []UpstreamConfig, upstreamIndex int, apiKey string) error {
-	if upstreamIndex < 0 || upstreamIndex >= len(upstreams) {
-		return fmt.Errorf("%w: 上游索引 %d", ErrChannelNotFound, upstreamIndex)
-	}
-	upstream := &upstreams[upstreamIndex]
-	index := slices.Index(upstream.APIKeys, apiKey)
-	if index < 0 {
-		return proxyConfigErrorf("API密钥不存在")
-	}
-	if index == len(upstream.APIKeys)-1 {
-		return nil
-	}
-	upstream.APIKeys = append(upstream.APIKeys[:index], upstream.APIKeys[index+1:]...)
-	upstream.APIKeys = append(upstream.APIKeys, apiKey)
+	copy(keys[index:], keys[index+1:])
+	keys[len(keys)-1] = apiKey
 	return nil
 }

@@ -512,6 +512,46 @@ func TestVisionMigrationSkipsDeletedTombstones(t *testing.T) {
 	}
 }
 
+func TestVisionDefaults_PreserveExplicitSettingsAndSkipDeletedChannels(t *testing.T) {
+	for _, kind := range []string{"responses", "gemini"} {
+		t.Run(kind, func(t *testing.T) {
+			raw := []byte(`{"fuzzyModeEnabled":true,"settings":{"contentSafety":{}},"` + kind + `Upstream":[
+				{"id":"default","status":"active"},
+				{"id":"off","status":"active","visionCapable":false},
+				{"id":"layer","status":"active","visionLayerEnabled":true,"visionLayerChannelId":"vision"},
+				{"id":"gone","status":"deleted"}
+			]}`)
+			var candidate Config
+			require.NoError(t, json.Unmarshal(raw, &candidate))
+			for _, set := range candidate.channelSets() {
+				*set.loadBalance = "failover"
+				*set.pools = []ChannelPool{defaultChannelPool()}
+				for index := range *set.upstreams {
+					(*set.upstreams)[index].PoolID = DefaultChannelPoolID
+				}
+			}
+			changed, err := applyConfigDefaultsTo(&candidate, raw)
+			require.NoError(t, err)
+			require.True(t, changed)
+			set, err := candidate.channelSetFor(kind)
+			require.NoError(t, err)
+			channels := *set.upstreams
+			require.True(t, channels[0].VisionCapable)
+			require.False(t, channels[1].VisionCapable)
+			require.False(t, channels[2].VisionCapable)
+			require.True(t, channels[2].VisionLayerEnabled)
+			require.Equal(t, "vision", channels[2].VisionLayerChannelID)
+			require.False(t, channels[3].VisionCapable)
+			saved, err := json.Marshal(candidate)
+			require.NoError(t, err)
+			again := cloneConfig(candidate)
+			changed, err = applyConfigDefaultsTo(&again, saved)
+			require.NoError(t, err)
+			require.False(t, changed, "第二次加载不应重复迁移")
+		})
+	}
+}
+
 func TestPromotionConsumptionDoesNotRequireDiskWrite(t *testing.T) {
 	cm := newTransactionTestManager(t, "messages")
 	cm.config.Upstream[0].PromotionCount = 3

@@ -101,9 +101,10 @@ func PrepareRequest(
 	descriptions := make(map[string]string, len(images))
 	pendingImages := make([]visionImage, 0, len(images))
 	pendingFingerprints := make(map[string]struct{}, len(images))
+	var fingerprints visionmedia.ImageFingerprinter
 	// 先校验并去重全部图片，缓存与分析占位在选定渠道、解析实际模型后处理。
 	for _, image := range images {
-		fingerprint := visionmedia.ImageFingerprintForBlock(image)
+		fingerprint := fingerprints.ForBlock(image)
 		if fingerprint == "" {
 			return fmt.Errorf("无法为图片理解层中的图片生成指纹")
 		}
@@ -141,7 +142,7 @@ func PrepareRequest(
 		}
 	}
 
-	transformed, err := transformImagesForUpstream(payload, targetUpstream.ServiceType, descriptions)
+	transformed, err := transformImagesForUpstream(payload, targetUpstream.ServiceType, descriptions, &fingerprints)
 	if err != nil {
 		return wrapRequestError(http.StatusInternalServerError, "VISION_LAYER_INTERNAL_ERROR", err)
 	}

@@ -39,11 +39,10 @@ func (p *ResponsesProvider) ConvertToProviderRequest(
 	c.Set(upstreamreq.ContextKeyResponsesHistoryBoundary, false)
 	c.Set(responseToolContextKey, (*converters.ResponseToolContext)(nil))
 	// 读取原始请求体
-	bodyBytes, err := io.ReadAll(c.Request.Body)
+	bodyBytes, err := upstreamreq.ReadBufferedBody(c.Request)
 	if err != nil {
 		return nil, nil, fmt.Errorf("读取请求体失败: %w", err)
 	}
-	c.Request.Body = io.NopCloser(bytes.NewReader(bodyBytes))
 
 	conversationID := ""
 	if value, exists := c.Get(upstreamreq.ContextKeyConversationUserID); exists {

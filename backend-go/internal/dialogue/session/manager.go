@@ -211,7 +211,12 @@ func (sm *SessionManager) getOrCreateLocked(ctx context.Context, previous, conve
 		}
 		current = &candidate
 	}
-	sm.cacheLoadedSessionLocked(current)
+	if _, cached := sm.sessionBytes[current.ID]; cached {
+		// 命中时只更新访问时间，历史正文未变，沿用已计算的缓存预算。
+		sm.sessions[current.ID] = current
+	} else {
+		sm.cacheLoadedSessionLocked(current)
+	}
 	if previous != "" {
 		sm.responseMapping[previous] = ref
 		return responseSnapshot(current, previous, ref.Boundary)
@@ -290,9 +295,12 @@ func (sm *SessionManager) commitSnapshot(ctx context.Context, current *Session, 
 		next.TotalTokens += tokens
 		next.HasVisionContent = next.HasVisionContent || vision
 	}
-	for _, item := range next.Messages {
-		if visionmedia.ResponsesItemHasVisionContent(item) {
-			next.HasVisionContent = true
+	if !next.HasVisionContent {
+		for _, item := range next.Messages {
+			if visionmedia.ResponsesItemHasVisionContent(item) {
+				next.HasVisionContent = true
+				break
+			}
 		}
 	}
 	if responseID != "" || replace {

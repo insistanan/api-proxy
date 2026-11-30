@@ -135,7 +135,7 @@ export function useChannelQuickMode(deps: UseChannelQuickModeDeps) {
       modelMapping: {},
       defaultModel: '',
       poolId: form.poolId,
-      visionCapable: isVisionPreset || props.channelType === 'responses',
+      visionCapable: isVisionPreset || props.channelType === 'responses' || props.channelType === 'gemini',
       excludeFromConversation: isVisionPreset,
       visionLayerEnabled: false,
       disablePromptCacheKey: false,

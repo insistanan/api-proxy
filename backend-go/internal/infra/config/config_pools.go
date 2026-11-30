@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -172,6 +173,20 @@ func (cm *ConfigManager) GetChannelPools(kind string) []ChannelPool {
 	cm.mu.RLock()
 	defer cm.mu.RUnlock()
 	return append([]ChannelPool(nil), cm.channelPoolsLocked(kind)...)
+}
+
+// CatalogPoolSnapshot 在同一个配置版本中读取公开模型目录所需的分组和免费开关。
+func (cm *ConfigManager) CatalogPoolSnapshot() (map[string][]ChannelPool, bool) {
+	cm.mu.RLock()
+	defer cm.mu.RUnlock()
+
+	sets := cm.config.channelSets()
+	pools := make(map[string][]ChannelPool, len(sets))
+	for _, set := range sets {
+		pools[set.kind] = slices.Clone(*set.pools)
+	}
+	free := cm.config.FreeChannels
+	return pools, free != nil && free.Kilo.Enabled
 }
 
 func (cm *ConfigManager) channelPoolsLocked(kind string) []ChannelPool {

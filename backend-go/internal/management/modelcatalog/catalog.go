@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -23,16 +24,7 @@ var (
 	versionSuffixPattern    = regexp.MustCompile(`/v\d+[a-z]*$`)
 	retiredChatAliasPattern = regexp.MustCompile(`^[A-Za-z0-9._:-]+__c[0-9]+__k[0-9a-f]{8}(?:__m[0-9a-f]{6}(?:_[0-9]+)?)?$`)
 
-	// publicPoolKinds 决定从哪些协议收集分组并暴露为可选模型。
-	publicPoolKinds = []string{
-		"messages",
-		"responses",
-		"chat",
-		"gemini",
-		"images",
-		"embeddings",
-		"decisions",
-	}
+	publicPoolKinds = config.ChannelKinds()
 )
 
 type ModelEntry struct {
@@ -49,19 +41,13 @@ type ModelsResponse struct {
 
 func OpenAIModels(ctx context.Context, cfgManager *config.ConfigManager) ModelsResponse {
 	_ = ctx
-	return ModelsResponse{Object: "list", Data: publicModelEntries(cfgManager)}
+	return ModelsResponse{Object: "list", Data: publicModelEntriesForKind(cfgManager, "")}
 }
 
 // ModelsForKind 按客户端入口协议筛选目录，与渠道实际上游协议无关。空串表示全部入口。
 func ModelsForKind(cfgManager *config.ConfigManager, kind string) (ModelsResponse, error) {
-	if kind != "" {
-		valid := false
-		for _, supported := range publicPoolKinds {
-			valid = valid || kind == supported
-		}
-		if !valid {
-			return ModelsResponse{}, fmt.Errorf("无效的入口协议 %q", kind)
-		}
+	if kind != "" && !slices.Contains(publicPoolKinds, kind) {
+		return ModelsResponse{}, fmt.Errorf("无效的入口协议 %q", kind)
 	}
 	return ModelsResponse{Object: "list", Data: publicModelEntriesForKind(cfgManager, kind)}, nil
 }
@@ -72,7 +58,7 @@ func ModelDetail(ctx context.Context, cfgManager *config.ConfigManager, modelID 
 	if modelID == "" {
 		return ModelEntry{}, false
 	}
-	for _, model := range publicModelEntries(cfgManager) {
+	for _, model := range publicModelEntriesForKind(cfgManager, "") {
 		if model.ID == modelID {
 			return model, true
 		}
@@ -85,21 +71,14 @@ func IsRetiredChatAlias(modelID string) bool {
 	return retiredChatAliasPattern.MatchString(modelID)
 }
 
-// publicModelEntries 只根据已配置分组生成目录：普通分组使用匹配词，免费分组统一使用 free。
-// 不暴露渠道级上游模型或 Chat 路由别名（如 model__c0__kxxxxxxxx）。
-func publicModelEntries(cfgManager *config.ConfigManager) []ModelEntry {
-	return publicModelEntriesForKind(cfgManager, "")
-}
-
+// 目录只公布分组匹配词和免费分组，不暴露渠道级模型或已退役的路由别名。
 func publicModelEntriesForKind(cfgManager *config.ConfigManager, kind string) []ModelEntry {
 	if cfgManager == nil {
 		return []ModelEntry{}
 	}
-	// 分组与免费清单从同一配置快照读取，热重载时不会混入不同版本的数据。
-	cfg := cfgManager.GetConfig()
-	data := poolMatcherModels(cfg, kind)
-	shared := cfg.FreeChannels
-	if shared != nil && shared.Kilo.Enabled && (kind == "" || config.SupportsFreeChannels(kind)) {
+	pools, freeEnabled := cfgManager.CatalogPoolSnapshot()
+	data := poolMatcherModels(pools, kind)
+	if freeEnabled && (kind == "" || config.SupportsFreeChannels(kind)) {
 		owner := "pool:chat,gemini,messages,responses"
 		if kind != "" {
 			owner = "pool:" + kind
@@ -112,55 +91,26 @@ func publicModelEntriesForKind(cfgManager *config.ConfigManager, kind string) []
 
 // poolMatcherModels 把非通配符分组的 modelMatcher 暴露为可选模型 ID。
 // 客户端用该 ID 发请求时，调度器按 contains 最长匹配进入对应分组，再走渠道映射/故障转移。
-func poolMatcherModels(cfg config.Config, kind string) []ModelEntry {
-	groups := []struct {
-		kind  string
-		pools []config.ChannelPool
-	}{
-		{"messages", cfg.MessagePools}, {"responses", cfg.ResponsesPools},
-		{"chat", cfg.ChatPools}, {"gemini", cfg.GeminiPools}, {"images", cfg.ImagesPools},
-		{"embeddings", cfg.EmbeddingsPools}, {"decisions", cfg.DecisionsPools},
-	}
-	// matcher -> 出现过的协议种类（用于 owned_by）
+func poolMatcherModels(poolsByKind map[string][]config.ChannelPool, kind string) []ModelEntry {
 	matcherKinds := make(map[string][]string)
-	for _, group := range groups {
-		if kind != "" && group.kind != kind {
+	for poolKind, pools := range poolsByKind {
+		if kind != "" && kind != poolKind {
 			continue
 		}
-		for _, pool := range group.pools {
-			if pool.ID == config.FreeChannelPoolID {
+		for _, pool := range pools {
+			matcher := strings.ToLower(strings.TrimSpace(pool.ModelMatcher))
+			if pool.ID == config.FreeChannelPoolID || matcher == "" || matcher == "*" {
 				continue
 			}
-			matcher := strings.TrimSpace(pool.ModelMatcher)
-			if matcher == "" || matcher == "*" {
-				continue
-			}
-			// 对外模型 ID 保持与调度匹配规则一致（小写 contains）
-			matcher = strings.ToLower(matcher)
 			kinds := matcherKinds[matcher]
-			alreadyListed := false
-			for _, existingKind := range kinds {
-				if existingKind == group.kind {
-					alreadyListed = true
-					break
-				}
+			if !slices.Contains(kinds, poolKind) {
+				matcherKinds[matcher] = append(kinds, poolKind)
 			}
-			if alreadyListed {
-				continue
-			}
-			matcherKinds[matcher] = append(kinds, group.kind)
 		}
 	}
 
-	matchers := make([]string, 0, len(matcherKinds))
-	for matcher := range matcherKinds {
-		matchers = append(matchers, matcher)
-	}
-	sort.Strings(matchers)
-
-	models := make([]ModelEntry, 0, len(matchers))
-	for _, matcher := range matchers {
-		kinds := matcherKinds[matcher]
+	models := make([]ModelEntry, 0, len(matcherKinds))
+	for matcher, kinds := range matcherKinds {
 		sort.Strings(kinds)
 		models = append(models, ModelEntry{
 			ID:      matcher,
@@ -186,12 +136,11 @@ func DiscoverUpstreamModels(ctx context.Context, cfgManager *config.ConfigManage
 
 	discoveryCtx, cancel := context.WithTimeout(ctx, modelsRequestTimeout)
 	defer cancel()
-	models, _, method, err := discoverModelsForKey(discoveryCtx, cfgManager, upstream, apiKey, baseURLs)
+	models, method, err := discoverModelsForKey(discoveryCtx, cfgManager, upstream, apiKey, baseURLs)
 	if err != nil {
 		return ModelsResponse{}, err
 	}
 
-	sort.Strings(models)
 	entries := make([]ModelEntry, 0, len(models))
 	for _, model := range models {
 		entries = append(entries, ModelEntry{

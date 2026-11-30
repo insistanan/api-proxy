@@ -3,8 +3,8 @@ package logs
 import (
 	"errors"
 	"net/http"
-	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 	"insistanan/api-proxy/internal/dialogue/conversation"
@@ -12,16 +12,20 @@ import (
 )
 
 func logPageLimit(c *gin.Context, defaultLimit int) (int, bool) {
-	raw := c.Query("limit")
-	if raw == "" {
-		return defaultLimit, true
-	}
-	limit, err := strconv.Atoi(raw)
-	if err != nil || limit < 1 || limit > 100 {
+	limit, ok := positiveLogInt(c.Query("limit"), defaultLimit, 100)
+	if !ok {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "limit 必须在 1 到 100 之间"})
-		return 0, false
 	}
-	return limit, true
+	return limit, ok
+}
+
+func logSearch(c *gin.Context) (string, bool) {
+	search := strings.TrimSpace(c.Query("q"))
+	if utf8.RuneCountInString(search) > 200 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "搜索内容不能超过 200 个字符"})
+		return "", false
+	}
+	return search, true
 }
 
 func writeLogPageError(c *gin.Context, err error) {
@@ -42,9 +46,8 @@ func logListOptions(c *gin.Context) (logger.LogConversationListOptions, bool) {
 	if !ok {
 		return opts, false
 	}
-	search := strings.TrimSpace(c.Query("q"))
-	if len([]rune(search)) > 200 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "搜索内容不能超过 200 个字符"})
+	search, ok := logSearch(c)
+	if !ok {
 		return opts, false
 	}
 	status := c.Query("status")
@@ -54,16 +57,8 @@ func logListOptions(c *gin.Context) (logger.LogConversationListOptions, bool) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "无效的调用状态"})
 		return opts, false
 	}
-	from, ok := parseRequestLogTime(c, "from")
+	from, to, ok := parseLogListRange(c)
 	if !ok {
-		return opts, false
-	}
-	to, ok := parseRequestLogTime(c, "to")
-	if !ok {
-		return opts, false
-	}
-	if !from.IsZero() && !to.IsZero() && from.After(to) {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "开始时间不能晚于结束时间"})
 		return opts, false
 	}
 	var fromMilli, toMilli int64
@@ -181,9 +176,8 @@ func GetRuntimeLogs(store *logger.Store) gin.HandlerFunc {
 		if !ok {
 			return
 		}
-		search := strings.TrimSpace(c.Query("q"))
-		if len([]rune(search)) > 200 {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "搜索内容不能超过 200 个字符"})
+		search, ok := logSearch(c)
+		if !ok {
 			return
 		}
 		page, err := store.ListRuntimeLogs(c.Request.Context(), logger.RuntimeLogOptions{Search: search, Before: c.Query("before"), Limit: limit})
@@ -208,18 +202,12 @@ func GetLogStorageStatus(store *logger.Store) gin.HandlerFunc {
 
 func GetSystemLogs(store *logger.Store) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		limit := 100
-		if rawLimit := c.Query("limit"); rawLimit != "" {
-			parsed, err := strconv.Atoi(rawLimit)
-			if err != nil || parsed < 1 {
-				c.JSON(http.StatusBadRequest, gin.H{"error": "invalid limit"})
-				return
-			}
-			limit = parsed
+		limit, ok := positiveLogInt(c.Query("limit"), 100, 0)
+		if !ok {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid limit"})
+			return
 		}
-		if limit > 200 {
-			limit = 200
-		}
+		limit = min(limit, 200)
 
 		logs, err := store.ListSystemLogSummaries(c.Request.Context(), logger.SystemLogListOptions{
 			APIType: c.Query("type"),

@@ -74,6 +74,12 @@ func NewSSEEventReader(ctx context.Context, reader io.Reader) *SSEEventReader {
 	return &SSEEventReader{ctx: ctx, reader: bufio.NewReaderSize(reader, 64*1024)}
 }
 
+// Reset 开始读取新输入并复用缓冲区。
+func (r *SSEEventReader) Reset(reader io.Reader) {
+	r.reader.Reset(reader)
+	r.event, r.err = SSEEvent{}, nil
+}
+
 func (r *SSEEventReader) Scan() bool {
 	if r.err != nil {
 		return false

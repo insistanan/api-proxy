@@ -51,11 +51,10 @@ type claudeResponsesRequest struct {
 }
 
 func (p *MessagesResponsesProvider) ConvertToProviderRequest(c *gin.Context, upstream *config.UpstreamConfig, apiKey string) (*http.Request, []byte, error) {
-	originalBodyBytes, err := io.ReadAll(c.Request.Body)
+	originalBodyBytes, err := upstreamreq.ReadBufferedBody(c.Request)
 	if err != nil {
 		return nil, nil, fmt.Errorf("读取请求体失败: %w", err)
 	}
-	c.Request.Body = io.NopCloser(bytes.NewReader(originalBodyBytes))
 
 	// 主流程已经把经过 registry 解析的内部 conversation ID 写入 context。
 	conversationID := ""

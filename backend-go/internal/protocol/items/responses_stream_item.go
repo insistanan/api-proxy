@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strings"
 
 	"insistanan/api-proxy/internal/protocol/types"
 )
@@ -102,10 +103,7 @@ func (c *ResponsesOutputCollector) entry(data, item map[string]interface{}, kind
 }
 
 func (e *responseOutputEntry) item() (types.ResponsesItem, error) {
-	raw := make(map[string]interface{}, len(e.raw)+2)
-	for key, value := range e.raw {
-		raw[key] = value
-	}
+	raw := collectedFieldsSnapshot(e.raw)
 	for section, parts := range e.parts {
 		if snapshot, exists := raw[section]; exists {
 			if list, ok := snapshot.([]interface{}); !ok || len(list) > 0 {
@@ -119,11 +117,22 @@ func (e *responseOutputEntry) item() (types.ResponsesItem, error) {
 		sort.Ints(indices)
 		values := make([]interface{}, 0, len(parts))
 		for _, index := range indices {
-			values = append(values, parts[index])
+			values = append(values, collectedFieldsSnapshot(parts[index]))
 		}
 		raw[section] = values
 	}
 	return types.ParseResponsesItem(raw)
+}
+
+func collectedFieldsSnapshot(fields map[string]interface{}) map[string]interface{} {
+	snapshot := make(map[string]interface{}, len(fields))
+	for key, value := range fields {
+		if buffer, ok := value.(*strings.Builder); ok {
+			value = buffer.String()
+		}
+		snapshot[key] = value
+	}
+	return snapshot
 }
 
 func responsePartIndex(value interface{}, field string) (int, error) {

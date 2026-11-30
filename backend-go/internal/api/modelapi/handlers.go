@@ -24,7 +24,7 @@ func RegisterRoutes(r *gin.Engine, env *config.EnvConfig, cfg *config.ConfigMana
 // AdminListHandler 复用相同的入口筛选，管理组负责鉴权；响应始终采用 OpenAI 目录格式。
 func AdminListHandler(cfg *config.ConfigManager) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		kind, err := requestKind(c)
+		kind, err := requestKind(c, c.Request.URL.Query())
 		if err != nil {
 			writeError(c, formatOpenAI, http.StatusBadRequest, err.Error())
 			return
@@ -40,7 +40,8 @@ func AdminListHandler(cfg *config.ConfigManager) gin.HandlerFunc {
 
 func publicHandler(cfg *config.ConfigManager, nativeGemini, detail bool) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		options, err := requestOptions(c, nativeGemini)
+		query := c.Request.URL.Query()
+		options, err := requestOptions(c, query, nativeGemini)
 		if err != nil {
 			writeError(c, options.format, http.StatusBadRequest, err.Error())
 			return
@@ -80,7 +81,7 @@ func publicHandler(cfg *config.ConfigManager, nativeGemini, detail bool) gin.Han
 			writeError(c, options.format, http.StatusNotFound, "该入口协议的公开目录中没有此模型")
 			return
 		}
-		response, err := listResponse(c, models, options.format)
+		response, err := listResponse(query, models, options.format)
 		if err != nil {
 			writeError(c, options.format, http.StatusBadRequest, err.Error())
 			return

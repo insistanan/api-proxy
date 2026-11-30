@@ -242,6 +242,7 @@ func (a *app) setupHTTP() *gin.Engine {
 
 	// 创建路由器。QuietPollingLogs 由日志级别决定，FilteredLogger 据此过滤轮询访问日志。
 	r := gin.New()
+	r.Use(middleware.ReleaseRequestData())
 	r.Use(middleware.FilteredLogger(a.envCfg))
 	r.Use(gin.Recovery())
 	r.Use(func(c *gin.Context) {

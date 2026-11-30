@@ -1,6 +1,7 @@
 package proxycore
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -23,6 +24,35 @@ func BenchmarkConversationObservation(b *testing.B) {
 		if _, _, _, err := parseConversationObservation(nil, "messages", body); err != nil {
 			b.Fatal(err)
 		}
+	}
+}
+
+func BenchmarkConversationObservation_ReplayedImages(b *testing.B) {
+	data := base64.StdEncoding.EncodeToString([]byte(strings.Repeat("image", 64<<10)))
+	for _, kind := range []string{"responses", "gemini"} {
+		b.Run(kind, func(b *testing.B) {
+			rootKey, contentKey := "input", "content"
+			image := map[string]any{"type": "input_image", "image_url": "data:image/png;base64," + data}
+			if kind == "gemini" {
+				rootKey, contentKey = "contents", "parts"
+				image = map[string]any{"inlineData": map[string]any{"mimeType": "image/png", "data": data}}
+			}
+			items := make([]any, 4)
+			for i := range items {
+				items[i] = map[string]any{"role": "user", contentKey: []any{image}}
+			}
+			body, err := json.Marshal(map[string]any{rootKey: items})
+			if err != nil {
+				b.Fatal(err)
+			}
+			b.ReportAllocs()
+			b.SetBytes(int64(len(body)))
+			for b.Loop() {
+				if _, _, images, err := parseConversationObservation(nil, kind, body); err != nil || len(images) != 1 {
+					b.Fatalf("图片观测失败: %v, 图片数: %d", err, len(images))
+				}
+			}
+		})
 	}
 }
 

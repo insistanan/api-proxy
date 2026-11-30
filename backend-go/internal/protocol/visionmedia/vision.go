@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"strings"
 
 	"insistanan/api-proxy/internal/protocol/types"
@@ -15,6 +16,50 @@ var visionContentTypes = map[string]struct{}{
 	"image":       {},
 	"image_url":   {},
 	"input_image": {},
+}
+
+// ImageFingerprinter 仅在一次同步处理内复用图片指纹；零值可用，不支持并发访问。
+// 键借用已有的不可变字符串，不复制图片，也不能保存到全局或跨请求缓存。
+type ImageFingerprinter struct {
+	values map[imageFingerprintSource]string
+}
+
+type imageFingerprintSource struct {
+	value  string
+	inline bool
+}
+
+func (f *ImageFingerprinter) fingerprint(value string, inline bool) string {
+	key := imageFingerprintSource{value: value, inline: inline}
+	if f != nil {
+		if result, ok := f.values[key]; ok {
+			return result
+		}
+	}
+	var result string
+	if inline {
+		result = base64Fingerprint(value)
+	} else {
+		sum := sha256.Sum256([]byte(value))
+		result = "url-sha256:" + hex.EncodeToString(sum[:])
+	}
+	if f != nil {
+		if f.values == nil {
+			f.values = make(map[imageFingerprintSource]string)
+		}
+		f.values[key] = result
+	}
+	return result
+}
+
+// ForBlock 读取块的当前内容；块被改写后不会复用旧图片的结果。nil 接收器禁用复用。
+func (f *ImageFingerprinter) ForBlock(block map[string]interface{}) string {
+	return imageFingerprintForBlock(block, f)
+}
+
+// FromValue 提取图片列表，并复用本阶段已经计算过的图片指纹。
+func (f *ImageFingerprinter) FromValue(payload any) []string {
+	return extractImageFingerprintsFromValue(payload, f)
 }
 
 // DetectImageContent 检测请求体中是否包含图片内容。
@@ -55,6 +100,10 @@ func ExtractImageFingerprints(body []byte) []string {
 
 // ExtractImageFingerprintsFromValue 读取已有 JSON 快照，不改写调用方的数据。
 func ExtractImageFingerprintsFromValue(payload any) []string {
+	return extractImageFingerprintsFromValue(payload, nil)
+}
+
+func extractImageFingerprintsFromValue(payload any, fingerprints *ImageFingerprinter) []string {
 	seen := make(map[string]struct{})
 	result := make([]string, 0)
 	add := func(fingerprint string) {
@@ -78,7 +127,7 @@ func ExtractImageFingerprintsFromValue(payload any) []string {
 		case map[string]interface{}:
 			if inlineData, ok := v["inlineData"].(map[string]interface{}); ok {
 				if data, ok := inlineData["data"].(string); ok {
-					add(base64Fingerprint(data))
+					add(fingerprints.fingerprint(data, true))
 				}
 			}
 
@@ -90,25 +139,25 @@ func ExtractImageFingerprintsFromValue(payload any) []string {
 					switch strings.ToLower(strings.TrimSpace(sourceType)) {
 					case "base64":
 						if data, ok := source["data"].(string); ok {
-							add(base64Fingerprint(data))
+							add(fingerprints.fingerprint(data, true))
 						}
 					case "url":
 						if url, ok := source["url"].(string); ok {
-							add(imageReferenceFingerprint(url))
+							add(fingerprints.reference(url))
 						}
 					}
 				}
 			}
 			if typeValue == "image_url" || typeValue == "input_image" {
 				if url, ok := extractImageURL(v, typeValue); ok {
-					add(imageReferenceFingerprint(url))
+					add(fingerprints.reference(url))
 				}
 			}
 			if fileData, ok := v["fileData"].(map[string]interface{}); ok {
 				mimeType, _ := fileData["mimeType"].(string)
 				fileURI, _ := fileData["fileUri"].(string)
 				if strings.HasPrefix(strings.ToLower(strings.TrimSpace(mimeType)), "image/") {
-					add(imageReferenceFingerprint(fileURI))
+					add(fingerprints.reference(fileURI))
 				}
 			}
 
@@ -124,12 +173,16 @@ func ExtractImageFingerprintsFromValue(payload any) []string {
 // ImageFingerprintForBlock 为单个图片内容块生成不可逆指纹。
 // 该指纹用于图片理解结果的逐图缓存，不保存图片原文。
 func ImageFingerprintForBlock(block map[string]interface{}) string {
+	return imageFingerprintForBlock(block, nil)
+}
+
+func imageFingerprintForBlock(block map[string]interface{}, fingerprints *ImageFingerprinter) string {
 	if block == nil {
 		return ""
 	}
 	if inlineData, ok := block["inlineData"].(map[string]interface{}); ok {
 		if data, ok := inlineData["data"].(string); ok {
-			return base64Fingerprint(data)
+			return fingerprints.fingerprint(data, true)
 		}
 	}
 
@@ -141,62 +194,71 @@ func ImageFingerprintForBlock(block map[string]interface{}) string {
 			switch strings.ToLower(strings.TrimSpace(sourceType)) {
 			case "base64":
 				if data, ok := source["data"].(string); ok {
-					return base64Fingerprint(data)
+					return fingerprints.fingerprint(data, true)
 				}
 			case "url":
 				if url, ok := source["url"].(string); ok {
-					return imageReferenceFingerprint(url)
+					return fingerprints.reference(url)
 				}
 			}
 		}
 	}
 	if typeValue == "image_url" || typeValue == "input_image" {
 		if url, ok := extractImageURL(block, typeValue); ok {
-			return imageReferenceFingerprint(url)
+			return fingerprints.reference(url)
 		}
 	}
 	if fileData, ok := block["fileData"].(map[string]interface{}); ok {
 		mimeType, _ := fileData["mimeType"].(string)
 		fileURI, _ := fileData["fileUri"].(string)
 		if strings.HasPrefix(strings.ToLower(strings.TrimSpace(mimeType)), "image/") {
-			return imageReferenceFingerprint(fileURI)
+			return fingerprints.reference(fileURI)
 		}
 	}
 	return ""
 }
 
 func base64Fingerprint(value string) string {
-	value = strings.Map(func(r rune) rune {
-		if r == '\r' || r == '\n' || r == '\t' || r == ' ' {
-			return -1
-		}
-		return r
-	}, strings.TrimSpace(value))
+	value = strings.TrimSpace(value)
+	// 常规载荷没有空白，避免逐个 Unicode 字符扫描；只有异常排版才复制清理。
+	if strings.ContainsAny(value, "\r\n\t ") {
+		value = strings.Map(func(r rune) rune {
+			if r == '\r' || r == '\n' || r == '\t' || r == ' ' {
+				return -1
+			}
+			return r
+		}, value)
+	}
 	if value == "" {
 		return ""
 	}
 
-	decoded, err := base64.StdEncoding.DecodeString(value)
-	if err != nil {
-		decoded, err = base64.RawStdEncoding.DecodeString(value)
-		if err != nil {
-			return ""
-		}
+	// 流式解码只保留固定大小的中间缓冲，不为哈希物化整张图片。
+	// NewDecoder 分块校验；先限制填充位置，避免块边界后的数据被当成新片段接受。
+	if padding := strings.IndexByte(value, '='); padding >= 0 && padding < len(value)-2 {
+		return ""
 	}
-	sum := sha256.Sum256(decoded)
-	return "sha256:" + hex.EncodeToString(sum[:])
+	encoding := base64.RawStdEncoding
+	if value[len(value)-1] == '=' {
+		encoding = base64.StdEncoding
+	}
+	hash := sha256.New()
+	var buffer [4096]byte
+	if _, err := io.CopyBuffer(hash, base64.NewDecoder(encoding, strings.NewReader(value)), buffer[:]); err != nil {
+		return ""
+	}
+	return "sha256:" + hex.EncodeToString(hash.Sum(nil))
 }
 
-func imageReferenceFingerprint(reference string) string {
+func (f *ImageFingerprinter) reference(reference string) string {
 	reference = strings.TrimSpace(reference)
 	if reference == "" {
 		return ""
 	}
 	if _, data, ok := ParseImageDataURL(reference); ok {
-		return base64Fingerprint(data)
+		return f.fingerprint(data, true)
 	}
-	sum := sha256.Sum256([]byte(reference))
-	return "url-sha256:" + hex.EncodeToString(sum[:])
+	return f.fingerprint(reference, false)
 }
 
 // ResponsesItemHasVisionContent 检测单个 ResponsesItem 是否包含图片内容。

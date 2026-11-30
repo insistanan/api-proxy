@@ -1,7 +1,6 @@
 package proxycore
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -64,13 +63,13 @@ func ReadRequestBody(c *gin.Context, maxBodySize int64) ([]byte, error) {
 	}
 
 	// 恢复请求体供后续使用
-	c.Request.Body = io.NopCloser(bytes.NewReader(bodyBytes))
+	upstreamreq.SetBufferedBody(c.Request, bodyBytes)
 	return bodyBytes, nil
 }
 
 // RestoreRequestBody 恢复请求体供后续使用
 func RestoreRequestBody(c *gin.Context, bodyBytes []byte) {
-	c.Request.Body = io.NopCloser(bytes.NewReader(bodyBytes))
+	upstreamreq.SetBufferedBody(c.Request, bodyBytes)
 }
 
 // LogOriginalRequest 记录原始请求信息

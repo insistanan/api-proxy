@@ -32,14 +32,13 @@ func FilterPrivateParamsWithWhitelist(requestBodyBytes []byte, whitelist []strin
 	}
 
 	var removedKeys []string
-	var path []string
-
-	filteredPayload, modified := filterRecursive(payload, path, &removedKeys, whitelistSet)
-	if !modified {
+	// 解析得到的树只归过滤器所有，原地修改不会影响原始请求字节。
+	filterRecursive(payload, false, &removedKeys, whitelistSet)
+	if len(removedKeys) == 0 {
 		return requestBodyBytes, false, nil
 	}
 
-	filteredBytes, err := codec.MarshalJSONNoEscape(filteredPayload)
+	filteredBytes, err := codec.MarshalJSONNoEscape(payload)
 	if err != nil {
 		return requestBodyBytes, false, nil
 	}
@@ -53,53 +52,24 @@ func isSchemaNameMapKey(key string) bool {
 
 func filterRecursive(
 	value interface{},
-	path []string,
+	isSchemaNameMap bool,
 	removedKeys *[]string,
 	whitelist map[string]bool,
-) (interface{}, bool) {
+) {
 	switch typed := value.(type) {
 	case map[string]interface{}:
-		isSchemaNameMap := false
-		if len(path) > 0 {
-			isSchemaNameMap = isSchemaNameMapKey(path[len(path)-1])
-		}
-
-		filteredMap := make(map[string]interface{}, len(typed))
-		anyModified := false
-
 		for key, val := range typed {
 			// 字段以 _ 开头，不在白名单且当前不是 JSON Schema 属性名称字典
 			if strings.HasPrefix(key, "_") && !whitelist[key] && !isSchemaNameMap {
 				*removedKeys = append(*removedKeys, key)
-				anyModified = true
+				delete(typed, key)
 				continue
 			}
-
-			subPath := append(path, key)
-			filteredVal, subModified := filterRecursive(val, subPath, removedKeys, whitelist)
-			if subModified {
-				anyModified = true
-			}
-			filteredMap[key] = filteredVal
+			filterRecursive(val, isSchemaNameMapKey(key), removedKeys, whitelist)
 		}
-
-		return filteredMap, anyModified
-
 	case []interface{}:
-		filteredSlice := make([]interface{}, len(typed))
-		anyModified := false
-
-		for i, item := range typed {
-			filteredItem, subModified := filterRecursive(item, path, removedKeys, whitelist)
-			if subModified {
-				anyModified = true
-			}
-			filteredSlice[i] = filteredItem
+		for _, item := range typed {
+			filterRecursive(item, isSchemaNameMap, removedKeys, whitelist)
 		}
-
-		return filteredSlice, anyModified
-
-	default:
-		return value, false
 	}
 }

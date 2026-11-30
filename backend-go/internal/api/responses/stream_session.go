@@ -13,17 +13,24 @@ import (
 // 交付层仅解码完整 SSE；条目和分片归并由协议层公共收集器负责。
 type responsesStreamSessionCollector struct {
 	output *respitems.ResponsesOutputCollector
+	source strings.Reader
+	reader *codec.SSEEventReader
 	err    error
 }
 
 func newResponsesStreamSessionCollector() *responsesStreamSessionCollector {
-	return &responsesStreamSessionCollector{output: respitems.NewResponsesOutputCollector()}
+	c := &responsesStreamSessionCollector{output: respitems.NewResponsesOutputCollector()}
+	c.reader = codec.NewSSEEventReader(context.Background(), &c.source)
+	return c
 }
 func (c *responsesStreamSessionCollector) consumeEvent(event string) {
 	if c.err != nil {
 		return
 	}
-	reader := codec.NewSSEEventReader(context.Background(), strings.NewReader(event))
+	c.source.Reset(event)
+	defer c.source.Reset("")
+	reader := c.reader
+	reader.Reset(&c.source)
 	for reader.Scan() {
 		payload := reader.Event().Data
 		if payload == "" || payload == codec.SSEDoneMarker {

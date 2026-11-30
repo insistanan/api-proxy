@@ -65,8 +65,12 @@ func (s *responsesToClaudeStreamState) eventPartKey(root gjson.Result, kind stri
 
 // 每个输出条目、内容块分别累计，终态仅补回尚未交付的后缀。
 func (s *responsesToClaudeStreamState) deliverPart(key responsesPartKey, value string, reasoning, snapshot bool) []string {
+	buffer := s.deliveredParts[key]
 	if snapshot {
-		previous := s.deliveredParts[key]
+		previous := ""
+		if buffer != nil {
+			previous = buffer.String()
+		}
 		if !strings.HasPrefix(value, previous) {
 			s.failed = true
 			s.failedMessage = "Responses 完成内容与已交付增量不一致: " + key.kind + " " + key.itemID
@@ -77,7 +81,11 @@ func (s *responsesToClaudeStreamState) deliverPart(key responsesPartKey, value s
 	if value == "" {
 		return nil
 	}
-	s.deliveredParts[key] += value
+	if buffer == nil {
+		buffer = new(strings.Builder)
+		s.deliveredParts[key] = buffer
+	}
+	buffer.WriteString(value)
 	if reasoning {
 		s.reasoning.WriteString(value)
 		return s.emitReasoningDelta(value)

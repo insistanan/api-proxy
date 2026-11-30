@@ -1,5 +1,4 @@
-// Model list response parsers.
-// Supports mainstream upstream response shapes beyond strict OpenAI {data:[{id}]}.
+// 模型目录解析兼容原生响应和常见代理的列表格式。
 package modelcatalog
 
 import (
@@ -30,47 +29,6 @@ func parseModelsFlexible(body []byte) ([]string, error) {
 		return nil, fmt.Errorf("no model ids found in response")
 	}
 	return models, nil
-}
-
-func parseOpenAIModels(body []byte) ([]string, error) {
-	return parseModelsFlexible(body)
-}
-
-func parseAnthropicModels(body []byte) ([]string, error) {
-	// Anthropic uses the same data[].id shape as OpenAI; flexible parser covers it
-	// and also tolerates display_name-only entries if id is missing.
-	return parseModelsFlexible(body)
-}
-
-func parseGeminiModels(body []byte) ([]string, error) {
-	var resp struct {
-		Models []struct {
-			Name                       string   `json:"name"`
-			SupportedGenerationMethods []string `json:"supportedGenerationMethods"`
-		} `json:"models"`
-	}
-	if err := json.Unmarshal(body, &resp); err != nil {
-		// Fall back to flexible extraction for Gemini OpenAI-compat or proxies.
-		return parseModelsFlexible(body)
-	}
-	if len(resp.Models) == 0 {
-		return parseModelsFlexible(body)
-	}
-
-	models := make([]string, 0, len(resp.Models))
-	for _, item := range resp.Models {
-		if !supportsGeminiGeneration(item.SupportedGenerationMethods) {
-			continue
-		}
-		id := strings.TrimPrefix(strings.TrimSpace(item.Name), "models/")
-		if id != "" {
-			models = append(models, id)
-		}
-	}
-	if len(models) == 0 {
-		return nil, fmt.Errorf("gemini models response contained no generateContent models")
-	}
-	return utils.DedupeSortedStrings(models), nil
 }
 
 func parseOllamaModels(body []byte) ([]string, error) {
@@ -113,13 +71,13 @@ func supportsGeminiGeneration(methods []string) bool {
 	return false
 }
 
-// anthropicPageMeta captures Anthropic list pagination fields.
-type anthropicPageMeta struct {
-	HasMore bool   `json:"has_more"`
-	LastID  string `json:"last_id"`
+type modelsPage struct {
+	models  []string
+	hasMore bool
+	cursor  string
 }
 
-func parseAnthropicPage(body []byte) ([]string, anthropicPageMeta, error) {
+func parseAnthropicPage(body []byte) (modelsPage, error) {
 	var page struct {
 		Data []struct {
 			ID          string `json:"id"`
@@ -130,7 +88,7 @@ func parseAnthropicPage(body []byte) ([]string, anthropicPageMeta, error) {
 	}
 	if err := json.Unmarshal(body, &page); err != nil {
 		models, flexErr := parseModelsFlexible(body)
-		return models, anthropicPageMeta{}, flexErr
+		return modelsPage{models: models}, flexErr
 	}
 	models := make([]string, 0, len(page.Data))
 	for _, item := range page.Data {
@@ -142,15 +100,10 @@ func parseAnthropicPage(body []byte) ([]string, anthropicPageMeta, error) {
 			models = append(models, id)
 		}
 	}
-	return utils.DedupeSortedStrings(models), anthropicPageMeta{HasMore: page.HasMore, LastID: page.LastID}, nil
+	return modelsPage{models: models, hasMore: page.HasMore, cursor: page.LastID}, nil
 }
 
-// geminiPageMeta captures Gemini list pagination fields.
-type geminiPageMeta struct {
-	NextPageToken string `json:"nextPageToken"`
-}
-
-func parseGeminiPage(body []byte) ([]string, geminiPageMeta, error) {
+func parseGeminiPage(body []byte) (modelsPage, error) {
 	var page struct {
 		Models []struct {
 			Name                       string   `json:"name"`
@@ -160,7 +113,7 @@ func parseGeminiPage(body []byte) ([]string, geminiPageMeta, error) {
 	}
 	if err := json.Unmarshal(body, &page); err != nil {
 		models, flexErr := parseModelsFlexible(body)
-		return models, geminiPageMeta{}, flexErr
+		return modelsPage{models: models}, flexErr
 	}
 	models := make([]string, 0, len(page.Models))
 	for _, item := range page.Models {
@@ -175,9 +128,9 @@ func parseGeminiPage(body []byte) ([]string, geminiPageMeta, error) {
 	if len(models) == 0 && page.NextPageToken == "" {
 		// Non-native shape (e.g. OpenAI-compat under a gemini base).
 		flexModels, flexErr := parseModelsFlexible(body)
-		return flexModels, geminiPageMeta{}, flexErr
+		return modelsPage{models: flexModels}, flexErr
 	}
-	return utils.DedupeSortedStrings(models), geminiPageMeta{NextPageToken: page.NextPageToken}, nil
+	return modelsPage{models: models, hasMore: page.NextPageToken != "", cursor: page.NextPageToken}, nil
 }
 
 func trimJSONNoise(body []byte) []byte {

@@ -94,6 +94,35 @@ func TestResponsesRecoveryKeepsItemIDsBeforeIndexes(t *testing.T) {
 	require.Equal(t, "AB!", state.assistantText.String())
 }
 
+func TestResponsesRecoveryKeepsBufferedPartsAfterLateIdentity(t *testing.T) {
+	state := newResponsesToClaudeStreamState()
+	state.processLine(`data: {"type":"response.output_text.delta","output_index":0,"delta":"甲"}`)
+	state.processLine(`data: {"type":"response.output_text.delta","output_index":0,"item_id":"message","delta":"乙"}`)
+	events := state.processLine(`data: {"type":"response.completed","response":{"status":"completed","output":[{"id":"message","type":"message","content":[{"type":"output_text","text":"甲乙丙"}]}]}}`)
+	require.False(t, state.failed, state.failedMessage)
+	require.Equal(t, "甲乙丙", state.assistantText.String())
+	require.Contains(t, strings.Join(events, ""), `"text":"丙"`)
+	require.NotContains(t, strings.Join(events, ""), `"text":"甲乙丙"`)
+
+	invalid := newResponsesToClaudeStreamState()
+	invalid.processLine(`data: {"type":"response.output_text.delta","output_index":0,"delta":"甲"}`)
+	invalid.processLine(`data: {"type":"response.completed","response":{"status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"乙"}]}]}}`)
+	require.True(t, invalid.failed, "缓冲优化不能绕过快照与已交付正文的一致性校验")
+}
+
+func TestResponsesToolArgumentsUseLatestSnapshot(t *testing.T) {
+	state := newResponsesToClaudeStreamState()
+	state.processLine(`data: {"type":"response.output_item.added","output_index":0,"item":{"id":"tool","type":"function_call","call_id":"call","name":"run","arguments":""}}`)
+	state.processLine(`data: {"type":"response.function_call_arguments.delta","item_id":"tool","delta":"{\"old\":"}`)
+	state.processLine(`data: {"type":"response.function_call_arguments.delta","item_id":"tool","delta":"1}"}`)
+	require.Equal(t, `{"old":1}`, state.toolCalls["tool"].Arguments.String())
+	events := state.processLine(`data: {"type":"response.output_item.done","output_index":0,"item":{"id":"tool","type":"function_call","call_id":"call","name":"run","arguments":"{\"new\":2}"}}`)
+	require.False(t, state.failed, state.failedMessage)
+	require.Equal(t, `{"new":2}`, state.toolCalls["tool"].Arguments.String())
+	require.Contains(t, strings.Join(events, ""), "new")
+	require.NotContains(t, strings.Join(events, ""), "old")
+}
+
 func TestGeminiShadowUsesConversationCredentialAndMappedModel(t *testing.T) {
 	upstream := &config.UpstreamConfig{ServiceType: "gemini", BaseURL: "https://example.test", DefaultModel: "model-a"}
 	input := RequestInput{Ctx: context.Background(), ConversationID: t.Name(), Body: []byte(`{"model":"client","max_tokens":2048,"messages":[{"role":"assistant","content":"answer"}]}`)}
