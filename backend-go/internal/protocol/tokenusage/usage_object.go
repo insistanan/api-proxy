@@ -5,6 +5,11 @@ package tokenusage
 
 import "encoding/json"
 
+const (
+	usageTopLocation     = "顶层usage"
+	usageMessageLocation = "message.usage"
+)
+
 // usage 对象中本包认识的字段名。
 const (
 	FieldUsage        = "usage"
@@ -32,24 +37,14 @@ type UsageObject struct {
 
 // TopLevelUsage 返回事件顶层的 usage 对象。
 func TopLevelUsage(data map[string]interface{}) (map[string]interface{}, bool) {
-	if data == nil {
-		return nil, false
-	}
 	usage, ok := data[FieldUsage].(map[string]interface{})
 	return usage, ok
 }
 
 // MessageUsage 返回 message.usage 对象，用于 message_start 这类把 usage 嵌在 message 内的事件。
 func MessageUsage(data map[string]interface{}) (map[string]interface{}, bool) {
-	if data == nil {
-		return nil, false
-	}
-	message, ok := data[FieldMessage].(map[string]interface{})
-	if !ok {
-		return nil, false
-	}
-	usage, ok := message[FieldUsage].(map[string]interface{})
-	return usage, ok
+	message, _ := data[FieldMessage].(map[string]interface{})
+	return TopLevelUsage(message)
 }
 
 // UsageObjectsInEvent 按固定顺序返回事件中的 usage 对象：顶层 usage 在前，message.usage 在后。
@@ -57,21 +52,23 @@ func MessageUsage(data map[string]interface{}) (map[string]interface{}, bool) {
 func UsageObjectsInEvent(data map[string]interface{}) []UsageObject {
 	var objects []UsageObject
 	if usage, ok := TopLevelUsage(data); ok {
-		objects = append(objects, UsageObject{Object: usage, Location: "顶层usage"})
+		objects = append(objects, UsageObject{Object: usage, Location: usageTopLocation})
 	}
 	if usage, ok := MessageUsage(data); ok {
-		objects = append(objects, UsageObject{Object: usage, Location: "message.usage"})
+		objects = append(objects, UsageObject{Object: usage, Location: usageMessageLocation})
 	}
 	return objects
 }
 
 // FirstUsageObject 返回第一个 usage 对象，供只关心单一 usage 的调用方使用。
 func FirstUsageObject(data map[string]interface{}) (UsageObject, bool) {
-	objects := UsageObjectsInEvent(data)
-	if len(objects) == 0 {
-		return UsageObject{}, false
+	if usage, ok := TopLevelUsage(data); ok {
+		return UsageObject{Object: usage, Location: usageTopLocation}, true
 	}
-	return objects[0], true
+	if usage, ok := MessageUsage(data); ok {
+		return UsageObject{Object: usage, Location: usageMessageLocation}, true
+	}
+	return UsageObject{}, false
 }
 
 // TokenValue 以整数读取 usage 中的 token 字段；缺失或类型不可用时返回 0。

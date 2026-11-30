@@ -1,11 +1,5 @@
 import type { ApiTab, ModelEntry } from '@/types'
-import { PROTOCOL_DEFAULTS } from '@/features/clients/utils/protocolDefaults'
-
-/** 本代理模型条目（/api/proxy-models 返回） */
-export interface ProxyModelEntry {
-  id: string
-  ownedBy: string
-}
+import { PROTOCOL_DEFAULTS, type ProtocolDefaults } from '@/features/clients/utils/protocolDefaults'
 
 /** 按 owned_by 中 pool:<协议列表> 的归属筛选并去重；归属不明的模型跳过。 */
 export function filterProxyModelsByKind(entries: ModelEntry[], kind: ApiTab): string[] {
@@ -15,8 +9,8 @@ export function filterProxyModelsByKind(entries: ModelEntry[], kind: ApiTab): st
   for (const entry of entries) {
     const ownedBy = (entry.owned_by ?? '').trim()
     if (!ownedBy.startsWith(prefix)) continue
-    const kinds = ownedBy.slice(prefix.length).split(',').map(k => k.trim())
-    if (!kinds.includes(kind)) continue
+    const kinds = ownedBy.slice(prefix.length).split(',')
+    if (!kinds.some(value => value.trim() === kind)) continue
     const id = entry.id.trim()
     if (!id || seen.has(id)) continue
     seen.add(id)
@@ -29,7 +23,7 @@ export function filterProxyModelsByKind(entries: ModelEntry[], kind: ApiTab): st
 export function importProxyModels<TModel>(
   kind: ApiTab,
   modelIds: string[],
-  buildModel: (modelId: string, defaults: typeof PROTOCOL_DEFAULTS[ApiTab]) => TModel,
+  buildModel: (modelId: string, defaults: ProtocolDefaults) => TModel,
   setModels: (models: TModel[]) => void
 ): number {
   const defaults = PROTOCOL_DEFAULTS[kind]
@@ -38,9 +32,6 @@ export function importProxyModels<TModel>(
   return models.length
 }
 
-// ============ DSH ============
-
-/** DSH 模型结构（与 DSHModel 对齐，导入所需字段） */
 export interface DSHImportModel {
   id: string
   name?: string
@@ -50,29 +41,17 @@ export interface DSHImportModel {
   maxTokens?: number | null
 }
 
-/** DSH 推理等级默认勾选：off/medium/high/max 全开，off 映射 null */
-function dshDefaultReasoningEfforts(): Record<string, string | null> {
-  return { off: null, medium: 'medium', high: 'high', max: 'max' }
-}
-
-/** 构建 DSH 模型（识图默认开，本项目有图片理解层兜底） */
-export function buildDSHModel(
-  modelId: string,
-  defaults: typeof PROTOCOL_DEFAULTS[ApiTab]
-): DSHImportModel {
+export function buildDSHModel(modelId: string, defaults: ProtocolDefaults): DSHImportModel {
   return {
     id: modelId,
     name: modelId,
     input: ['text', 'image'],
-    reasoningEfforts: dshDefaultReasoningEfforts(),
+    reasoningEfforts: { off: null, medium: 'medium', high: 'high', max: 'max' },
     contextWindow: defaults.contextLimit,
     maxTokens: defaults.outputLimit
   }
 }
 
-// ============ OpenCode ============
-
-/** OpenCode 模型结构（与 EditableModel 对齐，导入所需字段） */
 export interface OpenCodeImportModel {
   key: string
   apiModelId: string
@@ -84,23 +63,7 @@ export interface OpenCodeImportModel {
   variants: Record<string, { reasoningEffort: string }>
 }
 
-/** OpenCode 默认 variants：none/low/medium/high/xhigh/max，全部启用 */
-function openCodeDefaultVariants(): Record<string, { reasoningEffort: string }> {
-  return {
-    none: { reasoningEffort: 'none' },
-    low: { reasoningEffort: 'low' },
-    medium: { reasoningEffort: 'medium' },
-    high: { reasoningEffort: 'high' },
-    xhigh: { reasoningEffort: 'xhigh' },
-    max: { reasoningEffort: 'max' }
-  }
-}
-
-/** 构建 OpenCode 模型 */
-export function buildOpenCodeModel(
-  modelId: string,
-  defaults: typeof PROTOCOL_DEFAULTS[ApiTab]
-): OpenCodeImportModel {
+export function buildOpenCodeModel(modelId: string, defaults: ProtocolDefaults): OpenCodeImportModel {
   return {
     key: modelId,
     apiModelId: '',
@@ -109,13 +72,17 @@ export function buildOpenCodeModel(
     inputLimit: defaults.inputLimit,
     outputLimit: defaults.outputLimit,
     supportsImage: true,
-    variants: openCodeDefaultVariants()
+    variants: {
+      none: { reasoningEffort: 'none' },
+      low: { reasoningEffort: 'low' },
+      medium: { reasoningEffort: 'medium' },
+      high: { reasoningEffort: 'high' },
+      xhigh: { reasoningEffort: 'xhigh' },
+      max: { reasoningEffort: 'max' }
+    }
   }
 }
 
-// ============ PiAgent ============
-
-/** PiAgent 模型结构（与 EditableModel 对齐，导入所需字段） */
 export interface PiAgentImportModel {
   id: string
   name: string
@@ -125,11 +92,7 @@ export interface PiAgentImportModel {
   maxTokens: number | null
 }
 
-/** 构建 PiAgent 模型（思考默认开、识图默认开） */
-export function buildPiAgentModel(
-  modelId: string,
-  defaults: typeof PROTOCOL_DEFAULTS[ApiTab]
-): PiAgentImportModel {
+export function buildPiAgentModel(modelId: string, defaults: ProtocolDefaults): PiAgentImportModel {
   return {
     id: modelId,
     name: modelId,
@@ -140,19 +103,6 @@ export function buildPiAgentModel(
   }
 }
 
-// ============ ClaudeCode ============
-
-/**
- * ClaudeCode modelDefaults 导入。
- *
- * 客户端固定连接本代理的 messages 协议，导入该协议分组下的模型 ID，
- * 按 family（fable/opus/sonnet/haiku）关键词归类；不含关键词的模型跳过。
- *
- * 注意：1M 后缀 [1m] 不在此处拼接，由后端保存时根据各 family 的 supports1M 独立追加。
- *
- * @param modelIds messages 协议分组下的模型 ID 列表
- * @param supports1M 导入时是否默认勾选 1M 上下文（每个 family 共用此初值，用户可在 UI 单独调整）
- */
 export interface ClaudeCodeImportDefault {
   family: string
   model: string
@@ -160,14 +110,9 @@ export interface ClaudeCodeImportDefault {
   supports1M: boolean
 }
 
-const CLAUDE_CODE_FAMILY_KEYWORDS: Array<{ family: string; keywords: string[] }> = [
-  { family: 'fable', keywords: ['fable'] },
-  { family: 'opus', keywords: ['opus'] },
-  { family: 'sonnet', keywords: ['sonnet'] },
-  { family: 'haiku', keywords: ['haiku'] }
-]
+const CLAUDE_CODE_FAMILIES = ['fable', 'opus', 'sonnet', 'haiku']
 
-/** 从模型 ID 清单构建 ClaudeCode modelDefaults（按 family 归类，supports1M 为导入初值） */
+// 每个系列取首个匹配模型；1M 后缀由后端按各系列的设置补齐。
 export function buildClaudeCodeModelDefaults(
   modelIds: string[],
   supports1M: boolean
@@ -177,10 +122,10 @@ export function buildClaudeCodeModelDefaults(
 
   for (const modelId of modelIds) {
     const modelLower = modelId.toLowerCase()
-    const matched = CLAUDE_CODE_FAMILY_KEYWORDS.find(f => f.keywords.some(k => modelLower.includes(k)))
-    if (!matched || usedFamilies.has(matched.family)) continue
-    usedFamilies.add(matched.family)
-    result.push({ family: matched.family, model: modelId, name: modelId, supports1M })
+    const family = CLAUDE_CODE_FAMILIES.find(value => modelLower.includes(value))
+    if (!family || usedFamilies.has(family)) continue
+    usedFamilies.add(family)
+    result.push({ family, model: modelId, name: modelId, supports1M })
   }
 
   return result

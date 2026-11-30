@@ -2,6 +2,7 @@
 package modelcatalog
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -9,11 +10,9 @@ import (
 	"insistanan/api-proxy/internal/infra/utils"
 )
 
-// parseModelsFlexible extracts model IDs from a wide range of real-world list-models
-// response formats used by OpenAI-compatible gateways, Chinese relays, OneAPI/NewAPI,
-// Cohere-like envelopes, and bare arrays.
+// parseModelsFlexible 兼容常见代理的列表包装和裸数组。
 func parseModelsFlexible(body []byte) ([]string, error) {
-	body = trimJSONNoise(body)
+	body = bytes.TrimPrefix(bytes.TrimSpace(body), []byte("\ufeff"))
 	if len(body) == 0 {
 		return nil, fmt.Errorf("empty models response body")
 	}
@@ -23,8 +22,7 @@ func parseModelsFlexible(body []byte) ([]string, error) {
 		return nil, fmt.Errorf("invalid JSON models response: %w", err)
 	}
 
-	models := extractModelIDs(raw, 0)
-	models = utils.DedupeSortedStrings(models)
+	models := utils.DedupeSortedStrings(appendModelIDs(nil, raw, 0))
 	if len(models) == 0 {
 		return nil, fmt.Errorf("no model ids found in response")
 	}
@@ -59,7 +57,7 @@ func parseOllamaModels(body []byte) ([]string, error) {
 
 func supportsGeminiGeneration(methods []string) bool {
 	if len(methods) == 0 {
-		// Some proxies omit methods; keep the model rather than drop everything.
+		// 部分代理省略能力字段，仍保留这些模型。
 		return true
 	}
 	for _, method := range methods {
@@ -77,6 +75,11 @@ type modelsPage struct {
 	cursor  string
 }
 
+func parseFlexiblePage(body []byte) (modelsPage, error) {
+	models, err := parseModelsFlexible(body)
+	return modelsPage{models: models}, err
+}
+
 func parseAnthropicPage(body []byte) (modelsPage, error) {
 	var page struct {
 		Data []struct {
@@ -87,8 +90,7 @@ func parseAnthropicPage(body []byte) (modelsPage, error) {
 		LastID  string `json:"last_id"`
 	}
 	if err := json.Unmarshal(body, &page); err != nil {
-		models, flexErr := parseModelsFlexible(body)
-		return modelsPage{models: models}, flexErr
+		return parseFlexiblePage(body)
 	}
 	models := make([]string, 0, len(page.Data))
 	for _, item := range page.Data {
@@ -112,8 +114,7 @@ func parseGeminiPage(body []byte) (modelsPage, error) {
 		NextPageToken string `json:"nextPageToken"`
 	}
 	if err := json.Unmarshal(body, &page); err != nil {
-		models, flexErr := parseModelsFlexible(body)
-		return modelsPage{models: models}, flexErr
+		return parseFlexiblePage(body)
 	}
 	models := make([]string, 0, len(page.Models))
 	for _, item := range page.Models {
@@ -126,85 +127,56 @@ func parseGeminiPage(body []byte) (modelsPage, error) {
 		}
 	}
 	if len(models) == 0 && page.NextPageToken == "" {
-		// Non-native shape (e.g. OpenAI-compat under a gemini base).
-		flexModels, flexErr := parseModelsFlexible(body)
-		return modelsPage{models: flexModels}, flexErr
+		// Gemini 地址也可能返回 OpenAI 兼容格式。
+		return parseFlexiblePage(body)
 	}
 	return modelsPage{models: models, hasMore: page.NextPageToken != "", cursor: page.NextPageToken}, nil
 }
 
-func trimJSONNoise(body []byte) []byte {
-	trimmed := strings.TrimSpace(string(body))
-	// Some gateways prepend BOM or "callback(...)" — strip UTF-8 BOM only.
-	trimmed = strings.TrimPrefix(trimmed, "\ufeff")
-	return []byte(trimmed)
-}
-
-// extractModelIDs walks common JSON envelopes and collects model identifiers.
-// depth is capped to avoid pathological nesting from unexpected payloads.
-func extractModelIDs(value any, depth int) []string {
-	if value == nil || depth > 6 {
-		return nil
+// 限制遍历深度，并优先使用第一个能解析出模型的列表字段。
+func appendModelIDs(ids []string, value any, depth int) []string {
+	if depth > 6 {
+		return ids
 	}
 
 	switch typed := value.(type) {
 	case string:
-		id := normalizeExtractedModelID(typed)
-		if id == "" {
-			return nil
+		if id := normalizeExtractedModelID(typed); id != "" {
+			return append(ids, id)
 		}
-		return []string{id}
-
 	case []any:
-		results := make([]string, 0, len(typed))
 		for _, item := range typed {
-			results = append(results, extractModelIDs(item, depth+1)...)
+			ids = appendModelIDs(ids, item, depth+1)
 		}
-		return results
-
 	case map[string]any:
-		// Prefer well-known list containers before scanning every value.
 		for _, key := range []string{"data", "models", "result", "results", "items", "list", "rows"} {
-			if nested, ok := typed[key]; ok {
-				if extracted := extractModelIDs(nested, depth+1); len(extracted) > 0 {
-					return extracted
-				}
+			nested, exists := typed[key]
+			if !exists {
+				continue
+			}
+			if next := appendModelIDs(ids, nested, depth+1); len(next) > len(ids) {
+				return next
 			}
 		}
-
-		// Single model object: {id|name|model|model_id|modelId}
 		if id := modelIDFromObject(typed); id != "" {
-			return []string{id}
+			return append(ids, id)
 		}
-
-		// Last resort: scan nested objects (bounded by depth).
-		results := make([]string, 0)
 		for _, nested := range typed {
-			results = append(results, extractModelIDs(nested, depth+1)...)
+			ids = appendModelIDs(ids, nested, depth+1)
 		}
-		return results
 	}
-
-	return nil
+	return ids
 }
 
 func modelIDFromObject(object map[string]any) string {
-	for _, key := range []string{"id", "name", "model", "model_id", "modelId", "model_name", "modelName"} {
-		raw, ok := object[key]
-		if !ok {
-			continue
-		}
-		text, ok := raw.(string)
+	for _, key := range []string{"id", "name", "model", "model_id", "modelId", "model_name", "modelName", "display_name"} {
+		text, ok := object[key].(string)
 		if !ok {
 			continue
 		}
 		if id := normalizeExtractedModelID(text); id != "" {
 			return id
 		}
-	}
-	// Anthropic-style fallback.
-	if displayName, ok := object["display_name"].(string); ok {
-		return normalizeExtractedModelID(displayName)
 	}
 	return ""
 }
@@ -214,16 +186,13 @@ func normalizeExtractedModelID(raw string) string {
 	if id == "" {
 		return ""
 	}
-	// Drop obvious non-model noise from overly broad walks.
-	lower := strings.ToLower(id)
-	switch lower {
+	// 宽松遍历可能遇到状态值，避免把它们当成模型。
+	switch strings.ToLower(id) {
 	case "list", "model", "models", "object", "error", "success", "ok", "true", "false":
 		return ""
 	}
-	// Ignore ultra-short tokens that are almost never model IDs.
 	if len(id) < 2 {
 		return ""
 	}
-	id = strings.TrimPrefix(id, "models/")
-	return id
+	return strings.TrimPrefix(id, "models/")
 }

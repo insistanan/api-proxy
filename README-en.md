@@ -21,23 +21,22 @@ api-proxy is a self-hosted LLM API gateway that manages upstream channels, conve
 
 ### Docker (recommended)
 
+Set your own `PROXY_ACCESS_KEY` in [docker-compose.yml](docker-compose.yml), then run:
+
 ```bash
-# Edit PROXY_ACCESS_KEY in docker-compose.yml (mandatory), then:
 docker compose up -d
 ```
 
-Key environment variables:
+Open `http://localhost:3000` to use the admin UI.
 
 | Variable | Description |
 |---|---|
-| `PROXY_ACCESS_KEY` | **Set your own key before deployment**; the current default is a public example and does not prevent startup |
+| `PROXY_ACCESS_KEY` | Shared by the proxy and admin UI. Production requires a custom key and rejects the public example |
 | `ENABLE_WEB_UI` | `true` (default) all-in-one mode / `false` API-only mode |
-| `PORT` / `ENV` | Listening port (default 3000) and runtime environment (default production) |
+| `PORT` / `ENV` | Default: port 3000 in production. `ENV=development` binds to `127.0.0.1` |
 | `LOG_LEVEL` / `LOG_TO_CONSOLE` | Log level (default info) and console logging (default false) |
 
-Configuration and databases default to `./.config` under the working directory. Runtime logs and request bodies are stored in its `logs.db` file. Request and response logging, timeouts, and CORS are managed in the settings UI.
-
-When upgrading, legacy variables such as `ENABLE_REQUEST_LOGS` fill in settings that have not yet been saved; persisted settings take precedence afterward. Changing the log database path or metrics persistence requires a restart. Other request policies support live updates. Instructions for building a Docker image from source are in the [development guide](docs/开发说明.md) (Chinese).
+Configuration and databases default to `./.config` under the working directory. Manage logging, timeouts, and CORS in Settings. Changing the log database path or metrics persistence requires a restart. Saved settings take precedence over legacy environment variables. See the [development guide](docs/开发说明.md#docker) for Docker builds.
 
 ### Download a Release
 
@@ -45,13 +44,14 @@ Download the executable for your platform from [Releases](../../releases). Linux
 
 ### Build from Source
 
-Local builds require Go, Node.js, npm, and make. Install dependencies in `frontend/` with `npm ci` or `bun install --frozen-lockfile`. Tool versions and PowerShell build commands are covered in the [toolchain](docs/技术栈.md) and [development guide](docs/开发说明.md#常用命令).
+Local builds require Go, Node.js, npm, and make. See the [toolchain](docs/技术栈.md) for versions and the [development guide](docs/开发说明.md#常用命令) for PowerShell commands.
 
 ```bash
-make build   # frontend build → embed → Go compile, output: dist/api-proxy-go
-make dev     # start Vite frontend and Air backend hot reload
-make check   # full local gate before committing
+npm --prefix frontend ci
+make build
 ```
+
+The executable is written to `dist/api-proxy-go`.
 
 ## Endpoints
 
@@ -77,14 +77,14 @@ Images channels support either native **Images API** or **Responses API** upstre
 | [docs/架构说明.md](docs/架构说明.md) | Architecture diagrams, request flow, scheduling, data storage, auth model |
 | [docs/规范与不变量.md](docs/规范与不变量.md) | Code conventions and key invariants |
 | [docs/技术栈.md](docs/技术栈.md) | Dependencies and toolchain overview |
-| [个人森林与用量手账](docs/个人森林与用量手账方案.md) | Current forest behavior, usage accounting, timers, and future scope |
+| [个人森林与用量手账](docs/个人森林与用量手账方案.md) | Growth rules, usage accounting, and timers |
 | [前端设计系统与主题](docs/前端设计系统与主题.md) | Theme controls, frontend structure, components, and styling |
 
 For the full version history see [CHANGELOG.md](CHANGELOG.md) (Chinese).
 
 ## Contributing
 
-This repository uses [AGENTS.md](AGENTS.md) as the single entry document for both AI coding agents and human contributors (`CLAUDE.md` contains only a one-line reference to it). Make sure `npm run check` (or `make check`) passes before committing.
+Start with [AGENTS.md](AGENTS.md). Run `npm run check` (or `make check`) before committing.
 
 ## License
 

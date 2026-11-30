@@ -103,7 +103,8 @@ const refreshItems = [
   { title: '30 秒', value: 30 }, { title: '60 秒', value: 60 }
 ]
 
-const stats = shallowRef<RequestStatsResponse | null>(null)
+const loaded = shallowRef<{ result: RequestStatsResponse; filters: RequestStatsDrill } | null>(null)
+const stats = computed(() => loaded.value?.result ?? null)
 const loading = ref(false)
 const errorMessage = ref('')
 const selectedDuration = ref<StatsDuration>(props.defaultDuration)
@@ -125,7 +126,8 @@ const autoRefreshSeconds = ref(0)
 const fromTime = ref(toDateTimeLocal(Date.now() - 3600000))
 const toTime = ref(toDateTimeLocal(Date.now()))
 let revision = 0
-let loadedFilters: RequestStatsDrill = {}
+let inFlight = 0
+let statsController: AbortController | undefined
 
 function readPreferences() {
   if (typeof window === 'undefined') return
@@ -142,23 +144,23 @@ function savePreference(name: string, value: string) {
   try { window.localStorage.setItem(`requestStats:${props.apiType || 'all'}:${name}`, value) } catch { /* 存储不可用时不影响查询 */ }
 }
 
-function queryParams(): RequestStatsParams {
-  const params: RequestStatsParams = { ...dimensionQuery(dimensions), compare: comparePrevious.value, dimensionSort: dimensionSort.value }
-  if (selectedDuration.value === 'custom') {
-    const from = new Date(fromTime.value)
-    const to = new Date(toTime.value)
-    if (!fromTime.value || !toTime.value || Number.isNaN(from.getTime()) || Number.isNaN(to.getTime())) throw new Error('请选择有效的自定义开始和结束时间')
-    if (from >= to) throw new Error('开始时间必须早于结束时间')
-    params.from = from.toISOString()
-    params.to = to.toISOString()
-  } else {
-    params.duration = selectedDuration.value
+function queryParams(filters: RequestStatsDrill): RequestStatsParams {
+  const params: RequestStatsParams = { ...filters, compare: comparePrevious.value, dimensionSort: dimensionSort.value }
+  const duration = selectedDuration.value
+  if (duration !== 'custom') {
+    params.duration = duration
+    return params
   }
+
+  const from = new Date(fromTime.value)
+  const to = new Date(toTime.value)
+  if (!fromTime.value || !toTime.value || Number.isNaN(from.getTime()) || Number.isNaN(to.getTime())) throw new Error('请选择有效的自定义开始和结束时间')
+  if (from >= to) throw new Error('开始时间必须早于结束时间')
+  params.from = from.toISOString()
+  params.to = to.toISOString()
   return params
 }
 
-let inFlight = 0
-let statsController: AbortController | undefined
 async function loadStats(silent = false) {
   if (silent && inFlight > 0) return
   statsController?.abort()
@@ -169,13 +171,9 @@ async function loadStats(silent = false) {
   if (!silent) loading.value = true
   errorMessage.value = ''
   try {
-    const params = queryParams()
-    const result = await api.getRequestStats(params, controller.signal)
-    if (current === revision) {
-      const { type, channel, model, status, errorType, upstream, keyMask } = params
-      loadedFilters = { type, channel, model, status, errorType, upstream, keyMask }
-      stats.value = result
-    }
+    const filters = dimensionQuery(dimensions)
+    const result = await api.getRequestStats(queryParams(filters), controller.signal)
+    if (current === revision) loaded.value = { result, filters }
   } catch (error) {
     if (current === revision) errorMessage.value = error instanceof Error ? error.message : '读取调用统计失败'
   } finally {
@@ -185,15 +183,16 @@ async function loadStats(silent = false) {
 }
 function applyCustomRange() { void loadStats() }
 function openLogs(extra: RequestStatsDrill = {}) {
-  if (!stats.value || loading.value) return
-  emit('drill', { ...loadedFilters, from: stats.value.from, to: stats.value.to, ...extra })
+  const snapshot = loaded.value
+  if (!snapshot || loading.value) return
+  emit('drill', { ...snapshot.filters, from: snapshot.result.from, to: snapshot.result.to, ...extra })
 }
 function drillPoint(index: number) {
-  const points = stats.value?.dataPoints
-  const point = points?.[index]
-  if (!point || !stats.value) return
-  const next = points?.[index + 1]
-  openLogs({ from: point.timestamp, to: next ? new Date(new Date(next.timestamp).getTime() - 1).toISOString() : stats.value.to })
+  const result = stats.value
+  const point = result?.dataPoints?.[index]
+  if (!result || !point) return
+  const next = result.dataPoints[index + 1]
+  openLogs({ from: point.timestamp, to: next ? new Date(new Date(next.timestamp).getTime() - 1).toISOString() : result.to })
 }
 const breakdownFields = {
   channels: 'channel', models: 'model', errors: 'errorType', protocols: 'type',
@@ -229,7 +228,7 @@ watch(autoRefreshSeconds, (seconds, _previous, onCleanup) => {
 })
 watch(() => props.apiType, value => {
   dimensions.type = value || ''
-  stats.value = null
+  loaded.value = null
   void loadStats()
 })
 onMounted(() => { readPreferences(); void loadStats() })

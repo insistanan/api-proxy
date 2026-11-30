@@ -31,12 +31,33 @@ func ResponsesItemsPrefixMatch(history, current []types.ResponsesItem) (int, boo
 	if len(history) == 0 || len(current) == 0 {
 		return 0, false
 	}
+	// 匹配必须覆盖整个历史后缀，只有 reasoning 可以省略。
+	// 先排除普通条目数已超过本轮输入的后缀，避免增量请求反复编码整段旧历史。
+	remaining := 0
+	for index := range history {
+		if !isResponsesReasoningItem(history[index]) {
+			remaining++
+		}
+	}
+	if remaining == 0 {
+		return 0, false
+	}
 	// 每个候选起点都会比较当前首项，只规范一次；不缓存整份历史的 JSON 树。
 	first, err := canonicalResponsesItem(current[0])
 	if err != nil {
 		return 0, false
 	}
 	for start := range history {
+		if remaining == 0 {
+			break
+		}
+		canFit := remaining <= len(current)
+		if !isResponsesReasoningItem(history[start]) {
+			remaining--
+		}
+		if !canFit {
+			continue
+		}
 		end, stable, ok := matchResponsesPrefix(history[start:], current, first)
 		if ok && (start == 0 || stable) {
 			return end, true

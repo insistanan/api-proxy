@@ -7,13 +7,13 @@ import (
 )
 
 // commit 将正文、版本、response 归属及 registry 别名放入同一事务。
-func (s *sqliteStore) commit(ctx context.Context, next *Session, messages []byte, expected int64, replace bool, responseID, owner, alias string) error {
+func (s *sqliteStore) commit(ctx context.Context, next *Session, messages string, expected int64, replace bool, responseID, owner, alias string) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	result, err := tx.ExecContext(ctx, `UPDATE response_sessions SET conversation_id=?,messages_json=?,last_response_id=?,last_access_at=?,total_tokens=?,has_vision_content=?,version=? WHERE id=? AND version=?`, next.ConversationID, string(messages), next.LastResponseID, next.LastAccessAt.Unix(), next.TotalTokens, boolToInt(next.HasVisionContent), next.Version, next.ID, expected)
+	result, err := tx.ExecContext(ctx, `UPDATE response_sessions SET conversation_id=?,messages_json=?,last_response_id=?,last_access_at=?,total_tokens=?,has_vision_content=?,version=? WHERE id=? AND version=?`, next.ConversationID, messages, next.LastResponseID, next.LastAccessAt.Unix(), next.TotalTokens, boolToInt(next.HasVisionContent), next.Version, next.ID, expected)
 	if err != nil {
 		return err
 	}
@@ -36,7 +36,7 @@ func (s *sqliteStore) commit(ctx context.Context, next *Session, messages []byte
 			return err
 		}
 		committed.ID = id
-		_, err = tx.ExecContext(ctx, `INSERT INTO response_sessions(id,conversation_id,messages_json,last_response_id,created_at,last_access_at,total_tokens,has_vision_content,version) VALUES (?,?,?,?,?,?,?,?,?)`, id, next.ConversationID, string(messages), next.LastResponseID, next.CreatedAt.Unix(), next.LastAccessAt.Unix(), next.TotalTokens, boolToInt(next.HasVisionContent), next.Version)
+		_, err = tx.ExecContext(ctx, `INSERT INTO response_sessions(id,conversation_id,messages_json,last_response_id,created_at,last_access_at,total_tokens,has_vision_content,version) VALUES (?,?,?,?,?,?,?,?,?)`, id, next.ConversationID, messages, next.LastResponseID, next.CreatedAt.Unix(), next.LastAccessAt.Unix(), next.TotalTokens, boolToInt(next.HasVisionContent), next.Version)
 		if err != nil {
 			return err
 		}

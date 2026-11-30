@@ -6,9 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 	"time"
 
+	"insistanan/api-proxy/internal/protocol/types"
 	"insistanan/api-proxy/internal/storage/sqlitedb"
 )
 
@@ -100,6 +102,64 @@ func (s *sqliteStore) initSchema() error {
 const sessionColumns = `rs.id, rs.conversation_id, rs.messages_json, rs.last_response_id,
  rs.created_at, COALESCE(rsa.last_access_at, rs.last_access_at), rs.total_tokens, rs.has_vision_content, rs.version`
 
+// SQLite 使用 TEXT；逐条编码，避免 JSON 编码器再持有整份历史大小的临时缓冲。
+// 仅在全部编码成功后交给事务，保持与 json.Marshal 相同的数组与转义格式。
+func encodeSessionHistory(items []types.ResponsesItem) (string, error) {
+	if items == nil {
+		return "null", nil
+	}
+	var encoded strings.Builder
+	encoded.WriteByte('[')
+	for index := range items {
+		data, err := json.Marshal(items[index])
+		if err != nil {
+			return "", fmt.Errorf("编码会话历史第 %d 项失败: %w", index, err)
+		}
+		encoded.Grow(len(data) + 2)
+		if index > 0 {
+			encoded.WriteByte(',')
+		}
+		encoded.Write(data)
+	}
+	encoded.WriteByte(']')
+	return encoded.String(), nil
+}
+
+// 冷加载逐条解码，避免将 SQLite TEXT 再复制成完整 []byte 或整数组解码缓冲。
+func decodeSessionHistory(messages string) ([]types.ResponsesItem, error) {
+	decoder := json.NewDecoder(strings.NewReader(messages))
+	token, err := decoder.Token()
+	if err != nil {
+		return nil, err
+	}
+	var items []types.ResponsesItem
+	switch token {
+	case json.Delim('['):
+		items = []types.ResponsesItem{}
+		for decoder.More() {
+			var item types.ResponsesItem
+			if err := decoder.Decode(&item); err != nil {
+				return nil, fmt.Errorf("解码会话历史第 %d 项失败: %w", len(items), err)
+			}
+			items = append(items, item)
+		}
+		if _, err := decoder.Token(); err != nil {
+			return nil, err
+		}
+	case nil:
+	default:
+		return nil, fmt.Errorf("会话历史必须是 JSON 数组或 null")
+	}
+	var trailing json.RawMessage
+	if err := decoder.Decode(&trailing); err != io.EOF {
+		if err != nil {
+			return nil, err
+		}
+		return nil, fmt.Errorf("会话历史包含多余的 JSON 值")
+	}
+	return items, nil
+}
+
 func (s *sqliteStore) load(ctx context.Context, where string, args ...any) (*Session, error) {
 	row := s.db.QueryRowContext(ctx, `SELECT `+sessionColumns+` FROM response_sessions rs
  LEFT JOIN response_session_access rsa ON rsa.session_id = rs.id `+where, args...)
@@ -115,7 +175,8 @@ func (s *sqliteStore) load(ctx context.Context, where string, args ...any) (*Ses
 	}
 	result.CreatedAt, result.LastAccessAt = time.Unix(created, 0), time.Unix(accessed, 0)
 	result.HasVisionContent = vision != 0
-	if err := json.Unmarshal([]byte(messages), &result.Messages); err != nil {
+	var err error
+	if result.Messages, err = decodeSessionHistory(messages); err != nil {
 		return nil, fmt.Errorf("解析会话 %s 失败: %w", result.ID, err)
 	}
 	return &result, nil

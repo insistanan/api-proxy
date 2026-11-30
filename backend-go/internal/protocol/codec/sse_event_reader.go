@@ -44,22 +44,25 @@ func (e SSEEvent) Normalized() (string, error) {
 
 // WithDataLine 用已校验的规范 data 行重建完整事件。
 func (e SSEEvent) WithDataLine(data string) string {
-	var lines []string
+	var result strings.Builder
 	written := false
-	for _, line := range strings.Split(strings.TrimRight(e.Raw, "\r\n"), "\n") {
-		line = strings.TrimSuffix(line, "\r")
-		if _, ok := ParseSSEDataLine(line); ok {
-			if !written && data != "" {
-				lines = append(lines, data)
-			} else if !written {
-				lines = append(lines, "data:")
-			}
-			written = true
-		} else {
-			lines = append(lines, line)
-		}
+	if data == "" {
+		data = sseDataPrefix
 	}
-	return strings.Join(lines, "\n") + "\n\n"
+	for line := range strings.SplitSeq(strings.TrimRight(e.Raw, "\r\n"), "\n") {
+		line = strings.TrimSuffix(line, "\r")
+		if strings.HasPrefix(line, sseDataPrefix) {
+			if written {
+				continue
+			}
+			line = data
+			written = true
+		}
+		result.WriteString(line)
+		result.WriteByte('\n')
+	}
+	result.WriteByte('\n')
+	return result.String()
 }
 
 // SSEEventReader 保留与最终事件同时出现的读取错误，交由协议终态判定处理。
@@ -119,7 +122,7 @@ func ReadSSEEvent(ctx context.Context, reader *bufio.Reader) (SSEEvent, error) {
 		if err != nil || strings.TrimRight(line, "\r\n") == "" {
 			event := SSEEvent{Raw: raw.String()}
 			var data []string
-			for _, field := range strings.Split(event.Raw, "\n") {
+			for field := range strings.SplitSeq(event.Raw, "\n") {
 				field = strings.TrimSuffix(field, "\r")
 				if payload, ok := ParseSSEDataLine(field); ok {
 					data = append(data, payload)

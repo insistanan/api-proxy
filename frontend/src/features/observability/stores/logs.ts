@@ -7,6 +7,20 @@ import { logConversationKey } from '@/features/observability/utils/logConversati
 
 const MAX_CACHE_BYTES = 16 * 1024 * 1024
 const MAX_CACHE_ENTRIES = 40
+const DETAIL_TTL_MS = 30_000
+
+function isActiveStatus(status?: string) {
+  return status === 'processing' || status === 'retrying'
+}
+
+function estimateDetailBytes(detail: SystemLogDetail) {
+  // 正文和头部直接计 UTF-16 长度，避免为了估算大小再复制整份详情。
+  const metadata = [detail.requestLogs || [], detail.summary, detail.contexts || [], detail.toolLinks || {}]
+  const metadataChars = metadata.reduce<number>((sum, value) => sum + JSON.stringify(value).length, 0)
+  const trafficBytes = detail.trafficLogs.reduce((sum, log) =>
+    sum + 512 + 2 * ((log.body?.length || 0) + (log.headers?.length || 0) + (log.url?.length || 0)), 0)
+  return 2048 + 2 * metadataChars + trafficBytes
+}
 
 export function summaryVersion(summary: SystemLogSummary): string {
   return JSON.stringify([summary.unixMilli, summary.startedAt, summary.endedAt, summary.durationMs, summary.status, summary.statusCode, summary.clientStatusCode, summary.phases, summary.missingPhases, summary.stream, summary.truncated, summary.channelName, summary.model, summary.client, summary.apiType, summary.conversationId, summary.requestHash, summary.errorType, summary.errorMessage, summary.promptPreview, summary.clientFamily, summary.identitySource, summary.context, summary.compactionKind, summary.compactionEvidence])
@@ -41,7 +55,6 @@ export function createLogsState() {
   const storageError = ref('')
   const purging = ref(false)
   const compactionError = ref('')
-  let storageRevision = 0
   // 非响应式的请求句柄与缓存记账，不承载 UI 状态。
   const pending = new Map<string, { version: string; relatedVersion: string; promise: Promise<SystemLogDetail> }>()
   const cacheEntries = new Map<string, { bytes: number; loadedAt: number; relatedVersion: string }>()
@@ -49,9 +62,10 @@ export function createLogsState() {
   let listRevision = 0
   let roundsRevision = 0
   let selectionRevision = 0
+  let storageRevision = 0
   let lifetime = 0
 
-  const active = computed(() => conversations.value.some(group => ['processing', 'retrying'].includes(group.latest.status || '')))
+  const active = computed(() => conversations.value.some(group => isActiveStatus(group.latest.status)))
 
   function forgetCacheEntry(id: string) {
     const entry = cacheEntries.get(id)
@@ -67,14 +81,21 @@ export function createLogsState() {
     details.value = {}
   }
 
+  function clearConversationDetails(key: string) {
+    const remaining = { ...details.value }
+    for (const [id, detail] of Object.entries(remaining)) {
+      if (logConversationKey(detail.summary) !== key) continue
+      delete remaining[id]
+      forgetCacheEntry(id)
+      pending.delete(id)
+      delete detailErrors.value[id]
+    }
+    details.value = remaining
+  }
+
   function cacheDetail(detail: SystemLogDetail, relatedVersion: string) {
     const id = detail.requestId
-    // 正文和头部直接计 UTF-16 长度，避免为了估算大小再复制整份详情。
-    const metadata = [detail.requestLogs || [], detail.summary, detail.contexts || [], detail.toolLinks || {}]
-    const metadataChars = metadata.reduce<number>((sum, value) => sum + JSON.stringify(value).length, 0)
-    const trafficBytes = detail.trafficLogs.reduce((sum, log) =>
-      sum + 512 + 2 * ((log.body?.length || 0) + (log.headers?.length || 0) + (log.url?.length || 0)), 0)
-    const bytes = 2048 + 2 * metadataChars + trafficBytes
+    const bytes = estimateDetailBytes(detail)
     if (bytes > MAX_CACHE_BYTES) throw new Error('单次请求详情超过 16 MiB 浏览器缓存预算，请使用 CLI 查询。')
     forgetCacheEntry(id)
     cacheEntries.set(id, { bytes, loadedAt: Date.now(), relatedVersion })
@@ -94,21 +115,22 @@ export function createLogsState() {
     const version = summary ? summaryVersion(summary) : ''
     const knownSummary = summary || cached?.summary
     const relatedVersion = knownSummary && logConversationKey(knownSummary) === selectedKey.value ? conversationVersion(selectedConversation.value) : ''
-    if (!force && cached && entry && entry.relatedVersion === relatedVersion && Date.now() - entry.loadedAt < 30000) {
-      const unchanged = summary ? summaryVersion(cached.summary) === version : !['processing', 'retrying'].includes(cached.summary.status || '')
+    if (!force && cached && entry && entry.relatedVersion === relatedVersion && Date.now() - entry.loadedAt < DETAIL_TTL_MS) {
+      const unchanged = summary ? summaryVersion(cached.summary) === version : !isActiveStatus(cached.summary.status)
       if (unchanged) return cached
     }
     const inFlight = pending.get(id)
     if (!force && inFlight && inFlight.relatedVersion === relatedVersion && (!version || inFlight.version === version)) return inFlight.promise
     const epoch = lifetime
+    const isCurrent = () => epoch === lifetime && pending.get(id)?.promise === promise
     const promise: Promise<SystemLogDetail> = api.getSystemLog(id).then(detail => {
-      if (epoch === lifetime && pending.get(id)?.promise === promise) {
+      if (isCurrent()) {
         cacheDetail(detail, relatedVersion)
         delete detailErrors.value[id]
       }
       return detail
     }).catch((error: unknown) => {
-      if (epoch === lifetime && pending.get(id)?.promise === promise) detailErrors.value[id] = error instanceof Error ? error.message : '读取请求详情失败'
+      if (isCurrent()) detailErrors.value[id] = error instanceof Error ? error.message : '读取请求详情失败'
       throw error
     }).finally(() => { if (pending.get(id)?.promise === promise) pending.delete(id) })
     pending.set(id, { version, relatedVersion, promise })
@@ -198,15 +220,7 @@ export function createLogsState() {
         selectionRevision++
         conversations.value = conversations.value.filter(group => group.key !== key)
         setSelection(null)
-        const remaining = { ...details.value }
-        for (const [id, detail] of Object.entries(remaining)) {
-          if (logConversationKey(detail.summary) !== key) continue
-          delete remaining[id]
-          forgetCacheEntry(id)
-          pending.delete(id)
-          delete detailErrors.value[id]
-        }
-        details.value = remaining
+        clearConversationDetails(key)
         return
       }
       const replace = Boolean(options.anchor || options.latest)

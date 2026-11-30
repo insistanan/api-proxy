@@ -165,6 +165,12 @@ func TestParseModelsFlexibleFormats(t *testing.T) {
 			wantCount:    2,
 		},
 		{
+			name:         "preferred container after an empty candidate",
+			body:         "\ufeff" + `["llama3:8b",{"data":[null],"models":[{"display_name":"qwen2.5:7b"}],"id":"ignored-model"},"llama3:8b"]`,
+			wantContains: []string{"llama3:8b", "qwen2.5:7b"},
+			wantCount:    2,
+		},
+		{
 			name:         "gemini native name prefix",
 			body:         `{"models":[{"name":"models/gemini-2.0-flash","supportedGenerationMethods":["generateContent"]}]}`,
 			wantContains: []string{"gemini-2.0-flash"},

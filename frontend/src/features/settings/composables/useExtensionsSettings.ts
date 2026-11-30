@@ -4,6 +4,27 @@ import type { ExtensionsGitStatus, ExtensionsGitSyncResponse } from '@/types'
 import type { SettingsNotice as Notice, SettingsSection } from '@/features/settings/composables/types'
 import { reportSettingsSaveError, requireSavedSection } from '@/features/settings/composables/reportSettingsSaveError'
 
+type GitAction = 'init' | 'clone' | 'pull' | 'push'
+
+function gitSyncNotice({ message, skillsReport, mcpAgents }: ExtensionsGitSyncResponse): NonNullable<Notice> {
+  const parts: string[] = []
+  const skillFailures = skillsReport?.errors?.length ?? 0
+  let mcpFailures = 0
+  if (message) parts.push(message)
+  if (skillsReport) {
+    const { synced, removed, skipped } = skillsReport
+    parts.push(`Skills：同步 ${synced}，清理 ${removed}，跳过 ${skipped}${skillFailures ? `，失败 ${skillFailures}` : ''}`)
+  }
+  if (mcpAgents?.length) {
+    mcpFailures = mcpAgents.reduce((count, agent) => count + Number(!agent.ok), 0)
+    parts.push(`MCP：${mcpAgents.length - mcpFailures} 个智能体成功${mcpFailures ? `，${mcpFailures} 个失败` : ''}`)
+  }
+  return {
+    type: skillFailures || mcpFailures ? 'warning' : 'success',
+    message: parts.join(' · ') || 'Git 操作完成'
+  }
+}
+
 export function useExtensionsSettings(saving: Ref<boolean>, reloadRequired: Ref<boolean>, activeSection: Ref<SettingsSection>) {
   const extensionsFormRef = ref()
   const skillsDir = ref('')
@@ -15,7 +36,7 @@ export function useExtensionsSettings(saving: Ref<boolean>, reloadRequired: Ref<
   const gitStatus = ref<ExtensionsGitStatus | null>(null)
   const gitStatusLoading = ref(false)
   const gitStatusError = ref('')
-  const gitActionLoading = ref<'init' | 'clone' | 'pull' | 'push' | null>(null)
+  const gitActionLoading = ref<GitAction | null>(null)
   const gitNotice = ref<Notice>(null)
   const commitMessage = ref('')
 
@@ -112,23 +133,8 @@ export function useExtensionsSettings(saving: Ref<boolean>, reloadRequired: Ref<
     }
   }
 
-  const formatSyncSummary = (resp: ExtensionsGitSyncResponse) => {
-    const parts: string[] = []
-    if (resp.message) parts.push(resp.message)
-    if (resp.skillsReport) {
-      const { synced, removed, skipped, errors } = resp.skillsReport
-      parts.push(`Skills：同步 ${synced}，清理 ${removed}，跳过 ${skipped}${errors?.length ? `，失败 ${errors.length}` : ''}`)
-    }
-    if (resp.mcpAgents && resp.mcpAgents.length > 0) {
-      const okCount = resp.mcpAgents.filter(item => item.ok).length
-      const failCount = resp.mcpAgents.length - okCount
-      parts.push(`MCP：${okCount} 个智能体成功${failCount > 0 ? `，${failCount} 个失败` : ''}`)
-    }
-    return parts.join(' · ')
-  }
-
   const runGitAction = async (
-    action: 'init' | 'clone' | 'pull' | 'push',
+    action: GitAction,
     runner: () => Promise<ExtensionsGitSyncResponse>
   ) => {
     if (gitActionLoading.value) return
@@ -141,10 +147,7 @@ export function useExtensionsSettings(saving: Ref<boolean>, reloadRequired: Ref<
       if (action === 'push') {
         commitMessage.value = ''
       }
-      gitNotice.value = {
-        type: resp.skillsReport?.errors?.length || resp.mcpAgents?.some(item => !item.ok) ? 'warning' : 'success',
-        message: formatSyncSummary(resp) || 'Git 操作完成'
-      }
+      gitNotice.value = gitSyncNotice(resp)
     } catch (error) {
       gitNotice.value = {
         type: 'error',

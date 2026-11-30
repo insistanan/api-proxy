@@ -157,32 +157,55 @@ function formatTopChanges(prior: RequestParts | undefined, next: RequestParts, r
   return JSON.stringify(Object.keys(changed).length || removed.length ? changed : { 提示: '配置发生变化，已保存的摘要未包含具体差异字段' }, null, 2)
 }
 
-export function getRequestDelta(previous: TrafficLog | undefined, current: TrafficLog) {
-  const next = splitRequest(current)
-  if (!next) return { top: '', removedTopFields: [] as string[], body: current.body || '', notice: current.truncated ? '正文已截断，无法可靠比较历史' : '正文无法按消息拆分，展示原始记录', sharedCount: 0, repeated: false }
-  const prior = splitRequest(previous)
-  const commonOffset = Math.max(prior?.offset || 0, next.offset)
+function compareRequestHistory(prior: RequestParts | undefined, next: RequestParts, sameTop: boolean) {
+  if (!prior) return { sharedCount: next.offset, repeated: false, notice: '当前加载范围的首轮，展示已保存配置与输入' }
+
+  const commonOffset = Math.max(prior.offset, next.offset)
+  const priorEnd = prior.offset + prior.messages.length
+  const comparable = prior.field === next.field && commonOffset <= priorEnd
   let sharedCount = next.offset
-  const comparable = prior?.field === next.field && commonOffset <= prior.offset + prior.messages.length
-  if (prior && comparable) {
+  if (comparable) {
+    const end = Math.min(priorEnd, next.offset + next.messages.length)
+    const useHashes = prior.hashes.length > 0 && next.hashes.length > 0
+    const previousMessages = useHashes ? prior.hashes : prior.messageJSON
+    const currentMessages = useHashes ? next.hashes : next.messageJSON
     sharedCount = commonOffset
-    while (sharedCount < prior.offset + prior.messages.length && sharedCount < next.offset + next.messages.length) {
-      const a = sharedCount - prior.offset
-      const b = sharedCount - next.offset
-      const equal = prior.hashes.length && next.hashes.length ? prior.hashes[a] === next.hashes[b] : prior.messageJSON[a] === next.messageJSON[b]
-      if (!equal) break
+    while (sharedCount < end && previousMessages[sharedCount - prior.offset] === currentMessages[sharedCount - next.offset]) {
       sharedCount++
     }
   }
+
+  const snapshot = Boolean(next.notice || prior.notice)
+  const sameInput = snapshot
+    ? Boolean(next.requestHash) && next.requestHash === prior.requestHash
+    : comparable && sharedCount === prior.total && sharedCount === next.total
+  const repeated = sameTop && sameInput
+
+  if (repeated) return { sharedCount, repeated, notice: '客户端重发相同请求，没有新增输入' }
+  if ((comparable && sharedCount < priorEnd) || next.total < prior.total) {
+    return { sharedCount, repeated, notice: `历史从第 ${sharedCount + 1} 条起发生变化，展示实际替换内容` }
+  }
+  const notice = comparable ? `已折叠 ${sharedCount - commonOffset} 条相同历史` : '上一轮没有可比较的历史，展示已保存输入'
+  return { sharedCount, repeated, notice }
+}
+
+export function getRequestDelta(previous: TrafficLog | undefined, current: TrafficLog) {
+  const next = splitRequest(current)
+  if (!next) {
+    const notice = current.truncated ? '正文已截断，无法可靠比较历史' : '正文无法按消息拆分，展示原始记录'
+    return { top: '', removedTopFields: [] as string[], body: current.body || '', notice, sharedCount: 0, repeated: false }
+  }
+
+  const prior = splitRequest(previous)
   const sameTop = Boolean(prior && (prior.topHash && next.topHash ? prior.topHash === next.topHash : prior.topJSON === next.topJSON))
-  const removedTopFields = prior && Boolean(prior.notice) === Boolean(next.notice) ? Object.keys(prior.top).filter(key => !Object.prototype.hasOwnProperty.call(next.top, key)) : []
-  const snapshot = Boolean(next.notice || prior?.notice)
-  const repeated = Boolean(prior && sameTop && (snapshot ? next.requestHash && next.requestHash === prior.requestHash : comparable && sharedCount === prior.total && sharedCount === next.total))
-  const historyChanged = Boolean(prior && ((comparable && sharedCount < prior.offset + prior.messages.length) || next.total < prior.total))
+  const removedTopFields = prior && Boolean(prior.notice) === Boolean(next.notice)
+    ? Object.keys(prior.top).filter(key => !Object.prototype.hasOwnProperty.call(next.top, key))
+    : []
+  const { sharedCount, repeated, notice: historyNotice } = compareRequestHistory(prior, next, sameTop)
+  const notice = next.notice ? `${historyNotice}。第 ${next.offset + 1}～${next.total} 条消息的摘要：${next.notice}` : historyNotice
   const top = sameTop ? '' : formatTopChanges(prior, next, removedTopFields)
-  let notice = repeated ? '客户端重发相同请求，没有新增输入' : historyChanged ? `历史从第 ${sharedCount + 1} 条起发生变化，展示实际替换内容` : prior && comparable ? `已折叠 ${Math.max(0, sharedCount - commonOffset)} 条相同历史` : prior ? '上一轮没有可比较的历史，展示已保存输入' : '当前加载范围的首轮，展示已保存配置与输入'
-  if (next.notice) notice += `。第 ${next.offset + 1}～${next.total} 条消息的摘要：${next.notice}`
-  return { top, removedTopFields, body: JSON.stringify({ [next.field]: next.messages.slice(Math.max(0, sharedCount - next.offset)) }), notice, sharedCount, repeated }
+  const body = JSON.stringify({ [next.field]: next.messages.slice(Math.max(0, sharedCount - next.offset)) })
+  return { top, removedTopFields, body, notice, sharedCount, repeated }
 }
 
 export function logStatus(entry: SystemLogSummary): { label: string; color: string } {

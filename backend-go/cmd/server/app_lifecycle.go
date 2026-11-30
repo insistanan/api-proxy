@@ -43,11 +43,11 @@ func (a *app) logMemoryStats() {
 	runtime.ReadMemStats(&stats)
 	cache := a.sessionManager.CacheStatus()
 	const mib = 1 << 20
-	fmt.Printf("%s [Memory-Stats] Go堆=%.1f MiB | Go保留=%.1f MiB | 堆空闲未归还=%.1f MiB | Responses缓存≈%.1f MiB（%d会话/%d活动轮次）| goroutine=%d | GC=%d\n",
+	fmt.Printf("%s [Memory-Stats] Go堆=%.1f MiB | Go保留=%.1f MiB | 堆空闲未归还=%.1f MiB | Responses缓存≈%.1f MiB（%d会话/%d活动轮次）| 在途历史≈%.1f MiB | goroutine=%d | GC=%d\n",
 		time.Now().Format("2006/01/02 15:04:05"),
 		float64(stats.HeapAlloc)/mib, float64(stats.Sys-stats.HeapReleased)/mib,
 		float64(stats.HeapIdle-stats.HeapReleased)/mib, float64(cache.HistoryBytes)/mib,
-		cache.Sessions, cache.ActiveTurns, runtime.NumGoroutine(), stats.NumGC)
+		cache.Sessions, cache.ActiveTurns, float64(cache.ActiveSnapshotBytes)/mib, runtime.NumGoroutine(), stats.NumGC)
 }
 
 func (a *app) startMemoryDiagnostics(parent context.Context) {

@@ -159,7 +159,7 @@ func logUsageDetection(location string, usage map[string]interface{}, needPatch 
 
 // HasEventWithUsage 检查事件是否包含 usage 字段
 func HasEventWithUsage(event string) bool {
-	for _, line := range strings.Split(event, "\n") {
+	for line := range strings.SplitSeq(event, "\n") {
 		jsonStr, isData := codec.ParseSSEDataLine(line)
 		if !isData {
 			continue
@@ -170,7 +170,7 @@ func HasEventWithUsage(event string) bool {
 			continue
 		}
 
-		if len(tokenusage.UsageObjectsInEvent(data)) > 0 {
+		if _, ok := tokenusage.FirstUsageObject(data); ok {
 			return true
 		}
 	}

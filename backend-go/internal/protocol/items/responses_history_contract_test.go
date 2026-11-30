@@ -66,6 +66,74 @@ func TestHistoryDedup_RequiresStableIdentityForSuffix(t *testing.T) {
 	}
 }
 
+func TestHistoryDedup_MatchesCompleteSuffixWithOptionalReasoning(t *testing.T) {
+	user := types.ResponsesItem{Type: "message", Role: "user", Content: "question"}
+	answer := types.ResponsesItem{Type: "message", ID: "answer", Role: "assistant", Content: "answer"}
+	reasoning := types.ResponsesItem{Type: "reasoning", EncryptedContent: "opaque"}
+	otherReasoning := types.ResponsesItem{Type: "reasoning", EncryptedContent: "different"}
+	next := types.ResponsesItem{Type: "message", Role: "user", Content: "next"}
+	for _, tc := range []struct {
+		name    string
+		history []types.ResponsesItem
+		current []types.ResponsesItem
+		overlap int
+		matched bool
+	}{
+		{
+			name:    "完整重放省略多条推理",
+			history: []types.ResponsesItem{reasoning, user, reasoning, answer, reasoning},
+			current: []types.ResponsesItem{user, answer, next},
+			overlap: 2,
+			matched: true,
+		},
+		{
+			name:    "稳定后缀前后都有推理",
+			history: []types.ResponsesItem{user, reasoning, answer, reasoning},
+			current: []types.ResponsesItem{answer, next},
+			overlap: 1,
+			matched: true,
+		},
+		{
+			name:    "显式推理计入输入条数",
+			history: []types.ResponsesItem{reasoning, user, answer},
+			current: []types.ResponsesItem{reasoning, user, answer, next},
+			overlap: 3,
+			matched: true,
+		},
+		{
+			name:    "不同的显式推理不能省略",
+			history: []types.ResponsesItem{reasoning, user},
+			current: []types.ResponsesItem{otherReasoning, user},
+		},
+		{
+			name:    "相同身份也不能跳过后续正文",
+			history: []types.ResponsesItem{user, answer, next},
+			current: []types.ResponsesItem{answer},
+		},
+		{
+			name:    "仅推理不能证明重放",
+			history: []types.ResponsesItem{reasoning, reasoning},
+			current: []types.ResponsesItem{reasoning, reasoning},
+		},
+		{
+			name:    "省略开头推理仍是完整重放",
+			history: []types.ResponsesItem{reasoning, user},
+			current: []types.ResponsesItem{user},
+			overlap: 1,
+			matched: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			end, matched := ResponsesItemsPrefixMatch(tc.history, tc.current)
+			require.Equal(t, tc.matched, matched)
+			require.Equal(t, tc.overlap, end)
+			merged := MergeResponsesItemsDedup(tc.history, tc.current)
+			require.Len(t, merged, len(tc.history)+len(tc.current)-tc.overlap)
+			require.Equal(t, tc.history, merged[:len(tc.history)])
+		})
+	}
+}
+
 func BenchmarkResponsesPrefixMatch_NewMessage(b *testing.B) {
 	history := make([]types.ResponsesItem, 256)
 	for i := range history {

@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"log"
 	"strings"
@@ -24,11 +23,12 @@ type Session = types.Session
 
 // SessionManager 会话管理器
 type SessionManager struct {
-	sessions        map[string]*Session          // sessionID → Session
-	responseMapping map[string]responseReference // responseID → 历史边界与上游归属
-	mu              syncstate.Mutex
-	active          map[string]int
-	registry        *conversation.Registry
+	sessions            map[string]*Session          // sessionID → Session
+	responseMapping     map[string]responseReference // responseID → 历史边界与上游归属
+	mu                  syncstate.Mutex
+	active              map[string]int
+	activeSnapshotBytes int
+	registry            *conversation.Registry
 
 	// 清理配置
 	maxAge      time.Duration // 最大保留时间
@@ -117,34 +117,47 @@ func (sm *SessionManager) GetOrCreateSessionForConversation(ctx context.Context,
 
 func (sm *SessionManager) snapshot(ctx context.Context, previous, conversationID string, pin bool) (*Session, error) {
 	var result *Session
+	var owned bool
 	err := sm.withConversation(ctx, conversationID, func() error {
 		if err := sm.mu.LockContext(ctx); err != nil {
 			return err
 		}
 		defer sm.mu.Unlock()
 		var err error
-		result, err = sm.getOrCreateLocked(ctx, strings.TrimSpace(previous), strings.TrimSpace(conversationID))
+		result, owned, err = sm.getOrCreateLocked(ctx, strings.TrimSpace(previous), strings.TrimSpace(conversationID))
 		if err == nil && pin {
 			sm.active[result.ID]++
 		}
 		sm.pruneCacheLocked("")
+		if err == nil && sm.sessions[result.ID] != nil {
+			owned = false
+		}
 		return err
 	})
 	if err != nil {
 		return nil, err
 	}
+	if owned {
+		// 冷加载的独立历史在同一锁内已退出缓存，直接交给当前请求。
+		// 恢复旧 response 前缀时脱离原数组，避免保留边界之后的正文。
+		if len(result.Messages) < cap(result.Messages) {
+			result.Messages = append([]types.ResponsesItem{}, result.Messages...)
+		}
+		return result, nil
+	}
 	cloned, err := cloneSession(result)
 	if err != nil && pin {
-		sm.release(result.ID)
+		sm.release(result.ID, 0)
 	}
 	return cloned, err
 }
 
-func (sm *SessionManager) getOrCreateLocked(ctx context.Context, previous, conversationID string) (*Session, error) {
+func (sm *SessionManager) getOrCreateLocked(ctx context.Context, previous, conversationID string) (*Session, bool, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	var current *Session
+	owned := false
 	var ref responseReference
 	if previous != "" {
 		var exists bool
@@ -153,7 +166,7 @@ func (sm *SessionManager) getOrCreateLocked(ctx context.Context, previous, conve
 			var err error
 			ref, _, err = sm.store.loadResponseReference(ctx, previous)
 			if err != nil {
-				return nil, err
+				return nil, false, err
 			}
 		}
 		current = sm.sessions[ref.SessionID]
@@ -172,8 +185,9 @@ func (sm *SessionManager) getOrCreateLocked(ctx context.Context, previous, conve
 			current, err = sm.store.load(ctx, `WHERE rs.conversation_id=? ORDER BY COALESCE(rsa.last_access_at,rs.last_access_at) DESC,rs.id DESC LIMIT 1`, conversationID)
 		}
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
+		owned = current != nil
 	}
 	if current != nil && sm.expired(current) && sm.active[current.ID] == 0 {
 		sm.removeCachedSessionLocked(current.ID)
@@ -181,18 +195,19 @@ func (sm *SessionManager) getOrCreateLocked(ctx context.Context, previous, conve
 	}
 	if current == nil {
 		if previous != "" {
-			return nil, &HistoryError{Message: "previous_response_id 未找到可恢复的本地会话，请开启新会话并提供完整历史"}
+			return nil, false, &HistoryError{Message: "previous_response_id 未找到可恢复的本地会话，请开启新会话并提供完整历史"}
 		}
 		id, err := generateID("sess")
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		now := time.Now()
 		current = &Session{ID: id, ConversationID: conversationID, Messages: []types.ResponsesItem{}, CreatedAt: now, LastAccessAt: now}
+		owned = true
 		if sm.store != nil {
 			removed, err := sm.store.create(ctx, current, sm.maxSessions, sm.activeIDsLocked())
 			if err != nil {
-				return nil, err
+				return nil, false, err
 			}
 			for _, id := range removed {
 				sm.removeCachedSessionLocked(id)
@@ -201,12 +216,12 @@ func (sm *SessionManager) getOrCreateLocked(ctx context.Context, previous, conve
 	} else {
 		candidate := *current
 		if conversationID != "" && candidate.ConversationID != conversationID {
-			return nil, &HistoryError{Message: "Responses 历史属于其他会话"}
+			return nil, false, &HistoryError{Message: "Responses 历史属于其他会话"}
 		}
 		candidate.LastAccessAt = time.Now()
 		if sm.store != nil {
 			if err := sm.store.touch(ctx, &candidate); err != nil {
-				return nil, err
+				return nil, false, err
 			}
 		}
 		current = &candidate
@@ -219,9 +234,10 @@ func (sm *SessionManager) getOrCreateLocked(ctx context.Context, previous, conve
 	}
 	if previous != "" {
 		sm.responseMapping[previous] = ref
-		return responseSnapshot(current, previous, ref.Boundary)
+		result, err := responseSnapshot(current, previous, ref.Boundary)
+		return result, owned, err
 	}
-	return current, nil
+	return current, owned, nil
 }
 
 func (sm *SessionManager) expired(current *Session) bool {
@@ -243,7 +259,7 @@ func (sm *SessionManager) cacheLoadedSessionLocked(current *Session) {
 	sm.sessionBytes[current.ID] = sessionCacheBytes(current)
 	sm.loadedBytes += sm.sessionBytes[current.ID]
 	sm.sessions[current.ID] = current
-	// snapshot 尚未取得租约，先保留当前项；取得租约或请求结束后再次检查。
+	// 调用方尚在使用当前项；快照取得或提交完成后再次检查完整预算。
 	sm.pruneCacheLocked(current.ID)
 }
 func (sm *SessionManager) removeCachedSessionLocked(id string) {
@@ -309,14 +325,19 @@ func (sm *SessionManager) commitSnapshot(ctx context.Context, current *Session, 
 	next.LastAccessAt = time.Now()
 	next.Version++
 	// 所有历史编码在全局锁外完成，失败不会留下任何半更新状态。
-	messages, err := json.Marshal(next.Messages)
+	messages, err := encodeSessionHistory(next.Messages)
 	if err != nil {
 		return err
 	}
-	// 发布的历史必须同时脱离新输入和请求开始快照，不能保留调用方的嵌套引用。
-	next.Messages, err = cloneResponsesItems(next.Messages)
-	if err != nil {
-		return fmt.Errorf("复制已提交会话历史失败: %w", err)
+	sm.mu.RLock()
+	cacheHistory := sm.store == nil || sm.maxLoadedBytes <= 0 || sessionCacheBytes(&next) <= sm.maxLoadedBytes
+	sm.mu.RUnlock()
+	if cacheHistory {
+		// 只有发布到缓存的正文才需脱离调用方；超预算历史直接持久化，不再复制后丢弃。
+		next.Messages, err = cloneResponsesItems(next.Messages)
+		if err != nil {
+			return fmt.Errorf("复制已提交会话历史失败: %w", err)
+		}
 	}
 	return sm.withConversation(ctx, next.ConversationID, func() error {
 		if err := sm.mu.LockContext(ctx); err != nil {
@@ -357,9 +378,13 @@ func (sm *SessionManager) commitSnapshot(ctx context.Context, current *Session, 
 				}
 			}
 		}
-		sm.cacheLoadedSessionLocked(&next)
-		if responseID != "" {
-			sm.responseMapping[responseID] = responseReference{SessionID: next.ID, Owner: owner, Boundary: boundaryOf(&next)}
+		if cacheHistory {
+			sm.cacheLoadedSessionLocked(&next)
+			if responseID != "" {
+				sm.responseMapping[responseID] = responseReference{SessionID: next.ID, Owner: owner, Boundary: boundaryOf(&next)}
+			}
+		} else {
+			sm.removeCachedSessionLocked(next.ID)
 		}
 		sm.pruneCacheLocked("")
 		return nil

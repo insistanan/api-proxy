@@ -32,7 +32,6 @@ export interface ParsedSessionBody {
 
 export type TraceBlockKind = 'user' | 'assistant' | 'reasoning' | 'tool_call' | 'tool_result' | 'system'
 
-/** 一条按时间顺序展示的轨迹块，对应参照图里的 user / assistant.reasoning / assistant.tool_calls / tool（结果）/ assistant.content。 */
 export interface TraceBlock {
   kind: TraceBlockKind
   label: string
@@ -85,42 +84,58 @@ const stringifyToolContent = (value: unknown): string => {
   return stringifyContent(value)
 }
 
+function parseChatToolCalls(calls: unknown[]): ParsedToolCall[] {
+  return calls.filter(isRecord).map(call => {
+    const fn = isRecord(call.function) ? call.function : undefined
+    return { id: readString(call.id), name: readString(fn?.name) || 'function', args: fn?.arguments }
+  })
+}
+
+function appendClaudeBlock(item: ParsedItem, block: Record<string, unknown>) {
+  const type = readString(block.type)
+  switch (type) {
+    case 'text':
+      item.text = appendLine(item.text, readString(block.text))
+      break
+    case 'thinking':
+    case 'redacted_thinking':
+      item.thinking = appendLine(item.thinking, type === 'redacted_thinking' ? '[redacted thinking]' : readString(block.thinking))
+      break
+    case 'tool_use':
+      (item.toolCalls ??= []).push({ id: readString(block.id), name: readString(block.name) || 'tool', args: block.input })
+      break
+    case 'tool_result':
+      (item.toolResults ??= []).push({
+        toolUseId: readString(block.tool_use_id),
+        content: stringifyToolContent(block.content),
+        isError: Boolean(block.is_error)
+      })
+      break
+  }
+}
+
+function parseClaudeMessage(entry: Record<string, unknown>): ParsedItem {
+  const item: ParsedItem = { role: readString(entry.role) || 'user' }
+  const content = entry.content
+  if (typeof content === 'string') item.text = content
+  if (Array.isArray(content)) {
+    for (const block of content) {
+      if (isRecord(block)) appendClaudeBlock(item, block)
+    }
+  }
+  if (Array.isArray(entry.tool_calls)) item.toolCalls = parseChatToolCalls(entry.tool_calls)
+  if (item.role === 'tool') {
+    // 工具角色走 toolResults，避免正文与结果重复展示。
+    item.text = undefined
+    item.toolResults = [{ toolUseId: readString(entry.tool_call_id), content: readContentText(content) }]
+  }
+  return item
+}
+
 function parseClaudeMessages(raw: unknown[]): ParsedItem[] {
   const items: ParsedItem[] = []
   for (const entry of raw) {
-    if (!isRecord(entry)) continue
-    const item: ParsedItem = { role: readString(entry.role) || 'user' }
-    if (typeof entry.content === 'string') {
-      item.text = entry.content
-    } else if (Array.isArray(entry.content)) {
-      for (const block of entry.content) {
-        if (!isRecord(block)) continue
-        const type = readString(block.type)
-        if (type === 'text') {
-          item.text = appendLine(item.text, readString(block.text))
-        } else if (type === 'thinking' || type === 'redacted_thinking') {
-          item.thinking = appendLine(item.thinking, type === 'redacted_thinking' ? '[redacted thinking]' : readString(block.thinking))
-        } else if (type === 'tool_use') {
-          if (!item.toolCalls) item.toolCalls = []
-          item.toolCalls.push({ id: readString(block.id), name: readString(block.name) || 'tool', args: block.input })
-        } else if (type === 'tool_result') {
-          if (!item.toolResults) item.toolResults = []
-          item.toolResults.push({ toolUseId: readString(block.tool_use_id), content: stringifyToolContent(block.content), isError: Boolean(block.is_error) })
-        }
-      }
-    }
-    if (Array.isArray(entry.tool_calls)) {
-      item.toolCalls = entry.tool_calls.filter(isRecord).map(call => {
-        const fn = isRecord(call.function) ? call.function : undefined
-        return { id: readString(call.id), name: readString(fn?.name) || 'function', args: fn?.arguments }
-      })
-    }
-    if (item.role === 'tool') {
-      // 工具角色统一走 toolResults，避免正文与结果块重复展示。
-      item.text = undefined
-      item.toolResults = [{ toolUseId: readString(entry.tool_call_id), content: readContentText(entry.content) }]
-    }
-    items.push(item)
+    if (isRecord(entry)) items.push(parseClaudeMessage(entry))
   }
   return items
 }
@@ -132,12 +147,7 @@ function parseChatCompletion(data: Record<string, unknown>): ParsedItem[] {
   const item: ParsedItem = { role: readString(message.role) || 'assistant', text: readContentText(message.content) }
   const reasoning = readString(message.reasoning_content)
   if (reasoning) item.thinking = reasoning
-  if (Array.isArray(message.tool_calls)) {
-    item.toolCalls = message.tool_calls.filter(isRecord).map(call => {
-      const fn = isRecord(call.function) ? call.function : undefined
-      return { id: readString(call.id), name: readString(fn?.name) || 'function', args: fn?.arguments }
-    })
-  }
+  if (Array.isArray(message.tool_calls)) item.toolCalls = parseChatToolCalls(message.tool_calls)
   return [item]
 }
 
@@ -219,7 +229,7 @@ function parseGeminiContents(raw: unknown[]): ParsedItem[] {
 function parseSessionItems(data: unknown): ParsedItem[] {
   if (!isRecord(data)) return []
   if (Array.isArray(data.messages)) return parseClaudeMessages(data.messages)
-  if (Array.isArray(data.content) && typeof data.role === 'string') return parseClaudeMessages([data])
+  if (Array.isArray(data.content) && typeof data.role === 'string') return [parseClaudeMessage(data)]
   if (Array.isArray(data.choices)) return parseChatCompletion(data)
   const responseItems = Array.isArray(data.input) ? data.input
     : Array.isArray(data.output) ? data.output
@@ -285,10 +295,14 @@ function parseMessagesSSE(body: string): ParsedSessionBody {
     const type = readString(event.type) || lines.find(line => line.startsWith('event:'))?.slice(6).trim() || ''
     if (type === 'message_start') {
       recognized = true
-      if (isRecord(event.message)) items.push(...parseClaudeMessages([event.message]).filter(item => item.text || item.thinking || item.toolCalls?.length))
+      if (isRecord(event.message)) {
+        const item = parseClaudeMessage(event.message)
+        if (item.text || item.thinking || item.toolCalls?.length) items.push(item)
+      }
     } else if (type === 'content_block_start' && isRecord(event.content_block) && typeof event.index === 'number') {
       recognized = true
-      const item = parseClaudeMessages([{ role: 'assistant', content: [event.content_block] }])[0]!
+      const item: ParsedItem = { role: 'assistant' }
+      appendClaudeBlock(item, event.content_block)
       blocks.set(event.index, item)
       items.push(item)
     } else if (type === 'content_block_delta' && isRecord(event.delta) && typeof event.index === 'number') {

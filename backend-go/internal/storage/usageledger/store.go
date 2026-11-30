@@ -284,6 +284,8 @@ func (s *Store) writeLoop() {
 			continue
 		}
 		draining, retrying = !drained, false
+		// 已落库事实不再参与重试，清除底层数组中的已完成记录引用。
+		clear(batch)
 		batch, gaps = batch[:0], nil
 		if checkpoint {
 			lastCheckpoint = now

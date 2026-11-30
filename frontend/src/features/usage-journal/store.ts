@@ -3,6 +3,9 @@ import { shallowRef } from 'vue'
 import { apiRequest } from '@/shared/services/http'
 import type { JournalDay, JournalDetail, JournalStatus } from '@/types/usage-journal'
 
+const fetchStatus = () => apiRequest<JournalStatus>('/usage-journal/status')
+const fetchDay = (date: string) => apiRequest<JournalDetail>(`/usage-journal/days/${encodeURIComponent(date)}`)
+
 export const useUsageJournal = defineStore('usage-journal', () => {
   const status = shallowRef<JournalStatus>()
   const days = shallowRef<JournalDay[]>([])
@@ -10,9 +13,17 @@ export const useUsageJournal = defineStore('usage-journal', () => {
   let lifetime = 0
   let selection = 0
 
+  const isCurrentSelection = (generation: number, revision: number) =>
+    generation === lifetime && revision === selection
+
+  function clearCalendar() {
+    days.value = []
+    detail.value = undefined
+  }
+
   async function loadStatus() {
     const generation = lifetime
-    const snapshot = await apiRequest<JournalStatus>('/usage-journal/status')
+    const snapshot = await fetchStatus()
     if (generation !== lifetime) return
     if (!status.value?.enabledAt || snapshot.enabledAt) status.value = snapshot
     return status.value
@@ -21,21 +32,21 @@ export const useUsageJournal = defineStore('usage-journal', () => {
   async function load(year?: number, date?: string) {
     const generation = lifetime
     const current = ++selection
-    const snapshot = await apiRequest<JournalStatus>('/usage-journal/status')
-    if (generation !== lifetime || current !== selection) return
+    const snapshot = await fetchStatus()
+    if (!isCurrentSelection(generation, current)) return
     if (!snapshot.enabledAt) {
       status.value = snapshot
-      days.value = []
-      detail.value = undefined
+      clearCalendar()
       return
     }
-    const activeYear = year ?? Number(snapshot.today.slice(0, 4))
-    const activeDate = date || (String(activeYear) === snapshot.today.slice(0, 4) ? snapshot.today : `${activeYear}-12-31`)
+    const today = snapshot.today
+    const activeYear = year ?? Number(today.slice(0, 4))
+    const activeDate = date || (String(activeYear) === today.slice(0, 4) ? today : `${activeYear}-12-31`)
     const [calendar, ticket] = await Promise.all([
       apiRequest<JournalDay[]>(`/usage-journal/calendar?year=${activeYear}`),
-      apiRequest<JournalDetail>(`/usage-journal/days/${encodeURIComponent(activeDate)}`)
+      fetchDay(activeDate)
     ])
-    if (generation !== lifetime || current !== selection) return
+    if (!isCurrentSelection(generation, current)) return
     status.value = snapshot
     days.value = calendar
     detail.value = ticket
@@ -54,10 +65,16 @@ export const useUsageJournal = defineStore('usage-journal', () => {
   async function select(date: string) {
     const generation = lifetime
     const current = ++selection
-    const value = await apiRequest<JournalDetail>(`/usage-journal/days/${encodeURIComponent(date)}`)
-    if (generation === lifetime && current === selection) detail.value = value
+    const ticket = await fetchDay(date)
+    if (isCurrentSelection(generation, current)) detail.value = ticket
   }
 
-  function reset() { lifetime++; selection++; status.value = undefined; days.value = []; detail.value = undefined }
+  function reset() {
+    lifetime++
+    selection++
+    status.value = undefined
+    clearCalendar()
+  }
+
   return { status, days, detail, loadStatus, load, enable, select, reset }
 })

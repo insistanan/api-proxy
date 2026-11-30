@@ -1,15 +1,17 @@
 package session
 
 // CacheStatus 只统计管理器持有的缓存和租约，不遍历或编码历史正文。
-// HistoryBytes 是缓存预算估算，不包含调用方持有的隔离快照或 JSON 临时缓冲。
+// HistoryBytes 不包含请求快照或 JSON 临时缓冲；ActiveSnapshotBytes 为各轮开始时的快照估算。
+// 快照间的不可变字符串可能共享，两个字节统计不能相加作为实际堆占用。
 type CacheStatus struct {
-	Sessions       int `json:"sessions"`
-	HistoryBytes   int `json:"history_bytes"`
-	HistoryLimit   int `json:"history_limit_bytes"`
-	ResponseIDs    int `json:"response_ids"`
-	ActiveSessions int `json:"active_sessions"`
-	ActiveTurns    int `json:"active_turns"`
-	PinnedBytes    int `json:"pinned_history_bytes"`
+	Sessions            int `json:"sessions"`
+	HistoryBytes        int `json:"history_bytes"`
+	HistoryLimit        int `json:"history_limit_bytes"`
+	ResponseIDs         int `json:"response_ids"`
+	ActiveSessions      int `json:"active_sessions"`
+	ActiveTurns         int `json:"active_turns"`
+	PinnedBytes         int `json:"pinned_history_bytes"`
+	ActiveSnapshotBytes int `json:"active_snapshot_bytes"`
 }
 
 func (sm *SessionManager) CacheStatus() CacheStatus {
@@ -21,7 +23,8 @@ func (sm *SessionManager) CacheStatus() CacheStatus {
 	status := CacheStatus{
 		Sessions: len(sm.sessions), HistoryBytes: sm.loadedBytes,
 		HistoryLimit: sm.maxLoadedBytes, ResponseIDs: len(sm.responseMapping),
-		ActiveSessions: len(sm.active),
+		ActiveSessions:      len(sm.active),
+		ActiveSnapshotBytes: sm.activeSnapshotBytes,
 	}
 	for id, count := range sm.active {
 		status.ActiveTurns += count
@@ -30,7 +33,8 @@ func (sm *SessionManager) CacheStatus() CacheStatus {
 	return status
 }
 
-// 预算只约束可从 SQLite 恢复的缓存。活动请求持有的快照和租约另计，不能为满足预算删历史。
+// 租约保护 SQLite 历史，隔离快照归请求持有；两者都不依赖缓存继续驻留。
+// 预算只淘汰缓存引用，不删除历史，也不释放在途租约。
 func (sm *SessionManager) pruneCacheLocked(keep string) {
 	if sm.store == nil {
 		return
@@ -38,7 +42,7 @@ func (sm *SessionManager) pruneCacheLocked(keep string) {
 	for (sm.maxLoadedSessions > 0 && len(sm.sessions) > sm.maxLoadedSessions) || (sm.maxLoadedBytes > 0 && sm.loadedBytes > sm.maxLoadedBytes) {
 		var oldest *Session
 		for id, candidate := range sm.sessions {
-			if id != keep && sm.active[id] == 0 && (oldest == nil || candidate.LastAccessAt.Before(oldest.LastAccessAt)) {
+			if id != keep && (oldest == nil || candidate.LastAccessAt.Before(oldest.LastAccessAt)) {
 				oldest = candidate
 			}
 		}

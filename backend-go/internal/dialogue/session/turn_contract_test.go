@@ -31,9 +31,20 @@ func newTurnFixture(t *testing.T) (*SessionManager, *conversation.Registry, *sql
 }
 
 func TestConcurrentTurnsKeepIndependentHistoryAndResponseBoundaries(t *testing.T) {
-	for _, compact := range []bool{false, true} {
-		t.Run(map[bool]string{false: "普通分支", true: "压缩分支"}[compact], func(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		compact bool
+		budget  int
+	}{
+		{name: "普通分支", budget: 64 << 20},
+		{name: "压缩分支", compact: true, budget: 64 << 20},
+		{name: "超预算普通分支", budget: 1},
+		{name: "超预算压缩分支", compact: true, budget: 1},
+	} {
+		t.Run(test.name, func(t *testing.T) {
 			m, r, _, id := newTurnFixture(t)
+			m.maxLoadedBytes = test.budget
+			compact := test.compact
 			ctx := context.Background()
 			a, err := m.BeginTurn(ctx, "", id)
 			require.NoError(t, err)

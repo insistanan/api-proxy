@@ -1,6 +1,6 @@
 # api-proxy
 
-api-proxy 是一个自托管、轻量级、开箱即用的大模型（LLM）API 代理网关。它支持多协议统一接入、跨协议自动转换、多渠道故障转移、共享准入排队控制与可逆脱敏安全风控。管理界面与 Go 后端完全打包在单一可执行文件中，无需配置外部数据库或 Node 服务，部署极其简便。
+api-proxy 是自托管的大模型 API 网关，提供多协议转换、渠道故障转移、共享并发控制和可逆脱敏。Go 后端与 Vue 管理台打包在同一个可执行文件中。
 
 [English](README-en.md) | 当前版本号见 [VERSION](VERSION)
 
@@ -22,25 +22,24 @@ api-proxy 是一个自托管、轻量级、开箱即用的大模型（LLM）API 
 
 ### 方式一：Docker 部署（推荐）
 
+在 [docker-compose.yml](docker-compose.yml) 中设置自己的 `PROXY_ACCESS_KEY`，然后在同目录启动：
+
 ```bash
-# 1. 确保当前目录下有 docker-compose.yml
-# 2. 将其中的 PROXY_ACCESS_KEY 修改为你自己的强密码
-# 3. 启动服务
 docker compose up -d
 ```
 
-关键环境变量说明：
+启动后打开 `http://localhost:3000` 访问管理台。
 
 | 环境变量 | 默认值 | 说明 |
 |---|---|---|
-| `PROXY_ACCESS_KEY` | 公开示例值 | **生产模式必须设置自己的密钥**，代理与管理后台共用；未设置或沿用示例值会拒绝启动。显式设置 `ENV=development` 时允许本机调试，服务仅监听 `127.0.0.1` |
-| `ENABLE_WEB_UI` | `true` | 是否开启 Web 管理后台。设为 `false` 则转为无 UI 的纯 API 代理模式 |
+| `PROXY_ACCESS_KEY` | 公开示例值 | 代理与管理台共用。生产模式未设置自己的密钥时拒绝启动 |
+| `ENABLE_WEB_UI` | `true` | 设为 `false` 时只提供 API |
 | `PORT` | `3000` | 服务监听端口 |
-| `ENV` | `production` | 运行环境模式（production / development） |
-| `LOG_LEVEL` | `info` | 控制台基础日志输出级别 |
-| `LOG_TO_CONSOLE` | `false` | 是否同时在控制台输出请求正文详细日志 |
+| `ENV` | `production` | 设为 `development` 时只监听 `127.0.0.1` |
+| `LOG_LEVEL` | `info` | 控制台日志级别 |
+| `LOG_TO_CONSOLE` | `false` | 是否向控制台输出请求正文详细日志 |
 
-> **数据持久化说明**：网关的配置文件（`config.json`）与 SQLite 数据库默认保存在容器工作目录下的 `./.config` 文件夹中。请求超时、请求体限制和 CORS 等策略可在「设置」中调整；日志数据库路径与指标持久化开关需要重启后生效。
+配置和数据库默认存在工作目录的 `./.config`。请求超时、体积限制和 CORS 可在管理台设置；调整日志数据库路径或指标持久化开关后需重启。
 
 ---
 
@@ -67,18 +66,11 @@ $env:PROXY_ACCESS_KEY="your-secure-key"
 本地构建需要 Go、Node.js、npm 和 `make`。版本来源见[技术栈](docs/技术栈.md)，Windows PowerShell 构建方式见[开发说明](docs/开发说明.md#常用命令)。
 
 ```bash
-# 1. 准备前端依赖（在 frontend 目录执行）
-cd frontend && npm ci && cd ..
-
-# 2. 一键编译全栈可执行文件（产物生成于 dist/api-proxy-go）
+npm --prefix frontend ci
 make build
-
-# 3. 运行本地开发热重载（同时启动 Vite 前端与 Air 后端）
-make dev
-
-# 4. 提交前执行本地全量门禁检查
-make check   # 或 npm run check
 ```
+
+产物在 `dist/api-proxy-go`。热重载和提交前检查见[开发说明](docs/开发说明.md#常用命令)。
 
 ---
 
@@ -109,7 +101,7 @@ make check   # 或 npm run check
 | [docs/架构说明.md](docs/架构说明.md) | 系统全景设计、请求生命周期流水线、稳定性控制体系与持久化架构 |
 | [docs/规范与不变量.md](docs/规范与不变量.md) | 后端运行状态不变量、前端交互规范、错误处理要求 |
 | [docs/技术栈.md](docs/技术栈.md) | 核心技术选型、依赖版本与运行时关键组件速查 |
-| [个人森林与用量手账](docs/个人森林与用量手账方案.md) | 当前玩法、数据口径、计时与后续范围 |
+| [个人森林与用量手账](docs/个人森林与用量手账方案.md) | 成长规则、用量口径和计时 |
 | [前端设计系统与主题](docs/前端设计系统与主题.md) | 主题切换、前端目录职责、组件与样式维护 |
 
 完整版本变更记录见 [CHANGELOG.md](CHANGELOG.md)。

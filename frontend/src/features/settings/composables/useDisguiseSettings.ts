@@ -27,11 +27,18 @@ export function useDisguiseSettings(saving: Ref<boolean>, reloadRequired: Ref<bo
   }
   const formatSyncTime = (timestamp?: number) => timestamp ? formatDateTime(timestamp) : '尚未成功查询'
 
-  const disguiseDirty = computed(() =>
-    disguiseClaudeVersion.value.trim() !== savedDisguiseClaudeVersion.value ||
-    disguiseCodexVersion.value.trim() !== savedDisguiseCodexVersion.value ||
-    disguiseAutoUpdate.value !== savedDisguiseAutoUpdate.value
-  )
+  const disguiseDraft = computed<DisguiseSettings>(() => ({
+    claudeCodeVersion: disguiseClaudeVersion.value.trim(),
+    codexVersion: disguiseCodexVersion.value.trim(),
+    autoUpdateFromRegistry: disguiseAutoUpdate.value
+  }))
+
+  const disguiseDirty = computed(() => {
+    const draft = disguiseDraft.value
+    return draft.claudeCodeVersion !== savedDisguiseClaudeVersion.value ||
+      draft.codexVersion !== savedDisguiseCodexVersion.value ||
+      draft.autoUpdateFromRegistry !== savedDisguiseAutoUpdate.value
+  })
 
   // 开关本体持久化在服务端配置中，这里只镜像到 preferences store 供两个页面共同渲染。
   const claudeCodeDisguiseEnabled = computed(() => preferencesStore.claudeCodeDisguiseEnabled)
@@ -54,22 +61,18 @@ export function useDisguiseSettings(saving: Ref<boolean>, reloadRequired: Ref<bo
   // 设置页开关与渠道页顶部按钮调用同一接口，保证两条入口没有独立状态。
   const setClientDisguiseEnabled = async (protocol: 'messages' | 'responses', enabled: boolean) => {
     if (disguiseToggleLoading.value || saving.value || reloadRequired.value) return
-    const previous = protocol === 'messages' ? claudeCodeDisguiseEnabled.value : codexDisguiseEnabled.value
+    const isClaude = protocol === 'messages'
+    const field = isClaude ? 'claudeCodeDisguiseEnabled' : 'codexDisguiseEnabled'
+    const previous = preferencesStore[field]
     disguiseNotice.value = null
     disguiseToggleLoading.value = protocol
     try {
       await api.setClientDisguise(protocol, enabled)
       preferencesStore.setClientDisguise(protocol, enabled)
-      if (disguiseInfo.value) {
-        if (protocol === 'messages') {
-          disguiseInfo.value.claudeCodeDisguiseEnabled = enabled
-        } else {
-          disguiseInfo.value.codexDisguiseEnabled = enabled
-        }
-      }
+      if (disguiseInfo.value) disguiseInfo.value[field] = enabled
       disguiseNotice.value = {
         type: 'success',
-        message: `${protocol === 'messages' ? 'Claude Code' : 'Codex'} 伪装已${enabled ? '启用' : '关闭'}`
+        message: `${isClaude ? 'Claude Code' : 'Codex'} 伪装已${enabled ? '启用' : '关闭'}`
       }
     } catch (error) {
       if (error instanceof ApiError && error.committed) {
@@ -132,13 +135,7 @@ export function useDisguiseSettings(saving: Ref<boolean>, reloadRequired: Ref<bo
     try {
       const { valid } = await disguiseFormRef.value.validate()
       if (!valid) return
-      const settings = await api.updateSettings({
-        disguise: {
-          claudeCodeVersion: disguiseClaudeVersion.value.trim(),
-          codexVersion: disguiseCodexVersion.value.trim(),
-          autoUpdateFromRegistry: disguiseAutoUpdate.value
-        }
-      })
+      const settings = await api.updateSettings({ disguise: disguiseDraft.value })
       applySaved(requireSavedSection(settings.disguise, '伪装'))
       disguiseNotice.value = { type: 'success', message: '客户端伪装设置已保存' }
       await loadDisguiseStatus()
