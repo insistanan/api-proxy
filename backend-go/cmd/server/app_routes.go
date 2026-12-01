@@ -160,8 +160,11 @@ func (a *app) setupAdminAPI(apiGroup *gin.RouterGroup) {
 	apiGroup.GET("/skills/translation", a.skillsAPI.SkillTranslationStatus)
 	apiGroup.POST("/skills/translation", a.skillsAPI.StartSkillTranslation(a.skillTranslator))
 	apiGroup.DELETE("/skills/translation/:taskId", a.skillsAPI.CancelSkillTranslation)
-	// MCP 只读发现（沿用 apiGroup 的统一鉴权）
-	apiGroup.GET("/mcp", clients.ListClientMCP())
+	// 统一 MCP 管理仅在显式保存或开关操作时分发，数据与 Skills 仓库分开。
+	mcpAPI := clients.NewMCPAPI(".config/mcp.json")
+	apiGroup.GET("/mcp", mcpAPI.List())
+	apiGroup.PUT("/mcp", mcpAPI.Save())
+	apiGroup.POST("/mcp/toggle", mcpAPI.Toggle())
 	// 项目 Skills 目录 Git 同步
 	apiGroup.GET("/extensions/git/status", a.extensionsGitAPI.Status())
 	apiGroup.POST("/extensions/git/init", a.extensionsGitAPI.Init())

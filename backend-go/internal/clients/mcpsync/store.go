@@ -15,7 +15,7 @@ import (
 // storeVersion 是统一列表文件的格式版本。读取版本不匹配的文件时直接报错，不尝试猜测结构。
 const storeVersion = 1
 
-// Store 持久化统一的 MCP 列表（默认位于项目 Skills 目录下的 mcp.json）。
+// Store 持久化统一的 MCP 列表，实际位置由调用方决定，与 Skills 仓库隔离。
 // 文件包含 MCP 的 env 与 headers，可能含密钥，权限按 0600 写入。
 type Store struct {
 	path   string

@@ -4,10 +4,9 @@
   @apply w-full max-w-370 [margin:0_auto] pb-10 [container-type:inline-size] [container-name:client-config];
 }
 
-/* 配置页的标题与保存动作固定在顶栏下方：长表单滚动时保存入口始终可见。
-   使用应用顶栏高度定位，并用背景遮住容器留白。 */
+/* 复用页面吸顶规则，避免向上扩张背景覆盖其他导航。 */
 .agent-config-header {
-  @apply sticky [top:var(--app-header-height,_0px)] [z-index:4] bg-background [box-shadow:0_-32px_0_0_var(--background)];
+  @apply page-sticky-header;
 }
 
 .agent-config-editor {

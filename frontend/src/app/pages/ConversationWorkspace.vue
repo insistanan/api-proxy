@@ -1,6 +1,6 @@
 <template>
   <div class="space-y-5">
-    <header class="flex flex-wrap items-center justify-between gap-4"><div><h1 class="text-2xl font-semibold">对话</h1><p class="mt-2 text-sm text-muted-foreground">网关请求与本机智能体会话</p></div><WorkspaceTabs id="conversations" v-model="tab" label="对话来源" :items="countedTabs" /></header>
+    <header class="page-sticky-header flex flex-wrap items-center justify-between gap-4"><div><h1 class="text-2xl font-semibold">对话</h1><p class="mt-2 text-sm text-muted-foreground">网关请求与本机智能体会话</p></div><WorkspaceTabs id="conversations" v-model="tab" label="对话来源" :items="countedTabs" /></header>
     <form class="flex flex-wrap items-end gap-3 rounded-card border border-border bg-card p-4" @submit.prevent="searchLocal(true)">
       <UiInput v-model="query" label="搜索全部本机会话" placeholder="标题、项目目录、摘要或会话 ID" prepend-inner-icon="mdi-magnify" density="compact" class="min-w-60 flex-1" />
       <UiButton type="submit" variant="tonal" :loading="searching">搜索本机</UiButton><UiButton v-if="query || appliedQuery" variant="text" @click="clearSearch">清除</UiButton>

@@ -142,7 +142,7 @@
   }
 
   .settings-nav {
-    @apply static min-w-0 overflow-x-auto overscroll-x-contain max-w-full p-1.5;
+    @apply sticky z-20 min-w-0 overflow-x-auto overscroll-x-contain max-w-full p-1.5 [top:var(--app-header-height,_56px)] bg-background;
   }
 
   .settings-nav :deep(.ui-list) {

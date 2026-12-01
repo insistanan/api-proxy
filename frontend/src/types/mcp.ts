@@ -1,4 +1,4 @@
-// MCP 客户端发现与配置解析类型。
+// MCP 配置分发类型：统一服务器列表，以及各智能体配置文件的读取与写入结果。
 
 /** 传输方式：stdio 使用 command/args/env，http 使用 url/headers。 */
 export type McpTransport = 'stdio' | 'http'
@@ -44,8 +44,16 @@ export interface DetectedMcpServer {
 }
 
 export interface McpListResponse {
+  revision: string
+  servers: McpServer[]
   agents: AgentStatus[]
   detected: DetectedMcpServer[]
+}
+
+export interface McpSaveRequest {
+  revision: string
+  servers: McpServer[]
+  adoptions?: McpAdoption[]
 }
 
 /** 直接编辑或删除应用条目时，携带原配置与版本以防覆盖外部修改。 */
@@ -54,4 +62,28 @@ export interface McpAdoption {
   agentRevision: string
   server: McpServer
   replacement: string
+}
+
+export interface McpToggleRequest {
+  revision: string
+  agentRevision: string
+  agent: McpAgentKey
+  server: McpServer
+  enabled: boolean
+}
+
+/** 单个智能体配置的写入结果；ok 为 false 时列表已保存，但该智能体配置文件未更新。 */
+export interface AgentResult {
+  committed?: boolean
+  key: McpAgentKey
+  name: string
+  path: string
+  ok: boolean
+  error?: string
+}
+
+export interface McpSaveResponse {
+  success: boolean
+  revision: string
+  agents: AgentResult[]
 }

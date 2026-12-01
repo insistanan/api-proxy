@@ -1,11 +1,14 @@
 <template>
   <div class="journal mx-auto max-w-6xl space-y-5 px-4 py-6 sm:px-6 sm:py-8">
-    <header class="flex flex-wrap items-end justify-between gap-3">
+    <header class="page-sticky-header flex flex-wrap items-end justify-between gap-3">
       <div>
         <h1 class="text-3xl font-semibold tracking-tight">用量</h1>
         <p class="mt-2 text-sm text-muted-foreground">每一点灵感，都留下生长的痕迹。</p>
       </div>
       <UiButton variant="outlined" size="small" :loading="loading" @click="refresh()">刷新</UiButton>
+      <nav v-if="status?.enabledAt" class="flex w-full flex-wrap gap-1" role="tablist" aria-label="用量" @keydown="moveTab">
+        <button v-for="item in tabs" :id="`usage-tab-${item.id}`" :key="item.id" class="usage-tab" role="tab" :aria-selected="tab === item.id" :aria-controls="`usage-panel-${item.id}`" :tabindex="tab === item.id ? 0 : -1" @click="go(item.id)">{{ item.label }}</button>
+      </nav>
     </header>
     <UiAlert v-if="error" type="error">{{ error }}</UiAlert>
     <UiAlert v-if="status?.syncIssue" type="warning">部分用量尚未成功记录，请查看服务状态。</UiAlert>
@@ -18,21 +21,6 @@
     </section>
     <p v-if="!status && loading" role="status" class="text-sm text-muted-foreground">正在打开用量…</p>
     <template v-if="status?.enabledAt">
-      <nav class="flex gap-1 border-b border-border" role="tablist" aria-label="用量" @keydown="moveTab">
-        <button
-          v-for="item in tabs"
-          :id="`usage-tab-${item.id}`"
-          :key="item.id"
-          class="usage-tab"
-          role="tab"
-          :aria-selected="tab === item.id"
-          :aria-controls="`usage-panel-${item.id}`"
-          :tabindex="tab === item.id ? 0 : -1"
-          @click="go(item.id)"
-        >
-          {{ item.label }}
-        </button>
-      </nav>
       <div
         :id="`usage-panel-${tab}`"
         role="tabpanel"
