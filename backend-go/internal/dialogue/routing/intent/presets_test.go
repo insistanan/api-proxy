@@ -149,10 +149,12 @@ func TestDeployPresetManifestIsValid(t *testing.T) {
 		for _, platform := range []string{"windows/amd64", "windows/arm64", "linux/amd64", "linux/arm64", "darwin/amd64", "darwin/arm64"} {
 			entry, ok := preset.Platforms[platform]
 			require.True(t, ok, "缺少平台 %s 的推荐资源：%s", platform, preset.ID)
-			require.Contains(t, entry.RuntimeURL, "/releases/latest/download/embedding-runtime-"+entry.RuntimeSHA256)
-			require.Contains(t, entry.ModelURL, "/releases/latest/download/embedding-model-"+entry.ModelSHA256)
+			require.Contains(t, entry.RuntimeURL, "github.com/ggml-org/llama.cpp/releases/download/b12383/llama-b12383-bin-")
+			require.Contains(t, entry.ModelURL, "hf-mirror.com/")
 			require.NotEmpty(t, entry.RuntimeMirrors)
 			require.NotEmpty(t, entry.ModelMirrors)
+			require.Contains(t, entry.ModelMirrors[0], "huggingface.co/")
+			require.NotContains(t, entry.RuntimeURL+entry.ModelURL+strings.Join(entry.RuntimeMirrors, "")+strings.Join(entry.ModelMirrors, ""), "insistanan/")
 		}
 	}
 }

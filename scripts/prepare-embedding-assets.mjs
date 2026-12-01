@@ -17,8 +17,6 @@ for (const preset of catalog.presets) {
       const extension = kind === 'model' ? 'gguf' : manifest.runtimeFormat === 'tar.gz' ? 'tar.gz' : 'zip'
       const name = `embedding-${kind}-${hash}.${extension}`
       const urls = [manifest[`${kind}Url`], ...(manifest[`${kind}Mirrors`] || [])]
-      const primary = new URL(urls[0])
-      if (!primary.pathname.endsWith(`/releases/latest/download/${name}`)) throw new Error(`资源固定入口与附件名不一致：${name}`)
       for (const raw of urls) {
         const url = new URL(raw)
         if (url.protocol !== 'https:' || url.username || url.password) throw new Error(`下载源必须是无凭据 HTTPS：${name}`)

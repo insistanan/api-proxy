@@ -9,97 +9,199 @@
       "sizeBytes": 51597241,
       "platforms": {
         "windows/amd64": {
-          "runtimeUrl": "https://github.com/insistanan/api-proxy/releases/latest/download/embedding-runtime-ad5bf0d826ea1f39aaf9721b7e26fde9be0bef5d9b69b9ba88c2d083b9a3bca7.zip",
+          "runtimeUrl": "https://github.com/ggml-org/llama.cpp/releases/download/b12383/llama-b12383-bin-win-cpu-x64.zip",
           "runtimeSha256": "ad5bf0d826ea1f39aaf9721b7e26fde9be0bef5d9b69b9ba88c2d083b9a3bca7",
           "executable": "llama-server.exe",
-          "modelUrl": "https://github.com/insistanan/api-proxy/releases/latest/download/embedding-model-5a88d266870fbd27c6f329df60de80e2d4cf3bbd5e6f080bd5c1b2e5abb12039.gguf",
+          "modelUrl": "https://hf-mirror.com/CompendiumLabs/bge-small-zh-v1.5-gguf/resolve/5bf683e6a1bd454bbb60ba051088c50731d63fcb/bge-small-zh-v1.5-q8_0.gguf",
           "modelSha256": "5a88d266870fbd27c6f329df60de80e2d4cf3bbd5e6f080bd5c1b2e5abb12039",
           "modelName": "bge-small-zh-v1.5",
           "pooling": "cls",
           "runtimeMirrors": [
-            "https://github.com/ggml-org/llama.cpp/releases/download/b12383/llama-b12383-bin-win-cpu-x64.zip"
+            "https://gh-proxy.com/https://github.com/ggml-org/llama.cpp/releases/download/b12383/llama-b12383-bin-win-cpu-x64.zip"
           ],
           "modelMirrors": [
             "https://huggingface.co/CompendiumLabs/bge-small-zh-v1.5-gguf/resolve/5bf683e6a1bd454bbb60ba051088c50731d63fcb/bge-small-zh-v1.5-q8_0.gguf"
           ]
         },
         "windows/arm64": {
-          "runtimeUrl": "https://github.com/insistanan/api-proxy/releases/latest/download/embedding-runtime-a4397cb8045c6ffdf355205686f5cb7674143499ccd0d1d74baaf137a321229b.zip",
+          "runtimeUrl": "https://github.com/ggml-org/llama.cpp/releases/download/b12383/llama-b12383-bin-win-cpu-arm64.zip",
           "runtimeSha256": "a4397cb8045c6ffdf355205686f5cb7674143499ccd0d1d74baaf137a321229b",
           "executable": "llama-server.exe",
-          "modelUrl": "https://github.com/insistanan/api-proxy/releases/latest/download/embedding-model-5a88d266870fbd27c6f329df60de80e2d4cf3bbd5e6f080bd5c1b2e5abb12039.gguf",
+          "modelUrl": "https://hf-mirror.com/CompendiumLabs/bge-small-zh-v1.5-gguf/resolve/5bf683e6a1bd454bbb60ba051088c50731d63fcb/bge-small-zh-v1.5-q8_0.gguf",
           "modelSha256": "5a88d266870fbd27c6f329df60de80e2d4cf3bbd5e6f080bd5c1b2e5abb12039",
           "modelName": "bge-small-zh-v1.5",
           "pooling": "cls",
           "runtimeMirrors": [
-            "https://github.com/ggml-org/llama.cpp/releases/download/b12383/llama-b12383-bin-win-cpu-arm64.zip"
+            "https://gh-proxy.com/https://github.com/ggml-org/llama.cpp/releases/download/b12383/llama-b12383-bin-win-cpu-arm64.zip"
           ],
           "modelMirrors": [
             "https://huggingface.co/CompendiumLabs/bge-small-zh-v1.5-gguf/resolve/5bf683e6a1bd454bbb60ba051088c50731d63fcb/bge-small-zh-v1.5-q8_0.gguf"
           ]
         },
         "linux/amd64": {
-          "runtimeUrl": "https://github.com/insistanan/api-proxy/releases/latest/download/embedding-runtime-8e1d9d147d7f0dd2399fb32381de126ebc926d452225ef3b19e1675a55e0c794.tar.gz",
+          "runtimeUrl": "https://github.com/ggml-org/llama.cpp/releases/download/b12383/llama-b12383-bin-ubuntu-x64.tar.gz",
           "runtimeSha256": "8e1d9d147d7f0dd2399fb32381de126ebc926d452225ef3b19e1675a55e0c794",
           "runtimeFormat": "tar.gz",
           "executable": "llama-server",
-          "modelUrl": "https://github.com/insistanan/api-proxy/releases/latest/download/embedding-model-5a88d266870fbd27c6f329df60de80e2d4cf3bbd5e6f080bd5c1b2e5abb12039.gguf",
+          "modelUrl": "https://hf-mirror.com/CompendiumLabs/bge-small-zh-v1.5-gguf/resolve/5bf683e6a1bd454bbb60ba051088c50731d63fcb/bge-small-zh-v1.5-q8_0.gguf",
           "modelSha256": "5a88d266870fbd27c6f329df60de80e2d4cf3bbd5e6f080bd5c1b2e5abb12039",
           "modelName": "bge-small-zh-v1.5",
           "pooling": "cls",
           "runtimeMirrors": [
-            "https://github.com/ggml-org/llama.cpp/releases/download/b12383/llama-b12383-bin-ubuntu-x64.tar.gz"
+            "https://gh-proxy.com/https://github.com/ggml-org/llama.cpp/releases/download/b12383/llama-b12383-bin-ubuntu-x64.tar.gz"
           ],
           "modelMirrors": [
             "https://huggingface.co/CompendiumLabs/bge-small-zh-v1.5-gguf/resolve/5bf683e6a1bd454bbb60ba051088c50731d63fcb/bge-small-zh-v1.5-q8_0.gguf"
           ]
         },
         "linux/arm64": {
-          "runtimeUrl": "https://github.com/insistanan/api-proxy/releases/latest/download/embedding-runtime-87484f4667c1bd68804d12e4242817504c35c19d3793a62778484988c7ea7441.tar.gz",
+          "runtimeUrl": "https://github.com/ggml-org/llama.cpp/releases/download/b12383/llama-b12383-bin-ubuntu-arm64.tar.gz",
           "runtimeSha256": "87484f4667c1bd68804d12e4242817504c35c19d3793a62778484988c7ea7441",
           "runtimeFormat": "tar.gz",
           "executable": "llama-server",
-          "modelUrl": "https://github.com/insistanan/api-proxy/releases/latest/download/embedding-model-5a88d266870fbd27c6f329df60de80e2d4cf3bbd5e6f080bd5c1b2e5abb12039.gguf",
+          "modelUrl": "https://hf-mirror.com/CompendiumLabs/bge-small-zh-v1.5-gguf/resolve/5bf683e6a1bd454bbb60ba051088c50731d63fcb/bge-small-zh-v1.5-q8_0.gguf",
           "modelSha256": "5a88d266870fbd27c6f329df60de80e2d4cf3bbd5e6f080bd5c1b2e5abb12039",
           "modelName": "bge-small-zh-v1.5",
           "pooling": "cls",
           "runtimeMirrors": [
-            "https://github.com/ggml-org/llama.cpp/releases/download/b12383/llama-b12383-bin-ubuntu-arm64.tar.gz"
+            "https://gh-proxy.com/https://github.com/ggml-org/llama.cpp/releases/download/b12383/llama-b12383-bin-ubuntu-arm64.tar.gz"
           ],
           "modelMirrors": [
             "https://huggingface.co/CompendiumLabs/bge-small-zh-v1.5-gguf/resolve/5bf683e6a1bd454bbb60ba051088c50731d63fcb/bge-small-zh-v1.5-q8_0.gguf"
           ]
         },
         "darwin/amd64": {
-          "runtimeUrl": "https://github.com/insistanan/api-proxy/releases/latest/download/embedding-runtime-2aaf514be8f996248dfa63d1d3ac854bbca16fe0eed29315cbc4d2a244b6654d.tar.gz",
+          "runtimeUrl": "https://github.com/ggml-org/llama.cpp/releases/download/b12383/llama-b12383-bin-macos-x64.tar.gz",
           "runtimeSha256": "2aaf514be8f996248dfa63d1d3ac854bbca16fe0eed29315cbc4d2a244b6654d",
           "runtimeFormat": "tar.gz",
           "executable": "llama-server",
-          "modelUrl": "https://github.com/insistanan/api-proxy/releases/latest/download/embedding-model-5a88d266870fbd27c6f329df60de80e2d4cf3bbd5e6f080bd5c1b2e5abb12039.gguf",
+          "modelUrl": "https://hf-mirror.com/CompendiumLabs/bge-small-zh-v1.5-gguf/resolve/5bf683e6a1bd454bbb60ba051088c50731d63fcb/bge-small-zh-v1.5-q8_0.gguf",
           "modelSha256": "5a88d266870fbd27c6f329df60de80e2d4cf3bbd5e6f080bd5c1b2e5abb12039",
           "modelName": "bge-small-zh-v1.5",
           "pooling": "cls",
           "runtimeMirrors": [
-            "https://github.com/ggml-org/llama.cpp/releases/download/b12383/llama-b12383-bin-macos-x64.tar.gz"
+            "https://gh-proxy.com/https://github.com/ggml-org/llama.cpp/releases/download/b12383/llama-b12383-bin-macos-x64.tar.gz"
           ],
           "modelMirrors": [
             "https://huggingface.co/CompendiumLabs/bge-small-zh-v1.5-gguf/resolve/5bf683e6a1bd454bbb60ba051088c50731d63fcb/bge-small-zh-v1.5-q8_0.gguf"
           ]
         },
         "darwin/arm64": {
-          "runtimeUrl": "https://github.com/insistanan/api-proxy/releases/latest/download/embedding-runtime-ef4758c83e3075f7aa4dd159c6d154712c89c6e009386910e8bc8c4e7e35558c.tar.gz",
+          "runtimeUrl": "https://github.com/ggml-org/llama.cpp/releases/download/b12383/llama-b12383-bin-macos-arm64.tar.gz",
           "runtimeSha256": "ef4758c83e3075f7aa4dd159c6d154712c89c6e009386910e8bc8c4e7e35558c",
           "runtimeFormat": "tar.gz",
           "executable": "llama-server",
-          "modelUrl": "https://github.com/insistanan/api-proxy/releases/latest/download/embedding-model-5a88d266870fbd27c6f329df60de80e2d4cf3bbd5e6f080bd5c1b2e5abb12039.gguf",
+          "modelUrl": "https://hf-mirror.com/CompendiumLabs/bge-small-zh-v1.5-gguf/resolve/5bf683e6a1bd454bbb60ba051088c50731d63fcb/bge-small-zh-v1.5-q8_0.gguf",
           "modelSha256": "5a88d266870fbd27c6f329df60de80e2d4cf3bbd5e6f080bd5c1b2e5abb12039",
           "modelName": "bge-small-zh-v1.5",
           "pooling": "cls",
           "runtimeMirrors": [
-            "https://github.com/ggml-org/llama.cpp/releases/download/b12383/llama-b12383-bin-macos-arm64.tar.gz"
+            "https://gh-proxy.com/https://github.com/ggml-org/llama.cpp/releases/download/b12383/llama-b12383-bin-macos-arm64.tar.gz"
           ],
           "modelMirrors": [
             "https://huggingface.co/CompendiumLabs/bge-small-zh-v1.5-gguf/resolve/5bf683e6a1bd454bbb60ba051088c50731d63fcb/bge-small-zh-v1.5-q8_0.gguf"
+          ]
+        }
+      }
+    },
+    {
+      "id": "jina-v2-base-zh-q8",
+      "name": "Jina v2 base 中英双语",
+      "description": "中英均衡的双语向量模型，768 维，模型约 164 MiB，另需下载当前平台运行时。中英混合与英文检索表现更综合，无需查询前缀，采用 mean 池化。",
+      "sizeBytes": 197297945,
+      "platforms": {
+        "windows/amd64": {
+          "runtimeUrl": "https://github.com/ggml-org/llama.cpp/releases/download/b12383/llama-b12383-bin-win-cpu-x64.zip",
+          "runtimeSha256": "ad5bf0d826ea1f39aaf9721b7e26fde9be0bef5d9b69b9ba88c2d083b9a3bca7",
+          "executable": "llama-server.exe",
+          "modelUrl": "https://hf-mirror.com/gpustack/jina-embeddings-v2-base-zh-GGUF/resolve/main/jina-embeddings-v2-base-zh-Q8_0.gguf",
+          "modelSha256": "e5f354f1a831fb69f68a129262586e8c9f99017525174b728510fe83d5314abb",
+          "modelName": "jina-embeddings-v2-base-zh",
+          "pooling": "mean",
+          "runtimeMirrors": [
+            "https://gh-proxy.com/https://github.com/ggml-org/llama.cpp/releases/download/b12383/llama-b12383-bin-win-cpu-x64.zip"
+          ],
+          "modelMirrors": [
+            "https://huggingface.co/gpustack/jina-embeddings-v2-base-zh-GGUF/resolve/main/jina-embeddings-v2-base-zh-Q8_0.gguf"
+          ]
+        },
+        "windows/arm64": {
+          "runtimeUrl": "https://github.com/ggml-org/llama.cpp/releases/download/b12383/llama-b12383-bin-win-cpu-arm64.zip",
+          "runtimeSha256": "a4397cb8045c6ffdf355205686f5cb7674143499ccd0d1d74baaf137a321229b",
+          "executable": "llama-server.exe",
+          "modelUrl": "https://hf-mirror.com/gpustack/jina-embeddings-v2-base-zh-GGUF/resolve/main/jina-embeddings-v2-base-zh-Q8_0.gguf",
+          "modelSha256": "e5f354f1a831fb69f68a129262586e8c9f99017525174b728510fe83d5314abb",
+          "modelName": "jina-embeddings-v2-base-zh",
+          "pooling": "mean",
+          "runtimeMirrors": [
+            "https://gh-proxy.com/https://github.com/ggml-org/llama.cpp/releases/download/b12383/llama-b12383-bin-win-cpu-arm64.zip"
+          ],
+          "modelMirrors": [
+            "https://huggingface.co/gpustack/jina-embeddings-v2-base-zh-GGUF/resolve/main/jina-embeddings-v2-base-zh-Q8_0.gguf"
+          ]
+        },
+        "linux/amd64": {
+          "runtimeUrl": "https://github.com/ggml-org/llama.cpp/releases/download/b12383/llama-b12383-bin-ubuntu-x64.tar.gz",
+          "runtimeSha256": "8e1d9d147d7f0dd2399fb32381de126ebc926d452225ef3b19e1675a55e0c794",
+          "runtimeFormat": "tar.gz",
+          "executable": "llama-server",
+          "modelUrl": "https://hf-mirror.com/gpustack/jina-embeddings-v2-base-zh-GGUF/resolve/main/jina-embeddings-v2-base-zh-Q8_0.gguf",
+          "modelSha256": "e5f354f1a831fb69f68a129262586e8c9f99017525174b728510fe83d5314abb",
+          "modelName": "jina-embeddings-v2-base-zh",
+          "pooling": "mean",
+          "runtimeMirrors": [
+            "https://gh-proxy.com/https://github.com/ggml-org/llama.cpp/releases/download/b12383/llama-b12383-bin-ubuntu-x64.tar.gz"
+          ],
+          "modelMirrors": [
+            "https://huggingface.co/gpustack/jina-embeddings-v2-base-zh-GGUF/resolve/main/jina-embeddings-v2-base-zh-Q8_0.gguf"
+          ]
+        },
+        "linux/arm64": {
+          "runtimeUrl": "https://github.com/ggml-org/llama.cpp/releases/download/b12383/llama-b12383-bin-ubuntu-arm64.tar.gz",
+          "runtimeSha256": "87484f4667c1bd68804d12e4242817504c35c19d3793a62778484988c7ea7441",
+          "runtimeFormat": "tar.gz",
+          "executable": "llama-server",
+          "modelUrl": "https://hf-mirror.com/gpustack/jina-embeddings-v2-base-zh-GGUF/resolve/main/jina-embeddings-v2-base-zh-Q8_0.gguf",
+          "modelSha256": "e5f354f1a831fb69f68a129262586e8c9f99017525174b728510fe83d5314abb",
+          "modelName": "jina-embeddings-v2-base-zh",
+          "pooling": "mean",
+          "runtimeMirrors": [
+            "https://gh-proxy.com/https://github.com/ggml-org/llama.cpp/releases/download/b12383/llama-b12383-bin-ubuntu-arm64.tar.gz"
+          ],
+          "modelMirrors": [
+            "https://huggingface.co/gpustack/jina-embeddings-v2-base-zh-GGUF/resolve/main/jina-embeddings-v2-base-zh-Q8_0.gguf"
+          ]
+        },
+        "darwin/amd64": {
+          "runtimeUrl": "https://github.com/ggml-org/llama.cpp/releases/download/b12383/llama-b12383-bin-macos-x64.tar.gz",
+          "runtimeSha256": "2aaf514be8f996248dfa63d1d3ac854bbca16fe0eed29315cbc4d2a244b6654d",
+          "runtimeFormat": "tar.gz",
+          "executable": "llama-server",
+          "modelUrl": "https://hf-mirror.com/gpustack/jina-embeddings-v2-base-zh-GGUF/resolve/main/jina-embeddings-v2-base-zh-Q8_0.gguf",
+          "modelSha256": "e5f354f1a831fb69f68a129262586e8c9f99017525174b728510fe83d5314abb",
+          "modelName": "jina-embeddings-v2-base-zh",
+          "pooling": "mean",
+          "runtimeMirrors": [
+            "https://gh-proxy.com/https://github.com/ggml-org/llama.cpp/releases/download/b12383/llama-b12383-bin-macos-x64.tar.gz"
+          ],
+          "modelMirrors": [
+            "https://huggingface.co/gpustack/jina-embeddings-v2-base-zh-GGUF/resolve/main/jina-embeddings-v2-base-zh-Q8_0.gguf"
+          ]
+        },
+        "darwin/arm64": {
+          "runtimeUrl": "https://github.com/ggml-org/llama.cpp/releases/download/b12383/llama-b12383-bin-macos-arm64.tar.gz",
+          "runtimeSha256": "ef4758c83e3075f7aa4dd159c6d154712c89c6e009386910e8bc8c4e7e35558c",
+          "runtimeFormat": "tar.gz",
+          "executable": "llama-server",
+          "modelUrl": "https://hf-mirror.com/gpustack/jina-embeddings-v2-base-zh-GGUF/resolve/main/jina-embeddings-v2-base-zh-Q8_0.gguf",
+          "modelSha256": "e5f354f1a831fb69f68a129262586e8c9f99017525174b728510fe83d5314abb",
+          "modelName": "jina-embeddings-v2-base-zh",
+          "pooling": "mean",
+          "runtimeMirrors": [
+            "https://gh-proxy.com/https://github.com/ggml-org/llama.cpp/releases/download/b12383/llama-b12383-bin-macos-arm64.tar.gz"
+          ],
+          "modelMirrors": [
+            "https://huggingface.co/gpustack/jina-embeddings-v2-base-zh-GGUF/resolve/main/jina-embeddings-v2-base-zh-Q8_0.gguf"
           ]
         }
       }
