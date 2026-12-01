@@ -5,6 +5,7 @@
 package piagent
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -24,22 +25,24 @@ var allFileKinds = []FileKind{FileModels, FileAuth, FileSettings}
 
 // Config 描述 pi-agent 配置目录的解析结果。
 type Config struct {
-	// ConfigDir 解析后的绝对路径（~/.pi/agent 或 PI_AGENT_CONFIG_DIR 指定）。
+	// ConfigDir 是原生环境变量、兼容覆盖项或默认目录解析后的绝对路径。
 	ConfigDir string
 	// Exists 表示该目录是否存在。
 	Exists bool
 }
 
 // ResolveConfigDir 解析 pi-agent 配置目录。
-// 优先使用 PI_AGENT_CONFIG_DIR 环境变量（容器挂载场景），
+// 优先使用原生 PI_CODING_AGENT_DIR，兼容 PI_AGENT_CONFIG_DIR（容器挂载场景），
 // 否则回退到用户主目录下的 .pi/agent。禁止客户端传入任意路径。
 func ResolveConfigDir() (string, error) {
-	if configured := strings.TrimSpace(os.Getenv("PI_AGENT_CONFIG_DIR")); configured != "" {
-		abs, err := filepath.Abs(configured)
-		if err != nil {
-			return "", fmt.Errorf("解析 PI_AGENT_CONFIG_DIR 失败: %w", err)
+	for _, name := range []string{"PI_CODING_AGENT_DIR", "PI_AGENT_CONFIG_DIR"} {
+		if configured := strings.TrimSpace(os.Getenv(name)); configured != "" {
+			abs, err := filepath.Abs(configured)
+			if err != nil {
+				return "", fmt.Errorf("解析 %s 失败: %w", name, err)
+			}
+			return abs, nil
 		}
-		return abs, nil
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -69,16 +72,20 @@ type FileStatus struct {
 	Revision string `json:"revision"`
 }
 
-// InspectStatus 探测配置目录与三个文件的状态，不修改任何文件。
+// InspectStatus 每次只探测一次目录写权限；实际保存仍需处理权限变化。
 func InspectStatus() (Status, error) {
 	dir, err := ResolveConfigDir()
+	if err != nil {
+		return Status{}, err
+	}
+	writable, err := dirWritable(dir)
 	if err != nil {
 		return Status{}, err
 	}
 	status := Status{
 		ConfigDir: dir,
 		Exists:    dirExists(dir),
-		Writable:  dirWritable(dir),
+		Writable:  writable,
 		Files:     make(map[string]FileStatus, len(allFileKinds)),
 	}
 	for _, kind := range allFileKinds {
@@ -86,13 +93,14 @@ func InspectStatus() (Status, error) {
 		fileStatus := FileStatus{
 			Path:     path,
 			Exists:   fileExists(path),
-			Writable: dirWritable(dir),
+			Writable: status.Writable,
 		}
 		if fileStatus.Exists {
 			revision, err := RevisionOf(path)
-			if err == nil {
-				fileStatus.Revision = revision
+			if err != nil {
+				return Status{}, fmt.Errorf("读取 %s 修订失败: %w", kind, err)
 			}
+			fileStatus.Revision = revision
 		}
 		status.Files[string(kind)] = fileStatus
 	}
@@ -104,19 +112,21 @@ func dirExists(dir string) bool {
 	return err == nil && info.IsDir()
 }
 
-func dirWritable(dir string) bool {
+func dirWritable(dir string) (bool, error) {
 	if !dirExists(dir) {
-		// 状态探测保持只读；实际写入时由 acquireManagerLock 创建目录。
-		return false
+		// 不为状态探测创建配置目录；实际保存时再创建。
+		return false, nil
 	}
-	probe := filepath.Join(dir, ".piagent-write-probe")
-	f, err := os.OpenFile(probe, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
+	f, err := os.CreateTemp(dir, ".piagent-write-probe-*")
 	if err != nil {
-		return false
+		return false, nil
 	}
-	f.Close()
-	os.Remove(probe)
-	return true
+	closeErr := f.Close()
+	removeErr := os.Remove(f.Name())
+	if err := errors.Join(closeErr, removeErr); err != nil {
+		return false, fmt.Errorf("清理 pi-agent 写权限探针失败: %w", err)
+	}
+	return true, nil
 }
 
 func fileExists(path string) bool {

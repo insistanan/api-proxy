@@ -262,17 +262,26 @@ func GetDSHSettings() gin.HandlerFunc {
 
 		providers := extractDSHProviders(root)
 		// 文件顺序优先（extractDSHProviderKeysOrdered），脏 key 过滤 + 字母序兜底。
-		providerKeys := orderedDSHProviderKeys(extractDSHProviderKeysOrdered(path), providers)
-		credentialsPath := resolveDSHCredentialsPath()
-		credentials, credentialErr := readDSHCredentialStatuses(credentialsPath, providers)
-		if credentialErr != nil {
-			c.JSON(500, gin.H{"error": fmt.Sprintf("读取 DSH 凭据失败: %v", credentialErr)})
+		orderedKeys, err := parseDSHProviderKeysOrdered(settingsRaw)
+		if err != nil {
+			c.JSON(500, gin.H{"error": err.Error()})
 			return
 		}
-
+		providerKeys := orderedDSHProviderKeys(orderedKeys, providers)
+		credentialsPath := resolveDSHCredentialsPath()
 		credentialsRaw, err := filetxn.Read(credentialsPath)
 		if err != nil {
 			respondClientFileError(c, err)
+			return
+		}
+		credentialDocument, _, err := parseDSHCredentialsDocument(credentialsRaw)
+		if err != nil {
+			c.JSON(500, gin.H{"error": err.Error()})
+			return
+		}
+		credentials, err := dshCredentialStatuses(credentialDocument, providers, checkDSHWritable(credentialsPath))
+		if err != nil {
+			c.JSON(500, gin.H{"error": err.Error()})
 			return
 		}
 		writable := checkDSHWritable(path)
@@ -299,21 +308,29 @@ func extractDSHProviderKeysOrdered(path string) []string {
 	if err != nil {
 		return nil
 	}
+	keys, _ := parseDSHProviderKeysOrdered(raw)
+	return keys
+}
+
+func parseDSHProviderKeysOrdered(raw []byte) ([]string, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
 	var node yaml.Node
 	if err := yaml.Unmarshal(raw, &node); err != nil {
-		return nil
+		return nil, fmt.Errorf("解析 DSH 提供商顺序失败: %w", err)
 	}
 	root := mappingNode(&node)
 	if root == nil {
-		return nil
+		return nil, nil
 	}
 	piAINode := nodeValue(root, "llm-pi-ai")
 	if piAINode == nil {
-		return nil
+		return nil, nil
 	}
 	providersNode := nodeValue(piAINode, "providers")
 	if providersNode == nil || providersNode.Kind != yaml.MappingNode {
-		return nil
+		return nil, nil
 	}
 	keys := []string{}
 	for i := 0; i+1 < len(providersNode.Content); i += 2 {
@@ -321,7 +338,7 @@ func extractDSHProviderKeysOrdered(path string) []string {
 			keys = append(keys, providersNode.Content[i].Value)
 		}
 	}
-	return keys
+	return keys, nil
 }
 
 // mappingNode 取 DocumentNode 的第一个 MappingNode 子节点。

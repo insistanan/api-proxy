@@ -23,7 +23,7 @@ export const navigationGroups: Array<{ key: string; label: string; items: Naviga
     key: 'activity', label: '运行观测',
     items: [
       { label: '用量', to: '/usage-journal', description: '查看用量足迹，打理森林与收藏。' },
-      { label: '对话', to: '/conversations', description: '查看对话、请求链路与模型输入。' },
+      { label: '对话', to: '/conversations', description: '查看网关对话，以及五种客户端保存的本机会话。' },
       { label: '日志', to: '/logs', description: '按时间和入口筛选请求，查看正文及详细运行日志。' },
       { label: '拦截', to: '/blocked-logs', description: '查看内容安全检测与危险命令审批记录。' }
     ]
@@ -42,8 +42,7 @@ export const navigationGroups: Array<{ key: string; label: string; items: Naviga
     key: 'extensions', label: '工具与扩展',
     items: [
       { label: '数据集', to: '/datasets', description: '审核意图和工具风险样本，构建、发布并评测向量索引。' },
-      { label: 'Skills', to: '/skills', description: '发现、安装并管理各客户端使用的技能。' },
-      { label: 'MCP', to: '/mcp', description: '只读查看各客户端已配置的 MCP。' }
+      { label: 'Skills', to: '/skills', description: '管理 Skills 与插件，只读查看各客户端已配置的 MCP。' }
     ]
   }
 ]

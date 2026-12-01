@@ -46,6 +46,9 @@
 | `clients/mcpsync` | 读取客户端 MCP 配置 |
 | `clients/skills` | 安装、上游来源与目标所有权 |
 | `clients/extensions` | Skills 目录迁移与恢复 |
+| `clients/agentpaths` | 后端本机 Agent 目录解析与路径归属 |
+| `clients/history` | 五类本机会话的只读扫描、消息归一与分页读取 |
+| `clients/plugins` | 原生插件目录、市场与包操作；后台任务由 clients HTTP 入口装配 |
 
 ## 依赖边界
 

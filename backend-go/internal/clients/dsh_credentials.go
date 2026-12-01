@@ -126,6 +126,13 @@ func readDSHCredentialsDocument(path string) (*yaml.Node, bool, error) {
 		}
 		return nil, false, fmt.Errorf("读取 DSH 凭据文件失败: %w", err)
 	}
+	return parseDSHCredentialsDocument(raw)
+}
+
+func parseDSHCredentialsDocument(raw []byte) (*yaml.Node, bool, error) {
+	if raw == nil {
+		return newDSHCredentialsDocument(), false, nil
+	}
 	if len(bytes.TrimSpace(raw)) == 0 {
 		return newDSHCredentialsDocument(), true, nil
 	}
@@ -328,16 +335,19 @@ func marshalDSHCredentialsDocument(document *yaml.Node) ([]byte, error) {
 }
 
 func readDSHCredentialStatuses(path string, providers map[string]DSHProvider) (map[string]DSHCredentialStatus, error) {
-	statuses := make(map[string]DSHCredentialStatus, len(providers))
 	document, _, err := readDSHCredentialsDocument(path)
 	if err != nil {
 		return nil, err
 	}
+	return dshCredentialStatuses(document, providers, checkDSHWritable(path))
+}
+
+func dshCredentialStatuses(document *yaml.Node, providers map[string]DSHProvider, writable bool) (map[string]DSHCredentialStatus, error) {
+	statuses := make(map[string]DSHCredentialStatus, len(providers))
 	refs, err := dshCredentialsRefs(document)
 	if err != nil {
 		return nil, err
 	}
-	writable := checkDSHWritable(path)
 	for route, provider := range providers {
 		reference := strings.TrimSpace(provider.APIKeyEnv)
 		status := DSHCredentialStatus{Reference: reference, Writable: writable}

@@ -7,7 +7,7 @@ import prettierConfig from 'eslint-config-prettier'
 
 const featureModules = [
   'channels', 'clients', 'settings', 'observability', 'usage-journal',
-  'extensions/datasets', 'extensions/mcp', 'extensions/skills'
+  'extensions/datasets', 'extensions/mcp', 'extensions/skills', 'extensions/plugins'
 ]
 
 // 业务模块之间的静态导入使用公开出口；测试可直接访问被测实现。

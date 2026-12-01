@@ -14,7 +14,7 @@ const routes = [
   {
     path: '/conversations',
     name: 'conversations',
-    component: () => import('@/features/observability/views/ConversationsView.vue'),
+    component: () => import('@/app/pages/ConversationWorkspace.vue'),
     meta: { requiresAuth: true }
   },
   {
@@ -38,13 +38,13 @@ const routes = [
   {
     path: '/skills',
     name: 'skills',
-    component: () => import('@/features/extensions/skills/views/SkillsView.vue'),
+    component: () => import('@/app/pages/ExtensionsWorkspace.vue'),
     meta: { requiresAuth: true }
   },
   {
     path: '/mcp',
     name: 'mcp',
-    component: () => import('@/features/extensions/mcp/views/McpView.vue'),
+    redirect: { path: '/skills', query: { tab: 'mcp' } },
     meta: { requiresAuth: true }
   },
   {

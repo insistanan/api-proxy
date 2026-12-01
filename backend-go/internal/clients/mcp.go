@@ -57,9 +57,6 @@ func resolveOpenCodeMCPPath() (string, error) {
 }
 
 func resolvePiMCPPath() (string, error) {
-	if dir := strings.TrimSpace(os.Getenv("PI_CODING_AGENT_DIR")); dir != "" {
-		return absolutePath(filepath.Join(dir, "mcp.json")), nil
-	}
 	dir, err := piagent.ResolveConfigDir()
 	if err != nil {
 		return "", err

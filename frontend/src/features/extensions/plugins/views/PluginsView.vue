@@ -1,0 +1,232 @@
+<template>
+  <div class="space-y-4">
+    <PageHeader title="插件" description="管理各客户端原生插件；安装范围、市场和加载方式遵循对应客户端。">
+      <UiButton variant="text" :loading="loading" :disabled="starting" @click="refresh">刷新目录与任务</UiButton>
+    </PageHeader>
+    <div class="flex flex-wrap items-center gap-3">
+      <UiSelect v-model="agent" :items="agentOptions" label="客户端" class="min-w-44" :disabled="busy" density="compact" />
+      <UiToggleGroup v-if="agent === 'dsh'" v-model="dshMode" mandatory density="compact" :disabled="busy"><UiButton value="profile" :disabled="busy">磁盘 profile</UiButton><UiButton value="runtime" :disabled="busy">运行实例</UiButton></UiToggleGroup>
+      <UiSelect v-if="agent === 'dsh' && !runtimeMode" v-model="profile" :items="profileOptions" label="DSH profile" class="min-w-44" :disabled="busy" density="compact" />
+      <UiToggleGroup v-model="tab" mandatory density="compact"><UiButton value="installed">已安装 · {{ listing?.installed.length ?? 0 }}</UiButton><UiButton value="discover">发现 · {{ listing?.available.length ?? 0 }}</UiButton></UiToggleGroup>
+      <UiInput v-model="query" label="搜索插件" density="compact" class="min-w-44 flex-1" />
+      <UiButton v-if="agent === 'dsh' && !runtimeMode && profile && profile !== 'desktop'" variant="text" :disabled="busy || !listing" @click="repairProfile">修复 profile 依赖</UiButton>
+    </div>
+    <section v-if="runtimeMode" class="space-y-3 rounded-card border border-border p-4">
+      <div class="flex flex-wrap items-center gap-3"><strong class="flex-1">{{ listing?.runtime?.connected ? `已连接 · ${listing.runtime.address}` : '连接运行中的 DSH' }}</strong><UiButton v-if="listing?.runtime?.connected" size="small" variant="text" :disabled="busy" @click="disconnectRuntime">断开连接</UiButton></div>
+      <p class="text-xs text-muted-foreground">连接后读取实时加载状态，并使用原生兼容性检查和更新恢复。实例未提供 profile 标识，此处与磁盘 profile 独立管理。</p>
+      <form v-if="!listing?.runtime?.connected" class="flex flex-wrap items-end gap-3" @submit.prevent="connectRuntime">
+        <UiInput v-model.trim="runtimeAddress" label="后端机器上的 DSH 地址" placeholder="http://127.0.0.1:端口" autocomplete="off" class="min-w-60 flex-1" :disabled="busy" />
+        <UiInput v-model="runtimeToken" type="password" label="DSH 启动连接凭据（token）" autocomplete="off" class="min-w-60 flex-1" :disabled="busy" />
+        <UiButton type="submit" variant="tonal" :loading="connecting" :disabled="busy || !runtimeAddress || !runtimeToken">连接</UiButton>
+      </form>
+      <p class="text-xs text-muted-foreground">从 DSH 启动时的本机连接链接取得地址与 token。凭据仅用于当前后端内存连接，闲置 30 分钟失效；DSH 重启后重新连接。</p>
+      <UiAlert v-if="listing?.runtime?.error" type="error">{{ listing.runtime.error }}。请核对实例是否仍在运行；重启后断开并重新连接。</UiAlert>
+      <UiAlert v-if="listing?.runtime?.unconfirmed" type="error">原生请求 {{ listing.runtime.unconfirmed }} 的最终结果未确认，后续变更已暂停。请在原生端核对并停止、重新启动 DSH，再断开并重新连接。</UiAlert>
+    </section>
+    <p class="text-xs text-muted-foreground">{{ agent === 'dsh' ? runtimeMode ? '运行实例的真实状态来自原生 Loader；已选中与加载成功分别展示。' : '当前磁盘 profile 的依赖与加载选择；运行状态未知。' : '默认管理后端运行账户的用户级插件；其他范围只读展示。' }}</p>
+    <UiAlert v-if="error" type="error">{{ error }}</UiAlert>
+    <UiAlert v-for="(notice, index) in listing?.notices" :key="index" type="info">{{ notice }}</UiAlert>
+    <form v-if="agent === 'pi' && tab === 'discover'" class="flex flex-wrap items-center gap-3" @submit.prevent="searchNpm">
+      <UiInput v-model.trim="npmQuery" label="搜索 npm 全目录中的 pi-package" density="compact" class="min-w-60 flex-1" :disabled="busy" />
+      <UiButton type="submit" variant="tonal" :disabled="busy" :loading="loading">搜索 npm</UiButton>
+      <span v-if="listing?.discovery" class="text-xs text-muted-foreground">npm 约 {{ listing.discovery.total }} 项 · 当前批次 {{ listing.available.length }} 项</span>
+      <UiButton v-if="listing?.discovery" size="small" variant="text" :disabled="busy || loading || listing.discovery.offset <= 0" @click="npmBatch(-250)">前一批</UiButton>
+      <UiButton v-if="listing?.discovery" size="small" variant="text" :disabled="busy || loading || !listing.available.length || listing.discovery.offset + listing.available.length >= listing.discovery.total || listing.discovery.offset >= 100000" @click="npmBatch(250)">后一批</UiButton>
+    </form>
+    <section v-if="task" class="rounded-card border border-border p-4 text-sm" aria-live="polite">
+      <div class="flex flex-wrap items-center gap-3"><strong>{{ task.operation }} · {{ task.state === 'running' ? '进行中' : task.state === 'complete' ? '已完成' : task.state === 'cancelled' ? '已取消' : '失败' }}</strong><span v-if="task.profile">profile: {{ task.profile }}</span><span class="text-xs text-muted-foreground">{{ formatShortDateTime(task.started) }} · {{ task.id }}</span><UiButton v-if="task.state === 'running'" size="small" variant="text" @click="cancelTask">停止此任务</UiButton></div>
+      <p v-if="task.message" class="mt-2 whitespace-pre-wrap break-words">{{ task.message }}</p>
+      <p v-if="task.runtime" class="mt-2 text-xs text-muted-foreground">操作目标：运行实例（profile 未核实）</p>
+      <p v-if="task.nativeRequestId" class="mt-2 break-all text-xs text-muted-foreground">原生安装请求：{{ task.nativeRequestId }}</p>
+      <p v-if="task.error" class="mt-2 whitespace-pre-wrap break-words text-destructive">{{ task.error }}</p>
+      <p v-if="task.state !== 'running' && task.committed" class="mt-2 text-muted-foreground">操作可能已改变原生状态；请刷新核对，失败不会自动重试。</p>
+    </section>
+    <section v-if="versionTarget" class="space-y-3 rounded-card border border-border p-4" aria-live="polite">
+      <div class="flex items-center gap-3"><strong class="flex-1">{{ versionTarget.name }} · 检查更新</strong><UiButton size="small" variant="text" @click="closeVersions">关闭</UiButton></div>
+      <p v-if="versionLoading" class="text-sm text-muted-foreground">正在由原生管理器检查版本与兼容性…</p>
+      <p v-if="versions?.status === 'refused'" class="text-sm text-destructive">{{ versions.reason }}</p>
+      <p v-if="versions?.status === 'listed' && !versions.versions.length" class="text-sm text-muted-foreground">原生管理器没有列出更新版本。</p>
+      <div v-for="version in versions?.versions" :key="version.version" class="flex flex-wrap items-center gap-3 border-t border-border pt-3 text-sm">
+        <div class="min-w-0 flex-1"><strong>{{ version.version }}</strong><span v-if="version.prerelease" class="ml-2 text-xs text-warning">预发布</span><span v-if="version.publishedAt" class="ml-2 text-xs text-muted-foreground">{{ formatShortDateTime(version.publishedAt) }}</span>
+          <p v-if="version.incompatible" class="mt-1 break-words text-destructive">与 DSH {{ version.incompatible.runtimeVersion }} 不兼容：{{ requirementText(version.incompatible.requirements) }}</p>
+          <p v-if="!version.bundle" class="mt-1 text-destructive">目标版本未声明 DSH 组合包</p><p v-if="version.deprecated" class="mt-1 text-warning">已弃用：{{ version.deprecated }}</p>
+        </div>
+        <UiButton size="small" variant="tonal" :disabled="changesBlocked || !version.bundle || Boolean(version.incompatible)" @click="updateVersion(version.version)">更新到此版本</UiButton>
+      </div>
+      <p v-if="versions?.omitted" class="text-xs text-muted-foreground">原生列表另省略 {{ versions.omitted }} 个版本。</p>
+    </section>
+    <details v-if="!runtimeMode" class="rounded-card border border-border p-4">
+      <summary class="cursor-pointer font-medium">市场源 · {{ listing?.markets.length ?? 0 }}</summary>
+      <div v-for="market in listing?.markets" :key="market.name" class="mt-3 flex items-center gap-3">
+        <p class="min-w-0 flex-1 break-all text-sm">{{ market.name }}<span v-if="market.source !== market.name" class="block text-xs text-muted-foreground">{{ market.source }}</span></p>
+        <UiButton v-if="market.removable" size="small" variant="text" :disabled="busy" @click="changeMarket('remove', agent === 'dsh' ? market.source : market.name)">移除</UiButton>
+      </div>
+      <div v-if="agent !== 'pi'" class="mt-4 flex flex-wrap items-center gap-3">
+        <UiInput v-model.trim="marketSource" :label="agent === 'dsh' ? 'HTTPS 插件索引地址' : '原生市场来源（仓库或地址）'" class="min-w-60 flex-1" density="compact" />
+        <UiButton variant="tonal" :disabled="busy || !marketSource || agent === 'dsh' && !profile" @click="changeMarket('add', marketSource)">添加市场源</UiButton>
+      </div>
+      <p v-else class="mt-3 text-sm text-muted-foreground">pi 发现目录来自 npm 中声明 pi-package 的包。</p>
+    </details>
+    <div class="overflow-hidden rounded-card border border-border">
+      <div v-if="!entries.length" class="p-8 text-center text-muted-foreground">{{ loading ? '正在读取原生插件目录…' : tab === 'discover' ? '没有匹配的插件；可先配置市场源并刷新。' : '没有匹配的已安装插件' }}</div>
+      <article v-for="entry in pageEntries" :key="`${entry.id}:${entry.scope}:${entry.marketplace}`" class="flex flex-wrap items-center gap-4 border-b border-border px-4 py-4 last:border-0">
+        <div class="min-w-0 flex-1">
+          <div class="flex flex-wrap items-center gap-2"><strong class="break-all">{{ entry.name || entry.id }}</strong><span class="font-mono text-xs text-muted-foreground">{{ entry.version }}</span><span v-if="entry.scope" class="text-xs text-muted-foreground">{{ entry.scope }}</span><span v-if="entry.installed" class="text-xs">{{ entry.enabled ? '已选中加载' : '未选中加载' }}</span></div>
+          <p v-if="entry.description" class="mt-1 line-clamp-2 text-sm text-muted-foreground">{{ entry.description }}</p>
+          <p v-if="entry.marketplace" class="mt-1 truncate text-xs text-muted-foreground">{{ entry.marketplace }}</p>
+          <p v-if="entry.reason" class="mt-1 text-xs text-muted-foreground">{{ entry.reason }}</p>
+          <details v-if="runtimeMode && runtimeEntries(entry).length" class="mt-2 text-xs"><summary class="cursor-pointer">实际加载状态 · {{ runtimeEntries(entry).length }} 个组件</summary><div v-for="component in runtimeEntries(entry)" :key="component.entryId" class="mt-2 break-all"><span :class="component.fiberPhase === 'failed' ? 'text-destructive' : component.fiberPhase === 'active' ? 'text-success' : 'text-muted-foreground'">{{ phaseName(component.fiberPhase) }}</span> · {{ component.moduleName }}<p v-if="component.diagnostic" class="mt-1 whitespace-pre-wrap text-destructive">{{ component.diagnostic }}</p></div></details>
+          <p v-else-if="runtimeMode && entry.installed" class="mt-1 text-xs text-muted-foreground">原生 Loader 未提供此组合包的可关联运行条目</p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <template v-if="tab === 'installed'">
+            <UiButton v-if="entry.manageable" size="small" variant="tonal" :disabled="changesBlocked" @click="operate('toggle', entry)">{{ entry.enabled ? '停用' : '启用' }}</UiButton>
+            <UiButton v-if="entry.updateable" size="small" variant="text" :disabled="changesBlocked" @click="runtimeMode ? checkVersions(entry) : operate('update', entry)">{{ runtimeMode ? '检查更新' : '更新' }}</UiButton>
+            <UiButton v-if="entry.removable" size="small" variant="text" color="error" :disabled="changesBlocked" @click="operate('remove', entry)">移除</UiButton>
+          </template>
+          <UiButton v-else size="small" variant="tonal" :disabled="changesBlocked || !entry.installable || userInstalled(entry)" @click="operate('install', entry)">{{ userInstalled(entry) ? '已安装' : agent === 'dsh' && listing?.installed.some(item => item.name === entry.name) ? '安装此版本' : '安装' }}</UiButton>
+        </div>
+      </article>
+    </div>
+    <div class="flex items-center justify-end gap-3 text-sm"><span>共 {{ entries.length }} 项</span><UiButton size="small" variant="text" :disabled="page <= 1" @click="page--">上一页</UiButton><span>{{ page }} / {{ pages }}</span><UiButton size="small" variant="text" :disabled="page >= pages" @click="page++">下一页</UiButton></div>
+    <ConfirmDialog :model-value="Boolean(pending)" :title="pending?.title" :message="pending?.message ?? ''" :confirm-text="pending?.confirmText" :confirm-color="pending?.confirmColor" @confirm="acceptConfirm" @update:model-value="value => { if (!value) cancelConfirm() }" />
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import type { PluginAgent, PluginEntry, PluginListing, PluginTask, PluginVersions } from '@/types/agent-plugins'
+import { pluginsApi } from '@/features/extensions/plugins/services/plugins'
+import { apiErrorText } from '@/shared/services/http'
+import { useAuthStore } from '@/shared/stores/auth'
+import { useConfirm } from '@/shared/composables/useConfirm'
+import { formatShortDateTime } from '@/shared/utils/datetime'
+import PageHeader from '@/shared/components/layout/PageHeader.vue'
+import ConfirmDialog from '@/shared/components/overlay/ConfirmDialog.vue'
+import UiButton from '@/shared/ui/button/Button.vue'
+import UiToggleGroup from '@/shared/ui/button/ToggleGroup.vue'
+import UiSelect from '@/shared/ui/select/Select.vue'
+import UiInput from '@/shared/ui/field/Input.vue'
+import UiAlert from '@/shared/ui/feedback/Alert.vue'
+
+const auth = useAuthStore(), { pending, askConfirm, acceptConfirm, cancelConfirm } = useConfirm()
+const agent = ref<PluginAgent>('claude'), profile = ref(''), tab = ref('installed'), query = ref(''), marketSource = ref(''), error = ref(''), loading = ref(false), starting = ref(false)
+const listing = ref<PluginListing>(), task = ref<PluginTask>(), page = ref(1)
+const dshMode = ref('profile'), runtimeAddress = ref(''), runtimeToken = ref(''), connecting = ref(false)
+const versionTarget = ref<PluginEntry>(), versions = ref<PluginVersions>(), versionLoading = ref(false)
+const npmQuery = ref(''), npmSearch = ref(''), npmOffset = ref(0)
+const runtimeMode = computed(() => agent.value === 'dsh' && dshMode.value === 'runtime')
+let versionRequest: AbortController | undefined
+let active: AbortController | undefined, taskRequest: AbortController | undefined, operationRequest: AbortController | undefined, timer: ReturnType<typeof setTimeout> | undefined
+const agentOptions = [{ title: 'Claude Code', value: 'claude' }, { title: 'GPT / Codex', value: 'codex' }, { title: 'pi', value: 'pi' }, { title: 'DSH', value: 'dsh' }]
+const profileOptions = computed(() => (listing.value?.profiles ?? []).map(value => ({ title: value, value })))
+const busy = computed(() => starting.value || connecting.value || Boolean(pending.value) || task.value?.state === 'running')
+const changesBlocked = computed(() => busy.value || runtimeMode.value && Boolean(listing.value?.runtime?.error || listing.value?.runtime?.unconfirmed))
+const entries = computed(() => { const value = query.value.trim().toLocaleLowerCase(); return (tab.value === 'installed' ? listing.value?.installed : listing.value?.available)?.filter(entry => `${entry.name}\n${entry.description}\n${entry.marketplace}`.toLocaleLowerCase().includes(value)) ?? [] })
+const pages = computed(() => Math.max(1, Math.ceil(entries.value.length / 50)))
+const pageEntries = computed(() => entries.value.slice((page.value - 1) * 50, page.value * 50))
+function userInstalled(entry: PluginEntry) { return listing.value?.installed.some(installed => installed.name === entry.name && (agent.value === 'dsh' ? installed.version === entry.version : installed.scope === 'user')) ?? false }
+
+async function load() {
+  if (!auth.isAuthenticated) return
+  active?.abort(); const request = new AbortController(); active = request; loading.value = true; error.value = ''
+  try {
+    const result = await pluginsApi.list(agent.value, runtimeMode.value ? '' : profile.value, tab.value === 'discover', request.signal, runtimeMode.value, npmSearch.value, npmOffset.value)
+    if (request.signal.aborted) return
+    listing.value = result
+    if (agent.value === 'dsh' && !runtimeMode.value && profile.value !== result.profile) profile.value = result.profile
+  } catch (cause) { if (!request.signal.aborted) error.value = apiErrorText(cause) }
+  finally { if (active === request) loading.value = false }
+}
+async function poll() {
+  if (!auth.isAuthenticated) return
+  clearTimeout(timer)
+  taskRequest?.abort(); const request = new AbortController(); taskRequest = request
+  try {
+    const result = await pluginsApi.tasks(agent.value, request.signal)
+    if (request.signal.aborted) return
+    const latest = result.tasks.sort((a, b) => b.started - a.started)[0]
+    const wasRunning = task.value?.state === 'running'
+    task.value = latest
+    if (wasRunning && latest?.state !== 'running') await load()
+    else if (runtimeMode.value && listing.value?.runtime?.connected && !loading.value && !busy.value && document.visibilityState === 'visible') await load()
+  } catch (cause) { if (!request.signal.aborted) error.value = `查询插件任务失败：${apiErrorText(cause)}；将继续检查，也可手动刷新。` }
+  finally { if (!request.signal.aborted) timer = setTimeout(poll, task.value?.state === 'running' ? 1000 : 5000) }
+}
+function operate(operation: string, entry: PluginEntry, version = '') {
+	if (changesBlocked.value) return
+	const targetAgent = agent.value, targetRuntime = runtimeMode.value, targetProfile = targetRuntime ? '' : profile.value, revision = entry.revision ?? listing.value?.revision ?? ''
+  const verbs: Record<string, string> = { install: '安装', update: '更新', remove: '移除', toggle: entry.enabled ? '停用' : '启用' }
+  const verb = verbs[operation] ?? operation
+  askConfirm({ title: `${verb}插件`, message: `${verb}「${entry.name || entry.id}」${version || entry.version ? ` ${version || entry.version}` : ''}？作用于${targetRuntime ? `连接的 DSH 实例 ${listing.value?.runtime?.address ?? ''}（profile 未核实）` : agent.value === 'dsh' ? ` DSH profile「${profile.value}」中的所有会话` : '当前系统账户的用户级配置'}。${['install', 'update'].includes(operation) ? '原生包管理器可能下载依赖并运行包声明的安装步骤。' : ''}${operation === 'remove' ? '将通过原生管理器移除该插件；不主动清理插件私有数据。' : ''}`, confirmText: verb, confirmColor: operation === 'remove' ? 'error' : 'primary', action: async () => {
+    starting.value = true; error.value = ''; const request = new AbortController(); operationRequest = request
+    try {
+      const result = await pluginsApi.action({ agent: targetAgent, profile: targetProfile, operation, id: entry.id, revision, enabled: !entry.enabled, runtime: targetRuntime, version }, request.signal)
+      if (request.signal.aborted) return
+      task.value = result; clearTimeout(timer); timer = setTimeout(poll, 500)
+    } catch (cause) { if (!request.signal.aborted) error.value = `${apiErrorText(cause)}；若请求已提交，请刷新任务状态核对。` }
+    finally { starting.value = false }
+  } })
+}
+async function refresh() { await Promise.allSettled([load(), poll()]) }
+function searchNpm() { npmSearch.value = npmQuery.value; npmOffset.value = 0; query.value = ''; page.value = 1; void load() }
+function npmBatch(delta: number) { npmOffset.value = Math.max(0, Math.min(100000, (listing.value?.discovery?.offset ?? 0) + delta)); page.value = 1; void load() }
+function changeMarket(operation: string, source: string) {
+	const targetAgent = agent.value, targetProfile = profile.value, revision = listing.value?.revision ?? ''
+  askConfirm({ title: operation === 'add' ? '添加市场源' : '移除市场源', message: `${operation === 'add' ? '添加' : '移除'}「${source}」${agent.value === 'dsh' ? `，作用于 profile「${profile.value}」` : ''}？`, confirmText: '确认', confirmColor: 'primary', action: async () => {
+    starting.value = true; const request = new AbortController(); operationRequest = request
+    try { const result = await pluginsApi.market({ agent: targetAgent, profile: targetProfile, operation, source, revision }, request.signal); if (!request.signal.aborted) { task.value = result; clearTimeout(timer); timer = setTimeout(poll, 500); marketSource.value = '' } }
+    catch (cause) { if (!request.signal.aborted) error.value = apiErrorText(cause) }
+    finally { starting.value = false }
+  } })
+}
+async function cancelTask() {
+  if (!task.value) return
+  const request = new AbortController(); operationRequest = request
+  try { await pluginsApi.cancel(task.value.id, request.signal) }
+  catch (cause) { if (!request.signal.aborted) error.value = apiErrorText(cause) }
+}
+watch([agent, profile, tab], () => { page.value = 1; void load() })
+watch(dshMode, () => { listing.value = undefined; page.value = 1; closeVersions(); void load() })
+watch(agent, () => { profile.value = ''; listing.value = undefined; task.value = undefined; closeVersions(); clearTimeout(timer); void poll() })
+watch(() => listing.value?.runtime?.id, (value, previous) => { if (value !== previous) closeVersions() })
+watch(query, () => { page.value = 1 })
+watch(pages, value => { page.value = Math.min(page.value, value) })
+watch(() => auth.requestSignal, () => { active?.abort(); taskRequest?.abort(); operationRequest?.abort(); clearTimeout(timer); listing.value = undefined; task.value = undefined; runtimeToken.value = ''; error.value = ''; cancelConfirm(); closeVersions() })
+onMounted(() => { void load(); void poll() })
+onUnmounted(() => { active?.abort(); taskRequest?.abort(); operationRequest?.abort(); versionRequest?.abort(); runtimeToken.value = ''; clearTimeout(timer) })
+
+function runtimeEntries(entry: PluginEntry) { const ids = new Set(listing.value?.runtime?.bundles.find(bundle => bundle.name === entry.name)?.rows.map(row => row.entryId).filter(Boolean)); return listing.value?.runtime?.entries.filter(component => ids.has(component.entryId)) ?? [] }
+function phaseName(phase: string | null) { const names: Record<string, string> = { pending: '等待中', loading: '加载中', active: '运行中', failed: '加载失败', unloading: '卸载中' }; return phase ? names[phase] ?? phase : '未运行' }
+function requirementText(requirements: Record<string, string>) { return Object.entries(requirements).map(([name, range]) => `${name} ${range}`).join('；') }
+function closeVersions() { versionRequest?.abort(); versionTarget.value = undefined; versions.value = undefined; versionLoading.value = false }
+function updateVersion(version: string) { if (versionTarget.value) operate('update', versionTarget.value, version) }
+function repairProfile() {
+  const targetProfile = profile.value, revision = listing.value?.revision ?? ''
+  askConfirm({ title: '修复 DSH profile 依赖', message: `请先停止 DSH profile「${targetProfile}」。继续将按当前 package.json 重装此 profile 的依赖，用于处理原生安装恢复失败；可能下载依赖和执行包声明的安装步骤，不会删除锁文件或运行记录。`, confirmText: '已停止，开始修复', confirmColor: 'primary', action: async () => {
+    starting.value = true; const request = new AbortController(); operationRequest = request
+    try { const result = await pluginsApi.action({ agent: 'dsh', profile: targetProfile, operation: 'repair', id: '', revision, enabled: false }, request.signal); if (!request.signal.aborted) { task.value = result; clearTimeout(timer); timer = setTimeout(poll, 500) } }
+    catch (cause) { if (!request.signal.aborted) error.value = apiErrorText(cause) }
+    finally { starting.value = false }
+  } })
+}
+async function checkVersions(entry: PluginEntry) {
+  closeVersions(); versionTarget.value = entry; versionLoading.value = true
+  const request = new AbortController(); versionRequest = request
+  try { const result = await pluginsApi.versions(entry.name, listing.value?.runtime?.id ?? '', request.signal); if (!request.signal.aborted) versions.value = result }
+  catch (cause) { if (!request.signal.aborted) error.value = apiErrorText(cause) }
+  finally { if (versionRequest === request) versionLoading.value = false }
+}
+async function connectRuntime() {
+  const request = new AbortController(); operationRequest = request; connecting.value = true; error.value = ''
+  try { await pluginsApi.connect(runtimeAddress.value, runtimeToken.value, request.signal); if (!request.signal.aborted) await load() }
+  catch (cause) { if (!request.signal.aborted) error.value = apiErrorText(cause) }
+  finally { runtimeToken.value = ''; connecting.value = false }
+}
+async function disconnectRuntime() {
+  const request = new AbortController(); operationRequest = request; connecting.value = true
+  try { await pluginsApi.disconnect(listing.value?.runtime?.id ?? '', request.signal); if (!request.signal.aborted) { closeVersions(); await load() } }
+  catch (cause) { if (!request.signal.aborted) error.value = apiErrorText(cause) }
+  finally { connecting.value = false }
+}
+</script>

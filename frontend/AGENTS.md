@@ -8,11 +8,11 @@
 | `app/`、`app/layout/` | 应用级流程、顶栏、导航、版本入口；允许组合业务模块 |
 | `api/` | 聚合业务接口，页面和 Store 可从 `@/api` 引用 |
 | `features/channels/` | 渠道、渠道池、模型映射、意图路由、渠道弹窗状态 |
-| `features/observability/` | 对话、日志、上下文快照、命令审核与通知 |
+| `features/observability/` | 网关对话、本机会话阅读器、日志、上下文快照、命令审核与通知 |
 | `features/usage-journal/` | 用量账本启用、年度热力图、每日票据、森林海图和人的计时 |
 | `features/settings/` | 网关、伪装、提示词与语义安全设置 |
 | `features/clients/` | Claude Code / Codex（GPT）/ OpenCode / pi-agent / DSH 配置 |
-| `features/extensions/` | mcp、skills、datasets，各自维护视图与服务 |
+| `features/extensions/` | mcp、skills、plugins、datasets，各自维护视图与服务；统一 Tab 入口在 app/pages |
 | `shared/` | 通用组件、composables、HTTP / health / version、认证与偏好 Store、工具 |
 | `shared/ui/` | 项目维护的基础控件，复杂交互使用 Reka UI |
 | `shared/components/` | 跨业务的组合组件，按 layout、overlay、feedback、data、domain 归档 |

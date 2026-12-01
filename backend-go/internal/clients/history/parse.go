@@ -1,0 +1,276 @@
+package history
+
+import (
+	"context"
+	"fmt"
+	"strings"
+
+	"github.com/tidwall/gjson"
+)
+
+func injected(text string) bool {
+	trimmed := strings.TrimSpace(text)
+	for _, prefix := range []string{"# AGENTS.md instructions", "<environment_context>", "<system-reminder>", "<permissions instructions>"} {
+		if strings.HasPrefix(trimmed, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+func messageText(message Message) string {
+	var texts []string
+	for _, block := range message.Blocks {
+		if block.Kind == "text" {
+			texts = append(texts, block.Text)
+		}
+	}
+	return strings.Join(texts, "\n")
+}
+
+func readMessages(ctx context.Context, item Session) ([]Message, []string, error) {
+	var records []gjson.Result
+	err := readJSONL(ctx, item.Source, maxSourceBytes, true, func(record gjson.Result) error {
+		records = append(records, record)
+		if len(records) > 200000 {
+			return fmt.Errorf("会话记录超过 200000 条，请缩小会话")
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	notices := []string{}
+	active := map[string]bool{}
+	latest := map[string]int{}
+	if item.Agent == "pi" {
+		parents := map[string]string{}
+		leaf := ""
+		for index, record := range records {
+			id := record.Get("id").String()
+			if id == "" || record.Get("type").String() == "session" {
+				continue
+			}
+			parents[id] = record.Get("parentId").String()
+			leaf = id
+			latest[id] = index
+		}
+		for leaf != "" {
+			if active[leaf] {
+				notices = append(notices, "会话分支存在循环，仅展示可解析部分")
+				break
+			}
+			parent, exists := parents[leaf]
+			if !exists {
+				notices = append(notices, "活动分支缺少父记录，仅展示可解析部分")
+				break
+			}
+			active[leaf] = true
+			leaf = parent
+		}
+	}
+	messages := []Message{}
+	seen := map[string]bool{}
+	for recordIndex, record := range records {
+		if item.Agent == "pi" && !active[record.Get("id").String()] {
+			continue
+		}
+		if item.Agent == "pi" && latest[record.Get("id").String()] != recordIndex {
+			continue
+		}
+		for _, message := range parseRecord(item.Agent, record) {
+			if len(message.Blocks) == 0 {
+				continue
+			}
+			if message.ID != "" && seen[message.ID] {
+				continue
+			}
+			if message.ID == "" {
+				message.ID = fmt.Sprintf("message-%d", len(messages))
+			}
+			seen[message.ID] = true
+			messages = append(messages, message)
+		}
+	}
+	return messages, notices, nil
+}
+
+func parseRecord(agent string, record gjson.Result) []Message {
+	kind := record.Get("type").String()
+	message := record
+	role := record.Get("role").String()
+	switch agent {
+	case "claude":
+		if kind != "user" && kind != "assistant" {
+			return nil
+		}
+		message = record.Get("message")
+		role = kind
+	case "codex":
+		if kind != "response_item" {
+			return nil
+		}
+		message = record.Get("payload")
+		role = message.Get("role").String()
+		payloadType := message.Get("type").String()
+		switch payloadType {
+		case "function_call", "custom_tool_call":
+			blockKind := "tool_call"
+			if strings.Contains(strings.ToLower(message.Get("name").String()), "patch") {
+				blockKind = "diff"
+			}
+			return []Message{{ID: first(message, "id", "call_id"), Role: "assistant", Time: timestamp(record.Get("timestamp")), Blocks: []Block{{Kind: blockKind, Name: message.Get("name").String(), CallID: message.Get("call_id").String(), Text: first(message, "arguments", "input")}}}}
+		case "function_call_output", "custom_tool_call_output":
+			return []Message{{Role: "tool", Time: timestamp(record.Get("timestamp")), Blocks: []Block{{Kind: "tool_result", CallID: message.Get("call_id").String(), Text: message.Get("output").String()}}}}
+		case "reasoning":
+			text := []string{}
+			for _, part := range message.Get("summary").Array() {
+				if part.Get("text").Exists() {
+					text = append(text, part.Get("text").String())
+				}
+			}
+			if len(text) == 0 {
+				text = append(text, "此思考记录仅包含加密内容或签名，正文不可见")
+			}
+			return []Message{{ID: message.Get("id").String(), Role: "assistant", Time: timestamp(record.Get("timestamp")), Blocks: []Block{{Kind: "thinking", Text: strings.Join(text, "\n")}}}}
+		case "message":
+		default:
+			return nil
+		}
+	case "pi":
+		if kind != "message" {
+			return nil
+		}
+		message = record.Get("message")
+		role = message.Get("role").String()
+	case "dsh":
+		if operation := record.Get("surfaceOp"); operation.Get("op").String() == "replace" || operation.String() == "replace" {
+			return nil
+		}
+		switch kind {
+		case "user/message":
+			role = "user"
+			message = record.Get("data")
+		case "assistant/message":
+			role = "assistant"
+			message = record.Get("data.message")
+		case "tool/result":
+			role = "tool"
+			message = record.Get("data.message")
+		default:
+			return nil
+		}
+	}
+	if role == "" {
+		return nil
+	}
+	if role == "toolResult" {
+		role = "tool"
+	}
+	if role == "developer" {
+		role = "system"
+	}
+	result := Message{ID: first(message, "id", "uuid"), Role: role, Time: timestamp(record.Get("timestamp")), Model: first(message, "model", "source.model"), Blocks: []Block{}}
+	if agent == "claude" {
+		if uuid := record.Get("uuid").String(); uuid != "" {
+			result.ID = uuid
+		}
+	}
+	if result.ID == "" {
+		result.ID = first(record, "uuid", "id")
+	}
+	if result.Time == 0 {
+		result.Time = timestamp(message.Get("timestamp"))
+	}
+	if result.Time == 0 {
+		result.Time = timestamp(record.Get("time"))
+	}
+	result.Blocks = contentBlocks(message.Get("content"))
+	if role == "tool" {
+		result.Blocks = []Block{{Kind: "tool_result", Text: contentText(message.Get("content")), Name: message.Get("toolName").String(), CallID: first(message, "toolCallId", "tool_use_id"), Error: message.Get("isError").Bool()}}
+	}
+	usage := message.Get("usage")
+	if agent == "dsh" {
+		usage = record.Get("data.usage")
+	}
+	if usage.IsObject() {
+		result.Usage = map[string]float64{}
+		for label, paths := range map[string][]string{
+			"input": {"input_tokens", "inputTokens", "input"}, "output": {"output_tokens", "outputTokens", "output"},
+			"cacheRead": {"cache_read_input_tokens", "cacheReadTokens", "cacheRead"}, "cacheWrite": {"cache_creation_input_tokens", "cacheWriteTokens", "cacheWrite"}, "cost": {"cost.total"},
+		} {
+			for _, path := range paths {
+				if value := usage.Get(path); value.Type == gjson.Number {
+					result.Usage[label] = value.Float()
+					break
+				}
+			}
+		}
+	}
+	return []Message{result}
+}
+
+func contentText(content gjson.Result) string {
+	if content.Type == gjson.String {
+		return content.String()
+	}
+	texts := []string{}
+	for _, block := range contentBlocks(content) {
+		if block.Text != "" {
+			texts = append(texts, block.Text)
+		}
+	}
+	return strings.Join(texts, "\n")
+}
+
+func contentBlocks(content gjson.Result) []Block {
+	if content.Type == gjson.String {
+		return []Block{{Kind: "text", Text: content.String()}}
+	}
+	blocks := []Block{}
+	for _, part := range content.Array() {
+		kind := part.Get("type").String()
+		block := Block{Kind: "text"}
+		switch kind {
+		case "text", "input_text", "output_text", "summary_text":
+			block.Text = part.Get("text").String()
+		case "thinking", "reasoning":
+			block.Kind = "thinking"
+			block.Text = first(part, "thinking", "text")
+		case "redacted_thinking":
+			block.Kind = "thinking"
+			block.Text = "此思考记录仅包含加密内容或签名，正文不可见"
+		case "tool_use", "toolCall", "tool-call":
+			block.Kind = "tool_call"
+			block.Name = part.Get("name").String()
+			block.CallID = part.Get("id").String()
+			block.Text = first(part, "input", "arguments")
+			if strings.Contains(strings.ToLower(block.Name), "patch") {
+				block.Kind = "diff"
+			}
+		case "tool_result":
+			block.Kind = "tool_result"
+			block.CallID = part.Get("tool_use_id").String()
+			block.Error = part.Get("is_error").Bool()
+			block.Text = contentText(part.Get("content"))
+		case "image":
+			block.Kind = "image"
+			block.MediaType = first(part, "source.media_type", "mimeType")
+			if encoded := first(part, "source.data", "data"); encoded != "" {
+				block.Text = "data:" + block.MediaType + ";base64," + encoded
+			} else {
+				block.Text = first(part, "source.url", "url")
+			}
+		case "input_image", "image_url":
+			block.Kind = "image"
+			block.Text = first(part, "image_url.url", "image_url", "url")
+		default:
+			block.Kind = "notice"
+			block.Text = "暂未支持的内容块: " + kind
+		}
+		if block.Text != "" || block.Kind == "image" {
+			blocks = append(blocks, block)
+		}
+	}
+	return blocks
+}
