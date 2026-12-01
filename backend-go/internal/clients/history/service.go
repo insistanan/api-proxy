@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/klauspost/compress/zstd"
 	"github.com/tidwall/gjson"
@@ -33,10 +34,19 @@ type Service struct {
 	sessions  map[string]Session
 	summaries map[string]Session
 	cache     []*transcript
+	snapshots map[string]Listing
+	scannedAt map[string]time.Time
+	deletes   map[string]*deletePlan
+	undo      map[string]*deleteReceipt
 }
 
 func New() *Service {
-	return &Service{sessions: map[string]Session{}, summaries: map[string]Session{}, loadGate: make(chan struct{}, 1)}
+	return &Service{
+		sessions: map[string]Session{}, summaries: map[string]Session{},
+		snapshots: map[string]Listing{}, scannedAt: map[string]time.Time{},
+		deletes: map[string]*deletePlan{}, undo: map[string]*deleteReceipt{},
+		loadGate: make(chan struct{}, 1),
+	}
 }
 
 func key(agent, source, id string) string {
@@ -57,6 +67,10 @@ func short(text string, limit int) string {
 func (s *Service) List(ctx context.Context, agent string) (Listing, error) {
 	s.scanMu.Lock()
 	defer s.scanMu.Unlock()
+	return s.listLocked(ctx, agent)
+}
+
+func (s *Service) listLocked(ctx context.Context, agent string) (Listing, error) {
 	result := Listing{Sessions: []Session{}, Sources: []SourceStatus{}}
 	agents := []string{"claude", "codex", "opencode", "pi", "dsh"}
 	if agent != "" {
@@ -85,6 +99,9 @@ func (s *Service) List(ctx context.Context, agent string) (Listing, error) {
 		}
 		return result.Sessions[i].Updated > result.Sessions[j].Updated
 	})
+	if err := ctx.Err(); err != nil {
+		return result, err
+	}
 	s.mu.Lock()
 	for id, item := range s.sessions {
 		if agent == "" || item.Agent == agent {
@@ -104,6 +121,86 @@ func (s *Service) List(ctx context.Context, agent string) (Listing, error) {
 		s.summaries[item.Key] = item
 	}
 	s.mu.Unlock()
+	if ctx.Err() == nil {
+		for _, current := range agents {
+			snapshot := Listing{Sessions: []Session{}, Sources: []SourceStatus{}}
+			for _, item := range result.Sessions {
+				if item.Agent == current {
+					snapshot.Sessions = append(snapshot.Sessions, item)
+				}
+			}
+			for _, source := range result.Sources {
+				if source.Agent == current {
+					snapshot.Sources = append(snapshot.Sources, source)
+				}
+			}
+			s.snapshots[current] = snapshot
+			s.scannedAt[current] = time.Now()
+		}
+	}
+	return result, ctx.Err()
+}
+
+// Query 只交付当前页；搜索角标基于五类摘要全集，不以已渲染的页面数量充当总数。
+func (s *Service) Query(ctx context.Context, agent, query, project string, offset, limit int, refresh bool) (ListPage, error) {
+	result := ListPage{
+		Sessions: []Session{}, Sources: []SourceStatus{}, Counts: map[string]int{},
+		Projects: map[string]int{}, Offset: offset, Limit: limit,
+	}
+	query = strings.ToLower(strings.TrimSpace(query))
+	if len(query) > 4096 || offset < 0 || limit < 1 || limit > 200 {
+		return result, fmt.Errorf("会话搜索或分页参数无效")
+	}
+	agents := []string{"claude", "codex", "opencode", "pi", "dsh"}
+	if agent != "" {
+		valid := false
+		for _, candidate := range agents {
+			if candidate == agent {
+				valid = true
+			}
+		}
+		if !valid {
+			return result, fmt.Errorf("未知客户端: %s", agent)
+		}
+		agents = []string{agent}
+	}
+	s.scanMu.Lock()
+	defer s.scanMu.Unlock()
+	items := []Session{}
+	for _, current := range agents {
+		if err := ctx.Err(); err != nil {
+			return result, err
+		}
+		result.Counts[current] = 0
+		if refresh || time.Since(s.scannedAt[current]) > 30*time.Second {
+			if _, err := s.listLocked(ctx, current); err != nil {
+				return result, err
+			}
+		}
+		snapshot := s.snapshots[current]
+		result.Sources = append(result.Sources, snapshot.Sources...)
+		for _, item := range snapshot.Sessions {
+			if query != "" && !strings.Contains(strings.ToLower(item.Title+"\n"+item.Project+"\n"+item.Summary+"\n"+item.ID), query) {
+				continue
+			}
+			result.Counts[current]++
+			result.Projects[item.Project]++
+			if project != "" && item.Project != project {
+				continue
+			}
+			items = append(items, item)
+		}
+	}
+	sort.SliceStable(items, func(i, j int) bool {
+		if items[i].Updated == items[j].Updated {
+			return items[i].Key < items[j].Key
+		}
+		return items[i].Updated > items[j].Updated
+	})
+	result.Total = len(items)
+	if offset < len(items) {
+		result.Sessions = items[offset : offset+min(limit, len(items)-offset)]
+	}
 	return result, ctx.Err()
 }
 
@@ -188,6 +285,9 @@ func (s *Service) scan(ctx context.Context, agent string) ([]Session, []SourceSt
 				return nil
 			}
 			if entry.IsDir() {
+				if entry.Name() == ".api-proxy-trash" {
+					return filepath.SkipDir
+				}
 				return nil
 			}
 			name := entry.Name()
@@ -218,16 +318,56 @@ func (s *Service) scan(ctx context.Context, agent string) ([]Session, []SourceSt
 				files = append(files, path)
 			}
 		}
-		for _, path := range files {
+		if agent == "codex" {
+			// 压缩和未压缩的同一 rollout 只展示一次，优先使用无需解压的文件。
+			byBase := map[string]string{}
+			for _, path := range files {
+				base := strings.TrimSuffix(strings.TrimSuffix(path, ".zstd"), ".zst")
+				if byBase[base] == "" || path == base {
+					byBase[base] = path
+				}
+			}
+			files = nil
+			for _, path := range byBase {
+				files = append(files, path)
+			}
+		}
+		// 有界并发读取摘要，避免大量 JSONL 在冷缓存下逐个等待磁盘。
+		type summaryResult struct {
+			item Session
+			err  error
+			path string
+		}
+		results := make([]summaryResult, len(files))
+		jobs := make(chan int)
+		var workers sync.WaitGroup
+		for worker := 0; worker < min(4, len(files)); worker++ {
+			workers.Add(1)
+			go func() {
+				defer workers.Done()
+				for index := range jobs {
+					item, err := s.summary(ctx, agent, sessionRoot, files[index])
+					results[index] = summaryResult{item: item, err: err, path: files[index]}
+				}
+			}()
+		}
+		for index := range files {
 			if ctx.Err() != nil {
 				break
 			}
-			item, readErr := s.summary(ctx, agent, sessionRoot, path)
-			if readErr != nil {
-				state.addError(path + ": " + readErr.Error())
+			jobs <- index
+		}
+		close(jobs)
+		workers.Wait()
+		for _, result := range results {
+			if result.path == "" {
 				continue
 			}
-			items = append(items, item)
+			if result.err != nil {
+				state.addError(result.path + ": " + result.err.Error())
+			} else {
+				items = append(items, result.item)
+			}
 		}
 		statuses = append(statuses, state)
 	}
@@ -324,12 +464,12 @@ func (s *Service) summary(ctx context.Context, agent, root, path string) (Sessio
 		}
 		return nil
 	}
-	readErr := readJSONL(ctx, path, 512<<10, false, visit)
+	readErr := readJSONL(ctx, path, 128<<10, false, visit)
 	if readErr != nil {
 		return Session{}, readErr
 	}
-	if info.Size() > 512<<10 && strings.HasSuffix(path, ".jsonl") {
-		if err := readJSONLTail(ctx, path, 256<<10, visit); err != nil {
+	if info.Size() > 128<<10 && strings.HasSuffix(path, ".jsonl") {
+		if err := readJSONLTail(ctx, path, 64<<10, visit); err != nil {
 			return Session{}, err
 		}
 	}
@@ -346,6 +486,8 @@ func (s *Service) summary(ctx context.Context, agent, root, path string) (Sessio
 		item.Resume = "codex resume " + quote(item.ID)
 	case "pi":
 		item.Resume = "pi --session " + quote(path)
+	case "dsh":
+		item.ResumeReason = "DSH 的恢复参数由启动 profile 决定，历史记录未提供所属 profile。请在原生 DSH 选择此会话，或复制会话 ID 使用已安装 profile 的恢复入口。"
 	}
 	return item, nil
 }
@@ -492,7 +634,7 @@ func (s *Service) load(ctx context.Context, id string) (*transcript, error) {
 	for index, message := range messages {
 		loaded.bytes += 256 + len(message.ID) + len(message.Model)
 		text := messageText(message)
-		if message.Role == "user" && !injected(text) {
+		if message.Role == "user" {
 			loaded.turns = append(loaded.turns, Turn{Index: index, Title: short(text, 100)})
 		}
 		for _, block := range message.Blocks {
@@ -571,8 +713,11 @@ func (s *Service) Content(ctx context.Context, id, revision string, message, blo
 }
 
 type SearchMatch struct {
-	Index int    `json:"index"`
-	Title string `json:"title"`
+	Index  int    `json:"index"`
+	Title  string `json:"title"`
+	Block  int    `json:"block"`
+	Offset int    `json:"offset"`
+	Length int    `json:"length"`
 }
 
 func (s *Service) Search(ctx context.Context, id, query string) ([]SearchMatch, bool, string, error) {
@@ -585,20 +730,35 @@ func (s *Service) Search(ctx context.Context, id, query string) ([]SearchMatch, 
 		return nil, false, "", err
 	}
 	matches := []SearchMatch{}
+	needleLength := utf8.RuneCountInString(query)
 	for index, message := range loaded.messages {
 		if err := ctx.Err(); err != nil {
 			return nil, false, "", err
 		}
-		for _, block := range message.Blocks {
+		for blockIndex, block := range message.Blocks {
 			if block.Kind == "image" {
 				continue
 			}
-			if strings.Contains(strings.ToLower(block.Text), query) {
+			text := strings.ToLower(block.Text)
+			var original []rune
+			for byteOffset, runeOffset := 0, 0; byteOffset < len(text); {
+				found := strings.Index(text[byteOffset:], query)
+				if found < 0 {
+					break
+				}
+				position := runeOffset + utf8.RuneCountInString(text[byteOffset:byteOffset+found])
 				if len(matches) >= 200 {
 					return matches, true, loaded.revision, nil
 				}
-				matches = append(matches, SearchMatch{Index: index, Title: short(block.Text, 100)})
-				break
+				if original == nil {
+					original = []rune(block.Text)
+				}
+				matches = append(matches, SearchMatch{
+					Index: index, Block: blockIndex, Offset: position, Length: needleLength,
+					Title: short(string(original[max(0, position-30):min(len(original), position+needleLength+70)]), 100),
+				})
+				byteOffset += found + len(query)
+				runeOffset = position + needleLength
 			}
 		}
 	}

@@ -1,11 +1,12 @@
 <template>
   <section class="space-y-4" aria-label="本机会话">
+    <UiAlert v-if="deleting" type="info" role="status">正在备份并处理会话，请等待完成后再切换页面。</UiAlert>
     <template v-if="!selected">
       <div class="flex flex-wrap items-center gap-3">
-        <UiInput v-model="query" label="搜索标题、目录、摘要或会话 ID" class="min-w-60 flex-1" density="compact" />
+        <UiSelect v-model="project" label="项目目录" :items="projectOptions" class="min-w-60 flex-1" density="compact" />
         <UiToggleGroup v-model="grouping" mandatory density="compact"><UiButton value="project">按项目</UiButton><UiButton value="time">按时间</UiButton></UiToggleGroup>
-        <UiButton variant="tonal" :loading="loading" @click="loadList">刷新</UiButton>
-        <span class="text-sm text-muted-foreground">{{ filtered.length }} 个会话</span>
+        <UiButton variant="tonal" :loading="loading" @click="loadList(true)">刷新</UiButton>
+        <span class="text-sm text-muted-foreground" role="status">共 {{ total }} 个会话 · 每页 50 个</span>
       </div>
       <p class="text-xs text-muted-foreground">读取后端所在机器的原生历史，容器需挂载数据目录。</p>
       <UiAlert v-if="error" type="error">{{ error }}</UiAlert>
@@ -17,29 +18,32 @@
 		  <p v-if="source.errorCount > source.errors.length" class="text-muted-foreground">另有 {{ source.errorCount - source.errors.length }} 项问题，详情仅保留前 32 项。</p>
         </div>
       </details>
-      <div v-if="!loading && !filtered.length" class="rounded-card border border-border p-8 text-center text-muted-foreground">没有匹配的本机会话</div>
+      <div v-if="loading && !sessions.length" class="rounded-card border border-border bg-card p-8 text-center text-muted-foreground" role="status">正在读取会话摘要，首次扫描可能需要片刻…</div>
+      <div v-if="!loading && !sessions.length" class="rounded-card border border-border bg-card p-8 text-center text-muted-foreground">没有匹配的本机会话</div>
+      <div v-if="total > 50" class="flex flex-wrap items-center justify-between gap-3 text-sm"><span>第 {{ listPage }} / {{ listPages }} 页 · {{ listOffset + 1 }}–{{ Math.min(listOffset + sessions.length, total) }} / {{ total }}</span><div class="flex gap-2"><UiButton size="small" variant="outlined" :disabled="loading || listPage <= 1" @click="changePage(-1)">上一页</UiButton><UiButton size="small" variant="outlined" :disabled="loading || listPage >= listPages" @click="changePage(1)">下一页</UiButton></div></div>
       <div v-for="group in groups" :key="group.name" class="overflow-hidden rounded-card border border-border">
         <details :open="groupOpen(group.name)" class="group/history" @toggle="rememberGroup(group.name, $event)">
           <summary class="flex cursor-pointer items-center justify-between gap-3 bg-muted/50 px-4 py-3 font-medium">
-            <span class="min-w-0 truncate" :title="group.name">{{ group.name }}</span><span class="shrink-0 text-sm text-muted-foreground">{{ group.items.length }} 个会话</span>
+            <span class="min-w-0 truncate" :title="group.name">{{ group.name }}</span><span class="shrink-0 text-sm text-muted-foreground">本页 {{ group.items.length }} 个<span v-if="grouping === 'project'"> · 项目共 {{ projects[group.project] ?? group.items.length }} 个</span></span>
           </summary>
-          <button v-for="session in group.items" :key="session.key" type="button" class="block w-full border-t border-border px-4 py-3 text-left hover:bg-muted/40" @click="open(session)">
-            <span class="flex items-start justify-between gap-3"><strong class="min-w-0 truncate">{{ session.title }}</strong><span class="shrink-0 text-xs text-muted-foreground">{{ formatShortDateTime(session.updated) }}</span></span>
-            <span class="mt-1 block truncate text-sm text-muted-foreground">{{ session.summary || session.project || session.id }}</span>
-          </button>
+          <article v-for="session in group.items" :key="session.key" class="flex flex-wrap items-center gap-3 border-t border-border bg-card px-4 py-3 hover:bg-muted/30">
+            <button type="button" class="min-w-40 flex-1 rounded-control text-left focus-visible:outline-2 focus-visible:outline-ring" @click="open(session)"><strong class="block truncate">{{ session.title }}</strong><span class="mt-1 block truncate text-sm text-muted-foreground">{{ session.summary || session.project || session.id }}</span><span class="mt-2 block font-mono text-xs text-muted-foreground">{{ session.id }} · {{ formatShortDateTime(session.updated) }}</span></button>
+            <div class="flex shrink-0 flex-wrap items-center gap-1"><UiButton v-if="session.resume" size="small" variant="text" @click="copyText(session.resume, '恢复命令已复制')">复制恢复命令</UiButton><UiButton v-else size="small" variant="text" :title="session.resumeReason" @click="copyText(session.id, '会话 ID 已复制')">复制会话 ID</UiButton><UiButton size="small" variant="text" @click="open(session)">阅读</UiButton><UiButton size="small" variant="text" color="error" :disabled="deleting" @click="removeSession(session)">安全删除</UiButton></div>
+          </article>
         </details>
       </div>
-      <UiButton v-if="listLimit < filtered.length" variant="text" @click="listLimit += 200">继续展示 200 个会话（已展示 {{ Math.min(listLimit, filtered.length) }} / {{ filtered.length }}）</UiButton>
+      <div v-if="total > 50" class="flex items-center justify-end gap-3 text-sm"><UiButton size="small" variant="outlined" :disabled="loading || listPage <= 1" @click="changePage(-1)">上一页</UiButton><span>{{ listPage }} / {{ listPages }}</span><UiButton size="small" variant="outlined" :disabled="loading || listPage >= listPages" @click="changePage(1)">下一页</UiButton></div>
     </template>
     <template v-else>
       <div class="flex flex-wrap items-center gap-3">
         <UiButton variant="text" @click="close(true)">返回列表</UiButton>
         <h2 class="min-w-0 flex-1 truncate text-lg font-semibold" :title="selected.title">{{ selected.title }}</h2>
-        <UiButton v-if="selected.resume" variant="tonal" @click="copyText(selected.resume)">复制恢复命令</UiButton>
+        <UiButton v-if="selected.resume" variant="tonal" @click="copyText(selected.resume, '恢复命令已复制')">复制恢复命令</UiButton>
+        <UiButton variant="text" color="error" :disabled="deleting" @click="removeSession(selected)">安全删除</UiButton>
         <UiButton variant="text" :loading="loading" @click="loadPage(page?.offset ?? -1)">刷新</UiButton>
       </div>
       <p class="break-all text-xs text-muted-foreground">{{ selected.project || '未记录项目目录' }} · {{ selected.id }}</p>
-      <p v-if="!selected.resume" class="text-xs text-muted-foreground">此来源尚无已核实的通用恢复命令，请在原生客户端恢复。</p>
+      <p v-if="!selected.resume" class="text-xs text-muted-foreground">{{ selected.resumeReason || '此来源尚无已核实的通用恢复命令，请在原生客户端恢复。' }}<UiButton size="small" variant="text" @click="copyText(selected.id, '会话 ID 已复制')">复制会话 ID</UiButton></p>
       <p v-else class="text-xs text-muted-foreground">请在对应项目和相同 Agent 数据目录环境下运行恢复命令。</p>
       <UiAlert v-if="error" type="error">{{ error }}</UiAlert>
       <UiAlert v-for="(notice, index) in page?.notices" :key="index" type="warning">{{ notice }}</UiAlert>
@@ -52,7 +56,7 @@
       <p v-if="changed && !following" class="text-xs text-muted-foreground">原生记录已更新，当前保留你的阅读位置；点击「最新」读取新版本。</p>
       <div v-if="matches.length" class="flex flex-wrap items-center gap-2 text-sm">
         <span>{{ matches.length }} 个命中{{ truncated ? '（仅展示前 200 项）' : '' }}</span>
-        <UiButton size="small" variant="text" @click="jumpMatch(-1)">上一处</UiButton><UiButton size="small" variant="text" @click="jumpMatch(1)">下一处</UiButton><span>{{ matchPosition + 1 }} / {{ matches.length }}</span>
+        <UiButton size="small" variant="text" :disabled="loading || searching" @click="jumpMatch(-1)">上一处</UiButton><UiButton size="small" variant="text" :disabled="loading || searching" @click="jumpMatch(1)">下一处</UiButton><span>{{ matchPosition + 1 }} / {{ matches.length }}</span>
       </div>
       <p v-if="searchNotice" class="text-sm text-muted-foreground" role="status">{{ searchNotice }}</p>
       <div v-if="page" class="grid min-h-80 gap-4 lg:grid-cols-[minmax(0,1fr)_15rem]">
@@ -67,7 +71,7 @@
             </div>
             <div class="space-y-3">
               <template v-for="(block, blockIndex) in message.blocks" :key="blockIndex">
-                <HistoryContent v-if="visible(block)" :session-key="selected.key" :revision="page.revision" :message="page.offset + index" :index="blockIndex" :block="block" />
+                <HistoryContent v-if="visible(block)" :session-key="selected.key" :revision="page.revision" :message="page.offset + index" :index="blockIndex" :block="block" :hit="activeMatch && activeMatch.index === page.offset + index && activeMatch.block === blockIndex ? activeMatch : undefined" />
               </template>
             </div>
           </article>
@@ -84,60 +88,128 @@
         </aside>
       </div>
     </template>
+    <UiAlert v-if="deleteResult" type="info">{{ deleteResult.message }}<span class="mt-2 block break-all text-xs">备份位置：{{ deleteResult.backup }}</span><UiButton v-if="deleteResult.undo" size="small" variant="text" :loading="deleting" @click="undoDelete">撤销删除</UiButton></UiAlert>
+    <ConfirmDialog :model-value="Boolean(pending)" :title="pending?.title" :message="pending?.message ?? ''" :confirm-text="pending?.confirmText" :confirm-color="pending?.confirmColor" @confirm="acceptConfirm" @update:model-value="value => { if (!value) cancelConfirm() }" />
   </section>
 </template>
 
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
-import type { HistoryBlock, HistoryPage, HistorySource, LocalAgent, LocalSession } from '@/types/agent-history'
+import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
+import type { HistoryBlock, HistoryPage, HistorySource, HistoryMatch, HistoryDeleteResult, LocalAgent, LocalSession } from '@/types/agent-history'
 import { localHistory } from '@/features/observability/services/local-history'
 import HistoryContent from '@/features/observability/components/local-history/HistoryContent.vue'
 import UiInput from '@/shared/ui/field/Input.vue'
 import UiButton from '@/shared/ui/button/Button.vue'
 import UiToggleGroup from '@/shared/ui/button/ToggleGroup.vue'
 import UiAlert from '@/shared/ui/feedback/Alert.vue'
-import { apiErrorText } from '@/shared/services/http'
+import UiSelect from '@/shared/ui/select/Select.vue'
+import ConfirmDialog from '@/shared/components/overlay/ConfirmDialog.vue'
+import { useConfirm } from '@/shared/composables/useConfirm'
+import { ApiError, apiErrorText } from '@/shared/services/http'
 import { formatDateTime, formatShortDateTime } from '@/shared/utils/datetime'
 import { useClipboard } from '@/shared/composables/useClipboard'
 import { useAuthStore } from '@/shared/stores/auth'
 
-const props = defineProps<{ agent: LocalAgent }>()
+const props = defineProps<{ agent: LocalAgent; globalQuery?: string }>()
+const emit = defineEmits<{ changed: [] }>()
 const auth = useAuthStore(), { copyText } = useClipboard()
+const { pending, askConfirm, acceptConfirm, cancelConfirm } = useConfirm()
+const deleting = ref(false), deleteResult = ref<HistoryDeleteResult>()
+let deleteRequest: AbortController | undefined
 const sessions = ref<LocalSession[]>([]), sources = ref<HistorySource[]>([]), selected = ref<LocalSession>(), page = ref<HistoryPage>()
-const query = ref(''), search = ref(''), grouping = ref('project'), mode = ref('all'), error = ref(''), loading = ref(false)
+const search = ref(''), grouping = ref('project'), mode = ref('all'), error = ref(''), loading = ref(false)
 const reader = ref<HTMLElement>(), following = ref(true), newMessages = ref(0)
 const changed = ref(false), searching = ref(false), searchNotice = ref('')
-const listLimit = ref(200), openedGroups = ref<Record<string, boolean>>({})
+const openedGroups = ref<Record<string, boolean>>({}), projects = ref<Record<string, number>>({}), project = ref(''), total = ref(0), listOffset = ref(0)
+const listPage = computed(() => Math.floor(listOffset.value / 50) + 1), listPages = computed(() => Math.max(1, Math.ceil(total.value / 50)))
+const projectOptions = computed(() => [{ title: '全部项目', value: '' }, ...Object.entries(projects.value).filter(([path]) => path).map(([path, count]) => ({ title: `${path} · ${count}`, value: path }))])
 const turnQuery = ref(''), turnPage = ref(1)
-const matches = ref<Array<{ index: number; title: string }>>([]), matchPosition = ref(-1), truncated = ref(false)
+const matches = ref<HistoryMatch[]>([]), matchPosition = ref(-1), truncated = ref(false)
+const activeMatch = computed(() => matches.value[matchPosition.value])
 let active: AbortController | undefined, searchRequest: AbortController | undefined, timer: ReturnType<typeof setTimeout> | undefined
 let listScroll = 0
 const filteredTurns = computed(() => { const value = turnQuery.value.trim().toLocaleLowerCase(); return (page.value?.turns ?? []).map((turn, index) => ({ ...turn, ordinal: index + 1 })).filter(turn => turn.title.toLocaleLowerCase().includes(value)) })
 const turnPages = computed(() => Math.max(1, Math.ceil(filteredTurns.value.length / 100)))
 const visibleTurns = computed(() => filteredTurns.value.slice((turnPage.value - 1) * 100, turnPage.value * 100))
-const filtered = computed(() => { const value = query.value.trim().toLocaleLowerCase(); return sessions.value.filter(session => `${session.title}\n${session.project}\n${session.summary}\n${session.id}`.toLocaleLowerCase().includes(value)) })
 const sourceErrors = computed(() => sources.value.reduce((sum, source) => sum + Math.max(source.errorCount, source.errors.length), 0))
 const groups = computed(() => {
   const result = new Map<string, LocalSession[]>()
-  for (const session of filtered.value.slice(0, listLimit.value)) {
+  for (const session of sessions.value) {
     const name = grouping.value === 'project' ? session.project || '未记录项目目录' : formatDateTime(session.updated).split(' ')[0] || '未知日期'
     const items = result.get(name) ?? []; items.push(session); result.set(name, items)
   }
-  return [...result].map(([name, items]) => ({ name, items }))
+  return [...result].map(([name, items]) => ({ name, items, project: items[0]?.project ?? '' }))
 })
-function groupOpen(name: string) { return openedGroups.value[name] ?? (grouping.value === 'time' || Boolean(query.value)) }
+function groupOpen(name: string) { return openedGroups.value[name] ?? true }
 function rememberGroup(name: string, event: Event) { openedGroups.value[name] = (event.target as HTMLDetailsElement).open }
 function roleName(role: string) { const names: Record<string, string> = { user: '你', assistant: 'Agent', tool: '工具', system: '系统' }; return names[role] ?? role }
 function usageName(name: string) { const names: Record<string, string> = { input: '输入', output: '输出', cacheRead: '缓存读取', cacheWrite: '缓存写入', cost: '费用 $' }; return names[name] ?? name }
+function deletionError(cause: unknown) {
+  const details = cause instanceof ApiError ? cause.details : undefined
+  const backup = details && typeof details === 'object' && 'backup' in details && typeof details.backup === 'string' ? details.backup : ''
+  return `${apiErrorText(cause)}${backup ? `；备份位置：${backup}` : ''}；请刷新核对，勿直接重试。`
+}
 function visible(block: HistoryBlock) {
   return mode.value === 'all' || mode.value === 'dialogue' && ['text', 'image'].includes(block.kind) || mode.value === 'changes' && (block.kind === 'diff' || block.kind === 'tool_call' && /edit|write|patch/i.test(block.name ?? ''))
 }
-async function loadList() {
+async function loadList(refresh = false) {
   if (!auth.isAuthenticated) return
   active?.abort(); const request = new AbortController(); active = request; loading.value = true; error.value = ''
-  try { const result = await localHistory.list(props.agent, request.signal); if (!request.signal.aborted) { sessions.value = result.sessions; sources.value = result.sources } }
+  try {
+    const result = await localHistory.list(props.agent, request.signal, { query: props.globalQuery, project: project.value, offset: listOffset.value, refresh })
+    if (request.signal.aborted) return
+    sessions.value = result.sessions; sources.value = result.sources; projects.value = result.projects; total.value = result.total
+    if (refresh) emit('changed')
+    if (listOffset.value >= result.total && listOffset.value > 0) {
+      listOffset.value = Math.max(0, Math.ceil(result.total / 50) - 1) * 50
+      void loadList()
+    }
+  }
   catch (cause) { if (!request.signal.aborted) error.value = apiErrorText(cause) }
   finally { if (active === request) loading.value = false }
+}
+function changePage(delta: number) { listOffset.value = Math.max(0, Math.min(listPages.value - 1, listPage.value - 1 + delta)) * 50; void loadList(); window.scrollTo({ top: 0, behavior: 'instant' }) }
+async function removeSession(session: LocalSession) {
+  if (deleting.value || pending.value) return
+  const request = new AbortController(); deleteRequest = request; deleting.value = true; error.value = ''
+  try {
+    const preview = await localHistory.previewDelete(session.key, request.signal)
+    if (request.signal.aborted) return
+    askConfirm({ title: '安全删除本机会话', message: `将移除「${session.title}」的以下数据：\n${preview.targets.join('\n')}\n\n${preview.message}`, confirmText: '已停止会话，备份并删除', confirmColor: 'error', action: async () => {
+      const operation = new AbortController(); deleteRequest = operation; deleting.value = true; error.value = ''
+      const agent = props.agent
+      try {
+        const result = await localHistory.remove(session.key, preview.token, operation.signal)
+        if (operation.signal.aborted) return
+        deleteResult.value = result
+        if (selected.value?.key === session.key) close()
+        if (props.agent === agent) await loadList(true)
+        else emit('changed')
+      } catch (cause) {
+        if (!operation.signal.aborted) {
+          if (selected.value?.key === session.key) close()
+          error.value = deletionError(cause)
+          emit('changed')
+        }
+      }
+      finally { if (deleteRequest === operation) deleting.value = false }
+    } })
+  } catch (cause) { if (!request.signal.aborted) error.value = apiErrorText(cause) }
+  finally { if (deleteRequest === request) deleting.value = false }
+}
+async function undoDelete() {
+  const token = deleteResult.value?.undo
+  if (!token || deleting.value) return
+  const request = new AbortController(); deleteRequest = request; deleting.value = true
+  try { const result = await localHistory.restore(token, request.signal); if (!request.signal.aborted) { deleteResult.value = result; await loadList(true) } }
+  catch (cause) {
+    if (!request.signal.aborted) {
+      error.value = deletionError(cause)
+      if (cause instanceof ApiError && cause.committed && deleteResult.value) deleteResult.value.undo = undefined
+    }
+  }
+  finally { if (deleteRequest === request) deleting.value = false }
 }
 async function loadPage(offset: number, background = false) {
   if (!selected.value || background && loading.value) return
@@ -164,7 +236,7 @@ async function loadPage(offset: number, background = false) {
 function schedule() { clearTimeout(timer); timer = setTimeout(async () => { if (selected.value && document.visibilityState === 'visible' && auth.isAuthenticated) await loadPage(following.value ? -1 : page.value?.offset ?? -1, true); if (selected.value) schedule() }, 5000) }
 function open(session: LocalSession) { listScroll = window.scrollY; turnQuery.value = ''; turnPage.value = 1; search.value = ''; searchNotice.value = ''; matches.value = []; selected.value = session; page.value = undefined; following.value = true; newMessages.value = 0; changed.value = false; void loadPage(-1); schedule(); window.scrollTo({ top: 0, behavior: 'instant' }) }
 function close(restoreScroll = false) { const hadSelection = Boolean(selected.value); active?.abort(); searchRequest?.abort(); clearTimeout(timer); selected.value = undefined; page.value = undefined; matches.value = []; search.value = ''; searchNotice.value = ''; error.value = ''; loading.value = false; searching.value = false; changed.value = false; if (hadSelection && restoreScroll) void nextTick(() => { if (!selected.value) window.scrollTo({ top: listScroll, behavior: 'instant' }) }) }
-function onScroll() { const element = reader.value; if (element) following.value = element.scrollHeight - element.scrollTop - element.clientHeight < 80 && (page.value?.offset ?? 0) + (page.value?.messages.length ?? 0) >= (page.value?.total ?? 0) }
+function onScroll() { const element = reader.value; if (element && (element.scrollHeight - element.scrollTop - element.clientHeight >= 80 || (page.value?.offset ?? 0) + (page.value?.messages.length ?? 0) < (page.value?.total ?? 0))) following.value = false }
 async function latest() { following.value = true; newMessages.value = 0; await loadPage(-1) }
 async function previous() { following.value = false; await loadPage(Math.max(0, (page.value?.offset ?? 0) - 60)); if (reader.value) reader.value.scrollTop = 0 }
 async function next() { following.value = false; await loadPage((page.value?.offset ?? 0) + 60); if (reader.value) reader.value.scrollTop = 0 }
@@ -181,17 +253,20 @@ async function find() {
   searchRequest?.abort(); const request = new AbortController(); searchRequest = request
   searching.value = true; searchNotice.value = ''; error.value = ''
   const key = selected.value.key
-  try { const result = await localHistory.search(key, search.value.trim(), request.signal); if (request.signal.aborted || selected.value?.key !== key) return; if (page.value?.revision !== result.revision) { await loadPage(page.value?.offset ?? 0); if (page.value?.revision !== result.revision) throw new Error('会话在搜索期间发生变化，请重新查找') }; matches.value = result.matches; truncated.value = result.truncated; matchPosition.value = -1; if (result.matches.length) await jumpMatch(1); else searchNotice.value = '此会话中未找到匹配内容' }
+  try { const result = await localHistory.search(key, search.value.trim(), request.signal); if (request.signal.aborted || selected.value?.key !== key) return; if (page.value?.revision !== result.revision) { await loadPage(page.value?.offset ?? 0); if (request.signal.aborted || selected.value?.key !== key) return; if (page.value?.revision !== result.revision) throw new Error('会话在搜索期间发生变化，请重新查找') }; matches.value = result.matches; truncated.value = result.truncated; matchPosition.value = -1; if (result.matches.length) await jumpMatch(1); else searchNotice.value = '此会话中未找到匹配内容' }
   catch (cause) { if (!request.signal.aborted) error.value = apiErrorText(cause) }
   finally { if (searchRequest === request) searching.value = false }
 }
-async function jumpMatch(direction: number) { if (!matches.value.length) return; matchPosition.value = (matchPosition.value + direction + matches.value.length) % matches.value.length; const match = matches.value[matchPosition.value]; if (match) await jump(match.index) }
-watch(() => props.agent, () => { close(); sessions.value = []; sources.value = []; void loadList() })
-watch([query, grouping, () => props.agent], () => { listLimit.value = 200; openedGroups.value = {} })
+async function jumpMatch(direction: number) { if (!matches.value.length) return; matchPosition.value = (matchPosition.value + direction + matches.value.length) % matches.value.length; const match = matches.value[matchPosition.value]; if (match) { await jump(match.index); await nextTick(); reader.value?.querySelector<HTMLElement>('[data-history-hit]')?.scrollIntoView({ block: 'center', behavior: 'instant' }) } }
+watch(() => [props.agent, props.globalQuery] as const, () => { close(); cancelConfirm(); project.value = ''; listOffset.value = 0; sessions.value = []; sources.value = []; projects.value = {}; total.value = 0; openedGroups.value = {}; void loadList() })
+watch(project, () => { listOffset.value = 0; openedGroups.value = {}; void loadList() })
+watch(grouping, () => { openedGroups.value = {} })
 watch(turnQuery, () => { turnPage.value = 1 })
 watch(search, () => { searchRequest?.abort(); matches.value = []; matchPosition.value = -1; searching.value = false; searchNotice.value = '' })
 watch(turnPages, value => { turnPage.value = Math.min(turnPage.value, value) })
-watch(() => auth.requestSignal, () => { close(); sessions.value = []; sources.value = []; query.value = ''; openedGroups.value = {} })
-onMounted(loadList)
-onUnmounted(() => { active?.abort(); searchRequest?.abort(); clearTimeout(timer) })
+watch(() => auth.requestSignal, () => { close(); deleteRequest?.abort(); deleting.value = false; deleteResult.value = undefined; cancelConfirm(); sessions.value = []; sources.value = []; projects.value = {}; total.value = 0; openedGroups.value = {} })
+onBeforeRouteLeave(() => !deleting.value)
+onBeforeRouteUpdate(() => !deleting.value)
+onMounted(() => { void loadList() })
+onUnmounted(() => { active?.abort(); searchRequest?.abort(); deleteRequest?.abort(); clearTimeout(timer) })
 </script>

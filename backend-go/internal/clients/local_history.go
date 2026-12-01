@@ -10,6 +10,47 @@ import (
 // RegisterLocalHistory 与网关对话接口分开，浏览器只能提交扫描得到的会话键。
 func RegisterLocalHistory(group *gin.RouterGroup) {
 	service := history.New()
+	group.POST("/local-sessions/:key/delete-preview", func(c *gin.Context) {
+		c.Header("Cache-Control", "no-store")
+		result, err := service.PreviewDelete(c.Request.Context(), c.Param("key"))
+		if err != nil {
+			c.JSON(409, gin.H{"error": err.Error()})
+			return
+		}
+		c.JSON(200, result)
+	})
+	group.DELETE("/local-sessions/:key", func(c *gin.Context) {
+		c.Header("Cache-Control", "no-store")
+		var request struct {
+			Token string `json:"token"`
+		}
+		if err := c.ShouldBindJSON(&request); err != nil || request.Token == "" {
+			c.JSON(400, gin.H{"error": "删除确认参数无效"})
+			return
+		}
+		result, err := service.Delete(c.Request.Context(), c.Param("key"), request.Token)
+		if err != nil {
+			c.JSON(409, gin.H{"error": err.Error(), "backup": result.Backup, "committed": result.Committed})
+			return
+		}
+		c.JSON(200, result)
+	})
+	group.POST("/local-sessions/restore", func(c *gin.Context) {
+		c.Header("Cache-Control", "no-store")
+		var request struct {
+			Token string `json:"token"`
+		}
+		if err := c.ShouldBindJSON(&request); err != nil || request.Token == "" {
+			c.JSON(400, gin.H{"error": "恢复参数无效"})
+			return
+		}
+		result, err := service.UndoDelete(c.Request.Context(), request.Token)
+		if err != nil {
+			c.JSON(409, gin.H{"error": err.Error(), "backup": result.Backup, "committed": result.Committed})
+			return
+		}
+		c.JSON(200, result)
+	})
 	group.GET("/local-sessions/:key/search", func(c *gin.Context) {
 		c.Header("Cache-Control", "no-store")
 		matches, truncated, revision, err := service.Search(c.Request.Context(), c.Param("key"), c.Query("q"))
@@ -21,7 +62,13 @@ func RegisterLocalHistory(group *gin.RouterGroup) {
 	})
 	group.GET("/local-sessions", func(c *gin.Context) {
 		c.Header("Cache-Control", "no-store")
-		result, err := service.List(c.Request.Context(), c.Query("agent"))
+		offset, offsetErr := strconv.Atoi(c.DefaultQuery("offset", "0"))
+		limit, limitErr := strconv.Atoi(c.DefaultQuery("limit", "50"))
+		if offsetErr != nil || limitErr != nil {
+			c.JSON(400, gin.H{"error": "会话分页参数无效"})
+			return
+		}
+		result, err := service.Query(c.Request.Context(), c.Query("agent"), c.Query("q"), c.Query("project"), offset, limit, c.Query("refresh") == "true")
 		if err != nil {
 			c.JSON(400, gin.H{"error": err.Error()})
 			return

@@ -174,6 +174,6 @@ const updatesDialog = ref(false)
   @apply max-w-360 [margin:0_auto];
 }
 .skills-header-sticky {
-  @apply sticky [top:var(--app-header-height,_0px)] [z-index:4] bg-background [box-shadow:0_-32px_0_0_var(--background)];
+  @apply relative min-w-0;
 }
 </style>

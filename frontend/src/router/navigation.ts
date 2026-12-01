@@ -42,7 +42,7 @@ export const navigationGroups: Array<{ key: string; label: string; items: Naviga
     key: 'extensions', label: '工具与扩展',
     items: [
       { label: '数据集', to: '/datasets', description: '审核意图和工具风险样本，构建、发布并评测向量索引。' },
-      { label: 'Skills', to: '/skills', description: '管理 Skills 与插件，只读查看各客户端已配置的 MCP。' }
+      { label: '拓展', to: '/skills', description: '统一管理 Skills、MCP 与客户端插件。' }
     ]
   }
 ]

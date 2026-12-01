@@ -1,6 +1,6 @@
 <template>
   <div class="conversation-view">
-    <PageHeader title="对话" description="查看会话状态、真实输入与请求链路，追踪一次对话使用的渠道和模型。" />
+    <PageHeader v-if="!embedded" title="对话" description="查看会话状态、真实输入与请求链路，追踪一次对话使用的渠道和模型。" />
     <UiCard class="conversation-toolbar mb-4 p-4" rounded="lg">
       <div class="conversation-filters">
         <UiInput
@@ -439,6 +439,7 @@
 </template>
 
 <script setup lang="ts">
+defineProps<{ embedded?: boolean }>()
 import UiButton from '@/shared/ui/button/Button.vue'
 import UiCard from '@/shared/ui/card/Card.vue'
 import UiDataTable from '@/shared/ui/data/DataTable.vue'

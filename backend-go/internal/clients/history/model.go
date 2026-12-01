@@ -1,19 +1,20 @@
-// Package history 只读查询本机 Agent 历史，不参与网关会话或用量账本。
+// Package history 查询本机 Agent 历史，并提供带预览及备份的会话删除；不参与网关用量账本。
 package history
 
 type Session struct {
-	Key         string `json:"key"`
-	Agent       string `json:"agent"`
-	ID          string `json:"id"`
-	Title       string `json:"title"`
-	Project     string `json:"project"`
-	Summary     string `json:"summary"`
-	Updated     int64  `json:"updated"`
-	Source      string `json:"source"`
-	Resume      string `json:"resume,omitempty"`
-	root        string
-	schema      string
-	fingerprint string
+	Key          string `json:"key"`
+	Agent        string `json:"agent"`
+	ID           string `json:"id"`
+	Title        string `json:"title"`
+	Project      string `json:"project"`
+	Summary      string `json:"summary"`
+	Updated      int64  `json:"updated"`
+	Source       string `json:"source"`
+	Resume       string `json:"resume,omitempty"`
+	ResumeReason string `json:"resumeReason,omitempty"`
+	root         string
+	schema       string
+	fingerprint  string
 }
 
 type SourceStatus struct {
@@ -27,6 +28,16 @@ type SourceStatus struct {
 type Listing struct {
 	Sessions []Session      `json:"sessions"`
 	Sources  []SourceStatus `json:"sources"`
+}
+
+type ListPage struct {
+	Sessions []Session      `json:"sessions"`
+	Sources  []SourceStatus `json:"sources"`
+	Counts   map[string]int `json:"counts"`
+	Projects map[string]int `json:"projects"`
+	Total    int            `json:"total"`
+	Offset   int            `json:"offset"`
+	Limit    int            `json:"limit"`
 }
 
 type Block struct {
