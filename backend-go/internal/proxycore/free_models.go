@@ -85,6 +85,7 @@ func (a UpstreamAttempt) prepareFreeModels() (UpstreamAttempt, error) {
 	}
 	a.Upstream = a.Upstream.Clone()
 	a.Upstream.ModelMapping = map[string][]string{a.RequestedModel: models}
+	a.Upstream.ModelMappingOrder = nil
 	a.Upstream.ModelMappingChannels = nil
 	a.AllowModelFailover = true
 	return a, nil

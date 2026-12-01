@@ -136,6 +136,8 @@ func applyChannelBasicUpdates(upstream *UpstreamConfig, index int, updates Upstr
 	}
 	if updates.ModelMapping != nil {
 		upstream.ModelMapping = normalizeModelMapping(updates.ModelMapping)
+		// 顺序与映射一起整体替换：未传顺序时视为遗留配置，按旧语义匹配。
+		upstream.ModelMappingOrder = normalizeModelMappingOrder(updates.ModelMappingOrder, upstream.ModelMapping)
 	}
 	// 映射整体替换时，以请求的目标渠道登记为准，未传则清空。
 	if updates.ModelMapping != nil || updates.ModelMappingChannels != nil {

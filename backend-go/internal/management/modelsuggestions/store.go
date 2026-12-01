@@ -161,7 +161,7 @@ func defaultEntries() []Entry {
 		names     []string
 	}{
 		{[]string{"messages"}, []string{"opus", "sonnet", "haiku"}},
-		{[]string{"responses"}, []string{"codex"}},
+		{[]string{"responses"}, []string{"codex", "codex-auto-review"}},
 		{[]string{"chat"}, []string{"gpt-4o", "gpt-4.1"}},
 		{[]string{"responses", "chat"}, []string{"gpt-5"}},
 		{[]string{"responses"}, []string{"gpt-5.2", "gpt-5.3", "gpt-5.3-codex", "gpt-5.4", "gpt-5.4-mini", "gpt-5.5", "gpt-5.6-luna", "gpt-5.6-sol", "gpt-5.6-terra"}},

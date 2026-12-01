@@ -41,6 +41,8 @@ export type ChannelFormState = {
   description: string
   apiKeys: string[]
   modelMapping: Record<string, string[]>
+  /** 模型重定向源键的匹配顺序：越靠前优先级越高，编辑页可拖拽调整。 */
+  modelMappingOrder: string[]
   /** 模型映射的目标渠道登记：源模型 -> 目标模型 -> 目标渠道 ID；未登记即沿用本渠道。 */
   modelMappingChannels: Record<string, Record<string, string>>
   defaultModel: string
@@ -121,6 +123,7 @@ export function defaultChannelForm(channelType: string): ChannelFormState {
     description: '',
     apiKeys: [],
     modelMapping: {},
+    modelMappingOrder: [],
     modelMappingChannels: {},
     defaultModel: '',
     responsesModel: '',
@@ -145,6 +148,24 @@ export function cloneModelMapping(mapping?: Record<string, string[]>): Record<st
     }
   }
   return cloned
+}
+
+/** 按已清理的映射同步源键顺序：保留顺序里仍存在的键，映射中新增的键追加到末尾。 */
+export function syncModelMappingOrder(order: string[] | undefined, mapping: Record<string, string[]>): string[] {
+  const known = new Set(Object.keys(mapping))
+  const synced: string[] = []
+  for (const rawSource of order || []) {
+    const source = rawSource.trim()
+    if (known.has(source) && !synced.includes(source)) {
+      synced.push(source)
+    }
+  }
+  for (const source of Object.keys(mapping)) {
+    if (!synced.includes(source)) {
+      synced.push(source)
+    }
+  }
+  return synced
 }
 
 /**
@@ -248,6 +269,7 @@ export function buildChannelPayload(
     description: form.description.trim(),
     apiKeys: form.apiKeys.filter(key => key.trim()),
     modelMapping: mapping,
+    modelMappingOrder: isChat ? [] : syncModelMappingOrder(form.modelMappingOrder, mapping),
     modelMappingChannels: isChat ? {} : cloneModelMappingChannels(mapping, form.modelMappingChannels),
     defaultModel: isChat ? modelOptionValue(form.defaultModel).trim() : '',
     ...(isImages ? { imagesForceNonStream: form.imagesForceNonStream } : {}),
@@ -320,6 +342,7 @@ export function useChannelEditor(channelType: MaybeRefOrGetter<string>) {
     form.description = channel.description || ''
     form.apiKeys = [...channel.apiKeys]
     form.modelMapping = cloneModelMapping(channel.modelMapping)
+    form.modelMappingOrder = syncModelMappingOrder(channel.modelMappingOrder, form.modelMapping)
     form.modelMappingChannels = cloneModelMappingChannels(form.modelMapping, channel.modelMappingChannels)
     form.defaultModel = channel.defaultModel || ''
     form.responsesModel = channel.responsesModel || ''
@@ -388,6 +411,8 @@ export function useChannelEditor(channelType: MaybeRefOrGetter<string>) {
       }
       form.modelMapping = {}
     }
+    // 复制路径对 modelMapping 做了多处重建，最后统一按实际键同步源键顺序。
+    form.modelMappingOrder = syncModelMappingOrder(form.modelMappingOrder, form.modelMapping)
   }
 
   return { form, resetForm, loadChannelData, loadChannelCopy, buildPayload }

@@ -91,6 +91,8 @@ export interface Channel {
   proxyMode?: 'inherit' | 'direct' | 'custom'
   proxyUrl?: string
   modelMapping?: Record<string, string[]> // 模型重定向：源模型 -> 目标模型列表（支持多个备选）
+  // 模型重定向的源键匹配顺序：越靠前优先级越高；缺省表示遗留配置，按服务端旧语义匹配
+  modelMappingOrder?: string[]
   // 模型映射的目标渠道登记：源模型 -> 目标模型 -> 目标渠道 ID（缺省表示沿用本渠道）
   modelMappingChannels?: Record<string, Record<string, string>>
   defaultModel?: string

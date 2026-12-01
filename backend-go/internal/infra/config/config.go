@@ -54,8 +54,12 @@ type UpstreamConfig struct {
 	// 命中的目标若在此登记了渠道，则改由该渠道（同协议、单跳）执行；未登记则沿用本渠道。
 	// 与 ModelMapping 分开存放，避免改动一对多映射的形状。
 	ModelMappingChannels map[string]map[string]string `json:"modelMappingChannels,omitempty"`
-	DefaultModel         string                       `json:"defaultModel,omitempty"`
-	ResponsesModel       string                       `json:"responsesModel,omitempty"` // Images 转 Responses 时的主模型；图片模型仍由 modelMapping 决定
+	// ModelMappingOrder 是 ModelMapping 源键的匹配顺序，越靠前优先级越高；
+	// 由渠道编辑页拖拽排序维护。为空表示遗留配置，按旧语义匹配（* 优先，
+	// 其次精确，再按源名长度模糊匹配）。
+	ModelMappingOrder []string `json:"modelMappingOrder,omitempty"`
+	DefaultModel      string   `json:"defaultModel,omitempty"`
+	ResponsesModel    string   `json:"responsesModel,omitempty"` // Images 转 Responses 时的主模型；图片模型仍由 modelMapping 决定
 	// ImagesExtraParams 是 Images 渠道的自定义上游参数。值按文本保存，发送前再解析类型。
 	// 只注入原生 Images 的 JSON 或 multipart；Responses 渠道只保存，不注入。
 	ImagesExtraParams map[string]string `json:"imagesExtraParams,omitempty"`
@@ -162,8 +166,10 @@ type UpstreamUpdate struct {
 	ModelMapping         map[string][]string   `json:"modelMapping"` // 支持一对多映射
 	// ModelMappingChannels 与 ModelMapping 同步更新：传入即整体替换，并按新的 ModelMapping 修剪失效条目。
 	ModelMappingChannels map[string]map[string]string `json:"modelMappingChannels"`
-	DefaultModel         *string                      `json:"defaultModel"`
-	ResponsesModel       *string                      `json:"responsesModel"`
+	// ModelMappingOrder 与 ModelMapping 同步更新：源键匹配顺序，越靠前优先级越高。
+	ModelMappingOrder []string `json:"modelMappingOrder"`
+	DefaultModel      *string  `json:"defaultModel"`
+	ResponsesModel    *string  `json:"responsesModel"`
 	// ImagesExtraParams 为 nil 表示本次更新未传、不覆盖；空 map 表示清空。
 	ImagesExtraParams map[string]string `json:"imagesExtraParams"`
 	// ImagesForceNonStream 为 nil 表示本次更新未传、不覆盖。

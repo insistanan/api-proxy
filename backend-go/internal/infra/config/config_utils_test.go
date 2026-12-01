@@ -2,6 +2,7 @@ package config
 
 import (
 	"encoding/json"
+	"slices"
 	"testing"
 )
 
@@ -106,6 +107,22 @@ func TestValidateContentSafetyRejectsEnabledGroupWithoutRules(t *testing.T) {
 	}
 }
 
+// 源键顺序按映射归一化：去空白去重、剪掉已不存在的键，缺失键按字典序追加到末尾。
+func TestNormalizeModelMappingOrder(t *testing.T) {
+	mapping := map[string][]string{"*": {"a"}, "codex": {"b"}, "sonnet": {"c"}}
+	got := normalizeModelMappingOrder([]string{" sonnet ", "gone", "sonnet", "codex"}, mapping)
+	want := []string{"sonnet", "codex", "*"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("顺序归一化结果错误: got %v, want %v", got, want)
+	}
+	if normalizeModelMappingOrder(nil, mapping) != nil {
+		t.Fatal("未传顺序时应返回 nil，走遗留匹配语义")
+	}
+	if normalizeModelMappingOrder([]string{"codex"}, nil) != nil {
+		t.Fatal("映射为空时应返回 nil")
+	}
+}
+
 // 模型名只按原样参与精确、模糊与通配匹配，不做方括号后缀剥离。
 func TestResolveUpstreamModel(t *testing.T) {
 	tests := []struct {
@@ -165,6 +182,51 @@ func TestResolveUpstreamModel(t *testing.T) {
 			model: "gpt-5.4-codex",
 			upstream: &UpstreamConfig{
 				ModelMapping: map[string][]string{"*": {"gpt-5.4"}, "codex": {"gpt-5.4-codex"}},
+			},
+			want: "gpt-5.4",
+		},
+		{
+			name:  "ordered mapping puts explicit rule above wildcard",
+			model: "gpt-5.4-codex",
+			upstream: &UpstreamConfig{
+				ModelMapping:      map[string][]string{"*": {"gpt-5.4"}, "codex": {"gpt-5.4-codex"}},
+				ModelMappingOrder: []string{"codex", "*"},
+			},
+			want: "gpt-5.4-codex",
+		},
+		{
+			name:  "ordered mapping wildcard first still wins",
+			model: "gpt-5.4-codex",
+			upstream: &UpstreamConfig{
+				ModelMapping:      map[string][]string{"*": {"gpt-5.4"}, "codex": {"gpt-5.4-codex"}},
+				ModelMappingOrder: []string{"*", "codex"},
+			},
+			want: "gpt-5.4",
+		},
+		{
+			name:  "ordered mapping wildcard applies to empty model",
+			model: "",
+			upstream: &UpstreamConfig{
+				ModelMapping:      map[string][]string{"*": {"gpt-5.4"}},
+				ModelMappingOrder: []string{"*"},
+			},
+			want: "gpt-5.4",
+		},
+		{
+			name:  "ordered mapping without wildcard leaves empty model unresolved",
+			model: "",
+			upstream: &UpstreamConfig{
+				ModelMapping:      map[string][]string{"codex": {"gpt-5.4-codex"}},
+				ModelMappingOrder: []string{"codex"},
+			},
+			want: "",
+		},
+		{
+			name:  "ordered mapping falls back to wildcard for unknown model",
+			model: "custom-model-2026",
+			upstream: &UpstreamConfig{
+				ModelMapping:      map[string][]string{"*": {"gpt-5.4"}, "codex": {"gpt-5.4-codex"}},
+				ModelMappingOrder: []string{"codex", "*"},
 			},
 			want: "gpt-5.4",
 		},

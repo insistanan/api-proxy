@@ -45,6 +45,8 @@ func (a UpstreamAttempt) tryMappedChannelTarget(targetModel string, channelID st
 	targetCopy.ModelMapping = map[string][]string{
 		a.RequestedModel: {targetModel},
 	}
+	// 顺序属于原映射整体，覆盖映射后必须清空，否则旧顺序会让目标模型解析失效。
+	targetCopy.ModelMappingOrder = nil
 	targetCopy.ModelMappingChannels = nil
 	targetCopy.DefaultModel = ""
 

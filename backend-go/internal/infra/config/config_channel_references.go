@@ -105,6 +105,37 @@ func normalizeModelMapping(mapping map[string][]string) map[string][]string {
 	return normalized
 }
 
+// normalizeModelMappingOrder 按已归一化的模型映射修剪源键顺序：
+// 只保留映射中仍存在的键并去重，映射里有而顺序里没有的键按字典序追加到末尾。
+// 返回 nil 表示没有需要持久化的顺序信息（映射为空或顺序为空）。
+func normalizeModelMappingOrder(order []string, mapping map[string][]string) []string {
+	if len(mapping) == 0 || len(order) == 0 {
+		return nil
+	}
+	normalized := make([]string, 0, len(order))
+	seen := make(map[string]struct{}, len(order))
+	for _, rawSource := range order {
+		source := strings.TrimSpace(rawSource)
+		if _, exists := seen[source]; exists {
+			continue
+		}
+		if _, exists := mapping[source]; !exists {
+			continue
+		}
+		seen[source] = struct{}{}
+		normalized = append(normalized, source)
+	}
+	for _, source := range slices.Sorted(maps.Keys(mapping)) {
+		if _, exists := seen[source]; !exists {
+			normalized = append(normalized, source)
+		}
+	}
+	if len(normalized) == 0 {
+		return nil
+	}
+	return normalized
+}
+
 // normalizeModelMappingChannels 丢弃空渠道 ID 和已不在模型映射中的目标渠道登记。
 func normalizeModelMappingChannels(channels map[string]map[string]string, mapping map[string][]string) map[string]map[string]string {
 	if len(channels) == 0 || len(mapping) == 0 {

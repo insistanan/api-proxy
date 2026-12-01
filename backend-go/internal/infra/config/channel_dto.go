@@ -44,6 +44,7 @@ func ChannelToDTO(up *UpstreamConfig, index int) map[string]interface{} {
 		"proxyMode":                   up.ProxyMode,
 		"proxyUrl":                    up.ProxyURL,
 		"modelMapping":                up.ModelMapping,
+		"modelMappingOrder":           up.ModelMappingOrder,
 		"modelMappingChannels":        up.ModelMappingChannels,
 		"defaultModel":                up.DefaultModel,
 		"responsesModel":              up.ResponsesModel,

@@ -51,7 +51,9 @@ describe('渠道编辑器草稿与提交', () => {
     expect(crossProtocol.form).toMatchObject({
       baseUrls: source.baseUrls, apiKeys: source.apiKeys, proxyMode: 'custom', proxyUrl: source.proxyUrl, poolId: 'default',
       visionCapable: true, visionLayerEnabled: false, visionLayerChannelId: '', reasoningEffort: 'inherit', modelMappingChannels: {},
-      modelMapping: { '*': ['local-model'], sonnet: ['local-model'] }
+      modelMapping: { '*': ['local-model'], sonnet: ['local-model'] },
+      // 旧渠道没有顺序信息时按映射键补齐，保留副本的匹配顺序
+      modelMappingOrder: ['*', 'sonnet']
     })
   })
 
@@ -148,12 +150,15 @@ describe('渠道编辑器草稿与提交', () => {
       name: '  渠道  ', serviceType: 'claude', website: '  ', proxyMode: 'custom', proxyUrl: ' http://proxy.example ',
       baseUrls: [' https://a.example/ ', 'https://a.example#/', '', 'https://b.example///#'], apiKeys: [' ', ' key-with-spaces ', 'key'],
       modelMapping: { ' source ': [' target ', 'target', ''], gone: [' '], ' ': ['unused'] },
+      modelMappingOrder: ['gone', ' source ', 'gone'],
       modelMappingChannels: { source: { target: ' id-1 ', removed: 'id-2' }, gone: { stale: 'id-3' } }
     })
     const payload = buildChannelPayload(form, 'messages', false)
     expect(payload).toMatchObject({
       name: '渠道', website: '', proxyUrl: 'http://proxy.example', baseUrl: 'https://a.example', baseUrls: ['https://a.example', 'https://b.example'],
-      apiKeys: [' key-with-spaces ', 'key'], modelMapping: { source: ['target'] }, modelMappingChannels: { source: { target: 'id-1' } }
+      apiKeys: [' key-with-spaces ', 'key'], modelMapping: { source: ['target'] }, modelMappingChannels: { source: { target: 'id-1' } },
+      // 顺序按归一化后的映射键修剪：失效键剔除、去重、缺失键追加
+      modelMappingOrder: ['source']
     })
     expect(form.modelMapping[' source ']).toEqual([' target ', 'target', ''])
     expect(payload).not.toHaveProperty('status')

@@ -99,19 +99,44 @@ func redirectModelList(model string, upstream *UpstreamConfig) []string {
 // 未命中任何规则时源模型键为空串，目标列表为原模型（空模型返回 nil）。
 // 与 ModelMappingChannels 的查找共用同一套匹配逻辑，保证"目标模型"与"目标渠道"
 // 始终来自同一条规则。
+// 配置了 ModelMappingOrder 时按其顺序匹配（越靠前优先级越高，"*" 只是普通规则，
+// 可被拖到任意位置）；未配置时沿用遗留语义："*" 优先，其次精确，再按源名长度模糊匹配。
 func matchModelMapping(model string, upstream *UpstreamConfig) (string, []string) {
 	model = strings.TrimSpace(model)
-	// "*" 是任意源模型规则：配置后所有模型请求都使用它的目标模型列表。
-	// 必须排在空模型早退之前——内部调用自动模式（空模型）下，只配 "*" 兜底
-	// 映射的透传渠道也要能解析出模型，否则会被误判"解析不出模型"而整体跳过。
+	if len(upstream.ModelMapping) == 0 {
+		if model == "" {
+			return "", nil
+		}
+		return "", []string{model}
+	}
+
+	// 显式顺序配置：按用户排列的规则顺序匹配，先命中先生效。
+	// "*" 在顺序配置里只是普通规则，必须显式匹配任意模型（含空模型）。
+	if len(upstream.ModelMappingOrder) > 0 {
+		for _, source := range upstream.ModelMappingOrder {
+			targets, ok := upstream.ModelMapping[source]
+			if !ok || len(targets) == 0 {
+				continue
+			}
+			if source == "*" || model == source ||
+				(model != "" && (strings.Contains(model, source) || strings.Contains(source, model))) {
+				return source, targets
+			}
+		}
+		if model == "" {
+			return "", nil
+		}
+		return "", []string{model}
+	}
+
+	// 遗留配置（无顺序信息）："*" 是任意源模型规则，配置后所有模型请求都使用它的
+	// 目标模型列表。必须排在空模型早退之前——内部调用自动模式（空模型）下，只配
+	// "*" 兜底映射的透传渠道也要能解析出模型，否则会被误判"解析不出模型"而整体跳过。
 	if mapped, ok := upstream.ModelMapping["*"]; ok && len(mapped) > 0 {
 		return "*", mapped
 	}
 	if model == "" {
 		return "", nil
-	}
-	if len(upstream.ModelMapping) == 0 {
-		return "", []string{model}
 	}
 
 	// 1. 精确匹配模型名
@@ -476,6 +501,10 @@ func (u *UpstreamConfig) Clone() *UpstreamConfig {
 			cloned.ModelMapping[k] = make([]string, len(v))
 			copy(cloned.ModelMapping[k], v)
 		}
+	}
+	if u.ModelMappingOrder != nil {
+		cloned.ModelMappingOrder = make([]string, len(u.ModelMappingOrder))
+		copy(cloned.ModelMappingOrder, u.ModelMappingOrder)
 	}
 	if u.ModelMappingChannels != nil {
 		cloned.ModelMappingChannels = make(map[string]map[string]string, len(u.ModelMappingChannels))

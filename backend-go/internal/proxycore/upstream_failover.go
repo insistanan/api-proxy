@@ -141,6 +141,8 @@ func (a UpstreamAttempt) tryWithModelMappingFailover() UpstreamAttemptResult {
 			upstreamCopy.ModelMapping = map[string][]string{
 				a.RequestedModel: {targetModel},
 			}
+			// 顺序属于原映射整体，覆盖映射后必须清空，否则旧顺序会让目标模型解析失效。
+			upstreamCopy.ModelMappingOrder = nil
 			upstreamCopy.ModelMappingChannels = nil
 
 			modelAttempt := a

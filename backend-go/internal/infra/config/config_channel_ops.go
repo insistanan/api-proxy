@@ -90,6 +90,7 @@ func prepareNewUpstream(upstream *UpstreamConfig) {
 	upstream.APIKeys = utils.DedupeStrings(upstream.APIKeys)
 	upstream.BaseURLs = deduplicateBaseURLs(upstream.BaseURLs, upstream.UseFullURL)
 	upstream.ModelMapping = normalizeModelMapping(upstream.ModelMapping)
+	upstream.ModelMappingOrder = normalizeModelMappingOrder(upstream.ModelMappingOrder, upstream.ModelMapping)
 	upstream.ModelMappingChannels = normalizeModelMappingChannels(upstream.ModelMappingChannels, upstream.ModelMapping)
 	normalizeUpstreamProxyConfig(upstream)
 }

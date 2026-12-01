@@ -203,6 +203,7 @@
     <div v-if="form.serviceType && channelType !== 'chat'" class="min-w-0 col-span-12" >
       <ModelMappingEditor
         v-model="form.modelMapping"
+        v-model:order-value="form.modelMappingOrder"
         v-model:channel-value="form.modelMappingChannels"
         :model-suggestions="configuredModelOptions"
         :target-models-by-channel="targetModelsByChannel"

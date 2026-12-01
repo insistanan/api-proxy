@@ -9,62 +9,74 @@
 
     <div class="p-4 pt-2">
 
-      <!-- 现有映射列表 -->
+      <!-- 现有映射列表：按 orderValue 从上到下匹配，先命中先生效 -->
       <div v-if="Object.keys(modelValue).length" class="mb-4">
-        <UiList density="compact" class="bg-transparent">
-          <UiListItem
-            v-for="[source, targets] in Object.entries(modelValue)"
-            :key="source"
-            class="mb-2"
-            rounded="lg"
-            variant="tonal"
-            color="surface-variant"
-          >
-            <template #prepend>
-              <UiIcon size="small" color="primary">mdi-arrow-right</UiIcon>
-            </template>
-            <span class="block">
-              <div class="flex flex-col gap-1">
-                <div class="flex items-center gap-2">
-                  <code class="text-xs font-bold">{{ source }}</code>
-                  <UiIcon size="small" color="primary">mdi-arrow-right</UiIcon>
-                  <UiBadge size="x-small" color="info" variant="tonal">{{ targets.length }} 个备选</UiBadge>
+        <div class="text-xs text-muted-foreground mb-2">
+          按从上到下的顺序匹配，先命中先生效；拖拽调整优先级，新增规则排在最后。
+        </div>
+        <draggable
+          :list="orderedSources"
+          item-key="source"
+          handle=".mapping-source-drag-handle"
+          class="space-y-2"
+          :animation="150"
+          ghost-class="mapping-target-ghost"
+          @change="emitOrder"
+        >
+          <template #item="{ element: source }">
+            <UiListItem
+              class="mb-0"
+              rounded="lg"
+              variant="tonal"
+              color="surface-variant"
+            >
+              <template #prepend>
+                <UiIcon size="small" class="mapping-source-drag-handle" title="拖拽调整匹配优先级">mdi-drag-vertical</UiIcon>
+                <UiIcon size="small" color="primary">mdi-arrow-right</UiIcon>
+              </template>
+              <span class="block">
+                <div class="flex flex-col gap-1">
+                  <div class="flex items-center gap-2">
+                    <code class="text-xs font-bold">{{ source }}</code>
+                    <UiIcon size="small" color="primary">mdi-arrow-right</UiIcon>
+                    <UiBadge size="x-small" color="info" variant="tonal">{{ modelValue[source]?.length ?? 0 }} 个备选</UiBadge>
+                  </div>
+                  <draggable
+                    :list="modelValue[source]"
+                    :item-key="getTargetKey"
+                    handle=".mapping-target-drag-handle"
+                    class="flex flex-wrap gap-1 mt-1"
+                    :animation="150"
+                    ghost-class="mapping-target-ghost"
+                    @change="reorderTargets(source, modelValue[source])"
+                  >
+                    <template #item="{ element: target }">
+                      <UiBadge
+                        size="x-small"
+                        closable
+                        :color="isChannelUnavailable(source, target) ? 'warning' : undefined"
+                        @click:close.stop="removeTarget(source, target)"
+                      >
+                        <UiIcon size="12" class="mapping-target-drag-handle mr-1" title="拖拽调整优先级">
+                          mdi-drag-vertical
+                        </UiIcon>
+                        <code class="text-xs">{{ target }}</code>
+                        <span v-if="allowTargetChannel && getTargetChannelId(source, target)" class="text-xs ml-1">
+                          @ {{ getTargetChannelLabel(source, target) }}
+                        </span>
+                      </UiBadge>
+                    </template>
+                  </draggable>
                 </div>
-                <draggable
-                  :list="targets"
-                  :item-key="getTargetKey"
-                  handle=".mapping-target-drag-handle"
-                  class="flex flex-wrap gap-1 mt-1"
-                  :animation="150"
-                  ghost-class="mapping-target-ghost"
-                  @change="reorderTargets(source, targets)"
-                >
-                  <template #item="{ element: target }">
-                    <UiBadge
-                      size="x-small"
-                      closable
-                      :color="isChannelUnavailable(source, target) ? 'warning' : undefined"
-                      @click:close.stop="removeTarget(source, target)"
-                    >
-                      <UiIcon size="12" class="mapping-target-drag-handle mr-1" title="拖拽调整优先级">
-                        mdi-drag-vertical
-                      </UiIcon>
-                      <code class="text-xs">{{ target }}</code>
-                      <span v-if="allowTargetChannel && getTargetChannelId(source, target)" class="text-xs ml-1">
-                        @ {{ getTargetChannelLabel(source, target) }}
-                      </span>
-                    </UiBadge>
-                  </template>
-                </draggable>
-              </div>
-            </span>
-            <template #append>
-              <UiButton size="small" color="error" icon variant="text" title="删除所有映射" @click="removeSource(source)">
-                <UiIcon size="small" color="error">mdi-delete</UiIcon>
-              </UiButton>
-            </template>
-          </UiListItem>
-        </UiList>
+              </span>
+              <template #append>
+                <UiButton size="small" color="error" icon variant="text" title="删除所有映射" @click="removeSource(source)">
+                  <UiIcon size="small" color="error">mdi-delete</UiIcon>
+                </UiButton>
+              </template>
+            </UiListItem>
+          </template>
+        </draggable>
       </div>
 
       <!-- 添加新映射 -->
@@ -148,12 +160,11 @@ import UiButton from '@/shared/ui/button/Button.vue'
 import UiCard from '@/shared/ui/card/Card.vue'
 import UiBadge from '@/shared/ui/feedback/Badge.vue'
 import UiIcon from '@/shared/ui/icon/Icon.vue'
-import UiList from '@/shared/ui/navigation/List.vue'
 import UiListItem from '@/shared/ui/navigation/ListItem.vue'
 import UiSelect from '@/shared/ui/select/Select.vue'
 import { ref, computed, watch } from 'vue'
 import draggable from 'vuedraggable'
-import { modelOptionValue } from '@/features/channels/composables/useChannelEditor'
+import { modelOptionValue, syncModelMappingOrder } from '@/features/channels/composables/useChannelEditor'
 import type { TargetModelCandidates } from '@/features/channels/composables/useChannelModels'
 
 type Option = { title: string; value: string }
@@ -161,6 +172,8 @@ type Option = { title: string; value: string }
 const props = defineProps<{
   /** 源模型 -> 目标模型列表 */
   modelValue: Record<string, string[]>
+  /** 源键匹配顺序：越靠前优先级越高 */
+  orderValue: string[]
   /** 源模型 -> 目标模型 -> 目标渠道 ID（未登记即沿用本渠道） */
   channelValue: Record<string, Record<string, string>>
   modelSuggestions: Option[]
@@ -173,6 +186,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   'update:modelValue': [value: Record<string, string[]>]
+  'update:orderValue': [value: string[]]
   'update:channelValue': [value: Record<string, Record<string, string>>]
   /** 目标模型下拉获得焦点；channelId 为空串表示本渠道 */
   'fetch-models': [channelId: string]
@@ -214,6 +228,13 @@ watch(selectedChannelId, () => {
 })
 
 const getTargetKey = (target: string): string => target
+
+/** 按当前映射键同步后的源键顺序（orderValue 中失效的键会被剪掉，新键追加到末尾）。 */
+const orderedSources = computed(() => syncModelMappingOrder(props.orderValue, props.modelValue))
+
+const emitOrder = () => {
+  emit('update:orderValue', [...orderedSources.value])
+}
 
 const getTargetChannelId = (source: string, target: string): string => props.channelValue[source]?.[target] ?? ''
 
@@ -260,6 +281,12 @@ const addMapping = () => {
   const src = selectedSource.value
   const tgt = selectedTarget.value
   emit('update:modelValue', { ...props.modelValue, [src]: [...existingTargets.value, tgt] })
+  // 新源规则排在最后；已有源规则追加目标时保持原优先级。
+  const order = orderedSources.value.filter(source => source !== src)
+  if (!props.modelValue[src]) {
+    order.push(src)
+  }
+  emit('update:orderValue', order)
   if (selectedChannelId.value) {
     emit('update:channelValue', withTargetChannel(props.channelValue, src, tgt, selectedChannelId.value))
   }
@@ -272,6 +299,7 @@ const removeTarget = (source: string, target: string) => {
   updated[source] = updated[source].filter(t => t !== target)
   if (updated[source].length === 0) {
     delete updated[source]
+    emit('update:orderValue', orderedSources.value.filter(s => s !== source))
   }
   emit('update:modelValue', updated)
   emit('update:channelValue', withTargetChannel(props.channelValue, source, target, ''))
@@ -286,6 +314,7 @@ const removeSource = (source: string) => {
   const updated = { ...props.modelValue }
   delete updated[source]
   emit('update:modelValue', updated)
+  emit('update:orderValue', orderedSources.value.filter(s => s !== source))
   const updatedChannels = { ...props.channelValue }
   delete updatedChannels[source]
   emit('update:channelValue', updatedChannels)
@@ -295,10 +324,12 @@ const removeSource = (source: string) => {
 <style scoped>
 @reference "@/styles/index.css";
 
+.mapping-source-drag-handle,
 .mapping-target-drag-handle {
   @apply cursor-grab;
 }
 
+.mapping-source-drag-handle:active,
 .mapping-target-drag-handle:active {
   @apply cursor-grabbing;
 }
