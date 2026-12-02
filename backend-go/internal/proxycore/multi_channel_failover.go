@@ -57,7 +57,7 @@ func HandleMultiChannelFailover(
 		lastError = scheduler.ErrBranchCapacity
 	}
 
-	maxChannelAttempts := channelScheduler.ActiveChannelCountForRequest(c.Request.Context(), kind, requestedModel) - len(failedChannels)
+	maxChannelAttempts := channelScheduler.GetActiveChannelCountForModel(kind, requestedModel) - len(failedChannels)
 	// 容量不足是选渠跳过条件；只有 fuzzy 模式允许真实失败后的跨渠道重试。
 
 	for channelAttempt := 0; channelAttempt < maxChannelAttempts; channelAttempt++ {
@@ -113,8 +113,6 @@ func HandleMultiChannelFailover(
 			}
 			// 只有真正成功的请求才设置 Trace 亲和，匿名渠道以显式成功状态识别
 			if result.SuccessKey != "" || result.Health == channelHealthSuccess {
-				// 对话级亲和已由 onHandled 回调（protocol.go 的 MarkConversationSuccess）写入，
-				// 这里只维护会话级 Trace 亲和。
 				// 仅在以下情况设置会话级亲和：
 				// 1. 该会话没有亲和记录（新会话）
 				// 2. 当前选择的原因是 trace_affinity（续期现有亲和）

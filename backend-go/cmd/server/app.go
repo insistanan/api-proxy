@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"net/http"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -15,7 +14,6 @@ import (
 	adminsettings "insistanan/api-proxy/internal/api/admin/settings"
 	"insistanan/api-proxy/internal/clients"
 	"insistanan/api-proxy/internal/dialogue/conversation"
-	"insistanan/api-proxy/internal/dialogue/routing/intent"
 	"insistanan/api-proxy/internal/dialogue/session"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/infra/httpclient"
@@ -40,7 +38,6 @@ import (
 // app 聚合一次进程运行的全部组件。
 // 资源创建后立即登记；停机先停止后台生产者，再逆序释放存储。
 type app struct {
-	intentService         *intent.Service
 	envCfg                *config.EnvConfig
 	cfgManager            *config.ConfigManager
 	logStore              *logger.Store
@@ -267,7 +264,7 @@ func (a *app) initStores() error {
 	}
 
 	// 危险命令 AI 闸门：存储与拦截记录同库；遗留的 waiting 记录一律按拦截处理
-	// （重启后内存等待者已不存在）。llmgate.Caller 供闸门与意图识别共用。
+	// （重启后内存等待者已不存在）。
 	a.gateStore, err = sensitive.NewGateStoreWithDB(blockedDB)
 	if err != nil {
 		return fmt.Errorf("初始化危险命令 AI 闸门存储失败: %w", err)
@@ -339,33 +336,16 @@ func (a *app) initScheduling() error {
 func (a *app) initSafety(gateCaller *llmgate.Caller) error {
 	a.cmdGate = pipeline.NewCmdGate(a.cfgManager, gateCaller, a.gateStore, a.blockedStore)
 	a.registerWorker("命令审核任务", a.cmdGate.Close)
-	localEmbedding, err := intent.NewLocal(".config/intent-embedding")
-	if err != nil {
-		return err
-	}
-	localEmbedding.SetDownloadClientFactory(func(timeout time.Duration) (*http.Client, error) {
-		return httpclient.DownloadClient(a.cfgManager, timeout)
-	})
-	a.registerWorker("本地向量助手", localEmbedding.Stop)
-	a.intentService, err = intent.New(a.cfgManager, gateCaller, ".config/intent.db", localEmbedding)
-	if err != nil {
-		return err
-	}
-	a.registerCleanup("意图会话存储", a.intentService.Close)
-	a.registerWorker("意图准备任务", a.intentService.StopPreparation)
-	if err := a.intentService.RestoreLocal(); err != nil {
-		return fmt.Errorf("恢复本地向量任务失败: %w", err)
-	}
-
 	// 持久映射库在启动时初始化，是否使用由每次请求的配置快照决定。
 	// 只有 mask 模式会向请求注入映射库：占位符密钥从主密钥派生，
 	// 映射以 AES-256-GCM 加密保存。block 模式不写入脱敏映射，拦截记录仍正常保存。
+	var err error
 	a.mappingStore, err = sensitive.NewMappingStore(".config/redaction-mappings.db", ".config/master-key")
 	if err != nil {
 		return fmt.Errorf("初始化可逆脱敏持久映射库失败: %w", err)
 	}
 	a.registerCleanup("持久映射存储", a.mappingStore.Close)
-	a.contentSafetyPipeline = pipeline.NewContentSafetyPipelineWithSemantic(a.cfgManager, a.blockedStore, a.cmdGate, a.intentService.Datasets, a.mappingStore)
+	a.contentSafetyPipeline = pipeline.NewContentSafetyPipelineWithMappingStore(a.cfgManager, a.blockedStore, a.cmdGate, a.mappingStore)
 	a.registerWorker("安全历史清理", sensitive.StartHistoryRetention(a.blockedStore, a.gateStore))
 	return nil
 }

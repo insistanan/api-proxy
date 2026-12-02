@@ -51,9 +51,6 @@ func (a UpstreamAttempt) buildPreparedAttemptRequest(
 	if err := a.Context.Request.Context().Err(); err != nil {
 		return nil, "client_cancelled", err
 	}
-	if err := a.checkIntentCandidate(upstreamCopy, apiKey); err != nil {
-		return nil, "build_request", err
-	}
 	req, err := a.BuildRequest(a.Context, upstreamCopy, apiKey)
 	if err != nil {
 		if req != nil && req.Body != nil {

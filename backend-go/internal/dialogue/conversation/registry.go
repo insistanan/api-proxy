@@ -45,6 +45,16 @@ type ChannelRef struct {
 	UpdatedAt    time.Time `json:"updatedAt"`
 }
 
+// DeliveryTarget 记录成功交付的候选。在途和失败尝试只更新观测字段。
+type DeliveryTarget struct {
+	Kind         string    `json:"kind,omitempty"`
+	ChannelID    string    `json:"channelId,omitempty"`
+	ChannelIndex int       `json:"channelIndex,omitempty"`
+	ChannelName  string    `json:"channelName,omitempty"`
+	Model        string    `json:"model,omitempty"`
+	DeliveredAt  time.Time `json:"-"` // 仅比较本进程内并发收尾的交付先后。
+}
+
 type Record struct {
 	ID                   string         `json:"id"`
 	Name                 string         `json:"name,omitempty"`
@@ -65,6 +75,7 @@ type Record struct {
 	LastError            string         `json:"lastError,omitempty"`
 	RouteOverride        *RouteOverride `json:"routeOverride,omitempty"`
 	LastResolved         *ChannelRef    `json:"lastResolved,omitempty"`
+	LastDelivered        DeliveryTarget `json:"-"`
 	ImageFingerprints    []string       `json:"imageFingerprints,omitempty"`
 	ClientFamily         string         `json:"clientFamily,omitempty"`
 	IdentitySource       string         `json:"identitySource,omitempty"`

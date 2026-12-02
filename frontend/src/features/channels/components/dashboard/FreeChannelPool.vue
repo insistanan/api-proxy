@@ -53,7 +53,7 @@ import { computed, onMounted, ref } from 'vue'
 import { ApiError } from '@/shared/services/http'
 import { useFreeChannelsStore } from '@/features/channels/stores/freeChannels'
 import { useChannelStore } from '@/features/channels/stores/channel'
-import { INTENT_PROTOCOLS } from '@/features/channels/services/intent'
+import { CONVERSATION_PROTOCOLS } from '@/features/channels/services/channel-api'
 import { useToast } from '@/shared/composables/useToast'
 import { useClipboard } from '@/shared/composables/useClipboard'
 
@@ -84,7 +84,7 @@ async function update(action: () => Promise<void>, success: string) {
       : `更新失败，原配置保留：${message(cause)}`
     return
   }
-  const results = await Promise.allSettled(INTENT_PROTOCOLS.map(type => channelStore.refreshChannels(type)))
+  const results = await Promise.allSettled(CONVERSATION_PROTOCOLS.map(type => channelStore.refreshChannels(type)))
   if (results.some(result => result.status === 'rejected')) error.value = '配置已保存，但渠道列表刷新失败，请刷新页面查看实际状态。'
   else showToast(success, 'success')
 }

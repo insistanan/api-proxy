@@ -49,9 +49,6 @@ func validateConfig(candidate *Config) (err error) {
 	if err := validateConcurrency(candidate); err != nil {
 		return err
 	}
-	if err := validateIntentRouting(candidate); err != nil {
-		return err
-	}
 	if err := validateSafetyChannelReferences(candidate); err != nil {
 		return err
 	}

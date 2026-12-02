@@ -100,12 +100,7 @@ func handleMultiChannelCompact(
 			result.Attempted = true
 			return result
 		},
-		func(selection *scheduler.SelectionResult, result proxycore.UpstreamAttemptResult) {
-			if result.SuccessKey != "" {
-				channelScheduler.MarkConversationSuccess(conversationID, scheduler.ChannelKindResponses,
-					selection.ChannelIndex, selection.Upstream.Name)
-			}
-		},
+		nil,
 		func(c *gin.Context, failoverErr *proxycore.FailoverError, lastError error) {
 			proxycore.HandleAllChannelsFailed(c, cfgManager.GetFuzzyModeEnabledForProtocol("responses"), failoverErr, lastError, "Responses")
 		})

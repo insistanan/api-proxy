@@ -185,6 +185,33 @@ func migrateLegacyModelMappings(data []byte) ([]byte, error) {
 	return json.Marshal(root)
 }
 
+// 仅在读取配置文件时接收已退役字段，沿用 encoding/json 的字段名匹配和严格校验。
+func decodeStoredConfig(data []byte, candidate *Config) (bool, error) {
+	var stored struct {
+		*Config
+		IntentRouting json.RawMessage `json:"intentRouting"`
+		Settings      struct {
+			*SettingsConfig
+			ContentSafety struct {
+				*ContentSafetyConfig
+				DangerousCmd struct {
+					*DangerousCmdConfig
+					Semantic json.RawMessage `json:"semantic"`
+				} `json:"dangerousCmd"`
+			} `json:"contentSafety"`
+		} `json:"settings"`
+	}
+	stored.Config = candidate
+	stored.Settings.SettingsConfig = &candidate.Settings
+	safety := &stored.Settings.ContentSafety
+	safety.ContentSafetyConfig = &candidate.Settings.ContentSafety
+	safety.DangerousCmd.DangerousCmdConfig = &candidate.Settings.ContentSafety.DangerousCmd
+	if err := decodeStrictConfigJSON(data, &stored); err != nil {
+		return false, err
+	}
+	return stored.IntentRouting != nil || safety.DangerousCmd.Semantic != nil, nil
+}
+
 // prepareCandidate 在临时候选中完成解码、默认值/旧格式迁移、归一化与
 // 校验（R3：读者只能拿到完整旧快照或完整新快照，不存在边改边检查）。
 // 返回 (候选配置, 是否需要回写, 错误)。错误时候选不发布。
@@ -206,7 +233,8 @@ func (cm *ConfigManager) prepareCandidate(data []byte) (Config, bool, error) {
 			return Config{}, false, fmt.Errorf("迁移旧模型映射失败: %w", err)
 		}
 	}
-	if err := decodeStrictConfigJSON(data, &candidate); err != nil {
+	retiredSettings, err := decodeStoredConfig(data, &candidate)
+	if err != nil {
 		return Config{}, false, fmt.Errorf("配置 JSON 解析失败: %w", err)
 	}
 	if candidate.SchemaVersion < 0 || candidate.SchemaVersion > currentConfigSchema {
@@ -253,17 +281,12 @@ func (cm *ConfigManager) prepareCandidate(data []byte) (Config, bool, error) {
 	if err := validateConfig(&candidate); err != nil {
 		return Config{}, false, err
 	}
-	if cm.validateResources != nil {
-		if err := cm.validateResources(cm.config, candidate); err != nil {
-			return Config{}, false, err
-		}
-	}
 	needNormalization = needNormalization || !reflect.DeepEqual(beforeValidation, candidate)
 
 	// 自检：没有配置 key 的渠道自动暂停
 	needKeyCheck := validateChannelKeysIn(&candidate)
 
-	return candidate, needSaveDefaults || needManagedMigration || needMigration || needNormalization || needKeyCheck, nil
+	return candidate, retiredSettings || needSaveDefaults || needManagedMigration || needMigration || needNormalization || needKeyCheck, nil
 }
 
 // reloadFromDisk 热重载（watcher 触发）：在临时候选中解码与校验，
@@ -691,11 +714,6 @@ func (cm *ConfigManager) saveConfigRevisionLocked(config Config, expectedDigest 
 	clearUnsupportedClientIdentityIn(&config)
 	if err := validateConfig(&config); err != nil {
 		return err
-	}
-	if cm.validateResources != nil {
-		if err := cm.validateResources(cm.config, config); err != nil {
-			return err
-		}
 	}
 	// 清理已废弃字段，确保不会被序列化到 JSON
 	config.CurrentUpstream = 0

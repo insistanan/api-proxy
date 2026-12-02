@@ -359,7 +359,6 @@ type CredentialConfig struct {
 
 // DangerousCmdConfig 响应方向的危险命令检测设置。
 type DangerousCmdConfig struct {
-	Semantic     *SemanticSafetyConfig    `json:"semantic,omitempty"`
 	Enabled      bool                     `json:"enabled"`
 	EnabledRules []string                 `json:"enabledRules"`
 	AIGate       DangerousCmdAIGateConfig `json:"aiGate"`
@@ -482,9 +481,8 @@ type Config struct {
 	// 同步成功即移除此标记及磁盘中的历史 Key，重启期间不能合并旧数据库覆盖它。
 	HistoricalKeysPending bool `json:"historicalKeysPending,omitempty"`
 
-	IntentRouting map[string]IntentRoutingConfig `json:"intentRouting,omitempty"`
-	FreeChannels  *FreeChannelsConfig            `json:"freeChannels,omitempty"`
-	Settings      SettingsConfig                 `json:"settings"`
+	FreeChannels *FreeChannelsConfig `json:"freeChannels,omitempty"`
+	Settings     SettingsConfig      `json:"settings"`
 
 	Upstream        []UpstreamConfig `json:"upstream"`
 	MessagePools    []ChannelPool    `json:"messagePools,omitempty"`
@@ -559,9 +557,8 @@ type ConfigManager struct {
 
 	// persistedDigest 是当前已持久化配置的内容摘要（R3）。
 	// 用于 watcher 去重和保存前版本核对，不保存配置原文。
-	persistedDigest   string
-	reloadStatus      ConfigReloadStatus
-	validateResources func(Config, Config) error
+	persistedDigest string
+	reloadStatus    ConfigReloadStatus
 
 	// historicalKeyStore 保存换 Key 后仍需聚合统计的旧 Key。
 	// 未注入（指标持久化关闭）时，历史 Key 继续随配置保存。
@@ -592,7 +589,6 @@ func cloneConfig(current Config) Config {
 		*set.pools = slices.Clone(*set.pools)
 	}
 	cloned.Settings = cloneSettingsConfig(current.Settings)
-	cloned.IntentRouting = cloneIntentRouting(current.IntentRouting)
 	return cloned
 }
 

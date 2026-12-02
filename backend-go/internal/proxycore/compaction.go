@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"insistanan/api-proxy/internal/dialogue/routing/intent"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"insistanan/api-proxy/internal/orchestration/scheduler"
@@ -62,31 +61,36 @@ func ResolveCompactionSource(c *gin.Context, cfg *config.ConfigManager, sch *sch
 			return nil, 0, err
 		}
 		if record != nil {
-			pinned := -1
-			name, id := "", ""
-			if record.LastResolved != nil && record.LastResolved.Kind == string(kind) {
-				pinned, name = record.LastResolved.ChannelIndex, record.LastResolved.ChannelName
+			source := record.LastDelivered
+			pinned, id, name := -1, "", ""
+			if source.Kind != "" {
+				if source.Kind != string(kind) || source.Model == "" {
+					return nil, 0, fmt.Errorf("主会话已交付的协议或模型与压缩请求不兼容")
+				}
+				pinned, id, name = source.ChannelIndex, source.ChannelID, source.ChannelName
+			} else if record.LastResolved != nil && compactionRequest(c).Kind != "automatic" {
+				return nil, 0, fmt.Errorf("主会话缺少已交付来源，请先完成一次普通请求后再压缩")
 			}
-			if record.RouteOverride != nil {
-				if record.RouteOverride.Kind != string(kind) {
+			if override := record.RouteOverride; override != nil {
+				if override.Kind != string(kind) {
 					return nil, 0, fmt.Errorf("压缩请求与会话固定协议不一致")
 				}
-				pinned, id = record.RouteOverride.ChannelIndex, record.RouteOverride.ChannelID
-				if id != "" {
-					channels, _, err := cfg.GetChannelConfig(string(kind))
-					if err != nil {
-						return nil, 0, err
+				pinned, id = override.ChannelIndex, override.ChannelID
+			}
+			if id != "" {
+				channels, _, err := cfg.GetChannelConfig(string(kind))
+				if err != nil {
+					return nil, 0, err
+				}
+				pinned = -1
+				for i := range channels {
+					if channels[i].ID == id {
+						pinned = i
+						break
 					}
-					pinned = -1
-					for i := range channels {
-						if channels[i].ID == id {
-							pinned = i
-							break
-						}
-					}
-					if pinned < 0 {
-						return nil, 0, fmt.Errorf("主会话固定渠道已不存在，拒绝重新选择压缩来源")
-					}
+				}
+				if pinned < 0 {
+					return nil, 0, fmt.Errorf("主会话渠道已不存在，拒绝重新选择压缩来源")
 				}
 			}
 			if pinned >= 0 {
@@ -97,16 +101,19 @@ func ResolveCompactionSource(c *gin.Context, cfg *config.ConfigManager, sch *sch
 				if err != nil {
 					return nil, 0, err
 				}
-				if id != "" && up.ID != id || id == "" && name != "" && up.Name != name {
+				if id != "" && up.ID != id {
 					return nil, 0, fmt.Errorf("主会话渠道配置已变化，请先恢复主会话路由")
 				}
-				if compactionRequest(c).Kind == "native" && record.LastResolvedModel != "" {
-					last := record.LastResolved
-					if last == nil || last.Kind != string(kind) || last.ChannelIndex != resolved || last.ChannelName != "" && last.ChannelName != up.Name {
+				if source.Kind != "" {
+					sameChannel := source.ChannelID == up.ID
+					if source.ChannelID == "" {
+						sameChannel = source.ChannelIndex == resolved && (name == "" || name == up.Name)
+					}
+					if !sameChannel {
 						return nil, 0, fmt.Errorf("主会话固定渠道与实际模型来源不一致，拒绝重新选择压缩来源")
 					}
 					// 选渠许可会重新读取配置，实际模型随请求保存，不能被映射首项覆盖。
-					c.Set(compactionSourceTargetKey, compactionSourceTarget{channelID: up.ID, model: record.LastResolvedModel})
+					c.Set(compactionSourceTargetKey, compactionSourceTarget{channelID: up.ID, model: source.Model})
 				}
 				return up, resolved, nil
 			}
@@ -114,9 +121,6 @@ func ResolveCompactionSource(c *gin.Context, cfg *config.ConfigManager, sch *sch
 	}
 	if explicit {
 		return ResolveRequestedUpstream(cfg, kind, index)
-	}
-	if scheduler.PoolConstraintFrom(c.Request.Context()).PoolID != "" {
-		return sch.IntentSingleChannel(c.Request.Context(), kind)
 	}
 	return cfg.GetCurrentUpstreamWithIndexForModelForKind(string(kind), model)
 }
@@ -157,15 +161,6 @@ func runIndependentCompactionRequest(c *gin.Context, env *config.EnvConfig, cfg 
 		return
 	}
 	c.Set(upstreamreq.ContextKeyConversationUserID, conversationID)
-	if service := intent.FromContext(c.Request.Context()); service != nil && cfg.GetIntentRouting(string(spec.Kind)).Enabled {
-		ctx, release, err := service.BeginProtocolControl(c.Request.Context(), string(spec.Kind), conversationID, RequestLogID(c), body)
-		if err != nil {
-			intentRouteError(c, err)
-			return
-		}
-		defer release()
-		c.Request = c.Request.WithContext(ctx)
-	}
 	selection, err := sch.SelectMappedChannel(spec.Kind, owner.ID)
 	if err != nil {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": err.Error(), "code": "COMPACTION_SOURCE_UNAVAILABLE"})
@@ -197,26 +192,19 @@ func (a UpstreamAttempt) prepareCompactionAttempt() (UpstreamAttempt, error) {
 	if a.Upstream.ServiceType != native[a.Kind] || a.Upstream.StripThoughtSignature || a.Upstream.InjectDummyThoughtSignature {
 		return a, fmt.Errorf("原生压缩及其历史必须保持原生协议和签名")
 	}
-	models, channels := config.ResolveUpstreamModelTargets(a.RequestedModel, a.Upstream)
-	if len(channels) > 0 && channels[0] != "" {
-		return a, fmt.Errorf("原生压缩不能使用跨渠道模型映射")
-	}
-	model := config.ResolveUpstreamModel(a.RequestedModel, a.Upstream)
-	if len(models) > 0 {
-		model = models[0]
-	}
+	var model string
 	if value, exists := a.Context.Get(compactionSourceTargetKey); exists {
 		source := value.(compactionSourceTarget)
 		if source.channelID != a.Upstream.ID {
 			return a, fmt.Errorf("压缩渠道与主会话实际模型来源不一致")
 		}
 		model = source.model
-	}
-	if turn := intent.TurnFrom(a.Context.Request.Context()); turn != nil {
-		// 意图会话保存的是已交付目标；优先于仅记录最近尝试的会话观测。
-		if previous := turn.PinnedModel(a.Upstream.ID); previous != "" {
-			model = previous
+	} else {
+		_, channels := config.ResolveUpstreamModelTargets(a.RequestedModel, a.Upstream)
+		if len(channels) > 0 && channels[0] != "" {
+			return a, fmt.Errorf("原生压缩不能使用跨渠道模型映射")
 		}
+		model = config.ResolveUpstreamModel(a.RequestedModel, a.Upstream)
 	}
 	a.Upstream = a.Upstream.Clone()
 	a.Upstream.DefaultModel, a.Upstream.ModelMapping, a.Upstream.ModelMappingChannels = model, nil, nil

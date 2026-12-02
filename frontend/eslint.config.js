@@ -7,7 +7,7 @@ import prettierConfig from 'eslint-config-prettier'
 
 const featureModules = [
   'channels', 'clients', 'settings', 'observability', 'usage-journal',
-  'extensions/datasets', 'extensions/mcp', 'extensions/skills', 'extensions/plugins'
+  'extensions/mcp', 'extensions/skills', 'extensions/plugins'
 ]
 
 // 业务模块之间的静态导入使用公开出口；测试可直接访问被测实现。
@@ -17,9 +17,7 @@ const featureImportRules = featureModules.map(feature => ({
   rules: {
     'no-restricted-imports': ['error', {
       patterns: featureModules.filter(other => other !== feature).map(other => ({
-        regex: other === 'extensions/datasets'
-          ? '^@/features/extensions/datasets/(?!ui$|config$)'
-          : `^@/features/${other}/`,
+        regex: `^@/features/${other}/`,
         message: '跨业务模块请使用该模块的公开出口，不直接引用内部文件。'
       }))
     }]

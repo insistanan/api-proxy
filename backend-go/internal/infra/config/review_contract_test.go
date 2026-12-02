@@ -2,8 +2,6 @@ package config
 
 import (
 	"encoding/json"
-	"errors"
-	"os"
 	"testing"
 	"time"
 
@@ -70,43 +68,4 @@ func TestAnonymousCredentialRemainsRetryableAcrossRequests(t *testing.T) {
 	require.Empty(t, key)
 	_, err = cm.GetNextAPIKey(&upstream, map[string]bool{"": true}, "test")
 	require.Error(t, err, "本次请求已失败的匿名凭据也必须排除")
-}
-
-func TestLifecycle_ResourceReferenceDoesNotBlockOtherChannels(t *testing.T) {
-	cm := newTransactionTestManager(t, "embeddings")
-	now := time.Date(2026, 11, 26, 12, 0, 0, 0, time.UTC)
-	expired := now.Add(-time.Minute)
-	for i := range cm.config.EmbeddingsUpstream {
-		cm.config.EmbeddingsUpstream[i].Temporary = true
-		cm.config.EmbeddingsUpstream[i].TemporaryUntil = &expired
-	}
-	require.NoError(t, cm.SaveConfig())
-	blocked := errors.New("向量渠道未启用")
-	cm.SetResourceValidator(func(previous, candidate Config) error {
-		if candidate.EmbeddingsUpstream[0].Status != ChannelStatusActive {
-			return blocked
-		}
-		return nil
-	})
-	err := cm.runChannelLifecycle(now, false)
-	require.ErrorIs(t, err, blocked)
-	require.ErrorContains(t, err, "embeddings/first")
-	result := cm.GetConfig()
-	require.Equal(t, ChannelStatusActive, result.EmbeddingsUpstream[0].Status)
-	require.True(t, result.EmbeddingsUpstream[0].Temporary)
-	require.Equal(t, ChannelStatusDeprecated, result.EmbeddingsUpstream[1].Status)
-	require.False(t, result.EmbeddingsUpstream[1].Temporary)
-	data, err := os.ReadFile(cm.configFile)
-	require.NoError(t, err)
-	var persisted Config
-	require.NoError(t, json.Unmarshal(data, &persisted))
-	require.Len(t, persisted.EmbeddingsUpstream, len(result.EmbeddingsUpstream))
-	for i, expected := range result.EmbeddingsUpstream {
-		actual := persisted.EmbeddingsUpstream[i]
-		require.Equal(t, expected.ID, actual.ID)
-		require.Equal(t, expected.Status, actual.Status)
-		require.Equal(t, expected.Temporary, actual.Temporary)
-		require.Equal(t, expected.TemporaryUntil, actual.TemporaryUntil)
-		require.Equal(t, expected.DeprecatedAt, actual.DeprecatedAt)
-	}
 }

@@ -13,7 +13,6 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"insistanan/api-proxy/internal/dialogue/routing/semantic"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/safety/sensitive"
 )
@@ -28,7 +27,6 @@ type contentSafetyPostResponseHook struct {
 	cfgManager *config.ConfigManager
 	recorder   BlockedLogRecorder
 	gate       *CmdGate
-	semantic   *semantic.Service
 	mu         sync.Mutex
 	snapshot   atomic.Pointer[dangerousCmdSnapshot]
 }
@@ -50,20 +48,6 @@ func (h *contentSafetyPostResponseHook) Run(ctx context.Context, metadata HookCo
 	if snapshot.detector == nil || len(result.ResponseBody) == 0 {
 		return result, nil
 	}
-	reviewed := make(map[string]struct{})
-	reviewMatches := func(matches []sensitive.CommandMatch) *ContentSafetyError {
-		for _, match := range matches {
-			key := sensitive.CommandIdentity(match)
-			if _, ok := reviewed[key]; ok {
-				continue
-			}
-			if safetyErr := h.reviewDangerousMatch(ctx, metadata, match); safetyErr != nil {
-				return safetyErr
-			}
-			reviewed[key] = struct{}{}
-		}
-		return nil
-	}
 	if value, ok := decodeJSONValue(result.ResponseBody); ok {
 		if snapshot.settings.DangerousCmd.Enabled {
 			// 危险命令只检查执行工具，并审核还原后的参数；凭据检查仍使用上游原值，
@@ -72,25 +56,16 @@ func (h *contentSafetyPostResponseHook) Run(ctx context.Context, metadata HookCo
 			if err != nil {
 				return result, err
 			}
-			if safetyErr := reviewMatches(matches); safetyErr != nil {
-				return result, safetyErr
-			}
-			if policy := snapshot.settings.DangerousCmd.Semantic; policy != nil && policy.Enabled {
-				commands, err := collectResponseToolCommands(value, metadata.redactionVault, sensitive.ExtractToolCommands)
-				if err != nil {
-					return result, err
+			reviewed := make(map[string]struct{}, len(matches))
+			for _, match := range matches {
+				key := sensitive.CommandIdentity(match)
+				if _, ok := reviewed[key]; ok {
+					continue
 				}
-				pending := commands[:0]
-				for _, command := range commands {
-					if _, done := reviewed[sensitive.CommandIdentity(command)]; !done {
-						pending = append(pending, command)
-					}
+				if safetyErr := h.reviewDangerousMatch(ctx, metadata, match); safetyErr != nil {
+					return result, safetyErr
 				}
-				if err := reviewSemanticCommands(ctx, h.semantic, h.recorder, snapshot.settings.DangerousCmd, metadata, pending, func(match sensitive.CommandMatch) *ContentSafetyError {
-					return h.reviewDangerousMatch(ctx, metadata, match)
-				}); err != nil {
-					return result, err
-				}
+				reviewed[key] = struct{}{}
 			}
 		}
 		if root, ok := value.(map[string]interface{}); ok {

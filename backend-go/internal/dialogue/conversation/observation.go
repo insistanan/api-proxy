@@ -123,7 +123,7 @@ func (r *Registry) MarkAttempt(recordID string, kind string, channelIndex int, c
 	r.persistLocked(ctx, rec)
 }
 
-func (r *Registry) MarkSuccess(recordID string, kind string, channelIndex int, channelName string) {
+func (r *Registry) MarkSuccess(recordID string, target DeliveryTarget) {
 	if strings.TrimSpace(recordID) == "" {
 		return
 	}
@@ -135,17 +135,20 @@ func (r *Registry) MarkSuccess(recordID string, kind string, channelIndex int, c
 	defer r.mu.Unlock()
 
 	rec := r.records[recordID]
-	if rec == nil || r.stopped {
+	// 并行交付可以逆序完成日志与许可收尾；旧结果不能覆盖较新的交付来源。
+	if rec == nil || r.stopped || target.DeliveredAt.Before(rec.LastDelivered.DeliveredAt) {
 		return
 	}
-	rec.APIKind = firstNonEmpty(kind, rec.APIKind)
+	rec.APIKind = firstNonEmpty(target.Kind, rec.APIKind)
 	rec.LastSeenAt = now
 	rec.LastCompletedAt = now
 	rec.LastError = ""
+	rec.LastDelivered = target
+	rec.LastResolvedModel = target.Model
 	rec.LastResolved = &ChannelRef{
-		Kind:         kind,
-		ChannelIndex: channelIndex,
-		ChannelName:  channelName,
+		Kind:         target.Kind,
+		ChannelIndex: target.ChannelIndex,
+		ChannelName:  target.ChannelName,
 		UpdatedAt:    now,
 	}
 	r.persistLocked(ctx, rec)

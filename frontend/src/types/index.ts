@@ -4,7 +4,6 @@
 export * from '@/types/channel'
 export * from '@/types/client-config'
 export * from '@/types/conversation'
-export * from '@/types/datasets'
 export * from '@/types/logs'
 export * from '@/types/metrics'
 export * from '@/types/model-availability'

@@ -96,8 +96,9 @@
 
         <section v-else aria-labelledby="content-safety-settings-title">
           <div class="section-heading">
-            <div>
+            <div class="flex flex-wrap items-center gap-2">
               <h2 id="content-safety-settings-title" class="text-lg font-bold">内容安全</h2>
+              <UiBadge color="warning" variant="tonal">实验性功能</UiBadge>
             </div>
             <UiButton variant="text" prepend-icon="mdi-format-list-bulleted" to="/blocked-logs">拦截记录</UiButton>
           </div>
@@ -286,7 +287,6 @@
                         class="ai-gate-wait"
                       />
                     </div>
-                    <SemanticSafetySettings v-if="contentSafety.dangerousCmd.semantic" v-model="contentSafety.dangerousCmd.semantic" :dangerous-enabled="contentSafety.dangerousCmd.enabled" :gate-enabled="contentSafety.dangerousCmd.aiGate.enabled" />
                     <div v-if="contentSafety.dangerousCmd.aiGate.enabled" class="text-sm text-muted-foreground mt-2">
                       {{ gateProtocolHint }}
                     </div>
@@ -461,6 +461,7 @@ import UiToggleGroup from '@/shared/ui/button/ToggleGroup.vue'
 import UiCheckbox from '@/shared/ui/check/Checkbox.vue'
 import UiSwitch from '@/shared/ui/check/Switch.vue'
 import UiAlert from '@/shared/ui/feedback/Alert.vue'
+import UiBadge from '@/shared/ui/feedback/Badge.vue'
 import UiInput from '@/shared/ui/field/Input.vue'
 import UiForm from '@/shared/ui/form/Form.vue'
 import UiIcon from '@/shared/ui/icon/Icon.vue'
@@ -491,7 +492,6 @@ import { useModelSuggestions } from '@/features/settings/composables/useModelSug
 import ExtensionsSettingsSection from '@/features/settings/components/ExtensionsSettingsSection.vue'
 import { useExtensionsSettings } from '@/features/settings/composables/useExtensionsSettings'
 import { defaultContentSafety, normalizeContentSafety, validateContentSafetyForSave } from '@/features/settings/utils/contentSafetyForm'
-import SemanticSafetySettings from '@/features/settings/components/SemanticSafetySettings.vue'
 import ThemePanel from '@/shared/theme/components/ThemePanel.vue'
 import type { SettingsSection, SettingsNotice as Notice } from '@/features/settings/composables/types'
 import { reportSettingsSaveError, requireSavedSection } from '@/features/settings/composables/reportSettingsSaveError'
@@ -640,7 +640,6 @@ watch(
   enabled => {
     if (!enabled) {
       contentSafety.value.dangerousCmd.aiGate.enabled = false
-      if (contentSafety.value.dangerousCmd.semantic) contentSafety.value.dangerousCmd.semantic.enabled = false
     }
   }
 )

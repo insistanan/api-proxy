@@ -103,6 +103,12 @@ func newSQLiteStore(db *sql.DB) (*SQLiteStore, error) {
 	return store, nil
 }
 
+// 渠道观测的旧 JSON 字段仍在原位，已有查询和旧版本都能继续读取。
+type storedResolution struct {
+	ChannelRef
+	Delivered *DeliveryTarget `json:"delivered"`
+}
+
 func (s *SQLiteStore) Upsert(ctx context.Context, rec *Record) error {
 	prompts, err := json.Marshal(rec.Prompts)
 	if err != nil {
@@ -116,7 +122,11 @@ func (s *SQLiteStore) Upsert(ctx context.Context, rec *Record) error {
 	if err != nil {
 		return err
 	}
-	resolved, err := marshalOptional(rec.LastResolved)
+	var resolution *storedResolution
+	if rec.LastResolved != nil {
+		resolution = &storedResolution{ChannelRef: *rec.LastResolved, Delivered: &rec.LastDelivered}
+	}
+	resolved, err := marshalOptional(resolution)
 	if err != nil {
 		return err
 	}
@@ -247,12 +257,15 @@ func scanRecord(row scanner) (*Record, error) {
 		}
 	}
 	if optionalJSONPresent(resolved) {
-		var lastResolved ChannelRef
+		var lastResolved storedResolution
 		if err = json.Unmarshal([]byte(resolved), &lastResolved); err != nil {
 			return nil, err
 		}
 		if strings.TrimSpace(lastResolved.Kind) != "" {
-			rec.LastResolved = &lastResolved
+			rec.LastResolved = &lastResolved.ChannelRef
+			if lastResolved.Delivered != nil {
+				rec.LastDelivered = *lastResolved.Delivered
+			}
 		}
 	}
 	rec.Stream = stream != 0

@@ -8,6 +8,20 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestStoredConfig_RetiredFieldsUseExistingNameMatching(t *testing.T) {
+	var cfg Config
+	raw := []byte(`{"IntentRouting":null,"SETTINGS":{"contentSafety":{"enabled":true,"DangerousCmd":{"enabled":true,"Semantic":{"enabled":true},"aiGate":{"model":"audit"}}}}}`)
+	migrate, err := decodeStoredConfig(raw, &cfg)
+	require.NoError(t, err)
+	require.True(t, migrate)
+	require.True(t, cfg.Settings.ContentSafety.Enabled)
+	require.True(t, cfg.Settings.ContentSafety.DangerousCmd.Enabled)
+	require.Equal(t, "audit", cfg.Settings.ContentSafety.DangerousCmd.AIGate.Model)
+
+	_, err = decodeStoredConfig([]byte(`{"settings":{"contentSafety":{"dangerousCmd":{"semantic":{},"typo":true}}}}`), &cfg)
+	require.ErrorContains(t, err, `unknown field "typo"`)
+}
+
 func TestConfigValidation_LoadAndSaveRejectSameInvalidSnapshot(t *testing.T) {
 	cases := []struct {
 		name   string

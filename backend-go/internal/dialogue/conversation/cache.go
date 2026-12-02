@@ -153,6 +153,7 @@ func (r *Registry) loadRecordLocked(ctx context.Context, id string) (*Record, er
 func recordCacheBytes(rec *Record) int {
 	n := 1024 + len(rec.ID) + len(rec.identityKey) + len(rec.Name) + len(rec.FirstPrompt) + len(rec.LastError)
 	n += len(rec.APIKind) + len(rec.LastModel) + len(rec.LastResolvedModel) + len(rec.ClientFamily) + len(rec.IdentitySource) + len(rec.ParentConversationID)
+	n += len(rec.LastDelivered.Kind) + len(rec.LastDelivered.ChannelID) + len(rec.LastDelivered.ChannelName) + len(rec.LastDelivered.Model)
 	n += len(rec.lineage.ClientFamily) + len(rec.lineage.IdentitySource) + len(rec.lineage.ScopeHash) + len(rec.lineage.LaneHash) + len(rec.lineage.FrontierHash) + len(rec.lineage.ParentConversationID)
 	if rec.RouteOverride != nil {
 		n += len(rec.RouteOverride.Kind) + len(rec.RouteOverride.ChannelName)

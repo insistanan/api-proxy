@@ -50,7 +50,7 @@ func (s *ChannelScheduler) SelectChannel(
 	registry := s.conversationRegistry
 	s.mu.RUnlock()
 
-	poolRoute, err := s.poolRouteForRequest(ctx, kind, requestedModel)
+	poolRoute, err := config.SelectChannelPoolRoute(s.getChannelPools(kind), requestedModel)
 	if err != nil {
 		return nil, fmt.Errorf("选择 %s 分组失败: %w", kind, err)
 	}
@@ -62,24 +62,12 @@ func (s *ChannelScheduler) SelectChannel(
 		poolIDs = append(poolIDs, pool.ID)
 	}
 	channelsByPool := s.getActiveChannelsByPool(kind, poolIDs)
-	if route := PoolConstraintFrom(ctx); route.ChannelID != "" {
-		for id, channels := range channelsByPool {
-			filtered := make([]ChannelInfo, 0, len(channels))
-			for _, ch := range channels {
-				up := ch.upstream
-				if up != nil && up.ID == route.ChannelID {
-					filtered = append(filtered, ch)
-				}
-			}
-			channelsByPool[id] = filtered
-		}
-	}
 	var routedChannels []ChannelInfo
 	for _, pool := range poolRoute {
 		routedChannels = append(routedChannels, channelsByPool[pool.ID]...)
 	}
 
-	if selected, hasOverride, err := s.selectConversationRouteOverride(ctx, conversationID, kind, routedChannels, failedChannels, registry); err != nil {
+	if selected, hasOverride, err := s.selectConversationRouteOverride(ctx, conversationID, kind, func() []ChannelInfo { return routedChannels }, failedChannels, registry); err != nil {
 		return nil, err
 	} else if hasOverride {
 		result, err := s.reserveAndReturn(selected, kind)
@@ -99,7 +87,7 @@ func (s *ChannelScheduler) SelectChannel(
 	}
 	manager := s.getMetricsManager(kind)
 	for poolIndex, pool := range poolRoute {
-		channels := s.preferIntentChannel(ctx, channelsByPool[pool.ID])
+		channels := channelsByPool[pool.ID]
 		for range len(channels) {
 			if ctx != nil && ctx.Err() != nil {
 				return nil, ctx.Err()
@@ -128,11 +116,23 @@ func (s *ChannelScheduler) SelectChannel(
 	return nil, fmt.Errorf("所有渠道都不可用")
 }
 
+// FixedChannelForRequest 在普通调度前解析人工固定的渠道，未绑定时不复制渠道配置。
+// 实际准入由单渠道请求路径负责，固定目标不可用时不切换到其他渠道。
+func (s *ChannelScheduler) FixedChannelForRequest(ctx context.Context, conversationID string, kind ChannelKind) (*SelectionResult, error) {
+	if s == nil {
+		return nil, nil
+	}
+	selected, _, err := s.selectConversationRouteOverride(ctx, conversationID, kind, func() []ChannelInfo {
+		return s.getActiveChannels(kind)
+	}, nil, s.GetConversationRegistry())
+	return selected, err
+}
+
 func (s *ChannelScheduler) selectConversationRouteOverride(
 	ctx context.Context,
 	conversationID string,
 	kind ChannelKind,
-	routedChannels []ChannelInfo,
+	candidates func() []ChannelInfo,
 	failedChannels map[int]bool,
 	registry *conversation.Registry,
 ) (*SelectionResult, bool, error) {
@@ -149,10 +149,10 @@ func (s *ChannelScheduler) selectConversationRouteOverride(
 	if override.Kind != string(kind) {
 		return nil, true, fmt.Errorf("该对话已固定到 %s 渠道池，当前请求为 %s", override.Kind, kind)
 	}
-	for _, ch := range routedChannels {
-		if override.ChannelID == "" {
-			return nil, true, fmt.Errorf("固定渠道缺少稳定身份，请重新选择")
-		}
+	if override.ChannelID == "" {
+		return nil, true, fmt.Errorf("固定渠道缺少稳定身份，请重新选择")
+	}
+	for _, ch := range candidates() {
 		if ch.upstream == nil || ch.upstream.ID != override.ChannelID {
 			continue
 		}

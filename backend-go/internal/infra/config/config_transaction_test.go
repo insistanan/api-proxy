@@ -61,6 +61,9 @@ func TestExportConfigRoundTripPreservesSavedSettings(t *testing.T) {
 	var source map[string]any
 	require.NoError(t, json.Unmarshal(original, &source))
 	channel := source["upstream"].([]any)[0].(map[string]any)
+	source["intentRouting"] = map[string]any{"messages": map[string]any{"enabled": true}}
+	dangerous := source["settings"].(map[string]any)["contentSafety"].(map[string]any)["dangerousCmd"].(map[string]any)
+	dangerous["semantic"] = map[string]any{"enabled": true}
 	channel["compaction"] = map[string]any{"obsolete": true}
 	channel["excludeFromConversation"] = true
 	channel["visionCapable"] = false
@@ -75,6 +78,8 @@ func TestExportConfigRoundTripPreservesSavedSettings(t *testing.T) {
 	require.NoError(t, err)
 	source = nil
 	require.NoError(t, json.Unmarshal(before, &source))
+	require.NotContains(t, source, "intentRouting")
+	require.NotContains(t, source["settings"].(map[string]any)["contentSafety"].(map[string]any)["dangerousCmd"], "semantic")
 	channel = source["upstream"].([]any)[0].(map[string]any)
 	require.Contains(t, channel, "compaction")
 	delete(channel, "compaction")
@@ -273,7 +278,6 @@ func TestConfigSnapshotsAreIsolatedFromCallers(t *testing.T) {
 		cm := newTransactionTestManager(t, "messages")
 		cm.config.Settings.ContentSafety.Allowlist.Entries = []string{"original"}
 		cm.config.Settings.ContentSafety.CustomRules.Rules = []CustomRuleItem{{Name: "original"}}
-		cm.config.Settings.ContentSafety.DangerousCmd.Semantic = &SemanticSafetyConfig{DatasetIDs: []string{"original"}}
 		cm.config.Settings.Prompts.Entries = []PromptEntry{{Version: "original"}}
 		before := cm.GetConfig()
 		snapshot := cm.GetConfig()
@@ -284,7 +288,6 @@ func TestConfigSnapshotsAreIsolatedFromCallers(t *testing.T) {
 		safety := cm.GetContentSafetyConfig()
 		safety.Allowlist.Entries[0] = "changed"
 		safety.CustomRules.Rules[0].Name = "changed"
-		safety.DangerousCmd.Semantic.DatasetIDs[0] = "changed"
 		if !reflect.DeepEqual(before, cm.GetConfig()) {
 			t.Fatal("修改读取快照污染运行配置")
 		}
@@ -408,12 +411,6 @@ func TestSettingsTransactionsKeepSnapshotOnSaveFailure(t *testing.T) {
 			settings := cm.GetSettings()
 			settings.Network.UpstreamProxyEnabled = true
 			return cm.UpdateSettings(settings)
-		}},
-		{"intent", func(cm *ConfigManager) error {
-			value := DefaultIntentRouting()
-			value.Enabled = true
-			value.Routes = []IntentRoute{{ID: "task", PoolID: "default", Patterns: []string{"task"}}}
-			return cm.UpdateIntentRouting("messages", value)
 		}},
 	}
 	for _, op := range ops {

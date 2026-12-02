@@ -16,7 +16,6 @@ func TestClassifySeparatesUpstreamFailuresFromRequestRejection(t *testing.T) {
 		{"流中断不能按200成功", "response_processing", "unexpected EOF", Failure, 200, false},
 		{"客户端取消", "client_cancelled", "", Ignored, 502, false},
 		{"本地排队", "local_admission", "", Ignored, 503, false},
-		{"本地意图状态保存失败", IntentState, "写入状态失败", Ignored, 500, false},
 		{"模型明确不存在", "upstream_4xx", `{"error":{"code":"model_not_found"}}`, Unsupported, 404, false},
 		{"普通404不推断模型", "upstream_4xx", `{"error":{"message":"route not found"}}`, Ignored, 404, false},
 		{"上下文超限", "upstream", `{"error":{"code":"context_length_exceeded"}}`, Ignored, 400, false},

@@ -27,8 +27,7 @@ export const API_TAB_LABELS: Record<ApiTab, string> = {
 
 /**
  * 对话类入口协议：具备会话语义，支持图片理解与对话缓存等特性。
- * Embeddings / Decisions 为纯透传，不属于此类。与 intent.ts 的 INTENT_PROTOCOLS 语义不同，
- * 不要用后者做 UI 能力判断。
+ * Embeddings / Decisions 为纯透传，不属于此类。
  */
 export const CONVERSATION_PROTOCOLS = ['messages', 'responses', 'gemini', 'chat'] as const
 export type ConversationProtocol = (typeof CONVERSATION_PROTOCOLS)[number]

@@ -309,9 +309,6 @@ func ValidateContentSafetyConfig(settings ContentSafetyConfig) error {
 	if err := validateDangerousCmdAIGate(settings.DangerousCmd); err != nil {
 		return err
 	}
-	if err := validateSemanticSafety(settings.DangerousCmd); err != nil {
-		return err
-	}
 	if err := validateAllowlistConfig(settings.Allowlist); err != nil {
 		return err
 	}
@@ -597,11 +594,6 @@ func cloneContentSafetyConfig(settings ContentSafetyConfig) ContentSafetyConfig 
 	settings.SensitiveInfo.EnabledRules = slices.Clone(settings.SensitiveInfo.EnabledRules)
 	settings.Credential.EnabledRules = slices.Clone(settings.Credential.EnabledRules)
 	settings.DangerousCmd.EnabledRules = slices.Clone(settings.DangerousCmd.EnabledRules)
-	if settings.DangerousCmd.Semantic != nil {
-		semantic := *settings.DangerousCmd.Semantic
-		semantic.DatasetIDs = slices.Clone(semantic.DatasetIDs)
-		settings.DangerousCmd.Semantic = &semantic
-	}
 	settings.Whitelist.ToolNames = slices.Clone(settings.Whitelist.ToolNames)
 	settings.Allowlist.Entries = slices.Clone(settings.Allowlist.Entries)
 	settings.CustomRules.Rules = slices.Clone(settings.CustomRules.Rules)

@@ -31,7 +31,7 @@ func TestContentSafetyGroupsDisabled_MaskModeDoesNotInspectOrBuffer(t *testing.T
 	recorder := &gateTestRecorder{}
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())
 	c.Request = httptest.NewRequest("POST", "/v1/responses", nil)
-	AttachHookPipeline(c, NewContentSafetyPipelineWithSemantic(manager, recorder, nil, nil, store), HookContext{
+	AttachHookPipeline(c, NewContentSafetyPipelineWithMappingStore(manager, recorder, nil, store), HookContext{
 		APIType: "responses", Stream: true, RedactionScope: "disabled-session",
 	})
 	t.Cleanup(func() { ClearAttachedSensitiveData(c) })

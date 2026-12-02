@@ -5,7 +5,7 @@ api-proxy (claude-proxy before v3.3.0) is a self-hosted LLM API gateway. The API
 [中文](README.md) · [Current version](VERSION) · The detailed docs under `docs/` are in Chinese.
 
 - **Connect to models**: convert chat and image requests where both sides support it. The gateway reports unsupported content and passes Embeddings and Decisions through unchanged.
-- **Manage channels**: route by group, with failover, circuit breakers, intent routing, and session affinity.
+- **Manage channels**: route by group, with failover, circuit breakers, and session affinity.
 - **Protect content**: off by default. Enable blocking or reversible redaction, and optionally use AI and human review for dangerous commands.
 - **See usage**: view runtime, request, and interception logs from SQLite in the admin UI, or query request records with `api-proxy logs`. Model fingerprinting is for reference only. Enable the usage journal for a yearly heatmap, daily receipts, and a forest.
 - **Set up clients**: configure Claude Code, Codex (the GPT page), OpenCode, pi-agent, and DSH, including client version overrides. Check for updates to Skills, distribute, back up, or translate them, and discover each client's MCP configuration in read-only mode.
@@ -78,6 +78,7 @@ Configuration and databases go in `.config/` under the working directory by defa
 
 | Document | When to read it |
 |---|---|
+| [Project introduction](docs/项目介绍.md) | Explore current features and intended users, or share the project with the community |
 | [Development guide](docs/开发说明.md) | Local development, troubleshooting, building a container image, or releasing |
 | [Architecture](docs/架构说明.md) | How requests travel, how channels are picked, how failures are handled, and where data lives |
 | [Rules and invariants](docs/规范与不变量.md) | Rules to follow when changing code |
@@ -86,6 +87,12 @@ Configuration and databases go in `.config/` under the working directory by defa
 | [Frontend design and themes](docs/前端设计系统与主题.md) | Changing appearance, or maintaining components and themes |
 | [AGENTS.md](AGENTS.md) | Repository map and project rules |
 | [CHANGELOG.md](CHANGELOG.md) | Version history |
+
+## Acknowledgements
+
+Thanks to all contributors and users who help develop the project, report issues, and share their experiences.
+
+- Community discussion: [LINUX DO](https://linux.do/)
 
 ## License
 

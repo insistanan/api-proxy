@@ -26,9 +26,6 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: .node-version
       - uses: actions/download-artifact@v4
         with:
           pattern: release-*
@@ -41,15 +38,12 @@ jobs:
           for platform in windows-amd64.exe windows-arm64.exe linux-amd64 linux-arm64 darwin-amd64 darwin-arm64; do
             test -s "release-assets/api-proxy-$platform"
           done
-      - name: 准备固定名称的模型与运行时附件
-        run: node scripts/prepare-embedding-assets.mjs release-assets
-      - name: 复制清单并生成校验文件
+      - name: 生成发布产物校验文件
         shell: bash
         run: |
           set -euo pipefail
-          cp deploy/embedding-presets.json deploy/embedding-presets.schema.json release-assets/
           cd release-assets
-          sha256sum api-proxy-* embedding-* > SHA256SUMS
+          sha256sum api-proxy-* > SHA256SUMS
       - name: 确认仅更新发布草稿
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"insistanan/api-proxy/internal/dialogue/routing/intent"
+	"insistanan/api-proxy/internal/dialogue/conversation"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"insistanan/api-proxy/internal/orchestration/availability"
@@ -150,29 +150,8 @@ func (step candidateAttempt) deliverResponse(resp *http.Response) (UpstreamAttem
 	failoverState := step.failover
 	retryState := step.retries
 
-	turn := intent.TurnFrom(c.Request.Context())
-	if turn != nil {
-		if err := turn.CommitTarget(upstreamCopy, apiKey, config.ResolveUpstreamModel(a.RequestedModel, upstreamCopy)); err != nil {
-			_ = resp.Body.Close()
-			lifecycle.finalizeNeutral()
-			intentRouteError(c, err)
-			return newUpstreamAttemptResult(true, "", 0, nil, nil, err).withHealth(channelHealthNeutral), false
-		}
-	}
 	usage, err := a.HandleSuccess(c, resp, upstreamCopy, apiKey)
-	if turn != nil {
-		if err != nil && !c.Writer.Written() {
-			if saveErr := turn.AbortUndelivered(); saveErr != nil {
-				_ = resp.Body.Close()
-				lifecycle.finalizeNeutral()
-				intentRouteError(c, saveErr)
-				finishAttempt(c, logCtx, upstream, apiType, requestLogID, currentBaseURL, apiKey, "failed", http.StatusInternalServerError, false, attemptStart, availability.IntentState, saveErr.Error(), false, isStream, usage)
-				return newUpstreamAttemptResult(true, "", 0, nil, usage, saveErr).withHealth(channelHealthNeutral), false
-			}
-		} else if saveErr := turn.Complete(err == nil); saveErr != nil {
-			log.Printf("[Intent-Record] requestId=%s 记录交付结果失败: %v", requestLogID, saveErr)
-		}
-	}
+	deliveredAt := time.Now()
 	if streamFailure, ok := providers.IsUpstreamStreamFailed(err); ok {
 		if observation := currentAvailabilityObservation(c); observation != nil {
 			observation.evidence = streamFailure.Payload
@@ -296,6 +275,14 @@ func (step candidateAttempt) deliverResponse(resp *http.Response) (UpstreamAttem
 	// 记录会话 BaseURL 粘滞，后续请求优先同 URL 以利 prompt cache
 	if channelScheduler != nil && logCtx.ConversationID != "" {
 		channelScheduler.SetPreferredBaseURL(logCtx.ConversationID, currentBaseURL)
+		// 这里仍持有实际交付候选，外层可能只知道映射前的渠道。
+		if registry := channelScheduler.GetConversationRegistry(); registry != nil {
+			registry.MarkSuccess(logCtx.ConversationID, conversation.DeliveryTarget{
+				Kind: string(a.Kind), ChannelID: upstreamCopy.ID, ChannelIndex: logCtx.ChannelIndex,
+				ChannelName: upstreamCopy.Name, Model: config.ResolveUpstreamModel(a.RequestedModel, upstreamCopy),
+				DeliveredAt: deliveredAt,
+			})
+		}
 	}
 	return newUpstreamAttemptResult(true, apiKey, originalIdx, nil, usage, nil).withHealth(channelHealthSuccess), false
 }

@@ -4,10 +4,8 @@ import { useAuthStore } from '@/shared/stores/auth'
 import { useToast } from '@/shared/composables/useToast'
 import { useChannelStore } from '@/features/channels/stores/channel'
 import { useDialogStore } from '@/features/channels/stores/dialog'
-import { useIntentStore } from '@/features/channels/stores/intent'
 import { useModelAvailabilityStore } from '@/features/channels/stores/modelAvailability'
 import { useLogsStore } from '@/features/observability/stores/logs'
-import { useDatasetsStore } from '@/features/extensions/datasets/stores/datasets'
 import { useUsageJournal } from '@/features/usage-journal/store'
 import { useForest } from '@/features/usage-journal/forest/store'
 import { ApiError, channelApiByType } from '@/api'
@@ -18,10 +16,8 @@ export function useAuthFlow(notify: (message: string, type: 'success' | 'error' 
   const authStore = useAuthStore()
   const channelStore = useChannelStore()
   const dialogStore = useDialogStore()
-  const intentStore = useIntentStore()
   const availability = useModelAvailabilityStore()
   const logs = useLogsStore()
-  const datasets = useDatasetsStore()
   const journal = useUsageJournal()
   const forest = useForest()
   const { clearToasts } = useToast()
@@ -35,10 +31,8 @@ export function useAuthFlow(notify: (message: string, type: 'success' | 'error' 
     clearToasts()
     channelStore.clearChannels()
     dialogStore.resetDialogState()
-    intentStore.reset()
     availability.reset()
     logs.reset()
-    datasets.reset()
     journal.reset()
     forest.reset()
   }, { flush: 'sync' })

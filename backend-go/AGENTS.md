@@ -21,7 +21,7 @@
 | `orchestration/` | scheduler、circuit、upstreamcontrol、availability、cachekeepalive（会话缓存保活）、proxy、ratelimit、urlhealth |
 | `protocol/` | converters、providers、contract、schema、codec、items、tokenusage、visionmedia、types |
 | `safety/` | sensitive、llmgate、pipeline、bodyfilter、mediasanitizer、visionlayer |
-| `dialogue/` | session、conversation、prompt、routing（intent / semantic） |
+| `dialogue/` | session、conversation、prompt |
 | `storage/` | logger、logbody、metrics、sqlitedb、atomicfile、usageledger |
 | `infra/` | config、httpclient、upstreamreq、middleware、cli、utils |
 
@@ -32,7 +32,7 @@
 | `api/messages`、`api/responses`、`api/chat`、`api/gemini`、`api/images` | 五类编排协议入口 |
 | `api/embeddings`、`api/decisions` | 原样透传 |
 | `api/admin/` | 管理 API 的业务域子包 |
-| `api/admin/{conversations,extensions,forest,intent,logs,security,settings,usage}` | 对应业务域的管理接口 |
+| `api/admin/{conversations,extensions,forest,logs,security,settings,usage}` | 对应业务域的管理接口 |
 | `api/channels`、`api/modelapi` | 渠道与模型接口 |
 | `api/system` | 健康检查、前端资源、诊断和管理台代理模型列表 |
 | `api/streams` | 跨协议响应体转发、SSE 交付与生命周期处理 |

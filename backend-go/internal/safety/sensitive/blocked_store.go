@@ -25,7 +25,7 @@ const (
 	// BlockTypeDangerousCmdAllow 危险命令经 AI 闸门放行的审计事件
 	//（语义对齐 BlockTypeWhitelist 的"已放行"条目）。
 	BlockTypeDangerousCmdAllow = "dangerous_cmd_allow"
-	BlockTypeSemanticObserve   = "semantic_observe"
+	BlockTypeSemanticObserve   = "semantic_observe" // 兼容已有的审计记录。
 	// BlockTypeAllowlist 字符串级放行字面量命中的审计事件（整段相等跳过检测）。
 	BlockTypeAllowlist = "allowlist"
 	// BlockTypeCustomRule 自定义规则可逆脱敏的审计事件（占位符已替换）。

@@ -79,11 +79,7 @@ func (cm *ConfigManager) runChannelLifecycle(now time.Time, cleanupDeprecated bo
 				continue
 			}
 			(*set.upstreams)[index] = next
-			err := validateConfig(&candidate)
-			if err == nil && cm.validateResources != nil {
-				err = cm.validateResources(cm.config, candidate)
-			}
-			if err != nil {
+			if err := validateConfig(&candidate); err != nil {
 				(*set.upstreams)[index] = before
 				blocked = append(blocked, fmt.Errorf("保留受引用约束的渠道 %s/%s: %w", set.kind, before.ID, err))
 				continue

@@ -1,5 +1,4 @@
 // 应用设置与内容安全类型。
-import type { SemanticSafetyConfig } from '@/types/datasets'
 import type { ApiTab } from '@/types/channel'
 
 export interface ModelSuggestion {
@@ -161,7 +160,6 @@ export interface ContentSafetySettings {
     enabledRules: CredentialRule[]
   }
   dangerousCmd: {
-    semantic?: SemanticSafetyConfig
     enabled: boolean
     enabledRules: DangerousCommandRule[]
     aiGate: DangerousCmdAIGateSettings

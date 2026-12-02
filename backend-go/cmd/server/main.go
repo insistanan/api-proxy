@@ -13,15 +13,11 @@ import (
 	"time"
 
 	"insistanan/api-proxy/internal/api/system"
-	"insistanan/api-proxy/internal/dialogue/routing/intent"
 	"insistanan/api-proxy/internal/infra/cli"
 	"insistanan/api-proxy/internal/infra/config"
 )
 
 func main() {
-	if handled, code := intent.RunLocalProcessHelper(os.Args[1:]); handled {
-		os.Exit(code)
-	}
 	loadedEnvFiles, err := config.LoadDotEnv()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)

@@ -4,7 +4,60 @@ import (
 	"context"
 	"path/filepath"
 	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
 )
+
+func TestDeliveryTarget_LateFinalizerKeepsLatestDelivery(t *testing.T) {
+	registry := NewRegistry()
+	t.Cleanup(func() { require.NoError(t, registry.Stop()) })
+	rec := mustObserve(t, registry, Observation{APIKind: "messages"})
+	early := DeliveryTarget{Kind: "messages", ChannelID: "first", Model: "A", DeliveredAt: time.Unix(1, 0)}
+	late := DeliveryTarget{Kind: "messages", ChannelID: "second", Model: "B", DeliveredAt: time.Unix(2, 0)}
+	registry.MarkSuccess(rec.ID, late)
+	registry.MarkSuccess(rec.ID, early)
+	got, err := registry.Lookup(context.Background(), rec.ID)
+	require.NoError(t, err)
+	require.NotNil(t, got)
+	require.Equal(t, late, got.LastDelivered)
+}
+
+func TestDeliveryTarget_ReadsLegacyObservation(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		failed bool
+	}{
+		{name: "旧收尾时间不能证明交付来源"},
+		{name: "失败尝试不能作为来源", failed: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "conversations.db")
+			registry, err := NewPersistentRegistry(path)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, registry.Stop()) })
+			rec := mustObserve(t, registry, Observation{APIKind: "messages", Model: "entry"})
+			registry.MarkSuccess(rec.ID, DeliveryTarget{Kind: "messages", ChannelName: "main", Model: "B"})
+			if tc.failed {
+				registry.MarkAttempt(rec.ID, "messages", 0, "main", "entry", "A", false)
+				registry.MarkFailure(rec.ID, "messages", "上游不可用")
+			}
+			registry.MarkComplete(rec.ID, "messages")
+			_, err = registry.store.db.Exec("UPDATE conversations SET last_resolved_json = json_remove(last_resolved_json, '$.delivered') WHERE id = ?", rec.ID)
+			require.NoError(t, err)
+			require.NoError(t, registry.Stop())
+
+			restored, err := NewPersistentRegistry(path)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, restored.Stop()) })
+			got, err := restored.Lookup(context.Background(), rec.ID)
+			require.NoError(t, err)
+			require.NotNil(t, got)
+			require.Empty(t, got.LastDelivered)
+			require.NotNil(t, got.LastResolved)
+		})
+	}
+}
 
 func TestResolveExistingRecordIDDoesNotCreateRecord(t *testing.T) {
 	registry := NewRegistry()

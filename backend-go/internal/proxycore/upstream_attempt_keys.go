@@ -73,7 +73,6 @@ func (a UpstreamAttempt) tryWithAllKeys() UpstreamAttemptResult {
 // newAllKeysRunner 完成预检、准入和探测模式判定。
 // 返回的 ok=false 表示已有最终结果，调用方直接返回。
 func newAllKeysRunner(a UpstreamAttempt) (*allKeysRunner, UpstreamAttemptResult, bool) {
-	a = a.pinIntentCredentials()
 
 	preflight, valid, err := a.prepareAllKeys()
 	if err != nil {
@@ -138,8 +137,8 @@ func (r *allKeysRunner) runURL(urlIdx int, urlResult urlhealth.Candidate) (Upstr
 
 		apiKey, err := r.NextAPIKey(&keySelection, retryState.FailedKeys())
 		if err != nil {
-			// 候选选取耗尽不能覆盖明确的本地容量错误。
-			if !upstreamcontrol.IsLocalError(r.failover.lastError) {
+			// 候选选取耗尽不能覆盖已记录的具体失败原因（本地容量、构建请求等）。
+			if r.failover.lastError == nil {
 				r.failover.lastError = err
 			}
 			break // 当前 BaseURL 没有可用 Key，尝试下一个 BaseURL

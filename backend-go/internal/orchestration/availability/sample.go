@@ -18,7 +18,6 @@ const (
 
 // 由调用方与分类器共用的错误阶段；ModelCapacity 同时标识明确的模型容量原因。
 const (
-	IntentState   = "intent_state"
 	ModelCapacity = "model_capacity"
 )
 
@@ -39,7 +38,7 @@ func Classify(success bool, status int, errorType, message string) (string, stri
 	switch errorType {
 	case "client_cancelled", "cancelled":
 		return Ignored, "client_cancelled"
-	case "local_admission", "build_request", "request_body", "configuration_error", "unsupported_protocol", "vision_layer", "local_response", "content_safety", "content_safety_hook", IntentState:
+	case "local_admission", "build_request", "request_body", "configuration_error", "unsupported_protocol", "vision_layer", "local_response", "content_safety", "content_safety_hook":
 		return Ignored, "local_error"
 	}
 	if success {

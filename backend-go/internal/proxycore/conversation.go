@@ -72,13 +72,6 @@ func ObserveConversationRequest(ctx context.Context,
 	return record.ID, nil
 }
 
-func MarkConversationSuccess(channelScheduler *scheduler.ChannelScheduler, conversationID string, kind scheduler.ChannelKind, channelIndex int, channelName string) {
-	if channelScheduler == nil || conversationID == "" {
-		return
-	}
-	channelScheduler.MarkConversationSuccess(conversationID, kind, channelIndex, channelName)
-}
-
 func MarkConversationComplete(channelScheduler *scheduler.ChannelScheduler, conversationID string, kind scheduler.ChannelKind) {
 	if channelScheduler == nil || conversationID == "" {
 		return

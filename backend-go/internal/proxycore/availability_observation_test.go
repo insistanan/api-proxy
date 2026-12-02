@@ -121,7 +121,7 @@ func TestUnsentAttemptDoesNotCreateAvailabilityEvidence(t *testing.T) {
 	require.Equal(t, availability.Failure, sample.Outcome)
 	sample = availabilitySample(c, false, 200, "client_cancelled", "context canceled")
 	require.Equal(t, availability.Ignored, sample.Outcome)
-	sample = availabilitySample(c, false, 500, availability.IntentState, "保存意图状态失败")
+	sample = availabilitySample(c, false, 500, "local_response", "响应检查失败")
 	require.Equal(t, availability.Ignored, sample.Outcome)
 	require.Equal(t, "local_error", sample.Reason)
 }

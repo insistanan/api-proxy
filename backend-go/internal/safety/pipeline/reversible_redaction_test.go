@@ -103,7 +103,7 @@ func TestPersistentRedaction_ModeChangeUsesRequestSnapshot(t *testing.T) {
 	settings.ContentSafety.SensitiveInfo.EnabledRules = []string{config.SensitiveInfoRulePhone}
 	settings.ContentSafety.SensitiveData.Mode = config.ContentSafetyModeBlock
 	require.NoError(t, manager.UpdateSettings(settings))
-	pipeline := NewContentSafetyPipelineWithSemantic(manager, &gateTestRecorder{}, nil, nil, store)
+	pipeline := NewContentSafetyPipelineWithMappingStore(manager, &gateTestRecorder{}, nil, store)
 	newRequest := func() *gin.Context {
 		c, _ := gin.CreateTestContext(httptest.NewRecorder())
 		c.Request = httptest.NewRequest("POST", "/v1/messages", nil)
@@ -173,7 +173,7 @@ func TestPersistentRedaction_RestoreMissUsesRequestIdentity(t *testing.T) {
 			recorder := &gateTestRecorder{}
 			c, _ := gin.CreateTestContext(httptest.NewRecorder())
 			c.Request = httptest.NewRequest("POST", "/", nil)
-			AttachHookPipeline(c, NewContentSafetyPipelineWithSemantic(manager, recorder, nil, nil, store), HookContext{APIType: protocol, RequestID: "request-1"})
+			AttachHookPipeline(c, NewContentSafetyPipelineWithMappingStore(manager, recorder, nil, store), HookContext{APIType: protocol, RequestID: "request-1"})
 			defer ClearAttachedSensitiveData(c)
 			require.NoError(t, AssignAttachedConversation(context.Background(), c, "conversation-1"))
 			for i := 0; i < 2; i++ {
@@ -192,7 +192,7 @@ func TestPersistentRedaction_RestoreMissUsesRequestIdentity(t *testing.T) {
 		cause := errors.New("审计存储不可用")
 		c, _ := gin.CreateTestContext(httptest.NewRecorder())
 		c.Request = httptest.NewRequest("POST", "/", nil)
-		AttachHookPipeline(c, NewContentSafetyPipelineWithSemantic(manager, restoreMissFailureRecorder{cause}, nil, nil, store), HookContext{APIType: "chat"})
+		AttachHookPipeline(c, NewContentSafetyPipelineWithMappingStore(manager, restoreMissFailureRecorder{cause}, nil, store), HookContext{APIType: "chat"})
 		defer ClearAttachedSensitiveData(c)
 		_, err := RestoreAttachedResponseBody(c, []byte(body))
 		require.ErrorIs(t, err, cause)

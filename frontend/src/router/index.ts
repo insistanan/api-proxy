@@ -2,12 +2,6 @@ import { createRouter, createWebHistory } from 'vue-router'
 
 const routes = [
   {
-    path: '/datasets',
-    name: 'datasets',
-    component: () => import('@/features/extensions/datasets/views/DatasetsView.vue'),
-    meta: { requiresAuth: true }
-  },
-  {
     path: '/',
     redirect: '/channels/messages'  // 默认跳转到 Messages
   },

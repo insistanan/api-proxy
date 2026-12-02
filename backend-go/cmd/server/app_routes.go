@@ -7,7 +7,6 @@ import (
 	apiproxy "insistanan/api-proxy"
 	adminconversations "insistanan/api-proxy/internal/api/admin/conversations"
 	adminforest "insistanan/api-proxy/internal/api/admin/forest"
-	adminintent "insistanan/api-proxy/internal/api/admin/intent"
 	adminlogs "insistanan/api-proxy/internal/api/admin/logs"
 	admingate "insistanan/api-proxy/internal/api/admin/security"
 	adminsettings "insistanan/api-proxy/internal/api/admin/settings"
@@ -23,7 +22,6 @@ import (
 	"insistanan/api-proxy/internal/api/responses"
 	"insistanan/api-proxy/internal/api/system"
 	"insistanan/api-proxy/internal/clients"
-	"insistanan/api-proxy/internal/dialogue/routing/intent"
 	"insistanan/api-proxy/internal/infra/middleware"
 	"insistanan/api-proxy/internal/orchestration/scheduler"
 	"insistanan/api-proxy/internal/protocol/tokenusage"
@@ -38,8 +36,6 @@ func (a *app) setupAdminAPI(apiGroup *gin.RouterGroup) {
 	apiGroup.GET("/diagnostics/heap", system.HeapDiagnostics())
 	adminusage.Register(apiGroup, a.usageLedger)
 	adminforest.Register(apiGroup, a.forest)
-	adminintent.RegisterIntentAPI(apiGroup, a.intentService)
-	adminintent.RegisterDatasetAPI(apiGroup, a.intentService)
 	apiGroup.GET("/free-channels", channels.GetFreeChannels(a.cfgManager))
 	apiGroup.PUT("/free-channels/kilo", channels.UpdateKiloFreeChannel(a.cfgManager))
 	apiGroup.POST("/free-channels/kilo/models/sync", channels.SyncKiloFreeModels(a.cfgManager))
@@ -255,10 +251,6 @@ func (a *app) setupHTTP() *gin.Engine {
 	r.Use(middleware.ReleaseRequestData())
 	r.Use(middleware.FilteredLogger(a.envCfg))
 	r.Use(gin.Recovery())
-	r.Use(func(c *gin.Context) {
-		c.Request = c.Request.WithContext(intent.WithService(c.Request.Context(), a.intentService))
-		c.Next()
-	})
 
 	// 配置 CORS
 	r.Use(middleware.CORSMiddleware(a.envCfg))

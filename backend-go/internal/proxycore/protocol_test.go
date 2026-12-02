@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/require"
 	"insistanan/api-proxy/internal/dialogue/conversation"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/orchestration/scheduler"
@@ -448,6 +449,61 @@ func TestRunProxyRequestPreRouteShortCircuitsDispatch(t *testing.T) {
 	}
 	if buildCalls != 0 || successCalls != 0 {
 		t.Fatalf("PreRoute 短路后不应分派上游请求，build=%d success=%d", buildCalls, successCalls)
+	}
+}
+
+func TestRunProxyRequest_ManualBindingKeepsTheSelectedChannel(t *testing.T) {
+	for _, fuzzy := range []bool{false, true} {
+		t.Run(fmt.Sprintf("fuzzy=%t", fuzzy), func(t *testing.T) {
+			env := newRunProxyTestEnv(t)
+			require.NoError(t, env.cfgManager.SetFuzzyModeForProtocol("messages", fuzzy))
+			registry := conversation.NewRegistry()
+			t.Cleanup(func() { registry.Stop() })
+			env.channelScheduler.SetConversationRegistry(registry)
+			server := newRecordingUpstreamServer(t, nil)
+			addTestUpstream(t, env, "bound", server.URL(), "bound-key")
+			addTestUpstream(t, env, "default", server.URL(), "default-key")
+			defaultChannel, defaultIndex, err := env.cfgManager.GetCurrentUpstreamWithIndexForModelForKind("messages", "test-model")
+			require.NoError(t, err)
+			require.Equal(t, "default", defaultChannel.Name)
+			channels, _, err := env.cfgManager.GetChannelConfig("messages")
+			require.NoError(t, err)
+			boundIndex := slices.IndexFunc(channels, func(up config.UpstreamConfig) bool { return up.Name == "bound" })
+			require.NotEqual(t, -1, boundIndex)
+
+			rec := &specRecorder{}
+			spec := rec.newSpec()
+			base := `{"conversation_id":"manual-binding","messages":[{"role":"user","content":"继续"}],`
+			body := base + `"model":"test-model"}`
+			spec.PreRoute = func(c *gin.Context, _ []byte, _, id string, _ time.Time) bool {
+				_, err := registry.SetRouteOverride(c.Request.Context(), id, "messages", boundIndex, "bound", channels[boundIndex].ID)
+				require.NoError(t, err)
+				c.JSON(http.StatusAccepted, gin.H{"bound": true})
+				return true
+			}
+			require.Equal(t, http.StatusAccepted, performRunProxyRequest(t, env, spec, body, "test-access-key").Code)
+			spec.PreRoute = func(*gin.Context, []byte, string, string, time.Time) bool {
+				t.Fatal("已绑定的后续请求不应进入协议前置路由")
+				return false
+			}
+			require.Equal(t, http.StatusOK, performRunProxyRequest(t, env, spec, body, "test-access-key").Code)
+			for _, purpose := range []string{"", "quick_test"} {
+				explicit := base + fmt.Sprintf(`"model":"test-model","metadata":{"channel_index":%d,"purpose":%q}}`, defaultIndex, purpose)
+				response := performRunProxyRequest(t, env, spec, explicit, "test-access-key")
+				require.Equal(t, http.StatusConflict, response.Code, response.Body.String())
+				require.Contains(t, response.Body.String(), "CONVERSATION_ROUTE_OVERRIDE")
+			}
+			require.NoError(t, env.cfgManager.EnsureFreeChannels())
+			response := performRunProxyRequest(t, env, spec, base+`"model":"free"}`, "test-access-key")
+			require.Equal(t, http.StatusBadRequest, response.Code, response.Body.String())
+			require.Contains(t, response.Body.String(), "FREE_CHANNEL_ROUTE")
+			_, err = env.cfgManager.RemoveChannel("messages", boundIndex, channels[boundIndex].ID)
+			require.NoError(t, err)
+			response = performRunProxyRequest(t, env, spec, body, "test-access-key")
+			require.Equal(t, http.StatusConflict, response.Code, response.Body.String())
+			require.Contains(t, response.Body.String(), "CONVERSATION_ROUTE_OVERRIDE")
+			require.Equal(t, []string{"bound-key"}, server.receivedKeys())
+		})
 	}
 }
 

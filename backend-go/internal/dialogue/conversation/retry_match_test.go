@@ -20,7 +20,7 @@ func observeAndFail(t *testing.T, registry *Registry, obs Observation) *Record {
 func observeAndSucceed(t *testing.T, registry *Registry, obs Observation) *Record {
 	t.Helper()
 	rec := mustObserve(t, registry, obs)
-	registry.MarkSuccess(rec.ID, obs.APIKind, 0, "test-channel")
+	registry.MarkSuccess(rec.ID, DeliveryTarget{Kind: obs.APIKind, ChannelName: "test-channel", Model: obs.Model})
 	registry.MarkComplete(rec.ID, obs.APIKind)
 	return rec
 }

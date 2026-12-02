@@ -57,7 +57,7 @@ func (s *ChannelScheduler) ConsumePromotionCount(channelIndex int, kind ChannelK
 	s.configManager.ConsumePromotionCount(channelIndex, string(kind))
 }
 
-func (s *ChannelScheduler) ValidateFixedChannel(ctx context.Context, conversationID string, kind ChannelKind, channelIndex int) error {
+func (s *ChannelScheduler) ValidateFixedChannel(ctx context.Context, conversationID string, kind ChannelKind, channelID string) error {
 	if conversationID == "" || s == nil {
 		return nil
 	}
@@ -77,27 +77,10 @@ func (s *ChannelScheduler) ValidateFixedChannel(ctx context.Context, conversatio
 	if override.Kind != string(kind) {
 		return fmt.Errorf("该对话已固定到 %s 渠道池，当前请求为 %s", override.Kind, kind)
 	}
-	upstreams, _, err := s.configManager.GetChannelConfig(string(kind))
-	if err != nil {
-		return err
-	}
-	if override.ChannelID == "" || channelIndex < 0 || channelIndex >= len(upstreams) || upstreams[channelIndex].ID != override.ChannelID {
-		return fmt.Errorf("该对话已固定到渠道 [%d]，当前命中的渠道为 [%d]", override.ChannelIndex, channelIndex)
+	if override.ChannelID == "" || channelID != override.ChannelID {
+		return fmt.Errorf("该对话已固定到渠道 [%s]，当前命中的渠道为 [%s]", override.ChannelID, channelID)
 	}
 	return nil
-}
-
-func (s *ChannelScheduler) MarkConversationSuccess(conversationID string, kind ChannelKind, channelIndex int, channelName string) {
-	if conversationID == "" || s == nil {
-		return
-	}
-	s.mu.RLock()
-	registry := s.conversationRegistry
-	s.mu.RUnlock()
-	if registry == nil {
-		return
-	}
-	registry.MarkSuccess(conversationID, string(kind), channelIndex, channelName)
 }
 
 func (s *ChannelScheduler) MarkConversationAttempt(conversationID string, kind ChannelKind, channelIndex int, channelName string, requestedModel string, resolvedModel string, stream bool) {

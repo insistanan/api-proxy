@@ -18,7 +18,6 @@ type CommandMatch struct {
 	Context          string `json:"context"`
 	ToolName         string `json:"toolName,omitempty"`
 	ExecutionContext string `json:"-"`
-	SemanticEvidence string `json:"semanticEvidence,omitempty"`
 	Start            int    `json:"start"`
 	End              int    `json:"end"`
 }
@@ -26,9 +25,6 @@ type CommandMatch struct {
 // CommandIdentity 保留完整命令、工具与参数语义；参数、路径、引号或管道变化均不能复用授权。
 func CommandIdentity(match CommandMatch) string {
 	parts := []string{match.Context, match.ToolName, match.Command, match.ExecutionContext}
-	if match.SemanticEvidence != "" {
-		parts = append(parts, match.SemanticEvidence)
-	}
 	encoded, _ := json.Marshal(parts)
 	return fmt.Sprintf("%x", sha256.Sum256(encoded))
 }
@@ -90,23 +86,6 @@ func (d *CmdDetector) findInToolArguments(toolName string, value any) []CommandM
 		return nil
 	}
 	return collectToolCommands(toolName, value, func(command string) []CommandMatch { return d.findInSegment(command, "tool", 0) })
-}
-
-// ExtractToolCommands 提取完整可执行字段，与正则是否命中无关；无效输入保留显式错误命中。
-func ExtractToolCommands(toolName string, value any, raw bool) []CommandMatch {
-	if !IsExecutionTool(toolName) {
-		return nil
-	}
-	if raw {
-		text, ok := value.(string)
-		if !ok {
-			return []CommandMatch{{Rule: "invalid_tool_arguments", Context: "tool", ToolName: toolName}}
-		}
-		return []CommandMatch{{Context: "tool", ToolName: toolName, Command: text, ExecutionContext: "raw_input:\n" + text}}
-	}
-	return collectToolCommands(toolName, value, func(command string) []CommandMatch {
-		return []CommandMatch{{Command: command, Context: "tool", End: len(command)}}
-	})
 }
 
 func collectToolCommands(toolName string, value any, scan func(string) []CommandMatch) []CommandMatch {

@@ -16,7 +16,6 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"insistanan/api-proxy/internal/dialogue/routing/semantic"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/safety/sensitive"
 )
@@ -444,17 +443,16 @@ func NewContentSafetyPipelineWithRecorder(cfgManager *config.ConfigManager, reco
 	if len(cmdGate) > 0 {
 		gate = cmdGate[0]
 	}
-	return NewContentSafetyPipelineWithSemantic(cfgManager, recorder, gate, nil, nil)
+	return NewContentSafetyPipelineWithMappingStore(cfgManager, recorder, gate, nil)
 }
 
-func NewContentSafetyPipelineWithSemantic(cfgManager *config.ConfigManager, recorder BlockedLogRecorder, cmdGate *CmdGate, datasets *semantic.Service, mappingStore *sensitive.MappingStore) *Pipeline {
+func NewContentSafetyPipelineWithMappingStore(cfgManager *config.ConfigManager, recorder BlockedLogRecorder, cmdGate *CmdGate, mappingStore *sensitive.MappingStore) *Pipeline {
 	pipeline := NewPipeline()
 	pipeline.blockedLogRecorder = recorder
 	pipeline.cmdGate = cmdGate
-	pipeline.semantic = datasets
 	pipeline.mappingStore = mappingStore
 	pipeline.preRequest = &contentSafetyPreRequestHook{cfgManager: cfgManager, recorder: recorder}
-	pipeline.postResponse = &contentSafetyPostResponseHook{cfgManager: cfgManager, recorder: recorder, gate: cmdGate, semantic: datasets}
+	pipeline.postResponse = &contentSafetyPostResponseHook{cfgManager: cfgManager, recorder: recorder, gate: cmdGate}
 	return pipeline
 }
 

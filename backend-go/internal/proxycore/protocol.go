@@ -256,17 +256,7 @@ func RunProxyRequest(
 	if hasRequestedChannel {
 		explicitIndex = &requestedChannelIndex
 	}
-	if !config.IsFreeModel(model) && !IsQuickTestRequest(c, bodyBytes) {
-		releaseIntent, routeErr := prepareIntentRoute(c, cfgManager, channelScheduler, spec.Kind, bodyBytes, conversationID, requestID, explicitIndex)
-		if routeErr != nil {
-			requestState.ErrorType, requestState.ErrorMessage = "intent_route", truncateLogMessage(routeErr.Error(), 500)
-			MarkConversationFailure(channelScheduler, conversationID, spec.Kind, routeErr)
-			intentRouteError(c, routeErr)
-			return
-		}
-		defer releaseIntent()
-	}
-	if err := validateFreeRoute(c, cfgManager, spec.Kind, model, explicitIndex); err != nil {
+	if err := cfgManager.ValidateFreeRequest(string(spec.Kind), model, explicitIndex); err != nil {
 		requestState.ErrorType, requestState.ErrorMessage = "route_validation", truncateLogMessage(err.Error(), 500)
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "FREE_CHANNEL_ROUTE"})
 		return
@@ -293,15 +283,26 @@ func RunProxyRequest(
 		return
 	}
 
+	fixed, err := channelScheduler.FixedChannelForRequest(c.Request.Context(), conversationID, spec.Kind)
+	if err != nil {
+		MarkConversationFailure(channelScheduler, conversationID, spec.Kind, err)
+		c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "code": "CONVERSATION_ROUTE_OVERRIDE"})
+		return
+	}
+	if fixed != nil {
+		handleSingleChannelProxy(c, envCfg, cfgManager, channelScheduler, spec, bodyBytes, model, stream, conversationID, fixed.Upstream, fixed.ChannelIndex, startTime)
+		return
+	}
+
 	// 7. PreRoute（协议特有前置路由，如 chat 的 modelcatalog 路由）
-	if spec.PreRoute != nil && !config.IsFreeModel(model) && scheduler.PoolConstraintFrom(c.Request.Context()).PoolID == "" {
+	if spec.PreRoute != nil && !config.IsFreeModel(model) {
 		if spec.PreRoute(c, bodyBytes, model, conversationID, startTime) {
 			return
 		}
 	}
 
 	// 8. 多渠道/单渠道分派
-	if cfgManager.GetFuzzyModeEnabledForProtocol(string(spec.Kind)) && channelScheduler.ActiveChannelCountForRequest(c.Request.Context(), spec.Kind, model) > 1 {
+	if cfgManager.GetFuzzyModeEnabledForProtocol(string(spec.Kind)) && channelScheduler.GetActiveChannelCountForModel(spec.Kind, model) > 1 {
 		handleMultiChannelProxy(c, envCfg, cfgManager, channelScheduler, spec, bodyBytes, model, stream, conversationID, startTime)
 	} else {
 		handleSingleChannelProxy(c, envCfg, cfgManager, channelScheduler, spec, bodyBytes, model, stream, conversationID, nil, 0, startTime)
@@ -389,11 +390,7 @@ func handleSingleChannelProxy(
 	allowCapacityFailover := upstream == nil
 	if upstream == nil {
 		var err error
-		if scheduler.PoolConstraintFrom(c.Request.Context()).PoolID != "" {
-			upstream, channelIndex, err = channelScheduler.IntentSingleChannel(c.Request.Context(), spec.Kind)
-		} else {
-			upstream, channelIndex, err = cfgManager.GetCurrentUpstreamWithIndexForModelForKind(string(spec.Kind), model)
-		}
+		upstream, channelIndex, err = cfgManager.GetCurrentUpstreamWithIndexForModelForKind(string(spec.Kind), model)
 		if err != nil {
 			c.JSON(503, gin.H{
 				"error": err.Error(),
@@ -401,6 +398,16 @@ func handleSingleChannelProxy(
 			})
 			return
 		}
+	}
+
+	if err := channelScheduler.ValidateFixedChannel(c.Request.Context(), conversationID, spec.Kind, upstream.ID); err != nil {
+		MarkConversationFailure(channelScheduler, conversationID, spec.Kind, err)
+		c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "code": "CONVERSATION_ROUTE_OVERRIDE"})
+		return
+	}
+	if err := cfgManager.ValidateFreeRequest(string(spec.Kind), model, &channelIndex); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "FREE_CHANNEL_ROUTE"})
+		return
 	}
 
 	// 快捷测试跳过模型重定向，直接使用用户指定的请求模型
@@ -458,24 +465,6 @@ func handleSingleChannelProxy(
 		return
 	}
 
-	// 对话路由冲突检查
-	if err := channelScheduler.ValidateFixedChannel(c.Request.Context(), conversationID, spec.Kind, channelIndex); err != nil {
-		// 路由冲突是本地拒绝：中性归还探测名额。
-		if singlePermit != nil {
-			singlePermit.RecordHealthNeutral()
-		}
-		MarkConversationFailure(channelScheduler, conversationID, spec.Kind, err)
-		c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "code": "CONVERSATION_ROUTE_OVERRIDE"})
-		return
-	}
-
-	if err := validateFreeRoute(c, cfgManager, spec.Kind, model, &channelIndex); err != nil {
-		if singlePermit != nil {
-			singlePermit.RecordHealthNeutral()
-		}
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "FREE_CHANNEL_ROUTE"})
-		return
-	}
 	baseURLs := upstream.GetAllBaseURLs()
 	urlResults := BuildDefaultURLResults(baseURLs)
 
@@ -485,7 +474,7 @@ func handleSingleChannelProxy(
 	attempt.Permit = singlePermit
 	result := attempt.TryWithModelMappingFailover()
 	if !result.Handled && !result.AbortFailover && errors.Is(result.LastError, scheduler.ErrBranchCapacity) && allowCapacityFailover &&
-		channelScheduler.ActiveChannelCountForRequest(c.Request.Context(), spec.Kind, model) > 1 {
+		channelScheduler.GetActiveChannelCountForModel(spec.Kind, model) > 1 {
 		// 自动选渠的额度不足可跳过；显式指定渠道和会话路由约束仍由各自入口守住。
 		recordChannelHealth(channelScheduler, spec.Kind, channelIndex, channelHealthNeutral, false, spec.LogName, singlePermit)
 		if singlePermit != nil {
@@ -499,7 +488,6 @@ func handleSingleChannelProxy(
 	}
 	if result.Handled {
 		if result.SuccessKey != "" || result.Health == channelHealthSuccess {
-			MarkConversationSuccess(channelScheduler, conversationID, spec.Kind, channelIndex, upstream.Name)
 			channelScheduler.ConsumePromotionCount(channelIndex, spec.Kind)
 		} else if result.LastError != nil && !errors.Is(result.LastError, context.Canceled) {
 			MarkConversationFailure(channelScheduler, conversationID, spec.Kind, result.LastError)
@@ -556,7 +544,7 @@ func handleMultiChannelProxy(
 			if upstream == nil {
 				return UpstreamAttemptResult{}
 			}
-			if err := validateFreeRoute(c, cfgManager, spec.Kind, model, &channelIndex); err != nil {
+			if err := cfgManager.ValidateFreeRequest(string(spec.Kind), model, &channelIndex); err != nil {
 				c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "FREE_CHANNEL_ROUTE"})
 				return UpstreamAttemptResult{Handled: true, Health: channelHealthNeutral, LastError: err}
 			}
@@ -580,10 +568,6 @@ func handleMultiChannelProxy(
 		},
 		func(selection *scheduler.SelectionResult, result UpstreamAttemptResult) {
 			if selection == nil || selection.Upstream == nil {
-				return
-			}
-			if result.SuccessKey != "" || result.Health == channelHealthSuccess {
-				MarkConversationSuccess(channelScheduler, conversationID, spec.Kind, selection.ChannelIndex, selection.Upstream.Name)
 				return
 			}
 			if result.LastError != nil && !errors.Is(result.LastError, context.Canceled) {

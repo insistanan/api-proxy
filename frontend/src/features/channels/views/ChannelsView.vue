@@ -38,7 +38,6 @@
       </dl>
 
       <div class="overview-modes">
-        <IntentRoutingControl v-if="intentProtocol" :key="intentProtocol" :protocol="intentProtocol" />
         <UiTooltip v-for="mode in modes" :key="mode.key" location="bottom" content-class="status-tooltip">
           <template #activator="{ props: tooltipProps }">
             <UiButton
@@ -130,8 +129,6 @@ import EmptyState from '@/shared/components/feedback/EmptyState.vue'
 import DisclosureSection from '@/shared/components/layout/DisclosureSection.vue'
 import ChannelOrchestration from '@/features/channels/components/dashboard/ChannelOrchestration.vue'
 import ChannelTableDrawer from '@/features/channels/components/dashboard/ChannelTableDrawer.vue'
-import IntentRoutingControl from '@/features/channels/components/routing/IntentRoutingControl.vue'
-import { isIntentProtocol } from '@/features/channels/services/intent'
 import { isConversationProtocol } from '@/features/channels/services/channel-api'
 import { useChannelActions } from '@/features/channels/composables/useChannelActions'
 import { useCountUp } from '@/shared/composables/useCountUp'
@@ -156,7 +153,6 @@ const orchestration = ref<InstanceType<typeof ChannelOrchestration>>()
 
 // 协议类型以 store 中经过校验的 activeTab 为准，非法路由参数回落到 Messages。
 const channelType = computed(() => channelStore.activeTab)
-const intentProtocol = computed(() => isIntentProtocol(channelType.value) ? channelType.value : null)
 const navigation = computed(() => findNavigation(`/channels/${channelType.value}`))
 const channels = computed(() => channelStore.currentChannelsData.channels)
 // 公用图片理解池跨四个会话协议共享，透传协议页不展示。

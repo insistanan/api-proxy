@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"sync"
 
-	"insistanan/api-proxy/internal/dialogue/routing/semantic"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/safety/sensitive"
 )
@@ -142,7 +141,6 @@ type Pipeline struct {
 	postResponse       *contentSafetyPostResponseHook
 	blockedLogRecorder BlockedLogRecorder
 	cmdGate            *CmdGate
-	semantic           *semantic.Service
 	mappingStore       *sensitive.MappingStore
 }
 
