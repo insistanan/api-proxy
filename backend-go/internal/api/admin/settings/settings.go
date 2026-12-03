@@ -158,18 +158,21 @@ func GetClientDisguise(cfgManager *config.ConfigManager, syncer *DisguiseSyncer)
 			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "版本同步任务未初始化"})
 			return
 		}
-		effClaude, effCodex, latClaude, latCodex := upstreamreq.GetEffectiveDisguiseVersions()
+		effClaude, effCodex, effAntigravity, effOpenCode, latClaude, latCodex := upstreamreq.GetEffectiveDisguiseVersions()
 		status := syncer.Status()
 		identities := cfgManager.ClientDisguiseByProtocolSnapshot()
 		c.JSON(http.StatusOK, gin.H{
-			"identitiesByProtocol":      identities,
-			"claudeCodeDisguiseEnabled": identities["messages"] == config.ClientDisguiseClaudeCode,
-			"codexDisguiseEnabled":      identities["responses"] == config.ClientDisguiseCodex,
-			"effectiveClaudeVersion":    effClaude,
-			"effectiveCodexVersion":     effCodex,
-			"latestClaudeVersion":       latClaude,
-			"latestCodexVersion":        latCodex,
-			"sync":                      status,
+			"identitiesByProtocol":          identities,
+			"claudeCodeDisguiseEnabled":     identities["messages"] == config.ClientDisguiseClaudeCode,
+			"codexDisguiseEnabled":          identities["responses"] == config.ClientDisguiseCodex,
+			"effectiveClaudeVersion":        effClaude,
+			"effectiveCodexVersion":         effCodex,
+			"effectiveAntigravityVersion":   effAntigravity,
+			"effectiveOpenCodeVersion":      effOpenCode,
+			"latestClaudeVersion":           latClaude,
+			"latestCodexVersion":            latCodex,
+			"customIdentityPatterns":    cfgManager.GetSettings().Disguise.IdentityPatterns,
+			"sync":                          status,
 		})
 	}
 }

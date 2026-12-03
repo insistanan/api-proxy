@@ -140,8 +140,7 @@ func (cm *ConfigManager) GetContentSafetyConfig() ContentSafetyConfig {
 
 // UpdateSettings 原子更新可由管理界面维护的全部全局设置。
 func (cm *ConfigManager) UpdateSettings(settings SettingsConfig) error {
-	settings.Disguise.ClaudeCodeVersion = strings.TrimSpace(settings.Disguise.ClaudeCodeVersion)
-	settings.Disguise.CodexVersion = strings.TrimSpace(settings.Disguise.CodexVersion)
+	settings.Disguise = normalizeDisguiseSettings(settings.Disguise)
 	settings.Network.UpstreamProxyURL = strings.TrimSpace(settings.Network.UpstreamProxyURL)
 	settings.Extensions = NormalizeExtensionsSettings(settings.Extensions)
 	settings = cloneSettingsConfig(settings)
@@ -151,6 +150,24 @@ func (cm *ConfigManager) UpdateSettings(settings SettingsConfig) error {
 	candidate := cloneConfig(cm.config)
 	candidate.Settings = settings
 	return cm.saveConfigLocked(candidate)
+}
+
+// normalizeDisguiseSettings 规整伪装设置：trim 版本号、清洗指纹正则列表（去空行）。
+// 校验（版本格式、正则编译）由 validateSettings / ValidateDisguiseSettings 负责。
+func normalizeDisguiseSettings(disguise DisguiseSettings) DisguiseSettings {
+	disguise.ClaudeCodeVersion = strings.TrimSpace(disguise.ClaudeCodeVersion)
+	disguise.CodexVersion = strings.TrimSpace(disguise.CodexVersion)
+	disguise.AntigravityVersion = strings.TrimSpace(disguise.AntigravityVersion)
+	disguise.OpenCodeVersion = strings.TrimSpace(disguise.OpenCodeVersion)
+	patterns := make([]string, 0, len(disguise.IdentityPatterns))
+	for _, pattern := range disguise.IdentityPatterns {
+		pattern = strings.TrimSpace(pattern)
+		if pattern != "" {
+			patterns = append(patterns, pattern)
+		}
+	}
+	disguise.IdentityPatterns = patterns
+	return disguise
 }
 
 // SettingsPatch 仅替换已提交分类；Gateway 保留分类内的部分更新语义。
@@ -190,9 +207,7 @@ func (cm *ConfigManager) PatchSettings(patch SettingsPatch) error {
 		settings.ContentSafety = *patch.ContentSafety
 	}
 	if patch.Disguise != nil {
-		settings.Disguise = *patch.Disguise
-		settings.Disguise.ClaudeCodeVersion = strings.TrimSpace(settings.Disguise.ClaudeCodeVersion)
-		settings.Disguise.CodexVersion = strings.TrimSpace(settings.Disguise.CodexVersion)
+		settings.Disguise = normalizeDisguiseSettings(*patch.Disguise)
 	}
 	if patch.Gateway != nil {
 		if err := decodeStrictConfigJSON(*patch.Gateway, &settings.Gateway); err != nil {
@@ -586,6 +601,7 @@ func cloneSettingsConfig(settings SettingsConfig) SettingsConfig {
 	settings.ContentSafety = cloneContentSafetyConfig(settings.ContentSafety)
 	// 提示词条目含大段文本，按值拷贝 slice 会被共享修改污染，必须逐条复制。
 	settings.Prompts.Entries = slices.Clone(settings.Prompts.Entries)
+	settings.Disguise.IdentityPatterns = slices.Clone(settings.Disguise.IdentityPatterns)
 	return settings
 }
 

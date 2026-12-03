@@ -17,8 +17,10 @@ export function useDisguiseSettings(saving: Ref<boolean>, reloadRequired: Ref<bo
   // 全局伪装开关与渠道页顶部快捷开关共用同一 Pinia 状态，任一处切换后另一处即时同步。
   const preferencesStore = usePreferencesStore()
   const disguiseFormRef = ref()
-  const versions = reactive({ claudeCodeVersion: '', codexVersion: '' })
+  const versions = reactive({ claudeCodeVersion: '', codexVersion: '', antigravityVersion: '', opencodeVersion: '' })
   const { claudeCodeVersion: disguiseClaudeVersion, codexVersion: disguiseCodexVersion } = toRefs(versions)
+  // 指纹规则在表单里以多行文本编辑（每行一条正则），保存时才拆分为数组。
+  const identityPatternsText = ref('')
   const disguiseAutoUpdate = ref(true)
   const disguiseNotice = ref<Notice>(null)
   const disguiseInfo = ref<ClientDisguiseStatus | null>(null)
@@ -32,8 +34,14 @@ export function useDisguiseSettings(saving: Ref<boolean>, reloadRequired: Ref<bo
 
   const disguiseDraft = computed<DisguiseSettings>(() => ({
     claudeCodeVersion: disguiseClaudeVersion.value.trim(),
-    codexVersion: disguiseCodexVersion.value.trim(),
-    autoUpdateFromRegistry: disguiseAutoUpdate.value
+    codexVersion: versions.codexVersion.trim(),
+    antigravityVersion: versions.antigravityVersion.trim(),
+    opencodeVersion: versions.opencodeVersion.trim(),
+    autoUpdateFromRegistry: disguiseAutoUpdate.value,
+    identityPatterns: identityPatternsText.value
+      .split(/\r?\n/)
+      .map(line => line.trim())
+      .filter(line => line.length > 0)
   }))
 
   const { dirty: disguiseDirty, markSaved } = useDraftSnapshot(() => disguiseDraft.value)
@@ -136,6 +144,9 @@ export function useDisguiseSettings(saving: Ref<boolean>, reloadRequired: Ref<bo
   function applySaved(saved: DisguiseSettings) {
     disguiseClaudeVersion.value = saved.claudeCodeVersion
     disguiseCodexVersion.value = saved.codexVersion
+    versions.antigravityVersion = saved.antigravityVersion ?? ''
+    versions.opencodeVersion = saved.opencodeVersion ?? ''
+    identityPatternsText.value = (saved.identityPatterns ?? []).join('\n')
     disguiseAutoUpdate.value = saved.autoUpdateFromRegistry
     markSaved()
   }

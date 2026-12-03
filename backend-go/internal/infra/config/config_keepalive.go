@@ -141,14 +141,14 @@ func (cm *ConfigManager) CacheKeepaliveTargetDigest(kind, id string, startedAt t
 			upstream.Priority = 0
 			upstream.retiredOptions = ""
 			data, err := json.Marshal(struct {
-				Upstream                    UpstreamConfig
-				Safety                      ContentSafetyConfig
-				Network                     NetworkSettings
-				Identities                  map[string]string
-				ClaudeVersion, CodexVersion string
+				Upstream   UpstreamConfig
+				Safety     ContentSafetyConfig
+				Network    NetworkSettings
+				Identities map[string]string
+				Disguise   DisguiseSettings
 			}{upstream, cm.config.Settings.ContentSafety, cm.config.Settings.Network,
 				cm.config.ClientDisguiseByProtocol,
-				cm.config.Settings.Disguise.ClaudeCodeVersion, cm.config.Settings.Disguise.CodexVersion})
+				cm.config.Settings.Disguise})
 			if err != nil {
 				return "", cm.keepaliveRevision
 			}

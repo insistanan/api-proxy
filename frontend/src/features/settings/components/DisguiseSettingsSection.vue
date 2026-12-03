@@ -49,7 +49,7 @@
           <div class="text-base font-medium font-bold mb-2">{{ field.title }}</div>
           <div class="text-sm text-muted-foreground mb-4">
             当前生效版本：<code>{{ disguiseInfo?.[field.effective] ?? '尚未读取' }}</code>
-            <span v-if="disguiseInfo?.[field.latest]" class="ml-3">
+            <span v-if="field.latest && disguiseInfo?.[field.latest]" class="ml-3">
               (npm 最新: <code>{{ disguiseInfo[field.latest] }}</code>)
             </span>
           </div>
@@ -57,7 +57,7 @@
             <UiInput
               v-model="versions[field.version]"
               :label="field.label"
-              :placeholder="disguiseAutoUpdate ? '留空则自动跟随最新版本' : '留空则使用内置默认版本'"
+              :placeholder="field.placeholder"
               prepend-inner-icon="mdi-tag"
               variant="outlined"
               density="comfortable"
@@ -66,7 +66,7 @@
               :rules="[disguiseVersionRule]"
             />
             <UiButton
-              v-if="disguiseInfo?.[field.latest]"
+              v-if="field.latest && disguiseInfo?.[field.latest]"
               variant="tonal"
               color="primary"
               @click="versions[field.version] = disguiseInfo[field.latest]"
@@ -76,6 +76,26 @@
           </div>
         </div>
       </template>
+
+      <hr class="border-0 border-t border-border my-4" />
+      <div class="disguise-section">
+        <div class="text-base font-medium font-bold mb-2">身份指纹规则</div>
+        <div class="text-sm text-muted-foreground mb-4">
+          伪装为 Antigravity 时用于识别并中和其它 Agent 的系统提示词开场白，每行一条 Go 正则，与内置规则叠加生效。
+          上游客户端改版导致 429 时，在此补充新指纹并保存即可，无需重新编译；保存后立即生效。
+          未识别到开场白时后端日志会出现「检测到未识别的身份开场白」告警，可据此提取新规则。
+        </div>
+        <UiTextarea
+          v-model="identityPatternsText"
+          label="自定义身份指纹正则（每行一条）"
+          placeholder="(?i)^[ \t\r\n]*You are Example Agent, built by Example Corp\."
+          variant="outlined"
+          density="comfortable"
+          auto-grow
+          rows="4"
+          spellcheck="false"
+        />
+      </div>
 
       <div class="mt-4">
         <UiButton variant="tonal" :loading="disguiseChecking || disguiseInfo?.sync.syncing" @click="refreshDisguiseVersions">
@@ -120,6 +140,7 @@ import UiButton from '@/shared/ui/button/Button.vue'
 import UiSwitch from '@/shared/ui/check/Switch.vue'
 import UiAlert from '@/shared/ui/feedback/Alert.vue'
 import UiInput from '@/shared/ui/field/Input.vue'
+import UiTextarea from '@/shared/ui/field/Textarea.vue'
 import UiSelect from '@/shared/ui/select/Select.vue'
 import UiForm from '@/shared/ui/form/Form.vue'
 import {
@@ -135,6 +156,7 @@ const props = defineProps<{ editor: ReturnType<typeof useDisguiseSettings> }>()
 const {
   disguiseFormRef,
   versions,
+  identityPatternsText,
   disguiseAutoUpdate,
   identities,
   disguiseToggleLoading,
@@ -160,8 +182,10 @@ function handleIdentityChange(protocol: ClientDisguiseProtocol, identity: unknow
 }
 
 const versionFields = [
-  { version: 'claudeCodeVersion', effective: 'effectiveClaudeVersion', latest: 'latestClaudeVersion', title: 'Claude Code 伪装', label: 'Claude Code 伪装版本号' },
-  { version: 'codexVersion', effective: 'effectiveCodexVersion', latest: 'latestCodexVersion', title: 'Codex / GPT 伪装', label: 'Codex 伪装版本号' }
+  { version: 'claudeCodeVersion', effective: 'effectiveClaudeVersion', latest: 'latestClaudeVersion', title: 'Claude Code 伪装', label: 'Claude Code 伪装版本号', placeholder: '留空则自动跟随最新版本' },
+  { version: 'codexVersion', effective: 'effectiveCodexVersion', latest: 'latestCodexVersion', title: 'Codex / GPT 伪装', label: 'Codex 伪装版本号', placeholder: '留空则自动跟随最新版本' },
+  { version: 'antigravityVersion', effective: 'effectiveAntigravityVersion', latest: undefined, title: 'Antigravity 伪装', label: 'Antigravity 伪装版本号', placeholder: '留空则使用内置默认版本（无自动同步来源）' },
+  { version: 'opencodeVersion', effective: 'effectiveOpenCodeVersion', latest: undefined, title: 'OpenCode 伪装', label: 'OpenCode 伪装版本号', placeholder: '留空则使用内置默认版本' }
 ] as const
 </script>
 

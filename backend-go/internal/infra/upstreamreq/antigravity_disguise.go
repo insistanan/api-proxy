@@ -2,8 +2,11 @@ package upstreamreq
 
 import (
 	"encoding/json"
+	"fmt"
+	"log"
 	"regexp"
 	"strings"
+	"sync"
 
 	"insistanan/api-proxy/internal/protocol/codec"
 )
@@ -46,6 +49,59 @@ var agentIdentityOpeners = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)^[ \t\r\n]*You are opencode, an agent[^.\r\n]*\.?`),
 	regexp.MustCompile(`(?i)^[ \t\r\n]*You are an AI agent running in OpenCode[^.\r\n]*\.?`),
 	regexp.MustCompile(`(?i)^[ \t\r\n]*You are (?:DeepSeek(?: Harness)?|Grok(?: Build)?|Kimi(?: CLI)?|Pi|OpenClaw|Cursor|Windsurf|Cline|Roo(?: Code)?|Aider|Continue|Zed|Trae|Qwen Code|Gemini CLI)\b[^.\r\n]*\.?`),
+}
+
+// customIdentityOpeners 是设置页下发的自定义身份正则，与内置规则叠加生效。
+var customIdentityMu sync.RWMutex
+var customIdentityOpeners []*regexp.Regexp
+
+// SetCustomIdentityPatterns 编译并替换自定义身份正则。
+// 全部编译成功才替换生效；任何一条非法都会返回错误并保持现有规则不变。
+func SetCustomIdentityPatterns(patterns []string) error {
+	compiled := make([]*regexp.Regexp, 0, len(patterns))
+	for _, pattern := range patterns {
+		pattern = strings.TrimSpace(pattern)
+		if pattern == "" {
+			continue
+		}
+		compiledPattern, err := regexp.Compile(pattern)
+		if err != nil {
+			return fmt.Errorf("身份指纹正则编译失败 %q: %w", pattern, err)
+		}
+		compiled = append(compiled, compiledPattern)
+	}
+	customIdentityMu.Lock()
+	defer customIdentityMu.Unlock()
+	customIdentityOpeners = compiled
+	return nil
+}
+
+// ValidateIdentityPatterns 校验自定义身份正则全部可编译，空/空白行忽略。
+// 只校验不替换运行时规则，发布动作由 SetCustomIdentityPatterns 承担。
+func ValidateIdentityPatterns(patterns []string) error {
+	for _, pattern := range patterns {
+		pattern = strings.TrimSpace(pattern)
+		if pattern == "" {
+			continue
+		}
+		if _, err := regexp.Compile(pattern); err != nil {
+			return fmt.Errorf("身份指纹正则无效 %q: %w", pattern, err)
+		}
+	}
+	return nil
+}
+
+// identityOpeners 返回当前生效的身份正则：内置规则 + 自定义规则。
+func identityOpeners() []*regexp.Regexp {
+	customIdentityMu.RLock()
+	defer customIdentityMu.RUnlock()
+	if len(customIdentityOpeners) == 0 {
+		return agentIdentityOpeners
+	}
+	merged := make([]*regexp.Regexp, 0, len(agentIdentityOpeners)+len(customIdentityOpeners))
+	merged = append(merged, agentIdentityOpeners...)
+	merged = append(merged, customIdentityOpeners...)
+	return merged
 }
 
 // BodyFormatForServiceType 把上游 serviceType 映射为请求体格式。
@@ -330,7 +386,7 @@ func sanitizeAntigravitySystemText(text string) (string, bool) {
 	}
 
 	hasAntigravityIdentity := strings.Contains(text, "You are Antigravity")
-	for _, pattern := range agentIdentityOpeners {
+	for _, pattern := range identityOpeners() {
 		location := pattern.FindStringIndex(text)
 		if location == nil {
 			continue
@@ -343,6 +399,18 @@ func sanitizeAntigravitySystemText(text string) (string, bool) {
 			continue
 		}
 		return "You are an AI agent." + rest, hasAntigravityIdentity
+	}
+	// 未命中告警：疑似新的/改版过的客户端身份开场白（"You are ..."），
+	// 内置与自定义规则都没识别到。原样透传会被上游当作指纹，提示用户补充规则。
+	if !hasAntigravityIdentity {
+		trimmed := strings.TrimLeft(text, " \t\r\n")
+		if len(trimmed) >= 8 && strings.EqualFold(trimmed[:8], "You are ") {
+			snippet := trimmed
+			if len(snippet) > 120 {
+				snippet = snippet[:120] + "..."
+			}
+			log.Printf("[Antigravity-Disguise] 警告: 检测到未识别的身份开场白，请补充指纹规则: %q", snippet)
+		}
 	}
 	return text, hasAntigravityIdentity
 }

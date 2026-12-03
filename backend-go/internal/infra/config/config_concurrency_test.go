@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"insistanan/api-proxy/internal/orchestration/upstreamcontrol"
 )
 
@@ -36,6 +37,8 @@ func TestResolveClientIdentityModes(t *testing.T) {
 		{"compatibility按协议codex", "compatibility", "responses", false, false, true, "codex"},
 		{"显式claude-code跨协议", "claude-code", "responses", false, false, true, "claude"},
 		{"显式codex跨协议", "codex", "claude", false, false, true, "codex"},
+		{"显式antigravity跨协议", "antigravity", "gemini", false, false, true, "antigravity"},
+		{"显式opencode跨协议", "opencode", "responses", false, false, true, "opencode"},
 		{"不支持伪装的协议池", "claude-code", "claude", true, true, false, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -47,9 +50,31 @@ func TestResolveClientIdentityModes(t *testing.T) {
 		})
 	}
 
-	t.Run("openai上游协议被gate拦截", func(t *testing.T) {
-		upstream := &UpstreamConfig{ServiceType: "openai", ClientIdentityMode: ClientIdentityClaudeCode, upstreamProtocol: "openai"}
-		enabled, identity := ResolveUpstreamClientIdentity(upstream, true, true)
+	t.Run("chat入口继承antigravity全局身份", func(t *testing.T) {
+		upstream := &UpstreamConfig{ServiceType: "openai", ClientIdentityMode: ClientIdentityInherit}
+		upstream.channelKind = "chat"
+		upstream.clientIdentitySupported = true
+		upstream.inheritedClientIdentity = ClientDisguiseAntigravity
+		enabled, identity := upstream.ResolveClientIdentity()
+		require.True(t, enabled)
+		require.Equal(t, upstreamreq.IdentityKindAntigravity, identity)
+	})
+
+	t.Run("gemini入口继承off时关闭伪装", func(t *testing.T) {
+		upstream := &UpstreamConfig{ServiceType: "gemini", ClientIdentityMode: ClientIdentityInherit}
+		upstream.channelKind = "gemini"
+		upstream.clientIdentitySupported = true
+		upstream.inheritedClientIdentity = ClientDisguiseOff
+		enabled, identity := upstream.ResolveClientIdentity()
+		require.False(t, enabled)
+		require.Empty(t, identity)
+	})
+
+	t.Run("images入口不支持伪装", func(t *testing.T) {
+		upstream := &UpstreamConfig{ServiceType: "openai", ClientIdentityMode: ClientIdentityClaudeCode}
+		upstream.channelKind = "images"
+		upstream.clientIdentitySupported = false
+		enabled, identity := upstream.ResolveClientIdentity()
 		require.False(t, enabled)
 		require.Empty(t, identity)
 	})

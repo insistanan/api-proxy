@@ -276,8 +276,17 @@ type DisguiseSettings struct {
 	ClaudeCodeVersion string `json:"claudeCodeVersion"`
 	// CodexVersion 自定义 Codex CLI 伪装版本号，为空表示跟随最新或内置默认值。
 	CodexVersion string `json:"codexVersion"`
+	// AntigravityVersion 自定义 Antigravity 伪装版本号，为空表示使用内置默认值。
+	// Antigravity 不在 npm 分发，没有自动同步来源，只能手动维护。
+	AntigravityVersion string `json:"antigravityVersion"`
+	// OpenCodeVersion 自定义 OpenCode 伪装版本号，为空表示使用内置默认值。
+	OpenCodeVersion string `json:"opencodeVersion"`
 	// AutoUpdateFromRegistry 是否定时从 npm registry 自动同步最新版本（默认 true）。
+	// 仅对 Claude Code / Codex 生效，Antigravity / OpenCode 无公开版本源。
 	AutoUpdateFromRegistry bool `json:"autoUpdateFromRegistry"`
+	// IdentityPatterns 是自定义的 Agent 身份开场白正则（Go 语法）。
+	// 与内置规则叠加生效，用于上游新增/修改指纹时免编译补充；保存时校验编译。
+	IdentityPatterns []string `json:"identityPatterns,omitempty"`
 }
 
 // NetworkSettings 网络相关设置。

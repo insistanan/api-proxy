@@ -89,8 +89,14 @@ export interface DisguiseSettings {
   claudeCodeVersion: string
   /** 自定义 Codex CLI 伪装版本号，为空表示跟随最新或内置默认值 */
   codexVersion: string
-  /** 是否定时从 npm registry 自动同步最新版本（默认 true） */
+  /** 自定义 Antigravity 伪装版本号，为空表示使用内置默认值；无 npm 同步来源，手动维护 */
+  antigravityVersion: string
+  /** 自定义 OpenCode 伪装版本号，为空表示使用内置默认值 */
+  opencodeVersion: string
+  /** 是否定时从 npm registry 自动同步最新版本（默认 true，仅 Claude Code / Codex 生效） */
   autoUpdateFromRegistry: boolean
+  /** 自定义 Agent 身份开场白正则（Go 语法），与内置规则叠加生效 */
+  identityPatterns?: string[]
 }
 
 /** 请求、日志与存储策略；路径和持久化开关在重启后生效 */
@@ -148,8 +154,12 @@ export interface ClientDisguiseStatus {
   codexDisguiseEnabled: boolean
   effectiveClaudeVersion: string
   effectiveCodexVersion: string
+  effectiveAntigravityVersion: string
+  effectiveOpenCodeVersion: string
   latestClaudeVersion: string
   latestCodexVersion: string
+  /** 当前后端生效的自定义身份指纹正则 */
+  customIdentityPatterns?: string[]
   sync: {
     syncing: boolean
     lastAttemptAt: number

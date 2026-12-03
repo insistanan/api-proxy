@@ -100,6 +100,15 @@ func ValidateDisguiseSettings(settings DisguiseSettings) error {
 	if err := upstreamreq.ValidateDisguiseVersion(settings.CodexVersion); err != nil {
 		return fmt.Errorf("Codex %w", err)
 	}
+	if err := upstreamreq.ValidateDisguiseVersion(settings.AntigravityVersion); err != nil {
+		return fmt.Errorf("Antigravity %w", err)
+	}
+	if err := upstreamreq.ValidateDisguiseVersion(settings.OpenCodeVersion); err != nil {
+		return fmt.Errorf("OpenCode %w", err)
+	}
+	if err := upstreamreq.ValidateIdentityPatterns(settings.IdentityPatterns); err != nil {
+		return err
+	}
 	return nil
 }
 

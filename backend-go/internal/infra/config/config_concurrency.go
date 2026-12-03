@@ -3,7 +3,9 @@ package config
 import (
 	"context"
 	"fmt"
+	"log"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -147,8 +149,14 @@ func (cm *ConfigManager) publishConfigLocked(candidate Config) {
 	cm.keepaliveSince = keepaliveSince
 	cm.config = candidate
 	disguise := candidate.Settings.Disguise
-	upstreamreq.SetDisguiseSettings(disguise.ClaudeCodeVersion, disguise.CodexVersion, disguise.AutoUpdateFromRegistry)
-	if disguise != previousDisguise {
+	upstreamreq.SetDisguiseSettings(disguise.ClaudeCodeVersion, disguise.CodexVersion,
+		disguise.AntigravityVersion, disguise.OpenCodeVersion, disguise.AutoUpdateFromRegistry)
+	if err := upstreamreq.SetCustomIdentityPatterns(disguise.IdentityPatterns); err != nil {
+		// validateSettings 已拦截非法正则；走到这里说明磁盘上存在绕过校验的数据，显式记录。
+		log.Printf("[Config-Disguise] 自定义身份指纹规则发布失败，已保留现有规则: %v", err)
+	}
+	// DisguiseSettings 含 slice，不能直接 ==；DeepEqual 涵盖版本与指纹规则变化。
+	if !reflect.DeepEqual(disguise, previousDisguise) {
 		select {
 		case cm.disguiseChanges <- struct{}{}:
 		default:
