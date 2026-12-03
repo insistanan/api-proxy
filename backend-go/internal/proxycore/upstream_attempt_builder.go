@@ -2,17 +2,15 @@
 package proxycore
 
 import (
-	"time"
-
-	"github.com/gin-gonic/gin"
 	"insistanan/api-proxy/internal/infra/config"
+	"insistanan/api-proxy/internal/infra/upstreamcontrol"
 	"insistanan/api-proxy/internal/orchestration/scheduler"
-	"insistanan/api-proxy/internal/orchestration/upstreamcontrol"
+	"time"
 )
 
 // NewUpstreamAttempt 初始化共享依赖、请求预算与日志上下文。
 func NewUpstreamAttempt(
-	c *gin.Context,
+	c *ProxyContext,
 	envCfg *config.EnvConfig,
 	cfgManager *config.ConfigManager,
 	channelScheduler *scheduler.ChannelScheduler,

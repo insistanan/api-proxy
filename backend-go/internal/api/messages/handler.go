@@ -25,8 +25,6 @@ import (
 	"insistanan/api-proxy/internal/safety/pipeline"
 )
 
-const messagesProviderContextKey = "messages.provider"
-
 // Handler Messages API 代理处理器
 // 支持多渠道调度：当配置多个渠道时自动启用
 // Handler Messages API 代理处理器。
@@ -38,7 +36,7 @@ func Handler(
 	contentSafetyPipelines ...*pipeline.Pipeline,
 ) gin.HandlerFunc {
 	contentSafetyPipeline := pipeline.ResolveContentSafetyPipeline(cfgManager, contentSafetyPipelines...)
-	spec := proxycore.ProtocolSpec{
+	spec := common.ProtocolSpec{
 		Kind:         scheduler.ChannelKindMessages,
 		LogName:      "Messages",
 		HookPipeline: contentSafetyPipeline,
@@ -61,18 +59,14 @@ func Handler(
 			// conversation、模型和 previous_response_id 链状态。成功处理阶段
 			// 必须复用同一个实例；重新 GetProvider 会丢失这些字段，导致链
 			// 无法登记，后续请求只能重复发送完整历史。
-			c.Set(messagesProviderContextKey, provider)
-			req, _, err := provider.ConvertToProviderRequest(c, up, apiKey)
+			common.RequestState(c).Provider = provider
+			req, _, err := common.ConvertToProviderRequest(c, provider, up, apiKey)
 			return req, err
 		},
 		HandleSuccess: func(c *gin.Context, resp *http.Response, up *config.UpstreamConfig, apiKey string, body []byte, startTime time.Time) (*types.Usage, error) {
-			provider, exists := c.Get(messagesProviderContextKey)
-			if !exists {
-				provider = providers.GetProvider(up.ServiceType)
-			}
-			resolvedProvider, ok := provider.(providers.Provider)
-			if !ok {
-				return nil, fmt.Errorf("invalid Messages provider state for service type: %s", up.ServiceType)
+			provider := common.RequestState(c).Provider
+			if provider == nil {
+				return nil, fmt.Errorf("Messages 请求缺少已构建的 Provider")
 			}
 			// 成功回调只需要改写后的模型与流式标志，不再解码请求历史和工具定义。
 			var delivery struct {
@@ -83,13 +77,13 @@ func Handler(
 				return nil, fmt.Errorf("解析 Messages 交付参数失败: %w", err)
 			}
 			if delivery.Stream {
-				return messagestreams.HandleStreamResponse(c, resp, resolvedProvider, envCfg, startTime, up, body, delivery.Model)
+				return messagestreams.HandleStreamResponse(c, resp, provider, envCfg, startTime, up, body, delivery.Model)
 			}
-			return handleNormalResponse(c, resp, resolvedProvider, envCfg, startTime, body, up, apiKey)
+			return handleNormalResponse(c, resp, provider, envCfg, startTime, body, up, apiKey)
 		},
 	}
 	return func(c *gin.Context) {
-		proxycore.RunProxyRequest(c, envCfg, cfgManager, channelScheduler, spec)
+		common.RunProxyRequest(c, envCfg, cfgManager, channelScheduler, spec)
 	}
 }
 
@@ -103,7 +97,7 @@ func handleNormalResponse(
 	upstream *config.UpstreamConfig,
 	apiKey string,
 ) (*types.Usage, error) {
-	envCfg = proxycore.RequestLogEnv(c, envCfg)
+	envCfg = common.RequestLogEnv(c, envCfg)
 	defer resp.Body.Close()
 
 	bodyBytes, err := common.ReadDecodedUpstreamBody(resp, envCfg.Current().MaxRequestBodySize)
@@ -146,7 +140,7 @@ func handleNormalResponse(
 		return nil, fmt.Errorf("解析思考缓存来源失败: %w", err)
 	}
 	if err := providers.CacheClaudeResponseReasoning(c.Request.Context(), claudeResp, providers.ReasoningCacheScope(
-		c.GetString(upstreamreq.ContextKeyConversationUserID), upstream, cacheRequest.Model,
+		common.ProxyContext(c).State.ConversationID, upstream, cacheRequest.Model,
 	)); err != nil {
 		return claudeResp.Usage, err
 	}
@@ -277,13 +271,13 @@ func handleNormalResponse(
 			return nil, fmt.Errorf("序列化 Messages 响应失败: %w", err)
 		}
 	}
-	clientBody, err = pipeline.RunAttachedPostResponseHooks(c.Request.Context(), c, clientBody, resp)
+	clientBody, err = pipeline.RunAttachedPostResponseHooks(c.Request.Context(), common.SafetyContext(c), clientBody, resp)
 	if err != nil {
 		return nil, err
 	}
 
 	upstreamreq.ForwardResponseHeaders(resp.Header, c.Writer)
-	proxycore.MarkRequestLogFirstToken(c)
+	common.MarkRequestLogFirstToken(c)
 	writeErr := common.WriteJSONResponse(c, http.StatusOK, clientBody)
 	close(responded) // 响应已写出，解除断连监听 goroutine 的等待条件
 	if writeErr != nil {
@@ -307,7 +301,7 @@ func CountTokensHandler(envCfg *config.EnvConfig, cfgManager *config.ConfigManag
 		}
 
 		// 使用统一的请求体读取函数，应用大小限制
-		bodyBytes, err := proxycore.ReadRequestBody(c, envCfg.Current().MaxRequestBodySize)
+		bodyBytes, err := common.ReadRequestBody(c, envCfg.Current().MaxRequestBodySize)
 		if err != nil {
 			// ReadRequestBody 已经返回了错误响应
 			return

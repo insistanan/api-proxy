@@ -27,7 +27,7 @@ func sampleSource(body, attempt string, reads *int) Source {
 		return io.NopCloser(strings.NewReader(body)), nil
 	}, Size: int64(len(body)), Header: http.Header{}, URL: "https://example.test/v1/messages", APIKey: "test-key",
 		ConversationID: "conv-test", AttemptID: attempt,
-		Upstream: &config.UpstreamConfig{ID: "channel-test", ServiceType: "claude", CacheKeepalive: samplePolicy()}}
+		Upstream: &config.UpstreamConfig{UpstreamKeepalive: config.UpstreamKeepalive{CacheKeepalive: samplePolicy()}, UpstreamIdentity: config.UpstreamIdentity{ID: "channel-test", ServiceType: "claude"}}}
 }
 
 func fixture(t *testing.T) (*Manager, *time.Time, *uint64) {

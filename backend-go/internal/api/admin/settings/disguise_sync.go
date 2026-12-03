@@ -2,7 +2,6 @@ package settings
 
 import (
 	"context"
-	"insistanan/api-proxy/internal/api/common"
 	"insistanan/api-proxy/internal/clients"
 	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"log"
@@ -148,7 +147,7 @@ func (s *DisguiseSyncer) syncOnce(manual bool) {
 
 // registryGet 与推理请求共用网络出口，遵守设置页的全局上游代理。
 func (s *DisguiseSyncer) registryGet(ctx context.Context, url string) ([]byte, int, error) {
-	proxyURL, err := s.cfgManager.ResolveUpstreamProxyURL(&config.UpstreamConfig{ProxyMode: config.ProxyModeInherit})
+	proxyURL, err := s.cfgManager.ResolveUpstreamProxyURL(&config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{ProxyMode: config.ProxyModeInherit}})
 	if err != nil {
 		return nil, 0, err
 	}
@@ -166,6 +165,6 @@ func (s *DisguiseSyncer) registryGet(ctx context.Context, url string) ([]byte, i
 		return nil, 0, err
 	}
 	defer resp.Body.Close()
-	body, err := common.ReadLimitedBody(resp.Body, 1<<20)
+	body, err := httpclient.ReadLimitedBody(resp.Body, 1<<20)
 	return body, resp.StatusCode, err
 }

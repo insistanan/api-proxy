@@ -46,9 +46,7 @@ func TestKeepalive_ChannelPauseResumesOnlyFromNewUserRequests(t *testing.T) {
 	channel, ok := cfg.FindChannelByID("target")
 	require.True(t, ok)
 	setPaused := func(paused bool) {
-		_, err := cfg.UpdateChannel(channel.Kind, channel.Index, config.UpstreamUpdate{
-			ExpectedChannelID: &channel.Upstream.ID, CacheKeepalivePaused: &paused,
-		})
+		_, err := cfg.UpdateChannel(channel.Kind, channel.Index, config.UpstreamUpdate{ExpectedChannelID: &channel.Upstream.ID, UpstreamUpdateKeepalive: config.UpstreamUpdateKeepalive{CacheKeepalivePaused: &paused}})
 		require.NoError(t, err)
 	}
 

@@ -53,14 +53,14 @@ func responsesHandler(
 	contentSafetyPipelines ...*pipeline.Pipeline,
 ) gin.HandlerFunc {
 	contentSafetyPipeline := pipeline.ResolveContentSafetyPipeline(cfgManager, contentSafetyPipelines...)
-	provider := &providers.ResponsesProvider{SessionManager: sessionManager}
+	provider := &providers.ResponsesProvider{SessionManager: responseSessions(sessionManager)}
 	if sessionManager != nil && channelScheduler != nil {
 		if err := sessionManager.BindRegistry(channelScheduler.GetConversationRegistry()); err != nil {
 			return func(c *gin.Context) { c.JSON(http.StatusServiceUnavailable, gin.H{"error": err.Error()}) }
 		}
 	}
 
-	spec := proxycore.ProtocolSpec{
+	spec := common.ProtocolSpec{
 		Kind:         scheduler.ChannelKindResponses,
 		LogName:      "Responses",
 		HookPipeline: contentSafetyPipeline,
@@ -87,10 +87,10 @@ func responsesHandler(
 			}
 		},
 		BuildUpstreamRequest: func(c *gin.Context, up *config.UpstreamConfig, apiKey string, body []byte) (*http.Request, error) {
-			if err := beginResponsesTurn(c, sessionManager, body, c.GetString(upstreamreq.ContextKeyConversationUserID)); err != nil {
+			if err := beginResponsesTurn(c, sessionManager, body, common.ProxyContext(c).State.ConversationID); err != nil {
 				return nil, err
 			}
-			req, _, err := provider.ConvertToProviderRequest(c, up, apiKey)
+			req, _, err := common.ConvertToProviderRequest(c, provider, up, apiKey)
 			return req, err
 		},
 		RequestTimeoutOverride: func(body []byte) time.Duration {
@@ -113,16 +113,16 @@ func responsesHandler(
 	}
 	if compact {
 		spec.BuildUpstreamRequest = func(c *gin.Context, up *config.UpstreamConfig, apiKey string, body []byte) (*http.Request, error) {
-			return buildCompactRequest(c, up, apiKey, body, cfgManager, sessionManager, c.GetString(upstreamreq.ContextKeyConversationUserID))
+			return buildCompactRequest(c, up, apiKey, body, cfgManager, sessionManager, common.ProxyContext(c).State.ConversationID)
 		}
 		spec.HandleSuccess = func(c *gin.Context, resp *http.Response, up *config.UpstreamConfig, apiKey string, body []byte, startTime time.Time) (*types.Usage, error) {
 			defer resp.Body.Close()
-			return finishCompactResponse(c, resp, body, sessionManager, channelScheduler, c.GetString(upstreamreq.ContextKeyConversationUserID))
+			return finishCompactResponse(c, resp, body, sessionManager, channelScheduler, common.ProxyContext(c).State.ConversationID)
 		}
 	}
 	return gin.HandlerFunc(func(c *gin.Context) {
 		defer closeResponsesTurn(c)
-		proxycore.RunProxyRequest(c, envCfg, cfgManager, channelScheduler, spec)
+		common.RunProxyRequest(c, envCfg, cfgManager, channelScheduler, spec)
 	})
 }
 
@@ -138,14 +138,14 @@ func handleSuccess(
 	originalReq *types.ResponsesRequest,
 	originalRequestJSON []byte,
 ) (*types.Usage, error) {
-	envCfg = proxycore.RequestLogEnv(c, envCfg)
+	envCfg = common.RequestLogEnv(c, envCfg)
 	defer resp.Body.Close()
 
 	isStream := originalReq != nil && originalReq.Stream
 
 	usageRequestJSON, err := prepareResponsesUsageRequestBody(
 		originalRequestJSON,
-		c.GetBool(upstreamreq.ContextKeyResponsesHistoryBoundary),
+		common.RequestState(c).HistoryBoundary,
 	)
 	if err != nil {
 		return nil, err
@@ -184,7 +184,7 @@ func handleSuccess(
 		proxycore.LogResponseDetails(resp, bodyBytes, envCfg, "Responses")
 	}
 
-	responsesResp, err := converters.ConvertUpstreamResponseToResponses(upstreamType, originalRequestJSON, bodyBytes, "", providers.ResponseToolsForRequest(c))
+	responsesResp, err := converters.ConvertUpstreamResponseToResponses(upstreamType, originalRequestJSON, bodyBytes, "", common.ResponseToolsForRequest(c))
 	if err != nil {
 		c.JSON(500, gin.H{"error": "Failed to convert response"})
 		return nil, err
@@ -243,7 +243,7 @@ func handleSuccess(
 	if err != nil {
 		return &metricsUsage, fmt.Errorf("序列化 Responses 响应失败: %w", err)
 	}
-	responseBody, err = pipeline.RunAttachedPostResponseHooks(c.Request.Context(), c, responseBody, resp)
+	responseBody, err = pipeline.RunAttachedPostResponseHooks(c.Request.Context(), common.SafetyContext(c), responseBody, resp)
 	if err != nil {
 		return &metricsUsage, err
 	}
@@ -258,7 +258,7 @@ func handleSuccess(
 		if err := commitResponsesTurn(c, sessionManager, originalReq, historyOutput, sessionTokens, responsesResp.ID, responseUpstreamOwner(resp), false, false); err != nil {
 			return &metricsUsage, err
 		}
-		if snapshot := providers.ResponseSessionForRequest(c); snapshot != nil && snapshot.LastResponseID != "" && !c.GetBool(upstreamreq.ContextKeyResponsesPreviousIDDropped) {
+		if snapshot := common.ResponseSessionForRequest(c); snapshot != nil && snapshot.LastResponseID != "" && !common.RequestState(c).PreviousIDDropped {
 			responsesResp.PreviousID = snapshot.LastResponseID
 			responsesResp.PreviousResponseID = snapshot.LastResponseID
 		}
@@ -266,14 +266,14 @@ func handleSuccess(
 	if originalReq != nil && respitems.ResponsesItemsContainCompactionFromInput(originalReq.Input) {
 		clearResponsesPreviousIDs(responsesResp)
 	}
-	if c.GetBool(upstreamreq.ContextKeyResponsesPreviousIDDropped) {
+	if common.RequestState(c).PreviousIDDropped {
 		// 上游请求已被切换到新边界；不能把它原样返回的旧 previous ID
 		// 继续交给 Cursor，否则客户端下一轮会重新走旧服务端会话。
 		clearResponsesPreviousIDs(responsesResp)
 	}
 
 	upstreamreq.ForwardResponseHeaders(resp.Header, c.Writer)
-	proxycore.MarkRequestLogFirstToken(c)
+	common.MarkRequestLogFirstToken(c)
 	body, err := json.Marshal(responsesResp)
 	if err != nil {
 		return &metricsUsage, fmt.Errorf("编码 Responses 响应失败: %w", err)

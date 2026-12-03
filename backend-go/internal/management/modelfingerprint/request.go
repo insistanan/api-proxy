@@ -15,8 +15,8 @@ import (
 	"github.com/google/uuid"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/infra/httpclient"
+	"insistanan/api-proxy/internal/infra/upstreamcontrol"
 	"insistanan/api-proxy/internal/infra/upstreamreq"
-	"insistanan/api-proxy/internal/orchestration/upstreamcontrol"
 	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/converters"
 )
@@ -84,9 +84,7 @@ func buildRequest(ctx context.Context, target *Target, prompt string) (*http.Req
 	}
 	if target.Effort != "" {
 		// 只复用参数渲染，不读取渠道的固定档位，也不做路由或提示词处理。
-		payload, err = converters.ApplyChannelReasoningOverride(payload, &config.UpstreamConfig{
-			ServiceType: target.Protocol, ReasoningEffort: target.Effort,
-		}, target.Model)
+		payload, err = converters.ApplyChannelReasoningOverride(payload, &config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{ServiceType: target.Protocol}, UpstreamReasoning: config.UpstreamReasoning{ReasoningEffort: target.Effort}}, target.Model)
 		if err != nil {
 			return nil, fmt.Errorf("构造采样思考参数失败：%w", err)
 		}

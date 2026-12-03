@@ -12,7 +12,7 @@ import (
 )
 
 // saveDSHConfiguration 在应用服务内准备完整变更，再按凭据、配置、旧凭据清理的顺序发布。
-func saveDSHConfiguration(req saveDSHSettingsRequest) (string, string, error) {
+func saveDSHConfiguration(req SaveDSHSettingsRequest) (string, string, error) {
 	dshSettingsMu.Lock()
 	defer dshSettingsMu.Unlock()
 	path, credentialsPath := resolveDSHSettingsPath(), resolveDSHCredentialsPath()
@@ -68,7 +68,7 @@ func saveDSHConfiguration(req saveDSHSettingsRequest) (string, string, error) {
 	return path, credentialsPath, nil
 }
 
-func validateDSHSettings(req saveDSHSettingsRequest) error {
+func validateDSHSettings(req SaveDSHSettingsRequest) error {
 	if req.Providers == nil {
 		return fmt.Errorf("必须提交完整 providers 对象")
 	}
@@ -150,7 +150,7 @@ func mergeDSHProviders(previous map[string]interface{}, next map[string]DSHProvi
 
 // prepareDSHCredentials 使用新引用发布替换值，旧 settings 在提交前仍读到原凭据。
 // 删除只清理本次显式解除且不再被任何 provider 引用的值。
-func prepareDSHCredentials(path string, req *saveDSHSettingsRequest) (prepared, cleaned []byte, err error) {
+func prepareDSHCredentials(path string, req *SaveDSHSettingsRequest) (prepared, cleaned []byte, err error) {
 	if len(req.CredentialUpdates) == 0 {
 		return nil, nil, nil
 	}

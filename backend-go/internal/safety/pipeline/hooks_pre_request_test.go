@@ -11,7 +11,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/gin-gonic/gin"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/safety/sensitive"
 )
@@ -305,8 +304,7 @@ func TestContentSafetyPipelineReplacesRequestBodyAndHonorsSettings(t *testing.T)
 		t.Fatalf("更新内容安全设置失败: %v", err)
 	}
 	pipeline := NewContentSafetyPipeline(configManager)
-	recorder := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(recorder)
+	c := &RequestBinding{Ctx: t.Context()}
 	AttachHookPipeline(c, pipeline, HookContext{APIType: "messages", Model: "test"})
 
 	req := httptest.NewRequest("POST", "/v1/messages", bytes.NewBufferString(`{"messages":[{"role":"user","content":"联系电话 13800138000"}]}`))
@@ -345,7 +343,7 @@ func TestContentSafetyPipelineReplacesRequestBodyAndHonorsSettings(t *testing.T)
 	}
 	// 热更新从下一个请求生效；同一请求的多次检查使用已固定的设置快照。
 	ClearAttachedSensitiveData(c)
-	c, _ = gin.CreateTestContext(httptest.NewRecorder())
+	c = &RequestBinding{Ctx: t.Context()}
 	AttachHookPipeline(c, pipeline, HookContext{APIType: "messages", Model: "test"})
 	req = httptest.NewRequest("POST", "/v1/messages", bytes.NewBufferString(`{"messages":[{"role":"user","content":"请联系 18012345523"}]}`))
 	req.Header.Set("Content-Type", "application/json")
@@ -366,8 +364,7 @@ func TestDisabledContentSafetyPreservesRequestBytesAndMetadata(t *testing.T) {
 	defer configManager.Close()
 
 	pipeline := NewContentSafetyPipeline(configManager)
-	recorder := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(recorder)
+	c := &RequestBinding{Ctx: t.Context()}
 	AttachHookPipeline(c, pipeline, HookContext{APIType: "messages", Model: "test"})
 
 	original := []byte("{\n  \"messages\": [{\"role\": \"user\", \"content\": \"user@example.com\"}]\n}\n")
@@ -416,8 +413,7 @@ func TestContentSafetyPostResponseBlocksExecutableContexts(t *testing.T) {
 	defer configManager.Close()
 	enableDangerousCmdForTest(t, configManager)
 	pipeline := NewContentSafetyPipeline(configManager)
-	recorder := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(recorder)
+	c := &RequestBinding{Ctx: t.Context()}
 	AttachHookPipeline(c, pipeline, HookContext{APIType: "chat", Model: "test"})
 
 	tests := []struct {
@@ -499,8 +495,7 @@ func TestContentSafetyPostResponseHonorsDisabledSetting(t *testing.T) {
 		t.Fatalf("关闭危险命令检测失败: %v", err)
 	}
 	pipeline := NewContentSafetyPipeline(configManager)
-	recorder := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(recorder)
+	c := &RequestBinding{Ctx: t.Context()}
 	AttachHookPipeline(c, pipeline, HookContext{APIType: "messages"})
 	body := []byte("{\"content\":[{\"type\":\"text\",\"text\":\"```sh\\nrm -rf /\\n```\"}]}")
 	if _, err := RunAttachedPostResponseHooks(context.Background(), c, body, nil); err != nil {
@@ -516,8 +511,7 @@ func TestContentSafetyStreamOnlyChecksExecutionTools(t *testing.T) {
 	defer configManager.Close()
 	enableDangerousCmdForTest(t, configManager)
 	pipeline := NewContentSafetyPipeline(configManager)
-	recorder := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(recorder)
+	c := &RequestBinding{Ctx: t.Context()}
 	AttachHookPipeline(c, pipeline, HookContext{APIType: "messages", Stream: true})
 	if err := FeedAttachedStreamText(c, "```sh\nrm -rf"); err != nil {
 		t.Fatalf("前缀不应立即拦截: %v", err)
@@ -577,8 +571,7 @@ func TestContentSafetyStreamToolArgumentsAndProtocolError(t *testing.T) {
 	defer configManager.Close()
 	enableDangerousCmdForTest(t, configManager)
 	pipeline := NewContentSafetyPipeline(configManager)
-	recorder := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(recorder)
+	c := &RequestBinding{Ctx: t.Context()}
 	AttachHookPipeline(c, pipeline, HookContext{APIType: "chat", Stream: true})
 	if err := FeedAttachedStreamToolArgumentsForKey(c, defaultStreamToolArgumentKey, `{"command":"rm -rf `, "Bash"); err != nil {
 		t.Fatalf("不完整工具参数不应拦截: %v", err)
@@ -588,10 +581,11 @@ func TestContentSafetyStreamToolArgumentsAndProtocolError(t *testing.T) {
 	if !errors.As(err, &safetyErr) {
 		t.Fatalf("完整工具参数未拦截: %v", err)
 	}
-	if err := WriteAttachedStreamError(c, safetyErr); err != nil {
+	encoded, err := ContentSafetySSE(c, safetyErr, false)
+	if err != nil {
 		t.Fatalf("写出 Chat 流错误失败: %v", err)
 	}
-	body := recorder.Body.String()
+	body := string(encoded)
 	if !strings.Contains(body, `"type":"content_safety_error"`) || !strings.Contains(body, "DANGEROUS_COMMAND_BLOCKED") {
 		t.Fatalf("Chat 流错误格式不正确: %s", body)
 	}
@@ -608,7 +602,7 @@ func TestContentSafetyStreamToolArgumentsAndProtocolError(t *testing.T) {
 		{name: "空函数参数"},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
-			context, _ := gin.CreateTestContext(httptest.NewRecorder())
+			context := &RequestBinding{Ctx: t.Context()}
 			AttachHookPipeline(context, pipeline, HookContext{APIType: "responses", Stream: true})
 			t.Cleanup(func() { ClearAttachedSensitiveData(context) })
 			var err error
@@ -646,9 +640,7 @@ func TestContentSafetyPipelineRecordsPreResponseAndStreamBlocks(t *testing.T) {
 	}
 	defer store.Close()
 	pipeline := NewContentSafetyPipelineWithRecorder(configManager, store)
-
-	preRecorder := httptest.NewRecorder()
-	preContext, _ := gin.CreateTestContext(preRecorder)
+	preContext := &RequestBinding{Ctx: t.Context()}
 	AttachHookPipeline(preContext, pipeline, HookContext{APIType: "messages", Model: "claude-test"})
 	preRequest := httptest.NewRequest("POST", "/v1/messages", bytes.NewBufferString(
 		`{"messages":[{"role":"user","content":"包含仅用于记录测试的禁词"}]}`,
@@ -663,9 +655,7 @@ func TestContentSafetyPipelineRecordsPreResponseAndStreamBlocks(t *testing.T) {
 	if err := AssignAttachedConversation(context.Background(), preContext, "conv-shared"); err != nil {
 		t.Fatalf("关联请求前拦截记录失败: %v", err)
 	}
-
-	postRecorder := httptest.NewRecorder()
-	postContext, _ := gin.CreateTestContext(postRecorder)
+	postContext := &RequestBinding{Ctx: t.Context()}
 	AttachHookPipeline(postContext, pipeline, HookContext{APIType: "chat", Model: "gpt-test"})
 	postRequest := httptest.NewRequest("POST", "/v1/chat/completions", bytes.NewBufferString(
 		`{"messages":[{"role":"user","content":"普通请求"}]}`,
@@ -683,9 +673,7 @@ func TestContentSafetyPipelineRecordsPreResponseAndStreamBlocks(t *testing.T) {
 	if !errors.As(err, &safetyErr) || safetyErr.BlockType != sensitive.BlockTypeDangerousCmd {
 		t.Fatalf("非流式响应拦截错误 = %v", err)
 	}
-
-	streamRecorder := httptest.NewRecorder()
-	streamContext, _ := gin.CreateTestContext(streamRecorder)
+	streamContext := &RequestBinding{Ctx: t.Context()}
 	AttachHookPipeline(streamContext, pipeline, HookContext{APIType: "responses", Model: "codex-test", Stream: true})
 	streamRequest := httptest.NewRequest("POST", "/v1/responses", bytes.NewBufferString(`{"input":"普通请求"}`))
 	streamRequest.Header.Set("Content-Type", "application/json")
@@ -739,8 +727,7 @@ func TestContentSafetyPipelineReturnsRecorderFailure(t *testing.T) {
 	}
 
 	pipeline := NewContentSafetyPipelineWithRecorder(configManager, store)
-	recorder := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(recorder)
+	c := &RequestBinding{Ctx: t.Context()}
 	AttachHookPipeline(c, pipeline, HookContext{APIType: "chat", Model: "test", RequestID: "req-closed"})
 	// 危险命令只检查执行工具的参数（普通文本中的代码块不再作为命令审核），因此用 Bash 工具调用承载危险命令。
 	_, err = RunAttachedPostResponseHooks(context.Background(), c,
@@ -854,7 +841,7 @@ func TestStreamCandidateFinishKeepsOtherArgumentsPending(t *testing.T) {
 			}
 			defer manager.Close()
 			enableDangerousCmdForTest(t, manager)
-			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c := &RequestBinding{Ctx: t.Context()}
 			AttachHookPipeline(c, NewContentSafetyPipeline(manager), HookContext{APIType: protocol.api, Stream: true})
 			defer ClearAttachedSensitiveData(c)
 			if err := FeedAttachedStreamToolArgumentsForKey(c, protocol.prefix+"1.tool.0", `{"command":"echo`, "Bash"); err != nil {
@@ -890,7 +877,7 @@ func TestStreamCandidatesKeepIndependentCodeBlocks(t *testing.T) {
 	}
 	defer manager.Close()
 	enableDangerousCmdForTest(t, manager)
-	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c := &RequestBinding{Ctx: t.Context()}
 	AttachHookPipeline(c, NewContentSafetyPipeline(manager), HookContext{APIType: "chat", Stream: true})
 	defer ClearAttachedSensitiveData(c)
 	for _, fragment := range []struct{ key, text string }{

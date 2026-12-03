@@ -24,9 +24,7 @@ func TestPrepareRequestSkipsImagesProtocolImageToImage(t *testing.T) {
 	if err != nil {
 		t.Fatalf("创建请求失败: %v", err)
 	}
-	err = PrepareRequest(nil, nil, nil, nil, scheduler.ChannelKindImages, &config.UpstreamConfig{
-		Name: "shuai", ServiceType: "responses",
-	}, "gpt-image-2", "", req)
+	err = PrepareRequest(nil, nil, nil, nil, scheduler.ChannelKindImages, &config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{Name: "shuai", ServiceType: "responses"}}, "gpt-image-2", "", req)
 	if err != nil {
 		t.Fatalf("Images 图生图不应进入图片理解层: %v", err)
 	}
@@ -45,9 +43,7 @@ func TestPrepareRequest_NativeVisionDoesNotRebuildBody(t *testing.T) {
 			const body = `{"image":"原生图片正文由上游处理"}`
 			request := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body))
 			originalBody := request.Body
-			require.NoError(t, PrepareRequest(nil, nil, nil, nil, kind, &config.UpstreamConfig{
-				ServiceType: string(kind), VisionCapable: true,
-			}, "test", "", request))
+			require.NoError(t, PrepareRequest(nil, nil, nil, nil, kind, &config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{ServiceType: string(kind)}, UpstreamVision: config.UpstreamVision{VisionCapable: true}}, "test", "", request))
 			require.True(t, originalBody == request.Body)
 			actual, err := io.ReadAll(request.Body)
 			require.NoError(t, err)
@@ -73,7 +69,7 @@ func TestPrepareRequest_RejectsMalformedJSON(t *testing.T) {
 		t.Run(testCase.name, func(t *testing.T) {
 			request := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(testCase.body))
 			request.Header.Set("Content-Type", testCase.contentType)
-			err := PrepareRequest(nil, nil, nil, nil, scheduler.ChannelKindMessages, &config.UpstreamConfig{ServiceType: "claude"}, "test", "", request)
+			err := PrepareRequest(nil, nil, nil, nil, scheduler.ChannelKindMessages, &config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{ServiceType: "claude"}}, "test", "", request)
 			require.ErrorContains(t, err, testCase.wantError)
 			status, code := ErrorResponse(err)
 			require.Equal(t, http.StatusInternalServerError, status)
@@ -92,7 +88,7 @@ func TestPrepareRequest_SkipsDeclaredNonJSON(t *testing.T) {
 			request := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(body))
 			request.Header.Set("Content-Type", contentType)
 			originalBody := request.Body
-			require.NoError(t, PrepareRequest(nil, nil, nil, nil, scheduler.ChannelKindMessages, &config.UpstreamConfig{ServiceType: "claude"}, "test", "", request))
+			require.NoError(t, PrepareRequest(nil, nil, nil, nil, scheduler.ChannelKindMessages, &config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{ServiceType: "claude"}}, "test", "", request))
 			require.True(t, request.Body == originalBody, "明确的非 JSON 正文无需消费或重建")
 			actual, err := io.ReadAll(request.Body)
 			require.NoError(t, err)
@@ -107,7 +103,7 @@ func TestPrepareRequest_AcceptsCompleteJSONObject(t *testing.T) {
 			const body = "{\"messages\":[]} \r\n\t"
 			request := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(body))
 			request.Header.Set("Content-Type", contentType)
-			require.NoError(t, PrepareRequest(nil, nil, nil, nil, scheduler.ChannelKindMessages, &config.UpstreamConfig{ServiceType: "claude"}, "test", "", request))
+			require.NoError(t, PrepareRequest(nil, nil, nil, nil, scheduler.ChannelKindMessages, &config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{ServiceType: "claude"}}, "test", "", request))
 			actual, err := io.ReadAll(request.Body)
 			require.NoError(t, err)
 			require.Equal(t, body, string(actual))
@@ -123,7 +119,7 @@ func TestPrepareRequest_ReusesBufferedBodyAndPreservesReplay(t *testing.T) {
 	request.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(body)), nil }
 	for range 2 {
 		require.NoError(t, PrepareRequest(nil, nil, nil, nil, scheduler.ChannelKindMessages,
-			&config.UpstreamConfig{ServiceType: "claude"}, "test", "", request))
+			&config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{ServiceType: "claude"}}, "test", "", request))
 		got, err := upstreamreq.ReadBufferedBody(request)
 		require.NoError(t, err)
 		require.Equal(t, body, got)
@@ -296,7 +292,7 @@ func TestReplaceImagesUsesEachImageOwnDescription(t *testing.T) {
 
 func TestImageCacheKeyIncludesVisionProfile(t *testing.T) {
 	fingerprint := "sha256:example"
-	upstream := &config.UpstreamConfig{ID: "vision", ServiceType: "claude", BaseURL: "https://vision.example"}
+	upstream := &config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{ID: "vision", ServiceType: "claude", BaseURL: "https://vision.example"}}
 	profile := resolveVisionAnalysisProfile(strings.Repeat("观察", 310) + "读取 A")
 	images := []visionImage{{id: "image_1", fingerprint: fingerprint}, {id: "image_2", fingerprint: "second"}}
 	first := buildImageCacheKey(fingerprint, upstream, "vision-model-a", profile, images)

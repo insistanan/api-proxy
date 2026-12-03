@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -11,6 +12,10 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
+	"insistanan/api-proxy/internal/clients"
+	"insistanan/api-proxy/internal/clients/history"
+	"insistanan/api-proxy/internal/clients/mcpsync"
+	"insistanan/api-proxy/internal/clients/plugins"
 	"insistanan/api-proxy/internal/dialogue/session"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/infra/middleware"
@@ -22,6 +27,104 @@ import (
 var channelAdminKinds = []scheduler.ChannelKind{
 	scheduler.ChannelKindMessages, scheduler.ChannelKindResponses, scheduler.ChannelKindGemini,
 	scheduler.ChannelKindChat, scheduler.ChannelKindImages, scheduler.ChannelKindEmbeddings, scheduler.ChannelKindDecisions,
+}
+
+func TestClientRoutes_PreserveAdminBoundaryAndResponseContract(t *testing.T) {
+	manager := clients.NewPluginManager(plugins.New(nil))
+	skillsDir := t.TempDir()
+	a := &app{
+		localHistory:  history.New(),
+		pluginManager: manager,
+		mcpService:    mcpsync.NewService(mcpsync.NewStore(filepath.Join(t.TempDir(), "mcp.json"))),
+		skillsAPI:     clients.NewSkillsAPI(func() (string, error) { return skillsDir, nil }),
+		skillTranslator: func(context.Context, string, string, string, string, string) (string, string, error) {
+			t.Fatal("路由契约测试不得调用模型")
+			return "", "", nil
+		},
+	}
+	a.registerWorker("插件管理任务", manager.Close)
+	a.registerWorker("技能翻译任务", a.skillsAPI.CloseSkillTranslations)
+	t.Cleanup(func() { require.NoError(t, a.shutdown()) })
+	r := gin.New()
+	group := r.Group("/api", middleware.AdminAuthMiddleware(&config.EnvConfig{ProxyAccessKey: "test-admin"}))
+	a.setupClientAPI(group)
+	endpoints := []struct{ method, path string }{
+		{http.MethodGet, "/local-sessions"},
+		{http.MethodGet, "/local-sessions/:key/messages"},
+		{http.MethodGet, "/local-sessions/:key/content"},
+		{http.MethodGet, "/local-sessions/:key/search"},
+		{http.MethodPost, "/local-sessions/:key/delete-preview"},
+		{http.MethodDelete, "/local-sessions/:key"},
+		{http.MethodPost, "/local-sessions/restore"},
+		{http.MethodGet, "/plugins"},
+		{http.MethodPost, "/plugins/actions"},
+		{http.MethodPost, "/plugins/markets"},
+		{http.MethodPost, "/plugins/runtime/connect"},
+		{http.MethodDelete, "/plugins/runtime"},
+		{http.MethodGet, "/plugins/runtime/versions"},
+		{http.MethodGet, "/plugins/tasks"},
+		{http.MethodDelete, "/plugins/tasks/:id"},
+		{http.MethodGet, "/tools/:tool/version"},
+		{http.MethodGet, "/settings/claude-code"},
+		{http.MethodPut, "/settings/claude-code"},
+		{http.MethodGet, "/settings/opencode"},
+		{http.MethodPut, "/settings/opencode"},
+		{http.MethodGet, "/settings/codex"},
+		{http.MethodPut, "/settings/codex"},
+		{http.MethodPut, "/settings/codex/model-catalog"},
+		{http.MethodGet, "/settings/dsh"},
+		{http.MethodPut, "/settings/dsh"},
+		{http.MethodGet, "/settings/agent-prompt/:agent"},
+		{http.MethodPut, "/settings/agent-prompt/:agent"},
+		{http.MethodGet, "/mcp"},
+		{http.MethodPut, "/mcp"},
+		{http.MethodPost, "/mcp/toggle"},
+		{http.MethodGet, "/skills/translation"},
+		{http.MethodPost, "/skills/translation"},
+		{http.MethodDelete, "/skills/translation/:taskId"},
+	}
+	routes := r.Routes()
+	registered := make(map[string]bool, len(routes))
+	for _, route := range routes {
+		registered[route.Method+" "+route.Path] = true
+	}
+	for _, endpoint := range endpoints {
+		require.True(t, registered[endpoint.method+" /api"+endpoint.path], "路由未注册: %s %s", endpoint.method, endpoint.path)
+	}
+	// 整个 /api 客户端分组必须统一由 AdminAuthMiddleware 守卫。
+	for _, route := range routes {
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(route.Method, route.Path, nil))
+		require.Equal(t, http.StatusUnauthorized, w.Code, route.Path)
+	}
+	// 只使用无效输入和任务快照，不扫描本机历史、不运行 CLI 或查询网络。
+	w := channelAdminRequest(t, r, http.MethodGet, "/api/plugins/tasks", "", http.StatusOK)
+	require.JSONEq(t, `{"tasks":[]}`, w.Body.String())
+	require.Equal(t, "no-store", w.Header().Get("Cache-Control"))
+	channelAdminRequest(t, r, http.MethodGet, "/api/tools/unsupported/version", "", http.StatusBadRequest)
+	channelAdminRequest(t, r, http.MethodGet, "/api/local-sessions?offset=invalid", "", http.StatusBadRequest)
+	channelAdminRequest(t, r, http.MethodDelete, "/api/local-sessions/session", `{}`, http.StatusBadRequest)
+	channelAdminRequest(t, r, http.MethodDelete, "/api/plugins/tasks/missing", "", http.StatusNotFound)
+	for _, test := range []struct{ path, body string }{
+		{"/settings/claude-code", `{"credentialKind":"invalid"}`},
+		{"/settings/opencode", `{}`},
+		{"/settings/codex", `{}`},
+		{"/settings/codex/model-catalog", `{"action":"invalid"}`},
+		{"/settings/dsh", `{}`},
+		{"/settings/agent-prompt/unsupported", `invalid-json`},
+	} {
+		channelAdminRequest(t, r, http.MethodPut, "/api"+test.path, test.body, http.StatusBadRequest)
+	}
+	channelAdminRequest(t, r, http.MethodPut, "/api/mcp", `{"servers":[]}`, http.StatusPreconditionRequired)
+	channelAdminRequest(t, r, http.MethodPost, "/api/mcp/toggle", `{}`, http.StatusBadRequest)
+	w = channelAdminRequest(t, r, http.MethodGet, "/api/skills/translation", "", http.StatusOK)
+	require.JSONEq(t, `{"task":null}`, w.Body.String())
+	channelAdminRequest(t, r, http.MethodPost, "/api/skills/translation", `{}`, http.StatusBadRequest)
+	channelAdminRequest(t, r, http.MethodDelete, "/api/skills/translation/stale-task", "", http.StatusConflict)
+	require.NoError(t, a.shutdown())
+	channelAdminRequest(t, r, http.MethodPost, "/api/skills/translation", `{"channelId":"channel","model":"model","protocol":"messages"}`, http.StatusServiceUnavailable)
+	w = channelAdminRequest(t, r, http.MethodPost, "/api/plugins/actions", `{"agent":"claude","operation":"install"}`, http.StatusServiceUnavailable)
+	require.Contains(t, w.Body.String(), "插件管理器正在退出")
 }
 
 func TestFingerprintRouteRequiresAdminAndStableChannel(t *testing.T) {
@@ -43,9 +146,7 @@ func TestFingerprintRouteRequiresAdminAndStableChannel(t *testing.T) {
 	require.Equal(t, http.StatusUnauthorized, w.Code)
 	w = channelAdminRequest(t, r, http.MethodPost, "/api/channels/missing/fingerprint", `{"model":"requested"}`, http.StatusNotFound)
 	require.Contains(t, w.Body.String(), "渠道不存在")
-	added, err := a.cfgManager.AddChannel("messages", config.UpstreamConfig{
-		Name: "指纹查询测试", ServiceType: "claude", BaseURL: "https://example.invalid", APIKeys: []string{"fixture-key"},
-	})
+	added, err := a.cfgManager.AddChannel("messages", config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{Name: "指纹查询测试", ServiceType: "claude", BaseURL: "https://example.invalid", APIKeys: []string{"fixture-key"}}})
 	require.NoError(t, err)
 	require.True(t, strings.HasPrefix(added.ID, "ch_"))
 	w = channelAdminRequest(t, r, http.MethodGet, "/api/channels/"+added.ID+"/fingerprint", "", http.StatusOK)
@@ -156,15 +257,9 @@ func TestChannelAdminRouteContract(t *testing.T) {
 
 func TestChannelDeletionImpactRoutesAndCrossProtocolDetach(t *testing.T) {
 	r, a := newChannelAdminTestRouter(t)
-	vision, err := a.cfgManager.AddChannel("messages", config.UpstreamConfig{
-		Name: "vision", BaseURL: "https://example.com", APIKeys: []string{"secret-fixture"}, ServiceType: "openai",
-		VisionCapable: true, ExcludeFromConversation: true,
-	})
+	vision, err := a.cfgManager.AddChannel("messages", config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{Name: "vision", BaseURL: "https://example.com", APIKeys: []string{"secret-fixture"}, ServiceType: "openai"}, UpstreamScheduling: config.UpstreamScheduling{ExcludeFromConversation: true}, UpstreamVision: config.UpstreamVision{VisionCapable: true}})
 	require.NoError(t, err)
-	_, err = a.cfgManager.AddChannel("chat", config.UpstreamConfig{
-		Name: "owner", BaseURL: "https://example.com", APIKeys: []string{"owner-fixture"}, ServiceType: "openai",
-		VisionLayerEnabled: true, VisionLayerChannelID: vision.ID, VisionLayerModel: "vision-model",
-	})
+	_, err = a.cfgManager.AddChannel("chat", config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{Name: "owner", BaseURL: "https://example.com", APIKeys: []string{"owner-fixture"}, ServiceType: "openai"}, UpstreamVision: config.UpstreamVision{VisionLayerEnabled: true, VisionLayerChannelID: vision.ID, VisionLayerModel: "vision-model"}})
 	require.NoError(t, err)
 	path := fmt.Sprintf("/api/messages/channels/%d/deletion-impact", vision.Index)
 	w := httptest.NewRecorder()

@@ -2,10 +2,8 @@ package proxycore
 
 import (
 	"context"
-	"insistanan/api-proxy/internal/storage/logbody"
-
-	"github.com/gin-gonic/gin"
 	"insistanan/api-proxy/internal/infra/config"
+	"insistanan/api-proxy/internal/storage/logbody"
 	"insistanan/api-proxy/internal/storage/logger"
 )
 
@@ -25,14 +23,14 @@ func capturePolicy(ctx context.Context, env *config.EnvConfig) logger.CapturePol
 	return logger.CapturePolicy{Request: current.EnableRequestLogs, Response: current.EnableResponseLogs, Mode: mode, BodyLimit: limit, Paused: logger.Default().BodyCapturePaused()}
 }
 
-func bindCapturePolicy(c *gin.Context, env *config.EnvConfig) logger.CapturePolicy {
+func bindCapturePolicy(c *ProxyContext, env *config.EnvConfig) logger.CapturePolicy {
 	policy := capturePolicy(c.Request.Context(), env)
 	c.Request = c.Request.WithContext(logger.ContextWithCapturePolicy(c.Request.Context(), policy))
 	return policy
 }
 
 // RequestLogEnv 返回固定副本，防止正文绕过 metadata / budget 策略进入运行日志。
-func RequestLogEnv(c *gin.Context, env *config.EnvConfig) *config.EnvConfig {
+func RequestLogEnv(c *ProxyContext, env *config.EnvConfig) *config.EnvConfig {
 	current := env.Snapshot()
 	policy := capturePolicy(c.Request.Context(), env)
 	current.EnableRequestLogs = policy.BodyState(false) == ""

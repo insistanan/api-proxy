@@ -5,19 +5,17 @@ import (
 	"compress/gzip"
 	"context"
 	"errors"
+	"insistanan/api-proxy/internal/infra/config"
+	"insistanan/api-proxy/internal/orchestration/scheduler"
 	"insistanan/api-proxy/internal/protocol/codec"
+	"insistanan/api-proxy/internal/protocol/types"
+	"insistanan/api-proxy/internal/storage/metrics"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/gin-gonic/gin"
-	"insistanan/api-proxy/internal/infra/config"
-	"insistanan/api-proxy/internal/orchestration/scheduler"
-	"insistanan/api-proxy/internal/protocol/types"
-	"insistanan/api-proxy/internal/storage/metrics"
 )
 
 func TestUpstreamAttemptDisablesModelFailoverAfterFirstMapping(t *testing.T) {
@@ -30,13 +28,9 @@ func TestUpstreamAttemptDisablesModelFailoverAfterFirstMapping(t *testing.T) {
 	metricsManager := metrics.NewMetricsManager()
 	t.Cleanup(metricsManager.Stop)
 
-	upstream := &config.UpstreamConfig{
-		BaseURL: "https://example.com",
-		APIKeys: []string{"test-key"},
-		ModelMapping: map[string][]string{
-			"requested-model": {"first-model", "second-model"},
-		},
-	}
+	upstream := &config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{BaseURL: "https://example.com", APIKeys: []string{"test-key"}}, UpstreamModelRouting: config.UpstreamModelRouting{ModelMapping: map[string][]string{
+		"requested-model": {"first-model", "second-model"},
+	}}}
 	stopErr := errors.New("stop after observing mapped model")
 	var resolvedModels []string
 
@@ -53,10 +47,10 @@ func TestUpstreamAttemptDisablesModelFailoverAfterFirstMapping(t *testing.T) {
 			resolvedModels = append(resolvedModels, config.ResolveUpstreamModel("requested-model", upstream))
 			return "", stopErr
 		},
-		BuildRequest: func(*gin.Context, *config.UpstreamConfig, string) (*http.Request, error) {
+		BuildRequest: func(*ProxyContext, *config.UpstreamConfig, string) (*http.Request, error) {
 			return nil, errors.New("unexpected build request")
 		},
-		HandleSuccess: func(*gin.Context, *http.Response, *config.UpstreamConfig, string) (*types.Usage, error) {
+		HandleSuccess: func(*ProxyContext, *http.Response, *config.UpstreamConfig, string) (*types.Usage, error) {
 			return nil, errors.New("unexpected success handler")
 		},
 	})
@@ -78,11 +72,9 @@ func TestUpstreamAttemptStopsModelFailoverOnContextCancel(t *testing.T) {
 
 	result := runConfiguredAttempt(t, UpstreamAttempt{
 		Context: newAttemptTestContext(ctx),
-		Upstream: &config.UpstreamConfig{
-			ModelMapping: map[string][]string{
-				"requested-model": {"first-model", "second-model"},
-			},
-		},
+		Upstream: &config.UpstreamConfig{UpstreamModelRouting: config.UpstreamModelRouting{ModelMapping: map[string][]string{
+			"requested-model": {"first-model", "second-model"},
+		}}},
 		RequestedModel:     "requested-model",
 		AllowModelFailover: true,
 	})
@@ -102,7 +94,7 @@ func TestUpstreamAttemptBuildPreparedRequestClassifiesBuildError(t *testing.T) {
 	buildErr := errors.New("build request failed")
 	attempt := UpstreamAttempt{
 		Context: newAttemptTestContext(context.Background()),
-		BuildRequest: func(*gin.Context, *config.UpstreamConfig, string) (*http.Request, error) {
+		BuildRequest: func(*ProxyContext, *config.UpstreamConfig, string) (*http.Request, error) {
 			return nil, buildErr
 		},
 	}
@@ -119,8 +111,8 @@ func TestUpstreamAttemptBuildPreparedRequestClassifiesBuildError(t *testing.T) {
 	}
 }
 
-func newAttemptTestContext(ctx context.Context) *gin.Context {
-	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+func newAttemptTestContext(ctx context.Context) *ProxyContext {
+	c, _ := createProxyTestContext(httptest.NewRecorder())
 	c.Request = httptest.NewRequest(http.MethodPost, "/", nil).WithContext(ctx)
 	return c
 }
@@ -227,10 +219,7 @@ func TestUpstreamAttemptReadBodyErrorFailsOverToNextKey(t *testing.T) {
 	channelScheduler := scheduler.NewChannelScheduler(cfgManager, map[scheduler.ChannelKind]*metrics.MetricsManager{scheduler.ChannelKindMessages: metricsManager}, nil, nil)
 	t.Cleanup(channelScheduler.Stop)
 
-	upstream := &config.UpstreamConfig{
-		BaseURL: server.URL,
-		APIKeys: []string{"key-a", "key-b"},
-	}
+	upstream := &config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{BaseURL: server.URL, APIKeys: []string{"key-a", "key-b"}}}
 	var successKeys []string
 
 	result := runConfiguredAttempt(t, UpstreamAttempt{
@@ -251,7 +240,7 @@ func TestUpstreamAttemptReadBodyErrorFailsOverToNextKey(t *testing.T) {
 			}
 			return "", errors.New("没有可用密钥")
 		},
-		BuildRequest: func(_ *gin.Context, up *config.UpstreamConfig, apiKey string) (*http.Request, error) {
+		BuildRequest: func(_ *ProxyContext, up *config.UpstreamConfig, apiKey string) (*http.Request, error) {
 			req, err := http.NewRequest(http.MethodPost, server.URL, nil)
 			if err != nil {
 				return nil, err
@@ -259,7 +248,7 @@ func TestUpstreamAttemptReadBodyErrorFailsOverToNextKey(t *testing.T) {
 			req.Header.Set("x-api-key", apiKey)
 			return req, nil
 		},
-		HandleSuccess: func(_ *gin.Context, resp *http.Response, _ *config.UpstreamConfig, apiKey string) (*types.Usage, error) {
+		HandleSuccess: func(_ *ProxyContext, resp *http.Response, _ *config.UpstreamConfig, apiKey string) (*types.Usage, error) {
 			defer resp.Body.Close()
 			if _, err := io.ReadAll(resp.Body); err != nil {
 				return nil, err
@@ -305,10 +294,7 @@ func TestUpstreamAttempt2xxErrorEnvelopeFailsOverToNextKey(t *testing.T) {
 	channelScheduler := scheduler.NewChannelScheduler(cfgManager, map[scheduler.ChannelKind]*metrics.MetricsManager{scheduler.ChannelKindMessages: metricsManager}, nil, nil)
 	t.Cleanup(channelScheduler.Stop)
 
-	upstream := &config.UpstreamConfig{
-		BaseURL: server.URL,
-		APIKeys: []string{"key-a", "key-b"},
-	}
+	upstream := &config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{BaseURL: server.URL, APIKeys: []string{"key-a", "key-b"}}}
 	handleSuccessCalls := 0
 
 	result := runConfiguredAttempt(t, UpstreamAttempt{
@@ -329,7 +315,7 @@ func TestUpstreamAttempt2xxErrorEnvelopeFailsOverToNextKey(t *testing.T) {
 			}
 			return "", errors.New("没有可用密钥")
 		},
-		BuildRequest: func(_ *gin.Context, up *config.UpstreamConfig, apiKey string) (*http.Request, error) {
+		BuildRequest: func(_ *ProxyContext, up *config.UpstreamConfig, apiKey string) (*http.Request, error) {
 			req, err := http.NewRequest(http.MethodPost, server.URL, nil)
 			if err != nil {
 				return nil, err
@@ -337,7 +323,7 @@ func TestUpstreamAttempt2xxErrorEnvelopeFailsOverToNextKey(t *testing.T) {
 			req.Header.Set("x-api-key", apiKey)
 			return req, nil
 		},
-		HandleSuccess: func(_ *gin.Context, resp *http.Response, _ *config.UpstreamConfig, apiKey string) (*types.Usage, error) {
+		HandleSuccess: func(_ *ProxyContext, resp *http.Response, _ *config.UpstreamConfig, apiKey string) (*types.Usage, error) {
 			handleSuccessCalls++
 			defer resp.Body.Close()
 			return &types.Usage{}, nil
@@ -407,10 +393,7 @@ func TestUpstreamAttemptThinkingBudgetRectifierRetriesSuccessfully(t *testing.T)
 	channelScheduler := scheduler.NewChannelScheduler(cfgManager, map[scheduler.ChannelKind]*metrics.MetricsManager{scheduler.ChannelKindMessages: metricsManager}, nil, nil)
 	t.Cleanup(channelScheduler.Stop)
 
-	upstream := &config.UpstreamConfig{
-		BaseURL: server.URL,
-		APIKeys: []string{"key-a"},
-	}
+	upstream := &config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{BaseURL: server.URL, APIKeys: []string{"key-a"}}}
 
 	initialBody := `{"model":"claude-3-7-sonnet-20250219","thinking":{"type":"enabled","budget_tokens":500},"max_tokens":1000}`
 	result := runConfiguredAttempt(t, UpstreamAttempt{
@@ -427,12 +410,12 @@ func TestUpstreamAttemptThinkingBudgetRectifierRetriesSuccessfully(t *testing.T)
 		NextAPIKey: func(up *config.UpstreamConfig, failedKeys map[string]bool) (string, error) {
 			return up.APIKeys[0], nil
 		},
-		BuildRequest: func(c *gin.Context, up *config.UpstreamConfig, apiKey string) (*http.Request, error) {
+		BuildRequest: func(c *ProxyContext, up *config.UpstreamConfig, apiKey string) (*http.Request, error) {
 			bodyBytes, _ := io.ReadAll(c.Request.Body)
 			req, err := http.NewRequest(http.MethodPost, server.URL, strings.NewReader(string(bodyBytes)))
 			return req, err
 		},
-		HandleSuccess: func(_ *gin.Context, resp *http.Response, _ *config.UpstreamConfig, apiKey string) (*types.Usage, error) {
+		HandleSuccess: func(_ *ProxyContext, resp *http.Response, _ *config.UpstreamConfig, apiKey string) (*types.Usage, error) {
 			defer resp.Body.Close()
 			return &types.Usage{}, nil
 		},
@@ -479,10 +462,7 @@ func TestUpstreamAttemptThinkingSignatureRectifierRetriesSuccessfully(t *testing
 	channelScheduler := scheduler.NewChannelScheduler(cfgManager, map[scheduler.ChannelKind]*metrics.MetricsManager{scheduler.ChannelKindMessages: metricsManager}, nil, nil)
 	t.Cleanup(channelScheduler.Stop)
 
-	upstream := &config.UpstreamConfig{
-		BaseURL: server.URL,
-		APIKeys: []string{"key-a"},
-	}
+	upstream := &config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{BaseURL: server.URL, APIKeys: []string{"key-a"}}}
 
 	initialBody := `{"model":"claude-3-7-sonnet-20250219","messages":[{"role":"assistant","content":[{"type":"thinking","thinking":"text","signature":"bad_signature"},{"type":"text","text":"hi"}]}]}`
 	result := runConfiguredAttempt(t, UpstreamAttempt{
@@ -499,12 +479,12 @@ func TestUpstreamAttemptThinkingSignatureRectifierRetriesSuccessfully(t *testing
 		NextAPIKey: func(up *config.UpstreamConfig, failedKeys map[string]bool) (string, error) {
 			return up.APIKeys[0], nil
 		},
-		BuildRequest: func(c *gin.Context, up *config.UpstreamConfig, apiKey string) (*http.Request, error) {
+		BuildRequest: func(c *ProxyContext, up *config.UpstreamConfig, apiKey string) (*http.Request, error) {
 			bodyBytes, _ := io.ReadAll(c.Request.Body)
 			req, err := http.NewRequest(http.MethodPost, server.URL, strings.NewReader(string(bodyBytes)))
 			return req, err
 		},
-		HandleSuccess: func(_ *gin.Context, resp *http.Response, _ *config.UpstreamConfig, apiKey string) (*types.Usage, error) {
+		HandleSuccess: func(_ *ProxyContext, resp *http.Response, _ *config.UpstreamConfig, apiKey string) (*types.Usage, error) {
 			defer resp.Body.Close()
 			return &types.Usage{}, nil
 		},
@@ -556,12 +536,7 @@ func TestUpstreamAttemptMediaSanitizerRetriesSuccessfully(t *testing.T) {
 
 	// 渠道声明支持图片（visionlayer 因此放行原图），上游却回模态拒绝——
 	// 这正是 mediasanitizer 的适用场景；VisionCapable=false 的渠道图片早被转成文本了。
-	upstream := &config.UpstreamConfig{
-		BaseURL:       server.URL,
-		APIKeys:       []string{"key-a"},
-		ServiceType:   "claude",
-		VisionCapable: true,
-	}
+	upstream := &config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{BaseURL: server.URL, APIKeys: []string{"key-a"}, ServiceType: "claude"}, UpstreamVision: config.UpstreamVision{VisionCapable: true}}
 
 	initialBody := `{"model":"deepseek-chat","messages":[{"role":"user","content":[{"type":"image","source":{"type":"base64","data":"xyz"}},{"type":"text","text":"hi"}]}]}`
 	result := runConfiguredAttempt(t, UpstreamAttempt{
@@ -578,12 +553,12 @@ func TestUpstreamAttemptMediaSanitizerRetriesSuccessfully(t *testing.T) {
 		NextAPIKey: func(up *config.UpstreamConfig, failedKeys map[string]bool) (string, error) {
 			return up.APIKeys[0], nil
 		},
-		BuildRequest: func(c *gin.Context, up *config.UpstreamConfig, apiKey string) (*http.Request, error) {
+		BuildRequest: func(c *ProxyContext, up *config.UpstreamConfig, apiKey string) (*http.Request, error) {
 			bodyBytes, _ := io.ReadAll(c.Request.Body)
 			req, err := http.NewRequest(http.MethodPost, server.URL, strings.NewReader(string(bodyBytes)))
 			return req, err
 		},
-		HandleSuccess: func(_ *gin.Context, resp *http.Response, _ *config.UpstreamConfig, apiKey string) (*types.Usage, error) {
+		HandleSuccess: func(_ *ProxyContext, resp *http.Response, _ *config.UpstreamConfig, apiKey string) (*types.Usage, error) {
 			defer resp.Body.Close()
 			return &types.Usage{}, nil
 		},

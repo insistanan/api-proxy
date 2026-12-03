@@ -21,7 +21,6 @@ import (
 	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/converters"
 	respitems "insistanan/api-proxy/internal/protocol/items"
-	"insistanan/api-proxy/internal/protocol/providers"
 	"insistanan/api-proxy/internal/protocol/tokenusage"
 	"insistanan/api-proxy/internal/protocol/types"
 	"insistanan/api-proxy/internal/proxycore"
@@ -103,7 +102,7 @@ func handleStreamSuccess(in responsesStreamInput) (usage *types.Usage, resultErr
 }
 
 func newResponsesStreamRun(in responsesStreamInput) (*responsesStreamRun, error) {
-	run := &responsesStreamRun{in: in, envCfg: proxycore.RequestLogEnv(in.GinCtx, in.EnvConfig)}
+	run := &responsesStreamRun{in: in, envCfg: common.RequestLogEnv(in.GinCtx, in.EnvConfig)}
 	if run.envCfg.Current().EnableResponseLogs {
 		log.Printf("[Responses-Stream] Responses 流式响应开始: %dms, 状态: %d",
 			time.Since(in.StartTime).Milliseconds(), in.Resp.StatusCode)
@@ -116,7 +115,7 @@ func newResponsesStreamRun(in responsesStreamInput) (*responsesStreamRun, error)
 	}
 
 	run.flusher, _ = in.GinCtx.Writer.(http.Flusher)
-	run.stopVeto = pipeline.BindAttachedStreamVeto(in.GinCtx, in.Resp.Body)
+	run.stopVeto = pipeline.BindAttachedStreamVeto(common.SafetyContext(in.GinCtx), in.Resp.Body)
 	run.stopBodyBinding = codec.BindStreamBody(in.GinCtx.Request.Context(), in.Resp.Body)
 	if err := run.wrapCompressedBody(); err != nil {
 		run.close()
@@ -185,7 +184,7 @@ func (r *responsesStreamRun) run() (usage *types.Usage, resultErr error) {
 		if skip {
 			continue
 		}
-		if err := pipeline.AttachedStreamVetoError(r.in.GinCtx); err != nil {
+		if err := pipeline.AttachedStreamVetoError(common.SafetyContext(r.in.GinCtx)); err != nil {
 			return nil, err
 		}
 		line := strings.TrimSuffix(strings.TrimSuffix(string(rawLine), "\n"), "\r")
@@ -254,8 +253,8 @@ func (r *responsesStreamRun) readLine() (rawLine []byte, upstreamEvent codec.SSE
 
 func (r *responsesStreamRun) checkVeto() error {
 	select {
-	case <-pipeline.AttachedStreamVetoDone(r.in.GinCtx):
-		return pipeline.HandleAttachedStreamVeto(r.in.GinCtx)
+	case <-pipeline.AttachedStreamVetoDone(common.SafetyContext(r.in.GinCtx)):
+		return pipeline.HandleAttachedStreamVeto(common.SafetyContext(r.in.GinCtx))
 	default:
 		return nil
 	}
@@ -284,7 +283,7 @@ func (r *responsesStreamRun) convertUpstreamLine(finalizing bool, line string, u
 	default:
 		return converters.ConvertUpstreamStreamLineToResponses(
 			r.in.GinCtx.Request.Context(), r.in.UpstreamType, r.in.OriginalReq.Model, r.in.OriginalRequestJSON, []byte(line), &r.converterState,
-			providers.ResponseToolsForRequest(r.in.GinCtx),
+			common.ResponseToolsForRequest(r.in.GinCtx),
 		)
 	}
 }
@@ -410,21 +409,21 @@ func (r *responsesStreamRun) prepareEventForClient(event, kind string) (string, 
 	}
 	if kind == "response.completed" && r.in.OriginalReq != nil &&
 		(respitems.ResponsesItemsContainCompactionFromInput(r.in.OriginalReq.Input) ||
-			r.in.GinCtx.GetBool(upstreamreq.ContextKeyResponsesPreviousIDDropped)) {
+			common.RequestState(r.in.GinCtx).PreviousIDDropped) {
 		eventToSend = clearResponsesPreviousIDsFromCompletedEvent(eventToSend)
 	}
 	text, toolArguments := extractResponsesStreamSafetyFragments(eventToSend)
-	if err := pipeline.FeedAttachedStreamText(r.in.GinCtx, text); err != nil {
+	if err := pipeline.FeedAttachedStreamText(common.SafetyContext(r.in.GinCtx), text); err != nil {
 		return "", err
 	}
 	for _, toolArgument := range toolArguments {
 		var err error
 		if toolArgument.rawInput {
-			err = pipeline.FeedAttachedStreamToolInput(r.in.GinCtx, toolArgument.key, toolArgument.fragment, toolArgument.snapshot, toolArgument.name)
+			err = pipeline.FeedAttachedStreamToolInput(common.SafetyContext(r.in.GinCtx), toolArgument.key, toolArgument.fragment, toolArgument.snapshot, toolArgument.name)
 		} else if toolArgument.snapshot {
-			err = pipeline.FeedAttachedStreamToolArgumentsSnapshot(r.in.GinCtx, toolArgument.key, toolArgument.fragment, toolArgument.name)
+			err = pipeline.FeedAttachedStreamToolArgumentsSnapshot(common.SafetyContext(r.in.GinCtx), toolArgument.key, toolArgument.fragment, toolArgument.name)
 		} else {
-			err = pipeline.FeedAttachedStreamToolArgumentsForKey(r.in.GinCtx, toolArgument.key, toolArgument.fragment, toolArgument.name)
+			err = pipeline.FeedAttachedStreamToolArgumentsForKey(common.SafetyContext(r.in.GinCtx), toolArgument.key, toolArgument.fragment, toolArgument.name)
 		}
 		if err != nil {
 			return "", err
@@ -432,7 +431,7 @@ func (r *responsesStreamRun) prepareEventForClient(event, kind string) (string, 
 	}
 	// 会话持久化保存客户端可见的已还原内容；下一轮即使只携带
 	// previous_response_id，也会重新经过上行脱敏而不会遗留旧占位符。
-	return pipeline.RestoreAttachedSSEEvent(r.in.GinCtx, eventToSend)
+	return pipeline.RestoreAttachedSSEEvent(common.SafetyContext(r.in.GinCtx), eventToSend)
 }
 
 func (r *responsesStreamRun) startStream() {
@@ -458,7 +457,7 @@ func (r *responsesStreamRun) writeEvent(event string, terminal bool) bool {
 		return false
 	}
 	r.startStream()
-	proxycore.MarkRequestLogFirstToken(r.in.GinCtx)
+	common.MarkRequestLogFirstToken(r.in.GinCtx)
 	if err := common.WriteStream(r.in.GinCtx.Writer, r.flusher, []byte(event)); err != nil {
 		r.clientGone = true
 		r.streamWriteErr = err
@@ -561,7 +560,7 @@ func (r *responsesStreamRun) finalize() (*types.Usage, error) {
 			return nil, err
 		}
 	}
-	remaining, err := pipeline.DrainAttachedStreamRestoration(r.in.GinCtx)
+	remaining, err := pipeline.DrainAttachedStreamRestoration(common.SafetyContext(r.in.GinCtx))
 	if err != nil {
 		return nil, err
 	}
@@ -570,7 +569,7 @@ func (r *responsesStreamRun) finalize() (*types.Usage, error) {
 			return nil, r.streamWriteErr
 		}
 	}
-	if err := pipeline.FlushAttachedStreamHooks(r.in.GinCtx); err != nil {
+	if err := pipeline.FlushAttachedStreamHooks(common.SafetyContext(r.in.GinCtx)); err != nil {
 		return nil, err
 	}
 

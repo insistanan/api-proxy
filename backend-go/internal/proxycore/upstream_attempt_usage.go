@@ -2,15 +2,13 @@ package proxycore
 
 import (
 	"encoding/json"
-	"net/http"
-	"time"
-
-	"github.com/gin-gonic/gin"
 	"insistanan/api-proxy/internal/protocol/tokenusage"
 	"insistanan/api-proxy/internal/protocol/types"
+	"net/http"
+	"time"
 )
 
-func recordAttemptUsage(c *gin.Context, observation *availabilityObservation, attemptID string, at time.Time, usage *types.Usage) {
+func recordAttemptUsage(c *ProxyContext, observation *availabilityObservation, attemptID string, at time.Time, usage *types.Usage) {
 	if c == nil || c.Request == nil || observation == nil || (!observation.sent && observation.upstreamStatusCode == 0) {
 		return
 	}

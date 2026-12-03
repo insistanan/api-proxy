@@ -14,7 +14,7 @@ func DownloadClient(cfg *config.ConfigManager, timeout time.Duration) (*http.Cli
 	proxyURL := ""
 	if cfg != nil {
 		var err error
-		proxyURL, err = cfg.ResolveUpstreamProxyURL(&config.UpstreamConfig{ProxyMode: config.ProxyModeInherit})
+		proxyURL, err = cfg.ResolveUpstreamProxyURL(&config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{ProxyMode: config.ProxyModeInherit}})
 		if err != nil {
 			return nil, fmt.Errorf("解析资源下载代理失败: %w", err)
 		}

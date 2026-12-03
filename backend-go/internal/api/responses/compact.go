@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"insistanan/api-proxy/internal/api/common"
 	"io"
 	"net/http"
 	"strings"
@@ -15,9 +16,9 @@ import (
 	"github.com/tidwall/sjson"
 	"insistanan/api-proxy/internal/dialogue/session"
 	"insistanan/api-proxy/internal/infra/config"
+	"insistanan/api-proxy/internal/infra/upstreamcontrol"
 	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"insistanan/api-proxy/internal/orchestration/scheduler"
-	"insistanan/api-proxy/internal/orchestration/upstreamcontrol"
 	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/converters"
 	respitems "insistanan/api-proxy/internal/protocol/items"
@@ -60,7 +61,7 @@ func handleSingleChannelCompact(
 	conversationID string,
 	model string,
 ) {
-	upstream, channelIndex, err := proxycore.ResolveCompactionSource(c, cfgManager, channelScheduler, scheduler.ChannelKindResponses, bodyBytes, model, conversationID)
+	upstream, _, err := common.ResolveCompactionSource(c, cfgManager, channelScheduler, scheduler.ChannelKindResponses, bodyBytes, model, conversationID)
 	if err != nil {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": err.Error()})
 		return
@@ -71,12 +72,12 @@ func handleSingleChannelCompact(
 		return
 	}
 	defer selection.Permit.Release()
-	upstream, channelIndex = selection.Upstream, selection.ChannelIndex
+	upstream, channelIndex := selection.Upstream, selection.ChannelIndex
 	result := compactAttempt(c, upstream, channelIndex, selection.Permit, cfgManager, sessionManager,
 		channelScheduler, bodyBytes, conversationID, envCfg).TryWithModelMappingFailover()
 	result.RecordPermitHealth(selection.Permit)
 	if !result.Handled {
-		proxycore.HandleAllKeysFailed(c, cfgManager.GetFuzzyModeEnabledForProtocol("responses"), result.FailoverError, result.LastError, "Responses")
+		common.HandleAllKeysFailed(c, cfgManager.GetFuzzyModeEnabledForProtocol("responses"), result.FailoverError, result.LastError, "Responses")
 	}
 }
 
@@ -91,7 +92,7 @@ func handleMultiChannelCompact(
 	conversationID string,
 	model string,
 ) {
-	proxycore.HandleMultiChannelFailover(c, envCfg, channelScheduler, scheduler.ChannelKindResponses,
+	proxycore.HandleMultiChannelFailover(common.ProxyContext(c), envCfg, channelScheduler, scheduler.ChannelKindResponses,
 		"Responses", conversationID, model, cfgManager.GetFuzzyModeEnabledForProtocol("responses"),
 		func(selection *scheduler.SelectionResult) proxycore.UpstreamAttemptResult {
 			result := compactAttempt(c, selection.Upstream, selection.ChannelIndex, selection.Permit,
@@ -101,8 +102,8 @@ func handleMultiChannelCompact(
 			return result
 		},
 		nil,
-		func(c *gin.Context, failoverErr *proxycore.FailoverError, lastError error) {
-			proxycore.HandleAllChannelsFailed(c, cfgManager.GetFuzzyModeEnabledForProtocol("responses"), failoverErr, lastError, "Responses")
+		func(core *proxycore.ProxyContext, failoverErr *proxycore.FailoverError, lastError error) {
+			common.HandleAllChannelsFailed(c, cfgManager.GetFuzzyModeEnabledForProtocol("responses"), failoverErr, lastError, "Responses")
 		})
 }
 
@@ -135,7 +136,7 @@ func compactAttempt(
 		urls = scheduler.PreferBaseURLInResults(urls, preferred)
 	}
 	return proxycore.UpstreamAttempt{
-		Context:            c,
+		Context:            common.ProxyContext(c),
 		EnvConfig:          envCfg,
 		ConfigManager:      cfgManager,
 		ChannelScheduler:   channelScheduler,
@@ -156,7 +157,9 @@ func compactAttempt(
 			LogStore:        channelScheduler.GetChannelLogStore(scheduler.ChannelKindResponses),
 			RequestLogStore: channelScheduler.GetRequestLogStore(),
 		},
-		BuildRequest: func(c *gin.Context, candidate *config.UpstreamConfig, apiKey string) (*http.Request, error) {
+		BuildRequest: func(core *proxycore.ProxyContext, candidate *config.UpstreamConfig, apiKey string) (*http.Request, error) {
+			c.Request = core.Request
+			defer func() { core.Request = c.Request }()
 			return buildCompactRequest(c, candidate, apiKey, bodyBytes, cfgManager, sessionManager, conversationID)
 		},
 		MarkURLFailure: func(baseURL string) {
@@ -165,14 +168,16 @@ func compactAttempt(
 		MarkURLSuccess: func(baseURL string) {
 			channelScheduler.MarkURLSuccess(scheduler.ChannelKindResponses, channelIndex, baseURL)
 		},
-		HandleSuccess: func(c *gin.Context, resp *http.Response, candidate *config.UpstreamConfig, apiKey string) (*types.Usage, error) {
+		HandleSuccess: func(core *proxycore.ProxyContext, resp *http.Response, candidate *config.UpstreamConfig, apiKey string) (*types.Usage, error) {
+			c.Request = core.Request
+			defer func() { core.Request = c.Request }()
 			return finishCompactResponse(c, resp, bodyBytes, sessionManager, channelScheduler, conversationID)
 		},
 	}
 }
 
 func writeCompactResponseBody(c *gin.Context, status int, body []byte) {
-	restored, err := pipeline.RestoreAttachedResponseBody(c, body)
+	restored, err := pipeline.RestoreAttachedResponseBody(common.SafetyContext(c), body)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "敏感信息还原失败", "code": "CONTENT_SAFETY_HOOK_ERROR"})
 		return
@@ -215,8 +220,8 @@ func buildCompactRequest(c *gin.Context, upstream *config.UpstreamConfig, apiKey
 	if err := beginResponsesTurn(c, sessionManager, bodyBytes, conversationID); err != nil {
 		return nil, err
 	}
-	bodyBytes, err = providers.PrepareNativeResponseHistory(c.Request.Context(), sessionManager, conversationID,
-		bodyBytes, upstream.RequestIdentity(apiKey).Fingerprint(), providers.ResponseSessionForRequest(c))
+	bodyBytes, err = providers.PrepareNativeResponseHistory(c.Request.Context(), responseSessions(sessionManager), conversationID,
+		bodyBytes, upstream.RequestIdentity(apiKey).Fingerprint(), common.ResponseSessionForRequest(c))
 	if err != nil {
 		return nil, fmt.Errorf("准备 compact 历史失败: %w", err)
 	}
@@ -232,7 +237,7 @@ func buildCompactRequest(c *gin.Context, upstream *config.UpstreamConfig, apiKey
 	if err != nil {
 		return nil, &config.ConfigError{Message: fmt.Sprintf("创建 compact 请求失败: %s", err)}
 	}
-	req.Header = upstreamreq.PrepareUpstreamHeaders(c, req.URL.Host)
+	req.Header = upstreamreq.PrepareUpstreamHeadersFromHeader(c.Request.Header, req.URL.Host)
 	compatibility, identity := upstream.ResolveClientIdentity()
 	upstreamreq.PrepareTargetIdentity(req.Header, "responses", compatibility, identity)
 	if compatibility {
@@ -273,7 +278,7 @@ func tryCompactWithKey(c *gin.Context, upstream *config.UpstreamConfig, apiKey s
 		payload, _ := json.Marshal(gin.H{"error": err.Error()})
 		return false, &compactError{status: status, body: payload}
 	}
-	if err := pipeline.RunAttachedPreRequestHooks(c.Request.Context(), c, req, upstream.Name, "responses"); err != nil {
+	if err := pipeline.RunAttachedPreRequestHooks(c.Request.Context(), common.SafetyContext(c), req, upstream.Name, "responses"); err != nil {
 		_ = req.Body.Close()
 		writeCompactContentSafetyError(c, err)
 		return false, &compactError{responseWritten: true}
@@ -323,7 +328,7 @@ func finishCompactResponse(c *gin.Context, resp *http.Response, requestBody []by
 	if err := c.Request.Context().Err(); err != nil {
 		return usage, err
 	}
-	respBody, err = pipeline.RunAttachedPostResponseHooks(c.Request.Context(), c, respBody, resp)
+	respBody, err = pipeline.RunAttachedPostResponseHooks(c.Request.Context(), common.SafetyContext(c), respBody, resp)
 	if err != nil {
 		return usage, err
 	}
@@ -406,7 +411,7 @@ func parseCompactOutput(responseBody []byte) (string, []types.ResponsesItem, err
 }
 
 func writeCompactContentSafetyError(c *gin.Context, err error) {
-	if writeErr := pipeline.WriteAttachedContentSafetyError(c, err); writeErr == nil {
+	if writeErr := common.WriteAttachedContentSafetyError(c, err); writeErr == nil {
 		return
 	}
 	c.JSON(http.StatusInternalServerError, gin.H{

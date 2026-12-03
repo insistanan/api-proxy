@@ -14,14 +14,13 @@ import (
 	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/types"
-	"insistanan/api-proxy/internal/proxycore"
 	"insistanan/api-proxy/internal/safety/pipeline"
 )
 
 func handleStreamSuccess(c *gin.Context, resp *http.Response, envCfg *config.EnvConfig, startTime time.Time) (usage *types.Usage, resultErr error) {
 	defer func() { resultErr = common.ReportStreamFailure(c, "chat", resultErr) }()
-	envCfg = proxycore.RequestLogEnv(c, envCfg)
-	stopVeto := pipeline.BindAttachedStreamVeto(c, resp.Body)
+	envCfg = common.RequestLogEnv(c, envCfg)
+	stopVeto := pipeline.BindAttachedStreamVeto(common.SafetyContext(c), resp.Body)
 	defer stopVeto()
 	defer codec.BindStreamBody(c.Request.Context(), resp.Body)()
 	if envCfg.Current().EnableResponseLogs {
@@ -61,11 +60,11 @@ func handleStreamSuccess(c *gin.Context, resp *http.Response, envCfg *config.Env
 	for reader.Scan() {
 		// 危险命令 AI 闸门的事后否决：非阻塞检查，用户在否决窗口内加黑名单即终止当前流。
 		select {
-		case <-pipeline.AttachedStreamVetoDone(c):
-			return streamUsage, pipeline.HandleAttachedStreamVeto(c)
+		case <-pipeline.AttachedStreamVetoDone(common.SafetyContext(c)):
+			return streamUsage, pipeline.HandleAttachedStreamVeto(common.SafetyContext(c))
 		default:
 		}
-		if err := pipeline.AttachedStreamVetoError(c); err != nil {
+		if err := pipeline.AttachedStreamVetoError(common.SafetyContext(c)); err != nil {
 			return streamUsage, err
 		}
 		event := reader.Event()
@@ -81,16 +80,16 @@ func handleStreamSuccess(c *gin.Context, resp *http.Response, envCfg *config.Env
 		}
 		texts, toolArguments := extractChatStreamSafetyFragments(line)
 		for _, text := range texts {
-			if err := pipeline.FeedAttachedStreamTextForKey(c, text.key, text.fragment); err != nil {
+			if err := pipeline.FeedAttachedStreamTextForKey(common.SafetyContext(c), text.key, text.fragment); err != nil {
 				return streamUsage, err
 			}
 		}
 		for _, toolArgument := range toolArguments {
-			if err := pipeline.FeedAttachedStreamToolArgumentsForKey(c, toolArgument.key, toolArgument.fragment, toolArgument.name); err != nil {
+			if err := pipeline.FeedAttachedStreamToolArgumentsForKey(common.SafetyContext(c), toolArgument.key, toolArgument.fragment, toolArgument.name); err != nil {
 				return streamUsage, err
 			}
 		}
-		wire, err := pipeline.RestoreAttachedSSEEvent(c, event.WithDataLine(line))
+		wire, err := pipeline.RestoreAttachedSSEEvent(common.SafetyContext(c), event.WithDataLine(line))
 		if err != nil {
 			return streamUsage, err
 		}
@@ -98,7 +97,7 @@ func handleStreamSuccess(c *gin.Context, resp *http.Response, envCfg *config.Env
 			continue
 		}
 		if line != "" {
-			proxycore.MarkRequestLogFirstToken(c)
+			common.MarkRequestLogFirstToken(c)
 		}
 		if err := common.WriteStream(c.Writer, flusher, []byte(wire)); err != nil {
 			return streamUsage, err
@@ -107,13 +106,13 @@ func handleStreamSuccess(c *gin.Context, resp *http.Response, envCfg *config.Env
 			break
 		}
 	}
-	if err := pipeline.AttachedStreamVetoError(c); err != nil {
+	if err := pipeline.AttachedStreamVetoError(common.SafetyContext(c)); err != nil {
 		return streamUsage, err
 	}
 	if err := codec.CheckStreamCompletion(c.Request.Context(), completion.completed(), reader.Err()); err != nil {
 		return streamUsage, err
 	}
-	remaining, err := pipeline.DrainAttachedStreamRestoration(c)
+	remaining, err := pipeline.DrainAttachedStreamRestoration(common.SafetyContext(c))
 	if err != nil {
 		return streamUsage, err
 	}
@@ -122,7 +121,7 @@ func handleStreamSuccess(c *gin.Context, resp *http.Response, envCfg *config.Env
 			return streamUsage, err
 		}
 	}
-	if err := pipeline.FlushAttachedStreamHooks(c); err != nil {
+	if err := pipeline.FlushAttachedStreamHooks(common.SafetyContext(c)); err != nil {
 		return streamUsage, err
 	}
 	return streamUsage, nil

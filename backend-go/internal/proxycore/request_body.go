@@ -4,32 +4,30 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/storage/logbody"
+	"insistanan/api-proxy/internal/storage/logger"
 	"io"
 	"log"
-
-	"github.com/gin-gonic/gin"
-	"insistanan/api-proxy/internal/infra/config"
-	"insistanan/api-proxy/internal/storage/logger"
 )
 
 // ReadRequestBody 读取并验证请求体大小
 // 返回: (bodyBytes, error)
 // 如果请求体过大，会自动返回 413 错误并排空剩余数据
-func ReadRequestBody(c *gin.Context, maxBodySize int64) ([]byte, error) {
+func ReadRequestBody(c *ProxyContext, maxBodySize int64) ([]byte, error) {
 	limitedReader := io.LimitReader(c.Request.Body, maxBodySize+1)
 	bodyBytes, err := io.ReadAll(limitedReader)
 	if err != nil {
-		c.JSON(400, gin.H{"error": "Failed to read request body"})
+		c.JSON(400, map[string]any{"error": "Failed to read request body"})
 		return nil, err
 	}
 
 	if int64(len(bodyBytes)) > maxBodySize {
 		// 排空剩余请求体，避免 keep-alive 连接污染
 		io.Copy(io.Discard, c.Request.Body)
-		c.JSON(413, gin.H{"error": fmt.Sprintf("Request body too large, maximum size is %d MB", maxBodySize/1024/1024)})
+		c.JSON(413, map[string]any{"error": fmt.Sprintf("Request body too large, maximum size is %d MB", maxBodySize/1024/1024)})
 		return nil, fmt.Errorf("request body too large")
 	}
 
@@ -38,7 +36,7 @@ func ReadRequestBody(c *gin.Context, maxBodySize int64) ([]byte, error) {
 	if contentEncoding != "" {
 		if !codec.IsSupportedContentEncoding(contentEncoding) {
 			log.Printf("[Request-Decompress] 警告: 不支持的请求 Content-Encoding: %s", contentEncoding)
-			c.JSON(400, gin.H{"error": fmt.Sprintf("Unsupported request content-encoding: %s", contentEncoding)})
+			c.JSON(400, map[string]any{"error": fmt.Sprintf("Unsupported request content-encoding: %s", contentEncoding)})
 			return nil, fmt.Errorf("unsupported request content-encoding: %s", contentEncoding)
 		}
 
@@ -46,11 +44,11 @@ func ReadRequestBody(c *gin.Context, maxBodySize int64) ([]byte, error) {
 		if decompressErr != nil {
 			if errors.Is(decompressErr, codec.ErrDecompressedBodyTooLarge) {
 				log.Printf("[Request-Decompress] 警告: 请求体解压后超过大小上限 (%d MB)", maxBodySize/1024/1024)
-				c.JSON(413, gin.H{"error": fmt.Sprintf("Decompressed request body too large, maximum size is %d MB", maxBodySize/1024/1024)})
+				c.JSON(413, map[string]any{"error": fmt.Sprintf("Decompressed request body too large, maximum size is %d MB", maxBodySize/1024/1024)})
 				return nil, decompressErr
 			}
 			log.Printf("[Request-Decompress] 警告: 解压请求体失败 (%s): %v", contentEncoding, decompressErr)
-			c.JSON(400, gin.H{"error": fmt.Sprintf("Failed to decompress request body (%s): %v", contentEncoding, decompressErr)})
+			c.JSON(400, map[string]any{"error": fmt.Sprintf("Failed to decompress request body (%s): %v", contentEncoding, decompressErr)})
 			return nil, decompressErr
 		}
 
@@ -68,12 +66,12 @@ func ReadRequestBody(c *gin.Context, maxBodySize int64) ([]byte, error) {
 }
 
 // RestoreRequestBody 恢复请求体供后续使用
-func RestoreRequestBody(c *gin.Context, bodyBytes []byte) {
+func RestoreRequestBody(c *ProxyContext, bodyBytes []byte) {
 	upstreamreq.SetBufferedBody(c.Request, bodyBytes)
 }
 
 // LogOriginalRequest 记录原始请求信息
-func LogOriginalRequest(c *gin.Context, bodyBytes []byte, envCfg *config.EnvConfig, apiType string) {
+func LogOriginalRequest(c *ProxyContext, bodyBytes []byte, envCfg *config.EnvConfig, apiType string) {
 	policy := bindCapturePolicy(c, envCfg)
 	if policy.BodyState(false) != "" {
 		logger.RecordTrafficContext(c.Request.Context(), logger.TrafficLog{RequestID: BindRequestLogID(c), Phase: logger.PhaseClientRequest, APIType: apiType, Method: c.Request.Method, URL: c.Request.URL.Path, OriginalBytes: len(bodyBytes)})

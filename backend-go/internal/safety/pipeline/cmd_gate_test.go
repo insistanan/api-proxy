@@ -13,7 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/orchestration/scheduler"
 	"insistanan/api-proxy/internal/safety/llmgate"
@@ -89,10 +88,7 @@ func newGateTestHarness(t *testing.T, waitSeconds int) *gateTestHarness {
 	}))
 	t.Cleanup(aiUpstream.Close)
 
-	if _, err := cfgManager.AddChannel("messages", config.UpstreamConfig{
-		ID: "gate-ai", Name: "gate-ai", BaseURL: aiUpstream.URL,
-		APIKeys: []string{"sk-gate"}, ServiceType: "claude", DefaultModel: "gate-model",
-	}); err != nil {
+	if _, err := cfgManager.AddChannel("messages", config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{ID: "gate-ai", Name: "gate-ai", BaseURL: aiUpstream.URL, APIKeys: []string{"sk-gate"}, ServiceType: "claude"}, UpstreamModelRouting: config.UpstreamModelRouting{DefaultModel: "gate-model"}}); err != nil {
 		t.Fatalf("添加 AI 渠道失败: %v", err)
 	}
 
@@ -357,8 +353,7 @@ func TestGateOnlyReviewsRuleMatchesAcrossResponseModes(t *testing.T) {
 			h := newGateTestHarness(t, 3)
 			h.aiVerdict.Store("allow")
 			pipeline := NewContentSafetyPipelineWithRecorder(h.cfgManager, h.recorder, h.gate)
-			c, _ := gin.CreateTestContext(httptest.NewRecorder())
-			c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+			c := &RequestBinding{Ctx: t.Context()}
 			AttachHookPipeline(c, pipeline, h.metadata())
 			t.Cleanup(func() { ClearAttachedSensitiveData(c) })
 			toolIndex := 0
@@ -446,7 +441,7 @@ func TestGateDecisionReviewUsesConfiguredProtocolAndModel(t *testing.T) {
 				}
 			}))
 			t.Cleanup(upstream.Close)
-			channel := config.UpstreamConfig{ID: "approval-target", Name: "审批目标", BaseURL: upstream.URL, APIKeys: []string{"test-key"}, DefaultModel: "default-model"}
+			channel := config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{ID: "approval-target", Name: "审批目标", BaseURL: upstream.URL, APIKeys: []string{"test-key"}}, UpstreamModelRouting: config.UpstreamModelRouting{DefaultModel: "default-model"}}
 			if protocol == "chat" {
 				channel.ServiceType = "claude"
 				if _, err := h.cfgManager.AddChannel("messages", channel); err != nil {
@@ -520,8 +515,7 @@ func TestGateFailureIsAuditedOnce(t *testing.T) {
 	h := newGateTestHarness(t, 3)
 	h.aiUnavailable.Store(true)
 	pipeline := NewContentSafetyPipelineWithRecorder(h.cfgManager, h.recorder, h.gate)
-	c, _ := gin.CreateTestContext(httptest.NewRecorder())
-	c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+	c := &RequestBinding{Ctx: t.Context()}
 	AttachHookPipeline(c, pipeline, h.metadata())
 	t.Cleanup(func() { ClearAttachedSensitiveData(c) })
 	err := FeedAttachedStreamToolArgumentsForKey(c, "tool-1", `{"command":"rm -rf /"}`, "Bash")

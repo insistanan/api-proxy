@@ -6,13 +6,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"insistanan/api-proxy/internal/dialogue/conversation"
+	"insistanan/api-proxy/internal/infra/conversion"
+	"insistanan/api-proxy/internal/protocol/types"
 	"log"
 	"strings"
 	"sync"
-
-	"insistanan/api-proxy/internal/infra/config"
-	"insistanan/api-proxy/internal/protocol/types"
 )
 
 // reasoningContentCache 保存 "assistant 消息指纹 → reasoning_content" 的进程内缓存。
@@ -41,13 +39,14 @@ var reasoningCache = newReasoningContentCache(2048)
 const maxReasoningCacheBytes = 32 * 1024 * 1024
 
 // ReasoningCacheScope 生成不含凭据的来源范围；缺少会话时不启用缓存。
-func ReasoningCacheScope(conversationID string, upstream *config.UpstreamConfig, model string) string {
+func ReasoningCacheScope(conversationID string, source conversion.ConversionSource, model string) string {
+	upstream := conversion.ConversionOptionsOf(source)
 	if strings.TrimSpace(conversationID) == "" || upstream == nil {
 		return ""
 	}
 	payload, _ := json.Marshal([]string{
 		conversationID, upstream.ID, upstream.ServiceType,
-		config.ResolveUpstreamModel(model, upstream), upstream.GetEffectiveBaseURL(),
+		conversion.ResolveConversionModel(model, upstream), upstream.GetEffectiveBaseURL(),
 	})
 	return reasoningFingerprint(conversationID) + ":" + reasoningFingerprint(string(payload))
 }
@@ -308,7 +307,7 @@ func CacheClaudeResponseReasoning(ctx context.Context, response *types.ClaudeRes
 		}
 	}
 
-	conversation.RequestLeaseFrom(ctx).Store(func() {
+	CacheLeaseFrom(ctx).Store(func() {
 		storeReasoningForAssistantMessage(types.OpenAIMessage{
 			Role:      "assistant",
 			Content:   text.String(),

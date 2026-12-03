@@ -16,7 +16,7 @@ import (
 )
 
 func (ctx *Context) writeEvent(c *gin.Context, w gin.ResponseWriter, flusher http.Flusher, event string) error {
-	proxycore.MarkRequestLogFirstToken(c)
+	common.MarkRequestLogFirstToken(c)
 	if err := common.WriteStream(w, flusher, []byte(event)); err != nil {
 		ctx.ClientGone = true
 		return err

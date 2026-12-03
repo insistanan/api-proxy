@@ -21,8 +21,8 @@ func TestSelection_FallsBackOnlyWhenMatchedPoolCannotAdmit(t *testing.T) {
 					{ID: config.DefaultChannelPoolID, Name: "Default", ModelMatcher: "*", Priority: 2},
 				},
 				Upstream: []config.UpstreamConfig{
-					{ID: "primary", Name: "primary", PoolID: "matched", BaseURL: "https://primary.example", APIKeys: []string{"primary"}, Status: "active", Priority: 1},
-					{ID: "fallback", Name: "fallback", PoolID: config.DefaultChannelPoolID, BaseURL: "https://fallback.example", APIKeys: []string{"fallback"}, Status: "active", Priority: 1},
+					{UpstreamIdentity: config.UpstreamIdentity{ID: "primary", Name: "primary", PoolID: "matched", BaseURL: "https://primary.example", APIKeys: []string{"primary"}}, UpstreamScheduling: config.UpstreamScheduling{Status: "active", Priority: 1}},
+					{UpstreamIdentity: config.UpstreamIdentity{ID: "fallback", Name: "fallback", PoolID: config.DefaultChannelPoolID, BaseURL: "https://fallback.example", APIKeys: []string{"fallback"}}, UpstreamScheduling: config.UpstreamScheduling{Status: "active", Priority: 1}},
 				},
 			})
 			t.Cleanup(cleanup)
@@ -66,8 +66,8 @@ func TestSelection_ExplicitTargetsShareCircuitAdmission(t *testing.T) {
 	for _, entry := range []string{"conversation", "mapping", "vision", "vision-public", "vision-pool"} {
 		t.Run(entry, func(t *testing.T) {
 			sch, cleanup := createTestScheduler(t, config.Config{Upstream: []config.UpstreamConfig{
-				{ID: "primary", Name: "primary", BaseURL: "https://primary.example", APIKeys: []string{"primary"}, Status: "active", VisionCapable: true, ExcludeFromConversation: entry == "vision-public"},
-				{ID: "other", Name: "other", BaseURL: "https://other.example", APIKeys: []string{"other"}, Status: "active"},
+				{UpstreamIdentity: config.UpstreamIdentity{ID: "primary", Name: "primary", BaseURL: "https://primary.example", APIKeys: []string{"primary"}}, UpstreamScheduling: config.UpstreamScheduling{Status: "active", ExcludeFromConversation: entry == "vision-public"}, UpstreamVision: config.UpstreamVision{VisionCapable: true}},
+				{UpstreamIdentity: config.UpstreamIdentity{ID: "other", Name: "other", BaseURL: "https://other.example", APIKeys: []string{"other"}}, UpstreamScheduling: config.UpstreamScheduling{Status: "active"}},
 			}})
 			t.Cleanup(cleanup)
 			registry := conversation.NewRegistry()

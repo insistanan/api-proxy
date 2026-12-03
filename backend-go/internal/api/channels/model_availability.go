@@ -10,8 +10,8 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"insistanan/api-proxy/internal/infra/availability"
 	"insistanan/api-proxy/internal/infra/config"
-	"insistanan/api-proxy/internal/orchestration/availability"
 	"insistanan/api-proxy/internal/storage/logger"
 )
 

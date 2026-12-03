@@ -13,6 +13,7 @@ import (
 	adminusage "insistanan/api-proxy/internal/api/admin/usage"
 	"insistanan/api-proxy/internal/api/channels"
 	"insistanan/api-proxy/internal/api/chat"
+	apiclients "insistanan/api-proxy/internal/api/clients"
 	"insistanan/api-proxy/internal/api/decisions"
 	"insistanan/api-proxy/internal/api/embeddings"
 	"insistanan/api-proxy/internal/api/gemini"
@@ -21,17 +22,16 @@ import (
 	"insistanan/api-proxy/internal/api/modelapi"
 	"insistanan/api-proxy/internal/api/responses"
 	"insistanan/api-proxy/internal/api/system"
-	"insistanan/api-proxy/internal/clients"
 	"insistanan/api-proxy/internal/infra/middleware"
 	"insistanan/api-proxy/internal/orchestration/scheduler"
 	"insistanan/api-proxy/internal/protocol/tokenusage"
+	"insistanan/api-proxy/internal/safety/sensitive"
 	"insistanan/api-proxy/internal/storage/metrics"
 )
 
 // setupAdminAPI 注册 Web 管理界面 API 路由（/api 组）。
 func (a *app) setupAdminAPI(apiGroup *gin.RouterGroup) {
-	clients.RegisterLocalHistory(apiGroup)
-	a.registerWorker("插件管理任务", clients.RegisterPlugins(apiGroup, a.cfgManager))
+	a.setupClientAPI(apiGroup)
 	apiGroup.GET("/diagnostics/memory", system.MemoryDiagnostics(a.sessionManager))
 	apiGroup.GET("/diagnostics/heap", system.HeapDiagnostics())
 	adminusage.Register(apiGroup, a.usageLedger)
@@ -109,65 +109,73 @@ func (a *app) setupAdminAPI(apiGroup *gin.RouterGroup) {
 	apiGroup.GET("/settings/client-disguise", adminsettings.GetClientDisguise(a.cfgManager, a.disguiseSyncer))
 	apiGroup.POST("/settings/client-disguise/sync", adminsettings.RefreshClientDisguise(a.disguiseSyncer))
 	apiGroup.PUT("/settings/client-disguise", adminsettings.SetClientDisguise(a.cfgManager))
-	apiGroup.GET("/settings/opencode", clients.GetOpenCodeConfig())
-	apiGroup.PUT("/settings/opencode", clients.SaveOpenCodeConfig())
-	apiGroup.GET("/settings/claude-code", clients.GetClaudeCodeSettings())
-	apiGroup.PUT("/settings/claude-code", clients.SaveClaudeCodeSettings())
-	apiGroup.GET("/settings/codex", clients.GetCodexSettings())
-	apiGroup.PUT("/settings/codex", clients.SaveCodexSettings())
-	apiGroup.PUT("/settings/codex/model-catalog", clients.SaveCodexModelCatalog())
-	apiGroup.GET("/settings/dsh", clients.GetDSHSettings())
-	apiGroup.PUT("/settings/dsh", clients.SaveDSHSettings())
-	// 智能体客户端全局提示词文件读写（客户端配置页"全局提示词"卡片）
-	apiGroup.GET("/settings/agent-prompt/:agent", clients.GetAgentPrompt())
-	apiGroup.PUT("/settings/agent-prompt/:agent", clients.SaveAgentPrompt())
-	// CLI 工具版本检测（客户端配置页顶部横幅）
-	apiGroup.GET("/tools/:tool/version", clients.GetToolVersion())
 
-	// pi-agent 配置管理（沿用 apiGroup 的统一鉴权）
-	apiGroup.GET("/settings/pi-agent", a.piAgentAPI.Status())
-	apiGroup.GET("/settings/pi-agent/providers", a.piAgentAPI.ListProviders())
-	apiGroup.POST("/settings/pi-agent/providers", a.piAgentAPI.CreateProvider())
-	apiGroup.GET("/settings/pi-agent/providers/:id", a.piAgentAPI.GetProvider())
-	apiGroup.PUT("/settings/pi-agent/providers/:id", a.piAgentAPI.UpdateProvider())
-	apiGroup.DELETE("/settings/pi-agent/providers/:id", a.piAgentAPI.DeleteProvider())
-	apiGroup.POST("/settings/pi-agent/validate", a.piAgentAPI.ValidateProvider())
-	apiGroup.POST("/settings/pi-agent/providers/:id/discover-models", a.piAgentAPI.DiscoverModels())
-	apiGroup.POST("/settings/pi-agent/providers/:id/test", a.piAgentAPI.TestProvider())
-	apiGroup.GET("/settings/pi-agent/model-settings", a.piAgentAPI.GetModelSettings())
-	apiGroup.PATCH("/settings/pi-agent/model-settings", a.piAgentAPI.UpdateModelSettings())
-	apiGroup.GET("/skills", a.skillsAPI.List())
-	apiGroup.POST("/skills/content", a.skillsAPI.GetContent())
-	apiGroup.POST("/skills/backup/latest", a.skillsAPI.GetLatestBackup())
-	apiGroup.POST("/skills/note", a.skillsAPI.UpdateNote())
-	apiGroup.POST("/skills/group", a.skillsAPI.SetGroup())
-	apiGroup.POST("/skills/consolidate", a.skillsAPI.Consolidate())
-	apiGroup.POST("/skills/archive", a.skillsAPI.Archive())
-	apiGroup.POST("/skills/import", a.skillsAPI.Import())
-	apiGroup.GET("/skills/search", a.skillsAPI.Search())
-	apiGroup.POST("/skills/remote/inspect", a.skillsAPI.InspectRemote())
-	apiGroup.POST("/skills/remote/install", a.skillsAPI.InstallRemote())
-	apiGroup.POST("/skills/updates/check", a.skillsAPI.CheckUpdates())
-	apiGroup.POST("/skills/updates/apply", a.skillsAPI.ApplyUpdate())
-	apiGroup.POST("/skills/copy", a.skillsAPI.Copy())
-	apiGroup.POST("/skills/toggle", a.skillsAPI.Toggle())
-	apiGroup.POST("/skills/sync", a.skillsAPI.Sync())
-	apiGroup.DELETE("/skills", a.skillsAPI.Delete())
-	apiGroup.POST("/skills/backup", a.skillsAPI.Backup())
-	apiGroup.GET("/skills/translation", a.skillsAPI.SkillTranslationStatus)
-	apiGroup.POST("/skills/translation", a.skillsAPI.StartSkillTranslation(a.skillTranslator))
-	apiGroup.DELETE("/skills/translation/:taskId", a.skillsAPI.CancelSkillTranslation)
-	// 统一 MCP 管理仅在显式保存或开关操作时分发，数据与 Skills 仓库分开。
-	mcpAPI := clients.NewMCPAPI(".config/mcp.json")
-	apiGroup.GET("/mcp", mcpAPI.List())
-	apiGroup.PUT("/mcp", mcpAPI.Save())
-	apiGroup.POST("/mcp/toggle", mcpAPI.Toggle())
 	// 项目 Skills 目录 Git 同步
 	apiGroup.GET("/extensions/git/status", a.extensionsGitAPI.Status())
 	apiGroup.POST("/extensions/git/init", a.extensionsGitAPI.Init())
 	apiGroup.POST("/extensions/git/clone", a.extensionsGitAPI.Clone())
 	apiGroup.POST("/extensions/git/pull", a.extensionsGitAPI.Pull())
 	apiGroup.POST("/extensions/git/push", a.extensionsGitAPI.Push())
+}
+
+// setupClientAPI 装配已迁入 api/clients 的入口，沿用管理路由组的鉴权。
+func (a *app) setupClientAPI(apiGroup *gin.RouterGroup) {
+	piAPI := apiclients.NewPiAgentAPI(a.piAgentAPI)
+	skillsAPI := apiclients.NewSkillsAPI(a.skillsAPI)
+	// pi-agent 配置管理（沿用 apiGroup 的统一鉴权）
+	apiGroup.GET("/settings/pi-agent", piAPI.Status())
+	apiGroup.GET("/settings/pi-agent/providers", piAPI.ListProviders())
+	apiGroup.POST("/settings/pi-agent/providers", piAPI.CreateProvider())
+	apiGroup.GET("/settings/pi-agent/providers/:id", piAPI.GetProvider())
+	apiGroup.PUT("/settings/pi-agent/providers/:id", piAPI.UpdateProvider())
+	apiGroup.DELETE("/settings/pi-agent/providers/:id", piAPI.DeleteProvider())
+	apiGroup.POST("/settings/pi-agent/validate", piAPI.ValidateProvider())
+	apiGroup.POST("/settings/pi-agent/providers/:id/discover-models", piAPI.DiscoverModels())
+	apiGroup.POST("/settings/pi-agent/providers/:id/test", piAPI.TestProvider())
+	apiGroup.GET("/settings/pi-agent/model-settings", piAPI.GetModelSettings())
+	apiGroup.PATCH("/settings/pi-agent/model-settings", piAPI.UpdateModelSettings())
+	apiGroup.GET("/skills", skillsAPI.List())
+	apiGroup.POST("/skills/content", skillsAPI.GetContent())
+	apiGroup.POST("/skills/backup/latest", skillsAPI.GetLatestBackup())
+	apiGroup.POST("/skills/note", skillsAPI.UpdateNote())
+	apiGroup.POST("/skills/group", skillsAPI.SetGroup())
+	apiGroup.POST("/skills/consolidate", skillsAPI.Consolidate())
+	apiGroup.POST("/skills/archive", skillsAPI.Archive())
+	apiGroup.POST("/skills/import", skillsAPI.Import())
+	apiGroup.GET("/skills/search", skillsAPI.Search())
+	apiGroup.POST("/skills/remote/inspect", skillsAPI.InspectRemote())
+	apiGroup.POST("/skills/remote/install", skillsAPI.InstallRemote())
+	apiGroup.POST("/skills/updates/check", skillsAPI.CheckUpdates())
+	apiGroup.POST("/skills/updates/apply", skillsAPI.ApplyUpdate())
+	apiGroup.POST("/skills/copy", skillsAPI.Copy())
+	apiGroup.POST("/skills/toggle", skillsAPI.Toggle())
+	apiGroup.POST("/skills/sync", skillsAPI.Sync())
+	apiGroup.DELETE("/skills", skillsAPI.Delete())
+	apiGroup.POST("/skills/backup", skillsAPI.Backup())
+
+	apiclients.RegisterLocalHistory(apiGroup, a.localHistory)
+	apiclients.RegisterPlugins(apiGroup, a.pluginManager)
+	apiGroup.GET("/tools/:tool/version", apiclients.GetToolVersion())
+	apiGroup.GET("/settings/opencode", apiclients.GetOpenCodeConfig())
+	apiGroup.PUT("/settings/opencode", apiclients.SaveOpenCodeConfig())
+	apiGroup.GET("/settings/claude-code", apiclients.GetClaudeCodeSettings())
+	apiGroup.PUT("/settings/claude-code", apiclients.SaveClaudeCodeSettings())
+	apiGroup.GET("/settings/codex", apiclients.GetCodexSettings())
+	apiGroup.PUT("/settings/codex", apiclients.SaveCodexSettings())
+	apiGroup.PUT("/settings/codex/model-catalog", apiclients.SaveCodexModelCatalog())
+	apiGroup.GET("/settings/dsh", apiclients.GetDSHSettings())
+	apiGroup.PUT("/settings/dsh", apiclients.SaveDSHSettings())
+	apiGroup.GET("/settings/agent-prompt/:agent", apiclients.GetAgentPrompt())
+	apiGroup.PUT("/settings/agent-prompt/:agent", apiclients.SaveAgentPrompt())
+	// MCP 仅在显式保存或开关时分发，沿用独立的服务和存储。
+	mcpAPI := apiclients.NewMCPAPI(a.mcpService)
+	apiGroup.GET("/mcp", mcpAPI.List())
+	apiGroup.PUT("/mcp", mcpAPI.Save())
+	apiGroup.POST("/mcp/toggle", mcpAPI.Toggle())
+	translations := apiclients.NewSkillTranslationAPI(a.skillsAPI, a.skillTranslator, sensitive.RedactAuditText)
+	apiGroup.GET("/skills/translation", translations.Status)
+	apiGroup.POST("/skills/translation", translations.Start)
+	apiGroup.DELETE("/skills/translation/:taskId", translations.Cancel)
 }
 
 // setupChannelAdminAPI 装配各协议渠道管理路由，沿用调用方路由组的鉴权。

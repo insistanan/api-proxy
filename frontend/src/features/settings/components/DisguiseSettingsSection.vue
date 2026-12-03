@@ -27,7 +27,7 @@
           :disabled="!disguiseInfo || disguiseToggleLoading !== null"
           variant="outlined"
           density="comfortable"
-          @update:modelValue="handleIdentityChange(protocol, $event)"
+          @update:model-value="handleIdentityChange(protocol, $event)"
         />
       </div>
     </div>

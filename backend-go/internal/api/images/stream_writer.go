@@ -13,7 +13,6 @@ import (
 	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/converters/toimages"
 	"insistanan/api-proxy/internal/protocol/types"
-	"insistanan/api-proxy/internal/proxycore"
 )
 
 type imagesStreamWriter struct {
@@ -54,7 +53,7 @@ func (writer *imagesStreamWriter) start() {
 	writer.context.Header("X-Accel-Buffering", "no")
 	writer.context.Status(http.StatusOK)
 	writer.started = true
-	proxycore.MarkRequestLogFirstToken(writer.context)
+	common.MarkRequestLogFirstToken(writer.context)
 }
 
 // imageEvent 分块写出已验证的原始 JSON 字符串，不把大 base64 再解码、转义、
@@ -88,8 +87,7 @@ func (writer *imagesStreamWriter) imageEvent(name, quotedBase64 string, metadata
 	writeTail := func() error { return common.WriteStream(writer.context.Writer, writer.context.Writer, []byte("}\n\n")) }
 	finish := writeTail
 	if name == writer.prefix+".completed" {
-		if value, exists := writer.context.Get(responsesImageLifecycleKey); exists {
-			lifecycle := value.(*responsesImageLifecycle)
+		if lifecycle := currentResponsesLifecycle(writer.context); lifecycle != nil {
 			finish = func() error { return lifecycle.finishDelivery(writeTail) }
 		}
 	}

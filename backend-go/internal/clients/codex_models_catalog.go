@@ -116,12 +116,12 @@ func (meta codexModelEntryMeta) hasEffort(effort string) bool {
 	return false
 }
 
-func (meta codexModelEntryMeta) view(builtin bool) codexModelView {
+func (meta codexModelEntryMeta) view(builtin bool) CodexModelView {
 	levels := make([]string, 0, len(meta.SupportedReasoningLevels))
 	for _, level := range meta.SupportedReasoningLevels {
 		levels = append(levels, level.Effort)
 	}
-	return codexModelView{
+	return CodexModelView{
 		Slug:                  meta.Slug,
 		DisplayName:           meta.DisplayName,
 		Description:           meta.Description,
@@ -136,8 +136,8 @@ func (meta codexModelEntryMeta) view(builtin bool) codexModelView {
 	}
 }
 
-// codexModelView 是 GET /settings/codex 返回的模型条目视图。
-type codexModelView struct {
+// CodexModelView 是 GET /settings/codex 返回的模型条目视图。
+type CodexModelView struct {
 	Slug                  string   `json:"slug"`
 	DisplayName           string   `json:"displayName"`
 	Description           string   `json:"description"`
@@ -244,8 +244,8 @@ func (catalog *codexModelCatalog) findModel(slug string) (codexModelEntryMeta, e
 	return codexModelEntryMeta{}, newCodexInputError("模型 %s 不存在", slug)
 }
 
-func (catalog *codexModelCatalog) modelViews(builtin *codexBuiltinCatalog) []codexModelView {
-	views := make([]codexModelView, 0, len(catalog.entries))
+func (catalog *codexModelCatalog) modelViews(builtin *codexBuiltinCatalog) []CodexModelView {
+	views := make([]CodexModelView, 0, len(catalog.entries))
 	for _, entry := range catalog.entries {
 		meta, err := codexCatalogEntryMeta(entry)
 		if err != nil {

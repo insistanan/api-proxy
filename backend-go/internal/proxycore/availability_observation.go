@@ -1,17 +1,13 @@
 package proxycore
 
 import (
-	"net/http"
-	"time"
-
-	"github.com/gin-gonic/gin"
+	"insistanan/api-proxy/internal/infra/availability"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/infra/httpclient"
 	"insistanan/api-proxy/internal/infra/upstreamreq"
-	"insistanan/api-proxy/internal/orchestration/availability"
+	"net/http"
+	"time"
 )
-
-const availabilityObservationKey = "__availability_observation"
 
 // 每次构建分配独立观测，兼容重试也不能覆盖上一次 HTTP 失败。
 type availabilityObservation struct {
@@ -30,13 +26,11 @@ type availabilityObservation struct {
 	evidence           string
 }
 
-func currentAvailabilityObservation(c *gin.Context) *availabilityObservation {
+func currentAvailabilityObservation(c *ProxyContext) *availabilityObservation {
 	if c == nil {
 		return nil
 	}
-	value, _ := c.Get(availabilityObservationKey)
-	observation, _ := value.(*availabilityObservation)
-	return observation
+	return c.State.availability
 }
 
 func (a UpstreamAttempt) beginAvailabilityObservation(upstream *config.UpstreamConfig, apiKey string) {
@@ -50,7 +44,7 @@ func (a UpstreamAttempt) beginAvailabilityObservation(upstream *config.UpstreamC
 		model = upstream.ResponsesModel
 	}
 	observation := &availabilityObservation{startedAt: time.Now(), upstream: upstream, apiKey: apiKey, kind: string(a.Kind), model: model}
-	a.Context.Set(availabilityObservationKey, observation)
+	a.Context.State.availability = observation
 	ResetRequestLogFirstToken(a.Context)
 }
 
@@ -88,7 +82,7 @@ func (a UpstreamAttempt) rememberAvailabilityFailure(resp *http.Response, body [
 	}
 }
 
-func availabilitySample(c *gin.Context, success bool, status int, errorType, message string) *availability.Sample {
+func availabilitySample(c *ProxyContext, success bool, status int, errorType, message string) *availability.Sample {
 	observation := currentAvailabilityObservation(c)
 	if observation == nil || !observation.sent || observation.upstream.ID == "" || observation.model == "" {
 		return nil

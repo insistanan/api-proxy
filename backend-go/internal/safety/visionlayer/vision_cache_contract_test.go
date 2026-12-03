@@ -36,15 +36,15 @@ func TestVisionCache_ResolvedModelAndQuestionControlReuse(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 	cfg, sch, ctx, images := newVisionExecutionFixture(t, []config.UpstreamConfig{
-		{ID: "vision", Name: "vision", BaseURL: server.URL, APIKeys: []string{"key"}, ModelMapping: map[string][]string{
+		{UpstreamIdentity: config.UpstreamIdentity{ID: "vision", Name: "vision", BaseURL: server.URL, APIKeys: []string{"key"}}, UpstreamModelRouting: config.UpstreamModelRouting{ModelMapping: map[string][]string{
 			"alias": {"model-a"}, "same-model": {"model-a"},
-		}},
+		}}},
 	})
 	conversationID := t.Name()
 	t.Cleanup(func() { ClearConversationCache(conversationID) })
 	call := func(inputModel, question string) string {
 		t.Helper()
-		result, err := describeImages(ctx, config.DefaultEnvConfig(), cfg, sch, scheduler.ChannelKindMessages, config.DefaultChannelPoolID, "vision", inputModel, conversationID, resolveVisionAnalysisProfile(question), images)
+		result, err := describeImages(ctx.Request, config.DefaultEnvConfig(), cfg, sch, scheduler.ChannelKindMessages, config.DefaultChannelPoolID, "vision", inputModel, conversationID, resolveVisionAnalysisProfile(question), images)
 		require.NoError(t, err)
 		require.Zero(t, sch.GetChannelInFlight(scheduler.ChannelKindMessages, 0))
 		return result["image_1"]
@@ -52,7 +52,7 @@ func TestVisionCache_ResolvedModelAndQuestionControlReuse(t *testing.T) {
 	require.Equal(t, "model-a", call("alias", "看颜色"))
 	require.Equal(t, "model-a", call("same-model", "看颜色"))
 	require.EqualValues(t, 1, calls.Load(), "不同输入别名映射到同一实际模型时可复用")
-	_, err := cfg.UpdateChannel("messages", 0, config.UpstreamUpdate{ModelMapping: map[string][]string{"alias": {"model-b"}}})
+	_, err := cfg.UpdateChannel("messages", 0, config.UpstreamUpdate{UpstreamUpdateModelRouting: config.UpstreamUpdateModelRouting{ModelMapping: map[string][]string{"alias": {"model-b"}}}})
 	require.NoError(t, err)
 	require.Equal(t, "model-b", call("alias", "看颜色"))
 	require.EqualValues(t, 2, calls.Load(), "修改模型映射后不得命中旧结果")
@@ -89,7 +89,7 @@ func TestVisionCache_PartialHitPreservesFullComparisonContext(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 	cfg, sch, ctx, images := newVisionExecutionFixture(t, []config.UpstreamConfig{
-		{ID: "vision", Name: "vision", BaseURL: server.URL, APIKeys: []string{"key"}},
+		{UpstreamIdentity: config.UpstreamIdentity{ID: "vision", Name: "vision", BaseURL: server.URL, APIKeys: []string{"key"}}},
 	})
 	secondBlock := map[string]interface{}{
 		"type":   "image",
@@ -111,7 +111,7 @@ func TestVisionCache_PartialHitPreservesFullComparisonContext(t *testing.T) {
 	finishAnalysis(first.memoryKey, first.call, visionAnalysisResult{result: "已有比较结果"})
 	call := func(batch []visionImage) map[string]string {
 		t.Helper()
-		result, err := describeImages(ctx, config.DefaultEnvConfig(), cfg, sch, scheduler.ChannelKindMessages, config.DefaultChannelPoolID, "vision", "test", conversationID, profile, batch)
+		result, err := describeImages(ctx.Request, config.DefaultEnvConfig(), cfg, sch, scheduler.ChannelKindMessages, config.DefaultChannelPoolID, "vision", "test", conversationID, profile, batch)
 		require.NoError(t, err)
 		require.Zero(t, sch.GetChannelInFlight(scheduler.ChannelKindMessages, 0))
 		return result
@@ -146,7 +146,7 @@ func TestPrepareRequest_KnownImageFailureIsReturned(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 	cfg, sch, ctx, images := newVisionExecutionFixture(t, []config.UpstreamConfig{
-		{ID: "vision", Name: "vision", BaseURL: server.URL, APIKeys: []string{"key"}},
+		{UpstreamIdentity: config.UpstreamIdentity{ID: "vision", Name: "vision", BaseURL: server.URL, APIKeys: []string{"key"}}},
 	})
 	registry := conversation.NewRegistry()
 	t.Cleanup(func() { registry.Stop() })
@@ -157,10 +157,10 @@ func TestPrepareRequest_KnownImageFailureIsReturned(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { ClearConversationCache(record.ID) })
 	body := `{"messages":[{"role":"user","content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"aGVsbG8="}}]}]}`
-	target := &config.UpstreamConfig{ServiceType: "claude", VisionLayerEnabled: true, VisionLayerChannelID: "vision"}
+	target := &config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{ServiceType: "claude"}, UpstreamVision: config.UpstreamVision{VisionLayerEnabled: true, VisionLayerChannelID: "vision"}}
 	for range 2 {
 		request := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(body))
-		err := PrepareRequest(ctx, config.DefaultEnvConfig(), cfg, sch, scheduler.ChannelKindMessages, target, "test", record.ID, request)
+		err := PrepareRequest(ctx.Request, config.DefaultEnvConfig(), cfg, sch, scheduler.ChannelKindMessages, target, "test", record.ID, request)
 		require.Error(t, err)
 		status, code := ErrorResponse(err)
 		require.Equal(t, http.StatusBadGateway, status)
@@ -186,12 +186,12 @@ func TestVisionCache_AbnormalStopReasonIsNotCached(t *testing.T) {
 			}))
 			t.Cleanup(server.Close)
 			cfg, sch, ctx, images := newVisionExecutionFixture(t, []config.UpstreamConfig{
-				{ID: "vision", Name: "vision", BaseURL: server.URL, APIKeys: []string{"key"}},
+				{UpstreamIdentity: config.UpstreamIdentity{ID: "vision", Name: "vision", BaseURL: server.URL, APIKeys: []string{"key"}}},
 			})
 			conversationID := t.Name()
 			t.Cleanup(func() { ClearConversationCache(conversationID) })
 			call := func() (map[string]string, error) {
-				return describeImages(ctx, config.DefaultEnvConfig(), cfg, sch, scheduler.ChannelKindMessages, config.DefaultChannelPoolID, "vision", "test", conversationID, resolveVisionAnalysisProfile("观察"), images)
+				return describeImages(ctx.Request, config.DefaultEnvConfig(), cfg, sch, scheduler.ChannelKindMessages, config.DefaultChannelPoolID, "vision", "test", conversationID, resolveVisionAnalysisProfile("观察"), images)
 			}
 			result, err := call()
 			require.ErrorContains(t, err, stopReason)
@@ -210,7 +210,7 @@ func TestVisionCache_AbnormalStopReasonIsNotCached(t *testing.T) {
 
 func TestVisionCache_ReadFailureReleasesEarlierClaims(t *testing.T) {
 	cfg, sch, ctx, images := newVisionExecutionFixture(t, []config.UpstreamConfig{
-		{ID: "vision", Name: "vision", BaseURL: "https://vision.example", APIKeys: []string{"key"}},
+		{UpstreamIdentity: config.UpstreamIdentity{ID: "vision", Name: "vision", BaseURL: "https://vision.example", APIKeys: []string{"key"}}},
 	})
 	db, err := sqlitedb.Open(":memory:")
 	require.NoError(t, err)
@@ -234,7 +234,7 @@ func TestVisionCache_ReadFailureReleasesEarlierClaims(t *testing.T) {
 	require.NoError(t, registry.SaveConversationImageUnderstanding(context.Background(), record.ID, secondKey, "已有描述"))
 	_, err = db.Exec(`CREATE TRIGGER reject_vision_cache_touch BEFORE UPDATE OF last_used_at ON conversation_image_understandings BEGIN SELECT RAISE(ABORT, 'cache unavailable'); END`)
 	require.NoError(t, err)
-	result := describeImagesOnChannel(ctx, config.DefaultEnvConfig(), cfg, sch, selection, "test", record.ID, profile, images, 2)
+	result := describeImagesOnChannel(ctx.Request, config.DefaultEnvConfig(), cfg, sch, selection, "test", record.ID, profile, images, 2)
 	require.ErrorContains(t, result.err, "cache unavailable")
 	require.False(t, result.retryable)
 	require.Zero(t, sch.GetChannelInFlight(scheduler.ChannelKindMessages, 0))
@@ -247,7 +247,7 @@ func TestVisionCache_ReadFailureReleasesEarlierClaims(t *testing.T) {
 
 func TestVisionCache_WaiterPreservesRetryDecisionWithoutHealthFailure(t *testing.T) {
 	cfg, sch, ctx, images := newVisionExecutionFixture(t, []config.UpstreamConfig{
-		{ID: "vision", Name: "vision", BaseURL: "https://vision.example", APIKeys: []string{"key"}},
+		{UpstreamIdentity: config.UpstreamIdentity{ID: "vision", Name: "vision", BaseURL: "https://vision.example", APIKeys: []string{"key"}}},
 	})
 	for _, failure := range []error{errors.New("上游暂时不可用"), context.DeadlineExceeded} {
 		t.Run(failure.Error(), func(t *testing.T) {
@@ -262,7 +262,7 @@ func TestVisionCache_WaiterPreservesRetryDecisionWithoutHealthFailure(t *testing
 				defer finishAnalysis(key, call, visionAnalysisResult{err: failure, retryable: true})
 				finished := make(chan visionAttemptResult, 1)
 				go func() {
-					finished <- describeImagesOnChannel(ctx, config.DefaultEnvConfig(), cfg, sch, selection, "test", conversationID, profile, images, 2)
+					finished <- describeImagesOnChannel(ctx.Request, config.DefaultEnvConfig(), cfg, sch, selection, "test", conversationID, profile, images, 2)
 				}()
 				synctest.Wait()
 				// 上游自身超时不等于发起者取消，不能在此处重新调用。
@@ -287,7 +287,7 @@ func TestVisionCache_ActiveWaitersTakeOverCanceledOwner(t *testing.T) {
 			}))
 			t.Cleanup(server.Close)
 			cfg, sch, ctx, images := newVisionExecutionFixture(t, []config.UpstreamConfig{
-				{ID: "vision", Name: "vision", BaseURL: server.URL, APIKeys: []string{"key"}},
+				{UpstreamIdentity: config.UpstreamIdentity{ID: "vision", Name: "vision", BaseURL: server.URL, APIKeys: []string{"key"}}},
 			})
 			conversationID := t.Name()
 			t.Cleanup(func() { ClearConversationCache(conversationID) })
@@ -308,7 +308,7 @@ func TestVisionCache_ActiveWaitersTakeOverCanceledOwner(t *testing.T) {
 					waiterContext, _ := gin.CreateTestContext(httptest.NewRecorder())
 					waiterContext.Request = ctx.Request.Clone(ctx.Request.Context())
 					go func() {
-						finished <- describeImagesOnChannel(waiterContext, config.DefaultEnvConfig(), cfg, sch, selection, "test", conversationID, profile, images, 2)
+						finished <- describeImagesOnChannel(waiterContext.Request, config.DefaultEnvConfig(), cfg, sch, selection, "test", conversationID, profile, images, 2)
 					}()
 				}
 				synctest.Wait()
@@ -342,7 +342,7 @@ func TestVisionCache_OwnerCancellationPublishesTakeover(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 	cfg, sch, ctx, images := newVisionExecutionFixture(t, []config.UpstreamConfig{
-		{ID: "vision", Name: "vision", BaseURL: server.URL, APIKeys: []string{"key"}},
+		{UpstreamIdentity: config.UpstreamIdentity{ID: "vision", Name: "vision", BaseURL: server.URL, APIKeys: []string{"key"}}},
 	})
 	conversationID := t.Name()
 	t.Cleanup(func() { ClearConversationCache(conversationID) })
@@ -355,7 +355,7 @@ func TestVisionCache_OwnerCancellationPublishesTakeover(t *testing.T) {
 	key := memoryCacheKey(conversationID, buildImageCacheKey(images[0].fingerprint, selection.Upstream, "test", profile, images))
 	finished := make(chan visionAttemptResult, 1)
 	go func() {
-		finished <- describeImagesOnChannel(ctx, config.DefaultEnvConfig(), cfg, sch, selection, "test", conversationID, profile, images, 2)
+		finished <- describeImagesOnChannel(ctx.Request, config.DefaultEnvConfig(), cfg, sch, selection, "test", conversationID, profile, images, 2)
 	}()
 	<-started
 	_, cached, call, owner := claimAnalysis(key)
@@ -376,7 +376,7 @@ func TestVisionCache_OwnerCancellationPublishesTakeover(t *testing.T) {
 
 func TestVisionCache_CancelingWaiterLeavesOwnerRunning(t *testing.T) {
 	cfg, sch, ctx, images := newVisionExecutionFixture(t, []config.UpstreamConfig{
-		{ID: "vision", Name: "vision", BaseURL: "https://vision.example", APIKeys: []string{"key"}},
+		{UpstreamIdentity: config.UpstreamIdentity{ID: "vision", Name: "vision", BaseURL: "https://vision.example", APIKeys: []string{"key"}}},
 	})
 	conversationID := t.Name()
 	t.Cleanup(func() { ClearConversationCache(conversationID) })
@@ -393,7 +393,7 @@ func TestVisionCache_CancelingWaiterLeavesOwnerRunning(t *testing.T) {
 		defer finishAnalysis(key, call, visionAnalysisResult{result: "有效描述"})
 		finished := make(chan visionAttemptResult, 1)
 		go func() {
-			finished <- describeImagesOnChannel(ctx, config.DefaultEnvConfig(), cfg, sch, selection, "test", conversationID, profile, images, 2)
+			finished <- describeImagesOnChannel(ctx.Request, config.DefaultEnvConfig(), cfg, sch, selection, "test", conversationID, profile, images, 2)
 		}()
 		synctest.Wait()
 		cancel()

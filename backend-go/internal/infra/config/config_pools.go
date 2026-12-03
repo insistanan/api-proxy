@@ -418,10 +418,7 @@ func (cm *ConfigManager) DeleteChannelPoolWithChannels(kind string, id string) (
 			}
 			removed = append(removed, RemovedPoolChannel{Upstream: upstream, Index: index})
 			// 与单渠道删除一致保留墓碑，避免其他渠道索引变化导致指标串位。
-			remaining = append(remaining, UpstreamConfig{
-				ID: upstream.ID, Name: upstream.Name, PoolID: DefaultChannelPoolID,
-				Priority: upstream.Priority, Status: ChannelStatusDeleted,
-			})
+			remaining = append(remaining, UpstreamConfig{UpstreamIdentity: UpstreamIdentity{ID: upstream.ID, Name: upstream.Name, PoolID: DefaultChannelPoolID}, UpstreamScheduling: UpstreamScheduling{Priority: upstream.Priority, Status: ChannelStatusDeleted}})
 		} else {
 			remaining = append(remaining, upstream)
 		}

@@ -7,7 +7,7 @@ import (
 	"insistanan/api-proxy/internal/clients/filetxn"
 )
 
-func saveOpenCodeConfiguration(req saveOpenCodeConfigRequest) (string, string, error) {
+func saveOpenCodeConfiguration(req SaveOpenCodeConfigRequest) (string, string, error) {
 	if req.Revision == nil {
 		return "", "", filetxn.ErrRevisionRequired
 	}

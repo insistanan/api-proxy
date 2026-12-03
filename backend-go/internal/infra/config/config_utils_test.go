@@ -132,37 +132,33 @@ func TestResolveUpstreamModel(t *testing.T) {
 		want     string
 	}{
 		{
-			name:  "bracketed name hits exact mapping key",
-			model: "opus[1m]",
-			upstream: &UpstreamConfig{
-				ModelMapping: map[string][]string{"opus[1m]": {"deepseek-v4-pro"}},
-			},
-			want: "deepseek-v4-pro",
+			name:     "bracketed name hits exact mapping key",
+			model:    "opus[1m]",
+			upstream: &UpstreamConfig{UpstreamModelRouting: UpstreamModelRouting{ModelMapping: map[string][]string{"opus[1m]": {"deepseek-v4-pro"}}}},
+			want:     "deepseek-v4-pro",
 		},
 		{
-			name:  "bracketed name fuzzy-matches shorter source",
-			model: "opus[1m]",
-			upstream: &UpstreamConfig{
-				ModelMapping: map[string][]string{"opus": {"deepseek-v4-pro"}},
-			},
-			want: "deepseek-v4-pro",
+			name:     "bracketed name fuzzy-matches shorter source",
+			model:    "opus[1m]",
+			upstream: &UpstreamConfig{UpstreamModelRouting: UpstreamModelRouting{ModelMapping: map[string][]string{"opus": {"deepseek-v4-pro"}}}},
+			want:     "deepseek-v4-pro",
 		},
 		{
 			name:     "bracketed name without mapping passes through unchanged",
 			model:    "claude-opus-4-8[1m]",
-			upstream: &UpstreamConfig{ModelMapping: map[string][]string{}},
+			upstream: &UpstreamConfig{UpstreamModelRouting: UpstreamModelRouting{ModelMapping: map[string][]string{}}},
 			want:     "claude-opus-4-8[1m]",
 		},
 		{
 			name:     "bracketed name does not strip to reach a longer source",
 			model:    "opus[1m]",
-			upstream: &UpstreamConfig{ModelMapping: map[string][]string{"claude-opus": {"deepseek-v4-pro"}}},
+			upstream: &UpstreamConfig{UpstreamModelRouting: UpstreamModelRouting{ModelMapping: map[string][]string{"claude-opus": {"deepseek-v4-pro"}}}},
 			want:     "opus[1m]",
 		},
 		{
 			name:     "default model wins over name matching",
 			model:    "sonnet[1m]",
-			upstream: &UpstreamConfig{DefaultModel: "gpt-5.4"},
+			upstream: &UpstreamConfig{UpstreamModelRouting: UpstreamModelRouting{DefaultModel: "gpt-5.4"}},
 			want:     "gpt-5.4",
 		},
 		{
@@ -174,68 +170,51 @@ func TestResolveUpstreamModel(t *testing.T) {
 		{
 			name:     "wildcard mapping handles every model",
 			model:    "custom-model-2026",
-			upstream: &UpstreamConfig{ModelMapping: map[string][]string{"*": {"gpt-5.4"}}},
+			upstream: &UpstreamConfig{UpstreamModelRouting: UpstreamModelRouting{ModelMapping: map[string][]string{"*": {"gpt-5.4"}}}},
 			want:     "gpt-5.4",
 		},
 		{
-			name:  "wildcard mapping takes precedence over specific mapping",
-			model: "gpt-5.4-codex",
-			upstream: &UpstreamConfig{
-				ModelMapping: map[string][]string{"*": {"gpt-5.4"}, "codex": {"gpt-5.4-codex"}},
-			},
-			want: "gpt-5.4",
+			name:     "wildcard mapping takes precedence over specific mapping",
+			model:    "gpt-5.4-codex",
+			upstream: &UpstreamConfig{UpstreamModelRouting: UpstreamModelRouting{ModelMapping: map[string][]string{"*": {"gpt-5.4"}, "codex": {"gpt-5.4-codex"}}}},
+			want:     "gpt-5.4",
 		},
 		{
-			name:  "ordered mapping puts explicit rule above wildcard",
-			model: "gpt-5.4-codex",
-			upstream: &UpstreamConfig{
-				ModelMapping:      map[string][]string{"*": {"gpt-5.4"}, "codex": {"gpt-5.4-codex"}},
-				ModelMappingOrder: []string{"codex", "*"},
-			},
-			want: "gpt-5.4-codex",
+			name:     "ordered mapping puts explicit rule above wildcard",
+			model:    "gpt-5.4-codex",
+			upstream: &UpstreamConfig{UpstreamModelRouting: UpstreamModelRouting{ModelMapping: map[string][]string{"*": {"gpt-5.4"}, "codex": {"gpt-5.4-codex"}}, ModelMappingOrder: []string{"codex", "*"}}},
+			want:     "gpt-5.4-codex",
 		},
 		{
-			name:  "ordered mapping wildcard first still wins",
-			model: "gpt-5.4-codex",
-			upstream: &UpstreamConfig{
-				ModelMapping:      map[string][]string{"*": {"gpt-5.4"}, "codex": {"gpt-5.4-codex"}},
-				ModelMappingOrder: []string{"*", "codex"},
-			},
-			want: "gpt-5.4",
+			name:     "ordered mapping wildcard first still wins",
+			model:    "gpt-5.4-codex",
+			upstream: &UpstreamConfig{UpstreamModelRouting: UpstreamModelRouting{ModelMapping: map[string][]string{"*": {"gpt-5.4"}, "codex": {"gpt-5.4-codex"}}, ModelMappingOrder: []string{"*", "codex"}}},
+			want:     "gpt-5.4",
 		},
 		{
-			name:  "ordered mapping wildcard applies to empty model",
-			model: "",
-			upstream: &UpstreamConfig{
-				ModelMapping:      map[string][]string{"*": {"gpt-5.4"}},
-				ModelMappingOrder: []string{"*"},
-			},
-			want: "gpt-5.4",
+			name:     "ordered mapping wildcard applies to empty model",
+			model:    "",
+			upstream: &UpstreamConfig{UpstreamModelRouting: UpstreamModelRouting{ModelMapping: map[string][]string{"*": {"gpt-5.4"}}, ModelMappingOrder: []string{"*"}}},
+			want:     "gpt-5.4",
 		},
 		{
-			name:  "ordered mapping without wildcard leaves empty model unresolved",
-			model: "",
-			upstream: &UpstreamConfig{
-				ModelMapping:      map[string][]string{"codex": {"gpt-5.4-codex"}},
-				ModelMappingOrder: []string{"codex"},
-			},
-			want: "",
+			name:     "ordered mapping without wildcard leaves empty model unresolved",
+			model:    "",
+			upstream: &UpstreamConfig{UpstreamModelRouting: UpstreamModelRouting{ModelMapping: map[string][]string{"codex": {"gpt-5.4-codex"}}, ModelMappingOrder: []string{"codex"}}},
+			want:     "",
 		},
 		{
-			name:  "ordered mapping falls back to wildcard for unknown model",
-			model: "custom-model-2026",
-			upstream: &UpstreamConfig{
-				ModelMapping:      map[string][]string{"*": {"gpt-5.4"}, "codex": {"gpt-5.4-codex"}},
-				ModelMappingOrder: []string{"codex", "*"},
-			},
-			want: "gpt-5.4",
+			name:     "ordered mapping falls back to wildcard for unknown model",
+			model:    "custom-model-2026",
+			upstream: &UpstreamConfig{UpstreamModelRouting: UpstreamModelRouting{ModelMapping: map[string][]string{"*": {"gpt-5.4"}, "codex": {"gpt-5.4-codex"}}, ModelMappingOrder: []string{"codex", "*"}}},
+			want:     "gpt-5.4",
 		},
 		{
 			// "*" 兜底必须排在空模型早退之前：内部自动模式依赖空模型解析出可发送模型，
 			// 只配 "*" 的透传渠道不能被误判为解析不出模型。
 			name:     "wildcard mapping applies to empty model",
 			model:    "",
-			upstream: &UpstreamConfig{ModelMapping: map[string][]string{"*": {"gpt-5.4"}}},
+			upstream: &UpstreamConfig{UpstreamModelRouting: UpstreamModelRouting{ModelMapping: map[string][]string{"*": {"gpt-5.4"}}}},
 			want:     "gpt-5.4",
 		},
 		{
@@ -291,7 +270,7 @@ func TestExplicitActivationRequestsFailureStateReset(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, status := range []string{ChannelStatusActive, ChannelStatusSuspended} {
-				upstream := UpstreamConfig{Status: status, APIKeys: []string{"fixture-key"}}
+				upstream := UpstreamConfig{UpstreamIdentity: UpstreamIdentity{APIKeys: []string{"fixture-key"}}, UpstreamScheduling: UpstreamScheduling{Status: status}}
 				var update UpstreamUpdate
 				if err := json.Unmarshal([]byte(tc.input), &update); err != nil {
 					t.Fatal(err)

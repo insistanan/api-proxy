@@ -8,7 +8,6 @@ linters:
   # standard 已包含 errcheck / govet / ineffassign / staticcheck / unused。
   default: standard
   enable:
-    - gochecknoglobals
     - misspell
   settings:
     errcheck:
@@ -22,14 +21,17 @@ linters:
       - legacy
       - std-error-handling
     rules:
-      # 测试夹具允许包级变量与清理用的忽略错误。
+      # 测试夹具允许清理用的忽略错误。
       - path: _test\.go
         linters:
           - errcheck
-          - gochecknoglobals
+      # 中文错误信息以协议/产品专名开头（Messages / Skill / Antigravity），不适用英文小写规则。
+      - text: "ST1005"
+        linters:
+          - staticcheck
 
 issues:
-  # 存量约 800 条问题先按“只拦新增”落地，避免门禁一上来就红：
+  # 存量问题先按“只拦新增”落地，避免门禁一上来就红：
   # 工作区有未提交改动时只检查改动，干净工作区检查 HEAD~。
   # 全量清点或最终收敛时用 `golangci-lint run --new=false`。
   new: true

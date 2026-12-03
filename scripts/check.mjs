@@ -1,13 +1,21 @@
-// 执行全量门禁：先检查行尾和嵌套 dist，再校验目录在 AGENTS.md 中的登记，
-// 然后运行后端和前端检查，最后从 Git 暂存区隔离构建服务入口。
+// 执行门禁：先检查行尾和嵌套 dist，再校验目录在 AGENTS.md 中的登记，
+// 然后并行运行后端与前端检查。Git 暂存区隔离构建默认只在 CI 或 --full 时执行，
+// 避免本地每次验证都重复做一次完整前端与 Go 构建。
 // 根 Makefile 的 check 目标也调用本脚本，未安装 make 时可直接使用 npm run check。
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 
 const isWin = process.platform === "win32";
+// 只用 GitHub Actions 的专属标记判断 CI：部分本地终端也会设置通用 CI=true，
+// 若据此判断会让本地每次验证都跑隔离构建。本地可用 --full 强制包含。
+// 隔离构建会复制暂存区并重新跑前端 build 与 Go 链接，是整条门禁最重的一步。
+const isCI = process.env.GITHUB_ACTIONS === "true";
+const fullGate = process.argv.includes("--full") || process.env.CHECK_FULL === "1";
+
+const runIsolatedBuild = isCI || fullGate;
 
 function ensureHooksPath() {
   const r = spawnSync("git", ["config", "--local", "--get", "core.hooksPath"], { encoding: "utf8" });
@@ -33,12 +41,39 @@ function runValidated(name, cmd, args, cwd, validate) {
   console.log("[check] OK");
 }
 
-function run(name, cmd, args, cwd, opts = {}) {
-  console.log(`\n==> ${name}`);
-  const r = spawnSync(cmd, args, { cwd, stdio: "inherit", ...opts });
-  if (r.error) fail(name, r.error.message);
-  if (r.status !== 0) fail(name);
-  console.log("[check] OK");
+// 并行任务只在成功时输出简短结论，失败时再回放完整输出，避免多进程日志互相穿插。
+function runTask(name, cmd, args, cwd, opts = {}) {
+  return new Promise((resolve, reject) => {
+    console.log(`\n==> ${name}（并行）`);
+    const child = spawn(cmd, args, { cwd, ...opts });
+    let output = "";
+    const collect = (chunk) => {
+      output += chunk.toString();
+    };
+    child.stdout?.on("data", collect);
+    child.stderr?.on("data", collect);
+    child.on("error", (error) => reject(new Error(`${name} 启动失败：${error.message}`)));
+    child.on("close", (code, signal) => {
+      if (code === 0) {
+        console.log(`[check] OK (${name})`);
+        resolve();
+      } else {
+        reject(new Error(`${name} 失败（退出码 ${code}${signal ? `，信号 ${signal}` : ""}）\n${output}`));
+      }
+    });
+  });
+}
+
+function npmRunTask(name, script) {
+  return isWin
+    ? runTask(name, `npm run ${script}`, [], "frontend", { shell: true })
+    : runTask(name, "npm", ["run", script], "frontend");
+}
+
+function npxTask(name, args) {
+  return isWin
+    ? runTask(name, `npx ${args.join(" ")}`, [], "frontend", { shell: true })
+    : runTask(name, "npx", args, "frontend");
 }
 
 ensureHooksPath();
@@ -186,46 +221,81 @@ runValidated(
   (out) => out.trim() && `以下文件未格式化:\n${out}`,
 );
 
-run("后端 go vet", "go", ["vet", "./..."], "backend-go");
-run("后端 go test", "go", ["test", "./..."], "backend-go");
-// Windows 下 npm 是 npm.cmd，必须经 shell 启动；命令串 + 空 args 避免 DEP0190。
-run("前端 type-check + 图标扫描", isWin ? "npm run check" : "npm", isWin ? [] : ["run", "check"], "frontend", isWin ? { shell: true } : {});
-run("前端单元测试", isWin ? "npm test" : "npm", isWin ? [] : ["test"], "frontend", isWin ? { shell: true } : {});
-// ESLint 接入门禁（R6）：存量已清零，--max-warnings 0 阻断任何新增
-// 未使用变量 / any / 模板遮蔽问题，不保留只输出警告的假门禁。
-// Windows 下 npm/npx 是 .cmd，必须经 shell 启动；命令串 + 空 args 避免 DEP0190。
-run(
-  "前端 ESLint 校验",
-  isWin ? "npx eslint . --ext .vue,.js,.ts --max-warnings 0" : "npx",
-  isWin ? [] : ["eslint", ".", "--ext", ".vue,.js,.ts", "--max-warnings", "0"],
-  "frontend",
-  isWin ? { shell: true } : {}
-);
+// golangci-lint 的 standard 规则集已包含 govet，独立 go vet 属重复检查，不再执行。
+// lint 只拦新增问题（issues.new），但任何新代码不得新增警告。
+// 未安装时显式失败并给出安装命令，不静默跳过。
+if (spawnSync(isWin ? "where" : "which", ["golangci-lint"], { encoding: "utf8" }).status !== 0) {
+  fail(
+    "后端 golangci-lint",
+    "未找到 golangci-lint。请运行 `cd backend-go && make lint` 自动安装，或执行 go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0",
+  );
+}
+
+// 后端与前端各成一条并行泳道；泳道内部也并行，墙钟时间由最慢的单项决定。
+// ESLint 本地启用结果缓存（缓存放在 node_modules 内，不入仓），CI 保持冷启动。
+const eslintArgs = ["eslint", ".", "--ext", ".vue,.js,.ts", "--max-warnings", "0"];
+if (!isCI) eslintArgs.push("--cache", "--cache-location", "node_modules/.cache/eslint/");
+
+// 等一条泳道内所有任务结束再汇总失败，避免某个任务报错时留下未退出的子进程。
+async function settleLane(tasks) {
+  const results = await Promise.allSettled(tasks);
+  const errors = results
+    .filter((result) => result.status === "rejected")
+    .map((result) => (result.reason instanceof Error ? result.reason.message : String(result.reason)));
+  if (errors.length) throw new Error(errors.join("\n\n"));
+}
+
+const backendLane = () =>
+  settleLane([
+    runTask("后端 golangci-lint", "golangci-lint", ["run"], "backend-go"),
+    runTask("后端 go test", "go", ["test", "./..."], "backend-go")
+  ]);
+
+const frontendLane = () =>
+  settleLane([
+    npmRunTask("前端 type-check + 图标扫描", "check"),
+    npmRunTask("前端单元测试", "test"),
+    npxTask("前端 ESLint 校验", eslintArgs)
+  ]);
+
+const laneResults = await Promise.allSettled([backendLane(), frontendLane()]);
+const laneErrors = laneResults
+  .filter((result) => result.status === "rejected")
+  .map((result) => (result.reason instanceof Error ? result.reason.message : String(result.reason)));
+if (laneErrors.length) fail("并行检查", laneErrors.join("\n\n"));
 
 // 只导出暂存区文件，避免工作区中未提交的文件补齐了实际缺失的入口或依赖。
 // node_modules 是唯一复用的本机目录；前端产物在隔离目录重新生成并经统一脚本复制。
-console.log("\n==> Git 暂存区隔离构建（前端 + cmd/server）");
-const snapshot = fs.mkdtempSync(path.join(os.tmpdir(), "api-proxy-check-"));
-let snapshotError;
-try {
-  const buildStep = (cmd, args, cwd = snapshot, options = {}) => {
-    const result = spawnSync(cmd, args, { cwd, stdio: "inherit", ...options });
-    if (result.error) throw result.error;
-    if (result.status !== 0) throw new Error(`${cmd} 失败（退出码 ${result.status}，信号 ${result.signal}）`);
-  };
-  buildStep("git", ["checkout-index", "--all", `--prefix=${snapshot.replaceAll("\\", "/")}/`], process.cwd());
-  fs.symlinkSync(path.resolve("frontend/node_modules"), path.join(snapshot, "frontend/node_modules"), isWin ? "junction" : "dir");
-  buildStep(isWin ? "npm run build" : "npm", isWin ? [] : ["run", "build"], path.join(snapshot, "frontend"), isWin ? { shell: true } : {});
-  buildStep(process.execPath, ["scripts/copy-frontend.mjs"]);
-  buildStep("go", ["build", "-mod=readonly", "-o", path.join(snapshot, isWin ? "api-proxy.exe" : "api-proxy"), "./cmd/server"], path.join(snapshot, "backend-go"), {
-    env: { ...process.env, CGO_ENABLED: "0", GOWORK: "off" },
-  });
-} catch (error) {
-  snapshotError = error;
-} finally {
-  fs.rmSync(snapshot, { recursive: true, force: true });
+// 这一步重复了完整前端构建与 Go 链接，本地默认跳过；CI 与 --full 必然执行。
+if (runIsolatedBuild) {
+  console.log("\n==> Git 暂存区隔离构建（前端 + cmd/server）");
+  const snapshot = fs.mkdtempSync(path.join(os.tmpdir(), "api-proxy-check-"));
+  let snapshotError;
+  try {
+    const buildStep = (cmd, args, cwd = snapshot, options = {}) => {
+      const result = spawnSync(cmd, args, { cwd, stdio: "inherit", ...options });
+      if (result.error) throw result.error;
+      if (result.status !== 0) throw new Error(`${cmd} 失败（退出码 ${result.status}，信号 ${result.signal}）`);
+    };
+    buildStep("git", ["checkout-index", "--all", `--prefix=${snapshot.replaceAll("\\", "/")}/`], process.cwd());
+    fs.symlinkSync(path.resolve("frontend/node_modules"), path.join(snapshot, "frontend/node_modules"), isWin ? "junction" : "dir");
+    buildStep(isWin ? "npm run build" : "npm", isWin ? [] : ["run", "build"], path.join(snapshot, "frontend"), isWin ? { shell: true } : {});
+    buildStep(process.execPath, ["scripts/copy-frontend.mjs"]);
+    buildStep("go", ["build", "-mod=readonly", "-o", path.join(snapshot, isWin ? "api-proxy.exe" : "api-proxy"), "./cmd/server"], path.join(snapshot, "backend-go"), {
+      env: { ...process.env, CGO_ENABLED: "0", GOWORK: "off" },
+    });
+  } catch (error) {
+    snapshotError = error;
+  } finally {
+    fs.rmSync(snapshot, { recursive: true, force: true });
+  }
+  if (snapshotError) fail("Git 暂存区隔离构建", snapshotError.message);
+  console.log("[check] OK（只验证暂存区内容；提交前请暂存全部待提交修改）");
+} else {
+  console.log("\n==> Git 暂存区隔离构建");
+  console.log("[check] SKIP：本地默认跳过；CI 或 `node scripts/check.mjs --full` 会执行");
 }
-if (snapshotError) fail("Git 暂存区隔离构建", snapshotError.message);
-console.log("[check] OK（只验证暂存区内容；提交前请暂存全部待提交修改）");
 
-console.log("\n[check] 全量门禁通过");
+console.log(runIsolatedBuild
+  ? "\n[check] 全量门禁通过"
+  : "\n[check] 本地门禁通过（已跳过暂存区隔离构建；发布前请用 --full 或依赖 CI）");

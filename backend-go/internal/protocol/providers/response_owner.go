@@ -6,8 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"insistanan/api-proxy/internal/protocol/items"
-
-	"insistanan/api-proxy/internal/dialogue/session"
 	"insistanan/api-proxy/internal/protocol/types"
 )
 
@@ -17,7 +15,7 @@ func (e *ResponseHistoryError) Error() string            { return e.Message }
 func (e *ResponseHistoryError) ClientRequestError() bool { return true }
 
 // 转换必须使用客户端指定响应的历史快照，不能误用其他分支。
-func validateResponseHistoryBoundary(sess *session.Session, previousID string) error {
+func validateResponseHistoryBoundary(sess *types.Session, previousID string) error {
 	if previousID != "" && sess != nil && len(sess.Messages) > 0 && sess.LastResponseID != previousID {
 		return &ResponseHistoryError{Message: "previous_response_id 与本次历史快照不一致，无法恢复该分支"}
 	}
@@ -25,7 +23,7 @@ func validateResponseHistoryBoundary(sess *session.Session, previousID string) e
 }
 
 // PrepareNativeResponseHistory 供原生 Responses 的辅助端点复用凭据归属检查。
-func PrepareNativeResponseHistory(ctx context.Context, manager *session.SessionManager, conversationID string, body []byte, owner string, snapshot *session.Session) ([]byte, error) {
+func PrepareNativeResponseHistory(ctx context.Context, manager ResponseSessions, conversationID string, body []byte, owner string, snapshot *types.Session) ([]byte, error) {
 	var req types.ResponsesRequest
 	if err := json.Unmarshal(body, &req); err != nil {
 		return nil, &ResponseHistoryError{Message: "无法解析 Responses 请求"}
@@ -43,7 +41,7 @@ func PrepareNativeResponseHistory(ctx context.Context, manager *session.SessionM
 }
 
 // restoreNativeResponseHistory 换凭据后从本地完整会话恢复输入，不把旧 ID 发给新 Key。
-func restoreNativeResponseHistory(ctx context.Context, manager *session.SessionManager, sess *session.Session, req *types.ResponsesRequest, body []byte, owner string) ([]byte, bool, error) {
+func restoreNativeResponseHistory(ctx context.Context, manager ResponseSessions, sess *types.Session, req *types.ResponsesRequest, body []byte, owner string) ([]byte, bool, error) {
 	previousID := req.PreviousResponseID
 	if previousID == "" {
 		return body, false, nil

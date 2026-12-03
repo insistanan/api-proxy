@@ -6,12 +6,12 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"insistanan/api-proxy/internal/infra/conversion"
+	"insistanan/api-proxy/internal/protocol/prompt"
 	"strings"
 
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
-	"insistanan/api-proxy/internal/dialogue/prompt/cacheinject"
-	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/contract"
 	"insistanan/api-proxy/internal/protocol/items"
@@ -28,7 +28,8 @@ const (
 
 // ConvertResponsesRequestToUpstream converts a Responses entry request to the target upstream protocol.
 // upstream may be nil (tests); when set it drives history-thinking and prompt_cache_key options.
-func ConvertResponsesRequestToUpstream(serviceType string, model string, bodyBytes []byte, stream bool, sess *types.Session, req *types.ResponsesRequest, upstream *config.UpstreamConfig) ([]byte, error) {
+func ConvertResponsesRequestToUpstream(serviceType string, model string, bodyBytes []byte, stream bool, sess *types.Session, req *types.ResponsesRequest, source conversion.ConversionSource) ([]byte, error) {
+	upstream := conversion.ConversionOptionsOf(source)
 	if serviceType != ResponsesUpstreamResponses && req != nil &&
 		respitems.ResponsesItemsContainCompactionFromInput(req.Input) {
 		// 非原生 Responses 上游没有 previous_response_id 语义。当前 input
@@ -190,7 +191,8 @@ func FinishUpstreamStreamToResponses(serviceType string, originalRequestJSON []b
 	return nil, nil
 }
 
-func convertResponsesPassthroughRequest(model string, bodyBytes []byte, upstream *config.UpstreamConfig) ([]byte, error) {
+func convertResponsesPassthroughRequest(model string, bodyBytes []byte, source conversion.ConversionSource) ([]byte, error) {
+	upstream := conversion.ConversionOptionsOf(source)
 	return convertResponsesPassthroughRequestWithSession(model, bodyBytes, upstream, nil, nil)
 }
 
@@ -201,10 +203,11 @@ func convertResponsesPassthroughRequest(model string, bodyBytes []byte, upstream
 func convertResponsesPassthroughRequestWithSession(
 	model string,
 	bodyBytes []byte,
-	upstream *config.UpstreamConfig,
+	source conversion.ConversionSource,
 	sess *types.Session,
 	req *types.ResponsesRequest,
 ) ([]byte, error) {
+	upstream := conversion.ConversionOptionsOf(source)
 	if !gjson.ValidBytes(bodyBytes) {
 		return nil, fmt.Errorf("透传模式下解析请求失败: 请求体不是有效 JSON")
 	}
@@ -295,7 +298,8 @@ func trimResponsesPassthroughInput(bodyBytes []byte, req *types.ResponsesRequest
 	return trimmed, nil
 }
 
-func convertResponsesRequestToOpenAIChat(model string, bodyBytes []byte, stream bool, sess *types.Session, req *types.ResponsesRequest, upstream *config.UpstreamConfig) ([]byte, error) {
+func convertResponsesRequestToOpenAIChat(model string, bodyBytes []byte, stream bool, sess *types.Session, req *types.ResponsesRequest, source conversion.ConversionSource) ([]byte, error) {
+	upstream := conversion.ConversionOptionsOf(source)
 	if err := ValidateResponsesToOpenAIChatRequest(bodyBytes); err != nil {
 		return nil, err
 	}
@@ -387,7 +391,8 @@ func convertResponsesRequestToOpenAIChat(model string, bodyBytes []byte, stream 
 	return out, nil
 }
 
-func buildResponsesChatPromptCacheKey(model string, chatReq map[string]interface{}, upstream *config.UpstreamConfig) string {
+func buildResponsesChatPromptCacheKey(model string, chatReq map[string]interface{}, source conversion.ConversionSource) string {
+	upstream := conversion.ConversionOptionsOf(source)
 	channel := ""
 	baseURL := ""
 	if upstream != nil {
@@ -421,7 +426,8 @@ func buildResponsesChatPromptCacheKey(model string, chatReq map[string]interface
 	return "resp-chat-" + hex.EncodeToString(sum[:])[:24]
 }
 
-func convertResponsesRequestToClaude(sess *types.Session, req *types.ResponsesRequest, upstream *config.UpstreamConfig) ([]byte, error) {
+func convertResponsesRequestToClaude(sess *types.Session, req *types.ResponsesRequest, source conversion.ConversionSource) ([]byte, error) {
+	upstream := conversion.ConversionOptionsOf(source)
 	converter := &ClaudeConverter{Upstream: upstream}
 	convertedReq, err := converter.ToProviderRequest(sess, req)
 	if err != nil {
@@ -432,7 +438,7 @@ func convertResponsesRequestToClaude(sess *types.Session, req *types.ResponsesRe
 		return nil, fmt.Errorf("序列化Claude请求失败: %w", err)
 	}
 	if upstream == nil || !upstream.DisablePromptCacheInjection {
-		injectedBytes, _, _ := cacheinject.InjectPromptCacheBreakpoints(convertedBytes)
+		injectedBytes, _, _ := prompt.InjectPromptCacheBreakpoints(convertedBytes)
 		return injectedBytes, nil
 	}
 	return convertedBytes, nil

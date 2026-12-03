@@ -2,15 +2,16 @@ package converters
 
 import (
 	"fmt"
+	"insistanan/api-proxy/internal/infra/conversion"
 	"strings"
 
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
-	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/protocol/types"
 )
 
-func HasChannelReasoningOverride(upstream *config.UpstreamConfig) bool {
+func HasChannelReasoningOverride(source conversion.ConversionSource) bool {
+	upstream := conversion.ConversionOptionsOf(source)
 	return upstream != nil && upstream.ReasoningEffort != "" && upstream.ReasoningEffort != "inherit"
 }
 
@@ -43,11 +44,12 @@ func RemoveRequestReasoningParameters(body []byte) ([]byte, error) {
 
 // ApplyChannelReasoningOverride 在模型映射与协议转换完成后渲染实际协议的参数。
 // 不支持的模型参数由上游明确拒绝，不删除参数重试或偷偷降档。
-func ApplyChannelReasoningOverride(body []byte, upstream *config.UpstreamConfig, model string) ([]byte, error) {
+func ApplyChannelReasoningOverride(body []byte, source conversion.ConversionSource, model string) ([]byte, error) {
+	upstream := conversion.ConversionOptionsOf(source)
 	if !HasChannelReasoningOverride(upstream) {
 		return body, nil
 	}
-	if err := config.ValidateReasoningOptions(upstream); err != nil {
+	if err := conversion.ValidateConversionReasoning(upstream); err != nil {
 		return nil, err
 	}
 	result, err := RemoveRequestReasoningParameters(body)

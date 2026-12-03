@@ -11,14 +11,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/safety/sensitive"
 )
 
 func TestReversibleRedactionCoversAllRequestProtocolsAndResponseFields(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	tests := []struct {
 		protocol string
 		body     string
@@ -52,7 +50,7 @@ func TestReversibleRedactionCoversAllRequestProtocolsAndResponseFields(t *testin
 				t.Fatalf("更新设置失败: %v", err)
 			}
 
-			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c := &RequestBinding{Ctx: t.Context()}
 			AttachHookPipeline(c, NewContentSafetyPipeline(configManager), HookContext{APIType: test.protocol})
 			req := httptest.NewRequest("POST", "/", bytes.NewBufferString(test.body))
 			req.Header.Set("Content-Type", "application/json")
@@ -104,9 +102,8 @@ func TestPersistentRedaction_ModeChangeUsesRequestSnapshot(t *testing.T) {
 	settings.ContentSafety.SensitiveData.Mode = config.ContentSafetyModeBlock
 	require.NoError(t, manager.UpdateSettings(settings))
 	pipeline := NewContentSafetyPipelineWithMappingStore(manager, &gateTestRecorder{}, nil, store)
-	newRequest := func() *gin.Context {
-		c, _ := gin.CreateTestContext(httptest.NewRecorder())
-		c.Request = httptest.NewRequest("POST", "/v1/messages", nil)
+	newRequest := func() *RequestBinding {
+		c := &RequestBinding{Ctx: t.Context()}
 		AttachHookPipeline(c, pipeline, HookContext{APIType: "messages", RedactionScope: "test-session"})
 		t.Cleanup(func() { ClearAttachedSensitiveData(c) })
 		return c
@@ -120,7 +117,7 @@ func TestPersistentRedaction_ModeChangeUsesRequestSnapshot(t *testing.T) {
 	require.NoError(t, manager.UpdateSettings(settings))
 	for _, tc := range []struct {
 		name string
-		ctx  *gin.Context
+		ctx  *RequestBinding
 		mask bool
 	}{
 		{name: "切换前的阻断请求", ctx: blockRequest},
@@ -171,8 +168,7 @@ func TestPersistentRedaction_RestoreMissUsesRequestIdentity(t *testing.T) {
 	for _, protocol := range []string{"messages", "responses", "chat", "gemini", "images"} {
 		t.Run(protocol, func(t *testing.T) {
 			recorder := &gateTestRecorder{}
-			c, _ := gin.CreateTestContext(httptest.NewRecorder())
-			c.Request = httptest.NewRequest("POST", "/", nil)
+			c := &RequestBinding{Ctx: t.Context()}
 			AttachHookPipeline(c, NewContentSafetyPipelineWithMappingStore(manager, recorder, nil, store), HookContext{APIType: protocol, RequestID: "request-1"})
 			defer ClearAttachedSensitiveData(c)
 			require.NoError(t, AssignAttachedConversation(context.Background(), c, "conversation-1"))
@@ -190,8 +186,7 @@ func TestPersistentRedaction_RestoreMissUsesRequestIdentity(t *testing.T) {
 	}
 	t.Run("审计失败返回原始错误", func(t *testing.T) {
 		cause := errors.New("审计存储不可用")
-		c, _ := gin.CreateTestContext(httptest.NewRecorder())
-		c.Request = httptest.NewRequest("POST", "/", nil)
+		c := &RequestBinding{Ctx: t.Context()}
 		AttachHookPipeline(c, NewContentSafetyPipelineWithMappingStore(manager, restoreMissFailureRecorder{cause}, nil, store), HookContext{APIType: "chat"})
 		defer ClearAttachedSensitiveData(c)
 		_, err := RestoreAttachedResponseBody(c, []byte(body))

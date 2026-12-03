@@ -3,6 +3,7 @@ package images
 import (
 	"encoding/json"
 	"fmt"
+	"insistanan/api-proxy/internal/api/common"
 	"net/http"
 	"strings"
 
@@ -16,8 +17,6 @@ import (
 	"insistanan/api-proxy/internal/protocol/types"
 	"insistanan/api-proxy/internal/proxycore"
 )
-
-const nativeImageCountKey = "images.native.count"
 
 func nativeImagesCount(contentType string, body []byte) (int, error) {
 	var raw string
@@ -52,7 +51,7 @@ func forwardNativeImageStream(c *gin.Context, resp *http.Response, endpoint stri
 		prefix = "image_edit"
 	}
 	// n 未设置时 Images 协议默认生成一张；构建请求时记录最终出站的 n。
-	expected := c.GetInt(nativeImageCountKey)
+	expected := common.RequestState(c).NativeImageCount
 	if expected == 0 {
 		expected = 1
 	}

@@ -2,11 +2,9 @@ package proxycore
 
 import (
 	"errors"
-	"net/http"
-
-	"github.com/gin-gonic/gin"
+	"insistanan/api-proxy/internal/infra/upstreamcontrol"
 	"insistanan/api-proxy/internal/orchestration/scheduler"
-	"insistanan/api-proxy/internal/orchestration/upstreamcontrol"
+	"net/http"
 )
 
 func isLocalAdmissionError(err error) bool {
@@ -24,14 +22,14 @@ func skipLocalAdmissionCandidate(err error, state *upstreamFailoverState, retryS
 	return true
 }
 
-func localAdmissionResult(c *gin.Context, err error, allowFailover bool) UpstreamAttemptResult {
+func localAdmissionResult(c *ProxyContext, err error, allowFailover bool) UpstreamAttemptResult {
 	result := newUpstreamAttemptResult(false, "", 0, nil, nil, err).withHealth(channelHealthNeutral)
 	if !allowFailover {
 		code := "local_capacity_error"
 		if errors.Is(err, scheduler.ErrBranchCapacity) {
 			code = "channel_branch_capacity_exceeded"
 		}
-		c.JSON(http.StatusServiceUnavailable, gin.H{"error": gin.H{"type": "local_capacity_error", "code": code, "message": err.Error()}})
+		c.JSON(http.StatusServiceUnavailable, map[string]any{"error": map[string]any{"type": "local_capacity_error", "code": code, "message": err.Error()}})
 		result.Handled = true
 	}
 	return result

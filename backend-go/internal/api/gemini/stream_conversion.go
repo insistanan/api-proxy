@@ -3,6 +3,7 @@ package gemini
 import (
 	"bufio"
 	"encoding/json"
+	"insistanan/api-proxy/internal/api/common"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -21,7 +22,7 @@ func streamConvertedToGemini(c *gin.Context, resp *http.Response, flusher http.F
 	reader := bufio.NewReader(resp.Body)
 	var readErr error
 	for !converter.Terminated() && readErr == nil {
-		if err := pipeline.AttachedStreamVetoError(c); err != nil {
+		if err := pipeline.AttachedStreamVetoError(common.SafetyContext(c)); err != nil {
 			return converter.Usage(), err
 		}
 		var event codec.SSEEvent
@@ -46,7 +47,7 @@ func streamConvertedToGemini(c *gin.Context, resp *http.Response, flusher http.F
 			}
 		}
 	}
-	if err := pipeline.AttachedStreamVetoError(c); err != nil {
+	if err := pipeline.AttachedStreamVetoError(common.SafetyContext(c)); err != nil {
 		return converter.Usage(), err
 	}
 	if err := codec.CheckStreamCompletion(c.Request.Context(), converter.Completed(), readErr); err != nil {
@@ -59,7 +60,7 @@ func streamConvertedToGemini(c *gin.Context, resp *http.Response, flusher http.F
 	if err := flushGeminiRestoration(c, flusher); err != nil {
 		return converter.Usage(), err
 	}
-	if err := pipeline.FlushAttachedStreamHooks(c); err != nil {
+	if err := pipeline.FlushAttachedStreamHooks(common.SafetyContext(c)); err != nil {
 		return converter.Usage(), err
 	}
 	encoded, err := json.Marshal(final)

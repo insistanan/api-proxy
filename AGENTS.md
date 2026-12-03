@@ -9,7 +9,7 @@
 | `docs/` | 开发、架构和规范文档，新增文档放这里 |
 | `scripts/` | 全量门禁、前端产物复制、行尾维护 |
 | `.githooks/` | 提交前规范化暂存文件的行尾 |
-| `.github/` | tag 发布构建与 draft release |
+| `.github/` | PR/push CI 门禁与 tag 发布构建、draft release |
 | `.claude/` | 项目技能：version-bump、github-release 等 |
 | `dist/` | 本地构建产物，不入仓 |
 | `CHANGELOG.md` | 中文功能史料，版本变更以此为准 |
@@ -38,7 +38,7 @@
 
 ## 必须遵守
 
-1. 提交前暂存完整改动并通过全量门禁。
+1. 提交前暂存完整改动并通过门禁；发布前用 `node scripts/check.mjs --full` 验证暂存区隔离构建（CI 默认执行）。
 2. Windows 工作区使用 CRLF；Go、shell、钩子和 `scripts/*.mjs` 使用 LF，遵循 `.gitattributes` 和行尾脚本。
 3. 前端产物用 `scripts/copy-frontend.mjs` 复制。
 4. 普通重构提交不自动升版本。

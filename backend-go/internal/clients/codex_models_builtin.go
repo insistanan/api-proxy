@@ -67,8 +67,8 @@ func (b *codexBuiltinCatalog) modelMessages() (json.RawMessage, error) {
 }
 
 // builtinViews 输出内置清单视图（含 visibility=hide 条目，展示与否由前端决定）。
-func (b *codexBuiltinCatalog) builtinViews() []codexModelView {
-	views := make([]codexModelView, 0, len(b.entries))
+func (b *codexBuiltinCatalog) builtinViews() []CodexModelView {
+	views := make([]CodexModelView, 0, len(b.entries))
 	for _, entry := range b.entries {
 		meta, err := codexCatalogEntryMeta(entry)
 		if err != nil {

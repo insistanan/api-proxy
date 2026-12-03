@@ -7,7 +7,7 @@ import (
 	"insistanan/api-proxy/internal/clients/filetxn"
 )
 
-func saveCodexConfiguration(req saveCodexSettingsRequest) (string, string, error) {
+func saveCodexConfiguration(req SaveCodexSettingsRequest) (string, string, error) {
 	codexSettingsMu.Lock()
 	defer codexSettingsMu.Unlock()
 

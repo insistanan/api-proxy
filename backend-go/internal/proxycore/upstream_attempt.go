@@ -3,22 +3,20 @@
 package proxycore
 
 import (
-	"net/http"
-	"time"
-
-	"github.com/gin-gonic/gin"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/orchestration/scheduler"
 	"insistanan/api-proxy/internal/orchestration/urlhealth"
 	"insistanan/api-proxy/internal/protocol/types"
 	"insistanan/api-proxy/internal/storage/metrics"
+	"net/http"
+	"time"
 )
 
 // NextAPIKeyFunc 返回下一个可用 API key（按 failover 策略）
 type NextAPIKeyFunc func(upstream *config.UpstreamConfig, failedKeys map[string]bool) (string, error)
 
 // BuildRequestFunc 构建上游请求（upstreamCopy.BaseURL 已写入当前尝试的 BaseURL）
-type BuildRequestFunc func(c *gin.Context, upstreamCopy *config.UpstreamConfig, apiKey string) (*http.Request, error)
+type BuildRequestFunc func(c *ProxyContext, upstreamCopy *config.UpstreamConfig, apiKey string) (*http.Request, error)
 
 // DeprioritizeKeyFunc 对 quota 相关失败的 key 做降级（实现可选择是否记录日志）
 type DeprioritizeKeyFunc func(apiKey string)
@@ -26,12 +24,12 @@ type DeprioritizeKeyFunc func(apiKey string)
 // HandleSuccessFunc 处理成功响应（负责写回客户端），并返回 usage（可为 nil）。
 // resp.Body 的所有权在调用方：回调返回后由上游尝试统一关闭（upstream_attempt_response.go），
 // 实现方只消费响应，不要再关一次；需要提前中断读取时按流式取消路径处理。
-type HandleSuccessFunc func(c *gin.Context, resp *http.Response, upstreamCopy *config.UpstreamConfig, apiKey string) (*types.Usage, error)
+type HandleSuccessFunc func(c *ProxyContext, resp *http.Response, upstreamCopy *config.UpstreamConfig, apiKey string) (*types.Usage, error)
 
 // UpstreamAttempt 聚合一次上游故障转移所需的依赖、目标和协议回调。
 // Context、回调和观测字段属于单次请求生命周期，不应被长期保存。
 type UpstreamAttempt struct {
-	Context            *gin.Context
+	Context            *ProxyContext
 	EnvConfig          *config.EnvConfig
 	ConfigManager      *config.ConfigManager
 	ChannelScheduler   *scheduler.ChannelScheduler

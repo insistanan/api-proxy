@@ -6,14 +6,13 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"log"
-	"strings"
-
-	"insistanan/api-proxy/internal/infra/config"
+	"insistanan/api-proxy/internal/infra/conversion"
 	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/converters"
 	"insistanan/api-proxy/internal/protocol/types"
 	"insistanan/api-proxy/internal/protocol/visionmedia"
+	"log"
+	"strings"
 )
 
 // convertMessages 转换消息
@@ -215,7 +214,8 @@ func (p *OpenAIProvider) convertTools(claudeTools []types.ClaudeTool) []types.Op
 	return tools
 }
 
-func (p *OpenAIProvider) applyTokenLimit(openaiReq *types.OpenAIRequest, claudeReq *types.ClaudeRequest, upstream *config.UpstreamConfig) {
+func (p *OpenAIProvider) applyTokenLimit(openaiReq *types.OpenAIRequest, claudeReq *types.ClaudeRequest, source conversion.ConversionSource) {
+	upstream := conversion.ConversionOptionsOf(source)
 	tokenValue := 65535
 	if claudeReq.MaxCompletionTokens > 0 {
 		tokenValue = claudeReq.MaxCompletionTokens
@@ -231,7 +231,8 @@ func (p *OpenAIProvider) applyTokenLimit(openaiReq *types.OpenAIRequest, claudeR
 	openaiReq.MaxTokens = tokenValue
 }
 
-func shouldUseMaxCompletionTokens(targetModel string, claudeReq *types.ClaudeRequest, upstream *config.UpstreamConfig) bool {
+func shouldUseMaxCompletionTokens(targetModel string, claudeReq *types.ClaudeRequest, source conversion.ConversionSource) bool {
+	upstream := conversion.ConversionOptionsOf(source)
 	if claudeReq.MaxCompletionTokens > 0 {
 		return true
 	}
@@ -328,7 +329,8 @@ func (p *OpenAIProvider) convertToolChoice(toolChoice interface{}) interface{} {
 }
 
 // buildClaudeChatPromptCacheKey builds a stable prompt_cache_key for Messages->Chat.
-func buildClaudeChatPromptCacheKey(claudeReq *types.ClaudeRequest, upstream *config.UpstreamConfig, model string) string {
+func buildClaudeChatPromptCacheKey(claudeReq *types.ClaudeRequest, source conversion.ConversionSource, model string) string {
+	upstream := conversion.ConversionOptionsOf(source)
 	if claudeReq == nil {
 		return ""
 	}

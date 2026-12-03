@@ -7,10 +7,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"net/http"
-	"time"
-
-	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
 	"insistanan/api-proxy/internal/dialogue/conversation"
 	"insistanan/api-proxy/internal/infra/config"
@@ -19,17 +15,17 @@ import (
 	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/safety/pipeline"
 	"insistanan/api-proxy/internal/storage/logger"
+	"net/http"
+	"time"
 )
 
-const keepaliveTurnKey = "__cache_keepalive_turn"
-
-func beginCacheKeepalive(c *gin.Context, sch *scheduler.ChannelScheduler, kind scheduler.ChannelKind, identity conversation.Identity, accessKey string, quickTest bool, startedAt time.Time) *cachekeepalive.Turn {
+func beginCacheKeepalive(c *ProxyContext, sch *scheduler.ChannelScheduler, kind scheduler.ChannelKind, identity conversation.Identity, accessKey string, quickTest bool, startedAt time.Time) *cachekeepalive.Turn {
 	m := sch.CacheKeepalive()
 	if m == nil || quickTest || !keepaliveConversationKind(kind) || identity.ExplicitID == "" || identity.Source == "previous_response" {
 		return nil
 	}
 	turn := m.BeginAt(cacheKeepaliveKey(identity, accessKey), startedAt)
-	c.Set(keepaliveTurnKey, turn)
+	c.State.keepalive = turn
 	return turn
 }
 
@@ -57,7 +53,7 @@ func CheckCacheKeepalivePrompt(hooks *pipeline.Pipeline) func(context.Context, s
 			return errors.New("创建心跳内容检查请求失败")
 		}
 		req.Header.Set("Content-Type", "application/json")
-		c := &gin.Context{Request: req}
+		c := NewProxyContext(req, nil)
 		pipeline.AttachHookPipeline(c, hooks, pipeline.HookContext{APIType: "messages", ConversationID: conversationID, RequestID: logger.NewRequestID()})
 		defer pipeline.ClearAttachedSensitiveData(c)
 		defer func() { _ = req.Body.Close() }()
@@ -71,13 +67,11 @@ func CheckCacheKeepalivePrompt(hooks *pipeline.Pipeline) func(context.Context, s
 	}
 }
 
-func currentCacheKeepalive(c *gin.Context) *cachekeepalive.Turn {
+func currentCacheKeepalive(c *ProxyContext) *cachekeepalive.Turn {
 	if c == nil {
 		return nil
 	}
-	value, _ := c.Get(keepaliveTurnKey)
-	turn, _ := value.(*cachekeepalive.Turn)
-	return turn
+	return c.State.keepalive
 }
 
 func (a UpstreamAttempt) captureCacheKeepalive(req *http.Request, observation *availabilityObservation) {

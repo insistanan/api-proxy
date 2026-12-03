@@ -6,19 +6,14 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"insistanan/api-proxy/internal/infra/config"
+	"insistanan/api-proxy/internal/storage/logger"
 	"log"
 	"net/http"
 	"time"
-
-	"github.com/gin-gonic/gin"
-	"insistanan/api-proxy/internal/infra/config"
-	"insistanan/api-proxy/internal/storage/logger"
 )
 
-const requestLifecycleKey = "__request_log_lifecycle"
-const requestLifecycleStartKey = "__request_log_started_at"
-
-func newRequestLifecycle(c *gin.Context, body []byte, start time.Time) *logger.RequestLifecycle {
+func newRequestLifecycle(c *ProxyContext, body []byte, start time.Time) *logger.RequestLifecycle {
 	state := &logger.RequestLifecycle{
 		Client:    c.Request.UserAgent(),
 		BootID:    logger.Default().BootID(),
@@ -28,21 +23,19 @@ func newRequestLifecycle(c *gin.Context, body []byte, start time.Time) *logger.R
 		digest := sha256.Sum256(body)
 		state.RequestHash = hex.EncodeToString(digest[:])
 	}
-	c.Set(requestLifecycleKey, state)
-	c.Set(requestLifecycleStartKey, start)
+	c.State.lifecycle = state
+	c.State.startedAt = start
 	return state
 }
 
-func requestLifecycle(c *gin.Context) *logger.RequestLifecycle {
+func requestLifecycle(c *ProxyContext) *logger.RequestLifecycle {
 	if c == nil {
 		return nil
 	}
-	value, _ := c.Get(requestLifecycleKey)
-	state, _ := value.(*logger.RequestLifecycle)
-	return state
+	return c.State.lifecycle
 }
 
-func recordRequestLifecycle(c *gin.Context, env *config.EnvConfig, apiType, phase string, state *logger.RequestLifecycle) {
+func recordRequestLifecycle(c *ProxyContext, env *config.EnvConfig, apiType, phase string, state *logger.RequestLifecycle) {
 	policy := bindCapturePolicy(c, env)
 	snapshot := *state
 	if policy.BodyState(false) != "" {
@@ -59,7 +52,7 @@ func recordRequestLifecycle(c *gin.Context, env *config.EnvConfig, apiType, phas
 	})
 }
 
-func finishRequestLifecycle(c *gin.Context, env *config.EnvConfig, apiType string, state *logger.RequestLifecycle) {
+func finishRequestLifecycle(c *ProxyContext, env *config.EnvConfig, apiType string, state *logger.RequestLifecycle) {
 	if err := c.Request.Context().Err(); err != nil && state.Status != "completed" {
 		state.Status = "cancelled"
 		state.ErrorType = "client_cancelled"
@@ -90,11 +83,9 @@ func finishRequestLifecycle(c *gin.Context, env *config.EnvConfig, apiType strin
 		}
 	}
 	state.EndedAt = time.Now().UnixMilli()
-	if value, ok := c.Get(requestLifecycleStartKey); ok {
-		if start, ok := value.(time.Time); ok {
-			duration := time.Since(start).Milliseconds()
-			state.DurationMs = &duration
-		}
+	if !c.State.startedAt.IsZero() {
+		duration := time.Since(c.State.startedAt).Milliseconds()
+		state.DurationMs = &duration
 	}
 	recordRequestLifecycle(c, env, apiType, logger.PhaseRequestEnd, state)
 }

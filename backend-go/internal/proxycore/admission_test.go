@@ -2,19 +2,17 @@ package proxycore
 
 import (
 	"context"
+	"github.com/stretchr/testify/require"
+	"insistanan/api-proxy/internal/dialogue/session"
+	"insistanan/api-proxy/internal/infra/config"
+	"insistanan/api-proxy/internal/infra/upstreamcontrol"
+	"insistanan/api-proxy/internal/orchestration/scheduler"
+	"insistanan/api-proxy/internal/protocol/providers"
+	"insistanan/api-proxy/internal/protocol/types"
 	"net/http"
 	"path/filepath"
 	"testing"
 	"time"
-
-	"github.com/gin-gonic/gin"
-	"github.com/stretchr/testify/require"
-	"insistanan/api-proxy/internal/dialogue/session"
-	"insistanan/api-proxy/internal/infra/config"
-	"insistanan/api-proxy/internal/orchestration/scheduler"
-	"insistanan/api-proxy/internal/orchestration/upstreamcontrol"
-	"insistanan/api-proxy/internal/protocol/providers"
-	"insistanan/api-proxy/internal/protocol/types"
 )
 
 // 旧测试直接构造 attempt；真实准入要求测试上游先登记到配置中。
@@ -78,7 +76,7 @@ func TestMissingResponseHistoryIsClientErrorAndDoesNotRotateKeys(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(manager.Stop)
 	provider := &providers.ResponsesProvider{SessionManager: manager}
-	upstream := &config.UpstreamConfig{BaseURL: "https://example.invalid", APIKeys: []string{"one", "two"}, ServiceType: "responses"}
+	upstream := &config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{BaseURL: "https://example.invalid", APIKeys: []string{"one", "two"}, ServiceType: "responses"}}
 	ctx := newAttemptTestContext(context.Background())
 	selected := 0
 	result := runConfiguredAttempt(t, UpstreamAttempt{
@@ -91,13 +89,13 @@ func TestMissingResponseHistoryIsClientErrorAndDoesNotRotateKeys(t *testing.T) {
 			selected++
 			return rotatingKeySelector(up, failed)
 		},
-		BuildRequest: func(c *gin.Context, up *config.UpstreamConfig, key string) (*http.Request, error) {
+		BuildRequest: func(c *ProxyContext, up *config.UpstreamConfig, key string) (*http.Request, error) {
 			outcome, err := provider.BuildRequest(providers.RequestInput{
 				Ctx: c.Request.Context(), ConversationID: "conv-history", Body: []byte(`{"model":"model","previous_response_id":"missing","input":"后缀"}`),
 			}, up, key)
 			return outcome.Request, err
 		},
-		HandleSuccess: func(*gin.Context, *http.Response, *config.UpstreamConfig, string) (*types.Usage, error) {
+		HandleSuccess: func(*ProxyContext, *http.Response, *config.UpstreamConfig, string) (*types.Usage, error) {
 			t.Fatal("缺失历史不能发送到上游")
 			return nil, nil
 		},

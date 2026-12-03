@@ -11,7 +11,8 @@ import (
 
 const imagesRequestTimeout = 10 * time.Minute
 const responsesImageUsageDrainTimeout = 15 * time.Second
-const responsesImageLifecycleKey = "images.responses.lifecycle"
+
+type responsesImageLifecycleKey struct{}
 
 var errResponsesImageUsageDrainTimeout = errors.New("图片已交付，但等待 Responses 完成事件及用量超过 15 秒")
 
@@ -106,23 +107,28 @@ func (lifecycle *responsesImageLifecycle) close() {
 }
 
 func responsesLifecycle(c *gin.Context) *responsesImageLifecycle {
-	if value, exists := c.Get(responsesImageLifecycleKey); exists {
-		return value.(*responsesImageLifecycle)
+	if lifecycle := currentResponsesLifecycle(c); lifecycle != nil {
+		return lifecycle
 	}
 	lifecycle := newResponsesImageLifecycle(c.Request.Context())
-	c.Set(responsesImageLifecycleKey, lifecycle)
+	c.Request = c.Request.WithContext(context.WithValue(c.Request.Context(), responsesImageLifecycleKey{}, lifecycle))
 	return lifecycle
 }
 
 func resetResponsesLifecycle(c *gin.Context) *responsesImageLifecycle {
 	finishResponsesLifecycle(c)
 	lifecycle := newResponsesImageLifecycle(c.Request.Context())
-	c.Set(responsesImageLifecycleKey, lifecycle)
+	c.Request = c.Request.WithContext(context.WithValue(c.Request.Context(), responsesImageLifecycleKey{}, lifecycle))
 	return lifecycle
 }
 
 func finishResponsesLifecycle(c *gin.Context) {
-	if value, exists := c.Get(responsesImageLifecycleKey); exists {
-		value.(*responsesImageLifecycle).close()
+	if lifecycle := currentResponsesLifecycle(c); lifecycle != nil {
+		lifecycle.close()
 	}
+}
+
+func currentResponsesLifecycle(c *gin.Context) *responsesImageLifecycle {
+	lifecycle, _ := c.Request.Context().Value(responsesImageLifecycleKey{}).(*responsesImageLifecycle)
+	return lifecycle
 }

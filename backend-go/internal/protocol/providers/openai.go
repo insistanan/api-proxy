@@ -4,55 +4,31 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"insistanan/api-proxy/internal/dialogue/conversation"
-	"io"
-	"net/http"
-
-	"github.com/gin-gonic/gin"
-	"insistanan/api-proxy/internal/infra/config"
+	"insistanan/api-proxy/internal/infra/conversion"
 	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"insistanan/api-proxy/internal/protocol/converters"
 	"insistanan/api-proxy/internal/protocol/types"
+	"io"
+	"net/http"
 )
 
 // OpenAIProvider OpenAI 提供商
 type OpenAIProvider struct {
-	cacheLease             *conversation.RequestLease
+	cacheLease             *CacheLease
 	hideReasoning          bool
 	parseEmbeddedReasoning bool
 	reasoningScope         string
 }
 
-// ConvertToProviderRequest 转换为 OpenAI 请求。
-// 解析入站请求后交给 BuildRequest。
-func (p *OpenAIProvider) ConvertToProviderRequest(c *gin.Context, upstream *config.UpstreamConfig, apiKey string) (*http.Request, []byte, error) {
-	originalBodyBytes, err := upstreamreq.ReadBufferedBody(c.Request)
-	if err != nil {
-		return nil, nil, fmt.Errorf("读取请求体失败: %w", err)
-	}
-
-	outcome, err := p.BuildRequest(RequestInput{
-		Ctx:            c.Request.Context(),
-		Method:         http.MethodPost,
-		Path:           "/v1/chat/completions",
-		Header:         c.Request.Header,
-		Body:           originalBodyBytes,
-		ConversationID: c.GetString(upstreamreq.ContextKeyConversationUserID),
-	}, upstream, apiKey)
-	if err != nil {
-		return nil, originalBodyBytes, err
-	}
-	return outcome.Request, outcome.OriginalBody, nil
-}
-
 // BuildRequest 以显式输入构造 OpenAI Chat 请求（不依赖 Gin）。
-func (p *OpenAIProvider) buildRequest(input RequestInput, upstream *config.UpstreamConfig, apiKey string) (*RequestOutcome, error) {
-	p.cacheLease = conversation.RequestLeaseFrom(input.Ctx)
+func (p *OpenAIProvider) buildRequest(input RequestInput, source conversion.ConversionSource, apiKey string) (*RequestOutcome, error) {
+	upstream := conversion.ConversionOptionsOf(source)
+	p.cacheLease = CacheLeaseFrom(input.Ctx)
 	originalBodyBytes := input.Body
 	if err := converters.ValidateClaudeConversion(input.Body, "openai"); err != nil {
 		return nil, err
 	}
-	if err := config.ValidateReasoningOptions(upstream); err != nil {
+	if err := conversion.ValidateConversionReasoning(upstream); err != nil {
 		return nil, err
 	}
 	p.hideReasoning = upstream != nil && upstream.ReasoningOutputMode == "hide"
@@ -72,7 +48,7 @@ func (p *OpenAIProvider) buildRequest(input RequestInput, upstream *config.Upstr
 	// 因此所有客户端统一保留历史 thinking，避免严格上游在下一轮拒绝请求。
 
 	openaiReq := &types.OpenAIRequest{
-		Model:       config.ResolveUpstreamModel(claudeReq.Model, upstream),
+		Model:       conversion.ResolveConversionModel(claudeReq.Model, upstream),
 		Messages:    messages,
 		Stream:      claudeReq.Stream,
 		Temperature: claudeReq.Temperature,

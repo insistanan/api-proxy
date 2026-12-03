@@ -257,6 +257,7 @@ docs/claude-code-investigation-*.md
 # 本地代码检索索引与浏览器调试产物
 /.oce-client/
 /.playwright-mcp/
+/.screenshots/
 
 # Pi 工具 - agent 产物目录，非项目代码
 .pi/

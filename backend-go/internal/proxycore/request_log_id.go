@@ -2,34 +2,25 @@ package proxycore
 
 import (
 	"context"
-	"insistanan/api-proxy/internal/infra/upstreamreq"
-	"net/http"
-
-	"github.com/gin-gonic/gin"
 	"insistanan/api-proxy/internal/storage/logger"
+	"net/http"
 )
 
-func BindRequestLogID(c *gin.Context) string {
+func BindRequestLogID(c *ProxyContext) string {
 	if c == nil {
 		return logger.NewRequestID()
 	}
-	if existing, ok := c.Get(upstreamreq.ContextKeyRequestLogID); ok {
-		if requestID, ok := existing.(string); ok && requestID != "" {
-			if c.Request != nil && logger.RequestIDFromContext(c.Request.Context()) == "" {
-				c.Request = c.Request.WithContext(logger.ContextWithRequestID(c.Request.Context(), requestID))
-			}
-			return requestID
+	if c.State.RequestID == "" {
+		c.State.RequestID = logger.RequestIDFromContext(c.Request.Context())
+		if c.State.RequestID == "" {
+			c.State.RequestID = logger.NewRequestID()
 		}
 	}
-	requestID := logger.NewRequestID()
-	c.Set(upstreamreq.ContextKeyRequestLogID, requestID)
-	if c.Request != nil {
-		c.Request = c.Request.WithContext(logger.ContextWithRequestID(c.Request.Context(), requestID))
-	}
-	return requestID
+	c.Request = c.Request.WithContext(logger.ContextWithRequestID(c.Request.Context(), c.State.RequestID))
+	return c.State.RequestID
 }
 
-func AttachRequestLogID(c *gin.Context, req *http.Request) *http.Request {
+func AttachRequestLogID(c *ProxyContext, req *http.Request) *http.Request {
 	if req == nil {
 		return req
 	}
@@ -47,14 +38,12 @@ func AttachRequestLogID(c *gin.Context, req *http.Request) *http.Request {
 	return req.WithContext(ctx)
 }
 
-func RequestLogID(c *gin.Context) string {
+func RequestLogID(c *ProxyContext) string {
 	if c == nil {
 		return ""
 	}
-	if existing, ok := c.Get(upstreamreq.ContextKeyRequestLogID); ok {
-		if requestID, ok := existing.(string); ok && requestID != "" {
-			return requestID
-		}
+	if c.State.RequestID != "" {
+		return c.State.RequestID
 	}
 	if c.Request != nil {
 		return logger.RequestIDFromContext(c.Request.Context())

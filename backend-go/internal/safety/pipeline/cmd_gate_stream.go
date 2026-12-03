@@ -3,10 +3,8 @@ package pipeline
 import (
 	"context"
 	"fmt"
-	"io"
-
-	"github.com/gin-gonic/gin"
 	"insistanan/api-proxy/internal/safety/sensitive"
+	"io"
 )
 
 // StreamVetoGuard 是"AI 放行后的事后否决"信号：用户在否决窗口内加黑名单时
@@ -87,7 +85,7 @@ func NewStreamVetoError() *ContentSafetyError {
 }
 
 // HandleAttachedStreamVeto 返回内容安全错误，由协议上层唯一一次写出错误和终止序列。
-func HandleAttachedStreamVeto(_ *gin.Context) error {
+func HandleAttachedStreamVeto(_ requestContextGetter) error {
 	return NewStreamVetoError()
 }
 

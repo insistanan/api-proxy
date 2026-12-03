@@ -29,7 +29,7 @@ func TestConversationBranchesUseStableClientIdentity(t *testing.T) {
 		{name: "临时身份和父节点不能构成分支", headers: map[string]string{"X-Client-Request-Id": "request-a", "X-Codex-Turn-Metadata": `{"turn_id":"turn-a","root_turn_id":"root-turn","parent_thread_id":"parent","forked_from_thread_id":"parent","agent_name":"/root"}`}, body: `{"previous_response_id":"response-a","prompt_cache_key":"cache-a","parent_thread_id":"parent","parent_agent_id":"parent-agent","run_id":"run-a"}`},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+			ctx, _ := createProxyTestContext(httptest.NewRecorder())
 			ctx.Request = httptest.NewRequest("POST", "/v1/responses", nil)
 			ctx.Request.Header.Set("Session-Id", "root")
 			for name, value := range test.headers {
@@ -66,7 +66,7 @@ func TestConversationBranchKeysDoNotCollideAcrossDimensions(t *testing.T) {
 }
 
 func TestGenericThreadHeaderProvidesIdentityWithoutSession(t *testing.T) {
-	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+	ctx, _ := createProxyTestContext(httptest.NewRecorder())
 	ctx.Request = httptest.NewRequest("POST", "/v1/chat/completions", nil)
 	ctx.Request.Header.Set("Thread-Id", "standalone-thread")
 	identity := ResolveConversationIdentity(ctx, []byte(`{}`))
@@ -104,7 +104,7 @@ func TestExtractConversationID(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+			ctx, _ := createProxyTestContext(httptest.NewRecorder())
 			request := httptest.NewRequest("POST", "/v1/responses", nil)
 			if tt.header != "" {
 				request.Header.Set("X-Codex-Turn-Metadata", tt.header)
@@ -119,7 +119,7 @@ func TestExtractConversationID(t *testing.T) {
 
 func TestResolveConversationIdentitySeparatesCursorRootAndAgent(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+	ctx, _ := createProxyTestContext(httptest.NewRecorder())
 	request := httptest.NewRequest("POST", "/v1/messages", nil)
 	request.Header.Set("User-Agent", "cursor/1.0")
 	request.Header.Set("X-Cursor-Composer-Id", "composer-1")
@@ -137,7 +137,7 @@ func TestResolveConversationIdentitySeparatesCursorRootAndAgent(t *testing.T) {
 }
 
 func TestPromptCacheKeyIsScopeNotExplicitConversation(t *testing.T) {
-	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+	ctx, _ := createProxyTestContext(httptest.NewRecorder())
 	ctx.Request = httptest.NewRequest("POST", "/v1/messages", nil)
 	identity := ResolveConversationIdentity(ctx, []byte(`{"prompt_cache_key":"shared-cache","messages":[]}`))
 	if identity.ExplicitID != "" {
@@ -149,7 +149,7 @@ func TestPromptCacheKeyIsScopeNotExplicitConversation(t *testing.T) {
 }
 
 func TestCursorSessionIDIsOnlyAMatchingScope(t *testing.T) {
-	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+	ctx, _ := createProxyTestContext(httptest.NewRecorder())
 	request := httptest.NewRequest("POST", "/v1/messages", nil)
 	request.Header.Set("User-Agent", "cursor/1.0")
 	request.Header.Set("Session-Id", "cursor-window-session")
@@ -164,7 +164,7 @@ func TestCursorSessionIDIsOnlyAMatchingScope(t *testing.T) {
 }
 
 func TestCursorMasqueradingAsClaudeCodeDoesNotMergeBySessionHeader(t *testing.T) {
-	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+	ctx, _ := createProxyTestContext(httptest.NewRecorder())
 	request := httptest.NewRequest("POST", "/v1/messages", nil)
 	request.Header.Set("X-Claude-Code-Session-Id", "shared-editor-session")
 	ctx.Request = request

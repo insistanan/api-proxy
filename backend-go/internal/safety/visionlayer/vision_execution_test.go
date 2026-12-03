@@ -16,9 +16,9 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 	"insistanan/api-proxy/internal/infra/config"
+	"insistanan/api-proxy/internal/infra/upstreamcontrol"
 	"insistanan/api-proxy/internal/orchestration/circuit"
 	"insistanan/api-proxy/internal/orchestration/scheduler"
-	"insistanan/api-proxy/internal/orchestration/upstreamcontrol"
 	"insistanan/api-proxy/internal/orchestration/urlhealth"
 	"insistanan/api-proxy/internal/protocol/visionmedia"
 	"insistanan/api-proxy/internal/storage/metrics"
@@ -97,8 +97,8 @@ func TestVisionFailover_UsesErrorKindInsteadOfFailureCount(t *testing.T) {
 				}))
 				t.Cleanup(second.Close)
 				cfg, sch, ctx, images := newVisionExecutionFixture(t, []config.UpstreamConfig{
-					{ID: "first", Name: "first", BaseURL: first.URL, APIKeys: []string{"first"}, ExcludeFromConversation: entry != "pool"},
-					{ID: "second", Name: "second", BaseURL: second.URL, APIKeys: []string{"second"}},
+					{UpstreamIdentity: config.UpstreamIdentity{ID: "first", Name: "first", BaseURL: first.URL, APIKeys: []string{"first"}}, UpstreamScheduling: config.UpstreamScheduling{ExcludeFromConversation: entry != "pool"}},
+					{UpstreamIdentity: config.UpstreamIdentity{ID: "second", Name: "second", BaseURL: second.URL, APIKeys: []string{"second"}}},
 				})
 				breaker := circuit.NewManager(circuit.Config{FailureThreshold: 1}, true)
 				sch.SetCircuitManager(breaker)
@@ -106,7 +106,7 @@ func TestVisionFailover_UsesErrorKindInsteadOfFailureCount(t *testing.T) {
 				if entry == "explicit" {
 					preferred = "first"
 				}
-				result, err := describeImages(ctx, config.DefaultEnvConfig(), cfg, sch, scheduler.ChannelKindMessages, config.DefaultChannelPoolID, preferred, "test", t.Name(), visionAnalysisProfile{}, images)
+				result, err := describeImages(ctx.Request, config.DefaultEnvConfig(), cfg, sch, scheduler.ChannelKindMessages, config.DefaultChannelPoolID, preferred, "test", t.Name(), visionAnalysisProfile{}, images)
 				require.EqualValues(t, 1, firstCalls.Load())
 				if scenario.fallback {
 					require.NoError(t, err)
@@ -147,7 +147,7 @@ func TestVisionAttempt_ReusesKeysOnBackupURL(t *testing.T) {
 	}))
 	t.Cleanup(backup.Close)
 	cfg, sch, ctx, images := newVisionExecutionFixture(t, []config.UpstreamConfig{
-		{ID: "vision", Name: "vision", BaseURL: primary.URL, BaseURLs: []string{primary.URL, backup.URL}, APIKeys: []string{"key-a", "key-b"}},
+		{UpstreamIdentity: config.UpstreamIdentity{ID: "vision", Name: "vision", BaseURL: primary.URL, BaseURLs: []string{primary.URL, backup.URL}, APIKeys: []string{"key-a", "key-b"}}},
 	})
 	// 仅主地址上的两个 Key 被暂停，备用地址上的相同 Key 仍应可用。
 	for _, key := range []string{"key-a", "key-b"} {
@@ -160,7 +160,7 @@ func TestVisionAttempt_ReusesKeysOnBackupURL(t *testing.T) {
 	require.NoError(t, err)
 	selection, err := sch.AdmitChannelCandidate(ctx.Request.Context(), &scheduler.SelectionResult{Upstream: &upstreams[0], Kind: scheduler.ChannelKindMessages, ChannelIndex: 0})
 	require.NoError(t, err)
-	result := describeImagesOnChannel(ctx, config.DefaultEnvConfig(), cfg, sch, selection, "test", t.Name(), visionAnalysisProfile{}, images, 2)
+	result := describeImagesOnChannel(ctx.Request, config.DefaultEnvConfig(), cfg, sch, selection, "test", t.Name(), visionAnalysisProfile{}, images, 2)
 	require.NoError(t, result.err)
 	require.Equal(t, "图片中有一只猫", result.descriptions["image_1"])
 	require.Zero(t, primaryCalls.Load())
@@ -174,7 +174,7 @@ func TestVisionAttempt_HalfOpenSuccessAndCancellationReleasePermit(t *testing.T)
 	}))
 	t.Cleanup(server.Close)
 	cfg, sch, ctx, images := newVisionExecutionFixture(t, []config.UpstreamConfig{
-		{ID: "vision", Name: "vision", BaseURL: server.URL, APIKeys: []string{"key"}},
+		{UpstreamIdentity: config.UpstreamIdentity{ID: "vision", Name: "vision", BaseURL: server.URL, APIKeys: []string{"key"}}},
 	})
 	synctest.Test(t, func(t *testing.T) {
 		defer server.CloseClientConnections()
@@ -189,7 +189,7 @@ func TestVisionAttempt_HalfOpenSuccessAndCancellationReleasePermit(t *testing.T)
 		cancelCtx, cancel := context.WithCancel(originalRequest.Context())
 		cancel()
 		ctx.Request = originalRequest.WithContext(cancelCtx)
-		result := describeImagesOnChannel(ctx, config.DefaultEnvConfig(), cfg, sch, selection, "test", t.Name(), visionAnalysisProfile{}, images, 2)
+		result := describeImagesOnChannel(ctx.Request, config.DefaultEnvConfig(), cfg, sch, selection, "test", t.Name(), visionAnalysisProfile{}, images, 2)
 		require.ErrorIs(t, result.err, context.Canceled)
 		require.False(t, result.retryable)
 		require.Zero(t, breaker.SnapshotEntry("messages", 0).HalfOpenInFlight)
@@ -197,7 +197,7 @@ func TestVisionAttempt_HalfOpenSuccessAndCancellationReleasePermit(t *testing.T)
 		ctx.Request = originalRequest
 		selection, err = sch.SelectVisionChannel(ctx.Request.Context(), scheduler.ChannelKindMessages, "vision", config.DefaultChannelPoolID)
 		require.NoError(t, err)
-		result = describeImagesOnChannel(ctx, config.DefaultEnvConfig(), cfg, sch, selection, "test", t.Name(), visionAnalysisProfile{}, images, 2)
+		result = describeImagesOnChannel(ctx.Request, config.DefaultEnvConfig(), cfg, sch, selection, "test", t.Name(), visionAnalysisProfile{}, images, 2)
 		require.NoError(t, result.err)
 		require.Equal(t, circuit.StateClosed, breaker.SnapshotEntry("messages", 0).State)
 		require.Zero(t, sch.GetChannelInFlight(scheduler.ChannelKindMessages, 0))
@@ -210,6 +210,6 @@ func TestPrepareRequest_RejectsInvalidImageBeforeAnalysis(t *testing.T) {
 	fingerprints := visionmedia.ExtractImageFingerprints([]byte(body))
 	require.Len(t, fingerprints, 1)
 	request := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(body))
-	err := PrepareRequest(nil, nil, nil, nil, scheduler.ChannelKindMessages, &config.UpstreamConfig{ServiceType: "claude"}, "test", conversationID, request)
+	err := PrepareRequest(nil, nil, nil, nil, scheduler.ChannelKindMessages, &config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{ServiceType: "claude"}}, "test", conversationID, request)
 	require.ErrorContains(t, err, "指纹")
 }

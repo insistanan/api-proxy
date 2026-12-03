@@ -4,27 +4,25 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"insistanan/api-proxy/internal/infra/upstreamreq"
-	"insistanan/api-proxy/internal/protocol/codec"
-	"log"
-	"net/http"
-	"strings"
-	"time"
-
-	"github.com/gin-gonic/gin"
+	"insistanan/api-proxy/internal/dialogue/conversation"
 	"insistanan/api-proxy/internal/infra/config"
-	"insistanan/api-proxy/internal/infra/middleware"
+	"insistanan/api-proxy/internal/infra/upstreamcontrol"
 	"insistanan/api-proxy/internal/orchestration/scheduler"
-	"insistanan/api-proxy/internal/orchestration/upstreamcontrol"
 	"insistanan/api-proxy/internal/orchestration/urlhealth"
+	"insistanan/api-proxy/internal/protocol/codec"
+	"insistanan/api-proxy/internal/protocol/providers"
 	"insistanan/api-proxy/internal/protocol/types"
 	"insistanan/api-proxy/internal/safety/bodyfilter"
 	"insistanan/api-proxy/internal/safety/pipeline"
 	"insistanan/api-proxy/internal/storage/logger"
+	"log"
+	"net/http"
+	"strings"
+	"time"
 )
 
 // ProtocolSpec 描述一种代理协议的差异点。
-// 五个协议共有的流程（认证/读体/会话观测/渠道选择/failover/日志）由 RunProxyRequest 承担，
+// 五个协议共有的流程（读体/会话观测/渠道选择/failover/日志）由 RunProxyRequest 承担，
 // 协议只需填这张表。
 type ProtocolSpec struct {
 	Kind    scheduler.ChannelKind
@@ -41,50 +39,45 @@ type ProtocolSpec struct {
 
 	// PreRoute 可选：协议特有的前置路由（如 chat 的 modelcatalog 路由）。
 	// 返回 true 表示请求已被处理，主流程应直接返回。
-	PreRoute func(c *gin.Context, body []byte, model string, conversationID string, startTime time.Time) bool
+	PreRoute func(c *ProxyContext, body []byte, model string, conversationID string, startTime time.Time) bool
 
 	// ParseRequest 解析请求体，返回本次请求的模型名、是否流式、提示词列表。
 	// 解析失败时应自行写出 4xx 响应并返回 ok=false。
-	ParseRequest func(c *gin.Context, body []byte) (model string, stream bool, prompts []string, ok bool)
+	ParseRequest func(c *ProxyContext, body []byte) (model string, stream bool, prompts []string, ok bool)
 
 	// BuildUpstreamRequest 构造发往上游的 http.Request（含协议特有的请求体清洗/模型映射）。
-	BuildUpstreamRequest func(c *gin.Context, up *config.UpstreamConfig, apiKey string, body []byte) (*http.Request, error)
+	BuildUpstreamRequest func(c *ProxyContext, up *config.UpstreamConfig, apiKey string, body []byte) (*http.Request, error)
 
 	// HandleSuccess 处理上游 2xx 响应（含流式与非流式分派）。
-	HandleSuccess func(c *gin.Context, resp *http.Response, up *config.UpstreamConfig, apiKey string, body []byte, startTime time.Time) (*types.Usage, error)
+	HandleSuccess func(c *ProxyContext, resp *http.Response, up *config.UpstreamConfig, apiKey string, body []byte, startTime time.Time) (*types.Usage, error)
 
 	// RequestTimeoutOverride 可按原始请求覆盖普通上游请求超时。
 	// 生图任务通常比对话请求耗时更长，返回 0 表示沿用 EnvConfig.RequestTimeout。
 	RequestTimeoutOverride func(body []byte) time.Duration
 
 	// HandleAllFailed 可选：所有渠道都失败时的错误响应格式。
-	// 若为 nil，使用默认 HandleAllChannelsFailed（gin.H 格式）。
+	// 若为 nil，使用默认 HandleAllChannelsFailed（map[string]any 格式）。
 	// Gemini 协议需要覆盖此选项以返回 types.GeminiError 格式。
-	HandleAllFailed func(c *gin.Context, failoverErr *FailoverError, lastError error)
+	HandleAllFailed func(c *ProxyContext, failoverErr *FailoverError, lastError error)
 
 	// HandleAllKeysFailed 可选：单渠道模式下所有 Key 都失败时的错误响应格式。
-	// 若为 nil，使用默认 HandleAllKeysFailed（gin.H 格式）。
-	HandleAllKeysFailed func(c *gin.Context, fuzzyMode bool, failoverErr *FailoverError, lastError error)
+	// 若为 nil，使用默认 HandleAllKeysFailed（map[string]any 格式）。
+	HandleAllKeysFailed func(c *ProxyContext, fuzzyMode bool, failoverErr *FailoverError, lastError error)
 }
 
 // RunProxyRequest 是一个可复用的代理请求处理主流程。
 // 它实现了五个协议共有的骨架：
 //
-//	认证 → 读 body → 解析 → 脱敏 → 会话观测 → 日志 → 指定渠道分支 → PreRoute → 多渠道/单渠道分派
+//	入口已认证 → 读 body → 解析 → 脱敏 → 会话观测 → 日志 → 指定渠道分支 → PreRoute → 多渠道/单渠道分派
 //
 // 协议特有的逻辑（解析、构建请求、处理响应、前置路由）通过 ProtocolSpec 注入。
 func RunProxyRequest(
-	c *gin.Context,
+	c *ProxyContext,
 	envCfg *config.EnvConfig,
 	cfgManager *config.ConfigManager,
 	channelScheduler *scheduler.ChannelScheduler,
 	spec ProtocolSpec,
 ) {
-	// 1. 认证
-	middleware.ProxyAuthMiddleware(envCfg)(c)
-	if c.IsAborted() {
-		return
-	}
 
 	startTime := time.Now()
 	bindCapturePolicy(c, envCfg)
@@ -122,18 +115,18 @@ func RunProxyRequest(
 	}
 	// 两种支持伪装的入口都提供完整开关，转换器按实际目标选择身份。
 	if spec.Kind == scheduler.ChannelKindMessages || spec.Kind == scheduler.ChannelKindResponses {
-		c.Set(upstreamreq.ContextKeyClaudeCodeDisguise, cfgManager.GetClaudeCodeDisguiseEnabled())
-		c.Set(upstreamreq.ContextKeyCodexDisguise, cfgManager.GetCodexDisguiseEnabled())
+		c.State.ClaudeCodeDisguise = cfgManager.GetClaudeCodeDisguiseEnabled()
+		c.State.CodexDisguise = cfgManager.GetCodexDisguiseEnabled()
 	}
 	identity, transcript, imageFingerprints, err := parseConversationObservation(c, string(spec.Kind), bodyBytes)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "无法解析会话请求", "code": "INVALID_CONVERSATION_REQUEST"})
+		c.JSON(http.StatusBadRequest, map[string]any{"error": "无法解析会话请求", "code": "INVALID_CONVERSATION_REQUEST"})
 		return
 	}
 	if spec.Kind == scheduler.ChannelKindMessages || spec.Kind == scheduler.ChannelKindResponses {
 		compaction, err := BindCompactionRequest(c, string(spec.Kind), bodyBytes)
 		if err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "INVALID_COMPACTION_REQUEST"})
+			c.JSON(http.StatusBadRequest, map[string]any{"error": err.Error(), "code": "INVALID_COMPACTION_REQUEST"})
 			return
 		}
 		if compaction.Kind == "native" {
@@ -141,7 +134,7 @@ func RunProxyRequest(
 			return
 		}
 	}
-	c.Set(conversationBranchContextKey, conversationBranchKey(identity))
+	c.State.BranchKey = conversationBranchKey(identity)
 	keepaliveTurn := beginCacheKeepalive(c, channelScheduler, spec.Kind, identity, envCfg.Current().ProxyAccessKey, IsQuickTestRequest(c, bodyBytes) || compactionRequest(c).Kind == "automatic", startTime)
 	defer keepaliveTurn.End()
 	requestState.ClientFamily = identity.ClientFamily
@@ -161,11 +154,11 @@ func RunProxyRequest(
 			channelScheduler, spec.Kind, identity, transcript, model, nil, imageFingerprints, stream,
 		)
 		if observeErr != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": observeErr.Error(), "code": "CONVERSATION_STORE_ERROR"})
+			c.JSON(http.StatusInternalServerError, map[string]any{"error": observeErr.Error(), "code": "CONVERSATION_STORE_ERROR"})
 			return
 		}
 		if assignErr := pipeline.AssignAttachedConversation(c.Request.Context(), c, conversationID); assignErr != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "关联内容安全记录会话失败", "code": "CONTENT_SAFETY_LOG_ERROR"})
+			c.JSON(http.StatusInternalServerError, map[string]any{"error": "关联内容安全记录会话失败", "code": "CONTENT_SAFETY_LOG_ERROR"})
 			MarkConversationFailure(channelScheduler, conversationID, spec.Kind, assignErr)
 			MarkConversationComplete(channelScheduler, conversationID, spec.Kind)
 			return
@@ -187,7 +180,7 @@ func RunProxyRequest(
 	for index := range prompts {
 		prompts[index], err = pipeline.MaskAttachedText(c, prompts[index])
 		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "脱敏会话观测文本失败", "code": "CONTENT_SAFETY_HOOK_ERROR"})
+			c.JSON(http.StatusInternalServerError, map[string]any{"error": "脱敏会话观测文本失败", "code": "CONTENT_SAFETY_HOOK_ERROR"})
 			return
 		}
 		prompts[index] = codec.RedactSensitivePlaceholdersForLog(prompts[index])
@@ -205,20 +198,21 @@ func RunProxyRequest(
 		stream,
 	)
 	if observeErr != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": observeErr.Error(), "code": "CONVERSATION_STORE_ERROR"})
+		c.JSON(http.StatusInternalServerError, map[string]any{"error": observeErr.Error(), "code": "CONVERSATION_STORE_ERROR"})
 		return
 	}
 	if channelScheduler != nil {
 		if registry := channelScheduler.GetConversationRegistry(); registry != nil {
-			c.Request = c.Request.WithContext(registry.WithRequestLease(c.Request.Context(), conversationID))
+			leaseContext := registry.WithRequestLease(c.Request.Context(), conversationID)
+			c.Request = c.Request.WithContext(providers.WithCacheLease(leaseContext, conversation.RequestLeaseFrom(leaseContext).Store))
 		}
 	}
 	defer MarkConversationComplete(channelScheduler, conversationID, spec.Kind)
 	keepaliveTurn.BindConversation(conversationID)
 	// 会话记录 ID 写入请求上下文，供协议回调（如 HandleSuccess）取用。
-	c.Set(upstreamreq.ContextKeyConversationUserID, conversationID)
+	c.State.ConversationID = conversationID
 	if err := pipeline.AssignAttachedConversation(c.Request.Context(), c, conversationID); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "关联内容安全记录会话失败", "code": "CONTENT_SAFETY_LOG_ERROR"})
+		c.JSON(http.StatusInternalServerError, map[string]any{"error": "关联内容安全记录会话失败", "code": "CONTENT_SAFETY_LOG_ERROR"})
 		MarkConversationFailure(channelScheduler, conversationID, spec.Kind, err)
 		return
 	}
@@ -246,7 +240,7 @@ func RunProxyRequest(
 	// 6. 指定渠道分支
 	requestedChannelIndex, hasRequestedChannel, err := ExtractRequestedChannelIndex(bodyBytes)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{
+		c.JSON(http.StatusBadRequest, map[string]any{
 			"error": err.Error(),
 			"code":  "INVALID_CHANNEL_INDEX",
 		})
@@ -258,13 +252,13 @@ func RunProxyRequest(
 	}
 	if err := cfgManager.ValidateFreeRequest(string(spec.Kind), model, explicitIndex); err != nil {
 		requestState.ErrorType, requestState.ErrorMessage = "route_validation", truncateLogMessage(err.Error(), 500)
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "FREE_CHANNEL_ROUTE"})
+		c.JSON(http.StatusBadRequest, map[string]any{"error": err.Error(), "code": "FREE_CHANNEL_ROUTE"})
 		return
 	}
 	if compactionRequest(c).Native() {
 		upstream, channelIndex, err := ResolveCompactionSource(c, cfgManager, channelScheduler, spec.Kind, bodyBytes, model, conversationID)
 		if err != nil {
-			c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "code": "COMPACTION_SOURCE_UNAVAILABLE"})
+			c.JSON(http.StatusConflict, map[string]any{"error": err.Error(), "code": "COMPACTION_SOURCE_UNAVAILABLE"})
 			return
 		}
 		handleSingleChannelProxy(c, envCfg, cfgManager, channelScheduler, spec, bodyBytes, model, stream, conversationID, upstream, channelIndex, startTime)
@@ -273,7 +267,7 @@ func RunProxyRequest(
 	if hasRequestedChannel {
 		upstream, channelIndex, err := ResolveRequestedUpstream(cfgManager, spec.Kind, requestedChannelIndex)
 		if err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{
+			c.JSON(http.StatusBadRequest, map[string]any{
 				"error": err.Error(),
 				"code":  "INVALID_CHANNEL_INDEX",
 			})
@@ -286,7 +280,7 @@ func RunProxyRequest(
 	fixed, err := channelScheduler.FixedChannelForRequest(c.Request.Context(), conversationID, spec.Kind)
 	if err != nil {
 		MarkConversationFailure(channelScheduler, conversationID, spec.Kind, err)
-		c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "code": "CONVERSATION_ROUTE_OVERRIDE"})
+		c.JSON(http.StatusConflict, map[string]any{"error": err.Error(), "code": "CONVERSATION_ROUTE_OVERRIDE"})
 		return
 	}
 	if fixed != nil {
@@ -319,7 +313,7 @@ func RunProxyRequest(
 //   - allowContentPolicyChannelFailover：内容审核错误跨渠道转移开关；
 //     仅多渠道分派传入 spec.AllowContentPolicyChannelFailover，单渠道恒为 false
 func buildProtocolAttempt(
-	c *gin.Context,
+	c *ProxyContext,
 	envCfg *config.EnvConfig,
 	cfgManager *config.ConfigManager,
 	channelScheduler *scheduler.ChannelScheduler,
@@ -346,7 +340,7 @@ func buildProtocolAttempt(
 	attempt.NextAPIKey = func(up *config.UpstreamConfig, failedKeys map[string]bool) (string, error) {
 		return cfgManager.GetNextAPIKey(up, failedKeys, spec.LogName)
 	}
-	attempt.BuildRequest = func(c *gin.Context, upstreamCopy *config.UpstreamConfig, apiKey string) (*http.Request, error) {
+	attempt.BuildRequest = func(c *ProxyContext, upstreamCopy *config.UpstreamConfig, apiKey string) (*http.Request, error) {
 		return spec.BuildUpstreamRequest(c, upstreamCopy, apiKey, bodyBytes)
 	}
 	if spec.RequestTimeoutOverride != nil {
@@ -364,7 +358,7 @@ func buildProtocolAttempt(
 	}
 	attempt.MarkURLFailure, attempt.MarkURLSuccess = markURLFailure, markURLSuccess
 	attempt.LogContext.AllowContentPolicyChannelFailover = allowContentPolicyChannelFailover
-	attempt.HandleSuccess = func(c *gin.Context, resp *http.Response, upstreamCopy *config.UpstreamConfig, apiKey string) (*types.Usage, error) {
+	attempt.HandleSuccess = func(c *ProxyContext, resp *http.Response, upstreamCopy *config.UpstreamConfig, apiKey string) (*types.Usage, error) {
 		return spec.HandleSuccess(c, resp, upstreamCopy, apiKey, bodyBytes, startTime)
 	}
 	return attempt
@@ -373,7 +367,7 @@ func buildProtocolAttempt(
 // handleSingleChannelProxy 处理单渠道代理请求。
 // 当 upstream 为 nil 时，从配置中获取当前可用渠道。
 func handleSingleChannelProxy(
-	c *gin.Context,
+	c *ProxyContext,
 	envCfg *config.EnvConfig,
 	cfgManager *config.ConfigManager,
 	channelScheduler *scheduler.ChannelScheduler,
@@ -392,7 +386,7 @@ func handleSingleChannelProxy(
 		var err error
 		upstream, channelIndex, err = cfgManager.GetCurrentUpstreamWithIndexForModelForKind(string(spec.Kind), model)
 		if err != nil {
-			c.JSON(503, gin.H{
+			c.JSON(503, map[string]any{
 				"error": err.Error(),
 				"code":  "NO_UPSTREAM",
 			})
@@ -402,11 +396,11 @@ func handleSingleChannelProxy(
 
 	if err := channelScheduler.ValidateFixedChannel(c.Request.Context(), conversationID, spec.Kind, upstream.ID); err != nil {
 		MarkConversationFailure(channelScheduler, conversationID, spec.Kind, err)
-		c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "code": "CONVERSATION_ROUTE_OVERRIDE"})
+		c.JSON(http.StatusConflict, map[string]any{"error": err.Error(), "code": "CONVERSATION_ROUTE_OVERRIDE"})
 		return
 	}
 	if err := cfgManager.ValidateFreeRequest(string(spec.Kind), model, &channelIndex); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "FREE_CHANNEL_ROUTE"})
+		c.JSON(http.StatusBadRequest, map[string]any{"error": err.Error(), "code": "FREE_CHANNEL_ROUTE"})
 		return
 	}
 
@@ -437,7 +431,7 @@ func handleSingleChannelProxy(
 			if manager := channelScheduler.CircuitManager(); manager != nil && channelIndex >= 0 {
 				cooldown = manager.SnapshotEntry(string(spec.Kind), channelIndex).CooldownRemainingSec
 			}
-			c.JSON(http.StatusServiceUnavailable, gin.H{
+			c.JSON(http.StatusServiceUnavailable, map[string]any{
 				"error": fmt.Sprintf("当前渠道 [%d] %s 处于熔断保护状态 (冷却剩余 %d 秒)，请稍后重试或切换渠道", channelIndex, upstream.Name, cooldown),
 				"code":  "CIRCUIT_OPEN",
 			})
@@ -458,7 +452,7 @@ func handleSingleChannelProxy(
 		if singlePermit != nil {
 			singlePermit.RecordHealthNeutral()
 		}
-		c.JSON(503, gin.H{
+		c.JSON(503, map[string]any{
 			"error": "当前渠道未配置API密钥",
 			"code":  "NO_API_KEYS",
 		})
@@ -516,7 +510,7 @@ func handleSingleChannelProxy(
 
 // handleMultiChannelProxy 处理多渠道代理请求。
 func handleMultiChannelProxy(
-	c *gin.Context,
+	c *ProxyContext,
 	envCfg *config.EnvConfig,
 	cfgManager *config.ConfigManager,
 	channelScheduler *scheduler.ChannelScheduler,
@@ -545,7 +539,7 @@ func handleMultiChannelProxy(
 				return UpstreamAttemptResult{}
 			}
 			if err := cfgManager.ValidateFreeRequest(string(spec.Kind), model, &channelIndex); err != nil {
-				c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "FREE_CHANNEL_ROUTE"})
+				c.JSON(http.StatusBadRequest, map[string]any{"error": err.Error(), "code": "FREE_CHANNEL_ROUTE"})
 				return UpstreamAttemptResult{Handled: true, Health: channelHealthNeutral, LastError: err}
 			}
 
@@ -574,7 +568,7 @@ func handleMultiChannelProxy(
 				MarkConversationFailure(channelScheduler, conversationID, spec.Kind, result.LastError)
 			}
 		},
-		func(ctx *gin.Context, failoverErr *FailoverError, lastError error) {
+		func(ctx *ProxyContext, failoverErr *FailoverError, lastError error) {
 			if isLocalAdmissionError(lastError) {
 				localAdmissionResult(ctx, lastError, false)
 				return

@@ -2,17 +2,38 @@
 package httpclient
 
 import (
+	"context"
 	"fmt"
-	"log"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"insistanan/api-proxy/internal/infra/config"
+	"insistanan/api-proxy/internal/infra/upstreamcontrol"
 	"insistanan/api-proxy/internal/infra/upstreamreq"
-	"insistanan/api-proxy/internal/orchestration/upstreamcontrol"
-	"insistanan/api-proxy/internal/storage/logger"
 )
+
+// AdmissionEvent 描述一次上游并发准入的结果，供上层观测/日志记录器订阅，避免 infra 反向依赖 storage。
+type AdmissionEvent struct {
+	Ctx      context.Context
+	Waited   time.Duration
+	Attempts int
+	Err      error
+}
+
+var admissionEventObserver atomic.Value
+
+// SetAdmissionEventObserver 注册上游准入事件回调（由 storage/logger 在初始化时挂载）。
+func SetAdmissionEventObserver(fn func(AdmissionEvent)) {
+	admissionEventObserver.Store(fn)
+}
+
+func notifyAdmissionEvent(event AdmissionEvent) {
+	if fn, ok := admissionEventObserver.Load().(func(AdmissionEvent)); ok && fn != nil {
+		fn(event)
+	}
+}
 
 // SendOptions 描述一次上游发送的传输选项（由调用方解析后传入）。
 type SendOptions struct {
@@ -154,21 +175,15 @@ func SendForUpstream(req *http.Request, timeout time.Duration, cfgManager *confi
 
 func sendWithAdmission(client *http.Client, req *http.Request) (*http.Response, error) {
 	lease, waited, attempts, err := upstreamcontrol.AcquireRequest(req.Context())
-	if attempts > 0 || err != nil {
-		log.Printf("[Upstream-Admission] requestId=%s attemptId=%s 等待=%dms 上游发送次数=%d 准入结果=%v", logger.RequestIDFromContext(req.Context()), logger.AttemptIDFromContext(req.Context()), waited.Milliseconds(), attempts, err)
-	}
 	if err == nil {
 		err = req.Context().Err()
 	}
-	if requestID := logger.RequestIDFromContext(req.Context()); requestID != "" && (attempts > 0 || err != nil) {
-		result := "已取得执行名额"
-		if err != nil {
-			result = err.Error()
-		}
-		logger.RecordTraffic(logger.TrafficLog{
-			RequestID: requestID, AttemptID: logger.AttemptIDFromContext(req.Context()),
-			Phase: logger.PhaseUpstreamAdmission,
-			Body:  fmt.Sprintf("本次排队 %d 毫秒，累计上游发送 %d 次。%s", waited.Milliseconds(), attempts, result),
+	if attempts > 0 || err != nil {
+		notifyAdmissionEvent(AdmissionEvent{
+			Ctx:      req.Context(),
+			Waited:   waited,
+			Attempts: attempts,
+			Err:      err,
 		})
 	}
 	if err != nil {

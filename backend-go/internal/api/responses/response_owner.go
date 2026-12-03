@@ -3,7 +3,7 @@ package responses
 import (
 	"net/http"
 
-	"insistanan/api-proxy/internal/orchestration/upstreamcontrol"
+	"insistanan/api-proxy/internal/infra/upstreamcontrol"
 )
 
 func responseUpstreamOwner(resp *http.Response) string {

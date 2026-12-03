@@ -3,17 +3,15 @@ package proxycore
 
 import (
 	"fmt"
-	"log"
-	"net/http"
-	"time"
-
-	"github.com/gin-gonic/gin"
 	"insistanan/api-proxy/internal/infra/config"
+	"insistanan/api-proxy/internal/infra/upstreamcontrol"
 	"insistanan/api-proxy/internal/orchestration/scheduler"
-	"insistanan/api-proxy/internal/orchestration/upstreamcontrol"
 	"insistanan/api-proxy/internal/safety/pipeline"
 	"insistanan/api-proxy/internal/safety/visionlayer"
 	"insistanan/api-proxy/internal/storage/logger"
+	"log"
+	"net/http"
+	"time"
 )
 
 type upstreamAttemptPreflight struct {
@@ -154,7 +152,7 @@ func (a UpstreamAttempt) retrySameCandidateRequest(
 }
 
 func prepareRequestForUpstream(
-	c *gin.Context,
+	c *ProxyContext,
 	envCfg *config.EnvConfig,
 	cfgManager *config.ConfigManager,
 	channelScheduler *scheduler.ChannelScheduler,
@@ -173,7 +171,7 @@ func prepareRequestForUpstream(
 		return "content_safety", err
 	}
 	if err := visionlayer.PrepareRequest(
-		c,
+		c.Request,
 		envCfg,
 		cfgManager,
 		channelScheduler,
@@ -191,16 +189,16 @@ func prepareRequestForUpstream(
 	return "", nil
 }
 
-func handleContentSafetyPreparationError(c *gin.Context, apiType string, err error) int {
+func handleContentSafetyPreparationError(c *ProxyContext, apiType string, err error) int {
 	if safetyErr := pipeline.ContentSafetyErrorFrom(err); safetyErr != nil {
-		if writeErr := pipeline.WriteAttachedContentSafetyError(c, safetyErr); writeErr != nil {
+		if writeErr := c.Writer.SafetyError(safetyErr, false, false); writeErr != nil {
 			log.Printf("[%s-ContentSafety] 协议错误写出失败: %v", apiType, writeErr)
-			c.JSON(http.StatusInternalServerError, gin.H{"error": writeErr.Error(), "code": "CONTENT_SAFETY_RESPONSE_ERROR"})
+			c.JSON(http.StatusInternalServerError, map[string]any{"error": writeErr.Error(), "code": "CONTENT_SAFETY_RESPONSE_ERROR"})
 			return http.StatusInternalServerError
 		}
 		return http.StatusForbidden
 	}
-	c.JSON(http.StatusInternalServerError, gin.H{
+	c.JSON(http.StatusInternalServerError, map[string]any{
 		"error": err.Error(),
 		"code":  "CONTENT_SAFETY_HOOK_ERROR",
 	})

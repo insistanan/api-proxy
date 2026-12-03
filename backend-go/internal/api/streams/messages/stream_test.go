@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"insistanan/api-proxy/internal/infra/conversion"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -142,11 +143,7 @@ type mockPrimeStreamProvider struct {
 	initErr error
 }
 
-func (m *mockPrimeStreamProvider) ConvertToProviderRequest(c *gin.Context, upstream *config.UpstreamConfig, apiKey string) (*http.Request, []byte, error) {
-	return nil, nil, nil
-}
-
-func (m *mockPrimeStreamProvider) BuildRequest(input providers.RequestInput, upstream *config.UpstreamConfig, apiKey string) (*providers.RequestOutcome, error) {
+func (m *mockPrimeStreamProvider) BuildRequest(input providers.RequestInput, upstream conversion.ConversionSource, apiKey string) (*providers.RequestOutcome, error) {
 	return nil, nil
 }
 
@@ -169,7 +166,7 @@ func (m *mockPrimeStreamProvider) HandleStreamResponseCtx(ctx context.Context, b
 func TestHandleStreamResponse_PrimeThenCommit(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	envCfg := &config.EnvConfig{}
-	upstream := &config.UpstreamConfig{Name: "test-upstream"}
+	upstream := &config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{Name: "test-upstream"}}
 	requestBody := []byte(`{"model":"claude-3-5-sonnet","messages":[{"role":"user","content":"hello"}]}`)
 
 	t.Run("non-event-stream response fails without writing headers", func(t *testing.T) {

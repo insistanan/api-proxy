@@ -5,7 +5,7 @@
 package proxycore
 
 import (
-	"insistanan/api-proxy/internal/orchestration/availability"
+	"insistanan/api-proxy/internal/infra/availability"
 	"insistanan/api-proxy/internal/orchestration/proxy"
 	"insistanan/api-proxy/internal/protocol/providers"
 	"insistanan/api-proxy/internal/safety/pipeline"

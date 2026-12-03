@@ -11,8 +11,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/gin-gonic/gin"
-
 	"insistanan/api-proxy/internal/clients/filetxn"
 	"insistanan/api-proxy/internal/protocol/codec"
 )
@@ -22,17 +20,17 @@ const openCodeSchemaURL = "https://opencode.ai/config.json"
 var openCodeConfigMu sync.Mutex
 var errOpenCodeRevisionConflict = filetxn.ErrConflict
 
-type openCodeConfigResponse struct {
+type OpenCodeConfigResponse struct {
 	Path       string                 `json:"path"`
 	Exists     bool                   `json:"exists"`
 	JSONC      bool                   `json:"jsonc"`
 	Model      string                 `json:"model"`
 	SmallModel string                 `json:"smallModel"`
-	Providers  []openCodeProviderView `json:"providers"`
+	Providers  []OpenCodeProviderView `json:"providers"`
 	Revision   string                 `json:"revision"`
 }
 
-type openCodeProviderView struct {
+type OpenCodeProviderView struct {
 	ID            string                 `json:"id"`
 	Name          string                 `json:"name"`
 	Protocol      string                 `json:"protocol"`
@@ -42,10 +40,10 @@ type openCodeProviderView struct {
 	APIKeyPresent bool                   `json:"apiKeyPresent"`
 	Headers       map[string]string      `json:"headers"`
 	Options       map[string]interface{} `json:"options"`
-	Models        []openCodeModelView    `json:"models"`
+	Models        []OpenCodeModelView    `json:"models"`
 }
 
-type openCodeModelView struct {
+type OpenCodeModelView struct {
 	Key          string                         `json:"key"`
 	APIModelID   string                         `json:"apiModelId"`
 	Name         string                         `json:"name"`
@@ -53,19 +51,19 @@ type openCodeModelView struct {
 	InputLimit   int                            `json:"inputLimit"`
 	OutputLimit  int                            `json:"outputLimit"`
 	Options      map[string]interface{}         `json:"options"`
-	Variants     map[string]openCodeVariantView `json:"variants"`
+	Variants     map[string]OpenCodeVariantView `json:"variants"`
 }
 
-type openCodeVariantView struct {
+type OpenCodeVariantView struct {
 	ReasoningEffort string `json:"reasoningEffort"`
 }
 
-type saveOpenCodeConfigRequest struct {
-	Providers []saveOpenCodeProvider `json:"providers" binding:"required"`
+type SaveOpenCodeConfigRequest struct {
+	Providers []SaveOpenCodeProvider `json:"providers" binding:"required"`
 	Revision  *string                `json:"revision"`
 }
 
-type saveOpenCodeProvider struct {
+type SaveOpenCodeProvider struct {
 	ID           string                 `json:"id" binding:"required"`
 	Name         string                 `json:"name"`
 	Protocol     string                 `json:"protocol" binding:"required"`
@@ -75,10 +73,10 @@ type saveOpenCodeProvider struct {
 	APIKey       string                 `json:"apiKey"`
 	Headers      map[string]string      `json:"headers"`
 	Options      map[string]interface{} `json:"options"`
-	Models       []saveOpenCodeModel    `json:"models"`
+	Models       []SaveOpenCodeModel    `json:"models"`
 }
 
-type saveOpenCodeModel struct {
+type SaveOpenCodeModel struct {
 	Key          string                         `json:"key" binding:"required"`
 	APIModelID   string                         `json:"apiModelId"`
 	Name         string                         `json:"name"`
@@ -86,61 +84,43 @@ type saveOpenCodeModel struct {
 	InputLimit   int                            `json:"inputLimit"`
 	OutputLimit  int                            `json:"outputLimit"`
 	Options      map[string]interface{}         `json:"options"`
-	Variants     map[string]saveOpenCodeVariant `json:"variants"`
+	Variants     map[string]SaveOpenCodeVariant `json:"variants"`
 }
 
-type saveOpenCodeVariant struct {
+type SaveOpenCodeVariant struct {
 	ReasoningEffort string `json:"reasoningEffort"`
 }
 
-// GetOpenCodeConfig 读取 OpenCode 全局配置。API 响应只包含脱敏后的密钥信息。
-func GetOpenCodeConfig() gin.HandlerFunc {
-	return func(c *gin.Context) {
-		openCodeConfigMu.Lock()
-		defer openCodeConfigMu.Unlock()
+// GetOpenCodeConfig 读取全局配置，只返回脱敏后的密钥信息。
+func GetOpenCodeConfig() (OpenCodeConfigResponse, error) {
+	openCodeConfigMu.Lock()
+	defer openCodeConfigMu.Unlock()
 
-		path := resolveOpenCodeConfigPath()
-		root, raw, exists, err := readOpenCodeConfig(path)
-		if err != nil {
-			c.JSON(500, gin.H{"error": fmt.Sprintf("读取 OpenCode 配置失败: %v", err)})
-			return
-		}
-
-		response := openCodeConfigResponse{
-			Path:       path,
-			Exists:     exists,
-			JSONC:      isJSONC(raw),
-			Model:      codec.StringValue(root["model"]),
-			SmallModel: codec.StringValue(root["small_model"]),
-			Providers:  openCodeProviderViews(objectValue(root["provider"])),
-			Revision:   sha256HexOrEmpty(raw),
-		}
-		c.JSON(200, response)
+	path := resolveOpenCodeConfigPath()
+	root, raw, exists, err := readOpenCodeConfig(path)
+	if err != nil {
+		return OpenCodeConfigResponse{}, fmt.Errorf("读取 OpenCode 配置失败: %w", err)
 	}
+	return OpenCodeConfigResponse{
+		Path:       path,
+		Exists:     exists,
+		JSONC:      isJSONC(raw),
+		Model:      codec.StringValue(root["model"]),
+		SmallModel: codec.StringValue(root["small_model"]),
+		Providers:  openCodeProviderViews(objectValue(root["provider"])),
+		Revision:   sha256HexOrEmpty(raw),
+	}, nil
 }
 
-// SaveOpenCodeConfig 仅更新 OpenCode 的 provider 配置，保留现有全局默认模型设置。
-func SaveOpenCodeConfig() gin.HandlerFunc {
-	return func(c *gin.Context) {
-		var req saveOpenCodeConfigRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(400, gin.H{"error": "OpenCode 配置请求无效"})
-			return
-		}
-		if err := validateOpenCodeRequest(req); err != nil {
-			c.JSON(400, gin.H{"error": err.Error()})
-			return
-		}
-		path, revision, err := saveOpenCodeConfiguration(req)
-		if err != nil {
-			respondClientFileError(c, err)
-			return
-		}
-		c.JSON(200, gin.H{"success": true, "path": path, "revision": revision})
+// SaveOpenCodeConfig 只更新 provider 配置，保留已有全局默认模型。
+func SaveOpenCodeConfig(req SaveOpenCodeConfigRequest) (string, string, error) {
+	if err := validateOpenCodeRequest(req); err != nil {
+		return "", "", invalidClientInput(err)
 	}
+	return saveOpenCodeConfiguration(req)
 }
 
-func validateOpenCodeRequest(req saveOpenCodeConfigRequest) error {
+func validateOpenCodeRequest(req SaveOpenCodeConfigRequest) error {
 	providerIDs := make(map[string]struct{}, len(req.Providers))
 	for _, provider := range req.Providers {
 		provider.ID = strings.TrimSpace(provider.ID)
@@ -229,7 +209,7 @@ func readOpenCodeConfig(path string) (map[string]interface{}, []byte, bool, erro
 	return root, raw, true, nil
 }
 
-func mergeOpenCodeProviders(existing map[string]interface{}, providers []saveOpenCodeProvider) map[string]interface{} {
+func mergeOpenCodeProviders(existing map[string]interface{}, providers []SaveOpenCodeProvider) map[string]interface{} {
 	result := make(map[string]interface{}, len(providers))
 	for _, provider := range providers {
 		oldProvider := objectValue(existing[provider.ID])
@@ -267,7 +247,7 @@ func mergeOpenCodeProviders(existing map[string]interface{}, providers []saveOpe
 }
 
 // mergeOpenCodeModel 只替换编辑器拥有的字段，保留模型及思考变体中的扩展字段。
-func mergeOpenCodeModel(existing map[string]interface{}, model saveOpenCodeModel) map[string]interface{} {
+func mergeOpenCodeModel(existing map[string]interface{}, model SaveOpenCodeModel) map[string]interface{} {
 	limits := copyObject(objectValue(existing["limit"]))
 	oldVariants := objectValue(existing["variants"])
 	variants := make(map[string]interface{}, len(model.Variants))
@@ -340,8 +320,8 @@ func protocolForNPM(npm string) string {
 	}
 }
 
-func openCodeProviderViews(providers map[string]interface{}) []openCodeProviderView {
-	result := make([]openCodeProviderView, 0, len(providers))
+func openCodeProviderViews(providers map[string]interface{}) []OpenCodeProviderView {
+	result := make([]OpenCodeProviderView, 0, len(providers))
 	for id, rawProvider := range providers {
 		provider := objectValue(rawProvider)
 		options := objectValue(provider["options"])
@@ -350,7 +330,7 @@ func openCodeProviderViews(providers map[string]interface{}) []openCodeProviderV
 		delete(viewOptions, "apiKey")
 		delete(viewOptions, "baseURL")
 		delete(viewOptions, "headers")
-		result = append(result, openCodeProviderView{
+		result = append(result, OpenCodeProviderView{
 			ID:            id,
 			Name:          codec.StringValue(provider["name"]),
 			Protocol:      protocolForNPM(codec.StringValue(provider["npm"])),
@@ -366,12 +346,12 @@ func openCodeProviderViews(providers map[string]interface{}) []openCodeProviderV
 	return result
 }
 
-func openCodeModelViews(models map[string]interface{}) []openCodeModelView {
-	result := make([]openCodeModelView, 0, len(models))
+func openCodeModelViews(models map[string]interface{}) []OpenCodeModelView {
+	result := make([]OpenCodeModelView, 0, len(models))
 	for key, rawModel := range models {
 		model := objectValue(rawModel)
 		limits := objectValue(model["limit"])
-		result = append(result, openCodeModelView{
+		result = append(result, OpenCodeModelView{
 			Key:          key,
 			APIModelID:   codec.StringValue(model["id"]),
 			Name:         codec.StringValue(model["name"]),
@@ -385,11 +365,11 @@ func openCodeModelViews(models map[string]interface{}) []openCodeModelView {
 	return result
 }
 
-func openCodeVariantViews(variants map[string]interface{}) map[string]openCodeVariantView {
-	result := make(map[string]openCodeVariantView, len(variants))
+func openCodeVariantViews(variants map[string]interface{}) map[string]OpenCodeVariantView {
+	result := make(map[string]OpenCodeVariantView, len(variants))
 	for name, rawVariant := range variants {
 		variant := objectValue(rawVariant)
-		result[name] = openCodeVariantView{
+		result[name] = OpenCodeVariantView{
 			ReasoningEffort: codec.StringValue(variant["reasoningEffort"]),
 		}
 	}

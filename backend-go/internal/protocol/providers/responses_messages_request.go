@@ -5,19 +5,19 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"net/url"
-	"strings"
-
-	"insistanan/api-proxy/internal/infra/config"
-	"insistanan/api-proxy/internal/orchestration/upstreamcontrol"
+	"insistanan/api-proxy/internal/infra/conversion"
+	"insistanan/api-proxy/internal/infra/upstreamcontrol"
 	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/converters"
 	"insistanan/api-proxy/internal/protocol/types"
 	"insistanan/api-proxy/internal/protocol/visionmedia"
+	"net/url"
+	"strings"
 )
 
-func claudeRequestToResponsesRequest(claudeReq *types.ClaudeRequest, upstream *config.UpstreamConfig, conversationID string, identity upstreamcontrol.Identity) (*claudeResponsesRequest, error) {
-	model := config.ResolveUpstreamModel(claudeReq.Model, upstream)
+func claudeRequestToResponsesRequest(claudeReq *types.ClaudeRequest, source conversion.ConversionSource, conversationID string, identity upstreamcontrol.Identity, chains ResponseChains) (*claudeResponsesRequest, error) {
+	upstream := conversion.ConversionOptionsOf(source)
+	model := conversion.ResolveConversionModel(claudeReq.Model, upstream)
 	req := &claudeResponsesRequest{
 		Model:  model,
 		Input:  claudeMessagesToResponsesInput(claudeReq.Messages, upstream != nil && upstream.IncludeHistoryThinking),
@@ -75,13 +75,14 @@ func claudeRequestToResponsesRequest(claudeReq *types.ClaudeRequest, upstream *c
 	// previous_response_id 链式上下文（可选）：仅发送“新增 messages 后缀”，减少重复传输。
 	// 注意：官方仍对链上历史 input 计费；失败时由上层全量重试或清链。
 	if upstream != nil && upstream.EnablePreviousResponseID && conversationID != "" {
-		applyPreviousResponseIDChain(req, claudeReq, upstream, conversationID, model, identity)
+		applyPreviousResponseIDChain(req, claudeReq, upstream, conversationID, model, identity, chains)
 	}
 	return req, nil
 }
 
 // shouldSendOpenAIPromptCacheRetention 仅官方 OpenAI 支持 prompt_cache_retention。
-func shouldSendOpenAIPromptCacheRetention(upstream *config.UpstreamConfig) bool {
+func shouldSendOpenAIPromptCacheRetention(source conversion.ConversionSource) bool {
+	upstream := conversion.ConversionOptionsOf(source)
 	if upstream == nil {
 		return false
 	}
@@ -93,7 +94,8 @@ func shouldSendOpenAIPromptCacheRetention(upstream *config.UpstreamConfig) bool 
 	return host == "api.openai.com" || strings.HasSuffix(host, ".api.openai.com")
 }
 
-func buildClaudeResponsesPromptCacheKey(claudeReq *types.ClaudeRequest, upstream *config.UpstreamConfig, model string) string {
+func buildClaudeResponsesPromptCacheKey(claudeReq *types.ClaudeRequest, source conversion.ConversionSource, model string) string {
+	upstream := conversion.ConversionOptionsOf(source)
 	channel := ""
 	baseURL := ""
 	if upstream != nil {

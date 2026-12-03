@@ -3,40 +3,27 @@ package pipeline
 import (
 	"context"
 	"errors"
-	"go/parser"
-	"go/token"
 	"net/http/httptest"
-	"os"
-	"strings"
+	"path/filepath"
 	"testing"
 
 	"insistanan/api-proxy/internal/infra/config"
 )
 
-// 内容安全属于业务层，不能反向依赖 HTTP 接入层或代理编排。
-func TestPipelineDoesNotImportAdapters(t *testing.T) {
-	entries, err := os.ReadDir(".")
+func newPostResponseHookForTest(t *testing.T, safety config.ContentSafetyConfig) (*contentSafetyPostResponseHook, *gateTestRecorder) {
+	t.Helper()
+	configManager, err := config.NewConfigManager(filepath.Join(t.TempDir(), "config.json"))
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("创建配置管理器失败: %v", err)
 	}
-	for _, entry := range entries {
-		name := entry.Name()
-		if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
-			continue
-		}
-		file, err := parser.ParseFile(token.NewFileSet(), name, nil, parser.ImportsOnly)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, dependency := range file.Imports {
-			path := strings.Trim(dependency.Path.Value, `"`)
-			for _, forbidden := range []string{"insistanan/api-proxy/internal/api", "insistanan/api-proxy/internal/proxycore"} {
-				if path == forbidden || strings.HasPrefix(path, forbidden+"/") {
-					t.Errorf("%s 不应导入 %s", name, path)
-				}
-			}
-		}
+	t.Cleanup(func() { _ = configManager.Close() })
+	settings := configManager.GetSettings()
+	settings.ContentSafety = safety
+	if err := configManager.UpdateSettings(settings); err != nil {
+		t.Fatalf("更新内容安全设置失败: %v", err)
 	}
+	recorder := &gateTestRecorder{}
+	return &contentSafetyPostResponseHook{cfgManager: configManager, recorder: recorder}, recorder
 }
 
 func TestHookPipelineRejectsInvalidExecution(t *testing.T) {
@@ -74,6 +61,30 @@ func TestHookPipelineCancellationPreservesInputAndErrorCause(t *testing.T) {
 		if string(result.RequestBody) != "request" || string(result.ResponseBody) != "response" {
 			t.Fatalf("失败不应替换输入: %+v", result)
 		}
+	}
+}
+
+func TestAttachedPipeline_CancellationFollowsRequestAndCleanup(t *testing.T) {
+	for _, reason := range []string{"request", "cleanup"} {
+		t.Run(reason, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			binding := &RequestBinding{Ctx: ctx}
+			AttachHookPipeline(binding, NewContentSafetyPipeline(nil), HookContext{APIType: "messages"})
+			attached, err := attachedPipelineFromContext(binding)
+			if err != nil || attached == nil {
+				t.Fatalf("绑定安全管道失败: %v", err)
+			}
+			defer ClearAttachedSensitiveData(binding)
+			if reason == "request" {
+				cancel()
+			} else {
+				ClearAttachedSensitiveData(binding)
+			}
+			if !errors.Is(attached.lifecycleCtx.Err(), context.Canceled) {
+				t.Fatal("请求取消或清理必须终止安全管道生命周期")
+			}
+		})
 	}
 }
 

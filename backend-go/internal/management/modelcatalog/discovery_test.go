@@ -2,10 +2,13 @@ package modelcatalog
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -13,6 +16,29 @@ import (
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/infra/upstreamreq"
 )
+
+func newTestConfigManager(t *testing.T, cfg config.Config) *config.ConfigManager {
+	t.Helper()
+	if cfg.Settings.Gateway == (config.GatewaySettings{}) {
+		cfg.Settings.Gateway = config.DefaultGatewaySettings()
+	}
+	path := filepath.Join(t.TempDir(), "config.json")
+	raw, err := json.Marshal(cfg)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(path, raw, 0o644))
+	manager, err := config.NewConfigManager(path)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = manager.Close() })
+	return manager
+}
+
+func modelIDs(models []ModelEntry) []string {
+	ids := make([]string, 0, len(models))
+	for _, model := range models {
+		ids = append(ids, model.ID)
+	}
+	return ids
+}
 
 func TestDiscoverUpstreamModels_CollectsAllPages(t *testing.T) {
 	cm := newTestConfigManager(t, config.Config{})
@@ -60,7 +86,7 @@ func TestDiscoverUpstreamModels_CollectsAllPages(t *testing.T) {
 			}))
 			defer server.Close()
 
-			upstream := &config.UpstreamConfig{ServiceType: tc.service, BaseURL: server.URL, ProxyMode: "direct"}
+			upstream := &config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{ServiceType: tc.service, BaseURL: server.URL, ProxyMode: "direct"}}
 			result, err := DiscoverUpstreamModels(context.Background(), cm, upstream, "fixture-key")
 			require.NoError(t, err)
 			require.Len(t, seen, 2)
@@ -83,7 +109,7 @@ func TestDiscoveryDoesNotRetryAuthenticationOrMalformedPages(t *testing.T) {
 			w.WriteHeader(status)
 			_, _ = w.Write([]byte(`invalid-json`))
 		}))
-		upstream := &config.UpstreamConfig{ServiceType: "openai", BaseURL: server.URL, ProxyMode: "direct"}
+		upstream := &config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{ServiceType: "openai", BaseURL: server.URL, ProxyMode: "direct"}}
 		_, err := DiscoverUpstreamModels(context.Background(), cm, upstream, "fixture-key")
 		server.Close()
 		require.Error(t, err)
@@ -101,7 +127,7 @@ func TestGeminiDiscoveryRejectsRepeatedCursorWithoutLeakingKey(t *testing.T) {
 		_, _ = w.Write([]byte(`{"models":[{"name":"models/gemini-test"}],"nextPageToken":"repeat"}`))
 	}))
 	defer server.Close()
-	upstream := &config.UpstreamConfig{ServiceType: "gemini", BaseURL: server.URL, ProxyMode: "direct"}
+	upstream := &config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{ServiceType: "gemini", BaseURL: server.URL, ProxyMode: "direct"}}
 	_, err := DiscoverUpstreamModels(context.Background(), cm, upstream, "fixture-key")
 	require.ErrorContains(t, err, "游标重复")
 	require.Equal(t, 2, calls)

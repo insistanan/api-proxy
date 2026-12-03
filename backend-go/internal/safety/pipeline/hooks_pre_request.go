@@ -229,11 +229,7 @@ func AttachHookPipeline(c requestContextSetter, pipeline *Pipeline, metadata Hoo
 	if metadata.eventDeduper == nil {
 		metadata.eventDeduper = newSafetyEventDeduper()
 	}
-	requestCtx := context.Background()
-	if getter, ok := c.(requestContextGetter); ok {
-		requestCtx = attachedRequestContext(getter)
-	}
-	lifecycleCtx, lifecycleCancel := context.WithCancel(requestCtx)
+	lifecycleCtx, lifecycleCancel := context.WithCancel(c.RequestContext())
 	attached := &attachedHookPipeline{
 		pipeline:        pipeline,
 		metadata:        metadata,
@@ -252,10 +248,12 @@ func AttachHookPipeline(c requestContextSetter, pipeline *Pipeline, metadata Hoo
 }
 
 type requestContextSetter interface {
+	requestContextGetter
 	Set(string, any)
 }
 
 type requestContextGetter interface {
+	RequestContext() context.Context
 	Get(string) (any, bool)
 }
 

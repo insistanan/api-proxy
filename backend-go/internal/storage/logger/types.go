@@ -3,7 +3,7 @@ package logger
 import (
 	"encoding/json"
 
-	"insistanan/api-proxy/internal/orchestration/availability"
+	"insistanan/api-proxy/internal/infra/availability"
 )
 
 const (

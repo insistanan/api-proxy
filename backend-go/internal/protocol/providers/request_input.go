@@ -2,17 +2,17 @@ package providers
 
 import (
 	"context"
-	"net/http"
-
-	"insistanan/api-proxy/internal/infra/config"
+	"insistanan/api-proxy/internal/infra/conversion"
 	"insistanan/api-proxy/internal/protocol/converters"
 	"insistanan/api-proxy/internal/protocol/types"
+	"net/http"
 )
 
 // RequestInput 供 HTTP 入口、命令审核和图片理解共享请求构建，不依赖 Gin。
 type RequestInput struct {
 	// Ctx 取消与截止时间（对应入站请求的 context）。
-	Ctx context.Context
+	Ctx    context.Context
+	Chains ResponseChains
 	// Method / Path / RawQuery 入站请求的方法与目标
 	// （透传类 provider 用 Path 推导上游 endpoint，如 "/v1/messages"）。
 	Method   string
@@ -58,7 +58,8 @@ type RequestOutcome struct {
 
 // BuildUpstreamRequest 以显式输入构造上游请求。
 // 调用方负责关闭失败时返回的 Request.Body（如有）。
-func BuildUpstreamRequest(provider Provider, input RequestInput, upstream *config.UpstreamConfig, apiKey string) (*RequestOutcome, error) {
+func BuildUpstreamRequest(provider Provider, input RequestInput, source conversion.ConversionSource, apiKey string) (*RequestOutcome, error) {
+	upstream := conversion.ConversionOptionsOf(source)
 	if provider == nil {
 		return nil, errNilProvider
 	}

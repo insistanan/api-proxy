@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"insistanan/api-proxy/internal/api/system"
-	"insistanan/api-proxy/internal/infra/cli"
 	"insistanan/api-proxy/internal/infra/config"
 )
 
@@ -30,7 +29,7 @@ func main() {
 	}
 
 	if len(os.Args) > 1 && os.Args[1] == "logs" {
-		if err := cli.RunLogs(os.Args[2:]); err != nil {
+		if err := runLogsCLI(os.Args[2:]); err != nil {
 			fmt.Fprintf(os.Stderr, "%v\n", err)
 			os.Exit(1)
 		}

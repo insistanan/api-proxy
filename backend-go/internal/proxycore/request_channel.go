@@ -4,18 +4,16 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"strconv"
-	"strings"
-
-	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/orchestration/scheduler"
 	"insistanan/api-proxy/internal/storage/metrics"
+	"strconv"
+	"strings"
 )
 
 // IsQuickTestRequest 检查请求是否来自快捷测试（通过请求头或 metadata.purpose 判断）。
-func IsQuickTestRequest(c *gin.Context, bodyBytes []byte) bool {
+func IsQuickTestRequest(c *ProxyContext, bodyBytes []byte) bool {
 	if c != nil {
 		if purpose := strings.ToLower(strings.TrimSpace(c.GetHeader("X-Proxy-Purpose"))); purpose == "quick_test" {
 			return true

@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"insistanan/api-proxy/internal/infra/availability"
 	"insistanan/api-proxy/internal/infra/config"
-	"insistanan/api-proxy/internal/orchestration/availability"
 )
 
 const maxFreeModelAttempts = 3

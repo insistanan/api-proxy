@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"insistanan/api-proxy/internal/api/common"
 	"log"
 	"net/http"
 	"strings"
@@ -35,7 +36,7 @@ func Handler(
 	contentSafetyPipelines ...*pipeline.Pipeline,
 ) gin.HandlerFunc {
 	contentSafetyPipeline := pipeline.ResolveContentSafetyPipeline(cfgManager, contentSafetyPipelines...)
-	spec := proxycore.ProtocolSpec{
+	spec := common.ProtocolSpec{
 		Kind:         scheduler.ChannelKindImages,
 		LogName:      "Images",
 		HookPipeline: contentSafetyPipeline,
@@ -69,7 +70,7 @@ func Handler(
 		defer cancel()
 		c.Request = c.Request.WithContext(ctx)
 		defer finishResponsesLifecycle(c)
-		proxycore.RunProxyRequest(c, envCfg, cfgManager, channelScheduler, spec)
+		common.RunProxyRequest(c, envCfg, cfgManager, channelScheduler, spec)
 	}
 }
 
@@ -104,7 +105,7 @@ func buildImagesUpstreamRequest(c *gin.Context, upstream *config.UpstreamConfig,
 	if err != nil {
 		return nil, &proxycore.RequestValidationError{Err: err}
 	}
-	c.Set(nativeImageCountKey, count)
+	common.RequestState(c).NativeImageCount = count
 
 	url := buildOpenAIEndpointURL(upstream.GetEffectiveBaseURL(), endpoint, upstream.UseFullURL)
 	req, err := http.NewRequestWithContext(c.Request.Context(), http.MethodPost, url, bytes.NewReader(bodyBytes))
@@ -112,7 +113,7 @@ func buildImagesUpstreamRequest(c *gin.Context, upstream *config.UpstreamConfig,
 		return nil, &config.ConfigError{Message: fmt.Sprintf("创建 Images 请求失败: %s", err)}
 	}
 
-	req.Header = upstreamreq.PrepareUpstreamHeaders(c, req.URL.Host)
+	req.Header = upstreamreq.PrepareUpstreamHeadersFromHeader(c.Request.Header, req.URL.Host)
 	if contentType != "" {
 		req.Header.Set("Content-Type", contentType)
 	}
@@ -125,7 +126,7 @@ func buildOpenAIEndpointURL(baseURL string, endpoint string, useFullURL ...bool)
 }
 
 func handleImagesSuccess(c *gin.Context, resp *http.Response, envCfg *config.EnvConfig, startTime time.Time, endpoint string, requestedStream, forceNonStream bool) (*types.Usage, error) {
-	envCfg = proxycore.RequestLogEnv(c, envCfg)
+	envCfg = common.RequestLogEnv(c, envCfg)
 	if forceNonStream && requestedStream && !streams.IsEventStreamResponse(resp) {
 		if envCfg.Current().EnableResponseLogs {
 			log.Printf("[Images-Stream] Images 强制非流式结果转为 completed: %dms, 状态: %d", time.Since(startTime).Milliseconds(), resp.StatusCode)

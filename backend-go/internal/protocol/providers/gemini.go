@@ -4,23 +4,20 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"insistanan/api-proxy/internal/dialogue/conversation"
-	"io"
-	"net/http"
-	"strings"
-
-	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
-	"insistanan/api-proxy/internal/infra/config"
+	"insistanan/api-proxy/internal/infra/conversion"
 	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"insistanan/api-proxy/internal/protocol/converters"
 	"insistanan/api-proxy/internal/protocol/types"
 	"insistanan/api-proxy/internal/protocol/visionmedia"
+	"io"
+	"net/http"
+	"strings"
 )
 
 // GeminiProvider Gemini 提供商
 type GeminiProvider struct {
-	cacheLease                  *conversation.RequestLease
+	cacheLease                  *CacheLease
 	shadowProviderID            string
 	shadowSessionID             string
 	shadowSnapshot              GeminiShadowSnapshot
@@ -29,31 +26,10 @@ type GeminiProvider struct {
 	injectDummyThoughtSignature bool
 }
 
-// ConvertToProviderRequest 转换为 Gemini 请求。
-// 解析入站请求后交给 BuildRequest。
-func (p *GeminiProvider) ConvertToProviderRequest(c *gin.Context, upstream *config.UpstreamConfig, apiKey string) (*http.Request, []byte, error) {
-	originalBodyBytes, err := upstreamreq.ReadBufferedBody(c.Request)
-	if err != nil {
-		return nil, nil, fmt.Errorf("读取请求体失败: %w", err)
-	}
-
-	outcome, err := p.BuildRequest(RequestInput{
-		Ctx:            c.Request.Context(),
-		Method:         http.MethodPost,
-		Path:           "/v1beta/models",
-		Header:         c.Request.Header,
-		Body:           originalBodyBytes,
-		ConversationID: c.GetString(upstreamreq.ContextKeyConversationUserID),
-	}, upstream, apiKey)
-	if err != nil {
-		return nil, originalBodyBytes, err
-	}
-	return outcome.Request, outcome.OriginalBody, nil
-}
-
 // BuildRequest 以显式输入构造 Gemini 请求（不依赖 Gin）。
-func (p *GeminiProvider) buildRequest(input RequestInput, upstream *config.UpstreamConfig, apiKey string) (*RequestOutcome, error) {
-	p.cacheLease = conversation.RequestLeaseFrom(input.Ctx)
+func (p *GeminiProvider) buildRequest(input RequestInput, source conversion.ConversionSource, apiKey string) (*RequestOutcome, error) {
+	upstream := conversion.ConversionOptionsOf(source)
+	p.cacheLease = CacheLeaseFrom(input.Ctx)
 	originalBodyBytes := input.Body
 	if err := converters.ValidateClaudeConversion(input.Body, "gemini"); err != nil {
 		return nil, err
@@ -66,7 +42,7 @@ func (p *GeminiProvider) buildRequest(input RequestInput, upstream *config.Upstr
 
 	p.shadowProviderID = ""
 	if upstream != nil {
-		p.shadowProviderID = upstream.RequestIdentity(apiKey).Fingerprint() + "|" + config.ResolveUpstreamModel(claudeReq.Model, upstream)
+		p.shadowProviderID = upstream.RequestIdentity(apiKey).Fingerprint() + "|" + conversion.ResolveConversionModel(claudeReq.Model, upstream)
 	}
 	p.shadowSessionID = input.ConversationID
 	shadow, err := defaultGeminiShadowStore.Get(input.Ctx, p.shadowProviderID, p.shadowSessionID)
@@ -98,7 +74,7 @@ func (p *GeminiProvider) buildRequest(input RequestInput, upstream *config.Upstr
 		return nil, fmt.Errorf("序列化Gemini请求体失败: %w", err)
 	}
 
-	model := config.ResolveUpstreamModel(claudeReq.Model, upstream)
+	model := conversion.ResolveConversionModel(claudeReq.Model, upstream)
 	baseURL := ""
 	if upstream != nil {
 		baseURL = upstream.GetEffectiveBaseURL()
@@ -168,7 +144,8 @@ func buildGeminiGenerateContentURL(baseURL string, model string, stream bool, us
 }
 
 // convertToGeminiRequest 转换为 Gemini 请求体
-func (p *GeminiProvider) convertToGeminiRequest(claudeReq *types.ClaudeRequest, upstream *config.UpstreamConfig) (map[string]interface{}, error) {
+func (p *GeminiProvider) convertToGeminiRequest(claudeReq *types.ClaudeRequest, source conversion.ConversionSource) (map[string]interface{}, error) {
+	upstream := conversion.ConversionOptionsOf(source)
 	systemText := buildGeminiSystemInstructionText(claudeReq)
 	contents, err := p.convertMessages(claudeReq.Messages, p.shadowSnapshot)
 	if err != nil {
@@ -214,7 +191,7 @@ func (p *GeminiProvider) convertToGeminiRequest(claudeReq *types.ClaudeRequest, 
 	// 的档位映射（Gemini 2.5 预算表 / Gemini 3 thinkingLevel 分支都在那里），
 	// 不在 providers 再写一份。
 	mappedRequest := *claudeReq
-	mappedRequest.Model = config.ResolveUpstreamModel(claudeReq.Model, upstream)
+	mappedRequest.Model = conversion.ResolveConversionModel(claudeReq.Model, upstream)
 	if cfg, err := geminiThinkingConfigFromClaude(&mappedRequest); err != nil {
 		return nil, err
 	} else if cfg != nil {

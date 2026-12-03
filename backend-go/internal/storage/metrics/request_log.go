@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"insistanan/api-proxy/internal/orchestration/availability"
+	"insistanan/api-proxy/internal/infra/availability"
 	"insistanan/api-proxy/internal/storage/logger"
 )
 

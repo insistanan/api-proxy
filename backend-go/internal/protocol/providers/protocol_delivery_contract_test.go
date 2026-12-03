@@ -28,7 +28,7 @@ func TestResponsesSessionToolsReachNormalAndStreamReplies(t *testing.T) {
 	}
 	require.NoError(t, commitFixtureTurn(manager, sess, []types.ResponsesItem{{Type: "tool_search_output", CallID: "discovery", Tools: definitions}}, 0, false, "previous"))
 	original := []byte(`{"model":"m","max_output_tokens":4096,"previous_response_id":"previous","input":"next"}`)
-	outcome, err := (&ResponsesProvider{SessionManager: manager}).BuildRequest(RequestInput{Ctx: context.Background(), Body: original, ConversationID: t.Name()}, &config.UpstreamConfig{ServiceType: "openai", BaseURL: "https://example.test"}, "key")
+	outcome, err := (&ResponsesProvider{SessionManager: manager}).BuildRequest(RequestInput{Ctx: context.Background(), Body: original, ConversationID: t.Name()}, &config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{ServiceType: "openai", BaseURL: "https://example.test"}}, "key")
 	require.NoError(t, err)
 	require.NotNil(t, outcome.ResponseTools)
 	require.NoError(t, outcome.Request.Body.Close())
@@ -124,7 +124,7 @@ func TestResponsesToolArgumentsUseLatestSnapshot(t *testing.T) {
 }
 
 func TestGeminiShadowUsesConversationCredentialAndMappedModel(t *testing.T) {
-	upstream := &config.UpstreamConfig{ServiceType: "gemini", BaseURL: "https://example.test", DefaultModel: "model-a"}
+	upstream := &config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{ServiceType: "gemini", BaseURL: "https://example.test"}, UpstreamModelRouting: config.UpstreamModelRouting{DefaultModel: "model-a"}}
 	input := RequestInput{Ctx: context.Background(), ConversationID: t.Name(), Body: []byte(`{"model":"client","max_tokens":2048,"messages":[{"role":"assistant","content":"answer"}]}`)}
 	owner := &GeminiProvider{}
 	_, err := owner.BuildRequest(input, upstream, "key-a")

@@ -7,6 +7,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"insistanan/api-proxy/internal/infra/config"
+	"insistanan/api-proxy/internal/infra/conversion"
+	"insistanan/api-proxy/internal/orchestration/scheduler"
+	"insistanan/api-proxy/internal/protocol/types"
+	"insistanan/api-proxy/internal/storage/metrics"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -14,12 +19,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"github.com/gin-gonic/gin"
-	"insistanan/api-proxy/internal/infra/config"
-	"insistanan/api-proxy/internal/orchestration/scheduler"
-	"insistanan/api-proxy/internal/protocol/types"
-	"insistanan/api-proxy/internal/storage/metrics"
 )
 
 // healthAttemptEnv 装配 UpstreamAttempt 所需的最小环境。
@@ -39,7 +38,7 @@ func TestUnsupportedProtocolSkipsKeysURLsAndLocalModels(t *testing.T) {
 	builds := 0
 	urlFailures := 0
 	attempt.MarkURLFailure = func(string) { urlFailures++ }
-	attempt.BuildRequest = func(*gin.Context, *config.UpstreamConfig, string) (*http.Request, error) {
+	attempt.BuildRequest = func(*ProxyContext, *config.UpstreamConfig, string) (*http.Request, error) {
 		builds++
 		return nil, fmt.Errorf("转换失败: %w", &types.UnsupportedProtocolError{Err: errors.New("只能使用原生 Responses")})
 	}
@@ -99,7 +98,7 @@ func TestLocalResponseCommitFailureIsNeutralAndStopsRetry(t *testing.T) {
 	}))
 	defer server.Close()
 	attempt := newHealthAttempt(env, server.URL, []string{"key-a", "key-b"})
-	attempt.HandleSuccess = func(*gin.Context, *http.Response, *config.UpstreamConfig, string) (*types.Usage, error) {
+	attempt.HandleSuccess = func(*ProxyContext, *http.Response, *config.UpstreamConfig, string) (*types.Usage, error) {
 		return nil, testLocalResponseError{error: errors.New("本地压缩窗口提交失败")}
 	}
 	result := attempt.TryWithModelMappingFailover()
@@ -126,8 +125,8 @@ func TestUnsupportedProtocolContinuesMappedTargets(t *testing.T) {
 			defer server.Close()
 			attempt := newHealthAttempt(env, "https://unused.example", []string{"source-key"})
 			for _, up := range []config.UpstreamConfig{
-				{ID: "unsupported", Name: "不支持目标", BaseURL: "https://unsupported.example", APIKeys: []string{"bad-key"}},
-				{ID: "native", Name: "原生目标", BaseURL: server.URL, APIKeys: []string{"native-key"}, ServiceType: "responses"},
+				{UpstreamIdentity: config.UpstreamIdentity{ID: "unsupported", Name: "不支持目标", BaseURL: "https://unsupported.example", APIKeys: []string{"bad-key"}}},
+				{UpstreamIdentity: config.UpstreamIdentity{ID: "native", Name: "原生目标", BaseURL: server.URL, APIKeys: []string{"native-key"}, ServiceType: "responses"}},
 			} {
 				if _, err := env.cfgManager.AddChannel("messages", up); err != nil {
 					t.Fatal(err)
@@ -143,7 +142,7 @@ func TestUnsupportedProtocolContinuesMappedTargets(t *testing.T) {
 				attempt.Upstream.ModelMappingChannels["test-model"]["bad-model"] = "unsupported"
 			}
 			builds := 0
-			attempt.BuildRequest = func(c *gin.Context, up *config.UpstreamConfig, key string) (*http.Request, error) {
+			attempt.BuildRequest = func(c *ProxyContext, up *config.UpstreamConfig, key string) (*http.Request, error) {
 				builds++
 				if up.ServiceType != "responses" {
 					return nil, &types.UnsupportedProtocolError{Err: errors.New("目标协议无法处理压缩窗口")}
@@ -185,10 +184,7 @@ func newHealthAttemptEnv(t *testing.T) *healthAttemptEnv {
 
 // newHealthAttempt 构造一个指向 httptest 上游的 UpstreamAttempt。
 func newHealthAttempt(env *healthAttemptEnv, serverURL string, keys []string) UpstreamAttempt {
-	upstream := &config.UpstreamConfig{
-		BaseURL: serverURL,
-		APIKeys: keys,
-	}
+	upstream := &config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{BaseURL: serverURL, APIKeys: keys}}
 	registerHealthUpstream(env.t, env.cfgManager, upstream)
 	return UpstreamAttempt{
 		Context:          newAttemptTestContext(context.Background()),
@@ -208,7 +204,7 @@ func newHealthAttempt(env *healthAttemptEnv, serverURL string, keys []string) Up
 			}
 			return "", errors.New("没有可用密钥")
 		},
-		BuildRequest: func(_ *gin.Context, up *config.UpstreamConfig, apiKey string) (*http.Request, error) {
+		BuildRequest: func(_ *ProxyContext, up *config.UpstreamConfig, apiKey string) (*http.Request, error) {
 			req, err := http.NewRequest(http.MethodPost, up.BaseURL, nil)
 			if err != nil {
 				return nil, err
@@ -216,13 +212,13 @@ func newHealthAttempt(env *healthAttemptEnv, serverURL string, keys []string) Up
 			req.Header.Set("x-api-key", apiKey)
 			return req, nil
 		},
-		HandleSuccess: func(c *gin.Context, resp *http.Response, _ *config.UpstreamConfig, _ string) (*types.Usage, error) {
+		HandleSuccess: func(c *ProxyContext, resp *http.Response, _ *config.UpstreamConfig, _ string) (*types.Usage, error) {
 			defer resp.Body.Close()
 			body, err := io.ReadAll(resp.Body)
 			if err != nil {
 				return nil, err
 			}
-			c.Data(http.StatusOK, "application/json", body)
+			writeProxyTestData(c, http.StatusOK, "application/json", body)
 			return &types.Usage{}, nil
 		},
 	}
@@ -335,7 +331,7 @@ func TestUpstreamAttemptHealthNeutralOnClientCancel(t *testing.T) {
 	}()
 	// 请求进入服务端后取消。
 	connected := make(chan struct{})
-	attempt.BuildRequest = func(c *gin.Context, up *config.UpstreamConfig, apiKey string) (*http.Request, error) {
+	attempt.BuildRequest = func(c *ProxyContext, up *config.UpstreamConfig, apiKey string) (*http.Request, error) {
 		select {
 		case <-connected:
 		default:
@@ -379,6 +375,27 @@ func TestUpstreamAttemptHealthNeutralOnLocalConfigError(t *testing.T) {
 	}
 	if result.Health != channelHealthNeutral {
 		t.Fatalf("Health = %v, want channelHealthNeutral（本地错误不计上游故障）", result.Health)
+	}
+}
+
+func TestUpstreamAttempt_InvalidConversionOptionsAreNeutral(t *testing.T) {
+	env := newHealthAttemptEnv(t)
+	attempt := newHealthAttempt(env, "https://unused.example.com", []string{"key-a", "key-b"})
+	builds := 0
+	attempt.BuildRequest = func(_ *ProxyContext, up *config.UpstreamConfig, _ string) (*http.Request, error) {
+		builds++
+		options := up.ConversionOptions()
+		options.ReasoningOutputMode = "invalid"
+		return nil, conversion.ValidateConversionReasoning(options)
+	}
+	result := attempt.TryWithModelMappingFailover()
+	if builds != 1 || !result.Handled || result.Health != channelHealthNeutral || attempt.Context.Writer.Status() != http.StatusInternalServerError {
+		t.Fatalf("本地转换配置错误必须 500 中性终止且不能换 Key 重试: builds=%d result=%+v", builds, result)
+	}
+	for _, key := range attempt.Upstream.APIKeys {
+		if got := env.metricsManager.GetKeyMetrics(attempt.Upstream.BaseURL, key, 0); got != nil && got.FailureCount != 0 {
+			t.Fatalf("本地转换配置错误不能计入 Key 健康: %+v", got)
+		}
 	}
 }
 

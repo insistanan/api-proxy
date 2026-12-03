@@ -15,12 +15,9 @@ package clients
 
 import (
 	"fmt"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
-
-	"github.com/gin-gonic/gin"
 
 	"insistanan/api-proxy/internal/clients/filetxn"
 	"insistanan/api-proxy/internal/clients/piagent"
@@ -148,8 +145,8 @@ func resolveDSHPromptPath() (string, error) {
 	return filepath.Join(home, ".dsh", "AGENTS.md"), nil
 }
 
-// agentPromptFileResponse GET 的响应体。
-type agentPromptFileResponse struct {
+// AgentPromptFileResponse GET 的响应体。
+type AgentPromptFileResponse struct {
 	Revision    string `json:"revision"`
 	Agent       string `json:"agent"`
 	DisplayName string `json:"displayName"`
@@ -164,106 +161,96 @@ type agentPromptFileResponse struct {
 	ReadError string `json:"readError,omitempty"`
 }
 
-// saveAgentPromptRequest PUT 的请求体。
-type saveAgentPromptRequest struct {
+// SaveAgentPromptRequest PUT 的请求体。
+type SaveAgentPromptRequest struct {
 	Content  *string `json:"content"`
 	Revision string  `json:"revision"`
 }
 
-// GetAgentPrompt 返回指定智能体的全局提示词文件内容与状态。
-// 文件不存在返回 exists=false 而非错误；读取失败（如权限不足）显式返回
-// readError 字段并同时以 200 透出——页面仍可展示路径与状态，错误文案就地可见。
-func GetAgentPrompt() gin.HandlerFunc {
-	return func(c *gin.Context) {
-		spec, ok := agentPromptSpecs[c.Param("agent")]
-		if !ok {
-			c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("不支持的智能体: %s", c.Param("agent"))})
-			return
-		}
-		path, err := spec.resolvePath()
-		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("解析 %s 提示词文件路径失败: %v", spec.displayName, err)})
-			return
-		}
-
-		response := agentPromptFileResponse{
-			Agent:       c.Param("agent"),
-			DisplayName: spec.displayName,
-			Path:        path,
-		}
-		raw, readErr := os.ReadFile(path)
-		if readErr != nil {
-			if !os.IsNotExist(readErr) {
-				// 权限不足等真实读取失败：不静默当作"未创建"，透出错误详情。
-				response.ReadError = fmt.Sprintf("读取 %s 失败: %v", path, readErr)
-			}
-		} else {
-			response.Exists = true
-			response.Content = string(raw)
-			response.SizeBytes = int64(len(raw))
-			if info, statErr := os.Stat(path); statErr == nil {
-				response.UpdatedAt = info.ModTime().UnixMilli()
-			}
-		}
-		response.Revision = filetxn.Revision(raw)
-		response.Writable = checkAgentPromptWritable(path)
-		c.JSON(http.StatusOK, response)
-	}
+// SupportsAgentPrompt 限制调用方只能访问已登记智能体的全局提示词。
+func SupportsAgentPrompt(agent string) bool {
+	_, ok := agentPromptSpecs[agent]
+	return ok
 }
 
-// SaveAgentPrompt 整体替换指定智能体的全局提示词文件。
-// 校验读取版本后以排他创建生成唯一 .bak 备份，再原子替换内容。
-func SaveAgentPrompt() gin.HandlerFunc {
-	return func(c *gin.Context) {
-		spec, ok := agentPromptSpecs[c.Param("agent")]
-		if !ok {
-			c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("不支持的智能体: %s", c.Param("agent"))})
-			return
-		}
-		var req saveAgentPromptRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "提示词保存请求无效"})
-			return
-		}
-		if req.Content == nil {
-			c.JSON(400, gin.H{"error": "必须提供 content，清空请显式提交空字符串"})
-			return
-		}
-		if len(*req.Content) > agentPromptContentMaxBytes {
-			c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("提示词内容不能超过 %d 字节", agentPromptContentMaxBytes)})
-			return
-		}
-
-		path, err := spec.resolvePath()
-		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("解析 %s 提示词文件路径失败: %v", spec.displayName, err)})
-			return
-		}
-
-		// 只读 / 权限不足在写入前先给出可读的错误，避免走到一半留下 .bak。
-		if !checkAgentPromptWritable(path) {
-			c.JSON(http.StatusInternalServerError, gin.H{
-				"error":  fmt.Sprintf("%s 提示词文件不可写（可能只读或无写入权限）: %s", spec.displayName, path),
-				"detail": probeAgentPromptWriteError(path),
-			})
-			return
-		}
-
-		previous, err := filetxn.Read(path)
-		if err != nil {
-			respondClientFileError(c, fmt.Errorf("读取原提示词失败: %w", err))
-			return
-		}
-		if !requireClientRevision(c, req.Revision, filetxn.Revision(previous)) {
-			return
-		}
-		data := []byte(*req.Content)
-		if err := filetxn.Replace(path, previous, data, filepath.Dir(path), 0600); err != nil {
-			respondClientFileError(c, fmt.Errorf("保存提示词失败: %w", err))
-			return
-		}
-		c.JSON(http.StatusOK, gin.H{"success": true, "path": path, "sizeBytes": len(data)})
+// GetAgentPrompt 返回提示词内容与状态；真实读取错误通过 ReadError 显式透出。
+func GetAgentPrompt(agent string) (AgentPromptFileResponse, error) {
+	spec, ok := agentPromptSpecs[agent]
+	if !ok {
+		return AgentPromptFileResponse{}, invalidClientInput(fmt.Errorf("不支持的智能体: %s", agent))
 	}
+	path, err := spec.resolvePath()
+	if err != nil {
+		return AgentPromptFileResponse{}, fmt.Errorf("解析 %s 提示词文件路径失败: %w", spec.displayName, err)
+	}
+	response := AgentPromptFileResponse{Agent: agent, DisplayName: spec.displayName, Path: path}
+	raw, readErr := os.ReadFile(path)
+	if readErr != nil {
+		if !os.IsNotExist(readErr) {
+			response.ReadError = fmt.Sprintf("读取 %s 失败: %v", path, readErr)
+		}
+	} else {
+		response.Exists = true
+		response.Content = string(raw)
+		response.SizeBytes = int64(len(raw))
+		if info, statErr := os.Stat(path); statErr == nil {
+			response.UpdatedAt = info.ModTime().UnixMilli()
+		}
+	}
+	response.Revision = filetxn.Revision(raw)
+	response.Writable = checkAgentPromptWritable(path)
+	return response, nil
+}
+
+// AgentPromptWriteError 保留写入前探测到的具体不可写原因。
+type AgentPromptWriteError struct {
+	Message string
+	Detail  string
+}
+
+func (e *AgentPromptWriteError) Error() string { return e.Message }
+
+// AgentPromptSaveResult 是提示词提交成功后的结果。
+type AgentPromptSaveResult struct {
+	Success   bool   `json:"success"`
+	Path      string `json:"path"`
+	SizeBytes int    `json:"sizeBytes"`
+}
+
+// SaveAgentPrompt 校验读取修订、备份并原子替换提示词文件。
+func SaveAgentPrompt(agent string, req SaveAgentPromptRequest) (AgentPromptSaveResult, error) {
+	spec, ok := agentPromptSpecs[agent]
+	if !ok {
+		return AgentPromptSaveResult{}, invalidClientInput(fmt.Errorf("不支持的智能体: %s", agent))
+	}
+	if req.Content == nil {
+		return AgentPromptSaveResult{}, invalidClientInput(fmt.Errorf("必须提供 content，清空请显式提交空字符串"))
+	}
+	if len(*req.Content) > agentPromptContentMaxBytes {
+		return AgentPromptSaveResult{}, invalidClientInput(fmt.Errorf("提示词内容不能超过 %d 字节", agentPromptContentMaxBytes))
+	}
+	path, err := spec.resolvePath()
+	if err != nil {
+		return AgentPromptSaveResult{}, fmt.Errorf("解析 %s 提示词文件路径失败: %w", spec.displayName, err)
+	}
+	if !checkAgentPromptWritable(path) {
+		return AgentPromptSaveResult{}, &AgentPromptWriteError{
+			Message: fmt.Sprintf("%s 提示词文件不可写（可能只读或无写入权限）: %s", spec.displayName, path),
+			Detail:  probeAgentPromptWriteError(path),
+		}
+	}
+	previous, err := filetxn.Read(path)
+	if err != nil {
+		return AgentPromptSaveResult{}, clientFileError(fmt.Errorf("读取原提示词失败: %w", err))
+	}
+	if err := filetxn.CheckRevision(req.Revision, previous); err != nil {
+		return AgentPromptSaveResult{}, &ClientRevisionError{cause: err}
+	}
+	data := []byte(*req.Content)
+	if err := filetxn.Replace(path, previous, data, filepath.Dir(path), 0600); err != nil {
+		return AgentPromptSaveResult{}, clientFileError(fmt.Errorf("保存提示词失败: %w", err))
+	}
+	return AgentPromptSaveResult{Success: true, Path: path, SizeBytes: len(data)}, nil
 }
 
 // checkAgentPromptWritable 探测提示词文件是否可写。

@@ -6,7 +6,7 @@
 
 | 路径 | 职责 |
 |---|---|
-| `cmd/server/` | 服务入口；main.go 管理进程启动，app.go 装配依赖，app_routes.go 注册路由，app_lifecycle.go 管理停机 |
+| `cmd/server/` | 服务入口；main.go 管理进程启动，cli_logs.go 提供 logs 查询子命令，app.go 装配依赖，client_translation.go 适配内部模型调用，app_routes.go 注册路由，app_lifecycle.go 管理停机 |
 | `cmd/stream_verify/` | 独立 SSE 与用量验证工具 |
 | `webassets.go` | 嵌入前端资源，必须留在 module 根目录 |
 
@@ -15,15 +15,15 @@
 | 目录 | 职责与主要子包 |
 |---|---|
 | `api/` | 代理与管理 HTTP 接入、SSE 写回；`api/admin/` 按业务域分包，`api/admin/shared` 放跨管理子包协作，`api/common` 放跨 API 子包共用能力；端点负责协议交付，纯转换留在 protocol |
-| `proxycore/` | 统一请求编排、上游尝试、故障转移与日志策略；入口 protocol.go |
-| `clients/` | 客户端配置接口与文件操作；协同服务在下方子包中 |
+| `proxycore/` | 统一请求编排、上游尝试、故障转移与日志策略；context.go 定义强类型状态与交付端口，protocol.go 接收已认证请求 |
+| `clients/` | 客户端配置与文件操作、工具版本探测、插件后台任务；HTTP 入口统一在 api/clients，协同服务在下方子包中 |
 | `management/` | 管理支撑：channelcrud、modelcatalog、modelfingerprint（指定上游采样、后台任务与指纹评分）、forest（成长、岛屿与计时） |
-| `orchestration/` | scheduler、circuit、upstreamcontrol、availability、cachekeepalive（会话缓存保活）、proxy、ratelimit、urlhealth |
-| `protocol/` | converters、providers、contract、schema、codec、items、tokenusage、visionmedia、types |
+| `orchestration/` | scheduler、circuit、cachekeepalive（会话缓存保活）、proxy、ratelimit、urlhealth |
+| `protocol/` | converters、providers、prompt（无状态缓存断点与 Copilot 载荷转换）、contract、schema、codec、items、tokenusage、visionmedia、types |
 | `safety/` | sensitive、llmgate、pipeline、bodyfilter、mediasanitizer、visionlayer |
 | `dialogue/` | session、conversation、prompt |
 | `storage/` | logger、logbody、metrics、sqlitedb、atomicfile、usageledger |
-| `infra/` | config、httpclient、upstreamreq、middleware、cli、utils |
+| `infra/` | config（`config_upstream_domains.go` 按身份、调度、模型路由、图片、Embeddings、视觉、思考与保活分域定义渠道字段，JSON 与字段访问不变）、conversion（协议构建所需的窄选项）、httpclient、upstreamreq、upstreamcontrol、availability、middleware、utils |
 
 `api/` 子包登记：
 
@@ -33,11 +33,12 @@
 | `api/embeddings`、`api/decisions` | 原样透传 |
 | `api/admin/` | 管理 API 的业务域子包 |
 | `api/admin/{conversations,extensions,forest,logs,security,settings,usage}` | 对应业务域的管理接口 |
-| `api/channels`、`api/modelapi` | 渠道与模型接口 |
+| `api/channels`、`api/modelapi` | 渠道与模型接口；`api/channels/crud` 承担渠道编辑和探测 HTTP 入口 |
+| `api/clients` | Claude Code、Codex、OpenCode、DSH、pi-agent 配置，全局提示词、MCP、本机会话、插件、Skills、版本与技能翻译 HTTP 入口；服务及回调由 cmd/server 注入 |
 | `api/system` | 健康检查、前端资源、诊断和管理台代理模型列表 |
 | `api/streams` | 跨协议响应体转发、SSE 交付与生命周期处理 |
 | `api/streams/messages` | Messages 专用事件、usage、推理累积与流式日志 |
-| `api/common` | HTTP 接入层共用契约与工具 |
+| `api/common` | 鉴权后的代理适配、类型化 HTTP 请求状态、Provider 构建与安全错误交付 |
 
 | 客户端子包 | 职责 |
 |---|---|
@@ -47,9 +48,11 @@
 | `clients/skills` | 安装、上游来源与目标所有权 |
 | `clients/extensions` | Skills 目录迁移与恢复 |
 | `clients/agentpaths` | 后端本机 Agent 目录解析与路径归属 |
-| `clients/history` | 五类本机会话的只读扫描、消息归一与分页读取 |
-| `clients/plugins` | 原生插件目录、市场与包操作；后台任务由 clients HTTP 入口装配 |
+| `clients/history` | 五类本机会话的扫描、消息归一、分页读取与删除恢复 |
+| `clients/plugins` | 原生插件目录、市场与包操作；后台任务由 clients.PluginManager 管理，cmd/server 装配并登记停机等待 |
 
 ## 依赖边界
 
 Go 子目录就是独立包。职责和依赖方向明确时才拆包；同一职责优先按文件组织。
+
+非 API、middleware 与 cmd/server 包禁止导入 Gin；protocol 禁止直接导入完整渠道配置和 dialogue。转换选项经 `infra/conversion` 投影，会话读取、链缓存和回填租约通过窄接口注入；边界由根目录 `arch_test.go` 守卫，违规白名单为空。

@@ -5,14 +5,13 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"insistanan/api-proxy/internal/infra/conversion"
 	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/visionmedia"
 	"strings"
 
 	"github.com/tidwall/gjson"
-	"insistanan/api-proxy/internal/dialogue/session"
-	"insistanan/api-proxy/internal/infra/config"
-	"insistanan/api-proxy/internal/orchestration/upstreamcontrol"
+	"insistanan/api-proxy/internal/infra/upstreamcontrol"
 	"insistanan/api-proxy/internal/protocol/types"
 )
 
@@ -23,21 +22,23 @@ import (
 func applyPreviousResponseIDChain(
 	req *claudeResponsesRequest,
 	claudeReq *types.ClaudeRequest,
-	upstream *config.UpstreamConfig,
+	source conversion.ConversionSource,
 	conversationID string,
 	model string,
 	identity upstreamcontrol.Identity,
+	chains ResponseChains,
 ) {
-	if req == nil || claudeReq == nil || conversationID == "" {
+	upstream := conversion.ConversionOptionsOf(source)
+	if chains == nil || req == nil || claudeReq == nil || conversationID == "" {
 		return
 	}
-	state, ok := session.DefaultResponseChainManager().Get(conversationID)
+	state, ok := chains.Get(conversationID)
 	if !ok || state.ResponseID == "" {
 		return
 	}
 	if state.UpstreamIdentity != identity {
 		// Messages 输入携带当前完整历史；换 URL/协议/Key 后清链并发送全量。
-		session.DefaultResponseChainManager().Clear(conversationID)
+		chains.Clear(conversationID)
 		return
 	}
 
@@ -50,7 +51,7 @@ func applyPreviousResponseIDChain(
 		if suffixLen < 0 {
 			// Client compact/summarize shortened history: clear chain so we never
 			// re-attach pre-compact server-side context via previous_response_id.
-			session.DefaultResponseChainManager().Clear(conversationID)
+			chains.Clear(conversationID)
 			return
 		}
 		if state.MessageFingerprint != "" {
@@ -58,26 +59,26 @@ func applyPreviousResponseIDChain(
 			if chainFingerprint(codec.CanonicalJSON(currentPrefix)) != state.MessageFingerprint {
 				// 消息正文发生变化（包括客户端压缩/分支重写），旧的
 				// Responses 链已经不能代表当前前缀，必须回退全量请求。
-				session.DefaultResponseChainManager().Clear(conversationID)
+				chains.Clear(conversationID)
 				return
 			}
 		}
 		// Cursor always resends full body; any non-trivial growth should full-send.
 		if suffixLen > 2 || len(claudeReq.Messages) > 8 {
-			session.DefaultResponseChainManager().Clear(conversationID)
+			chains.Clear(conversationID)
 			return
 		}
 	}
 
 	// Model change: clear chain and resend the complete client history.
 	if state.Model != "" && model != "" && state.Model != model {
-		session.DefaultResponseChainManager().Clear(conversationID)
+		chains.Clear(conversationID)
 		return
 	}
 	systemFingerprint := chainFingerprint(extractSystemText(claudeReq.System))
 	toolsFingerprint := chainFingerprint(codec.CanonicalJSON(normalizeToolsForPromptCacheKey(claudeReq.Tools)))
 	if state.SystemFingerprint != systemFingerprint || state.ToolsFingerprint != toolsFingerprint {
-		session.DefaultResponseChainManager().Clear(conversationID)
+		chains.Clear(conversationID)
 		return
 	}
 	if state.BaseURL != "" && responseChainBaseURL(upstream) != "" &&
@@ -85,14 +86,14 @@ func applyPreviousResponseIDChain(
 		// response ID 只在生成它的 Responses 上游及其兼容链路中有效。
 		// 渠道切换后继续携带旧 ID 会把请求送进错误的服务端会话，或触发
 		// 上游用旧链补回压缩前上下文。
-		session.DefaultResponseChainManager().Clear(conversationID)
+		chains.Clear(conversationID)
 		return
 	}
 
 	// Chain stores server-side history that was never re-compacted. Cap hard.
 	const maxChainMessagesBeforeFullResend = 4
 	if state.MessageCount >= maxChainMessagesBeforeFullResend {
-		session.DefaultResponseChainManager().Clear(conversationID)
+		chains.Clear(conversationID)
 		return
 	}
 	if state.MessageCount <= 0 {
@@ -102,7 +103,7 @@ func applyPreviousResponseIDChain(
 	if len(claudeReq.Messages) <= state.MessageCount {
 		// No new messages or history shortened: send the complete current payload without chain.
 		if len(claudeReq.Messages) < state.MessageCount {
-			session.DefaultResponseChainManager().Clear(conversationID)
+			chains.Clear(conversationID)
 		}
 		return
 	}
@@ -117,7 +118,7 @@ func applyPreviousResponseIDChain(
 		// 这一条 assistant 消息；否则每轮都会把上一轮正文/工具调用再注入
 		// 服务端链，造成上下文和费用线性额外增长。
 		if claudeAssistantOutputFingerprint(suffix[0]) != state.OutputFingerprint {
-			session.DefaultResponseChainManager().Clear(conversationID)
+			chains.Clear(conversationID)
 			return
 		}
 		suffix = suffix[1:]
@@ -132,8 +133,9 @@ func applyPreviousResponseIDChain(
 	req.PreviousResponseID = state.ResponseID
 }
 
-func rememberResponsesChainFromBody(conversationID string, claudeReq *types.ClaudeRequest, upstream *config.UpstreamConfig, model string, body []byte, identity upstreamcontrol.Identity) {
-	if conversationID == "" || len(body) == 0 || claudeReq == nil {
+func rememberResponsesChainFromBody(conversationID string, claudeReq *types.ClaudeRequest, source conversion.ConversionSource, model string, body []byte, identity upstreamcontrol.Identity, chains ResponseChains) {
+	upstream := conversion.ConversionOptionsOf(source)
+	if chains == nil || conversationID == "" || len(body) == 0 || claudeReq == nil {
 		return
 	}
 	if upstream == nil || !upstream.EnablePreviousResponseID {
@@ -153,17 +155,18 @@ func rememberResponsesChainFromBody(conversationID string, claudeReq *types.Clau
 		return
 	}
 	rememberResponsesChain(conversationID, claudeReq, upstream, model, responseID,
-		responsesAssistantOutputFingerprint(response.Output), identity)
+		responsesAssistantOutputFingerprint(response.Output), identity, chains)
 }
 
 // rememberResponsesChain 将上游 response id 与当前 messages 指纹写入会话链。
-func rememberResponsesChain(conversationID string, claudeReq *types.ClaudeRequest, upstream *config.UpstreamConfig, model string, responseID, outputFingerprint string, identity upstreamcontrol.Identity) {
-	if conversationID == "" || responseID == "" || claudeReq == nil {
+func rememberResponsesChain(conversationID string, claudeReq *types.ClaudeRequest, source conversion.ConversionSource, model string, responseID, outputFingerprint string, identity upstreamcontrol.Identity, chains ResponseChains) {
+	upstream := conversion.ConversionOptionsOf(source)
+	if chains == nil || conversationID == "" || responseID == "" || claudeReq == nil {
 		return
 	}
 	if upstream == nil || !upstream.EnablePreviousResponseID || outputFingerprint == "" {
 		if outputFingerprint == "" {
-			session.DefaultResponseChainManager().Clear(conversationID)
+			chains.Clear(conversationID)
 		}
 		return
 	}
@@ -171,11 +174,11 @@ func rememberResponsesChain(conversationID string, claudeReq *types.ClaudeReques
 	// makes the next applyPreviousResponseIDChain attach a huge uncompacted server chain.
 	// Only remember short sessions suitable for true incremental previous_response_id.
 	if len(claudeReq.Messages) > 4 {
-		session.DefaultResponseChainManager().Clear(conversationID)
+		chains.Clear(conversationID)
 		return
 	}
 
-	session.DefaultResponseChainManager().Set(conversationID, session.ResponseChainState{
+	chains.Set(conversationID, upstreamcontrol.ResponseChainState{
 		UpstreamIdentity:   identity,
 		ResponseID:         responseID,
 		MessageCount:       len(claudeReq.Messages),
@@ -314,7 +317,8 @@ func normalizeResponsesAssistantContent(content interface{}) interface{} {
 	return normalized
 }
 
-func responseChainBaseURL(upstream *config.UpstreamConfig) string {
+func responseChainBaseURL(source conversion.ConversionSource) string {
+	upstream := conversion.ConversionOptionsOf(source)
 	if upstream == nil {
 		return ""
 	}

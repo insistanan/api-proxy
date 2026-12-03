@@ -4,17 +4,15 @@ package proxycore
 import (
 	"encoding/json"
 	"errors"
-	"insistanan/api-proxy/internal/infra/upstreamreq"
-	"log"
-	"net/http"
-
-	"github.com/gin-gonic/gin"
 	"insistanan/api-proxy/internal/dialogue/prompt/rectifier"
+	"insistanan/api-proxy/internal/infra/upstreamcontrol"
+	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"insistanan/api-proxy/internal/orchestration/scheduler"
-	"insistanan/api-proxy/internal/orchestration/upstreamcontrol"
 	"insistanan/api-proxy/internal/protocol/converters"
 	"insistanan/api-proxy/internal/protocol/types"
 	"insistanan/api-proxy/internal/safety/mediasanitizer"
+	"log"
+	"net/http"
 )
 
 // retryCompatibility 按固定顺序尝试协议自愈；中止时把错误交回主循环决定候选转移。
@@ -216,7 +214,10 @@ func applyCompatibilityRetryResult(
 	if retryResult.Err != nil {
 		if types.IsUnsupportedProtocol(retryResult.Err) {
 			finishRetryContentSafety(retryResult.Err)
-			body, _ := json.Marshal(gin.H{"error": gin.H{"message": retryResult.Err.Error(), "type": "unsupported_protocol"}})
+			body, marshalErr := json.Marshal(map[string]any{"error": map[string]any{"message": retryResult.Err.Error(), "type": "unsupported_protocol"}})
+			if marshalErr != nil {
+				body = nil
+			}
 			abort := newUpstreamAttemptResult(false, "", 0, &FailoverError{Status: http.StatusBadRequest, Body: body}, nil, retryResult.Err).withHealth(channelHealthNeutral)
 			return resp, respBodyBytes, retrySucceeded, &abort
 		}

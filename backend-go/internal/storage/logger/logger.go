@@ -7,8 +7,6 @@ import (
 	"os"
 	"strings"
 	"sync/atomic"
-
-	"github.com/gin-gonic/gin"
 )
 
 var defaultStore atomic.Pointer[Store]
@@ -31,7 +29,7 @@ func Default() *Store {
 	return defaultStore.Load()
 }
 
-// Setup 初始化 sqlite 日志库，并把标准库 log / Gin 输出接到该库。
+// Setup 初始化 sqlite 日志库，并把标准库 log 输出接到该库。
 func Setup(cfg *Config) (*Store, error) {
 	if cfg == nil {
 		cfg = DefaultConfig()
@@ -51,8 +49,6 @@ func Setup(cfg *Config) (*Store, error) {
 	}
 	log.SetOutput(writer)
 	log.SetFlags(log.Ldate | log.Ltime | log.Lmicroseconds)
-	gin.DefaultWriter = writer
-	gin.DefaultErrorWriter = writer
 	defaultStore.Store(store)
 
 	log.Printf("[Logger-Init] 日志系统已初始化: %s", dbPath)

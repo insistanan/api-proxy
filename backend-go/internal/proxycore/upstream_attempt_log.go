@@ -6,59 +6,49 @@ package proxycore
 
 import (
 	"fmt"
+	"insistanan/api-proxy/internal/infra/config"
+	"insistanan/api-proxy/internal/orchestration/scheduler"
 	"insistanan/api-proxy/internal/protocol/codec"
+	"insistanan/api-proxy/internal/protocol/types"
+	"insistanan/api-proxy/internal/storage/metrics"
 	"math"
 	"strings"
 	"sync/atomic"
 	"time"
-
-	"github.com/gin-gonic/gin"
-	"insistanan/api-proxy/internal/infra/config"
-	"insistanan/api-proxy/internal/orchestration/scheduler"
-	"insistanan/api-proxy/internal/protocol/types"
-	"insistanan/api-proxy/internal/storage/metrics"
 )
 
 var attemptLogCounter uint64
 
 var profileRequestCounter uint64
 
-const requestLogFirstTokenAtKey = "__request_log_first_token_at"
-
 // nextProfileRequestID 生成唯一请求 ID 用于性能画像追踪
 func nextProfileRequestID() uint64 {
 	return atomic.AddUint64(&profileRequestCounter, 1)
 }
 
-func ResetRequestLogFirstToken(c *gin.Context) {
+func ResetRequestLogFirstToken(c *ProxyContext) {
 	if c == nil {
 		return
 	}
-	c.Set(requestLogFirstTokenAtKey, time.Time{})
+	c.State.firstTokenAt = time.Time{}
 }
 
-func MarkRequestLogFirstToken(c *gin.Context) {
+func MarkRequestLogFirstToken(c *ProxyContext) {
 	if c == nil {
 		return
 	}
-	if value, ok := c.Get(requestLogFirstTokenAtKey); ok {
-		if markedAt, ok := value.(time.Time); ok && !markedAt.IsZero() {
-			return
-		}
+	if !c.State.firstTokenAt.IsZero() {
+		return
 	}
-	c.Set(requestLogFirstTokenAtKey, time.Now())
+	c.State.firstTokenAt = time.Now()
 }
 
-func requestLogFirstTokenMs(c *gin.Context, start time.Time) int64 {
+func requestLogFirstTokenMs(c *ProxyContext, start time.Time) int64 {
 	if c == nil {
 		return 0
 	}
-	value, ok := c.Get(requestLogFirstTokenAtKey)
-	if !ok {
-		return 0
-	}
-	markedAt, ok := value.(time.Time)
-	if !ok || markedAt.IsZero() || markedAt.Before(start) {
+	markedAt := c.State.firstTokenAt
+	if markedAt.IsZero() || markedAt.Before(start) {
 		return 0
 	}
 	return markedAt.Sub(start).Milliseconds()
@@ -80,7 +70,7 @@ func recordConversationAttempt(channelScheduler *scheduler.ChannelScheduler, kin
 }
 
 func recordAttemptLog(
-	c *gin.Context,
+	c *ProxyContext,
 	logCtx AttemptLogContext,
 	upstream *config.UpstreamConfig,
 	apiType, requestID, baseURL, apiKey, attemptID, status string,

@@ -4,8 +4,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
-
-	"github.com/gin-gonic/gin"
 )
 
 func TestAnonymousAuthenticationRemovesInboundCredentials(t *testing.T) {
@@ -22,8 +20,6 @@ func TestAnonymousAuthenticationRemovesInboundCredentials(t *testing.T) {
 }
 
 func TestPrepareUpstreamHeaders(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	tests := []struct {
 		name        string
 		headers     map[string]string
@@ -114,13 +110,8 @@ func TestPrepareUpstreamHeaders(t *testing.T) {
 				req.Header.Set(k, v)
 			}
 
-			// 创建Gin上下文
-			w := httptest.NewRecorder()
-			c, _ := gin.CreateTestContext(w)
-			c.Request = req
-
 			// 调用函数
-			result := PrepareUpstreamHeaders(c, tt.targetHost)
+			result := PrepareUpstreamHeadersFromHeader(req.Header, tt.targetHost)
 
 			// 验证Host头部
 			if result.Get("Host") != tt.wantHost {

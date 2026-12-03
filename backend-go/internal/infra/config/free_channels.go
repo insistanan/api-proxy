@@ -204,10 +204,7 @@ func materializeFreeChannels(candidate *Config) error {
 			status = ChannelStatusActive
 		}
 		// 空串是匿名凭据槽位，只参与并发、冷却和统计；不落盘、不发送认证头。
-		upstream := UpstreamConfig{ID: id, BuiltinProvider: "kilo", Name: "Kilo 免费池", PoolID: FreeChannelPoolID,
-			ServiceType: "openai", BaseURL: KiloChatURL, UseFullURL: true, APIKeys: []string{""},
-			MaxConcurrency: 1, MaxBranchConcurrency: kilo.MaxBranchConcurrency, Priority: 1, Status: status, ModelMapping: maps.Clone(mapping),
-			DisablePromptCacheKey: true, Description: "免注册、免 Key；通过 Chat 协议共享给四个入口"}
+		upstream := UpstreamConfig{UpstreamIdentity: UpstreamIdentity{ID: id, BuiltinProvider: "kilo", Name: "Kilo 免费池", PoolID: FreeChannelPoolID, ServiceType: "openai", BaseURL: KiloChatURL, UseFullURL: true, APIKeys: []string{""}, Description: "免注册、免 Key；通过 Chat 协议共享给四个入口"}, UpstreamScheduling: UpstreamScheduling{MaxConcurrency: 1, MaxBranchConcurrency: kilo.MaxBranchConcurrency, Priority: 1, Status: status}, UpstreamModelRouting: UpstreamModelRouting{ModelMapping: maps.Clone(mapping)}, UpstreamReasoning: UpstreamReasoning{DisablePromptCacheKey: true}}
 		if index < 0 {
 			*cs.upstreams = append(*cs.upstreams, upstream)
 		} else {

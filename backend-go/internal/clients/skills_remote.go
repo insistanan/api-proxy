@@ -18,10 +18,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gin-gonic/gin"
-
-	"insistanan/api-proxy/internal/api/common"
 	"insistanan/api-proxy/internal/clients/skills"
+	"insistanan/api-proxy/internal/infra/httpclient"
 )
 
 const (
@@ -68,11 +66,11 @@ type skillSearchAPIResponse struct {
 	Skills     []skillSearchResult `json:"skills"`
 }
 
-type remoteSkillRequest struct {
+type RemoteSkillRequest struct {
 	ID string `json:"id"`
 }
 
-type remoteSkillInstallRequest struct {
+type RemoteSkillInstallRequest struct {
 	Commit  string   `json:"commit"`
 	ID      string   `json:"id"`
 	Targets []string `json:"targets"`
@@ -146,143 +144,113 @@ type remoteSkillFile struct {
 }
 
 // SearchSkills 对接 skills.sh 的公开搜索接口。搜索由后端发起，避免浏览器端的 CORS 和网络错误分散处理。
-func (s *SkillsAPI) Search() gin.HandlerFunc {
-	return func(c *gin.Context) {
-		query := strings.TrimSpace(c.Query("q"))
-		if query == "" {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "搜索关键词不能为空"})
-			return
-		}
-		if len([]rune(query)) > 100 {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "搜索关键词不能超过 100 个字符"})
-			return
-		}
-
-		endpoint := skillsSearchEndpoint + "?q=" + url.QueryEscape(query)
-		var payload skillSearchAPIResponse
-		if err := fetchJSONWithRetry(c.Request.Context(), endpoint, maxSkillSearchResponse, &payload, skillsSearchTimeout, skillsSearchAttempts); err != nil {
-			c.JSON(http.StatusBadGateway, gin.H{"error": skillsSearchErrorMessage(err)})
-			return
-		}
-		for index := range payload.Skills {
-			result := &payload.Skills[index]
-			result.RepositoryURL, result.SkillsURL = remoteSkillLinks(result.ID, result.Source)
-		}
-		if payload.Skills == nil {
-			payload.Skills = []skillSearchResult{}
-		}
-		c.JSON(http.StatusOK, payload)
+func (s *SkillsAPI) Search(ctx context.Context, query string) (any, error) {
+	query = strings.TrimSpace(query)
+	if query == "" {
+		return nil, operationFailure("invalid", "搜索关键词不能为空", "")
 	}
+	if len([]rune(query)) > 100 {
+		return nil, operationFailure("invalid", "搜索关键词不能超过 100 个字符", "")
+	}
+
+	endpoint := skillsSearchEndpoint + "?q=" + url.QueryEscape(query)
+	var payload skillSearchAPIResponse
+	if err := fetchJSONWithRetry(ctx, endpoint, maxSkillSearchResponse, &payload, skillsSearchTimeout, skillsSearchAttempts); err != nil {
+		return nil, operationFailure("remote", skillsSearchErrorMessage(err), "")
+	}
+	for index := range payload.Skills {
+		result := &payload.Skills[index]
+		result.RepositoryURL, result.SkillsURL = remoteSkillLinks(result.ID, result.Source)
+	}
+	if payload.Skills == nil {
+		payload.Skills = []skillSearchResult{}
+	}
+	return payload, nil
 }
 
 // InspectRemoteSkill 只下载并校验远程 Skill 的元数据和文件清单，不写入本机目录。
-func (s *SkillsAPI) InspectRemote() gin.HandlerFunc {
-	return func(c *gin.Context) {
-		var req remoteSkillRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "远程 Skill 请求无效"})
-			return
-		}
-		pkg, err := s.loadRemoteSkill(c.Request.Context(), req.ID)
-		if err != nil {
-			c.JSON(http.StatusBadGateway, gin.H{"error": fmt.Sprintf("读取远程 Skill 失败: %v", err)})
-			return
-		}
-		c.JSON(http.StatusOK, remoteSkillPreview{
-			ID:              pkg.ID,
-			Name:            pkg.Name,
-			Description:     pkg.Description,
-			Source:          pkg.Source,
-			RepositoryURL:   pkg.RepositoryURL,
-			SkillURL:        pkg.SkillURL,
-			Commit:          pkg.Commit,
-			License:         pkg.License,
-			Files:           pkg.FileInfo,
-			ContainsScripts: pkg.ContainsScripts,
-		})
+func (s *SkillsAPI) InspectRemote(ctx context.Context, req RemoteSkillRequest) (any, error) {
+	pkg, err := s.loadRemoteSkill(ctx, req.ID)
+	if err != nil {
+		return nil, operationFailure("remote", fmt.Sprintf("读取远程 Skill 失败: %v", err), "")
 	}
+	return remoteSkillPreview{
+		ID:              pkg.ID,
+		Name:            pkg.Name,
+		Description:     pkg.Description,
+		Source:          pkg.Source,
+		RepositoryURL:   pkg.RepositoryURL,
+		SkillURL:        pkg.SkillURL,
+		Commit:          pkg.Commit,
+		License:         pkg.License,
+		Files:           pkg.FileInfo,
+		ContainsScripts: pkg.ContainsScripts,
+	}, nil
 }
 
 // InstallRemoteSkill 从 GitHub 暂存并校验远程 Skill，然后安装到用户可写的目标目录。
-func (s *SkillsAPI) InstallRemote() gin.HandlerFunc {
-	return func(c *gin.Context) {
-		var req remoteSkillInstallRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "远程 Skill 安装请求无效"})
-			return
-		}
-		group, err := skills.NormalizeGroupName(req.Group)
-		if err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-			return
-		}
-		owner, repository, requestedPath, err := parseRemoteSkillID(req.ID)
-		if err != nil || !commitSHAPattern.MatchString(req.Commit) {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "安装需要有效的 Skill ID 和预览提交号"})
-			return
-		}
-		pkg, cached := s.remoteCache.get(owner + "/" + repository + "/" + requestedPath)
-		if !cached || pkg.Commit != req.Commit {
-			c.JSON(http.StatusConflict, gin.H{"error": "预览已过期或版本已变化，请重新预览后安装"})
-			return
-		}
-
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		opts, err := s.locationOptions()
-		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-			return
-		}
-		locations, err := skills.BaseLocations(opts)
-		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-			return
-		}
-		locationByKey := make(map[string]skills.Location, len(locations))
-		for _, location := range locations {
-			locationByKey[location.Key] = location
-		}
-		targets := skills.EnsureProjectTarget(req.Targets)
-		targetLocations := make([]skills.Location, 0, len(targets))
-		for _, target := range targets {
-			location, exists := locationByKey[target]
-			if !exists {
-				c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("未知安装目标: %s", target)})
-				return
-			}
-			if location.ReadOnly {
-				c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("安装目标 %s 为只读目录，请选择用户 Skill 目录", location.Agent)})
-				return
-			}
-			targetLocations = append(targetLocations, location)
-		}
-		if err := skills.InstallRemote(opts, targetLocations, pkg.Name, pkg.Files, pkg.Modes, pkg.Origin); err != nil {
-			respondClientFileError(c, err)
-			return
-		}
-		if group != "" {
-			// 安装时指定分组：保留已有备注，只写分组字段；失败不影响安装结果，但错误要暴露给前端。
-			metadata, metaErr := skills.ReadGlobalMetadata(opts.ProjectDir, pkg.Name)
-			if metaErr != nil {
-				respondClientFileError(c, fmt.Errorf("安装完成，但读取 Skill 元数据失败: %w", metaErr))
-				return
-			}
-			metadata.Group = group
-			metadata.UpdatedAt = time.Now().Format(time.RFC3339)
-			if err := skills.WriteGlobalMetadata(opts.ProjectDir, pkg.Name, metadata); err != nil {
-				respondClientFileError(c, fmt.Errorf("安装完成，但保存 Skill 分组失败: %w", err))
-				return
-			}
-		}
-		c.JSON(http.StatusOK, gin.H{
-			"success":       true,
-			"name":          pkg.Name,
-			"source":        pkg.Source,
-			"repositoryUrl": pkg.RepositoryURL,
-			"commit":        pkg.Commit,
-		})
+func (s *SkillsAPI) InstallRemote(req RemoteSkillInstallRequest) (any, error) {
+	group, err := skills.NormalizeGroupName(req.Group)
+	if err != nil {
+		return nil, operationFailure("invalid", err.Error(), "")
 	}
+	owner, repository, requestedPath, err := parseRemoteSkillID(req.ID)
+	if err != nil || !commitSHAPattern.MatchString(req.Commit) {
+		return nil, operationFailure("invalid", "安装需要有效的 Skill ID 和预览提交号", "")
+	}
+	pkg, cached := s.remoteCache.get(owner + "/" + repository + "/" + requestedPath)
+	if !cached || pkg.Commit != req.Commit {
+		return nil, operationFailure("conflict", "预览已过期或版本已变化，请重新预览后安装", "")
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	opts, err := s.locationOptions()
+	if err != nil {
+		return nil, operationFailure("internal", err.Error(), "")
+	}
+	locations, err := skills.BaseLocations(opts)
+	if err != nil {
+		return nil, operationFailure("internal", err.Error(), "")
+	}
+	locationByKey := make(map[string]skills.Location, len(locations))
+	for _, location := range locations {
+		locationByKey[location.Key] = location
+	}
+	targets := skills.EnsureProjectTarget(req.Targets)
+	targetLocations := make([]skills.Location, 0, len(targets))
+	for _, target := range targets {
+		location, exists := locationByKey[target]
+		if !exists {
+			return nil, operationFailure("invalid", fmt.Sprintf("未知安装目标: %s", target), "")
+		}
+		if location.ReadOnly {
+			return nil, operationFailure("invalid", fmt.Sprintf("安装目标 %s 为只读目录，请选择用户 Skill 目录", location.Agent), "")
+		}
+		targetLocations = append(targetLocations, location)
+	}
+	if err := skills.InstallRemote(opts, targetLocations, pkg.Name, pkg.Files, pkg.Modes, pkg.Origin); err != nil {
+		return nil, clientFileError(err)
+	}
+	if group != "" {
+		// 安装时指定分组：保留已有备注，只写分组字段；失败不影响安装结果，但错误要暴露给前端。
+		metadata, metaErr := skills.ReadGlobalMetadata(opts.ProjectDir, pkg.Name)
+		if metaErr != nil {
+			return nil, clientFileError(fmt.Errorf("安装完成，但读取 Skill 元数据失败: %w", metaErr))
+		}
+		metadata.Group = group
+		metadata.UpdatedAt = time.Now().Format(time.RFC3339)
+		if err := skills.WriteGlobalMetadata(opts.ProjectDir, pkg.Name, metadata); err != nil {
+			return nil, clientFileError(fmt.Errorf("安装完成，但保存 Skill 分组失败: %w", err))
+		}
+	}
+	return map[string]any{
+		"success":       true,
+		"name":          pkg.Name,
+		"source":        pkg.Source,
+		"repositoryUrl": pkg.RepositoryURL,
+		"commit":        pkg.Commit,
+	}, nil
 }
 
 func remoteSkillLinks(id, source string) (string, string) {
@@ -544,7 +512,7 @@ func extractRemoteSkillArchive(reader io.Reader, wanted map[string]string) (map[
 			if header.Size > maxRemoteSkillFileBytes {
 				return nil, fmt.Errorf("远程 Skill 文件过大: %s", relative)
 			}
-			content, err = common.ReadLimitedBody(tarReader, maxRemoteSkillFileBytes)
+			content, err = httpclient.ReadLimitedBody(tarReader, maxRemoteSkillFileBytes)
 			if err != nil {
 				return nil, fmt.Errorf("读取归档文件 %s 失败: %w", relative, err)
 			}
@@ -795,7 +763,7 @@ func fetchJSONOnce(ctx context.Context, endpoint string, maxBytes int64, target 
 		return err
 	}
 	defer response.Body.Close()
-	body, err := common.ReadLimitedBody(response.Body, maxBytes)
+	body, err := httpclient.ReadLimitedBody(response.Body, maxBytes)
 	if err != nil {
 		return err
 	}

@@ -4,58 +4,32 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/http"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"insistanan/api-proxy/internal/clients/skills"
-	"insistanan/api-proxy/internal/orchestration/scheduler"
-	"insistanan/api-proxy/internal/safety/llmgate"
-	"insistanan/api-proxy/internal/safety/sensitive"
 )
 
 // SkillTranslator 通过用户指定的渠道翻译一份文档。
 type SkillTranslator func(ctx context.Context, protocol, channelID, model, instructions, original string) (translated, channelName string, err error)
 
-// NewSkillTranslator 将内部模型调用适配为技能翻译，输出截断时拒绝保存。
-func NewSkillTranslator(caller *llmgate.Caller) SkillTranslator {
-	translationCaller := *caller
-	translationCaller.TimeoutSecs = int((10 * time.Minute).Seconds())
-	return func(ctx context.Context, protocol, channelID, model, instructions, original string) (string, string, error) {
-		result, err := translationCaller.Call(ctx, channelID, llmgate.Prompt{
-			Model: model, System: instructions, MaxTokens: 8192, OverrideModel: true,
-			ChannelKind: scheduler.ChannelKind(protocol),
-			Messages:    []llmgate.PromptMessage{{Role: "user", Content: original}},
-			Metadata:    llmgate.CallMetadata{APIType: "skill_translation"},
-		})
-		if err != nil {
-			return "", "", err
-		}
-		if result.StopReason == "max_tokens" {
-			return "", "", errors.New("译文达到模型输出上限，未保存不完整的译文")
-		}
-		return result.Text, result.ChannelName, nil
-	}
-}
-
-type skillTranslationRequest struct {
+type SkillTranslationRequest struct {
 	ChannelID string   `json:"channelId"`
 	Protocol  string   `json:"protocol"`
 	Model     string   `json:"model"`
 	Names     []string `json:"names,omitempty"`
 }
 
-type skillTranslationFailure struct {
+type SkillTranslationFailure struct {
 	Name  string `json:"name"`
 	Error string `json:"error"`
 }
 
-type skillTranslationTask struct {
+type SkillTranslationTask struct {
 	ID        string                    `json:"id"`
 	Running   bool                      `json:"running"`
 	Current   string                    `json:"current"`
@@ -65,12 +39,12 @@ type skillTranslationTask struct {
 	Remaining int                       `json:"remaining"`
 	Succeeded int                       `json:"succeeded"`
 	Skipped   int                       `json:"skipped"`
-	Failures  []skillTranslationFailure `json:"failures"`
+	Failures  []SkillTranslationFailure `json:"failures"`
 }
 
 type skillTranslations struct {
 	mu     sync.Mutex
-	task   *skillTranslationTask
+	task   *SkillTranslationTask
 	cancel context.CancelFunc
 	done   chan struct{}
 	closed bool
@@ -92,26 +66,32 @@ func (s *SkillsAPI) CloseSkillTranslations() error {
 	return nil
 }
 
-func (s *SkillsAPI) SkillTranslationStatus(c *gin.Context) {
+var (
+	ErrSkillTranslationChanged = errors.New("翻译任务已变化，请刷新后重试")
+	ErrSkillTranslationClosed  = errors.New("服务正在关闭")
+	ErrSkillTranslationRunning = errors.New("已有项目技能翻译任务正在运行")
+	ErrSkillTranslationEmpty   = errors.New("项目中没有待翻译的有效技能")
+	ErrSelectedSkillsComplete  = errors.New("选中的技能均已有译文或不是有效项目技能")
+)
+
+func (s *SkillsAPI) SkillTranslationStatus() *SkillTranslationTask {
 	jobs := &s.translations
 	jobs.mu.Lock()
-	var snapshot *skillTranslationTask
-	if jobs.task != nil {
-		task := *jobs.task
-		task.Failures = slices.Clone(task.Failures)
-		snapshot = &task
+	defer jobs.mu.Unlock()
+	if jobs.task == nil {
+		return nil
 	}
-	jobs.mu.Unlock()
-	c.JSON(http.StatusOK, gin.H{"task": snapshot})
+	task := *jobs.task
+	task.Failures = slices.Clone(task.Failures)
+	return &task
 }
 
-func (s *SkillsAPI) CancelSkillTranslation(c *gin.Context) {
+func (s *SkillsAPI) CancelSkillTranslation(taskID string) (SkillTranslationTask, error) {
 	jobs := &s.translations
 	jobs.mu.Lock()
-	if jobs.task == nil || c.Param("taskId") != jobs.task.ID {
-		jobs.mu.Unlock()
-		c.JSON(http.StatusConflict, gin.H{"error": "翻译任务已变化，请刷新后重试"})
-		return
+	defer jobs.mu.Unlock()
+	if jobs.task == nil || taskID != jobs.task.ID {
+		return SkillTranslationTask{}, ErrSkillTranslationChanged
 	}
 	if jobs.cancel != nil {
 		jobs.task.Status = "cancelling"
@@ -119,67 +99,51 @@ func (s *SkillsAPI) CancelSkillTranslation(c *gin.Context) {
 	}
 	task := *jobs.task
 	task.Failures = slices.Clone(task.Failures)
-	jobs.mu.Unlock()
-	c.JSON(http.StatusAccepted, gin.H{"task": task})
+	return task, nil
 }
 
-func (s *SkillsAPI) StartSkillTranslation(translate SkillTranslator) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		var req skillTranslationRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "翻译请求无效"})
-			return
-		}
-		req.ChannelID = strings.TrimSpace(req.ChannelID)
-		req.Model = strings.TrimSpace(req.Model)
-		if req.ChannelID == "" || req.Model == "" {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "请选择翻译渠道和模型"})
-			return
-		}
-
-		if !slices.Contains([]string{"messages", "responses", "gemini", "chat"}, req.Protocol) {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "翻译协议无效"})
-			return
-		}
-		for _, name := range req.Names {
-			if !skills.ValidName(name) {
-				c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("Skill 名称无效: %s", name)})
-				return
-			}
-		}
-		jobs := &s.translations
-		jobs.mu.Lock()
-		defer jobs.mu.Unlock()
-		if jobs.closed {
-			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "服务正在关闭"})
-			return
-		}
-		if jobs.task != nil && jobs.task.Running {
-			c.JSON(http.StatusConflict, gin.H{"error": "已有项目技能翻译任务正在运行"})
-			return
-		}
-		root, targets, skipped, err := s.projectTranslationTargets(req.Names)
-		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-			return
-		}
-		if len(targets) == 0 {
-			if len(req.Names) > 0 {
-				c.JSON(http.StatusConflict, gin.H{"error": "选中的技能均已有译文或不是有效项目技能"})
-				return
-			}
-			c.JSON(http.StatusConflict, gin.H{"error": "项目中没有待翻译的有效技能"})
-			return
-		}
-
-		ctx, cancel := context.WithTimeout(context.Background(), time.Hour)
-		task := skillTranslationTask{ID: uuid.NewString(), Status: "running", Running: true, Total: len(targets), Remaining: len(targets), Skipped: skipped, Failures: []skillTranslationFailure{}}
-		jobs.task = &task
-		jobs.cancel = cancel
-		jobs.done = make(chan struct{})
-		go s.runSkillTranslation(ctx, root, targets, req, translate)
-		c.JSON(http.StatusAccepted, gin.H{"task": task})
+// StartSkillTranslation 只接收翻译与错误脱敏能力，不依赖核心代理的具体实现。
+func (s *SkillsAPI) StartSkillTranslation(req SkillTranslationRequest, translate SkillTranslator, redactError func(string) string) (SkillTranslationTask, error) {
+	req.ChannelID = strings.TrimSpace(req.ChannelID)
+	req.Model = strings.TrimSpace(req.Model)
+	if req.ChannelID == "" || req.Model == "" {
+		return SkillTranslationTask{}, invalidClientInput(errors.New("请选择翻译渠道和模型"))
 	}
+	if !slices.Contains([]string{"messages", "responses", "gemini", "chat"}, req.Protocol) {
+		return SkillTranslationTask{}, invalidClientInput(errors.New("翻译协议无效"))
+	}
+	for _, name := range req.Names {
+		if !skills.ValidName(name) {
+			return SkillTranslationTask{}, invalidClientInput(fmt.Errorf("Skill 名称无效: %s", name))
+		}
+	}
+	if translate == nil || redactError == nil {
+		return SkillTranslationTask{}, errors.New("技能翻译缺少翻译或错误脱敏能力")
+	}
+	jobs := &s.translations
+	jobs.mu.Lock()
+	defer jobs.mu.Unlock()
+	if jobs.closed {
+		return SkillTranslationTask{}, ErrSkillTranslationClosed
+	}
+	if jobs.task != nil && jobs.task.Running {
+		return SkillTranslationTask{}, ErrSkillTranslationRunning
+	}
+	root, targets, skipped, err := s.projectTranslationTargets(req.Names)
+	if err != nil {
+		return SkillTranslationTask{}, err
+	}
+	if len(targets) == 0 {
+		if len(req.Names) > 0 {
+			return SkillTranslationTask{}, ErrSelectedSkillsComplete
+		}
+		return SkillTranslationTask{}, ErrSkillTranslationEmpty
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Hour)
+	task := SkillTranslationTask{ID: uuid.NewString(), Status: "running", Running: true, Total: len(targets), Remaining: len(targets), Skipped: skipped, Failures: []SkillTranslationFailure{}}
+	jobs.task, jobs.cancel, jobs.done = &task, cancel, make(chan struct{})
+	go s.runSkillTranslation(ctx, root, targets, req, translate, redactError)
+	return task, nil
 }
 
 // projectTranslationTargets 枚举项目目录中待翻译的技能；names 非空时只保留指定技能。
@@ -222,7 +186,7 @@ func (s *SkillsAPI) projectTranslationTargets(names []string) (string, []skills.
 	return root, targets, skipped, nil
 }
 
-func (s *SkillsAPI) runSkillTranslation(ctx context.Context, root string, targets []skills.Item, req skillTranslationRequest, translate SkillTranslator) {
+func (s *SkillsAPI) runSkillTranslation(ctx context.Context, root string, targets []skills.Item, req SkillTranslationRequest, translate SkillTranslator, redactError func(string) string) {
 	jobs := &s.translations
 	defer func() {
 		jobs.mu.Lock()
@@ -258,7 +222,7 @@ func (s *SkillsAPI) runSkillTranslation(ctx context.Context, root string, target
 		jobs.task.Remaining--
 		switch {
 		case err != nil:
-			jobs.task.Failures = append(jobs.task.Failures, skillTranslationFailure{Name: item.Name, Error: sensitive.RedactAuditText(err.Error())})
+			jobs.task.Failures = append(jobs.task.Failures, SkillTranslationFailure{Name: item.Name, Error: redactError(err.Error())})
 		case skipped:
 			jobs.task.Skipped++
 		default:
@@ -267,7 +231,7 @@ func (s *SkillsAPI) runSkillTranslation(ctx context.Context, root string, target
 		jobs.mu.Unlock()
 	}
 }
-func (s *SkillsAPI) translateProjectSkill(ctx context.Context, root string, item skills.Item, req skillTranslationRequest, translate SkillTranslator) (bool, error) {
+func (s *SkillsAPI) translateProjectSkill(ctx context.Context, root string, item skills.Item, req SkillTranslationRequest, translate SkillTranslator) (bool, error) {
 	read := func() ([]byte, bool, error) {
 		opts, err := s.locationOptions()
 		if err != nil {

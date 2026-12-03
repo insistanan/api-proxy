@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
-	"insistanan/api-proxy/internal/orchestration/upstreamcontrol"
+	"insistanan/api-proxy/internal/infra/upstreamcontrol"
 )
 
 func TestHeaderTimeout_CancelsBlockedSendAndReleasesAdmission(t *testing.T) {

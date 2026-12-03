@@ -3,6 +3,7 @@ package config
 import (
 	"encoding/json"
 	"fmt"
+	"insistanan/api-proxy/internal/infra/conversion"
 	"insistanan/api-proxy/internal/protocol/codec"
 	"log"
 	"maps"
@@ -11,25 +12,25 @@ import (
 	"sync"
 	"time"
 
-	"insistanan/api-proxy/internal/orchestration/upstreamcontrol"
+	"insistanan/api-proxy/internal/infra/upstreamcontrol"
 
 	"github.com/fsnotify/fsnotify"
 )
 
 // ============== 核心类型定义 ==============
 
-// UpstreamConfig 上游配置
+// UpstreamConfig 上游配置。字段按域拆分在 config_upstream_domains.go，
+// 以匿名内嵌方式保持平铺字段访问与对外 JSON 键完全不变。
 type UpstreamConfig struct {
-	CacheKeepalive       CacheKeepaliveConfig `json:"cacheKeepalive,omitempty"`
-	CacheKeepalivePaused bool                 `json:"cacheKeepalivePaused,omitempty"`
-	BuiltinProvider      string               `json:"builtinProvider,omitempty"`
-	MaxBranchConcurrency int                  `json:"maxBranchConcurrency"` // 渠道同时处理的独立分支上限，默认 3
-	// MaxConcurrency 保存用户设置的并发上限。生效上限和实际上游协议
-	// 在发布配置时计算，不写入配置文件。
-	MaxConcurrency       int                         `json:"maxConcurrency"`               // URL、协议、Key 相同的配置共享最小上限
-	EffectiveConcurrency []EffectiveConcurrencyLimit `json:"-"`                            // 仅管理接口输出
-	// ClientIdentityMode 渠道显式身份；inherit 表示读取所属入口协议的全局身份。
-	ClientIdentityMode string `json:"clientIdentityMode,omitempty"`
+	UpstreamKeepalive
+	UpstreamIdentity
+	UpstreamScheduling
+	UpstreamModelRouting
+	UpstreamImages
+	UpstreamEmbeddings
+	UpstreamVision
+	UpstreamReasoning
+
 	// upstreamProtocol 是发布快照时计算的实际上游协议；Images 的 openai 与 Chat 区分。
 	upstreamProtocol string
 	// retiredOptions 是普通保存时保留、但不参与调度或导出的旧字段。
@@ -42,77 +43,12 @@ type UpstreamConfig struct {
 	clientIdentitySupported bool
 	// noClientIdentity 为旧测试保留的协议 gate；生产快照使用 clientIdentitySupported。
 	noClientIdentity bool
-
-	ID                 string              `json:"id,omitempty"`     // 稳定渠道标识，避免数组位置变化影响关联状态
-	PoolID             string              `json:"poolId,omitempty"` // 所属渠道分组；空值迁移到兜底分组
-	BaseURL            string              `json:"baseUrl"`
-	BaseURLs           []string            `json:"baseUrls,omitempty"`   // 多 BaseURL 支持（failover 模式）
-	UseFullURL         bool                `json:"useFullUrl,omitempty"` // 使用完整请求地址，不自动追加版本号和接口路径
-	APIKeys            []string            `json:"apiKeys"`
-	HistoricalAPIKeys  []string            `json:"historicalApiKeys,omitempty"` // 历史 API Key（用于统计聚合，换 Key 后保留旧 Key 的统计数据）
-	ServiceType        string              `json:"serviceType"`                 // gemini、openai、claude、responses，按入口校验可用类型
-	Name               string              `json:"name,omitempty"`
-	Description        string              `json:"description,omitempty"`
-	Website            string              `json:"website,omitempty"`
-	InsecureSkipVerify bool                `json:"insecureSkipVerify,omitempty"`
-	ProxyMode          string              `json:"proxyMode,omitempty"` // inherit（继承全局）、direct（直连）、custom（独立代理）
-	ProxyURL           string              `json:"proxyUrl,omitempty"`
-	ModelMapping       map[string][]string `json:"modelMapping,omitempty"` // 模型重定向：源模型 -> 目标模型列表（支持多个备选）
-	// ModelMappingChannels 是 ModelMapping 的并列覆盖：源模型 -> 目标模型 -> 目标渠道稳定 ID。
-	// 命中的目标若在此登记了渠道，则改由该渠道（同协议、单跳）执行；未登记则沿用本渠道。
-	// 与 ModelMapping 分开存放，避免改动一对多映射的形状。
-	ModelMappingChannels map[string]map[string]string `json:"modelMappingChannels,omitempty"`
-	// ModelMappingOrder 是 ModelMapping 源键的匹配顺序，越靠前优先级越高；
-	// 由渠道编辑页拖拽排序维护。为空表示遗留配置，按旧语义匹配（* 优先，
-	// 其次精确，再按源名长度模糊匹配）。
-	ModelMappingOrder []string `json:"modelMappingOrder,omitempty"`
-	DefaultModel      string   `json:"defaultModel,omitempty"`
-	ResponsesModel    string   `json:"responsesModel,omitempty"` // Images 转 Responses 时的主模型；图片模型仍由 modelMapping 决定
-	// ImagesExtraParams 是 Images 渠道的自定义上游参数。值按文本保存，发送前再解析类型。
-	// 只注入原生 Images 的 JSON 或 multipart；Responses 渠道只保存，不注入。
-	ImagesExtraParams map[string]string `json:"imagesExtraParams,omitempty"`
-	// ImagesForceNonStream 强制上游使用 stream: false。
-	// 客户端要 JSON 时原样返回完整结果；要 SSE 时把完整结果包成一条 completed 事件。
-	ImagesForceNonStream bool `json:"imagesForceNonStream,omitempty"`
-	// ImagesOutputFormat 为空时跟随请求；显式选择时在两种图片协议中统一覆盖。
-	ImagesOutputFormat string `json:"imagesOutputFormat,omitempty"`
-	// GIF 帧参数为零时不覆盖，沿用请求或上游默认值。
-	ImagesFrameCount      int `json:"imagesFrameCount,omitempty"`
-	ImagesFrameDurationMS int `json:"imagesFrameDurationMs,omitempty"`
-	// EmbeddingsDimensions 是 Embeddings 渠道固定的输出维度。大于零时覆盖请求体中的 dimensions，
-	// 用于上游模型只接受固定维度的情况；零表示不覆盖，请求体原样透传。
-	EmbeddingsDimensions int `json:"embeddingsDimensions,omitempty"`
-	// 多渠道调度相关字段
-	Priority                int        `json:"priority"`                          // 渠道优先级（数字越小优先级越高，默认按索引）
-	Status                  string     `json:"status"`                            // active、suspended、disabled、deprecated、deleted
-	PromotionUntil          *time.Time `json:"promotionUntil,omitempty"`          // 促销截止时间；分组内健康渠道临时优先，仍受对话路由与熔断约束
-	PromotionCount          int        `json:"promotionCount,omitempty"`          // 促销期剩余请求次数，每次成功请求递减，到0自动清除
-	LowQuality              bool       `json:"lowQuality,omitempty"`              // 低质量渠道标记：启用后强制本地估算 token，偏差>5%时使用本地值
-	VisionCapable           bool       `json:"visionCapable"`                     // 渠道是否原生支持图片理解，可直接接收图片，也可被图片理解层调用
-	ExcludeFromConversation bool       `json:"excludeFromConversation,omitempty"` // 不参与常规对话调度
-	VisionLayerEnabled      bool       `json:"visionLayerEnabled,omitempty"`      // 是否为不支持图片的当前渠道指定优先图片理解渠道
-	VisionLayerChannelID    string     `json:"visionLayerChannelId,omitempty"`    // 优先调用的稳定渠道标识；未启用时自动使用公共图片理解池
-	VisionLayerModel        string     `json:"visionLayerModel,omitempty"`        // 可选：覆盖透传给图片理解渠道的模型名
-	Temporary               bool       `json:"temporary,omitempty"`               // 临时渠道：到期后自动移入弃用池
-	TemporaryUntil          *time.Time `json:"temporaryUntil,omitempty"`          // 临时渠道到期时间
-	DeprecatedAt            *time.Time `json:"deprecatedAt,omitempty"`            // 移入弃用池时间
-	// Gemini 特定配置
-	InjectDummyThoughtSignature bool   `json:"injectDummyThoughtSignature,omitempty"` // 给空 thought_signature 注入 dummy 值（兼容 x666.me 等要求必须有该字段的 API）
-	StripThoughtSignature       bool   `json:"stripThoughtSignature,omitempty"`       // 移除 thought_signature 字段（兼容旧版 Gemini API）
-	IncludeHistoryThinking      bool   `json:"includeHistoryThinking,omitempty"`      // 是否将历史 reasoning/thinking 回灌上游
-	DisablePromptCacheInjection bool   `json:"disablePromptCacheInjection,omitempty"` // 是否禁用 Claude Prompt Cache 自动断点注入
-	DisablePromptCacheKey       bool   `json:"disablePromptCacheKey,omitempty"`       // 是否禁用兼容上游的 prompt_cache_key
-	RequireReasoningContent     bool   `json:"requireReasoningContent,omitempty"`     // 严格渠道要求 assistant 历史携带可恢复的原始推理
-	ReasoningOutputMode         string `json:"reasoningOutputMode,omitempty"`         // Messages→Chat：空值/preserve 保留思考，hide 显式隐藏
-	ReasoningEffort             string `json:"reasoningEffort,omitempty"`             // inherit 跟随请求；auto 移除控制；none/low/high/xhigh/max 强制覆盖上游思考参数
-	ParseEmbeddedReasoning      bool   `json:"parseEmbeddedReasoning,omitempty"`      // Messages→Chat：显式解析正文中的 <think>/<thinking> 标签
-	EnablePreviousResponseID    bool   `json:"enablePreviousResponseID,omitempty"`    // Messages->Responses 是否启用 previous_response_id 链
 }
 
 // UnmarshalJSON 只接受当前格式；旧映射由配置文件的版本迁移处理。
 func (u *UpstreamConfig) UnmarshalJSON(data []byte) error {
 	type upstreamConfigAlias UpstreamConfig
-	alias := upstreamConfigAlias{MaxConcurrency: upstreamcontrol.DefaultConcurrency, MaxBranchConcurrency: DefaultBranchConcurrency}
+	alias := upstreamConfigAlias{UpstreamScheduling: UpstreamScheduling{MaxConcurrency: upstreamcontrol.DefaultConcurrency, MaxBranchConcurrency: DefaultBranchConcurrency}}
 	fields := struct {
 		*upstreamConfigAlias
 		Retired json.RawMessage `json:"compaction"`
@@ -135,84 +71,25 @@ func (u *UpstreamConfig) UnmarshalJSON(data []byte) error {
 
 // ValidateReasoningOptions 拒绝未知思考输出模式；空值明确等价于 preserve。
 func ValidateReasoningOptions(upstream *UpstreamConfig) error {
-	if upstream == nil {
-		return nil
+	if err := conversion.ValidateConversionReasoning(upstream); err != nil {
+		return &ConfigError{Message: err.Error()}
 	}
-	switch upstream.ReasoningOutputMode {
-	case "", "preserve", "hide":
-	default:
-		return &ConfigError{Message: "reasoningOutputMode 必须是 preserve 或 hide"}
-	}
-	switch upstream.ReasoningEffort {
-	case "", "inherit", "auto", "none", "low", "high", "xhigh", "max":
-		return nil
-	default:
-		return &ConfigError{Message: "reasoningEffort 必须是 inherit、auto、none、low、high、xhigh 或 max"}
-	}
+	return nil
 }
 
-// UpstreamUpdate 用于部分更新 UpstreamConfig
+// UpstreamUpdate 用于部分更新 UpstreamConfig。域子结构在 config_upstream_domains.go，
+// nil 指针表示本次更新未传、不覆盖。
 type UpstreamUpdate struct {
-	ExpectedChannelID    *string               `json:"expectedChannelId,omitempty"`
-	MaxBranchConcurrency *int                  `json:"maxBranchConcurrency,omitempty"`
-	CacheKeepalive       *CacheKeepaliveConfig `json:"cacheKeepalive"`
-	CacheKeepalivePaused *bool                 `json:"cacheKeepalivePaused"`
-	MaxConcurrency       *int                  `json:"maxConcurrency"`
-	ClientIdentityMode   *string               `json:"clientIdentityMode"` // inherit、api、claude-code、codex、antigravity、opencode；compatibility 为遗留值
-	Name                 *string               `json:"name"`
-	PoolID               *string               `json:"poolId"`
-	ServiceType          *string               `json:"serviceType"`
-	BaseURL              *string               `json:"baseUrl"`
-	BaseURLs             []string              `json:"baseUrls"`
-	UseFullURL           *bool                 `json:"useFullUrl"`
-	APIKeys              []string              `json:"apiKeys"`
-	Description          *string               `json:"description"`
-	Website              *string               `json:"website"`
-	InsecureSkipVerify   *bool                 `json:"insecureSkipVerify"`
-	ProxyMode            *string               `json:"proxyMode"`
-	ProxyURL             *string               `json:"proxyUrl"`
-	ModelMapping         map[string][]string   `json:"modelMapping"` // 支持一对多映射
-	// ModelMappingChannels 与 ModelMapping 同步更新：传入即整体替换，并按新的 ModelMapping 修剪失效条目。
-	ModelMappingChannels map[string]map[string]string `json:"modelMappingChannels"`
-	// ModelMappingOrder 与 ModelMapping 同步更新：源键匹配顺序，越靠前优先级越高。
-	ModelMappingOrder []string `json:"modelMappingOrder"`
-	DefaultModel      *string  `json:"defaultModel"`
-	ResponsesModel    *string  `json:"responsesModel"`
-	// ImagesExtraParams 为 nil 表示本次更新未传、不覆盖；空 map 表示清空。
-	ImagesExtraParams map[string]string `json:"imagesExtraParams"`
-	// ImagesForceNonStream 为 nil 表示本次更新未传、不覆盖。
-	ImagesForceNonStream *bool `json:"imagesForceNonStream"`
-	// 输出设置未传时保留；空字符串和零分别用于清除格式与 GIF 帧覆盖。
-	ImagesOutputFormat    *string `json:"imagesOutputFormat"`
-	ImagesFrameCount      *int    `json:"imagesFrameCount"`
-	ImagesFrameDurationMS *int    `json:"imagesFrameDurationMs"`
-	// EmbeddingsDimensions 为 nil 表示本次更新未传、不覆盖；零表示清除覆盖。
-	EmbeddingsDimensions *int `json:"embeddingsDimensions"`
-	// 多渠道调度相关字段
-	Priority                *int       `json:"priority"`
-	Status                  *string    `json:"status"`
-	PromotionUntil          *time.Time `json:"promotionUntil"`
-	PromotionCount          *int       `json:"promotionCount"`
-	LowQuality              *bool      `json:"lowQuality"`
-	VisionCapable           *bool      `json:"visionCapable"`
-	ExcludeFromConversation *bool      `json:"excludeFromConversation"`
-	VisionLayerEnabled      *bool      `json:"visionLayerEnabled"`
-	VisionLayerChannelID    *string    `json:"visionLayerChannelId"`
-	VisionLayerModel        *string    `json:"visionLayerModel"`
-	Temporary               *bool      `json:"temporary"`
-	TemporaryUntil          *time.Time `json:"temporaryUntil"`
-	DeprecatedAt            *time.Time `json:"deprecatedAt"`
-	// Gemini 特定配置
-	InjectDummyThoughtSignature *bool   `json:"injectDummyThoughtSignature"`
-	StripThoughtSignature       *bool   `json:"stripThoughtSignature"`
-	IncludeHistoryThinking      *bool   `json:"includeHistoryThinking"`
-	DisablePromptCacheInjection *bool   `json:"disablePromptCacheInjection"`
-	DisablePromptCacheKey       *bool   `json:"disablePromptCacheKey"`
-	RequireReasoningContent     *bool   `json:"requireReasoningContent"`
-	ReasoningOutputMode         *string `json:"reasoningOutputMode"`
-	ReasoningEffort             *string `json:"reasoningEffort"`
-	ParseEmbeddedReasoning      *bool   `json:"parseEmbeddedReasoning"`
-	EnablePreviousResponseID    *bool   `json:"enablePreviousResponseID"`
+	ExpectedChannelID *string `json:"expectedChannelId,omitempty"`
+
+	UpstreamUpdateKeepalive
+	UpstreamUpdateIdentity
+	UpstreamUpdateScheduling
+	UpstreamUpdateModelRouting
+	UpstreamUpdateImages
+	UpstreamUpdateEmbeddings
+	UpstreamUpdateVision
+	UpstreamUpdateReasoning
 }
 
 func (u *UpstreamUpdate) UnmarshalJSON(data []byte) error {

@@ -98,10 +98,7 @@ func TestSamplingPinsTargetAndKeepsDisguise(t *testing.T) {
 				require.NoError(t, err)
 			}))
 			defer server.Close()
-			service, id := newFixtureService(t, config.UpstreamConfig{
-				ServiceType: protocol, BaseURLs: []string{"http://127.0.0.1:1", server.URL},
-				APIKeys: []string{"unused-key", "selected-key"}, ProxyMode: "direct",
-			})
+			service, id := newFixtureService(t, config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{ServiceType: protocol, BaseURLs: []string{"http://127.0.0.1:1", server.URL}, APIKeys: []string{"unused-key", "selected-key"}, ProxyMode: "direct"}})
 			target, err := service.Prepare(id, Request{Model: "requested", URLIndex: 1, KeyIndex: 1})
 			require.NoError(t, err)
 			var events []Event
@@ -132,9 +129,7 @@ func TestSamplingDoesNotFollowRedirectOrSwitchKeys(t *testing.T) {
 		http.Redirect(w, r, destination.URL, http.StatusTemporaryRedirect)
 	}))
 	defer source.Close()
-	service, id := newFixtureService(t, config.UpstreamConfig{
-		ServiceType: "openai", BaseURLs: []string{source.URL, destination.URL}, APIKeys: []string{"selected-key", "other-key"},
-	})
+	service, id := newFixtureService(t, config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{ServiceType: "openai", BaseURLs: []string{source.URL, destination.URL}, APIKeys: []string{"selected-key", "other-key"}}})
 	target, err := service.Prepare(id, Request{Model: "requested"})
 	require.NoError(t, err)
 	var settled []Sample
@@ -155,7 +150,7 @@ func TestSamplingDoesNotFollowRedirectOrSwitchKeys(t *testing.T) {
 func TestSamplingUsesSelectedEffortWithoutChangingChallenge(t *testing.T) {
 	for _, protocol := range []string{"responses", "claude", "openai", "gemini"} {
 		t.Run(protocol, func(t *testing.T) {
-			service, id := newFixtureService(t, config.UpstreamConfig{ServiceType: protocol, BaseURL: "https://example.invalid", APIKeys: []string{"key"}})
+			service, id := newFixtureService(t, config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{ServiceType: protocol, BaseURL: "https://example.invalid", APIKeys: []string{"key"}}})
 			target, err := service.Prepare(id, Request{Model: "requested", Effort: "low"})
 			require.NoError(t, err)
 			req, err := buildRequest(context.Background(), target, "原始挑战")
@@ -172,7 +167,7 @@ func TestSamplingUsesSelectedEffortWithoutChangingChallenge(t *testing.T) {
 }
 
 func TestCancelledDetectionDoesNotSampleOrScore(t *testing.T) {
-	service, id := newFixtureService(t, config.UpstreamConfig{ServiceType: "openai", BaseURL: "http://127.0.0.1:1", APIKeys: []string{"key"}})
+	service, id := newFixtureService(t, config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{ServiceType: "openai", BaseURL: "http://127.0.0.1:1", APIKeys: []string{"key"}}})
 	target, err := service.Prepare(id, Request{Model: "requested"})
 	require.NoError(t, err)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -200,7 +195,7 @@ func TestRetryOnlyRequestsFailedSampleAndScoresWithSavedReplies(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	service, id := newFixtureService(t, config.UpstreamConfig{ServiceType: "openai", BaseURL: server.URL, APIKeys: []string{"key"}, ProxyMode: "direct"})
+	service, id := newFixtureService(t, config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{ServiceType: "openai", BaseURL: server.URL, APIKeys: []string{"key"}, ProxyMode: "direct"}})
 	target, err := service.Prepare(id, Request{Model: "requested", Effort: "low"})
 	require.NoError(t, err)
 	previous := Task{Target: target, DataBuilt: "fixture-version", Samples: []Sample{
@@ -229,7 +224,7 @@ func TestRetryRejectsChangedReferenceBeforeSendingRequest(t *testing.T) {
 		{"数据摘要变化", "fixture-version", "old-data-digest", "数据摘要已变化"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			service, id := newFixtureService(t, config.UpstreamConfig{ServiceType: "openai", BaseURL: "https://example.invalid", APIKeys: []string{"key"}})
+			service, id := newFixtureService(t, config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{ServiceType: "openai", BaseURL: "https://example.invalid", APIKeys: []string{"key"}}})
 			target, err := service.Prepare(id, Request{Model: "requested"})
 			require.NoError(t, err)
 			previous := Task{Target: target, DataBuilt: test.builtAt, DataSHA256: test.digest,
@@ -265,7 +260,7 @@ func TestRetrySamples_ContinuesAfterFailureAndKeepsSuccessfulReply(t *testing.T)
 		}
 	}))
 	defer server.Close()
-	service, id := newFixtureService(t, config.UpstreamConfig{ServiceType: "openai", BaseURL: server.URL, APIKeys: []string{"key"}, ProxyMode: "direct"})
+	service, id := newFixtureService(t, config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{ServiceType: "openai", BaseURL: server.URL, APIKeys: []string{"key"}, ProxyMode: "direct"}})
 	target, err := service.Prepare(id, Request{Model: "requested"})
 	require.NoError(t, err)
 	previous := Task{Target: target, DataBuilt: "fixture-version", Samples: []Sample{
@@ -290,7 +285,7 @@ func TestRetrySamples_ContinuesAfterFailureAndKeepsSuccessfulReply(t *testing.T)
 }
 
 func TestRestoreRetryTargetRequiresUnchangedURLAndCredentials(t *testing.T) {
-	service, id := newFixtureService(t, config.UpstreamConfig{ServiceType: "openai", BaseURL: "https://example.invalid", APIKeys: []string{"key"}})
+	service, id := newFixtureService(t, config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{ServiceType: "openai", BaseURL: "https://example.invalid", APIKeys: []string{"key"}}})
 	target, err := service.Prepare(id, Request{Model: "requested"})
 	require.NoError(t, err)
 	data, err := json.Marshal(target)

@@ -2,14 +2,13 @@ package visionlayer
 
 import (
 	"fmt"
-
-	"github.com/gin-gonic/gin"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/orchestration/scheduler"
+	"net/http"
 )
 
 func describeImages(
-	c *gin.Context,
+	c *http.Request,
 	envCfg *config.EnvConfig,
 	cfgManager *config.ConfigManager,
 	channelScheduler *scheduler.ChannelScheduler,
@@ -22,7 +21,7 @@ func describeImages(
 	images []visionImage,
 ) (map[string]string, error) {
 	var lastErr error
-	requestContext := c.Request.Context()
+	requestContext := c.Context()
 	failoverEnabled := cfgManager.GetFuzzyModeEnabledForProtocol(string(kind))
 	if err := requestContext.Err(); err != nil {
 		return nil, err

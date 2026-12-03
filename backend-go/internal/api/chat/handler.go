@@ -39,7 +39,7 @@ func Handler(
 	contentSafetyPipelines ...*pipeline.Pipeline,
 ) gin.HandlerFunc {
 	contentSafetyPipeline := pipeline.ResolveContentSafetyPipeline(cfgManager, contentSafetyPipelines...)
-	spec := proxycore.ProtocolSpec{
+	spec := common.ProtocolSpec{
 		Kind:         scheduler.ChannelKindChat,
 		LogName:      "Chat",
 		HookPipeline: contentSafetyPipeline,
@@ -77,7 +77,7 @@ func Handler(
 		},
 	}
 	return func(c *gin.Context) {
-		proxycore.RunProxyRequest(c, envCfg, cfgManager, channelScheduler, spec)
+		common.RunProxyRequest(c, envCfg, cfgManager, channelScheduler, spec)
 	}
 }
 
@@ -93,7 +93,7 @@ func buildChatUpstreamRequest(c *gin.Context, upstream *config.UpstreamConfig, a
 		return nil, fmt.Errorf("创建 Chat 请求失败: %w", err)
 	}
 
-	req.Header = upstreamreq.PrepareUpstreamHeaders(c, req.URL.Host)
+	req.Header = upstreamreq.PrepareUpstreamHeadersFromHeader(c.Request.Header, req.URL.Host)
 	upstreamreq.SetAuthenticationHeader(req.Header, apiKey)
 
 	return req, nil
@@ -204,7 +204,7 @@ func buildChatCompletionsURL(baseURL string, useFullURL ...bool) string {
 }
 
 func handleSuccess(c *gin.Context, resp *http.Response, envCfg *config.EnvConfig, startTime time.Time, isStream bool, originalBody []byte) (*types.Usage, error) {
-	envCfg = proxycore.RequestLogEnv(c, envCfg)
+	envCfg = common.RequestLogEnv(c, envCfg)
 	defer resp.Body.Close()
 
 	if isStream {
@@ -234,12 +234,12 @@ func handleSuccess(c *gin.Context, resp *http.Response, envCfg *config.EnvConfig
 	if usage == nil {
 		usage = &types.Usage{InputTokens: tokenusage.EstimateTokens(string(originalBody)), Estimated: true}
 	}
-	bodyBytes, err = pipeline.RunAttachedPostResponseHooks(c.Request.Context(), c, bodyBytes, resp)
+	bodyBytes, err = pipeline.RunAttachedPostResponseHooks(c.Request.Context(), common.SafetyContext(c), bodyBytes, resp)
 	if err != nil {
 		return nil, err
 	}
 
 	upstreamreq.ForwardResponseHeaders(resp.Header, c.Writer)
-	proxycore.MarkRequestLogFirstToken(c)
+	common.MarkRequestLogFirstToken(c)
 	return usage, common.WriteJSONResponse(c, resp.StatusCode, bodyBytes)
 }

@@ -21,6 +21,7 @@ import (
 	"insistanan/api-proxy/internal/dialogue/session"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/orchestration/scheduler"
+	"insistanan/api-proxy/internal/protocol/providers"
 	"insistanan/api-proxy/internal/storage/metrics"
 	"insistanan/api-proxy/internal/storage/sqlitedb"
 )
@@ -35,6 +36,17 @@ type historyRouteFixture struct {
 	close    func()
 }
 
+func TestResponseHistory_MissingManagerReturnsClientError(t *testing.T) {
+	upstream := &config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{BaseURL: "https://unused.example", ServiceType: "responses"}}
+	body := []byte(`{"model":"m","input":"next","previous_response_id":"unknown"}`)
+	provider := &providers.ResponsesProvider{SessionManager: responseSessions(nil)}
+	_, err := provider.BuildRequest(providers.RequestInput{Ctx: t.Context(), Body: body}, upstream, "key")
+	var historyErr *providers.ResponseHistoryError
+	require.ErrorAs(t, err, &historyErr)
+	_, err = providers.PrepareNativeResponseHistory(t.Context(), responseSessions(nil), "", body, upstream.RequestIdentity("key").Fingerprint(), nil)
+	require.ErrorAs(t, err, &historyErr)
+}
+
 func newHistoryRouteFixture(t *testing.T, path, url, key string) *historyRouteFixture {
 	t.Helper()
 	db, err := sqlitedb.Open(path)
@@ -46,7 +58,7 @@ func newHistoryRouteFixture(t *testing.T, path, url, key string) *historyRouteFi
 	cfg, err := config.NewConfigManager(filepath.Join(t.TempDir(), "config.json"))
 	require.NoError(t, err)
 	require.NoError(t, cfg.SetFuzzyModeEnabled(false))
-	_, err = cfg.AddChannel("responses", config.UpstreamConfig{Name: "upstream", BaseURL: url, ServiceType: "responses", APIKeys: []string{key, "reserve-key"}})
+	_, err = cfg.AddChannel("responses", config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{Name: "upstream", BaseURL: url, ServiceType: "responses", APIKeys: []string{key, "reserve-key"}}})
 	require.NoError(t, err)
 	mm := metrics.NewMetricsManager()
 	sch := scheduler.NewChannelScheduler(cfg, map[scheduler.ChannelKind]*metrics.MetricsManager{

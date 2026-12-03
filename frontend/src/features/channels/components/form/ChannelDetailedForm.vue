@@ -234,63 +234,7 @@
       </div>
     </div>
 
-    <div v-if="channelType === 'images'" class="min-w-0 col-span-12" >
-      <UiCard variant="outlined" rounded="lg">
-        <div class="ui-card-title px-4 pt-4 text-base font-semibold flex items-center justify-between p-4 pb-2">
-          <div class="flex items-center gap-2">
-            <UiIcon color="primary">mdi-code-json</UiIcon>
-            <span class="text-base font-bold">自定义请求参数（仅 Images API）</span>
-          </div>
-          <UiButton size="small" color="primary" variant="tonal" prepend-icon="mdi-plus" @click="addImagesExtraParam">
-            添加
-          </UiButton>
-        </div>
-        <div class="p-4 pt-2">
-          <p class="text-sm text-muted-foreground mb-3">{{ form.serviceType === 'responses' ? '当前使用 Responses API：这些参数只会保存，不会写入上游请求；图片模型由上方模型重定向设置。' : '同名参数覆盖客户端传入的值；model、stream 由上方专用设置控制。值支持 JSON 类型，纯文本按字符串发送。' }}</p>
-          <div v-if="form.imagesExtraParams.length" class="flex flex-col gap-3">
-            <div
-              v-for="(row, index) in form.imagesExtraParams"
-              :key="index"
-              class="flex items-center gap-2"
-            >
-              <UiInput
-                v-model="row.key"
-                label="参数名"
-                placeholder="例如：watermark"
-                variant="outlined"
-                density="comfortable"
-                hide-details
-                class="flex-1-1"
-                @update:model-value="imagesExtraParamsError = ''"
-              />
-              <UiInput
-                v-model="row.value"
-                label="参数值"
-                placeholder="例如：false 或 &quot;false&quot;"
-                variant="outlined"
-                density="comfortable"
-                hide-details
-                class="flex-1-1"
-                @update:model-value="imagesExtraParamsError = ''"
-              />
-              <UiButton
-                size="small"
-                color="error"
-                icon
-                variant="text"
-                title="删除参数"
-                @click="removeImagesExtraParam(index)"
-              >
-                <UiIcon size="small" color="error">mdi-delete</UiIcon>
-              </UiButton>
-            </div>
-          </div>
-          <div v-if="imagesExtraParamsError" class="text-destructive text-xs mt-2" data-form-error="true" tabindex="-1" role="alert">
-            {{ imagesExtraParamsError }}
-          </div>
-        </div>
-      </UiCard>
-    </div>
+    <ChannelImagesExtraParams v-if="channelType === 'images'" :editor="editor" />
 
     <div class="min-w-0 col-span-12" >
       <DisclosureSection v-model="detailedSections.connection" title="调度与容量" :description="connectionSummary" icon="mdi-speedometer" data-form-section="connection">
@@ -393,231 +337,13 @@
         </div>
       </DisclosureSection>
     </div>
-    <div v-if="supportsConversationFeatures" class="min-w-0 col-span-12" >
-      <DisclosureSection v-model="detailedSections.compatibility" title="图片理解与对话" :description="compatibilitySummary" icon="mdi-image-search-outline" data-form-section="compatibility">
-        <div class="grid grid-cols-12 gap-4 pt-3">
-          <!-- 图片理解能力与图片理解层 -->
-          <div class="min-w-0 col-span-12" >
-            <UiCard variant="outlined" rounded="lg">
-              <div class="ui-card-title px-4 pt-4 text-base font-semibold flex items-center gap-2 p-4 pb-2">
-                <UiIcon color="primary">mdi-image-search-outline</UiIcon>
-                <span class="text-base font-bold">图片理解</span>
-              </div>
-              <div class="p-4 pt-2">
-                <div class="flex items-center justify-between">
-                  <div>
-                    <div class="text-base font-medium">本渠道支持图片理解</div>
-                    <div class="text-sm text-muted-foreground mt-1">图片直接发送给当前模型，也可供其他渠道调用。</div>
-                  </div>
-                  <UiSwitch v-model="form.visionCapable" aria-label="本渠道支持图片理解" inset color="primary" hide-details />
-                </div>
-
-                <hr class="border-0 border-t border-border my-4" />
-
-                <div class="flex items-center justify-between">
-                  <div>
-                    <div class="text-base font-medium">指定图片理解渠道</div>
-                    <div class="text-sm text-muted-foreground mt-1">默认使用公共池；指定后优先使用该渠道，再按公共池和当前分组回退。</div>
-                  </div>
-                  <UiSwitch v-model="form.visionLayerEnabled" aria-label="指定图片理解渠道" inset color="secondary" hide-details />
-                </div>
-
-                <UiSelect
-                  v-if="form.visionLayerEnabled"
-                  v-model="form.visionLayerChannelId"
-                  class="mt-4"
-                  label="图片理解渠道 *"
-                  :items="visionChannelOptions"
-                  :loading="visionChannelsLoading"
-                  :disabled="visionChannelOptions.length === 0"
-                  placeholder="选择一个支持图片理解的渠道"
-                  prepend-inner-icon="mdi-image-search-outline"
-                  variant="outlined"
-                  density="comfortable"
-                  :error-messages="visionLayerChannelError"
-                />
-
-                <UiInput
-                  v-if="form.visionLayerEnabled"
-                  v-model="form.visionLayerModel"
-                  class="mt-4"
-                  label="图片理解模型（可选）"
-                  placeholder="留空则原样透传用户请求的模型名"
-                  prepend-inner-icon="mdi-image-search-outline"
-                  variant="outlined"
-                  density="comfortable"
-                />
-
-              </div>
-            </UiCard>
-          </div>
-
-          <!-- 对话与缓存兼容性 -->
-          <div class="min-w-0 col-span-12" >
-            <UiCard variant="outlined" rounded="lg">
-              <div class="ui-card-title px-4 pt-4 text-base font-semibold flex items-center gap-2 p-4 pb-2">
-                <UiIcon color="primary">mdi-chat-outline</UiIcon>
-                <span class="text-base font-bold">对话与缓存</span>
-              </div>
-              <div class="p-4 pt-2">
-                <div class="flex items-center justify-between gap-3">
-                  <div>
-                    <div class="text-base font-medium">不参与对话</div>
-                    <div class="text-sm text-muted-foreground mt-1">
-                      退出常规对话调度；同时开启图片理解时加入公用图片理解池。
-                    </div>
-                  </div>
-                  <UiSwitch v-model="form.excludeFromConversation" aria-label="不参与对话调度" inset color="primary" hide-details />
-                </div>
-
-                <template v-if="form.serviceType === 'openai' || form.serviceType === 'responses'">
-                  <hr class="border-0 border-t border-border my-4" />
-                  <div class="flex items-center justify-between">
-                    <div>
-                      <div class="text-base font-medium">不支持缓存键</div>
-                      <div class="text-sm text-muted-foreground mt-1">移除 prompt_cache_key，用于拒绝此参数的上游。</div>
-                    </div>
-                    <UiSwitch v-model="form.disablePromptCacheKey" aria-label="上游不支持缓存键" inset color="secondary" hide-details />
-                  </div>
-                </template>
-                <template v-if="channelType === 'messages' && form.serviceType === 'openai'">
-                  <hr class="border-0 border-t border-border my-4" />
-                  <div class="text-base font-medium mb-2">思考内容兼容</div>
-                  <p class="text-sm text-muted-foreground mb-3">默认保留上游思考，正文保持原样。</p>
-                  <UiSwitch
-                    v-model="form.reasoningOutputMode"
-                    true-value="hide"
-                    false-value="preserve"
-                    label="隐藏思考"
-                    :hint="form.reasoningOutputMode === 'hide' ? '隐藏后客户端无法保存思考；缓存失效时，严格上游可能无法续接历史。' : undefined"
-                    :persistent-hint="form.reasoningOutputMode === 'hide'"
-                    inset
-                    color="secondary"
-                  />
-                  <UiSwitch
-                    v-model="form.parseEmbeddedReasoning"
-                    label="解析正文中的思考标签"
-                    hint="仅用于上游通过 <think> 或 <thinking> 标签返回思考的情况。"
-                    persistent-hint
-                    inset
-                    color="secondary"
-                  />
-                </template>
-              </div>
-            </UiCard>
-          </div>
-
-        </div>
-      </DisclosureSection>
-    </div>
-    <div class="min-w-0 col-span-12" >
-      <DisclosureSection v-model="detailedSections.advanced" title="高级选项与备注" :description="advancedSummary" icon="mdi-tune" data-form-section="advanced">
-        <div class="grid grid-cols-12 gap-4 pt-3">
-          <!-- 官网/控制台（可选） -->
-          <div class="min-w-0 col-span-12" >
-            <UiInput
-              v-model="form.website"
-              label="官网/控制台 (可选)"
-              placeholder="例如：https://platform.openai.com"
-              prepend-inner-icon="mdi-open-in-new"
-              variant="outlined"
-              density="comfortable"
-              type="url"
-              :rules="[rules.urlOptional]"
-            />
-          </div>
-
-          <!-- 描述 -->
-          <div class="min-w-0 col-span-12" >
-            <UiTextarea
-              v-model="form.description"
-              label="描述 (可选)"
-              prepend-inner-icon="mdi-text"
-              variant="outlined"
-              density="comfortable"
-              rows="3"
-              no-resize
-            />
-          </div>
-
-          <!-- 跳过 TLS 证书验证 -->
-          <div class="min-w-0 col-span-12" >
-            <div class="flex items-center justify-between">
-              <div class="flex items-center gap-2">
-                <UiIcon color="warning">mdi-shield-alert</UiIcon>
-                <div>
-                  <div class="text-base font-medium">跳过 TLS 证书验证</div>
-                    <div class="text-sm text-muted-foreground mt-1">用于受信任的自签名服务，开启后不再校验上游证书。</div>
-                </div>
-              </div>
-              <UiSwitch v-model="form.insecureSkipVerify" aria-label="跳过 TLS 证书验证" inset color="warning" hide-details />
-            </div>
-          </div>
-
-          <!-- 低质量渠道标记 -->
-          <div v-if="channelType !== 'images'" class="min-w-0 col-span-12" >
-            <div class="flex items-center justify-between">
-              <div class="flex items-center gap-2">
-                <UiIcon color="info">mdi-speedometer-slow</UiIcon>
-                <div>
-                  <div class="text-base font-medium">低质量渠道</div>
-                  <div class="text-sm text-muted-foreground mt-1">强制本地估算 Token，偏差超过 5% 时使用本地值。</div>
-                </div>
-              </div>
-              <UiSwitch v-model="form.lowQuality" aria-label="使用本地 Token 估算" inset color="info" hide-details />
-            </div>
-          </div>
-
-          <!-- 临时渠道标记 -->
-          <div class="min-w-0 col-span-12" >
-            <div class="flex items-center justify-between">
-              <div class="flex items-center gap-2">
-                <UiIcon color="warning">mdi-timer-sand</UiIcon>
-                <div>
-                  <div class="text-base font-medium">临时渠道</div>
-                  <div class="text-sm text-muted-foreground mt-1">24 小时后自动弃用，再过 3 天由后台清理。</div>
-                </div>
-              </div>
-              <UiSwitch v-model="form.temporary" aria-label="设为临时渠道" inset color="warning" hide-details />
-            </div>
-          </div>
-
-          <!-- 注入 Dummy Thought Signature（仅 Gemini 渠道显示） -->
-          <div v-if="channelType === 'gemini'" class="min-w-0 col-span-12" >
-            <div class="flex items-center justify-between">
-              <div class="flex items-center gap-2">
-                <UiIcon color="secondary">mdi-signature</UiIcon>
-                <div>
-                  <div class="text-base font-medium">注入 Dummy Thought Signature</div>
-                  <div class="text-sm text-muted-foreground mt-1">为工具调用补充占位签名，仅用于要求此字段的第三方 API。</div>
-                </div>
-              </div>
-              <UiSwitch v-model="form.injectDummyThoughtSignature" aria-label="注入 Dummy Thought Signature" inset color="secondary" hide-details />
-            </div>
-          </div>
-
-          <!-- 移除 Thought Signature（仅 Gemini 渠道显示） -->
-          <div v-if="channelType === 'gemini'" class="min-w-0 col-span-12" >
-            <div class="flex items-center justify-between">
-              <div class="flex items-center gap-2">
-                <UiIcon color="error">mdi-close-circle</UiIcon>
-                <div>
-                  <div class="text-base font-medium">移除 Thought Signature</div>
-                  <div class="text-sm text-muted-foreground mt-1">移除工具调用的签名字段，用于不支持该字段的旧版 API。</div>
-                </div>
-              </div>
-              <UiSwitch v-model="form.stripThoughtSignature" aria-label="移除 Thought Signature" inset color="error" hide-details />
-            </div>
-          </div>
-        </div>
-      </DisclosureSection>
-    </div>
+    <ChannelConversationSection v-if="supportsConversationFeatures" :editor="editor" />
+    <ChannelAdvancedSection :editor="editor" />
   </div>
 </UiForm>
 </template>
 
 <script setup lang="ts">
-import UiButton from '@/shared/ui/button/Button.vue'
 import UiCard from '@/shared/ui/card/Card.vue'
 import UiSwitch from '@/shared/ui/check/Switch.vue'
 import UiAlert from '@/shared/ui/feedback/Alert.vue'
@@ -635,6 +361,9 @@ import ModelMappingEditor from '@/features/channels/components/form/ModelMapping
 import ImagesChannelProtocolFields from '@/features/channels/components/form/ImagesChannelProtocolFields.vue'
 import ImagesOutputFields from '@/features/channels/components/form/ImagesOutputFields.vue'
 import ChannelCacheKeepaliveFields from '@/features/channels/components/form/ChannelCacheKeepaliveFields.vue'
+import ChannelConversationSection from '@/features/channels/components/form/ChannelConversationSection.vue'
+import ChannelAdvancedSection from '@/features/channels/components/form/ChannelAdvancedSection.vue'
+import ChannelImagesExtraParams from '@/features/channels/components/form/ChannelImagesExtraParams.vue'
 import { supportsCacheKeepalive } from '@/features/channels/utils/cacheKeepalive'
 import { buildEndpointPreviews } from '@/features/channels/utils/upstreamEndpointPreview'
 import { isConversationProtocol } from '@/features/channels/services/channel-api'
@@ -648,23 +377,17 @@ const {
   configuredModelOptions,
   modelSuggestionsError,
   autoCompleteUrl,
-  imagesExtraParamsError,
   imagesOutputError,
   isNativeSpecialOutput,
-  addImagesExtraParam,
-  removeImagesExtraParam,
   channelStatusOptions,
   proxyModeOptions,
   handleProxyModeChange,
   baseUrlsText,
   rules,
   isEditing,
-  visionChannelsLoading,
   poolsLoading,
   poolLoadError,
   poolOptions,
-  visionChannelOptions,
-  visionLayerChannelError,
   handleSubmit,
   form,
   targetModelOptions,
@@ -735,30 +458,6 @@ const identitySummary = computed(() => {
     ? clientIdentityModeItems.value.find(option => option.value === form.clientIdentityMode)?.title
     : undefined
   return [`身份：${identity ?? '不适用'}`, proxy ? `代理：${proxy}` : undefined].filter(Boolean).join(' · ')
-})
-const compatibilitySummary = computed(() => {
-  const items = [form.excludeFromConversation ? '不参与对话调度' : '参与对话调度']
-  if (form.visionCapable) items.push('支持图片理解')
-  if (form.visionLayerEnabled) items.push('指定图片理解渠道')
-  if (['openai', 'responses'].includes(form.serviceType) && form.disablePromptCacheKey) items.push('移除缓存键')
-  if (channelType.value === 'messages' && form.serviceType === 'openai') {
-    if (form.reasoningOutputMode === 'hide') items.push('隐藏思考')
-    if (form.parseEmbeddedReasoning) items.push('解析思考标签')
-  }
-  return items.join(' · ')
-})
-const advancedSummary = computed(() => {
-  const items: string[] = []
-  if (form.insecureSkipVerify) items.push('跳过证书验证')
-  if (channelType.value !== 'images' && form.lowQuality) items.push('本地估算 Token')
-  if (form.temporary) items.push('临时渠道')
-  if (channelType.value === 'gemini') {
-    if (form.injectDummyThoughtSignature) items.push('注入占位签名')
-    if (form.stripThoughtSignature) items.push('移除签名')
-  }
-  if (form.website.trim()) items.push('已填官网')
-  if (form.description.trim()) items.push('已填备注')
-  return items.length ? items.join(' · ') : '未开启高级选项；可填写官网和备注。'
 })
 </script>
 

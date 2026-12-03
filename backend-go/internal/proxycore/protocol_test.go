@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"insistanan/api-proxy/internal/infra/middleware"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -42,7 +43,7 @@ func TestRunProxyRequestFiltersPrivateParams(t *testing.T) {
 	var receivedBody string
 	rec := &specRecorder{}
 	spec := rec.newSpec()
-	spec.BuildUpstreamRequest = func(c *gin.Context, up *config.UpstreamConfig, apiKey string, bodyBytes []byte) (*http.Request, error) {
+	spec.BuildUpstreamRequest = func(c *ProxyContext, up *config.UpstreamConfig, apiKey string, bodyBytes []byte) (*http.Request, error) {
 		receivedBody = string(bodyBytes)
 		req, err := http.NewRequest(http.MethodPost, up.GetEffectiveBaseURL()+"/v1/test", bytes.NewReader(bodyBytes))
 		if err != nil {
@@ -82,13 +83,13 @@ func TestRunProxyRequestMasksBeforeRoutingAndUpstreamBuild(t *testing.T) {
 	rec := &specRecorder{}
 	spec := rec.newSpec()
 	spec.HookPipeline = pipeline.NewContentSafetyPipeline(env.cfgManager)
-	spec.PreRoute = func(c *gin.Context, body []byte, model string, conversationID string, startTime time.Time) bool {
+	spec.PreRoute = func(c *ProxyContext, body []byte, model string, conversationID string, startTime time.Time) bool {
 		if strings.Contains(string(body), "13800138000") || !strings.Contains(string(body), "MASKED_PHONE_") {
 			t.Errorf("路由阶段收到未脱敏请求体: %s", body)
 		}
 		return false
 	}
-	spec.BuildUpstreamRequest = func(c *gin.Context, up *config.UpstreamConfig, apiKey string, bodyBytes []byte) (*http.Request, error) {
+	spec.BuildUpstreamRequest = func(c *ProxyContext, up *config.UpstreamConfig, apiKey string, bodyBytes []byte) (*http.Request, error) {
 		receivedBody = string(bodyBytes)
 		req, err := http.NewRequest(http.MethodPost, up.GetEffectiveBaseURL()+"/v1/test", bytes.NewReader(bodyBytes))
 		if err != nil {
@@ -192,7 +193,7 @@ func TestRunProxyRequestLatestPromptPreviewRespectsCaptureAndMasking(t *testing.
 			spec := rec.newSpec()
 			spec.HookPipeline = pipeline.NewContentSafetyPipeline(env.cfgManager)
 			var preview string
-			spec.PreRoute = func(c *gin.Context, _ []byte, _ string, _ string, _ time.Time) bool {
+			spec.PreRoute = func(c *ProxyContext, _ []byte, _ string, _ string, _ time.Time) bool {
 				preview = requestLifecycle(c).PromptPreview
 				c.JSON(http.StatusOK, gin.H{"ok": true})
 				return true
@@ -232,7 +233,7 @@ func TestRunProxyRequestTracksBranchesWithinOneConversation(t *testing.T) {
 	spec := rec.newSpec()
 	originalHandle := spec.HandleSuccess
 	var invoke func(string)
-	spec.HandleSuccess = func(c *gin.Context, response *http.Response, upstream *config.UpstreamConfig, key string, body []byte, started time.Time) (*types.Usage, error) {
+	spec.HandleSuccess = func(c *ProxyContext, response *http.Response, upstream *config.UpstreamConfig, key string, body []byte, started time.Time) (*types.Usage, error) {
 		wantBranches := 1
 		if c.GetHeader("Thread-Id") == "side" {
 			wantBranches = 2
@@ -252,7 +253,7 @@ func TestRunProxyRequestTracksBranchesWithinOneConversation(t *testing.T) {
 	}
 	invoke = func(thread string) {
 		response := httptest.NewRecorder()
-		c, _ := gin.CreateTestContext(response)
+		c, _ := createProxyTestContext(response)
 		c.Request = httptest.NewRequest("POST", "/v1/messages", strings.NewReader(`{"model":"test-model","messages":[{"role":"user","content":"共同上下文"}]}`))
 		c.Request.Header.Set("Content-Type", "application/json")
 		c.Request.Header.Set("Authorization", "Bearer test-access-key")
@@ -313,7 +314,7 @@ func (r *specRecorder) newSpec() ProtocolSpec {
 	spec := ProtocolSpec{
 		Kind:    scheduler.ChannelKindMessages,
 		LogName: "Messages",
-		ParseRequest: func(c *gin.Context, bodyBytes []byte) (string, bool, []string, bool) {
+		ParseRequest: func(c *ProxyContext, bodyBytes []byte) (string, bool, []string, bool) {
 			r.mu.Lock()
 			r.parseCalls++
 			r.mu.Unlock()
@@ -326,7 +327,7 @@ func (r *specRecorder) newSpec() ProtocolSpec {
 			}
 			return payload.Model, false, nil, true
 		},
-		BuildUpstreamRequest: func(c *gin.Context, up *config.UpstreamConfig, apiKey string, bodyBytes []byte) (*http.Request, error) {
+		BuildUpstreamRequest: func(c *ProxyContext, up *config.UpstreamConfig, apiKey string, bodyBytes []byte) (*http.Request, error) {
 			r.mu.Lock()
 			r.buildCalls++
 			r.mu.Unlock()
@@ -338,7 +339,7 @@ func (r *specRecorder) newSpec() ProtocolSpec {
 			req.Header.Set("x-api-key", apiKey)
 			return req, nil
 		},
-		HandleSuccess: func(c *gin.Context, resp *http.Response, up *config.UpstreamConfig, apiKey string, bodyBytes []byte, startTime time.Time) (*types.Usage, error) {
+		HandleSuccess: func(c *ProxyContext, resp *http.Response, up *config.UpstreamConfig, apiKey string, bodyBytes []byte, startTime time.Time) (*types.Usage, error) {
 			r.mu.Lock()
 			r.successCalls++
 			r.mu.Unlock()
@@ -347,7 +348,7 @@ func (r *specRecorder) newSpec() ProtocolSpec {
 			if err != nil {
 				return nil, err
 			}
-			c.Data(http.StatusOK, "application/json", respBody)
+			writeProxyTestData(c, http.StatusOK, "application/json", respBody)
 			return &types.Usage{}, nil
 		},
 	}
@@ -363,24 +364,25 @@ func (r *specRecorder) snapshot() (preRoute, parse, build, success int) {
 func performRunProxyRequest(t *testing.T, env *runProxyTestEnv, spec ProtocolSpec, body string, accessKey string) *httptest.ResponseRecorder {
 	t.Helper()
 	w := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(w)
+	c, _ := createProxyTestContext(w)
 	req := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	if accessKey != "" {
 		req.Header.Set("Authorization", "Bearer "+accessKey)
 	}
 	c.Request = req
-	RunProxyRequest(c, env.envCfg, env.cfgManager, env.channelScheduler, spec)
+	httpContext := c.Writer.(*proxyTestResponse).c
+	httpContext.Request = req
+	middleware.ProxyAuthMiddleware(env.envCfg)(httpContext)
+	if !httpContext.IsAborted() {
+		RunProxyRequest(c, env.envCfg, env.cfgManager, env.channelScheduler, spec)
+	}
 	return w
 }
 
 func addTestUpstream(t *testing.T, env *runProxyTestEnv, name string, baseURL string, apiKey string) {
 	t.Helper()
-	if _, err := env.cfgManager.AddChannel("messages", config.UpstreamConfig{
-		Name:    name,
-		BaseURL: baseURL,
-		APIKeys: []string{apiKey},
-	}); err != nil {
+	if _, err := env.cfgManager.AddChannel("messages", config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{Name: name, BaseURL: baseURL, APIKeys: []string{apiKey}}}); err != nil {
 		t.Fatalf("添加测试渠道失败: %v", err)
 	}
 }
@@ -427,7 +429,7 @@ func TestRunProxyRequestPreRouteShortCircuitsDispatch(t *testing.T) {
 	env := newRunProxyTestEnv(t)
 	rec := &specRecorder{}
 	spec := rec.newSpec()
-	spec.PreRoute = func(c *gin.Context, body []byte, model string, conversationID string, startTime time.Time) bool {
+	spec.PreRoute = func(c *ProxyContext, body []byte, model string, conversationID string, startTime time.Time) bool {
 		rec.mu.Lock()
 		rec.preRouteCalls++
 		rec.mu.Unlock()
@@ -475,14 +477,14 @@ func TestRunProxyRequest_ManualBindingKeepsTheSelectedChannel(t *testing.T) {
 			spec := rec.newSpec()
 			base := `{"conversation_id":"manual-binding","messages":[{"role":"user","content":"继续"}],`
 			body := base + `"model":"test-model"}`
-			spec.PreRoute = func(c *gin.Context, _ []byte, _, id string, _ time.Time) bool {
+			spec.PreRoute = func(c *ProxyContext, _ []byte, _, id string, _ time.Time) bool {
 				_, err := registry.SetRouteOverride(c.Request.Context(), id, "messages", boundIndex, "bound", channels[boundIndex].ID)
 				require.NoError(t, err)
 				c.JSON(http.StatusAccepted, gin.H{"bound": true})
 				return true
 			}
 			require.Equal(t, http.StatusAccepted, performRunProxyRequest(t, env, spec, body, "test-access-key").Code)
-			spec.PreRoute = func(*gin.Context, []byte, string, string, time.Time) bool {
+			spec.PreRoute = func(*ProxyContext, []byte, string, string, time.Time) bool {
 				t.Fatal("已绑定的后续请求不应进入协议前置路由")
 				return false
 			}
@@ -603,22 +605,16 @@ func TestRunProxyRequestQuickTestBypassesModelMappingAndDefaultModel(t *testing.
 	env := newRunProxyTestEnv(t)
 	server := newRecordingUpstreamServer(t, nil)
 
-	if _, err := env.cfgManager.AddChannel("messages", config.UpstreamConfig{
-		Name:         "ch-redirect",
-		BaseURL:      server.URL(),
-		APIKeys:      []string{"key-redirect"},
-		DefaultModel: "upstream-default-model",
-		ModelMapping: map[string][]string{
-			"*": {"upstream-mapped-model"},
-		},
-	}); err != nil {
+	if _, err := env.cfgManager.AddChannel("messages", config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{Name: "ch-redirect", BaseURL: server.URL(), APIKeys: []string{"key-redirect"}}, UpstreamModelRouting: config.UpstreamModelRouting{DefaultModel: "upstream-default-model", ModelMapping: map[string][]string{
+		"*": {"upstream-mapped-model"},
+	}}}); err != nil {
 		t.Fatalf("添加测试渠道失败: %v", err)
 	}
 
 	var upstreamReceivedModel string
 	rec := &specRecorder{}
 	spec := rec.newSpec()
-	spec.BuildUpstreamRequest = func(c *gin.Context, up *config.UpstreamConfig, apiKey string, bodyBytes []byte) (*http.Request, error) {
+	spec.BuildUpstreamRequest = func(c *ProxyContext, up *config.UpstreamConfig, apiKey string, bodyBytes []byte) (*http.Request, error) {
 		rec.mu.Lock()
 		rec.buildCalls++
 		rec.mu.Unlock()
@@ -646,7 +642,7 @@ func TestRunProxyRequestQuickTestBypassesModelMappingAndDefaultModel(t *testing.
 
 	// 2. 快捷测试请求（通过请求头 X-Proxy-Purpose = quick_test）
 	wHeader := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(wHeader)
+	c, _ := createProxyTestContext(wHeader)
 	req := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(`{"model":"user-selected-model","metadata":{"channel_index":0}}`))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer test-access-key")

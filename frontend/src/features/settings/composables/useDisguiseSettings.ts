@@ -172,6 +172,7 @@ export function useDisguiseSettings(saving: Ref<boolean>, reloadRequired: Ref<bo
   return {
     applySaved,
     versions,
+    identityPatternsText,
     disguiseFormRef,
     disguiseClaudeVersion,
     disguiseCodexVersion,

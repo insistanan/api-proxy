@@ -6,16 +6,12 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"strconv"
-	"strings"
-
-	"github.com/gin-gonic/gin"
 	"insistanan/api-proxy/internal/dialogue/conversation"
 	"insistanan/api-proxy/internal/infra/utils"
 	"insistanan/api-proxy/internal/protocol/visionmedia"
+	"strconv"
+	"strings"
 )
-
-const conversationBranchContextKey = "__conversation_branch_key"
 
 // conversationBranchKey 只使用稳定的执行身份，不使用轮次、请求、缓存键或父节点标识。
 // 分字段编码避免不同维度或包含分隔符的标识相撞；空键表示客户端未提供分支身份。
@@ -45,7 +41,7 @@ func RedactionScope(identity conversation.Identity, accessKey string) string {
 
 // ResolveConversationIdentity 只把语义明确的 conversation/thread/composer 标识
 // 作为强身份。缓存键、普通用户 ID 和 Cursor session 仅作为历史匹配范围。
-func ResolveConversationIdentity(c *gin.Context, bodyBytes []byte) conversation.Identity {
+func ResolveConversationIdentity(c *ProxyContext, bodyBytes []byte) conversation.Identity {
 	var root map[string]interface{}
 	_ = json.Unmarshal(bodyBytes, &root)
 	var images visionmedia.ImageFingerprinter
@@ -53,7 +49,7 @@ func ResolveConversationIdentity(c *gin.Context, bodyBytes []byte) conversation.
 }
 
 // 会话身份、历史指纹和图片指纹共享一次解码；只用于当前观测阶段，不缓存可变请求正文。
-func parseConversationObservation(c *gin.Context, kind string, body []byte) (conversation.Identity, conversation.Transcript, []string, error) {
+func parseConversationObservation(c *ProxyContext, kind string, body []byte) (conversation.Identity, conversation.Transcript, []string, error) {
 	var root map[string]any
 	if err := json.Unmarshal(body, &root); err != nil {
 		return conversation.Identity{}, conversation.Transcript{}, nil, err
@@ -62,7 +58,7 @@ func parseConversationObservation(c *gin.Context, kind string, body []byte) (con
 	return resolveConversationIdentity(c, body, root, &images), buildConversationTranscript(kind, root, &images), images.FromValue(root), nil
 }
 
-func resolveConversationIdentity(c *gin.Context, bodyBytes []byte, root map[string]any, images *visionmedia.ImageFingerprinter) conversation.Identity {
+func resolveConversationIdentity(c *ProxyContext, bodyBytes []byte, root map[string]any, images *visionmedia.ImageFingerprinter) conversation.Identity {
 	identity := conversation.Identity{ClientFamily: detectConversationClient(c, bodyBytes)}
 	metadata, _ := root["metadata"].(map[string]interface{})
 
@@ -374,7 +370,7 @@ func collectToolNames(value interface{}, names *[]string) {
 	}
 }
 
-func detectConversationClient(c *gin.Context, bodyBytes []byte) string {
+func detectConversationClient(c *ProxyContext, bodyBytes []byte) string {
 	bodyLooksLikeCursor := bytes.Contains(bodyBytes, []byte("<agent_transcripts>")) || bytes.Contains(bodyBytes, []byte("<user_info>"))
 	if c != nil {
 		all := strings.ToLower(strings.Join([]string{
@@ -397,7 +393,7 @@ func detectConversationClient(c *gin.Context, bodyBytes []byte) string {
 	return "unknown"
 }
 
-func hasHeaderPrefix(c *gin.Context, prefix string) bool {
+func hasHeaderPrefix(c *ProxyContext, prefix string) bool {
 	if c == nil || c.Request == nil {
 		return false
 	}
@@ -410,7 +406,7 @@ func hasHeaderPrefix(c *gin.Context, prefix string) bool {
 	return false
 }
 
-func firstHeader(c *gin.Context, names ...string) string {
+func firstHeader(c *ProxyContext, names ...string) string {
 	if c == nil {
 		return ""
 	}

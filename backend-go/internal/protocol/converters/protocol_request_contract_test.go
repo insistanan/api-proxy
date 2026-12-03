@@ -22,7 +22,7 @@ func TestResponsesRequestPreservesZeroAndExtractsSystem(t *testing.T) {
 	body := `{"model":"m","max_output_tokens":4096,"temperature":0,"top_p":0,"instructions":"first","input":[{"role":"system","content":"second"},{"role":"developer","content":"third"},{"role":"user","content":"question"}],"tools":[{"type":"function","name":"BatchTool","parameters":{"type":"object","properties":{"title":{"type":"string","minLength":3}}}}]}`
 	for _, target := range []string{"claude", "gemini", "openai"} {
 		t.Run(target, func(t *testing.T) {
-			raw, err := dispatchRequest(t, target, body, &config.UpstreamConfig{DisablePromptCacheInjection: true})
+			raw, err := dispatchRequest(t, target, body, &config.UpstreamConfig{UpstreamReasoning: config.UpstreamReasoning{DisablePromptCacheInjection: true}})
 			require.NoError(t, err)
 			require.NotContains(t, string(raw), "cache_control")
 			require.Contains(t, string(raw), "BatchTool")

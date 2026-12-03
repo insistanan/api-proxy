@@ -2,7 +2,7 @@
 
 <p align="center">简体中文 | <a href="README-en.md">English</a></p>
 
-api-proxy（原名 claude-proxy）是一个自托管 LLM API 网关，用于统一接入模型、管理上游渠道和查看调用记录。API 和 Vue 管理台共用一个 Go 二进制文件和端口，运行时无需 Node.js 或独立数据库服务。
+api-proxy 是一个自托管 LLM API 网关，用于统一接入模型、管理上游渠道和查看调用记录。API 和 Vue 管理台共用一个 Go 二进制文件和端口，运行时无需 Node.js 或独立数据库服务。
 
 [快速开始](#快速开始) · [API 端点](#核心端点一览) · [开发文档](#开发与文档导航) · [当前版本](VERSION)
 

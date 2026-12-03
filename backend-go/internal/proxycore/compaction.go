@@ -2,21 +2,15 @@ package proxycore
 
 import (
 	"fmt"
-	"log"
-	"net/http"
-	"time"
-
-	"github.com/gin-gonic/gin"
 	"insistanan/api-proxy/internal/infra/config"
-	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"insistanan/api-proxy/internal/orchestration/scheduler"
 	"insistanan/api-proxy/internal/protocol/contract"
 	"insistanan/api-proxy/internal/safety/pipeline"
 	"insistanan/api-proxy/internal/storage/logger"
+	"log"
+	"net/http"
+	"time"
 )
-
-const compactionRequestKey = "__compaction_request"
-const compactionSourceTargetKey = "__compaction_source_target"
 
 type compactionSourceTarget struct {
 	channelID string
@@ -24,12 +18,12 @@ type compactionSourceTarget struct {
 }
 
 // BindCompactionRequest 同时供普通入口与独立 compact 端点使用。
-func BindCompactionRequest(c *gin.Context, kind string, body []byte) (contract.CompactionRequest, error) {
+func BindCompactionRequest(c *ProxyContext, kind string, body []byte) (contract.CompactionRequest, error) {
 	r, err := contract.DetectCompaction(kind, c.Request.URL.Path, body)
 	if err != nil {
 		return r, err
 	}
-	c.Set(compactionRequestKey, r)
+	c.State.Compaction = r
 	if r.Kind != "" {
 		c.Header("X-Api-Proxy-Compaction", r.Kind)
 		log.Printf("[Compaction] requestId=%s kind=%s evidence=%s", RequestLogID(c), r.Kind, r.Evidence)
@@ -40,17 +34,15 @@ func BindCompactionRequest(c *gin.Context, kind string, body []byte) (contract.C
 	return r, nil
 }
 
-func compactionRequest(c *gin.Context) contract.CompactionRequest {
+func compactionRequest(c *ProxyContext) contract.CompactionRequest {
 	if c == nil {
 		return contract.CompactionRequest{}
 	}
-	value, _ := c.Get(compactionRequestKey)
-	r, _ := value.(contract.CompactionRequest)
-	return r
+	return c.State.Compaction
 }
 
 // ResolveCompactionSource 只读取已有会话路由；压缩不能重新分类、建立会话或改写亲和。
-func ResolveCompactionSource(c *gin.Context, cfg *config.ConfigManager, sch *scheduler.ChannelScheduler, kind scheduler.ChannelKind, body []byte, model, conversationID string) (*config.UpstreamConfig, int, error) {
+func ResolveCompactionSource(c *ProxyContext, cfg *config.ConfigManager, sch *scheduler.ChannelScheduler, kind scheduler.ChannelKind, body []byte, model, conversationID string) (*config.UpstreamConfig, int, error) {
 	index, explicit, err := ExtractRequestedChannelIndex(body)
 	if err != nil {
 		return nil, 0, err
@@ -113,7 +105,7 @@ func ResolveCompactionSource(c *gin.Context, cfg *config.ConfigManager, sch *sch
 						return nil, 0, fmt.Errorf("主会话固定渠道与实际模型来源不一致，拒绝重新选择压缩来源")
 					}
 					// 选渠许可会重新读取配置，实际模型随请求保存，不能被映射首项覆盖。
-					c.Set(compactionSourceTargetKey, compactionSourceTarget{channelID: up.ID, model: source.Model})
+					c.State.compactionSource = &compactionSourceTarget{channelID: up.ID, model: source.Model}
 				}
 				return up, resolved, nil
 			}
@@ -126,11 +118,11 @@ func ResolveCompactionSource(c *gin.Context, cfg *config.ConfigManager, sch *sch
 }
 
 // 独立原生压缩复用已有会话及来源渠道，不增加对话轮次。
-func runIndependentCompactionRequest(c *gin.Context, env *config.EnvConfig, cfg *config.ConfigManager, sch *scheduler.ChannelScheduler, spec ProtocolSpec, body []byte, model string, stream bool, start time.Time) {
+func runIndependentCompactionRequest(c *ProxyContext, env *config.EnvConfig, cfg *config.ConfigManager, sch *scheduler.ChannelScheduler, spec ProtocolSpec, body []byte, model string, stream bool, start time.Time) {
 	identity := ResolveConversationIdentity(c, body)
 	conversationID, err := ResolveExistingConversationID(c.Request.Context(), sch, spec.Kind, identity)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error(), "code": "CONVERSATION_STORE_ERROR"})
+		c.JSON(http.StatusInternalServerError, map[string]any{"error": err.Error(), "code": "CONVERSATION_STORE_ERROR"})
 		return
 	}
 	pipeline.AttachHookPipeline(c, spec.HookPipeline, pipeline.HookContext{
@@ -139,7 +131,7 @@ func runIndependentCompactionRequest(c *gin.Context, env *config.EnvConfig, cfg 
 	})
 	defer pipeline.ClearAttachedSensitiveData(c)
 	if err := pipeline.AssignAttachedConversation(c.Request.Context(), c, conversationID); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error(), "code": "CONTENT_SAFETY_LOG_ERROR"})
+		c.JSON(http.StatusInternalServerError, map[string]any{"error": err.Error(), "code": "CONTENT_SAFETY_LOG_ERROR"})
 		return
 	}
 	if err := pipeline.RunAttachedPreRequestHooks(c.Request.Context(), c, c.Request, "", string(spec.Kind)); err != nil {
@@ -157,13 +149,13 @@ func runIndependentCompactionRequest(c *gin.Context, env *config.EnvConfig, cfg 
 	LogOriginalRequest(c, body, env, spec.LogName)
 	owner, _, err := ResolveCompactionSource(c, cfg, sch, spec.Kind, body, model, conversationID)
 	if err != nil {
-		c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "code": "COMPACTION_SOURCE_UNAVAILABLE"})
+		c.JSON(http.StatusConflict, map[string]any{"error": err.Error(), "code": "COMPACTION_SOURCE_UNAVAILABLE"})
 		return
 	}
-	c.Set(upstreamreq.ContextKeyConversationUserID, conversationID)
+	c.State.ConversationID = conversationID
 	selection, err := sch.SelectMappedChannel(spec.Kind, owner.ID)
 	if err != nil {
-		c.JSON(http.StatusServiceUnavailable, gin.H{"error": err.Error(), "code": "COMPACTION_SOURCE_UNAVAILABLE"})
+		c.JSON(http.StatusServiceUnavailable, map[string]any{"error": err.Error(), "code": "COMPACTION_SOURCE_UNAVAILABLE"})
 		return
 	}
 	defer selection.Permit.Release()
@@ -193,8 +185,7 @@ func (a UpstreamAttempt) prepareCompactionAttempt() (UpstreamAttempt, error) {
 		return a, fmt.Errorf("原生压缩及其历史必须保持原生协议和签名")
 	}
 	var model string
-	if value, exists := a.Context.Get(compactionSourceTargetKey); exists {
-		source := value.(compactionSourceTarget)
+	if source := a.Context.State.compactionSource; source != nil {
 		if source.channelID != a.Upstream.ID {
 			return a, fmt.Errorf("压缩渠道与主会话实际模型来源不一致")
 		}

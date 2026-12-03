@@ -35,7 +35,7 @@ func Handler(
 	contentSafetyPipelines ...*pipeline.Pipeline,
 ) gin.HandlerFunc {
 	contentSafetyPipeline := pipeline.ResolveContentSafetyPipeline(cfgManager, contentSafetyPipelines...)
-	spec := proxycore.ProtocolSpec{
+	spec := common.ProtocolSpec{
 		Kind:         scheduler.ChannelKindGemini,
 		LogName:      "Gemini",
 		HookPipeline: contentSafetyPipeline,
@@ -65,7 +65,7 @@ func Handler(
 					return "", false, nil, false
 				}
 			}
-			c.Set("__gemini_req", &geminiReq)
+			common.RequestState(c).GeminiRequest = &geminiReq
 			isStream := action == actionStreamGenerateContent
 			prompts := proxycore.ExtractPromptsFromGemini(geminiReq.Contents)
 			return model, isStream, prompts, true
@@ -91,7 +91,7 @@ func Handler(
 			handleCountTokens(c, envCfg)
 			return
 		}
-		proxycore.RunProxyRequest(c, envCfg, cfgManager, channelScheduler, spec)
+		common.RunProxyRequest(c, envCfg, cfgManager, channelScheduler, spec)
 	}
 }
 
@@ -102,7 +102,7 @@ func handleCountTokens(c *gin.Context, envCfg *config.EnvConfig) {
 		return
 	}
 
-	bodyBytes, err := proxycore.ReadRequestBody(c, envCfg.Current().MaxRequestBodySize)
+	bodyBytes, err := common.ReadRequestBody(c, envCfg.Current().MaxRequestBodySize)
 	if err != nil {
 		// ReadRequestBody 已写出错误响应
 		return
@@ -128,7 +128,7 @@ func writeGeminiFailoverError(c *gin.Context, failure *proxycore.FailoverError, 
 		writeGeminiError(c, http.StatusServiceUnavailable, fallback, "UNAVAILABLE")
 		return
 	}
-	body, err := pipeline.RestoreAttachedResponseBody(c, failure.Body)
+	body, err := pipeline.RestoreAttachedResponseBody(common.SafetyContext(c), failure.Body)
 	if err != nil {
 		writeGeminiError(c, http.StatusInternalServerError, "Sensitive data restoration failed", "INTERNAL")
 		return
@@ -313,7 +313,7 @@ func buildProviderRequest(
 
 	// 使用统一的头部处理逻辑（透明代理）
 	// 保留客户端的大部分 headers，只移除/替换必要的认证和代理相关 headers
-	req.Header = upstreamreq.PrepareUpstreamHeaders(c, req.URL.Host)
+	req.Header = upstreamreq.PrepareUpstreamHeadersFromHeader(c.Request.Header, req.URL.Host)
 
 	// 设置 Content-Type（覆盖可能来自客户端的值）
 	req.Header.Set("Content-Type", "application/json")
@@ -345,7 +345,7 @@ func handleSuccess(
 	model string,
 	isStream bool,
 ) (*types.Usage, error) {
-	envCfg = proxycore.RequestLogEnv(c, envCfg)
+	envCfg = common.RequestLogEnv(c, envCfg)
 	defer resp.Body.Close()
 
 	if isStream {
@@ -371,11 +371,11 @@ func handleSuccess(
 		log.Printf("[Gemini-Timing] 响应完成: %dms, 状态: %d", responseTime, resp.StatusCode)
 	}
 	writeResponse := func(body []byte) error {
-		checkedBody, err := pipeline.RunAttachedPostResponseHooks(c.Request.Context(), c, body, resp)
+		checkedBody, err := pipeline.RunAttachedPostResponseHooks(c.Request.Context(), common.SafetyContext(c), body, resp)
 		if err != nil {
 			return err
 		}
-		proxycore.MarkRequestLogFirstToken(c)
+		common.MarkRequestLogFirstToken(c)
 		return common.WriteJSONResponse(c, resp.StatusCode, checkedBody)
 	}
 

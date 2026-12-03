@@ -9,8 +9,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"insistanan/api-proxy/internal/infra/upstreamcontrol"
 	"insistanan/api-proxy/internal/infra/upstreamreq"
-	"insistanan/api-proxy/internal/orchestration/upstreamcontrol"
 )
 
 func TestConcurrencyDefaultsAndInvalidExplicitValue(t *testing.T) {
@@ -42,7 +42,7 @@ func TestResolveClientIdentityModes(t *testing.T) {
 		{"不支持伪装的协议池", "claude-code", "claude", true, true, false, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			upstream := &UpstreamConfig{ServiceType: tc.serviceType, ClientIdentityMode: tc.mode, noClientIdentity: tc.noIdentity}
+			upstream := &UpstreamConfig{UpstreamIdentity: UpstreamIdentity{ServiceType: tc.serviceType, ClientIdentityMode: tc.mode}, noClientIdentity: tc.noIdentity}
 			upstream.upstreamProtocol = tc.serviceType
 			enabled, identity := upstream.ResolveClientIdentity(tc.inherited)
 			require.Equal(t, tc.wantEnabled, enabled)
@@ -51,7 +51,7 @@ func TestResolveClientIdentityModes(t *testing.T) {
 	}
 
 	t.Run("chat入口继承antigravity全局身份", func(t *testing.T) {
-		upstream := &UpstreamConfig{ServiceType: "openai", ClientIdentityMode: ClientIdentityInherit}
+		upstream := &UpstreamConfig{UpstreamIdentity: UpstreamIdentity{ServiceType: "openai", ClientIdentityMode: ClientIdentityInherit}}
 		upstream.channelKind = "chat"
 		upstream.clientIdentitySupported = true
 		upstream.inheritedClientIdentity = ClientDisguiseAntigravity
@@ -61,7 +61,7 @@ func TestResolveClientIdentityModes(t *testing.T) {
 	})
 
 	t.Run("gemini入口继承off时关闭伪装", func(t *testing.T) {
-		upstream := &UpstreamConfig{ServiceType: "gemini", ClientIdentityMode: ClientIdentityInherit}
+		upstream := &UpstreamConfig{UpstreamIdentity: UpstreamIdentity{ServiceType: "gemini", ClientIdentityMode: ClientIdentityInherit}}
 		upstream.channelKind = "gemini"
 		upstream.clientIdentitySupported = true
 		upstream.inheritedClientIdentity = ClientDisguiseOff
@@ -71,7 +71,7 @@ func TestResolveClientIdentityModes(t *testing.T) {
 	})
 
 	t.Run("images入口不支持伪装", func(t *testing.T) {
-		upstream := &UpstreamConfig{ServiceType: "openai", ClientIdentityMode: ClientIdentityClaudeCode}
+		upstream := &UpstreamConfig{UpstreamIdentity: UpstreamIdentity{ServiceType: "openai", ClientIdentityMode: ClientIdentityClaudeCode}}
 		upstream.channelKind = "images"
 		upstream.clientIdentitySupported = false
 		enabled, identity := upstream.ResolveClientIdentity()
@@ -80,7 +80,7 @@ func TestResolveClientIdentityModes(t *testing.T) {
 	})
 
 	t.Run("模式值忽略首尾空白", func(t *testing.T) {
-		upstream := &UpstreamConfig{ServiceType: "responses", ClientIdentityMode: " codex "}
+		upstream := &UpstreamConfig{UpstreamIdentity: UpstreamIdentity{ServiceType: "responses", ClientIdentityMode: " codex "}}
 		upstream.upstreamProtocol = "responses"
 		enabled, identity := upstream.ResolveClientIdentity(false)
 		require.True(t, enabled)
@@ -88,14 +88,14 @@ func TestResolveClientIdentityModes(t *testing.T) {
 	})
 
 	t.Run("校验放行新值并拒绝未知值", func(t *testing.T) {
-		require.NoError(t, validateConcurrency(&Config{Upstream: []UpstreamConfig{{Name: "ok", MaxConcurrency: 1, ClientIdentityMode: ClientIdentityClaudeCode}}}))
-		require.NoError(t, validateConcurrency(&Config{ResponsesUpstream: []UpstreamConfig{{Name: "ok", MaxConcurrency: 1, ClientIdentityMode: ClientIdentityCodex}}}))
-		require.Error(t, validateConcurrency(&Config{Upstream: []UpstreamConfig{{Name: "bad", MaxConcurrency: 1, ClientIdentityMode: "unknown"}}}))
+		require.NoError(t, validateConcurrency(&Config{Upstream: []UpstreamConfig{{UpstreamIdentity: UpstreamIdentity{Name: "ok", ClientIdentityMode: ClientIdentityClaudeCode}, UpstreamScheduling: UpstreamScheduling{MaxConcurrency: 1}}}}))
+		require.NoError(t, validateConcurrency(&Config{ResponsesUpstream: []UpstreamConfig{{UpstreamIdentity: UpstreamIdentity{Name: "ok", ClientIdentityMode: ClientIdentityCodex}, UpstreamScheduling: UpstreamScheduling{MaxConcurrency: 1}}}}))
+		require.Error(t, validateConcurrency(&Config{Upstream: []UpstreamConfig{{UpstreamIdentity: UpstreamIdentity{Name: "bad", ClientIdentityMode: "unknown"}, UpstreamScheduling: UpstreamScheduling{MaxConcurrency: 1}}}}))
 	})
 }
 
 func TestConcurrencyMergesAcrossEntrypointsAndUsesMinimum(t *testing.T) {
-	first := UpstreamConfig{BaseURL: "https://EXAMPLE.com/", APIKeys: []string{"fixture"}, ServiceType: "responses", MaxConcurrency: 5}
+	first := UpstreamConfig{UpstreamIdentity: UpstreamIdentity{BaseURL: "https://EXAMPLE.com/", APIKeys: []string{"fixture"}, ServiceType: "responses"}, UpstreamScheduling: UpstreamScheduling{MaxConcurrency: 5}}
 	second := first
 	second.BaseURL = "https://example.com"
 	second.MaxConcurrency = 2
@@ -116,7 +116,7 @@ func TestConcurrencyMergesAcrossEntrypointsAndUsesMinimum(t *testing.T) {
 }
 
 func TestImagesAndChatHaveDifferentActualProtocols(t *testing.T) {
-	upstream := UpstreamConfig{BaseURL: "https://example.com", APIKeys: []string{"fixture"}, ServiceType: "openai", MaxConcurrency: 5}
+	upstream := UpstreamConfig{UpstreamIdentity: UpstreamIdentity{BaseURL: "https://example.com", APIKeys: []string{"fixture"}, ServiceType: "openai"}, UpstreamScheduling: UpstreamScheduling{MaxConcurrency: 5}}
 	manager := &ConfigManager{}
 	manager.publishConfigLocked(Config{ChatUpstream: []UpstreamConfig{upstream}, ImagesUpstream: []UpstreamConfig{upstream}})
 	current := manager.GetConfig()
@@ -125,7 +125,7 @@ func TestImagesAndChatHaveDifferentActualProtocols(t *testing.T) {
 }
 
 func TestDeletedTombstoneDoesNotBlockConfigSaveValidation(t *testing.T) {
-	require.NoError(t, validateConcurrency(&Config{Upstream: []UpstreamConfig{{ID: "deleted", Status: ChannelStatusDeleted}}}))
+	require.NoError(t, validateConcurrency(&Config{Upstream: []UpstreamConfig{{UpstreamIdentity: UpstreamIdentity{ID: "deleted"}, UpstreamScheduling: UpstreamScheduling{Status: ChannelStatusDeleted}}}}))
 }
 
 func TestRequestIdentity_UsesResolvedServiceAddress(t *testing.T) {
@@ -158,8 +158,8 @@ func TestRequestIdentity_UsesResolvedServiceAddress(t *testing.T) {
 		{"Gemini 模型共用额度", "gemini", "https://example.com/v1beta/models/a:generateContent", "https://example.com/v1beta/models/b:streamGenerateContent?alt=sse", true, true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			first := &UpstreamConfig{BaseURL: tc.first, ServiceType: tc.protocol, UseFullURL: tc.firstFull}
-			second := &UpstreamConfig{BaseURL: tc.second, ServiceType: tc.protocol, UseFullURL: tc.secondFull}
+			first := &UpstreamConfig{UpstreamIdentity: UpstreamIdentity{BaseURL: tc.first, ServiceType: tc.protocol, UseFullURL: tc.firstFull}}
+			second := &UpstreamConfig{UpstreamIdentity: UpstreamIdentity{BaseURL: tc.second, ServiceType: tc.protocol, UseFullURL: tc.secondFull}}
 			firstID, secondID := first.RequestIdentity("key"), second.RequestIdentity("key")
 			require.Equal(t, tc.equal, firstID == secondID)
 			require.Equal(t, tc.equal, firstID.Fingerprint() == secondID.Fingerprint())
@@ -170,7 +170,7 @@ func TestRequestIdentity_UsesResolvedServiceAddress(t *testing.T) {
 
 func TestEquivalentAddresses_ShareAdmissionAndCooldown(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		first := UpstreamConfig{BaseURL: "https://example.com", ServiceType: "responses", APIKeys: []string{"key"}, MaxConcurrency: 1}
+		first := UpstreamConfig{UpstreamIdentity: UpstreamIdentity{BaseURL: "https://example.com", ServiceType: "responses", APIKeys: []string{"key"}}, UpstreamScheduling: UpstreamScheduling{MaxConcurrency: 1}}
 		second := first
 		second.BaseURL, second.UseFullURL, second.MaxConcurrency = "https://example.com/v1/responses", true, 3
 		manager := &ConfigManager{}

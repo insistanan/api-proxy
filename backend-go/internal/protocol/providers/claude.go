@@ -4,17 +4,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"insistanan/api-proxy/internal/infra/conversion"
 	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"insistanan/api-proxy/internal/protocol/codec"
+	"insistanan/api-proxy/internal/protocol/prompt"
+	"insistanan/api-proxy/internal/protocol/types"
 	"io"
 	"net/http"
 	"strings"
-
-	"github.com/gin-gonic/gin"
-	"insistanan/api-proxy/internal/dialogue/prompt/cacheinject"
-	"insistanan/api-proxy/internal/dialogue/prompt/copilotopt"
-	"insistanan/api-proxy/internal/infra/config"
-	"insistanan/api-proxy/internal/protocol/types"
 )
 
 // ClaudeProvider Claude 提供商（直接透传）
@@ -23,7 +20,8 @@ type ClaudeProvider struct{}
 // redirectModelInBody 仅修改请求体中的 model 字段，保持其他内容不变
 // 使用 map[string]interface{} 避免结构体字段丢失问题。
 // Claude Code auto mode 的未知字段（含 safeguards）会留下来，这里也不改写 tool_use.id。
-func redirectModelInBody(bodyBytes []byte, upstream *config.UpstreamConfig) []byte {
+func redirectModelInBody(bodyBytes []byte, source conversion.ConversionSource) []byte {
+	upstream := conversion.ConversionOptionsOf(source)
 	decoder := json.NewDecoder(bytes.NewReader(bodyBytes))
 	decoder.UseNumber() // 保留数字精度
 
@@ -37,7 +35,7 @@ func redirectModelInBody(bodyBytes []byte, upstream *config.UpstreamConfig) []by
 		return bodyBytes // 没有 model 字段或类型不对
 	}
 
-	newModel := config.ResolveUpstreamModel(model, upstream)
+	newModel := conversion.ResolveConversionModel(model, upstream)
 	if newModel == model {
 		return bodyBytes // 模型未变，无需重编码
 	}
@@ -52,32 +50,9 @@ func redirectModelInBody(bodyBytes []byte, upstream *config.UpstreamConfig) []by
 	return newBytes
 }
 
-// ConvertToProviderRequest 转换为 Claude 请求（实现真正的透传）。
-// 解析入站请求后交给 BuildRequest。
-func (p *ClaudeProvider) ConvertToProviderRequest(c *gin.Context, upstream *config.UpstreamConfig, apiKey string) (*http.Request, []byte, error) {
-	bodyBytes, err := upstreamreq.ReadBufferedBody(c.Request)
-	if err != nil {
-		return nil, nil, err
-	}
-
-	outcome, err := p.BuildRequest(RequestInput{
-		Ctx:                c.Request.Context(),
-		Method:             c.Request.Method,
-		Path:               c.Request.URL.Path,
-		RawQuery:           c.Request.URL.RawQuery,
-		Header:             c.Request.Header,
-		Body:               bodyBytes,
-		ConversationID:     c.GetString(upstreamreq.ContextKeyConversationUserID),
-		ClaudeCodeDisguise: c.GetBool(upstreamreq.ContextKeyClaudeCodeDisguise),
-	}, upstream, apiKey)
-	if err != nil {
-		return nil, bodyBytes, err
-	}
-	return outcome.Request, outcome.OriginalBody, nil
-}
-
 // BuildRequest 以显式输入构造 Claude 透传请求（不依赖 Gin）。
-func (p *ClaudeProvider) buildRequest(input RequestInput, upstream *config.UpstreamConfig, apiKey string) (*RequestOutcome, error) {
+func (p *ClaudeProvider) buildRequest(input RequestInput, source conversion.ConversionSource, apiKey string) (*RequestOutcome, error) {
+	upstream := conversion.ConversionOptionsOf(source)
 	bodyBytes := input.Body
 
 	// 模型重定向、缓存断点注入和伪装都走 map，不按结构体重编码。
@@ -90,7 +65,7 @@ func (p *ClaudeProvider) buildRequest(input RequestInput, upstream *config.Upstr
 	// 自动 Prompt Caching 断点注入（参照 cc-switch cache_injector）：
 	// 若现有断点 < 4，在 tools 末尾、system 末尾、最新消息与历史 anchor 自动补充 cache_control
 	if upstream == nil || !upstream.DisablePromptCacheInjection {
-		injectedBytes, _, _ := cacheinject.InjectPromptCacheBreakpoints(bodyBytes)
+		injectedBytes, _, _ := prompt.InjectPromptCacheBreakpoints(bodyBytes)
 		bodyBytes = injectedBytes
 	}
 
@@ -133,9 +108,9 @@ func (p *ClaudeProvider) buildRequest(input RequestInput, upstream *config.Upstr
 
 	// Copilot 请求优化：如果上游为 Copilot / Github 兼容渠道，自动计算交互分类并附带 x-initiator / x-interaction-type 请求头
 	hasBeta := req.Header.Get("anthropic-beta") != ""
-	classification := copilotopt.ClassifyRequest(bodyBytes, hasBeta, true, true)
-	copilotopt.ApplyCopilotHeaders(req.Header, classification)
-	if mergedBody, ok := copilotopt.MergeToolResults(bodyBytes); ok {
+	classification := prompt.ClassifyRequest(bodyBytes, hasBeta, true, true)
+	prompt.ApplyCopilotHeaders(req.Header, classification)
+	if mergedBody, ok := prompt.MergeToolResults(bodyBytes); ok {
 		bodyBytes = mergedBody
 	}
 

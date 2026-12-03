@@ -1,19 +1,15 @@
 package clients
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/gin-gonic/gin"
 
 	"insistanan/api-proxy/internal/clients/filetxn"
 )
@@ -38,7 +34,7 @@ func testCodexBuiltinCatalog(t *testing.T, rawEntries ...string) *codexBuiltinCa
 	return catalog
 }
 
-// stubCodexBuiltinCatalog 替换 fetch 变量并重置缓存，供 handler 层测试注入；结束后还原。
+// stubCodexBuiltinCatalog 替换 fetch 变量并重置缓存，供服务层测试注入；结束后还原。
 func stubCodexBuiltinCatalog(t *testing.T, rawEntries ...string) {
 	t.Helper()
 	original := fetchCodexBuiltinCatalog
@@ -62,60 +58,51 @@ func resetCodexBuiltinCacheForTest() {
 	codexBuiltinMu.Unlock()
 }
 
-func performCodexModelRequest(t *testing.T, handler gin.HandlerFunc, method, target string, body any) *httptest.ResponseRecorder {
+func saveCodexModelForTest(t *testing.T, payload map[string]any) error {
 	t.Helper()
-	if payload, ok := body.(map[string]any); ok && method == http.MethodPut {
-		if _, provided := payload["revision"]; !provided {
-			configPath, _, modelsPath, err := resolveCodexPaths()
-			if err != nil {
-				t.Fatal(err)
-			}
-			config, err := filetxn.Read(configPath)
-			if err != nil {
-				t.Fatal(err)
-			}
-			models, err := filetxn.Read(modelsPath)
-			if err != nil {
-				t.Fatal(err)
-			}
-			payload["revision"] = filetxn.RevisionSet(config, models)
-		}
-	}
-	gin.SetMode(gin.TestMode)
-	recorder := httptest.NewRecorder()
-	context, _ := gin.CreateTestContext(recorder)
-	var payload []byte
-	switch typed := body.(type) {
-	case nil:
-		payload = nil
-	default:
-		encoded, err := json.Marshal(typed)
+	if _, provided := payload["revision"]; !provided {
+		configPath, _, modelsPath, err := resolveCodexPaths()
 		if err != nil {
-			t.Fatalf("构造请求体失败: %v", err)
+			t.Fatal(err)
 		}
-		payload = encoded
+		config, err := filetxn.Read(configPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		models, err := filetxn.Read(modelsPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		payload["revision"] = filetxn.RevisionSet(config, models)
 	}
-	context.Request = httptest.NewRequest(method, target, bytes.NewReader(payload))
-	context.Request.Header.Set("Content-Type", "application/json")
-	handler(context)
-	return recorder
+	encoded, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatalf("构造服务参数失败: %v", err)
+	}
+	var req SaveCodexModelCatalogRequest
+	if err := json.Unmarshal(encoded, &req); err != nil {
+		t.Fatalf("解析服务参数失败: %v", err)
+	}
+	result, err := SaveCodexModelCatalog(context.Background(), req)
+	if err == nil && !result.Success {
+		t.Fatal("保存成功时必须返回成功标记")
+	}
+	return err
 }
 
-func TestSaveCodexModelCatalogHandler(t *testing.T) {
-	handler := SaveCodexModelCatalog()
-
+func TestSaveCodexModelCatalogService(t *testing.T) {
 	t.Run("upsert 新模型并写入 models.json", func(t *testing.T) {
 		home := t.TempDir()
 		t.Setenv("CODEX_HOME", home)
 		stubCodexBuiltinCatalog(t, testBuiltinEntrySol)
-		recorder := performCodexModelRequest(t, handler, http.MethodPut, "/settings/codex/model-catalog", map[string]any{
+		saveErr := saveCodexModelForTest(t, map[string]any{
 			"action":        "upsert",
 			"slug":          "my-model",
 			"displayName":   "My Model",
 			"contextWindow": 128000,
 		})
-		if recorder.Code != http.StatusOK {
-			t.Fatalf("状态码错误: %d %s", recorder.Code, recorder.Body.String())
+		if saveErr != nil {
+			t.Fatalf("保存失败: %v", saveErr)
 		}
 		raw, err := os.ReadFile(filepath.Join(home, "models.json"))
 		if err != nil {
@@ -155,23 +142,23 @@ func TestSaveCodexModelCatalogHandler(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte(configSeed), 0600); err != nil {
 			t.Fatalf("写入种子配置失败: %v", err)
 		}
-		upsertRecorder := performCodexModelRequest(t, handler, http.MethodPut, "/settings/codex/model-catalog", map[string]any{
+		saveErr := saveCodexModelForTest(t, map[string]any{
 			"action":                "upsert",
 			"slug":                  "my-ds",
 			"supportsImage":         true,
 			"contextWindow":         1048576,
 			"defaultReasoningLevel": "high",
 		})
-		if upsertRecorder.Code != http.StatusOK {
-			t.Fatalf("upsert 状态码错误: %d %s", upsertRecorder.Code, upsertRecorder.Body.String())
+		if saveErr != nil {
+			t.Fatalf("保存失败: %v", saveErr)
 		}
-		recorder := performCodexModelRequest(t, handler, http.MethodPut, "/settings/codex/model-catalog", map[string]any{
+		saveErr = saveCodexModelForTest(t, map[string]any{
 			"action":          "setDefault",
 			"slug":            "my-ds",
 			"reasoningEffort": "high",
 		})
-		if recorder.Code != http.StatusOK {
-			t.Fatalf("setDefault 状态码错误: %d %s", recorder.Code, recorder.Body.String())
+		if saveErr != nil {
+			t.Fatalf("保存失败: %v", saveErr)
 		}
 		raw, err := os.ReadFile(filepath.Join(home, "config.toml"))
 		if err != nil {
@@ -201,13 +188,13 @@ func TestSaveCodexModelCatalogHandler(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(home, "models.json"), []byte(seed), 0600); err != nil {
 			t.Fatalf("写入种子文件失败: %v", err)
 		}
-		recorder := performCodexModelRequest(t, handler, http.MethodPut, "/settings/codex/model-catalog", map[string]any{
+		saveErr := saveCodexModelForTest(t, map[string]any{
 			"action":          "setDefault",
 			"slug":            "gpt-5.6-sol",
 			"reasoningEffort": "high",
 		})
-		if recorder.Code != http.StatusOK {
-			t.Fatalf("setDefault 状态码错误: %d %s", recorder.Code, recorder.Body.String())
+		if saveErr != nil {
+			t.Fatalf("保存失败: %v", saveErr)
 		}
 		raw, err := os.ReadFile(filepath.Join(home, "models.json"))
 		if err != nil {
@@ -242,12 +229,12 @@ func TestSaveCodexModelCatalogHandler(t *testing.T) {
 		home := t.TempDir()
 		t.Setenv("CODEX_HOME", home)
 		stubCodexBuiltinCatalog(t, testBuiltinEntrySol)
-		recorder := performCodexModelRequest(t, handler, http.MethodPut, "/settings/codex/model-catalog", map[string]any{
+		saveErr := saveCodexModelForTest(t, map[string]any{
 			"action": "setDefault",
 			"slug":   "gpt-5.6-sol",
 		})
-		if recorder.Code != http.StatusOK {
-			t.Fatalf("setDefault 状态码错误: %d %s", recorder.Code, recorder.Body.String())
+		if saveErr != nil {
+			t.Fatalf("保存失败: %v", saveErr)
 		}
 		if _, err := os.Stat(filepath.Join(home, "models.json")); !os.IsNotExist(err) {
 			t.Fatalf("空目录不应创建 models.json: %v", err)
@@ -269,16 +256,16 @@ func TestSaveCodexModelCatalogHandler(t *testing.T) {
 		home := t.TempDir()
 		t.Setenv("CODEX_HOME", home)
 		stubCodexBuiltinCatalog(t, testBuiltinEntrySol)
-		if err := performCodexUpsertAndDefault(t, handler, home); err != nil {
+		if err := performCodexUpsertAndDefault(t); err != nil {
 			t.Fatalf("准备阶段失败: %v", err)
 		}
-		recorder := performCodexModelRequest(t, handler, http.MethodPut, "/settings/codex/model-catalog", map[string]any{
+		saveErr := saveCodexModelForTest(t, map[string]any{
 			"action":               "setDefault",
 			"slug":                 "my-ds",
 			"clearReasoningEffort": true,
 		})
-		if recorder.Code != http.StatusOK {
-			t.Fatalf("状态码错误: %d %s", recorder.Code, recorder.Body.String())
+		if saveErr != nil {
+			t.Fatalf("保存失败: %v", saveErr)
 		}
 		raw, err := os.ReadFile(filepath.Join(home, "config.toml"))
 		if err != nil {
@@ -296,20 +283,20 @@ func TestSaveCodexModelCatalogHandler(t *testing.T) {
 		home := t.TempDir()
 		t.Setenv("CODEX_HOME", home)
 		stubCodexBuiltinCatalog(t, testBuiltinEntrySol)
-		recorder := performCodexModelRequest(t, handler, http.MethodPut, "/settings/codex/model-catalog", map[string]any{
+		saveErr := saveCodexModelForTest(t, map[string]any{
 			"action":        "upsert",
 			"slug":          "my-model",
 			"contextWindow": 128000,
 		})
-		if recorder.Code != http.StatusOK {
-			t.Fatalf("upsert 状态码错误: %d %s", recorder.Code, recorder.Body.String())
+		if saveErr != nil {
+			t.Fatalf("保存失败: %v", saveErr)
 		}
-		recorder = performCodexModelRequest(t, handler, http.MethodPut, "/settings/codex/model-catalog", map[string]any{
+		saveErr = saveCodexModelForTest(t, map[string]any{
 			"action": "delete",
 			"slug":   "my-model",
 		})
-		if recorder.Code != http.StatusOK {
-			t.Fatalf("delete 状态码错误: %d %s", recorder.Code, recorder.Body.String())
+		if saveErr != nil {
+			t.Fatalf("保存失败: %v", saveErr)
 		}
 		raw, err := os.ReadFile(filepath.Join(home, "models.json"))
 		if err != nil {
@@ -324,12 +311,13 @@ func TestSaveCodexModelCatalogHandler(t *testing.T) {
 			t.Fatalf("内置条目应保留: %v", models)
 		}
 
-		recorder = performCodexModelRequest(t, handler, http.MethodPut, "/settings/codex/model-catalog", map[string]any{
+		saveErr = saveCodexModelForTest(t, map[string]any{
 			"action": "delete",
 			"slug":   "not-exist",
 		})
-		if recorder.Code != http.StatusBadRequest {
-			t.Fatalf("删除不存在的模型应返回 400: %d %s", recorder.Code, recorder.Body.String())
+		var inputErr CodexUserInputError
+		if !errors.As(saveErr, &inputErr) {
+			t.Fatalf("应返回输入错误，实际为: %v", saveErr)
 		}
 	})
 
@@ -346,12 +334,12 @@ func TestSaveCodexModelCatalogHandler(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte(configSeed), 0600); err != nil {
 			t.Fatalf("写入种子配置失败: %v", err)
 		}
-		recorder := performCodexModelRequest(t, handler, http.MethodPut, "/settings/codex/model-catalog", map[string]any{
+		saveErr := saveCodexModelForTest(t, map[string]any{
 			"action": "delete",
 			"slug":   "my-ds",
 		})
-		if recorder.Code != http.StatusOK {
-			t.Fatalf("delete 状态码错误: %d %s", recorder.Code, recorder.Body.String())
+		if saveErr != nil {
+			t.Fatalf("保存失败: %v", saveErr)
 		}
 		raw, err := os.ReadFile(filepath.Join(home, "config.toml"))
 		if err != nil {
@@ -383,14 +371,14 @@ func TestSaveCodexModelCatalogHandler(t *testing.T) {
 		home := t.TempDir()
 		t.Setenv("CODEX_HOME", home)
 		stubCodexBuiltinCatalog(t) // 无种子条目 = fetch 失败
-		recorder := performCodexModelRequest(t, handler, http.MethodPut, "/settings/codex/model-catalog", map[string]any{
+		saveErr := saveCodexModelForTest(t, map[string]any{
 			"action":        "upsert",
 			"template":      "generic",
 			"slug":          "my-model",
 			"contextWindow": 128000,
 		})
-		if recorder.Code != http.StatusInternalServerError {
-			t.Fatalf("内置清单不可用时 upsert 应返回 500: %d %s", recorder.Code, recorder.Body.String())
+		if saveErr == nil || !strings.Contains(saveErr.Error(), "获取 Codex 内置模型清单失败") {
+			t.Fatalf("应明确返回内置清单读取错误，实际为: %v", saveErr)
 		}
 	})
 
@@ -408,39 +396,38 @@ func TestSaveCodexModelCatalogHandler(t *testing.T) {
 		}
 		for _, tt := range tests {
 			t.Run(tt.name, func(t *testing.T) {
-				recorder := performCodexModelRequest(t, handler, http.MethodPut, "/settings/codex/model-catalog", tt.body)
-				if recorder.Code != http.StatusBadRequest {
-					t.Fatalf("应返回 400: %d %s", recorder.Code, recorder.Body.String())
+				saveErr := saveCodexModelForTest(t, tt.body)
+				var inputErr CodexUserInputError
+				if !errors.As(saveErr, &inputErr) {
+					t.Fatalf("应返回输入错误，实际为: %v", saveErr)
 				}
 			})
 		}
 	})
 }
 
-func performCodexUpsertAndDefault(t *testing.T, handler gin.HandlerFunc, home string) error {
+func performCodexUpsertAndDefault(t *testing.T) error {
 	t.Helper()
-	recorder := performCodexModelRequest(t, handler, http.MethodPut, "/settings/codex/model-catalog", map[string]any{
+	saveErr := saveCodexModelForTest(t, map[string]any{
 		"action":        "upsert",
 		"slug":          "my-ds",
 		"contextWindow": 128000,
 	})
-	if recorder.Code != http.StatusOK {
-		return fmt.Errorf("upsert 失败: %d %s", recorder.Code, recorder.Body.String())
+	if saveErr != nil {
+		return fmt.Errorf("upsert 失败: %w", saveErr)
 	}
-	recorder = performCodexModelRequest(t, handler, http.MethodPut, "/settings/codex/model-catalog", map[string]any{
+	saveErr = saveCodexModelForTest(t, map[string]any{
 		"action":          "setDefault",
 		"slug":            "my-ds",
 		"reasoningEffort": "high",
 	})
-	if recorder.Code != http.StatusOK {
-		return fmt.Errorf("setDefault 失败: %d %s", recorder.Code, recorder.Body.String())
+	if saveErr != nil {
+		return fmt.Errorf("setDefault 失败: %w", saveErr)
 	}
 	return nil
 }
 
 func TestGetCodexSettingsWithCatalog(t *testing.T) {
-	handler := GetCodexSettings()
-
 	t.Run("返回模型目录、内置清单与 builtin 标记", func(t *testing.T) {
 		home := t.TempDir()
 		t.Setenv("CODEX_HOME", home)
@@ -454,13 +441,9 @@ func TestGetCodexSettingsWithCatalog(t *testing.T) {
 			t.Fatalf("写入种子配置失败: %v", err)
 		}
 
-		recorder := performCodexModelRequest(t, handler, http.MethodGet, "/settings/codex", nil)
-		if recorder.Code != http.StatusOK {
-			t.Fatalf("状态码错误: %d %s", recorder.Code, recorder.Body.String())
-		}
-		var response codexSettingsResponse
-		if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
-			t.Fatalf("解析响应失败: %v", err)
+		response, err := GetCodexSettings(context.Background())
+		if err != nil {
+			t.Fatalf("读取设置失败: %v", err)
 		}
 		if !response.ModelsExists || response.Model != "my-ds" || response.ModelReasoningEffort != "high" {
 			t.Fatalf("根级模型字段错误: %+v", response)
@@ -494,13 +477,9 @@ func TestGetCodexSettingsWithCatalog(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(home, "models.json"), []byte("{invalid"), 0600); err != nil {
 			t.Fatalf("写入损坏文件失败: %v", err)
 		}
-		recorder := performCodexModelRequest(t, handler, http.MethodGet, "/settings/codex", nil)
-		if recorder.Code != http.StatusOK {
-			t.Fatalf("损坏的 models.json 不应阻断设置页: %d %s", recorder.Code, recorder.Body.String())
-		}
-		var response codexSettingsResponse
-		if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
-			t.Fatalf("解析响应失败: %v", err)
+		response, err := GetCodexSettings(context.Background())
+		if err != nil {
+			t.Fatalf("读取设置失败: %v", err)
 		}
 		if response.ModelsError == "" {
 			t.Fatal("应包含 modelsError")
@@ -517,13 +496,9 @@ func TestGetCodexSettingsWithCatalog(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(home, "models.json"), []byte(`{"models":[{"slug":"my-ds","display_name":"My DS","input_modalities":["text"],"context_window":1048576,"max_context_window":1048576,"supported_reasoning_levels":[]}],"models_note":"x"}`), 0600); err != nil {
 			t.Fatalf("写入种子文件失败: %v", err)
 		}
-		recorder := performCodexModelRequest(t, handler, http.MethodGet, "/settings/codex", nil)
-		if recorder.Code != http.StatusOK {
-			t.Fatalf("获取失败不应阻断设置页: %d %s", recorder.Code, recorder.Body.String())
-		}
-		var response codexSettingsResponse
-		if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
-			t.Fatalf("解析响应失败: %v", err)
+		response, err := GetCodexSettings(context.Background())
+		if err != nil {
+			t.Fatalf("读取设置失败: %v", err)
 		}
 		if response.BuiltinError == "" {
 			t.Fatal("应包含 builtinError")

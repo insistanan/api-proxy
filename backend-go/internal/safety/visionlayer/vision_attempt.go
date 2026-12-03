@@ -2,23 +2,21 @@ package visionlayer
 
 import (
 	"fmt"
-	"io"
-	"net/http"
-	"strings"
-	"sync/atomic"
-	"time"
-
-	"github.com/gin-gonic/gin"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/infra/httpclient"
+	"insistanan/api-proxy/internal/infra/upstreamcontrol"
 	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"insistanan/api-proxy/internal/orchestration/scheduler"
-	"insistanan/api-proxy/internal/orchestration/upstreamcontrol"
 	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/providers"
 	"insistanan/api-proxy/internal/protocol/types"
 	"insistanan/api-proxy/internal/protocol/visionmedia"
 	"insistanan/api-proxy/internal/storage/metrics"
+	"io"
+	"net/http"
+	"strings"
+	"sync/atomic"
+	"time"
 )
 
 type visionHealthOutcome uint8
@@ -40,7 +38,7 @@ type visionAttemptResult struct {
 // requestImageDescriptions 只发送已完成模型解析的图片批次。
 // maxFailures 只限制单渠道尝试次数，不参与判断错误是否允许跨渠道重试。
 func requestImageDescriptions(
-	c *gin.Context,
+	c *http.Request,
 	envCfg *config.EnvConfig,
 	cfgManager *config.ConfigManager,
 	channelScheduler *scheduler.ChannelScheduler,
@@ -50,7 +48,7 @@ func requestImageDescriptions(
 	images []visionImage,
 	maxFailures int,
 ) visionAttemptResult {
-	if err := c.Request.Context().Err(); err != nil {
+	if err := c.Context().Err(); err != nil {
 		return visionAttemptResult{err: err}
 	}
 	upstream := selection.Upstream
@@ -85,7 +83,7 @@ func requestImageDescriptions(
 		// 失败与暂停按 URL + Key 隔离，前一地址不能排除备用地址的同一个 Key。
 		failedKeys := make(map[string]bool)
 		for attempt := 0; attempt < len(upstream.APIKeys); attempt++ {
-			if err := c.Request.Context().Err(); err != nil {
+			if err := c.Context().Err(); err != nil {
 				return visionAttemptResult{err: err}
 			}
 			apiKey, keyErr := cfgManager.GetNextAPIKey(&keySelection, failedKeys, "VisionLayer")
@@ -116,12 +114,12 @@ func requestImageDescriptions(
 			metricsRequestID := channelScheduler.RecordRequestConnected(baseURL, apiKey, visionModel, selection.ChannelIndex, channelKind)
 			response, requestErr := httpclient.SendForUpstream(request, timeout, cfgManager, upstreamCopy, apiKey)
 			if requestErr != nil {
-				if c.Request.Context().Err() != nil || upstreamcontrol.IsLocalError(requestErr) {
+				if c.Context().Err() != nil || upstreamcontrol.IsLocalError(requestErr) {
 					channelScheduler.MetricsManager(channelKind).RecordRequestFinalizeNeutral(baseURL, apiKey, selection.ChannelIndex, metricsRequestID)
 					channelScheduler.RecordRequestEnd(baseURL, apiKey, selection.ChannelIndex, channelKind)
 					recordVisionAttempt(channelScheduler, selection, upstream, visionRequestID, visionModel, baseURL, apiKey, "cancelled", 0, false, attemptStart, "local_admission", requestErr.Error(), false, nil)
 					return visionAttemptResult{
-						retryable: c.Request.Context().Err() == nil,
+						retryable: c.Context().Err() == nil,
 						err:       requestErr,
 					}
 				}
@@ -141,7 +139,7 @@ func requestImageDescriptions(
 
 			body, readErr := io.ReadAll(response.Body)
 			response.Body.Close()
-			if cancelErr := c.Request.Context().Err(); cancelErr != nil {
+			if cancelErr := c.Context().Err(); cancelErr != nil {
 				channelScheduler.MetricsManager(channelKind).RecordRequestFinalizeNeutral(baseURL, apiKey, selection.ChannelIndex, metricsRequestID)
 				channelScheduler.RecordRequestEnd(baseURL, apiKey, selection.ChannelIndex, channelKind)
 				recordVisionAttempt(channelScheduler, selection, upstream, visionRequestID, visionModel, baseURL, apiKey, "cancelled", response.StatusCode, false, attemptStart, "client_cancelled", cancelErr.Error(), false, nil)
@@ -204,7 +202,7 @@ func requestImageDescriptions(
 }
 
 func buildProviderRequest(
-	c *gin.Context,
+	c *http.Request,
 	provider providers.Provider,
 	upstream *config.UpstreamConfig,
 	apiKey string,
@@ -214,10 +212,10 @@ func buildProviderRequest(
 	// 以显式输入构造图片理解请求，不再复制伪造 gin 请求形态。
 	// 保留客户端 header（透明代理语义），但目标固定为 Messages 协议。
 	outcome, err := providers.BuildUpstreamRequest(provider, providers.RequestInput{
-		Ctx:    c.Request.Context(),
+		Ctx:    c.Context(),
 		Method: http.MethodPost,
 		Path:   "/v1/messages",
-		Header: c.Request.Header.Clone(),
+		Header: c.Header.Clone(),
 		Body:   body,
 	}, upstream, apiKey)
 	if err != nil {

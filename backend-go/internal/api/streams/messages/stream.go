@@ -11,6 +11,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"insistanan/api-proxy/internal/api/common"
 	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/contract"
@@ -26,7 +27,6 @@ import (
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/protocol/providers"
 	"insistanan/api-proxy/internal/protocol/types"
-	"insistanan/api-proxy/internal/proxycore"
 	"insistanan/api-proxy/internal/safety/pipeline"
 	"insistanan/api-proxy/internal/storage/logbody"
 	"insistanan/api-proxy/internal/storage/logger"
@@ -176,9 +176,9 @@ func HandleStreamResponse(
 	requestBody []byte,
 	requestModel string,
 ) (*types.Usage, error) {
-	envCfg = proxycore.RequestLogEnv(c, envCfg)
+	envCfg = common.RequestLogEnv(c, envCfg)
 	defer codec.BindStreamBody(c.Request.Context(), resp.Body)()
-	stopVeto := pipeline.BindAttachedStreamVeto(c, resp.Body)
+	stopVeto := pipeline.BindAttachedStreamVeto(common.SafetyContext(c), resp.Body)
 	defer stopVeto()
 	streamCtx, cancelStream := context.WithCancel(c.Request.Context())
 	defer cancelStream()
@@ -229,11 +229,11 @@ func HandleStreamResponse(
 		select {
 		case <-c.Request.Context().Done():
 			return nil, c.Request.Context().Err()
-		case <-pipeline.AttachedStreamVetoDone(c):
-			return nil, pipeline.HandleAttachedStreamVeto(c)
+		case <-pipeline.AttachedStreamVetoDone(common.SafetyContext(c)):
+			return nil, pipeline.HandleAttachedStreamVeto(common.SafetyContext(c))
 
 		case err, ok := <-errChan:
-			if vetoErr := pipeline.AttachedStreamVetoError(c); vetoErr != nil {
+			if vetoErr := pipeline.AttachedStreamVetoError(common.SafetyContext(c)); vetoErr != nil {
 				return nil, vetoErr
 			}
 			if !ok {
@@ -246,7 +246,7 @@ func HandleStreamResponse(
 			}
 
 		case event, ok := <-eventChan:
-			if err := pipeline.AttachedStreamVetoError(c); err != nil {
+			if err := pipeline.AttachedStreamVetoError(common.SafetyContext(c)); err != nil {
 				return nil, err
 			}
 			if !ok {
@@ -275,7 +275,7 @@ func HandleStreamResponse(
 	var flusher http.Flusher = w
 
 	ctx := NewStreamContext(c.Request.Context(), envCfg)
-	ctx.ReasoningScope = providers.ReasoningCacheScope(c.GetString(upstreamreq.ContextKeyConversationUserID), upstream, requestModel)
+	ctx.ReasoningScope = providers.ReasoningCacheScope(common.ProxyContext(c).State.ConversationID, upstream, requestModel)
 	ctx.RequestModel = requestModel
 	ctx.LowQuality = upstream.LowQuality
 	seedSynthesizerFromRequest(ctx, requestBody)
@@ -322,14 +322,14 @@ func ProcessStreamEvents(
 			logPartialResponse(c, ctx, envCfg)
 			return ctx.upstreamUsageSnapshot(), c.Request.Context().Err()
 
-		case <-pipeline.AttachedStreamVetoDone(c):
+		case <-pipeline.AttachedStreamVetoDone(common.SafetyContext(c)):
 			// 危险命令 AI 闸门的事后否决：用户在否决窗口内加黑名单，
 			// 终止当前流，错误 SSE 和终止序列由协议上层统一写出。
 			logPartialResponse(c, ctx, envCfg)
-			return ctx.upstreamUsageSnapshot(), pipeline.HandleAttachedStreamVeto(c)
+			return ctx.upstreamUsageSnapshot(), pipeline.HandleAttachedStreamVeto(common.SafetyContext(c))
 
 		case event, ok := <-eventChan:
-			if err := pipeline.AttachedStreamVetoError(c); err != nil {
+			if err := pipeline.AttachedStreamVetoError(common.SafetyContext(c)); err != nil {
 				logPartialResponse(c, ctx, envCfg)
 				return ctx.upstreamUsageSnapshot(), err
 			}
@@ -342,7 +342,7 @@ func ProcessStreamEvents(
 			}
 
 		case err, ok := <-errChan:
-			if vetoErr := pipeline.AttachedStreamVetoError(c); vetoErr != nil {
+			if vetoErr := pipeline.AttachedStreamVetoError(common.SafetyContext(c)); vetoErr != nil {
 				logPartialResponse(c, ctx, envCfg)
 				return ctx.upstreamUsageSnapshot(), vetoErr
 			}
@@ -356,7 +356,7 @@ func ProcessStreamEvents(
 
 		}
 	}
-	remaining, err := pipeline.DrainAttachedStreamRestoration(c)
+	remaining, err := pipeline.DrainAttachedStreamRestoration(common.SafetyContext(c))
 	if err != nil {
 		return ctx.upstreamUsageSnapshot(), err
 	}
@@ -365,7 +365,7 @@ func ProcessStreamEvents(
 			return ctx.upstreamUsageSnapshot(), err
 		}
 	}
-	if err := pipeline.FlushAttachedStreamHooks(c); err != nil {
+	if err := pipeline.FlushAttachedStreamHooks(common.SafetyContext(c)); err != nil {
 		return ctx.upstreamUsageSnapshot(), err
 	}
 	if ctx.onDemandCompact && !ctx.Compaction.Complete {
@@ -385,7 +385,7 @@ func ProcessStreamEvent(
 	requestBody []byte,
 ) error {
 	ctx.bindCompaction(requestBody)
-	if err := pipeline.AttachedStreamVetoError(c); err != nil {
+	if err := pipeline.AttachedStreamVetoError(common.SafetyContext(c)); err != nil {
 		return err
 	}
 	if err := streamEventError(event); err != nil {
@@ -425,15 +425,15 @@ func ProcessStreamEvent(
 	if hasEventData {
 		ctx.captureReasoningContext(eventData)
 		text, toolArguments := streamSafetyFragments(eventData)
-		if err := pipeline.FeedAttachedStreamText(c, text); err != nil {
+		if err := pipeline.FeedAttachedStreamText(common.SafetyContext(c), text); err != nil {
 			return err
 		}
 		for _, toolArgument := range toolArguments {
 			var err error
 			if toolArgument.snapshot {
-				err = pipeline.FeedAttachedStreamToolArgumentsSnapshot(c, toolArgument.key, toolArgument.fragment, toolArgument.name)
+				err = pipeline.FeedAttachedStreamToolArgumentsSnapshot(common.SafetyContext(c), toolArgument.key, toolArgument.fragment, toolArgument.name)
 			} else {
-				err = pipeline.FeedAttachedStreamToolArgumentsForKey(c, toolArgument.key, toolArgument.fragment, toolArgument.name)
+				err = pipeline.FeedAttachedStreamToolArgumentsForKey(common.SafetyContext(c), toolArgument.key, toolArgument.fragment, toolArgument.name)
 			}
 			if err != nil {
 				return err
@@ -543,7 +543,7 @@ func ProcessStreamEvent(
 			eventToSend = corrected
 		}
 	}
-	eventToSend, err := pipeline.RestoreAttachedSSEEvent(c, eventToSend)
+	eventToSend, err := pipeline.RestoreAttachedSSEEvent(common.SafetyContext(c), eventToSend)
 	if err != nil {
 		return err
 	}

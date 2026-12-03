@@ -8,28 +8,10 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 )
 
 const (
-	ContextKeyClaudeCodeDisguise = "client-disguise-claude-code"
-	ContextKeyCodexDisguise      = "client-disguise-codex"
-	// ContextKeyConversationUserID 由 RunProxyRequest 在会话观测后写入，
-	// 供协议回调（如 HandleSuccess）取用注册表生成的会话记录 ID。
-	ContextKeyConversationUserID = "conversation-user-id"
-	// ContextKeyRequestLogID 由 RunProxyRequest 写入，把同一请求的
-	// client/upstream/response 流量日志串到同一 requestId。
-	ContextKeyRequestLogID = "logger-request-id"
-	// ContextKeyResponsesPreviousIDDropped 表示转换器为避免服务端链与
-	// 完整历史叠加而主动移除了 previous_response_id。响应出口不能再伪造
-	// 旧 PreviousID 元数据。
-	ContextKeyResponsesPreviousIDDropped = "responses-previous-id-dropped"
-	// ContextKeyResponsesHistoryBoundary 表示当前 Responses input 已经成为
-	// 新的本地历史根。非原生 Responses 转换器不能再把旧 session 追加到它
-	// 前面，响应持久化也必须替换旧历史而不是按普通轮次合并。
-	ContextKeyResponsesHistoryBoundary = "responses-history-boundary"
-
 	// 伪装版本默认值：与真实客户端版本对齐。
 	defaultClaudeCodeDisguiseVersion = "2.1.238"
 	defaultCodexDisguiseVersion      = "0.150.1"
@@ -147,12 +129,6 @@ func antigravityDisguiseVersion() string {
 func openCodeDisguiseVersion() string {
 	_, _, _, effOpenCode, _, _ := GetEffectiveDisguiseVersions()
 	return effOpenCode
-}
-
-// PrepareUpstreamHeaders 准备上游请求头（统一头部处理逻辑）
-// 保留原始请求头，移除代理相关头部，设置认证头
-func PrepareUpstreamHeaders(c *gin.Context, targetHost string) http.Header {
-	return PrepareUpstreamHeadersFromHeader(c.Request.Header, targetHost)
 }
 
 // PrepareUpstreamHeadersFromHeader 以显式请求头准备上游请求头
@@ -476,7 +452,8 @@ func antigravityUserAgent() string {
 		" (aidev_client; os_type=" + osType + "; arch=" + arch + "; cl=1033148117; auth_method=consumer)"
 }
 
-func codexUserAgentForVersion(version string) string {	switch runtime.GOOS {
+func codexUserAgentForVersion(version string) string {
+	switch runtime.GOOS {
 	case "darwin":
 		return "codex_cli_rs/" + version + " (Mac OS; " + runtime.GOARCH + ") " + codexTargetTriple()
 	case "windows":

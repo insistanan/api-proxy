@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"insistanan/api-proxy/internal/orchestration/upstreamcontrol"
+	"insistanan/api-proxy/internal/infra/upstreamcontrol"
 	"insistanan/api-proxy/internal/storage/atomicfile"
 )
 
@@ -106,9 +106,7 @@ func TestWatcherSurvivesAtomicReplacements(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = cm.Close() })
 
-	if _, err := cm.AddChannel("messages", UpstreamConfig{
-		Name: "ch-0", BaseURL: "https://a.example.com", APIKeys: []string{"k0"},
-	}); err != nil {
+	if _, err := cm.AddChannel("messages", UpstreamConfig{UpstreamIdentity: UpstreamIdentity{Name: "ch-0", BaseURL: "https://a.example.com", APIKeys: []string{"k0"}}}); err != nil {
 		t.Fatalf("添加渠道失败: %v", err)
 	}
 
@@ -116,10 +114,7 @@ func TestWatcherSurvivesAtomicReplacements(t *testing.T) {
 	externalWrite := func(name string) {
 		t.Helper()
 		cfg := cm.GetConfig()
-		cfg.Upstream = append(cfg.Upstream, UpstreamConfig{
-			ID: name, Name: name, Status: ChannelStatusActive, BaseURL: "https://b.example.com", APIKeys: []string{"k1"},
-			MaxConcurrency: upstreamcontrol.DefaultConcurrency,
-		})
+		cfg.Upstream = append(cfg.Upstream, UpstreamConfig{UpstreamIdentity: UpstreamIdentity{ID: name, Name: name, BaseURL: "https://b.example.com", APIKeys: []string{"k1"}}, UpstreamScheduling: UpstreamScheduling{Status: ChannelStatusActive, MaxConcurrency: upstreamcontrol.DefaultConcurrency}})
 		data, _ := json.MarshalIndent(cfg, "", "  ")
 		tmp := filepath.Join(dir, ".external-write.tmp")
 		if err := os.WriteFile(tmp, data, 0o600); err != nil {
@@ -137,9 +132,7 @@ func TestWatcherSurvivesAtomicReplacements(t *testing.T) {
 	waitForConfig(t, cm, func(c Config) bool { return len(c.Upstream) == 3 }, "第二次外部原子替换生效（watcher 未失效）")
 
 	// 再经 API 修改一次，确认自身保存路径在连续外部替换后仍正常。
-	if _, err := cm.AddChannel("messages", UpstreamConfig{
-		Name: "ch-3", BaseURL: "https://c.example.com", APIKeys: []string{"k2"},
-	}); err != nil {
+	if _, err := cm.AddChannel("messages", UpstreamConfig{UpstreamIdentity: UpstreamIdentity{Name: "ch-3", BaseURL: "https://c.example.com", APIKeys: []string{"k2"}}}); err != nil {
 		t.Fatalf("API 添加渠道失败: %v", err)
 	}
 	waitForConfig(t, cm, func(c Config) bool { return len(c.Upstream) == 4 }, "API 提交生效")
@@ -156,9 +149,7 @@ func TestWatcherSurvivesBriefDeleteAndRecreate(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = cm.Close() })
 
-	if _, err := cm.AddChannel("messages", UpstreamConfig{
-		Name: "ch-0", BaseURL: "https://a.example.com", APIKeys: []string{"k0"},
-	}); err != nil {
+	if _, err := cm.AddChannel("messages", UpstreamConfig{UpstreamIdentity: UpstreamIdentity{Name: "ch-0", BaseURL: "https://a.example.com", APIKeys: []string{"k0"}}}); err != nil {
 		t.Fatalf("添加渠道失败: %v", err)
 	}
 
@@ -173,10 +164,7 @@ func TestWatcherSurvivesBriefDeleteAndRecreate(t *testing.T) {
 
 	// 恢复（带新增渠道）：重载生效。
 	cfg := cm.GetConfig()
-	cfg.Upstream = append(cfg.Upstream, UpstreamConfig{
-		ID: "ch-restored", Name: "ch-restored", Status: ChannelStatusActive, BaseURL: "https://r.example.com", APIKeys: []string{"k1"},
-		MaxConcurrency: upstreamcontrol.DefaultConcurrency,
-	})
+	cfg.Upstream = append(cfg.Upstream, UpstreamConfig{UpstreamIdentity: UpstreamIdentity{ID: "ch-restored", Name: "ch-restored", BaseURL: "https://r.example.com", APIKeys: []string{"k1"}}, UpstreamScheduling: UpstreamScheduling{Status: ChannelStatusActive, MaxConcurrency: upstreamcontrol.DefaultConcurrency}})
 	data, _ := json.MarshalIndent(cfg, "", "  ")
 	if err := os.WriteFile(configFile, data, 0o600); err != nil {
 		t.Fatal(err)
@@ -195,9 +183,7 @@ func TestInvalidJSONKeepsLastValidSnapshot(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = cm.Close() })
 
-	if _, err := cm.AddChannel("messages", UpstreamConfig{
-		Name: "ch-0", BaseURL: "https://a.example.com", APIKeys: []string{"k0"},
-	}); err != nil {
+	if _, err := cm.AddChannel("messages", UpstreamConfig{UpstreamIdentity: UpstreamIdentity{Name: "ch-0", BaseURL: "https://a.example.com", APIKeys: []string{"k0"}}}); err != nil {
 		t.Fatalf("添加渠道失败: %v", err)
 	}
 
@@ -239,9 +225,7 @@ func TestSelfCommitDoesNotTriggerReloadLoop(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = cm.Close() })
 
-	if _, err := cm.AddChannel("messages", UpstreamConfig{
-		Name: "ch-0", BaseURL: "https://a.example.com", APIKeys: []string{"k0"},
-	}); err != nil {
+	if _, err := cm.AddChannel("messages", UpstreamConfig{UpstreamIdentity: UpstreamIdentity{Name: "ch-0", BaseURL: "https://a.example.com", APIKeys: []string{"k0"}}}); err != nil {
 		t.Fatalf("添加渠道失败: %v", err)
 	}
 
@@ -284,9 +268,7 @@ func TestFailedCommitKeepsSnapshotConsistent(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = cm.Close() })
 
-	if _, err := cm.AddChannel("messages", UpstreamConfig{
-		Name: "ch-0", BaseURL: "https://a.example.com", APIKeys: []string{"k0"},
-	}); err != nil {
+	if _, err := cm.AddChannel("messages", UpstreamConfig{UpstreamIdentity: UpstreamIdentity{Name: "ch-0", BaseURL: "https://a.example.com", APIKeys: []string{"k0"}}}); err != nil {
 		t.Fatalf("添加渠道失败: %v", err)
 	}
 
@@ -300,9 +282,7 @@ func TestFailedCommitKeepsSnapshotConsistent(t *testing.T) {
 	}
 
 	before := cm.GetConfig()
-	_, err = cm.AddChannel("messages", UpstreamConfig{
-		Name: "ch-fail", BaseURL: "https://f.example.com", APIKeys: []string{"kf"},
-	})
+	_, err = cm.AddChannel("messages", UpstreamConfig{UpstreamIdentity: UpstreamIdentity{Name: "ch-fail", BaseURL: "https://f.example.com", APIKeys: []string{"kf"}}})
 	if err == nil {
 		t.Fatal("提交应失败（备份目录被占位文件阻塞）")
 	}

@@ -16,8 +16,8 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 	"insistanan/api-proxy/internal/infra/config"
+	"insistanan/api-proxy/internal/infra/upstreamcontrol"
 	"insistanan/api-proxy/internal/orchestration/scheduler"
-	"insistanan/api-proxy/internal/orchestration/upstreamcontrol"
 	"insistanan/api-proxy/internal/protocol/types"
 	"insistanan/api-proxy/internal/storage/logger"
 )
@@ -55,16 +55,16 @@ func TestSingleModelCancelledAttemptDoesNotSelectKey(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	selected := 0
-	upstream := &config.UpstreamConfig{BaseURL: "https://example.invalid", APIKeys: []string{"key"}}
+	upstream := &config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{BaseURL: "https://example.invalid", APIKeys: []string{"key"}}}
 	result := runConfiguredAttempt(t, UpstreamAttempt{
 		Context: newAttemptTestContext(ctx), EnvConfig: &config.EnvConfig{}, ConfigManager: h.cfgManager,
 		MetricsManager: h.metricsManager, ChannelScheduler: h.channelScheduler, Upstream: upstream,
 		RequestedModel: "model", URLResults: BuildDefaultURLResults(upstream.GetAllBaseURLs()),
 		NextAPIKey: func(*config.UpstreamConfig, map[string]bool) (string, error) { selected++; return "key", nil },
-		BuildRequest: func(*gin.Context, *config.UpstreamConfig, string) (*http.Request, error) {
+		BuildRequest: func(*ProxyContext, *config.UpstreamConfig, string) (*http.Request, error) {
 			return nil, errors.New("不应构建请求")
 		},
-		HandleSuccess: func(*gin.Context, *http.Response, *config.UpstreamConfig, string) (*types.Usage, error) {
+		HandleSuccess: func(*ProxyContext, *http.Response, *config.UpstreamConfig, string) (*types.Usage, error) {
 			return nil, errors.New("不应处理响应")
 		},
 	})
@@ -83,7 +83,7 @@ func TestUnavailableCombinationRotatesWithinChannel(t *testing.T) {
 				_, _ = io.WriteString(w, `{"ok":true}`)
 			}))
 			defer server.Close()
-			upstream := &config.UpstreamConfig{BaseURL: server.URL, APIKeys: []string{"one", "two"}, ServiceType: "claude"}
+			upstream := &config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{BaseURL: server.URL, APIKeys: []string{"one", "two"}, ServiceType: "claude"}}
 			if mode == "其他URL" {
 				upstream.BaseURLs = []string{"https://unavailable.invalid", server.URL}
 				upstream.APIKeys = []string{"one"}
@@ -124,18 +124,18 @@ func TestUnavailableCombinationRotatesWithinChannel(t *testing.T) {
 					selected++
 					return rotatingKeySelector(up, failed)
 				},
-				BuildRequest: func(c *gin.Context, up *config.UpstreamConfig, key string) (*http.Request, error) {
+				BuildRequest: func(c *ProxyContext, up *config.UpstreamConfig, key string) (*http.Request, error) {
 					req, err := http.NewRequestWithContext(c.Request.Context(), http.MethodPost, up.GetEffectiveBaseURL(), strings.NewReader(`{}`))
 					if err == nil {
 						req.Header.Set("X-Api-Key", key)
 					}
 					return req, err
 				},
-				HandleSuccess: func(c *gin.Context, resp *http.Response, _ *config.UpstreamConfig, _ string) (*types.Usage, error) {
+				HandleSuccess: func(c *ProxyContext, resp *http.Response, _ *config.UpstreamConfig, _ string) (*types.Usage, error) {
 					defer resp.Body.Close()
 					_, err := io.Copy(io.Discard, resp.Body)
 					if err == nil {
-						c.Status(http.StatusOK)
+						writeProxyTestStatus(c, http.StatusOK)
 					}
 					return nil, err
 				},
@@ -174,21 +174,21 @@ func TestCompatibilityRetryCancellationStopsFurtherRequests(t *testing.T) {
 		_, _ = w.Write([]byte(`{"error":{"message":"prompt_cache_key is not supported"}}`))
 	}))
 	defer server.Close()
-	upstream := &config.UpstreamConfig{BaseURL: server.URL, APIKeys: []string{"key-a", "key-b"}, ServiceType: "openai"}
+	upstream := &config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{BaseURL: server.URL, APIKeys: []string{"key-a", "key-b"}, ServiceType: "openai"}}
 	builds := 0
 	result := runConfiguredAttempt(t, UpstreamAttempt{
 		Context: newAttemptTestContext(ctx), EnvConfig: &config.EnvConfig{LogLevel: "error"},
 		ConfigManager: h.cfgManager, MetricsManager: h.metricsManager, ChannelScheduler: h.channelScheduler,
 		Kind: scheduler.ChannelKindMessages, APIType: "Messages", Upstream: upstream, RequestedModel: "model",
 		URLResults: BuildDefaultURLResults(upstream.GetAllBaseURLs()), RequestBody: []byte(`{}`), NextAPIKey: rotatingKeySelector,
-		BuildRequest: func(c *gin.Context, up *config.UpstreamConfig, _ string) (*http.Request, error) {
+		BuildRequest: func(c *ProxyContext, up *config.UpstreamConfig, _ string) (*http.Request, error) {
 			builds++
 			if builds == 2 {
 				cancel()
 			}
 			return http.NewRequestWithContext(c.Request.Context(), http.MethodPost, up.BaseURL, strings.NewReader(`{}`))
 		},
-		HandleSuccess: func(*gin.Context, *http.Response, *config.UpstreamConfig, string) (*types.Usage, error) {
+		HandleSuccess: func(*ProxyContext, *http.Response, *config.UpstreamConfig, string) (*types.Usage, error) {
 			return nil, errors.New("不应处理成功响应")
 		},
 	})
@@ -206,16 +206,16 @@ func TestBufferedResponseStillRecordsTrafficWithAttemptID(t *testing.T) {
 	}))
 	defer server.Close()
 	c := newAttemptTestContext(context.Background())
-	upstream := &config.UpstreamConfig{BaseURL: server.URL, APIKeys: []string{"key"}}
+	upstream := &config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{BaseURL: server.URL, APIKeys: []string{"key"}}}
 	result := runConfiguredAttempt(t, UpstreamAttempt{
 		Context: c, EnvConfig: &config.EnvConfig{LogLevel: "error", EnableRequestLogs: true, EnableResponseLogs: true},
 		ConfigManager: h.cfgManager, MetricsManager: h.metricsManager, ChannelScheduler: h.channelScheduler,
 		Kind: scheduler.ChannelKindMessages, APIType: "Messages", Upstream: upstream,
 		URLResults: BuildDefaultURLResults(upstream.GetAllBaseURLs()), NextAPIKey: rotatingKeySelector,
-		BuildRequest: func(c *gin.Context, up *config.UpstreamConfig, _ string) (*http.Request, error) {
+		BuildRequest: func(c *ProxyContext, up *config.UpstreamConfig, _ string) (*http.Request, error) {
 			return http.NewRequestWithContext(c.Request.Context(), http.MethodPost, up.BaseURL, strings.NewReader(`{}`))
 		},
-		HandleSuccess: func(_ *gin.Context, response *http.Response, _ *config.UpstreamConfig, _ string) (*types.Usage, error) {
+		HandleSuccess: func(_ *ProxyContext, response *http.Response, _ *config.UpstreamConfig, _ string) (*types.Usage, error) {
 			defer response.Body.Close()
 			_, err := io.ReadAll(response.Body)
 			return nil, err
@@ -339,19 +339,19 @@ func TestDeliveredResponseSurvivesLateClientDisconnect(t *testing.T) {
 			BindRequestLogID(c)
 			state := newRequestLifecycle(c, []byte(`{}`), time.Now())
 			env := &config.EnvConfig{LogLevel: "error", EnableRequestLogs: true}
-			upstream := &config.UpstreamConfig{BaseURL: server.URL, APIKeys: []string{"key"}, ServiceType: "responses"}
+			upstream := &config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{BaseURL: server.URL, APIKeys: []string{"key"}, ServiceType: "responses"}}
 			result := runConfiguredAttempt(t, UpstreamAttempt{
 				Context: c, EnvConfig: env, ConfigManager: h.cfgManager,
 				MetricsManager: h.metricsManager, ChannelScheduler: h.channelScheduler,
 				Kind: scheduler.ChannelKindMessages, APIType: "Messages", Upstream: upstream,
 				URLResults: BuildDefaultURLResults(upstream.GetAllBaseURLs()), NextAPIKey: rotatingKeySelector,
-				BuildRequest: func(c *gin.Context, up *config.UpstreamConfig, _ string) (*http.Request, error) {
+				BuildRequest: func(c *ProxyContext, up *config.UpstreamConfig, _ string) (*http.Request, error) {
 					return http.NewRequestWithContext(c.Request.Context(), http.MethodPost, up.BaseURL, strings.NewReader(`{}`))
 				},
-				HandleSuccess: func(c *gin.Context, response *http.Response, _ *config.UpstreamConfig, _ string) (*types.Usage, error) {
+				HandleSuccess: func(c *ProxyContext, response *http.Response, _ *config.UpstreamConfig, _ string) (*types.Usage, error) {
 					body, err := io.ReadAll(response.Body)
 					require.NoError(t, err)
-					_, err = c.Writer.Write(body)
+					_, err = c.Writer.(*proxyTestResponse).c.Writer.Write(body)
 					require.NoError(t, err)
 					if cancelOnClose {
 						response.Body = &cancelOnCloseBody{ReadCloser: response.Body, cancel: cancel}

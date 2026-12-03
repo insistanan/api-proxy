@@ -1,26 +1,26 @@
 package providers
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
-	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
-	"github.com/gin-gonic/gin"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/protocol/types"
 )
 
-var reasoningTestScope = ReasoningCacheScope("reasoning-test", &config.UpstreamConfig{
-	BaseURL: "https://api.example.com", ServiceType: "openai",
-}, "reasoning-model")
+var reasoningTestScope = ReasoningCacheScope("reasoning-test", &config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{BaseURL: "https://api.example.com", ServiceType: "openai"}}, "reasoning-model")
 
-func newReasoningContext(method, url string, body []byte, ctx context.Context) *gin.Context {
-	c := newGinContext(method, url, body, ctx)
-	c.Set(upstreamreq.ContextKeyConversationUserID, "reasoning-test")
-	return c
+func newReasoningContext(method, url string, body []byte, ctx context.Context) RequestInput {
+	req := httptest.NewRequest(method, url, bytes.NewReader(body))
+	if ctx != nil {
+		req = req.WithContext(ctx)
+	}
+	return RequestInput{Ctx: req.Context(), Method: req.Method, Path: req.URL.Path, Header: req.Header, Body: body, ConversationID: "reasoning-test"}
 }
 
 func newReasoningTestProvider() *OpenAIProvider {
@@ -189,7 +189,7 @@ func TestEmbeddedReasoning_TailPrecedesToolCall(t *testing.T) {
 func TestReasoningCache_IsolatesConversationAndSource(t *testing.T) {
 	clearReasoningContentCacheForTest()
 	defer clearReasoningContentCacheForTest()
-	up := &config.UpstreamConfig{ID: "channel-a", ServiceType: "openai", BaseURL: "https://api.example.com"}
+	up := &config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{ID: "channel-a", ServiceType: "openai", BaseURL: "https://api.example.com"}}
 	scope := ReasoningCacheScope("conversation-a", up, "model-a")
 	message := types.OpenAIMessage{Role: "assistant", Content: "相同答案"}
 	storeReasoningForAssistantMessage(message, "原始思考", scope)
@@ -215,10 +215,10 @@ func TestReasoningCache_IsolatesConversationAndSource(t *testing.T) {
 }
 
 func TestOpenAIReasoning_ConfigurationAndExplicitRoundTrip(t *testing.T) {
-	up := &config.UpstreamConfig{BaseURL: "https://api.example.com", ServiceType: "openai", ReasoningOutputMode: "hide", ParseEmbeddedReasoning: true}
+	up := &config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{BaseURL: "https://api.example.com", ServiceType: "openai"}, UpstreamReasoning: config.UpstreamReasoning{ReasoningOutputMode: "hide", ParseEmbeddedReasoning: true}}
 	provider := &OpenAIProvider{}
 	c := newReasoningContext(http.MethodPost, "/v1/messages", []byte(`{"model":"reasoning-model","messages":[]}`), nil)
-	req, _, err := provider.ConvertToProviderRequest(c, up, "fixture")
+	req, _, err := buildReasoningTestRequest(provider, c, up)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -237,7 +237,7 @@ func TestOpenAIReasoning_ConfigurationAndExplicitRoundTrip(t *testing.T) {
 			{"type":"thinking","thinking":"  完整原文\n"},{"type":"text","text":"答案"}
 		]}]
 	}`), nil)
-	req, _, err = provider.ConvertToProviderRequest(c, up, "fixture")
+	req, _, err = buildReasoningTestRequest(provider, c, up)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -277,4 +277,12 @@ func TestReasoningCache_OversizedConflictInvalidatesOldValue(t *testing.T) {
 	if value, exists := cache.lookup("key"); !exists || value != "" {
 		t.Fatalf("新推理过大也不能保留旧推理造成误恢复：value=%q exists=%v", value, exists)
 	}
+}
+
+func buildReasoningTestRequest(provider Provider, input RequestInput, up *config.UpstreamConfig) (*http.Request, []byte, error) {
+	outcome, err := provider.BuildRequest(input, up, "fixture")
+	if err != nil {
+		return nil, input.Body, err
+	}
+	return outcome.Request, outcome.OriginalBody, nil
 }

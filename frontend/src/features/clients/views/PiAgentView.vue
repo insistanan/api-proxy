@@ -32,213 +32,40 @@
       </AgentConfigLocation>
 
       <!-- 默认模型设置（置顶，方便快速选定启动模型） -->
-      <UiCard elevation="0" class="agent-config-panel mb-5">
-        <div class="agent-config-panel-header">
-          <div>
-            <div class="agent-config-panel-title">默认模型设置</div>
-            <!-- 写入 pi-agent 的 settings.json，其余字段保持不变 -->
-          </div>
-          <UiButton color="primary" prepend-icon="mdi-content-save" :loading="savingSettings" @click="saveModelSettings">保存设置</UiButton>
-        </div>
-        <hr class="border-0 border-t border-border" />
-        <div class="p-4 p-5">
-          <div class="grid grid-cols-12 gap-4">
-            <div class="min-w-0 col-span-12 md:col-span-6"  >
-              <UiSelect v-model="modelSettings.defaultProvider" label="默认供应商" variant="outlined" density="comfortable" :items="providers.map(p => ({ title: p.name || p.id, value: p.id }))" item-title="title" item-value="value" clearable />
-            </div>
-            <div class="min-w-0 col-span-12 md:col-span-6"  >
-              <UiInput v-model="modelSettings.defaultModel" label="默认模型" variant="outlined" density="comfortable" placeholder="例如 anthropic/claude-opus-4-8" />
-            </div>
-            <div class="min-w-0 col-span-12 md:col-span-6"  >
-              <UiSelect v-model="modelSettings.defaultThinkingLevel" label="默认思考等级" variant="outlined" density="comfortable" :items="thinkingLevelsSettings" item-title="title" item-value="value" clearable />
-            </div>
-          </div>
-        </div>
-      </UiCard>
+      <PiAgentModelSettingsCard
+        v-model="modelSettings"
+        :providers="providers"
+        :thinking-levels-settings="thinkingLevelsSettings"
+        :saving="savingSettings"
+        @save="saveModelSettings"
+      />
 
       <!-- 供应商 + 模型（单页上段） -->
       <div class="grid grid-cols-12 gap-4 agent-provider-layout">
         <div class="min-w-0 col-span-12 lg:col-span-4"  >
-          <UiCard class="provider-list-card" elevation="0">
-            <div class="agent-config-panel-header">
-              <div class="agent-config-panel-title">供应商</div>
-              <UiButton icon="mdi-plus" size="small" variant="text" title="添加供应商" aria-label="添加供应商" @click="addProvider" />
-            </div>
-            <hr class="border-0 border-t border-border" />
-            <UiList v-if="providers.length" density="comfortable" nav class="py-2">
-              <UiListItem v-for="provider in providers" :key="provider.localId" :active="selectedProviderId === provider.localId" :title="provider.name || provider.id" :subtitle="provider.id" rounded="sm" @click="selectProvider(provider.localId)">
-                <template #prepend><UiIcon size="20">mdi-server-network</UiIcon></template>
-                <template #append>
-                  <UiBadge v-if="provider.apiKeyPresent" size="x-small" color="success" label>密钥</UiBadge>
-                  <UiBadge v-else-if="provider.hasOAuth" size="x-small" color="info" label>OAuth</UiBadge>
-                </template>
-              </UiListItem>
-            </UiList>
-            <EmptyState v-else variant="inline" icon="mdi-server-network" title="尚未配置供应商" description="添加供应商后即可填写协议、密钥与模型。">
-              <UiButton size="small" color="primary" variant="tonal" prepend-icon="mdi-plus" @click="addProvider">添加供应商</UiButton>
-            </EmptyState>
-          </UiCard>
+          <PiAgentProviderList :providers="providers" :selected-provider-id="selectedProviderId" @select="selectProvider" @add="addProvider" />
         </div>
 
         <div class="min-w-0 col-span-12 lg:col-span-8"  >
-          <UiCard v-if="selectedProvider" elevation="0" class="provider-editor-card">
-            <div class="agent-config-panel-header">
-              <div>
-                <div class="agent-config-panel-title">{{ selectedProvider.name || '新供应商' }}</div>
-                <!-- 写入 pi-agent 的 models.json providers 字段 -->
-              </div>
-              <div class="agent-config-panel-actions">
-                <UiTooltip text="连通性测试"><template #activator="{ props }"><UiButton v-bind="props" icon="mdi-test-tube" size="small" variant="text" aria-label="测试供应商连通性" :disabled="!isExistingProvider || discovering" :loading="testing" @click="testProvider" /></template></UiTooltip>
-                <UiTooltip text="发现 OpenAI 兼容模型"><template #activator="{ props }"><UiButton v-bind="props" icon="mdi-magnify" size="small" variant="text" aria-label="发现 OpenAI 兼容模型" :disabled="!isExistingProvider || testing || (Boolean(selectedProvider.api) && !['openai-completions', 'openai-responses'].includes(selectedProvider.api))" :loading="discovering" @click="discoverModels" /></template></UiTooltip>
-                <UiButton color="error" variant="text" size="small" prepend-icon="mdi-delete" :disabled="savingProvider || deletingProvider" @click="removeProvider(selectedProvider.localId)">删除</UiButton>
-              </div>
-            </div>
-            <hr class="border-0 border-t border-border" />
-            <div class="p-4 p-5">
-              <ProxyProtocolPicker v-model="quickPickType">
-                选择协议后将自动连接本代理（{{ defaultBaseUrl }}）：协议、Base URL 与密钥自动填充，模型可一键导入
-              </ProxyProtocolPicker>
-
-              <div class="grid grid-cols-12 gap-4">
-                <div class="min-w-0 col-span-12 sm:col-span-6"  >
-                  <UiInput v-model="selectedProvider.id" label="供应商标识" variant="outlined" density="comfortable" :disabled="isExistingProvider" />
-                </div>
-                <div class="min-w-0 col-span-12 sm:col-span-6"  >
-                  <UiInput v-model="selectedProvider.name" label="显示名称" variant="outlined" density="comfortable" placeholder="例如 Anthropic" />
-                </div>
-                <div class="min-w-0 col-span-12 sm:col-span-6"  >
-                  <UiSelect v-model="selectedProvider.api" label="API 协议" variant="outlined" density="comfortable" :items="apiProtocols" item-title="title" item-value="value" clearable placeholder="不设置时使用默认协议" />
-                </div>
-                <div class="min-w-0 col-span-12 sm:col-span-6"  >
-                  <UiInput v-model="selectedProvider.baseUrl" label="Base URL" variant="outlined" density="comfortable" placeholder="例如 https://api.anthropic.com" />
-                </div>
-                <div class="min-w-0 col-span-12 sm:col-span-6"  >
-                  <UiInput v-model="selectedProvider.apiKey" label="API Key" type="password" variant="outlined" density="comfortable" :placeholder="selectedProvider.apiKeyPresent ? '当前：' + selectedProvider.apiKeyMasked + '（留空则保留）' : '填写 API Key'" />
-                </div>
-              </div>
-              <UiAccordion variant="accordion" class="mt-2">
-                <UiAccordionItem title="高级选项（请求头 / compat / 模型覆盖）">
-                  <div class="px-4 pb-4">
-                    <div class="grid grid-cols-12 gap-4">
-                      <div class="min-w-0 col-span-12 md:col-span-4"  >
-                        <JsonPreviewTrigger :data="selectedProvider.headersText" title="pi-agent 请求头"><UiTextarea v-model="selectedProvider.headersText" label="请求头 JSON" variant="outlined" density="comfortable" rows="4" auto-grow /></JsonPreviewTrigger>
-                      </div>
-                      <div class="min-w-0 col-span-12 md:col-span-4"  >
-                        <JsonPreviewTrigger :data="selectedProvider.compatText" title="pi-agent 兼容配置"><UiTextarea v-model="selectedProvider.compatText" label="compat 兼容配置 JSON" variant="outlined" density="comfortable" rows="4" auto-grow /></JsonPreviewTrigger>
-                      </div>
-                      <div class="min-w-0 col-span-12 md:col-span-4"  >
-                        <JsonPreviewTrigger :data="selectedProvider.modelOverridesText" title="pi-agent 模型覆盖"><UiTextarea v-model="selectedProvider.modelOverridesText" label="模型覆盖 JSON" variant="outlined" density="comfortable" rows="4" auto-grow /></JsonPreviewTrigger>
-                      </div>
-                    </div>
-                  </div>
-                </UiAccordionItem>
-              </UiAccordion>
-
-              <div class="flex items-center justify-between mt-6 mb-3">
-                <div>
-                  <div class="text-base font-medium font-bold">模型</div>
-                </div>
-                <div class="flex gap-2">
-                  <UiButton size="small" color="secondary" variant="tonal" prepend-icon="mdi-download" :disabled="!quickPickType" @click="importProxyModelsToProvider">导入本代理模型</UiButton>
-                  <UiButton size="small" color="primary" variant="tonal" prepend-icon="mdi-plus" @click="addModel">添加模型</UiButton>
-                </div>
-              </div>
-
-              <EmptyState v-if="selectedProvider.models.length === 0" variant="inline" icon="mdi-format-list-bulleted" title="添加至少一个模型后，它才会出现在 pi-agent 的模型列表中。" />
-              <UiAccordion v-else multiple variant="accordion" class="model-panels">
-                <UiAccordionItem v-for="(model, index) in selectedProvider.models" :key="model.localId">
-                  <template #title>
-                    <div class="flex items-center gap-2 overflow-hidden">
-                      <span class="font-medium truncate">{{ model.name || model.id || '新模型' }}</span>
-                      <span v-if="model.id" class="text-xs text-muted-foreground truncate">{{ model.id }}</span>
-                    </div>
-                  </template>
-                  <div class="px-4 pb-4">
-                    <!-- 主界面：精简字段 -->
-                    <div class="grid grid-cols-12 gap-4">
-                      <div class="min-w-0 col-span-12 sm:col-span-6"  >
-                        <UiInput v-model="model.id" label="模型 ID" variant="outlined" density="comfortable" placeholder="例如 claude-opus-4-8" />
-                      </div>
-                      <div class="min-w-0 col-span-12 sm:col-span-6"  >
-                        <UiInput v-model="model.name" label="显示名称" variant="outlined" density="comfortable" placeholder="例如 Claude Opus 4.8" />
-                      </div>
-                      <div class="min-w-0 col-span-12 sm:col-span-6"  >
-                        <UiSelect v-model="model.reasoning" label="思考能力" variant="outlined" density="comfortable" :items="reasoningOptions" item-title="title" item-value="value" />
-                      </div>
-                      <div   class="min-w-0 col-span-12 sm:col-span-6 flex items-center">
-                        <span class="text-sm font-medium font-bold mr-3">输入能力</span>
-                        <UiCheckbox v-model="model.inputTextEnabled" label="文本" density="compact" hide-details />
-                        <UiCheckbox v-model="model.inputImage" label="图片（识图）" density="compact" hide-details />
-                      </div>
-                    </div>
-
-                    <!-- 思考等级映射：常驻展示（不放进折叠面板），仅思考能力启用时显示，与 writer 的 reasoning === true 分支一致 -->
-                    <div v-if="model.reasoning === true" class="mt-3 mb-1">
-                      <div class="text-sm font-medium">思考等级</div>
-                      <!-- 勾选 = 模型支持该等级；右侧可填上游实际取值，留空即等级名；未勾选 = 不支持（pi 中隐藏） -->
-                    </div>
-                    <div v-if="model.reasoning === true" class="grid grid-cols-12 gap-4">
-                      <div v-for="tl in thinkingLevelsList" :key="tl.key" class="min-w-0 col-span-6 sm:col-span-4 md:col-span-3"   >
-                        <div class="flex items-center gap-1">
-                          <UiCheckbox v-model="model.tlEnabled[tl.key]" :label="tl.label" density="compact" hide-details class="tl-checkbox" />
-                          <UiInput v-model="model.tlValue[tl.key]" :disabled="!model.tlEnabled[tl.key]" variant="outlined" density="compact" :placeholder="tl.key" hide-details style="max-width: 100px;" />
-                        </div>
-                      </div>
-                    </div>
-
-                    <!-- 高级：上下文窗口 / 费用 / JSON -->
-                    <UiAccordion variant="accordion" class="mt-2">
-                      <UiAccordionItem title="高级（上下文窗口 / 费用 / JSON）">
-                        <div class="px-4 pb-4">
-                          <div class="grid grid-cols-12 gap-4">
-                            <div class="min-w-0 col-span-12 sm:col-span-6"  >
-                              <UiInput v-model.number="model.contextWindow" label="上下文窗口" type="number" min="0" variant="outlined" density="comfortable" />
-                            </div>
-                            <div class="min-w-0 col-span-12 sm:col-span-6"  >
-                              <UiInput v-model.number="model.maxTokens" label="最大输出 Token" type="number" min="0" variant="outlined" density="comfortable" />
-                            </div>
-                          </div>
-
-                          <div class="grid grid-cols-12 gap-4 mt-2">
-                            <div class="min-w-0 col-span-6 sm:col-span-3"  >
-                              <UiInput v-model.number="model.costInput" label="费用-输入" type="number" min="0" step="0.01" variant="outlined" density="comfortable" />
-                            </div>
-                            <div class="min-w-0 col-span-6 sm:col-span-3"  >
-                              <UiInput v-model.number="model.costOutput" label="费用-输出" type="number" min="0" step="0.01" variant="outlined" density="comfortable" />
-                            </div>
-                            <div class="min-w-0 col-span-6 sm:col-span-3"  >
-                              <UiInput v-model.number="model.costCacheRead" label="费用-缓存读取" type="number" min="0" step="0.01" variant="outlined" density="comfortable" />
-                            </div>
-                            <div class="min-w-0 col-span-6 sm:col-span-3"  >
-                              <UiInput v-model.number="model.costCacheWrite" label="费用-缓存写入" type="number" min="0" step="0.01" variant="outlined" density="comfortable" />
-                            </div>
-                          </div>
-
-                          <div class="grid grid-cols-12 gap-4 mt-2">
-                            <div class="min-w-0 col-span-12 md:col-span-6"  >
-                              <JsonPreviewTrigger :data="model.headersText" title="pi-agent 模型请求头"><UiTextarea v-model="model.headersText" label="请求头 JSON" variant="outlined" density="comfortable" rows="3" auto-grow /></JsonPreviewTrigger>
-                            </div>
-                            <div class="min-w-0 col-span-12 md:col-span-6"  >
-                              <JsonPreviewTrigger :data="model.compatText" title="pi-agent 模型兼容配置"><UiTextarea v-model="model.compatText" label="compat JSON" variant="outlined" density="comfortable" rows="3" auto-grow /></JsonPreviewTrigger>
-                            </div>
-                          </div>
-                        </div>
-                      </UiAccordionItem>
-                    </UiAccordion>
-
-                    <div class="flex justify-end mt-2">
-                      <UiButton size="small" color="error" variant="text" prepend-icon="mdi-delete" @click="removeModel(index)">删除模型</UiButton>
-                    </div>
-                  </div>
-                </UiAccordionItem>
-              </UiAccordion>
-            </div>
-
-            <!-- 底部保存条：sticky 常驻视口底部，长表单滚动到底也能直接保存 -->
-            <div class="provider-save-bar">
-              <UiButton color="primary" prepend-icon="mdi-content-save" :loading="savingProvider" @click="saveSelectedProvider">保存</UiButton>
-            </div>
-          </UiCard>
+          <PiAgentProviderEditor
+            v-if="selectedProvider"
+            v-model:provider="selectedProvider"
+            v-model:quick-pick-type="quickPickType"
+            :default-base-url="defaultBaseUrl"
+            :is-existing-provider="isExistingProvider"
+            :testing="testing"
+            :discovering="discovering"
+            :deleting-provider="deletingProvider"
+            :saving-provider="savingProvider"
+            :thinking-levels-list="thinkingLevelsList"
+            @test="testProvider"
+            @discover="discoverModels"
+            @remove="removeProvider"
+            @save="saveSelectedProvider"
+            @add-model="addModel"
+            @remove-model="removeModel"
+            @import-models="importProxyModelsToProvider"
+          />
 
           <UiCard v-else elevation="0" class="empty-editor">
             <EmptyState variant="panel" icon="mdi-server-network" title="选择一个供应商或创建新的供应商" description="从左侧选择已有供应商，或点击“添加供应商”新建一个再填写协议、密钥与模型。" />
@@ -266,30 +93,22 @@ import { apiErrorText } from '@/shared/services/http'
 import { useDraftSnapshot } from '@/shared/composables/useDraftSnapshot'
 import UiButton from '@/shared/ui/button/Button.vue'
 import UiCard from '@/shared/ui/card/Card.vue'
-import UiCheckbox from '@/shared/ui/check/Checkbox.vue'
-import UiAccordion from '@/shared/ui/disclosure/Accordion.vue'
-import UiAccordionItem from '@/shared/ui/disclosure/AccordionItem.vue'
 import UiAlert from '@/shared/ui/feedback/Alert.vue'
 import UiBadge from '@/shared/ui/feedback/Badge.vue'
 import UiProgress from '@/shared/ui/feedback/Progress.vue'
-import UiInput from '@/shared/ui/field/Input.vue'
-import UiTextarea from '@/shared/ui/field/Textarea.vue'
-import UiIcon from '@/shared/ui/icon/Icon.vue'
-import UiList from '@/shared/ui/navigation/List.vue'
-import UiListItem from '@/shared/ui/navigation/ListItem.vue'
-import UiTooltip from '@/shared/ui/overlay/Tooltip.vue'
-import UiSelect from '@/shared/ui/select/Select.vue'
-import JsonPreviewTrigger from '@/shared/components/data/JsonPreviewTrigger.vue'
 import { computed, onMounted, ref } from 'vue'
 import AgentConfigHeader from '@/features/clients/components/AgentConfigHeader.vue'
 import AgentConfigLocation from '@/features/clients/components/AgentConfigLocation.vue'
 import AgentPromptCard from '@/features/clients/components/AgentPromptCard.vue'
 import ToolInstallBanner from '@/features/clients/components/ToolInstallBanner.vue'
+import PiAgentModelSettingsCard from '@/features/clients/components/PiAgentModelSettingsCard.vue'
+import PiAgentProviderList from '@/features/clients/components/PiAgentProviderList.vue'
+import PiAgentProviderEditor from '@/features/clients/components/PiAgentProviderEditor.vue'
 import ConfirmDialog from '@/shared/components/overlay/ConfirmDialog.vue'
 import EmptyState from '@/shared/components/feedback/EmptyState.vue'
 import { api, type ApiError, type PiAgentProvider, type PiAgentStatus, type ApiTab } from '@/api'
 import type { PiAgentModel } from '@/types'
-import ProxyProtocolPicker from '@/features/clients/components/ProxyProtocolPicker.vue'
+import type { EditableModel, EditableProvider, ModelSettingsDraft } from '@/features/clients/utils/piAgentDraft'
 import { useProxyProtocolPick } from '@/features/clients/composables/useProxyProtocolPick'
 import { useProxyModelImport } from '@/features/clients/composables/useProxyModelImport'
 import { buildPiAgentModel } from '@/features/clients/utils/proxyModelImport'
@@ -302,18 +121,6 @@ const disabled = ref(false)
 const loadError = ref('')
 const notice = ref({ visible: false, type: 'success' as 'success' | 'error' | 'warning', message: '' })
 const status = ref<PiAgentStatus | null>(null)
-
-const apiProtocols = [
-  { title: 'Anthropic Messages', value: 'anthropic-messages' },
-  { title: 'OpenAI Completions', value: 'openai-completions' },
-  { title: 'OpenAI Responses', value: 'openai-responses' },
-  { title: 'Google Generative AI', value: 'google-generative-ai' }
-]
-const reasoningOptions = [
-  { title: '未设置', value: null },
-  { title: '启用思考', value: true },
-  { title: '禁用思考', value: false }
-]
 
 const thinkingLevelsList = [
   { key: 'minimal', label: '最低' },
@@ -340,46 +147,6 @@ const protocolForChannelType: Record<ApiTab, string> = {
   decisions: 'openai-completions'
 }
 
-// ---- 编辑模型接口 ----
-interface EditableModel {
-  localId: string
-  id: string
-  name: string
-  api: string
-  baseUrl: string
-  reasoning: boolean | null
-  contextWindow: number | null
-  maxTokens: number | null
-  costInput: number | null
-  costOutput: number | null
-  costCacheRead: number | null
-  costCacheWrite: number | null
-  tlEnabled: Record<string, boolean>
-  tlValue: Record<string, string>
-  inputTextEnabled: boolean
-  inputImage: boolean
-  headersText: string
-  compatText: string
-}
-
-interface EditableProvider {
-  localId: string
-  persisted: boolean
-  id: string
-  name: string
-  api: string
-  baseUrl: string
-  apiKey: string
-  authHeader: boolean | null
-  headersText: string
-  compatText: string
-  modelOverridesText: string
-  models: EditableModel[]
-  hasOAuth: boolean
-  apiKeyMasked: string
-  apiKeyPresent: boolean
-}
-
 const providers = ref<EditableProvider[]>([])
 const providerBaselines = ref<Record<string, string>>({})
 const providersDirty = computed(() => providers.value.some(provider => providerBaselines.value[provider.localId] !== JSON.stringify(provider)))
@@ -398,7 +165,7 @@ const providerToDelete = ref<{
 } | null>(null)
 const testing = ref(false)
 const discovering = ref(false)
-const modelSettings = ref({ defaultProvider: '', defaultModel: '', defaultThinkingLevel: '', enabledModels: [] as string[] })
+const modelSettings = ref<ModelSettingsDraft>({ defaultProvider: '', defaultModel: '', defaultThinkingLevel: '', enabledModels: [] })
 const { dirty: settingsDirty, markSaved: markSettingsSaved } = useDraftSnapshot(() => modelSettings.value)
 const settingsRevision = ref('')
 const savingSettings = ref(false)
@@ -408,7 +175,14 @@ const { importing, importModels } = useProxyModelImport(
 )
 const editorBusy = computed(() => savingProvider.value || savingSettings.value || deletingProvider.value || testing.value || discovering.value || importing.value || protocolLoading.value)
 
-const selectedProvider = computed(() => providers.value.find(p => p.localId === selectedProviderId.value) ?? null)
+const selectedProvider = computed({
+  get: () => providers.value.find(p => p.localId === selectedProviderId.value) ?? null,
+  set: value => {
+    if (!value) return
+    const index = providers.value.findIndex(p => p.localId === value.localId)
+    if (index >= 0) providers.value[index] = value
+  }
+})
 const isExistingProvider = computed(() => Boolean(selectedProvider.value?.persisted))
 const localID = () => `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
 

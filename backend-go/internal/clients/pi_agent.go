@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"insistanan/api-proxy/internal/clients/piagent"
 	"io"
 	"net"
 	"net/http"
@@ -14,11 +15,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/gin-gonic/gin"
-
-	"insistanan/api-proxy/internal/clients/filetxn"
-	"insistanan/api-proxy/internal/clients/piagent"
 )
 
 // PiAgentAPI 聚合 pi-agent 配置管理的互斥锁与配置存储，
@@ -38,38 +34,17 @@ func NewPiAgentAPI() (*PiAgentAPI, error) {
 	return &PiAgentAPI{store: piagent.NewStore(backupDir)}, nil
 }
 
-// piAgentError 将底层错误映射为 HTTP 状态码。
-func piAgentError(c *gin.Context, err error) {
-	if filetxn.Committed(err) || errors.Is(err, filetxn.ErrConflict) {
-		respondClientFileError(c, err)
-		return
-	}
-	switch {
-	case errors.Is(err, piagent.ErrLocked):
-		c.JSON(http.StatusLocked, gin.H{"error": err.Error()})
-	case errors.Is(err, piagent.ErrRevisionRequired):
-		c.JSON(http.StatusPreconditionRequired, gin.H{"error": err.Error(), "code": "revision_required"})
-	case errors.Is(err, piagent.ErrRevisionMismatch):
-		c.JSON(http.StatusConflict, gin.H{"error": "配置文件已被外部修改，请刷新后重试", "code": "revision_conflict"})
-	default:
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-	}
-}
-
 // ============== 状态 ==============
 
 // GetPiAgentStatus 返回 pi-agent 配置目录及三个文件的存在、读写状态。
-func (p *PiAgentAPI) Status() gin.HandlerFunc {
-	return func(c *gin.Context) {
-		p.mu.Lock()
-		defer p.mu.Unlock()
-		status, err := piagent.InspectStatus()
-		if err != nil {
-			piAgentError(c, err)
-			return
-		}
-		c.JSON(http.StatusOK, status)
+func (p *PiAgentAPI) Status() (any, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	status, err := piagent.InspectStatus()
+	if err != nil {
+		return nil, err
 	}
+	return status, nil
 }
 
 // ============== Provider CRUD ==============
@@ -105,215 +80,165 @@ type piAgentProviderResponse struct {
 }
 
 // ListPiAgentProviders 返回 provider 列表（含脱敏的凭据状态）。
-func (p *PiAgentAPI) ListProviders() gin.HandlerFunc {
-	return func(c *gin.Context) {
-		p.mu.Lock()
-		defer p.mu.Unlock()
-		store := p.store
-		providers, root, raw, _, err := store.ReadProviders()
-		if err != nil {
-			piAgentError(c, err)
-			return
-		}
-		credentialInfo, err := p.credentialInfo()
-		if err != nil {
-			piAgentError(c, err)
-			return
-		}
-		ids := make([]string, 0, len(providers))
-		for id := range providers {
-			ids = append(ids, id)
-		}
-		sort.Strings(ids)
-		response := make([]piAgentProviderResponse, 0, len(ids))
-		for _, id := range ids {
-			response = append(response, piAgentProviderResponseView(id, providers[id], credentialInfo[id]))
-		}
-		c.JSON(http.StatusOK, gin.H{
-			"revision":  sha256HexOrEmpty(raw),
-			"providers": response,
-			"rawExists": len(root) > 0,
-		})
+func (p *PiAgentAPI) ListProviders() (any, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	store := p.store
+	providers, root, raw, _, err := store.ReadProviders()
+	if err != nil {
+		return nil, err
 	}
+	credentialInfo, err := p.credentialInfo()
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]string, 0, len(providers))
+	for id := range providers {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	response := make([]piAgentProviderResponse, 0, len(ids))
+	for _, id := range ids {
+		response = append(response, piAgentProviderResponseView(id, providers[id], credentialInfo[id]))
+	}
+	return map[string]any{
+		"revision":  sha256HexOrEmpty(raw),
+		"providers": response,
+		"rawExists": len(root) > 0,
+	}, nil
 }
 
 // GetPiAgentProvider 返回单个 provider 详情。
-func (p *PiAgentAPI) GetProvider() gin.HandlerFunc {
-	return func(c *gin.Context) {
-		id := c.Param("id")
-		p.mu.Lock()
-		defer p.mu.Unlock()
-		store := p.store
-		providers, _, raw, _, err := store.ReadProviders()
-		if err != nil {
-			piAgentError(c, err)
-			return
-		}
-		provider, exists := providers[id]
-		if !exists {
-			c.JSON(http.StatusNotFound, gin.H{"error": "provider 不存在"})
-			return
-		}
-		credentialInfo, err := p.credentialInfo()
-		if err != nil {
-			piAgentError(c, err)
-			return
-		}
-		c.JSON(http.StatusOK, gin.H{
-			"revision": sha256HexOrEmpty(raw),
-			"provider": piAgentProviderResponseView(id, provider, credentialInfo[id]),
-		})
+func (p *PiAgentAPI) GetProvider(id string) (any, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	store := p.store
+	providers, _, raw, _, err := store.ReadProviders()
+	if err != nil {
+		return nil, err
 	}
+	provider, exists := providers[id]
+	if !exists {
+		return nil, operationFailure("missing", "provider 不存在", "")
+	}
+	credentialInfo, err := p.credentialInfo()
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{
+		"revision": sha256HexOrEmpty(raw),
+		"provider": piAgentProviderResponseView(id, provider, credentialInfo[id]),
+	}, nil
 }
 
-type createPiAgentProviderRequest struct {
+type CreatePiAgentProviderRequest struct {
 	ID       string                 `json:"id"`
 	Revision string                 `json:"revision"`
 	Provider piagent.ProviderConfig `json:"provider"`
 }
 
-type updatePiAgentProviderRequest struct {
+type UpdatePiAgentProviderRequest struct {
 	Revision string                 `json:"revision"`
 	Provider piagent.ProviderConfig `json:"provider"`
 }
 
-type deletePiAgentProviderRequest struct {
+type DeletePiAgentProviderRequest struct {
 	Revision string `json:"revision"`
 }
 
 // CreatePiAgentProvider 新增 provider。provider 对象中的 apiKey 和 apiKey 字段都会写入 models.json。
-func (p *PiAgentAPI) CreateProvider() gin.HandlerFunc {
-	return func(c *gin.Context) {
-		var req createPiAgentProviderRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "请求体无效"})
-			return
-		}
-		id := piagent.NormalizeID(req.ID)
-		if err := piagent.ValidateProvider(id, req.Provider); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-			return
-		}
-		p.mu.Lock()
-		defer p.mu.Unlock()
-		store := p.store
-		release, err := store.LockAndCheck(c.Request.Context())
-		if err != nil {
-			piAgentError(c, err)
-			return
-		}
-		defer release()
-
-		providers, _, raw, _, err := store.ReadProviders()
-		if err != nil {
-			piAgentError(c, err)
-			return
-		}
-		if req.Revision != "" && piagent.SHA256Hex(raw) != req.Revision {
-			piAgentError(c, piagent.ErrRevisionMismatch)
-			return
-		}
-		if _, exists := providers[id]; exists {
-			c.JSON(http.StatusConflict, gin.H{"error": fmt.Sprintf("provider 已存在: %s", id), "code": "provider_exists"})
-			return
-		}
-		providers[id] = req.Provider
-		result, err := store.SaveProviders(providers, req.Revision)
-		if err != nil {
-			piAgentError(c, err)
-			return
-		}
-		c.JSON(http.StatusOK, gin.H{"success": true, "revision": result.Revision})
+func (p *PiAgentAPI) CreateProvider(ctx context.Context, req CreatePiAgentProviderRequest) (any, error) {
+	id := piagent.NormalizeID(req.ID)
+	if err := piagent.ValidateProvider(id, req.Provider); err != nil {
+		return nil, operationFailure("invalid", err.Error(), "")
 	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	store := p.store
+	release, err := store.LockAndCheck(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+
+	providers, _, raw, _, err := store.ReadProviders()
+	if err != nil {
+		return nil, err
+	}
+	if req.Revision != "" && piagent.SHA256Hex(raw) != req.Revision {
+		return nil, piagent.ErrRevisionMismatch
+	}
+	if _, exists := providers[id]; exists {
+		return nil, operationFailure("conflict", fmt.Sprintf("provider 已存在: %s", id), "provider_exists")
+	}
+	providers[id] = req.Provider
+	result, err := store.SaveProviders(providers, req.Revision)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"success": true, "revision": result.Revision}, nil
 }
 
 // UpdatePiAgentProvider 更新单个 provider。provider.APIKey 写入 models.json。
-func (p *PiAgentAPI) UpdateProvider() gin.HandlerFunc {
-	return func(c *gin.Context) {
-		id := c.Param("id")
-		var req updatePiAgentProviderRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "请求体无效"})
-			return
-		}
-		if err := piagent.ValidateProvider(id, req.Provider); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-			return
-		}
-		p.mu.Lock()
-		defer p.mu.Unlock()
-		store := p.store
-		release, err := store.LockAndCheck(c.Request.Context())
-		if err != nil {
-			piAgentError(c, err)
-			return
-		}
-		defer release()
-
-		providers, _, _, _, err := store.ReadProviders()
-		if err != nil {
-			piAgentError(c, err)
-			return
-		}
-		if _, exists := providers[id]; !exists {
-			c.JSON(http.StatusNotFound, gin.H{"error": "provider 不存在"})
-			return
-		}
-		providers[id] = piagent.MergeProviderUpdate(providers[id], req.Provider)
-		result, err := store.SaveProviders(providers, req.Revision)
-		if err != nil {
-			piAgentError(c, err)
-			return
-		}
-		c.JSON(http.StatusOK, gin.H{"success": true, "revision": result.Revision})
+func (p *PiAgentAPI) UpdateProvider(ctx context.Context, id string, req UpdatePiAgentProviderRequest) (any, error) {
+	if err := piagent.ValidateProvider(id, req.Provider); err != nil {
+		return nil, operationFailure("invalid", err.Error(), "")
 	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	store := p.store
+	release, err := store.LockAndCheck(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+
+	providers, _, _, _, err := store.ReadProviders()
+	if err != nil {
+		return nil, err
+	}
+	if _, exists := providers[id]; !exists {
+		return nil, operationFailure("missing", "provider 不存在", "")
+	}
+	providers[id] = piagent.MergeProviderUpdate(providers[id], req.Provider)
+	result, err := store.SaveProviders(providers, req.Revision)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"success": true, "revision": result.Revision}, nil
 }
 
 // DeletePiAgentProvider 删除 provider。被 settings.json 默认模型引用的 provider 返回明确冲突。
-func (p *PiAgentAPI) DeleteProvider() gin.HandlerFunc {
-	return func(c *gin.Context) {
-		id := c.Param("id")
-		var req deletePiAgentProviderRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "请求体无效"})
-			return
-		}
-		p.mu.Lock()
-		defer p.mu.Unlock()
-		store := p.store
-		release, err := store.LockAndCheck(c.Request.Context())
-		if err != nil {
-			piAgentError(c, err)
-			return
-		}
-		defer release()
-
-		providers, _, _, _, err := store.ReadProviders()
-		if err != nil {
-			piAgentError(c, err)
-			return
-		}
-		if _, exists := providers[id]; !exists {
-			c.JSON(http.StatusNotFound, gin.H{"error": "provider 不存在"})
-			return
-		}
-		// 删除被默认模型引用的 provider 时返回明确冲突
-		reason, conflictErr := p.defaultProviderConflict(id)
-		if conflictErr != nil {
-			piAgentError(c, conflictErr)
-			return
-		}
-		if reason != "" {
-			c.JSON(http.StatusConflict, gin.H{"error": reason, "code": "provider_in_use"})
-			return
-		}
-		result, err := store.DeleteProvider(id, req.Revision)
-		if err != nil {
-			piAgentError(c, err)
-			return
-		}
-		c.JSON(http.StatusOK, gin.H{"success": true, "revision": result.Revision})
+func (p *PiAgentAPI) DeleteProvider(ctx context.Context, id string, req DeletePiAgentProviderRequest) (any, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	store := p.store
+	release, err := store.LockAndCheck(ctx)
+	if err != nil {
+		return nil, err
 	}
+	defer release()
+
+	providers, _, _, _, err := store.ReadProviders()
+	if err != nil {
+		return nil, err
+	}
+	if _, exists := providers[id]; !exists {
+		return nil, operationFailure("missing", "provider 不存在", "")
+	}
+	// 删除被默认模型引用的 provider 时返回明确冲突
+	reason, conflictErr := p.defaultProviderConflict(id)
+	if conflictErr != nil {
+		return nil, conflictErr
+	}
+	if reason != "" {
+		return nil, operationFailure("conflict", reason, "provider_in_use")
+	}
+	result, err := store.DeleteProvider(id, req.Revision)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"success": true, "revision": result.Revision}, nil
 }
 
 // piAgentDefaultProviderConflict 检查 provider 是否被 settings.json 默认模型引用。
@@ -331,130 +256,99 @@ func (p *PiAgentAPI) defaultProviderConflict(providerID string) (string, error) 
 }
 
 // ValidateProvider 只校验 provider 配置，不落盘。
-func (p *PiAgentAPI) ValidateProvider() gin.HandlerFunc {
-	return func(c *gin.Context) {
-		var req struct {
-			ID       string                 `json:"id"`
-			Provider piagent.ProviderConfig `json:"provider"`
-		}
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"valid": false, "errors": []string{"请求体无效"}})
-			return
-		}
-		id := piagent.NormalizeID(req.ID)
-		if err := piagent.ValidateProvider(id, req.Provider); err != nil {
-			c.JSON(http.StatusOK, gin.H{"valid": false, "errors": []string{err.Error()}})
-			return
-		}
-		c.JSON(http.StatusOK, gin.H{"valid": true, "errors": []string{}})
+func (p *PiAgentAPI) ValidateProvider(req ValidatePiAgentProviderRequest) (any, error) {
+	id := piagent.NormalizeID(req.ID)
+	if err := piagent.ValidateProvider(id, req.Provider); err != nil {
+		return map[string]any{"valid": false, "errors": []string{err.Error()}}, nil
 	}
+	return map[string]any{"valid": true, "errors": []string{}}, nil
 }
 
 // ============== 模型发现与连通性测试 ==============
 
-type piAgentProbeRequest struct {
+type PiAgentProbeRequest struct {
 	BaseURL string `json:"baseUrl"`
 	APIKey  string `json:"apiKey"`
 	API     string `json:"api"`
 }
 
-func (p *PiAgentAPI) readProbeTarget(c *gin.Context) (piAgentProbeRequest, *piagent.ProviderConfig) {
-	var req piAgentProbeRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "请求体无效"})
-		return req, nil
-	}
+func (p *PiAgentAPI) readProbeTarget(id string, req PiAgentProbeRequest) (PiAgentProbeRequest, *piagent.ProviderConfig, error) {
 	providers, _, _, _, err := p.store.ReadProviders()
 	if err != nil {
-		piAgentError(c, err)
-		return req, nil
+		return req, nil, err
 	}
-	provider, exists := providers[c.Param("id")]
+	provider, exists := providers[id]
 	if !exists {
-		c.JSON(http.StatusNotFound, gin.H{"error": "provider 不存在"})
-		return req, nil
+		return req, nil, operationFailure("missing", "provider 不存在", "")
 	}
 	req.BaseURL = strings.TrimSpace(req.BaseURL)
 	if req.BaseURL == "" {
 		req.BaseURL = strings.TrimSpace(provider.BaseURL)
 	}
 	if req.BaseURL == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "缺少 Base URL"})
-		return req, nil
+		return req, nil, invalidClientInput(errors.New("缺少 Base URL"))
 	}
-	return req, &provider
+	return req, &provider, nil
 }
 
-func (p *PiAgentAPI) probeAPIKey(c *gin.Context, supplied string) (string, bool) {
+func (p *PiAgentAPI) probeAPIKey(id, supplied string) (string, error) {
 	if supplied != "" {
-		return supplied, true
+		return supplied, nil
 	}
-	key, err := p.apiKeyFor(c.Param("id"))
-	if err != nil {
-		piAgentError(c, err)
-		return "", false
-	}
-	return key, true
+	return p.apiKeyFor(id)
 }
 
 // DiscoverModels 从 provider 的 baseUrl 探测可用模型候选，不自动保存。
-func (p *PiAgentAPI) DiscoverModels() gin.HandlerFunc {
-	return func(c *gin.Context) {
-		req, provider := p.readProbeTarget(c)
-		if provider == nil {
-			return
-		}
-		protocol := strings.TrimSpace(req.API)
-		if protocol == "" {
-			protocol = provider.API
-		}
-		if protocol != "" && protocol != "openai-completions" && protocol != "openai-responses" {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "当前仅支持 OpenAI 兼容协议的模型发现"})
-			return
-		}
-		apiKey, ok := p.probeAPIKey(c, req.APIKey)
-		if !ok {
-			return
-		}
-		provider.API = protocol
-		models, method, err := probeOpenAIModels(c.Request.Context(), req.BaseURL, apiKey, *provider)
-		if err != nil {
-			c.JSON(http.StatusBadGateway, gin.H{"error": fmt.Sprintf("模型探测失败: %v", err)})
-			return
-		}
-		c.JSON(http.StatusOK, gin.H{"success": true, "models": models, "method": method})
+func (p *PiAgentAPI) DiscoverModels(ctx context.Context, id string, req PiAgentProbeRequest) (any, error) {
+	req, provider, err := p.readProbeTarget(id, req)
+	if err != nil {
+		return nil, err
 	}
+	protocol := strings.TrimSpace(req.API)
+	if protocol == "" {
+		protocol = provider.API
+	}
+	if protocol != "" && protocol != "openai-completions" && protocol != "openai-responses" {
+		return nil, operationFailure("invalid", "当前仅支持 OpenAI 兼容协议的模型发现", "")
+	}
+	apiKey, err := p.probeAPIKey(id, req.APIKey)
+	if err != nil {
+		return nil, err
+	}
+	provider.API = protocol
+	models, method, err := probeOpenAIModels(ctx, req.BaseURL, apiKey, *provider)
+	if err != nil {
+		return nil, operationFailure("remote", fmt.Sprintf("模型探测失败: %v", err), "")
+	}
+	return map[string]any{"success": true, "models": models, "method": method}, nil
 }
 
 // TestProvider 对 provider 执行连通性测试（HTTP(S)，限制超时/重定向/响应大小）。
-func (p *PiAgentAPI) TestProvider() gin.HandlerFunc {
-	return func(c *gin.Context) {
-		req, provider := p.readProbeTarget(c)
-		if provider == nil {
-			return
-		}
-		apiKey, ok := p.probeAPIKey(c, req.APIKey)
-		if !ok {
-			return
-		}
-
-		if req.API != "" {
-			provider.API = strings.TrimSpace(req.API)
-		}
-		start := time.Now()
-		statusCode, err := probeConnectivity(c.Request.Context(), req.BaseURL, apiKey, *provider)
-		latencyMs := time.Since(start).Milliseconds()
-		if err != nil {
-			c.JSON(http.StatusOK, gin.H{"success": false, "latencyMs": latencyMs, "error": err.Error()})
-			return
-		}
-		response := gin.H{"success": true, "latencyMs": latencyMs, "statusCode": statusCode}
-		if statusCode == http.StatusUnauthorized || statusCode == http.StatusForbidden {
-			response["success"] = false
-			response["error"] = fmt.Sprintf("目标可达但鉴权失败（HTTP %d）", statusCode)
-		}
-		c.JSON(http.StatusOK, response)
+func (p *PiAgentAPI) TestProvider(ctx context.Context, id string, req PiAgentProbeRequest) (any, error) {
+	req, provider, err := p.readProbeTarget(id, req)
+	if err != nil {
+		return nil, err
 	}
+	apiKey, err := p.probeAPIKey(id, req.APIKey)
+	if err != nil {
+		return nil, err
+	}
+
+	if req.API != "" {
+		provider.API = strings.TrimSpace(req.API)
+	}
+	start := time.Now()
+	statusCode, err := probeConnectivity(ctx, req.BaseURL, apiKey, *provider)
+	latencyMs := time.Since(start).Milliseconds()
+	if err != nil {
+		return map[string]any{"success": false, "latencyMs": latencyMs, "error": err.Error()}, nil
+	}
+	response := map[string]any{"success": true, "latencyMs": latencyMs, "statusCode": statusCode}
+	if statusCode == http.StatusUnauthorized || statusCode == http.StatusForbidden {
+		response["success"] = false
+		response["error"] = fmt.Sprintf("目标可达但鉴权失败（HTTP %d）", statusCode)
+	}
+	return response, nil
 }
 
 // probeOpenAIModels 请求 OpenAI 兼容的 /models 端点并返回模型 ID 列表。
@@ -772,51 +666,43 @@ func piAgentProviderResponseView(id string, provider piagent.ProviderConfig, cre
 // ============== 默认模型设置 ==============
 
 // GetPiAgentModelSettings 返回 settings.json 中的默认模型字段。
-func (p *PiAgentAPI) GetModelSettings() gin.HandlerFunc {
-	return func(c *gin.Context) {
-		p.mu.Lock()
-		defer p.mu.Unlock()
-		store := p.store
-		settings, _, raw, _, err := store.ReadModelSettings()
-		if err != nil {
-			piAgentError(c, err)
-			return
-		}
-		c.JSON(http.StatusOK, gin.H{"revision": sha256HexOrEmpty(raw), "settings": settings})
+func (p *PiAgentAPI) GetModelSettings() (any, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	store := p.store
+	settings, _, raw, _, err := store.ReadModelSettings()
+	if err != nil {
+		return nil, err
 	}
+	return map[string]any{"revision": sha256HexOrEmpty(raw), "settings": settings}, nil
 }
 
-type updatePiAgentModelSettingsRequest struct {
+type UpdatePiAgentModelSettingsRequest struct {
 	Revision string                    `json:"revision"`
 	Settings piagent.ModelSettingsView `json:"settings"`
 }
 
 // UpdatePiAgentModelSettings 字段级更新默认模型设置。
-func (p *PiAgentAPI) UpdateModelSettings() gin.HandlerFunc {
-	return func(c *gin.Context) {
-		var req updatePiAgentModelSettingsRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "请求体无效"})
-			return
-		}
-		p.mu.Lock()
-		defer p.mu.Unlock()
-		store := p.store
-		release, err := store.LockAndCheck(c.Request.Context())
-		if err != nil {
-			piAgentError(c, err)
-			return
-		}
-		defer release()
-		result, err := store.UpdateModelSettings(req.Settings, req.Revision)
-		if err != nil {
-			if strings.Contains(err.Error(), "思考等级") {
-				c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-				return
-			}
-			piAgentError(c, err)
-			return
-		}
-		c.JSON(http.StatusOK, gin.H{"success": true, "revision": result.Revision})
+func (p *PiAgentAPI) UpdateModelSettings(ctx context.Context, req UpdatePiAgentModelSettingsRequest) (any, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	store := p.store
+	release, err := store.LockAndCheck(ctx)
+	if err != nil {
+		return nil, err
 	}
+	defer release()
+	result, err := store.UpdateModelSettings(req.Settings, req.Revision)
+	if err != nil {
+		if strings.Contains(err.Error(), "思考等级") {
+			return nil, operationFailure("invalid", err.Error(), "")
+		}
+		return nil, err
+	}
+	return map[string]any{"success": true, "revision": result.Revision}, nil
+}
+
+type ValidatePiAgentProviderRequest struct {
+	ID       string                 `json:"id"`
+	Provider piagent.ProviderConfig `json:"provider"`
 }

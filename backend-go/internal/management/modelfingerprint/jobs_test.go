@@ -30,7 +30,7 @@ func TestBackgroundTaskPersistsResultWithoutCredentials(t *testing.T) {
 		emit(Event{Type: "result", Analysis: &lmfpd.Analysis{Decision: "partial", Results: []lmfpd.AnalysisResult{}}})
 	}
 	target := &Target{ChannelID: "ch_d37fdd4be92844109dba796ba0613e72", Model: "selected", apiKey: "secret-fixture",
-		upstream: &config.UpstreamConfig{APIKeys: []string{"secret-fixture"}}}
+		upstream: &config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{APIKeys: []string{"secret-fixture"}}}}
 	created, err := jobs.Start(target)
 	require.NoError(t, err)
 	<-started
@@ -181,7 +181,7 @@ func TestRetryRunsOnlySpecifiedSampleAndKeepsTaskIdentity(t *testing.T) {
 	jobs := newTestJobs(t, t.TempDir())
 	t.Cleanup(func() { require.NoError(t, jobs.Close()) })
 	target := &Target{ChannelID: "ch_d37fdd4be92844109dba796ba0613e72", Model: "selected",
-		upstream: &config.UpstreamConfig{APIKeys: []string{"original-key"}}}
+		upstream: &config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{APIKeys: []string{"original-key"}}}}
 	previous := Task{ID: "original-task", Status: "completed", Target: target, DataBuilt: "fixture-version", Samples: []Sample{
 		{Index: 0, State: "complete", Prompt: "第一道", Text: "saved-first", ExpectedCount: 302},
 		{Index: 1, State: "failed", Prompt: "第二道", Error: "timeout", ExpectedCount: 322},

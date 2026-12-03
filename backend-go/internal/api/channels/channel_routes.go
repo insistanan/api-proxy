@@ -2,8 +2,8 @@ package channels
 
 import (
 	"github.com/gin-gonic/gin"
+	channelcrud "insistanan/api-proxy/internal/api/channels/crud"
 	"insistanan/api-proxy/internal/infra/config"
-	"insistanan/api-proxy/internal/management/channelcrud"
 	"insistanan/api-proxy/internal/orchestration/scheduler"
 	"insistanan/api-proxy/internal/storage/metrics"
 )

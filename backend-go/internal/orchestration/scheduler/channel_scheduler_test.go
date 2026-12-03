@@ -12,7 +12,7 @@ import (
 	"insistanan/api-proxy/internal/dialogue/conversation"
 	"insistanan/api-proxy/internal/dialogue/session"
 	"insistanan/api-proxy/internal/infra/config"
-	"insistanan/api-proxy/internal/orchestration/upstreamcontrol"
+	"insistanan/api-proxy/internal/infra/upstreamcontrol"
 	"insistanan/api-proxy/internal/orchestration/urlhealth"
 	"insistanan/api-proxy/internal/storage/metrics"
 )
@@ -184,11 +184,7 @@ func createTestScheduler(t *testing.T, cfg config.Config) (*ChannelScheduler, fu
 
 func TestChannelSelectionKeepsCandidateSnapshot(t *testing.T) {
 	s, cleanup := createTestScheduler(t, config.Config{
-		Upstream: []config.UpstreamConfig{{
-			Name:    "before",
-			BaseURL: "https://before.example.com",
-			APIKeys: []string{"before-key"},
-		}},
+		Upstream: []config.UpstreamConfig{{UpstreamIdentity: config.UpstreamIdentity{Name: "before", BaseURL: "https://before.example.com", APIKeys: []string{"before-key"}}}},
 	})
 	defer cleanup()
 
@@ -196,11 +192,7 @@ func TestChannelSelectionKeepsCandidateSnapshot(t *testing.T) {
 	name := "after"
 	baseURL := "https://after.example.com"
 	keys := []string{"after-key"}
-	if _, err := s.configManager.UpdateChannel("messages", 0, config.UpstreamUpdate{
-		Name:    &name,
-		BaseURL: &baseURL,
-		APIKeys: keys,
-	}); err != nil {
+	if _, err := s.configManager.UpdateChannel("messages", 0, config.UpstreamUpdate{UpstreamUpdateIdentity: config.UpstreamUpdateIdentity{Name: &name, BaseURL: &baseURL, APIKeys: keys}}); err != nil {
 		t.Fatalf("更新渠道失败: %v", err)
 	}
 
@@ -233,21 +225,8 @@ func TestUnhealthyPromotedChannelIsSkipped(t *testing.T) {
 
 	cfg := config.Config{
 		Upstream: []config.UpstreamConfig{
-			{
-				Name:     "normal-channel",
-				BaseURL:  "https://normal.example.com",
-				APIKeys:  []string{"sk-normal-key"},
-				Status:   "active",
-				Priority: 1,
-			},
-			{
-				Name:           "promoted-channel",
-				BaseURL:        "https://promoted.example.com",
-				APIKeys:        []string{"sk-promoted-key"},
-				Status:         "active",
-				Priority:       2,
-				PromotionUntil: &promotionUntil,
-			},
+			{UpstreamIdentity: config.UpstreamIdentity{Name: "normal-channel", BaseURL: "https://normal.example.com", APIKeys: []string{"sk-normal-key"}}, UpstreamScheduling: config.UpstreamScheduling{Status: "active", Priority: 1}},
+			{UpstreamIdentity: config.UpstreamIdentity{Name: "promoted-channel", BaseURL: "https://promoted.example.com", APIKeys: []string{"sk-promoted-key"}}, UpstreamScheduling: config.UpstreamScheduling{Status: "active", Priority: 2, PromotionUntil: &promotionUntil}},
 		},
 	}
 
@@ -290,21 +269,8 @@ func TestSelectChannel_HealthyPromotionPrecedesConfigOrderAndAffinity(t *testing
 	promotionUntil := time.Now().Add(5 * time.Minute)
 	cfg := config.Config{
 		Upstream: []config.UpstreamConfig{
-			{
-				Name:     "affinity-channel",
-				BaseURL:  "https://affinity.example.com",
-				APIKeys:  []string{"sk-affinity"},
-				Status:   "active",
-				Priority: 1,
-			},
-			{
-				Name:           "promoted-channel",
-				BaseURL:        "https://promoted.example.com",
-				APIKeys:        []string{"sk-promoted"},
-				Status:         "active",
-				Priority:       2,
-				PromotionUntil: &promotionUntil,
-			},
+			{UpstreamIdentity: config.UpstreamIdentity{Name: "affinity-channel", BaseURL: "https://affinity.example.com", APIKeys: []string{"sk-affinity"}}, UpstreamScheduling: config.UpstreamScheduling{Status: "active", Priority: 1}},
+			{UpstreamIdentity: config.UpstreamIdentity{Name: "promoted-channel", BaseURL: "https://promoted.example.com", APIKeys: []string{"sk-promoted"}}, UpstreamScheduling: config.UpstreamScheduling{Status: "active", Priority: 2, PromotionUntil: &promotionUntil}},
 		},
 	}
 
@@ -329,22 +295,8 @@ func TestSelectChannel_ConversationOverridePrecedesPromotion(t *testing.T) {
 	promotionUntil := time.Now().Add(5 * time.Minute)
 	cfg := config.Config{
 		Upstream: []config.UpstreamConfig{
-			{
-				ID:       "override-channel",
-				Name:     "override-channel",
-				BaseURL:  "https://override.example.com",
-				APIKeys:  []string{"sk-override"},
-				Status:   "active",
-				Priority: 1,
-			},
-			{
-				Name:           "promoted-channel",
-				BaseURL:        "https://promoted.example.com",
-				APIKeys:        []string{"sk-promoted"},
-				Status:         "active",
-				Priority:       2,
-				PromotionUntil: &promotionUntil,
-			},
+			{UpstreamIdentity: config.UpstreamIdentity{ID: "override-channel", Name: "override-channel", BaseURL: "https://override.example.com", APIKeys: []string{"sk-override"}}, UpstreamScheduling: config.UpstreamScheduling{Status: "active", Priority: 1}},
+			{UpstreamIdentity: config.UpstreamIdentity{Name: "promoted-channel", BaseURL: "https://promoted.example.com", APIKeys: []string{"sk-promoted"}}, UpstreamScheduling: config.UpstreamScheduling{Status: "active", Priority: 2, PromotionUntil: &promotionUntil}},
 		},
 	}
 
@@ -381,20 +333,8 @@ func TestSelectChannel_ConversationOverridePrecedesPromotion(t *testing.T) {
 func TestSelectChannel_ConfigOrderPrecedesTraceAffinity(t *testing.T) {
 	cfg := config.Config{
 		Upstream: []config.UpstreamConfig{
-			{
-				Name:     "priority-channel",
-				BaseURL:  "https://priority.example.com",
-				APIKeys:  []string{"sk-priority"},
-				Status:   "active",
-				Priority: 1,
-			},
-			{
-				Name:     "affinity-channel",
-				BaseURL:  "https://affinity.example.com",
-				APIKeys:  []string{"sk-affinity"},
-				Status:   "active",
-				Priority: 2,
-			},
+			{UpstreamIdentity: config.UpstreamIdentity{Name: "priority-channel", BaseURL: "https://priority.example.com", APIKeys: []string{"sk-priority"}}, UpstreamScheduling: config.UpstreamScheduling{Status: "active", Priority: 1}},
+			{UpstreamIdentity: config.UpstreamIdentity{Name: "affinity-channel", BaseURL: "https://affinity.example.com", APIKeys: []string{"sk-affinity"}}, UpstreamScheduling: config.UpstreamScheduling{Status: "active", Priority: 2}},
 		},
 	}
 
@@ -422,10 +362,10 @@ func TestSchedulerScopesChannelCountAndSelectionToModelPool(t *testing.T) {
 			{ID: config.DefaultChannelPoolID, Name: "兜底分组", ModelMatcher: "*", Priority: 2},
 		},
 		Upstream: []config.UpstreamConfig{
-			{ID: "default", Name: "default", PoolID: config.DefaultChannelPoolID, BaseURL: "https://default.example.com", APIKeys: []string{"sk-default"}, Status: "active", Priority: 1},
-			{ID: "sonnet-a", Name: "sonnet-a", PoolID: "sonnet", BaseURL: "https://sonnet-a.example.com", APIKeys: []string{"sk-a"}, Status: "active", Priority: 2},
-			{ID: "sonnet-b", Name: "sonnet-b", PoolID: "sonnet", BaseURL: "https://sonnet-b.example.com", APIKeys: []string{"sk-b"}, Status: "active", Priority: 3},
-			{ID: "vision", Name: "vision", PoolID: "sonnet", BaseURL: "https://vision.example.com", APIKeys: []string{"sk-vision"}, Status: "active", VisionCapable: true, ExcludeFromConversation: true},
+			{UpstreamIdentity: config.UpstreamIdentity{ID: "default", Name: "default", PoolID: config.DefaultChannelPoolID, BaseURL: "https://default.example.com", APIKeys: []string{"sk-default"}}, UpstreamScheduling: config.UpstreamScheduling{Status: "active", Priority: 1}},
+			{UpstreamIdentity: config.UpstreamIdentity{ID: "sonnet-a", Name: "sonnet-a", PoolID: "sonnet", BaseURL: "https://sonnet-a.example.com", APIKeys: []string{"sk-a"}}, UpstreamScheduling: config.UpstreamScheduling{Status: "active", Priority: 2}},
+			{UpstreamIdentity: config.UpstreamIdentity{ID: "sonnet-b", Name: "sonnet-b", PoolID: "sonnet", BaseURL: "https://sonnet-b.example.com", APIKeys: []string{"sk-b"}}, UpstreamScheduling: config.UpstreamScheduling{Status: "active", Priority: 3}},
+			{UpstreamIdentity: config.UpstreamIdentity{ID: "vision", Name: "vision", PoolID: "sonnet", BaseURL: "https://vision.example.com", APIKeys: []string{"sk-vision"}}, UpstreamScheduling: config.UpstreamScheduling{Status: "active", ExcludeFromConversation: true}, UpstreamVision: config.UpstreamVision{VisionCapable: true}},
 		},
 	}
 	scheduler, cleanup := createTestScheduler(t, cfg)
@@ -456,8 +396,8 @@ func TestMatchedGroupPrecedesFallbackGroupAndFallsBackAfterFailure(t *testing.T)
 			{ID: config.DefaultChannelPoolID, Name: "兜底分组", ModelMatcher: "*", Priority: 2},
 		},
 		Upstream: []config.UpstreamConfig{
-			{ID: "default-promoted", Name: "default-promoted", PoolID: config.DefaultChannelPoolID, BaseURL: "https://default.example.com", APIKeys: []string{"sk-default"}, Status: "active", Priority: 2, PromotionUntil: &promotionUntil},
-			{ID: "deepseek-promoted", Name: "deepseek-promoted", PoolID: "deepseek", BaseURL: "https://deepseek.example.com", APIKeys: []string{"sk-deepseek"}, Status: "active", Priority: 1, PromotionUntil: &promotionUntil},
+			{UpstreamIdentity: config.UpstreamIdentity{ID: "default-promoted", Name: "default-promoted", PoolID: config.DefaultChannelPoolID, BaseURL: "https://default.example.com", APIKeys: []string{"sk-default"}}, UpstreamScheduling: config.UpstreamScheduling{Status: "active", Priority: 2, PromotionUntil: &promotionUntil}},
+			{UpstreamIdentity: config.UpstreamIdentity{ID: "deepseek-promoted", Name: "deepseek-promoted", PoolID: "deepseek", BaseURL: "https://deepseek.example.com", APIKeys: []string{"sk-deepseek"}}, UpstreamScheduling: config.UpstreamScheduling{Status: "active", Priority: 1, PromotionUntil: &promotionUntil}},
 		},
 	}
 	scheduler, cleanup := createTestScheduler(t, cfg)
@@ -493,8 +433,8 @@ func TestSchedulerUsesFallbackGroupWhenMatchedGroupHasNoActiveChannel(t *testing
 			{ID: config.DefaultChannelPoolID, Name: "兜底分组", ModelMatcher: "*", Priority: 2},
 		},
 		Upstream: []config.UpstreamConfig{
-			{ID: "fallback", Name: "fallback", PoolID: config.DefaultChannelPoolID, BaseURL: "https://fallback.example.com", APIKeys: []string{"sk-fallback"}, Status: "active", Priority: 1},
-			{ID: "sonnet", Name: "sonnet", PoolID: "sonnet", BaseURL: "https://sonnet.example.com", APIKeys: []string{"sk-sonnet"}, Status: "suspended", Priority: 1},
+			{UpstreamIdentity: config.UpstreamIdentity{ID: "fallback", Name: "fallback", PoolID: config.DefaultChannelPoolID, BaseURL: "https://fallback.example.com", APIKeys: []string{"sk-fallback"}}, UpstreamScheduling: config.UpstreamScheduling{Status: "active", Priority: 1}},
+			{UpstreamIdentity: config.UpstreamIdentity{ID: "sonnet", Name: "sonnet", PoolID: "sonnet", BaseURL: "https://sonnet.example.com", APIKeys: []string{"sk-sonnet"}}, UpstreamScheduling: config.UpstreamScheduling{Status: "suspended", Priority: 1}},
 		},
 	}
 	scheduler, cleanup := createTestScheduler(t, cfg)
@@ -514,20 +454,8 @@ func TestSchedulerUsesFallbackGroupWhenMatchedGroupHasNoActiveChannel(t *testing
 func TestUnhealthyChannelSkipped(t *testing.T) {
 	cfg := config.Config{
 		Upstream: []config.UpstreamConfig{
-			{
-				Name:     "unhealthy-channel",
-				BaseURL:  "https://unhealthy.example.com",
-				APIKeys:  []string{"sk-unhealthy-key"},
-				Status:   "active",
-				Priority: 1,
-			},
-			{
-				Name:     "healthy-channel",
-				BaseURL:  "https://healthy.example.com",
-				APIKeys:  []string{"sk-healthy-key"},
-				Status:   "active",
-				Priority: 2,
-			},
+			{UpstreamIdentity: config.UpstreamIdentity{Name: "unhealthy-channel", BaseURL: "https://unhealthy.example.com", APIKeys: []string{"sk-unhealthy-key"}}, UpstreamScheduling: config.UpstreamScheduling{Status: "active", Priority: 1}},
+			{UpstreamIdentity: config.UpstreamIdentity{Name: "healthy-channel", BaseURL: "https://healthy.example.com", APIKeys: []string{"sk-healthy-key"}}, UpstreamScheduling: config.UpstreamScheduling{Status: "active", Priority: 2}},
 		},
 	}
 
@@ -560,27 +488,9 @@ func TestUnhealthyChannelSkipped(t *testing.T) {
 func TestSelectChannel_DuplicatePrioritiesNormalizeToFailoverOrder(t *testing.T) {
 	cfg := config.Config{
 		Upstream: []config.UpstreamConfig{
-			{
-				Name:     "provider-a",
-				BaseURL:  "https://a.example.com",
-				APIKeys:  []string{"key-a"},
-				Priority: 1,
-				Status:   "active",
-			},
-			{
-				Name:     "provider-b",
-				BaseURL:  "https://b.example.com",
-				APIKeys:  []string{"key-b"},
-				Priority: 1,
-				Status:   "active",
-			},
-			{
-				Name:     "provider-c",
-				BaseURL:  "https://c.example.com",
-				APIKeys:  []string{"key-c"},
-				Priority: 1,
-				Status:   "active",
-			},
+			{UpstreamIdentity: config.UpstreamIdentity{Name: "provider-a", BaseURL: "https://a.example.com", APIKeys: []string{"key-a"}}, UpstreamScheduling: config.UpstreamScheduling{Priority: 1, Status: "active"}},
+			{UpstreamIdentity: config.UpstreamIdentity{Name: "provider-b", BaseURL: "https://b.example.com", APIKeys: []string{"key-b"}}, UpstreamScheduling: config.UpstreamScheduling{Priority: 1, Status: "active"}},
+			{UpstreamIdentity: config.UpstreamIdentity{Name: "provider-c", BaseURL: "https://c.example.com", APIKeys: []string{"key-c"}}, UpstreamScheduling: config.UpstreamScheduling{Priority: 1, Status: "active"}},
 		},
 	}
 
@@ -632,36 +542,12 @@ func TestSelectChannel_DuplicatePrioritiesNormalizeToFailoverOrder(t *testing.T)
 func TestSelectChannel_ProtocolIsolation(t *testing.T) {
 	cfg := config.Config{
 		Upstream: []config.UpstreamConfig{
-			{
-				Name:     "msg-provider-a",
-				BaseURL:  "https://a.example.com",
-				APIKeys:  []string{"key-a"},
-				Priority: 1,
-				Status:   "active",
-			},
-			{
-				Name:     "msg-provider-b",
-				BaseURL:  "https://b.example.com",
-				APIKeys:  []string{"key-b"},
-				Priority: 1,
-				Status:   "active",
-			},
+			{UpstreamIdentity: config.UpstreamIdentity{Name: "msg-provider-a", BaseURL: "https://a.example.com", APIKeys: []string{"key-a"}}, UpstreamScheduling: config.UpstreamScheduling{Priority: 1, Status: "active"}},
+			{UpstreamIdentity: config.UpstreamIdentity{Name: "msg-provider-b", BaseURL: "https://b.example.com", APIKeys: []string{"key-b"}}, UpstreamScheduling: config.UpstreamScheduling{Priority: 1, Status: "active"}},
 		},
 		ResponsesUpstream: []config.UpstreamConfig{
-			{
-				Name:     "resp-provider-a",
-				BaseURL:  "https://ra.example.com",
-				APIKeys:  []string{"rkey-a"},
-				Priority: 1,
-				Status:   "active",
-			},
-			{
-				Name:     "resp-provider-b",
-				BaseURL:  "https://rb.example.com",
-				APIKeys:  []string{"rkey-b"},
-				Priority: 1,
-				Status:   "active",
-			},
+			{UpstreamIdentity: config.UpstreamIdentity{Name: "resp-provider-a", BaseURL: "https://ra.example.com", APIKeys: []string{"rkey-a"}}, UpstreamScheduling: config.UpstreamScheduling{Priority: 1, Status: "active"}},
+			{UpstreamIdentity: config.UpstreamIdentity{Name: "resp-provider-b", BaseURL: "https://rb.example.com", APIKeys: []string{"rkey-b"}}, UpstreamScheduling: config.UpstreamScheduling{Priority: 1, Status: "active"}},
 		},
 	}
 
@@ -707,20 +593,8 @@ func TestSelectChannel_ProtocolIsolation(t *testing.T) {
 func TestSelectChannel_ProfilesDoNotReorderChannels(t *testing.T) {
 	cfg := config.Config{
 		Upstream: []config.UpstreamConfig{
-			{
-				Name:     "provider-a",
-				BaseURL:  "https://a.example.com",
-				APIKeys:  []string{"key-a"},
-				Priority: 1,
-				Status:   "active",
-			},
-			{
-				Name:     "provider-b",
-				BaseURL:  "https://b.example.com",
-				APIKeys:  []string{"key-b"},
-				Priority: 1,
-				Status:   "active",
-			},
+			{UpstreamIdentity: config.UpstreamIdentity{Name: "provider-a", BaseURL: "https://a.example.com", APIKeys: []string{"key-a"}}, UpstreamScheduling: config.UpstreamScheduling{Priority: 1, Status: "active"}},
+			{UpstreamIdentity: config.UpstreamIdentity{Name: "provider-b", BaseURL: "https://b.example.com", APIKeys: []string{"key-b"}}, UpstreamScheduling: config.UpstreamScheduling{Priority: 1, Status: "active"}},
 		},
 	}
 

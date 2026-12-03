@@ -11,7 +11,6 @@ import (
 	"insistanan/api-proxy/internal/api/common"
 	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"insistanan/api-proxy/internal/protocol/codec"
-	"insistanan/api-proxy/internal/proxycore"
 )
 
 // ForwardEventStream 统一透传流的读取、取消、写回和失败通知。
@@ -51,7 +50,7 @@ func ForwardEventStream(c *gin.Context, resp *http.Response, protocol string, ob
 				if !strings.HasSuffix(wire, "\n\n") && !strings.HasSuffix(wire, "\r\n\r\n") {
 					wire = strings.TrimRight(wire, "\r\n") + "\n\n"
 				}
-				proxycore.MarkRequestLogFirstToken(c)
+				common.MarkRequestLogFirstToken(c)
 				if err := common.WriteStream(c.Writer, c.Writer, []byte(wire)); err != nil {
 					return err
 				}

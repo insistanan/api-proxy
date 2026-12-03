@@ -111,7 +111,7 @@ func TestHistoricalKeysSyncOnKeyRotation(t *testing.T) {
 	cm.SetHistoricalKeyStore(store)
 	require.NoError(t, cm.SyncHistoricalKeys())
 
-	_, err := cm.UpdateChannel("messages", 0, UpstreamUpdate{APIKeys: []string{"k1"}})
+	_, err := cm.UpdateChannel("messages", 0, UpstreamUpdate{UpstreamUpdateIdentity: UpstreamUpdateIdentity{APIKeys: []string{"k1"}}})
 	require.NoError(t, err)
 	require.Equal(t, []string{"k2"}, cm.GetConfig().Upstream[0].HistoricalAPIKeys)
 	require.Equal(t, []string{"k2"}, store.snapshot("messages", "first"))
@@ -152,7 +152,7 @@ func TestHistoricalKeys_ReportsPendingCommitAndRecovers(t *testing.T) {
 	require.True(t, IsCommittedError(err))
 	require.True(t, cm.historicalKeysReady)
 
-	_, err = cm.UpdateChannel("messages", 0, UpstreamUpdate{APIKeys: []string{"k1"}})
+	_, err = cm.UpdateChannel("messages", 0, UpstreamUpdate{UpstreamUpdateIdentity: UpstreamUpdateIdentity{APIKeys: []string{"k1"}}})
 	require.Error(t, err)
 	require.True(t, IsCommittedError(err))
 	saved := readConfigFileForTest(t, cm.configFile)

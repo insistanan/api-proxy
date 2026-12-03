@@ -2,17 +2,15 @@ package visionlayer
 
 import (
 	"fmt"
-	"net/http"
-
-	"github.com/gin-gonic/gin"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/orchestration/scheduler"
+	"net/http"
 )
 
 // describeImagesOnChannel 接管许可，以同一渠道快照完成模型解析、缓存和发送。
 // 仅真实上游调用参与健康记账，缓存命中和等待其他请求的结果按中性释放。
 func describeImagesOnChannel(
-	c *gin.Context,
+	c *http.Request,
 	envCfg *config.EnvConfig,
 	cfgManager *config.ConfigManager,
 	channelScheduler *scheduler.ChannelScheduler,
@@ -23,7 +21,7 @@ func describeImagesOnChannel(
 	images []visionImage,
 	maxFailures int,
 ) (result visionAttemptResult) {
-	ctx := c.Request.Context()
+	ctx := c.Context()
 	descriptions := make(map[string]string, len(images))
 	pendingImages := make([]visionImage, 0, len(images))
 	waitingImages := make([]visionImage, 0, len(images))

@@ -16,7 +16,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	"github.com/pelletier/go-toml/v2"
 	"github.com/tidwall/sjson"
 
@@ -31,7 +30,7 @@ var (
 	codexBaseURLLine = regexp.MustCompile(`^(\s*)(?:base_url|"base_url"|'base_url')\s*=.*$`)
 )
 
-type codexSettingsResponse struct {
+type CodexSettingsResponse struct {
 	Revision             string              `json:"revision"`
 	CatalogRevision      string              `json:"catalogRevision"`
 	ConfigPath           string              `json:"configPath"`
@@ -42,25 +41,25 @@ type codexSettingsResponse struct {
 	ModelsExists         bool                `json:"modelsExists"`
 	ActiveProvider       string              `json:"activeProvider"`
 	SelectedProvider     string              `json:"selectedProvider"`
-	Providers            []codexProviderView `json:"providers"`
+	Providers            []CodexProviderView `json:"providers"`
 	APIKeyMasked         string              `json:"apiKeyMasked"`
 	APIKeyPresent        bool                `json:"apiKeyPresent"`
 	Model                string              `json:"model"`
 	ModelCatalogJSON     string              `json:"modelCatalogJson"`
 	ModelReasoningEffort string              `json:"modelReasoningEffort"`
-	CatalogModels        []codexModelView    `json:"catalogModels"`
-	BuiltinModels        []codexModelView    `json:"builtinModels"`
+	CatalogModels        []CodexModelView    `json:"catalogModels"`
+	BuiltinModels        []CodexModelView    `json:"builtinModels"`
 	ModelsError          string              `json:"modelsError"`
 	BuiltinError         string              `json:"builtinError"`
 }
 
-type codexProviderView struct {
+type CodexProviderView struct {
 	ID      string `json:"id"`
 	Name    string `json:"name"`
 	BaseURL string `json:"baseUrl"`
 }
 
-type saveCodexSettingsRequest struct {
+type SaveCodexSettingsRequest struct {
 	Revision     string `json:"revision"`
 	Provider     string `json:"provider"`
 	BaseURL      string `json:"baseUrl"`
@@ -81,97 +80,78 @@ type codexProviderConfig struct {
 	BaseURL string `toml:"base_url"`
 }
 
-// GetCodexSettings 返回当前服务运行用户的 Codex CLI API Key 和 provider 配置。
-func GetCodexSettings() gin.HandlerFunc {
-	return func(c *gin.Context) {
-		codexSettingsMu.Lock()
-		defer codexSettingsMu.Unlock()
+// GetCodexSettings 读取当前服务运行用户的 Codex 凭据状态与 provider 配置。
+func GetCodexSettings(ctx context.Context) (CodexSettingsResponse, error) {
+	codexSettingsMu.Lock()
+	defer codexSettingsMu.Unlock()
 
-		configPath, authPath, modelsPath, err := resolveCodexPaths()
-		if err != nil {
-			c.JSON(500, gin.H{"error": fmt.Sprintf("解析 Codex 配置目录失败: %v", err)})
-			return
-		}
-		config, configRaw, configExists, err := readCodexConfig(configPath)
-		if err != nil {
-			c.JSON(500, gin.H{"error": fmt.Sprintf("读取 Codex config.toml 失败: %v", err)})
-			return
-		}
-		auth, authRaw, authExists, err := readCodexAuth(authPath)
-		if err != nil {
-			c.JSON(500, gin.H{"error": fmt.Sprintf("读取 Codex auth.json 失败: %v", err)})
-			return
-		}
-		// 内置清单读取失败不阻断设置页，通过 builtinError 透出；catalog 条目的 builtin
-		// 标记依赖该清单，失败时全部为 false。
-		ctx, cancel := context.WithTimeout(c.Request.Context(), 15*time.Second)
-		defer cancel()
-		builtin, builtinErr := loadCodexBuiltinCatalog(ctx, false)
-		catalogModels, modelsExists, modelsError := codexModelCatalogStatus(modelsPath, builtin)
-		modelsRaw, err := filetxn.Read(modelsPath)
-		if err != nil {
-			respondClientFileError(c, err)
-			return
-		}
-		var builtinModels []codexModelView
-		var builtinError string
-		if builtinErr != nil {
-			builtinModels = []codexModelView{}
-			builtinError = builtinErr.Error()
-		} else {
-			builtinModels = builtin.builtinViews()
-		}
-
-		providers := codexProviderViews(config)
-		selectedProvider := selectCodexProvider(config.ModelProvider, providers)
-		var apiKey string
-		if rawAPIKey, exists := auth[codexAPIKeyField]; exists {
-			_ = json.Unmarshal(rawAPIKey, &apiKey)
-		}
-		c.JSON(200, codexSettingsResponse{
-			Revision:             filetxn.RevisionSet(configRaw, authRaw),
-			CatalogRevision:      filetxn.RevisionSet(configRaw, modelsRaw),
-			ConfigPath:           configPath,
-			ConfigExists:         configExists,
-			AuthPath:             authPath,
-			AuthExists:           authExists,
-			ModelsPath:           modelsPath,
-			ModelsExists:         modelsExists,
-			ActiveProvider:       strings.TrimSpace(config.ModelProvider),
-			SelectedProvider:     selectedProvider,
-			Providers:            providers,
-			APIKeyMasked:         maskOpenCodeSecret(apiKey),
-			APIKeyPresent:        strings.TrimSpace(apiKey) != "",
-			Model:                strings.TrimSpace(config.Model),
-			ModelCatalogJSON:     strings.TrimSpace(config.ModelCatalogJSON),
-			ModelReasoningEffort: strings.TrimSpace(config.ModelReasoningEffort),
-			CatalogModels:        catalogModels,
-			BuiltinModels:        builtinModels,
-			ModelsError:          modelsError,
-			BuiltinError:         builtinError,
-		})
+	configPath, authPath, modelsPath, err := resolveCodexPaths()
+	if err != nil {
+		return CodexSettingsResponse{}, fmt.Errorf("解析 Codex 配置目录失败: %w", err)
 	}
+	config, configRaw, configExists, err := readCodexConfig(configPath)
+	if err != nil {
+		return CodexSettingsResponse{}, fmt.Errorf("读取 Codex config.toml 失败: %w", err)
+	}
+	auth, authRaw, authExists, err := readCodexAuth(authPath)
+	if err != nil {
+		return CodexSettingsResponse{}, fmt.Errorf("读取 Codex auth.json 失败: %w", err)
+	}
+	// 清单失败单独透出，避免把探测异常当作没有模型。
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	builtin, builtinErr := loadCodexBuiltinCatalog(ctx, false)
+	catalogModels, modelsExists, modelsError := codexModelCatalogStatus(modelsPath, builtin)
+	modelsRaw, err := filetxn.Read(modelsPath)
+	if err != nil {
+		return CodexSettingsResponse{}, clientFileError(err)
+	}
+	var builtinModels []CodexModelView
+	var builtinError string
+	if builtinErr != nil {
+		builtinModels = []CodexModelView{}
+		builtinError = builtinErr.Error()
+	} else {
+		builtinModels = builtin.builtinViews()
+	}
+	providers := codexProviderViews(config)
+	selectedProvider := selectCodexProvider(config.ModelProvider, providers)
+	var apiKey string
+	if rawAPIKey, exists := auth[codexAPIKeyField]; exists {
+		if err := json.Unmarshal(rawAPIKey, &apiKey); err != nil {
+			apiKey = ""
+		}
+	}
+	return CodexSettingsResponse{
+		Revision:             filetxn.RevisionSet(configRaw, authRaw),
+		CatalogRevision:      filetxn.RevisionSet(configRaw, modelsRaw),
+		ConfigPath:           configPath,
+		ConfigExists:         configExists,
+		AuthPath:             authPath,
+		AuthExists:           authExists,
+		ModelsPath:           modelsPath,
+		ModelsExists:         modelsExists,
+		ActiveProvider:       strings.TrimSpace(config.ModelProvider),
+		SelectedProvider:     selectedProvider,
+		Providers:            providers,
+		APIKeyMasked:         maskOpenCodeSecret(apiKey),
+		APIKeyPresent:        strings.TrimSpace(apiKey) != "",
+		Model:                strings.TrimSpace(config.Model),
+		ModelCatalogJSON:     strings.TrimSpace(config.ModelCatalogJSON),
+		ModelReasoningEffort: strings.TrimSpace(config.ModelReasoningEffort),
+		CatalogModels:        catalogModels,
+		BuiltinModels:        builtinModels,
+		ModelsError:          modelsError,
+		BuiltinError:         builtinError,
+	}, nil
 }
 
-// SaveCodexSettings 只更新 auth.json 的 OPENAI_API_KEY 和所选 provider 的 base_url。
-func SaveCodexSettings() gin.HandlerFunc {
-	return func(c *gin.Context) {
-		var req saveCodexSettingsRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(400, gin.H{"error": "GPT 配置请求无效"})
-			return
-		}
-		if err := validateCodexRequest(req); err != nil {
-			c.JSON(400, gin.H{"error": err.Error()})
-			return
-		}
-		configPath, authPath, err := saveCodexConfiguration(req)
-		if err != nil {
-			respondClientFileError(c, err)
-			return
-		}
-		c.JSON(200, gin.H{"success": true, "configPath": configPath, "authPath": authPath})
+// SaveCodexSettings 只更新 auth.json 的密钥和所选 provider 的地址。
+func SaveCodexSettings(req SaveCodexSettingsRequest) (string, string, error) {
+	if err := validateCodexRequest(req); err != nil {
+		return "", "", invalidClientInput(err)
 	}
+	return saveCodexConfiguration(req)
 }
 
 func resolveCodexPaths() (string, string, string, error) {
@@ -192,10 +172,10 @@ func resolveCodexPaths() (string, string, string, error) {
 
 // codexModelCatalogStatus 读取模型目录并返回条目视图（builtin 参数用于标记内置复制品）；
 // 解析失败时返回空列表与错误信息，不阻断整个设置页（错误通过 modelsError 字段透出给前端）。
-func codexModelCatalogStatus(modelsPath string, builtin *codexBuiltinCatalog) ([]codexModelView, bool, string) {
+func codexModelCatalogStatus(modelsPath string, builtin *codexBuiltinCatalog) ([]CodexModelView, bool, string) {
 	catalog, err := readCodexModelCatalog(modelsPath)
 	if err != nil {
-		return []codexModelView{}, false, err.Error()
+		return []CodexModelView{}, false, err.Error()
 	}
 	return catalog.modelViews(builtin), catalog.exists, ""
 }
@@ -236,16 +216,16 @@ func readCodexAuth(path string) (map[string]json.RawMessage, []byte, bool, error
 	return auth, raw, true, nil
 }
 
-func codexProviderViews(config codexConfigDocument) []codexProviderView {
-	providers := make([]codexProviderView, 0, len(config.ModelProviders))
+func codexProviderViews(config codexConfigDocument) []CodexProviderView {
+	providers := make([]CodexProviderView, 0, len(config.ModelProviders))
 	for id, provider := range config.ModelProviders {
-		providers = append(providers, codexProviderView{ID: id, Name: provider.Name, BaseURL: provider.BaseURL})
+		providers = append(providers, CodexProviderView{ID: id, Name: provider.Name, BaseURL: provider.BaseURL})
 	}
 	sort.Slice(providers, func(i, j int) bool { return providers[i].ID < providers[j].ID })
 	return providers
 }
 
-func selectCodexProvider(active string, providers []codexProviderView) string {
+func selectCodexProvider(active string, providers []CodexProviderView) string {
 	active = strings.TrimSpace(active)
 	for _, provider := range providers {
 		if provider.ID == active {
@@ -258,7 +238,7 @@ func selectCodexProvider(active string, providers []codexProviderView) string {
 	return ""
 }
 
-func validateCodexRequest(req saveCodexSettingsRequest) error {
+func validateCodexRequest(req SaveCodexSettingsRequest) error {
 	provider := strings.TrimSpace(req.Provider)
 	if provider == "" {
 		return errors.New("请选择或输入 provider")
@@ -275,7 +255,7 @@ func validateCodexRequest(req saveCodexSettingsRequest) error {
 	return nil
 }
 
-func mergeCodexAPIKey(raw []byte, req saveCodexSettingsRequest) ([]byte, error) {
+func mergeCodexAPIKey(raw []byte, req SaveCodexSettingsRequest) ([]byte, error) {
 	if len(bytes.TrimSpace(raw)) == 0 {
 		raw = []byte("{}\n")
 	}

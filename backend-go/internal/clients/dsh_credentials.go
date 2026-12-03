@@ -37,9 +37,9 @@ type DSHCredentialStatus struct {
 	Writable      bool   `json:"writable"`
 }
 
-// dshCredentialUpdate 是保存请求中的一次性凭据操作。
+// DSHCredentialUpdate 是保存请求中的一次性凭据操作。
 // APIKey 只在 replace 时使用，keep/remove 都不会落盘明文请求字段。
-type dshCredentialUpdate struct {
+type DSHCredentialUpdate struct {
 	Action string `json:"action"`
 	APIKey string `json:"apiKey"`
 }
@@ -60,7 +60,7 @@ func validateDSHCredentialReference(reference string) error {
 
 // validateDSHCredentialUpdates 在读取磁盘前校验请求语义，便于把用户输入
 // 错误明确返回 400，而不是混同为凭据文件解析错误。
-func validateDSHCredentialUpdates(updates map[string]dshCredentialUpdate, providers map[string]DSHProvider) error {
+func validateDSHCredentialUpdates(updates map[string]DSHCredentialUpdate, providers map[string]DSHProvider) error {
 	if len(updates) == 0 {
 		return nil
 	}

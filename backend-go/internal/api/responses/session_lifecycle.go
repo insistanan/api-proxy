@@ -3,26 +3,32 @@ package responses
 import (
 	"context"
 	"fmt"
+	"insistanan/api-proxy/internal/api/common"
 	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
 	"insistanan/api-proxy/internal/dialogue/session"
-	"insistanan/api-proxy/internal/infra/upstreamreq"
 	respitems "insistanan/api-proxy/internal/protocol/items"
 	"insistanan/api-proxy/internal/protocol/providers"
 	"insistanan/api-proxy/internal/protocol/types"
 	"insistanan/api-proxy/internal/protocol/visionmedia"
 )
 
-const responsesTurnKey = "__responses_session_turn"
+// 避免将缺省会话管理器装入非 nil 接口，使历史缺失仍返回协议错误。
+func responseSessions(manager *session.SessionManager) providers.ResponseSessions {
+	if manager == nil {
+		return nil
+	}
+	return manager
+}
 
 func beginResponsesTurn(c *gin.Context, manager *session.SessionManager, body []byte, conversationID string) error {
 	if manager == nil {
 		return nil
 	}
-	if _, exists := c.Get(responsesTurnKey); exists {
+	if common.RequestState(c).ResponsesTurn != nil {
 		return nil
 	}
 	previous := strings.TrimSpace(gjson.GetBytes(body, "previous_response_id").String())
@@ -42,14 +48,14 @@ func beginResponsesTurn(c *gin.Context, manager *session.SessionManager, body []
 	if err != nil {
 		return err
 	}
-	c.Set(responsesTurnKey, turn)
-	providers.BindResponseSession(c, turn.Snapshot)
+	common.RequestState(c).ResponsesTurn = turn
+	common.BindResponseSession(c, turn.Snapshot)
 	return nil
 }
 
 func closeResponsesTurn(c *gin.Context) {
-	if value, ok := c.Get(responsesTurnKey); ok {
-		value.(*session.Turn).Close()
+	if turn := common.RequestState(c).ResponsesTurn; turn != nil {
+		turn.Close()
 	}
 }
 
@@ -92,11 +98,10 @@ func commitResponsesTurn(c *gin.Context, manager *session.SessionManager, reques
 	if responseID == "" {
 		return &sessionCommitError{Err: fmt.Errorf("Responses 响应缺少 ID，无法发布可恢复历史")}
 	}
-	value, ok := c.Get(responsesTurnKey)
-	if !ok {
+	turn := common.RequestState(c).ResponsesTurn
+	if turn == nil {
 		return &sessionCommitError{Err: fmt.Errorf("Responses 请求缺少调用前历史快照")}
 	}
-	turn := value.(*session.Turn)
 	ctx := c.Request.Context()
 	if delivered {
 		// 只有已交付工具后的收尾脱离请求取消，并设置独立上限。
@@ -105,7 +110,7 @@ func commitResponsesTurn(c *gin.Context, manager *session.SessionManager, reques
 		ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		defer cancel()
 	}
-	replace := compact || c.GetBool(upstreamreq.ContextKeyResponsesHistoryBoundary)
+	replace := compact || common.RequestState(c).HistoryBoundary
 	// input 已按协议解析，图片检测无需再次解码含 base64 的整份请求正文。
 	vision := false
 	for _, item := range input {

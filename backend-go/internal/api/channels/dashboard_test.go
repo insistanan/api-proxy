@@ -12,8 +12,8 @@ import (
 	"github.com/gin-gonic/gin"
 	"insistanan/api-proxy/internal/dialogue/session"
 	"insistanan/api-proxy/internal/infra/config"
+	"insistanan/api-proxy/internal/infra/upstreamcontrol"
 	"insistanan/api-proxy/internal/orchestration/scheduler"
-	"insistanan/api-proxy/internal/orchestration/upstreamcontrol"
 	"insistanan/api-proxy/internal/orchestration/urlhealth"
 	"insistanan/api-proxy/internal/storage/metrics"
 )
@@ -25,22 +25,8 @@ func TestGetDashboard_IncludesStripThoughtSignature(t *testing.T) {
 	cfg := config.Config{
 		Settings: config.SettingsConfig{Gateway: config.DefaultGatewaySettings()},
 		GeminiUpstream: []config.UpstreamConfig{
-			{
-				ID:                   "removed-gemini",
-				Name:                 "removed-gemini",
-				Status:               config.ChannelStatusDeleted,
-				MaxBranchConcurrency: config.DefaultBranchConcurrency,
-			},
-			{
-				Name:                  "gemini-test",
-				Status:                config.ChannelStatusActive,
-				ServiceType:           "gemini",
-				BaseURL:               "https://example.com",
-				APIKeys:               []string{"test-key"},
-				StripThoughtSignature: true,
-				MaxConcurrency:        upstreamcontrol.DefaultConcurrency,
-				MaxBranchConcurrency:  config.DefaultBranchConcurrency,
-			},
+			{UpstreamIdentity: config.UpstreamIdentity{ID: "removed-gemini", Name: "removed-gemini"}, UpstreamScheduling: config.UpstreamScheduling{Status: config.ChannelStatusDeleted, MaxBranchConcurrency: config.DefaultBranchConcurrency}},
+			{UpstreamIdentity: config.UpstreamIdentity{Name: "gemini-test", ServiceType: "gemini", BaseURL: "https://example.com", APIKeys: []string{"test-key"}}, UpstreamScheduling: config.UpstreamScheduling{Status: config.ChannelStatusActive, MaxConcurrency: upstreamcontrol.DefaultConcurrency, MaxBranchConcurrency: config.DefaultBranchConcurrency}, UpstreamReasoning: config.UpstreamReasoning{StripThoughtSignature: true}},
 		},
 		GeminiLoadBalance: "round-robin",
 	}

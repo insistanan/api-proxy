@@ -56,7 +56,7 @@ func TestImagesNewOutputFormatsAndConstraints(t *testing.T) {
 func TestImagesResponsesNewFieldsAndSingleImageSemantics(t *testing.T) {
 	payload, err := readImagesPayload("application/json", []byte(`{"model":"gpt-image-2.6-sunburst","prompt":"生成 GIF 动图","output_format":"gif","frame_count":9,"frame_duration_ms":200,"complexity":"high","n":1,"stream":true,"safety_identifier":"test-hash"}`))
 	require.NoError(t, err)
-	up := &config.UpstreamConfig{ResponsesModel: "gpt-5.6"}
+	up := &config.UpstreamConfig{UpstreamModelRouting: config.UpstreamModelRouting{ResponsesModel: "gpt-5.6"}}
 	converted, err := convertImagesRequestToResponses(payload, up, false)
 	require.NoError(t, err)
 	tool := converted["tools"].([]interface{})[0].(map[string]interface{})
@@ -93,18 +93,16 @@ func TestImagesMultipartNewParametersAndEffectiveOverrides(t *testing.T) {
 			require.NoError(t, form.Close())
 			payload, err := readImagesPayload(form.FormDataContentType(), body.Bytes())
 			require.NoError(t, err)
-			_, err = convertImagesRequestToResponses(payload, &config.UpstreamConfig{ResponsesModel: "gpt-5.6"}, true)
+			_, err = convertImagesRequestToResponses(payload, &config.UpstreamConfig{UpstreamModelRouting: config.UpstreamModelRouting{ResponsesModel: "gpt-5.6"}}, true)
 			require.NoError(t, err)
 			require.ErrorContains(t, validateNativeImagesMultipartOutput(form.FormDataContentType(), body.Bytes()), "不支持 stream")
-			mapped, contentType, err := applyImagesModelMapping(form.FormDataContentType(), body.Bytes(), &config.UpstreamConfig{ImagesForceNonStream: true})
+			mapped, contentType, err := applyImagesModelMapping(form.FormDataContentType(), body.Bytes(), &config.UpstreamConfig{UpstreamImages: config.UpstreamImages{ImagesForceNonStream: true}})
 			require.NoError(t, err)
 			require.NoError(t, validateNativeImagesMultipartOutput(contentType, mapped))
 		})
 	}
 	// JSON 也应以覆盖后的 output_format 与 stream 判断，不保留客户端冲突值。
-	body, _, err := applyImagesModelMapping("application/json", []byte(`{"prompt":"猫","output_format":"png","stream":true,"partial_images":1}`), &config.UpstreamConfig{
-		ImagesForceNonStream: true, ImagesExtraParams: map[string]string{"output_format": "gif", "frame_count": "9"},
-	})
+	body, _, err := applyImagesModelMapping("application/json", []byte(`{"prompt":"猫","output_format":"png","stream":true,"partial_images":1}`), &config.UpstreamConfig{UpstreamImages: config.UpstreamImages{ImagesForceNonStream: true, ImagesExtraParams: map[string]string{"output_format": "gif", "frame_count": "9"}}})
 	require.NoError(t, err)
 	require.Contains(t, string(body), `"output_format":"gif"`)
 }
@@ -126,11 +124,7 @@ func TestChannelGIFConfigReachesBothUpstreamProtocols(t *testing.T) {
 			defer server.Close()
 			c, _ := imageStreamContext()
 			c.Request.Header.Set("Content-Type", "application/json")
-			up := &config.UpstreamConfig{
-				BaseURL: server.URL, ServiceType: protocol, ResponsesModel: "gpt-main",
-				ImagesOutputFormat: "gif", ImagesFrameCount: 9, ImagesFrameDurationMS: 200,
-				ImagesExtraParams: map[string]string{"output_format": "png", "watermark": "false"},
-			}
+			up := &config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{BaseURL: server.URL, ServiceType: protocol}, UpstreamModelRouting: config.UpstreamModelRouting{ResponsesModel: "gpt-main"}, UpstreamImages: config.UpstreamImages{ImagesOutputFormat: "gif", ImagesFrameCount: 9, ImagesFrameDurationMS: 200, ImagesExtraParams: map[string]string{"output_format": "png", "watermark": "false"}}}
 			// 客户端仍发普通静态图片参数，由渠道设置切换为 GIF 并清除不支持的控制字段。
 			req, err := buildImagesUpstreamRequest(c, up, "fixture", "/images/generations", []byte(`{"model":"gpt-image-2.6-sunburst","prompt":"猫咪挥手","stream":true,"output_format":"png","output_compression":100,"partial_images":2,"n":1}`))
 			require.NoError(t, err)
@@ -169,7 +163,7 @@ func TestChannelGIFConfigOverridesMultipartAndStaticModeClearsFrames(t *testing.
 	_, err = part.Write(image)
 	require.NoError(t, err)
 	require.NoError(t, form.Close())
-	up := &config.UpstreamConfig{ServiceType: "openai", ImagesOutputFormat: "gif", ImagesFrameCount: 9, ImagesFrameDurationMS: 200}
+	up := &config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{ServiceType: "openai"}, UpstreamImages: config.UpstreamImages{ImagesOutputFormat: "gif", ImagesFrameCount: 9, ImagesFrameDurationMS: 200}}
 	mapped, contentType, err := applyImagesModelMapping(form.FormDataContentType(), body.Bytes(), up)
 	require.NoError(t, err)
 	payload, err := readImagesPayload(contentType, mapped)

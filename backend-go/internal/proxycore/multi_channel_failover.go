@@ -3,11 +3,9 @@ package proxycore
 import (
 	"errors"
 	"fmt"
-	"log"
-
-	"github.com/gin-gonic/gin"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/orchestration/scheduler"
+	"log"
 )
 
 // TrySelectedChannelFunc 尝试一次选中的渠道，返回该渠道的尝试结果。
@@ -17,7 +15,7 @@ type TrySelectedChannelFunc func(selection *scheduler.SelectionResult) UpstreamA
 type OnMultiChannelHandledFunc func(selection *scheduler.SelectionResult, result UpstreamAttemptResult)
 
 // HandleAllFailedFunc 处理“所有渠道都失败”的返回逻辑（不同入口可能有不同错误格式）。
-type HandleAllFailedFunc func(c *gin.Context, failoverErr *FailoverError, lastError error)
+type HandleAllFailedFunc func(c *ProxyContext, failoverErr *FailoverError, lastError error)
 
 // HandleMultiChannelFailover 处理多渠道 failover 外壳逻辑（选渠道 + 聚合错误 + Trace 亲和）。
 // 具体“渠道内 Key/BaseURL 轮转”由 trySelectedChannel 实现（通常调用 UpstreamAttempt.TryWithModelMappingFailover）。
@@ -27,7 +25,7 @@ type HandleAllFailedFunc func(c *gin.Context, failoverErr *FailoverError, lastEr
 // - Fuzzy 模式下若该渠道失败并继续 failover，立即释放预留再选下一个
 // 这样并发新对话在选渠瞬间就能看到彼此的占用，避免都打到同一供应商。
 func HandleMultiChannelFailover(
-	c *gin.Context,
+	c *ProxyContext,
 	envCfg *config.EnvConfig,
 	channelScheduler *scheduler.ChannelScheduler,
 	kind scheduler.ChannelKind,
@@ -44,7 +42,7 @@ func HandleMultiChannelFailover(
 		return
 	}
 	if handleAllFailed == nil {
-		handleAllFailed = func(c *gin.Context, failoverErr *FailoverError, lastError error) {
+		handleAllFailed = func(c *ProxyContext, failoverErr *FailoverError, lastError error) {
 			HandleAllChannelsFailed(c, false, failoverErr, lastError, apiType)
 		}
 	}

@@ -10,8 +10,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/gin-gonic/gin"
-
 	"insistanan/api-proxy/internal/clients/filetxn"
 	"insistanan/api-proxy/internal/protocol/codec"
 )
@@ -20,7 +18,7 @@ var claudeCodeSettingsMu sync.Mutex
 
 var claudeCodeModelFamilies = []string{"FABLE", "OPUS", "SONNET", "HAIKU"}
 
-type claudeCodeSettingsResponse struct {
+type ClaudeCodeSettingsResponse struct {
 	Revision          string                       `json:"revision"`
 	Path              string                       `json:"path"`
 	Exists            bool                         `json:"exists"`
@@ -29,26 +27,26 @@ type claudeCodeSettingsResponse struct {
 	CredentialKind    string                       `json:"credentialKind"`
 	CredentialMasked  string                       `json:"credentialMasked"`
 	CredentialPresent bool                         `json:"credentialPresent"`
-	ModelDefaults     []claudeCodeModelDefaultView `json:"modelDefaults"`
+	ModelDefaults     []ClaudeCodeModelDefaultView `json:"modelDefaults"`
 }
 
-type claudeCodeModelDefaultView struct {
+type ClaudeCodeModelDefaultView struct {
 	Family     string `json:"family"`
 	Model      string `json:"model"`
 	Name       string `json:"name"`
 	Supports1M bool   `json:"supports1M"`
 }
 
-type saveClaudeCodeSettingsRequest struct {
+type SaveClaudeCodeSettingsRequest struct {
 	Revision         string                       `json:"revision"`
 	BaseURL          string                       `json:"baseUrl"`
 	CredentialKind   string                       `json:"credentialKind"`
 	CredentialAction string                       `json:"credentialAction"`
 	Credential       string                       `json:"credential"`
-	ModelDefaults    []saveClaudeCodeModelDefault `json:"modelDefaults"`
+	ModelDefaults    []SaveClaudeCodeModelDefault `json:"modelDefaults"`
 }
 
-type saveClaudeCodeModelDefault struct {
+type SaveClaudeCodeModelDefault struct {
 	Family     string `json:"family"`
 	Model      string `json:"model"`
 	Name       string `json:"name"`
@@ -68,53 +66,37 @@ func parseClaudeCode1MSuffix(model string) (string, bool) {
 	return trimmed, false
 }
 
-// GetClaudeCodeSettings 返回 Claude Code 全局 settings.json 中的代理与模型配置。
-func GetClaudeCodeSettings() gin.HandlerFunc {
-	return func(c *gin.Context) {
-		claudeCodeSettingsMu.Lock()
-		defer claudeCodeSettingsMu.Unlock()
+// GetClaudeCodeSettings 返回全局 settings.json 中的代理与模型配置。
+func GetClaudeCodeSettings() (ClaudeCodeSettingsResponse, error) {
+	claudeCodeSettingsMu.Lock()
+	defer claudeCodeSettingsMu.Unlock()
 
-		path := resolveClaudeCodeSettingsPath()
-		root, raw, exists, err := readClaudeCodeSettings(path)
-		if err != nil {
-			c.JSON(500, gin.H{"error": fmt.Sprintf("读取 Claude Code 配置失败: %v", err)})
-			return
-		}
-		env := objectValue(root["env"])
-		credentialKind, credential := claudeCodeCredential(env)
-		c.JSON(200, claudeCodeSettingsResponse{
-			Revision:          filetxn.Revision(raw),
-			Path:              path,
-			Exists:            exists,
-			JSONC:             isJSONC(raw),
-			BaseURL:           codec.StringValue(env["ANTHROPIC_BASE_URL"]),
-			CredentialKind:    credentialKind,
-			CredentialMasked:  maskOpenCodeSecret(credential),
-			CredentialPresent: credential != "",
-			ModelDefaults:     claudeCodeModelDefaults(env),
-		})
+	path := resolveClaudeCodeSettingsPath()
+	root, raw, exists, err := readClaudeCodeSettings(path)
+	if err != nil {
+		return ClaudeCodeSettingsResponse{}, fmt.Errorf("读取 Claude Code 配置失败: %w", err)
 	}
+	env := objectValue(root["env"])
+	credentialKind, credential := claudeCodeCredential(env)
+	return ClaudeCodeSettingsResponse{
+		Revision:          filetxn.Revision(raw),
+		Path:              path,
+		Exists:            exists,
+		JSONC:             isJSONC(raw),
+		BaseURL:           codec.StringValue(env["ANTHROPIC_BASE_URL"]),
+		CredentialKind:    credentialKind,
+		CredentialMasked:  maskOpenCodeSecret(credential),
+		CredentialPresent: credential != "",
+		ModelDefaults:     claudeCodeModelDefaults(env),
+	}, nil
 }
 
-// SaveClaudeCodeSettings 只更新 Claude Code settings.json 中的代理和模型 env 键。
-func SaveClaudeCodeSettings() gin.HandlerFunc {
-	return func(c *gin.Context) {
-		var req saveClaudeCodeSettingsRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(400, gin.H{"error": "Claude Code 配置请求无效"})
-			return
-		}
-		if err := validateClaudeCodeRequest(req); err != nil {
-			c.JSON(400, gin.H{"error": err.Error()})
-			return
-		}
-		path, err := saveClaudeCodeConfiguration(req)
-		if err != nil {
-			respondClientFileError(c, err)
-			return
-		}
-		c.JSON(200, gin.H{"success": true, "path": path})
+// SaveClaudeCodeSettings 校验后只更新代理和模型 env 键。
+func SaveClaudeCodeSettings(req SaveClaudeCodeSettingsRequest) (string, error) {
+	if err := validateClaudeCodeRequest(req); err != nil {
+		return "", invalidClientInput(err)
 	}
+	return saveClaudeCodeConfiguration(req)
 }
 
 func resolveClaudeCodeSettingsPath() string {
@@ -161,7 +143,7 @@ func readClaudeCodeSettings(path string) (map[string]interface{}, []byte, bool, 
 	return root, raw, true, nil
 }
 
-func validateClaudeCodeRequest(req saveClaudeCodeSettingsRequest) error {
+func validateClaudeCodeRequest(req SaveClaudeCodeSettingsRequest) error {
 	if req.CredentialKind != "authToken" && req.CredentialKind != "apiKey" {
 		return errors.New("密钥类型仅支持认证令牌或 API Key")
 	}
@@ -198,7 +180,7 @@ func claudeCodeCredential(env map[string]interface{}) (string, string) {
 	return "apiKey", codec.StringValue(env["ANTHROPIC_API_KEY"])
 }
 
-func mergeClaudeCodeCredential(env map[string]interface{}, req saveClaudeCodeSettingsRequest) {
+func mergeClaudeCodeCredential(env map[string]interface{}, req SaveClaudeCodeSettingsRequest) {
 	if req.CredentialAction == "remove" {
 		delete(env, "ANTHROPIC_AUTH_TOKEN")
 		delete(env, "ANTHROPIC_API_KEY")
@@ -216,12 +198,12 @@ func mergeClaudeCodeCredential(env map[string]interface{}, req saveClaudeCodeSet
 	delete(env, "ANTHROPIC_API_KEY")
 }
 
-func claudeCodeModelDefaults(env map[string]interface{}) []claudeCodeModelDefaultView {
-	defaults := make([]claudeCodeModelDefaultView, 0, len(claudeCodeModelFamilies))
+func claudeCodeModelDefaults(env map[string]interface{}) []ClaudeCodeModelDefaultView {
+	defaults := make([]ClaudeCodeModelDefaultView, 0, len(claudeCodeModelFamilies))
 	for _, family := range claudeCodeModelFamilies {
 		rawModel := codec.StringValue(env["ANTHROPIC_DEFAULT_"+family+"_MODEL"])
 		model, supports1M := parseClaudeCode1MSuffix(rawModel)
-		defaults = append(defaults, claudeCodeModelDefaultView{
+		defaults = append(defaults, ClaudeCodeModelDefaultView{
 			Family:     strings.ToLower(family),
 			Model:      model,
 			Name:       codec.StringValue(env["ANTHROPIC_DEFAULT_"+family+"_MODEL_NAME"]),
@@ -231,8 +213,8 @@ func claudeCodeModelDefaults(env map[string]interface{}) []claudeCodeModelDefaul
 	return defaults
 }
 
-func mergeClaudeCodeModelDefaults(env map[string]interface{}, defaults []saveClaudeCodeModelDefault) {
-	byFamily := make(map[string]saveClaudeCodeModelDefault, len(defaults))
+func mergeClaudeCodeModelDefaults(env map[string]interface{}, defaults []SaveClaudeCodeModelDefault) {
+	byFamily := make(map[string]SaveClaudeCodeModelDefault, len(defaults))
 	for _, model := range defaults {
 		byFamily[strings.ToUpper(strings.TrimSpace(model.Family))] = model
 	}

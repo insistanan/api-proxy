@@ -13,6 +13,25 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+type claudeStreamResetBody struct {
+	*strings.Reader
+	err    error
+	closed bool
+}
+
+func (b *claudeStreamResetBody) Read(p []byte) (int, error) {
+	n, err := b.Reader.Read(p)
+	if err == io.EOF {
+		return n, b.err
+	}
+	return n, err
+}
+
+func (b *claudeStreamResetBody) Close() error {
+	b.closed = true
+	return nil
+}
+
 func TestClaudeStream_MidstreamFailureStopsBeforeTerminal(t *testing.T) {
 	for _, errorEvent := range []string{
 		"event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"upstream boom\"}}\n\n",

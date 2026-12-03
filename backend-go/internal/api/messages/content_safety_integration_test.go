@@ -17,8 +17,8 @@ import (
 	adminlogs "insistanan/api-proxy/internal/api/admin/logs"
 	"insistanan/api-proxy/internal/dialogue/session"
 	"insistanan/api-proxy/internal/infra/config"
+	"insistanan/api-proxy/internal/infra/upstreamcontrol"
 	"insistanan/api-proxy/internal/orchestration/scheduler"
-	"insistanan/api-proxy/internal/orchestration/upstreamcontrol"
 	"insistanan/api-proxy/internal/orchestration/urlhealth"
 	"insistanan/api-proxy/internal/safety/pipeline"
 	"insistanan/api-proxy/internal/safety/sensitive"
@@ -211,12 +211,8 @@ func newContentSafetyTestRouter(t *testing.T) (*gin.Engine, *config.ConfigManage
 	settings.DangerousCmd.EnabledRules = []string{config.DangerousCmdRuleDestructive}
 	configFile := filepath.Join(t.TempDir(), "config.json")
 	configBytes, err := json.Marshal(config.Config{
-		Settings: config.SettingsConfig{ContentSafety: settings, Gateway: config.DefaultGatewaySettings()},
-		Upstream: []config.UpstreamConfig{{
-			Name: "content-safety-e2e", ServiceType: "claude", BaseURL: upstream.URL,
-			APIKeys:        []string{"upstream-test-key"},
-			MaxConcurrency: upstreamcontrol.DefaultConcurrency,
-		}},
+		Settings:    config.SettingsConfig{ContentSafety: settings, Gateway: config.DefaultGatewaySettings()},
+		Upstream:    []config.UpstreamConfig{{UpstreamIdentity: config.UpstreamIdentity{Name: "content-safety-e2e", ServiceType: "claude", BaseURL: upstream.URL, APIKeys: []string{"upstream-test-key"}}, UpstreamScheduling: config.UpstreamScheduling{MaxConcurrency: upstreamcontrol.DefaultConcurrency}}},
 		LoadBalance: "failover",
 	})
 	if err != nil {

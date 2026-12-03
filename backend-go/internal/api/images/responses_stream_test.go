@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -19,6 +20,24 @@ import (
 	"insistanan/api-proxy/internal/protocol/converters/toimages"
 	"insistanan/api-proxy/internal/protocol/types"
 )
+
+type notifiedImagesResponseWriter struct {
+	*httptest.ResponseRecorder
+	flushed chan struct{}
+	once    sync.Once
+}
+
+func (writer *notifiedImagesResponseWriter) Flush() {
+	writer.ResponseRecorder.Flush()
+	writer.once.Do(func() { close(writer.flushed) })
+}
+
+func notifyImagesFlush(c *gin.Context, recorder *httptest.ResponseRecorder) <-chan struct{} {
+	writer := &notifiedImagesResponseWriter{ResponseRecorder: recorder, flushed: make(chan struct{})}
+	wrapped, _ := gin.CreateTestContext(writer)
+	c.Writer = wrapped.Writer
+	return writer.flushed
+}
 
 func imageStreamContext() (*gin.Context, *httptest.ResponseRecorder) {
 	recorder := httptest.NewRecorder()

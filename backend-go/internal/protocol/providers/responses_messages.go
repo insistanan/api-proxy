@@ -5,27 +5,25 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"insistanan/api-proxy/internal/dialogue/conversation"
+	"insistanan/api-proxy/internal/infra/conversion"
+	"insistanan/api-proxy/internal/infra/upstreamcontrol"
 	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/converters"
+	"insistanan/api-proxy/internal/protocol/types"
 	"io"
 	"net/http"
 	"strings"
-
-	"github.com/gin-gonic/gin"
-	"insistanan/api-proxy/internal/infra/config"
-	"insistanan/api-proxy/internal/orchestration/upstreamcontrol"
-	"insistanan/api-proxy/internal/protocol/types"
 )
 
 // MessagesResponsesProvider 将 Claude Messages 入口请求转换为 OpenAI Responses 上游协议。
 // 字段仅在单次请求生命周期内使用（handler 内同一实例会串联 Convert/Stream）。
 type MessagesResponsesProvider struct {
-	cacheLease     *conversation.RequestLease
+	chainStore     ResponseChains
+	cacheLease     *CacheLease
 	conversationID string
 	claudeReq      *types.ClaudeRequest
-	upstream       *config.UpstreamConfig
+	upstream       *conversion.ConversionOptions
 	resolvedModel  string
 	enableChain    bool
 	chainIdentity  upstreamcontrol.Identity
@@ -50,36 +48,9 @@ type claudeResponsesRequest struct {
 	PreviousResponseID   string        `json:"previous_response_id,omitempty"`
 }
 
-func (p *MessagesResponsesProvider) ConvertToProviderRequest(c *gin.Context, upstream *config.UpstreamConfig, apiKey string) (*http.Request, []byte, error) {
-	originalBodyBytes, err := upstreamreq.ReadBufferedBody(c.Request)
-	if err != nil {
-		return nil, nil, fmt.Errorf("读取请求体失败: %w", err)
-	}
-
-	// 主流程已经把经过 registry 解析的内部 conversation ID 写入 context。
-	conversationID := ""
-	if value, exists := c.Get(upstreamreq.ContextKeyConversationUserID); exists {
-		conversationID, _ = value.(string)
-	}
-
-	outcome, err := p.BuildRequest(RequestInput{
-		Ctx:            c.Request.Context(),
-		Method:         http.MethodPost,
-		Path:           "/v1/responses",
-		Header:         c.Request.Header,
-		Body:           originalBodyBytes,
-		Query:          func(key string) string { return c.Query(key) },
-		ConversationID: conversationID,
-		CodexDisguise:  c.GetBool(upstreamreq.ContextKeyCodexDisguise),
-	}, upstream, apiKey)
-	if err != nil {
-		return nil, originalBodyBytes, err
-	}
-	return outcome.Request, outcome.OriginalBody, nil
-}
-
 // BuildRequest 以显式输入构造 Responses 上游请求（不依赖 Gin）。
-func (p *MessagesResponsesProvider) buildRequest(input RequestInput, upstream *config.UpstreamConfig, apiKey string) (*RequestOutcome, error) {
+func (p *MessagesResponsesProvider) buildRequest(input RequestInput, source conversion.ConversionSource, apiKey string) (*RequestOutcome, error) {
+	upstream := conversion.ConversionOptionsOf(source)
 	originalBodyBytes := input.Body
 	if err := converters.ValidateClaudeConversion(input.Body, "responses"); err != nil {
 		return nil, err
@@ -90,16 +61,17 @@ func (p *MessagesResponsesProvider) buildRequest(input RequestInput, upstream *c
 		return nil, fmt.Errorf("解析Claude请求体失败: %w", err)
 	}
 
-	p.cacheLease = conversation.RequestLeaseFrom(input.Ctx)
+	p.cacheLease = CacheLeaseFrom(input.Ctx)
+	p.chainStore = input.Chains
 	// 链缓存与删除共用内部会话 ID；不自行从客户端字段猜测第二套身份。
 	conversationID := strings.TrimSpace(input.ConversationID)
 	p.conversationID = conversationID
 	p.claudeReq = &claudeReq
 	p.upstream = upstream
-	p.resolvedModel = config.ResolveUpstreamModel(claudeReq.Model, upstream)
+	p.resolvedModel = conversion.ResolveConversionModel(claudeReq.Model, upstream)
 	p.enableChain = upstream != nil && upstream.EnablePreviousResponseID && conversationID != ""
 	p.chainIdentity = upstream.RequestIdentity(apiKey)
-	responsesReq, err := claudeRequestToResponsesRequest(&claudeReq, upstream, conversationID, p.chainIdentity)
+	responsesReq, err := claudeRequestToResponsesRequest(&claudeReq, upstream, conversationID, p.chainIdentity, p.chainStore)
 	if err != nil {
 		return nil, err
 	}
@@ -142,7 +114,7 @@ func (p *MessagesResponsesProvider) ConvertToClaudeResponse(providerResp *types.
 	}
 	if p != nil && p.enableChain && p.claudeReq != nil {
 		p.cacheLease.Store(func() {
-			rememberResponsesChainFromBody(p.conversationID, p.claudeReq, p.upstream, p.resolvedModel, providerResp.Body, p.chainIdentity)
+			rememberResponsesChainFromBody(p.conversationID, p.claudeReq, p.upstream, p.resolvedModel, providerResp.Body, p.chainIdentity, p.chainStore)
 		})
 	}
 	return responsesResponseToClaude(&responsesResp)
@@ -158,6 +130,7 @@ func (p *MessagesResponsesProvider) HandleStreamResponseCtx(ctx context.Context,
 	resolvedModel := p.resolvedModel
 	enableChain := p.enableChain
 	chainIdentity := p.chainIdentity
+	chains := p.chainStore
 
 	go func() {
 		defer close(eventChan)
@@ -214,7 +187,7 @@ func (p *MessagesResponsesProvider) HandleStreamResponseCtx(ctx context.Context,
 		if enableChain && state.completed && claudeReq != nil && state.upstreamResponseID != "" {
 			p.cacheLease.Store(func() {
 				rememberResponsesChain(conversationID, claudeReq, upstream, resolvedModel,
-					state.upstreamResponseID, state.outputFingerprint(), chainIdentity)
+					state.upstreamResponseID, state.outputFingerprint(), chainIdentity, chains)
 			})
 		}
 	}()

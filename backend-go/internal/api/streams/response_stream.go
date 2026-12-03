@@ -76,7 +76,7 @@ func ForwardUpstreamResponseBody(c *gin.Context, resp *http.Response, defaultCon
 		}
 		if n > 0 {
 			if !markedFirstChunk {
-				proxycore.MarkRequestLogFirstToken(c)
+				common.MarkRequestLogFirstToken(c)
 				markedFirstChunk = true
 			}
 			if writeErr := common.WriteStream(c.Writer, flusher, buffer[:n]); writeErr != nil {
@@ -95,7 +95,7 @@ func ForwardUpstreamResponseBody(c *gin.Context, resp *http.Response, defaultCon
 
 // ForwardJSONWithUsage 解码透传接口的完整 JSON 响应；上游未报告用量时按原始请求估算。
 func ForwardJSONWithUsage(c *gin.Context, resp *http.Response, env *config.EnvConfig, start time.Time, requestBody []byte, protocol string) (*types.Usage, error) {
-	env = proxycore.RequestLogEnv(c, env)
+	env = common.RequestLogEnv(c, env)
 	defer resp.Body.Close()
 
 	body, err := common.ReadDecodedUpstreamBody(resp, env.Current().MaxRequestBodySize)
@@ -119,6 +119,6 @@ func ForwardJSONWithUsage(c *gin.Context, resp *http.Response, env *config.EnvCo
 		usage = &types.Usage{InputTokens: tokenusage.EstimateTokens(string(requestBody)), Estimated: true}
 	}
 	upstreamreq.ForwardResponseHeaders(resp.Header, c.Writer)
-	proxycore.MarkRequestLogFirstToken(c)
+	common.MarkRequestLogFirstToken(c)
 	return usage, common.WriteJSONResponse(c, resp.StatusCode, body)
 }

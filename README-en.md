@@ -2,7 +2,7 @@
 
 <p align="center"><a href="README.md">简体中文</a> | English</p>
 
-api-proxy (formerly claude-proxy) is a self-hosted LLM API gateway for connecting to models, managing upstream channels, and reviewing request logs in one place. The API and Vue admin UI share one Go binary and port. Neither Node.js nor a separate database service is required at runtime.
+api-proxy is a self-hosted LLM API gateway for connecting to models, managing upstream channels, and reviewing request logs in one place. The API and Vue admin UI share one Go binary and port. Neither Node.js nor a separate database service is required at runtime.
 
 [Quick Start](#quick-start) · [API Endpoints](#endpoints) · [Development Docs](#development-and-docs) · [Current Version](VERSION)
 

@@ -2,22 +2,11 @@ package providers
 
 import (
 	"strings"
-
-	"insistanan/api-proxy/internal/dialogue/conversation"
-	"insistanan/api-proxy/internal/dialogue/session"
 )
 
-// BindConversationCaches 在装配时登记一次；HTTP 删除、TTL 及停机共享失效入口。
-func BindConversationCaches(registry *conversation.Registry) {
-	registry.RegisterCacheInvalidator("protocol", func(id string) {
-		if id == "" {
-			session.DefaultResponseChainManager().ClearAll()
-		} else {
-			session.DefaultResponseChainManager().Clear(id)
-		}
-		defaultGeminiShadowStore.clearConversation(id)
-		reasoningCache.clearConversation(id)
-	})
+func ClearConversationCaches(id string) {
+	defaultGeminiShadowStore.clearConversation(id)
+	reasoningCache.clearConversation(id)
 }
 
 func (s *geminiShadowStore) clearConversation(id string) {

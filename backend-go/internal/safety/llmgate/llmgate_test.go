@@ -78,11 +78,7 @@ func TestCallDecisionProtocolsUseSelectedChannelAndModel(t *testing.T) {
 			}))
 			t.Cleanup(upstream.Close)
 			cfgManager, sch := newGateTestEnv(t)
-			if _, err := cfgManager.AddChannel("decisions", config.UpstreamConfig{
-				ID: "decision-1", Name: "decision-reviewer", BaseURL: upstream.URL, ServiceType: "openai",
-				APIKeys: []string{"decision-test-key"}, DefaultModel: "channel-default",
-				ModelMapping: map[string][]string{"approval-alias": {"selected-decision-model"}},
-			}); err != nil {
+			if _, err := cfgManager.AddChannel("decisions", config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{ID: "decision-1", Name: "decision-reviewer", BaseURL: upstream.URL, ServiceType: "openai", APIKeys: []string{"decision-test-key"}}, UpstreamModelRouting: config.UpstreamModelRouting{DefaultModel: "channel-default", ModelMapping: map[string][]string{"approval-alias": {"selected-decision-model"}}}}); err != nil {
 				t.Fatal(err)
 			}
 			caller := &Caller{EnvConfig: config.DefaultEnvConfig(), CfgManager: cfgManager, ChannelScheduler: sch}
@@ -204,14 +200,7 @@ func TestGateNetworkErrorIsRetryableAndMasksActualKey(t *testing.T) {
 
 func mustAddMessagesChannel(t *testing.T, cfgManager *config.ConfigManager, name, id string, active bool, keys []string) {
 	t.Helper()
-	if _, err := cfgManager.AddChannel("messages", config.UpstreamConfig{
-		ID:           id,
-		Name:         name,
-		BaseURL:      "https://" + name + ".example.com",
-		APIKeys:      keys,
-		ServiceType:  "claude",
-		DefaultModel: "test-model",
-	}); err != nil {
+	if _, err := cfgManager.AddChannel("messages", config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{ID: id, Name: name, BaseURL: "https://" + name + ".example.com", APIKeys: keys, ServiceType: "claude"}, UpstreamModelRouting: config.UpstreamModelRouting{DefaultModel: "test-model"}}); err != nil {
 		t.Fatalf("添加 messages 渠道失败: %v", err)
 	}
 	if !active {
@@ -230,10 +219,10 @@ func mustAddMessagesChannel(t *testing.T, cfgManager *config.ConfigManager, name
 func TestPickChannelPriorityOrder(t *testing.T) {
 	cfgManager, sch := newGateTestEnv(t)
 	// 只建 chat 与 gemini 渠道：messages/responses 为空应被跳过。
-	if _, err := cfgManager.AddChannel("chat", config.UpstreamConfig{ID: "chat-1", Name: "chat-primary", BaseURL: "https://chat.example.com", APIKeys: []string{"sk-chat"}, ServiceType: "openai", DefaultModel: "chat-model"}); err != nil {
+	if _, err := cfgManager.AddChannel("chat", config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{ID: "chat-1", Name: "chat-primary", BaseURL: "https://chat.example.com", APIKeys: []string{"sk-chat"}, ServiceType: "openai"}, UpstreamModelRouting: config.UpstreamModelRouting{DefaultModel: "chat-model"}}); err != nil {
 		t.Fatalf("添加 chat 渠道失败: %v", err)
 	}
-	if _, err := cfgManager.AddChannel("gemini", config.UpstreamConfig{ID: "gemini-1", Name: "gemini-primary", BaseURL: "https://gemini.example.com", APIKeys: []string{"sk-gemini"}, ServiceType: "gemini", DefaultModel: "gemini-model"}); err != nil {
+	if _, err := cfgManager.AddChannel("gemini", config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{ID: "gemini-1", Name: "gemini-primary", BaseURL: "https://gemini.example.com", APIKeys: []string{"sk-gemini"}, ServiceType: "gemini"}, UpstreamModelRouting: config.UpstreamModelRouting{DefaultModel: "gemini-model"}}); err != nil {
 		t.Fatalf("添加 gemini 渠道失败: %v", err)
 	}
 	selected, err := PickChannel(context.Background(), cfgManager, sch, "", "", nil)
@@ -260,13 +249,13 @@ func TestPickChannelSkipsUnusableChannels(t *testing.T) {
 	t.Run("无 Key 与未启用的渠道被跳过", func(t *testing.T) {
 		cfgManager, sch := newGateTestEnv(t)
 		mustAddMessagesChannel(t, cfgManager, "no-key", "messages-1", true, nil)
-		if _, err := cfgManager.AddChannel("responses", config.UpstreamConfig{ID: "resp-1", Name: "disabled-resp", BaseURL: "https://resp.example.com", APIKeys: []string{"sk-resp"}, ServiceType: "openai"}); err != nil {
+		if _, err := cfgManager.AddChannel("responses", config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{ID: "resp-1", Name: "disabled-resp", BaseURL: "https://resp.example.com", APIKeys: []string{"sk-resp"}, ServiceType: "openai"}}); err != nil {
 			t.Fatalf("添加 responses 渠道失败: %v", err)
 		}
 		if err := cfgManager.SetChannelStatusFor("responses", 0, config.ChannelStatusDisabled); err != nil {
 			t.Fatalf("停用 responses 渠道失败: %v", err)
 		}
-		if _, err := cfgManager.AddChannel("chat", config.UpstreamConfig{ID: "chat-1", Name: "chat-primary", BaseURL: "https://chat.example.com", APIKeys: []string{"sk-chat"}, ServiceType: "openai", DefaultModel: "chat-model"}); err != nil {
+		if _, err := cfgManager.AddChannel("chat", config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{ID: "chat-1", Name: "chat-primary", BaseURL: "https://chat.example.com", APIKeys: []string{"sk-chat"}, ServiceType: "openai"}, UpstreamModelRouting: config.UpstreamModelRouting{DefaultModel: "chat-model"}}); err != nil {
 			t.Fatalf("添加 chat 渠道失败: %v", err)
 		}
 		selected, err := PickChannel(context.Background(), cfgManager, sch, "", "", nil)
@@ -279,16 +268,10 @@ func TestPickChannelSkipsUnusableChannels(t *testing.T) {
 	})
 	t.Run("解析不出模型的渠道在选渠阶段被排除", func(t *testing.T) {
 		cfgManager, sch := newGateTestEnv(t)
-		if _, err := cfgManager.AddChannel("messages", config.UpstreamConfig{
-			ID: "messages-1", Name: "no-default-model", BaseURL: "https://no-model.example.com",
-			APIKeys: []string{"sk"}, ServiceType: "claude", Priority: 1,
-		}); err != nil {
+		if _, err := cfgManager.AddChannel("messages", config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{ID: "messages-1", Name: "no-default-model", BaseURL: "https://no-model.example.com", APIKeys: []string{"sk"}, ServiceType: "claude"}, UpstreamScheduling: config.UpstreamScheduling{Priority: 1}}); err != nil {
 			t.Fatalf("添加 messages 渠道失败: %v", err)
 		}
-		if _, err := cfgManager.AddChannel("chat", config.UpstreamConfig{
-			ID: "chat-1", Name: "chat-primary", BaseURL: "https://chat.example.com",
-			APIKeys: []string{"sk-chat"}, ServiceType: "openai", DefaultModel: "chat-model",
-		}); err != nil {
+		if _, err := cfgManager.AddChannel("chat", config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{ID: "chat-1", Name: "chat-primary", BaseURL: "https://chat.example.com", APIKeys: []string{"sk-chat"}, ServiceType: "openai"}, UpstreamModelRouting: config.UpstreamModelRouting{DefaultModel: "chat-model"}}); err != nil {
 			t.Fatalf("添加 chat 渠道失败: %v", err)
 		}
 		selected, err := PickChannel(context.Background(), cfgManager, sch, "", "", nil)
@@ -304,17 +287,10 @@ func TestPickChannelSkipsUnusableChannels(t *testing.T) {
 	})
 	t.Run("仅配具体模型映射的渠道可解析模型并参与选渠", func(t *testing.T) {
 		cfgManager, sch := newGateTestEnv(t)
-		if _, err := cfgManager.AddChannel("messages", config.UpstreamConfig{
-			ID: "messages-map", Name: "mapping-only", BaseURL: "https://map.example.com",
-			APIKeys: []string{"sk"}, ServiceType: "claude", Priority: 1,
-			ModelMapping: map[string][]string{"claude-sonnet-4-5": {"upstream-sonnet"}},
-		}); err != nil {
+		if _, err := cfgManager.AddChannel("messages", config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{ID: "messages-map", Name: "mapping-only", BaseURL: "https://map.example.com", APIKeys: []string{"sk"}, ServiceType: "claude"}, UpstreamScheduling: config.UpstreamScheduling{Priority: 1}, UpstreamModelRouting: config.UpstreamModelRouting{ModelMapping: map[string][]string{"claude-sonnet-4-5": {"upstream-sonnet"}}}}); err != nil {
 			t.Fatalf("添加 messages 渠道失败: %v", err)
 		}
-		if _, err := cfgManager.AddChannel("chat", config.UpstreamConfig{
-			ID: "chat-1", Name: "chat-primary", BaseURL: "https://chat.example.com",
-			APIKeys: []string{"sk-chat"}, ServiceType: "openai", DefaultModel: "chat-model",
-		}); err != nil {
+		if _, err := cfgManager.AddChannel("chat", config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{ID: "chat-1", Name: "chat-primary", BaseURL: "https://chat.example.com", APIKeys: []string{"sk-chat"}, ServiceType: "openai"}, UpstreamModelRouting: config.UpstreamModelRouting{DefaultModel: "chat-model"}}); err != nil {
 			t.Fatalf("添加 chat 渠道失败: %v", err)
 		}
 		selected, err := PickChannel(context.Background(), cfgManager, sch, "", "", nil)
@@ -355,10 +331,7 @@ func TestPickChannelGroupRouting(t *testing.T) {
 		t.Fatalf("创建分组失败: %v", err)
 	}
 	// 分组内渠道与兜底分组渠道各一，分组内渠道优先级更靠后也必须被模型路由选中。
-	if _, err := cfgManager.AddChannel("messages", config.UpstreamConfig{
-		ID: "messages-glm", Name: "glm-channel", BaseURL: "https://glm.example.com",
-		APIKeys: []string{"sk-glm"}, ServiceType: "claude", PoolID: pool.ID, Priority: 9,
-	}); err != nil {
+	if _, err := cfgManager.AddChannel("messages", config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{ID: "messages-glm", Name: "glm-channel", BaseURL: "https://glm.example.com", APIKeys: []string{"sk-glm"}, ServiceType: "claude", PoolID: pool.ID}, UpstreamScheduling: config.UpstreamScheduling{Priority: 9}}); err != nil {
 		t.Fatalf("添加分组渠道失败: %v", err)
 	}
 	mustAddMessagesChannel(t, cfgManager, "fallback-channel", "messages-fallback", true, []string{"sk-fallback"})
@@ -452,16 +425,10 @@ func TestCallFailoverAcrossChannels(t *testing.T) {
 
 	cfgManager, sch := newGateTestEnv(t)
 	// messages 首选渠道始终 500；chat 渠道正常。
-	if _, err := cfgManager.AddChannel("messages", config.UpstreamConfig{
-		ID: "messages-1", Name: "broken", BaseURL: broken.URL,
-		APIKeys: []string{"sk-broken"}, ServiceType: "claude", DefaultModel: "m1",
-	}); err != nil {
+	if _, err := cfgManager.AddChannel("messages", config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{ID: "messages-1", Name: "broken", BaseURL: broken.URL, APIKeys: []string{"sk-broken"}, ServiceType: "claude"}, UpstreamModelRouting: config.UpstreamModelRouting{DefaultModel: "m1"}}); err != nil {
 		t.Fatalf("添加 messages 渠道失败: %v", err)
 	}
-	if _, err := cfgManager.AddChannel("chat", config.UpstreamConfig{
-		ID: "chat-1", Name: "working", BaseURL: working.URL,
-		APIKeys: []string{"sk-working"}, ServiceType: "openai", DefaultModel: "m2",
-	}); err != nil {
+	if _, err := cfgManager.AddChannel("chat", config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{ID: "chat-1", Name: "working", BaseURL: working.URL, APIKeys: []string{"sk-working"}, ServiceType: "openai"}, UpstreamModelRouting: config.UpstreamModelRouting{DefaultModel: "m2"}}); err != nil {
 		t.Fatalf("添加 chat 渠道失败: %v", err)
 	}
 
@@ -513,14 +480,7 @@ func TestCallClaudeUpstream(t *testing.T) {
 
 	cfgManager, sch := newGateTestEnv(t)
 	requestLogStore := metrics.NewRequestLogStore(logStore)
-	if _, err := cfgManager.AddChannel("messages", config.UpstreamConfig{
-		ID:           "messages-1",
-		Name:         "claude-primary",
-		BaseURL:      upstream.URL,
-		APIKeys:      []string{"sk-test"},
-		ServiceType:  "claude",
-		DefaultModel: "test-model",
-	}); err != nil {
+	if _, err := cfgManager.AddChannel("messages", config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{ID: "messages-1", Name: "claude-primary", BaseURL: upstream.URL, APIKeys: []string{"sk-test"}, ServiceType: "claude"}, UpstreamModelRouting: config.UpstreamModelRouting{DefaultModel: "test-model"}}); err != nil {
 		t.Fatalf("添加 messages 渠道失败: %v", err)
 	}
 	envCfg := config.DefaultEnvConfig()
@@ -649,17 +609,20 @@ func TestCallClaudeUpstream(t *testing.T) {
 
 // TestCallTimeout 锁定整体超时生效：超时必须作为错误返回，由闸门按失败即拦截处理。
 func TestCallTimeout(t *testing.T) {
+	release := make(chan struct{})
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		time.Sleep(2 * time.Second)
-		w.WriteHeader(http.StatusOK)
+		select {
+		case <-r.Context().Done():
+		case <-release:
+		}
 	}))
-	t.Cleanup(upstream.Close)
+	t.Cleanup(func() {
+		close(release)
+		upstream.Close()
+	})
 
 	cfgManager, sch := newGateTestEnv(t)
-	if _, err := cfgManager.AddChannel("messages", config.UpstreamConfig{
-		ID: "messages-1", Name: "slow", BaseURL: upstream.URL,
-		APIKeys: []string{"sk-test"}, ServiceType: "claude", DefaultModel: "test-model",
-	}); err != nil {
+	if _, err := cfgManager.AddChannel("messages", config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{ID: "messages-1", Name: "slow", BaseURL: upstream.URL, APIKeys: []string{"sk-test"}, ServiceType: "claude"}, UpstreamModelRouting: config.UpstreamModelRouting{DefaultModel: "test-model"}}); err != nil {
 		t.Fatalf("添加渠道失败: %v", err)
 	}
 	caller := &Caller{EnvConfig: config.DefaultEnvConfig(), CfgManager: cfgManager, ChannelScheduler: sch, TimeoutSecs: 1}
@@ -677,16 +640,10 @@ func TestPickChannelAutoScansNamedPools(t *testing.T) {
 		t.Fatalf("创建分组失败: %v", err)
 	}
 	// messages 渠道全部挂在命名分组（兜底分组为空），且配置了默认模型。
-	if _, err := cfgManager.AddChannel("messages", config.UpstreamConfig{
-		ID: "messages-named", Name: "named-channel", BaseURL: "https://named.example.com",
-		APIKeys: []string{"sk-named"}, ServiceType: "claude", PoolID: pool.ID, DefaultModel: "named-model",
-	}); err != nil {
+	if _, err := cfgManager.AddChannel("messages", config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{ID: "messages-named", Name: "named-channel", BaseURL: "https://named.example.com", APIKeys: []string{"sk-named"}, ServiceType: "claude", PoolID: pool.ID}, UpstreamModelRouting: config.UpstreamModelRouting{DefaultModel: "named-model"}}); err != nil {
 		t.Fatalf("添加命名分组渠道失败: %v", err)
 	}
-	if _, err := cfgManager.AddChannel("chat", config.UpstreamConfig{
-		ID: "chat-1", Name: "chat-fallback", BaseURL: "https://chat.example.com",
-		APIKeys: []string{"sk-chat"}, ServiceType: "openai", DefaultModel: "chat-model",
-	}); err != nil {
+	if _, err := cfgManager.AddChannel("chat", config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{ID: "chat-1", Name: "chat-fallback", BaseURL: "https://chat.example.com", APIKeys: []string{"sk-chat"}, ServiceType: "openai"}, UpstreamModelRouting: config.UpstreamModelRouting{DefaultModel: "chat-model"}}); err != nil {
 		t.Fatalf("添加 chat 渠道失败: %v", err)
 	}
 

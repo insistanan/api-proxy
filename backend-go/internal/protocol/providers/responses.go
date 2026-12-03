@@ -5,77 +5,27 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
-	"net/http"
-	"strings"
-
-	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
-	"insistanan/api-proxy/internal/dialogue/session"
-	"insistanan/api-proxy/internal/infra/config"
+	"insistanan/api-proxy/internal/infra/conversion"
 	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"insistanan/api-proxy/internal/protocol/converters"
 	"insistanan/api-proxy/internal/protocol/items"
 	"insistanan/api-proxy/internal/protocol/types"
+	"io"
+	"net/http"
+	"strings"
 )
 
 // ResponsesProvider Responses API 提供商
 type ResponsesProvider struct {
-	SessionManager *session.SessionManager
-}
-
-// ConvertToProviderRequest 将 Responses 请求转换为上游格式。
-// 解析入站请求后交给 BuildRequest；转换产物
-// （previous_response_id 移除 / 历史边界）写回 gin context 供响应出口消费。
-func (p *ResponsesProvider) ConvertToProviderRequest(
-	c *gin.Context,
-	upstream *config.UpstreamConfig,
-	apiKey string,
-) (*http.Request, []byte, error) {
-	// 同一请求可能在多个渠道/Key 间 failover；不能让前一个候选设置的
-	// “已移除 previous_response_id”状态污染后续候选。
-	c.Set(upstreamreq.ContextKeyResponsesPreviousIDDropped, false)
-	c.Set(upstreamreq.ContextKeyResponsesHistoryBoundary, false)
-	c.Set(responseToolContextKey, (*converters.ResponseToolContext)(nil))
-	// 读取原始请求体
-	bodyBytes, err := upstreamreq.ReadBufferedBody(c.Request)
-	if err != nil {
-		return nil, nil, fmt.Errorf("读取请求体失败: %w", err)
-	}
-
-	conversationID := ""
-	if value, exists := c.Get(upstreamreq.ContextKeyConversationUserID); exists {
-		conversationID, _ = value.(string)
-	}
-
-	outcome, err := p.BuildRequest(RequestInput{
-		Ctx:                c.Request.Context(),
-		Method:             http.MethodPost,
-		Path:               "/v1/responses",
-		Header:             c.Request.Header,
-		Body:               bodyBytes,
-		ConversationID:     conversationID,
-		ResponseSession:    ResponseSessionForRequest(c),
-		CodexDisguise:      c.GetBool(upstreamreq.ContextKeyCodexDisguise),
-		ClaudeCodeDisguise: c.GetBool(upstreamreq.ContextKeyClaudeCodeDisguise),
-	}, upstream, apiKey)
-	if err != nil {
-		if outcome != nil {
-			c.Set(upstreamreq.ContextKeyResponsesPreviousIDDropped, outcome.PreviousIDDropped)
-			c.Set(upstreamreq.ContextKeyResponsesHistoryBoundary, outcome.HistoryBoundary)
-		}
-		return nil, bodyBytes, err
-	}
-	c.Set(upstreamreq.ContextKeyResponsesPreviousIDDropped, outcome.PreviousIDDropped)
-	c.Set(upstreamreq.ContextKeyResponsesHistoryBoundary, outcome.HistoryBoundary)
-	c.Set(responseToolContextKey, outcome.ResponseTools)
-	return outcome.Request, outcome.OriginalBody, nil
+	SessionManager ResponseSessions
 }
 
 // BuildRequest 以显式输入构造 Responses 上游请求（不依赖 Gin）。
 // 转换产物经 RequestOutcome 返回（错误路径同样返回部分产物供调用方消费）。
-func (p *ResponsesProvider) buildRequest(input RequestInput, upstream *config.UpstreamConfig, apiKey string) (*RequestOutcome, error) {
+func (p *ResponsesProvider) buildRequest(input RequestInput, source conversion.ConversionSource, apiKey string) (*RequestOutcome, error) {
+	upstream := conversion.ConversionOptionsOf(source)
 	bodyBytes := input.Body
 	outcome := &RequestOutcome{OriginalBody: bodyBytes}
 
@@ -89,7 +39,7 @@ func (p *ResponsesProvider) buildRequest(input RequestInput, upstream *config.Up
 		if err != nil {
 			return outcome, &types.InvalidRequestError{Err: fmt.Errorf("解析 Responses 请求失败: %w", err)}
 		}
-		model := config.ResolveUpstreamModel(responsesReq.Model, upstream)
+		model := conversion.ResolveConversionModel(responsesReq.Model, upstream)
 		targetModel = model
 		isStream = converters.ResponsesRequestStream(bodyBytes)
 		historyBoundary := responsesRequestStartsNewHistoryBoundary(&responsesReq)
@@ -180,7 +130,7 @@ func (p *ResponsesProvider) buildRequest(input RequestInput, upstream *config.Up
 		}
 
 		// 模型重定向
-		effectiveRequest.Model = config.ResolveUpstreamModel(effectiveRequest.Model, upstream)
+		effectiveRequest.Model = conversion.ResolveConversionModel(effectiveRequest.Model, upstream)
 		targetModel = effectiveRequest.Model
 
 		reqBody, err = converters.ConvertResponsesRequestToUpstream(upstream.ServiceType, effectiveRequest.Model, effectiveBody, effectiveRequest.Stream, sess, &effectiveRequest, upstream)
@@ -257,17 +207,8 @@ func removeResponsesPreviousResponseID(bodyBytes []byte) ([]byte, error) {
 	return trimmed, nil
 }
 
-// buildTargetURL 根据上游类型构建目标 URL
-// 智能拼接逻辑：
-// 完整地址模式直接使用配置值；自动补全模式遵循以下规则：
-// 1. 如果 baseURL 以 # 结尾，跳过自动添加 /v1
-// 2. 如果 baseURL 已包含版本号后缀（如 /v1, /v2, /v8, /v1beta），直接拼接端点路径
-// 3. 如果 baseURL 不包含版本号后缀，自动添加 /v1 再拼接端点路径
-func (p *ResponsesProvider) buildTargetURL(upstream *config.UpstreamConfig) string {
-	return p.buildTargetURLWithModel(upstream, "", false)
-}
-
-func (p *ResponsesProvider) buildTargetURLWithModel(upstream *config.UpstreamConfig, model string, stream bool) string {
+func (p *ResponsesProvider) buildTargetURLWithModel(source conversion.ConversionSource, model string, stream bool) string {
+	upstream := conversion.ConversionOptionsOf(source)
 	// 根据 ServiceType 确定端点路径
 	var endpoint string
 	switch upstream.ServiceType {

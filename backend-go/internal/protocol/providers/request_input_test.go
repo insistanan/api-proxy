@@ -20,6 +20,41 @@ import (
 
 const sampleClaudeBody = `{"model":"claude-3-5-sonnet","max_tokens":128,"stream":false,"system":"你是测试","messages":[{"role":"user","content":"ping"}]}`
 
+// 会话链必须使用显式注入的存储，并遵守会话删除后拒绝回填的租约。
+func TestMessagesResponsesChain_InjectedStoreAndLease(t *testing.T) {
+	for _, allowed := range []bool{true, false} {
+		t.Run(map[bool]string{true: "允许回填", false: "删除后拒绝回填"}[allowed], func(t *testing.T) {
+			chains := session.NewResponseChainManager(time.Hour)
+			t.Cleanup(chains.ClearAll)
+			up := &config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{BaseURL: "https://example.test", ServiceType: "responses"}, UpstreamModelRouting: config.UpstreamModelRouting{EnablePreviousResponseID: true}}
+			ctx := WithCacheLease(context.Background(), func(write func()) bool {
+				if allowed {
+					write()
+				}
+				return allowed
+			})
+			input := RequestInput{Ctx: ctx, Chains: chains, ConversationID: t.Name(), Body: []byte(`{"model":"m","messages":[{"role":"user","content":"question"}]}`)}
+			provider := &MessagesResponsesProvider{}
+			first, err := provider.BuildRequest(input, up, "key")
+			require.NoError(t, err)
+			require.NoError(t, first.Request.Body.Close())
+			_, err = provider.ConvertToClaudeResponse(&types.ProviderResponse{Body: []byte(`{"id":"resp-first","status":"completed","model":"m","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"answer"}]}]}`)})
+			require.NoError(t, err)
+			input.Body = []byte(`{"model":"m","messages":[{"role":"user","content":"question"},{"role":"assistant","content":"answer"},{"role":"user","content":"next"}]}`)
+			next, err := (&MessagesResponsesProvider{}).BuildRequest(input, up, "key")
+			require.NoError(t, err)
+			body := assertRequestBodyReplay(t, next.Request)
+			if allowed {
+				require.Equal(t, "resp-first", gjson.GetBytes(body, "previous_response_id").String())
+				require.Len(t, gjson.GetBytes(body, "input").Array(), 1)
+			} else {
+				require.False(t, gjson.GetBytes(body, "previous_response_id").Exists())
+				require.Len(t, gjson.GetBytes(body, "input").Array(), 3)
+			}
+		})
+	}
+}
+
 func TestMessagesBuildRequest_InlineSystemMessage(t *testing.T) {
 	body := []byte(`{"model":"claude","max_tokens":4096,"stream":true,"system":[{"type":"text","text":"基础指令"}],"messages":[{"role":"user","content":"问题"},{"role":"system","content":[{"type":"text","text":"环境指令","cache_control":{"type":"ephemeral"}}]},{"role":"assistant","content":"历史回复"},{"role":"user","content":"追问"},{"role":"system","content":"更新指令"}]}`)
 	for _, tc := range []struct {
@@ -47,9 +82,7 @@ func TestMessagesBuildRequest_InlineSystemMessage(t *testing.T) {
 		}},
 	} {
 		t.Run(tc.target, func(t *testing.T) {
-			upstream := &config.UpstreamConfig{
-				BaseURL: "https://upstream.example.com", ServiceType: tc.target, DisablePromptCacheInjection: true,
-			}
+			upstream := &config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{BaseURL: "https://upstream.example.com", ServiceType: tc.target}, UpstreamReasoning: config.UpstreamReasoning{DisablePromptCacheInjection: true}}
 			outcome, err := GetProvider(tc.target).BuildRequest(RequestInput{
 				Ctx: context.Background(), Method: http.MethodPost, Path: "/v1/messages", Body: body,
 			}, upstream, "fixture")
@@ -90,10 +123,7 @@ func TestClaudeProviderBuildRequest_FinalBodyIsReplayable(t *testing.T) {
 				Header:             headers,
 				Body:               []byte(tc.body),
 				ClaudeCodeDisguise: tc.disguise,
-			}, &config.UpstreamConfig{
-				BaseURL:                     "https://upstream.example.com",
-				DisablePromptCacheInjection: true,
-			}, "sk-test")
+			}, &config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{BaseURL: "https://upstream.example.com"}, UpstreamReasoning: config.UpstreamReasoning{DisablePromptCacheInjection: true}}, "sk-test")
 			require.NoError(t, err)
 			body := assertRequestBodyReplay(t, outcome.Request)
 			require.Equal(t, outcome.OriginalBody, body)
@@ -116,7 +146,7 @@ func TestToolResultErrorAndImagesAcrossTargets(t *testing.T) {
 	errorBody := `{"model":"claude","max_tokens":128,"messages":[{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"read_file","input":{}}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","is_error":true,"content":"boom"}]}]}`
 	for _, target := range []string{"openai", "responses", "gemini"} {
 		t.Run(target+"/is_error", func(t *testing.T) {
-			upstream := &config.UpstreamConfig{BaseURL: "https://upstream.example.com", ServiceType: target, DisablePromptCacheInjection: true}
+			upstream := &config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{BaseURL: "https://upstream.example.com", ServiceType: target}, UpstreamReasoning: config.UpstreamReasoning{DisablePromptCacheInjection: true}}
 			outcome, err := GetProvider(target).BuildRequest(RequestInput{
 				Ctx: context.Background(), Method: http.MethodPost, Path: "/v1/messages", Body: []byte(errorBody),
 			}, upstream, "fixture")
@@ -138,7 +168,7 @@ func TestToolResultErrorAndImagesAcrossTargets(t *testing.T) {
 
 	// Responses 的 function_call_output 支持内容数组，图片工具结果改为多模态输出。
 	imageBody := `{"model":"claude","max_tokens":128,"messages":[{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"read_file","input":{}}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":[{"type":"text","text":"see"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"AQID"}}]}]}]}`
-	upstream := &config.UpstreamConfig{BaseURL: "https://upstream.example.com", ServiceType: "responses", DisablePromptCacheInjection: true}
+	upstream := &config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{BaseURL: "https://upstream.example.com", ServiceType: "responses"}, UpstreamReasoning: config.UpstreamReasoning{DisablePromptCacheInjection: true}}
 	outcome, err := GetProvider("responses").BuildRequest(RequestInput{
 		Ctx: context.Background(), Method: http.MethodPost, Path: "/v1/messages", Body: []byte(imageBody),
 	}, upstream, "fixture")
@@ -173,7 +203,7 @@ func assertRequestBodyReplay(t *testing.T, req *http.Request) []byte {
 }
 
 func TestResponsesProviderBuildRequest_CodexDisguiseBodyIsReplayable(t *testing.T) {
-	_, codexVersion, _, _ := upstreamreq.GetEffectiveDisguiseVersions()
+	_, codexVersion, _, _, _, _ := upstreamreq.GetEffectiveDisguiseVersions()
 	body := `{"model":"gpt-5","input":"你好","stream":true,"prompt_cache_key":"old-key","prompt_cache_retention":"24h"}`
 	for _, disguise := range []bool{false, true} {
 		name := "关闭伪装"
@@ -185,17 +215,16 @@ func TestResponsesProviderBuildRequest_CodexDisguiseBodyIsReplayable(t *testing.
 			headers.Set("User-Agent", "codex_cli_rs/0.133.0 old-client")
 			headers.Set("version", "0.133.0")
 			headers.Set("session_id", "session-test")
+			identityMode := config.ClientIdentityAPI
+			if disguise {
+				identityMode = config.ClientIdentityCodex
+			}
 			outcome, err := (&ResponsesProvider{}).BuildRequest(RequestInput{
 				Ctx:           context.Background(),
 				Header:        headers,
 				Body:          []byte(body),
 				CodexDisguise: disguise,
-			}, &config.UpstreamConfig{
-				BaseURL:               "https://upstream.example.com",
-				ServiceType:           "responses",
-				DisablePromptCacheKey: true,
-				ModelMapping:          map[string][]string{"gpt-5": {"mapped-model"}},
-			}, "sk-test")
+			}, &config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{BaseURL: "https://upstream.example.com", ServiceType: "responses", ClientIdentityMode: identityMode}, UpstreamModelRouting: config.UpstreamModelRouting{ModelMapping: map[string][]string{"gpt-5": {"mapped-model"}}}, UpstreamReasoning: config.UpstreamReasoning{DisablePromptCacheKey: true}}, "sk-test")
 			require.NoError(t, err)
 			finalBody := assertRequestBodyReplay(t, outcome.Request)
 			require.Equal(t, "mapped-model", gjson.GetBytes(finalBody, "model").String())
@@ -229,7 +258,7 @@ func TestNativeResponseHistoryCredentialOwnership(t *testing.T) {
 	t.Cleanup(manager.Stop)
 	sess, err := manager.GetOrCreateSessionForConversation(context.Background(), "", "conv-owner")
 	require.NoError(t, err)
-	upstream := &config.UpstreamConfig{BaseURL: "https://example.com/", ServiceType: "responses"}
+	upstream := &config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{BaseURL: "https://example.com/", ServiceType: "responses"}}
 	owner := upstream.RequestIdentity("first-key").Fingerprint()
 	require.NoError(t, commitFixtureTurn(manager, sess, []types.ResponsesItem{
 		{Type: "text", Content: "第一轮问题"},

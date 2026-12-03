@@ -4,7 +4,7 @@ GREEN=\033[0;32m
 YELLOW=\033[0;33m
 NC=\033[0m
 
-.PHONY: help dev run build check clean frontend-dev frontend-build embed-frontend
+.PHONY: help dev run build check check-full clean frontend-dev frontend-build embed-frontend
 
 help:
 	@echo "$(GREEN)API Proxy - 可用命令:$(NC)"
@@ -20,7 +20,8 @@ help:
 	@echo "  make clean          - 清理构建文件"
 	@echo ""
 	@echo "$(YELLOW)门禁:$(NC)"
-	@echo "  make check          - 全量门禁（前后端检查与测试）"
+	@echo "  make check          - 本地门禁（并行检查，跳过暂存区构建）"
+	@echo "  make check-full     - 全量门禁（含暂存区隔离构建，发布前使用）"
 
 dev:
 	@echo "$(GREEN)🚀 启动前后端开发模式...$(NC)"
@@ -51,6 +52,10 @@ frontend-dev:
 frontend-build:
 	@cd frontend && npm run build
 
-# 全量门禁统一走 check.mjs，与 npm run check 保持一致。
+# 门禁统一走 check.mjs，与 npm run check 保持一致。
 check:
 	@node scripts/check.mjs
+
+# 发布前或本地核对暂存区时使用，额外执行隔离构建。
+check-full:
+	@node scripts/check.mjs --full

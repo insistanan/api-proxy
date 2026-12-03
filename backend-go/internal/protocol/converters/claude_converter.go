@@ -1,7 +1,7 @@
 package converters
 
 import (
-	"insistanan/api-proxy/internal/infra/config"
+	"insistanan/api-proxy/internal/infra/conversion"
 	"insistanan/api-proxy/internal/protocol/types"
 )
 
@@ -10,12 +10,17 @@ import (
 // ClaudeConverter 实现 Responses → Claude Messages API 转换
 type ClaudeConverter struct {
 	// Upstream 由请求分发入口传入，提供历史思考和缓存等渠道选项。
-	Upstream *config.UpstreamConfig
+	Upstream conversion.ConversionSource
 }
 
 // ToProviderRequest 将 Responses 请求转换为 Claude Messages 格式
 func (c *ClaudeConverter) ToProviderRequest(sess *types.Session, req *types.ResponsesRequest) (interface{}, error) {
-	includeHistoryThinking := c != nil && c.Upstream != nil && c.Upstream.IncludeHistoryThinking
+	includeHistoryThinking := false
+	if c != nil {
+		if options := conversion.ConversionOptionsOf(c.Upstream); options != nil {
+			includeHistoryThinking = options.IncludeHistoryThinking
+		}
+	}
 
 	// 转换 messages 和 system
 	messages, system, err := ResponsesToClaudeMessagesWithOptions(sess, req.Input, req.Instructions, includeHistoryThinking)

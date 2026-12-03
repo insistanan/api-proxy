@@ -13,11 +13,9 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/gin-gonic/gin"
-
 	"insistanan/api-proxy/internal/infra/config"
+	"insistanan/api-proxy/internal/infra/upstreamcontrol"
 	"insistanan/api-proxy/internal/orchestration/scheduler"
-	"insistanan/api-proxy/internal/orchestration/upstreamcontrol"
 	"insistanan/api-proxy/internal/orchestration/urlhealth"
 	"insistanan/api-proxy/internal/protocol/types"
 )
@@ -26,7 +24,7 @@ import (
 func (a UpstreamAttempt) TryWithModelMappingFailover() UpstreamAttemptResult {
 	preparedCompaction, err := a.prepareCompactionAttempt()
 	if err != nil {
-		a.Context.JSON(http.StatusConflict, gin.H{"error": err.Error(), "code": "COMPACTION_INCOMPATIBLE"})
+		a.Context.JSON(http.StatusConflict, map[string]any{"error": err.Error(), "code": "COMPACTION_INCOMPATIBLE"})
 		return newUpstreamAttemptResult(true, "", 0, nil, nil, err).withHealth(channelHealthNeutral).withAbortFailover()
 	}
 	a = preparedCompaction
@@ -36,7 +34,7 @@ func (a UpstreamAttempt) TryWithModelMappingFailover() UpstreamAttemptResult {
 	if a.isFreeAttempt() {
 		prepared, err := a.prepareFreeModels()
 		if err != nil {
-			a.Context.JSON(http.StatusServiceUnavailable, gin.H{"error": err.Error(), "code": "FREE_MODELS_UNAVAILABLE"})
+			a.Context.JSON(http.StatusServiceUnavailable, map[string]any{"error": err.Error(), "code": "FREE_MODELS_UNAVAILABLE"})
 			return newUpstreamAttemptResult(true, "", 0, nil, nil, err).withHealth(channelHealthNeutral)
 		}
 		a = prepared

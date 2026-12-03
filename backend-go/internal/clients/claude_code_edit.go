@@ -8,7 +8,7 @@ import (
 )
 
 // saveClaudeCodeConfiguration 在同一读取快照上合并字段并提交，HTTP 层只处理请求和响应。
-func saveClaudeCodeConfiguration(req saveClaudeCodeSettingsRequest) (string, error) {
+func saveClaudeCodeConfiguration(req SaveClaudeCodeSettingsRequest) (string, error) {
 	claudeCodeSettingsMu.Lock()
 	defer claudeCodeSettingsMu.Unlock()
 

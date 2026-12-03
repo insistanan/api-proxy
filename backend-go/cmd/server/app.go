@@ -13,6 +13,9 @@ import (
 	adminextensions "insistanan/api-proxy/internal/api/admin/extensions"
 	adminsettings "insistanan/api-proxy/internal/api/admin/settings"
 	"insistanan/api-proxy/internal/clients"
+	"insistanan/api-proxy/internal/clients/history"
+	"insistanan/api-proxy/internal/clients/mcpsync"
+	"insistanan/api-proxy/internal/clients/plugins"
 	"insistanan/api-proxy/internal/dialogue/conversation"
 	"insistanan/api-proxy/internal/dialogue/session"
 	"insistanan/api-proxy/internal/infra/config"
@@ -57,6 +60,9 @@ type app struct {
 	channelScheduler      *scheduler.ChannelScheduler
 	cacheKeepalive        *cachekeepalive.Manager
 	profileManager        *metrics.ProfileManager
+	localHistory          *history.Service
+	pluginManager         *clients.PluginManager
+	mcpService            *mcpsync.Service
 	piAgentAPI            *clients.PiAgentAPI
 	skillsAPI             *clients.SkillsAPI
 	skillTranslator       clients.SkillTranslator
@@ -234,7 +240,14 @@ func (a *app) initStores() error {
 	if err := a.sessionManager.BindRegistry(a.conversationRegistry); err != nil {
 		return fmt.Errorf("绑定会话生命周期失败: %w", err)
 	}
-	providers.BindConversationCaches(a.conversationRegistry)
+	a.conversationRegistry.RegisterCacheInvalidator("protocol", func(id string) {
+		if id == "" {
+			session.DefaultResponseChainManager().ClearAll()
+		} else {
+			session.DefaultResponseChainManager().Clear(id)
+		}
+		providers.ClearConversationCaches(id)
+	})
 	providers.BindGeminiShadowPersistence(a.sessionManager)
 	a.registerCleanup("Gemini 签名缓存", func() error { providers.BindGeminiShadowPersistence(nil); return nil })
 
@@ -352,6 +365,10 @@ func (a *app) initSafety(gateCaller *llmgate.Caller) error {
 
 func (a *app) initClients(gateCaller *llmgate.Caller) error {
 	var err error
+	a.localHistory = history.New()
+	a.mcpService = clients.NewMCPService(".config/mcp.json")
+	a.pluginManager = clients.NewPluginManager(plugins.New(a.cfgManager))
+	a.registerWorker("插件管理任务", a.pluginManager.Close)
 	// pi-agent 与 skills 管理 API（实例持有各自的互斥锁与存储）
 	a.piAgentAPI, err = clients.NewPiAgentAPI()
 	if err != nil {
@@ -362,7 +379,7 @@ func (a *app) initClients(gateCaller *llmgate.Caller) error {
 	}
 	a.skillsAPI = clients.NewSkillsAPI(skillsDirFn)
 	a.registerWorker("技能翻译任务", a.skillsAPI.CloseSkillTranslations)
-	a.skillTranslator = clients.NewSkillTranslator(gateCaller)
+	a.skillTranslator = newSkillTranslator(gateCaller)
 
 	if report, syncErr := a.skillsAPI.SyncOnStartup(); syncErr != nil {
 		log.Printf("[Skills-Sync] 启动同步项目 Skills 到 Agent 失败: %v", syncErr)

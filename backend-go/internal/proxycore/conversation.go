@@ -2,15 +2,13 @@ package proxycore
 
 import (
 	"context"
-
-	"github.com/gin-gonic/gin"
 	"insistanan/api-proxy/internal/dialogue/conversation"
 	"insistanan/api-proxy/internal/orchestration/scheduler"
 )
 
 // ExtractConversationID 从请求中提取明确的对话标识。
 // 无明确标识时返回空，调用方会创建独立会话，避免错误合并不同 agent 的对话。
-func ExtractConversationID(c *gin.Context, bodyBytes []byte) string {
+func ExtractConversationID(c *ProxyContext, bodyBytes []byte) string {
 	return ResolveConversationIdentity(c, bodyBytes).ExplicitID
 }
 

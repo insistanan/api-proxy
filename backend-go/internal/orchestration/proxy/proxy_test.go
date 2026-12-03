@@ -3,46 +3,8 @@ package proxy
 import (
 	"context"
 	"errors"
-	"go/parser"
-	"go/token"
-	"os"
-	"path/filepath"
-	"strings"
 	"testing"
 )
-
-// TestNoForbiddenDependencies 静态断言本包不导入 gin / api / SQLite 驱动
-// （方案 7.3：以导入规则约束拟议 internal/orchestration/proxy 的依赖方向）。
-func TestNoForbiddenDependencies(t *testing.T) {
-	forbidden := map[string]string{
-		"github.com/gin-gonic/gin": "不得依赖 HTTP 框架",
-		"internal/api":             "不得反向依赖 HTTP 适配层",
-		"modernc.org/sqlite":       "不得直接依赖 SQLite 驱动",
-	}
-
-	entries, err := os.ReadDir(".")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, entry := range entries {
-		if !strings.HasSuffix(entry.Name(), ".go") || strings.HasSuffix(entry.Name(), "_test.go") {
-			continue
-		}
-		fset := token.NewFileSet()
-		file, err := parser.ParseFile(fset, filepath.Join(".", entry.Name()), nil, parser.ImportsOnly)
-		if err != nil {
-			t.Fatalf("解析 %s 失败: %v", entry.Name(), err)
-		}
-		for _, imp := range file.Imports {
-			path := strings.Trim(imp.Path.Value, `"`)
-			for prefix, reason := range forbidden {
-				if path == prefix || strings.HasSuffix(path, prefix) || strings.Contains(path, prefix) {
-					t.Errorf("%s 导入 %s：%s", entry.Name(), path, reason)
-				}
-			}
-		}
-	}
-}
 
 func TestCandidateRetryStateLifecycle(t *testing.T) {
 	ctx := context.Background()

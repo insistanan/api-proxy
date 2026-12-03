@@ -10,6 +10,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"insistanan/api-proxy/internal/infra/config"
+	"insistanan/api-proxy/internal/orchestration/scheduler"
+	"insistanan/api-proxy/internal/protocol/types"
+	"insistanan/api-proxy/internal/storage/metrics"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -17,12 +21,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-
-	"github.com/gin-gonic/gin"
-	"insistanan/api-proxy/internal/infra/config"
-	"insistanan/api-proxy/internal/orchestration/scheduler"
-	"insistanan/api-proxy/internal/protocol/types"
-	"insistanan/api-proxy/internal/storage/metrics"
 )
 
 // compatRetryHarness 聚合主循环测试所需的最小依赖。
@@ -74,7 +72,7 @@ func rotatingKeySelector(up *config.UpstreamConfig, failedKeys map[string]bool) 
 	return "", errors.New("没有可用密钥")
 }
 
-func readRequestBodyBytes(c *gin.Context) []byte {
+func readRequestBodyBytes(c *ProxyContext) []byte {
 	body, _ := io.ReadAll(c.Request.Body)
 	return body
 }
@@ -123,7 +121,7 @@ func (rs *recordingServer) headerAt(i int) http.Header {
 	return rs.headers[i]
 }
 
-func runAttempt(h *compatRetryHarness, t *testing.T, upstream *config.UpstreamConfig, requestBody []byte, buildRequest func(*gin.Context, *config.UpstreamConfig, string) (*http.Request, error), handleSuccess func(*gin.Context, *http.Response, *config.UpstreamConfig, string) (*types.Usage, error)) UpstreamAttemptResult {
+func runAttempt(h *compatRetryHarness, t *testing.T, upstream *config.UpstreamConfig, requestBody []byte, buildRequest func(*ProxyContext, *config.UpstreamConfig, string) (*http.Request, error), handleSuccess func(*ProxyContext, *http.Response, *config.UpstreamConfig, string) (*types.Usage, error)) UpstreamAttemptResult {
 	t.Helper()
 	return runConfiguredAttempt(t, UpstreamAttempt{
 		Context:          newAttemptTestContext(context.Background()),
@@ -141,8 +139,8 @@ func runAttempt(h *compatRetryHarness, t *testing.T, upstream *config.UpstreamCo
 	})
 }
 
-func successRecorder(successKeys *[]string) func(*gin.Context, *http.Response, *config.UpstreamConfig, string) (*types.Usage, error) {
-	return func(_ *gin.Context, resp *http.Response, _ *config.UpstreamConfig, apiKey string) (*types.Usage, error) {
+func successRecorder(successKeys *[]string) func(*ProxyContext, *http.Response, *config.UpstreamConfig, string) (*types.Usage, error) {
+	return func(_ *ProxyContext, resp *http.Response, _ *config.UpstreamConfig, apiKey string) (*types.Usage, error) {
 		defer resp.Body.Close()
 		if _, err := io.ReadAll(resp.Body); err != nil {
 			return nil, err
@@ -163,16 +161,11 @@ func TestPromptCacheKeyUnsupportedStripsFieldAndRetriesSameKey(t *testing.T) {
 		return http.StatusOK, `{"ok":true}`
 	})
 
-	upstream := &config.UpstreamConfig{
-		BaseURL: rs.server.URL,
-		APIKeys: []string{"key-a"},
-		ID:      "up-1",
-		Name:    "compat-test",
-	}
+	upstream := &config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{BaseURL: rs.server.URL, APIKeys: []string{"key-a"}, ID: "up-1", Name: "compat-test"}}
 	var successKeys []string
 
 	result := runAttempt(h, t, upstream, []byte(`{}`),
-		func(_ *gin.Context, up *config.UpstreamConfig, apiKey string) (*http.Request, error) {
+		func(_ *ProxyContext, up *config.UpstreamConfig, apiKey string) (*http.Request, error) {
 			req, err := http.NewRequest(http.MethodPost, up.BaseURL, nil)
 			if err != nil {
 				return nil, err
@@ -214,15 +207,11 @@ func TestModelCapacityErrorRetriesSameCandidateOnce(t *testing.T) {
 		return http.StatusOK, `{"ok":true}`
 	})
 
-	upstream := &config.UpstreamConfig{
-		BaseURL: rs.server.URL,
-		APIKeys: []string{"key-a"},
-		Name:    "capacity-test",
-	}
+	upstream := &config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{BaseURL: rs.server.URL, APIKeys: []string{"key-a"}, Name: "capacity-test"}}
 	var successKeys []string
 
 	result := runAttempt(h, t, upstream, []byte(`{}`),
-		func(_ *gin.Context, up *config.UpstreamConfig, apiKey string) (*http.Request, error) {
+		func(_ *ProxyContext, up *config.UpstreamConfig, apiKey string) (*http.Request, error) {
 			return http.NewRequest(http.MethodPost, up.BaseURL, nil)
 		},
 		successRecorder(&successKeys))
@@ -245,15 +234,11 @@ func TestRateLimit429RetriesSameCandidateOnce(t *testing.T) {
 		return http.StatusOK, `{"ok":true}`
 	})
 
-	upstream := &config.UpstreamConfig{
-		BaseURL: rs.server.URL,
-		APIKeys: []string{"key-a"},
-		Name:    "ratelimit-test",
-	}
+	upstream := &config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{BaseURL: rs.server.URL, APIKeys: []string{"key-a"}, Name: "ratelimit-test"}}
 	var successKeys []string
 
 	result := runAttempt(h, t, upstream, []byte(`{}`),
-		func(_ *gin.Context, up *config.UpstreamConfig, apiKey string) (*http.Request, error) {
+		func(_ *ProxyContext, up *config.UpstreamConfig, apiKey string) (*http.Request, error) {
 			return http.NewRequest(http.MethodPost, up.BaseURL, nil)
 		},
 		successRecorder(&successKeys))
@@ -277,12 +262,7 @@ func TestContentPolicyEscapeRetryOnResponsesChannel(t *testing.T) {
 	})
 
 	requestBody := []byte(`{"model":"m","input":[{"role":"user","content":"介绍一下 ` + marker + ` 的由来"}]}`)
-	upstream := &config.UpstreamConfig{
-		BaseURL:     rs.server.URL,
-		APIKeys:     []string{"key-a"},
-		ServiceType: "responses",
-		Name:        "escape-test",
-	}
+	upstream := &config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{BaseURL: rs.server.URL, APIKeys: []string{"key-a"}, ServiceType: "responses", Name: "escape-test"}}
 	var successKeys []string
 
 	attempt := runConfiguredAttempt(t, UpstreamAttempt{
@@ -297,7 +277,7 @@ func TestContentPolicyEscapeRetryOnResponsesChannel(t *testing.T) {
 		RequestBody:      requestBody,
 		URLResults:       BuildDefaultURLResults(upstream.GetAllBaseURLs()),
 		NextAPIKey:       rotatingKeySelector,
-		BuildRequest: func(c *gin.Context, up *config.UpstreamConfig, apiKey string) (*http.Request, error) {
+		BuildRequest: func(c *ProxyContext, up *config.UpstreamConfig, apiKey string) (*http.Request, error) {
 			// 从 gin context 读体：转义重试会经 RestoreRequestBody 替换它，
 			// 这样才能验证"等价转义后的请求体"真正发往上游。
 			req, err := http.NewRequest(http.MethodPost, up.BaseURL, nil)
@@ -362,11 +342,7 @@ func TestQuotaFailureDeprioritizesKeyAfterSuccess(t *testing.T) {
 		return http.StatusOK, `{"ok":true}`
 	})
 
-	upstream := &config.UpstreamConfig{
-		BaseURL: rs.server.URL,
-		APIKeys: []string{"key-a", "key-b"},
-		Name:    "quota-test",
-	}
+	upstream := &config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{BaseURL: rs.server.URL, APIKeys: []string{"key-a", "key-b"}, Name: "quota-test"}}
 	var successKeys []string
 	var deprioritized []string
 
@@ -381,7 +357,7 @@ func TestQuotaFailureDeprioritizesKeyAfterSuccess(t *testing.T) {
 		RequestedModel:   "requested-model",
 		URLResults:       BuildDefaultURLResults(upstream.GetAllBaseURLs()),
 		NextAPIKey:       rotatingKeySelector,
-		BuildRequest: func(_ *gin.Context, up *config.UpstreamConfig, apiKey string) (*http.Request, error) {
+		BuildRequest: func(_ *ProxyContext, up *config.UpstreamConfig, apiKey string) (*http.Request, error) {
 			req, err := http.NewRequest(http.MethodPost, up.BaseURL, nil)
 			if err != nil {
 				return nil, err

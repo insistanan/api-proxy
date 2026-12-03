@@ -5,24 +5,22 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"insistanan/api-proxy/internal/infra/config"
+	"insistanan/api-proxy/internal/infra/upstreamcontrol"
+	"insistanan/api-proxy/internal/infra/upstreamreq"
+	"insistanan/api-proxy/internal/orchestration/scheduler"
+	"insistanan/api-proxy/internal/protocol/codec"
+	"insistanan/api-proxy/internal/protocol/visionmedia"
 	"io"
 	"mime"
 	"net/http"
 	"strings"
-
-	"github.com/gin-gonic/gin"
-	"insistanan/api-proxy/internal/infra/config"
-	"insistanan/api-proxy/internal/infra/upstreamreq"
-	"insistanan/api-proxy/internal/orchestration/scheduler"
-	"insistanan/api-proxy/internal/orchestration/upstreamcontrol"
-	"insistanan/api-proxy/internal/protocol/codec"
-	"insistanan/api-proxy/internal/protocol/visionmedia"
 )
 
 // PrepareRequest 在 Provider 完成协议转换后处理最终上游请求。
 // 原始客户端请求保持不变；纯文本上游只接收带位置标识的图片理解文本。
 func PrepareRequest(
-	c *gin.Context,
+	c *http.Request,
 	envCfg *config.EnvConfig,
 	cfgManager *config.ConfigManager,
 	channelScheduler *scheduler.ChannelScheduler,
@@ -126,7 +124,7 @@ func PrepareRequest(
 		batch := pendingImages[start:end]
 		batchResult, err := describeImages(c, envCfg, cfgManager, channelScheduler, kind, targetUpstream.PoolID, visionChannelID, visionModelInput, conversationID, profile, batch)
 		if err != nil {
-			if c.Request.Context().Err() != nil || upstreamcontrol.IsLocalError(err) {
+			if c.Context().Err() != nil || upstreamcontrol.IsLocalError(err) {
 				return err
 			}
 			return wrapRequestError(http.StatusBadGateway, "VISION_LAYER_UPSTREAM_ERROR", err)

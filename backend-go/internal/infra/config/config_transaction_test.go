@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
-	"insistanan/api-proxy/internal/orchestration/upstreamcontrol"
+	"insistanan/api-proxy/internal/infra/upstreamcontrol"
 )
 
 // 不启动 watcher 或后台维护，确保失败后观察到的状态仅来自被测写操作。
@@ -27,8 +27,8 @@ func newTransactionTestManager(t *testing.T, kind string) *ConfigManager {
 	*cs.loadBalance = "failover"
 	*cs.pools = []ChannelPool{defaultChannelPool(), {ID: "empty", Name: "空分组", ModelMatcher: "empty", Priority: 1}}
 	*cs.upstreams = []UpstreamConfig{
-		{ID: "first", PoolID: DefaultChannelPoolID, Name: "first", BaseURL: "https://first.example.com", APIKeys: []string{"k1", "k2"}, ServiceType: "openai", Status: ChannelStatusActive, Priority: 1, MaxConcurrency: upstreamcontrol.DefaultConcurrency},
-		{ID: "second", PoolID: DefaultChannelPoolID, Name: "second", BaseURL: "https://second.example.com", APIKeys: []string{"k3"}, ServiceType: "openai", Status: ChannelStatusActive, Priority: 2, MaxConcurrency: upstreamcontrol.DefaultConcurrency},
+		{UpstreamIdentity: UpstreamIdentity{ID: "first", PoolID: DefaultChannelPoolID, Name: "first", BaseURL: "https://first.example.com", APIKeys: []string{"k1", "k2"}, ServiceType: "openai"}, UpstreamScheduling: UpstreamScheduling{Status: ChannelStatusActive, Priority: 1, MaxConcurrency: upstreamcontrol.DefaultConcurrency}},
+		{UpstreamIdentity: UpstreamIdentity{ID: "second", PoolID: DefaultChannelPoolID, Name: "second", BaseURL: "https://second.example.com", APIKeys: []string{"k3"}, ServiceType: "openai"}, UpstreamScheduling: UpstreamScheduling{Status: ChannelStatusActive, Priority: 2, MaxConcurrency: upstreamcontrol.DefaultConcurrency}},
 	}
 	cm := &ConfigManager{
 		config: cfg, configFile: filepath.Join(t.TempDir(), "config.json"),
@@ -226,7 +226,7 @@ func TestKeyEditsPreserveExplicitSuspension(t *testing.T) {
 	if err := cm.AddChannelKey("messages", 1, "new"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := cm.UpdateChannel("messages", 1, UpstreamUpdate{APIKeys: []string{"replacement"}}); err != nil {
+	if _, err := cm.UpdateChannel("messages", 1, UpstreamUpdate{UpstreamUpdateIdentity: UpstreamUpdateIdentity{APIKeys: []string{"replacement"}}}); err != nil {
 		t.Fatal(err)
 	}
 	if cm.GetConfig().Upstream[1].Status != ChannelStatusSuspended {
@@ -303,11 +303,11 @@ func TestChannelTransactionsKeepSnapshotOnSaveFailure(t *testing.T) {
 		mutate  func(*ConfigManager, string) error
 	}{
 		{name: "add", mutate: func(cm *ConfigManager, kind string) error {
-			_, err := cm.AddChannel(kind, UpstreamConfig{Name: "new", BaseURL: "https://new.example.com", APIKeys: []string{"new-key"}, ServiceType: "openai"})
+			_, err := cm.AddChannel(kind, UpstreamConfig{UpstreamIdentity: UpstreamIdentity{Name: "new", BaseURL: "https://new.example.com", APIKeys: []string{"new-key"}, ServiceType: "openai"}})
 			return err
 		}},
 		{name: "update", mutate: func(cm *ConfigManager, kind string) error {
-			_, err := cm.UpdateChannel(kind, 0, UpstreamUpdate{Name: &name})
+			_, err := cm.UpdateChannel(kind, 0, UpstreamUpdate{UpstreamUpdateIdentity: UpstreamUpdateIdentity{Name: &name}})
 			return err
 		}},
 		{name: "remove", mutate: func(cm *ConfigManager, kind string) error {
@@ -634,7 +634,7 @@ func TestMigrationSaveFailureKeepsPublishedSnapshot(t *testing.T) {
 }
 
 func transactionFailureIdentity() string {
-	channel := UpstreamConfig{BaseURL: "https://first.example.com", ServiceType: "openai"}
+	channel := UpstreamConfig{UpstreamIdentity: UpstreamIdentity{BaseURL: "https://first.example.com", ServiceType: "openai"}}
 	return channel.RequestIdentity("k1").Fingerprint()
 }
 

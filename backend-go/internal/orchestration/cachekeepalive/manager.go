@@ -306,9 +306,7 @@ func (t *Turn) Capture(source Source) {
 	}
 	source.Header = source.Header.Clone()
 	// 不保留包含模型映射和其他密钥的整份渠道配置。
-	source.Upstream = &config.UpstreamConfig{ID: u.ID, Name: u.Name, BaseURL: u.BaseURL,
-		UseFullURL: u.UseFullURL, ServiceType: u.ServiceType, InsecureSkipVerify: u.InsecureSkipVerify,
-		ProxyMode: u.ProxyMode, ProxyURL: u.ProxyURL, ClientIdentityMode: u.ClientIdentityMode}
+	source.Upstream = &config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{ID: u.ID, Name: u.Name, BaseURL: u.BaseURL, UseFullURL: u.UseFullURL, ServiceType: u.ServiceType, InsecureSkipVerify: u.InsecureSkipVerify, ProxyMode: u.ProxyMode, ProxyURL: u.ProxyURL, ClientIdentityMode: u.ClientIdentityMode}}
 	if source.Kind != "messages" && source.Kind != "responses" {
 		source.Upstream.ClientIdentityMode = "api"
 	}

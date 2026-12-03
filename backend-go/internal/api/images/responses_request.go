@@ -46,7 +46,7 @@ func buildImagesResponsesRequest(c *gin.Context, upstream *config.UpstreamConfig
 		return nil, &config.ConfigError{Message: fmt.Sprintf("创建 Responses 图片请求失败: %s", err)}
 	}
 	req = req.WithContext(resetResponsesLifecycle(c).ctx)
-	req.Header = upstreamreq.PrepareUpstreamHeaders(c, req.URL.Host)
+	req.Header = upstreamreq.PrepareUpstreamHeadersFromHeader(c.Request.Header, req.URL.Host)
 	req.Header.Set("Content-Type", "application/json")
 	// 响应需要转换，使用同一解压入口处理上游仍然返回的压缩正文。
 	req.Header.Del("Content-Length")

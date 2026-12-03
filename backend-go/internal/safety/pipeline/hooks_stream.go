@@ -5,12 +5,9 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	"net/http"
-	"strings"
-
-	"github.com/gin-gonic/gin"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/safety/sensitive"
+	"strings"
 )
 
 const defaultStreamToolArgumentKey = "default"
@@ -412,115 +409,58 @@ func finishAttachedStreamSafetyEvent(c requestContextGetter, boundary streamSafe
 }
 
 func attachedRequestContext(c requestContextGetter) context.Context {
-	if ginContext, ok := c.(*gin.Context); ok && ginContext != nil && ginContext.Request != nil {
-		return ginContext.Request.Context()
-	}
-	return context.Background()
+	return c.RequestContext()
 }
 
-// WriteAttachedContentSafetyError 将内容安全错误编码为当前协议的非流式 JSON 响应。
-func WriteAttachedContentSafetyError(c *gin.Context, err error) error {
+// ContentSafetyJSON 返回协议错误载荷，由 HTTP 接入层负责写回。
+func ContentSafetyJSON(c requestContextGetter, err error) (any, error) {
 	apiType, metadata, safetyErr, lookupErr := attachedSafetyError(c, err)
 	if lookupErr != nil {
-		return lookupErr
+		return nil, lookupErr
 	}
-	payload, payloadErr := contentSafetyJSONPayload(apiType, metadata, safetyErr)
-	if payloadErr != nil {
-		return payloadErr
-	}
-	c.JSON(http.StatusForbidden, payload)
-	return nil
+	return contentSafetyJSONPayload(apiType, metadata, safetyErr)
 }
 
-// WriteAttachedStreamError 将内容安全流错误编码为当前协议的 SSE 事件。
-// 写完 error 事件后补发该协议的流终止序列，否则客户端只收到 error 事件而缺少
-// 结束信号，会一直等待导致 agent 卡死。
-func WriteAttachedStreamError(c *gin.Context, err error) error {
-	apiType, metadata, safetyErr, lookupErr := attachedSafetyError(c, err)
-	if lookupErr != nil {
-		return lookupErr
+// ContentSafetySSE 返回完整错误与终态事件，保持各协议的终止约定。
+func ContentSafetySSE(c requestContextGetter, err error, hookError bool) ([]byte, error) {
+	var payload any
+	var eventName, apiType, code, message string
+	var payloadErr error
+	if hookError {
+		attached, lookupErr := attachedPipelineFromContext(c)
+		if lookupErr != nil {
+			return nil, lookupErr
+		}
+		if attached == nil {
+			return nil, fmt.Errorf("内容安全错误缺少已绑定的协议上下文")
+		}
+		metadata := attached.currentMetadata()
+		apiType, code, message = metadata.APIType, "CONTENT_SAFETY_HOOK_ERROR", "内容安全检查失败"
+		payload, eventName, payloadErr = contentSafetyHookStreamPayload(apiType, metadata)
+	} else {
+		protocol, metadata, safetyErr, lookupErr := attachedSafetyError(c, err)
+		if lookupErr != nil {
+			return nil, lookupErr
+		}
+		apiType, code, message = protocol, safetyErr.Code(), safetyErr.Error()
+		payload, eventName, payloadErr = contentSafetyStreamPayload(apiType, metadata, safetyErr)
 	}
-	payload, eventName, payloadErr := contentSafetyStreamPayload(apiType, metadata, safetyErr)
 	if payloadErr != nil {
-		return payloadErr
+		return nil, payloadErr
 	}
-	if err := writeAttachedSSEPayload(c, payload, eventName); err != nil {
-		return err
-	}
-	return writeAttachedSSEStreamTerminator(c, apiType, safetyErr.Code(), safetyErr.Error())
-}
-
-// WriteAttachedStreamHookError 将内容安全基础设施错误编码为当前协议的 SSE 错误。
-// 同样补发流终止序列，避免客户端等待结束信号。
-func WriteAttachedStreamHookError(c *gin.Context, _ error) error {
-	attached, lookupErr := attachedPipelineFromContext(c)
-	if lookupErr != nil {
-		return lookupErr
-	}
-	if attached == nil {
-		return fmt.Errorf("内容安全错误缺少已绑定的协议上下文")
-	}
-	metadata := attached.currentMetadata()
-	payload, eventName, payloadErr := contentSafetyHookStreamPayload(metadata.APIType, metadata)
-	if payloadErr != nil {
-		return payloadErr
-	}
-	if err := writeAttachedSSEPayload(c, payload, eventName); err != nil {
-		return err
-	}
-	return writeAttachedSSEStreamTerminator(c, metadata.APIType, "CONTENT_SAFETY_HOOK_ERROR", "内容安全检查失败")
-}
-
-func writeAttachedSSEPayload(c *gin.Context, payload any, eventName string) error {
 	body, marshalErr := json.Marshal(payload)
 	if marshalErr != nil {
-		return marshalErr
+		return nil, marshalErr
 	}
-	if c == nil || c.Writer == nil {
-		return fmt.Errorf("流错误写出上下文不支持写入")
-	}
-	c.Header("Content-Type", "text/event-stream")
-	event := make([]byte, 0, len(body)+32)
+	var event strings.Builder
 	if eventName != "" {
-		event = append(event, "event: "...)
-		event = append(event, eventName...)
-		event = append(event, '\n')
+		event.WriteString("event: " + eventName + "\n")
 	}
-	event = append(event, "data: "...)
-	event = append(event, body...)
-	event = append(event, '\n', '\n')
-	if _, writeErr := c.Writer.Write(event); writeErr != nil {
-		return writeErr
-	}
-	if flusher, ok := c.Writer.(interface{ Flush() }); ok {
-		flusher.Flush()
-	}
-	return nil
-}
-
-// writeAttachedSSEStreamTerminator 在内容安全 error 事件之后补发该协议的流终止序列。
-// 客户端（尤其 Claude Code / Codex 等 agent）在收到 error 事件后不会自动结束 SSE 读取
-// 循环，它们等的是 message_stop 等终止标记 + 连接关闭。
-// 缺少终止序列会导致 agent 一直等待，表现为"卡死、无法中断对话"。
-//
-// 各协议终止序列：
-//   - messages：event: message_stop + data: {"type":"message_stop"}
-//   - responses：event: response.failed + data / images：无统一终止标记，靠连接关闭
-func writeAttachedSSEStreamTerminator(c *gin.Context, apiType, code, message string) error {
-	if c == nil || c.Writer == nil {
-		return nil
-	}
-	terminator := streamTerminatorForAPI(apiType, code, message)
-	if terminator == "" {
-		return nil
-	}
-	if _, writeErr := c.Writer.Write([]byte(terminator)); writeErr != nil {
-		return writeErr
-	}
-	if flusher, ok := c.Writer.(interface{ Flush() }); ok {
-		flusher.Flush()
-	}
-	return nil
+	event.WriteString("data: ")
+	event.Write(body)
+	event.WriteString("\n\n")
+	event.WriteString(streamTerminatorForAPI(apiType, code, message))
+	return []byte(event.String()), nil
 }
 
 func streamTerminatorForAPI(apiType, code, message string) string {
@@ -559,7 +499,7 @@ func streamTerminatorForAPI(apiType, code, message string) string {
 	}
 }
 
-func attachedSafetyError(c *gin.Context, err error) (string, HookContext, *ContentSafetyError, error) {
+func attachedSafetyError(c requestContextGetter, err error) (string, HookContext, *ContentSafetyError, error) {
 	attached, lookupErr := attachedPipelineFromContext(c)
 	if lookupErr != nil {
 		return "", HookContext{}, nil, lookupErr

@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"insistanan/api-proxy/internal/api/common"
+	"insistanan/api-proxy/internal/infra/httpclient"
 	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"net/http"
 	"net/url"
@@ -16,8 +16,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/gin-gonic/gin"
 )
 
 // CLI 工具版本检测：为客户端配置页（GPT / Claude Code / OpenCode / pi / DSH）提供
@@ -108,8 +106,8 @@ var toolSpecs = map[string]toolSpec{
 	},
 }
 
-// toolVersionResult 一次检测的完整结果（也是缓存值与 API 响应体）。
-type toolVersionResult struct {
+// ToolVersionResult 一次检测的完整结果（也是缓存值与 API 响应体）。
+type ToolVersionResult struct {
 	Tool         string `json:"tool"`
 	DisplayName  string `json:"displayName"`
 	Current      string `json:"current"`      // 当前版本，空 = 未安装
@@ -127,8 +125,8 @@ type toolVersionResult struct {
 // 拿到结果。两端探测独立过期，避免一端失败作废另一端的有效结果。
 type toolVersionState struct {
 	mu        sync.Mutex
-	current   toolVersionResult
-	latest    toolVersionResult
+	current   ToolVersionResult
+	latest    ToolVersionResult
 	currentAt time.Time
 	latestAt  time.Time
 	hasCur    bool
@@ -170,7 +168,7 @@ func httpGetDefault(ctx context.Context, url string) ([]byte, int, error) {
 	}
 	defer response.Body.Close()
 	// 1 MiB 读取上限，dist-tags 响应仅几 KB。
-	body, err := common.ReadLimitedBody(response.Body, 1<<20)
+	body, err := httpclient.ReadLimitedBody(response.Body, 1<<20)
 	if err != nil {
 		return nil, response.StatusCode, err
 	}
@@ -178,26 +176,20 @@ func httpGetDefault(ctx context.Context, url string) ([]byte, int, error) {
 }
 
 // GetToolVersion 返回指定 CLI 工具的当前版本、最新版本与安装命令。
-// query force=true 时绕过 TTL 强制重新探测。
-func GetToolVersion() gin.HandlerFunc {
-	return func(c *gin.Context) {
-		tool := c.Param("tool")
-		spec, ok := toolSpecs[tool]
-		if !ok {
-			c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("不支持的工具: %s", tool)})
-			return
-		}
-		force := c.Query("force") == "true"
-		result := getToolVersionResult(c.Request.Context(), tool, spec, force)
-		c.JSON(http.StatusOK, result)
+// force 为 true 时绕过 TTL；不支持的工具在执行探测前返回错误。
+func GetToolVersion(ctx context.Context, tool string, force bool) (ToolVersionResult, error) {
+	spec, ok := toolSpecs[tool]
+	if !ok {
+		return ToolVersionResult{}, fmt.Errorf("不支持的工具: %s", tool)
 	}
+	return getToolVersionResult(ctx, tool, spec, force), nil
 }
 
 // getToolVersionResult 检测入口：持锁查缓存，过期（或 force）则探测后更新。
 // 探测使用脱离请求生命周期的独立 context：结果会写入全局缓存，若绑定到某个
 // 请求的 context，该请求被取消（如用户关闭页面）会让注定失败的探测结果
 // 污染缓存一小时。各探测函数自行施加超时。
-func getToolVersionResult(_ context.Context, tool string, spec toolSpec, force bool) toolVersionResult {
+func getToolVersionResult(_ context.Context, tool string, spec toolSpec, force bool) ToolVersionResult {
 	state := getToolVersionState(tool)
 	state.mu.Lock()
 	defer state.mu.Unlock()

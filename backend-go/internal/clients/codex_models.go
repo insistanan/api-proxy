@@ -2,13 +2,10 @@ package clients
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"regexp"
 	"strings"
 	"time"
-
-	"github.com/gin-gonic/gin"
 
 	"insistanan/api-proxy/internal/clients/filetxn"
 )
@@ -39,7 +36,7 @@ var (
 	codexRootKeys    = []string{codexRootKeyModel, codexRootKeyModelCatalog, codexRootKeyReasoningLevel}
 )
 
-type saveCodexModelCatalogRequest struct {
+type SaveCodexModelCatalogRequest struct {
 	Revision              string `json:"revision"`
 	Action                string `json:"action"`
 	Slug                  string `json:"slug"`
@@ -61,140 +58,102 @@ type codexModelUpsertInput struct {
 	DefaultReasoningLevel string
 }
 
-type codexModelCatalogResponse struct {
+type CodexModelCatalogResponse struct {
 	Success    bool   `json:"success"`
 	ModelsPath string `json:"modelsPath"`
 	ConfigPath string `json:"configPath"`
 }
 
-// SaveCodexModelCatalog 管理 Codex 模型目录（models.json）与 config.toml 根级模型字段。
-func SaveCodexModelCatalog() gin.HandlerFunc {
-	return func(c *gin.Context) {
-		var req saveCodexModelCatalogRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(400, gin.H{"error": "Codex 模型目录请求无效"})
-			return
-		}
-		if err := validateCodexModelCatalogRequest(req); err != nil {
-			c.JSON(400, gin.H{"error": err.Error()})
-			return
-		}
-
-		codexSettingsMu.Lock()
-		defer codexSettingsMu.Unlock()
-
-		configPath, _, modelsPath, err := resolveCodexPaths()
-		if err != nil {
-			c.JSON(500, gin.H{"error": fmt.Sprintf("解析 Codex 配置目录失败: %v", err)})
-			return
-		}
-		configRaw, err := filetxn.Read(configPath)
-		if err != nil {
-			respondClientFileError(c, err)
-			return
-		}
-		modelsRaw, err := filetxn.Read(modelsPath)
-		if err != nil {
-			respondClientFileError(c, err)
-			return
-		}
-		if !requireClientRevision(c, req.Revision, filetxn.RevisionSet(configRaw, modelsRaw)) {
-			return
-		}
-		response := codexModelCatalogResponse{ModelsPath: modelsPath, ConfigPath: configPath}
-		// 内置清单需要执行外部命令，限制总时长防止请求悬挂。
-		ctx, cancel := context.WithTimeout(c.Request.Context(), 15*time.Second)
-		defer cancel()
-
-		switch req.Action {
-		case "upsert":
-			builtin, err := loadCodexBuiltinCatalog(ctx, true)
-			if err != nil {
-				c.JSON(500, gin.H{"error": fmt.Sprintf("获取 Codex 内置模型清单失败: %v", err)})
-				return
-			}
-			updated, err := upsertCodexModelCatalog(modelsPath, codexModelUpsertInput{
-				Slug:                  strings.TrimSpace(req.Slug),
-				DisplayName:           strings.TrimSpace(req.DisplayName),
-				Description:           strings.TrimSpace(req.Description),
-				SupportsImage:         req.SupportsImage,
-				ContextWindow:         req.ContextWindow,
-				DefaultReasoningLevel: strings.TrimSpace(req.DefaultReasoningLevel),
-			}, builtin)
-			if err != nil {
-				respondCodexModelError(c, err)
-				return
-			}
-			if filetxn.Revision(updated.previous) != filetxn.Revision(modelsRaw) {
-				respondClientFileError(c, filetxn.ErrConflict)
-				return
-			}
-			if err := writeCodexFile(modelsPath, updated.previous, updated.data); err != nil {
-				respondClientFileError(c, fmt.Errorf("保存 models.json 失败: %w", err))
-				return
-			}
-		case "delete":
-			updated, empty, err := deleteCodexModelCatalog(modelsPath, strings.TrimSpace(req.Slug))
-			if err != nil {
-				respondCodexModelError(c, err)
-				return
-			}
-			if filetxn.Revision(updated.previous) != filetxn.Revision(modelsRaw) {
-				respondClientFileError(c, filetxn.ErrConflict)
-				return
-			}
-			nextConfig, err := cleanupCodexConfigAfterModelDelete(configRaw, strings.TrimSpace(req.Slug), empty)
-			if err != nil {
-				respondCodexModelError(c, err)
-				return
-			}
-			// 先解除引用，再删除目录条目；准备失败时两个文件都不写。
-			if err := filetxn.Commit(
-				filetxn.Change{Path: configPath, Previous: configRaw, Next: nextConfig},
-				filetxn.Change{Path: modelsPath, Previous: modelsRaw, Next: updated.data},
-			); err != nil {
-				respondClientFileError(c, err)
-				return
-			}
-		case "setDefault":
-			if err := setCodexDefaultModel(ctx, configPath, modelsPath, strings.TrimSpace(req.Slug), req.ReasoningEffort, req.ClearReasoningEffort, req.Revision); err != nil {
-				respondCodexModelError(c, err)
-				return
-			}
-		default:
-			c.JSON(400, gin.H{"error": "action 仅支持 upsert / delete / setDefault"})
-			return
-		}
-
-		response.Success = true
-		c.JSON(200, response)
+// SaveCodexModelCatalog 在同一配置锁内更新模型目录及默认模型引用。
+func SaveCodexModelCatalog(ctx context.Context, req SaveCodexModelCatalogRequest) (CodexModelCatalogResponse, error) {
+	if err := validateCodexModelCatalogRequest(req); err != nil {
+		return CodexModelCatalogResponse{}, err
 	}
+	codexSettingsMu.Lock()
+	defer codexSettingsMu.Unlock()
+
+	configPath, _, modelsPath, err := resolveCodexPaths()
+	if err != nil {
+		return CodexModelCatalogResponse{}, fmt.Errorf("解析 Codex 配置目录失败: %w", err)
+	}
+	configRaw, err := filetxn.Read(configPath)
+	if err != nil {
+		return CodexModelCatalogResponse{}, clientFileError(err)
+	}
+	modelsRaw, err := filetxn.Read(modelsPath)
+	if err != nil {
+		return CodexModelCatalogResponse{}, clientFileError(err)
+	}
+	if req.Revision == "" {
+		return CodexModelCatalogResponse{}, &ClientRevisionError{cause: filetxn.ErrRevisionRequired}
+	}
+	if req.Revision != filetxn.RevisionSet(configRaw, modelsRaw) {
+		return CodexModelCatalogResponse{}, &ClientRevisionError{cause: filetxn.ErrConflict}
+	}
+	response := CodexModelCatalogResponse{ModelsPath: modelsPath, ConfigPath: configPath}
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	switch req.Action {
+	case "upsert":
+		builtin, err := loadCodexBuiltinCatalog(ctx, true)
+		if err != nil {
+			return response, fmt.Errorf("获取 Codex 内置模型清单失败: %w", err)
+		}
+		updated, err := upsertCodexModelCatalog(modelsPath, codexModelUpsertInput{
+			Slug:                  strings.TrimSpace(req.Slug),
+			DisplayName:           strings.TrimSpace(req.DisplayName),
+			Description:           strings.TrimSpace(req.Description),
+			SupportsImage:         req.SupportsImage,
+			ContextWindow:         req.ContextWindow,
+			DefaultReasoningLevel: strings.TrimSpace(req.DefaultReasoningLevel),
+		}, builtin)
+		if err != nil {
+			return response, err
+		}
+		if filetxn.Revision(updated.previous) != filetxn.Revision(modelsRaw) {
+			return response, clientFileError(filetxn.ErrConflict)
+		}
+		if err := writeCodexFile(modelsPath, updated.previous, updated.data); err != nil {
+			return response, clientFileError(fmt.Errorf("保存 models.json 失败: %w", err))
+		}
+	case "delete":
+		updated, empty, err := deleteCodexModelCatalog(modelsPath, strings.TrimSpace(req.Slug))
+		if err != nil {
+			return response, err
+		}
+		if filetxn.Revision(updated.previous) != filetxn.Revision(modelsRaw) {
+			return response, clientFileError(filetxn.ErrConflict)
+		}
+		nextConfig, err := cleanupCodexConfigAfterModelDelete(configRaw, strings.TrimSpace(req.Slug), empty)
+		if err != nil {
+			return response, err
+		}
+		// 先解除引用再删除条目；准备失败时两个文件都不写。
+		if err := filetxn.Commit(
+			filetxn.Change{Path: configPath, Previous: configRaw, Next: nextConfig},
+			filetxn.Change{Path: modelsPath, Previous: modelsRaw, Next: updated.data},
+		); err != nil {
+			return response, clientFileError(err)
+		}
+	case "setDefault":
+		if err := setCodexDefaultModel(ctx, configPath, modelsPath, strings.TrimSpace(req.Slug), req.ReasoningEffort, req.ClearReasoningEffort, req.Revision); err != nil {
+			return response, err
+		}
+	}
+	response.Success = true
+	return response, nil
 }
 
-// respondCodexModelError 按错误类型区分状态码：用户输入问题 400，其余 500。
-func respondCodexModelError(c *gin.Context, err error) {
-	if filetxn.Committed(err) || errors.Is(err, filetxn.ErrConflict) {
-		respondClientFileError(c, err)
-		return
-	}
-	var inputErr codexUserInputError
-	if errors.As(err, &inputErr) {
-		c.JSON(400, gin.H{"error": inputErr.Error()})
-		return
-	}
-	c.JSON(500, gin.H{"error": err.Error()})
-}
+// CodexUserInputError 标识由请求参数导致的错误（应返回 400）。
+type CodexUserInputError struct{ message string }
 
-// codexUserInputError 标识由请求参数导致的错误（应返回 400）。
-type codexUserInputError struct{ message string }
-
-func (e codexUserInputError) Error() string { return e.message }
+func (e CodexUserInputError) Error() string { return e.message }
 
 func newCodexInputError(format string, args ...any) error {
-	return codexUserInputError{message: fmt.Sprintf(format, args...)}
+	return CodexUserInputError{message: fmt.Sprintf(format, args...)}
 }
 
-func validateCodexModelCatalogRequest(req saveCodexModelCatalogRequest) error {
+func validateCodexModelCatalogRequest(req SaveCodexModelCatalogRequest) error {
 	switch req.Action {
 	case "upsert", "delete", "setDefault":
 	default:

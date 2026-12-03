@@ -58,12 +58,7 @@ func removeFromSlice(upstreams []UpstreamConfig, index int, label string) ([]Ups
 			disableVisionLayer(&upstreams[ownerIndex])
 		}
 	}
-	upstreams[index] = UpstreamConfig{
-		ID:       removed.ID,
-		Name:     removed.Name,
-		Priority: removed.Priority,
-		Status:   ChannelStatusDeleted,
-	}
+	upstreams[index] = UpstreamConfig{UpstreamIdentity: UpstreamIdentity{ID: removed.ID, Name: removed.Name}, UpstreamScheduling: UpstreamScheduling{Priority: removed.Priority, Status: ChannelStatusDeleted}}
 	moveChannelToStatusPoolTail(upstreams, index)
 	return upstreams, &removed, nil
 }

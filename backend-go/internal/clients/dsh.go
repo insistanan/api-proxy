@@ -8,7 +8,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/gin-gonic/gin"
 	"gopkg.in/yaml.v3"
 
 	"insistanan/api-proxy/internal/clients/filetxn"
@@ -41,8 +40,8 @@ type DSHDefaultModel struct {
 	Model    string `yaml:"model"    json:"model"`
 }
 
-// dshSettingsResponse 是 GET /settings/dsh 的响应。
-type dshSettingsResponse struct {
+// DSHSettingsResponse 是 GET /settings/dsh 的响应。
+type DSHSettingsResponse struct {
 	Revision        string                         `json:"revision"`
 	DSHHome         string                         `json:"dshHome"`
 	Path            string                         `json:"path"`
@@ -56,13 +55,13 @@ type dshSettingsResponse struct {
 	Theme           string                         `json:"theme"`
 }
 
-// saveDSHSettingsRequest 是 PUT /settings/dsh 的请求体。
-type saveDSHSettingsRequest struct {
+// SaveDSHSettingsRequest 是 PUT /settings/dsh 的请求体。
+type SaveDSHSettingsRequest struct {
 	Revision          string                         `json:"revision"`
 	Providers         map[string]DSHProvider         `json:"providers"`
 	ProviderKeys      []string                       `json:"providerKeys"` // 可选；为空时用 map 随机序
 	DefaultModel      *DSHDefaultModel               `json:"defaultModel"`
-	CredentialUpdates map[string]dshCredentialUpdate `json:"credentialUpdates,omitempty"` // 按 provider key 的 keep/replace/remove
+	CredentialUpdates map[string]DSHCredentialUpdate `json:"credentialUpdates,omitempty"` // 按 provider key 的 keep/replace/remove
 }
 
 // ---- 路径解析 ----
@@ -248,58 +247,47 @@ func orderedDSHProviderKeys(requested []string, providers map[string]DSHProvider
 }
 
 // GetDSHSettings 返回 DSH settings.yaml 的解析视图。
-func GetDSHSettings() gin.HandlerFunc {
-	return func(c *gin.Context) {
-		dshSettingsMu.Lock()
-		defer dshSettingsMu.Unlock()
+func GetDSHSettings() (DSHSettingsResponse, error) {
+	dshSettingsMu.Lock()
+	defer dshSettingsMu.Unlock()
 
-		path := resolveDSHSettingsPath()
-		root, settingsRaw, exists, err := readDSHSettingsFile(path)
-		if err != nil {
-			c.JSON(500, gin.H{"error": fmt.Sprintf("读取 DSH 配置失败: %v", err)})
-			return
-		}
-
-		providers := extractDSHProviders(root)
-		// 文件顺序优先（extractDSHProviderKeysOrdered），脏 key 过滤 + 字母序兜底。
-		orderedKeys, err := parseDSHProviderKeysOrdered(settingsRaw)
-		if err != nil {
-			c.JSON(500, gin.H{"error": err.Error()})
-			return
-		}
-		providerKeys := orderedDSHProviderKeys(orderedKeys, providers)
-		credentialsPath := resolveDSHCredentialsPath()
-		credentialsRaw, err := filetxn.Read(credentialsPath)
-		if err != nil {
-			respondClientFileError(c, err)
-			return
-		}
-		credentialDocument, _, err := parseDSHCredentialsDocument(credentialsRaw)
-		if err != nil {
-			c.JSON(500, gin.H{"error": err.Error()})
-			return
-		}
-		credentials, err := dshCredentialStatuses(credentialDocument, providers, checkDSHWritable(credentialsPath))
-		if err != nil {
-			c.JSON(500, gin.H{"error": err.Error()})
-			return
-		}
-		writable := checkDSHWritable(path)
-
-		c.JSON(200, dshSettingsResponse{
-			Revision:        filetxn.RevisionSet(settingsRaw, credentialsRaw),
-			DSHHome:         resolveDSHHome(),
-			Path:            path,
-			CredentialsPath: credentialsPath,
-			Exists:          exists,
-			Writable:        writable,
-			Providers:       providers,
-			ProviderKeys:    providerKeys,
-			Credentials:     credentials,
-			DefaultModel:    extractDSHDefaultModel(root),
-			Theme:           extractDSHTheme(root),
-		})
+	path := resolveDSHSettingsPath()
+	root, settingsRaw, exists, err := readDSHSettingsFile(path)
+	if err != nil {
+		return DSHSettingsResponse{}, fmt.Errorf("读取 DSH 配置失败: %w", err)
 	}
+	providers := extractDSHProviders(root)
+	orderedKeys, err := parseDSHProviderKeysOrdered(settingsRaw)
+	if err != nil {
+		return DSHSettingsResponse{}, err
+	}
+	providerKeys := orderedDSHProviderKeys(orderedKeys, providers)
+	credentialsPath := resolveDSHCredentialsPath()
+	credentialsRaw, err := filetxn.Read(credentialsPath)
+	if err != nil {
+		return DSHSettingsResponse{}, clientFileError(err)
+	}
+	credentialDocument, _, err := parseDSHCredentialsDocument(credentialsRaw)
+	if err != nil {
+		return DSHSettingsResponse{}, err
+	}
+	credentials, err := dshCredentialStatuses(credentialDocument, providers, checkDSHWritable(credentialsPath))
+	if err != nil {
+		return DSHSettingsResponse{}, err
+	}
+	return DSHSettingsResponse{
+		Revision:        filetxn.RevisionSet(settingsRaw, credentialsRaw),
+		DSHHome:         resolveDSHHome(),
+		Path:            path,
+		CredentialsPath: credentialsPath,
+		Exists:          exists,
+		Writable:        checkDSHWritable(path),
+		Providers:       providers,
+		ProviderKeys:    providerKeys,
+		Credentials:     credentials,
+		DefaultModel:    extractDSHDefaultModel(root),
+		Theme:           extractDSHTheme(root),
+	}, nil
 }
 
 // extractDSHProviderKeysOrdered 用 yaml.Node 按文件顺序提取 provider key。
@@ -392,24 +380,11 @@ func checkDSHWritable(path string) bool {
 
 // SaveDSHSettings 更新 DSH settings.yaml 中的 llm-pi-ai 和 agent-default-model 部分，
 // 保留其他顶层字段不变。
-func SaveDSHSettings() gin.HandlerFunc {
-	return func(c *gin.Context) {
-		var req saveDSHSettingsRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(400, gin.H{"error": "DSH 配置请求无效"})
-			return
-		}
-		if err := validateDSHSettings(req); err != nil {
-			c.JSON(400, gin.H{"error": err.Error()})
-			return
-		}
-		path, credentialsPath, err := saveDSHConfiguration(req)
-		if err != nil {
-			respondClientFileError(c, err)
-			return
-		}
-		c.JSON(200, gin.H{"success": true, "path": path, "credentialsPath": credentialsPath})
+func SaveDSHSettings(req SaveDSHSettingsRequest) (string, string, error) {
+	if err := validateDSHSettings(req); err != nil {
+		return "", "", invalidClientInput(err)
 	}
+	return saveDSHConfiguration(req)
 }
 
 // marshalDSHYAML 将 root map 序列化为 YAML 字节，同时保证 llm-pi-ai.providers

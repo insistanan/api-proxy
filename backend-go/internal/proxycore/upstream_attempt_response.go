@@ -3,27 +3,24 @@ package proxycore
 
 import (
 	"errors"
-	"log"
-	"net/http"
-	"time"
-
-	"github.com/gin-gonic/gin"
 	"insistanan/api-proxy/internal/dialogue/conversation"
+	"insistanan/api-proxy/internal/infra/availability"
 	"insistanan/api-proxy/internal/infra/config"
+	"insistanan/api-proxy/internal/infra/upstreamcontrol"
 	"insistanan/api-proxy/internal/infra/upstreamreq"
-	"insistanan/api-proxy/internal/orchestration/availability"
 	"insistanan/api-proxy/internal/orchestration/proxy"
-	"insistanan/api-proxy/internal/orchestration/upstreamcontrol"
 	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/providers"
 	"insistanan/api-proxy/internal/protocol/types"
-	"insistanan/api-proxy/internal/safety/pipeline"
 	"insistanan/api-proxy/internal/storage/logger"
+	"log"
+	"net/http"
+	"time"
 )
 
 // finishAttempt 把同一份上游尝试结果交给用量账本和运行日志。
 func finishAttempt(
-	c *gin.Context,
+	c *ProxyContext,
 	logCtx AttemptLogContext,
 	upstream *config.UpstreamConfig,
 	apiType string,
@@ -107,7 +104,7 @@ func (step candidateAttempt) finishRetryPreparation(preparationErr error) {
 	var clientErr interface{ ClientRequestError() bool }
 	if errors.As(preparationErr, &clientErr) && clientErr.ClientRequestError() {
 		lifecycle.finalizeNeutral()
-		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"message": preparationErr.Error(), "type": "invalid_request_error"}})
+		c.JSON(http.StatusBadRequest, map[string]any{"error": map[string]any{"message": preparationErr.Error(), "type": "invalid_request_error"}})
 		finishAttempt(c, logCtx, upstream, apiType, requestLogID, currentBaseURL, apiKey, "failed", http.StatusBadRequest, false, attemptStart, "invalid_request_error", preparationErr.Error(), false, isStream, nil)
 		return
 	}
@@ -177,7 +174,7 @@ func (step candidateAttempt) deliverResponse(resp *http.Response) (UpstreamAttem
 			lifecycle.finalizeNeutral()
 			finishAttempt(c, logCtx, upstream, apiType, requestLogID, currentBaseURL, apiKey, "failed", http.StatusInternalServerError, false, attemptStart, "local_response", err.Error(), false, isStream, usage)
 			if !c.Writer.Written() {
-				c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"message": err.Error(), "type": "local_response_error"}})
+				c.JSON(http.StatusInternalServerError, map[string]any{"error": map[string]any{"message": err.Error(), "type": "local_response_error"}})
 			}
 		case responseProcessingClientCancelled:
 			// 客户端取消/断开：计入总请求数但不计入失败
@@ -189,13 +186,13 @@ func (step candidateAttempt) deliverResponse(resp *http.Response) (UpstreamAttem
 			lifecycle.finalizeNeutral()
 			finishAttempt(c, logCtx, upstream, apiType, requestLogID, currentBaseURL, apiKey, "blocked", http.StatusForbidden, false, attemptStart, "content_safety", decision.safetyErr.Error(), false, isStream, usage)
 			if c.Writer.Written() {
-				if writeErr := pipeline.WriteAttachedStreamError(c, decision.safetyErr); writeErr != nil {
+				if writeErr := c.Writer.SafetyError(decision.safetyErr, true, false); writeErr != nil {
 					log.Printf("[%s-ContentSafety] 流错误写出失败: %v", apiType, writeErr)
 				}
 			} else {
-				if writeErr := pipeline.WriteAttachedContentSafetyError(c, decision.safetyErr); writeErr != nil {
+				if writeErr := c.Writer.SafetyError(decision.safetyErr, false, false); writeErr != nil {
 					log.Printf("[%s-ContentSafety] 协议错误写出失败: %v", apiType, writeErr)
-					c.JSON(http.StatusInternalServerError, gin.H{"error": writeErr.Error(), "code": "CONTENT_SAFETY_RESPONSE_ERROR"})
+					c.JSON(http.StatusInternalServerError, map[string]any{"error": writeErr.Error(), "code": "CONTENT_SAFETY_RESPONSE_ERROR"})
 				}
 			}
 
@@ -204,11 +201,11 @@ func (step candidateAttempt) deliverResponse(resp *http.Response) (UpstreamAttem
 			finishAttempt(c, logCtx, upstream, apiType, requestLogID, currentBaseURL, apiKey, "failed", http.StatusInternalServerError, false, attemptStart, "content_safety_hook", decision.hookErr.Error(), false, isStream, usage)
 			log.Printf("[%s-ContentSafety] 本地响应检查失败: %v", apiType, decision.hookErr)
 			if c.Writer.Written() {
-				if writeErr := pipeline.WriteAttachedStreamHookError(c, decision.hookErr); writeErr != nil {
+				if writeErr := c.Writer.SafetyError(decision.hookErr, true, true); writeErr != nil {
 					log.Printf("[%s-ContentSafety] 流内部错误写出失败: %v", apiType, writeErr)
 				}
 			} else {
-				c.JSON(http.StatusInternalServerError, gin.H{
+				c.JSON(http.StatusInternalServerError, map[string]any{
 					"error": "内容安全检查失败",
 					"code":  "CONTENT_SAFETY_HOOK_ERROR",
 				})

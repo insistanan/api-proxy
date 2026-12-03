@@ -2,11 +2,9 @@ package pipeline
 
 import (
 	"encoding/json"
-	"net/http/httptest"
 	"strings"
 	"testing"
 
-	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/protocol/codec"
@@ -16,7 +14,7 @@ import (
 func TestToolDelivery_LargeOutputWaitsForReviewAndPreservesOrder(t *testing.T) {
 	for _, limit := range []string{"bytes", "events"} {
 		t.Run(limit, func(t *testing.T) {
-			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c := &RequestBinding{Ctx: t.Context()}
 			settings := config.DefaultContentSafetyConfig()
 			settings.Enabled = true
 			settings.SensitiveData.Mode = config.ContentSafetyModeMask
@@ -52,8 +50,7 @@ func TestToolDelivery_LargeOutputWaitsForReviewAndPreservesOrder(t *testing.T) {
 }
 
 func TestRestoreAttachedSSEEventAcrossChunksAndFlushesIncompletePrefix(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c := &RequestBinding{Ctx: t.Context()}
 	attached := &attachedHookPipeline{pipeline: NewPipeline(), vault: sensitive.NewVault(), stream: sensitive.NewStreamCmdScanner(nil)}
 	c.Set(contentSafetyPipelineKey, attached)
 	original := "18012345523"
@@ -118,8 +115,7 @@ func TestRestoreAttachedSSEEventAcrossChunksAndFlushesIncompletePrefix(t *testin
 }
 
 func TestRestoreAttachedSSEEventIsolatesParallelToolCallStreams(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c := &RequestBinding{Ctx: t.Context()}
 	attached := &attachedHookPipeline{pipeline: NewPipeline(), vault: sensitive.NewVault(), stream: sensitive.NewStreamCmdScanner(nil)}
 	c.Set(contentSafetyPipelineKey, attached)
 
@@ -179,8 +175,7 @@ func TestRestoreAttachedSSEEventIsolatesParallelToolCallStreams(t *testing.T) {
 }
 
 func TestResetAttachedStreamRestorationKeepsVaultAndDropsAttemptFragments(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c := &RequestBinding{Ctx: t.Context()}
 	attached := &attachedHookPipeline{pipeline: NewPipeline(), vault: sensitive.NewVault(), stream: sensitive.NewStreamCmdScanner(nil)}
 	c.Set(contentSafetyPipelineKey, attached)
 	original := "retry-secret-value"
@@ -213,8 +208,7 @@ func TestResetAttachedStreamRestorationKeepsVaultAndDropsAttemptFragments(t *tes
 }
 
 func TestRestoreAttachedResponseBodyRestoresJSONAndPlainErrorBodies(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c := &RequestBinding{Ctx: t.Context()}
 	attached := &attachedHookPipeline{pipeline: NewPipeline(), vault: sensitive.NewVault(), stream: sensitive.NewStreamCmdScanner(nil)}
 	c.Set(contentSafetyPipelineKey, attached)
 	original := "upstream-secret-value"
@@ -388,7 +382,7 @@ func TestStreamTerminalEventUsesProtocolFields(t *testing.T) {
 func TestRestorationKeepsLogicalChoiceWhenArrayPositionChanges(t *testing.T) {
 	vault := sensitive.NewVault()
 	placeholder := maskTestValue(t, vault, "TEST", "original-value")
-	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c := &RequestBinding{Ctx: t.Context()}
 	attached := &attachedHookPipeline{pipeline: NewPipeline(), vault: vault, stream: sensitive.NewStreamCmdScanner(nil)}
 	c.Set(contentSafetyPipelineKey, attached)
 	defer ClearAttachedSensitiveData(c)

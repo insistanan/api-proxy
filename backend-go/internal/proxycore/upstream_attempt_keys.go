@@ -6,24 +6,23 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"log"
-	"net/http"
-	"time"
-
-	"github.com/gin-gonic/gin"
+	"insistanan/api-proxy/internal/infra/availability"
 	"insistanan/api-proxy/internal/infra/config"
+	"insistanan/api-proxy/internal/infra/conversion"
+	"insistanan/api-proxy/internal/infra/upstreamcontrol"
 	"insistanan/api-proxy/internal/infra/upstreamreq"
-	"insistanan/api-proxy/internal/orchestration/availability"
 	"insistanan/api-proxy/internal/orchestration/proxy"
 	"insistanan/api-proxy/internal/orchestration/scheduler"
-	"insistanan/api-proxy/internal/orchestration/upstreamcontrol"
 	"insistanan/api-proxy/internal/orchestration/urlhealth"
 	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/types"
 	"insistanan/api-proxy/internal/safety/pipeline"
 	"insistanan/api-proxy/internal/safety/visionlayer"
 	"insistanan/api-proxy/internal/storage/logger"
+	"io"
+	"log"
+	"net/http"
+	"time"
 )
 
 // allKeysRunner 承载一次渠道内重试的全部可变状态。
@@ -102,7 +101,7 @@ func newAllKeysRunner(a UpstreamAttempt) (*allKeysRunner, UpstreamAttemptResult,
 		limit = latest.Upstream.BranchConcurrencyLimit()
 	}
 	// 先原子占用分支额度，再做转换和视觉层等准备；重试共用同一份额度。
-	release, err := a.ChannelScheduler.AdmitChannelConversation(a.Kind, a.Upstream.ID, a.LogContext.ConversationID, a.Context.GetString(conversationBranchContextKey), limit)
+	release, err := a.ChannelScheduler.AdmitChannelConversation(a.Kind, a.Upstream.ID, a.LogContext.ConversationID, a.Context.State.BranchKey, limit)
 	if err != nil {
 		a.beginAvailabilityObservation(a.Upstream, "")
 		a.Context.Request = a.Context.Request.WithContext(logger.ContextWithAttemptID(a.Context.Request.Context(), nextAttemptLogID("attempt")))
@@ -255,7 +254,7 @@ func (r *allKeysRunner) handlePrepareFailure(req *http.Request, prepareStage str
 	}
 
 	status, code := visionlayer.ErrorResponse(err)
-	payload := gin.H{
+	payload := map[string]any{
 		"error": err.Error(),
 		"code":  code,
 	}
@@ -273,8 +272,8 @@ func (r *allKeysRunner) handlePrepareFailure(req *http.Request, prepareStage str
 
 func (r *allKeysRunner) handleBuildRequestFailure(err error, currentBaseURL, apiKey string, attemptStart time.Time, retryState *candidateRetryState) (candidateOutcome, bool) {
 	if types.IsUnsupportedProtocol(err) {
-		//nolint:errcheck // gin.H 仅含字符串，Marshal 不会失败
-		body, _ := json.Marshal(gin.H{"error": gin.H{"message": err.Error(), "type": "unsupported_protocol", "code": "unsupported_protocol"}})
+		//nolint:errcheck // map[string]any 仅含字符串，Marshal 不会失败
+		body, _ := json.Marshal(map[string]any{"error": map[string]any{"message": err.Error(), "type": "unsupported_protocol", "code": "unsupported_protocol"}})
 		finishAttempt(r.Context, r.LogContext, r.Upstream, r.APIType, r.requestLogID, currentBaseURL, apiKey, "failed",
 			http.StatusBadRequest, false, attemptStart, "unsupported_protocol", err.Error(), true, r.IsStream, nil)
 		// 更换 Key 或 URL 不能补齐协议能力；交给模型层的其他目标渠道。
@@ -283,15 +282,16 @@ func (r *allKeysRunner) handleBuildRequestFailure(err error, currentBaseURL, api
 
 	var requestErr *RequestValidationError
 	var configErr *config.ConfigError
+	var optionsErr *conversion.OptionsError
 	var clientErr interface{ ClientRequestError() bool }
-	if errors.As(err, &requestErr) || errors.As(err, &configErr) || (errors.As(err, &clientErr) && clientErr.ClientRequestError()) {
+	if errors.As(err, &requestErr) || errors.As(err, &configErr) || errors.As(err, &optionsErr) || (errors.As(err, &clientErr) && clientErr.ClientRequestError()) {
 		status, errorType := http.StatusBadRequest, "invalid_request_error"
-		if configErr != nil {
+		if configErr != nil || optionsErr != nil {
 			status, errorType = http.StatusInternalServerError, "configuration_error"
 		}
 		finishAttempt(r.Context, r.LogContext, r.Upstream, r.APIType, r.requestLogID, currentBaseURL, apiKey, "failed",
 			status, false, attemptStart, errorType, err.Error(), false, r.IsStream, nil)
-		r.Context.JSON(status, gin.H{"error": gin.H{"message": err.Error(), "type": errorType, "code": errorType}})
+		r.Context.JSON(status, map[string]any{"error": map[string]any{"message": err.Error(), "type": errorType, "code": errorType}})
 		return candidateDone(newUpstreamAttemptResult(true, "", 0, nil, nil, err).withHealth(channelHealthNeutral)), true
 	}
 
@@ -433,7 +433,7 @@ func (r *allKeysRunner) handleErrorResponse(step candidateAttempt, resp *http.Re
 				resp.StatusCode, false, attemptStart, decision.errorType, string(respBodyBytes), false, r.IsStream, nil)
 			restoredBody, restoreErr := pipeline.RestoreAttachedResponseBody(r.Context, respBodyBytes)
 			if restoreErr != nil {
-				r.Context.JSON(http.StatusInternalServerError, gin.H{"error": "敏感信息还原失败", "code": "CONTENT_SAFETY_HOOK_ERROR"})
+				r.Context.JSON(http.StatusInternalServerError, map[string]any{"error": "敏感信息还原失败", "code": "CONTENT_SAFETY_HOOK_ERROR"})
 				return nil, candidateDone(newUpstreamAttemptResult(true, "", 0, nil, nil, restoreErr).withHealth(channelHealthNeutral)), false
 			}
 			r.Context.Data(resp.StatusCode, "application/json", restoredBody)

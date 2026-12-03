@@ -14,7 +14,6 @@ import (
 	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/tokenusage"
 	"insistanan/api-proxy/internal/protocol/types"
-	"insistanan/api-proxy/internal/proxycore"
 	"insistanan/api-proxy/internal/safety/pipeline"
 )
 
@@ -28,7 +27,7 @@ func handleStreamSuccess(
 	model string,
 ) (usage *types.Usage, resultErr error) {
 	defer func() { resultErr = common.ReportStreamFailure(c, "gemini", resultErr) }()
-	envCfg = proxycore.RequestLogEnv(c, envCfg)
+	envCfg = common.RequestLogEnv(c, envCfg)
 	// 设置 SSE 响应头
 	c.Header("Content-Type", "text/event-stream")
 	c.Header("Cache-Control", "no-cache")
@@ -40,7 +39,7 @@ func handleStreamSuccess(
 		log.Printf("[Gemini-Stream] 警告: ResponseWriter 不支持 Flusher")
 	}
 
-	stopVeto := pipeline.BindAttachedStreamVeto(c, resp.Body)
+	stopVeto := pipeline.BindAttachedStreamVeto(common.SafetyContext(c), resp.Body)
 	defer stopVeto()
 	defer codec.BindStreamBody(c.Request.Context(), resp.Body)()
 	// 检查流式响应是否含有 Content-Encoding。由于已强制设置 Accept-Encoding: identity，
@@ -93,10 +92,8 @@ func streamGeminiToGemini(
 
 	var totalUsage *types.Usage
 	expectedCandidates := 1
-	if raw, exists := c.Get("__gemini_req"); exists {
-		if request, ok := raw.(*types.GeminiRequest); ok && request.GenerationConfig != nil && request.GenerationConfig.CandidateCount > 0 {
-			expectedCandidates = request.GenerationConfig.CandidateCount
-		}
+	if request := common.RequestState(c).GeminiRequest; request != nil && request.GenerationConfig != nil && request.GenerationConfig.CandidateCount > 0 {
+		expectedCandidates = request.GenerationConfig.CandidateCount
 	}
 	finishedCandidates := make(map[int]bool)
 	completed := false
@@ -104,8 +101,8 @@ func streamGeminiToGemini(
 	for scanner.Scan() {
 		// 危险命令 AI 闸门的事后否决：非阻塞检查，用户在否决窗口内加黑名单即终止当前流。
 		select {
-		case <-pipeline.AttachedStreamVetoDone(c):
-			return totalUsage, pipeline.HandleAttachedStreamVeto(c)
+		case <-pipeline.AttachedStreamVetoDone(common.SafetyContext(c)):
+			return totalUsage, pipeline.HandleAttachedStreamVeto(common.SafetyContext(c))
 		default:
 		}
 		event := scanner.Event()
@@ -190,31 +187,31 @@ func streamGeminiToGemini(
 				}
 			}
 
-			restoredLine, err := pipeline.RestoreAttachedSSEEvent(c, line)
+			restoredLine, err := pipeline.RestoreAttachedSSEEvent(common.SafetyContext(c), line)
 			if err != nil {
 				return totalUsage, err
 			}
 			if restoredLine == "" {
 				continue
 			}
-			proxycore.MarkRequestLogFirstToken(c)
+			common.MarkRequestLogFirstToken(c)
 			if err := common.WriteStream(c.Writer, flusher, []byte(restoredLine+"\n\n")); err != nil {
 				return totalUsage, err
 			}
 		} else if line != "" {
-			proxycore.MarkRequestLogFirstToken(c)
+			common.MarkRequestLogFirstToken(c)
 			if err := common.WriteStream(c.Writer, flusher, []byte(line+"\n")); err != nil {
 				return totalUsage, err
 			}
 		} else {
-			proxycore.MarkRequestLogFirstToken(c)
+			common.MarkRequestLogFirstToken(c)
 			if err := common.WriteStream(c.Writer, flusher, []byte("\n")); err != nil {
 				return totalUsage, err
 			}
 		}
 
 	}
-	if err := pipeline.AttachedStreamVetoError(c); err != nil {
+	if err := pipeline.AttachedStreamVetoError(common.SafetyContext(c)); err != nil {
 		return totalUsage, err
 	}
 	if err := codec.CheckStreamCompletion(c.Request.Context(), completed, scanner.Err()); err != nil {
@@ -223,7 +220,7 @@ func streamGeminiToGemini(
 	if err := flushGeminiRestoration(c, flusher); err != nil {
 		return totalUsage, err
 	}
-	if err := pipeline.FlushAttachedStreamHooks(c); err != nil {
+	if err := pipeline.FlushAttachedStreamHooks(common.SafetyContext(c)); err != nil {
 		return totalUsage, err
 	}
 	return totalUsage, nil
@@ -245,14 +242,14 @@ func parseUpstreamStreamObject(payload string) (map[string]interface{}, error) {
 }
 
 func writeGeminiSSE(c *gin.Context, flusher http.Flusher, payload []byte) error {
-	event, err := pipeline.RestoreAttachedSSEEvent(c, "data: "+string(payload)+"\n\n")
+	event, err := pipeline.RestoreAttachedSSEEvent(common.SafetyContext(c), "data: "+string(payload)+"\n\n")
 	if err != nil {
 		return err
 	}
 	if event == "" {
 		return nil
 	}
-	proxycore.MarkRequestLogFirstToken(c)
+	common.MarkRequestLogFirstToken(c)
 	if err := common.WriteStream(c.Writer, flusher, []byte(event)); err != nil {
 		return err
 	}
@@ -260,7 +257,7 @@ func writeGeminiSSE(c *gin.Context, flusher http.Flusher, payload []byte) error 
 }
 
 func flushGeminiRestoration(c *gin.Context, flusher http.Flusher) error {
-	events, err := pipeline.DrainAttachedStreamRestoration(c)
+	events, err := pipeline.DrainAttachedStreamRestoration(common.SafetyContext(c))
 	if err != nil {
 		return err
 	}
@@ -283,7 +280,7 @@ func feedGeminiStreamChunk(c *gin.Context, chunk *types.GeminiStreamChunk) error
 			continue
 		}
 		for _, part := range candidate.Content.Parts {
-			if err := pipeline.FeedAttachedStreamTextForKey(c, branch, part.Text); err != nil {
+			if err := pipeline.FeedAttachedStreamTextForKey(common.SafetyContext(c), branch, part.Text); err != nil {
 				return err
 			}
 			if part.FunctionCall != nil {
@@ -293,12 +290,12 @@ func feedGeminiStreamChunk(c *gin.Context, chunk *types.GeminiStreamChunk) error
 				}
 				id := part.FunctionCall.ID
 				if id == "" {
-					sequence := c.GetInt("__gemini_tool_part_sequence") + 1
-					c.Set("__gemini_tool_part_sequence", sequence)
+					sequence := common.RequestState(c).GeminiToolSequence + 1
+					common.RequestState(c).GeminiToolSequence = sequence
 					id = fmt.Sprintf("part-%d", sequence)
 				}
 				key := fmt.Sprintf("gemini.candidate.%d.call.%s", candidateIndex, id)
-				if err := pipeline.FeedAttachedStreamToolArgumentsSnapshot(c, key, string(arguments), part.FunctionCall.Name); err != nil {
+				if err := pipeline.FeedAttachedStreamToolArgumentsSnapshot(common.SafetyContext(c), key, string(arguments), part.FunctionCall.Name); err != nil {
 					return err
 				}
 			}

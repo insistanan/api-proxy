@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"insistanan/api-proxy/internal/api/common"
 	"net/http"
 	"sort"
 	"strings"
@@ -28,7 +29,7 @@ func Handler(
 	cfgManager *config.ConfigManager,
 	channelScheduler *scheduler.ChannelScheduler,
 ) gin.HandlerFunc {
-	spec := proxycore.ProtocolSpec{
+	spec := common.ProtocolSpec{
 		Kind:    scheduler.ChannelKindDecisions,
 		LogName: "Decisions",
 		ParseRequest: func(c *gin.Context, body []byte) (string, bool, []string, bool) {
@@ -54,7 +55,7 @@ func Handler(
 		},
 	}
 	return func(c *gin.Context) {
-		proxycore.RunProxyRequest(c, envCfg, cfgManager, channelScheduler, spec)
+		common.RunProxyRequest(c, envCfg, cfgManager, channelScheduler, spec)
 	}
 }
 
@@ -73,7 +74,7 @@ func buildUpstreamRequest(c *gin.Context, upstream *config.UpstreamConfig, apiKe
 		return nil, &config.ConfigError{Message: fmt.Sprintf("创建 Decisions 请求失败: %s", err)}
 	}
 
-	req.Header = upstreamreq.PrepareUpstreamHeaders(c, req.URL.Host)
+	req.Header = upstreamreq.PrepareUpstreamHeadersFromHeader(c.Request.Header, req.URL.Host)
 	req.Header.Set("Content-Type", "application/json")
 	upstreamreq.SetAuthenticationHeader(req.Header, apiKey)
 	return req, nil

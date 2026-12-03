@@ -7,7 +7,7 @@ import (
 	"reflect"
 	"testing"
 
-	"insistanan/api-proxy/internal/orchestration/upstreamcontrol"
+	"insistanan/api-proxy/internal/infra/upstreamcontrol"
 )
 
 func TestDeleteChannelPoolDeletesAllMembersAtomically(t *testing.T) {
@@ -77,7 +77,7 @@ func TestDeleteChannelPoolVisionReferences(t *testing.T) {
 	t.Run("external reference is detached", func(t *testing.T) {
 		cm := newTransactionTestManager(t, "messages")
 		cm.config.Upstream[0].PoolID = "empty"
-		cm.config.ChatUpstream = []UpstreamConfig{{ID: "owner", Name: "owner", Status: ChannelStatusSuspended, BaseURL: "https://example.test", VisionCapable: true, VisionLayerEnabled: true, VisionLayerChannelID: "first", VisionLayerModel: "vision-model", MaxConcurrency: upstreamcontrol.DefaultConcurrency}}
+		cm.config.ChatUpstream = []UpstreamConfig{{UpstreamIdentity: UpstreamIdentity{ID: "owner", Name: "owner", BaseURL: "https://example.test"}, UpstreamScheduling: UpstreamScheduling{Status: ChannelStatusSuspended, MaxConcurrency: upstreamcontrol.DefaultConcurrency}, UpstreamVision: UpstreamVision{VisionCapable: true, VisionLayerEnabled: true, VisionLayerChannelID: "first", VisionLayerModel: "vision-model"}}}
 		if err := cm.DeleteChannelPool("messages", "empty"); err != nil {
 			t.Fatal(err)
 		}
@@ -154,11 +154,11 @@ func TestNormalizeChannelPoolsRejectsWildcardOutsideFallbackGroup(t *testing.T) 
 
 func TestNormalizeUpstreamPrioritiesScopesByPool(t *testing.T) {
 	upstreams := []UpstreamConfig{
-		{ID: "default-2", PoolID: DefaultChannelPoolID, Priority: 2},
-		{ID: "default-1", PoolID: DefaultChannelPoolID, Priority: 1},
-		{ID: "gpt-2", PoolID: "gpt", Priority: 2},
-		{ID: "gpt-1", PoolID: "gpt", Priority: 1},
-		{ID: "vision", PoolID: "gpt", Priority: 9, ExcludeFromConversation: true},
+		{UpstreamIdentity: UpstreamIdentity{ID: "default-2", PoolID: DefaultChannelPoolID}, UpstreamScheduling: UpstreamScheduling{Priority: 2}},
+		{UpstreamIdentity: UpstreamIdentity{ID: "default-1", PoolID: DefaultChannelPoolID}, UpstreamScheduling: UpstreamScheduling{Priority: 1}},
+		{UpstreamIdentity: UpstreamIdentity{ID: "gpt-2", PoolID: "gpt"}, UpstreamScheduling: UpstreamScheduling{Priority: 2}},
+		{UpstreamIdentity: UpstreamIdentity{ID: "gpt-1", PoolID: "gpt"}, UpstreamScheduling: UpstreamScheduling{Priority: 1}},
+		{UpstreamIdentity: UpstreamIdentity{ID: "vision", PoolID: "gpt"}, UpstreamScheduling: UpstreamScheduling{Priority: 9, ExcludeFromConversation: true}},
 	}
 
 	normalizeUpstreamPriorities(upstreams)
@@ -183,10 +183,10 @@ func TestSaveChannelPoolLayoutMovesAndReordersChannels(t *testing.T) {
 				defaultChannelPool(),
 			},
 			Upstream: []UpstreamConfig{
-				{ID: "a", Name: "A", PoolID: DefaultChannelPoolID, Status: ChannelStatusActive, Priority: 1, MaxConcurrency: upstreamcontrol.DefaultConcurrency},
-				{ID: "b", Name: "B", PoolID: DefaultChannelPoolID, Status: ChannelStatusActive, Priority: 2, MaxConcurrency: upstreamcontrol.DefaultConcurrency},
-				{ID: "c", Name: "C", PoolID: "gpt", Status: ChannelStatusSuspended, Priority: 1, MaxConcurrency: upstreamcontrol.DefaultConcurrency},
-				{ID: "disabled", Name: "Disabled", PoolID: "gpt", Status: ChannelStatusDisabled, Priority: 2, MaxConcurrency: upstreamcontrol.DefaultConcurrency},
+				{UpstreamIdentity: UpstreamIdentity{ID: "a", Name: "A", PoolID: DefaultChannelPoolID}, UpstreamScheduling: UpstreamScheduling{Status: ChannelStatusActive, Priority: 1, MaxConcurrency: upstreamcontrol.DefaultConcurrency}},
+				{UpstreamIdentity: UpstreamIdentity{ID: "b", Name: "B", PoolID: DefaultChannelPoolID}, UpstreamScheduling: UpstreamScheduling{Status: ChannelStatusActive, Priority: 2, MaxConcurrency: upstreamcontrol.DefaultConcurrency}},
+				{UpstreamIdentity: UpstreamIdentity{ID: "c", Name: "C", PoolID: "gpt"}, UpstreamScheduling: UpstreamScheduling{Status: ChannelStatusSuspended, Priority: 1, MaxConcurrency: upstreamcontrol.DefaultConcurrency}},
+				{UpstreamIdentity: UpstreamIdentity{ID: "disabled", Name: "Disabled", PoolID: "gpt"}, UpstreamScheduling: UpstreamScheduling{Status: ChannelStatusDisabled, Priority: 2, MaxConcurrency: upstreamcontrol.DefaultConcurrency}},
 			},
 		},
 	}
@@ -223,8 +223,8 @@ func TestEnsurePoolsAndAssignmentsMigratesLegacyWildcardGroup(t *testing.T) {
 		{ID: "legacy-fallback", Name: "旧兜底", ModelMatcher: "*", Priority: 2},
 	}
 	upstreams := []UpstreamConfig{
-		{Name: "gpt-channel", PoolID: DefaultChannelPoolID},
-		{Name: "fallback-channel", PoolID: "legacy-fallback"},
+		{UpstreamIdentity: UpstreamIdentity{Name: "gpt-channel", PoolID: DefaultChannelPoolID}},
+		{UpstreamIdentity: UpstreamIdentity{Name: "fallback-channel", PoolID: "legacy-fallback"}},
 	}
 
 	normalized, changed, err := ensurePoolsAndAssignments(pools, upstreams)
@@ -247,21 +247,8 @@ func TestEnsurePoolsAndAssignmentsMigratesLegacyWildcardGroup(t *testing.T) {
 
 func TestValidateAllVisionLayerConfigsChecksDependents(t *testing.T) {
 	upstreams := []UpstreamConfig{
-		{
-			ID:                      "text",
-			Name:                    "text",
-			PoolID:                  "pool-a",
-			VisionLayerEnabled:      true,
-			VisionLayerChannelID:    "vision",
-			ExcludeFromConversation: false,
-		},
-		{
-			ID:            "vision",
-			Name:          "vision",
-			PoolID:        "pool-b",
-			VisionCapable: true,
-			Status:        ChannelStatusActive,
-		},
+		{UpstreamIdentity: UpstreamIdentity{ID: "text", Name: "text", PoolID: "pool-a"}, UpstreamScheduling: UpstreamScheduling{ExcludeFromConversation: false}, UpstreamVision: UpstreamVision{VisionLayerEnabled: true, VisionLayerChannelID: "vision"}},
+		{UpstreamIdentity: UpstreamIdentity{ID: "vision", Name: "vision", PoolID: "pool-b"}, UpstreamScheduling: UpstreamScheduling{Status: ChannelStatusActive}, UpstreamVision: UpstreamVision{VisionCapable: true}},
 	}
 
 	cfg := Config{Upstream: upstreams}

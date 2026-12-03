@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"insistanan/api-proxy/internal/infra/upstreamcontrol"
 	"insistanan/api-proxy/internal/infra/upstreamreq"
-	"insistanan/api-proxy/internal/orchestration/upstreamcontrol"
 )
 
 // EffectiveConcurrencyLimit 以 Key 下标展示组合，不额外暴露凭据或其摘要。
@@ -233,11 +233,11 @@ func (cm *ConfigManager) ClientIdentityModeFor(upstream *UpstreamConfig) string 
 
 // 客户端身份模式取值。compatibility 为遗留值，等价「按入口协议选择默认身份」。
 const (
-	ClientIdentityInherit    = "inherit"
-	ClientIdentityAPI        = "api"
-	ClientIdentityLegacy     = "compatibility"
-	ClientIdentityClaudeCode = "claude-code"
-	ClientIdentityCodex      = "codex"
+	ClientIdentityInherit     = "inherit"
+	ClientIdentityAPI         = "api"
+	ClientIdentityLegacy      = "compatibility"
+	ClientIdentityClaudeCode  = "claude-code"
+	ClientIdentityCodex       = "codex"
 	ClientIdentityAntigravity = "antigravity"
 	ClientIdentityOpenCode    = "opencode"
 )

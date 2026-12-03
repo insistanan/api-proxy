@@ -215,12 +215,7 @@ func TestBuildProviderRequest_StripThoughtSignature(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			upstream := &config.UpstreamConfig{
-				BaseURL:                     "https://test.example.com",
-				ServiceType:                 "gemini",
-				StripThoughtSignature:       tt.stripThoughtSignature,
-				InjectDummyThoughtSignature: tt.injectDummyThoughtSig,
-			}
+			upstream := &config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{BaseURL: "https://test.example.com", ServiceType: "gemini"}, UpstreamReasoning: config.UpstreamReasoning{StripThoughtSignature: tt.stripThoughtSignature, InjectDummyThoughtSignature: tt.injectDummyThoughtSig}}
 
 			geminiReq := &types.GeminiRequest{
 				Contents: []types.GeminiContent{
@@ -279,12 +274,7 @@ func TestBuildProviderRequest_StripThoughtSignature(t *testing.T) {
 func TestBuildProviderRequest_InjectDummyThoughtSignature_PreservesThoughtSignatureAtPartLevel(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
-	upstream := &config.UpstreamConfig{
-		BaseURL:                     "https://test.example.com",
-		ServiceType:                 "gemini",
-		StripThoughtSignature:       false,
-		InjectDummyThoughtSignature: true,
-	}
+	upstream := &config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{BaseURL: "https://test.example.com", ServiceType: "gemini"}, UpstreamReasoning: config.UpstreamReasoning{StripThoughtSignature: false, InjectDummyThoughtSignature: true}}
 
 	// 模拟 Gemini CLI：thoughtSignature 出现在 part 层级（而非 functionCall 内部）
 	var geminiReq types.GeminiRequest
