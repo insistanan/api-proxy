@@ -120,13 +120,14 @@ func directorySnapshot(path string) (string, map[string][32]byte, error) {
 
 // prepareMode 区分对已存在 Skill 目录的处理语义。
 // 托管记录只存本机（.state/ 不入 Git），早期安装或换机克隆的同名目录会“尚未托管”；
-// 显式安装/导入/复制允许完整替换并接管，同步与更新仍拒绝覆盖托管之外或被本地修改的内容。
+// 显式安装、导入、复制和启用可完整替换并接管；自动同步与更新保护已存在的本机内容。
 type prepareMode uint8
 
 const (
 	prepareSync    prepareMode = iota // 同步/开关 Agent：未托管或被修改的目标拒绝覆盖
 	prepareInstall                    // 显式安装/导入/复制：完整替换现有目录并记录托管
 	prepareDelete                     // 显式删除：跳过内容比对
+	prepareMissing                    // 定期补齐：只写尚不存在的目录
 )
 
 func (state *ownershipState) prepare(agent, name, path, next string, mode prepareMode) error {
@@ -140,7 +141,10 @@ func (state *ownershipState) prepare(agent, name, path, next string, mode prepar
 	}
 	key := agent + ":" + name
 	previous, owned := state.Entries[key]
-	if mode == prepareSync {
+	if mode == prepareMissing && current != "" {
+		return fmt.Errorf("%w: Skill %s / %s 在补齐前已出现", filetxn.ErrConflict, agent, name)
+	}
+	if mode == prepareSync && (next == "" || current != "") {
 		if owned && (previous.Path != identity || current != previous.Before && current != previous.After) {
 			return fmt.Errorf("%w: Skill %s / %s 已被本地修改或路径改变", filetxn.ErrConflict, agent, name)
 		}
@@ -202,7 +206,11 @@ func ToggleAgent(opts LocationOptions, name, agent string, enabled bool) (Manife
 	if err := WriteManifest(opts.ProjectDir, manifest); err != nil {
 		return Manifest{}, err
 	}
-	if _, err := syncSkillTarget(opts, name, agent, enabled); err != nil {
+	mode := prepareSync
+	if enabled {
+		mode = prepareInstall
+	}
+	if _, err := syncSkillTargetWithMode(opts, name, agent, enabled, "", mode); err != nil {
 		return manifest, &filetxn.CommitError{Files: []string{"Skill 启用清单"}, Err: err}
 	}
 	return manifest, nil
@@ -213,6 +221,10 @@ func syncSkillTarget(opts LocationOptions, name, agent string, enabled bool) (bo
 }
 
 func syncSkillTargetAt(opts LocationOptions, name, agent string, enabled bool, expected string) (bool, error) {
+	return syncSkillTargetWithMode(opts, name, agent, enabled, expected, prepareSync)
+}
+
+func syncSkillTargetWithMode(opts LocationOptions, name, agent string, enabled bool, expected string, mode prepareMode) (bool, error) {
 	locations, err := BaseLocations(opts)
 	if err != nil {
 		return false, err
@@ -253,7 +265,7 @@ func syncSkillTargetAt(opts LocationOptions, name, agent string, enabled bool, e
 		// 未曾托管的目录不属于关闭操作的清理范围。
 		return false, nil
 	}
-	if err := state.prepare(agent, name, destination, next, prepareSync); err != nil {
+	if err := state.prepare(agent, name, destination, next, mode); err != nil {
 		return false, err
 	}
 	if err := state.write(); err != nil {
@@ -287,6 +299,44 @@ func syncSkillTargetAt(opts LocationOptions, name, agent string, enabled bool, e
 		return false, &filetxn.CommitError{Files: []string{destination}, Err: err}
 	}
 	return entry.Before != next, nil
+}
+
+// RepairMissingTargets 仅补齐清单选中的缺失目录，不改写已经存在的副本。
+func RepairMissingTargets(opts LocationOptions) (SyncReport, error) {
+	manifest, err := ReadManifest(opts.ProjectDir)
+	if err != nil {
+		return SyncReport{}, err
+	}
+	locations, err := BaseLocations(opts)
+	if err != nil {
+		return SyncReport{}, err
+	}
+	var report SyncReport
+	for _, location := range locations {
+		if !IsManagedAgentKey(location.Key) {
+			continue
+		}
+		for name, agents := range manifest.Skills {
+			if !slices.Contains(agents, location.Key) {
+				continue
+			}
+			_, err := os.Lstat(filepath.Join(location.Path, name))
+			if err == nil {
+				continue
+			}
+			if errors.Is(err, fs.ErrNotExist) {
+				changed, writeErr := syncSkillTargetWithMode(opts, name, location.Key, true, "", prepareMissing)
+				if changed {
+					report.Synced++
+				}
+				err = writeErr
+			}
+			if err != nil {
+				report.Errors = append(report.Errors, fmt.Sprintf("%s / %s: %v", name, location.Key, err))
+			}
+		}
+	}
+	return report, nil
 }
 
 func SyncManifestToAgents(opts LocationOptions) (SyncReport, error) {

@@ -211,10 +211,6 @@ func (s *SkillsAPI) InstallRemote() gin.HandlerFunc {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "远程 Skill 安装请求无效"})
 			return
 		}
-		if len(req.Targets) == 0 {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "至少选择一个安装目标"})
-			return
-		}
 		group, err := skills.NormalizeGroupName(req.Group)
 		if err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})

@@ -1,6 +1,6 @@
 <template>
   <div class="space-y-2 text-sm">
-    <p v-if="status.changeGroups?.length" class="text-muted-foreground">本地未提交变更</p>
+    <p class="text-muted-foreground">{{ status.changeGroups?.length ? '本地未提交变更' : '没有未提交的变更' }}</p>
     <details v-for="group in status.changeGroups" :key="group.skill || '_repository'" class="rounded-md border border-border p-2">
       <summary class="cursor-pointer">
         {{ group.skill || '清单与其他仓库文件' }} · {{ summarize(group.files) }}
@@ -12,7 +12,7 @@
     <UiAlert v-if="status.exportError" type="error">{{ status.exportError }}</UiAlert>
     <details v-else-if="status.exportRevision">
       <summary class="cursor-pointer">查看完整导出范围与排除项</summary>
-      <p class="my-1 text-muted-foreground">包含 Skill 资源与启用清单。这里包含没有改动的文件。</p>
+      <p class="my-1 text-muted-foreground">包括 Skill 资源、启用清单和仓库根目录的 mcp.json。列表也包含未改动的文件。</p>
       <ul class="ml-5 list-disc break-all"><li v-for="path in status.exportFiles" :key="path">{{ path }}</li></ul>
       <p v-if="status.exportExcluded?.length" class="mt-2 text-muted-foreground">保留在本机：</p>
       <ul class="ml-5 list-disc break-all">

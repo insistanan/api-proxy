@@ -6,7 +6,7 @@
         density="comfortable"
         variant="outlined"
         prepend-inner-icon="mdi-magnify"
-        label="搜索名称、描述或来源"
+        label="搜索中英文名称、描述或来源"
         hide-details
       />
     </div>

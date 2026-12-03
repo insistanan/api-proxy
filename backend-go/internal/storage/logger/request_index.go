@@ -469,6 +469,11 @@ func (s *Store) ListLogConversationRequests(ctx context.Context, opts LogConvers
 		limit = 20
 	}
 	limit = min(limit, 100)
+	tx, err := s.readDB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return page, fmt.Errorf("开始日志会话轮次查询失败: %w", err)
+	}
+	defer tx.Rollback()
 	query := `SELECT summary_json, boot_id, started_at, request_id FROM log_request_index WHERE group_key = ?`
 	args := []any{opts.Key}
 	if opts.Before != "" {
@@ -480,7 +485,7 @@ func (s *Store) ListLogConversationRequests(ctx context.Context, opts LogConvers
 		args = append(args, cursor.Time, cursor.Time, cursor.Key)
 	} else if opts.Anchor != "" {
 		var stamp int64
-		err := s.readDB.QueryRowContext(ctx, `SELECT started_at FROM log_request_index WHERE group_key = ? AND request_id = ?`, opts.Key, opts.Anchor).Scan(&stamp)
+		err := tx.QueryRowContext(ctx, `SELECT started_at FROM log_request_index WHERE group_key = ? AND request_id = ?`, opts.Key, opts.Anchor).Scan(&stamp)
 		if errors.Is(err, sql.ErrNoRows) {
 			return page, ErrLogGroupNotFound
 		}
@@ -492,7 +497,7 @@ func (s *Store) ListLogConversationRequests(ctx context.Context, opts LogConvers
 	}
 	query += ` ORDER BY started_at DESC, request_id DESC LIMIT ?`
 	args = append(args, limit+1)
-	rows, err := s.readDB.QueryContext(ctx, query, args...)
+	rows, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {
 		return page, fmt.Errorf("查询日志会话轮次失败: %w", err)
 	}
@@ -514,11 +519,25 @@ func (s *Store) ListLogConversationRequests(ctx context.Context, opts LogConvers
 	if err := rows.Err(); err != nil {
 		return page, err
 	}
+	if err := rows.Close(); err != nil {
+		return page, err
+	}
+	var older int64
 	if len(page.Logs) > limit {
 		page.Logs = page.Logs[:limit]
 		last := cursors[limit-1]
 		page.NextCursor, err = encodeLogCursor(last.Time, last.Key)
+		if err != nil {
+			return page, err
+		}
+		// 同一读快照内按索引计数，旧页和定位页也从整段会话的第一轮编号。
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM log_request_index WHERE group_key = ? AND (started_at, request_id) < (?, ?)`, opts.Key, last.Time, last.Key).Scan(&older); err != nil {
+			return page, fmt.Errorf("读取日志会话轮次编号失败: %w", err)
+		}
 	}
 	slices.Reverse(page.Logs)
-	return page, err
+	for index := range page.Logs {
+		page.Logs[index].ConversationRound = older + int64(index) + 1
+	}
+	return page, tx.Commit()
 }

@@ -10,6 +10,7 @@ type ContextTrendPoint struct {
 	FirstAt    int64            `json:"firstAt"`
 	LastAt     int64            `json:"lastAt"`
 	RequestID  string           `json:"requestId,omitempty"`
+	PeakRound  int64            `json:"peakRound,omitempty"`
 	Calls      int64            `json:"calls"`
 	KnownCalls int64            `json:"knownCalls"`
 	Peak       *ContextSnapshot `json:"peak,omitempty"`
@@ -45,7 +46,7 @@ func (s *Store) GetContextOverview(ctx context.Context, key string) (ContextOver
 	if err != nil {
 		return result, fmt.Errorf("查询上下文趋势失败: %w", err)
 	}
-	for rows.Next() {
+	for round := int64(1); rows.Next(); round++ {
 		var body, bootID string
 		if err := rows.Scan(&body, &bootID); err != nil {
 			rows.Close()
@@ -68,6 +69,7 @@ func (s *Store) GetContextOverview(ctx context.Context, key string) (ContextOver
 			if point.Peak == nil || snapshot.EstimatedTokens >= point.Peak.EstimatedTokens {
 				point.Peak = snapshot
 				point.RequestID = summary.RequestID
+				point.PeakRound = round
 			}
 		}
 	}

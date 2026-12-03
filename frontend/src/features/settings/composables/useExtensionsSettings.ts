@@ -12,11 +12,12 @@ function gitSyncNotice({ message, skillsReport }: ExtensionsGitSyncResponse): No
   if (message) parts.push(message)
   if (skillsReport) {
     const { synced, removed, skipped } = skillsReport
-    parts.push(`Skills：同步 ${synced}，清理 ${removed}，跳过 ${skipped}${skillFailures ? `，失败 ${skillFailures}` : ''}`)
+    parts.push(`本机 Skills：同步 ${synced}，清理 ${removed}，跳过 ${skipped}${skillFailures ? `，失败 ${skillFailures}` : ''}`)
+    parts.push(...(skillsReport.errors ?? []))
   }
   return {
     type: skillFailures ? 'warning' : 'success',
-    message: parts.join(' · ') || 'Git 操作完成'
+    message: parts.join('\n') || 'Git 操作完成'
   }
 }
 

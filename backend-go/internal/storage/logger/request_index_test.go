@@ -72,13 +72,16 @@ func TestConversationIndexPagesBeyondTwoHundredRequests(t *testing.T) {
 	require.Equal(t, int64(240), groups.Conversations[2].RequestCount)
 	seen := make(map[string]bool)
 	cursor := ""
+	lastRound := int64(240)
 	for {
 		page, err := store.ListLogConversationRequests(context.Background(), LogConversationRequestOptions{Key: "responses:conversation", Before: cursor, Limit: 37})
 		require.NoError(t, err)
-		for _, summary := range page.Logs {
+		for index, summary := range page.Logs {
 			require.False(t, seen[summary.RequestID], "分页不能重复请求")
+			require.Equal(t, lastRound-int64(len(page.Logs)-1-index), summary.ConversationRound, "分页沿用会话里的绝对轮次")
 			seen[summary.RequestID] = true
 		}
+		lastRound -= int64(len(page.Logs))
 		cursor = page.NextCursor
 		if cursor == "" {
 			break
@@ -88,6 +91,7 @@ func TestConversationIndexPagesBeyondTwoHundredRequests(t *testing.T) {
 	anchored, err := store.ListLogConversationRequests(context.Background(), LogConversationRequestOptions{Key: "responses:conversation", Anchor: "request-003", Limit: 3})
 	require.NoError(t, err)
 	require.Equal(t, "request-003", anchored.Logs[len(anchored.Logs)-1].RequestID)
+	require.Equal(t, int64(4), anchored.Logs[len(anchored.Logs)-1].ConversationRound)
 }
 
 func TestConversationIndexKeepsRequestOutcomeAndCleansWithTraffic(t *testing.T) {
@@ -107,6 +111,8 @@ func TestConversationIndexKeepsRequestOutcomeAndCleansWithTraffic(t *testing.T) 
 	second, err := store.ListLogConversationRequests(context.Background(), LogConversationRequestOptions{Key: "responses:tie", Before: first.NextCursor, Limit: 1})
 	require.NoError(t, err)
 	require.NotEqual(t, first.Logs[0].RequestID, second.Logs[0].RequestID)
+	require.Equal(t, int64(2), first.Logs[0].ConversationRound)
+	require.Equal(t, int64(1), second.Logs[0].ConversationRound)
 	list, err := store.ListSystemLogSummaries(context.Background(), SystemLogListOptions{APIType: "RESPONSES"})
 	require.NoError(t, err)
 	require.Equal(t, "cancelled", list[len(list)-1].Status)

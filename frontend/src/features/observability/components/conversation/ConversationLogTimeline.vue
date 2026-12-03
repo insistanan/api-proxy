@@ -7,7 +7,7 @@
         <UiButton v-if="logs.anchored" size="small" variant="tonal" @click="logs.loadRounds({ latest: true })">回到最新请求</UiButton>
         <UiButton size="small" variant="text" prepend-icon="mdi-unfold-more-horizontal" :disabled="!rows.length" @click="expandAll">展开当前调用</UiButton>
         <UiButton size="small" variant="text" prepend-icon="mdi-chevron-up" :disabled="!opened.size" @click="collapseAll">全部收起</UiButton>
-        <span class="timeline-scope" title="一次用户轮次可能包含多次调用">显示 {{ visible.length }} 次调用</span>
+        <span class="timeline-scope" title="一轮对应一次已保留的网关调用；同一条用户消息可能触发多次调用">显示 {{ visible.length }} 次调用</span>
       </div>
     </div>
     <slot name="overview"></slot>
@@ -22,7 +22,8 @@
       @toggle="toggleRound(row.summary, $event)"
     >
       <summary class="round-header">
-        <span class="round-index" :title="row.summary.requestId">调用 #{{ row.summary.requestId.slice(0, 8) }}</span>
+        <span v-if="row.round" class="round-index">第 {{ row.round }} 轮</span>
+        <span class="round-id" :title="row.summary.requestId">{{ row.round ? '' : '调用 ' }}#{{ row.summary.requestId.slice(0, 8) }}</span>
         <span class="round-time">{{ formatDateTime(row.summary.startedAt || row.summary.unixMilli) }}</span>
         <UiBadge size="x-small" :color="row.status.color" variant="tonal">{{ row.status.label }}</UiBadge>
         <span class="round-meta tabular-nums" :title="row.active ? '自本次请求开始计时' : '本次请求的总耗时'">{{ requestDuration(row.summary) }}</span>
@@ -125,6 +126,7 @@ const rows = computed(() => visible.value.map(summary => {
   const synthesized = detail && latestStreamOutput(detail.trafficLogs, finalAttempt?.request?.attemptId)
   return {
     summary: current,
+    round: summary.conversationRound,
     active: isRequestActive(current),
     detail,
     input,
@@ -253,7 +255,8 @@ onBeforeUnmount(() => { generation++; dockObserver?.disconnect() })
 .round-header::-webkit-details-marker { @apply hidden; }
 .timeline-round:not([open]) .round-header { @apply [border-bottom-color:transparent]; }
 .round-header:focus-visible { @apply [outline:2px_solid_var(--primary)] [outline-offset:-2px]; }
-.round-index { @apply text-[11px] font-semibold font-mono px-2 py-1 rounded-badge bg-primary/8 text-primary whitespace-nowrap; }
+.round-index { @apply text-[11px] font-semibold tabular-nums px-2 py-1 rounded-badge bg-primary/8 text-primary whitespace-nowrap; }
+.round-id { @apply text-[11px] font-mono text-muted-foreground whitespace-nowrap; }
 .round-time { @apply [font-size:13px] [color:color-mix(in_srgb,_var(--foreground)_75%,_transparent)] whitespace-nowrap; }
 .round-meta { @apply [font-size:12px] [color:color-mix(in_srgb,_var(--foreground)_55%,_transparent)]; }
 .round-prompt { @apply basis-full min-w-0 truncate text-sm text-foreground; }

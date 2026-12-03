@@ -35,18 +35,12 @@ func SaveTranslationBackup(projectDir string, ref Item, original []byte, input B
 		return "", err
 	}
 	if ref.LocationKey != "project" {
-		projectTarget := filepath.Dir(backupRoot)
-		info, err := os.Lstat(projectTarget)
-		switch {
-		case errors.Is(err, fs.ErrNotExist):
-			if err := CopyDir(ref.Path, projectTarget, false); err != nil {
-				return "", fmt.Errorf("归档项目 Skill 失败: %w", err)
-			}
-			archived = projectTarget
-		case err != nil:
-			return "", fmt.Errorf("检查项目 Skill 失败: %w", err)
-		case !info.IsDir():
-			return "", fmt.Errorf("项目 Skill 路径不是目录: %s", projectTarget)
+		added, err := ArchiveIfMissing(projectDir, ref)
+		if added {
+			archived = filepath.Dir(backupRoot)
+		}
+		if err != nil {
+			return "", fmt.Errorf("归档项目 Skill 失败: %w", err)
 		}
 	}
 	createdAt := time.Now()

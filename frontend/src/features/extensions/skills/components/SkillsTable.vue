@@ -145,15 +145,17 @@
                 :key="agent.key"
                 size="x-small"
                 label
-                :color="isAgentEnabled(skill.name, agent.key) ? 'primary' : undefined"
+                :color="isAgentCopyMissing(skill.name, agent.key) ? 'warning' : isAgentEnabled(skill.name, agent.key) ? 'primary' : undefined"
                 :variant="isAgentEnabled(skill.name, agent.key) ? 'flat' : 'outlined'"
-                :prepend-icon="isAgentEnabled(skill.name, agent.key) ? 'mdi-check' : undefined"
+                :prepend-icon="isAgentEnabled(skill.name, agent.key) && !isAgentCopyMissing(skill.name, agent.key) ? 'mdi-check' : undefined"
                 :disabled="togglingKey === `${skill.name}:${agent.key}`"
                 class="agent-toggle-chip"
-                :title="`${isAgentEnabled(skill.name, agent.key) ? '禁用' : '启用'} ${agent.label}`"
+                :title="isAgentCopyMissing(skill.name, agent.key)
+                  ? `${agent.label}：已勾选，副本缺失，等待补齐；点击可取消勾选`
+                  : isAgentEnabled(skill.name, agent.key) ? `停用 ${agent.label}` : `启用 ${agent.label}，并用项目版本替换同名目录`"
                 @click="toggleSkillAgent(skill.name, agent.key)"
               >
-                {{ agent.label }}
+                {{ agent.label }}{{ isAgentCopyMissing(skill.name, agent.key) ? ' · 待补齐' : '' }}
               </UiBadge>
             </div>
             <span v-else class="text-xs text-muted-foreground">—</span>
@@ -270,6 +272,7 @@ const {
   filterByGroup,
   managedAgentItems,
   isAgentEnabled,
+  isAgentCopyMissing,
   togglingKey,
   toggleSkillAgent,
   displaySkillName,

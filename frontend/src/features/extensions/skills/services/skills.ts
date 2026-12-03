@@ -36,8 +36,12 @@ export const skillsApi = {
     return apiRequest('/skills/group', { method: 'POST', body: JSON.stringify({ names, group }) })
   },
 
-  async consolidateSkills(): Promise<{ success: boolean; total: number; imported: number; duplicates: number }> {
+  async consolidateSkills(): Promise<{ imported: number; duplicates: number; errors?: string[] }> {
     return apiRequest('/skills/consolidate', { method: 'POST' })
+  },
+
+  async archiveSkill(locationKey: string, name: string, signal: AbortSignal): Promise<{ archived: boolean }> {
+    return apiRequest('/skills/archive', { method: 'POST', body: JSON.stringify({ locationKey, name }), signal })
   },
 
   async importSkill(

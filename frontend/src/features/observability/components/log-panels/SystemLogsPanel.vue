@@ -30,7 +30,8 @@
           <UiButton v-if="logs.nextConversationCursor" block variant="text" :loading="logs.listLoading" @click="logs.loadConversations(true)">加载更多会话</UiButton>
         </div>
       </aside>
-      <main ref="detailScroller" class="system-detail" :class="{ 'is-compact': compactHeading }" @scroll.passive="updateCompactHeading">
+      <Teleport :to="fullscreenHost || 'body'" :disabled="!fullscreen || !fullscreenHost">
+      <main ref="detailScroller" class="system-detail" :class="{ 'is-compact': compactHeading, 'system-detail--fullscreen': fullscreen && fullscreenHost }" @scroll.passive="updateCompactHeading">
         <EmptyState v-if="!logs.selectedKey" variant="inline" icon="mdi-format-list-bulleted" title="选择一个会话，查看每次请求的新增输入和回复。" />
         <template v-else>
           <UiAlert v-if="logs.roundsError" type="error" variant="tonal" density="compact">{{ logs.roundsError }}</UiAlert>
@@ -47,18 +48,32 @@
                   <div class="conversation-identity"><div>{{ identityLabel(logs.selectedConversation?.latest.identitySource) }}；调用完成不代表整个会话结束</div></div>
                 </div>
                 <UiButton v-if="compactHeading" size="small" variant="text" prepend-icon="mdi-chevron-up" @click="scrollToOverview">回到概览</UiButton>
-                <UiButton v-if="highlightRequestId" size="small" variant="text" prepend-icon="mdi-arrow-left" @click="emit('back')">返回请求日志</UiButton>
+                <UiButton v-if="!fullscreen && highlightRequestId" size="small" variant="text" prepend-icon="mdi-arrow-left" @click="emit('back')">返回请求日志</UiButton>
               </div>
             </template>
             <template #overview>
-              <ContextTrend :group-key="logs.selectedKey" :version="conversationVersion(logs.selectedConversation)" @locate="emit('select', $event)" />
+              <ContextTrend :group-key="logs.selectedKey" :version="conversationVersion(logs.selectedConversation)" :fullscreen="fullscreen" @locate="emit('select', $event)">
+                <template #heading-actions>
+                  <UiButton v-show="!fullscreen" size="small" variant="tonal" prepend-icon="mdi-fullscreen" @click="openFullscreen">全屏查看</UiButton>
+                </template>
+              </ContextTrend>
             </template>
           </ConversationLogTimeline>
         </template>
       </main>
+      </Teleport>
     </div>
+    <UiDialog v-model="fullscreen" fullscreen title="会话上下文与轨迹">
+      <section class="system-fullscreen">
+        <header class="system-fullscreen-header">
+          <UiButton size="small" variant="tonal" prepend-icon="mdi-arrow-left" @click="fullscreen = false">返回会话</UiButton>
+          <h2>会话上下文与轨迹</h2>
+        </header>
+        <div ref="fullscreenHost" class="system-fullscreen-body"></div>
+      </section>
+    </UiDialog>
     <AppDialog v-model="detailOpen" title="请求流量详情" size="xl">
-      <RequestLogDetail :request-id="inspectedRequestId" @locate="locateRelated" />
+      <RequestLogDetail v-if="detailOpen" :request-id="inspectedRequestId" @locate="locateRelated" />
     </AppDialog>
   </div>
 </template>
@@ -69,6 +84,7 @@ import UiAlert from '@/shared/ui/feedback/Alert.vue'
 import UiBadge from '@/shared/ui/feedback/Badge.vue'
 import UiInput from '@/shared/ui/field/Input.vue'
 import UiSelect from '@/shared/ui/select/Select.vue'
+import UiDialog from '@/shared/ui/overlay/Dialog.vue'
 // 页面只编排选择、筛选和可见期间的刷新；日志状态由 store 统一持有。
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import ConversationLogTimeline from '@/features/observability/components/conversation/ConversationLogTimeline.vue'
@@ -92,6 +108,10 @@ const detailOpen = ref(false)
 const inspectedRequestId = ref('')
 const detailScroller = ref<HTMLElement | null>(null)
 const compactHeading = ref(false)
+const fullscreen = ref(false)
+const fullscreenHost = ref<HTMLElement | null>(null)
+let fullscreenScrollTop = 0
+let fullscreenTrigger: HTMLElement | null = null
 let disposed = false
 let locateRevision = 0
 let timer: ReturnType<typeof setTimeout> | undefined
@@ -131,7 +151,24 @@ function scrollToOverview() {
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
   detailScroller.value?.scrollTo({ top: 0, behavior: reducedMotion ? 'instant' : 'smooth' })
 }
+function openFullscreen(event: MouseEvent) {
+  fullscreenTrigger = event.currentTarget instanceof HTMLElement ? event.currentTarget : null
+  fullscreen.value = true
+}
+// 全屏只移动现有视图，保留趋势选择、展开的轮次和加载状态。
+watch(fullscreen, () => { fullscreenScrollTop = detailScroller.value?.scrollTop ?? 0 }, { flush: 'sync' })
+watch(() => fullscreen.value ? fullscreenHost.value : null, () => {
+  if (detailScroller.value) detailScroller.value.scrollTop = fullscreenScrollTop
+  updateCompactHeading()
+}, { flush: 'post' })
+watch(fullscreen, async open => {
+  if (open) return
+  await nextTick()
+  if (!fullscreen.value && fullscreenTrigger?.isConnected) fullscreenTrigger.focus({ preventScroll: true })
+  if (!fullscreen.value) fullscreenTrigger = null
+}, { flush: 'post' })
 watch(() => logs.selectedKey, async () => {
+  if (!logs.selectedKey) fullscreen.value = false
   compactHeading.value = false
   await nextTick()
   if (detailScroller.value) detailScroller.value.scrollTop = 0
@@ -202,6 +239,11 @@ onBeforeUnmount(() => {
 .system-list-heading span { @apply tabular-nums; }
 .system-list-scroll { @apply flex-1 min-h-0 overflow-auto; scrollbar-gutter: stable; }
 .system-detail { @apply overflow-auto; scrollbar-gutter: stable; }
+.system-fullscreen { @apply flex h-full min-h-0 flex-col; }
+.system-fullscreen-header { @apply flex shrink-0 items-center gap-3 border-b border-border bg-background px-4 pb-2; padding-top: max(8px, env(safe-area-inset-top)); }
+.system-fullscreen-header h2 { @apply min-w-0 m-0 text-sm font-semibold; }
+.system-fullscreen-body { @apply flex min-h-0 flex-1; }
+.system-detail--fullscreen { @apply w-full overscroll-contain px-3 sm:px-6; padding-bottom: env(safe-area-inset-bottom); }
 .conversation-entry { @apply block w-full text-left text-foreground [padding:12px] mb-1 rounded-control [background:transparent] border border-transparent cursor-pointer; transition: background-color 160ms var(--ease-out), border-color 160ms var(--ease-out); }
 .conversation-entry:hover { @apply [background:color-mix(in_srgb,_var(--primary)_5%,_transparent)]; }
 .conversation-entry.selected { @apply bg-primary/8 border-primary/20; }

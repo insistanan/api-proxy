@@ -3,14 +3,14 @@
     <div class="trend-panel__header">
       <div>
         <h3>{{ currentMode.label }}</h3>
-        <p>{{ formatStatNumber(activeBuckets) }} 个活跃时段 · 单段峰值 {{ formatStatNumber(peakRequests) }} 次 / {{ formatStatNumber(peakTokens) }} Token</p>
+        <p>{{ formatStatNumber(activeBuckets) }} 个活跃时段 · 尝试峰值 {{ formatStatNumber(peakRequests) }} 次 · Token 峰值 {{ formatStatNumber(peakTokens) }}</p>
       </div>
-      <UiToggleGroup :model-value="mode" mandatory density="compact" variant="outlined" divided color="primary" @update:model-value="emit('update:mode', $event)">
+      <UiToggleGroup :model-value="mode" mandatory density="compact" variant="outlined" divided color="primary" aria-label="趋势指标" @update:model-value="emit('update:mode', $event)">
         <UiButton v-for="item in modes" :key="item.value" :value="item.value" size="small">{{ item.shortLabel }}</UiButton>
       </UiToggleGroup>
     </div>
     <div class="trend-controls">
-      <UiToggleGroup v-model="view" mandatory density="compact" variant="outlined" divided color="primary">
+      <UiToggleGroup v-model="view" mandatory density="compact" variant="outlined" divided color="primary" aria-label="趋势视图">
         <UiButton value="chart" size="small">趋势图</UiButton>
         <UiButton value="table" size="small">数据明细 · {{ points.length }}</UiButton>
       </UiToggleGroup>
@@ -159,7 +159,7 @@ const chartOptions = computed<ApexOptions>(() => {
   return {
     chart: {
       background: 'transparent', foreColor: colorsForTheme.text, fontFamily: 'inherit', animations: { enabled: false },
-      toolbar: { show: true, tools: { download: false, selection: true, zoom: true, zoomin: true, zoomout: true, pan: false, reset: true } },
+      toolbar: { show: true, tools: { download: false, selection: false, zoom: true, zoomin: true, zoomout: true, pan: false, reset: true } },
       zoom: { enabled: true, type: 'x', autoScaleYaxis: true }
     },
     theme: { mode: chartColors.value.isDark ? 'dark' : 'light' },
@@ -169,7 +169,7 @@ const chartOptions = computed<ApexOptions>(() => {
     stroke: { curve: 'straight', width: props.mode === 'errors' ? 0 : 2, dashArray: 0 },
     fill: { type: chartType.value === 'area' ? 'gradient' : 'solid', gradient: { opacityFrom: .28, opacityTo: .03, stops: [0, 95, 100] } },
     plotOptions: { bar: { columnWidth: '55%', borderRadius: 3 } },
-    grid: { borderColor: colorsForTheme.grid, strokeDashArray: 3, padding: { left: 12, right: 12 } },
+    grid: { borderColor: colorsForTheme.grid, strokeDashArray: 3, padding: { top: 18, left: 12, right: 12 } },
     xaxis: {
       type: 'datetime', labels: { datetimeUTC: false, format: longRange.value ? 'MM/dd HH:mm' : 'HH:mm', style: { colors: colorsForTheme.text, fontSize: '11px' } },
       axisBorder: { show: false }, axisTicks: { show: false }, tooltip: { enabled: false }
@@ -178,7 +178,7 @@ const chartOptions = computed<ApexOptions>(() => {
       min: 0, max: rates ? 100 : undefined, labels: { formatter: (value: number) => latency ? formatStatMs(value) : rates ? formatStatPercent(value) : formatCompactNumber(value), style: { colors: colorsForTheme.text, fontSize: '11px' } },
       title: { text: latency ? '耗时' : rates ? '%' : props.mode === 'traffic' || props.mode === 'errors' ? '次' : 'Token', style: { color: colorsForTheme.text, fontWeight: 400 } }
     },
-    legend: { show: true, position: 'top', horizontalAlign: 'right', fontSize: '12px', labels: { colors: colorsForTheme.text }, markers: { size: 6, strokeWidth: 0, shape: 'circle' }, itemMargin: { horizontal: 12 } },
+    legend: { show: true, position: 'bottom', horizontalAlign: 'center', fontSize: '12px', labels: { colors: colorsForTheme.text }, markers: { size: 5, strokeWidth: 0, shape: 'circle' }, itemMargin: { horizontal: 8 } },
     tooltip: {
       theme: chartColors.value.isDark ? 'dark' : 'light', shared: true, intersect: false,
       x: { format: 'yyyy-MM-dd HH:mm' },
@@ -211,18 +211,19 @@ function handleMarkerSelect(_event: unknown, _context: unknown, config: PointSel
 @reference "@/styles/index.css";
 
 .trend-panel { @apply relative min-w-0 [padding:18px_20px_12px] [border:1px_solid_color-mix(in_srgb,_var(--outline)_18%,_transparent)] rounded-card bg-card; }
-.trend-panel__header { @apply flex items-start justify-between gap-4 mb-3; }
+.trend-panel__header { @apply flex flex-wrap items-start justify-between gap-x-4 gap-y-2 mb-3; }
 h3 { @apply m-0 [font-size:15px] [font-weight:650]; }
 p { @apply [margin:5px_0_0] text-muted-foreground [font-size:12px]; }
 .trend-empty { @apply min-h-65 grid [place-items:center]; }
 .trend-controls { @apply flex flex-wrap items-end gap-3 mb-3; }
 .trend-page-size { @apply w-24; }
+.trend-panel :deep(.apexcharts-toolbar > div[class$='-icon'] svg) { fill: var(--chart-text); }
+.trend-panel :deep(.apexcharts-toolbar > div:is(:hover, .apexcharts-selected) svg) { fill: var(--primary); }
 .trend-data { @apply mt-1 text-muted-foreground [font-size:12px]; }
 .trend-data__scroll { @apply min-w-0; }
 .trend-data :deep(.ui-table) { @apply max-h-100 overflow-auto; }
 .trend-data :deep(th) { @apply sticky top-0 z-10 bg-card whitespace-nowrap; }
 .trend-data :deep(td) { @apply whitespace-nowrap tabular-nums; }
 .trend-data :deep(th:nth-child(n+2)), .trend-data :deep(td:nth-child(n+2)) { @apply text-end; }
-@media (max-width: 900px) { .trend-panel__header { @apply flex-col; } .trend-panel__header .ui-toggle-group { @apply max-w-full overflow-x-auto; } }
 @media (max-width: 600px) { .trend-panel { @apply [padding:14px_10px_10px]; } }
 </style>

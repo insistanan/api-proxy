@@ -12,6 +12,73 @@ import (
 	"insistanan/api-proxy/internal/clients/filetxn"
 )
 
+type CollectionReport struct {
+	Imported   int      `json:"imported"`
+	Duplicates int      `json:"duplicates"`
+	Errors     []string `json:"errors,omitempty"`
+}
+
+// CollectMissing 只发现、归档库中没有的 Skill；发现来源不等同于用户授权启用。
+func CollectMissing(opts LocationOptions) (CollectionReport, error) {
+	locations, err := Locations(opts)
+	if err != nil {
+		return CollectionReport{}, fmt.Errorf("解析 Skills 目录失败: %w", err)
+	}
+	var report CollectionReport
+	seen := make(map[string]bool)
+	for _, location := range locations {
+		if location.Key == "project" {
+			continue
+		}
+		if location.Error != "" {
+			report.Errors = append(report.Errors, fmt.Sprintf("%s：%s", location.Agent, location.Error))
+			continue
+		}
+		entries, err := os.ReadDir(location.Path)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			report.Errors = append(report.Errors, fmt.Sprintf("扫描 %s 失败：%v", location.Path, err))
+			continue
+		}
+		for _, entry := range entries {
+			name := entry.Name()
+			if !entry.IsDir() || !ValidName(name) {
+				continue
+			}
+			ref := Item{Name: name, Path: filepath.Join(location.Path, name)}
+			content, err := ReadContent(ref)
+			if errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+			if err != nil {
+				report.Errors = append(report.Errors, fmt.Sprintf("读取 %s 的 %s 失败：%v", location.Agent, name, err))
+				continue
+			}
+			if parsedName, _, err := ParseFrontmatter(content); err != nil || parsedName != name {
+				report.Errors = append(report.Errors, fmt.Sprintf("%s 的 %s：SKILL.md 格式无效或 name 与目录名不一致", location.Agent, name))
+				continue
+			}
+			if seen[name] {
+				report.Duplicates++
+				continue
+			}
+			added, err := ArchiveIfMissing(opts.ProjectDir, ref)
+			if err != nil {
+				report.Errors = append(report.Errors, fmt.Sprintf("收集 %s 的 %s 失败：%v", location.Agent, name, err))
+			}
+			if err == nil || added {
+				seen[name] = true
+			}
+			if added {
+				report.Imported++
+			}
+		}
+	}
+	return report, nil
+}
+
 func Scan(location Location, projectDir string) ([]Item, error) {
 	if location.Error != "" {
 		return nil, errors.New(location.Error)

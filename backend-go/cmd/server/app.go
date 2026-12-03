@@ -369,6 +369,7 @@ func (a *app) initClients(gateCaller *llmgate.Caller) error {
 	} else if report.Synced > 0 || report.Removed > 0 || len(report.Errors) > 0 {
 		logInitf(a.envCfg, "[Skills-Sync] 启动同步完成: synced=%d removed=%d skipped=%d errors=%d", report.Synced, report.Removed, report.Skipped, len(report.Errors))
 	}
+	a.registerWorker("Skills 定期补齐与收集", a.skillsAPI.StartMaintenance())
 	a.extensionsGitAPI = adminextensions.NewExtensionsGitAPI(a.cfgManager, a.skillsAPI)
 	return nil
 }

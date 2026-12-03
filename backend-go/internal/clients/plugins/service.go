@@ -149,17 +149,8 @@ func (s *Service) Execute(ctx context.Context, action Action) (Outcome, error) {
 		if action.Agent == "codex" && action.Revision != listing.Revision {
 			return Outcome{}, filetxn.ErrConflict
 		}
-		found := false
-		for _, entry := range listing.Installed {
-			if entry.ID == action.ID && entry.Manageable {
-				found = true
-				if action.Operation == "remove" && !entry.Removable {
-					return Outcome{}, fmt.Errorf("此插件不能移除")
-				}
-			}
-		}
-		if !found {
-			return Outcome{}, fmt.Errorf("未找到可管理的用户级插件")
+		if err := checkNativeInstalledAction(listing.Installed, action.ID, action.Operation); err != nil {
+			return Outcome{}, err
 		}
 	}
 	if action.Agent == "codex" && action.Operation == "toggle" {
@@ -236,7 +227,67 @@ func (s *Service) Execute(ctx context.Context, action Action) (Outcome, error) {
 			return Outcome{Committed: true}, fmt.Errorf("插件已更新，但恢复停用状态失败: %w", err)
 		}
 	}
-	return Outcome{Message: "操作完成，新会话中生效。" + shortOutput(output), Committed: true}, nil
+	return Outcome{Message: nativeActionMessage(action.Operation, output), Committed: true}, nil
+}
+
+func nativeActionMessage(operation, output string) string {
+	if operation == "update" {
+		result := gjson.Parse(output)
+		version := result.Get("newVersion")
+		if version.Type != gjson.String {
+			version = result.Get("version")
+		}
+		versionText := ""
+		if version.Type == gjson.String {
+			versionText = strings.TrimSpace(version.String())
+		}
+		if result.Get("updateOutcome").String() == "up_to_date" {
+			if versionText == "" {
+				return "已是最新版本。"
+			}
+			return "已是最新版本（" + versionText + "）。"
+		}
+		if versionText != "" {
+			return "已更新至 " + versionText + "，在新会话中生效。"
+		}
+	}
+	return "操作完成，在新会话中生效。"
+}
+
+func checkNativeInstalledAction(entries []Entry, id, operation string) error {
+	for _, entry := range entries {
+		if entry.ID != id || !entry.Manageable {
+			continue
+		}
+		switch operation {
+		case "remove":
+			if !entry.Removable {
+				return fmt.Errorf("此插件不能移除：%s", entry.Reason)
+			}
+		case "update":
+			if !entry.Updateable {
+				return fmt.Errorf("此插件不能单独更新：%s", entry.Reason)
+			}
+		}
+		return nil
+	}
+	return fmt.Errorf("未找到可管理的用户级插件")
+}
+
+const codexBundledMarket = "openai-bundled"
+
+func applyNativeDistribution(agent string, entry *Entry) {
+	if agent != "codex" {
+		return
+	}
+	switch entry.Marketplace {
+	case codexBundledMarket:
+		entry.Distribution = "bundled"
+		entry.Removable, entry.Installable, entry.Updateable = false, false, false
+		entry.Reason = "随 Codex 客户端提供，可启用或停用；版本由客户端维护"
+	case "openai-primary-runtime":
+		entry.Distribution = "runtime"
+	}
 }
 
 var nativeID = regexp.MustCompile(`^[A-Za-z0-9_.@/\-]{1,240}$`)
@@ -325,8 +376,8 @@ func (s *Service) listNative(ctx context.Context, agent string, discover bool) (
 		if agent == "codex" {
 			scope = "user"
 		}
-		name, market, _ := strings.Cut(id, "@")
-		entry := Entry{ID: id, Name: name, Version: item.Get("version").String(), Marketplace: market, Scope: scope, Installed: true, Enabled: item.Get("enabled").Bool(), Manageable: scope == "user", Removable: scope == "user", Updateable: scope == "user"}
+		name, market := nativeEntryIdentity(item, id)
+		entry := Entry{ID: id, Name: name, Version: item.Get("version").String(), Description: item.Get("description").String(), Marketplace: market, Scope: scope, Installed: true, Enabled: item.Get("enabled").Bool(), Manageable: scope == "user", Removable: scope == "user", Updateable: scope == "user"}
 		if agent == "codex" {
 			entry.Revision = configRevision
 			if entries, ok := codexConfig["plugins"].(map[string]any); ok {
@@ -340,6 +391,7 @@ func (s *Service) listNative(ctx context.Context, agent string, discover bool) (
 		if !entry.Manageable {
 			entry.Reason = "仅管理用户级插件，其他范围只读"
 		}
+		applyNativeDistribution(agent, &entry)
 		listing.Installed = append(listing.Installed, entry)
 	}
 	for _, item := range value.Get("available").Array() {
@@ -347,7 +399,8 @@ func (s *Service) listNative(ctx context.Context, agent string, discover bool) (
 		if id == "" {
 			return listing, fmt.Errorf("市场条目缺少 ID")
 		}
-		entry := Entry{ID: id, Name: item.Get("name").String(), Description: item.Get("description").String(), Version: item.Get("version").String(), Marketplace: item.Get("marketplaceName").String(), Installable: true}
+		name, market := nativeEntryIdentity(item, id)
+		entry := Entry{ID: id, Name: name, Description: item.Get("description").String(), Version: item.Get("version").String(), Marketplace: market, Installable: true}
 		if item.Get("installPolicy").String() == "NOT_AVAILABLE" {
 			entry.Installable = false
 			entry.Reason = "客户端策略禁止安装"
@@ -356,6 +409,7 @@ func (s *Service) listNative(ctx context.Context, agent string, discover bool) (
 			entry.Installable = false
 			entry.Reason = "此来源需要在原生终端确认安装命令"
 		}
+		applyNativeDistribution(agent, &entry)
 		listing.Available = append(listing.Available, entry)
 	}
 	marketRaw, err := runJSON(ctx, agent, "plugin", "marketplace", "list", "--json")
@@ -378,11 +432,23 @@ func (s *Service) listNative(ctx context.Context, agent string, discover bool) (
 						_, removable = configured[name]
 					}
 				}
-				listing.Markets = append(listing.Markets, Market{Name: name, Source: firstValue(market, "source.repo", "source.url", "source", "root"), Removable: removable})
+				bundled := agent == "codex" && name == codexBundledMarket
+				listing.Markets = append(listing.Markets, Market{Name: name, Source: firstValue(market, "source.repo", "source.url", "source", "root"), Removable: removable && !bundled, Bundled: bundled})
 			}
 		}
 	}
 	return listing, nil
+}
+
+func nativeEntryIdentity(item gjson.Result, id string) (name, market string) {
+	name, market, _ = strings.Cut(id, "@")
+	if displayName := item.Get("name").String(); displayName != "" {
+		name = displayName
+	}
+	if market == "" {
+		market = item.Get("marketplaceName").String()
+	}
+	return name, market
 }
 
 func firstValue(value gjson.Result, paths ...string) string {
@@ -425,6 +491,9 @@ func (s *Service) Market(ctx context.Context, agent, profile, operation, source,
 	}
 	if agent == "codex" && verb == "update" {
 		verb = "upgrade"
+	}
+	if agent == "codex" && source == codexBundledMarket && operation != "add" {
+		return Outcome{}, fmt.Errorf("捆绑市场由 Codex 客户端维护")
 	}
 	if operation == "remove" {
 		listing, err := s.listNative(ctx, agent, false)

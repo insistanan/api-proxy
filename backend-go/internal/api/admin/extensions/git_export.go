@@ -16,10 +16,13 @@ import (
 	"insistanan/api-proxy/internal/clients/skills"
 )
 
+const repositoryMCPFile = "mcp.json"
+
 type exportPlan struct {
-	Files    []string
-	Revision string
-	Excluded []exportExclusion
+	Files      []string
+	Revision   string
+	Excluded   []exportExclusion
+	IgnoredMCP bool
 }
 
 type exportExclusion struct {
@@ -29,13 +32,13 @@ type exportExclusion struct {
 
 var legacyBackupDirectory = regexp.MustCompile(`^\d{8}-\d{6}\.\d+$`)
 
-// 仅导出 Skill 资源及启用清单。本机凭据、托管状态、元数据与翻译备份不属于导出格式。
+// 仓库可分享 Skill 资源、启用清单和根目录 mcp.json；网关运行配置、托管状态、元数据和翻译备份独立保留。
 func shareableExtensionPath(path string) bool {
 	return extensionExclusion(path) == ""
 }
 
 func extensionExclusion(path string) string {
-	if path == "skills-manifest.json" || path == ".gitignore" {
+	if path == "skills-manifest.json" || path == ".gitignore" || path == repositoryMCPFile {
 		return ""
 	}
 	parts := strings.Split(path, "/")
@@ -90,7 +93,13 @@ func prepareExport(ctx context.Context, directory string) (exportPlan, error) {
 		return exportPlan{}, err
 	}
 	for _, path := range strings.Split(ignored, "\x00") {
-		if path != "" {
+		switch path {
+		case repositoryMCPFile:
+			// 旧版本生成的 .gitignore 会忽略仓库根目录里的 mcp.json。
+			unique[path] = true
+			plan.IgnoredMCP = true
+		case "":
+		default:
 			plan.Excluded = append(plan.Excluded, exportExclusion{Path: path, Reason: "Git 忽略规则"})
 		}
 	}
@@ -165,7 +174,12 @@ func stageExport(ctx context.Context, directory string, plan exportPlan) error {
 	if len(plan.Files) == 0 {
 		return nil
 	}
-	command := exec.CommandContext(ctx, "git", "--literal-pathspecs", "add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul")
+	args := []string{"--literal-pathspecs", "add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul"}
+	if plan.IgnoredMCP {
+		// 路径已经过预览与白名单检查；兼容旧版对根目录 mcp.json 的忽略规则。
+		args = append(args, "-f")
+	}
+	command := exec.CommandContext(ctx, "git", args...)
 	command.Dir = directory
 	command.Stdin = strings.NewReader(strings.Join(plan.Files, "\x00") + "\x00")
 	output, err := command.CombinedOutput()

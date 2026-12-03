@@ -1,6 +1,6 @@
 <template>
-  <UiDialog :model-value="modelValue" :max-width="widths[size]" :title="title" :persistent="busy" @update:model-value="toggle">
-    <UiCard class="app-dialog">
+  <UiDialog :model-value="modelValue" :max-width="widths[size]" :title="title" :persistent="busy" :fullscreen="fullscreen" @update:model-value="toggle">
+    <UiCard class="app-dialog" :class="{ 'app-dialog--fullscreen': fullscreen }">
       <header class="app-dialog__head">
         <div class="app-dialog__heading">
           <h2>{{ title }}</h2>
@@ -9,12 +9,13 @@
         <div class="app-dialog__head-actions">
           <slot name="header-actions"></slot>
           <UiButton
+            v-if="!fullscreen"
             icon="mdi-close"
             variant="text"
             size="small"
             :aria-label="`关闭${title}`"
             :disabled="busy"
-            @click="close"
+            @click="toggle(false)"
           />
         </div>
       </header>
@@ -32,31 +33,37 @@
 import UiButton from '@/shared/ui/button/Button.vue'
 import UiCard from '@/shared/ui/card/Card.vue'
 import UiDialog from '@/shared/ui/overlay/Dialog.vue'
-// 全站统一弹窗外壳：右上角关闭按钮常驻，底部按钮区右对齐。
+// 普通弹窗提供关闭按钮；全屏时由调用方提供返回入口。
 // 未进行中的操作允许点击空白或按 Esc 关闭；busy 为真时锁定，避免中断保存。
-withDefaults(defineProps<{
+const props = withDefaults(defineProps<{
   modelValue: boolean
   title: string
   description?: string
   size?: 'sm' | 'md' | 'lg' | 'xl'
   busy?: boolean
+  fullscreen?: boolean
 }>(), {
   size: 'md',
   busy: false
 })
 
-const emit = defineEmits<{ 'update:modelValue': [value: boolean] }>()
+const emit = defineEmits<{ 'update:modelValue': [value: boolean]; 'update:fullscreen': [value: boolean] }>()
 
 const widths = { sm: 440, md: 640, lg: 900, xl: 1200 } as const
 
-const toggle = (value: boolean) => emit('update:modelValue', value)
-const close = () => emit('update:modelValue', false)
+function toggle(value: boolean) {
+  if (!value && props.fullscreen) emit('update:fullscreen', false)
+  else emit('update:modelValue', value)
+}
 </script>
 
 <style scoped>
 @reference "@/styles/index.css";
 
 .app-dialog { @apply flex min-h-0 flex-col overflow-hidden [max-height:var(--dialog-max-height)]; }
+.app-dialog--fullscreen { @apply h-full rounded-none; }
+.app-dialog--fullscreen .app-dialog__head { padding-top: max(16px, env(safe-area-inset-top)); }
+.app-dialog--fullscreen .app-dialog__body { padding-bottom: max(1rem, env(safe-area-inset-bottom)); }
 .app-dialog > hr { @apply shrink-0; }
 .app-dialog__head { @apply flex shrink-0 flex-wrap items-start justify-between gap-3 [padding:20px_16px_18px_24px]; }
 .app-dialog__heading { @apply min-w-0 [flex:1_1_180px]; }

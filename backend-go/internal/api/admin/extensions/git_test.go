@@ -27,7 +27,8 @@ func TestShareableExtensionPath(t *testing.T) {
 		"demo/assets/20261126-120000.png":          true,
 		"demo/.backups/20261126-120000.1/SKILL.md": false,
 		"demo/20261126-120000.1/metadata.json":     false,
-		"mcp.json":                                 false,
+		"mcp.json":                                 true,
+		".config/mcp.json":                         false,
 		"demo/auth.json":                           true,
 		"demo/examples/credentials.json":           true,
 		"demo/.templates/example.json":             true,
@@ -38,6 +39,14 @@ func TestShareableExtensionPath(t *testing.T) {
 			require.Equal(t, want, shareableExtensionPath(path))
 		})
 	}
+}
+
+func TestSameOriginRemote_GitHubHTTPSAndSSH(t *testing.T) {
+	const ssh = "git@github.com:owner/skills.git"
+	require.True(t, sameOriginRemote(ssh, "https://github.com/owner/skills.git"))
+	require.True(t, sameOriginRemote(ssh, "ssh://git@github.com/Owner/Skills"))
+	require.False(t, sameOriginRemote(ssh, "https://github.com/owner/another.git"))
+	require.False(t, sameOriginRemote(ssh, "https://github.com.example/owner/skills.git"))
 }
 
 func setupExtensionsAdminTest(t *testing.T) (
@@ -227,13 +236,17 @@ func TestExtensionsGitLifecycleInitPushClonePull(t *testing.T) {
 	require.True(t, status.DirExists)
 	require.False(t, status.IsGitRepo, "不得把宿主父仓库识别为 Skills 独立仓库")
 
-	// 2. Init + 写入 Skill/Manifest/MCP 后 Push
+	// 2. Init + 写入 Skill/Manifest/MCP；旧版忽略规则下仍能预览和推送根目录 MCP。
 	rec = doJSONRequest(t, router, http.MethodPost, "/extensions/git/init", map[string]string{"repoUrl": repoURL})
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 
 	require.NoError(t, os.MkdirAll(filepath.Join(childSkills, "demo-skill"), 0700))
 	require.NoError(t, os.WriteFile(filepath.Join(childSkills, "demo-skill", "SKILL.md"), []byte("---\nname: demo-skill\ndescription: v1\n---\n\nv1\n"), 0600))
 	require.NoError(t, os.WriteFile(filepath.Join(childSkills, "skills-manifest.json"), []byte("{\n  \"version\": 1,\n  \"skills\": {\n    \"demo-skill\": [\"claude-code\"]\n  }\n}\n"), 0600))
+	ignorePath := filepath.Join(childSkills, ".gitignore")
+	ignore, err := os.ReadFile(ignorePath)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(ignorePath, append(ignore, []byte("/mcp.json\n")...), 0600))
 	require.NoError(t, os.WriteFile(filepath.Join(childSkills, "mcp.json"), []byte(`{"version":1,"servers":[{"name":"demo-mcp","transport":"stdio","command":"npx","args":["-y","demo"],"agents":["claude-code"]}]}`), 0600))
 
 	rec = doJSONRequest(t, router, http.MethodGet, "/extensions/git/status", nil)
@@ -243,6 +256,8 @@ func TestExtensionsGitLifecycleInitPushClonePull(t *testing.T) {
 		Skill: "demo-skill",
 		Files: []gitFileChange{{Path: "demo-skill/SKILL.md", Kind: "added"}},
 	})
+	require.Contains(t, status.ExportFiles, "mcp.json")
+	require.Empty(t, status.ExportError)
 
 	rec = doJSONRequest(t, router, http.MethodPost, "/extensions/git/push", map[string]string{"message": "init skills"})
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
@@ -268,7 +283,7 @@ func TestExtensionsGitLifecycleInitPushClonePull(t *testing.T) {
 	claudeSkill, err := os.ReadFile(filepath.Join(homeDir, ".claude", "skills", "demo-skill", "SKILL.md"))
 	require.NoError(t, err)
 	require.Contains(t, string(claudeSkill), "v1")
-	require.NoFileExists(t, filepath.Join(cloneTarget, "mcp.json"), "MCP 凭据配置不得随 Skills 导出")
+	require.FileExists(t, filepath.Join(cloneTarget, "mcp.json"), "仓库根目录 MCP 应随 Skills 克隆")
 	require.NoFileExists(t, filepath.Join(homeDir, ".claude", ".claude.json"))
 
 	// 保存地址与实际 origin 不一致时，初始化、拉取和推送均应拒绝，保留仓库配置和文件。

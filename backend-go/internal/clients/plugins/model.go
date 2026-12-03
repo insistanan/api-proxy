@@ -7,6 +7,7 @@ type Entry struct {
 	Version       string `json:"version"`
 	Description   string `json:"description"`
 	Marketplace   string `json:"marketplace"`
+	Distribution  string `json:"distribution,omitempty"`
 	Scope         string `json:"scope"`
 	Installed     bool   `json:"installed"`
 	Enabled       bool   `json:"enabled"`
@@ -24,6 +25,7 @@ type Market struct {
 	Name      string `json:"name"`
 	Source    string `json:"source"`
 	Removable bool   `json:"removable"`
+	Bundled   bool   `json:"bundled,omitempty"`
 }
 
 type Listing struct {

@@ -1,8 +1,12 @@
 # api-proxy
 
-api-proxy (claude-proxy before v3.3.0) is a self-hosted LLM API gateway. The API and Vue admin UI share one Go binary and port, with no Node.js or separate database service required at runtime.
+<p align="center"><a href="README.md">简体中文</a> | English</p>
 
-[中文](README.md) · [Current version](VERSION) · The detailed docs under `docs/` are in Chinese.
+api-proxy (formerly claude-proxy) is a self-hosted LLM API gateway for connecting to models, managing upstream channels, and reviewing request logs in one place. The API and Vue admin UI share one Go binary and port. Neither Node.js nor a separate database service is required at runtime.
+
+[Quick Start](#quick-start) · [API Endpoints](#endpoints) · [Development Docs](#development-and-docs) · [Current Version](VERSION)
+
+## Features
 
 - **Connect to models**: convert chat and image requests where both sides support it. The gateway reports unsupported content and passes Embeddings and Decisions through unchanged.
 - **Manage channels**: route by group, with failover, circuit breakers, and session affinity.
@@ -76,15 +80,14 @@ Configuration and databases go in `.config/` under the working directory by defa
 
 ## Development and Docs
 
+The detailed docs under `docs/` are in Chinese.
+
 | Document | When to read it |
 |---|---|
-| [Project introduction](docs/项目介绍.md) | Explore current features and intended users, or share the project with the community |
 | [Development guide](docs/开发说明.md) | Local development, troubleshooting, building a container image, or releasing |
 | [Architecture](docs/架构说明.md) | How requests travel, how channels are picked, how failures are handled, and where data lives |
 | [Rules and invariants](docs/规范与不变量.md) | Rules to follow when changing code |
 | [Tech stack](docs/技术栈.md) | Tool and dependency versions |
-| [Forest and usage journal](docs/个人森林与用量手账方案.md) | How usage is counted, trees grow, and focus and rest are recorded |
-| [Frontend design and themes](docs/前端设计系统与主题.md) | Changing appearance, or maintaining components and themes |
 | [AGENTS.md](AGENTS.md) | Repository map and project rules |
 | [CHANGELOG.md](CHANGELOG.md) | Version history |
 

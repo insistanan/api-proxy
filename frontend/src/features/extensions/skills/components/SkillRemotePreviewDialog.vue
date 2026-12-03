@@ -30,10 +30,10 @@
     </div>
     <UiSelect
       v-model="remoteTargets"
-      :items="writableLocations"
+      :items="extraInstallLocations"
       item-title="agent"
       item-value="key"
-      label="安装目标"
+      label="同时安装到（可选）"
       variant="outlined"
       multiple
       chips
@@ -53,7 +53,7 @@
       :disabled="remoteInstalling"
     />
     <UiAlert type="warning" density="compact" variant="tonal" class="mb-4"
-      >安装当前预览的版本，并更新已启用的托管副本。同名 Skill 会整体替换现有目录（含未托管副本和本地修改）；预览过期后需重新预览。远程脚本仅保存为文件。</UiAlert
+      >安装到项目 Skills 目录，并更新已勾选的客户端副本。安装会整目录替换同名 Skill；预览过期后需重新预览。远程脚本仅保存为文件。</UiAlert
     >
     <div v-if="remotePreview" class="file-list">
       <div class="text-xs text-muted-foreground mb-2">将安装的文件</div>
@@ -66,7 +66,7 @@
       <UiButton variant="text" :disabled="remoteInstalling" @click="remotePreviewDialog = false">取消</UiButton>
       <UiButton
         color="primary"
-        :disabled="!remotePreview || remoteTargets.length === 0"
+        :disabled="!remotePreview"
         :loading="remoteInstalling"
         @click="installRemote"
         >安装</UiButton
@@ -88,7 +88,7 @@ import { useSkillsPage } from '@/features/extensions/skills/composables/skillsPa
 const { discovery, catalog } = useSkillsPage()
 const { remotePreviewDialog, remotePreview, remoteTargets, remoteGroup, remoteError, remoteInstalling, installRemote } =
   discovery
-const { writableLocations, groupOptions } = catalog
+const { extraInstallLocations, groupOptions } = catalog
 // 只列已有分组，「全部分组」是筛选专用项；新建组名通过 creatable 直接输入
 const existingGroupOptions = computed(() => groupOptions.value.filter(option => option.value !== ''))
 </script>

@@ -1,12 +1,15 @@
 <template>
-  <AppDialog v-model="visible" :title="`${conversation.name || conversation.firstPrompt || '未命名对话'} · 上下文与轨迹`" size="xl">
+  <AppDialog v-model="visible" v-model:fullscreen="fullscreen" :title="`${conversation.name || conversation.firstPrompt || '未命名对话'} · 上下文与轨迹`" size="xl">
+    <template #header-actions>
+      <UiButton size="small" variant="tonal" :prepend-icon="fullscreen ? 'mdi-arrow-left' : 'mdi-fullscreen'" @click="fullscreen = !fullscreen">{{ fullscreen ? '返回会话' : '全屏查看' }}</UiButton>
+    </template>
     <div class="flex items-center flex-wrap gap-2 mb-4">
       <code class="trace-key">{{ groupKey }}</code>
       <span class="flex-1" ></span>
       <UiButton variant="tonal" size="small" prepend-icon="mdi-refresh" :loading="logs.roundsLoading" @click="refresh">刷新</UiButton>
     </div>
     <UiAlert v-if="logs.roundsError" type="error" variant="tonal" class="mb-4">{{ logs.roundsError }}</UiAlert>
-    <ContextTrend :group-key="groupKey" :version="String(version)" @locate="locate" />
+    <ContextTrend :group-key="groupKey" :version="String(version)" :fullscreen="fullscreen" @locate="locate" />
     <EmptyState v-if="!logs.roundsLoading && !logs.roundsError && !logs.requests.length" variant="inline" icon="mdi-history" title="暂无会话日志" description="该对话尚未保存日志，或日志已按保留策略清理。对话信息仍可正常查看和命名。" />
     <ConversationLogTimeline v-else :group-key="groupKey" :requests="logs.requests" :highlight-request-id="highlightRequestId" @inspect="inspect" />
     <AppDialog v-model="detailOpen" title="请求流量详情" size="xl">
@@ -35,6 +38,7 @@ const logs = provideLogSession()
 const groupKey = computed(() => `${props.conversation.apiKind.toLowerCase()}:${props.conversation.id}`)
 const version = ref(0)
 const highlightRequestId = ref('')
+const fullscreen = ref(false)
 const detailOpen = ref(false)
 const inspectedRequestId = ref('')
 
@@ -68,6 +72,7 @@ watch(groupKey, () => {
   logs.reset()
   highlightRequestId.value = ''
   detailOpen.value = false
+  fullscreen.value = false
   void refresh()
 }, { immediate: true })
 onBeforeUnmount(() => logs.reset())

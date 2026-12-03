@@ -2,9 +2,10 @@ import type { LocalAgent } from '@/types/agent-history'
 export type PluginAgent = Exclude<LocalAgent, 'opencode'>
 export interface PluginEntry {
   id: string; name: string; version: string; description: string; marketplace: string; scope: string
+  distribution?: 'bundled' | 'runtime'
   installed: boolean; enabled: boolean; manageable: boolean; installable: boolean; removable: boolean; updateable: boolean; reason?: string; revision?: string
 }
-export interface PluginMarket { name: string; source: string; removable: boolean }
+export interface PluginMarket { name: string; source: string; removable: boolean; bundled?: boolean }
 export interface RuntimeEntry { entryId: string; moduleName: string; enabled: boolean; fiberPhase: 'pending' | 'loading' | 'active' | 'failed' | 'unloading' | null; diagnostic?: string }
 export interface RuntimeBundle { name: string; rows: Array<{ entryId?: string; moduleName: string }> }
 export interface PluginRuntime { id?: string; connected: boolean; address?: string; error?: string; unconfirmed?: string; entries: RuntimeEntry[]; bundles: RuntimeBundle[] }

@@ -38,6 +38,42 @@ func CopyDir(source, destination string, preserveBackups bool) error {
 	defer item.abort()
 	return commitInstalls([]*stagedInstall{item})
 }
+
+// ArchiveIfMissing 把外部 Skill 收进项目目录；同名目录存在时不改动任何文件。
+func ArchiveIfMissing(projectDir string, ref Item) (bool, error) {
+	if !ValidName(ref.Name) {
+		return false, errors.New("Skill 名称无效")
+	}
+	root, err := resolveProjectDir(projectDir)
+	if err != nil {
+		return false, err
+	}
+	destination := filepath.Join(root, ref.Name)
+	if info, err := os.Lstat(destination); err == nil {
+		if !info.IsDir() {
+			return false, fmt.Errorf("项目 Skill 路径不是目录: %s", destination)
+		}
+		return false, nil
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return false, err
+	}
+	if err := validateDestinations(ref.Path, []string{destination}); err != nil {
+		return false, err
+	}
+	item, err := stageCopy(ref.Path, destination, false)
+	if err != nil {
+		return false, err
+	}
+	defer item.abort()
+	if item.before != "" {
+		return false, fmt.Errorf("%w: 项目 Skill 在归档前已出现: %s", filetxn.ErrConflict, ref.Name)
+	}
+	if err := commitInstalls([]*stagedInstall{item}); err != nil {
+		return filetxn.Committed(err), err
+	}
+	return true, nil
+}
+
 func stageCopy(source, destination string, preserveBackups bool) (*stagedInstall, error) {
 	before, err := directoryFingerprint(destination)
 	if err != nil {
@@ -262,6 +298,9 @@ func (s *stagedInstall) commit() error {
 		return err
 	}
 	if _, err := os.Lstat(s.destination); err == nil {
+		if s.before == "" {
+			return fmt.Errorf("%w: %s", filetxn.ErrConflict, s.destination)
+		}
 		old, err := reserveSiblingPath(filepath.Dir(s.destination), ".skill-old-*")
 		if err != nil {
 			return fmt.Errorf("准备替换 %s 失败: %w", s.label(), err)

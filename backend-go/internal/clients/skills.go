@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"io/fs"
+	"log"
 	"os"
 	"path/filepath"
 	"sort"
@@ -13,7 +14,6 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"insistanan/api-proxy/internal/clients/filetxn"
 	"insistanan/api-proxy/internal/clients/piagent"
 	"insistanan/api-proxy/internal/clients/skills"
 	"insistanan/api-proxy/internal/infra/config"
@@ -313,91 +313,103 @@ func (s *SkillsAPI) SetGroup() gin.HandlerFunc {
 	}
 }
 
-// ConsolidateSkills 将已安装在各 Agent 目录中的有效 Skill 去重后归档到项目目录。
-// 已存在的项目副本优先保留，避免其他来源的同名版本覆盖项目中的统一版本。
 func (s *SkillsAPI) Consolidate() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-
 		opts, err := s.locationOptions()
 		if err != nil {
 			c.JSON(500, gin.H{"error": err.Error()})
 			return
 		}
-		locations, err := skills.Locations(opts)
+		report, err := skills.CollectMissing(opts)
 		if err != nil {
-			c.JSON(500, gin.H{"error": fmt.Sprintf("解析 Skills 目录失败: %v", err)})
+			respondClientFileError(c, err)
 			return
 		}
-		var projectLocation *skills.Location
-		for index := range locations {
-			if locations[index].Key == "project" {
-				projectLocation = &locations[index]
-				break
-			}
-		}
-		if projectLocation == nil {
-			c.JSON(500, gin.H{"error": "未找到项目 Skills 目录"})
-			return
-		}
-		if err := skills.RestoreProjectBackups(projectLocation.Path); err != nil {
-			respondClientFileError(c, fmt.Errorf("整理项目 Skills 备份失败: %w", err))
-			return
-		}
+		c.JSON(200, report)
+	}
+}
 
-		selected := make(map[string]skills.Item)
-		duplicates := make(map[string]struct{})
-		agentPresence := make(map[string][]string)
-		for _, location := range locations {
-			items, err := skills.Scan(location, opts.ProjectDir)
-			if err != nil {
-				c.JSON(500, gin.H{"error": fmt.Sprintf("扫描 %s 失败: %v", location.Path, err)})
+// Archive 在翻译外部 Skill 前归档原文及资源，不覆盖库内同名副本。
+func (s *SkillsAPI) Archive() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		opts, err := s.locationOptions()
+		if err != nil {
+			respondClientFileError(c, err)
+			return
+		}
+		ref, ok := bindSkillReference(c, opts)
+		if !ok {
+			return
+		}
+		added, err := skills.ArchiveIfMissing(opts.ProjectDir, ref)
+		if err != nil {
+			respondClientFileError(c, err)
+			return
+		}
+		c.JSON(200, gin.H{"archived": added})
+	}
+}
+
+// StartMaintenance 按独立频率补齐客户端目录、收集本机 Skill，退出时等待正在执行的文件操作。
+func (s *SkillsAPI) StartMaintenance() func() error {
+	stop, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		repair := time.NewTicker(5 * time.Minute)
+		collect := time.NewTicker(3 * time.Hour)
+		defer repair.Stop()
+		defer collect.Stop()
+		for {
+			var collectDue bool
+			select {
+			case <-stop:
 				return
+			case <-repair.C:
+			case <-collect.C:
+				collectDue = true
 			}
-			for _, item := range items {
-				if !item.Valid {
-					continue
+			err := s.WithLock(func() error {
+				select {
+				case <-stop:
+					return nil
+				default:
 				}
-				if skills.IsManagedAgentKey(location.Key) {
-					agentPresence[item.Name] = append(agentPresence[item.Name], location.Key)
+				opts, err := s.locationOptions()
+				if err != nil {
+					return err
 				}
-				if existing, found := selected[item.Name]; found {
-					if existing.LocationKey != item.LocationKey {
-						duplicates[item.Name] = struct{}{}
+				if collectDue {
+					report, err := skills.CollectMissing(opts)
+					if report.Imported > 0 {
+						log.Printf("[Skills-Collect] 已收集 %d 个新 Skill", report.Imported)
 					}
-					continue
+					for _, issue := range report.Errors {
+						log.Printf("[Skills-Collect] %s", issue)
+					}
+					return err
 				}
-				selected[item.Name] = item
+				report, err := skills.RepairMissingTargets(opts)
+				if report.Synced > 0 {
+					log.Printf("[Skills-Sync] 已补齐 %d 个客户端副本", report.Synced)
+				}
+				for _, issue := range report.Errors {
+					log.Printf("[Skills-Sync] 补齐失败：%s", issue)
+				}
+				return err
+			})
+			if err != nil {
+				log.Printf("[Skills-Maintenance] 定期维护失败：%v", err)
 			}
 		}
-
-		names := make([]string, 0, len(selected))
-		for name := range selected {
-			names = append(names, name)
-		}
-		sort.Strings(names)
-		imported := 0
-		var completed []string
-		for _, name := range names {
-			item := selected[name]
-			if err := skills.RecordSkillTargets(opts.ProjectDir, name, agentPresence[name], true); err != nil {
-				if len(completed) > 0 {
-					err = &filetxn.CommitError{Files: completed, Err: err}
-				}
-				respondClientFileError(c, err)
-				return
-			}
-			if item.LocationKey != "project" {
-				if err := skills.CopyManaged(opts, []skills.Location{*projectLocation}, name, item.Path); err != nil {
-					respondClientFileError(c, &filetxn.CommitError{Files: []string{"Skill 启用清单"}, Err: err})
-					return
-				}
-				imported++
-			}
-			completed = append(completed, name)
-		}
-		c.JSON(200, gin.H{"success": true, "total": len(selected), "imported": imported, "duplicates": len(duplicates)})
+	}()
+	return func() error {
+		close(stop)
+		<-done
+		return nil
 	}
 }
 
@@ -406,10 +418,6 @@ func (s *SkillsAPI) Import() gin.HandlerFunc {
 		var req skillImportRequest
 		if err := c.ShouldBindJSON(&req); err != nil {
 			c.JSON(400, gin.H{"error": "Skill 导入请求无效"})
-			return
-		}
-		if len(req.Targets) == 0 {
-			c.JSON(400, gin.H{"error": "至少选择一个安装目标"})
 			return
 		}
 		content, err := base64.StdEncoding.DecodeString(req.ContentBase64)

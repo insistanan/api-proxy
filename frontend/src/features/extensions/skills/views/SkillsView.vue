@@ -14,18 +14,12 @@
         >
         <UiButton
           variant="text"
-          prepend-icon="mdi-source-branch"
-          :disabled="batchRunning || translationInProgress"
-          @click="gitDialog = true"
-          >仓库同步</UiButton
-        >
-        <UiButton
-          variant="text"
           prepend-icon="mdi-archive-outline"
           :loading="consolidating"
           :disabled="batchRunning || translationInProgress"
+          title="每 3 小时自动收集，只复制项目目录里没有的 Skill"
           @click="consolidateInstalledSkills"
-          >导入现有</UiButton
+          >立即收集本机 Skills</UiButton
         >
         <UiButton
           variant="text"
@@ -70,7 +64,6 @@
       error
     }}</UiAlert>
 
-    <ExtensionsGitDialog v-model="gitDialog" @updated="loadSkills" />
     <SkillUpdatesDialog v-model="updatesDialog" @updated="loadSkills" />
     <SkillsLocationsPanel />
     <SkillsFilterBar />
@@ -115,7 +108,6 @@ import UiAlert from '@/shared/ui/feedback/Alert.vue'
 import UiProgress from '@/shared/ui/feedback/Progress.vue'
 import PageHeader from '@/shared/components/layout/PageHeader.vue'
 import ConfirmDialog from '@/shared/components/overlay/ConfirmDialog.vue'
-import ExtensionsGitDialog from '@/features/extensions/components/ExtensionsGitDialog.vue'
 import SkillUpdatesDialog from '@/features/extensions/skills/components/SkillUpdatesDialog.vue'
 import SkillsLocationsPanel from '@/features/extensions/skills/components/SkillsLocationsPanel.vue'
 import SkillsFilterBar from '@/features/extensions/skills/components/SkillsFilterBar.vue'
@@ -163,7 +155,6 @@ const {
 } = catalog
 const { openDiscover } = discovery
 const { openBatchTranslation, batchTargets, batchResultDialog } = batch
-const gitDialog = ref(false)
 const updatesDialog = ref(false)
 </script>
 

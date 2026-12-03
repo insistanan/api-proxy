@@ -104,6 +104,7 @@ type SystemLogSummary struct {
 	CompactionKind     string           `json:"compactionKind,omitempty"`
 	CompactionEvidence string           `json:"compactionEvidence,omitempty"`
 	RequestID          string           `json:"requestId"`
+	ConversationRound  int64            `json:"conversationRound,omitempty"`
 	Timestamp          string           `json:"timestamp"`
 	UnixMilli          int64            `json:"unixMilli"`
 	APIType            string           `json:"apiType,omitempty"`

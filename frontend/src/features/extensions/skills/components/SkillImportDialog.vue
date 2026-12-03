@@ -2,7 +2,7 @@
   <AppDialog
     v-model="importDialog"
     title="安装 Skill"
-    description="上传 ZIP 压缩包或 SKILL.md，选择要写入的 Agent 目录。"
+    description="上传 ZIP 压缩包或 SKILL.md，安装到项目 Skills 目录。"
     size="md"
     :busy="importing"
   >
@@ -16,23 +16,22 @@
     />
     <UiSelect
       v-model="importTargets"
-      :items="writableLocations"
+      :items="extraInstallLocations"
       item-title="agent"
       item-value="key"
-      label="安装目标"
+      label="同时安装到（可选）"
       variant="outlined"
       multiple
       chips
     />
     <UiAlert type="warning" density="compact" variant="tonal"
-      >项目目录会保留一份来源，并更新已启用的托管副本。同名目录未托管或已在本地修改时会报告冲突；ZIP
-      必须包含单一、有效的 <code>SKILL.md</code>。</UiAlert
+      >安装会整目录替换同名 Skill，并更新已勾选的客户端副本。ZIP 必须包含单一、有效的 <code>SKILL.md</code>。</UiAlert
     >
     <template #actions>
       <UiButton variant="text" :disabled="importing" @click="importDialog = false">取消</UiButton>
       <UiButton
         color="primary"
-        :disabled="!importFile || importTargets.length === 0"
+        :disabled="!importFile"
         :loading="importing"
         @click="importSelected"
         >安装</UiButton
@@ -50,5 +49,5 @@ import AppDialog from '@/shared/components/overlay/AppDialog.vue'
 import { useSkillsPage } from '@/features/extensions/skills/composables/skillsPage'
 
 const { catalog } = useSkillsPage()
-const { importDialog, importFile, importTargets, importing, importSelected, writableLocations } = catalog
+const { importDialog, importFile, importTargets, importing, importSelected, extraInstallLocations } = catalog
 </script>

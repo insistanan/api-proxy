@@ -9,19 +9,20 @@
   >
     <DialogTrigger v-if="$slots.activator" as-child><slot name="activator" :props="{}"></slot></DialogTrigger>
     <DialogPortal>
-      <DialogOverlay class="fixed inset-0 z-[200000] bg-black/28" />
+      <DialogOverlay class="fixed inset-0 bg-black/28" :class="fullscreen ? 'z-[199990]' : 'z-[200000]'" />
       <DialogContent
         :aria-describedby="undefined"
         :class="
           cn(
-            'ui-dialog dialog-surface fixed z-[200001] overflow-auto border border-border text-popover-foreground shadow-dialog outline-none [&>.ui-card]:border-0 [&>.ui-card]:bg-transparent [&>.ui-card]:shadow-none',
-            drawer
+            'ui-dialog dialog-surface fixed text-popover-foreground outline-none [&>.ui-card]:border-0 [&>.ui-card]:bg-transparent [&>.ui-card]:shadow-none',
+            fullscreen ? 'ui-dialog--fullscreen inset-0 z-[199991] h-dvh overflow-hidden' : 'z-[200001] overflow-auto border border-border shadow-dialog',
+            !fullscreen && (drawer
               ? 'ui-dialog--drawer inset-y-0 right-0 h-dvh w-[min(1360px,100vw)]'
-              : 'top-1/2 left-1/2 max-h-(--dialog-max-height) w-[calc(100%_-_2rem)] -translate-x-1/2 -translate-y-1/2 rounded-dialog',
+              : 'top-1/2 left-1/2 max-h-(--dialog-max-height) w-[calc(100%_-_2rem)] -translate-x-1/2 -translate-y-1/2 rounded-dialog'),
             $attrs.class as string
           )
         "
-        :style="drawer ? undefined : { maxWidth: width }"
+        :style="drawer || fullscreen ? undefined : { maxWidth: width }"
         @escape-key-down="guard"
         @interact-outside="guard"
         @close-auto-focus="restoreFocus"
@@ -42,6 +43,7 @@ const props = defineProps<{
   persistent?: boolean
   maxWidth?: string | number
   drawer?: boolean
+  fullscreen?: boolean
   title?: string
 }>()
 const emit = defineEmits<{ 'update:modelValue': [value: boolean] }>()
@@ -74,5 +76,7 @@ function restoreFocus(event: Event) {
 }
 .ui-dialog:has(> .app-dialog, > .dialog-card-shell) { overflow: hidden; }
 .ui-dialog--drawer { --dialog-max-height: 100dvh; }
+/* 全屏阅读层低于普通详情弹窗、下拉菜单和 JSON 抽屉。 */
+.ui-dialog--fullscreen { --dialog-max-height: 100dvh; background-color: var(--background); }
 .ui-dialog > .ui-card { max-height: var(--dialog-max-height); background-color: transparent; background-image: none; backdrop-filter: none; box-shadow: none; border: 0; }
 </style>

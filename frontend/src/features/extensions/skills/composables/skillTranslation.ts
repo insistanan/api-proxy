@@ -179,6 +179,12 @@ export function createSkillTranslation(channels: TranslationCatalog, catalog: Sk
       translationController = controller
       const auth = useAuthStore()
       const generation = auth.generation
+      if (skill.locationKey !== 'project') {
+        await api.archiveSkill(skill.locationKey, skill.name, controller.signal)
+        controller.signal.throwIfAborted()
+        if (disposed || generation !== auth.generation || state.translationRequestId !== requestId)
+          throw new Error('页面、会话或原文已变更，本次翻译未开始')
+      }
       const translated = await translateSkillDocument({
         protocol,
         channelIndex: selectedChannel.channel.index,
@@ -269,6 +275,7 @@ export function createSkillTranslation(channels: TranslationCatalog, catalog: Sk
       }
       Object.assign(skill, presentation)
       if (current && current !== skill) Object.assign(current, presentation)
+      if (skill.locationKey !== 'project') void catalog.loadSkills()
       showToast(automatic ? '翻译完成，已自动保存' : `翻译备份已保存到 ${result.path}`, 'success')
     } catch (saveError) {
       const message =

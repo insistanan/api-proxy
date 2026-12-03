@@ -130,6 +130,7 @@ export interface TrafficLog {
 
 export interface SystemLogSummary {
   requestId: string
+  conversationRound?: number
   timestamp: string
   unixMilli: number
   apiType?: string
@@ -202,6 +203,7 @@ export interface ContextTrendPoint {
   firstAt: number
   lastAt: number
   requestId?: string
+  peakRound?: number
   calls: number
   knownCalls: number
   peak?: ContextSnapshot

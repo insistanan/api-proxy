@@ -24,6 +24,42 @@ func TestActionJSON_FailedOutcomeIsNotSuccess(t *testing.T) {
 	}
 }
 
+func TestCodexDistribution_ProtectsOnlyBundledPlugins(t *testing.T) {
+	for _, tc := range []struct {
+		id, distribution string
+		bundled          bool
+	}{
+		{"computer-use@openai-bundled", "bundled", true},
+		{"documents@openai-primary-runtime", "runtime", false},
+		{"computer-use@community", "", false},
+	} {
+		t.Run(tc.id, func(t *testing.T) {
+			_, market := nativeEntryIdentity(gjson.Result{}, tc.id)
+			entry := Entry{ID: tc.id, Marketplace: market, Manageable: true, Installable: true, Removable: true, Updateable: true}
+			applyNativeDistribution("codex", &entry)
+			if entry.Distribution != tc.distribution || entry.Installable == tc.bundled {
+				t.Fatalf("插件来源或安装策略有误: %+v", entry)
+			}
+			for _, operation := range []string{"toggle", "remove", "update"} {
+				err := checkNativeInstalledAction([]Entry{entry}, tc.id, operation)
+				wantBlocked := tc.bundled && operation != "toggle"
+				if (err != nil) != wantBlocked {
+					t.Fatalf("%s 的操作权限有误: %v", operation, err)
+				}
+			}
+		})
+	}
+}
+
+func TestNativeActionMessage_ReportsUpdateWithoutRawJSON(t *testing.T) {
+	if got := nativeActionMessage("update", `{"updateOutcome":"up_to_date","newVersion":"1.2.3","debug":"native log"}`); got != "已是最新版本（1.2.3）。" {
+		t.Fatalf("更新结果有误: %s", got)
+	}
+	if got := nativeActionMessage("remove", `{"success":true,"pluginPath":"local/detail"}`); got != "操作完成，在新会话中生效。" {
+		t.Fatalf("移除结果有误: %s", got)
+	}
+}
+
 func TestToggleCodex_PreservesProviderAndRejectsStaleRevision(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("CODEX_HOME", root)

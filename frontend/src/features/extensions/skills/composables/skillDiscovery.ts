@@ -77,7 +77,7 @@ export function createSkillDiscovery(catalog: SkillsCatalog) {
       const preview = await api.inspectRemoteSkill(id)
       if (disposed || revision !== inspectRevision) return
       remotePreview.value = preview
-      remoteTargets.value = catalog.defaultInstallTargets()
+      remoteTargets.value = []
       remotePreviewDialog.value = true
     } catch (inspectError) {
       if (disposed || revision !== inspectRevision) return
@@ -88,7 +88,7 @@ export function createSkillDiscovery(catalog: SkillsCatalog) {
   }
 
   const installRemote = async () => {
-    if (remoteInstalling.value || !remotePreview.value || remoteTargets.value.length === 0) return
+    if (remoteInstalling.value || !remotePreview.value) return
     const preview = remotePreview.value
     const targets = [...remoteTargets.value]
     remoteInstalling.value = true

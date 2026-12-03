@@ -1,8 +1,12 @@
 # api-proxy
 
-api-proxy（v3.3.0 前叫 claude-proxy）是自托管 LLM API 网关。API 和 Vue 管理台共用一个 Go 二进制和端口，无需 Node.js 或独立数据库服务。
+<p align="center">简体中文 | <a href="README-en.md">English</a></p>
 
-[English](README-en.md) · [当前版本](VERSION) · `docs/` 下的详细文档使用中文
+api-proxy（原名 claude-proxy）是一个自托管 LLM API 网关，用于统一接入模型、管理上游渠道和查看调用记录。API 和 Vue 管理台共用一个 Go 二进制文件和端口，运行时无需 Node.js 或独立数据库服务。
+
+[快速开始](#快速开始) · [API 端点](#核心端点一览) · [开发文档](#开发与文档导航) · [当前版本](VERSION)
+
+## 主要功能
 
 - **接入模型**：对话和图片请求可按上下游能力转换协议，无法表达的内容会报错；Embeddings 和 Decisions 原样透传。
 - **管理渠道**：按组调度，支持故障转移、熔断和会话绑定。
@@ -14,7 +18,7 @@ api-proxy（v3.3.0 前叫 claude-proxy）是自托管 LLM API 网关。API 和 V
 
 选一种方式启动，然后打开 `http://localhost:3000`，用访问密钥登录。
 
-### 方式一：Docker 部署（推荐）
+### Docker 部署（推荐）
 
 先把 [docker-compose.yml](docker-compose.yml) 里的 `PROXY_ACCESS_KEY` 换成自己的密钥，再在同目录执行：
 
@@ -22,7 +26,7 @@ api-proxy（v3.3.0 前叫 claude-proxy）是自托管 LLM API 网关。API 和 V
 docker compose up -d
 ```
 
-### 方式二：从 GitHub Releases 下载预编译文件
+### 下载预编译文件
 
 到 [Releases](https://github.com/insistanan/api-proxy/releases) 下载与你的系统和架构匹配的文件（Linux、macOS、Windows 均有 amd64 和 arm64）。例如：
 
@@ -36,7 +40,7 @@ $env:PROXY_ACCESS_KEY = 'your-secure-key'
 .\api-proxy-windows-amd64.exe
 ```
 
-### 方式三：从源码编译构建
+### 从源码构建
 
 准备 Go、Node.js、npm 和 make（[版本来源](docs/技术栈.md)；[Windows PowerShell 构建](docs/开发说明.md#常用命令)），在仓库根目录执行：
 
@@ -76,15 +80,14 @@ make build
 
 ## 开发与文档导航
 
+`docs/` 下的详细文档使用中文。
+
 | 文档 | 什么时候看 |
 |---|---|
-| [项目介绍](docs/项目介绍.md) | 了解现有功能、适用人群，或向社区分享项目 |
 | [开发说明](docs/开发说明.md) | 本地开发、排查、从源码构建镜像、发布 |
 | [架构说明](docs/架构说明.md) | 请求怎么走、渠道怎么选、失败怎么处理、数据存在哪 |
 | [规范与不变量](docs/规范与不变量.md) | 改代码时要遵守的规则 |
 | [技术栈](docs/技术栈.md) | 工具和依赖版本 |
-| [个人森林与用量手账](docs/个人森林与用量手账方案.md) | 用量怎么算，树怎么长，专注和休息怎么记 |
-| [前端设计系统与主题](docs/前端设计系统与主题.md) | 切换外观、维护组件和主题 |
 | [AGENTS.md](AGENTS.md) | 仓库导航和项目规则 |
 | [CHANGELOG.md](CHANGELOG.md) | 版本变更 |
 

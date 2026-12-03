@@ -7,7 +7,7 @@ import { useClipboard } from '@/shared/composables/useClipboard'
 import type { TranslationCatalog } from '@/features/extensions/skills/composables/translationCatalog'
 
 const AGENT_SHORT_LABELS: Record<string, string> = {
-  agents: 'Agents',
+  agents: '通用',
   'claude-code': 'Claude',
   codex: 'Codex',
   opencode: 'OpenCode',
@@ -79,19 +79,25 @@ export function createSkillsCatalog(channels: TranslationCatalog) {
       .filter(location => !location.readOnly)
       .map(location => ({ ...location, agent: sourceName(location.agent) }))
   )
+  const extraInstallLocations = computed(() => writableLocations.value.filter(location => location.key !== 'project'))
   const copyTargetLocations = computed(() =>
     writableLocations.value.filter(location => location.key !== selectedSkill.value?.locationKey)
   )
+  const normalizeSearch = (value: string) => value.normalize('NFKC').toLowerCase().trim()
+  const searchText = computed(() => new Map(skills.value.map(skill => [
+    skill,
+    normalizeSearch([
+      skill.name, skill.displayName, skill.description, skill.translatedName, skill.translatedDescription,
+      skill.agent, skill.path, skill.group
+    ].join(' '))
+  ])))
   const filteredSkills = computed(() => {
-    const keyword = query.value.toLowerCase()
+    const keyword = normalizeSearch(query.value)
     return skills.value.filter(
       skill =>
         (!agentFilter.value || skill.locationKey === agentFilter.value) &&
         (!groupFilter.value || skill.group === groupFilter.value) &&
-        (!keyword ||
-          `${skill.name} ${skill.displayName ?? ''} ${skill.description} ${skill.translatedName ?? ''} ${skill.translatedDescription ?? ''} ${skill.agent} ${skill.path} ${skill.group ?? ''}`
-            .toLowerCase()
-            .includes(keyword))
+        (!keyword || searchText.value.get(skill)?.includes(keyword))
     )
   })
   // 搜索覆盖全部技能，表格只挂载当前页，避免为每条记录同时创建多个浮层和按钮。
@@ -118,6 +124,11 @@ export function createSkillsCatalog(channels: TranslationCatalog) {
     }))
   })
   const isAgentEnabled = (skillName: string, agentKey: string) => (manifest.value[skillName] ?? []).includes(agentKey)
+  const listedCopies = computed(() => new Set(skills.value.map(skill => `${skill.locationKey}:${skill.name}`)))
+  const isAgentCopyMissing = (skillName: string, agentKey: string) =>
+    isAgentEnabled(skillName, agentKey) &&
+    !locations.value.find(location => location.key === agentKey)?.error &&
+    !listedCopies.value.has(`${agentKey}:${skillName}`)
   const displaySkillName = (skill: ManagedSkill) => skillNameInLanguage(skill, displayLanguage.value)
   const displaySkillDescription = (skill: ManagedSkill) => skillDescriptionInLanguage(skill, displayLanguage.value)
 
@@ -160,6 +171,7 @@ export function createSkillsCatalog(channels: TranslationCatalog) {
       await loadSkills()
     } catch (toggleError) {
       showToast(toggleError instanceof Error ? toggleError.message : '切换 Skill Agent 状态失败', 'error')
+      await loadSkills()
     } finally {
       togglingKey.value = ''
     }
@@ -172,7 +184,7 @@ export function createSkillsCatalog(channels: TranslationCatalog) {
       const res = await api.syncSkills()
       const { synced, removed, skipped, errors } = res.report
       const summary = `同步 ${synced}，清理 ${removed}，跳过 ${skipped}${errors?.length ? `，失败 ${errors.length}` : ''}`
-      showToast(summary, errors?.length ? 'error' : 'success')
+      showToast([summary, ...(errors ?? [])].join('\n'), errors?.length ? 'warning' : 'success')
       await loadSkills()
     } catch (syncError) {
       showToast(syncError instanceof Error ? syncError.message : '同步 Skills 失败', 'error')
@@ -181,23 +193,23 @@ export function createSkillsCatalog(channels: TranslationCatalog) {
     }
   }
 
-  const defaultInstallTargets = () =>
-    writableLocations.value.filter(location => location.key === 'project').map(location => location.key)
   const openImport = () => {
     importFile.value = null
-    importTargets.value = defaultInstallTargets()
+    importTargets.value = []
     importDialog.value = true
   }
 
   const consolidateInstalledSkills = async () => {
+    if (consolidating.value) return
     consolidating.value = true
     try {
-      const result = await api.consolidateSkills()
-      const conflictText = result.duplicates > 0 ? `，${result.duplicates} 个重复名称保留项目副本` : ''
-      showToast(`已统一归档 ${result.total} 个 Skill，新导入 ${result.imported} 个${conflictText}`, 'success')
+      const { imported, duplicates, errors } = await api.consolidateSkills()
+      const summary = imported ? `已收集 ${imported} 个新 Skill` : '没有需要收集的新 Skill'
+      const skipped = duplicates ? `，跳过 ${duplicates} 个同名来源` : ''
+      showToast([`${summary}${skipped}`, ...(errors ?? [])].join('\n'), errors?.length ? 'warning' : 'success')
       await loadSkills()
     } catch (consolidateError) {
-      showToast(consolidateError instanceof Error ? consolidateError.message : '导入现有 Skill 失败', 'error')
+      showToast(consolidateError instanceof Error ? consolidateError.message : '收集本机 Skill 失败', 'error')
     } finally {
       consolidating.value = false
     }
@@ -455,12 +467,13 @@ export function createSkillsCatalog(channels: TranslationCatalog) {
     visibleSkills,
     managedAgentItems,
     isAgentEnabled,
+    isAgentCopyMissing,
     displaySkillName,
     displaySkillDescription,
     loadSkills,
     toggleSkillAgent,
     syncManifest,
-    defaultInstallTargets,
+    extraInstallLocations,
     openImport,
     consolidateInstalledSkills,
     filterByAgent,

@@ -107,6 +107,10 @@ func TestContextOverviewIncludesFullSessionWithBoundedBuckets(t *testing.T) {
 	require.LessOrEqual(t, len(overview.Points), 200)
 	require.Equal(t, "request-002", overview.Points[0].RequestID)
 	require.Equal(t, 3, overview.Points[0].Peak.EstimatedTokens)
+	// 最后一组的最后一轮没有快照；峰值轮次指向实际快照而非组尾。
+	last := overview.Points[len(overview.Points)-1]
+	require.Equal(t, "request-403", last.RequestID)
+	require.Equal(t, int64(404), last.PeakRound)
 }
 
 func TestToolLinksJoinCallsAndResultsAcrossRequestsAndCleanWithTraffic(t *testing.T) {

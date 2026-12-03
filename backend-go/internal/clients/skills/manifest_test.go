@@ -159,6 +159,62 @@ func TestToggleAgentAndSyncManifest(t *testing.T) {
 	require.True(t, os.IsNotExist(err))
 }
 
+func TestRepairMissingTargets_RecreatesDeletedCopyAndPreservesExistingCopy(t *testing.T) {
+	project, home, opts := setupSkillsTestEnv(t)
+	writeTestSkill(t, project, "demo-skill", "项目版本")
+	claude := filepath.Join(home, ".claude", "skills")
+	codex := filepath.Join(home, ".codex", "skills")
+	existing := writeTestSkill(t, claude, "demo-skill", "未托管的同名版本")
+	require.NoError(t, os.WriteFile(filepath.Join(existing, "old.txt"), []byte("旧资源"), 0600))
+
+	_, err := ToggleAgent(opts, "demo-skill", "claude-code", true)
+	require.NoError(t, err)
+	require.NoFileExists(t, filepath.Join(existing, "old.txt"), "显式勾选应整目录覆盖")
+	_, err = ToggleAgent(opts, "demo-skill", "codex", true)
+	require.NoError(t, err)
+	require.NoError(t, os.RemoveAll(filepath.Join(codex, "demo-skill")))
+	writeTestSkill(t, claude, "demo-skill", "本机手改")
+
+	report, err := RepairMissingTargets(opts)
+	require.NoError(t, err)
+	require.Empty(t, report.Errors)
+	require.Equal(t, 1, report.Synced)
+	codexContent, err := os.ReadFile(filepath.Join(codex, "demo-skill", "SKILL.md"))
+	require.NoError(t, err)
+	require.Contains(t, string(codexContent), "项目版本")
+	claudeContent, err := os.ReadFile(filepath.Join(claude, "demo-skill", "SKILL.md"))
+	require.NoError(t, err)
+	require.Contains(t, string(claudeContent), "本机手改")
+}
+
+func TestCollectMissing_ArchivesNewSkillWithoutEnablingOrOverwriting(t *testing.T) {
+	project, home, opts := setupSkillsTestEnv(t)
+	existing := writeTestSkill(t, project, "existing", "库中的版本")
+	claude := filepath.Join(home, ".claude", "skills")
+	writeTestSkill(t, claude, "existing", "另一份版本")
+	source := writeTestSkill(t, claude, "new-skill", "新资源")
+	require.NoError(t, os.WriteFile(filepath.Join(source, "reference.txt"), []byte("完整资料"), 0600))
+	manifest := Manifest{Version: 1, Skills: map[string][]string{"existing": {"codex"}}}
+	require.NoError(t, WriteManifest(project, manifest))
+
+	report, err := CollectMissing(opts)
+	require.NoError(t, err)
+	require.Empty(t, report.Errors)
+	require.Equal(t, 1, report.Imported)
+	require.FileExists(t, filepath.Join(project, "new-skill", "reference.txt"))
+	actual, err := ReadManifest(project)
+	require.NoError(t, err)
+	require.Equal(t, manifest.Skills, actual.Skills)
+	content, err := os.ReadFile(filepath.Join(existing, "SKILL.md"))
+	require.NoError(t, err)
+	require.Contains(t, string(content), "库中的版本")
+
+	report, err = CollectMissing(opts)
+	require.NoError(t, err)
+	require.Empty(t, report.Errors)
+	require.Zero(t, report.Imported)
+}
+
 func TestSyncManifestSkipsMissingProjectSkillWithoutDeletingAgentCopies(t *testing.T) {
 	projectDir, homeDir, opts := setupSkillsTestEnv(t)
 

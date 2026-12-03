@@ -8,6 +8,7 @@ import (
 	"io"
 	"io/fs"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -254,6 +255,14 @@ func (api *ExtensionsGitAPI) Pull() gin.HandlerFunc {
 			if strings.TrimSpace(porcelain) != "" {
 				httpCode = http.StatusConflict
 				return errors.New("Skills 目录存在未提交的本地变更，请先在本地提交；若远程也有更新，合并历史后再推送")
+			}
+			ignoredMCP, err := runGit(ctx, skillsDir, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--", repositoryMCPFile)
+			if err != nil {
+				return fmt.Errorf("检查本地 MCP 文件状态失败: %w", err)
+			}
+			if strings.Contains("\x00"+ignoredMCP, "\x00"+repositoryMCPFile+"\x00") {
+				httpCode = http.StatusConflict
+				return errors.New("本地有被旧 Git 忽略规则排除的 mcp.json，请先纳入版本记录，避免拉取覆盖")
 			}
 			if _, err := runGit(ctx, skillsDir, "pull", "--ff-only"); err != nil {
 				return fmt.Errorf("Git 快进拉取失败，请检查上游分支；若历史已分叉，在仓库目录手动合并并解决冲突后再推送: %w", err)
@@ -512,11 +521,13 @@ func (api *ExtensionsGitAPI) inspectStatusFor(ctx context.Context, settings conf
 		return status, nil
 	}
 	status.IsGitRepo = true
+	var ignoredMCP bool
 	if plan, err := prepareExport(ctx, skillsDir); err != nil {
 		status.ExportError = err.Error()
 	} else {
 		status.ExportFiles, status.ExportRevision = plan.Files, plan.Revision
 		status.ExportExcluded = plan.Excluded
+		ignoredMCP = plan.IgnoredMCP
 	}
 
 	remotes, err := runGit(ctx, skillsDir, "remote")
@@ -544,6 +555,9 @@ func (api *ExtensionsGitAPI) inspectStatusFor(ctx context.Context, settings conf
 	porcelain, err := runGit(ctx, skillsDir, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames")
 	if err != nil {
 		return status, err
+	}
+	if ignoredMCP {
+		porcelain += "?? " + repositoryMCPFile + "\x00"
 	}
 	status.ChangeGroups, status.ChangedFiles, err = groupGitChanges(porcelain, status.ExportFiles)
 	if err != nil {
@@ -624,7 +638,7 @@ func ensureGitignore(skillsDir string) error {
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("检查 .gitignore 失败: %w", err)
 	}
-	content := ".skill-stage-*\n.skill-old-*\n.skill-removed-*\n*.tmp\n/mcp.json\n/.state/\n/.metadata/\n**/.backups/\n"
+	content := ".skill-stage-*\n.skill-old-*\n.skill-removed-*\n*.tmp\n/.state/\n/.metadata/\n**/.backups/\n"
 	if err := os.WriteFile(path, []byte(content), 0600); err != nil {
 		return fmt.Errorf("创建 .gitignore 失败: %w", err)
 	}
@@ -643,10 +657,40 @@ func ensureOriginRemote(ctx context.Context, skillsDir, repoURL string) error {
 		}
 		return nil
 	}
-	if strings.TrimSpace(existing) != repoURL {
+	if !sameOriginRemote(strings.TrimSpace(existing), repoURL) {
 		return errOriginRemoteMismatch
 	}
 	return nil
+}
+
+// GitHub 的 HTTPS 和 SSH 地址可指向同一个仓库；仍使用已有 origin 的协议和凭据。
+func sameOriginRemote(left, right string) bool {
+	if left == right {
+		return true
+	}
+	githubRepo := func(raw string) string {
+		if path, ok := strings.CutPrefix(raw, "git@github.com:"); ok {
+			raw = "ssh://git@github.com/" + path
+		}
+		u, err := url.Parse(raw)
+		if err != nil || !strings.EqualFold(u.Host, "github.com") || u.RawQuery != "" || u.Fragment != "" {
+			return ""
+		}
+		switch {
+		case u.Scheme == "https" && u.User == nil:
+		case u.Scheme == "ssh" && u.User != nil && u.User.String() == "git":
+		default:
+			return ""
+		}
+		path := strings.TrimSuffix(strings.TrimPrefix(u.EscapedPath(), "/"), ".git")
+		owner, repo, ok := strings.Cut(path, "/")
+		if !ok || owner == "" || repo == "" || strings.Contains(repo, "/") {
+			return ""
+		}
+		return strings.ToLower(path)
+	}
+	repo := githubRepo(left)
+	return repo != "" && repo == githubRepo(right)
 }
 
 func hasStagedChanges(ctx context.Context, skillsDir string) (bool, error) {
