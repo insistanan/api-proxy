@@ -204,27 +204,17 @@ func (p *ResponsesProvider) buildRequest(input RequestInput, upstream *config.Up
 	// 使用统一的头部处理逻辑，保留客户端的大部分 headers
 	req.Header = upstreamreq.PrepareUpstreamHeadersFromHeader(input.Header, req.URL.Host)
 
-	inherited := input.CodexDisguise
-	if upstream.ServiceType == "claude" {
-		inherited = input.ClaudeCodeDisguise
-	}
-	compatibility, identity := upstream.ResolveClientIdentity(inherited)
-	if compatibility && upstream.ServiceType != "responses" && upstream.ServiceType != "claude" {
-		compatibility, identity = false, ""
-	}
+	compatibility, identity := upstream.ResolveClientIdentity()
 	upstreamreq.PrepareTargetIdentity(req.Header, upstream.ServiceType, compatibility, identity)
 	if compatibility {
 		upstreamreq.SeedDisguiseSession(req.Header, input.ConversationID, identity)
-		switch identity {
-		case upstreamreq.IdentityKindClaude:
-			upstreamreq.ApplyClaudeCodeDisguise(req.Header, isStream)
-			// 体伪装只对 Messages 格式正文有效；responses 体 + claude 身份仅注入头。
-			if upstream.ServiceType == "claude" {
-				reqBody = upstreamreq.ApplyClaudeCodeBodyDisguise(reqBody, req.Header.Get("X-Claude-Code-Session-Id"))
-			}
-		case upstreamreq.IdentityKindCodex:
-			upstreamreq.ApplyCodexDisguise(req.Header, isStream)
-		}
+		reqBody = upstreamreq.ApplyDisguisedIdentity(
+			req.Header,
+			reqBody,
+			identity,
+			upstreamreq.BodyFormatForServiceType(upstream.ServiceType),
+			isStream,
+		)
 	}
 	// 伪装会改写正文；首次发送、Content-Length 和失败重试必须使用同一份最终载荷。
 	req.Body = io.NopCloser(bytes.NewReader(reqBody))

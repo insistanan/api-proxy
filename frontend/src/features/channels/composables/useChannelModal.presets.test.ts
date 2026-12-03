@@ -50,8 +50,8 @@ describe('官方渠道快捷接入', () => {
     editor.applyProviderPreset(preset(vendor))
     editor.form.clientIdentityMode = mode
     expect(editor.quickServiceType.value).toBe(upstream)
-    // 身份选项与上游协议解耦：固定四项，显式身份可跨协议选择。
-    expect(editor.clientIdentityModeItems.value.map(item => item.value)).toEqual(['inherit', 'api', 'claude-code', 'codex'])
+    // 身份选项与上游协议解耦：固定六项，显式身份可跨协议选择。
+    expect(editor.clientIdentityModeItems.value.map(item => item.value)).toEqual(['inherit', 'api', 'claude-code', 'codex', 'antigravity', 'opencode'])
     expect(editor.clientIdentityModeItems.value.find(item => item.value === mode)?.title).toContain(identity)
     editor.handleQuickSubmit()
     expect(emit).toHaveBeenCalledWith('save', expect.objectContaining({

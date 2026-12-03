@@ -49,10 +49,10 @@ func TestConvertedRequestIdentityFollowsUpstream(t *testing.T) {
 					target, upstream, sourceUA = "responses", "responses", "claude-cli/2.1.0"
 					body = `{"model":"fixture","max_tokens":128,"messages":[{"role":"user","content":"hello"}]}`
 				}
-				// 继承/兼容模式按上游协议选择默认身份；显式身份直接生效。
-				defaultIdentity := "codex"
+				// 继承/兼容模式按入口协议选择默认身份；显式身份直接生效。
+				defaultIdentity := "claude"
 				if entry == "responses" {
-					defaultIdentity = "claude"
+					defaultIdentity = "codex"
 				}
 				wantIdentity := mode.wantIdentity
 				if wantIdentity == "" {
@@ -60,8 +60,8 @@ func TestConvertedRequestIdentityFollowsUpstream(t *testing.T) {
 						wantIdentity = defaultIdentity
 					}
 				}
-				require.NoError(t, app.cfgManager.SetClientDisguiseEnabled(target, mode.targetEnabled))
-				require.NoError(t, app.cfgManager.SetClientDisguiseEnabled(entry, !mode.targetEnabled))
+				require.NoError(t, app.cfgManager.SetClientDisguiseEnabled(entry, mode.targetEnabled))
+				require.NoError(t, app.cfgManager.SetClientDisguiseEnabled(target, !mode.targetEnabled))
 				channelAdminRequest(t, r, http.MethodPost, "/api/"+entry+"/channels", fmt.Sprintf(
 					`{"name":"official","baseUrl":"https://upstream.example/v1/%s","useFullUrl":true,"apiKeys":["fixture-key"],"serviceType":%q,"clientIdentityMode":%q}`,
 					target, upstream, mode.identity), http.StatusOK)

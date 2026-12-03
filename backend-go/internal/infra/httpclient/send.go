@@ -107,6 +107,10 @@ func PrepareInferenceHeaders(req *http.Request, stream bool) {
 			upstreamreq.ApplyClaudeCodeDisguise(req.Header, stream)
 		case upstreamreq.IdentityKindCodex:
 			upstreamreq.ApplyCodexDisguise(req.Header, stream)
+		case upstreamreq.IdentityKindAntigravity:
+			upstreamreq.ApplyAntigravityDisguise(req.Header, stream)
+		case upstreamreq.IdentityKindOpenCode:
+			upstreamreq.ApplyOpenCodeDisguise(req.Header, stream)
 		default:
 			switch candidate.Identity.Protocol {
 			case "claude":

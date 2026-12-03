@@ -144,10 +144,10 @@ func (cm *ConfigManager) CacheKeepaliveTargetDigest(kind, id string, startedAt t
 				Upstream                    UpstreamConfig
 				Safety                      ContentSafetyConfig
 				Network                     NetworkSettings
-				Claude, Codex               bool
+				Identities                  map[string]string
 				ClaudeVersion, CodexVersion string
 			}{upstream, cm.config.Settings.ContentSafety, cm.config.Settings.Network,
-				cm.config.ClaudeCodeDisguiseEnabled, cm.config.CodexDisguiseEnabled,
+				cm.config.ClientDisguiseByProtocol,
 				cm.config.Settings.Disguise.ClaudeCodeVersion, cm.config.Settings.Disguise.CodexVersion})
 			if err != nil {
 				return "", cm.keepaliveRevision

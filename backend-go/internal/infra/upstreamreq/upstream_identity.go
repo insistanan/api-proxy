@@ -14,8 +14,10 @@ var fallbackDisguiseSessionID = uuid.NewSHA1(uuid.NameSpaceURL, []byte("api-prox
 
 // 客户端身份类型：伪装注入的具体客户端身份，与上游协议解耦。
 const (
-	IdentityKindClaude = "claude"
-	IdentityKindCodex  = "codex"
+	IdentityKindClaude      = "claude"
+	IdentityKindCodex       = "codex"
+	IdentityKindAntigravity = "antigravity"
+	IdentityKindOpenCode    = "opencode"
 )
 
 func SeedDisguiseSession(headers http.Header, conversationID, identityKind string) {
@@ -29,6 +31,29 @@ func SeedDisguiseSession(headers http.Header, conversationID, identityKind strin
 	if identityKind == IdentityKindClaude && headers.Get("X-Claude-Code-Session-Id") == "" {
 		headers.Set("X-Claude-Code-Session-Id", id)
 	}
+	if identityKind == IdentityKindOpenCode && headers.Get("x-opencode-session") == "" {
+		headers.Set("x-opencode-session", id)
+	}
+}
+
+// ApplyDisguisedIdentity 按身份类型写入上游身份头，并在需要时改写请求体。
+// bodyFormat 决定正文改写从哪个字段读取 system 指令；非 Antigravity 身份不会改正文。
+func ApplyDisguisedIdentity(headers http.Header, body []byte, identityKind, bodyFormat string, stream bool) []byte {
+	switch identityKind {
+	case IdentityKindClaude:
+		ApplyClaudeCodeDisguise(headers, stream)
+		if bodyFormat == BodyFormatMessages {
+			return ApplyClaudeCodeBodyDisguise(body, headers.Get("X-Claude-Code-Session-Id"))
+		}
+	case IdentityKindCodex:
+		ApplyCodexDisguise(headers, stream)
+	case IdentityKindAntigravity:
+		ApplyAntigravityDisguise(headers, stream)
+		return ApplyAntigravityBodyDisguise(body, bodyFormat)
+	case IdentityKindOpenCode:
+		ApplyOpenCodeDisguise(headers, stream)
+	}
+	return body
 }
 
 // PrepareTargetIdentity 清除与目标协议不匹配的能力、身份和账号头。
@@ -39,16 +64,28 @@ func PrepareTargetIdentity(headers http.Header, protocol string, compatibility b
 		lower := strings.ToLower(name)
 		claudeHeader := strings.HasPrefix(lower, "x-claude-code-") || strings.HasPrefix(lower, "x-stainless-") || strings.HasPrefix(lower, "anthropic-") || lower == "x-app"
 		codexHeader := strings.HasPrefix(lower, "x-codex-") || lower == "originator" || lower == "version" || lower == "session_id" || lower == "openai-beta"
+		antigravityHeader := strings.HasPrefix(lower, "x-antigravity-")
+		openCodeHeader := strings.HasPrefix(lower, "x-opencode-")
 		// Account/组织身份必须来自上游凭据，不能透传下游客户端的账号。
 		accountHeader := lower == "chatgpt-account-id" || lower == "openai-organization" || lower == "openai-project"
-		claudeMatched := protocol == "claude" || identityKind == IdentityKindClaude
-		codexMatched := protocol == "responses" || identityKind == IdentityKindCodex
-		if accountHeader || (claudeHeader && !claudeMatched) || (codexHeader && !codexMatched) {
+		// 显式身份优先于上游协议：伪装成其它客户端时，原协议的客户端头必须剥除。
+		claudeMatched := identityKind == IdentityKindClaude || (identityKind == "" && protocol == "claude")
+		codexMatched := identityKind == IdentityKindCodex || (identityKind == "" && protocol == "responses")
+		antigravityMatched := identityKind == IdentityKindAntigravity
+		openCodeMatched := identityKind == IdentityKindOpenCode
+		if accountHeader ||
+			(claudeHeader && !claudeMatched) ||
+			(codexHeader && !codexMatched) ||
+			(antigravityHeader && !antigravityMatched) ||
+			(openCodeHeader && !openCodeMatched) {
 			headers.Del(name)
 			continue
 		}
 		// 不伪装时人格头一律剥除，仅保留协议级字段（anthropic-* / openai-beta）。
-		if !compatibility && ((claudeHeader && !strings.HasPrefix(lower, "anthropic-")) || (codexHeader && lower != "openai-beta")) {
+		if !compatibility && ((claudeHeader && !strings.HasPrefix(lower, "anthropic-")) ||
+			(codexHeader && lower != "openai-beta") ||
+			antigravityHeader ||
+			openCodeHeader) {
 			headers.Del(name)
 		}
 	}

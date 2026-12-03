@@ -264,7 +264,7 @@ func (cm *ConfigManager) prepareCandidate(data []byte) (Config, bool, error) {
 		needMigration = true
 	}
 	needNormalization := normalizeChannelListsIn(&candidate)
-	if clearUnsupportedClientIdentityIn(&candidate) {
+	if normalizeClientDisguiseIn(&candidate) {
 		needNormalization = true
 	}
 	// 旧相对路径只在读取边界转换一次，保存与运行时统一使用规范值。
@@ -604,21 +604,36 @@ func decodeStrictConfigJSON(data []byte, target any) error {
 	return nil
 }
 
-// clearUnsupportedClientIdentityIn 清除非 Messages / Responses 渠道上残留的客户端身份模式。
-// 这些协议没有伪装能力，设置不会生效；清除后配置文件、界面与运行时行为保持一致。
-func clearUnsupportedClientIdentityIn(candidate *Config) bool {
+// normalizeClientDisguiseIn 把旧版两个布尔开关迁移为按协议的单一身份配置。
+// 已存在的 ClientDisguiseByProtocol 只补齐缺失协议，不覆盖用户显式选择。
+func normalizeClientDisguiseIn(candidate *Config) bool {
 	changed := false
-	for _, set := range candidate.channelSets() {
-		if set.kind == "messages" || set.kind == "responses" {
+	if candidate.ClientDisguiseByProtocol == nil {
+		candidate.ClientDisguiseByProtocol = make(map[string]string, len(ClientDisguiseProtocols))
+		changed = true
+	}
+	defaults := map[string]string{
+		"messages":  ClientDisguiseOff,
+		"responses": ClientDisguiseOff,
+		"chat":      ClientDisguiseOff,
+		"gemini":    ClientDisguiseOff,
+	}
+	if candidate.ClaudeCodeDisguiseEnabled {
+		defaults["messages"] = ClientDisguiseClaudeCode
+	}
+	if candidate.CodexDisguiseEnabled {
+		defaults["responses"] = ClientDisguiseCodex
+	}
+	for _, protocol := range ClientDisguiseProtocols {
+		current := strings.TrimSpace(candidate.ClientDisguiseByProtocol[protocol])
+		if IsClientDisguiseIdentity(current) {
 			continue
 		}
-		for index := range *set.upstreams {
-			upstream := &(*set.upstreams)[index]
-			if upstream.ClientIdentityMode != "" {
-				upstream.ClientIdentityMode = ""
-				changed = true
-			}
+		if current != "" {
+			changed = true
 		}
+		candidate.ClientDisguiseByProtocol[protocol] = defaults[protocol]
+		changed = true
 	}
 	return changed
 }
@@ -710,8 +725,8 @@ func (cm *ConfigManager) saveConfigRevisionLocked(config Config, expectedDigest 
 	if err := materializeFreeChannels(&config); err != nil {
 		return err
 	}
-	// 保存前清除不支持伪装的协议池上的身份模式，保证落盘内容与运行时一致。
-	clearUnsupportedClientIdentityIn(&config)
+	// 保存前把旧版布尔开关迁移为按协议的单一身份配置，保证落盘内容与运行时一致。
+	normalizeClientDisguiseIn(&config)
 	if err := validateConfig(&config); err != nil {
 		return err
 	}

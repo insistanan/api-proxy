@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"insistanan/api-proxy/internal/dialogue/conversation"
+	"io"
 	"net/http"
 	"strings"
 
@@ -128,6 +129,23 @@ func (p *GeminiProvider) buildRequest(input RequestInput, upstream *config.Upstr
 	req.Header.Del("X-Stainless-Retry-Count")
 	req.Header.Del("X-Stainless-Timeout")
 	req.Header.Del("X-App")
+
+	compatibility, identity := upstream.ResolveClientIdentity()
+	upstreamreq.PrepareTargetIdentity(req.Header, "gemini", compatibility, identity)
+	if compatibility {
+		upstreamreq.SeedDisguiseSession(req.Header, input.ConversationID, identity)
+		reqBodyBytes = upstreamreq.ApplyDisguisedIdentity(
+			req.Header,
+			reqBodyBytes,
+			identity,
+			upstreamreq.BodyFormatGemini,
+			claudeReq.Stream,
+		)
+		req.Body = io.NopCloser(bytes.NewReader(reqBodyBytes))
+		req.ContentLength = int64(len(reqBodyBytes))
+		req.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(reqBodyBytes)), nil }
+		req.Header.Del("Content-Length")
+	}
 
 	upstreamreq.SetGeminiAuthenticationHeader(req.Header, apiKey)
 

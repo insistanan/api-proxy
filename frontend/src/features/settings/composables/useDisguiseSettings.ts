@@ -2,7 +2,12 @@ import { ApiError, apiErrorText } from '@/shared/services/http'
 import { computed, onUnmounted, reactive, ref, toRefs, watch, type Ref } from 'vue'
 import { api } from '@/api'
 import { usePreferencesStore } from '@/shared/stores/preferences'
-import type { ClientDisguiseStatus, DisguiseSettings } from '@/types'
+import {
+  CLIENT_DISGUISE_PROTOCOLS as DISGUISE_PROTOCOLS,
+  CLIENT_DISGUISE_PROTOCOL_LABELS as DISGUISE_PROTOCOL_LABELS,
+  clientIdentityLabel
+} from '@/types'
+import type { ClientDisguiseIdentity, ClientDisguiseProtocol, ClientDisguiseStatus, DisguiseSettings } from '@/types'
 import type { SettingsNotice as Notice, SettingsSection } from '@/features/settings/composables/types'
 import { reportSettingsSaveError, requireSavedSection } from '@/features/settings/composables/reportSettingsSaveError'
 import { formatDateTime } from '@/shared/utils/datetime'
@@ -36,14 +41,22 @@ export function useDisguiseSettings(saving: Ref<boolean>, reloadRequired: Ref<bo
   // 开关本体持久化在服务端配置中，这里只镜像到 preferences store 供两个页面共同渲染。
   const claudeCodeDisguiseEnabled = computed(() => preferencesStore.claudeCodeDisguiseEnabled)
   const codexDisguiseEnabled = computed(() => preferencesStore.codexDisguiseEnabled)
-  const disguiseToggleLoading = ref<'messages' | 'responses' | null>(null)
+  const disguiseToggleLoading = ref<ClientDisguiseProtocol | null>(null)
 
   const loadDisguiseStatus = async () => {
     try {
       const info = await api.getClientDisguise()
       disguiseInfo.value = info
-      preferencesStore.setClientDisguise('messages', info.claudeCodeDisguiseEnabled)
-      preferencesStore.setClientDisguise('responses', info.codexDisguiseEnabled)
+      const identities = info.identitiesByProtocol
+      if (identities) {
+        for (const protocol of DISGUISE_PROTOCOLS) {
+          preferencesStore.setClientDisguise(protocol, identities[protocol] ?? 'off')
+        }
+      } else {
+        // 兼容尚未升级的后端：只有 Messages / Responses 有状态。
+        preferencesStore.setClientDisguise('messages', info.claudeCodeDisguiseEnabled ? 'claude-code' : 'off')
+        preferencesStore.setClientDisguise('responses', info.codexDisguiseEnabled ? 'codex' : 'off')
+      }
       disguiseStatusError.value = ''
     } catch (error) {
       disguiseInfo.value = null
@@ -51,21 +64,22 @@ export function useDisguiseSettings(saving: Ref<boolean>, reloadRequired: Ref<bo
     }
   }
 
-  // 设置页开关与渠道页顶部按钮调用同一接口，保证两条入口没有独立状态。
-  const setClientDisguiseEnabled = async (protocol: 'messages' | 'responses', enabled: boolean) => {
+  // 设置页下拉与渠道页顶部快捷菜单调用同一接口，保证两条入口没有独立状态。
+  const setClientDisguiseIdentity = async (protocol: ClientDisguiseProtocol, identity: ClientDisguiseIdentity) => {
     if (disguiseToggleLoading.value || saving.value || reloadRequired.value) return
-    const isClaude = protocol === 'messages'
-    const field = isClaude ? 'claudeCodeDisguiseEnabled' : 'codexDisguiseEnabled'
-    const previous = preferencesStore[field]
+    const previous = preferencesStore.clientDisguiseByProtocol[protocol] ?? 'off'
+    if (previous === identity) return
     disguiseNotice.value = null
     disguiseToggleLoading.value = protocol
     try {
-      await api.setClientDisguise(protocol, enabled)
-      preferencesStore.setClientDisguise(protocol, enabled)
-      if (disguiseInfo.value) disguiseInfo.value[field] = enabled
+      await api.setClientDisguise(protocol, identity)
+      preferencesStore.setClientDisguise(protocol, identity)
+      if (disguiseInfo.value?.identitiesByProtocol) {
+        disguiseInfo.value.identitiesByProtocol[protocol] = identity
+      }
       disguiseNotice.value = {
         type: 'success',
-        message: `${isClaude ? 'Claude Code' : 'Codex'} 伪装已${enabled ? '启用' : '关闭'}`
+        message: `${DISGUISE_PROTOCOL_LABELS[protocol]} 伪装已设置为 ${clientIdentityLabel(identity)}`
       }
     } catch (error) {
       if (error instanceof ApiError && error.committed) {
@@ -112,6 +126,13 @@ export function useDisguiseSettings(saving: Ref<boolean>, reloadRequired: Ref<bo
     if (disguisePollTimer) clearInterval(disguisePollTimer)
   })
 
+  const identities = computed<Record<ClientDisguiseProtocol, ClientDisguiseIdentity>>(() => ({
+    messages: preferencesStore.clientDisguiseByProtocol.messages ?? 'off',
+    responses: preferencesStore.clientDisguiseByProtocol.responses ?? 'off',
+    chat: preferencesStore.clientDisguiseByProtocol.chat ?? 'off',
+    gemini: preferencesStore.clientDisguiseByProtocol.gemini ?? 'off'
+  }))
+
   function applySaved(saved: DisguiseSettings) {
     disguiseClaudeVersion.value = saved.claudeCodeVersion
     disguiseCodexVersion.value = saved.codexVersion
@@ -146,8 +167,9 @@ export function useDisguiseSettings(saving: Ref<boolean>, reloadRequired: Ref<bo
     disguiseAutoUpdate,
     claudeCodeDisguiseEnabled,
     codexDisguiseEnabled,
+    identities,
     disguiseToggleLoading,
-    setClientDisguiseEnabled,
+    setClientDisguiseIdentity,
     disguiseNotice,
     disguiseInfo,
     disguiseStatusError,

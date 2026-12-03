@@ -13,7 +13,7 @@ export type ChannelFormState = {
   cacheKeepalive: CacheKeepaliveDraft
   maxConcurrency: number | string | null
   maxBranchConcurrency: number | string | null
-  clientIdentityMode: 'inherit' | 'api' | 'claude-code' | 'codex'
+  clientIdentityMode: 'inherit' | 'api' | 'claude-code' | 'codex' | 'antigravity' | 'opencode'
   name: string
   serviceType: 'openai' | 'gemini' | 'claude' | 'responses' | 'chat' | ''
   status: ChannelStatus
@@ -75,16 +75,16 @@ export function validateEmbeddingsDimensions(value: unknown): string {
 }
 
 /**
- * 客户端伪装是否对该渠道真正生效：由入口协议与上游 serviceType 共同决定。
- * Messages / Responses 两种入口均按实际 Messages / Responses 上游选择身份。
+ * 客户端伪装是否对该渠道生效：四类对话入口都支持，具体身份可跨上游协议选择。
+ * 继承全局时按渠道所属入口协议读取设置页中的对应身份。
  */
-export function supportsChannelClientIdentity(channelType: string, serviceType: string): boolean {
-  return ['messages', 'responses'].includes(channelType) && ['claude', 'responses'].includes(serviceType)
+export function supportsChannelClientIdentity(channelType: string): boolean {
+  return ['messages', 'responses', 'chat', 'gemini'].includes(channelType)
 }
 
 /** 把接口返回的身份模式规整为表单值：旧版 compatibility 按上游协议映射为等价的新值。 */
-function normalizeClientIdentityMode(mode: string | undefined, serviceType: string): 'inherit' | 'api' | 'claude-code' | 'codex' {
-  if (mode === 'api' || mode === 'claude-code' || mode === 'codex') return mode
+function normalizeClientIdentityMode(mode: string | undefined, serviceType: string): ChannelFormState['clientIdentityMode'] {
+  if (mode === 'api' || mode === 'claude-code' || mode === 'codex' || mode === 'antigravity' || mode === 'opencode') return mode
   if (mode === 'compatibility') return serviceType === 'claude' ? 'claude-code' : 'codex'
   return 'inherit'
 }
@@ -232,8 +232,8 @@ export function buildChannelPayload(
   if (!isPositiveInteger(form.maxBranchConcurrency)) throw new Error('渠道分支并发上限必须是大于零的整数')
   const isImages = channelType === 'images'
   const isChat = channelType === 'chat'
-  // 只有事实上会注入伪装身份的组合才保留该配置，其余协议固定继承全局设置。
-  const supportsClientIdentity = supportsChannelClientIdentity(channelType, form.serviceType)
+  // 只有对话类入口会注入伪装身份，其余协议固定继承全局设置。
+  const supportsClientIdentity = supportsChannelClientIdentity(channelType)
   // Embeddings / Decisions 是纯透传协议，不参与图片理解与对话调度。
   const supportsConversationFeatures = !isImages && channelType !== 'embeddings' && channelType !== 'decisions'
   const urls = deduplicateBaseUrls(form)
@@ -310,9 +310,9 @@ export function useChannelEditor(channelType: MaybeRefOrGetter<string>) {
     form.maxBranchConcurrency = channel.maxBranchConcurrency ?? DEFAULT_BRANCH_CONCURRENCY
     form.name = channel.name
     form.serviceType = channel.serviceType
-    // 只对真正会注入伪装的入口 + 上游组合保留配置，避免误显示与回写。
+    // 只对支持伪装的入口协议保留配置，避免误显示与回写。
     // 旧版 compatibility（按协议强制伪装）无损映射为新值，保存后不再产生旧值。
-    form.clientIdentityMode = supportsChannelClientIdentity(currentChannelType, channel.serviceType)
+    form.clientIdentityMode = supportsChannelClientIdentity(currentChannelType)
       ? normalizeClientIdentityMode(channel.clientIdentityMode, channel.serviceType)
       : 'inherit'
     // 前端 Channel.status 含运行时衍生值（''/error/healthy 等，来自 dashboard 合并）；

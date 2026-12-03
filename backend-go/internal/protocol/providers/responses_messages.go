@@ -113,17 +113,21 @@ func (p *MessagesResponsesProvider) buildRequest(input RequestInput, upstream *c
 		return nil, fmt.Errorf("创建Responses请求失败: %w", err)
 	}
 	req.Header = upstreamreq.PrepareUpstreamHeadersFromHeader(input.Header, req.URL.Host)
-	compatibility, identity := upstream.ResolveClientIdentity(input.CodexDisguise)
+	compatibility, identity := upstream.ResolveClientIdentity()
 	upstreamreq.PrepareTargetIdentity(req.Header, "responses", compatibility, identity)
 	if compatibility {
 		upstreamreq.SeedDisguiseSession(req.Header, conversationID, identity)
-		// 正文固定为 Responses 格式：claude 身份注入头但跳过 Messages 体伪装。
-		switch identity {
-		case upstreamreq.IdentityKindClaude:
-			upstreamreq.ApplyClaudeCodeDisguise(req.Header, claudeReq.Stream)
-		case upstreamreq.IdentityKindCodex:
-			upstreamreq.ApplyCodexDisguise(req.Header, claudeReq.Stream)
-		}
+		reqBodyBytes = upstreamreq.ApplyDisguisedIdentity(
+			req.Header,
+			reqBodyBytes,
+			identity,
+			upstreamreq.BodyFormatResponses,
+			claudeReq.Stream,
+		)
+		req.Body = io.NopCloser(bytes.NewReader(reqBodyBytes))
+		req.ContentLength = int64(len(reqBodyBytes))
+		req.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(reqBodyBytes)), nil }
+		req.Header.Del("Content-Length")
 	}
 	upstreamreq.SetAuthenticationHeader(req.Header, apiKey)
 	req.Header.Set("Content-Type", "application/json")

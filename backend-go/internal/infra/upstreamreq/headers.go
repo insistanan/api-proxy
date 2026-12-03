@@ -33,6 +33,9 @@ const (
 	// 伪装版本默认值：与真实客户端版本对齐。
 	defaultClaudeCodeDisguiseVersion = "2.1.238"
 	defaultCodexDisguiseVersion      = "0.150.1"
+	// Antigravity / OpenCode 目前只做固定指纹，不参与 npm 版本同步。
+	defaultAntigravityDisguiseVersion = "1.5.21"
+	defaultOpenCodeDisguiseVersion    = "1.19.6"
 
 	// Anthropic SDK 版本 / Node 运行时版本（Claude Code 伪装的 X-Stainless-* 头）。
 	claudeDisguiseSDKPackageVersion = "0.124.0"
@@ -375,8 +378,78 @@ func ApplyClaudeCodeDisguise(headers http.Header, stream bool) {
 	}
 }
 
-func codexUserAgentForVersion(version string) string {
+// ApplyAntigravityDisguise 以 Antigravity CLI 的身份重写上游请求头。
+// 官方 CLI 只带 Host / UA / Authorization / Content-Type，因此这里剥掉其它客户端身份头。
+func ApplyAntigravityDisguise(headers http.Header, stream bool) {
+	headers.Set("User-Agent", antigravityUserAgent())
+	stripForeignClientIdentityHeaders(headers, IdentityKindAntigravity)
+	headers.Set("Accept", acceptHeaderForStream(stream))
+}
+
+// ApplyOpenCodeDisguise 以 OpenCode 的身份重写上游请求头。
+// OpenCode 身份只改 UA 与身份头，不改请求体。
+func ApplyOpenCodeDisguise(headers http.Header, stream bool) {
+	headers.Set("User-Agent", "opencode/"+defaultOpenCodeDisguiseVersion)
+	stripForeignClientIdentityHeaders(headers, IdentityKindOpenCode)
+	headers.Set("Accept", acceptHeaderForStream(stream))
+}
+
+// stripForeignClientIdentityHeaders 删除与目标身份无关的客户端身份头，
+// 认证头由调用方在身份处理之后按上游重新设置。
+func stripForeignClientIdentityHeaders(headers http.Header, keepIdentity string) {
+	for name := range headers {
+		lower := strings.ToLower(name)
+		isClaudeIdentity := strings.HasPrefix(lower, "x-claude-code-") || strings.HasPrefix(lower, "x-stainless-") || lower == "x-app" || lower == "anthropic-dangerous-direct-browser-access"
+		isCodexIdentity := strings.HasPrefix(lower, "x-codex-") || lower == "originator" || lower == "version" || lower == "session_id" || lower == "openai-beta"
+		isAntigravityIdentity := strings.HasPrefix(lower, "x-antigravity-")
+		isOpenCodeIdentity := strings.HasPrefix(lower, "x-opencode-")
+		switch keepIdentity {
+		case IdentityKindClaude:
+			if isCodexIdentity || isAntigravityIdentity || isOpenCodeIdentity {
+				headers.Del(name)
+			}
+		case IdentityKindCodex:
+			if isClaudeIdentity || isAntigravityIdentity || isOpenCodeIdentity {
+				headers.Del(name)
+			}
+		case IdentityKindAntigravity:
+			if isClaudeIdentity || isCodexIdentity || isOpenCodeIdentity {
+				headers.Del(name)
+			}
+		case IdentityKindOpenCode:
+			if isClaudeIdentity || isCodexIdentity || isAntigravityIdentity {
+				headers.Del(name)
+			}
+		}
+	}
+}
+
+func acceptHeaderForStream(stream bool) string {
+	if stream {
+		return "text/event-stream"
+	}
+	return "application/json"
+}
+
+func antigravityUserAgent() string {
+	osType, arch := "linux", "amd64"
 	switch runtime.GOOS {
+	case "darwin":
+		osType = "darwin"
+	case "windows":
+		osType = "windows"
+	}
+	switch runtime.GOARCH {
+	case "arm64":
+		arch = "arm64"
+	case "386":
+		arch = "386"
+	}
+	return "antigravity/cli/" + defaultAntigravityDisguiseVersion +
+		" (aidev_client; os_type=" + osType + "; arch=" + arch + "; cl=1033148117; auth_method=consumer)"
+}
+
+func codexUserAgentForVersion(version string) string {	switch runtime.GOOS {
 	case "darwin":
 		return "codex_cli_rs/" + version + " (Mac OS; " + runtime.GOARCH + ") " + codexTargetTriple()
 	case "windows":

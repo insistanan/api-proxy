@@ -6,37 +6,29 @@
       </div>
     </div>
 
-    <!-- 全局启用开关：与 Messages / Responses 渠道页顶部按钮读写同一份服务端配置 -->
+    <!-- 全局伪装：每个入口协议单选一个客户端身份 -->
     <div class="setting-row">
       <div class="setting-copy">
-        <div class="text-base font-medium">全局启用</div>
+        <div class="text-base font-medium">全局伪装身份</div>
         <div class="text-sm text-muted-foreground">
-          与渠道页顶部快捷开关同步。仅对渠道中设置为「继承全局设置」、且实际发往 Claude / Codex 原生接口的请求生效。
+          与渠道页顶部快捷菜单同步。渠道设为「继承全局设置」时，按所属入口协议使用对应行的身份。
         </div>
       </div>
-      <div class="flex flex-wrap gap-2">
-        <UiButton
-          :variant="claudeCodeDisguiseEnabled ? 'flat' : 'outlined'"
-          :color="claudeCodeDisguiseEnabled ? 'success' : undefined"
-          :prepend-icon="claudeCodeDisguiseEnabled ? 'mdi-robot' : 'mdi-robot-outline'"
-          :loading="disguiseToggleLoading === 'messages'"
+      <div class="grid w-full max-w-xl grid-cols-2 gap-3">
+        <UiSelect
+          v-for="protocol in disguiseProtocols"
+          :key="protocol"
+          :model-value="identities[protocol]"
+          :items="identityItems"
+          item-title="title"
+          item-value="value"
+          :label="protocolLabels[protocol]"
+          :loading="disguiseToggleLoading === protocol"
           :disabled="!disguiseInfo || disguiseToggleLoading !== null"
-          @click="setClientDisguiseEnabled('messages', !claudeCodeDisguiseEnabled)"
-        >
-          Claude 伪装
-          <span class="ml-2">{{ claudeCodeDisguiseEnabled ? '开' : '关' }}</span>
-        </UiButton>
-        <UiButton
-          :variant="codexDisguiseEnabled ? 'flat' : 'outlined'"
-          :color="codexDisguiseEnabled ? 'success' : undefined"
-          :prepend-icon="codexDisguiseEnabled ? 'mdi-robot' : 'mdi-robot-outline'"
-          :loading="disguiseToggleLoading === 'responses'"
-          :disabled="!disguiseInfo || disguiseToggleLoading !== null"
-          @click="setClientDisguiseEnabled('responses', !codexDisguiseEnabled)"
-        >
-          Codex 伪装
-          <span class="ml-2">{{ codexDisguiseEnabled ? '开' : '关' }}</span>
-        </UiButton>
+          variant="outlined"
+          density="comfortable"
+          @update:modelValue="handleIdentityChange(protocol, $event)"
+        />
       </div>
     </div>
 
@@ -128,7 +120,15 @@ import UiButton from '@/shared/ui/button/Button.vue'
 import UiSwitch from '@/shared/ui/check/Switch.vue'
 import UiAlert from '@/shared/ui/feedback/Alert.vue'
 import UiInput from '@/shared/ui/field/Input.vue'
+import UiSelect from '@/shared/ui/select/Select.vue'
 import UiForm from '@/shared/ui/form/Form.vue'
+import {
+  CLIENT_DISGUISE_PROTOCOLS,
+  CLIENT_DISGUISE_PROTOCOL_LABELS,
+  CLIENT_IDENTITY_OPTIONS,
+  type ClientDisguiseIdentity,
+  type ClientDisguiseProtocol
+} from '@/types'
 import type { useDisguiseSettings } from '@/features/settings/composables/useDisguiseSettings'
 
 const props = defineProps<{ editor: ReturnType<typeof useDisguiseSettings> }>()
@@ -136,10 +136,9 @@ const {
   disguiseFormRef,
   versions,
   disguiseAutoUpdate,
-  claudeCodeDisguiseEnabled,
-  codexDisguiseEnabled,
+  identities,
   disguiseToggleLoading,
-  setClientDisguiseEnabled,
+  setClientDisguiseIdentity,
   disguiseNotice,
   disguiseInfo,
   disguiseStatusError,
@@ -151,6 +150,14 @@ const {
   saveDisguiseSettings,
   saving
 } = props.editor
+
+const disguiseProtocols = CLIENT_DISGUISE_PROTOCOLS
+const protocolLabels = CLIENT_DISGUISE_PROTOCOL_LABELS
+const identityItems = CLIENT_IDENTITY_OPTIONS.map(option => ({ title: option.label, value: option.value }))
+
+function handleIdentityChange(protocol: ClientDisguiseProtocol, identity: unknown) {
+  if (typeof identity === 'string') void setClientDisguiseIdentity(protocol, identity as ClientDisguiseIdentity)
+}
 
 const versionFields = [
   { version: 'claudeCodeVersion', effective: 'effectiveClaudeVersion', latest: 'latestClaudeVersion', title: 'Claude Code 伪装', label: 'Claude Code 伪装版本号' },

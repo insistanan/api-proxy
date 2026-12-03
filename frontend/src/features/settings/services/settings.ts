@@ -3,6 +3,8 @@ import { apiRequest, apiStreamRequest } from '@/shared/services/http'
 import type {
   ApiTab,
   AppSettings,
+  ClientDisguiseIdentity,
+  ClientDisguiseProtocol,
   ClientDisguiseStatus,
   ExtensionsGitStatus,
   ExtensionsGitSyncResponse,
@@ -62,7 +64,7 @@ export const settingsApi = {
     })
   },
 
-  // 获取 Messages / Responses 客户端伪装状态
+  // 获取各入口协议的客户端伪装状态
   async getClientDisguise(): Promise<ClientDisguiseStatus> {
     return apiRequest('/settings/client-disguise')
   },
@@ -71,11 +73,11 @@ export const settingsApi = {
     return apiRequest('/settings/client-disguise/sync', { method: 'POST' })
   },
 
-  // 设置指定协议的客户端伪装状态
-  async setClientDisguise(protocol: 'messages' | 'responses', enabled: boolean): Promise<void> {
+  // 设置指定入口协议的客户端伪装身份
+  async setClientDisguise(protocol: ClientDisguiseProtocol, identity: ClientDisguiseIdentity): Promise<void> {
     await apiRequest('/settings/client-disguise', {
       method: 'PUT',
-      body: JSON.stringify({ protocol, enabled })
+      body: JSON.stringify({ protocol, identity })
     })
   },
 

@@ -233,11 +233,21 @@ func buildCompactRequest(c *gin.Context, upstream *config.UpstreamConfig, apiKey
 		return nil, &config.ConfigError{Message: fmt.Sprintf("创建 compact 请求失败: %s", err)}
 	}
 	req.Header = upstreamreq.PrepareUpstreamHeaders(c, req.URL.Host)
-	compatibility := cfgManager != nil && cfgManager.ClientCompatibilityEnabled(upstream)
-	upstreamreq.PrepareTargetIdentity(req.Header, "responses", compatibility, "")
+	compatibility, identity := upstream.ResolveClientIdentity()
+	upstreamreq.PrepareTargetIdentity(req.Header, "responses", compatibility, identity)
 	if compatibility {
-		upstreamreq.SeedDisguiseSession(req.Header, conversationID, upstreamreq.IdentityKindCodex)
-		upstreamreq.ApplyCodexDisguise(req.Header, false)
+		upstreamreq.SeedDisguiseSession(req.Header, conversationID, identity)
+		bodyBytes = upstreamreq.ApplyDisguisedIdentity(
+			req.Header,
+			bodyBytes,
+			identity,
+			upstreamreq.BodyFormatResponses,
+			false,
+		)
+		req.Body = io.NopCloser(bytes.NewReader(bodyBytes))
+		req.ContentLength = int64(len(bodyBytes))
+		req.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(bodyBytes)), nil }
+		req.Header.Del("Content-Length")
 	}
 	req.Header.Del("authorization")
 	req.Header.Del("x-api-key")

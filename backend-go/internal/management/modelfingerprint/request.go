@@ -31,6 +31,10 @@ func clientIdentityKindOf(mode string) string {
 		return upstreamreq.IdentityKindClaude
 	case config.ClientIdentityCodex:
 		return upstreamreq.IdentityKindCodex
+	case config.ClientIdentityAntigravity:
+		return upstreamreq.IdentityKindAntigravity
+	case config.ClientIdentityOpenCode:
+		return upstreamreq.IdentityKindOpenCode
 	default:
 		return ""
 	}
@@ -89,16 +93,13 @@ func buildRequest(ctx context.Context, target *Target, prompt string) (*http.Req
 	}
 	if target.Compatibility {
 		upstreamreq.SeedDisguiseSession(header, uuid.NewString(), target.IdentityKind)
-		switch target.IdentityKind {
-		case upstreamreq.IdentityKindClaude:
-			upstreamreq.ApplyClaudeCodeDisguise(header, true)
-			// 体伪装只对 Messages 格式正文有效；responses 体 + claude 身份仅注入头。
-			if target.Protocol == "claude" {
-				payload = upstreamreq.ApplyClaudeCodeBodyDisguise(payload, header.Get("X-Claude-Code-Session-Id"))
-			}
-		case upstreamreq.IdentityKindCodex:
-			upstreamreq.ApplyCodexDisguise(header, true)
-		}
+		payload = upstreamreq.ApplyDisguisedIdentity(
+			header,
+			payload,
+			target.IdentityKind,
+			upstreamreq.BodyFormatForServiceType(target.Protocol),
+			true,
+		)
 	}
 	if target.Protocol == "gemini" {
 		upstreamreq.SetGeminiAuthenticationHeader(header, target.apiKey)

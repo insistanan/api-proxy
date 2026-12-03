@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 
@@ -159,9 +160,11 @@ func GetClientDisguise(cfgManager *config.ConfigManager, syncer *DisguiseSyncer)
 		}
 		effClaude, effCodex, latClaude, latCodex := upstreamreq.GetEffectiveDisguiseVersions()
 		status := syncer.Status()
+		identities := cfgManager.ClientDisguiseByProtocolSnapshot()
 		c.JSON(http.StatusOK, gin.H{
-			"claudeCodeDisguiseEnabled": cfgManager.GetClaudeCodeDisguiseEnabled(),
-			"codexDisguiseEnabled":      cfgManager.GetCodexDisguiseEnabled(),
+			"identitiesByProtocol":      identities,
+			"claudeCodeDisguiseEnabled": identities["messages"] == config.ClientDisguiseClaudeCode,
+			"codexDisguiseEnabled":      identities["responses"] == config.ClientDisguiseCodex,
 			"effectiveClaudeVersion":    effClaude,
 			"effectiveCodexVersion":     effCodex,
 			"latestClaudeVersion":       latClaude,
@@ -182,32 +185,50 @@ func RefreshClientDisguise(syncer *DisguiseSyncer) gin.HandlerFunc {
 	}
 }
 
-// SetClientDisguise 设置指定协议的客户端伪装状态。
+// SetClientDisguise 设置指定协议的客户端伪装身份。
+// 兼容旧调用：只传 enabled 时，开启按协议选择默认身份（messages → Claude Code，其余 → Codex）。
 func SetClientDisguise(cfgManager *config.ConfigManager) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		var req struct {
 			Protocol string `json:"protocol" binding:"required"`
+			Identity string `json:"identity"`
 			Enabled  *bool  `json:"enabled"`
 		}
 
-		if err := c.ShouldBindJSON(&req); err != nil || req.Enabled == nil {
+		if err := c.ShouldBindJSON(&req); err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "无效的请求参数"})
 			return
 		}
 
-		if req.Protocol != "messages" && req.Protocol != "responses" {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "protocol 仅支持 messages 或 responses"})
+		if !config.IsClientDisguiseProtocol(req.Protocol) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "protocol 仅支持 messages、responses、chat 或 gemini"})
 			return
 		}
 
-		if err := cfgManager.SetClientDisguiseEnabled(req.Protocol, *req.Enabled); err != nil {
+		identity := strings.TrimSpace(req.Identity)
+		if identity == "" && req.Enabled != nil {
+			if !*req.Enabled {
+				identity = config.ClientDisguiseOff
+			} else if req.Protocol == "messages" {
+				identity = config.ClientDisguiseClaudeCode
+			} else {
+				identity = config.ClientDisguiseCodex
+			}
+		}
+		if !config.IsClientDisguiseIdentity(identity) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "identity 仅支持 off、claude-code、codex、antigravity 或 opencode"})
+			return
+		}
+
+		if err := cfgManager.SetClientDisguiseIdentity(req.Protocol, identity); err != nil {
 			common.WriteSaveError(c, "保存客户端伪装设置失败", err)
 			return
 		}
 
 		c.JSON(http.StatusOK, gin.H{
 			"protocol": req.Protocol,
-			"enabled":  req.Enabled,
+			"identity": identity,
+			"enabled":  identity != config.ClientDisguiseOff,
 		})
 	}
 }

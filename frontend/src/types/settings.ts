@@ -114,7 +114,36 @@ export interface GatewaySettings {
   corsOrigin: string
 }
 
+/** 支持全局伪装的入口协议 */
+export type ClientDisguiseProtocol = 'messages' | 'responses' | 'chat' | 'gemini'
+
+/** 全局伪装身份 */
+export type ClientDisguiseIdentity = 'off' | 'claude-code' | 'codex' | 'antigravity' | 'opencode'
+
+/** 支持全局伪装的入口协议及展示名 */
+export const CLIENT_DISGUISE_PROTOCOLS: ClientDisguiseProtocol[] = ['messages', 'responses', 'chat', 'gemini']
+export const CLIENT_DISGUISE_PROTOCOL_LABELS: Record<ClientDisguiseProtocol, string> = {
+  messages: 'Messages',
+  responses: 'Responses',
+  chat: 'Chat',
+  gemini: 'Gemini'
+}
+
+export const CLIENT_IDENTITY_OPTIONS: Array<{ label: string; value: ClientDisguiseIdentity }> = [
+  { label: '关闭伪装', value: 'off' },
+  { label: 'Claude Code', value: 'claude-code' },
+  { label: 'Codex CLI', value: 'codex' },
+  { label: 'Antigravity', value: 'antigravity' },
+  { label: 'OpenCode', value: 'opencode' }
+]
+
+export function clientIdentityLabel(identity: ClientDisguiseIdentity): string {
+  return CLIENT_IDENTITY_OPTIONS.find(option => option.value === identity)?.label ?? '关闭伪装'
+}
+
 export interface ClientDisguiseStatus {
+  /** 各入口协议当前选择的身份 */
+  identitiesByProtocol: Record<ClientDisguiseProtocol, ClientDisguiseIdentity>
   claudeCodeDisguiseEnabled: boolean
   codexDisguiseEnabled: boolean
   effectiveClaudeVersion: string

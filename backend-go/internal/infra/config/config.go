@@ -7,6 +7,7 @@ import (
 	"log"
 	"maps"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -27,12 +28,19 @@ type UpstreamConfig struct {
 	// 在发布配置时计算，不写入配置文件。
 	MaxConcurrency       int                         `json:"maxConcurrency"`               // URL、协议、Key 相同的配置共享最小上限
 	EffectiveConcurrency []EffectiveConcurrencyLimit `json:"-"`                            // 仅管理接口输出
-	ClientIdentityMode   string                      `json:"clientIdentityMode,omitempty"` // inherit、api、claude-code、codex；compatibility 为遗留值
-	upstreamProtocol     string                      // 实际上游协议，Images 的 openai 与 Chat 区分
-	retiredOptions       string                      // 普通保存保留的旧字段，不参与调度或导出。
-
-	// noClientIdentity 表示渠道所属协议池不支持客户端伪装（Gemini / Chat / Images / Embeddings / Decisions），
-	// 由 publishConfigLocked 在发布快照时设置；只有 Messages / Responses 渠道保留伪装能力。
+	// ClientIdentityMode 渠道显式身份；inherit 表示读取所属入口协议的全局身份。
+	ClientIdentityMode string `json:"clientIdentityMode,omitempty"`
+	// upstreamProtocol 是发布快照时计算的实际上游协议；Images 的 openai 与 Chat 区分。
+	upstreamProtocol string
+	// retiredOptions 是普通保存时保留、但不参与调度或导出的旧字段。
+	retiredOptions string
+	// channelKind 是渠道所属入口协议（messages / responses / chat / gemini 等），发布快照时写入。
+	channelKind string
+	// inheritedClientIdentity 是发布快照时从全局配置解析出的“继承身份”。
+	inheritedClientIdentity string
+	// clientIdentitySupported 表示该入口协议是否允许客户端伪装。
+	clientIdentitySupported bool
+	// noClientIdentity 为旧测试保留的协议 gate；生产快照使用 clientIdentitySupported。
 	noClientIdentity bool
 
 	ID                 string              `json:"id,omitempty"`     // 稳定渠道标识，避免数组位置变化影响关联状态
@@ -150,7 +158,7 @@ type UpstreamUpdate struct {
 	CacheKeepalive       *CacheKeepaliveConfig `json:"cacheKeepalive"`
 	CacheKeepalivePaused *bool                 `json:"cacheKeepalivePaused"`
 	MaxConcurrency       *int                  `json:"maxConcurrency"`
-	ClientIdentityMode   *string               `json:"clientIdentityMode"` // inherit、api、claude-code、codex；compatibility 为遗留值
+	ClientIdentityMode   *string               `json:"clientIdentityMode"` // inherit、api、claude-code、codex、antigravity、opencode；compatibility 为遗留值
 	Name                 *string               `json:"name"`
 	PoolID               *string               `json:"poolId"`
 	ServiceType          *string               `json:"serviceType"`
@@ -524,9 +532,12 @@ type Config struct {
 	FuzzyModeEnabled    bool            `json:"fuzzyModeEnabled"`
 	FuzzyModeByProtocol map[string]bool `json:"fuzzyModeByProtocol,omitempty"`
 
-	// 客户端伪装：仅规范化发往对应原生协议上游的客户端身份请求头
-	ClaudeCodeDisguiseEnabled bool `json:"claudeCodeDisguiseEnabled"`
-	CodexDisguiseEnabled      bool `json:"codexDisguiseEnabled"`
+	// 客户端伪装：按入口协议选择要伪装的身份（messages / responses / chat / gemini）。
+	// 取值 off、claude-code、codex、antigravity、opencode；渠道选择“继承全局”时读取对应协议的值。
+	ClientDisguiseByProtocol map[string]string `json:"clientDisguiseByProtocol,omitempty"`
+	// 以下两个布尔值是旧版配置的兼容字段，读取时迁移到 ClientDisguiseByProtocol。
+	ClaudeCodeDisguiseEnabled bool `json:"claudeCodeDisguiseEnabled,omitempty"`
+	CodexDisguiseEnabled      bool `json:"codexDisguiseEnabled,omitempty"`
 }
 
 // FailedKey 失败密钥记录
@@ -579,6 +590,7 @@ func (cm *ConfigManager) GetConfig() Config {
 func cloneConfig(current Config) Config {
 	cloned := current
 	cloned.FuzzyModeByProtocol = maps.Clone(current.FuzzyModeByProtocol)
+	cloned.ClientDisguiseByProtocol = maps.Clone(current.ClientDisguiseByProtocol)
 	if current.FreeChannels != nil {
 		free := *current.FreeChannels
 		free.Kilo.Models = slices.Clone(free.Kilo.Models)
@@ -783,39 +795,70 @@ func (cm *ConfigManager) SetFuzzyModeEnabled(enabled bool) error {
 	return nil
 }
 
-// GetClaudeCodeDisguiseEnabled 获取 Claude Code 客户端伪装状态。
+// GetClaudeCodeDisguiseEnabled 获取 Messages 协议的全局伪装是否为 Claude Code。
 func (cm *ConfigManager) GetClaudeCodeDisguiseEnabled() bool {
 	cm.mu.RLock()
 	defer cm.mu.RUnlock()
-	return cm.config.ClaudeCodeDisguiseEnabled
+	return cm.config.ClientDisguiseIdentity("messages") == ClientDisguiseClaudeCode
 }
 
-// GetCodexDisguiseEnabled 获取 Codex 客户端伪装状态。
+// GetCodexDisguiseEnabled 获取 Responses 协议的全局伪装是否为 Codex。
 func (cm *ConfigManager) GetCodexDisguiseEnabled() bool {
 	cm.mu.RLock()
 	defer cm.mu.RUnlock()
-	return cm.config.CodexDisguiseEnabled
+	return cm.config.ClientDisguiseIdentity("responses") == ClientDisguiseCodex
 }
 
-// SetClientDisguiseEnabled 设置指定协议的客户端伪装状态。
+// ClientDisguiseByProtocolSnapshot 返回各入口协议当前生效的全局伪装身份副本。
+func (cm *ConfigManager) ClientDisguiseByProtocolSnapshot() map[string]string {
+	cm.mu.RLock()
+	defer cm.mu.RUnlock()
+	snapshot := make(map[string]string, len(ClientDisguiseProtocols))
+	for _, protocol := range ClientDisguiseProtocols {
+		snapshot[protocol] = cm.config.ClientDisguiseIdentity(protocol)
+	}
+	return snapshot
+}
+
+// SetClientDisguiseEnabled 兼容旧接口：开启时按协议选择默认身份，关闭时置为 off。
 func (cm *ConfigManager) SetClientDisguiseEnabled(protocol string, enabled bool) error {
+	identity := ClientDisguiseOff
+	if enabled {
+		if protocol == "messages" {
+			identity = ClientDisguiseClaudeCode
+		} else {
+			identity = ClientDisguiseCodex
+		}
+	}
+	return cm.SetClientDisguiseIdentity(protocol, identity)
+}
+
+// SetClientDisguiseIdentity 设置指定入口协议的全局伪装身份。
+func (cm *ConfigManager) SetClientDisguiseIdentity(protocol, identity string) error {
+	if !IsClientDisguiseProtocol(protocol) {
+		return fmt.Errorf("不支持的伪装协议: %s", protocol)
+	}
+	identity = strings.TrimSpace(identity)
+	if !IsClientDisguiseIdentity(identity) {
+		return fmt.Errorf("不支持的伪装身份: %s", identity)
+	}
+
 	cm.mu.Lock()
 	defer cm.mu.Unlock()
 
 	candidate := cloneConfig(cm.config)
-	switch protocol {
-	case "messages":
-		candidate.ClaudeCodeDisguiseEnabled = enabled
-	case "responses":
-		candidate.CodexDisguiseEnabled = enabled
-	default:
-		return fmt.Errorf("不支持的伪装协议: %s", protocol)
+	if candidate.ClientDisguiseByProtocol == nil {
+		candidate.ClientDisguiseByProtocol = make(map[string]string, len(ClientDisguiseProtocols))
 	}
+	candidate.ClientDisguiseByProtocol[protocol] = identity
+	// 旧布尔字段只用于兼容旧版本读取，保持与新的单一身份配置一致。
+	candidate.ClaudeCodeDisguiseEnabled = candidate.ClientDisguiseIdentity("messages") == ClientDisguiseClaudeCode
+	candidate.CodexDisguiseEnabled = candidate.ClientDisguiseIdentity("responses") == ClientDisguiseCodex
 
 	if err := cm.saveConfigLocked(candidate); err != nil {
 		return err
 	}
 
-	log.Printf("[Config-ClientDisguise] %s 客户端伪装已设置为 %v", protocol, enabled)
+	log.Printf("[Config-ClientDisguise] %s 客户端伪装已设置为 %s", protocol, identity)
 	return nil
 }

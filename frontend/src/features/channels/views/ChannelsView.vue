@@ -38,26 +38,57 @@
       </dl>
 
       <div class="overview-modes">
-        <UiTooltip v-for="mode in modes" :key="mode.key" location="bottom" content-class="status-tooltip">
-          <template #activator="{ props: tooltipProps }">
-            <UiButton
-              v-bind="tooltipProps"
-              :variant="mode.enabled ? 'tonal' : 'outlined'"
-              :color="mode.enabled ? mode.color : undefined"
-              :loading="mode.loading"
-              :disabled="mode.unknown"
-              :aria-pressed="mode.enabled"
-              class="mode-control"
-              :class="{ 'is-off': !mode.enabled }"
-              @click="mode.toggle"
-            >
-              <UiIcon start size="18">{{ mode.unknown ? 'mdi-alert-circle-outline' : mode.icon }}</UiIcon>
-              {{ mode.label }}
-              <span class="mode-state">{{ mode.unknown ? '未知' : mode.enabled ? '开' : '关' }}</span>
-            </UiButton>
-          </template>
-          <span>{{ mode.tooltip }}</span>
-        </UiTooltip>
+        <template v-for="mode in modes" :key="mode.key">
+          <UiMenu v-if="mode.options" :max-width="220">
+            <template #activator="{ props: menuProps }">
+              <UiButton
+                v-bind="menuProps"
+                :variant="mode.enabled ? 'tonal' : 'outlined'"
+                :color="mode.enabled ? mode.color : undefined"
+                :loading="mode.loading"
+                :disabled="mode.unknown"
+                :aria-pressed="mode.enabled"
+                :title="mode.tooltip"
+                class="mode-control"
+                :class="{ 'is-off': !mode.enabled }"
+              >
+                <UiIcon start size="18">{{ mode.unknown ? 'mdi-alert-circle-outline' : mode.icon }}</UiIcon>
+                {{ mode.label }}
+                <span class="mode-state">{{ mode.unknown ? '未知' : mode.stateText }}</span>
+              </UiButton>
+            </template>
+            <UiList density="compact">
+              <UiListItem v-for="option in (mode.options ?? [])" :key="option.value" @click="mode.select?.(option.value)">
+                <template #prepend>
+                  <UiIcon size="small" :color="option.active ? 'success' : undefined">
+                    {{ option.active ? 'mdi-check' : 'mdi-circle-small' }}
+                  </UiIcon>
+                </template>
+                <span class="block">{{ option.label }}</span>
+              </UiListItem>
+            </UiList>
+          </UiMenu>
+          <UiTooltip v-else location="bottom" content-class="status-tooltip">
+            <template #activator="{ props: tooltipProps }">
+              <UiButton
+                v-bind="tooltipProps"
+                :variant="mode.enabled ? 'tonal' : 'outlined'"
+                :color="mode.enabled ? mode.color : undefined"
+                :loading="mode.loading"
+                :disabled="mode.unknown"
+                :aria-pressed="mode.enabled"
+                class="mode-control"
+                :class="{ 'is-off': !mode.enabled }"
+                @click="mode.toggle?.()"
+              >
+                <UiIcon start size="18">{{ mode.unknown ? 'mdi-alert-circle-outline' : mode.icon }}</UiIcon>
+                {{ mode.label }}
+                <span class="mode-state">{{ mode.unknown ? '未知' : mode.stateText }}</span>
+              </UiButton>
+            </template>
+            <span>{{ mode.tooltip }}</span>
+          </UiTooltip>
+        </template>
       </div>
     </section>
 
@@ -115,6 +146,9 @@
 import UiButton from '@/shared/ui/button/Button.vue'
 import UiCard from '@/shared/ui/card/Card.vue'
 import UiIcon from '@/shared/ui/icon/Icon.vue'
+import UiList from '@/shared/ui/navigation/List.vue'
+import UiListItem from '@/shared/ui/navigation/ListItem.vue'
+import UiMenu from '@/shared/ui/overlay/Menu.vue'
 import UiTooltip from '@/shared/ui/overlay/Tooltip.vue'
 // 渠道页：概览、路由开关、流量统计与渠道编排。
 // 渠道数据由 channelStore 持有；本页负责进入时加载、停留期间自动刷新、离开时停止。
@@ -135,7 +169,7 @@ import { useCountUp } from '@/shared/composables/useCountUp'
 import { useRoutingModes } from '@/features/channels/composables/useRoutingModes'
 import { useToast } from '@/shared/composables/useToast'
 import { findNavigation } from '@/router/navigation'
-import { api, type ApiTab, type Channel } from '@/api'
+import { api, clientIdentityLabel, type ApiTab, type Channel, type ClientDisguiseIdentity } from '@/api'
 import { useChannelStore } from '@/features/channels/stores/channel'
 import { useDialogStore } from '@/features/channels/stores/dialog'
 import { usePreferencesStore } from '@/shared/stores/preferences'
@@ -248,22 +282,39 @@ const handleDeleteChannel = async (channelId: number, kind?: ApiTab) => {
 }
 
 const routing = useRoutingModes(showToast)
-const modes = computed(() => [
+interface ModeControl {
+  key: string
+  label: string
+  enabled: boolean
+  stateText: string
+  unknown: boolean
+  loading: boolean
+  color?: string
+  icon: string
+  tooltip: string
+  options?: Array<{ label: string; value: ClientDisguiseIdentity; active: boolean }>
+  select?: (identity: ClientDisguiseIdentity) => void
+  toggle?: () => void
+}
+const modes = computed<ModeControl[]>(() => [
   ...(routing.disguiseProtocol.value ? [{
     key: 'disguise',
     label: routing.disguiseLabel.value,
     enabled: routing.disguiseEnabled.value,
+    stateText: routing.disguiseEnabled.value ? clientIdentityLabel(routing.disguiseIdentity.value) : '关',
     unknown: routing.disguiseUnknown.value,
     loading: routing.disguiseLoading.value,
     color: 'success',
     icon: routing.disguiseEnabled.value ? 'mdi-robot' : 'mdi-robot-outline',
     tooltip: routing.disguiseTooltip.value,
-    toggle: routing.toggleClientDisguise
+    options: routing.disguiseOptions.value,
+    select: routing.setClientDisguiseIdentity
   }] : []),
   {
     key: 'fuzzy',
     label: '自动故障转移',
     enabled: routing.fuzzyEnabled.value,
+    stateText: routing.fuzzyEnabled.value ? '开' : '关',
     unknown: routing.fuzzyUnknown.value,
     loading: routing.fuzzyLoading.value,
     color: 'warning',

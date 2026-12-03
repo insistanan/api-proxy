@@ -187,18 +187,18 @@ export function useChannelQuickMode(deps: UseChannelQuickModeDeps) {
     if (!isEditing.value && isQuickMode.value) parseQuickInput()
   })
 
-  const identityServiceType = computed(() => isQuickMode.value && !props.channel ? quickServiceType.value : form.serviceType)
-  const supportsClientIdentity = computed(() => supportsChannelClientIdentity(props.channelType, identityServiceType.value))
-  // 显式身份与上游协议解耦，可跨协议选择；仅「继承全局设置」仍按上游协议跟随对应全局开关。
-  const clientIdentityFollowsClaude = computed(() => identityServiceType.value === 'claude')
+  const supportsClientIdentity = computed(() => supportsChannelClientIdentity(props.channelType))
+  // 继承身份按入口协议读取设置页配置；显式身份可跨上游协议生效。
   const clientIdentityModeItems = computed(() => [
-    { title: `继承全局设置（${clientIdentityFollowsClaude.value ? 'Claude Code' : 'Codex'}）`, value: 'inherit' },
+    { title: '继承全局设置（按入口协议）', value: 'inherit' },
     { title: '不伪装（普通 API）', value: 'api' },
     { title: '伪装为 Claude Code', value: 'claude-code' },
-    { title: '伪装为 Codex CLI', value: 'codex' }
+    { title: '伪装为 Codex CLI', value: 'codex' },
+    { title: '伪装为 Antigravity', value: 'antigravity' },
+    { title: '伪装为 OpenCode', value: 'opencode' }
   ])
   const clientIdentityHint = computed(() =>
-    `显式选择与上游协议无关、无视全局开关；继承时跟随 ${clientIdentityFollowsClaude.value ? 'Claude' : 'Codex'} 伪装开关。跨协议伪装由上游自行判定。`
+    '继承时使用设置页中该渠道所属入口协议（Messages / Responses / Chat / Gemini）选择的身份；显式选择与入口协议无关。伪装 Antigravity 时会同时清洗其它 Agent 的系统提示词指纹。'
   )
 
   return {

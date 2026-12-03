@@ -38,6 +38,15 @@ func newFixtureService(t *testing.T, upstream config.UpstreamConfig) (*Service, 
 	upstream.ModelMapping = map[string][]string{"requested": {"wrong-model"}}
 	upstream.DefaultModel = "wrong-default"
 	upstream.ReasoningEffort = "high"
+	// 指纹采样用例固定使用显式身份，避免依赖入口协议的全局继承状态。
+	switch upstream.ServiceType {
+	case "claude":
+		upstream.ClientIdentityMode = config.ClientIdentityClaudeCode
+	case "responses":
+		upstream.ClientIdentityMode = config.ClientIdentityCodex
+	default:
+		upstream.ClientIdentityMode = config.ClientIdentityAPI
+	}
 	data, err := json.Marshal(config.Config{
 		Settings: config.SettingsConfig{Gateway: config.DefaultGatewaySettings()},
 		Upstream: []config.UpstreamConfig{upstream}, ClaudeCodeDisguiseEnabled: true, CodexDisguiseEnabled: true,

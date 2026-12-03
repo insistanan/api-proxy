@@ -42,7 +42,8 @@ func validateChannelUpdates(updates UpstreamUpdate) error {
 	}
 	if updates.ClientIdentityMode != nil {
 		switch strings.TrimSpace(*updates.ClientIdentityMode) {
-		case "", ClientIdentityInherit, ClientIdentityAPI, ClientIdentityLegacy, ClientIdentityClaudeCode, ClientIdentityCodex:
+		case "", ClientIdentityInherit, ClientIdentityAPI, ClientIdentityLegacy,
+			ClientIdentityClaudeCode, ClientIdentityCodex, ClientIdentityAntigravity, ClientIdentityOpenCode:
 		default:
 			return proxyConfigErrorf("客户端身份模式无效")
 		}

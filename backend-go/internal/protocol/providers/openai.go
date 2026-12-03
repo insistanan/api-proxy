@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"insistanan/api-proxy/internal/dialogue/conversation"
+	"io"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -165,8 +166,23 @@ func (p *OpenAIProvider) buildRequest(input RequestInput, upstream *config.Upstr
 	req.Header.Del("X-Stainless-Timeout")
 	req.Header.Del("X-App")
 
+	compatibility, identity := upstream.ResolveClientIdentity()
+	upstreamreq.PrepareTargetIdentity(req.Header, "openai", compatibility, identity)
+	if compatibility {
+		upstreamreq.SeedDisguiseSession(req.Header, input.ConversationID, identity)
+		reqBodyBytes = upstreamreq.ApplyDisguisedIdentity(
+			req.Header,
+			reqBodyBytes,
+			identity,
+			upstreamreq.BodyFormatChat,
+			claudeReq.Stream,
+		)
+		req.Body = io.NopCloser(bytes.NewReader(reqBodyBytes))
+		req.ContentLength = int64(len(reqBodyBytes))
+		req.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(reqBodyBytes)), nil }
+		req.Header.Del("Content-Length")
+	}
 	upstreamreq.SetAuthenticationHeader(req.Header, apiKey)
-	upstreamreq.PrepareTargetIdentity(req.Header, "openai", false, "")
 
 	return &RequestOutcome{Request: req, OriginalBody: originalBodyBytes}, nil
 }
