@@ -1,14 +1,16 @@
 <template>
   <div class="request-logs-view" :class="{ 'system-tab-active': activeTab === 'system' }">
-    <PageHeader title="请求与会话观测" description="查看上游尝试、会话轨迹，以及模型每次调用的上下文与变化。" />
-    <LogStorageStatus />
-    <div class="logs-toolbar">
-      <UiTabs v-model="activeTab" color="primary" density="comfortable" class="logs-tabs">
-        <UiButton role="tab" variant="text" value="request">模型调用</UiButton>
-        <UiButton role="tab" variant="text" value="stats">统计概览</UiButton>
-        <UiButton role="tab" variant="text" value="system">会话轨迹</UiButton>
-        <UiButton role="tab" variant="text" value="runtime">运行日志</UiButton>
-      </UiTabs>
+    <div class="logs-page-header">
+      <PageHeader title="请求与会话观测" description="查看上游尝试、会话轨迹，以及模型每次调用的上下文与变化。" />
+      <div class="logs-toolbar">
+        <UiTabs v-model="activeTab" color="primary" density="comfortable" class="logs-tabs">
+          <UiButton role="tab" variant="text" value="request">模型调用</UiButton>
+          <UiButton role="tab" variant="text" value="stats">统计概览</UiButton>
+          <UiButton role="tab" variant="text" value="system">会话轨迹</UiButton>
+          <UiButton role="tab" variant="text" value="runtime">运行日志</UiButton>
+        </UiTabs>
+      </div>
+      <LogStorageStatus class="logs-storage" />
     </div>
 
     <div v-show="activeTab === 'request'" class="request-tab-panel">
@@ -652,10 +654,15 @@ onBeforeUnmount(() => {
   @apply [height:calc(100dvh_-_var(--app-header-height)_-_var(--app-content-gap)_-_var(--app-content-gap))] min-h-0 overflow-hidden;
 }
 
-.request-logs-view > :deep(.page-header) { @apply shrink-0 mb-0; }
+.logs-page-header { @apply grid [grid-template-columns:minmax(0,_1fr)_auto] items-center gap-x-6 gap-y-1 shrink-0 pb-3 border-b border-border; }
+.logs-page-header > :deep(.page-header) { @apply mb-0; }
+.logs-storage { @apply col-span-full min-w-0; }
+.logs-storage :deep(.storage-details) { @apply m-0; }
+.logs-storage :deep(summary) { @apply py-1; }
+.logs-storage :deep(.storage-details[open]) { @apply max-h-[25dvh] overflow-y-auto; }
 
 .logs-toolbar {
-  @apply flex items-center justify-start gap-4 p-0 shrink-0;
+  @apply flex items-center justify-end min-w-0 p-0 shrink-0;
 }
 
 .logs-actions {
@@ -741,9 +748,10 @@ onBeforeUnmount(() => {
 }
 
 @media (max-width: 900px) {
-  .logs-toolbar {
-    @apply items-start flex-col;
-  }
+  .logs-page-header { @apply grid-cols-1 gap-y-2; }
+  .logs-toolbar { @apply justify-start overflow-x-auto; }
+  .logs-tabs { @apply w-full; }
+  .logs-tabs :deep([role=tab]) { @apply min-w-0 flex-1; }
 
   .logs-actions {
     @apply justify-start;

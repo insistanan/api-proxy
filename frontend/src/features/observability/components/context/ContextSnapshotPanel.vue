@@ -1,17 +1,16 @@
 <template>
   <section class="context-snapshot" aria-label="本次调用的上下文组成">
     <div class="context-heading">
-      <strong>上下文组成</strong>
-      <span>{{ completenessLabel }}</span>
-      <span v-if="snapshot.completeness !== 'unavailable'">{{ snapshot.messageCount }} / {{ snapshot.originalMessages }} 条消息 · {{ estimatedLabel(snapshot.estimatedTokens) }}</span>
+      <div class="context-heading-label"><strong>上下文组成</strong><span>{{ completenessLabel }}</span></div>
+      <div v-if="snapshot.completeness !== 'unavailable'" class="context-summary"><span>{{ snapshot.messageCount }} / {{ snapshot.originalMessages }} 条消息</span><strong>{{ estimatedLabel(snapshot.estimatedTokens) }}</strong></div>
     </div>
-    <p class="context-notice">{{ snapshot.notice }}</p>
+    <p v-if="snapshot.notice" class="context-notice">{{ snapshot.notice }}</p>
     <p v-if="snapshot.inputChange" class="context-notice">与入口采集内容比较：{{ snapshot.inputChange.comparable ? `新增 ${snapshot.inputChange.added} 块，移除 ${snapshot.inputChange.removed} 块${snapshot.inputChange.orderChanged ? '，顺序变化' : ''}` : snapshot.inputChange.notice }}。协议转换也可能改变内容块结构。</p>
     <div v-if="snapshot.parts.length" class="composition" aria-label="各类内容的估算比例">
       <span v-for="part in snapshot.parts" :key="part.kind" :style="{ flex: Math.max(part.estimatedTokens, 1), backgroundColor: contextKind(part.kind).color }" :title="`${contextKind(part.kind).label}：${estimatedLabel(part.estimatedTokens)}`"></span>
     </div>
     <div class="context-legend">
-      <span v-for="part in snapshot.parts" :key="part.kind"><i :style="{ backgroundColor: contextKind(part.kind).color }"></i>{{ contextKind(part.kind).label }} {{ estimatedLabel(part.estimatedTokens) }}</span>
+      <div v-for="part in snapshot.parts" :key="part.kind"><span><i :style="{ backgroundColor: contextKind(part.kind).color }"></i>{{ contextKind(part.kind).label }}</span><strong>{{ estimatedLabel(part.estimatedTokens) }}</strong></div>
     </div>
     <details v-if="snapshot.items?.length" @toggle="browseOpen = ($event.target as HTMLElement).hasAttribute('open')">
       <summary>按内容块浏览 · {{ snapshot.items.length }} 项{{ snapshot.itemsLimited ? '（仅列出前 256 项）' : '' }}</summary>
@@ -52,13 +51,19 @@ watch(() => props.snapshot, () => { selectedPath.value = props.snapshot.items?.[
 <style scoped>
 @reference "@/styles/index.css";
 
-.context-snapshot { @apply [padding:14px_0] [border-bottom:1px_solid_color-mix(in_srgb,_var(--foreground)_12%,_transparent)] mb-4; }
-.context-heading { @apply flex items-baseline flex-wrap gap-3; }
-.context-heading span, .context-notice { @apply [font-size:12px] [color:color-mix(in_srgb,_var(--foreground)_65%,_transparent)]; }
+.context-snapshot { @apply py-3 border-b border-border mb-4; }
+.context-heading { @apply flex items-baseline justify-between flex-wrap gap-3; }
+.context-heading-label { @apply flex items-baseline flex-wrap gap-2; }
+.context-heading-label > strong { @apply text-sm font-semibold; }
+.context-summary { @apply flex items-baseline flex-wrap gap-3 tabular-nums; }
+.context-summary > strong { @apply text-sm font-semibold; }
+.context-heading span, .context-notice { @apply text-xs text-muted-foreground; }
 .context-notice { @apply [margin:8px_0_12px]; }
 .composition { @apply flex h-2 overflow-hidden rounded-badge [gap:1px]; }
-.context-legend { @apply flex flex-wrap [gap:8px_18px] [margin:12px_0] [font-size:12px]; }
-.context-legend span { @apply flex gap-1.5 items-center; }
-.context-legend i { @apply w-2 h-2 rounded-badge; }
+.context-legend { @apply grid [grid-template-columns:repeat(auto-fit,_minmax(200px,_1fr))] gap-x-6 gap-y-2 my-3 text-xs; }
+.context-legend > div { @apply flex justify-between items-center gap-2; }
+.context-legend span { @apply flex gap-1.5 items-center text-muted-foreground; }
+.context-legend strong { @apply font-medium tabular-nums; }
+.context-legend i { @apply w-1.5 h-1.5 shrink-0 rounded-badge; }
 summary { @apply [padding:8px_0] cursor-pointer [font-size:13px]; }
 </style>

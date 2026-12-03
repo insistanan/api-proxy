@@ -1,25 +1,48 @@
 <template>
-  <section class="context-trend" aria-label="全会话上下文趋势">
+  <section class="context-trend panel-surface" aria-label="全会话上下文趋势" :aria-busy="loading">
     <div class="trend-heading">
-      <div><strong>上下文趋势</strong><p v-if="overview">全会话 {{ overview.calls }} 次调用 · {{ overview.knownCalls }} 次有可比较快照</p></div>
+      <div><strong>上下文概览</strong><p v-if="overview">全会话 {{ overview.calls }} 次调用 · {{ overview.knownCalls }} 次有可比较快照</p></div>
       <UiBadge v-if="peakPoint" size="small" variant="tonal" color="secondary">峰值 {{ estimatedLabel(peakPoint.peak?.estimatedTokens || 0) }}</UiBadge>
     </div>
     <UiAlert v-if="error" type="error" variant="tonal" density="compact">{{ error }} <UiButton size="small" variant="text" @click="load">重试</UiButton></UiAlert>
     <p v-else-if="!overview">{{ loading ? '正在读取会话摘要…' : '暂无趋势数据' }}</p>
     <p v-else-if="overview.calls === 0">暂无会话日志，记录可能尚未生成或已清理。</p>
     <template v-if="overview && overview.calls > 0">
-      <p class="trend-description">{{ overview.bucketSize > 1 ? `每组最多 ${overview.bucketSize} 次调用，显示组内上下文估算峰值` : '按调用顺序展示已保存输入的上下文估算' }}。尾部摘要、缺失数据与服务端历史引用不参与比较。</p>
       <template v-if="overview.knownCalls">
-        <apexchart type="bar" height="230" :options="chartOptions" :series="series" @data-point-selection="selectPoint" />
-        <div class="trend-selection">
-          <UiSelect v-model="selectedPointIndex" :items="pointItems" label="选择趋势点" density="compact" hide-details clearable />
-          <UiButton size="small" variant="tonal" color="primary" :disabled="!selectedPoint?.requestId" @click="selectedPoint?.requestId && emit('locate', selectedPoint.requestId)">定位调用</UiButton>
-          <span v-if="selectedDelta != null" :class="selectedDelta > 0 ? 'delta-up' : selectedDelta < 0 ? 'delta-down' : ''">
-            较前一快照 {{ selectedDelta > 0 ? '+' : '' }}{{ selectedDelta.toLocaleString() }} Token
-          </span>
+        <div class="trend-workspace">
+          <div class="context-readout">
+            <span class="readout-label">{{ snapshotLabel }}</span>
+            <template v-if="displayPoint?.peak">
+              <div class="readout-value"><strong>≈{{ displayPoint.peak.estimatedTokens.toLocaleString() }}</strong><span>Token</span></div>
+              <p class="readout-meta">{{ displayPoint.peak.messageCount }} 条已保存消息<span v-if="displayPoint.requestId"> · #{{ displayPoint.requestId.slice(0, 8) }}</span></p>
+              <div class="context-composition" aria-label="已保存内容的估算分布">
+                <span v-for="part in displayParts" :key="part.kind" :style="{ flexGrow: part.estimatedTokens, backgroundColor: contextKind(part.kind).color }" :title="`${contextKind(part.kind).label}：${estimatedLabel(part.estimatedTokens)}`"></span>
+              </div>
+              <dl class="composition-legend">
+                <div v-for="part in displayParts" :key="part.kind">
+                  <dt><i :style="{ backgroundColor: contextKind(part.kind).color }"></i>{{ contextKind(part.kind).label }}</dt>
+                  <dd>{{ part.estimatedTokens.toLocaleString() }}</dd>
+                </div>
+              </dl>
+            </template>
+            <p v-else class="readout-empty">所选趋势点没有可比较的上下文快照。</p>
+            <p class="readout-footnote">仅估算已保存内容，非模型窗口占用。</p>
+          </div>
+          <div class="trend-chart">
+            <div class="trend-chart-heading"><strong>上下文变化</strong><span>{{ overview.bucketSize > 1 ? `每组最多 ${overview.bucketSize} 次调用 · 组内峰值` : '按调用顺序' }}</span></div>
+            <apexchart type="bar" height="190" :options="chartOptions" :series="series" @data-point-selection="selectPoint" />
+            <div class="trend-selection">
+              <UiSelect v-model="selectedPointIndex" :items="pointItems" label="选择趋势点" density="compact" hide-details clearable />
+              <UiButton size="small" variant="tonal" color="primary" :disabled="!selectedPoint?.requestId" @click="selectedPoint?.requestId && emit('locate', selectedPoint.requestId)">定位调用</UiButton>
+            </div>
+            <p v-if="selectedDelta != null" class="trend-delta" :class="selectedDelta > 0 ? 'delta-up' : selectedDelta < 0 ? 'delta-down' : ''">
+              较前一快照 {{ selectedDelta > 0 ? '+' : '' }}{{ selectedDelta.toLocaleString() }} Token
+            </p>
+          </div>
         </div>
         <details class="trend-data">
           <summary>查看上下文估算数据</summary>
+          <p class="trend-description">{{ overview.bucketSize > 1 ? `每组最多 ${overview.bucketSize} 次调用，显示组内上下文估算峰值` : '按调用顺序展示已保存输入的上下文估算' }}。尾部摘要、缺失数据与服务端历史引用不参与比较。</p>
           <div class="trend-data__scroll">
             <UiTable density="compact">
               <thead><tr><th>时间</th><th>调用 / 有快照</th><th>峰值估算</th><th>请求</th></tr></thead>
@@ -29,7 +52,6 @@
         </details>
       </template>
       <p v-else>历史日志尚未记录可比较的上下文摘要；新调用将在结束后出现在这里。</p>
-      <div class="trend-scale"><span>会话开始</span><span>柱形为组内峰值，不表示每一轮都达到该值</span><span>最近调用</span></div>
     </template>
   </section>
 </template>
@@ -59,8 +81,12 @@ const selectedPointIndex = ref<number | null>(null)
 const chartColors = useChartColors()
 let revision = 0
 let loadedKey = ''
-const peakPoint = computed(() => overview.value?.points.reduce<ContextTrendPoint | undefined>((highest, point) => (point.peak?.estimatedTokens || 0) > (highest?.peak?.estimatedTokens || 0) ? point : highest, undefined))
+const peakPoint = computed(() => overview.value?.points.reduce<ContextTrendPoint | undefined>((highest, point) => point.peak && (!highest?.peak || point.peak.estimatedTokens > highest.peak.estimatedTokens) ? point : highest, undefined))
 const selectedPoint = computed(() => typeof selectedPointIndex.value === 'number' ? overview.value?.points[selectedPointIndex.value] : undefined)
+const latestPoint = computed(() => overview.value?.points.slice().reverse().find(point => point.peak))
+const displayPoint = computed(() => selectedPoint.value || latestPoint.value)
+const displayParts = computed(() => [...(displayPoint.value?.peak?.parts || [])].sort((a, b) => b.estimatedTokens - a.estimatedTokens))
+const snapshotLabel = computed(() => selectedPoint.value ? '所选趋势点快照' : (overview.value?.bucketSize || 1) > 1 ? '最近一组的峰值快照' : '最近可比较快照')
 const selectedDelta = computed(() => {
   const index = selectedPointIndex.value
   if (typeof index !== 'number' || !selectedPoint.value?.peak) return null
@@ -73,7 +99,7 @@ const series = computed(() => kinds.value.map(kind => ({
   name: contextKind(kind).label,
   data: overview.value?.points.map(point => ({
     x: point.firstAt,
-    y: point.peak?.parts.find(part => part.kind === kind)?.estimatedTokens || 0
+    y: point.peak ? point.peak.parts.find(part => part.kind === kind)?.estimatedTokens || 0 : null
   })) || []
 })))
 const chartOptions = computed<ApexOptions>(() => {
@@ -117,17 +143,42 @@ onBeforeUnmount(() => { revision++ })
 <style scoped>
 @reference "@/styles/index.css";
 
-.context-trend { @apply mb-5 p-4 [border:1px_solid_color-mix(in_srgb,_var(--outline)_18%,_transparent)] rounded-card [background:color-mix(in_srgb,_var(--surface-bright)_25%,_transparent)]; }
-.trend-heading { @apply flex items-start justify-between gap-3; }
-.trend-heading p, .trend-description, .trend-scale { @apply [margin:5px_0_0] text-muted-foreground [font-size:12px]; }
-.trend-description { @apply mb-2; }
+.context-trend { @apply my-4 p-4 border border-border rounded-card; container: context-overview / inline-size; }
+.trend-heading { @apply flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-border; }
+.trend-heading strong { @apply text-sm font-semibold; }
+.trend-heading p, .trend-description { @apply mt-1 text-muted-foreground text-xs; }
+.trend-description { @apply mb-2 leading-relaxed; }
+.trend-workspace { @apply grid [grid-template-columns:minmax(180px,_0.8fr)_minmax(0,_1.6fr)] gap-5 pt-4; }
+.context-readout { @apply min-w-0 pr-5 border-r border-border; }
+.readout-label { @apply text-xs font-medium text-muted-foreground; }
+.readout-value { @apply flex flex-wrap items-baseline gap-2 mt-1 tabular-nums; }
+.readout-value strong { @apply text-[28px] leading-tight font-semibold tracking-tight; }
+.readout-value > span { @apply text-xs text-muted-foreground; }
+.readout-meta { @apply mt-1 text-[11px] text-muted-foreground; }
+.context-composition { @apply flex h-2 gap-px overflow-hidden rounded-badge mt-4 mb-3 bg-muted; }
+.context-composition span { @apply basis-0; }
+.composition-legend { @apply grid gap-1.5 m-0 text-xs; }
+.composition-legend > div { @apply flex items-center justify-between gap-3; }
+.composition-legend dt { @apply flex items-center gap-1.5 min-w-0 text-muted-foreground; }
+.composition-legend i { @apply w-1.5 h-1.5 shrink-0 rounded-badge; }
+.composition-legend dd { @apply m-0 tabular-nums; }
+.readout-footnote, .readout-empty { @apply mt-3 text-[11px] leading-relaxed text-muted-foreground; }
+.trend-chart { @apply min-w-0; }
+.trend-chart-heading { @apply flex flex-wrap items-center justify-between gap-2 text-xs; }
+.trend-chart-heading strong { @apply font-medium; }
+.trend-chart-heading span { @apply text-muted-foreground; }
 .trend-selection { @apply flex items-center gap-2.5 flex-wrap; }
-.trend-selection .ui-field-root { @apply [flex:1_1_260px]; }
-.trend-selection > span { @apply [font-size:12px] tabular-nums; }
+.trend-selection .ui-field-root { @apply [flex:1_1_180px] min-w-0; }
+.trend-delta { @apply mt-2 text-xs tabular-nums; }
 .delta-up { @apply text-warning; }
 .delta-down { @apply text-success; }
-.trend-data { @apply mt-2 text-muted-foreground [font-size:12px]; }
+.trend-data { @apply mt-3 pt-2 border-t border-border text-muted-foreground text-xs; }
 .trend-data summary { @apply [padding:6px_0] cursor-pointer; }
 .trend-data__scroll { @apply max-h-65 overflow-auto; }
-.trend-scale { @apply flex justify-between gap-3 flex-wrap mt-2; }
+@container context-overview (max-width: 620px) {
+  .trend-workspace { @apply grid-cols-1 gap-4; }
+  .context-readout { @apply border-r-0 border-b pr-0 pb-4; }
+  .composition-legend { @apply grid-cols-2 gap-x-6; }
+}
+@container context-overview (max-width: 340px) { .composition-legend { @apply grid-cols-1; } }
 </style>

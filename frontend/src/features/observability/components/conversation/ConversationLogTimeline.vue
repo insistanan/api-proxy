@@ -1,12 +1,16 @@
 <template>
-  <div class="conversation-timeline">
-    <div class="timeline-actions">
-      <UiButton v-if="shownCount < requests.length || logs.nextRequestCursor" size="small" variant="text" :loading="logs.roundsLoading" @click="loadEarlier">加载更早的请求</UiButton>
-      <UiButton v-if="logs.anchored" size="small" variant="tonal" @click="logs.loadRounds({ latest: true })">回到最新请求</UiButton>
-      <UiButton size="small" variant="text" prepend-icon="mdi-unfold-more-horizontal" :disabled="!rows.length" @click="expandAll">展开当前调用</UiButton>
-      <UiButton size="small" variant="text" prepend-icon="mdi-chevron-up" :disabled="!opened.size" @click="collapseAll">全部收起</UiButton>
-      <span class="text-xs text-muted-foreground">显示 {{ visible.length }} 次调用；一次用户轮次可能包含多次调用</span>
+  <div class="conversation-timeline" :style="{ '--timeline-dock-height': `${dockHeight}px` }">
+    <div ref="dock" class="timeline-dock" :class="{ 'timeline-dock--sticky': docked }">
+      <slot name="heading"></slot>
+      <div class="timeline-actions">
+        <UiButton v-if="shownCount < requests.length || logs.nextRequestCursor" size="small" variant="text" :loading="logs.roundsLoading" @click="loadEarlier">加载更早的请求</UiButton>
+        <UiButton v-if="logs.anchored" size="small" variant="tonal" @click="logs.loadRounds({ latest: true })">回到最新请求</UiButton>
+        <UiButton size="small" variant="text" prepend-icon="mdi-unfold-more-horizontal" :disabled="!rows.length" @click="expandAll">展开当前调用</UiButton>
+        <UiButton size="small" variant="text" prepend-icon="mdi-chevron-up" :disabled="!opened.size" @click="collapseAll">全部收起</UiButton>
+        <span class="timeline-scope" title="一次用户轮次可能包含多次调用">显示 {{ visible.length }} 次调用</span>
+      </div>
     </div>
+    <slot name="overview"></slot>
     <div v-if="!requests.length" class="p-4 text-muted-foreground">{{ logs.roundsLoading ? '正在加载调用…' : '此会话没有可用的请求记录。' }}</div>
     <details
       v-for="row in rows"
@@ -88,12 +92,15 @@ import ToolTraceLinks from '@/features/observability/components/conversation/Too
 import { formatDateTime } from '@/shared/utils/datetime'
 import { useAutoRefresh } from '@/shared/composables/useAutoRefresh'
 
-const props = defineProps<{ groupKey: string; requests: SystemLogSummary[]; highlightRequestId?: string }>()
+const props = defineProps<{ groupKey: string; requests: SystemLogSummary[]; highlightRequestId?: string; docked?: boolean }>()
 const emit = defineEmits<{ inspect: [requestId: string] }>()
 const logs = useLogSession()
 const shownCount = ref(3)
 const opened = ref(new Set<string>())
 const now = ref(Date.now())
+const dock = ref<HTMLElement | null>(null)
+const dockHeight = ref(0)
+let dockObserver: ResizeObserver | undefined
 let generation = 0
 let loadedGroupKey = ''
 let latestRequestId = ''
@@ -148,6 +155,15 @@ function requestDuration(summary: SystemLogSummary): string {
 
 const { start: startClock } = useAutoRefresh(() => { now.value = Date.now() }, computed(() => !rows.value.some(row => row.active)), 1000)
 onMounted(startClock)
+onMounted(() => {
+  if (!props.docked || !dock.value) return
+  // 吸顶栏在收拢、换行和字体变化时都会变高，调用标题跟随真实高度避让。
+  dockObserver = new ResizeObserver(([entry]) => {
+    if (entry) dockHeight.value = entry.target.getBoundingClientRect().height
+  })
+  dockHeight.value = dock.value.getBoundingClientRect().height
+  dockObserver.observe(dock.value)
+})
 
 async function loadOpened() {
   const revision = ++generation
@@ -211,15 +227,19 @@ watch(() => `${props.groupKey}:${conversationVersion(logs.selectedConversation)}
   void revealHighlight()
 }, { immediate: true })
 watch(() => props.highlightRequestId, () => { void revealHighlight() })
-onBeforeUnmount(() => { generation++ })
+onBeforeUnmount(() => { generation++; dockObserver?.disconnect() })
 </script>
 
 <style scoped>
 @reference "@/styles/index.css";
 
-.timeline-actions { @apply flex items-center gap-2 flex-wrap mb-4; }
+.timeline-dock { @apply mb-3; }
+.timeline-dock--sticky { @apply sticky top-0 z-10 border-b border-border [background:var(--surface)] px-3 rounded-t-control; overflow-anchor: none; }
+.timeline-actions { @apply flex items-center gap-1 flex-wrap py-2; }
+.timeline-scope { @apply ml-auto text-xs text-muted-foreground tabular-nums; }
 .timeline-round {
-  @apply [border:1px_solid_color-mix(in_srgb,_var(--outline)_40%,_transparent)] [border-left:4px_solid_color-mix(in_srgb,_var(--outline)_40%,_transparent)] rounded-control bg-card mb-4 [overflow-wrap:anywhere];
+  @apply border border-border [border-left:3px_solid_var(--border)] rounded-control bg-card mb-3 [overflow-wrap:anywhere];
+  scroll-margin-top: calc(var(--timeline-dock-height, 0px) + 12px);
 }
 .timeline-round.round-success { @apply [border-left-color:color-mix(in_srgb,_var(--success)_75%,_transparent)]; }
 .timeline-round.round-warning { @apply [border-left-color:color-mix(in_srgb,_var(--warning)_75%,_transparent)]; }
@@ -228,14 +248,12 @@ onBeforeUnmount(() => { generation++ })
 .timeline-round.round-secondary { @apply [border-left-color:color-mix(in_srgb,_var(--secondary)_60%,_transparent)]; }
 .timeline-round.highlighted { @apply border-primary [box-shadow:0_0_0_1px_var(--primary)]; }
 .round-header {
-  @apply sticky top-0 [z-index:2] flex items-center gap-2.5 flex-wrap [padding:12px_16px] cursor-pointer [background:var(--surface)] [border-bottom:1px_solid_color-mix(in_srgb,_var(--outline)_18%,_transparent)] [border-radius:10px_10px_0_0] [list-style:none] [font-size:14px];
+  @apply sticky [top:var(--timeline-dock-height,_0px)] [z-index:2] flex items-center gap-2 flex-wrap [padding:10px_14px] cursor-pointer [background:var(--surface)] border-b border-border rounded-t-control [list-style:none] text-[13px];
 }
 .round-header::-webkit-details-marker { @apply hidden; }
 .timeline-round:not([open]) .round-header { @apply [border-bottom-color:transparent]; }
 .round-header:focus-visible { @apply [outline:2px_solid_var(--primary)] [outline-offset:-2px]; }
-.round-index {
-  @apply [font-size:12px] font-bold [padding:2px_10px] rounded-dialog [background:color-mix(in_srgb,_var(--primary)_12%,_transparent)] text-primary whitespace-nowrap;
-}
+.round-index { @apply text-[11px] font-semibold font-mono px-2 py-1 rounded-badge bg-primary/8 text-primary whitespace-nowrap; }
 .round-time { @apply [font-size:13px] [color:color-mix(in_srgb,_var(--foreground)_75%,_transparent)] whitespace-nowrap; }
 .round-meta { @apply [font-size:12px] [color:color-mix(in_srgb,_var(--foreground)_55%,_transparent)]; }
 .round-prompt { @apply basis-full min-w-0 truncate text-sm text-foreground; }
@@ -254,4 +272,5 @@ onBeforeUnmount(() => { generation++ })
   @apply [font-size:12px] font-semibold [letter-spacing:0.02em] [color:color-mix(in_srgb,_var(--foreground)_55%,_transparent)] [margin:16px_0_8px];
 }
 .attempt-summary { @apply [padding:6px_0]; }
+@media (prefers-reduced-motion: reduce) { .round-chevron { @apply transition-none; } }
 </style>

@@ -23,7 +23,8 @@
         </section>
         <section v-else-if="activeSection === 'export'" aria-labelledby="export-title">
           <h2 id="export-title" class="mb-5 text-lg font-semibold">导出配置</h2>
-          <p>下载网关当前生效的配置，包含所有渠道、分组和全局设置。页面上未保存的修改不会导出。</p>
+          <p>下载网关当前生效的 config.json，包含所有协议的渠道、分组，以及网络、请求与日志、内容安全、客户端伪装、通用提示词和 Skills 目录设置。页面上未保存的修改不会导出。</p>
+          <p class="mt-2 text-sm text-muted-foreground">导出时会移除已退役的意图匹配、语义检测、旧压缩配置和临时调度状态。此文件不包含外观偏好、模型建议、MCP / Skills 内容、客户端配置、启动环境变量或数据库；完整迁移需另行备份。</p>
           <p class="mt-2 text-sm text-muted-foreground">将下载的 <code>config.json</code> 替换到程序运行目录下的 <code>.config/config.json</code> 即可。文件包含渠道密钥，请妥善保管。</p>
           <UiAlert v-if="exportNotice" :type="exportNotice.type" variant="tonal" density="compact" class="mt-5">
             {{ exportNotice.message }}
