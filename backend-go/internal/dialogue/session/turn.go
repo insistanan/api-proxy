@@ -84,6 +84,9 @@ func (sm *SessionManager) release(id string, snapshotBytes int) {
 	sm.pruneCacheLocked("")
 }
 
+// Commit 提交本轮新增条目并移交所有权：Snapshot 与 items 中的容器（slice、map）
+// 在 Commit 之后归缓存所有，调用方不得再改动；只读访问（如会话 ID）不受限。
+// 违反该约定会破坏缓存与磁盘历史的完整性，且不会立即报错。
 func (t *Turn) Commit(ctx context.Context, items []types.ResponsesItem, tokens int, vision bool, responseID, owner string, replace bool) error {
 	if t == nil {
 		return fmt.Errorf("请求缺少历史快照")

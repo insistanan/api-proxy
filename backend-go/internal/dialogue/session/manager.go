@@ -358,18 +358,13 @@ func (sm *SessionManager) commitSnapshot(ctx context.Context, current *Session, 
 	sm.mu.RLock()
 	budget := sm.historyBudget()
 	sm.mu.RUnlock()
-	cacheHistory := sm.store == nil || budget <= 0 || sessionCacheBytes(&next) <= budget
-	var size int
+	// 克隆不改变条目结构，记账在发布前只算一次；预算不足的历史直接持久化，不进缓存。
+	size := sessionCacheBytes(&next)
+	cacheHistory := sm.store == nil || budget <= 0 || size <= budget
 	originalIDBytes := len(next.ID)
-	if cacheHistory {
-		// 只有发布到缓存的正文才需脱离调用方；超预算历史直接持久化，不再复制后丢弃。
-		next.Messages, err = cloneResponsesItems(next.Messages)
-		if err != nil {
-			return fmt.Errorf("复制已提交会话历史失败: %w", err)
-		}
-		// 类型化输入可能在复制时转成 JSON 容器，预算按实际要发布的快照记账。
-		size = sessionCacheBytes(&next)
-	}
+	// 所有权随提交转移：调用方快照本就是请求独占的深拷贝（缓存命中 cloneSession，
+	// 冷加载直接移交），新增 items 同样归请求所有，Commit 后不得再改动其中的容器。
+	// 合并数组由 MergeResponsesItemsDedup 新建，缓存直接发布，不再整份深拷贝。
 	lockStart := time.Now()
 	lockAttempted := false
 	err = sm.withConversation(ctx, next.ConversationID, func() error {
