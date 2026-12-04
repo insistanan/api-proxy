@@ -274,12 +274,10 @@ func (a *app) initStores() error {
 	}
 	a.registerCleanup("指标存储", a.metricsStore.Close)
 
-	// 历史 API Key 属运行时数据，跟随指标库保存；未启用持久化时继续留在配置文件。
-	if a.metricsStore != nil {
-		a.cfgManager.SetHistoricalKeyStore(a.metricsStore)
-		if err := a.cfgManager.SyncHistoricalKeys(); err != nil {
-			return fmt.Errorf("同步历史 API Key 到指标库失败: %w", err)
-		}
+	// 历史 API Key 属运行时数据，跟随指标库保存。
+	a.cfgManager.SetHistoricalKeyStore(a.metricsStore)
+	if err := a.cfgManager.SyncHistoricalKeys(); err != nil {
+		return fmt.Errorf("同步历史 API Key 到指标库失败: %w", err)
 	}
 
 	// 危险命令 AI 闸门：存储与拦截记录同库；遗留的 waiting 记录一律按拦截处理
@@ -298,20 +296,15 @@ func (a *app) initStores() error {
 }
 
 func (a *app) initScheduling() error {
-	// 每类协议入口分别使用独立的指标管理器，共用渠道调度器。
-	// 启用指标持久化时，各管理器使用同一份存储，并按入口类型区分记录。
+	// 每类协议入口分别使用独立的指标管理器，共用渠道调度器，
+	// 各管理器共用同一份指标存储，并按入口类型区分记录。
 	metricsKinds := scheduler.ChannelKinds()
 	a.metricsByKind = make(map[scheduler.ChannelKind]*metrics.MetricsManager, len(metricsKinds))
-	// 先处理可选存储，避免将有类型的 nil 指针传入接口。
-	var store metrics.PersistenceStore
-	if a.metricsStore != nil {
-		store = a.metricsStore
-	}
 	for _, kind := range metricsKinds {
 		// apiType 必须无条件传入：空串会被当成 messages 口径，
 		// 影响 Token 统计的缓存口径归属。
 		a.metricsByKind[kind] = metrics.NewMetricsManagerWithPersistence(
-			a.envCfg.MetricsWindowSize, a.envCfg.MetricsFailureThreshold, store, string(kind))
+			a.envCfg.MetricsWindowSize, a.envCfg.MetricsFailureThreshold, a.metricsStore, string(kind))
 	}
 
 	traceAffinityManager := session.NewTraceAffinityManager()

@@ -58,10 +58,7 @@ func (a *app) setupAdminAPI(apiGroup *gin.RouterGroup) {
 	apiGroup.GET("/logs/dates", adminlogs.ListLogDates(a.logStore))
 	apiGroup.GET("/logs/storage", adminlogs.GetLogStorageStatus(a.logStore))
 	apiGroup.GET("/metrics/storage", func(c *gin.Context) {
-		if a.metricsStore == nil {
-			c.JSON(200, gin.H{"enabled": false})
-			return
-		}
+		// 指标持久化始终启用，装配失败会让启动直接失败，这里不再有降级形态。
 		c.JSON(200, gin.H{"enabled": true, "queue": a.metricsStore.QueueStatus()})
 	})
 	apiGroup.POST("/logs/purge", adminlogs.PurgeLogs(a.logStore))
