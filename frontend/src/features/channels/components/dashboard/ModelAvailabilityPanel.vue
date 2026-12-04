@@ -15,7 +15,7 @@
       <div class="availability-actions">
         <UiMenu :close-on-content-click="false" max-width="360">
           <template #activator="{ props: menuProps }">
-            <UiButton v-bind="menuProps" variant="text" size="small" prepend-icon="mdi-information">统计口径</UiButton>
+            <UiButton v-bind="menuProps" variant="outlined" size="small" prepend-icon="mdi-information">统计口径</UiButton>
           </template>
           <UiCard class="p-4 text-sm availability-help">
             <p>每行对应一个渠道下的实际模型，包含配置中的模型和真实请求中出现的模型。</p>
@@ -31,7 +31,7 @@
     <UiAlert v-if="error" type="error" variant="tonal" density="compact" class="mx-6 mb-3" role="alert">{{ error }}</UiAlert>
 
     <UiProgress :active="loading" indeterminate color="primary" aria-label="加载可用性观测" />
-    <UiTable fixed-header class="availability-table" density="comfortable">
+    <UiTable fixed-header class="availability-table" density="compact">
       <thead>
         <tr><th scope="col">实际模型</th><th scope="col">渠道 / 分组</th><th scope="col">状态</th><th scope="col">近 1 小时成功率</th><th scope="col">24 小时趋势</th><th scope="col">最近请求</th><th scope="col">明细</th></tr>
       </thead>
@@ -43,7 +43,15 @@
               <span>{{ row.channelName || '未命名渠道' }}</span>
               <div class="text-xs text-muted-foreground">{{ poolName(row) }}</div>
             </td>
-            <td><UiBadge :color="stateMeta[row.state].color" size="small" variant="tonal">{{ stateMeta[row.state].label }}</UiBadge></td>
+            <td>
+              <UiTooltip :text="stateMeta[row.state].tip" location="top">
+                <template #activator="{ props: tipProps }">
+                  <span v-bind="tipProps" class="inline-flex">
+                    <UiBadge :color="stateMeta[row.state].color" size="small" variant="tonal">{{ stateMeta[row.state].label }}</UiBadge>
+                  </span>
+                </template>
+              </UiTooltip>
+            </td>
             <td>
               <strong>{{ successRate(row.recent) }}</strong>
               <div class="text-xs text-muted-foreground">{{ eligible(row.recent) }} 次有效请求</div>
@@ -137,12 +145,12 @@ const expanded = ref('')
 const page = ref(1)
 let controller: AbortController | undefined
 
-const stateMeta: Record<AvailabilityState, { label: string; color: string }> = {
-  unknown: { label: '未知', color: 'secondary' },
-  healthy: { label: '正常', color: 'success' },
-  degraded: { label: '降级', color: 'warning' },
-  cooling: { label: '冷却', color: 'info' },
-  unsupported: { label: '不支持', color: 'error' }
+const stateMeta: Record<AvailabilityState, { label: string; color: string; tip: string }> = {
+  unknown: { label: '未知', color: 'secondary', tip: '未调用、近 1 小时无有效结果或样本数不足' },
+  healthy: { label: '正常', color: 'success', tip: '近 1 小时有效样本达标且成功率 ≥ 95%' },
+  degraded: { label: '降级', color: 'warning', tip: '近 1 小时存在较多失败，成功率低于 95%' },
+  cooling: { label: '冷却', color: 'info', tip: '触发限流或短暂错误，正在冷却等待重试' },
+  unsupported: { label: '不支持', color: 'error', tip: '上游返回模型不存在或不支持该模型' }
 }
 const stateOptions = [
   { title: '全部状态', value: 'all' },
@@ -262,15 +270,15 @@ onUnmounted(() => controller?.abort())
 @reference "@/styles/index.css";
 
 .availability-panel { @apply flex flex-col [flex:1] min-w-0 min-h-0; }
-.availability-toolbar { @apply grid [grid-template-columns:minmax(220px,_2fr)_repeat(3,_minmax(140px,_1fr))] items-center gap-3 [padding:0_24px_12px] shrink-0; }
+.availability-toolbar { @apply grid [grid-template-columns:minmax(200px,_2fr)_repeat(3,_minmax(128px,_1fr))] items-center gap-2.5 [padding:12px_20px_10px] shrink-0; }
 .availability-meta, .availability-actions { @apply flex items-center gap-2; }
-.availability-meta { @apply justify-between flex-wrap [padding:0_24px_12px] shrink-0; }
+.availability-meta { @apply justify-between flex-wrap [padding:0_20px_10px] shrink-0; }
 .availability-help { @apply [line-height:1.7]; }
 .availability-help p + p { @apply mt-3; }
 .availability-table { @apply [flex:1] min-w-0 min-h-0 rounded-none; }
-.availability-table :deep(table) { @apply min-w-270; }
+.availability-table :deep(table) { @apply min-w-220; }
 .availability-table th { @apply whitespace-nowrap; }
-.availability-table td { @apply pt-3! pb-3! tabular-nums; }
+.availability-table td { @apply pt-2! pb-2! tabular-nums; }
 .model-cell { @apply min-w-45 max-w-70 [overflow-wrap:anywhere]; }
 .model-name { @apply [font-size:0.8125rem]; }
 .channel-cell { @apply min-w-35 max-w-50 [overflow-wrap:anywhere]; }

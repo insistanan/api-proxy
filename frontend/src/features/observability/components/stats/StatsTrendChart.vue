@@ -165,7 +165,7 @@ const chartOptions = computed<ApexOptions>(() => {
     theme: { mode: chartColors.value.isDark ? 'dark' : 'light' },
     colors: colors.value,
     dataLabels: { enabled: false },
-    markers: { size: props.mode === 'errors' ? 0 : 2, hover: { size: 5 } },
+    markers: { size: 0, hover: { size: 5 } },
     stroke: { curve: 'straight', width: props.mode === 'errors' ? 0 : 2, dashArray: 0 },
     fill: { type: chartType.value === 'area' ? 'gradient' : 'solid', gradient: { opacityFrom: .28, opacityTo: .03, stops: [0, 95, 100] } },
     plotOptions: { bar: { columnWidth: '55%', borderRadius: 3 } },

@@ -1,13 +1,22 @@
 <template>
   <div class="mcp-page">
     <DraftGuard :dirty="dirty || (dialogOpen && formDirty)" :busy="saving || loading" guard-updates />
-    <div class="mcp-header-sticky">
+    <div v-if="!embedded" class="mcp-header-sticky">
       <PageHeader title="MCP" description="集中管理工具服务器，按客户端启用与分发。开关自动保存，内容编辑后需点击保存。">
           <UiBadge v-if="dirty" color="warning" size="small" label>有未保存的修改</UiBadge>
-          <UiButton variant="text" prepend-icon="mdi-refresh" :loading="loading" :disabled="saving" @click="reloadList">刷新</UiButton>
-          <UiButton variant="tonal" prepend-icon="mdi-plus" :disabled="!editable" @click="openCreate">新增 MCP</UiButton>
-          <UiButton color="primary" prepend-icon="mdi-content-save" :disabled="!editable || (!dirty && !needsSync)" :loading="saving" @click="saveList">{{ dirty ? '保存' : needsSync ? '重新分发' : '保存' }}</UiButton>
+          <UiButton variant="outlined" size="small" prepend-icon="mdi-refresh" :loading="loading" :disabled="saving" @click="reloadList">刷新</UiButton>
+          <UiButton variant="tonal" size="small" prepend-icon="mdi-plus" :disabled="!editable" @click="openCreate">新增 MCP</UiButton>
+          <UiButton color="primary" size="small" prepend-icon="mdi-content-save" :disabled="!editable || (!dirty && !needsSync)" :loading="saving" @click="saveList">{{ dirty ? '保存' : needsSync ? '重新分发' : '保存' }}</UiButton>
       </PageHeader>
+    </div>
+    <div v-else class="mb-3 flex flex-wrap items-center justify-between gap-2">
+      <p class="m-0 text-xs text-muted-foreground">集中管理工具服务器，按客户端启用与分发。开关自动保存，内容编辑后需点击保存。</p>
+      <div class="flex flex-wrap items-center gap-2">
+        <UiBadge v-if="dirty" color="warning" size="small" label>有未保存的修改</UiBadge>
+        <UiButton variant="outlined" size="small" prepend-icon="mdi-refresh" :loading="loading" :disabled="saving" @click="reloadList">刷新</UiButton>
+        <UiButton variant="tonal" size="small" prepend-icon="mdi-plus" :disabled="!editable" @click="openCreate">新增 MCP</UiButton>
+        <UiButton color="primary" size="small" prepend-icon="mdi-content-save" :disabled="!editable || (!dirty && !needsSync)" :loading="saving" @click="saveList">{{ dirty ? '保存' : needsSync ? '重新分发' : '保存' }}</UiButton>
+      </div>
     </div>
 
     <UiAlert v-if="loadError" type="error" variant="tonal" class="mb-5" closable @click:close="loadError = ''">{{ loadError }}</UiAlert>
@@ -174,6 +183,7 @@
 </template>
 
 <script setup lang="ts">
+defineProps<{ embedded?: boolean }>()
 import DraftGuard from '@/shared/components/overlay/DraftGuard.vue'
 import { useDraftSnapshot } from '@/shared/composables/useDraftSnapshot'
 import UiButton from '@/shared/ui/button/Button.vue'
@@ -706,7 +716,7 @@ watch(() => auth.generation, () => {
 <style scoped>
 @reference "@/styles/index.css";
 
-.mcp-page { @apply max-w-360 [margin:0_auto]; }
+.mcp-page { @apply w-full; }
 .mcp-header-sticky {
   @apply relative min-w-0;
 }

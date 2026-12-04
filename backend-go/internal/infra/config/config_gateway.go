@@ -136,6 +136,33 @@ func migrateManagedSettings(candidate *Config, rawJSON []byte) (bool, error) {
 		"enableCORS":           "ENABLE_CORS", "corsOrigin": "CORS_ORIGIN",
 	}
 	changed := false
+	// 旧版日志保留期拆成运行时/调用/正文三项，合并为单一保留期时取最大值，
+	// 保证不缩短任一原有保留范围。
+	if _, exists := gateway["logRetentionDays"]; !exists {
+		retention, legacyFound := 0, false
+		for _, field := range []string{"logRuntimeRetentionDays", "logCallRetentionDays", "logBodyRetentionDays"} {
+			raw, ok := gateway[field]
+			if !ok {
+				continue
+			}
+			var days int
+			if err := json.Unmarshal(raw, &days); err != nil {
+				return false, fmt.Errorf("旧配置 %s 必须为整数: %w", field, err)
+			}
+			if days > retention {
+				retention = days
+			}
+			legacyFound = true
+		}
+		if legacyFound {
+			encoded, err := json.Marshal(retention)
+			if err != nil {
+				return false, err
+			}
+			gateway["logRetentionDays"] = encoded
+			changed = true
+		}
+	}
 	for field, value := range fallback {
 		if _, exists := gateway[field]; exists {
 			continue

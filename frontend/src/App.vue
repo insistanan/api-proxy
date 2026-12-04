@@ -55,12 +55,12 @@
       </UiCard>
     </UiDialog>
 
-    <!-- 顶栏优先平铺全部入口；空间不足时导航下移到第二行。 -->
-    <AppHeader :extended="isAuthenticated && navigationBelow" @height-change="headerHeight = $event">
+    <!-- 桌面端优先平铺全部入口，中屏下移到第二行，窄屏切换为分组抽屉。 -->
+    <AppHeader :extended="isAuthenticated && navigationBelow && !mobileNavigation" @height-change="headerHeight = $event">
       <AppBrand />
 
-      <AppNavigation v-if="isAuthenticated && !navigationBelow" />
-      <span v-else class="flex-1" ></span>
+      <AppNavigation v-if="isAuthenticated && (mobileNavigation || !navigationBelow)" :compact="mobileNavigation" />
+      <span v-if="!isAuthenticated || navigationBelow || mobileNavigation" class="flex-1" ></span>
 
       <div class="header-tools">
         <VersionBadge class="header-version" />
@@ -87,7 +87,7 @@
         </div>
       </div>
 
-      <template v-if="isAuthenticated && navigationBelow" #extension>
+      <template v-if="isAuthenticated && navigationBelow && !mobileNavigation" #extension>
         <AppNavigation />
       </template>
     </AppHeader>
@@ -155,13 +155,18 @@ const route = useRoute()
 const authStore = useAuthStore()
 const { toasts, showToast } = useToast()
 
-// 窄屏把导航放到顶栏第二行，避免挤压品牌、版本和账户控件。
+// 宽屏 17 项平铺一行，中屏下移第二行，移动端切分组抽屉避免横向滚动。
 const navigationQuery = window.matchMedia('(width < 1520px)')
+const mobileNavigationQuery = window.matchMedia('(width < 768px)')
 const navigationBelow = ref(navigationQuery.matches)
+const mobileNavigation = ref(mobileNavigationQuery.matches)
 const headerHeight = ref(56)
 // 浮层传送到 body 后仍使用实际顶栏高度，避免气泡遮住账户按钮。
 watch(headerHeight, height => document.documentElement.style.setProperty('--app-header-height', `${height}px`), { immediate: true })
-const updateNavigation = () => { navigationBelow.value = navigationQuery.matches }
+const updateNavigation = () => {
+  navigationBelow.value = navigationQuery.matches
+  mobileNavigation.value = mobileNavigationQuery.matches
+}
 
 // 认证流程由 useAuthFlow 编排（R5，方案 8.1），状态本体在 authStore。
 const { isAuthenticated, showAuthDialog, autoAuthenticate, handleAuthSubmit, handleLogout } = useAuthFlow(showToast)
@@ -172,6 +177,7 @@ const submitAuth = () => {
 
 onMounted(() => {
   navigationQuery.addEventListener('change', updateNavigation)
+  mobileNavigationQuery.addEventListener('change', updateNavigation)
 
   // 有保存的密钥时先显示验证遮罩，避免登录框闪现；没有则直接显示登录框。
   const hasSavedKey = !!authStore.apiKey
@@ -180,5 +186,8 @@ onMounted(() => {
   void autoAuthenticate()
 })
 
-onUnmounted(() => navigationQuery.removeEventListener('change', updateNavigation))
+onUnmounted(() => {
+  navigationQuery.removeEventListener('change', updateNavigation)
+  mobileNavigationQuery.removeEventListener('change', updateNavigation)
+})
 </script>

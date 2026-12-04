@@ -58,15 +58,25 @@
                   @click.stop="$emit('edit', element)"
                 >{{ element.name }}</button>
                 <ChannelWebsiteLink :channel="element" />
-                <button
-                  type="button"
-                  class="channel-status-toggle"
-                  :title="shouldResumeChannel(element) ? '恢复活跃并重置熔断' : '切换为熔断'"
-                  :aria-label="`${shouldResumeChannel(element) ? '恢复' : '暂停'} ${element.name}`"
+                <ChannelStatusBadge
+                  size="small"
+                  interactive
+                  :status="element.status || 'active'"
+                  :metrics="getChannelMetrics(element.index)"
+                  @action="runMenuAction(element, $event)"
+                />
+                <UiButton
+                  v-if="shouldResumeChannel(element)"
+                  size="x-small"
+                  color="success"
+                  variant="tonal"
+                  prepend-icon="mdi-play-circle"
+                  :title="`恢复 ${element.name} 为活跃并重置熔断`"
+                  :aria-label="`恢复 ${element.name}`"
                   @click.stop="toggleChannelPrimaryStatus(element)"
                 >
-                  <ChannelStatusBadge size="small" :status="element.status || 'active'" :metrics="getChannelMetrics(element.index)" />
-                </button>
+                  恢复
+                </UiButton>
                 <UiBadge v-if="isInPromotion(element)" size="x-small" color="info" variant="tonal" title="促销期">
                   <UiIcon start size="12">mdi-rocket-launch</UiIcon>
                   {{ formatPromotionRemaining(element.promotionUntil, element.promotionCount) }}
@@ -122,15 +132,7 @@
             <div class="channel-row-meta" @click.stop>
               <div class="channel-route">
                 <ChannelMappingBlock :channel="element" :channel-type="channelType" :preview-limit="32" @edit="$emit('edit', element)" />
-                <a
-                  v-if="getWebsiteUrl(element)"
-                  class="channel-service"
-                  :href="getWebsiteUrl(element)"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  :title="`打开 ${element.name} 的官网${element.description ? ' · ' + element.description : ''}`"
-                >{{ channelServiceLabel(channelType, element.serviceType) }}</a>
-                <span v-else class="channel-service">{{ channelServiceLabel(channelType, element.serviceType) }}</span>
+                <span class="channel-service" :title="element.description || undefined">{{ channelServiceLabel(channelType, element.serviceType) }}</span>
               </div>
               <div class="channel-live-status">
                 <ChannelConcurrency

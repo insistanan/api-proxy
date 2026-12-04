@@ -1,9 +1,9 @@
 <template>
-  <div class="journal mx-auto max-w-6xl space-y-5 px-4 py-6 sm:px-6 sm:py-8">
+  <div class="journal w-full space-y-5">
     <header class="page-sticky-header flex flex-wrap items-end justify-between gap-3">
       <div>
-        <h1 class="text-3xl font-semibold tracking-tight">用量</h1>
-        <p class="mt-2 text-sm text-muted-foreground">每一点灵感，都留下生长的痕迹。</p>
+        <h1 class="text-2xl font-semibold tracking-tight">用量</h1>
+        <p class="mt-1.5 text-[13px] text-muted-foreground">每一点灵感，都留下生长的痕迹。</p>
       </div>
       <UiButton variant="outlined" size="small" :loading="loading" @click="refresh()">刷新</UiButton>
       <nav v-if="status?.enabledAt" class="flex w-full flex-wrap gap-1" role="tablist" aria-label="用量" @keydown="moveTab">

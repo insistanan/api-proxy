@@ -19,7 +19,8 @@
   --surface-variant: #d7c9b6;
   --foreground: var(--ink);
   --muted: #d7c9b6;
-  --muted-foreground: #584a3c;
+  /* 加深次级文字色，保证在青灰画布(#bfc3b6)与羊皮纸卡面上均达到清晰可读对比度 */
+  --muted-foreground: #43372c;
   --primary: #68491f;
   --primary-foreground: #fff0cd;
   --secondary: #705538;
@@ -35,7 +36,8 @@
   --warning-foreground: #fff0cd;
   --destructive: var(--blood);
   --destructive-foreground: #fff0cd;
-  --info: #35516d;
+  /* 青黛/孔雀石蓝融入暖古色调 */
+  --info: #265c66;
   --info-foreground: #f2e7ce;
   --chart-1: #87652c;
   --chart-2: #9b633f;
@@ -76,42 +78,47 @@
   --border: #827052;
   --input: #98835f;
   --outline: var(--gold);
-  --popover: #2d3732;
-  --success: #8cb697;
-  --success-foreground: #14281b;
+  --popover: #2e3833;
+  /* 提亮暗色苏丹成功徽章并加深卡槽凹陷感 */
+  --success: #78d19e;
+  --success-foreground: #0e2417;
   --warning: #d5ae6a;
   --warning-foreground: #2c241e;
   --destructive: #df9184;
   --destructive-foreground: #361411;
-  --info: #9daece;
-  --info-foreground: #202631;
+  --info: #85b8bf;
+  --info-foreground: #142527;
   --chart-1: #b48f56;
   --chart-2: #b89467;
-  --chart-3: #8cb697;
+  --chart-3: #78d19e;
   --chart-4: #b491b3;
   --chart-5: #cf857d;
   --chart-6: #bba76c;
-  --chart-7: #8bb3ae;
+  --chart-7: #85b8bf;
   --chart-8: #c1936f;
   --chart-9: #a1b080;
   --chart-10: #9daece;
-  --chart-success: #8cb697;
+  --chart-success: #78d19e;
   --chart-failure: #cf857d;
   --chart-warning: #d5ae6a;
-  --chart-info: #9daece;
-  --antique-well: #1d2120;
+  --chart-info: #85b8bf;
+  --antique-well: #141918;
   --antique-band: #3a262c;
   --antique-desk-light: #89684438;
   --antique-desk-shade: #03090ab3;
 }
 
-/* 卡面、卡槽和文书分别取色。纹理只出现在纸面和背景布上。 */
+/* 卡面、卡槽和文书分别取色；支持通透度调节（78%~100% 安全可读区间模拟轻透羊皮纸压在桌面）。 */
 [data-surface='antique'] {
-  --card: var(--surface);
-  --nested-card: var(--surface-variant);
-  --group-card: var(--antique-well, var(--surface-variant));
-  --surface-blur: 0px;
-  --frost-dialog-blur: 0px;
+  --antique-card-alpha: calc(100% - var(--translucency, 0) * 55%);
+  --card: color-mix(in srgb, var(--surface) var(--antique-card-alpha), transparent);
+  --nested-card: color-mix(in srgb, var(--surface-variant) calc(100% - var(--translucency, 0) * 45%), transparent);
+  --group-card: color-mix(in srgb, var(--antique-well, var(--surface-variant)) calc(100% - var(--translucency, 0) * 42%), transparent);
+  --header-surface: color-mix(in srgb, var(--surface) calc(100% - var(--translucency, 0) * 32%), transparent);
+  --control-surface: color-mix(in srgb, var(--surface-bright) calc(94% - var(--translucency, 0) * 38%), transparent);
+  --control-muted-surface: color-mix(in srgb, var(--muted) calc(92% - var(--translucency, 0) * 35%), transparent);
+  --surface-blur: calc(var(--translucency, 0) * 18px);
+  --frost-dialog-blur: calc(var(--translucency, 0) * 16px);
   --surface-border-width: 1px;
   --shadow-card: inset 0 1px color-mix(in srgb, var(--surface-bright) 42%, transparent), 0 2px 4px #0c09072e;
   --shadow-popover: 0 8px 24px #100d0b47;
@@ -123,7 +130,6 @@
 :where(.theme-preview[data-surface='antique']) .panel-surface {
   border-radius: max(7px, var(--radius-card));
   corner-shape: bevel;
-  backdrop-filter: none;
 }
 [data-surface='antique'] .page-header {
   background-image: var(--antique-stamp);
@@ -223,6 +229,27 @@
   background-color: var(--blood, #762c32);
   color: #fff2da;
   box-shadow: inset 0 1px #e6c58f45;
+}
+[data-surface='antique'] .ui-button[data-variant='outlined'] {
+  border-color: color-mix(in srgb, var(--gold, #b48f56) 62%, var(--border));
+}
+[data-theme-mode='dark'][data-surface='antique'] .ui-button[data-variant='outlined'] {
+  border-color: color-mix(in srgb, var(--gold, #b48f56) 54%, transparent);
+  background-color: color-mix(in srgb, var(--surface-bright) 72%, transparent);
+}
+[data-surface='antique'] .ui-toggle-group .ui-button[aria-pressed='true'] {
+  background-color: var(--antique-band, #57383e);
+  color: #f6ead4;
+  border-color: var(--gold, #b48f56);
+}
+[data-theme-mode='dark'][data-surface='antique'] .ui-toggle-group .ui-button[aria-pressed='true'] {
+  background-color: #5b4628;
+  color: #fff0cd;
+  border-color: var(--gold-bright, #e6c58f);
+}
+[data-surface='antique'] :is(.ui-dialog, .menu-surface) {
+  --dialog-surface: color-mix(in srgb, var(--surface) calc(100% - var(--translucency, 0) * 28%), transparent);
+  --menu-surface: color-mix(in srgb, #e9ddc7 calc(100% - var(--translucency, 0) * 20%), transparent);
 }
 :is(html[data-palette='sultan'], .theme-preview[data-palette='sultan']) :is(h1, h2, h3) {
   color: var(--ornament-ink);

@@ -1,9 +1,9 @@
 <template>
-  <UiDialog :model-value="modelValue" :max-width="widths[size]" :title="title" :persistent="busy" :fullscreen="fullscreen" @update:model-value="toggle">
+  <UiDialog :model-value="modelValue" :max-width="widths[size]" :title="title" custom-title :persistent="busy" :fullscreen="fullscreen" @update:model-value="toggle">
     <UiCard class="app-dialog" :class="{ 'app-dialog--fullscreen': fullscreen }">
       <header class="app-dialog__head">
         <div class="app-dialog__heading">
-          <h2>{{ title }}</h2>
+          <DialogTitle as="h2">{{ title }}</DialogTitle>
           <p v-if="description">{{ description }}</p>
         </div>
         <div class="app-dialog__head-actions">
@@ -30,6 +30,7 @@
 </template>
 
 <script setup lang="ts">
+import { DialogTitle } from 'reka-ui'
 import UiButton from '@/shared/ui/button/Button.vue'
 import UiCard from '@/shared/ui/card/Card.vue'
 import UiDialog from '@/shared/ui/overlay/Dialog.vue'

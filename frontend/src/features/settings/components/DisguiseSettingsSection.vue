@@ -38,7 +38,7 @@
       <div class="setting-row">
         <div class="setting-copy">
           <div class="text-base font-medium">自动跟随官方最新版本</div>
-          <div class="text-sm text-muted-foreground">开启后，若未指定自定义版本，代理将定时从 npm 获取官方发布的最新版本自动伪装</div>
+          <div class="text-sm text-muted-foreground">开启后，若未指定自定义版本，Claude Code / Codex 将定时从 npm、Antigravity 将定时从官方 changelog 获取最新版本自动伪装</div>
         </div>
         <UiSwitch v-model="disguiseAutoUpdate" color="primary" inset hide-details aria-label="自动跟随官方最新版本" />
       </div>
@@ -50,7 +50,7 @@
           <div class="text-sm text-muted-foreground mb-4">
             当前生效版本：<code>{{ disguiseInfo?.[field.effective] ?? '尚未读取' }}</code>
             <span v-if="field.latest && disguiseInfo?.[field.latest]" class="ml-3">
-              (npm 最新: <code>{{ disguiseInfo[field.latest] }}</code>)
+              ({{ field.latestLabel }}: <code>{{ disguiseInfo[field.latest] }}</code>)
             </span>
           </div>
           <div class="flex items-center gap-3">
@@ -79,7 +79,32 @@
 
       <hr class="border-0 border-t border-border my-4" />
       <div class="disguise-section">
-        <div class="text-base font-medium font-bold mb-2">身份指纹规则</div>
+        <div class="flex items-center gap-2 mb-2">
+          <div class="text-base font-medium font-bold">身份指纹规则</div>
+          <UiTooltip content-class="max-w-[min(560px,calc(100vw-32px))] max-h-80 overflow-y-auto">
+            <template #activator>
+              <UiIcon
+                icon="mdi-information-outline"
+                class="text-muted-foreground cursor-help"
+                :size="18"
+                aria-label="查看内置身份指纹规则"
+              />
+            </template>
+            <div class="space-y-2">
+              <p>
+                伪装为 Antigravity 时，后端按顺序尝试以下内置正则（只匹配 system 块开头），命中即替换开场白并停止；
+                你保存的自定义规则追加在内置规则之后，用于补充新指纹。
+              </p>
+              <code
+                v-for="pattern in disguiseInfo?.builtinIdentityPatterns ?? []"
+                :key="pattern"
+                class="block whitespace-pre-wrap break-all rounded bg-muted/60 px-2 py-1 text-[11px] leading-5"
+              >
+                {{ pattern }}
+              </code>
+            </div>
+          </UiTooltip>
+        </div>
         <div class="text-sm text-muted-foreground mb-4">
           伪装为 Antigravity 时用于识别并中和其它 Agent 的系统提示词开场白，每行一条 Go 正则，与内置规则叠加生效。
           上游客户端改版导致 429 时，在此补充新指纹并保存即可，无需重新编译；保存后立即生效。
@@ -141,6 +166,8 @@ import UiSwitch from '@/shared/ui/check/Switch.vue'
 import UiAlert from '@/shared/ui/feedback/Alert.vue'
 import UiInput from '@/shared/ui/field/Input.vue'
 import UiTextarea from '@/shared/ui/field/Textarea.vue'
+import UiIcon from '@/shared/ui/icon/Icon.vue'
+import UiTooltip from '@/shared/ui/overlay/Tooltip.vue'
 import UiSelect from '@/shared/ui/select/Select.vue'
 import UiForm from '@/shared/ui/form/Form.vue'
 import {
@@ -182,10 +209,10 @@ function handleIdentityChange(protocol: ClientDisguiseProtocol, identity: unknow
 }
 
 const versionFields = [
-  { version: 'claudeCodeVersion', effective: 'effectiveClaudeVersion', latest: 'latestClaudeVersion', title: 'Claude Code 伪装', label: 'Claude Code 伪装版本号', placeholder: '留空则自动跟随最新版本' },
-  { version: 'codexVersion', effective: 'effectiveCodexVersion', latest: 'latestCodexVersion', title: 'Codex / GPT 伪装', label: 'Codex 伪装版本号', placeholder: '留空则自动跟随最新版本' },
-  { version: 'antigravityVersion', effective: 'effectiveAntigravityVersion', latest: undefined, title: 'Antigravity 伪装', label: 'Antigravity 伪装版本号', placeholder: '留空则使用内置默认版本（无自动同步来源）' },
-  { version: 'opencodeVersion', effective: 'effectiveOpenCodeVersion', latest: undefined, title: 'OpenCode 伪装', label: 'OpenCode 伪装版本号', placeholder: '留空则使用内置默认版本' }
+  { version: 'claudeCodeVersion', effective: 'effectiveClaudeVersion', latest: 'latestClaudeVersion', latestLabel: 'npm 最新', title: 'Claude Code 伪装', label: 'Claude Code 伪装版本号', placeholder: '留空则自动跟随最新版本' },
+  { version: 'codexVersion', effective: 'effectiveCodexVersion', latest: 'latestCodexVersion', latestLabel: 'npm 最新', title: 'Codex / GPT 伪装', label: 'Codex 伪装版本号', placeholder: '留空则自动跟随最新版本' },
+  { version: 'antigravityVersion', effective: 'effectiveAntigravityVersion', latest: 'latestAntigravityVersion', latestLabel: '官方 changelog 最新', title: 'Antigravity 伪装', label: 'Antigravity 伪装版本号', placeholder: '留空则跟随内置默认或官方最新版本' },
+  { version: 'opencodeVersion', effective: 'effectiveOpenCodeVersion', latest: undefined, latestLabel: '', title: 'OpenCode 伪装', label: 'OpenCode 伪装版本号', placeholder: '留空则使用内置默认版本（无自动同步来源）' }
 ] as const
 </script>
 

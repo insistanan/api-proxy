@@ -1,13 +1,58 @@
 :root, [data-palette='ink'] { --primary: #3e4da8; --primary-foreground: #fff; --palette-tint: 0%; }
 [data-palette='ocean'] { --primary: #126591; --primary-foreground: #fff; --palette-tint: 5%; --chart-1: #227ca6; --chart-10: #388ba3; }
 [data-palette='forest'] { --primary: #236e4e; --primary-foreground: #fff; --palette-tint: 5%; --chart-1: #388167; --chart-10: #5b8654; }
-[data-palette='sunset'] { --primary: #a24b20; --primary-foreground: #fff; --palette-tint: 6%; --chart-1: #bc633c; --chart-10: #c1804a; }
-[data-palette='rose'] { --primary: #a33566; --primary-foreground: #fff; --palette-tint: 5%; --chart-1: #b45d84; --chart-10: #9d68a7; }
+[data-palette='sunset'] {
+  /* 落日亮色主色偏向赤陶暖红橙，与熔断琥珀黄拉开区分 */
+  --primary: #b83f2a;
+  --primary-foreground: #fff;
+  --warning: #b07d10;
+  --palette-tint: 6%;
+  --chart-1: #bc5438;
+  --chart-10: #c1804a;
+}
+[data-palette='rose'] {
+  /* 方正工作台玫红偏向紫玫色，与破坏性纯红明显拉开色相 */
+  --primary: #9a2c70;
+  --primary-foreground: #fff;
+  --destructive: #c62828;
+  --palette-tint: 4%;
+  --chart-1: #a94784;
+  --chart-10: #8c62a6;
+}
 [data-theme-mode='dark'], [data-theme-mode='dark'] [data-palette='ink'] { --primary: #8c99e6; --primary-foreground: #0c0f15; }
-[data-theme-mode='dark'][data-palette='ocean'], [data-theme-mode='dark'] [data-palette='ocean'] { --primary: #7cc8ee; --primary-foreground: #08202d; }
-[data-theme-mode='dark'][data-palette='forest'], [data-theme-mode='dark'] [data-palette='forest'] { --primary: #7bcea2; --primary-foreground: #0d2418; }
-[data-theme-mode='dark'][data-palette='sunset'], [data-theme-mode='dark'] [data-palette='sunset'] { --primary: #efad7d; --primary-foreground: #2e1a0a; }
-[data-theme-mode='dark'][data-palette='rose'], [data-theme-mode='dark'] [data-palette='rose'] { --primary: #efa1c5; --primary-foreground: #301123; }
+[data-theme-mode='dark'][data-palette='ocean'], [data-theme-mode='dark'] [data-palette='ocean'] {
+  --primary: #74c4ec;
+  --primary-foreground: #08202d;
+  --group-surface: #111c26;
+  --panel-neutral: #192634;
+  --popover: #203042;
+}
+[data-theme-mode='dark'][data-palette='forest'], [data-theme-mode='dark'] [data-palette='forest'] {
+  /* 森林暗色主色取松青碧色，活跃/成功用明快叶绿，避免撞色 */
+  --primary: #52b7a5;
+  --primary-foreground: #09211d;
+  --success: #64d67c;
+  --success-foreground: #0b2412;
+  --group-surface: #111c19;
+  --panel-neutral: #192723;
+  --popover: #20322c;
+}
+[data-theme-mode='dark'][data-palette='sunset'], [data-theme-mode='dark'] [data-palette='sunset'] {
+  --primary: #f09e72;
+  --primary-foreground: #2e170a;
+  --warning: #e4ba5a;
+  --group-surface: #1c1614;
+  --panel-neutral: #271f1c;
+  --popover: #322723;
+}
+[data-theme-mode='dark'][data-palette='rose'], [data-theme-mode='dark'] [data-palette='rose'] {
+  --primary: #e48fc2;
+  --primary-foreground: #301123;
+  --destructive: #f06e6e;
+  --group-surface: #1b141c;
+  --panel-neutral: #261c28;
+  --popover: #302433;
+}
 
 /* 跃色用莓紫、青柠与青绿建立撞色，功能状态仍沿用独立语义色。 */
 [data-palette='pop'] {
@@ -15,6 +60,7 @@
   --primary-foreground: #fff;
   --palette-tint: 0%;
   --canvas-neutral: #fbf5e8;
+  --group-surface: #f2e8d9;
   --panel-neutral: #fffdf7;
   --background: #fbf5e8;
   --surface: #fffdf7;
@@ -44,28 +90,30 @@
   --chart-info: #387c9c;
 }
 [data-theme-mode='dark'][data-palette='pop'], [data-theme-mode='dark'] [data-palette='pop'] {
-  --primary: #f392df;
-  --primary-foreground: #34122f;
-  --canvas-neutral: #19131f;
-  --panel-neutral: #261d30;
-  --background: #19131f;
-  --surface: #261d30;
+  /* 柔和莓粉降低暗底刺眼度，并拉开 3 级紫调表面阶梯 */
+  --primary: #e282cd;
+  --primary-foreground: #2e0f29;
+  --canvas-neutral: #140f1b;
+  --group-surface: #1d1628;
+  --panel-neutral: #281f36;
+  --background: #140f1b;
+  --surface: #281f36;
   --foreground: #f8edf6;
-  --muted: #38283f;
+  --muted: #342642;
   --muted-foreground: #c6adc9;
-  --border: #6b4f75;
+  --border: #63496e;
   --outline: #aa81b4;
-  --input: #82628d;
-  --accent: #d8eb68;
-  --popover: #2c2136;
-  --surface-variant: #38283f;
-  --surface-bright: #3b2c44;
-  --chart-1: #f392df;
+  --input: #7c5e88;
+  --accent: #c9de5e;
+  --popover: #302541;
+  --surface-variant: #322440;
+  --surface-bright: #3c2c4c;
+  --chart-1: #e282cd;
   --chart-2: #f0be68;
   --chart-3: #6bd5b6;
   --chart-4: #bda0fa;
   --chart-5: #f18caa;
-  --chart-6: #d8eb68;
+  --chart-6: #c9de5e;
   --chart-7: #75cddc;
   --chart-8: #f2ac86;
   --chart-9: #accc7c;
@@ -81,19 +129,20 @@
   --primary: #1d6977;
   --primary-foreground: #fff;
   --palette-tint: 0%;
-  --canvas-neutral: #f1f6f6;
+  --canvas-neutral: #e7eff1;
+  --group-surface: #dce7ea;
   --panel-neutral: #fff;
-  --background: #f1f6f6;
+  --background: #e7eff1;
   --surface: #fff;
   --foreground: #1f343b;
-  --muted: #eaf1f2;
-  --muted-foreground: #566d77;
-  --border: #d4e0e3;
-  --outline: #849ea7;
-  --input: #a8bec5;
-  --accent: #587482;
+  --muted: #e4eef0;
+  --muted-foreground: #506771;
+  --border: #cbd9dd;
+  --outline: #7c97a0;
+  --input: #a1b8bf;
+  --accent: #52707e;
   --popover: #fff;
-  --surface-variant: #eaf1f2;
+  --surface-variant: #e4eef0;
   --surface-bright: #fff;
   --chart-1: #347d8d;
   --chart-2: #aa8156;
@@ -111,23 +160,25 @@
   --chart-info: #528399;
 }
 [data-theme-mode='dark'][data-palette='breeze'], [data-theme-mode='dark'] [data-palette='breeze'] {
-  --primary: #83c5cf;
-  --primary-foreground: #102b32;
-  --canvas-neutral: #10191e;
-  --panel-neutral: #17242b;
-  --background: #10191e;
-  --surface: #17242b;
-  --foreground: #e1edf0;
-  --muted: #203139;
-  --muted-foreground: #9bb3bd;
-  --border: #304650;
-  --outline: #708c98;
-  --input: #49646f;
-  --accent: #aac1c9;
-  --popover: #1b2a32;
-  --surface-variant: #203139;
-  --surface-bright: #293d46;
-  --chart-1: #83c5cf;
+  /* 清岚暗色主按钮采用深青蓝底配亮白字，同时保持清晰 3 级层次 */
+  --primary: #258496;
+  --primary-foreground: #f4fbfc;
+  --canvas-neutral: #0c1419;
+  --group-surface: #132028;
+  --panel-neutral: #1b2b34;
+  --background: #0c1419;
+  --surface: #1b2b34;
+  --foreground: #e3eff2;
+  --muted: #21343e;
+  --muted-foreground: #9cb5bf;
+  --border: #314954;
+  --outline: #6c8996;
+  --input: #486470;
+  --accent: #8fc5cf;
+  --popover: #223540;
+  --surface-variant: #21343e;
+  --surface-bright: #2c434f;
+  --chart-1: #62b6c4;
   --chart-2: #caa37c;
   --chart-3: #8cbaa2;
   --chart-4: #b3a4d2;
@@ -137,8 +188,8 @@
   --chart-8: #d6a292;
   --chart-9: #a8bd8d;
   --chart-10: #96b5d9;
-  --chart-success: #8bc5af;
+  --chart-success: #7cc9a8;
   --chart-warning: #d6b87b;
   --chart-failure: #d49da5;
-  --chart-info: #92bdcf;
+  --chart-info: #85bed3;
 }

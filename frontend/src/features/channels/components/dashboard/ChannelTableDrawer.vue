@@ -2,12 +2,13 @@
   <UiDialog
     v-model="open"
     drawer
+    custom-title
     :title="`${protocolLabel} 模型列表`"
   >
     <template #activator="slotProps"><slot name="activator" v-bind="slotProps"></slot></template>
-    <UiCard class="flex h-full min-h-0 flex-col overflow-hidden rounded-none">
-      <header class="flex shrink-0 items-center justify-between gap-4 px-4 py-3 md:pl-6">
-        <h2 :id="titleId" class="text-lg">{{ protocolLabel }} 模型列表</h2>
+    <UiCard class="flex h-full min-h-0 flex-col overflow-hidden rounded-none dialog-card-shell">
+      <header class="dialog-card-header flex shrink-0 items-center justify-between gap-4 border-b border-border px-4 py-3 md:pl-6">
+        <DialogTitle :id="titleId" as="h2" class="text-lg font-semibold">{{ protocolLabel }} 模型列表</DialogTitle>
         <UiButton icon="mdi-close" variant="text" aria-label="关闭模型列表" @click="open = false" />
       </header>
       <ModelAvailabilityPanel v-if="open" :channel-type="channelType" :channels="channels" />
@@ -16,6 +17,7 @@
 </template>
 
 <script setup lang="ts">
+import { DialogTitle } from 'reka-ui'
 import UiButton from '@/shared/ui/button/Button.vue'
 import UiCard from '@/shared/ui/card/Card.vue'
 import UiDialog from '@/shared/ui/overlay/Dialog.vue'

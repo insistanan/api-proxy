@@ -1,7 +1,7 @@
 @reference "@/styles/index.css";
 
 .agent-config-page {
-  @apply w-full max-w-370 [margin:0_auto] pb-10 [container-type:inline-size] [container-name:client-config];
+  @apply w-full pb-10 [container-type:inline-size] [container-name:client-config];
 }
 
 /* 复用页面吸顶规则，避免向上扩张背景覆盖其他导航。 */

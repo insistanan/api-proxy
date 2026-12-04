@@ -1,10 +1,10 @@
 <template>
-  <div class="mx-auto max-w-360 space-y-6">
-    <header class="page-sticky-header flex flex-wrap items-center justify-between gap-4"><div><h1 class="text-2xl font-semibold">拓展</h1><p class="mt-2 text-sm text-muted-foreground">技能、MCP 与插件的统一入口</p></div><WorkspaceTabs id="extensions" v-model="tab" label="拓展类型" :items="tabs" /></header>
+  <div class="w-full space-y-5">
+    <header class="page-sticky-header flex flex-wrap items-center justify-between gap-4"><div><h1 class="text-2xl font-semibold tracking-tight">拓展</h1><p class="mt-1.5 text-[13px] text-muted-foreground">技能、MCP 与插件的统一入口</p></div><WorkspaceTabs id="extensions" v-model="tab" label="拓展类型" :items="tabs" /></header>
     <div id="extensions-panel" role="tabpanel" :aria-labelledby="`extensions-${tab}-tab`" class="min-w-0">
-      <SkillsView v-if="tab === 'skills'" />
-      <McpView v-else-if="tab === 'mcp'" />
-      <PluginsView v-else />
+      <SkillsView v-if="tab === 'skills'" embedded />
+      <McpView v-else-if="tab === 'mcp'" embedded />
+      <PluginsView v-else embedded />
     </div>
   </div>
 </template>

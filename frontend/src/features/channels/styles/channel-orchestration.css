@@ -27,15 +27,25 @@
   background-image: linear-gradient(color-mix(in srgb, var(--primary) 6%, transparent) 1px, transparent 1px), linear-gradient(90deg, color-mix(in srgb, var(--primary) 6%, transparent) 1px, transparent 1px);
   background-size: 12px 12px;
 }
+/* 跃色内部渠道卡片默认使用轻中性描边降低堆叠压迫感，hover / focus 时点亮青柠撞色边 */
+[data-surface='bold'] .channel-row {
+  border-width: 1px;
+  border-color: color-mix(in srgb, var(--border) 84%, transparent);
+  box-shadow: none;
+}
+[data-surface='bold'] .channel-row:is(:hover, :focus-within) {
+  border-color: var(--accent);
+  box-shadow: 2px 2px 0 color-mix(in srgb, var(--accent) 55%, var(--foreground));
+}
 @media (hover: hover) {
-  [data-palette='pop'] .channel-row:hover {
+  [data-palette='pop']:not([data-surface='bold']) .channel-row:hover {
     box-shadow: var(--shadow-card);
   }
   [data-palette='breeze'] .channel-row:hover {
     box-shadow: 0 3px 16px color-mix(in srgb, var(--primary) 9%, transparent);
   }
 }
-[data-palette='pop'] .channel-row:focus-within { border-color: var(--primary); }
+[data-palette='pop']:not([data-surface='bold']) .channel-row:focus-within { border-color: var(--primary); }
 [data-palette='breeze'] .channel-row:focus-within { border-color: var(--primary); }
 [data-surface='antique'] :is(.channel-row, .inactive-channel-row) {
   border-radius: 8px 8px 5px 5px;

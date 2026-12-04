@@ -1,7 +1,7 @@
 <template>
-  <UiDialog v-model="open" max-width="440" :title="title" :persistent="loading">
+  <UiDialog v-model="open" max-width="440" :title="title" custom-title :persistent="loading">
     <UiCard class="flex min-h-0 flex-col overflow-hidden">
-      <div class="ui-card-title shrink-0 px-4 pt-4 text-base font-semibold">{{ title }}</div>
+      <DialogTitle as="h2" class="ui-card-title shrink-0 px-4 pt-4 text-base font-semibold">{{ title }}</DialogTitle>
       <div class="p-4 confirm-dialog__message">{{ message }}</div>
       <div class="flex shrink-0 flex-wrap items-center gap-2 border-t border-border px-4 py-3">
         <span class="flex-1" ></span>
@@ -13,6 +13,7 @@
 </template>
 
 <script setup lang="ts">
+import { DialogTitle } from 'reka-ui'
 import UiButton from '@/shared/ui/button/Button.vue'
 import UiCard from '@/shared/ui/card/Card.vue'
 import UiDialog from '@/shared/ui/overlay/Dialog.vue'

@@ -1,7 +1,8 @@
 <template>
-  <UiCard class="conversation-toolbar mb-4 p-4" rounded="lg">
+  <UiCard class="conversation-toolbar mb-3 p-3" rounded="lg">
     <div class="conversation-filters">
       <UiInput
+        v-if="!hideSearch"
         v-model="searchText"
         label="搜索对话"
         variant="outlined"
@@ -16,11 +17,11 @@
         v-model="kindFilter"
         :items="kindItems"
         label="类型"
+        placeholder="全部类型"
         variant="outlined"
         density="compact"
         hide-details
         class="filter-field"
-        clearable
       />
 
       <UiSelect
@@ -48,13 +49,14 @@
         刷新
       </UiButton>
 
-      <UiButton color="error" prepend-icon="mdi-delete" variant="tonal" :disabled="count === 0" @click="emit('delete-all')">
-        清空全部
-      </UiButton>
-
       <div class="conversation-count text-sm text-muted-foreground">
         本页 {{ count }} 条 · 共 {{ total }} 条
       </div>
+
+      <span class="h-5 w-px bg-border/80 hidden sm:inline-block" aria-hidden="true"></span>
+      <UiButton color="error" prepend-icon="mdi-delete" variant="tonal" :disabled="count === 0" @click="emit('delete-all')">
+        清空全部
+      </UiButton>
     </div>
   </UiCard>
 </template>
@@ -72,10 +74,13 @@ const searchText = defineModel<string>('searchText', { required: true })
 const kindFilter = defineModel<ConversationKind | null>('kindFilter', { required: true })
 const statusFilter = defineModel<ConversationStatusFilter>('statusFilter', { required: true })
 const orderMode = defineModel<ConversationOrderMode>('orderMode', { required: true })
-defineProps<{ loading: boolean; count: number; total: number }>()
+defineProps<{ loading: boolean; count: number; total: number; hideSearch?: boolean }>()
 const emit = defineEmits<{ refresh: []; 'delete-all': [] }>()
 
-const kindItems: ConversationKind[] = [...API_TABS]
+const kindItems: Array<{ title: string; value: ConversationKind | null }> = [
+  { title: '全部类型', value: null },
+  ...API_TABS.map(kind => ({ title: kind, value: kind }))
+]
 const statusItems: Array<{ title: string; value: ConversationStatusFilter }> = [
   { title: '全部状态', value: 'all' },
   { title: '正在活跃', value: 'active' },

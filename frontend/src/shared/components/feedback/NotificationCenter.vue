@@ -3,10 +3,10 @@
     <UiButton class="header-tool" data-header-hit icon="mdi-bell-ring" variant="text" size="small" :aria-label="`消息中心，${store.unreadCount} 条未读`" :aria-pressed="open" @click="open = true" />
     <span v-if="store.unreadCount" class="pointer-events-none absolute -top-1 -right-1 min-w-4 rounded-full px-1 text-center text-[10px] leading-4" :class="hasUnreadWarning ? 'bg-destructive text-destructive-foreground' : 'bg-primary text-primary-foreground'">{{ store.unreadCount > 99 ? '99+' : store.unreadCount }}</span>
   </span>
-  <UiDialog v-model="open" drawer title="消息中心" class="notification-drawer">
+  <UiDialog v-model="open" drawer title="消息中心" custom-title class="notification-drawer">
     <aside class="flex h-full min-h-0 flex-col">
       <header class="flex shrink-0 items-center justify-between gap-3 border-b border-border p-4">
-        <div><h2 class="font-semibold">消息中心</h2><p class="mt-1 text-xs text-muted-foreground">{{ store.unreadCount }} 条未读 · 已读消息在 7 天后自动移除</p></div>
+        <div><DialogTitle as="h2" class="font-semibold">消息中心</DialogTitle><p class="mt-1 text-xs text-muted-foreground">{{ store.unreadCount }} 条未读 · 已读消息在 7 天后自动移除</p></div>
         <UiButton icon="mdi-close" variant="text" size="small" aria-label="关闭消息中心" @click="open = false" />
       </header>
       <div class="shrink-0 border-b border-border px-4 py-3">
@@ -18,7 +18,7 @@
             <option value="warning">仅警告</option>
             <option value="all">全部消息</option>
           </select>
-          <UiButton variant="text" size="small" :disabled="store.desktopMode === 'off'" @click="store.testDesktopNotification">测试通知</UiButton>
+          <UiButton variant="outlined" size="small" :disabled="store.desktopMode === 'off'" @click="store.testDesktopNotification">测试通知</UiButton>
         </div>
         <p class="mt-2 text-xs text-muted-foreground">仅当前浏览器生效，需保持管理台打开并允许通知。系统弹窗不显示正文；未出现时检查系统通知权限与勿扰模式。</p>
         <UiAlert v-if="store.desktopError" type="error" class="mt-2">{{ store.desktopError }}</UiAlert>
@@ -29,8 +29,10 @@
           <option value="notice">通知</option>
           <option value="warning">警告</option>
         </select>
-        <UiButton variant="text" size="small" :aria-pressed="unreadOnly" @click="unreadOnly = !unreadOnly">{{ unreadOnly ? '查看全部' : '只看未读' }}</UiButton>
-        <UiButton variant="text" size="small" prepend-icon="mdi-check" :disabled="!store.unreadCount" @click="store.markAllRead">全部已读</UiButton>
+        <div class="flex items-center gap-1.5">
+          <UiButton :variant="unreadOnly ? 'tonal' : 'outlined'" :color="unreadOnly ? 'primary' : undefined" size="small" :aria-pressed="unreadOnly" @click="unreadOnly = !unreadOnly">{{ unreadOnly ? '查看全部' : '只看未读' }}</UiButton>
+          <UiButton variant="outlined" size="small" prepend-icon="mdi-check" :disabled="!store.unreadCount" @click="store.markAllRead">全部已读</UiButton>
+        </div>
       </div>
       <div class="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4">
         <UiAlert v-if="store.storageError" type="error" class="mb-3">{{ store.storageError }}</UiAlert>
@@ -76,6 +78,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
+import { DialogTitle } from 'reka-ui'
 import UiButton from '@/shared/ui/button/Button.vue'
 import UiIcon from '@/shared/ui/icon/Icon.vue'
 import UiDialog from '@/shared/ui/overlay/Dialog.vue'

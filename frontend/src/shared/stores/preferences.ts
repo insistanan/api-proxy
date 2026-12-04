@@ -25,6 +25,7 @@ export const usePreferencesStore = defineStore('preferences', () => {
   // 全局统计面板展开状态
   const showGlobalStats = ref(false)
   const headerSoundEnabled = ref(true)
+  const autoCheckVersion = ref(true)
 
   // ===== 操作方法 =====
 
@@ -47,6 +48,7 @@ export const usePreferencesStore = defineStore('preferences', () => {
     codexDisguiseEnabled,
     showGlobalStats,
     headerSoundEnabled,
+    autoCheckVersion,
 
     // 方法
     setFuzzyMode,

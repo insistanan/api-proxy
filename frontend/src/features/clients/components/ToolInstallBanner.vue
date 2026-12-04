@@ -1,57 +1,74 @@
 <template>
-  <UiCard elevation="0" class="settings-card agent-config-panel tool-install-banner mb-5">
-    <div class="agent-config-panel-header">
-      <div>
-        <div class="agent-config-panel-title flex items-center gap-2">
-          {{ info?.displayName || '工具' }} 安装与版本
+  <UiCard elevation="0" class="settings-card agent-config-panel tool-install-banner mb-4" :class="{ 'is-compact': isCompact }">
+    <div class="agent-config-panel-header" :class="isCompact ? 'py-2.5!' : ''">
+      <div class="min-w-0 flex-1">
+        <div class="agent-config-panel-title flex flex-wrap items-center gap-2">
+          <span>{{ info?.displayName || '工具' }} 安装与版本</span>
           <UiBadge v-if="statusBadge" :color="statusBadge.color" size="x-small" label>
             <UiIcon start size="12">{{ statusBadge.icon }}</UiIcon>
             {{ statusBadge.text }}
           </UiBadge>
+          <code v-if="isCompact && info?.current" class="tool-install-banner__version text-xs">{{ info.current }}</code>
+          <span v-if="isCompact" class="text-xs font-normal text-muted-foreground">
+            {{ checking ? '正在检测…' : `检测于 ${detectedAtText}` }}
+          </span>
         </div>
-        <div class="agent-config-panel-subtitle">
+        <div v-if="!isCompact" class="agent-config-panel-subtitle">
           {{ checking ? '正在检测…' : `检测于 ${detectedAtText}` }}
           <template v-if="!checking && latestFromCacheNote">（1 小时内复用上次检测结果）</template>
         </div>
       </div>
-      <UiButton variant="text" prepend-icon="mdi-refresh" :loading="checking" @click="check(true)">重新检测</UiButton>
+      <div class="flex shrink-0 items-center gap-1.5">
+        <UiButton
+          v-if="isLatest"
+          variant="outlined"
+          size="small"
+          :prepend-icon="expanded ? 'mdi-chevron-up' : 'mdi-chevron-down'"
+          @click="expanded = !expanded"
+        >
+          {{ expanded ? '收起命令' : '安装命令' }}
+        </UiButton>
+        <UiButton variant="outlined" size="small" prepend-icon="mdi-refresh" :loading="checking" @click="check(true)">重新检测</UiButton>
+      </div>
     </div>
-    <hr class="border-0 border-t border-border" />
-    <div class="p-4 p-5">
-      <div v-if="loadError" class="text-xs text-destructive mb-2">{{ loadError }}</div>
-      <UiProgress v-if="checking && !info" indeterminate color="primary" />
-      <template v-if="info">
-        <div class="flex flex-wrap items-center gap-2 mb-4">
-          <span class="text-sm text-muted-foreground">当前版本</span>
-          <code class="tool-install-banner__version">{{ info.current || (info.currentError ? '未知' : '未安装') }}</code>
-          <UiIcon v-if="info.current" icon="mdi-arrow-right" size="16" />
-          <span class="text-sm text-muted-foreground">最新版本</span>
-          <code class="tool-install-banner__version">{{ info.latest || '未知' }}</code>
-        </div>
+    <template v-if="!isCompact">
+      <hr class="border-0 border-t border-border" />
+      <div class="p-4">
+        <div v-if="loadError" class="text-xs text-destructive mb-2">{{ loadError }}</div>
+        <UiProgress v-if="checking && !info" indeterminate color="primary" />
+        <template v-if="info">
+          <div class="flex flex-wrap items-center gap-2 mb-3">
+            <span class="text-sm text-muted-foreground">当前版本</span>
+            <code class="tool-install-banner__version">{{ info.current || (info.currentError ? '未知' : '未安装') }}</code>
+            <UiIcon v-if="info.current" icon="mdi-arrow-right" size="16" />
+            <span class="text-sm text-muted-foreground">最新版本</span>
+            <code class="tool-install-banner__version">{{ info.latest || '未知' }}</code>
+          </div>
 
-        <div v-if="info.currentError" class="text-xs text-destructive mb-2">{{ info.currentError }}</div>
-        <div v-if="info.latestError" class="text-xs text-destructive mb-2">{{ info.latestError }}</div>
-        <div v-if="copyError" class="text-xs text-destructive mb-2">{{ copyError }}</div>
+          <div v-if="info.currentError" class="text-xs text-destructive mb-2">{{ info.currentError }}</div>
+          <div v-if="info.latestError" class="text-xs text-destructive mb-2">{{ info.latestError }}</div>
+          <div v-if="copyError" class="text-xs text-destructive mb-2">{{ copyError }}</div>
 
-        <div class="tool-install-banner__cmd">
-          <code>{{ info.installCmd }}</code>
-          <UiTooltip location="top" :text="copied ? '已复制' : '复制命令'">
-            <template #activator="{ props: activatorProps }">
-              <UiButton
-                v-bind="activatorProps"
-                icon
-                size="small"
-                variant="text"
-                :color="copied ? 'success' : undefined"
-                @click="copyInstallCmd"
-              >
-                <UiIcon>{{ copied ? 'mdi-check' : 'mdi-content-copy' }}</UiIcon>
-              </UiButton>
-            </template>
-          </UiTooltip>
-        </div>
-      </template>
-    </div>
+          <div class="tool-install-banner__cmd">
+            <code>{{ info.installCmd }}</code>
+            <UiTooltip location="top" :text="copied ? '已复制' : '复制命令'">
+              <template #activator="{ props: activatorProps }">
+                <UiButton
+                  v-bind="activatorProps"
+                  icon
+                  size="small"
+                  variant="text"
+                  :color="copied ? 'success' : undefined"
+                  @click="copyInstallCmd"
+                >
+                  <UiIcon>{{ copied ? 'mdi-check' : 'mdi-content-copy' }}</UiIcon>
+                </UiButton>
+              </template>
+            </UiTooltip>
+          </div>
+        </template>
+      </div>
+    </template>
   </UiCard>
 </template>
 
@@ -80,6 +97,7 @@ const props = defineProps<{
 const info = ref<ToolVersionInfo | null>(null)
 const checking = ref(false)
 const copied = ref(false)
+const expanded = ref(false)
 const loadError = ref('')
 const copyError = ref('')
 const { copyText } = useClipboard()
@@ -149,6 +167,8 @@ const statusBadge = computed(() => {
   }
   return { color: 'success', icon: 'mdi-check-circle', text: '已最新' }
 })
+const isLatest = computed(() => statusBadge.value?.text === '已最新' && !loadError.value)
+const isCompact = computed(() => isLatest.value && !expanded.value)
 
 const detectedAtText = computed(() => {
   if (!info.value?.detectedAt) return '未知'

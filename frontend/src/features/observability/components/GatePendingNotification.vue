@@ -79,16 +79,17 @@
 import UiButton from '@/shared/ui/button/Button.vue'
 import UiProgress from '@/shared/ui/feedback/Progress.vue'
 import UiIcon from '@/shared/ui/icon/Icon.vue'
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { api, type GatePending } from '@/api'
 import { useAuthStore } from '@/shared/stores/auth'
 import { useNotificationStore } from '@/shared/stores/notifications'
 
-// 危险命令 AI 闸门的全局通知：轮询待确认列表，新命中时声音 + 气泡 + 浏览器系统通知。
-// 缩短空闲轮询间隔，让短确认窗口尽早展示；每次只保留一个在途轮询。
+// 危险命令 AI 闸门的全局通知：仅在闸门启用时轮询待确认列表，新命中时声音 + 气泡 + 浏览器系统通知。
+// 每次只保留一个在途轮询；内容安全关闭或页面切到后台时停止轮询。
 
 const POLL_ACTIVE_MS = 500
-const POLL_IDLE_MS = 1000
+const POLL_IDLE_MS = 2000
+const GATE_CONFIG_EVENT = 'gate-config-changed'
 // 已知 pending 的 ID 集合，用于识别"新出现"的条目（触发声音/系统通知）。
 const knownIds = new Set<number>()
 
@@ -104,19 +105,46 @@ let pollInFlight = false
 let pendingRevision = 0
 let pollController: AbortController | null = null
 let decisionController: AbortController | null = null
+// null 表示尚未探测服务端开关状态，false 表示内容安全/AI 闸门已关闭。
+let gateEnabled: boolean | null = null
 
 let pollTimer: ReturnType<typeof setTimeout> | null = null
 let progressTimer: ReturnType<typeof setInterval> | null = null
 
 const isAuthenticated = computed(() => authStore.isAuthenticated)
 
+const syncProgressTimer = () => {
+  const shouldRun = !stopped && pendingItems.value.length > 0 && !document.hidden
+  if (shouldRun && progressTimer === null) {
+    now.value = Date.now()
+    progressTimer = setInterval(refreshClock, 200)
+  } else if (!shouldRun && progressTimer !== null) {
+    clearInterval(progressTimer)
+    progressTimer = null
+  }
+}
+
+const clearPollTimer = () => {
+  if (pollTimer !== null) {
+    clearTimeout(pollTimer)
+    pollTimer = null
+  }
+}
+
+const clearPendingState = () => {
+  pendingItems.value = []
+  knownIds.clear()
+  pollError.value = ''
+  syncProgressTimer()
+}
+
 const poll = async () => {
   if (stopped || pollInFlight) return
-  if (!isAuthenticated.value) {
-    pendingItems.value = []
-    knownIds.clear()
-    pollError.value = ''
-    schedule(POLL_IDLE_MS)
+  if (!isAuthenticated.value || document.hidden || gateEnabled === false) {
+    if (!isAuthenticated.value) {
+      gateEnabled = null
+      clearPendingState()
+    }
     return
   }
   pollInFlight = true
@@ -124,11 +152,20 @@ const poll = async () => {
   const controller = new AbortController()
   pollController = controller
   const timeout = setTimeout(() => controller.abort(), 4000)
+  let shouldReschedule = true
   try {
     const response = await api.getGatePending(controller.signal)
     if (stopped || revision !== pendingRevision) return
     if (!Array.isArray(response.pending)) throw new Error('命令审核通知返回格式无效')
     const fresh = response.pending
+    if (typeof response.enabled === 'boolean') {
+      gateEnabled = response.enabled
+    }
+    if (gateEnabled === false && fresh.length === 0) {
+      clearPendingState()
+      shouldReschedule = false
+      return
+    }
     const arrivals = fresh.filter(item => !knownIds.has(item.id))
     for (const item of arrivals) {
       notifications.addMessage(`${item.aiVerdict === 'allow' ? 'AI 已放行命令，已交付内容无法撤回' : '危险命令待确认'}\n${item.command}${item.aiReason ? `\nAI：${item.aiReason}` : ''}`, item.aiVerdict === 'allow' ? 'warning' : 'error', { level: 'warning', source: '命令审核', key: `gate:${item.id}` })
@@ -140,6 +177,7 @@ const poll = async () => {
     }
     pendingItems.value = fresh
     pollError.value = ''
+    syncProgressTimer()
   } catch (err) {
     if (!stopped && revision === pendingRevision) {
       pollError.value = controller.signal.aborted
@@ -152,13 +190,15 @@ const poll = async () => {
     clearTimeout(timeout)
     pollInFlight = false
     if (pollController === controller) pollController = null
-    schedule(pendingItems.value.length > 0 ? POLL_ACTIVE_MS : POLL_IDLE_MS)
+    if (shouldReschedule && !stopped && isAuthenticated.value && !document.hidden && gateEnabled !== false) {
+      schedule(pendingItems.value.length > 0 ? POLL_ACTIVE_MS : POLL_IDLE_MS)
+    }
   }
 }
 
 const schedule = (delay: number) => {
   if (stopped) return
-  if (pollTimer !== null) clearTimeout(pollTimer)
+  clearPollTimer()
   pollTimer = setTimeout(poll, delay)
 }
 
@@ -177,6 +217,7 @@ const decide = async (item: GatePending, decision: 'allow' | 'block') => {
     notifications.addMessage(`${outcome}：${item.command}`, 'success', { level: 'notice', source: '命令审核', key: `gate-decision:${item.id}:${decision}` })
     pendingItems.value = pendingItems.value.filter(pending => pending.id !== item.id)
     knownIds.delete(item.id)
+    syncProgressTimer()
   } catch (err) {
     if (!stopped) {
       decisionError.value = controller.signal.aborted
@@ -241,17 +282,64 @@ const refreshClock = () => {
   now.value = Date.now()
 }
 
+const handleVisibilityChange = () => {
+  syncProgressTimer()
+  if (document.hidden) {
+    clearPollTimer()
+    return
+  }
+  if (isAuthenticated.value && gateEnabled !== false) {
+    schedule(0)
+  }
+}
+
+const handleGateConfigChanged = (event: Event) => {
+  const detail = (event as CustomEvent<{ enabled?: boolean }>).detail
+  if (detail?.enabled === false) {
+    gateEnabled = false
+    pendingRevision++
+    clearPollTimer()
+    pollController?.abort()
+    clearPendingState()
+    return
+  }
+  gateEnabled = null
+  if (isAuthenticated.value && !document.hidden) {
+    schedule(0)
+  }
+}
+
+watch(isAuthenticated, authed => {
+  if (!authed) {
+    gateEnabled = null
+    pendingRevision++
+    clearPollTimer()
+    pollController?.abort()
+    clearPendingState()
+    return
+  }
+  gateEnabled = null
+  if (!document.hidden) {
+    schedule(0)
+  }
+})
+
 onMounted(() => {
-  schedule(0)
-  progressTimer = setInterval(refreshClock, 200)
+  document.addEventListener('visibilitychange', handleVisibilityChange)
+  window.addEventListener(GATE_CONFIG_EVENT, handleGateConfigChanged)
+  if (isAuthenticated.value && !document.hidden) {
+    schedule(0)
+  }
 })
 
 onBeforeUnmount(() => {
   stopped = true
+  document.removeEventListener('visibilitychange', handleVisibilityChange)
+  window.removeEventListener(GATE_CONFIG_EVENT, handleGateConfigChanged)
   pollController?.abort()
   decisionController?.abort()
   knownIds.clear()
-  if (pollTimer !== null) clearTimeout(pollTimer)
+  clearPollTimer()
   if (progressTimer !== null) clearInterval(progressTimer)
   if (audioCtx) {
     void audioCtx.close().catch(() => undefined)

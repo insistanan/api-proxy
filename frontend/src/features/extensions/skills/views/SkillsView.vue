@@ -1,41 +1,11 @@
 <template>
   <div class="skills-page">
-    <div class="skills-header-sticky">
+    <div v-if="!embedded" class="skills-header-sticky">
       <PageHeader title="Skills" description="发现、安装并管理各客户端使用的技能。">
-        <UiButton variant="text" prepend-icon="mdi-refresh" :loading="loading" @click="loadSkills">刷新</UiButton>
+        <UiButton variant="outlined" size="small" prepend-icon="mdi-refresh" :loading="loading" @click="loadSkills">刷新</UiButton>
         <UiButton
           variant="tonal"
-          prepend-icon="mdi-cloud-download-outline"
-          :disabled="loading || batchRunning || translationInProgress"
-          @click="updatesDialog = true"
-        >检查更新</UiButton>
-        <UiButton variant="text" prepend-icon="mdi-sync" :loading="syncing" @click="syncManifest"
-          >同步到 Agent</UiButton
-        >
-        <UiButton
-          variant="text"
-          prepend-icon="mdi-archive-outline"
-          :loading="consolidating"
-          :disabled="batchRunning || translationInProgress"
-          title="每 3 小时自动收集，只复制项目目录里没有的 Skill"
-          @click="consolidateInstalledSkills"
-          >立即收集本机 Skills</UiButton
-        >
-        <UiButton
-          variant="text"
-          prepend-icon="mdi-swap-horizontal"
-          @click="displayLanguage = displayLanguage === 'zh' ? 'en' : 'zh'"
-          >{{ displayLanguage === 'zh' ? '显示英文' : '显示中文' }}</UiButton
-        >
-        <UiButton
-          variant="text"
-          prepend-icon="mdi-translate"
-          :disabled="loading || translationInProgress || batchRunning || batchStarting || !batchTargets.length"
-          @click="openBatchTranslation()"
-          >批量翻译项目技能</UiButton
-        >
-        <UiButton
-          variant="tonal"
+          size="small"
           prepend-icon="mdi-magnify"
           :disabled="batchRunning || translationInProgress"
           @click="openDiscover"
@@ -43,12 +13,91 @@
         >
         <UiButton
           color="primary"
+          size="small"
           prepend-icon="mdi-plus"
           :disabled="batchRunning || translationInProgress"
           @click="openImport"
           >本地安装</UiButton
         >
+        <UiMenu>
+          <template #activator="{ props: menuProps }">
+            <UiButton v-bind="menuProps" variant="outlined" size="small" prepend-icon="mdi-dots-vertical">更多操作</UiButton>
+          </template>
+          <UiList density="compact" class="w-52">
+            <UiListItem :disabled="loading || batchRunning || translationInProgress" @click="updatesDialog = true">
+              <template #prepend><UiIcon size="small">mdi-cloud-download-outline</UiIcon></template>
+              <span>检查更新</span>
+            </UiListItem>
+            <UiListItem :disabled="syncing" @click="syncManifest">
+              <template #prepend><UiIcon size="small">mdi-sync</UiIcon></template>
+              <span>{{ syncing ? '同步中…' : '同步到 Agent' }}</span>
+            </UiListItem>
+            <UiListItem :disabled="consolidating || batchRunning || translationInProgress" @click="consolidateInstalledSkills">
+              <template #prepend><UiIcon size="small">mdi-archive-outline</UiIcon></template>
+              <span>{{ consolidating ? '收集中…' : '立即收集本机 Skills' }}</span>
+            </UiListItem>
+            <hr class="my-1 border-0 border-t border-border" />
+            <UiListItem @click="displayLanguage = displayLanguage === 'zh' ? 'en' : 'zh'">
+              <template #prepend><UiIcon size="small">mdi-swap-horizontal</UiIcon></template>
+              <span>{{ displayLanguage === 'zh' ? '切换为英文显示' : '切换为中文显示' }}</span>
+            </UiListItem>
+            <UiListItem :disabled="loading || translationInProgress || batchRunning || batchStarting || !batchTargets.length" @click="openBatchTranslation()">
+              <template #prepend><UiIcon size="small">mdi-translate</UiIcon></template>
+              <span>批量翻译项目技能</span>
+            </UiListItem>
+          </UiList>
+        </UiMenu>
       </PageHeader>
+    </div>
+    <div v-else class="mb-3 flex flex-wrap items-center justify-between gap-2">
+      <p class="m-0 text-xs text-muted-foreground">发现、安装并管理各客户端使用的技能。</p>
+      <div class="flex flex-wrap items-center gap-2">
+        <UiButton variant="outlined" size="small" prepend-icon="mdi-refresh" :loading="loading" @click="loadSkills">刷新</UiButton>
+        <UiButton
+          variant="tonal"
+          size="small"
+          prepend-icon="mdi-magnify"
+          :disabled="batchRunning || translationInProgress"
+          @click="openDiscover"
+          >发现 Skill</UiButton
+        >
+        <UiButton
+          color="primary"
+          size="small"
+          prepend-icon="mdi-plus"
+          :disabled="batchRunning || translationInProgress"
+          @click="openImport"
+          >本地安装</UiButton
+        >
+        <UiMenu>
+          <template #activator="{ props: menuProps }">
+            <UiButton v-bind="menuProps" variant="outlined" size="small" prepend-icon="mdi-dots-vertical">更多操作</UiButton>
+          </template>
+          <UiList density="compact" class="w-52">
+            <UiListItem :disabled="loading || batchRunning || translationInProgress" @click="updatesDialog = true">
+              <template #prepend><UiIcon size="small">mdi-cloud-download-outline</UiIcon></template>
+              <span>检查更新</span>
+            </UiListItem>
+            <UiListItem :disabled="syncing" @click="syncManifest">
+              <template #prepend><UiIcon size="small">mdi-sync</UiIcon></template>
+              <span>{{ syncing ? '同步中…' : '同步到 Agent' }}</span>
+            </UiListItem>
+            <UiListItem :disabled="consolidating || batchRunning || translationInProgress" @click="consolidateInstalledSkills">
+              <template #prepend><UiIcon size="small">mdi-archive-outline</UiIcon></template>
+              <span>{{ consolidating ? '收集中…' : '立即收集本机 Skills' }}</span>
+            </UiListItem>
+            <hr class="my-1 border-0 border-t border-border" />
+            <UiListItem @click="displayLanguage = displayLanguage === 'zh' ? 'en' : 'zh'">
+              <template #prepend><UiIcon size="small">mdi-swap-horizontal</UiIcon></template>
+              <span>{{ displayLanguage === 'zh' ? '切换为英文显示' : '切换为中文显示' }}</span>
+            </UiListItem>
+            <UiListItem :disabled="loading || translationInProgress || batchRunning || batchStarting || !batchTargets.length" @click="openBatchTranslation()">
+              <template #prepend><UiIcon size="small">mdi-translate</UiIcon></template>
+              <span>批量翻译项目技能</span>
+            </UiListItem>
+          </UiList>
+        </UiMenu>
+      </div>
     </div>
 
     <div v-if="batchRunning || batchResult" class="mb-4 flex items-center gap-3 text-sm text-muted-foreground">
@@ -106,7 +155,13 @@ import { ref } from 'vue'
 import UiButton from '@/shared/ui/button/Button.vue'
 import UiAlert from '@/shared/ui/feedback/Alert.vue'
 import UiProgress from '@/shared/ui/feedback/Progress.vue'
+import UiIcon from '@/shared/ui/icon/Icon.vue'
+import UiList from '@/shared/ui/navigation/List.vue'
+import UiListItem from '@/shared/ui/navigation/ListItem.vue'
+import UiMenu from '@/shared/ui/overlay/Menu.vue'
 import PageHeader from '@/shared/components/layout/PageHeader.vue'
+
+defineProps<{ embedded?: boolean }>()
 import ConfirmDialog from '@/shared/components/overlay/ConfirmDialog.vue'
 import SkillUpdatesDialog from '@/features/extensions/skills/components/SkillUpdatesDialog.vue'
 import SkillsLocationsPanel from '@/features/extensions/skills/components/SkillsLocationsPanel.vue'
@@ -162,7 +217,7 @@ const updatesDialog = ref(false)
 @reference "@/styles/index.css";
 
 .skills-page {
-  @apply max-w-360 [margin:0_auto];
+  @apply w-full;
 }
 .skills-header-sticky {
   @apply relative min-w-0;

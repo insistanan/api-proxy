@@ -214,6 +214,7 @@
     </fieldset>
 
     <AgentPromptCard agent="opencode" class="mt-5" @draft-state="promptState = $event" />
+    <ClientDirtySaveBar :dirty="draftDirty" :saving="saving" :disabled="editorBusy || !config" @save="saveConfig" @discard="loadConfig()" />
   </div>
   <ConfirmDialog
     :model-value="pendingConfirm !== null"
@@ -229,6 +230,7 @@
 
 <script setup lang="ts">
 import DraftGuard from '@/shared/components/overlay/DraftGuard.vue'
+import ClientDirtySaveBar from '@/features/clients/components/ClientDirtySaveBar.vue'
 import { useDraftSnapshot } from '@/shared/composables/useDraftSnapshot'
 import UiButton from '@/shared/ui/button/Button.vue'
 import UiCard from '@/shared/ui/card/Card.vue'

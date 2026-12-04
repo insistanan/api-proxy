@@ -1,6 +1,6 @@
 :root {
   --wave-opacity: 0.13;
-  --glow-opacity: 0.18;
+  --glow-opacity: 0.3;
   --page-motion: app-page-in;
   --page-duration: 160ms;
 }
@@ -46,10 +46,13 @@
   --texture-repeat: auto;
 }
 .theme-texture[data-texture='rose'] {
-  --texture-pattern: linear-gradient(var(--texture-faint) 1px, transparent 1px),
-    linear-gradient(90deg, var(--texture-faint) 1px, transparent 1px),
-    linear-gradient(var(--texture-line) 1px, transparent 1px),
-    linear-gradient(90deg, var(--texture-line) 1px, transparent 1px);
+  /* 方正工作台网格透明度减半，减少表格页莫尔纹干扰 */
+  --rose-line: color-mix(in srgb, var(--primary) 7%, transparent);
+  --rose-faint: color-mix(in srgb, var(--primary) 3.5%, transparent);
+  --texture-pattern: linear-gradient(var(--rose-faint) 1px, transparent 1px),
+    linear-gradient(90deg, var(--rose-faint) 1px, transparent 1px),
+    linear-gradient(var(--rose-line) 1px, transparent 1px),
+    linear-gradient(90deg, var(--rose-line) 1px, transparent 1px);
   --texture-repeat: 12px 12px, 12px 12px, 60px 60px, 60px 60px;
 }
 .theme-texture[data-texture='sultan'] {
@@ -89,5 +92,5 @@
 
 [data-theme-mode='dark'] {
   --wave-opacity: 0.1;
-  --glow-opacity: 0.14;
+  --glow-opacity: 0.24;
 }

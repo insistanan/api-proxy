@@ -170,33 +170,32 @@
     </div>
 
     <!-- 添加新密钥 -->
-    <div class="flex items-start gap-3">
+    <div class="flex items-end gap-2.5">
       <UiInput
         v-model="newApiKey"
         label="添加新的API密钥"
         placeholder="输入完整的API密钥"
         prepend-inner-icon="mdi-plus"
         variant="outlined"
-        density="comfortable"
+        density="compact"
         type="password"
+        hide-details
         :error="!!apiKeyError"
-        :error-messages="apiKeyError"
         class="grow"
         @keydown.enter.prevent="addApiKey"
         @input="handleApiKeyInput"
       />
       <UiButton
         color="primary"
-        variant="elevated"
-        size="large"
-        height="40"
+        variant="tonal"
+        size="default"
         :disabled="!newApiKey.trim()"
-        class="mt-1"
         @click="addApiKey"
       >
         添加
       </UiButton>
     </div>
+    <div v-if="apiKeyError" class="mt-1.5 text-xs text-destructive" role="alert">{{ apiKeyError }}</div>
   </div>
 </UiCard>
 </template>

@@ -44,6 +44,7 @@ export interface GateDecision {
 }
 
 export interface GatePendingResponse {
+  enabled?: boolean
   pending: GatePending[]
 }
 

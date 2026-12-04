@@ -154,7 +154,7 @@ const settingsSections: Array<{ key: SettingsSection; label: string; icon: strin
 ]
 const route = useRoute()
 const router = useRouter()
-const activeSection = computed<SettingsSection>(() => settingsSections.find(section => section.key === route.query.section)?.key ?? 'network')
+const activeSection = computed<SettingsSection>(() => settingsSections.find(section => section.key === route.query.section)?.key ?? settingsSections[0].key)
 const selectedSections = computed({
   get: () => [activeSection.value],
   set: (sections: SettingsSection[]) => {
@@ -310,7 +310,11 @@ const saveContentSafetySettings = async () => {
   saving.value = true
   try {
     const settings = await api.updateSettings({ contentSafety: settingsToSave })
-    applyContentSafety(requireSavedSection(settings.contentSafety, '内容安全'))
+    const saved = requireSavedSection(settings.contentSafety, '内容安全')
+    applyContentSafety(saved)
+    window.dispatchEvent(new CustomEvent('gate-config-changed', {
+      detail: { enabled: Boolean(saved.enabled && saved.dangerousCmd?.enabled && saved.dangerousCmd?.aiGate?.enabled) }
+    }))
     notice.value = { type: 'success', message: '内容安全设置已保存' }
   } catch (error) {
     notice.value = reportSettingsSaveError(error, reloadRequired)

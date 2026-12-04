@@ -2,7 +2,8 @@
   <div class="blocked-logs-view">
     <PageHeader title="拦截记录" description="查看内容安全命中、危险命令与审批结果，可按入口、规则和时间筛选。">
         <UiBadge size="small" variant="tonal">{{ total }}</UiBadge>
-        <UiButton variant="tonal" prepend-icon="mdi-refresh" :loading="loading" @click="loadLogs">刷新</UiButton>
+        <UiButton variant="outlined" prepend-icon="mdi-refresh" :loading="loading" @click="loadLogs">刷新</UiButton>
+        <span class="mx-1 h-5 w-px bg-border/80" aria-hidden="true"></span>
         <UiButton
           color="error"
           variant="tonal"
@@ -46,26 +47,32 @@
       @open-delete="openDelete"
       @apply-decision="applyGateDecision"
       @remove-decision="removeGateDecision"
-    />
-
-    <footer class="pagination-bar">
-      <div class="text-sm text-muted-foreground">{{ totalGroups }} 个会话 · {{ total }} 条记录</div>
-      <UiPagination
-        v-model="page"
-        :length="pageCount"
-        :total-visible="5"
-        density="comfortable"
-        aria-label="拦截记录会话分页"
-      />
-      <UiSelect
-        v-model="pageSize"
-        :items="pageSizeItems"
-        label="每页"
-        density="compact"
-        hide-details
-        class="page-size-select"
-      />
-    </footer>
+    >
+      <template #footer>
+        <footer class="pagination-bar">
+          <div class="text-xs tabular-nums text-muted-foreground">
+            {{ totalGroups }} 个会话 · 共 {{ total }} 条 · 第 {{ page }} / {{ pageCount }} 页
+          </div>
+          <div class="pagination-bar__controls">
+            <UiSelect
+              v-model="pageSize"
+              :items="pageSizeItems"
+              label="每页"
+              density="compact"
+              hide-details
+              class="page-size-select"
+            />
+            <UiPagination
+              v-model="page"
+              :length="pageCount"
+              :total-visible="5"
+              density="compact"
+              aria-label="拦截记录会话分页"
+            />
+          </div>
+        </footer>
+      </template>
+    </BlockedLogsTable>
 
     <BlockedLogDetailDialog v-model="detailDialog" :selected-log="selectedLog" :loading="detailLoading" />
 
@@ -172,7 +179,13 @@ let listRevision = 0
 let detailRevision = 0
 let disposed = false
 watch(detailDialog, open => { if (!open) { detailRevision++; detailLoading.value = false } }, { flush: 'sync' })
-onUnmounted(() => { disposed = true; listRevision++; detailRevision++ })
+let filterTimer: ReturnType<typeof setTimeout> | undefined
+onUnmounted(() => {
+  disposed = true
+  listRevision++
+  detailRevision++
+  if (filterTimer !== undefined) clearTimeout(filterTimer)
+})
 
 const pageCount = computed(() => Math.max(1, Math.ceil(totalGroups.value / pageSize.value)))
 const hasFilters = computed(() =>
@@ -412,6 +425,15 @@ const removeGateDecision = async (entry: BlockedLogEntry) => {
   }
 }
 
+const scheduleApplyFilters = () => {
+  if (filterTimer !== undefined) clearTimeout(filterTimer)
+  filterTimer = setTimeout(() => {
+    filterTimer = undefined
+    applyFilters()
+  }, 160)
+}
+
+watch([apiType, blockType, category, activeOnly, fromTime, toTime], scheduleApplyFilters)
 watch(page, loadLogs)
 watch(pageSize, () => {
   if (page.value === 1) loadLogs()

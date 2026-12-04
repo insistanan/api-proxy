@@ -1,9 +1,15 @@
 <template>
   <div class="request-logs-view" :class="{ 'system-tab-active': activeTab === 'system' }">
     <div class="logs-page-header">
-      <PageHeader title="请求与会话观测" description="查看上游尝试、会话轨迹，以及模型每次调用的上下文与变化。" />
+      <PageHeader title="请求与会话观测" description="查看上游尝试、会话轨迹，以及模型每次调用的上下文与变化。">
+        <template v-if="activeTab === 'request'">
+          <UiButton variant="outlined" size="small" prepend-icon="mdi-download" :disabled="!requestLogs.length" @click="exportCurrentPage">导出本页</UiButton>
+          <span class="mx-0.5 h-5 w-px bg-border/80" aria-hidden="true"></span>
+          <UiButton color="error" variant="tonal" size="small" prepend-icon="mdi-broom" @click="openPurgeDialog">清理日志</UiButton>
+        </template>
+      </PageHeader>
       <div class="logs-toolbar">
-        <UiTabs v-model="activeTab" color="primary" density="comfortable" class="logs-tabs">
+        <UiTabs v-model="activeTab" color="primary" density="compact" class="logs-tabs">
           <UiButton role="tab" variant="text" value="request">模型调用</UiButton>
           <UiButton role="tab" variant="text" value="stats">统计概览</UiButton>
           <UiButton role="tab" variant="text" value="system">会话轨迹</UiButton>
@@ -14,10 +20,10 @@
     </div>
 
     <div v-show="activeTab === 'request'" class="request-tab-panel">
-      <div class="logs-actions mb-4">
+      <div class="logs-actions mb-2.5">
         <UiInput
           v-model="searchText"
-          label="搜索请求、会话、渠道、模型或错误"
+          placeholder="搜索请求、会话、渠道、模型或错误"
           prepend-inner-icon="mdi-magnify"
           density="compact"
           hide-details
@@ -32,13 +38,11 @@
         <UiButton variant="outlined" size="small" class="sort-order-button" @click="sortOrder = sortOrder === 'desc' ? 'asc' : 'desc'">
           {{ sortOrder === 'desc' ? '降序' : '升序' }}
         </UiButton>
-        <span class="logs-count text-sm text-muted-foreground" role="status">共 {{ totalLogs.toLocaleString() }} 次尝试</span>
+        <span class="logs-count text-xs text-muted-foreground" role="status">共 {{ totalLogs.toLocaleString() }} 次</span>
         <UiButton color="primary" variant="tonal" size="small" prepend-icon="mdi-refresh" :loading="loading" @click="loadLogs">刷新</UiButton>
-        <UiButton variant="tonal" size="small" prepend-icon="mdi-download" :disabled="!requestLogs.length" @click="exportCurrentPage">导出本页</UiButton>
-        <UiButton color="error" variant="tonal" size="small" prepend-icon="mdi-broom" @click="openPurgeDialog">清理日志</UiButton>
       </div>
 
-      <details class="advanced-filters mb-4">
+      <details class="advanced-filters mb-2.5">
         <summary>更多筛选与自定义时间</summary>
         <div class="advanced-filters__grid">
           <UiInput v-model="dimensions.channel" label="渠道名称（精确）" density="compact" hide-details clearable />
@@ -69,7 +73,7 @@
 
       <UiCard variant="flat" class="logs-table-card" :aria-busy="loading">
         <UiProgress :active="loading" :indeterminate="loading" color="primary" height="2" />
-        <UiTable density="comfortable" class="request-logs-table" fixed-header>
+        <UiTable density="compact" class="request-logs-table" fixed-header>
           <thead>
             <tr>
               <th>时间</th>
@@ -102,18 +106,18 @@
                 </UiBadge>
               </td>
               <td class="channel-cell">
-                <div class="font-medium">{{ log.channelName || `#${log.channelIndex}` }}</div>
-                <div class="text-xs text-muted-foreground">{{ log.baseUrl || '--' }}</div>
+                <div class="font-medium truncate" :title="log.channelName || `#${log.channelIndex}`">{{ log.channelName || `#${log.channelIndex}` }}</div>
+                <div class="text-xs text-muted-foreground truncate" :title="log.baseUrl || '--'">{{ log.baseUrl || '--' }}</div>
               </td>
-              <td>
-                <UiBadge size="x-small" :color="statusColor(log.status)" variant="tonal">
+              <td class="whitespace-nowrap">
+                <UiBadge size="x-small" :color="statusColor(log.status)" variant="tonal" class="whitespace-nowrap">
                   {{ formatStatus(log) }}
                 </UiBadge>
                 <div class="text-xs text-muted-foreground">{{ formatStatusMeta(log) }}</div>
               </td>
               <td class="model-cell">
-                <div>{{ log.transform || log.resolvedModel || log.model || '--' }}</div>
-                <div v-if="log.keyMask" class="text-xs text-muted-foreground">{{ log.keyMask }}</div>
+                <div class="truncate" :title="log.transform || log.resolvedModel || log.model || '--'">{{ log.transform || log.resolvedModel || log.model || '--' }}</div>
+                <div v-if="log.keyMask" class="text-xs text-muted-foreground truncate" :title="log.keyMask">{{ log.keyMask }}</div>
               </td>
               <td class="whitespace-nowrap">
                 <div>首 {{ formatSeconds(log.firstTokenMs) }}</div>
@@ -130,7 +134,7 @@
                 <div class="text-xs text-muted-foreground">命中 {{ formatCacheHitRate(log) }}</div>
               </td>
               <td class="whitespace-nowrap performance-cell">
-                <div>{{ formatTPS(log.tps) }}</div>
+                <div :title="tpsHint(log)">{{ formatTPS(log) }}</div>
                 <div class="text-xs text-muted-foreground">TPM {{ formatTPM(log.tpm) }}</div>
               </td>
               <td class="error-cell">
@@ -175,9 +179,11 @@
           </tbody>
         </UiTable>
         <div class="logs-table-footer">
-          <span class="text-xs text-muted-foreground">第 {{ page }} / {{ totalPages }} 页 · 当前 {{ requestLogs.length }} 条</span>
-          <UiSelect v-model="pageSize" :items="[25, 50, 100]" label="每页" density="compact" hide-details class="page-size-select" />
-          <UiPagination v-model="page" :length="totalPages" :total-visible="5" density="compact" size="small" />
+          <span class="text-xs tabular-nums text-muted-foreground">共 {{ totalLogs.toLocaleString() }} 条 · 第 {{ page }} / {{ totalPages }} 页</span>
+          <div class="flex flex-wrap items-center gap-3">
+            <UiSelect v-model="pageSize" :items="[25, 50, 100]" label="每页" density="compact" hide-details class="page-size-select" />
+            <UiPagination v-model="page" :length="totalPages" :total-visible="5" density="compact" size="small" />
+          </div>
         </div>
       </UiCard>
     </div>
@@ -461,8 +467,20 @@ const loadLogs = async () => {
   }
 }
 
-function formatTPS(value: number | undefined): string {
-  return value && value > 0 ? `${value.toFixed(value >= 100 ? 0 : 1)} /s` : '--'
+function isBufferedSpeedSample(log: RequestLogEntry): boolean {
+  if (!log.tps || log.tps <= 0) return false
+  if (log.tps > 2000) return true
+  if (log.stream && log.firstTokenMs && log.firstTokenMs > 0 && log.durationMs - log.firstTokenMs < 200) return true
+  return false
+}
+
+function formatTPS(log: RequestLogEntry): string {
+  if (!log.tps || log.tps <= 0 || isBufferedSpeedSample(log)) return '--'
+  return `${log.tps.toFixed(log.tps >= 100 ? 0 : 1)} /s`
+}
+
+function tpsHint(log: RequestLogEntry): string | undefined {
+  return isBufferedSpeedSample(log) ? '上游缓冲后一次性返回，生成阶段耗时过短不计输出速度' : undefined
 }
 
 function exportCurrentPage() {
@@ -666,7 +684,7 @@ onBeforeUnmount(() => {
 }
 
 .logs-actions {
-  @apply flex items-center gap-3 flex-wrap justify-start p-4 bg-card border border-border rounded-card;
+  @apply flex items-end gap-2 flex-wrap justify-start px-3 py-2.5 bg-card border border-border rounded-card;
 }
 
 .logs-tabs {
@@ -674,13 +692,13 @@ onBeforeUnmount(() => {
 }
 
 .logs-tabs :deep([role=tab]) {
-  @apply [font-size:14px] font-semibold [letter-spacing:0] min-w-24;
+  @apply [font-size:13px] font-semibold [letter-spacing:0] min-w-22;
 }
 
 .date-preset-select, .type-filter-select {
-  @apply [flex:0_1_180px] min-w-36;
+  @apply [flex:0_1_152px] min-w-32;
 }
-.logs-count { @apply [flex:1] whitespace-nowrap; }
+.logs-count { @apply [flex:1] whitespace-nowrap self-center; }
 
 .system-tab-active > :deep(.system-logs-panel) {
   @apply [flex:1_1_auto] min-h-0;
@@ -691,13 +709,12 @@ onBeforeUnmount(() => {
 }
 
 .stats-tab-panel { @apply [flex:1_1_auto] min-h-0 p-0.5 overflow-y-auto; }
-.log-search-field { @apply [flex:1_1_280px] min-w-60; }
-.sort-order-button { @apply min-h-10; }
-.advanced-filters { @apply shrink-0 [padding:10px_16px] text-muted-foreground [border:1px_solid_color-mix(in_srgb,_var(--outline)_20%,_transparent)] rounded-control [background:color-mix(in_srgb,_var(--surface-bright)_30%,_transparent)]; }
+.log-search-field { @apply [flex:1_1_240px] min-w-52; }
+.sort-order-button { @apply min-h-9; }
+.advanced-filters { @apply shrink-0 [padding:7px_12px] text-muted-foreground [border:1px_solid_color-mix(in_srgb,_var(--outline)_20%,_transparent)] rounded-control [background:color-mix(in_srgb,_var(--surface-bright)_30%,_transparent)]; }
 .advanced-filters summary { @apply [font-size:12px] cursor-pointer [user-select:none]; }
-.advanced-filters__grid { @apply grid [grid-template-columns:repeat(auto-fit,_minmax(190px,_1fr))] gap-3 items-center pt-3.5; }
-.logs-table-footer { @apply flex items-center justify-end gap-3 flex-wrap [padding:8px_12px] [border-top:1px_solid_color-mix(in_srgb,_var(--outline)_18%,_transparent)]; }
-.logs-table-footer > span { @apply mr-auto; }
+.advanced-filters__grid { @apply grid [grid-template-columns:repeat(auto-fit,_minmax(180px,_1fr))] gap-2.5 items-center pt-2.5; }
+.logs-table-footer { @apply flex items-center justify-between gap-3 flex-wrap border-t border-border bg-muted/15 px-3.5 py-2; }
 .page-size-select { @apply w-22.5 [flex:0_0_90px]; }
 .performance-cell { @apply min-w-23; }
 
@@ -712,28 +729,28 @@ onBeforeUnmount(() => {
 .request-logs-table {
   @apply [flex:1] min-h-0;
 }
-.request-logs-table :deep(table) { @apply min-w-310; }
+.request-logs-table :deep(table) { @apply min-w-280; }
 .request-tab-panel .logs-actions { @apply shrink-0; }
 
 .request-logs-table :deep(th) {
-  @apply text-xs font-medium text-muted-foreground bg-muted/45 whitespace-nowrap;
+  @apply text-xs font-medium text-muted-foreground bg-muted/45 whitespace-nowrap py-2;
 }
 
 .request-logs-table :deep(td) {
-  @apply [vertical-align:top] [font-size:13px] py-3 tabular-nums;
+  @apply [vertical-align:middle] [font-size:12.5px] leading-tight py-1.5 tabular-nums;
 }
 
-.error-summary { @apply flex flex-col gap-1 w-full min-h-11 p-0 text-left rounded-badge; }
+.error-summary { @apply flex flex-col gap-0.5 w-full min-h-8 p-0 text-left rounded-badge; }
 .error-summary__heading { @apply flex items-center justify-between gap-2 font-semibold text-foreground; }
-.error-summary__heading > span { @apply min-w-0; }
+.error-summary__heading > span { @apply min-w-0 truncate; }
 .error-summary__heading .ui-icon { @apply shrink-0 text-muted-foreground; }
 .error-summary:hover .error-summary__heading { @apply text-primary; }
-.error-summary__message { @apply [display:-webkit-box] [-webkit-line-clamp:2] [-webkit-box-orient:vertical] overflow-hidden text-muted-foreground [font-size:0.75rem] [line-height:1.5]; }
+.error-summary__message { @apply truncate text-muted-foreground [font-size:0.75rem] [line-height:1.35]; }
 
 .channel-cell,
 .model-cell,
 .error-cell {
-  @apply min-w-37.5 max-w-65 [overflow-wrap:anywhere];
+  @apply min-w-36 max-w-56;
 }
 
 .dialog-title {

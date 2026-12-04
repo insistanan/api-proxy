@@ -4,6 +4,7 @@
       v-model:page="page"
       v-model:items-per-page="itemsPerPage"
       server
+      row-clickable
       :items-length="total"
       :items-per-page-options="[10, 25, 50, 100]"
       :headers="headers"
@@ -12,12 +13,25 @@
       item-key="id"
       density="compact"
       class="conversation-table"
+      @row-click="emit('open-detail', $event)"
     >
       <template #[`item.identity`]="{ item }">
         <div class="conversation-identity">
-          <button type="button" class="conversation-title" title="查看对话详情" @click="emit('open-detail', item)">
-            {{ displayConversationName(item) }}
-          </button>
+          <div class="flex items-center gap-1.5 min-w-0">
+            <button type="button" class="conversation-title" title="查看对话详情" @click="emit('open-detail', item)">
+              {{ displayConversationName(item) }}
+            </button>
+            <span v-if="conversationPrompts(item).length > 1" class="shrink-0 rounded-badge bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+              {{ conversationPrompts(item).length }} 轮
+            </span>
+          </div>
+          <div
+            v-if="secondaryPrompt(item)"
+            class="conversation-prompt-text text-xs text-muted-foreground"
+            :title="secondaryPrompt(item)"
+          >
+            {{ secondaryPrompt(item) }}
+          </div>
           <div class="conversation-id-row">
             <span class="conversation-id font-mono" :title="item.id">{{ formatConversationID(item.id) }}</span>
             <UiButton
@@ -31,16 +45,6 @@
             />
           </div>
         </div>
-      </template>
-
-      <template #[`item.prompt`]="{ item }">
-        <div v-if="conversationPrompts(item).length > 0" class="conversation-prompts clickable-prompt" title="点击查看对话详情" @click="emit('open-detail', item)">
-          <div class="conversation-prompt-text">{{ conversationPrompts(item)[0] }}</div>
-          <div v-if="conversationPrompts(item).length > 1" class="prompt-count">
-            共 {{ conversationPrompts(item).length }} 条真实输入
-          </div>
-        </div>
-        <span v-else class="text-muted-foreground">--</span>
       </template>
 
       <template #[`item.protocol`]="{ item }">
@@ -117,6 +121,7 @@
             aria-label="清除固定渠道"
             @click="emit('clear-route', item)"
           />
+          <span class="mx-0.5 h-4 w-px bg-border/80" aria-hidden="true"></span>
           <UiButton icon="mdi-delete" size="small" variant="text" color="error" title="删除" aria-label="删除对话" @click="emit('open-delete', item)" />
         </div>
       </template>
@@ -152,16 +157,21 @@ const emit = defineEmits<{
   'open-delete': [item: ConversationEntry]
 }>()
 
+const secondaryPrompt = (item: ConversationEntry) => {
+  const first = conversationPrompts(item)[0]?.trim() || ''
+  if (!first) return ''
+  const title = displayConversationName(item).trim()
+  return first === title ? '' : first
+}
+
 const headers = [
-  { title: '对话', key: 'identity', sortable: false, width: 180 },
-  // 提示词摘要不设宽度，占用其余列分配后的剩余空间。
-  { title: '提示词摘要', key: 'prompt', sortable: false },
-  { title: '协议 / 模型', key: 'protocol', sortable: false, width: 190 },
+  { title: '对话与摘要', key: 'identity', sortable: false },
+  { title: '协议 / 模型', key: 'protocol', sortable: false, width: 220 },
   { title: '活动状态', key: 'activity', sortable: false, width: 120 },
-  { title: '请求统计', key: 'requests', sortable: false, width: 96 },
-  { title: '渠道路由', key: 'routing', sortable: false, width: 200 },
+  { title: '请求统计', key: 'requests', sortable: false, width: 92 },
+  { title: '渠道路由', key: 'routing', sortable: false, width: 220 },
   { title: '创建 / 活动时间', key: 'timestamps', sortable: false, width: 150 },
-  { title: '操作', key: 'actions', sortable: false, width: 190 }
+  { title: '操作', key: 'actions', sortable: false, width: 196 }
 ]
 </script>
 

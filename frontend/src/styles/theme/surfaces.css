@@ -1,49 +1,97 @@
+/* 跨主题、全元素可调表面通透度与材质派生引擎 */
 :root, .theme-preview {
-  --frost-card-opacity: 76%;
-  --frost-card-blur: 20px;
-  --frost-dialog-opacity: 68%;
-  --frost-dialog-blur: 28px;
+  --surface-opacity: 100%;
+  --opacity-factor: 1;
+  --translucency: 0;
+  --surface-base-opacity: 94%;
+  --surface-min-opacity: 60%;
+  --frost-card-blur: 14px;
+  --frost-dialog-blur: 24px;
   --surface-saturation: 1.12;
 }
-[data-palette='pop'] { --frost-card-opacity: 72%; --frost-card-blur: 22px; --frost-dialog-opacity: 66%; --frost-dialog-blur: 28px; }
-[data-palette='breeze'] { --frost-card-opacity: 82%; --frost-card-blur: 20px; --frost-dialog-opacity: 76%; --frost-dialog-blur: 26px; }
-[data-palette='ocean'] { --frost-card-opacity: 70%; --frost-card-blur: 24px; --frost-dialog-opacity: 64%; --frost-dialog-blur: 30px; }
-[data-palette='forest'] { --frost-card-opacity: 76%; --frost-card-blur: 22px; --frost-dialog-opacity: 68%; --frost-dialog-blur: 28px; }
-[data-palette='sunset'] { --frost-card-opacity: 72%; --frost-card-blur: 24px; --frost-dialog-opacity: 66%; --frost-dialog-blur: 30px; }
-[data-palette='rose'] { --frost-card-opacity: 82%; --frost-card-blur: 20px; --frost-dialog-opacity: 76%; --frost-dialog-blur: 26px; }
+:root, [data-opacity='100'] { --surface-opacity: 100%; --opacity-factor: 1; --translucency: 0; }
+[data-opacity='92'] { --surface-opacity: 92%; --opacity-factor: 0.92; --translucency: 0.08; }
+[data-opacity='85'] { --surface-opacity: 85%; --opacity-factor: 0.85; --translucency: 0.15; }
+[data-opacity='70'] { --surface-opacity: 70%; --opacity-factor: 0.70; --translucency: 0.30; }
+[data-opacity='60'] { --surface-opacity: 60%; --opacity-factor: 0.60; --translucency: 0.40; }
+
+/* 全材质通用分层派生令牌：卡片 / 分组 / 嵌套 / 弹窗 / 菜单 / 控件 / 顶栏同步联动 */
 :root, .theme-preview, [data-surface='soft'] {
-  --card: color-mix(in srgb, var(--surface) var(--frost-card-opacity), transparent);
-  --dialog-surface: color-mix(in srgb, var(--popover) var(--frost-dialog-opacity), transparent);
-  --menu-surface: color-mix(in srgb, var(--popover) 86%, transparent);
-  --field-surface: color-mix(in srgb, var(--popover) 54%, transparent);
-  --nested-card: color-mix(in srgb, var(--surface-variant) 40%, transparent);
-  --group-card: color-mix(in srgb, var(--surface-variant) 36%, transparent);
-  --group-card-solid: color-mix(in srgb, var(--surface-variant) 62%, var(--background));
-  --surface-blur: var(--frost-card-blur);
+  --surface-base-opacity: 94%;
+  --surface-min-opacity: 60%;
+  --card-opacity-resolved: clamp(var(--surface-min-opacity), calc(var(--surface-base-opacity) * var(--opacity-factor)), 100%);
+  --card: color-mix(in srgb, var(--surface) var(--card-opacity-resolved), transparent);
+  --group-card-solid: var(--group-surface, color-mix(in srgb, var(--surface-variant) 68%, var(--background)));
+  --group-card: color-mix(in srgb, var(--group-card-solid) clamp(42%, calc(82% * var(--opacity-factor)), 94%), transparent);
+  --nested-card: color-mix(in srgb, var(--surface-variant) clamp(44%, calc(78% * var(--opacity-factor)), 92%), transparent);
+  --dialog-surface: color-mix(in srgb, var(--popover) clamp(72%, calc(96% * var(--opacity-factor)), 98%), transparent);
+  --menu-surface: color-mix(in srgb, var(--popover) clamp(82%, calc(97% * var(--opacity-factor)), 99%), transparent);
+  --field-surface: color-mix(in srgb, var(--popover) clamp(52%, calc(88% * var(--opacity-factor)), 96%), transparent);
+  --header-surface: color-mix(in srgb, var(--popover) clamp(74%, calc(95% * var(--opacity-factor)), 98%), transparent);
+  --control-surface: color-mix(in srgb, var(--popover) clamp(54%, calc(92% * var(--opacity-factor)), 98%), transparent);
+  --control-muted-surface: color-mix(in srgb, var(--muted) clamp(44%, calc(80% * var(--opacity-factor)), 92%), transparent);
+  --surface-blur: calc(10px + var(--translucency) * 32px);
+  --frost-dialog-blur: calc(18px + var(--translucency) * 28px);
   --surface-border-width: 1px;
-  --shadow-card: 0 1px 2px color-mix(in srgb, var(--foreground) 3%, transparent), 0 4px 14px color-mix(in srgb, var(--foreground) 2%, transparent);
-  --shadow-popover: 0 4px 8px #0001, 0 12px 36px #0002;
+  --shadow-card: 0 1px 2px color-mix(in srgb, var(--foreground) 4%, transparent), 0 4px 14px color-mix(in srgb, var(--foreground) 2.5%, transparent);
+  --shadow-popover: 0 4px 10px #0001, 0 12px 36px #0002;
   --shadow-dialog: 0 8px 24px #0002, 0 28px 80px #0004;
   --border-card: var(--border);
   --border-soft: color-mix(in srgb, var(--outline) 22%, transparent);
 }
-[data-surface='flat'] { --shadow-card: none; --surface-border-width: 1px; }
-[data-surface='raised'] {
-  --shadow-card: 0 3px 0 color-mix(in srgb, var(--outline) 35%, transparent), 0 8px 18px #0002;
-  --surface-border-width: 2px;
+[data-theme-mode='dark'] {
+  --shadow-card: inset 0 1px 0 color-mix(in srgb, #ffffff 5%, transparent), 0 2px 8px #0004;
+  --shadow-popover: 0 6px 18px #0006, 0 14px 40px #0007;
+  --shadow-dialog: 0 10px 30px #0007, 0 28px 84px #0009;
 }
-[data-surface='glass'] {
-  --card: color-mix(in srgb, var(--surface) var(--surface-opacity), transparent);
-  --surface-blur: 30px;
-  --surface-saturation: 1.2;
-  --dialog-surface: color-mix(in srgb, var(--popover) 60%, transparent);
-  --menu-surface: color-mix(in srgb, var(--popover) 80%, transparent);
-  --field-surface: color-mix(in srgb, var(--popover) 46%, transparent);
-  --frost-dialog-blur: 34px;
+
+/* 扁平：100% 时零阴影纯粹扁平；调低通透度时柔和透光 */
+[data-surface='flat'] {
+  --surface-base-opacity: 100%;
+  --surface-min-opacity: 64%;
+  --surface-blur: calc(var(--translucency) * 28px);
   --surface-border-width: 1px;
-  --shadow-card: inset 0 1px 0 color-mix(in srgb, var(--surface-bright) 45%, transparent), 0 6px 24px #0001;
+  --shadow-card: none;
 }
+
+/* 厚重：清晰 2px 边框 + 立体底沿，调低通透度时透出亚克力厚板质感 */
+[data-surface='raised'] {
+  --surface-base-opacity: 100%;
+  --surface-min-opacity: 66%;
+  --surface-blur: calc(var(--translucency) * 30px);
+  --surface-border-width: 2px;
+  --shadow-card: 0 3px 0 color-mix(in srgb, var(--outline) 35%, transparent), 0 8px 18px #0002;
+}
+[data-theme-mode='dark'][data-surface='raised'] {
+  --shadow-card: inset 0 1px 0 color-mix(in srgb, #ffffff 8%, transparent), 0 3px 0 #0007, 0 8px 18px #0005;
+}
+
+/* 玻璃：高饱和毛玻璃 + 顶部镜面内高光，完整支持 60%~100% 透光调节 */
+[data-surface='glass'] {
+  --surface-base-opacity: 100%;
+  --surface-min-opacity: 52%;
+  --card-opacity-resolved: clamp(var(--surface-min-opacity), var(--surface-opacity), 100%);
+  --card: color-mix(in srgb, var(--surface) var(--card-opacity-resolved), transparent);
+  --dialog-surface: color-mix(in srgb, var(--popover) clamp(56%, calc(82% * var(--opacity-factor)), 92%), transparent);
+  --menu-surface: color-mix(in srgb, var(--popover) clamp(74%, calc(90% * var(--opacity-factor)), 96%), transparent);
+  --field-surface: color-mix(in srgb, var(--popover) clamp(42%, calc(76% * var(--opacity-factor)), 90%), transparent);
+  --header-surface: color-mix(in srgb, var(--popover) clamp(62%, calc(84% * var(--opacity-factor)), 94%), transparent);
+  --surface-blur: calc(20px + var(--translucency) * 36px);
+  --frost-dialog-blur: calc(28px + var(--translucency) * 28px);
+  --surface-saturation: 1.24;
+  --surface-border-width: 1px;
+  --shadow-card: inset 0 1px 0 color-mix(in srgb, var(--surface-bright) 58%, transparent), 0 6px 24px color-mix(in srgb, var(--primary) 7%, #0001);
+}
+[data-theme-mode='dark'][data-surface='glass'] {
+  --border: color-mix(in srgb, var(--surface-bright) 62%, var(--outline));
+  --shadow-card: inset 0 1px 0 color-mix(in srgb, #ffffff 16%, transparent), 0 8px 28px #0006;
+}
+
+/* 描边撞色（跃色）：外层容器与主按钮保留硬阴影与粗边；内部子卡片改为轻描边，hover 点亮青柠边 */
 [data-surface='bold'] {
+  --surface-base-opacity: 100%;
+  --surface-min-opacity: 68%;
+  --surface-blur: calc(var(--translucency) * 26px);
   --surface-border-width: 2px;
   --bold-shadow-color: color-mix(in srgb, var(--accent) 65%, var(--foreground));
   --shadow-card: 3px 3px 0 var(--bold-shadow-color);
@@ -51,19 +99,37 @@
   --shadow-dialog: 5px 5px 0 var(--bold-shadow-color), 0 24px 80px #0003;
 }
 [data-theme-mode='dark'][data-surface='bold'] {
-  --bold-shadow-color: color-mix(in srgb, var(--accent) 39%, var(--surface));
+  --bold-shadow-color: color-mix(in srgb, var(--accent) 44%, var(--surface));
 }
-:root, [data-opacity='100'] { --surface-opacity: 100%; }
-[data-opacity='92'] { --surface-opacity: 92%; }
-[data-opacity='85'] { --surface-opacity: 85%; }
-[data-opacity='70'] { --surface-opacity: 70%; }
-[data-opacity='60'] { --surface-opacity: 60%; }
+
+/* 控件全面接入材质参数：按钮、分段控件、输入框随材质同步演变 */
+[data-surface='bold'] .ui-button[data-color='primary']:is([data-variant='solid'], [data-variant='flat'], [data-variant='elevated']) {
+  border: 2px solid color-mix(in srgb, var(--foreground) 72%, var(--primary));
+  box-shadow: 2px 2px 0 var(--bold-shadow-color);
+}
+[data-surface='bold'] .ui-button[data-variant='outlined'] {
+  border-width: 1.5px;
+}
+[data-surface='bold'] .field-surface {
+  border-width: 1.5px;
+}
+[data-surface='raised'] .ui-button[data-color='primary']:is([data-variant='solid'], [data-variant='flat']) {
+  box-shadow: 0 2px 0 color-mix(in srgb, var(--foreground) 22%, transparent);
+}
+[data-surface='glass'] .ui-button[data-variant='outlined'],
+[data-surface='glass'] .field-surface {
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--surface-bright) 34%, transparent);
+}
+
 @supports not (backdrop-filter: blur(1px)) {
   :root, .theme-preview, [data-surface] {
     --card: var(--surface);
     --dialog-surface: var(--popover);
     --menu-surface: var(--popover);
     --field-surface: var(--popover);
+    --header-surface: var(--popover);
+    --control-surface: var(--popover);
+    --control-muted-surface: var(--muted);
     --nested-card: var(--surface-variant);
     --group-card: var(--group-card-solid);
   }
@@ -82,11 +148,17 @@
   :root, .theme-preview, [data-surface] { --surface-blur: 14px; --frost-dialog-blur: 20px; }
 }
 @media (prefers-reduced-transparency: reduce) {
-  :root, .theme-preview, [data-surface] {
+  /* 系统开启“降低透明度”时仅收紧默认 100% 档位的余量透光；用户显式选择 60%~92% 时保留应用内通透度设置 */
+  :root[data-opacity='100'],
+  .theme-preview[data-opacity='100'],
+  [data-surface][data-opacity='100'] {
     --card: var(--surface);
     --dialog-surface: var(--popover);
     --menu-surface: var(--popover);
     --field-surface: var(--popover);
+    --header-surface: var(--popover);
+    --control-surface: var(--popover);
+    --control-muted-surface: var(--muted);
     --nested-card: var(--surface-variant);
     --group-card: var(--group-card-solid);
     --surface-blur: 0px;

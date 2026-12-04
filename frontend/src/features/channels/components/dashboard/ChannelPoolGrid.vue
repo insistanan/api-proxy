@@ -7,9 +7,25 @@
         <UiBadge size="x-small" color="primary" variant="tonal">{{ pools.length }}</UiBadge>
         <slot name="heading"></slot>
       </div>
-      <p class="pool-guide">拖动渠道调整故障转移顺序，或移入其他已展开的分组。</p>
+      <div class="pool-filter-bar">
+        <UiInput
+          ref="searchInput"
+          v-model="channelQuery"
+          placeholder="搜索渠道名称、地址或模型（按 / 聚焦）"
+          prepend-inner-icon="mdi-magnify"
+          density="compact"
+          hide-details
+          clearable
+          class="pool-search-input"
+        />
+        <UiToggleGroup v-model="statusFilter" mandatory density="compact" aria-label="渠道状态筛选" class="pool-status-filter">
+          <UiButton value="all" size="x-small">全部</UiButton>
+          <UiButton value="active" size="x-small">活跃</UiButton>
+          <UiButton value="suspended" size="x-small">熔断</UiButton>
+        </UiToggleGroup>
+      </div>
       <div class="pool-header-actions">
-        <UiButton size="small" variant="text" :disabled="!poolViews.length" @click="toggleAllPools">
+        <UiButton size="small" variant="outlined" :disabled="!poolViews.length" @click="toggleAllPools">
           {{ allPoolsCollapsed ? '展开全部' : '收起全部' }}
         </UiButton>
         <UiButton size="small" color="primary" variant="tonal" prepend-icon="mdi-plus" @click="openCreateDialog">
@@ -19,7 +35,17 @@
     </header>
 
     <UiProgress v-if="loading" indeterminate color="primary" class="mb-3" />
-    <div v-else class="pool-grid">
+    <EmptyState
+      v-else-if="isFiltering && visiblePoolViews.length === 0"
+      variant="inline"
+      icon="mdi-magnify-close"
+      title="没有匹配的渠道"
+      description="试试清空关键词或切换状态筛选。"
+      class="panel-surface py-8"
+    >
+      <UiButton size="small" variant="outlined" @click="channelQuery = ''; statusFilter = 'all'">重置筛选</UiButton>
+    </EmptyState>
+    <div v-else class="pool-grid" :class="{ 'is-single': visiblePoolViews.length <= 1 }">
       <div v-for="(column, columnIndex) in poolColumns" :key="columnIndex" class="pool-column">
       <section
         v-for="{ pool, order } in column"
@@ -76,6 +102,7 @@
           :list="pool.channels"
           item-key="id"
           handle=".drag-handle"
+          :disabled="isFiltering"
           :group="{ name: `channel-pools-${channelType}`, pull: true, put: true }"
           :animation="150"
           :scroll="true"
@@ -144,17 +171,19 @@
     <div class="vision-channel-list">
       <div v-for="channel in visionChannels" :id="channel.id ? channelAnchorId(channel.kind ?? channelType, channel.id) : undefined" :key="`${channel.kind ?? channelType}-${channel.index}`" class="vision-channel-row" tabindex="-1" @click="emit('edit', channel)">
         <UiIcon size="small" color="primary">mdi-image-search-outline</UiIcon>
-        <button
-          v-if="isActiveOrSuspended(channel)"
-          type="button"
-          class="vision-status-toggle"
-          :title="channel.status === 'suspended' ? '点击恢复为活跃' : '点击切换为熔断'"
-          :aria-label="channel.status === 'suspended' ? `将 ${channel.name} 恢复为活跃` : `将 ${channel.name} 切换为熔断`"
+        <ChannelStatusBadge :status="channel.status || 'active'" />
+        <UiButton
+          v-if="isActiveOrSuspended(channel) && channel.status === 'suspended'"
+          size="x-small"
+          color="success"
+          variant="tonal"
+          prepend-icon="mdi-play-circle"
+          :title="`恢复 ${channel.name} 为活跃`"
+          :aria-label="`将 ${channel.name} 恢复为活跃`"
           @click.stop="emit('toggleVisionStatus', channel)"
         >
-          <ChannelStatusBadge :status="channel.status || 'active'" />
-        </button>
-        <ChannelStatusBadge v-else :status="channel.status || 'active'" />
+          恢复
+        </UiButton>
         <span class="font-medium truncate">{{ channel.name }}</span>
         <ChannelWebsiteLink :channel="channel" />
         <UiBadge v-if="channel.kind && channel.kind !== props.channelType" size="x-small" variant="text">
@@ -217,6 +246,7 @@ v-model="poolMatcher" searchable
 
 <script setup lang="ts">
 import UiButton from '@/shared/ui/button/Button.vue'
+import UiToggleGroup from '@/shared/ui/button/ToggleGroup.vue'
 import UiBadge from '@/shared/ui/feedback/Badge.vue'
 import UiProgress from '@/shared/ui/feedback/Progress.vue'
 import UiInput from '@/shared/ui/field/Input.vue'
@@ -277,6 +307,10 @@ const poolName = ref('')
 const poolMatcher = ref<string | null>('')
 type PoolView = ChannelPool & { channels: Channel[] }
 const poolViews = ref<PoolView[]>([])
+const channelQuery = ref<string | null>('')
+const statusFilter = ref<'all' | 'active' | 'suspended'>('all')
+const searchInput = ref<{ $el?: HTMLElement }>()
+const isFiltering = computed(() => Boolean((channelQuery.value ?? '').trim()) || statusFilter.value !== 'all')
 const collapsedPools = ref(new Set<string>())
 const collapsiblePools = computed(() => poolViews.value.filter(pool => pool.id !== FREE_POOL_ID))
 const allPoolsCollapsed = computed(() => collapsiblePools.value.length > 0 && collapsiblePools.value.every(pool => collapsedPools.value.has(pool.id)))
@@ -323,12 +357,29 @@ async function revealChannel(channel: Channel) {
 
 defineExpose({ revealChannel })
 
-onMounted(() => void loadPools())
+const focusSearchOnSlash = (event: KeyboardEvent) => {
+  if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey) return
+  const target = event.target as HTMLElement | null
+  if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) return
+  event.preventDefault()
+  searchInput.value?.$el?.querySelector<HTMLInputElement>('input')?.focus()
+}
+
+onMounted(() => {
+  void loadPools()
+  window.addEventListener('keydown', focusSearchOnSlash)
+})
 onBeforeUnmount(() => {
   poolLoadRequest++
   if (layoutSaveTimer) clearTimeout(layoutSaveTimer)
+  window.removeEventListener('keydown', focusSearchOnSlash)
 })
-watch(() => props.channelType, () => { deletePoolDialog.value = false; void loadPools() })
+watch(() => props.channelType, () => {
+  deletePoolDialog.value = false
+  channelQuery.value = ''
+  statusFilter.value = 'all'
+  void loadPools()
+})
 
 const isActiveOrSuspended = (channel: Channel) => ['active', 'suspended'].includes(channel.status || 'active')
 
@@ -353,12 +404,63 @@ watch([pools, () => props.channels.map(channel => [
   channel.status, channel.excludeFromConversation, channel.priority
 ])], syncPoolViews, { immediate: true })
 
+const matchesChannelFilter = (channel: Channel) => {
+  const status = channel.status || 'active'
+  if (statusFilter.value !== 'all' && status !== statusFilter.value) return false
+  const keyword = (channelQuery.value ?? '').trim().toLowerCase()
+  if (!keyword) return true
+  const haystack = [
+    channel.name,
+    channel.baseUrl,
+    channel.serviceType,
+    channel.description,
+    ...Object.keys(channel.modelMapping ?? {}),
+    ...Object.values(channel.modelMapping ?? {})
+  ].filter(Boolean).join(' ').toLowerCase()
+  return haystack.includes(keyword)
+}
+
+const visiblePoolViews = computed(() => {
+  if (!isFiltering.value) return poolViews.value
+  return poolViews.value
+    .map(pool => ({
+      ...pool,
+      channels: pool.id === FREE_POOL_ID ? pool.channels : pool.channels.filter(matchesChannelFilter)
+    }))
+    .filter(pool => {
+      if (pool.id === FREE_POOL_ID) {
+        if (statusFilter.value !== 'all') return false
+        const keyword = (channelQuery.value ?? '').trim().toLowerCase()
+        return !keyword || '免费分组 kilo free'.includes(keyword)
+      }
+      return pool.channels.length > 0
+    })
+})
+
 const poolColumns = computed(() => {
-  const orderedPools = poolViews.value.map((pool, order) => ({ pool, order }))
-  return [
-    orderedPools.filter(({ order }) => order % 2 === 0),
-    orderedPools.filter(({ order }) => order % 2 === 1)
-  ]
+  const items = visiblePoolViews.value
+  if (items.length <= 1) {
+    return [items.map((pool, order) => ({ pool, order }))]
+  }
+  const left: Array<{ pool: PoolView; order: number }> = []
+  const right: Array<{ pool: PoolView; order: number }> = []
+  let leftWeight = 0
+  let rightWeight = 0
+  items.forEach((pool, order) => {
+    const weight = pool.id === FREE_POOL_ID
+      ? 2.2
+      : collapsedPools.value.has(pool.id)
+        ? 1.4
+        : 2 + Math.max(1, pool.channels.length)
+    if (leftWeight <= rightWeight) {
+      left.push({ pool, order })
+      leftWeight += weight
+    } else {
+      right.push({ pool, order })
+      rightWeight += weight
+    }
+  })
+  return [left, right]
 })
 const visionChannels = computed(() => {
   const source = props.sharedVisionChannels ?? props.channels.filter(channel => channel.excludeFromConversation && channel.visionCapable)
@@ -532,12 +634,14 @@ const deletePool = async () => {
 @reference "@/styles/index.css";
 
 .pool-section { @apply [container-type:inline-size] [container-name:channel-pools]; }
-.pool-guide { @apply [flex:1_1_320px] min-w-0 m-0 text-muted-foreground [font-size:0.8125rem] [line-height:1.6]; }
+.pool-filter-bar { @apply flex flex-1 flex-wrap items-center gap-2 min-w-60; }
+.pool-search-input { @apply flex-1 min-w-48 max-w-88; }
+.pool-status-filter { @apply shrink-0; }
 .pool-card-toggle { @apply flex items-center gap-2 [flex:1] min-w-0 min-h-9 text-start; }
 .section-header, .vision-pool-header {
-  @apply flex items-center justify-between gap-4 mb-3;
+  @apply flex items-center justify-between gap-3 mb-3;
 }
-.section-heading-mark { @apply flex items-center gap-2; }
+.section-heading-mark { @apply flex items-center gap-2 shrink-0; }
 .pool-header-actions { @apply flex items-center gap-2 shrink-0; }
 .section-inline-label {
   @apply [color:color-mix(in_srgb,_var(--foreground)_48%,_transparent)] [font-size:11px] [letter-spacing:0.04em] [text-transform:uppercase];
@@ -545,6 +649,9 @@ const deletePool = async () => {
 .section-header { @apply flex-wrap; }
 .pool-grid {
   @apply grid [grid-template-columns:repeat(2,_minmax(0,_1fr))] gap-4.5 items-start;
+}
+.pool-grid.is-single {
+  @apply [grid-template-columns:minmax(0,_1fr)];
 }
 .pool-column { @apply flex flex-col gap-4.5 min-w-0; }
 .pool-card {
@@ -559,12 +666,20 @@ const deletePool = async () => {
 }
 
 .pool-card-header {
-  @apply min-h-10.5 flex items-center justify-between gap-2.5 [padding:4px_9px_4px_12px] [border-bottom:1px_solid_color-mix(in_srgb,_var(--outline)_20%,_transparent)] [background:color-mix(in_srgb,_var(--surface-variant)_25%,_transparent)];
+  @apply min-h-10.5 flex items-center justify-between gap-2.5 [padding:4px_9px_4px_12px] [border-bottom:1px_solid_color-mix(in_srgb,_var(--outline)_22%,_transparent)];
+  background: color-mix(in srgb, var(--primary) 5.5%, var(--surface-variant));
 }
 .pool-card.is-collapsed .pool-card-header { @apply [border-bottom-color:transparent]; }
 .pool-channel-count { @apply shrink-0 px-1 text-muted-foreground [font-size:0.75rem] whitespace-nowrap tabular-nums; }
-.pool-card.is-default .pool-card-header { @apply [background:color-mix(in_srgb,_var(--primary)_8%,_var(--surface))]; }
-[data-theme-mode='dark'] .pool-card-header { @apply [background:color-mix(in_srgb,_var(--foreground)_3.5%,_transparent)]; }
+.pool-card.is-default .pool-card-header {
+  background: color-mix(in srgb, var(--primary) 10%, var(--surface));
+}
+[data-theme-mode='dark'] .pool-card-header {
+  background: color-mix(in srgb, var(--primary) 8%, var(--surface));
+}
+[data-theme-mode='dark'] .pool-card.is-default .pool-card-header {
+  background: color-mix(in srgb, var(--primary) 14%, var(--surface));
+}
 .pool-identity { @apply flex items-baseline gap-2 min-w-0; }
 .pool-name {
   @apply shrink-0 [max-width:65%] [font-size:0.875rem] [font-weight:650] [line-height:1.4] [letter-spacing:-0.01em] overflow-hidden text-ellipsis whitespace-nowrap;
@@ -585,6 +700,9 @@ const deletePool = async () => {
   corner-shape: scoop scoop bevel bevel;
   box-shadow: inset 0 2px 8px #17110d50, 0 5px 12px #15100e35;
 }
+[data-theme-mode='dark'][data-surface='antique'] .pool-card {
+  box-shadow: inset 0 3px 12px #040706b8, 0 6px 14px #06090866;
+}
 [data-surface='antique'] .pool-card:hover { border-color: var(--border); }
 [data-surface='antique'] .pool-card .pool-card-header {
   --foreground: #f3e7d2;
@@ -594,6 +712,8 @@ const deletePool = async () => {
   --ring: var(--primary);
   --destructive: #f1a199;
   --muted: #ffffff19;
+  --control-surface: color-mix(in srgb, #291a1e 72%, transparent);
+  --control-muted-surface: color-mix(in srgb, #291a1e 62%, transparent);
   color: var(--foreground);
   padding-inline: 16px;
   border-bottom-color: #b48f5680;

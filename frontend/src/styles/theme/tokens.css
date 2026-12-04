@@ -1,8 +1,9 @@
 :root, .theme-preview {
   --font-body: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
   --font-code: 'Fira Code', 'JetBrains Mono', 'SF Mono', 'Cascadia Code', monospace;
-  --canvas-neutral: #f4f6f9;
+  --canvas-neutral: #f2f5f9;
   --panel-neutral: #fff;
+  --group-surface: #e6ebf2;
   --palette-tint: 0%;
   --background: color-mix(in srgb, var(--primary) var(--palette-tint), var(--canvas-neutral));
   --foreground: #171b24;
@@ -54,18 +55,20 @@
   --chart-tooltip: var(--popover);
 }
 [data-theme-mode='dark'] {
-  --canvas-neutral: #0e1116;
-  --panel-neutral: #161a22;
-  --foreground: #e8ebf2;
-  --surface-variant: #1e232c;
-  --surface-bright: #232a35;
-  --muted: #1e232c;
-  --muted-foreground: #9ba4b3;
-  --border: #303845;
-  --outline: #6b7484;
-  --input: #485363;
-  --secondary: #a0a8b6;
-  --secondary-foreground: #0c0f15;
+  /* 暗色模式 3 级 Surface 亮度阶梯：画布(#0b0e14) < 分组容器(#131822) < 渠道卡片(#1d2432) < 浮层(#252e3f) */
+  --canvas-neutral: #0b0e14;
+  --group-surface: #131822;
+  --panel-neutral: #1d2432;
+  --foreground: #eaeef5;
+  --surface-variant: #1a202c;
+  --surface-bright: #2a3345;
+  --muted: #1b222f;
+  --muted-foreground: #9ca7b8;
+  --border: #323d4f;
+  --outline: #6c778a;
+  --input: #4a576c;
+  --secondary: #a2acc0;
+  --secondary-foreground: #0b0e14;
   --accent: #c98d6a;
   --success: #4cc294;
   --success-foreground: #0c2119;
@@ -75,5 +78,5 @@
   --destructive-foreground: #2d1010;
   --info: #6fb3ce;
   --info-foreground: #0c2028;
-  --popover: #1b2029;
+  --popover: #242c3c;
 }

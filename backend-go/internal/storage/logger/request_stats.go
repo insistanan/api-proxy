@@ -111,7 +111,16 @@ const requestSummarySelect = `SELECT
 	COALESCE(AVG(CASE WHEN COALESCE(json_extract(payload_json, '$.durationMs'), 0) > 0 THEN json_extract(payload_json, '$.durationMs') END), 0),
 	COALESCE(MAX(COALESCE(json_extract(payload_json, '$.durationMs'), 0)), 0),
 	COALESCE(AVG(CASE WHEN COALESCE(json_extract(payload_json, '$.firstTokenMs'), 0) > 0 THEN json_extract(payload_json, '$.firstTokenMs') END), 0),
-	COALESCE(AVG(CASE WHEN COALESCE(json_extract(payload_json, '$.tps'), 0) > 0 THEN json_extract(payload_json, '$.tps') END), 0),
+	COALESCE(AVG(CASE
+		WHEN COALESCE(json_extract(payload_json, '$.tps'), 0) > 0
+			AND COALESCE(json_extract(payload_json, '$.tps'), 0) <= 2000
+			AND (
+				COALESCE(json_extract(payload_json, '$.stream'), 0) != 1
+				OR COALESCE(json_extract(payload_json, '$.firstTokenMs'), 0) <= 0
+				OR (COALESCE(json_extract(payload_json, '$.durationMs'), 0) - COALESCE(json_extract(payload_json, '$.firstTokenMs'), 0)) >= 200
+			)
+		THEN json_extract(payload_json, '$.tps')
+	END), 0),
 	COALESCE(SUM(CASE WHEN COALESCE(json_extract(payload_json, '$.durationMs'), 0) > 0 THEN 1 ELSE 0 END), 0),
 	COALESCE(SUM(CASE WHEN COALESCE(json_extract(payload_json, '$.firstTokenMs'), 0) > 0 THEN 1 ELSE 0 END), 0)
 	FROM request_logs`

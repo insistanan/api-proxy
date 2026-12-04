@@ -1,13 +1,14 @@
 <template>
-  <div class="panel-surface grid grid-cols-12 gap-4 mb-4 p-4">
+  <div class="panel-surface grid grid-cols-12 gap-3 mb-3 p-3">
     <div class="min-w-0 col-span-12 md:col-span-6">
       <UiInput
         v-model.trim="query"
-        density="comfortable"
+        density="compact"
         variant="outlined"
         prepend-inner-icon="mdi-magnify"
-        label="搜索中英文名称、描述或来源"
+        placeholder="搜索中英文名称、描述或来源"
         hide-details
+        clearable
       />
     </div>
     <div class="min-w-0 col-span-12 md:col-span-3">
@@ -17,7 +18,7 @@
         item-title="title"
         item-value="value"
         label="来源"
-        density="comfortable"
+        density="compact"
         variant="outlined"
         hide-details
       />
@@ -29,7 +30,7 @@
         item-title="title"
         item-value="value"
         label="分组"
-        density="comfortable"
+        density="compact"
         variant="outlined"
         hide-details
       />

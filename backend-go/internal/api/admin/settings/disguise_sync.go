@@ -15,12 +15,14 @@ import (
 
 // DisguiseSyncStatus 区分设置保存和远程查询，保留各客户端最后成功时间及错误。
 type DisguiseSyncStatus struct {
-	Syncing             bool   `json:"syncing"`
-	LastAttemptAt       int64  `json:"lastAttemptAt"`
-	ClaudeLastSuccessAt int64  `json:"claudeLastSuccessAt"`
-	CodexLastSuccessAt  int64  `json:"codexLastSuccessAt"`
-	ClaudeError         string `json:"claudeError"`
-	CodexError          string `json:"codexError"`
+	Syncing                  bool   `json:"syncing"`
+	LastAttemptAt            int64  `json:"lastAttemptAt"`
+	ClaudeLastSuccessAt      int64  `json:"claudeLastSuccessAt"`
+	CodexLastSuccessAt       int64  `json:"codexLastSuccessAt"`
+	AntigravityLastSuccessAt int64  `json:"antigravityLastSuccessAt"`
+	ClaudeError              string `json:"claudeError"`
+	CodexError               string `json:"codexError"`
+	AntigravityError         string `json:"antigravityError"`
 }
 
 // DisguiseSyncer 串行处理手动、配置变更和定时刷新；停止时取消网络请求并等待退出。
@@ -101,47 +103,58 @@ func (s *DisguiseSyncer) syncOnce(manual bool) {
 	s.mu.Unlock()
 
 	type fetchResult struct {
-		claude bool
-		ver    string
-		err    string
+		kind string // claude / codex / antigravity
+		ver  string
+		err  string
 	}
-	results := make(chan fetchResult, 2)
+	results := make(chan fetchResult, 3)
 	go func() {
 		ver, err := clients.FetchNpmLatestVersionUsing(ctx, "@anthropic-ai/claude-code", s.registryGet)
-		results <- fetchResult{claude: true, ver: ver, err: err}
+		results <- fetchResult{kind: "claude", ver: ver, err: err}
 	}()
 	go func() {
 		ver, err := clients.FetchNpmLatestVersionUsing(ctx, "@openai/codex", s.registryGet)
-		results <- fetchResult{ver: ver, err: err}
+		results <- fetchResult{kind: "codex", ver: ver, err: err}
+	}()
+	go func() {
+		ver, err := clients.FetchAntigravityLatestVersionUsing(ctx, s.registryGet)
+		results <- fetchResult{kind: "antigravity", ver: ver, err: err}
 	}()
 
-	var claude, codex fetchResult
-	// HTTP 请求继承应用 context；必须收完两个结果，Stop 才能完整等待后台任务。
-	for i := 0; i < 2; i++ {
+	var claude, codex, antigravity fetchResult
+	// HTTP 请求继承应用 context；必须收完三个结果，Stop 才能完整等待后台任务。
+	for i := 0; i < 3; i++ {
 		result := <-results
-		if result.claude {
+		switch result.kind {
+		case "claude":
 			claude = result
-		} else {
+		case "codex":
 			codex = result
+		case "antigravity":
+			antigravity = result
 		}
 	}
-	upstreamreq.SetDisguiseLatestVersions(claude.ver, codex.ver)
+	upstreamreq.SetDisguiseLatestVersions(claude.ver, codex.ver, antigravity.ver)
 	now := time.Now().UnixMilli()
 	s.mu.Lock()
 	s.status.Syncing = false
 	s.status.ClaudeError = claude.err
 	s.status.CodexError = codex.err
+	s.status.AntigravityError = antigravity.err
 	if claude.err == "" {
 		s.status.ClaudeLastSuccessAt = now
 	}
 	if codex.err == "" {
 		s.status.CodexLastSuccessAt = now
 	}
+	if antigravity.err == "" {
+		s.status.AntigravityLastSuccessAt = now
+	}
 	s.mu.Unlock()
-	if claude.err != "" || codex.err != "" {
-		log.Printf("[Disguise-Sync] 版本查询失败: Claude Code=%s, Codex=%s", claude.err, codex.err)
+	if claude.err != "" || codex.err != "" || antigravity.err != "" {
+		log.Printf("[Disguise-Sync] 版本查询失败: Claude Code=%s, Codex=%s, Antigravity=%s", claude.err, codex.err, antigravity.err)
 	} else {
-		log.Printf("[Disguise-Sync] 官方最新版本已查询: Claude Code=%s, Codex=%s", claude.ver, codex.ver)
+		log.Printf("[Disguise-Sync] 官方最新版本已查询: Claude Code=%s, Codex=%s, Antigravity=%s", claude.ver, codex.ver, antigravity.ver)
 	}
 }
 
@@ -165,6 +178,7 @@ func (s *DisguiseSyncer) registryGet(ctx context.Context, url string) ([]byte, i
 		return nil, 0, err
 	}
 	defer resp.Body.Close()
-	body, err := httpclient.ReadLimitedBody(resp.Body, 1<<20)
+	// 上限 4MB：Antigravity changelog 页面约 1.6MB，1MB 会截断导致解析失败；npm 响应远小于该值。
+	body, err := httpclient.ReadLimitedBody(resp.Body, 4<<20)
 	return body, resp.StatusCode, err
 }

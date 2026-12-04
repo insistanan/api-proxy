@@ -9,14 +9,10 @@
 @import './base.css';
 
 @custom-variant dark (&:where([data-theme-mode='dark'], [data-theme-mode='dark'] *));
-/* 页面级导航固定在实测应用顶栏下方；子视图不再各自吸顶。 */
+/* 页面级导航区：与 PageHeader 视觉统一，不再渲染突兀的不透明纯色底块。 */
 @utility page-sticky-header {
-  position: sticky;
-  top: var(--app-header-height, 56px);
-  z-index: 20;
-  background: var(--background);
-  border-bottom: 1px solid var(--border);
-  padding-block: 12px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
+  padding-bottom: 14px;
 }
 
 @utility panel-surface {

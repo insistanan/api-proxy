@@ -1,5 +1,5 @@
 <template>
-  <section class="filters" aria-label="拦截记录筛选">
+  <section class="filters panel-surface" aria-label="拦截记录筛选">
     <UiSelect v-model="apiType" :items="apiTypeItems" label="API 类型" density="compact" hide-details />
     <UiSelect v-model="blockType" :items="blockTypeItems" label="拦截类型" density="compact" hide-details />
     <UiSelect
@@ -10,18 +10,28 @@
       hide-details
       :disabled="Boolean(blockType)"
     />
-    <UiSwitch
-      v-model="activeOnly"
-      label="仅活跃会话"
-      density="compact"
-      hide-details
-      color="primary"
-      class="filter-switch"
-    />
     <UiInput v-model="fromTime" type="datetime-local" label="开始时间" density="compact" hide-details />
     <UiInput v-model="toTime" type="datetime-local" label="结束时间" density="compact" hide-details />
-    <UiButton color="primary" prepend-icon="mdi-magnify" class="filter-action" @click="emit('apply')">应用</UiButton>
-    <UiButton variant="text" class="filter-action" :disabled="!hasFilters" @click="emit('reset')">重置</UiButton>
+    <div class="filters-tail">
+      <UiSwitch
+        v-model="activeOnly"
+        label="仅活跃会话"
+        density="compact"
+        hide-details
+        color="primary"
+        class="filter-switch"
+      />
+      <UiButton
+        variant="outlined"
+        size="small"
+        prepend-icon="mdi-filter-remove-outline"
+        class="filter-action"
+        :disabled="!hasFilters"
+        @click="emit('reset')"
+      >
+        重置筛选
+      </UiButton>
+    </div>
   </section>
 </template>
 

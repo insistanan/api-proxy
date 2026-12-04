@@ -55,6 +55,16 @@ var agentIdentityOpeners = []*regexp.Regexp{
 var customIdentityMu sync.RWMutex
 var customIdentityOpeners []*regexp.Regexp
 
+// BuiltinIdentityPatterns 返回内置身份正则的源串，供设置页悬浮提示展示，
+// 保证前端显示与后端实际生效的规则一致。
+func BuiltinIdentityPatterns() []string {
+	patterns := make([]string, 0, len(agentIdentityOpeners))
+	for _, pattern := range agentIdentityOpeners {
+		patterns = append(patterns, pattern.String())
+	}
+	return patterns
+}
+
 // SetCustomIdentityPatterns 编译并替换自定义身份正则。
 // 全部编译成功才替换生效；任何一条非法都会返回错误并保持现有规则不变。
 func SetCustomIdentityPatterns(patterns []string) error {

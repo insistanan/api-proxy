@@ -83,11 +83,15 @@ const buttonVariants = cva(
   }
 )
 const appearance = computed(() => {
-  if (selected.value) return props.selectedClass || 'bg-primary/10 text-primary border-primary/15'
-  if (props.variant === 'text') return `${colorClass(props.color)} hover:bg-muted`
-  if (props.variant === 'outlined') return `border-border bg-popover ${colorClass(props.color)} hover:border-input hover:bg-muted/50`
+  if (selected.value) {
+    if (props.selectedClass) return props.selectedClass
+    if (group) return 'bg-primary text-primary-foreground border-primary font-semibold shadow-sm'
+    return 'bg-primary/15 text-primary border-primary/35 font-semibold'
+  }
+  if (props.variant === 'text') return `${colorClass(props.color) || 'text-foreground/85'} hover:bg-muted/80 hover:text-foreground`
+  if (props.variant === 'outlined') return `border-border/95 bg-(--control-surface) ${colorClass(props.color) || 'text-foreground'} hover:border-input hover:bg-muted/60`
   if (props.variant === 'tonal') return toneClass(props.color ?? 'secondary')
-  return props.color ? `${toneClass(props.color, true)} hover:brightness-95 active:brightness-90` : 'bg-muted text-foreground hover:bg-muted/70'
+  return props.color ? `${toneClass(props.color, true)} hover:brightness-95 active:brightness-90` : 'bg-(--control-muted-surface) text-foreground border-border/80 hover:bg-muted'
 })
 function click(event: MouseEvent) {
   if (blocked.value) {

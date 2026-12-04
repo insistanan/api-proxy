@@ -1,7 +1,7 @@
 @reference "@/styles/index.css";
 
 .blocked-logs-view {
-  @apply flex flex-col gap-4 max-w-370 [margin:0_auto];
+  @apply flex flex-col gap-4 w-full;
 }
 
 .pagination-bar,
@@ -16,24 +16,27 @@
 }
 
 .filters {
-  @apply grid [grid-template-columns:repeat(auto-fit,_minmax(min(100%,_180px),_1fr))] gap-2.5 items-center p-3.5 [border:1px_solid_var(--border)] rounded-control [background:var(--surface)];
+  @apply grid [grid-template-columns:repeat(auto-fit,_minmax(min(100%,_185px),_1fr))] gap-3 items-end p-3.5;
+}
+
+.filters-tail {
+  @apply flex items-center justify-between gap-3 min-h-10;
 }
 
 .filter-switch {
   @apply whitespace-nowrap;
 }
 
-.filter-action,
-.table-action {
-  @apply min-h-11;
+.filter-action {
+  @apply shrink-0;
 }
 
 .table-action {
-  @apply min-w-11;
+  @apply min-h-9 min-w-9;
 }
 
 .table-frame {
-  @apply overflow-x-auto [border:1px_solid_var(--border)] rounded-control [background:var(--surface)];
+  @apply panel-surface overflow-x-auto;
 }
 
 .blocked-logs-table {
@@ -135,11 +138,15 @@
 }
 
 .pagination-bar {
-  @apply grid [grid-template-columns:minmax(130px,_1fr)_auto_minmax(100px,_1fr)] gap-4 min-h-13;
+  @apply flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t border-border bg-muted/15 px-3.5 py-2.5;
+}
+
+.pagination-bar__controls {
+  @apply flex flex-wrap items-center gap-3;
 }
 
 .page-size-select {
-  @apply w-26 [justify-self:end];
+  @apply w-24;
 }
 
 .dialog-title {

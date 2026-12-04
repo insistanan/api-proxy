@@ -42,8 +42,9 @@ const theme = useTheme()
 }
 .theme-glow {
   background-image:
-    radial-gradient(ellipse at 81% 10%, var(--primary) 0, transparent 34%),
-    radial-gradient(ellipse at 7% 84%, var(--info) 0, transparent 27%);
+    radial-gradient(ellipse 48% 42% at 82% 8%, var(--primary) 0, transparent 70%),
+    radial-gradient(ellipse 42% 38% at 10% 82%, var(--info) 0, transparent 68%),
+    radial-gradient(ellipse 36% 32% at 52% 48%, color-mix(in srgb, var(--accent) 55%, var(--primary)) 0, transparent 72%);
 }
 .theme-confetti {
   background-image:

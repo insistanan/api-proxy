@@ -28,9 +28,10 @@ func GetGateChannels(gate *pipeline.CmdGate) gin.HandlerFunc {
 func GetGatePending(gate *pipeline.CmdGate) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if gate == nil {
-			c.JSON(http.StatusOK, gin.H{"pending": []sensitive.GatePending{}})
+			c.JSON(http.StatusOK, gin.H{"enabled": false, "pending": []sensitive.GatePending{}})
 			return
 		}
+		enabled := gate.Enabled()
 		pending, err := gate.ListPending()
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "查询待确认列表失败"})
@@ -39,7 +40,7 @@ func GetGatePending(gate *pipeline.CmdGate) gin.HandlerFunc {
 		if pending == nil {
 			pending = []sensitive.GatePending{}
 		}
-		c.JSON(http.StatusOK, gin.H{"pending": pending})
+		c.JSON(http.StatusOK, gin.H{"enabled": enabled, "pending": pending})
 	}
 }
 

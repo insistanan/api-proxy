@@ -6,6 +6,7 @@
       v-model:kind-filter="kindFilter"
       v-model:status-filter="statusFilter"
       v-model:order-mode="orderMode"
+      :hide-search="hideSearch"
       :loading="loading"
       :count="conversations.length"
       :total="totalConversations"
@@ -114,7 +115,7 @@
 </template>
 
 <script setup lang="ts">
-defineProps<{ embedded?: boolean }>()
+const props = defineProps<{ embedded?: boolean; hideSearch?: boolean; externalSearch?: string }>()
 import UiButton from '@/shared/ui/button/Button.vue'
 import UiAlert from '@/shared/ui/feedback/Alert.vue'
 import UiBadge from '@/shared/ui/feedback/Badge.vue'
@@ -152,7 +153,10 @@ const pageSize = ref(25)
 const totalConversations = ref(0)
 const loadError = ref('')
 const routeOptionsError = ref('')
-const searchText = ref('')
+const searchText = ref(props.externalSearch ?? '')
+watch(() => props.externalSearch, next => {
+  if (props.hideSearch) searchText.value = next ?? ''
+})
 const kindFilter = ref<ConversationKind | null>(null)
 const statusFilter = ref<ConversationStatusFilter>('all')
 const orderMode = ref<ConversationOrderMode>('created')

@@ -84,10 +84,19 @@
     />
 
     <AgentPromptCard agent="pi" class="mt-5" @draft-state="promptState = $event" />
+    <ClientDirtySaveBar
+      :dirty="providersDirty || settingsDirty"
+      :saving="savingProvider || savingSettings"
+      :disabled="loading || editorBusy"
+      :save-label="providersDirty && settingsDirty ? '保存全部修改' : providersDirty ? '保存当前供应商' : '保存默认模型设置'"
+      @save="async () => { if (providersDirty) await saveSelectedProvider(); if (settingsDirty) await saveModelSettings() }"
+      @discard="loadAll()"
+    />
   </div>
 </template>
 
 <script setup lang="ts">
+import ClientDirtySaveBar from '@/features/clients/components/ClientDirtySaveBar.vue'
 import DraftGuard from '@/shared/components/overlay/DraftGuard.vue'
 import { apiErrorText } from '@/shared/services/http'
 import { useDraftSnapshot } from '@/shared/composables/useDraftSnapshot'

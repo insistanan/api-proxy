@@ -1,4 +1,10 @@
 import { createRouter, createWebHistory } from 'vue-router'
+import {
+  cancelPendingScrollRestore,
+  saveScrollPosition,
+  scheduleScrollRestore,
+  scrollKeyForRoute
+} from '@/router/scrollMemory'
 
 const routes = [
   {
@@ -88,7 +94,31 @@ const routes = [
 
 const router = createRouter({
   history: createWebHistory(),  // 使用 HTML5 History 模式
-  routes
+  routes,
+  scrollBehavior(_to, _from, savedPosition) {
+    if (savedPosition) {
+      cancelPendingScrollRestore()
+      return savedPosition
+    }
+    return false
+  }
+})
+
+router.beforeEach((to, from) => {
+  if (from.matched.length > 0) {
+    const fromKey = scrollKeyForRoute(from)
+    const toKey = scrollKeyForRoute(to)
+    if (fromKey !== toKey) {
+      saveScrollPosition(fromKey)
+    }
+  }
+})
+
+router.afterEach((to, from) => {
+  const fromKey = from.matched.length > 0 ? scrollKeyForRoute(from) : ''
+  const toKey = scrollKeyForRoute(to)
+  if (fromKey && fromKey === toKey) return
+  scheduleScrollRestore(toKey, 0)
 })
 
 export default router

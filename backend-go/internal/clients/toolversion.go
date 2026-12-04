@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -304,6 +305,69 @@ func FetchNpmLatestVersionUsing(ctx context.Context, pkg string, get func(contex
 		return "", fmt.Sprintf("npm latest 版本无效: %v", err)
 	}
 	return strings.TrimSpace(latest), ""
+}
+
+// antigravityChangelogURL 是 Antigravity 官方 changelog 页面。
+// 短地址 /changelog?app=... 会经 JS/meta 重定向到 /docs/changelog?app=...，直接请求后者。
+// 页面为服务端渲染的静态 HTML，CLI 版本以锚点 #rel-cli-X.Y.Z 形式出现。
+const antigravityChangelogURL = "https://antigravity.google/docs/changelog?app=antigravity-cli"
+
+// antigravityCLIAnchorRe 匹配 changelog 页中的 CLI 版本锚点（导航与正文标题都会出现）。
+var antigravityCLIAnchorRe = regexp.MustCompile(`#rel-cli-(\d+\.\d+\.\d+)`)
+
+// FetchAntigravityLatestVersionUsing 从 Antigravity 官方 changelog 解析 CLI 最新版本。
+// Antigravity 不在 npm 分发，这是唯一公开的版本来源。取全部锚点中最高的版本号，
+// 避免依赖页面排序；版本号需通过伪装版本校验。返回 (version, errMessage)，
+// 与 FetchNpmLatestVersionUsing 保持一致。
+func FetchAntigravityLatestVersionUsing(ctx context.Context, get func(context.Context, string) ([]byte, int, error)) (string, string) {
+	body, status, err := get(ctx, antigravityChangelogURL)
+	if err != nil {
+		return "", fmt.Sprintf("查询 Antigravity changelog 失败: %v", err)
+	}
+	if status < 200 || status >= 300 {
+		return "", fmt.Sprintf("查询 Antigravity changelog 失败: HTTP %d", status)
+	}
+	latest := ""
+	for _, match := range antigravityCLIAnchorRe.FindAllStringSubmatch(string(body), -1) {
+		version := match[1]
+		if upstreamreq.ValidateDisguiseVersion(version) != nil {
+			continue
+		}
+		if latest == "" || compareSemanticVersion(version, latest) > 0 {
+			latest = version
+		}
+	}
+	if latest == "" {
+		return "", "changelog 页面中未找到 CLI 版本锚点"
+	}
+	return latest, ""
+}
+
+// compareSemanticVersion 按数值逐段比较点分版本号，段数不足或非法段按 0 处理。
+// 返回 1/0/-1 分别表示 a 大于/等于/小于 b。
+func compareSemanticVersion(a, b string) int {
+	partsA := strings.Split(a, ".")
+	partsB := strings.Split(b, ".")
+	for i := 0; i < len(partsA) || i < len(partsB); i++ {
+		numA, numB := 0, 0
+		if i < len(partsA) {
+			if parsed, err := strconv.Atoi(partsA[i]); err == nil {
+				numA = parsed
+			}
+		}
+		if i < len(partsB) {
+			if parsed, err := strconv.Atoi(partsB[i]); err == nil {
+				numB = parsed
+			}
+		}
+		if numA != numB {
+			if numA > numB {
+				return 1
+			}
+			return -1
+		}
+	}
+	return 0
 }
 
 // installCommandFor 返回当前平台的安装命令。

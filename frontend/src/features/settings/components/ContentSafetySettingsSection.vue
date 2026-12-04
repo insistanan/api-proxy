@@ -5,7 +5,7 @@
         <h2 id="content-safety-settings-title" class="text-lg font-bold">内容安全</h2>
         <UiBadge color="warning" variant="tonal">实验性功能</UiBadge>
       </div>
-      <UiButton variant="text" prepend-icon="mdi-format-list-bulleted" to="/blocked-logs">拦截记录</UiButton>
+      <UiButton variant="outlined" size="small" prepend-icon="mdi-format-list-bulleted" to="/blocked-logs">拦截记录</UiButton>
     </div>
 
     <form @submit.prevent="submit">

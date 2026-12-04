@@ -29,19 +29,20 @@
               :aria-label="`批量翻译 ${selectedCount} 个选中的 Skill`"
               @click="translateSelected" /></template
         ></UiTooltip>
+        <span class="mx-1 h-4 w-px bg-border/80" aria-hidden="true"></span>
         <UiTooltip text="删除选中技能的全部副本" location="top" theme="dark"
           ><template #activator="{ props }"
             ><UiButton
               v-bind="props"
               size="small"
-              variant="text"
+              variant="tonal"
               icon="mdi-delete"
               color="error"
               :disabled="batchRunning || translationInProgress"
               :aria-label="`删除 ${selectedCount} 个选中的 Skill`"
               @click="openBatchDelete" /></template
         ></UiTooltip>
-        <UiButton size="small" variant="text" @click="clearSelection">取消选择</UiButton>
+        <UiButton size="small" variant="outlined" @click="clearSelection">取消选择</UiButton>
       </div>
     </div>
     <UiTable fixed-header density="comfortable" class="skills-table">

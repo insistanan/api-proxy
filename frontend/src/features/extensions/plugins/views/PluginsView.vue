@@ -1,8 +1,12 @@
 <template>
   <div class="space-y-4">
-    <PageHeader title="插件" description="查看已安装插件、浏览推荐及管理市场源。">
-      <UiButton variant="text" :loading="loading" :disabled="starting" @click="refresh">刷新</UiButton>
+    <PageHeader v-if="!embedded" title="插件" description="查看已安装插件、浏览推荐及管理市场源。">
+      <UiButton variant="outlined" size="small" prepend-icon="mdi-refresh" :loading="loading" :disabled="starting" @click="refresh">刷新</UiButton>
     </PageHeader>
+    <div v-else class="flex flex-wrap items-center justify-between gap-2">
+      <p class="m-0 text-xs text-muted-foreground">查看已安装插件、浏览推荐及管理市场源。</p>
+      <UiButton variant="outlined" size="small" prepend-icon="mdi-refresh" :loading="loading" :disabled="starting" @click="refresh">刷新</UiButton>
+    </div>
     <div class="flex flex-wrap items-center gap-3">
       <UiSelect v-model="agent" :items="agentOptions" label="客户端" class="min-w-44" :disabled="busy" density="compact" />
       <UiToggleGroup v-if="agent === 'dsh'" v-model="dshMode" mandatory density="compact" :disabled="busy"><UiButton value="profile" :disabled="busy">磁盘 profile</UiButton><UiButton value="runtime" :disabled="busy">运行实例</UiButton></UiToggleGroup>
@@ -146,6 +150,7 @@
 </template>
 
 <script setup lang="ts">
+defineProps<{ embedded?: boolean }>()
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import type { PluginAgent, PluginEntry, PluginListing, PluginTask, PluginVersions } from '@/types/agent-plugins'
 import { pluginPicks } from '@/features/extensions/plugins/services/pluginPicks'

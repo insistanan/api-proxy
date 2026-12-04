@@ -1,4 +1,4 @@
-import type { ThemePreset, ThemeSettings } from '@/shared/theme/types'
+import type { ThemePalette, ThemePreset, ThemeSettings } from '@/shared/theme/types'
 
 export const DEFAULT_THEME: ThemeSettings = {
   schemaVersion: 1,
@@ -18,6 +18,17 @@ export const THEME_OPTIONS = {
   opacity: { 60: '60%', 70: '70%', 85: '85%', 92: '92%', 100: '100%' }
 } as const
 
+export const PALETTE_SWATCHES: Record<ThemePalette, { primary: string; accent: string }> = {
+  ink: { primary: '#3e4da8', accent: '#a55e3c' },
+  ocean: { primary: '#126591', accent: '#388ba3' },
+  forest: { primary: '#236e4e', accent: '#52b7a5' },
+  sunset: { primary: '#b83f2a', accent: '#c1804a' },
+  rose: { primary: '#9a2c70', accent: '#c46a92' },
+  pop: { primary: '#a51c82', accent: '#abc428' },
+  breeze: { primary: '#1d6977', accent: '#8fc5cf' },
+  sultan: { primary: '#762c32', accent: '#b48f56' }
+}
+
 export const THEME_PRESETS: ThemePreset[] = [
   {
     id: 'pop',
@@ -34,31 +45,37 @@ export const THEME_PRESETS: ThemePreset[] = [
   {
     id: 'ink',
     name: '砚墨',
+    description: '靛蓝 × 素纸，克制耐看默认风格',
     settings: { palette: 'ink', surface: 'soft', radius: 'standard', decoration: 'none', opacity: 100 }
   },
   {
     id: 'ocean',
     name: '海浪',
+    description: '深海蓝 × 扁平层，清透波浪底纹',
     settings: { palette: 'ocean', surface: 'flat', radius: 'standard', decoration: 'waves', opacity: 100 }
   },
   {
     id: 'forest',
     name: '森林',
+    description: '苍松绿 × 柔和圆角，自然沉静',
     settings: { palette: 'forest', surface: 'soft', radius: 'rounded', decoration: 'none', opacity: 100 }
   },
   {
     id: 'sunset',
     name: '落日',
+    description: '赤陶橙 × 立体厚卡，暖调微澜',
     settings: { palette: 'sunset', surface: 'raised', radius: 'rounded', decoration: 'waves', opacity: 100 }
   },
   {
     id: 'glass',
     name: '流光玻璃',
+    description: '透光毛玻璃 × 流光渐变，层次通透',
     settings: { palette: 'ink', surface: 'glass', radius: 'rounded', decoration: 'glow', opacity: 70 }
   },
   {
     id: 'studio',
     name: '方正工作台',
+    description: '紫玫 × 利落方角，高密工程质感',
     settings: { palette: 'rose', surface: 'raised', radius: 'square', decoration: 'none', opacity: 100 }
   },
   {

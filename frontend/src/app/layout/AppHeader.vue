@@ -44,19 +44,19 @@ onUnmounted(() => sizeObserver?.disconnect())
 .header-shell {
   --header-tilt: 4deg;
   --header-twist: .6deg;
-  background: color-mix(in srgb, var(--popover) 94%, transparent);
+  background: var(--header-surface, color-mix(in srgb, var(--popover) 94%, transparent));
   border-bottom: 1px solid color-mix(in srgb, var(--primary) 16%, var(--border));
   box-shadow: 0 3px 16px color-mix(in srgb, var(--foreground) 4%, transparent);
-  backdrop-filter: blur(10px);
+  backdrop-filter: blur(calc(10px + var(--translucency, 0) * 16px)) saturate(var(--surface-saturation, 1.12));
 }
 [data-palette='pop'] .header-shell { --header-tilt: 8deg; --header-twist: 1.8deg; }
 [data-palette='breeze'] .header-shell { --header-tilt: 2deg; --header-twist: .25deg; }
 [data-palette='forest'] .header-shell { --header-tilt: 3deg; --header-twist: .4deg; }
 [data-palette='sultan'][data-surface='antique'] .header-shell {
-  background: var(--surface);
+  background: var(--header-surface, var(--surface));
   border-bottom-color: var(--border);
   box-shadow: inset 0 -2px color-mix(in srgb, var(--antique-band) 75%, transparent), 0 3px 8px #100c0933;
-  backdrop-filter: none;
+  backdrop-filter: blur(calc(var(--translucency, 0) * 14px));
 }
 [data-radius='square'] .header-shell { --header-tilt: 1deg; --header-twist: 0deg; }
 .header-shell :deep(.header-tools) { @apply flex shrink-0 items-center gap-2; }

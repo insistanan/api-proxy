@@ -4,7 +4,7 @@
     <DraftGuard :dirty="draftDirty || promptState.dirty" :busy="editorBusy || promptState.busy" />
     <AgentConfigHeader title="Claude Code 配置">
       <template #default>
-        <UiButton variant="text" prepend-icon="mdi-refresh" :loading="loading" :disabled="editorBusy" @click="loadSettings()">刷新</UiButton>
+        <UiButton variant="outlined" prepend-icon="mdi-refresh" :loading="loading" :disabled="editorBusy" @click="loadSettings()">刷新</UiButton>
         <UiButton color="primary" prepend-icon="mdi-content-save" :loading="saving" :disabled="editorBusy || reloadRequired || !settings" @click="saveSettings">保存配置</UiButton>
       </template>
     </AgentConfigHeader>
@@ -99,10 +99,12 @@
     </template>
 
     <AgentPromptCard agent="claude-code" class="mt-5" @draft-state="promptState = $event" />
+    <ClientDirtySaveBar :dirty="draftDirty" :saving="saving" :disabled="editorBusy || reloadRequired || !settings" @save="saveSettings" @discard="loadSettings()" />
   </div>
 </template>
 
 <script setup lang="ts">
+import ClientDirtySaveBar from '@/features/clients/components/ClientDirtySaveBar.vue'
 import DraftGuard from '@/shared/components/overlay/DraftGuard.vue'
 import { useDraftSnapshot } from '@/shared/composables/useDraftSnapshot'
 import { apiErrorText } from '@/shared/services/http'

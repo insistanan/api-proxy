@@ -61,7 +61,7 @@ import { useSkillsPage } from '@/features/extensions/skills/composables/skillsPa
 
 const { catalog } = useSkillsPage()
 const { locations, agentFilter, filterByAgent, copySkillPath } = catalog
-const sourcesExpanded = ref(true)
+const sourcesExpanded = ref(false)
 </script>
 
 <style scoped>

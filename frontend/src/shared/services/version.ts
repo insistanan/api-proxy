@@ -25,7 +25,7 @@ export interface VersionInfo {
   hasUpdate: boolean
   releaseUrl: string | null
   lastCheckTime: number
-  status: 'checking' | 'latest' | 'update-available' | 'error'
+  status: 'checking' | 'latest' | 'update-available' | 'unavailable' | 'error'
   assets?: string[]
   error?: string
 }
@@ -111,8 +111,8 @@ class VersionService {
       const versionInfo: VersionInfo = JSON.parse(cached)
       const now = Date.now()
 
-      if (!Number.isFinite(versionInfo.lastCheckTime) || !['latest', 'update-available', 'error'].includes(versionInfo.status)) return null
-      if (versionInfo.status !== 'error') {
+      if (!Number.isFinite(versionInfo.lastCheckTime) || !['latest', 'update-available', 'unavailable', 'error'].includes(versionInfo.status)) return null
+      if (versionInfo.status === 'latest' || versionInfo.status === 'update-available') {
         if (!versionInfo.latestVersion || !Array.isArray(versionInfo.assets)) return null
         compareVersions(versionInfo.currentVersion, versionInfo.latestVersion)
       }
@@ -185,6 +185,7 @@ class VersionService {
         }
       )
 
+      if (response.status === 404) return null
       if (!response.ok) throw new Error(`GitHub 版本检查失败（HTTP ${response.status}）`)
       const release: GitHubRelease = await response.json()
       if (release.draft || release.prerelease || this.isPrerelease(release.tag_name) || !Array.isArray(release.assets)) throw new Error('GitHub latest 未提供完整的正式发布信息')
@@ -245,12 +246,11 @@ class VersionService {
         // 成功时缓存结果（30分钟）
         this.setCachedVersionInfo(versionInfo)
       } else {
-        versionInfo.status = 'error'
-        // 错误时也缓存（5分钟），避免频繁请求 GitHub API
+        // 404 表示仓库尚未发布公开正式版，静默降级为中性状态并缓存 30 分钟，避免重复请求报错。
+        versionInfo.status = 'unavailable'
         this.setCachedVersionInfo(versionInfo)
       }
     } catch (error) {
-      console.warn('Version check failed:', error)
       versionInfo.status = 'error'
       versionInfo.error = error instanceof Error ? error.message : String(error)
       // 错误时也缓存（5分钟），避免频繁请求 GitHub API

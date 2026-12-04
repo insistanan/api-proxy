@@ -21,12 +21,12 @@
     <!-- 概览与路由开关合并为一行，把首屏高度留给渠道列表。 -->
     <section class="channel-overview panel-surface" aria-label="渠道概览">
       <dl class="overview-stats">
-        <div class="overview-stat">
-          <dt>渠道</dt>
+        <div class="overview-stat" title="总渠道包含调度池、备用池、弃用池与图片理解渠道">
+          <dt>总渠道</dt>
           <dd>{{ totalChannelsDisplay }}</dd>
         </div>
-        <div class="overview-stat">
-          <dt>活跃</dt>
+        <div class="overview-stat" :title="`当前参与故障转移调度的活跃渠道 ${activeChannelsDisplay} / ${channelStore.failoverChannelCount}（不含备用、弃用与图片理解专用渠道）`">
+          <dt>调度活跃</dt>
           <dd>{{ activeChannelsDisplay }}<small>/{{ channelStore.failoverChannelCount }}</small></dd>
         </div>
         <div class="overview-stat">
@@ -50,7 +50,7 @@
                 :aria-pressed="mode.enabled"
                 :title="mode.tooltip"
                 class="mode-control"
-                :class="{ 'is-off': !mode.enabled }"
+                :class="mode.enabled ? 'is-on' : 'is-off'"
               >
                 <UiIcon start size="18">{{ mode.unknown ? 'mdi-alert-circle-outline' : mode.icon }}</UiIcon>
                 {{ mode.label }}
@@ -78,7 +78,7 @@
                 :disabled="mode.unknown"
                 :aria-pressed="mode.enabled"
                 class="mode-control"
-                :class="{ 'is-off': !mode.enabled }"
+                :class="mode.enabled ? 'is-on' : 'is-off'"
                 @click="mode.toggle?.()"
               >
                 <UiIcon start size="18">{{ mode.unknown ? 'mdi-alert-circle-outline' : mode.icon }}</UiIcon>
@@ -366,7 +366,9 @@ onUnmounted(() => {
 .channels-view :deep([id^='channel-'][tabindex='-1']:focus) { @apply rounded-control outline-2 outline-offset-2 outline-primary/70; animation: channel-locate 1800ms ease-out; }
 @keyframes channel-locate { from { background-color: color-mix(in srgb, var(--primary) 18%, transparent); } to { background-color: transparent; } }
 .mode-control.is-off { @apply text-muted-foreground; }
-.mode-state { @apply ml-2 [padding:1px_6px] [font-size:0.75rem] rounded-badge [background:color-mix(in_srgb,_var(--foreground)_8%,_transparent)]; }
+.mode-control.is-on { @apply font-semibold; }
+.mode-state { @apply ml-1.5 [padding:1px_7px] [font-size:0.75rem] font-semibold rounded-badge [background:color-mix(in_srgb,_var(--foreground)_10%,_transparent)]; }
+.mode-control.is-on .mode-state { @apply bg-current/18; }
 .channels-empty { @apply flex flex-col items-center [padding:56px_24px] text-center; }
 @media (max-width: 600px) {
   .channel-overview { @apply p-3; }

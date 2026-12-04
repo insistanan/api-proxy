@@ -1,46 +1,41 @@
 <template>
   <section class="request-stats" :class="{ compact }">
-    <div v-if="showTitle || !compact" class="stats-heading">
-      <div v-if="showTitle">
-        <h2>调用统计</h2>
-        <p>按上游尝试统计</p>
+    <div class="stats-toolbar">
+      <div class="stats-filters">
+        <UiToggleGroup v-model="selectedDuration" mandatory density="compact" variant="outlined" divided color="primary" class="duration-toggle">
+          <UiButton v-for="item in durationItems" :key="item.value" :value="item.value" size="small">{{ item.title }}</UiButton>
+        </UiToggleGroup>
+        <template v-if="selectedDuration === 'custom'">
+          <UiInput v-model="fromTime" type="datetime-local" label="开始时间" density="compact" hide-details />
+          <UiInput v-model="toTime" type="datetime-local" label="结束时间" density="compact" hide-details />
+          <UiButton color="primary" size="small" variant="flat" @click="applyCustomRange">应用范围</UiButton>
+        </template>
+        <UiButton size="small" :variant="showFilters || activeFilterCount ? 'tonal' : 'outlined'" :color="activeFilterCount ? 'primary' : undefined" prepend-icon="mdi-filter-variant" :aria-expanded="showFilters" @click="showFilters = !showFilters">
+          {{ showFilters ? '收起筛选' : '筛选' }}{{ activeFilterCount ? ` · ${activeFilterCount}` : '' }}
+        </UiButton>
+        <UiSwitch v-model="comparePrevious" label="对比上期" color="primary" density="compact" hide-details class="compare-switch" />
       </div>
-      <div class="stats-actions">
+      <div v-if="showTitle || !compact" class="stats-actions">
         <UiSelect v-model="autoRefreshSeconds" :items="refreshItems" label="自动刷新" density="compact" hide-details class="refresh-select" />
-        <UiButton variant="tonal" size="small" prepend-icon="mdi-download" :disabled="loading || !stats?.dataPoints.length" @click="exportStats">导出趋势</UiButton>
-        <UiButton variant="tonal" size="small" prepend-icon="mdi-refresh" :loading="loading" @click="refreshData()">刷新</UiButton>
-        <UiButton size="small" color="primary" variant="outlined" prepend-icon="mdi-text-box-search-outline" :disabled="loading || !stats" @click="openLogs()">查看日志</UiButton>
+        <UiButton variant="outlined" size="small" prepend-icon="mdi-download" :disabled="loading || !stats?.dataPoints.length" @click="exportStats">导出</UiButton>
+        <UiButton variant="outlined" size="small" prepend-icon="mdi-refresh" :loading="loading" @click="refreshData()">刷新</UiButton>
+        <UiButton size="small" color="primary" variant="tonal" prepend-icon="mdi-text-box-search-outline" :disabled="loading || !stats" @click="openLogs()">查看日志</UiButton>
       </div>
     </div>
     <div v-if="activeFilters.length" class="active-filters" aria-label="已选筛选">
       <UiButton v-for="filter in activeFilters" :key="filter.key" size="small" variant="tonal" :aria-label="`移除${filter.label}筛选：${filter.value}`" @click="clearDimension(filter.key)">
         <span>{{ filter.label }}：{{ filter.value }}</span><span aria-hidden="true">×</span>
       </UiButton>
-      <UiButton size="small" variant="text" @click="clearFilters">全部清除</UiButton>
-    </div>
-
-    <div class="stats-filters">
-      <UiToggleGroup v-model="selectedDuration" mandatory density="compact" variant="outlined" divided color="primary" class="duration-toggle">
-        <UiButton v-for="item in durationItems" :key="item.value" :value="item.value" size="small">{{ item.title }}</UiButton>
-      </UiToggleGroup>
-      <template v-if="selectedDuration === 'custom'">
-        <UiInput v-model="fromTime" type="datetime-local" label="开始时间" density="compact" hide-details />
-        <UiInput v-model="toTime" type="datetime-local" label="结束时间" density="compact" hide-details />
-        <UiButton color="primary" size="small" variant="flat" @click="applyCustomRange">应用范围</UiButton>
-      </template>
-      <UiButton size="small" variant="text" :aria-expanded="showFilters" @click="showFilters = !showFilters">
-        {{ showFilters ? '收起筛选' : '筛选' }}{{ activeFilterCount ? ` · ${activeFilterCount}` : '' }}
-      </UiButton>
-      <UiSwitch v-model="comparePrevious" label="对比上期" color="primary" density="compact" hide-details class="compare-switch" />
+      <UiButton size="small" variant="outlined" @click="clearFilters">全部清除</UiButton>
     </div>
     <div v-if="showFilters" class="stats-filters extra-filters">
-      <UiSelect v-if="showProtocol" v-model="dimensions.type" :items="protocolItems" label="协议" density="compact" hide-details clearable class="filter-field" />
-      <UiSelect v-model="dimensions.channel" searchable :items="stats?.facets.channels || []" label="渠道" density="compact" hide-details clearable class="filter-field" />
-      <UiSelect v-model="dimensions.model" searchable :items="stats?.facets.models || []" label="模型" density="compact" hide-details clearable class="filter-field" />
+      <UiSelect v-if="showProtocol" v-model="dimensions.type" :items="protocolItems" label="协议" placeholder="全部协议" density="compact" hide-details clearable class="filter-field" />
+      <UiSelect v-model="dimensions.channel" searchable :items="stats?.facets.channels || []" label="渠道" placeholder="全部渠道" density="compact" hide-details clearable class="filter-field" />
+      <UiSelect v-model="dimensions.model" searchable :items="stats?.facets.models || []" label="模型" placeholder="全部模型" density="compact" hide-details clearable class="filter-field" />
       <UiSelect v-model="dimensions.status" :items="logStatusItems" label="状态" density="compact" hide-details class="filter-field" />
-      <UiSelect v-model="dimensions.errorType" :items="stats?.errors.map(item => item.name) || []" label="错误类型" density="compact" hide-details clearable class="filter-field" />
-      <UiSelect v-model="dimensions.upstream" searchable creatable :items="stats?.upstreams?.map(item => item.name) || []" label="上游地址" density="compact" hide-details clearable class="filter-field" />
-      <UiSelect v-model="dimensions.keyMask" searchable creatable :items="stats?.keys?.map(item => item.name) || []" label="密钥掩码" density="compact" hide-details clearable class="filter-field" />
+      <UiSelect v-model="dimensions.errorType" :items="stats?.errors.map(item => item.name) || []" label="错误类型" placeholder="全部错误" density="compact" hide-details clearable class="filter-field" />
+      <UiSelect v-model="dimensions.upstream" searchable creatable :items="stats?.upstreams?.map(item => item.name) || []" label="上游地址" placeholder="全部地址" density="compact" hide-details clearable class="filter-field" />
+      <UiSelect v-model="dimensions.keyMask" searchable creatable :items="stats?.keys?.map(item => item.name) || []" label="密钥掩码" placeholder="全部密钥" density="compact" hide-details clearable class="filter-field" />
       <UiButton size="small" variant="text" :disabled="!activeFilterCount" @click="clearFilters">清除筛选</UiButton>
     </div>
 
@@ -309,13 +304,11 @@ defineExpose({ refreshData, startAutoRefresh, stopAutoRefresh })
 @reference "@/styles/index.css";
 
 .request-stats { @apply min-w-0; }
-.stats-heading { @apply flex items-center justify-between gap-4 mb-3.5; }
-.stats-heading h2 { @apply m-0 [font-size:17px]; }
-.stats-heading p { @apply [margin:5px_0_0] text-muted-foreground [font-size:12px]; }
+.stats-toolbar { @apply flex flex-wrap items-center justify-between gap-2.5 p-2.5 [border:1px_solid_color-mix(in_srgb,_var(--outline)_18%,_transparent)] rounded-card [background:color-mix(in_srgb,_var(--surface-bright)_35%,_transparent)]; }
 .stats-actions { @apply flex items-center justify-end gap-2 flex-wrap ml-auto; }
 .refresh-select { @apply w-28 [flex:0_0_112px]; }
-.stats-filters { @apply flex items-center gap-2.5 flex-wrap p-3 [border:1px_solid_color-mix(in_srgb,_var(--outline)_18%,_transparent)] rounded-card [background:color-mix(in_srgb,_var(--surface-bright)_35%,_transparent)]; }
-.extra-filters { @apply mt-1.5; }
+.stats-filters { @apply flex items-center gap-2 flex-wrap; }
+.extra-filters { @apply mt-2 p-3 [border:1px_solid_color-mix(in_srgb,_var(--outline)_18%,_transparent)] rounded-card [background:color-mix(in_srgb,_var(--surface-bright)_35%,_transparent)]; }
 .active-filters { @apply flex flex-wrap gap-2 mt-2; }
 .active-filters :deep(.ui-button) { @apply max-w-full h-auto text-start whitespace-normal [overflow-wrap:anywhere]; }
 .active-filters :deep(.ui-button > span:first-child) { @apply min-w-0; }

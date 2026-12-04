@@ -11,13 +11,13 @@
     <div class="p-4 p-5">
       <div class="grid grid-cols-12 gap-4">
         <div class="min-w-0 col-span-12 md:col-span-6">
-          <UiSelect v-model="modelSettings.defaultProvider" label="默认供应商" variant="outlined" density="comfortable" :items="providerItems" item-title="title" item-value="value" clearable />
+          <UiSelect v-model="modelSettings.defaultProvider" label="默认供应商" placeholder="未设置" variant="outlined" density="comfortable" :items="providerItems" item-title="title" item-value="value" clearable />
         </div>
         <div class="min-w-0 col-span-12 md:col-span-6">
           <UiInput v-model="modelSettings.defaultModel" label="默认模型" variant="outlined" density="comfortable" placeholder="例如 anthropic/claude-opus-4-8" />
         </div>
         <div class="min-w-0 col-span-12 md:col-span-6">
-          <UiSelect v-model="modelSettings.defaultThinkingLevel" label="默认思考等级" variant="outlined" density="comfortable" :items="thinkingLevelsSettings" item-title="title" item-value="value" clearable />
+          <UiSelect v-model="modelSettings.defaultThinkingLevel" label="默认思考等级" placeholder="未设置" variant="outlined" density="comfortable" :items="thinkingLevelsSettings" item-title="title" item-value="value" clearable />
         </div>
       </div>
     </div>

@@ -5,24 +5,25 @@
         <h2 id="calendar-title" class="text-lg font-semibold">{{ year }} · 灵感足迹</h2>
         <p class="mt-1 text-xs text-muted-foreground">{{ number.format(total) }} Token · {{ activeDays }} 个活跃日</p>
       </div>
-      <div class="flex flex-wrap gap-1">
-        <UiButton size="small" variant="text" :disabled="year <= firstYear || busy" @click="emit('year', year - 1)">
+      <div class="flex flex-wrap gap-1.5">
+        <UiButton size="small" variant="outlined" :disabled="year <= firstYear || busy" @click="emit('year', year - 1)">
           上一年
         </UiButton>
-        <UiButton size="small" variant="text" :disabled="year >= currentYear || busy" @click="emit('year', year + 1)">
+        <UiButton size="small" variant="outlined" :disabled="year >= currentYear || busy" @click="emit('year', year + 1)">
           下一年
         </UiButton>
-        <UiButton size="small" variant="outlined" :disabled="busy" @click="emit('today')">今天</UiButton>
+        <UiButton size="small" variant="tonal" color="primary" :disabled="busy" @click="emit('today')">今天</UiButton>
       </div>
     </div>
     <div ref="scroll" class="overflow-x-auto pb-3">
       <svg
         class="calendar-picture"
-        :viewBox="`0 0 ${columns * unit + 4} 158`"
+        :viewBox="`0 0 ${columns * unit + weekdayOffset + 4} 158`"
         role="group"
         aria-label="每日用量，点击日期查看票据"
         @keydown="moveFocus"
       >
+        <text v-for="weekday in weekdayLabels" :key="weekday.row" x="0" :y="weekday.row * unit + 35" class="weekday-label">{{ weekday.label }}</text>
         <text v-for="month in months" :key="month.name" :x="month.x" y="12" class="month-label">{{ month.name }}</text>
         <g
           v-for="(day, i) in days"
@@ -81,7 +82,7 @@
         多
       </span>
       <span>空框为未记录 · 斜线为记录不完整</span>
-      <UiButton v-if="!reduced" class="ml-auto" size="small" variant="text" :disabled="!activeDays" @click="toggle">
+      <UiButton v-if="!reduced" class="ml-auto" size="small" variant="outlined" :disabled="!activeDays" @click="toggle">
         {{ running ? '暂停小蛇' : '让小蛇出发' }}
       </UiButton>
     </div>
@@ -103,6 +104,13 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ select: [date: string]; year: [year: number]; today: [] }>()
 const unit = 18
+const weekdayOffset = 20
+const weekdayLabels = [
+  { row: 0, label: '一' },
+  { row: 2, label: '三' },
+  { row: 4, label: '五' },
+  { row: 6, label: '日' }
+]
 const year = computed(() => Number(props.days[0]?.date.slice(0, 4) || props.currentYear))
 const offset = computed(() => (new Date(Date.UTC(year.value, 0, 1)).getUTCDay() + 6) % 7)
 const columns = computed(() => Math.ceil((props.days.length + offset.value) / 7))
@@ -118,7 +126,7 @@ const heat = (day: JournalDay) =>
   day.tokens ? Math.max(1, Math.ceil((Math.log1p(day.tokens) / Math.log1p(maximum.value)) * 4)) : 0
 const dayLabel = (day: JournalDay) => `${day.date} · ${number.format(day.tokens)} Token · ${coverageText(day)}`
 function position(index: number) {
-  return { x: Math.floor((index + offset.value) / 7) * unit + 9, y: ((index + offset.value) % 7) * unit + 32 }
+  return { x: Math.floor((index + offset.value) / 7) * unit + weekdayOffset + 9, y: ((index + offset.value) % 7) * unit + 32 }
 }
 
 const scroll = ref<HTMLDivElement>()
@@ -141,7 +149,7 @@ function prepare() {
   const grid = Array.from({ length: columns.value * 7 }, (_, n) => {
     const column = Math.floor(n / 7)
     const row = column % 2 ? 6 - (n % 7) : n % 7
-    return { x: column * unit + 9, y: row * unit + 32, index: column * 7 + row - offset.value }
+    return { x: column * unit + weekdayOffset + 9, y: row * unit + 32, index: column * 7 + row - offset.value }
   })
   const foods = grid.flatMap((point, i) => (props.days[point.index]?.tokens > 0 ? [i] : []))
   path = foods.length ? grid.slice(Math.max(0, foods[0] - 5), Math.min(grid.length, foods[foods.length - 1] + 5)) : []
@@ -257,9 +265,10 @@ onUnmounted(() => {
   min-width: 700px;
   overflow: visible;
 }
-.month-label {
+.month-label,
+.weekday-label {
   fill: var(--muted-foreground);
-  font-size: 8px;
+  font-size: 8.5px;
 }
 .day-cell,
 .heat-sample {
@@ -271,7 +280,11 @@ onUnmounted(() => {
 .day-cell {
   cursor: pointer;
   stroke: var(--border);
-  stroke-width: 0.6;
+  stroke-width: 0.55;
+  stroke-opacity: 0.72;
+}
+[data-coverage='unrecorded'] {
+  stroke-opacity: 0.36;
 }
 [data-level='1'] {
   --heat: 28%;

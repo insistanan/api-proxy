@@ -1,14 +1,14 @@
 <template>
-  <UiDialog :model-value="show" max-width="900" :persistent="saving" @update:model-value="$emit('update:show', $event)">
+  <UiDialog :model-value="show" max-width="900" custom-title :persistent="saving" @update:model-value="$emit('update:show', $event)">
     <UiCard rounded="lg" class="dialog-card-shell">
       <div class="ui-card-title px-4 pt-4 text-base font-semibold flex items-center gap-3 dialog-card-header">
         <div    class="inline-flex size-10 shrink-0 items-center justify-center rounded-control bg-primary/12 text-primary dialog-header-avatar">
           <UiIcon size="20">{{ isEditing ? 'mdi-pencil' : 'mdi-plus' }}</UiIcon>
         </div>
         <div class="grow">
-          <div class="text-lg font-bold">
-            {{ isEditing ? '编辑渠道' : isCopying ? '复制渠道' : draftPreset === 'vision' ? '添加图片理解渠道' : '添加新渠道' }}
-          </div>
+          <DialogTitle as="h2" class="text-lg font-bold">
+            {{ isEditing ? '编辑渠道' : isCopying ? '克隆渠道' : draftPreset === 'vision' ? '添加图片理解渠道' : '添加新渠道' }}
+          </DialogTitle>
           <div class="text-sm text-muted-foreground dialog-card-subtitle">
             {{
               draftPreset === 'vision'
@@ -65,8 +65,20 @@
       </div>
 
       <div class="flex flex-wrap items-center gap-2 px-4 py-3 dialog-card-actions">
+        <UiButton
+          v-if="isEditing || isCopying || !isQuickMode"
+          variant="outlined"
+          size="small"
+          prepend-icon="mdi-test-tube"
+          :loading="editor.fetchingModels.value"
+          :disabled="saving || !editor.form.baseUrl || !editor.form.apiKeys.length"
+          @click="handleProbeConnection"
+        >
+          探测模型
+        </UiButton>
+        <span v-if="probeHint" class="text-xs" :class="probeError ? 'text-destructive' : 'text-success'" role="status">{{ probeHint }}</span>
         <span class="flex-1" ></span>
-        <UiButton variant="text" :disabled="saving" @click="handleCancel"> 取消 </UiButton>
+        <UiButton variant="outlined" :disabled="saving" @click="handleCancel"> 取消 </UiButton>
         <UiButton
           v-if="!isEditing && !isCopying && isQuickMode"
           color="primary"
@@ -96,6 +108,7 @@
 </template>
 
 <script setup lang="ts">
+import { DialogTitle } from 'reka-ui'
 import UiButton from '@/shared/ui/button/Button.vue'
 import UiCard from '@/shared/ui/card/Card.vue'
 import UiAlert from '@/shared/ui/feedback/Alert.vue'
@@ -104,7 +117,7 @@ import UiDialog from '@/shared/ui/overlay/Dialog.vue'
 import UiSelect from '@/shared/ui/select/Select.vue'
 // 渠道弹窗入口：保持公开事件，编排逻辑与两种表单分别维护。
 import type { Channel } from '@/api'
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { findNavigation } from '@/router/navigation'
 import { API_TABS, API_TAB_LABELS, type ApiTab } from '@/features/channels/services/channel-api'
 import { isPresetProtocol } from '@/features/channels/utils/channelPresets'
@@ -153,6 +166,28 @@ const {
   form, formRef, autoCompleteUrl, quickInput, parseQuickInput,
   detectedBaseUrl, detectedBaseUrls, detectedApiKeys, imagesExtraParamsError, imagesOutputError
 } = editor
+
+const probeHint = ref('')
+const probeError = ref(false)
+watch(() => props.show, open => {
+  if (!open) {
+    probeHint.value = ''
+    probeError.value = false
+  }
+})
+async function handleProbeConnection() {
+  probeHint.value = ''
+  probeError.value = false
+  await editor.handleFetchModels('')
+  if (editor.fetchModelsError.value) {
+    probeError.value = true
+    probeHint.value = editor.fetchModelsError.value
+    return
+  }
+  const count = editor.targetModelOptions.value.length
+  probeError.value = false
+  probeHint.value = count > 0 ? `连接正常，获取到 ${count} 个可用模型` : '连接成功，未返回模型列表'
+}
 </script>
 
 <style scoped src="@/features/channels/styles/channel-modal.css"></style>

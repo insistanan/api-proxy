@@ -185,18 +185,32 @@ func truncateLogMessage(message string, limit int) string {
 	return message[:limit] + "..."
 }
 
+const (
+	// 上游缓冲后一次性吐出正文时，durationMs - firstTokenMs 极短，除算会产生数万 tok/s 假象。
+	minTPSGenerationMs = int64(200)
+	maxReasonableTPS   = 2000.0
+)
+
 func calculateRequestTPS(outputTokens int, durationMs int64, firstTokenMs int64, isStream bool) float64 {
 	if outputTokens <= 0 || durationMs <= 0 {
 		return 0
 	}
 	generationMs := durationMs
-	if isStream && firstTokenMs > 0 && durationMs > firstTokenMs {
+	if isStream && firstTokenMs > 0 {
 		generationMs = durationMs - firstTokenMs
+		if generationMs < minTPSGenerationMs {
+			return 0
+		}
+	} else if !isStream && durationMs < minTPSGenerationMs && outputTokens >= 50 {
+		return 0
 	}
 	if generationMs <= 0 {
 		return 0
 	}
 	tps := float64(outputTokens) / (float64(generationMs) / 1000.0)
+	if tps > maxReasonableTPS {
+		return 0
+	}
 	return math.Round(tps*100) / 100
 }
 

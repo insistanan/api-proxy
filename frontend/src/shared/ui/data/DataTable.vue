@@ -35,7 +35,8 @@
             v-for="(item, index) in rows"
             :key="String(keyFor(item) ?? index)"
             class="border-t border-border/70 transition-colors hover:bg-muted/30"
-            :class="showSelect && isSelected(item) ? 'bg-primary/5' : ''"
+            :class="[showSelect && isSelected(item) ? 'bg-primary/5' : '', rowClickable ? 'cursor-pointer' : '']"
+            @click="onRowClick(item, $event)"
           >
             <td v-if="showSelect" class="p-3">
               <input
@@ -46,7 +47,12 @@
                 @change="selectOne(item, ($event.target as HTMLInputElement).checked)"
               />
             </td>
-            <td v-for="header in headers" :key="header.key" class="px-3 py-3 align-top leading-6 tabular-nums">
+            <td
+              v-for="header in headers"
+              :key="header.key"
+              class="px-3 align-top leading-6 tabular-nums"
+              :class="density === 'compact' ? 'py-2' : 'py-3'"
+            >
               <slot :name="`item.${header.key}`" :item="item">{{ field(item, header.key) }}</slot>
             </td>
           </tr>
@@ -59,23 +65,25 @@
       </table>
     </div>
     <footer
-      class="flex flex-wrap items-center justify-end gap-x-4 gap-y-2 border-t border-border bg-muted/15 px-3 py-3 text-xs text-muted-foreground"
+      class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t border-border bg-muted/15 px-3 py-2.5 text-xs text-muted-foreground"
     >
-      <span>共 {{ total }} 条</span
-      ><label class="flex items-center gap-2"
-        >每页<select
-          :value="size"
-          class="field-surface min-h-8 border-border px-2 py-1 text-foreground outline-none"
-          @change="changeSize(Number(($event.target as HTMLSelectElement).value))"
-        >
-          <option v-for="option in pageOptions" :key="option.value" :value="option.value">{{ option.title }}</option>
-        </select></label
-      ><Pagination
-        :model-value="currentPage"
-        :length="Math.ceil(total / Math.max(1, size))"
-        :disabled="loading"
-        @update:model-value="changePage"
-      />
+      <span class="tabular-nums">共 {{ total }} 条 · 第 {{ currentPage }} / {{ Math.max(1, Math.ceil(total / Math.max(1, size))) }} 页</span>
+      <div class="flex flex-wrap items-center gap-3">
+        <label class="flex items-center gap-2"
+          >每页<select
+            :value="size"
+            class="field-surface min-h-8 border-border px-2 py-1 text-foreground outline-none"
+            @change="changeSize(Number(($event.target as HTMLSelectElement).value))"
+          >
+            <option v-for="option in pageOptions" :key="option.value" :value="option.value">{{ option.title }}</option>
+          </select></label
+        ><Pagination
+          :model-value="currentPage"
+          :length="Math.ceil(total / Math.max(1, size))"
+          :disabled="loading"
+          @update:model-value="changePage"
+        />
+      </div>
     </footer>
   </div>
 </template>
@@ -105,6 +113,7 @@ const props = withDefaults(
     server?: boolean
     loading?: boolean
     density?: string
+    rowClickable?: boolean
   }>(),
   { itemsPerPageOptions: () => [10, 25, 50] }
 )
@@ -112,7 +121,14 @@ const emit = defineEmits<{
   'update:modelValue': [value: K[]]
   'update:page': [value: number]
   'update:itemsPerPage': [value: number]
+  rowClick: [item: T]
 }>()
+function onRowClick(item: T, event: MouseEvent) {
+  if (!props.rowClickable) return
+  const target = event.target as HTMLElement | null
+  if (target?.closest('button, a, input, select, textarea, label, [role="button"]')) return
+  emit('rowClick', item)
+}
 defineSlots<{ [name: string]: (props: { item: T }) => unknown }>()
 const localPage = ref(1)
 const localSize = ref(props.itemsPerPage ?? 10)

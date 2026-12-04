@@ -263,6 +263,7 @@
         </template>
       </tbody>
     </UiTable>
+    <slot name="footer"></slot>
   </div>
 </template>
 

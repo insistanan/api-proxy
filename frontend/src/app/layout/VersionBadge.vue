@@ -5,7 +5,7 @@
       type="button"
       class="version-badge"
       data-header-hit
-      :class="{ 'version-clickable': canOpenRelease || versionInfo.status === 'error', 'version-update': versionInfo.status === 'update-available' }"
+      :class="{ 'version-clickable': canOpenRelease || versionInfo.status === 'error' || versionInfo.status === 'unavailable', 'version-update': versionInfo.status === 'update-available' }"
       :aria-label="downloadHint"
       :title="downloadHint"
       @click="downloadLatest"
@@ -50,9 +50,11 @@ import { compareVersions, releaseDownload, versionService } from '@/shared/servi
 import { useToast } from '@/shared/composables/useToast'
 import { useSystemStore } from '@/shared/stores/system'
 import { useNotificationStore } from '@/shared/stores/notifications'
+import { usePreferencesStore } from '@/shared/stores/preferences'
 
 const systemStore = useSystemStore()
 const notifications = useNotificationStore()
+const preferences = usePreferencesStore()
 const { showToast } = useToast()
 const downloadTarget = ref<ReturnType<typeof releaseDownload>>()
 const platformError = ref('')
@@ -72,6 +74,7 @@ const canOpenRelease = computed(() =>
 )
 const canDownload = computed(() => canOpenRelease.value && !!downloadTarget.value && !!versionInfo.value.assets?.includes(downloadTarget.value.asset) && !!versionInfo.value.latestVersion && compareVersions(versionInfo.value.currentVersion, versionInfo.value.latestVersion) <= 0)
 const downloadHint = computed(() => {
+  if (versionInfo.value.status === 'unavailable') return '当前仓库暂无公开发布版本；点击重新检查'
   if (versionInfo.value.status === 'error') return `${versionInfo.value.error || '版本检查失败'}；点击重试`
   if (platformError.value) return platformError.value
   if (!downloadTarget.value || versionInfo.value.status === 'checking') return '正在读取网关平台与最新版本'
@@ -81,7 +84,7 @@ const downloadHint = computed(() => {
 })
 function downloadLatest() {
   hideBubble()
-  if (versionInfo.value.status === 'error') { versionService.clearCache(); void checkVersion(); return }
+  if (versionInfo.value.status === 'error' || versionInfo.value.status === 'unavailable') { versionService.clearCache(); void checkVersion(true); return }
   if (canDownload.value && downloadTarget.value) window.location.assign(downloadTarget.value.url)
   else if (canOpenRelease.value) { showToast(downloadHint.value, 'info'); openRelease() }
 }
@@ -91,7 +94,7 @@ const openRelease = () => {
 }
 
 // 版本检查独立于认证，失败只影响徽标状态，不打断页面。
-const checkVersion = async () => {
+const checkVersion = async (forceRemote = false) => {
   try {
     const health = await fetchHealth()
     const currentVersion = health.version?.version || ''
@@ -107,9 +110,20 @@ const checkVersion = async () => {
     }
     versionService.setCurrentVersion(currentVersion)
     systemStore.setCurrentVersion(currentVersion)
+    if (!forceRemote && !preferences.autoCheckVersion) {
+      systemStore.setVersionInfo({
+        currentVersion,
+        latestVersion: null,
+        isLatest: false,
+        hasUpdate: false,
+        releaseUrl: null,
+        lastCheckTime: Date.now(),
+        status: 'unavailable'
+      })
+      return
+    }
     systemStore.setVersionInfo(await versionService.checkForUpdates())
   } catch (error) {
-    console.warn('Version check failed:', error)
     systemStore.setVersionInfo({ ...versionInfo.value, status: 'error', error: error instanceof Error ? error.message : String(error) })
   }
 }

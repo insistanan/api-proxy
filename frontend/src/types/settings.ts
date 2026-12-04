@@ -155,8 +155,12 @@ export interface ClientDisguiseStatus {
   effectiveOpenCodeVersion: string
   latestClaudeVersion: string
   latestCodexVersion: string
+  /** 从 Antigravity 官方 changelog 检测到的 CLI 最新版本 */
+  latestAntigravityVersion: string
   /** 当前后端生效的自定义身份指纹正则 */
   customIdentityPatterns?: string[]
+  /** 后端内置的身份指纹正则（用于悬浮提示展示，与后端保持一致） */
+  builtinIdentityPatterns?: string[]
   sync: {
     syncing: boolean
     lastAttemptAt: number

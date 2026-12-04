@@ -120,3 +120,23 @@ func TestRejectInvalidLogPolicy(t *testing.T) {
 		}
 	}
 }
+
+// 旧配置仍带已退役的日志字段时必须能启动，并把三项保留期合并为单一值。
+func TestLegacyLogRetentionFieldsMigrate(t *testing.T) {
+	clearManagedEnv(t)
+	raw := []byte(`{"settings":{"gateway":{"logRuntimeRetentionDays":3,"logCallRetentionDays":7,"logBodyRetentionDays":1,"metricsPersistenceEnabled":true,"logDBPath":".config/logs.db"}}}`)
+	var candidate Config
+	retired, err := decodeStoredConfig(raw, &candidate)
+	if err != nil {
+		t.Fatalf("旧日志字段不应阻止配置解码: %v", err)
+	}
+	if !retired {
+		t.Fatal("旧日志字段应标记为需要回写")
+	}
+	if _, err := migrateManagedSettings(&candidate, raw); err != nil {
+		t.Fatalf("旧日志字段迁移失败: %v", err)
+	}
+	if got := candidate.Settings.Gateway.LogRetentionDays; got != 7 {
+		t.Fatalf("合并保留期应取旧字段最大值 7，实际 %d", got)
+	}
+}

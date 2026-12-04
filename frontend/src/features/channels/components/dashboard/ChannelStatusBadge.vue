@@ -2,7 +2,45 @@
   <div class="status-badge" :class="statusClass">
     <UiTooltip location="top" content-class="status-tooltip" :open-on-focus="false">
       <template #activator="{ props: tooltipProps }">
-        <div class="badge-content" v-bind="tooltipProps" :aria-label="statusLabel">
+        <span v-if="interactive" class="inline-flex" v-bind="tooltipProps" @click.stop>
+          <UiMenu :max-width="230">
+            <template #activator="{ props: menuProps }">
+              <button
+                type="button"
+                class="badge-content is-interactive"
+                v-bind="menuProps"
+                :aria-label="`${statusLabel}，点击切换渠道状态`"
+              >
+                <UiIcon :size="iconSize" class="status-icon">{{ statusIcon }}</UiIcon>
+                <span v-if="showLabel" class="status-label">{{ statusLabel }}</span>
+                <UiIcon :size="12" class="status-chevron">mdi-chevron-down</UiIcon>
+              </button>
+            </template>
+
+            <UiList density="compact" class="w-48 max-w-full">
+              <div class="border-b border-border px-3 py-1.5 text-[11px] font-medium text-muted-foreground">
+                切换渠道状态
+              </div>
+              <UiListItem v-if="canResume" @click="emit('action', 'resume')">
+                <template #prepend><UiIcon size="small" color="success">mdi-play-circle</UiIcon></template>
+                <span class="block">恢复活跃（重置熔断）</span>
+              </UiListItem>
+              <UiListItem v-else @click="emit('action', 'suspend')">
+                <template #prepend><UiIcon size="small" color="warning">mdi-pause-circle</UiIcon></template>
+                <span class="block">暂停调度</span>
+              </UiListItem>
+              <UiListItem @click="emit('action', 'disable')">
+                <template #prepend><UiIcon size="small">mdi-stop-circle</UiIcon></template>
+                <span class="block">禁用（移至备用池）</span>
+              </UiListItem>
+              <UiListItem @click="emit('action', 'deprecate')">
+                <template #prepend><UiIcon size="small">mdi-archive-clock-outline</UiIcon></template>
+                <span class="block">弃用（移至弃用池）</span>
+              </UiListItem>
+            </UiList>
+          </UiMenu>
+        </span>
+        <div v-else class="badge-content" v-bind="tooltipProps" :aria-label="statusLabel">
           <UiIcon :size="iconSize" class="status-icon">{{ statusIcon }}</UiIcon>
           <span v-if="showLabel" class="status-label">{{ statusLabel }}</span>
         </div>
@@ -23,6 +61,9 @@
           </div>
         </template>
         <div v-else class="text-xs text-muted-foreground">暂无指标数据</div>
+        <div class="mt-1.5 border-t border-border/60 pt-1 text-[11px] text-muted-foreground">
+          {{ interactive ? '点击可切换状态（暂停 / 禁用 / 弃用 / 恢复）' : '状态仅供查看' }}
+        </div>
       </div>
     </UiTooltip>
   </div>
@@ -30,17 +71,31 @@
 
 <script setup lang="ts">
 import UiIcon from '@/shared/ui/icon/Icon.vue'
+import UiList from '@/shared/ui/navigation/List.vue'
+import UiListItem from '@/shared/ui/navigation/ListItem.vue'
+import UiMenu from '@/shared/ui/overlay/Menu.vue'
 import UiTooltip from '@/shared/ui/overlay/Tooltip.vue'
 import { computed } from 'vue'
 import type { ChannelStatus, ChannelMetrics } from '@/api'
 import { formatDateTime } from '@/shared/utils/datetime'
+
+export type StatusQuickAction = 'resume' | 'suspend' | 'disable' | 'deprecate'
 
 const props = withDefaults(defineProps<{
   status: ChannelStatus | 'healthy' | 'error' | 'unknown'
   metrics?: ChannelMetrics
   showLabel?: boolean
   size?: 'small' | 'default' | 'large'
-}>(), { showLabel: true, size: 'default' })
+  interactive?: boolean
+}>(), { showLabel: true, size: 'default', interactive: false })
+
+const emit = defineEmits<{ action: [action: StatusQuickAction] }>()
+
+const canResume = computed(() => {
+  if (props.status === 'suspended' || props.status === 'disabled' || props.status === 'deprecated') return true
+  const state = props.metrics?.circuitState
+  return state === 'open' || state === 'half_open'
+})
 
 type StatusPresentation = { icon: string; label: string; class: string }
 const STATUS_CONFIG: Record<string, StatusPresentation> = {
@@ -98,7 +153,14 @@ const formatTime = (dateStr: string): string => {
 .status-active { --status-color: var(--success); }
 .status-suspended, .status-circuit-half-open { --status-color: var(--warning); }
 .status-disabled, .status-error, .status-circuit-open { --status-color: var(--destructive); }
-.badge-content { @apply inline-flex items-center gap-1 [padding:4px_8px] rounded-badge [border:1px_solid_color-mix(in_srgb,_var(--status-color)_22%,_transparent)] [background:color-mix(in_srgb,_var(--status-color)_8%,_transparent)] [color:var(--status-color)] [font-size:0.75rem] cursor-help whitespace-nowrap; }
+.badge-content { @apply inline-flex items-center gap-1 [padding:4px_8px] rounded-badge [border:1px_solid_color-mix(in_srgb,_var(--status-color)_22%,_transparent)] [background:color-mix(in_srgb,_var(--status-color)_8%,_transparent)] [color:var(--status-color)] [font-size:0.75rem] cursor-help whitespace-nowrap transition-[border-color,background-color]; }
+.badge-content.is-interactive { @apply cursor-pointer; }
+.badge-content.is-interactive:hover,
+.badge-content.is-interactive:focus-visible {
+  border-color: color-mix(in srgb, var(--status-color) 52%, transparent);
+  background: color-mix(in srgb, var(--status-color) 16%, transparent);
+}
+.status-chevron { @apply opacity-70 -mr-0.5; }
 .status-label { @apply [font-size:0.75rem] font-medium; }
 .tooltip-content { @apply max-w-65; }
 </style>

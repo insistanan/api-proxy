@@ -69,17 +69,17 @@
       <UiTextarea
         v-model="baseUrlsText"
         :label="form.useFullUrl ? '完整请求地址 *' : '基础URL *'"
-        :placeholder="form.useFullUrl ? '每行一个完整请求地址，包含接口路径和所需查询参数' : '每行一个 URL，支持多个 BaseURL\n例如：https://api.openai.com/v1\nhttps://api2.openai.com/v1'"
+        :placeholder="form.useFullUrl ? '每行一个完整请求地址，包含接口路径和所需查询参数' : '每行一个 URL，支持多个 BaseURL\n例如：https://api.openai.com/v1'"
         prepend-inner-icon="mdi-web"
         variant="outlined"
-        density="comfortable"
-        rows="3"
+        density="compact"
+        :rows="baseUrlRows"
         no-resize
         :rules="[rules.required, rules.baseUrls]"
         required
         hide-details="auto"
       />
-      <div class="text-xs text-muted-foreground mt-2">{{ form.useFullUrl ? '按填写的完整地址请求，不再追加版本号或接口路径。' : '填写上游基础地址，每行一个；网关自动补全对应接口路径。' }}</div>
+      <div class="text-xs text-muted-foreground mt-1.5">{{ form.useFullUrl ? '按填写的完整地址请求，不再追加版本号或接口路径。' : '填写上游基础地址，每行一个；网关自动补全对应接口路径。' }}</div>
       <div v-if="endpointPreviews.length > 1" class="mt-1 flex flex-col gap-1">
         <div v-for="url in endpointPreviews" :key="url" class="break-all text-xs text-muted-foreground">{{ url }}</div>
       </div>
@@ -403,6 +403,11 @@ const {
   clientIdentityModeItems,
   clientIdentityHint
 } = props.editor
+
+const baseUrlRows = computed(() => {
+  const lines = (baseUrlsText.value || '').split('\n').length
+  return Math.min(4, Math.max(1, lines))
+})
 
 const chatModelOptions = computed(() => {
   const discovered = targetModelOptions.value

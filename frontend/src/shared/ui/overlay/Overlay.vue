@@ -34,9 +34,10 @@
   </DialogRoot>
 </template>
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, provide, ref, watch } from 'vue'
 import { DialogRoot, DialogPortal, DialogOverlay, DialogContent, DialogTitle } from 'reka-ui'
 import { cn } from '@/shared/utils/classes'
+import { dialogContextKey, enterModal, leaveModal } from '@/shared/ui/overlay/context'
 defineOptions({ inheritAttrs: false })
 const props = defineProps<{
   modelValue?: boolean
@@ -52,6 +53,23 @@ const props = defineProps<{
   transition?: unknown
 }>()
 const emit = defineEmits<{ 'update:modelValue': [value: boolean] }>()
+provide(dialogContextKey, true)
+let modalEntered = false
+const syncModalState = (active: boolean) => {
+  if (active && !modalEntered) {
+    modalEntered = true
+    enterModal()
+  } else if (!active && modalEntered) {
+    modalEntered = false
+    leaveModal()
+  }
+}
+watch(
+  () => Boolean(props.modelValue) && props.scrim !== false,
+  active => syncModalState(active),
+  { flush: 'sync', immediate: true }
+)
+onBeforeUnmount(() => syncModalState(false))
 const content = ref<{ $el: HTMLElement }>()
 const contentEl = computed(() => content.value?.$el)
 function guard(event: Event) {

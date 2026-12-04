@@ -199,17 +199,32 @@ func decodeStoredConfig(data []byte, candidate *Config) (bool, error) {
 					Semantic json.RawMessage `json:"semantic"`
 				} `json:"dangerousCmd"`
 			} `json:"contentSafety"`
+			// 旧版日志策略：保留期拆成三项，并带日志路径与指标持久化开关；现已收敛。
+			Gateway struct {
+				*GatewaySettings
+				LogRuntimeRetentionDays   *int    `json:"logRuntimeRetentionDays"`
+				LogCallRetentionDays      *int    `json:"logCallRetentionDays"`
+				LogBodyRetentionDays      *int    `json:"logBodyRetentionDays"`
+				MetricsPersistenceEnabled *bool   `json:"metricsPersistenceEnabled"`
+				LogDBPath                 *string `json:"logDBPath"`
+			} `json:"gateway"`
 		} `json:"settings"`
 	}
 	stored.Config = candidate
 	stored.Settings.SettingsConfig = &candidate.Settings
+	stored.Settings.Gateway.GatewaySettings = &candidate.Settings.Gateway
 	safety := &stored.Settings.ContentSafety
 	safety.ContentSafetyConfig = &candidate.Settings.ContentSafety
 	safety.DangerousCmd.DangerousCmdConfig = &candidate.Settings.ContentSafety.DangerousCmd
 	if err := decodeStrictConfigJSON(data, &stored); err != nil {
 		return false, err
 	}
-	return stored.IntentRouting != nil || safety.DangerousCmd.Semantic != nil, nil
+	return stored.IntentRouting != nil || safety.DangerousCmd.Semantic != nil ||
+		stored.Settings.Gateway.LogRuntimeRetentionDays != nil ||
+		stored.Settings.Gateway.LogCallRetentionDays != nil ||
+		stored.Settings.Gateway.LogBodyRetentionDays != nil ||
+		stored.Settings.Gateway.MetricsPersistenceEnabled != nil ||
+		stored.Settings.Gateway.LogDBPath != nil, nil
 }
 
 // prepareCandidate 在临时候选中完成解码、默认值/旧格式迁移、归一化与
