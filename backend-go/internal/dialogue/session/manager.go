@@ -39,6 +39,7 @@ type SessionManager struct {
 	maxSessions       int // 全局最大 session 数，0 表示不限制
 	maxLoadedSessions int // 内存缓存上限；持久化历史通过 response ID 按需恢复
 	maxLoadedBytes    int
+	budgetProvider    func() int // 实时读取持久化设置；nil 时沿用 maxLoadedBytes
 	loadedBytes       int
 	sessionBytes      map[string]int
 	store             *sqliteStore
@@ -110,6 +111,21 @@ func (sm *SessionManager) SetMaxSessions(limit int) {
 	sm.mu.Lock()
 	defer sm.mu.Unlock()
 	sm.maxSessions = limit
+}
+
+// SetHistoryBudgetProvider 绑定实时预算来源（字节数，0 表示不缓存历史）。
+// provider 内部只读取配置管理器，不得回调会话管理器，避免锁序问题。
+func (sm *SessionManager) SetHistoryBudgetProvider(provider func() int) {
+	sm.mu.Lock()
+	defer sm.mu.Unlock()
+	sm.budgetProvider = provider
+}
+
+func (sm *SessionManager) historyBudget() int {
+	if sm.budgetProvider != nil {
+		return sm.budgetProvider()
+	}
+	return sm.maxLoadedBytes
 }
 
 // GetOrCreateSessionForConversation 返回隔离快照；生产请求通过 BeginTurn 同时固定版本和保留租约。
@@ -340,7 +356,7 @@ func (sm *SessionManager) commitSnapshot(ctx context.Context, current *Session, 
 		return err
 	}
 	sm.mu.RLock()
-	budget := sm.maxLoadedBytes
+	budget := sm.historyBudget()
 	sm.mu.RUnlock()
 	cacheHistory := sm.store == nil || budget <= 0 || sessionCacheBytes(&next) <= budget
 	var size int

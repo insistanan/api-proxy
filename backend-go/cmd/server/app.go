@@ -153,11 +153,11 @@ func (a *app) initConfigAndLogs() error {
 
 	// 初始化日志系统；清理仍按配置生产者 → 日志存储的顺序执行。
 	a.logStore, err = logger.Setup(&logger.Config{
-		DBPath:  a.envCfg.LogDBPath,
+		DBPath:  logger.DefaultDBPath,
 		Console: a.envCfg.LogToConsole,
 		PolicyProvider: func() logger.StoragePolicy {
 			settings := a.cfgManager.GetGatewaySettings()
-			return logger.StoragePolicy{RuntimeDays: settings.LogRuntimeRetentionDays, CallDays: settings.LogCallRetentionDays, BodyDays: settings.LogBodyRetentionDays, BudgetMB: settings.LogBudgetMB}
+			return logger.StoragePolicy{RuntimeDays: settings.LogRetentionDays, CallDays: settings.LogRetentionDays, BodyDays: settings.LogRetentionDays, BudgetMB: settings.LogBudgetMB}
 		},
 	})
 	if err != nil {
@@ -231,6 +231,14 @@ func (a *app) initStores() error {
 	}
 	a.registerWorker("Responses 会话", func() error { a.sessionManager.Stop(); return nil })
 	a.sessionManager.SetMaxSessions(5000) // 全局最多 5000 个活跃 session
+	// 内存历史缓存预算跟随持久化设置实时变化；0 表示不缓存，历史仅落库。
+	a.sessionManager.SetHistoryBudgetProvider(func() int {
+		mb := a.cfgManager.GetGatewaySettings().HistoryCacheMB
+		if mb <= 0 {
+			return 0
+		}
+		return mb << 20
+	})
 	logInitf(a.envCfg, "[Session-Init] 持久化会话管理器已初始化 (保留: 7天, 上限: 5000)")
 
 	// 对话存储先于调度组件创建，关闭时必须等依赖它的生产者退出。
@@ -253,22 +261,18 @@ func (a *app) initStores() error {
 	providers.BindGeminiShadowPersistence(a.sessionManager)
 	a.registerCleanup("Gemini 签名缓存", func() error { providers.BindGeminiShadowPersistence(nil); return nil })
 
-	// 初始化指标持久化存储（可选）
-	if a.envCfg.MetricsPersistenceEnabled {
-		a.metricsStore, err = metrics.NewSQLiteStore(&metrics.SQLiteStoreConfig{
-			DBPath:        ".config/metrics.db",
-			RetentionDays: a.envCfg.MetricsRetentionDays,
-			RetentionDaysProvider: func() int {
-				return a.cfgManager.GetGatewaySettings().MetricsRetentionDays
-			},
-		})
-		if err != nil {
-			return fmt.Errorf("初始化指标持久化存储失败: %w", err)
-		}
-		a.registerCleanup("指标存储", a.metricsStore.Close)
-	} else {
-		logInitf(a.envCfg, "[Metrics-Init] 指标持久化已禁用，使用纯内存模式")
+	// 初始化指标持久化存储；历史 API Key 与指标同库。
+	a.metricsStore, err = metrics.NewSQLiteStore(&metrics.SQLiteStoreConfig{
+		DBPath:        ".config/metrics.db",
+		RetentionDays: a.envCfg.MetricsRetentionDays,
+		RetentionDaysProvider: func() int {
+			return a.cfgManager.GetGatewaySettings().MetricsRetentionDays
+		},
+	})
+	if err != nil {
+		return fmt.Errorf("初始化指标持久化存储失败: %w", err)
 	}
+	a.registerCleanup("指标存储", a.metricsStore.Close)
 
 	// 历史 API Key 属运行时数据，跟随指标库保存；未启用持久化时继续留在配置文件。
 	if a.metricsStore != nil {

@@ -10,7 +10,7 @@ func clearManagedEnv(t *testing.T) {
 	for _, key := range []string{
 		"ENABLE_REQUEST_LOGS", "ENABLE_RESPONSE_LOGS", "REQUEST_TIMEOUT", "RESPONSE_HEADER_TIMEOUT",
 		"STREAM_IDLE_TIMEOUT", "MAX_REQUEST_BODY_SIZE_MB", "METRICS_RETENTION_DAYS",
-		"METRICS_PERSISTENCE_ENABLED", "LOG_DB_PATH", "ENABLE_CORS", "CORS_ORIGIN",
+		"ENABLE_CORS", "CORS_ORIGIN",
 		"CLAUDE_CODE_DISGUISE_VERSION", "CODEX_DISGUISE_VERSION",
 	} {
 		t.Setenv(key, "")
@@ -24,7 +24,6 @@ func TestManagedSettingsMigration(t *testing.T) {
 	t.Setenv("METRICS_RETENTION_DAYS", "30")
 	t.Setenv("REQUEST_TIMEOUT", "600000")
 	t.Setenv("STREAM_IDLE_TIMEOUT", "900")
-	t.Setenv("LOG_DB_PATH", "custom/logs.db")
 	t.Setenv("CLAUDE_CODE_DISGUISE_VERSION", "7.1.1")
 
 	for _, raw := range []string{`{}`, `{"settings":{}}`} {
@@ -34,7 +33,7 @@ func TestManagedSettingsMigration(t *testing.T) {
 			t.Fatalf("迁移失败: changed=%v err=%v", changed, err)
 		}
 		gateway := candidate.Settings.Gateway
-		if gateway.EnableRequestLogs || gateway.EnableResponseLogs || gateway.MetricsRetentionDays != 30 || gateway.RequestTimeout != 600000 || gateway.StreamIdleTimeout != 900 || gateway.LogDBPath != "custom/logs.db" {
+		if gateway.EnableRequestLogs || gateway.EnableResponseLogs || gateway.MetricsRetentionDays != 30 || gateway.RequestTimeout != 600000 || gateway.StreamIdleTimeout != 900 {
 			t.Fatalf("旧部署策略未保留: %+v", gateway)
 		}
 		if candidate.Settings.Disguise.ClaudeCodeVersion != "7.1.1" || !candidate.Settings.Disguise.AutoUpdateFromRegistry {
@@ -98,7 +97,7 @@ func TestLogPolicyMigrationPreservesExistingCollection(t *testing.T) {
 			t.Fatal(err)
 		}
 		gateway := candidate.Settings.Gateway
-		if gateway.EnableRequestLogs != enabled || gateway.EnableResponseLogs != enabled || gateway.LogCaptureMode != "bounded" || gateway.LogBodyLimitKB != 1024 || gateway.LogRuntimeRetentionDays != 2 || gateway.LogCallRetentionDays != 2 || gateway.LogBodyRetentionDays != 2 || gateway.LogBudgetMB != 0 {
+		if gateway.EnableRequestLogs != enabled || gateway.EnableResponseLogs != enabled || gateway.LogCaptureMode != "bounded" || gateway.LogBodyLimitKB != 1024 || gateway.LogRetentionDays != 2 || gateway.LogBudgetMB != 0 || gateway.HistoryCacheMB != 64 {
 			t.Fatalf("日志迁移改变原行为: %+v", gateway)
 		}
 	}
@@ -108,10 +107,11 @@ func TestRejectInvalidLogPolicy(t *testing.T) {
 	for _, change := range []func(*GatewaySettings){
 		func(s *GatewaySettings) { s.LogCaptureMode = "full" },
 		func(s *GatewaySettings) { s.LogBodyLimitKB = 2048 },
-		func(s *GatewaySettings) { s.LogBodyRetentionDays = 3 },
-		func(s *GatewaySettings) { s.LogCallRetentionDays = 0 },
-		func(s *GatewaySettings) { s.LogRuntimeRetentionDays = 366 },
+		func(s *GatewaySettings) { s.LogRetentionDays = 0 },
+		func(s *GatewaySettings) { s.LogRetentionDays = 366 },
 		func(s *GatewaySettings) { s.LogBudgetMB = 1 },
+		func(s *GatewaySettings) { s.HistoryCacheMB = 8 },
+		func(s *GatewaySettings) { s.HistoryCacheMB = 2048 },
 	} {
 		settings := DefaultGatewaySettings()
 		change(&settings)

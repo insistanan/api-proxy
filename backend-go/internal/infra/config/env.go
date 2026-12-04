@@ -38,13 +38,12 @@ type EnvConfig struct {
 	ResponseHeaderTimeout int
 	StreamIdleTimeout     int
 
+	// 指标始终持久化；日志库路径固定 logger.DefaultDBPath，不再是配置项。
 	MetricsWindowSize       int
 	MetricsFailureThreshold float64
 
-	MetricsPersistenceEnabled bool
-	MetricsRetentionDays      int
-	LogDBPath                 string
-	settingsProvider          func() GatewaySettings
+	MetricsRetentionDays int
+	settingsProvider     func() GatewaySettings
 }
 
 // DefaultEnvConfig 返回独立默认配置，不读取进程环境；运行时策略和测试夹具均可复用。
@@ -84,10 +83,7 @@ func DefaultEnvConfig() *EnvConfig {
 		MetricsWindowSize:       10,
 		MetricsFailureThreshold: 0.5,
 
-		// 持久化存储常量
-		MetricsPersistenceEnabled: defaults.MetricsPersistenceEnabled,
-		MetricsRetentionDays:      defaults.MetricsRetentionDays,
-		LogDBPath:                 defaults.LogDBPath,
+		MetricsRetentionDays: defaults.MetricsRetentionDays,
 	}
 }
 

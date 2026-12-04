@@ -40,12 +40,7 @@
           <div class="px-4 pb-4" >
             <div class="flex flex-col gap-5">
               <UiInput v-model.number="gateway.logBodyLimitKB" label="单条正文上限（KiB）" type="number" min="16" max="1024" :rules="[integerRangeRule(16, 1024)]" :disabled="gateway.logCaptureMode === 'metadata'" hint="超过上限的正文只保存省略说明。" persistent-hint />
-              <div class="grid grid-cols-12 gap-4">
-                <div class="min-w-0 col-span-12 md:col-span-4"  ><UiInput v-model.number="gateway.logRuntimeRetentionDays" label="运行日志保留天数" type="number" min="1" max="365" :rules="[integerRangeRule(1, 365)]" /></div>
-                <div class="min-w-0 col-span-12 md:col-span-4"  ><UiInput v-model.number="gateway.logCallRetentionDays" label="调用摘要与尝试保留天数" type="number" min="1" max="365" :rules="[integerRangeRule(1, 365)]" /></div>
-                <div class="min-w-0 col-span-12 md:col-span-4"  ><UiInput v-model.number="gateway.logBodyRetentionDays" label="正文与头部保留天数" type="number" min="1" :max="gateway.logCallRetentionDays" :rules="[integerRangeRule(1, gateway.logCallRetentionDays)]" /></div>
-              </div>
-              <p class="text-sm text-muted-foreground">保留期包含今天。缩短后，下次自动清理会删除过期记录。</p>
+              <UiInput v-model.number="gateway.logRetentionDays" label="日志保留天数" type="number" min="1" max="365" :rules="[integerRangeRule(1, 365)]" hint="运行日志、调用摘要与正文统一保留；缩短后，下次自动清理会删除过期记录。" persistent-hint />
               <UiInput v-model.number="gateway.logBudgetMB" label="日志占用预算（MiB，0 为不限）" type="number" min="0" max="1048576" :rules="[logBudgetRule]" hint="超过预算时，新请求只保存元数据；占用降到预算的 90% 后恢复。" persistent-hint />
               <UiInput v-model.number="gateway.metricsRetentionDays" label="指标保留天数" type="number" min="3" max="30" :rules="[integerRangeRule(3, 30)]" hint="指标独立清理。缩短后，下次清理会删除更早的指标。" persistent-hint />
             </div>
@@ -61,7 +56,7 @@
                   type="number"
                   :min="field.min"
                   :max="field.max"
-                  :rules="[integerRangeRule(field.min, field.max)]"
+                  :rules="[fieldRule(field)]"
                   variant="outlined"
                   density="comfortable"
                 />
@@ -75,17 +70,6 @@
               :rules="[nonEmptyHeaderRule]"
               variant="outlined"
               density="comfortable"
-            />
-            <hr class="border-0 border-t border-border my-4" />
-            <p class="text-sm text-muted-foreground mb-3">以下两项在重启后生效。更换日志路径不会搬迁旧日志。</p>
-            <UiSwitch v-model="gateway.metricsPersistenceEnabled" label="持久化指标" color="primary" inset />
-            <UiInput
-              v-model="gateway.logDBPath"
-              label="日志数据库路径"
-              :rules="[nonEmptyHeaderRule]"
-              variant="outlined"
-              density="comfortable"
-              spellcheck="false"
             />
           </div>
         </UiAccordionItem>
@@ -134,6 +118,7 @@ const {
   gatewayDirty,
   gatewayNumberFields,
   integerRangeRule,
+  fieldRule,
   logBudgetRule,
   nonEmptyHeaderRule,
   saveGatewaySettings,

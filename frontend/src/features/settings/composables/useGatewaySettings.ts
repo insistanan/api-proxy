@@ -14,20 +14,28 @@ export function useGatewaySettings(saving: Ref<boolean>, reloadRequired: Ref<boo
   const gatewayNotice = ref<Notice>(null)
   const { dirty: gatewayDirty, markSaved } = useDraftSnapshot(() => gateway.value)
   const gatewayNumberFields: Array<{
-    key: 'requestTimeout' | 'responseHeaderTimeout' | 'streamIdleTimeout' | 'maxRequestBodySizeMB'
+    key: 'requestTimeout' | 'responseHeaderTimeout' | 'streamIdleTimeout' | 'maxRequestBodySizeMB' | 'historyCacheMB'
     label: string
     min: number
     max: number
+    /** 允许 0 作为特殊语义（如历史缓存预算的"不缓存"） */
+    allowZero?: boolean
   }> = [
     { key: 'requestTimeout', label: '普通请求超时（毫秒）', min: 1, max: 86400000 },
     { key: 'responseHeaderTimeout', label: '等待响应头超时（秒）', min: 30, max: 300 },
     { key: 'streamIdleTimeout', label: '流式空闲超时（秒）', min: 30, max: 3600 },
-    { key: 'maxRequestBodySizeMB', label: '请求体最大大小（MB）', min: 1, max: 1024 }
+    { key: 'maxRequestBodySizeMB', label: '请求体最大大小（MB）', min: 1, max: 1024 },
+    { key: 'historyCacheMB', label: 'Responses 历史缓存预算（MiB，0 为不缓存）', min: 16, max: 1024, allowZero: true }
   ]
   const integerRangeRule = (min: number, max: number) => (value: unknown) => {
     const number = Number(value)
     return value !== '' && value !== null && Number.isInteger(number) && number >= min && number <= max || `请输入 ${min} 至 ${max} 之间的整数`
   }
+  const zeroOrRangeRule = (min: number, max: number) => (value: unknown) => {
+    return Number(value) === 0 || integerRangeRule(min, max)(value) === true || `请输入 0（不缓存）或 ${min} 至 ${max} 之间的整数`
+  }
+  const fieldRule = (field: { min: number; max: number; allowZero?: boolean }) =>
+    field.allowZero ? zeroOrRangeRule(field.min, field.max) : integerRangeRule(field.min, field.max)
   const nonEmptyHeaderRule = (value: string) => !!value.trim() && !value.includes('\r') && !value.includes('\n') && !value.includes('\0') || '不能为空或包含控制字符'
   const logBudgetRule = (value: unknown) => value !== '' && value !== null && (Number(value) === 0 || integerRangeRule(64, 1048576)(value) === true) || '请输入 0 或 64 至 1048576 之间的整数'
 
@@ -53,7 +61,7 @@ export function useGatewaySettings(saving: Ref<boolean>, reloadRequired: Ref<boo
       }
       const settings = await api.updateSettings({ gateway: { ...current } })
       applySaved(requireSavedSection(settings.gateway, '请求与日志'))
-      gatewayNotice.value = { type: 'success', message: '设置已保存；日志路径和指标持久化开关在重启后生效' }
+      gatewayNotice.value = { type: 'success', message: '设置已保存' }
       void logs.loadStorageStatus().catch(error => { gatewayNotice.value = { type: 'warning', message: '设置已保存，但日志状态刷新失败：' + apiErrorText(error) } })
     } catch (error) {
       gatewayNotice.value = reportSettingsSaveError(error, reloadRequired)
@@ -70,6 +78,7 @@ export function useGatewaySettings(saving: Ref<boolean>, reloadRequired: Ref<boo
     gatewayDirty,
     gatewayNumberFields,
     integerRangeRule,
+    fieldRule,
     logBudgetRule,
     nonEmptyHeaderRule,
     saveGatewaySettings,

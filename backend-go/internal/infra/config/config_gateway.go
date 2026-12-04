@@ -11,45 +11,41 @@ import (
 )
 
 // GatewaySettings 将有部署差异的策略从 env 迁移到持久化设置。
+// 日志路径与指标持久化不再是配置：日志库固定 logger.DefaultDBPath，指标始终持久化。
 type GatewaySettings struct {
-	EnableRequestLogs         bool   `json:"enableRequestLogs"`
-	EnableResponseLogs        bool   `json:"enableResponseLogs"`
-	LogCaptureMode            string `json:"logCaptureMode"`
-	LogBodyLimitKB            int    `json:"logBodyLimitKB"`
-	LogRuntimeRetentionDays   int    `json:"logRuntimeRetentionDays"`
-	LogCallRetentionDays      int    `json:"logCallRetentionDays"`
-	LogBodyRetentionDays      int    `json:"logBodyRetentionDays"`
-	LogBudgetMB               int    `json:"logBudgetMB"`
-	RequestTimeout            int    `json:"requestTimeout"`
-	ResponseHeaderTimeout     int    `json:"responseHeaderTimeout"`
-	StreamIdleTimeout         int    `json:"streamIdleTimeout"`
-	MaxRequestBodySizeMB      int64  `json:"maxRequestBodySizeMB"`
-	MetricsRetentionDays      int    `json:"metricsRetentionDays"`
-	MetricsPersistenceEnabled bool   `json:"metricsPersistenceEnabled"`
-	LogDBPath                 string `json:"logDBPath"`
-	EnableCORS                bool   `json:"enableCORS"`
-	CORSOrigin                string `json:"corsOrigin"`
+	EnableRequestLogs     bool   `json:"enableRequestLogs"`
+	EnableResponseLogs    bool   `json:"enableResponseLogs"`
+	LogCaptureMode        string `json:"logCaptureMode"`
+	LogBodyLimitKB        int    `json:"logBodyLimitKB"`
+	LogRetentionDays      int    `json:"logRetentionDays"`
+	LogBudgetMB           int    `json:"logBudgetMB"`
+	RequestTimeout        int    `json:"requestTimeout"`
+	ResponseHeaderTimeout int    `json:"responseHeaderTimeout"`
+	StreamIdleTimeout     int    `json:"streamIdleTimeout"`
+	MaxRequestBodySizeMB  int64  `json:"maxRequestBodySizeMB"`
+	MetricsRetentionDays  int    `json:"metricsRetentionDays"`
+	// HistoryCacheMB 是 Responses 会话历史的内存缓存预算；0 表示不缓存，历史仅落库。
+	HistoryCacheMB int    `json:"historyCacheMB"`
+	EnableCORS     bool   `json:"enableCORS"`
+	CORSOrigin     string `json:"corsOrigin"`
 }
 
 func DefaultGatewaySettings() GatewaySettings {
 	return GatewaySettings{
-		EnableRequestLogs:         true,
-		EnableResponseLogs:        true,
-		LogCaptureMode:            "bounded",
-		LogBodyLimitKB:            1024,
-		LogRuntimeRetentionDays:   2,
-		LogCallRetentionDays:      2,
-		LogBodyRetentionDays:      2,
-		LogBudgetMB:               0,
-		RequestTimeout:            300000,
-		ResponseHeaderTimeout:     120,
-		StreamIdleTimeout:         300,
-		MaxRequestBodySizeMB:      50,
-		MetricsRetentionDays:      7,
-		MetricsPersistenceEnabled: true,
-		LogDBPath:                 ".config/logs.db",
-		EnableCORS:                true,
-		CORSOrigin:                "*",
+		EnableRequestLogs:     true,
+		EnableResponseLogs:    true,
+		LogCaptureMode:        "bounded",
+		LogBodyLimitKB:        1024,
+		LogRetentionDays:      2,
+		LogBudgetMB:           0,
+		RequestTimeout:        300000,
+		ResponseHeaderTimeout: 120,
+		StreamIdleTimeout:     300,
+		MaxRequestBodySizeMB:  50,
+		MetricsRetentionDays:  7,
+		HistoryCacheMB:        64,
+		EnableCORS:            true,
+		CORSOrigin:            "*",
 	}
 }
 
@@ -60,11 +56,8 @@ func ValidateGatewaySettings(settings GatewaySettings) error {
 	if settings.LogBodyLimitKB < 16 || settings.LogBodyLimitKB > 1024 {
 		return fmt.Errorf("日志正文上限必须在 16 至 1024 KiB 之间")
 	}
-	if settings.LogRuntimeRetentionDays < 1 || settings.LogRuntimeRetentionDays > 365 || settings.LogCallRetentionDays < 1 || settings.LogCallRetentionDays > 365 {
-		return fmt.Errorf("运行日志和调用保留期必须在 1 至 365 天之间")
-	}
-	if settings.LogBodyRetentionDays < 1 || settings.LogBodyRetentionDays > settings.LogCallRetentionDays {
-		return fmt.Errorf("正文保留期必须在 1 天至调用保留期之间")
+	if settings.LogRetentionDays < 1 || settings.LogRetentionDays > 365 {
+		return fmt.Errorf("日志保留期必须在 1 至 365 天之间")
 	}
 	if settings.LogBudgetMB != 0 && (settings.LogBudgetMB < 64 || settings.LogBudgetMB > 1048576) {
 		return fmt.Errorf("日志预算必须为 0（不限）或 64 至 1048576 MiB")
@@ -84,8 +77,8 @@ func ValidateGatewaySettings(settings GatewaySettings) error {
 	if settings.MetricsRetentionDays < 3 || settings.MetricsRetentionDays > 30 {
 		return fmt.Errorf("指标保留期必须在 3 至 30 天之间")
 	}
-	if strings.TrimSpace(settings.LogDBPath) == "" || strings.ContainsAny(settings.LogDBPath, "\r\n\x00") {
-		return fmt.Errorf("日志数据库路径不能为空或包含控制字符")
+	if settings.HistoryCacheMB != 0 && (settings.HistoryCacheMB < 16 || settings.HistoryCacheMB > 1024) {
+		return fmt.Errorf("Responses 历史缓存预算必须为 0（不缓存）或 16 至 1024 MiB")
 	}
 	if strings.TrimSpace(settings.CORSOrigin) == "" || strings.ContainsAny(settings.CORSOrigin, "\r\n\x00") {
 		return fmt.Errorf("跨域来源不能为空或包含控制字符")
@@ -139,8 +132,8 @@ func migrateManagedSettings(candidate *Config, rawJSON []byte) (bool, error) {
 		"enableRequestLogs": "ENABLE_REQUEST_LOGS", "enableResponseLogs": "ENABLE_RESPONSE_LOGS",
 		"requestTimeout": "REQUEST_TIMEOUT", "responseHeaderTimeout": "RESPONSE_HEADER_TIMEOUT",
 		"streamIdleTimeout": "STREAM_IDLE_TIMEOUT", "maxRequestBodySizeMB": "MAX_REQUEST_BODY_SIZE_MB",
-		"metricsRetentionDays": "METRICS_RETENTION_DAYS", "metricsPersistenceEnabled": "METRICS_PERSISTENCE_ENABLED",
-		"logDBPath": "LOG_DB_PATH", "enableCORS": "ENABLE_CORS", "corsOrigin": "CORS_ORIGIN",
+		"metricsRetentionDays": "METRICS_RETENTION_DAYS",
+		"enableCORS":           "ENABLE_CORS", "corsOrigin": "CORS_ORIGIN",
 	}
 	changed := false
 	for field, value := range fallback {
@@ -150,12 +143,12 @@ func migrateManagedSettings(candidate *Config, rawJSON []byte) (bool, error) {
 		if raw := os.Getenv(legacy[field]); candidate.SchemaVersion == 0 && raw != "" {
 			var parsed any
 			switch field {
-			case "enableRequestLogs", "enableResponseLogs", "metricsPersistenceEnabled", "enableCORS":
+			case "enableRequestLogs", "enableResponseLogs", "enableCORS":
 				if raw != "true" && raw != "false" {
 					return false, fmt.Errorf("旧配置 %s 必须为 true 或 false", legacy[field])
 				}
 				parsed = raw == "true"
-			case "logDBPath", "corsOrigin":
+			case "corsOrigin":
 				parsed = raw
 			default:
 				number, err := strconv.ParseInt(raw, 10, 64)
@@ -235,8 +228,6 @@ func (c *EnvConfig) applyGatewaySettings(settings GatewaySettings) {
 	c.StreamIdleTimeout = settings.StreamIdleTimeout
 	c.MaxRequestBodySize = settings.MaxRequestBodySizeMB * 1024 * 1024
 	c.MetricsRetentionDays = settings.MetricsRetentionDays
-	c.MetricsPersistenceEnabled = settings.MetricsPersistenceEnabled
-	c.LogDBPath = settings.LogDBPath
 	c.EnableCORS = settings.EnableCORS
 	c.CORSOrigin = settings.CORSOrigin
 }

@@ -22,7 +22,7 @@ func (sm *SessionManager) CacheStatus() CacheStatus {
 	defer sm.mu.RUnlock()
 	status := CacheStatus{
 		Sessions: len(sm.sessions), HistoryBytes: sm.loadedBytes,
-		HistoryLimit: sm.maxLoadedBytes, ResponseIDs: len(sm.responseMapping),
+		HistoryLimit: sm.historyBudget(), ResponseIDs: len(sm.responseMapping),
 		ActiveSessions:      len(sm.active),
 		ActiveSnapshotBytes: sm.activeSnapshotBytes,
 	}
@@ -39,7 +39,8 @@ func (sm *SessionManager) pruneCacheLocked(keep string) {
 	if sm.store == nil {
 		return
 	}
-	for (sm.maxLoadedSessions > 0 && len(sm.sessions) > sm.maxLoadedSessions) || (sm.maxLoadedBytes > 0 && sm.loadedBytes > sm.maxLoadedBytes) {
+	budget := sm.historyBudget()
+	for (sm.maxLoadedSessions > 0 && len(sm.sessions) > sm.maxLoadedSessions) || (budget > 0 && sm.loadedBytes > budget) {
 		var oldest *Session
 		for id, candidate := range sm.sessions {
 			if id != keep && (oldest == nil || candidate.LastAccessAt.Before(oldest.LastAccessAt)) {

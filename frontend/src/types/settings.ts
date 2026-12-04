@@ -99,23 +99,20 @@ export interface DisguiseSettings {
   identityPatterns?: string[]
 }
 
-/** 请求、日志与存储策略；路径和持久化开关在重启后生效 */
+/** 请求、日志与存储策略 */
 export interface GatewaySettings {
   enableRequestLogs: boolean
   enableResponseLogs: boolean
   logCaptureMode: 'metadata' | 'bounded'
   logBodyLimitKB: number
-  logRuntimeRetentionDays: number
-  logCallRetentionDays: number
-  logBodyRetentionDays: number
+  logRetentionDays: number
   logBudgetMB: number
   requestTimeout: number
   responseHeaderTimeout: number
   streamIdleTimeout: number
   maxRequestBodySizeMB: number
   metricsRetentionDays: number
-  metricsPersistenceEnabled: boolean
-  logDBPath: string
+  historyCacheMB: number
   enableCORS: boolean
   corsOrigin: string
 }
