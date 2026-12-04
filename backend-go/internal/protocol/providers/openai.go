@@ -21,8 +21,7 @@ type OpenAIProvider struct {
 }
 
 // BuildRequest 以显式输入构造 OpenAI Chat 请求（不依赖 Gin）。
-func (p *OpenAIProvider) buildRequest(input RequestInput, source conversion.ConversionSource, apiKey string) (*RequestOutcome, error) {
-	upstream := conversion.ConversionOptionsOf(source)
+func (p *OpenAIProvider) buildRequest(input RequestInput, upstream *conversion.ConversionOptions, apiKey string) (*RequestOutcome, error) {
 	p.cacheLease = CacheLeaseFrom(input.Ctx)
 	originalBodyBytes := input.Body
 	if err := converters.ValidateClaudeConversion(input.Body, "openai"); err != nil {
@@ -31,15 +30,15 @@ func (p *OpenAIProvider) buildRequest(input RequestInput, source conversion.Conv
 	if err := conversion.ValidateConversionReasoning(upstream); err != nil {
 		return nil, err
 	}
-	p.hideReasoning = upstream != nil && upstream.ReasoningOutputMode == "hide"
-	p.parseEmbeddedReasoning = upstream != nil && upstream.ParseEmbeddedReasoning
+	p.hideReasoning = upstream.ReasoningOutputMode == "hide"
+	p.parseEmbeddedReasoning = upstream.ParseEmbeddedReasoning
 
 	var claudeReq types.ClaudeRequest
 	if err := json.Unmarshal(originalBodyBytes, &claudeReq); err != nil {
 		return nil, fmt.Errorf("解析Claude请求体失败: %w", err)
 	}
 	p.reasoningScope = ReasoningCacheScope(input.ConversationID, upstream, claudeReq.Model)
-	messages, err := p.convertMessages(&claudeReq, upstream != nil && upstream.RequireReasoningContent)
+	messages, err := p.convertMessages(&claudeReq, upstream.RequireReasoningContent)
 	if err != nil {
 		return nil, err
 	}
@@ -48,7 +47,7 @@ func (p *OpenAIProvider) buildRequest(input RequestInput, source conversion.Conv
 	// 因此所有客户端统一保留历史 thinking，避免严格上游在下一轮拒绝请求。
 
 	openaiReq := &types.OpenAIRequest{
-		Model:       conversion.ResolveConversionModel(claudeReq.Model, upstream),
+		Model:       upstream.ResolveModel(claudeReq.Model),
 		Messages:    messages,
 		Stream:      claudeReq.Stream,
 		Temperature: claudeReq.Temperature,
@@ -104,7 +103,7 @@ func (p *OpenAIProvider) buildRequest(input RequestInput, source conversion.Conv
 		openaiReq.ReasoningEffort = effort
 	}
 	// 稳定 prompt_cache_key：提升 OpenAI/兼容网关的缓存亲和；不支持端通常忽略。
-	if upstream == nil || !upstream.DisablePromptCacheKey {
+	if !upstream.DisablePromptCacheKey {
 		openaiReq.PromptCacheKey = buildClaudeChatPromptCacheKey(&claudeReq, upstream, openaiReq.Model)
 	}
 	// --- 转换逻辑结束 ---

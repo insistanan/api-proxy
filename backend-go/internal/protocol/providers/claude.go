@@ -20,8 +20,7 @@ type ClaudeProvider struct{}
 // redirectModelInBody 仅修改请求体中的 model 字段，保持其他内容不变
 // 使用 map[string]interface{} 避免结构体字段丢失问题。
 // Claude Code auto mode 的未知字段（含 safeguards）会留下来，这里也不改写 tool_use.id。
-func redirectModelInBody(bodyBytes []byte, source conversion.ConversionSource) []byte {
-	upstream := conversion.ConversionOptionsOf(source)
+func redirectModelInBody(bodyBytes []byte, upstream *conversion.ConversionOptions) []byte {
 	decoder := json.NewDecoder(bytes.NewReader(bodyBytes))
 	decoder.UseNumber() // 保留数字精度
 
@@ -35,7 +34,7 @@ func redirectModelInBody(bodyBytes []byte, source conversion.ConversionSource) [
 		return bodyBytes // 没有 model 字段或类型不对
 	}
 
-	newModel := conversion.ResolveConversionModel(model, upstream)
+	newModel := upstream.ResolveModel(model)
 	if newModel == model {
 		return bodyBytes // 模型未变，无需重编码
 	}
@@ -51,20 +50,19 @@ func redirectModelInBody(bodyBytes []byte, source conversion.ConversionSource) [
 }
 
 // BuildRequest 以显式输入构造 Claude 透传请求（不依赖 Gin）。
-func (p *ClaudeProvider) buildRequest(input RequestInput, source conversion.ConversionSource, apiKey string) (*RequestOutcome, error) {
-	upstream := conversion.ConversionOptionsOf(source)
+func (p *ClaudeProvider) buildRequest(input RequestInput, upstream *conversion.ConversionOptions, apiKey string) (*RequestOutcome, error) {
 	bodyBytes := input.Body
 
 	// 模型重定向、缓存断点注入和伪装都走 map，不按结构体重编码。
 	// 因此 safeguards 等未知字段和已有 tool_use.id 会原样送到 Claude 上游。
 	// 模型重定向本身只改 model。
-	if upstream != nil && (len(upstream.ModelMapping) > 0 || upstream.DefaultModel != "") {
+	if len(upstream.ModelMapping) > 0 || upstream.DefaultModel != "" {
 		bodyBytes = redirectModelInBody(bodyBytes, upstream)
 	}
 
 	// 自动 Prompt Caching 断点注入（参照 cc-switch cache_injector）：
 	// 若现有断点 < 4，在 tools 末尾、system 末尾、最新消息与历史 anchor 自动补充 cache_control
-	if upstream == nil || !upstream.DisablePromptCacheInjection {
+	if !upstream.DisablePromptCacheInjection {
 		injectedBytes, _, _ := prompt.InjectPromptCacheBreakpoints(bodyBytes)
 		bodyBytes = injectedBytes
 	}

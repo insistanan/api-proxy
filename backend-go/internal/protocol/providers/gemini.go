@@ -27,8 +27,7 @@ type GeminiProvider struct {
 }
 
 // BuildRequest 以显式输入构造 Gemini 请求（不依赖 Gin）。
-func (p *GeminiProvider) buildRequest(input RequestInput, source conversion.ConversionSource, apiKey string) (*RequestOutcome, error) {
-	upstream := conversion.ConversionOptionsOf(source)
+func (p *GeminiProvider) buildRequest(input RequestInput, upstream *conversion.ConversionOptions, apiKey string) (*RequestOutcome, error) {
 	p.cacheLease = CacheLeaseFrom(input.Ctx)
 	originalBodyBytes := input.Body
 	if err := converters.ValidateClaudeConversion(input.Body, "gemini"); err != nil {
@@ -40,10 +39,7 @@ func (p *GeminiProvider) buildRequest(input RequestInput, source conversion.Conv
 		return nil, fmt.Errorf("解析Claude请求体失败: %w", err)
 	}
 
-	p.shadowProviderID = ""
-	if upstream != nil {
-		p.shadowProviderID = upstream.RequestIdentity(apiKey).Fingerprint() + "|" + conversion.ResolveConversionModel(claudeReq.Model, upstream)
-	}
+	p.shadowProviderID = upstream.RequestIdentity(apiKey).Fingerprint() + "|" + upstream.ResolveModel(claudeReq.Model)
 	p.shadowSessionID = input.ConversationID
 	shadow, err := defaultGeminiShadowStore.Get(input.Ctx, p.shadowProviderID, p.shadowSessionID)
 	if err != nil {
@@ -57,12 +53,8 @@ func (p *GeminiProvider) buildRequest(input RequestInput, source conversion.Conv
 		lease.Store(func() { err = defaultGeminiShadowStore.Record(input.Ctx, providerID, sessionID, turn) })
 		return err
 	}
-	p.stripThoughtSignature = false
-	p.injectDummyThoughtSignature = false
-	if upstream != nil {
-		p.stripThoughtSignature = upstream.StripThoughtSignature
-		p.injectDummyThoughtSignature = upstream.InjectDummyThoughtSignature
-	}
+	p.stripThoughtSignature = upstream.StripThoughtSignature
+	p.injectDummyThoughtSignature = upstream.InjectDummyThoughtSignature
 
 	geminiReq, err := p.convertToGeminiRequest(&claudeReq, upstream)
 	if err != nil {
@@ -74,12 +66,8 @@ func (p *GeminiProvider) buildRequest(input RequestInput, source conversion.Conv
 		return nil, fmt.Errorf("序列化Gemini请求体失败: %w", err)
 	}
 
-	model := conversion.ResolveConversionModel(claudeReq.Model, upstream)
-	baseURL := ""
-	if upstream != nil {
-		baseURL = upstream.GetEffectiveBaseURL()
-	}
-	url := buildGeminiGenerateContentURL(baseURL, model, claudeReq.Stream, upstream != nil && upstream.UseFullURL)
+	model := upstream.ResolveModel(claudeReq.Model)
+	url := buildGeminiGenerateContentURL(upstream.GetEffectiveBaseURL(), model, claudeReq.Stream, upstream.UseFullURL)
 
 	req, err := http.NewRequestWithContext(input.Ctx, http.MethodPost, url, bytes.NewReader(reqBodyBytes))
 	if err != nil {
@@ -144,8 +132,7 @@ func buildGeminiGenerateContentURL(baseURL string, model string, stream bool, us
 }
 
 // convertToGeminiRequest 转换为 Gemini 请求体
-func (p *GeminiProvider) convertToGeminiRequest(claudeReq *types.ClaudeRequest, source conversion.ConversionSource) (map[string]interface{}, error) {
-	upstream := conversion.ConversionOptionsOf(source)
+func (p *GeminiProvider) convertToGeminiRequest(claudeReq *types.ClaudeRequest, upstream *conversion.ConversionOptions) (map[string]interface{}, error) {
 	systemText := buildGeminiSystemInstructionText(claudeReq)
 	contents, err := p.convertMessages(claudeReq.Messages, p.shadowSnapshot)
 	if err != nil {
@@ -191,7 +178,7 @@ func (p *GeminiProvider) convertToGeminiRequest(claudeReq *types.ClaudeRequest, 
 	// 的档位映射（Gemini 2.5 预算表 / Gemini 3 thinkingLevel 分支都在那里），
 	// 不在 providers 再写一份。
 	mappedRequest := *claudeReq
-	mappedRequest.Model = conversion.ResolveConversionModel(claudeReq.Model, upstream)
+	mappedRequest.Model = upstream.ResolveModel(claudeReq.Model)
 	if cfg, err := geminiThinkingConfigFromClaude(&mappedRequest); err != nil {
 		return nil, err
 	} else if cfg != nil {

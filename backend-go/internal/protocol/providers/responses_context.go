@@ -21,8 +21,9 @@ type ResponseChains interface {
 // CacheLease 的提交策略由编排层绑定；转换器不访问注册表或持久化对象。
 type CacheLease struct{ Commit func(func()) bool }
 
+// Store 在已绑定会话租约时经租约提交；内部直调或无会话上下文（l == nil）直接写入。
 func (l *CacheLease) Store(write func()) bool {
-	if l == nil || l.Commit == nil {
+	if l == nil {
 		write()
 		return true
 	}
@@ -34,10 +35,8 @@ type cacheLeaseKey struct{}
 func WithCacheLease(ctx context.Context, commit func(func()) bool) context.Context {
 	return context.WithValue(ctx, cacheLeaseKey{}, &CacheLease{Commit: commit})
 }
+
 func CacheLeaseFrom(ctx context.Context) *CacheLease {
-	if ctx == nil {
-		return nil
-	}
 	lease, _ := ctx.Value(cacheLeaseKey{}).(*CacheLease)
 	return lease
 }

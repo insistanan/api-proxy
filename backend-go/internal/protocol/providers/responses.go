@@ -24,8 +24,7 @@ type ResponsesProvider struct {
 
 // BuildRequest 以显式输入构造 Responses 上游请求（不依赖 Gin）。
 // 转换产物经 RequestOutcome 返回（错误路径同样返回部分产物供调用方消费）。
-func (p *ResponsesProvider) buildRequest(input RequestInput, source conversion.ConversionSource, apiKey string) (*RequestOutcome, error) {
-	upstream := conversion.ConversionOptionsOf(source)
+func (p *ResponsesProvider) buildRequest(input RequestInput, upstream *conversion.ConversionOptions, apiKey string) (*RequestOutcome, error) {
 	bodyBytes := input.Body
 	outcome := &RequestOutcome{OriginalBody: bodyBytes}
 
@@ -39,7 +38,7 @@ func (p *ResponsesProvider) buildRequest(input RequestInput, source conversion.C
 		if err != nil {
 			return outcome, &types.InvalidRequestError{Err: fmt.Errorf("解析 Responses 请求失败: %w", err)}
 		}
-		model := conversion.ResolveConversionModel(responsesReq.Model, upstream)
+		model := upstream.ResolveModel(responsesReq.Model)
 		targetModel = model
 		isStream = converters.ResponsesRequestStream(bodyBytes)
 		historyBoundary := responsesRequestStartsNewHistoryBoundary(&responsesReq)
@@ -130,7 +129,7 @@ func (p *ResponsesProvider) buildRequest(input RequestInput, source conversion.C
 		}
 
 		// 模型重定向
-		effectiveRequest.Model = conversion.ResolveConversionModel(effectiveRequest.Model, upstream)
+		effectiveRequest.Model = upstream.ResolveModel(effectiveRequest.Model)
 		targetModel = effectiveRequest.Model
 
 		reqBody, err = converters.ConvertResponsesRequestToUpstream(upstream.ServiceType, effectiveRequest.Model, effectiveBody, effectiveRequest.Stream, sess, &effectiveRequest, upstream)
@@ -207,8 +206,7 @@ func removeResponsesPreviousResponseID(bodyBytes []byte) ([]byte, error) {
 	return trimmed, nil
 }
 
-func (p *ResponsesProvider) buildTargetURLWithModel(source conversion.ConversionSource, model string, stream bool) string {
-	upstream := conversion.ConversionOptionsOf(source)
+func (p *ResponsesProvider) buildTargetURLWithModel(upstream *conversion.ConversionOptions, model string, stream bool) string {
 	// 根据 ServiceType 确定端点路径
 	var endpoint string
 	switch upstream.ServiceType {

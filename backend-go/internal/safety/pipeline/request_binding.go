@@ -10,7 +10,7 @@ type RequestBinding struct {
 
 func (b *RequestBinding) RequestContext() context.Context { return b.Ctx }
 func (b *RequestBinding) Get(key string) (any, bool) {
-	if b == nil || key != contentSafetyPipelineKey || b.attached == nil {
+	if key != contentSafetyPipelineKey || b.attached == nil {
 		return nil, false
 	}
 	return b.attached, true

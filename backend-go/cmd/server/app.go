@@ -163,6 +163,8 @@ func (a *app) initConfigAndLogs() error {
 	if err != nil {
 		return fmt.Errorf("初始化日志系统失败: %w", err)
 	}
+	gin.DefaultWriter = log.Writer()
+	gin.DefaultErrorWriter = log.Writer()
 	a.registerCleanup("日志存储", a.logStore.Close)
 	a.requestLogStore = metrics.NewRequestLogStore(a.logStore)
 	return nil

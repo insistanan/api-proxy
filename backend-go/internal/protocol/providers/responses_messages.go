@@ -49,8 +49,7 @@ type claudeResponsesRequest struct {
 }
 
 // BuildRequest 以显式输入构造 Responses 上游请求（不依赖 Gin）。
-func (p *MessagesResponsesProvider) buildRequest(input RequestInput, source conversion.ConversionSource, apiKey string) (*RequestOutcome, error) {
-	upstream := conversion.ConversionOptionsOf(source)
+func (p *MessagesResponsesProvider) buildRequest(input RequestInput, upstream *conversion.ConversionOptions, apiKey string) (*RequestOutcome, error) {
 	originalBodyBytes := input.Body
 	if err := converters.ValidateClaudeConversion(input.Body, "responses"); err != nil {
 		return nil, err
@@ -68,8 +67,8 @@ func (p *MessagesResponsesProvider) buildRequest(input RequestInput, source conv
 	p.conversationID = conversationID
 	p.claudeReq = &claudeReq
 	p.upstream = upstream
-	p.resolvedModel = conversion.ResolveConversionModel(claudeReq.Model, upstream)
-	p.enableChain = upstream != nil && upstream.EnablePreviousResponseID && conversationID != ""
+	p.resolvedModel = upstream.ResolveModel(claudeReq.Model)
+	p.enableChain = upstream.EnablePreviousResponseID && conversationID != ""
 	p.chainIdentity = upstream.RequestIdentity(apiKey)
 	responsesReq, err := claudeRequestToResponsesRequest(&claudeReq, upstream, conversationID, p.chainIdentity, p.chainStore)
 	if err != nil {
@@ -112,7 +111,7 @@ func (p *MessagesResponsesProvider) ConvertToClaudeResponse(providerResp *types.
 	if err := json.Unmarshal(providerResp.Body, &responsesResp); err != nil {
 		return nil, err
 	}
-	if p != nil && p.enableChain && p.claudeReq != nil {
+	if p.enableChain && p.claudeReq != nil {
 		p.cacheLease.Store(func() {
 			rememberResponsesChainFromBody(p.conversationID, p.claudeReq, p.upstream, p.resolvedModel, providerResp.Body, p.chainIdentity, p.chainStore)
 		})

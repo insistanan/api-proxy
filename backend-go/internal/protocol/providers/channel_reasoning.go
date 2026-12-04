@@ -11,7 +11,7 @@ import (
 	"insistanan/api-proxy/internal/protocol/converters"
 )
 
-type requestBuildFunc func(RequestInput, conversion.ConversionSource, string) (*RequestOutcome, error)
+type requestBuildFunc func(RequestInput, *conversion.ConversionOptions, string) (*RequestOutcome, error)
 
 func buildWithChannelReasoning(input RequestInput, source conversion.ConversionSource, apiKey string, build requestBuildFunc) (*RequestOutcome, error) {
 	upstream := conversion.ConversionOptionsOf(source)
@@ -53,7 +53,7 @@ func buildWithChannelReasoning(input RequestInput, source conversion.ConversionS
 	if err := errors.Join(readErr, replay.Close()); err != nil {
 		return outcome, fmt.Errorf("读取上游请求副本失败: %w", err)
 	}
-	model := conversion.ResolveConversionModel(gjson.GetBytes(input.Body, "model").String(), upstream)
+	model := upstream.ResolveModel(gjson.GetBytes(input.Body, "model").String())
 	controlled, err := converters.ApplyChannelReasoningOverride(body, upstream, model)
 	if err != nil {
 		return outcome, err
@@ -78,26 +78,21 @@ func buildWithChannelReasoning(input RequestInput, source conversion.ConversionS
 
 // 保持各 Provider 的状态与成功处理实例一致，只包装请求级参数。
 func (p *ClaudeProvider) BuildRequest(input RequestInput, source conversion.ConversionSource, apiKey string) (*RequestOutcome, error) {
-	upstream := conversion.ConversionOptionsOf(source)
-	return buildWithChannelReasoning(input, upstream, apiKey, p.buildRequest)
+	return buildWithChannelReasoning(input, source, apiKey, p.buildRequest)
 }
 
 func (p *OpenAIProvider) BuildRequest(input RequestInput, source conversion.ConversionSource, apiKey string) (*RequestOutcome, error) {
-	upstream := conversion.ConversionOptionsOf(source)
-	return buildWithChannelReasoning(input, upstream, apiKey, p.buildRequest)
+	return buildWithChannelReasoning(input, source, apiKey, p.buildRequest)
 }
 
 func (p *GeminiProvider) BuildRequest(input RequestInput, source conversion.ConversionSource, apiKey string) (*RequestOutcome, error) {
-	upstream := conversion.ConversionOptionsOf(source)
-	return buildWithChannelReasoning(input, upstream, apiKey, p.buildRequest)
+	return buildWithChannelReasoning(input, source, apiKey, p.buildRequest)
 }
 
 func (p *MessagesResponsesProvider) BuildRequest(input RequestInput, source conversion.ConversionSource, apiKey string) (*RequestOutcome, error) {
-	upstream := conversion.ConversionOptionsOf(source)
-	return buildWithChannelReasoning(input, upstream, apiKey, p.buildRequest)
+	return buildWithChannelReasoning(input, source, apiKey, p.buildRequest)
 }
 
 func (p *ResponsesProvider) BuildRequest(input RequestInput, source conversion.ConversionSource, apiKey string) (*RequestOutcome, error) {
-	upstream := conversion.ConversionOptionsOf(source)
-	return buildWithChannelReasoning(input, upstream, apiKey, p.buildRequest)
+	return buildWithChannelReasoning(input, source, apiKey, p.buildRequest)
 }

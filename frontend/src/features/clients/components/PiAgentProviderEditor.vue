@@ -208,3 +208,16 @@ const reasoningOptions = [
   { title: '禁用思考', value: false }
 ]
 </script>
+
+<style scoped>
+@reference "@/styles/index.css";
+
+/* 覆盖 agent-config.css 的 overflow-hidden；clip 不建立滚动容器，sticky 才能相对视口生效，圆角裁切效果不变 */
+.provider-editor-card {
+  @apply [overflow:clip]!;
+}
+
+.provider-save-bar {
+  @apply sticky bottom-0 [z-index:5] flex justify-end [padding:12px_20px] [background:var(--surface)] [border-top:1px_solid_color-mix(in_srgb,_var(--outline)_40%,_transparent)];
+}
+</style>

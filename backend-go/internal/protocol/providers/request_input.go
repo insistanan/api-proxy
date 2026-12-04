@@ -59,11 +59,10 @@ type RequestOutcome struct {
 // BuildUpstreamRequest 以显式输入构造上游请求。
 // 调用方负责关闭失败时返回的 Request.Body（如有）。
 func BuildUpstreamRequest(provider Provider, input RequestInput, source conversion.ConversionSource, apiKey string) (*RequestOutcome, error) {
-	upstream := conversion.ConversionOptionsOf(source)
 	if provider == nil {
 		return nil, errNilProvider
 	}
-	return provider.BuildRequest(input, upstream, apiKey)
+	return provider.BuildRequest(input, source, apiKey)
 }
 
 var errNilProvider = configError("provider 未初始化")

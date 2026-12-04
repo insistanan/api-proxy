@@ -15,12 +15,11 @@ import (
 	"strings"
 )
 
-func claudeRequestToResponsesRequest(claudeReq *types.ClaudeRequest, source conversion.ConversionSource, conversationID string, identity upstreamcontrol.Identity, chains ResponseChains) (*claudeResponsesRequest, error) {
-	upstream := conversion.ConversionOptionsOf(source)
-	model := conversion.ResolveConversionModel(claudeReq.Model, upstream)
+func claudeRequestToResponsesRequest(claudeReq *types.ClaudeRequest, upstream *conversion.ConversionOptions, conversationID string, identity upstreamcontrol.Identity, chains ResponseChains) (*claudeResponsesRequest, error) {
+	model := upstream.ResolveModel(claudeReq.Model)
 	req := &claudeResponsesRequest{
 		Model:  model,
-		Input:  claudeMessagesToResponsesInput(claudeReq.Messages, upstream != nil && upstream.IncludeHistoryThinking),
+		Input:  claudeMessagesToResponsesInput(claudeReq.Messages, upstream.IncludeHistoryThinking),
 		Stream: claudeReq.Stream,
 	}
 	if systemText := extractSystemText(claudeReq.System); systemText != "" {
@@ -65,7 +64,7 @@ func claudeRequestToResponsesRequest(claudeReq *types.ClaudeRequest, source conv
 	// 它在 Responses 中没有等价语义，且许多兼容网关会直接拒绝该字段，因此不向上游透传。
 	// prompt_cache_key：默认发送以提升缓存亲和；渠道可 DisablePromptCacheKey 关闭。
 	// retention 仅对官方 OpenAI 发送，避免第三方网关因未知字段拒请求。
-	if upstream == nil || !upstream.DisablePromptCacheKey {
+	if !upstream.DisablePromptCacheKey {
 		req.PromptCacheKey = buildClaudeResponsesPromptCacheKey(claudeReq, upstream, model)
 		if shouldSendOpenAIPromptCacheRetention(upstream) {
 			req.PromptCacheRetention = "24h"
@@ -74,18 +73,14 @@ func claudeRequestToResponsesRequest(claudeReq *types.ClaudeRequest, source conv
 
 	// previous_response_id 链式上下文（可选）：仅发送“新增 messages 后缀”，减少重复传输。
 	// 注意：官方仍对链上历史 input 计费；失败时由上层全量重试或清链。
-	if upstream != nil && upstream.EnablePreviousResponseID && conversationID != "" {
+	if upstream.EnablePreviousResponseID && conversationID != "" {
 		applyPreviousResponseIDChain(req, claudeReq, upstream, conversationID, model, identity, chains)
 	}
 	return req, nil
 }
 
 // shouldSendOpenAIPromptCacheRetention 仅官方 OpenAI 支持 prompt_cache_retention。
-func shouldSendOpenAIPromptCacheRetention(source conversion.ConversionSource) bool {
-	upstream := conversion.ConversionOptionsOf(source)
-	if upstream == nil {
-		return false
-	}
+func shouldSendOpenAIPromptCacheRetention(upstream *conversion.ConversionOptions) bool {
 	u, err := url.Parse(strings.TrimRight(upstream.GetEffectiveBaseURL(), "#"))
 	if err != nil {
 		return false
@@ -94,21 +89,14 @@ func shouldSendOpenAIPromptCacheRetention(source conversion.ConversionSource) bo
 	return host == "api.openai.com" || strings.HasSuffix(host, ".api.openai.com")
 }
 
-func buildClaudeResponsesPromptCacheKey(claudeReq *types.ClaudeRequest, source conversion.ConversionSource, model string) string {
-	upstream := conversion.ConversionOptionsOf(source)
-	channel := ""
-	baseURL := ""
-	if upstream != nil {
-		channel = strings.TrimSpace(upstream.Name)
-		baseURL = strings.TrimRight(upstream.GetEffectiveBaseURL(), "/#")
-	}
+func buildClaudeResponsesPromptCacheKey(claudeReq *types.ClaudeRequest, upstream *conversion.ConversionOptions, model string) string {
 	// 仅用稳定前缀字段做 cache key：system/tools/model/channel/baseURL。
 	// system 文本与 tools schema 先做归一化，去掉 cache_control 等不影响语义的字段，避免 key 抖动。
 	stableParts := map[string]interface{}{
 		"protocol": "claude-messages-to-openai-responses-v2",
 		"model":    model,
-		"channel":  channel,
-		"baseURL":  baseURL,
+		"channel":  strings.TrimSpace(upstream.Name),
+		"baseURL":  strings.TrimRight(upstream.GetEffectiveBaseURL(), "/#"),
 		"system":   extractSystemText(claudeReq.System),
 		"tools":    normalizeToolsForPromptCacheKey(claudeReq.Tools),
 	}

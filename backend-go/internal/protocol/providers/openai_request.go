@@ -214,8 +214,7 @@ func (p *OpenAIProvider) convertTools(claudeTools []types.ClaudeTool) []types.Op
 	return tools
 }
 
-func (p *OpenAIProvider) applyTokenLimit(openaiReq *types.OpenAIRequest, claudeReq *types.ClaudeRequest, source conversion.ConversionSource) {
-	upstream := conversion.ConversionOptionsOf(source)
+func (p *OpenAIProvider) applyTokenLimit(openaiReq *types.OpenAIRequest, claudeReq *types.ClaudeRequest, upstream *conversion.ConversionOptions) {
 	tokenValue := 65535
 	if claudeReq.MaxCompletionTokens > 0 {
 		tokenValue = claudeReq.MaxCompletionTokens
@@ -231,8 +230,7 @@ func (p *OpenAIProvider) applyTokenLimit(openaiReq *types.OpenAIRequest, claudeR
 	openaiReq.MaxTokens = tokenValue
 }
 
-func shouldUseMaxCompletionTokens(targetModel string, claudeReq *types.ClaudeRequest, source conversion.ConversionSource) bool {
-	upstream := conversion.ConversionOptionsOf(source)
+func shouldUseMaxCompletionTokens(targetModel string, claudeReq *types.ClaudeRequest, upstream *conversion.ConversionOptions) bool {
 	if claudeReq.MaxCompletionTokens > 0 {
 		return true
 	}
@@ -246,10 +244,6 @@ func shouldUseMaxCompletionTokens(targetModel string, claudeReq *types.ClaudeReq
 	//（cc-switch transform.rs 同判据；对官方与兼容网关都发 max_tokens 会被 400 拒绝）。
 	if isOpenAIReasoningModelFamily(targetModel) {
 		return true
-	}
-
-	if upstream == nil {
-		return false
 	}
 
 	if looksLikeKimiOrMoonshot(upstream.Name) || looksLikeKimiOrMoonshot(upstream.BaseURL) {
@@ -329,22 +323,12 @@ func (p *OpenAIProvider) convertToolChoice(toolChoice interface{}) interface{} {
 }
 
 // buildClaudeChatPromptCacheKey builds a stable prompt_cache_key for Messages->Chat.
-func buildClaudeChatPromptCacheKey(claudeReq *types.ClaudeRequest, source conversion.ConversionSource, model string) string {
-	upstream := conversion.ConversionOptionsOf(source)
-	if claudeReq == nil {
-		return ""
-	}
-	channel := ""
-	baseURL := ""
-	if upstream != nil {
-		channel = strings.TrimSpace(upstream.Name)
-		baseURL = strings.TrimRight(upstream.GetEffectiveBaseURL(), "/#")
-	}
+func buildClaudeChatPromptCacheKey(claudeReq *types.ClaudeRequest, upstream *conversion.ConversionOptions, model string) string {
 	stableParts := map[string]interface{}{
 		"protocol": "claude-messages-to-openai-chat-v1",
 		"model":    model,
-		"channel":  channel,
-		"baseURL":  baseURL,
+		"channel":  strings.TrimSpace(upstream.Name),
+		"baseURL":  strings.TrimRight(upstream.GetEffectiveBaseURL(), "/#"),
 		"system":   extractSystemText(claudeReq.System),
 		"tools":    normalizeToolsForPromptCacheKey(claudeReq.Tools),
 	}

@@ -46,7 +46,7 @@ func ReasoningCacheScope(conversationID string, source conversion.ConversionSour
 	}
 	payload, _ := json.Marshal([]string{
 		conversationID, upstream.ID, upstream.ServiceType,
-		conversion.ResolveConversionModel(model, upstream), upstream.GetEffectiveBaseURL(),
+		upstream.ResolveModel(model), upstream.GetEffectiveBaseURL(),
 	})
 	return reasoningFingerprint(conversationID) + ":" + reasoningFingerprint(string(payload))
 }

@@ -1,9 +1,6 @@
 package conversion
 
-import (
-	"insistanan/api-proxy/internal/infra/upstreamcontrol"
-	"strings"
-)
+import "insistanan/api-proxy/internal/infra/upstreamcontrol"
 
 // ConversionSource 只向协议构建器提供已解析的渠道选项。
 type ConversionSource interface{ ConversionOptions() *ConversionOptions }
@@ -41,13 +38,6 @@ func (o *ConversionOptions) ResolveClientIdentity() (bool, string) {
 }
 func (o *ConversionOptions) RequestIdentity(key string) upstreamcontrol.Identity {
 	return o.Identity(key)
-}
-func ResolveConversionModel(model string, source ConversionSource) string {
-	o := ConversionOptionsOf(source)
-	if o == nil {
-		return strings.TrimSpace(model)
-	}
-	return o.ResolveModel(model)
 }
 func ValidateConversionReasoning(source ConversionSource) error {
 	o := ConversionOptionsOf(source)

@@ -22,14 +22,13 @@ import (
 func applyPreviousResponseIDChain(
 	req *claudeResponsesRequest,
 	claudeReq *types.ClaudeRequest,
-	source conversion.ConversionSource,
+	upstream *conversion.ConversionOptions,
 	conversationID string,
 	model string,
 	identity upstreamcontrol.Identity,
 	chains ResponseChains,
 ) {
-	upstream := conversion.ConversionOptionsOf(source)
-	if chains == nil || req == nil || claudeReq == nil || conversationID == "" {
+	if chains == nil || conversationID == "" {
 		return
 	}
 	state, ok := chains.Get(conversationID)
@@ -111,7 +110,7 @@ func applyPreviousResponseIDChain(
 	if len(suffix) == 0 {
 		return
 	}
-	includeThinking := upstream != nil && upstream.IncludeHistoryThinking
+	includeThinking := upstream.IncludeHistoryThinking
 	if suffix[0].Role == "assistant" {
 		// Claude Messages 客户端会把上一轮 assistant response 放回完整
 		// history。previous_response_id 已经包含同一 output，必须只跳过
@@ -133,12 +132,8 @@ func applyPreviousResponseIDChain(
 	req.PreviousResponseID = state.ResponseID
 }
 
-func rememberResponsesChainFromBody(conversationID string, claudeReq *types.ClaudeRequest, source conversion.ConversionSource, model string, body []byte, identity upstreamcontrol.Identity, chains ResponseChains) {
-	upstream := conversion.ConversionOptionsOf(source)
-	if chains == nil || conversationID == "" || len(body) == 0 || claudeReq == nil {
-		return
-	}
-	if upstream == nil || !upstream.EnablePreviousResponseID {
+func rememberResponsesChainFromBody(conversationID string, claudeReq *types.ClaudeRequest, upstream *conversion.ConversionOptions, model string, body []byte, identity upstreamcontrol.Identity, chains ResponseChains) {
+	if chains == nil || conversationID == "" || len(body) == 0 || !upstream.EnablePreviousResponseID {
 		return
 	}
 	responseID := gjson.GetBytes(body, "id").String()
@@ -159,12 +154,11 @@ func rememberResponsesChainFromBody(conversationID string, claudeReq *types.Clau
 }
 
 // rememberResponsesChain 将上游 response id 与当前 messages 指纹写入会话链。
-func rememberResponsesChain(conversationID string, claudeReq *types.ClaudeRequest, source conversion.ConversionSource, model string, responseID, outputFingerprint string, identity upstreamcontrol.Identity, chains ResponseChains) {
-	upstream := conversion.ConversionOptionsOf(source)
-	if chains == nil || conversationID == "" || responseID == "" || claudeReq == nil {
+func rememberResponsesChain(conversationID string, claudeReq *types.ClaudeRequest, upstream *conversion.ConversionOptions, model string, responseID, outputFingerprint string, identity upstreamcontrol.Identity, chains ResponseChains) {
+	if chains == nil || conversationID == "" || responseID == "" {
 		return
 	}
-	if upstream == nil || !upstream.EnablePreviousResponseID || outputFingerprint == "" {
+	if !upstream.EnablePreviousResponseID || outputFingerprint == "" {
 		if outputFingerprint == "" {
 			chains.Clear(conversationID)
 		}
@@ -317,11 +311,7 @@ func normalizeResponsesAssistantContent(content interface{}) interface{} {
 	return normalized
 }
 
-func responseChainBaseURL(source conversion.ConversionSource) string {
-	upstream := conversion.ConversionOptionsOf(source)
-	if upstream == nil {
-		return ""
-	}
+func responseChainBaseURL(upstream *conversion.ConversionOptions) string {
 	return strings.TrimRight(strings.TrimSpace(upstream.GetEffectiveBaseURL()), "/#")
 }
 

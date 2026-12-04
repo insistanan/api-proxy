@@ -548,18 +548,3 @@ const loadAll = async () => {
 
 onMounted(() => loadAll())
 </script>
-
-<style scoped>
-@reference "@/styles/index.css";
-
-.mono-text { @apply [font-family:'JetBrains_Mono',_'Cascadia_Code',_monospace]; }
-
-/* v-card 默认 overflow:hidden 会让 sticky 失效；clip 不建立滚动容器，sticky 才能相对视口生效，圆角裁切效果不变 */
-.provider-editor-card {
-  @apply [overflow:clip];
-}
-
-.provider-save-bar {
-  @apply sticky bottom-0 [z-index:5] flex justify-end [padding:12px_20px] [background:var(--surface)] [border-top:1px_solid_color-mix(in_srgb,_var(--outline)_40%,_transparent)];
-}
-</style>

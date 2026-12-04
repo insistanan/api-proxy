@@ -16,10 +16,8 @@ type ClaudeConverter struct {
 // ToProviderRequest 将 Responses 请求转换为 Claude Messages 格式
 func (c *ClaudeConverter) ToProviderRequest(sess *types.Session, req *types.ResponsesRequest) (interface{}, error) {
 	includeHistoryThinking := false
-	if c != nil {
-		if options := conversion.ConversionOptionsOf(c.Upstream); options != nil {
-			includeHistoryThinking = options.IncludeHistoryThinking
-		}
+	if options := conversion.ConversionOptionsOf(c.Upstream); options != nil {
+		includeHistoryThinking = options.IncludeHistoryThinking
 	}
 
 	// 转换 messages 和 system

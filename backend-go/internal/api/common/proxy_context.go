@@ -32,9 +32,6 @@ func (r proxyResponse) SafetyError(err error, stream, hook bool) error {
 
 // ProxyContext 将框架状态限制在接入层，同一请求只创建一次编排状态。
 func ProxyContext(c *gin.Context) *proxycore.ProxyContext {
-	if c == nil {
-		return nil
-	}
 	if state := RequestState(c).Core; state != nil {
 		state.Request = c.Request
 		return state
@@ -98,6 +95,7 @@ func RunProxyRequest(c *gin.Context, env *config.EnvConfig, cfg *config.ConfigMa
 	syncProxyToHTTP(c, state)
 }
 
+// SafetyContext 返回当前请求的安全绑定，不以尚未同步的 c.Request 覆盖已存在的 core.Request。
 func SafetyContext(c *gin.Context) *proxycore.ProxyContext {
 	if core := RequestState(c).Core; core != nil {
 		return core
