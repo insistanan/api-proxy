@@ -60,6 +60,7 @@ import { useToast } from '@/shared/composables/useToast'
 import { useChartColors } from '@/shared/theme'
 import { formatShortDateTime } from '@/shared/utils/datetime'
 import { formatTokenCount } from '@/shared/utils/format'
+import { totalInputTokens } from '@/shared/utils/tokens'
 
 const apexchart = VueApexCharts
 
@@ -198,12 +199,10 @@ const getDashArray = (): number | number[] => {
   return dashArray.length > 0 ? dashArray : 0
 }
 
-const formatNumber = (num: number): string => formatTokenCount(num)
-
 const formatAxisValue = (val: number, mode: ViewMode): string => {
   switch (mode) {
     case 'traffic': return Math.round(val).toString()
-    case 'tokens': case 'cache': return formatNumber(Math.abs(val))
+    case 'tokens': case 'cache': return formatTokenCount(Math.abs(val))
     default: return val.toString()
   }
 }
@@ -211,7 +210,7 @@ const formatAxisValue = (val: number, mode: ViewMode): string => {
 const formatTooltipValue = (val: number, mode: ViewMode): string => {
   switch (mode) {
     case 'traffic': return `${Math.round(val)} 请求`
-    case 'tokens': case 'cache': return formatNumber(Math.abs(val))
+    case 'tokens': case 'cache': return formatTokenCount(Math.abs(val))
     default: return val.toString()
   }
 }
@@ -304,14 +303,20 @@ const buildDualTooltip = ({ seriesIndex, dataPointIndex, w }: any): string => {
       }, { val1: 0, val2: 0, models: [] as string[] })
       const uniqueModels = Array.from(new Set(aggregated.models.flatMap(m => m.split(', '))).values()).filter(m => !!m)
       const modelStr = escapeHtml(uniqueModels.join(', '))
-      let cacheHitRate: number | undefined
+      let cacheHit: number | undefined
       if (mode === 'cache') {
-        const totalRead = aggregated.val1
-        const totalInput = matchingPoints.reduce((sum, p) => sum + p.inputTokens, 0)
-        if (totalRead + totalInput > 0) cacheHitRate = (totalRead / (totalRead + totalInput)) * 100
+        // 后端已按单点口径逐条归一，直接累加 totalInputTokens；不能用原始 inputTokens，
+        // 否则同桶内的总量式与未缓存式请求会被混在一起算错。旧后端没有该字段时才按单点回退。
+        let inputTotal = 0
+        let readTotal = 0
+        matchingPoints.forEach(p => {
+          inputTotal += p.totalInputTokens ?? totalInputTokens(p.inputTokens, p.cacheReadTokens, p.cacheCreationTokens)
+          readTotal += p.cacheReadTokens
+        })
+        cacheHit = inputTotal > 0 ? (readTotal / inputTotal) * 100 : undefined
       }
       if (aggregated.val1 > 0 || aggregated.val2 > 0) {
-        keyStats.push({ keyMask: escapeHtml(keyData.keyMask), color: keyColors.value[keyIndex % keyColors.value.length], model: modelStr, val1: aggregated.val1, val2: aggregated.val2, cacheHitRate })
+        keyStats.push({ keyMask: escapeHtml(keyData.keyMask), color: keyColors.value[keyIndex % keyColors.value.length], model: modelStr, val1: aggregated.val1, val2: aggregated.val2, cacheHitRate: cacheHit })
       }
     }
   })
@@ -326,8 +331,8 @@ const buildDualTooltip = ({ seriesIndex, dataPointIndex, w }: any): string => {
     html += `<span style="flex: 1;">${stat.keyMask}${stat.model ? ` <span style="font-size: 10px; color: var(--muted-foreground); font-weight: normal;">(${stat.model})</span>` : ''}</span>`
     html += `</div>`
     html += `<div style="padding-left: 14px; display: flex; gap: 16px; font-size: 11px; color: var(--muted-foreground);">`
-    html += `<span>${first.label}: <b style="color: var(--foreground);">${formatNumber(stat.val1)}</b></span>`
-    html += `<span>${second.label}: <b style="color: var(--foreground);">${formatNumber(stat.val2)}</b></span>`
+    html += `<span>${first.label}: <b style="color: var(--foreground);">${formatTokenCount(stat.val1)}</b></span>`
+    html += `<span>${second.label}: <b style="color: var(--foreground);">${formatTokenCount(stat.val2)}</b></span>`
     html += `</div>`
     if (stat.cacheHitRate !== undefined) {
       const hitColor = stat.cacheHitRate >= 50 ? chartColors.value.jade : stat.cacheHitRate >= 20 ? chartColors.value.indigo : chartColors.value.copper

@@ -1,0 +1,26 @@
+import { describe, expect, it } from 'vitest'
+import { cacheHitRate } from './tokens'
+
+describe('cacheHitRate', () => {
+  it('总量式上报：input 已含缓存读取，分母取 input', () => {
+    // quick-opus55 实测：115883 = 18747 未缓存 + 93693 读 + 3443 写。
+    expect(cacheHitRate(115883, 93693, 3443)).toBeCloseTo(80.85, 2)
+    // deepseek-flash 实测：input=121826、read=120960。
+    expect(cacheHitRate(121826, 120960, 0)).toBeCloseTo(99.29, 2)
+  })
+
+  it('未缓存式上报：input 只是余量，分母加上缓存量', () => {
+    expect(cacheHitRate(2459, 73238, 0)).toBeCloseTo(96.75, 2)
+    expect(cacheHitRate(0, 16248, 14246)).toBeCloseTo(53.28, 2)
+  })
+
+  it('缓存创建未计入 input 时用读+写兜底', () => {
+    expect(cacheHitRate(1000, 500, 1500)).toBe(25)
+  })
+
+  it('无数据返回 undefined，命中率不超过 100', () => {
+    expect(cacheHitRate(undefined, undefined, undefined)).toBeUndefined()
+    expect(cacheHitRate(0, 0, 0)).toBeUndefined()
+    expect(cacheHitRate(10, 500, 0)).toBeCloseTo(98.04, 2)
+  })
+})

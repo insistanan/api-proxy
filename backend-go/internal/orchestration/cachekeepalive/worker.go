@@ -5,6 +5,8 @@ import (
 	"context"
 	"fmt"
 	"time"
+
+	"insistanan/api-proxy/internal/protocol/tokenusage"
 )
 
 func (m *Manager) loop(changes <-chan struct{}) {
@@ -262,10 +264,11 @@ func (m *Manager) run(job work) {
 	input, read, creation, output, usageErr := usageNumbers(result.usage)
 	if usageErr == nil {
 		e.status.InputTokens += input
+		e.status.InputTotal += tokenusage.TotalInputTokens(input, read, creation)
 		e.status.CacheRead += read
 		e.status.CacheCreation += creation
 		e.status.OutputTokens += output
-		e.status.CacheHit = float64(read) * 100 / float64(input+read+creation)
+		e.status.CacheHit = tokenusage.CacheHitRate(input, read, creation)
 	}
 	if result.err != nil {
 		m.stopEntry(e, result.err.Error())

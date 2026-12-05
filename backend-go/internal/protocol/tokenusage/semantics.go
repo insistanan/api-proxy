@@ -8,7 +8,6 @@
 package tokenusage
 
 // UncachedInputTokens 把本次上报的含缓存 input 总量换算成 uncached 口径。
-//
 // 只适用于 subset 式缓存命名（OpenAI cached_tokens / prompt_tokens_details.cached_tokens /
 // Gemini cachedContentTokenCount）：cached ⊆ input，上游报的 input 是总量，必须减。
 // Anthropic 式 cache_read_input_tokens 命名下 input 本就按 uncached 上报，调用方不得
@@ -24,6 +23,48 @@ func UncachedInputTokens(reportedInput, cachedTokens int) int {
 		return 0
 	}
 	return input
+}
+
+// TotalInputTokens 返回本次输入的 token 总量。
+//
+// 上游对 input 的报法不一致，且同一代理的链路上两种都会出现：
+//   - 未缓存式（Anthropic 原生、经 OpenAI/Gemini 转换后的 usage）：input 只是未缓存
+//     余量，缓存量需要另外相加；
+//   - 总量式（DeepSeek 等中转，以及部分以 input_tokens 报整段上下文规模的兼容层）：
+//     input 已含缓存读取，cache_read/cache_creation 是它的子集。
+//
+// 判据用 cacheRead > input：未缓存式下缓存前缀远大于本轮余量，成立时三者求和；
+// 否则按总量式处理，分母取 input 与 read+creation 的较大者——兼容 cache_creation
+// 未被计入 input 的上游，也保证缓存量超过 input 的异常回包不会把比例放大到 100% 以上。
+func TotalInputTokens(input, cacheRead, cacheCreation int64) int64 {
+	if cacheRead > input {
+		return input + cacheRead + cacheCreation
+	}
+	if cached := cacheRead + cacheCreation; cached > input {
+		return cached
+	}
+	return input
+}
+
+// CacheHitRate 返回缓存读取占输入总量的比例（0-100）。
+// 调用方若已有逐条归一后的总量，应自行用 TotalInputTokens 汇总后再相除：
+// 同一时间窗口常同时存在两种上游口径，先求和再套公式会把混合口径算错。
+func CacheHitRate(input, cacheRead, cacheCreation int64) float64 {
+	total := TotalInputTokens(input, cacheRead, cacheCreation)
+	if total <= 0 || cacheRead <= 0 {
+		return 0
+	}
+	return float64(cacheRead) / float64(total) * 100
+}
+
+// CacheCoverageRate 返回缓存读取与创建合计占输入总量的比例（0-100）。
+// 供缓存保活比较覆盖率使用，口径与 CacheHitRate 一致。
+func CacheCoverageRate(input, cacheRead, cacheCreation int64) float64 {
+	total := TotalInputTokens(input, cacheRead, cacheCreation)
+	if total <= 0 {
+		return 0
+	}
+	return float64(cacheRead+cacheCreation) / float64(total) * 100
 }
 
 // GeminiOutputTokens 返回 Gemini 语义下的完整输出。

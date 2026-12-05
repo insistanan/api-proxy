@@ -70,8 +70,9 @@ type TimeWindowStats struct {
 	OutputTokens        int64 `json:"outputTokens,omitempty"`
 	CacheCreationTokens int64 `json:"cacheCreationTokens,omitempty"`
 	CacheReadTokens     int64 `json:"cacheReadTokens,omitempty"`
-	// CacheHitRate 缓存命中率（Token口径），范围 0-100
-	// 定义：cacheReadTokens / (cacheReadTokens + inputTokens) * 100
+	// CacheHitRate 缓存命中率（Token 口径），范围 0-100
+	// 定义：cacheReadTokens / TotalInputTokens * 100；TotalInputTokens 见
+	// tokenusage.TotalInputTokens（兼容 input 含缓存总量与仅未缓存余量两种报法）。
 	CacheHitRate float64 `json:"cacheHitRate"`
 }
 

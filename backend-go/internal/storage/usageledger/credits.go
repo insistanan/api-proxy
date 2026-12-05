@@ -8,7 +8,7 @@ import (
 )
 
 func (s *Store) Credits(ctx context.Context, after int64) ([]tokenusage.Credit, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT seq, input + output + creation + cache_read, at_ms
+	rows, err := s.db.QueryContext(ctx, `SELECT seq, input_total + output, at_ms
 FROM usage_facts WHERE seq > ? AND source = 'upstream' ORDER BY seq LIMIT ?`, after, tokenusage.GrowthCreditBatchSize)
 	if err != nil {
 		return nil, err
@@ -29,7 +29,7 @@ FROM usage_facts WHERE seq > ? AND source = 'upstream' ORDER BY seq LIMIT ?`, af
 func (s *Store) LatestGrowthUsage(ctx context.Context) (int64, error) {
 	var at int64
 	err := s.db.QueryRowContext(ctx, `SELECT COALESCE(MAX(at_ms),0) FROM usage_facts
-WHERE source='upstream' AND input + output + creation + cache_read > 0`).Scan(&at)
+WHERE source='upstream' AND input_total + output > 0`).Scan(&at)
 	return at, err
 }
 
@@ -37,7 +37,7 @@ WHERE source='upstream' AND input + output + creation + cache_read > 0`).Scan(&a
 func (s *Store) PreviousGrowthUsage(ctx context.Context, before int64) (int64, error) {
 	var at int64
 	err := s.db.QueryRowContext(ctx, `SELECT COALESCE(MAX(at_ms),0) FROM usage_facts
-WHERE at_ms<? AND source='upstream' AND input + output + creation + cache_read > 0`, before).Scan(&at)
+WHERE at_ms<? AND source='upstream' AND input_total + output > 0`, before).Scan(&at)
 	return at, err
 }
 

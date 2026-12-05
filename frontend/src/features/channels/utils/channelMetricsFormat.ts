@@ -2,8 +2,8 @@
 // ChannelOrchestration 的展示辅助逻辑收敛）。
 // 纯函数：输入指标输出展示文本/等级，不持有状态。
 import type { Channel, TimeWindowStats } from '@/api'
-import { formatDateTimeOr } from '@/shared/utils/datetime'
 import { formatTokenCount } from '@/shared/utils/format'
+import { cacheHitRate } from '@/shared/utils/tokens'
 
 /** 缓存命中率等级（用于着色）。 */
 export function getCacheRateLevel(rate?: number): string {
@@ -24,12 +24,8 @@ export function getRateLevel(rate?: number): string {
 /** 缓存命中率（%）：优先后端 cacheHitRate，缺省按 token 折算。 */
 export function getCacheHitRate(stats?: TimeWindowStats): number | undefined {
   if (!stats) return undefined
-  const inputTokens = stats.inputTokens ?? 0
-  const cacheReadTokens = stats.cacheReadTokens ?? 0
-  const denom = inputTokens + cacheReadTokens
-
-  if (denom <= 0) return undefined
-  return stats.cacheHitRate ?? (cacheReadTokens / denom) * 100
+  if (stats.cacheHitRate !== undefined) return stats.cacheHitRate
+  return cacheHitRate(stats.inputTokens, stats.cacheReadTokens, stats.cacheCreationTokens)
 }
 
 /** 是否有足够数据展示缓存命中率。 */
@@ -70,11 +66,6 @@ export function formatPromotionRemaining(until?: string, count?: number): string
   }
   if (count && count > 0) limits.push(`剩 ${count} 次`)
   return limits.join(' / ')
-}
-
-/** 格式化渠道生命周期时间，无法解析时保留原值便于排查。 */
-export function formatDateTime(value?: string): string {
-  return formatDateTimeOr(value)
 }
 
 /** 格式化统计数据：有请求显示 "N 请求 (X%)"，无请求显示 "--"。 */

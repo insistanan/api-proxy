@@ -246,7 +246,8 @@ func TestJournalPersistsAndDeduplicatesByAttempt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if detail.Tokens != 185 || detail.Upstream.Attempts != 1 || detail.Upstream.CacheRead != 100 || detail.Estimated.Input != 9 || detail.MissingAttempts != 1 || detail.Coverage != "partial" {
+	// 该条 input 只是未缓存余量，归一后 50+100+25=175 输入，加输出 10 仍为 185。
+	if detail.Tokens != 185 || detail.Upstream.InputTotal != 175 || detail.Upstream.Attempts != 1 || detail.Upstream.CacheRead != 100 || detail.Estimated.Input != 9 || detail.MissingAttempts != 1 || detail.Coverage != "partial" {
 		t.Fatalf("统计未按尝试去重或未区分来源: %+v", detail)
 	}
 	if detail.PeakHour == nil || detail.PeakHour.Hour() != 1 || len(detail.Models) != 1 || detail.Models[0].Tokens != 185 {

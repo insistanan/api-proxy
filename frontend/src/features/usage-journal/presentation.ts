@@ -1,14 +1,23 @@
 import type { JournalDay, JournalDetail, JournalUsage } from '@/types/usage-journal'
 import type { ForestDay } from '@/types/forest'
+import { formatNumber } from '@/shared/utils/format'
 
-export const number = new Intl.NumberFormat('zh-CN')
 const percent = new Intl.NumberFormat('zh-CN', { style: 'percent', maximumFractionDigits: 1 })
 
 export const countTrees = (counts: Record<string, number>) => Object.values(counts).reduce((sum, count) => sum + count, 0)
 
-export const inputTotal = (usage: JournalUsage) => usage.input + usage.cacheCreation + usage.cacheRead
-export const allTokens = (usage: JournalUsage) => inputTotal(usage) + usage.output
+export const inputTotal = (usage: JournalUsage) => usage.inputTotal
+export const allTokens = (usage: JournalUsage) => usage.inputTotal + usage.output
 export const tokenShare = (part: number, total: number) => total ? percent.format(part / total) : '—'
+
+/**
+ * 缓存命中率，口径与请求日志、渠道指标一致（见 shared/utils/tokens）。
+ * 分母直接用后端逐条归一后的 inputTotal，不再拿原始 input 重算。
+ */
+export function cacheHitShare(usage: JournalUsage) {
+  if (usage.inputTotal <= 0) return '—'
+  return percent.format(Math.max(0, usage.cacheRead) / usage.inputTotal)
+}
 
 export function coverageText(day: JournalDay) {
   switch (day.coverage) {
@@ -20,7 +29,7 @@ export function coverageText(day: JournalDay) {
 }
 
 export function ticketVersion(detail: JournalDetail) {
-  return [detail.timeZone, `第 ${number.format(detail.revision)} 版`, detail.lateUpdate ? '已补记迟到用量' : ''].filter(Boolean).join(' · ')
+  return [detail.timeZone, `第 ${formatNumber(detail.revision)} 版`, detail.lateUpdate ? '已补记迟到用量' : ''].filter(Boolean).join(' · ')
 }
 
 export function reportRows(detail: JournalDetail, timeZone: string): Array<[string, string]> {
@@ -29,15 +38,16 @@ export function reportRows(detail: JournalDetail, timeZone: string): Array<[stri
     timeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZoneName: 'shortOffset'
   })
   return [
-    ['输入合计', number.format(inputTotal(usage))],
-    ['未缓存输入', number.format(usage.input)],
-    ['缓存创建', number.format(usage.cacheCreation)],
-    ['缓存读取', number.format(usage.cacheRead)],
-    ['输出', number.format(usage.output)],
-    ['缓存命中', tokenShare(usage.cacheRead, inputTotal(usage))],
+    ['输入合计', formatNumber(inputTotal(usage))],
+    // 原始 input 在总量式上游已含缓存，未缓存部分统一由归一总量反推。
+    ['未缓存输入', formatNumber(Math.max(0, usage.inputTotal - usage.cacheRead - usage.cacheCreation))],
+    ['缓存创建', formatNumber(usage.cacheCreation)],
+    ['缓存读取', formatNumber(usage.cacheRead)],
+    ['输出', formatNumber(usage.output)],
+    ['缓存命中', cacheHitShare(usage)],
     ['最活跃时段', peak ? `${peak} 起的一小时` : '—'],
-    ['估算用量（不计入合计）', number.format(allTokens(detail.estimated))],
-    ['未报告用量的尝试', number.format(detail.missingAttempts)]
+    ['估算用量（不计入合计）', formatNumber(allTokens(detail.estimated))],
+    ['未报告用量的尝试', formatNumber(detail.missingAttempts)]
   ]
 }
 
@@ -61,7 +71,7 @@ export async function exportTicket(detail: JournalDetail, timeZone: string, grow
   context.font = `24px ${font}`
   context.fillText(`${detail.date} · ${coverageText(detail)}`, 120, 163)
   context.font = `700 64px ${font}`
-  context.fillText(number.format(detail.tokens), 120, 250, 645)
+  context.fillText(formatNumber(detail.tokens), 120, 250, 645)
   context.font = `22px ${font}`
   context.fillText('Token', 120, 285)
   context.setLineDash([7, 7])
@@ -78,13 +88,13 @@ export async function exportTicket(detail: JournalDetail, timeZone: string, grow
   }
   context.font = `24px ${font}`
   reportRows(detail, timeZone).forEach(([label, value], index) => row(label, value, 360 + index * 43))
-  models.forEach((model, index) => row(model.name || '未报告模型', `${number.format(model.tokens)} · ${tokenShare(model.tokens, detail.tokens)}`, 765 + index * 44))
+  models.forEach((model, index) => row(model.name || '未报告模型', `${formatNumber(model.tokens)} · ${tokenShare(model.tokens, detail.tokens)}`, 765 + index * 44))
   const growthY = 805 + models.length * 44
   context.textAlign = 'left'
   context.font = `600 26px ${font}`
   context.fillText('森林足迹', 120, growthY)
   context.font = `22px ${font}`
-  context.fillText(growth ? `这一天，海上多了 ${number.format(countTrees(growth.counts))} 棵树。` : '森林记录暂不可用', 120, growthY + 40, 650)
+  context.fillText(growth ? `这一天，海上多了 ${formatNumber(countTrees(growth.counts))} 棵树。` : '森林记录暂不可用', 120, growthY + 40, 650)
   context.font = `20px ${font}`
   context.textAlign = 'left'
   context.fillText(ticketVersion(detail), 120, canvas.height - 76, 650)

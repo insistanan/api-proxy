@@ -32,9 +32,12 @@ type RequestStatsPoint struct {
 	OutputTokens        int64     `json:"outputTokens"`
 	CacheCreationTokens int64     `json:"cacheCreationTokens"`
 	CacheReadTokens     int64     `json:"cacheReadTokens"`
-	RetriedCount        int64     `json:"retriedCount"`
-	AvgDurationMs       float64   `json:"avgDurationMs"`
-	AvgFirstTokenMs     float64   `json:"avgFirstTokenMs"`
+	// CacheHitRate 由桶内逐条归一后的输入总量算出；桶里可能混有两种上游口径，
+	// 前端不能再拿原始 inputTokens/cacheReadTokens 重算。
+	CacheHitRate    float64 `json:"cacheHitRate"`
+	RetriedCount    int64   `json:"retriedCount"`
+	AvgDurationMs   float64 `json:"avgDurationMs"`
+	AvgFirstTokenMs float64 `json:"avgFirstTokenMs"`
 }
 
 type RequestStatsSummary struct {
@@ -50,17 +53,19 @@ type RequestStatsSummary struct {
 	TotalCacheReadTokens     int64   `json:"totalCacheReadTokens"`
 	AvgSuccessRate           float64 `json:"avgSuccessRate"`
 	CacheHitRate             float64 `json:"cacheHitRate"`
-	AvgDurationMs            float64 `json:"avgDurationMs"`
-	P50DurationMs            float64 `json:"p50DurationMs"`
-	P95DurationMs            float64 `json:"p95DurationMs"`
-	MaxDurationMs            float64 `json:"maxDurationMs"`
-	AvgFirstTokenMs          float64 `json:"avgFirstTokenMs"`
-	P50FirstTokenMs          float64 `json:"p50FirstTokenMs"`
-	P95FirstTokenMs          float64 `json:"p95FirstTokenMs"`
-	AvgTPS                   float64 `json:"avgTps"`
-	DurationSamples          int64   `json:"durationSamples"`
-	FirstTokenSamples        int64   `json:"firstTokenSamples"`
-	Duration                 string  `json:"duration"`
+	// cacheInputTokens 是逐条归一后的输入总量，只供计算 CacheHitRate。
+	cacheInputTokens  int64
+	AvgDurationMs     float64 `json:"avgDurationMs"`
+	P50DurationMs     float64 `json:"p50DurationMs"`
+	P95DurationMs     float64 `json:"p95DurationMs"`
+	MaxDurationMs     float64 `json:"maxDurationMs"`
+	AvgFirstTokenMs   float64 `json:"avgFirstTokenMs"`
+	P50FirstTokenMs   float64 `json:"p50FirstTokenMs"`
+	P95FirstTokenMs   float64 `json:"p95FirstTokenMs"`
+	AvgTPS            float64 `json:"avgTps"`
+	DurationSamples   int64   `json:"durationSamples"`
+	FirstTokenSamples int64   `json:"firstTokenSamples"`
+	Duration          string  `json:"duration"`
 }
 
 type RequestStatsDimension struct {
@@ -98,6 +103,23 @@ type RequestStatsResult struct {
 	Facets          RequestStatsFacets      `json:"facets"`
 }
 
+// normalizedInputSQL 把单条日志的 inputTokens 归一成“输入总量”，与
+// tokenusage.TotalInputTokens 同口径：缓存读取大于 input 时 input 只是未缓存余量，
+// 三者求和；否则 input 已含缓存，取 input 与 read+creation 的较大者兜底。
+// 必须逐条求值再 SUM，直接对汇总值套公式会把两种上游混在一起算错。
+const normalizedInputSQL = `CASE
+		WHEN COALESCE(CAST(json_extract(payload_json, '$.cacheReadTokens') AS INTEGER), 0)
+			> COALESCE(CAST(json_extract(payload_json, '$.inputTokens') AS INTEGER), 0)
+		THEN COALESCE(CAST(json_extract(payload_json, '$.inputTokens') AS INTEGER), 0)
+			+ COALESCE(CAST(json_extract(payload_json, '$.cacheReadTokens') AS INTEGER), 0)
+			+ COALESCE(CAST(json_extract(payload_json, '$.cacheCreationTokens') AS INTEGER), 0)
+		ELSE MAX(
+			COALESCE(CAST(json_extract(payload_json, '$.inputTokens') AS INTEGER), 0),
+			COALESCE(CAST(json_extract(payload_json, '$.cacheReadTokens') AS INTEGER), 0)
+				+ COALESCE(CAST(json_extract(payload_json, '$.cacheCreationTokens') AS INTEGER), 0)
+		)
+	END`
+
 const requestSummarySelect = `SELECT
 	COUNT(*),
 	COUNT(DISTINCT NULLIF(request_id, '')),
@@ -108,6 +130,7 @@ const requestSummarySelect = `SELECT
 	COALESCE(SUM(COALESCE(CAST(json_extract(payload_json, '$.outputTokens') AS INTEGER), 0)), 0),
 	COALESCE(SUM(COALESCE(CAST(json_extract(payload_json, '$.cacheCreationTokens') AS INTEGER), 0)), 0),
 	COALESCE(SUM(COALESCE(CAST(json_extract(payload_json, '$.cacheReadTokens') AS INTEGER), 0)), 0),
+	COALESCE(SUM(` + normalizedInputSQL + `), 0),
 	COALESCE(AVG(CASE WHEN COALESCE(json_extract(payload_json, '$.durationMs'), 0) > 0 THEN json_extract(payload_json, '$.durationMs') END), 0),
 	COALESCE(MAX(COALESCE(json_extract(payload_json, '$.durationMs'), 0)), 0),
 	COALESCE(AVG(CASE WHEN COALESCE(json_extract(payload_json, '$.firstTokenMs'), 0) > 0 THEN json_extract(payload_json, '$.firstTokenMs') END), 0),
@@ -145,7 +168,7 @@ func (s *Store) queryRequestStatsSummary(ctx context.Context, filter requestStat
 	err := s.readDB.QueryRowContext(ctx, requestSummarySelect+filter.where, filter.args...).Scan(
 		&summary.TotalRequests, &summary.TotalCalls, &summary.TotalSuccess, &summary.TotalFailure,
 		&summary.TotalRetried, &summary.TotalInputTokens, &summary.TotalOutputTokens,
-		&summary.TotalCacheCreationTokens, &summary.TotalCacheReadTokens,
+		&summary.TotalCacheCreationTokens, &summary.TotalCacheReadTokens, &summary.cacheInputTokens,
 		&summary.AvgDurationMs, &summary.MaxDurationMs, &summary.AvgFirstTokenMs,
 		&summary.AvgTPS, &summary.DurationSamples, &summary.FirstTokenSamples,
 	)
@@ -156,8 +179,8 @@ func (s *Store) queryRequestStatsSummary(ctx context.Context, filter requestStat
 		summary.AvgSuccessRate = float64(summary.TotalSuccess) / float64(summary.TotalRequests) * 100
 		summary.RetryRate = float64(summary.TotalRetried) / float64(summary.TotalRequests) * 100
 	}
-	if denominator := summary.TotalCacheReadTokens + summary.TotalInputTokens; denominator > 0 {
-		summary.CacheHitRate = float64(summary.TotalCacheReadTokens) / float64(denominator) * 100
+	if summary.cacheInputTokens > 0 {
+		summary.CacheHitRate = float64(summary.TotalCacheReadTokens) / float64(summary.cacheInputTokens) * 100
 	}
 	if summary.DurationSamples > 0 {
 		if summary.P50DurationMs, summary.P95DurationMs, err = queryRequestLogPercentiles(ctx, s.readDB, filter.where, filter.args, "durationMs"); err != nil {
@@ -183,6 +206,7 @@ func (s *Store) queryRequestStatsPoints(ctx context.Context, filter requestStats
 		COALESCE(SUM(COALESCE(CAST(json_extract(payload_json, '$.outputTokens') AS INTEGER), 0)), 0),
 		COALESCE(SUM(COALESCE(CAST(json_extract(payload_json, '$.cacheCreationTokens') AS INTEGER), 0)), 0),
 		COALESCE(SUM(COALESCE(CAST(json_extract(payload_json, '$.cacheReadTokens') AS INTEGER), 0)), 0),
+		COALESCE(SUM(` + normalizedInputSQL + `), 0),
 		COALESCE(SUM(CASE WHEN COALESCE(json_extract(payload_json, '$.retried'), 0) = 1 THEN 1 ELSE 0 END), 0),
 		COALESCE(AVG(CASE WHEN COALESCE(json_extract(payload_json, '$.durationMs'), 0) > 0 THEN json_extract(payload_json, '$.durationMs') END), 0),
 		COALESCE(AVG(CASE WHEN COALESCE(json_extract(payload_json, '$.firstTokenMs'), 0) > 0 THEN json_extract(payload_json, '$.firstTokenMs') END), 0)
@@ -197,12 +221,17 @@ func (s *Store) queryRequestStatsPoints(ctx context.Context, filter requestStats
 	for rows.Next() {
 		var bucket int64
 		var point RequestStatsPoint
+		var cacheInputTokens int64
 		if err := rows.Scan(&bucket, &point.RequestCount, &point.SuccessCount, &point.InputTokens, &point.OutputTokens,
-			&point.CacheCreationTokens, &point.CacheReadTokens, &point.RetriedCount, &point.AvgDurationMs, &point.AvgFirstTokenMs); err != nil {
+			&point.CacheCreationTokens, &point.CacheReadTokens, &cacheInputTokens, &point.RetriedCount,
+			&point.AvgDurationMs, &point.AvgFirstTokenMs); err != nil {
 			return nil, err
 		}
 		point.FailureCount = point.RequestCount - point.SuccessCount
 		point.SuccessRate = float64(point.SuccessCount) / float64(point.RequestCount) * 100
+		if cacheInputTokens > 0 {
+			point.CacheHitRate = float64(point.CacheReadTokens) / float64(cacheInputTokens) * 100
+		}
 		points[(bucket-filter.From)/intervalMs] = point
 	}
 	if err := rows.Err(); err != nil {

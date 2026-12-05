@@ -120,8 +120,8 @@
                 <div v-if="log.keyMask" class="text-xs text-muted-foreground truncate" :title="log.keyMask">{{ log.keyMask }}</div>
               </td>
               <td class="whitespace-nowrap">
-                <div>首 {{ formatSeconds(log.firstTokenMs) }}</div>
-                <div class="text-xs text-muted-foreground">总 {{ formatSeconds(log.durationMs) }}</div>
+                <div>首 {{ formatDuration(log.firstTokenMs) }}</div>
+                <div class="text-xs text-muted-foreground">总 {{ formatDuration(log.durationMs) }}</div>
               </td>
               <td class="whitespace-nowrap">
                 {{ formatPair(log.inputTokens, log.outputTokens) }}
@@ -274,6 +274,7 @@ import { downloadCsv } from '@/features/observability/utils/exportCsv'
 import { useLogsStore } from '@/features/observability/stores/logs'
 import { formatDateTimeOr, toDateTimeLocal } from '@/shared/utils/datetime'
 import { formatDuration, formatTokenCount } from '@/shared/utils/format'
+import { cacheHitRate } from '@/shared/utils/tokens'
 import { api, type LogAPIType, type LogAvailableDate, type RequestLogEntry, type RequestStatsDrill } from '@/api'
 
 type TypeFilter = LogAPIType | ''
@@ -611,13 +612,10 @@ const formatPairPercent = (left?: number, right?: number, leftLabel = 'L', right
   const rightPercent = (rightValue / total * 100).toFixed(1)
   return `${leftLabel} ${leftPercent}% / ${rightLabel} ${rightPercent}%`
 }
-const formatSeconds = (value?: number) => formatDuration(value)
 const formatTPM = (value?: number) => value && value > 0 ? value.toFixed(1) : '--'
 const formatCacheHitRate = (log: RequestLogEntry) => {
-  const read = log.cacheReadTokens || 0
-  const total = (log.inputTokens || 0) + (log.cacheCreationTokens || 0) + read
-  if (total <= 0) return '--'
-  return `${((read / total) * 100).toFixed(1)}%`
+  const rate = cacheHitRate(log.inputTokens, log.cacheReadTokens, log.cacheCreationTokens)
+  return rate === undefined ? '--' : `${rate.toFixed(1)}%`
 }
 
 let filterTimer: ReturnType<typeof setTimeout> | undefined

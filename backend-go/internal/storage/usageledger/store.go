@@ -21,22 +21,22 @@ import (
 const schema = `
 CREATE TABLE IF NOT EXISTS ledger_state (
   id INTEGER PRIMARY KEY CHECK (id = 1), enabled INTEGER NOT NULL DEFAULT 0,
-  zone TEXT NOT NULL DEFAULT '', checkpoint INTEGER NOT NULL DEFAULT 0
+  zone TEXT NOT NULL DEFAULT '', checkpoint INTEGER NOT NULL DEFAULT 0,
+  revision INTEGER NOT NULL DEFAULT 0
 );
 INSERT INTO ledger_state(id) VALUES(1) ON CONFLICT DO NOTHING;
 CREATE TABLE IF NOT EXISTS usage_facts (
   seq INTEGER PRIMARY KEY AUTOINCREMENT, attempt_id TEXT NOT NULL UNIQUE,
   at_ms INTEGER NOT NULL, protocol TEXT NOT NULL, model TEXT NOT NULL, source TEXT NOT NULL,
-  input INTEGER NOT NULL, output INTEGER NOT NULL, creation INTEGER NOT NULL, cache_read INTEGER NOT NULL
+  input INTEGER NOT NULL, output INTEGER NOT NULL, creation INTEGER NOT NULL, cache_read INTEGER NOT NULL,
+  input_total INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS usage_buckets (
   day TEXT NOT NULL, hour_ms INTEGER NOT NULL, model TEXT NOT NULL, source TEXT NOT NULL,
   input INTEGER NOT NULL, output INTEGER NOT NULL, creation INTEGER NOT NULL, cache_read INTEGER NOT NULL,
-  attempts INTEGER NOT NULL, updated INTEGER NOT NULL,
+  attempts INTEGER NOT NULL, updated INTEGER NOT NULL, input_total INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY(day, hour_ms, model, source)
 );
-CREATE INDEX IF NOT EXISTS usage_activity ON usage_facts(at_ms)
- WHERE source='upstream' AND input + output + creation + cache_read > 0;
 CREATE TABLE IF NOT EXISTS usage_gaps (
   start_day TEXT NOT NULL, end_day TEXT NOT NULL, PRIMARY KEY(start_day, end_day)
 );`
@@ -92,6 +92,13 @@ func Open(path string) (_ *Store, err error) {
 	defer cancel()
 	if _, err := db.ExecContext(ctx, schema); err != nil {
 		return nil, fmt.Errorf("初始化用量账本: %w", err)
+	}
+	// 初次升级要把全部事实与分桶重算一遍，与建表分开超时；完成后只读版本号。
+	migrateCtx, cancelMigrate := context.WithTimeout(context.Background(), 2*time.Minute)
+	err = migrate(migrateCtx, db)
+	cancelMigrate()
+	if err != nil {
+		return nil, fmt.Errorf("升级用量账本: %w", err)
 	}
 	s := &Store{db: db, queue: make(chan tokenusage.Fact, 2048), wake: make(chan struct{}, 1), stop: make(chan struct{}), done: make(chan struct{}), losses: make(map[string]struct{})}
 	marker := path + unavailableSuffix
@@ -303,9 +310,10 @@ func (s *Store) flush(ctx context.Context, zone *time.Location, batch []tokenusa
 	}
 	defer sqlitedb.Rollback(tx, "UsageLedger")
 	for _, fact := range batch {
-		result, err := tx.ExecContext(ctx, `INSERT INTO usage_facts(attempt_id, at_ms, protocol, model, source, input, output, creation, cache_read)
-VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(attempt_id) DO NOTHING`, fact.AttemptID, fact.At.UnixMilli(), fact.Protocol, fact.Model, fact.Source,
-			fact.Input, fact.Output, fact.CacheCreation, fact.CacheRead)
+		inputTotal := tokenusage.TotalInputTokens(fact.Input, fact.CacheRead, fact.CacheCreation)
+		result, err := tx.ExecContext(ctx, `INSERT INTO usage_facts(attempt_id, at_ms, protocol, model, source, input, output, creation, cache_read, input_total)
+VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(attempt_id) DO NOTHING`, fact.AttemptID, fact.At.UnixMilli(), fact.Protocol, fact.Model, fact.Source,
+			fact.Input, fact.Output, fact.CacheCreation, fact.CacheRead, inputTotal)
 		if err != nil {
 			return err
 		}
@@ -318,11 +326,13 @@ VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(attempt_id) DO NOTHING`, fact.Atte
 		}
 		local := fact.At.In(zone)
 		hour := local.Add(-time.Duration(local.Minute())*time.Minute - time.Duration(local.Second())*time.Second - time.Duration(local.Nanosecond()))
-		if _, err := tx.ExecContext(ctx, `INSERT INTO usage_buckets VALUES(?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
-ON CONFLICT DO UPDATE SET input = input + excluded.input, output = output + excluded.output,
+		if _, err := tx.ExecContext(ctx, `INSERT INTO usage_buckets(day, hour_ms, model, source, input, output, creation, cache_read, attempts, updated, input_total)
+VALUES(?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+ON CONFLICT(day, hour_ms, model, source) DO UPDATE SET input = input + excluded.input, output = output + excluded.output,
 creation = creation + excluded.creation, cache_read = cache_read + excluded.cache_read,
+input_total = input_total + excluded.input_total,
 attempts = attempts + 1, updated = excluded.updated`, local.Format(dayFormat), hour.UnixMilli(), fact.Model, fact.Source,
-			fact.Input, fact.Output, fact.CacheCreation, fact.CacheRead, now.UnixMilli()); err != nil {
+			fact.Input, fact.Output, fact.CacheCreation, fact.CacheRead, now.UnixMilli(), inputTotal); err != nil {
 			return err
 		}
 	}

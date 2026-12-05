@@ -13,6 +13,8 @@ export interface JournalDay {
 
 export interface JournalUsage {
   input: number
+  /** 逐条归一后的输入总量（含缓存），与请求日志、渠道指标同一口径。 */
+  inputTotal: number
   output: number
   cacheCreation: number
   cacheRead: number

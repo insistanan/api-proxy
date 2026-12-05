@@ -158,6 +158,8 @@ export interface CacheKeepaliveStatus {
   reason?: string
   attempts: number
   inputTokens: number
+  /** 逐次归一后的输入总量，展示累计 Token 时与 output 相加。 */
+  inputTotalTokens: number
   cacheReadTokens: number
   cacheCreationTokens: number
   outputTokens: number

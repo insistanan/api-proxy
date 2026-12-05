@@ -30,6 +30,8 @@ export interface KeyHistoryDataPoint {
   cacheCreationTokens: number
   cacheReadTokens: number
   model?: string
+  // 后端逐条归一后的输入总量；同桶混有两种上游口径时用它做分母，不能再用原始 inputTokens。
+  totalInputTokens?: number
   cacheHitRate?: number
 }
 
@@ -114,6 +116,7 @@ export interface RequestStatsSummary extends GlobalStatsSummary {
 }
 
 export interface RequestStatsPoint extends GlobalHistoryDataPoint {
+  cacheHitRate: number
   retriedCount: number
   avgDurationMs: number
   avgFirstTokenMs: number

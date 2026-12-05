@@ -2,6 +2,7 @@ package metrics
 
 import (
 	"insistanan/api-proxy/internal/protocol/codec"
+	"insistanan/api-proxy/internal/protocol/tokenusage"
 	"sort"
 	"time"
 )
@@ -363,7 +364,7 @@ func (m *MetricsManager) calculateAggregatedTimeWindowsMultiURL(baseURLs []strin
 	for label, duration := range windows {
 		cutoff := now.Add(-duration)
 		var requestCount, successCount, failureCount int64
-		var inputTokens, outputTokens, cacheCreationTokens, cacheReadTokens int64
+		var inputTokens, outputTokens, cacheCreationTokens, cacheReadTokens, cacheInputTotal int64
 
 		// 遍历所有 BaseURL 和 Key 的组合
 		for _, baseURL := range baseURLs {
@@ -382,6 +383,8 @@ func (m *MetricsManager) calculateAggregatedTimeWindowsMultiURL(baseURLs []strin
 							outputTokens += record.OutputTokens
 							cacheCreationTokens += record.CacheCreationInputTokens
 							cacheReadTokens += record.CacheReadInputTokens
+							cacheInputTotal += tokenusage.TotalInputTokens(
+								record.InputTokens, record.CacheReadInputTokens, record.CacheCreationInputTokens)
 						}
 					}
 				}
@@ -393,10 +396,11 @@ func (m *MetricsManager) calculateAggregatedTimeWindowsMultiURL(baseURLs []strin
 			successRate = float64(successCount) / float64(requestCount) * 100
 		}
 
+		// 按记录逐条归一后再汇总：同一窗口里可能同时存在“input 含缓存”与
+		// “input 仅未缓存余量”两种上游，直接套公式会把混合口径算错。
 		cacheHitRate := float64(0)
-		denom := cacheReadTokens + inputTokens
-		if denom > 0 {
-			cacheHitRate = float64(cacheReadTokens) / float64(denom) * 100
+		if cacheInputTotal > 0 {
+			cacheHitRate = float64(cacheReadTokens) / float64(cacheInputTotal) * 100
 		}
 
 		result[label] = TimeWindowStats{

@@ -44,7 +44,7 @@
             <section class="panel-surface p-5">
               <p class="text-xs text-muted-foreground">{{ year === currentYear ? '今日用量' : `${year} 年用量` }}</p>
               <p class="mt-3 text-3xl font-semibold tabular-nums">
-                {{ compact.format(overviewTokens) }}
+                {{ formatCompactNumber(overviewTokens) }}
                 <span class="text-xs font-normal text-muted-foreground">Token</span>
               </p>
               <UiButton
@@ -60,14 +60,14 @@
             <section class="panel-surface p-5">
               <p class="text-xs text-muted-foreground">{{ detail?.date }} · 缓存命中</p>
               <p class="mt-3 text-3xl font-semibold tabular-nums">
-                {{ detail ? tokenShare(detail.upstream.cacheRead, inputTotal(detail.upstream)) : '—' }}
+                {{ detail ? cacheHitShare(detail.upstream) : '—' }}
               </p>
               <p class="mt-4 text-xs leading-5 text-muted-foreground">熟悉的上下文，再次派上用场。</p>
             </section>
             <button class="panel-surface p-5 text-left" @click="go('forest')">
               <p class="text-xs text-muted-foreground">海上的绿意</p>
               <p class="mt-3 text-3xl font-semibold tabular-nums">
-                {{ number.format(totalTrees) }}
+                {{ formatNumber(totalTrees) }}
                 <span class="text-sm font-normal text-muted-foreground">棵树</span>
               </p>
               <p class="mt-4 text-xs text-primary">{{ world?.islands || 0 }} 座岛屿 · 去森林走走 →</p>
@@ -105,7 +105,7 @@
         </header>
         <div class="py-3">
           <p class="text-xs tracking-widest text-muted-foreground">TODAY'S FOOTPRINT</p>
-          <p class="ticket-total mt-3 font-semibold tabular-nums">{{ number.format(detail.tokens) }}</p>
+          <p class="ticket-total mt-3 font-semibold tabular-nums">{{ formatNumber(detail.tokens) }}</p>
           <p class="mt-2 text-sm text-muted-foreground">Token</p>
         </div>
         <dl class="space-y-2 border-t border-dashed border-border pt-5">
@@ -129,7 +129,7 @@
           </div>
         </div>
         <p v-if="growth" class="border-t border-dashed border-border pt-5 text-center text-sm text-primary">
-          这一天，海上多了 {{ number.format(dayTrees) }} 棵树。
+          这一天，海上多了 {{ formatNumber(dayTrees) }} 棵树。
         </p>
         <p class="text-center text-xs text-muted-foreground">{{ status?.timeZone }}</p>
       </article>
@@ -208,14 +208,14 @@ import UiAlert from '@/shared/ui/feedback/Alert.vue'
 import UiButton from '@/shared/ui/button/Button.vue'
 import AppDialog from '@/shared/components/overlay/AppDialog.vue'
 import { useAutoRefresh } from '@/shared/composables/useAutoRefresh'
+import { formatCompactNumber, formatNumber } from '@/shared/utils/format'
 import type { ForestDay, ForestEvent, ForestTree } from '@/types/forest'
 import { useUsageJournal } from '@/features/usage-journal/store'
 import {
+  cacheHitShare,
   countTrees,
   coverageText,
   exportTicket,
-  inputTotal,
-  number,
   reportRows,
   tokenShare
 } from '@/features/usage-journal/presentation'
@@ -271,7 +271,6 @@ const eventDate = computed(
 const year = computed(() => Number(days.value[0]?.date.slice(0, 4)))
 const currentYear = computed(() => Number(status.value?.today.slice(0, 4)))
 const firstYear = computed(() => Number(status.value?.enabledAt?.slice(0, 4)))
-const compact = new Intl.NumberFormat('zh-CN', { notation: 'compact', maximumFractionDigits: 1 })
 const overviewTokens = computed(() =>
   year.value === currentYear.value
     ? days.value.find(day => day.date === status.value?.today)?.tokens || 0

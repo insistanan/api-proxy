@@ -44,21 +44,23 @@ type Source struct {
 }
 
 type Status struct {
-	ID               string  `json:"id"`
-	EntryProtocol    string  `json:"entryProtocol"`
-	UpstreamProtocol string  `json:"upstreamProtocol"`
-	CacheMode        string  `json:"cacheMode,omitempty"`
-	SnapshotAt       int64   `json:"snapshotAt,omitempty"`
-	NextHeartbeatAt  int64   `json:"nextHeartbeatAt,omitempty"`
-	LastAt           int64   `json:"lastAt,omitempty"`
-	ExpiresAt        int64   `json:"expiresAt,omitempty"`
-	ConversationID   string  `json:"conversationId"`
-	ChannelID        string  `json:"channelId"`
-	Model            string  `json:"model"`
-	State            string  `json:"state"`
-	Reason           string  `json:"reason,omitempty"`
-	Attempts         int     `json:"attempts"`
-	InputTokens      int64   `json:"inputTokens"`
+	ID               string `json:"id"`
+	EntryProtocol    string `json:"entryProtocol"`
+	UpstreamProtocol string `json:"upstreamProtocol"`
+	CacheMode        string `json:"cacheMode,omitempty"`
+	SnapshotAt       int64  `json:"snapshotAt,omitempty"`
+	NextHeartbeatAt  int64  `json:"nextHeartbeatAt,omitempty"`
+	LastAt           int64  `json:"lastAt,omitempty"`
+	ExpiresAt        int64  `json:"expiresAt,omitempty"`
+	ConversationID   string `json:"conversationId"`
+	ChannelID        string `json:"channelId"`
+	Model            string `json:"model"`
+	State            string `json:"state"`
+	Reason           string `json:"reason,omitempty"`
+	Attempts         int    `json:"attempts"`
+	InputTokens      int64  `json:"inputTokens"`
+	// InputTotal 是逐次归一后的输入总量，避免总量式上游把缓存读取重复计入展示合计。
+	InputTotal       int64   `json:"inputTotalTokens"`
 	CacheRead        int64   `json:"cacheReadTokens"`
 	CacheCreation    int64   `json:"cacheCreationTokens"`
 	OutputTokens     int64   `json:"outputTokens"`
@@ -342,7 +344,7 @@ func (t *Turn) Result(attemptID string, success bool, usage *types.Usage) {
 	}
 	e.success = true
 	e.snapshot.baseline = read + creation
-	e.snapshot.baselineHit = float64(read+creation) * 100 / float64(input+read+creation)
+	e.snapshot.baselineHit = tokenusage.CacheCoverageRate(input, read, creation)
 	e.status.BaselineCacheHit = e.snapshot.baselineHit
 	e.snapshot.read = read
 }

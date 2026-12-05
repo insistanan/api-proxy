@@ -114,7 +114,8 @@ let refreshTimer: ReturnType<typeof setInterval> | undefined
 const modeNames = { prefix: '缓存断点', implicit: '隐式缓存', explicit: '缓存资源续期' }
 
 function totalTokens(session: CacheKeepaliveStatus) {
-  return session.inputTokens + session.cacheReadTokens + session.cacheCreationTokens + session.outputTokens
+  // 用后端归一后的输入总量；总量式上游的 input 已含缓存，再加读/写会重复计数。
+  return session.inputTotalTokens + session.outputTokens
 }
 
 async function refresh() {

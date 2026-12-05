@@ -136,7 +136,7 @@ const series = computed(() => {
     case 'rates': return [
       { name: '成功率', data: data(point => point.requestCount ? point.successRate : null) },
       { name: '重试率', data: data(point => point.requestCount ? point.retriedCount / point.requestCount * 100 : null) },
-      { name: '缓存命中率', data: data(point => point.cacheReadTokens + point.inputTokens > 0 ? point.cacheReadTokens / (point.cacheReadTokens + point.inputTokens) * 100 : null) }
+      { name: '缓存命中率', data: data(point => point.requestCount ? point.cacheHitRate : null) }
     ]
     default: return []
   }

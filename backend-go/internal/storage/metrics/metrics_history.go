@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"insistanan/api-proxy/internal/infra/utils"
+	"insistanan/api-proxy/internal/protocol/tokenusage"
 )
 
 // ============ 历史数据查询方法（用于图表可视化）============
@@ -30,7 +31,10 @@ type KeyHistoryDataPoint struct {
 	CacheCreationInputTokens int64     `json:"cacheCreationTokens"`
 	CacheReadInputTokens     int64     `json:"cacheReadTokens"`
 	Model                    string    `json:"model"`
-	CacheHitRate             float64   `json:"cacheHitRate"`
+	// TotalInputTokens 是桶内逐条归一后的输入总量，供 CacheHitRate 与前端跨桶加权使用；
+	// InputTokens 仍是上游原值，两种上游混在一个桶里时不能再拿它当分母。
+	TotalInputTokens int64   `json:"totalInputTokens"`
+	CacheHitRate     float64 `json:"cacheHitRate"`
 }
 
 type historyWindow struct {
@@ -117,8 +121,9 @@ func (m *MetricsManager) GetKeyHistoricalStatsMultiURL(baseURLs []string, apiKey
 
 	window := newHistoryWindow(duration, interval)
 	buckets := make([]struct {
-		usage  GlobalHistoryDataPoint
-		models []string
+		usage      GlobalHistoryDataPoint
+		models     []string
+		cacheInput int64
 	}, window.count)
 	for _, baseURL := range baseURLs {
 		key, ok := m.keyMetrics[generateMetricsKey(baseURL, apiKey, channelIndex)]
@@ -132,6 +137,8 @@ func (m *MetricsManager) GetKeyHistoricalStatsMultiURL(baseURLs []string, apiKey
 			}
 			bucket := &buckets[index]
 			bucket.usage.addRecord(record)
+			bucket.cacheInput += tokenusage.TotalInputTokens(
+				record.InputTokens, record.CacheReadInputTokens, record.CacheCreationInputTokens)
 			if record.Model != "" {
 				bucket.models = append(bucket.models, record.Model)
 			}
@@ -140,6 +147,10 @@ func (m *MetricsManager) GetKeyHistoricalStatsMultiURL(baseURLs []string, apiKey
 	points := make([]KeyHistoryDataPoint, window.count)
 	for i, bucket := range buckets {
 		b := bucket.usage
+		cacheHitRate := float64(0)
+		if bucket.cacheInput > 0 {
+			cacheHitRate = float64(b.CacheReadTokens) / float64(bucket.cacheInput) * 100
+		}
 		points[i] = KeyHistoryDataPoint{
 			Timestamp:                window.start.Add(time.Duration(i+1) * interval),
 			RequestCount:             b.RequestCount,
@@ -151,7 +162,8 @@ func (m *MetricsManager) GetKeyHistoricalStatsMultiURL(baseURLs []string, apiKey
 			CacheCreationInputTokens: b.CacheCreationTokens,
 			CacheReadInputTokens:     b.CacheReadTokens,
 			Model:                    strings.Join(utils.DedupeStrings(bucket.models), ", "),
-			CacheHitRate:             historyPercent(b.CacheReadTokens, b.CacheReadTokens+b.InputTokens),
+			TotalInputTokens:         bucket.cacheInput,
+			CacheHitRate:             cacheHitRate,
 		}
 	}
 	return points

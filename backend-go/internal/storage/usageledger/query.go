@@ -23,6 +23,7 @@ type Day struct {
 
 type Tokens struct {
 	Input         int64 `json:"input"`
+	InputTotal    int64 `json:"inputTotal"`
 	Output        int64 `json:"output"`
 	CacheCreation int64 `json:"cacheCreation"`
 	CacheRead     int64 `json:"cacheRead"`
@@ -73,7 +74,7 @@ func (s *Store) Calendar(ctx context.Context, year int, now time.Time) ([]Day, e
 	coverage := active.coverageWindow(now)
 	fromDay, toDay := from.Format(dayFormat), to.Format(dayFormat)
 	query := `SELECT day,
-SUM(CASE WHEN source = 'upstream' THEN input + output + creation + cache_read ELSE 0 END),
+SUM(CASE WHEN source = 'upstream' THEN ` + bucketTotalSQL + ` ELSE 0 END),
 MAX(CASE WHEN source != 'upstream' THEN 1 ELSE 0 END)
 FROM usage_buckets WHERE day >= ? AND day < ? GROUP BY day`
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
@@ -184,7 +185,7 @@ func (s *Store) Daily(ctx context.Context, date string, now time.Time) (Detail, 
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM usage_gaps WHERE start_day <= ? AND end_day >= ?)`, date, date).Scan(&gap); err != nil {
 		return detail, err
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT source, SUM(input), SUM(output), SUM(creation), SUM(cache_read), SUM(attempts), MAX(updated)
+	rows, err := tx.QueryContext(ctx, `SELECT source, SUM(input), SUM(input_total), SUM(output), SUM(creation), SUM(cache_read), SUM(attempts), MAX(updated)
 FROM usage_buckets WHERE day = ? GROUP BY source`, date)
 	if err != nil {
 		return detail, err
@@ -195,7 +196,7 @@ FROM usage_buckets WHERE day = ? GROUP BY source`, date)
 		var source string
 		var value UsageTotal
 		var stamp int64
-		if err := rows.Scan(&source, &value.Input, &value.Output, &value.CacheCreation, &value.CacheRead, &value.Attempts, &stamp); err != nil {
+		if err := rows.Scan(&source, &value.Input, &value.InputTotal, &value.Output, &value.CacheCreation, &value.CacheRead, &value.Attempts, &stamp); err != nil {
 			return detail, err
 		}
 		updated = max(updated, stamp)
@@ -212,7 +213,8 @@ FROM usage_buckets WHERE day = ? GROUP BY source`, date)
 		return detail, err
 	}
 	detail.Coverage = coverage.status(date, gap || detail.Estimated.Attempts > 0 || detail.MissingAttempts > 0)
-	detail.Tokens = detail.Upstream.Input + detail.Upstream.Output + detail.Upstream.CacheCreation + detail.Upstream.CacheRead
+	// 总量用归一后的输入总量：input 对部分上游只是未缓存余量，直接与缓存相加会重复计数。
+	detail.Tokens = detail.Upstream.InputTotal + detail.Upstream.Output
 	// 由已去重的事实与覆盖缺口推导，已有账本也能得到稳定的票据版本。
 	detail.Revision = 1 + detail.Upstream.Attempts + detail.Estimated.Attempts + detail.MissingAttempts
 	if gap {
@@ -225,14 +227,14 @@ FROM usage_buckets WHERE day = ? GROUP BY source`, date)
 	}
 	if detail.Tokens > 0 {
 		query := `SELECT hour_ms FROM usage_buckets WHERE day = ? AND source = 'upstream'
-GROUP BY hour_ms ORDER BY SUM(input + output + creation + cache_read) DESC, hour_ms LIMIT 1`
+GROUP BY hour_ms ORDER BY SUM(` + bucketTotalSQL + `) DESC, hour_ms LIMIT 1`
 		var hour int64
 		if err := tx.QueryRowContext(ctx, query, date).Scan(&hour); err != nil {
 			return detail, err
 		}
 		peak := time.UnixMilli(hour).In(active.zone)
 		detail.PeakHour = &peak
-		rows, err := tx.QueryContext(ctx, `SELECT model, SUM(input + output + creation + cache_read) AS total
+		rows, err := tx.QueryContext(ctx, `SELECT model, SUM(`+bucketTotalSQL+`) AS total
 FROM usage_buckets WHERE day = ? AND source = 'upstream' GROUP BY model ORDER BY total DESC, model LIMIT 12`, date)
 		if err != nil {
 			return detail, err
