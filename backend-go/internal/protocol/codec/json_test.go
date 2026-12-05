@@ -1,6 +1,7 @@
 package codec
 
 import (
+	"encoding/json"
 	"math"
 	"strings"
 	"testing"
@@ -129,5 +130,22 @@ func TestFormatJSONForLog_StableMapKeyOrder(t *testing.T) {
 		if got := formatMapAsOneLine(oneLine); got != wantOneLine {
 			t.Fatalf("iteration %d one-line output drifted:\ngot:\n%s\nwant:\n%s", i, got, wantOneLine)
 		}
+	}
+}
+
+func BenchmarkFormatJSONForLog_MixedItems(b *testing.B) {
+	var payload any
+	err := json.Unmarshal([]byte(`{"input":[
+		{"role":"user","content":[{"type":"input_text","text":"请总结结果"}]},
+		{"type":"reasoning","summary":[{"type":"summary_text","text":"working"}]},
+		{"type":"function_call","name":"lookup","call_id":"call_1","arguments":"{}"},
+		{"type":"function_call_output","call_id":"call_1","output":"ok"}],
+		"content":[{"type":"tool_use","id":"tool_1","name":"lookup","input":{"z":"last","a":"first"}}]}`), &payload)
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		FormatJSONForLog(payload, 200)
 	}
 }

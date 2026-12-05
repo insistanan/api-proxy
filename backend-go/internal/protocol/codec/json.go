@@ -164,20 +164,24 @@ func imageSourceType(raw interface{}) (interface{}, bool) {
 	return map[string]interface{}{"type": source["type"]}, true
 }
 
-// compactContentRules 按 content 项类型列出日志中保留的字段及截断方式。
-var compactContentRules = func() map[string][]compactFieldRule {
+type compactContentRule struct {
+	fields     []compactFieldRule
+	codexInput bool
+}
+
+// compactContentRules 同时定义单行显示的类型、保留字段和 Codex 角色数组中的特殊项。
+var compactContentRules = func() map[string]compactContentRule {
 	textRules := []compactFieldRule{{"text", truncString(200)}}
-	return map[string][]compactFieldRule{
-		"text":        textRules,
-		"input_text":  textRules,
-		"output_text": textRules,
-		"tool_use":    {{"id", keepString}, {"name", keepString}, {"input", truncInput(200)}},
-		"tool_result": {{"tool_use_id", keepString}, {"content", truncString(200)}, {"is_error", keepBool}},
-		"image":       {{"source", imageSourceType}},
-		// Codex Responses 特殊项
-		"reasoning":            {{"summary", keepAny}, {"encrypted_content", truncString(100)}, {"content", keepAny}},
-		"function_call":        {{"call_id", keepString}, {"name", keepString}, {"arguments", truncString(200)}},
-		"function_call_output": {{"call_id", keepString}, {"output", truncString(200)}},
+	return map[string]compactContentRule{
+		"text":                 {fields: textRules},
+		"input_text":           {fields: textRules},
+		"output_text":          {fields: textRules},
+		"tool_use":             {fields: []compactFieldRule{{"id", keepString}, {"name", keepString}, {"input", truncInput(200)}}},
+		"tool_result":          {fields: []compactFieldRule{{"tool_use_id", keepString}, {"content", truncString(200)}, {"is_error", keepBool}}},
+		"image":                {fields: []compactFieldRule{{"source", imageSourceType}}},
+		"reasoning":            {fields: []compactFieldRule{{"summary", keepAny}, {"encrypted_content", truncString(100)}, {"content", keepAny}}, codexInput: true},
+		"function_call":        {fields: []compactFieldRule{{"call_id", keepString}, {"name", keepString}, {"arguments", truncString(200)}}, codexInput: true},
+		"function_call_output": {fields: []compactFieldRule{{"call_id", keepString}, {"output", truncString(200)}}, codexInput: true},
 	}
 }()
 
@@ -191,7 +195,7 @@ func compactContentArray(contents []interface{}) []interface{} {
 
 			if contentType, ok := contentMap["type"].(string); ok {
 				compact["type"] = contentType
-				for _, rule := range compactContentRules[contentType] {
+				for _, rule := range compactContentRules[contentType].fields {
 					raw, present := contentMap[rule.key]
 					if !present {
 						continue
@@ -405,13 +409,18 @@ func sortedKeys(m map[string]interface{}) []string {
 	return keys
 }
 
+func formatJSONField(key, encodedValue string) string {
+	return string(MustMarshal(key)) + ": " + encodedValue
+}
+
 // formatMapAsOneLine 将map格式化为单行JSON
 func formatMapAsOneLine(m map[string]interface{}) string {
 	if len(m) == 0 {
 		return "{}"
 	}
 
-	var pairs []string
+	var inline [8]string
+	pairs := inline[:0]
 	// 按照特定顺序输出字段（type优先，然后其他字段）
 	if typeVal, ok := m["type"]; ok {
 		typeJSON := MustMarshal(typeVal)
@@ -424,34 +433,28 @@ func formatMapAsOneLine(m map[string]interface{}) string {
 			continue // 已经处理过
 		}
 		v := m[k]
-		keyJSON := MustMarshal(k)
-
 		// 对于input字段，使用紧凑的单行显示
 		if k == "input" {
 			if inputMap, ok := v.(map[string]interface{}); ok {
-				valueStr := formatInputMapCompact(inputMap)
-				pairs = append(pairs, string(keyJSON)+": "+valueStr)
+				pairs = append(pairs, formatJSONField(k, formatInputMapCompact(inputMap)))
 				continue
 			}
 		}
 
 		// 对于长字符串字段（如 encrypted_content, arguments, output），进行截断
-		if k == "encrypted_content" || k == "arguments" || k == "output" || k == "text" {
-			if strVal, ok := v.(string); ok {
-				maxLen := 100
-				if k == "arguments" || k == "output" || k == "text" {
-					maxLen = 200
-				}
-				if truncated := utils.TruncateRunes(strVal, maxLen); truncated != strVal {
-					valueJSON := MustMarshal(truncated)
-					pairs = append(pairs, string(keyJSON)+": "+string(valueJSON))
-					continue
-				}
+		if str, ok := v.(string); ok {
+			truncated := str
+			switch k {
+			case "encrypted_content":
+				truncated = utils.TruncateRunes(str, 100)
+			case "arguments", "output", "text":
+				truncated = utils.TruncateRunes(str, 200)
+			}
+			if truncated != str {
+				v = truncated
 			}
 		}
-
-		valueJSON := MustMarshal(v)
-		pairs = append(pairs, string(keyJSON)+": "+string(valueJSON))
+		pairs = append(pairs, formatJSONField(k, string(MustMarshal(v))))
 	}
 
 	return "{" + strings.Join(pairs, ", ") + "}"
@@ -463,11 +466,10 @@ func formatInputMapCompact(m map[string]interface{}) string {
 		return "{}"
 	}
 
-	var pairs []string
+	var inline [8]string
+	pairs := inline[:0]
 	for _, k := range sortedKeys(m) {
-		keyJSON := MustMarshal(k)
-		valueJSON := MustMarshal(m[k])
-		pairs = append(pairs, string(keyJSON)+": "+string(valueJSON))
+		pairs = append(pairs, formatJSONField(k, string(MustMarshal(m[k]))))
 	}
 
 	return "{" + strings.Join(pairs, ", ") + "}"
@@ -525,16 +527,6 @@ func formatMessageAsOneLine(m map[string]interface{}) string {
 	return "{" + strings.Join(parts, ", ") + "}"
 }
 
-// codexItemTypes 是 Codex Responses input 数组中的特殊项类型。
-var codexItemTypes = map[string]bool{"reasoning": true, "function_call": true, "function_call_output": true}
-
-// compactItemTypes 是日志中压缩为单行的项类型：content 项加 Codex 特殊项。
-var compactItemTypes = map[string]bool{
-	"text": true, "tool_use": true, "tool_result": true, "image": true,
-	"input_text": true, "output_text": true,
-	"reasoning": true, "function_call": true, "function_call_output": true,
-}
-
 // joinCompactItems 把已单行化的数组项按缩进逐行拼接。
 func joinCompactItems(items []string, indent string) string {
 	return "[\n" + indent + "  " + strings.Join(items, ",\n"+indent+"  ") + "\n" + indent + "]"
@@ -570,7 +562,7 @@ func formatJSONWithCompactArrays(data interface{}, indent string, depth int) str
 		if firstItem, ok := v[0].(map[string]interface{}); ok {
 			typeVal, _ := firstItem["type"].(string)
 			_, hasRole := firstItem["role"]
-			isCompactContent = compactItemTypes[typeVal]
+			_, isCompactContent = compactContentRules[typeVal]
 			isInputArray = hasRole
 		} else if _, ok := v[0].(string); ok {
 			// 元素全是字符串时视为已简化为工具名的 tools 数组
@@ -604,7 +596,7 @@ func formatJSONWithCompactArrays(data interface{}, indent string, depth int) str
 				switch {
 				case hasRole:
 					items[i] = formatMessageAsOneLine(itemMap)
-				case codexItemTypes[typeVal]:
+				case compactContentRules[typeVal].codexInput:
 					items[i] = formatMapAsOneLine(itemMap)
 				default:
 					items[i] = formatJSONWithCompactArrays(item, "", depth+1)
@@ -645,7 +637,8 @@ func formatJSONWithCompactArrays(data interface{}, indent string, depth int) str
 		}
 
 		// content 项和 Codex 特殊项使用紧凑的单行显示
-		if typeVal, _ := v["type"].(string); compactItemTypes[typeVal] {
+		typeVal, _ := v["type"].(string)
+		if _, ok := compactContentRules[typeVal]; ok {
 			return formatMapAsOneLine(v)
 		}
 
@@ -654,8 +647,7 @@ func formatJSONWithCompactArrays(data interface{}, indent string, depth int) str
 		items := make([]string, len(keys))
 		for i, k := range keys {
 			value := formatJSONWithCompactArrays(v[k], indent+"  ", depth+1)
-			keyJSON := MustMarshal(k)
-			items[i] = indent + "  " + string(keyJSON) + ": " + value
+			items[i] = indent + "  " + string(MustMarshal(k)) + ": " + value
 		}
 		return "{\n" + strings.Join(items, ",\n") + "\n" + indent + "}"
 
