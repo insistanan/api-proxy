@@ -89,20 +89,50 @@ func TestActiveChannelActivityCountsBranchesAndReleasesReferences(t *testing.T) 
 	finishAgain()
 }
 
-func TestActiveChannelActivityMarksUnidentifiedBranchesWithoutInflatingCount(t *testing.T) {
+func TestActiveChannelActivityCountsEachUnidentifiedRequest(t *testing.T) {
 	s := &ChannelScheduler{}
 	finishUnknown := s.TrackChannelConversation(ChannelKindMessages, "channel-a", "conversation-1", "")
 	finishParallel := s.TrackChannelConversation(ChannelKindMessages, "channel-a", "conversation-1", "")
-	require.Equal(t, ChannelActivity{Conversations: 1, Branches: 1, UnidentifiedConversations: 1}, s.ActiveChannelActivity(ChannelKindMessages, "channel-a"))
+	finishSubagent := s.TrackChannelConversation(ChannelKindMessages, "channel-a", "conversation-1", "")
+	require.Equal(t, ChannelActivity{Conversations: 1, Branches: 3, UnidentifiedConversations: 1}, s.ActiveChannelActivity(ChannelKindMessages, "channel-a"))
 	finishMain := s.TrackChannelConversation(ChannelKindMessages, "channel-a", "conversation-1", "main")
 	finishSide := s.TrackChannelConversation(ChannelKindMessages, "channel-a", "conversation-1", "side")
-	require.Equal(t, ChannelActivity{Conversations: 1, Branches: 2, UnidentifiedConversations: 1}, s.ActiveChannelActivity(ChannelKindMessages, "channel-a"))
+	require.Equal(t, ChannelActivity{Conversations: 1, Branches: 5, UnidentifiedConversations: 1}, s.ActiveChannelActivity(ChannelKindMessages, "channel-a"))
+	finishUnknown()
 	finishUnknown()
 	finishParallel()
+	finishSubagent()
 	require.Equal(t, ChannelActivity{Conversations: 1, Branches: 2}, s.ActiveChannelActivity(ChannelKindMessages, "channel-a"))
 	finishMain()
 	finishSide()
 	require.Equal(t, ChannelActivity{}, s.ActiveChannelActivity(ChannelKindMessages, "channel-a"))
+	require.Empty(t, s.activeConversations)
+}
+
+func TestAdmitChannelConversationLimitsUnidentifiedRequestsAndKeepsKnownBranches(t *testing.T) {
+	s := &ChannelScheduler{}
+	releases := make([]func(), 0, 3)
+	for range 3 {
+		release, err := s.AdmitChannelConversation(ChannelKindMessages, "channel-a", "conversation-1", "", 3)
+		require.NoError(t, err)
+		releases = append(releases, release)
+	}
+	_, err := s.AdmitChannelConversation(ChannelKindMessages, "channel-a", "conversation-1", "", 3)
+	require.ErrorIs(t, err, ErrBranchCapacity)
+	releases[0]()
+	main, err := s.AdmitChannelConversation(ChannelKindMessages, "channel-a", "conversation-1", "main", 3)
+	require.NoError(t, err)
+	// 已登记的分支再次请求不额外占用额度。
+	mainRetry, err := s.AdmitChannelConversation(ChannelKindMessages, "channel-a", "conversation-1", "main", 3)
+	require.NoError(t, err)
+	_, err = s.AdmitChannelConversation(ChannelKindMessages, "channel-a", "conversation-1", "side", 3)
+	require.ErrorIs(t, err, ErrBranchCapacity)
+	require.Equal(t, 3, s.ActiveChannelActivity(ChannelKindMessages, "channel-a").Branches)
+	main()
+	mainRetry()
+	releases[1]()
+	releases[2]()
+	require.Empty(t, s.activeConversations)
 }
 
 // createTestConfigManager 创建测试用配置管理器

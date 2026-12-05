@@ -58,7 +58,7 @@ const items = computed<MetricItem[]>(() => {
     },
     {
       label: '总 Token', value: formatStatNumber(summary.totalInputTokens + summary.totalOutputTokens), rawValue: formatStatNumber(summary.totalInputTokens + summary.totalOutputTokens),
-      detail: `输入 ${formatStatNumber(summary.totalInputTokens)} · 输出 ${formatStatNumber(summary.totalOutputTokens)}`, icon: 'mdi-database', color: chartColor('violet')
+      detail: `输入总量 ${formatStatNumber(summary.totalInputTokens)} · 输出 ${formatStatNumber(summary.totalOutputTokens)}`, icon: 'mdi-database', color: chartColor('violet')
     },
     {
       label: '缓存命中率', value: formatStatPercent(summary.cacheHitRate), rawValue: formatStatPercent(summary.cacheHitRate),

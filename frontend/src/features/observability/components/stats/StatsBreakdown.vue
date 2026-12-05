@@ -27,7 +27,7 @@
     <div v-else class="breakdown-table-wrap" :aria-busy="loading">
       <table class="breakdown-table">
         <thead>
-          <tr><th>{{ heading }}</th><th>尝试 / 占比</th><th>成功 / 成功率</th><th>未成功 / 比例</th><th>输入 Token</th><th>输出 Token</th><th>总 Token</th><th>平均耗时</th><th aria-label="操作"></th></tr>
+          <tr><th>{{ heading }}</th><th>尝试 / 占比</th><th>成功 / 成功率</th><th>未成功 / 比例</th><th>输入总量（含缓存）</th><th>输出 Token</th><th>总 Token</th><th>平均耗时</th><th aria-label="操作"></th></tr>
         </thead>
         <tbody>
           <tr v-for="row in pageRows" :key="row.name">
@@ -133,7 +133,7 @@ function displayName(name: string) {
 const select = (name: string, drill: boolean) => emit('select', { kind: tab.value, name, drill })
 function exportRows() {
   downloadCsv(`调用统计-${heading.value}.csv`,
-    [heading.value || '名称', '上游尝试', '占比(%)', '成功', '成功率(%)', '未成功', '输入 Token', '输出 Token', '总 Token', '平均耗时(ms)'],
+    [heading.value || '名称', '上游尝试', '占比(%)', '成功', '成功率(%)', '未成功', '输入总量（含缓存）', '输出 Token', '总 Token', '平均耗时(ms)'],
     rows.value.map(row => [displayName(row.name), row.requestCount, share(row.requestCount), row.successCount, row.successRate, row.failureCount, row.inputTokens, row.outputTokens, row.totalTokens, row.avgDurationMs]))
 }
 </script>

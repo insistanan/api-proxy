@@ -20,6 +20,7 @@ import (
 // MessagesResponsesProvider 将 Claude Messages 入口请求转换为 OpenAI Responses 上游协议。
 // 字段仅在单次请求生命周期内使用（handler 内同一实例会串联 Convert/Stream）。
 type MessagesResponsesProvider struct {
+	streamInputTotal
 	chainStore     ResponseChains
 	cacheLease     *CacheLease
 	conversationID string
@@ -160,7 +161,10 @@ func (p *MessagesResponsesProvider) HandleStreamResponseCtx(ctx context.Context,
 			if line == "" {
 				continue
 			}
-			for _, event := range state.processLine(line) {
+			events := state.processLine(line)
+			// 先登记总量再发事件，消费端处理 message_delta 时已能读到同一轮的值。
+			p.store(state.inputTotalTokens)
+			for _, event := range events {
 				if !send(event) {
 					return
 				}

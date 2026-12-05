@@ -8,6 +8,7 @@ import (
 
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
+	"insistanan/api-proxy/internal/protocol/tokenusage"
 	"insistanan/api-proxy/internal/protocol/types"
 )
 
@@ -175,23 +176,22 @@ func cacheTTL(root gjson.Result) (time.Duration, error) {
 	return ttl, nil
 }
 
-func usageNumbers(usage *types.Usage) (input, read, creation, output int64, err error) {
+func usageNumbers(usage *types.Usage) (tokens tokenusage.AttemptTokens, output int64, err error) {
 	if usage == nil || usage.Estimated || usage.UnattributedCacheInput != nil {
-		return 0, 0, 0, 0, errors.New("上游未返回可信的缓存用量，停止保活")
+		return tokens, 0, errors.New("上游未返回可信的缓存用量，停止保活")
 	}
 	for _, value := range []int{usage.InputTokens, usage.CacheReadInputTokens, usage.CacheCreationInputTokens,
 		usage.CacheCreation5mInputTokens, usage.CacheCreation1hInputTokens, usage.OutputTokens} {
 		if value < 0 || value > 1000000000 {
-			return 0, 0, 0, 0, errors.New("上游返回的缓存用量超出有效范围")
+			return tokens, 0, errors.New("上游返回的缓存用量超出有效范围")
 		}
 	}
-	input, read, creation, output = int64(usage.InputTokens), int64(usage.CacheReadInputTokens),
-		int64(usage.CacheCreationInputTokens), int64(usage.OutputTokens)
-	if creation == 0 {
-		creation = int64(usage.CacheCreation5mInputTokens) + int64(usage.CacheCreation1hInputTokens)
+	tokens, err = tokenusage.AttemptNumbers(usage)
+	if err != nil {
+		return tokenusage.AttemptTokens{}, 0, err
 	}
-	if input+read+creation == 0 {
-		err = errors.New("上游未返回有效输入用量，停止保活")
+	if tokens.Input+tokens.CacheRead+tokens.CacheCreation == 0 {
+		return tokens, 0, errors.New("上游未返回有效输入用量，停止保活")
 	}
-	return
+	return tokens, int64(usage.OutputTokens), nil
 }

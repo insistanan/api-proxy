@@ -39,6 +39,9 @@ func updateCollectedUsage(collected *CollectedUsageData, usageData CollectedUsag
 	if usageData.CacheTTL != "" {
 		collected.CacheTTL = usageData.CacheTTL
 	}
+	if usageData.InputTotalTokens > 0 {
+		collected.InputTotalTokens = usageData.InputTotalTokens
+	}
 }
 
 // CheckEventUsageStatus 检测事件是否包含 usage 字段

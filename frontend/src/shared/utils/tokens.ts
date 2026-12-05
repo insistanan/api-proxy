@@ -15,7 +15,7 @@ export function totalInputTokens(input?: number, cacheRead?: number, cacheCreati
 }
 
 /**
- * 缓存命中率口径（%），与后端 tokenusage.CacheHitRate 对齐。
+ * 缓存命中率口径（%），与后端请求日志、渠道指标的归一结果一致。
  *
  * 上游对 input 的报法不一致：
  * - 多数中转/OpenAI/Gemini：input 是本次输入总量，cache_read 是它的子集；
@@ -27,8 +27,8 @@ export function totalInputTokens(input?: number, cacheRead?: number, cacheCreati
  * 注意：汇总一个时间窗口时不能先加总原始 inputTokens 再调用本函数——同一窗口常混有两种
  * 上游，应先对每条记录调用 totalInputTokens 再求和（见各图表的分桶累加）。
  */
-export function cacheHitRate(input?: number, cacheRead?: number, cacheCreation?: number): number | undefined {
-  const total = totalInputTokens(input, cacheRead, cacheCreation)
+export function cacheHitRate(input?: number, cacheRead?: number, cacheCreation?: number, inputTotal?: number): number | undefined {
+  const total = inputTotal ?? totalInputTokens(input, cacheRead, cacheCreation)
   if (total <= 0) return undefined
   const readTokens = Math.max(0, cacheRead ?? 0)
   return (readTokens / total) * 100

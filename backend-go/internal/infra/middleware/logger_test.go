@@ -17,6 +17,7 @@ func newTestContext(t *testing.T, method, path string) *gin.Context {
 	return c
 }
 
+// 访问日志与 Auth-Success 共用同一静默判定：轮询端点静默，详情与写操作仍记录。
 func TestIsSilentRequest_DefaultPollingEndpoints(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -28,6 +29,7 @@ func TestIsSilentRequest_DefaultPollingEndpoints(t *testing.T) {
 		{"闸门待确认列表带查询参数", http.MethodGet, "/api/security/gate/pending?limit=10", true},
 		{"森林世界", http.MethodGet, "/api/forest/world", true},
 		{"森林计时器", http.MethodGet, "/api/forest/timer", true},
+		{"上游渠道列表", http.MethodGet, "/api/responses/channels", true},
 		{"健康检查", http.MethodGet, "/health", true},
 		{"预检", http.MethodOptions, "/api/security/gate/pending", true},
 		{"会话列表入口", http.MethodGet, "/api/conversations", true},
@@ -35,38 +37,14 @@ func TestIsSilentRequest_DefaultPollingEndpoints(t *testing.T) {
 		{"会话详情保留日志", http.MethodGet, "/api/conversations/conv_1", false},
 		{"命令决定保留日志", http.MethodPost, "/api/security/gate/pending/1/decision", false},
 		{"森林访问保留日志", http.MethodPost, "/api/forest/visit", false},
-		{"渠道列表不在此名单", http.MethodGet, "/api/settings/gateway", false},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			c := newTestContext(t, tt.method, tt.path)
-			if got := isDefaultSilentRequest(c, defaultSkipPrefixes); got != tt.want {
-				t.Fatalf("isDefaultSilentRequest(%s %s) = %v，期望 %v", tt.method, tt.path, got, tt.want)
-			}
-		})
-	}
-}
-
-// Auth-Success 复用同一判定：轮询端点必须静默，详情与写操作仍记录。
-func TestIsPollingEndpoint_MatchesSilentList(t *testing.T) {
-	tests := []struct {
-		name   string
-		method string
-		path   string
-		want   bool
-	}{
-		{"闸门待确认列表", http.MethodGet, "/api/security/gate/pending", true},
-		{"森林世界", http.MethodGet, "/api/forest/world", true},
-		{"会话列表入口", http.MethodGet, "/api/conversations", true},
-		{"会话详情", http.MethodGet, "/api/conversations/conv_1", false},
-		{"上游渠道列表", http.MethodGet, "/api/responses/channels", true},
+		{"网关设置不在此名单", http.MethodGet, "/api/settings/gateway", false},
 		{"普通管理接口", http.MethodGet, "/api/settings", false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			c := newTestContext(t, tt.method, tt.path)
-			if got := isPollingEndpoint(c); got != tt.want {
-				t.Fatalf("isPollingEndpoint(%s %s) = %v，期望 %v", tt.method, tt.path, got, tt.want)
+			if got := isSilentRequest(c); got != tt.want {
+				t.Fatalf("isSilentRequest(%s %s) = %v，期望 %v", tt.method, tt.path, got, tt.want)
 			}
 		})
 	}

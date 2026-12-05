@@ -72,6 +72,20 @@ func TestUpstreamRequestBodyDeltaRoundTrip(t *testing.T) {
 	require.Equal(t, normalizedUpstream, detail[1].Body)
 }
 
+func TestBodyDeltaPreservesNonUTF8Bytes(t *testing.T) {
+	// 已生成的差分可能引用非 UTF-8 正文；按字符计数定位后应复制原始字节。
+	base, middle := "前\xff旧\xfe后", "新"
+	columns := bodyColumns{
+		bodyHash: sql.NullString{String: "delta", Valid: true}, baseHash: sql.NullString{String: "base", Valid: true},
+		storedBody: []byte(middle), baseBody: []byte(base),
+		encoding: sql.NullString{Valid: true}, baseEncoding: sql.NullString{Valid: true},
+		prefixRunes: sql.NullInt64{Int64: 2, Valid: true}, suffixRunes: sql.NullInt64{Int64: 2, Valid: true},
+	}
+	body, err := columns.resolve("")
+	require.NoError(t, err)
+	require.Equal(t, "前\xff新\xfe后", body)
+}
+
 // 大正文按长度压缩入库，编码名留痕；读取路径自动解压。
 func TestLargeBodyCompressedRoundTrip(t *testing.T) {
 	store, err := Open(filepath.Join(t.TempDir(), "logs.db"))
@@ -95,6 +109,52 @@ func TestLargeBodyCompressedRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, entries, 1)
 	require.Equal(t, normalized, entries[0].Body)
+}
+
+// 上游正文只是删掉客户端正文中的一段时，中间段为空仍建差分；差分键与完整正文键不相交。
+func TestUpstreamBodyWithRemovedSegmentStoresEmptyDelta(t *testing.T) {
+	store, err := Open(filepath.Join(t.TempDir(), "logs.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+
+	head, tail := strings.Repeat("头", 4000), strings.Repeat("尾", 4000)
+	client := head + `"removed":"field",` + tail
+	require.NoError(t, store.RecordTraffic(TrafficLog{RequestID: "req", Phase: PhaseClientRequest, Body: client}))
+	require.NoError(t, store.RecordTraffic(TrafficLog{RequestID: "req", Phase: PhaseUpstreamRequest, Body: head + tail}))
+	require.NoError(t, store.Flush())
+
+	var hash string
+	var size int
+	require.NoError(t, store.readDB.QueryRow(`SELECT body_hash, LENGTH(body) FROM traffic_bodies WHERE base_hash != ''`).Scan(&hash, &size))
+	require.True(t, strings.HasPrefix(hash, deltaHashPrefix))
+	require.Zero(t, size)
+	entries, err := store.QueryTrafficByRequestID(context.Background(), "req")
+	require.NoError(t, err)
+	require.Len(t, entries, 2)
+	require.Equal(t, head+tail, entries[1].Body)
+}
+
+// 基准正文损坏时上游正文按完整正文写入，日志写入不能因此被永久重试卡住。
+func TestCorruptDeltaBaseDoesNotBlockWrites(t *testing.T) {
+	store, err := Open(filepath.Join(t.TempDir(), "logs.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+
+	shared := strings.Repeat("z", 20000)
+	require.NoError(t, store.RecordTraffic(TrafficLog{RequestID: "req", Phase: PhaseClientRequest, Body: shared}))
+	require.NoError(t, store.Flush())
+	_, err = store.db.Exec(`UPDATE traffic_bodies SET encoding = 'unknown'`)
+	require.NoError(t, err)
+
+	require.NoError(t, store.RecordTraffic(TrafficLog{RequestID: "req", Phase: PhaseUpstreamRequest, Body: shared + "tail"}))
+	require.NoError(t, store.Flush())
+	var deltas int
+	require.NoError(t, store.readDB.QueryRow(`SELECT COUNT(*) FROM traffic_bodies WHERE base_hash != ''`).Scan(&deltas))
+	require.Zero(t, deltas)
+	var body []byte
+	require.NoError(t, store.readDB.QueryRow(`SELECT b.body FROM traffic_logs t JOIN traffic_body_refs r ON r.traffic_id = t.id
+		JOIN traffic_bodies b ON b.body_hash = r.body_hash WHERE t.phase = ?`, PhaseUpstreamRequest).Scan(&body))
+	require.NotEmpty(t, body)
 }
 
 // 差分基准缺失时必须明确报错，不能返回半份正文。
@@ -171,7 +231,9 @@ func TestPurgeKeepsReferencedDeltaBase(t *testing.T) {
 
 	var hash string
 	require.NoError(t, store.readDB.QueryRow(`SELECT body_hash FROM traffic_bodies WHERE base_hash = ''`).Scan(&hash))
-	// 模拟基准正文已过保留期：清理候选必须先检查差分行引用。
+	// 模拟基准正文已过保留期且客户端行的引用已不在：只剩差分行的 base_hash 能保护它。
+	_, err = store.db.Exec(`DELETE FROM traffic_body_refs WHERE body_hash = ?`, hash)
+	require.NoError(t, err)
 	old := RetentionCutoff(time.Now()).Add(-time.Hour).UnixMilli()
 	_, err = store.db.Exec(`UPDATE traffic_bodies SET created_at = ? WHERE body_hash = ?`, old, hash)
 	require.NoError(t, err)
@@ -184,6 +246,18 @@ func TestPurgeKeepsReferencedDeltaBase(t *testing.T) {
 	entries, err := store.QueryTrafficByRequestID(context.Background(), "req")
 	require.NoError(t, err)
 	require.Equal(t, shared+"tail", entries[1].Body)
+
+	// 引用都已不在时，删除差分行要连带删掉失去最后一个依赖的基准。
+	tx, err := store.db.Begin()
+	require.NoError(t, err)
+	_, err = tx.Exec(`DELETE FROM traffic_body_refs`)
+	require.NoError(t, err)
+	var delta string
+	require.NoError(t, tx.QueryRow(`SELECT body_hash FROM traffic_bodies WHERE base_hash = ?`, hash).Scan(&delta))
+	require.NoError(t, deleteUnreferencedBody(context.Background(), tx, delta))
+	require.NoError(t, tx.QueryRow(`SELECT COUNT(*) FROM traffic_bodies`).Scan(&count))
+	require.Zero(t, count)
+	require.NoError(t, tx.Rollback())
 
 	_, err = store.Purge(context.Background(), PurgeOptions{All: true})
 	require.NoError(t, err)

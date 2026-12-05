@@ -1,6 +1,8 @@
 // 执行门禁：先检查行尾和嵌套 dist，再校验目录在 AGENTS.md 中的登记，
-// 然后并行运行后端与前端检查。Git 暂存区隔离构建默认只在 CI 或 --full 时执行，
+// 然后并行运行 lint、架构边界与测试。Git 暂存区隔离构建默认只在 CI 或 --full 时执行，
 // 避免本地每次验证都重复做一次完整前端与 Go 构建。
+// 测试分两层：默认（日常与 PR）跑核心护栏 + 增量测试，并跳过 testing.Short() 标记的慢测试；
+// --full（main、发版）跑全量回归。--base <ref> 让增量判定额外包含 <ref>...HEAD 的提交差异。
 // 根 Makefile 的 check 目标也调用本脚本，未安装 make 时可直接使用 npm run check。
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -14,6 +16,8 @@ const isWin = process.platform === "win32";
 // 隔离构建会复制暂存区并重新跑前端 build 与 Go 链接，是整条门禁最重的一步。
 const isCI = process.env.GITHUB_ACTIONS === "true";
 const fullGate = process.argv.includes("--full") || process.env.CHECK_FULL === "1";
+const baseIndex = process.argv.indexOf("--base");
+const baseRef = baseIndex === -1 ? null : process.argv[baseIndex + 1];
 
 const runIsolatedBuild = isCI || fullGate;
 const localWarnings = [];
@@ -51,7 +55,8 @@ function runValidated(name, cmd, args, cwd, validate, { warnOnly = false } = {})
 }
 
 // 并行任务只在成功时输出简短结论，失败时再回放完整输出，避免多进程日志互相穿插。
-function runTask(name, cmd, args, cwd, opts = {}) {
+// echoPrefix 指定成功时也要回放的行前缀，如增量测试的判定摘要。
+function runTask(name, cmd, args, cwd, { echoPrefix, ...opts } = {}) {
   return new Promise((resolve, reject) => {
     console.log(`\n==> ${name}（并行）`);
     const child = spawn(cmd, args, { cwd, ...opts });
@@ -64,6 +69,9 @@ function runTask(name, cmd, args, cwd, opts = {}) {
     child.on("error", (error) => reject(new Error(`${name} 启动失败：${error.message}`)));
     child.on("close", (code, signal) => {
       if (code === 0) {
+        if (echoPrefix) {
+          for (const line of output.split(/\r?\n/)) if (line.startsWith(echoPrefix)) console.log(line);
+        }
         console.log(`[check] OK (${name})`);
         resolve();
       } else {
@@ -83,6 +91,14 @@ function npxTask(name, args) {
   return isWin
     ? runTask(name, `npx ${args.join(" ")}`, [], "frontend", { shell: true })
     : runTask(name, "npx", args, "frontend");
+}
+
+if (baseIndex !== -1 && (!baseRef || baseRef.startsWith("--"))) fail("参数校验", "--base 需要一个 git 引用，例如 --base origin/main");
+if (fullGate && baseRef) fail("参数校验", "--full 执行全量回归，不需要 --base");
+if (baseRef) {
+  const verify = spawnSync("git", ["rev-parse", "--verify", "--quiet", `${baseRef}^{commit}`], { encoding: "utf8" });
+  if (verify.error) fail("参数校验", verify.error.message);
+  if (verify.status !== 0) fail("参数校验", `--base ${baseRef} 不是有效的提交引用`);
 }
 
 ensureHooksPath();
@@ -224,6 +240,14 @@ if (spawnSync(isWin ? "where" : "which", ["golangci-lint"], { encoding: "utf8" }
 // ESLint 本地启用结果缓存（缓存放在 node_modules 内，不入仓），CI 保持冷启动。
 const eslintArgs = ["eslint", ".", "--ext", ".vue,.js,.ts", "--max-warnings", "0"];
 if (!isCI) eslintArgs.push("--cache", "--cache-location", "node_modules/.cache/eslint/");
+// testExample/frontend 位于 frontend 之外，用其目录内转发的前端 ESLint 配置单独检查。
+const testEslintArgs = [path.resolve("frontend/node_modules/eslint/bin/eslint.js"), ".", "--ext", ".js,.ts", "--max-warnings", "0"];
+if (!isCI) testEslintArgs.push("--cache", "--cache-location", path.resolve("frontend/node_modules/.cache/eslint-test-example/"));
+
+// 增量测试由 affected-tests.mjs 按改动判定，判定失败时它会自行回退全量；成功时也回放判定摘要，便于看到回退原因。
+const affectedArgs = (side) => ["scripts/affected-tests.mjs", "--only", side, "--short", ...(baseRef ? ["--base", baseRef] : [])];
+const affectedTask = (name, side) => runTask(name, process.execPath, affectedArgs(side), ".", { echoPrefix: "[affected]" });
+const testTier = fullGate ? "全量回归" : "护栏 + 增量";
 
 // 等一条泳道内所有任务结束再汇总失败，避免某个任务报错时留下未退出的子进程。
 async function settleLane(tasks) {
@@ -243,17 +267,26 @@ const runBackendLint = async () => {
 const backendLane = () =>
   settleLane([
     runBackendLint(),
-    runTask("后端 go test", "go", ["test", "./..."], "backend-go")
+    fullGate
+      ? runTask(`后端 go test（${testTier}）`, "go", ["test", "./..."], "backend-go")
+      : affectedTask(`后端 go test（${testTier}）`, "go")
   ]);
 
 const frontendLane = () =>
   settleLane([
-    npmRunTask("前端 type-check + 图标扫描", "check"),
-    npmRunTask("前端单元测试", "test"),
-    npxTask("前端 ESLint 校验", eslintArgs)
+    npmRunTask("前端 type-check（含 testExample）+ 图标扫描", "check"),
+    fullGate
+      ? npmRunTask(`前端单元测试（${testTier}）`, "test")
+      : affectedTask(`前端单元测试（${testTier}）`, "frontend"),
+    npxTask("前端 ESLint 校验", eslintArgs),
+    runTask("testExample 前端测试 ESLint 校验", process.execPath, testEslintArgs, "testExample/frontend")
   ]);
 
-const laneResults = await Promise.allSettled([backendLane(), frontendLane()]);
+const laneResults = await Promise.allSettled([
+  backendLane(),
+  frontendLane(),
+  runTask("架构边界检查", process.execPath, ["scripts/arch-check.mjs"], ".")
+]);
 const laneErrors = laneResults
   .filter((result) => result.status === "rejected")
   .map((result) => (result.reason instanceof Error ? result.reason.message : String(result.reason)));
@@ -293,5 +326,5 @@ if (runIsolatedBuild) {
 
 const warningSuffix = localWarnings.length ? `，含 ${localWarnings.length} 项本地警告` : "";
 console.log(runIsolatedBuild
-  ? "\n[check] 全量门禁通过"
-  : `\n[check] 本地门禁通过（已跳过暂存区隔离构建${warningSuffix}；发布前请用 --full 或依赖 CI）`);
+  ? `\n[check] 门禁通过（测试：${testTier}，含暂存区隔离构建）`
+  : `\n[check] 本地门禁通过（测试：${testTier}；已跳过暂存区隔离构建${warningSuffix}；发布前请用 --full 或依赖 CI）`);

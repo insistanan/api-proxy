@@ -26,6 +26,8 @@
 
 `shared` 只放跨 feature 复用的通用组件与能力；只在单个 feature 内多处复用的组件仍归该 feature。不要仅因组件被复用就抽象成通用 API，抽象应能明确消除重复且不隐藏业务语义。组件分类已有多层结构时沿用职责目录，不为单文件新增子目录。
 
-跨业务静态导入走模块公开出口（index.ts），由 ESLint 检查。模块内部、测试和应用装配可直引实现；新增业务模块同步 eslint.config.js 的模块列表。
+跨业务静态导入走模块公开出口（index.ts），由 ESLint 检查。模块内部、测试和应用装配可直引实现；新增业务模块同步 eslint.config.js 的模块列表。分层方向（types、shared、api、features）和运行时循环依赖由 `scripts/arch-check.mjs` 检查。
+
+单元测试不放在 `src` 内，统一放在仓库根目录 `testExample/frontend/`，目录镜像 `src`（如 `src/shared/utils/format.ts` 对应 `testExample/frontend/shared/utils/format.test.ts`），被测代码一律用 `@/` 引用。`frontend/vitest.config.ts` 负责把测试里的裸模块按 `src` 位置解析，`vi.mock('vue-router')` 等写法照常可用。
 
 七种渠道协议的 `ApiTab` 在 `types/channel.ts`，`API_TABS` 在 `features/channels/services/channel-api.ts`。

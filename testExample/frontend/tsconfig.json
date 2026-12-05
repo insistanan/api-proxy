@@ -1,0 +1,11 @@
+{
+  "extends": "../../frontend/tsconfig.json",
+  "compilerOptions": {
+    "baseUrl": "../../frontend",
+    "paths": {
+      "@/*": ["src/*"],
+      "*": ["node_modules/@types/*", "node_modules/*"]
+    }
+  },
+  "include": ["**/*.ts", "../../frontend/src/env.d.ts"]
+}

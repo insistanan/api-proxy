@@ -30,7 +30,7 @@
       <div v-else class="trend-data">
         <div class="trend-data__scroll">
           <UiTable density="compact">
-            <thead><tr><th>时段起点</th><th>尝试</th><th>成功</th><th>成功率</th><th>失败/中止</th><th>重试</th><th>输入 Token</th><th>输出 Token</th><th>缓存读取</th><th>缓存创建</th><th>平均耗时</th><th>平均首字</th></tr></thead>
+            <thead><tr><th>时段起点</th><th>尝试</th><th>成功</th><th>成功率</th><th>失败/中止</th><th>重试</th><th>输入总量（含缓存）</th><th>输出 Token</th><th>缓存读取</th><th>缓存创建</th><th>平均耗时</th><th>平均首字</th></tr></thead>
             <tbody>
               <tr v-for="{ point, index } in tableRows" :key="point.timestamp">
                 <td><UiButton size="x-small" variant="text" color="primary" :disabled="loading || !point.requestCount" @click="emit('pointSelect', index)">{{ formatShortDateTime(point.timestamp) }}</UiButton></td>
@@ -118,7 +118,7 @@ const series = computed(() => {
       { name: '失败/中止', data: data(point => point.failureCount) }
     ]
     case 'tokens': return [
-      { name: '输入 Token', data: data(point => point.inputTokens) },
+      { name: '输入总量（含缓存）', data: data(point => point.inputTokens) },
       { name: '输出 Token', data: data(point => point.outputTokens) }
     ]
     case 'cache': return [

@@ -475,6 +475,7 @@ func handleSuccess(
 		thoughtsTokens := geminiResp.UsageMetadata.ThoughtsTokenCount
 		usage = &types.Usage{
 			UnattributedCacheInput: tokenusage.UnattributedCacheInput(geminiResp.UsageMetadata.PromptTokenCount, geminiResp.UsageMetadata.CachedContentTokenCount),
+			InputTotalTokens:       geminiResp.UsageMetadata.PromptTokenCount,
 			InputTokens:            actualInputTokens,
 			OutputTokens:           tokenusage.GeminiOutputTokens(geminiResp.UsageMetadata.CandidatesTokenCount, thoughtsTokens),
 			CacheReadInputTokens:   geminiResp.UsageMetadata.CachedContentTokenCount,

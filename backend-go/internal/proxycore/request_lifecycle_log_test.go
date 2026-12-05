@@ -16,6 +16,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 	"insistanan/api-proxy/internal/infra/config"
+	"insistanan/api-proxy/internal/infra/httpclient"
 	"insistanan/api-proxy/internal/infra/upstreamcontrol"
 	"insistanan/api-proxy/internal/orchestration/scheduler"
 	"insistanan/api-proxy/internal/protocol/types"
@@ -369,6 +370,49 @@ func TestDeliveredResponseSurvivesLateClientDisconnect(t *testing.T) {
 			require.Equal(t, "completed", state.Status)
 			require.Empty(t, state.ErrorType)
 			require.NoError(t, store.Flush())
+		})
+	}
+}
+
+// 全局请求超时再长也不放宽流式空闲超时；只有入口显式覆盖的超时才放宽。
+func TestSendRequestStreamIdleTimeoutOnlyExtendsForEntryOverride(t *testing.T) {
+	if testing.Short() {
+		t.Skip("流式空闲超时以秒为单位，需要真实等待")
+	}
+	for _, tc := range []struct {
+		name     string
+		override time.Duration
+		wantErr  bool
+	}{
+		{"全局请求超时更长仍按空闲超时中止", 0, true},
+		{"入口覆盖超时放宽空闲超时", 5 * time.Second, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = io.WriteString(w, "data: first\n\n")
+				w.(http.Flusher).Flush()
+				select {
+				case <-time.After(1500 * time.Millisecond):
+				case <-r.Context().Done():
+					return
+				}
+				_, _ = io.WriteString(w, "data: second\n\n")
+			}))
+			defer server.Close()
+
+			req, err := http.NewRequest(http.MethodPost, server.URL, strings.NewReader(`{}`))
+			require.NoError(t, err)
+			envCfg := &config.EnvConfig{RequestTimeout: 600000, ResponseHeaderTimeout: 5, StreamIdleTimeout: 1}
+			resp, err := SendRequest(req, &config.UpstreamConfig{}, envCfg, true, "Images", "", nil, tc.override)
+			require.NoError(t, err)
+			defer resp.Body.Close()
+			body, err := io.ReadAll(resp.Body)
+			if tc.wantErr {
+				require.ErrorIs(t, err, httpclient.ErrStreamIdleTimeout)
+				return
+			}
+			require.NoError(t, err)
+			require.Contains(t, string(body), "second")
 		})
 	}
 }

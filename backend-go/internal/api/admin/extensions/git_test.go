@@ -205,16 +205,23 @@ func TestUpdateSettingsMigratesSkillsDirAndRejectsNonEmptyTarget(t *testing.T) {
 }
 
 func TestExtensionsGitLifecycleInitPushClonePull(t *testing.T) {
-	if _, err := exec.LookPath("git"); err != nil {
+	if testing.Short() {
+		t.Skip("慢测试：真实执行 git init/push/clone/pull，-short 下跳过，全量回归执行")
+	}
+	gitPath, err := exec.LookPath("git")
+	if err != nil {
 		t.Skip("git 未安装，跳过 Git 集成测试")
 	}
+	// go test 缓存会记录每次 PATH 查找 stat 过的全部候选路径，命中缓存前要逐个复查；
+	// 完整 PATH 下上百次 git 调用会产生约 10 万条记录，让缓存命中也要等一分多钟。
+	t.Setenv("PATH", filepath.Dir(gitPath))
 
 	root, homeDir, cfgManager, _, _, router := setupExtensionsAdminTest(t)
 	ctx := context.Background()
 
 	// 创建裸远程仓库
 	bareRepo := filepath.Join(root, "skills.git")
-	_, err := runGit(ctx, root, "init", "--bare", bareRepo)
+	_, err = runGit(ctx, root, "init", "--bare", bareRepo)
 	require.NoError(t, err)
 	repoURL := fileGitURL(bareRepo)
 

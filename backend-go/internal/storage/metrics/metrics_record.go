@@ -1,10 +1,11 @@
 package metrics
 
 import (
-	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"log"
 	"time"
 
+	"insistanan/api-proxy/internal/infra/upstreamreq"
+	"insistanan/api-proxy/internal/protocol/tokenusage"
 	"insistanan/api-proxy/internal/protocol/types"
 )
 
@@ -38,21 +39,10 @@ func (m *MetricsManager) recordSuccessWithUsageLocked(baseURL, apiKey string, ch
 	// 更新滑动窗口
 	m.appendToWindowKey(metrics, true)
 
-	// 提取 Token 数据（如果有）
-	var inputTokens, outputTokens, cacheCreationTokens, cacheReadTokens int64
-	if usage != nil {
-		inputTokens = int64(usage.InputTokens)
-		outputTokens = int64(usage.OutputTokens)
-		// cache_creation_input_tokens 有时不会返回（只返回 5m/1h 细分字段），这里做兜底汇总。
-		cacheCreationTokens = int64(usage.CacheCreationInputTokens)
-		if cacheCreationTokens <= 0 {
-			cacheCreationTokens = int64(usage.CacheCreation5mInputTokens + usage.CacheCreation1hInputTokens)
-		}
-		cacheReadTokens = int64(usage.CacheReadInputTokens)
-	}
+	inputTokens, outputTokens, cacheCreationTokens, cacheReadTokens, inputTotalTokens := usageTokens(metrics, usage)
 
 	// 记录带时间戳的请求
-	m.appendToHistoryKeyWithUsage(metrics, now, true, inputTokens, outputTokens, cacheCreationTokens, cacheReadTokens)
+	m.appendToHistoryKeyWithUsage(metrics, now, true, inputTokens, outputTokens, cacheCreationTokens, cacheReadTokens, inputTotalTokens)
 
 	// 写入持久化存储（异步，不阻塞）
 	if m.store != nil {
@@ -63,6 +53,7 @@ func (m *MetricsManager) recordSuccessWithUsageLocked(baseURL, apiKey string, ch
 			Timestamp:           now,
 			Success:             true,
 			InputTokens:         inputTokens,
+			InputTotalTokens:    inputTotalTokens,
 			OutputTokens:        outputTokens,
 			CacheCreationTokens: cacheCreationTokens,
 			CacheReadTokens:     cacheReadTokens,
@@ -186,23 +177,13 @@ func (m *MetricsManager) RecordRequestFinalizeSuccess(baseURL, apiKey string, ch
 	// 更新滑动窗口
 	m.appendToWindowKey(metrics, true)
 
-	// 提取 Token 数据（如果有）
-	var inputTokens, outputTokens, cacheCreationTokens, cacheReadTokens int64
-	if usage != nil {
-		inputTokens = int64(usage.InputTokens)
-		outputTokens = int64(usage.OutputTokens)
-		// cache_creation_input_tokens 有时不会返回（只返回 5m/1h 细分字段），这里做兜底汇总。
-		cacheCreationTokens = int64(usage.CacheCreationInputTokens)
-		if cacheCreationTokens <= 0 {
-			cacheCreationTokens = int64(usage.CacheCreation5mInputTokens + usage.CacheCreation1hInputTokens)
-		}
-		cacheReadTokens = int64(usage.CacheReadInputTokens)
-	}
+	inputTokens, outputTokens, cacheCreationTokens, cacheReadTokens, inputTotalTokens := usageTokens(metrics, usage)
 
 	// 回写历史记录（时间戳保持为“请求开始（TCP 建连阶段）”时刻）
 	record := &metrics.requestHistory[idx]
 	record.Success = true
 	record.InputTokens = inputTokens
+	record.InputTotalTokens = inputTotalTokens
 	record.OutputTokens = outputTokens
 	record.CacheCreationInputTokens = cacheCreationTokens
 	record.CacheReadInputTokens = cacheReadTokens
@@ -217,6 +198,7 @@ func (m *MetricsManager) RecordRequestFinalizeSuccess(baseURL, apiKey string, ch
 			Model:               record.Model,
 			Success:             true,
 			InputTokens:         inputTokens,
+			InputTotalTokens:    inputTotalTokens,
 			OutputTokens:        outputTokens,
 			CacheCreationTokens: cacheCreationTokens,
 			CacheReadTokens:     cacheReadTokens,
@@ -382,7 +364,7 @@ func (m *MetricsManager) appendToWindowKey(metrics *KeyMetrics, success bool) {
 
 // appendToHistoryKey 向 Key 历史记录添加请求（保留24小时）
 func (m *MetricsManager) appendToHistoryKey(metrics *KeyMetrics, timestamp time.Time, success bool) {
-	m.appendToHistoryKeyWithUsage(metrics, timestamp, success, 0, 0, 0, 0)
+	m.appendToHistoryKeyWithUsage(metrics, timestamp, success, 0, 0, 0, 0, 0)
 }
 
 // cleanupHistoryLocked 清理超过 24 小时的历史记录，并同步修正 pendingHistoryIdx 索引。
@@ -451,11 +433,12 @@ func (m *MetricsManager) cleanupHistoryLocked(metrics *KeyMetrics) {
 }
 
 // appendToHistoryKeyWithUsage 向 Key 历史记录添加请求（带 Usage 数据）
-func (m *MetricsManager) appendToHistoryKeyWithUsage(metrics *KeyMetrics, timestamp time.Time, success bool, inputTokens, outputTokens, cacheCreationTokens, cacheReadTokens int64) {
+func (m *MetricsManager) appendToHistoryKeyWithUsage(metrics *KeyMetrics, timestamp time.Time, success bool, inputTokens, outputTokens, cacheCreationTokens, cacheReadTokens, inputTotalTokens int64) {
 	metrics.requestHistory = append(metrics.requestHistory, RequestRecord{
 		Timestamp:                timestamp,
 		Success:                  success,
 		InputTokens:              inputTokens,
+		InputTotalTokens:         inputTotalTokens,
 		OutputTokens:             outputTokens,
 		CacheCreationInputTokens: cacheCreationTokens,
 		CacheReadInputTokens:     cacheReadTokens,
@@ -463,4 +446,16 @@ func (m *MetricsManager) appendToHistoryKeyWithUsage(metrics *KeyMetrics, timest
 
 	// 清理超过 24 小时的记录
 	m.cleanupHistoryLocked(metrics)
+}
+
+// usageTokens 按与请求日志、用量账本相同的口径提取指标 token；数据异常带 Key 上下文记录。
+func usageTokens(metrics *KeyMetrics, usage *types.Usage) (input, output, cacheCreation, cacheRead, inputTotal int64) {
+	tokens, err := tokenusage.AttemptNumbers(usage)
+	if err != nil {
+		log.Printf("[Metrics-Usage] Key [%s] (%s) 用量数据异常: %v", metrics.KeyMask, upstreamreq.RedactURL(metrics.BaseURL), err)
+	}
+	if usage != nil {
+		output = int64(usage.OutputTokens)
+	}
+	return tokens.Input, output, tokens.CacheCreation, tokens.CacheRead, tokens.InputTotal
 }

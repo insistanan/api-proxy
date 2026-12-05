@@ -49,7 +49,7 @@ export interface ChannelMetrics {
   activeConversations?: number
   /** 已保存上下文且仍在等待或执行心跳的会话数。 */
   activeKeepaliveSessions?: number
-  /** 按会话与稳定线程、分支、Agent 标识去重；无标识的会话至少计一个。 */
+  /** 按会话与稳定线程、分支、Agent 标识去重；无标识的请求逐个计数。 */
   activeBranches?: number
   /** 有请求缺少稳定分支标识的活跃会话数，此时分支统计可能不完整。 */
   unidentifiedBranchConversations?: number

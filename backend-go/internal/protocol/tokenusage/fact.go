@@ -13,7 +13,7 @@ const (
 	SourceMissing   Source = "missing"
 )
 
-// Fact 是一次上游尝试的用量快照。四项 Token 互不重叠。
+// Fact 是一次上游尝试的用量快照；能确定的输入总量单独保存。
 type Fact struct {
 	AttemptID     string
 	At            time.Time
@@ -21,6 +21,7 @@ type Fact struct {
 	Model         string
 	Source        Source
 	Input         int64
+	InputTotal    int64
 	Output        int64
 	CacheCreation int64
 	CacheRead     int64

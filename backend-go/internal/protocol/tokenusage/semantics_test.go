@@ -1,6 +1,10 @@
 package tokenusage
 
-import "testing"
+import (
+	"testing"
+
+	"insistanan/api-proxy/internal/protocol/types"
+)
 
 func TestTotalInputTokens(t *testing.T) {
 	tests := []struct {
@@ -28,36 +32,79 @@ func TestTotalInputTokens(t *testing.T) {
 	}
 }
 
-func TestCacheHitRate(t *testing.T) {
+func TestObservedInputTokens(t *testing.T) {
 	tests := []struct {
-		name                            string
-		input, cacheRead, cacheCreation int64
-		want                            float64
+		name                                           string
+		reportedTotal, input, cacheRead, cacheCreation int64
+		want                                           int64
 	}{
-		{name: "总量式不重复计缓存", input: 115883, cacheRead: 93693, cacheCreation: 3443, want: 80.85},
-		{name: "总量式高命中", input: 121826, cacheRead: 120960, cacheCreation: 0, want: 99.29},
-		{name: "未缓存式", input: 2459, cacheRead: 73238, cacheCreation: 0, want: 96.75},
-		{name: "无缓存", input: 5000, cacheRead: 0, cacheCreation: 0, want: 0},
-		{name: "无输入", input: 0, cacheRead: 0, cacheCreation: 0, want: 0},
-		{name: "缓存读取超出 input 时按求和", input: 10, cacheRead: 500, cacheCreation: 0, want: 98.04},
+		// 协议给出的总量优先：余量式数值 7000+3000 不会被启发式误判成 7000。
+		{name: "已确认总量", reportedTotal: 10000, input: 7000, cacheRead: 3000, want: 10000},
+		{name: "旧记录余量式", input: 2459, cacheRead: 73238, want: 75697},
+		{name: "旧记录总量式", input: 121826, cacheRead: 120960, want: 121826},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := CacheHitRate(tt.input, tt.cacheRead, tt.cacheCreation)
-			if diff := got - tt.want; diff > 0.01 || diff < -0.01 {
-				t.Fatalf("CacheHitRate(%d, %d, %d) = %.2f, want %.2f",
-					tt.input, tt.cacheRead, tt.cacheCreation, got, tt.want)
+			if got := ObservedInputTokens(tt.reportedTotal, tt.input, tt.cacheRead, tt.cacheCreation); got != tt.want {
+				t.Fatalf("ObservedInputTokens = %d, want %d", got, tt.want)
 			}
 		})
 	}
 }
 
-func TestCacheCoverageRate(t *testing.T) {
-	// 保活覆盖率把读取与创建都算作被覆盖的缓存量。
-	if got := CacheCoverageRate(115883, 93693, 3443); got < 83.8 || got > 83.9 {
-		t.Fatalf("CacheCoverageRate = %.2f, want ≈83.9", got)
+func TestAttemptNumbers(t *testing.T) {
+	unattributed := 100
+	tests := []struct {
+		name    string
+		usage   *types.Usage
+		want    AttemptTokens
+		wantErr bool
+	}{
+		{name: "无用量", usage: nil, want: AttemptTokens{}},
+		{
+			name:  "Prompt 回退与 5m/1h 汇总",
+			usage: &types.Usage{PromptTokens: 50, CacheCreation5mInputTokens: 20, CacheCreation1hInputTokens: 10},
+			want:  AttemptTokens{Input: 50, CacheCreation: 30, InputTotal: 50},
+		},
+		{
+			name:  "协议总量",
+			usage: &types.Usage{InputTokens: 7000, CacheReadInputTokens: 3000, InputTotalTokens: 10000},
+			want:  AttemptTokens{Input: 7000, CacheRead: 3000, InputTotal: 10000},
+		},
+		{
+			// Chat 上游 prompt=100、cached=300：缓存无法归属，三处都按原始输入记。
+			name:  "缓存无法归属",
+			usage: &types.Usage{InputTokens: 0, CacheReadInputTokens: 300, InputTotalTokens: 100, UnattributedCacheInput: &unattributed},
+			want:  AttemptTokens{Input: 100, InputTotal: 100},
+		},
+		{
+			name:    "总量小于缓存量",
+			usage:   &types.Usage{InputTokens: 10, CacheReadInputTokens: 300, InputTotalTokens: 100},
+			want:    AttemptTokens{Input: 10, CacheRead: 300, InputTotal: 310},
+			wantErr: true,
+		},
 	}
-	if got := CacheCoverageRate(0, 0, 0); got != 0 {
-		t.Fatalf("CacheCoverageRate 全零 = %.2f, want 0", got)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := AttemptNumbers(tt.usage)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("AttemptNumbers err = %v, wantErr %v", err, tt.wantErr)
+			}
+			if got != tt.want {
+				t.Fatalf("AttemptNumbers = %+v, want %+v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestSubsetCacheInput(t *testing.T) {
+	if total, unattributed := SubsetCacheInput(10000, 0); total != 0 || unattributed != nil {
+		t.Fatalf("无缓存时不保存总量: total=%d unattributed=%v", total, unattributed)
+	}
+	if total, unattributed := SubsetCacheInput(10000, 3000); total != 10000 || unattributed != nil {
+		t.Fatalf("缓存属于输入子集: total=%d unattributed=%v", total, unattributed)
+	}
+	if total, unattributed := SubsetCacheInput(100, 300); total != 100 || unattributed == nil || *unattributed != 100 {
+		t.Fatalf("缓存超过输入: total=%d unattributed=%v", total, unattributed)
 	}
 }

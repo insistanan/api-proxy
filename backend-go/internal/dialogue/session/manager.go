@@ -366,8 +366,8 @@ func (sm *SessionManager) commitSnapshot(ctx context.Context, current *Session, 
 	sm.mu.RUnlock()
 	// 克隆不改变条目结构，记账在发布前只算一次；预算不足的历史直接持久化，不进缓存。
 	size := sessionCacheBytes(&next)
-	// 独立轮次（无 previous_response_id）每轮都是完整历史副本，且不会被旧 response 引用，
-	// 提交后只落盘、不常驻缓存，避免同一对话随轮次线性堆积内存；需要时从 SQLite 重载。
+	// 独立轮次（无 previous_response_id）每轮都携带完整历史，下一轮通常也不带 previous_response_id，
+	// 提交后只落盘、不常驻缓存，避免同一对话随轮次线性堆积内存；被 response ID 引用时从 SQLite 重载。
 	cacheHistory := sm.store == nil || (!independent && (budget <= 0 || size <= budget))
 	originalIDBytes := len(next.ID)
 	// 所有权随提交转移：调用方快照本就是请求独占的深拷贝（缓存命中 cloneSession，

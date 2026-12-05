@@ -120,6 +120,11 @@ func RunProxyRequest(
 	}
 	identity, transcript, imageFingerprints, err := parseConversationObservation(c, string(spec.Kind), bodyBytes)
 	if err != nil {
+		// Messages 客户端只认 Anthropic 错误信封，其他协议保持原有结构。
+		if spec.Kind == scheduler.ChannelKindMessages {
+			c.JSON(http.StatusBadRequest, ClaudeErrorBody("invalid_request_error", "无法解析会话请求: "+err.Error()))
+			return
+		}
 		c.JSON(http.StatusBadRequest, map[string]any{"error": "无法解析会话请求", "code": "INVALID_CONVERSATION_REQUEST"})
 		return
 	}
@@ -390,7 +395,7 @@ func buildProtocolAttempt(
 	}
 	if spec.RequestTimeoutOverride != nil {
 		if timeout := spec.RequestTimeoutOverride(bodyBytes); timeout > 0 {
-			attempt.RequestTimeout = timeout
+			attempt.RequestTimeoutOverride = timeout
 		}
 	}
 	attempt.DeprioritizeKey = func(apiKey string) {

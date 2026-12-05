@@ -288,17 +288,17 @@ func applyLogWrite(ctx context.Context, tx *sql.Tx, statements map[string]*sql.S
 		if err != nil {
 			return fmt.Errorf("读取流量日志 ID 失败: %w", err)
 		}
-		stored, storedHash, delta, encoding, err := buildBodyRecord(ctx, tx, item.traffic, bodyHash)
+		record, err := buildBodyRecord(ctx, tx, item.traffic, bodyHash)
 		if err != nil {
 			return err
 		}
 		if _, err := execLogWrite(ctx, tx, statements, `INSERT INTO traffic_bodies
 			(body_hash, body, created_at, base_hash, prefix_runes, suffix_runes, encoding)
 			VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(body_hash) DO NOTHING`,
-			storedHash, stored, item.traffic.UnixMilli, delta.baseHash, delta.prefixRunes, delta.suffixRunes, encoding); err != nil {
+			record.hash, record.stored, item.traffic.UnixMilli, record.delta.baseHash, record.delta.prefixRunes, record.delta.suffixRunes, record.encoding); err != nil {
 			return fmt.Errorf("写入去重正文失败: %w", err)
 		}
-		if _, err := execLogWrite(ctx, tx, statements, `INSERT INTO traffic_body_refs (traffic_id, body_hash) VALUES (?, ?)`, id, storedHash); err != nil {
+		if _, err := execLogWrite(ctx, tx, statements, `INSERT INTO traffic_body_refs (traffic_id, body_hash) VALUES (?, ?)`, id, record.hash); err != nil {
 			return fmt.Errorf("写入正文引用失败: %w", err)
 		}
 	}

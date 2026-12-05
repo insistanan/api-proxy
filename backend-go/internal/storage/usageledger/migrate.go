@@ -126,8 +126,8 @@ func rebuildBuckets(ctx context.Context, tx *sql.Tx) error {
 		if err := rows.Scan(&at, &model, &source, &sum.input, &sum.output, &sum.creation, &sum.cacheRead, &sum.inputTotal); err != nil {
 			return err
 		}
-		local := time.UnixMilli(at).In(zone)
-		key := bucketKey{day: local.Format(dayFormat), hour: local.Truncate(time.Hour).UnixMilli(), model: model, source: source}
+		day, hour := usageBucketTime(time.UnixMilli(at), zone)
+		key := bucketKey{day: day, hour: hour, model: model, source: source}
 		entry := sums[key]
 		if entry == nil {
 			entry = &bucketSum{}
@@ -174,12 +174,6 @@ VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
 			sum.input, sum.output, sum.creation, sum.cacheRead, sum.attempts, sum.updated, sum.inputTotal); err != nil {
 			return err
 		}
-	}
-	// 事实已按保留期清理、分桶仍在的旧库无法逐条重建；用同一判据对聚合值兜底，
-	// 至少不会把 input_total 留成 0 而只统计输出。全零桶结果仍为 0。
-	if _, err := tx.ExecContext(ctx, `UPDATE usage_buckets SET input_total = `+normalizedInputTotalSQL+`
-WHERE input_total = 0 AND (input > 0 OR cache_read > 0 OR creation > 0)`); err != nil {
-		return fmt.Errorf("回填历史分桶输入总量失败: %w", err)
 	}
 	return nil
 }

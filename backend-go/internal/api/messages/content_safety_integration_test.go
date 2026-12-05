@@ -41,13 +41,18 @@ func TestMessagesRejectsRequest_InvalidJSON(t *testing.T) {
 	router.POST("/v1/messages", Handler(env, cfg, nil))
 	response := performContentSafetyMessagesRequest(t, router, `{`, "malformed-messages")
 	var body struct {
-		Code string `json:"code"`
+		Type  string `json:"type"`
+		Error struct {
+			Type    string `json:"type"`
+			Message string `json:"message"`
+		} `json:"error"`
 	}
 	if response.Code != http.StatusBadRequest {
 		t.Fatalf("状态码 = %d，期望 400，响应 = %q", response.Code, response.Body.String())
 	}
-	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil || body.Code != "INVALID_CONVERSATION_REQUEST" {
-		t.Fatalf("期望 INVALID_CONVERSATION_REQUEST，响应 = %s，解析错误 = %v", response.Body, err)
+	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil ||
+		body.Type != "error" || body.Error.Type != "invalid_request_error" || !strings.Contains(body.Error.Message, "无法解析会话请求") {
+		t.Fatalf("期望 Anthropic 错误信封，响应 = %s，解析错误 = %v", response.Body, err)
 	}
 }
 

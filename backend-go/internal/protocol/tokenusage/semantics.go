@@ -7,6 +7,12 @@
 // 三家 output 侧语义对照与官方证据见 types.ClaudeOutputTokensDetails。
 package tokenusage
 
+import (
+	"fmt"
+
+	"insistanan/api-proxy/internal/protocol/types"
+)
+
 // UncachedInputTokens 把本次上报的含缓存 input 总量换算成 uncached 口径。
 // 只适用于 subset 式缓存命名（OpenAI cached_tokens / prompt_tokens_details.cached_tokens /
 // Gemini cachedContentTokenCount）：cached ⊆ input，上游报的 input 是总量，必须减。
@@ -46,25 +52,62 @@ func TotalInputTokens(input, cacheRead, cacheCreation int64) int64 {
 	return input
 }
 
-// CacheHitRate 返回缓存读取占输入总量的比例（0-100）。
-// 调用方若已有逐条归一后的总量，应自行用 TotalInputTokens 汇总后再相除：
-// 同一时间窗口常同时存在两种上游口径，先求和再套公式会把混合口径算错。
-func CacheHitRate(input, cacheRead, cacheCreation int64) float64 {
-	total := TotalInputTokens(input, cacheRead, cacheCreation)
-	if total <= 0 || cacheRead <= 0 {
-		return 0
+// ObservedInputTokens 优先使用已确认的总量；没有总量时才估算旧记录或兼容回包。
+// 新写入的总量由 AttemptNumbers 校验，这里不再重复判断。
+// 汇总时间窗口须逐条调用后再求和：同一窗口常混有两种上游口径，先求和再估算会算错。
+func ObservedInputTokens(reportedTotal, input, cacheRead, cacheCreation int64) int64 {
+	if reportedTotal > 0 {
+		return reportedTotal
 	}
-	return float64(cacheRead) / float64(total) * 100
+	return TotalInputTokens(input, cacheRead, cacheCreation)
 }
 
-// CacheCoverageRate 返回缓存读取与创建合计占输入总量的比例（0-100）。
-// 供缓存保活比较覆盖率使用，口径与 CacheHitRate 一致。
-func CacheCoverageRate(input, cacheRead, cacheCreation int64) float64 {
-	total := TotalInputTokens(input, cacheRead, cacheCreation)
-	if total <= 0 {
-		return 0
+// SubsetCacheInput 返回 subset 式缓存命名（cached ⊆ input）下上游报告的输入总量，
+// 以及缓存超过上报输入、无法归属时保留的原始输入。没有缓存时总量就是未缓存量，不单独保存。
+func SubsetCacheInput(reportedInput, cached int) (total int, unattributed *int) {
+	if cached <= 0 {
+		return 0, nil
 	}
-	return float64(cacheRead+cacheCreation) / float64(total) * 100
+	return reportedInput, UnattributedCacheInput(reportedInput, cached)
+}
+
+// AttemptTokens 是一次上游尝试写入请求日志、渠道指标与用量账本的输入口径。
+type AttemptTokens struct {
+	Input         int64
+	CacheRead     int64
+	CacheCreation int64
+	InputTotal    int64
+}
+
+// AttemptNumbers 统一三处落盘的取值：Input 缺失时用 Prompt，创建量缺失时汇总 5m/1h；
+// 缓存无法归属本次输入时改记原始输入、读取记 0，避免三处总量与命中率不一致。
+// 上游报告的总量小于缓存量属于数据异常：返回错误由调用方带上下文记录，
+// 此时 InputTotal 按各项估算，其余字段照常可用。
+func AttemptNumbers(u *types.Usage) (AttemptTokens, error) {
+	if u == nil {
+		return AttemptTokens{}, nil
+	}
+	input := u.InputTokens
+	if input <= 0 {
+		input = u.PromptTokens
+	}
+	creation := u.CacheCreationInputTokens
+	if creation <= 0 {
+		creation = u.CacheCreation5mInputTokens + u.CacheCreation1hInputTokens
+	}
+	read := u.CacheReadInputTokens
+	if u.UnattributedCacheInput != nil {
+		input, read = *u.UnattributedCacheInput, 0
+	}
+	t := AttemptTokens{Input: int64(input), CacheRead: int64(read), CacheCreation: int64(creation)}
+	reported := int64(u.InputTotalTokens)
+	if cached := t.CacheRead + t.CacheCreation; reported > 0 && reported < cached {
+		t.InputTotal = TotalInputTokens(t.Input, t.CacheRead, t.CacheCreation)
+		return t, fmt.Errorf("上游报告的输入总量 %d 小于缓存量 %d（读取 %d，创建 %d），已按各项估算为 %d",
+			reported, cached, t.CacheRead, t.CacheCreation, t.InputTotal)
+	}
+	t.InputTotal = ObservedInputTokens(reported, t.Input, t.CacheRead, t.CacheCreation)
+	return t, nil
 }
 
 // GeminiOutputTokens 返回 Gemini 语义下的完整输出。

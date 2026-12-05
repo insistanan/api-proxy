@@ -5,8 +5,6 @@ import (
 	"context"
 	"fmt"
 	"time"
-
-	"insistanan/api-proxy/internal/protocol/tokenusage"
 )
 
 func (m *Manager) loop(changes <-chan struct{}) {
@@ -261,14 +259,14 @@ func (m *Manager) run(job work) {
 			e.status.LastAt = result.sentAt.UnixMilli()
 		}
 	}
-	input, read, creation, output, usageErr := usageNumbers(result.usage)
+	tokens, output, usageErr := usageNumbers(result.usage)
 	if usageErr == nil {
-		e.status.InputTokens += input
-		e.status.InputTotal += tokenusage.TotalInputTokens(input, read, creation)
-		e.status.CacheRead += read
-		e.status.CacheCreation += creation
+		e.status.InputTokens += tokens.Input
+		e.status.InputTotal += tokens.InputTotal
+		e.status.CacheRead += tokens.CacheRead
+		e.status.CacheCreation += tokens.CacheCreation
 		e.status.OutputTokens += output
-		e.status.CacheHit = tokenusage.CacheHitRate(input, read, creation)
+		e.status.CacheHit = float64(tokens.CacheRead) / float64(tokens.InputTotal) * 100
 	}
 	if result.err != nil {
 		m.stopEntry(e, result.err.Error())
@@ -302,12 +300,12 @@ func (m *Manager) run(job work) {
 		return
 	}
 	threshold := int64(s.policy.MinCacheHitPercent)
-	if read == 0 || read*100 < s.baseline*threshold || e.status.CacheHit*100 < s.baselineHit*float64(threshold) ||
-		s.read > 0 && read*100 < s.read*threshold {
+	if tokens.CacheRead == 0 || tokens.CacheRead*100 < s.baseline*threshold || e.status.CacheHit*100 < s.baselineHit*float64(threshold) ||
+		s.read > 0 && tokens.CacheRead*100 < s.read*threshold {
 		m.stopEntry(e, fmt.Sprintf("缓存覆盖不足（本次 %.1f%%），停止继续付费保活", e.status.CacheHit))
 		return
 	}
-	s.read = read
+	s.read = tokens.CacheRead
 	s.lastSent = result.sentAt
 	if reason := stopReason(e, m.now()); reason != "" {
 		m.stopEntry(e, reason)

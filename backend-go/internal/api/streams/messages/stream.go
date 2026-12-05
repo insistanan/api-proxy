@@ -25,6 +25,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"insistanan/api-proxy/internal/api/streams"
 	"insistanan/api-proxy/internal/infra/config"
+	"insistanan/api-proxy/internal/infra/httpclient"
 	"insistanan/api-proxy/internal/protocol/providers"
 	"insistanan/api-proxy/internal/protocol/types"
 	"insistanan/api-proxy/internal/safety/pipeline"
@@ -52,6 +53,8 @@ type Context struct {
 	CollectedUsage CollectedUsageData
 	// 上游原始 token 快照，仅用于指标与调用方统计，不接受客户端出口修补。
 	UpstreamUsage CollectedUsageData
+	// 转换型上游在客户端事件里只下发未缓存余量，上游报告的输入总量从这里单独读取。
+	inputTotal providers.StreamInputTotalReporter
 	// 用于日志的"续写前缀"（不参与真实转发，只影响 Stream-Synth 输出可读性）
 	LogPrefillText string
 	// SSE 事件调试追踪
@@ -67,6 +70,8 @@ type Context struct {
 	// 最终转换为 Claude SSE 后的工具调用；用于限定来源的历史思考恢复。
 	ToolCalls      map[int]*StreamToolCall
 	ReasoningScope string // 会话、渠道及模型限定的推理缓存范围
+	// IdleControl 为 nil 时不切换上游空闲超时阶段。
+	IdleControl *httpclient.StreamIdleControl
 }
 
 type StreamToolCall struct {
@@ -86,6 +91,8 @@ type CollectedUsageData struct {
 	CacheCreation5mInputTokens int
 	CacheCreation1hInputTokens int
 	CacheTTL                   string // "5m" | "1h" | "mixed"
+	// InputTotalTokens 是上游报告的输入总量（含缓存），只用于观测，不写回客户端事件。
+	InputTotalTokens int
 }
 
 // NewStreamContext 创建流处理上下文
@@ -281,6 +288,12 @@ func HandleStreamResponse(
 	ctx.ReasoningScope = providers.ReasoningCacheScope(common.ProxyContext(c).State.ConversationID, upstream, requestModel)
 	ctx.RequestModel = requestModel
 	ctx.LowQuality = upstream.LowQuality
+	ctx.inputTotal, _ = provider.(providers.StreamInputTotalReporter)
+	// 只有 Claude 原生流的 content_block_stop 紧跟文本结束；Chat、Gemini 等转换器
+	// 要等到工具调用或流结束才关闭文本块，工具参数生成期间的沉默会被误判为正文中断。
+	if _, native := provider.(*providers.ClaudeProvider); native {
+		ctx.IdleControl = httpclient.StreamIdleControlOf(resp)
+	}
 	seedSynthesizerFromRequest(ctx, requestBody)
 
 	// 处理并写出预读的首个事件
@@ -412,6 +425,7 @@ func ProcessStreamEvent(
 		}
 	}
 	if hasEventData {
+		ctx.trackContentPhase(eventData)
 		ctx.captureReasoningContext(eventData)
 		if err := feedStreamSafety(c, eventData); err != nil {
 			return err
@@ -446,6 +460,9 @@ func ProcessStreamEvent(
 		// Anthropic 标准流通常只在 message_start.message.usage 中报告输入量。
 		// 必须保留该值；后续 message_delta 可能只有 output_tokens。
 		// 保留一份未经过客户端补全的上游快照。
+		if ctx.inputTotal != nil {
+			usageData.InputTotalTokens = ctx.inputTotal.StreamInputTotal()
+		}
 		updateCollectedUsage(&ctx.UpstreamUsage, usageData)
 		// 累积收集 usage 数据
 		updateCollectedUsage(&ctx.CollectedUsage, usageData)
@@ -534,6 +551,19 @@ func ProcessStreamEvent(
 	// （含 safeguard_results）会留下，这条 Claude 透传路径也不改写 tool_use.id。
 	// 需要补 usage 时按 map 重编码，未知字段仍留在 map 里。
 	return ctx.writeEvent(c, w, flusher, eventToSend)
+}
+
+// trackContentPhase 只在文本块逐字输出期间收紧上游空闲超时。
+// 工具参数可能按整个字段缓冲后才下发，思考摘要也会成批到达，二者都保持基础超时。
+func (ctx *Context) trackContentPhase(eventData map[string]interface{}) {
+	switch eventData["type"] {
+	case "content_block_delta":
+		if delta, ok := eventData["delta"].(map[string]interface{}); ok && delta["type"] == "text_delta" {
+			ctx.IdleControl.EnterContent()
+		}
+	case "content_block_start", "content_block_stop", "message_delta", "message_stop":
+		ctx.IdleControl.LeaveContent()
+	}
 }
 
 // logSSEDebugEvent 统计内容块并按 SSEDebugLevel 输出事件调试日志；调用方已确认调试级别开启。

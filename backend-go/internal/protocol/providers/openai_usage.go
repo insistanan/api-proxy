@@ -72,9 +72,11 @@ func normalizeOpenAIUsage(base *types.Usage, details *openAIUsageDetails) types.
 		// 减法绑定在"本次 details 报出的 input 量"而非最终 usage.InputTokens，因此对流式
 		// mergeOpenAIUsageFromChunk 的反复调用幂等：本 chunk 报了 input 就重算一次完整减法，
 		// 没报就保留上一轮已减的值，不会二次相减。
+		// 扣减前的原始 input 就是上游报告的输入总量，单独保留给日志、指标与账本。
 		reportedInput := firstPositiveInt(details.InputTokens, details.PromptTokens)
 		if reportedInput > 0 && cacheReadFromDetails > 0 && details.CacheReadInputTokens == 0 {
 			usage.InputTokens = tokenusage.UncachedInputTokens(reportedInput, cacheReadFromDetails)
+			usage.InputTotalTokens, usage.UnattributedCacheInput = tokenusage.SubsetCacheInput(reportedInput, cacheReadFromDetails)
 		}
 	}
 	return usage

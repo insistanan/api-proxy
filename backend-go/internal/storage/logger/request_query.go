@@ -111,7 +111,8 @@ var requestLogSortColumns = map[string]string{
 	"firstTokenMs": "COALESCE(CAST(json_extract(payload_json, '$.firstTokenMs') AS INTEGER), 0)",
 	"inputTokens":  "COALESCE(CAST(json_extract(payload_json, '$.inputTokens') AS INTEGER), 0)",
 	"outputTokens": "COALESCE(CAST(json_extract(payload_json, '$.outputTokens') AS INTEGER), 0)",
-	"totalTokens":  "COALESCE(CAST(json_extract(payload_json, '$.inputTokens') AS INTEGER), 0) + COALESCE(CAST(json_extract(payload_json, '$.outputTokens') AS INTEGER), 0)",
+	// 总 Token 与统计面板同口径：输入按含缓存的总量算，否则未缓存余量小的请求会排到后面。
+	"totalTokens": normalizedInputSQL + " + COALESCE(CAST(json_extract(payload_json, '$.outputTokens') AS INTEGER), 0)",
 }
 
 func (s *Store) QueryRequestLogPage(ctx context.Context, opts RequestLogPageOptions) (RequestLogPayloadPage, error) {

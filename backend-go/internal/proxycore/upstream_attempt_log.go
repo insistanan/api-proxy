@@ -10,6 +10,7 @@ import (
 	"insistanan/api-proxy/internal/infra/utils"
 	"insistanan/api-proxy/internal/orchestration/scheduler"
 	"insistanan/api-proxy/internal/protocol/codec"
+	"insistanan/api-proxy/internal/protocol/tokenusage"
 	"insistanan/api-proxy/internal/protocol/types"
 	"insistanan/api-proxy/internal/storage/metrics"
 	"math"
@@ -81,6 +82,7 @@ func recordAttemptLog(
 	errorType, errorMessage string,
 	retried, isStream bool,
 	usage *types.Usage,
+	tokens tokenusage.AttemptTokens,
 ) {
 	channelName := ""
 	resolvedModel := logCtx.Model
@@ -117,10 +119,10 @@ func recordAttemptLog(
 			DurationMs:            durationMs,
 			APIType:               apiType,
 			Model:                 logCtx.Model,
-			InputTokens:           usageInputTokens(usage),
+			InputTokens:           int(tokens.Input),
 			OutputTokens:          usageOutputTokens(usage),
-			CacheCreationTokens:   usageCacheCreationTokens(usage),
-			CacheReadTokens:       usageCacheReadTokens(usage),
+			CacheCreationTokens:   int(tokens.CacheCreation),
+			CacheReadTokens:       int(tokens.CacheRead),
 			CacheCreation5mTokens: usageCacheCreation5mTokens(usage),
 			CacheCreation1hTokens: usageCacheCreation1hTokens(usage),
 			ChannelIndex:          logCtx.ChannelIndex,
@@ -153,10 +155,11 @@ func recordAttemptLog(
 			Model:                 logCtx.Model,
 			ResolvedModel:         resolvedModel,
 			Transform:             transform,
-			InputTokens:           usageInputTokens(usage),
+			InputTokens:           int(tokens.Input),
+			InputTotalTokens:      tokens.InputTotal,
 			OutputTokens:          usageOutputTokens(usage),
-			CacheCreationTokens:   usageCacheCreationTokens(usage),
-			CacheReadTokens:       usageCacheReadTokens(usage),
+			CacheCreationTokens:   int(tokens.CacheCreation),
+			CacheReadTokens:       int(tokens.CacheRead),
 			CacheCreation5mTokens: usageCacheCreation5mTokens(usage),
 			CacheCreation1hTokens: usageCacheCreation1hTokens(usage),
 			CacheTTL:              usageCacheTTL(usage),
@@ -181,10 +184,6 @@ func nextAttemptLogID(prefix string) string {
 func truncateLogMessage(message string, limit int) string {
 	return utils.TruncateRunes(strings.TrimSpace(codec.RedactSensitivePlaceholdersForLog(message)), limit)
 }
-
-// proxycoreLogErrorLimit 是响应处理失败日志的回显上限：错误已可能带上游正文，
-// 保留首部足够定位，避免单条日志过长。
-const proxycoreLogErrorLimit = 2048
 
 const (
 	// 上游缓冲后一次性吐出正文时，durationMs - firstTokenMs 极短，除算会产生数万 tok/s 假象。
@@ -215,16 +214,6 @@ func calculateRequestTPS(outputTokens int, durationMs int64, firstTokenMs int64,
 	return math.Round(tps*100) / 100
 }
 
-func usageInputTokens(usage *types.Usage) int {
-	if usage == nil {
-		return 0
-	}
-	if usage.InputTokens > 0 {
-		return usage.InputTokens
-	}
-	return usage.PromptTokens
-}
-
 func usageOutputTokens(usage *types.Usage) int {
 	if usage == nil {
 		return 0
@@ -233,23 +222,6 @@ func usageOutputTokens(usage *types.Usage) int {
 		return usage.OutputTokens
 	}
 	return usage.CompletionTokens
-}
-
-func usageCacheCreationTokens(usage *types.Usage) int {
-	if usage == nil {
-		return 0
-	}
-	if usage.CacheCreationInputTokens > 0 {
-		return usage.CacheCreationInputTokens
-	}
-	return usage.CacheCreation5mInputTokens + usage.CacheCreation1hInputTokens
-}
-
-func usageCacheReadTokens(usage *types.Usage) int {
-	if usage == nil {
-		return 0
-	}
-	return usage.CacheReadInputTokens
 }
 
 func usageCacheCreation5mTokens(usage *types.Usage) int {

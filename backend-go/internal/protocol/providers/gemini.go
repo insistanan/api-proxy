@@ -17,6 +17,7 @@ import (
 
 // GeminiProvider Gemini 提供商
 type GeminiProvider struct {
+	streamInputTotal
 	cacheLease                  *CacheLease
 	shadowProviderID            string
 	shadowSessionID             string

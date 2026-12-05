@@ -39,9 +39,10 @@ func BenchmarkCommitWithHistoryLength(b *testing.B) {
 			if err := store.commit(ctx, session, historyWrite{items: full}, 0, false, "", "", ""); err != nil {
 				b.Fatal(err)
 			}
-			base := length - 1
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
+				base := len(session.Messages)
+				session.Messages = append(session.Messages, types.ResponsesItem{Type: "message", Content: content})
 				items, err := encodeHistoryItems(session.Messages[base:], base)
 				if err != nil {
 					b.Fatal(err)

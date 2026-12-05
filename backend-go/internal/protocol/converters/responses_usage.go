@@ -73,6 +73,8 @@ func parseResponsesUsage(usageRaw interface{}) types.ResponsesUsage {
 			usage.CacheReadInputTokens = v
 			// OpenAI 的 cached_tokens 是 input_tokens 的子集，扣减口径（含异常回包钳制）
 			// 收敛在 tokenusage.UncachedInputTokens。
+			usage.InputTotalTokens = usage.InputTokens
+			usage.UnattributedCacheInput = tokenusage.UnattributedCacheInput(usage.InputTokens, v)
 			usage.InputTokens = tokenusage.UncachedInputTokens(usage.InputTokens, v)
 			usage.TotalTokens = usage.InputTokens + usage.OutputTokens
 		}
@@ -191,8 +193,10 @@ func parseGeminiUsage(usageRaw interface{}) types.ResponsesUsage {
 	usage.OutputTokens = tokenusage.GeminiOutputTokens(outputTokens, thoughtsTokens)
 	usage.TotalTokens = usage.InputTokens + usage.OutputTokens
 
-	// 缓存读取统计
+	// 缓存读取统计。Gemini 的 promptTokenCount 已含缓存，总量随缓存明细一起保留。
 	if cachedTokens > 0 {
+		usage.InputTotalTokens = promptTokens
+		usage.UnattributedCacheInput = tokenusage.UnattributedCacheInput(promptTokens, cachedTokens)
 		usage.CacheReadInputTokens = cachedTokens
 		usage.InputTokensDetails = &types.InputTokensDetails{
 			CachedTokens: cachedTokens,

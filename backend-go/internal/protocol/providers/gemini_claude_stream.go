@@ -59,6 +59,7 @@ type geminiToClaudeStreamState struct {
 
 	// 上游真实 usage（抓取点在 candidates 守卫之前）
 	usageInput        int
+	usageInputTotal   int // 扣减前的 promptTokenCount，只供观测，不下发客户端
 	usageOutput       int
 	usageThoughts     int
 	usageCacheRead    int
@@ -104,6 +105,7 @@ func (s *geminiToClaudeStreamState) captureUsage(chunk map[string]interface{}) {
 		// 扣减口径收敛在 tokenusage.UncachedInputTokens（与非流式 ConvertResponse、
 		// api/gemini、converters responses_stream 同一出处），含 <0 钳制防上游异常回包污染指标。
 		s.usageInput = tokenusage.UncachedInputTokens(int(v), s.usageCacheRead)
+		s.usageInputTotal = int(v)
 	}
 	if v, ok := meta["thoughtsTokenCount"].(float64); ok {
 		s.usageThoughts = int(v)

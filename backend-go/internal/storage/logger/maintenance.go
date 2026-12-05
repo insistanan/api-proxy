@@ -231,11 +231,8 @@ func (s *Store) expireTrafficBodies(cutoff int64) (bool, int64, error) {
 		if _, err = tx.ExecContext(ctx, `DELETE FROM traffic_body_refs WHERE traffic_id = ?`, body.id); err != nil {
 			return s.bodyCleanupFailure(ctx, batch, err)
 		}
-		if body.hash != "" {
-			if _, err = tx.ExecContext(ctx, `DELETE FROM traffic_bodies WHERE body_hash = ? AND NOT EXISTS (SELECT 1 FROM traffic_body_refs WHERE body_hash = ?)
-				AND NOT EXISTS (SELECT 1 FROM traffic_bodies d WHERE d.base_hash = ?)`, body.hash, body.hash, body.hash); err != nil {
-				return s.bodyCleanupFailure(ctx, batch, err)
-			}
+		if err = deleteUnreferencedBody(ctx, tx, body.hash); err != nil {
+			return s.bodyCleanupFailure(ctx, batch, err)
 		}
 	}
 	if err = tx.Commit(); err != nil {
@@ -244,6 +241,26 @@ func (s *Store) expireTrafficBodies(cutoff int64) (bool, int64, error) {
 	s.bodyCleanupSkipUntil = time.Time{}
 	s.bodyCleanupError = nil
 	return len(bodies) == batch, int64(len(bodies)), nil
+}
+
+// deleteUnreferencedBody 删除不再被引用、也不是差分基准的正文行。删掉的是差分行时，
+// 它的基准可能随之失去最后一个依赖，接着按同一条件尝试删除基准；基准自身不是差分，最多两轮。
+func deleteUnreferencedBody(ctx context.Context, tx *sql.Tx, hash string) error {
+	for hash != "" {
+		var base string
+		err := tx.QueryRowContext(ctx, `DELETE FROM traffic_bodies WHERE body_hash = ?
+			AND NOT EXISTS (SELECT 1 FROM traffic_body_refs WHERE body_hash = ?)
+			AND NOT EXISTS (SELECT 1 FROM traffic_bodies d WHERE d.base_hash = ?)
+			RETURNING base_hash`, hash, hash, hash).Scan(&base)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		hash = base
+	}
+	return nil
 }
 
 func (s *Store) bodyCleanupFailure(ctx context.Context, batch int, err error) (bool, int64, error) {

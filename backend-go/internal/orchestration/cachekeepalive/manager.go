@@ -337,16 +337,17 @@ func (t *Turn) Result(attemptID string, success bool, usage *types.Usage) {
 		return
 	}
 	e := t.entry
-	input, read, creation, _, err := usageNumbers(usage)
-	if !success || err != nil || read+creation == 0 {
+	tokens, _, err := usageNumbers(usage)
+	cached := tokens.CacheRead + tokens.CacheCreation
+	if !success || err != nil || cached == 0 {
 		m.stopEntry(e, "最新请求失败或未返回可信的缓存用量")
 		return
 	}
 	e.success = true
-	e.snapshot.baseline = read + creation
-	e.snapshot.baselineHit = tokenusage.CacheCoverageRate(input, read, creation)
+	e.snapshot.baseline = cached
+	e.snapshot.baselineHit = float64(cached) / float64(tokens.InputTotal) * 100
 	e.status.BaselineCacheHit = e.snapshot.baselineHit
-	e.snapshot.read = read
+	e.snapshot.read = tokens.CacheRead
 }
 
 func (t *Turn) End() {

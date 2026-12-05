@@ -35,6 +35,7 @@ type RequestLogEntry struct {
 	ResolvedModel         string  `json:"resolvedModel,omitempty"`
 	Transform             string  `json:"transform,omitempty"`
 	InputTokens           int     `json:"inputTokens,omitempty"`
+	InputTotalTokens      int64   `json:"inputTotalTokens,omitempty"`
 	OutputTokens          int     `json:"outputTokens,omitempty"`
 	CacheCreationTokens   int     `json:"cacheCreationTokens,omitempty"`
 	CacheReadTokens       int     `json:"cacheReadTokens,omitempty"`

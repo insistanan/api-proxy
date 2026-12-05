@@ -119,7 +119,7 @@ func (a UpstreamAttempt) retrySameCandidateRequest(
 	req = AttachRequestLogID(a.Context, req)
 	req = req.WithContext(a.ConfigManager.UpstreamRequestContext(req.Context(), upstreamCopy, apiKey))
 	req = a.observeAvailabilityRequest(req)
-	resp, err := SendRequest(req, upstreamCopy, a.EnvConfig, a.IsStream, a.APIType, proxyURL, a.Permit, a.RequestTimeout)
+	resp, err := SendRequest(req, upstreamCopy, a.EnvConfig, a.IsStream, a.APIType, proxyURL, a.Permit, a.RequestTimeoutOverride)
 	a.observeAvailabilityResponse(resp)
 	if err != nil {
 		errorType := "network"

@@ -41,10 +41,11 @@ func newSender(cfg *config.ConfigManager, recorders ...func(tokenusage.Fact)) fu
 					s.source.ConversationID, s.source.Upstream.ID, attemptID, result.sent, result.expiresAt.Format(time.RFC3339), result.err)
 				return
 			}
-			input, read, creation, output, usageErr := usageNumbers(result.usage)
+			tokens, output, usageErr := usageNumbers(result.usage)
 			if result.sent && s.mode != "explicit" && (result.statusCode != http.StatusTooManyRequests || result.usage != nil) {
 				fact := tokenusage.Fact{AttemptID: attemptID, At: time.Now(), Protocol: "cache_keepalive/" + s.source.Upstream.ServiceType,
-					Model: s.model, Source: tokenusage.SourceUpstream, Input: input, CacheRead: read, CacheCreation: creation, Output: output}
+					Model: s.model, Source: tokenusage.SourceUpstream, Input: tokens.Input, InputTotal: tokens.InputTotal,
+					CacheRead: tokens.CacheRead, CacheCreation: tokens.CacheCreation, Output: output}
 				if usageErr != nil {
 					fact.Source = tokenusage.SourceMissing
 				}
@@ -56,7 +57,7 @@ func newSender(cfg *config.ConfigManager, recorders ...func(tokenusage.Fact)) fu
 			}
 			log.Printf("[CacheKeepalive-Result] 会话=%s 渠道=%s attemptId=%s 已发送=%t 输入=%d 缓存读取=%d 缓存写入=%d 输出=%d 用量状态=%v 结果=%v",
 				s.source.ConversationID, s.source.Upstream.ID, attemptID, result.sent,
-				input, read, creation, output, usageErr, result.err)
+				tokens.Input, tokens.CacheRead, tokens.CacheCreation, output, usageErr, result.err)
 		}()
 		// 缓存窗口限制开始发送的时间；整轮截止时间同时约束发送和响应读取。
 		ctx, cancel := context.WithTimeout(ctx, requestTimeout)
@@ -185,6 +186,6 @@ func parseResponse(body []byte, statusCode int) (*types.Usage, error) {
 	if err := keepaliveCompletion("claude", envelope.StopReason); err != nil {
 		return usage, err
 	}
-	_, _, _, _, err := usageNumbers(usage)
+	_, _, err := usageNumbers(usage)
 	return usage, err
 }

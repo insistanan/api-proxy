@@ -78,9 +78,10 @@ describe('手动恢复渠道', () => {
     expect(getMetrics(2)?.activeBranches).toBe(2)
     const title = state.channelConcurrencyTitle as (index: number) => string
     expect(title(2)).toContain('1 个会话，2 个活跃分支')
-    metrics[0] = { ...metric, activeConversations: 1, activeBranches: 1, unidentifiedBranchConversations: 1 }
+    metrics[0] = { ...metric, activeConversations: 1, activeBranches: 3, unidentifiedBranchConversations: 1 }
+    expect(title(2)).toContain('占用 3 个并发')
     expect(title(2)).toContain('缺少分支标识')
-    expect(title(2)).toContain('实际分支数可能更多')
+    expect(title(2)).toContain('其请求逐个计数')
     metrics[0] = { ...metric, activeConversations: 1 }
     expect(title(2)).toBe('当前服务尚未提供分支并发统计')
   })

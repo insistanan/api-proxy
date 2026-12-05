@@ -47,6 +47,8 @@ export interface RequestLogEntry extends ChannelLogEntry {
   resolvedModel?: string
   transform?: string
   cacheTTL?: string
+  // 上游报告的输入总量（含缓存），仅请求日志记录；渠道日志没有该字段。
+  inputTotalTokens?: number
   tpm?: number
   tps?: number
   conversationId?: string

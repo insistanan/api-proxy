@@ -85,7 +85,11 @@ const AAAA = "AAAAAAAAAAAAAAAAAAAAAAAAA"
 func TestAssignmentScansMatchRegexOnRandomText(t *testing.T) {
 	random := rand.New(rand.NewSource(20260102))
 	hits := [2]int{}
-	for iteration := 0; iteration < 400000; iteration++ {
+	iterations := 400000
+	if testing.Short() {
+		iterations = 40000
+	}
+	for iteration := 0; iteration < iterations; iteration++ {
 		text := randomAssignmentText(random)
 		assertSpansMatchOracle(t, text)
 		if len(scanNamedSecretAssignments(text)) > 0 {
@@ -95,7 +99,7 @@ func TestAssignmentScansMatchRegexOnRandomText(t *testing.T) {
 			hits[1]++
 		}
 	}
-	if hits[0] < 2000 || hits[1] < 2000 {
+	if minHits := iterations / 200; hits[0] < minHits || hits[1] < minHits {
 		t.Fatalf("随机语料命中太少，差分测试没有意义: named=%d entropy=%d", hits[0], hits[1])
 	}
 }

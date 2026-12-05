@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { JournalDetail, JournalUsage } from '@/types/usage-journal'
-import { allTokens, cacheHitShare, inputTotal, reportRows } from './presentation'
+import { allTokens, cacheHitShare, inputTotal, reportRows } from '@/features/usage-journal/presentation'
 
 const usage = (overrides: Partial<JournalUsage> = {}): JournalUsage => ({
   input: 0, inputTotal: 0, output: 0, cacheCreation: 0, cacheRead: 0, attempts: 0, ...overrides

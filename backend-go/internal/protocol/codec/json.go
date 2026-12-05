@@ -450,9 +450,7 @@ func formatMapAsOneLine(m map[string]interface{}) string {
 			case "arguments", "output", "text":
 				truncated = utils.TruncateRunes(str, 200)
 			}
-			if truncated != str {
-				v = truncated
-			}
+			v = truncated
 		}
 		pairs = append(pairs, formatJSONField(k, string(MustMarshal(v))))
 	}

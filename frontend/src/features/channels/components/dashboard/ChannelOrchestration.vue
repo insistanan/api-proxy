@@ -423,7 +423,7 @@ const channelConcurrencyTitle = (channelIndex: number): string => {
   const metric = getChannelMetrics(channelIndex)
   if (metric?.activeBranches === undefined || metric.activeConversations === undefined || metric.unidentifiedBranchConversations === undefined) return '当前服务尚未提供分支并发统计'
   if (metric.unidentifiedBranchConversations > 0) {
-    return `${metric.activeConversations} 个会话；${metric.unidentifiedBranchConversations} 个会话缺少分支标识，按会话去重，实际分支数可能更多。只统计当前在此渠道处理中的活动。`
+    return `${metric.activeConversations} 个会话，占用 ${metric.activeBranches} 个并发；${metric.unidentifiedBranchConversations} 个会话缺少分支标识，其请求逐个计数。只统计当前在此渠道处理中的活动。`
   }
   return `${metric.activeConversations} 个会话，${metric.activeBranches} 个活跃分支；同一分支的重复请求只计一次。只统计当前在此渠道处理中的活动。`
 }

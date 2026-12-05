@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { cacheHitRate } from './tokens'
+import { cacheHitRate } from '@/shared/utils/tokens'
 
 describe('cacheHitRate', () => {
   it('总量式上报：input 已含缓存读取，分母取 input', () => {
@@ -22,5 +22,12 @@ describe('cacheHitRate', () => {
     expect(cacheHitRate(undefined, undefined, undefined)).toBeUndefined()
     expect(cacheHitRate(0, 0, 0)).toBeUndefined()
     expect(cacheHitRate(10, 500, 0)).toBeCloseTo(98.04, 2)
+  })
+
+  it('优先使用后端归一后的输入总量作分母', () => {
+    // 转换型上游下发的 input 只是未缓存余量，后端总量更准。
+    expect(cacheHitRate(400, 600, 0, 1000)).toBe(60)
+    // inputTotal=0 表示无输入，不能再回落到按原始字段估算。
+    expect(cacheHitRate(10, 500, 0, 0)).toBeUndefined()
   })
 })

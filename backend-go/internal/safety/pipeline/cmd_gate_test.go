@@ -190,6 +190,10 @@ func TestGateAIBlockThenUserAllows(t *testing.T) {
 // TestGateAIBlockTimeoutExpired AI 判危险 → 无人处理 → 超时拦截。
 // 等待窗口取配置下限 3 秒（校验范围 3-120）。
 func TestGateAIBlockTimeoutExpired(t *testing.T) {
+	// 夹具使用真实 httptest 端口与 SQLite，无法放进 synctest 气泡，只能真实等待配置下限 3 秒。
+	if testing.Short() {
+		t.Skip("慢测试：真实等待 3 秒审核窗口，-short 下跳过，全量回归执行")
+	}
 	h := newGateTestHarness(t, 3)
 	h.aiVerdict.Store("block")
 

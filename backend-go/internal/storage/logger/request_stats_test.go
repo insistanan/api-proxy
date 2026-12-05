@@ -27,14 +27,20 @@ func TestQueryRequestStats_NormalizesMixedInputSemantics(t *testing.T) {
 		UnixMilli: now.UnixMilli(), RequestID: "uncached-mode", APIType: "messages",
 		Payload: []byte(`{"success":true,"status":"completed","inputTokens":2459,"cacheReadTokens":73238}`),
 	}))
+	// Chat 已拆分缓存，精确总量不能被启发式改小。
+	require.NoError(t, store.RecordRequest(RequestLogRecord{
+		UnixMilli: now.UnixMilli(), RequestID: "chat", APIType: "chat",
+		Payload: []byte(`{"success":true,"status":"completed","inputTokens":100,"inputTotalTokens":150,"cacheReadTokens":50}`),
+	}))
 	require.NoError(t, store.Flush())
 
 	filter := RequestStatsFilter{From: now.Add(-time.Hour).UnixMilli(), To: now.Add(time.Hour).UnixMilli()}
 	result, err := store.QueryRequestStats(context.Background(), filter, time.Minute, nil)
 	require.NoError(t, err)
 
-	// 归一后分母 = 115883 + (2459+73238)，分子 = 93693 + 73238。
-	want := float64(93693+73238) / float64(115883+2459+73238) * 100
+	const wantInput = 115883 + 2459 + 73238 + 150
+	want := float64(93693+73238+50) / wantInput * 100
+	require.EqualValues(t, wantInput, result.Summary.TotalInputTokens)
 	require.InDelta(t, want, result.Summary.CacheHitRate, 0.01)
 
 	var point *RequestStatsPoint
@@ -44,7 +50,8 @@ func TestQueryRequestStats_NormalizesMixedInputSemantics(t *testing.T) {
 			break
 		}
 	}
-	require.NotNil(t, point, "应有一个包含两次请求的时间桶")
+	require.NotNil(t, point)
+	require.EqualValues(t, wantInput, point.InputTokens)
 	require.InDelta(t, want, point.CacheHitRate, 0.01)
 	// 原始 inputTokens 相加会得到 49% 左右，确认测试能区分错误口径。
 	naive := float64(93693+73238) / float64(115883+2459+93693+73238) * 100

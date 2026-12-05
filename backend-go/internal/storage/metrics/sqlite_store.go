@@ -136,6 +136,7 @@ func initSchema(db *sql.DB) error {
 			timestamp INTEGER NOT NULL,
 			success INTEGER NOT NULL,
 			input_tokens INTEGER DEFAULT 0,
+			input_total_tokens INTEGER NOT NULL DEFAULT 0,
 			output_tokens INTEGER DEFAULT 0,
 			cache_creation_tokens INTEGER DEFAULT 0,
 			cache_read_tokens INTEGER DEFAULT 0,
@@ -167,13 +168,18 @@ func initSchema(db *sql.DB) error {
 	}
 
 	// 只迁移确实缺失的列；锁冲突和损坏不能被当作“已经迁移”。
-	var modelColumns int
-	if err := db.QueryRow("SELECT COUNT(*) FROM pragma_table_info('request_records') WHERE name = 'model'").Scan(&modelColumns); err != nil {
-		return fmt.Errorf("读取指标表结构失败: %w", err)
-	}
-	if modelColumns == 0 {
-		if _, err := db.Exec("ALTER TABLE request_records ADD COLUMN model TEXT NOT NULL DEFAULT ''"); err != nil {
-			return fmt.Errorf("迁移指标 model 列失败: %w", err)
+	for _, col := range []struct{ name, declaration string }{
+		{"model", "TEXT NOT NULL DEFAULT ''"},
+		{"input_total_tokens", "INTEGER NOT NULL DEFAULT 0"},
+	} {
+		var exists bool
+		if err := db.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info('request_records') WHERE name = ?)", col.name).Scan(&exists); err != nil {
+			return fmt.Errorf("读取指标表结构失败: %w", err)
+		}
+		if !exists {
+			if _, err := db.Exec("ALTER TABLE request_records ADD COLUMN " + col.name + " " + col.declaration); err != nil {
+				return fmt.Errorf("迁移指标 %s 列失败: %w", col.name, err)
+			}
 		}
 	}
 	return nil
@@ -264,8 +270,8 @@ func (s *SQLiteStore) batchInsertRecords(records []PersistentRecord) error {
 	stmt, err := tx.PrepareContext(ctx, `
 		INSERT INTO request_records
 		(metrics_key, base_url, key_mask, timestamp, success,
-		 input_tokens, output_tokens, cache_creation_tokens, cache_read_tokens, api_type, model)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		 input_tokens, input_total_tokens, output_tokens, cache_creation_tokens, cache_read_tokens, api_type, model)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`)
 	if err != nil {
 		return err
@@ -279,7 +285,7 @@ func (s *SQLiteStore) batchInsertRecords(records []PersistentRecord) error {
 		}
 		_, err := stmt.ExecContext(ctx,
 			r.MetricsKey, r.BaseURL, r.KeyMask, r.Timestamp.Unix(), success,
-			r.InputTokens, r.OutputTokens, r.CacheCreationTokens, r.CacheReadTokens, r.APIType, r.Model,
+			r.InputTokens, r.InputTotalTokens, r.OutputTokens, r.CacheCreationTokens, r.CacheReadTokens, r.APIType, r.Model,
 		)
 		if err != nil {
 			return err
@@ -293,7 +299,7 @@ func (s *SQLiteStore) batchInsertRecords(records []PersistentRecord) error {
 func (s *SQLiteStore) LoadRecords(since time.Time, apiType string) ([]PersistentRecord, error) {
 	rows, err := s.db.Query(`
 		SELECT metrics_key, base_url, key_mask, timestamp, success,
-		       input_tokens, output_tokens, cache_creation_tokens, cache_read_tokens, model
+		       input_tokens, input_total_tokens, output_tokens, cache_creation_tokens, cache_read_tokens, model
 		FROM request_records
 		WHERE timestamp >= ? AND api_type = ?
 		ORDER BY timestamp ASC
@@ -311,7 +317,7 @@ func (s *SQLiteStore) LoadRecords(since time.Time, apiType string) ([]Persistent
 
 		err := rows.Scan(
 			&r.MetricsKey, &r.BaseURL, &r.KeyMask, &ts, &success,
-			&r.InputTokens, &r.OutputTokens, &r.CacheCreationTokens, &r.CacheReadTokens, &r.Model,
+			&r.InputTokens, &r.InputTotalTokens, &r.OutputTokens, &r.CacheCreationTokens, &r.CacheReadTokens, &r.Model,
 		)
 		if err != nil {
 			return nil, err

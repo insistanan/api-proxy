@@ -14,6 +14,7 @@ import (
 
 // OpenAIProvider OpenAI 提供商
 type OpenAIProvider struct {
+	streamInputTotal
 	cacheLease             *CacheLease
 	hideReasoning          bool
 	parseEmbeddedReasoning bool

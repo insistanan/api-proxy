@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - main
+  workflow_call:
 
 permissions:
   contents: read
@@ -48,5 +49,13 @@ jobs:
           go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
 
-      - name: Run full gate
-        run: node scripts/check.mjs
+      # PR 跑核心护栏 + 增量测试；main push 与发版（release.yml 调用）跑全量回归。
+      - name: Run gate (PR, incremental)
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: node scripts/check.mjs --base "origin/$BASE_REF"
+
+      - name: Run gate (full regression)
+        if: github.event_name != 'pull_request'
+        run: node scripts/check.mjs --full

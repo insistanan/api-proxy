@@ -45,13 +45,9 @@ func ReleaseRequestData() gin.HandlerFunc {
 // 开启时，指定前缀的 GET 请求、健康检查和 OPTIONS 预检不输出访问日志，
 // 其余请求记录开始、结束、状态码和耗时；日志只记录路由模板，避免路径参数泄露凭据。
 // 这个开关只影响访问日志，各业务组件的日志仍由调用方控制。
-func FilteredLogger(envCfg *config.EnvConfig, skipPrefixes ...string) gin.HandlerFunc {
-	if len(skipPrefixes) == 0 {
-		skipPrefixes = defaultSkipPrefixes
-	}
-
+func FilteredLogger(envCfg *config.EnvConfig) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if envCfg.QuietPollingLogs && isDefaultSilentRequest(c, skipPrefixes) {
+		if envCfg.QuietPollingLogs && isSilentRequest(c) {
 			c.Next()
 			return
 		}
@@ -71,34 +67,21 @@ func requestRoute(c *gin.Context) string {
 	return "<unmatched>"
 }
 
-// isSilentRequest 判断静默模式下是否跳过访问日志；业务日志由各调用方控制。
-func isSilentRequest(c *gin.Context, skipPrefixes []string) bool {
-	// 静默模式下跳过 OPTIONS 预检与健康检查的访问日志。
+// isSilentRequest 判断静默模式下是否跳过访问日志与 Auth-Success；业务日志由各调用方控制。
+// OPTIONS 预检与健康检查始终静默；GET 请求按 defaultSkipPrefixes 前缀和只匹配入口本身的 defaultSkipPaths 判定。
+func isSilentRequest(c *gin.Context) bool {
 	if c.Request.Method == http.MethodOptions || c.Request.URL.Path == "/health" {
 		return true
 	}
-
 	if c.Request.Method != http.MethodGet {
 		return false
 	}
 
 	path := c.Request.URL.Path
-	for _, prefix := range skipPrefixes {
+	for _, prefix := range defaultSkipPrefixes {
 		if strings.HasPrefix(path, prefix) {
 			return true
 		}
 	}
-	return false
-}
-
-// isDefaultSilentRequest 在默认静默名单上判断：前缀列表之外，
-// 还额外静默只匹配入口本身的 defaultSkipPaths。
-func isDefaultSilentRequest(c *gin.Context, skipPrefixes []string) bool {
-	if isSilentRequest(c, skipPrefixes) {
-		return true
-	}
-	if c.Request.Method != http.MethodGet {
-		return false
-	}
-	return slices.Contains(defaultSkipPaths, strings.TrimSuffix(c.Request.URL.Path, "/"))
+	return slices.Contains(defaultSkipPaths, strings.TrimSuffix(path, "/"))
 }

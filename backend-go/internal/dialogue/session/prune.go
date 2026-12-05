@@ -59,7 +59,7 @@ func (sm *SessionManager) PruneWithRecords(ctx context.Context, db *sql.DB, remo
 	if err = errors.Join(rows.Err(), rows.Close()); err != nil {
 		return nil, err
 	}
-	if err = deleteSessionIDs(ctx, tx, sessions); err != nil {
+	if sessions, err = deleteSessionIDs(ctx, tx, sessions); err != nil {
 		return nil, err
 	}
 	if err = tx.Commit(); err != nil {

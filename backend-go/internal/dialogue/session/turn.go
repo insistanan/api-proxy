@@ -136,7 +136,7 @@ func (sm *SessionManager) deleteWith(ctx context.Context, id string, db *sql.DB,
 		if err = errors.Join(rows.Err(), rows.Close()); err != nil {
 			return err
 		}
-		if err = deleteSessionIDs(ctx, tx, ids); err != nil {
+		if ids, err = deleteSessionIDs(ctx, tx, ids); err != nil {
 			return err
 		}
 		if remove != nil {

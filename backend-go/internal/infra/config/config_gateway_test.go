@@ -85,6 +85,34 @@ func TestManagedSettingsRejectInvalidEnv(t *testing.T) {
 	}
 }
 
+// 旧配置缺少正文输出空闲超时时，补的默认值不得超过已有的流式空闲超时，否则服务无法启动。
+func TestStreamContentIdleTimeoutMigrationFollowsStreamIdleTimeout(t *testing.T) {
+	for _, tc := range []struct {
+		name, raw, env string
+		want           int
+	}{
+		{"配置文件流式空闲超时低于默认值", `{"settings":{"gateway":{"streamIdleTimeout":60}}}`, "", 60},
+		{"旧环境变量流式空闲超时低于默认值", `{}`, "90", 90},
+		{"流式空闲超时高于默认值时补默认值", `{"settings":{"gateway":{"streamIdleTimeout":600}}}`, "", 120},
+		{"已有显式值保持不变", `{"settings":{"gateway":{"streamIdleTimeout":600,"streamContentIdleTimeout":300}}}`, "", 300},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			clearManagedEnv(t)
+			t.Setenv("STREAM_IDLE_TIMEOUT", tc.env)
+			var candidate Config
+			if err := json.Unmarshal([]byte(tc.raw), &candidate); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := migrateManagedSettings(&candidate, []byte(tc.raw)); err != nil {
+				t.Fatalf("迁移失败: %v", err)
+			}
+			if got := candidate.Settings.Gateway.StreamContentIdleTimeout; got != tc.want {
+				t.Fatalf("正文输出空闲超时 = %d，期望 %d", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestLogPolicyMigrationPreservesExistingCollection(t *testing.T) {
 	clearManagedEnv(t)
 	for _, enabled := range []bool{false, true} {
@@ -112,6 +140,8 @@ func TestRejectInvalidLogPolicy(t *testing.T) {
 		func(s *GatewaySettings) { s.LogBudgetMB = 1 },
 		func(s *GatewaySettings) { s.HistoryCacheMB = 8 },
 		func(s *GatewaySettings) { s.HistoryCacheMB = 2048 },
+		func(s *GatewaySettings) { s.StreamContentIdleTimeout = 29 },
+		func(s *GatewaySettings) { s.StreamIdleTimeout, s.StreamContentIdleTimeout = 60, 61 },
 	} {
 		settings := DefaultGatewaySettings()
 		change(&settings)

@@ -4,11 +4,12 @@ import (
 	"encoding/json"
 	"insistanan/api-proxy/internal/protocol/tokenusage"
 	"insistanan/api-proxy/internal/protocol/types"
+	"log"
 	"net/http"
 	"time"
 )
 
-func recordAttemptUsage(c *ProxyContext, observation *availabilityObservation, attemptID string, at time.Time, usage *types.Usage) {
+func recordAttemptUsage(c *ProxyContext, observation *availabilityObservation, attemptID string, at time.Time, usage *types.Usage, tokens tokenusage.AttemptTokens) {
 	if c == nil || c.Request == nil || observation == nil || (!observation.sent && observation.upstreamStatusCode == 0) {
 		return
 	}
@@ -18,29 +19,35 @@ func recordAttemptUsage(c *ProxyContext, observation *availabilityObservation, a
 	}
 	if usage == nil && observation.body != "" {
 		usage = tokenusage.ExtractJSONUsage([]byte(observation.body))
+		tokens = attemptTokens(attemptID, usage)
 	}
 	fact := tokenusage.Fact{AttemptID: attemptID, At: at, Protocol: observation.kind, Model: observation.model,
 		Source: tokenusage.SourceUpstream}
-	input, output := usageInputTokens(usage), usageOutputTokens(usage)
-	creation, read := usageCacheCreationTokens(usage), usageCacheReadTokens(usage)
-	if usage != nil && usage.UnattributedCacheInput != nil {
-		input, read = *usage.UnattributedCacheInput, 0
-	}
+	output := int64(usageOutputTokens(usage))
 	switch {
 	case usage == nil && rateLimitRejected(observation):
 		// 明确的限流拒绝不属于执行后缺失用量的尝试。
 		return
-	case input < 0 || output < 0 || creation < 0 || read < 0,
-		input == 0 && output == 0 && creation == 0 && read == 0:
+	case tokens.Input < 0 || output < 0 || tokens.CacheCreation < 0 || tokens.CacheRead < 0,
+		tokens.Input == 0 && output == 0 && tokens.CacheCreation == 0 && tokens.CacheRead == 0:
 		fact.Source = tokenusage.SourceMissing
 	default:
-		fact.Input, fact.Output = int64(input), int64(output)
-		fact.CacheCreation, fact.CacheRead = int64(creation), int64(read)
+		fact.Input, fact.Output, fact.InputTotal = tokens.Input, output, tokens.InputTotal
+		fact.CacheCreation, fact.CacheRead = tokens.CacheCreation, tokens.CacheRead
 		if usage.Estimated {
 			fact.Source = tokenusage.SourceEstimated
 		}
 	}
 	record(fact)
+}
+
+// attemptTokens 换算一次尝试的落盘口径；数据异常带尝试 ID 记录。
+func attemptTokens(attemptID string, usage *types.Usage) tokenusage.AttemptTokens {
+	tokens, err := tokenusage.AttemptNumbers(usage)
+	if err != nil {
+		log.Printf("[Proxy-Usage] attemptId=%s 用量数据异常: %v", attemptID, err)
+	}
+	return tokens
 }
 
 func rateLimitRejected(observation *availabilityObservation) bool {

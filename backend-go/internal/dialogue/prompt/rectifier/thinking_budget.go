@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"log"
 	"strings"
 )
 
@@ -18,7 +19,7 @@ const (
 type BudgetRectifyStats struct {
 	PreviousThinkingType string
 	NewThinkingType      string
-	PreviousBudgetTokens int64
+	PreviousBudgetTokens int64 // 0 表示原请求缺失或无法解析
 	NewBudgetTokens      int64
 	PreviousMaxTokens    int64
 	NewMaxTokens         int64
@@ -87,12 +88,13 @@ func RectifyThinkingBudget(requestBodyBytes []byte) ([]byte, bool, BudgetRectify
 				return requestBodyBytes, false, stats, nil
 			}
 		}
+		// 旧 budget_tokens 只用于统计且总会被覆盖，非法值恰是需要整流的请求，不能因此跳过。
 		if rawBudget, ok := thinkingMap["budget_tokens"]; ok {
-			budgetTokens, err := parseBudgetTokenCount("thinking.budget_tokens", rawBudget)
-			if err != nil {
-				return requestBodyBytes, false, stats, err
+			if budgetTokens, err := parseBudgetTokenCount("thinking.budget_tokens", rawBudget); err != nil {
+				log.Printf("[Rectifier] 原 thinking.budget_tokens 无法解析，统计记为 0 并继续整流: %v", err)
+			} else {
+				stats.PreviousBudgetTokens = budgetTokens
 			}
-			stats.PreviousBudgetTokens = budgetTokens
 		}
 	} else {
 		thinkingMap = make(map[string]interface{})

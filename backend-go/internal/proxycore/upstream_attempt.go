@@ -42,14 +42,15 @@ type UpstreamAttempt struct {
 	URLResults         []urlhealth.Candidate
 	RequestBody        []byte
 	IsStream           bool
-	RequestTimeout     time.Duration
-	NextAPIKey         NextAPIKeyFunc
-	BuildRequest       BuildRequestFunc
-	DeprioritizeKey    DeprioritizeKeyFunc
-	MarkURLFailure     func(url string)
-	MarkURLSuccess     func(url string)
-	HandleSuccess      HandleSuccessFunc
-	LogContext         AttemptLogContext
+	// RequestTimeoutOverride 是入口按请求指定的超时（如生图）；零表示沿用发送时的全局请求超时。
+	RequestTimeoutOverride time.Duration
+	NextAPIKey             NextAPIKeyFunc
+	BuildRequest           BuildRequestFunc
+	DeprioritizeKey        DeprioritizeKeyFunc
+	MarkURLFailure         func(url string)
+	MarkURLSuccess         func(url string)
+	HandleSuccess          HandleSuccessFunc
+	LogContext             AttemptLogContext
 	// Permit 是本次渠道选择的许可句柄。多渠道分派时由外壳传入，
 	// 供发送层的"未发出即失败"路径中性归还探测名额；渠道健康结果记账
 	// 仍由外壳在渠道结束时统一执行。单渠道路径为 nil。

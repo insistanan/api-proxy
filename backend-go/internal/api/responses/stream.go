@@ -17,12 +17,12 @@ import (
 	"insistanan/api-proxy/internal/api/common"
 	"insistanan/api-proxy/internal/dialogue/session"
 	"insistanan/api-proxy/internal/infra/config"
+	"insistanan/api-proxy/internal/infra/httpclient"
 	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"insistanan/api-proxy/internal/infra/utils"
 	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/converters"
 	respitems "insistanan/api-proxy/internal/protocol/items"
-	"insistanan/api-proxy/internal/protocol/tokenusage"
 	"insistanan/api-proxy/internal/protocol/types"
 	"insistanan/api-proxy/internal/proxycore"
 	"insistanan/api-proxy/internal/safety/pipeline"
@@ -69,8 +69,8 @@ type responsesStreamRun struct {
 	sessionCollector *responsesStreamSessionCollector
 	collectedUsage   responsesStreamUsage
 	upstreamUsage    responsesStreamUsage
-	openAIUsage      *types.Usage
-	readOpenAIUsage  bool
+	reportedUsage    *types.Usage
+	readReported     bool
 	hasUsage         bool
 	needTokenPatch   bool
 
@@ -86,6 +86,8 @@ type responsesStreamRun struct {
 	buffering      bool
 
 	streamReadErr error
+	// idleControl 为 nil 时不切换上游空闲超时阶段。
+	idleControl *httpclient.StreamIdleControl
 }
 
 // handleStreamSuccess 处理流式响应。
@@ -116,6 +118,11 @@ func newResponsesStreamRun(in responsesStreamInput) (*responsesStreamRun, error)
 	}
 
 	run.flusher, _ = in.GinCtx.Writer.(http.Flusher)
+	// 只有 Responses 原生流的 output_text.done 紧跟文本结束；Chat、Gemini 等转换路径
+	// 要等到工具调用或流结束才关闭文本块，工具参数生成期间的沉默会被误判为正文中断。
+	if in.UpstreamType == converters.ResponsesUpstreamResponses {
+		run.idleControl = httpclient.StreamIdleControlOf(in.Resp)
+	}
 	run.stopVeto = pipeline.BindAttachedStreamVeto(common.SafetyContext(in.GinCtx), in.Resp.Body)
 	run.stopBodyBinding = codec.BindStreamBody(in.GinCtx.Request.Context(), in.Resp.Body)
 	if err := run.wrapCompressedBody(); err != nil {
@@ -125,8 +132,9 @@ func newResponsesStreamRun(in responsesStreamInput) (*responsesStreamRun, error)
 
 	run.reader = bufio.NewReaderSize(in.Resp.Body, 64*1024)
 	run.sessionCollector = newResponsesStreamSessionCollector()
-	run.readOpenAIUsage = in.UpstreamType == converters.ResponsesUpstreamOpenAI &&
-		tokenusage.RecorderFrom(in.GinCtx.Request.Context()) != nil
+	// Chat 与 Gemini 转换后的事件只剩未缓存余量，总量与无法归属的缓存要从上游原始行读取。
+	run.readReported = in.UpstreamType == converters.ResponsesUpstreamOpenAI ||
+		in.UpstreamType == converters.ResponsesUpstreamGemini
 	run.bufferedEvents = make([]string, 0, 64)
 	run.buffering = true
 	return run, nil
@@ -189,7 +197,7 @@ func (r *responsesStreamRun) run() (usage *types.Usage, resultErr error) {
 			return nil, err
 		}
 		line := strings.TrimSuffix(strings.TrimSuffix(string(rawLine), "\n"), "\r")
-		r.collectOpenAIUsage(rawLine)
+		r.collectReportedUsage(rawLine)
 		if finalizing {
 			r.streamReadErr = readErr
 			// 工具调用交付后的取消由后面的成功例外处理，不能继续补发完成事件。
@@ -233,7 +241,8 @@ func (r *responsesStreamRun) readLine() (rawLine []byte, upstreamEvent codec.SSE
 		var line string
 		line, fatalErr = upstreamEvent.DataLine()
 		if fatalErr != nil {
-			return nil, upstreamEvent, false, readErr, fatalErr, false
+			// 读取中断时半截事件必然解析失败，需保留读取错误（如空闲超时）作为真实原因。
+			return nil, upstreamEvent, false, readErr, errors.Join(fatalErr, readErr), false
 		}
 		if upstreamEvent.Raw != "" {
 			rawLine = []byte(line)
@@ -261,16 +270,17 @@ func (r *responsesStreamRun) checkVeto() error {
 	}
 }
 
-func (r *responsesStreamRun) collectOpenAIUsage(rawLine []byte) {
-	if !r.readOpenAIUsage {
+func (r *responsesStreamRun) collectReportedUsage(rawLine []byte) {
+	if !r.readReported {
 		return
 	}
 	payload, ok := codec.ParseSSEDataLineBytes(rawLine)
-	if !ok || !bytes.Contains(payload, []byte(`"usage"`)) {
+	// `"usage` 同时匹配 Chat 的 "usage" 与 Gemini 的 "usageMetadata"。
+	if !ok || !bytes.Contains(payload, []byte(`"usage`)) {
 		return
 	}
-	if snapshot := tokenusage.ExtractJSONUsage(payload); snapshot != nil {
-		r.openAIUsage = snapshot
+	if snapshot := reportedUpstreamUsage(r.in.UpstreamType, payload); snapshot != nil {
+		r.reportedUsage = snapshot
 	}
 }
 
@@ -298,6 +308,7 @@ func (r *responsesStreamRun) processEvents(events []string) (usage *types.Usage,
 		if err != nil {
 			return nil, err
 		}
+		r.trackContentPhase(info.kind)
 		terminal := isResponsesTerminalType(info.kind)
 		var terminalAt time.Time
 		if terminal {
@@ -354,6 +365,18 @@ func (r *responsesStreamRun) processEvents(events []string) (usage *types.Usage,
 		}
 	}
 	return nil, nil
+}
+
+// trackContentPhase 只在文本逐字输出期间收紧上游空闲超时。
+// 工具参数可能由跨协议上游整段缓冲后下发，托管工具执行和推理摘要也会长时间沉默，均保持基础超时。
+func (r *responsesStreamRun) trackContentPhase(kind string) {
+	switch kind {
+	case "response.output_text.delta", "response.refusal.delta":
+		r.idleControl.EnterContent()
+	case "response.output_text.done", "response.refusal.done", "response.content_part.done",
+		"response.output_item.added", "response.output_item.done":
+		r.idleControl.LeaveContent()
+	}
 }
 
 // collectUsage 检测并累积事件中的 usage；首见时记录是否需要末尾补齐。
@@ -520,18 +543,19 @@ func (r *responsesStreamRun) commitStream(delivered bool) error {
 	return nil
 }
 
-// attachUsageFallback 在失败时保留上游已上报的 usage，并合并 OpenAI 原始统计。
+// attachUsageFallback 在失败时保留上游已上报的 usage，并合并上游原始行里的输入总量。
 func (r *responsesStreamRun) attachUsageFallback(usage **types.Usage, resultErr *error) {
 	if *resultErr != nil && r.hasUsage {
 		*usage = r.upstreamUsage.snapshot(false)
 	}
-	if r.openAIUsage == nil {
+	if r.reportedUsage == nil {
 		return
 	}
 	if *usage == nil || !r.hasUsage {
-		*usage = r.openAIUsage
+		*usage = r.reportedUsage
 	} else {
-		(*usage).UnattributedCacheInput = r.openAIUsage.UnattributedCacheInput
+		(*usage).UnattributedCacheInput = r.reportedUsage.UnattributedCacheInput
+		(*usage).InputTotalTokens = r.reportedUsage.InputTotalTokens
 	}
 }
 
@@ -728,6 +752,7 @@ func (u responsesStreamUsage) snapshot(estimated bool) *types.Usage {
 	return &types.Usage{
 		Estimated:                  estimated,
 		UnattributedCacheInput:     u.UnattributedCacheInput,
+		InputTotalTokens:           u.InputTotalTokens,
 		InputTokens:                u.InputTokens,
 		OutputTokens:               u.OutputTokens,
 		CacheCreationInputTokens:   u.CacheCreationInputTokens,
@@ -741,6 +766,7 @@ func (u responsesStreamUsage) snapshot(estimated bool) *types.Usage {
 // responsesStreamUsage 流式响应 usage 收集结构
 type responsesStreamUsage struct {
 	InputTokens                int
+	InputTotalTokens           int
 	OutputTokens               int
 	TotalTokens                int // 用于检测 total_tokens 是否需要补全
 	CacheCreationInputTokens   int

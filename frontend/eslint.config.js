@@ -7,17 +7,24 @@ import prettierConfig from 'eslint-config-prettier'
 
 const featureModules = [
   'channels', 'clients', 'settings', 'observability', 'usage-journal',
-  'extensions/mcp', 'extensions/skills', 'extensions/plugins'
+  'extensions', 'extensions/mcp', 'extensions/skills', 'extensions/plugins'
 ]
 
-// 业务模块之间的静态导入使用公开出口；测试可直接访问被测实现。
+// 父模块（如 extensions）只管自己的直属文件，子模块按各自规则检查。
+const childModules = feature => featureModules.filter(other => other.startsWith(`${feature}/`))
+const internalImportPattern = feature => {
+  const children = childModules(feature).map(child => child.slice(feature.length + 1))
+  return children.length ? `^@/features/${feature}/(?!(${children.join('|')})(/|$))` : `^@/features/${feature}/`
+}
+
+// 业务模块之间的静态导入使用公开出口；测试位于 testExample，可直接访问被测实现。
 const featureImportRules = featureModules.map(feature => ({
   files: [`src/features/${feature}/**/*.{ts,vue}`],
-  ignores: ['**/*.test.ts'],
+  ignores: childModules(feature).map(child => `src/features/${child}/**`),
   rules: {
     'no-restricted-imports': ['error', {
       patterns: featureModules.filter(other => other !== feature).map(other => ({
-        regex: `^@/features/${other}/`,
+        regex: internalImportPattern(other),
         message: '跨业务模块请使用该模块的公开出口，不直接引用内部文件。'
       }))
     }]

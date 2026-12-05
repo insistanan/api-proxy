@@ -222,6 +222,9 @@ vite.config.ts.timestamp-*
 # 生图 skill 落盘目录
 /temp/
 
+# 临时探索测试，测完即删；需要保留的回归用例提炼到 testExample/frontend 或对应 Go 包。
+/testExample/scratch/
+
 .aider*
 *.log
 # 不要忽略包管理器的 lock 文件（package-lock.json, bun.lock, yarn.lock, pnpm-lock.yaml 等）

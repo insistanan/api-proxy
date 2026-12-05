@@ -9,6 +9,7 @@ import (
 
 // BillingUsage 只生成指标副本；iterations 已覆盖全部计费轮次，不再加顶层用量。
 // 不写回客户端，否则会把累计计费量误当作压缩后的上下文大小。
+// 上游报告的输入总量只描述顶层用量，按迭代汇总时 InputTotalTokens 保持 0，由落盘端按各项估算。
 func BillingUsage(usage *types.Usage) *types.Usage {
 	if usage == nil {
 		return nil

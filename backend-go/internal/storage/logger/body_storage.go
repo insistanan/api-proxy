@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"unicode/utf8"
 )
 
@@ -52,8 +53,7 @@ func (s *Store) trafficSelect() string {
 			// 引用存在而正文丢失（b 行缺失）时 body_hash 仍有效、基准列为 NULL，还原会明确报错。
 			body = "CASE WHEN r.traffic_id IS NULL THEN t.body ELSE '' END"
 			join += " LEFT JOIN traffic_bodies bb ON bb.body_hash = b.base_hash"
-			extras = ", r.body_hash, b.body, b.base_hash, b.prefix_runes, b.suffix_runes, b.encoding, bb.body, bb.encoding, " +
-				"CASE WHEN b.body_hash IS NULL THEN 0 ELSE 1 END, CASE WHEN bb.body_hash IS NULL THEN 0 ELSE 1 END"
+			extras = ", r.body_hash, b.body, b.base_hash, b.prefix_runes, b.suffix_runes, b.encoding, bb.body, bb.encoding"
 		} else {
 			// 旧库没有差分层列：直接由 SQL 取内容寻址正文，保持原有读取语义。
 			body = "CASE WHEN r.traffic_id IS NULL THEN t.body ELSE b.body END"
@@ -69,6 +69,7 @@ type rowScanner interface {
 }
 
 // bodyColumns 保存差分层额外取回的列；bodyHash 为 NULL 表示该行正文内联在 traffic_logs。
+// encoding 列 NOT NULL，LEFT JOIN 后为 NULL 即表示对应正文行不存在。
 type bodyColumns struct {
 	bodyHash     sql.NullString
 	storedBody   []byte
@@ -78,8 +79,6 @@ type bodyColumns struct {
 	encoding     sql.NullString
 	baseBody     []byte
 	baseEncoding sql.NullString
-	bodyExists   int
-	baseExists   int
 }
 
 func (s *Store) scanTrafficRow(scanner rowScanner) (TrafficLog, error) {
@@ -88,16 +87,12 @@ func (s *Store) scanTrafficRow(scanner rowScanner) (TrafficLog, error) {
 	targets := []any{
 		&entry.ID, &entry.UnixMilli, &entry.Timestamp, &entry.RequestID, &entry.AttemptID,
 		&entry.Phase, &entry.APIType, &entry.Method, &entry.URL, &entry.StatusCode,
-		&streamValue, &entry.HeadersJSON, nil, &truncatedValue, &entry.OriginalBytes, &entry.BodyState,
+		&streamValue, &entry.HeadersJSON, &entry.Body, &truncatedValue, &entry.OriginalBytes, &entry.BodyState,
 	}
 	var columns bodyColumns
 	if s.bodyParts {
-		targets[12] = &entry.Body
 		targets = append(targets, &columns.bodyHash, &columns.storedBody, &columns.baseHash,
-			&columns.prefixRunes, &columns.suffixRunes, &columns.encoding, &columns.baseBody, &columns.baseEncoding,
-			&columns.bodyExists, &columns.baseExists)
-	} else {
-		targets[12] = &entry.Body
+			&columns.prefixRunes, &columns.suffixRunes, &columns.encoding, &columns.baseBody, &columns.baseEncoding)
 	}
 	if err := scanner.Scan(targets...); err != nil {
 		return entry, err
@@ -119,30 +114,39 @@ func (c bodyColumns) resolve(inlineBody string) (string, error) {
 	if !c.bodyHash.Valid {
 		return inlineBody, nil
 	}
-	// 外部正文至少 4 KiB，读取到 NULL 说明引用指向的正文行已丢失，必须显式报错。
-	if c.bodyExists == 0 {
+	if !c.encoding.Valid {
 		return "", fmt.Errorf("日志正文记录丢失：引用 %q 指向的正文不存在", c.bodyHash.String)
 	}
 	middle, err := decodeStoredBody(c.storedBody, c.encoding.String)
 	if err != nil {
 		return "", fmt.Errorf("读取正文 %s 失败: %w", c.bodyHash.String, err)
 	}
-	if !c.baseHash.Valid || c.baseHash.String == "" {
+	if c.baseHash.String == "" {
 		return middle, nil
 	}
-	if c.baseExists == 0 {
+	if !c.baseEncoding.Valid {
 		return "", fmt.Errorf("日志正文记录丢失：差分 %q 的基准 %q 不存在", c.bodyHash.String, c.baseHash.String)
 	}
 	base, err := decodeStoredBody(c.baseBody, c.baseEncoding.String)
 	if err != nil {
 		return "", fmt.Errorf("读取正文差分的基准 %s 失败: %w", c.baseHash.String, err)
 	}
-	baseRunes := []rune(base)
 	prefix, suffix := c.prefixRunes.Int64, c.suffixRunes.Int64
-	if prefix < 0 || suffix < 0 || prefix+suffix > int64(len(baseRunes)) {
-		return "", fmt.Errorf("正文差分范围损坏：前缀 %d、后缀 %d、基准 %d 字符", prefix, suffix, len(baseRunes))
+	runeCount := int64(utf8.RuneCountInString(base))
+	if prefix < 0 || suffix < 0 || prefix > runeCount-suffix {
+		return "", fmt.Errorf("正文差分范围损坏：前缀 %d、后缀 %d、基准 %d 字符", prefix, suffix, runeCount)
 	}
-	return string(baseRunes[:prefix]) + middle + string(baseRunes[int64(len(baseRunes))-suffix:]), nil
+	// 只将字符数换算成字节边界，保留旧差分行里的原始字节。
+	start, end := 0, len(base)
+	for range prefix {
+		_, size := utf8.DecodeRuneInString(base[start:])
+		start += size
+	}
+	for range suffix {
+		_, size := utf8.DecodeLastRuneInString(base[:end])
+		end -= size
+	}
+	return base[:start] + middle + base[end:], nil
 }
 
 // encodeStoredBody 压缩正文；压缩没有收益时保留原文，编码名留空。
@@ -152,15 +156,13 @@ func encodeStoredBody(body []byte) ([]byte, string, error) {
 	}
 	var buf bytes.Buffer
 	buf.Grow(len(body) / 2)
-	writer, err := gzip.NewWriterLevel(&buf, gzip.DefaultCompression)
+	writer := gzip.NewWriter(&buf)
+	_, err := writer.Write(body)
+	if err == nil {
+		err = writer.Close()
+	}
 	if err != nil {
-		return nil, "", fmt.Errorf("初始化日志正文压缩失败: %w", err)
-	}
-	if _, err := writer.Write(body); err != nil {
 		return nil, "", fmt.Errorf("压缩日志正文失败: %w", err)
-	}
-	if err := writer.Close(); err != nil {
-		return nil, "", fmt.Errorf("结束日志正文压缩失败: %w", err)
 	}
 	if buf.Len() >= len(body) {
 		return body, bodyEncodingRaw, nil
@@ -196,7 +198,7 @@ func decodeStoredBody(raw []byte, encoding string) (string, error) {
 // sharedBodyDelta 计算正文相对基准的公共前后缀，并裁剪到合法 UTF-8 边界。
 // 共享部分不足一半或太短时不建差分，避免为微小重合增加一次关联查询。
 func sharedBodyDelta(base, body string) (bodyDelta, []byte, bool) {
-	if len(body) < minDeltaBaseBytes || len(base) < minDeltaBaseBytes {
+	if len(body) < minDeltaBaseBytes || len(base) < minDeltaBaseBytes || !utf8.ValidString(base) || !utf8.ValidString(body) {
 		return bodyDelta{}, nil, false
 	}
 	limit := min(len(base), len(body))
@@ -209,39 +211,32 @@ func sharedBodyDelta(base, body string) (bodyDelta, []byte, bool) {
 	for suffix < maxSuffix && base[len(base)-1-suffix] == body[len(body)-1-suffix] {
 		suffix++
 	}
-	// 前缀可能停在一个多字节字符中间；把边界退回字符起点，保证 rune 计数与 SQL 还原一致。
-	if prefix < len(body) {
-		for prefix > 0 && !utf8.RuneStart(body[prefix]) {
-			prefix--
-		}
+	// 前后缀可能停在多字节字符中间；把边界退回字符起点，保证 rune 计数与还原一致。
+	for prefix > 0 && prefix < len(body) && !utf8.RuneStart(body[prefix]) {
+		prefix--
 	}
-	if suffix > 0 && suffix < len(body) {
-		for suffix > 0 && !utf8.RuneStart(body[len(body)-suffix]) {
-			suffix--
-		}
+	for suffix > 0 && !utf8.RuneStart(body[len(body)-suffix]) {
+		suffix--
 	}
-	if prefix+suffix < minDeltaSharedBytes || (prefix+suffix)*2 <= len(body) || prefix+suffix == len(body) {
+	// 完全相同的正文由全文哈希去重；上游只删掉一段时中间段为空，仍建差分。
+	if base == body || prefix+suffix < minDeltaSharedBytes || (prefix+suffix)*2 <= len(body) {
 		return bodyDelta{}, nil, false
 	}
 	delta := bodyDelta{
 		prefixRunes: utf8.RuneCountInString(body[:prefix]),
 		suffixRunes: utf8.RuneCountInString(body[len(body)-suffix:]),
 	}
-	if suffix == 0 {
-		delta.suffixRunes = 0
-	}
 	return delta, []byte(body[prefix : len(body)-suffix]), true
 }
 
-// loadDeltaBase 取同一请求的客户端正文作为差分基准；只接受未压缩、自身不是差分的完整行。
+// loadDeltaBase 取同一请求的客户端正文作为差分基准；只接受自身不是差分的完整行。
 func loadDeltaBase(ctx context.Context, tx *sql.Tx, requestID string) (string, string, bool, error) {
 	if requestID == "" {
 		return "", "", false, nil
 	}
 	var (
-		hash     string
-		raw      []byte
-		encoding sql.NullString
+		hash, encoding string
+		raw            []byte
 	)
 	err := tx.QueryRowContext(ctx, `SELECT b.body_hash, b.body, b.encoding FROM traffic_logs t
 		JOIN traffic_body_refs r ON r.traffic_id = t.id
@@ -254,43 +249,50 @@ func loadDeltaBase(ctx context.Context, tx *sql.Tx, requestID string) (string, s
 	if err != nil {
 		return "", "", false, fmt.Errorf("查询正文差分基准失败: %w", err)
 	}
-	body, err := decodeStoredBody(raw, encoding.String)
+	body, err := decodeStoredBody(raw, encoding)
 	if err != nil {
-		return "", "", false, fmt.Errorf("读取正文差分基准 %s 失败: %w", hash, err)
+		// 基准损坏每次重试都会重现；若返回错误，整批日志会被永久重试卡住。
+		// 差分只是存储优化，报告后本条按完整正文保存，内容仍然正确。
+		fmt.Fprintf(os.Stderr, "[Logger-Write] 正文差分基准 %s 无法读取，本条按完整正文保存: %v\n", hash, err)
+		return "", "", false, nil
 	}
 	return hash, body, true, nil
 }
 
-// bodyDeltaHashDomain 把"差分的中间段"与完整正文的哈希空间隔开，避免同一段字节
-// 既是完整正文又是差分中段时相互覆盖。
-const bodyDeltaHashDomain = "traffic-body-delta-v1:"
+// deltaHashPrefix 让差分行的键与完整正文的键（纯十六进制 sha256）不相交，
+// 客户端无法构造一份完整正文去占用某个差分的键。
+const deltaHashPrefix = "d1:"
+
+// bodyRecord 是一条大正文实际入库的形态。
+type bodyRecord struct {
+	hash     string
+	stored   []byte
+	encoding string
+	delta    bodyDelta
+}
 
 // buildBodyRecord 决定大正文的入库形态：与同请求客户端正文高度重合时只存中间段，再按长度压缩。
-// 返回实际入库的字节与内容地址；差分行用领域前缀哈希，完整正文仍用全文哈希。
-func buildBodyRecord(ctx context.Context, tx *sql.Tx, traffic TrafficLog, fullHash string) (stored []byte, storedHash string, delta bodyDelta, encoding string, err error) {
+// 完整正文沿用全文哈希继续按内容去重；差分行的键由基准、边界和中间段原文决定，与压缩结果无关。
+func buildBodyRecord(ctx context.Context, tx *sql.Tx, traffic TrafficLog, fullHash string) (bodyRecord, error) {
+	record := bodyRecord{hash: fullHash}
 	payload := []byte(traffic.Body)
-	if traffic.Phase == PhaseUpstreamRequest && fullHash != "" {
-		baseHash, baseBody, found, baseErr := loadDeltaBase(ctx, tx, traffic.RequestID)
-		if baseErr != nil {
-			return nil, "", bodyDelta{}, "", baseErr
+	if traffic.Phase == PhaseUpstreamRequest {
+		baseHash, baseBody, found, err := loadDeltaBase(ctx, tx, traffic.RequestID)
+		if err != nil {
+			return bodyRecord{}, err
 		}
 		if found {
-			if candidate, middle, ok := sharedBodyDelta(baseBody, traffic.Body); ok {
-				candidate.baseHash = baseHash
-				delta, payload = candidate, middle
+			if delta, middle, ok := sharedBodyDelta(baseBody, traffic.Body); ok {
+				delta.baseHash = baseHash
+				digest := sha256.New()
+				fmt.Fprintf(digest, "%s|%d|%d|", baseHash, delta.prefixRunes, delta.suffixRunes)
+				digest.Write(middle)
+				record.hash = deltaHashPrefix + hex.EncodeToString(digest.Sum(nil))
+				record.delta, payload = delta, middle
 			}
 		}
 	}
-	stored, encoding, err = encodeStoredBody(payload)
-	if err != nil {
-		return nil, "", bodyDelta{}, "", err
-	}
-	if delta.baseHash == "" {
-		// 无差分（含内容完全相同）时沿用全文哈希，继续按内容去重。
-		return stored, fullHash, delta, encoding, nil
-	}
-	digest := sha256.New()
-	fmt.Fprintf(digest, "%s%s|%d|%d|%s|", bodyDeltaHashDomain, delta.baseHash, delta.prefixRunes, delta.suffixRunes, encoding)
-	digest.Write(stored)
-	return stored, hex.EncodeToString(digest.Sum(nil)), delta, encoding, nil
+	var err error
+	record.stored, record.encoding, err = encodeStoredBody(payload)
+	return record, err
 }

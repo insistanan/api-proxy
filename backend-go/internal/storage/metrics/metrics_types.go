@@ -16,6 +16,7 @@ type RequestRecord struct {
 	Timestamp                time.Time
 	Success                  bool
 	InputTokens              int64
+	InputTotalTokens         int64
 	OutputTokens             int64
 	CacheCreationInputTokens int64
 	CacheReadInputTokens     int64

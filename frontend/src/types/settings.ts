@@ -110,6 +110,8 @@ export interface GatewaySettings {
   requestTimeout: number
   responseHeaderTimeout: number
   streamIdleTimeout: number
+  /** 正文逐字输出期间的空闲超时，不超过 streamIdleTimeout */
+  streamContentIdleTimeout: number
   maxRequestBodySizeMB: number
   metricsRetentionDays: number
   historyCacheMB: number

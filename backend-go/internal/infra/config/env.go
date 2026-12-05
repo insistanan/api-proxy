@@ -31,12 +31,13 @@ type EnvConfig struct {
 	RewriteResponseModel        bool
 	CorrectResponsesInputTokens bool
 
-	RequestTimeout        int
-	MaxRequestBodySize    int64
-	EnableCORS            bool
-	CORSOrigin            string
-	ResponseHeaderTimeout int
-	StreamIdleTimeout     int
+	RequestTimeout           int
+	MaxRequestBodySize       int64
+	EnableCORS               bool
+	CORSOrigin               string
+	ResponseHeaderTimeout    int
+	StreamIdleTimeout        int
+	StreamContentIdleTimeout int
 
 	// 指标始终持久化；日志库路径固定 logger.DefaultDBPath，不再是配置项。
 	MetricsWindowSize       int
@@ -72,12 +73,13 @@ func DefaultEnvConfig() *EnvConfig {
 		CorrectResponsesInputTokens: true, // 核心 input_tokens 校正始终开启
 
 		// 网络与请求体限制常量
-		RequestTimeout:        defaults.RequestTimeout,
-		MaxRequestBodySize:    defaults.MaxRequestBodySizeMB * 1024 * 1024,
-		EnableCORS:            defaults.EnableCORS,
-		CORSOrigin:            defaults.CORSOrigin,
-		ResponseHeaderTimeout: defaults.ResponseHeaderTimeout,
-		StreamIdleTimeout:     defaults.StreamIdleTimeout,
+		RequestTimeout:           defaults.RequestTimeout,
+		MaxRequestBodySize:       defaults.MaxRequestBodySizeMB * 1024 * 1024,
+		EnableCORS:               defaults.EnableCORS,
+		CORSOrigin:               defaults.CORSOrigin,
+		ResponseHeaderTimeout:    defaults.ResponseHeaderTimeout,
+		StreamIdleTimeout:        defaults.StreamIdleTimeout,
+		StreamContentIdleTimeout: defaults.StreamContentIdleTimeout,
 
 		// 指标稳态常量
 		MetricsWindowSize:       10,

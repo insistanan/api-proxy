@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formatBytes, formatCompactNumber, formatDuration, formatMib, formatNumber, formatTokenCount } from './format'
+import { formatBytes, formatCompactNumber, formatDuration, formatMib, formatNumber, formatTokenCount } from '@/shared/utils/format'
 
 describe('formatNumber', () => {
   it('区分整数计数和保留一位小数的统计值', () => {

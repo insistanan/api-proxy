@@ -36,7 +36,7 @@ func extractChatUsage(bodyBytes []byte) *types.Usage {
 	if inputTokens <= 0 {
 		inputTokens = envelope.Usage.InputTokens
 	}
-	unattributed := tokenusage.UnattributedCacheInput(inputTokens, cacheReadTokens)
+	inputTotal, unattributed := tokenusage.SubsetCacheInput(inputTokens, cacheReadTokens)
 	if cacheReadTokens > 0 {
 		inputTokens = max(0, inputTokens-cacheReadTokens)
 	}
@@ -47,6 +47,7 @@ func extractChatUsage(bodyBytes []byte) *types.Usage {
 
 	return &types.Usage{
 		UnattributedCacheInput: unattributed,
+		InputTotalTokens:       inputTotal,
 		InputTokens:            inputTokens,
 		OutputTokens:           outputTokens,
 		CacheReadInputTokens:   cacheReadTokens,
@@ -76,9 +77,12 @@ func mergeChatUsage(current, next *types.Usage) *types.Usage {
 	if next.OutputTokens > 0 {
 		current.OutputTokens = next.OutputTokens
 	}
+	// 总量与缓存读取来自同一份明细，一起覆盖：后一个 chunk prompt=0 而 cached>0 时，
+	// 缓存无法归属，总量随之归 0，不能沿用上一个 chunk 的总量。
 	if next.CacheReadInputTokens > 0 {
 		current.CacheReadInputTokens = next.CacheReadInputTokens
 		current.UnattributedCacheInput = next.UnattributedCacheInput
+		current.InputTotalTokens = next.InputTotalTokens
 	}
 	if next.PromptTokens > 0 {
 		current.PromptTokens = next.PromptTokens

@@ -438,5 +438,7 @@ func (s *responsesToClaudeStreamState) captureResponsesUsage(root gjson.Result) 
 			// 上游异常回包（cached > input）。钳制到 0，不让负数流进客户端与指标。
 			s.inputTokens = 0
 		}
+		// 扣减前的原始 input 就是上游报告的输入总量，单独保留给日志、指标与账本。
+		s.inputTotalTokens = reportedInput
 	}
 }

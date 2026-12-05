@@ -254,7 +254,7 @@ function selectDimension({ kind, name, drill }: { kind: StatsBreakdownKind; name
 function exportStats() {
   if (!stats.value) return
   downloadCsv(`调用统计-${toDateTimeLocal(stats.value.from).replace(/:/g, '-')}.csv`,
-    ['时间', '上游尝试', '成功', '成功率(%)', '失败/中止', '输入 Token', '输出 Token', '缓存创建', '缓存读取', '重试', '平均耗时(ms)', '平均首字(ms)'],
+    ['时间', '上游尝试', '成功', '成功率(%)', '失败/中止', '输入总量（含缓存）', '输出 Token', '缓存创建', '缓存读取', '重试', '平均耗时(ms)', '平均首字(ms)'],
     stats.value.dataPoints.map(point => [point.timestamp, point.requestCount, point.successCount, point.requestCount ? point.successRate : null, point.failureCount, point.inputTokens, point.outputTokens, point.cacheCreationTokens, point.cacheReadTokens, point.retriedCount, point.avgDurationMs, point.avgFirstTokenMs]))
 }
 

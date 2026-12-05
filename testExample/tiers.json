@@ -1,0 +1,51 @@
+{
+  "说明": "测试分层清单，由 scripts/affected-tests.mjs 读取。guard 为核心护栏，每次门禁必跑；fullTriggers 命中时该侧升级全量；fanInThreshold 表示改动包被多少个测试包依赖时升级为 Go 全量。",
+  "guard": {
+    "go": [
+      "./internal/protocol/contract",
+      "./internal/protocol/codec",
+      "./internal/protocol/converters",
+      "./internal/protocol/providers",
+      "./internal/proxycore",
+      "./internal/api/common",
+      "./internal/api/messages",
+      "./internal/api/responses",
+      "./internal/infra/middleware",
+      "./internal/safety/pipeline",
+      "./internal/orchestration/scheduler",
+      "./internal/storage/atomicfile",
+      "./internal/storage/sqlitedb",
+      "./internal/storage/usageledger"
+    ],
+    "frontend": [
+      "api/api.test.ts",
+      "shared/services/http.test.ts",
+      "shared/utils/sse.test.ts"
+    ]
+  },
+  "fullTriggers": {
+    "all": [
+      ".bun-version",
+      ".github/workflows/ci.yml",
+      ".node-version",
+      "scripts/affected-tests.mjs",
+      "scripts/check.mjs",
+      "testExample/tiers.json"
+    ],
+    "go": [
+      "backend-go/go.mod",
+      "backend-go/go.sum"
+    ],
+    "frontend": [
+      "frontend/package.json",
+      "frontend/bun.lock",
+      "frontend/tsconfig.json",
+      "frontend/vite.config.ts",
+      "frontend/vitest.config.ts",
+      "frontend/src/env.d.ts",
+      "testExample/frontend/tsconfig.json",
+      "testExample/frontend/env.d.ts"
+    ]
+  },
+  "fanInThreshold": 30
+}

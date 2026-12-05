@@ -118,6 +118,7 @@ func (p *GeminiProvider) ConvertToClaudeResponse(providerResp *types.ProviderRes
 			// promptTokenCount 含 cachedContentTokenCount，扣减口径收敛在
 			// tokenusage.UncachedInputTokens。
 			usage.InputTokens = tokenusage.UncachedInputTokens(int(promptTokens), cachedTokens)
+			usage.InputTotalTokens = int(promptTokens)
 		}
 		thoughtsTokens := 0
 		if v, ok := usageMetadata["thoughtsTokenCount"].(float64); ok {

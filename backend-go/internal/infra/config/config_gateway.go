@@ -22,8 +22,10 @@ type GatewaySettings struct {
 	RequestTimeout        int    `json:"requestTimeout"`
 	ResponseHeaderTimeout int    `json:"responseHeaderTimeout"`
 	StreamIdleTimeout     int    `json:"streamIdleTimeout"`
-	MaxRequestBodySizeMB  int64  `json:"maxRequestBodySizeMB"`
-	MetricsRetentionDays  int    `json:"metricsRetentionDays"`
+	// StreamContentIdleTimeout 只在正文逐字输出期间生效，不得超过 StreamIdleTimeout。
+	StreamContentIdleTimeout int   `json:"streamContentIdleTimeout"`
+	MaxRequestBodySizeMB     int64 `json:"maxRequestBodySizeMB"`
+	MetricsRetentionDays     int   `json:"metricsRetentionDays"`
 	// HistoryCacheMB 是 Responses 会话历史的内存缓存预算；0 表示不缓存，历史仅落库。
 	HistoryCacheMB int    `json:"historyCacheMB"`
 	EnableCORS     bool   `json:"enableCORS"`
@@ -32,20 +34,21 @@ type GatewaySettings struct {
 
 func DefaultGatewaySettings() GatewaySettings {
 	return GatewaySettings{
-		EnableRequestLogs:     true,
-		EnableResponseLogs:    true,
-		LogCaptureMode:        "bounded",
-		LogBodyLimitKB:        1024,
-		LogRetentionDays:      2,
-		LogBudgetMB:           0,
-		RequestTimeout:        300000,
-		ResponseHeaderTimeout: 120,
-		StreamIdleTimeout:     300,
-		MaxRequestBodySizeMB:  50,
-		MetricsRetentionDays:  7,
-		HistoryCacheMB:        64,
-		EnableCORS:            true,
-		CORSOrigin:            "*",
+		EnableRequestLogs:        true,
+		EnableResponseLogs:       true,
+		LogCaptureMode:           "bounded",
+		LogBodyLimitKB:           1024,
+		LogRetentionDays:         2,
+		LogBudgetMB:              0,
+		RequestTimeout:           300000,
+		ResponseHeaderTimeout:    120,
+		StreamIdleTimeout:        300,
+		StreamContentIdleTimeout: 120,
+		MaxRequestBodySizeMB:     50,
+		MetricsRetentionDays:     7,
+		HistoryCacheMB:           64,
+		EnableCORS:               true,
+		CORSOrigin:               "*",
 	}
 }
 
@@ -70,6 +73,9 @@ func ValidateGatewaySettings(settings GatewaySettings) error {
 	}
 	if settings.StreamIdleTimeout < 30 || settings.StreamIdleTimeout > 3600 {
 		return fmt.Errorf("流式空闲超时必须在 30 至 3600 秒之间")
+	}
+	if settings.StreamContentIdleTimeout < 30 || settings.StreamContentIdleTimeout > settings.StreamIdleTimeout {
+		return fmt.Errorf("正文输出空闲超时必须在 30 秒至流式空闲超时（%d 秒）之间", settings.StreamIdleTimeout)
 	}
 	if settings.MaxRequestBodySizeMB <= 0 || settings.MaxRequestBodySizeMB > 1024 {
 		return fmt.Errorf("请求体大小必须在 1 至 1024 MB 之间")
@@ -136,6 +142,7 @@ func migrateManagedSettings(candidate *Config, rawJSON []byte) (bool, error) {
 		"enableCORS":           "ENABLE_CORS", "corsOrigin": "CORS_ORIGIN",
 	}
 	changed := false
+	_, hasContentIdle := gateway["streamContentIdleTimeout"]
 	// 旧版日志保留期拆成运行时/调用/正文三项，合并为单一保留期时取最大值，
 	// 保证不缩短任一原有保留范围。
 	if _, exists := gateway["logRetentionDays"]; !exists {
@@ -200,6 +207,11 @@ func migrateManagedSettings(candidate *Config, rawJSON []byte) (bool, error) {
 	if err := json.Unmarshal(encoded, &candidate.Settings.Gateway); err != nil {
 		return false, fmt.Errorf("网关配置格式无效: %w", err)
 	}
+	if !hasContentIdle {
+		// 旧配置的流式空闲超时可能低于正文默认值，补默认时不得超过它，否则迁移后校验失败。
+		settings := &candidate.Settings.Gateway
+		settings.StreamContentIdleTimeout = min(settings.StreamContentIdleTimeout, settings.StreamIdleTimeout)
+	}
 	if err := ValidateGatewaySettings(candidate.Settings.Gateway); err != nil {
 		return false, err
 	}
@@ -253,6 +265,7 @@ func (c *EnvConfig) applyGatewaySettings(settings GatewaySettings) {
 	c.RequestTimeout = settings.RequestTimeout
 	c.ResponseHeaderTimeout = settings.ResponseHeaderTimeout
 	c.StreamIdleTimeout = settings.StreamIdleTimeout
+	c.StreamContentIdleTimeout = settings.StreamContentIdleTimeout
 	c.MaxRequestBodySize = settings.MaxRequestBodySizeMB * 1024 * 1024
 	c.MetricsRetentionDays = settings.MetricsRetentionDays
 	c.EnableCORS = settings.EnableCORS

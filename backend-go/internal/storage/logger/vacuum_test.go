@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -39,36 +40,33 @@ func TestCompactShrinksIncrementalDatabase(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	require.Equal(t, autoVacuumIncremental, store.autoVacuum)
 
-	for i := 0; i < 40; i++ {
-		require.NoError(t, store.RecordTraffic(TrafficLog{
-			RequestID: "big", Phase: PhaseUpstreamResponse,
-			Body: strings.Repeat("compress-me-", 20000),
-		}))
-	}
-	require.NoError(t, store.Flush())
+	// 运行日志不压缩、不去重，确保清理前数据库确实占用多页。
+	_, err = store.db.Exec(`INSERT INTO app_logs(unix_milli, timestamp, message) VALUES (?, '', ?)`, time.Now().UnixMilli(), strings.Repeat("app log ", 1<<18))
+	require.NoError(t, err)
 	_, err = store.Purge(context.Background(), PurgeOptions{All: true})
 	require.NoError(t, err)
 	after, err := store.GetStorageStatus(context.Background())
 	require.NoError(t, err)
-	// 末尾仍可能残留 1 页无法截断，其余空闲页必须已回收。
-	require.LessOrEqual(t, after.FreeBytes, int64(2*4096))
-	// 文件体积回到只有表结构的大小，而不是保留 40 份大正文。
+	require.Zero(t, after.FreeBytes)
 	require.Less(t, after.DatabaseBytes, int64(1<<20))
 }
 
-// 增量回收库在提交时已自行截尾；非增量库不做任何回收，交由用户手动 Compact。
-func TestReclaimFreePagesOnlyForIncremental(t *testing.T) {
-	legacyPath := filepath.Join(t.TempDir(), "legacy.db")
-	raw, err := sql.Open("sqlite", legacyPath)
-	require.NoError(t, err)
-	_, err = raw.Exec(`CREATE TABLE existing (id INTEGER PRIMARY KEY)`)
-	require.NoError(t, err)
-	require.NoError(t, raw.Close())
-
-	store, err := Open(legacyPath)
+// 增量库删除数据后空闲页不会自动归还，需要显式回收。
+func TestReclaimFreePagesShrinksIncrementalDatabase(t *testing.T) {
+	store, err := Open(filepath.Join(t.TempDir(), "logs.db"))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
-	require.Equal(t, 0, store.autoVacuum)
-	require.NoError(t, store.reclaimFreePages(cleanupVacuumPages))
-	require.NoError(t, store.reclaimFreePages(-1))
+
+	_, err = store.db.Exec(`INSERT INTO app_logs(unix_milli, timestamp, message) VALUES (?, '', ?)`, time.Now().UnixMilli(), strings.Repeat("app log ", 1<<18))
+	require.NoError(t, err)
+	_, err = store.db.Exec(`DELETE FROM app_logs`)
+	require.NoError(t, err)
+	var before, after int
+	require.NoError(t, store.db.QueryRow(`PRAGMA freelist_count`).Scan(&before))
+	require.Greater(t, before, 16)
+
+	require.NoError(t, store.reclaimFreePages(16))
+	require.NoError(t, store.db.QueryRow(`PRAGMA freelist_count`).Scan(&after))
+	// 启动时的后台清理轮次也会回收，所以只断言至少回收了本次请求的页数。
+	require.LessOrEqual(t, after, before-16)
 }

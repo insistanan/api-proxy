@@ -126,6 +126,8 @@ func (p *OpenAIProvider) ConvertToClaudeResponse(providerResp *types.ProviderRes
 		normalizedUsage := normalizeOpenAIUsage(openaiResp.Usage, usageEnvelope.Usage)
 
 		claudeResp.Usage = &types.Usage{
+			InputTotalTokens:           normalizedUsage.InputTotalTokens,
+			UnattributedCacheInput:     normalizedUsage.UnattributedCacheInput,
 			InputTokens:                normalizedUsage.InputTokens,
 			OutputTokens:               normalizedUsage.OutputTokens,
 			CacheCreationInputTokens:   normalizedUsage.CacheCreationInputTokens,

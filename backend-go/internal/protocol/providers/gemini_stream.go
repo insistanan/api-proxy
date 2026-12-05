@@ -37,7 +37,10 @@ func (p *GeminiProvider) HandleStreamResponseCtx(ctx context.Context, body io.Re
 			if !isData {
 				continue
 			}
-			for _, event := range state.ProcessChunk(jsonStr) {
+			events := state.ProcessChunk(jsonStr)
+			// 先登记总量再发事件，消费端处理 message_delta 时已能读到同一轮的值。
+			p.store(state.usageInputTotal)
+			for _, event := range events {
 				if !send(event) {
 					return
 				}

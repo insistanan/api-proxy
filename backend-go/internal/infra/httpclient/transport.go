@@ -16,7 +16,12 @@ import (
 )
 
 // 使用标准双栈拨号，交给系统解析器和 Happy Eyeballs 选择 IPv4 / IPv6。
-var upstreamDialer = &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}
+// keepalive 空闲 15 秒后每 10 秒探测，连续 3 次无应答（约 45 秒）即断开半开连接。
+// 对端内核会应答探测，模型长时间思考不会被误判；配置代理时只覆盖到代理这一跳。
+var upstreamDialer = &net.Dialer{
+	Timeout:         30 * time.Second,
+	KeepAliveConfig: net.KeepAliveConfig{Enable: true, Idle: 15 * time.Second, Interval: 10 * time.Second, Count: 3},
+}
 
 // ErrResponseHeaderTimeout 与客户端取消分开，调用方可以识别上游阶段超时。
 var ErrResponseHeaderTimeout error = responseHeaderTimeoutError{}

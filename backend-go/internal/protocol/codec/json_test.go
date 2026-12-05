@@ -133,6 +133,32 @@ func TestFormatJSONForLog_StableMapKeyOrder(t *testing.T) {
 	}
 }
 
+func TestFormatJSONForLog_TruncatesLongFields(t *testing.T) {
+	payload := map[string]interface{}{
+		"input": []interface{}{
+			map[string]interface{}{"role": "user", "content": []interface{}{map[string]interface{}{"type": "input_text", "text": "hi"}}},
+			map[string]interface{}{"type": "reasoning", "summary": []interface{}{}, "encrypted_content": strings.Repeat("e", 150)},
+			map[string]interface{}{"type": "function_call", "call_id": "call_1", "name": "lookup", "arguments": strings.Repeat("a", 250)},
+		},
+		"content": []interface{}{
+			map[string]interface{}{"type": "tool_use", "id": "toolu_1", "name": "bash", "input": map[string]interface{}{"command": strings.Repeat("c", 250)}},
+		},
+	}
+	want := "{\n" +
+		"  \"content\": [\n" +
+		"    {\"type\": \"tool_use\", \"id\": \"toolu_1\", \"input\": {\"command\": \"" + strings.Repeat("c", 197) + "...\"}, \"name\": \"bash\"}\n" +
+		"  ],\n" +
+		"  \"input\": [\n" +
+		"    {\"role\": \"user\", \"content\": [{\"type\": \"input_text\", \"text\": \"hi\"}]},\n" +
+		"    {\"type\": \"reasoning\", \"encrypted_content\": \"" + strings.Repeat("e", 97) + "...\", \"summary\": []},\n" +
+		"    {\"type\": \"function_call\", \"arguments\": \"" + strings.Repeat("a", 197) + "...\", \"call_id\": \"call_1\", \"name\": \"lookup\"}\n" +
+		"  ]\n" +
+		"}"
+	if got := FormatJSONForLog(payload, 200); got != want {
+		t.Fatalf("FormatJSONForLog 输出变化:\ngot:\n%s\nwant:\n%s", got, want)
+	}
+}
+
 func BenchmarkFormatJSONForLog_MixedItems(b *testing.B) {
 	var payload any
 	err := json.Unmarshal([]byte(`{"input":[

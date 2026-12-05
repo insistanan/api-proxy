@@ -43,6 +43,7 @@ type responsesToClaudeStreamState struct {
 	// Upstream Responses usage fields captured from response.completed / usage events.
 	// Without these, request logs always show cacheReadTokens=0 for Claude entry.
 	inputTokens              int
+	inputTotalTokens         int // 扣减前的上游输入总量，只供观测，不下发客户端
 	outputTokens             int
 	cacheReadInputTokens     int
 	cacheCreationInputTokens int

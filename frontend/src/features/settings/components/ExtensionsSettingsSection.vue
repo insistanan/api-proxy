@@ -181,7 +181,7 @@ import UiAlert from '@/shared/ui/feedback/Alert.vue'
 import UiBadge from '@/shared/ui/feedback/Badge.vue'
 import UiInput from '@/shared/ui/field/Input.vue'
 import UiForm from '@/shared/ui/form/Form.vue'
-import ExtensionsGitDialog from '@/features/extensions/components/ExtensionsGitDialog.vue'
+import { ExtensionsGitDialog } from '@/features/extensions'
 import type { useExtensionsSettings } from '@/features/settings/composables/useExtensionsSettings'
 
 const props = defineProps<{ editor: ReturnType<typeof useExtensionsSettings> }>()

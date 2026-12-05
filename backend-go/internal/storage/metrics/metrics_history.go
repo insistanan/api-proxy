@@ -137,8 +137,8 @@ func (m *MetricsManager) GetKeyHistoricalStatsMultiURL(baseURLs []string, apiKey
 			}
 			bucket := &buckets[index]
 			bucket.usage.addRecord(record)
-			bucket.cacheInput += tokenusage.TotalInputTokens(
-				record.InputTokens, record.CacheReadInputTokens, record.CacheCreationInputTokens)
+			bucket.cacheInput += tokenusage.ObservedInputTokens(
+				record.InputTotalTokens, record.InputTokens, record.CacheReadInputTokens, record.CacheCreationInputTokens)
 			if record.Model != "" {
 				bucket.models = append(bucket.models, record.Model)
 			}

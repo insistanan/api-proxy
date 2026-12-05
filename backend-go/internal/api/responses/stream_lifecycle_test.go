@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"insistanan/api-proxy/internal/dialogue/session"
 	"insistanan/api-proxy/internal/infra/config"
+	"insistanan/api-proxy/internal/infra/httpclient"
 	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/converters"
 	"insistanan/api-proxy/internal/protocol/types"
@@ -67,6 +68,11 @@ func (b *responsesResetBody) Close() error { return nil }
 
 func runResponsesLifecycleStream(t *testing.T, c *gin.Context, upstream string, body io.ReadCloser) (*types.Usage, error) {
 	t.Helper()
+	return runResponsesLifecycleResponse(t, c, upstream, &http.Response{StatusCode: 200, Header: make(http.Header), Body: body})
+}
+
+func runResponsesLifecycleResponse(t *testing.T, c *gin.Context, upstream string, resp *http.Response) (*types.Usage, error) {
+	t.Helper()
 	manager, err := session.NewPersistentSessionManager(filepath.Join(t.TempDir(), "sessions.db"), time.Hour, 100, 10000)
 	require.NoError(t, err)
 	t.Cleanup(manager.Stop)
@@ -75,7 +81,7 @@ func runResponsesLifecycleStream(t *testing.T, c *gin.Context, upstream string, 
 	defer closeResponsesTurn(c)
 	return handleStreamSuccess(responsesStreamInput{
 		GinCtx:              c,
-		Resp:                &http.Response{StatusCode: 200, Header: make(http.Header), Body: body},
+		Resp:                resp,
 		UpstreamType:        upstream,
 		EnvConfig:           &config.EnvConfig{},
 		SessionManager:      manager,
@@ -156,6 +162,114 @@ func TestResponsesStreamLifecycle(t *testing.T) {
 				require.NotContains(t, recorder.Body.String(), "late")
 			})
 		}
+	}
+}
+
+func TestResponsesStreamTruncatedEventKeepsReadError(t *testing.T) {
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+	body := &responsesResetBody{Reader: strings.NewReader("data: {\"type\":\"response.output_text.delta\",\"delta\":\"hel"), err: httpclient.ErrStreamIdleTimeout}
+	_, err := runResponsesLifecycleStream(t, c, converters.ResponsesUpstreamResponses, body)
+	require.ErrorIs(t, err, httpclient.ErrStreamIdleTimeout)
+	require.ErrorContains(t, err, "无效 JSON")
+}
+
+// 文本逐字输出中途上游卡住时按正文空闲超时中止；推理摘要之后的沉默仍按基础超时等待。
+func TestResponsesStreamContentIdleTimeoutOnlyDuringText(t *testing.T) {
+	for _, tc := range []struct {
+		name, first string
+		stall       bool
+	}{
+		{"文本输出中卡住", `{"type":"response.output_text.delta","delta":"hel"}`, true},
+		{"推理摘要后沉默不收紧", `{"type":"response.reasoning_summary_text.delta","delta":"想"}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = fmt.Fprintf(w, "data: %s\n\n", tc.first)
+				w.(http.Flusher).Flush()
+				if tc.stall {
+					<-r.Context().Done()
+					return
+				}
+				select {
+				case <-time.After(600 * time.Millisecond):
+				case <-r.Context().Done():
+					return
+				}
+				_, _ = fmt.Fprint(w, "data: {\"type\":\"response.output_text.delta\",\"delta\":\"ok\"}\n\n"+
+					"data: {\"type\":\"response.completed\",\"response\":{\"id\":\"r1\",\"output\":[],\"usage\":{\"input_tokens\":1,\"output_tokens\":1}}}\n\n")
+			}))
+			defer server.Close()
+
+			upstreamReq, err := http.NewRequest(http.MethodPost, server.URL, nil)
+			require.NoError(t, err)
+			resp, err := httpclient.Send(upstreamReq, httpclient.SendOptions{
+				IsStream: true, ResponseHeaderTimeout: 5 * time.Second,
+				StreamIdleTimeout: time.Minute, StreamContentIdleTimeout: 200 * time.Millisecond, StreamLabel: "Responses",
+			})
+			require.NoError(t, err)
+			defer resp.Body.Close()
+
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+			started := time.Now()
+			_, err = runResponsesLifecycleResponse(t, c, converters.ResponsesUpstreamResponses, resp)
+			if tc.stall {
+				require.ErrorIs(t, err, httpclient.ErrStreamIdleTimeout)
+				require.Less(t, time.Since(started), 5*time.Second)
+				return
+			}
+			require.NoError(t, err)
+		})
+	}
+}
+
+// 转换路径的文本块要等到工具调用才关闭，生成工具参数期间的沉默不能按正文超时中止。
+func TestResponsesConvertedStreamKeepsBaseIdleTimeoutAfterText(t *testing.T) {
+	for _, tc := range []struct{ upstream, text, tool string }{
+		{
+			converters.ResponsesUpstreamOpenAI,
+			`{"id":"c1","model":"m","choices":[{"index":0,"delta":{"role":"assistant","content":"hel"}}]}`,
+			`{"id":"c1","model":"m","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"run","arguments":"{}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":1,"completion_tokens":1}}` + "\n\ndata: [DONE]",
+		},
+		{
+			converters.ResponsesUpstreamGemini,
+			`{"candidates":[{"content":{"role":"model","parts":[{"text":"hel"}]}}]}`,
+			`{"candidates":[{"content":{"role":"model","parts":[{"functionCall":{"name":"run","args":{}}}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":1,"candidatesTokenCount":1}}`,
+		},
+	} {
+		t.Run(tc.upstream, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = fmt.Fprintf(w, "data: %s\n\n", tc.text)
+				w.(http.Flusher).Flush()
+				select {
+				case <-time.After(600 * time.Millisecond):
+				case <-r.Context().Done():
+					return
+				}
+				_, _ = fmt.Fprintf(w, "data: %s\n\n", tc.tool)
+			}))
+			defer server.Close()
+
+			upstreamReq, err := http.NewRequest(http.MethodPost, server.URL, nil)
+			require.NoError(t, err)
+			resp, err := httpclient.Send(upstreamReq, httpclient.SendOptions{
+				IsStream: true, ResponseHeaderTimeout: 5 * time.Second,
+				StreamIdleTimeout: time.Minute, StreamContentIdleTimeout: 200 * time.Millisecond, StreamLabel: "Responses",
+			})
+			require.NoError(t, err)
+			defer resp.Body.Close()
+
+			recorder := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(recorder)
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+			_, err = runResponsesLifecycleResponse(t, c, tc.upstream, resp)
+			require.NoError(t, err)
+			require.Contains(t, recorder.Body.String(), `"type":"function_call"`)
+		})
 	}
 }
 

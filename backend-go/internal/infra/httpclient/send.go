@@ -49,6 +49,8 @@ type SendOptions struct {
 	InsecureSkipVerify bool
 	// StreamIdleTimeout 流式响应的空闲超时（IsStream 时生效）。
 	StreamIdleTimeout time.Duration
+	// StreamContentIdleTimeout 正文输出阶段的空闲超时，协议层经 StreamIdleControlOf 切换阶段；零表示不分阶段。
+	StreamContentIdleTimeout time.Duration
 	// StreamLabel 流式空闲超时日志的协议前缀（如 "Messages"）。
 	StreamLabel string
 }
@@ -100,6 +102,13 @@ func Send(req *http.Request, opts SendOptions) (response *http.Response, resultE
 		req.Header.Set("Accept-Encoding", "identity")
 	}
 
+	// 阶段控制随请求 context 传到 resp.Request，协议层无需穿透后续的正文包装。
+	var idleControl *StreamIdleControl
+	if opts.IsStream && opts.StreamIdleTimeout > 0 && opts.StreamContentIdleTimeout > 0 {
+		idleControl = newStreamIdleControl()
+		req = req.WithContext(withStreamIdleControl(req.Context(), idleControl))
+	}
+
 	resp, err := sendWithAdmission(client, req)
 	if err != nil {
 		return nil, err
@@ -107,7 +116,7 @@ func Send(req *http.Request, opts SendOptions) (response *http.Response, resultE
 
 	// 流式响应：包装 body 为带空闲超时的 reader，检测"TCP 通但流中挂起"的上游。
 	if opts.IsStream && resp != nil && resp.Body != nil {
-		resp.Body = NewIdleTimeoutReader(resp.Body, opts.StreamIdleTimeout, opts.StreamLabel)
+		resp.Body = newIdleTimeoutReader(resp.Body, opts.StreamIdleTimeout, opts.StreamContentIdleTimeout, idleControl, opts.StreamLabel)
 	}
 	return resp, nil
 }

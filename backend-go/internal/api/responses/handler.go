@@ -21,7 +21,6 @@ import (
 	"insistanan/api-proxy/internal/protocol/converters"
 	"insistanan/api-proxy/internal/protocol/items"
 	"insistanan/api-proxy/internal/protocol/providers"
-	"insistanan/api-proxy/internal/protocol/tokenusage"
 	"insistanan/api-proxy/internal/protocol/types"
 	"insistanan/api-proxy/internal/proxycore"
 	"insistanan/api-proxy/internal/safety/pipeline"
@@ -194,6 +193,8 @@ func handleSuccess(
 	// 计费、熔断和性能画像使用的上游统计。
 	metricsUsage := types.Usage{
 		InputTokens:                responsesResp.Usage.InputTokens,
+		InputTotalTokens:           responsesResp.Usage.InputTotalTokens,
+		UnattributedCacheInput:     responsesResp.Usage.UnattributedCacheInput,
 		OutputTokens:               responsesResp.Usage.OutputTokens,
 		CacheCreationInputTokens:   responsesResp.Usage.CacheCreationInputTokens,
 		CacheReadInputTokens:       responsesResp.Usage.CacheReadInputTokens,
@@ -201,10 +202,11 @@ func handleSuccess(
 		CacheCreation1hInputTokens: responsesResp.Usage.CacheCreation1hInputTokens,
 		CacheTTL:                   responsesResp.Usage.CacheTTL,
 	}
-	if tokenusage.RecorderFrom(c.Request.Context()) != nil &&
-		(upstreamType == converters.ResponsesUpstreamResponses || upstreamType == converters.ResponsesUpstreamOpenAI) {
-		if reported := tokenusage.ExtractJSONUsage(bodyBytes); reported != nil {
+	// Chat 转换后的 usage JSON 不带总量（json:"-" 字段不落事件），从上游原始回包补回。
+	if metricsUsage.CacheReadInputTokens > 0 && metricsUsage.InputTotalTokens == 0 {
+		if reported := reportedUpstreamUsage(upstreamType, bodyBytes); reported != nil {
 			metricsUsage.UnattributedCacheInput = reported.UnattributedCacheInput
+			metricsUsage.InputTotalTokens = reported.InputTotalTokens
 		}
 	}
 	// 容量错误有时会以 HTTP 200 的空结果返回。重试时保留上游已经报告的用量。

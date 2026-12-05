@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"insistanan/api-proxy/internal/protocol/codec"
+	"insistanan/api-proxy/internal/protocol/converters"
 	"insistanan/api-proxy/internal/protocol/tokenusage"
 	"insistanan/api-proxy/internal/protocol/visionmedia"
 	"log"
@@ -313,6 +314,7 @@ func extractResponsesUsageFromMap(usage map[string]interface{}) responsesStreamU
 		if !hasExplicitCacheRead && !openAICacheLooksAccumulated(openAICachedTokens, data.InputTokens) {
 			// 扣减口径收敛在 tokenusage.UncachedInputTokens；累积守卫是本入口
 			// （previous_response_id 链式请求）的职责，留在调用方。
+			data.InputTotalTokens = data.InputTokens
 			data.InputTokens = tokenusage.UncachedInputTokens(data.InputTokens, openAICachedTokens)
 			// cached_tokens 已从 input_tokens 中拆出；total_tokens 也必须
 			// 使用同一口径，不能保留包含缓存子集的原始总量。
@@ -325,6 +327,19 @@ func extractResponsesUsageFromMap(usage map[string]interface{}) responsesStreamU
 	data.CacheTTL = tokenusage.ClaudeCacheTTL(data.CacheCreation5mInputTokens, data.CacheCreation1hInputTokens)
 
 	return data
+}
+
+// reportedUpstreamUsage 按上游协议读取原始回包（或流式 chunk）里的 usage，
+// 用于补回转换时丢失的输入总量；Claude 上游的 input 本就按未缓存口径上报，不需要补。
+func reportedUpstreamUsage(upstreamType string, body []byte) *types.Usage {
+	switch upstreamType {
+	case converters.ResponsesUpstreamResponses, converters.ResponsesUpstreamOpenAI:
+		return tokenusage.ExtractJSONUsage(body)
+	case converters.ResponsesUpstreamGemini:
+		return tokenusage.ExtractGeminiUsage(body)
+	default:
+		return nil
+	}
 }
 
 // openAICachedTokensFromUsageMap 读取 OpenAI 格式的缓存命中量。
@@ -382,6 +397,7 @@ func updateResponsesStreamUsage(collected *responsesStreamUsage, usageData respo
 	if usageData.CacheReadInputTokens > 0 {
 		collected.CacheReadInputTokens = usageData.CacheReadInputTokens
 		collected.UnattributedCacheInput = usageData.UnattributedCacheInput
+		collected.InputTotalTokens = usageData.InputTotalTokens
 	}
 	if usageData.CacheCreation5mInputTokens > 0 {
 		collected.CacheCreation5mInputTokens = usageData.CacheCreation5mInputTokens

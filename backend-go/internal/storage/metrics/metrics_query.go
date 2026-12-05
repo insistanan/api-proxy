@@ -383,8 +383,8 @@ func (m *MetricsManager) calculateAggregatedTimeWindowsMultiURL(baseURLs []strin
 							outputTokens += record.OutputTokens
 							cacheCreationTokens += record.CacheCreationInputTokens
 							cacheReadTokens += record.CacheReadInputTokens
-							cacheInputTotal += tokenusage.TotalInputTokens(
-								record.InputTokens, record.CacheReadInputTokens, record.CacheCreationInputTokens)
+							cacheInputTotal += tokenusage.ObservedInputTokens(
+								record.InputTotalTokens, record.InputTokens, record.CacheReadInputTokens, record.CacheCreationInputTokens)
 						}
 					}
 				}

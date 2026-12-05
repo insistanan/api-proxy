@@ -13,11 +13,17 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # 发版前先跑全量回归门禁，失败则不构建任何平台产物。
+  gate:
+    uses: ./.github/workflows/ci.yml
   windows:
+    needs: [gate]
     uses: ./.github/workflows/release-windows.yml
   linux:
+    needs: [gate]
     uses: ./.github/workflows/release-linux.yml
   macos:
+    needs: [gate]
     uses: ./.github/workflows/release-macos.yml
   assemble:
     needs: [windows, linux, macos]

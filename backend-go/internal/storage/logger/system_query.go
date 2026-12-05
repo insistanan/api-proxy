@@ -657,17 +657,12 @@ func (s *Store) Compact(ctx context.Context) error {
 }
 
 func (s *Store) compactLocked(ctx context.Context) error {
-	// 增量回收模式只需 checkpoint 后让 SQLite 截断尾部空闲页；避免额外整体 VACUUM。
 	if s.autoVacuum == autoVacuumIncremental {
-		var busy, logFrames, checkpointed int
-		if err := s.db.QueryRowContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`).Scan(&busy, &logFrames, &checkpointed); err != nil {
-			return fmt.Errorf("日志库 checkpoint 失败: %w", err)
+		if err := s.incrementalVacuum(ctx, `PRAGMA incremental_vacuum`); err != nil {
+			return err
 		}
-		if busy != 0 {
-			return fmt.Errorf("日志库仍被读取占用，checkpoint 未完成")
-		}
-		return s.incrementalVacuumLocked(ctx)
 	}
+	// 增量回收写入 WAL，回收之后 checkpoint 才会缩小主文件。
 	var busy, logFrames, checkpointed int
 	if err := s.db.QueryRowContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`).Scan(&busy, &logFrames, &checkpointed); err != nil {
 		return fmt.Errorf("日志库 checkpoint 失败: %w", err)
@@ -675,23 +670,24 @@ func (s *Store) compactLocked(ctx context.Context) error {
 	if busy != 0 {
 		return fmt.Errorf("日志库仍被读取占用，checkpoint 未完成")
 	}
-	if _, err := s.db.ExecContext(ctx, `VACUUM`); err != nil {
-		return fmt.Errorf("日志库 VACUUM 失败: %w", err)
+	if s.autoVacuum != autoVacuumIncremental {
+		if _, err := s.db.ExecContext(ctx, `VACUUM`); err != nil {
+			return fmt.Errorf("日志库 VACUUM 失败: %w", err)
+		}
 	}
 	return nil
 }
 
-// incrementalVacuumLocked 在 auto_vacuum=INCREMENTAL 的库上回收全部空闲页。
-// 调用方已持有写锁并完成 checkpoint，读者不受影响。
-func (s *Store) incrementalVacuumLocked(ctx context.Context) error {
-	var freePages int
-	if err := s.db.QueryRowContext(ctx, `PRAGMA freelist_count`).Scan(&freePages); err != nil {
-		return fmt.Errorf("读取日志库空闲页失败: %w", err)
+// incrementalVacuum 每回收一页就返回一行，必须迭代完成；Exec 只执行第一步。
+func (s *Store) incrementalVacuum(ctx context.Context, query string) error {
+	rows, err := s.db.QueryContext(ctx, query)
+	if err != nil {
+		return fmt.Errorf("日志库增量回收失败: %w", err)
 	}
-	if freePages == 0 {
-		return nil
+	defer rows.Close()
+	for rows.Next() {
 	}
-	if _, err := s.db.ExecContext(ctx, `PRAGMA incremental_vacuum`); err != nil {
+	if err := rows.Err(); err != nil {
 		return fmt.Errorf("日志库增量回收失败: %w", err)
 	}
 	return nil

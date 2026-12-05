@@ -294,21 +294,27 @@ const cleanupVacuumPages = 1024
 
 // reclaimFreePages 在 auto_vacuum=INCREMENTAL 的库上分批截掉尾部空闲页。
 // 非增量模式不做任何事，交由用户手动 Compact（整体 VACUUM）处理。
+// pages 必须为正：incremental_vacuum(0) 会一次回收全部空闲页。
 func (s *Store) reclaimFreePages(pages int) error {
-	if s.autoVacuum != autoVacuumIncremental || pages <= 0 {
+	if s.autoVacuum != autoVacuumIncremental {
 		return nil
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), cleanupTimeout)
+	defer cancel()
 	var free int
-	if err := s.db.QueryRow(`PRAGMA freelist_count`).Scan(&free); err != nil {
+	if err := s.db.QueryRowContext(ctx, `PRAGMA freelist_count`).Scan(&free); err != nil {
 		return fmt.Errorf("读取日志库空闲页失败: %w", err)
 	}
 	if free == 0 {
 		return nil
 	}
-	if _, err := s.db.Exec(fmt.Sprintf(`PRAGMA incremental_vacuum(%d)`, pages)); err != nil {
-		return fmt.Errorf("日志库增量回收失败: %w", err)
+	if err := s.incrementalVacuum(ctx, fmt.Sprintf(`PRAGMA incremental_vacuum(%d)`, pages)); err != nil {
+		return err
+	}
+	if _, err := s.db.ExecContext(ctx, `PRAGMA wal_checkpoint(PASSIVE)`); err != nil {
+		return fmt.Errorf("增量回收后日志库 checkpoint 失败: %w", err)
 	}
 	return nil
 }

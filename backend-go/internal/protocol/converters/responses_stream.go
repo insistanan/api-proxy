@@ -135,13 +135,16 @@ func ConvertGeminiStreamToResponses(_ context.Context, model string, originalReq
 	// first-wins 会把 output_tokens 永久锁在 0。
 	if chunk.UsageMetadata != nil {
 		// Gemini 扣减与 thoughts 合并口径收敛在 tokenusage（与非流式 parseGeminiUsage
-		// 同一出处）。
-		st.Usage.InputTokens = tokenusage.UncachedInputTokens(chunk.UsageMetadata.PromptTokenCount, chunk.UsageMetadata.CachedContentTokenCount)
+		// 同一出处）。promptTokenCount 含缓存，总量随缓存明细一起保留。
+		cached := chunk.UsageMetadata.CachedContentTokenCount
+		st.Usage.InputTokens = tokenusage.UncachedInputTokens(chunk.UsageMetadata.PromptTokenCount, cached)
 		st.Usage.OutputTokens = tokenusage.GeminiOutputTokens(chunk.UsageMetadata.CandidatesTokenCount, chunk.UsageMetadata.ThoughtsTokenCount)
 		st.Usage.TotalTokens = st.Usage.InputTokens + st.Usage.OutputTokens
-		if chunk.UsageMetadata.CachedContentTokenCount > 0 {
-			st.Usage.CacheReadInputTokens = chunk.UsageMetadata.CachedContentTokenCount
-			st.Usage.InputTokensDetails = &types.InputTokensDetails{CachedTokens: chunk.UsageMetadata.CachedContentTokenCount}
+		if cached > 0 {
+			st.Usage.InputTotalTokens = chunk.UsageMetadata.PromptTokenCount
+			st.Usage.UnattributedCacheInput = tokenusage.UnattributedCacheInput(chunk.UsageMetadata.PromptTokenCount, cached)
+			st.Usage.CacheReadInputTokens = cached
+			st.Usage.InputTokensDetails = &types.InputTokensDetails{CachedTokens: cached}
 		}
 		// 已计入 output_tokens，这里只作拆分展示。
 		if chunk.UsageMetadata.ThoughtsTokenCount > 0 {

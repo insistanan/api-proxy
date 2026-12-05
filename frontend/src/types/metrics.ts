@@ -115,6 +115,8 @@ export interface RequestStatsSummary extends GlobalStatsSummary {
   firstTokenSamples: number
 }
 
+// RequestStatsPoint 来自日志库，inputTokens 已逐条归一为输入总量；
+// GlobalHistoryDataPoint 来自内存指标，inputTokens 仍是各次上报原值。
 export interface RequestStatsPoint extends GlobalHistoryDataPoint {
   cacheHitRate: number
   retriedCount: number
@@ -127,6 +129,7 @@ export interface RequestStatsDimension {
   requestCount: number
   successCount: number
   failureCount: number
+  // inputTokens 是逐条归一后的输入总量（含缓存），与 tokenusage.TotalInputTokens 同口径。
   inputTokens: number
   outputTokens: number
   totalTokens: number

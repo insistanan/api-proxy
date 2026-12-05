@@ -127,12 +127,12 @@ func TestLegacyJSONRowMigratesOnFirstCommit(t *testing.T) {
 	requireContents(t, history, "old")
 }
 
-// 同一父版本的第二次提交另存为分支，分支持有完整历史，原会话不受影响。
-func TestBranchCommitStoresFullHistory(t *testing.T) {
+// 同一父版本的第二次提交另存为分支，分支与原会话共享公共前缀，原会话不受影响。
+func TestBranchCommitSharesOriginalPrefix(t *testing.T) {
 	store := newItemsStore(t)
 	ctx := context.Background()
 	now := time.Now()
-	session := &Session{ID: "s", Messages: []types.ResponsesItem{}, CreatedAt: now, LastAccessAt: now}
+	session := &Session{ID: "s", ConversationID: "conv", Messages: []types.ResponsesItem{}, CreatedAt: now, LastAccessAt: now}
 	_, err := store.create(ctx, session, 0, nil)
 	require.NoError(t, err)
 	commitAppend(t, store, session, textItems("a", 2))
@@ -149,6 +149,12 @@ func TestBranchCommitStoresFullHistory(t *testing.T) {
 	right, err := store.load(ctx, `WHERE rs.id=?`, branch.ID)
 	require.NoError(t, err)
 	requireContents(t, right.Messages, "a-0", "a-1", "right-0")
+	var parentID string
+	var prefix int
+	require.NoError(t, store.db.QueryRow(`SELECT parent_id, prefix_count FROM response_sessions WHERE id=?`, branch.ID).Scan(&parentID, &prefix))
+	require.Equal(t, "s", parentID)
+	require.Equal(t, 2, prefix)
+	require.Equal(t, 1, itemRowCount(t, store, branch.ID))
 }
 
 // replace 整份重写：旧条目全部清掉，不残留超出新长度的序号。

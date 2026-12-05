@@ -8,13 +8,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
+	"log"
 
 	"insistanan/api-proxy/internal/protocol/types"
 )
-
-// maxSessionParentDepth 限制父链解析深度；正常对话远小于此值，超出视为损坏。
-const maxSessionParentDepth = 4096
 
 // sessionQuerier 同时适用于 *sql.DB 与 *sql.Tx，读取路径与提交事务共用同一套解析逻辑。
 type sessionQuerier interface {
@@ -65,42 +62,40 @@ func loadSessionRow(ctx context.Context, q sessionQuerier, where string, args ..
 	return row, err
 }
 
+// errCorruptHistory 标记持久化历史本身损坏（父链断开、序号或条数不符），区别于 SQL 读写错误。
+var errCorruptHistory = errors.New("会话历史已损坏")
+
+func corruptHistory(format string, args ...any) error {
+	return fmt.Errorf("%w: %s", errCorruptHistory, fmt.Sprintf(format, args...))
+}
+
 // itemStringsFromSession 返回完整历史逐条编码后的 JSON，供比较与写入共用。
 // 父链只在只读查询中展开；缺失父或序号不连续都显式报错，不返回半份历史。
 func itemStringsFromSession(ctx context.Context, q sessionQuerier, row *sessionRow) ([]string, error) {
-	return itemStringsFromRow(ctx, q, row, maxSessionParentDepth, map[string]bool{})
+	return itemStringsFromRow(ctx, q, row, map[string]bool{})
 }
 
-func itemStringsFromRow(ctx context.Context, q sessionQuerier, row *sessionRow, depth int, visited map[string]bool) ([]string, error) {
-	if row == nil {
-		return nil, fmt.Errorf("会话历史记录不存在")
-	}
+func itemStringsFromRow(ctx context.Context, q sessionQuerier, row *sessionRow, visited map[string]bool) ([]string, error) {
 	if visited[row.ID] {
-		return nil, fmt.Errorf("会话 %s 的父链存在循环", row.ID)
+		return nil, corruptHistory("会话 %s 的父链存在循环", row.ID)
 	}
 	visited[row.ID] = true
 	start := 0
 	var prefix []string
 	if row.ParentID != "" {
-		if depth <= 0 {
-			return nil, fmt.Errorf("会话 %s 的父链超过最大深度", row.ID)
-		}
-		if row.PrefixCount < 0 {
-			return nil, fmt.Errorf("会话 %s 的共享前缀长度非法: %d", row.ID, row.PrefixCount)
-		}
 		parent, err := loadSessionRow(ctx, q, `WHERE rs.id=?`, row.ParentID)
 		if err != nil {
 			return nil, err
 		}
 		if parent == nil {
-			return nil, fmt.Errorf("会话 %s 的父会话 %s 不存在", row.ID, row.ParentID)
+			return nil, corruptHistory("会话 %s 的父会话 %s 不存在", row.ID, row.ParentID)
 		}
-		prefix, err = itemStringsFromRow(ctx, q, parent, depth-1, visited)
+		prefix, err = itemStringsFromRow(ctx, q, parent, visited)
 		if err != nil {
 			return nil, err
 		}
-		if row.PrefixCount > len(prefix) {
-			return nil, fmt.Errorf("会话 %s 的共享前缀 %d 超过父会话历史长度 %d", row.ID, row.PrefixCount, len(prefix))
+		if row.PrefixCount < 0 || row.PrefixCount > len(prefix) {
+			return nil, corruptHistory("会话 %s 的共享前缀 %d 超过父会话历史长度 %d", row.ID, row.PrefixCount, len(prefix))
 		}
 		start = row.PrefixCount
 		prefix = prefix[:start]
@@ -111,12 +106,15 @@ func itemStringsFromRow(ctx context.Context, q sessionQuerier, row *sessionRow, 
 		own, err = loadOwnItems(ctx, q, row.ID, start)
 	} else {
 		if start != 0 {
-			return nil, fmt.Errorf("旧格式会话 %s 不能作为共享前缀的子会话", row.ID)
+			return nil, corruptHistory("旧格式会话 %s 不能作为共享前缀的子会话", row.ID)
 		}
 		own, err = legacyItems(row.MessagesJSON)
 	}
 	if err != nil {
 		return nil, err
+	}
+	if row.Format == historyFormatItems && start+len(own) != row.MessageCount {
+		return nil, corruptHistory("会话 %s 的历史条数不符: 期望 %d，实际 %d", row.ID, row.MessageCount, start+len(own))
 	}
 	if prefix == nil {
 		return own, nil
@@ -138,7 +136,7 @@ func loadOwnItems(ctx context.Context, q sessionQuerier, sessionID string, start
 			return nil, err
 		}
 		if seq != start+len(items) {
-			return nil, fmt.Errorf("会话历史条目序号不连续: 期望 %d，实际 %d", start+len(items), seq)
+			return nil, corruptHistory("会话 %s 的历史条目序号不连续: 期望 %d，实际 %d", sessionID, start+len(items), seq)
 		}
 		items = append(items, text)
 	}
@@ -187,14 +185,6 @@ func extendHistoryHash(previous string, items []string) string {
 	return digest
 }
 
-// historyHashOf 返回整份历史（或前 limit 条）的串联哈希。
-func historyHashOf(items []string, limit int) string {
-	if limit < len(items) {
-		items = items[:limit]
-	}
-	return extendHistoryHash("", items)
-}
-
 func commonPrefix(prefix, full []string) int {
 	limit := len(prefix)
 	if len(full) < limit {
@@ -209,68 +199,50 @@ func commonPrefix(prefix, full []string) int {
 
 // chooseSessionParent 在同一对话内挑选最近创建且首条目相同的会话，返回可共享的前缀长度。
 // 独立新会话的历史通常完整覆盖上一轮，先用历史哈希校验，避免逐层展开父链；
-// 分支等覆盖关系不成立时再退回逐条比较。找不到公共前缀时返回根语义（空 ID、0 前缀）。
+// 分支等覆盖关系不成立时再退回逐条比较。前缀为 0 表示按根保存。
+// 调用方保证 full 非空；preferredID 非空时先尝试该会话，再查其余候选（排除 excludeID）。
 func chooseSessionParent(ctx context.Context, q sessionQuerier, conversationID, headHash string, full []string, excludeID, preferredID string) (string, int, error) {
-	if conversationID == "" || headHash == "" || len(full) == 0 {
+	if conversationID == "" {
 		return "", 0, nil
 	}
-	compare := func(id string, candidate *sessionRow) (string, int, bool, error) {
+	compare := func(candidate *sessionRow) (string, int, error) {
+		if candidate == nil || candidate.HeadHash != headHash {
+			return "", 0, nil
+		}
 		if candidate.MessageCount <= len(full) && candidate.HistoryHash != "" &&
-			historyHashOf(full, candidate.MessageCount) == candidate.HistoryHash {
-			return id, candidate.MessageCount, true, nil
+			extendHistoryHash("", full[:candidate.MessageCount]) == candidate.HistoryHash {
+			return candidate.ID, candidate.MessageCount, nil
 		}
 		candidateItems, err := itemStringsFromSession(ctx, q, candidate)
+		if errors.Is(err, errCorruptHistory) {
+			// 坏候选只影响存储复用：本轮不与它共享，按根保存，交给清理删除坏会话。
+			log.Printf("[Session-Prefix] 跳过历史损坏的父候选 %s: %v", candidate.ID, err)
+			return "", 0, nil
+		}
 		if err != nil {
-			return "", 0, false, err
+			return "", 0, err
 		}
 		prefix := commonPrefix(candidateItems, full)
 		if prefix == 0 {
-			return "", 0, false, nil
+			return "", 0, nil
 		}
-		return id, prefix, true, nil
-	}
-	tryCandidate := func(id string) (string, int, bool, error) {
-		if id == "" || id == excludeID {
-			return "", 0, false, nil
-		}
-		candidate, err := loadSessionRow(ctx, q, `WHERE rs.id=?`, id)
-		if err != nil {
-			return "", 0, false, err
-		}
-		if candidate == nil || candidate.HeadHash != headHash {
-			return "", 0, false, nil
-		}
-		return compare(id, candidate)
+		return candidate.ID, prefix, nil
 	}
 	if preferredID != "" {
-		if id, prefix, ok, err := tryCandidate(preferredID); err != nil || ok {
+		candidate, err := loadSessionRow(ctx, q, `WHERE rs.id=?`, preferredID)
+		if err != nil {
+			return "", 0, err
+		}
+		if id, prefix, err := compare(candidate); err != nil || prefix > 0 {
 			return id, prefix, err
 		}
 	}
-	rows, err := q.QueryContext(ctx, `SELECT rs.id FROM response_sessions rs
-		WHERE rs.conversation_id=? AND rs.head_hash=? AND rs.history_format=? AND rs.id<>?
+	candidate, err := loadSessionRow(ctx, q, `WHERE rs.conversation_id=? AND rs.head_hash=? AND rs.history_format=? AND rs.id<>?
 		ORDER BY rs.created_at DESC, rs.id DESC LIMIT 1`, conversationID, headHash, historyFormatItems, excludeID)
 	if err != nil {
 		return "", 0, err
 	}
-	var candidateID string
-	if rows.Next() {
-		if err := rows.Scan(&candidateID); err != nil {
-			rows.Close()
-			return "", 0, err
-		}
-	}
-	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
-		return "", 0, err
-	}
-	if candidateID == "" {
-		return "", 0, nil
-	}
-	id, prefix, ok, err := tryCandidate(candidateID)
-	if err != nil || !ok {
-		return "", 0, err
-	}
-	return id, prefix, nil
+	return compare(candidate)
 }
 
 // insertHistoryItems 只写入指定区间的条目，不删除任何旧行。
@@ -291,105 +263,64 @@ func insertHistoryItems(ctx context.Context, tx *sql.Tx, sessionID string, base 
 	return nil
 }
 
-// sqlInIDs 生成 IN (...) 占位符，供批量查询使用。
-func sqlInIDs(ids []string) (string, []any) {
-	placeholders := make([]string, len(ids))
-	args := make([]any, len(ids))
-	for index, id := range ids {
-		placeholders[index] = "?"
-		args[index] = id
-	}
-	return strings.Join(placeholders, ","), args
-}
-
 // detachChildren 把仍引用即将被重写或删除的父会话的直接子会话转为根：
-// 复制父的共享前缀条目并清零 parent_id，避免父前缀变更或消失后子会话无法还原。
-// 父子同时在删除集合内时由调用方排除，无需物化。
-func detachChildren(ctx context.Context, tx *sql.Tx, parentIDs []string) error {
-	if len(parentIDs) == 0 {
-		return nil
-	}
-	placeholder, args := sqlInIDs(parentIDs)
-	rows, err := tx.QueryContext(ctx, `SELECT id, parent_id, prefix_count FROM response_sessions
-		WHERE parent_id IN (`+placeholder+`) AND id NOT IN (`+placeholder+`)`, append(append([]any{}, args...), args...)...)
+// 复制子会话的共享前缀条目并清零 parent_id，避免父前缀变更或消失后子会话无法还原。
+// exclude 内的子会话（与父同在删除集合）无需物化。历史已损坏、无法物化的子会话不报错，
+// 而是返回给调用方决定处理方式；SQL 错误照常返回。
+func detachChildren(ctx context.Context, tx *sql.Tx, parentIDs, exclude []string) ([]string, error) {
+	parents, err := json.Marshal(parentIDs)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	type child struct {
-		id, parentID string
-		prefix       int
+	excluded, err := json.Marshal(exclude)
+	if err != nil {
+		return nil, err
 	}
-	var children []child
+	rows, err := tx.QueryContext(ctx, `SELECT id FROM response_sessions
+		WHERE parent_id IN (SELECT value FROM json_each(?)) AND id NOT IN (SELECT value FROM json_each(?))`, string(parents), string(excluded))
+	if err != nil {
+		return nil, err
+	}
+	var children []string
 	for rows.Next() {
-		var current child
-		if err := rows.Scan(&current.id, &current.parentID, &current.prefix); err != nil {
+		var id string
+		if err := rows.Scan(&id); err != nil {
 			rows.Close()
-			return err
+			return nil, err
 		}
-		children = append(children, current)
+		children = append(children, id)
 	}
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
-		return err
+		return nil, err
 	}
-	for _, current := range children {
-		if err := detachChild(ctx, tx, current.id, current.parentID, current.prefix); err != nil {
-			return err
+	var broken []string
+	for _, id := range children {
+		err := detachChild(ctx, tx, id)
+		if errors.Is(err, errCorruptHistory) {
+			log.Printf("[Session-Prefix] 子会话 %s 无法物化: %v", id, err)
+			broken = append(broken, id)
+			continue
+		}
+		if err != nil {
+			return nil, err
 		}
 	}
-	return nil
+	return broken, nil
 }
 
-// detachChildrenBeyond 只物化共享前缀会越过 base 的子会话：base 之后的父行即将被删除，
-// 仍引用这些行的子会话必须先拿到自己的副本。
-func detachChildrenBeyond(ctx context.Context, tx *sql.Tx, parentID string, base int) error {
-	rows, err := tx.QueryContext(ctx, `SELECT id, prefix_count FROM response_sessions WHERE parent_id=? AND prefix_count>?`, parentID, base)
+// detachChild 复用读路径展开父链，缺失父、越界与条数不符都按损坏显式报错。
+func detachChild(ctx context.Context, tx *sql.Tx, childID string) error {
+	child, err := loadSessionRow(ctx, tx, `WHERE rs.id=?`, childID)
 	if err != nil {
 		return err
 	}
-	type child struct {
-		id     string
-		prefix int
-	}
-	var children []child
-	for rows.Next() {
-		var current child
-		if err := rows.Scan(&current.id, &current.prefix); err != nil {
-			rows.Close()
-			return err
-		}
-		children = append(children, current)
-	}
-	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
-		return err
-	}
-	for _, current := range children {
-		if err := detachChild(ctx, tx, current.id, parentID, current.prefix); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func detachChild(ctx context.Context, tx *sql.Tx, childID, parentID string, prefix int) error {
-	parent, err := loadSessionRow(ctx, tx, `WHERE rs.id=?`, parentID)
+	items, err := itemStringsFromSession(ctx, tx, child)
 	if err != nil {
 		return err
 	}
-	if parent == nil {
-		return fmt.Errorf("子会话 %s 的父会话 %s 不存在", childID, parentID)
-	}
-	parentItems, err := itemStringsFromSession(ctx, tx, parent)
-	if err != nil {
+	if err := insertHistoryItems(ctx, tx, childID, 0, items[:child.PrefixCount]); err != nil {
 		return err
 	}
-	if prefix < 0 || prefix > len(parentItems) {
-		return fmt.Errorf("子会话 %s 的共享前缀 %d 超过父会话历史长度 %d", childID, prefix, len(parentItems))
-	}
-	if err := insertHistoryItems(ctx, tx, childID, 0, parentItems[:prefix]); err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, `UPDATE response_sessions SET parent_id='', prefix_count=0 WHERE id=?`, childID); err != nil {
-		return err
-	}
-	return nil
+	_, err = tx.ExecContext(ctx, `UPDATE response_sessions SET parent_id='', prefix_count=0 WHERE id=?`, childID)
+	return err
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { readTranslation } from './translation'
+import { readTranslation } from '@/features/extensions/skills/services/translation'
 
 const sse = (events: unknown[], done = false) => new Response(
   events.map(event => `data: ${JSON.stringify(event)}\n\n`).join('') + (done ? 'data: [DONE]\n\n' : ''),

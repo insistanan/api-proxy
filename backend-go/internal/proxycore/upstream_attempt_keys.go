@@ -196,7 +196,7 @@ func (r *allKeysRunner) tryCandidate(currentBaseURL string, originalIdx int, api
 	req = AttachRequestLogID(r.Context, req)
 	req = req.WithContext(r.ConfigManager.UpstreamRequestContext(req.Context(), upstreamCopy, apiKey))
 	req = r.observeAvailabilityRequest(req)
-	resp, err := SendRequest(req, upstreamCopy, r.EnvConfig, r.IsStream, r.APIType, r.proxyURL, r.Permit, r.RequestTimeout)
+	resp, err := SendRequest(req, upstreamCopy, r.EnvConfig, r.IsStream, r.APIType, r.proxyURL, r.Permit, r.RequestTimeoutOverride)
 	r.observeAvailabilityResponse(resp)
 	if err != nil {
 		return r.handleSendError(err, upstreamCopy, lifecycle, currentBaseURL, apiKey, attemptStart, retryState)

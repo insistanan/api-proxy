@@ -111,6 +111,8 @@ func responsesResponseToClaude(resp *types.ResponsesResponse) (*types.ClaudeResp
 	}
 	claudeResp.Usage = &types.Usage{
 		InputTokens:                resp.Usage.InputTokens,
+		InputTotalTokens:           resp.Usage.InputTotalTokens,
+		UnattributedCacheInput:     resp.Usage.UnattributedCacheInput,
 		OutputTokens:               resp.Usage.OutputTokens,
 		CacheCreationInputTokens:   resp.Usage.CacheCreationInputTokens,
 		CacheCreation5mInputTokens: resp.Usage.CacheCreation5mInputTokens,

@@ -8,6 +8,7 @@ import (
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/infra/upstreamcontrol"
 	"insistanan/api-proxy/internal/infra/upstreamreq"
+	"insistanan/api-proxy/internal/infra/utils"
 	"insistanan/api-proxy/internal/orchestration/proxy"
 	"insistanan/api-proxy/internal/protocol/providers"
 	"insistanan/api-proxy/internal/protocol/types"
@@ -59,12 +60,14 @@ func finishAttempt(
 		attemptID = nextAttemptLogID("attempt")
 	}
 	currentCacheKeepalive(c).Result(attemptID, success, usage)
-	recordAttemptUsage(c, observation, attemptID, finishedAt, usage)
+	// 账本与日志共用同一份输入口径，异常只记录一次。
+	tokens := attemptTokens(attemptID, usage)
+	recordAttemptUsage(c, observation, attemptID, finishedAt, usage, tokens)
 	if logCtx.LogStore == nil && logCtx.RequestLogStore == nil {
 		return
 	}
 	recordAttemptLog(c, logCtx, upstream, apiType, requestID, baseURL, apiKey, attemptID, status, statusCode,
-		success, start, finishedAt, errorType, errorMessage, retried, isStream, usage)
+		success, start, finishedAt, errorType, errorMessage, retried, isStream, usage, tokens)
 }
 
 // candidateAttempt 绑定已准备好的单次候选：兼容重试和响应交付共享同一记账身份。
@@ -239,7 +242,7 @@ func (step candidateAttempt) deliverResponse(resp *http.Response) (UpstreamAttem
 			lifecycle.finalizeFailed()
 			shouldRetryResponseProcessing := !c.Writer.Written()
 			finishAttempt(c, logCtx, upstream, apiType, requestLogID, currentBaseURL, apiKey, "failed", failureStatus, false, attemptStart, "response_processing", err.Error(), shouldRetryResponseProcessing, isStream, usage)
-			log.Printf("[%s-Key] 警告: 响应处理失败: %s", apiType, truncateLogMessage(err.Error(), proxycoreLogErrorLimit))
+			log.Printf("[%s-Key] 警告: 响应处理失败: %s", apiType, truncateLogMessage(err.Error(), utils.ErrorPayloadLimit))
 			if shouldRetryResponseProcessing {
 				retryState.MarkKeyFailed(apiKey)
 				endpointFailure := true

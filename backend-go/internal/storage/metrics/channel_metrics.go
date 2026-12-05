@@ -105,6 +105,7 @@ func (m *MetricsManager) loadFromStore() error {
 			Timestamp:                r.Timestamp,
 			Success:                  r.Success,
 			InputTokens:              r.InputTokens,
+			InputTotalTokens:         r.InputTotalTokens,
 			OutputTokens:             r.OutputTokens,
 			CacheCreationInputTokens: r.CacheCreationTokens,
 			CacheReadInputTokens:     r.CacheReadTokens,

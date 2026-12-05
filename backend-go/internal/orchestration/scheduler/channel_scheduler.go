@@ -32,8 +32,10 @@ type ChannelScheduler struct {
 	// inFlightByKind 记录选渠后、真正发出上游请求前的在途预留。
 	// 用于许可生命周期和在途观测，不参与渠道排序。
 	inFlightByKind map[ChannelKind]map[int]int64
-	// 按稳定渠道、对话和分支身份引用计数，同一分支的重试或并行请求只计一次。
+	// 按稳定渠道、对话和分支身份引用计数，同一分支的重试或并行请求只计一次；
+	// 缺少分支标识的请求无法判断是否同属一个分支，逐个请求计数。
 	activeConversations map[channelIdentity]map[channelConversation]int
+	unidentifiedSeq     uint64
 
 	// stopOnce 保证聚合停止只执行一次，下属组件也支持并发停止并等待任务退出。
 	stopOnce sync.Once
@@ -47,6 +49,8 @@ type channelIdentity struct {
 type channelConversation struct {
 	conversationID string
 	branchKey      string
+	// unidentifiedSeq 非零表示该请求缺少分支标识，按请求独立占用一个分支额度。
+	unidentifiedSeq uint64
 }
 
 // ChannelActivity 是同一渠道当前会话、分支数量与识别完整性的原子快照。
@@ -83,6 +87,10 @@ func (s *ChannelScheduler) trackChannelConversation(kind ChannelKind, channelID,
 	key := channelIdentity{kind: kind, id: channelID}
 	activity := channelConversation{conversationID: conversationID, branchKey: branchKey}
 	s.mu.Lock()
+	if branchKey == "" {
+		s.unidentifiedSeq++
+		activity.unidentifiedSeq = s.unidentifiedSeq
+	}
 	if s.activeConversations == nil {
 		s.activeConversations = make(map[channelIdentity]map[channelConversation]int)
 	}
@@ -91,15 +99,11 @@ func (s *ChannelScheduler) trackChannelConversation(kind ChannelKind, channelID,
 		conversations = make(map[channelConversation]int)
 		s.activeConversations[key] = conversations
 	}
-	if limit > 0 && conversations[activity] == 0 {
-		before := channelActivity(conversations).Branches
-		conversations[activity] = 1
-		after := channelActivity(conversations).Branches
-		delete(conversations, activity)
-		if after > before && after > limit {
-			s.mu.Unlock()
-			return nil, fmt.Errorf("%w（当前 %d，上限 %d）", ErrBranchCapacity, before, limit)
-		}
+	// 每个登记项对应一个分支或一个无标识请求，登记项数量即分支占用数。
+	if limit > 0 && conversations[activity] == 0 && len(conversations) >= limit {
+		current := len(conversations)
+		s.mu.Unlock()
+		return nil, fmt.Errorf("%w（当前 %d，上限 %d）", ErrBranchCapacity, current, limit)
 	}
 	conversations[activity]++
 	s.mu.Unlock()
@@ -129,26 +133,15 @@ func (s *ChannelScheduler) ActiveChannelActivity(kind ChannelKind, channelID str
 }
 
 func channelActivity(active map[channelConversation]int) ChannelActivity {
-	conversations := make(map[string]int)
-	unidentified := make(map[string]bool)
+	conversations := make(map[string]struct{})
+	unidentified := make(map[string]struct{})
 	for activity := range active {
-		if activity.branchKey == "" {
-			unidentified[activity.conversationID] = true
-		} else {
-			conversations[activity.conversationID]++
+		conversations[activity.conversationID] = struct{}{}
+		if activity.unidentifiedSeq != 0 {
+			unidentified[activity.conversationID] = struct{}{}
 		}
 	}
-	// 无标识的请求不能被断言为额外分支；该会话已有明确分支时仅标记识别不完整。
-	for conversationID := range unidentified {
-		if conversations[conversationID] == 0 {
-			conversations[conversationID] = 1
-		}
-	}
-	result := ChannelActivity{Conversations: len(conversations), UnidentifiedConversations: len(unidentified)}
-	for _, count := range conversations {
-		result.Branches += count
-	}
-	return result
+	return ChannelActivity{Conversations: len(conversations), Branches: len(active), UnidentifiedConversations: len(unidentified)}
 }
 
 // ChannelKind 标识调度器所处理的渠道类型

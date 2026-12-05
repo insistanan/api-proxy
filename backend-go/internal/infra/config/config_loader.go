@@ -104,7 +104,7 @@ func (cm *ConfigManager) loadConfig() error {
 
 // applyConfigDataLocked 统一启动和热重载的校验、迁移回写与快照发布。
 // 摘要去重避免自身提交触发重复迁移；回写失败时保留旧快照。
-// published 表示本次是否真的发布了新快照（摘要未变或走回写路径时为 false），
+// published 表示本次是否真的发布了新快照（摘要未变时为 false；直接发布或回写后发布时为 true），
 // 供热重载区分"配置真的变了"与每分钟的无变化重同步。
 func (cm *ConfigManager) applyConfigDataLocked(data []byte) (published bool, err error) {
 	digest := configDigest(data)

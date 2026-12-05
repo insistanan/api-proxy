@@ -167,6 +167,7 @@ func streamGeminiToGemini(
 					thoughtsTokens := chunk.UsageMetadata.ThoughtsTokenCount
 					totalUsage = &types.Usage{
 						UnattributedCacheInput: tokenusage.UnattributedCacheInput(chunk.UsageMetadata.PromptTokenCount, chunk.UsageMetadata.CachedContentTokenCount),
+						InputTotalTokens:       chunk.UsageMetadata.PromptTokenCount,
 						InputTokens:            actualInputTokens,
 						OutputTokens:           tokenusage.GeminiOutputTokens(chunk.UsageMetadata.CandidatesTokenCount, thoughtsTokens),
 						CacheReadInputTokens:   chunk.UsageMetadata.CachedContentTokenCount,

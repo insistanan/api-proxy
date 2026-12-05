@@ -286,6 +286,8 @@ type Usage struct {
 	Iterations []UsageIteration `json:"iterations,omitempty"`
 	// Estimated 标记本地生成的整份指标用量，不改变客户端协议。
 	Estimated bool `json:"-"`
+	// InputTotalTokens 保留能从原始协议确定的输入总量，仅用于观测。
+	InputTotalTokens int `json:"-"`
 	// UnattributedCacheInput 是缓存明细无法归属本次请求时，上游报告的原始输入。
 	UnattributedCacheInput   *int `json:"-"`
 	InputTokens              int  `json:"input_tokens,omitempty"`

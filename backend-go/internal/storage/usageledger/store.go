@@ -88,9 +88,10 @@ func Open(path string) (_ *Store, err error) {
 			err = errors.Join(err, db.Close())
 		}
 	}()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	if _, err := db.ExecContext(ctx, schema); err != nil {
+	schemaCtx, cancelSchema := context.WithTimeout(context.Background(), 5*time.Second)
+	_, err = db.ExecContext(schemaCtx, schema)
+	cancelSchema()
+	if err != nil {
 		return nil, fmt.Errorf("初始化用量账本: %w", err)
 	}
 	// 初次升级要把全部事实与分桶重算一遍，与建表分开超时；完成后只读版本号。
@@ -111,7 +112,9 @@ func Open(path string) (_ *Store, err error) {
 	} else if !errors.Is(readErr, os.ErrNotExist) {
 		return nil, fmt.Errorf("读取用量账本停写标记: %w", readErr)
 	}
-	if err := s.resume(ctx, time.Now(), unavailableSince); err != nil {
+	resumeCtx, cancelResume := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancelResume()
+	if err := s.resume(resumeCtx, time.Now(), unavailableSince); err != nil {
 		return nil, fmt.Errorf("恢复用量账本: %w", err)
 	}
 	if unavailableSince != 0 {
@@ -303,6 +306,12 @@ func (s *Store) writeLoop() {
 	}
 }
 
+func usageBucketTime(at time.Time, zone *time.Location) (day string, hourMS int64) {
+	local := at.In(zone)
+	hour := local.Add(-time.Duration(local.Minute())*time.Minute - time.Duration(local.Second())*time.Second - time.Duration(local.Nanosecond()))
+	return local.Format(dayFormat), hour.UnixMilli()
+}
+
 func (s *Store) flush(ctx context.Context, zone *time.Location, batch []tokenusage.Fact, gaps map[string]struct{}, now time.Time, checkpoint, clean bool) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -310,7 +319,7 @@ func (s *Store) flush(ctx context.Context, zone *time.Location, batch []tokenusa
 	}
 	defer sqlitedb.Rollback(tx, "UsageLedger")
 	for _, fact := range batch {
-		inputTotal := tokenusage.TotalInputTokens(fact.Input, fact.CacheRead, fact.CacheCreation)
+		inputTotal := tokenusage.ObservedInputTokens(fact.InputTotal, fact.Input, fact.CacheRead, fact.CacheCreation)
 		result, err := tx.ExecContext(ctx, `INSERT INTO usage_facts(attempt_id, at_ms, protocol, model, source, input, output, creation, cache_read, input_total)
 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(attempt_id) DO NOTHING`, fact.AttemptID, fact.At.UnixMilli(), fact.Protocol, fact.Model, fact.Source,
 			fact.Input, fact.Output, fact.CacheCreation, fact.CacheRead, inputTotal)
@@ -324,14 +333,13 @@ VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(attempt_id) DO NOTHING`, fact.A
 		if rows == 0 {
 			continue
 		}
-		local := fact.At.In(zone)
-		hour := local.Add(-time.Duration(local.Minute())*time.Minute - time.Duration(local.Second())*time.Second - time.Duration(local.Nanosecond()))
+		day, hour := usageBucketTime(fact.At, zone)
 		if _, err := tx.ExecContext(ctx, `INSERT INTO usage_buckets(day, hour_ms, model, source, input, output, creation, cache_read, attempts, updated, input_total)
 VALUES(?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
 ON CONFLICT(day, hour_ms, model, source) DO UPDATE SET input = input + excluded.input, output = output + excluded.output,
 creation = creation + excluded.creation, cache_read = cache_read + excluded.cache_read,
 input_total = input_total + excluded.input_total,
-attempts = attempts + 1, updated = excluded.updated`, local.Format(dayFormat), hour.UnixMilli(), fact.Model, fact.Source,
+attempts = attempts + 1, updated = excluded.updated`, day, hour, fact.Model, fact.Source,
 			fact.Input, fact.Output, fact.CacheCreation, fact.CacheRead, now.UnixMilli(), inputTotal); err != nil {
 			return err
 		}

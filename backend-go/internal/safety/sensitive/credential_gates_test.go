@@ -54,7 +54,11 @@ func assertGateIsNecessary(t *testing.T, text string) {
 
 func TestCredentialGatesAreNecessaryConditionsOnRandomText(t *testing.T) {
 	random := rand.New(rand.NewSource(20260101))
-	for iteration := 0; iteration < 300000; iteration++ {
+	iterations := 300000
+	if testing.Short() {
+		iterations = 30000
+	}
+	for iteration := 0; iteration < iterations; iteration++ {
 		assertGateIsNecessary(t, randomGateText(random))
 	}
 }
@@ -68,6 +72,9 @@ func TestCredentialGatesAreNecessaryConditionsOnRepositoryText(t *testing.T) {
 // forEachRepositoryText 遍历仓库内的源码与文档文本，作为真实语料；语料不足时跳过。
 func forEachRepositoryText(t *testing.T, visit func(text string)) {
 	t.Helper()
+	if testing.Short() {
+		t.Skip("慢测试：遍历整个仓库语料，-short 下跳过，全量回归执行")
+	}
 	root := filepath.Join("..", "..", "..", "..")
 	files := 0
 	_ = filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {

@@ -88,20 +88,13 @@ func AdminAuthMiddleware(envCfg *config.EnvConfig) gin.HandlerFunc {
 		}
 
 		// 认证成功 - 记录日志(可选，根据日志级别)
-		// 如果启用了 QuietPollingLogs，则静默轮询端点日志
-		if envCfg.ShouldLog("info") && (!envCfg.QuietPollingLogs || !isPollingEndpoint(c)) {
+		// 如果启用了 QuietPollingLogs，则复用访问日志的静默名单，避免两处名单分叉
+		if envCfg.ShouldLog("info") && (!envCfg.QuietPollingLogs || !isSilentRequest(c)) {
 			log.Printf("[Auth-Success] IP: %s | Path: %s | Time: %s", clientIP, requestRoute(c), timestamp)
 		}
 
 		c.Next()
 	}
-}
-
-// isPollingEndpoint 判断是否为轮询端点。
-// 复用 FilteredLogger 的静默判定，避免两处名单分叉：OPTIONS、健康检查
-// 与默认静默名单内的 GET 请求都不写 Auth-Success。
-func isPollingEndpoint(c *gin.Context) bool {
-	return isDefaultSilentRequest(c, defaultSkipPrefixes)
 }
 
 // isFrontendStaticResource 判断是否为已注册的前端静态资源路径。

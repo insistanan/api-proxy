@@ -40,7 +40,10 @@ func (p *OpenAIProvider) HandleStreamResponseCtx(ctx context.Context, body io.Re
 				fail(err)
 				return
 			}
-			for _, event := range state.ProcessLine(line) {
+			events := state.ProcessLine(line)
+			// 先登记总量再发事件，消费端处理 message_delta 时已能读到同一轮的值。
+			p.store(state.streamUsage.InputTotalTokens)
+			for _, event := range events {
 				if !send(event) {
 					return
 				}

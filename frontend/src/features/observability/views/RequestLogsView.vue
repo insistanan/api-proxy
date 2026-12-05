@@ -328,7 +328,7 @@ const totalPages = computed(() => Math.max(1, Math.ceil(totalLogs.value / pageSi
 const booleanFilterItems = [{ title: '全部', value: '' }, { title: '是', value: 'true' }, { title: '否', value: 'false' }]
 const sortItems = [
   { title: '按时间', value: 'timestamp' }, { title: '按总耗时', value: 'durationMs' }, { title: '按首字耗时', value: 'firstTokenMs' },
-  { title: '按输入 Token', value: 'inputTokens' }, { title: '按输出 Token', value: 'outputTokens' }, { title: '按总 Token', value: 'totalTokens' }
+  { title: '按输入 Token（未缓存）', value: 'inputTokens' }, { title: '按输出 Token', value: 'outputTokens' }, { title: '按总 Token', value: 'totalTokens' }
 ]
 const loading = ref(false)
 const error = ref('')
@@ -487,7 +487,7 @@ function tpsHint(log: RequestLogEntry): string | undefined {
 
 function exportCurrentPage() {
   downloadCsv(`模型调用-第${page.value}页.csv`,
-    ['时间', '请求 ID', '尝试 ID', '入口', '状态', '渠道', '请求模型', '实际模型', '总耗时(ms)', '首字(ms)', '输入 Token', '输出 Token', '缓存创建', '缓存读取', '重试', '流式', '错误类型', '错误原因'],
+    ['时间', '请求 ID', '尝试 ID', '入口', '状态', '渠道', '请求模型', '实际模型', '总耗时(ms)', '首字(ms)', '输入 Token（未缓存）', '输出 Token', '缓存创建', '缓存读取', '重试', '流式', '错误类型', '错误原因'],
     requestLogs.value.map(log => [
       log.timestamp, log.requestId || '', log.attemptId || '', log.entry || log.apiType, log.status,
       log.channelName || '', log.model, log.resolvedModel || '', log.durationMs || '', log.firstTokenMs || '',
@@ -614,7 +614,7 @@ const formatPairPercent = (left?: number, right?: number, leftLabel = 'L', right
 }
 const formatTPM = (value?: number) => value && value > 0 ? value.toFixed(1) : '--'
 const formatCacheHitRate = (log: RequestLogEntry) => {
-  const rate = cacheHitRate(log.inputTokens, log.cacheReadTokens, log.cacheCreationTokens)
+  const rate = cacheHitRate(log.inputTokens, log.cacheReadTokens, log.cacheCreationTokens, log.inputTotalTokens)
   return rate === undefined ? '--' : `${rate.toFixed(1)}%`
 }
 

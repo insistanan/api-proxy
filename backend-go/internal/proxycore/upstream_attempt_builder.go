@@ -5,10 +5,9 @@ import (
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/infra/upstreamcontrol"
 	"insistanan/api-proxy/internal/orchestration/scheduler"
-	"time"
 )
 
-// NewUpstreamAttempt 初始化共享依赖、请求预算与日志上下文。
+// NewUpstreamAttempt 初始化共享依赖与日志上下文。
 func NewUpstreamAttempt(
 	c *ProxyContext,
 	envCfg *config.EnvConfig,
@@ -37,7 +36,6 @@ func NewUpstreamAttempt(
 		AllowModelFailover: cfgManager.GetFuzzyModeEnabledForProtocol(string(kind)),
 		RequestBody:        requestBody,
 		IsStream:           isStream,
-		RequestTimeout:     time.Duration(envCfg.Current().RequestTimeout) * time.Millisecond,
 		LogContext: AttemptLogContext{
 			ChannelIndex:    channelIndex,
 			Model:           requestedModel,

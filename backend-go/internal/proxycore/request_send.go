@@ -25,7 +25,8 @@ import (
 // apiType 用于标记入口协议的日志；共享准入则使用请求上下文中绑定的实际上游协议。
 // permit: 可选的选渠许可句柄。仅在"客户端创建失败、请求从未发出"
 // 这类本地错误时由本函数中性归还；请求已发出的健康结果由调用方收尾。
-func SendRequest(req *http.Request, upstream *config.UpstreamConfig, envCfg *config.EnvConfig, isStream bool, apiType string, proxyURL string, permit *scheduler.ChannelPermit, requestTimeout time.Duration) (*http.Response, error) {
+// requestTimeoutOverride: 入口指定的请求超时，零表示沿用全局请求超时。
+func SendRequest(req *http.Request, upstream *config.UpstreamConfig, envCfg *config.EnvConfig, isStream bool, apiType string, proxyURL string, permit *scheduler.ChannelPermit, requestTimeoutOverride time.Duration) (*http.Response, error) {
 	httpclient.PrepareInferenceHeaders(req, isStream)
 	if err := req.Context().Err(); err != nil {
 		if req.Body != nil {
@@ -48,23 +49,23 @@ func SendRequest(req *http.Request, upstream *config.UpstreamConfig, envCfg *con
 	}
 
 	settings := envCfg.Current()
-	if requestTimeout <= 0 {
-		requestTimeout = time.Duration(settings.RequestTimeout) * time.Millisecond
-	}
+	requestTimeout := time.Duration(settings.RequestTimeout) * time.Millisecond
 	streamIdleTimeout := time.Duration(settings.StreamIdleTimeout) * time.Second
-	if isStream && requestTimeout > streamIdleTimeout {
-		// 生图流式请求使用同一套请求超时策略，避免 partial_images 间隔超过
-		// 默认 5 分钟时被空闲 reader 提前中止。
-		streamIdleTimeout = requestTimeout
+	if requestTimeoutOverride > 0 {
+		requestTimeout = requestTimeoutOverride
+		// 只有入口单独指定的超时（如生图 partial_images 间隔较长）放宽流式空闲超时；
+		// 全局请求超时不放宽，普通流式请求始终按配置判定上游挂起。
+		streamIdleTimeout = max(streamIdleTimeout, requestTimeoutOverride)
 	}
 	resp, err := httpclient.Send(req, httpclient.SendOptions{
-		IsStream:              isStream,
-		Timeout:               requestTimeout,
-		ResponseHeaderTimeout: time.Duration(settings.ResponseHeaderTimeout) * time.Second,
-		ProxyURL:              proxyURL,
-		InsecureSkipVerify:    upstream.InsecureSkipVerify,
-		StreamIdleTimeout:     streamIdleTimeout,
-		StreamLabel:           apiType,
+		IsStream:                 isStream,
+		Timeout:                  requestTimeout,
+		ResponseHeaderTimeout:    time.Duration(settings.ResponseHeaderTimeout) * time.Second,
+		ProxyURL:                 proxyURL,
+		InsecureSkipVerify:       upstream.InsecureSkipVerify,
+		StreamIdleTimeout:        streamIdleTimeout,
+		StreamContentIdleTimeout: time.Duration(settings.StreamContentIdleTimeout) * time.Second,
+		StreamLabel:              apiType,
 	})
 	if err != nil {
 		logger.RecordTrafficContext(req.Context(), logger.TrafficLog{

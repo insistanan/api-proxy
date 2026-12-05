@@ -194,6 +194,11 @@ type ResponsesUsage struct {
 	OutputTokensDetails *OutputTokensDetails `json:"output_tokens_details,omitempty"`
 	TotalTokens         int                  `json:"total_tokens"`
 
+	// InputTotalTokens 是 subset 式缓存命名下上游报告的输入总量（含缓存）；
+	// 下发客户端时 input_tokens 只剩未缓存余量，总量只供日志、指标与账本使用。
+	InputTotalTokens       int  `json:"-"`
+	UnattributedCacheInput *int `json:"-"`
+
 	// Claude 扩展字段（缓存创建统计，用于精确计费）
 	CacheCreationInputTokens   int    `json:"cache_creation_input_tokens,omitempty"`
 	CacheCreation5mInputTokens int    `json:"cache_creation_5m_input_tokens,omitempty"` // 5分钟 TTL

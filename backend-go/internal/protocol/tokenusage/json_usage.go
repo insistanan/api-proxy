@@ -22,6 +22,25 @@ func ExtractJSONUsage(bodyBytes []byte) *types.Usage {
 	return usage
 }
 
+// ExtractGeminiUsage 从 Gemini 响应或流式 chunk 中提取 usageMetadata，口径与原生 Gemini 入口一致：
+// promptTokenCount 含缓存，拆成未缓存余量并单独保留总量。解析失败或缺少 usageMetadata 时返回 nil。
+func ExtractGeminiUsage(bodyBytes []byte) *types.Usage {
+	var envelope struct {
+		UsageMetadata *types.GeminiUsageMetadata `json:"usageMetadata"`
+	}
+	if err := json.Unmarshal(bodyBytes, &envelope); err != nil || envelope.UsageMetadata == nil {
+		return nil
+	}
+	meta := envelope.UsageMetadata
+	return &types.Usage{
+		UnattributedCacheInput: UnattributedCacheInput(meta.PromptTokenCount, meta.CachedContentTokenCount),
+		InputTotalTokens:       meta.PromptTokenCount,
+		InputTokens:            UncachedInputTokens(meta.PromptTokenCount, meta.CachedContentTokenCount),
+		OutputTokens:           GeminiOutputTokens(meta.CandidatesTokenCount, meta.ThoughtsTokenCount),
+		CacheReadInputTokens:   meta.CachedContentTokenCount,
+	}
+}
+
 // ParseJSONUsage 把 OpenAI 输入总量中的缓存明细拆出，保留单独回报的 Claude 缓存量。
 func ParseJSONUsage(raw []byte) (*types.Usage, error) {
 	if len(raw) == 0 {
@@ -55,6 +74,7 @@ func ParseJSONUsage(raw []byte) (*types.Usage, error) {
 		if usage.UnattributedCacheInput == nil {
 			// 守卫保证 cached <= input（UnattributedCacheInput 命中时不会走到这里），
 			// 钳制分支不会触发，扣减口径与其它路径共用 UncachedInputTokens。
+			usage.InputTotalTokens = usage.InputTokens
 			usage.InputTokens = UncachedInputTokens(usage.InputTokens, cached)
 			usage.PromptTokens = usage.InputTokens
 		}

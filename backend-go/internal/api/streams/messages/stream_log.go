@@ -51,8 +51,10 @@ func (ctx *Context) upstreamUsageSnapshot() *types.Usage {
 		ctx.UpstreamUsage.CacheCreation5mInputTokens > 0 ||
 		ctx.UpstreamUsage.CacheCreation1hInputTokens > 0
 	if hasUsageData || len(ctx.UpstreamUsage.Iterations) > 0 {
+		// 有 iterations 时 BillingUsage 按迭代汇总，顶层总量不适用，InputTotalTokens 随之为 0。
 		usage = &types.Usage{
 			Iterations:                 ctx.UpstreamUsage.Iterations,
+			InputTotalTokens:           ctx.UpstreamUsage.InputTotalTokens,
 			InputTokens:                ctx.UpstreamUsage.InputTokens,
 			OutputTokens:               ctx.UpstreamUsage.OutputTokens,
 			CacheCreationInputTokens:   ctx.UpstreamUsage.CacheCreationInputTokens,
