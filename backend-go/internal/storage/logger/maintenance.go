@@ -232,7 +232,8 @@ func (s *Store) expireTrafficBodies(cutoff int64) (bool, int64, error) {
 			return s.bodyCleanupFailure(ctx, batch, err)
 		}
 		if body.hash != "" {
-			if _, err = tx.ExecContext(ctx, `DELETE FROM traffic_bodies WHERE body_hash = ? AND NOT EXISTS (SELECT 1 FROM traffic_body_refs WHERE body_hash = ?)`, body.hash, body.hash); err != nil {
+			if _, err = tx.ExecContext(ctx, `DELETE FROM traffic_bodies WHERE body_hash = ? AND NOT EXISTS (SELECT 1 FROM traffic_body_refs WHERE body_hash = ?)
+				AND NOT EXISTS (SELECT 1 FROM traffic_bodies d WHERE d.base_hash = ?)`, body.hash, body.hash, body.hash); err != nil {
 				return s.bodyCleanupFailure(ctx, batch, err)
 			}
 		}

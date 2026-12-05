@@ -61,6 +61,8 @@ type Store struct {
 	wg             sync.WaitGroup
 	readOnly       bool
 	bodyRefs       bool
+	bodyParts      bool
+	autoVacuum     int
 	requestIndex   bool
 	toolIndex      bool
 	bodyStates     bool
@@ -158,7 +160,9 @@ func initLogSchema(db *sql.DB) error {
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_traffic_logs_unix ON traffic_logs(unix_milli, id)`,
 		`CREATE INDEX IF NOT EXISTS idx_traffic_logs_request ON traffic_logs(request_id, unix_milli, id)`,
-		`CREATE TABLE IF NOT EXISTS traffic_bodies (body_hash TEXT PRIMARY KEY, body TEXT NOT NULL, created_at INTEGER NOT NULL)`,
+		`CREATE TABLE IF NOT EXISTS traffic_bodies (body_hash TEXT PRIMARY KEY, body BLOB NOT NULL, created_at INTEGER NOT NULL,
+			base_hash TEXT NOT NULL DEFAULT '', prefix_runes INTEGER NOT NULL DEFAULT 0, suffix_runes INTEGER NOT NULL DEFAULT 0,
+			encoding TEXT NOT NULL DEFAULT '')`,
 		// 清理按 created_at 找过期正文；覆盖索引让判断不必读取大正文所在的整行。
 		`CREATE INDEX IF NOT EXISTS idx_traffic_bodies_created ON traffic_bodies(created_at, body_hash)`,
 		`CREATE TABLE IF NOT EXISTS traffic_body_refs (traffic_id INTEGER PRIMARY KEY, body_hash TEXT NOT NULL)`,
@@ -213,7 +217,46 @@ func initLogSchema(db *sql.DB) error {
 			return fmt.Errorf("初始化日志表失败: %w", err)
 		}
 	}
+	if err := migrateBodyStorage(db); err != nil {
+		return err
+	}
 	return initRequestIndex(db)
+}
+
+// migrateBodyStorage 给旧库补齐差分层列并回填正文编码，再按需建索引。
+// 新库由上面的 CREATE TABLE 直接建全列，这里全部 no-op。
+func migrateBodyStorage(db *sql.DB) error {
+	columns := []struct {
+		name        string
+		declaration string
+	}{
+		{"base_hash", "TEXT NOT NULL DEFAULT ''"},
+		{"prefix_runes", "INTEGER NOT NULL DEFAULT 0"},
+		{"suffix_runes", "INTEGER NOT NULL DEFAULT 0"},
+		{"encoding", "TEXT NOT NULL DEFAULT ''"},
+	}
+	for _, column := range columns {
+		var exists int
+		if err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('traffic_bodies') WHERE name = ?`, column.name).Scan(&exists); err != nil {
+			return fmt.Errorf("读取日志正文表结构失败: %w", err)
+		}
+		if exists > 0 {
+			continue
+		}
+		if _, err := db.Exec(`ALTER TABLE traffic_bodies ADD COLUMN ` + column.name + ` ` + column.declaration); err != nil {
+			return fmt.Errorf("升级日志正文表列 %s 失败: %w", column.name, err)
+		}
+	}
+	statements := []string{
+		// 新建的差分层索引；旧库在建列后同样适用。
+		`CREATE INDEX IF NOT EXISTS idx_traffic_bodies_base ON traffic_bodies(base_hash)`,
+	}
+	for _, statement := range statements {
+		if _, err := db.Exec(statement); err != nil {
+			return fmt.Errorf("升级日志正文存储失败: %w", err)
+		}
+	}
+	return nil
 }
 
 // Open 打开可写日志库并启动后台写入 / 清理。
@@ -233,12 +276,20 @@ func openWithPolicy(path string, provider func() StoragePolicy) (*Store, error) 
 		return nil, err
 	}
 	writeMode, readMode := "rwc", "ro"
+	pragmas := "&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=busy_timeout(3000)"
 	if path == ":memory:" {
 		writeMode, readMode = "memory&cache=shared", "memory&cache=shared"
-	} else if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
-		return nil, fmt.Errorf("创建日志数据库目录失败: %w", err)
+	} else {
+		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+			return nil, fmt.Errorf("创建日志数据库目录失败: %w", err)
+		}
+		// auto_vacuum 只对空库生效：仅在新文件上声明，旧库保持原模式。
+		// 新建日志库以后删除正文只会把空闲页留在尾部，由清理循环分批 incremental_vacuum 截断。
+		if _, statErr := os.Stat(path); os.IsNotExist(statErr) {
+			pragmas += "&_pragma=auto_vacuum(2)"
+		}
 	}
-	db, err := openSQLite(uri+"?mode="+writeMode+"&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=busy_timeout(3000)", 1)
+	db, err := openSQLite(uri+"?mode="+writeMode+pragmas, 1)
 	if err != nil {
 		return nil, err
 	}
@@ -257,6 +308,7 @@ func openWithPolicy(path string, provider func() StoragePolicy) (*Store, error) 
 		dbPath:         path,
 		bootID:         NewRequestID(),
 		bodyRefs:       true,
+		bodyParts:      true,
 		requestIndex:   true,
 		toolIndex:      true,
 		bodyStates:     true,
@@ -265,6 +317,11 @@ func openWithPolicy(path string, provider func() StoragePolicy) (*Store, error) 
 		done:           make(chan struct{}),
 		spaceReady:     make(chan struct{}),
 		flushWaiters:   make(map[chan error]struct{}),
+	}
+	if err := db.QueryRow(`PRAGMA auto_vacuum`).Scan(&store.autoVacuum); err != nil {
+		_ = readDB.Close()
+		_ = db.Close()
+		return nil, fmt.Errorf("读取日志库回收模式失败: %w", err)
 	}
 	store.wg.Add(2)
 	go store.writeLoop()
@@ -306,6 +363,17 @@ func OpenReadOnly(path string) (*Store, error) {
 		return nil, fmt.Errorf("读取日志正文存储结构失败: %w", err)
 	}
 	store.bodyRefs = count > 0
+	// 旧库可能没有 base_hash 等差分层列；只有材料齐备时才按差分读取。
+	store.bodyParts = false
+	if store.bodyRefs {
+		var partColumns int
+		if err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('traffic_bodies')
+			WHERE name IN ('base_hash', 'prefix_runes', 'suffix_runes', 'encoding')`).Scan(&partColumns); err != nil {
+			_ = db.Close()
+			return nil, fmt.Errorf("读取日志正文差分结构失败: %w", err)
+		}
+		store.bodyParts = partColumns == 4
+	}
 	if err := db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'log_request_index'`).Scan(&count); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("读取日志摘要索引结构失败: %w", err)

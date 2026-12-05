@@ -250,7 +250,7 @@ func applyLogWrite(ctx context.Context, tx *sql.Tx, statements map[string]*sql.S
 	case writeTraffic:
 		storedBody := item.traffic.Body
 		// 小型元数据保持内联；大型正文按内容寻址，轮次间不建立依赖链。
-		if len(storedBody) >= 4096 && item.traffic.Phase != PhaseRequestStart && item.traffic.Phase != PhaseRequestEnd {
+		if len(storedBody) >= minExternalBodyBytes && item.traffic.Phase != PhaseRequestStart && item.traffic.Phase != PhaseRequestEnd {
 			digest := sha256.Sum256([]byte(storedBody))
 			bodyHash = hex.EncodeToString(digest[:])
 			storedBody = ""
@@ -288,10 +288,17 @@ func applyLogWrite(ctx context.Context, tx *sql.Tx, statements map[string]*sql.S
 		if err != nil {
 			return fmt.Errorf("读取流量日志 ID 失败: %w", err)
 		}
-		if _, err := execLogWrite(ctx, tx, statements, `INSERT INTO traffic_bodies (body_hash, body, created_at) VALUES (?, ?, ?) ON CONFLICT(body_hash) DO NOTHING`, bodyHash, item.traffic.Body, item.traffic.UnixMilli); err != nil {
+		stored, storedHash, delta, encoding, err := buildBodyRecord(ctx, tx, item.traffic, bodyHash)
+		if err != nil {
+			return err
+		}
+		if _, err := execLogWrite(ctx, tx, statements, `INSERT INTO traffic_bodies
+			(body_hash, body, created_at, base_hash, prefix_runes, suffix_runes, encoding)
+			VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(body_hash) DO NOTHING`,
+			storedHash, stored, item.traffic.UnixMilli, delta.baseHash, delta.prefixRunes, delta.suffixRunes, encoding); err != nil {
 			return fmt.Errorf("写入去重正文失败: %w", err)
 		}
-		if _, err := execLogWrite(ctx, tx, statements, `INSERT INTO traffic_body_refs (traffic_id, body_hash) VALUES (?, ?)`, id, bodyHash); err != nil {
+		if _, err := execLogWrite(ctx, tx, statements, `INSERT INTO traffic_body_refs (traffic_id, body_hash) VALUES (?, ?)`, id, storedHash); err != nil {
 			return fmt.Errorf("写入正文引用失败: %w", err)
 		}
 	}

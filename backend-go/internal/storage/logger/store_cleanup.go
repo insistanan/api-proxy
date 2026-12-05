@@ -59,9 +59,13 @@ func cleanupTargets() []cleanupTarget {
 		{
 			// 正文按首次写入时间过期；ORDER BY created_at 让覆盖索引直接给出候选行，
 			// 没有可删正文时只走索引范围扫描，不会再把整张正文表读一遍。
-			name:      "traffic_bodies",
-			statement: `DELETE FROM traffic_bodies WHERE body_hash IN (SELECT b.body_hash FROM traffic_bodies b WHERE b.created_at < ? AND NOT EXISTS (SELECT 1 FROM traffic_body_refs r WHERE r.body_hash = b.body_hash) ORDER BY b.created_at LIMIT ?)`,
-			initial:   cleanupShrinkBatch,
+			// 还被差分行当作基准引用的正文必须保留，否则还原会失败。
+			name: "traffic_bodies",
+			statement: `DELETE FROM traffic_bodies WHERE body_hash IN (SELECT b.body_hash FROM traffic_bodies b
+				WHERE b.created_at < ? AND NOT EXISTS (SELECT 1 FROM traffic_body_refs r WHERE r.body_hash = b.body_hash)
+				AND NOT EXISTS (SELECT 1 FROM traffic_bodies d WHERE d.base_hash = b.body_hash)
+				ORDER BY b.created_at LIMIT ?)`,
+			initial: cleanupShrinkBatch,
 		},
 	}
 }
@@ -89,6 +93,11 @@ func (s *Store) cleanupLoop() {
 					log.Printf("[Logger-Cleanup] 已清理 %d 行过期日志", roundDeleted)
 				}
 				roundDeleted = 0
+				// 增量回收库：每轮清理后截掉少量尾部空闲页，避免文件随删除无界增长。
+				// 限于 auto_vacuum=INCREMENTAL；旧库保持原状，等用户决定是否整体 VACUUM。
+				if err := s.reclaimFreePages(cleanupVacuumPages); err != nil {
+					s.reportCleanupError(err)
+				}
 			}
 			timer.Reset(delay)
 		case <-s.done:
@@ -277,6 +286,31 @@ func (s *Store) checkpointAfterCleanup() {
 	if _, err := s.db.Exec(`PRAGMA wal_checkpoint(PASSIVE)`); err != nil {
 		fmt.Fprintf(os.Stderr, "[Logger-Cleanup] WAL checkpoint 失败（不影响清理结果）: %v\n", err)
 	}
+}
+
+// cleanupVacuumPages 是每轮自动清理后最多回收的空闲页数；按 4 KiB 页约 4 MiB。
+// 分多轮慢慢截尾，避免单次回收长时间占用写连接。
+const cleanupVacuumPages = 1024
+
+// reclaimFreePages 在 auto_vacuum=INCREMENTAL 的库上分批截掉尾部空闲页。
+// 非增量模式不做任何事，交由用户手动 Compact（整体 VACUUM）处理。
+func (s *Store) reclaimFreePages(pages int) error {
+	if s.autoVacuum != autoVacuumIncremental || pages <= 0 {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var free int
+	if err := s.db.QueryRow(`PRAGMA freelist_count`).Scan(&free); err != nil {
+		return fmt.Errorf("读取日志库空闲页失败: %w", err)
+	}
+	if free == 0 {
+		return nil
+	}
+	if _, err := s.db.Exec(fmt.Sprintf(`PRAGMA incremental_vacuum(%d)`, pages)); err != nil {
+		return fmt.Errorf("日志库增量回收失败: %w", err)
+	}
+	return nil
 }
 
 // 清理失败属于存储自诊断，直接写 stderr，避免再进一次日志队列。

@@ -158,17 +158,10 @@ func (s *Store) queryTrafficByRequestID(ctx context.Context, requestID string, b
 	entries := make([]TrafficLog, 0)
 	bytes := 0
 	for rows.Next() {
-		var entry TrafficLog
-		var streamValue, truncatedValue int
-		if err := rows.Scan(
-			&entry.ID, &entry.UnixMilli, &entry.Timestamp, &entry.RequestID, &entry.AttemptID,
-			&entry.Phase, &entry.APIType, &entry.Method, &entry.URL, &entry.StatusCode,
-			&streamValue, &entry.HeadersJSON, &entry.Body, &truncatedValue, &entry.OriginalBytes, &entry.BodyState,
-		); err != nil {
+		entry, err := s.scanTrafficRow(rows)
+		if err != nil {
 			return nil, err
 		}
-		entry.Stream = streamValue != 0
-		entry.Truncated = truncatedValue != 0
 		bytes += len(entry.Body) + len(entry.HeadersJSON) + len(entry.URL) + 512
 		if bounded && (len(entries) >= maxDetailTrafficRows || bytes > maxDetailTrafficBytes) {
 			return nil, ErrLogDetailTooLarge
@@ -619,8 +612,21 @@ func (s *Store) Purge(ctx context.Context, opts PurgeOptions) (PurgeResult, erro
 			return result, fmt.Errorf("清理调用摘要索引失败: %w", err)
 		}
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM traffic_bodies WHERE NOT EXISTS (SELECT 1 FROM traffic_body_refs r WHERE r.body_hash = traffic_bodies.body_hash)`); err != nil {
-		return result, fmt.Errorf("清理无引用正文失败: %w", err)
+	// 差分基准要先等引用它的差分行消失；删除顺序不保证，循环到没有可删正文为止。
+	for {
+		outcome, err := tx.ExecContext(ctx, `DELETE FROM traffic_bodies
+			WHERE NOT EXISTS (SELECT 1 FROM traffic_body_refs r WHERE r.body_hash = traffic_bodies.body_hash)
+			AND NOT EXISTS (SELECT 1 FROM traffic_bodies d WHERE d.base_hash = traffic_bodies.body_hash)`)
+		if err != nil {
+			return result, fmt.Errorf("清理无引用正文失败: %w", err)
+		}
+		deleted, err := outcome.RowsAffected()
+		if err != nil {
+			return result, fmt.Errorf("读取无引用正文清理结果失败: %w", err)
+		}
+		if deleted == 0 {
+			break
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return result, fmt.Errorf("提交日志清理事务失败: %w", err)
@@ -637,6 +643,9 @@ func (s *Store) Purge(ctx context.Context, opts PurgeOptions) (PurgeResult, erro
 	return result, err
 }
 
+// 空闲页回收模式：0=无，1=完整，2=增量。
+const autoVacuumIncremental = 2
+
 // Compact 仅回收磁盘空间；重试压缩不会删除清理后新产生的日志。
 func (s *Store) Compact(ctx context.Context) error {
 	if s == nil || s.readOnly {
@@ -648,6 +657,17 @@ func (s *Store) Compact(ctx context.Context) error {
 }
 
 func (s *Store) compactLocked(ctx context.Context) error {
+	// 增量回收模式只需 checkpoint 后让 SQLite 截断尾部空闲页；避免额外整体 VACUUM。
+	if s.autoVacuum == autoVacuumIncremental {
+		var busy, logFrames, checkpointed int
+		if err := s.db.QueryRowContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`).Scan(&busy, &logFrames, &checkpointed); err != nil {
+			return fmt.Errorf("日志库 checkpoint 失败: %w", err)
+		}
+		if busy != 0 {
+			return fmt.Errorf("日志库仍被读取占用，checkpoint 未完成")
+		}
+		return s.incrementalVacuumLocked(ctx)
+	}
 	var busy, logFrames, checkpointed int
 	if err := s.db.QueryRowContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`).Scan(&busy, &logFrames, &checkpointed); err != nil {
 		return fmt.Errorf("日志库 checkpoint 失败: %w", err)
@@ -657,6 +677,22 @@ func (s *Store) compactLocked(ctx context.Context) error {
 	}
 	if _, err := s.db.ExecContext(ctx, `VACUUM`); err != nil {
 		return fmt.Errorf("日志库 VACUUM 失败: %w", err)
+	}
+	return nil
+}
+
+// incrementalVacuumLocked 在 auto_vacuum=INCREMENTAL 的库上回收全部空闲页。
+// 调用方已持有写锁并完成 checkpoint，读者不受影响。
+func (s *Store) incrementalVacuumLocked(ctx context.Context) error {
+	var freePages int
+	if err := s.db.QueryRowContext(ctx, `PRAGMA freelist_count`).Scan(&freePages); err != nil {
+		return fmt.Errorf("读取日志库空闲页失败: %w", err)
+	}
+	if freePages == 0 {
+		return nil
+	}
+	if _, err := s.db.ExecContext(ctx, `PRAGMA incremental_vacuum`); err != nil {
+		return fmt.Errorf("日志库增量回收失败: %w", err)
 	}
 	return nil
 }

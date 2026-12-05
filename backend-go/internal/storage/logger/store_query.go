@@ -59,17 +59,10 @@ func (s *Store) QueryTrafficLogs(ctx context.Context, opts QueryOptions) ([]Traf
 	defer rows.Close()
 	entries := make([]TrafficLog, 0)
 	for rows.Next() {
-		var entry TrafficLog
-		var streamValue, truncatedValue int
-		if err := rows.Scan(
-			&entry.ID, &entry.UnixMilli, &entry.Timestamp, &entry.RequestID, &entry.AttemptID,
-			&entry.Phase, &entry.APIType, &entry.Method, &entry.URL, &entry.StatusCode,
-			&streamValue, &entry.HeadersJSON, &entry.Body, &truncatedValue, &entry.OriginalBytes, &entry.BodyState,
-		); err != nil {
+		entry, err := s.scanTrafficRow(rows)
+		if err != nil {
 			return nil, err
 		}
-		entry.Stream = streamValue != 0
-		entry.Truncated = truncatedValue != 0
 		entries = append(entries, entry)
 	}
 	return entries, rows.Err()
