@@ -46,6 +46,7 @@ func Handler(
 			var claudeReq types.ClaudeRequest
 			if len(body) > 0 {
 				if err := json.Unmarshal(body, &claudeReq); err != nil {
+					c.JSON(http.StatusBadRequest, gin.H{"error": "无法解析会话请求", "code": "INVALID_CONVERSATION_REQUEST"})
 					return "", false, nil, false
 				}
 			}

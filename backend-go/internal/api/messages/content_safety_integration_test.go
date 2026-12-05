@@ -30,6 +30,27 @@ const (
 	contentSafetyTestModel     = "claude-content-safety-e2e"
 )
 
+func TestMessagesRejectsRequest_InvalidJSON(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	cfg, err := config.NewConfigManager(filepath.Join(t.TempDir(), "config.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := &config.EnvConfig{ProxyAccessKey: contentSafetyTestAccessKey, MaxRequestBodySize: 1024}
+	router := gin.New()
+	router.POST("/v1/messages", Handler(env, cfg, nil))
+	response := performContentSafetyMessagesRequest(t, router, `{`, "malformed-messages")
+	var body struct {
+		Code string `json:"code"`
+	}
+	if response.Code != http.StatusBadRequest {
+		t.Fatalf("状态码 = %d，期望 400，响应 = %q", response.Code, response.Body.String())
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil || body.Code != "INVALID_CONVERSATION_REQUEST" {
+		t.Fatalf("期望 INVALID_CONVERSATION_REQUEST，响应 = %s，解析错误 = %v", response.Body, err)
+	}
+}
+
 type contentSafetyUpstreamCapture struct {
 	mu     sync.Mutex
 	bodies [][]byte
