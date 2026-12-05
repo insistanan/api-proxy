@@ -88,7 +88,9 @@ import { useNotificationStore } from '@/shared/stores/notifications'
 // 每次只保留一个在途轮询；内容安全关闭或页面切到后台时停止轮询。
 
 const POLL_ACTIVE_MS = 500
-const POLL_IDLE_MS = 2000
+// 空闲轮询间隔：闸门开启时仍需尽快发现新命令，但 2s 对后台常驻页面偏密；
+// 5s 在 4s 请求超时之上仍留足余量，有待确认项时回落到 POLL_ACTIVE_MS。
+const POLL_IDLE_MS = 5000
 const GATE_CONFIG_EVENT = 'gate-config-changed'
 // 已知 pending 的 ID 集合，用于识别"新出现"的条目（触发声音/系统通知）。
 const knownIds = new Set<number>()
