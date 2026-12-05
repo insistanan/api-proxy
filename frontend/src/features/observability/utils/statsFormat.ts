@@ -1,9 +1,7 @@
 import type { RequestStatsSummary } from '@/types/metrics'
-import { formatDuration } from '@/shared/utils/format'
+import { formatDuration, formatNumber } from '@/shared/utils/format'
 
-const numberFormatter = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 1 })
-
-export const formatStatNumber = (value?: number): string => numberFormatter.format(value || 0)
+export const formatStatNumber = (value?: number): string => formatNumber(value, 1)
 
 export const formatStatMs = (value?: number): string => formatDuration(value)
 

@@ -18,7 +18,7 @@
           <div><dt>成功</dt><dd>{{ formatNumber(logSummary.success) }}</dd></div>
           <div><dt>未成功</dt><dd :class="{ 'log-failure-value': logSummary.unfinished > 0 }">{{ formatNumber(logSummary.unfinished) }}</dd></div>
           <div><dt>重试</dt><dd>{{ formatNumber(logSummary.retried) }}</dd></div>
-          <div><dt>P95 耗时</dt><dd>{{ formatDurationMs(logSummary.p95) }}</dd></div>
+          <div><dt>P95 耗时</dt><dd>{{ formatDuration(logSummary.p95) }}</dd></div>
         </dl>
         <section class="log-trend-panel">
           <div class="log-trend-header">
@@ -80,7 +80,7 @@
                 <td class="log-number-cell">
                   <span class="log-token-pair"><span>{{ formatTokenCount(log.cacheReadTokens) }}</span><span class="log-pair-divider">/</span><span>{{ formatTokenCount(log.cacheCreationTokens) }}</span></span>
                 </td>
-                <td class="log-duration-cell">{{ formatDurationMs(log.durationMs) }}</td>
+                <td class="log-duration-cell">{{ formatDuration(log.durationMs) }}</td>
                 <td class="log-detail-cell">
                   <UiButton
                     :icon="expandedAttemptId === log.attemptId ? 'mdi-chevron-up' : 'mdi-chevron-down'"
@@ -127,7 +127,7 @@ import UiSpinner from '@/shared/ui/feedback/Spinner.vue'
 import { computed, ref, watch } from 'vue'
 import { chartColor } from '@/shared/theme'
 import { formatDateTime } from '@/shared/utils/datetime'
-import { formatTokenCount } from '@/shared/utils/format'
+import { formatDuration, formatNumber, formatTokenCount } from '@/shared/utils/format'
 import { defineLazyChart } from '@/shared/utils/lazyChart'
 import type { useChannelLogs } from '@/features/channels/composables/useChannelLogs'
 import AppDialog from '@/shared/components/overlay/AppDialog.vue'
@@ -139,7 +139,7 @@ const {
   showLogsDialog, logsChannel, channelLogs, isLoadingLogs, logsError,
   trendMode, trendModes, logSummary, logTrendSeries, logTrendChartOptions, closeLogsDialog,
   formatLogTime, getLogStatusColor, formatLogStatus,
-  formatDurationMs, formatLogError, formatNumber
+  formatLogError
 } = props.viewer
 
 const expandedAttemptId = ref<string | null>(null)

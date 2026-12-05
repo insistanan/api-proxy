@@ -81,7 +81,7 @@
                   <UiIcon start size="12">mdi-rocket-launch</UiIcon>
                   {{ formatPromotionRemaining(element.promotionUntil, element.promotionCount) }}
                 </UiBadge>
-                <UiBadge v-if="element.temporary" size="x-small" color="warning" variant="tonal" :title="`临时渠道 · ${formatDateTime(element.temporaryUntil)} 到期`">
+                <UiBadge v-if="element.temporary" size="x-small" color="warning" variant="tonal" :title="`临时渠道 · ${formatDateTimeOr(element.temporaryUntil)} 到期`">
                   临时
                 </UiBadge>
                 <UiIcon v-if="element.visionCapable" size="14" class="channel-vision-icon" title="支持图片理解" aria-label="支持图片理解">
@@ -228,6 +228,7 @@ import { api, ApiError, channelApiByType, type ApiTab, type Channel, type Channe
 import { useChannelActivity } from '@/features/channels/composables/useChannelActivity'
 import { useChannelStore } from '@/features/channels/stores/channel'
 import { useClipboard } from '@/shared/composables/useClipboard'
+import { formatDateTimeOr } from '@/shared/utils/datetime'
 import { defineLazyChart } from '@/shared/utils/lazyChart'
 import { channelServiceLabel } from '@/features/channels/utils/imagesChannelProtocol'
 import type { ChannelDraftPreset } from '@/features/channels/utils/channelDraftPreset'
@@ -236,7 +237,6 @@ import {
   isLatencyValid,
   isInPromotion,
   formatPromotionRemaining,
-  formatDateTime,
   getWebsiteUrl
 } from '@/features/channels/utils/channelMetricsFormat'
 import ChannelStatusBadge from '@/features/channels/components/dashboard/ChannelStatusBadge.vue'

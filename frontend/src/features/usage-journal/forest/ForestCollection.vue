@@ -16,7 +16,7 @@
           </p>
         </div>
         <div class="flex flex-wrap gap-2">
-          <span class="wallet-chip">✦ {{ number.format(world.balance) }} 成就点</span>
+          <span class="wallet-chip">✦ {{ formatNumber(world.balance) }} 成就点</span>
           <template v-if="shop">
             <span class="wallet-chip" title="树木生长时获得">枝木 {{ world.resources.wood }}</span>
             <span class="wallet-chip" title="林地生长与专注时获得">花种 {{ world.resources.seeds }}</span>
@@ -202,7 +202,7 @@ import UiButton from '@/shared/ui/button/Button.vue'
 import UiAlert from '@/shared/ui/feedback/Alert.vue'
 import AppDialog from '@/shared/components/overlay/AppDialog.vue'
 import type { ForestAchievement, ForestShopItem } from '@/types/forest'
-import { number } from '@/features/usage-journal/presentation'
+import { formatNumber } from '@/shared/utils/format'
 import { forestApi, hasMaterials, resourceText, styles, useForest } from '@/features/usage-journal/forest/store'
 import ForestArt from '@/features/usage-journal/forest/ForestArt.vue'
 const props = defineProps<{ shop: boolean; timeZone: string }>()

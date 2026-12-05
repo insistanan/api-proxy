@@ -4,7 +4,7 @@ import type { ApexOptions } from 'apexcharts'
 import { api, type ApiTab, type Channel, type ChannelLogEntry } from '@/api'
 import { useChartColors } from '@/shared/theme'
 import { formatDateTimeOr, formatShortDateTime } from '@/shared/utils/datetime'
-import { formatCompactNumber, formatDuration, formatTokenCount } from '@/shared/utils/format'
+import { formatCompactNumber, formatDuration, formatNumber } from '@/shared/utils/format'
 
 const trendModes = [
   { value: 'traffic', label: '请求' },
@@ -74,8 +74,8 @@ function buildLogTrendChartOptions(
   points: LogTrendBucket[]
 ): ApexOptions {
   const mode = colors.isDark ? 'dark' : 'light'
-  const axisLabel = trendMode === 'duration' ? (value: number) => value === 0 ? '0' : formatDurationMs(value) : formatCompactNumber
-  const valueLabel = trendMode === 'duration' ? formatDurationMs : formatNumber
+  const axisLabel = trendMode === 'duration' ? (value: number) => value === 0 ? '0' : formatDuration(value) : formatCompactNumber
+  const valueLabel = trendMode === 'duration' ? formatDuration : (value: number) => formatNumber(value)
   const first = points[0]?.x
   const last = points[points.length - 1]?.x
   const padding = points.length === 1 ? 60000 : 30000
@@ -141,20 +141,8 @@ const formatLogBaseUrl = (value?: string): string => {
   }
 }
 
-const formatDurationMs = (value?: number): string => formatDuration(value)
-
 const formatLogError = (log: ChannelLogEntry): string => {
   return [log.errorType, log.errorMessage].filter(Boolean).join('\n') || '--'
-}
-
-const formatNumber = (value?: number): string => {
-  const numeric = Number(value ?? 0)
-  if (!Number.isFinite(numeric)) return '0'
-  return new Intl.NumberFormat().format(Math.round(numeric))
-}
-
-const formatLogTokenPair = (left?: number, right?: number): string => {
-  return `${formatTokenCount(left)} / ${formatTokenCount(right)}`
 }
 
 export function useChannelLogs(props: { channelType: ApiTab }) {
@@ -225,6 +213,6 @@ export function useChannelLogs(props: { channelType: ApiTab }) {
     showLogsDialog, logsChannel, channelLogs, isLoadingLogs, logsError,
     trendMode, trendModes, logSummary, logTrendSeries, logTrendChartOptions, openLogsDialog, closeLogsDialog,
     formatLogTime, getLogStatusColor, formatLogStatus, formatLogBaseUrl,
-    formatDurationMs, formatLogError, formatNumber, formatLogTokenPair
+    formatLogError
   }
 }

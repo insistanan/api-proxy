@@ -18,7 +18,7 @@
               <ChannelWebsiteLink :channel="channel" />
               <span class="text-xs text-muted-foreground/65 ml-2">{{ channelServiceLabel(channelType, channel.serviceType) }}</span>
               <UiBadge v-if="channel.temporary" size="x-small" color="warning" variant="tonal" class="ml-2">
-                临时 {{ formatDateTime(channel.temporaryUntil) }}
+                临时 {{ formatDateTimeOr(channel.temporaryUntil) }}
               </UiBadge>
               <UiTooltip
                 v-if="channel.visionCapable"
@@ -152,7 +152,7 @@
               />
             </div>
             <div class="channel-info-desc text-xs text-muted-foreground/65">
-              弃用时间：{{ formatDateTime(channel.deprecatedAt) }}
+              弃用时间：{{ formatDateTimeOr(channel.deprecatedAt) }}
             </div>
           </div>
 
@@ -195,7 +195,7 @@ import { nextTick, ref, watch } from 'vue'
 import { channelAnchorId } from '@/features/channels/utils/channelSearch'
 import type { ApiTab } from '@/features/channels/services/channel-api'
 import { channelServiceLabel } from '@/features/channels/utils/imagesChannelProtocol'
-import { formatDateTime } from '@/features/channels/utils/channelMetricsFormat'
+import { formatDateTimeOr } from '@/shared/utils/datetime'
 import ChannelMappingBlock from '@/features/channels/components/dashboard/ChannelMappingBlock.vue'
 import ChannelWebsiteLink from '@/features/channels/components/dashboard/ChannelWebsiteLink.vue'
 import DisclosureSection from '@/shared/components/layout/DisclosureSection.vue'

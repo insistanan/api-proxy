@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest'
-import { formatBytes, formatCompactNumber, formatDuration, formatMib, formatTokenCount } from './format'
+import { formatBytes, formatCompactNumber, formatDuration, formatMib, formatNumber, formatTokenCount } from './format'
+
+describe('formatNumber', () => {
+  it('区分整数计数和保留一位小数的统计值', () => {
+    expect(formatNumber(1234.56)).toBe('1,235')
+    expect(formatNumber(1234.56, 1)).toBe('1,234.6')
+    expect(formatNumber(undefined)).toBe('0')
+    expect(formatNumber(Number.NaN)).toBe('--')
+  })
+})
 
 describe('formatDuration', () => {
   it.each([

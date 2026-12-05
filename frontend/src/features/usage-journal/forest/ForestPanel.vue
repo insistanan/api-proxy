@@ -7,7 +7,7 @@
         <div>
           <h2 class="font-serif text-2xl font-semibold">海上的森林</h2>
           <p class="mt-1 text-sm text-muted-foreground">
-            {{ number.format(totalTrees) }} 棵树 · {{ world.islands }} 座岛屿
+            {{ formatNumber(totalTrees) }} 棵树 · {{ world.islands }} 座岛屿
           </p>
           <p v-if="world.ecology.damaged || world.ecology.destroyed" class="mt-1 text-sm text-warning">
             {{ world.ecology.damaged }} 棵等待照料 · {{ world.ecology.destroyed }} 处等待重种
@@ -278,7 +278,8 @@ import UiAlert from '@/shared/ui/feedback/Alert.vue'
 import UiButton from '@/shared/ui/button/Button.vue'
 import AppDialog from '@/shared/components/overlay/AppDialog.vue'
 import type { ForestGroup, ForestIsland, ForestIslandView, ForestTree } from '@/types/forest'
-import { countTrees, number } from '@/features/usage-journal/presentation'
+import { countTrees } from '@/features/usage-journal/presentation'
+import { formatNumber } from '@/shared/utils/format'
 import ForestMap from '@/features/usage-journal/forest/ForestMap.vue'
 import ForestTimer from '@/features/usage-journal/forest/ForestTimer.vue'
 import ForestArt from '@/features/usage-journal/forest/ForestArt.vue'

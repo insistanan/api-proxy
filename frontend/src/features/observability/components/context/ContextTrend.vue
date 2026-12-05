@@ -71,6 +71,7 @@ import { api, ApiError } from '@/api'
 import type { ContextOverview, ContextTrendPoint } from '@/types/logs'
 import { contextKind, estimatedLabel } from '@/features/observability/utils/contextPresentation'
 import { formatDateTime } from '@/shared/utils/datetime'
+import { formatCompactNumber } from '@/shared/utils/format'
 import { defineLazyChart } from '@/shared/utils/lazyChart'
 import { useChartColors } from '@/shared/theme'
 
@@ -127,7 +128,7 @@ const chartOptions = computed<ApexOptions>(() => {
     dataLabels: { enabled: false },
     grid: { borderColor: colors.grid, strokeDashArray: 3, padding: { left: 10, right: 10 } },
     xaxis: { type: 'category', tickAmount: trendPoints.value.length > 8 ? 8 : undefined, labels: { style: { colors: colors.text, fontSize: '11px' } }, axisBorder: { show: false }, axisTicks: { show: false } },
-    yaxis: { min: 0, title: { text: '估算 Token', style: { color: colors.text, fontWeight: 400 } }, labels: { style: { colors: colors.text, fontSize: '11px' }, formatter: (value: number) => new Intl.NumberFormat('zh-CN', { notation: 'compact', maximumFractionDigits: 1 }).format(value) } },
+    yaxis: { min: 0, title: { text: '估算 Token', style: { color: colors.text, fontWeight: 400 } }, labels: { style: { colors: colors.text, fontSize: '11px' }, formatter: formatCompactNumber } },
     legend: { show: true, position: 'top', horizontalAlign: 'left', fontSize: '11px', labels: { colors: colors.text }, markers: { size: 5, strokeWidth: 0 }, itemMargin: { horizontal: 8 } },
     tooltip: { theme: chartColors.value.isDark ? 'dark' : 'light', shared: true, intersect: false, x: { formatter: (value: number | string) => `第 ${value} 轮` }, y: { formatter: (value: number) => estimatedLabel(Math.round(value)) } },
     noData: { text: '暂无可比较快照', style: { color: colors.text } }

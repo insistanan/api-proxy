@@ -35,6 +35,17 @@ export function formatMib(value?: number | null): string {
   return `${(value / 1048576).toFixed(1)} MiB`
 }
 
+const numberFormatters = {
+  0: new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 0 }),
+  1: new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 1 })
+}
+
+/** 保留千位分隔；计数用 0 位小数，带精度的统计指定小数位上限。 */
+export function formatNumber(value?: number | null, maximumFractionDigits: keyof typeof numberFormatters = 0): string {
+  if (value == null) return '0'
+  return Number.isFinite(value) ? numberFormatters[maximumFractionDigits].format(value) : '--'
+}
+
 const compactFormatter = new Intl.NumberFormat('zh-CN', { notation: 'compact', maximumFractionDigits: 1 })
 
 /** 图表坐标轴等场景的紧凑数字（1.2万 / 1亿），固定 zh-CN 且去掉本地化空格。 */

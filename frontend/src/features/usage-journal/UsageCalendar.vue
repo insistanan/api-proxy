@@ -3,7 +3,7 @@
     <div class="mb-6 flex flex-wrap items-center justify-between gap-3">
       <div>
         <h2 id="calendar-title" class="text-lg font-semibold">{{ year }} · 灵感足迹</h2>
-        <p class="mt-1 text-xs text-muted-foreground">{{ number.format(total) }} Token · {{ activeDays }} 个活跃日</p>
+        <p class="mt-1 text-xs text-muted-foreground">{{ formatNumber(total) }} Token · {{ activeDays }} 个活跃日</p>
       </div>
       <div class="flex flex-wrap gap-1.5">
         <UiButton size="small" variant="outlined" :disabled="year <= firstYear || busy" @click="emit('year', year - 1)">
@@ -93,7 +93,8 @@
 import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import UiButton from '@/shared/ui/button/Button.vue'
 import type { JournalDay } from '@/types/usage-journal'
-import { coverageText, number } from '@/features/usage-journal/presentation'
+import { coverageText } from '@/features/usage-journal/presentation'
+import { formatNumber } from '@/shared/utils/format'
 
 const props = defineProps<{
   days: JournalDay[]
@@ -124,7 +125,7 @@ const months = computed(() =>
 )
 const heat = (day: JournalDay) =>
   day.tokens ? Math.max(1, Math.ceil((Math.log1p(day.tokens) / Math.log1p(maximum.value)) * 4)) : 0
-const dayLabel = (day: JournalDay) => `${day.date} · ${number.format(day.tokens)} Token · ${coverageText(day)}`
+const dayLabel = (day: JournalDay) => `${day.date} · ${formatNumber(day.tokens)} Token · ${coverageText(day)}`
 function position(index: number) {
   return { x: Math.floor((index + offset.value) / 7) * unit + weekdayOffset + 9, y: ((index + offset.value) % 7) * unit + 32 }
 }
