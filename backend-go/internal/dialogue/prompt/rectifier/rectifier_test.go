@@ -52,7 +52,10 @@ func TestShouldRectifyThinkingBudget(t *testing.T) {
 func TestRectifyThinkingBudget(t *testing.T) {
 	t.Run("normal rectification", func(t *testing.T) {
 		input := `{"model":"claude-3-7-sonnet-20250219","thinking":{"type":"enabled","budget_tokens":500},"max_tokens":1000}`
-		rectified, applied, stats := RectifyThinkingBudget([]byte(input))
+		rectified, applied, stats, err := RectifyThinkingBudget([]byte(input))
+		if err != nil {
+			t.Fatal(err)
+		}
 		if !applied {
 			t.Fatalf("expected applied = true")
 		}
@@ -78,11 +81,25 @@ func TestRectifyThinkingBudget(t *testing.T) {
 
 	t.Run("adaptive thinking skips rectification", func(t *testing.T) {
 		input := `{"model":"claude-3-7-sonnet-20250219","thinking":{"type":"adaptive"},"max_tokens":4000}`
-		_, applied, _ := RectifyThinkingBudget([]byte(input))
-		if applied {
-			t.Fatalf("expected applied = false for adaptive thinking")
+		_, applied, _, err := RectifyThinkingBudget([]byte(input))
+		if applied || err != nil {
+			t.Fatalf("adaptive thinking 应跳过整流：applied=%v, err=%v", applied, err)
 		}
 	})
+
+	for _, input := range []string{
+		`{"thinking":{"type":"enabled","budget_tokens":500},"max_tokens":9223372036854775808}`,
+		`{"thinking":{"type":"enabled","budget_tokens":500},"max_tokens":1000.5}`,
+		`{"thinking":{"type":"enabled","budget_tokens":500},"max_tokens":"1000"}`,
+		`{"thinking":{"type":"enabled","budget_tokens":500.5},"max_tokens":1000}`,
+	} {
+		t.Run(input, func(t *testing.T) {
+			rectified, applied, _, err := RectifyThinkingBudget([]byte(input))
+			if err == nil || applied || string(rectified) != input {
+				t.Fatalf("非法 token 数应报错并保留原请求：applied=%v, body=%s, err=%v", applied, rectified, err)
+			}
+		})
+	}
 }
 
 func TestShouldRectifyThinkingSignature(t *testing.T) {

@@ -3,6 +3,7 @@ package rectifier
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"strings"
 )
 
@@ -55,17 +56,20 @@ func ShouldRectifyThinkingBudget(responseBodyBytes []byte) bool {
 
 // RectifyThinkingBudget 对 Anthropic 格式的请求体进行 Thinking Budget 约束就地整流。
 // 若请求为 adaptive 思考模式则跳过不改动。
-func RectifyThinkingBudget(requestBodyBytes []byte) ([]byte, bool, BudgetRectifyStats) {
+func RectifyThinkingBudget(requestBodyBytes []byte) ([]byte, bool, BudgetRectifyStats, error) {
 	var stats BudgetRectifyStats
 	if len(requestBodyBytes) == 0 {
-		return requestBodyBytes, false, stats
+		return requestBodyBytes, false, stats, nil
 	}
 
 	var payloadMap map[string]interface{}
 	decoder := json.NewDecoder(bytes.NewReader(requestBodyBytes))
 	decoder.UseNumber()
 	if err := decoder.Decode(&payloadMap); err != nil {
-		return requestBodyBytes, false, stats
+		return requestBodyBytes, false, stats, fmt.Errorf("解析思考预算请求体: %w", err)
+	}
+	if payloadMap == nil {
+		return requestBodyBytes, false, stats, fmt.Errorf("思考预算请求体必须是 JSON 对象")
 	}
 
 	var thinkingMap map[string]interface{}
@@ -80,15 +84,15 @@ func RectifyThinkingBudget(requestBodyBytes []byte) ([]byte, bool, BudgetRectify
 			stats.PreviousThinkingType = rawType
 			// 遵循官方规范，自适应思考（adaptive）不强制覆盖为固定 budget
 			if rawType == "adaptive" {
-				return requestBodyBytes, false, stats
+				return requestBodyBytes, false, stats, nil
 			}
 		}
 		if rawBudget, ok := thinkingMap["budget_tokens"]; ok {
-			if num, ok := rawBudget.(json.Number); ok {
-				if val, err := num.Int64(); err == nil {
-					stats.PreviousBudgetTokens = val
-				}
+			budgetTokens, err := parseBudgetTokenCount("thinking.budget_tokens", rawBudget)
+			if err != nil {
+				return requestBodyBytes, false, stats, err
 			}
+			stats.PreviousBudgetTokens = budgetTokens
 		}
 	} else {
 		thinkingMap = make(map[string]interface{})
@@ -97,11 +101,11 @@ func RectifyThinkingBudget(requestBodyBytes []byte) ([]byte, bool, BudgetRectify
 
 	// 记录原始 max_tokens
 	if rawMaxTokens, exists := payloadMap["max_tokens"]; exists {
-		if num, ok := rawMaxTokens.(json.Number); ok {
-			if val, err := num.Int64(); err == nil {
-				stats.PreviousMaxTokens = val
-			}
+		maxTokens, err := parseBudgetTokenCount("max_tokens", rawMaxTokens)
+		if err != nil {
+			return requestBodyBytes, false, stats, err
 		}
+		stats.PreviousMaxTokens = maxTokens
 	}
 
 	thinkingMap["type"] = "enabled"
@@ -119,8 +123,20 @@ func RectifyThinkingBudget(requestBodyBytes []byte) ([]byte, bool, BudgetRectify
 
 	modifiedBytes, err := json.Marshal(payloadMap)
 	if err != nil {
-		return requestBodyBytes, false, stats
+		return requestBodyBytes, false, stats, fmt.Errorf("编码思考预算整流请求: %w", err)
 	}
 
-	return modifiedBytes, true, stats
+	return modifiedBytes, true, stats, nil
+}
+
+func parseBudgetTokenCount(field string, value any) (int64, error) {
+	number, ok := value.(json.Number)
+	if !ok {
+		return 0, fmt.Errorf("%s 必须是整数", field)
+	}
+	count, err := number.Int64()
+	if err != nil {
+		return 0, fmt.Errorf("解析 %s: %w", field, err)
+	}
+	return count, nil
 }

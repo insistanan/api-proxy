@@ -57,11 +57,11 @@ func CanonicalJSON(v interface{}) (string, error) {
 	default:
 		data, err := json.Marshal(value)
 		if err != nil {
-			return fmt.Sprint(value), nil
+			return "", fmt.Errorf("编码待归一化的 JSON: %w", err)
 		}
 		var normalized interface{}
 		if err := json.Unmarshal(data, &normalized); err != nil {
-			return string(data), nil
+			return "", fmt.Errorf("解码待归一化的 JSON: %w", err)
 		}
 		return CanonicalJSON(normalized)
 	}

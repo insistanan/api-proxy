@@ -131,8 +131,10 @@ func (step candidateAttempt) retryCompatibility(
 	// Thinking Budget 参数整流自愈：当上游报错提示 budget_tokens 约束失败（如 < 1024 或 max_tokens <= budget_tokens）时，
 	// 自动整流 budget_tokens=32000, max_tokens=64000，并在同一渠道就地重试一次。
 	if !retrySucceeded && !converters.HasChannelReasoningOverride(upstreamCopy) && rectifier.ShouldRectifyThinkingBudget(respBodyBytes) {
-		rectifiedBody, applied, stats := rectifier.RectifyThinkingBudget(requestBody)
-		if applied {
+		rectifiedBody, applied, stats, err := rectifier.RectifyThinkingBudget(requestBody)
+		if err != nil {
+			log.Printf("[%s-Rectifier] 跳过 Thinking Budget 整流，保留上游响应: %v", apiType, err)
+		} else if applied {
 			log.Printf("[%s-Rectifier] 触发 Thinking Budget 整流重试 (budget: %d -> %d, max_tokens: %d -> %d)",
 				apiType, stats.PreviousBudgetTokens, stats.NewBudgetTokens, stats.PreviousMaxTokens, stats.NewMaxTokens)
 			if aborted := retry(rectifiedBody, true, compatRetryLogs{
