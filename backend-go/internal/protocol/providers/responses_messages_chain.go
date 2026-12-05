@@ -5,9 +5,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"insistanan/api-proxy/internal/infra/conversion"
 	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/visionmedia"
+	"log"
 	"strings"
 
 	"github.com/tidwall/gjson"
@@ -27,18 +29,18 @@ func applyPreviousResponseIDChain(
 	model string,
 	identity upstreamcontrol.Identity,
 	chains ResponseChains,
-) {
+) error {
 	if chains == nil || conversationID == "" {
-		return
+		return nil
 	}
 	state, ok := chains.Get(conversationID)
 	if !ok || state.ResponseID == "" {
-		return
+		return nil
 	}
 	if state.UpstreamIdentity != identity {
 		// Messages 输入携带当前完整历史；换 URL/协议/Key 后清链并发送全量。
 		chains.Clear(conversationID)
-		return
+		return nil
 	}
 
 	// Full-history clients (Cursor) re-send the entire transcript every turn.
@@ -51,34 +53,42 @@ func applyPreviousResponseIDChain(
 			// Client compact/summarize shortened history: clear chain so we never
 			// re-attach pre-compact server-side context via previous_response_id.
 			chains.Clear(conversationID)
-			return
+			return nil
 		}
 		if state.MessageFingerprint != "" {
 			currentPrefix := claudeReq.Messages[:state.MessageCount]
-			if chainFingerprint(codec.CanonicalJSON(currentPrefix)) != state.MessageFingerprint {
+			prefixJSON, err := codec.CanonicalJSON(currentPrefix)
+			if err != nil {
+				return fmt.Errorf("生成会话链消息指纹失败: %w", err)
+			}
+			if chainFingerprint(prefixJSON) != state.MessageFingerprint {
 				// 消息正文发生变化（包括客户端压缩/分支重写），旧的
 				// Responses 链已经不能代表当前前缀，必须回退全量请求。
 				chains.Clear(conversationID)
-				return
+				return nil
 			}
 		}
 		// Cursor always resends full body; any non-trivial growth should full-send.
 		if suffixLen > 2 || len(claudeReq.Messages) > 8 {
 			chains.Clear(conversationID)
-			return
+			return nil
 		}
 	}
 
 	// Model change: clear chain and resend the complete client history.
 	if state.Model != "" && model != "" && state.Model != model {
 		chains.Clear(conversationID)
-		return
+		return nil
 	}
 	systemFingerprint := chainFingerprint(extractSystemText(claudeReq.System))
-	toolsFingerprint := chainFingerprint(codec.CanonicalJSON(normalizeToolsForPromptCacheKey(claudeReq.Tools)))
+	toolsJSON, err := codec.CanonicalJSON(normalizeToolsForPromptCacheKey(claudeReq.Tools))
+	if err != nil {
+		return fmt.Errorf("生成会话链工具指纹失败: %w", err)
+	}
+	toolsFingerprint := chainFingerprint(toolsJSON)
 	if state.SystemFingerprint != systemFingerprint || state.ToolsFingerprint != toolsFingerprint {
 		chains.Clear(conversationID)
-		return
+		return nil
 	}
 	if state.BaseURL != "" && responseChainBaseURL(upstream) != "" &&
 		state.BaseURL != responseChainBaseURL(upstream) {
@@ -86,17 +96,17 @@ func applyPreviousResponseIDChain(
 		// 渠道切换后继续携带旧 ID 会把请求送进错误的服务端会话，或触发
 		// 上游用旧链补回压缩前上下文。
 		chains.Clear(conversationID)
-		return
+		return nil
 	}
 
 	// Chain stores server-side history that was never re-compacted. Cap hard.
 	const maxChainMessagesBeforeFullResend = 4
 	if state.MessageCount >= maxChainMessagesBeforeFullResend {
 		chains.Clear(conversationID)
-		return
+		return nil
 	}
 	if state.MessageCount <= 0 {
-		return
+		return nil
 	}
 
 	if len(claudeReq.Messages) <= state.MessageCount {
@@ -104,11 +114,11 @@ func applyPreviousResponseIDChain(
 		if len(claudeReq.Messages) < state.MessageCount {
 			chains.Clear(conversationID)
 		}
-		return
+		return nil
 	}
 	suffix := claudeReq.Messages[state.MessageCount:]
 	if len(suffix) == 0 {
-		return
+		return nil
 	}
 	includeThinking := upstream.IncludeHistoryThinking
 	if suffix[0].Role == "assistant" {
@@ -116,20 +126,25 @@ func applyPreviousResponseIDChain(
 		// history。previous_response_id 已经包含同一 output，必须只跳过
 		// 这一条 assistant 消息；否则每轮都会把上一轮正文/工具调用再注入
 		// 服务端链，造成上下文和费用线性额外增长。
-		if claudeAssistantOutputFingerprint(suffix[0]) != state.OutputFingerprint {
+		outputFingerprint, err := claudeAssistantOutputFingerprint(suffix[0])
+		if err != nil {
+			return err
+		}
+		if outputFingerprint != state.OutputFingerprint {
 			chains.Clear(conversationID)
-			return
+			return nil
 		}
 		suffix = suffix[1:]
 	}
 	if len(suffix) == 0 {
-		return
+		return nil
 	}
 	req.Input = claudeMessagesToResponsesInput(suffix, includeThinking)
 	if len(req.Input) == 0 {
-		return
+		return nil
 	}
 	req.PreviousResponseID = state.ResponseID
+	return nil
 }
 
 func rememberResponsesChainFromBody(conversationID string, claudeReq *types.ClaudeRequest, upstream *conversion.ConversionOptions, model string, body []byte, identity upstreamcontrol.Identity, chains ResponseChains) {
@@ -149,61 +164,77 @@ func rememberResponsesChainFromBody(conversationID string, claudeReq *types.Clau
 	if err := json.Unmarshal(body, &response); err != nil {
 		return
 	}
-	rememberResponsesChain(conversationID, claudeReq, upstream, model, responseID,
-		responsesAssistantOutputFingerprint(response.Output), identity, chains)
+	outputFingerprint, err := responsesAssistantOutputFingerprint(response.Output)
+	if err == nil {
+		err = rememberResponsesChain(conversationID, claudeReq, upstream, model, responseID,
+			outputFingerprint, identity, chains)
+	}
+	if err != nil {
+		chains.Clear(conversationID)
+		log.Printf("[ResponsesChain] 登记会话链失败，已清链: %v", err)
+	}
 }
 
 // rememberResponsesChain 将上游 response id 与当前 messages 指纹写入会话链。
-func rememberResponsesChain(conversationID string, claudeReq *types.ClaudeRequest, upstream *conversion.ConversionOptions, model string, responseID, outputFingerprint string, identity upstreamcontrol.Identity, chains ResponseChains) {
+func rememberResponsesChain(conversationID string, claudeReq *types.ClaudeRequest, upstream *conversion.ConversionOptions, model string, responseID, outputFingerprint string, identity upstreamcontrol.Identity, chains ResponseChains) error {
 	if chains == nil || conversationID == "" || responseID == "" {
-		return
+		return nil
 	}
 	if !upstream.EnablePreviousResponseID || outputFingerprint == "" {
 		if outputFingerprint == "" {
 			chains.Clear(conversationID)
 		}
-		return
+		return nil
 	}
 	// Full-history clients grow MessageCount without bound; remembering long histories
 	// makes the next applyPreviousResponseIDChain attach a huge uncompacted server chain.
 	// Only remember short sessions suitable for true incremental previous_response_id.
 	if len(claudeReq.Messages) > 4 {
 		chains.Clear(conversationID)
-		return
+		return nil
 	}
 
+	messagesJSON, err := codec.CanonicalJSON(claudeReq.Messages)
+	if err != nil {
+		return fmt.Errorf("生成会话链消息指纹失败: %w", err)
+	}
+	toolsJSON, err := codec.CanonicalJSON(normalizeToolsForPromptCacheKey(claudeReq.Tools))
+	if err != nil {
+		return fmt.Errorf("生成会话链工具指纹失败: %w", err)
+	}
 	chains.Set(conversationID, upstreamcontrol.ResponseChainState{
 		UpstreamIdentity:   identity,
 		ResponseID:         responseID,
 		MessageCount:       len(claudeReq.Messages),
 		OutputFingerprint:  outputFingerprint,
-		MessageFingerprint: chainFingerprint(codec.CanonicalJSON(claudeReq.Messages)),
+		MessageFingerprint: chainFingerprint(messagesJSON),
 		SystemFingerprint:  chainFingerprint(extractSystemText(claudeReq.System)),
-		ToolsFingerprint:   chainFingerprint(codec.CanonicalJSON(normalizeToolsForPromptCacheKey(claudeReq.Tools))),
+		ToolsFingerprint:   chainFingerprint(toolsJSON),
 		BaseURL:            responseChainBaseURL(upstream),
 		Model:              model,
 	})
+	return nil
 }
 
-func claudeAssistantOutputFingerprint(message types.ClaudeMessage) string {
+func claudeAssistantOutputFingerprint(message types.ClaudeMessage) (string, error) {
 	rawItems := claudeAssistantMessageToResponsesItems(message, false)
 	if len(rawItems) == 0 {
-		return ""
+		return "", nil
 	}
 	data, err := json.Marshal(rawItems)
 	if err != nil {
-		return ""
+		return "", fmt.Errorf("序列化 assistant 输出失败: %w", err)
 	}
 	var items []types.ResponsesItem
 	if err := json.Unmarshal(data, &items); err != nil {
-		return ""
+		return "", fmt.Errorf("解析 assistant 输出失败: %w", err)
 	}
 	return responsesAssistantOutputFingerprint(items)
 }
 
 // responsesAssistantOutputFingerprint 只比较会被 Claude 客户端重放的正文和
 // 工具调用，忽略 Responses 服务端专有的 reasoning、item id 和 status。
-func responsesAssistantOutputFingerprint(items []types.ResponsesItem) string {
+func responsesAssistantOutputFingerprint(items []types.ResponsesItem) (string, error) {
 	visibleItems := make([]types.ResponsesItem, 0, len(items))
 	var textParts []string
 	flushText := func() {
@@ -243,7 +274,7 @@ func responsesAssistantOutputFingerprint(items []types.ResponsesItem) string {
 			if callID == "" {
 				callID = strings.TrimPrefix(item.ID, "ctc_")
 			}
-			args, _ := json.Marshal(map[string]interface{}{"input": responsesToolOutput(item.Content)})
+			args := codec.MustMarshal(map[string]interface{}{"input": responsesToolOutput(item.Content)})
 			visibleItems = append(visibleItems, types.ResponsesItem{
 				Type: "function_call", CallID: callID,
 				Name: item.Name, Arguments: string(args),
@@ -252,7 +283,7 @@ func responsesAssistantOutputFingerprint(items []types.ResponsesItem) string {
 	}
 	flushText()
 	if len(visibleItems) == 0 {
-		return ""
+		return "", nil
 	}
 	normalized := make([]interface{}, 0, len(visibleItems))
 	for _, item := range visibleItems {
@@ -262,8 +293,12 @@ func responsesAssistantOutputFingerprint(items []types.ResponsesItem) string {
 			"content": normalizeResponsesAssistantContent(item.Content),
 		})
 	}
-	sum := sha256.Sum256([]byte(codec.CanonicalJSON(normalized)))
-	return hex.EncodeToString(sum[:])
+	canonical, err := codec.CanonicalJSON(normalized)
+	if err != nil {
+		return "", fmt.Errorf("生成 assistant 输出指纹失败: %w", err)
+	}
+	sum := sha256.Sum256([]byte(canonical))
+	return hex.EncodeToString(sum[:]), nil
 }
 
 func responsesAssistantText(content interface{}) string {

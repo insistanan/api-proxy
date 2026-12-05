@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"insistanan/api-proxy/internal/storage/sqlitedb"
 )
 
 // PruneWithRecords 由 Registry 在持有对话锁时调用，始终保持对话锁→历史锁顺序。
@@ -36,7 +37,7 @@ func (sm *SessionManager) PruneWithRecords(ctx context.Context, db *sql.DB, remo
 	if err != nil {
 		return nil, err
 	}
-	defer tx.Rollback()
+	defer sqlitedb.Rollback(tx, "Session")
 	records, err := remove(tx)
 	if err != nil {
 		return nil, err

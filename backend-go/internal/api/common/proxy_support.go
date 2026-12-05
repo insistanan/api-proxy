@@ -2,7 +2,6 @@ package common
 
 import (
 	"github.com/gin-gonic/gin"
-	"insistanan/api-proxy/internal/dialogue/conversation"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/orchestration/scheduler"
 	"insistanan/api-proxy/internal/protocol/contract"
@@ -19,16 +18,6 @@ func ResolveCompactionSource(c *gin.Context, cfg *config.ConfigManager, sch *sch
 	state := ProxyContext(c)
 	defer syncProxyToHTTP(c, state)
 	return proxycore.ResolveCompactionSource(state, cfg, sch, kind, body, model, conversationID)
-}
-func ResolveConversationIdentity(c *gin.Context, bodyBytes []byte) conversation.Identity {
-	state := ProxyContext(c)
-	defer syncProxyToHTTP(c, state)
-	return proxycore.ResolveConversationIdentity(state, bodyBytes)
-}
-func ExtractConversationID(c *gin.Context, bodyBytes []byte) string {
-	state := ProxyContext(c)
-	defer syncProxyToHTTP(c, state)
-	return proxycore.ExtractConversationID(state, bodyBytes)
 }
 func HandleAllChannelsFailed(c *gin.Context, fuzzyMode bool, failure *proxycore.FailoverError, lastError error, apiType string) {
 	state := ProxyContext(c)

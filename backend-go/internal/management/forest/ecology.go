@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"insistanan/api-proxy/internal/protocol/tokenusage"
+	"insistanan/api-proxy/internal/storage/sqlitedb"
 )
 
 const conditionSchemaColumn = `COALESCE((SELECT state FROM tree_condition WHERE tree_id=trees.id),'healthy')`
@@ -295,7 +296,7 @@ func (s *Store) Visit(ctx context.Context, now time.Time) error {
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer sqlitedb.Rollback(tx, "Forest")
 	var last, checked int64
 	if err := tx.QueryRowContext(ctx, `SELECT last_usage,checked_usage FROM forest_activity WHERE id=1`).Scan(&last, &checked); err != nil {
 		return err
@@ -316,7 +317,7 @@ func (s *Store) RecoverTree(ctx context.Context, id int64, cmd RecoveryCommand, 
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer sqlitedb.Rollback(tx, "Forest")
 	tree, err := readTree(ctx, tx, id)
 	if err != nil {
 		return err

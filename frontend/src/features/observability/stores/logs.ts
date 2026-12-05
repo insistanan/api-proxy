@@ -30,42 +30,14 @@ export function conversationVersion(group: LogConversationSummary | null): strin
   return group ? JSON.stringify([group.latest.requestId, group.requestCount, summaryVersion(group.latest)]) : ''
 }
 
-export function createLogsState() {
-  const typeFilter = ref<LogAPIType | ''>('')
-  const searchFilter = ref('')
-  const statusFilter = ref('')
-  const fromFilter = ref('')
-  const toFilter = ref('')
-  const totalConversations = ref<number | null>(null)
-  const conversations = shallowRef<LogConversationSummary[]>([])
-  const nextConversationCursor = ref('')
-  const selectedKey = ref('')
-  const selectedConversation = shallowRef<LogConversationSummary | null>(null)
-  const requests = shallowRef<SystemLogSummary[]>([])
-  const nextRequestCursor = ref('')
-  const anchored = ref(false)
-  const listLoading = ref(false)
-  const roundsLoading = ref(false)
-  const listError = ref('')
-  const roundsError = ref('')
+// 有界详情缓存：按字节与条数淘汰；relatedVersion 由调用方按当前选中会话计算，currentLifetime 变化后丢弃迟到响应。
+function createDetailCache(relatedVersionFor: (summary?: SystemLogSummary) => string, currentLifetime: () => number) {
   const details = shallowRef<Record<string, SystemLogDetail>>({})
   const detailErrors = ref<Record<string, string>>({})
-  const storage = shallowRef<LogStorageStatus | null>(null)
-  const storageLoading = ref(false)
-  const storageError = ref('')
-  const purging = ref(false)
-  const compactionError = ref('')
   // 非响应式的请求句柄与缓存记账，不承载 UI 状态。
   const pending = new Map<string, { version: string; relatedVersion: string; promise: Promise<SystemLogDetail> }>()
   const cacheEntries = new Map<string, { bytes: number; loadedAt: number; relatedVersion: string }>()
   let cacheBytes = 0
-  let listRevision = 0
-  let roundsRevision = 0
-  let selectionRevision = 0
-  let storageRevision = 0
-  let lifetime = 0
-
-  const active = computed(() => conversations.value.some(group => isActiveStatus(group.latest.status)))
 
   function forgetCacheEntry(id: string) {
     const entry = cacheEntries.get(id)
@@ -113,16 +85,15 @@ export function createLogsState() {
     const cached = details.value[id]
     const entry = cacheEntries.get(id)
     const version = summary ? summaryVersion(summary) : ''
-    const knownSummary = summary || cached?.summary
-    const relatedVersion = knownSummary && logConversationKey(knownSummary) === selectedKey.value ? conversationVersion(selectedConversation.value) : ''
+    const relatedVersion = relatedVersionFor(summary || cached?.summary)
     if (!force && cached && entry && entry.relatedVersion === relatedVersion && Date.now() - entry.loadedAt < DETAIL_TTL_MS) {
       const unchanged = summary ? summaryVersion(cached.summary) === version : !isActiveStatus(cached.summary.status)
       if (unchanged) return cached
     }
     const inFlight = pending.get(id)
     if (!force && inFlight && inFlight.relatedVersion === relatedVersion && (!version || inFlight.version === version)) return inFlight.promise
-    const epoch = lifetime
-    const isCurrent = () => epoch === lifetime && pending.get(id)?.promise === promise
+    const epoch = currentLifetime()
+    const isCurrent = () => epoch === currentLifetime() && pending.get(id)?.promise === promise
     const promise: Promise<SystemLogDetail> = api.getSystemLog(id).then(detail => {
       if (isCurrent()) {
         cacheDetail(detail, relatedVersion)
@@ -137,26 +108,17 @@ export function createLogsState() {
     return promise
   }
 
-  async function loadConversations(more = false) {
-    const revision = ++listRevision
-    listLoading.value = true
-    listError.value = ''
-    try {
-      const page = await api.getLogConversations({ type: typeFilter.value, q: searchFilter.value, status: statusFilter.value, from: fromFilter.value, to: toFilter.value, cursor: more ? nextConversationCursor.value : undefined, limit: 50 })
-      if (revision !== listRevision) return
-      // 首屏明确为空时，清掉已删除日志的选择与正文，避免继续钉住旧会话。
-      if (!more && page.conversations.length === 0 && !page.nextCursor) { reset(); totalConversations.value = page.total ?? 0; return }
-      if (!more || page.conversations.length) totalConversations.value = page.total ?? null
-      const merged = new Map((more ? conversations.value : []).map(group => [group.key, group]))
-      page.conversations.forEach(group => merged.set(group.key, group))
-      if (!more && !searchFilter.value && !statusFilter.value && !fromFilter.value && !toFilter.value && selectedConversation.value && !merged.has(selectedKey.value)) merged.set(selectedKey.value, selectedConversation.value)
-      conversations.value = Array.from(merged.values()).sort((a, b) => b.latest.unixMilli - a.latest.unixMilli || a.key.localeCompare(b.key))
-      nextConversationCursor.value = page.nextCursor || ''
-      selectedConversation.value = merged.get(selectedKey.value) || selectedConversation.value
-    } catch (error) {
-      if (revision === listRevision) listError.value = error instanceof Error ? error.message : '加载会话列表失败'
-    } finally { if (revision === listRevision) listLoading.value = false }
-  }
+  return { details, detailErrors, loadDetail, clearDetailCache, clearConversationDetails }
+}
+
+// 日志存储状态与清理：维护期间删除过正文或行时清空详情缓存；清理成功后由 reset 重置会话状态。
+function createLogStorage(clearDetailCache: () => void, reset: () => void) {
+  const storage = shallowRef<LogStorageStatus | null>(null)
+  const storageLoading = ref(false)
+  const storageError = ref('')
+  const purging = ref(false)
+  const compactionError = ref('')
+  let storageRevision = 0
 
   async function loadStorageStatus() {
     const revision = ++storageRevision
@@ -196,6 +158,60 @@ export function createLogsState() {
     } catch (error) {
       compactionError.value = error instanceof Error ? error.message : '压缩失败'
     }
+  }
+
+  return { storage, storageLoading, storageError, purging, compactionError, loadStorageStatus, purgeLogs, retryCompaction }
+}
+
+export function createLogsState() {
+  const typeFilter = ref<LogAPIType | ''>('')
+  const searchFilter = ref('')
+  const statusFilter = ref('')
+  const fromFilter = ref('')
+  const toFilter = ref('')
+  const totalConversations = ref<number | null>(null)
+  const conversations = shallowRef<LogConversationSummary[]>([])
+  const nextConversationCursor = ref('')
+  const selectedKey = ref('')
+  const selectedConversation = shallowRef<LogConversationSummary | null>(null)
+  const requests = shallowRef<SystemLogSummary[]>([])
+  const nextRequestCursor = ref('')
+  const anchored = ref(false)
+  const listLoading = ref(false)
+  const roundsLoading = ref(false)
+  const listError = ref('')
+  const roundsError = ref('')
+  let listRevision = 0
+  let roundsRevision = 0
+  let selectionRevision = 0
+  let lifetime = 0
+  const { details, detailErrors, loadDetail, clearDetailCache, clearConversationDetails } = createDetailCache(
+    summary => summary && logConversationKey(summary) === selectedKey.value ? conversationVersion(selectedConversation.value) : '',
+    () => lifetime
+  )
+  const { storage, storageLoading, storageError, purging, compactionError, loadStorageStatus, purgeLogs, retryCompaction } = createLogStorage(clearDetailCache, () => reset())
+
+  const active = computed(() => conversations.value.some(group => isActiveStatus(group.latest.status)))
+
+  async function loadConversations(more = false) {
+    const revision = ++listRevision
+    listLoading.value = true
+    listError.value = ''
+    try {
+      const page = await api.getLogConversations({ type: typeFilter.value, q: searchFilter.value, status: statusFilter.value, from: fromFilter.value, to: toFilter.value, cursor: more ? nextConversationCursor.value : undefined, limit: 50 })
+      if (revision !== listRevision) return
+      // 首屏明确为空时，清掉已删除日志的选择与正文，避免继续钉住旧会话。
+      if (!more && page.conversations.length === 0 && !page.nextCursor) { reset(); totalConversations.value = page.total ?? 0; return }
+      if (!more || page.conversations.length) totalConversations.value = page.total ?? null
+      const merged = new Map((more ? conversations.value : []).map(group => [group.key, group]))
+      page.conversations.forEach(group => merged.set(group.key, group))
+      if (!more && !searchFilter.value && !statusFilter.value && !fromFilter.value && !toFilter.value && selectedConversation.value && !merged.has(selectedKey.value)) merged.set(selectedKey.value, selectedConversation.value)
+      conversations.value = Array.from(merged.values()).sort((a, b) => b.latest.unixMilli - a.latest.unixMilli || a.key.localeCompare(b.key))
+      nextConversationCursor.value = page.nextCursor || ''
+      selectedConversation.value = merged.get(selectedKey.value) || selectedConversation.value
+    } catch (error) {
+      if (revision === listRevision) listError.value = error instanceof Error ? error.message : '加载会话列表失败'
+    } finally { if (revision === listRevision) listLoading.value = false }
   }
 
   function setSelection(group: LogConversationSummary | null) {

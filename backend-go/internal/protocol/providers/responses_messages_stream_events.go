@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/tidwall/gjson"
+	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/contract"
 	"insistanan/api-proxy/internal/protocol/sse"
 	"insistanan/api-proxy/internal/protocol/types"
@@ -123,8 +124,7 @@ func (s *responsesToClaudeStreamState) emitToolUse(root gjson.Result) []string {
 		input := root.Get("item.input")
 		if input.Exists() {
 			if input.Type == gjson.String {
-				inputJSON, _ := json.Marshal(map[string]string{"input": input.String()})
-				arguments = string(inputJSON)
+				arguments = string(codec.MustMarshal(map[string]string{"input": input.String()}))
 			} else if strings.TrimSpace(input.Raw) != "" {
 				arguments = input.Raw
 			}
@@ -194,9 +194,8 @@ func (s *responsesToClaudeStreamState) captureToolCall(root gjson.Result) {
 		call.Arguments.WriteString(arguments)
 	} else if input := root.Get("item.input"); input.Exists() {
 		if input.Type == gjson.String {
-			inputJSON, _ := json.Marshal(map[string]string{"input": input.String()})
 			call.Arguments.Reset()
-			call.Arguments.Write(inputJSON)
+			call.Arguments.Write(codec.MustMarshal(map[string]string{"input": input.String()}))
 		} else if strings.TrimSpace(input.Raw) != "" {
 			call.Arguments.Reset()
 			call.Arguments.WriteString(input.Raw)
@@ -226,9 +225,9 @@ func (s *responsesToClaudeStreamState) captureToolArgumentDelta(root gjson.Resul
 	}
 }
 
-func (s *responsesToClaudeStreamState) outputFingerprint() string {
+func (s *responsesToClaudeStreamState) outputFingerprint() (string, error) {
 	if s == nil || !s.completed {
-		return ""
+		return "", nil
 	}
 	if len(s.completedOutput) > 0 {
 		return responsesAssistantOutputFingerprint(s.completedOutput)

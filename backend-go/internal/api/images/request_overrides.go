@@ -241,20 +241,15 @@ func rewriteImagesMultipartModel(parts []codec.MultipartPart, resolved, requeste
 }
 
 func rewriteImagesMultipartStreamFalse(parts []codec.MultipartPart) ([]codec.MultipartPart, bool, error) {
-	found := false
 	for index := range parts {
 		if parts[index].FormName != "stream" || parts[index].FileName != "" {
 			continue
 		}
-		found = true
 		if strings.TrimSpace(string(parts[index].Content)) == "false" {
 			return parts, false, nil
 		}
 		parts[index].Content = []byte("false")
 		return parts, true, nil
-	}
-	if found {
-		return parts, false, nil
 	}
 	part, err := newImagesTextPart("stream", "false")
 	if err != nil {

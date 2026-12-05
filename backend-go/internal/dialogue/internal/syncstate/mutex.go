@@ -56,8 +56,16 @@ func (m *Mutex) acquire(ctx context.Context, read bool) error {
 }
 func (m *Mutex) LockContext(ctx context.Context) error  { return m.acquire(ctx, false) }
 func (m *Mutex) RLockContext(ctx context.Context) error { return m.acquire(ctx, true) }
-func (m *Mutex) Lock()                                  { _ = m.LockContext(context.Background()) }
-func (m *Mutex) RLock()                                 { _ = m.RLockContext(context.Background()) }
+func (m *Mutex) Lock() {
+	if err := m.LockContext(context.Background()); err != nil {
+		panic("syncstate: LockContext with background context failed: " + err.Error())
+	}
+}
+func (m *Mutex) RLock() {
+	if err := m.RLockContext(context.Background()); err != nil {
+		panic("syncstate: RLockContext with background context failed: " + err.Error())
+	}
+}
 func (m *Mutex) Unlock() {
 	m.mu.Lock()
 	defer m.mu.Unlock()

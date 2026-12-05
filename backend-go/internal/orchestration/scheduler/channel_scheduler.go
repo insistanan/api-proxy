@@ -69,7 +69,10 @@ func (s *ChannelScheduler) AdmitChannelConversation(kind ChannelKind, channelID,
 
 // TrackChannelConversation 登记一次渠道处理，返回该处理结束时的释放函数。
 func (s *ChannelScheduler) TrackChannelConversation(kind ChannelKind, channelID, conversationID, branchKey string) func() {
-	release, _ := s.trackChannelConversation(kind, channelID, conversationID, branchKey, 0)
+	release, err := s.trackChannelConversation(kind, channelID, conversationID, branchKey, 0)
+	if err != nil {
+		panic("TrackChannelConversation with limit=0 failed: " + err.Error())
+	}
 	return release
 }
 

@@ -263,7 +263,9 @@ func (p *GeminiProvider) convertMessages(claudeMessages []types.ClaudeMessage, s
 			continue
 		}
 		if message.Role == "assistant" {
-			restoreGeminiShadowMetadata(converted, message.Content, snapshot, p.stripThoughtSignature, p.injectDummyThoughtSignature)
+			if err := restoreGeminiShadowMetadata(converted, message.Content, snapshot, p.stripThoughtSignature, p.injectDummyThoughtSignature); err != nil {
+				return nil, fmt.Errorf("恢复 Gemini 影子元数据失败: %w", err)
+			}
 		}
 		messages = append(messages, converted)
 	}

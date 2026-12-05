@@ -130,7 +130,7 @@
                 </div>
               </td>
               <td class="whitespace-nowrap">
-                <div>{{ formatNumber(log.cacheReadTokens) }}</div>
+                <div>{{ formatTokenCount(log.cacheReadTokens) }}</div>
                 <div class="text-xs text-muted-foreground">命中 {{ formatCacheHitRate(log) }}</div>
               </td>
               <td class="whitespace-nowrap performance-cell">
@@ -272,7 +272,8 @@ import RequestStatsPanel from '@/features/observability/components/stats/Request
 import { dimensionQuery, logProtocol, logProtocolOptions, logStatusItems, requestDimensions } from '@/features/observability/utils/logFilters'
 import { downloadCsv } from '@/features/observability/utils/exportCsv'
 import { useLogsStore } from '@/features/observability/stores/logs'
-import { formatDateTime, toDateTimeLocal } from '@/shared/utils/datetime'
+import { formatDateTimeOr, toDateTimeLocal } from '@/shared/utils/datetime'
+import { formatDuration, formatTokenCount } from '@/shared/utils/format'
 import { api, type LogAPIType, type LogAvailableDate, type RequestLogEntry, type RequestStatsDrill } from '@/api'
 
 type TypeFilter = LogAPIType | ''
@@ -595,22 +596,11 @@ const formatStatusMeta = (log: RequestLogEntry) => {
 
 const formatErrorType = (value?: string) => value === 'client_cancelled' ? '客户端已中止' : value || 'error'
 
-const formatTime = (value?: string) => {
-  if (!value) return '--'
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return value
-  return formatDateTime(date)
-}
-
-const numberFormatter = new Intl.NumberFormat()
-const formatNumber = (value?: number) => {
-  if (!value) return '0'
-  return numberFormatter.format(value)
-}
+const formatTime = (value?: string) => formatDateTimeOr(value)
 
 const formatPair = (left?: number, right?: number) => {
   if (typeof left !== 'number' && typeof right !== 'number') return '--'
-  return `${formatNumber(left)} / ${formatNumber(right)}`
+  return `${formatTokenCount(left)} / ${formatTokenCount(right)}`
 }
 const formatPairPercent = (left?: number, right?: number, leftLabel = 'L', rightLabel = 'R') => {
   const leftValue = left || 0
@@ -621,11 +611,7 @@ const formatPairPercent = (left?: number, right?: number, leftLabel = 'L', right
   const rightPercent = (rightValue / total * 100).toFixed(1)
   return `${leftLabel} ${leftPercent}% / ${rightLabel} ${rightPercent}%`
 }
-const formatSeconds = (value?: number) => {
-  if (!value || value <= 0) return '--'
-  if (value < 1000) return `${value}ms`
-  return `${(value / 1000).toFixed(1)}s`
-}
+const formatSeconds = (value?: number) => formatDuration(value)
 const formatTPM = (value?: number) => value && value > 0 ? value.toFixed(1) : '--'
 const formatCacheHitRate = (log: RequestLogEntry) => {
   const read = log.cacheReadTokens || 0

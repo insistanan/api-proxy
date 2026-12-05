@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"insistanan/api-proxy/internal/storage/sqlitedb"
 	"time"
 )
 
@@ -145,7 +146,7 @@ func (s *Store) Events(ctx context.Context, after int64) (EventFeed, error) {
 	if err != nil {
 		return result, err
 	}
-	defer tx.Rollback()
+	defer sqlitedb.Rollback(tx, "Forest")
 	if err := tx.QueryRowContext(ctx, `SELECT value FROM forest_identity WHERE id=1`).Scan(&result.Instance); err != nil {
 		return result, err
 	}
@@ -178,7 +179,7 @@ func (s *Store) Event(ctx context.Context, id string) (Event, error) {
 	if err != nil {
 		return e, err
 	}
-	defer tx.Rollback()
+	defer sqlitedb.Rollback(tx, "Forest")
 	err = scanEvent(tx.QueryRowContext(ctx, `SELECT `+eventColumns+` FROM forest_events WHERE key=?`, id), &e)
 	if errors.Is(err, sql.ErrNoRows) {
 		return e, ErrInvalid

@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"insistanan/api-proxy/internal/infra/utils"
 	"insistanan/api-proxy/internal/storage/sqlitedb"
 )
 
@@ -243,7 +244,7 @@ func (s *BlockedStore) RecordBatch(ctx context.Context, entries []BlockedLog) er
 	if err != nil {
 		return fmt.Errorf("开始安全审计事务失败: %w", err)
 	}
-	defer tx.Rollback()
+	defer sqlitedb.Rollback(tx, "Sensitive")
 	statement, err := tx.PrepareContext(ctx, insertBlockedLogSQL)
 	if err != nil {
 		return fmt.Errorf("准备安全审计批次失败: %w", err)
@@ -837,18 +838,7 @@ func truncatePromptSnippet(value string) string {
 }
 
 func truncateAuditText(value string, limit int) string {
-	count := 0
-	cut := len(value)
-	for index := range value {
-		if count == limit-3 {
-			cut = index
-		}
-		if count == limit {
-			return value[:cut] + "..."
-		}
-		count++
-	}
-	return value
+	return utils.TruncateRunes(value, limit)
 }
 
 // Purge 保留 90 天内、最近 10 万次写入范围中的审计记录。

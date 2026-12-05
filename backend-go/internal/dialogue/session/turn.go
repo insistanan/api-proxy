@@ -9,6 +9,7 @@ import (
 
 	"insistanan/api-proxy/internal/dialogue/conversation"
 	"insistanan/api-proxy/internal/protocol/types"
+	"insistanan/api-proxy/internal/storage/sqlitedb"
 )
 
 // Turn 在上游调用前固定历史版本。租约保护在途历史，Close 由请求入口负责。
@@ -112,7 +113,7 @@ func (sm *SessionManager) deleteWith(ctx context.Context, id string, db *sql.DB,
 		if err != nil {
 			return err
 		}
-		defer tx.Rollback()
+		defer sqlitedb.Rollback(tx, "Session")
 		query := `SELECT id FROM response_sessions`
 		args := []any{}
 		if id != "" {

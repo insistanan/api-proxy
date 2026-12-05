@@ -2,6 +2,7 @@ package contract
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 )
 
@@ -45,12 +46,21 @@ func DetectCompaction(protocol, path string, body []byte) (CompactionRequest, er
 	}
 	var items []map[string]compactionJSONView
 	if protocol == "responses" {
-		_ = json.Unmarshal(root["input"], &items)
+		// 字符串形式的 input 是合法的纯文本输入，不含压缩控制项。
+		if raw := root["input"]; len(raw) > 0 && raw[0] != '"' {
+			if err := json.Unmarshal(raw, &items); err != nil {
+				return CompactionRequest{}, fmt.Errorf("解析 input 失败: %w", err)
+			}
+		}
 	} else {
 		var messages []struct {
 			Content compactionJSONView `json:"content"`
 		}
-		_ = json.Unmarshal(root["messages"], &messages)
+		if raw := root["messages"]; len(raw) > 0 {
+			if err := json.Unmarshal(raw, &messages); err != nil {
+				return CompactionRequest{}, fmt.Errorf("解析 messages 失败: %w", err)
+			}
+		}
 		for _, message := range messages {
 			var blocks []map[string]compactionJSONView
 			if json.Unmarshal(message.Content, &blocks) == nil {
@@ -60,7 +70,11 @@ func DetectCompaction(protocol, path string, body []byte) (CompactionRequest, er
 	}
 	for _, item := range items {
 		var typ string
-		_ = json.Unmarshal(item["type"], &typ)
+		if raw := item["type"]; len(raw) > 0 {
+			if err := json.Unmarshal(raw, &typ); err != nil {
+				return CompactionRequest{}, fmt.Errorf("解析 item type 失败: %w", err)
+			}
+		}
 		if typ == "compaction_trigger" && protocol == "responses" {
 			r.Kind, r.Evidence = "native", "compaction_trigger"
 		}

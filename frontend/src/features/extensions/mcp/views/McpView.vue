@@ -329,6 +329,47 @@ const toggleButtonProps = (server: McpServer, agent: (typeof AGENT_OPTIONS)[numb
   }
 }
 
+// 开关只更新对应的草稿选择，不能覆盖用户对其它条目或字段的编辑。
+const applyToggleToDrafts = (target: McpServer, agent: McpAgentKey, enabled: boolean) => {
+  for (const draft of servers.value) {
+    if (configKey(configForAgent(draft, agent)) !== configKey(target)) continue
+    draft.agentConfigs = { ...draft.agentConfigs, [agent]: connectionOf(target) }
+    const agents = draft.agents.filter(key => key !== agent)
+    if (enabled) agents.push(agent)
+    draft.agents = AGENT_OPTIONS.map(option => option.key).filter(key => agents.includes(key))
+  }
+}
+
+// 开关已提交后重新读取状态；读取失败只报告，不当作开关失败。
+const refreshAfterToggle = async (request: AbortController, hadDrafts: boolean, previousNames: Set<string>, ok: boolean) => {
+  try {
+    const state = await api.getMcp(request.signal)
+    if (request.signal.aborted) return
+    revision.value = state.revision
+    baseline.value = withDetectedConfigs(state.servers, state.detected)
+    if (!hadDrafts) servers.value = baseline.value.map(toPayload)
+    else {
+      // 首次从发现行操作开关会登记托管条目，不能把它误判为用户删除的草稿。
+      for (const item of baseline.value) {
+        if (!previousNames.has(item.name) && !servers.value.some(draft => draft.name === item.name)) servers.value.push(toPayload(item))
+      }
+    }
+    agentStatuses.value = state.agents
+    detected.value = state.detected
+    // 本页开关改变了文件版本；只有原始条目仍一致时才推进草稿的来源版本。
+    for (const change of pendingChanges.value) {
+      const entry = detectedSources.value.bySource.get(sourceKey(change.agent, change.server.name))
+      const status = state.agents.find(item => item.key === change.agent)
+      if (entry?.server && status && !status.error && configKey(entry.server) === configKey(change.server)) change.agentRevision = status.revision
+    }
+    if (!ok) loaded.value = false
+  } catch (error) {
+    if (request.signal.aborted) return
+    loaded.value = false
+    loadError.value = `开关请求已提交，但读取最新状态失败：${apiErrorText(error)}。当前草稿已保留，请刷新后再操作。`
+  }
+}
+
 const toggleServer = async (server: McpServer, agent: McpAgentKey, enabled: boolean) => {
   if (!editable.value) return
   const blocked = toggleBlockReason(server, agent)
@@ -353,42 +394,8 @@ const toggleServer = async (server: McpServer, agent: McpAgentKey, enabled: bool
     const outcome = result.agents.find(item => item.key === agent)
     if (!outcome?.ok) saveError.value = `${outcome?.committed ? '目标配置已写入，但收尾失败：' : ''}${outcome?.error || '后端未确认应用配置写入结果'}；请刷新核对后再操作。`
     else toggleNotice.value = `${server.name} 已在 ${status.name} 中${enabled ? '启用' : '禁用'}`
-    // 开关只更新对应的草稿选择，不能覆盖用户对其它条目或字段的编辑。
-    if (outcome?.ok) {
-      for (const draft of servers.value) {
-        if (configKey(configForAgent(draft, agent)) !== configKey(target)) continue
-        draft.agentConfigs = { ...draft.agentConfigs, [agent]: connectionOf(target) }
-        const agents = draft.agents.filter(key => key !== agent)
-        if (enabled) agents.push(agent)
-        draft.agents = AGENT_OPTIONS.map(option => option.key).filter(key => agents.includes(key))
-      }
-    }
-    try {
-      const state = await api.getMcp(request.signal)
-      if (request.signal.aborted) return
-      revision.value = state.revision
-      baseline.value = withDetectedConfigs(state.servers, state.detected)
-      if (!hadDrafts) servers.value = baseline.value.map(toPayload)
-      else {
-        // 首次从发现行操作开关会登记托管条目，不能把它误判为用户删除的草稿。
-        for (const item of baseline.value) {
-          if (!previousNames.has(item.name) && !servers.value.some(draft => draft.name === item.name)) servers.value.push(toPayload(item))
-        }
-      }
-      agentStatuses.value = state.agents
-      detected.value = state.detected
-      // 本页开关改变了文件版本；只有原始条目仍一致时才推进草稿的来源版本。
-      for (const change of pendingChanges.value) {
-        const entry = detectedSources.value.bySource.get(sourceKey(change.agent, change.server.name))
-        const status = state.agents.find(item => item.key === change.agent)
-        if (entry?.server && status && !status.error && configKey(entry.server) === configKey(change.server)) change.agentRevision = status.revision
-      }
-      if (!outcome?.ok) loaded.value = false
-    } catch (error) {
-      if (request.signal.aborted) return
-      loaded.value = false
-      loadError.value = `开关请求已提交，但读取最新状态失败：${apiErrorText(error)}。当前草稿已保留，请刷新后再操作。`
-    }
+    if (outcome?.ok) applyToggleToDrafts(target, agent, enabled)
+    await refreshAfterToggle(request, hadDrafts, previousNames, !!outcome?.ok)
   } catch (error) {
     if (request.signal.aborted) return
     loaded.value = false

@@ -34,7 +34,7 @@
       <div class="prompt-file-path mb-4">
         <code>{{ info?.path || '路径不可用' }}</code>
         <span v-if="info" class="text-xs text-muted-foreground ml-2">
-          {{ info.exists ? `${formatSize(info.sizeBytes)} · 更新于 ${formatTime(info.updatedAt)}` : '尚未创建，保存后将创建该文件' }}
+          {{ info.exists ? `${formatBytes(info.sizeBytes)} · 更新于 ${formatTime(info.updatedAt)}` : '尚未创建，保存后将创建该文件' }}
         </span>
       </div>
 
@@ -141,7 +141,8 @@ import UiSelect from '@/shared/ui/select/Select.vue'
 import { computed, onMounted, ref, watch } from 'vue'
 import { apiErrorText } from '@/shared/services/http'
 import { api, ApiError, type AgentPromptAgent, type AgentPromptFile, type PromptEntry } from '@/api'
-import { formatDateTime } from '@/shared/utils/datetime'
+import { formatDateTimeOr } from '@/shared/utils/datetime'
+import { formatBytes } from '@/shared/utils/format'
 import ConfirmDialog from '@/shared/components/overlay/ConfirmDialog.vue'
 import { useConfirm } from '@/shared/composables/useConfirm'
 
@@ -202,16 +203,7 @@ const activeVersionHint = computed(() => {
   return active ? `；当前生效版本为「${active.version}」` : ''
 })
 
-const formatSize = (bytes: number): string => {
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  return `${(bytes / 1024 / 1024).toFixed(1)} MB`
-}
-
-const formatTime = (millis: number): string => {
-  if (!millis) return '未知'
-  return formatDateTime(millis)
-}
+const formatTime = (millis: number): string => formatDateTimeOr(millis, '未知')
 
 const load = async (afterWrite = false) => {
   if (loading.value || (!afterWrite && (busy.value || editing.value))) return

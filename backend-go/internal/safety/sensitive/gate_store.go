@@ -267,7 +267,7 @@ func (s *GateStore) AddDecision(ctx context.Context, entry GateDecision) (GateDe
 	if err != nil {
 		return GateDecision{}, nil, fmt.Errorf("开始命令授权事务失败: %w", err)
 	}
-	defer tx.Rollback()
+	defer sqlitedb.Rollback(tx, "Sensitive")
 	entry, err = writeGateDecision(ctx, tx, entry)
 	if err != nil {
 		return GateDecision{}, nil, err
@@ -358,7 +358,7 @@ func (s *GateStore) DecidePending(ctx context.Context, id int64, decision string
 	if err != nil {
 		return GatePending{}, nil, fmt.Errorf("开始命令决定事务失败: %w", err)
 	}
-	defer tx.Rollback()
+	defer sqlitedb.Rollback(tx, "Sensitive")
 	pending, err := scanGatePending(tx.QueryRowContext(ctx, "SELECT id, created_at, conversation_id, request_id, api_type, model, rule, command, command_hash, tool_name, execution_context, source, ai_verdict, ai_reason, expires_at, status FROM gate_pending WHERE id = ?", id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return GatePending{}, nil, ErrGatePendingNotFound

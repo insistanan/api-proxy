@@ -95,45 +95,9 @@ func (s *chatToClaudeStreamState) ProcessLine(line string) []string {
 		return s.Finish()
 	}
 
-	if err := contract.ResponseContent("openai", []byte(jsonStr)); err != nil {
-		s.streamFailed, s.streamError = true, err
-		return nil
-	}
 	var chunk map[string]interface{}
-	if err := json.Unmarshal([]byte(jsonStr), &chunk); err != nil {
-		s.streamFailed = true
-		s.streamError = fmt.Errorf("解析 Chat SSE 数据失败: %w", err)
+	if !s.decodeChatChunk(jsonStr, &chunk) {
 		return nil
-	}
-	if chunk == nil {
-		s.streamFailed = true
-		s.streamError = fmt.Errorf("上游 Chat SSE 数据不是 JSON 对象")
-		return nil
-	}
-
-	if mergeOpenAIUsageFromChunk(chunk, &s.streamUsage) {
-		s.hasStreamUsage = true
-	}
-
-	// 上游错误：只标记失败，事件由消费端统一写（ProcessStreamEvents 的
-	// BuildStreamErrorEvent 会按协议补终止序列）。不再伪造 message_stop。
-	if upstreamError, ok := chunk["error"]; ok && upstreamError != nil {
-		s.streamFailed = true
-		s.streamError = NewUpstreamStreamFailedError(upstreamreq.IsUpstreamModelCapacityErrorBody([]byte(jsonStr)), jsonStr)
-		return nil
-	}
-	if choices, ok := chunk["choices"].([]interface{}); ok && len(choices) > 0 {
-		if len(choices) != 1 {
-			s.streamFailed = true
-			s.streamError = fmt.Errorf("Chat 转 Messages 不支持多个 choice")
-			return nil
-		}
-		choice, ok := choices[0].(map[string]interface{})
-		if !ok || (choice["index"] != nil && choice["index"] != float64(0)) {
-			s.streamFailed = true
-			s.streamError = fmt.Errorf("Chat 转 Messages 只支持 index 为 0 的 choice")
-			return nil
-		}
 	}
 	// finish_reason 后只吸收 usage，不能重新打开正文或工具块。
 	if s.pendingStopReason != "" {
@@ -187,47 +151,17 @@ func (s *chatToClaudeStreamState) ProcessLine(line string) []string {
 	// 否则 Claude Code 会把连续文本拆成多个 content block。
 	if toolCalls, ok := delta["tool_calls"].([]interface{}); ok && len(toolCalls) > 0 {
 		// 工具调用是正文边界，标签尾部必须先定稿，不能延迟到工具块之后。
-		tail, err := s.embeddedReasoning.finish()
-		if err != nil {
-			s.streamFailed = true
-			s.streamError = err
+		tail, ok := s.finishEmbedded()
+		if !ok {
 			return nil
 		}
 		out = append(out, s.acceptContentParts(tail)...)
 		out = append(out, s.closeThinkingBlock()...)
 		out = append(out, s.closeTextBlock()...)
 		for _, tc := range toolCalls {
-			toolCall, ok := tc.(map[string]interface{})
+			acc, ok := s.accumulateToolCall(tc)
 			if !ok {
 				continue
-			}
-			index := 0
-			if idx, ok := toolCall["index"].(float64); ok {
-				index = int(idx)
-			}
-			acc, exists := s.toolCallAccumulator[index]
-			if !exists {
-				acc = &ToolCallAccumulator{BlockIndex: -1}
-				s.toolCallAccumulator[index] = acc
-			}
-			if id, ok := toolCall["id"].(string); ok {
-				acc.ID = id
-			}
-			if function, ok := toolCall["function"].(map[string]interface{}); ok {
-				if name, ok := function["name"].(string); ok {
-					acc.Name = name
-				}
-				if args, ok := function["arguments"].(string); ok {
-					acc.Arguments += args
-				}
-			}
-			s.assistantToolCalls[index] = types.OpenAIToolCall{
-				ID:   acc.ID,
-				Type: "function",
-				Function: types.OpenAIToolCallFunction{
-					Name:      acc.Name,
-					Arguments: acc.Arguments,
-				},
 			}
 			if ensureChatToolCallStarted(s, acc) {
 				out = append(out, emitPendingChatToolArgumentDelta(acc)...)
@@ -238,10 +172,8 @@ func (s *chatToClaudeStreamState) ProcessLine(line string) []string {
 	// finish_reason：只关闭块 + 记 stopReason（首个生效），message_delta 延迟到流尾。
 	// 不再因 tool_use 提前结束流——其后可能还有 usage chunk。
 	if finishReason, ok := choice["finish_reason"].(string); ok && finishReason != "" && finishReason != "none" && finishReason != "null" {
-		tail, err := s.embeddedReasoning.finish()
-		if err != nil {
-			s.streamFailed = true
-			s.streamError = err
+		tail, ok := s.finishEmbedded()
+		if !ok {
 			return nil
 		}
 		out = append(out, s.acceptContentParts(tail)...)
@@ -249,12 +181,105 @@ func (s *chatToClaudeStreamState) ProcessLine(line string) []string {
 		out = append(out, s.closeTextBlock()...)
 		out = append(out, s.closeAllToolCalls()...)
 		if s.pendingStopReason == "" {
-			stopReason := chatStopReasonFromFinish(finishReason)
-			s.pendingStopReason = stopReason
+			s.pendingStopReason = chatStopReasonFromFinish(finishReason)
 		}
 	}
 
 	return out
+}
+
+// decodeChatChunk 校验并解析一行 Chat SSE 数据，合并 usage；失败时写入 streamFailed/streamError 并返回 ok=false。
+func (s *chatToClaudeStreamState) decodeChatChunk(jsonStr string, chunkOut *map[string]interface{}) bool {
+	if err := contract.ResponseContent("openai", []byte(jsonStr)); err != nil {
+		s.streamFailed, s.streamError = true, err
+		return false
+	}
+	if err := json.Unmarshal([]byte(jsonStr), chunkOut); err != nil {
+		s.streamFailed = true
+		s.streamError = fmt.Errorf("解析 Chat SSE 数据失败: %w", err)
+		return false
+	}
+	chunk := *chunkOut
+	if chunk == nil {
+		s.streamFailed = true
+		s.streamError = fmt.Errorf("上游 Chat SSE 数据不是 JSON 对象")
+		return false
+	}
+
+	if mergeOpenAIUsageFromChunk(chunk, &s.streamUsage) {
+		s.hasStreamUsage = true
+	}
+
+	// 上游错误：只标记失败，事件由消费端统一写（ProcessStreamEvents 的
+	// BuildStreamErrorEvent 会按协议补终止序列）。不再伪造 message_stop。
+	if upstreamError, ok := chunk["error"]; ok && upstreamError != nil {
+		s.streamFailed = true
+		s.streamError = NewUpstreamStreamFailedError(upstreamreq.IsUpstreamModelCapacityErrorBody([]byte(jsonStr)), jsonStr)
+		return false
+	}
+	if choices, ok := chunk["choices"].([]interface{}); ok && len(choices) > 0 {
+		if len(choices) != 1 {
+			s.streamFailed = true
+			s.streamError = fmt.Errorf("Chat 转 Messages 不支持多个 choice")
+			return false
+		}
+		choice, ok := choices[0].(map[string]interface{})
+		if !ok || (choice["index"] != nil && choice["index"] != float64(0)) {
+			s.streamFailed = true
+			s.streamError = fmt.Errorf("Chat 转 Messages 只支持 index 为 0 的 choice")
+			return false
+		}
+	}
+	return true
+}
+
+// finishEmbedded 定稿嵌入思考标签的尾部；失败时写入 streamFailed/streamError 并返回 ok=false。
+// 事件拼接留在 ProcessLine：out 一旦传入未内联的函数，编译器就不能再用栈缓冲，每个流会多 1 次分配。
+func (s *chatToClaudeStreamState) finishEmbedded() ([]reasoningTextPart, bool) {
+	tail, err := s.embeddedReasoning.finish()
+	if err != nil {
+		s.streamFailed = true
+		s.streamError = err
+		return nil, false
+	}
+	return tail, true
+}
+
+// accumulateToolCall 按上游 index 聚合单个工具调用增量；元素不是对象时返回 ok=false。
+func (s *chatToClaudeStreamState) accumulateToolCall(tc interface{}) (*ToolCallAccumulator, bool) {
+	toolCall, ok := tc.(map[string]interface{})
+	if !ok {
+		return nil, false
+	}
+	index := 0
+	if idx, ok := toolCall["index"].(float64); ok {
+		index = int(idx)
+	}
+	acc, exists := s.toolCallAccumulator[index]
+	if !exists {
+		acc = &ToolCallAccumulator{BlockIndex: -1}
+		s.toolCallAccumulator[index] = acc
+	}
+	if id, ok := toolCall["id"].(string); ok {
+		acc.ID = id
+	}
+	if function, ok := toolCall["function"].(map[string]interface{}); ok {
+		if name, ok := function["name"].(string); ok {
+			acc.Name = name
+		}
+		if args, ok := function["arguments"].(string); ok {
+			acc.Arguments += args
+		}
+	}
+	s.assistantToolCalls[index] = types.OpenAIToolCall{
+		ID:   acc.ID,
+		Type: "function",
+		Function: types.OpenAIToolCallFunction{
+			Name:      acc.Name,
+			Arguments: acc.Arguments,
+		},
+	}
+	return acc, true
 }
 
 // Finish 流结束（[DONE] 或 scanner EOF）时的统一收尾，只执行一次。

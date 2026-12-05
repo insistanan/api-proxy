@@ -2,7 +2,6 @@ package conversation
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -10,6 +9,7 @@ import (
 	"time"
 
 	"insistanan/api-proxy/internal/dialogue/internal/syncstate"
+	"insistanan/api-proxy/internal/protocol/codec"
 )
 
 const (
@@ -206,6 +206,5 @@ func explicitIdentityKey(apiKind string, value string) string {
 
 // 分量分别编码；只规范协议名，客户端不透明 ID 保留大小写及分隔符。
 func encodeExplicitIdentity(apiKind, value, agentID string) string {
-	key, _ := json.Marshal([3]string{strings.ToLower(firstNonEmpty(strings.TrimSpace(apiKind), "unknown")), value, agentID})
-	return string(key)
+	return string(codec.MustMarshal([3]string{strings.ToLower(firstNonEmpty(strings.TrimSpace(apiKind), "unknown")), value, agentID}))
 }

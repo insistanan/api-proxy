@@ -2,6 +2,7 @@ package metrics
 
 import (
 	"fmt"
+	"insistanan/api-proxy/internal/storage/sqlitedb"
 	"time"
 )
 
@@ -18,7 +19,7 @@ func (s *SQLiteStore) SaveHistoricalKeys(apiType string, channelID string, keys 
 	if err != nil {
 		return fmt.Errorf("开启历史 Key 事务失败: %w", err)
 	}
-	defer tx.Rollback()
+	defer sqlitedb.Rollback(tx, "Metrics")
 
 	if _, err := tx.Exec(
 		`DELETE FROM channel_historical_keys WHERE api_type = ? AND channel_id = ?`,

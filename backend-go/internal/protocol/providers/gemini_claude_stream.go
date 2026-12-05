@@ -156,36 +156,9 @@ func (s *geminiToClaudeStreamState) emitMessageDelta(stopReason string) string {
 
 // ProcessChunk 处理一个上游 SSE data JSON，返回要发给客户端的 Claude SSE 事件。
 func (s *geminiToClaudeStreamState) ProcessChunk(jsonStr string) []string {
-	if err := contract.ResponseContent("gemini", []byte(jsonStr)); err != nil {
-		s.streamError = err
+	chunk, ok := s.decodeChunk(jsonStr)
+	if !ok {
 		return nil
-	}
-	if s.streamError != nil || s.messageStopped {
-		return nil
-	}
-	var chunk map[string]interface{}
-	if err := json.Unmarshal([]byte(jsonStr), &chunk); err != nil {
-		s.streamError = fmt.Errorf("解析 Gemini SSE 数据失败: %w", err)
-		return nil
-	}
-	if chunk == nil {
-		s.streamError = fmt.Errorf("上游 Gemini SSE 数据不是 JSON 对象")
-		return nil
-	}
-	if upstreamError, exists := chunk["error"]; exists && upstreamError != nil {
-		s.streamError = NewUpstreamStreamFailedError(upstreamreq.IsUpstreamModelCapacityErrorBody([]byte(jsonStr)), jsonStr)
-		return nil
-	}
-	if candidates, ok := chunk["candidates"].([]interface{}); ok && len(candidates) > 0 {
-		if len(candidates) != 1 {
-			s.streamError = fmt.Errorf("Gemini 转 Messages 不支持多个 candidate")
-			return nil
-		}
-		candidate, ok := candidates[0].(map[string]interface{})
-		if !ok || (candidate["index"] != nil && candidate["index"] != float64(0)) {
-			s.streamError = fmt.Errorf("Gemini 转 Messages 只支持 index 为 0 的 candidate")
-			return nil
-		}
 	}
 	// 定稿后仍可接收纯 usage 尾包，不再接收正文或工具调用。
 	if s.pendingStopReason != "" {
@@ -197,21 +170,7 @@ func (s *geminiToClaudeStreamState) ProcessChunk(jsonStr string) []string {
 
 	// 首次收到有效 chunk 时，提取 model 并发送 message_start
 	if !s.messageStartEmitted {
-		if m, ok := chunk["model"].(string); ok {
-			s.streamModel = m
-		}
-		s.messageStartEmitted = true
-		out = append(out, sse.Event{Name: "message_start", Payload: sse.ClaudeMessageStart{
-			Type: "message_start",
-			Message: sse.ClaudeMessage{
-				ID:      fmt.Sprintf("msg_%s", uuid.New().String()),
-				Type:    "message",
-				Role:    "assistant",
-				Content: []interface{}{},
-				Model:   s.streamModel,
-				Usage:   map[string]interface{}{"input_tokens": 0, "output_tokens": 1},
-			},
-		}}.Encode())
+		out = append(out, s.startMessage(chunk))
 	}
 
 	// usage 抓取必须在 candidates 守卫之前（见 struct 注释）。
@@ -251,71 +210,11 @@ func (s *geminiToClaudeStreamState) ProcessChunk(jsonStr string) []string {
 			continue
 		}
 
-		// 处理文本
 		if text, ok := part["text"].(string); ok {
-			if !s.textBlockStarted {
-				s.textBlockIndex = s.nextBlockIndex
-				s.nextBlockIndex++
-				out = append(out, sse.Event{Name: "content_block_start", Payload: sse.ClaudeContentBlockStart{
-					Type: "content_block_start", Index: s.textBlockIndex,
-					ContentBlock: sse.ClaudeTextBlock{Type: "text"},
-				}}.Encode())
-				s.textBlockStarted = true
-			}
-			if text != "" {
-				s.assistantText.WriteString(text)
-				s.shadowParts = append(s.shadowParts, cloneMapStringInterface(part))
-			}
-
-			out = append(out, sse.Event{Name: "content_block_delta", Payload: sse.ClaudeContentBlockDelta{
-				Type: "content_block_delta", Index: s.textBlockIndex,
-				Delta: sse.ClaudeTextDelta{Type: "text_delta", Text: text},
-			}}.Encode())
+			out = s.processTextPart(out, part, text)
 		}
-
-		// 处理函数调用
 		if fc, ok := part["functionCall"].(map[string]interface{}); ok {
-			name, _ := fc["name"].(string)
-			args := fc["args"]
-			streamToolCallKey, _ := fc["id"].(string)
-			if _, exists := s.seenStreamToolCalls[streamToolCallKey]; streamToolCallKey != "" && exists {
-				// Gemini 兼容网关可能在多个 chunk 重复发送同一个完整
-				// functionCall。它不是参数 delta，不能重复转成多个
-				// Claude tool_use 或 shadow tool call。
-				continue
-			}
-			if streamToolCallKey != "" {
-				s.seenStreamToolCalls[streamToolCallKey] = struct{}{}
-			}
-			out = append(out, s.closeTextBlock()...)
-
-			toolUseBlockIndex := s.nextBlockIndex
-			s.nextBlockIndex++
-			id, _ := fc["id"].(string)
-			if id == "" {
-				id = synthesizeGeminiToolCallID()
-				fc["id"] = id
-			}
-			s.hasToolCall = true
-			shadowPart := cloneMapStringInterface(part)
-			if shadowFC, ok := shadowPart["functionCall"].(map[string]interface{}); ok {
-				shadowFC["id"] = id
-			}
-			s.shadowParts = append(s.shadowParts, shadowPart)
-			s.shadowToolCalls = append(s.shadowToolCalls, GeminiShadowToolCall{
-				ID:               id,
-				Name:             name,
-				Args:             args,
-				ThoughtSignature: extractGeminiThoughtSignature(part),
-			})
-			s.toolUseParts = append(s.toolUseParts, types.ClaudeContent{
-				Type:  "tool_use",
-				ID:    id,
-				Name:  name,
-				Input: args,
-			})
-
-			out = append(out, processToolUsePart(id, name, args, toolUseBlockIndex)...)
+			out = s.processFunctionCallPart(out, part, fc)
 		}
 	}
 
@@ -331,6 +230,123 @@ func (s *geminiToClaudeStreamState) ProcessChunk(jsonStr string) []string {
 	}
 
 	return out
+}
+
+// decodeChunk 校验并解析上游 chunk；失败时写入 streamError 并返回 false。
+func (s *geminiToClaudeStreamState) decodeChunk(jsonStr string) (map[string]interface{}, bool) {
+	if err := contract.ResponseContent("gemini", []byte(jsonStr)); err != nil {
+		s.streamError = err
+		return nil, false
+	}
+	if s.streamError != nil || s.messageStopped {
+		return nil, false
+	}
+	var chunk map[string]interface{}
+	if err := json.Unmarshal([]byte(jsonStr), &chunk); err != nil {
+		s.streamError = fmt.Errorf("解析 Gemini SSE 数据失败: %w", err)
+		return nil, false
+	}
+	if chunk == nil {
+		s.streamError = fmt.Errorf("上游 Gemini SSE 数据不是 JSON 对象")
+		return nil, false
+	}
+	if upstreamError, exists := chunk["error"]; exists && upstreamError != nil {
+		s.streamError = NewUpstreamStreamFailedError(upstreamreq.IsUpstreamModelCapacityErrorBody([]byte(jsonStr)), jsonStr)
+		return nil, false
+	}
+	if candidates, ok := chunk["candidates"].([]interface{}); ok && len(candidates) > 0 {
+		if len(candidates) != 1 {
+			s.streamError = fmt.Errorf("Gemini 转 Messages 不支持多个 candidate")
+			return nil, false
+		}
+		candidate, ok := candidates[0].(map[string]interface{})
+		if !ok || (candidate["index"] != nil && candidate["index"] != float64(0)) {
+			s.streamError = fmt.Errorf("Gemini 转 Messages 只支持 index 为 0 的 candidate")
+			return nil, false
+		}
+	}
+	return chunk, true
+}
+
+func (s *geminiToClaudeStreamState) startMessage(chunk map[string]interface{}) string {
+	if m, ok := chunk["model"].(string); ok {
+		s.streamModel = m
+	}
+	s.messageStartEmitted = true
+	return sse.Event{Name: "message_start", Payload: sse.ClaudeMessageStart{
+		Type: "message_start",
+		Message: sse.ClaudeMessage{
+			ID:      fmt.Sprintf("msg_%s", uuid.New().String()),
+			Type:    "message",
+			Role:    "assistant",
+			Content: []interface{}{},
+			Model:   s.streamModel,
+			Usage:   map[string]interface{}{"input_tokens": 0, "output_tokens": 1},
+		},
+	}}.Encode()
+}
+
+func (s *geminiToClaudeStreamState) processTextPart(out []string, part map[string]interface{}, text string) []string {
+	if !s.textBlockStarted {
+		s.textBlockIndex = s.nextBlockIndex
+		s.nextBlockIndex++
+		out = append(out, sse.Event{Name: "content_block_start", Payload: sse.ClaudeContentBlockStart{
+			Type: "content_block_start", Index: s.textBlockIndex,
+			ContentBlock: sse.ClaudeTextBlock{Type: "text"},
+		}}.Encode())
+		s.textBlockStarted = true
+	}
+	if text != "" {
+		s.assistantText.WriteString(text)
+		s.shadowParts = append(s.shadowParts, cloneMapStringInterface(part))
+	}
+	return append(out, sse.Event{Name: "content_block_delta", Payload: sse.ClaudeContentBlockDelta{
+		Type: "content_block_delta", Index: s.textBlockIndex,
+		Delta: sse.ClaudeTextDelta{Type: "text_delta", Text: text},
+	}}.Encode())
+}
+
+func (s *geminiToClaudeStreamState) processFunctionCallPart(out []string, part, fc map[string]interface{}) []string {
+	name, _ := fc["name"].(string)
+	args := fc["args"]
+	streamToolCallKey, _ := fc["id"].(string)
+	if _, exists := s.seenStreamToolCalls[streamToolCallKey]; streamToolCallKey != "" && exists {
+		// Gemini 兼容网关可能在多个 chunk 重复发送同一个完整
+		// functionCall。它不是参数 delta，不能重复转成多个
+		// Claude tool_use 或 shadow tool call。
+		return out
+	}
+	if streamToolCallKey != "" {
+		s.seenStreamToolCalls[streamToolCallKey] = struct{}{}
+	}
+	out = append(out, s.closeTextBlock()...)
+
+	toolUseBlockIndex := s.nextBlockIndex
+	s.nextBlockIndex++
+	id, _ := fc["id"].(string)
+	if id == "" {
+		id = synthesizeGeminiToolCallID()
+		fc["id"] = id
+	}
+	s.hasToolCall = true
+	shadowPart := cloneMapStringInterface(part)
+	if shadowFC, ok := shadowPart["functionCall"].(map[string]interface{}); ok {
+		shadowFC["id"] = id
+	}
+	s.shadowParts = append(s.shadowParts, shadowPart)
+	s.shadowToolCalls = append(s.shadowToolCalls, GeminiShadowToolCall{
+		ID:               id,
+		Name:             name,
+		Args:             args,
+		ThoughtSignature: extractGeminiThoughtSignature(part),
+	})
+	s.toolUseParts = append(s.toolUseParts, types.ClaudeContent{
+		Type:  "tool_use",
+		ID:    id,
+		Name:  name,
+		Input: args,
+	})
+	return append(out, processToolUsePart(id, name, args, toolUseBlockIndex)...)
 }
 
 // Finish 只负责流终态与关块，缓存登记由 provider 在交付后处理。

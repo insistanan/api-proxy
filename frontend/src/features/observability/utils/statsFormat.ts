@@ -1,17 +1,11 @@
 import type { RequestStatsSummary } from '@/types/metrics'
+import { formatDuration } from '@/shared/utils/format'
 
-const compactFormatter = new Intl.NumberFormat('zh-CN', { notation: 'compact', maximumFractionDigits: 1 })
 const numberFormatter = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 1 })
 
-export const formatCompactNumber = (value?: number): string => compactFormatter.format(value || 0)
 export const formatStatNumber = (value?: number): string => numberFormatter.format(value || 0)
 
-export function formatStatMs(value?: number): string {
-  if (!value || value <= 0) return '--'
-  if (value < 1000) return `${Math.round(value)} ms`
-  if (value < 60000) return `${(value / 1000).toFixed(value < 10000 ? 2 : 1)} s`
-  return `${(value / 60000).toFixed(1)} min`
-}
+export const formatStatMs = (value?: number): string => formatDuration(value)
 
 export const formatStatPercent = (value?: number): string => `${(value || 0).toFixed(1)}%`
 

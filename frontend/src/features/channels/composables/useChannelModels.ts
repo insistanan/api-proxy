@@ -28,6 +28,47 @@ const MODEL_PROBE_CONCURRENCY = 4
 const sortedModelOptions = (ids: string[]): ModelOption[] =>
   ids.sort().map(value => ({ title: value, value }))
 
+// 限制多密钥探测并发，避免一次打开下拉就占满浏览器与上游连接；isCurrent 失效后丢弃迟到结果。
+async function probeKeyModels(
+  keys: string[],
+  baseUrl: string,
+  serviceType: Parameters<typeof fetchUpstreamModels>[2],
+  requestOptions: Parameters<typeof fetchUpstreamModels>[3],
+  statuses: Map<string, KeyModelsStatus>,
+  isCurrent: () => boolean
+): Promise<Set<string>> {
+  const fetchKeyModels = async (apiKey: string) => {
+    statuses.set(apiKey, { loading: true, success: false })
+    try {
+      const response = await fetchUpstreamModels(baseUrl, apiKey, serviceType, requestOptions)
+      if (!isCurrent()) return []
+      statuses.set(apiKey, { loading: false, success: true, statusCode: 200, modelCount: response.data.length })
+      return response.data
+    } catch (error) {
+      if (!isCurrent()) return []
+      statuses.set(apiKey, {
+        loading: false,
+        success: false,
+        statusCode: error instanceof ApiError ? error.status : 0,
+        error: error instanceof Error ? error.message : '未知错误'
+      })
+      return []
+    }
+  }
+
+  const modelIds = new Set<string>()
+  let nextKey = 0
+  const workerCount = Math.min(MODEL_PROBE_CONCURRENCY, keys.length)
+  await Promise.all(Array.from({ length: workerCount }, async () => {
+    while (isCurrent()) {
+      const apiKey = keys[nextKey++]
+      if (apiKey === undefined) return
+      for (const model of await fetchKeyModels(apiKey)) modelIds.add(model.id)
+    }
+  }))
+  return modelIds
+}
+
 export function useChannelModels(
   props: ChannelModalProps,
   form: ChannelFormState,
@@ -149,45 +190,9 @@ export function useChannelModels(
     fetchingModels.value = true
     fetchModelsError.value = ''
 
-    const fetchKeyModels = async (apiKey: string) => {
-      keyModelsStatus.value.set(apiKey, { loading: true, success: false })
-
-      try {
-        const response = await fetchUpstreamModels(baseUrl, apiKey, serviceType, requestOptions)
-        if (revision !== modelRequestRevision) return []
-
-        keyModelsStatus.value.set(apiKey, {
-          loading: false,
-          success: true,
-          statusCode: 200,
-          modelCount: response.data.length
-        })
-
-        return response.data
-      } catch (error) {
-        if (revision !== modelRequestRevision) return []
-        keyModelsStatus.value.set(apiKey, {
-          loading: false,
-          success: false,
-          statusCode: error instanceof ApiError ? error.status : 0,
-          error: error instanceof Error ? error.message : '未知错误'
-        })
-        return []
-      }
-    }
-
     try {
-      // 限制多密钥探测并发，避免一次打开下拉就占满浏览器与上游连接。
-      const modelIds = new Set<string>()
-      let nextKey = 0
-      const workerCount = Math.min(MODEL_PROBE_CONCURRENCY, uncheckedKeys.length)
-      await Promise.all(Array.from({ length: workerCount }, async () => {
-        while (revision === modelRequestRevision) {
-          const apiKey = uncheckedKeys[nextKey++]
-          if (apiKey === undefined) return
-          for (const model of await fetchKeyModels(apiKey)) modelIds.add(model.id)
-        }
-      }))
+      const isCurrent = () => revision === modelRequestRevision
+      const modelIds = await probeKeyModels(uncheckedKeys, baseUrl, serviceType, requestOptions, keyModelsStatus.value, isCurrent)
       if (revision !== modelRequestRevision) return
       for (const option of targetModelOptions.value) modelIds.add(option.value)
       targetModelOptions.value = sortedModelOptions([...modelIds])

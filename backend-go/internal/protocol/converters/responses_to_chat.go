@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
 	"insistanan/api-proxy/internal/protocol/types"
 )
 
@@ -194,68 +193,68 @@ func ConvertResponsesToOpenAIChatRequestWithOptions(modelName string, inputRawJS
 	root := gjson.ParseBytes(inputRawJSON)
 
 	// 设置 model
-	out, _ = sjson.Set(out, "model", modelName)
+	out = mustSet(out, "model", modelName)
 
 	// 设置 stream
-	out, _ = sjson.Set(out, "stream", stream)
+	out = mustSet(out, "stream", stream)
 
 	// 如果是流式请求，添加 stream_options 以获取 usage 信息
 	if stream {
-		out, _ = sjson.Set(out, "stream_options.include_usage", true)
+		out = mustSet(out, "stream_options.include_usage", true)
 	}
 
 	for _, key := range []string{"prompt_cache_key", "prompt_cache_retention"} {
 		if value := root.Get(key); value.Exists() {
-			out, _ = sjson.Set(out, key, value.Value())
+			out = mustSet(out, key, value.Value())
 		}
 	}
 	// 映射生成参数
 	if maxTokens := root.Get("max_output_tokens"); maxTokens.Exists() {
-		out, _ = sjson.Set(out, "max_tokens", maxTokens.Int())
+		out = mustSet(out, "max_tokens", maxTokens.Int())
 	} else if maxTokens := root.Get("max_tokens"); maxTokens.Exists() {
-		out, _ = sjson.Set(out, "max_tokens", maxTokens.Int())
+		out = mustSet(out, "max_tokens", maxTokens.Int())
 	}
 
 	if temperature := root.Get("temperature"); temperature.Exists() {
-		out, _ = sjson.Set(out, "temperature", temperature.Float())
+		out = mustSet(out, "temperature", temperature.Float())
 	}
 
 	if topP := root.Get("top_p"); topP.Exists() {
-		out, _ = sjson.Set(out, "top_p", topP.Float())
+		out = mustSet(out, "top_p", topP.Float())
 	}
 
 	// 频率/存在惩罚直传（Responses 与 Chat 同名同语义）。
 	if v := root.Get("frequency_penalty"); v.Exists() && v.Float() != 0 {
-		out, _ = sjson.Set(out, "frequency_penalty", v.Float())
+		out = mustSet(out, "frequency_penalty", v.Float())
 	}
 	if v := root.Get("presence_penalty"); v.Exists() && v.Float() != 0 {
-		out, _ = sjson.Set(out, "presence_penalty", v.Float())
+		out = mustSet(out, "presence_penalty", v.Float())
 	}
 
 	// stop：Responses 的 stop（string 或数组）直传 Chat stop。
 	if stop := root.Get("stop"); stop.Exists() {
 		if stop.Type == gjson.String {
 			if stop.String() != "" {
-				out, _ = sjson.Set(out, "stop", []string{stop.String()})
+				out = mustSet(out, "stop", []string{stop.String()})
 			}
 		} else if stop.IsArray() && len(stop.Array()) > 0 {
 			stops := make([]string, 0, len(stop.Array()))
 			for _, item := range stop.Array() {
 				stops = append(stops, item.String())
 			}
-			out, _ = sjson.Set(out, "stop", stops)
+			out = mustSet(out, "stop", stops)
 		}
 	}
 
 	if user := root.Get("user"); user.Exists() {
-		out, _ = sjson.Set(out, "user", user.String())
+		out = mustSet(out, "user", user.String())
 	}
 
 	// 转换 instructions → system message
 	if instructions := root.Get("instructions"); instructions.Exists() && instructions.String() != "" {
 		systemMessage := `{"role":"system","content":""}`
-		systemMessage, _ = sjson.Set(systemMessage, "content", instructions.String())
-		out, _ = sjson.SetRaw(out, "messages.-1", systemMessage)
+		systemMessage = mustSet(systemMessage, "content", instructions.String())
+		out = mustSetRaw(out, "messages.-1", systemMessage)
 	}
 
 	// 转换 input 数组 → messages
@@ -265,8 +264,8 @@ func ConvertResponsesToOpenAIChatRequestWithOptions(modelName string, inputRawJS
 		} else if input.Type == gjson.String {
 			// 简单字符串输入
 			msg := `{"role":"user","content":""}`
-			msg, _ = sjson.Set(msg, "content", input.String())
-			out, _ = sjson.SetRaw(out, "messages.-1", msg)
+			msg = mustSet(msg, "content", input.String())
+			out = mustSetRaw(out, "messages.-1", msg)
 		}
 	}
 
@@ -276,7 +275,7 @@ func ConvertResponsesToOpenAIChatRequestWithOptions(modelName string, inputRawJS
 	if err := json.Unmarshal(inputRawJSON, &request); err == nil {
 		if toolDefinitions, err := collectResponsesToolDefinitions(request["tools"], request["input"]); err == nil && len(toolDefinitions) > 0 {
 			if chatTools, err := responsesToolDefinitionsToOpenAIChatTools(toolDefinitions); err == nil && len(chatTools) > 0 {
-				out, _ = sjson.Set(out, "tools", chatTools)
+				out = mustSet(out, "tools", chatTools)
 				toolsConverted = true
 			}
 		}
@@ -287,35 +286,38 @@ func ConvertResponsesToOpenAIChatRequestWithOptions(modelName string, inputRawJS
 	// 转换 reasoning.effort → reasoning_effort
 	if reasoningEffort := root.Get("reasoning.effort"); reasoningEffort.Exists() {
 		// 调用方已通过 ValidateResponsesToOpenAIChatRequest 校验该值。
-		effort, _ := NormalizeReasoningEffortForConstrainedUpstream(reasoningEffort.String())
+		effort, err := NormalizeReasoningEffortForConstrainedUpstream(reasoningEffort.String())
+		if err != nil {
+			panic(fmt.Sprintf("reasoning.effort 未经校验: %v", err))
+		}
 		switch effort {
 		case "none":
-			out, _ = sjson.Set(out, "reasoning_effort", "none")
+			out = mustSet(out, "reasoning_effort", "none")
 		case "auto":
 			// Chat Completions 没有 auto 值；省略字段即使用上游默认值。
 		case "minimal":
-			out, _ = sjson.Set(out, "reasoning_effort", "minimal")
+			out = mustSet(out, "reasoning_effort", "minimal")
 		case "low":
-			out, _ = sjson.Set(out, "reasoning_effort", "low")
+			out = mustSet(out, "reasoning_effort", "low")
 		case "medium":
-			out, _ = sjson.Set(out, "reasoning_effort", "medium")
+			out = mustSet(out, "reasoning_effort", "medium")
 		case "high":
-			out, _ = sjson.Set(out, "reasoning_effort", "high")
+			out = mustSet(out, "reasoning_effort", "high")
 		case "xhigh":
-			out, _ = sjson.Set(out, "reasoning_effort", "xhigh")
+			out = mustSet(out, "reasoning_effort", "xhigh")
 		case "max":
-			out, _ = sjson.Set(out, "reasoning_effort", "max")
+			out = mustSet(out, "reasoning_effort", "max")
 		}
 	}
 
 	// 转换 tool_choice
 	if toolsConverted {
 		if parallelToolCalls := root.Get("parallel_tool_calls"); parallelToolCalls.Exists() {
-			out, _ = sjson.Set(out, "parallel_tool_calls", parallelToolCalls.Bool())
+			out = mustSet(out, "parallel_tool_calls", parallelToolCalls.Bool())
 		}
 		if toolChoice := root.Get("tool_choice"); toolChoice.Exists() {
 			if normalized, ok := normalizeResponsesToolChoiceForChat(toolChoice); ok {
-				out, _ = sjson.Set(out, "tool_choice", normalized)
+				out = mustSet(out, "tool_choice", normalized)
 			}
 		}
 	}
@@ -435,7 +437,7 @@ func convertInputArrayToMessagesWithOptions(input gjson.Result, out string, _ bo
 		if len(pendingToolCalls) > 0 {
 			assistant["tool_calls"] = pendingToolCalls
 		}
-		out, _ = sjson.Set(out, "messages.-1", assistant)
+		out = mustSet(out, "messages.-1", assistant)
 		assistant = nil
 		pendingReasoning.Reset()
 		pendingToolCalls = nil
@@ -500,22 +502,22 @@ func convertMessageItem(item gjson.Result, out string) string {
 	role := normalizeResponsesMessageRole(item.Get("role").String())
 
 	message := `{"role":"","content":""}`
-	message, _ = sjson.Set(message, "role", role)
+	message = mustSet(message, "role", role)
 
 	content := item.Get("content")
 	if content.Exists() {
 		if content.IsArray() {
 			messageContent := convertResponsesContentArrayToOpenAIContent(content)
 			if messageContent != nil {
-				message, _ = sjson.Set(message, "content", messageContent)
+				message = mustSet(message, "content", messageContent)
 			}
 		} else if content.Type == gjson.String {
 			// content 是字符串
-			message, _ = sjson.Set(message, "content", content.String())
+			message = mustSet(message, "content", content.String())
 		}
 	}
 
-	out, _ = sjson.SetRaw(out, "messages.-1", message)
+	out = mustSetRaw(out, "messages.-1", message)
 	return out
 }
 
@@ -555,7 +557,7 @@ func convertFunctionCallItem(item gjson.Result) interface{} {
 	toolCall := `{"id":"","type":"function","function":{"name":"","arguments":"{}"}}`
 
 	if callID := item.Get("call_id"); callID.Exists() {
-		toolCall, _ = sjson.Set(toolCall, "id", callID.String())
+		toolCall = mustSet(toolCall, "id", callID.String())
 	}
 
 	name := item.Get("name").String()
@@ -569,13 +571,13 @@ func convertFunctionCallItem(item gjson.Result) interface{} {
 		}
 	}
 	if strings.TrimSpace(name) != "" {
-		toolCall, _ = sjson.Set(toolCall, "function.name", name)
+		toolCall = mustSet(toolCall, "function.name", name)
 	}
 
 	if itemType == "custom_tool_call" {
-		toolCall, _ = sjson.Set(toolCall, "function.arguments", buildCustomToolCallArguments(item))
+		toolCall = mustSet(toolCall, "function.arguments", buildCustomToolCallArguments(item))
 	} else if arguments := stringifyResponsesArguments(item.Get("arguments")); arguments != "" {
-		toolCall, _ = sjson.Set(toolCall, "function.arguments", arguments)
+		toolCall = mustSet(toolCall, "function.arguments", arguments)
 	}
 
 	return gjson.Parse(toolCall).Value()
@@ -633,12 +635,12 @@ func convertFunctionCallOutputItem(item gjson.Result, out string) string {
 	toolMessage := `{"role":"tool","tool_call_id":"","content":""}`
 
 	if callID := item.Get("call_id"); callID.Exists() {
-		toolMessage, _ = sjson.Set(toolMessage, "tool_call_id", callID.String())
+		toolMessage = mustSet(toolMessage, "tool_call_id", callID.String())
 	}
 
-	toolMessage, _ = sjson.Set(toolMessage, "content", stringifyResponsesToolOutputResult(item))
+	toolMessage = mustSet(toolMessage, "content", stringifyResponsesToolOutputResult(item))
 
-	out, _ = sjson.SetRaw(out, "messages.-1", toolMessage)
+	out = mustSetRaw(out, "messages.-1", toolMessage)
 	return out
 }
 
@@ -686,7 +688,7 @@ func convertToolsToOpenAIFormat(tools gjson.Result, out string) (string, bool) {
 	})
 
 	if len(chatCompletionsTools) > 0 {
-		out, _ = sjson.Set(out, "tools", chatCompletionsTools)
+		out = mustSet(out, "tools", chatCompletionsTools)
 		return out, true
 	}
 
@@ -701,11 +703,6 @@ func pruneOpenAIChatToolControlFields(out string) string {
 		return out
 	}
 
-	var err error
-	out, err = sjson.Delete(out, "tool_choice")
-	if err != nil {
-		return out
-	}
-	out, _ = sjson.Delete(out, "parallel_tool_calls")
-	return out
+	out = mustDelete(out, "tool_choice")
+	return mustDelete(out, "parallel_tool_calls")
 }

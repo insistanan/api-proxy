@@ -194,19 +194,7 @@ func (s *Service) listDSH(ctx context.Context, profile string, discover bool) (L
 	}
 	if discover {
 		for _, address := range indexes {
-			var index struct {
-				Format  int             `json:"format"`
-				Title   json.RawMessage `json:"title"`
-				Plugins []struct {
-					Name        string          `json:"name"`
-					Description json.RawMessage `json:"description"`
-					Versions    []struct {
-						Version          string                                             `json:"version"`
-						PublishTimestamp *int64                                             `json:"publishTimestamp"`
-						Source           struct{ Type, Registry, URL, Commit, Path string } `json:"source"`
-					} `json:"versions"`
-				} `json:"plugins"`
-			}
+			var index dshIndex
 			if err := s.fetch(ctx, address, &index); err != nil {
 				return listing, fmt.Errorf("读取 DSH 索引 %s 失败: %w", address, err)
 			}
@@ -221,39 +209,10 @@ func (s *Service) listDSH(ctx context.Context, profile string, discover bool) (L
 					return listing, fmt.Errorf("DSH 索引版本列表为空: %s", plugin.Name)
 				}
 				for _, version := range plugin.Versions {
-					if !exactVersion.MatchString(version.Version) {
-						return listing, fmt.Errorf("DSH 索引版本必须为精确 SemVer")
+					entry, err := parseDSHIndexEntry(address, profile, plugin.Name, plugin.Description, version)
+					if err != nil {
+						return listing, err
 					}
-					if version.PublishTimestamp == nil || *version.PublishTimestamp < 0 {
-						return listing, fmt.Errorf("DSH 索引缺少有效发布时间")
-					}
-					entry := Entry{ID: fmt.Sprintf("%x", sha256.Sum256([]byte(address+"\x00"+plugin.Name+"@"+version.Version))), Name: plugin.Name, Version: version.Version, Marketplace: address, Scope: profile, Installable: profile != "desktop"}
-					if len(plugin.Description) > 0 {
-						description := gjson.ParseBytes(plugin.Description)
-						entry.Description = description.String()
-						if description.IsObject() {
-							entry.Description = firstValue(description, "zh-CN", "zh", "en")
-						}
-					}
-					if version.Source.Type == "npm" {
-						entry.Target = plugin.Name + "@" + version.Version
-						if version.Source.Registry != "" {
-							parsed, err := url.Parse(version.Source.Registry)
-							if err != nil || parsed.Scheme != "https" || parsed.User != nil || parsed.Host == "" {
-								return listing, fmt.Errorf("DSH npm registry 必须为 HTTPS")
-							}
-							entry.Target += "\n" + version.Source.Registry
-						}
-					} else if version.Source.Type == "git" {
-						target, err := dshGitTarget(version.Source.URL, version.Source.Commit, version.Source.Path)
-						if err != nil {
-							return listing, err
-						}
-						entry.Target = target
-					} else {
-						return listing, fmt.Errorf("未知 DSH 插件来源类型")
-					}
-					entry.ID = fmt.Sprintf("%x", sha256.Sum256([]byte(address+"\x00"+entry.Name+"\x00"+entry.Version+"\x00"+entry.Target)))
 					listing.Available = append(listing.Available, entry)
 				}
 			}
@@ -269,6 +228,62 @@ func (s *Service) listDSH(ctx context.Context, profile string, discover bool) (L
 	}
 	listing.Notices = append(listing.Notices, "DSH 不内置市场索引。可在发现页安装指定版本，也可替换已安装版本；保留已有停用选择。已选中表示加载配置，实际加载、版本兼容性及失败恢复由 DSH 判定。")
 	return listing, nil
+}
+
+// dshIndex 是 DSH 市场索引（format 1）。
+type dshIndex struct {
+	Format  int             `json:"format"`
+	Title   json.RawMessage `json:"title"`
+	Plugins []struct {
+		Name        string            `json:"name"`
+		Description json.RawMessage   `json:"description"`
+		Versions    []dshIndexVersion `json:"versions"`
+	} `json:"plugins"`
+}
+
+type dshIndexVersion struct {
+	Version          string                                             `json:"version"`
+	PublishTimestamp *int64                                             `json:"publishTimestamp"`
+	Source           struct{ Type, Registry, URL, Commit, Path string } `json:"source"`
+}
+
+// parseDSHIndexEntry 校验索引中的单个版本并构造可安装条目；ID 由来源、包名、版本和安装目标决定。
+func parseDSHIndexEntry(address, profile, name string, rawDescription json.RawMessage, version dshIndexVersion) (Entry, error) {
+	if !exactVersion.MatchString(version.Version) {
+		return Entry{}, fmt.Errorf("DSH 索引版本必须为精确 SemVer")
+	}
+	if version.PublishTimestamp == nil || *version.PublishTimestamp < 0 {
+		return Entry{}, fmt.Errorf("DSH 索引缺少有效发布时间")
+	}
+	entry := Entry{Name: name, Version: version.Version, Marketplace: address, Scope: profile, Installable: profile != "desktop"}
+	if len(rawDescription) > 0 {
+		description := gjson.ParseBytes(rawDescription)
+		entry.Description = description.String()
+		if description.IsObject() {
+			entry.Description = firstValue(description, "zh-CN", "zh", "en")
+		}
+	}
+	switch version.Source.Type {
+	case "npm":
+		entry.Target = name + "@" + version.Version
+		if version.Source.Registry != "" {
+			parsed, err := url.Parse(version.Source.Registry)
+			if err != nil || parsed.Scheme != "https" || parsed.User != nil || parsed.Host == "" {
+				return Entry{}, fmt.Errorf("DSH npm registry 必须为 HTTPS")
+			}
+			entry.Target += "\n" + version.Source.Registry
+		}
+	case "git":
+		target, err := dshGitTarget(version.Source.URL, version.Source.Commit, version.Source.Path)
+		if err != nil {
+			return Entry{}, err
+		}
+		entry.Target = target
+	default:
+		return Entry{}, fmt.Errorf("未知 DSH 插件来源类型")
+	}
+	entry.ID = fmt.Sprintf("%x", sha256.Sum256([]byte(address+"\x00"+entry.Name+"\x00"+entry.Version+"\x00"+entry.Target)))
+	return entry, nil
 }
 
 // 与原生管理器共享排他锁；绝不接管现有锁或遗留 pnpm 运行记录。

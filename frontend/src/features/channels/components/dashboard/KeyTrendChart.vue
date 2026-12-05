@@ -59,6 +59,7 @@ import { useChartPreference, type ChartDuration } from '@/shared/composables/use
 import { useToast } from '@/shared/composables/useToast'
 import { useChartColors } from '@/shared/theme'
 import { formatShortDateTime } from '@/shared/utils/datetime'
+import { formatTokenCount } from '@/shared/utils/format'
 
 const apexchart = VueApexCharts
 
@@ -197,11 +198,7 @@ const getDashArray = (): number | number[] => {
   return dashArray.length > 0 ? dashArray : 0
 }
 
-const formatNumber = (num: number): string => {
-  if (num >= 1000000) return (num / 1000000).toFixed(1) + 'M'
-  if (num >= 1000) return (num / 1000).toFixed(1) + 'K'
-  return num.toFixed(0)
-}
+const formatNumber = (num: number): string => formatTokenCount(num)
 
 const formatAxisValue = (val: number, mode: ViewMode): string => {
   switch (mode) {

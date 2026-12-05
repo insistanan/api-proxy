@@ -80,11 +80,17 @@ func HandleMultiChannelFailover(
 
 		upstream := selection.Upstream
 		channelIndex := selection.ChannelIndex
-		// releaseReservation 仅释放 in-flight 预留，探测名额
-		// 由 recordChannelHealth 记账释放。
-		releaseReservation := func() {
-			if selection != nil && selection.Permit != nil {
+		// releaseAttempt 结束本次渠道尝试：释放 in-flight 预留，按显式 Health 记熔断账
+		// （探测名额随记账释放），最后释放许可句柄。
+		// 注意：上游实际 ActiveRequests 仍由 ProfileManager 独立维护。
+		releaseAttempt := func(result UpstreamAttemptResult) {
+			if selection.Permit != nil {
 				selection.Permit.ReleaseReservation()
+			}
+			recordChannelHealth(channelScheduler, kind, channelIndex, result.Health, result.Attempted, apiType, selection.Permit)
+			if selection.Permit != nil {
+				selection.Permit.Release()
+				selection.Permit = nil
 			}
 		}
 
@@ -96,45 +102,20 @@ func HandleMultiChannelFailover(
 
 		result := trySelectedChannel(selection)
 		if result.Handled {
-			// 请求已完成（成功或已写回非 failover 错误），释放选渠预留。
-			// 注意：上游实际 ActiveRequests 仍由 ProfileManager 独立维护。
-			releaseReservation()
-			// 渠道级熔断记账只消费显式 Health 结果，不从
-			// SuccessKey / LastError 推断；Unset 视为契约缺陷，跳过记账并可见。
-			recordChannelHealth(channelScheduler, kind, channelIndex, result.Health, result.Attempted, apiType, selection.Permit)
-			if selection.Permit != nil {
-				selection.Permit.Release()
-				selection.Permit = nil
-			}
+			// 请求已完成（成功或已写回非 failover 错误）。熔断记账只消费显式 Health，
+			// 不从 SuccessKey / LastError 推断；Unset 视为契约缺陷，跳过记账并可见。
+			releaseAttempt(result)
 			if onHandled != nil {
 				onHandled(selection, result)
 			}
 			// 只有真正成功的请求才设置 Trace 亲和，匿名渠道以显式成功状态识别
 			if result.SuccessKey != "" || result.Health == channelHealthSuccess {
-				// 仅在以下情况设置会话级亲和：
-				// 1. 该会话没有亲和记录（新会话）
-				// 2. 当前选择的原因是 trace_affinity（续期现有亲和）
-				// 3. 当前选择的原因不是 trace_affinity，但该会话原来的亲和渠道在本次已失败（failover后建立新亲和）
-				shouldSetAffinity := false
-				affinityMgr := channelScheduler.GetTraceAffinityManager()
-				if affinityMgr == nil {
-					shouldSetAffinity = true
-				} else {
-					if _, hasAffinity := affinityMgr.GetPreferredChannelForKind(string(kind), conversationID); !hasAffinity {
-						// 情况1：新会话，建立亲和
-						shouldSetAffinity = true
-					} else if selection.Reason == "trace_affinity" {
-						// 情况2：使用了亲和渠道成功，续期
-						shouldSetAffinity = true
-					} else {
-						// 情况3：检查原亲和渠道是否在本次失败
-						if oldChannelIdx, ok := affinityMgr.GetPreferredChannelForKind(string(kind), conversationID); ok {
-							if failedChannels[oldChannelIdx] {
-								// 原亲和渠道失败，允许建立新亲和
-								shouldSetAffinity = true
-							}
-						}
-					}
+				// 设置会话级亲和的条件：新会话；按 trace_affinity 选中（续期）；
+				// 或原亲和渠道本次已失败（failover 后建立新亲和）。
+				shouldSetAffinity := true
+				if affinityMgr := channelScheduler.GetTraceAffinityManager(); affinityMgr != nil {
+					oldChannelIdx, hasAffinity := affinityMgr.GetPreferredChannelForKind(string(kind), conversationID)
+					shouldSetAffinity = !hasAffinity || selection.Reason == "trace_affinity" || failedChannels[oldChannelIdx]
 				}
 
 				if shouldSetAffinity {
@@ -145,15 +126,9 @@ func HandleMultiChannelFailover(
 			return
 		}
 
-		// 当前渠道失败，释放预留后再尝试下一渠道，避免”失败渠道”继续占负载。
-		releaseReservation()
+		// 当前渠道失败，先结束本次尝试再选下一渠道，避免失败渠道继续占负载。
+		releaseAttempt(result)
 		failedChannels[channelIndex] = true
-		// 渠道级熔断记账只消费显式 Health 结果。
-		recordChannelHealth(channelScheduler, kind, channelIndex, result.Health, result.Attempted, apiType, selection.Permit)
-		if selection.Permit != nil {
-			selection.Permit.Release()
-			selection.Permit = nil
-		}
 
 		if result.AbortFailover {
 			// 显式映射目标不可用且未启用 Fuzzy：不转入下一渠道，直接按该错误结束。

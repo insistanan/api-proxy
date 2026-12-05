@@ -1,5 +1,5 @@
 // 技能目录：列表与位置数据、筛选分页、显示语言切换及列表级操作（同步、导入、开关 Agent、复制、删除）。
-import { computed, ref, watch } from 'vue'
+import { computed, ref, watch, type Ref } from 'vue'
 import { api } from '@/api'
 import type { ManagedSkill, SkillLanguage, SkillLocation } from '@/api'
 import { useToast } from '@/shared/composables/useToast'
@@ -35,34 +35,23 @@ const fileToBase64 = (file: File) =>
     reader.readAsDataURL(file)
   })
 
-export function createSkillsCatalog(channels: TranslationCatalog) {
-  const { showToast } = useToast()
-  const { copyText } = useClipboard()
+type ShowToast = ReturnType<typeof useToast>['showToast']
 
-  const loading = ref(false)
-  const syncing = ref(false)
-  const consolidating = ref(false)
-  const togglingKey = ref('')
-  const error = ref('')
-  const query = ref('')
-  const agentFilter = ref('project')
-  const groupFilter = ref('')
-  const locations = ref<SkillLocation[]>([])
-  const skills = ref<ManagedSkill[]>([])
-  const manifest = ref<Record<string, string[]>>({})
-  const managedAgents = ref<string[]>([])
-  const selectedSkill = ref<ManagedSkill | null>(null)
-  const displayLanguage = ref<SkillLanguage>('zh')
-  const importDialog = ref(false)
-  const importFile = ref<File | null>(null)
-  const importTargets = ref<string[]>([])
-  const importing = ref(false)
-  const copyDialog = ref(false)
-  const copyTargets = ref<string[]>([])
-  const copying = ref(false)
-  const deleteDialog = ref(false)
-  const deleting = ref(false)
+interface SkillsViewSources {
+  locations: Ref<SkillLocation[]>
+  skills: Ref<ManagedSkill[]>
+  manifest: Ref<Record<string, string[]>>
+  managedAgents: Ref<string[]>
+  selectedSkill: Ref<ManagedSkill | null>
+  displayLanguage: Ref<SkillLanguage>
+  query: Ref<string>
+  agentFilter: Ref<string>
+  groupFilter: Ref<string>
+}
 
+// 列表派生视图：筛选项、搜索、分页与 Agent 开关状态。须在 setup 中同步调用。
+function createSkillsView(sources: SkillsViewSources) {
+  const { locations, skills, manifest, managedAgents, selectedSkill, displayLanguage, query, agentFilter, groupFilter } = sources
   const agentOptions = computed(() => [
     { title: '全部来源', value: '' },
     ...locations.value.map(location => ({ title: sourceName(location.agent), value: location.key }))
@@ -132,97 +121,22 @@ export function createSkillsCatalog(channels: TranslationCatalog) {
   const displaySkillName = (skill: ManagedSkill) => skillNameInLanguage(skill, displayLanguage.value)
   const displaySkillDescription = (skill: ManagedSkill) => skillDescriptionInLanguage(skill, displayLanguage.value)
 
-  const loadSkills = async () => {
-    loading.value = true
-    error.value = ''
-    try {
-      const data = await api.getSkills()
-      locations.value = data.locations
-      skills.value = data.skills
-      manifest.value = data.manifest ?? {}
-      managedAgents.value = data.managedAgents ?? []
-      try {
-        await channels.loadTranslationChannels()
-        await channels.loadTranslationAvailability()
-      } catch (channelError) {
-        channels.translationChannels.value = []
-        error.value =
-          channelError instanceof Error
-            ? `Skills 已加载，但翻译渠道不可用：${channelError.message}`
-            : 'Skills 已加载，但翻译渠道不可用'
-      }
-    } catch (loadError) {
-      error.value = loadError instanceof Error ? loadError.message : '加载 Skills 失败'
-    } finally {
-      loading.value = false
-    }
+  return {
+    agentOptions, groupOptions, writableLocations, extraInstallLocations, copyTargetLocations, filteredSkills,
+    skillsPage, skillsPageSize, skillsPageCount, visibleSkills, managedAgentItems, isAgentEnabled, isAgentCopyMissing,
+    displaySkillName, displaySkillDescription
   }
+}
 
-  const toggleSkillAgent = async (skillName: string, agentKey: string) => {
-    const lockKey = `${skillName}:${agentKey}`
-    if (togglingKey.value) return
-    const nextEnabled = !isAgentEnabled(skillName, agentKey)
-    togglingKey.value = lockKey
-    try {
-      const res = await api.toggleSkillAgent(skillName, agentKey, nextEnabled)
-      manifest.value = res.manifest ?? {}
-      const label = AGENT_SHORT_LABELS[agentKey] || agentKey
-      showToast(`${skillName} 已在 ${label} ${nextEnabled ? '启用并同步' : '禁用并移除'}`, 'success')
-      await loadSkills()
-    } catch (toggleError) {
-      showToast(toggleError instanceof Error ? toggleError.message : '切换 Skill Agent 状态失败', 'error')
-      await loadSkills()
-    } finally {
-      togglingKey.value = ''
-    }
-  }
+interface SkillBatchDeps {
+  skills: Ref<ManagedSkill[]>
+  visibleSkills: { value: ManagedSkill[] }
+  loadSkills: () => Promise<void>
+  showToast: ShowToast
+}
 
-  const syncManifest = async () => {
-    if (syncing.value) return
-    syncing.value = true
-    try {
-      const res = await api.syncSkills()
-      const { synced, removed, skipped, errors } = res.report
-      const summary = `同步 ${synced}，清理 ${removed}，跳过 ${skipped}${errors?.length ? `，失败 ${errors.length}` : ''}`
-      showToast([summary, ...(errors ?? [])].join('\n'), errors?.length ? 'warning' : 'success')
-      await loadSkills()
-    } catch (syncError) {
-      showToast(syncError instanceof Error ? syncError.message : '同步 Skills 失败', 'error')
-    } finally {
-      syncing.value = false
-    }
-  }
-
-  const openImport = () => {
-    importFile.value = null
-    importTargets.value = []
-    importDialog.value = true
-  }
-
-  const consolidateInstalledSkills = async () => {
-    if (consolidating.value) return
-    consolidating.value = true
-    try {
-      const { imported, duplicates, errors } = await api.consolidateSkills()
-      const summary = imported ? `已收集 ${imported} 个新 Skill` : '没有需要收集的新 Skill'
-      const skipped = duplicates ? `，跳过 ${duplicates} 个同名来源` : ''
-      showToast([`${summary}${skipped}`, ...(errors ?? [])].join('\n'), errors?.length ? 'warning' : 'success')
-      await loadSkills()
-    } catch (consolidateError) {
-      showToast(consolidateError instanceof Error ? consolidateError.message : '收集本机 Skill 失败', 'error')
-    } finally {
-      consolidating.value = false
-    }
-  }
-
-  const filterByAgent = (locationKey: string) => {
-    agentFilter.value = agentFilter.value === locationKey ? '' : locationKey
-  }
-  const filterByGroup = (group: string) => {
-    groupFilter.value = groupFilter.value === group ? '' : group
-  }
-
-  // ============== 批量选择与批量分组 ==============
+// 批量选择、分组、删除与复制；选择按 Skill 名聚合。
+function createSkillBatchOps({ skills, visibleSkills, loadSkills, showToast }: SkillBatchDeps) {
   // 选择按 Skill 名聚合：同名 Skill 的分组是项目级共享元数据，跨目录副本视为同一条。
   const selectedNames = ref<Set<string>>(new Set())
   const groupDialog = ref(false)
@@ -280,7 +194,6 @@ export function createSkillsCatalog(channels: TranslationCatalog) {
     }
   }
 
-  // ============== 批量删除 ==============
   const batchDeleteDialog = ref(false)
   const batchDeleting = ref(false)
   const openBatchDelete = () => {
@@ -319,7 +232,6 @@ export function createSkillsCatalog(channels: TranslationCatalog) {
     }
   }
 
-  // ============== 批量复制到其他 Agent ==============
   const batchCopyDialog = ref(false)
   const batchCopyTargets = ref<string[]>([])
   const batchCopying = ref(false)
@@ -367,6 +279,38 @@ export function createSkillsCatalog(channels: TranslationCatalog) {
     } finally {
       batchCopying.value = false
     }
+  }
+
+  return {
+    selectedNames, selectedCount, isNameSelected, toggleSelectName, allVisibleSelected, toggleSelectAllVisible, clearSelection,
+    groupDialog, groupInput, groupSaving, openBatchGroup, applyBatchGroup,
+    batchDeleteDialog, batchDeleting, openBatchDelete, deleteBatchSkills,
+    batchCopyDialog, batchCopyTargets, batchCopying, openBatchCopy, applyBatchCopy
+  }
+}
+
+interface SkillItemDeps {
+  selectedSkill: Ref<ManagedSkill | null>
+  loadSkills: () => Promise<void>
+  showToast: ShowToast
+}
+
+// 单个 Skill 的导入、复制与删除对话框。
+function createSkillItemOps({ selectedSkill, loadSkills, showToast }: SkillItemDeps) {
+  const importDialog = ref(false)
+  const importFile = ref<File | null>(null)
+  const importTargets = ref<string[]>([])
+  const importing = ref(false)
+  const copyDialog = ref(false)
+  const copyTargets = ref<string[]>([])
+  const copying = ref(false)
+  const deleteDialog = ref(false)
+  const deleting = ref(false)
+
+  const openImport = () => {
+    importFile.value = null
+    importTargets.value = []
+    importDialog.value = true
   }
 
   const importSelected = async () => {
@@ -430,81 +374,131 @@ export function createSkillsCatalog(channels: TranslationCatalog) {
     }
   }
 
+  return {
+    importDialog, importFile, importTargets, importing, copyDialog, copyTargets, copying, deleteDialog, deleting,
+    openImport, importSelected, openCopy, openSelectedCopy, copySelected, confirmDelete, deleteSelected
+  }
+}
+
+export function createSkillsCatalog(channels: TranslationCatalog) {
+  const { showToast } = useToast()
+  const { copyText } = useClipboard()
+
+  const loading = ref(false)
+  const syncing = ref(false)
+  const consolidating = ref(false)
+  const togglingKey = ref('')
+  const error = ref('')
+  const query = ref('')
+  const agentFilter = ref('project')
+  const groupFilter = ref('')
+  const locations = ref<SkillLocation[]>([])
+  const skills = ref<ManagedSkill[]>([])
+  const manifest = ref<Record<string, string[]>>({})
+  const managedAgents = ref<string[]>([])
+  const selectedSkill = ref<ManagedSkill | null>(null)
+  const displayLanguage = ref<SkillLanguage>('zh')
+  const view = createSkillsView({ locations, skills, manifest, managedAgents, selectedSkill, displayLanguage, query, agentFilter, groupFilter })
+  const { isAgentEnabled } = view
+
+  const loadSkills = async () => {
+    loading.value = true
+    error.value = ''
+    try {
+      const data = await api.getSkills()
+      locations.value = data.locations
+      skills.value = data.skills
+      manifest.value = data.manifest ?? {}
+      managedAgents.value = data.managedAgents ?? []
+      try {
+        await channels.loadTranslationChannels()
+        await channels.loadTranslationAvailability()
+      } catch (channelError) {
+        channels.translationChannels.value = []
+        error.value =
+          channelError instanceof Error
+            ? `Skills 已加载，但翻译渠道不可用：${channelError.message}`
+            : 'Skills 已加载，但翻译渠道不可用'
+      }
+    } catch (loadError) {
+      error.value = loadError instanceof Error ? loadError.message : '加载 Skills 失败'
+    } finally {
+      loading.value = false
+    }
+  }
+
+  const toggleSkillAgent = async (skillName: string, agentKey: string) => {
+    const lockKey = `${skillName}:${agentKey}`
+    if (togglingKey.value) return
+    const nextEnabled = !isAgentEnabled(skillName, agentKey)
+    togglingKey.value = lockKey
+    try {
+      const res = await api.toggleSkillAgent(skillName, agentKey, nextEnabled)
+      manifest.value = res.manifest ?? {}
+      const label = AGENT_SHORT_LABELS[agentKey] || agentKey
+      showToast(`${skillName} 已在 ${label} ${nextEnabled ? '启用并同步' : '禁用并移除'}`, 'success')
+      await loadSkills()
+    } catch (toggleError) {
+      showToast(toggleError instanceof Error ? toggleError.message : '切换 Skill Agent 状态失败', 'error')
+      await loadSkills()
+    } finally {
+      togglingKey.value = ''
+    }
+  }
+
+  const syncManifest = async () => {
+    if (syncing.value) return
+    syncing.value = true
+    try {
+      const res = await api.syncSkills()
+      const { synced, removed, skipped, errors } = res.report
+      const summary = `同步 ${synced}，清理 ${removed}，跳过 ${skipped}${errors?.length ? `，失败 ${errors.length}` : ''}`
+      showToast([summary, ...(errors ?? [])].join('\n'), errors?.length ? 'warning' : 'success')
+      await loadSkills()
+    } catch (syncError) {
+      showToast(syncError instanceof Error ? syncError.message : '同步 Skills 失败', 'error')
+    } finally {
+      syncing.value = false
+    }
+  }
+
+  const consolidateInstalledSkills = async () => {
+    if (consolidating.value) return
+    consolidating.value = true
+    try {
+      const { imported, duplicates, errors } = await api.consolidateSkills()
+      const summary = imported ? `已收集 ${imported} 个新 Skill` : '没有需要收集的新 Skill'
+      const skipped = duplicates ? `，跳过 ${duplicates} 个同名来源` : ''
+      showToast([`${summary}${skipped}`, ...(errors ?? [])].join('\n'), errors?.length ? 'warning' : 'success')
+      await loadSkills()
+    } catch (consolidateError) {
+      showToast(consolidateError instanceof Error ? consolidateError.message : '收集本机 Skill 失败', 'error')
+    } finally {
+      consolidating.value = false
+    }
+  }
+
+  const filterByAgent = (locationKey: string) => {
+    agentFilter.value = agentFilter.value === locationKey ? '' : locationKey
+  }
+  const filterByGroup = (group: string) => {
+    groupFilter.value = groupFilter.value === group ? '' : group
+  }
+
+  const batch = createSkillBatchOps({ skills, visibleSkills: view.visibleSkills, loadSkills, showToast })
+  const items = createSkillItemOps({ selectedSkill, loadSkills, showToast })
+
   const copySkillPath = (path: string) => {
     void copyText(path, '路径已复制')
   }
 
   return {
-    loading,
-    syncing,
-    consolidating,
-    togglingKey,
-    error,
-    query,
-    agentFilter,
-    groupFilter,
-    locations,
-    skills,
-    selectedSkill,
-    displayLanguage,
-    importDialog,
-    importFile,
-    importTargets,
-    importing,
-    copyDialog,
-    copyTargets,
-    copying,
-    deleteDialog,
-    deleting,
-    agentOptions,
-    groupOptions,
-    writableLocations,
-    copyTargetLocations,
-    filteredSkills,
-    skillsPage,
-    skillsPageSize,
-    skillsPageCount,
-    visibleSkills,
-    managedAgentItems,
-    isAgentEnabled,
-    isAgentCopyMissing,
-    displaySkillName,
-    displaySkillDescription,
-    loadSkills,
-    toggleSkillAgent,
-    syncManifest,
-    extraInstallLocations,
-    openImport,
-    consolidateInstalledSkills,
-    filterByAgent,
-    filterByGroup,
-    selectedNames,
-    selectedCount,
-    isNameSelected,
-    toggleSelectName,
-    allVisibleSelected,
-    toggleSelectAllVisible,
-    clearSelection,
-    groupDialog,
-    groupInput,
-    groupSaving,
-    openBatchGroup,
-    applyBatchGroup,
-    batchDeleteDialog,
-    batchDeleting,
-    openBatchDelete,
-    deleteBatchSkills,
-    batchCopyDialog,
-    batchCopyTargets,
-    batchCopying,
-    openBatchCopy,
-    applyBatchCopy,
-    importSelected,
-    openCopy,
-    openSelectedCopy,
-    copySelected,
-    confirmDelete,
-    deleteSelected,
+    loading, syncing, consolidating, togglingKey, error, query, agentFilter, groupFilter, locations, skills,
+    selectedSkill, displayLanguage,
+    ...view,
+    loadSkills, toggleSkillAgent, syncManifest, consolidateInstalledSkills, filterByAgent, filterByGroup,
+    ...batch,
+    ...items,
     copySkillPath
   }
 }

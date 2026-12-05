@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -528,7 +529,7 @@ func migrateContentSafetyConfig(settings *ContentSafetyConfig, rawJSON []byte) b
 		settings.SensitiveInfo.Enabled = false
 		changed = true
 	}
-	if legacyAPIKey && !containsString(settings.Credential.EnabledRules, CredentialRuleAPIKey) {
+	if legacyAPIKey && !slices.Contains(settings.Credential.EnabledRules, CredentialRuleAPIKey) {
 		settings.Credential.EnabledRules = append(settings.Credential.EnabledRules, CredentialRuleAPIKey)
 		if !credentialExists {
 			settings.Credential.Enabled = legacySensitiveInfoEnabled
@@ -567,15 +568,6 @@ func migrateContentSafetyConfig(settings *ContentSafetyConfig, rawJSON []byte) b
 
 func isNullJSON(raw []byte) bool {
 	return strings.TrimSpace(string(raw)) == "null"
-}
-
-func containsString(values []string, target string) bool {
-	for _, value := range values {
-		if value == target {
-			return true
-		}
-	}
-	return false
 }
 
 // migrateOldFormatIn 在候选上迁移旧格式配置，返回是否有迁移。

@@ -128,47 +128,10 @@ func (st *chatToResponsesState) closeFuncBlocks() []sse.Event {
 			outputIndex += 1
 		}
 
-		switch itemType {
-		case "custom_tool_call":
-			// response.custom_tool_call_input.done：自定义工具的参数终止事件，
-			// input 携带还原后的自由文本（与 function_call_arguments.done 互斥）。
-			out = append(out, sse.Event{Name: "response.custom_tool_call_input.done", Payload: sse.ResponsesCustomToolCallInputDone{
-				Type: "response.custom_tool_call_input.done", SequenceNumber: st.seqNext(), ItemID: itemID,
-				OutputIndex: outputIndex, Input: argumentValue,
-			}})
-		case "function_call":
-			// response.function_call_arguments.done（function 与 tool_search 沿用）
-			doneName := itemName
-			if doneName == "" {
-				doneName = openAIChatToolSearchName
-			}
-			out = append(out, sse.Event{Name: "response.function_call_arguments.done", Payload: sse.ResponsesFunctionCallArgsDone{
-				Type: "response.function_call_arguments.done", SequenceNumber: st.seqNext(), ItemID: itemID,
-				Name: doneName, OutputIndex: outputIndex, Arguments: args,
-			}})
+		if ev, ok := st.funcDoneEvent(itemType, itemID, itemName, outputIndex, args, argumentValue); ok {
+			out = append(out, ev)
 		}
-
-		// response.output_item.done for function/custom tool call
-		item := map[string]interface{}{
-			"id": itemID, "type": itemType, "status": st.Completion.Status,
-			"arguments": "", "call_id": callID,
-		}
-		switch itemType {
-		case "custom_tool_call":
-			item["name"] = itemName
-			delete(item, "arguments")
-			item["input"] = argumentValue
-		case "tool_search_call":
-			delete(item, "name")
-			item["execution"] = execution
-			item["arguments"] = argumentValue
-		default:
-			item["name"] = itemName
-			item["arguments"] = argumentValue
-			if namespace != "" {
-				item["namespace"] = namespace
-			}
-		}
+		item := buildFuncOutputItem(itemID, itemType, itemName, namespace, execution, argumentValue, callID, st.Completion.Status)
 		out = append(out, sse.Event{Name: "response.output_item.done", Payload: sse.ResponsesOutputItemDone{
 			Type: "response.output_item.done", SequenceNumber: st.seqNext(), OutputIndex: outputIndex, Item: item,
 		}})
@@ -176,6 +139,53 @@ func (st *chatToResponsesState) closeFuncBlocks() []sse.Event {
 
 	st.InFuncBlock = false
 	return out
+}
+
+// funcDoneEvent 生成工具调用的参数终止事件：custom_tool_call 发 custom_tool_call_input.done（input 为还原后的自由文本），
+// function_call（含 tool_search 沿用）发 function_call_arguments.done；其他类型不发。
+func (st *chatToResponsesState) funcDoneEvent(itemType, itemID, itemName string, outputIndex int, args string, argumentValue interface{}) (sse.Event, bool) {
+	switch itemType {
+	case "custom_tool_call":
+		return sse.Event{Name: "response.custom_tool_call_input.done", Payload: sse.ResponsesCustomToolCallInputDone{
+			Type: "response.custom_tool_call_input.done", SequenceNumber: st.seqNext(), ItemID: itemID,
+			OutputIndex: outputIndex, Input: argumentValue,
+		}}, true
+	case "function_call":
+		doneName := itemName
+		if doneName == "" {
+			doneName = openAIChatToolSearchName
+		}
+		return sse.Event{Name: "response.function_call_arguments.done", Payload: sse.ResponsesFunctionCallArgsDone{
+			Type: "response.function_call_arguments.done", SequenceNumber: st.seqNext(), ItemID: itemID,
+			Name: doneName, OutputIndex: outputIndex, Arguments: args,
+		}}, true
+	}
+	return sse.Event{}, false
+}
+
+// buildFuncOutputItem 组装工具调用 output_item.done 的 item。
+func buildFuncOutputItem(itemID, itemType, itemName, namespace string, execution, argumentValue interface{}, callID, status string) map[string]interface{} {
+	item := map[string]interface{}{
+		"id": itemID, "type": itemType, "status": status,
+		"arguments": "", "call_id": callID,
+	}
+	switch itemType {
+	case "custom_tool_call":
+		item["name"] = itemName
+		delete(item, "arguments")
+		item["input"] = argumentValue
+	case "tool_search_call":
+		delete(item, "name")
+		item["execution"] = execution
+		item["arguments"] = argumentValue
+	default:
+		item["name"] = itemName
+		item["arguments"] = argumentValue
+		if namespace != "" {
+			item["namespace"] = namespace
+		}
+	}
+	return item
 }
 
 // generateCompletedEvents 生成完成事件
@@ -209,50 +219,65 @@ func (st *chatToResponsesState) generateCompletedEvents(originalRequestRawJSON [
 		resp["incomplete_details"] = map[string]interface{}{"reason": st.Completion.Reason}
 	}
 
-	// 注入原始请求字段
-	if originalRequestRawJSON != nil {
-		req := gjson.ParseBytes(originalRequestRawJSON)
-		if v := req.Get("instructions"); v.Exists() {
-			resp["instructions"] = v.String()
-		}
-		if v := req.Get("max_output_tokens"); v.Exists() {
-			resp["max_output_tokens"] = v.Int()
-		}
-		if v := req.Get("model"); v.Exists() {
-			resp["model"] = v.String()
-		}
-		if v := req.Get("parallel_tool_calls"); v.Exists() {
-			resp["parallel_tool_calls"] = v.Bool()
-		}
-		if v := req.Get("previous_response_id"); v.Exists() {
-			resp["previous_response_id"] = v.String()
-		}
-		if v := req.Get("reasoning"); v.Exists() {
-			resp["reasoning"] = v.Value()
-		}
-		if v := req.Get("temperature"); v.Exists() {
-			resp["temperature"] = v.Float()
-		}
-		if v := req.Get("tool_choice"); v.Exists() {
-			resp["tool_choice"] = v.Value()
-		}
-		if v := req.Get("tools"); v.Exists() {
-			resp["tools"] = v.Value()
-		}
-		if v := req.Get("top_p"); v.Exists() {
-			resp["top_p"] = v.Float()
-		}
-		if v := req.Get("metadata"); v.Exists() {
-			resp["metadata"] = v.Value()
-		}
+	injectCompletedRequestFields(resp, originalRequestRawJSON)
+	if outputs := st.buildCompletedOutputs(); len(outputs) > 0 {
+		resp["output"] = outputs
 	}
+	resp["usage"] = st.buildCompletedUsage()
 
-	// 构建 output 数组
+	event := "response." + st.Completion.Status
+	out = append(out, sse.Event{Name: event, Payload: sse.ResponsesLifecycle{
+		Type: event, SequenceNumber: st.seqNext(), Response: resp,
+	}})
+	return out
+}
+
+// injectCompletedRequestFields 把原始请求中的回显字段写入完成事件的 response。
+func injectCompletedRequestFields(resp map[string]interface{}, originalRequestRawJSON []byte) {
+	if originalRequestRawJSON == nil {
+		return
+	}
+	req := gjson.ParseBytes(originalRequestRawJSON)
+	if v := req.Get("instructions"); v.Exists() {
+		resp["instructions"] = v.String()
+	}
+	if v := req.Get("max_output_tokens"); v.Exists() {
+		resp["max_output_tokens"] = v.Int()
+	}
+	if v := req.Get("model"); v.Exists() {
+		resp["model"] = v.String()
+	}
+	if v := req.Get("parallel_tool_calls"); v.Exists() {
+		resp["parallel_tool_calls"] = v.Bool()
+	}
+	if v := req.Get("previous_response_id"); v.Exists() {
+		resp["previous_response_id"] = v.String()
+	}
+	if v := req.Get("reasoning"); v.Exists() {
+		resp["reasoning"] = v.Value()
+	}
+	if v := req.Get("temperature"); v.Exists() {
+		resp["temperature"] = v.Float()
+	}
+	if v := req.Get("tool_choice"); v.Exists() {
+		resp["tool_choice"] = v.Value()
+	}
+	if v := req.Get("tools"); v.Exists() {
+		resp["tools"] = v.Value()
+	}
+	if v := req.Get("top_p"); v.Exists() {
+		resp["top_p"] = v.Float()
+	}
+	if v := req.Get("metadata"); v.Exists() {
+		resp["metadata"] = v.Value()
+	}
+}
+
+// buildCompletedOutputs 按 reasoning、message、function_call（按索引升序）的顺序构建 output 数组。
+func (st *chatToResponsesState) buildCompletedOutputs() []interface{} {
 	var outputs []interface{}
-
-	// reasoning item（如果有）
 	if st.ReasoningBuf.Len() > 0 || st.ReasoningPartAdded {
-		r := map[string]interface{}{
+		outputs = append(outputs, map[string]interface{}{
 			"id":     st.ReasoningItemID,
 			"type":   "reasoning",
 			"status": st.Completion.Status,
@@ -261,13 +286,10 @@ func (st *chatToResponsesState) generateCompletedEvents(originalRequestRawJSON [
 				"text": st.ReasoningBuf.String(),
 			}},
 			"content": []interface{}{map[string]interface{}{"type": "reasoning_text", "text": st.ReasoningBuf.String()}},
-		}
-		outputs = append(outputs, r)
+		})
 	}
-
-	// message item（如果有文本）
 	if st.TextBuf.Len() > 0 || st.CurrentMsgID != "" {
-		m := map[string]interface{}{
+		outputs = append(outputs, map[string]interface{}{
 			"id":     st.CurrentMsgID,
 			"type":   "message",
 			"status": st.Completion.Status,
@@ -278,64 +300,52 @@ func (st *chatToResponsesState) generateCompletedEvents(originalRequestRawJSON [
 				"text":        st.TextBuf.String(),
 			}},
 			"role": "assistant",
-		}
-		outputs = append(outputs, m)
+		})
 	}
-
-	// function_call items
-	if len(st.FuncArgsBuf) > 0 {
-		idxs := make([]int, 0, len(st.FuncArgsBuf))
-		for idx := range st.FuncArgsBuf {
-			idxs = append(idxs, idx)
-		}
-		for i := 0; i < len(idxs); i++ {
-			for j := i + 1; j < len(idxs); j++ {
-				if idxs[j] < idxs[i] {
-					idxs[i], idxs[j] = idxs[j], idxs[i]
-				}
+	if len(st.FuncArgsBuf) == 0 {
+		return outputs
+	}
+	idxs := make([]int, 0, len(st.FuncArgsBuf))
+	for idx := range st.FuncArgsBuf {
+		idxs = append(idxs, idx)
+	}
+	for i := 0; i < len(idxs); i++ {
+		for j := i + 1; j < len(idxs); j++ {
+			if idxs[j] < idxs[i] {
+				idxs[i], idxs[j] = idxs[j], idxs[i]
 			}
 		}
-		for _, idx := range idxs {
-			args := ""
-			if b := st.FuncArgsBuf[idx]; b != nil {
-				args = b.String()
-			}
-			callID := st.FuncCallIDs[idx]
-			name := st.FuncNames[idx]
-			item := buildChatToolCallOutputItem(callID, name, args, st.CustomTools)
-			item["status"] = st.Completion.Status
-			outputs = append(outputs, item)
+	}
+	for _, idx := range idxs {
+		args := ""
+		if b := st.FuncArgsBuf[idx]; b != nil {
+			args = b.String()
 		}
+		item := buildChatToolCallOutputItem(st.FuncCallIDs[idx], st.FuncNames[idx], args, st.CustomTools)
+		item["status"] = st.Completion.Status
+		outputs = append(outputs, item)
 	}
+	return outputs
+}
 
-	if len(outputs) > 0 {
-		resp["output"] = outputs
-	}
-
-	// 添加 usage（完整支持多格式详细字段，参考 claude-code-hub）
+// buildCompletedUsage 构建完成事件的 usage。基础字段始终输出（即使为 0），
+// 以便 handler 的 patchResponsesCompletedEventUsage / injectResponsesUsageToCompletedEvent 检测并替换为本地估算值。
+func (st *chatToResponsesState) buildCompletedUsage() map[string]interface{} {
 	reasoningTokens := st.ReasoningTokens
 	if reasoningTokens == 0 && st.ReasoningBuf.Len() > 0 {
 		reasoningTokens = int64(st.ReasoningBuf.Len() / 4)
 	}
-
-	// 始终添加基础 usage 字段，即使值为 0
-	// 这样 handler 可以检测到 usage 存在，并在需要时用本地估算值替换 0 值
-	// 参见 handler.go 中的 patchResponsesCompletedEventUsage 和 injectResponsesUsageToCompletedEvent
 	usage := map[string]interface{}{
 		"input_tokens":  st.InputTokens,
 		"output_tokens": st.OutputTokens,
 		"total_tokens":  st.InputTokens + st.OutputTokens,
 	}
-
-	// 可选的详情字段，仅在有值时添加
 	if st.CachedTokens > 0 {
 		usage["input_tokens_details"] = map[string]interface{}{"cached_tokens": st.CachedTokens}
 	}
 	if reasoningTokens > 0 {
 		usage["output_tokens_details"] = map[string]interface{}{"reasoning_tokens": reasoningTokens}
 	}
-
-	// Claude 缓存 TTL 细分字段
 	if st.CacheCreationTokens > 0 {
 		usage["cache_creation_input_tokens"] = st.CacheCreationTokens
 	}
@@ -351,11 +361,5 @@ func (st *chatToResponsesState) generateCompletedEvents(originalRequestRawJSON [
 	if st.CacheTTL != "" {
 		usage["cache_ttl"] = st.CacheTTL
 	}
-	resp["usage"] = usage
-
-	event := "response." + st.Completion.Status
-	out = append(out, sse.Event{Name: event, Payload: sse.ResponsesLifecycle{
-		Type: event, SequenceNumber: st.seqNext(), Response: resp,
-	}})
-	return out
+	return usage
 }

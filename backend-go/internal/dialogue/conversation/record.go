@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+
+	"insistanan/api-proxy/internal/infra/utils"
 )
 
 func cloneRecord(src *Record) *Record {
@@ -48,12 +50,7 @@ func firstNonEmpty(values ...string) string {
 }
 
 func truncate(value string, limit int) string {
-	value = strings.TrimSpace(value)
-	runes := []rune(value)
-	if limit <= 0 || len(runes) <= limit {
-		return value
-	}
-	return string(runes[:limit]) + "..."
+	return utils.TruncateRunes(strings.TrimSpace(value), limit)
 }
 
 func generateID(prefix string) (string, error) {

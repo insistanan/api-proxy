@@ -34,6 +34,17 @@ func (step candidateAttempt) retryCompatibility(
 
 	retrySucceeded := false
 	finishRetryContentSafety := step.finishRetryPreparation
+	// retry 以 body 在同一候选重试一次并写回最新响应；restoreAfter 控制未中止时是否恢复原请求体。
+	retry := func(body []byte, restoreAfter bool, logs compatRetryLogs) *UpstreamAttemptResult {
+		RestoreRequestBody(c, body)
+		retryResult := a.retrySameCandidateRequest(upstreamCopy, apiKey, proxyURL)
+		var aborted *UpstreamAttemptResult
+		resp, respBodyBytes, retrySucceeded, aborted = applyCompatibilityRetryResult(retryResult, resp, respBodyBytes, retrySucceeded, apiType, logs, finishRetryContentSafety)
+		if aborted == nil && restoreAfter {
+			RestoreRequestBody(c, requestBody)
+		}
+		return aborted
+	}
 
 	// 兼容部分严格的 OpenAI 协议网关：首次明确拒绝 prompt_cache_key 时，
 	// 使用同一渠道、BaseURL 和 API key 移除该字段后重试一次，并记住能力。
@@ -45,16 +56,12 @@ func (step candidateAttempt) retryCompatibility(
 			log.Printf("[%s-ChannelCapability] 持久化 prompt_cache_key 能力失败: %v", apiType, err)
 		}
 
-		RestoreRequestBody(c, requestBody)
-		retryResult := a.retrySameCandidateRequest(upstreamCopy, apiKey, proxyURL)
-		var aborted *UpstreamAttemptResult
-		resp, respBodyBytes, retrySucceeded, aborted = applyCompatibilityRetryResult(retryResult, resp, respBodyBytes, retrySucceeded, apiType, compatRetryLogs{
+		if aborted := retry(requestBody, false, compatRetryLogs{
 			component:     "ChannelCapability",
 			buildAction:   "重建无 prompt_cache_key 请求失败",
 			sendAction:    "无 prompt_cache_key 重试失败",
 			prepareAction: "准备无 prompt_cache_key 请求失败",
-		}, finishRetryContentSafety)
-		if aborted != nil {
+		}); aborted != nil {
 			return resp, respBodyBytes, retrySucceeded, aborted
 		}
 	}
@@ -72,16 +79,12 @@ func (step candidateAttempt) retryCompatibility(
 			log.Printf("[%s-ChannelCapability] 持久化 reasoning_content 能力失败: %v", apiType, err)
 		}
 
-		RestoreRequestBody(c, requestBody)
-		retryResult := a.retrySameCandidateRequest(upstreamCopy, apiKey, proxyURL)
-		var aborted *UpstreamAttemptResult
-		resp, respBodyBytes, retrySucceeded, aborted = applyCompatibilityRetryResult(retryResult, resp, respBodyBytes, retrySucceeded, apiType, compatRetryLogs{
+		if aborted := retry(requestBody, false, compatRetryLogs{
 			component:     "ChannelCapability",
 			buildAction:   "重建 reasoning_content 兼容请求失败",
 			sendAction:    "reasoning_content 兼容重试失败",
 			prepareAction: "准备 reasoning_content 兼容请求失败",
-		}, finishRetryContentSafety)
-		if aborted != nil {
+		}); aborted != nil {
 			return resp, respBodyBytes, retrySucceeded, aborted
 		}
 	}
@@ -94,20 +97,15 @@ func (step candidateAttempt) retryCompatibility(
 			log.Printf("[%s-ContentPolicy] 构建等价 JSON 转义请求失败: %v", apiType, escapeErr)
 		} else if changed {
 			log.Printf("[%s-ContentPolicy] 使用等价 JSON Unicode 转义在同一渠道重试一次", apiType)
-			RestoreRequestBody(c, escapedBody)
-			retryResult := a.retrySameCandidateRequest(upstreamCopy, apiKey, proxyURL)
-			var aborted *UpstreamAttemptResult
-			resp, respBodyBytes, retrySucceeded, aborted = applyCompatibilityRetryResult(retryResult, resp, respBodyBytes, retrySucceeded, apiType, compatRetryLogs{
+			if aborted := retry(escapedBody, true, compatRetryLogs{
 				component:     "ContentPolicy",
 				buildAction:   "重建转义请求失败",
 				sendAction:    "转义请求重试失败",
 				prepareAction: "准备转义请求失败",
 				successAction: "等价 JSON 转义重试成功",
-			}, finishRetryContentSafety)
-			if aborted != nil {
+			}); aborted != nil {
 				return resp, respBodyBytes, retrySucceeded, aborted
 			}
-			RestoreRequestBody(c, requestBody)
 		}
 	}
 
@@ -118,20 +116,15 @@ func (step candidateAttempt) retryCompatibility(
 		if applied {
 			log.Printf("[%s-Rectifier] 触发 Thinking 签名整流重试 (移除了 %d 个 thinking 块, %d 个 redacted_thinking 块, %d 个 signature 字段, topLevelThinkingRemoved=%v)",
 				apiType, stats.RemovedThinkingBlocks, stats.RemovedRedactedThinkingBlocks, stats.RemovedSignatureFields, stats.RemovedTopLevelThinking)
-			RestoreRequestBody(c, rectifiedBody)
-			retryResult := a.retrySameCandidateRequest(upstreamCopy, apiKey, proxyURL)
-			var aborted *UpstreamAttemptResult
-			resp, respBodyBytes, retrySucceeded, aborted = applyCompatibilityRetryResult(retryResult, resp, respBodyBytes, retrySucceeded, apiType, compatRetryLogs{
+			if aborted := retry(rectifiedBody, true, compatRetryLogs{
 				component:     "Rectifier",
 				buildAction:   "重建签名整流请求失败",
 				sendAction:    "签名整流重试失败",
 				prepareAction: "准备签名整流请求失败",
 				successAction: "Thinking 签名整流重试成功",
-			}, finishRetryContentSafety)
-			if aborted != nil {
+			}); aborted != nil {
 				return resp, respBodyBytes, retrySucceeded, aborted
 			}
-			RestoreRequestBody(c, requestBody)
 		}
 	}
 
@@ -142,20 +135,15 @@ func (step candidateAttempt) retryCompatibility(
 		if applied {
 			log.Printf("[%s-Rectifier] 触发 Thinking Budget 整流重试 (budget: %d -> %d, max_tokens: %d -> %d)",
 				apiType, stats.PreviousBudgetTokens, stats.NewBudgetTokens, stats.PreviousMaxTokens, stats.NewMaxTokens)
-			RestoreRequestBody(c, rectifiedBody)
-			retryResult := a.retrySameCandidateRequest(upstreamCopy, apiKey, proxyURL)
-			var aborted *UpstreamAttemptResult
-			resp, respBodyBytes, retrySucceeded, aborted = applyCompatibilityRetryResult(retryResult, resp, respBodyBytes, retrySucceeded, apiType, compatRetryLogs{
+			if aborted := retry(rectifiedBody, true, compatRetryLogs{
 				component:     "Rectifier",
 				buildAction:   "重建 Budget 整流请求失败",
 				sendAction:    "Budget 整流重试失败",
 				prepareAction: "准备 Budget 整流请求失败",
 				successAction: "Thinking Budget 整流重试成功",
-			}, finishRetryContentSafety)
-			if aborted != nil {
+			}); aborted != nil {
 				return resp, respBodyBytes, retrySucceeded, aborted
 			}
-			RestoreRequestBody(c, requestBody)
 		}
 	}
 
@@ -166,20 +154,15 @@ func (step candidateAttempt) retryCompatibility(
 		sanitizedBody, modified, count := mediasanitizer.SanitizeImagesWithMarker(requestBody)
 		if modified {
 			log.Printf("[%s-MediaSanitizer] 捕获模型模态拒绝错误，已将 %d 处图片降级为纯文本占位符并在同一渠道重试", apiType, count)
-			RestoreRequestBody(c, sanitizedBody)
-			retryResult := a.retrySameCandidateRequest(upstreamCopy, apiKey, proxyURL)
-			var aborted *UpstreamAttemptResult
-			resp, respBodyBytes, retrySucceeded, aborted = applyCompatibilityRetryResult(retryResult, resp, respBodyBytes, retrySucceeded, apiType, compatRetryLogs{
+			if aborted := retry(sanitizedBody, true, compatRetryLogs{
 				component:     "MediaSanitizer",
 				buildAction:   "重建图片降级请求失败",
 				sendAction:    "图片降级重试失败",
 				prepareAction: "准备图片降级请求失败",
 				successAction: "图片降级重试成功",
-			}, finishRetryContentSafety)
-			if aborted != nil {
+			}); aborted != nil {
 				return resp, respBodyBytes, retrySucceeded, aborted
 			}
-			RestoreRequestBody(c, requestBody)
 		}
 	}
 

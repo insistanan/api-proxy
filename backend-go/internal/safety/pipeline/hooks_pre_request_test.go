@@ -898,3 +898,90 @@ func TestStreamCandidatesKeepIndependentCodeBlocks(t *testing.T) {
 		t.Fatalf("不同候选的正文示例均应放行: %v", err)
 	}
 }
+
+// TestCustomRulesOverlapMaskWithoutLeakOrFailure 锁定两条自定义规则命中区间重叠时：
+// 请求不失败，且每个被任一规则命中过的字符都被掩码；重叠命中合并为先开始者规则的\n// 一个占位符，避免两个占位符背靠背被校验判为粘连。
+func TestCustomRulesOverlapMaskWithoutLeakOrFailure(t *testing.T) {
+	settings := config.DefaultContentSafetyConfig()
+	settings.Enabled = true
+	settings.SensitiveWord.Enabled = false
+	settings.SensitiveInfo.Enabled = false
+	settings.Credential.Enabled = false
+	settings.SensitiveData.Mode = config.ContentSafetyModeMask
+	settings.CustomRules = config.CustomRulesConfig{Enabled: true, Rules: []config.CustomRuleItem{
+		{Name: "proj", Type: "PROJ", Pattern: `ALPHA-BRAVO`},
+		{Name: "code", Type: "CODE", Pattern: `BRAVO-[0-9]`},
+	}}
+	snapshot := newContentSafetySnapshotForTest(t, settings)
+	custom, err := sensitive.NewCustomDetector(settings.CustomRules)
+	if err != nil {
+		t.Fatalf("创建自定义规则检测器失败: %v", err)
+	}
+	snapshot.custom = custom
+
+	payload := map[string]interface{}{"messages": []interface{}{
+		map[string]interface{}{"role": "user", "content": "代号 ALPHA-BRAVO-7 已确认"},
+	}}
+	segments, err := extractSafetySegments("messages", payload)
+	if err != nil {
+		t.Fatalf("提取片段失败: %v", err)
+	}
+	prompts := make([]string, 0, 1)
+	changed, err := applyContentSafetySegments(context.Background(), HookContext{APIType: "messages"}, segments, snapshot, nil, &prompts, false)
+	if err != nil {
+		t.Fatalf("重叠的自定义规则不应使请求失败: %v", err)
+	}
+	if !changed {
+		t.Fatal("预期命中被掩码改写")
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatalf("序列化测试请求失败: %v", err)
+	}
+	text := string(raw)
+	for _, leaked := range []string{"ALPHA", "BRAVO", "-7"} {
+		if strings.Contains(text, leaked) {
+			t.Errorf("重叠命中后仍泄漏 %q: %s", leaked, text)
+		}
+	}
+	if strings.Count(text, "MASKED_PROJ_") != 1 || strings.Contains(text, "MASKED_CODE_") {
+		t.Errorf("重叠命中应合并为先开始者规则的一个占位符: %s", text)
+	}
+}
+
+// TestCustomRulesTouchingMatchesMaskWithoutGluedPlaceholders 锁定同一规则的连续命中
+// （正则逐字符匹配）不会生成背靠背的占位符：那会被占位符校验判为粘连而拒绝请求。
+func TestCustomRulesTouchingMatchesMaskWithoutGluedPlaceholders(t *testing.T) {
+	settings := config.DefaultContentSafetyConfig()
+	settings.Enabled = true
+	settings.SensitiveWord.Enabled = false
+	settings.SensitiveInfo.Enabled = false
+	settings.Credential.Enabled = false
+	settings.SensitiveData.Mode = config.ContentSafetyModeMask
+	settings.CustomRules = config.CustomRulesConfig{Enabled: true, Rules: []config.CustomRuleItem{
+		{Name: "digit", Type: "DIGIT", Pattern: `[0-9]`},
+	}}
+	snapshot := newContentSafetySnapshotForTest(t, settings)
+	custom, err := sensitive.NewCustomDetector(settings.CustomRules)
+	if err != nil {
+		t.Fatalf("创建自定义规则检测器失败: %v", err)
+	}
+	snapshot.custom = custom
+
+	payload := map[string]interface{}{"messages": []interface{}{
+		map[string]interface{}{"role": "user", "content": "编号 4096 与 7"},
+	}}
+	segments, err := extractSafetySegments("messages", payload)
+	if err != nil {
+		t.Fatalf("提取片段失败: %v", err)
+	}
+	prompts := make([]string, 0, 1)
+	if _, err := applyContentSafetySegments(context.Background(), HookContext{APIType: "messages"}, segments, snapshot, nil, &prompts, false); err != nil {
+		t.Fatalf("连续命中不应使请求失败: %v", err)
+	}
+	raw, _ := json.Marshal(payload)
+	text := string(raw)
+	if strings.Count(text, "MASKED_DIGIT_") != 2 || strings.Contains(text, "4096") || strings.Contains(text, "编号 4") || strings.Contains(text, "与 7") {
+		t.Errorf("预期 4096 与 7 各合并为一个占位符且无原文残留: %s", text)
+	}
+}

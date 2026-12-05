@@ -2,18 +2,78 @@ package session
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
+
+	"insistanan/api-proxy/internal/protocol/types"
+	"insistanan/api-proxy/internal/storage/sqlitedb"
 )
 
+// history_format 取值：旧行把整份历史存在 messages_json，新行逐条存在 response_session_items。
+const (
+	historyFormatJSON  = 0
+	historyFormatItems = 1
+)
+
+// historyWrite 是本轮要写入的条目：下标 base 之前的条目已在库中，items 从 base 开始。
+// replace 时 base 为 0，items 即完整历史。
+type historyWrite struct {
+	base  int
+	items []string
+}
+
+func encodeHistoryItems(items []types.ResponsesItem, offset int) ([]string, error) {
+	encoded := make([]string, len(items))
+	for index := range items {
+		data, err := json.Marshal(items[index])
+		if err != nil {
+			return nil, fmt.Errorf("编码会话历史第 %d 项失败: %w", offset+index, err)
+		}
+		encoded[index] = string(data)
+	}
+	return encoded, nil
+}
+
+// writeHistoryItems 删除 base 及之后的条目再写入，base 为 0 即整份重写。
+func writeHistoryItems(ctx context.Context, tx *sql.Tx, sessionID string, base int, items []string) error {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM response_session_items WHERE session_id=? AND seq>=?`, sessionID, base); err != nil {
+		return err
+	}
+	if len(items) == 0 {
+		return nil
+	}
+	stmt, err := tx.PrepareContext(ctx, `INSERT INTO response_session_items(session_id,seq,item_json) VALUES (?,?,?)`)
+	if err != nil {
+		return err
+	}
+	defer stmt.Close()
+	for index, item := range items {
+		if _, err := stmt.ExecContext(ctx, sessionID, base+index, item); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // commit 将正文、版本、response 归属及 registry 别名放入同一事务。
-func (s *sqliteStore) commit(ctx context.Context, next *Session, messages string, expected int64, replace bool, responseID, owner, alias string) error {
+// 同一会话的普通续轮只追加新条目；compaction、并发分支和旧格式首次提交才整份重写。
+func (s *sqliteStore) commit(ctx context.Context, next *Session, write historyWrite, expected int64, replace bool, responseID, owner, alias string) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
-	result, err := tx.ExecContext(ctx, `UPDATE response_sessions SET conversation_id=?,messages_json=?,last_response_id=?,last_access_at=?,total_tokens=?,has_vision_content=?,version=? WHERE id=? AND version=?`, next.ConversationID, messages, next.LastResponseID, next.LastAccessAt.Unix(), next.TotalTokens, boolToInt(next.HasVisionContent), next.Version, next.ID, expected)
+	defer sqlitedb.Rollback(tx, "Session")
+	var format int
+	err = tx.QueryRowContext(ctx, `SELECT history_format FROM response_sessions WHERE id=?`, next.ID).Scan(&format)
+	if errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("会话已删除，不能保存晚到响应")
+	}
+	if err != nil {
+		return err
+	}
+	result, err := tx.ExecContext(ctx, `UPDATE response_sessions SET conversation_id=?,messages_json='[]',history_format=?,message_count=?,last_response_id=?,last_access_at=?,total_tokens=?,has_vision_content=?,version=? WHERE id=? AND version=?`, next.ConversationID, historyFormatItems, len(next.Messages), next.LastResponseID, next.LastAccessAt.Unix(), next.TotalTokens, boolToInt(next.HasVisionContent), next.Version, next.ID, expected)
 	if err != nil {
 		return err
 	}
@@ -22,24 +82,33 @@ func (s *sqliteStore) commit(ctx context.Context, next *Session, messages string
 		return err
 	}
 	committed := *next
+	incremental := changed == 1 && !replace && format == historyFormatItems
 	if changed != 1 {
-		var exists bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM response_sessions WHERE id=?)`, next.ID).Scan(&exists); err != nil {
-			return err
-		}
-		if !exists {
-			return fmt.Errorf("会话已删除，不能保存晚到响应")
-		}
 		// 同一父边界允许多个成功响应，各自保存分支，不能合入已推进的正文。
 		id, err := generateID("sess")
 		if err != nil {
 			return err
 		}
 		committed.ID = id
-		_, err = tx.ExecContext(ctx, `INSERT INTO response_sessions(id,conversation_id,messages_json,last_response_id,created_at,last_access_at,total_tokens,has_vision_content,version) VALUES (?,?,?,?,?,?,?,?,?)`, id, next.ConversationID, messages, next.LastResponseID, next.CreatedAt.Unix(), next.LastAccessAt.Unix(), next.TotalTokens, boolToInt(next.HasVisionContent), next.Version)
+		_, err = tx.ExecContext(ctx, `INSERT INTO response_sessions(id,conversation_id,messages_json,history_format,message_count,last_response_id,created_at,last_access_at,total_tokens,has_vision_content,version) VALUES (?,?,'[]',?,?,?,?,?,?,?,?)`, id, next.ConversationID, historyFormatItems, len(next.Messages), next.LastResponseID, next.CreatedAt.Unix(), next.LastAccessAt.Unix(), next.TotalTokens, boolToInt(next.HasVisionContent), next.Version)
 		if err != nil {
 			return err
 		}
+	}
+	if incremental {
+		err = writeHistoryItems(ctx, tx, committed.ID, write.base, write.items)
+	} else {
+		// 分支不从旧行复制前缀：在途期间旧行可能已被 compaction 改写。
+		full := write.items
+		if write.base != 0 {
+			if full, err = encodeHistoryItems(next.Messages, 0); err != nil {
+				return err
+			}
+		}
+		err = writeHistoryItems(ctx, tx, committed.ID, 0, full)
+	}
+	if err != nil {
+		return err
 	}
 	boundary, err := json.Marshal(boundaryOf(&committed))
 	if err != nil {

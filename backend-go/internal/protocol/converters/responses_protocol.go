@@ -378,7 +378,11 @@ func convertResponsesRequestToOpenAIChat(model string, bodyBytes []byte, stream 
 	// prompt_cache_key: stable model+instructions+tools fingerprint; respect DisablePromptCacheKey.
 	if upstream == nil || !upstream.DisablePromptCacheKey {
 		if existing, _ := chatReq["prompt_cache_key"].(string); strings.TrimSpace(existing) == "" {
-			chatReq["prompt_cache_key"] = buildResponsesChatPromptCacheKey(model, chatReq, upstream)
+			key, err := buildResponsesChatPromptCacheKey(model, chatReq, upstream)
+			if err != nil {
+				return nil, err
+			}
+			chatReq["prompt_cache_key"] = key
 		}
 	} else {
 		delete(chatReq, "prompt_cache_key")
@@ -391,7 +395,7 @@ func convertResponsesRequestToOpenAIChat(model string, bodyBytes []byte, stream 
 	return out, nil
 }
 
-func buildResponsesChatPromptCacheKey(model string, chatReq map[string]interface{}, source conversion.ConversionSource) string {
+func buildResponsesChatPromptCacheKey(model string, chatReq map[string]interface{}, source conversion.ConversionSource) (string, error) {
 	upstream := conversion.ConversionOptionsOf(source)
 	channel := ""
 	baseURL := ""
@@ -422,8 +426,12 @@ func buildResponsesChatPromptCacheKey(model string, chatReq map[string]interface
 		"instructions": instructions,
 		"tools":        chatReq["tools"],
 	}
-	sum := sha256.Sum256([]byte(codec.CanonicalJSON(stableParts)))
-	return "resp-chat-" + hex.EncodeToString(sum[:])[:24]
+	canonical, err := codec.CanonicalJSON(stableParts)
+	if err != nil {
+		return "", fmt.Errorf("生成 prompt_cache_key 失败: %w", err)
+	}
+	sum := sha256.Sum256([]byte(canonical))
+	return "resp-chat-" + hex.EncodeToString(sum[:])[:24], nil
 }
 
 func convertResponsesRequestToClaude(sess *types.Session, req *types.ResponsesRequest, source conversion.ConversionSource) ([]byte, error) {

@@ -1,7 +1,6 @@
 package proxycore
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"insistanan/api-proxy/internal/infra/config"
@@ -26,7 +25,9 @@ func ReadRequestBody(c *ProxyContext, maxBodySize int64) ([]byte, error) {
 
 	if int64(len(bodyBytes)) > maxBodySize {
 		// 排空剩余请求体，避免 keep-alive 连接污染
-		io.Copy(io.Discard, c.Request.Body)
+		if _, err := io.Copy(io.Discard, c.Request.Body); err != nil {
+			log.Printf("[Request-Body] 警告: 排空超限请求体失败: %v", err)
+		}
 		c.JSON(413, map[string]any{"error": fmt.Sprintf("Request body too large, maximum size is %d MB", maxBodySize/1024/1024)})
 		return nil, fmt.Errorf("request body too large")
 	}
@@ -98,9 +99,9 @@ func LogOriginalRequest(c *ProxyContext, bodyBytes []byte, envCfg *config.EnvCon
 	maskedHeaders := codec.MaskSensitiveHeaders(sanitizedHeaders)
 	var headersJSON []byte
 	if envCfg.RawLogOutput {
-		headersJSON, _ = json.Marshal(maskedHeaders)
+		headersJSON = codec.MustMarshal(maskedHeaders)
 	} else {
-		headersJSON, _ = json.MarshalIndent(maskedHeaders, "", "  ")
+		headersJSON = codec.MustMarshalIndent(maskedHeaders, "", "  ")
 	}
 	if envCfg.ShouldLog("debug") {
 		log.Printf("[Request-OriginalHeaders] requestId=%s 请求头已掩码保存到结构化日志", requestID)

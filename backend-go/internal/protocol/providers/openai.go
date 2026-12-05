@@ -104,7 +104,11 @@ func (p *OpenAIProvider) buildRequest(input RequestInput, upstream *conversion.C
 	}
 	// 稳定 prompt_cache_key：提升 OpenAI/兼容网关的缓存亲和；不支持端通常忽略。
 	if !upstream.DisablePromptCacheKey {
-		openaiReq.PromptCacheKey = buildClaudeChatPromptCacheKey(&claudeReq, upstream, openaiReq.Model)
+		key, err := buildClaudeChatPromptCacheKey(&claudeReq, upstream, openaiReq.Model)
+		if err != nil {
+			return nil, err
+		}
+		openaiReq.PromptCacheKey = key
 	}
 	// --- 转换逻辑结束 ---
 

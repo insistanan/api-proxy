@@ -3,16 +3,10 @@ import { ref, watch } from 'vue'
 import { api } from '@/api'
 import type { RemoteSkillPreview, SkillSearchResult } from '@/api'
 import { useToast } from '@/shared/composables/useToast'
+import { formatCompactNumber } from '@/shared/utils/format'
 import type { SkillsCatalog } from '@/features/extensions/skills/composables/skillsCatalog'
 
-const installCountFormatter = new Intl.NumberFormat('zh-CN', { notation: 'compact', maximumFractionDigits: 1 })
-export const formatInstalls = (value: number) => installCountFormatter.format(value || 0).replace(/\s+/g, '')
-export const formatBytes = (value: number) =>
-  value < 1024
-    ? `${value} B`
-    : value < 1024 * 1024
-      ? `${(value / 1024).toFixed(1)} KB`
-      : `${(value / (1024 * 1024)).toFixed(1)} MB`
+export const formatInstalls = (value: number) => formatCompactNumber(value || 0)
 
 export function createSkillDiscovery(catalog: SkillsCatalog) {
   const { showToast } = useToast()

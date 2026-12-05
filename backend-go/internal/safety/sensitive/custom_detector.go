@@ -63,8 +63,9 @@ func (d *CustomDetector) Enabled() bool {
 }
 
 // FindAll 返回文本中全部自定义规则命中，按 (Start, 长度降序) 稳定排序，
-// 与 Vault.Mask 期望的区间顺序一致。跨规则重叠区间由 Vault.Mask 的区间
-// 合法性校验兜底（重叠即报错，不静默丢命中）；正则规则间通常不重叠。
+// 同位置同长度时保持规则配置顺序。不同规则的命中区间可能互相重叠，
+// 调用方应在过滤放行字面量之后调用 ResolveCustomOverlaps 再交给 Vault.Mask
+// （Vault.Mask 对重叠区间报错，不会静默丢命中）。
 func (d *CustomDetector) FindAll(text string) []CustomMatch {
 	if d == nil || !d.enabled || len(d.rules) == 0 || text == "" {
 		return nil
@@ -117,4 +118,35 @@ func (d *CustomDetector) FindAll(text string) []CustomMatch {
 		return matches[i].End > matches[j].End
 	})
 	return matches
+}
+
+// ResolveCustomOverlaps 把可能重叠或相接的命中整理成互不相接的区间序列，供 Vault.Mask 使用。
+// 重叠或首尾相接的命中合并为一个区间，类型与规则名取先开始者（同起点取更长者，
+// 仍相同时取配置靠前的规则，即输入顺序）；被完全包含的命中并入外层。
+// 相接也要合并：两个占位符背靠背会被占位符校验视为粘连的同一个标识符而拒绝请求。
+// 合并只扩大掩码范围到各命中的并集，任何规则命中过的字符都仍会被掩码。
+func ResolveCustomOverlaps(matches []CustomMatch) []CustomMatch {
+	if len(matches) < 2 {
+		return matches
+	}
+	sorted := append([]CustomMatch(nil), matches...)
+	sort.SliceStable(sorted, func(i, j int) bool {
+		if sorted[i].Start != sorted[j].Start {
+			return sorted[i].Start < sorted[j].Start
+		}
+		return sorted[i].End > sorted[j].End
+	})
+	resolved := make([]CustomMatch, 0, len(sorted))
+	for _, match := range sorted {
+		last := len(resolved) - 1
+		if last < 0 || match.Start > resolved[last].End {
+			resolved = append(resolved, match)
+			continue
+		}
+		if match.End > resolved[last].End {
+			resolved[last].Original += match.Original[resolved[last].End-match.Start:]
+			resolved[last].End = match.End
+		}
+	}
+	return resolved
 }

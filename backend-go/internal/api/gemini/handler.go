@@ -18,6 +18,7 @@ import (
 	"insistanan/api-proxy/internal/infra/middleware"
 	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"insistanan/api-proxy/internal/orchestration/scheduler"
+	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/contract"
 	"insistanan/api-proxy/internal/protocol/converters"
 	"insistanan/api-proxy/internal/protocol/converters/togemini"
@@ -199,8 +200,9 @@ func stripThoughtSignature(geminiReq *types.GeminiRequest) {
 // cloneGeminiRequest 深拷贝 GeminiRequest（通过 JSON 序列化/反序列化）
 func cloneGeminiRequest(req *types.GeminiRequest) *types.GeminiRequest {
 	clone := &types.GeminiRequest{}
-	data, _ := json.Marshal(req)
-	json.Unmarshal(data, clone)
+	if err := json.Unmarshal(codec.MustMarshal(req), clone); err != nil {
+		panic(fmt.Sprintf("cloneGeminiRequest: 反序列化失败: %v", err))
+	}
 	return clone
 }
 

@@ -75,10 +75,10 @@
                   <div class="log-cell-note">{{ log.stream ? '流式' : '非流式' }}<span v-if="log.retried"> · 重试</span></div>
                 </td>
                 <td class="log-number-cell">
-                  <span class="log-token-pair"><span>{{ formatNumber(log.inputTokens) }}</span><span class="log-pair-divider">/</span><span>{{ formatNumber(log.outputTokens) }}</span></span>
+                  <span class="log-token-pair"><span>{{ formatTokenCount(log.inputTokens) }}</span><span class="log-pair-divider">/</span><span>{{ formatTokenCount(log.outputTokens) }}</span></span>
                 </td>
                 <td class="log-number-cell">
-                  <span class="log-token-pair"><span>{{ formatNumber(log.cacheReadTokens) }}</span><span class="log-pair-divider">/</span><span>{{ formatNumber(log.cacheCreationTokens) }}</span></span>
+                  <span class="log-token-pair"><span>{{ formatTokenCount(log.cacheReadTokens) }}</span><span class="log-pair-divider">/</span><span>{{ formatTokenCount(log.cacheCreationTokens) }}</span></span>
                 </td>
                 <td class="log-duration-cell">{{ formatDurationMs(log.durationMs) }}</td>
                 <td class="log-detail-cell">
@@ -102,7 +102,7 @@
                     <div><dt>请求 ID</dt><dd>{{ log.requestId || '未记录' }}</dd></div>
                     <div><dt>尝试 ID</dt><dd>{{ log.attemptId }}</dd></div>
                     <div v-if="(log.cacheCreation5mTokens || 0) + (log.cacheCreation1hTokens || 0) > 0">
-                      <dt>缓存写入明细</dt><dd>5m {{ formatNumber(log.cacheCreation5mTokens) }} · 1h {{ formatNumber(log.cacheCreation1hTokens) }}</dd>
+                      <dt>缓存写入明细</dt><dd>5m {{ formatTokenCount(log.cacheCreation5mTokens) }} · 1h {{ formatTokenCount(log.cacheCreation1hTokens) }}</dd>
                     </div>
                     <div v-if="log.errorType || log.errorMessage" class="log-detail-wide log-error-detail">
                       <dt>错误信息</dt><dd>{{ formatLogError(log) }}</dd>
@@ -127,6 +127,7 @@ import UiSpinner from '@/shared/ui/feedback/Spinner.vue'
 import { computed, ref, watch } from 'vue'
 import { chartColor } from '@/shared/theme'
 import { formatDateTime } from '@/shared/utils/datetime'
+import { formatTokenCount } from '@/shared/utils/format'
 import { defineLazyChart } from '@/shared/utils/lazyChart'
 import type { useChannelLogs } from '@/features/channels/composables/useChannelLogs'
 import AppDialog from '@/shared/components/overlay/AppDialog.vue'

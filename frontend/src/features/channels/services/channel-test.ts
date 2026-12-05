@@ -1,4 +1,5 @@
 // 快捷测试的请求构造与流读取，独立于管理 API。
+import { proxyStreamRequest } from '@/shared/services/http'
 import { useAuthStore } from '@/shared/stores/auth'
 import type { ApiTab } from '@/features/channels/services/channel-api'
 
@@ -34,7 +35,6 @@ export const testChannelWithModel = async (
   const accessKey = authStore.apiKey?.trim() || ''
   if (!accessKey) throw new Error('缺少访问密钥，请先完成登录认证')
 
-  const baseUrl = import.meta.env.PROD ? '' : import.meta.env.VITE_BACKEND_URL || ''
   const sessionId = sessionContext?.sessionId || crypto.randomUUID()
   const threadId = sessionContext?.threadId || `thread-${crypto.randomUUID()}`
   const selectedModel = model?.trim() || ''
@@ -48,15 +48,53 @@ export const testChannelWithModel = async (
     thread_id: threadId
   }
 
+  const headers: Record<string, string> = { 'x-proxy-purpose': testPurpose }
+  if (sessionContext?.thinking) headers['x-proxy-test-effort'] = sessionContext.thinking
+  const { endpoint, body } = buildTestRequest(apiType, selectedModel, message, metadata, sessionId, sessionContext)
+
+  const response = await proxyStreamRequest(endpoint, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(body),
+    signal: sessionContext?.signal
+  })
+
+  if (apiType === 'images') {
+    const result = await response.json()
+    // images 生成分支：每项可能是 URL、修订提示词或 base64 数据。
+    const imageItems: Array<{ url?: string; revised_prompt?: string; b64_json?: string }> = Array.isArray(
+      result.data
+    )
+      ? result.data
+      : []
+    const outputs = imageItems
+      .map(item => item.url || item.revised_prompt || (item.b64_json ? '[base64 image data]' : ''))
+      .filter(Boolean)
+    onChunk(outputs.length > 0 ? outputs.join('\n') : JSON.stringify(result, null, 2))
+    return
+  }
+
+  if (apiType === 'embeddings' || apiType === 'decisions') {
+    // 两个透传协议固定返回 JSON，不提供 SSE 通道。
+    const result = await response.json()
+    onChunk(JSON.stringify(result, null, 2))
+    return
+  }
+
+  if (!response.body) throw new Error('上游响应缺少响应体')
+  await readTestStream(response.body, apiType, onChunk, sessionContext)
+}
+
+function buildTestRequest(
+  apiType: ApiTab,
+  selectedModel: string,
+  message: string,
+  metadata: Record<string, string | number>,
+  sessionId: string,
+  sessionContext?: TestChannelContext
+): { endpoint: string; body: Record<string, unknown> } {
   let endpoint = ''
   let body: Record<string, unknown> = {}
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-    'x-api-key': accessKey,
-    'x-proxy-purpose': testPurpose
-  }
-  if (sessionContext?.thinking) headers['x-proxy-test-effort'] = sessionContext.thinking
-
   switch (apiType) {
     case 'messages':
       endpoint = '/v1/messages'
@@ -111,88 +149,19 @@ export const testChannelWithModel = async (
       }
       break
   }
+  return { endpoint, body }
+}
 
-  const response = await fetch(`${baseUrl}${endpoint}`, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify(body),
-    signal: sessionContext?.signal
-  })
-  if (!response.ok) {
-    const text = await response.text()
-    let detail = ''
-    try {
-      const parsed = JSON.parse(text)
-      detail = parsed.error?.message || parsed.error || parsed.message || ''
-    } catch {
-      detail = text
-    }
-    throw new Error(detail || `请求失败: ${response.status} ${response.statusText}`)
-  }
-
-  if (apiType === 'images') {
-    const result = await response.json()
-    // images 生成分支：每项可能是 URL、修订提示词或 base64 数据。
-    const imageItems: Array<{ url?: string; revised_prompt?: string; b64_json?: string }> = Array.isArray(
-      result.data
-    )
-      ? result.data
-      : []
-    const outputs = imageItems
-      .map(item => item.url || item.revised_prompt || (item.b64_json ? '[base64 image data]' : ''))
-      .filter(Boolean)
-    onChunk(outputs.length > 0 ? outputs.join('\n') : JSON.stringify(result, null, 2))
-    return
-  }
-
-  if (apiType === 'embeddings' || apiType === 'decisions') {
-    // 两个透传协议固定返回 JSON，不提供 SSE 通道。
-    const result = await response.json()
-    onChunk(JSON.stringify(result, null, 2))
-    return
-  }
-
-  if (!response.body) throw new Error('上游响应缺少响应体')
-  const reader = response.body.getReader()
+async function readTestStream(
+  stream: ReadableStream<Uint8Array>,
+  apiType: ApiTab,
+  onChunk: (_chunk: string) => void,
+  sessionContext?: TestChannelContext
+): Promise<void> {
+  const reader = stream.getReader()
   const decoder = new TextDecoder()
   let buffer = ''
-  const processLine = (line: string) => {
-    if (!line.trim() || !line.startsWith('data:')) return
-    const data = line.slice(5).trim()
-    if (data === '[DONE]') return
-    // SSE 事件载荷：各协议字段并集，按 apiType 取各自关心的字段。
-    let parsed: {
-      type?: string
-      delta?: { text?: string }
-      response?: { id?: string }
-      id?: string
-      candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>
-      choices?: Array<{ delta?: { content?: string } }>
-      completion?: string
-    }
-    try {
-      parsed = JSON.parse(data)
-    } catch {
-      return
-    }
-    if (apiType === 'responses' && parsed.type === 'response.completed' && parsed.response?.id) {
-      sessionContext?.onResponseId?.(parsed.response.id)
-      sessionContext?.onInteractionId?.(parsed.response.id)
-    }
-    if (apiType === 'gemini' && parsed.id) sessionContext?.onInteractionId?.(parsed.id)
-    const content =
-      apiType === 'messages'
-        ? parsed.delta?.text
-        : apiType === 'responses'
-          ? parsed.type === 'response.output_text.delta'
-            ? parsed.delta
-            : parsed.completion
-          : apiType === 'gemini'
-            ? parsed.candidates?.[0]?.content?.parts?.[0]?.text
-            : parsed.choices?.[0]?.delta?.content
-    if (typeof content === 'string' && content) onChunk(content)
-  }
-
+  const processLine = (line: string) => handleStreamLine(line, apiType, onChunk, sessionContext)
   try {
     while (true) {
       const { done, value } = await reader.read()
@@ -207,6 +176,48 @@ export const testChannelWithModel = async (
   } finally {
     reader.releaseLock()
   }
+}
+
+function handleStreamLine(
+  line: string,
+  apiType: ApiTab,
+  onChunk: (_chunk: string) => void,
+  sessionContext?: TestChannelContext
+) {
+  if (!line.trim() || !line.startsWith('data:')) return
+  const data = line.slice(5).trim()
+  if (data === '[DONE]') return
+  // SSE 事件载荷：各协议字段并集，按 apiType 取各自关心的字段。
+  let parsed: {
+    type?: string
+    delta?: { text?: string }
+    response?: { id?: string }
+    id?: string
+    candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>
+    choices?: Array<{ delta?: { content?: string } }>
+    completion?: string
+  }
+  try {
+    parsed = JSON.parse(data)
+  } catch {
+    return
+  }
+  if (apiType === 'responses' && parsed.type === 'response.completed' && parsed.response?.id) {
+    sessionContext?.onResponseId?.(parsed.response.id)
+    sessionContext?.onInteractionId?.(parsed.response.id)
+  }
+  if (apiType === 'gemini' && parsed.id) sessionContext?.onInteractionId?.(parsed.id)
+  const content =
+    apiType === 'messages'
+      ? parsed.delta?.text
+      : apiType === 'responses'
+        ? parsed.type === 'response.output_text.delta'
+          ? parsed.delta
+          : parsed.completion
+        : apiType === 'gemini'
+          ? parsed.candidates?.[0]?.content?.parts?.[0]?.text
+          : parsed.choices?.[0]?.delta?.content
+  if (typeof content === 'string' && content) onChunk(content)
 }
 
 /**

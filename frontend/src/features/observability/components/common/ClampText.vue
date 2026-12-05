@@ -24,6 +24,7 @@
 import UiButton from '@/shared/ui/button/Button.vue'
 // 统一的长正文展示：折叠态只做限高预览且绝不内滚，展开后限 70vh 内滚。
 import { computed, ref, watch } from 'vue'
+import { formatBytes } from '@/shared/utils/format'
 
 const props = withDefaults(
   defineProps<{
@@ -54,8 +55,7 @@ const collapsible = computed(() => props.text.length > props.minChars || lineCou
 
 const sizeLabel = computed(() => {
   const bytes = props.text.length
-  const size = bytes < 1024 ? `${bytes} B` : `${(bytes / 1024).toFixed(1)} KB`
-  return `${lineCount.value} 行 · ${size}`
+  return `${lineCount.value} 行 · ${formatBytes(bytes)}`
 })
 
 const bodyStyle = computed(() => ({

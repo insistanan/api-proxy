@@ -771,7 +771,9 @@ func fetchJSONOnce(ctx context.Context, endpoint string, maxBytes int64, target 
 		var detail struct {
 			Message string `json:"message"`
 		}
-		_ = json.Unmarshal(body, &detail)
+		if err := json.Unmarshal(body, &detail); err != nil {
+			detail.Message = ""
+		}
 		return &remoteHTTPStatusError{StatusCode: response.StatusCode, Message: strings.TrimSpace(detail.Message)}
 	}
 	if err := json.Unmarshal(body, target); err != nil {

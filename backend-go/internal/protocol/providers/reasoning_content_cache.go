@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"insistanan/api-proxy/internal/infra/conversion"
+	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/types"
 	"log"
 	"strings"
@@ -44,7 +45,7 @@ func ReasoningCacheScope(conversationID string, source conversion.ConversionSour
 	if strings.TrimSpace(conversationID) == "" || upstream == nil {
 		return ""
 	}
-	payload, _ := json.Marshal([]string{
+	payload := codec.MustMarshal([]string{
 		conversationID, upstream.ID, upstream.ServiceType,
 		upstream.ResolveModel(model), upstream.GetEffectiveBaseURL(),
 	})

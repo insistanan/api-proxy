@@ -3,6 +3,7 @@ package sensitive
 import (
 	"context"
 	"fmt"
+	"insistanan/api-proxy/internal/storage/sqlitedb"
 	"time"
 )
 
@@ -55,7 +56,7 @@ func (s *MappingStore) loadScope(ctx context.Context, scope string, v *Vault) er
 	if err != nil {
 		return fmt.Errorf("开始脱敏会话读取失败: %w", err)
 	}
-	defer tx.Rollback()
+	defer sqlitedb.Rollback(tx, "Sensitive")
 	scopeID := s.hmacOriginal("scope\x00" + scope)
 	var invalid int
 	var revision int64
@@ -160,7 +161,7 @@ func (v *Vault) CommitScope() error {
 	if err != nil {
 		return fmt.Errorf("开始脱敏会话事务失败: %w", err)
 	}
-	defer tx.Rollback()
+	defer sqlitedb.Rollback(tx, "Sensitive")
 	scope := s.hmacOriginal("scope\x00" + v.scope)
 	var scopeCount, count, invalid, exists int
 	if err := tx.QueryRowContext(ctx, `SELECT scopes, grants, COALESCE((SELECT invalid FROM redaction_scopes WHERE scope = ?), 0),

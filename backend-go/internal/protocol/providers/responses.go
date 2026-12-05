@@ -25,122 +25,20 @@ type ResponsesProvider struct {
 // BuildRequest 以显式输入构造 Responses 上游请求（不依赖 Gin）。
 // 转换产物经 RequestOutcome 返回（错误路径同样返回部分产物供调用方消费）。
 func (p *ResponsesProvider) buildRequest(input RequestInput, upstream *conversion.ConversionOptions, apiKey string) (*RequestOutcome, error) {
-	bodyBytes := input.Body
-	outcome := &RequestOutcome{OriginalBody: bodyBytes}
-
-	var reqBody []byte
-	targetModel := ""
-	isStream := false
+	outcome := &RequestOutcome{OriginalBody: input.Body}
 
 	// 根据 Responses 上游协议转换请求体
+	var converted responsesUpstreamBody
+	var err error
 	if upstream.ServiceType == converters.ResponsesUpstreamResponses {
-		responsesReq, err := types.ParseResponsesRequestEnvelope(bodyBytes)
-		if err != nil {
-			return outcome, &types.InvalidRequestError{Err: fmt.Errorf("解析 Responses 请求失败: %w", err)}
-		}
-		model := upstream.ResolveModel(responsesReq.Model)
-		targetModel = model
-		isStream = converters.ResponsesRequestStream(bodyBytes)
-		historyBoundary := responsesRequestStartsNewHistoryBoundary(&responsesReq)
-		effectiveRequest := responsesReq
-		effectiveBody := bodyBytes
-		if historyBoundary {
-			outcome.HistoryBoundary = true
-			outcome.PreviousIDDropped = true
-			effectiveRequest.PreviousResponseID = ""
-			var err error
-			effectiveBody, err = removeResponsesPreviousResponseID(bodyBytes)
-			if err != nil {
-				return outcome, err
-			}
-		}
-		conversationID := input.ConversationID
-		sess := input.ResponseSession
-		if sess == nil && p.SessionManager != nil && strings.TrimSpace(effectiveRequest.PreviousResponseID) != "" {
-			sess, err = p.SessionManager.GetOrCreateSessionForConversation(input.Ctx, effectiveRequest.PreviousResponseID, conversationID)
-			if err != nil {
-				return outcome, fmt.Errorf("获取 Responses 透传会话失败: %w", err)
-			}
-		}
-		owner := upstream.RequestIdentity(apiKey).Fingerprint()
-		restoredBody, restored, restoreErr := restoreNativeResponseHistory(input.Ctx, p.SessionManager, sess, &effectiveRequest, effectiveBody, owner)
-		if restoreErr != nil {
-			return outcome, restoreErr
-		}
-		if restored {
-			effectiveBody = restoredBody
-			outcome.PreviousIDDropped = true
-			// 仅切换服务端链，本地历史继续合并；不能用客户端后缀替换完整会话。
-			sess = nil
-		}
-		reqBody, err = converters.ConvertResponsesRequestToUpstream(upstream.ServiceType, model, effectiveBody, isStream, sess, &effectiveRequest, upstream)
-		if err != nil {
-			return outcome, err
-		}
-		if upstream.ServiceType == converters.ResponsesUpstreamResponses &&
-			!restored &&
-			strings.TrimSpace(responsesReq.PreviousResponseID) != "" &&
-			gjson.GetBytes(reqBody, "previous_response_id").String() == "" {
-			outcome.PreviousIDDropped = true
-			outcome.HistoryBoundary = true
-		}
+		converted, err = p.buildNativeResponsesBody(input, upstream, apiKey, outcome)
 	} else {
-		var responsesReq types.ResponsesRequest
-		if err := json.Unmarshal(bodyBytes, &responsesReq); err != nil {
-			return outcome, &types.InvalidRequestError{Err: fmt.Errorf("解析 Responses 请求失败: %w", err)}
-		}
-
-		isStream = responsesReq.Stream
-
-		conversationID := input.ConversationID
-		historyBoundary := responsesRequestStartsNewHistoryBoundary(&responsesReq)
-		effectiveRequest := responsesReq
-		effectiveBody := bodyBytes
-		if historyBoundary {
-			outcome.HistoryBoundary = true
-			outcome.PreviousIDDropped = true
-			effectiveRequest.PreviousResponseID = ""
-			var err error
-			effectiveBody, err = removeResponsesPreviousResponseID(bodyBytes)
-			if err != nil {
-				return outcome, err
-			}
-		}
-		// 获取或创建会话
-		sess := input.ResponseSession
-		if p.SessionManager == nil {
-			return outcome, fmt.Errorf("Responses 会话管理器未初始化")
-		}
-		var err error
-		if sess == nil {
-			sess, err = p.SessionManager.GetOrCreateSessionForConversation(input.Ctx, effectiveRequest.PreviousResponseID, conversationID)
-			if err != nil {
-				return outcome, fmt.Errorf("获取会话失败: %w", err)
-			}
-		}
-		if historyBoundary {
-			// 当前 input 已经是客户端提供的新历史根；旧 session 只用于
-			// 响应完成后替换本地状态，不能参与本次上游请求转换。
-			sess = nil
-		}
-
-		if err := validateResponseHistoryBoundary(sess, effectiveRequest.PreviousResponseID); err != nil {
-			return outcome, err
-		}
-
-		// 模型重定向
-		effectiveRequest.Model = upstream.ResolveModel(effectiveRequest.Model)
-		targetModel = effectiveRequest.Model
-
-		reqBody, err = converters.ConvertResponsesRequestToUpstream(upstream.ServiceType, effectiveRequest.Model, effectiveBody, effectiveRequest.Stream, sess, &effectiveRequest, upstream)
-		if err != nil {
-			return outcome, err
-		}
-		outcome.ResponseTools, err = converters.NewResponseToolContext(&effectiveRequest, sess)
-		if err != nil {
-			return outcome, err
-		}
+		converted, err = p.buildConvertedResponsesBody(input, upstream, outcome)
 	}
+	if err != nil {
+		return outcome, err
+	}
+	reqBody, targetModel, isStream := converted.body, converted.model, converted.stream
 
 	// 构建 HTTP 请求
 	targetURL := p.buildTargetURLWithModel(upstream, targetModel, isStream)
@@ -186,6 +84,121 @@ func (p *ResponsesProvider) buildRequest(input RequestInput, upstream *conversio
 
 	outcome.Request = req
 	return outcome, nil
+}
+
+// responsesUpstreamBody 是转换后发往上游的请求体及其路由信息。
+type responsesUpstreamBody struct {
+	body   []byte
+	model  string
+	stream bool
+}
+
+// buildNativeResponsesBody 处理上游同为 Responses 协议的透传转换。
+func (p *ResponsesProvider) buildNativeResponsesBody(input RequestInput, upstream *conversion.ConversionOptions, apiKey string, outcome *RequestOutcome) (responsesUpstreamBody, error) {
+	bodyBytes := input.Body
+	responsesReq, err := types.ParseResponsesRequestEnvelope(bodyBytes)
+	if err != nil {
+		return responsesUpstreamBody{}, &types.InvalidRequestError{Err: fmt.Errorf("解析 Responses 请求失败: %w", err)}
+	}
+	model := upstream.ResolveModel(responsesReq.Model)
+	isStream := converters.ResponsesRequestStream(bodyBytes)
+	historyBoundary := responsesRequestStartsNewHistoryBoundary(&responsesReq)
+	effectiveRequest := responsesReq
+	effectiveBody := bodyBytes
+	if historyBoundary {
+		outcome.HistoryBoundary = true
+		outcome.PreviousIDDropped = true
+		effectiveRequest.PreviousResponseID = ""
+		effectiveBody, err = removeResponsesPreviousResponseID(bodyBytes)
+		if err != nil {
+			return responsesUpstreamBody{}, err
+		}
+	}
+	sess := input.ResponseSession
+	if sess == nil && p.SessionManager != nil && strings.TrimSpace(effectiveRequest.PreviousResponseID) != "" {
+		sess, err = p.SessionManager.GetOrCreateSessionForConversation(input.Ctx, effectiveRequest.PreviousResponseID, input.ConversationID)
+		if err != nil {
+			return responsesUpstreamBody{}, fmt.Errorf("获取 Responses 透传会话失败: %w", err)
+		}
+	}
+	owner := upstream.RequestIdentity(apiKey).Fingerprint()
+	restoredBody, restored, restoreErr := restoreNativeResponseHistory(input.Ctx, p.SessionManager, sess, &effectiveRequest, effectiveBody, owner)
+	if restoreErr != nil {
+		return responsesUpstreamBody{}, restoreErr
+	}
+	if restored {
+		effectiveBody = restoredBody
+		outcome.PreviousIDDropped = true
+		// 仅切换服务端链，本地历史继续合并；不能用客户端后缀替换完整会话。
+		sess = nil
+	}
+	reqBody, err := converters.ConvertResponsesRequestToUpstream(upstream.ServiceType, model, effectiveBody, isStream, sess, &effectiveRequest, upstream)
+	if err != nil {
+		return responsesUpstreamBody{}, err
+	}
+	if !restored &&
+		strings.TrimSpace(responsesReq.PreviousResponseID) != "" &&
+		gjson.GetBytes(reqBody, "previous_response_id").String() == "" {
+		outcome.PreviousIDDropped = true
+		outcome.HistoryBoundary = true
+	}
+	return responsesUpstreamBody{body: reqBody, model: model, stream: isStream}, nil
+}
+
+// buildConvertedResponsesBody 借助本地会话把 Responses 请求转换为其他上游协议。
+func (p *ResponsesProvider) buildConvertedResponsesBody(input RequestInput, upstream *conversion.ConversionOptions, outcome *RequestOutcome) (responsesUpstreamBody, error) {
+	bodyBytes := input.Body
+	var responsesReq types.ResponsesRequest
+	if err := json.Unmarshal(bodyBytes, &responsesReq); err != nil {
+		return responsesUpstreamBody{}, &types.InvalidRequestError{Err: fmt.Errorf("解析 Responses 请求失败: %w", err)}
+	}
+
+	var err error
+	historyBoundary := responsesRequestStartsNewHistoryBoundary(&responsesReq)
+	effectiveRequest := responsesReq
+	effectiveBody := bodyBytes
+	if historyBoundary {
+		outcome.HistoryBoundary = true
+		outcome.PreviousIDDropped = true
+		effectiveRequest.PreviousResponseID = ""
+		effectiveBody, err = removeResponsesPreviousResponseID(bodyBytes)
+		if err != nil {
+			return responsesUpstreamBody{}, err
+		}
+	}
+	// 获取或创建会话
+	sess := input.ResponseSession
+	if p.SessionManager == nil {
+		return responsesUpstreamBody{}, fmt.Errorf("Responses 会话管理器未初始化")
+	}
+	if sess == nil {
+		sess, err = p.SessionManager.GetOrCreateSessionForConversation(input.Ctx, effectiveRequest.PreviousResponseID, input.ConversationID)
+		if err != nil {
+			return responsesUpstreamBody{}, fmt.Errorf("获取会话失败: %w", err)
+		}
+	}
+	if historyBoundary {
+		// 当前 input 已经是客户端提供的新历史根；旧 session 只用于
+		// 响应完成后替换本地状态，不能参与本次上游请求转换。
+		sess = nil
+	}
+
+	if err := validateResponseHistoryBoundary(sess, effectiveRequest.PreviousResponseID); err != nil {
+		return responsesUpstreamBody{}, err
+	}
+
+	// 模型重定向
+	effectiveRequest.Model = upstream.ResolveModel(effectiveRequest.Model)
+
+	reqBody, err := converters.ConvertResponsesRequestToUpstream(upstream.ServiceType, effectiveRequest.Model, effectiveBody, effectiveRequest.Stream, sess, &effectiveRequest, upstream)
+	if err != nil {
+		return responsesUpstreamBody{}, err
+	}
+	outcome.ResponseTools, err = converters.NewResponseToolContext(&effectiveRequest, sess)
+	if err != nil {
+		return responsesUpstreamBody{}, err
+	}
+	return responsesUpstreamBody{body: reqBody, model: effectiveRequest.Model, stream: responsesReq.Stream}, nil
 }
 
 func responsesRequestStartsNewHistoryBoundary(req *types.ResponsesRequest) bool {

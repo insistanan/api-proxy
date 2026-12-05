@@ -70,8 +70,18 @@ func mergeResponseToolDefinitions(definitions []map[string]interface{}) ([]map[s
 			}
 			result[position]["tools"] = merged
 			delete(result[position], "children")
-		} else if codec.CanonicalJSON(result[position]) != codec.CanonicalJSON(definition) {
-			return nil, fmt.Errorf("工具 %s 的重复定义不一致", key)
+		} else {
+			left, err := codec.CanonicalJSON(result[position])
+			if err != nil {
+				return nil, fmt.Errorf("规范化工具 %s 定义失败: %w", key, err)
+			}
+			right, err := codec.CanonicalJSON(definition)
+			if err != nil {
+				return nil, fmt.Errorf("规范化工具 %s 定义失败: %w", key, err)
+			}
+			if left != right {
+				return nil, fmt.Errorf("工具 %s 的重复定义不一致", key)
+			}
 		}
 	}
 	return result, nil

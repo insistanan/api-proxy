@@ -3,6 +3,7 @@ package forest
 import (
 	"context"
 	"fmt"
+	"insistanan/api-proxy/internal/storage/sqlitedb"
 	"time"
 )
 
@@ -44,7 +45,7 @@ func (s *Store) ChangeTimer(ctx context.Context, cmd TimerCommand, now time.Time
 	if err != nil {
 		return Timer{}, err
 	}
-	defer tx.Rollback()
+	defer sqlitedb.Rollback(tx, "Forest")
 	t, err := readTimer(ctx, tx, now)
 	if err != nil {
 		return t, err

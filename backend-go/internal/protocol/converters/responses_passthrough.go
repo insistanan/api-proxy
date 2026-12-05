@@ -62,8 +62,14 @@ func (c *ResponsesPassthroughConverter) FromProviderResponse(resp map[string]int
 	status, _ := resp["status"].(string)
 	previousID, _ := resp["previous_id"].(string)
 	previousResponseID, _ := resp["previous_response_id"].(string)
-	created := int64FromInterface(resp["created"])
-	createdAt := int64FromInterface(resp["created_at"])
+	created, err := int64FromInterface(resp["created"])
+	if err != nil {
+		return nil, fmt.Errorf("解析 Responses 响应 created 失败: %w", err)
+	}
+	createdAt, err := int64FromInterface(resp["created_at"])
+	if err != nil {
+		return nil, fmt.Errorf("解析 Responses 响应 created_at 失败: %w", err)
+	}
 
 	// 解析 output。未知/畸形 item 不能静默跳过，否则 session 会在本轮成功后
 	// 丢掉一个上下文节点，下一轮协议转换时再以错误的历史继续请求。
@@ -118,18 +124,17 @@ func stringValue(values map[string]interface{}, key string) string {
 	return value
 }
 
-func int64FromInterface(value interface{}) int64 {
+func int64FromInterface(value interface{}) (int64, error) {
 	switch v := value.(type) {
 	case int64:
-		return v
+		return v, nil
 	case int:
-		return int64(v)
+		return int64(v), nil
 	case float64:
-		return int64(v)
+		return int64(v), nil
 	case json.Number:
-		n, _ := v.Int64()
-		return n
+		return v.Int64()
 	default:
-		return 0
+		return 0, nil
 	}
 }

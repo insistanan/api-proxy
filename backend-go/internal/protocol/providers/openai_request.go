@@ -4,7 +4,6 @@ package providers
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"insistanan/api-proxy/internal/infra/conversion"
 	"insistanan/api-proxy/internal/protocol/codec"
@@ -161,7 +160,7 @@ func (p *OpenAIProvider) convertMessage(msg types.ClaudeMessage) []types.OpenAIM
 			name, _ := content["name"].(string)
 			input := content["input"]
 
-			inputJSON, _ := json.Marshal(input)
+			inputJSON := codec.MustMarshal(input)
 			toolCalls = append(toolCalls, types.OpenAIToolCall{
 				ID:   id,
 				Type: "function",
@@ -323,7 +322,7 @@ func (p *OpenAIProvider) convertToolChoice(toolChoice interface{}) interface{} {
 }
 
 // buildClaudeChatPromptCacheKey builds a stable prompt_cache_key for Messages->Chat.
-func buildClaudeChatPromptCacheKey(claudeReq *types.ClaudeRequest, upstream *conversion.ConversionOptions, model string) string {
+func buildClaudeChatPromptCacheKey(claudeReq *types.ClaudeRequest, upstream *conversion.ConversionOptions, model string) (string, error) {
 	stableParts := map[string]interface{}{
 		"protocol": "claude-messages-to-openai-chat-v1",
 		"model":    model,
@@ -332,8 +331,12 @@ func buildClaudeChatPromptCacheKey(claudeReq *types.ClaudeRequest, upstream *con
 		"system":   extractSystemText(claudeReq.System),
 		"tools":    normalizeToolsForPromptCacheKey(claudeReq.Tools),
 	}
-	sum := sha256.Sum256([]byte(codec.CanonicalJSON(stableParts)))
-	return "claude-chat-" + hex.EncodeToString(sum[:])[:24]
+	canonical, err := codec.CanonicalJSON(stableParts)
+	if err != nil {
+		return "", fmt.Errorf("生成 prompt_cache_key 失败: %w", err)
+	}
+	sum := sha256.Sum256([]byte(canonical))
+	return "claude-chat-" + hex.EncodeToString(sum[:])[:24], nil
 }
 
 func extractSystemText(system interface{}) string {
@@ -364,6 +367,10 @@ func extractSystemText(system interface{}) string {
 	return strings.Join(parts, "\n")
 }
 
+// normalizeRole 把 Claude 消息角色转成 OpenAI Chat 角色，只做小写化。
+// user/assistant/system/tool 原样保留，其余（含空串）一律按 user 处理。
+// 与 normalizeResponsesMessageRole 不同：这里不去首尾空白，也不识别 developer，
+// 因为 Claude Messages 协议本身没有 developer 角色。
 func normalizeRole(role string) string {
 	role = strings.ToLower(role)
 	switch role {

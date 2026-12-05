@@ -174,7 +174,7 @@ func ConvertGeminiStreamToResponses(_ context.Context, model string, originalReq
 					out = append(out, st.emitTextDelta(part.Text)...)
 				}
 				if part.FunctionCall != nil {
-					args, _ := json.Marshal(part.FunctionCall.Args)
+					args := codec.MustMarshal(part.FunctionCall.Args)
 					out = append(out, st.emitFunctionCall(part.FunctionCall.ID, part.FunctionCall.Name, string(args))...)
 				}
 			}

@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"insistanan/api-proxy/internal/dialogue/conversation"
 	"insistanan/api-proxy/internal/infra/utils"
 	"insistanan/api-proxy/internal/protocol/visionmedia"
@@ -41,11 +42,13 @@ func RedactionScope(identity conversation.Identity, accessKey string) string {
 
 // ResolveConversationIdentity 只把语义明确的 conversation/thread/composer 标识
 // 作为强身份。缓存键、普通用户 ID 和 Cursor session 仅作为历史匹配范围。
-func ResolveConversationIdentity(c *ProxyContext, bodyBytes []byte) conversation.Identity {
+func ResolveConversationIdentity(c *ProxyContext, bodyBytes []byte) (conversation.Identity, error) {
 	var root map[string]interface{}
-	_ = json.Unmarshal(bodyBytes, &root)
+	if err := json.Unmarshal(bodyBytes, &root); err != nil {
+		return conversation.Identity{}, fmt.Errorf("解析会话身份请求体失败: %w", err)
+	}
 	var images visionmedia.ImageFingerprinter
-	return resolveConversationIdentity(c, bodyBytes, root, &images)
+	return resolveConversationIdentity(c, bodyBytes, root, &images), nil
 }
 
 // 会话身份、历史指纹和图片指纹共享一次解码；只用于当前观测阶段，不缓存可变请求正文。

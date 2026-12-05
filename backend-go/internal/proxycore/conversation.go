@@ -8,8 +8,12 @@ import (
 
 // ExtractConversationID 从请求中提取明确的对话标识。
 // 无明确标识时返回空，调用方会创建独立会话，避免错误合并不同 agent 的对话。
-func ExtractConversationID(c *ProxyContext, bodyBytes []byte) string {
-	return ResolveConversationIdentity(c, bodyBytes).ExplicitID
+func ExtractConversationID(c *ProxyContext, bodyBytes []byte) (string, error) {
+	identity, err := ResolveConversationIdentity(c, bodyBytes)
+	if err != nil {
+		return "", err
+	}
+	return identity.ExplicitID, nil
 }
 
 // ResolveExistingConversationID 将控制面请求中的明确身份解析为已存在的内部会话记录 ID。

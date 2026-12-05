@@ -3,9 +3,10 @@ package metrics
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"slices"
 	"time"
+
+	"insistanan/api-proxy/internal/protocol/codec"
 )
 
 const maxProfiles = 4096
@@ -21,8 +22,7 @@ type ProfileIdentity struct {
 func ProfileCredentials(keys []string) string {
 	ordered := slices.Clone(keys)
 	slices.Sort(ordered)
-	data, _ := json.Marshal(ordered)
-	digest := sha256.Sum256(data)
+	digest := sha256.Sum256(codec.MustMarshal(ordered))
 	return hex.EncodeToString(digest[:])
 }
 

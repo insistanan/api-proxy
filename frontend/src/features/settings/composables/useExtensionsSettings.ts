@@ -21,6 +21,35 @@ function gitSyncNotice({ message, skillsReport }: ExtensionsGitSyncResponse): No
   }
 }
 
+const skillsRepoUrlRule = (value: string) => {
+  const raw = value.trim()
+  if (!raw) return true
+  if (/\s/.test(raw)) return 'Git 仓库地址不能包含空白字符'
+  if (raw.startsWith('-')) return 'Git 仓库地址不能以 "-" 开头'
+  if (raw.includes('://')) {
+    try {
+      const parsed = new URL(raw)
+      const scheme = parsed.protocol.replace(/:$/, '').toLowerCase()
+      if (!['https', 'http', 'ssh', 'git', 'file'].includes(scheme)) {
+        return `不支持的 Git 仓库协议 ${scheme}`
+      }
+      if (scheme !== 'file' && (!parsed.hostname || parsed.pathname === '/')) {
+        return 'Git 仓库地址必须包含主机与仓库路径'
+      }
+      return true
+    } catch {
+      return 'Git 仓库地址格式无效'
+    }
+  }
+  const atIndex = raw.indexOf('@')
+  if (atIndex > 0) {
+    const rest = raw.slice(atIndex + 1)
+    const colonIndex = rest.indexOf(':')
+    if (colonIndex > 0 && colonIndex < rest.length - 1) return true
+  }
+  return '请填写 https://、ssh:// 或 git@host:owner/repo.git 格式的地址'
+}
+
 export function useExtensionsSettings(saving: Ref<boolean>, reloadRequired: Ref<boolean>, activeSection: Ref<SettingsSection>) {
   const extensionsFormRef = ref()
   const skillsDir = ref('')
@@ -41,35 +70,6 @@ export function useExtensionsSettings(saving: Ref<boolean>, reloadRequired: Ref<
       skillsDir.value.trim() !== savedSkillsDir.value ||
       skillsRepoUrl.value.trim() !== savedSkillsRepoUrl.value
   )
-
-  const skillsRepoUrlRule = (value: string) => {
-    const raw = value.trim()
-    if (!raw) return true
-    if (/\s/.test(raw)) return 'Git 仓库地址不能包含空白字符'
-    if (raw.startsWith('-')) return 'Git 仓库地址不能以 "-" 开头'
-    if (raw.includes('://')) {
-      try {
-        const parsed = new URL(raw)
-        const scheme = parsed.protocol.replace(/:$/, '').toLowerCase()
-        if (!['https', 'http', 'ssh', 'git', 'file'].includes(scheme)) {
-          return `不支持的 Git 仓库协议 ${scheme}`
-        }
-        if (scheme !== 'file' && (!parsed.hostname || parsed.pathname === '/')) {
-          return 'Git 仓库地址必须包含主机与仓库路径'
-        }
-        return true
-      } catch {
-        return 'Git 仓库地址格式无效'
-      }
-    }
-    const atIndex = raw.indexOf('@')
-    if (atIndex > 0) {
-      const rest = raw.slice(atIndex + 1)
-      const colonIndex = rest.indexOf(':')
-      if (colonIndex > 0 && colonIndex < rest.length - 1) return true
-    }
-    return '请填写 https://、ssh:// 或 git@host:owner/repo.git 格式的地址'
-  }
 
   const loadGitStatus = async () => {
     if (gitStatusLoading.value) return

@@ -35,7 +35,7 @@ func TestConversationBranchesUseStableClientIdentity(t *testing.T) {
 			for name, value := range test.headers {
 				ctx.Request.Header.Set(name, value)
 			}
-			identity := ResolveConversationIdentity(ctx, []byte(test.body))
+			identity := mustResolveIdentity(t, ctx, []byte(test.body))
 			// Cursor 仍沿用既有的 session 匹配范围规则。
 			if identity.ClientFamily != "cursor" && (identity.ExplicitID != "root" || identity.Source != "session_header") {
 				t.Fatalf("分支身份改变了已有会话归组: %+v", identity)
@@ -69,7 +69,7 @@ func TestGenericThreadHeaderProvidesIdentityWithoutSession(t *testing.T) {
 	ctx, _ := createProxyTestContext(httptest.NewRecorder())
 	ctx.Request = httptest.NewRequest("POST", "/v1/chat/completions", nil)
 	ctx.Request.Header.Set("Thread-Id", "standalone-thread")
-	identity := ResolveConversationIdentity(ctx, []byte(`{}`))
+	identity := mustResolveIdentity(t, ctx, []byte(`{}`))
 	if identity.ExplicitID != "standalone-thread" || identity.Source != "thread_header" {
 		t.Fatalf("单独线程标识未形成稳定会话: %+v", identity)
 	}
@@ -110,10 +110,32 @@ func TestExtractConversationID(t *testing.T) {
 				request.Header.Set("X-Codex-Turn-Metadata", tt.header)
 			}
 			ctx.Request = request
-			if got := ExtractConversationID(ctx, []byte(tt.body)); got != tt.want {
+			got, err := ExtractConversationID(ctx, []byte(tt.body))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != tt.want {
 				t.Fatalf("ExtractConversationID() = %q, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+func mustResolveIdentity(t *testing.T, ctx *ProxyContext, body []byte) conversation.Identity {
+	t.Helper()
+	identity, err := ResolveConversationIdentity(ctx, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return identity
+}
+
+func TestResolveConversationIdentityRejectsInvalidJSON(t *testing.T) {
+	ctx, _ := createProxyTestContext(httptest.NewRecorder())
+	ctx.Request = httptest.NewRequest("POST", "/v1/responses", nil)
+	ctx.Request.Header.Set("Thread-Id", "thread-a")
+	if _, err := ResolveConversationIdentity(ctx, []byte(`{bad`)); err == nil {
+		t.Fatal("非法 JSON 必须返回错误，不能只靠请求头继续解析身份")
 	}
 }
 
@@ -127,7 +149,7 @@ func TestResolveConversationIdentitySeparatesCursorRootAndAgent(t *testing.T) {
 	request.Header.Set("X-Cursor-Parent-Agent-Id", "agent-1")
 	ctx.Request = request
 
-	identity := ResolveConversationIdentity(ctx, []byte(`{"messages":[],"prompt_cache_key":"cache-scope"}`))
+	identity := mustResolveIdentity(t, ctx, []byte(`{"messages":[],"prompt_cache_key":"cache-scope"}`))
 	if identity.ClientFamily != "cursor" || identity.ExplicitID != "composer-1" || identity.AgentID != "agent-2" || identity.ParentAgentID != "agent-1" {
 		t.Fatalf("unexpected identity: %#v", identity)
 	}
@@ -139,7 +161,7 @@ func TestResolveConversationIdentitySeparatesCursorRootAndAgent(t *testing.T) {
 func TestPromptCacheKeyIsScopeNotExplicitConversation(t *testing.T) {
 	ctx, _ := createProxyTestContext(httptest.NewRecorder())
 	ctx.Request = httptest.NewRequest("POST", "/v1/messages", nil)
-	identity := ResolveConversationIdentity(ctx, []byte(`{"prompt_cache_key":"shared-cache","messages":[]}`))
+	identity := mustResolveIdentity(t, ctx, []byte(`{"prompt_cache_key":"shared-cache","messages":[]}`))
 	if identity.ExplicitID != "" {
 		t.Fatalf("prompt cache key became explicit conversation ID: %#v", identity)
 	}
@@ -154,7 +176,7 @@ func TestCursorSessionIDIsOnlyAMatchingScope(t *testing.T) {
 	request.Header.Set("User-Agent", "cursor/1.0")
 	request.Header.Set("Session-Id", "cursor-window-session")
 	ctx.Request = request
-	identity := ResolveConversationIdentity(ctx, []byte(`{"messages":[]}`))
+	identity := mustResolveIdentity(t, ctx, []byte(`{"messages":[]}`))
 	if identity.ExplicitID != "" {
 		t.Fatalf("Cursor session ID became an explicit conversation: %#v", identity)
 	}
@@ -168,7 +190,7 @@ func TestCursorMasqueradingAsClaudeCodeDoesNotMergeBySessionHeader(t *testing.T)
 	request := httptest.NewRequest("POST", "/v1/messages", nil)
 	request.Header.Set("X-Claude-Code-Session-Id", "shared-editor-session")
 	ctx.Request = request
-	identity := ResolveConversationIdentity(ctx, []byte(`{"messages":[{"role":"user","content":"<user_info>cursor</user_info><user_query>hello</user_query>"}]}`))
+	identity := mustResolveIdentity(t, ctx, []byte(`{"messages":[{"role":"user","content":"<user_info>cursor</user_info><user_query>hello</user_query>"}]}`))
 	if identity.ClientFamily != "cursor" || identity.ExplicitID != "" || identity.ScopeID != "shared-editor-session" {
 		t.Fatalf("unexpected masquerading Cursor identity: %#v", identity)
 	}

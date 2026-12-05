@@ -85,6 +85,44 @@ function protocolErrors(results: PromiseSettledResult<unknown>[], action: string
   }).join('；')
 }
 
+// 按样本时段、成功率、样本量、最近出现时间排序；只保留能对应到当前渠道且有有效样本的行。
+function rankAvailabilityRows(channels: TranslationChannel[], rows: TranslationAvailability[]) {
+  const channelsById = new Map<string, TranslationChannel>()
+  for (const item of channels) {
+    const key = channelKeyFor(item.protocol, item.channel.id)
+    if (!channelsById.has(key)) channelsById.set(key, item)
+  }
+  return rows
+    .flatMap(({ protocol, row }) => {
+      const target = channelsById.get(channelKeyFor(protocol, row.channelId))
+      const sample = availabilitySample(row)
+      return target && sample ? [{ target, row, sample }] : []
+    })
+    .sort(
+      (left, right) =>
+        left.sample.period - right.sample.period ||
+        right.sample.counts.success / right.sample.total - left.sample.counts.success / left.sample.total ||
+        right.sample.total - left.sample.total ||
+        right.row.lastSeen - left.row.lastSeen
+    )
+}
+
+// 每个渠道内同名模型只取排名最高的一行生成标题。
+function buildModelTitles(ranked: ReturnType<typeof rankAvailabilityRows>) {
+  const byChannel = new Map<string, Map<string, string>>()
+  for (const { target, row, sample } of ranked) {
+    let titles = byChannel.get(target.key)
+    if (!titles) {
+      titles = new Map()
+      byChannel.set(target.key, titles)
+    }
+    if (titles.has(row.model)) continue
+    const rate = ((100 * sample.counts.success) / sample.total).toFixed(1)
+    titles.set(row.model, `${row.model} · ${sample.label} ${rate}%（${sample.total} 次）`)
+  }
+  return byChannel
+}
+
 export function createTranslationCatalog() {
   const translationChannels = ref<TranslationChannel[]>([])
   const modelAvailabilityRows = ref<TranslationAvailability[]>([])
@@ -94,26 +132,7 @@ export function createTranslationCatalog() {
   let modelAvailabilityController: AbortController | null = null
   const translationModelRequestIds = new WeakMap<TranslationState, number>()
 
-  const rankedAvailabilityRows = computed(() => {
-    const channelsById = new Map<string, TranslationChannel>()
-    for (const item of translationChannels.value) {
-      const key = channelKeyFor(item.protocol, item.channel.id)
-      if (!channelsById.has(key)) channelsById.set(key, item)
-    }
-    return modelAvailabilityRows.value
-      .flatMap(({ protocol, row }) => {
-        const target = channelsById.get(channelKeyFor(protocol, row.channelId))
-        const sample = availabilitySample(row)
-        return target && sample ? [{ target, row, sample }] : []
-      })
-      .sort(
-        (left, right) =>
-          left.sample.period - right.sample.period ||
-          right.sample.counts.success / right.sample.total - left.sample.counts.success / left.sample.total ||
-          right.sample.total - left.sample.total ||
-          right.row.lastSeen - left.row.lastSeen
-      )
-  })
+  const rankedAvailabilityRows = computed(() => rankAvailabilityRows(translationChannels.value, modelAvailabilityRows.value))
   const recommendedTranslation = computed(() => rankedAvailabilityRows.value[0] ?? null)
   const defaultChannelKey = computed(() =>
     recommendedTranslation.value?.target.key ??
@@ -139,20 +158,7 @@ export function createTranslationCatalog() {
     }))
   )
   const translationChannelByKey = (key: string) => translationChannels.value.find(item => item.key === key)
-  const modelTitlesByChannel = computed(() => {
-    const byChannel = new Map<string, Map<string, string>>()
-    for (const { target, row, sample } of rankedAvailabilityRows.value) {
-      let titles = byChannel.get(target.key)
-      if (!titles) {
-        titles = new Map()
-        byChannel.set(target.key, titles)
-      }
-      if (titles.has(row.model)) continue
-      const rate = ((100 * sample.counts.success) / sample.total).toFixed(1)
-      titles.set(row.model, `${row.model} · ${sample.label} ${rate}%（${sample.total} 次）`)
-    }
-    return byChannel
-  })
+  const modelTitlesByChannel = computed(() => buildModelTitles(rankedAvailabilityRows.value))
 
   const loadTranslationChannels = async () => {
     const channelResults = await Promise.allSettled(

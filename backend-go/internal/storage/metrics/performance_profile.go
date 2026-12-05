@@ -1,13 +1,14 @@
 package metrics
 
 import (
-	"encoding/json"
 	"log"
 	"math"
 	"sort"
 	"strings"
 	"sync"
 	"time"
+
+	"insistanan/api-proxy/internal/protocol/codec"
 )
 
 // PerformanceProfile 渠道性能画像（模型级别）
@@ -147,9 +148,8 @@ func normalizeModel(model string) string {
 
 // generateProfileKey 生成画像键（包含模型与渠道维度）
 func generateProfileKey(baseURL string, apiKeys []string, model string, identity ProfileIdentity) string {
-	// JSON 字符串数组不存在编码失败，字段边界也不会被 URL/模型中的分隔符混淆。
-	data, _ := json.Marshal([]string{identity.Kind, identity.ID, baseURL, normalizeModel(model), ProfileCredentials(apiKeys)})
-	return string(data)
+	// 用 JSON 字符串数组编码，字段边界不会被 URL/模型中的分隔符混淆。
+	return string(codec.MustMarshal([]string{identity.Kind, identity.ID, baseURL, normalizeModel(model), ProfileCredentials(apiKeys)}))
 }
 
 // GetOrCreateProfile 获取或创建性能画像（模型级别）

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"insistanan/api-proxy/internal/storage/sqlitedb"
 )
 
 type ContextTrendPoint struct {
@@ -34,7 +35,7 @@ func (s *Store) GetContextOverview(ctx context.Context, key string) (ContextOver
 	if err != nil {
 		return result, fmt.Errorf("开始上下文总览查询失败: %w", err)
 	}
-	defer tx.Rollback()
+	defer sqlitedb.Rollback(tx, "Logger")
 	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM log_request_index WHERE group_key = ?`, key).Scan(&result.Calls); err != nil {
 		return result, err
 	}

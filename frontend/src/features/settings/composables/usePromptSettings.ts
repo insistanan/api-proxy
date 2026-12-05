@@ -4,7 +4,7 @@ import { api } from '@/api'
 import type { PromptEntry } from '@/types'
 import type { SettingsNotice as Notice } from '@/features/settings/composables/types'
 import { reportSettingsSaveError, requireSavedSection } from '@/features/settings/composables/reportSettingsSaveError'
-import { formatDateTime } from '@/shared/utils/datetime'
+import { formatDateTimeOr } from '@/shared/utils/datetime'
 
 export function usePromptSettings(saving: Ref<boolean>, reloadRequired: Ref<boolean>) {
   const promptEntries = ref<PromptEntry[]>([])
@@ -16,10 +16,7 @@ export function usePromptSettings(saving: Ref<boolean>, reloadRequired: Ref<bool
 
   const promptEntryTitle = (entry: PromptEntry): string => entry.version + (entry.note ? ` · ${entry.note}` : '')
 
-  const formatPromptTime = (millis: number): string => {
-    if (!millis) return '从未保存'
-    return formatDateTime(millis)
-  }
+  const formatPromptTime = (millis: number): string => formatDateTimeOr(millis, '从未保存')
 
   const addPromptVersion = () => {
     const entry: PromptEntry = { version: '', note: '', content: '', updatedAt: 0 }

@@ -201,7 +201,9 @@ func (b Backup) Presentation() (name, description, language string) {
 	content := []byte(b.Translated)
 	language = ContentLanguage(content)
 	name = displayName(content, language)
-	_, description, _ = ParseFrontmatter(content)
+	if _, desc, err := ParseFrontmatter(content); err == nil {
+		description = desc
+	}
 	return
 }
 

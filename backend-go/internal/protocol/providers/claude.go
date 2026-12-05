@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"insistanan/api-proxy/internal/infra/conversion"
 	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"insistanan/api-proxy/internal/protocol/codec"
@@ -91,7 +92,9 @@ func (p *ClaudeProvider) buildRequest(input RequestInput, upstream *conversion.C
 		var streamRequest struct {
 			Stream bool `json:"stream"`
 		}
-		_ = json.Unmarshal(bodyBytes, &streamRequest)
+		if err := json.Unmarshal(bodyBytes, &streamRequest); err != nil {
+			return nil, fmt.Errorf("解析请求体 stream 字段失败: %w", err)
+		}
 		bodyBytes = upstreamreq.ApplyDisguisedIdentity(
 			req.Header,
 			bodyBytes,

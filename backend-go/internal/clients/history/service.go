@@ -221,176 +221,205 @@ func (s *Service) scan(ctx context.Context, agent string) ([]Session, []SourceSt
 	case "codex":
 		roots = append(roots, filepath.Join(root, "archived_sessions"))
 	case "pi":
-		configured := strings.TrimSpace(os.Getenv("PI_CODING_AGENT_SESSION_DIR"))
-		if configured == "" {
-			raw, readErr := os.ReadFile(filepath.Join(root, "settings.json"))
-			if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
-				status.addError(readErr.Error())
-				return nil, []SourceStatus{status}
-			}
-			if readErr == nil {
-				if !gjson.ValidBytes(raw) {
-					status.addError("pi settings.json 不是有效 JSON")
-					return nil, []SourceStatus{status}
-				}
-				configured = gjson.GetBytes(raw, "sessionDir").String()
-			}
+		configured, piErr := piSessionRoot(root)
+		if piErr != nil {
+			status.addError(piErr.Error())
+			return nil, []SourceStatus{status}
 		}
 		if configured != "" {
-			if strings.HasPrefix(configured, "~/") || strings.HasPrefix(configured, "~\\") {
-				home, homeErr := os.UserHomeDir()
-				if homeErr != nil {
-					status.addError(homeErr.Error())
-					return nil, []SourceStatus{status}
-				}
-				configured = filepath.Join(home, configured[2:])
-			}
-			if !filepath.IsAbs(configured) {
-				status.addError("相对 sessionDir 需要原始启动目录，无法全局枚举: " + configured)
-				return nil, []SourceStatus{status}
-			}
 			roots = []string{configured}
 		}
 	}
 	items := []Session{}
 	statuses := []SourceStatus{}
 	for _, sessionRoot := range roots {
-		state := SourceStatus{Agent: agent, Path: sessionRoot, Errors: []string{}}
-		info, statErr := os.Stat(sessionRoot)
-		if errors.Is(statErr, os.ErrNotExist) {
-			statuses = append(statuses, state)
-			continue
-		}
-		if statErr != nil {
-			state.addError(statErr.Error())
-			statuses = append(statuses, state)
-			continue
-		}
-		if !info.IsDir() {
-			state.addError("会话来源必须是目录")
-			statuses = append(statuses, state)
-			continue
-		}
-		state.Exists = true
-		files := []string{}
-		walkErr := filepath.WalkDir(sessionRoot, func(path string, entry fs.DirEntry, walkErr error) error {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			if walkErr != nil {
-				state.addError(walkErr.Error())
-				return nil
-			}
-			if entry.Type()&os.ModeSymlink != 0 {
-				return nil
-			}
-			if entry.IsDir() {
-				if entry.Name() == ".api-proxy-trash" {
-					return filepath.SkipDir
-				}
-				return nil
-			}
-			name := entry.Name()
-			if agent == "claude" && strings.HasPrefix(name, "agent-") {
-				return nil
-			}
-			if strings.HasSuffix(name, ".jsonl") || strings.HasSuffix(name, ".jsonl.zst") || strings.HasSuffix(name, ".jsonl.zstd") {
-				files = append(files, path)
-			}
-			if len(files) > 50000 {
-				return fmt.Errorf("会话文件超过 50000，扫描未完成，请缩小数据目录")
-			}
-			return nil
-		})
-		if walkErr != nil {
-			state.addError(walkErr.Error())
-		}
-		if agent == "dsh" {
-			latest := map[string]string{}
-			for _, path := range files {
-				dir := filepath.Dir(path)
-				if generation(path) > generation(latest[dir]) {
-					latest[dir] = path
-				}
-			}
-			files = nil
-			for _, path := range latest {
-				files = append(files, path)
-			}
-		}
-		if agent == "codex" {
-			// 压缩和未压缩的同一 rollout 只展示一次，优先使用无需解压的文件。
-			byBase := map[string]string{}
-			for _, path := range files {
-				base := strings.TrimSuffix(strings.TrimSuffix(path, ".zstd"), ".zst")
-				if byBase[base] == "" || path == base {
-					byBase[base] = path
-				}
-			}
-			files = nil
-			for _, path := range byBase {
-				files = append(files, path)
-			}
-		}
-		// 有界并发读取摘要，避免大量 JSONL 在冷缓存下逐个等待磁盘。
-		type summaryResult struct {
-			item Session
-			err  error
-			path string
-		}
-		results := make([]summaryResult, len(files))
-		jobs := make(chan int)
-		var workers sync.WaitGroup
-		for worker := 0; worker < min(4, len(files)); worker++ {
-			workers.Add(1)
-			go func() {
-				defer workers.Done()
-				for index := range jobs {
-					item, err := s.summary(ctx, agent, sessionRoot, files[index])
-					results[index] = summaryResult{item: item, err: err, path: files[index]}
-				}
-			}()
-		}
-		for index := range files {
-			if ctx.Err() != nil {
-				break
-			}
-			jobs <- index
-		}
-		close(jobs)
-		workers.Wait()
-		for _, result := range results {
-			if result.path == "" {
-				continue
-			}
-			if result.err != nil {
-				state.addError(result.path + ": " + result.err.Error())
-			} else {
-				items = append(items, result.item)
-			}
-		}
+		found, state := s.scanSessionRoot(ctx, agent, sessionRoot)
+		items = append(items, found...)
 		statuses = append(statuses, state)
 	}
 	if agent == "codex" {
-		indexPath := filepath.Join(root, "session_index.jsonl")
-		titles := map[string]string{}
-		indexErr := readJSONL(ctx, indexPath, 16<<20, true, func(record gjson.Result) error {
-			id, title := record.Get("id").String(), record.Get("thread_name").String()
-			if id != "" && title != "" {
-				titles[id] = title
-			}
-			return nil
-		})
-		if indexErr != nil && !errors.Is(indexErr, os.ErrNotExist) {
-			statuses = append(statuses, SourceStatus{Agent: agent, Path: indexPath, Exists: true, Errors: []string{indexErr.Error()}, ErrorCount: 1})
-		}
-		for index := range items {
-			if title := titles[items[index].ID]; title != "" {
-				items[index].Title = title
-			}
+		if indexStatus := applyCodexTitles(ctx, root, items); indexStatus != nil {
+			statuses = append(statuses, *indexStatus)
 		}
 	}
 	return items, statuses
+}
+
+// piSessionRoot 解析 pi 的会话目录；返回空串表示沿用默认 sessions 目录。
+func piSessionRoot(root string) (string, error) {
+	configured := strings.TrimSpace(os.Getenv("PI_CODING_AGENT_SESSION_DIR"))
+	if configured == "" {
+		raw, readErr := os.ReadFile(filepath.Join(root, "settings.json"))
+		if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
+			return "", readErr
+		}
+		if readErr == nil {
+			if !gjson.ValidBytes(raw) {
+				return "", errors.New("pi settings.json 不是有效 JSON")
+			}
+			configured = gjson.GetBytes(raw, "sessionDir").String()
+		}
+	}
+	if configured == "" {
+		return "", nil
+	}
+	if strings.HasPrefix(configured, "~/") || strings.HasPrefix(configured, "~\\") {
+		home, homeErr := os.UserHomeDir()
+		if homeErr != nil {
+			return "", homeErr
+		}
+		configured = filepath.Join(home, configured[2:])
+	}
+	if !filepath.IsAbs(configured) {
+		return "", errors.New("相对 sessionDir 需要原始启动目录，无法全局枚举: " + configured)
+	}
+	return configured, nil
+}
+
+// scanSessionRoot 扫描单个会话根目录：遍历文件、按 agent 去重，再有界并发读取摘要。
+func (s *Service) scanSessionRoot(ctx context.Context, agent, sessionRoot string) ([]Session, SourceStatus) {
+	state := SourceStatus{Agent: agent, Path: sessionRoot, Errors: []string{}}
+	info, statErr := os.Stat(sessionRoot)
+	if errors.Is(statErr, os.ErrNotExist) {
+		return nil, state
+	}
+	if statErr != nil {
+		state.addError(statErr.Error())
+		return nil, state
+	}
+	if !info.IsDir() {
+		state.addError("会话来源必须是目录")
+		return nil, state
+	}
+	state.Exists = true
+	files := []string{}
+	walkErr := filepath.WalkDir(sessionRoot, func(path string, entry fs.DirEntry, walkErr error) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if walkErr != nil {
+			state.addError(walkErr.Error())
+			return nil
+		}
+		if entry.Type()&os.ModeSymlink != 0 {
+			return nil
+		}
+		if entry.IsDir() {
+			if entry.Name() == ".api-proxy-trash" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		name := entry.Name()
+		if agent == "claude" && strings.HasPrefix(name, "agent-") {
+			return nil
+		}
+		if strings.HasSuffix(name, ".jsonl") || strings.HasSuffix(name, ".jsonl.zst") || strings.HasSuffix(name, ".jsonl.zstd") {
+			files = append(files, path)
+		}
+		if len(files) > 50000 {
+			return fmt.Errorf("会话文件超过 50000，扫描未完成，请缩小数据目录")
+		}
+		return nil
+	})
+	if walkErr != nil {
+		state.addError(walkErr.Error())
+	}
+	files = latestSessionFiles(agent, files)
+	// 有界并发读取摘要，避免大量 JSONL 在冷缓存下逐个等待磁盘。
+	type summaryResult struct {
+		item Session
+		err  error
+		path string
+	}
+	results := make([]summaryResult, len(files))
+	jobs := make(chan int)
+	var workers sync.WaitGroup
+	for worker := 0; worker < min(4, len(files)); worker++ {
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			for index := range jobs {
+				item, err := s.summary(ctx, agent, sessionRoot, files[index])
+				results[index] = summaryResult{item: item, err: err, path: files[index]}
+			}
+		}()
+	}
+	for index := range files {
+		if ctx.Err() != nil {
+			break
+		}
+		jobs <- index
+	}
+	close(jobs)
+	workers.Wait()
+	items := []Session{}
+	for _, result := range results {
+		if result.path == "" {
+			continue
+		}
+		if result.err != nil {
+			state.addError(result.path + ": " + result.err.Error())
+		} else {
+			items = append(items, result.item)
+		}
+	}
+	return items, state
+}
+
+// latestSessionFiles 对 dsh 只保留每个目录的最新代，对 codex 合并同一 rollout 的压缩副本。
+func latestSessionFiles(agent string, files []string) []string {
+	switch agent {
+	case "dsh":
+		latest := map[string]string{}
+		for _, path := range files {
+			dir := filepath.Dir(path)
+			if generation(path) > generation(latest[dir]) {
+				latest[dir] = path
+			}
+		}
+		files = nil
+		for _, path := range latest {
+			files = append(files, path)
+		}
+	case "codex":
+		// 压缩和未压缩的同一 rollout 只展示一次，优先使用无需解压的文件。
+		byBase := map[string]string{}
+		for _, path := range files {
+			base := strings.TrimSuffix(strings.TrimSuffix(path, ".zstd"), ".zst")
+			if byBase[base] == "" || path == base {
+				byBase[base] = path
+			}
+		}
+		files = nil
+		for _, path := range byBase {
+			files = append(files, path)
+		}
+	}
+	return files
+}
+
+// applyCodexTitles 用 session_index.jsonl 的 thread_name 覆盖标题；索引读取失败时返回来源状态。
+func applyCodexTitles(ctx context.Context, root string, items []Session) *SourceStatus {
+	indexPath := filepath.Join(root, "session_index.jsonl")
+	titles := map[string]string{}
+	indexErr := readJSONL(ctx, indexPath, 16<<20, true, func(record gjson.Result) error {
+		id, title := record.Get("id").String(), record.Get("thread_name").String()
+		if id != "" && title != "" {
+			titles[id] = title
+		}
+		return nil
+	})
+	var status *SourceStatus
+	if indexErr != nil && !errors.Is(indexErr, os.ErrNotExist) {
+		status = &SourceStatus{Agent: "codex", Path: indexPath, Exists: true, Errors: []string{indexErr.Error()}, ErrorCount: 1}
+	}
+	for index := range items {
+		if title := titles[items[index].ID]; title != "" {
+			items[index].Title = title
+		}
+	}
+	return status
 }
 
 func generation(path string) int {

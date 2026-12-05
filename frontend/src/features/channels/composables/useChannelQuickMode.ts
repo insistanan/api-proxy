@@ -30,6 +30,110 @@ interface UseChannelQuickModeDeps {
   submitError: Ref<string>
 }
 
+const CLIENT_IDENTITY_MODE_ITEMS = [
+  { title: '继承全局设置（按入口协议）', value: 'inherit' },
+  { title: '不伪装（普通 API）', value: 'api' },
+  { title: '伪装为 Claude Code', value: 'claude-code' },
+  { title: '伪装为 Codex CLI', value: 'codex' },
+  { title: '伪装为 Antigravity', value: 'antigravity' },
+  { title: '伪装为 OpenCode', value: 'opencode' }
+]
+const CLIENT_IDENTITY_HINT =
+  '继承时使用设置页中该渠道所属入口协议（Messages / Responses / Chat / Gemini）选择的身份；显式选择与入口协议无关。伪装 Antigravity 时会同时清洗其它 Agent 的系统提示词指纹。'
+
+interface QuickDetectedValues {
+  name: string
+  serviceType: Channel['serviceType']
+  baseUrl: string
+  baseUrls: string[]
+  apiKeys: string[]
+}
+
+// 快速创建的渠道配置：连接信息取自快速输入，其余字段使用快速模式默认值。
+function buildQuickChannelData(props: ChannelModalProps, form: ChannelFormState, detected: QuickDetectedValues) {
+  const isVisionPreset = props.draftPreset === 'vision'
+  return {
+    maxConcurrency: 5,
+    maxBranchConcurrency: DEFAULT_BRANCH_CONCURRENCY,
+    clientIdentityMode: form.clientIdentityMode,
+    name: detected.name,
+    website: form.website,
+    serviceType: detected.serviceType,
+    responsesModel: props.channelType === 'images' && form.serviceType === 'responses' ? form.responsesModel.trim() : '',
+    ...(props.channelType === 'images' ? buildImagesOutputSettings(form) : {}),
+    embeddingsDimensions: props.channelType === 'embeddings' ? EMBEDDINGS_DIMENSIONS_DEFAULT : 0,
+    baseUrl: detected.baseUrl,
+    baseUrls: detected.baseUrls,
+    useFullUrl: form.useFullUrl,
+    apiKeys: detected.apiKeys,
+    modelMapping: {},
+    defaultModel: '',
+    poolId: form.poolId,
+    visionCapable: isVisionPreset || props.channelType === 'responses' || props.channelType === 'gemini',
+    excludeFromConversation: isVisionPreset,
+    visionLayerEnabled: false,
+    disablePromptCacheKey: false,
+    proxyMode: 'direct' as const,
+    proxyUrl: ''
+  }
+}
+
+interface QuickSyncDetected {
+  baseUrl: string
+  baseUrls: string[]
+  apiKeys: string[]
+}
+
+// 只把本次在快速模式里改动过的字段回填到详细表单，保留详细草稿中未动过的编辑。
+function syncQuickFieldsToForm(
+  form: ChannelFormState,
+  baseUrlsText: Ref<string>,
+  channelType: ChannelModalProps['channelType'],
+  next: QuickTransferValues,
+  previous: QuickTransferValues | null,
+  detected: QuickSyncDetected
+) {
+  if (next.urls && next.urls !== previous?.urls) {
+    form.baseUrl = detected.baseUrls[0] || detected.baseUrl
+    form.baseUrls = [...detected.baseUrls]
+    baseUrlsText.value = next.urls
+  }
+  if (detected.apiKeys.length && next.keys !== previous?.keys) {
+    form.apiKeys = [...detected.apiKeys]
+  }
+  if (next.name && next.name !== previous?.name) {
+    form.name = next.name
+  }
+  if (channelType !== 'images' && next.serviceType !== previous?.serviceType) {
+    form.serviceType = next.serviceType
+  }
+}
+
+// 把选中的渠道商预设写入详细草稿与快速输入状态。
+function applyPresetDraft(
+  form: ChannelFormState,
+  baseUrlsText: Ref<string>,
+  quickPresetEndpoint: Ref<ChannelPresetEndpoint | undefined>,
+  quickChannelName: Ref<string>,
+  quickInput: Ref<string>,
+  preset: ChannelPreset,
+  endpoint: ChannelPresetEndpoint,
+  keys: string[],
+  name: string
+) {
+  form.name = name || preset.name
+  form.serviceType = endpoint.serviceType
+  form.useFullUrl = endpoint.useFullUrl
+  form.website = preset.website
+  form.baseUrl = endpoint.url
+  form.baseUrls = []
+  form.apiKeys = keys
+  baseUrlsText.value = endpoint.url
+  quickPresetEndpoint.value = endpoint
+  quickChannelName.value = form.name
+  quickInput.value = [endpoint.url, ...keys].join('\n')
+}
+
 export function useChannelQuickMode(deps: UseChannelQuickModeDeps) {
   const { props, form, emit, isEditing, serviceTypeOptions, isImagesProtocolValid, poolsLoading, poolLoadError, baseUrlsText, submitError } = deps
 
@@ -66,20 +170,11 @@ export function useChannelQuickMode(deps: UseChannelQuickModeDeps) {
 
     const previous = quickValuesBeforeReturn.value
     const next = quickTransferValues()
-    if (next.urls && next.urls !== previous?.urls) {
-      form.baseUrl = detectedBaseUrls.value[0] || detectedBaseUrl.value
-      form.baseUrls = [...detectedBaseUrls.value]
-      baseUrlsText.value = next.urls
-    }
-    if (detectedApiKeys.value.length && next.keys !== previous?.keys) {
-      form.apiKeys = [...detectedApiKeys.value]
-    }
-    if (next.name && next.name !== previous?.name) {
-      form.name = next.name
-    }
-    if (props.channelType !== 'images' && next.serviceType !== previous?.serviceType) {
-      form.serviceType = next.serviceType
-    }
+    syncQuickFieldsToForm(form, baseUrlsText, props.channelType, next, previous, {
+      baseUrl: detectedBaseUrl.value,
+      baseUrls: detectedBaseUrls.value,
+      apiKeys: detectedApiKeys.value
+    })
     isQuickMode.value = false
   }
 
@@ -120,30 +215,13 @@ export function useChannelQuickMode(deps: UseChannelQuickModeDeps) {
     if (!isQuickFormValid.value) return
 
     const isVisionPreset = props.draftPreset === 'vision'
-    const channelData = {
-      maxConcurrency: 5,
-      maxBranchConcurrency: DEFAULT_BRANCH_CONCURRENCY,
-      clientIdentityMode: form.clientIdentityMode,
+    const channelData = buildQuickChannelData(props, form, {
       name: generatedChannelName.value,
-      website: form.website,
       serviceType: quickServiceType.value as Channel['serviceType'],
-      responsesModel: props.channelType === 'images' && form.serviceType === 'responses' ? form.responsesModel.trim() : '',
-      ...(props.channelType === 'images' ? buildImagesOutputSettings(form) : {}),
-      embeddingsDimensions: props.channelType === 'embeddings' ? EMBEDDINGS_DIMENSIONS_DEFAULT : 0,
       baseUrl: detectedBaseUrl.value,
       baseUrls: detectedBaseUrls.value,
-      useFullUrl: form.useFullUrl,
-      apiKeys: detectedApiKeys.value,
-      modelMapping: {},
-      defaultModel: '',
-      poolId: form.poolId,
-      visionCapable: isVisionPreset || props.channelType === 'responses' || props.channelType === 'gemini',
-      excludeFromConversation: isVisionPreset,
-      visionLayerEnabled: false,
-      disablePromptCacheKey: false,
-      proxyMode: 'direct' as const,
-      proxyUrl: ''
-    }
+      apiKeys: detectedApiKeys.value
+    })
 
     // 公用图片理解渠道不参与常规对话促销；常规渠道继续沿用快速创建后的促销设置。
     emit('save', channelData, { isQuickAdd: !isVisionPreset })
@@ -161,17 +239,7 @@ export function useChannelQuickMode(deps: UseChannelQuickModeDeps) {
     const quickChanged = detectedKeySnapshot.value !== quickValuesBeforeReturn.value?.keys
     const keys = isQuickMode.value && quickChanged ? [...detectedApiKeys.value] : [...form.apiKeys]
     const name = isQuickMode.value ? quickChannelName.value.trim() || detectedChannelName.value || form.name : form.name
-    form.name = name || preset.name
-    form.serviceType = endpoint.serviceType
-    form.useFullUrl = endpoint.useFullUrl
-    form.website = preset.website
-    form.baseUrl = endpoint.url
-    form.baseUrls = []
-    form.apiKeys = keys
-    baseUrlsText.value = endpoint.url
-    quickPresetEndpoint.value = endpoint
-    quickChannelName.value = form.name
-    quickInput.value = [endpoint.url, ...keys].join('\n')
+    applyPresetDraft(form, baseUrlsText, quickPresetEndpoint, quickChannelName, quickInput, preset, endpoint, keys, name)
     parseQuickInput()
     quickValuesBeforeReturn.value = null
     providerDrawerOpen.value = false
@@ -189,17 +257,8 @@ export function useChannelQuickMode(deps: UseChannelQuickModeDeps) {
 
   const supportsClientIdentity = computed(() => supportsChannelClientIdentity(props.channelType))
   // 继承身份按入口协议读取设置页配置；显式身份可跨上游协议生效。
-  const clientIdentityModeItems = computed(() => [
-    { title: '继承全局设置（按入口协议）', value: 'inherit' },
-    { title: '不伪装（普通 API）', value: 'api' },
-    { title: '伪装为 Claude Code', value: 'claude-code' },
-    { title: '伪装为 Codex CLI', value: 'codex' },
-    { title: '伪装为 Antigravity', value: 'antigravity' },
-    { title: '伪装为 OpenCode', value: 'opencode' }
-  ])
-  const clientIdentityHint = computed(() =>
-    '继承时使用设置页中该渠道所属入口协议（Messages / Responses / Chat / Gemini）选择的身份；显式选择与入口协议无关。伪装 Antigravity 时会同时清洗其它 Agent 的系统提示词指纹。'
-  )
+  const clientIdentityModeItems = computed(() => [...CLIENT_IDENTITY_MODE_ITEMS])
+  const clientIdentityHint = computed(() => CLIENT_IDENTITY_HINT)
 
   return {
     isQuickMode,

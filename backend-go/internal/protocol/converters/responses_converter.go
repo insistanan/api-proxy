@@ -151,6 +151,9 @@ func ClaudeResponseToResponses(claudeResp map[string]interface{}, sessionID stri
 
 // ============== Responses → OpenAI Chat ==============
 
+// normalizeResponsesMessageRole 把 Responses 输入项角色转成 OpenAI Chat 角色。
+// 先去首尾空白并小写；空串视为 user（Responses 允许省略 role）。
+// developer 是 Responses 特有角色，Chat 端统一降为 system；无法识别的角色按 user 处理。
 func normalizeResponsesMessageRole(role string) string {
 	switch strings.ToLower(strings.TrimSpace(role)) {
 	case "", "user":

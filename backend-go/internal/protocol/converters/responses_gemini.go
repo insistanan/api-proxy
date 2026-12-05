@@ -109,7 +109,9 @@ func ConvertGeminiResponseToResponses(originalRequestJSON []byte, upstreamRespon
 		var original struct {
 			Model string `json:"model"`
 		}
-		_ = json.Unmarshal(originalRequestJSON, &original)
+		if err := json.Unmarshal(originalRequestJSON, &original); err != nil {
+			return nil, fmt.Errorf("解析原始请求失败: %w", err)
+		}
 		resp.Model = original.Model
 	}
 
@@ -138,7 +140,7 @@ func ConvertGeminiResponseToResponses(originalRequestJSON []byte, upstreamRespon
 				})
 			}
 			if part.FunctionCall != nil {
-				args, _ := json.Marshal(part.FunctionCall.Args)
+				args := codec.MustMarshal(part.FunctionCall.Args)
 				callID := part.FunctionCall.ID
 				if callID == "" {
 					callID = fmt.Sprintf("call_%d_%d", candidateIndex, idx)

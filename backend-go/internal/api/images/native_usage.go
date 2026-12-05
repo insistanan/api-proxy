@@ -67,6 +67,7 @@ func captureNativeUsage(resp *http.Response, maxDecodedBytes int64) func() *type
 type nativeUsagePipe struct{ *io.PipeWriter }
 
 func (p nativeUsagePipe) Write(data []byte) (int, error) {
+	//nolint:errcheck // 旁路解码失败不能打断 TeeReader，客户端仍需收到完整原始响应体
 	_, _ = p.PipeWriter.Write(data)
 	return len(data), nil
 }

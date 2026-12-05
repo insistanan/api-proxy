@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"insistanan/api-proxy/internal/storage/sqlitedb"
 	"time"
 )
 
@@ -36,7 +37,7 @@ func (s *SQLiteStore) purgeExpired(ctx context.Context, cutoff time.Time, active
 	if err != nil {
 		return nil, err
 	}
-	defer tx.Rollback()
+	defer sqlitedb.Rollback(tx, "Conversation")
 	ids, err := operation(tx)
 	if err != nil {
 		return nil, err

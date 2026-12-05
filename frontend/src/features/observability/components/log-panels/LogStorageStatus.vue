@@ -6,7 +6,7 @@
       <UiAlert v-if="logs.storage.writeError || logs.storage.maintenance.cleanupError || logs.storage.maintenance.budgetError" type="error" variant="tonal" density="compact" class="mt-2">{{ [logs.storage.writeError, logs.storage.maintenance.cleanupError, logs.storage.maintenance.budgetError].filter(Boolean).join('；') }}</UiAlert>
       <UiAlert v-if="logs.storage.queue?.rejectedWrites" type="warning" variant="tonal" density="compact" class="mt-2">本次启动有 {{ logs.storage.queue.rejectedWrites }} 条日志未被接收，相关调用的记录可能不完整。最近一次：{{ logs.storage.queue.lastRejectedError }}<span v-if="logs.storage.queue.lastRejectedAt">（{{ formatDateTime(logs.storage.queue.lastRejectedAt) }}）</span></UiAlert>
       <details class="storage-details">
-        <summary>日志占用 {{ mib(logs.storage.usedBytes) }}<span v-if="logs.storage.policy.budgetMB"> / {{ logs.storage.policy.budgetMB }} MiB</span> · 存储状态</summary>
+        <summary>日志占用 {{ formatMib(logs.storage.usedBytes) }}<span v-if="logs.storage.policy.budgetMB"> / {{ logs.storage.policy.budgetMB }} MiB</span> · 存储状态</summary>
         <div class="storage-summary">
           <span>保留 {{ logs.storage.policy.runtimeDays }} / {{ logs.storage.policy.callDays }} / {{ logs.storage.policy.bodyDays }} 天 <small>运行 / 调用 / 正文</small></span>
           <span v-if="logs.storage.queue">待写 {{ logs.storage.queue.pendingEntries }} / {{ logs.storage.queue.capacityEntries }} <small>条</small></span>
@@ -26,9 +26,9 @@ import UiAlert from '@/shared/ui/feedback/Alert.vue'
 import { onBeforeUnmount, onMounted } from 'vue'
 import { useLogsStore } from '@/features/observability/stores/logs'
 import { formatDateTime } from '@/shared/utils/datetime'
+import { formatMib } from '@/shared/utils/format'
 
 const logs = useLogsStore()
-const mib = (bytes: number) => `${(bytes / 1048576).toFixed(1)} MiB`
 let timer: ReturnType<typeof setTimeout> | undefined
 let disposed = false
 async function refresh() {

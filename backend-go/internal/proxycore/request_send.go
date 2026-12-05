@@ -126,11 +126,17 @@ func logRequestDetails(req *http.Request, envCfg *config.EnvConfig, apiType stri
 		}
 	}
 	maskedReqHeaders := codec.MaskSensitiveHeaders(reqHeaders)
-	var reqHeadersJSON []byte
+	var (
+		reqHeadersJSON []byte
+		err            error
+	)
 	if envCfg.RawLogOutput {
-		reqHeadersJSON, _ = json.Marshal(maskedReqHeaders)
+		reqHeadersJSON, err = json.Marshal(maskedReqHeaders)
 	} else {
-		reqHeadersJSON, _ = json.MarshalIndent(maskedReqHeaders, "", "  ")
+		reqHeadersJSON, err = json.MarshalIndent(maskedReqHeaders, "", "  ")
+	}
+	if err != nil {
+		return fmt.Errorf("编码上游请求头日志失败: %w", err)
 	}
 	if envCfg.ShouldLog("debug") {
 		log.Printf("[%s-Request-Headers] requestId=%s attemptId=%s 请求头已掩码保存到结构化日志", apiType, logger.RequestIDFromContext(req.Context()), logger.AttemptIDFromContext(req.Context()))

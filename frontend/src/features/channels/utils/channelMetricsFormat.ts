@@ -2,7 +2,8 @@
 // ChannelOrchestration 的展示辅助逻辑收敛）。
 // 纯函数：输入指标输出展示文本/等级，不持有状态。
 import type { Channel, TimeWindowStats } from '@/api'
-import { formatDateTime as formatDateTimeValue } from '@/shared/utils/datetime'
+import { formatDateTimeOr } from '@/shared/utils/datetime'
+import { formatTokenCount } from '@/shared/utils/format'
 
 /** 缓存命中率等级（用于着色）。 */
 export function getCacheRateLevel(rate?: number): string {
@@ -73,10 +74,7 @@ export function formatPromotionRemaining(until?: string, count?: number): string
 
 /** 格式化渠道生命周期时间，无法解析时保留原值便于排查。 */
 export function formatDateTime(value?: string): string {
-  if (!value) return '--'
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return value
-  return formatDateTimeValue(date)
+  return formatDateTimeOr(value)
 }
 
 /** 格式化统计数据：有请求显示 "N 请求 (X%)"，无请求显示 "--"。 */
@@ -85,13 +83,7 @@ export function formatStats(stats?: TimeWindowStats): string {
   return `${stats.requestCount} 请求 (${stats.successRate?.toFixed(0)}%)`
 }
 
-/** Token 数量缩写（K/M）。 */
-export function formatTokens(num?: number): string {
-  const value = num ?? 0
-  if (value >= 1000000) return `${(value / 1000000).toFixed(1)}M`
-  if (value >= 1000) return `${(value / 1000).toFixed(1)}K`
-  return Math.round(value).toString()
-}
+export const formatTokens = (num?: number): string => formatTokenCount(num)
 
 /** 缓存统计一行文本。 */
 export function formatCacheStats(stats?: TimeWindowStats): string {

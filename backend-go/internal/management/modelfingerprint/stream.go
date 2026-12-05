@@ -11,6 +11,34 @@ import (
 	"insistanan/api-proxy/internal/protocol/codec"
 )
 
+// streamEvent 覆盖四种协议流事件中检测所需的字段。
+type streamEvent struct {
+	Type         string          `json:"type"`
+	Model        string          `json:"model"`
+	ModelVersion string          `json:"modelVersion"`
+	Error        json.RawMessage `json:"error"`
+	Delta        json.RawMessage `json:"delta"`
+	Response     json.RawMessage `json:"response"`
+	Message      struct {
+		Model string `json:"model"`
+	} `json:"message"`
+	ContentBlock textPart `json:"content_block"`
+	Choices      []struct {
+		Index int `json:"index"`
+		Delta struct {
+			Content string `json:"content"`
+		} `json:"delta"`
+		FinishReason string `json:"finish_reason"`
+	} `json:"choices"`
+	Candidates []struct {
+		Index   int `json:"index"`
+		Content struct {
+			Parts []textPart `json:"parts"`
+		} `json:"content"`
+		FinishReason string `json:"finishReason"`
+	} `json:"candidates"`
+}
+
 // readStream 只提取原生文本；缺少协议结束事件时不能把已收到的数字当成完整样本。
 func readStream(ctx context.Context, body io.Reader, protocol string) (text, model string, truncated bool, err error) {
 	limited := &io.LimitedReader{R: body, N: maxSampleBytes + 1}
@@ -28,32 +56,7 @@ func readStream(ctx context.Context, body io.Reader, protocol string) (text, mod
 			completed = true
 			return nil
 		}
-		var event struct {
-			Type         string          `json:"type"`
-			Model        string          `json:"model"`
-			ModelVersion string          `json:"modelVersion"`
-			Error        json.RawMessage `json:"error"`
-			Delta        json.RawMessage `json:"delta"`
-			Response     json.RawMessage `json:"response"`
-			Message      struct {
-				Model string `json:"model"`
-			} `json:"message"`
-			ContentBlock textPart `json:"content_block"`
-			Choices      []struct {
-				Index int `json:"index"`
-				Delta struct {
-					Content string `json:"content"`
-				} `json:"delta"`
-				FinishReason string `json:"finish_reason"`
-			} `json:"choices"`
-			Candidates []struct {
-				Index   int `json:"index"`
-				Content struct {
-					Parts []textPart `json:"parts"`
-				} `json:"content"`
-				FinishReason string `json:"finishReason"`
-			} `json:"candidates"`
-		}
+		var event streamEvent
 		if err := json.Unmarshal([]byte(payload), &event); err != nil {
 			return fmt.Errorf("上游流事件不是有效 JSON：%w", err)
 		}

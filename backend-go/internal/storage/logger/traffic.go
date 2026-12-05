@@ -56,6 +56,7 @@ func RecordTraffic(entry TrafficLog) {
 		return
 	}
 	// RecordTraffic 会直接报告存储错误，不能再经标准 log 回写失败的队列。
+	//nolint:errcheck // 内部已直接报告存储错误，不可回写日志队列
 	_ = store.RecordTraffic(entry)
 }
 

@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"insistanan/api-proxy/internal/protocol/codec"
-	"io"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -33,9 +32,8 @@ type structuredBodyMeta struct {
 
 // HashLogText 计算日志文本的稳定短哈希，用于上下文快照与请求去重。
 func HashLogText(raw string) string {
-	hash := sha256.New()
-	_, _ = io.WriteString(hash, raw)
-	return hex.EncodeToString(hash.Sum(nil))
+	sum := sha256.Sum256([]byte(raw))
+	return hex.EncodeToString(sum[:])
 }
 
 // PrepareStructuredRequest 不放宽原始正文上限，只增加明确标记为摘要的有界记录。

@@ -41,10 +41,8 @@ func (d *InfoDetector) FindField(field, text string) []InfoMatch {
 }
 
 type infoRule struct {
-	name  string
-	regex *regexp.Regexp
-	find  func(string) []infoCandidate
-	mask  func(string) string
+	name string
+	find func(string) []infoCandidate
 	// gate 是规则的必要条件预筛：文本结构特征不满足时该规则必然无命中，
 	// 跳过整段正则扫描。只允许"拦截必无命中"的保守条件，gate 放行仅代表
 	// 需要跑正则，不改变任何检测结果。
@@ -119,10 +117,8 @@ func isASCIIDigit(value byte) bool {
 var bankCardCompactor = strings.NewReplacer(" ", "", "-", "")
 
 var (
-	idCardPattern   = regexp.MustCompile(`\b[1-9][0-9]{16}[0-9Xx]\b`)
-	ipv4Pattern     = regexp.MustCompile(`\b(?:[0-9]{1,3}\.){3}[0-9]{1,3}\b`)
-	bankCardPattern = regexp.MustCompile(`(?:^|[^0-9])([0-9](?:[ -]?[0-9]){12,18})(?:[^0-9]|$)`)
-	phonePattern    = regexp.MustCompile(`\b1[3-9][0-9]{9}\b`)
+	idCardPattern = regexp.MustCompile(`\b[1-9][0-9]{16}[0-9Xx]\b`)
+	phonePattern  = regexp.MustCompile(`\b1[3-9][0-9]{9}\b`)
 
 	// 仅凭 11 位数字无法区分手机号和设备号、工单号等业务编号；
 	// 这些上下文词用于把手机号规则限制在有明确语义的场景。
@@ -275,20 +271,7 @@ type infoCandidateWithRule struct {
 }
 
 func findRuleCandidates(rule infoRule, text string) []infoCandidate {
-	if rule.find != nil {
-		return rule.find(text)
-	}
-	indices := rule.regex.FindAllStringIndex(text, -1)
-	candidates := make([]infoCandidate, 0, len(indices))
-	for _, index := range indices {
-		original := text[index[0]:index[1]]
-		candidates = append(candidates, infoCandidate{
-			start:       index[0],
-			end:         index[1],
-			replacement: rule.mask(original),
-		})
-	}
-	return candidates
+	return rule.find(text)
 }
 
 func validateInfoRules(rules []string) error {
@@ -342,10 +325,9 @@ func allInfoRules(ipMaskScope string) []infoRule {
 			gate: func(f textFeatures) bool { return f.maxDigitRun >= 17 },
 		},
 		{
-			name:  config.SensitiveInfoRuleEmail,
-			regex: regexp.MustCompile(`[A-Za-z0-9._%+\-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}`),
-			mask:  maskEmail,
-			gate:  func(f textFeatures) bool { return f.hasAt },
+			name: config.SensitiveInfoRuleEmail,
+			find: findEmailCandidates,
+			gate: func(f textFeatures) bool { return f.hasAt },
 		},
 		{
 			name: config.SensitiveInfoRuleIPAddress,
@@ -363,6 +345,40 @@ func allInfoRules(ipMaskScope string) []infoRule {
 	}
 }
 
+var emailPattern = regexp.MustCompile(`[A-Za-z0-9._%+\-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}`)
+
+// findEmailCandidates 在邮箱正则之上排除两类 user@host 形式的非邮箱：
+//   - URL userinfo：紧跟在 "://" 之后（ssh://git@github.com/、https://user@host/）；
+//   - SCP 风格远端路径：域名后紧跟 ':' 与路径字符（git@github.com:foo/bar.git）。
+//
+// 只看这两种明确的语法结构，不按用户名（如 git）猜测。冒号后是空白、行尾、
+// 非 ASCII 或其他标点时仍按邮箱处理，宁可多掩码也不漏过真实邮箱。
+func findEmailCandidates(text string) []infoCandidate {
+	indices := emailPattern.FindAllStringIndex(text, -1)
+	candidates := make([]infoCandidate, 0, len(indices))
+	for _, index := range indices {
+		start, end := index[0], index[1]
+		if start >= 3 && text[start-3:start] == "://" {
+			continue
+		}
+		if end+1 < len(text) && text[end] == ':' && isSCPPathByte(text[end+1]) {
+			continue
+		}
+		candidates = append(candidates, infoCandidate{
+			start: start, end: end, replacement: maskEmail(text[start:end]),
+		})
+	}
+	return candidates
+}
+
+// isSCPPathByte 判定 SCP 路径的首字符：字母、数字、'/'、'~'、'.'、'_'、'-'。
+func isSCPPathByte(value byte) bool {
+	return value >= 'a' && value <= 'z' ||
+		value >= 'A' && value <= 'Z' ||
+		isASCIIDigit(value) ||
+		value == '/' || value == '~' || value == '.' || value == '_' || value == '-'
+}
+
 func findPhoneCandidates(text string) []infoCandidate {
 	indices := phonePattern.FindAllStringIndex(text, -1)
 	candidates := make([]infoCandidate, 0, len(indices))
@@ -377,26 +393,67 @@ func findPhoneCandidates(text string) []infoCandidate {
 	return candidates
 }
 
+// findBankCardCandidates 以数字串起点为锚点手写扫描，而不是用带 (?:^|[^0-9]) 与
+// (?:[^0-9]|$) 的正则：后者会把两侧的分隔符一并吞掉，导致紧邻的下一张卡丢失
+// 起点边界；并且只校验贪婪最长的一个候选，Luhn 失败后不会回退到更短的合法终点。
+// 这里分隔符不参与匹配，每个起点从最长到最短尝试各终点，取第一个同时通过
+// Luhn 与上下文校验的候选。
 func findBankCardCandidates(text string) []infoCandidate {
-	indices := bankCardPattern.FindAllStringSubmatchIndex(text, -1)
-	candidates := make([]infoCandidate, 0, len(indices))
-	for _, index := range indices {
-		if len(index) < 4 || index[2] < 0 {
+	candidates := make([]infoCandidate, 0)
+	for start := 0; start < len(text); start++ {
+		if !isASCIIDigit(text[start]) || start > 0 && isASCIIDigit(text[start-1]) {
 			continue
 		}
-		original := text[index[2]:index[3]]
-		digits := bankCardCompactor.Replace(original)
-		if !validLuhn(digits) {
-			continue
-		}
-		if !hasNearbyContext(text, index[2], index[3], bankCardContextPattern, 48, 24) {
+		end, ok := matchBankCardAt(text, start)
+		if !ok {
 			continue
 		}
 		candidates = append(candidates, infoCandidate{
-			start: index[2], end: index[3], replacement: "[MASKED_PII:bank_card]",
+			start: start, end: end, replacement: "[MASKED_PII:bank_card]",
 		})
+		// text[end] 不是数字，循环自增后落在下一个可能的起点。
+		start = end - 1
 	}
 	return candidates
+}
+
+const (
+	bankCardMinDigits = 13
+	bankCardMaxDigits = 19
+)
+
+// matchBankCardAt 要求 text[start] 是数字串起点。数字之间允许单个空格或横线，
+// 候选终点之后不能紧跟数字。
+func matchBankCardAt(text string, start int) (int, bool) {
+	var ends [bankCardMaxDigits]int
+	digits, pos := 0, start
+	for digits < bankCardMaxDigits {
+		pos++
+		digits++
+		ends[digits-1] = pos
+		next := pos
+		if next+1 < len(text) && (text[next] == ' ' || text[next] == '-') && isASCIIDigit(text[next+1]) {
+			next++
+		}
+		if next >= len(text) || !isASCIIDigit(text[next]) {
+			break
+		}
+		pos = next
+	}
+	for count := digits; count >= bankCardMinDigits; count-- {
+		end := ends[count-1]
+		if end < len(text) && isASCIIDigit(text[end]) {
+			continue
+		}
+		if !validLuhn(bankCardCompactor.Replace(text[start:end])) {
+			continue
+		}
+		if !hasNearbyContext(text, start, end, bankCardContextPattern, 48, 24) {
+			continue
+		}
+		return end, true
+	}
+	return 0, false
 }
 
 func hasNearbyContext(text string, start, end int, pattern *regexp.Regexp, before, after int) bool {
@@ -483,7 +540,10 @@ func validChineseIDCard(value string) bool {
 func findIPCandidates(text string, ipMaskScope string) []infoCandidate {
 	maskAll := ipMaskScope == config.SensitiveInfoIPMaskScopeAll
 	candidates := make([]infoCandidate, 0)
-	for _, index := range ipv4Pattern.FindAllStringIndex(text, -1) {
+	for _, index := range findIPv4Spans(text) {
+		if isPartOfLongerDottedNumber(text, index[0], index[1]) {
+			continue
+		}
 		original := text[index[0]:index[1]]
 		ip := net.ParseIP(original)
 		if ip == nil {
@@ -500,6 +560,14 @@ func findIPCandidates(text string, ipMaskScope string) []infoCandidate {
 
 	candidates = append(candidates, findIPv6Candidates(text, maskAll)...)
 	return candidates
+}
+
+// isPartOfLongerDottedNumber 判断四段点分数字是否只是更长点分数字串（如 1.2.3.4.5）的一部分。
+func isPartOfLongerDottedNumber(text string, start, end int) bool {
+	if end+1 < len(text) && text[end] == '.' && isASCIIDigit(text[end+1]) {
+		return true
+	}
+	return start >= 2 && text[start-1] == '.' && isASCIIDigit(text[start-2])
 }
 
 // findIPv6Candidates 以冒号为锚点手写扫描 IPv6 候选。

@@ -120,7 +120,8 @@ func (r *Registry) MarkAttempt(recordID string, kind string, channelIndex int, c
 		ChannelName:  channelName,
 		UpdatedAt:    now,
 	}
-	r.persistLocked(ctx, rec)
+	//nolint:errcheck // persistLocked 内部已记录日志并标记 dirty 由后台重试
+	_ = r.persistLocked(ctx, rec)
 }
 
 func (r *Registry) MarkSuccess(recordID string, target DeliveryTarget) {
@@ -151,7 +152,8 @@ func (r *Registry) MarkSuccess(recordID string, target DeliveryTarget) {
 		ChannelName:  target.ChannelName,
 		UpdatedAt:    now,
 	}
-	r.persistLocked(ctx, rec)
+	//nolint:errcheck // persistLocked 内部已记录日志并标记 dirty 由后台重试
+	_ = r.persistLocked(ctx, rec)
 }
 
 func (r *Registry) MarkFailure(recordID string, kind string, errorMessage string) {
@@ -174,7 +176,8 @@ func (r *Registry) MarkFailure(recordID string, kind string, errorMessage string
 	rec.LastCompletedAt = now
 	rec.ErrorCount++
 	rec.LastError = truncate(errorMessage, 500)
-	r.persistLocked(ctx, rec)
+	//nolint:errcheck // persistLocked 内部已记录日志并标记 dirty 由后台重试
+	_ = r.persistLocked(ctx, rec)
 }
 
 func (r *Registry) MarkComplete(recordID string, kind string) {
@@ -200,7 +203,8 @@ func (r *Registry) MarkComplete(recordID string, kind string) {
 	rec.IsSending = rec.ActiveRequests > 0
 	rec.LastSeenAt = now
 	rec.LastCompletedAt = now
-	r.persistLocked(ctx, rec)
+	//nolint:errcheck // persistLocked 内部已记录日志并标记 dirty 由后台重试
+	_ = r.persistLocked(ctx, rec)
 }
 
 func firstPromptFromObservation(obs Observation) string {

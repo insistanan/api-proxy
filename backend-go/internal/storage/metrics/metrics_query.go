@@ -65,17 +65,12 @@ func (m *MetricsManager) GetChannelKeyUsageInfoMultiURL(baseURLs []string, apiKe
 				}
 				requestCount += metrics.RequestCount
 
-				// 取最近的使用时间
-				var usedAt *time.Time
-				if metrics.LastSuccessAt != nil {
-					usedAt = metrics.LastSuccessAt
-				}
+				// 取最近的使用时间：优先成功时间，没有再用失败时间
+				usedAt := metrics.LastSuccessAt
 				if usedAt == nil {
 					usedAt = metrics.LastFailureAt
 				}
-				if usedAt != nil && (lastUsedAt == nil || usedAt.After(*lastUsedAt)) {
-					lastUsedAt = usedAt
-				}
+				lastUsedAt = latestTime(lastUsedAt, usedAt)
 			}
 		}
 
@@ -228,9 +223,7 @@ func (m *MetricsManager) ToResponseMultiURL(channelIndex int, baseURLs []string,
 		for _, apiKey := range activeKeys {
 			metricsKey := generateMetricsKey(baseURL, apiKey, channelIndex)
 			if metrics, exists := m.keyMetrics[metricsKey]; exists {
-				resp.RequestCount += metrics.RequestCount
-				resp.SuccessCount += metrics.SuccessCount
-				resp.FailureCount += metrics.FailureCount
+				addRequestCounts(resp, metrics)
 				resp.ActiveRequests += metrics.ActiveRequests
 				if metrics.ConsecutiveFailures > maxConsecutiveFailures {
 					maxConsecutiveFailures = metrics.ConsecutiveFailures
@@ -238,15 +231,9 @@ func (m *MetricsManager) ToResponseMultiURL(channelIndex int, baseURLs []string,
 				totalResults = append(totalResults, metrics.recentResults...)
 
 				// 取最新的时间戳
-				if metrics.LastSuccessAt != nil && (latestSuccess == nil || metrics.LastSuccessAt.After(*latestSuccess)) {
-					latestSuccess = metrics.LastSuccessAt
-				}
-				if metrics.LastFailureAt != nil && (latestFailure == nil || metrics.LastFailureAt.After(*latestFailure)) {
-					latestFailure = metrics.LastFailureAt
-				}
-				if metrics.CircuitBrokenAt != nil && (latestCircuitBroken == nil || metrics.CircuitBrokenAt.After(*latestCircuitBroken)) {
-					latestCircuitBroken = metrics.CircuitBrokenAt
-				}
+				latestSuccess = latestTime(latestSuccess, metrics.LastSuccessAt)
+				latestFailure = latestTime(latestFailure, metrics.LastFailureAt)
+				latestCircuitBroken = latestTime(latestCircuitBroken, metrics.CircuitBrokenAt)
 
 				// 按 API Key 聚合（同一 Key 在不同 URL 的指标合并）
 				if agg, ok := keyAggMap[apiKey]; ok {
@@ -279,9 +266,7 @@ func (m *MetricsManager) ToResponseMultiURL(channelIndex int, baseURLs []string,
 			for _, apiKey := range historicalKeys[0] {
 				metricsKey := generateMetricsKey(baseURL, apiKey, channelIndex)
 				if metrics, exists := m.keyMetrics[metricsKey]; exists {
-					resp.RequestCount += metrics.RequestCount
-					resp.SuccessCount += metrics.SuccessCount
-					resp.FailureCount += metrics.FailureCount
+					addRequestCounts(resp, metrics)
 					// 历史 Key 不计入 totalResults（不影响实时失败率计算）
 					// 历史 Key 不计入 maxConsecutiveFailures（不影响熔断判断）
 				}
@@ -346,6 +331,21 @@ func (m *MetricsManager) ToResponseMultiURL(channelIndex int, baseURLs []string,
 	resp.TimeWindows = m.calculateAggregatedTimeWindowsMultiURL(baseURLs, activeKeys, channelIndex)
 
 	return resp
+}
+
+// latestTime 返回 current 与 candidate 中较新的非 nil 时间。
+func latestTime(current, candidate *time.Time) *time.Time {
+	if candidate != nil && (current == nil || candidate.After(*current)) {
+		return candidate
+	}
+	return current
+}
+
+// addRequestCounts 把单条 Key 指标的请求、成功、失败计数累加到渠道响应。
+func addRequestCounts(resp *MetricsResponse, metrics *KeyMetrics) {
+	resp.RequestCount += metrics.RequestCount
+	resp.SuccessCount += metrics.SuccessCount
+	resp.FailureCount += metrics.FailureCount
 }
 
 // calculateAggregatedTimeWindowsMultiURL 计算聚合的时间窗口统计（多 URL 版本，内部方法，调用前需持有锁）

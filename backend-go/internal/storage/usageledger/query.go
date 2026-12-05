@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"insistanan/api-proxy/internal/storage/sqlitedb"
 	"time"
 )
 
@@ -79,7 +80,7 @@ FROM usage_buckets WHERE day >= ? AND day < ? GROUP BY day`
 	if err != nil {
 		return nil, err
 	}
-	defer tx.Rollback()
+	defer sqlitedb.Rollback(tx, "UsageLedger")
 	rows, err := tx.QueryContext(ctx, query, fromDay, toDay)
 	if err != nil {
 		return nil, err
@@ -178,7 +179,7 @@ func (s *Store) Daily(ctx context.Context, date string, now time.Time) (Detail, 
 	if err != nil {
 		return detail, err
 	}
-	defer tx.Rollback()
+	defer sqlitedb.Rollback(tx, "UsageLedger")
 	var gap bool
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM usage_gaps WHERE start_day <= ? AND end_day >= ?)`, date, date).Scan(&gap); err != nil {
 		return detail, err

@@ -95,34 +95,55 @@ func (s *sqliteStore) initSchema() error {
 	if err := s.ensureColumn("response_session_mappings", "boundary_json", "TEXT"); err != nil {
 		return err
 	}
+	if err := s.ensureColumn("response_sessions", "history_format", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		return err
+	}
+	if err := s.ensureColumn("response_sessions", "message_count", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		return err
+	}
+	if _, err := s.db.Exec(`CREATE TABLE IF NOT EXISTS response_session_items (
+		session_id TEXT NOT NULL,
+		seq INTEGER NOT NULL,
+		item_json TEXT NOT NULL,
+		PRIMARY KEY(session_id, seq)
+	) WITHOUT ROWID`); err != nil {
+		return err
+	}
 
 	return nil
 }
 
 const sessionColumns = `rs.id, rs.conversation_id, rs.messages_json, rs.last_response_id,
- rs.created_at, COALESCE(rsa.last_access_at, rs.last_access_at), rs.total_tokens, rs.has_vision_content, rs.version`
+ rs.created_at, COALESCE(rsa.last_access_at, rs.last_access_at), rs.total_tokens, rs.has_vision_content, rs.version, rs.history_format`
 
-// SQLite 使用 TEXT；逐条编码，避免 JSON 编码器再持有整份历史大小的临时缓冲。
-// 仅在全部编码成功后交给事务，保持与 json.Marshal 相同的数组与转义格式。
-func encodeSessionHistory(items []types.ResponsesItem) (string, error) {
-	if items == nil {
-		return "null", nil
+func (s *sqliteStore) loadHistoryItems(ctx context.Context, sessionID string) ([]types.ResponsesItem, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT seq, item_json FROM response_session_items WHERE session_id=? ORDER BY seq`, sessionID)
+	if err != nil {
+		return nil, err
 	}
-	var encoded strings.Builder
-	encoded.WriteByte('[')
-	for index := range items {
-		data, err := json.Marshal(items[index])
-		if err != nil {
-			return "", fmt.Errorf("编码会话历史第 %d 项失败: %w", index, err)
+	items := []types.ResponsesItem{}
+	for rows.Next() {
+		var seq int
+		var text string
+		if err := rows.Scan(&seq, &text); err != nil {
+			rows.Close()
+			return nil, err
 		}
-		encoded.Grow(len(data) + 2)
-		if index > 0 {
-			encoded.WriteByte(',')
+		if seq != len(items) {
+			rows.Close()
+			return nil, fmt.Errorf("会话历史条目序号不连续: 期望 %d，实际 %d", len(items), seq)
 		}
-		encoded.Write(data)
+		var item types.ResponsesItem
+		if err := json.Unmarshal([]byte(text), &item); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("解码会话历史第 %d 项失败: %w", seq, err)
+		}
+		items = append(items, item)
 	}
-	encoded.WriteByte(']')
-	return encoded.String(), nil
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 // 冷加载逐条解码，避免将 SQLite TEXT 再复制成完整 []byte 或整数组解码缓冲。
@@ -166,8 +187,8 @@ func (s *sqliteStore) load(ctx context.Context, where string, args ...any) (*Ses
 	var result Session
 	var messages string
 	var created, accessed int64
-	var vision int
-	if err := row.Scan(&result.ID, &result.ConversationID, &messages, &result.LastResponseID, &created, &accessed, &result.TotalTokens, &vision, &result.Version); err != nil {
+	var vision, format int
+	if err := row.Scan(&result.ID, &result.ConversationID, &messages, &result.LastResponseID, &created, &accessed, &result.TotalTokens, &vision, &result.Version, &format); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, nil
 		}
@@ -176,20 +197,30 @@ func (s *sqliteStore) load(ctx context.Context, where string, args ...any) (*Ses
 	result.CreatedAt, result.LastAccessAt = time.Unix(created, 0), time.Unix(accessed, 0)
 	result.HasVisionContent = vision != 0
 	var err error
-	if result.Messages, err = decodeSessionHistory(messages); err != nil {
+	if format == historyFormatItems {
+		result.Messages, err = s.loadHistoryItems(ctx, result.ID)
+	} else {
+		result.Messages, err = decodeSessionHistory(messages)
+	}
+	if err != nil {
 		return nil, fmt.Errorf("解析会话 %s 失败: %w", result.ID, err)
 	}
 	return &result, nil
 }
 
+// emptySessionCondition 匹配从未提交过的会话行：请求在上游失败或被取消时遗留。
+// version 默认值 0 也出现在迁移前的旧行，所以必须同时确认正文为空且没有 response 映射。
+const emptySessionCondition = `(rs.version=0 AND rs.messages_json='[]' AND rs.message_count=0 AND NOT EXISTS(SELECT 1 FROM response_session_mappings m WHERE m.session_id=rs.id))`
+
 // create 原子插入并执行容量淘汰；创建失败不提前删除其他历史。
+// 淘汰先清未提交的空会话，再按最久未访问，避免失败请求挤掉真实历史。
 func (s *sqliteStore) create(ctx context.Context, session *Session, limit int, active []string) ([]string, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
-	defer tx.Rollback()
-	_, err = tx.ExecContext(ctx, `INSERT INTO response_sessions (id,conversation_id,messages_json,last_response_id,created_at,last_access_at,version) VALUES (?,?,'[]','',?,?,0)`, session.ID, session.ConversationID, session.CreatedAt.Unix(), session.LastAccessAt.Unix())
+	defer sqlitedb.Rollback(tx, "Session")
+	_, err = tx.ExecContext(ctx, `INSERT INTO response_sessions (id,conversation_id,messages_json,history_format,message_count,last_response_id,created_at,last_access_at,version) VALUES (?,?,'[]',1,0,'',?,?,0)`, session.ID, session.ConversationID, session.CreatedAt.Unix(), session.LastAccessAt.Unix())
 	if err != nil {
 		return nil, err
 	}
@@ -206,7 +237,7 @@ func (s *sqliteStore) create(ctx context.Context, session *Session, limit int, a
 				return nil, err
 			}
 			rows, err := tx.QueryContext(ctx, `SELECT rs.id FROM response_sessions rs LEFT JOIN response_session_access rsa ON rsa.session_id=rs.id
- WHERE rs.id NOT IN (SELECT value FROM json_each(?)) ORDER BY COALESCE(rsa.last_access_at,rs.last_access_at), rs.rowid LIMIT ?`, string(encoded), count-limit)
+ WHERE rs.id NOT IN (SELECT value FROM json_each(?)) ORDER BY `+emptySessionCondition+` DESC, COALESCE(rsa.last_access_at,rs.last_access_at), rs.rowid LIMIT ?`, string(encoded), count-limit)
 			if err != nil {
 				return nil, err
 			}
@@ -262,6 +293,7 @@ func deleteSessionIDs(ctx context.Context, tx *sql.Tx, ids []string) error {
 	for _, statement := range []string{
 		`DELETE FROM response_session_mappings WHERE session_id IN (SELECT value FROM json_each(?))`,
 		`DELETE FROM response_session_access WHERE session_id IN (SELECT value FROM json_each(?))`,
+		`DELETE FROM response_session_items WHERE session_id IN (SELECT value FROM json_each(?))`,
 		`DELETE FROM response_sessions WHERE id IN (SELECT value FROM json_each(?))`,
 	} {
 		if _, err = tx.ExecContext(ctx, statement, string(encoded)); err != nil {
@@ -280,23 +312,20 @@ func (s *sqliteStore) prune(ctx context.Context, cutoff time.Time, maxMessages, 
 	if err != nil {
 		return nil, err
 	}
-	defer tx.Rollback()
-	conditions := []string{}
+	defer sqlitedb.Rollback(tx, "Session")
+	conditions := []string{emptySessionCondition}
 	args := []any{string(encoded)}
 	if !cutoff.IsZero() {
 		conditions = append(conditions, `COALESCE(rsa.last_access_at,rs.last_access_at) < ?`)
 		args = append(args, cutoff.Unix())
 	}
 	if maxMessages > 0 {
-		conditions = append(conditions, `json_array_length(rs.messages_json)>?`)
+		conditions = append(conditions, `(CASE rs.history_format WHEN 1 THEN rs.message_count ELSE json_array_length(rs.messages_json) END)>?`)
 		args = append(args, maxMessages)
 	}
 	if maxTokens > 0 {
 		conditions = append(conditions, `rs.total_tokens>?`)
 		args = append(args, maxTokens)
-	}
-	if len(conditions) == 0 {
-		return nil, nil
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT rs.id FROM response_sessions rs LEFT JOIN response_session_access rsa ON rsa.session_id=rs.id WHERE rs.id NOT IN (SELECT value FROM json_each(?)) AND (`+strings.Join(conditions, " OR ")+`)`, args...)
 	if err != nil {

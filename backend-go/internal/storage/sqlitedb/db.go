@@ -3,7 +3,9 @@ package sqlitedb
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -27,4 +29,11 @@ func Open(path string) (*sql.DB, error) {
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
 	return db, nil
+}
+
+// Rollback 供 defer 使用：提交后返回的 sql.ErrTxDone 属正常结束，其余回滚失败记录日志。
+func Rollback(tx *sql.Tx, scope string) {
+	if err := tx.Rollback(); err != nil && !errors.Is(err, sql.ErrTxDone) {
+		log.Printf("[%s-Rollback] 事务回滚失败: %v", scope, err)
+	}
 }

@@ -68,8 +68,8 @@ func (c *Caller) ChannelOptions(ctx context.Context) ([]ChannelOption, error) {
 			if strings.TrimSpace(upstream.ID) == "" {
 				continue
 			}
-			selected, _ := checkChannelAvailable(c.ChannelScheduler, group.kind, upstream, index)
-			if selected == nil {
+			selected, err := checkChannelAvailable(c.ChannelScheduler, group.kind, upstream, index)
+			if err != nil || selected == nil {
 				continue // 停用、无密钥或暂不可用的渠道不作为审批候选。
 			}
 			if selected.Permit != nil {

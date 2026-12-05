@@ -2,7 +2,6 @@ package sensitive
 
 import (
 	"maps"
-	"strings"
 	"sync"
 	"time"
 )
@@ -21,11 +20,11 @@ type scopeMappingSnapshot struct {
 	revision      int64
 	expires       time.Time
 	once          sync.Once
-	replacer      *strings.Replacer
+	replacer      *maskMatcher
 }
 
-func (s *scopeMappingSnapshot) maskReplacer() *strings.Replacer {
-	s.once.Do(func() { s.replacer = newMaskReplacer(s.byOriginal) })
+func (s *scopeMappingSnapshot) maskReplacer() *maskMatcher {
+	s.once.Do(func() { s.replacer = newMaskMatcher(s.byOriginal) })
 	return s.replacer
 }
 

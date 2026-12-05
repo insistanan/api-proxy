@@ -4,7 +4,7 @@ package providers
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
+	"fmt"
 	"insistanan/api-proxy/internal/infra/conversion"
 	"insistanan/api-proxy/internal/infra/upstreamcontrol"
 	"insistanan/api-proxy/internal/protocol/codec"
@@ -65,7 +65,11 @@ func claudeRequestToResponsesRequest(claudeReq *types.ClaudeRequest, upstream *c
 	// prompt_cache_key：默认发送以提升缓存亲和；渠道可 DisablePromptCacheKey 关闭。
 	// retention 仅对官方 OpenAI 发送，避免第三方网关因未知字段拒请求。
 	if !upstream.DisablePromptCacheKey {
-		req.PromptCacheKey = buildClaudeResponsesPromptCacheKey(claudeReq, upstream, model)
+		key, err := buildClaudeResponsesPromptCacheKey(claudeReq, upstream, model)
+		if err != nil {
+			return nil, err
+		}
+		req.PromptCacheKey = key
 		if shouldSendOpenAIPromptCacheRetention(upstream) {
 			req.PromptCacheRetention = "24h"
 		}
@@ -74,7 +78,9 @@ func claudeRequestToResponsesRequest(claudeReq *types.ClaudeRequest, upstream *c
 	// previous_response_id 链式上下文（可选）：仅发送“新增 messages 后缀”，减少重复传输。
 	// 注意：官方仍对链上历史 input 计费；失败时由上层全量重试或清链。
 	if upstream.EnablePreviousResponseID && conversationID != "" {
-		applyPreviousResponseIDChain(req, claudeReq, upstream, conversationID, model, identity, chains)
+		if err := applyPreviousResponseIDChain(req, claudeReq, upstream, conversationID, model, identity, chains); err != nil {
+			return nil, err
+		}
 	}
 	return req, nil
 }
@@ -89,7 +95,7 @@ func shouldSendOpenAIPromptCacheRetention(upstream *conversion.ConversionOptions
 	return host == "api.openai.com" || strings.HasSuffix(host, ".api.openai.com")
 }
 
-func buildClaudeResponsesPromptCacheKey(claudeReq *types.ClaudeRequest, upstream *conversion.ConversionOptions, model string) string {
+func buildClaudeResponsesPromptCacheKey(claudeReq *types.ClaudeRequest, upstream *conversion.ConversionOptions, model string) (string, error) {
 	// 仅用稳定前缀字段做 cache key：system/tools/model/channel/baseURL。
 	// system 文本与 tools schema 先做归一化，去掉 cache_control 等不影响语义的字段，避免 key 抖动。
 	stableParts := map[string]interface{}{
@@ -100,8 +106,12 @@ func buildClaudeResponsesPromptCacheKey(claudeReq *types.ClaudeRequest, upstream
 		"system":   extractSystemText(claudeReq.System),
 		"tools":    normalizeToolsForPromptCacheKey(claudeReq.Tools),
 	}
-	sum := sha256.Sum256([]byte(codec.CanonicalJSON(stableParts)))
-	return "claude-resp-" + hex.EncodeToString(sum[:])[:24]
+	canonical, err := codec.CanonicalJSON(stableParts)
+	if err != nil {
+		return "", fmt.Errorf("生成 prompt_cache_key 失败: %w", err)
+	}
+	sum := sha256.Sum256([]byte(canonical))
+	return "claude-resp-" + hex.EncodeToString(sum[:])[:24], nil
 }
 
 // normalizeToolsForPromptCacheKey 生成用于 cache key 的稳定 tools 视图（忽略 cache_control 等）。
@@ -234,7 +244,7 @@ func claudeAssistantMessageToResponsesItems(msg types.ClaudeMessage, includeHist
 		case "tool_use":
 			id, _ := block["id"].(string)
 			name, _ := block["name"].(string)
-			argsBytes, _ := json.Marshal(block["input"])
+			argsBytes := codec.MustMarshal(block["input"])
 			if len(argsBytes) == 0 || string(argsBytes) == "null" {
 				argsBytes = []byte("{}")
 			}

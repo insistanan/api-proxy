@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"insistanan/api-proxy/internal/storage/sqlitedb"
 	"os"
 	"time"
 )
@@ -183,7 +184,7 @@ func (s *Store) applyBatchLocked(batch []queuedWrite) error {
 	if err != nil {
 		return fmt.Errorf("开始日志写入事务失败: %w", err)
 	}
-	defer tx.Rollback()
+	defer sqlitedb.Rollback(tx, "Logger")
 	statements := make(map[string]*sql.Stmt, 8)
 	defer func() {
 		for _, statement := range statements {

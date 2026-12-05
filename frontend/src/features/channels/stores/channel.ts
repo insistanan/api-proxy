@@ -16,6 +16,274 @@ const perTab = <T>(create: () => T) =>
 const emptyChannels = (): ChannelsResponse => ({ channels: [], current: -1, loadBalance: 'failover' })
 const emptyDashboard = (): DashboardCache => ({ metrics: [], recentActivity: undefined })
 
+const LATENCY_VALID_DURATION = 5 * 60 * 1000 // 5 分钟有效期
+const ACTIVE_REFRESH_INTERVAL = 2000
+const IDLE_REFRESH_INTERVAL = 6000 // 与后端活跃度分段间隔一致
+
+// 合并渠道数据，保留本地的延迟测试结果
+function mergeChannelsWithLocalData(newChannels: Channel[], existingChannels: Channel[] | undefined): Channel[] {
+  if (!existingChannels) return newChannels
+
+  const now = Date.now()
+  const existingByID = new Map(existingChannels.filter(channel => channel.id).map(channel => [channel.id, channel]))
+  const mergedChannels = newChannels.map(newCh => {
+    const existingCh = newCh.id ? existingByID.get(newCh.id) : undefined
+    let merged = newCh
+    // 只有在 5 分钟有效期内才保留本地延迟测试结果
+    if (existingCh?.latencyTestTime && (now - existingCh.latencyTestTime) < LATENCY_VALID_DURATION) {
+      merged = {
+        ...newCh,
+        latency: existingCh.latency,
+        latencyTestTime: existingCh.latencyTestTime
+      }
+    }
+    // 渠道是 JSON 配置；内容未变时复用对象，避免统计刷新触发全部渠道表单和菜单更新。
+    return existingCh && JSON.stringify(merged) === JSON.stringify(existingCh) ? existingCh : merged
+  })
+  return mergedChannels.length === existingChannels.length && mergedChannels.every((channel, index) => channel === existingChannels[index])
+    ? existingChannels
+    : mergedChannels
+}
+
+// 刷新按发起协议排队；每次调用仅接收自己协议的结果，某项失败不阻断后续刷新。
+// 先判过期再出队，避免注销后的迟到任务删掉新排入的同协议刷新。
+function createRefreshQueue() {
+  let loop: Promise<void> | null = null
+  const queued = new Map<ApiTab, Promise<void>>()
+
+  function enqueue(tab: ApiTab, isStale: () => boolean, run: () => Promise<void>) {
+    const existing = queued.get(tab)
+    if (existing) return existing
+    const task = async () => {
+      if (isStale()) return
+      queued.delete(tab)
+      await run()
+    }
+    // 前项成功或失败都继续排队，但失败仍由前项自己的调用方接收。
+    const request = (loop ?? Promise.resolve()).then(task, task)
+    const completion = request.finally(() => {
+      if (loop === completion) loop = null
+    })
+    queued.set(tab, completion)
+    loop = completion
+    return completion
+  }
+
+  function clear() {
+    queued.clear()
+    loop = null
+  }
+
+  return { enqueue, clear }
+}
+
+// 保存渠道（添加或更新）；isStale 为真表示认证会话已结束。
+async function saveChannelWith(
+  ca: ReturnType<typeof channelApiByType>,
+  channel: Omit<Channel, 'id' | 'index' | 'latency'>,
+  editingChannelIndex: number | null,
+  options: { isQuickAdd?: boolean; expectedChannelId?: string } | undefined,
+  isStale: () => boolean
+): Promise<{ message: string; quickAddMessage?: string; warning?: string }> {
+  if (editingChannelIndex !== null) {
+    if (!options?.expectedChannelId) throw new Error('编辑目标缺少稳定渠道 ID，请重新打开编辑器')
+    await ca.updateChannel(editingChannelIndex, channel, options.expectedChannelId)
+    return { message: '渠道更新成功' }
+  }
+
+  const created = await ca.addChannel(channel)
+  if (isStale()) throw new DOMException('认证会话已结束', 'AbortError')
+  const result = { message: '渠道添加成功' }
+  if (!options?.isQuickAdd) return result
+
+  // 创建与促销是两个提交点，后一步失败不能让用户重复创建渠道。
+  try {
+    await ca.setPromotion(created.channel.index, 300, 0, created.channel.id)
+    return {
+      ...result,
+      quickAddMessage: `渠道 ${channel.name} 已设置促销（5分钟内优先使用，仍受健康检查与熔断限制）`
+    }
+  } catch (err) {
+    const message = err instanceof Error ? err.message : '未知错误'
+    const detail = err instanceof ApiError && err.committed ? '促销已写入，但收尾失败' : '促销设置失败'
+    return { ...result, warning: `${detail}: ${message}。渠道已创建，请勿重复添加` }
+  }
+}
+
+// 延迟测试：结果按稳定渠道 ID 写回，测试期间列表刷新不会写错对象；lifetime 变化后丢弃结果。
+function createChannelPing(
+  channelsDataMap: { value: Record<ApiTab, ChannelsResponse> },
+  activeTab: { value: ApiTab },
+  currentLifetime: () => number
+) {
+  const isPingingAll = ref(false)
+
+  async function pingChannel(channelId: number) {
+    const generation = currentLifetime()
+    const tab = activeTab.value
+    const targetId = channelsDataMap.value[tab].channels.find(c => c.index === channelId)?.id
+    const result = await channelApiByType(tab).pingChannel(channelId)
+    if (generation !== currentLifetime()) return { success: false }
+
+    const channel = targetId === undefined ? undefined : channelsDataMap.value[tab].channels.find(c => c.id === targetId)
+    if (channel) {
+      channel.latency = result.latency
+      channel.latencyTestTime = Date.now()
+    }
+
+    return { success: true }
+  }
+
+  async function pingAllChannels() {
+    if (isPingingAll.value) return { success: false, message: '正在测试中' }
+    const generation = currentLifetime()
+
+    const tab = activeTab.value
+    const targets = new Map(channelsDataMap.value[tab].channels.map(c => [c.index, c.id]))
+    isPingingAll.value = true
+    try {
+      const results = await channelApiByType(tab).pingAllChannels()
+      if (generation !== currentLifetime()) return { success: false }
+
+      const currentByID = new Map<string, Channel>()
+      for (const channel of channelsDataMap.value[tab].channels) {
+        if (channel.id !== undefined && !currentByID.has(channel.id)) currentByID.set(channel.id, channel)
+      }
+      const now = Date.now()
+      for (const result of results) {
+        const targetId = targets.get(result.id)
+        const channel = targetId === undefined ? undefined : currentByID.get(targetId)
+        if (channel) {
+          channel.latency = result.latency
+          channel.latencyTestTime = now
+        }
+      }
+
+      return { success: true }
+    } finally {
+      if (generation === currentLifetime()) isPingingAll.value = false
+    }
+  }
+
+  return { isPingingAll, pingChannel, pingAllChannels }
+}
+
+// 存在活跃会话或最新分段有请求时视为活跃。
+function isDashboardActive(snapshot: DashboardCache) {
+  const latestBucketHasRequests = (item: ChannelRecentActivity) => (item.segments[item.segments.length - 1]?.requestCount ?? 0) > 0
+  return snapshot.metrics.some(item => (item.activeConversations ?? 0) > 0 || (item.activeKeepaliveSessions ?? 0) > 0) ||
+    snapshot.recentActivity?.some(latestBucketHasRequests) ||
+    Object.values(snapshot.otherPoolActivity ?? {}).some(latestBucketHasRequests)
+}
+
+// 自动刷新定时器（串行 setTimeout，避免重入）；页面隐藏时暂停刷新并按空闲间隔轮询。
+function createAutoRefresh(refresh: () => Promise<unknown>, isActive: () => boolean | undefined) {
+  let timer: ReturnType<typeof setTimeout> | null = null
+  let generation = 0
+  const visible = () => typeof document === 'undefined' || !document.hidden
+
+  function stop() {
+    generation++
+    if (!timer) return
+    clearTimeout(timer)
+    timer = null
+  }
+
+  function start() {
+    stop()
+    const current = generation
+    const schedule = (delay: number) => {
+      timer = setTimeout(() => {
+        void tick()
+      }, delay)
+    }
+    const tick = async () => {
+      if (current !== generation) return
+      try {
+        // 看板隐藏到托盘或浏览器后台时暂停刷新，代理和危险命令通知仍独立运行。
+        if (visible()) await refresh()
+      } catch (error) {
+        console.warn('自动刷新失败:', error)
+      } finally {
+        if (current === generation) schedule(visible() && isActive() ? ACTIVE_REFRESH_INTERVAL : IDLE_REFRESH_INTERVAL)
+      }
+    }
+    schedule(ACTIVE_REFRESH_INTERVAL)
+  }
+
+  return { start, stop }
+}
+
+// 汇总当前协议和其他池中参与常规对话外的渠道活跃度，按稳定渠道 ID 索引。
+function buildPoolActivityByID(snapshot: DashboardCache, channels: Channel[]): Map<string, ChannelRecentActivity> {
+  const activity = new Map<string, ChannelRecentActivity>(Object.entries(snapshot.otherPoolActivity ?? {}))
+  const local = new Map((snapshot.recentActivity ?? []).map(a => [a.channelIndex, a]))
+  for (const channel of channels) {
+    const a = local.get(channel.index)
+    if (channel.id && channel.excludeFromConversation && a && a.rpm > 0) activity.set(channel.id, a)
+  }
+  return activity
+}
+
+// 管理渠道分组与公用图片理解池的缓存和请求代次，避免切换协议后的迟到响应覆盖新数据。
+function createPoolAndVisionState(activeTab: { value: ApiTab }) {
+  // 分组卡片与渠道抽屉共享配置；按协议隔离，避免切换后的迟到响应覆盖当前分组。
+  const channelPoolsMap = shallowRef(perTab(() => [] as ChannelPool[]))
+  const poolRevisions = perTab(() => 0)
+  // 四个会话协议共享的公用图片理解池，渠道自带所属协议。
+  const visionChannels = ref<VisionChannel[]>([])
+  let visionRevision = 0
+
+  async function refreshChannelPools(tab: ApiTab = activeTab.value) {
+    const revision = ++poolRevisions[tab]
+    const response = await api.getChannelPools(tab)
+    if (!Array.isArray(response.pools)) throw new Error('渠道分组响应格式无效')
+    if (poolRevisions[tab] === revision) {
+      channelPoolsMap.value = { ...channelPoolsMap.value, [tab]: response.pools }
+    }
+  }
+
+  /** 刷新跨协议共享的公用图片理解池。 */
+  async function refreshVisionChannels() {
+    const revision = ++visionRevision
+    const response = await api.getVisionChannels()
+    if (!Array.isArray(response.channels)) throw new Error('图片理解池响应格式无效')
+    if (revision === visionRevision) visionChannels.value = response.channels
+  }
+
+  function clear() {
+    visionRevision++
+    channelPoolsMap.value = perTab(() => [] as ChannelPool[])
+    visionChannels.value = []
+    for (const tab of API_TABS) poolRevisions[tab]++
+  }
+
+  return { channelPoolsMap, visionChannels, refreshChannelPools, refreshVisionChannels, clear }
+}
+
+// 应用刷新得到的渠道和 Dashboard 快照：保留本地有效延迟缓存，且仅在内容变化时替换渠道数组。
+function applyDashboardSnapshot(
+  tab: ApiTab,
+  dashboard: ChannelDashboardResponse,
+  channelsDataMap: { value: Record<ApiTab, ChannelsResponse> },
+  dashboardCache: { value: Record<ApiTab, DashboardCache> }
+) {
+  const previous = channelsDataMap.value[tab]
+  const channels = mergeChannelsWithLocalData(dashboard.channels, previous.channels)
+  if (channels !== previous.channels || dashboard.loadBalance !== previous.loadBalance) {
+    channelsDataMap.value[tab] = {
+      channels,
+      current: previous.current, // 保留当前选中状态
+      loadBalance: dashboard.loadBalance
+    }
+  }
+  // shallowRef 必须替换根对象；其余协议继续复用各自快照。
+  dashboardCache.value = {
+    ...dashboardCache.value,
+    [tab]: { metrics: dashboard.metrics, recentActivity: dashboard.recentActivity, otherPoolActivity: dashboard.otherPoolActivity }
+  }
+}
+
 /**
  * 渠道数据管理 Store
  *
@@ -38,32 +306,19 @@ export const useChannelStore = defineStore('channel', () => {
   // 各协议的渠道配置与 Dashboard 快照分别缓存，切换协议时不闪烁。
   const channelsDataMap = ref(perTab(emptyChannels))
   const dashboardCache = shallowRef(perTab(emptyDashboard))
-  // 分组卡片与渠道抽屉共享配置；按协议隔离，避免切换后的迟到响应覆盖当前分组。
-  const channelPoolsMap = shallowRef(perTab(() => [] as ChannelPool[]))
-  const poolRevisions = perTab(() => 0)
-  // 四个会话协议共享的公用图片理解池，渠道自带所属协议。
-  const visionChannels = ref<VisionChannel[]>([])
+  const poolsState = createPoolAndVisionState(activeTab)
+  const { channelPoolsMap, visionChannels, refreshChannelPools, refreshVisionChannels } = poolsState
   const locateRequest = shallowRef<{ protocol: ApiTab; id: string } | null>(null)
 
-  // 批量延迟测试加载状态
-  const isPingingAll = ref(false)
   const isSavingChannel = ref(false)
   const isDeletingChannel = ref(false)
 
   // 最近一次刷新是否成功；null 表示尚未完成首次刷新。
   const lastRefreshSuccess = ref<boolean | null>(null)
 
-  // 自动刷新定时器（串行 setTimeout，避免重入）
-  let autoRefreshTimer: ReturnType<typeof setTimeout> | null = null
-  let autoRefreshGeneration = 0
   let lifetime = 0
-  let visionRevision = 0
-  const ACTIVE_REFRESH_INTERVAL = 2000
-  const IDLE_REFRESH_INTERVAL = 6000 // 与后端活跃度分段间隔一致
-
-  // 刷新按发起协议排队；每次调用仅接收自己协议的结果，某项失败不阻断后续刷新。
-  let refreshLoopPromise: Promise<void> | null = null
-  const queuedRefreshes = new Map<ApiTab, Promise<void>>()
+  const refreshQueue = createRefreshQueue()
+  const { isPingingAll, pingChannel, pingAllChannels } = createChannelPing(channelsDataMap, activeTab, () => lifetime)
 
   // ===== 计算属性 =====
 
@@ -76,16 +331,9 @@ export const useChannelStore = defineStore('channel', () => {
   // 根据当前 Tab 返回对应的 Dashboard 数据（独立缓存，避免切换闪烁）
   const currentDashboardMetrics = computed(() => dashboardCache.value[activeTab.value].metrics)
   const currentDashboardRecentActivity = computed(() => dashboardCache.value[activeTab.value].recentActivity)
-  const poolActivityByID = computed(() => {
-    const snapshot = dashboardCache.value[activeTab.value]
-    const activity = new Map<string, ChannelRecentActivity>(Object.entries(snapshot.otherPoolActivity ?? {}))
-    const local = new Map((snapshot.recentActivity ?? []).map(a => [a.channelIndex, a]))
-    for (const channel of currentChannelsData.value.channels) {
-      const a = local.get(channel.index)
-      if (channel.id && channel.excludeFromConversation && a && a.rpm > 0) activity.set(channel.id, a)
-    }
-    return activity
-  })
+  const poolActivityByID = computed(() =>
+    buildPoolActivityByID(dashboardCache.value[activeTab.value], currentChannelsData.value.channels)
+  )
 
   // 活跃渠道数（仅 active 状态）
   const activeChannelCount = computed(() => {
@@ -97,99 +345,24 @@ export const useChannelStore = defineStore('channel', () => {
     return currentChannelsData.value.channels.filter(ch => !ch.excludeFromConversation && ch.status !== 'disabled' && ch.status !== 'deprecated' && ch.status !== 'deleted').length
   })
 
-  // ===== 辅助方法 =====
-
-  // 合并渠道数据，保留本地的延迟测试结果
-  const LATENCY_VALID_DURATION = 5 * 60 * 1000 // 5 分钟有效期
-
-  function mergeChannelsWithLocalData(newChannels: Channel[], existingChannels: Channel[] | undefined): Channel[] {
-    if (!existingChannels) return newChannels
-
-    const now = Date.now()
-    const existingByID = new Map(existingChannels.filter(channel => channel.id).map(channel => [channel.id, channel]))
-    const mergedChannels = newChannels.map(newCh => {
-      const existingCh = newCh.id ? existingByID.get(newCh.id) : undefined
-      let merged = newCh
-      // 只有在 5 分钟有效期内才保留本地延迟测试结果
-      if (existingCh?.latencyTestTime && (now - existingCh.latencyTestTime) < LATENCY_VALID_DURATION) {
-        merged = {
-          ...newCh,
-          latency: existingCh.latency,
-          latencyTestTime: existingCh.latencyTestTime
-        }
-      }
-      // 渠道是 JSON 配置；内容未变时复用对象，避免统计刷新触发全部渠道表单和菜单更新。
-      return existingCh && JSON.stringify(merged) === JSON.stringify(existingCh) ? existingCh : merged
-    })
-    return mergedChannels.length === existingChannels.length && mergedChannels.every((channel, index) => channel === existingChannels[index])
-      ? existingChannels
-      : mergedChannels
-  }
-
   // ===== 操作方法 =====
-
-  async function refreshChannelPools(tab: ApiTab = activeTab.value) {
-    const revision = ++poolRevisions[tab]
-    const response = await api.getChannelPools(tab)
-    if (!Array.isArray(response.pools)) throw new Error('渠道分组响应格式无效')
-    if (poolRevisions[tab] === revision) {
-      channelPoolsMap.value = { ...channelPoolsMap.value, [tab]: response.pools }
-    }
-  }
-
-  /** 刷新跨协议共享的公用图片理解池。 */
-  async function refreshVisionChannels() {
-    const revision = ++visionRevision
-    const response = await api.getVisionChannels()
-    if (!Array.isArray(response.channels)) throw new Error('图片理解池响应格式无效')
-    if (revision === visionRevision) visionChannels.value = response.channels
-  }
 
   /**
    * 刷新渠道数据
    */
   async function refreshChannels(tab: ApiTab = activeTab.value) {
     const generation = lifetime
-    const queued = queuedRefreshes.get(tab)
-    if (queued) return queued
-
-    const runRefresh = async () => {
-      if (generation !== lifetime) return
-      queuedRefreshes.delete(tab)
+    return refreshQueue.enqueue(tab, () => generation !== lifetime, async () => {
       try {
         const dashboard = await api.getChannelDashboard(tab)
         if (generation !== lifetime) return
-
-        const previous = channelsDataMap.value[tab]
-        const channels = mergeChannelsWithLocalData(dashboard.channels, previous.channels)
-        if (channels !== previous.channels || dashboard.loadBalance !== previous.loadBalance) {
-          channelsDataMap.value[tab] = {
-            channels,
-            current: previous.current, // 保留当前选中状态
-            loadBalance: dashboard.loadBalance
-          }
-        }
-        // shallowRef 必须替换根对象；其余协议继续复用各自快照。
-        dashboardCache.value = {
-          ...dashboardCache.value,
-          [tab]: { metrics: dashboard.metrics, recentActivity: dashboard.recentActivity, otherPoolActivity: dashboard.otherPoolActivity }
-        }
-
+        applyDashboardSnapshot(tab, dashboard, channelsDataMap, dashboardCache)
         lastRefreshSuccess.value = true
       } catch (error) {
         if (generation === lifetime) lastRefreshSuccess.value = false
         throw error
       }
-    }
-
-    // 前项成功或失败都继续排队，但失败仍由前项自己的调用方接收。
-    const request = (refreshLoopPromise ?? Promise.resolve()).then(runRefresh, runRefresh)
-    const completion = request.finally(() => {
-      if (refreshLoopPromise === completion) refreshLoopPromise = null
     })
-    queuedRefreshes.set(tab, completion)
-    refreshLoopPromise = completion
-    return completion
   }
 
   /**
@@ -201,32 +374,8 @@ export const useChannelStore = defineStore('channel', () => {
     options?: { isQuickAdd?: boolean; expectedChannelId?: string },
     tab: ApiTab = activeTab.value
   ): Promise<{ message: string; quickAddMessage?: string; warning?: string }> {
-    const ca = tabApi(tab)
     const generation = lifetime
-
-    if (editingChannelIndex !== null) {
-      if (!options?.expectedChannelId) throw new Error('编辑目标缺少稳定渠道 ID，请重新打开编辑器')
-      await ca.updateChannel(editingChannelIndex, channel, options.expectedChannelId)
-      return { message: '渠道更新成功' }
-    }
-
-    const created = await ca.addChannel(channel)
-    if (generation !== lifetime) throw new DOMException('认证会话已结束', 'AbortError')
-    const result = { message: '渠道添加成功' }
-    if (!options?.isQuickAdd) return result
-
-    // 创建与促销是两个提交点，后一步失败不能让用户重复创建渠道。
-    try {
-      await ca.setPromotion(created.channel.index, 300, 0, created.channel.id)
-      return {
-        ...result,
-        quickAddMessage: `渠道 ${channel.name} 已设置促销（5分钟内优先使用，仍受健康检查与熔断限制）`
-      }
-    } catch (err) {
-      const message = err instanceof Error ? err.message : '未知错误'
-      const detail = err instanceof ApiError && err.committed ? '促销已写入，但收尾失败' : '促销设置失败'
-      return { ...result, warning: `${detail}: ${message}。渠道已创建，请勿重复添加` }
-    }
+    return saveChannelWith(tabApi(tab), channel, editingChannelIndex, options, () => generation !== lifetime)
   }
 
   /**
@@ -237,103 +386,10 @@ export const useChannelStore = defineStore('channel', () => {
     return { success: true, message: '渠道删除成功' }
   }
 
-  /**
-   * 测试单个渠道延迟
-   */
-  async function pingChannel(channelId: number) {
-    const generation = lifetime
-    const tab = activeTab.value
-    const targetId = channelsDataMap.value[tab].channels.find(c => c.index === channelId)?.id
-    const result = await tabApi(tab).pingChannel(channelId)
-    if (generation !== lifetime) return { success: false }
-
-    const channel = targetId === undefined ? undefined : channelsDataMap.value[tab].channels.find(c => c.id === targetId)
-    if (channel) {
-      channel.latency = result.latency
-      channel.latencyTestTime = Date.now()
-    }
-
-    return { success: true }
-  }
-
-  /**
-   * 批量测试所有渠道延迟
-   */
-  async function pingAllChannels() {
-    if (isPingingAll.value) return { success: false, message: '正在测试中' }
-    const generation = lifetime
-
-    const tab = activeTab.value
-    const targets = new Map(channelsDataMap.value[tab].channels.map(c => [c.index, c.id]))
-    isPingingAll.value = true
-    try {
-      const results = await tabApi(tab).pingAllChannels()
-      if (generation !== lifetime) return { success: false }
-
-      const currentByID = new Map<string, Channel>()
-      for (const channel of channelsDataMap.value[tab].channels) {
-        if (channel.id !== undefined && !currentByID.has(channel.id)) currentByID.set(channel.id, channel)
-      }
-      const now = Date.now()
-      for (const result of results) {
-        const targetId = targets.get(result.id)
-        const channel = targetId === undefined ? undefined : currentByID.get(targetId)
-        if (channel) {
-          channel.latency = result.latency
-          channel.latencyTestTime = now
-        }
-      }
-
-      return { success: true }
-    } finally {
-      if (generation === lifetime) isPingingAll.value = false
-    }
-  }
-
-  /**
-   * 启动自动刷新定时器
-   */
-  function startAutoRefresh() {
-    stopAutoRefresh()
-    const generation = autoRefreshGeneration
-
-    const tick = async () => {
-      if (generation !== autoRefreshGeneration) return
-      try {
-        // 看板隐藏到托盘或浏览器后台时暂停刷新，代理和危险命令通知仍独立运行。
-        if (typeof document === 'undefined' || !document.hidden) await refreshChannels()
-      } catch (error) {
-        console.warn('自动刷新失败:', error)
-      } finally {
-        if (generation === autoRefreshGeneration) {
-          const snapshot = dashboardCache.value[activeTab.value]
-          const latestBucketHasRequests = (item: ChannelRecentActivity) => (item.segments[item.segments.length - 1]?.requestCount ?? 0) > 0
-          const active = (typeof document === 'undefined' || !document.hidden) && (
-            snapshot.metrics.some(item => (item.activeConversations ?? 0) > 0 || (item.activeKeepaliveSessions ?? 0) > 0) ||
-            snapshot.recentActivity?.some(latestBucketHasRequests) ||
-            Object.values(snapshot.otherPoolActivity ?? {}).some(latestBucketHasRequests)
-          )
-          autoRefreshTimer = setTimeout(() => {
-            void tick()
-          }, active ? ACTIVE_REFRESH_INTERVAL : IDLE_REFRESH_INTERVAL)
-        }
-      }
-    }
-
-    autoRefreshTimer = setTimeout(() => {
-      void tick()
-    }, ACTIVE_REFRESH_INTERVAL)
-  }
-
-  /**
-   * 停止自动刷新定时器
-   */
-  function stopAutoRefresh() {
-    autoRefreshGeneration++
-    if (!autoRefreshTimer) return
-    clearTimeout(autoRefreshTimer)
-    autoRefreshTimer = null
-  }
+  const { start: startAutoRefresh, stop: stopAutoRefresh } = createAutoRefresh(
+    () => refreshChannels(),
+    () => isDashboardActive(dashboardCache.value[activeTab.value])
+  )
 
   /**
    * 清空所有渠道数据（用于注销）
@@ -341,15 +397,11 @@ export const useChannelStore = defineStore('channel', () => {
   function clearChannels() {
     stopAutoRefresh()
     lifetime++
-    visionRevision++
-    queuedRefreshes.clear()
-    refreshLoopPromise = null
+    refreshQueue.clear()
     channelsDataMap.value = perTab(emptyChannels)
     dashboardCache.value = perTab(emptyDashboard)
-    channelPoolsMap.value = perTab(() => [] as ChannelPool[])
-    visionChannels.value = []
+    poolsState.clear()
     locateRequest.value = null
-    for (const tab of API_TABS) poolRevisions[tab]++
     lastRefreshSuccess.value = null
     isPingingAll.value = false
     isSavingChannel.value = false

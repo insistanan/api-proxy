@@ -82,7 +82,7 @@ import UiAlert from '@/shared/ui/feedback/Alert.vue'
 import UiBadge from '@/shared/ui/feedback/Badge.vue'
 import UiSelect from '@/shared/ui/select/Select.vue'
 import AppDialog from '@/shared/components/overlay/AppDialog.vue'
-import { formatBytes } from '@/features/extensions/skills/composables/skillDiscovery'
+import { formatBytes } from '@/shared/utils/format'
 import { useSkillsPage } from '@/features/extensions/skills/composables/skillsPage'
 
 const { discovery, catalog } = useSkillsPage()

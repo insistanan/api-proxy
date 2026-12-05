@@ -36,7 +36,8 @@ func keepaliveConversationKind(kind scheduler.ChannelKind) bool {
 
 func cacheKeepaliveKey(identity conversation.Identity, accessKey string) string {
 	// 已有明确会话 ID 时，不再用可能变化的窗口/缓存键拆分它，确保新请求取消旧任务。
-	digest := sha256.Sum256([]byte(codec.CanonicalJSON([]string{RedactionScope(identity, accessKey), identity.ClientFamily, identity.ExplicitID, identity.AgentID})))
+	// []string 必定可编码，且 json.Marshal 输出与 CanonicalJSON 逐字节一致，键值不变。
+	digest := sha256.Sum256(codec.MustMarshal([]string{RedactionScope(identity, accessKey), identity.ClientFamily, identity.ExplicitID, identity.AgentID}))
 	return hex.EncodeToString(digest[:])
 }
 

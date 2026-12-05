@@ -42,7 +42,10 @@ func validateSafetyChannelReferences(cfg *Config) error {
 			return nil // AI 闸门允许从对应协议池自动选择。
 		}
 		for _, kind := range kinds {
-			set, _ := cfg.channelSetFor(kind)
+			set, err := cfg.channelSetFor(kind)
+			if err != nil {
+				return err
+			}
 			for _, channel := range *set.upstreams {
 				if channel.ID == id && IsChannelSchedulable(&channel) && len(channel.APIKeys) > 0 {
 					return nil

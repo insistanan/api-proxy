@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"insistanan/api-proxy/internal/storage/sqlitedb"
 	"slices"
 	"strings"
 )
@@ -179,7 +180,7 @@ func backfillRequestIndex(db *sql.DB, ids []string) error {
 	if err != nil {
 		return fmt.Errorf("开始日志索引回填失败: %w", err)
 	}
-	defer tx.Rollback()
+	defer sqlitedb.Rollback(tx, "Logger")
 	if err := refreshRequestIndex(ctx, tx, ids); err != nil {
 		return err
 	}
@@ -290,7 +291,7 @@ func (s *Store) deleteExpiredIndexedLogs(ctx context.Context, table string, cuto
 	if err != nil {
 		return nil, err
 	}
-	defer tx.Rollback()
+	defer sqlitedb.Rollback(tx, "Logger")
 	predicate := `id IN (SELECT id FROM ` + table + ` WHERE unix_milli < ? ORDER BY unix_milli, id LIMIT ?)`
 	result, err := deleteIndexedLogRows(ctx, tx, table, predicate, cutoff, batch)
 	if err != nil {
@@ -473,7 +474,7 @@ func (s *Store) ListLogConversationRequests(ctx context.Context, opts LogConvers
 	if err != nil {
 		return page, fmt.Errorf("开始日志会话轮次查询失败: %w", err)
 	}
-	defer tx.Rollback()
+	defer sqlitedb.Rollback(tx, "Logger")
 	query := `SELECT summary_json, boot_id, started_at, request_id FROM log_request_index WHERE group_key = ?`
 	args := []any{opts.Key}
 	if opts.Before != "" {

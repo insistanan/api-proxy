@@ -12,6 +12,7 @@ import (
 	"insistanan/api-proxy/internal/protocol/converters"
 	"insistanan/api-proxy/internal/protocol/types"
 	"io"
+	"log"
 	"net/http"
 	"strings"
 )
@@ -183,10 +184,17 @@ func (p *MessagesResponsesProvider) HandleStreamResponseCtx(ctx context.Context,
 			}
 		}
 
-		if enableChain && state.completed && claudeReq != nil && state.upstreamResponseID != "" {
+		if enableChain && chains != nil && state.completed && claudeReq != nil && state.upstreamResponseID != "" {
 			p.cacheLease.Store(func() {
-				rememberResponsesChain(conversationID, claudeReq, upstream, resolvedModel,
-					state.upstreamResponseID, state.outputFingerprint(), chainIdentity, chains)
+				fingerprint, err := state.outputFingerprint()
+				if err == nil {
+					err = rememberResponsesChain(conversationID, claudeReq, upstream, resolvedModel,
+						state.upstreamResponseID, fingerprint, chainIdentity, chains)
+				}
+				if err != nil {
+					chains.Clear(conversationID)
+					log.Printf("[ResponsesChain] 登记会话链失败，已清链: %v", err)
+				}
 			})
 		}
 	}()

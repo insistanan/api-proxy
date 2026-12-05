@@ -11,27 +11,34 @@ import (
 // 替代历史两份文件级复制（providers/responses_messages.go 的 canonicalJSON、
 // converters/responses_protocol.go 的 canonicalJSONForCacheKey）。二者对真实输入行为一致，
 // 本实现即其中的"通用型"版本（略去永不命中的富类型分支）。
-func CanonicalJSON(v interface{}) string {
+// 数值为 NaN/Inf 或非法 json.Number 时返回错误，调用方不得以空串代替指纹。
+func CanonicalJSON(v interface{}) (string, error) {
 	switch value := v.(type) {
 	case nil:
-		return "null"
+		return "null", nil
 	case string:
-		data, _ := json.Marshal(value)
-		return string(data)
+		return string(MustMarshal(value)), nil
 	case bool:
 		if value {
-			return "true"
+			return "true", nil
 		}
-		return "false"
+		return "false", nil
 	case float64, float32, int, int64, int32, uint, uint64, uint32, json.Number:
-		data, _ := json.Marshal(value)
-		return string(data)
+		data, err := json.Marshal(value)
+		if err != nil {
+			return "", fmt.Errorf("规范化 JSON 数值失败: %w", err)
+		}
+		return string(data), nil
 	case []interface{}:
 		parts := make([]string, 0, len(value))
 		for _, item := range value {
-			parts = append(parts, CanonicalJSON(item))
+			part, err := CanonicalJSON(item)
+			if err != nil {
+				return "", err
+			}
+			parts = append(parts, part)
 		}
-		return "[" + strings.Join(parts, ",") + "]"
+		return "[" + strings.Join(parts, ",") + "]", nil
 	case map[string]interface{}:
 		keys := make([]string, 0, len(value))
 		for key := range value {
@@ -40,18 +47,21 @@ func CanonicalJSON(v interface{}) string {
 		sort.Strings(keys)
 		parts := make([]string, 0, len(keys))
 		for _, key := range keys {
-			keyJSON, _ := json.Marshal(key)
-			parts = append(parts, string(keyJSON)+":"+CanonicalJSON(value[key]))
+			part, err := CanonicalJSON(value[key])
+			if err != nil {
+				return "", err
+			}
+			parts = append(parts, string(MustMarshal(key))+":"+part)
 		}
-		return "{" + strings.Join(parts, ",") + "}"
+		return "{" + strings.Join(parts, ",") + "}", nil
 	default:
 		data, err := json.Marshal(value)
 		if err != nil {
-			return fmt.Sprint(value)
+			return fmt.Sprint(value), nil
 		}
 		var normalized interface{}
 		if err := json.Unmarshal(data, &normalized); err != nil {
-			return string(data)
+			return string(data), nil
 		}
 		return CanonicalJSON(normalized)
 	}

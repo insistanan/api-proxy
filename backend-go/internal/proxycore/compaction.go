@@ -119,7 +119,11 @@ func ResolveCompactionSource(c *ProxyContext, cfg *config.ConfigManager, sch *sc
 
 // 独立原生压缩复用已有会话及来源渠道，不增加对话轮次。
 func runIndependentCompactionRequest(c *ProxyContext, env *config.EnvConfig, cfg *config.ConfigManager, sch *scheduler.ChannelScheduler, spec ProtocolSpec, body []byte, model string, stream bool, start time.Time) {
-	identity := ResolveConversationIdentity(c, body)
+	identity, err := ResolveConversationIdentity(c, body)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, map[string]any{"error": err.Error(), "code": "INVALID_REQUEST_BODY"})
+		return
+	}
 	conversationID, err := ResolveExistingConversationID(c.Request.Context(), sch, spec.Kind, identity)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, map[string]any{"error": err.Error(), "code": "CONVERSATION_STORE_ERROR"})

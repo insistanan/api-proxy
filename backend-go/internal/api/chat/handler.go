@@ -72,7 +72,9 @@ func Handler(
 		},
 		HandleSuccess: func(c *gin.Context, resp *http.Response, up *config.UpstreamConfig, apiKey string, body []byte, startTime time.Time) (*types.Usage, error) {
 			var chatReq types.OpenAIRequest
-			_ = json.Unmarshal(body, &chatReq)
+			if err := json.Unmarshal(body, &chatReq); err != nil {
+				return nil, fmt.Errorf("解析 chat 请求体失败: %w", err)
+			}
 			return handleSuccess(c, resp, envCfg, startTime, chatReq.Stream, body)
 		},
 	}

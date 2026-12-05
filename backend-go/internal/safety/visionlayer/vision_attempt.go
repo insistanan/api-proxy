@@ -6,6 +6,7 @@ import (
 	"insistanan/api-proxy/internal/infra/httpclient"
 	"insistanan/api-proxy/internal/infra/upstreamcontrol"
 	"insistanan/api-proxy/internal/infra/upstreamreq"
+	"insistanan/api-proxy/internal/infra/utils"
 	"insistanan/api-proxy/internal/orchestration/scheduler"
 	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/providers"
@@ -123,14 +124,10 @@ func requestImageDescriptions(
 						err:       requestErr,
 					}
 				}
-				channelScheduler.RecordRequestFinalizeFailure(baseURL, apiKey, selection.ChannelIndex, metricsRequestID, channelKind)
-				channelScheduler.RecordRequestEnd(baseURL, apiKey, selection.ChannelIndex, channelKind)
-				channelScheduler.MarkURLFailure(channelKind, selection.ChannelIndex, baseURL)
-				cfgManager.MarkKeyAsFailed(upstreamCopy, apiKey, "VisionLayer")
+				recordVisionTransportFailure(channelScheduler, cfgManager, selection, upstream, upstreamCopy, visionRequestID, visionModel, baseURL, apiKey, metricsRequestID, 0, attemptStart, "network", requestErr, retried)
 				failedKeys[apiKey] = true
 				lastResult = visionAttemptResult{retryable: true, health: visionHealthFailure, err: requestErr}
 				failCount++
-				recordVisionAttempt(channelScheduler, selection, upstream, visionRequestID, visionModel, baseURL, apiKey, "failed", 0, false, attemptStart, "network", requestErr.Error(), retried, nil)
 				if failCount >= maxFailures {
 					return lastResult
 				}
@@ -146,14 +143,10 @@ func requestImageDescriptions(
 				return visionAttemptResult{err: cancelErr}
 			}
 			if readErr != nil {
-				channelScheduler.RecordRequestFinalizeFailure(baseURL, apiKey, selection.ChannelIndex, metricsRequestID, channelKind)
-				channelScheduler.RecordRequestEnd(baseURL, apiKey, selection.ChannelIndex, channelKind)
-				channelScheduler.MarkURLFailure(channelKind, selection.ChannelIndex, baseURL)
-				cfgManager.MarkKeyAsFailed(upstreamCopy, apiKey, "VisionLayer")
+				recordVisionTransportFailure(channelScheduler, cfgManager, selection, upstream, upstreamCopy, visionRequestID, visionModel, baseURL, apiKey, metricsRequestID, response.StatusCode, attemptStart, "read_response", readErr, retried)
 				failedKeys[apiKey] = true
 				lastResult = visionAttemptResult{retryable: true, health: visionHealthFailure, err: readErr}
 				failCount++
-				recordVisionAttempt(channelScheduler, selection, upstream, visionRequestID, visionModel, baseURL, apiKey, "failed", response.StatusCode, false, attemptStart, "read_response", readErr.Error(), retried, nil)
 				if failCount >= maxFailures {
 					return lastResult
 				}
@@ -199,6 +192,32 @@ func requestImageDescriptions(
 		lastResult = visionAttemptResult{retryable: true, err: fmt.Errorf("图片理解渠道 %q 没有可尝试的 URL 与 Key 组合", upstream.Name)}
 	}
 	return lastResult
+}
+
+// recordVisionTransportFailure 记账网络或读取失败：结束请求、标记 URL 与 Key 故障并写入尝试日志。
+func recordVisionTransportFailure(
+	channelScheduler *scheduler.ChannelScheduler,
+	cfgManager *config.ConfigManager,
+	selection *scheduler.SelectionResult,
+	upstream *config.UpstreamConfig,
+	upstreamCopy *config.UpstreamConfig,
+	requestID string,
+	model string,
+	baseURL string,
+	apiKey string,
+	metricsRequestID uint64,
+	statusCode int,
+	startedAt time.Time,
+	errorType string,
+	cause error,
+	retried bool,
+) {
+	kind := selection.Kind
+	channelScheduler.RecordRequestFinalizeFailure(baseURL, apiKey, selection.ChannelIndex, metricsRequestID, kind)
+	channelScheduler.RecordRequestEnd(baseURL, apiKey, selection.ChannelIndex, kind)
+	channelScheduler.MarkURLFailure(kind, selection.ChannelIndex, baseURL)
+	cfgManager.MarkKeyAsFailed(upstreamCopy, apiKey, "VisionLayer")
+	recordVisionAttempt(channelScheduler, selection, upstream, requestID, model, baseURL, apiKey, "failed", statusCode, false, startedAt, errorType, cause.Error(), retried, nil)
 }
 
 func buildProviderRequest(
@@ -320,9 +339,5 @@ func usageOutputTokens(usage *types.Usage) int {
 }
 
 func truncateErrorBody(body []byte) string {
-	text := strings.TrimSpace(string(body))
-	if len(text) <= 500 {
-		return text
-	}
-	return text[:500] + "..."
+	return utils.TruncateRunes(strings.TrimSpace(string(body)), 500)
 }

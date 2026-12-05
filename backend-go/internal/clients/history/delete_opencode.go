@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"insistanan/api-proxy/internal/clients/agentpaths"
+	"insistanan/api-proxy/internal/storage/sqlitedb"
 )
 
 type savedValue struct {
@@ -68,58 +69,21 @@ func snapshotOpenCode(ctx context.Context, item Session) ([]savedTable, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer tx.Rollback()
+	defer sqlitedb.Rollback(tx, "History")
 	return snapshotSessionRows(ctx, tx, item)
 }
 
 func snapshotSessionRows(ctx context.Context, tx *sql.Tx, item Session) ([]savedTable, error) {
-	var triggers int
-	if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_master WHERE type='trigger'").Scan(&triggers); err != nil {
+	if err := rejectOpenCodeTriggers(ctx, tx); err != nil {
 		return nil, err
 	}
-	if triggers > 0 {
-		return nil, fmt.Errorf("OpenCode 数据库存在触发器，无法核实删除的附带影响，请使用原生客户端")
-	}
-	rows, err := tx.QueryContext(ctx, "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name")
+	names, err := listOpenCodeTables(ctx, tx)
 	if err != nil {
 		return nil, err
 	}
-	names := []string{}
-	for rows.Next() {
-		var name string
-		if err := rows.Scan(&name); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		names = append(names, name)
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
+	columns, err := readOpenCodeColumns(ctx, tx, names)
+	if err != nil {
 		return nil, err
-	}
-	rows.Close()
-
-	columns := map[string][]string{}
-	for _, name := range names {
-		rows, err := tx.QueryContext(ctx, "PRAGMA table_info("+sqlName(name)+")")
-		if err != nil {
-			return nil, err
-		}
-		for rows.Next() {
-			var cid, notNull, pk int
-			var column, kind string
-			var defaultValue any
-			if err := rows.Scan(&cid, &column, &kind, &notNull, &defaultValue, &pk); err != nil {
-				rows.Close()
-				return nil, err
-			}
-			columns[name] = append(columns[name], column)
-		}
-		if err := rows.Err(); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		rows.Close()
 	}
 	has := func(table, column string) bool {
 		for _, candidate := range columns[table] {
@@ -129,111 +93,201 @@ func snapshotSessionRows(ctx context.Context, tx *sql.Tx, item Session) ([]saved
 		}
 		return false
 	}
-	found := false
-	for _, table := range []string{"session_v2", "session"} {
-		if !has(table, "id") {
-			continue
-		}
-		var count int
-		if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM "+sqlName(table)+" WHERE id=?", item.ID).Scan(&count); err != nil {
-			return nil, err
-		}
-		found = found || count > 0
-		if has(table, "parent_id") {
-			if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM "+sqlName(table)+" WHERE parent_id=?", item.ID).Scan(&count); err != nil {
-				return nil, err
-			}
-			if count > 0 {
-				return nil, fmt.Errorf("OpenCode 会话仍有子会话，请先单独处理子会话，避免级联误删")
-			}
-		}
-	}
-	if !found {
-		return nil, fmt.Errorf("OpenCode 会话已不存在，请刷新")
+	if err := checkOpenCodeSessionTarget(ctx, tx, item.ID, has); err != nil {
+		return nil, err
 	}
 
 	result := []savedTable{}
-	bytesRead, count := 0, 0
+	budget := &snapshotBudget{}
 	for _, name := range names {
-		where := ""
-		args := []any{}
-		switch {
-		case name == "session" || name == "session_v2":
-			where, args = "id=?", []any{item.ID}
-		case has(name, "session_id"):
-			where, args = "session_id=?", []any{item.ID}
-		case name == "event_sequence" && has(name, "aggregate_id"):
-			where, args = "aggregate_id=?", []any{item.ID}
-		case has(name, "message_id"):
-			parts := []string{}
-			for _, messages := range []string{"message", "session_message"} {
-				if has(messages, "id") && has(messages, "session_id") {
-					parts = append(parts, "message_id IN (SELECT id FROM "+sqlName(messages)+" WHERE session_id=?)")
-					args = append(args, item.ID)
-				}
-			}
-			where = strings.Join(parts, " OR ")
-		}
+		where, args := openCodeSessionFilter(name, item.ID, has)
 		if where == "" {
 			continue
 		}
-		cols := columns[name]
-		quoted := make([]string, len(cols))
-		for index, column := range cols {
-			quoted[index] = sqlName(column)
-		}
-		rows, err := tx.QueryContext(ctx, "SELECT "+strings.Join(quoted, ",")+" FROM "+sqlName(name)+" WHERE "+where+" ORDER BY "+strings.Join(quoted, ","), args...)
+		table, err := snapshotOpenCodeTable(ctx, tx, name, columns[name], where, args, budget)
 		if err != nil {
 			return nil, err
 		}
-		table := savedTable{Name: name, Columns: cols, Rows: [][]savedValue{}, where: where, args: args}
-		for rows.Next() {
-			values := make([]any, len(cols))
-			dest := make([]any, len(cols))
-			for index := range values {
-				dest[index] = &values[index]
-			}
-			if err := rows.Scan(dest...); err != nil {
-				rows.Close()
-				return nil, err
-			}
-			row := make([]savedValue, len(cols))
-			for index, value := range values {
-				switch value := value.(type) {
-				case nil:
-					row[index] = savedValue{Kind: "null"}
-				case int64:
-					row[index] = savedValue{Kind: "int", Value: strconv.FormatInt(value, 10)}
-				case float64:
-					row[index] = savedValue{Kind: "real", Value: strconv.FormatFloat(value, 'g', -1, 64)}
-				case string:
-					row[index] = savedValue{Kind: "text", Value: value}
-				case []byte:
-					row[index] = savedValue{Kind: "blob", Value: base64.StdEncoding.EncodeToString(value)}
-				default:
-					rows.Close()
-					return nil, fmt.Errorf("不支持备份 SQLite 数据类型 %T", value)
-				}
-				bytesRead += len(row[index].Value)
-			}
-			count++
-			if count > 200000 || bytesRead > maxSourceBytes {
-				rows.Close()
-				return nil, fmt.Errorf("会话备份超过 64 MiB / 200000 行上限，请在原生客户端处理")
-			}
-			table.Rows = append(table.Rows, row)
-		}
-		if err := rows.Err(); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		rows.Close()
 		result = append(result, table)
 	}
 	if err := checkOpenCodeReferences(ctx, tx, names, result); err != nil {
 		return nil, err
 	}
 	return result, nil
+}
+
+func rejectOpenCodeTriggers(ctx context.Context, tx *sql.Tx) error {
+	var triggers int
+	if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_master WHERE type='trigger'").Scan(&triggers); err != nil {
+		return err
+	}
+	if triggers > 0 {
+		return fmt.Errorf("OpenCode 数据库存在触发器，无法核实删除的附带影响，请使用原生客户端")
+	}
+	return nil
+}
+
+func listOpenCodeTables(ctx context.Context, tx *sql.Tx) ([]string, error) {
+	rows, err := tx.QueryContext(ctx, "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	names := []string{}
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		names = append(names, name)
+	}
+	return names, rows.Err()
+}
+
+func readOpenCodeColumns(ctx context.Context, tx *sql.Tx, names []string) (map[string][]string, error) {
+	columns := map[string][]string{}
+	for _, name := range names {
+		cols, err := readOpenCodeTableColumns(ctx, tx, name)
+		if err != nil {
+			return nil, err
+		}
+		if len(cols) > 0 {
+			columns[name] = cols
+		}
+	}
+	return columns, nil
+}
+
+func readOpenCodeTableColumns(ctx context.Context, tx *sql.Tx, name string) ([]string, error) {
+	rows, err := tx.QueryContext(ctx, "PRAGMA table_info("+sqlName(name)+")")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var cols []string
+	for rows.Next() {
+		var cid, notNull, pk int
+		var column, kind string
+		var defaultValue any
+		if err := rows.Scan(&cid, &column, &kind, &notNull, &defaultValue, &pk); err != nil {
+			return nil, err
+		}
+		cols = append(cols, column)
+	}
+	return cols, rows.Err()
+}
+
+// checkOpenCodeSessionTarget 确认会话存在且没有子会话，避免级联误删。
+func checkOpenCodeSessionTarget(ctx context.Context, tx *sql.Tx, id string, has func(table, column string) bool) error {
+	found := false
+	for _, table := range []string{"session_v2", "session"} {
+		if !has(table, "id") {
+			continue
+		}
+		var count int
+		if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM "+sqlName(table)+" WHERE id=?", id).Scan(&count); err != nil {
+			return err
+		}
+		found = found || count > 0
+		if has(table, "parent_id") {
+			if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM "+sqlName(table)+" WHERE parent_id=?", id).Scan(&count); err != nil {
+				return err
+			}
+			if count > 0 {
+				return fmt.Errorf("OpenCode 会话仍有子会话，请先单独处理子会话，避免级联误删")
+			}
+		}
+	}
+	if !found {
+		return fmt.Errorf("OpenCode 会话已不存在，请刷新")
+	}
+	return nil
+}
+
+// openCodeSessionFilter 返回该表中属于会话的行的过滤条件；与会话无关的表返回空串。
+func openCodeSessionFilter(name, id string, has func(table, column string) bool) (string, []any) {
+	switch {
+	case name == "session" || name == "session_v2":
+		return "id=?", []any{id}
+	case has(name, "session_id"):
+		return "session_id=?", []any{id}
+	case name == "event_sequence" && has(name, "aggregate_id"):
+		return "aggregate_id=?", []any{id}
+	case has(name, "message_id"):
+		parts := []string{}
+		args := []any{}
+		for _, messages := range []string{"message", "session_message"} {
+			if has(messages, "id") && has(messages, "session_id") {
+				parts = append(parts, "message_id IN (SELECT id FROM "+sqlName(messages)+" WHERE session_id=?)")
+				args = append(args, id)
+			}
+		}
+		return strings.Join(parts, " OR "), args
+	}
+	return "", []any{}
+}
+
+// snapshotBudget 跨表累计备份行数与字节数。
+type snapshotBudget struct {
+	rows  int
+	bytes int
+}
+
+func snapshotOpenCodeTable(ctx context.Context, tx *sql.Tx, name string, cols []string, where string, args []any, budget *snapshotBudget) (savedTable, error) {
+	quoted := make([]string, len(cols))
+	for index, column := range cols {
+		quoted[index] = sqlName(column)
+	}
+	rows, err := tx.QueryContext(ctx, "SELECT "+strings.Join(quoted, ",")+" FROM "+sqlName(name)+" WHERE "+where+" ORDER BY "+strings.Join(quoted, ","), args...)
+	if err != nil {
+		return savedTable{}, err
+	}
+	defer rows.Close()
+	table := savedTable{Name: name, Columns: cols, Rows: [][]savedValue{}, where: where, args: args}
+	for rows.Next() {
+		values := make([]any, len(cols))
+		dest := make([]any, len(cols))
+		for index := range values {
+			dest[index] = &values[index]
+		}
+		if err := rows.Scan(dest...); err != nil {
+			return savedTable{}, err
+		}
+		row := make([]savedValue, len(cols))
+		for index, value := range values {
+			saved, err := toSavedValue(value)
+			if err != nil {
+				return savedTable{}, err
+			}
+			row[index] = saved
+			budget.bytes += len(saved.Value)
+		}
+		budget.rows++
+		if budget.rows > 200000 || budget.bytes > maxSourceBytes {
+			return savedTable{}, fmt.Errorf("会话备份超过 64 MiB / 200000 行上限，请在原生客户端处理")
+		}
+		table.Rows = append(table.Rows, row)
+	}
+	if err := rows.Err(); err != nil {
+		return savedTable{}, err
+	}
+	return table, nil
+}
+
+func toSavedValue(value any) (savedValue, error) {
+	switch value := value.(type) {
+	case nil:
+		return savedValue{Kind: "null"}, nil
+	case int64:
+		return savedValue{Kind: "int", Value: strconv.FormatInt(value, 10)}, nil
+	case float64:
+		return savedValue{Kind: "real", Value: strconv.FormatFloat(value, 'g', -1, 64)}, nil
+	case string:
+		return savedValue{Kind: "text", Value: value}, nil
+	case []byte:
+		return savedValue{Kind: "blob", Value: base64.StdEncoding.EncodeToString(value)}, nil
+	}
+	return savedValue{}, fmt.Errorf("不支持备份 SQLite 数据类型 %T", value)
 }
 
 // 未纳入备份的依赖可能被 SQLite 级联删除，遇到未知关系时必须拒绝自动操作。
@@ -328,7 +382,7 @@ func deleteOpenCode(ctx context.Context, item Session, revision string, receipt 
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer sqlitedb.Rollback(tx, "History")
 	if _, err := tx.ExecContext(ctx, "PRAGMA defer_foreign_keys=ON"); err != nil {
 		return err
 	}
@@ -379,7 +433,7 @@ func restoreOpenCode(ctx context.Context, receipt *deleteReceipt) error {
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer sqlitedb.Rollback(tx, "History")
 	if _, err := tx.ExecContext(ctx, "PRAGMA defer_foreign_keys=ON"); err != nil {
 		return err
 	}

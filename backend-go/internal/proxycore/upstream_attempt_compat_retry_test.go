@@ -311,9 +311,6 @@ func TestContentPolicyEscapeRetryOnResponsesChannel(t *testing.T) {
 	}
 }
 
-// result 避免结构体字面量在 if 条件中触发的 vet 语义歧义。
-func result(r UpstreamAttemptResult) UpstreamAttemptResult { return r }
-
 func TestCompatibilityRetry_MissingReasoningReturnsClientError(t *testing.T) {
 	historyErr := &types.ReasoningHistoryError{Message: "原始 reasoning_content 无法恢复"}
 	response := &http.Response{StatusCode: http.StatusBadRequest}

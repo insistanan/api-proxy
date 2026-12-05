@@ -223,7 +223,7 @@ func (s *Store) advanceBatch(ctx context.Context, now time.Time) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	defer tx.Rollback()
+	defer sqlitedb.Rollback(tx, "Forest")
 	g, err = readGrowth(ctx, tx)
 	if err != nil {
 		return false, err

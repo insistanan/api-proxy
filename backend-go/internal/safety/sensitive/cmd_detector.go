@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"insistanan/api-proxy/internal/infra/config"
+	"insistanan/api-proxy/internal/protocol/codec"
 )
 
 // CommandMatch 描述一次可执行上下文中的危险命令命中。
@@ -25,8 +26,7 @@ type CommandMatch struct {
 // CommandIdentity 保留完整命令、工具与参数语义；参数、路径、引号或管道变化均不能复用授权。
 func CommandIdentity(match CommandMatch) string {
 	parts := []string{match.Context, match.ToolName, match.Command, match.ExecutionContext}
-	encoded, _ := json.Marshal(parts)
-	return fmt.Sprintf("%x", sha256.Sum256(encoded))
+	return fmt.Sprintf("%x", sha256.Sum256(codec.MustMarshal(parts)))
 }
 
 // CmdDetector 只对代码块或工具参数执行危险命令检测。

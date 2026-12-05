@@ -10,8 +10,47 @@ import {
 import type { ClientDisguiseIdentity, ClientDisguiseProtocol, ClientDisguiseStatus, DisguiseSettings } from '@/types'
 import type { SettingsNotice as Notice, SettingsSection } from '@/features/settings/composables/types'
 import { reportSettingsSaveError, requireSavedSection } from '@/features/settings/composables/reportSettingsSaveError'
-import { formatDateTime } from '@/shared/utils/datetime'
+import { formatDateTimeOr } from '@/shared/utils/datetime'
 import { useDraftSnapshot } from '@/shared/composables/useDraftSnapshot'
+
+const disguiseVersionRule = (value: string) => {
+  const version = value.trim()
+  return !version || (version.length <= 64 && /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$/.test(version)) || '请输入版本号，例如 2.1.238 或 0.150.1-beta.1'
+}
+const formatSyncTime = (timestamp?: number) => formatDateTimeOr(timestamp, '尚未成功查询')
+
+// 仅在指定设置页刷新后台状态，离开页面或卸载时释放定时器。须在 setup 中同步调用。
+function pollWhileActive(activeSection: Ref<SettingsSection>, section: SettingsSection, load: () => Promise<void>) {
+  let timer: ReturnType<typeof setInterval> | undefined
+  watch(activeSection, current => {
+    if (timer) clearInterval(timer)
+    timer = undefined
+    if (current === section) {
+      void load()
+      timer = setInterval(() => { void load() }, 5000)
+    }
+  }, { immediate: true })
+  onUnmounted(() => {
+    if (timer) clearInterval(timer)
+  })
+}
+
+// 把后端返回的伪装身份镜像到 preferences store，保持设置页与渠道页顶部快捷开关同步。
+function syncDisguisePreferences(
+  preferencesStore: ReturnType<typeof usePreferencesStore>,
+  info: ClientDisguiseStatus
+) {
+  const identities = info.identitiesByProtocol
+  if (identities) {
+    for (const protocol of DISGUISE_PROTOCOLS) {
+      preferencesStore.setClientDisguise(protocol, identities[protocol] ?? 'off')
+    }
+    return
+  }
+  // 兼容尚未升级的后端：只有 Messages / Responses 有状态。
+  preferencesStore.setClientDisguise('messages', info.claudeCodeDisguiseEnabled ? 'claude-code' : 'off')
+  preferencesStore.setClientDisguise('responses', info.codexDisguiseEnabled ? 'codex' : 'off')
+}
 
 export function useDisguiseSettings(saving: Ref<boolean>, reloadRequired: Ref<boolean>, activeSection: Ref<SettingsSection>) {
   // 全局伪装开关与渠道页顶部快捷开关共用同一 Pinia 状态，任一处切换后另一处即时同步。
@@ -26,11 +65,6 @@ export function useDisguiseSettings(saving: Ref<boolean>, reloadRequired: Ref<bo
   const disguiseInfo = ref<ClientDisguiseStatus | null>(null)
   const disguiseStatusError = ref('')
   const disguiseChecking = ref(false)
-  const disguiseVersionRule = (value: string) => {
-    const version = value.trim()
-    return !version || (version.length <= 64 && /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$/.test(version)) || '请输入版本号，例如 2.1.238 或 0.150.1-beta.1'
-  }
-  const formatSyncTime = (timestamp?: number) => timestamp ? formatDateTime(timestamp) : '尚未成功查询'
 
   const disguiseDraft = computed<DisguiseSettings>(() => ({
     claudeCodeVersion: disguiseClaudeVersion.value.trim(),
@@ -55,16 +89,7 @@ export function useDisguiseSettings(saving: Ref<boolean>, reloadRequired: Ref<bo
     try {
       const info = await api.getClientDisguise()
       disguiseInfo.value = info
-      const identities = info.identitiesByProtocol
-      if (identities) {
-        for (const protocol of DISGUISE_PROTOCOLS) {
-          preferencesStore.setClientDisguise(protocol, identities[protocol] ?? 'off')
-        }
-      } else {
-        // 兼容尚未升级的后端：只有 Messages / Responses 有状态。
-        preferencesStore.setClientDisguise('messages', info.claudeCodeDisguiseEnabled ? 'claude-code' : 'off')
-        preferencesStore.setClientDisguise('responses', info.codexDisguiseEnabled ? 'codex' : 'off')
-      }
+      syncDisguisePreferences(preferencesStore, info)
       disguiseStatusError.value = ''
     } catch (error) {
       disguiseInfo.value = null
@@ -120,19 +145,7 @@ export function useDisguiseSettings(saving: Ref<boolean>, reloadRequired: Ref<bo
     }
   }
 
-  // 仅在伪装设置页刷新后台状态，离开页面时释放定时器。
-  let disguisePollTimer: ReturnType<typeof setInterval> | undefined
-  watch(activeSection, section => {
-    if (disguisePollTimer) clearInterval(disguisePollTimer)
-    disguisePollTimer = undefined
-    if (section === 'disguise') {
-      void loadDisguiseStatus()
-      disguisePollTimer = setInterval(() => { void loadDisguiseStatus() }, 5000)
-    }
-  }, { immediate: true })
-  onUnmounted(() => {
-    if (disguisePollTimer) clearInterval(disguisePollTimer)
-  })
+  pollWhileActive(activeSection, 'disguise', loadDisguiseStatus)
 
   const identities = computed<Record<ClientDisguiseProtocol, ClientDisguiseIdentity>>(() => ({
     messages: preferencesStore.clientDisguiseByProtocol.messages ?? 'off',

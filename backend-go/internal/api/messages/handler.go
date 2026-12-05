@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/tidwall/gjson"
 	"insistanan/api-proxy/internal/api/common"
 	messagestreams "insistanan/api-proxy/internal/api/streams/messages"
 	"insistanan/api-proxy/internal/infra/config"
@@ -44,7 +45,9 @@ func Handler(
 			body, _ = proxycore.RemoveEmptySignatures(body, envCfg.Current().EnableRequestLogs, "Messages")
 			var claudeReq types.ClaudeRequest
 			if len(body) > 0 {
-				_ = json.Unmarshal(body, &claudeReq)
+				if err := json.Unmarshal(body, &claudeReq); err != nil {
+					return "", false, nil, false
+				}
 			}
 			prompts := proxycore.ExtractPromptsFromClaude(claudeReq.Messages)
 			return claudeReq.Model, claudeReq.Stream, prompts, true
@@ -135,12 +138,13 @@ func handleNormalResponse(
 		return nil, fmt.Errorf("转换上游响应失败: %w", err)
 	}
 	// 思考缓存限定同一会话、渠道和模型；跨渠道续接依赖客户端回传原文。
-	var cacheRequest types.ClaudeRequest
-	if err := json.Unmarshal(requestBody, &cacheRequest); err != nil {
-		return nil, fmt.Errorf("解析思考缓存来源失败: %w", err)
+	// 只需要 model，不再整份反序列化请求历史和工具定义。
+	if !gjson.ValidBytes(requestBody) {
+		return nil, fmt.Errorf("解析思考缓存来源失败: 请求体不是有效 JSON")
 	}
+	cacheModel := gjson.GetBytes(requestBody, "model").String()
 	if err := providers.CacheClaudeResponseReasoning(c.Request.Context(), claudeResp, providers.ReasoningCacheScope(
-		common.ProxyContext(c).State.ConversationID, upstream, cacheRequest.Model,
+		common.ProxyContext(c).State.ConversationID, upstream, cacheModel,
 	)); err != nil {
 		return claudeResp.Usage, err
 	}
@@ -154,52 +158,7 @@ func handleNormalResponse(
 	}
 	preserveCompactionUsage := tokenusage.PreserveCompactionUsage(requestBody) ||
 		claudeResp.Usage != nil && len(claudeResp.Usage.Iterations) > 0
-	var usageRewrite claudeUsageRewrite
-	if claudeResp.Usage == nil && !preserveCompactionUsage {
-		estimatedInput := tokenusage.SafeEstimatedInputTokens(tokenusage.EstimateRequestTokens(requestBody))
-		estimatedOutput := tokenusage.EstimateResponseTokens(claudeResp.Content)
-		claudeResp.Usage = &types.Usage{
-			InputTokens:  estimatedInput,
-			OutputTokens: estimatedOutput,
-		}
-		usageRewrite.injectUsage = true
-		if envCfg.Current().EnableResponseLogs {
-			log.Printf("[Messages-Token] 上游无Usage, 本地估算: input=%d, output=%d", estimatedInput, estimatedOutput)
-		}
-	} else if !preserveCompactionUsage {
-		originalInput := claudeResp.Usage.InputTokens
-		originalOutput := claudeResp.Usage.OutputTokens
-		patched := false
-
-		hasCacheTokens := tokenusage.AnthropicCachedInputTokens(
-			claudeResp.Usage.CacheReadInputTokens,
-			claudeResp.Usage.CacheCreationInputTokens,
-			claudeResp.Usage.CacheCreation5mInputTokens,
-			claudeResp.Usage.CacheCreation1hInputTokens,
-		) > 0
-
-		if claudeResp.Usage.InputTokens <= 1 && !hasCacheTokens {
-			claudeResp.Usage.InputTokens = tokenusage.SafeEstimatedInputTokens(tokenusage.EstimateRequestTokens(requestBody))
-			patched = true
-			usageRewrite.patchInput = true
-		}
-		if claudeResp.Usage.OutputTokens <= 1 {
-			claudeResp.Usage.OutputTokens = tokenusage.EstimateResponseTokens(claudeResp.Content)
-			patched = true
-			usageRewrite.patchOutput = true
-		}
-		if envCfg.Current().EnableResponseLogs {
-			if patched {
-				log.Printf("[Messages-Token] 虚假值补全: InputTokens=%d->%d, OutputTokens=%d->%d",
-					originalInput, claudeResp.Usage.InputTokens, originalOutput, claudeResp.Usage.OutputTokens)
-			}
-			log.Printf("[Messages-Token] InputTokens=%d, OutputTokens=%d, CacheCreationInputTokens=%d, CacheReadInputTokens=%d, CacheCreation5m=%d, CacheCreation1h=%d, CacheTTL=%s",
-				claudeResp.Usage.InputTokens, claudeResp.Usage.OutputTokens,
-				claudeResp.Usage.CacheCreationInputTokens, claudeResp.Usage.CacheReadInputTokens,
-				claudeResp.Usage.CacheCreation5mInputTokens, claudeResp.Usage.CacheCreation1hInputTokens,
-				claudeResp.Usage.CacheTTL)
-		}
-	}
+	usageRewrite := patchClaudeUsage(claudeResp, requestBody, preserveCompactionUsage, envCfg.Current().EnableResponseLogs)
 
 	// 监听客户端断开连接。
 	// 通过 channel 传递"响应已写出"信号，goroutine 内不再访问 c.Writer：
@@ -290,6 +249,62 @@ func handleNormalResponse(
 	}
 
 	return metricsUsage, nil
+}
+
+// patchClaudeUsage 在上游缺失 usage 时本地估算，在 usage 为虚假值（<=1）时补全，
+// 返回客户端响应需要改写的字段。压缩请求保留上游 usage 原样。
+func patchClaudeUsage(claudeResp *types.ClaudeResponse, requestBody []byte, preserveCompactionUsage bool, logEnabled bool) claudeUsageRewrite {
+	var usageRewrite claudeUsageRewrite
+	if preserveCompactionUsage {
+		return usageRewrite
+	}
+	if claudeResp.Usage == nil {
+		estimatedInput := tokenusage.SafeEstimatedInputTokens(tokenusage.EstimateRequestTokens(requestBody))
+		estimatedOutput := tokenusage.EstimateResponseTokens(claudeResp.Content)
+		claudeResp.Usage = &types.Usage{
+			InputTokens:  estimatedInput,
+			OutputTokens: estimatedOutput,
+		}
+		usageRewrite.injectUsage = true
+		if logEnabled {
+			log.Printf("[Messages-Token] 上游无Usage, 本地估算: input=%d, output=%d", estimatedInput, estimatedOutput)
+		}
+		return usageRewrite
+	}
+
+	originalInput := claudeResp.Usage.InputTokens
+	originalOutput := claudeResp.Usage.OutputTokens
+	patched := false
+
+	hasCacheTokens := tokenusage.AnthropicCachedInputTokens(
+		claudeResp.Usage.CacheReadInputTokens,
+		claudeResp.Usage.CacheCreationInputTokens,
+		claudeResp.Usage.CacheCreation5mInputTokens,
+		claudeResp.Usage.CacheCreation1hInputTokens,
+	) > 0
+
+	if claudeResp.Usage.InputTokens <= 1 && !hasCacheTokens {
+		claudeResp.Usage.InputTokens = tokenusage.SafeEstimatedInputTokens(tokenusage.EstimateRequestTokens(requestBody))
+		patched = true
+		usageRewrite.patchInput = true
+	}
+	if claudeResp.Usage.OutputTokens <= 1 {
+		claudeResp.Usage.OutputTokens = tokenusage.EstimateResponseTokens(claudeResp.Content)
+		patched = true
+		usageRewrite.patchOutput = true
+	}
+	if logEnabled {
+		if patched {
+			log.Printf("[Messages-Token] 虚假值补全: InputTokens=%d->%d, OutputTokens=%d->%d",
+				originalInput, claudeResp.Usage.InputTokens, originalOutput, claudeResp.Usage.OutputTokens)
+		}
+		log.Printf("[Messages-Token] InputTokens=%d, OutputTokens=%d, CacheCreationInputTokens=%d, CacheReadInputTokens=%d, CacheCreation5m=%d, CacheCreation1h=%d, CacheTTL=%s",
+			claudeResp.Usage.InputTokens, claudeResp.Usage.OutputTokens,
+			claudeResp.Usage.CacheCreationInputTokens, claudeResp.Usage.CacheReadInputTokens,
+			claudeResp.Usage.CacheCreation5mInputTokens, claudeResp.Usage.CacheCreation1hInputTokens,
+			claudeResp.Usage.CacheTTL)
+	}
+	return usageRewrite
 }
 
 // CountTokensHandler 处理 /v1/messages/count_tokens 请求

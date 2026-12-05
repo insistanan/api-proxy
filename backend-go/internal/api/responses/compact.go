@@ -275,8 +275,7 @@ func tryCompactWithKey(c *gin.Context, upstream *config.UpstreamConfig, apiKey s
 			(errors.As(err, &clientErr) && clientErr.ClientRequestError()) {
 			status = http.StatusBadRequest
 		}
-		payload, _ := json.Marshal(gin.H{"error": err.Error()})
-		return false, &compactError{status: status, body: payload}
+		return false, &compactError{status: status, body: codec.MustMarshal(gin.H{"error": err.Error()})}
 	}
 	if err := pipeline.RunAttachedPreRequestHooks(c.Request.Context(), common.SafetyContext(c), req, upstream.Name, "responses"); err != nil {
 		_ = req.Body.Close()
@@ -294,8 +293,7 @@ func tryCompactWithKey(c *gin.Context, upstream *config.UpstreamConfig, apiKey s
 		if c.Request.Context().Err() != nil {
 			return false, &compactError{responseWritten: true}
 		}
-		payload, _ := json.Marshal(gin.H{"error": err.Error()})
-		return false, &compactError{status: http.StatusBadGateway, body: payload,
+		return false, &compactError{status: http.StatusBadGateway, body: codec.MustMarshal(gin.H{"error": err.Error()}),
 			shouldFailover: !upstreamcontrol.IsLocalError(err), localAdmission: upstreamcontrol.IsLocalError(err)}
 	}
 	defer resp.Body.Close()

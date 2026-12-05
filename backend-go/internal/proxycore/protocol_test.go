@@ -711,9 +711,3 @@ func (s *recordingUpstreamServer) receivedKeys() []string {
 	defer s.mu.Unlock()
 	return append([]string(nil), s.keys...)
 }
-
-func (s *recordingUpstreamServer) receivedBodies() []string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return append([]string(nil), s.bodies...)
-}

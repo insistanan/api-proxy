@@ -121,7 +121,7 @@ func (s *Store) resume(ctx context.Context, now time.Time, unavailableSince int6
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer sqlitedb.Rollback(tx, "UsageLedger")
 	var start, checkpoint int64
 	var zoneName string
 	if err := tx.QueryRowContext(ctx, `SELECT enabled, zone, checkpoint FROM ledger_state WHERE id = 1`).Scan(&start, &zoneName, &checkpoint); err != nil {
@@ -301,7 +301,7 @@ func (s *Store) flush(ctx context.Context, zone *time.Location, batch []tokenusa
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer sqlitedb.Rollback(tx, "UsageLedger")
 	for _, fact := range batch {
 		result, err := tx.ExecContext(ctx, `INSERT INTO usage_facts(attempt_id, at_ms, protocol, model, source, input, output, creation, cache_read)
 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(attempt_id) DO NOTHING`, fact.AttemptID, fact.At.UnixMilli(), fact.Protocol, fact.Model, fact.Source,

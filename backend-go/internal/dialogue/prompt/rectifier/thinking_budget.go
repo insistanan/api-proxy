@@ -85,8 +85,9 @@ func RectifyThinkingBudget(requestBodyBytes []byte) ([]byte, bool, BudgetRectify
 		}
 		if rawBudget, ok := thinkingMap["budget_tokens"]; ok {
 			if num, ok := rawBudget.(json.Number); ok {
-				val, _ := num.Int64()
-				stats.PreviousBudgetTokens = val
+				if val, err := num.Int64(); err == nil {
+					stats.PreviousBudgetTokens = val
+				}
 			}
 		}
 	} else {
@@ -97,8 +98,9 @@ func RectifyThinkingBudget(requestBodyBytes []byte) ([]byte, bool, BudgetRectify
 	// 记录原始 max_tokens
 	if rawMaxTokens, exists := payloadMap["max_tokens"]; exists {
 		if num, ok := rawMaxTokens.(json.Number); ok {
-			val, _ := num.Int64()
-			stats.PreviousMaxTokens = val
+			if val, err := num.Int64(); err == nil {
+				stats.PreviousMaxTokens = val
+			}
 		}
 	}
 

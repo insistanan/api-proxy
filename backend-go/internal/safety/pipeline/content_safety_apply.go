@@ -262,6 +262,7 @@ func (p *segmentSafetyPass) applyCustomMatches(segment *SafetySegment) error {
 	customSource := segment.Text
 	customMatches := p.snapshot.customMatches(segment.Text)
 	customMatches = filterAllowlistedCustomMatches(customMatches, p.snapshot.settings.Allowlist)
+	customMatches = sensitive.ResolveCustomOverlaps(customMatches)
 	if len(customMatches) == 0 {
 		return nil
 	}

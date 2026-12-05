@@ -9,7 +9,7 @@
           {{ ({ native: '原生压缩', automatic: '自动压缩策略', history: '压缩历史重放' } as Record<string, string>)[detail.summary.compactionKind] || detail.summary.compactionKind }}
         </UiBadge>
         <UiBadge size="small" :color="logStatus(detail.summary).color" variant="tonal">{{ logStatus(detail.summary).label }}</UiBadge>
-        <span v-if="detail.summary.durationMs != null" class="text-xs">网关总耗时 {{ detail.summary.durationMs.toLocaleString() }} ms</span>
+        <span v-if="detail.summary.durationMs != null" class="text-xs">网关总耗时 {{ formatDuration(detail.summary.durationMs) }}</span>
         <span v-if="detail.summary.clientStatusCode" class="text-xs">网关写出 HTTP {{ detail.summary.clientStatusCode }}</span>
         <UiButton size="small" variant="text" @click="copyId">复制 ID</UiButton>
         <UiButton size="small" variant="text" :loading="loading" @click="load(true)">刷新</UiButton>
@@ -96,6 +96,7 @@ import JsonBodyPane from '@/features/observability/components/common/JsonBodyPan
 import ContextSnapshotPanel from '@/features/observability/components/context/ContextSnapshotPanel.vue'
 import ToolTraceLinks from '@/features/observability/components/conversation/ToolTraceLinks.vue'
 import { useClipboard } from '@/shared/composables/useClipboard'
+import { formatDuration } from '@/shared/utils/format'
 
 const props = defineProps<{ requestId: string; sourceVersion?: string }>()
 const emit = defineEmits<{ locate: [requestId: string] }>()
@@ -164,10 +165,6 @@ function selectCallAttempt(attempt: RequestLogEntry) {
 function formatAttemptTime(value: string): string {
   const date = new Date(value)
   return `${date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}.${String(date.getMilliseconds()).padStart(3, '0')}`
-}
-function formatDuration(value?: number): string {
-  if (!value || value <= 0) return '--'
-  return value < 1000 ? `${Math.round(value)} ms` : `${(value / 1000).toFixed(2)} s`
 }
 watch(selectedAttempt, index => {
   const id = attempts.value[index]?.request?.attemptId || attempts.value[index]?.response?.attemptId

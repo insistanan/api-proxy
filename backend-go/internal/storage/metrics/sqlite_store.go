@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"insistanan/api-proxy/internal/storage/sqlitedb"
 	_ "modernc.org/sqlite"
 )
 
@@ -258,7 +259,7 @@ func (s *SQLiteStore) batchInsertRecords(records []PersistentRecord) error {
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer sqlitedb.Rollback(tx, "Metrics")
 
 	stmt, err := tx.PrepareContext(ctx, `
 		INSERT INTO request_records
@@ -360,7 +361,7 @@ func (s *SQLiteStore) DeleteRecordsByMetricsKeys(metricsKeys []string, apiType s
 	if err != nil {
 		return 0, err
 	}
-	defer tx.Rollback()
+	defer sqlitedb.Rollback(tx, "Metrics")
 
 	// 分批删除，限制单条 SQL 的参数数量。
 	const batchSize = 500

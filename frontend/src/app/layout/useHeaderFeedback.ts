@@ -5,9 +5,6 @@ import { useToast } from '@/shared/composables/useToast'
 
 // 顶栏统一委托事件；鼠标移动只写当前元素的 CSS 变量，不触发 Vue 列表更新。
 export function useHeaderFeedback(header: Ref<HTMLElement | undefined>) {
-  const preferences = usePreferencesStore()
-  const theme = useTheme()
-  const { showToast } = useToast()
   let current: HTMLElement | null = null
   let bounds: Pick<ReturnType<HTMLElement['getBoundingClientRect']>, 'left' | 'top' | 'width' | 'height'> | undefined
   let frame: number | undefined
@@ -17,59 +14,13 @@ export function useHeaderFeedback(header: Ref<HTMLElement | undefined>) {
   let speed = 0
   let reducedMotion = true
   let motionQuery: ReturnType<typeof window.matchMedia> | undefined
-  let audio: AudioContext | undefined
-  let lastTone = -Infinity
-  let soundErrorReported = false
   let disposed = false
-  const baseNotes: Record<ThemeSettings['palette'], number> = { pop: 587.33, breeze: 440, ink: 493.88, ocean: 523.25, forest: 392, sunset: 466.16, rose: 415.3, sultan: 329.63 }
+  const sound = createHeaderSound(() => disposed)
 
   function hitTarget(event: Event): HTMLElement | null {
     const target = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-header-hit]') : null
     return target && header.value?.contains(target) && !target.hasAttribute('disabled') && target.getAttribute('aria-disabled') !== 'true'
       ? target : null
-  }
-
-  function soundFailure(error: unknown) {
-    if (disposed) return
-    preferences.headerSoundEnabled = false
-    if (soundErrorReported) return
-    soundErrorReported = true
-    showToast(`界面音效无法播放，已关闭：${error instanceof Error ? error.message : String(error)}`, 'warning')
-  }
-
-  async function unlockSound() {
-    if (disposed || !preferences.headerSoundEnabled || document.hidden) return
-    try {
-      if (typeof AudioContext === 'undefined') throw new Error('当前浏览器不支持 Web Audio')
-      audio ??= new AudioContext()
-      if (audio.state === 'suspended') await audio.resume()
-      return audio
-    } catch (error) { soundFailure(error) }
-  }
-
-  function playTone(kind: 'hover' | 'select', velocity: number) {
-    if (disposed || !preferences.headerSoundEnabled || !audio || audio.state !== 'running' || document.hidden) return
-    const now = performance.now()
-    if (now - lastTone < (kind === 'hover' ? 110 : 50)) return
-    lastTone = now
-    try {
-      const oscillator = audio.createOscillator()
-      const gain = audio.createGain()
-      const start = audio.currentTime
-      const duration = kind === 'select' ? .075 : .045
-      const frequency = baseNotes[theme.settings.palette] * (kind === 'select' ? 1.5 : 1 + Math.min(velocity, 2) * .12)
-      oscillator.type = theme.settings.palette === 'pop' ? 'triangle' : 'sine'
-      oscillator.frequency.setValueAtTime(frequency, start)
-      oscillator.frequency.exponentialRampToValueAtTime(frequency * (kind === 'select' ? 1.15 : .92), start + duration)
-      gain.gain.setValueAtTime(0, start)
-      gain.gain.linearRampToValueAtTime(kind === 'select' ? .025 : .012, start + .006)
-      gain.gain.exponentialRampToValueAtTime(.0001, start + duration)
-      oscillator.connect(gain)
-      gain.connect(audio.destination)
-      oscillator.onended = () => { oscillator.disconnect(); gain.disconnect() }
-      oscillator.start(start)
-      oscillator.stop(start + duration + .01)
-    } catch (error) { soundFailure(error) }
   }
 
   function resetTarget() {
@@ -128,7 +79,7 @@ export function useHeaderFeedback(header: Ref<HTMLElement | undefined>) {
     // 每次进入目标只读取一次尺寸，逐帧更新不再强制布局。
     bounds = target.getBoundingClientRect()
     scheduleMotion()
-    if (!target.hasAttribute('data-feedback-silent')) playTone('hover', speed)
+    if (!target.hasAttribute('data-feedback-silent')) sound.playTone('hover', speed)
   }
 
   function pointerOut(event: PointerEvent) {
@@ -144,11 +95,11 @@ export function useHeaderFeedback(header: Ref<HTMLElement | undefined>) {
   function activate(event: Event) {
     const target = hitTarget(event)
     if (!target || target.hasAttribute('data-feedback-silent')) return
-    void unlockSound().then(() => playTone('select', speed))
+    void sound.unlockSound().then(() => sound.playTone('select', speed))
   }
 
   function prepareSound(event: Event) {
-    if (hitTarget(event)?.hasAttribute('data-feedback-silent') === false) void unlockSound()
+    if (hitTarget(event)?.hasAttribute('data-feedback-silent') === false) void sound.unlockSound()
   }
 
   function keyDown(event: KeyboardEvent) {
@@ -160,18 +111,10 @@ export function useHeaderFeedback(header: Ref<HTMLElement | undefined>) {
     if (reducedMotion) resetTarget()
   }
 
-  function pauseSound() {
-    if (audio?.state === 'running') void audio.suspend().catch(soundFailure)
-  }
-
   function visibilityChange() {
-    if (document.hidden) { pointerLeave(); pauseSound() }
+    if (document.hidden) { pointerLeave(); sound.pauseSound() }
   }
 
-  watch(() => preferences.headerSoundEnabled, enabled => {
-    if (!enabled) pauseSound()
-    else soundErrorReported = false
-  })
   onMounted(() => {
     motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)')
     updateMotionPreference()
@@ -183,8 +126,77 @@ export function useHeaderFeedback(header: Ref<HTMLElement | undefined>) {
     pointerLeave()
     motionQuery?.removeEventListener('change', updateMotionPreference)
     document.removeEventListener('visibilitychange', visibilityChange)
-    if (audio) void audio.close().catch(error => console.warn('关闭顶栏音效失败：', error))
+    sound.close()
   })
 
   return { pointerMove, pointerOver, pointerOut, pointerLeave, activate, prepareSound, keyDown }
+}
+
+// 顶栏音效：按主题配色取基音，失败时关闭偏好并只提示一次。须在 setup 中同步调用。
+function createHeaderSound(isDisposed: () => boolean) {
+  const preferences = usePreferencesStore()
+  const theme = useTheme()
+  const { showToast } = useToast()
+  let audio: AudioContext | undefined
+  let lastTone = -Infinity
+  let soundErrorReported = false
+  const baseNotes: Record<ThemeSettings['palette'], number> = { pop: 587.33, breeze: 440, ink: 493.88, ocean: 523.25, forest: 392, sunset: 466.16, rose: 415.3, sultan: 329.63 }
+
+  function soundFailure(error: unknown) {
+    if (isDisposed()) return
+    preferences.headerSoundEnabled = false
+    if (soundErrorReported) return
+    soundErrorReported = true
+    showToast(`界面音效无法播放，已关闭：${error instanceof Error ? error.message : String(error)}`, 'warning')
+  }
+
+  async function unlockSound() {
+    if (isDisposed() || !preferences.headerSoundEnabled || document.hidden) return
+    try {
+      if (typeof AudioContext === 'undefined') throw new Error('当前浏览器不支持 Web Audio')
+      audio ??= new AudioContext()
+      if (audio.state === 'suspended') await audio.resume()
+      return audio
+    } catch (error) { soundFailure(error) }
+  }
+
+  function playTone(kind: 'hover' | 'select', velocity: number) {
+    if (isDisposed() || !preferences.headerSoundEnabled || !audio || audio.state !== 'running' || document.hidden) return
+    const now = performance.now()
+    if (now - lastTone < (kind === 'hover' ? 110 : 50)) return
+    lastTone = now
+    try {
+      const oscillator = audio.createOscillator()
+      const gain = audio.createGain()
+      const start = audio.currentTime
+      const duration = kind === 'select' ? .075 : .045
+      const frequency = baseNotes[theme.settings.palette] * (kind === 'select' ? 1.5 : 1 + Math.min(velocity, 2) * .12)
+      oscillator.type = theme.settings.palette === 'pop' ? 'triangle' : 'sine'
+      oscillator.frequency.setValueAtTime(frequency, start)
+      oscillator.frequency.exponentialRampToValueAtTime(frequency * (kind === 'select' ? 1.15 : .92), start + duration)
+      gain.gain.setValueAtTime(0, start)
+      gain.gain.linearRampToValueAtTime(kind === 'select' ? .025 : .012, start + .006)
+      gain.gain.exponentialRampToValueAtTime(.0001, start + duration)
+      oscillator.connect(gain)
+      gain.connect(audio.destination)
+      oscillator.onended = () => { oscillator.disconnect(); gain.disconnect() }
+      oscillator.start(start)
+      oscillator.stop(start + duration + .01)
+    } catch (error) { soundFailure(error) }
+  }
+
+  function pauseSound() {
+    if (audio?.state === 'running') void audio.suspend().catch(soundFailure)
+  }
+
+  function close() {
+    if (audio) void audio.close().catch(error => console.warn('关闭顶栏音效失败：', error))
+  }
+
+  watch(() => preferences.headerSoundEnabled, enabled => {
+    if (!enabled) pauseSound()
+    else soundErrorReported = false
+  })
+
+  return { unlockSound, playTone, pauseSound, close }
 }

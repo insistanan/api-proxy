@@ -17,6 +17,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"insistanan/api-proxy/internal/api/common"
+	"insistanan/api-proxy/internal/infra/utils"
 )
 
 // 还原器可能一次释放多个 SSE 事件，只记录成功写给客户端的文本与思考块。
@@ -121,7 +122,7 @@ func BuildStreamErrorEvent(err error) string {
 			"message": fmt.Sprintf("Stream processing error: %v", err),
 		},
 	}
-	eventJSON, _ := json.Marshal(errorEvent)
+	eventJSON := codec.MustMarshal(errorEvent)
 	return fmt.Sprintf("event: error\ndata: %s\n\n", eventJSON)
 }
 
@@ -229,7 +230,7 @@ func BuildMessageStartEvent(model string) string {
 			"usage":         map[string]interface{}{"input_tokens": 0, "output_tokens": 1},
 		},
 	}
-	eventJSON, _ := json.Marshal(event)
+	eventJSON := codec.MustMarshal(event)
 	return fmt.Sprintf("event: message_start\ndata: %s\n\n", eventJSON)
 }
 
@@ -299,22 +300,13 @@ func ExtractTextFromEvent(event string, buf io.StringWriter) {
 			continue
 		}
 
-		// Claude SSE: delta.text
-		if delta, ok := data["delta"].(map[string]interface{}); ok {
-			if text, ok := delta["text"].(string); ok {
-				buf.WriteString(text)
-			}
-			if partialJSON, ok := delta["partial_json"].(string); ok {
-				buf.WriteString(partialJSON)
-			}
-		}
+		ExtractTextFromEventData(data, buf)
+	}
+}
 
-		// content_block_start 中的初始文本
-		if cb, ok := data["content_block"].(map[string]interface{}); ok {
-			if text, ok := cb["text"].(string); ok {
-				buf.WriteString(text)
-			}
-		}
+func mustWriteString(buf io.StringWriter, text string) {
+	if _, err := buf.WriteString(text); err != nil {
+		panic(fmt.Sprintf("写入文本估算缓冲失败: %v", err))
 	}
 }
 
@@ -326,17 +318,17 @@ func ExtractTextFromEventData(data map[string]interface{}, buf io.StringWriter) 
 	// Claude SSE: delta.text
 	if delta, ok := data["delta"].(map[string]interface{}); ok {
 		if text, ok := delta["text"].(string); ok {
-			buf.WriteString(text)
+			mustWriteString(buf, text)
 		}
 		if partialJSON, ok := delta["partial_json"].(string); ok {
-			buf.WriteString(partialJSON)
+			mustWriteString(buf, partialJSON)
 		}
 	}
 
 	// content_block_start 中的初始文本
 	if cb, ok := data["content_block"].(map[string]interface{}); ok {
 		if text, ok := cb["text"].(string); ok {
-			buf.WriteString(text)
+			mustWriteString(buf, text)
 		}
 	}
 }
@@ -371,9 +363,5 @@ func extractSSEEventInfo(event string) (eventType string, blockIndex int, blockT
 
 // truncateForLog 截断字符串用于日志输出
 func truncateForLog(s string, maxLen int) string {
-	s = codec.RedactSensitivePlaceholdersForLog(s)
-	if len(s) <= maxLen {
-		return s
-	}
-	return s[:maxLen] + "..."
+	return utils.TruncateRunes(codec.RedactSensitivePlaceholdersForLog(s), maxLen)
 }

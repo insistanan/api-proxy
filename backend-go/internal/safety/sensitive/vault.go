@@ -180,7 +180,7 @@ type Vault struct {
 	restoreMiss   func(context.Context, string) error
 	bytes         int
 	err           error
-	maskReplacer  *strings.Replacer
+	maskReplacer  *maskMatcher
 	scope         string
 	scopeKnown    map[string]struct{}
 	scopeSnapshot *scopeMappingSnapshot
@@ -558,46 +558,50 @@ func (v *Vault) MaskKnown(text string) string {
 		if v.scopeSnapshot != nil {
 			v.maskReplacer = v.scopeSnapshot.maskReplacer()
 		} else {
-			v.maskReplacer = newMaskReplacer(v.byOriginal)
+			v.maskReplacer = newMaskMatcher(v.byOriginal)
 		}
 	}
-	replacer := v.maskReplacer
+	matcher := v.maskReplacer
 	v.mu.Unlock()
-	// 占位符本身不可再掩码，否则短原值会破坏类型名或标识。
+	masked, err := maskKnownText(matcher, text)
+	if err != nil {
+		v.mu.Lock()
+		if v.err == nil {
+			v.err = err
+		}
+		v.mu.Unlock()
+		return text
+	}
+	return masked
+}
+
+// maskKnownText 跳过已有占位符，占位符本身不可再掩码，否则短原值会破坏类型名或标识。
+// 占位符两侧由 \b 保证是非标识符字符，分段后各段边界仍是真实的标识符边界。
+func maskKnownText(matcher *maskMatcher, text string) (string, error) {
 	if !strings.Contains(text, "MASKED_") {
-		return replacer.Replace(text)
+		return matcher.replace(text)
 	}
 	spans := reservedPlaceholderPattern.FindAllStringIndex(text, -1)
 	if len(spans) == 0 {
-		return replacer.Replace(text)
+		return matcher.replace(text)
 	}
 	var out strings.Builder
 	last := 0
 	for _, span := range spans {
-		out.WriteString(replacer.Replace(text[last:span[0]]))
+		piece, err := matcher.replace(text[last:span[0]])
+		if err != nil {
+			return text, err
+		}
+		out.WriteString(piece)
 		out.WriteString(text[span[0]:span[1]])
 		last = span[1]
 	}
-	out.WriteString(replacer.Replace(text[last:]))
-	return out.String()
-}
-
-func newMaskReplacer(byOriginal map[string]string) *strings.Replacer {
-	originals := make([]string, 0, len(byOriginal))
-	for original := range byOriginal {
-		originals = append(originals, original)
+	piece, err := matcher.replace(text[last:])
+	if err != nil {
+		return text, err
 	}
-	sort.Slice(originals, func(i, j int) bool {
-		if len(originals[i]) != len(originals[j]) {
-			return len(originals[i]) > len(originals[j])
-		}
-		return originals[i] < originals[j]
-	})
-	pairs := make([]string, 0, len(originals)*2)
-	for _, original := range originals {
-		pairs = append(pairs, original, byOriginal[original])
-	}
-	return strings.NewReplacer(pairs...)
+	out.WriteString(piece)
+	return out.String(), nil
 }
 
 // StreamRestorer 对一个逻辑文本通道执行增量精确还原。它只暂存可能成为

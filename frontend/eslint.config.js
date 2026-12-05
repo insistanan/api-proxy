@@ -202,6 +202,7 @@ export default [
       // 代码质量
       'no-console': process.env.NODE_ENV === 'production' ? 'warn' : 'off',
       'no-debugger': process.env.NODE_ENV === 'production' ? 'error' : 'off',
+      'max-lines-per-function': ['error', 160],
       // TS 文件（含 .vue 的 script）由 @typescript-eslint/no-unused-vars 接管：
       // 基础规则不识别类型语法，对 interface 方法参数（API 契约文档）误报。
       // 纯 JS（scripts/*.mjs）不经过 TS 配置块，保留基础规则。
@@ -248,6 +249,14 @@ export default [
           varsIgnorePattern: '^_'
         }
       ]
+    }
+  },
+
+  // 测试用例的 describe / 表驱动回调不受 160 行函数长度限制。
+  {
+    files: ['**/*.test.ts'],
+    rules: {
+      'max-lines-per-function': 'off'
     }
   },
 

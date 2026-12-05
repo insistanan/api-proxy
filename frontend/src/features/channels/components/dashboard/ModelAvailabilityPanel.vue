@@ -126,7 +126,7 @@ import { useModelAvailabilityStore } from '@/features/channels/stores/modelAvail
 import { useChannelStore } from '@/features/channels/stores/channel'
 import type { AvailabilityCounts, AvailabilityState, ModelAvailabilityRow } from '@/types/model-availability'
 import EmptyState from '@/shared/components/feedback/EmptyState.vue'
-import { formatDateTime } from '@/shared/utils/datetime'
+import { formatDateTimeOr } from '@/shared/utils/datetime'
 
 const props = defineProps<{ channelType: ApiTab; channels: Channel[] }>()
 const store = useModelAvailabilityStore()
@@ -207,7 +207,7 @@ function successRate(counts: AvailabilityCounts) {
   return total ? `${(100 * counts.success / total).toFixed(1)}%` : '—'
 }
 function formatTime(timestamp: number) {
-  return timestamp ? formatDateTime(timestamp) : '尚未观测'
+  return formatDateTimeOr(timestamp, '尚未观测')
 }
 function rowKey(row: ModelAvailabilityRow) {
   return JSON.stringify([row.channelId, row.model])

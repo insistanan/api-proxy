@@ -61,7 +61,7 @@
           <span>{{ session.entryProtocol }} → {{ session.upstreamProtocol }}</span>
           <span>{{ modeNames[session.cacheMode ?? 'prefix'] }}</span>
           <span>已处理 {{ session.attempts }} 次</span>
-          <span>累计 {{ totalTokens(session).toLocaleString() }} Token</span>
+          <span>累计 {{ formatTokenCount(totalTokens(session)) }} Token</span>
           <span v-if="session.attempts && session.cacheMode !== 'explicit'">最近覆盖率 {{ session.cacheHitPercent.toFixed(1) }}%</span>
           <span v-if="session.cacheMode !== 'explicit'">原请求缓存占比 {{ session.baselineCacheHitPercent.toFixed(1) }}%</span>
           <span v-if="session.lastAt">最近处理 {{ formatDateTime(session.lastAt) }}</span>
@@ -86,6 +86,7 @@ import UiAlert from '@/shared/ui/feedback/Alert.vue'
 import UiButton from '@/shared/ui/button/Button.vue'
 import { apiRequest } from '@/shared/services/http'
 import { formatDateTime } from '@/shared/utils/datetime'
+import { formatTokenCount } from '@/shared/utils/format'
 import type { CacheKeepaliveStatus } from '@/types/channel'
 import { cacheKeepaliveStateLabels as stateNames, validateCacheKeepalive, type CacheKeepaliveDraft } from '@/features/channels/utils/cacheKeepalive'
 

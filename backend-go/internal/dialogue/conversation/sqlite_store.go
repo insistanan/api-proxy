@@ -134,7 +134,7 @@ func (s *SQLiteStore) Upsert(ctx context.Context, rec *Record) error {
 	if err != nil {
 		return err
 	}
-	defer func() { _ = tx.Rollback() }()
+	defer sqlitedb.Rollback(tx, "Conversation")
 	_, err = tx.ExecContext(ctx, `INSERT INTO conversations (id, identity_key, api_kind, name, last_model, last_resolved_model, first_prompt, prompts_json, stream,
 		first_seen_at, last_seen_at, last_request_at, last_completed_at, request_count, error_count, last_error, route_override_json, last_resolved_json, image_fingerprints_json)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)

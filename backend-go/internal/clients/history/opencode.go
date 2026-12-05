@@ -15,6 +15,7 @@ import (
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 	"insistanan/api-proxy/internal/clients/agentpaths"
+	"insistanan/api-proxy/internal/storage/sqlitedb"
 	_ "modernc.org/sqlite"
 )
 
@@ -180,7 +181,7 @@ func readOpenCode(ctx context.Context, item Session) ([]Message, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer tx.Rollback()
+	defer sqlitedb.Rollback(tx, "History")
 	messageTable, partTable := "message", "part"
 	if item.schema == "session_v2" {
 		messageTable, partTable = "session_message", "session_part"

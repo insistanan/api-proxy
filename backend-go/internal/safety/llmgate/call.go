@@ -15,6 +15,7 @@ import (
 	"insistanan/api-proxy/internal/infra/httpclient"
 	"insistanan/api-proxy/internal/infra/upstreamcontrol"
 	"insistanan/api-proxy/internal/infra/upstreamreq"
+	"insistanan/api-proxy/internal/infra/utils"
 	"insistanan/api-proxy/internal/orchestration/scheduler"
 	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/providers"
@@ -768,11 +769,7 @@ func usageOutputTokens(usage *types.Usage) int {
 }
 
 func truncateBody(body []byte) string {
-	const limit = 512
-	if len(body) <= limit {
-		return string(body)
-	}
-	return string(body[:limit]) + "..."
+	return utils.TruncateRunes(string(body), 512)
 }
 
 func redactCallText(text, apiKey string) string {

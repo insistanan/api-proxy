@@ -8,11 +8,16 @@ linters:
   # standard 已包含 errcheck / govet / ineffassign / staticcheck / unused。
   default: standard
   enable:
+    - funlen
     - misspell
   settings:
     errcheck:
       # 显式把 `_ = err` 这类吞错写法纳入检查，而不是只检查遗漏的返回值。
       check-blank: true
+    funlen:
+      # 与前端 ESLint max-lines-per-function 对齐：只约束行数（160 行），不额外按语句数拦截。
+      lines: 160
+      statements: -1
   exclusions:
     generated: lax
     presets:
@@ -21,17 +26,19 @@ linters:
       - legacy
       - std-error-handling
     rules:
-      # 测试夹具允许清理用的忽略错误。
+      # 测试夹具允许清理用的忽略错误，且表驱动/集成测试不受 160 行函数长度限制。
       - path: _test\.go
         linters:
           - errcheck
+          - funlen
       # 中文错误信息以协议/产品专名开头（Messages / Skill / Antigravity），不适用英文小写规则。
       - text: "ST1005"
         linters:
           - staticcheck
 
 issues:
-  # 存量问题先按“只拦新增”落地，避免门禁一上来就红：
+  # 存量 staticcheck / unused / ineffassign 先按“只拦新增”落地，避免历史债阻断日常提交；
+  # errcheck 与 funlen 已全量清零，门禁脚本额外以 `--new=false --enable-only=errcheck,funlen` 全量强拦。
   # 工作区有未提交改动时只检查改动，干净工作区检查 HEAD~。
   # 全量清点或最终收敛时用 `golangci-lint run --new=false`。
   new: true

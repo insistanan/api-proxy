@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"insistanan/api-proxy/internal/protocol/codec"
 )
 
 type dshRuntime struct {
@@ -360,7 +361,7 @@ func (e *dshManagementError) String() string {
 	}
 	description := e.Code + ": " + e.Diagnostic
 	for _, item := range e.Incompatible {
-		requirements, _ := json.Marshal(item.Requirements)
+		requirements := codec.MustMarshal(item.Requirements)
 		description += fmt.Sprintf("\n%s@%s 要求 %s；当前 DSH %s", item.Name, item.Version, requirements, item.RuntimeVersion)
 	}
 	return description

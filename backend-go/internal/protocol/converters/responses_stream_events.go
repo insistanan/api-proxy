@@ -235,72 +235,84 @@ func (s *responsesStreamState) stopBlock(index int) []sse.Event {
 	delete(s.Blocks, index)
 	switch block.Type {
 	case "text":
-		item := map[string]interface{}{"id": block.ItemID, "type": "message", "status": s.Completion.Status, "role": "assistant", "content": []interface{}{map[string]interface{}{"type": "output_text", "text": block.Text.String()}}}
-		s.Output[index] = item
-		return []sse.Event{
-			{Name: "response.output_text.done", Payload: sse.ResponsesTextDone{
-				Type: "response.output_text.done", SequenceNumber: s.nextSeq(), ItemID: block.ItemID,
-				OutputIndex: index, ContentIndex: 0, Text: block.Text.String(),
-			}},
-			{Name: "response.output_item.done", Payload: sse.ResponsesOutputItemDone{
-				Type: "response.output_item.done", SequenceNumber: s.nextSeq(), OutputIndex: index, Item: item,
-			}},
-		}
+		return s.stopTextBlock(index, block)
 	case "reasoning":
-		text := block.Text.String()
-		item := map[string]interface{}{"id": block.ItemID, "type": "reasoning", "status": s.Completion.Status, "summary": []interface{}{map[string]interface{}{"type": "summary_text", "text": text}}}
-		if block.Signature != "" {
-			item["encrypted_content"] = block.Signature
-		}
-		s.Output[index] = item
-		return []sse.Event{
-			{Name: "response.reasoning_summary_text.done", Payload: sse.ResponsesReasoningTextDone{
-				Type: "response.reasoning_summary_text.done", SequenceNumber: s.nextSeq(), ItemID: block.ItemID,
-				OutputIndex: index, SummaryIndex: 0, Text: text,
-			}},
-			{Name: "response.output_item.done", Payload: sse.ResponsesOutputItemDone{
-				Type: "response.output_item.done", SequenceNumber: s.nextSeq(), OutputIndex: index, Item: item,
-			}},
-		}
+		return s.stopReasoningBlock(index, block)
 	case "function_call":
-		args, err := contract.StreamArguments(block.InitialArgs, block.Args.String(), block.CallID)
-		if err != nil {
-			s.Err = err
-			return nil
-		}
-		item, err := restoreResponseToolItem(types.ResponsesItem{ID: block.ItemID, Type: "function_call", Status: s.Completion.Status, CallID: block.CallID, Name: block.Name, Arguments: args}, s.Tools)
-		if err != nil {
-			s.Err = err
-			return nil
-		}
-		s.Output[index] = item
-		var out []sse.Event
-		switch item.Type {
-		case "custom_tool_call":
-			// custom_tool_call_input.done：自定义工具的参数终止事件，input 携带
-			// 还原后的自由文本，与 function_call_arguments.done 互斥。
-			out = append(out, sse.Event{Name: "response.custom_tool_call_input.delta", Payload: sse.ResponsesCustomToolCallInputDelta{
-				Type: "response.custom_tool_call_input.delta", SequenceNumber: s.nextSeq(), ItemID: item.ID,
-				OutputIndex: index, Delta: item.Content,
-			}})
-			out = append(out, sse.Event{Name: "response.custom_tool_call_input.done", Payload: sse.ResponsesCustomToolCallInputDone{
-				Type: "response.custom_tool_call_input.done", SequenceNumber: s.nextSeq(), ItemID: item.ID,
-				OutputIndex: index, Input: item.Content,
-			}})
-		case "tool_search_call":
-			// tool_search_call 没有参数终止事件，只发 item 定稿。
-		default:
-			out = append(out, sse.Event{Name: "response.function_call_arguments.done", Payload: sse.ResponsesFunctionCallArgsDone{
-				Type: "response.function_call_arguments.done", SequenceNumber: s.nextSeq(), ItemID: item.ID,
-				OutputIndex: index, Arguments: args,
-			}})
-		}
-		out = append(out, sse.Event{Name: "response.output_item.done", Payload: sse.ResponsesOutputItemDone{
-			Type: "response.output_item.done", SequenceNumber: s.nextSeq(), OutputIndex: index, Item: item,
-		}})
-		return out
+		return s.stopFunctionBlock(index, block)
 	}
 	return nil
+}
+
+func (s *responsesStreamState) stopTextBlock(index int, block *responsesStreamBlock) []sse.Event {
+	item := map[string]interface{}{"id": block.ItemID, "type": "message", "status": s.Completion.Status, "role": "assistant", "content": []interface{}{map[string]interface{}{"type": "output_text", "text": block.Text.String()}}}
+	s.Output[index] = item
+	return []sse.Event{
+		{Name: "response.output_text.done", Payload: sse.ResponsesTextDone{
+			Type: "response.output_text.done", SequenceNumber: s.nextSeq(), ItemID: block.ItemID,
+			OutputIndex: index, ContentIndex: 0, Text: block.Text.String(),
+		}},
+		{Name: "response.output_item.done", Payload: sse.ResponsesOutputItemDone{
+			Type: "response.output_item.done", SequenceNumber: s.nextSeq(), OutputIndex: index, Item: item,
+		}},
+	}
+}
+
+func (s *responsesStreamState) stopReasoningBlock(index int, block *responsesStreamBlock) []sse.Event {
+	text := block.Text.String()
+	item := map[string]interface{}{"id": block.ItemID, "type": "reasoning", "status": s.Completion.Status, "summary": []interface{}{map[string]interface{}{"type": "summary_text", "text": text}}}
+	if block.Signature != "" {
+		item["encrypted_content"] = block.Signature
+	}
+	s.Output[index] = item
+	return []sse.Event{
+		{Name: "response.reasoning_summary_text.done", Payload: sse.ResponsesReasoningTextDone{
+			Type: "response.reasoning_summary_text.done", SequenceNumber: s.nextSeq(), ItemID: block.ItemID,
+			OutputIndex: index, SummaryIndex: 0, Text: text,
+		}},
+		{Name: "response.output_item.done", Payload: sse.ResponsesOutputItemDone{
+			Type: "response.output_item.done", SequenceNumber: s.nextSeq(), OutputIndex: index, Item: item,
+		}},
+	}
+}
+
+// stopFunctionBlock 定稿工具调用块；参数还原或工具项恢复失败时写入 s.Err 并返回 nil。
+func (s *responsesStreamState) stopFunctionBlock(index int, block *responsesStreamBlock) []sse.Event {
+	args, err := contract.StreamArguments(block.InitialArgs, block.Args.String(), block.CallID)
+	if err != nil {
+		s.Err = err
+		return nil
+	}
+	item, err := restoreResponseToolItem(types.ResponsesItem{ID: block.ItemID, Type: "function_call", Status: s.Completion.Status, CallID: block.CallID, Name: block.Name, Arguments: args}, s.Tools)
+	if err != nil {
+		s.Err = err
+		return nil
+	}
+	s.Output[index] = item
+	var out []sse.Event
+	switch item.Type {
+	case "custom_tool_call":
+		// custom_tool_call_input.done：自定义工具的参数终止事件，input 携带
+		// 还原后的自由文本，与 function_call_arguments.done 互斥。
+		out = append(out, sse.Event{Name: "response.custom_tool_call_input.delta", Payload: sse.ResponsesCustomToolCallInputDelta{
+			Type: "response.custom_tool_call_input.delta", SequenceNumber: s.nextSeq(), ItemID: item.ID,
+			OutputIndex: index, Delta: item.Content,
+		}})
+		out = append(out, sse.Event{Name: "response.custom_tool_call_input.done", Payload: sse.ResponsesCustomToolCallInputDone{
+			Type: "response.custom_tool_call_input.done", SequenceNumber: s.nextSeq(), ItemID: item.ID,
+			OutputIndex: index, Input: item.Content,
+		}})
+	case "tool_search_call":
+		// tool_search_call 没有参数终止事件，只发 item 定稿。
+	default:
+		out = append(out, sse.Event{Name: "response.function_call_arguments.done", Payload: sse.ResponsesFunctionCallArgsDone{
+			Type: "response.function_call_arguments.done", SequenceNumber: s.nextSeq(), ItemID: item.ID,
+			OutputIndex: index, Arguments: args,
+		}})
+	}
+	return append(out, sse.Event{Name: "response.output_item.done", Payload: sse.ResponsesOutputItemDone{
+		Type: "response.output_item.done", SequenceNumber: s.nextSeq(), OutputIndex: index, Item: item,
+	}})
 }
 
 func (s *responsesStreamState) closeAllBlocks() []sse.Event {

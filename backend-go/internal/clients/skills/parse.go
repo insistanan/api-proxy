@@ -156,7 +156,10 @@ var nonProse = regexp.MustCompile("`[^`]*`|https?://[^\\s)]+")
 // ContentLanguage 根据可读正文判断原文语言。技能标识符和代码不参与判断。
 func ContentLanguage(content []byte) string {
 	text := strings.ReplaceAll(string(content), "\r\n", "\n")
-	_, description, _ := ParseFrontmatter(content)
+	var description string
+	if _, desc, err := ParseFrontmatter(content); err == nil {
+		description = desc
+	}
 	if _, body, ok := strings.Cut(strings.TrimPrefix(text, "---\n"), "\n---\n"); ok {
 		text = body
 	}

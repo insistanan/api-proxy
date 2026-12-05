@@ -2,7 +2,7 @@
   <UiOverlay :model-value="isOpen" :scrim="false" :z-index="200025" class="inset-y-0 right-0 h-dvh w-[min(660px,94vw)]" persistent scroll-strategy="none" :close-on-back="false">
     <aside class="json-viewer-drawer" aria-label="JSON 查看器">
       <header class="drawer-header">
-        <div class="drawer-heading"><h2>{{ source?.title || 'JSON 查看器' }}</h2><p v-if="source?.meta">{{ source.meta }}</p><p>{{ (prepared.bytes / 1024).toFixed(1) }} KB · 按 Esc 或点击关闭</p></div>
+        <div class="drawer-heading"><h2>{{ source?.title || 'JSON 查看器' }}</h2><p v-if="source?.meta">{{ source.meta }}</p><p>{{ formatBytes(prepared.bytes) }} · 按 Esc 或点击关闭</p></div>
         <UiButton icon="mdi-close" variant="text" size="small" aria-label="关闭 JSON 查看器" @click="close" />
       </header>
       <div class="drawer-toolbar">
@@ -51,6 +51,7 @@ import { useJsonViewerDrawer } from '@/shared/composables/useJsonViewerDrawer'
 import { useClipboard } from '@/shared/composables/useClipboard'
 import { useToast } from '@/shared/composables/useToast'
 import { JSON_AUTO_PARSE_BYTES, JSON_MAX_PARSE_BYTES, JSON_MAX_ROWS, JSON_MAX_DEPTH, jsonLength, jsonText, jsonTreeRows, jsonType, type JsonTreeRow } from '@/shared/utils/jsonViewer'
+import { formatBytes } from '@/shared/utils/format'
 
 const { isOpen, source, close } = useJsonViewerDrawer()
 const { copyText } = useClipboard()

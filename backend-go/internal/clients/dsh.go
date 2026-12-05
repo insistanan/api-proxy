@@ -296,7 +296,10 @@ func extractDSHProviderKeysOrdered(path string) []string {
 	if err != nil {
 		return nil
 	}
-	keys, _ := parseDSHProviderKeysOrdered(raw)
+	keys, err := parseDSHProviderKeysOrdered(raw)
+	if err != nil {
+		return nil
+	}
 	return keys
 }
 
@@ -538,13 +541,4 @@ func toInt(v interface{}) int {
 	default:
 		return 0
 	}
-}
-
-func contains(slice []string, s string) bool {
-	for _, item := range slice {
-		if item == s {
-			return true
-		}
-	}
-	return false
 }

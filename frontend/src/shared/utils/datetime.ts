@@ -16,6 +16,28 @@ export function formatClockTime(value: DateInput): string {
   return new Date(value).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
 }
 
+/** 空值（含 0）返回 fallback，无法解析时返回原值便于排查，否则按 format 格式化。 */
+export function formatDateTimeOr(
+  value: DateInput | null | undefined,
+  fallback = '--',
+  format: (value: DateInput) => string = formatDateTime
+): string {
+  if (value === undefined || value === null || value === '' || value === 0) return fallback
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return String(value)
+  return format(date)
+}
+
+/** 相对时间：一分钟内「刚刚」，一小时内「N 分钟前」，一天内「N 小时前」，更早显示完整时间。 */
+export function formatRelativeTime(value: DateInput, now: number = Date.now()): string {
+  const date = new Date(value)
+  const diff = now - date.getTime()
+  if (diff < 60_000) return '刚刚'
+  if (diff < 3_600_000) return `${Math.floor(diff / 60_000)} 分钟前`
+  if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)} 小时前`
+  return formatDateTime(date)
+}
+
 /** datetime-local 控件所需的本地时间，不经过 UTC 换算。 */
 export function toDateTimeLocal(value: DateInput): string {
   const date = new Date(value)

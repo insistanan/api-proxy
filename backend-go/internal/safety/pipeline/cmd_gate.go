@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"insistanan/api-proxy/internal/infra/config"
+	"insistanan/api-proxy/internal/infra/utils"
 	"insistanan/api-proxy/internal/safety/llmgate"
 	"insistanan/api-proxy/internal/safety/sensitive"
 	"insistanan/api-proxy/internal/storage/logger"
@@ -776,12 +777,7 @@ func (g *CmdGate) audit(metadata HookContext, match sensitive.CommandMatch, verd
 }
 
 func truncateGateSnippet(command string) string {
-	const limit = 120
-	runes := []rune(command)
-	if len(runes) <= limit {
-		return command
-	}
-	return string(runes[:limit-3]) + "..."
+	return utils.TruncateRunes(command, 120)
 }
 
 const gateVerdictInstructions = "必须只输出一个 JSON 对象：{\"verdict\":\"allow\" 或 \"block\",\"reason\":\"简体中文一句话理由\"}。理由不要复述密钥、密码或令牌。"

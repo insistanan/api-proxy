@@ -7,6 +7,7 @@ package proxycore
 import (
 	"fmt"
 	"insistanan/api-proxy/internal/infra/config"
+	"insistanan/api-proxy/internal/infra/utils"
 	"insistanan/api-proxy/internal/orchestration/scheduler"
 	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/types"
@@ -178,11 +179,7 @@ func nextAttemptLogID(prefix string) string {
 }
 
 func truncateLogMessage(message string, limit int) string {
-	message = strings.TrimSpace(codec.RedactSensitivePlaceholdersForLog(message))
-	if limit <= 0 || len(message) <= limit {
-		return message
-	}
-	return message[:limit] + "..."
+	return utils.TruncateRunes(strings.TrimSpace(codec.RedactSensitivePlaceholdersForLog(message)), limit)
 }
 
 const (

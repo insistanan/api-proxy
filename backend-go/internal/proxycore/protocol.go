@@ -123,16 +123,8 @@ func RunProxyRequest(
 		c.JSON(http.StatusBadRequest, map[string]any{"error": "无法解析会话请求", "code": "INVALID_CONVERSATION_REQUEST"})
 		return
 	}
-	if spec.Kind == scheduler.ChannelKindMessages || spec.Kind == scheduler.ChannelKindResponses {
-		compaction, err := BindCompactionRequest(c, string(spec.Kind), bodyBytes)
-		if err != nil {
-			c.JSON(http.StatusBadRequest, map[string]any{"error": err.Error(), "code": "INVALID_COMPACTION_REQUEST"})
-			return
-		}
-		if compaction.Kind == "native" {
-			runIndependentCompactionRequest(c, envCfg, cfgManager, channelScheduler, spec, bodyBytes, model, stream, startTime)
-			return
-		}
+	if routeCompactionRequest(c, envCfg, cfgManager, channelScheduler, spec, bodyBytes, model, stream, startTime) {
+		return
 	}
 	c.State.BranchKey = conversationBranchKey(identity)
 	keepaliveTurn := beginCacheKeepalive(c, channelScheduler, spec.Kind, identity, envCfg.Current().ProxyAccessKey, IsQuickTestRequest(c, bodyBytes) || compactionRequest(c).Kind == "automatic", startTime)
@@ -150,26 +142,7 @@ func RunProxyRequest(
 	})
 	defer pipeline.ClearAttachedSensitiveData(c)
 	if err := pipeline.RunAttachedPreRequestHooks(c.Request.Context(), c, c.Request, "", string(spec.Kind)); err != nil {
-		conversationID, observeErr := ObserveConversationRequest(c.Request.Context(),
-			channelScheduler, spec.Kind, identity, transcript, model, nil, imageFingerprints, stream,
-		)
-		if observeErr != nil {
-			c.JSON(http.StatusInternalServerError, map[string]any{"error": observeErr.Error(), "code": "CONVERSATION_STORE_ERROR"})
-			return
-		}
-		if assignErr := pipeline.AssignAttachedConversation(c.Request.Context(), c, conversationID); assignErr != nil {
-			c.JSON(http.StatusInternalServerError, map[string]any{"error": "关联内容安全记录会话失败", "code": "CONTENT_SAFETY_LOG_ERROR"})
-			MarkConversationFailure(channelScheduler, conversationID, spec.Kind, assignErr)
-			MarkConversationComplete(channelScheduler, conversationID, spec.Kind)
-			return
-		}
-		MarkConversationFailure(channelScheduler, conversationID, spec.Kind, err)
-		MarkConversationComplete(channelScheduler, conversationID, spec.Kind)
-		status := handleContentSafetyPreparationError(c, spec.LogName, err)
-		requestState.ErrorType, requestState.ErrorMessage = "content_safety", truncateLogMessage(err.Error(), 500)
-		if status == http.StatusForbidden {
-			requestState.Status = "blocked"
-		}
+		rejectPreRequestHook(c, channelScheduler, spec, identity, transcript, model, imageFingerprints, stream, err, requestState)
 		return
 	}
 	if preparedBody, ok := pipeline.PreparedRequestBody(c.Request); ok {
@@ -177,13 +150,9 @@ func RunProxyRequest(
 	}
 	// 未启用请求前 Hook 时正文没有被改写，复用入口已读入的字节。
 	RestoreRequestBody(c, bodyBytes)
-	for index := range prompts {
-		prompts[index], err = pipeline.MaskAttachedText(c, prompts[index])
-		if err != nil {
-			c.JSON(http.StatusInternalServerError, map[string]any{"error": "脱敏会话观测文本失败", "code": "CONTENT_SAFETY_HOOK_ERROR"})
-			return
-		}
-		prompts[index] = codec.RedactSensitivePlaceholdersForLog(prompts[index])
+	if err := maskObservedPrompts(c, prompts); err != nil {
+		c.JSON(http.StatusInternalServerError, map[string]any{"error": "脱敏会话观测文本失败", "code": "CONTENT_SAFETY_HOOK_ERROR"})
+		return
 	}
 
 	// 4. 会话观测
@@ -201,12 +170,7 @@ func RunProxyRequest(
 		c.JSON(http.StatusInternalServerError, map[string]any{"error": observeErr.Error(), "code": "CONVERSATION_STORE_ERROR"})
 		return
 	}
-	if channelScheduler != nil {
-		if registry := channelScheduler.GetConversationRegistry(); registry != nil {
-			leaseContext := registry.WithRequestLease(c.Request.Context(), conversationID)
-			c.Request = c.Request.WithContext(providers.WithCacheLease(leaseContext, conversation.RequestLeaseFrom(leaseContext).Store))
-		}
-	}
+	bindConversationLease(c, channelScheduler, conversationID)
 	defer MarkConversationComplete(channelScheduler, conversationID, spec.Kind)
 	keepaliveTurn.BindConversation(conversationID)
 	// 会话记录 ID 写入请求上下文，供协议回调（如 HandleSuccess）取用。
@@ -220,22 +184,103 @@ func RunProxyRequest(
 	// 5. 记录原始请求
 	requestState.ConversationID = conversationID
 	if capturePolicy(c.Request.Context(), envCfg).BodyState(false) == "" {
-		var preview string
-		if spec.Kind == scheduler.ChannelKindImages {
-			// Images 可能使用 multipart，复用已经提取和脱敏的表单提示词。
-			if len(prompts) > 0 {
-				preview = prompts[0]
-			}
-		} else {
-			preview, err = extractLatestUserPrompt(string(spec.Kind), bodyBytes)
-			if err != nil {
-				log.Printf("[Request-Log] 提取调用输入摘要失败: %v", err)
-			}
-		}
-		requestState.PromptPreview = logger.LogPreview(codec.RedactSensitivePlaceholdersForLog(preview), 160)
+		requestState.PromptPreview = requestPromptPreview(spec.Kind, prompts, bodyBytes)
 	}
 	recordRequestLifecycle(c, envCfg, spec.LogName, logger.PhaseRequestStart, requestState)
 	LogOriginalRequest(c, bodyBytes, envCfg, spec.LogName)
+
+	dispatchProxyRequest(singleChannelRequest{
+		c: c, envCfg: envCfg, cfgManager: cfgManager, channelScheduler: channelScheduler, spec: spec,
+		bodyBytes: bodyBytes, model: model, stream: stream, conversationID: conversationID, startTime: startTime,
+	}, requestState)
+}
+
+// rejectPreRequestHook 处理请求前 Hook 失败：先观测并关联会话，再标记失败与完成，最后写出内容安全错误并记录生命周期状态。
+func rejectPreRequestHook(c *ProxyContext, channelScheduler *scheduler.ChannelScheduler, spec ProtocolSpec, identity conversation.Identity, transcript conversation.Transcript, model string, imageFingerprints []string, stream bool, hookErr error, requestState *logger.RequestLifecycle) {
+	conversationID, observeErr := ObserveConversationRequest(c.Request.Context(),
+		channelScheduler, spec.Kind, identity, transcript, model, nil, imageFingerprints, stream,
+	)
+	if observeErr != nil {
+		c.JSON(http.StatusInternalServerError, map[string]any{"error": observeErr.Error(), "code": "CONVERSATION_STORE_ERROR"})
+		return
+	}
+	if assignErr := pipeline.AssignAttachedConversation(c.Request.Context(), c, conversationID); assignErr != nil {
+		c.JSON(http.StatusInternalServerError, map[string]any{"error": "关联内容安全记录会话失败", "code": "CONTENT_SAFETY_LOG_ERROR"})
+		MarkConversationFailure(channelScheduler, conversationID, spec.Kind, assignErr)
+		MarkConversationComplete(channelScheduler, conversationID, spec.Kind)
+		return
+	}
+	MarkConversationFailure(channelScheduler, conversationID, spec.Kind, hookErr)
+	MarkConversationComplete(channelScheduler, conversationID, spec.Kind)
+	status := handleContentSafetyPreparationError(c, spec.LogName, hookErr)
+	requestState.ErrorType, requestState.ErrorMessage = "content_safety", truncateLogMessage(hookErr.Error(), 500)
+	if status == http.StatusForbidden {
+		requestState.Status = "blocked"
+	}
+}
+
+// routeCompactionRequest 绑定 Messages/Responses 的压缩请求；返回 true 表示请求已处理（含 400 响应），主流程应直接返回。
+func routeCompactionRequest(c *ProxyContext, envCfg *config.EnvConfig, cfgManager *config.ConfigManager, channelScheduler *scheduler.ChannelScheduler, spec ProtocolSpec, bodyBytes []byte, model string, stream bool, startTime time.Time) bool {
+	if spec.Kind != scheduler.ChannelKindMessages && spec.Kind != scheduler.ChannelKindResponses {
+		return false
+	}
+	compaction, err := BindCompactionRequest(c, string(spec.Kind), bodyBytes)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, map[string]any{"error": err.Error(), "code": "INVALID_COMPACTION_REQUEST"})
+		return true
+	}
+	if compaction.Kind == "native" {
+		runIndependentCompactionRequest(c, envCfg, cfgManager, channelScheduler, spec, bodyBytes, model, stream, startTime)
+		return true
+	}
+	return false
+}
+
+// maskObservedPrompts 原地脱敏会话观测文本，并替换日志敏感占位符。
+func maskObservedPrompts(c *ProxyContext, prompts []string) error {
+	for index := range prompts {
+		masked, err := pipeline.MaskAttachedText(c, prompts[index])
+		if err != nil {
+			return err
+		}
+		prompts[index] = codec.RedactSensitivePlaceholdersForLog(masked)
+	}
+	return nil
+}
+
+// bindConversationLease 为请求上下文绑定会话租约与缓存租约。
+func bindConversationLease(c *ProxyContext, channelScheduler *scheduler.ChannelScheduler, conversationID string) {
+	if channelScheduler == nil {
+		return
+	}
+	if registry := channelScheduler.GetConversationRegistry(); registry != nil {
+		leaseContext := registry.WithRequestLease(c.Request.Context(), conversationID)
+		c.Request = c.Request.WithContext(providers.WithCacheLease(leaseContext, conversation.RequestLeaseFrom(leaseContext).Store))
+	}
+}
+
+// requestPromptPreview 生成日志用的输入摘要；提取失败只记录，不阻断请求。
+func requestPromptPreview(kind scheduler.ChannelKind, prompts []string, bodyBytes []byte) string {
+	var preview string
+	if kind == scheduler.ChannelKindImages {
+		// Images 可能使用 multipart，复用已经提取和脱敏的表单提示词。
+		if len(prompts) > 0 {
+			preview = prompts[0]
+		}
+	} else {
+		var err error
+		preview, err = extractLatestUserPrompt(string(kind), bodyBytes)
+		if err != nil {
+			log.Printf("[Request-Log] 提取调用输入摘要失败: %v", err)
+		}
+	}
+	return logger.LogPreview(codec.RedactSensitivePlaceholdersForLog(preview), 160)
+}
+
+// dispatchProxyRequest 依次处理指定渠道、压缩来源、会话固定渠道、PreRoute 和多/单渠道分派。
+func dispatchProxyRequest(singleReq singleChannelRequest, requestState *logger.RequestLifecycle) {
+	c, envCfg, cfgManager, channelScheduler, spec := singleReq.c, singleReq.envCfg, singleReq.cfgManager, singleReq.channelScheduler, singleReq.spec
+	bodyBytes, model, stream, conversationID, startTime := singleReq.bodyBytes, singleReq.model, singleReq.stream, singleReq.conversationID, singleReq.startTime
 
 	// 6. 指定渠道分支
 	requestedChannelIndex, hasRequestedChannel, err := ExtractRequestedChannelIndex(bodyBytes)
@@ -261,7 +306,7 @@ func RunProxyRequest(
 			c.JSON(http.StatusConflict, map[string]any{"error": err.Error(), "code": "COMPACTION_SOURCE_UNAVAILABLE"})
 			return
 		}
-		handleSingleChannelProxy(c, envCfg, cfgManager, channelScheduler, spec, bodyBytes, model, stream, conversationID, upstream, channelIndex, startTime)
+		handleSingleChannelProxy(singleReq, upstream, channelIndex)
 		return
 	}
 	if hasRequestedChannel {
@@ -273,7 +318,7 @@ func RunProxyRequest(
 			})
 			return
 		}
-		handleSingleChannelProxy(c, envCfg, cfgManager, channelScheduler, spec, bodyBytes, model, stream, conversationID, upstream, channelIndex, startTime)
+		handleSingleChannelProxy(singleReq, upstream, channelIndex)
 		return
 	}
 
@@ -284,7 +329,7 @@ func RunProxyRequest(
 		return
 	}
 	if fixed != nil {
-		handleSingleChannelProxy(c, envCfg, cfgManager, channelScheduler, spec, bodyBytes, model, stream, conversationID, fixed.Upstream, fixed.ChannelIndex, startTime)
+		handleSingleChannelProxy(singleReq, fixed.Upstream, fixed.ChannelIndex)
 		return
 	}
 
@@ -299,7 +344,7 @@ func RunProxyRequest(
 	if cfgManager.GetFuzzyModeEnabledForProtocol(string(spec.Kind)) && channelScheduler.GetActiveChannelCountForModel(spec.Kind, model) > 1 {
 		handleMultiChannelProxy(c, envCfg, cfgManager, channelScheduler, spec, bodyBytes, model, stream, conversationID, startTime)
 	} else {
-		handleSingleChannelProxy(c, envCfg, cfgManager, channelScheduler, spec, bodyBytes, model, stream, conversationID, nil, 0, startTime)
+		handleSingleChannelProxy(singleReq, nil, 0)
 	}
 }
 
@@ -364,22 +409,25 @@ func buildProtocolAttempt(
 	return attempt
 }
 
+// singleChannelRequest 是单渠道分派各入口共用的请求上下文。
+type singleChannelRequest struct {
+	c                *ProxyContext
+	envCfg           *config.EnvConfig
+	cfgManager       *config.ConfigManager
+	channelScheduler *scheduler.ChannelScheduler
+	spec             ProtocolSpec
+	bodyBytes        []byte
+	model            string
+	stream           bool
+	conversationID   string
+	startTime        time.Time
+}
+
 // handleSingleChannelProxy 处理单渠道代理请求。
 // 当 upstream 为 nil 时，从配置中获取当前可用渠道。
-func handleSingleChannelProxy(
-	c *ProxyContext,
-	envCfg *config.EnvConfig,
-	cfgManager *config.ConfigManager,
-	channelScheduler *scheduler.ChannelScheduler,
-	spec ProtocolSpec,
-	bodyBytes []byte,
-	model string,
-	stream bool,
-	conversationID string,
-	upstream *config.UpstreamConfig,
-	channelIndex int,
-	startTime time.Time,
-) {
+func handleSingleChannelProxy(req singleChannelRequest, upstream *config.UpstreamConfig, channelIndex int) {
+	c, envCfg, cfgManager, channelScheduler, spec := req.c, req.envCfg, req.cfgManager, req.channelScheduler, req.spec
+	bodyBytes, model, stream, conversationID, startTime := req.bodyBytes, req.model, req.stream, req.conversationID, req.startTime
 	// 未指定渠道时，从配置获取
 	allowCapacityFailover := upstream == nil
 	if upstream == nil {

@@ -4,7 +4,10 @@ import (
 	"bytes"
 	"encoding/json"
 	"regexp"
+	"sort"
 	"strings"
+
+	"insistanan/api-proxy/internal/infra/utils"
 )
 
 var semanticPlaceholderPattern = regexp.MustCompile(`\bMASKED_([A-Z0-9_]+)_[A-Z2-7]{13}_(?:END|PRESERVE_EXACTLY)\b`)
@@ -13,6 +16,24 @@ var semanticPlaceholderPattern = regexp.MustCompile(`\bMASKED_([A-Z0-9_]+)_[A-Z2
 func StringValue(value interface{}) string {
 	text, _ := value.(string)
 	return text
+}
+
+// MustMarshal 序列化仅由字符串等可编码值组成的数据；编码失败说明调用方传入了不可序列化的类型，属于编程错误，直接 panic。
+func MustMarshal(v interface{}) []byte {
+	data, err := json.Marshal(v)
+	if err != nil {
+		panic("codec.MustMarshal: " + err.Error())
+	}
+	return data
+}
+
+// MustMarshalIndent 与 MustMarshal 约束相同，输出带缩进的 JSON。
+func MustMarshalIndent(v interface{}, prefix, indent string) []byte {
+	data, err := json.MarshalIndent(v, prefix, indent)
+	if err != nil {
+		panic("codec.MustMarshalIndent: " + err.Error())
+	}
+	return data
 }
 
 // MarshalJSONNoEscape 序列化 JSON 并禁用 HTML 字符转义
@@ -38,10 +59,7 @@ func TruncateJSONIntelligently(data interface{}, maxTextLength int) interface{} 
 
 	switch v := data.(type) {
 	case string:
-		if len(v) > maxTextLength {
-			return v[:maxTextLength] + "..."
-		}
-		return v
+		return utils.TruncateRunes(v, maxTextLength)
 
 	case float64, int, int64, bool:
 		return v
@@ -113,6 +131,56 @@ func SimplifyToolsArray(data interface{}) interface{} {
 	}
 }
 
+// compactFieldRule 描述 content 项中一个保留字段：pick 返回保留值及是否保留。
+type compactFieldRule struct {
+	key  string
+	pick func(raw interface{}) (interface{}, bool)
+}
+
+func keepString(raw interface{}) (interface{}, bool) { s, ok := raw.(string); return s, ok }
+func keepBool(raw interface{}) (interface{}, bool)   { b, ok := raw.(bool); return b, ok }
+func keepAny(raw interface{}) (interface{}, bool)    { return raw, true }
+
+func truncString(limit int) func(interface{}) (interface{}, bool) {
+	return func(raw interface{}) (interface{}, bool) {
+		s, ok := raw.(string)
+		if !ok {
+			return nil, false
+		}
+		return utils.TruncateRunes(s, limit), true
+	}
+}
+
+func truncInput(limit int) func(interface{}) (interface{}, bool) {
+	return func(raw interface{}) (interface{}, bool) { return truncateInputValues(raw, limit), true }
+}
+
+// imageSourceType 只保留 image.source 的 type，丢弃 base64 数据。
+func imageSourceType(raw interface{}) (interface{}, bool) {
+	source, ok := raw.(map[string]interface{})
+	if !ok {
+		return nil, false
+	}
+	return map[string]interface{}{"type": source["type"]}, true
+}
+
+// compactContentRules 按 content 项类型列出日志中保留的字段及截断方式。
+var compactContentRules = func() map[string][]compactFieldRule {
+	textRules := []compactFieldRule{{"text", truncString(200)}}
+	return map[string][]compactFieldRule{
+		"text":        textRules,
+		"input_text":  textRules,
+		"output_text": textRules,
+		"tool_use":    {{"id", keepString}, {"name", keepString}, {"input", truncInput(200)}},
+		"tool_result": {{"tool_use_id", keepString}, {"content", truncString(200)}, {"is_error", keepBool}},
+		"image":       {{"source", imageSourceType}},
+		// Codex Responses 特殊项
+		"reasoning":            {{"summary", keepAny}, {"encrypted_content", truncString(100)}, {"content", keepAny}},
+		"function_call":        {{"call_id", keepString}, {"name", keepString}, {"arguments", truncString(200)}},
+		"function_call_output": {{"call_id", keepString}, {"output", truncString(200)}},
+	}
+}()
+
 // compactContentArray 紧凑显示content数组
 // 只保留type和text/id/name等关键字段的简短摘要
 func compactContentArray(contents []interface{}) []interface{} {
@@ -121,108 +189,15 @@ func compactContentArray(contents []interface{}) []interface{} {
 		if contentMap, ok := item.(map[string]interface{}); ok {
 			compact := make(map[string]interface{})
 
-			// 保留type字段
 			if contentType, ok := contentMap["type"].(string); ok {
 				compact["type"] = contentType
-
-				// 根据类型保留关键信息
-				switch contentType {
-				case "text":
-					if text, ok := contentMap["text"].(string); ok {
-						// 文本内容截断到前200个字符
-						if len(text) > 200 {
-							compact["text"] = text[:200] + "..."
-						} else {
-							compact["text"] = text
-						}
+				for _, rule := range compactContentRules[contentType] {
+					raw, present := contentMap[rule.key]
+					if !present {
+						continue
 					}
-				case "input_text", "output_text":
-					// Responses API 的 input/output 类型
-					if text, ok := contentMap["text"].(string); ok {
-						if len(text) > 200 {
-							compact["text"] = text[:200] + "..."
-						} else {
-							compact["text"] = text
-						}
-					}
-				case "tool_use":
-					if id, ok := contentMap["id"].(string); ok {
-						compact["id"] = id
-					}
-					if name, ok := contentMap["name"].(string); ok {
-						compact["name"] = name
-					}
-					// input字段紧凑显示 - 保留结构但截断长字符串值
-					if input, ok := contentMap["input"]; ok {
-						compactInput := truncateInputValues(input, 200)
-						compact["input"] = compactInput
-					}
-				case "tool_result":
-					if toolUseID, ok := contentMap["tool_use_id"].(string); ok {
-						compact["tool_use_id"] = toolUseID
-					}
-					// content字段显示前200字符
-					if content, ok := contentMap["content"].(string); ok {
-						if len(content) > 200 {
-							compact["content"] = content[:200] + "..."
-						} else {
-							compact["content"] = content
-						}
-					}
-					if isError, ok := contentMap["is_error"].(bool); ok {
-						compact["is_error"] = isError
-					}
-				case "image":
-					if source, ok := contentMap["source"].(map[string]interface{}); ok {
-						compact["source"] = map[string]interface{}{
-							"type": source["type"],
-						}
-					}
-				case "reasoning":
-					// Codex Responses API 的 reasoning 类型
-					// 保留 summary，截断 encrypted_content
-					if summary, ok := contentMap["summary"]; ok {
-						compact["summary"] = summary
-					}
-					if encryptedContent, ok := contentMap["encrypted_content"].(string); ok {
-						if len(encryptedContent) > 100 {
-							compact["encrypted_content"] = encryptedContent[:100] + "..."
-						} else {
-							compact["encrypted_content"] = encryptedContent
-						}
-					}
-					// 保留其他可能的字段（如 content）
-					if content, ok := contentMap["content"]; ok {
-						compact["content"] = content
-					}
-				case "function_call":
-					// Codex Responses API 的 function_call 类型
-					if callID, ok := contentMap["call_id"].(string); ok {
-						compact["call_id"] = callID
-					}
-					if name, ok := contentMap["name"].(string); ok {
-						compact["name"] = name
-					}
-					// arguments 字段截断显示
-					if args, ok := contentMap["arguments"].(string); ok {
-						if len(args) > 200 {
-							compact["arguments"] = args[:200] + "..."
-						} else {
-							compact["arguments"] = args
-						}
-					}
-				case "function_call_output":
-					// Codex Responses API 的 function_call_output 类型
-					if callID, ok := contentMap["call_id"].(string); ok {
-						compact["call_id"] = callID
-					}
-					// output 字段截断显示
-					if output, ok := contentMap["output"].(string); ok {
-						if len(output) > 200 {
-							compact["output"] = output[:200] + "..."
-						} else {
-							compact["output"] = output
-						}
+					if value, keep := rule.pick(raw); keep {
+						compact[rule.key] = value
 					}
 				}
 			}
@@ -275,11 +250,7 @@ func compactGeminiPart(partMap map[string]interface{}) map[string]interface{} {
 
 	// 处理text字段
 	if text, ok := partMap["text"].(string); ok {
-		if len(text) > 200 {
-			compact["text"] = text[:200] + "..."
-		} else {
-			compact["text"] = text
-		}
+		compact["text"] = utils.TruncateRunes(text, 200)
 	}
 
 	// 处理functionCall字段
@@ -343,10 +314,7 @@ func compactGeminiPart(partMap map[string]interface{}) map[string]interface{} {
 func truncateInputValues(data interface{}, maxLength int) interface{} {
 	switch v := data.(type) {
 	case string:
-		if len(v) > maxLength {
-			return v[:maxLength] + "..."
-		}
-		return v
+		return utils.TruncateRunes(v, maxLength)
 
 	case map[string]interface{}:
 		result := make(map[string]interface{}, len(v))
@@ -413,29 +381,6 @@ func extractToolNames(toolsArray []interface{}) []interface{} {
 	return names
 }
 
-// extractToolName 从工具定义中提取名称（保留用于兼容）
-// 支持Claude格式(tool.name)和OpenAI格式(tool.function.name)
-func extractToolName(tool interface{}) interface{} {
-	toolMap, ok := tool.(map[string]interface{})
-	if !ok {
-		return tool
-	}
-
-	// 检查Claude格式: tool.name
-	if name, ok := toolMap["name"].(string); ok {
-		return name
-	}
-
-	// 检查OpenAI格式: tool.function.name
-	if function, ok := toolMap["function"].(map[string]interface{}); ok {
-		if name, ok := function["name"].(string); ok {
-			return name
-		}
-	}
-
-	return tool
-}
-
 // FormatJSONForLog 格式化JSON用于日志输出
 // 先简化tools,再截断长文本,最后美化格式
 func FormatJSONForLog(data interface{}, maxTextLength int) string {
@@ -450,6 +395,16 @@ func FormatJSONForLog(data interface{}, maxTextLength int) string {
 	return RedactSensitivePlaceholdersForLog(result)
 }
 
+// sortedKeys 返回按字典序排序的 key，保证日志输出顺序稳定
+func sortedKeys(m map[string]interface{}) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
 // formatMapAsOneLine 将map格式化为单行JSON
 func formatMapAsOneLine(m map[string]interface{}) string {
 	if len(m) == 0 {
@@ -459,16 +414,17 @@ func formatMapAsOneLine(m map[string]interface{}) string {
 	var pairs []string
 	// 按照特定顺序输出字段（type优先，然后其他字段）
 	if typeVal, ok := m["type"]; ok {
-		typeJSON, _ := json.Marshal(typeVal)
+		typeJSON := MustMarshal(typeVal)
 		pairs = append(pairs, `"type": `+string(typeJSON))
 	}
 
 	// 其他字段按字母顺序
-	for k, v := range m {
+	for _, k := range sortedKeys(m) {
 		if k == "type" {
 			continue // 已经处理过
 		}
-		keyJSON, _ := json.Marshal(k)
+		v := m[k]
+		keyJSON := MustMarshal(k)
 
 		// 对于input字段，使用紧凑的单行显示
 		if k == "input" {
@@ -486,16 +442,15 @@ func formatMapAsOneLine(m map[string]interface{}) string {
 				if k == "arguments" || k == "output" || k == "text" {
 					maxLen = 200
 				}
-				if len(strVal) > maxLen {
-					truncated := strVal[:maxLen] + "..."
-					valueJSON, _ := json.Marshal(truncated)
+				if truncated := utils.TruncateRunes(strVal, maxLen); truncated != strVal {
+					valueJSON := MustMarshal(truncated)
 					pairs = append(pairs, string(keyJSON)+": "+string(valueJSON))
 					continue
 				}
 			}
 		}
 
-		valueJSON, _ := json.Marshal(v)
+		valueJSON := MustMarshal(v)
 		pairs = append(pairs, string(keyJSON)+": "+string(valueJSON))
 	}
 
@@ -509,9 +464,9 @@ func formatInputMapCompact(m map[string]interface{}) string {
 	}
 
 	var pairs []string
-	for k, v := range m {
-		keyJSON, _ := json.Marshal(k)
-		valueJSON, _ := json.Marshal(v)
+	for _, k := range sortedKeys(m) {
+		keyJSON := MustMarshal(k)
+		valueJSON := MustMarshal(m[k])
 		pairs = append(pairs, string(keyJSON)+": "+string(valueJSON))
 	}
 
@@ -526,7 +481,7 @@ func formatMessageAsOneLine(m map[string]interface{}) string {
 
 	// 先输出role
 	if role, ok := m["role"]; ok {
-		roleJSON, _ := json.Marshal(role)
+		roleJSON := MustMarshal(role)
 		parts = append(parts, `"role": `+string(roleJSON))
 	}
 
@@ -534,7 +489,7 @@ func formatMessageAsOneLine(m map[string]interface{}) string {
 	if content, ok := m["content"]; ok {
 		// 如果content是字符串，直接输出
 		if contentStr, isString := content.(string); isString {
-			contentJSON, _ := json.Marshal(contentStr)
+			contentJSON := MustMarshal(contentStr)
 			parts = append(parts, `"content": `+string(contentJSON))
 		} else if contentArray, isArray := content.([]interface{}); isArray {
 			// content数组已经是紧凑格式，直接格式化
@@ -543,7 +498,7 @@ func formatMessageAsOneLine(m map[string]interface{}) string {
 				if itemMap, ok := item.(map[string]interface{}); ok {
 					contentItems[i] = formatMapAsOneLine(itemMap)
 				} else {
-					itemJSON, _ := json.Marshal(item)
+					itemJSON := MustMarshal(item)
 					contentItems[i] = string(itemJSON)
 				}
 			}
@@ -559,7 +514,7 @@ func formatMessageAsOneLine(m map[string]interface{}) string {
 				if itemMap, ok := item.(map[string]interface{}); ok {
 					partsItems[i] = formatMapAsOneLine(itemMap)
 				} else {
-					itemJSON, _ := json.Marshal(item)
+					itemJSON := MustMarshal(item)
 					partsItems[i] = string(itemJSON)
 				}
 			}
@@ -568,6 +523,21 @@ func formatMessageAsOneLine(m map[string]interface{}) string {
 	}
 
 	return "{" + strings.Join(parts, ", ") + "}"
+}
+
+// codexItemTypes 是 Codex Responses input 数组中的特殊项类型。
+var codexItemTypes = map[string]bool{"reasoning": true, "function_call": true, "function_call_output": true}
+
+// compactItemTypes 是日志中压缩为单行的项类型：content 项加 Codex 特殊项。
+var compactItemTypes = map[string]bool{
+	"text": true, "tool_use": true, "tool_result": true, "image": true,
+	"input_text": true, "output_text": true,
+	"reasoning": true, "function_call": true, "function_call_output": true,
+}
+
+// joinCompactItems 把已单行化的数组项按缩进逐行拼接。
+func joinCompactItems(items []string, indent string) string {
+	return "[\n" + indent + "  " + strings.Join(items, ",\n"+indent+"  ") + "\n" + indent + "]"
 }
 
 // formatJSONWithCompactArrays 自定义JSON格式化,对content数组使用紧凑单行显示
@@ -583,11 +553,11 @@ func formatJSONWithCompactArrays(data interface{}, indent string, depth int) str
 		return "false"
 
 	case float64:
-		bytes, _ := json.Marshal(v)
+		bytes := MustMarshal(v)
 		return string(bytes)
 
 	case string:
-		bytes, _ := json.Marshal(v)
+		bytes := MustMarshal(v)
 		return string(bytes)
 
 	case []interface{}:
@@ -595,94 +565,59 @@ func formatJSONWithCompactArrays(data interface{}, indent string, depth int) str
 			return "[]"
 		}
 
-		// 检查是否是已经紧凑化的content数组
-		isCompactContent := false
-		isInputArray := false
-		isToolsArray := false
-
-		if len(v) > 0 {
-			// 检查第一个元素判断数组类型
-			if firstItem, ok := v[0].(map[string]interface{}); ok {
-				if typeVal, ok := firstItem["type"].(string); ok {
-					// 如果第一个元素有type字段,且看起来是content项,使用紧凑格式
-					if typeVal == "text" || typeVal == "tool_use" || typeVal == "tool_result" || typeVal == "image" ||
-						typeVal == "input_text" || typeVal == "output_text" {
-						isCompactContent = true
-					}
-					// 检查是否是 Codex input 数组中的特殊类型对象
-					// 这些对象应该被单独压缩成一行
-					if typeVal == "reasoning" || typeVal == "function_call" || typeVal == "function_call_output" {
-						isCompactContent = true
-					}
-				}
-				// 检查是否是 input 数组（包含 message 对象，有 role 字段）
-				// 或者包含 Codex 特殊类型对象
-				if _, hasRole := firstItem["role"]; hasRole {
-					isInputArray = true
-				} else if typeVal, ok := firstItem["type"].(string); ok {
-					// 如果数组包含 reasoning/function_call 等类型，也当作 input 数组处理
-					if typeVal == "reasoning" || typeVal == "function_call" || typeVal == "function_call_output" {
-						isInputArray = true
-					}
-				}
-			} else if _, ok := v[0].(string); ok {
-				// 如果数组元素都是字符串,可能是tools数组（已简化为工具名）
-				isToolsArray = true
-				// 验证是否所有元素都是字符串
-				for _, item := range v {
-					if _, ok := item.(string); !ok {
-						isToolsArray = false
-						break
-					}
+		// 按首元素判断数组类型：content 项 / Codex 特殊项优先，其次是带 role 的 input 数组。
+		isCompactContent, isInputArray, isToolsArray := false, false, false
+		if firstItem, ok := v[0].(map[string]interface{}); ok {
+			typeVal, _ := firstItem["type"].(string)
+			_, hasRole := firstItem["role"]
+			isCompactContent = compactItemTypes[typeVal]
+			isInputArray = hasRole
+		} else if _, ok := v[0].(string); ok {
+			// 元素全是字符串时视为已简化为工具名的 tools 数组
+			isToolsArray = true
+			for _, item := range v {
+				if _, ok := item.(string); !ok {
+					isToolsArray = false
+					break
 				}
 			}
 		}
 
 		if isCompactContent {
-			// 紧凑单行显示 - 每个content项压缩为单行
 			items := make([]string, len(v))
 			for i, item := range v {
-				// 将单个content项格式化为单行JSON
 				if itemMap, ok := item.(map[string]interface{}); ok {
-					compactItem := formatMapAsOneLine(itemMap)
-					items[i] = compactItem
+					items[i] = formatMapAsOneLine(itemMap)
 				} else {
 					items[i] = formatJSONWithCompactArrays(item, "", depth+1)
 				}
 			}
-			return "[\n" + indent + "  " + strings.Join(items, ",\n"+indent+"  ") + "\n" + indent + "]"
+			return joinCompactItems(items, indent)
 		}
 
 		if isInputArray {
-			// input 数组（包含 message 对象和特殊类型对象）使用紧凑单行显示
 			items := make([]string, len(v))
 			for i, item := range v {
-				if itemMap, ok := item.(map[string]interface{}); ok {
-					// 检查是否是 message 对象（有 role 字段）
-					if _, hasRole := itemMap["role"]; hasRole {
-						items[i] = formatMessageAsOneLine(itemMap)
-					} else if typeVal, hasType := itemMap["type"].(string); hasType {
-						// 检查是否是特殊类型对象（reasoning, function_call 等）
-						if typeVal == "reasoning" || typeVal == "function_call" || typeVal == "function_call_output" {
-							items[i] = formatMapAsOneLine(itemMap)
-						} else {
-							items[i] = formatJSONWithCompactArrays(item, "", depth+1)
-						}
-					} else {
-						items[i] = formatJSONWithCompactArrays(item, "", depth+1)
-					}
-				} else {
+				itemMap, _ := item.(map[string]interface{})
+				_, hasRole := itemMap["role"]
+				typeVal, _ := itemMap["type"].(string)
+				switch {
+				case hasRole:
+					items[i] = formatMessageAsOneLine(itemMap)
+				case codexItemTypes[typeVal]:
+					items[i] = formatMapAsOneLine(itemMap)
+				default:
 					items[i] = formatJSONWithCompactArrays(item, "", depth+1)
 				}
 			}
-			return "[\n" + indent + "  " + strings.Join(items, ",\n"+indent+"  ") + "\n" + indent + "]"
+			return joinCompactItems(items, indent)
 		}
 
 		if isToolsArray {
 			// tools数组使用紧凑的单行显示
 			items := make([]string, len(v))
 			for i, item := range v {
-				itemJSON, _ := json.Marshal(item)
+				itemJSON := MustMarshal(item)
 				items[i] = string(itemJSON)
 			}
 			// 始终使用单行显示所有工具
@@ -709,32 +644,23 @@ func formatJSONWithCompactArrays(data interface{}, indent string, depth int) str
 			}
 		}
 
-		// 检查是否是包含 type 字段的特殊对象（reasoning, function_call, function_call_output 等）
-		if typeVal, hasType := v["type"].(string); hasType {
-			// 这些类型的对象使用紧凑的单行显示
-			if typeVal == "reasoning" || typeVal == "function_call" || typeVal == "function_call_output" ||
-				typeVal == "text" || typeVal == "tool_use" || typeVal == "tool_result" || typeVal == "image" ||
-				typeVal == "input_text" || typeVal == "output_text" {
-				return formatMapAsOneLine(v)
-			}
+		// content 项和 Codex 特殊项使用紧凑的单行显示
+		if typeVal, _ := v["type"].(string); compactItemTypes[typeVal] {
+			return formatMapAsOneLine(v)
 		}
 
 		// 对于普通map,使用多行显示
-		var keys []string
-		for k := range v {
-			keys = append(keys, k)
-		}
-
+		keys := sortedKeys(v)
 		items := make([]string, len(keys))
 		for i, k := range keys {
 			value := formatJSONWithCompactArrays(v[k], indent+"  ", depth+1)
-			keyJSON, _ := json.Marshal(k)
+			keyJSON := MustMarshal(k)
 			items[i] = indent + "  " + string(keyJSON) + ": " + value
 		}
 		return "{\n" + strings.Join(items, ",\n") + "\n" + indent + "}"
 
 	default:
-		bytes, _ := json.Marshal(v)
+		bytes := MustMarshal(v)
 		return string(bytes)
 	}
 }
@@ -745,11 +671,7 @@ func FormatJSONBytesForLog(jsonData []byte, maxTextLength int) string {
 	var data interface{}
 	if err := json.Unmarshal(jsonData, &data); err != nil {
 		// 如果不是有效JSON,按字符串处理
-		str := string(jsonData)
-		if len(str) > 500 {
-			return str[:500] + "..."
-		}
-		return str
+		return utils.TruncateRunes(string(jsonData), 500)
 	}
 
 	return FormatJSONForLog(data, maxTextLength)

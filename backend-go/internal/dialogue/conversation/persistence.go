@@ -22,7 +22,8 @@ func (r *Registry) cleanupLoop() {
 		case <-retry.C:
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			r.mu.Lock()
-			r.retryDirtyLocked(ctx)
+			//nolint:errcheck // retryDirtyLocked 内部已逐条记录日志并保留 dirty 状态待下次重试
+			_ = r.retryDirtyLocked(ctx)
 			r.trimCacheLocked()
 			r.mu.Unlock()
 			cancel()

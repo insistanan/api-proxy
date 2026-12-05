@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"insistanan/api-proxy/internal/storage/sqlitedb"
 	"os"
 	"time"
 )
@@ -196,7 +197,7 @@ func (s *Store) expireTrafficBodies(cutoff int64) (bool, int64, error) {
 	if err != nil {
 		return s.bodyCleanupFailure(ctx, batch, err)
 	}
-	defer tx.Rollback()
+	defer sqlitedb.Rollback(tx, "Logger")
 	rows, err := tx.QueryContext(ctx, `SELECT t.id, COALESCE(r.body_hash, '') FROM traffic_body_state bs
 		JOIN traffic_logs t ON t.id = bs.traffic_id
 		LEFT JOIN traffic_body_refs r ON r.traffic_id = t.id

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"insistanan/api-proxy/internal/storage/sqlitedb"
 )
 
 type LogCallSummary struct {
@@ -94,7 +95,7 @@ func (s *Store) GetLogCallAttempts(ctx context.Context, requestID string) (LogCa
 	if err != nil {
 		return page, fmt.Errorf("开始调用尝试查询失败: %w", err)
 	}
-	defer tx.Rollback()
+	defer sqlitedb.Rollback(tx, "Logger")
 	var exists int
 	if err := tx.QueryRowContext(ctx, `SELECT 1 FROM log_request_index WHERE request_id = ?`, requestID).Scan(&exists); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {

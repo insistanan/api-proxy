@@ -3,7 +3,6 @@ package proxycore
 
 import (
 	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"insistanan/api-proxy/internal/infra/availability"
@@ -261,8 +260,7 @@ func (r *allKeysRunner) handlePrepareFailure(req *http.Request, prepareStage str
 	finishAttempt(r.Context, r.LogContext, r.Upstream, r.APIType, r.requestLogID, currentBaseURL, apiKey, "failed",
 		status, false, attemptStart, "vision_layer", err.Error(), true, r.IsStream, nil)
 	if r.ConfigManager.GetFuzzyModeEnabledForProtocol(string(r.Kind)) && r.ChannelScheduler.GetActiveChannelCountForModel(r.Kind, r.LogContext.Model) > 1 {
-		//nolint:errcheck // payload 仅含字符串，Marshal 不会失败
-		body, _ := json.Marshal(payload)
+		body := codec.MustMarshal(payload)
 		// 视觉层本地失败：中性结束，交给外层换渠道。
 		return candidateDone(newUpstreamAttemptResult(false, "", 0, &FailoverError{Status: status, Body: body}, nil, err).withHealth(channelHealthNeutral)), true
 	}
@@ -272,8 +270,7 @@ func (r *allKeysRunner) handlePrepareFailure(req *http.Request, prepareStage str
 
 func (r *allKeysRunner) handleBuildRequestFailure(err error, currentBaseURL, apiKey string, attemptStart time.Time, retryState *candidateRetryState) (candidateOutcome, bool) {
 	if types.IsUnsupportedProtocol(err) {
-		//nolint:errcheck // map[string]any 仅含字符串，Marshal 不会失败
-		body, _ := json.Marshal(map[string]any{"error": map[string]any{"message": err.Error(), "type": "unsupported_protocol", "code": "unsupported_protocol"}})
+		body := codec.MustMarshal(map[string]any{"error": map[string]any{"message": err.Error(), "type": "unsupported_protocol", "code": "unsupported_protocol"}})
 		finishAttempt(r.Context, r.LogContext, r.Upstream, r.APIType, r.requestLogID, currentBaseURL, apiKey, "failed",
 			http.StatusBadRequest, false, attemptStart, "unsupported_protocol", err.Error(), true, r.IsStream, nil)
 		// 更换 Key 或 URL 不能补齐协议能力；交给模型层的其他目标渠道。

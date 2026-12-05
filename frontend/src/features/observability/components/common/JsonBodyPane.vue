@@ -14,6 +14,7 @@
 import UiButton from '@/shared/ui/button/Button.vue'
 // 原始正文视图：大正文先懒载入，再由 ClampText 统一做限高预览与展开。
 import { computed, ref, watch } from 'vue'
+import { formatBytes } from '@/shared/utils/format'
 import ClampText from '@/features/observability/components/common/ClampText.vue'
 import JsonPreviewTrigger from '@/shared/components/data/JsonPreviewTrigger.vue'
 
@@ -38,12 +39,7 @@ watch(
 const rawLength = computed(() => props.body?.length || 0)
 const isLarge = computed(() => rawLength.value > LARGE_BODY_CHARS)
 
-const formattedSize = computed(() => {
-  const bytes = rawLength.value
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
-})
+const formattedSize = computed(() => formatBytes(rawLength.value))
 
 const formatJsonOrText = (raw: string) => {
   const trimmed = raw.trim()

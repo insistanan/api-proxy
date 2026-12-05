@@ -23,8 +23,9 @@ type Session = types.Session
 
 // SessionManager 会话管理器
 type SessionManager struct {
-	sessions            map[string]*Session          // sessionID → Session
-	responseMapping     map[string]responseReference // responseID → 历史边界与上游归属
+	sessions            map[string]*Session            // sessionID → Session
+	responseMapping     map[string]responseReference   // responseID → 历史边界与上游归属
+	responseIndex       map[string]map[string]struct{} // sessionID → responseID 集合，与 responseMapping 同步
 	mu                  syncstate.Mutex
 	active              map[string]int
 	activeSnapshotBytes int
@@ -39,7 +40,8 @@ type SessionManager struct {
 	maxSessions       int // 全局最大 session 数，0 表示不限制
 	maxLoadedSessions int // 内存缓存上限；持久化历史通过 response ID 按需恢复
 	maxLoadedBytes    int
-	budgetProvider    func() int // 实时读取持久化设置；nil 时沿用 maxLoadedBytes
+	cacheIdleTTL      time.Duration // 缓存空闲超过该时长且无租约时退出内存，SQLite 历史保留；<= 0 表示不按空闲淘汰
+	budgetProvider    func() int    // 实时读取持久化设置；nil 时沿用 maxLoadedBytes
 	loadedBytes       int
 	sessionBytes      map[string]int
 	store             *sqliteStore
@@ -76,12 +78,14 @@ func newSessionManager(maxAge time.Duration, maxMessages int, maxTokens int, sto
 		sessions:          make(map[string]*Session),
 		active:            make(map[string]int),
 		responseMapping:   make(map[string]responseReference),
+		responseIndex:     make(map[string]map[string]struct{}),
 		maxAge:            maxAge,
 		maxMessages:       maxMessages,
 		maxTokens:         maxTokens,
 		maxSessions:       0, // 默认不限制，由调用方按需设置
 		maxLoadedSessions: 128,
 		maxLoadedBytes:    64 << 20,
+		cacheIdleTTL:      30 * time.Minute,
 		sessionBytes:      make(map[string]int),
 		store:             store,
 		stopCh:            make(chan struct{}),
@@ -251,7 +255,7 @@ func (sm *SessionManager) getOrCreateLocked(ctx context.Context, previous, conve
 		sm.cacheLoadedSessionLocked(current)
 	}
 	if previous != "" {
-		sm.responseMapping[previous] = ref
+		sm.setResponseMappingLocked(previous, ref)
 		result, err := responseSnapshot(current, previous, ref.Boundary)
 		return result, owned, err
 	}
@@ -288,11 +292,7 @@ func (sm *SessionManager) removeCachedSessionLocked(id string) {
 	sm.loadedBytes -= sm.sessionBytes[id]
 	delete(sm.sessionBytes, id)
 	delete(sm.sessions, id)
-	for responseID, ref := range sm.responseMapping {
-		if ref.SessionID == id {
-			sm.forgetResponseMappingLocked(responseID)
-		}
-	}
+	sm.forgetSessionResponsesLocked(id)
 }
 func cloneSession(current *Session) (*Session, error) {
 	if current == nil {
@@ -349,8 +349,14 @@ func (sm *SessionManager) commitSnapshot(ctx context.Context, current *Session, 
 	next.LastAccessAt = time.Now()
 	next.Version++
 	// 所有历史编码在全局锁外完成，失败不会留下任何半更新状态。
+	// 非 replace 的合并只在旧历史末尾追加，普通续轮只编码新增条目。
 	encodingStart := time.Now()
-	messages, err := encodeSessionHistory(next.Messages)
+	var write historyWrite
+	if !replace {
+		write.base = len(current.Messages)
+	}
+	var err error
+	write.items, err = encodeHistoryItems(next.Messages[write.base:], write.base)
 	timing.Encoding = time.Since(encodingStart)
 	if err != nil {
 		return err
@@ -384,7 +390,7 @@ func (sm *SessionManager) commitSnapshot(ctx context.Context, current *Session, 
 		}
 		if sm.store != nil {
 			sqliteStart := time.Now()
-			commitErr := sm.store.commit(ctx, &next, messages, current.Version, replace, responseID, owner, alias)
+			commitErr := sm.store.commit(ctx, &next, write, current.Version, replace, responseID, owner, alias)
 			timing.SQLite = time.Since(sqliteStart)
 			if commitErr != nil {
 				return commitErr
@@ -406,16 +412,12 @@ func (sm *SessionManager) commitSnapshot(ctx context.Context, current *Session, 
 			}
 		}
 		if replace {
-			for id, ref := range sm.responseMapping {
-				if ref.SessionID == next.ID {
-					sm.forgetResponseMappingLocked(id)
-				}
-			}
+			sm.forgetSessionResponsesLocked(next.ID)
 		}
 		if cacheHistory {
 			sm.cacheSizedSessionLocked(&next, size+len(next.ID)-originalIDBytes)
 			if responseID != "" {
-				sm.responseMapping[responseID] = responseReference{SessionID: next.ID, Owner: owner, Boundary: boundaryOf(&next)}
+				sm.setResponseMappingLocked(responseID, responseReference{SessionID: next.ID, Owner: owner, Boundary: boundaryOf(&next)})
 			}
 		} else {
 			sm.removeCachedSessionLocked(next.ID)
@@ -461,7 +463,7 @@ func (sm *SessionManager) cleanup() {
 		}
 	} else {
 		for id, current := range sm.sessions {
-			if sm.active[id] == 0 && (sm.expired(current) || sm.maxMessages > 0 && len(current.Messages) > sm.maxMessages || sm.maxTokens > 0 && current.TotalTokens > sm.maxTokens) {
+			if sm.active[id] == 0 && (current.Version == 0 && len(current.Messages) == 0 || sm.expired(current) || sm.maxMessages > 0 && len(current.Messages) > sm.maxMessages || sm.maxTokens > 0 && current.TotalTokens > sm.maxTokens) {
 				removed = append(removed, id)
 			}
 		}
@@ -469,6 +471,7 @@ func (sm *SessionManager) cleanup() {
 	for _, id := range removed {
 		sm.removeCachedSessionLocked(id)
 	}
+	sm.evictIdleCacheLocked(time.Now())
 }
 func generateID(prefix string) (string, error) {
 	bytes := make([]byte, 16)

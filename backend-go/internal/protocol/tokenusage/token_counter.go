@@ -6,6 +6,7 @@ import (
 	"strings"
 	"unicode"
 
+	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/types"
 )
 
@@ -354,7 +355,7 @@ func EstimateResponseTokens(content interface{}) int {
 				}
 				// tool_use 的 input 也计入
 				if input, ok := m["input"]; ok {
-					data, _ := json.Marshal(input)
+					data := codec.MustMarshal(input)
 					total += EstimateTokens(string(data))
 				}
 			}
@@ -750,39 +751,7 @@ func EstimateResponsesOutputTokens(output interface{}) int {
 		total := 0
 		for _, item := range arr {
 			if m, ok := item.(map[string]interface{}); ok {
-				// 处理 content 字段
-				if content := m["content"]; content != nil {
-					total += estimateContentTokens(content)
-				}
-
-				// 处理 tool_use
-				if toolUse, ok := m["tool_use"].(map[string]interface{}); ok {
-					data, _ := json.Marshal(toolUse)
-					total += EstimateTokens(string(data))
-				}
-
-				// 处理 function_call 类型
-				if m["type"] == "function_call" {
-					if args, ok := m["arguments"].(string); ok {
-						total += EstimateTokens(args)
-					}
-					if name, ok := m["name"].(string); ok {
-						total += EstimateTokens(name) + 2 // 函数名 + 开销
-					}
-				}
-
-				// 处理 reasoning 类型
-				if m["type"] == "reasoning" {
-					if summary, ok := m["summary"].([]interface{}); ok {
-						for _, s := range summary {
-							if sm, ok := s.(map[string]interface{}); ok {
-								if text, ok := sm["text"].(string); ok {
-									total += EstimateTokens(text)
-								}
-							}
-						}
-					}
-				}
+				total += estimateMapItemTokens(m)
 			}
 		}
 		return total
@@ -796,6 +765,36 @@ func EstimateResponsesOutputTokens(output interface{}) int {
 	return EstimateTokens(string(data))
 }
 
+// estimateMapItemTokens 估算未类型化 Responses 输出项（map 形式）的 token 数。
+func estimateMapItemTokens(m map[string]interface{}) int {
+	total := 0
+	if content := m["content"]; content != nil {
+		total += estimateContentTokens(content)
+	}
+	if toolUse, ok := m["tool_use"].(map[string]interface{}); ok {
+		total += EstimateTokens(string(codec.MustMarshal(toolUse)))
+	}
+	switch m["type"] {
+	case "function_call":
+		if args, ok := m["arguments"].(string); ok {
+			total += EstimateTokens(args)
+		}
+		if name, ok := m["name"].(string); ok {
+			total += EstimateTokens(name) + 2 // 函数名 + 开销
+		}
+	case "reasoning":
+		summary, _ := m["summary"].([]interface{})
+		for _, s := range summary {
+			if sm, ok := s.(map[string]interface{}); ok {
+				if text, ok := sm["text"].(string); ok {
+					total += EstimateTokens(text)
+				}
+			}
+		}
+	}
+	return total
+}
+
 // estimateResponsesItemTokens 估算单个 ResponsesItem 的 token 数
 func estimateResponsesItemTokens(item types.ResponsesItem) int {
 	total := 0
@@ -807,7 +806,7 @@ func estimateResponsesItemTokens(item types.ResponsesItem) int {
 
 	// 处理 tool_use
 	if item.ToolUse != nil {
-		data, _ := json.Marshal(item.ToolUse)
+		data := codec.MustMarshal(item.ToolUse)
 		total += EstimateTokens(string(data))
 	}
 
@@ -823,11 +822,11 @@ func estimateResponsesItemTokens(item types.ResponsesItem) int {
 
 	// 处理 reasoning summary 字段
 	if item.Summary != nil {
-		data, _ := json.Marshal(item.Summary)
+		data := codec.MustMarshal(item.Summary)
 		total += EstimateTokens(string(data))
 	}
 	if item.EncryptedContent != nil {
-		data, _ := json.Marshal(item.EncryptedContent)
+		data := codec.MustMarshal(item.EncryptedContent)
 		total += EstimateTokens(string(data))
 	}
 	if item.Signature != "" {
@@ -837,7 +836,7 @@ func estimateResponsesItemTokens(item types.ResponsesItem) int {
 	// 如果是特殊类型且 content/tool_use 都为空，序列化整个结构估算
 	// 这处理 function_call、reasoning 等类型，其数据可能在其他字段中
 	if total == 0 && item.Type != "" && item.Type != "message" && item.Type != "text" {
-		data, _ := json.Marshal(item)
+		data := codec.MustMarshal(item)
 		total = EstimateTokens(string(data))
 	}
 

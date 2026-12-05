@@ -99,9 +99,17 @@ func verifyStream(name, baseURL, apiKey, model, prompt string, verbose bool) *Ve
 			{"role": "user", "content": prompt},
 		},
 	}
-	bodyBytes, _ := json.Marshal(reqBody)
+	bodyBytes, err := json.Marshal(reqBody)
+	if err != nil {
+		result.Errors = append(result.Errors, fmt.Sprintf("序列化请求体失败: %v", err))
+		return result
+	}
 
-	req, _ := http.NewRequest("POST", baseURL+"/v1/messages", bytes.NewReader(bodyBytes))
+	req, err := http.NewRequest("POST", baseURL+"/v1/messages", bytes.NewReader(bodyBytes))
+	if err != nil {
+		result.Errors = append(result.Errors, fmt.Sprintf("构造请求失败: %v", err))
+		return result
+	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Accept-Encoding", "gzip, deflate, br")
@@ -128,8 +136,12 @@ func verifyStream(name, baseURL, apiKey, model, prompt string, verbose bool) *Ve
 	defer resp.Body.Close()
 
 	if resp.StatusCode != 200 {
-		body, _ := io.ReadAll(resp.Body)
-		result.Errors = append(result.Errors, fmt.Sprintf("HTTP %d: %s", resp.StatusCode, string(body)))
+		body, readErr := io.ReadAll(resp.Body)
+		if readErr != nil {
+			result.Errors = append(result.Errors, fmt.Sprintf("HTTP %d (读取响应体失败: %v)", resp.StatusCode, readErr))
+		} else {
+			result.Errors = append(result.Errors, fmt.Sprintf("HTTP %d: %s", resp.StatusCode, string(body)))
+		}
 		return result
 	}
 

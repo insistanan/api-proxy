@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { useAuthStore } from '@/shared/stores/auth'
-import { apiRequest } from '@/shared/services/http'
+import { apiRequest, proxyStreamRequest, ApiError } from '@/shared/services/http'
 
 beforeEach(() => {
   setActivePinia(createPinia())
@@ -97,5 +97,91 @@ describe('管理 HTTP 响应契约', () => {
       expect((fetch.mock.lastCall?.[1] as RequestInit).headers).toBeInstanceOf(Headers)
       expect(new Headers((fetch.mock.lastCall?.[1] as RequestInit).headers).get('X-Custom')).toBe('value')
     }
+  })
+})
+
+describe('proxyStreamRequest', () => {
+  it('直接请求代理路径、注入密钥并保留原始响应', async () => {
+    const mockFetch = vi.fn().mockResolvedValue(new Response('data: ok\n\n', { status: 200 }))
+    vi.stubGlobal('fetch', mockFetch)
+    const auth = useAuthStore()
+    auth.setApiKey('secret-key')
+    auth.confirmAuthentication(auth.generation)
+
+    const resp = await proxyStreamRequest('/v1/messages', {
+      method: 'POST',
+      headers: { 'x-proxy-purpose': 'quick_test' },
+      body: '{}'
+    })
+
+    expect(await resp.text()).toBe('data: ok\n\n')
+    const [url, init] = mockFetch.mock.calls[0] as [string, RequestInit]
+    expect(url.endsWith('/v1/messages')).toBe(true)
+    expect(url.includes('/api/v1/messages')).toBe(false)
+    const headers = new Headers(init.headers)
+    expect(headers.get('x-api-key')).toBe('secret-key')
+    expect(headers.get('x-proxy-purpose')).toBe('quick_test')
+    expect(headers.get('content-type')).toBe('application/json')
+  })
+
+  it('已认证会话收到 401 时清理认证并抛出 401 ApiError', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('{"error":"invalid key"}', { status: 401 })))
+    const auth = useAuthStore()
+    auth.setApiKey('expired-key')
+    auth.confirmAuthentication(auth.generation)
+
+    await expect(proxyStreamRequest('/v1/messages')).rejects.toMatchObject({
+      name: 'ApiError',
+      status: 401,
+      message: '认证失败，请重新输入访问密钥'
+    })
+    expect(auth.isAuthenticated).toBe(false)
+    expect(auth.apiKey).toBeNull()
+  })
+
+  it('未完成认证时的 401 不清空待验证密钥', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('{"error":"unauthorized"}', { status: 401 })))
+    const auth = useAuthStore()
+    auth.setApiKey('pending-key')
+    expect(auth.isAuthenticated).toBe(false)
+
+    await expect(proxyStreamRequest('/v1/messages')).rejects.toBeInstanceOf(ApiError)
+    expect(auth.apiKey).toBe('pending-key')
+  })
+
+  it('请求途中认证代次变更时拒绝旧响应且不影响新会话', async () => {
+    let finish!: (value: Response) => void
+    vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(resolve => { finish = resolve })))
+    const auth = useAuthStore()
+    auth.setApiKey('old-key')
+    auth.confirmAuthentication(auth.generation)
+
+    const pending = proxyStreamRequest('/v1/messages')
+    const rejected = expect(pending).rejects.toMatchObject({ name: 'AbortError' })
+
+    auth.setApiKey('new-key')
+    auth.confirmAuthentication(auth.generation)
+    finish(new Response('{"error":"expired"}', { status: 401 }))
+
+    await rejected
+    expect(auth.isAuthenticated).toBe(true)
+    expect(auth.apiKey).toBe('new-key')
+  })
+
+  it.each([
+    [JSON.stringify({ error: '上游限流', code: 'RATE_LIMITED', committed: false }), 429, '上游限流', 'RATE_LIMITED', false],
+    [JSON.stringify({ error: { message: '模型不可用' } }), 503, '模型不可用', undefined, undefined],
+    [JSON.stringify({ message: '参数无效' }), 400, '参数无效', undefined, undefined],
+    ['plain gateway error', 502, 'plain gateway error', undefined, undefined],
+    ['', 504, 'Request failed (504)', undefined, undefined]
+  ])('按统一规则解析错误响应 %#', async (body, status, message, code, committed) => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(body, { status })))
+    await expect(proxyStreamRequest('/v1/messages')).rejects.toMatchObject({
+      name: 'ApiError',
+      status,
+      message,
+      code,
+      committed
+    })
   })
 })

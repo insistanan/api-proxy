@@ -1,13 +1,13 @@
 package mcpsync
 
 import (
-	"encoding/json"
 	"fmt"
 	"maps"
 	"reflect"
 	"strings"
 
 	toml "github.com/pelletier/go-toml/v2"
+	"insistanan/api-proxy/internal/protocol/codec"
 )
 
 // codexAdapter 写入 Codex 的 config.toml（$CODEX_HOME/config.toml，默认 ~/.codex/config.toml）中的 [mcp_servers.<name>] 表。
@@ -210,10 +210,8 @@ func quoteTOMLPairs(values map[string]string) []string {
 }
 
 // quoteTOML 把字符串转为 TOML 基本字符串。JSON 的转义（\"、\\、\n、\uXXXX 等）与 TOML 基本字符串兼容。
-// 对字符串做 json.Marshal 不会失败，因此这里忽略错误。
 func quoteTOML(value string) string {
-	encoded, _ := json.Marshal(value)
-	return string(encoded)
+	return string(codec.MustMarshal(value))
 }
 
 // parseTOMLHeader 解析表头（[a.b] 或 [[a.b]]）的键路径，返回去引号后的各段。非表头行返回 false。

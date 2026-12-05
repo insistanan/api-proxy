@@ -232,6 +232,9 @@ func projectBackupDirectories(skillDir string) ([]string, error) {
 }
 
 func timeFromString(value string) time.Time {
-	parsed, _ := time.Parse(time.RFC3339, value)
+	parsed, err := time.Parse(time.RFC3339, value)
+	if err != nil {
+		return time.Time{}
+	}
 	return parsed
 }

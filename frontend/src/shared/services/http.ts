@@ -88,8 +88,20 @@ function responseErrorMessage(body: unknown): string | undefined {
   return undefined
 }
 
+// 代理协议端点（/v1/...）不在 /api 下：生产环境同源，开发环境直连后端。
+const PROXY_BASE = import.meta.env.PROD ? '' : import.meta.env.VITE_BACKEND_URL || ''
+
 /** 管理接口的原始响应入口，流式请求也复用相同的鉴权和错误处理。 */
-export async function apiStreamRequest(url: string, options: RequestInit = {}): Promise<Response> {
+export function apiStreamRequest(url: string, options: RequestInit = {}): Promise<Response> {
+  return authorizedFetch(`${API_BASE}${url}`, options)
+}
+
+/** 代理协议端点的原始响应入口，与管理接口共用鉴权、认证代次、401 和错误解析。 */
+export function proxyStreamRequest(url: string, options: RequestInit = {}): Promise<Response> {
+  return authorizedFetch(`${PROXY_BASE}${url}`, options)
+}
+
+async function authorizedFetch(fullUrl: string, options: RequestInit): Promise<Response> {
   const authStore = useAuthStore()
   const generation = authStore.generation
   const apiKey = authStore.apiKey
@@ -108,7 +120,7 @@ export async function apiStreamRequest(url: string, options: RequestInit = {}): 
   }
 
   assertCurrent()
-  const response = await fetch(`${API_BASE}${url}`, {
+  const response = await fetch(fullUrl, {
     ...options,
     headers,
     signal

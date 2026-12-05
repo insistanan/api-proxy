@@ -6,12 +6,15 @@ import (
 
 // restoreGeminiShadowMetadata 仅在当前可见内容和调用 ID 完整匹配时恢复原始
 // part 边界与签名；名称、位置或相似文本均不能作为历史替换依据。
-func restoreGeminiShadowMetadata(current map[string]interface{}, source interface{}, snapshot GeminiShadowSnapshot, strip, inject bool) {
+func restoreGeminiShadowMetadata(current map[string]interface{}, source interface{}, snapshot GeminiShadowSnapshot, strip, inject bool) error {
 	currentParts, ok := current["parts"].([]interface{})
 	if !ok {
-		return
+		return nil
 	}
-	identity := geminiVisiblePartsIdentity(currentParts)
+	identity, err := geminiVisiblePartsIdentity(currentParts)
+	if err != nil {
+		return err
+	}
 	ids := extractAssistantToolUseIDs(source)
 	match := -1
 	for i, turn := range snapshot.Turns {
@@ -29,20 +32,25 @@ func restoreGeminiShadowMetadata(current map[string]interface{}, source interfac
 			continue
 		}
 		parts, _ := turn.AssistantContent["parts"].([]interface{})
-		if identity != geminiVisiblePartsIdentity(parts) {
+		turnIdentity, err := geminiVisiblePartsIdentity(parts)
+		if err != nil {
+			return err
+		}
+		if identity != turnIdentity {
 			continue
 		}
 		if match >= 0 {
-			return
+			return nil
 		} // 多个相同回合无法确定签名归属。
 		match = i
 	}
 	if match >= 0 {
 		current["parts"] = geminiShadowReplayParts(snapshot.Turns[match].AssistantContent, strip, inject)
 	}
+	return nil
 }
 
-func geminiVisiblePartsIdentity(parts []interface{}) string {
+func geminiVisiblePartsIdentity(parts []interface{}) (string, error) {
 	result := make([]interface{}, 0, len(parts))
 	text := ""
 	flush := func() {

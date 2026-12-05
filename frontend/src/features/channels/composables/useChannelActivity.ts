@@ -1,6 +1,7 @@
 import { computed, ref, watch, type Ref } from 'vue'
 import type { ChannelRecentActivity } from '@/api'
 import { chartColor } from '@/shared/theme'
+import { formatTokenCount } from '@/shared/utils/format'
 
 /** 波形柱的健康档位，与成功率颜色对应。 */
 export type ActivityLevel = 'idle' | 'ok' | 'warn' | 'bad'
@@ -150,9 +151,7 @@ export function useChannelActivity(recentActivity: Ref<ChannelRecentActivity[]>)
   const formatTPM = (channelIndex: number): string => {
     const activity = getChannelActivity(channelIndex)
     if (!activity || activity.tpm === 0) return '--'
-    if (activity.tpm >= 1000000) return `${(activity.tpm / 1000000).toFixed(1)}M`
-    if (activity.tpm >= 1000) return `${(activity.tpm / 1000).toFixed(1)}K`
-    return activity.tpm.toFixed(0)
+    return formatTokenCount(activity.tpm)
   }
 
   // 判断渠道是否有活跃度数据

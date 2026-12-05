@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"insistanan/api-proxy/internal/storage/sqlitedb"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -135,7 +136,7 @@ func (s *Store) World(ctx context.Context, now time.Time) (World, error) {
 	if err != nil {
 		return w, err
 	}
-	defer tx.Rollback()
+	defer sqlitedb.Rollback(tx, "Forest")
 	g, err := readGrowth(ctx, tx)
 	if err != nil {
 		return w, err
@@ -283,7 +284,7 @@ func (s *Store) Island(ctx context.Context, id int64) (IslandView, error) {
 	if err != nil {
 		return v, err
 	}
-	defer tx.Rollback()
+	defer sqlitedb.Rollback(tx, "Forest")
 	items, err := queryIslands(ctx, tx, `WHERE islands.id=?`, id)
 	if err != nil {
 		return v, err
@@ -328,7 +329,7 @@ func (s *Store) Day(ctx context.Context, day string, after int64) (DayView, erro
 	if err != nil {
 		return result, err
 	}
-	defer tx.Rollback()
+	defer sqlitedb.Rollback(tx, "Forest")
 	result.Trees, err = queryTrees(ctx, tx, `WHERE day=? AND id>?`, day, after)
 	if err != nil {
 		return result, err
@@ -355,7 +356,7 @@ func (s *Store) EditTree(ctx context.Context, id int64, edit TreeEdit) error {
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer sqlitedb.Rollback(tx, "Forest")
 	t, err := readTree(ctx, tx, id)
 	if err != nil {
 		return err
@@ -492,7 +493,7 @@ func (s *Store) Redeem(ctx context.Context, id string, now time.Time) error {
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer sqlitedb.Rollback(tx, "Forest")
 	var owned bool
 	var balance, level int64
 	key := "ornament:" + id

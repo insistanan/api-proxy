@@ -36,6 +36,38 @@ func (sm *SessionManager) ResponseOwner(ctx context.Context, responseID string) 
 	return owner, owner != "", nil
 }
 
+// 正反两向映射只经这两个函数修改，保证删除会话时按索引精确清理。
+func (sm *SessionManager) setResponseMappingLocked(responseID string, ref responseReference) {
+	if old, exists := sm.responseMapping[responseID]; exists && old.SessionID != ref.SessionID {
+		sm.unindexResponseLocked(old.SessionID, responseID)
+	}
+	sm.responseMapping[responseID] = ref
+	ids := sm.responseIndex[ref.SessionID]
+	if ids == nil {
+		ids = make(map[string]struct{})
+		sm.responseIndex[ref.SessionID] = ids
+	}
+	ids[responseID] = struct{}{}
+}
+
 func (sm *SessionManager) forgetResponseMappingLocked(responseID string) {
+	if ref, exists := sm.responseMapping[responseID]; exists {
+		sm.unindexResponseLocked(ref.SessionID, responseID)
+	}
 	delete(sm.responseMapping, responseID)
+}
+
+func (sm *SessionManager) forgetSessionResponsesLocked(sessionID string) {
+	for responseID := range sm.responseIndex[sessionID] {
+		delete(sm.responseMapping, responseID)
+	}
+	delete(sm.responseIndex, sessionID)
+}
+
+func (sm *SessionManager) unindexResponseLocked(sessionID, responseID string) {
+	ids := sm.responseIndex[sessionID]
+	delete(ids, responseID)
+	if len(ids) == 0 {
+		delete(sm.responseIndex, sessionID)
+	}
 }

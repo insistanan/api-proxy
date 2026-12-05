@@ -40,7 +40,7 @@ func initialize(ctx context.Context, db *sql.DB) error {
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer sqlitedb.Rollback(tx, "ModelSuggestions")
 
 	// 版本号与默认数据一起提交；即使用户清空目录，重启也不会补回。
 	var version int
@@ -101,7 +101,7 @@ func (s *Store) Save(ctx context.Context, entries []Entry) ([]Entry, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer tx.Rollback()
+	defer sqlitedb.Rollback(tx, "ModelSuggestions")
 	if _, err := tx.ExecContext(ctx, `DELETE FROM model_suggestions`); err != nil {
 		return nil, err
 	}

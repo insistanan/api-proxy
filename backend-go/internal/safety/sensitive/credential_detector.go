@@ -40,23 +40,22 @@ type credentialCandidateWithRule struct {
 }
 
 var (
-	knownAPIKeyPattern           = regexp.MustCompile(`(?i)(?:sk-ant-[A-Za-z0-9_-]{16,}|sk-(?:proj-|svcacct-)?[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{24,}|xai-[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{30,}|A(?:KI|SI)A[0-9A-Z]{16}|eyJ[A-Za-z0-9_-]{12,}\.[A-Za-z0-9_-]{12,}\.[A-Za-z0-9_-]{12,})`)
-	bearerTokenPattern           = regexp.MustCompile(`(?i)\bBearer[ \t]+([A-Za-z0-9._~+/=-]{16,})`)
-	namedSecretPattern           = regexp.MustCompile(`(?im)(?:^|[\s,{;])["']?((?:password|passwd|secret|token|credential|private[_-]?key|api[_-]?key|access[_-]?key|access[_-]?token|client[_-]?secret|aws_secret_access_key))["']?\s*[:=]\s*["']?([^\s"',;}]{6,})`)
-	privateKeyPattern            = regexp.MustCompile(`(?s)-----BEGIN (?:RSA |EC |DSA |OPENSSH )?PRIVATE KEY-----.*?-----END (?:RSA |EC |DSA |OPENSSH )?PRIVATE KEY-----`)
-	connectionStringPattern      = regexp.MustCompile(`(?i)\b(?:https?|postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis|rediss|amqp|amqps|mssql)://[^/\s:@]*:([^@\s/]+)@[^\s"']+`)
-	connectionAssignmentPattern  = regexp.MustCompile(`(?im)(?:^|[\s,{;])["']?(?:database_url|dsn|connection_string)["']?\s*[:=]\s*["']?([^\r\n"']{8,})`)
-	connectionPasswordPattern    = regexp.MustCompile(`(?i)(?:password|pwd)\s*=\s*([^;\s"']{3,})`)
-	highEntropyAssignmentPattern = regexp.MustCompile(`(?m)(?:^|[\s,{;])["']?([A-Za-z_][A-Za-z0-9_.-]{1,63})["']?\s*[:=]\s*["']?([A-Za-z0-9+/=_-]{24,})`)
-	qualifiedReferencePattern    = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_-]*(?:\.[A-Za-z_][A-Za-z0-9_-]*)+$`)
-	simpleIdentifierPattern      = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
-	environmentReferencePattern  = regexp.MustCompile(`^(?:\$[A-Za-z_][A-Za-z0-9_]*|\$\{[A-Za-z_][A-Za-z0-9_]*\}|%[A-Za-z_][A-Za-z0-9_]*%)$`)
-	windowsPathPattern           = regexp.MustCompile(`^[A-Za-z]:[\\/]`)
-	uuidLikePattern              = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
-	ulidLikePattern              = regexp.MustCompile(`^[0-9A-HJKMNP-TV-Z]{26}$`)
-	numericIDPattern             = regexp.MustCompile(`^[0-9]{15,20}$`)
-	hexIDPattern                 = regexp.MustCompile(`(?i)^[0-9a-f]{16,64}$`)
-	businessIDPrefixPattern      = regexp.MustCompile(`(?i)^(?:conv(?:ersation)?|session|message|msg|request|req|order|transaction|trace|user|task|run|job|event|correlation)[_-][a-z0-9_-]{4,}$`)
+	knownAPIKeyPattern          = regexp.MustCompile(`(?i)(?:\bsk-ant-[A-Za-z0-9_-]{16,}|\bsk-(?:proj-|svcacct-)?[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{24,}|xai-[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{30,}|A(?:KI|SI)A[0-9A-Z]{16}|eyJ[A-Za-z0-9_-]{12,}\.[A-Za-z0-9_-]{12,}\.[A-Za-z0-9_-]{12,})`)
+	bearerTokenPattern          = regexp.MustCompile(`(?i)\bBearer[ \t]+([A-Za-z0-9._~+/=-]{16,})`)
+	namedSecretPattern          = regexp.MustCompile(`(?im)(?:^|[\s,{;])["']?((?:password|passwd|secret|token|credential|private[_-]?key|api[_-]?key|access[_-]?key|access[_-]?token|client[_-]?secret|aws_secret_access_key))["']?\s*[:=]\s*["']?([^\s"',;}]{6,})`)
+	privateKeyPattern           = regexp.MustCompile(`(?s)-----BEGIN (?:RSA |EC |DSA |OPENSSH )?PRIVATE KEY-----.*?-----END (?:RSA |EC |DSA |OPENSSH )?PRIVATE KEY-----`)
+	connectionStringPattern     = regexp.MustCompile(`(?i)\b(?:https?|postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis|rediss|amqp|amqps|mssql)://[^/\s:@]*:([^@\s/]+)@[^\s"']+`)
+	connectionAssignmentPattern = regexp.MustCompile(`(?im)(?:^|[\s,{;])["']?(?:database_url|dsn|connection_string)["']?\s*[:=]\s*["']?([^\r\n"']{8,})`)
+	connectionPasswordPattern   = regexp.MustCompile(`(?i)(?:password|pwd)\s*=\s*([^;\s"']{3,})`)
+	qualifiedReferencePattern   = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_-]*(?:\.[A-Za-z_][A-Za-z0-9_-]*)+$`)
+	simpleIdentifierPattern     = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+	environmentReferencePattern = regexp.MustCompile(`^(?:\$[A-Za-z_][A-Za-z0-9_]*|\$\{[A-Za-z_][A-Za-z0-9_]*\}|%[A-Za-z_][A-Za-z0-9_]*%)$`)
+	windowsPathPattern          = regexp.MustCompile(`^[A-Za-z]:[\\/]`)
+	uuidLikePattern             = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
+	ulidLikePattern             = regexp.MustCompile(`^[0-9A-HJKMNP-TV-Z]{26}$`)
+	numericIDPattern            = regexp.MustCompile(`^[0-9]{15,20}$`)
+	hexIDPattern                = regexp.MustCompile(`(?i)^[0-9a-f]{16,64}$`)
+	businessIDPrefixPattern     = regexp.MustCompile(`(?i)^(?:conv(?:ersation)?|session|message|msg|request|req|order|transaction|trace|user|task|run|job|event|correlation)[_-][a-z0-9_-]{4,}$`)
 )
 
 // CredentialDetector 检测文本中的凭据。它不自行决定审计、阻断或掩码，
@@ -283,37 +282,18 @@ func allCredentialRules() []credentialRule {
 		{name: config.CredentialRulePrivateKey, find: regexpCredentialCandidates(privateKeyPattern),
 			gate: func(text string) bool { return strings.Contains(text, "BEGIN") }},
 		{name: config.CredentialRuleConnectionString, find: findConnectionStringCandidates,
-			gate: hasColonOrEquals},
+			gate: hasConnectionString},
 		{name: config.CredentialRuleAPIKey, find: findAPIKeyCandidates,
 			gate: hasKnownAPIKeyMarker},
-		{name: config.CredentialRuleNamedSecret, find: findNamedSecretCandidates,
-			gate: hasColonOrEquals},
-		{name: config.CredentialRuleHighEntropy, find: findHighEntropyCandidates,
-			gate: hasColonOrEquals},
+		{name: config.CredentialRuleNamedSecret, find: findNamedSecretCandidates},
+		{name: config.CredentialRuleHighEntropy, find: findHighEntropyCandidates},
 	}
 }
 
-// hasColonOrEquals 是赋值型凭据规则（连接串、具名秘密、高熵赋值）的必要条件：
-// 它们都要求 "key := value" 形态，无冒号与等号的文本（如纯散文、纯代码流）
-// 必然无命中。
+// hasColonOrEquals 是赋值型规则在含 Unicode 大小写折叠字符时的宽松回退 gate：
+// 它们都要求 "key := value" 形态，无冒号与等号的文本必然无命中。
 func hasColonOrEquals(text string) bool {
 	return strings.ContainsAny(text, ":=")
-}
-
-// hasKnownAPIKeyMarker 是已知前缀型密钥规则的必要条件：正则只匹配
-// sk-/gh*_-/github_pat_/xai-/AIza/AKIA/ASIA/eyJ 或 "Bearer " 前缀。
-// 小写化后按子串判定，覆盖前缀不区分大小写的写法。
-func hasKnownAPIKeyMarker(text string) bool {
-	lower := strings.ToLower(text)
-	return strings.Contains(lower, "sk-") ||
-		strings.Contains(lower, "gh") ||
-		strings.Contains(lower, "github_pat_") ||
-		strings.Contains(lower, "xai-") ||
-		strings.Contains(lower, "aiza") ||
-		strings.Contains(lower, "akia") ||
-		strings.Contains(lower, "asia") ||
-		strings.Contains(lower, "eyj") ||
-		strings.Contains(lower, "bearer")
 }
 
 func findAPIKeyCandidates(text string) []credentialCandidate {
@@ -368,7 +348,18 @@ func findURIConnectionStringCandidates(text string) []credentialCandidate {
 }
 
 func findNamedSecretCandidates(text string) []credentialCandidate {
-	indices := namedSecretPattern.FindAllStringSubmatchIndex(text, -1)
+	if hasCaseFoldSpecials(text) {
+		return namedSecretCandidatesFromIndices(text, namedSecretPattern.FindAllStringSubmatchIndex(text, -1))
+	}
+	spans := scanNamedSecretAssignments(text)
+	indices := make([][]int, len(spans))
+	for index, span := range spans {
+		indices[index] = []int{span.nameStart, span.valueEnd, span.nameStart, span.nameEnd, span.valueStart, span.valueEnd}
+	}
+	return namedSecretCandidatesFromIndices(text, indices)
+}
+
+func namedSecretCandidatesFromIndices(text string, indices [][]int) []credentialCandidate {
 	result := make([]credentialCandidate, 0, len(indices))
 	for _, index := range indices {
 		if len(index) < 6 || index[2] < 0 || index[4] < 0 {
@@ -396,16 +387,13 @@ func regexpCredentialCandidates(pattern *regexp.Regexp) func(string) []credentia
 }
 
 func findHighEntropyCandidates(text string) []credentialCandidate {
-	indices := highEntropyAssignmentPattern.FindAllStringSubmatchIndex(text, -1)
-	result := make([]credentialCandidate, 0, len(indices))
-	for _, index := range indices {
-		if len(index) < 6 || index[2] < 0 || index[4] < 0 {
-			continue
-		}
-		name := text[index[2]:index[3]]
-		value := text[index[4]:index[5]]
+	spans := scanHighEntropyAssignments(text)
+	result := make([]credentialCandidate, 0, len(spans))
+	for _, span := range spans {
+		name := text[span.nameStart:span.nameEnd]
+		value := text[span.valueStart:span.valueEnd]
 		if isLikelySecretAssignmentName(name) && isLikelySecretValue(value) {
-			result = append(result, credentialCandidate{start: index[4], end: index[5]})
+			result = append(result, credentialCandidate{start: span.valueStart, end: span.valueEnd})
 		}
 	}
 	return result
@@ -438,7 +426,8 @@ func isLikelyNamedSecretValue(name, value string, quoted bool) bool {
 		return false
 	}
 	switch lower {
-	case "config", "settings", "environment", "undefined", "default", "true", "false":
+	case "config", "settings", "environment", "undefined", "default", "true", "false",
+		"string", "boolean", "number", "integer", "object", "unknown", "nullable":
 		return false
 	default:
 		return true
@@ -455,22 +444,23 @@ func isLikelyIdentifierValue(value string) bool {
 	return businessIDPrefixPattern.MatchString(value)
 }
 
+// looksLikeCodeIdentifier 判断未加引号的值是否像代码标识符；含数字的值视为可能的凭据。
 func looksLikeCodeIdentifier(value string) bool {
-	if strings.Contains(value, "_") {
-		return true
-	}
-	hasLower := false
+	hasLower, codeShape := false, false
 	for index := 0; index < len(value); index++ {
 		current := value[index]
-		if current >= 'a' && current <= 'z' {
+		switch {
+		case current >= '0' && current <= '9':
+			return false
+		case current == '_':
+			codeShape = true
+		case current >= 'a' && current <= 'z':
 			hasLower = true
-			continue
-		}
-		if hasLower && current >= 'A' && current <= 'Z' {
-			return true
+		case hasLower && current >= 'A' && current <= 'Z':
+			codeShape = true
 		}
 	}
-	return false
+	return codeShape
 }
 
 func isLikelyConnectionSecret(value string) bool {

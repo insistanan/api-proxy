@@ -186,8 +186,11 @@ func HandleStreamResponse(
 	// 校验上游 Content-Type：如果不是 event-stream，说明上游返回了非流式错误内容。
 	// 此时还未写响应头，返回 error 可触发 failover。
 	if !streams.IsEventStreamResponse(resp) {
-		bodySnippet, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		bodySnippet, readErr := io.ReadAll(io.LimitReader(resp.Body, 512))
 		snippet := strings.TrimSpace(string(bodySnippet))
+		if readErr != nil {
+			snippet = fmt.Sprintf("%s (读取响应片段失败: %v)", snippet, readErr)
+		}
 		log.Printf("[Messages-Stream] 上游返回非 event-stream Content-Type: %s, body: %s",
 			resp.Header.Get("Content-Type"), codec.RedactSensitivePlaceholdersForLog(snippet))
 		return nil, fmt.Errorf("upstream returned non-stream response (Content-Type: %s): %s",
@@ -397,21 +400,7 @@ func ProcessStreamEvent(
 	// SSE 事件调试日志
 	ctx.EventCount++
 	if envCfg.SSEDebugLevel == "full" || envCfg.SSEDebugLevel == "summary" {
-		eventType, blockIndex, blockType := extractSSEEventInfo(event)
-		if eventType == "content_block_start" {
-			ctx.ContentBlockCount++
-			if blockType != "" {
-				ctx.ContentBlockTypes[blockIndex] = blockType
-			}
-		}
-		if envCfg.SSEDebugLevel == "full" {
-			log.Printf("[Messages-Stream-Event] #%d 类型=%s 长度=%d block_index=%d block_type=%s",
-				ctx.EventCount, eventType, len(event), blockIndex, blockType)
-			// 对于 content_block 相关事件，记录详细内容
-			if strings.Contains(event, "content_block") {
-				log.Printf("[Messages-Stream-Event] 详情: %s", truncateForLog(event, 500))
-			}
-		}
+		logSSEDebugEvent(ctx, envCfg, event)
 	}
 
 	eventData, hasEventData := ParseSSEEventData(event)
@@ -424,20 +413,8 @@ func ProcessStreamEvent(
 	}
 	if hasEventData {
 		ctx.captureReasoningContext(eventData)
-		text, toolArguments := streamSafetyFragments(eventData)
-		if err := pipeline.FeedAttachedStreamText(common.SafetyContext(c), text); err != nil {
+		if err := feedStreamSafety(c, eventData); err != nil {
 			return err
-		}
-		for _, toolArgument := range toolArguments {
-			var err error
-			if toolArgument.snapshot {
-				err = pipeline.FeedAttachedStreamToolArgumentsSnapshot(common.SafetyContext(c), toolArgument.key, toolArgument.fragment, toolArgument.name)
-			} else {
-				err = pipeline.FeedAttachedStreamToolArgumentsForKey(common.SafetyContext(c), toolArgument.key, toolArgument.fragment, toolArgument.name)
-			}
-			if err != nil {
-				return err
-			}
 		}
 	}
 
@@ -481,7 +458,8 @@ func ProcessStreamEvent(
 		}
 	}
 	if ctx.LoggingEnabled {
-		ctx.LogBuffer.WriteString(event)
+		//nolint:errcheck // 内存日志缓冲写入不会失败
+		_, _ = ctx.LogBuffer.WriteString(event)
 		if ctx.Synthesizer != nil {
 			for _, line := range strings.Split(event, "\n") {
 				ctx.Synthesizer.ProcessLine(line)
@@ -558,6 +536,45 @@ func ProcessStreamEvent(
 	return ctx.writeEvent(c, w, flusher, eventToSend)
 }
 
+// logSSEDebugEvent 统计内容块并按 SSEDebugLevel 输出事件调试日志；调用方已确认调试级别开启。
+func logSSEDebugEvent(ctx *Context, envCfg *config.EnvConfig, event string) {
+	eventType, blockIndex, blockType := extractSSEEventInfo(event)
+	if eventType == "content_block_start" {
+		ctx.ContentBlockCount++
+		if blockType != "" {
+			ctx.ContentBlockTypes[blockIndex] = blockType
+		}
+	}
+	if envCfg.SSEDebugLevel == "full" {
+		log.Printf("[Messages-Stream-Event] #%d 类型=%s 长度=%d block_index=%d block_type=%s",
+			ctx.EventCount, eventType, len(event), blockIndex, blockType)
+		// 对于 content_block 相关事件，记录详细内容
+		if strings.Contains(event, "content_block") {
+			log.Printf("[Messages-Stream-Event] 详情: %s", truncateForLog(event, 500))
+		}
+	}
+}
+
+// feedStreamSafety 把事件中的文本与工具参数片段送入内容安全流式检查。
+func feedStreamSafety(c *gin.Context, eventData map[string]interface{}) error {
+	text, toolArguments := streamSafetyFragments(eventData)
+	if err := pipeline.FeedAttachedStreamText(common.SafetyContext(c), text); err != nil {
+		return err
+	}
+	for _, toolArgument := range toolArguments {
+		var err error
+		if toolArgument.snapshot {
+			err = pipeline.FeedAttachedStreamToolArgumentsSnapshot(common.SafetyContext(c), toolArgument.key, toolArgument.fragment, toolArgument.name)
+		} else {
+			err = pipeline.FeedAttachedStreamToolArgumentsForKey(common.SafetyContext(c), toolArgument.key, toolArgument.fragment, toolArgument.name)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 type streamToolArgumentFragment struct {
 	key      string
 	fragment string
@@ -584,8 +601,7 @@ func streamSafetyFragments(data map[string]interface{}) (string, []streamToolArg
 			name, _ := block["name"].(string)
 			fragment := streamToolArgumentFragment{key: key, name: name}
 			if input, ok := block["input"].(map[string]interface{}); ok && len(input) > 0 {
-				body, _ := json.Marshal(input) // 来自 JSON 解码器，仅包含 JSON 值。
-				fragment.fragment = string(body)
+				fragment.fragment = string(codec.MustMarshal(input)) // 来自 JSON 解码器，仅包含 JSON 值。
 				fragment.snapshot = true
 			}
 			toolArguments = append(toolArguments, fragment)
