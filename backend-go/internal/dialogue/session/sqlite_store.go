@@ -2,7 +2,9 @@ package session
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -62,7 +64,7 @@ func (s *sqliteStore) initSchema() error {
 	)`); err != nil {
 		return err
 	}
-	if err := s.ensureColumn("response_sessions", "conversation_id", "TEXT NOT NULL DEFAULT ''"); err != nil {
+	if err := s.ensureColumnVoid("response_sessions", "conversation_id", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
 	}
 	if _, err := s.db.Exec(`CREATE TABLE IF NOT EXISTS response_session_mappings (
@@ -71,7 +73,7 @@ func (s *sqliteStore) initSchema() error {
 	)`); err != nil {
 		return err
 	}
-	if err := s.ensureColumn("response_session_mappings", "upstream_identity", "TEXT NOT NULL DEFAULT ''"); err != nil {
+	if err := s.ensureColumnVoid("response_session_mappings", "upstream_identity", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
 	}
 	if _, err := s.db.Exec(`CREATE TABLE IF NOT EXISTS response_session_access (
@@ -86,19 +88,19 @@ func (s *sqliteStore) initSchema() error {
 	if _, err := s.db.Exec("CREATE INDEX IF NOT EXISTS idx_response_session_mappings_session_id ON response_session_mappings(session_id)"); err != nil {
 		return err
 	}
-	if err := s.ensureColumn("response_sessions", "version", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+	if err := s.ensureColumnVoid("response_sessions", "version", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		return err
 	}
-	if err := s.ensureColumn("response_session_mappings", "alias_key", "TEXT NOT NULL DEFAULT ''"); err != nil {
+	if err := s.ensureColumnVoid("response_session_mappings", "alias_key", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
 	}
-	if err := s.ensureColumn("response_session_mappings", "boundary_json", "TEXT"); err != nil {
+	if err := s.ensureColumnVoid("response_session_mappings", "boundary_json", "TEXT"); err != nil {
 		return err
 	}
-	if err := s.ensureColumn("response_sessions", "history_format", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+	if err := s.ensureColumnVoid("response_sessions", "history_format", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		return err
 	}
-	if err := s.ensureColumn("response_sessions", "message_count", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+	if err := s.ensureColumnVoid("response_sessions", "message_count", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		return err
 	}
 	if _, err := s.db.Exec(`CREATE TABLE IF NOT EXISTS response_session_items (
@@ -109,41 +111,80 @@ func (s *sqliteStore) initSchema() error {
 	) WITHOUT ROWID`); err != nil {
 		return err
 	}
-
+	// 前缀共享列：子会话只存 prefix_count 之后的条目，parent_id 指向共享前缀来源。
+	// 旧库补列后既有会话保持根语义（parent_id=''），不回写正文。
+	addedParent := false
+	for _, column := range []struct{ name, declaration string }{
+		{"parent_id", "TEXT NOT NULL DEFAULT ''"},
+		{"prefix_count", "INTEGER NOT NULL DEFAULT 0"},
+		{"head_hash", "TEXT NOT NULL DEFAULT ''"},
+		{"history_hash", "TEXT NOT NULL DEFAULT ''"},
+	} {
+		found, err := s.ensureColumn("response_sessions", column.name, column.declaration)
+		if err != nil {
+			return err
+		}
+		if column.name == "parent_id" {
+			addedParent = !found
+		}
+	}
+	if _, err := s.db.Exec(`CREATE INDEX IF NOT EXISTS idx_response_sessions_head ON response_sessions(conversation_id, head_hash, created_at)`); err != nil {
+		return err
+	}
+	if addedParent {
+		return s.backfillHeadHashes()
+	}
 	return nil
 }
 
-const sessionColumns = `rs.id, rs.conversation_id, rs.messages_json, rs.last_response_id,
- rs.created_at, COALESCE(rsa.last_access_at, rs.last_access_at), rs.total_tokens, rs.has_vision_content, rs.version, rs.history_format`
-
-func (s *sqliteStore) loadHistoryItems(ctx context.Context, sessionID string) ([]types.ResponsesItem, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT seq, item_json FROM response_session_items WHERE session_id=? ORDER BY seq`, sessionID)
+// backfillHeadHashes 只为逐条格式的既有会话补首条目哈希；旧整份 JSON 行留给 3D 清理，
+// 不在这里解码 920 MB 历史。既有会话保持根语义，作为后续轮次的共享前缀来源。
+func (s *sqliteStore) backfillHeadHashes() error {
+	rows, err := s.db.Query(`SELECT id FROM response_sessions WHERE history_format=?`, historyFormatItems)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	items := []types.ResponsesItem{}
+	var ids []string
 	for rows.Next() {
-		var seq int
-		var text string
-		if err := rows.Scan(&seq, &text); err != nil {
+		var id string
+		if err := rows.Scan(&id); err != nil {
 			rows.Close()
-			return nil, err
+			return err
 		}
-		if seq != len(items) {
-			rows.Close()
-			return nil, fmt.Errorf("会话历史条目序号不连续: 期望 %d，实际 %d", len(items), seq)
-		}
-		var item types.ResponsesItem
-		if err := json.Unmarshal([]byte(text), &item); err != nil {
-			rows.Close()
-			return nil, fmt.Errorf("解码会话历史第 %d 项失败: %w", seq, err)
-		}
-		items = append(items, item)
+		ids = append(ids, id)
 	}
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
-		return nil, err
+		return err
 	}
-	return items, nil
+	for _, id := range ids {
+		var head string
+		rows, err := s.db.Query(`SELECT item_json FROM response_session_items WHERE session_id=? ORDER BY seq`, id)
+		if err != nil {
+			return err
+		}
+		var items []string
+		for rows.Next() {
+			var item string
+			if err := rows.Scan(&item); err != nil {
+				rows.Close()
+				return err
+			}
+			items = append(items, item)
+		}
+		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+			return err
+		}
+		if len(items) == 0 {
+			continue
+		}
+		head = items[0]
+		sum := sha256.Sum256([]byte(head))
+		if _, err := s.db.Exec(`UPDATE response_sessions SET head_hash=?, history_hash=?, message_count=? WHERE id=?`,
+			hex.EncodeToString(sum[:]), extendHistoryHash("", items), len(items), id); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // 冷加载逐条解码，避免将 SQLite TEXT 再复制成完整 []byte 或整数组解码缓冲。
@@ -182,30 +223,27 @@ func decodeSessionHistory(messages string) ([]types.ResponsesItem, error) {
 }
 
 func (s *sqliteStore) load(ctx context.Context, where string, args ...any) (*Session, error) {
-	row := s.db.QueryRowContext(ctx, `SELECT `+sessionColumns+` FROM response_sessions rs
- LEFT JOIN response_session_access rsa ON rsa.session_id = rs.id `+where, args...)
-	var result Session
-	var messages string
-	var created, accessed int64
-	var vision, format int
-	if err := row.Scan(&result.ID, &result.ConversationID, &messages, &result.LastResponseID, &created, &accessed, &result.TotalTokens, &vision, &result.Version, &format); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, nil
-		}
+	row, err := loadSessionRow(ctx, s.db, where, args...)
+	if err != nil {
 		return nil, err
 	}
-	result.CreatedAt, result.LastAccessAt = time.Unix(created, 0), time.Unix(accessed, 0)
-	result.HasVisionContent = vision != 0
-	var err error
-	if format == historyFormatItems {
-		result.Messages, err = s.loadHistoryItems(ctx, result.ID)
-	} else {
-		result.Messages, err = decodeSessionHistory(messages)
+	if row == nil {
+		return nil, nil
 	}
+	items, err := itemStringsFromSession(ctx, s.db, row)
 	if err != nil {
-		return nil, fmt.Errorf("解析会话 %s 失败: %w", result.ID, err)
+		return nil, fmt.Errorf("解析会话 %s 失败: %w", row.ID, err)
 	}
-	return &result, nil
+	messages, err := decodeItemStrings(items)
+	if err != nil {
+		return nil, fmt.Errorf("解析会话 %s 失败: %w", row.ID, err)
+	}
+	result := &Session{
+		Version: row.Version, ID: row.ID, ConversationID: row.Conversation, Messages: messages,
+		LastResponseID: row.LastResponse, CreatedAt: time.Unix(row.Created, 0), LastAccessAt: time.Unix(row.Accessed, 0),
+		TotalTokens: row.TotalTokens, HasVisionContent: row.Vision != 0,
+	}
+	return result, nil
 }
 
 // emptySessionCondition 匹配从未提交过的会话行：请求在上游失败或被取消时遗留。
@@ -281,6 +319,10 @@ func deleteSessionIDs(ctx context.Context, tx *sql.Tx, ids []string) error {
 	if err != nil {
 		return err
 	}
+	// 删除会同时移除父会话的共享前缀行；仍存活的子会话必须先物化，否则父链断开。
+	if err := detachChildren(ctx, tx, ids); err != nil {
+		return err
+	}
 	var hasAliases bool
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM response_session_mappings WHERE alias_key<>'' AND session_id IN (SELECT value FROM json_each(?)))`, string(encoded)).Scan(&hasAliases); err != nil {
 		return err
@@ -352,10 +394,11 @@ func (s *sqliteStore) prune(ctx context.Context, cutoff time.Time, maxMessages, 
 	return ids, nil
 }
 
-func (s *sqliteStore) ensureColumn(tableName string, columnName string, declaration string) error {
+// ensureColumn 返回列是否已存在；调用方据此判断是否需要一次性回填。
+func (s *sqliteStore) ensureColumn(tableName string, columnName string, declaration string) (bool, error) {
 	rows, err := s.db.Query("PRAGMA table_info(" + tableName + ")")
 	if err != nil {
-		return err
+		return false, err
 	}
 	found := false
 	for rows.Next() {
@@ -364,22 +407,27 @@ func (s *sqliteStore) ensureColumn(tableName string, columnName string, declarat
 		var defaultValue interface{}
 		if err := rows.Scan(&cid, &name, &dataType, &notNull, &defaultValue, &primaryKey); err != nil {
 			_ = rows.Close()
-			return err
+			return false, err
 		}
 		if name == columnName {
 			found = true
 		}
 	}
 	if err := rows.Close(); err != nil {
-		return err
+		return false, err
 	}
 	if err := rows.Err(); err != nil {
-		return err
+		return false, err
 	}
 	if found {
-		return nil
+		return true, nil
 	}
 	_, err = s.db.Exec("ALTER TABLE " + tableName + " ADD COLUMN " + columnName + " " + declaration)
+	return false, err
+}
+
+func (s *sqliteStore) ensureColumnVoid(tableName string, columnName string, declaration string) error {
+	_, err := s.ensureColumn(tableName, columnName, declaration)
 	return err
 }
 

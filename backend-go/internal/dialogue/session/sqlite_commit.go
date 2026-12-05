@@ -66,7 +66,9 @@ func (s *sqliteStore) commit(ctx context.Context, next *Session, write historyWr
 	}
 	defer sqlitedb.Rollback(tx, "Session")
 	var format int
-	err = tx.QueryRowContext(ctx, `SELECT history_format FROM response_sessions WHERE id=?`, next.ID).Scan(&format)
+	var existingParent, existingHead, existingHistoryHash string
+	var existingPrefix, existingCount int
+	err = tx.QueryRowContext(ctx, `SELECT history_format, parent_id, prefix_count, head_hash, history_hash, message_count FROM response_sessions WHERE id=?`, next.ID).Scan(&format, &existingParent, &existingPrefix, &existingHead, &existingHistoryHash, &existingCount)
 	if errors.Is(err, sql.ErrNoRows) {
 		return fmt.Errorf("会话已删除，不能保存晚到响应")
 	}
@@ -82,30 +84,77 @@ func (s *sqliteStore) commit(ctx context.Context, next *Session, write historyWr
 		return err
 	}
 	committed := *next
-	incremental := changed == 1 && !replace && format == historyFormatItems
-	if changed != 1 {
-		// 同一父边界允许多个成功响应，各自保存分支，不能合入已推进的正文。
-		id, err := generateID("sess")
-		if err != nil {
-			return err
-		}
-		committed.ID = id
-		_, err = tx.ExecContext(ctx, `INSERT INTO response_sessions(id,conversation_id,messages_json,history_format,message_count,last_response_id,created_at,last_access_at,total_tokens,has_vision_content,version) VALUES (?,?,'[]',?,?,?,?,?,?,?,?)`, id, next.ConversationID, historyFormatItems, len(next.Messages), next.LastResponseID, next.CreatedAt.Unix(), next.LastAccessAt.Unix(), next.TotalTokens, boolToInt(next.HasVisionContent), next.Version)
-		if err != nil {
-			return err
-		}
-	}
-	if incremental {
-		err = writeHistoryItems(ctx, tx, committed.ID, write.base, write.items)
-	} else {
-		// 分支不从旧行复制前缀：在途期间旧行可能已被 compaction 改写。
-		full := write.items
+	// 增量追加只会在共享前缀之后写入新条目，父链保持不变。
+	incremental := changed == 1 && !replace && format == historyFormatItems && write.base > 0
+	parentID, prefix, headHash := existingParent, existingPrefix, existingHead
+	historyHash := existingHistoryHash
+	var full []string
+	if !incremental {
+		full = write.items
 		if write.base != 0 {
+			var err error
 			if full, err = encodeHistoryItems(next.Messages, 0); err != nil {
 				return err
 			}
 		}
-		err = writeHistoryItems(ctx, tx, committed.ID, 0, full)
+		headHash = headHashOf(full)
+		historyHash = historyHashOf(full, len(full))
+		switch {
+		case replace:
+			// compaction 整份重写，回到根；先物化仍引用本会话的子会话。
+			if changed == 1 {
+				if err := detachChildren(ctx, tx, []string{committed.ID}); err != nil {
+					return err
+				}
+			}
+			parentID, prefix = "", 0
+		case format == historyFormatItems && len(full) > 0:
+			// 独立新会话或并发分支：找同对话中首条目相同、最近创建的会话共享前缀。
+			// 分支时原会话（version 冲突者）优先作为候选，避免被无关分支污染。
+			exclude, preferred := next.ID, ""
+			if changed != 1 {
+				exclude, preferred = "", next.ID
+			}
+			if parentID, prefix, err = chooseSessionParent(ctx, tx, next.ConversationID, headHash, full, exclude, preferred); err != nil {
+				return err
+			}
+		default:
+			parentID, prefix = "", 0
+		}
+		if changed != 1 {
+			// 同一父边界允许多个成功响应，各自保存分支，不能合入已推进的正文。
+			id, err := generateID("sess")
+			if err != nil {
+				return err
+			}
+			committed.ID = id
+			_, err = tx.ExecContext(ctx, `INSERT INTO response_sessions(id,conversation_id,messages_json,history_format,message_count,last_response_id,created_at,last_access_at,total_tokens,has_vision_content,version,parent_id,prefix_count,head_hash,history_hash) VALUES (?,?,'[]',?,?,?,?,?,?,?,?,?,?,?,?)`,
+				id, next.ConversationID, historyFormatItems, len(next.Messages), next.LastResponseID, next.CreatedAt.Unix(), next.LastAccessAt.Unix(), next.TotalTokens, boolToInt(next.HasVisionContent), next.Version, parentID, prefix, headHash, historyHash)
+			if err != nil {
+				return err
+			}
+		}
+	}
+	if incremental {
+		// base 之后的父行即将被删除；前缀越过 base 的子会话必须先物化。
+		if err := detachChildrenBeyond(ctx, tx, committed.ID, write.base); err != nil {
+			return err
+		}
+		// 只有整段追加才能沿用旧哈希；回退到更早边界时无法从旧哈希推出前缀，置空以退回逐条比较。
+		if write.base != existingCount {
+			historyHash = ""
+		} else if historyHash != "" {
+			historyHash = extendHistoryHash(historyHash, write.items)
+		}
+		err = writeHistoryItems(ctx, tx, committed.ID, write.base, write.items)
+		if err == nil {
+			_, err = tx.ExecContext(ctx, `UPDATE response_sessions SET history_hash=? WHERE id=?`, historyHash, committed.ID)
+		}
+	} else {
+		err = writeHistoryItems(ctx, tx, committed.ID, prefix, full[prefix:])
+		if err == nil && changed == 1 {
+			_, err = tx.ExecContext(ctx, `UPDATE response_sessions SET parent_id=?,prefix_count=?,head_hash=?,history_hash=? WHERE id=?`, parentID, prefix, headHash, historyHash, committed.ID)
+		}
 	}
 	if err != nil {
 		return err

@@ -3,12 +3,14 @@ package session
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 	"insistanan/api-proxy/internal/protocol/types"
+	"insistanan/api-proxy/internal/storage/sqlitedb"
 )
 
 func newItemsStore(t *testing.T) *sqliteStore {
@@ -78,10 +80,28 @@ func TestIncrementalCommitAppendsOnlyNewItems(t *testing.T) {
 
 // 旧格式行首次提交时整份转存为逐条格式，之后按新格式读取。
 func TestLegacyJSONRowMigratesOnFirstCommit(t *testing.T) {
-	store := newItemsStore(t)
 	ctx := context.Background()
-	_, err := store.db.Exec(`INSERT INTO response_sessions(id,conversation_id,messages_json,last_response_id,created_at,last_access_at,version) VALUES ('legacy','','[{"type":"message","content":"old"}]','',1,?,1)`, time.Now().Unix())
+	dir := t.TempDir()
+	dbPath, backupPath := filepath.Join(dir, "sessions.db"), filepath.Join(dir, "before-upgrade.db")
+	legacy, err := sqlitedb.Open(dbPath)
 	require.NoError(t, err)
+	defer legacy.Close()
+	_, err = legacy.Exec(`CREATE TABLE response_sessions (
+		id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL DEFAULT '', messages_json TEXT NOT NULL DEFAULT '[]',
+		last_response_id TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL, last_access_at INTEGER NOT NULL,
+		total_tokens INTEGER NOT NULL DEFAULT 0, has_vision_content INTEGER NOT NULL DEFAULT 0, version INTEGER NOT NULL DEFAULT 0
+	)`)
+	require.NoError(t, err)
+	_, err = legacy.Exec(`INSERT INTO response_sessions(id,messages_json,created_at,last_access_at,version) VALUES ('legacy','[{"type":"message","content":"old"}]',1,?,1)`, time.Now().Unix())
+	require.NoError(t, err)
+	require.NoError(t, legacy.Close())
+	backup, err := os.ReadFile(dbPath)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(backupPath, backup, 0600))
+
+	store, err := newSQLiteStore(dbPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = store.close() })
 	session, err := store.load(ctx, `WHERE rs.id=?`, "legacy")
 	require.NoError(t, err)
 	requireContents(t, session.Messages, "old")
@@ -96,6 +116,15 @@ func TestLegacyJSONRowMigratesOnFirstCommit(t *testing.T) {
 	require.NoError(t, store.db.QueryRow(`SELECT history_format, messages_json FROM response_sessions WHERE id='legacy'`).Scan(&format, &messages))
 	require.Equal(t, historyFormatItems, format)
 	require.Equal(t, "[]", messages)
+
+	// 回退须读升级前的备份。旧查询在新库中只会看到上面断言的空数组。
+	rollback, err := sqlitedb.Open(backupPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = rollback.Close() })
+	require.NoError(t, rollback.QueryRow(`SELECT messages_json FROM response_sessions WHERE id='legacy'`).Scan(&messages))
+	history, err := decodeSessionHistory(messages)
+	require.NoError(t, err)
+	requireContents(t, history, "old")
 }
 
 // 同一父版本的第二次提交另存为分支，分支持有完整历史，原会话不受影响。

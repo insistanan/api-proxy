@@ -16,6 +16,7 @@ import (
 type Turn struct {
 	Snapshot      *Session
 	manager       *SessionManager
+	independent   bool
 	once          sync.Once
 	snapshotBytes int
 }
@@ -66,7 +67,7 @@ func (sm *SessionManager) beginTurn(ctx context.Context, previous, conversationI
 	sm.mu.Lock()
 	sm.activeSnapshotBytes += size
 	sm.mu.Unlock()
-	return &Turn{Snapshot: current, manager: sm, snapshotBytes: size}, nil
+	return &Turn{Snapshot: current, manager: sm, independent: independent, snapshotBytes: size}, nil
 }
 
 func (t *Turn) Close() {
@@ -92,7 +93,7 @@ func (t *Turn) Commit(ctx context.Context, items []types.ResponsesItem, tokens i
 	if t == nil {
 		return fmt.Errorf("请求缺少历史快照")
 	}
-	return t.manager.commitSnapshot(ctx, t.Snapshot, items, tokens, vision, responseID, owner, replace)
+	return t.manager.commitSnapshot(ctx, t.Snapshot, items, tokens, vision, responseID, owner, replace, t.independent)
 }
 
 func (sm *SessionManager) DeleteWithRecords(ctx context.Context, id string, db *sql.DB, remove func(*sql.Tx) error) error {

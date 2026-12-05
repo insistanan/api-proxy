@@ -318,7 +318,7 @@ func cloneResponsesItems(items []types.ResponsesItem) ([]types.ResponsesItem, er
 	return copied, nil
 }
 
-func (sm *SessionManager) commitSnapshot(ctx context.Context, current *Session, items []types.ResponsesItem, tokens int, vision bool, responseID, owner string, replace bool) error {
+func (sm *SessionManager) commitSnapshot(ctx context.Context, current *Session, items []types.ResponsesItem, tokens int, vision bool, responseID, owner string, replace, independent bool) error {
 	if current == nil {
 		return fmt.Errorf("会话快照不能为空")
 	}
@@ -366,7 +366,9 @@ func (sm *SessionManager) commitSnapshot(ctx context.Context, current *Session, 
 	sm.mu.RUnlock()
 	// 克隆不改变条目结构，记账在发布前只算一次；预算不足的历史直接持久化，不进缓存。
 	size := sessionCacheBytes(&next)
-	cacheHistory := sm.store == nil || budget <= 0 || size <= budget
+	// 独立轮次（无 previous_response_id）每轮都是完整历史副本，且不会被旧 response 引用，
+	// 提交后只落盘、不常驻缓存，避免同一对话随轮次线性堆积内存；需要时从 SQLite 重载。
+	cacheHistory := sm.store == nil || (!independent && (budget <= 0 || size <= budget))
 	originalIDBytes := len(next.ID)
 	// 所有权随提交转移：调用方快照本就是请求独占的深拷贝（缓存命中 cloneSession，
 	// 冷加载直接移交），新增 items 同样归请求所有，Commit 后不得再改动其中的容器。
