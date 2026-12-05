@@ -3,6 +3,7 @@ package middleware
 import (
 	"log"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -10,7 +11,9 @@ import (
 	"insistanan/api-proxy/internal/infra/config"
 )
 
-// 默认跳过日志的路径前缀（仅 GET 请求）
+// 默认跳过日志的路径前缀（仅 GET 请求）。
+// 这些端点由前端按秒级周期轮询，访问日志与 Auth-Success 只会淹没真实故障，
+// 因此统一静默；/api/forest/ 与 /api/conversations 为前端定时刷新入口。
 var defaultSkipPrefixes = []string{
 	"/api/messages/channels",
 	"/api/responses/channels",
@@ -18,7 +21,13 @@ var defaultSkipPrefixes = []string{
 	"/api/messages/global/stats",
 	"/api/responses/global/stats",
 	"/api/gemini/global/stats",
+	"/api/security/gate/pending",
+	"/api/forest/",
 }
+
+// defaultSkipPaths 是只静默列表入口本身的路径：会话详情 GET 仍保留访问日志，
+// 便于审计"看过哪个会话"，而列表每 3 秒刷新一次，静默后不影响定位。
+var defaultSkipPaths = []string{"/api/conversations"}
 
 // ReleaseRequestData 必须放在最外层，等其他中间件收尾后再释放请求数据。
 // Gin 入池时不会清空 Request 和 Keys，不能让空闲 Context 继续持有正文和会话快照。
@@ -42,7 +51,7 @@ func FilteredLogger(envCfg *config.EnvConfig, skipPrefixes ...string) gin.Handle
 	}
 
 	return func(c *gin.Context) {
-		if envCfg.QuietPollingLogs && isSilentRequest(c, skipPrefixes) {
+		if envCfg.QuietPollingLogs && isDefaultSilentRequest(c, skipPrefixes) {
 			c.Next()
 			return
 		}
@@ -80,4 +89,16 @@ func isSilentRequest(c *gin.Context, skipPrefixes []string) bool {
 		}
 	}
 	return false
+}
+
+// isDefaultSilentRequest 在默认静默名单上判断：前缀列表之外，
+// 还额外静默只匹配入口本身的 defaultSkipPaths。
+func isDefaultSilentRequest(c *gin.Context, skipPrefixes []string) bool {
+	if isSilentRequest(c, skipPrefixes) {
+		return true
+	}
+	if c.Request.Method != http.MethodGet {
+		return false
+	}
+	return slices.Contains(defaultSkipPaths, strings.TrimSuffix(c.Request.URL.Path, "/"))
 }

@@ -89,7 +89,7 @@ func AdminAuthMiddleware(envCfg *config.EnvConfig) gin.HandlerFunc {
 
 		// 认证成功 - 记录日志(可选，根据日志级别)
 		// 如果启用了 QuietPollingLogs，则静默轮询端点日志
-		if envCfg.ShouldLog("info") && !(envCfg.QuietPollingLogs && isPollingEndpoint(c.Request.URL.Path)) {
+		if envCfg.ShouldLog("info") && (!envCfg.QuietPollingLogs || !isPollingEndpoint(c)) {
 			log.Printf("[Auth-Success] IP: %s | Path: %s | Time: %s", clientIP, requestRoute(c), timestamp)
 		}
 
@@ -97,23 +97,11 @@ func AdminAuthMiddleware(envCfg *config.EnvConfig) gin.HandlerFunc {
 	}
 }
 
-// isPollingEndpoint 判断是否为轮询端点（前缀匹配，兼容 query string 和尾部斜杠）
-// 复用 defaultSkipPrefixes 保持与 FilteredLogger 一致
-func isPollingEndpoint(path string) bool {
-	// 移除 query string
-	if idx := strings.Index(path, "?"); idx != -1 {
-		path = path[:idx]
-	}
-	// 移除尾部斜杠
-	path = strings.TrimSuffix(path, "/")
-
-	// 复用 logger.go 中的 defaultSkipPrefixes
-	for _, prefix := range defaultSkipPrefixes {
-		if strings.HasPrefix(path, prefix) {
-			return true
-		}
-	}
-	return false
+// isPollingEndpoint 判断是否为轮询端点。
+// 复用 FilteredLogger 的静默判定，避免两处名单分叉：OPTIONS、健康检查
+// 与默认静默名单内的 GET 请求都不写 Auth-Success。
+func isPollingEndpoint(c *gin.Context) bool {
+	return isDefaultSilentRequest(c, defaultSkipPrefixes)
 }
 
 // isFrontendStaticResource 判断是否为已注册的前端静态资源路径。
