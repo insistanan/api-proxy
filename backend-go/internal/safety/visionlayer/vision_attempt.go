@@ -10,10 +10,12 @@ import (
 	"insistanan/api-proxy/internal/orchestration/scheduler"
 	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/providers"
+	"insistanan/api-proxy/internal/protocol/tokenusage"
 	"insistanan/api-proxy/internal/protocol/types"
 	"insistanan/api-proxy/internal/protocol/visionmedia"
 	"insistanan/api-proxy/internal/storage/metrics"
 	"io"
+	"log"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -295,37 +297,34 @@ func recordVisionAttempt(
 	if store == nil {
 		return
 	}
+	tokens, err := tokenusage.AttemptNumbers(usage)
+	if err != nil {
+		log.Printf("[Vision-Usage] requestId=%s 用量数据异常: %v", requestID, err)
+	}
 	store.Record(&metrics.ChannelLog{
-		RequestID:    requestID,
-		AttemptID:    fmt.Sprintf("%s-%d", requestID, time.Now().UnixNano()),
-		Timestamp:    time.Now().Format(time.RFC3339Nano),
-		Status:       status,
-		StatusCode:   statusCode,
-		Success:      success,
-		DurationMs:   time.Since(startedAt).Milliseconds(),
-		APIType:      "VisionLayer",
-		Model:        model,
-		InputTokens:  usageInputTokens(usage),
-		OutputTokens: usageOutputTokens(usage),
-		ChannelIndex: selection.ChannelIndex,
-		ChannelName:  upstream.Name,
-		BaseURL:      baseURL,
-		KeyMask:      codec.MaskAPIKey(apiKey),
-		ErrorType:    errorType,
-		ErrorMessage: truncateErrorBody([]byte(errorMessage)),
-		Retried:      retried,
-		Stream:       false,
+		RequestID:           requestID,
+		AttemptID:           fmt.Sprintf("%s-%d", requestID, time.Now().UnixNano()),
+		Timestamp:           time.Now().Format(time.RFC3339Nano),
+		Status:              status,
+		StatusCode:          statusCode,
+		Success:             success,
+		DurationMs:          time.Since(startedAt).Milliseconds(),
+		APIType:             "VisionLayer",
+		Model:               model,
+		InputTokens:         int(tokens.Input),
+		InputTotalTokens:    tokens.InputTotal,
+		OutputTokens:        usageOutputTokens(usage),
+		CacheCreationTokens: int(tokens.CacheCreation),
+		CacheReadTokens:     int(tokens.CacheRead),
+		ChannelIndex:        selection.ChannelIndex,
+		ChannelName:         upstream.Name,
+		BaseURL:             baseURL,
+		KeyMask:             codec.MaskAPIKey(apiKey),
+		ErrorType:           errorType,
+		ErrorMessage:        truncateErrorBody([]byte(errorMessage)),
+		Retried:             retried,
+		Stream:              false,
 	})
-}
-
-func usageInputTokens(usage *types.Usage) int {
-	if usage == nil {
-		return 0
-	}
-	if usage.InputTokens > 0 {
-		return usage.InputTokens
-	}
-	return usage.PromptTokens
 }
 
 func usageOutputTokens(usage *types.Usage) int {

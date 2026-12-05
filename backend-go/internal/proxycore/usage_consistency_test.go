@@ -14,19 +14,21 @@ import (
 	"insistanan/api-proxy/internal/storage/usageledger"
 )
 
-// 一次尝试的输入总量必须在请求日志与用量账本里是同一个值：
-// 两处都从 tokenusage.AttemptNumbers 取数，任何一处各自重算都会分叉。
+// 一次尝试的输入总量必须在请求日志、渠道日志与用量账本里是同一个值：
+// 三处都从 tokenusage.AttemptNumbers 取数，任何一处各自重算都会分叉。
 func TestAttemptInputTotalMatchesLedgerAndRequestLog(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		usage *types.Usage
+		want  int64
 	}{
-		{"上游报告总量", &types.Usage{InputTokens: 400, InputTotalTokens: 1000, CacheReadInputTokens: 600, OutputTokens: 50}},
-		{"上游缺总量按各项估算", &types.Usage{InputTokens: 400, CacheReadInputTokens: 600, OutputTokens: 50}},
+		{"上游报告总量", &types.Usage{InputTokens: 400, InputTotalTokens: 1000, CacheReadInputTokens: 600, OutputTokens: 50}, 1000},
+		{"上游缺总量按各项估算", &types.Usage{InputTokens: 400, CacheReadInputTokens: 600, OutputTokens: 50}, 1000},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			logStore := setupLifecycleLogStore(t)
 			requestLogs := metrics.NewRequestLogStore(logStore)
+			channelLogs := metrics.NewChannelLogStore()
 
 			dbPath := filepath.Join(t.TempDir(), "usage.db")
 			ledger, err := usageledger.Open(dbPath)
@@ -41,13 +43,21 @@ func TestAttemptInputTotalMatchesLedgerAndRequestLog(t *testing.T) {
 				upstream: &config.UpstreamConfig{},
 			}
 
-			finishAttempt(c, AttemptLogContext{RequestLogStore: requestLogs}, nil, "Messages", "req-usage",
+			finishAttempt(c, AttemptLogContext{LogStore: channelLogs, RequestLogStore: requestLogs}, nil, "Messages", "req-usage",
 				"https://example.invalid", "key", "completed", 200, true, start, "", "", false, false, tc.usage)
 
 			require.NoError(t, logStore.Flush())
 			entries, err := requestLogs.List(metrics.RequestLogListOptions{Limit: 10})
 			require.NoError(t, err)
 			require.Len(t, entries, 1)
+			require.Equal(t, tc.want, entries[0].InputTotalTokens)
+
+			recorded := channelLogs.Get(0)
+			require.Len(t, recorded, 1)
+			require.Equal(t, entries[0].InputTotalTokens, recorded[0].InputTotalTokens)
+			require.Equal(t, entries[0].InputTokens, recorded[0].InputTokens)
+			require.Equal(t, entries[0].CacheReadTokens, recorded[0].CacheReadTokens)
+			require.Equal(t, entries[0].CacheCreationTokens, recorded[0].CacheCreationTokens)
 
 			// Close 会排空账本队列，重新打开后再读，避免依赖后台刷新节奏。
 			require.NoError(t, ledger.Close())

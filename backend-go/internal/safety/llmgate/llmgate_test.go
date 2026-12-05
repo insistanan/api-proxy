@@ -551,6 +551,14 @@ func TestCallClaudeUpstream(t *testing.T) {
 	if recorded.ParentRequestID != "request-1" || recorded.ConversationID != "conversation-1" || recorded.APIType != "cmd_gate" || !recorded.Success {
 		t.Fatalf("复核日志应关联原请求与原会话: %+v", recorded)
 	}
+	if recorded.InputTokens != 10 || recorded.InputTotalTokens != 10 {
+		t.Fatalf("请求日志应写入归一输入口径: %+v", recorded)
+	}
+	// 渠道日志与请求日志共用 tokenusage.AttemptNumbers，界面展示的也是同一份总量。
+	channelLogs := sch.GetChannelLogStore(scheduler.ChannelKindMessages).Get(0)
+	if len(channelLogs) != 1 || channelLogs[0].InputTokens != 10 || channelLogs[0].InputTotalTokens != 10 {
+		t.Fatalf("渠道日志应写入归一输入口径: %+v", channelLogs)
+	}
 	// 非 cmd_gate 的内部调用开启正文日志时记录提交内容、上游请求和响应。
 	if _, err := caller.Call(context.Background(), "", Prompt{
 		Messages: []PromptMessage{{Role: "user", Content: "assistant ping"}},

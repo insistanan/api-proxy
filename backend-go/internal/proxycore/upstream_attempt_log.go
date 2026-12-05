@@ -120,6 +120,7 @@ func recordAttemptLog(
 			APIType:               apiType,
 			Model:                 logCtx.Model,
 			InputTokens:           int(tokens.Input),
+			InputTotalTokens:      tokens.InputTotal,
 			OutputTokens:          usageOutputTokens(usage),
 			CacheCreationTokens:   int(tokens.CacheCreation),
 			CacheReadTokens:       int(tokens.CacheRead),

@@ -5,6 +5,7 @@ import { api, type ApiTab, type Channel, type ChannelLogEntry } from '@/api'
 import { useChartColors } from '@/shared/theme'
 import { formatDateTimeOr, formatShortDateTime } from '@/shared/utils/datetime'
 import { formatCompactNumber, formatDuration, formatNumber } from '@/shared/utils/format'
+import { totalInputTokens } from '@/shared/utils/tokens'
 
 const trendModes = [
   { value: 'traffic', label: '请求' },
@@ -18,7 +19,7 @@ type LogTrendBucket = {
   x: number
   success: number
   unfinished: number
-  inputTokens: number
+  inputTotalTokens: number
   outputTokens: number
   cacheCreationTokens: number
   cacheReadTokens: number
@@ -44,14 +45,14 @@ function computeLogStats(records: ChannelLogEntry[]) {
     let bucket = buckets.get(x)
     if (!bucket) {
       bucket = {
-        x, success: 0, unfinished: 0, inputTokens: 0, outputTokens: 0,
+        x, success: 0, unfinished: 0, inputTotalTokens: 0, outputTokens: 0,
         cacheCreationTokens: 0, cacheReadTokens: 0, durationMs: 0, durationCount: 0
       }
       buckets.set(x, bucket)
     }
     if (log.success) bucket.success++
     else bucket.unfinished++
-    bucket.inputTokens += log.inputTokens ?? 0
+    bucket.inputTotalTokens += logInputTotalTokens(log)
     bucket.outputTokens += log.outputTokens ?? 0
     bucket.cacheCreationTokens += log.cacheCreationTokens ?? 0
     bucket.cacheReadTokens += log.cacheReadTokens ?? 0
@@ -145,6 +146,11 @@ const formatLogError = (log: ChannelLogEntry): string => {
   return [log.errorType, log.errorMessage].filter(Boolean).join('\n') || '--'
 }
 
+// 输入总量优先取后端归一值；旧记录没有该字段时按单条缓存明细回退，
+// 不能在加总后再套公式——同一窗口常混有总量式与未缓存式上游。
+const logInputTotalTokens = (log: ChannelLogEntry): number =>
+  log.inputTotalTokens ?? totalInputTokens(log.inputTokens, log.cacheReadTokens, log.cacheCreationTokens)
+
 export function useChannelLogs(props: { channelType: ApiTab }) {
   const showLogsDialog = ref(false)
   const logsChannel = ref<Channel | null>(null)
@@ -165,7 +171,7 @@ export function useChannelLogs(props: { channelType: ApiTab }) {
     })
     switch (trendMode.value) {
       case 'tokens':
-        return [series('输入', point => point.inputTokens), series('输出', point => point.outputTokens)]
+        return [series('输入', point => point.inputTotalTokens), series('输出', point => point.outputTokens)]
       case 'cache':
         return [series('读取', point => point.cacheReadTokens), series('写入', point => point.cacheCreationTokens)]
       case 'duration':
@@ -213,6 +219,6 @@ export function useChannelLogs(props: { channelType: ApiTab }) {
     showLogsDialog, logsChannel, channelLogs, isLoadingLogs, logsError,
     trendMode, trendModes, logSummary, logTrendSeries, logTrendChartOptions, openLogsDialog, closeLogsDialog,
     formatLogTime, getLogStatusColor, formatLogStatus, formatLogBaseUrl,
-    formatLogError
+    formatLogError, logInputTotalTokens
   }
 }

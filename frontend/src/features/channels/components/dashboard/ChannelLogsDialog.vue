@@ -52,7 +52,7 @@
               <th>时间</th>
               <th>状态</th>
               <th>模型</th>
-              <th class="log-number-heading">Token<span class="log-heading-note">输入 / 输出</span></th>
+              <th class="log-number-heading">Token<span class="log-heading-note">输入总量 / 输出</span></th>
               <th class="log-number-heading">缓存 Token<span class="log-heading-note">读取 / 写入</span></th>
               <th class="log-number-heading">耗时</th>
               <th class="log-detail-heading">详情</th>
@@ -75,7 +75,7 @@
                   <div class="log-cell-note">{{ log.stream ? '流式' : '非流式' }}<span v-if="log.retried"> · 重试</span></div>
                 </td>
                 <td class="log-number-cell">
-                  <span class="log-token-pair"><span>{{ formatTokenCount(log.inputTokens) }}</span><span class="log-pair-divider">/</span><span>{{ formatTokenCount(log.outputTokens) }}</span></span>
+                  <span class="log-token-pair"><span>{{ formatTokenCount(logInputTotalTokens(log)) }}</span><span class="log-pair-divider">/</span><span>{{ formatTokenCount(log.outputTokens) }}</span></span>
                 </td>
                 <td class="log-number-cell">
                   <span class="log-token-pair"><span>{{ formatTokenCount(log.cacheReadTokens) }}</span><span class="log-pair-divider">/</span><span>{{ formatTokenCount(log.cacheCreationTokens) }}</span></span>
@@ -101,6 +101,7 @@
                     <div><dt>请求时间</dt><dd>{{ formatDateTime(log.timestamp) }}</dd></div>
                     <div><dt>请求 ID</dt><dd>{{ log.requestId || '未记录' }}</dd></div>
                     <div><dt>尝试 ID</dt><dd>{{ log.attemptId }}</dd></div>
+                    <div><dt>输入总量</dt><dd>{{ formatTokenCount(logInputTotalTokens(log)) }}（未缓存 {{ formatTokenCount(log.inputTokens) }}）</dd></div>
                     <div v-if="(log.cacheCreation5mTokens || 0) + (log.cacheCreation1hTokens || 0) > 0">
                       <dt>缓存写入明细</dt><dd>5m {{ formatTokenCount(log.cacheCreation5mTokens) }} · 1h {{ formatTokenCount(log.cacheCreation1hTokens) }}</dd>
                     </div>
@@ -139,7 +140,7 @@ const {
   showLogsDialog, logsChannel, channelLogs, isLoadingLogs, logsError,
   trendMode, trendModes, logSummary, logTrendSeries, logTrendChartOptions, closeLogsDialog,
   formatLogTime, getLogStatusColor, formatLogStatus,
-  formatLogError
+  formatLogError, logInputTotalTokens
 } = props.viewer
 
 const expandedAttemptId = ref<string | null>(null)

@@ -15,6 +15,8 @@ export interface ChannelLogEntry {
   apiType: string
   model?: string
   inputTokens?: number
+  // 输入总量（含缓存），与后端 tokenusage.AttemptNumbers 同口径；旧记录没有该字段。
+  inputTotalTokens?: number
   outputTokens?: number
   cacheCreationTokens?: number
   cacheReadTokens?: number
@@ -47,8 +49,6 @@ export interface RequestLogEntry extends ChannelLogEntry {
   resolvedModel?: string
   transform?: string
   cacheTTL?: string
-  // 上游报告的输入总量（含缓存），仅请求日志记录；渠道日志没有该字段。
-  inputTotalTokens?: number
   tpm?: number
   tps?: number
   conversationId?: string

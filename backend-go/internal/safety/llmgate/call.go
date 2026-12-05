@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"slices"
 	"strings"
@@ -19,6 +20,7 @@ import (
 	"insistanan/api-proxy/internal/orchestration/scheduler"
 	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/providers"
+	"insistanan/api-proxy/internal/protocol/tokenusage"
 	"insistanan/api-proxy/internal/protocol/types"
 	"insistanan/api-proxy/internal/safety/sensitive"
 	"insistanan/api-proxy/internal/storage/logger"
@@ -686,26 +688,33 @@ func (c *Caller) recordAttempt(
 		return
 	}
 	trace.recorded = true
+	tokens, err := tokenusage.AttemptNumbers(usage)
+	if err != nil {
+		log.Printf("[LLMGate-Usage] requestId=%s 用量数据异常: %v", trace.RequestID, err)
+	}
 	entry := metrics.ChannelLog{
-		RequestID:    trace.RequestID,
-		AttemptID:    attemptID,
-		Timestamp:    time.Now().Format(time.RFC3339Nano),
-		Status:       status,
-		StatusCode:   statusCode,
-		Success:      success,
-		DurationMs:   time.Since(startedAt).Milliseconds(),
-		APIType:      trace.APIType,
-		Model:        model,
-		InputTokens:  usageInputTokens(usage),
-		OutputTokens: usageOutputTokens(usage),
-		ChannelIndex: selection.ChannelIndex,
-		ChannelName:  upstream.Name,
-		BaseURL:      baseURL,
-		KeyMask:      codec.MaskAPIKey(apiKey),
-		ErrorType:    errorType,
-		ErrorMessage: truncateBody([]byte(redactCallText(errorMessage, apiKey))),
-		Retried:      retried,
-		Stream:       false,
+		RequestID:           trace.RequestID,
+		AttemptID:           attemptID,
+		Timestamp:           time.Now().Format(time.RFC3339Nano),
+		Status:              status,
+		StatusCode:          statusCode,
+		Success:             success,
+		DurationMs:          time.Since(startedAt).Milliseconds(),
+		APIType:             trace.APIType,
+		Model:               model,
+		InputTokens:         int(tokens.Input),
+		InputTotalTokens:    tokens.InputTotal,
+		OutputTokens:        usageOutputTokens(usage),
+		CacheCreationTokens: int(tokens.CacheCreation),
+		CacheReadTokens:     int(tokens.CacheRead),
+		ChannelIndex:        selection.ChannelIndex,
+		ChannelName:         upstream.Name,
+		BaseURL:             baseURL,
+		KeyMask:             codec.MaskAPIKey(apiKey),
+		ErrorType:           errorType,
+		ErrorMessage:        truncateBody([]byte(redactCallText(errorMessage, apiKey))),
+		Retried:             retried,
+		Stream:              false,
 	}
 	if store := c.ChannelScheduler.GetChannelLogStore(selection.Kind); store != nil {
 		store.Record(&entry)
@@ -725,40 +734,33 @@ func (c *Caller) recordAttempt(
 			}
 		}
 		store.Record(metrics.RequestLogEntry{
-			Availability:    sample,
-			RequestID:       entry.RequestID,
-			AttemptID:       entry.AttemptID,
-			Timestamp:       entry.Timestamp,
-			APIType:         entry.APIType,
-			Status:          entry.Status,
-			StatusCode:      entry.StatusCode,
-			Success:         entry.Success,
-			DurationMs:      entry.DurationMs,
-			Model:           entry.Model,
-			ResolvedModel:   entry.Model,
-			InputTokens:     entry.InputTokens,
-			OutputTokens:    entry.OutputTokens,
-			ChannelIndex:    entry.ChannelIndex,
-			ChannelName:     entry.ChannelName,
-			BaseURL:         entry.BaseURL,
-			KeyMask:         entry.KeyMask,
-			ErrorType:       entry.ErrorType,
-			ErrorMessage:    entry.ErrorMessage,
-			Retried:         entry.Retried,
-			ConversationID:  trace.ConversationID,
-			ParentRequestID: trace.ParentRequestID,
+			Availability:        sample,
+			RequestID:           entry.RequestID,
+			AttemptID:           entry.AttemptID,
+			Timestamp:           entry.Timestamp,
+			APIType:             entry.APIType,
+			Status:              entry.Status,
+			StatusCode:          entry.StatusCode,
+			Success:             entry.Success,
+			DurationMs:          entry.DurationMs,
+			Model:               entry.Model,
+			ResolvedModel:       entry.Model,
+			InputTokens:         entry.InputTokens,
+			InputTotalTokens:    entry.InputTotalTokens,
+			OutputTokens:        entry.OutputTokens,
+			CacheCreationTokens: entry.CacheCreationTokens,
+			CacheReadTokens:     entry.CacheReadTokens,
+			ChannelIndex:        entry.ChannelIndex,
+			ChannelName:         entry.ChannelName,
+			BaseURL:             entry.BaseURL,
+			KeyMask:             entry.KeyMask,
+			ErrorType:           entry.ErrorType,
+			ErrorMessage:        entry.ErrorMessage,
+			Retried:             entry.Retried,
+			ConversationID:      trace.ConversationID,
+			ParentRequestID:     trace.ParentRequestID,
 		})
 	}
-}
-
-func usageInputTokens(usage *types.Usage) int {
-	if usage == nil {
-		return 0
-	}
-	if usage.InputTokens > 0 {
-		return usage.InputTokens
-	}
-	return usage.PromptTokens
 }
 
 func usageOutputTokens(usage *types.Usage) int {

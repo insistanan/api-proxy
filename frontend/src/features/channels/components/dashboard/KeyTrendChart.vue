@@ -52,7 +52,7 @@ import UiIcon from '@/shared/ui/icon/Icon.vue'
 import { ref, shallowRef, computed, watch, onMounted, onUnmounted } from 'vue'
 import VueApexCharts from 'vue3-apexcharts'
 import type { ApexOptions } from 'apexcharts'
-import { channelApiByType, type ChannelKeyMetricsHistoryResponse } from '@/api'
+import { channelApiByType, type ChannelKeyMetricsHistoryResponse, type KeyHistoryDataPoint } from '@/api'
 import type { ApiTab } from '@/features/channels/services/channel-api'
 import { useAutoRefresh } from '@/shared/composables/useAutoRefresh'
 import { useChartPreference, type ChartDuration } from '@/shared/composables/useChartPreference'
@@ -70,9 +70,17 @@ const props = defineProps<{
 }>()
 
 const trendMetrics = {
-  traffic: [{ label: '', field: 'requestCount' }],
-  tokens: [{ label: 'Input', field: 'inputTokens' }, { label: 'Output', field: 'outputTokens' }],
-  cache: [{ label: 'Cache Read', field: 'cacheReadTokens' }, { label: 'Cache Write', field: 'cacheCreationTokens' }]
+  traffic: [{ label: '', value: (point: KeyHistoryDataPoint) => point.requestCount }],
+  // 输入曲线使用后端逐条归一后的输入总量：原始 inputTokens 在不同上游口径下
+  // 有的含缓存、有的只是未缓存余量，混在同一桶里无法比较；旧记录缺总量时按单条明细回退。
+  tokens: [
+    { label: 'Input', value: (point: KeyHistoryDataPoint) => point.totalInputTokens ?? totalInputTokens(point.inputTokens, point.cacheReadTokens, point.cacheCreationTokens) },
+    { label: 'Output', value: (point: KeyHistoryDataPoint) => point.outputTokens }
+  ],
+  cache: [
+    { label: 'Cache Read', value: (point: KeyHistoryDataPoint) => point.cacheReadTokens },
+    { label: 'Cache Write', value: (point: KeyHistoryDataPoint) => point.cacheCreationTokens }
+  ]
 } as const
 type ViewMode = keyof typeof trendMetrics
 
@@ -296,8 +304,8 @@ const buildDualTooltip = ({ seriesIndex, dataPointIndex, w }: any): string => {
     }) || []
     if (matchingPoints.length > 0) {
       const aggregated = matchingPoints.reduce((acc, dp) => {
-        acc.val1 += dp[first.field]
-        acc.val2 += dp[second.field]
+        acc.val1 += first.value(dp)
+        acc.val2 += second.value(dp)
         if (dp.model) acc.models.push(dp.model)
         return acc
       }, { val1: 0, val2: 0, models: [] as string[] })
@@ -434,9 +442,9 @@ const chartSeries = computed(() => {
   const keys = historyData.value?.keys
   if (!keys) return []
   const metrics = trendMetrics[selectedView.value]
-  return keys.flatMap(key => metrics.map(({ label, field }) => ({
+  return keys.flatMap(key => metrics.map(({ label, value }) => ({
     name: label ? `${key.keyMask} ${label}` : key.keyMask,
-    data: key.dataPoints.map(point => ({ x: new Date(point.timestamp).getTime(), y: point[field] }))
+    data: key.dataPoints.map(point => ({ x: new Date(point.timestamp).getTime(), y: value(point) }))
   })))
 })
 
