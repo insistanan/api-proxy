@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/tidwall/gjson"
+	"insistanan/api-proxy/internal/infra/utils"
 	"insistanan/api-proxy/internal/protocol/contract"
 	"insistanan/api-proxy/internal/protocol/types"
 )
@@ -166,7 +167,7 @@ func (s *Stream) feedResponses(root gjson.Result, payload []byte) ([]types.Gemin
 	}
 	eventType := root.Get("type").String()
 	if eventType == "response.failed" || root.Get("response.status").String() == "failed" {
-		return nil, fmt.Errorf("上游流返回错误: %s", payload)
+		return nil, fmt.Errorf("上游流返回错误: %s", utils.TruncateErrorPayload(string(payload)))
 	}
 
 	var chunks []types.GeminiStreamChunk

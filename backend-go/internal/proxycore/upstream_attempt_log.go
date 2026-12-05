@@ -182,6 +182,10 @@ func truncateLogMessage(message string, limit int) string {
 	return utils.TruncateRunes(strings.TrimSpace(codec.RedactSensitivePlaceholdersForLog(message)), limit)
 }
 
+// proxycoreLogErrorLimit 是响应处理失败日志的回显上限：错误已可能带上游正文，
+// 保留首部足够定位，避免单条日志过长。
+const proxycoreLogErrorLimit = 2048
+
 const (
 	// 上游缓冲后一次性吐出正文时，durationMs - firstTokenMs 极短，除算会产生数万 tok/s 假象。
 	minTPSGenerationMs = int64(200)

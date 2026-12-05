@@ -9,7 +9,6 @@ import (
 	"insistanan/api-proxy/internal/infra/upstreamcontrol"
 	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"insistanan/api-proxy/internal/orchestration/proxy"
-	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/providers"
 	"insistanan/api-proxy/internal/protocol/types"
 	"insistanan/api-proxy/internal/storage/logger"
@@ -240,7 +239,7 @@ func (step candidateAttempt) deliverResponse(resp *http.Response) (UpstreamAttem
 			lifecycle.finalizeFailed()
 			shouldRetryResponseProcessing := !c.Writer.Written()
 			finishAttempt(c, logCtx, upstream, apiType, requestLogID, currentBaseURL, apiKey, "failed", failureStatus, false, attemptStart, "response_processing", err.Error(), shouldRetryResponseProcessing, isStream, usage)
-			log.Printf("[%s-Key] 警告: 响应处理失败: %s", apiType, codec.RedactSensitivePlaceholdersForLog(err.Error()))
+			log.Printf("[%s-Key] 警告: 响应处理失败: %s", apiType, truncateLogMessage(err.Error(), proxycoreLogErrorLimit))
 			if shouldRetryResponseProcessing {
 				retryState.MarkKeyFailed(apiKey)
 				endpointFailure := true

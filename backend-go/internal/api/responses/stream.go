@@ -18,6 +18,7 @@ import (
 	"insistanan/api-proxy/internal/dialogue/session"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/infra/upstreamreq"
+	"insistanan/api-proxy/internal/infra/utils"
 	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/converters"
 	respitems "insistanan/api-proxy/internal/protocol/items"
@@ -717,7 +718,7 @@ func inspectResponsesStreamEvent(event string, enableLog bool) (info responsesSt
 		if proxycore.IsUpstreamModelCapacityError([]byte(payload)) {
 			firstErr = proxycore.NewRetrySameCandidateError(ErrEmptyStreamResponse)
 		} else {
-			firstErr = fmt.Errorf("upstream stream failed: %s", payload)
+			firstErr = fmt.Errorf("upstream stream failed: %s", utils.TruncateErrorPayload(payload))
 		}
 	}
 	return info, firstErr

@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/tidwall/gjson"
 	"insistanan/api-proxy/internal/infra/upstreamreq"
+	"insistanan/api-proxy/internal/infra/utils"
 	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/contract"
 	"insistanan/api-proxy/internal/protocol/sse"
@@ -216,7 +217,8 @@ func (e *UpstreamStreamFailedError) Error() string {
 		return "upstream stream failed: model at capacity"
 	}
 	if e.Payload != "" {
-		return "upstream stream failed: " + e.Payload
+		// 错误消息会进入日志与响应处理日志，回显时截断；Payload 保留完整正文供分类使用。
+		return "upstream stream failed: " + utils.TruncateErrorPayload(e.Payload)
 	}
 	return "upstream stream failed"
 }

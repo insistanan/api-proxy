@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/tidwall/gjson"
+	"insistanan/api-proxy/internal/infra/utils"
 	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/contract"
 	"insistanan/api-proxy/internal/protocol/tokenusage"
@@ -47,7 +48,7 @@ func (s *Stream) Feed(payload []byte) ([]types.GeminiStreamChunk, error) {
 		return nil, err
 	}
 	if object["error"] != nil || object["type"] == "error" {
-		return nil, fmt.Errorf("上游流返回错误: %s", payload)
+		return nil, fmt.Errorf("上游流返回错误: %s", utils.TruncateErrorPayload(string(payload)))
 	}
 	root := gjson.ParseBytes(payload)
 	switch s.protocol {

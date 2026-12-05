@@ -11,6 +11,7 @@ import (
 	"insistanan/api-proxy/internal/api/common"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/infra/upstreamreq"
+	"insistanan/api-proxy/internal/infra/utils"
 	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/tokenusage"
 	"insistanan/api-proxy/internal/protocol/types"
@@ -236,7 +237,7 @@ func parseUpstreamStreamObject(payload string) (map[string]interface{}, error) {
 		return nil, fmt.Errorf("上游 SSE 数据不是 JSON 对象")
 	}
 	if object["error"] != nil || object["type"] == "error" {
-		return nil, fmt.Errorf("上游流返回错误: %s", payload)
+		return nil, fmt.Errorf("上游流返回错误: %s", utils.TruncateErrorPayload(payload))
 	}
 	return object, nil
 }

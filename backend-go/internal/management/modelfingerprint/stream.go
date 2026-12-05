@@ -8,6 +8,7 @@ import (
 	"io"
 	"strings"
 
+	"insistanan/api-proxy/internal/infra/utils"
 	"insistanan/api-proxy/internal/protocol/codec"
 )
 
@@ -61,7 +62,7 @@ func readStream(ctx context.Context, body io.Reader, protocol string) (text, mod
 			return fmt.Errorf("上游流事件不是有效 JSON：%w", err)
 		}
 		if len(event.Error) > 0 && string(event.Error) != "null" {
-			return fmt.Errorf("上游流报告错误：%s", event.Error)
+			return fmt.Errorf("上游流报告错误：%s", utils.TruncateErrorPayload(string(event.Error)))
 		}
 		switch protocol {
 		case "responses":
@@ -74,7 +75,7 @@ func readStream(ctx context.Context, body io.Reader, protocol string) (text, mod
 				output.WriteString(finalText)
 				model, truncated, completed = finalModel, cut, true
 			case "response.failed", "error":
-				return fmt.Errorf("上游 Responses 流失败：%s", payload)
+				return fmt.Errorf("上游 Responses 流失败：%s", utils.TruncateErrorPayload(payload))
 			}
 		case "claude":
 			if event.Message.Model != "" {
@@ -107,7 +108,7 @@ func readStream(ctx context.Context, body io.Reader, protocol string) (text, mod
 				}
 				completed = true
 			case "error":
-				return fmt.Errorf("上游 Messages 流失败：%s", payload)
+				return fmt.Errorf("上游 Messages 流失败：%s", utils.TruncateErrorPayload(payload))
 			}
 		case "openai":
 			if event.Model != "" {

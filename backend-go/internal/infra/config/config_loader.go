@@ -98,19 +98,22 @@ func (cm *ConfigManager) loadConfig() error {
 	if err != nil {
 		return err
 	}
-	return cm.applyConfigDataLocked(data)
+	_, err = cm.applyConfigDataLocked(data)
+	return err
 }
 
 // applyConfigDataLocked 统一启动和热重载的校验、迁移回写与快照发布。
 // 摘要去重避免自身提交触发重复迁移；回写失败时保留旧快照。
-func (cm *ConfigManager) applyConfigDataLocked(data []byte) error {
+// published 表示本次是否真的发布了新快照（摘要未变或走回写路径时为 false），
+// 供热重载区分"配置真的变了"与每分钟的无变化重同步。
+func (cm *ConfigManager) applyConfigDataLocked(data []byte) (published bool, err error) {
 	digest := configDigest(data)
 	if digest == cm.persistedDigest {
-		return nil
+		return false, nil
 	}
 	candidate, needSave, err := cm.prepareCandidate(data)
 	if err != nil {
-		return err
+		return false, err
 	}
 	inheritRuntimePromotions(&candidate, cm.config)
 	// 历史 Key 存在指标库时，用库里的注册项补齐候选（配置文件里已不含它们）。
@@ -118,16 +121,19 @@ func (cm *ConfigManager) applyConfigDataLocked(data []byte) error {
 	if cm.historicalKeysReady && cm.historicalKeyStore != nil && !candidate.HistoricalKeysPending {
 		needsSync := false
 		if mergeErr := cm.mergeHistoricalKeysLocked(&candidate, &needsSync); mergeErr != nil {
-			return fmt.Errorf("读取历史 Key 失败，未发布新配置: %w", mergeErr)
+			return false, fmt.Errorf("读取历史 Key 失败，未发布新配置: %w", mergeErr)
 		}
 		candidate.HistoricalKeysPending = needsSync
 	}
 	if needSave || cm.historicalKeysReady && (candidate.HistoricalKeysPending || historicalKeysChanged(cm.config, candidate)) {
-		return cm.saveConfigRevisionLocked(candidate, digest)
+		if saveErr := cm.saveConfigRevisionLocked(candidate, digest); saveErr != nil {
+			return false, saveErr
+		}
+		return true, nil
 	}
 	cm.publishConfigLocked(candidate)
 	cm.persistedDigest = digest
-	return nil
+	return true, nil
 }
 
 // 仅无版本文件允许一对一模型映射；保留其余原始字段供严格解码报错。
@@ -329,10 +335,15 @@ func (cm *ConfigManager) reloadFromDisk() (reloadErr error) {
 	if err != nil {
 		return err
 	}
-	if err := cm.applyConfigDataLocked(data); err != nil {
+	published, err := cm.applyConfigDataLocked(data)
+	if err != nil {
 		return err
 	}
-	log.Printf("[Config-Watcher] 配置已重载")
+	// 每分钟 resync 会重复读到同一份配置；摘要未变时 applyConfigDataLocked
+	// 不会发布新快照，此时不能再报"配置已重载"，否则日志被空重载淹没。
+	if published {
+		log.Printf("[Config-Watcher] 配置已重载")
+	}
 	return nil
 }
 

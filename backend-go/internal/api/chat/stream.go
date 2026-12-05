@@ -12,6 +12,7 @@ import (
 	"insistanan/api-proxy/internal/api/common"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/infra/upstreamreq"
+	"insistanan/api-proxy/internal/infra/utils"
 	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/types"
 	"insistanan/api-proxy/internal/safety/pipeline"
@@ -156,7 +157,7 @@ func (s *chatStreamCompletion) consume(line string) error {
 		return fmt.Errorf("上游 Chat SSE 数据不是 JSON 对象")
 	}
 	if len(chunk.Error) > 0 && string(chunk.Error) != "null" {
-		return fmt.Errorf("上游 Chat 流返回错误: %s", payload)
+		return fmt.Errorf("上游 Chat 流返回错误: %s", utils.TruncateErrorPayload(payload))
 	}
 	for _, choice := range chunk.Choices {
 		finished := choice.FinishReason != "" && choice.FinishReason != "none" && choice.FinishReason != "null"
