@@ -20,7 +20,7 @@
 | `types/` | 前后端契约类型，不依赖业务服务 |
 | `styles/`、`styles/theme/` | Tailwind CSS 入口、基础样式、字体声明及主题令牌 |
 
-静态 favicon 和字体放 `frontend/public/`；需经 Vite 处理的资源放 `src/assets/`。
+静态 favicon 和字体放 `frontend/public/`；需经 Vite 处理的资源跟随所属 feature，跨 feature 共用时再建 `src/assets/`。
 
 业务文件跟随所属 feature，只创建实际需要的 views / components / services 等子目录。shared 不依赖 features、app 或业务 API 门面；跨模块编排放应用入口或 app。业务服务调用 shared HTTP 层，契约类型从 `@/types` 获取。
 

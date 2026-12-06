@@ -12,7 +12,7 @@ api-proxy is a self-hosted LLM API gateway for connecting to models, managing up
 - **Manage channels**: route by group, with failover, circuit breakers, and session affinity.
 - **Protect content**: off by default. Enable blocking or reversible redaction, and optionally use AI and human review for dangerous commands.
 - **See usage**: view runtime, request, and interception logs from SQLite in the admin UI, or query request records with `api-proxy logs`. Model fingerprinting is for reference only. Enable the usage journal for a yearly heatmap, daily receipts, and a forest.
-- **Set up clients**: configure Claude Code, Codex (the GPT page), OpenCode, pi-agent, and DSH, including client version overrides. Check for updates to Skills, distribute, back up, or translate them, and discover each client's MCP configuration in read-only mode.
+- **Set up clients**: configure Claude Code, Codex (the GPT page), OpenCode, pi-agent, and DSH, including client version overrides. Check for updates to Skills, distribute, back up, or translate them. Edit MCP servers in one place and turn them on or off per client.
 
 ## Quick Start
 
@@ -62,7 +62,7 @@ The binary is at `dist/api-proxy-go`. Set your access key and run it.
 | `LOG_LEVEL` | `info` | Runtime log level. The supplied Compose file sets it to `warn`. |
 | `LOG_TO_CONSOLE` | `false` | Also print runtime logs to the terminal. |
 
-Configuration and databases go in `.config/` under the working directory by default. Manage body capture, timeouts, body size limits, and CORS in Settings → Requests and Logs. Saved settings override their legacy environment variables. Restart after changing the log database path or metrics persistence.
+Configuration and databases go in `.config/` under the working directory by default. Manage body capture, timeouts, body size limits, and CORS in Settings → Requests and Logs. Saved settings override their legacy environment variables.
 
 ## Endpoints
 

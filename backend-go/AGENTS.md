@@ -17,13 +17,13 @@
 | `api/` | 代理与管理 HTTP 接入、SSE 写回；`api/admin/` 按业务域分包，`api/admin/shared` 放跨管理子包协作，`api/common` 放跨 API 子包共用能力；端点负责协议交付，纯转换留在 protocol |
 | `proxycore/` | 统一请求编排、上游尝试、故障转移与日志策略；context.go 定义强类型状态与交付端口，protocol.go 接收已认证请求 |
 | `clients/` | 客户端配置与文件操作、工具版本探测、插件后台任务；HTTP 入口统一在 api/clients，协同服务在下方子包中 |
-| `management/` | 管理支撑：channelcrud、modelcatalog、modelfingerprint（指定上游采样、后台任务与指纹评分）、forest（成长、岛屿与计时） |
-| `orchestration/` | scheduler、circuit、cachekeepalive（会话缓存保活）、proxy、ratelimit、urlhealth |
-| `protocol/` | converters、providers、prompt（无状态缓存断点与 Copilot 载荷转换）、contract、schema、codec、items、tokenusage、visionmedia、types |
+| `management/` | 管理支撑：channelcrud、modelcatalog、modelfingerprint（指定上游采样、后台任务与指纹评分）、modelsuggestions（渠道编辑页的模型建议库）、forest（成长、岛屿与计时） |
+| `orchestration/` | scheduler、circuit、cachekeepalive（会话缓存保活）、proxy、urlhealth |
+| `protocol/` | converters、providers、prompt（无状态缓存断点与 Copilot 载荷转换）、sse（结构化 SSE 事件编码）、contract、schema、codec、items、tokenusage、visionmedia、types |
 | `safety/` | sensitive、llmgate、pipeline、bodyfilter、mediasanitizer、visionlayer |
-| `dialogue/` | session、conversation、prompt |
+| `dialogue/` | session、conversation、prompt（rectifier 做 thinking 整流；cacheinject、copilotopt 转发 protocol/prompt）、`dialogue/internal/syncstate`（会话锁） |
 | `storage/` | logger、logbody、metrics、sqlitedb、atomicfile、usageledger |
-| `infra/` | config（`config_upstream_domains.go` 按身份、调度、模型路由、图片、Embeddings、视觉、思考与保活分域定义渠道字段，JSON 与字段访问不变）、conversion（协议构建所需的窄选项）、httpclient、upstreamreq、upstreamcontrol、availability、middleware、utils |
+| `infra/` | config（加载、校验、热重载与渠道字段分域）、conversion（协议构建所需的窄选项）、httpclient、upstreamreq、upstreamcontrol（共享准入、冷却与上游身份）、availability、middleware、utils |
 
 `api/` 子包登记：
 
@@ -44,7 +44,7 @@
 |---|---|
 | `clients/filetxn` | 文件身份、修订与提交 |
 | `clients/piagent` | pi-agent 配置 |
-| `clients/mcpsync` | 读取客户端 MCP 配置 |
+| `clients/mcpsync` | 统一 MCP 列表与停用快照，读写各客户端原生 MCP 配置 |
 | `clients/skills` | 安装、上游来源与目标所有权 |
 | `clients/extensions` | Skills 目录迁移与恢复 |
 | `clients/agentpaths` | 后端本机 Agent 目录解析与路径归属 |
