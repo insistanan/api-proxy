@@ -34,7 +34,10 @@ func (p *OpenAIProvider) convertMessages(claudeReq *types.ClaudeRequest, forceRe
 			messages = append(messages, types.OpenAIMessage{Role: "system", Content: extractSystemText(msg.Content)})
 			continue
 		}
-		openaiMsg := p.convertMessage(msg)
+		openaiMsg, err := p.convertMessage(msg)
+		if err != nil {
+			return nil, err
+		}
 		requiresOriginal := forceReasoningContent
 		for _, block := range visionmedia.NormalizeContentBlocks(msg.Content) {
 			if block["type"] == "redacted_thinking" {
@@ -57,7 +60,7 @@ func (p *OpenAIProvider) convertMessages(claudeReq *types.ClaudeRequest, forceRe
 }
 
 // convertMessage 转换单个消息
-func (p *OpenAIProvider) convertMessage(msg types.ClaudeMessage) []types.OpenAIMessage {
+func (p *OpenAIProvider) convertMessage(msg types.ClaudeMessage) ([]types.OpenAIMessage, error) {
 	messages := []types.OpenAIMessage{}
 
 	// 如果是字符串内容
@@ -72,12 +75,12 @@ func (p *OpenAIProvider) convertMessage(msg types.ClaudeMessage) []types.OpenAIM
 			}
 			messages = append(messages, openaiMsg)
 		}
-		return messages
+		return messages, nil
 	}
 
 	contents := visionmedia.NormalizeContentBlocks(msg.Content)
 	if len(contents) == 0 {
-		return messages
+		return messages, nil
 	}
 
 	textContents := []string{}
@@ -85,6 +88,7 @@ func (p *OpenAIProvider) convertMessage(msg types.ClaudeMessage) []types.OpenAIM
 	toolCalls := []types.OpenAIToolCall{}
 	multimodalContents := []map[string]interface{}{}
 	hasVisionContent := false
+	var toolImages []map[string]interface{}
 	flushAssistantOrUserMessage := func() {
 		if len(textContents) == 0 && len(reasoningContents) == 0 && len(toolCalls) == 0 && len(multimodalContents) == 0 {
 			return
@@ -179,17 +183,26 @@ func (p *OpenAIProvider) convertMessage(msg types.ClaudeMessage) []types.OpenAIM
 			resultContent := content["content"]
 			isError, _ := content["is_error"].(bool)
 
+			text, images, err := converters.SplitToolResultForChat(toolUseID, resultContent, isError)
+			if err != nil {
+				return nil, err
+			}
 			messages = append(messages, types.OpenAIMessage{
 				Role:       "tool",
 				ToolCallID: toolUseID,
-				Content:    converters.EncodeToolResultText(resultContent, isError),
+				Content:    text,
 			})
+			// Chat 要求 tool 消息连续紧跟 assistant 的 tool_calls，图片只能放在这一批 tool 消息之后。
+			toolImages = append(toolImages, images...)
 		}
 	}
 
 	flushAssistantOrUserMessage()
+	if len(toolImages) > 0 {
+		messages = append(messages, types.OpenAIMessage{Role: "user", Content: toolImages})
+	}
 
-	return messages
+	return messages, nil
 }
 
 // convertTools 转换工具

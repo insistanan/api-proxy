@@ -242,7 +242,13 @@ func geminiHistoryMedia(part types.GeminiPart, target string) (map[string]interf
 			return nil, &types.UnsupportedProtocolError{Err: fmt.Errorf("%s 无法访问 Gemini 文件资源 %q", target, url)}
 		}
 	}
-	if !strings.HasPrefix(mimeType, "image/") {
+	switch {
+	case strings.HasPrefix(mimeType, "image/"):
+	case mimeType == "application/pdf":
+		return geminiHistoryPDF(part, target, mimeType, url)
+	case strings.HasPrefix(mimeType, "audio/") && target == "openai" && part.InlineData != nil:
+		return geminiHistoryAudio(part.InlineData)
+	default:
 		return nil, &types.UnsupportedProtocolError{Err: fmt.Errorf("Gemini → %s 暂不支持媒体类型 %q", target, mimeType)}
 	}
 	if target == "responses" {
@@ -256,4 +262,44 @@ func geminiHistoryMedia(part types.GeminiPart, target string) (map[string]interf
 		source = map[string]interface{}{"type": "base64", "media_type": mimeType, "data": part.InlineData.Data}
 	}
 	return map[string]interface{}{"type": "image", "source": source}, nil
+}
+
+// geminiHistoryPDF 把 PDF 映射为各目标的文档块：Claude document、Responses input_file、Chat file。
+// Chat 的 file 只接受内联数据或已上传的 file_id，无法引用外部 URL。
+func geminiHistoryPDF(part types.GeminiPart, target, mimeType, url string) (map[string]interface{}, error) {
+	const filename = "document.pdf"
+	inline := part.InlineData != nil
+	switch target {
+	case "claude":
+		source := map[string]interface{}{"type": "url", "url": url}
+		if inline {
+			source = map[string]interface{}{"type": "base64", "media_type": mimeType, "data": part.InlineData.Data}
+		}
+		return map[string]interface{}{"type": "document", "source": source}, nil
+	case "responses":
+		if inline {
+			return map[string]interface{}{"type": "input_file", "filename": filename, "file_data": url}, nil
+		}
+		return map[string]interface{}{"type": "input_file", "file_url": url}, nil
+	case "openai":
+		if !inline {
+			return nil, &types.UnsupportedProtocolError{Err: fmt.Errorf("Gemini → openai 无法引用外部 PDF 地址，请提供内联数据")}
+		}
+		return map[string]interface{}{"type": "file", "file": map[string]interface{}{"filename": filename, "file_data": url}}, nil
+	}
+	return nil, &types.UnsupportedProtocolError{Err: fmt.Errorf("Gemini → %s 暂不支持媒体类型 %q", target, mimeType)}
+}
+
+// geminiHistoryAudio 把内联音频映射为 Chat input_audio；Chat 只接受 wav 与 mp3。
+func geminiHistoryAudio(data *types.GeminiInlineData) (map[string]interface{}, error) {
+	var format string
+	switch data.MimeType {
+	case "audio/wav", "audio/x-wav", "audio/wave":
+		format = "wav"
+	case "audio/mp3", "audio/mpeg":
+		format = "mp3"
+	default:
+		return nil, &types.UnsupportedProtocolError{Err: fmt.Errorf("Gemini → openai 的音频只支持 wav 与 mp3，实际为 %q", data.MimeType)}
+	}
+	return map[string]interface{}{"type": "input_audio", "input_audio": map[string]interface{}{"data": data.Data, "format": format}}, nil
 }

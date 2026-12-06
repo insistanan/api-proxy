@@ -43,6 +43,9 @@ func validateConfig(candidate *Config) (err error) {
 	if err := validateSettings(candidate.Settings); err != nil {
 		return err
 	}
+	if err := ValidateInsightsSettings(candidate.Insights); err != nil {
+		return fmt.Errorf("对话复盘配置无效: %w", err)
+	}
 	if err := validateFuzzyModeProtocols(candidate); err != nil {
 		return err
 	}

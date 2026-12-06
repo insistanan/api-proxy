@@ -15,12 +15,19 @@ func ValidateClaudeConversion(body []byte, target string) error {
 		return contract.Invalid("Messages 请求必须是 JSON 对象")
 	}
 	if format := root.Get("output_config.format"); format.Exists() {
-		// Responses 的 text.format 与 Chat 的 response_format 都能承载 JSON Schema。
-		if target != "responses" && target != "openai" {
-			return contract.Unsupported("Messages → %s 尚不支持 output_config.format", target)
-		}
+		// Responses 的 text.format、Chat 的 response_format 与 Gemini 的 responseJsonSchema 都能承载 JSON Schema。
 		if !format.IsObject() {
 			return contract.Invalid("output_config.format 必须是对象")
+		}
+		if target == "gemini" {
+			if kind := format.Get("type").String(); kind != "" && kind != "json_schema" {
+				return contract.Unsupported("Messages → gemini 不支持 output_config.format 类型 %q", kind)
+			}
+			if !format.Get("schema").IsObject() {
+				return contract.Invalid("output_config.format.schema 必须是 JSON Schema 对象")
+			}
+		} else if target != "responses" && target != "openai" {
+			return contract.Unsupported("Messages → %s 尚不支持 output_config.format", target)
 		}
 	}
 	if root.Get("top_k").Exists() {
@@ -136,13 +143,21 @@ func validateContentBlocks(content gjson.Result, target string, claude bool) err
 				switch result.Get("type").String() {
 				case "text":
 				case "image", "input_image", "image_url":
-					// 只有 Responses 的 function_call_output 支持内容数组。
-					if target != "responses" {
-						return contract.Unsupported("Messages → %s 尚不支持多模态工具结果", target)
-					}
+					// Responses 的 function_call_output 支持内容数组；Gemini 用 functionResponse.parts 承载内联图片；
+					// Chat 的 tool 消息只接受文本，图片改放进紧随其后的 user 消息。
 					image, _ := result.Value().(map[string]interface{})
 					if _, ok := visionmedia.ToClaudeImageContentBlock(image); !ok {
 						return contract.Invalid("工具结果中的图片缺少有效图片数据或 URL")
+					}
+					if target == "openai" {
+						if _, ok := visionmedia.ToOpenAIImageContentBlock(image); !ok {
+							return contract.Invalid("工具结果中的图片缺少有效图片数据或 URL")
+						}
+					}
+					if target == "gemini" {
+						if _, ok := visionmedia.ToGeminiImagePart(image, false); !ok {
+							return contract.Unsupported("Messages → Gemini 工具结果图片只支持 data URL 或 base64")
+						}
 					}
 				default:
 					return contract.Unsupported("Messages → %s 尚不支持工具结果内容块 %q", target, result.Get("type").String())

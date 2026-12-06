@@ -424,6 +424,10 @@ type Config struct {
 	// 以下两个布尔值是旧版配置的兼容字段，读取时迁移到 ClientDisguiseByProtocol。
 	ClaudeCodeDisguiseEnabled bool `json:"claudeCodeDisguiseEnabled,omitempty"`
 	CodexDisguiseEnabled      bool `json:"codexDisguiseEnabled,omitempty"`
+
+	// Insights 是对话复盘与群聊设置，两个功能开关默认关闭。
+	// omitzero 让零值结构体不落盘，加载时再补默认值；显式写入的 0 仍交给校验器拒绝。
+	Insights InsightsSettings `json:"insights,omitzero"`
 }
 
 // FailedKey 失败密钥记录

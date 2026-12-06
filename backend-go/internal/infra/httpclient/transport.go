@@ -15,7 +15,6 @@ import (
 	"insistanan/api-proxy/internal/infra/config"
 )
 
-// 使用标准双栈拨号，交给系统解析器和 Happy Eyeballs 选择 IPv4 / IPv6。
 // keepalive 空闲 15 秒后每 10 秒探测，连续 3 次无应答（约 45 秒）即断开半开连接。
 // 对端内核会应答探测，模型长时间思考不会被误判；配置代理时只覆盖到代理这一跳。
 var upstreamDialer = &net.Dialer{
@@ -23,14 +22,50 @@ var upstreamDialer = &net.Dialer{
 	KeepAliveConfig: net.KeepAliveConfig{Enable: true, Idle: 15 * time.Second, Interval: 10 * time.Second, Count: 3},
 }
 
+type dialFunc func(ctx context.Context, network, address string) (net.Conn, error)
+
+// 部分运营商 IPv6 出境线路会在连接建立后中途失联，Happy Eyeballs 只管建连无法规避，
+// 因此先走 IPv4；IPv4 无地址或拨号失败且请求未取消时才回退 IPv6。
+func preferIPv4(dial dialFunc) dialFunc {
+	return func(ctx context.Context, network, address string) (net.Conn, error) {
+		if network != "tcp" {
+			return dial(ctx, network, address)
+		}
+		conn, v4Err := dial(ctx, "tcp4", address)
+		if v4Err == nil {
+			return conn, nil
+		}
+		if ctx.Err() != nil {
+			return nil, v4Err
+		}
+		conn, v6Err := dial(ctx, "tcp6", address)
+		if v6Err == nil {
+			return conn, nil
+		}
+		return nil, fmt.Errorf("IPv4 拨号失败: %w; IPv6 拨号失败: %w", v4Err, v6Err)
+	}
+}
+
+var upstreamDial = preferIPv4(upstreamDialer.DialContext)
+
 // ErrResponseHeaderTimeout 与客户端取消分开，调用方可以识别上游阶段超时。
 var ErrResponseHeaderTimeout error = responseHeaderTimeoutError{}
 
-type responseHeaderTimeoutError struct{}
+// sent/total 仅在请求体未传完时非零，用于区分上传停滞与上游迟迟不回响应头。
+type responseHeaderTimeoutError struct{ sent, total int64 }
 
-func (responseHeaderTimeoutError) Error() string   { return "上游发送至响应头阶段超时" }
+func (e responseHeaderTimeoutError) Error() string {
+	if e.total > 0 && e.sent < e.total {
+		return fmt.Sprintf("上游发送至响应头阶段超时（请求体上传停滞于 %d/%d 字节）", e.sent, e.total)
+	}
+	return "上游发送至响应头阶段超时"
+}
 func (responseHeaderTimeoutError) Timeout() bool   { return true }
 func (responseHeaderTimeoutError) Temporary() bool { return true }
+func (responseHeaderTimeoutError) Is(target error) bool {
+	_, ok := target.(responseHeaderTimeoutError)
+	return ok
+}
 
 func newTransport(opts ClientOptions) (http.RoundTripper, error) {
 	proxy, err := buildProxyFunc(opts.ProxyURL)
@@ -38,9 +73,10 @@ func newTransport(opts ClientOptions) (http.RoundTripper, error) {
 		return nil, err
 	}
 	transport := &http.Transport{
-		Proxy: proxy, DialContext: upstreamDialer.DialContext,
+		Proxy: proxy, DialContext: upstreamDial,
 		MaxIdleConns: 100, MaxIdleConnsPerHost: 10, IdleConnTimeout: 90 * time.Second,
-		TLSHandshakeTimeout: 15 * time.Second, ResponseHeaderTimeout: opts.ResponseHeaderTimeout,
+		// 上行被大请求体占满时握手包会排队，15 秒容易误判。
+		TLSHandshakeTimeout: 30 * time.Second, ResponseHeaderTimeout: opts.ResponseHeaderTimeout,
 		ExpectContinueTimeout: time.Second,
 		// 部分代理的 HTTP/2 响应头超时行为不稳定，沿用 HTTP/1.1 传输约定。
 		TLSClientConfig: &tls.Config{NextProtos: []string{"http/1.1"}, InsecureSkipVerify: opts.InsecureSkipVerify},
@@ -70,7 +106,9 @@ func buildProxyFunc(rawURL string) (func(*http.Request) (*url.URL, error), error
 	return http.ProxyURL(parsed), nil
 }
 
-// responseHeaderTransport 的预算包含连接、上传及等待响应头，不包含本地准入排队和流式正文。
+// responseHeaderTransport 的预算覆盖连接、上传及等待响应头，不包含本地准入排队和流式正文。
+// 上行慢时数 MB 请求体的上传本身就可能超过预算，因此上传每有进展就重新计时：
+// 停滞超过预算才判超时，传完后再给完整预算等待响应头。
 type responseHeaderTransport struct {
 	inner   http.RoundTripper
 	timeout time.Duration
@@ -78,14 +116,26 @@ type responseHeaderTransport struct {
 
 func (t *responseHeaderTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	ctx, cancel := context.WithCancelCause(req.Context())
-	var completed sync.Once
-	timer := time.AfterFunc(t.timeout, func() {
-		completed.Do(func() { cancel(ErrResponseHeaderTimeout) })
-	})
-	resp, err := t.inner.RoundTrip(req.WithContext(ctx))
+	budget := &headerBudget{timeout: t.timeout, total: req.ContentLength}
+	budget.timer = time.AfterFunc(t.timeout, func() { budget.expire(cancel) })
+	outbound := req.WithContext(ctx)
+	if req.Body != nil && req.Body != http.NoBody {
+		outbound.Body = &progressBody{ReadCloser: req.Body, budget: budget}
+		if req.GetBody != nil {
+			// Transport 在连接复用失败时会经 GetBody 重放请求体，重放同样计入进展。
+			outbound.GetBody = func() (io.ReadCloser, error) {
+				body, err := req.GetBody()
+				if err != nil {
+					return nil, err
+				}
+				budget.restart()
+				return &progressBody{ReadCloser: body, budget: budget}, nil
+			}
+		}
+	}
+	resp, err := t.inner.RoundTrip(outbound)
 	// 超时回调与响应头返回只能有一方胜出，避免计时器迟到取消已经交付的流。
-	completed.Do(func() {})
-	timer.Stop()
+	budget.finish()
 	if cause := context.Cause(ctx); cause != nil {
 		err = cause
 	}
@@ -98,6 +148,65 @@ func (t *responseHeaderTransport) RoundTrip(req *http.Request) (*http.Response, 
 	}
 	resp.Body = &cancelBody{ReadCloser: resp.Body, cancel: cancel}
 	return resp, nil
+}
+
+type headerBudget struct {
+	mu      sync.Mutex
+	timer   *time.Timer
+	timeout time.Duration
+	total   int64
+	sent    int64
+	done    bool
+}
+
+func (b *headerBudget) progress(n int) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.done {
+		return
+	}
+	b.sent += int64(n)
+	b.timer.Reset(b.timeout)
+}
+
+func (b *headerBudget) restart() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.sent = 0
+}
+
+func (b *headerBudget) expire(cancel context.CancelCauseFunc) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.done {
+		return
+	}
+	b.done = true
+	if b.total > 0 && b.sent < b.total {
+		cancel(responseHeaderTimeoutError{sent: b.sent, total: b.total})
+		return
+	}
+	cancel(ErrResponseHeaderTimeout)
+}
+
+func (b *headerBudget) finish() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.done = true
+	b.timer.Stop()
+}
+
+type progressBody struct {
+	io.ReadCloser
+	budget *headerBudget
+}
+
+func (b *progressBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if n > 0 {
+		b.budget.progress(n)
+	}
+	return n, err
 }
 
 func (t *responseHeaderTransport) CloseIdleConnections() {

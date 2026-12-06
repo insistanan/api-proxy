@@ -82,7 +82,14 @@ func ConvertResponsesToGeminiRequest(model string, sess *types.Session, req *typ
 	} else if cfg != nil {
 		genCfg.ThinkingConfig = cfg
 	}
-	if genCfg.MaxOutputTokens > 0 || genCfg.Temperature != nil || genCfg.TopP != nil || len(genCfg.StopSequences) > 0 || genCfg.ThinkingConfig != nil {
+	format, err := parseResponsesTextFormat(req.Text)
+	if err != nil {
+		return nil, err
+	}
+	if format != nil {
+		format.applyToGemini(genCfg)
+	}
+	if genCfg.MaxOutputTokens > 0 || genCfg.Temperature != nil || genCfg.TopP != nil || len(genCfg.StopSequences) > 0 || genCfg.ThinkingConfig != nil || format != nil {
 		geminiReq.GenerationConfig = genCfg
 	}
 
@@ -387,9 +394,12 @@ func responsesItemToGeminiContent(item types.ResponsesItem, callNames map[string
 		if name == "" {
 			return types.GeminiContent{}, false, fmt.Errorf("function_call_output 缺少可映射的函数名: call_id=%s", item.CallID)
 		}
-		response := map[string]interface{}{"result": item.Content}
+		response, media, err := responsesToolOutputToGemini(item.Content)
+		if err != nil {
+			return types.GeminiContent{}, false, err
+		}
 		content.Role = "user"
-		content.Parts = []types.GeminiPart{{FunctionResponse: &types.GeminiFunctionResponse{ID: item.CallID, Name: name, Response: response}}}
+		content.Parts = []types.GeminiPart{{FunctionResponse: &types.GeminiFunctionResponse{ID: item.CallID, Name: name, Response: response, Parts: media}}}
 	case "reasoning":
 		return types.GeminiContent{}, false, nil
 	}

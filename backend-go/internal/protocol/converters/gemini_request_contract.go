@@ -39,8 +39,15 @@ func validateGeminiConversion(req *types.GeminiRequest, target string) error {
 		if cfg.CandidateCount > 1 {
 			return contract.Unsupported("Gemini → %s 当前只支持一个候选", target)
 		}
-		if cfg.ResponseSchema != nil || cfg.ResponseJSONSchema != nil || cfg.ResponseMimeType != "" || len(cfg.ResponseModalities) > 0 {
-			return contract.Unsupported("Gemini → %s 尚不支持指定输出 schema 或模态", target)
+		if len(cfg.ResponseModalities) > 0 {
+			return contract.Unsupported("Gemini → %s 尚不支持指定输出模态", target)
+		}
+		if format, err := parseGeminiStructuredOutput(cfg); err != nil {
+			return err
+		} else if format != nil && target == "claude" {
+			if err := format.requireSchema("Gemini", target); err != nil {
+				return err
+			}
 		}
 		if cfg.MaxOutputTokens < 0 {
 			return contract.Invalid("maxOutputTokens 必须为正数")

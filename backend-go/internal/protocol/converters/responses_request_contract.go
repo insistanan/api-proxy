@@ -7,14 +7,19 @@ import (
 	"github.com/tidwall/gjson"
 	"insistanan/api-proxy/internal/protocol/contract"
 	"insistanan/api-proxy/internal/protocol/types"
+	"insistanan/api-proxy/internal/protocol/visionmedia"
 )
 
 func validateResponsesConversion(req *types.ResponsesRequest, sess *types.Session, body []byte, target string) error {
 	if err := validateSamplingAndBudget(body, target); err != nil {
 		return err
 	}
-	if format := gjson.GetBytes(body, "text.format"); format.Exists() {
-		return contract.Unsupported("Responses → %s 尚不支持 text.format", target)
+	if format, err := parseResponsesTextFormat(gjson.GetBytes(body, "text").Value()); err != nil {
+		return err
+	} else if format != nil && target == "claude" {
+		if err := format.requireSchema("Responses", target); err != nil {
+			return err
+		}
 	}
 	if target == "gemini" && req.ParallelToolCalls != nil && !*req.ParallelToolCalls {
 		return contract.Unsupported("Gemini 无法保证 parallel_tool_calls=false")
@@ -51,8 +56,22 @@ func validateResponsesConversion(req *types.ResponsesRequest, sess *types.Sessio
 				return err
 			}
 			for _, block := range arrayContentBlocks(gjson.ParseBytes(raw)) {
-				if typ := block.Get("type").String(); typ != "" && typ != "text" && typ != "input_text" && typ != "output_text" {
+				typ := block.Get("type").String()
+				if typ == "" || typ == "text" || typ == "input_text" || typ == "output_text" {
+					continue
+				}
+				// Claude tool_result 与 Gemini functionResponse.parts 能承载图片；Chat 把图片放进紧随其后的 user 消息。
+				if !isImageBlockType(typ) {
 					return contract.Unsupported("Responses → %s 尚不支持多模态工具输出 %q", target, typ)
+				}
+				image, _ := block.Value().(map[string]interface{})
+				if _, ok := visionmedia.ToClaudeImageContentBlock(image); !ok {
+					return contract.Invalid("工具输出中的图片缺少有效图片数据或 URL")
+				}
+				if target == "gemini" {
+					if _, ok := visionmedia.ToGeminiImagePart(image, false); !ok {
+						return contract.Unsupported("Responses → Gemini 工具输出图片只支持 data URL 或 base64")
+					}
 				}
 			}
 		case "function_call", "tool_search_call":

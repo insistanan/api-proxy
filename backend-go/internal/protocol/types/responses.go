@@ -30,6 +30,8 @@ type ResponsesRequest struct {
 	ParallelToolCalls    *bool                  `json:"parallel_tool_calls,omitempty"`
 	Reasoning            interface{}            `json:"reasoning,omitempty"`
 	Metadata             map[string]interface{} `json:"metadata,omitempty"`
+	// Text 承载 text.format 等输出格式配置；只有 format 会被跨协议转换。
+	Text interface{} `json:"text,omitempty"`
 
 	// TransformerMetadata 转换器元数据（仅内存使用，不序列化）
 	// 用于在单次请求的转换流程中保留原始格式信息，如 system 数组格式等

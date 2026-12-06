@@ -12,8 +12,8 @@ export function formatShortDateTime(value: DateInput): string {
 }
 
 /** 仅时分，例如 15:30。 */
-export function formatClockTime(value: DateInput): string {
-  return new Date(value).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
+export function formatClockTime(value: DateInput, timeZone?: string): string {
+  return new Date(value).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone })
 }
 
 /** 空值（含 0）返回 fallback，无法解析时返回原值便于排查，否则按 format 格式化。 */

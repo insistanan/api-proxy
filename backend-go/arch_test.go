@@ -68,6 +68,8 @@ func classifyLayer(pkg string) archLayer {
 	case pkg == "proxycore" || strings.HasPrefix(pkg, "proxycore/"),
 		strings.HasPrefix(pkg, "safety/"),
 		strings.HasPrefix(pkg, "management/"),
+		strings.HasPrefix(pkg, "insights/"),
+		pkg == "insights",
 		pkg == "clients" || strings.HasPrefix(pkg, "clients/"):
 		return layerL3
 	case strings.HasPrefix(pkg, "api/"):
@@ -96,6 +98,8 @@ func peripheralGroup(pkg string) string {
 		return "forest"
 	case pkg == "management/modelsuggestions" || strings.HasPrefix(pkg, "management/modelsuggestions/"):
 		return "modelsuggestions"
+	case pkg == "insights" || strings.HasPrefix(pkg, "insights/"):
+		return "insights"
 	default:
 		return ""
 	}

@@ -173,6 +173,11 @@ func (p *GeminiProvider) convertToGeminiRequest(claudeReq *types.ClaudeRequest, 
 	if len(claudeReq.StopSequences) > 0 {
 		genConfig["stopSequences"] = claudeReq.StopSequences
 	}
+	// output_config.format → responseMimeType + responseJsonSchema（请求校验已保证 schema 为对象）。
+	if format, ok := claudeOutputFormatSchema(claudeReq.OutputConfig); ok {
+		genConfig["responseMimeType"] = "application/json"
+		genConfig["responseJsonSchema"] = format["schema"]
+	}
 
 	// thinking → generationConfig.thinkingConfig。Claude thinking 与 Responses
 	// reasoning 同为 effort 语义，复用 converters.ResponsesReasoningToGeminiThinking
@@ -416,9 +421,13 @@ func (p *GeminiProvider) convertMessage(msg types.ClaudeMessage, toolNameByID ma
 				return nil, fmt.Errorf("Claude -> Gemini 无法解析 tool_result 对应的 functionResponse.name: tool_use_id=%q", toolUseID)
 			}
 
+			response, media := geminiFunctionResponse(content)
 			functionResponse := map[string]interface{}{
 				"name":     name,
-				"response": geminiFunctionResponse(content),
+				"response": response,
+			}
+			if len(media) > 0 {
+				functionResponse["parts"] = media
 			}
 			if toolUseID != "" && shouldSendGeminiFunctionID(toolUseID) {
 				functionResponse["id"] = toolUseID
@@ -439,12 +448,32 @@ func (p *GeminiProvider) convertMessage(msg types.ClaudeMessage, toolNameByID ma
 }
 
 // geminiFunctionResponse 构造 functionResponse.response；is_error 以 error 标记保留失败语义。
-func geminiFunctionResponse(block map[string]interface{}) map[string]interface{} {
+// 结果中的图片放入 functionResponse.parts（Gemini 3 起的多模态工具结果），response 只保留文本。
+func geminiFunctionResponse(block map[string]interface{}) (map[string]interface{}, []map[string]interface{}) {
+	var media []map[string]interface{}
+	texts := []string{}
+	if _, isString := block["content"].(string); !isString {
+		for _, item := range visionmedia.NormalizeContentBlocks(block["content"]) {
+			switch item["type"] {
+			case "image", "input_image", "image_url":
+				if part, ok := claudeBlockToGeminiInlineData(item); ok {
+					media = append(media, part)
+				}
+			default:
+				if text, ok := visionmedia.ExtractTextFromBlock(item); ok {
+					texts = append(texts, text)
+				}
+			}
+		}
+	}
 	response := normalizeGeminiFunctionResponse(block["content"])
+	if len(media) > 0 {
+		response = map[string]interface{}{"content": strings.Join(texts, "\n")}
+	}
 	if isError, _ := block["is_error"].(bool); isError {
 		response["error"] = true
 	}
-	return response
+	return response, media
 }
 
 func normalizeGeminiFunctionResponse(content interface{}) map[string]interface{} {

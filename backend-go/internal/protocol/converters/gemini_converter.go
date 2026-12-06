@@ -72,6 +72,11 @@ func GeminiToClaudeRequest(geminiReq *types.GeminiRequest, model string) (map[st
 			}
 			ApplyReasoningToClaude(reasoningCfg, claudeReq, budget)
 		}
+		if format, err := parseGeminiStructuredOutput(cfg); err != nil {
+			return nil, err
+		} else if format != nil {
+			claudeReq["output_config"] = map[string]interface{}{"format": format.toClaudeOutputFormat()}
+		}
 	}
 
 	// 4. 转换 tools -> tools
@@ -162,6 +167,11 @@ func GeminiToOpenAIRequest(geminiReq *types.GeminiRequest, model string) (map[st
 			}
 			ApplyReasoningToOpenAIChat(reasoningCfg, openaiReq)
 		}
+		if format, err := parseGeminiStructuredOutput(cfg); err != nil {
+			return nil, err
+		} else if format != nil {
+			openaiReq["response_format"] = format.toChatResponseFormat()
+		}
 	}
 
 	// 4. 转换 tools -> tools
@@ -233,6 +243,11 @@ func GeminiToResponsesRequest(geminiReq *types.GeminiRequest, model string) (map
 				return nil, err
 			}
 			ApplyReasoningToResponses(reasoningCfg, responsesReq)
+		}
+		if format, err := parseGeminiStructuredOutput(cfg); err != nil {
+			return nil, err
+		} else if format != nil {
+			responsesReq["text"] = format.toResponsesTextFormat()
 		}
 	}
 

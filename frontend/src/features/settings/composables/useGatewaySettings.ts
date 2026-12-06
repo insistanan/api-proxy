@@ -20,25 +20,27 @@ export function useGatewaySettings(saving: Ref<boolean>, reloadRequired: Ref<boo
     max: number
     /** 允许 0 作为特殊语义（如历史缓存预算的"不缓存"） */
     allowZero?: boolean
+    /** 0 的含义，用于校验提示 */
+    zeroMeaning?: string
   }> = [
     { key: 'requestTimeout', label: '普通请求超时（毫秒）', min: 1, max: 86400000 },
     { key: 'responseHeaderTimeout', label: '等待响应头超时（秒）', min: 30, max: 300 },
     { key: 'streamIdleTimeout', label: '流式空闲超时（秒）', min: 30, max: 3600 },
     { key: 'streamContentIdleTimeout', label: '正文输出空闲超时（秒，不超过流式空闲超时）', min: 30, max: 3600 },
     { key: 'maxRequestBodySizeMB', label: '请求体最大大小（MB）', min: 1, max: 1024 },
-    { key: 'historyCacheMB', label: 'Responses 历史缓存预算（MiB，0 为不缓存）', min: 16, max: 1024, allowZero: true }
+    { key: 'historyCacheMB', label: 'Responses 历史缓存预算（MiB，0 为不缓存）', min: 16, max: 1024, allowZero: true, zeroMeaning: '不缓存' }
   ]
   const integerRangeRule = (min: number, max: number) => (value: unknown) => {
     const number = Number(value)
     return value !== '' && value !== null && Number.isInteger(number) && number >= min && number <= max || `请输入 ${min} 至 ${max} 之间的整数`
   }
-  const zeroOrRangeRule = (min: number, max: number) => (value: unknown) => {
-    return Number(value) === 0 || integerRangeRule(min, max)(value) === true || `请输入 0（不缓存）或 ${min} 至 ${max} 之间的整数`
+  const zeroOrRangeRule = (min: number, max: number, zeroMeaning = '关闭') => (value: unknown) => {
+    return Number(value) === 0 || integerRangeRule(min, max)(value) === true || `请输入 0（${zeroMeaning}）或 ${min} 至 ${max} 之间的整数`
   }
   const notAboveStreamIdleRule = (value: unknown) =>
     Number(value) <= Number(gateway.value?.streamIdleTimeout) || '不能超过流式空闲超时'
   const fieldRule = (field: (typeof gatewayNumberFields)[number]) => {
-    const rangeRule = field.allowZero ? zeroOrRangeRule(field.min, field.max) : integerRangeRule(field.min, field.max)
+    const rangeRule = field.allowZero ? zeroOrRangeRule(field.min, field.max, field.zeroMeaning) : integerRangeRule(field.min, field.max)
     if (field.key !== 'streamContentIdleTimeout') return rangeRule
     // 后端要求正文超时不超过流式空闲超时，保存前联动校验。
     return (value: unknown) => {

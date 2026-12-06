@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { JournalDetail, JournalUsage } from '@/types/usage-journal'
-import { allTokens, cacheHitShare, inputTotal, reportRows } from '@/features/usage-journal/presentation'
+import { allTokens, cacheHitShare, inputTotal, reportRows, ticketVersion } from '@/features/usage-journal/presentation'
 
 const usage = (overrides: Partial<JournalUsage> = {}): JournalUsage => ({
   input: 0, inputTotal: 0, output: 0, cacheCreation: 0, cacheRead: 0, attempts: 0, ...overrides
@@ -25,9 +25,19 @@ describe('usage-journal presentation', () => {
       estimated: usage(), missingAttempts: 0, models: [], peakHour: null, updatedAt: null,
       timeZone: 'Asia/Shanghai', revision: 1, lateUpdate: false
     } satisfies JournalDetail
-    const rows = Object.fromEntries(reportRows(detail, 'Asia/Shanghai'))
+    const rows = Object.fromEntries(reportRows(detail))
     expect(rows['输入合计']).toBe('115,883')
     expect(rows['未缓存输入']).toBe('18,747')
     expect(rows['缓存读取']).toBe('93,693')
+  })
+
+  it('票据时分固定使用北京时间，页面和导出不出现 GMT 偏移或时区标识符', () => {
+    const detail: JournalDetail = {
+      date: '2026-12-05', tokens: 100, coverage: 'complete', upstream: usage(), estimated: usage(),
+      missingAttempts: 0, models: [], peakHour: '2026-12-04T17:00:00Z', updatedAt: null,
+      timeZone: 'America/New_York', revision: 2, lateUpdate: true
+    }
+    expect(Object.fromEntries(reportRows(detail))['最活跃时段']).toBe('01:00 起的一小时')
+    expect(ticketVersion(detail)).toBe('北京时间 · 第 2 版 · 已补记迟到用量')
   })
 })

@@ -351,6 +351,7 @@ func (cm *ConfigManager) reloadFromDisk() (reloadErr error) {
 func (cm *ConfigManager) createDefaultConfig() error {
 	defaultConfig := Config{
 		FuzzyModeEnabled: true,
+		Insights:         DefaultInsightsSettings(),
 		Settings: SettingsConfig{
 			ContentSafety: DefaultContentSafetyConfig(),
 			Disguise:      DisguiseSettings{AutoUpdateFromRegistry: true},
@@ -389,6 +390,7 @@ func applyConfigDefaultsTo(candidate *Config, rawJSON []byte) (bool, error) {
 	// 只解码需要区分“缺失”和“零值”的字段，避免逐层重复解析同一份配置。
 	var fields struct {
 		FuzzyModeEnabled  json.RawMessage              `json:"fuzzyModeEnabled"`
+		Insights          json.RawMessage              `json:"insights"`
 		ResponsesUpstream []map[string]json.RawMessage `json:"responsesUpstream"`
 		GeminiUpstream    []map[string]json.RawMessage `json:"geminiUpstream"`
 		Settings          struct {
@@ -403,6 +405,11 @@ func applyConfigDefaultsTo(candidate *Config, rawJSON []byte) (bool, error) {
 		candidate.FuzzyModeEnabled = true
 		needSave = true
 	}
+	insightsChanged, err := applyInsightsDefaults(&candidate.Insights, fields.Insights)
+	if err != nil {
+		return false, err
+	}
+	needSave = needSave || insightsChanged
 	for _, group := range []struct {
 		upstreams []UpstreamConfig
 		fields    []map[string]json.RawMessage
@@ -735,6 +742,10 @@ func (cm *ConfigManager) saveConfigRevisionLocked(config Config, expectedDigest 
 	// SaveConfig 也可能传入当前快照；所有归一化仅作用于独立候选。
 	config = cloneConfig(config)
 	if config.SchemaVersion == 0 {
+		// 兼容由旧版结构体创建的候选；磁盘配置的缺省值在加载入口处理。
+		if config.Insights == (InsightsSettings{}) {
+			config.Insights = DefaultInsightsSettings()
+		}
 		for _, set := range config.channelSets() {
 			ensureUpstreamIDs(*set.upstreams)
 		}

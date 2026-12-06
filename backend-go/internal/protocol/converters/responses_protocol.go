@@ -324,6 +324,10 @@ func convertResponsesRequestToOpenAIChat(model string, bodyBytes []byte, stream 
 		if err != nil {
 			return nil, fmt.Errorf("构建 OpenAI Chat 合并 input 失败: %w", err)
 		}
+		// 历史条目没有经过上面的入口校验，转换前要再验一次。
+		if err := ValidateResponsesToOpenAIChatRequest(conversionBody); err != nil {
+			return nil, err
+		}
 	}
 	base := ConvertResponsesToOpenAIChatRequestWithOptions(model, conversionBody, stream, includeHistoryThinking)
 
@@ -373,6 +377,11 @@ func convertResponsesRequestToOpenAIChat(model string, bodyBytes []byte, stream 
 	if _, hasTools := chatReq["tools"]; !hasTools {
 		delete(chatReq, "tool_choice")
 		delete(chatReq, "parallel_tool_calls")
+	}
+	if format, err := parseResponsesTextFormat(gjson.GetBytes(bodyBytes, "text").Value()); err != nil {
+		return nil, err
+	} else if format != nil {
+		chatReq["response_format"] = format.toChatResponseFormat()
 	}
 
 	// prompt_cache_key: stable model+instructions+tools fingerprint; respect DisablePromptCacheKey.

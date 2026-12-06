@@ -140,6 +140,8 @@ type GeminiFunctionResponse struct {
 	ID       string                 `json:"id,omitempty"`
 	Name     string                 `json:"name"`
 	Response map[string]interface{} `json:"response"`
+	// Parts 承载多模态工具结果（Gemini 3 起），目前只用内联图片。
+	Parts []GeminiPart `json:"parts,omitempty"`
 }
 
 // GeminiTool 工具定义

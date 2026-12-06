@@ -20,7 +20,7 @@
 | `management/` | 管理支撑：channelcrud、modelcatalog、modelfingerprint（指定上游采样、后台任务与指纹评分）、modelsuggestions（渠道编辑页的模型建议库）、forest（成长、岛屿与计时） |
 | `orchestration/` | scheduler、circuit、cachekeepalive（会话缓存保活）、proxy、urlhealth |
 | `protocol/` | converters、providers、prompt（无状态缓存断点与 Copilot 载荷转换）、sse（结构化 SSE 事件编码）、contract、schema、codec、items、tokenusage、visionmedia、types |
-| `safety/` | sensitive、llmgate、pipeline、bodyfilter、mediasanitizer、visionlayer |
+| `safety/` | sensitive、llmgate、pipeline、bodyfilter、mediasanitizer、visionlayer、imagecompress（历史图片压缩） |
 | `dialogue/` | session、conversation、prompt（rectifier 做 thinking 整流；cacheinject、copilotopt 转发 protocol/prompt）、`dialogue/internal/syncstate`（会话锁） |
 | `storage/` | logger、logbody、metrics、sqlitedb、atomicfile、usageledger |
 | `infra/` | config（加载、校验、热重载与渠道字段分域）、conversion（协议构建所需的窄选项）、httpclient、upstreamreq、upstreamcontrol（共享准入、冷却与上游身份）、availability、middleware、utils |

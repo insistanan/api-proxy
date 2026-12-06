@@ -66,6 +66,9 @@ func (a UpstreamAttempt) buildPreparedAttemptRequest(
 			pipeline.PayloadProtocolForServiceType(upstreamCopy.ServiceType, a.APIType)); err != nil {
 			return req, "content_safety", err
 		}
+		if err := compressHistoryImages(a.Kind, a.APIType, req); err != nil {
+			return req, "image_compress", err
+		}
 		return req, "", nil
 	}
 	prepareStage, err := prepareRequestForUpstream(
@@ -82,6 +85,9 @@ func (a UpstreamAttempt) buildPreparedAttemptRequest(
 	)
 	if err != nil {
 		return req, prepareStage, err
+	}
+	if err := compressHistoryImages(a.Kind, a.APIType, req); err != nil {
+		return req, "image_compress", err
 	}
 	return req, "", nil
 }

@@ -97,7 +97,7 @@ func TestUnsupportedConversionAndInvalidReasoningRemainExplicit(t *testing.T) {
 		var invalid *types.InvalidRequestError
 		require.ErrorAs(t, err, &invalid)
 	}
-	for _, fields := range []string{`"text":{"format":{"type":"json_schema","schema":{"type":"object"}}}`, `"input":[{"role":"user","content":[{"type":"input_audio","data":"AA"}]}]`} {
+	for _, fields := range []string{`"text":{"format":{"type":"json_object"}}`, `"text":{"format":{"type":"future"}}`, `"input":[{"role":"user","content":[{"type":"input_audio","data":"AA"}]}]`} {
 		_, err := dispatchRequest(t, "claude", `{"model":"m","max_output_tokens":4096,`+fields+`}`, nil)
 		require.True(t, types.IsUnsupportedProtocol(err))
 	}
@@ -176,12 +176,13 @@ func TestClaudeContractAllowsRepresentableFields(t *testing.T) {
 		require.NoError(t, ValidateClaudeConversion(messages(toolError), target), target)
 	}
 
-	// 多模态工具结果只有 Responses 的 function_call_output 能承载。
+	// 多模态工具结果：Responses 用 function_call_output 内容数组，Gemini 用 functionResponse.parts，Chat 把图片放进后续 user 消息。
 	multiModal := `{"type":"tool_result","tool_use_id":"x","content":[{"type":"text","text":"see"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"AQID"}}]}`
-	require.NoError(t, ValidateClaudeConversion(messages(multiModal), "responses"))
-	for _, target := range []string{"openai", "gemini"} {
-		require.True(t, types.IsUnsupportedProtocol(ValidateClaudeConversion(messages(multiModal), target)), target)
+	for _, target := range []string{"openai", "responses", "gemini"} {
+		require.NoError(t, ValidateClaudeConversion(messages(multiModal), target), target)
 	}
+	urlImage := `{"type":"tool_result","tool_use_id":"x","content":[{"type":"image","source":{"type":"url","url":"https://example.test/a.png"}}]}`
+	require.True(t, types.IsUnsupportedProtocol(ValidateClaudeConversion(messages(urlImage), "gemini")))
 
 	// top_k 只有 Gemini 有等价字段。
 	topK := `"model":"m","max_tokens":4096,"top_k":40,"messages":[]`
@@ -197,10 +198,9 @@ func TestClaudeContractAllowsRepresentableFields(t *testing.T) {
 
 	// output_config.format → response_format / text.format。
 	format := `"model":"m","max_tokens":4096,"output_config":{"format":{"type":"json_schema","schema":{"type":"object"}}},"messages":[]`
-	for _, target := range []string{"openai", "responses"} {
+	for _, target := range []string{"openai", "responses", "gemini"} {
 		require.NoError(t, ValidateClaudeConversion([]byte(`{`+format+`}`), target), target)
 	}
-	require.True(t, types.IsUnsupportedProtocol(ValidateClaudeConversion([]byte(`{`+format+`}`), "gemini")))
 }
 
 func TestRequestMediaChecksMatchActualConversion(t *testing.T) {

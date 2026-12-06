@@ -177,6 +177,18 @@ func TestToolResultErrorAndImagesAcrossTargets(t *testing.T) {
 	require.Len(t, gjson.GetBytes(sent, "input.1.output").Array(), 2)
 	require.Equal(t, "input_text", gjson.GetBytes(sent, "input.1.output.0.type").String())
 	require.Equal(t, "input_image", gjson.GetBytes(sent, "input.1.output.1.type").String())
+
+	// Gemini 3 起 functionResponse.parts 承载工具结果中的内联图片，response 只保留文本。
+	geminiUpstream := &config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{BaseURL: "https://upstream.example.com", ServiceType: "gemini"}, UpstreamReasoning: config.UpstreamReasoning{DisablePromptCacheInjection: true}}
+	outcome, err = GetProvider("gemini").BuildRequest(RequestInput{
+		Ctx: context.Background(), Method: http.MethodPost, Path: "/v1/messages", Body: []byte(imageBody),
+	}, geminiUpstream, "fixture")
+	require.NoError(t, err)
+	sent = assertRequestBodyReplay(t, outcome.Request)
+	functionResponse := gjson.GetBytes(sent, "contents.1.parts.0.functionResponse")
+	require.Equal(t, "read_file", functionResponse.Get("name").String())
+	require.JSONEq(t, `{"content":"see"}`, functionResponse.Get("response").Raw)
+	require.JSONEq(t, `[{"inlineData":{"mimeType":"image/png","data":"AQID"}}]`, functionResponse.Get("parts").Raw)
 }
 
 func assertRequestBodyReplay(t *testing.T, req *http.Request) []byte {

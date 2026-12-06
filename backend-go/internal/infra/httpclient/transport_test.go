@@ -2,6 +2,7 @@ package httpclient
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -83,6 +84,146 @@ func TestHeaderTimeout_CloseWithoutReadingReleasesStream(t *testing.T) {
 		require.ErrorIs(t, err, io.ErrClosedPipe, "未读取正文也必须关闭底层流")
 		require.NoError(t, request.Context().Err(), "关闭正文不能取消入站请求")
 	})
+}
+
+// pacedBody 每次读取前等待 delay，模拟上行带宽很低但持续推进的上传。
+type pacedBody struct {
+	chunks int
+	delay  time.Duration
+	stall  <-chan struct{}
+}
+
+func (b *pacedBody) Read(p []byte) (int, error) {
+	if b.chunks == 0 {
+		if b.stall != nil {
+			<-b.stall
+		}
+		return 0, io.EOF
+	}
+	time.Sleep(b.delay)
+	b.chunks--
+	p[0] = 'x'
+	return 1, nil
+}
+
+func (b *pacedBody) Close() error { return nil }
+
+func uploadingTransport(timeout, headerDelay time.Duration) *responseHeaderTransport {
+	return &responseHeaderTransport{timeout: timeout, inner: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		uploaded := make(chan error, 1)
+		go func() {
+			_, err := io.Copy(io.Discard, req.Body)
+			uploaded <- err
+		}()
+		select {
+		case err := <-uploaded:
+			if err != nil {
+				return nil, err
+			}
+		case <-req.Context().Done():
+			return nil, req.Context().Err()
+		}
+		select {
+		case <-time.After(headerDelay):
+			return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader("ok")), Request: req}, nil
+		case <-req.Context().Done():
+			return nil, req.Context().Err()
+		}
+	})}
+}
+
+func TestHeaderTimeout_SlowButProgressingUploadIsNotCut(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		// 总上传 5 秒，远超 1 秒预算，但每 0.5 秒都有进展；传完后上游 0.8 秒回响应头。
+		request, err := http.NewRequest(http.MethodPost, "https://example.com", &pacedBody{chunks: 10, delay: 500 * time.Millisecond})
+		require.NoError(t, err)
+		request.ContentLength = 10
+		response, err := uploadingTransport(time.Second, 800*time.Millisecond).RoundTrip(request)
+		require.NoError(t, err)
+		require.NoError(t, response.Body.Close())
+	})
+}
+
+func TestHeaderTimeout_StalledUploadReportsProgress(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		stall := make(chan struct{})
+		defer close(stall)
+		request, err := http.NewRequest(http.MethodPost, "https://example.com", &pacedBody{chunks: 3, delay: 100 * time.Millisecond, stall: stall})
+		require.NoError(t, err)
+		request.ContentLength = 10
+		_, err = uploadingTransport(time.Second, 0).RoundTrip(request)
+		require.ErrorIs(t, err, ErrResponseHeaderTimeout)
+		require.Contains(t, err.Error(), "上传停滞于 3/10 字节")
+		var timeout net.Error
+		require.ErrorAs(t, err, &timeout)
+		require.True(t, timeout.Timeout())
+	})
+}
+
+func TestHeaderTimeout_BudgetRestartsAfterUploadForHeaders(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		request, err := http.NewRequest(http.MethodPost, "https://example.com", &pacedBody{chunks: 2, delay: 100 * time.Millisecond})
+		require.NoError(t, err)
+		request.ContentLength = 2
+		_, err = uploadingTransport(time.Second, 2*time.Second).RoundTrip(request)
+		require.ErrorIs(t, err, ErrResponseHeaderTimeout)
+		require.Equal(t, "上游发送至响应头阶段超时", err.Error())
+	})
+}
+
+func TestPreferIPv4_DialOrder(t *testing.T) {
+	v4Failure := errors.New("v4 unreachable")
+	v6Failure := errors.New("v6 unreachable")
+	for _, tc := range []struct {
+		name         string
+		network      string
+		failures     map[string]error
+		wantNetworks []string
+		wantErrs     []error
+	}{
+		{"IPv4 成功不再尝试 IPv6", "tcp", nil, []string{"tcp4"}, nil},
+		{"IPv4 失败回退 IPv6", "tcp", map[string]error{"tcp4": v4Failure}, []string{"tcp4", "tcp6"}, nil},
+		{"两族都失败保留两个原因", "tcp", map[string]error{"tcp4": v4Failure, "tcp6": v6Failure}, []string{"tcp4", "tcp6"}, []error{v4Failure, v6Failure}},
+		{"显式地址族原样拨号", "tcp6", nil, []string{"tcp6"}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var networks []string
+			dial := preferIPv4(func(_ context.Context, network, address string) (net.Conn, error) {
+				require.Equal(t, "example.com:443", address)
+				networks = append(networks, network)
+				if err := tc.failures[network]; err != nil {
+					return nil, err
+				}
+				client, server := net.Pipe()
+				t.Cleanup(func() { _ = client.Close(); _ = server.Close() })
+				return client, nil
+			})
+			conn, err := dial(context.Background(), tc.network, "example.com:443")
+			require.Equal(t, tc.wantNetworks, networks)
+			if len(tc.wantErrs) == 0 {
+				require.NoError(t, err)
+				require.NotNil(t, conn)
+				return
+			}
+			require.Nil(t, conn)
+			for _, want := range tc.wantErrs {
+				require.ErrorIs(t, err, want)
+			}
+		})
+	}
+}
+
+func TestPreferIPv4_CanceledRequestSkipsIPv6(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	var networks []string
+	dial := preferIPv4(func(ctx context.Context, network, _ string) (net.Conn, error) {
+		networks = append(networks, network)
+		cancel()
+		return nil, ctx.Err()
+	})
+	_, err := dial(ctx, "tcp", "example.com:443")
+	require.ErrorIs(t, err, context.Canceled)
+	require.Equal(t, []string{"tcp4"}, networks)
 }
 
 func TestHeaderTimeout_PropagatesCallerCancellation(t *testing.T) {

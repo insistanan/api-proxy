@@ -97,6 +97,14 @@ func (c *ClaudeConverter) ToProviderRequest(sess *types.Session, req *types.Resp
 	if req.Metadata != nil {
 		claudeReq["metadata"] = req.Metadata
 	}
+	if format, err := parseResponsesTextFormat(req.Text); err != nil {
+		return nil, err
+	} else if format != nil {
+		if err := format.requireSchema("Responses", "claude"); err != nil {
+			return nil, err
+		}
+		claudeReq["output_config"] = map[string]interface{}{"format": format.toClaudeOutputFormat()}
+	}
 
 	return claudeReq, nil
 }

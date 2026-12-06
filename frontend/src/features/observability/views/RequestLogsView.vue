@@ -123,13 +123,13 @@
                 <div>首 {{ formatDuration(log.firstTokenMs) }}</div>
                 <div class="text-xs text-muted-foreground">总 {{ formatDuration(log.durationMs) }}</div>
               </td>
-              <td class="whitespace-nowrap">
-                {{ formatPair(log.inputTokens, log.outputTokens) }}
+              <td class="whitespace-nowrap" :title="`输入总量（含缓存） ${logInputTotalTokens(log) ?? '--'} · 输出 ${log.outputTokens ?? '--'}`">
+                {{ formatPair(logInputTotalTokens(log), log.outputTokens) }}
                 <div class="text-xs text-muted-foreground">
-                  {{ formatPairPercent(log.inputTokens, log.outputTokens, 'I', 'O') }}
+                  {{ formatPairPercent(logInputTotalTokens(log), log.outputTokens, 'I', 'O') }}
                 </div>
               </td>
-              <td class="whitespace-nowrap">
+              <td class="whitespace-nowrap" :title="`缓存读取 ${log.cacheReadTokens ?? '--'} · 缓存创建 ${log.cacheCreationTokens ?? '--'}；命中率 = 缓存读取 / 输入总量（含缓存）`">
                 <div>{{ formatTokenCount(log.cacheReadTokens) }}</div>
                 <div class="text-xs text-muted-foreground">命中 {{ formatCacheHitRate(log) }}</div>
               </td>
@@ -274,7 +274,7 @@ import { downloadCsv } from '@/features/observability/utils/exportCsv'
 import { useLogsStore } from '@/features/observability/stores/logs'
 import { formatDateTimeOr, toDateTimeLocal } from '@/shared/utils/datetime'
 import { formatDuration, formatTokenCount } from '@/shared/utils/format'
-import { cacheHitRate } from '@/shared/utils/tokens'
+import { cacheHitRate, totalInputTokens } from '@/shared/utils/tokens'
 import { api, type LogAPIType, type LogAvailableDate, type RequestLogEntry, type RequestStatsDrill } from '@/api'
 
 type TypeFilter = LogAPIType | ''
@@ -613,8 +613,14 @@ const formatPairPercent = (left?: number, right?: number, leftLabel = 'L', right
   return `${leftLabel} ${leftPercent}% / ${rightLabel} ${rightPercent}%`
 }
 const formatTPM = (value?: number) => value && value > 0 ? value.toFixed(1) : '--'
+const logInputTotalTokens = (log: RequestLogEntry): number | undefined => {
+  if (log.inputTotalTokens !== undefined) return log.inputTotalTokens
+  if (log.inputTokens === undefined && log.cacheReadTokens === undefined && log.cacheCreationTokens === undefined) return undefined
+  // 旧记录只能逐条按缓存明细估算，显示值与命中率必须共用同一个分母。
+  return totalInputTokens(log.inputTokens, log.cacheReadTokens, log.cacheCreationTokens)
+}
 const formatCacheHitRate = (log: RequestLogEntry) => {
-  const rate = cacheHitRate(log.inputTokens, log.cacheReadTokens, log.cacheCreationTokens, log.inputTotalTokens)
+  const rate = cacheHitRate(log.inputTokens, log.cacheReadTokens, log.cacheCreationTokens, logInputTotalTokens(log))
   return rate === undefined ? '--' : `${rate.toFixed(1)}%`
 }
 

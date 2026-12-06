@@ -252,6 +252,14 @@ func (r *allKeysRunner) handlePrepareFailure(req *http.Request, prepareStage str
 		return candidateDone(newUpstreamAttemptResult(true, "", 0, nil, nil, err).withHealth(channelHealthNeutral)), true
 	}
 
+	if prepareStage == "image_compress" {
+		finishAttempt(r.Context, r.LogContext, r.Upstream, r.APIType, r.requestLogID, currentBaseURL, apiKey, "failed",
+			http.StatusInternalServerError, false, attemptStart, prepareStage, err.Error(), false, r.IsStream, nil)
+		r.Context.JSON(http.StatusInternalServerError, map[string]any{"error": err.Error(), "code": "IMAGE_COMPRESS_ERROR"})
+		// 本地改写失败与渠道无关，中性结束。
+		return candidateDone(newUpstreamAttemptResult(true, "", 0, nil, nil, err).withHealth(channelHealthNeutral)), true
+	}
+
 	status, code := visionlayer.ErrorResponse(err)
 	payload := map[string]any{
 		"error": err.Error(),

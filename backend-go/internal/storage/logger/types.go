@@ -128,6 +128,8 @@ type SystemLogSummary struct {
 	PromptPreview      string           `json:"promptPreview,omitempty"`
 	ClientFamily       string           `json:"clientFamily,omitempty"`
 	IdentitySource     string           `json:"identitySource,omitempty"`
+	AgentID            string           `json:"agentId,omitempty"`
+	ParentAgentID      string           `json:"parentAgentId,omitempty"`
 	Context            *ContextSnapshot `json:"context,omitempty"`
 }
 
@@ -152,6 +154,8 @@ type RequestLifecycle struct {
 	PromptPreview      string           `json:"promptPreview,omitempty"`
 	ClientFamily       string           `json:"clientFamily,omitempty"`
 	IdentitySource     string           `json:"identitySource,omitempty"`
+	AgentID            string           `json:"agentId,omitempty"`
+	ParentAgentID      string           `json:"parentAgentId,omitempty"`
 	Context            *ContextSnapshot `json:"context,omitempty"`
 }
 

@@ -1,6 +1,9 @@
 import type { JournalDay, JournalDetail, JournalUsage } from '@/types/usage-journal'
 import type { ForestDay } from '@/types/forest'
 import { formatNumber } from '@/shared/utils/format'
+import { formatClockTime } from '@/shared/utils/datetime'
+
+export const journalTimeZone = 'Asia/Shanghai'
 
 const percent = new Intl.NumberFormat('zh-CN', { style: 'percent', maximumFractionDigits: 1 })
 
@@ -29,14 +32,12 @@ export function coverageText(day: JournalDay) {
 }
 
 export function ticketVersion(detail: JournalDetail) {
-  return [detail.timeZone, `第 ${formatNumber(detail.revision)} 版`, detail.lateUpdate ? '已补记迟到用量' : ''].filter(Boolean).join(' · ')
+  return ['北京时间', `第 ${formatNumber(detail.revision)} 版`, detail.lateUpdate ? '已补记迟到用量' : ''].filter(Boolean).join(' · ')
 }
 
-export function reportRows(detail: JournalDetail, timeZone: string): Array<[string, string]> {
+export function reportRows(detail: JournalDetail): Array<[string, string]> {
   const usage = detail.upstream
-  const peak = detail.peakHour && new Date(detail.peakHour).toLocaleTimeString('zh-CN', {
-    timeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZoneName: 'shortOffset'
-  })
+  const peak = detail.peakHour && formatClockTime(detail.peakHour, journalTimeZone)
   return [
     ['输入合计', formatNumber(inputTotal(usage))],
     // 原始 input 在总量式上游已含缓存，未缓存部分统一由归一总量反推。
@@ -51,7 +52,7 @@ export function reportRows(detail: JournalDetail, timeZone: string): Array<[stri
   ]
 }
 
-export async function exportTicket(detail: JournalDetail, timeZone: string, growth?: ForestDay) {
+export async function exportTicket(detail: JournalDetail, growth?: ForestDay) {
   const canvas = document.createElement('canvas')
   canvas.width = 900
   const models = detail.models.slice(0, 5)
@@ -87,7 +88,7 @@ export async function exportTicket(detail: JournalDetail, timeZone: string, grow
     context.fillText(value, 780, y, 235)
   }
   context.font = `24px ${font}`
-  reportRows(detail, timeZone).forEach(([label, value], index) => row(label, value, 360 + index * 43))
+  reportRows(detail).forEach(([label, value], index) => row(label, value, 360 + index * 43))
   models.forEach((model, index) => row(model.name || '未报告模型', `${formatNumber(model.tokens)} · ${tokenShare(model.tokens, detail.tokens)}`, 765 + index * 44))
   const growthY = 805 + models.length * 44
   context.textAlign = 'left'

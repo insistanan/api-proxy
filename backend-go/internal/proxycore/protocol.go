@@ -136,6 +136,9 @@ func RunProxyRequest(
 	defer keepaliveTurn.End()
 	requestState.ClientFamily = identity.ClientFamily
 	requestState.IdentitySource = identity.Source
+	// 子代理请求身份用于排除复盘与群聊归属；客户端不发送时留空，按主会话处理。
+	requestState.AgentID = identity.AgentID
+	requestState.ParentAgentID = identity.ParentAgentID
 	requestState.Model = model
 	requestState.Stream = stream
 	pipeline.AttachHookPipeline(c, spec.HookPipeline, pipeline.HookContext{

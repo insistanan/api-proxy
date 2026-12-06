@@ -416,6 +416,8 @@ func buildSystemLogSummary(requestID string, rows []trafficRowMeta, meta *reques
 		summary.PromptPreview = started.PromptPreview
 		summary.ClientFamily = started.ClientFamily
 		summary.IdentitySource = started.IdentitySource
+		summary.AgentID = started.AgentID
+		summary.ParentAgentID = started.ParentAgentID
 		summary.Context = started.Context
 		if started.ConversationID != "" {
 			summary.ConversationID = started.ConversationID
@@ -436,6 +438,12 @@ func buildSystemLogSummary(requestID string, rows []trafficRowMeta, meta *reques
 		summary.PromptPreview = ended.PromptPreview
 		summary.ClientFamily = ended.ClientFamily
 		summary.IdentitySource = ended.IdentitySource
+		if summary.AgentID == "" {
+			summary.AgentID = ended.AgentID
+		}
+		if summary.ParentAgentID == "" {
+			summary.ParentAgentID = ended.ParentAgentID
+		}
 		summary.Context = ended.Context
 		if summary.ConversationID == "" {
 			summary.ConversationID = ended.ConversationID

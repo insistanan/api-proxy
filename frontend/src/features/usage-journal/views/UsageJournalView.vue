@@ -131,7 +131,7 @@
         <p v-if="growth" class="border-t border-dashed border-border pt-5 text-center text-sm text-primary">
           这一天，海上多了 {{ formatNumber(dayTrees) }} 棵树。
         </p>
-        <p class="text-center text-xs text-muted-foreground">{{ status?.timeZone }}</p>
+        <p class="text-center text-xs text-muted-foreground">北京时间</p>
       </article>
       <template #actions>
         <UiButton
@@ -216,6 +216,7 @@ import {
   countTrees,
   coverageText,
   exportTicket,
+  journalTimeZone,
   reportRows,
   tokenShare
 } from '@/features/usage-journal/presentation'
@@ -278,7 +279,7 @@ const overviewTokens = computed(() =>
 )
 const totalTrees = computed(() => countTrees(world.value?.counts ?? {}))
 const dayTrees = computed(() => countTrees(growth.value?.counts ?? {}))
-const rows = computed(() => (detail.value && status.value ? reportRows(detail.value, status.value.timeZone) : []))
+const rows = computed(() => (detail.value ? reportRows(detail.value) : []))
 const message = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause))
 
 async function go(value: Tab) {
@@ -336,7 +337,7 @@ async function enable() {
   loading.value = true
   error.value = ''
   try {
-    await journal.enable(Intl.DateTimeFormat().resolvedOptions().timeZone)
+    await journal.enable(journalTimeZone)
     await loadForest()
   } catch (cause) {
     error.value = message(cause)
@@ -373,7 +374,7 @@ async function download() {
   exporting.value = true
   ticketError.value = ''
   try {
-    await exportTicket(detail.value, status.value.timeZone, growth.value)
+    await exportTicket(detail.value, growth.value)
   } catch (cause) {
     ticketError.value = message(cause)
   } finally {

@@ -280,7 +280,9 @@ func serveUntilStopped(ctx context.Context, srv *http.Server, shutdownTimeout ti
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		// 超时后关闭连接，触发请求 context 取消；调用方仍须处理关闭错误。
 		closeErr := srv.Close()
-		<-listenResult
+		if listenErr := <-listenResult; listenErr != nil && !errors.Is(listenErr, http.ErrServerClosed) {
+			return errors.Join(fmt.Errorf("服务器优雅关闭失败: %w", err), closeErr, fmt.Errorf("服务器监听失败: %w", listenErr))
+		}
 		return errors.Join(fmt.Errorf("服务器优雅关闭失败: %w", err), closeErr)
 	}
 	if err := <-listenResult; err != nil && !errors.Is(err, http.ErrServerClosed) {

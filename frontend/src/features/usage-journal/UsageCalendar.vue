@@ -56,7 +56,7 @@
             class="partial-line"
           />
         </g>
-        <g v-if="running && body.length" class="snake" aria-hidden="true">
+        <g v-if="body.length" class="snake" aria-hidden="true">
           <polyline
             :points="body.map(p => `${p.x},${p.y}`).join(' ')"
             fill="none"
@@ -83,7 +83,7 @@
       </span>
       <span>空框为未记录 · 斜线为记录不完整</span>
       <UiButton v-if="!reduced" class="ml-auto" size="small" variant="outlined" :disabled="!activeDays" @click="toggle">
-        {{ running ? '暂停小蛇' : '让小蛇出发' }}
+        {{ running ? '暂停小蛇' : body.length ? '继续小蛇' : '让小蛇出发' }}
       </UiButton>
     </div>
   </section>
@@ -95,6 +95,7 @@ import UiButton from '@/shared/ui/button/Button.vue'
 import type { JournalDay } from '@/types/usage-journal'
 import { coverageText } from '@/features/usage-journal/presentation'
 import { formatNumber } from '@/shared/utils/format'
+import { planCalendarSnake } from '@/features/usage-journal/calendar-snake'
 
 const props = defineProps<{
   days: JournalDay[]
@@ -140,41 +141,48 @@ const head = computed(() => body.value[body.value.length - 1] || { x: 0, y: 0 })
 const heading = ref(0)
 const motion = window.matchMedia('(prefers-reduced-motion: reduce)')
 let frame = 0
-let started = 0
+let previousFrame: number | undefined
+let elapsed = 0
 let path: Array<{ x: number; y: number; index: number }> = []
 let lastStep = -1
 let pausedByUser = false
+let completed = false
 
 function prepare() {
-  // 按相邻格子蛇形前进；从第一格有用量的附近出发，避免长时间穿过空白月份。
-  const grid = Array.from({ length: columns.value * 7 }, (_, n) => {
-    const column = Math.floor(n / 7)
-    const row = column % 2 ? 6 - (n % 7) : n % 7
-    return { x: column * unit + weekdayOffset + 9, y: row * unit + 32, index: column * 7 + row - offset.value }
-  })
-  const foods = grid.flatMap((point, i) => (props.days[point.index]?.tokens > 0 ? [i] : []))
-  path = foods.length ? grid.slice(Math.max(0, foods[0] - 5), Math.min(grid.length, foods[foods.length - 1] + 5)) : []
+  const foods = props.days.flatMap((day, index) => day.tokens > 0 ? [index] : [])
+  path = planCalendarSnake(props.days.length, offset.value, foods).map(point => ({
+    x: point.column * unit + weekdayOffset + 9, y: point.row * unit + 32, index: point.index
+  }))
 }
 
-function stop() {
+function pause() {
   window.cancelAnimationFrame(frame)
   running.value = false
+  previousFrame = undefined
+}
+function stop() {
+  pause()
   eaten.value = new Set()
   body.value = []
-  started = 0
+  elapsed = 0
   lastStep = -1
 }
-function start() {
-  stop()
-  prepare()
-  if (reduced.value || document.hidden || path.length < 2 || pausedByUser) return
+function resume() {
+  if (running.value || completed || reduced.value || document.hidden || !path.length || pausedByUser) return
   running.value = true
   frame = window.requestAnimationFrame(tick)
 }
+function start() {
+  stop()
+  completed = false
+  prepare()
+  resume()
+}
 function tick(now: number) {
   if (!running.value) return
-  started ||= now
-  const travel = (now - started) / 110
+  if (previousFrame !== undefined) elapsed += Math.min(64, now - previousFrame)
+  previousFrame = now
+  const travel = elapsed / 110
   const step = Math.min(path.length - 1, Math.floor(travel))
   if (step !== lastStep) {
     const consumed = new Set(eaten.value)
@@ -185,7 +193,7 @@ function tick(now: number) {
     const viewport = scroll.value
     if (viewport) {
       const svgWidth = viewport.querySelector('svg')?.getBoundingClientRect().width || viewport.clientWidth
-      const x = (point.x / (columns.value * unit + 4)) * svgWidth
+      const x = (point.x / (columns.value * unit + weekdayOffset + 4)) * svgWidth
       if (x > viewport.scrollLeft + viewport.clientWidth - 30 || x < viewport.scrollLeft + 30)
         viewport.scrollLeft = x - viewport.clientWidth / 2
     }
@@ -195,19 +203,25 @@ function tick(now: number) {
   const fraction = Math.min(1, travel - step)
   const current = { x: from.x + (to.x - from.x) * fraction, y: from.y + (to.y - from.y) * fraction }
   const length = Math.min(10, 3 + eaten.value.size)
-  body.value = [...path.slice(Math.max(0, step - length + 1), step + 1), current]
+  const tailStep = Math.max(0, step - length + 1)
+  const tail = path[tailStep], tailNext = path[Math.min(tailStep + 1, step)]
+  body.value = [
+    { x: tail.x + (tailNext.x - tail.x) * fraction, y: tail.y + (tailNext.y - tail.y) * fraction },
+    ...path.slice(tailStep + 1, step + 1), current
+  ]
   if (from !== to) heading.value = (Math.atan2(to.y - from.y, to.x - from.x) * 180) / Math.PI
-  if (travel > path.length + 15) {
-    started = now
-    lastStep = -1
-    eaten.value = new Set()
+  if (travel >= path.length - 1 + 4) {
+    stop()
+    completed = true
+    return
   }
   frame = window.requestAnimationFrame(tick)
 }
 function toggle() {
   pausedByUser = running.value
-  if (running.value) stop()
-  else start()
+  if (running.value) pause()
+  else if (completed) start()
+  else resume()
 }
 function select(date: string) {
   if (props.busy) return
@@ -216,13 +230,13 @@ function select(date: string) {
   emit('select', date)
 }
 function visibility() {
-  if (document.hidden) stop()
-  else start()
+  if (document.hidden) pause()
+  else resume()
 }
 function motionChanged(event: MediaQueryListEvent) {
   reduced.value = event.matches
   if (event.matches) stop()
-  else start()
+  else if (!completed) resume()
 }
 function moveFocus(event: KeyboardEvent) {
   const distance = ({ ArrowLeft: -7, ArrowRight: 7, ArrowUp: -1, ArrowDown: 1 } as Record<string, number>)[event.key]
@@ -242,11 +256,10 @@ watch(
   },
   { immediate: true }
 )
-watch(year, () => {
-  pausedByUser = false
+watch(() => props.days.map(day => `${day.date}:${Number(day.tokens > 0)}`).join(','), (value, previous) => {
+  if (value.slice(0, 4) !== previous.slice(0, 4)) pausedByUser = false
   start()
 })
-watch(activeDays, start)
 onMounted(() => {
   start()
   document.addEventListener('visibilitychange', visibility)

@@ -69,6 +69,14 @@ func ValidateResponsesToOpenAIChatRequest(inputRawJSON []byte) (validationErr er
 						}
 					}
 				}
+			case "function_call_output", "custom_tool_call_output":
+				if content := responsesToolOutputContent(item); content.IsArray() {
+					if _, hasImage := responsesToolOutputBlocks(content.Value()); hasImage {
+						if _, _, err = SplitToolResultForChat(item.Get("call_id").String(), content.Value(), false); err != nil {
+							return false
+						}
+					}
+				}
 			case "tool_search_output":
 				if tools := item.Get("tools"); tools.Exists() {
 					if err = validateResponsesToolsArray(tools, fmt.Sprintf("OpenAI Chat input 第 %d 项 tool_search_output.tools", key.Int())); err != nil {
@@ -443,8 +451,20 @@ func convertInputArrayToMessagesWithOptions(input gjson.Result, out string, _ bo
 		pendingToolCalls = nil
 	}
 
+	// Chat 要求同一批 tool 消息连续，图片 user 消息要等这一批结束后再写。
+	var toolImages []map[string]interface{}
+	flushToolImages := func() {
+		if len(toolImages) > 0 {
+			out = mustSet(out, "messages.-1", map[string]interface{}{"role": "user", "content": toolImages})
+			toolImages = nil
+		}
+	}
+
 	input.ForEach(func(_, item gjson.Result) bool {
 		itemType := item.Get("type").String()
+		if itemType != "function_call_output" && itemType != "custom_tool_call_output" && itemType != "tool_search_output" {
+			flushToolImages()
+		}
 
 		// 如果没有 type 但有 role，则视为 message
 		if itemType == "" && item.Get("role").String() != "" {
@@ -469,7 +489,9 @@ func convertInputArrayToMessagesWithOptions(input gjson.Result, out string, _ bo
 
 		case "function_call_output", "custom_tool_call_output", "tool_search_output":
 			flushAssistant()
-			out = convertFunctionCallOutputItem(item, out)
+			var images []map[string]interface{}
+			out, images = convertFunctionCallOutputItem(item, out)
+			toolImages = append(toolImages, images...)
 		case "reasoning":
 			if assistant != nil || len(pendingToolCalls) > 0 {
 				flushAssistant()
@@ -483,6 +505,7 @@ func convertInputArrayToMessagesWithOptions(input gjson.Result, out string, _ bo
 	})
 
 	flushAssistant()
+	flushToolImages()
 	return out
 }
 
@@ -630,7 +653,9 @@ func extractCustomToolCallInput(content gjson.Result) string {
 }
 
 // convertFunctionCallOutputItem 转换 function_call_output 类型的 item
-func convertFunctionCallOutputItem(item gjson.Result, out string) string {
+// Chat 的 tool 消息只能放文本：带图片的输出把文本留在 tool 消息里，图片作为返回值交给调用方，
+// 由调用方放进这一批 tool 消息之后的 user 消息。图片已在请求校验阶段验证过，这里转换失败属于编码缺陷。
+func convertFunctionCallOutputItem(item gjson.Result, out string) (string, []map[string]interface{}) {
 	// function_call_output → tool message
 	toolMessage := `{"role":"tool","tool_call_id":"","content":""}`
 
@@ -638,10 +663,27 @@ func convertFunctionCallOutputItem(item gjson.Result, out string) string {
 		toolMessage = mustSet(toolMessage, "tool_call_id", callID.String())
 	}
 
-	toolMessage = mustSet(toolMessage, "content", stringifyResponsesToolOutputResult(item))
+	text := stringifyResponsesToolOutputResult(item)
+	var images []map[string]interface{}
+	if content := responsesToolOutputContent(item); content.IsArray() {
+		if _, hasImage := responsesToolOutputBlocks(content.Value()); hasImage {
+			var err error
+			if text, images, err = SplitToolResultForChat(item.Get("call_id").String(), content.Value(), false); err != nil {
+				panic(fmt.Sprintf("Responses 工具输出图片转换失败（应已在校验阶段拒绝）: %v", err))
+			}
+		}
+	}
+	toolMessage = mustSet(toolMessage, "content", text)
 
 	out = mustSetRaw(out, "messages.-1", toolMessage)
-	return out
+	return out, images
+}
+
+func responsesToolOutputContent(item gjson.Result) gjson.Result {
+	if output := item.Get("output"); output.Exists() {
+		return output
+	}
+	return item.Get("content")
 }
 
 func stringifyResponsesToolOutputResult(item gjson.Result) string {

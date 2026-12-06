@@ -334,6 +334,10 @@ func responsesItemToClaudeToolMessage(item types.ResponsesItem) (*types.ClaudeMe
 			if content == nil && item.Type == "tool_search_output" {
 				content = item.Tools
 			}
+			content, err := responsesToolOutputToClaude(content)
+			if err != nil {
+				return nil, err
+			}
 			return &types.ClaudeMessage{Role: "user", Content: []map[string]interface{}{{"type": "tool_result", "tool_use_id": item.CallID, "content": content}}}, nil
 		}
 		return nil, nil

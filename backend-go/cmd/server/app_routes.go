@@ -7,6 +7,7 @@ import (
 	apiproxy "insistanan/api-proxy"
 	adminconversations "insistanan/api-proxy/internal/api/admin/conversations"
 	adminforest "insistanan/api-proxy/internal/api/admin/forest"
+	admininsights "insistanan/api-proxy/internal/api/admin/insights"
 	adminlogs "insistanan/api-proxy/internal/api/admin/logs"
 	admingate "insistanan/api-proxy/internal/api/admin/security"
 	adminsettings "insistanan/api-proxy/internal/api/admin/settings"
@@ -36,6 +37,7 @@ func (a *app) setupAdminAPI(apiGroup *gin.RouterGroup) {
 	apiGroup.GET("/diagnostics/heap", system.HeapDiagnostics())
 	adminusage.Register(apiGroup, a.usageLedger)
 	adminforest.Register(apiGroup, a.forest)
+	admininsights.Register(apiGroup, a.cfgManager)
 	apiGroup.GET("/free-channels", channels.GetFreeChannels(a.cfgManager))
 	apiGroup.PUT("/free-channels/kilo", channels.UpdateKiloFreeChannel(a.cfgManager))
 	apiGroup.POST("/free-channels/kilo/models/sync", channels.SyncKiloFreeModels(a.cfgManager))
