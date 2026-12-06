@@ -9,10 +9,11 @@ import (
 
 // Ping 只验证模型目录访问，不能据此保证推理能力或模型权限。
 func (h *Service) pingChannel(ctx context.Context, channel *config.UpstreamConfig) map[string]any {
-	key := ""
-	if len(channel.APIKeys) > 0 {
-		key = channel.APIKeys[0]
+	keys := channel.GetEnabledAPIKeys()
+	if !channel.HasEnabledConnections() {
+		return map[string]any{"success": false, "latency": int64(0), "scope": "model_catalog", "status": "error", "error": "没有启用的上游地址或 API 密钥"}
 	}
+	key := keys[0]
 	start := time.Now()
 	_, err := h.discover(ctx, channel, key)
 	result := map[string]any{"success": err == nil, "latency": time.Since(start).Milliseconds(), "scope": "model_catalog", "status": "healthy"}

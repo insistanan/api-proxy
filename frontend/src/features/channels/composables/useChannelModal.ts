@@ -12,6 +12,7 @@ import { useChannelModalOptions } from '@/features/channels/composables/useChann
 import { splitChannelBaseUrls, useChannelFormValidation } from '@/features/channels/composables/useChannelFormValidation'
 import { useChannelApiKeys } from '@/features/channels/composables/useChannelApiKeys'
 import { useChannelImagesForm } from '@/features/channels/composables/useChannelImagesForm'
+import { useChannelExtraParamsForm } from '@/features/channels/composables/useChannelExtraParamsForm'
 import { useChannelModalResources } from '@/features/channels/composables/useChannelModalResources'
 import { useChannelQuickMode, type QuickTransferValues } from '@/features/channels/composables/useChannelQuickMode'
 import { useChannelModalSubmit } from '@/features/channels/composables/useChannelModalSubmit'
@@ -184,6 +185,7 @@ interface ModalLifecycleDeps {
   providerDrawerOpen: { value: boolean }
   isQuickMode: { value: boolean }
   imagesExtraParamsError: { value: string }
+  extraParamsError: { value: string }
   imagesOutputError: { value: string }
   drafts: ReturnType<typeof createProtocolDrafts>
   resetKeyFeedback: () => void
@@ -193,7 +195,7 @@ interface ModalLifecycleDeps {
 
 // 监听弹窗显隐、协议切换与目标渠道变更，统一协调草稿恢复和依赖资源加载。须在 setup 中同步调用。
 function watchModalLifecycle(deps: ModalLifecycleDeps) {
-  const { props, providerDrawerOpen, isQuickMode, imagesExtraParamsError, imagesOutputError, drafts } = deps
+  const { props, providerDrawerOpen, isQuickMode, imagesExtraParamsError, extraParamsError, imagesOutputError, drafts } = deps
 
   watch(() => props.show, show => {
     drafts.clear()
@@ -205,6 +207,7 @@ function watchModalLifecycle(deps: ModalLifecycleDeps) {
 
     deps.resetKeyFeedback()
     imagesExtraParamsError.value = ''
+    extraParamsError.value = ''
     imagesOutputError.value = ''
     if (props.channel) {
       isQuickMode.value = false
@@ -283,6 +286,7 @@ export function useChannelModal(props: ChannelModalProps, emit: ChannelModalEmit
   } = useChannelApiKeys(form)
 
   const { imagesExtraParamsError, imagesOutputError, isNativeSpecialOutput, addImagesExtraParam, removeImagesExtraParam } = useChannelImagesForm(form)
+  const { extraParamsError, addExtraParam, removeExtraParam } = useChannelExtraParamsForm(form)
 
   const {
     targetModelOptions,
@@ -299,7 +303,7 @@ export function useChannelModal(props: ChannelModalProps, emit: ChannelModalEmit
 
   const { handleSubmit } = useChannelModalSubmit({
     props, formRef, form, emit, isEditing, isFormValid, apiKeyError, submitError, detailedSections,
-    imagesOutputError, imagesExtraParamsError, buildPayload
+    imagesOutputError, imagesExtraParamsError, extraParamsError, buildPayload
   })
 
   const drafts = createProtocolDrafts({
@@ -361,6 +365,7 @@ export function useChannelModal(props: ChannelModalProps, emit: ChannelModalEmit
     providerDrawerOpen,
     isQuickMode,
     imagesExtraParamsError,
+    extraParamsError,
     imagesOutputError,
     drafts,
     resetKeyFeedback,
@@ -375,6 +380,7 @@ export function useChannelModal(props: ChannelModalProps, emit: ChannelModalEmit
     supportsClientIdentity, clientIdentityModeItems, clientIdentityHint, toggleMode, parseQuickInput, quickServiceType,
     isQuickFormValid, handleQuickSubmit, serviceTypeOptions, configuredModelOptions, modelSuggestionsError, autoCompleteUrl,
     imagesExtraParamsError, imagesOutputError, isNativeSpecialOutput, addImagesExtraParam, removeImagesExtraParam,
+    extraParamsError, addExtraParam, removeExtraParam,
     addApiKey, channelStatusOptions, proxyModeOptions, handleProxyModeChange, baseUrlsText, newApiKey, apiKeyError,
     copyNotice, duplicateKeyIndex, handleApiKeyInput, copiedKeyIndex, rules, isEditing, visionChannelsLoading,
     poolsLoading, poolLoadError, poolOptions, visionChannelOptions, visionLayerChannelError, maskApiKey, removeApiKey,

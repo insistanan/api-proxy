@@ -13,6 +13,7 @@
           <UiButton role="tab" variant="text" value="request">模型调用</UiButton>
           <UiButton role="tab" variant="text" value="stats">统计概览</UiButton>
           <UiButton role="tab" variant="text" value="system">会话轨迹</UiButton>
+          <UiButton role="tab" variant="text" value="review">对话复盘</UiButton>
           <UiButton role="tab" variant="text" value="runtime">运行日志</UiButton>
         </UiTabs>
       </div>
@@ -205,6 +206,7 @@
       @back="backToRequestTab"
     />
     <RuntimeLogsPanel v-if="activeTab === 'runtime'" />
+    <ReviewPanel v-if="activeTab === 'review'" class="min-h-0 flex-1 overflow-y-auto" />
 
     <AppDialog v-model="purgeDialog" title="清理日志" description="清理 logs.db 全部日志（运行日志、请求正文、请求记录），不可恢复，清理后自动收缩数据库文件。" size="sm" :busy="purging">
       <UiToggleGroup v-model="purgeScope" mandatory density="compact" variant="outlined" divided class="mb-3">
@@ -267,6 +269,7 @@ import { useRoute, useRouter } from 'vue-router'
 import RequestFailureDialog from '@/features/observability/components/log-panels/RequestFailureDialog.vue'
 import SystemLogsPanel from '@/features/observability/components/log-panels/SystemLogsPanel.vue'
 import RuntimeLogsPanel from '@/features/observability/components/log-panels/RuntimeLogsPanel.vue'
+import ReviewPanel from '@/features/observability/components/review/ReviewPanel.vue'
 import RequestLogDetail from '@/features/observability/components/log-panels/RequestLogDetail.vue'
 import RequestStatsPanel from '@/features/observability/components/stats/RequestStatsPanel.vue'
 import { dimensionQuery, logProtocol, logProtocolOptions, logStatusItems, requestDimensions } from '@/features/observability/utils/logFilters'
@@ -278,7 +281,7 @@ import { cacheHitRate, totalInputTokens } from '@/shared/utils/tokens'
 import { api, type LogAPIType, type LogAvailableDate, type RequestLogEntry, type RequestStatsDrill } from '@/api'
 
 type TypeFilter = LogAPIType | ''
-type LogsTab = 'request' | 'stats' | 'system' | 'runtime'
+type LogsTab = 'request' | 'stats' | 'system' | 'runtime' | 'review'
 type DatePreset = 'today' | 'yesterday' | 'all' | 'custom'
 
 const typeItems = logProtocolOptions('全部')
@@ -352,10 +355,11 @@ if (routeValue('from') || routeValue('to')) {
 const activeTab = computed({
   get: (): LogsTab => {
     const tab = route.query.tab
-    return tab === 'system' || tab === 'runtime' || tab === 'stats' ? tab : 'request'
+    return tab === 'system' || tab === 'runtime' || tab === 'stats' || tab === 'review' ? tab : 'request'
   },
   set: (tab: LogsTab) => {
     const query = { ...route.query }
+    if (tab !== 'review') delete query.session
     if (tab !== 'request') {
       query.tab = tab
       if (tab === 'runtime') delete query.id

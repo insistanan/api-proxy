@@ -42,7 +42,7 @@ func ListMappingTargetChannels(cfgManager *config.ConfigManager, sch *scheduler.
 			if up.ID == "" || up.ID == excludeID || up.BuiltinProvider != "" {
 				continue
 			}
-			if config.GetChannelStatus(up) != config.ChannelStatusActive || len(up.APIKeys) == 0 {
+			if config.GetChannelStatus(up) != config.ChannelStatusActive || !up.HasEnabledConnections() {
 				continue
 			}
 			circuitState := circuit.StateClosed
@@ -91,11 +91,11 @@ func ListMappingTargetChannelModels(cfgManager *config.ConfigManager, kind sched
 			c.JSON(http.StatusBadRequest, gin.H{"error": "免费模型请在免费分组同步，不支持跨渠道映射"})
 			return
 		}
-		if len(target.APIKeys) == 0 {
+		if !target.HasEnabledConnections() {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "目标渠道没有可用 API 密钥"})
 			return
 		}
 
-		writeDiscoveredModels(c, cfgManager, target, target.APIKeys[0])
+		writeDiscoveredModels(c, cfgManager, target, target.GetEnabledAPIKeys()[0])
 	}
 }

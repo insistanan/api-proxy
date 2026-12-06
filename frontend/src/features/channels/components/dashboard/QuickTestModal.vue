@@ -7,15 +7,15 @@
     </template>
 
     <div class="space-y-5">
-      <div v-if="supportsFingerprint" class="grid grid-cols-2 gap-1 rounded-control bg-muted/70 p-1" role="group" aria-label="测试方式">
+      <div v-if="availableModes.length > 1" class="grid gap-1 rounded-control bg-muted/70 p-1" :class="availableModes.length === 3 ? 'grid-cols-3' : 'grid-cols-2'" role="group" aria-label="测试方式">
         <button
-          v-for="mode in testModes"
+          v-for="mode in availableModes"
           :key="mode.value"
           type="button"
           class="flex min-h-10 items-center justify-center gap-2 rounded-control px-3 text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50"
           :class="testMode === mode.value ? 'bg-card text-primary shadow-sm' : 'text-muted-foreground hover:text-foreground'"
           :aria-pressed="testMode === mode.value"
-          :disabled="isSending || fingerprintBusy"
+          :disabled="isSending || fingerprintBusy || reasoningBusy"
           @click="testMode = mode.value"
         >
           <UiIcon :icon="mode.icon" :size="17" />
@@ -23,7 +23,7 @@
         </button>
       </div>
 
-      <div class="grid gap-4" :class="supportsFingerprint ? 'sm:grid-cols-[minmax(0,1fr)_12rem]' : ''">
+      <div class="grid gap-4" :class="showThinking ? 'sm:grid-cols-[minmax(0,1fr)_12rem]' : ''">
         <UiSelect
           v-model="selectedModel"
           searchable
@@ -35,7 +35,7 @@
           label="模型"
           placeholder="选择或输入模型名称"
           prepend-inner-icon="mdi-robot-outline"
-          :disabled="isSending || fingerprintBusy"
+          :disabled="isSending || fingerprintBusy || reasoningBusy"
           :loading="isLoadingModels"
           clearable
         >
@@ -47,18 +47,18 @@
           </template>
         </UiSelect>
         <UiSelect
-          v-if="supportsFingerprint"
+          v-if="showThinking"
           v-model="selectedThinking"
           :items="thinkingOptions"
           label="思考档位"
           prepend-inner-icon="mdi-brain"
-          :disabled="isSending || fingerprintBusy"
+          :disabled="isSending || fingerprintBusy || reasoningBusy"
         />
       </div>
 
       <UiAlert v-if="modelLoadError" type="warning">
         <span class="min-w-0 flex-1 break-words leading-6">{{ modelLoadError }}</span>
-        <UiButton size="x-small" variant="text" color="warning" :loading="isLoadingModels" :disabled="isSending || fingerprintBusy" @click="loadModels">重新获取</UiButton>
+        <UiButton size="x-small" variant="text" color="warning" :loading="isLoadingModels" :disabled="isSending || fingerprintBusy || reasoningBusy" @click="loadModels">重新获取</UiButton>
       </UiAlert>
 
       <ModelFingerprintPanel
@@ -72,9 +72,24 @@
         @background="close"
       />
 
+      <CandyReasoningPanel
+        v-else-if="isOpen && testMode === 'reasoning' && channel"
+        :key="channel.id"
+        :channel="channel"
+        :api-type="apiType"
+        :model="selectedModel"
+        :effort="selectedThinking"
+        @busy="reasoningBusy = $event"
+      />
+
       <template v-else>
-        <UiTextarea v-model="testMessage" label="测试消息" rows="3" :disabled="isSending" placeholder="输入测试消息…" />
-        <section v-if="responseText || responseError || isSending" class="overflow-hidden rounded-card border border-border" aria-label="响应结果">
+        <UiTextarea v-model="testMessage" :label="inputLabel" rows="3" :disabled="isSending" :placeholder="inputPlaceholder" />
+        <p v-if="isSpecialTest" class="text-xs text-muted-foreground">{{ inputHint }}</p>
+        <template v-if="apiType === 'decisions'">
+          <UiTextarea v-model="decisionQuestion" label="决策问题" rows="2" :disabled="isSending" />
+          <UiTextarea v-model="decisionOptions" label="选项与判断标准（JSON 对象）" rows="4" :disabled="isSending" />
+        </template>
+        <section v-if="responseText || specialResult || responseError || isSending" class="overflow-hidden rounded-card border border-border" aria-label="响应结果">
           <header class="flex items-center justify-between gap-3 border-b border-border bg-muted/40 px-4 py-3">
             <span class="flex items-center gap-2 text-sm font-medium"><UiIcon icon="mdi-message-reply-text" :size="17" />响应结果</span>
             <span class="text-xs" :class="responseError ? 'text-destructive' : isSending ? 'text-primary' : 'text-success'" role="status">{{ responseError ? '请求失败' : isSending ? '正在接收…' : '已完成' }}</span>
@@ -83,8 +98,9 @@
             <UiAlert v-if="responseError" type="error">
               <span class="min-w-0 whitespace-pre-wrap break-words">{{ responseError }}</span>
             </UiAlert>
+            <SpecialTestResultView v-else-if="specialResult" :result="specialResult" />
             <div v-else-if="isSending && !responseText" class="flex items-center justify-center gap-3 py-6 text-sm text-muted-foreground">
-              <UiSpinner indeterminate size="20" />等待模型回答…
+              <UiSpinner indeterminate size="20" />{{ apiType === 'images' ? '正在生成图片…' : apiType === 'embeddings' ? '正在计算向量…' : apiType === 'decisions' ? '正在执行决策…' : '等待模型回答…' }}
             </div>
             <div v-else class="whitespace-pre-wrap break-words text-sm leading-7">{{ responseText }}</div>
           </div>
@@ -101,12 +117,15 @@ import UiAlert from '@/shared/ui/feedback/Alert.vue'
 import UiTextarea from '@/shared/ui/field/Textarea.vue'
 import UiIcon from '@/shared/ui/icon/Icon.vue'
 import UiSelect from '@/shared/ui/select/Select.vue'
-import { ref, computed, watch } from 'vue'
+import { ref, computed, watch, onUnmounted } from 'vue'
+import SpecialTestResultView from '@/features/channels/components/dashboard/SpecialTestResult.vue'
+import { specialTestDefaults, defaultDecisionQuestion, defaultDecisionCriteria, type SpecialTestResult } from '@/features/channels/services/channel-special-test'
 import type { Channel } from '@/api'
 import { api, testChannelWithModel } from '@/api'
 import type { ApiTab } from '@/features/channels/services/channel-api'
 import AppDialog from '@/shared/components/overlay/AppDialog.vue'
 import ModelFingerprintPanel from '@/features/channels/components/dashboard/ModelFingerprintPanel.vue'
+import CandyReasoningPanel from '@/features/channels/components/dashboard/CandyReasoningPanel.vue'
 import type { FingerprintTask } from '@/types/model-fingerprint'
 
 const props = defineProps<{
@@ -127,16 +146,35 @@ const isOpen = computed({
 const modelOptions = ref<Array<{ title: string; value: string }>>([])
 const testModes = [
   { value: 'message', label: '消息测试', icon: 'mdi-chat-outline' },
-  { value: 'fingerprint', label: '模型指纹', icon: 'mdi-chart-box-outline' }
+  { value: 'fingerprint', label: '模型指纹', icon: 'mdi-chart-box-outline' },
+  { value: 'reasoning', label: '糖果推理', icon: 'mdi-puzzle-outline' }
 ] as const
-const testMode = ref<'message' | 'fingerprint'>('message')
+const testMode = ref<'message' | 'fingerprint' | 'reasoning'>('message')
 const fingerprintBusy = ref(false)
+const reasoningBusy = ref(false)
 const supportsFingerprint = computed(() => !props.channel?.builtinProvider && ['messages', 'responses', 'chat', 'gemini'].includes(props.apiType))
+// 推理题只需要对话入口；内置渠道也能向指定渠道发题。
+const showReasoning = computed(() => ['messages', 'responses', 'chat', 'gemini'].includes(props.apiType))
+// 指纹测试沿用渠道编辑器的思考档位；推理测试在对话入口也允许指定档位。
+const showThinking = computed(() => supportsFingerprint.value || (showReasoning.value && testMode.value === 'reasoning'))
+const availableModes = computed(() => testModes.filter(mode => mode.value === 'message' || (mode.value === 'fingerprint' ? supportsFingerprint.value : showReasoning.value)))
 const selectedModel = ref<string | null>(null)
 const isLoadingModels = ref(false)
 const modelLoadError = ref('')
 const selectedThinking = ref('')
-const testMessage = ref('请用一句完整的话说明你当前能完成什么任务。')
+const defaultMessage = () => props.apiType in specialTestDefaults
+  ? specialTestDefaults[props.apiType as keyof typeof specialTestDefaults]
+  : '请用一句完整的话说明你当前能完成什么任务。'
+const testMessage = ref<string>(defaultMessage())
+const decisionQuestion = ref(defaultDecisionQuestion)
+const decisionOptions = ref(defaultDecisionCriteria)
+const specialResult = ref<SpecialTestResult | null>(null)
+const isSpecialTest = computed(() => ['images', 'embeddings', 'decisions'].includes(props.apiType))
+const inputLabel = computed(() => props.apiType === 'images' ? '生图提示词' : props.apiType === 'embeddings' ? '待向量化文本（每行一条）' : props.apiType === 'decisions' ? '决策输入 state（JSON 对象）' : '测试消息')
+const inputPlaceholder = computed(() => props.apiType === 'images' ? '描述要生成的画面…' : props.apiType === 'embeddings' ? '输入一条或多条文本…' : props.apiType === 'decisions' ? '{ "message": "待判断的内容" }' : '输入测试消息…')
+const inputHint = computed(() => props.apiType === 'images' ? '生成一张图片，完成后可直接预览并点击放大。' : props.apiType === 'embeddings' ? '每行生成一条浮点向量，展示维度、分量与前两条文本的余弦相似度。' : '使用 state 与具名 questions 发送原生选择题，返回所选标签。')
+let testController: AbortController | undefined
+let testRevision = 0
 const isSending = ref(false)
 const responseText = ref('')
 const responseError = ref<string | null>(null)
@@ -170,7 +208,13 @@ const loadModels = async () => {
   const requestId = ++modelLoadRequestId
   if (!channel) return
 
-  const baseUrl = channel.baseUrl?.trim() || channel.baseUrls?.find(url => url.trim())?.trim() || ''
+  const baseUrls = (channel.baseUrls?.length ? channel.baseUrls : [channel.baseUrl]).filter(url => url.trim() && !channel.disabledBaseUrls?.includes(url))
+  const keys = channel.apiKeys.filter(key => !channel.disabledApiKeys?.includes(key))
+  const baseUrl = baseUrls[0] || ''
+  if (!keys.length && !channel.builtinProvider) {
+    modelLoadError.value = '没有启用的 API 密钥，请先在渠道设置中启用。'
+    return
+  }
   if (!baseUrl) {
     modelLoadError.value = '渠道未配置有效的上游地址，无法获取模型列表。'
     return
@@ -182,8 +226,8 @@ const loadModels = async () => {
   try {
     const response = await api.discoverUpstreamModels({
       baseUrl,
-      baseUrls: channel.baseUrls,
-      apiKey: channel.apiKeys?.[0] || '',
+      baseUrls,
+      apiKey: keys[0] || '',
       serviceType: channel.serviceType,
       insecureSkipVerify: channel.insecureSkipVerify,
       proxyMode: channel.proxyMode,
@@ -192,10 +236,11 @@ const loadModels = async () => {
     if (requestId !== modelLoadRequestId) return
 
     const defaultModel = channel.defaultModel?.trim() || ''
+    const mappedModels = Object.entries(channel.modelMapping || {}).flatMap(([source, targets]) => targets.filter(target => !channel.modelMappingChannels?.[source]?.[target]))
     const discoveredModels = response.data
       .map(item => item.id?.trim())
       .filter((model): model is string => !!model)
-    const models = Array.from(new Set([defaultModel, ...discoveredModels].filter(Boolean)))
+    const models = Array.from(new Set([defaultModel, ...mappedModels, ...discoveredModels].filter(Boolean)))
 
     modelOptions.value = models.map(model => ({ title: model, value: model }))
     if (!selectedModel.value && models.length > 0) {
@@ -218,8 +263,11 @@ const loadModels = async () => {
 const sendTest = async () => {
   if (!canSend.value || !props.channel) return
 
+  const revision = ++testRevision
+  testController = new AbortController()
   isSending.value = true
   responseText.value = ''
+  specialResult.value = null
   responseError.value = null
 
   try {
@@ -229,36 +277,47 @@ const sendTest = async () => {
       selectedModel.value || undefined,
       testMessage.value.trim(),
       (chunk: string) => {
-        responseText.value += chunk
+        if (revision === testRevision) responseText.value += chunk
       },
       {
         purpose: 'quick_test',
         channelIndex: props.channel.index,
-        thinking: selectedThinking.value
+        thinking: selectedThinking.value,
+        signal: testController.signal,
+        decisionQuestion: decisionQuestion.value,
+        decisionCriteria: decisionOptions.value,
+        onResult: result => { if (revision === testRevision) specialResult.value = result }
       }
     )
-  } catch (error: any) {
-    console.error('测试失败:', error)
-    responseError.value = error.message || '测试失败'
+  } catch (error) {
+    if (revision === testRevision) responseError.value = error instanceof Error ? error.message : '测试失败'
   } finally {
-    isSending.value = false
+    if (revision === testRevision) isSending.value = false
   }
 }
 
 // 监听弹窗打开或渠道切换，自动加载对应渠道的模型。
-watch([() => props.modelValue, () => props.channel?.id], ([newVal, channelId], [, previousChannelId]) => {
+watch([() => props.modelValue, () => props.channel?.id, () => props.apiType], ([newVal, channelId], [, previousChannelId]) => {
+  testRevision++
+  testController?.abort()
+  isSending.value = false
+  specialResult.value = null
   if (newVal && props.channel) {
-    if (channelId !== previousChannelId || !supportsFingerprint.value) testMode.value = 'message'
+    // 只重置当前渠道不再支持的测试方式，保留同渠道切换协议前的选择。
+    if (channelId !== previousChannelId || !availableModes.value.some(mode => mode.value === testMode.value)) testMode.value = 'message'
     fingerprintBusy.value = false
+    reasoningBusy.value = false
     // 重置状态
     modelLoadRequestId++
     responseText.value = ''
     responseError.value = null
-    testMessage.value = '请用一句完整的话说明你当前能完成什么任务。'
-    selectedModel.value = props.channel.defaultModel || null
-    modelOptions.value = props.channel.defaultModel
-      ? [{ title: props.channel.defaultModel, value: props.channel.defaultModel }]
-      : []
+    testMessage.value = defaultMessage()
+    decisionQuestion.value = defaultDecisionQuestion
+    decisionOptions.value = defaultDecisionCriteria
+    const channel = props.channel
+    const configuredModels = [channel.defaultModel, ...Object.entries(channel.modelMapping || {}).flatMap(([source, targets]) => targets.filter(target => !channel.modelMappingChannels?.[source]?.[target]))].filter((model): model is string => !!model?.trim())
+    selectedModel.value = configuredModels[0] || null
+    modelOptions.value = [...new Set(configuredModels)].map(model => ({ title: model, value: model }))
     selectedThinking.value = ''
     modelLoadError.value = ''
     void loadModels()
@@ -267,4 +326,5 @@ watch([() => props.modelValue, () => props.channel?.id], ([newVal, channelId], [
     isLoadingModels.value = false
   }
 })
+onUnmounted(() => { testRevision++; modelLoadRequestId++; testController?.abort() })
 </script>

@@ -47,6 +47,7 @@
                   <div class="conversation-subtitle">{{ clientLabel(logs.selectedConversation?.latest.clientFamily || logs.selectedConversation?.latest.client) }} · {{ entryLabel(logs.selectedConversation?.latest.apiType) }} · {{ logs.selectedConversation?.requestCount }} 次调用</div>
                   <div class="conversation-identity"><div>{{ identityLabel(logs.selectedConversation?.latest.identitySource) }}；调用完成不代表整个会话结束</div></div>
                 </div>
+                <span :title="reviewUnavailable"><UiButton size="small" variant="tonal" :disabled="!reviewReady" @click="reviewConversation">复盘此会话</UiButton></span>
                 <UiButton v-if="compactHeading" size="small" variant="text" prepend-icon="mdi-chevron-up" @click="scrollToOverview">回到概览</UiButton>
                 <UiButton v-if="!fullscreen && highlightRequestId" size="small" variant="text" prepend-icon="mdi-arrow-left" @click="emit('back')">返回请求日志</UiButton>
               </div>
@@ -97,10 +98,31 @@ import { logStatus } from '@/features/observability/utils/logConversation'
 import { formatClockTime } from '@/shared/utils/datetime'
 import { logProtocolOptions } from '@/features/observability/utils/logFilters'
 import type { LogConversationSummary } from '@/types/logs'
+import { useRouter } from 'vue-router'
+import { insightsReview } from '@/features/observability/services/insights-review'
+import { ApiError, apiErrorText } from '@/shared/services/http'
+import { useAuthStore } from '@/shared/stores/auth'
+
+const router = useRouter()
+const auth = useAuthStore()
+const reviewReady = ref(false), reviewUnavailable = ref('正在检查素材…')
+function reviewConversation() { void router.push({ path: '/logs', query: { tab: 'review', session: logs.selectedKey } }) }
 
 const props = defineProps<{ requestId?: string; highlightRequestId?: string }>()
 const emit = defineEmits<{ select: [requestId: string]; back: [] }>()
 const logs = useLogsStore()
+watch(() => [logs.selectedKey, auth.generation] as const, async ([key], _previous, onCleanup) => {
+  const controller = new AbortController()
+  onCleanup(() => controller.abort())
+  reviewReady.value = false; reviewUnavailable.value = '正在检查素材…'
+  if (!key || !auth.isAuthenticated) return
+  try {
+    await insightsReview.hasSession(key, controller.signal)
+    controller.signal.throwIfAborted(); reviewReady.value = true; reviewUnavailable.value = ''
+  } catch (err) {
+    if (!controller.signal.aborted) reviewUnavailable.value = err instanceof ApiError && err.status === 404 ? '尚未抽取为素材，或属于子代理会话' : apiErrorText(err)
+  }
+}, { immediate: true })
 const search = ref(logs.searchFilter)
 const days = ref(0)
 const locateError = ref('')

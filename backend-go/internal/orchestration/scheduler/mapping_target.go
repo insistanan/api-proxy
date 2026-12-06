@@ -32,7 +32,7 @@ func (s *ChannelScheduler) SelectMappedChannel(kind ChannelKind, channelID strin
 	if status := config.GetChannelStatus(upstream); status != config.ChannelStatusActive {
 		return nil, fmt.Errorf("映射目标渠道 %q 当前状态为 %s", upstream.Name, status)
 	}
-	if len(upstream.APIKeys) == 0 {
+	if !upstream.HasEnabledConnections() {
 		return nil, fmt.Errorf("映射目标渠道 %q 没有可用 API 密钥", upstream.Name)
 	}
 

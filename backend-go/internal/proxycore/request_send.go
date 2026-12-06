@@ -27,6 +27,9 @@ import (
 // 这类本地错误时由本函数中性归还；请求已发出的健康结果由调用方收尾。
 // requestTimeoutOverride: 入口指定的请求超时，零表示沿用全局请求超时。
 func SendRequest(req *http.Request, upstream *config.UpstreamConfig, envCfg *config.EnvConfig, isStream bool, apiType string, proxyURL string, permit *scheduler.ChannelPermit, requestTimeoutOverride time.Duration) (*http.Response, error) {
+	if hasStreamOverride(req, upstream) {
+		isStream = upstream.ResolveStreamMode(isStream)
+	}
 	httpclient.PrepareInferenceHeaders(req, isStream)
 	if err := req.Context().Err(); err != nil {
 		if req.Body != nil {

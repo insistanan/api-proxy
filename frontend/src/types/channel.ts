@@ -51,6 +51,7 @@ export interface ChannelMetrics {
   activeKeepaliveSessions?: number
   /** 按会话与稳定线程、分支、Agent 标识去重；无标识的请求逐个计数。 */
   activeBranches?: number
+  sharedConcurrency?: { baseUrl: string; protocol: string; keyIndex: number; running: number; limit: number; queued: number; cooldownUntil?: number }[]
   /** 有请求缺少稳定分支标识的活跃会话数，此时分支统计可能不完整。 */
   unidentifiedBranchConversations?: number
   // 渠道级三态熔断运行时状态（dashboard API 注入）
@@ -85,6 +86,8 @@ export interface Channel {
   baseUrls?: string[] // 多 BaseURL 支持（failover 模式）
   useFullUrl?: boolean // 使用完整请求地址，不自动追加版本号和接口路径
   apiKeys: string[]
+  disabledBaseUrls?: string[]
+  disabledApiKeys?: string[]
   description?: string
   website?: string
   insecureSkipVerify?: boolean
@@ -97,7 +100,9 @@ export interface Channel {
   modelMappingChannels?: Record<string, Record<string, string>>
   defaultModel?: string
   responsesModel?: string // Images 转 Responses 时的主模型，与图片模型映射分开配置
+  extraParams?: Record<string, string> // Messages / Responses / Gemini / Chat 通用自定义上游参数，键为上游请求体点号路径，值为发送前再解析类型的文本
   imagesExtraParams?: Record<string, string> // Images 自定义上游参数，值为发送前再解析的文本
+  streamMode?: 'inherit' | 'stream' | 'non_stream' // 对话上游响应方式；客户端交付方式保持原请求
   imagesForceNonStream?: boolean // Images 强制上游非流式，回程仍按客户端要求返回 JSON 或 completed SSE
   imagesOutputFormat?: ImagesOutputFormat // 空值跟随请求，显式格式在两种上游协议中都生效
   imagesFrameCount?: number // GIF 帧数，零表示不覆盖

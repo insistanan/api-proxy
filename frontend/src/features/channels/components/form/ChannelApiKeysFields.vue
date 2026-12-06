@@ -81,6 +81,13 @@
 
           <template #append>
             <div class="flex items-center gap-1">
+              <UiSwitch
+                :model-value="!form.disabledApiKeys.includes(key)"
+                :label="form.disabledApiKeys.includes(key) ? '已禁用' : '已启用'"
+                :aria-label="`启用密钥 ${index + 1}`"
+                hide-details
+                @update:model-value="setKeyEnabled(key, Boolean($event))"
+              />
               <!-- 置顶/置底：仅首尾密钥显示 -->
               <UiTooltip
                 v-if="index === form.apiKeys.length - 1 && form.apiKeys.length > 1"
@@ -201,6 +208,7 @@
 </template>
 
 <script setup lang="ts">
+import UiSwitch from '@/shared/ui/check/Switch.vue'
 import UiButton from '@/shared/ui/button/Button.vue'
 import UiCard from '@/shared/ui/card/Card.vue'
 import UiBadge from '@/shared/ui/feedback/Badge.vue'
@@ -218,6 +226,11 @@ const {
   moveApiKeyToTop, moveApiKeyToBottom, copiedKeyIndex, copyApiKey,
   removeApiKey, newApiKey, apiKeyError, addApiKey, handleApiKeyInput
 } = props.editor
+
+function setKeyEnabled(key: string, enabled: boolean) {
+  form.disabledApiKeys = form.disabledApiKeys.filter(value => value !== key)
+  if (!enabled) form.disabledApiKeys.push(key)
+}
 </script>
 
 <style scoped src="@/features/channels/styles/channel-modal.css"></style>

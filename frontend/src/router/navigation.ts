@@ -41,7 +41,8 @@ export const navigationGroups: Array<{ key: string; label: string; items: Naviga
   {
     key: 'extensions', label: '工具与扩展',
     items: [
-      { label: '拓展', to: '/skills', description: '统一管理 Skills、MCP 与客户端插件。' }
+      { label: '拓展', to: '/skills', description: '统一管理 Skills、MCP 与客户端插件。' },
+      { label: '主人不在家', to: '/groupchat', description: '看看模型们根据真实工作经历聊了什么。' }
     ]
   }
 ]

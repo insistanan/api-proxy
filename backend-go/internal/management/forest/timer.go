@@ -8,15 +8,16 @@ import (
 )
 
 type Timer struct {
-	Revision    int64  `json:"revision"`
-	Mode        string `json:"mode"`
-	Started     int64  `json:"started"`
-	Due         int64  `json:"due"`
-	Duration    int64  `json:"duration"`
-	Left        int64  `json:"left"`
-	WaitStarted int64  `json:"waitStarted"`
-	WaitDue     int64  `json:"waitDue"`
-	ServerNow   int64  `json:"serverNow"`
+	Auto        AutoBreak `json:"auto"`
+	Revision    int64     `json:"revision"`
+	Mode        string    `json:"mode"`
+	Started     int64     `json:"started"`
+	Due         int64     `json:"due"`
+	Duration    int64     `json:"duration"`
+	Left        int64     `json:"left"`
+	WaitStarted int64     `json:"waitStarted"`
+	WaitDue     int64     `json:"waitDue"`
+	ServerNow   int64     `json:"serverNow"`
 }
 
 type TimerCommand struct {
@@ -33,6 +34,11 @@ func readTimer(ctx context.Context, db growthReader, now time.Time) (Timer, erro
 	t := Timer{ServerNow: now.UnixMilli()}
 	err := db.QueryRowContext(ctx, `SELECT revision,mode,started,due,duration,left_ms,wait_started,wait_due FROM timer WHERE id=1`).
 		Scan(&t.Revision, &t.Mode, &t.Started, &t.Due, &t.Duration, &t.Left, &t.WaitStarted, &t.WaitDue)
+	if err != nil {
+		return t, err
+	}
+	a, err := readAutoBreak(ctx, db)
+	t.Auto = a.view(t.ServerNow)
 	return t, err
 }
 
@@ -144,7 +150,7 @@ func (s *Store) ChangeTimer(ctx context.Context, cmd TimerCommand, now time.Time
 		if err := reward(ctx, tx, "daily-rest:"+day, 2); err != nil {
 			return t, err
 		}
-		if err := event(ctx, tx, "daily-rest:"+day, day, now, 0, "林地安静了一会儿", "你抽空歇了歇，海风也跟着慢下来。今天的第一段休息，带来了 2 点成就。"); err != nil {
+		if err := event(ctx, tx, "daily-rest:"+day, day, now, 0, "林地安静了一会儿", "你抽空歇了歇，林间也跟着安静下来。今天的第一段休息，带来了 2 点成就。"); err != nil {
 			return t, err
 		}
 		clear()
@@ -171,6 +177,16 @@ func (s *Store) ChangeTimer(ctx context.Context, cmd TimerCommand, now time.Time
 			return t, err
 		}
 	}
+	// 手动计时的状态切换本身即打断连续使用，避免一段无请求的手动专注跨接旧窗口。
+	a, err := readAutoBreak(ctx, tx)
+	if err != nil {
+		return t, err
+	}
+	a.reset()
+	if err := a.save(ctx, tx); err != nil {
+		return t, err
+	}
+	t.Auto = a.view(t.ServerNow)
 	t.Revision++
 	if _, err := tx.ExecContext(ctx, `UPDATE timer SET revision=?,mode=?,started=?,due=?,duration=?,left_ms=?,wait_started=?,wait_due=? WHERE id=1`,
 		t.Revision, t.Mode, t.Started, t.Due, t.Duration, t.Left, t.WaitStarted, t.WaitDue); err != nil {
@@ -179,7 +195,7 @@ func (s *Store) ChangeTimer(ctx context.Context, cmd TimerCommand, now time.Time
 	if err := g.save(ctx, tx); err != nil {
 		return t, err
 	}
-	if err := settleAchievements(ctx, tx, day, now); err != nil {
+	if err := settleAchievements(ctx, tx); err != nil {
 		return t, err
 	}
 	return t, tx.Commit()

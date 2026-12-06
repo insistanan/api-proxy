@@ -50,11 +50,11 @@ func (s *ChannelScheduler) SelectVisionChannel(ctx context.Context, ownerKind Ch
 					return nil, fmt.Errorf("图片理解渠道 %q 不在当前协议分组或公用纯图片理解池", upstream.Name)
 				}
 			}
-			if config.GetChannelStatus(upstream) != config.ChannelStatusActive || len(upstream.APIKeys) == 0 {
+			if config.GetChannelStatus(upstream) != config.ChannelStatusActive || !upstream.HasEnabledConnections() {
 				return nil, fmt.Errorf("图片理解渠道 %q 当前不可用", upstream.Name)
 			}
 			metricsManager := s.getMetricsManager(kind)
-			if !metricsManager.IsChannelHealthyWithKeys(upstream.BaseURL, upstream.APIKeys, index) {
+			if !metricsManager.IsChannelHealthyWithKeys(upstream.GetEffectiveBaseURL(), upstream.GetEnabledAPIKeys(), index) {
 				return nil, fmt.Errorf("图片理解渠道 %q 当前不健康", upstream.Name)
 			}
 			return s.reserveAndReturn(&SelectionResult{
@@ -118,11 +118,11 @@ func (s *ChannelScheduler) filterVisionChannels(kind ChannelKind, upstreams []co
 		if !public && effectiveVisionPoolID(upstream.PoolID) != ownerPoolID {
 			continue
 		}
-		if config.GetChannelStatus(upstream) != config.ChannelStatusActive || len(upstream.APIKeys) == 0 {
+		if config.GetChannelStatus(upstream) != config.ChannelStatusActive || !upstream.HasEnabledConnections() {
 			continue
 		}
 		metricsManager := s.getMetricsManager(kind)
-		if !metricsManager.IsChannelHealthyWithKeys(upstream.BaseURL, upstream.APIKeys, index) {
+		if !metricsManager.IsChannelHealthyWithKeys(upstream.GetEffectiveBaseURL(), upstream.GetEnabledAPIKeys(), index) {
 			continue
 		}
 		reason := "vision_layer_public_pool"

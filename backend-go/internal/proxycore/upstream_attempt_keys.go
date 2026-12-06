@@ -72,6 +72,9 @@ func (a UpstreamAttempt) tryWithAllKeys() UpstreamAttemptResult {
 // 返回的 ok=false 表示已有最终结果，调用方直接返回。
 func newAllKeysRunner(a UpstreamAttempt) (*allKeysRunner, UpstreamAttemptResult, bool) {
 
+	if a.Upstream != nil && (len(a.Upstream.GetAllBaseURLs()) == 0 || len(a.Upstream.GetEnabledAPIKeys()) == 0 || len(a.URLResults) == 0) {
+		return nil, newUpstreamAttemptResult(false, "", 0, nil, nil, fmt.Errorf("渠道没有启用的 URL 或 API 密钥")).withHealth(channelHealthNeutral), false
+	}
 	preflight, valid, err := a.prepareAllKeys()
 	if err != nil {
 		// 本地配置错误（如代理解析失败）：中性结束，显式返回内部错误。
@@ -111,7 +114,7 @@ func newAllKeysRunner(a UpstreamAttempt) (*allKeysRunner, UpstreamAttemptResult,
 	runner.release = release
 
 	// 强制探测模式：基于本次优先尝试的 BaseURL 判断（避免 BaseURL/BaseURLs 不一致导致误判）
-	runner.forceProbeMode = AreAllKeysSuspended(a.MetricsManager, runner.URLResults[0].URL, a.Upstream.APIKeys, a.LogContext.ChannelIndex)
+	runner.forceProbeMode = AreAllKeysSuspended(a.MetricsManager, runner.URLResults[0].URL, a.Upstream.GetEnabledAPIKeys(), a.LogContext.ChannelIndex)
 	if runner.forceProbeMode {
 		log.Printf("[%s-ForceProbe] 渠道 %s 所有 Key 都被熔断，启用强制探测模式", a.APIType, a.Upstream.Name)
 	}

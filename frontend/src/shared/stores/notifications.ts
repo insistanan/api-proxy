@@ -140,7 +140,7 @@ export const useNotificationStore = defineStore('notifications', () => {
     persist()
   }
 
-  function addMessage(message: string, type: ToastType, options: { source?: string; key?: string; link?: string; route?: string; createdAt?: number; level: NotificationLevel }) {
+  function addMessage(message: string, type: ToastType, options: { source?: string; key?: string; link?: string; route?: string; createdAt?: number; level: NotificationLevel; desktop?: boolean }) {
     pruneRead()
     if (options.key) {
       const existing = messages.value.find(item => item.key === options.key && item.message === message && item.type === type)
@@ -155,9 +155,9 @@ export const useNotificationStore = defineStore('notifications', () => {
     }
     storedMessages.value.unshift(item)
     persist()
-    const shouldNotify = desktopMode.value === 'all' ||
+    const shouldNotify = options.desktop === true || (options.desktop !== false && (desktopMode.value === 'all' ||
       (desktopMode.value === 'warning' && notificationLevel(item) === 'warning') ||
-      (desktopMode.value === 'gate' && item.key?.startsWith('gate:'))
+      (desktopMode.value === 'gate' && item.key?.startsWith('gate:'))))
     if (shouldNotify) {
       try {
         showDesktop(item)
@@ -166,6 +166,15 @@ export const useNotificationStore = defineStore('notifications', () => {
       }
     }
     return item.id
+  }
+
+  function removeByPrefix(prefix: string) {
+    if (!prefix) throw new Error('消息前缀不能为空')
+    reload()
+    const retained = storedMessages.value.filter(item => !item.key?.startsWith(prefix))
+    if (retained.length === storedMessages.value.length) return
+    storedMessages.value = retained
+    persist()
   }
 
   function setRead(id: string, read: boolean) {
@@ -203,10 +212,14 @@ export const useNotificationStore = defineStore('notifications', () => {
 
   function storageChanged(event: StorageEvent) {
     if (event.key === STORAGE_KEY || event.key === null) reload()
+    if (event.key === DESKTOP_STORAGE_KEY || event.key === null) {
+      const value = readInitialDesktopMode()
+      desktopMode.value = value.mode; desktopError.value = value.error
+    }
   }
   pruneRead()
   window.addEventListener('storage', storageChanged)
   onScopeDispose(() => window.removeEventListener('storage', storageChanged))
 
-  return { messages, storageError, unreadCount, addMessage, setRead, markAllRead, pruneRead, desktopMode, desktopError, setDesktopMode, testDesktopNotification }
+  return { messages, storageError, unreadCount, addMessage, removeByPrefix, setRead, markAllRead, pruneRead, desktopMode, desktopError, setDesktopMode, testDesktopNotification }
 })

@@ -163,7 +163,7 @@ func (s *ChannelScheduler) selectConversationRouteOverride(
 			return nil, true, fmt.Errorf("对话固定渠道 [%d] %s 当前状态为 %s", ch.Index, ch.Name, ch.Status)
 		}
 		upstream := ch.upstream
-		if upstream == nil || len(upstream.APIKeys) == 0 {
+		if !upstream.HasEnabledConnections() {
 			return nil, true, fmt.Errorf("对话固定渠道 [%d] %s 没有可用 API 密钥", ch.Index, ch.Name)
 		}
 		prefix := kindSchedulerLogPrefix(kind)
@@ -210,8 +210,8 @@ func (s *ChannelScheduler) selectPriorityChannel(
 		}
 
 		upstream := ch.upstream
-		if !metricsManager.IsChannelHealthyWithKeys(upstream.BaseURL, upstream.APIKeys, ch.Index) {
-			failureRate := metricsManager.CalculateChannelFailureRate(upstream.BaseURL, upstream.APIKeys, ch.Index)
+		if !metricsManager.IsChannelHealthyWithKeys(upstream.GetEffectiveBaseURL(), upstream.GetEnabledAPIKeys(), ch.Index) {
+			failureRate := metricsManager.CalculateChannelFailureRate(upstream.GetEffectiveBaseURL(), upstream.GetEnabledAPIKeys(), ch.Index)
 			prefix := kindSchedulerLogPrefix(kind)
 			log.Printf("[%s-Channel] 警告: 跳过不健康渠道: [%d] %s (失败率: %.1f%%)", prefix, ch.Index, ch.Name, failureRate*100)
 			continue
@@ -242,7 +242,7 @@ func (s *ChannelScheduler) selectPriorityChannel(
 // 模型映射不声明渠道能力；正常选择与恢复探测共用配置资格检查。
 func canSelectChannel(channel ChannelInfo, failedChannels map[int]bool) bool {
 	return !failedChannels[channel.Index] && channel.Status == config.ChannelStatusActive &&
-		channel.upstream != nil && len(channel.upstream.APIKeys) > 0
+		channel.upstream.HasEnabledConnections()
 }
 
 // selectFallbackChannel 在正常候选都被健康检查过滤后，按配置顺序选择首个

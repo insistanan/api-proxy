@@ -149,7 +149,11 @@ func (step candidateAttempt) deliverResponse(resp *http.Response) (UpstreamAttem
 	failoverState := step.failover
 	retryState := step.retries
 
-	usage, err := a.HandleSuccess(c, resp, upstreamCopy, apiKey)
+	var usage *types.Usage
+	err := adaptUpstreamStreamMode(c.Request.Context(), resp, upstreamCopy, isStream, int64(a.EnvConfig.Current().MaxRequestBodySize))
+	if err == nil {
+		usage, err = a.HandleSuccess(c, resp, upstreamCopy, apiKey)
+	}
 	deliveredAt := time.Now()
 	if streamFailure, ok := providers.IsUpstreamStreamFailed(err); ok {
 		if observation := currentAvailabilityObservation(c); observation != nil {

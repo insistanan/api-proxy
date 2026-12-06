@@ -31,7 +31,7 @@ export function compileImagesExtraParams(rows: ImagesExtraParamRow[]): { params:
   return { params, error: '' }
 }
 
-function validateImagesExtraParamValue(key: string, value: string): string {
+export function validateImagesExtraParamValue(key: string, value: string): string {
   if (!value || !looksLikeStructuredValue(value)) return ''
   try {
     JSON.parse(value)

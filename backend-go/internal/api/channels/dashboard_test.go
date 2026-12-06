@@ -100,6 +100,12 @@ func TestGetDashboard_IncludesStripThoughtSignature(t *testing.T) {
 			Conversations *int `json:"activeConversations"`
 			Branches      *int `json:"activeBranches"`
 			Unidentified  *int `json:"unidentifiedBranchConversations"`
+			Shared        []struct {
+				Protocol string `json:"protocol"`
+				Running  int    `json:"running"`
+				Limit    int    `json:"limit"`
+				Queued   int    `json:"queued"`
+			} `json:"sharedConcurrency"`
 		} `json:"metrics"`
 		RecentActivity []metrics.ChannelRecentActivity `json:"recentActivity"`
 	}
@@ -120,6 +126,12 @@ func TestGetDashboard_IncludesStripThoughtSignature(t *testing.T) {
 	}
 	if *resp.Metrics[0].Conversations != 1 || *resp.Metrics[0].Branches != 2 || *resp.Metrics[0].Unidentified != 0 {
 		t.Fatalf("同会话两分支的重复请求不应增加并发: %+v", resp.Metrics[0])
+	}
+	if len(resp.Metrics[0].Shared) != 1 || resp.Metrics[0].Shared[0].Protocol != "gemini" || resp.Metrics[0].Shared[0].Limit != upstreamcontrol.DefaultConcurrency {
+		t.Fatalf("仪表盘应给出共享上游组合的实时状态: %+v", resp.Metrics[0].Shared)
+	}
+	if resp.Metrics[0].Shared[0].Running < 0 || resp.Metrics[0].Shared[0].Queued < 0 {
+		t.Fatalf("共享状态计数不能为负: %+v", resp.Metrics[0].Shared)
 	}
 
 	value, ok := resp.Channels[0]["stripThoughtSignature"]

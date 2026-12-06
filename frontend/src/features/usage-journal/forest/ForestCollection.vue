@@ -4,13 +4,13 @@
       <div class="relative z-10 flex flex-wrap items-end justify-between gap-5">
         <div>
           <p class="text-xs font-medium tracking-[0.25em] text-primary">
-            {{ shop ? 'ISLAND BOUTIQUE' : 'THE HALL OF WONDERS' }}
+            {{ shop ? 'FOREST BOUTIQUE' : 'THE HALL OF WONDERS' }}
           </p>
-          <h2 class="mt-3 text-3xl font-semibold">{{ shop ? '岛屿商店' : '把走过的路，收藏成光' }}</h2>
+          <h2 class="mt-3 text-3xl font-semibold">{{ shop ? '林间商店' : '把走过的路，收藏成光' }}</h2>
           <p class="mt-3 text-sm text-muted-foreground">
             {{
               shop
-                ? '挑一份喜欢的，让岛上多一点惊喜。'
+                ? '挑一份喜欢的，让林间多一点惊喜。'
                 : `${unlocked.length} / ${world.achievements.length} 枚徽章已点亮`
             }}
           </p>
@@ -47,7 +47,7 @@
         >
           <div class="art-stage">
             <span class="rarity">{{ item.rarity }}</span>
-            <ForestArt
+            <ForestPreview
               :label="item.name"
               :kind="item.kind"
               :tree-style="item.category === 'species' ? item.style : 0"
@@ -103,7 +103,7 @@
           :key="`${tree.kind}:${tree.style}`"
           class="panel-surface overflow-hidden p-2 text-center"
         >
-          <div class="h-32"><ForestArt :label="tree.name" :kind="tree.kind" :tree-style="tree.style" /></div>
+          <div class="h-32"><ForestPreview :label="tree.name" :kind="tree.kind" :tree-style="tree.style" /></div>
           <p class="pb-3 text-sm">{{ tree.name }}</p>
         </div>
       </div>
@@ -120,7 +120,7 @@
     >
       <template v-if="selectedItem">
         <div class="mx-auto h-60 max-w-xs">
-          <ForestArt
+          <ForestPreview
             :label="selectedItem.name"
             :kind="selectedItem.kind"
             :tree-style="selectedItem.category === 'species' ? selectedItem.style : 0"
@@ -136,7 +136,7 @@
         <p class="mt-3 text-center text-sm text-primary">
           {{
             selectedItem.category === 'landscape'
-              ? '购买后会布置到合适的岛屿上。'
+              ? '购买后会布置到森林中央的空地与小径旁。'
               : selectedItem.category === 'species'
                 ? '新树可能长成这个样子，也可为同类树换上。'
                 : '购买后，选一棵喜欢的树为它佩戴。'
@@ -145,7 +145,7 @@
         <UiAlert v-if="purchaseError" class="mt-4" type="error">{{ purchaseError }}</UiAlert>
       </template>
       <template #actions>
-        <UiButton v-if="selectedItem?.owned" @click="goForest">去森林看看</UiButton>
+        <UiButton v-if="selectedItem?.owned" @click="goForest">{{ selectedItem.category === 'accessory' ? '戴到树上' : '去森林看看' }}</UiButton>
         <UiButton v-else :disabled="!selectedItem || !affordable(selectedItem)" :loading="buying" @click="buy">
           {{
             selectedItem && world.level < selectedItem.level
@@ -197,17 +197,19 @@
 </template>
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { storeToRefs } from 'pinia'
 import UiButton from '@/shared/ui/button/Button.vue'
 import UiAlert from '@/shared/ui/feedback/Alert.vue'
 import AppDialog from '@/shared/components/overlay/AppDialog.vue'
 import type { ForestAchievement, ForestShopItem } from '@/types/forest'
 import { formatNumber } from '@/shared/utils/format'
+import { formatDate } from '@/shared/utils/datetime'
 import { forestApi, hasMaterials, resourceText, styles, useForest } from '@/features/usage-journal/forest/store'
-import ForestArt from '@/features/usage-journal/forest/ForestArt.vue'
+import ForestPreview from '@/features/usage-journal/forest/ForestPreview.vue'
 const props = defineProps<{ shop: boolean; timeZone: string }>()
 const emit = defineEmits<{ locate: [id: number]; forest: [] }>()
-const forest = useForest()
+const forest = useForest(), route = useRoute(), router = useRouter()
 const { world } = storeToRefs(forest)
 const selectedItem = ref<ForestShopItem>()
 const selectedBadge = ref<ForestAchievement>()
@@ -218,7 +220,7 @@ const categories = [
   { id: 'all', label: '全部珍藏' },
   { id: 'species', label: '树种' },
   { id: 'accessory', label: '饰品' },
-  { id: 'landscape', label: '岛屿装饰' }
+  { id: 'landscape', label: '林地景观' }
 ]
 const products = computed(
   () => world.value?.ornaments.filter(item => filter.value === 'all' || item.category === filter.value) || []
@@ -230,13 +232,13 @@ const discovered = computed(
 const symbols: Record<string, string> = {
   first: '❧',
   grove: '✿',
-  island: '♜',
-  archipelago: '✦',
+  copse: '♜',
+  woodland: '✦',
   focus: '☽',
   rest: '☀',
   'rest-grove': '♧'
 }
-const date = (at: number) => new Date(at).toLocaleDateString('zh-CN', { timeZone: props.timeZone })
+const date = (at: number) => formatDate(at, props.timeZone)
 function affordable(item: ForestShopItem) {
   const w = world.value
   return !!w && w.level >= item.level && w.balance >= item.price && hasMaterials(w.resources, item.cost)
@@ -270,9 +272,12 @@ async function buy() {
     buying.value = false
   }
 }
-function goForest() {
-  selectedItem.value = undefined
-  emit('forest')
+async function goForest() {
+  try {
+    const equip = selectedItem.value?.category === 'accessory' ? selectedItem.value.id : undefined
+    await router.replace({ query: { ...route.query, tab: 'forest', equip } })
+    selectedItem.value = undefined
+  } catch (cause) { purchaseError.value = cause instanceof Error ? cause.message : String(cause) }
 }
 </script>
 <style scoped>

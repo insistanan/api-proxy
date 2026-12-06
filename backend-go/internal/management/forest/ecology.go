@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
-	"slices"
 	"strings"
 	"time"
 
@@ -60,7 +59,7 @@ func eventRandom(ctx context.Context, tx *sql.Tx, key string) (*rand.Rand, error
 	return rand.New(rand.NewPCG(binary.LittleEndian.Uint64(seed[:8]), binary.LittleEndian.Uint64(seed[8:16]))), nil
 }
 
-func changeCondition(ctx context.Context, tx *sql.Tx, key string, treeID int64, before, after string, now time.Time) error {
+func changeConditionRow(ctx context.Context, tx *sql.Tx, key string, treeID int64, before, after string, now time.Time) error {
 	if _, err := tx.ExecContext(ctx, `INSERT INTO tree_condition(tree_id,state,revision,changed_at,cause_key) VALUES(?,?,1,?,?)
 ON CONFLICT(tree_id) DO UPDATE SET state=excluded.state,revision=revision+1,changed_at=excluded.changed_at,cause_key=excluded.cause_key`, treeID, after, now.UnixMilli(), key); err != nil {
 		return err
@@ -69,12 +68,19 @@ ON CONFLICT(tree_id) DO UPDATE SET state=excluded.state,revision=revision+1,chan
 	return err
 }
 
-func affectTrees(ctx context.Context, tx *sql.Tx, key, before, after string, limit int, island, cutoff int64, cause string, now time.Time) (int64, error) {
+func changeCondition(ctx context.Context, tx *sql.Tx, key string, treeID int64, before, after string, now time.Time) error {
+	if err := changeConditionRow(ctx, tx, key, treeID, before, after, now); err != nil {
+		return err
+	}
+	return bumpRevision(ctx, tx)
+}
+
+func affectTrees(ctx context.Context, tx *sql.Tx, key, before, after string, limit int, round, cutoff int64, cause string, now time.Time) (int64, error) {
 	if limit == 0 {
 		return 0, nil
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT id FROM trees WHERE `+conditionSchemaColumn+`=?
-AND (?=0 OR island=?) AND planted<=? AND (?='' OR EXISTS(SELECT 1 FROM tree_condition WHERE tree_id=trees.id AND cause_key=?)) ORDER BY id`, before, island, island, cutoff, cause, cause)
+AND (?<0 OR (id-1)/?=?) AND planted<=? AND (?='' OR EXISTS(SELECT 1 FROM tree_condition WHERE tree_id=trees.id AND cause_key=?)) ORDER BY id`, before, round, RoundCapacity, round, cutoff, cause, cause)
 	if err != nil {
 		return 0, err
 	}
@@ -96,17 +102,22 @@ AND (?=0 OR island=?) AND planted<=? AND (?='' OR EXISTS(SELECT 1 FROM tree_cond
 	rng.Shuffle(len(ids), func(i, j int) { ids[i], ids[j] = ids[j], ids[i] })
 	ids = ids[:min(limit, len(ids))]
 	for _, id := range ids {
-		if err := changeCondition(ctx, tx, key, id, before, after, now); err != nil {
+		if err := changeConditionRow(ctx, tx, key, id, before, after, now); err != nil {
 			return 0, err
 		}
 	}
 	if len(ids) > 0 {
+		if err := bumpRevision(ctx, tx); err != nil {
+			return 0, err
+		}
 		// 详情优先定位实际受影响的树，事件仍保留所有受影响对象。
 		if _, err := tx.ExecContext(ctx, `INSERT INTO event_trees VALUES(?,?) ON CONFLICT(event_key) DO UPDATE SET tree_id=excluded.tree_id`, key, ids[0]); err != nil {
 			return 0, err
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE forest_events SET island=(SELECT island FROM trees WHERE id=?) WHERE key=?`, ids[0], key); err != nil {
-			return 0, err
+		if strings.HasPrefix(key, "ladybug:") {
+			if _, err := tx.ExecContext(ctx, `UPDATE companions SET tree_id=? WHERE event_key=?`, ids[0], key); err != nil {
+				return 0, err
+			}
 		}
 	}
 	return int64(len(ids)), nil
@@ -130,8 +141,8 @@ func applyPatrolOutcome(ctx context.Context, tx *sql.Tx, key string, now time.Ti
 		return err
 	}
 	kind, _, _ := strings.Cut(key, ":")
-	var island int64
-	if err := tx.QueryRowContext(ctx, `SELECT island FROM forest_events WHERE key=?`, key).Scan(&island); err != nil {
+	var round int64
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT round FROM companions WHERE event_key=?),-1)`, key).Scan(&round); err != nil {
 		return err
 	}
 	var delta Resources
@@ -139,9 +150,9 @@ func applyPatrolOutcome(ctx context.Context, tx *sql.Tx, key string, now time.Ti
 	var err error
 	switch kind {
 	case "aphids":
-		damaged, err = affectTrees(ctx, tx, key, "healthy", "damaged", 1, island, now.UnixMilli(), "", now)
+		damaged, err = affectTrees(ctx, tx, key, "healthy", "damaged", 1, round, now.UnixMilli(), "", now)
 	case "ladybug":
-		restored, err = affectTrees(ctx, tx, key, "damaged", "healthy", IslandCapacity, island, now.UnixMilli(), fmt.Sprintf("aphids:%d", island), now)
+		restored, err = affectTrees(ctx, tx, key, "damaged", "healthy", RoundCapacity, round, now.UnixMilli(), fmt.Sprintf("aphids:%d", round), now)
 		delta.Dew = 1
 	case "bird":
 		delta = Resources{Wood: -1, Seeds: 3}
@@ -150,10 +161,10 @@ func applyPatrolOutcome(ctx context.Context, tx *sql.Tx, key string, now time.Ti
 	case "mushrooms":
 		delta.Dew = 2
 	case "storm":
-		damaged, err = affectTrees(ctx, tx, key, "healthy", "damaged", 2, island, now.UnixMilli(), "", now)
+		damaged, err = affectTrees(ctx, tx, key, "healthy", "damaged", 2, round, now.UnixMilli(), "", now)
 		delta.Wood = -3
 	case "stones":
-		restored, err = affectTrees(ctx, tx, key, "damaged", "healthy", IslandCapacity, island, now.UnixMilli(), fmt.Sprintf("storm:%d", island), now)
+		restored, err = affectTrees(ctx, tx, key, "damaged", "healthy", RoundCapacity, round, now.UnixMilli(), fmt.Sprintf("storm:%d", round), now)
 		delta.Wood = 2
 	case "fireflies":
 		delta.Dew = 3
@@ -214,18 +225,18 @@ func settleAbsence(ctx context.Context, tx *sql.Tx, lastUsage, checkedUsage int6
 	to := "damaged"
 	delta := Resources{Seeds: -int64(min(3, days/7+1))}
 	if days >= 14 && healthy >= 10 && rng.IntN(100) < min(50, 20+days-14) {
-		title, story = "海啸越过了海岸", "沉寂的海湾遭遇了一次海啸，部分树木只剩残桩。带上种子和材料，可以让这些位置重新长出绿意。"
+		title, story = "骤雨狂风掠过林间", "一场强风暴穿过了久未照看的林地，部分树木只剩残桩。带上种子和材料，可以让这些位置重新长出绿意。"
 		to = "destroyed"
 		count = min(24, max(1, (healthy*min(10, 3+days/7)+99)/100))
 		delta = Resources{Wood: -int64(min(8, days/4)), Seeds: -2, Dew: -2}
 	} else if days >= 7 && rng.IntN(100) < 50 {
-		title, story = "海风折弯了枝条", "一场无人照看的风暴穿过林地，树冠留下了折痕，岸边也冲走了一些材料。"
+		title, story = "山风折弯了枝条", "一场无人照看的风暴穿过林地，树冠留下了折痕，林间也散落了一些材料。"
 		delta = Resources{Wood: -int64(min(6, days/3)), Dew: -1}
 	}
 	if err := event(ctx, tx, key, day, now, 0, title, story); err != nil {
 		return err
 	}
-	affected, err := affectTrees(ctx, tx, key, "healthy", to, count, 0, returnAt.UnixMilli(), "", now)
+	affected, err := affectTrees(ctx, tx, key, "healthy", to, count, -1, returnAt.UnixMilli(), "", now)
 	if err != nil {
 		return err
 	}
@@ -242,44 +253,54 @@ func settleAbsence(ctx context.Context, tx *sql.Tx, lastUsage, checkedUsage int6
 	return err
 }
 
-func (s *Store) recordActivity(ctx context.Context, tx *sql.Tx, credits []tokenusage.Credit, cursor int64, now time.Time) error {
-	var times []int64
-	for _, credit := range credits {
-		if credit.Cursor <= cursor || credit.Tokens <= 0 {
-			continue
-		}
-		if credit.At <= 0 {
-			return fmt.Errorf("用量 %d 缺少实际发生时间", credit.Cursor)
-		}
-		times = append(times, credit.At)
-	}
-	if len(times) == 0 {
+type activityTracker struct {
+	last        int64
+	checked     int64
+	replayUntil int64
+	dirty       bool
+}
+
+func readActivityTracker(ctx context.Context, tx *sql.Tx, replayUntil int64) (activityTracker, error) {
+	a := activityTracker{replayUntil: replayUntil}
+	err := tx.QueryRowContext(ctx, `SELECT last_usage,checked_usage FROM forest_activity WHERE id=1`).Scan(&a.last, &a.checked)
+	return a, err
+}
+
+func (a *activityTracker) record(ctx context.Context, tx *sql.Tx, usage UsageSource, credit tokenusage.Credit, now time.Time) error {
+	if credit.Tokens <= 0 {
 		return nil
 	}
-	var last, checked int64
-	if err := tx.QueryRowContext(ctx, `SELECT last_usage,checked_usage FROM forest_activity WHERE id=1`).Scan(&last, &checked); err != nil {
-		return err
+	if credit.At <= 0 {
+		return fmt.Errorf("用量 %d 缺少实际发生时间", credit.Cursor)
 	}
-	// 一个批次可能积压多天或含迟到事实，只检查按实际时间排列后的相邻间隔。
-	slices.Sort(times)
-	for _, at := range times {
-		if at <= last {
-			continue
-		}
-		if last > checked && absenceRisk(time.Duration(at-last)*time.Millisecond) > 0 {
-			// 分页边界也可能乱序；确认整个账本中没有被漏过的活跃时间。
-			previous, err := s.usage.PreviousGrowthUsage(ctx, at)
-			if err != nil {
-				return err
-			}
-			last = max(last, previous)
-		}
-		if err := settleAbsence(ctx, tx, last, checked, time.UnixMilli(at), now, s.usage.GrowthDate(now)); err != nil {
+	at := credit.At
+	if at <= a.last {
+		return nil
+	}
+	if at <= a.replayUntil {
+		a.last, a.dirty = at, true
+		return nil
+	}
+	if a.last > a.checked && absenceRisk(time.Duration(at-a.last)*time.Millisecond) > 0 {
+		// 分页边界也可能乱序；确认整个账本中没有被漏过的活跃时间。
+		previous, err := usage.PreviousGrowthUsage(ctx, at)
+		if err != nil {
 			return err
 		}
-		last = at
+		a.last = max(a.last, previous)
 	}
-	_, err := tx.ExecContext(ctx, `UPDATE forest_activity SET last_usage=? WHERE id=1`, last)
+	if err := settleAbsence(ctx, tx, a.last, a.checked, time.UnixMilli(at), now, usage.GrowthDate(now)); err != nil {
+		return err
+	}
+	a.last, a.dirty = at, true
+	return nil
+}
+
+func (a *activityTracker) save(ctx context.Context, tx *sql.Tx) error {
+	if !a.dirty {
+		return nil
+	}
+	_, err := tx.ExecContext(ctx, `UPDATE forest_activity SET last_usage=? WHERE id=1`, a.last)
 	return err
 }
 
@@ -300,6 +321,17 @@ func (s *Store) Visit(ctx context.Context, now time.Time) error {
 	var last, checked int64
 	if err := tx.QueryRowContext(ctx, `SELECT last_usage,checked_usage FROM forest_activity WHERE id=1`).Scan(&last, &checked); err != nil {
 		return err
+	}
+	g, err := readGrowth(ctx, tx)
+	if err != nil {
+		return err
+	}
+	var boundary int64
+	if err := tx.QueryRowContext(ctx, `SELECT replay_cursor FROM forest_meta WHERE id=1`).Scan(&boundary); err != nil {
+		return err
+	}
+	if s.syncPending.Load() || g.cursor < boundary || g.pending() {
+		return tx.Commit()
 	}
 	// 回访只判断最新真实用量之后的闲置；消费进度仍由增量事实推进。
 	if err := settleAbsence(ctx, tx, max(last, latest), checked, now, now, day); err != nil {
@@ -344,7 +376,7 @@ func (s *Store) RecoverTree(ctx context.Context, id int64, cmd RecoveryCommand, 
 	if err := spendResources(ctx, tx, key, cost, "照料这棵树所需的材料不足"); err != nil {
 		return err
 	}
-	if err := event(ctx, tx, key, s.usage.GrowthDate(now), now, tree.Island, title, "你带来了材料，也带回了这片树荫。"); err != nil {
+	if err := event(ctx, tx, key, s.usage.GrowthDate(now), now, tree.ID, title, "你带来了材料，也带回了这片树荫。"); err != nil {
 		return err
 	}
 	if err := changeCondition(ctx, tx, key, id, tree.Condition, "healthy", now); err != nil {

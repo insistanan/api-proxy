@@ -6,7 +6,7 @@ import tsPlugin from '@typescript-eslint/eslint-plugin'
 import prettierConfig from 'eslint-config-prettier'
 
 const featureModules = [
-  'channels', 'clients', 'settings', 'observability', 'usage-journal',
+  'channels', 'clients', 'settings', 'observability', 'usage-journal', 'groupchat',
   'extensions', 'extensions/mcp', 'extensions/skills', 'extensions/plugins'
 ]
 
@@ -83,6 +83,8 @@ export default [
         // DOM API（按 lint 实际使用补全，R6 环境声明修正）
         HTMLElement: 'readonly',
         HTMLCanvasElement: 'readonly',
+        HTMLButtonElement: 'readonly',
+        atob: 'readonly',
         HTMLDivElement: 'readonly',
         HTMLImageElement: 'readonly',
         HTMLInputElement: 'readonly',
@@ -96,7 +98,10 @@ export default [
         PointerEvent: 'readonly',
         WheelEvent: 'readonly',
         MediaQueryListEvent: 'readonly',
+        MediaQueryList: 'readonly',
         CanvasRenderingContext2D: 'readonly',
+        CanvasImageSource: 'readonly',
+        Image: 'readonly',
         CustomEvent: 'readonly',
         FileReader: 'readonly',
         DOMException: 'readonly',

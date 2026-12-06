@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	lmfpd "github.com/Ikaleio/lm-detector/sdk/go"
@@ -102,7 +103,7 @@ func (s *Service) Prepare(channelID string, input Request) (*Target, error) {
 	if model == "" || len(model) > 256 || strings.ContainsAny(model, "\r\n") {
 		return nil, fmt.Errorf("%w: 请提供有效的模型名称（最多 256 字符）", ErrInvalidInput)
 	}
-	urls := u.GetAllBaseURLs()
+	urls := u.GetConfiguredBaseURLs()
 	if input.URLIndex < 0 || input.URLIndex >= len(urls) || strings.TrimSpace(urls[input.URLIndex]) == "" {
 		return nil, fmt.Errorf("%w: 指定的上游地址不存在", ErrInvalidInput)
 	}
@@ -110,6 +111,9 @@ func (s *Service) Prepare(channelID string, input Request) (*Target, error) {
 		return nil, fmt.Errorf("%w: 指定的 API Key 不存在或为空", ErrInvalidInput)
 	}
 	key := u.APIKeys[input.KeyIndex]
+	if !slices.Contains(u.GetAllBaseURLs(), urls[input.URLIndex]) || !slices.Contains(u.GetEnabledAPIKeys(), key) {
+		return nil, fmt.Errorf("%w: 指定的上游地址或 API Key 已禁用", ErrInvalidInput)
+	}
 	effort := strings.TrimSpace(input.Effort)
 	switch effort {
 	case "", "none", "low", "high", "xhigh", "max":

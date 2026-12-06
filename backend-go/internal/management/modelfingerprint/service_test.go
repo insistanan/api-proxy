@@ -118,6 +118,23 @@ func TestSamplingPinsTargetAndKeepsDisguise(t *testing.T) {
 	}
 }
 
+func TestSampling_DisabledConnectionsKeepOriginalIndexes(t *testing.T) {
+	service, id := newFixtureService(t, config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{
+		ServiceType: "openai", BaseURLs: []string{"https://disabled.example.com", "https://enabled.example.com"},
+		APIKeys:          []string{"disabled-key", "enabled-key"},
+		DisabledBaseURLs: []string{"https://disabled.example.com"}, DisabledAPIKeys: []string{"disabled-key"},
+	}})
+	for _, request := range []Request{{Model: "requested", URLIndex: 0, KeyIndex: 1}, {Model: "requested", URLIndex: 1, KeyIndex: 0}} {
+		_, err := service.Prepare(id, request)
+		require.ErrorIs(t, err, ErrInvalidInput)
+		require.ErrorContains(t, err, "已禁用")
+	}
+	target, err := service.Prepare(id, Request{Model: "requested", URLIndex: 1, KeyIndex: 1})
+	require.NoError(t, err)
+	require.Equal(t, "https://enabled.example.com", target.upstream.BaseURL)
+	require.Equal(t, "enabled-key", target.apiKey)
+}
+
 func TestSamplingDoesNotFollowRedirectOrSwitchKeys(t *testing.T) {
 	followed := 0
 	destination := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { followed++ }))

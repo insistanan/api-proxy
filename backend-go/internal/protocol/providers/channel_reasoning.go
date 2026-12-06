@@ -18,20 +18,23 @@ func buildWithChannelReasoning(input RequestInput, source conversion.ConversionS
 	if upstream == nil || upstream.ResolveModel == nil || upstream.Identity == nil {
 		return nil, &conversion.OptionsError{Message: "协议构建缺少渠道转换选项、模型解析器或上游身份解析器"}
 	}
-	if !converters.HasChannelReasoningOverride(upstream) {
+	overrideReasoning := converters.HasChannelReasoningOverride(upstream)
+	if !overrideReasoning && len(upstream.ExtraParams) == 0 {
 		return build(input, upstream, apiKey)
-	}
-	if err := conversion.ValidateConversionReasoning(upstream); err != nil {
-		return nil, err
 	}
 	originalInput := input.Body
 	var err error
-	input.Body, err = converters.RemoveRequestReasoningParameters(input.Body)
-	if err != nil {
-		return nil, err
+	if overrideReasoning {
+		if err := conversion.ValidateConversionReasoning(upstream); err != nil {
+			return nil, err
+		}
+		input.Body, err = converters.RemoveRequestReasoningParameters(input.Body)
+		if err != nil {
+			return nil, err
+		}
 	}
 	buildUpstream := upstream
-	if upstream.ReasoningEffort == "none" && upstream.RequireReasoningContent {
+	if overrideReasoning && upstream.ReasoningEffort == "none" && upstream.RequireReasoningContent {
 		// 此能力是在思考模式下探测到的；强制关闭后不应要求客户端补旧推理原文。
 		// 仍保留已有原文与其他历史归属保护，不伪造缺失内容。
 		upstreamCopy := *upstream
@@ -43,7 +46,7 @@ func buildWithChannelReasoning(input RequestInput, source conversion.ConversionS
 		return outcome, err
 	}
 	if outcome == nil || outcome.Request == nil || outcome.Request.GetBody == nil {
-		return outcome, fmt.Errorf("渠道思考覆盖需要可重放的上游请求体")
+		return outcome, fmt.Errorf("渠道请求体覆盖需要可重放的上游请求体")
 	}
 	replay, err := outcome.Request.GetBody()
 	if err != nil {
@@ -53,8 +56,15 @@ func buildWithChannelReasoning(input RequestInput, source conversion.ConversionS
 	if err := errors.Join(readErr, replay.Close()); err != nil {
 		return outcome, fmt.Errorf("读取上游请求副本失败: %w", err)
 	}
-	model := upstream.ResolveModel(gjson.GetBytes(input.Body, "model").String())
-	controlled, err := converters.ApplyChannelReasoningOverride(body, upstream, model)
+	controlled := body
+	if overrideReasoning {
+		model := upstream.ResolveModel(gjson.GetBytes(input.Body, "model").String())
+		controlled, err = converters.ApplyChannelReasoningOverride(controlled, upstream, model)
+		if err != nil {
+			return outcome, err
+		}
+	}
+	controlled, err = converters.ApplyChannelExtraParams(controlled, upstream)
 	if err != nil {
 		return outcome, err
 	}

@@ -17,7 +17,8 @@
 | `api/` | 代理与管理 HTTP 接入、SSE 写回；`api/admin/` 按业务域分包，`api/admin/shared` 放跨管理子包协作，`api/common` 放跨 API 子包共用能力；端点负责协议交付，纯转换留在 protocol |
 | `proxycore/` | 统一请求编排、上游尝试、故障转移与日志策略；context.go 定义强类型状态与交付端口，protocol.go 接收已认证请求 |
 | `clients/` | 客户端配置与文件操作、工具版本探测、插件后台任务；HTTP 入口统一在 api/clients，协同服务在下方子包中 |
-| `management/` | 管理支撑：channelcrud、modelcatalog、modelfingerprint（指定上游采样、后台任务与指纹评分）、modelsuggestions（渠道编辑页的模型建议库）、forest（成长、岛屿与计时） |
+| `management/` | 管理支撑：channelcrud、modelcatalog、modelfingerprint（指定上游采样、后台任务与指纹评分）、modelsuggestions（渠道编辑页的模型建议库）、forest（成长、连续森林场景、生态与自动休息提醒） |
+| `insights/` | 对话素材抽取、复盘队列、提问画像与群聊调度；`store.go` 管迁移与游标，`service.go` 管任务生命周期，`prompts/` 保存提示词；模型调用由 `cmd/server/insights*.go` 注入；业务规则见[对话复盘与群聊设计](../docs/对话复盘与群聊设计/方案.md) |
 | `orchestration/` | scheduler、circuit、cachekeepalive（会话缓存保活）、proxy、urlhealth |
 | `protocol/` | converters、providers、prompt（无状态缓存断点与 Copilot 载荷转换）、sse（结构化 SSE 事件编码）、contract、schema、codec、items、tokenusage、visionmedia、types |
 | `safety/` | sensitive、llmgate、pipeline、bodyfilter、mediasanitizer、visionlayer、imagecompress（历史图片压缩） |
@@ -32,7 +33,7 @@
 | `api/messages`、`api/responses`、`api/chat`、`api/gemini`、`api/images` | 五类编排协议入口 |
 | `api/embeddings`、`api/decisions` | 原样透传 |
 | `api/admin/` | 管理 API 的业务域子包 |
-| `api/admin/{conversations,extensions,forest,logs,security,settings,usage}` | 对应业务域的管理接口 |
+| `api/admin/{conversations,extensions,forest,insights,logs,security,settings,usage}` | 对应业务域的管理接口 |
 | `api/channels`、`api/modelapi` | 渠道与模型接口；`api/channels/crud` 承担渠道编辑和探测 HTTP 入口 |
 | `api/clients` | Claude Code、Codex、OpenCode、DSH、pi-agent 配置，全局提示词、MCP、本机会话、插件、Skills、版本与技能翻译 HTTP 入口；服务及回调由 cmd/server 注入 |
 | `api/system` | 健康检查、前端资源、诊断和管理台代理模型列表 |

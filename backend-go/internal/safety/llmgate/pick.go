@@ -365,7 +365,7 @@ func checkChannelAvailable(channelScheduler *scheduler.ChannelScheduler, kind sc
 	if config.GetChannelStatus(upstream) != config.ChannelStatusActive {
 		return nil, fmt.Errorf("渠道 %q 未启用", upstream.Name)
 	}
-	if len(upstream.APIKeys) == 0 {
+	if !upstream.HasEnabledConnections() {
 		return nil, fmt.Errorf("渠道 %q 没有可用的 API Key", upstream.Name)
 	}
 	if channelScheduler != nil {
@@ -374,7 +374,7 @@ func checkChannelAvailable(channelScheduler *scheduler.ChannelScheduler, kind sc
 			return nil, fmt.Errorf("渠道 %q 当前处于熔断状态", upstream.Name)
 		}
 		metricsManager := channelScheduler.MetricsManager(kind)
-		if metricsManager != nil && !metricsManager.IsChannelHealthyWithKeys(upstream.BaseURL, upstream.APIKeys, index) {
+		if metricsManager != nil && !metricsManager.IsChannelHealthyWithKeys(upstream.GetEffectiveBaseURL(), upstream.GetEnabledAPIKeys(), index) {
 			if circuitResult.Probe {
 				channelScheduler.RecordCircuitNeutral(kind, index)
 			}

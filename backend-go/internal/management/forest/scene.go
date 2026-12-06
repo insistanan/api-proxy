@@ -1,0 +1,68 @@
+package forest
+
+import (
+	"context"
+	"database/sql"
+
+	"insistanan/api-proxy/internal/storage/sqlitedb"
+)
+
+type Bounds struct {
+	ForestRadius   float64 `json:"forestRadius"`
+	MinTreeSpacing float64 `json:"minTreeSpacing"`
+}
+type Companion struct {
+	ID     string `json:"id"`
+	Type   string `json:"type"`
+	TreeID int64  `json:"treeId"`
+	Round  int64  `json:"round"`
+	At     int64  `json:"at"`
+}
+type Scene struct {
+	Revision   int64       `json:"revision"`
+	Bounds     Bounds      `json:"bounds"`
+	Trees      []Tree      `json:"trees"`
+	Companions []Companion `json:"companions"`
+	Terrain    Terrain     `json:"terrain"`
+	Exclusions []Exclusion `json:"exclusions"`
+}
+
+func (s *Store) Scene(ctx context.Context, since *int64) (*Scene, error) {
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer sqlitedb.Rollback(tx, "Forest")
+	scene := &Scene{}
+	var count int64
+	var seed string
+	if err := tx.QueryRowContext(ctx, `SELECT revision,terrain_seed,(SELECT COUNT(*) FROM trees) FROM forest_meta WHERE id=1`).Scan(&scene.Revision, &seed, &count); err != nil {
+		return nil, err
+	}
+	if since != nil && *since == scene.Revision {
+		return nil, tx.Commit()
+	}
+	scene.Bounds = Bounds{ForestRadius: forestRadius(count), MinTreeSpacing: minTreeSpacing}
+	scene.Trees, err = queryList(ctx, tx, scanTree, `SELECT `+treeColumns+` FROM trees ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	scene.Companions, err = queryList(ctx, tx, func(row scanner, c *Companion) error { return row.Scan(&c.ID, &c.Type, &c.TreeID, &c.Round, &c.At) }, `SELECT c.event_key,c.type,c.tree_id,c.round,e.at_ms FROM companions c JOIN forest_events e ON e.key=c.event_key WHERE c.type!='aphids' OR NOT EXISTS(SELECT 1 FROM companions next WHERE next.type='ladybug' AND next.round=c.round) ORDER BY e.rowid`)
+	if err != nil {
+		return nil, err
+	}
+	trail, err := ornamentOwned(ctx, tx, "trail")
+	if err != nil {
+		return nil, err
+	}
+	tower, err := ornamentOwned(ctx, tx, "watchtower")
+	if err != nil {
+		return nil, err
+	}
+	stele, err := ornamentOwned(ctx, tx, "stele")
+	if err != nil {
+		return nil, err
+	}
+	scene.Terrain, scene.Exclusions = makeTerrain(seed, scene.Bounds.ForestRadius, trail, tower, stele)
+	return scene, tx.Commit()
+}

@@ -3,6 +3,8 @@ import { nextTick, type ComputedRef, type Ref } from 'vue'
 import type { Channel } from '@/api'
 import { validateImagesOutputSettings } from '@/features/channels/utils/imagesChannelProtocol'
 import { compileImagesExtraParams } from '@/features/channels/utils/imagesExtraParams'
+import { compileChannelExtraParams } from '@/features/channels/utils/channelExtraParams'
+import { isConversationProtocol } from '@/features/channels/services/channel-api'
 import { supportsCacheKeepalive, validateCacheKeepalive } from '@/features/channels/utils/cacheKeepalive'
 import type { ChannelFormState } from '@/features/channels/composables/useChannelEditor'
 import type { ChannelModalProps, ChannelModalEmit } from '@/features/channels/composables/useChannelModal'
@@ -25,11 +27,12 @@ interface UseChannelModalSubmitDeps {
   detailedSections: { connection: boolean; identity: boolean; compatibility: boolean; advanced: boolean }
   imagesOutputError: Ref<string>
   imagesExtraParamsError: Ref<string>
-  buildPayload: (isEditing: boolean, imagesExtraParams?: Record<string, string>) => Omit<Channel, 'id' | 'index' | 'latency'>
+  extraParamsError: Ref<string>
+  buildPayload: (isEditing: boolean, imagesExtraParams?: Record<string, string>, extraParams?: Record<string, string>) => Omit<Channel, 'id' | 'index' | 'latency'>
 }
 
 export function useChannelModalSubmit(deps: UseChannelModalSubmitDeps) {
-  const { props, formRef, form, emit, isEditing, isFormValid, apiKeyError, submitError, detailedSections, imagesOutputError, imagesExtraParamsError, buildPayload } = deps
+  const { props, formRef, form, emit, isEditing, isFormValid, apiKeyError, submitError, detailedSections, imagesOutputError, imagesExtraParamsError, extraParamsError, buildPayload } = deps
 
   // 字段校验和自定义参数校验共用展开和定位流程。
   const revealFormError = async (message: string) => {
@@ -67,6 +70,12 @@ export function useChannelModalSubmit(deps: UseChannelModalSubmitDeps) {
     return compiled
   }
 
+  const prepareExtraParams = () => {
+    const compiled = compileChannelExtraParams(form.extraParams)
+    extraParamsError.value = compiled.error
+    return compiled
+  }
+
   const handleSubmit = async () => {
     const formInstance = formRef.value
     if (props.saving || !formInstance) return
@@ -82,8 +91,11 @@ export function useChannelModalSubmit(deps: UseChannelModalSubmitDeps) {
     const images = props.channelType === 'images' ? prepareImagesParams() : undefined
     if (images?.error) return revealFormError(images.error)
 
+    const extra = isConversationProtocol(props.channelType) ? prepareExtraParams() : undefined
+    if (extra?.error) return revealFormError(extra.error)
+
     try {
-      emit('save', buildPayload(isEditing.value, images?.params))
+      emit('save', buildPayload(isEditing.value, images?.params, extra?.params))
     } catch (error) {
       submitError.value = error instanceof Error ? error.message : '渠道配置无法保存，请检查参数'
     }

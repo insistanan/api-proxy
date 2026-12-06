@@ -49,31 +49,28 @@ func Register(parent *gin.RouterGroup, store *domain.Store) {
 		value, err := store.Tree(c.Request.Context(), id)
 		reply(c, value, err)
 	}))
-	r.GET("/groups", func(c *gin.Context) {
-		value, err := store.Groups(c.Request.Context())
-		reply(c, value, err)
-	})
-	r.GET("/groups/:id", withID(func(c *gin.Context, id int64) {
-		value, err := store.Islands(c.Request.Context(), id)
-		reply(c, value, err)
-	}))
-	r.GET("/islands/:id", withID(func(c *gin.Context, id int64) {
-		value, err := store.Island(c.Request.Context(), id)
-		reply(c, value, err)
-	}))
-	r.PATCH("/islands/:id", withID(func(c *gin.Context, id int64) {
-		var input domain.IslandEdit
-		if !bind(c, &input) {
+	r.GET("/scene", func(c *gin.Context) {
+		var since *int64
+		if raw, exists := c.GetQuery("since"); exists {
+			value, ok := nonnegative(c, raw)
+			if !ok {
+				return
+			}
+			since = &value
+		}
+		value, err := store.Scene(c.Request.Context(), since)
+		if err == nil && value == nil {
+			c.Status(http.StatusNoContent)
 			return
 		}
-		reply(c, nil, store.EditIsland(c.Request.Context(), id, input))
-	}))
+		reply(c, value, err)
+	})
 	r.PATCH("/trees/:id", withID(func(c *gin.Context, id int64) {
 		var input domain.TreeEdit
 		if !bind(c, &input) {
 			return
 		}
-		reply(c, nil, store.EditTree(c.Request.Context(), id, input))
+		reply(c, nil, store.EditTree(c.Request.Context(), id, input, time.Now()))
 	}))
 	r.GET("/days/:date", func(c *gin.Context) {
 		after, ok := nonnegative(c, c.DefaultQuery("after", "0"))
@@ -89,6 +86,14 @@ func Register(parent *gin.RouterGroup, store *domain.Store) {
 			return
 		}
 		value, err := store.ChangeTimer(c.Request.Context(), input, time.Now())
+		reply(c, value, err)
+	})
+	r.POST("/auto-break", func(c *gin.Context) {
+		var input domain.AutoBreakCommand
+		if !bind(c, &input) {
+			return
+		}
+		value, err := store.ChangeAutoBreak(c.Request.Context(), input, time.Now())
 		reply(c, value, err)
 	})
 	r.GET("/timer", func(c *gin.Context) {
@@ -132,6 +137,8 @@ func reply(c *gin.Context, value any, err error) {
 		c.Status(http.StatusNoContent)
 	case err == nil:
 		c.JSON(http.StatusOK, value)
+	case errors.Is(err, domain.ErrNotFound):
+		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
 	case errors.Is(err, domain.ErrInvalid):
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 	case errors.Is(err, domain.ErrConflict):

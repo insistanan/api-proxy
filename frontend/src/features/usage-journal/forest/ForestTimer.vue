@@ -1,6 +1,8 @@
 <template>
   <section aria-label="森林时钟">
     <p class="text-sm leading-6 text-muted-foreground">专注时，留一段安静的时光。交给 Agent 后，就放心去歇一会儿。</p>
+    <p class="mt-2 text-xs leading-5 text-muted-foreground">累计专注 50 分钟长出一棵月光林树木，完成并确认休息 10 分钟长出一棵休憩林树木。交给 Agent 的等待时间单独记录。</p>
+    <AutoBreakBanner class="mt-3" />
     <p v-if="syncError" role="status" class="mt-2 text-xs text-destructive">{{ syncError }}</p>
     <div v-if="timer" class="mt-3 space-y-3">
       <div class="flex flex-wrap items-baseline justify-between gap-2">
@@ -35,7 +37,9 @@
           <label class="text-xs">回看分钟<input v-model.number="reviewMinutes" type="number" class="field-surface mt-1 w-full p-1.5" min="0" max="240" /></label>
         </div>
         <p class="mt-1 text-xs text-muted-foreground">回看设为 0 表示只记录等待。</p>
-        <UiButton class="mt-2" variant="text" size="small" @click="enableDesktop">开启所有消息的桌面提醒</UiButton>
+        <label class="mt-3 flex items-center gap-2"><input type="checkbox" :checked="timer.auto.enabled" :disabled="busy" @change="setAuto(($event.target as HTMLInputElement).checked)" />自动休息提醒</label>
+        <p class="mt-1 text-xs leading-5 text-muted-foreground">相邻用量间隔不超过 10 分钟视为连续活动，满 50 分钟提醒；保活与历史重放不计入，手动计时期间暂停。只提醒，不自动种专注树。</p>
+        <label class="mt-3 flex items-center gap-2"><input type="checkbox" :checked="preferences.value.desktop" @change="enableDesktop(($event.target as HTMLInputElement).checked)" />计时与休息提醒同时发桌面通知</label>
         <p v-if="desktop" class="text-xs text-muted-foreground">{{ desktop }}</p>
       </details>
       <p v-if="error" class="text-sm text-destructive" role="alert">{{ error }}</p>
@@ -45,26 +49,25 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { storeToRefs } from 'pinia'
 import UiButton from '@/shared/ui/button/Button.vue'
-import { ApiError } from '@/shared/services/http'
-import { useNotificationStore } from '@/shared/stores/notifications'
-import { useForest } from '@/features/usage-journal/forest/store'
+import { formatTimerActionError, useForest } from '@/features/usage-journal/forest/store'
+import { useTimerPreferences } from '@/features/usage-journal/forest/timer-preferences'
+import AutoBreakBanner from '@/features/usage-journal/forest/AutoBreakBanner.vue'
 
 const forest = useForest()
-const notifications = useNotificationStore()
 const { timer, receivedAt, syncError } = storeToRefs(forest)
 const emit = defineEmits<{ changed: [] }>()
 const tick = ref(Date.now())
 const busy = ref(false)
 const error = ref('')
-const preferenceError = ref('')
+const preferences = useTimerPreferences()
+const preferenceError = computed(() => preferences.error)
 const desktop = ref('')
-const focusMinutes = ref(50)
-const restMinutes = ref(10)
-const reviewMinutes = ref(15)
-const preferenceKey = 'api-proxy-forest-timer-preferences'
+const focusMinutes = computed({ get: () => preferences.value.focus, set: focus => preferences.update({ focus }) })
+const restMinutes = computed({ get: () => preferences.value.rest, set: rest => preferences.update({ rest }) })
+const reviewMinutes = computed({ get: () => preferences.value.review, set: review => preferences.update({ review }) })
 let interval: number
 const now = computed(() => timer.value ? timer.value.serverNow + tick.value - receivedAt.value : tick.value)
 const remaining = computed(() => timer.value?.mode === 'paused' ? timer.value.left : Math.max(0, (timer.value?.due ?? 0) - now.value))
@@ -94,50 +97,31 @@ async function send(action: string, minutes = 0) {
     await forest.command(action, minutes)
     emit('changed')
   } catch (cause) {
-    error.value = cause instanceof Error ? cause.message : String(cause)
-    if (cause instanceof ApiError && cause.status === 409) {
-      try { await forest.refreshTimer() }
-      catch (refreshError) {
-        error.value += ` 读取最新计时失败。 ${refreshError instanceof Error ? refreshError.message : String(refreshError)}`
-      }
-    }
+    error.value = await formatTimerActionError(cause, () => forest.refreshTimer())
   } finally {
     tick.value = Date.now()
     busy.value = false
   }
 }
-async function enableDesktop() {
-  await notifications.setDesktopMode('all')
-  desktop.value = notifications.desktopError || '已开启，可在消息中心调整提醒范围。'
-}
-function loadPreferences() {
-  try {
-    const raw = window.localStorage.getItem(preferenceKey)
-    if (!raw) return
-    const { focus, rest, review } = JSON.parse(raw)
-    if (!validMinutes(focus, 1) || !validMinutes(rest, 1) || !validMinutes(review, 0)) throw new Error('保存的时长无效')
-    preset(focus, rest)
-    reviewMinutes.value = review
-  } catch (cause) {
-    preferenceError.value = `读取时长偏好失败。 ${cause instanceof Error ? cause.message : String(cause)}`
+async function enableDesktop(enabled: boolean) {
+  desktop.value = ''
+  if (enabled) {
+    try {
+      if (!window.isSecureContext || typeof Notification === 'undefined') throw new Error('当前浏览器环境不支持桌面通知')
+      const permission = Notification.permission === 'default' ? await Notification.requestPermission() : Notification.permission
+      if (permission !== 'granted') throw new Error('请在浏览器站点设置中允许通知')
+    } catch (cause) { desktop.value = cause instanceof Error ? cause.message : String(cause); return }
   }
+  preferences.update({ desktop: enabled })
 }
-
-function validMinutes(value: unknown, minimum: number): value is number {
-  return typeof value === 'number' && Number.isInteger(value) && value >= minimum && value <= 240
+async function setAuto(enabled: boolean) {
+  if (busy.value) return
+  busy.value = true; error.value = ''
+  try { await forest.autoBreak(enabled ? 'enable' : 'disable') }
+  catch (cause) { error.value = await formatTimerActionError(cause, () => forest.refreshTimer()) }
+  finally { busy.value = false }
 }
-
-watch([focusMinutes, restMinutes, reviewMinutes], ([focus, rest, review]) => {
-  if (!validMinutes(focus, 1) || !validMinutes(rest, 1) || !validMinutes(review, 0)) return
-  try {
-    window.localStorage.setItem(preferenceKey, JSON.stringify({ focus, rest, review }))
-    preferenceError.value = ''
-  } catch (cause) {
-    preferenceError.value = `保存时长偏好失败。 ${cause instanceof Error ? cause.message : String(cause)}`
-  }
-})
 onMounted(() => {
-  loadPreferences()
   interval = window.setInterval(() => { tick.value = Date.now() }, 500)
 })
 onUnmounted(() => window.clearInterval(interval))

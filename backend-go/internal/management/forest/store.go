@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -16,83 +17,18 @@ import (
 type UsageSource interface {
 	Credits(context.Context, int64) ([]tokenusage.Credit, error)
 	GrowthDate(time.Time) string
-	GrowthBaseline(context.Context, time.Time) (value int64, available bool, err error)
+	GrowthBaseline(context.Context, time.Time) (int64, bool, error)
+	GrowthReplayBoundary(context.Context) (cursor, at int64, err error)
 	LatestGrowthUsage(context.Context) (int64, error)
 	PreviousGrowthUsage(context.Context, int64) (int64, error)
 }
 
-const schema = `
-CREATE TABLE IF NOT EXISTS forest_identity (id INTEGER PRIMARY KEY CHECK(id=1), value TEXT NOT NULL);
-INSERT INTO forest_identity SELECT 1,lower(hex(randomblob(16))) WHERE NOT EXISTS(SELECT 1 FROM forest_identity);
-CREATE TABLE IF NOT EXISTS growth (
- id INTEGER PRIMARY KEY CHECK(id=1), cursor INTEGER NOT NULL DEFAULT 0,
- tokens INTEGER NOT NULL DEFAULT 0, seed_progress INTEGER NOT NULL DEFAULT 0, seed_goal INTEGER NOT NULL DEFAULT 20000,
- focus INTEGER NOT NULL DEFAULT 0, rest INTEGER NOT NULL DEFAULT 0,
- level INTEGER NOT NULL DEFAULT 1, level_progress INTEGER NOT NULL DEFAULT 0, level_goal INTEGER NOT NULL DEFAULT 20000,
- baseline INTEGER NOT NULL DEFAULT 0, baseline_at INTEGER NOT NULL DEFAULT 0, rules INTEGER NOT NULL DEFAULT 1
-);
-INSERT INTO growth(id) VALUES(1) ON CONFLICT DO NOTHING;
-CREATE TABLE IF NOT EXISTS islands (
- id INTEGER PRIMARY KEY, name TEXT NOT NULL DEFAULT '', favorite INTEGER NOT NULL DEFAULT 0
-);
-CREATE TABLE IF NOT EXISTS trees (
- id INTEGER PRIMARY KEY, kind TEXT NOT NULL, style INTEGER NOT NULL, day TEXT NOT NULL, planted INTEGER NOT NULL,
- island INTEGER NOT NULL REFERENCES islands(id), slot INTEGER NOT NULL, name TEXT NOT NULL DEFAULT '',
- variant INTEGER NOT NULL, asset_version INTEGER NOT NULL DEFAULT 1, UNIQUE(island,slot)
-);
-CREATE INDEX IF NOT EXISTS trees_day ON trees(day,id);
-CREATE TABLE IF NOT EXISTS discoveries (
- kind TEXT NOT NULL, style INTEGER NOT NULL, first_planted INTEGER NOT NULL,
- PRIMARY KEY(kind,style)
-);
-INSERT OR IGNORE INTO discoveries(kind,style,first_planted)
- SELECT kind,style,MIN(planted) FROM trees
- WHERE NOT EXISTS(SELECT 1 FROM discoveries) GROUP BY kind,style;
-CREATE TABLE IF NOT EXISTS rewards (key TEXT PRIMARY KEY, points INTEGER NOT NULL);
-CREATE TABLE IF NOT EXISTS forest_resources (key TEXT PRIMARY KEY, wood INTEGER NOT NULL DEFAULT 0, seeds INTEGER NOT NULL DEFAULT 0, dew INTEGER NOT NULL DEFAULT 0);
-CREATE TABLE IF NOT EXISTS growth_days (day TEXT PRIMARY KEY, tokens INTEGER NOT NULL);
-CREATE TABLE IF NOT EXISTS event_trees (event_key TEXT PRIMARY KEY REFERENCES forest_events(key), tree_id INTEGER NOT NULL REFERENCES trees(id));
-CREATE TABLE IF NOT EXISTS tree_accessories (tree_id INTEGER PRIMARY KEY REFERENCES trees(id), item TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS forest_events (
- key TEXT PRIMARY KEY, day TEXT NOT NULL, at_ms INTEGER NOT NULL, island INTEGER NOT NULL, title TEXT NOT NULL, story TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS forest_events_day ON forest_events(day,at_ms);
-CREATE TABLE IF NOT EXISTS forest_activity (
- id INTEGER PRIMARY KEY CHECK(id=1), last_usage INTEGER NOT NULL DEFAULT 0, checked_usage INTEGER NOT NULL DEFAULT 0
-);
-INSERT INTO forest_activity(id) VALUES(1) ON CONFLICT DO NOTHING;
-CREATE TABLE IF NOT EXISTS tree_condition (
- tree_id INTEGER PRIMARY KEY REFERENCES trees(id), state TEXT NOT NULL CHECK(state IN ('healthy','damaged','destroyed')),
- revision INTEGER NOT NULL, changed_at INTEGER NOT NULL, cause_key TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS event_outcomes (
- event_key TEXT PRIMARY KEY REFERENCES forest_events(key), damaged INTEGER NOT NULL DEFAULT 0,
- destroyed INTEGER NOT NULL DEFAULT 0, restored INTEGER NOT NULL DEFAULT 0,
- away_days INTEGER NOT NULL DEFAULT 0, risk_percent INTEGER NOT NULL DEFAULT 0
-);
-CREATE TABLE IF NOT EXISTS event_affected_trees (
- event_key TEXT NOT NULL REFERENCES forest_events(key), tree_id INTEGER NOT NULL REFERENCES trees(id),
- before_state TEXT NOT NULL, after_state TEXT NOT NULL, PRIMARY KEY(event_key,tree_id)
-);
-CREATE TABLE IF NOT EXISTS timer (
- id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL DEFAULT 0,
- mode TEXT NOT NULL DEFAULT '', started INTEGER NOT NULL DEFAULT 0, due INTEGER NOT NULL DEFAULT 0,
- duration INTEGER NOT NULL DEFAULT 0, left_ms INTEGER NOT NULL DEFAULT 0,
- wait_started INTEGER NOT NULL DEFAULT 0, wait_due INTEGER NOT NULL DEFAULT 0
-);
-INSERT INTO timer(id) VALUES(1) ON CONFLICT DO NOTHING;
-CREATE TABLE IF NOT EXISTS timer_segments (
- id INTEGER PRIMARY KEY, revision INTEGER NOT NULL, kind TEXT NOT NULL, started INTEGER NOT NULL,
- ended INTEGER NOT NULL, UNIQUE(revision,kind)
-);`
-
-const IslandCapacity = 96
-const GroupCapacity = 8
 const focusGoal int64 = 50 * 60000
 const restGoal int64 = 10 * 60000
 
 var ErrInvalid = errors.New("参数或操作无效")
 var ErrConflict = errors.New("状态已变化，请刷新后重试")
+var ErrNotFound = errors.New("森林记录不存在")
 
 type Store struct {
 	db          *sql.DB
@@ -104,25 +40,17 @@ type Store struct {
 }
 
 func Open(path string, usage UsageSource) (*Store, error) {
-	db, err := sqlitedb.Open(path)
+	db, err := openDatabase(context.Background(), path, usage)
 	if err != nil {
 		return nil, err
 	}
-	if _, err := db.Exec(schema); err != nil {
-		return nil, errors.Join(fmt.Errorf("初始化个人森林: %w", err), db.Close())
-	}
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &Store{db: db, usage: usage, cancel: cancel, done: make(chan struct{})}
+	s.syncPending.Store(true)
 	go s.consume(ctx)
 	return s, nil
 }
-
-func (s *Store) Close() error {
-	s.cancel()
-	<-s.done
-	return s.db.Close()
-}
-
+func (s *Store) Close() error { s.cancel(); <-s.done; return s.db.Close() }
 func (s *Store) consume(ctx context.Context) {
 	defer close(s.done)
 	timer := time.NewTimer(0)
@@ -132,30 +60,44 @@ func (s *Store) consume(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case now := <-timer.C:
-			var more bool
-			var err error
-			deadline := time.Now().Add(250 * time.Millisecond)
-			for batch := 0; batch < 16 && ctx.Err() == nil; batch++ {
-				more, err = s.advanceBatch(ctx, now)
-				if err != nil || !more || time.Now().After(deadline) {
-					break
-				}
-			}
-			s.syncPending.Store(more)
-			err = errors.Join(err, s.finishDueFocus(ctx, now))
-			if err != nil && ctx.Err() == nil && !s.syncIssue.Swap(true) {
+			if err := s.runTick(ctx, now); err != nil {
 				log.Printf("[Forest-Growth] 成长结算中断，将从已提交位置重试: %v", err)
 			}
-			if err == nil {
-				s.syncIssue.Store(false)
-			}
 			delay := 2 * time.Second
-			if more && err == nil {
+			if s.syncPending.Load() && !s.syncIssue.Load() {
 				delay = 10 * time.Millisecond
 			}
 			timer.Reset(delay)
 		}
 	}
+}
+
+func (s *Store) runTick(ctx context.Context, now time.Time) error {
+	var more bool
+	var err error
+	deadline := time.Now().Add(250 * time.Millisecond)
+	for batch := 0; batch < 16 && ctx.Err() == nil; batch++ {
+		more, err = s.advanceBatch(ctx, now)
+		if err != nil || !more || time.Now().After(deadline) {
+			break
+		}
+	}
+	if err == nil {
+		s.syncPending.Store(more)
+	} else {
+		s.syncPending.Store(true)
+	}
+	err = errors.Join(err, s.finishDueFocus(ctx, now))
+	if err != nil && ctx.Err() == nil {
+		if !s.syncIssue.Swap(true) {
+			return err
+		}
+		return nil
+	}
+	if err == nil {
+		s.syncIssue.Store(false)
+	}
+	return nil
 }
 
 func (s *Store) finishDueFocus(ctx context.Context, now time.Time) error {
@@ -171,117 +113,184 @@ func (s *Store) finishDueFocus(ctx context.Context, now time.Time) error {
 }
 
 type growth struct {
-	cursor, tokens, seed, seedGoal, focus, rest, level, progress, goal, baseline, baselineAt int64
+	cursor, tokens, seed, seedGoal, focus, rest, level, progress, goal, baseline, baselineAt, creditAt int64
+	creditDay                                                                                          string
 }
-
 type growthReader interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }
 
 func readGrowth(ctx context.Context, db growthReader) (growth, error) {
 	var g growth
-	err := db.QueryRowContext(ctx, `SELECT cursor,tokens,seed_progress,seed_goal,focus,rest,level,level_progress,level_goal,baseline,baseline_at FROM growth WHERE id=1`).
-		Scan(&g.cursor, &g.tokens, &g.seed, &g.seedGoal, &g.focus, &g.rest, &g.level, &g.progress, &g.goal, &g.baseline, &g.baselineAt)
+	err := db.QueryRowContext(ctx, `SELECT cursor,tokens,seed_progress,seed_goal,focus,rest,level,level_progress,level_goal,baseline,baseline_at,credit_at,credit_day FROM growth WHERE id=1`).Scan(&g.cursor, &g.tokens, &g.seed, &g.seedGoal, &g.focus, &g.rest, &g.level, &g.progress, &g.goal, &g.baseline, &g.baselineAt, &g.creditAt, &g.creditDay)
 	return g, err
 }
-
 func (g growth) save(ctx context.Context, tx *sql.Tx) error {
-	_, err := tx.ExecContext(ctx, `UPDATE growth SET cursor=?,tokens=?,seed_progress=?,seed_goal=?,focus=?,rest=?,level=?,level_progress=?,level_goal=?,baseline=?,baseline_at=? WHERE id=1`,
-		g.cursor, g.tokens, g.seed, g.seedGoal, g.focus, g.rest, g.level, g.progress, g.goal, g.baseline, g.baselineAt)
+	_, err := tx.ExecContext(ctx, `UPDATE growth SET cursor=?,tokens=?,seed_progress=?,seed_goal=?,focus=?,rest=?,level=?,level_progress=?,level_goal=?,baseline=?,baseline_at=?,credit_at=?,credit_day=? WHERE id=1`, g.cursor, g.tokens, g.seed, g.seedGoal, g.focus, g.rest, g.level, g.progress, g.goal, g.baseline, g.baselineAt, g.creditAt, g.creditDay)
 	return err
 }
-
-// advance 保留单次结算入口；后台消费使用 advanceBatch 判断是否需要继续追赶。
+func (g growth) pending() bool { return g.seed >= g.seedGoal || g.progress >= g.goal }
 func (s *Store) advance(ctx context.Context, now time.Time) error {
 	_, err := s.advanceBatch(ctx, now)
 	return err
 }
+
+// 每条事实先结清再读下一条。达到事务预算时保存该事实的日期和时间，重启后继续结清。
 func (s *Store) advanceBatch(ctx context.Context, now time.Time) (bool, error) {
-	day := s.usage.GrowthDate(now)
-	if day == "" {
+	if s.usage.GrowthDate(now) == "" {
 		return false, nil
 	}
-	g, err := readGrowth(ctx, s.db)
-	if err != nil {
+	var cursor int64
+	if err := s.db.QueryRowContext(ctx, `SELECT cursor FROM growth WHERE id=1`).Scan(&cursor); err != nil {
 		return false, err
 	}
-	credits, err := s.usage.Credits(ctx, g.cursor)
+	credits, err := s.usage.Credits(ctx, cursor)
 	if err != nil {
 		return false, err
-	}
-	refresh := now.UnixMilli()-g.baselineAt >= (7*24*time.Hour).Milliseconds() ||
-		(g.baseline == 0 && now.UnixMilli()-g.baselineAt >= (24*time.Hour).Milliseconds())
-	var baseline int64
-	var baselineErr error
-	if refresh {
-		baseline, refresh, baselineErr = s.usage.GrowthBaseline(ctx, now)
-	}
-	if len(credits) == 0 && g.seed < g.seedGoal && g.progress < g.goal && !refresh {
-		return false, baselineErr
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return false, err
 	}
 	defer sqlitedb.Rollback(tx, "Forest")
-	g, err = readGrowth(ctx, tx)
+	g, err := readGrowth(ctx, tx)
 	if err != nil {
 		return false, err
 	}
-	if refresh {
-		g.baseline, g.baselineAt = baseline, now.UnixMilli()
-	}
-	if err := s.recordActivity(ctx, tx, credits, g.cursor, now); err != nil {
+	auto, err := readAutoBreak(ctx, tx)
+	if err != nil {
 		return false, err
 	}
+	originalAuto := auto
+	timer, err := readTimer(ctx, tx, now)
+	if err != nil {
+		return false, err
+	}
+	var replayUntil int64
+	if err := tx.QueryRowContext(ctx, `SELECT replay_until FROM forest_meta WHERE id=1`).Scan(&replayUntil); err != nil {
+		return false, err
+	}
+	activity, err := readActivityTracker(ctx, tx, replayUntil)
+	if err != nil {
+		return false, err
+	}
+	budget := 128
+	plantedAny := false
+	refreshBaseline := func(at time.Time) error {
+		ms := at.UnixMilli()
+		if ms-g.baselineAt < (7*24*time.Hour).Milliseconds() && (g.baseline != 0 || ms-g.baselineAt < (24*time.Hour).Milliseconds()) {
+			return nil
+		}
+		value, available, err := s.usage.GrowthBaseline(ctx, at)
+		if err != nil {
+			return err
+		}
+		if available {
+			g.baseline, g.baselineAt = value, ms
+		}
+		return nil
+	}
+	settle := func() error {
+		if !g.pending() {
+			return nil
+		}
+		if g.creditAt <= 0 || g.creditDay == "" {
+			return fmt.Errorf("成长积压缺少对应事实时间")
+		}
+		at := time.UnixMilli(g.creditAt)
+		var today int64
+		if err := tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT tokens FROM growth_days WHERE day=?),0)`, g.creditDay).Scan(&today); err != nil {
+			return err
+		}
+		for budget > 0 && g.progress >= g.goal {
+			g.progress -= g.goal
+			g.level++
+			budget--
+			g.goal = levelGoal(g.level, g.baseline)
+			if err := reward(ctx, tx, fmt.Sprintf("level:%d", g.level), 3); err != nil {
+				return err
+			}
+			if title := levelTitles[g.level]; title != "" {
+				if err := event(ctx, tx, fmt.Sprintf("level:%d", g.level), g.creditDay, at, 0, title, "新的树种会在接下来的生长中出现，口袋里也多了 3 点成就。"); err != nil {
+					return err
+				}
+			}
+		}
+		for budget > 0 && g.seed >= g.seedGoal {
+			g.seed -= g.seedGoal
+			today += g.seedGoal
+			budget--
+			g.seedGoal = max(250000, today/12, g.baseline/12)
+			if err := plant(ctx, tx, "usage", g.creditDay, at, g.level); err != nil {
+				return err
+			}
+			plantedAny = true
+		}
+		_, err := tx.ExecContext(ctx, `INSERT INTO growth_days VALUES(?,?) ON CONFLICT(day) DO UPDATE SET tokens=excluded.tokens`, g.creditDay, today)
+		return err
+	}
+	if err := settle(); err != nil {
+		return false, err
+	}
+	consumed := 0
 	for _, credit := range credits {
 		if credit.Cursor <= g.cursor {
+			consumed++
 			continue
 		}
-		g.cursor = credit.Cursor
+		if g.pending() || budget == 0 {
+			break
+		}
+		if credit.Tokens < 0 || credit.At <= 0 {
+			return false, fmt.Errorf("用量 %d 的数量或发生时间无效", credit.Cursor)
+		}
+		at := time.UnixMilli(credit.At)
+		day := s.usage.GrowthDate(at)
+		if day == "" {
+			return false, fmt.Errorf("用量 %d 无法确定账本日期", credit.Cursor)
+		}
+		if err := refreshBaseline(at); err != nil {
+			return false, err
+		}
+		if err := activity.record(ctx, tx, s.usage, credit, at); err != nil {
+			return false, err
+		}
+		auto.credit(credit, timer.Mode != "" || timer.WaitStarted != 0, replayUntil)
+		g.cursor, g.creditAt, g.creditDay = credit.Cursor, credit.At, day
 		g.tokens += credit.Tokens
 		g.seed += credit.Tokens
 		g.progress += credit.Tokens
-	}
-	var todayTokens int64
-	if err := tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT tokens FROM growth_days WHERE day=?),0)`, day).Scan(&todayTokens); err != nil {
-		return false, err
-	}
-	for i := 0; i < 128 && g.progress >= g.goal; i++ {
-		g.progress -= g.goal
-		g.level++
-		g.goal = levelGoal(g.level, g.baseline)
-		if err := reward(ctx, tx, fmt.Sprintf("level:%d", g.level), 3); err != nil {
+		if err := settle(); err != nil {
 			return false, err
 		}
-		if title := levelTitles[g.level]; title != "" {
-			if err := event(ctx, tx, fmt.Sprintf("level:%d", g.level), day, now, 0, title, "新的树种会在接下来的生长中出现，口袋里也多了 3 点成就。"); err != nil {
-				return false, err
-			}
-		}
+		consumed++
 	}
-	for i := 0; i < 128 && g.seed >= g.seedGoal; i++ {
-		g.seed -= g.seedGoal
-		// 只累计已完成种植的消耗，避免一次大请求与多次小请求得到不同数量。
-		todayTokens += g.seedGoal
-		g.seedGoal = max(250000, todayTokens/12, g.baseline/12)
-		if err := plant(ctx, tx, "usage", day, now, g.level); err != nil {
+	if len(credits) == 0 && !g.pending() {
+		if err := refreshBaseline(now); err != nil {
 			return false, err
 		}
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO growth_days VALUES(?,?) ON CONFLICT(day) DO UPDATE SET tokens=excluded.tokens`, day, todayTokens); err != nil {
+	if err := activity.save(ctx, tx); err != nil {
 		return false, err
+	}
+	if auto != originalAuto {
+		if err := auto.save(ctx, tx); err != nil {
+			return false, err
+		}
 	}
 	if err := g.save(ctx, tx); err != nil {
 		return false, err
 	}
-	if err := settleAchievements(ctx, tx, day, now); err != nil {
-		return false, err
+	if plantedAny {
+		if err := settleAchievements(ctx, tx); err != nil {
+			return false, err
+		}
 	}
-	return len(credits) >= tokenusage.GrowthCreditBatchSize, errors.Join(tx.Commit(), baselineErr)
+	more := consumed < len(credits) || len(credits) >= tokenusage.GrowthCreditBatchSize || g.pending()
+	return more, tx.Commit()
 }
 
-var levelTitles = map[int64]string{5: "风里多了松针的香气", 15: "白桦在海边舒展", 30: "花期悄悄到了"}
+var levelTitles = map[int64]string{5: "风里多了松针的香气", 15: "白桦在林间舒展", 30: "花期悄悄到了"}
 
 func levelGoal(level, baseline int64) int64 {
 	if level < 5 {
@@ -293,14 +302,14 @@ func levelGoal(level, baseline int64) int64 {
 	}
 	return goal
 }
-
 func reward(ctx context.Context, tx *sql.Tx, key string, points int64) error {
 	_, err := tx.ExecContext(ctx, `INSERT INTO rewards VALUES(?,?) ON CONFLICT DO NOTHING`, key, points)
 	return err
 }
 
-func event(ctx context.Context, tx *sql.Tx, key, day string, now time.Time, island int64, title, story string) error {
-	result, err := tx.ExecContext(ctx, `INSERT INTO forest_events VALUES(?,?,?,?,?,?) ON CONFLICT DO NOTHING`, key, day, now.UnixMilli(), island, title, story)
+// treeID 只决定事件定位，伴生物关联单独持久化，避免受影响树改写定位时漂移。
+func event(ctx context.Context, tx *sql.Tx, key, day string, now time.Time, treeID int64, title, story string) error {
+	result, err := tx.ExecContext(ctx, `INSERT INTO forest_events(key,day,at_ms,quiet,title,story) SELECT ?,?,?,?<=replay_until,?,? FROM forest_meta WHERE id=1 ON CONFLICT DO NOTHING`, key, day, now.UnixMilli(), now.UnixMilli(), title, story)
 	if err != nil {
 		return err
 	}
@@ -308,55 +317,40 @@ func event(ctx context.Context, tx *sql.Tx, key, day string, now time.Time, isla
 	if err != nil || n == 0 {
 		return err
 	}
-	if island > 0 {
-		_, err = tx.ExecContext(ctx, `INSERT INTO event_trees SELECT ?,id FROM trees WHERE island=? ORDER BY id DESC LIMIT 1`, key, island)
+	if treeID > 0 {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO event_trees VALUES(?,?)`, key, treeID); err != nil {
+			return err
+		}
 	}
-	if err != nil {
-		return err
+	kind, _, _ := strings.Cut(key, ":")
+	switch kind {
+	case "aphids", "ladybug", "bird", "squirrel", "mushrooms", "storm", "stones", "fireflies", "owl", "flower":
+		if treeID > 0 {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO companions VALUES(?,?,?,?)`, key, kind, treeID, (treeID-1)/RoundCapacity); err != nil {
+				return err
+			}
+			if err := bumpRevision(ctx, tx); err != nil {
+				return err
+			}
+		}
 	}
 	return applyPatrolOutcome(ctx, tx, key, now)
 }
 
+func nearbyPoints(ctx context.Context, tx *sql.Tx, p Point, except int64) ([]Point, error) {
+	return queryList(ctx, tx, func(row scanner, p *Point) error { return row.Scan(&p.X, &p.Y) }, `SELECT x,y FROM trees WHERE cell_x BETWEEN ? AND ? AND cell_y BETWEEN ? AND ? AND id!=?`, cell(p.X)-1, cell(p.X)+1, cell(p.Y)-1, cell(p.Y)+1, except)
+}
 func plant(ctx context.Context, tx *sql.Tx, kind, day string, now time.Time, level int64) error {
-	var last, count int64
-	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(id),0) FROM trees`).Scan(&last); err != nil {
+	var last int64
+	var identity, seed string
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(id),0),(SELECT value FROM forest_identity WHERE id=1),(SELECT terrain_seed FROM forest_meta WHERE id=1) FROM trees`).Scan(&last, &identity, &seed); err != nil {
 		return err
 	}
 	id := last + 1
-	island := (id-1)/IslandCapacity + 1
-	if _, err := tx.ExecContext(ctx, `INSERT INTO islands(id) VALUES(?) ON CONFLICT DO NOTHING`, island); err != nil {
-		return err
-	}
-	rows, err := tx.QueryContext(ctx, `SELECT slot FROM trees WHERE island=?`, island)
+	_, zones := makeTerrain(seed, forestRadius(id), false, false, false)
+	p, err := placeTree(identity, id, kind, zones, func(p Point) ([]Point, error) { return nearbyPoints(ctx, tx, p, 0) })
 	if err != nil {
 		return err
-	}
-	defer rows.Close()
-	var occupied [IslandCapacity]bool
-	for rows.Next() {
-		var slot int
-		if err := rows.Scan(&slot); err != nil {
-			return err
-		}
-		occupied[slot] = true
-		count++
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	var slot int
-	for offset := 0; offset < IslandCapacity; offset++ {
-		index := offset
-		switch kind {
-		case "focus":
-			index = (offset + 32) % IslandCapacity
-		case "rest":
-			index = IslandCapacity - 1 - offset
-		}
-		if !occupied[index] {
-			slot = index
-			break
-		}
 	}
 	variant := (id*7919 + 17) % 104729
 	styles := int64(4)
@@ -385,104 +379,68 @@ func plant(ctx context.Context, tx *sql.Tx, kind, day string, now time.Time, lev
 		}
 	}
 	style := choices[variant%int64(len(choices))]
-	if _, err := tx.ExecContext(ctx, `INSERT INTO trees(id,kind,style,day,planted,island,slot,variant) VALUES(?,?,?,?,?,?,?,?)`,
-		id, kind, style, day, now.UnixMilli(), island, slot, variant); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO trees(id,kind,style,day,planted,x,y,cell_x,cell_y,variant) VALUES(?,?,?,?,?,?,?,?,?,?)`, id, kind, style, day, now.UnixMilli(), p.X, p.Y, cell(p.X), cell(p.Y), variant); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO discoveries VALUES(?,?,?) ON CONFLICT DO NOTHING`,
-		kind, style, now.UnixMilli()); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO discoveries VALUES(?,?,?) ON CONFLICT DO NOTHING`, kind, style, now.UnixMilli()); err != nil {
 		return err
 	}
 	if err := reward(ctx, tx, fmt.Sprintf("tree:%d", id), 1); err != nil {
 		return err
 	}
-	seed, dew := int64(0), int64(0)
+	flowerSeed, dew := int64(0), int64(0)
 	if id%5 == 0 {
-		seed = 1
+		flowerSeed = 1
 	}
 	if kind == "focus" {
-		seed++
+		flowerSeed++
 	}
 	if kind == "rest" {
 		dew = 2
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO forest_resources VALUES(?,?,?,?)`, fmt.Sprintf("tree:%d", id), 1, seed, dew); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO forest_resources VALUES(?,?,?,?)`, fmt.Sprintf("tree:%d", id), 1, flowerSeed, dew); err != nil {
 		return err
 	}
-	if count == 0 {
-		if err := event(ctx, tx, fmt.Sprintf("island:%d", island), day, now, island, "新岛长出第一棵树", "海图上多了一处能靠岸的地方。"); err != nil {
-			return err
-		}
-		if (island-1)%GroupCapacity == 0 {
-			group := (island-1)/GroupCapacity + 1
-			if err := event(ctx, tx, fmt.Sprintf("group:%d", group), day, now, island, fmt.Sprintf("群岛 %d 已标上海图", group), "巡护员给第一座岛画出了新的航线。"); err != nil {
-				return err
-			}
-		}
+	if err := bumpRevision(ctx, tx); err != nil {
+		return err
 	}
-	if count == IslandCapacity-1 {
-		if err := event(ctx, tx, fmt.Sprintf("full:%d", island), day, now, island, "岛上林地已成形", "航线已经点亮。下一棵树会种在新岛上。"); err != nil {
+	round := (id - 1) / RoundCapacity
+	count := (id-1)%RoundCapacity + 1
+	if count == RoundCapacity {
+		if err := event(ctx, tx, fmt.Sprintf("round:%d", round), day, now, id, "林地又添一片新荫", "九十六棵树连成了一片浓淡相间的绿意，新枝仍会继续向外生长。"); err != nil {
 			return err
 		}
 	}
-	switch kind {
-	case "rest":
-		stories := []string{
-			"树枝上挂着一只歪枕头，晚来的巡护员听见了很轻的呼噜。",
-			"它把根伸向天空。巡护员绕着它走了两圈，还是没找到正面。",
-			"它结出两只颜色不同的拖鞋，附近的海鸥抢走了左脚那只。",
-			"树冠躺在草地上。巡护员把这里标成了可以发呆的地方。",
-			"树冠上挂着一个巨大的甜甜圈。巡护员数了三次，糖针总是少一根。",
-		}
-		if err := event(ctx, tx, fmt.Sprintf("rest-style:%d", style), day, now, island, "怪树图鉴有了新成员", stories[style]); err != nil {
+	if kind == "rest" {
+		stories := []string{"榕树垂下细长的气根，在林间撑起安静的树荫。", "紫藤沿着枝干舒展，花穗在微风中轻轻摇晃。", "白玉兰的花朵停在枝头，空气里有淡淡的清香。", "卧枝松伸出低低的横枝，留下一处可以歇脚的树荫。", "银杏展开扇形的叶片，休息的时光染上了浅金色。"}
+		if err := event(ctx, tx, fmt.Sprintf("rest-style:%d", style), day, now, id, "休憩林又添一种树", stories[style]); err != nil {
 			return err
 		}
-	case "focus":
-		if err := event(ctx, tx, "focus-first", day, now, island, "银色枝条轻轻舒展", "认真投入的时光，在步道旁留下了一棵新树。"); err != nil {
+	}
+	if kind == "focus" {
+		if err := event(ctx, tx, "focus-first", day, now, id, "银色枝条轻轻舒展", "认真投入的时光，在步道旁留下了一棵新树。"); err != nil {
 			return err
 		}
 	}
 	if kind == "usage" && style == 3 {
-		if err := event(ctx, tx, "flower", day, now, island, "森林迎来第一次花期", "花开的地方成了巡护路线的新一站。"); err != nil {
+		if err := event(ctx, tx, "flower", day, now, id, "森林迎来第一次花期", "花开的地方成了巡护路线的新一站。"); err != nil {
 			return err
 		}
 	}
-	switch count {
-	case 5:
-		tales := [][2]string{
-			{"苗圃来了一只大肥虫", "它把叶片啃成了月牙，还假装自己是一根树枝。巡护员记住了这棵树，准备请瓢虫来做客。"},
-			{"卷叶里传来打嗝声", "一只毛毛虫把嫩叶卷成了睡袋。它说自己只是借住，脚边却堆着三片吃剩的叶梗。"},
-			{"树叶举办了缺角展览", "小虫们沿着叶缘吃出了一排波浪。巡护员决定邀请几位红色圆点的客人来整理展场。"},
-		}
-		tale := tales[(island-1)%int64(len(tales))]
-		return event(ctx, tx, fmt.Sprintf("aphids:%d", island), day, now, island, tale[0], tale[1])
-	case 8:
-		return followUp(ctx, tx, "aphids", "ladybug", island, day, now, "红点小队报到", "新树刚站稳脚跟，瓢虫小队就沿着枝条出发了。上次闹腾的苗圃安静下来，只剩一只大肥虫拖着行李往海边走。")
-	case 16:
-		return event(ctx, tx, fmt.Sprintf("squirrel:%d", island), day, now, island, "松鼠的藏宝图画反了", "它抱着松果绕了新树三圈，终于决定把这里当作新仓库。旧仓库在哪儿，它已经忘了。")
-	case 12:
-		return event(ctx, tx, fmt.Sprintf("bird:%d", island), day, now, island, "海鸟捎来一只种子口袋", "它把三颗花种放在树杈上，收走一根细枝当作邮费。明天的花圃有着落了。")
-	case 25:
-		return event(ctx, tx, fmt.Sprintf("mushrooms:%d", island), day, now, island, "雨后开了一家蘑菇伞铺", "树根旁冒出了三把小伞。蜗牛试了最小的一把，觉得正好可以遮住自己的触角。")
-	case 40:
-		return event(ctx, tx, fmt.Sprintf("storm:%d", island), day, now, island, "大雨冲断了林间步道", "积水卷走了一些枝木，也折弯了树枝。巡护员标出了需要照料的地方，准备带着踏石和工具回来。")
-	case 44:
-		return followUp(ctx, tx, "storm", "stones", island, day, now, "雨后的步道铺上了踏石", "巡护员铺好了踏石，也照料了上次被大雨折弯的树枝。岸边还捡回了两根可以用的枝木。")
-	case 64:
-		return event(ctx, tx, fmt.Sprintf("fireflies:%d", island), day, now, island, "萤火虫把星星挂低了一点", "天还没完全黑，新树周围就亮起了小灯。海鸥绕着飞了一圈，坚称这是一座迷你灯塔。")
-	case 80:
-		return event(ctx, tx, fmt.Sprintf("owl:%d", island), day, now, island, "夜班管理员上任", "一只猫头鹰坐上树梢，认真清点每一片叶子。数到第十七片就睡着了，胸前仍挂着正在巡护的小牌子。")
+	type tale struct{ kind, title, story string }
+	tales := map[int64]tale{
+		5:  {"aphids", "嫩叶间出现了小虫", "几片叶子留下了细小的缺口，巡护员记住了需要照料的枝条。"},
+		8:  {"ladybug", "红点小队报到", "瓢虫沿着枝条出发，嫩叶间的小虫渐渐散去。"},
+		12: {"bird", "林鸟捎来一只种子口袋", "它把三颗花种放在树杈上，衔走一根细枝，准备修补小巢。"},
+		16: {"squirrel", "松鼠找到了新仓库", "它抱着松果绕了新树三圈，把种子藏进树根旁的落叶里。"},
+		25: {"mushrooms", "雨后冒出了蘑菇", "树根旁撑起几把小伞，湿润的落叶留住了清晨的露水。"},
+		40: {"storm", "大雨冲过林间步道", "积水卷走了一些枝木，也折弯了树枝。巡护员标出了需要照料的地方。"},
+		44: {"stones", "雨后的步道铺上了踏石", "巡护员照料了被大雨折弯的树枝，又从湿地里捡回两根枝木。"},
+		64: {"fireflies", "萤火照亮了林间", "天还没完全黑，新树周围已经有点点暖光在缓缓浮动。"},
+		80: {"owl", "猫头鹰停在了枝头", "暮色漫进林间，一只猫头鹰静静守着这片新长成的树荫。"},
+	}
+	if t, ok := tales[count]; ok {
+		return event(ctx, tx, fmt.Sprintf("%s:%d", t.kind, round), day, now, id, t.title, t.story)
 	}
 	return nil
-}
-
-func followUp(ctx context.Context, tx *sql.Tx, previous, next string, island int64, day string, now time.Time, title, story string) error {
-	var exists bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM forest_events WHERE key=?)`, fmt.Sprintf("%s:%d", previous, island)).Scan(&exists); err != nil {
-		return err
-	}
-	if !exists {
-		return nil
-	}
-	return event(ctx, tx, fmt.Sprintf("%s:%d", next, island), day, now, island, title, story)
 }

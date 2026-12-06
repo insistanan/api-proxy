@@ -11,6 +11,49 @@ const source: Channel = {
 }
 
 describe('渠道编辑器草稿与提交', () => {
+  it('禁用项保留原顺序与内容，草稿隔离并清理已删除条目的禁用状态', () => {
+    const channel = { ...source, disabledBaseUrls: [source.baseUrl], disabledApiKeys: ['sk-fixture-key'] }
+    const editor = useChannelEditor('messages')
+    editor.loadChannelData(channel)
+    editor.form.baseUrls.reverse()
+    expect(editor.buildPayload(true)).toMatchObject({
+      baseUrls: [...source.baseUrls!].reverse(), disabledBaseUrls: [source.baseUrl],
+      apiKeys: ['sk-fixture-key'], disabledApiKeys: ['sk-fixture-key']
+    })
+    editor.form.disabledBaseUrls.push('https://removed.example.com')
+    editor.form.apiKeys = ['sk-replacement']
+    expect(editor.buildPayload(true)).toMatchObject({ disabledBaseUrls: [source.baseUrl], disabledApiKeys: [] })
+    expect(channel.disabledBaseUrls).toEqual([source.baseUrl])
+    expect(channel.disabledApiKeys).toEqual(['sk-fixture-key'])
+    editor.resetForm()
+    expect(editor.form.disabledBaseUrls).toEqual([])
+    expect(editor.form.disabledApiKeys).toEqual([])
+  })
+
+  it.each(['messages', 'responses', 'chat', 'gemini'])('%s 保存和载入上游响应方式，旧渠道跟随请求', protocol => {
+    const editor = useChannelEditor(protocol)
+    expect(editor.form.streamMode).toBe('inherit')
+    editor.loadChannelData({ ...source, streamMode: 'non_stream' })
+    expect(editor.form.streamMode).toBe('non_stream')
+    expect(editor.buildPayload(true).streamMode).toBe('non_stream')
+    editor.form.streamMode = 'stream'
+    expect(editor.buildPayload(true).streamMode).toBe('stream')
+    expect(source.streamMode).toBeUndefined()
+    editor.loadChannelData(source)
+    expect(editor.form.streamMode).toBe('inherit')
+    editor.loadChannelCopy({ ...source, streamMode: 'stream' }, protocol as 'messages')
+    expect(editor.form.streamMode).toBe('stream')
+    editor.resetForm()
+    expect(editor.form.streamMode).toBe('inherit')
+  })
+
+  it.each(['images', 'embeddings', 'decisions'])('%s 不携带对话流式模式', protocol => {
+    const editor = useChannelEditor(protocol)
+    editor.loadChannelData({ ...source, streamMode: 'stream' })
+    expect(editor.form.streamMode).toBe('inherit')
+    expect(editor.buildPayload(true)).not.toHaveProperty('streamMode')
+  })
+
   it.each(['responses', 'gemini'])('%s 新渠道默认支持原生图片，编辑保留显式关闭', protocol => {
     expect(defaultChannelForm(protocol).visionCapable).toBe(true)
     const editor = useChannelEditor(protocol)

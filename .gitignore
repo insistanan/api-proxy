@@ -1,3 +1,7 @@
+# Forest artwork source files and local credentials
+/forest-assets/source/
+/forest-assets/config.local.json
+
 # Logs
 
 logs

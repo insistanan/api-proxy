@@ -55,7 +55,8 @@ export function useChannelApiKeys(form: ChannelFormState) {
   }
 
   const removeApiKey = (index: number) => {
-    form.apiKeys.splice(index, 1)
+    const [key] = form.apiKeys.splice(index, 1)
+    form.disabledApiKeys = form.disabledApiKeys.filter(value => value !== key)
 
     // 如果删除的是当前高亮的重复密钥，清除高亮状态
     if (duplicateKeyIndex.value === index) {

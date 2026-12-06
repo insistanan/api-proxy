@@ -145,7 +145,11 @@ func applyChatModelMapping(bodyBytes []byte, upstream *config.UpstreamConfig) ([
 	if err != nil {
 		return nil, err
 	}
-	return converters.ApplyChannelReasoningOverride(bodyBytes, upstream, payload["model"].(string))
+	bodyBytes, err = converters.ApplyChannelReasoningOverride(bodyBytes, upstream, payload["model"].(string))
+	if err != nil {
+		return nil, err
+	}
+	return converters.ApplyChannelExtraParams(bodyBytes, upstream)
 }
 
 // normalizeChatReasoningEffort 就地归一化 Chat 请求顶层 reasoning_effort 字段。

@@ -19,6 +19,7 @@ type ConversionOptions struct {
 	RequireReasoningContent, ParseEmbeddedReasoning, EnablePreviousResponseID  bool
 	StripThoughtSignature, InjectDummyThoughtSignature                         bool
 	ReasoningOutputMode, ReasoningEffort                                       string
+	ExtraParams                                                                map[string]string
 	Compatibility                                                              bool
 	ClientIdentity                                                             string
 	ResolveModel                                                               func(string) string

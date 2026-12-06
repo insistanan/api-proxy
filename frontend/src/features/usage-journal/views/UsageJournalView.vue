@@ -15,7 +15,7 @@
     <section v-if="status && !status.enabledAt" class="journal-start panel-surface p-8 sm:p-12">
       <h2 class="text-2xl font-semibold">从今天，留下一点绿意</h2>
       <p class="my-4 max-w-lg text-sm leading-7 text-muted-foreground">
-        收藏每天的用量，让灵感、专注与休息在海上长成一片森林。
+        收藏每天的用量，让灵感、专注与休息在林间留下生长的足迹。
       </p>
       <UiButton :loading="loading" @click="enable">开启旅程</UiButton>
     </section>
@@ -65,12 +65,12 @@
               <p class="mt-4 text-xs leading-5 text-muted-foreground">熟悉的上下文，再次派上用场。</p>
             </section>
             <button class="panel-surface p-5 text-left" @click="go('forest')">
-              <p class="text-xs text-muted-foreground">海上的绿意</p>
+              <p class="text-xs text-muted-foreground">林间的绿意</p>
               <p class="mt-3 text-3xl font-semibold tabular-nums">
                 {{ formatNumber(totalTrees) }}
                 <span class="text-sm font-normal text-muted-foreground">棵树</span>
               </p>
-              <p class="mt-4 text-xs text-primary">{{ world?.islands || 0 }} 座岛屿 · 去森林走走 →</p>
+              <p class="mt-4 text-xs text-primary">去林间走走，看一看新的生长 →</p>
             </button>
           </div>
         </template>
@@ -80,6 +80,7 @@
           :time-zone="status.timeZone"
           :target-tree="targetTree"
           @collection="go('achievements')"
+          @shop="go('shop')"
         />
         <ForestCollection
           v-else
@@ -129,7 +130,7 @@
           </div>
         </div>
         <p v-if="growth" class="border-t border-dashed border-border pt-5 text-center text-sm text-primary">
-          这一天，海上多了 {{ formatNumber(dayTrees) }} 棵树。
+          这一天，林间多了 {{ formatNumber(dayTrees) }} 棵树。
         </p>
         <p class="text-center text-xs text-muted-foreground">北京时间</p>
       </article>
@@ -149,7 +150,7 @@
       <UiAlert v-else-if="eventError" type="error">{{ eventError }}</UiAlert>
       <template v-else-if="eventDetail">
         <div v-if="eventTree" class="mx-auto h-56 max-w-xs">
-          <ForestArt
+          <ForestPreview
             :kind="eventTree.kind"
             :tree-style="eventTree.style"
             :accessory="eventTree.accessory"
@@ -170,7 +171,7 @@
           </span>
         </div>
         <p v-if="eventDetail.effects.awayDays" class="mt-3 text-center text-sm text-muted-foreground">
-          海湾已经安静了 {{ eventDetail.effects.awayDays }} 天。
+          森林已经安静了 {{ eventDetail.effects.awayDays }} 天。
         </p>
         <div v-if="eventDetail.affected?.length" class="mt-5 rounded-control border border-border p-3">
           <p class="mb-2 text-sm font-medium">这封来信里的树木</p>
@@ -202,6 +203,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { ApiError } from '@/shared/services/http'
 import { storeToRefs } from 'pinia'
 import { useRoute, useRouter } from 'vue-router'
 import UiAlert from '@/shared/ui/feedback/Alert.vue'
@@ -209,6 +211,7 @@ import UiButton from '@/shared/ui/button/Button.vue'
 import AppDialog from '@/shared/components/overlay/AppDialog.vue'
 import { useAutoRefresh } from '@/shared/composables/useAutoRefresh'
 import { formatCompactNumber, formatNumber } from '@/shared/utils/format'
+import { formatDateTime } from '@/shared/utils/datetime'
 import type { ForestDay, ForestEvent, ForestTree } from '@/types/forest'
 import { useUsageJournal } from '@/features/usage-journal/store'
 import {
@@ -223,7 +226,7 @@ import {
 import UsageCalendar from '@/features/usage-journal/UsageCalendar.vue'
 import ForestPanel from '@/features/usage-journal/forest/ForestPanel.vue'
 import ForestCollection from '@/features/usage-journal/forest/ForestCollection.vue'
-import ForestArt from '@/features/usage-journal/forest/ForestArt.vue'
+import ForestPreview from '@/features/usage-journal/forest/ForestPreview.vue'
 import {
   conditionNames,
   effectItems,
@@ -267,7 +270,7 @@ const eventOpen = computed(() => typeof route.query.event === 'string')
 const eventChanges = computed(() => (eventDetail.value ? effectItems(eventDetail.value.effects) : []))
 const eventDate = computed(
   () =>
-    eventDetail.value && new Date(eventDetail.value.at).toLocaleString('zh-CN', { timeZone: status.value?.timeZone })
+    eventDetail.value && formatDateTime(eventDetail.value.at, status.value?.timeZone)
 )
 const year = computed(() => Number(days.value[0]?.date.slice(0, 4)))
 const currentYear = computed(() => Number(status.value?.today.slice(0, 4)))
@@ -408,14 +411,19 @@ watch(
       return
     }
     eventLoading.value = true
+    let readingEvent = true
     try {
       const item = await forestApi.event(id)
+      readingEvent = false
       const tree = item.treeId ? await forestApi.tree(item.treeId) : undefined
       if (revision !== eventRevision) return
       eventDetail.value = item
       eventTree.value = tree
     } catch (cause) {
-      if (revision === eventRevision) eventError.value = message(cause)
+      if (revision === eventRevision) {
+        if (readingEvent && cause instanceof ApiError && cause.status === 404) await closeEvent(false)
+        else eventError.value = message(cause)
+      }
     } finally {
       if (revision === eventRevision) eventLoading.value = false
     }

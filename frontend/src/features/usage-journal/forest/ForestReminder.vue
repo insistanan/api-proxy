@@ -11,11 +11,13 @@ import { useNotificationStore } from '@/shared/stores/notifications'
 import { useUsageJournal } from '@/features/usage-journal/store'
 import type { ForestEvent } from '@/types/forest'
 import { effectItems, forestApi, useForest } from '@/features/usage-journal/forest/store'
+import { useTimerPreferences } from '@/features/usage-journal/forest/timer-preferences'
 
 const store = useForest()
 const journal = useUsageJournal()
 const { showToast } = useToast()
 const notifications = useNotificationStore()
+const preferences = useTimerPreferences()
 const shown = new Set<string>()
 let active = true
 let inFlight = false
@@ -41,6 +43,14 @@ async function syncNews() {
   let feed = await forestApi.events(saved.cursor)
   if (feed.instance !== saved.instance && saved.cursor) feed = await forestApi.events()
   if (!active) return
+  if (feed.instance !== saved.instance) {
+    // 重建后的旧事件链接已失效；清理不产生新的消息或桌面通知。
+    notifications.removeByPrefix('forest:')
+    notifications.removeByPrefix('forest-timer:')
+    shown.clear()
+    window.localStorage.removeItem('api-proxy-forest-reminders')
+    store.clearScene()
+  }
   for (const event of feed.events) {
     const achievement = event.id.startsWith('achievement:')
     const effects = effectItems(event.effects)
@@ -100,7 +110,8 @@ async function notify(key: string, message: string) {
       source: '森林时钟',
       key,
       level: 'notice',
-      route: '/usage-journal?tab=forest&timer=1'
+      route: '/usage-journal?tab=forest&timer=1',
+      desktop: preferences.value.desktop
     })
     if (notifications.storageError) throw new Error(notifications.storageError)
     window.localStorage.setItem(record, [...keys.filter(Boolean).slice(-31), key].join(','))
@@ -129,10 +140,11 @@ async function poll() {
     const t = store.timer
     if (!active || !t) return
     if (t.due && t.due <= t.serverNow) {
-      if (t.mode === 'focus' || t.mode === 'focus-due') await notify(`focus:${t.due}`, '这一轮专注已到期')
-      if (t.mode === 'rest') await notify(`rest:${t.due}`, '休息时间已到，可以确认完成')
+      if (t.mode === 'focus' || t.mode === 'focus-due') await notify(`forest-timer:focus:${t.due}`, '这一轮专注已到期')
+      if (t.mode === 'rest') await notify(`forest-timer:rest:${t.due}`, '休息时间已到，可以确认完成')
     }
-    if (t.waitDue && t.waitDue <= t.serverNow) await notify(`wait:${t.waitDue}`, '到回看 Agent 任务的时间了')
+    if (t.waitDue && t.waitDue <= t.serverNow) await notify(`forest-timer:wait:${t.waitDue}`, '到回看 Agent 任务的时间了')
+    if (t.auto.pending) await notify(`forest-timer:auto-rest:${t.auto.windowStart}:${t.auto.seq}`, '连续活动已满 50 分钟，给自己一点休息时间吧')
   } catch (cause) {
     if (!store.syncError)
       store.newsError = `森林提醒暂未送达。${cause instanceof Error ? cause.message : String(cause)}`

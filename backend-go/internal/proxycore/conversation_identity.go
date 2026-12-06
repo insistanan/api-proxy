@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"insistanan/api-proxy/internal/dialogue/conversation"
 	"insistanan/api-proxy/internal/infra/utils"
+	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/visionmedia"
 	"strconv"
 	"strings"
@@ -54,7 +55,17 @@ func ResolveConversationIdentity(c *ProxyContext, bodyBytes []byte) (conversatio
 // 会话身份、历史指纹和图片指纹共享一次解码；只用于当前观测阶段，不缓存可变请求正文。
 func parseConversationObservation(c *ProxyContext, kind string, body []byte) (conversation.Identity, conversation.Transcript, []string, error) {
 	var root map[string]any
-	if err := json.Unmarshal(body, &root); err != nil {
+	if boundary, multipart := codec.MultipartBoundary(c.GetHeader("Content-Type")); kind == "images" && multipart {
+		// 图片编辑表单不是 JSON。只读身份文本，避免复制大图片；格式错误仍明确返回。
+		fields, err := codec.ReadMultipartTextFields(body, boundary, []string{"conversation_id", "conversationId", "thread_id", "threadId", "session_id", "sessionId"})
+		if err != nil {
+			return conversation.Identity{}, conversation.Transcript{}, nil, err
+		}
+		root = make(map[string]any, len(fields))
+		for key, value := range fields {
+			root[key] = value
+		}
+	} else if err := json.Unmarshal(body, &root); err != nil {
 		return conversation.Identity{}, conversation.Transcript{}, nil, err
 	}
 	var images visionmedia.ImageFingerprinter

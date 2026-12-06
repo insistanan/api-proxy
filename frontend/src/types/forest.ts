@@ -6,8 +6,8 @@ export interface ForestTree {
   kind: TreeKind
   style: number
   name: string
-  island: number
-  slot: number
+  x: number
+  y: number
   variant: number
   planted: number
   assetVersion: number
@@ -16,27 +16,44 @@ export interface ForestTree {
   conditionRevision: number
 }
 
-export interface ForestIsland {
-  id: number
-  name: string
-  favorite: boolean
-  count: number
-  damaged: number
-  destroyed: number
+export interface ForestPoint { x: number; y: number }
+export interface ForestExclusion {
+  kind: 'circle' | 'capsule'
+  a: ForestPoint
+  b: ForestPoint
+  radius: number
 }
-
-export interface ForestGroup {
-  id: number
-  islands: number
-  trees: number
-  damaged: number
-  destroyed: number
+export interface ForestTerrain {
+  clearingRadius: number
+  trail: ForestPoint[]
+  stream: ForestPoint[]
+  streamWidth: number
+  pond: ForestPoint
+  pondRx: number
+  pondRy: number
+  streamVisible: boolean
+  pondVisible: boolean
+  landmarks: Array<ForestPoint & { id: string }>
+}
+export interface ForestCompanion {
+  id: string
+  type: string
+  treeId: number
+  round: number
+  at: number
+}
+export interface ForestScene {
+  revision: number
+  bounds: { forestRadius: number; minTreeSpacing: number }
+  trees: ForestTree[]
+  companions: ForestCompanion[]
+  terrain: ForestTerrain
+  exclusions: ForestExclusion[]
 }
 
 export interface ForestEvent {
   sequence: number
   id: string
-  island: number
   treeId: number
   at: number
   title: string
@@ -101,13 +118,17 @@ export interface ForestDay {
   events: ForestEvent[]
 }
 
-export interface ForestIslandView {
-  island: ForestIsland
-  trees: ForestTree[]
-  events: ForestEvent[]
+export interface ForestAutoBreak {
+  enabled: boolean
+  pending: boolean
+  windowStart: number
+  activeMs: number
+  snoozedUntil: number
+  seq: number
 }
 
 export interface ForestTimer {
+  auto: ForestAutoBreak
   revision: number
   mode: '' | 'focus' | 'focus-due' | 'paused' | 'rest'
   started: number
@@ -120,6 +141,7 @@ export interface ForestTimer {
 }
 
 export interface ForestWorld {
+  revision: number
   tokens: number
   seed: number
   seedGoal: number
@@ -131,7 +153,6 @@ export interface ForestWorld {
   baseline: number
   points: number
   balance: number
-  islands: number
   counts: Record<TreeKind, number>
   discoveries: Array<{ kind: TreeKind; style: number; firstPlanted: number }>
   latest: ForestTree | null
@@ -139,7 +160,6 @@ export interface ForestWorld {
   ornaments: ForestShopItem[]
   resources: ForestResources
   achievements: ForestAchievement[]
-  favorites: ForestIsland[]
   milestones: ForestEvent[]
   catchingUp: boolean
   syncIssue: boolean

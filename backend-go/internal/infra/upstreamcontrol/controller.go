@@ -20,10 +20,11 @@ var (
 	ErrQueueFull    = errors.New("上游共享队列已满（最多排队 3 个请求）")
 	ErrQueueTimeout = errors.New("上游共享队列等待超过 10 秒")
 	ErrRemoved      = errors.New("上游组合已从有效配置中移除")
+	ErrCooldown     = errors.New("上游限流冷却超过剩余排队预算")
 )
 
 func IsAdmissionError(err error) bool {
-	return errors.Is(err, ErrQueueFull) || errors.Is(err, ErrQueueTimeout) || errors.Is(err, ErrRemoved)
+	return errors.Is(err, ErrQueueFull) || errors.Is(err, ErrQueueTimeout) || errors.Is(err, ErrRemoved) || errors.Is(err, ErrCooldown)
 }
 
 type waiter struct {
@@ -119,11 +120,21 @@ func (c *Controller) Acquire(ctx context.Context, id Identity) (*Lease, time.Dur
 		c.mu.Unlock()
 		return &Lease{controller: c, id: id, state: state}, 0, nil
 	}
-	if len(state.queue) >= MaxQueue {
-		c.mu.Unlock()
-		return nil, 0, ErrQueueFull
+	deadline := started.Add(c.queueTimeout)
+	if until, ok := ctx.Deadline(); ok && until.Before(deadline) {
+		deadline = until
 	}
-	w := &waiter{ctx: ctx, deadline: started.Add(c.queueTimeout), ready: make(chan struct{})}
+	if !state.cooldown.Before(deadline) {
+		err := admissionError(ErrCooldown, state, started)
+		c.mu.Unlock()
+		return nil, time.Since(started), err
+	}
+	if len(state.queue) >= MaxQueue {
+		err := admissionError(ErrQueueFull, state, started)
+		c.mu.Unlock()
+		return nil, 0, err
+	}
+	w := &waiter{ctx: ctx, deadline: deadline, ready: make(chan struct{})}
 	state.queue = append(state.queue, w)
 	c.dispatchLocked(id, state)
 	c.mu.Unlock()
@@ -157,6 +168,9 @@ func (c *Controller) Acquire(ctx context.Context, id Identity) (*Lease, time.Dur
 			}
 		}
 		c.dispatchLocked(id, state)
+		if IsAdmissionError(waitErr) {
+			waitErr = admissionError(waitErr, state, started)
+		}
 		if !state.active && state.running == 0 && c.entries[id] == state {
 			delete(c.entries, id)
 		}
@@ -182,6 +196,9 @@ func (c *Controller) dispatchLocked(id Identity, state *entry) {
 		}
 		if err == nil && !now.Before(w.deadline) {
 			err = ErrQueueTimeout
+		}
+		if err == nil && !state.cooldown.Before(w.deadline) {
+			err = ErrCooldown
 		}
 		if err != nil {
 			w.err = err

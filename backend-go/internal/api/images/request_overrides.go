@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"insistanan/api-proxy/internal/infra/config"
+	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/converters/toimages"
 )
@@ -80,6 +81,9 @@ func applyImagesJSONOverrides(contentType string, bodyBytes []byte, payload map[
 	changed, err := rewriteImagesJSONModel(payload, upstream)
 	if err != nil {
 		return nil, "", err
+	}
+	if upstreamreq.StripRoutingMetadata(payload) {
+		changed = true
 	}
 	if injectImagesExtraParams(payload, extra) {
 		changed = true

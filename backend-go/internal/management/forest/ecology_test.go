@@ -43,7 +43,7 @@ func TestPatrol_ChangesInventoryAndTreeConditionOnlyOnce(t *testing.T) {
 	now := time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)
 	store := openTestForest(t, filepath.Join(t.TempDir(), "forest.db"), testUsage{})
 	seedEcology(t, store, 6, now)
-	pest, err := store.Event(ctx, "aphids:1")
+	pest, err := store.Event(ctx, "aphids:0")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +59,7 @@ func TestPatrol_ChangesInventoryAndTreeConditionOnlyOnce(t *testing.T) {
 		t.Fatalf("受损统计不符: %+v", before)
 	}
 	seedEcology(t, store, 7, now.Add(time.Minute))
-	flight, err := store.Event(ctx, "bird:1")
+	flight, err := store.Event(ctx, "bird:0")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +79,7 @@ func TestPatrol_ChangesInventoryAndTreeConditionOnlyOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	for _, key := range []string{"aphids:1", "ladybug:1", "bird:1"} {
+	for _, key := range []string{"aphids:0", "ladybug:0", "bird:0"} {
 		if err := event(ctx, tx, key, "2026-11-25", now, 1, "重复", "重复"); err != nil {
 			t.Fatal(err)
 		}
@@ -151,7 +151,7 @@ func TestAbsence_GraceRiskAndSingleSettlementSurviveRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	if result.Effects.Destroyed != 7 || result.Effects.AwayDays != 30 || result.Effects.RiskPercent != 75 || len(result.Affected) != 7 {
-		t.Fatalf("适中海啸应有受限而真实的损失: %+v", result)
+		t.Fatalf("适中风暴应有受限而真实的损失: %+v", result)
 	}
 	before := ecologyWorld(t, store, returned)
 	if before.Counts["usage"] != 89 || before.Ecology.Destroyed != 7 || before.Resources.Wood < 0 || before.Resources.Seeds < 0 || before.Resources.Dew < 0 {
@@ -360,8 +360,8 @@ func TestRecovery_IsAtomicIdempotentAndKeepsIdentity(t *testing.T) {
 	now := time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)
 	store := openTestForest(t, filepath.Join(t.TempDir(), "forest.db"), testUsage{})
 	seedEcology(t, store, 1, now)
-	name := "海边的老朋友"
-	if err := store.EditTree(ctx, 1, TreeEdit{Name: &name}); err != nil {
+	name := "林间的老朋友"
+	if err := store.EditTree(ctx, 1, TreeEdit{Name: &name}, now); err != nil {
 		t.Fatal(err)
 	}
 	tx, err := store.db.BeginTx(ctx, nil)
@@ -369,7 +369,7 @@ func TestRecovery_IsAtomicIdempotentAndKeepsIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	if err := event(ctx, tx, "fixture-damage", "2026-11-25", now, 1, "海啸", "残桩"); err != nil {
+	if err := event(ctx, tx, "fixture-damage", "2026-11-25", now, 1, "风暴", "残桩"); err != nil {
 		t.Fatal(err)
 	}
 	if err := changeCondition(ctx, tx, "fixture-damage", 1, "healthy", "destroyed", now); err != nil {
@@ -417,7 +417,7 @@ func TestRecovery_IsAtomicIdempotentAndKeepsIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if restored.Condition != "healthy" || restored.ConditionRevision != 2 || restored.Name != original.Name || restored.Variant != original.Variant || restored.Planted != original.Planted || restored.Slot != original.Slot {
+	if restored.Condition != "healthy" || restored.ConditionRevision != 2 || restored.Name != original.Name || restored.Variant != original.Variant || restored.Planted != original.Planted || restored.X != original.X || restored.Y != original.Y {
 		t.Fatalf("重种破坏了身份或未恢复: %+v", restored)
 	}
 	after := ecologyWorld(t, store, now)

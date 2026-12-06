@@ -95,7 +95,7 @@ export async function exportTicket(detail: JournalDetail, growth?: ForestDay) {
   context.font = `600 26px ${font}`
   context.fillText('森林足迹', 120, growthY)
   context.font = `22px ${font}`
-  context.fillText(growth ? `这一天，海上多了 ${formatNumber(countTrees(growth.counts))} 棵树。` : '森林记录暂不可用', 120, growthY + 40, 650)
+  context.fillText(growth ? `这一天，林间多了 ${formatNumber(countTrees(growth.counts))} 棵树。` : '森林记录暂不可用', 120, growthY + 40, 650)
   context.font = `20px ${font}`
   context.textAlign = 'left'
   context.fillText(ticketVersion(detail), 120, canvas.height - 76, 650)

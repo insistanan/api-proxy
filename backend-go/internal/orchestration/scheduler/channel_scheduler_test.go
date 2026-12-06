@@ -212,6 +212,34 @@ func createTestScheduler(t *testing.T, cfg config.Config) (*ChannelScheduler, fu
 	}
 }
 
+func TestSelectChannel_DisabledConnectionsNeverBecomeCandidates(t *testing.T) {
+	for _, disable := range []string{"url", "key"} {
+		t.Run(disable, func(t *testing.T) {
+			identity := config.UpstreamIdentity{Name: "disabled", BaseURL: "https://disabled.example.com", APIKeys: []string{"key"}}
+			if disable == "url" {
+				identity.DisabledBaseURLs = []string{identity.BaseURL}
+			} else {
+				identity.DisabledAPIKeys = []string{"key"}
+			}
+			s, cleanup := createTestScheduler(t, config.Config{Upstream: []config.UpstreamConfig{
+				{UpstreamIdentity: identity, UpstreamScheduling: config.UpstreamScheduling{Status: "active", Priority: 1}},
+				{UpstreamIdentity: config.UpstreamIdentity{Name: "enabled", BaseURL: "https://enabled.example.com", APIKeys: []string{"key"}}, UpstreamScheduling: config.UpstreamScheduling{Status: "active", Priority: 2}},
+			}})
+			defer cleanup()
+			channels := s.getActiveChannels(ChannelKindMessages)
+			for _, ch := range channels {
+				if ch.Name == "disabled" && canSelectChannel(ch, nil) {
+					t.Fatal("禁用项仍可参与正常选择或恢复探测")
+				}
+			}
+			selected := s.selectPriorityChannel(channels, nil, ChannelKindMessages, s.MetricsManager(ChannelKindMessages))
+			if selected == nil || selected.Upstream.Name != "enabled" {
+				t.Fatal("没有跳过全禁用渠道")
+			}
+		})
+	}
+}
+
 func TestChannelSelectionKeepsCandidateSnapshot(t *testing.T) {
 	s, cleanup := createTestScheduler(t, config.Config{
 		Upstream: []config.UpstreamConfig{{UpstreamIdentity: config.UpstreamIdentity{Name: "before", BaseURL: "https://before.example.com", APIKeys: []string{"before-key"}}}},

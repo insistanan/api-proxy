@@ -168,8 +168,26 @@ func (c *Caller) Call(ctx context.Context, channelID string, prompt Prompt) (res
 	// 失败渠道以 (kind, channelIndex) 记账传入选渠，调度器按 failedChannels
 	// 语义跳过，自然推进到下一渠道 / 下一协议。
 	failed := make(map[scheduler.ChannelKind]map[int]bool)
+	for _, ref := range prompt.ExcludedChannels {
+		upstreams, _, configErr := c.CfgManager.GetChannelConfig(string(ref.Kind))
+		if configErr != nil {
+			return nil, fmt.Errorf("排除渠道类型无效: %w", configErr)
+		}
+		for index := range upstreams {
+			if upstreams[index].ID == ref.ID {
+				if failed[ref.Kind] == nil {
+					failed[ref.Kind] = make(map[int]bool)
+				}
+				failed[ref.Kind][index] = true
+			}
+		}
+	}
+	attempts := maxChannelAttempts
+	if prompt.SingleChannel {
+		attempts = 1
+	}
 	var lastErr error
-	for range maxChannelAttempts {
+	for range attempts {
 		selection, err := pickChannelForProtocol(callCtx, c.CfgManager, c.ChannelScheduler, "", prompt.Model, failed, prompt.Protocol)
 		if err != nil {
 			if lastErr != nil {
@@ -194,7 +212,7 @@ func (c *Caller) Call(ctx context.Context, channelID string, prompt Prompt) (res
 		failed[selection.Kind][selection.ChannelIndex] = true
 	}
 	if lastErr != nil {
-		return nil, fmt.Errorf("内部调用换 %d 个渠道均失败: %w", maxChannelAttempts, lastErr)
+		return nil, fmt.Errorf("内部调用尝试 %d 个渠道均失败: %w", attempts, lastErr)
 	}
 	return nil, fmt.Errorf("内部调用失败")
 }
@@ -233,9 +251,20 @@ type Prompt struct {
 	Protocol string
 	// ChannelKind 限定显式渠道 ID 所属的渠道池。
 	ChannelKind scheduler.ChannelKind
+	// ExcludedChannels 是自动选渠时跳过的稳定渠道；仅内部调用路由使用。
+	ExcludedChannels []ChannelRef
+	// SingleChannel 禁止自动换渠；用于历史渠道第一跳。
+	SingleChannel bool
 	// OverrideModel 允许审批配置显式覆盖渠道默认模型，不改变助手原有模型优先级。
 	OverrideModel bool
+	// ResolvedModel 表明调用方持有历史实际模型，跳过渠道映射。
+	ResolvedModel bool
 	Decision      *DecisionQuestion
+}
+
+type ChannelRef struct {
+	Kind scheduler.ChannelKind
+	ID   string
 }
 
 type PromptMessage struct {
@@ -271,6 +300,10 @@ func (c *Caller) callOnChannel(ctx context.Context, selection *SelectedChannel, 
 		modelUpstream := upstream.Clone()
 		modelUpstream.DefaultModel = ""
 		model = strings.TrimSpace(config.ResolveUpstreamModel(prompt.Model, modelUpstream))
+		resolvable = model != ""
+	}
+	if prompt.ResolvedModel {
+		model = strings.TrimSpace(prompt.Model)
 		resolvable = model != ""
 	}
 	if !resolvable {

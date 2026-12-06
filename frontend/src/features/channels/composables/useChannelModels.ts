@@ -69,14 +69,32 @@ async function probeKeyModels(
   return modelIds
 }
 
+function resolveModelConnection(
+  props: ChannelModalProps,
+  form: ChannelFormState,
+  isQuickMode: boolean,
+  quick: Pick<ReturnType<typeof useQuickChannelDraft>, 'detectedBaseUrl' | 'detectedBaseUrls' | 'detectedApiKeys'>
+) {
+  const useDetected = isQuickMode && props.channelType === 'images'
+  const urls = (useDetected ? quick.detectedBaseUrls.value.length ? quick.detectedBaseUrls.value : [quick.detectedBaseUrl.value] : form.baseUrls.length ? form.baseUrls : [form.baseUrl])
+    .filter(url => url.trim() && !form.disabledBaseUrls.includes(url))
+  return {
+    baseUrl: urls[0] || '',
+    baseUrls: urls,
+    apiKeys: (useDetected ? quick.detectedApiKeys.value : form.apiKeys).filter(key => !form.disabledApiKeys.includes(key)),
+    serviceType: form.serviceType,
+    insecureSkipVerify: form.insecureSkipVerify,
+    proxyMode: form.proxyMode,
+    proxyUrl: form.proxyMode === 'custom' ? form.proxyUrl.trim() : ''
+  }
+}
+
 export function useChannelModels(
   props: ChannelModalProps,
   form: ChannelFormState,
   isQuickMode: Ref<boolean>,
   quick: Pick<ReturnType<typeof useQuickChannelDraft>, 'detectedBaseUrl' | 'detectedBaseUrls' | 'detectedApiKeys'>
 ) {
-  const { detectedBaseUrl, detectedBaseUrls, detectedApiKeys } = quick
-
   // 目标模型列表（从上游获取）
   const targetModelOptions = ref<ModelOption[]>([])
   const fetchingModels = ref(false)
@@ -94,18 +112,7 @@ export function useChannelModels(
   const keyModelsStatus = ref<Map<string, KeyModelsStatus>>(new Map())
   let requestRevision = 0
   let modelRequestRevision = 0
-  const modelConnection = computed(() => {
-    const useDetected = isQuickMode.value && props.channelType === 'images'
-    return {
-      baseUrl: useDetected ? detectedBaseUrl.value : form.baseUrl,
-      baseUrls: [...(useDetected ? detectedBaseUrls.value : form.baseUrls)],
-      apiKeys: [...(useDetected ? detectedApiKeys.value : form.apiKeys)],
-      serviceType: form.serviceType,
-      insecureSkipVerify: form.insecureSkipVerify,
-      proxyMode: form.proxyMode,
-      proxyUrl: form.proxyMode === 'custom' ? form.proxyUrl.trim() : ''
-    }
-  })
+  const modelConnection = computed(() => resolveModelConnection(props, form, isQuickMode.value, quick))
   const clearLocalModels = () => {
     targetModelOptions.value = []
     fetchingModels.value = false
@@ -181,6 +188,10 @@ export function useChannelModels(
       return
     }
 
+    if (form.apiKeys.length > 0 && apiKeys.length === 0) {
+      fetchModelsError.value = '所有 API 密钥均已禁用，请先启用一个密钥'
+      return
+    }
     // 无 API Key 时仍尝试一次空密钥探测（Ollama 等本地上游）
     const keysToCheck = apiKeys.length > 0 ? [...new Set(apiKeys)] : ['']
     // 只缓存成功结果，重新打开下拉时允许失败的密钥重试。

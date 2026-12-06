@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -224,6 +225,58 @@ func TestPreferIPv4_CanceledRequestSkipsIPv6(t *testing.T) {
 	_, err := dial(ctx, "tcp", "example.com:443")
 	require.ErrorIs(t, err, context.Canceled)
 	require.Equal(t, []string{"tcp4"}, networks)
+}
+
+// 请求体读完后还可能在网络缓冲中排队；等待响应头必须从真正写完请求起算。
+func TestHeaderTimeout_FinalWriteRestartsHeaderWait(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		transport := &responseHeaderTransport{timeout: time.Second, inner: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			_, err := io.ReadAll(req.Body)
+			require.NoError(t, err)
+			time.Sleep(800 * time.Millisecond)
+			if trace := httptrace.ContextClientTrace(req.Context()); trace != nil && trace.WroteRequest != nil {
+				trace.WroteRequest(httptrace.WroteRequestInfo{})
+			}
+			select {
+			case <-time.After(800 * time.Millisecond):
+				return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody, Request: req}, nil
+			case <-req.Context().Done():
+				return nil, req.Context().Err()
+			}
+		})}
+		request, err := http.NewRequest(http.MethodPost, "https://example.com", strings.NewReader("upload"))
+		require.NoError(t, err)
+		response, err := transport.RoundTrip(request)
+		require.NoError(t, err, "上传后的响应头等待预算不能被最后一段网络写入占用")
+		require.NoError(t, response.Body.Close())
+	})
+}
+
+func TestHeaderTimeout_ExpiredCallbackRechecksRecentProgress(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancelCause(context.Background())
+		defer cancel(nil)
+		budget := &headerBudget{timeout: time.Second}
+		budget.timer = time.AfterFunc(time.Hour, func() {})
+		defer budget.finish()
+		time.Sleep(900 * time.Millisecond)
+		budget.progress(1)
+		time.Sleep(100 * time.Millisecond)
+		// 旧计时器回调已经排队时，Reset 无法撤回它；回调必须重新检查最近进展。
+		budget.expire(cancel)
+		require.NoError(t, ctx.Err(), "迟到回调不能取消仍有进展的请求")
+	})
+}
+
+func BenchmarkHeaderBudgetProgress(b *testing.B) {
+	budget := &headerBudget{timeout: time.Hour}
+	budget.timer = time.AfterFunc(time.Hour, func() {})
+	defer budget.finish()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		budget.progress(1024)
+	}
 }
 
 func TestHeaderTimeout_PropagatesCallerCancellation(t *testing.T) {

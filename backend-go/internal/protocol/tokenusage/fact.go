@@ -32,9 +32,10 @@ const GrowthCreditBatchSize = 256
 
 // Credit 是已落盘的可用于成长的用量，按游标严格递增。
 type Credit struct {
-	Cursor int64
-	Tokens int64
-	At     int64 // 实际用量时间（毫秒），不以补记或消费时间代替。
+	Cursor    int64
+	Tokens    int64
+	At        int64 // 实际用量时间（毫秒），不以补记或消费时间代替。
+	Keepalive bool  // 缓存保活计入成长，但不计入连续使用提醒。
 }
 
 // UnattributedCacheInput 保留本次输入总量，供账本排除无法作为输入子集的缓存值。

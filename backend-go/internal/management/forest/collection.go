@@ -49,12 +49,12 @@ type Achievement struct {
 
 var achievements = []Achievement{
 	{ID: "first", Name: "一粒种子的远行", Description: "种下第一棵树", Rarity: "初见", Target: 1, Points: 5},
-	{ID: "grove", Name: "风有了形状", Description: "让 12 棵树在海风里相遇", Rarity: "精巧", Target: 12, Points: 15},
-	{ID: "island", Name: "一整座绿意", Description: "种满第一座岛", Rarity: "珍藏", Target: IslandCapacity, Points: 30},
-	{ID: "archipelago", Name: "星海领航员", Description: "让八座岛连成一片群岛", Rarity: "传说", Target: IslandCapacity * GroupCapacity, Points: 120},
-	{ID: "focus", Name: "心流的回声", Description: "让一段专注的时光在岛上生根", Rarity: "珍藏", Target: 1, Points: 10, Kind: "focus"},
-	{ID: "rest", Name: "今天也要好好发呆", Description: "休息过后，迎来第一位怪树朋友", Rarity: "珍藏", Target: 1, Points: 10, Kind: "rest"},
-	{ID: "rest-grove", Name: "闲着也是一种本事", Description: "与 12 位怪树朋友一起晒太阳", Rarity: "稀有", Target: 12, Points: 45, Kind: "rest"},
+	{ID: "grove", Name: "风有了形状", Description: "让 12 棵树在林风里相遇", Rarity: "精巧", Target: 12, Points: 15},
+	{ID: "copse", Name: "一片小树林", Description: "让 96 棵树连成一片林子", Rarity: "珍藏", Target: RoundCapacity, Points: 30},
+	{ID: "woodland", Name: "林海", Description: "让 768 棵树长成一片林海", Rarity: "传说", Target: RoundCapacity * 8, Points: 120},
+	{ID: "focus", Name: "心流的回声", Description: "让一段专注的时光在林间生根", Rarity: "珍藏", Target: 1, Points: 10, Kind: "focus"},
+	{ID: "rest", Name: "今天也要好好发呆", Description: "休息过后，种下第一棵休憩树", Rarity: "珍藏", Target: 1, Points: 10, Kind: "rest"},
+	{ID: "rest-grove", Name: "闲着也是一种本事", Description: "让 12 棵休憩树一起晒太阳", Rarity: "稀有", Target: 12, Points: 45, Kind: "rest"},
 }
 
 func readAchievements(ctx context.Context, tx *sql.Tx) ([]Achievement, error) {
@@ -77,18 +77,34 @@ func readAchievements(ctx context.Context, tx *sql.Tx) ([]Achievement, error) {
 		return nil, err
 	}
 	items := append([]Achievement{}, achievements...)
+	unlocked := map[string][2]int64{}
+	evRows, err := tx.QueryContext(ctx, `SELECT e.key,e.at_ms,COALESCE(t.tree_id,0) FROM forest_events e LEFT JOIN event_trees t ON t.event_key=e.key WHERE e.key LIKE 'achievement:%'`)
+	if err != nil {
+		return nil, err
+	}
+	for evRows.Next() {
+		var key string
+		var at, treeID int64
+		if err := evRows.Scan(&key, &at, &treeID); err != nil {
+			evRows.Close()
+			return nil, err
+		}
+		unlocked[key] = [2]int64{at, treeID}
+	}
+	if err := errors.Join(evRows.Err(), evRows.Close()); err != nil {
+		return nil, err
+	}
 	for i := range items {
 		a := &items[i]
 		a.Progress = min(a.Target, counts[a.Kind])
-		err := tx.QueryRowContext(ctx, `SELECT at_ms,COALESCE((SELECT tree_id FROM event_trees WHERE event_key=forest_events.key),0) FROM forest_events WHERE key=?`, "achievement:"+a.ID).Scan(&a.UnlockedAt, &a.TreeID)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return nil, err
+		if info, ok := unlocked["achievement:"+a.ID]; ok {
+			a.UnlockedAt, a.TreeID = info[0], info[1]
 		}
 	}
 	return items, nil
 }
 
-func settleAchievements(ctx context.Context, tx *sql.Tx, day string, now time.Time) error {
+func settleAchievements(ctx context.Context, tx *sql.Tx) error {
 	items, err := readAchievements(ctx, tx)
 	if err != nil {
 		return err
@@ -97,16 +113,17 @@ func settleAchievements(ctx context.Context, tx *sql.Tx, day string, now time.Ti
 		if a.UnlockedAt > 0 || a.Progress < a.Target {
 			continue
 		}
-		var treeID, islandID int64
-		// 保存跨过里程碑的那棵树；同批种下多棵时仍能准确追溯。
-		if err := tx.QueryRowContext(ctx, `SELECT id,island FROM trees WHERE (?='' OR kind=?) ORDER BY id LIMIT 1 OFFSET ?`, a.Kind, a.Kind, a.Target-1).Scan(&treeID, &islandID); err != nil {
+		var treeID, planted int64
+		var treeDay string
+		// 时间和定位都取跨过里程碑的目标树，不受批次或消费时间影响。
+		if err := tx.QueryRowContext(ctx, `SELECT id,planted,day FROM trees WHERE (?='' OR kind=?) ORDER BY id LIMIT 1 OFFSET ?`, a.Kind, a.Kind, a.Target-1).Scan(&treeID, &planted, &treeDay); err != nil {
 			return err
 		}
 		key := "achievement:" + a.ID
 		if err := reward(ctx, tx, key, a.Points); err != nil {
 			return err
 		}
-		if err := event(ctx, tx, key, day, now, islandID, "成就解锁 · "+a.Name, a.Description); err != nil {
+		if err := event(ctx, tx, key, treeDay, time.UnixMilli(planted), treeID, "成就解锁 · "+a.Name, a.Description); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO event_trees VALUES(?,?) ON CONFLICT(event_key) DO UPDATE SET tree_id=excluded.tree_id`, key, treeID); err != nil {
@@ -116,7 +133,7 @@ func settleAchievements(ctx context.Context, tx *sql.Tx, day string, now time.Ti
 	return nil
 }
 
-const eventColumns = `rowid,key,island,COALESCE((SELECT tree_id FROM event_trees WHERE event_key=forest_events.key),0),at_ms,title,story,
+const eventColumns = `rowid,key,COALESCE((SELECT tree_id FROM event_trees WHERE event_key=forest_events.key),0),at_ms,title,story,
 COALESCE((SELECT points FROM rewards WHERE rewards.key=forest_events.key),0),
 COALESCE((SELECT wood FROM forest_resources WHERE forest_resources.key=forest_events.key),0),
 COALESCE((SELECT seeds FROM forest_resources WHERE forest_resources.key=forest_events.key),0),
@@ -128,7 +145,7 @@ COALESCE((SELECT away_days FROM event_outcomes WHERE event_key=forest_events.key
 COALESCE((SELECT risk_percent FROM event_outcomes WHERE event_key=forest_events.key),0)`
 
 func scanEvent(row scanner, e *Event) error {
-	return row.Scan(&e.Sequence, &e.ID, &e.Island, &e.TreeID, &e.At, &e.Title, &e.Story,
+	return row.Scan(&e.Sequence, &e.ID, &e.TreeID, &e.At, &e.Title, &e.Story,
 		&e.Effects.Points, &e.Effects.Wood, &e.Effects.Seeds, &e.Effects.Dew,
 		&e.Effects.Damaged, &e.Effects.Destroyed, &e.Effects.Restored, &e.Effects.AwayDays, &e.Effects.RiskPercent)
 }
@@ -150,7 +167,7 @@ func (s *Store) Events(ctx context.Context, after int64) (EventFeed, error) {
 	if err := tx.QueryRowContext(ctx, `SELECT value FROM forest_identity WHERE id=1`).Scan(&result.Instance); err != nil {
 		return result, err
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT `+eventColumns+` FROM forest_events WHERE rowid>? ORDER BY rowid LIMIT 65`, after)
+	rows, err := tx.QueryContext(ctx, `SELECT `+eventColumns+` FROM forest_events WHERE rowid>? AND quiet=0 ORDER BY rowid LIMIT 65`, after)
 	if err != nil {
 		return result, err
 	}
@@ -170,6 +187,11 @@ func (s *Store) Events(ctx context.Context, after int64) (EventFeed, error) {
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return result, err
 	}
+	if !result.More {
+		if err := tx.QueryRowContext(ctx, `SELECT max(?,COALESCE(MAX(rowid),0)) FROM forest_events`, result.Cursor).Scan(&result.Cursor); err != nil {
+			return result, err
+		}
+	}
 	return result, tx.Commit()
 }
 
@@ -182,7 +204,7 @@ func (s *Store) Event(ctx context.Context, id string) (Event, error) {
 	defer sqlitedb.Rollback(tx, "Forest")
 	err = scanEvent(tx.QueryRowContext(ctx, `SELECT `+eventColumns+` FROM forest_events WHERE key=?`, id), &e)
 	if errors.Is(err, sql.ErrNoRows) {
-		return e, ErrInvalid
+		return e, ErrNotFound
 	}
 	if err != nil {
 		return e, err
@@ -213,7 +235,7 @@ func readTree(ctx context.Context, db growthReader, id int64) (Tree, error) {
 	var t Tree
 	err := scanTree(db.QueryRowContext(ctx, `SELECT `+treeColumns+` FROM trees WHERE id=?`, id), &t)
 	if errors.Is(err, sql.ErrNoRows) {
-		return t, ErrInvalid
+		return t, ErrNotFound
 	}
 	return t, err
 }

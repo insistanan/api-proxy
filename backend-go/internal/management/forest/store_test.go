@@ -16,34 +16,26 @@ type testUsage struct {
 	baseline    int64
 	available   bool
 	activityErr error
+	creditsErr  error
 }
 
 func TestGrowth_ConsumerDrainsBacklogWithoutWaitingBetweenFullBatches(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)
 	usage := &testUsage{}
 	for i := 1; i <= 3*tokenusage.GrowthCreditBatchSize+1; i++ {
-		usage.credits = append(usage.credits, tokenusage.Credit{Cursor: int64(i), Tokens: 1, At: time.Now().UnixMilli()})
+		usage.credits = append(usage.credits, tokenusage.Credit{Cursor: int64(i), Tokens: 1, At: now.UnixMilli()})
 	}
 	store := openTestForest(t, filepath.Join(t.TempDir(), "forest.db"), usage)
-	ctx, cancel := context.WithCancel(context.Background())
-	store.done = make(chan struct{})
-	go store.consume(ctx)
-	defer func() { cancel(); <-store.done }()
-	deadline := time.After(time.Second)
-	tick := time.NewTicker(5 * time.Millisecond)
-	defer tick.Stop()
-	for {
-		select {
-		case <-deadline:
-			t.Fatal("积压仍在逐批等待两秒")
-		case <-tick.C:
-			state, err := readGrowth(ctx, store.db)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if state.cursor == int64(len(usage.credits)) {
-				return
-			}
-		}
+	if err := store.runTick(ctx, now); err != nil {
+		t.Fatal(err)
+	}
+	state, err := readGrowth(ctx, store.db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.cursor != int64(len(usage.credits)) || store.syncPending.Load() {
+		t.Fatalf("单次追赶未连续消费满批积压: cursor=%d want=%d pending=%v", state.cursor, len(usage.credits), store.syncPending.Load())
 	}
 }
 
@@ -81,6 +73,9 @@ func TestGrowth_UnavailableBaselineKeepsExistingTargets(t *testing.T) {
 }
 
 func (s testUsage) Credits(_ context.Context, after int64) ([]tokenusage.Credit, error) {
+	if s.creditsErr != nil {
+		return nil, s.creditsErr
+	}
 	var result []tokenusage.Credit
 	for _, credit := range s.credits {
 		if credit.Cursor > after {
@@ -112,6 +107,14 @@ func (s testUsage) PreviousGrowthUsage(_ context.Context, before int64) (int64, 
 	}
 	return previous, s.activityErr
 }
+func (s testUsage) GrowthReplayBoundary(ctx context.Context) (int64, int64, error) {
+	var cursor int64
+	for _, credit := range s.credits {
+		cursor = max(cursor, credit.Cursor)
+	}
+	at, err := s.LatestGrowthUsage(ctx)
+	return cursor, at, err
+}
 func (s testUsage) GrowthBaseline(context.Context, time.Time) (int64, bool, error) {
 	return s.baseline, s.available, nil
 }
@@ -133,7 +136,7 @@ func openTestForest(t *testing.T, path string, usage UsageSource) *Store {
 	return &Store{db: db, usage: usage}
 }
 
-func TestGrowth_CommitSurvivesReplayAndKeepsIslandLayout(t *testing.T) {
+func TestGrowth_CommitSurvivesReplayAndKeepsCoordinates(t *testing.T) {
 	ctx := context.Background()
 	now := time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)
 	path := filepath.Join(t.TempDir(), "forest.db")
@@ -143,30 +146,12 @@ func TestGrowth_CommitSurvivesReplayAndKeepsIslandLayout(t *testing.T) {
 		t.Fatal(err)
 	}
 	name := "第一棵"
-	slot := 11
-	if err := store.EditTree(ctx, 1, TreeEdit{Name: &name, Slot: &slot}); err != nil {
+	x, y := 150.0, 20.0
+	if err := store.EditTree(ctx, 1, TreeEdit{Name: &name, X: &x, Y: &y}, now); err != nil {
 		t.Fatal(err)
 	}
-	islandName, favorite := "起点", true
-	if err := store.EditIsland(ctx, 1, IslandEdit{Name: &islandName, Favorite: &favorite}); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.EditIsland(ctx, 1, IslandEdit{Name: &islandName}); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.EditIsland(ctx, 1, IslandEdit{Favorite: &favorite}); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.EditIsland(ctx, 1, IslandEdit{}); err == nil {
+	if err := store.EditTree(ctx, 1, TreeEdit{}, now); !errors.Is(err, ErrInvalid) {
 		t.Fatal("空更新必须拒绝")
-	}
-	var savedName string
-	var savedFavorite bool
-	if err := store.db.QueryRowContext(ctx, `SELECT name,favorite FROM islands WHERE id=1`).Scan(&savedName, &savedFavorite); err != nil {
-		t.Fatal(err)
-	}
-	if savedName != islandName || !savedFavorite {
-		t.Fatal("部分更新清空了未提交的字段")
 	}
 	if err := store.db.Close(); err != nil {
 		t.Fatal(err)
@@ -187,22 +172,20 @@ func TestGrowth_CommitSurvivesReplayAndKeepsIslandLayout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if world.Tokens != 20000+24000000 || world.Counts["usage"] != IslandCapacity+1 ||
-		world.Islands != 2 || world.Latest == nil || world.Latest.Island != 2 ||
-		world.Points != IslandCapacity+1+(world.Level-1)*3+50+3 || len(world.Favorites) != 1 {
-		t.Fatalf("重放或扩岛后的状态不符: %+v", world)
+	if world.Tokens != 20000+24000000 || world.Counts["usage"] != RoundCapacity+1 || world.Latest == nil ||
+		world.Points != RoundCapacity+1+(world.Level-1)*3+50+3 {
+		t.Fatalf("重放或森林扩展后的状态不符: %+v", world)
 	}
 	if len(world.Discoveries) < 2 || world.Discoveries[0].Kind != "usage" ||
 		world.Discoveries[0].Style != 0 || world.Discoveries[0].FirstPlanted != now.UnixMilli() {
 		t.Fatalf("图鉴应保留首次种植记录: %+v", world.Discoveries)
 	}
-	first, err := reopened.Island(ctx, 1)
+	first, err := reopened.Tree(ctx, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(first.Trees) != IslandCapacity || first.Trees[0].Name != name || first.Trees[0].Slot != slot ||
-		first.Trees[0].AssetVersion != 1 || first.Island.Name != "起点" || !first.Island.Favorite {
-		t.Fatalf("扩岛影响了已编辑的树木或岛屿: %+v", first)
+	if first.Name != name || first.X != x || first.Y != y || first.AssetVersion != 2 {
+		t.Fatalf("森林扩展影响了已编辑树木: %+v", first)
 	}
 }
 
@@ -258,5 +241,26 @@ func TestTimer_HandoffAndRestConfirmationSettleOnlyEarnedTime(t *testing.T) {
 	if final.Counts["focus"] != 1 || final.Counts["rest"] != 1 || final.Counts["usage"] != 0 ||
 		final.Rest != 0 || final.Level != 1 || final.Points != 29 || final.Resources != (Resources{Wood: 2, Seeds: 1, Dew: 2}) {
 		t.Fatalf("三类进度或奖励结算不符: %+v", final)
+	}
+}
+
+func TestGrowth_FailureKeepsSyncPendingUntilRecovery(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+	usage := &testUsage{creditsErr: errors.New("ledger down")}
+	store := openTestForest(t, filepath.Join(t.TempDir(), "forest.db"), usage)
+	store.syncPending.Store(true)
+	if err := store.runTick(ctx, now); !errors.Is(err, usage.creditsErr) {
+		t.Fatalf("首次失败应返回错误: %v", err)
+	}
+	if !store.syncPending.Load() || !store.syncIssue.Load() {
+		t.Fatalf("失败后应保持追赶与告警状态: pending=%v issue=%v", store.syncPending.Load(), store.syncIssue.Load())
+	}
+	usage.creditsErr = nil
+	if err := store.runTick(ctx, now); err != nil {
+		t.Fatalf("恢复后不应报错: %v", err)
+	}
+	if store.syncPending.Load() || store.syncIssue.Load() {
+		t.Fatalf("恢复后应清除追赶与告警状态: pending=%v issue=%v", store.syncPending.Load(), store.syncIssue.Load())
 	}
 }

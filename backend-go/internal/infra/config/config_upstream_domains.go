@@ -19,12 +19,16 @@ type UpstreamIdentity struct {
 	BaseURLs           []string `json:"baseUrls,omitempty"`          // 多 BaseURL 支持（failover 模式）
 	UseFullURL         bool     `json:"useFullUrl,omitempty"`        // 使用完整请求地址，不自动追加版本号和接口路径
 	APIKeys            []string `json:"apiKeys"`                     //
+	DisabledBaseURLs   []string `json:"disabledBaseUrls,omitempty"`  // 保留地址，仅从候选中排除
+	DisabledAPIKeys    []string `json:"disabledApiKeys,omitempty"`   // 保留密钥，不参与故障转移
 	HistoricalAPIKeys  []string `json:"historicalApiKeys,omitempty"` // 历史 API Key（用于统计聚合，换 Key 后保留旧 Key 的统计数据）
 	InsecureSkipVerify bool     `json:"insecureSkipVerify,omitempty"`
 	ProxyMode          string   `json:"proxyMode,omitempty"` // inherit（继承全局）、direct（直连）、custom（独立代理）
 	ProxyURL           string   `json:"proxyUrl,omitempty"`
 	// ClientIdentityMode 渠道显式身份；inherit 表示读取所属入口协议的全局身份。
 	ClientIdentityMode string `json:"clientIdentityMode,omitempty"`
+	// StreamMode 仅控制对话上游；客户端交付方式仍由原请求决定。
+	StreamMode string `json:"streamMode,omitempty"` // inherit、stream、non_stream
 }
 
 // UpstreamScheduling 调度、状态、促销与并发。
@@ -70,6 +74,13 @@ type UpstreamImages struct {
 	ImagesFrameDurationMS int `json:"imagesFrameDurationMs,omitempty"`
 }
 
+// UpstreamExtraParams 是 Messages / Responses / Gemini / Chat 渠道的通用自定义上游参数。
+type UpstreamExtraParams struct {
+	// ExtraParams 的键是最终上游请求体里的点号路径（如 seed、generationConfig.topK），
+	// 值按文本保存，发送前再解析类型；渠道值覆盖客户端同名字段。
+	ExtraParams map[string]string `json:"extraParams,omitempty"`
+}
+
 // UpstreamEmbeddings Embeddings 渠道参数。
 type UpstreamEmbeddings struct {
 	// EmbeddingsDimensions 是 Embeddings 渠道固定的输出维度。大于零时覆盖请求体中的 dimensions。
@@ -112,12 +123,15 @@ type UpstreamUpdateIdentity struct {
 	BaseURLs           []string `json:"baseUrls"`
 	UseFullURL         *bool    `json:"useFullUrl"`
 	APIKeys            []string `json:"apiKeys"`
+	DisabledBaseURLs   []string `json:"disabledBaseUrls"`
+	DisabledAPIKeys    []string `json:"disabledApiKeys"`
 	Description        *string  `json:"description"`
 	Website            *string  `json:"website"`
 	InsecureSkipVerify *bool    `json:"insecureSkipVerify"`
 	ProxyMode          *string  `json:"proxyMode"`
 	ProxyURL           *string  `json:"proxyUrl"`
 	ClientIdentityMode *string  `json:"clientIdentityMode"`
+	StreamMode         *string  `json:"streamMode"`
 }
 
 // UpstreamUpdateScheduling 是 UpstreamScheduling 的部分更新镜像。
@@ -152,6 +166,11 @@ type UpstreamUpdateImages struct {
 	ImagesOutputFormat    *string           `json:"imagesOutputFormat"`
 	ImagesFrameCount      *int              `json:"imagesFrameCount"`
 	ImagesFrameDurationMS *int              `json:"imagesFrameDurationMs"`
+}
+
+// UpstreamUpdateExtraParams 是 UpstreamExtraParams 的部分更新镜像；nil 表示未传，空 map 表示清空。
+type UpstreamUpdateExtraParams struct {
+	ExtraParams map[string]string `json:"extraParams"`
 }
 
 // UpstreamUpdateEmbeddings 是 UpstreamEmbeddings 的部分更新镜像。

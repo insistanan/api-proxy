@@ -94,6 +94,7 @@ func applyModelMapping(bodyBytes []byte, upstream *config.UpstreamConfig) ([]byt
 	if mapped := config.ResolveUpstreamModel(model, upstream); strings.TrimSpace(mapped) != "" {
 		payload["model"] = mapped
 	}
+	upstreamreq.StripRoutingMetadata(payload)
 	bodyBytes, err := codec.MarshalJSONNoEscape(payload)
 	if err != nil {
 		return nil, &proxycore.RequestValidationError{Err: err}

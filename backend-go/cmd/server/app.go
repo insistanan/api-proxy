@@ -20,6 +20,7 @@ import (
 	"insistanan/api-proxy/internal/dialogue/session"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/infra/httpclient"
+	"insistanan/api-proxy/internal/insights"
 	"insistanan/api-proxy/internal/management/forest"
 	"insistanan/api-proxy/internal/management/modelsuggestions"
 	"insistanan/api-proxy/internal/orchestration/cachekeepalive"
@@ -48,6 +49,9 @@ type app struct {
 	usageLedger           *usageledger.Store
 	forest                *forest.Store
 	modelSuggestions      *modelsuggestions.Store
+	insightsStore         *insights.Store
+	insightsExtractor     *insights.Extractor
+	insightsService       *insights.Service
 	blockedStore          *sensitive.BlockedStore
 	gateStore             *sensitive.GateStore
 	mappingStore          *sensitive.MappingStore
@@ -127,7 +131,14 @@ func newApp() (_ *app, err error) {
 		a.disguiseSyncer.Stop()
 		return nil
 	})
+	if err := a.startInsightsExtractor(); err != nil {
+		return nil, err
+	}
+	if err := a.initInsightsService(gateCaller); err != nil {
+		return nil, err
+	}
 	a.engine = a.setupHTTP()
+	a.insightsService.Start()
 
 	return a, nil
 }
@@ -202,6 +213,9 @@ func (a *app) initModelSuggestions() {
 }
 
 func (a *app) initStores() error {
+	if err := a.initInsightsStore(context.Background(), ".config/insights.db"); err != nil {
+		return err
+	}
 	blockedDB, err := sqlitedb.Open(".config/blocked-logs.db")
 	if err != nil {
 		return err

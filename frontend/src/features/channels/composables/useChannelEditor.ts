@@ -19,6 +19,8 @@ export type ChannelFormState = {
   status: ChannelStatus
   baseUrl: string
   baseUrls: string[]
+  disabledBaseUrls: string[]
+  disabledApiKeys: string[]
   useFullUrl: boolean
   website: string
   insecureSkipVerify: boolean
@@ -37,6 +39,7 @@ export type ChannelFormState = {
   disablePromptCacheKey: boolean
   reasoningOutputMode: 'preserve' | 'hide'
   reasoningEffort: NonNullable<Channel['reasoningEffort']>
+  streamMode: NonNullable<Channel['streamMode']>
   parseEmbeddedReasoning: boolean
   description: string
   apiKeys: string[]
@@ -48,6 +51,8 @@ export type ChannelFormState = {
   defaultModel: string
   responsesModel: string
   imagesExtraParams: ImagesExtraParamRow[]
+  /** Messages / Responses / Gemini / Chat 的通用自定义上游参数行。 */
+  extraParams: ImagesExtraParamRow[]
   imagesForceNonStream: boolean
   imagesOutputFormat: ImagesOutputFormat
   imagesFrameCount: number | string | null
@@ -101,6 +106,8 @@ export function defaultChannelForm(channelType: string): ChannelFormState {
     status: 'active',
     baseUrl: '',
     baseUrls: [],
+    disabledBaseUrls: [],
+    disabledApiKeys: [],
     useFullUrl: false,
     website: '',
     insecureSkipVerify: false,
@@ -119,6 +126,7 @@ export function defaultChannelForm(channelType: string): ChannelFormState {
     disablePromptCacheKey: false,
     reasoningOutputMode: 'preserve',
     reasoningEffort: 'inherit',
+    streamMode: 'inherit',
     parseEmbeddedReasoning: false,
     description: '',
     apiKeys: [],
@@ -128,6 +136,7 @@ export function defaultChannelForm(channelType: string): ChannelFormState {
     defaultModel: '',
     responsesModel: '',
     imagesExtraParams: [],
+    extraParams: [],
     imagesForceNonStream: false,
     imagesOutputFormat: '',
     imagesFrameCount: imagesGIFDefaults.frameCount,
@@ -227,7 +236,8 @@ export function buildChannelPayload(
   form: ChannelFormState,
   channelType: string,
   isEditing: boolean,
-  imagesExtraParams?: Record<string, string>
+  imagesExtraParams?: Record<string, string>,
+  extraParams?: Record<string, string>
 ): Omit<Channel, 'id' | 'index' | 'latency'> {
   if (!isPositiveInteger(form.maxBranchConcurrency)) throw new Error('渠道分支并发上限必须是大于零的整数')
   const isImages = channelType === 'images'
@@ -247,6 +257,8 @@ export function buildChannelPayload(
     serviceType: form.serviceType as Channel['serviceType'],
     responsesModel: isImages && form.serviceType === 'responses' ? form.responsesModel.trim() : '',
     baseUrl: urls[0] || '',
+    disabledBaseUrls: deduplicateBaseUrls({ ...form, baseUrls: form.disabledBaseUrls, baseUrl: '' }).filter(url => urls.includes(url)),
+    disabledApiKeys: form.disabledApiKeys.filter(key => form.apiKeys.includes(key)),
     useFullUrl: form.useFullUrl,
     website: form.website.trim(), // 空字符串用于清除已有值。
     insecureSkipVerify: form.insecureSkipVerify,
@@ -265,6 +277,7 @@ export function buildChannelPayload(
     disablePromptCacheKey: isImages ? false : form.disablePromptCacheKey,
     reasoningOutputMode: form.reasoningOutputMode,
     reasoningEffort: supportsConversationFeatures ? form.reasoningEffort : 'inherit',
+    ...(supportsConversationFeatures ? { streamMode: form.streamMode } : {}),
     parseEmbeddedReasoning: form.parseEmbeddedReasoning,
     description: form.description.trim(),
     apiKeys: form.apiKeys.filter(key => key.trim()),
@@ -276,7 +289,9 @@ export function buildChannelPayload(
     ...(isImages ? buildImagesOutputSettings(form) : {}),
     // 只有 Embeddings 渠道使用该字段；其他协议固定为 0，即不覆盖。
     embeddingsDimensions: channelType === 'embeddings' ? Number(form.embeddingsDimensions) : 0,
-    ...(imagesExtraParams ? { imagesExtraParams } : {})
+    ...(imagesExtraParams ? { imagesExtraParams } : {}),
+    // 空对象表示清除已有参数；非对话协议不携带该字段。
+    ...(supportsConversationFeatures ? { extraParams: extraParams ?? {} } : {})
   }
   if (urls.length > 1) channel.baseUrls = urls
   if (isEditing) channel.status = form.status
@@ -320,6 +335,8 @@ export function useChannelEditor(channelType: MaybeRefOrGetter<string>) {
     form.status = isPersistableStatus(channel.status) ? channel.status : 'active'
     form.baseUrl = channel.baseUrl
     form.baseUrls = [...(channel.baseUrls || [])]
+    form.disabledBaseUrls = [...(channel.disabledBaseUrls || [])]
+    form.disabledApiKeys = [...(channel.disabledApiKeys || [])]
     form.useFullUrl = !!channel.useFullUrl
     form.website = channel.website || ''
     form.insecureSkipVerify = !!channel.insecureSkipVerify
@@ -338,6 +355,7 @@ export function useChannelEditor(channelType: MaybeRefOrGetter<string>) {
     form.disablePromptCacheKey = !!channel.disablePromptCacheKey
     form.reasoningOutputMode = channel.reasoningOutputMode || 'preserve'
     form.reasoningEffort = supportsConversationFeatures ? channel.reasoningEffort || 'inherit' : 'inherit'
+    form.streamMode = supportsConversationFeatures ? channel.streamMode || 'inherit' : 'inherit'
     form.parseEmbeddedReasoning = !!channel.parseEmbeddedReasoning
     form.description = channel.description || ''
     form.apiKeys = [...channel.apiKeys]
@@ -347,6 +365,7 @@ export function useChannelEditor(channelType: MaybeRefOrGetter<string>) {
     form.defaultModel = channel.defaultModel || ''
     form.responsesModel = channel.responsesModel || ''
     form.imagesExtraParams = rowsFromImagesExtraParams(channel.imagesExtraParams)
+    form.extraParams = supportsConversationFeatures ? rowsFromImagesExtraParams(channel.extraParams) : []
     form.imagesForceNonStream = currentChannelType === 'images' && !!channel.imagesForceNonStream
     form.imagesOutputFormat = currentChannelType === 'images' ? channel.imagesOutputFormat || '' : ''
     form.imagesFrameCount = channel.imagesFrameCount === undefined || channel.imagesFrameCount === 0
@@ -357,8 +376,8 @@ export function useChannelEditor(channelType: MaybeRefOrGetter<string>) {
     form.embeddingsDimensions = channel.embeddingsDimensions ?? 0
   }
 
-  const buildPayload = (isEditing: boolean, imagesExtraParams?: Record<string, string>) =>
-    buildChannelPayload(form, toValue(channelType), isEditing, imagesExtraParams)
+  const buildPayload = (isEditing: boolean, imagesExtraParams?: Record<string, string>, extraParams?: Record<string, string>) =>
+    buildChannelPayload(form, toValue(channelType), isEditing, imagesExtraParams, extraParams)
 
   /** 同协议复制配置；跨协议沿用连接信息，并按目标入口初始化专属配置。 */
   const loadChannelCopy = (channel: Channel, sourceType: ApiTab): void => {
@@ -386,10 +405,12 @@ export function useChannelEditor(channelType: MaybeRefOrGetter<string>) {
       disablePromptCacheKey: defaults.disablePromptCacheKey,
       reasoningOutputMode: defaults.reasoningOutputMode,
       reasoningEffort: defaults.reasoningEffort,
+      streamMode: defaults.streamMode,
       parseEmbeddedReasoning: defaults.parseEmbeddedReasoning,
       defaultModel: defaults.defaultModel,
       responsesModel: defaults.responsesModel,
       imagesExtraParams: defaults.imagesExtraParams,
+      extraParams: defaults.extraParams,
       imagesForceNonStream: defaults.imagesForceNonStream,
       imagesOutputFormat: defaults.imagesOutputFormat,
       imagesFrameCount: defaults.imagesFrameCount,

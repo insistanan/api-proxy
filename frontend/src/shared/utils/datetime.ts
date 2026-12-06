@@ -2,8 +2,13 @@
 export type DateInput = string | number | Date
 
 /** 完整日期时间，例如 2026/11/14 15:30:00。 */
-export function formatDateTime(value: DateInput): string {
-  return new Date(value).toLocaleString('zh-CN', { hour12: false })
+export function formatDateTime(value: DateInput, timeZone?: string): string {
+  return new Date(value).toLocaleString('zh-CN', { hour12: false, timeZone })
+}
+
+/** 指定时区的日期，供账本及森林统一展示。 */
+export function formatDate(value: DateInput, timeZone?: string): string {
+  return new Date(value).toLocaleDateString('zh-CN', { timeZone })
 }
 
 /** 短日期时间，例如 11/14 15:30。 */

@@ -7,7 +7,8 @@
 | `backend-go/` | Go 后端，先读 [后端约定](backend-go/AGENTS.md) |
 | `frontend/` | Vue 管理台，先读 [前端约定](frontend/AGENTS.md) |
 | `docs/` | 开发、架构和规范文档，新增文档放这里 |
-| `scripts/` | 门禁、架构边界检查、增量测试判定、临时 Go 测试运行、前端产物复制、行尾维护 |
+| `scripts/` | 门禁、架构边界检查、增量测试判定、临时 Go 测试运行、前端产物复制、行尾维护；`scripts/forest-assets/` 是素材生成、打包与校验工具 |
+| `forest-assets/` | 森林素材生产清单、画风提示词与本地配置示例；原图和密钥配置不入仓 |
 | `testExample/` | 前端正式测试（`frontend/` 镜像 `src`）、测试分层清单 `tiers.json`；`scratch/` 放临时探索测试，不入仓 |
 | `.githooks/` | 提交前规范化暂存文件的行尾 |
 | `.github/` | PR/push CI 门禁与 tag 发布构建、draft release |

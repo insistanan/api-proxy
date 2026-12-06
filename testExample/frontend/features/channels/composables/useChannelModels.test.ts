@@ -27,6 +27,27 @@ const setupModels = () => {
 }
 
 describe('渠道模型候选加载', () => {
+  it('禁用的地址和密钥不探测，全禁用时明确报错', async () => {
+    const { form, state } = setupModels()
+    form.baseUrls = [form.baseUrl, 'https://backup.example.com']
+    form.apiKeys = ['key-a', 'key-b']
+    form.disabledBaseUrls = [form.baseUrl]
+    form.disabledApiKeys = ['key-a']
+    const discover = vi.spyOn(api, 'discoverUpstreamModels').mockResolvedValue(models('available'))
+    await state.fetchTargetModels()
+    expect(discover).toHaveBeenCalledTimes(1)
+    expect(discover).toHaveBeenCalledWith(expect.objectContaining({ baseUrl: 'https://backup.example.com', baseUrls: ['https://backup.example.com'], apiKey: 'key-b' }))
+    form.disabledApiKeys = ['key-a', 'key-b']
+    await state.fetchTargetModels()
+    expect(discover).toHaveBeenCalledTimes(1)
+    expect(state.fetchModelsError.value).toContain('均已禁用')
+    form.disabledApiKeys = []
+    form.disabledBaseUrls = [...form.baseUrls]
+    await state.fetchTargetModels()
+    expect(discover).toHaveBeenCalledTimes(1)
+    expect(state.fetchModelsError.value).not.toBe('')
+  })
+
   it('重新获取只重试失败密钥，保留成功模型与缓存', async () => {
     const { form, state } = setupModels()
     form.apiKeys = ['key-a', 'key-b']

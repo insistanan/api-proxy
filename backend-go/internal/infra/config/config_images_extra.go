@@ -1,17 +1,12 @@
 package config
 
 import (
-	"encoding/json"
 	"fmt"
-	"io"
-	"regexp"
 	"sort"
 	"strings"
-)
 
-// imagesExtraJSONNumber 与前端校验使用同一套 JSON 数字文法。
-// 前导零、正号和残缺小数不当作数字，避免把普通字符串误判成非法 JSON。
-var imagesExtraJSONNumber = regexp.MustCompile(`^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$`)
+	"insistanan/api-proxy/internal/infra/conversion"
+)
 
 // normalizeImagesExtraParams 归一化自定义参数。
 // nil 与空 map 都表示没有参数。键会去掉首尾空白；裁剪后冲突、空键、
@@ -70,33 +65,5 @@ func ParseImagesExtraParams(params map[string]string) (map[string]interface{}, e
 }
 
 func parseImagesExtraParamValue(raw string) (interface{}, error) {
-	if raw == "" || !imagesExtraParamLooksStructured(raw) {
-		return raw, nil
-	}
-	decoder := json.NewDecoder(strings.NewReader(raw))
-	decoder.UseNumber()
-	var value interface{}
-	if err := decoder.Decode(&value); err != nil {
-		return nil, fmt.Errorf("不是合法 JSON")
-	}
-	if err := decoder.Decode(new(interface{})); err != io.EOF {
-		return nil, fmt.Errorf("不是合法 JSON")
-	}
-	return value, nil
-}
-
-func imagesExtraParamLooksStructured(value string) bool {
-	switch value {
-	case "true", "false", "null":
-		return true
-	}
-	if imagesExtraJSONNumber.MatchString(value) {
-		return true
-	}
-	switch value[0] {
-	case '{', '[', '"':
-		return true
-	default:
-		return false
-	}
+	return conversion.ParseExtraParamValue(raw)
 }

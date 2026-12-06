@@ -1,9 +1,12 @@
 // 快捷测试的请求构造与流读取，独立于管理 API。
 import { proxyStreamRequest } from '@/shared/services/http'
 import { useAuthStore } from '@/shared/stores/auth'
+import { readSSEStream } from '@/shared/utils/sse'
 import type { ApiTab } from '@/features/channels/services/channel-api'
+import { buildSpecialTestBody, parseSpecialTestResult, type SpecialTestOptions, type SpecialTestResult } from '@/features/channels/services/channel-special-test'
 
-export interface TestChannelContext {
+export interface TestChannelContext extends SpecialTestOptions {
+  onResult?: (_result: SpecialTestResult) => void
   purpose?: 'quick_test'
   channelIndex?: number
   thinking?: string
@@ -15,6 +18,8 @@ export interface TestChannelContext {
   onResponseId?: (_id: string) => void
   signal?: AbortSignal
   messages?: Array<{ role: 'user' | 'assistant'; content: string }>
+  /** 只接受协议正常终态；截断、拒绝、工具调用和异常停止都作为失败返回。 */
+  requireComplete?: boolean
 }
 
 export const testChannelWithModel = async (
@@ -59,29 +64,21 @@ export const testChannelWithModel = async (
     signal: sessionContext?.signal
   })
 
-  if (apiType === 'images') {
-    const result = await response.json()
-    // images 生成分支：每项可能是 URL、修订提示词或 base64 数据。
-    const imageItems: Array<{ url?: string; revised_prompt?: string; b64_json?: string }> = Array.isArray(
-      result.data
-    )
-      ? result.data
-      : []
-    const outputs = imageItems
-      .map(item => item.url || item.revised_prompt || (item.b64_json ? '[base64 image data]' : ''))
-      .filter(Boolean)
-    onChunk(outputs.length > 0 ? outputs.join('\n') : JSON.stringify(result, null, 2))
-    return
-  }
-
-  if (apiType === 'embeddings' || apiType === 'decisions') {
-    // 两个透传协议固定返回 JSON，不提供 SSE 通道。
-    const result = await response.json()
-    onChunk(JSON.stringify(result, null, 2))
+  if (apiType === 'images' || apiType === 'embeddings' || apiType === 'decisions') {
+    const result = parseSpecialTestResult(apiType, await response.json(), sessionContext)
+    if (result.kind === 'embeddings' && Array.isArray(body.input) && result.vectors.length !== body.input.length) {
+      throw new Error(`向量数量不匹配：发送 ${body.input.length} 条文本，收到 ${result.vectors.length} 条向量`)
+    }
+    if (sessionContext?.onResult) sessionContext.onResult(result)
+    else onChunk(JSON.stringify(result.raw, null, 2))
     return
   }
 
   if (!response.body) throw new Error('上游响应缺少响应体')
+  if (sessionContext?.requireComplete) {
+    await readCompleteTestStream(response, apiType, onChunk, sessionContext)
+    return
+  }
   await readTestStream(response.body, apiType, onChunk, sessionContext)
 }
 
@@ -128,28 +125,134 @@ function buildTestRequest(
       break
     case 'images':
       endpoint = '/v1/images/generations'
-      body = { model: selectedModel, prompt: message, metadata, n: 1, response_format: 'url' }
+      body = buildSpecialTestBody(apiType, selectedModel, message, metadata, sessionContext)
       break
     case 'embeddings':
       endpoint = '/v1/embeddings'
-      body = { model: selectedModel, input: message }
+      body = buildSpecialTestBody(apiType, selectedModel, message, metadata, sessionContext)
       break
     case 'decisions':
       endpoint = '/v1/decisions'
-      body = {
-        model: selectedModel,
-        state: { task: message },
-        questions: {
-          result: {
-            type: 'noul',
-            instructions: message,
-            criteria: { true: '是', false: '否' }
-          }
-        }
-      }
+      body = buildSpecialTestBody(apiType, selectedModel, message, metadata, sessionContext)
       break
   }
   return { endpoint, body }
+}
+
+export async function readCompleteTestStream(
+  response: Response,
+  apiType: ApiTab,
+  onChunk: (_chunk: string) => void,
+  sessionContext?: TestChannelContext
+): Promise<void> {
+  // 只接受协议正常终态：截断、拒绝、工具调用和上游错误都不能当成回答。
+  let complete = false
+  let sawText = false
+  const send = (text: string) => {
+    if (!text) return
+    sawText = true
+    onChunk(text)
+  }
+  const errorMessage = (value: unknown): string => {
+    const row = rowOf(value)
+    const error = rowOf(row.error)
+    return String(error.message ?? row.message ?? row.error ?? '模型返回错误')
+  }
+  await readSSEStream<Record<string, unknown>>(response, row => {
+    if (!row || typeof row !== 'object') return
+    // 三个对话协议的流错误事件形状不同，但都带 error 或 type=error。
+    if (row.error || row.type === 'error') throw new Error(errorMessage(row))
+    if (apiType === 'messages') {
+      const delta = rowOf(row.delta)
+      if (row.type === 'content_block_start') {
+        const block = rowOf(row.content_block)
+        if (block.type === 'tool_use' || block.type === 'server_tool_use') throw new Error('模型返回了工具调用而非作答')
+        if (block.type === 'refusal') throw new Error('模型拒绝了作答')
+        send(textOfContent(block.text))
+      }
+      if (row.type === 'content_block_delta' && delta.type === 'text_delta') send(typeof delta.text === 'string' ? delta.text : '')
+      if (row.type === 'message_delta' && delta.stop_reason != null) {
+        const reason = String(delta.stop_reason)
+        if (reason !== 'end_turn' && reason !== 'stop_sequence') throw new Error(`模型未正常结束（${reason}），已接收内容仅作为草稿`)
+      }
+      if (row.type === 'message_stop') complete = true
+      return
+    }
+    if (apiType === 'responses') {
+      if (row.type === 'response.failed' || row.type === 'response.incomplete') throw new Error(errorMessage(rowOf(row.response).error ?? row))
+      if (row.type === 'response.refusal.delta' || row.type === 'response.refusal.done') throw new Error('模型拒绝了作答')
+      if (row.type === 'response.output_text.delta' && typeof row.delta === 'string') send(row.delta)
+      if (row.type === 'response.completed') {
+        const result = rowOf(row.response)
+        if (result.error) throw new Error(errorMessage(result))
+        if (typeof result.status === 'string' && result.status !== 'completed') throw new Error(`模型未正常结束（${result.status}），已接收内容仅作为草稿`)
+        const output = Array.isArray(result.output) ? result.output : []
+        const refused = output.some(item => {
+          const value = rowOf(item)
+          if (value.type !== 'message' || !Array.isArray(value.content)) return false
+          return value.content.some(part => rowOf(part).type === 'refusal')
+        })
+        if (refused) throw new Error('模型拒绝了作答')
+        if (!sawText && typeof result.output_text === 'string') send(result.output_text)
+        if (typeof result.id === 'string') {
+          sessionContext?.onResponseId?.(result.id)
+          sessionContext?.onInteractionId?.(result.id)
+        }
+        complete = true
+      }
+      return
+    }
+    if (apiType === 'gemini') {
+      if (rowOf(row.promptFeedback).blockReason) throw new Error('模型拒绝了作答')
+      if (typeof row.id === 'string') sessionContext?.onInteractionId?.(row.id)
+      const candidate = firstOf(row.candidates)
+      const parts = rowOf(candidate.content).parts
+      if (Array.isArray(parts)) {
+        if (parts.some(part => rowOf(part).functionCall)) throw new Error('模型返回了工具调用而非作答')
+        send(parts.map(part => {
+          const value = rowOf(part)
+          return value.thought === true || value.type === 'thinking' ? '' : typeof value.text === 'string' ? value.text : ''
+        }).join(''))
+      }
+      if (candidate.finishReason != null) {
+        const reason = String(candidate.finishReason)
+        if (reason !== 'STOP') throw new Error(`模型未正常结束（${reason}），已接收内容仅作为草稿`)
+        complete = true
+      }
+      return
+    }
+    if (apiType === 'chat') {
+      const choice = firstOf(row.choices)
+      const message = rowOf(choice.delta ?? choice.message)
+      if (message.refusal || message.tool_calls) throw new Error('模型拒绝了作答或返回了工具调用')
+      send(textOfContent(message.content))
+      if (choice.finish_reason != null) {
+        const reason = String(choice.finish_reason)
+        if (reason !== 'stop') throw new Error(`模型未正常结束（${reason}），已接收内容仅作为草稿`)
+        complete = true
+      }
+    }
+  }, { signal: sessionContext?.signal })
+  // [DONE] 只是分隔符，不能代替 finish_reason；缺少终止原因按截断处理。
+  if (!complete) throw new Error('响应缺少正常结束标记，已接收内容仅作为草稿')
+  if (!sawText) throw new Error('模型没有返回任何文本')
+}
+
+function rowOf(value: unknown): Record<string, unknown> {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
+}
+
+function firstOf(value: unknown): Record<string, unknown> {
+  return rowOf(Array.isArray(value) ? value[0] : undefined)
+}
+
+function textOfContent(value: unknown): string {
+  if (typeof value === 'string') return value
+  if (!Array.isArray(value)) return ''
+  return value.map(part => {
+    const item = rowOf(part)
+    return item.thought === true || item.type === 'thinking' ? '' : typeof item.text === 'string' ? item.text : ''
+  }).join('')
 }
 
 async function readTestStream(

@@ -8,7 +8,7 @@ import (
 )
 
 func (s *Store) Credits(ctx context.Context, after int64) ([]tokenusage.Credit, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT seq, input_total + output, at_ms
+	rows, err := s.db.QueryContext(ctx, `SELECT seq, input_total + output, at_ms, substr(protocol,1,16)='cache_keepalive/'
 FROM usage_facts WHERE seq > ? AND source = 'upstream' ORDER BY seq LIMIT ?`, after, tokenusage.GrowthCreditBatchSize)
 	if err != nil {
 		return nil, err
@@ -17,12 +17,18 @@ FROM usage_facts WHERE seq > ? AND source = 'upstream' ORDER BY seq LIMIT ?`, af
 	var credits []tokenusage.Credit
 	for rows.Next() {
 		var item tokenusage.Credit
-		if err := rows.Scan(&item.Cursor, &item.Tokens, &item.At); err != nil {
+		if err := rows.Scan(&item.Cursor, &item.Tokens, &item.At, &item.Keepalive); err != nil {
 			return nil, err
 		}
 		credits = append(credits, item)
 	}
 	return credits, rows.Err()
+}
+
+// GrowthReplayBoundary 在同一个快照中固定历史游标和最新活动时间；同毫秒或迟到事实不会延长重放。
+func (s *Store) GrowthReplayBoundary(ctx context.Context) (cursor, at int64, err error) {
+	err = s.db.QueryRowContext(ctx, `SELECT COALESCE(MAX(seq),0),COALESCE(MAX(CASE WHEN input_total + output > 0 THEN at_ms ELSE 0 END),0) FROM usage_facts WHERE source='upstream'`).Scan(&cursor, &at)
+	return
 }
 
 // LatestGrowthUsage 用于回访时核对尚未被森林消费的用量，避免把消费延迟误判为闲置。

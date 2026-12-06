@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -481,6 +482,8 @@ func applyChannelLifecycle(upstream UpstreamConfig, now time.Time, cleanupDeprec
 func (u *UpstreamConfig) Clone() *UpstreamConfig {
 	cloned := *u // 浅拷贝
 	cloned.EffectiveConcurrency = cloneEffectiveConcurrency(u.EffectiveConcurrency)
+	cloned.DisabledBaseURLs = slices.Clone(u.DisabledBaseURLs)
+	cloned.DisabledAPIKeys = slices.Clone(u.DisabledAPIKeys)
 
 	// 深拷贝切片字段
 	if u.BaseURLs != nil {
@@ -515,6 +518,9 @@ func (u *UpstreamConfig) Clone() *UpstreamConfig {
 	if u.ImagesExtraParams != nil {
 		cloned.ImagesExtraParams = maps.Clone(u.ImagesExtraParams)
 	}
+	if u.ExtraParams != nil {
+		cloned.ExtraParams = maps.Clone(u.ExtraParams)
+	}
 	if u.PromotionUntil != nil {
 		t := *u.PromotionUntil
 		cloned.PromotionUntil = &t
@@ -534,25 +540,18 @@ func (u *UpstreamConfig) Clone() *UpstreamConfig {
 // 优先使用 BaseURL 字段（支持调用方临时覆盖），否则从 BaseURLs 数组获取
 func (u *UpstreamConfig) GetEffectiveBaseURL() string {
 	// 优先使用 BaseURL（可能被调用方临时设置用于指定本次请求的 URL）
-	if u.BaseURL != "" {
+	if u.BaseURL != "" && !u.isBaseURLDisabled(u.BaseURL) {
 		return u.BaseURL
 	}
 
-	// 回退到 BaseURLs 数组
-	if len(u.BaseURLs) > 0 {
-		return u.BaseURLs[0]
+	if urls := u.GetAllBaseURLs(); len(urls) > 0 {
+		return urls[0]
 	}
 
 	return ""
 }
 
-// GetAllBaseURLs 获取所有 BaseURL（用于延迟测试）
+// GetAllBaseURLs 返回启用的地址，人工禁用项不参与请求或探测。
 func (u *UpstreamConfig) GetAllBaseURLs() []string {
-	if len(u.BaseURLs) > 0 {
-		return u.BaseURLs
-	}
-	if u.BaseURL != "" {
-		return []string{u.BaseURL}
-	}
-	return nil
+	return enabledConnections(u.GetConfiguredBaseURLs(), u.DisabledBaseURLs)
 }

@@ -47,42 +47,7 @@
 
     <!-- 基础URL -->
     <div class="min-w-0 col-span-12" >
-      <div class="flex items-center justify-between flex-wrap gap-2 mb-2">
-        <div class="flex min-w-0 flex-1 items-center gap-3">
-          <span class="text-sm font-medium shrink-0">请求地址</span>
-          <code
-            v-if="endpointPreviewSummary"
-            class="min-w-0 truncate text-xs text-muted-foreground"
-            :title="endpointPreviews.join('\n')"
-          >{{ endpointPreviewSummary }}</code>
-        </div>
-        <UiSwitch
-          v-model="autoCompleteUrl"
-          label="自动补全请求地址"
-          color="primary"
-          density="compact"
-          inset
-          hide-details
-          class="grow-0"
-        />
-      </div>
-      <UiTextarea
-        v-model="baseUrlsText"
-        :label="form.useFullUrl ? '完整请求地址 *' : '基础URL *'"
-        :placeholder="form.useFullUrl ? '每行一个完整请求地址，包含接口路径和所需查询参数' : '每行一个 URL，支持多个 BaseURL\n例如：https://api.openai.com/v1'"
-        prepend-inner-icon="mdi-web"
-        variant="outlined"
-        density="compact"
-        :rows="baseUrlRows"
-        no-resize
-        :rules="[rules.required, rules.baseUrls]"
-        required
-        hide-details="auto"
-      />
-      <div class="text-xs text-muted-foreground mt-1.5">{{ form.useFullUrl ? '按填写的完整地址请求，不再追加版本号或接口路径。' : '填写上游基础地址，每行一个；网关自动补全对应接口路径。' }}</div>
-      <div v-if="endpointPreviews.length > 1" class="mt-1 flex flex-col gap-1">
-        <div v-for="url in endpointPreviews" :key="url" class="break-all text-xs text-muted-foreground">{{ url }}</div>
-      </div>
+      <ChannelBaseUrlsFields :editor="editor" />
 
     </div>
 
@@ -133,6 +98,18 @@
         density="comfortable"
         :hint="reasoningEffortHint"
         persistent-hint
+      />
+    </div>
+
+    <div v-if="supportsConversationFeatures" class="min-w-0 col-span-12">
+      <UiSelect
+        v-model="form.streamMode"
+        label="上游响应方式"
+        :items="streamModeItems"
+        :hint="streamModeHint"
+        persistent-hint
+        variant="outlined"
+        density="comfortable"
       />
     </div>
 
@@ -235,6 +212,7 @@
     </div>
 
     <ChannelImagesExtraParams v-if="channelType === 'images'" :editor="editor" />
+    <ChannelExtraParams v-if="isConversationProtocol(channelType)" :editor="editor" />
 
     <div class="min-w-0 col-span-12" >
       <DisclosureSection v-model="detailedSections.connection" title="调度与容量" :description="connectionSummary" icon="mdi-speedometer" data-form-section="connection">
@@ -259,7 +237,7 @@
               type="number"
               min="1"
               step="1"
-              hint="同地址、同协议、同密钥共享上限。"
+              hint="同地址、同协议、同密钥共享上限；限流冷却超过排队预算时立即换候选。"
               persistent-hint
               variant="outlined"
               density="comfortable"
@@ -349,7 +327,7 @@ import UiSwitch from '@/shared/ui/check/Switch.vue'
 import UiAlert from '@/shared/ui/feedback/Alert.vue'
 import UiBadge from '@/shared/ui/feedback/Badge.vue'
 import UiInput from '@/shared/ui/field/Input.vue'
-import UiTextarea from '@/shared/ui/field/Textarea.vue'
+import ChannelBaseUrlsFields from '@/features/channels/components/form/ChannelBaseUrlsFields.vue'
 import UiForm from '@/shared/ui/form/Form.vue'
 import UiIcon from '@/shared/ui/icon/Icon.vue'
 import UiSelect from '@/shared/ui/select/Select.vue'
@@ -364,8 +342,8 @@ import ChannelCacheKeepaliveFields from '@/features/channels/components/form/Cha
 import ChannelConversationSection from '@/features/channels/components/form/ChannelConversationSection.vue'
 import ChannelAdvancedSection from '@/features/channels/components/form/ChannelAdvancedSection.vue'
 import ChannelImagesExtraParams from '@/features/channels/components/form/ChannelImagesExtraParams.vue'
+import ChannelExtraParams from '@/features/channels/components/form/ChannelExtraParams.vue'
 import { supportsCacheKeepalive } from '@/features/channels/utils/cacheKeepalive'
-import { buildEndpointPreviews } from '@/features/channels/utils/upstreamEndpointPreview'
 import { isConversationProtocol } from '@/features/channels/services/channel-api'
 
 const props = defineProps<{ editor: ReturnType<typeof useChannelModal> }>()
@@ -376,13 +354,11 @@ const {
   serviceTypeOptions,
   configuredModelOptions,
   modelSuggestionsError,
-  autoCompleteUrl,
   imagesOutputError,
   isNativeSpecialOutput,
   channelStatusOptions,
   proxyModeOptions,
   handleProxyModeChange,
-  baseUrlsText,
   rules,
   isEditing,
   poolsLoading,
@@ -404,11 +380,6 @@ const {
   clientIdentityHint
 } = props.editor
 
-const baseUrlRows = computed(() => {
-  const lines = (baseUrlsText.value || '').split('\n').length
-  return Math.min(4, Math.max(1, lines))
-})
-
 const chatModelOptions = computed(() => {
   const discovered = targetModelOptions.value
   const names = new Set(discovered.map(option => option.value))
@@ -419,6 +390,18 @@ const chatModelOptions = computed(() => {
 const supportsConversationFeatures = computed(() =>
   isConversationProtocol(channelType.value)
 )
+const streamModeItems = [
+  { title: '跟随请求', value: 'inherit' },
+  { title: '强制流式', value: 'stream' },
+  { title: '强制非流式', value: 'non_stream' }
+]
+const streamModeHint = computed(() => {
+  switch (form.streamMode) {
+    case 'stream': return '向上游请求 SSE；客户端请求非流式时，汇总完整结果后返回 JSON。'
+    case 'non_stream': return '向上游请求完整结果；客户端请求流式时，生成完成后转为 SSE 返回，期间没有增量输出。'
+    default: return '按客户端请求决定上游使用流式还是非流式。'
+  }
+})
 const reasoningEffortItems = [
   { title: '跟随请求', value: 'inherit' },
   { title: '自动（模型默认）', value: 'auto' },
@@ -439,18 +422,6 @@ const reasoningEffortHint = computed(() => {
         : '覆盖请求等级；模型须支持所选等级。'
   }
 })
-
-// 自动补全开启时展示网关实际请求的最终地址，规则与后端 URL 拼接一致。
-const endpointPreviews = computed(() => buildEndpointPreviews({
-  baseUrls: baseUrlsText.value.split('\n'),
-  channelType: channelType.value,
-  serviceType: form.serviceType,
-  model: form.defaultModel,
-  useFullUrl: form.useFullUrl
-}))
-const endpointPreviewSummary = computed(() => endpointPreviews.value.length > 1
-  ? `${endpointPreviews.value.length} 个最终地址`
-  : endpointPreviews.value[0] ?? '')
 
 // 摘要读取当前草稿，让收起的分区仍能表达已选择的策略，不额外维护状态。
 const connectionSummary = computed(() => {

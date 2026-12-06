@@ -98,6 +98,7 @@ func rewriteEmbeddingsPayload(bodyBytes []byte, upstream *config.UpstreamConfig)
 	if upstream.EmbeddingsDimensions > 0 {
 		payload["dimensions"] = upstream.EmbeddingsDimensions
 	}
+	upstreamreq.StripRoutingMetadata(payload)
 	bodyBytes, err := codec.MarshalJSONNoEscape(payload)
 	if err != nil {
 		return nil, &proxycore.RequestValidationError{Err: err}

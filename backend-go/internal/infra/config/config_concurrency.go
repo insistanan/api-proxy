@@ -88,7 +88,7 @@ func (cm *ConfigManager) publishConfigLocked(candidate Config) {
 				continue
 			}
 			for _, baseURL := range upstream.GetAllBaseURLs() {
-				for _, key := range upstream.APIKeys {
+				for _, key := range upstream.GetEnabledAPIKeys() {
 					id := upstreamIdentity(upstream, baseURL, key)
 					if old, exists := rules[id]; !exists || upstream.MaxConcurrency < old {
 						rules[id] = upstream.MaxConcurrency
@@ -104,6 +104,9 @@ func (cm *ConfigManager) publishConfigLocked(candidate Config) {
 			seen := make(map[upstreamcontrol.Identity]bool)
 			for _, baseURL := range upstream.GetAllBaseURLs() {
 				for keyIndex, key := range upstream.APIKeys {
+					if slices.Contains(upstream.DisabledAPIKeys, key) {
+						continue
+					}
 					id := upstreamIdentity(upstream, baseURL, key)
 					if limit, exists := rules[id]; exists && !seen[id] {
 						upstream.EffectiveConcurrency = append(upstream.EffectiveConcurrency, EffectiveConcurrencyLimit{BaseURL: baseURL, Protocol: upstream.upstreamProtocol, KeyIndex: keyIndex, MaxConcurrency: limit})

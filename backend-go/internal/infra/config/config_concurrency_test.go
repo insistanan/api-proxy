@@ -168,6 +168,30 @@ func TestRequestIdentity_UsesResolvedServiceAddress(t *testing.T) {
 	}
 }
 
+func TestChannelAdmission_ReportsSharedTupleWithoutSecrets(t *testing.T) {
+	first := UpstreamConfig{UpstreamIdentity: UpstreamIdentity{BaseURL: "https://example.com", ServiceType: "responses", APIKeys: []string{"secret"}}, UpstreamScheduling: UpstreamScheduling{MaxConcurrency: 2}}
+	second := first
+	second.Name = "other-channel"
+	manager := &ConfigManager{}
+	manager.publishConfigLocked(Config{Upstream: []UpstreamConfig{first}, ResponsesUpstream: []UpstreamConfig{second}})
+	current := manager.GetConfig()
+	ctx := manager.UpstreamRequestContext(upstreamcontrol.WithScope(context.Background()), &current.Upstream[0], "secret")
+	lease, _, _, err := upstreamcontrol.AcquireRequest(ctx)
+	require.NoError(t, err)
+
+	state := manager.ChannelAdmission(&current.ResponsesUpstream[0])
+	require.Len(t, state, 1)
+	require.Equal(t, 1, state[0].Running)
+	require.Equal(t, 2, state[0].Limit)
+	require.Zero(t, state[0].Queued)
+	require.Equal(t, "responses", state[0].Protocol)
+	require.NotContains(t, state[0].BaseURL, "secret")
+
+	lease.Release()
+	state = manager.ChannelAdmission(&current.Upstream[0])
+	require.Zero(t, state[0].Running)
+}
+
 func TestEquivalentAddresses_ShareAdmissionAndCooldown(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		first := UpstreamConfig{UpstreamIdentity: UpstreamIdentity{BaseURL: "https://example.com", ServiceType: "responses", APIKeys: []string{"key"}}, UpstreamScheduling: UpstreamScheduling{MaxConcurrency: 1}}
@@ -206,7 +230,7 @@ func TestEquivalentAddresses_ShareAdmissionAndCooldown(t *testing.T) {
 		cooldowns := manager.UpstreamCooldowns()
 		require.Equal(t, time.Now().Add(time.Minute).UnixMilli(), cooldowns[current.ResponsesUpstream[0].RequestIdentity("key").Fingerprint()])
 		_, waited, _, err := upstreamcontrol.AcquireRequest(secondCtx)
-		require.ErrorIs(t, err, upstreamcontrol.ErrQueueTimeout)
-		require.Equal(t, 10*time.Second, waited, "另一种地址写法必须等待同一冷却")
+		require.ErrorIs(t, err, upstreamcontrol.ErrCooldown)
+		require.Zero(t, waited, "冷却超过排队预算时不能白等十秒")
 	})
 }

@@ -503,13 +503,13 @@ func handleSingleChannelProxy(req singleChannelRequest, upstream *config.Upstrea
 	}
 
 	// 无 API Key 检查
-	if len(upstream.APIKeys) == 0 {
+	if !upstream.HasEnabledConnections() {
 		// 本地配置问题：中性归还探测名额（不按渠道失败记账）。
 		if singlePermit != nil {
 			singlePermit.RecordHealthNeutral()
 		}
 		c.JSON(503, map[string]any{
-			"error": "当前渠道未配置API密钥",
+			"error": "当前渠道没有启用的上游地址或API密钥",
 			"code":  "NO_API_KEYS",
 		})
 		return

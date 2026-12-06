@@ -192,9 +192,13 @@ const urlOptions = computed(() => urls.value.map((url, value) => {
     title += ' · 地址格式无效'
   }
   return { title, value }
-}))
-const keyOptions = computed(() => props.channel.apiKeys.map((_, value) => ({ title: `密钥 ${value + 1}`, value })))
-const canStart = computed(() => !!props.channel.id && !!props.model?.trim() && urls.value.length > 0 && keyOptions.value.length > 0)
+}).filter(option => !props.channel.disabledBaseUrls?.includes(urls.value[option.value])))
+const keyOptions = computed(() => props.channel.apiKeys.map((key, value) => ({ title: `密钥 ${value + 1}`, value, key })).filter(option => !props.channel.disabledApiKeys?.includes(option.key)))
+watch([urlOptions, keyOptions], () => {
+  if (!urlOptions.value.some(option => option.value === urlIndex.value)) urlIndex.value = urlOptions.value[0]?.value ?? -1
+  if (!keyOptions.value.some(option => option.value === keyIndex.value)) keyIndex.value = keyOptions.value[0]?.value ?? -1
+}, { immediate: true })
+const canStart = computed(() => !!props.channel.id && !!props.model?.trim() && urlOptions.value.some(option => option.value === urlIndex.value) && keyOptions.value.some(option => option.value === keyIndex.value))
 const targetChanged = computed(() => {
   const target = task.value?.target
   return !!target && (

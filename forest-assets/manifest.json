@@ -1,0 +1,25 @@
+{
+  "version": 2,
+  "stylePrompt": "森林经营应用的独立游戏精灵，成熟克制的自然手绘，水彩薄涂与精细的彩铅轮廓，低饱和苔绿、灰绿与暖木色，约30度斜俯视，左上柔光。参考图只继承画风，不复制版式。完整主体，不带草盘、不带地面底座、不带阴影，无脸、无文字、无人、无生活用品。背景必须为均匀纯洋红色 #ff00ff，不得有渐变和纸纹。主体与四边保持至少8%空白。",
+  "treePrompt": "画{name}：{description}。树冠疏密自然、枝杈不对称，根部完整。{layout}",
+  "sources": [
+    {"id":"usage-0","name":"橡树","description":"粗壮的暖棕树干，舒展而不规则的深苔绿阔叶冠","variants":2,"layout":"左右等宽两格，每格一棵树；两棵树枝形不同，大小和脚底基线一致，中间留白，不互相接触。","columns":2,"rows":1,"size":"2048x2048","sprites":["tree:usage:0:0","tree:usage:0:1"]},
+    {"id":"usage-1","name":"云杉","description":"高耸的层叠针叶，深灰绿色，树冠分层疏朗，棕色主干可见","variants":2,"layout":"左右等宽两格，每格一棵，不同枝形，脚底基线一致，中间留白。","columns":2,"rows":1,"size":"2048x2048","sprites":["tree:usage:1:0","tree:usage:1:1"]},
+    {"id":"usage-2","name":"白桦","description":"纤细的白色带黑纹树干，浅灰绿的小叶片，枝条通透","variants":2,"layout":"左右等宽两格，每格一棵，不同枝形，脚底基线一致，中间留白。","columns":2,"rows":1,"size":"2048x2048","sprites":["tree:usage:2:0","tree:usage:2:1"]},
+    {"id":"usage-3","name":"山樱","description":"棕灰色疏朗枝杈，淡粉花簇和少量嫩绿叶，避免圆团树冠","variants":2,"layout":"左右等宽两格，每格一棵，不同枝形，脚底基线一致，中间留白。","columns":2,"rows":1,"size":"2048x2048","sprites":["tree:usage:3:0","tree:usage:3:1"]},
+    {"id":"usage-4","name":"糖枫","description":"掌形叶片呈陶土橙和暗红渐变，结构舒展的枝干","variants":2,"layout":"左右等宽两格，每格一棵，不同枝形，脚底基线一致，中间留白。","columns":2,"rows":1,"size":"2048x2048","sprites":["tree:usage:4:0","tree:usage:4:1"]},
+    {"id":"usage-5","name":"垂柳","description":"弯曲的暖灰树干，细长的灰绿垂枝，细小露珠点缀","variants":2,"layout":"左右等宽两格，每格一棵，不同枝形，脚底基线一致，中间留白。","columns":2,"rows":1,"size":"2048x2048","sprites":["tree:usage:5:0","tree:usage:5:1"]},
+    {"id":"focus-0","name":"银叶桉","description":"修长分叉树干，宽散的银蓝色圆叶，银灰叶背","variants":1,"columns":1,"rows":1,"size":"1024x1024","sprites":["tree:focus:0:0"]},
+    {"id":"focus-1","name":"月杉","description":"灰蓝针叶的修长塔形树冠，树冠层次疏朗自然","variants":1,"columns":1,"rows":1,"size":"1024x1024","sprites":["tree:focus:1:0"]},
+    {"id":"focus-2","name":"双生榉","description":"同根分出两条明显主干与两个大小不同的银绿树冠","variants":1,"columns":1,"rows":1,"size":"1024x1024","sprites":["tree:focus:2:0"]},
+    {"id":"focus-3","name":"钻天杨","description":"极细高的直立树形，浅灰绿叶片紧贴上伸枝条","variants":1,"columns":1,"rows":1,"size":"1024x1024","sprites":["tree:focus:3:0"]},
+    {"id":"focus-4","name":"月光桂","description":"灰绿的细叶，奶白小花散布于枝杈，极淡月光感，不画灯具","variants":1,"columns":1,"rows":1,"size":"1024x1024","sprites":["tree:focus:4:0"]},
+    {"id":"rest-0","name":"榕树","description":"宽阔温暖的橄榄绿树冠，粗干和自然垂下的气根，无脸","variants":1,"columns":1,"rows":1,"size":"1024x1024","sprites":["tree:rest:0:0"]},
+    {"id":"rest-1","name":"紫藤树","description":"曲折木质主干，淡紫花穗从枝条垂挂，少量灰绿叶","variants":1,"columns":1,"rows":1,"size":"1024x1024","sprites":["tree:rest:1:0"]},
+    {"id":"rest-2","name":"白玉兰","description":"清晰自然的暖灰枝杈，大朵奶白玉兰花，叶片稀疏","variants":1,"columns":1,"rows":1,"size":"1024x1024","sprites":["tree:rest:2:0"]},
+    {"id":"rest-3","name":"卧枝松","description":"低矮横向延伸的苍劲枝干，扁而不对称的灰绿针叶冠","variants":1,"columns":1,"rows":1,"size":"1024x1024","sprites":["tree:rest:3:0"]},
+    {"id":"rest-4","name":"银杏","description":"清晰分叉的树干，金黄扇形叶片，暖米金色而非荧光黄","variants":1,"columns":1,"rows":1,"size":"1024x1024","sprites":["tree:rest:4:0"]},
+    {"id":"details","name":"饰品、伴生物和残桩","columns":4,"rows":4,"size":"2048x2048","prompt":"画严格4列4行、等宽等高的游戏精灵表，共16格。各主体完整独立置于格中心，格间大幅留白，无网格线无文字，每格只画下面对应内容。按从左至右、从上至下顺序：第一行：珊瑚色丝带绕树干背后的半圈（不要画树干）；同一丝带的正面蝴蝶结与飘带（不要树干）；暖黄色萤火光点的后半弧；暖黄色萤火光点的前半弧。第二行：一枚自然的断木树桩；另一枚带少量苔藓的残桩；鸟巢与一只自然的小鸟；一只棕灰猫头鹰停在短枝。第三行：半圈小蘑菇；一枚瓢虫停在细木枝旁；松鼠和松果；一小簇叶面蚜虫。第四行：一群暖黄萤火虫；一簇自然野花；一小滩带波纹的灰蓝水洼；三枚自然月白踏石。动物比例自然，无拟人表情。所有底色统一纯洋红。","sprites":["accessory:ribbon:back","accessory:ribbon:front","accessory:fireflies:back","accessory:fireflies:front","stump:0","stump:1","companion:bird","companion:owl","companion:mushrooms","companion:ladybug","companion:squirrel","companion:aphids","companion:fireflies","companion:flower","companion:storm","companion:stones"]},
+    {"id":"landscape","name":"地标与林地","columns":3,"rows":2,"size":"2048x2048","prompt":"严格3列2行的等格游戏精灵表，无格线无文字，每格一个主体，彼此留白互不接触。第一行从左到右：小巧的木制林间瞭望塔，细木立柱和斜顶、开放平台；带抽象星纹的自然石碑；低矮自然灰绿灌木。第二行从左到右：斜俯视的平整苔草地纹理矩形，草纹细腻平缓且四边相接可平铺（仅本格填满）；几块灰绿苔石、岸边芦苇与草丛的横向组合；细长一簇小野花和草。除草地纹理格之外，其他所有格的主体不带底座，纯洋红背景。","sprites":["landmark:watchtower","landmark:stele","ground:shrub","ground:texture","ground:bank","ground:flowers"]}
+  ]
+}

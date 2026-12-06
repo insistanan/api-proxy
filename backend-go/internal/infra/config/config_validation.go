@@ -106,7 +106,8 @@ func validateChannelBasics(kind string, upstream *UpstreamConfig) error {
 	default:
 		return proxyConfigErrorf("不支持的上游协议 %q", upstream.ServiceType)
 	}
-	urls := upstream.GetAllBaseURLs()
+	upstream.normalizeConnectionState()
+	urls := upstream.GetConfiguredBaseURLs()
 	if len(upstream.BaseURLs) > 0 && upstream.BaseURL != "" {
 		urls = append(append([]string{}, urls...), upstream.BaseURL)
 	}
@@ -132,6 +133,12 @@ func validateChannelBasics(kind string, upstream *UpstreamConfig) error {
 }
 
 func validateChannelProtocol(kind string, upstream *UpstreamConfig) error {
+	if err := validateChannelStreamMode(kind, upstream); err != nil {
+		return err
+	}
+	if err := validateChannelExtraParams(kind, upstream); err != nil {
+		return err
+	}
 	switch kind {
 	case "images":
 		return ValidateImagesUpstream(upstream)

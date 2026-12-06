@@ -37,7 +37,7 @@ func (a *app) setupAdminAPI(apiGroup *gin.RouterGroup) {
 	apiGroup.GET("/diagnostics/heap", system.HeapDiagnostics())
 	adminusage.Register(apiGroup, a.usageLedger)
 	adminforest.Register(apiGroup, a.forest)
-	admininsights.Register(apiGroup, a.cfgManager)
+	admininsights.Register(apiGroup, a.cfgManager, a.insightsStore, a.insightsExtractor, a.insightsService)
 	apiGroup.GET("/free-channels", channels.GetFreeChannels(a.cfgManager))
 	apiGroup.PUT("/free-channels/kilo", channels.UpdateKiloFreeChannel(a.cfgManager))
 	apiGroup.POST("/free-channels/kilo/models/sync", channels.SyncKiloFreeModels(a.cfgManager))

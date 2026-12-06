@@ -3,6 +3,7 @@ package httpclient
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
@@ -85,6 +86,7 @@ func newIdleTimeoutReader(inner io.ReadCloser, idleTimeout, contentTimeout time.
 		contentTimeout: contentTimeout,
 		control:        control,
 		apiType:        apiType,
+		lastData:       time.Now(),
 	}
 }
 
@@ -100,6 +102,9 @@ type idleTimeoutReader struct {
 	buffer   []byte
 	done     chan readResult
 	timer    *time.Timer
+	// 只在 Read 调用方更新；失败时保留已收字节和静默时长，不记录正文。
+	received int64
+	lastData time.Time
 }
 
 type readResult struct {
@@ -154,6 +159,16 @@ func (r *idleTimeoutReader) Read(p []byte) (int, error) {
 		select {
 		case res := <-done:
 			n := copy(p, res.buf)
+			if n > 0 {
+				r.received += int64(n)
+				r.lastData = time.Now()
+			}
+			if res.err != nil && !errors.Is(res.err, io.EOF) {
+				// socket 超时与本 reader 主动取消是两种故障；保留原始错误链。
+				timeout, _ := r.currentTimeout()
+				return n, fmt.Errorf("上游连接读取失败（已接收 %d 字节，连续 %s 未收到数据，空闲上限 %s）: %w",
+					r.received, time.Since(r.lastData).Round(time.Millisecond), timeout, res.err)
+			}
 			return n, res.err
 		case <-changed:
 			// 阶段切换后按本次读取的起点重算期限，已超出新期限时立即判定。

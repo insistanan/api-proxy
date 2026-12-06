@@ -74,7 +74,7 @@ func Handler(
 		PreRoute:             nil,
 		BuildUpstreamRequest: buildPreparedProviderRequest,
 		HandleSuccess: func(c *gin.Context, resp *http.Response, up *config.UpstreamConfig, apiKey string, body []byte, startTime time.Time) (*types.Usage, error) {
-			geminiReq := c.MustGet("__gemini_req").(*types.GeminiRequest)
+			geminiReq := common.RequestState(c).GeminiRequest
 			model, action := parseModelAction(c.Param("modelAction"))
 			return handleSuccess(c, resp, up.ServiceType, envCfg, startTime, geminiReq, model, action == actionStreamGenerateContent)
 		},
@@ -307,6 +307,10 @@ func buildProviderRequest(
 	}
 	if upstream.ServiceType == "claude" && !upstream.DisablePromptCacheInjection {
 		requestBody, _, _ = cacheinject.InjectPromptCacheBreakpoints(requestBody)
+	}
+	requestBody, err = converters.ApplyChannelExtraParams(requestBody, upstream)
+	if err != nil {
+		return nil, err
 	}
 	req, err := http.NewRequestWithContext(c.Request.Context(), "POST", url, bytes.NewReader(requestBody))
 	if err != nil {

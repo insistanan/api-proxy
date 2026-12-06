@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"strings"
 	"sync"
@@ -116,8 +117,17 @@ type responseHeaderTransport struct {
 
 func (t *responseHeaderTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	ctx, cancel := context.WithCancelCause(req.Context())
-	budget := &headerBudget{timeout: t.timeout, total: req.ContentLength}
+	budget := &headerBudget{timeout: t.timeout, total: req.ContentLength, lastProgress: time.Now()}
 	budget.timer = time.AfterFunc(t.timeout, func() { budget.expire(cancel) })
+	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+		WroteRequest: func(info httptrace.WroteRequestInfo) {
+			if info.Err == nil {
+				// Body.Read 只是把正文交给 Transport；最后一段还可能等待网络写入。
+				// 真正写完后再给完整的响应头等待预算。
+				budget.progress(0)
+			}
+		},
+	})
 	outbound := req.WithContext(ctx)
 	if req.Body != nil && req.Body != http.NoBody {
 		outbound.Body = &progressBody{ReadCloser: req.Body, budget: budget}
@@ -151,12 +161,13 @@ func (t *responseHeaderTransport) RoundTrip(req *http.Request) (*http.Response, 
 }
 
 type headerBudget struct {
-	mu      sync.Mutex
-	timer   *time.Timer
-	timeout time.Duration
-	total   int64
-	sent    int64
-	done    bool
+	mu           sync.Mutex
+	timer        *time.Timer
+	timeout      time.Duration
+	total        int64
+	sent         int64
+	lastProgress time.Time
+	done         bool
 }
 
 func (b *headerBudget) progress(n int) {
@@ -166,6 +177,7 @@ func (b *headerBudget) progress(n int) {
 		return
 	}
 	b.sent += int64(n)
+	b.lastProgress = time.Now()
 	b.timer.Reset(b.timeout)
 }
 
@@ -179,6 +191,11 @@ func (b *headerBudget) expire(cancel context.CancelCauseFunc) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.done {
+		return
+	}
+	// Reset 不会撤回已排队的 AfterFunc 回调；用最近进展重新核对期限。
+	if remaining := b.timeout - time.Since(b.lastProgress); remaining > 0 {
+		b.timer.Reset(remaining)
 		return
 	}
 	b.done = true

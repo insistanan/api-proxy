@@ -151,6 +151,32 @@ describe('消息中心', () => {
     }
   })
 
+  it('按前缀静默清理旧森林消息，保留其他消息并同步存储', () => {
+    const store = useNotificationStore()
+    store.addMessage('旧树', 'info', { level: 'notice', key: 'forest:old:first' })
+    store.addMessage('新树', 'info', { level: 'notice', key: 'forest:new:first' })
+    store.addMessage('其他任务', 'info', { level: 'notice', key: 'translation:1' })
+    store.removeByPrefix('forest:old:')
+    expect(store.messages.map(item => item.key)).toEqual(['translation:1', 'forest:new:first'])
+    expect(JSON.parse(localStorage.getItem('api-proxy-notifications')!)).toHaveLength(2)
+    expect(() => store.removeByPrefix('')).toThrow('不能为空')
+  })
+
+  it('计时可独立禁止或开启桌面通知，重复消息不会再次投递', async () => {
+    const notify = vi.fn(function () { return {} })
+    Object.defineProperty(notify, 'permission', { value: 'granted' })
+    vi.stubGlobal('Notification', notify); vi.stubGlobal('isSecureContext', true)
+    const store = useNotificationStore()
+    await store.setDesktopMode('all')
+    store.addMessage('专注结束', 'info', { level: 'notice', key: 'focus:1', desktop: false })
+    expect(notify).not.toHaveBeenCalled()
+    await store.setDesktopMode('off')
+    const options = { level: 'notice' as const, key: 'auto-rest:1:1', desktop: true }
+    store.addMessage('休息提醒', 'info', options); store.addMessage('休息提醒', 'info', options)
+    expect(notify).toHaveBeenCalledTimes(1)
+    expect(store.messages).toHaveLength(2)
+  })
+
   it('写入失败后重复投递会补存原消息，不重复创建', () => {
     const store = useNotificationStore()
     const write = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('暂时不可写') })

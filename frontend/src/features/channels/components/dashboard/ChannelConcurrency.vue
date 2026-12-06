@@ -1,6 +1,6 @@
 <template>
   <div ref="root" class="inline-flex flex-wrap items-center gap-1" @click.stop @keydown.stop>
-    <span>并发</span>
+    <span>分支</span>
     <template v-if="editing">
       <strong :title="title">{{ active ?? '—' }} /</strong>
       <UiInput
@@ -27,17 +27,20 @@
       :aria-label="`设置渠道分支并发上限，当前 ${limit}`"
       @click="edit"
     ><strong>{{ active ?? '—' }} / {{ limit }}</strong></button>
+    <span v-for="state in sharedBadges" :key="state.key" class="rounded px-1 text-xs" :class="state.cooling ? 'bg-warning/10 text-warning' : 'text-muted-foreground'" :title="state.title">
+      上游 {{ state.running }}/{{ state.limit }}<template v-if="state.queued"> · 排队 {{ state.queued }}</template><template v-if="state.cooling"> · 限流冷却</template>
+    </span>
   </div>
 </template>
 
 <script setup lang="ts">
-import { nextTick, ref, watch } from 'vue'
 import { ApiError, channelApiByType, type ApiTab, type Channel } from '@/api'
+import { computed, nextTick, ref, watch } from 'vue'
 import UiInput from '@/shared/ui/field/Input.vue'
 import { useFreeChannelsStore } from '@/features/channels/stores/freeChannels'
 import { DEFAULT_BRANCH_CONCURRENCY, isPositiveInteger } from '@/features/channels/utils/branchConcurrency'
 
-const props = defineProps<{ channel: Channel; kind: ApiTab; active?: number; title: string }>()
+const props = defineProps<{ channel: Channel; kind: ApiTab; active?: number; title: string; shared?: NonNullable<Channel['metrics']>['sharedConcurrency'] }>()
 const emit = defineEmits<{ refresh: []; success: [message: string]; error: [message: string] }>()
 const free = useFreeChannelsStore()
 const root = ref<HTMLElement>()
@@ -47,6 +50,19 @@ const editing = ref(false)
 const saving = ref(false)
 const error = ref('')
 let submitted: number | undefined
+
+// 冷却状态随 dashboard 快照重算；没有自动轮询时，过期显示要等下次刷新才更新。
+const sharedBadges = computed(() => (props.shared ?? []).map(state => {
+  const cooling = typeof state.cooldownUntil === 'number' && state.cooldownUntil > Date.now()
+  return {
+    key: `${state.baseUrl}:${state.protocol}:${state.keyIndex}`,
+    running: state.running,
+    limit: state.limit,
+    queued: state.queued,
+    cooling,
+    title: `${state.baseUrl} · ${state.protocol} · Key ${state.keyIndex + 1}；包含同上游其他渠道及辅助调用。配置上限 ${props.channel.maxConcurrency ?? 5}，共享生效上限 ${state.limit}。${cooling && state.cooldownUntil ? ` 冷却至 ${new Date(state.cooldownUntil).toLocaleTimeString()}` : ''}`
+  }
+}))
 
 watch(() => props.channel.maxBranchConcurrency, value => {
   limit.value = value ?? DEFAULT_BRANCH_CONCURRENCY

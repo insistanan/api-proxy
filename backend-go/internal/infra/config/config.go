@@ -27,6 +27,7 @@ type UpstreamConfig struct {
 	UpstreamScheduling
 	UpstreamModelRouting
 	UpstreamImages
+	UpstreamExtraParams
 	UpstreamEmbeddings
 	UpstreamVision
 	UpstreamReasoning
@@ -87,6 +88,7 @@ type UpstreamUpdate struct {
 	UpstreamUpdateScheduling
 	UpstreamUpdateModelRouting
 	UpstreamUpdateImages
+	UpstreamUpdateExtraParams
 	UpstreamUpdateEmbeddings
 	UpstreamUpdateVision
 	UpstreamUpdateReasoning
@@ -507,7 +509,7 @@ func (cm *ConfigManager) GetNextAPIKey(upstream *UpstreamConfig, failedKeys map[
 	oldestKey := ""
 	hasOldest := false
 	for index, key := range upstream.APIKeys {
-		if failedKeys[key] {
+		if slices.Contains(upstream.DisabledAPIKeys, key) || failedKeys[key] {
 			continue
 		}
 		failure := cm.failedKeysCache[upstream.RequestIdentity(key).Fingerprint()]

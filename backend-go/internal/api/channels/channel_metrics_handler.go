@@ -285,6 +285,7 @@ func GetChannelDashboard(cfgManager *config.ConfigManager, sch *scheduler.Channe
 			item["activeConversations"] = activity.Conversations
 			item["activeKeepaliveSessions"] = keepaliveCounts[upstream.ID]
 			item["activeBranches"] = activity.Branches
+			item["sharedConcurrency"] = cfgManager.ChannelAdmission(&upstream)
 			item["unidentifiedBranchConversations"] = activity.UnidentifiedConversations
 
 			// 渠道级熔断状态（internal/orchestration/circuit 运行时态；无记录时为 closed 零值）

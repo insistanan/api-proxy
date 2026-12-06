@@ -6,9 +6,7 @@ import type {
   ForestEvent,
   ForestEventFeed,
   ForestEventEffects,
-  ForestGroup,
-  ForestIsland,
-  ForestIslandView,
+  ForestScene,
   ForestResources,
   ForestTimer,
   ForestTree,
@@ -16,18 +14,17 @@ import type {
 } from '@/types/forest'
 
 export const kinds = ['usage', 'focus', 'rest'] as const
-export const labels = { usage: '常青林', focus: '月光林', rest: '奇趣林' } as const
+export const labels = { usage: '常青林', focus: '月光林', rest: '休憩林' } as const
 export const origins = {
   usage: '在灵感流动时萌芽',
   focus: '长在认真投入的时光里',
-  rest: '在好好休息之后来到岛上'
+  rest: '在好好休息之后来到林间'
 } as const
 export const styles = {
-  usage: ['圆冠树', '松树', '白桦', '花冠树', '枫糖树', '星垂柳'],
-  focus: ['银枝树', '塔冠树', '双冠树', '灯芯树', '月灯树'],
-  rest: ['打呼噜树', '倒立树', '拖鞋树', '躺平树', '甜甜圈树']
+  usage: ['橡树', '云杉', '白桦', '山樱', '糖枫', '垂柳'],
+  focus: ['银叶桉', '月杉', '双生榉', '钻天杨', '月光桂'],
+  rest: ['榕树', '紫藤树', '白玉兰', '卧枝松', '银杏']
 }
-export const islandName = (island: ForestIsland) => island.name || `岛屿 ${island.id}`
 export const treeName = (tree: ForestTree) => tree.name || styles[tree.kind][tree.style]
 export const conditionNames = { healthy: '枝叶舒展', damaged: '枝叶受损', destroyed: '只剩残桩' } as const
 export const hasMaterials = (available: ForestResources, cost: ForestResources) =>
@@ -53,10 +50,48 @@ export function effectItems(effects: ForestEventEffects) {
       text: `${item.value > 0 ? '+' : '−'}${Math.abs(item.value)} ${item.label}`
     }))
 }
-export const groupOf = (island: number) => Math.floor((island - 1) / 8)
+
+export async function formatTimerActionError(cause: unknown, refreshTimer: () => Promise<void>): Promise<string> {
+  const message = cause instanceof Error ? cause.message : String(cause)
+  if (cause instanceof ApiError && cause.status === 409) {
+    try {
+      await refreshTimer()
+    } catch (refreshError) {
+      return `${message}；同步失败：${refreshError instanceof Error ? refreshError.message : String(refreshError)}`
+    }
+  }
+  return message
+}
 
 export const useForest = defineStore('usage-forest', () => {
   const world = shallowRef<ForestWorld>()
+  const scene = shallowRef<ForestScene>()
+  let sceneRequest = 0
+  let scenePromise: Promise<ForestScene | undefined> | undefined
+  let scenePromiseTarget: number | undefined
+  async function loadScene(force = false) {
+    const targetRevision = world.value?.revision
+    if (!force && scene.value && targetRevision === scene.value.revision) return scene.value
+    if (!force && scenePromise && targetRevision !== undefined && scenePromiseTarget === targetRevision) return scenePromise
+    const generation = lifetime
+    const current = ++sceneRequest
+    const run = (async () => {
+      try {
+        const value = await forestApi.scene(force ? undefined : scene.value?.revision)
+        if (generation === lifetime && current === sceneRequest && value) scene.value = value
+        return scene.value
+      } finally {
+        if (current === sceneRequest) {
+          scenePromise = undefined
+          scenePromiseTarget = undefined
+        }
+      }
+    })()
+    scenePromise = run
+    scenePromiseTarget = targetRevision
+    return run
+  }
+  function clearScene() { sceneRequest++; scenePromise = undefined; scenePromiseTarget = undefined; scene.value = undefined }
   const timer = shallowRef<ForestTimer>()
   const receivedAt = ref(0)
   const syncError = ref('')
@@ -76,9 +111,10 @@ export const useForest = defineStore('usage-forest', () => {
     }
   }
   async function load() {
+    const generation = lifetime
     const current = ++request
     const value = await apiRequest<ForestWorld>('/forest/world')
-    if (current === request) {
+    if (generation === lifetime && current === request) {
       acceptTimer(value.timer)
       world.value = value
     }
@@ -91,6 +127,12 @@ export const useForest = defineStore('usage-forest', () => {
       method: 'POST',
       body: JSON.stringify({ action, minutes, revision: timer.value.revision })
     })
+    if (generation === lifetime) acceptTimer(value)
+  }
+  async function autoBreak(action: 'snooze' | 'enable' | 'disable') {
+    if (!timer.value) throw new Error('计时状态尚未加载')
+    const generation = lifetime
+    const value = await forestApi.autoBreak(action, timer.value.revision)
     if (generation === lifetime) acceptTimer(value)
   }
   async function refreshTimer() {
@@ -109,12 +151,13 @@ export const useForest = defineStore('usage-forest', () => {
     lifetime++
     request++
     world.value = undefined
+    clearScene()
     timer.value = undefined
     receivedAt.value = 0
     syncError.value = ''
     newsError.value = ''
   }
-  return { world, timer, receivedAt, syncError, newsError, load, command, refreshTimer, reset }
+  return { world, scene, timer, receivedAt, syncError, newsError, load, loadScene, clearScene, command, autoBreak, refreshTimer, reset }
 })
 
 export const forestApi = {
@@ -127,13 +170,11 @@ export const forestApi = {
   events: (after = 0) => apiRequest<ForestEventFeed>(`/forest/events?after=${after}`),
   event: (id: string) => apiRequest<ForestEvent>(`/forest/events/${encodeURIComponent(id)}`),
   tree: (id: number) => apiRequest<ForestTree>(`/forest/trees/${id}`),
-  groups: () => apiRequest<ForestGroup[]>('/forest/groups'),
-  islands: (id: number) => apiRequest<ForestIsland[]>(`/forest/groups/${id}`),
-  island: (id: number) => apiRequest<ForestIslandView>(`/forest/islands/${id}`),
+  scene: (since?: number) => apiRequest<ForestScene | null>(`/forest/scene${since === undefined ? '' : `?since=${since}`}`),
+  autoBreak: (action: 'snooze' | 'enable' | 'disable', revision: number) =>
+    apiRequest<ForestTimer>('/forest/auto-break', { method: 'POST', body: JSON.stringify({ action, revision }) }),
   day: (date: string, after = 0) => apiRequest<ForestDay>(`/forest/days/${encodeURIComponent(date)}?after=${after}`),
-  treeEdit: (id: number, input: { name?: string; style?: number; slot?: number; accessory?: string }) =>
+  treeEdit: (id: number, input: { name?: string; style?: number; x?: number; y?: number; accessory?: string }) =>
     apiRequest<null>(`/forest/trees/${id}`, { method: 'PATCH', body: JSON.stringify(input) }),
-  islandEdit: (id: number, input: { name: string; favorite: boolean }) =>
-    apiRequest<null>(`/forest/islands/${id}`, { method: 'PATCH', body: JSON.stringify(input) }),
   redeem: (id: string) => apiRequest<null>(`/forest/ornaments/${encodeURIComponent(id)}`, { method: 'POST' })
 }

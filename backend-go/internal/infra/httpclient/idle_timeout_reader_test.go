@@ -3,6 +3,7 @@ package httpclient
 import (
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -130,6 +131,63 @@ func TestSendStreamContentIdleTimeoutThroughRealTransport(t *testing.T) {
 	_, err = resp.Body.Read(buffer)
 	require.ErrorIs(t, err, ErrStreamIdleTimeout)
 	require.Less(t, time.Since(started), 5*time.Second)
+}
+
+func TestStreamIdleTimeout_ProgressResetsBudgetBeyondTotalDuration(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		pipeReader, pipeWriter := io.Pipe()
+		defer pipeWriter.Close()
+		reader := newIdleTimeoutReader(pipeReader, time.Minute, 0, nil, "Test")
+		defer reader.Close()
+		go func() {
+			for i := 0; i < 5; i++ {
+				time.Sleep(40 * time.Second)
+				if _, err := pipeWriter.Write([]byte("delta")); err != nil {
+					return
+				}
+			}
+		}()
+		buffer := make([]byte, 16)
+		started := time.Now()
+		for i := 0; i < 5; i++ {
+			n, err := reader.Read(buffer)
+			require.NoError(t, err, "持续有增量的长流不能被总时长截断")
+			require.Equal(t, "delta", string(buffer[:n]))
+		}
+		require.Equal(t, 200*time.Second, time.Since(started))
+		_, err := reader.Read(buffer)
+		require.ErrorIs(t, err, ErrStreamIdleTimeout)
+		require.Equal(t, 260*time.Second, time.Since(started), "只有最后一次进展之后静默满预算才取消")
+	})
+}
+
+func TestStreamReadFailure_ReportsLastDataAndPreservesNetworkCause(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		pipeReader, pipeWriter := io.Pipe()
+		defer pipeWriter.Close()
+		reader := newIdleTimeoutReader(pipeReader, 2*time.Minute, time.Minute, nil, "Test")
+		defer reader.Close()
+		go func() {
+			_, _ = pipeWriter.Write([]byte("first"))
+		}()
+		buffer := make([]byte, 16)
+		n, err := reader.Read(buffer)
+		require.NoError(t, err)
+		require.Equal(t, "first", string(buffer[:n]))
+		failure := &net.OpError{Op: "read", Net: "tcp4", Err: fmt.Errorf("wsarecv: connection failed")}
+		go func() {
+			time.Sleep(40 * time.Second)
+			_ = pipeWriter.CloseWithError(failure)
+		}()
+		_, err = reader.Read(buffer)
+		require.ErrorIs(t, err, failure)
+		require.NotErrorIs(t, err, ErrStreamIdleTimeout, "操作系统断流不能伪装成网关空闲超时")
+		require.ErrorContains(t, err, "已接收 5 字节")
+		require.ErrorContains(t, err, "连续 40s 未收到数据")
+		require.ErrorContains(t, err, "空闲上限 2m0s")
+		var networkError *net.OpError
+		require.ErrorAs(t, err, &networkError)
+	})
 }
 
 func TestSendWithoutContentIdleTimeoutHasNoPhaseControl(t *testing.T) {

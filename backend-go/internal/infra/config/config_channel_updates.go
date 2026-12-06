@@ -79,6 +79,9 @@ func applyChannelBasicUpdates(upstream *UpstreamConfig, index int, updates Upstr
 	if updates.ClientIdentityMode != nil {
 		upstream.ClientIdentityMode = strings.TrimSpace(*updates.ClientIdentityMode)
 	}
+	if updates.StreamMode != nil {
+		upstream.StreamMode = strings.TrimSpace(*updates.StreamMode)
+	}
 	if updates.Name != nil {
 		upstream.Name = *updates.Name
 	}
@@ -97,11 +100,24 @@ func applyChannelBasicUpdates(upstream *UpstreamConfig, index int, updates Upstr
 	if updates.BaseURLs != nil {
 		upstream.BaseURLs = deduplicateBaseURLs(updates.BaseURLs, upstream.UseFullURL)
 	}
+	if updates.DisabledBaseURLs != nil {
+		upstream.DisabledBaseURLs = updates.DisabledBaseURLs
+	}
+	if updates.DisabledAPIKeys != nil {
+		upstream.DisabledAPIKeys = updates.DisabledAPIKeys
+	}
 	if updates.ServiceType != nil {
 		upstream.ServiceType = *updates.ServiceType
 	}
 	if updates.ResponsesModel != nil {
 		upstream.ResponsesModel = strings.TrimSpace(*updates.ResponsesModel)
+	}
+	if updates.ExtraParams != nil {
+		normalized, err := normalizeExtraParams(updates.ExtraParams)
+		if err != nil {
+			return false, err
+		}
+		upstream.ExtraParams = normalized
 	}
 	if updates.ImagesExtraParams != nil {
 		normalized, err := normalizeImagesExtraParams(updates.ImagesExtraParams)
