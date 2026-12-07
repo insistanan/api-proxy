@@ -1,5 +1,4 @@
 import type { JournalDay, JournalDetail, JournalUsage } from '@/types/usage-journal'
-import type { ForestDay } from '@/types/forest'
 import { formatNumber } from '@/shared/utils/format'
 import { formatClockTime } from '@/shared/utils/datetime'
 
@@ -32,7 +31,7 @@ export function coverageText(day: JournalDay) {
 }
 
 export function ticketVersion(detail: JournalDetail) {
-  return ['北京时间', `第 ${formatNumber(detail.revision)} 版`, detail.lateUpdate ? '已补记迟到用量' : ''].filter(Boolean).join(' · ')
+  return [`第 ${formatNumber(detail.revision)} 版`, detail.lateUpdate ? '已补记迟到用量' : ''].filter(Boolean).join(' · ')
 }
 
 export function reportRows(detail: JournalDetail): Array<[string, string]> {
@@ -52,11 +51,11 @@ export function reportRows(detail: JournalDetail): Array<[string, string]> {
   ]
 }
 
-export async function exportTicket(detail: JournalDetail, growth?: ForestDay) {
+export async function exportTicket(detail: JournalDetail) {
   const canvas = document.createElement('canvas')
   canvas.width = 900
   const models = detail.models.slice(0, 5)
-  canvas.height = 990 + models.length * 44
+  canvas.height = 850 + models.length * 44
   const context = canvas.getContext('2d')
   if (!context) throw new Error('无法创建票据图像')
   const font = '"Microsoft YaHei", "PingFang SC", system-ui, sans-serif'
@@ -90,12 +89,6 @@ export async function exportTicket(detail: JournalDetail, growth?: ForestDay) {
   context.font = `24px ${font}`
   reportRows(detail).forEach(([label, value], index) => row(label, value, 360 + index * 43))
   models.forEach((model, index) => row(model.name || '未报告模型', `${formatNumber(model.tokens)} · ${tokenShare(model.tokens, detail.tokens)}`, 765 + index * 44))
-  const growthY = 805 + models.length * 44
-  context.textAlign = 'left'
-  context.font = `600 26px ${font}`
-  context.fillText('森林足迹', 120, growthY)
-  context.font = `22px ${font}`
-  context.fillText(growth ? `这一天，林间多了 ${formatNumber(countTrees(growth.counts))} 棵树。` : '森林记录暂不可用', 120, growthY + 40, 650)
   context.font = `20px ${font}`
   context.textAlign = 'left'
   context.fillText(ticketVersion(detail), 120, canvas.height - 76, 650)

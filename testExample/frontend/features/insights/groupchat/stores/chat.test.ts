@@ -19,6 +19,21 @@ beforeEach(() => {
 })
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
 describe('群消息状态', () => {
+  it('普通轮询收到入群通知时，同批更新右侧成员而不等待慢轮询', async () => {
+    const auth = useAuthStore(); auth.setApiKey('first'); auth.confirmAuthentication(auth.generation)
+    vi.spyOn(groupchat, 'messages').mockResolvedValueOnce({ messages: [message(1)], updates: [] })
+      .mockResolvedValueOnce({ messages: [{ ...message(2, 'system'), memberKey: '', content: '小G娘加入了群聊' }], updates: [] })
+    const people = vi.spyOn(groupchat, 'members').mockResolvedValue({ members: [] })
+    vi.spyOn(groupchat, 'jobs').mockResolvedValue({ jobs: [] })
+    vi.spyOn(insightsSettings, 'get').mockResolvedValue({ review: { autoEnabled: false, model: '' }, groupChat: { enabled: true, timedSpeech: true, dailyCallLimit: 60, intervalMinutes: 30 } })
+    vi.spyOn(insightsSettings, 'status').mockResolvedValue({ sessions: 0, userTurns: 0, today: { chatCalls: 0, backgroundCalls: 0 }, runningReviewTask: '', runningChatRound: '', runningBackgrounds: 0, extraction: { requestLogsEnabled: true, running: false, lastRunAt: 0, lastSuccessAt: 0, lastError: '' } })
+    const store = useGroupchatStore()
+    await store.poll()
+    people.mockResolvedValue({ members: [{ key: 'grok', family: 'grok', displayName: 'Grok', nickname: '小G娘', topModel: 'grok-4', persona: '成员设定', personaLocked: false, personaSummaryCount: 3, personaUpdatedAt: 1, avatarMediaId: '', joinedAt: 1, lastSpokeAt: 0, offlineReason: '', summaryCount: 3, latestSummaryAt: 1 }] })
+    await store.poll()
+    expect(store.messages[1].content).toBe('小G娘加入了群聊')
+    expect(store.members.map(member => member.key)).toEqual(['grok'])
+  })
   it('替换画图占位、合并历史并按消息 ID 去重排序', () => {
     const merged = mergeChatMessages([message(3, 'drawing'), message(2)], [{ ...message(3, 'image'), mediaId: 'picture' }, message(1)])
     expect(merged.map(item => item.id)).toEqual([1, 2, 3])

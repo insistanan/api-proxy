@@ -53,10 +53,14 @@ func TestInsightsText_HistoricalRoutingAndFailureBoundaries(t *testing.T) {
 				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					count.Add(1)
 					var input struct {
-						Model string `json:"model"`
+						Model  string `json:"model"`
+						Effort string `json:"reasoning_effort"`
+						Stream bool   `json:"stream"`
 					}
 					require.NoError(t, json.NewDecoder(r.Body).Decode(&input))
 					require.Equal(t, model, input.Model)
+					require.Equal(t, "high", input.Effort)
+					require.True(t, input.Stream)
 					w.Header().Set("Content-Type", "application/json")
 					if fail {
 						w.WriteHeader(http.StatusBadRequest)
@@ -71,17 +75,17 @@ func TestInsightsText_HistoricalRoutingAndFailureBoundaries(t *testing.T) {
 				return server
 			}
 			if tc.history {
-				server := upstream(&first, tc.firstFails, "gpt-real")
-				_, err = manager.AddChannel("chat", config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{ID: "history", Name: "history", BaseURL: server.URL, ServiceType: "openai", APIKeys: []string{"test"}}, UpstreamModelRouting: config.UpstreamModelRouting{ModelMapping: map[string][]string{"gpt-real": {"wrong-double-map"}, "alias": {"gpt-real"}}}})
+				server := upstream(&first, tc.firstFails, "grok-4")
+				_, err = manager.AddChannel("chat", config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{ID: "history", Name: "history", BaseURL: server.URL, ServiceType: "openai", APIKeys: []string{"test"}}, UpstreamModelRouting: config.UpstreamModelRouting{ModelMapping: map[string][]string{"grok-4": {"wrong-double-map"}, "alias": {"grok-4"}}}})
 				require.NoError(t, err)
 				now := time.Now().UnixMilli()
-				require.NoError(t, store.ApplyExtractBatch(ctx, []insights.ExtractedRequest{{SessionKey: "chat:history", RequestID: "history", StartedAt: now, Transcript: insights.BuildTranscript([]insights.Message{{Role: "user", Blocks: []insights.Block{{Kind: "text", Text: "历史输入"}}}}), Models: []insights.ModelObservation{{Kind: "chat", ChannelID: "history", ResolvedModel: "gpt-real", RequestedModel: "alias", Success: true}}}}, insights.ExtractCursor{StartedAt: now, RequestID: "history"}))
+				require.NoError(t, store.ApplyExtractBatch(ctx, []insights.ExtractedRequest{{SessionKey: "chat:history", RequestID: "history", StartedAt: now, Transcript: insights.BuildTranscript([]insights.Message{{Role: "user", Blocks: []insights.Block{{Kind: "text", Text: "历史输入"}}}}), Models: []insights.ModelObservation{{Kind: "chat", ChannelID: "history", ResolvedModel: "grok-4", RequestedModel: "alias", Success: true}}}}, insights.ExtractCursor{StartedAt: now, RequestID: "history"}))
 			}
-			server := upstream(&second, tc.secondFails, "fallback-real")
-			_, err = manager.AddChannel("chat", config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{ID: "fallback", Name: "fallback", BaseURL: server.URL, ServiceType: "openai", APIKeys: []string{"test"}}, UpstreamModelRouting: config.UpstreamModelRouting{ModelMapping: map[string][]string{"alias": {"fallback-real"}, "gpt-real": {"fallback-real"}}}})
+			server := upstream(&second, tc.secondFails, "grok-4")
+			_, err = manager.AddChannel("chat", config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{ID: "fallback", Name: "fallback", BaseURL: server.URL, ServiceType: "openai", APIKeys: []string{"test"}}, UpstreamModelRouting: config.UpstreamModelRouting{ModelMapping: map[string][]string{"alias": {"gpt-5"}, "grok-4": {"gpt-5"}}}})
 			require.NoError(t, err)
 			call := newInsightsTextCaller(store, &llmgate.Caller{EnvConfig: config.DefaultEnvConfig(), CfgManager: manager, ChannelScheduler: sch})
-			result, err := call(ctx, insights.TextRequest{Model: "gpt-real", System: "test", Input: "ping", APIType: "insights_review", TimeoutSecs: 5, MaxTokens: 32})
+			result, err := call(ctx, insights.TextRequest{Model: "grok-4", System: "test", Input: "ping", APIType: "insights_review", TimeoutSecs: 5, MaxTokens: 32})
 			if tc.wantError != "" {
 				require.ErrorContains(t, err, tc.wantError)
 			} else {

@@ -72,7 +72,7 @@ func TestLocalHistory_SyncsWithLogsDisabledAndReplacesChangedBranch(t *testing.T
 	require.Empty(t, page.Sessions, "清空后不能重新收录未变化的本地历史")
 }
 
-func TestLocalSummary_RefreshesChangedEvidenceButIgnoresUnrelatedDatabaseRevision(t *testing.T) {
+func TestLocalSummary_CompletedDiaryIgnoresLaterSessionChanges(t *testing.T) {
 	ctx := context.Background()
 	store := openTestStore(t, filepath.Join(t.TempDir(), "insights.db"))
 	now := time.Now()
@@ -82,10 +82,6 @@ func TestLocalSummary_RefreshesChangedEvidenceButIgnoresUnrelatedDatabaseRevisio
 	calls := 0
 	service := testService(t, store, func(_ context.Context, request TextRequest) (TextResult, error) {
 		calls++
-		if calls == 2 {
-			require.Contains(t, request.Input, "最终验证通过")
-			require.Contains(t, request.Input, `"previous":{"goal":""`)
-		}
 		return TextResult{Text: `{"goal":"修复","progress":"验证","stuck":"","roasts":[],"praises":[],"mood":"轻松","outcome":"done"}`}, nil
 	}, &settings)
 	for _, revision := range []string{"one", "other-session-changed", "final-result"} {
@@ -97,7 +93,7 @@ func TestLocalSummary_RefreshesChangedEvidenceButIgnoresUnrelatedDatabaseRevisio
 		require.NoError(t, service.scheduleSummaries(ctx, true))
 		require.NoError(t, service.runChatJob(ctx, "summary", service.generateSummary))
 	}
-	require.Equal(t, 2, calls)
+	require.Equal(t, 1, calls)
 }
 
 func TestLocalHistory_MatchesGatewayIDInBothArrivalOrders(t *testing.T) {

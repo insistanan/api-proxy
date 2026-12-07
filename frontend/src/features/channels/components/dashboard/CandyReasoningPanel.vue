@@ -101,15 +101,6 @@
       </ol>
     </section>
 
-    <details class="group border-t border-border pt-3 text-xs text-muted-foreground">
-      <summary class="flex cursor-pointer list-none items-center justify-between gap-2 py-1 focus-visible:outline-2 focus-visible:outline-ring">为什么这样测<UiIcon icon="mdi-chevron-down" :size="15" class="transition-transform group-open:rotate-180" /></summary>
-      <div class="mt-3 space-y-2 rounded-control bg-muted/40 p-3 leading-5">
-        <p>每次随机更换口味名、形状名、数量、表格行列顺序和叙述模板，参考答案由本地求解器实时计算，不硬编码 21。</p>
-        <p>“随机变题”与原题同构：总数在开始前定好，但摸取时可以凭手感选择形状；答案由对抗性搜索实时计算。“同数据对照”复用同一组数量，但完全不能按形状挑选。</p>
-        <p>只会套用固定答案的模型，通常会把两种情况答成同一个数。必须按“答案：N”格式作答才会计分，没有明确答案标记视为未识别。</p>
-        <p>成绩只反映当前题面和当前渠道的一次回答，不等同于模型身份验证。</p>
-      </div>
-    </details>
   </div>
 </template>
 <script setup lang="ts">

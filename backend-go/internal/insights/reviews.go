@@ -88,6 +88,13 @@ func (s *Store) EnqueueReview(ctx context.Context, key, model, trigger string) (
 	if turns == 0 {
 		return task, fmt.Errorf("%w: 会话没有可复盘的主人输入", ErrInvalidInput)
 	}
+	var analysed bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM review_reports WHERE session_key=?)`, key).Scan(&analysed); err != nil {
+		return task, err
+	}
+	if analysed {
+		return task, fmt.Errorf("%w: 该会话已完成分析，不再重复分析", ErrConflict)
+	}
 	if strings.TrimSpace(model) == "" {
 		model = top
 	}
@@ -137,19 +144,27 @@ func (s *Store) ReviewTasks(ctx context.Context) ([]ReviewTask, error) {
 
 func (s *Store) claimReview(ctx context.Context) (ReviewTask, error) {
 	var task ReviewTask
+	if _, err := s.db.ExecContext(ctx, `UPDATE review_tasks SET status='cancelled',error='会话已完成分析，跳过重复任务',updated_at=? WHERE status='pending' AND EXISTS(SELECT 1 FROM review_reports WHERE session_key=review_tasks.session_key)`, time.Now().UnixMilli()); err != nil {
+		return task, err
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return task, err
 	}
 	defer sqlitedb.Rollback(tx, "Insights")
-	task, err = scanReviewTask(tx.QueryRowContext(ctx, `SELECT `+reviewTaskColumns+` FROM review_tasks WHERE status='pending' ORDER BY created_at, task_id LIMIT 1`))
+	task, err = scanReviewTask(tx.QueryRowContext(ctx, `SELECT `+reviewTaskColumns+` FROM review_tasks WHERE status='pending' AND NOT EXISTS(SELECT 1 FROM review_reports r WHERE r.session_key=review_tasks.session_key) AND (trigger='manual' OR EXISTS(SELECT 1 FROM sessions s WHERE s.session_key=review_tasks.session_key AND s.ended_at>0 AND s.last_at<=?)) ORDER BY created_at, task_id LIMIT 1`, time.Now().Add(-3*time.Hour).UnixMilli()))
 	if err == sql.ErrNoRows {
 		return task, ErrNotFound
 	}
 	if err != nil {
 		return task, err
 	}
-	result, err := tx.ExecContext(ctx, `UPDATE review_tasks SET status='running', updated_at=? WHERE task_id=? AND status='pending' AND NOT EXISTS(SELECT 1 FROM review_tasks WHERE status='running')`, time.Now().UnixMilli(), task.ID)
+	if task.Trigger == "auto" {
+		if err := tx.QueryRowContext(ctx, `SELECT top_model FROM sessions WHERE session_key=?`, task.SessionKey).Scan(&task.Model); err != nil {
+			return task, err
+		}
+	}
+	result, err := tx.ExecContext(ctx, `UPDATE review_tasks SET status='running', model=?, updated_at=? WHERE task_id=? AND status='pending' AND NOT EXISTS(SELECT 1 FROM review_tasks WHERE status='running')`, task.Model, time.Now().UnixMilli(), task.ID)
 	if err != nil {
 		return task, err
 	}

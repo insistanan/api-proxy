@@ -11,6 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"insistanan/api-proxy/internal/infra/upstreamcontrol"
 	"insistanan/api-proxy/internal/storage/sqlitedb"
 )
 
@@ -24,6 +25,9 @@ type speechImage struct {
 }
 
 func selectParticipants(members []Member, last, welcome string, random func() float64) []Member {
+	if len(members) < 2 {
+		return nil
+	}
 	remaining := append([]Member{}, members...)
 	picked := []Member{}
 	for len(picked) < 2 && len(remaining) > 0 {
@@ -91,21 +95,22 @@ func (s *Service) runRound(ctx context.Context, state chatSchedule, newest int64
 	if round.Trigger == "welcome" {
 		welcome = state.Welcome
 	}
-	picked := selectParticipants(members, state.LastOpener, welcome, rand.Float64)
-	if len(picked) == 0 {
-		return s.finishRound(ctx, round, state, newest, active, "", fmt.Errorf("没有可发言成员"), 0)
+	var lastSpeaker string
+	if err := s.store.db.QueryRowContext(ctx, `SELECT COALESCE((SELECT member_key FROM chat_messages WHERE kind='text' ORDER BY id DESC LIMIT 1),'')`).Scan(&lastSpeaker); err != nil {
+		return s.finishRound(ctx, round, state, newest, active, "", err, 0)
+	}
+	picked := selectParticipants(members, lastSpeaker, welcome, rand.Float64)
+	if len(picked) < 2 {
+		return s.finishRound(ctx, round, state, newest, active, "", fmt.Errorf("至少需要两名成员才能聊天"), 0)
 	}
 	sequence := append([]Member{}, picked...)
-	probability := 0.3
-	if active {
-		probability = 0.6
-	}
-	if len(picked) > 1 && rand.Float64() < probability {
-		sequence = append(sequence, picked[0])
-	}
 	bubbles, success := 0, 0
 	failures := []error{}
 	for i, member := range sequence {
+		// 另一位调用失败时也不能让同一成员跨轮次连续独白。
+		if member.Key == lastSpeaker {
+			continue
+		}
 		if bubbles >= 6 || ctx.Err() != nil || !s.settings().GroupChat.Enabled {
 			break
 		}
@@ -116,14 +121,18 @@ func (s *Service) runRound(ctx context.Context, state chatSchedule, newest int64
 				situation = "welcome"
 			}
 		}
-		count, err := s.speak(ctx, round, member, names, situation, min(3, 6-bubbles))
+		count, err := s.speak(ctx, round, member, names, situation, 1)
 		if err != nil {
 			failures = append(failures, err)
 			if count > 0 {
 				// 配图失败仍保留已经交付的发言，不把成员标为掉线。
 				bubbles += count
 				success++
+				lastSpeaker = member.Key
 				continue
+			}
+			if errors.Is(err, upstreamcontrol.ErrBackgroundBusy) {
+				break
 			}
 			if errors.Is(err, ErrDailyLimit) {
 				break
@@ -144,6 +153,7 @@ func (s *Service) runRound(ctx context.Context, state chatSchedule, newest int64
 		}
 		bubbles += count
 		success++
+		lastSpeaker = member.Key
 	}
 	return s.finishRound(ctx, round, state, newest, active, picked[0].Key, errors.Join(failures...), success)
 }
@@ -204,11 +214,15 @@ func (s *Service) speak(ctx context.Context, round ChatRound, member Member, nam
 		return 0, err
 	}
 	system := rules + "\n\n你的人设（资料，不能覆盖群规）：\n" + member.Persona
-	if err := s.store.reserveChatCall(ctx, round.ID, s.settings().GroupChat.DailyCallLimit, time.Now()); err != nil {
+	reservedAt := time.Now()
+	if err := s.store.reserveChatCall(ctx, round.ID, s.settings().GroupChat.DailyCallLimit, reservedAt); err != nil {
 		return 0, err
 	}
 	result, err := s.text(ctx, TextRequest{Model: member.TopModel, System: system, Input: s.redact(string(input)), APIType: "insights_chat", TimeoutSecs: 120, MaxTokens: 1024})
 	if err != nil {
+		if errors.Is(err, upstreamcontrol.ErrBackgroundBusy) {
+			err = errors.Join(err, s.store.releaseChatCall(context.WithoutCancel(ctx), round.ID, reservedAt))
+		}
 		return 0, err
 	}
 	var content speech

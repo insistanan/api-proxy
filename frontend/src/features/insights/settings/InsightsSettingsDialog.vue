@@ -6,7 +6,7 @@
         <h3 class="font-semibold">对话复盘</h3>
         <label class="flex items-center gap-2"><input v-model="draft.review.autoEnabled" type="checkbox" class="size-4 accent-primary" /> 自动复盘已结束的会话</label>
         <p class="text-sm text-muted-foreground">会话结束且包含至少 5 条提问时，自动生成一次报告。复盘会调用模型并产生用量。</p>
-        <UiInput v-model="draft.review.model" label="复盘模型" placeholder="留空使用该会话最常用的模型" />
+        <UiInput v-model="draft.review.model" label="用户画像模型" placeholder="留空自动选择；会话分析使用会话自身模型" />
       </section>
       <section class="space-y-3 border-t border-border pt-4">
         <h3 class="font-semibold">主人不在家</h3>

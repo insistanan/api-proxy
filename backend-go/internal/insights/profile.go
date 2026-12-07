@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"insistanan/api-proxy/internal/infra/upstreamcontrol"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -76,10 +77,16 @@ func (s *Service) runProfileJob(ctx context.Context) error {
 	err = s.generateProfile(ctx, profile)
 	if err != nil {
 		status := "failed"
+		if errors.Is(err, upstreamcontrol.ErrBackgroundBusy) {
+			status = "pending"
+		}
 		if ctx.Err() != nil {
 			status = "interrupted"
 		}
 		_, saveErr := s.store.db.ExecContext(context.WithoutCancel(ctx), `UPDATE profile SET status=?,error=? WHERE singleton=1 AND status='running'`, status, s.redact(err.Error()))
+		if errors.Is(err, upstreamcontrol.ErrBackgroundBusy) {
+			return saveErr
+		}
 		err = errors.Join(err, saveErr)
 	}
 	return err

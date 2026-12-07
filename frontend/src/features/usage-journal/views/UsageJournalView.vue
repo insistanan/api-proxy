@@ -129,10 +129,6 @@
             </div>
           </div>
         </div>
-        <p v-if="growth" class="border-t border-dashed border-border pt-5 text-center text-sm text-primary">
-          这一天，林间多了 {{ formatNumber(dayTrees) }} 棵树。
-        </p>
-        <p class="text-center text-xs text-muted-foreground">北京时间</p>
       </article>
       <template #actions>
         <UiButton
@@ -281,7 +277,6 @@ const overviewTokens = computed(() =>
     : days.value.reduce((sum, day) => sum + day.tokens, 0)
 )
 const totalTrees = computed(() => countTrees(world.value?.counts ?? {}))
-const dayTrees = computed(() => countTrees(growth.value?.counts ?? {}))
 const rows = computed(() => (detail.value ? reportRows(detail.value) : []))
 const message = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause))
 
@@ -377,7 +372,7 @@ async function download() {
   exporting.value = true
   ticketError.value = ''
   try {
-    await exportTicket(detail.value, growth.value)
+    await exportTicket(detail.value)
   } catch (cause) {
     ticketError.value = message(cause)
   } finally {

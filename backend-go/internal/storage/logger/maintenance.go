@@ -55,17 +55,6 @@ type QueueStatus struct {
 	LastRecoveryAt     string `json:"lastRecoveryAt,omitempty"`
 }
 
-// QueueSnapshot 只读取内存计数，Pending 包括正在写入或重试的批次，不查询数据库。
-func (s *Store) QueueSnapshot() QueueStatus {
-	s.queueMu.Lock()
-	defer s.queueMu.Unlock()
-	status := s.queueStatus
-	status.PendingBytes = s.queueBytes
-	status.CapacityEntries = cap(s.queue)
-	status.CapacityBytes = maxQueuedLogBytes
-	return status
-}
-
 func databaseUsage(ctx context.Context, db *sql.DB) (used, free int64, err error) {
 	var pages, unused, size int64
 	err = db.QueryRowContext(ctx, `SELECT page_count, freelist_count, page_size FROM pragma_page_count(), pragma_freelist_count(), pragma_page_size()`).Scan(&pages, &unused, &size)

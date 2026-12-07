@@ -20,7 +20,7 @@ type familyRule struct {
 
 var modelFamilies = []familyRule{
 	{"deepseek", "DeepSeek", "大肥鱼", []string{"deepseek"}},
-	{"gpt", "GPT", "卷王", []string{"gpt", "chatgpt", "o1", "o3", "o4", "codex"}},
+	{"gpt", "GPT", "龙王", []string{"gpt", "chatgpt", "o1", "o3", "o4", "codex"}},
 	{"claude", "Claude", "小C", []string{"claude"}},
 	{"gemini", "Gemini", "咕咕嘎嘎", []string{"gemini"}},
 	{"qwen", "Qwen", "千问大小姐", []string{"qwen", "qwq"}},

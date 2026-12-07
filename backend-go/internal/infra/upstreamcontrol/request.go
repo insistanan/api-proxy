@@ -51,7 +51,7 @@ func CandidateFromContext(ctx context.Context) (Candidate, bool) {
 }
 
 func IsLocalError(err error) bool {
-	return IsAdmissionError(err) || errors.Is(err, ErrSkipped)
+	return IsAdmissionError(err) || errors.Is(err, ErrSkipped) || errors.Is(err, ErrBackgroundBusy)
 }
 
 func (s *Scope) acquire(ctx context.Context, candidate Candidate) (*Lease, time.Duration, error) {

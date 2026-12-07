@@ -28,16 +28,17 @@ const maxSourceBytes = 64 << 20
 const maxCacheBytes = 16 << 20
 
 type Service struct {
-	mu        sync.Mutex
-	scanMu    sync.Mutex
-	loadGate  chan struct{}
-	sessions  map[string]Session
-	summaries map[string]Session
-	cache     []*transcript
-	snapshots map[string]Listing
-	scannedAt map[string]time.Time
-	deletes   map[string]*deletePlan
-	undo      map[string]*deleteReceipt
+	mu           sync.Mutex
+	scanMu       sync.Mutex
+	loadGate     chan struct{}
+	sessions     map[string]Session
+	summaries    map[string]Session
+	cache        []*transcript
+	readFailures map[string]readFailure
+	snapshots    map[string]Listing
+	scannedAt    map[string]time.Time
+	deletes      map[string]*deletePlan
+	undo         map[string]*deleteReceipt
 }
 
 func New() *Service {
@@ -45,7 +46,8 @@ func New() *Service {
 		sessions: map[string]Session{}, summaries: map[string]Session{},
 		snapshots: map[string]Listing{}, scannedAt: map[string]time.Time{},
 		deletes: map[string]*deletePlan{}, undo: map[string]*deleteReceipt{},
-		loadGate: make(chan struct{}, 1),
+		loadGate:     make(chan struct{}, 1),
+		readFailures: make(map[string]readFailure),
 	}
 }
 
@@ -552,7 +554,7 @@ func readJSONL(ctx context.Context, path string, limit int64, complete bool, vis
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		line, readErr := buffered.ReadBytes('\n')
+		line, readErr := readBoundedLine(buffered)
 		consumed += int64(len(line))
 		lineNumber++
 		if consumed > limit {
@@ -585,10 +587,10 @@ func readJSONL(ctx context.Context, path string, limit int64, complete bool, vis
 }
 
 func (s *Service) load(ctx context.Context, id string) (*transcript, error) {
-	return s.loadRevision(ctx, id, "")
+	return s.loadRevision(ctx, id, "", false)
 }
 
-func (s *Service) loadRevision(ctx context.Context, id, previous string) (*transcript, error) {
+func (s *Service) loadRevision(ctx context.Context, id, previous string, background bool) (*transcript, error) {
 	// 详情整解析有硬上限，并串行限流，避免并发请求放大解压与正文内存。
 	select {
 	case s.loadGate <- struct{}{}:
@@ -630,6 +632,10 @@ func (s *Service) loadRevision(ctx context.Context, id, previous string) (*trans
 	if previous != "" && item.schema != "legacy" && previous == revision {
 		return nil, nil
 	}
+	// 同一坏文件不必每轮全量解压；人工阅读仍允许立即重试。
+	if failed, ok := s.readFailures[id]; background && ok && failed.revision == revision && time.Now().Before(failed.until) && item.schema != "legacy" {
+		return nil, failed.err
+	}
 	s.mu.Lock()
 	for _, cached := range s.cache {
 		if item.schema != "legacy" && cached.session.Key == id && cached.revision == revision {
@@ -646,8 +652,15 @@ func (s *Service) loadRevision(ctx context.Context, id, previous string) (*trans
 		messages, notices, err = readMessages(ctx, item)
 	}
 	if err != nil {
+		if background && ctx.Err() == nil && item.schema != "legacy" {
+			if len(s.readFailures) >= 1024 {
+				clear(s.readFailures)
+			}
+			s.readFailures[id] = readFailure{revision: revision, until: time.Now().Add(10 * time.Minute), err: err}
+		}
 		return nil, err
 	}
+	delete(s.readFailures, id)
 	after, err := os.Stat(item.Source)
 	if err != nil {
 		return nil, err

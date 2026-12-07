@@ -15,8 +15,6 @@ import (
 // setupAdminAPI 注册 Web 管理界面 API 路由（/api 组）。
 func (a *app) setupAdminAPI(apiGroup *gin.RouterGroup) {
 	a.setupClientAPI(apiGroup)
-	apiGroup.GET("/diagnostics/memory", system.MemoryDiagnostics(a.sessionManager))
-	apiGroup.GET("/diagnostics/heap", system.HeapDiagnostics())
 	a.setupExperienceAPI(apiGroup)
 	apiGroup.GET("/free-channels", channels.GetFreeChannels(a.cfgManager))
 	apiGroup.PUT("/free-channels/kilo", channels.UpdateKiloFreeChannel(a.cfgManager))

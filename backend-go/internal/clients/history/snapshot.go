@@ -12,7 +12,7 @@ type Snapshot struct {
 }
 
 func (s *Service) ReadSnapshot(ctx context.Context, id, previous string) (Snapshot, error) {
-	loaded, err := s.loadRevision(ctx, id, previous)
+	loaded, err := s.loadRevision(ctx, id, previous, true)
 	if err != nil {
 		return Snapshot{}, err
 	}

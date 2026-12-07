@@ -93,7 +93,6 @@ func RunProxyRequest(
 		finishRequestLifecycle(c, envCfg, spec.LogName, state)
 		return
 	}
-	defer trackProxyRequestMemory(spec.Kind, len(bodyBytes))()
 	requestState := newRequestLifecycle(c, bodyBytes, startTime)
 	defer finishRequestLifecycle(c, envCfg, spec.LogName, requestState)
 

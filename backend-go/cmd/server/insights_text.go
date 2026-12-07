@@ -10,6 +10,7 @@ import (
 
 	"insistanan/api-proxy/internal/infra/availability"
 	"insistanan/api-proxy/internal/infra/config"
+	"insistanan/api-proxy/internal/infra/upstreamcontrol"
 	"insistanan/api-proxy/internal/insights"
 	"insistanan/api-proxy/internal/orchestration/scheduler"
 	"insistanan/api-proxy/internal/safety/llmgate"
@@ -17,7 +18,15 @@ import (
 )
 
 func newInsightsTextCaller(store *insights.Store, caller *llmgate.Caller) insights.TextCaller {
+	slots := make(chan struct{}, 1)
 	return func(ctx context.Context, request insights.TextRequest) (insights.TextResult, error) {
+		select {
+		case slots <- struct{}{}:
+		case <-ctx.Done():
+			return insights.TextResult{}, ctx.Err()
+		}
+		defer func() { <-slots }()
+		ctx = upstreamcontrol.WithBackgroundAdmission(ctx)
 		var result insights.TextResult
 		if strings.TrimSpace(request.Model) == "" {
 			return result, fmt.Errorf("尚无可用于此任务的模型，请指定模型")
@@ -29,7 +38,7 @@ func newInsightsTextCaller(store *insights.Store, caller *llmgate.Caller) insigh
 		textCaller := *caller
 		textCaller.TimeoutSecs = request.TimeoutSecs
 		prompt := llmgate.Prompt{
-			Model: request.Model, System: request.System, MaxTokens: request.MaxTokens, OverrideModel: true, SingleChannel: true,
+			Model: request.Model, System: request.System, MaxTokens: request.MaxTokens, OverrideModel: true, ResolvedModel: true, SingleChannel: true, ReasoningEffort: "high", Stream: true,
 			Messages: []llmgate.PromptMessage{{Role: "user", Content: request.Input}},
 			Metadata: llmgate.CallMetadata{APIType: request.APIType, ConversationID: request.SessionKey},
 		}
@@ -38,15 +47,19 @@ func newInsightsTextCaller(store *insights.Store, caller *llmgate.Caller) insigh
 			prompt.ResolvedModel = true
 			prompt.ChannelKind = scheduler.ChannelKind(route.Kind)
 			output, err = textCaller.Call(ctx, route.ChannelID, prompt)
-			if err != nil && ctx.Err() == nil {
+			if err != nil && ctx.Err() == nil && !errors.Is(err, upstreamcontrol.ErrBackgroundBusy) {
 				firstErr := err
 				prompt.ExcludedChannels = []llmgate.ChannelRef{{Kind: prompt.ChannelKind, ID: route.ChannelID}}
 				prompt.ChannelKind = ""
-				prompt.Model = route.RequestedModel
-				prompt.ResolvedModel = false
+				// 只换渠道，保持成员/会话的实际模型，禁止历史别名被重新映射到其他家族。
 				output, err = textCaller.Call(ctx, "", prompt)
 				if err != nil {
-					err = fmt.Errorf("历史渠道和重新编排均失败: %w", errors.Join(firstErr, err))
+					if errors.Is(err, upstreamcontrol.ErrBackgroundBusy) {
+						// 历史渠道已有真实发送，不能按完全未发送的暂缓任务退还额度。
+						err = fmt.Errorf("历史渠道失败: %w；备用渠道暂忙: %v", firstErr, err)
+					} else {
+						err = fmt.Errorf("历史渠道和重新编排均失败: %w", errors.Join(firstErr, err))
+					}
 				}
 			}
 		} else {

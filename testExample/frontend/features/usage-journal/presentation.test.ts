@@ -38,6 +38,6 @@ describe('usage-journal presentation', () => {
       timeZone: 'America/New_York', revision: 2, lateUpdate: true
     }
     expect(Object.fromEntries(reportRows(detail))['最活跃时段']).toBe('01:00 起的一小时')
-    expect(ticketVersion(detail)).toBe('北京时间 · 第 2 版 · 已补记迟到用量')
+    expect(ticketVersion(detail)).toBe('第 2 版 · 已补记迟到用量')
   })
 })

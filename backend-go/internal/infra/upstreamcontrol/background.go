@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-var ErrBackgroundBusy = errors.New("上游正忙或处于冷却，后台保活不进入等待队列")
+var ErrBackgroundBusy = errors.New("上游正忙或处于冷却，后台任务不进入等待队列")
 
 type backgroundKey struct{}
 

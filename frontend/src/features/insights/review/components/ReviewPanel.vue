@@ -9,7 +9,7 @@
     <UiAlert v-if="store.extraction?.requestLogsEnabled === false && !store.extraction?.localHistoryEnabled" type="warning">
       请求日志已关闭，无法收录新会话。请在网关设置中开启请求日志。
     </UiAlert>
-    <UiAlert v-else-if="store.extraction?.lastError" type="warning">会话同步失败：{{ store.extraction.lastError }}</UiAlert>
+    <UiAlert v-else-if="store.extraction?.lastError" type="warning"><details><summary class="cursor-pointer">部分会话未能同步，点击查看原因</summary><pre class="mt-2 max-h-40 overflow-auto whitespace-pre-wrap break-words text-xs">{{ store.extraction.lastError }}</pre></details></UiAlert>
     <UiAlert v-if="store.error || store.pollError || store.statusError || actionError" type="error">{{ actionError || store.error || store.pollError || store.statusError }}</UiAlert>
     <div class="grid items-start gap-4 lg:grid-cols-[280px_minmax(0,1fr)]">
       <aside class="overflow-hidden rounded-panel border border-border bg-card" aria-label="复盘会话列表">
@@ -32,7 +32,7 @@
               {{ session.models?.length ? session.models.join(' · ') : session.topModel || '模型未记录' }} · {{ session.userTurns }} 条输入
             </span>
             <span class="mt-1 block text-xs text-muted-foreground">
-              {{ formatShortDateTime(session.lastAt) }} · {{ session.reportStale ? '报告待更新' : session.hasReport ? '已有报告' : '未复盘' }}{{ session.incomplete ? ' · 记录不完整' : '' }}
+              {{ formatShortDateTime(session.lastAt) }} · {{ session.hasReport ? '已完成分析' : '未复盘' }}{{ session.incomplete ? ' · 记录不完整' : '' }}
             </span>
           </button>
         </div>
@@ -50,13 +50,13 @@
                 {{ store.detail.session.models?.length ? store.detail.session.models.join(' · ') : store.detail.session.topModel || '模型未记录' }} · {{ store.detail.session.userTurns }} 条提问 · {{ store.detail.session.endedAt ? '已结束' : '进行中' }}
               </p>
             </div>
-            <UiButton :disabled="!!activeTask || acting" :loading="acting" @click="queue">{{ store.report ? '重新复盘' : '开始复盘' }}</UiButton>
+            <UiButton :disabled="store.detail.session.hasReport || !!activeTask || acting" :loading="acting" @click="queue">{{ store.detail.session.hasReport ? '已完成分析' : '开始复盘' }}</UiButton>
           </header>
           <UiAlert v-if="store.detail.session.incomplete" type="warning">
             记录不完整：{{ store.detail.session.incompleteReason }}。报告仅基于保留下来的内容。
           </UiAlert>
           <UiAlert v-if="store.detail.session.reportStale" type="warning">
-            会话内容已更新，现有报告基于之前的记录。可点击「重新复盘」分析最新内容。
+            会话内容已更新，报告保留首次分析时的记录，不会重复分析。
           </UiAlert>
           <div v-if="latestTask" class="flex flex-wrap items-center gap-3 rounded-panel bg-muted p-3 text-sm" role="status">
             <span>{{ taskLabel(latestTask) }}<template v-if="latestTask.total"> · 已处理 {{ latestTask.done }} / {{ latestTask.total }} 段</template></span>

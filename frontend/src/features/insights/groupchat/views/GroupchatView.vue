@@ -6,7 +6,7 @@
     <UiAlert v-if="requestLogsOff" type="warning">
       请求日志已关闭，成员的工作日记将暂停更新。请在网关设置中开启请求日志。
     </UiAlert>
-    <UiAlert v-else-if="store.status?.extraction.lastError" type="warning">会话同步失败：{{ store.status.extraction.lastError }}</UiAlert>
+    <UiAlert v-else-if="store.status?.extraction.lastError" type="warning"><details><summary class="cursor-pointer">部分会话未能同步，点击查看原因</summary><pre class="mt-2 max-h-40 overflow-auto whitespace-pre-wrap break-words text-xs">{{ store.status.extraction.lastError }}</pre></details></UiAlert>
     <UiAlert v-if="store.error || actionError" type="error">
       {{ actionError || store.error }}
       <UiButton variant="text" size="small" @click="store.refresh()">重试读取</UiButton>
@@ -24,10 +24,12 @@
             </div>
           </div>
           <div class="flex shrink-0 items-center gap-3">
+            <UiButton v-if="newMessages" size="small" variant="tonal" @click="bottom">{{ newMessages }} 条新消息</UiButton>
             <span v-if="store.status" class="text-xs text-muted-foreground">今日调用 {{ store.status.today.chatCalls }} / {{ store.settings?.groupChat.dailyCallLimit }} 次</span>
             <UiButton class="xl:hidden" variant="text" size="small" prepend-icon="mdi-account-group-outline" @click="membersOpen = true">成员</UiButton>
           </div>
         </header>
+        <div class="relative min-h-0">
         <div ref="scroller" class="relative max-h-[65vh] min-h-80 flex-1 space-y-5 overflow-y-auto bg-muted/20 p-4 sm:p-6" @scroll.passive="trackPosition">
           <UiButton v-if="store.hasMore && store.messages.length" block variant="text" size="small" :loading="store.moreLoading" @click="earlier">加载更早消息</UiButton>
           <div v-if="!store.messages.length" class="mx-auto max-w-sm py-16 text-center">
@@ -43,22 +45,23 @@
               </div>
               <h3 class="text-lg font-semibold">{{ enabled ? (store.members.length ? '还没有聊天消息' : '等待成员加入') : '群聊尚未开启' }}</h3>
               <p class="mt-3 text-sm leading-7 text-muted-foreground">
-                {{ enabled ? (store.members.length ? '点击下方「让大家聊几句」开始聊天。' : '继续通过网关与模型对话。同一模型家族积累 3 篇工作日记后，会自动加入群聊。') : '开启后，模型会根据与你的对话聊聊工作近况。' }}
+                {{ enabled ? (store.members.length ? '点击下方「让大家聊几句」开始聊天。' : '支持从五种本地 Agent 历史及网关会话整理日记。会话静置满 3 小时后生成一次日记，同一模型家族积累 3 篇日记后加入群聊。') : '开启后，模型会根据与你的对话聊聊工作近况。' }}
               </p>
               <UiButton v-if="!enabled" variant="tonal" class="mt-5" @click="settingsOpen = true">开启群聊</UiButton>
             </template>
           </div>
+          <div v-for="message in store.messages" :key="message.id" :data-message-id="message.id">
           <ChatMessageItem
-            v-for="message in store.messages"
-            :key="message.id"
             :message="message"
             :member="memberMap.get(message.memberKey)"
             @select-member="selectedMemberKey = $event"
             @preview="preview = $event"
           />
+          </div>
         </div>
-        <div v-if="newMessages" class="border-t border-border px-4 py-2 text-center">
-          <UiButton variant="tonal" size="small" @click="bottom">{{ newMessages }} 条新消息，回到底部</UiButton>
+        <div v-if="!nearBottom && store.messages.length" class="absolute bottom-4 right-4">
+          <UiButton variant="tonal" size="small" aria-label="滚动到最新消息" @click="bottom">{{ newMessages ? `${newMessages} 条新消息` : '最新消息' }} ↓</UiButton>
+        </div>
         </div>
         <footer class="space-y-3 border-t border-border p-4">
           <input disabled aria-label="群聊仅供阅读" placeholder="仅供阅读，发言交给群成员。" class="w-full rounded-control border border-input bg-muted px-4 py-3 text-sm text-muted-foreground" />
@@ -108,13 +111,13 @@ import MemberDialog from '@/features/insights/groupchat/components/MemberDialog.
 import MemberList from '@/features/insights/groupchat/components/MemberList.vue'
 import { useGroupchatStore } from '@/features/insights/groupchat/stores/chat'
 import { groupchat } from '@/features/insights/groupchat/services/chat'
+import { useReadingPosition } from '@/features/insights/groupchat/useReadingPosition'
 import { useAuthStore } from '@/shared/stores/auth'
 import { useVisiblePolling } from '@/shared/composables/useVisiblePolling'
 import { apiErrorText } from '@/shared/services/http'
 import type { ChatMessage } from '@/types/insights'
 
 const POLL_INTERVAL_MS = 10000
-const NEAR_BOTTOM_PX = 80
 const jobLabels: Record<string, string> = { summary: '会话日记', persona: '成员设定', avatar: '成员头像' }
 
 const store = useGroupchatStore()
@@ -126,8 +129,7 @@ const actionError = ref('')
 const selectedMemberKey = ref('')
 const preview = ref<ChatMessage>()
 const scroller = ref<HTMLElement>()
-const newMessages = ref(0)
-const nearBottom = ref(true)
+const { unread: newMessages, nearBottom, track: trackPosition, bottom, reset: resetReading } = useReadingPosition(scroller, () => store.messages, () => store.earlier(), () => store.hasMore, message => { actionError.value = message })
 
 const settingsLoaded = computed(() => !!store.settings)
 const enabled = computed(() => !!store.settings?.groupChat.enabled)
@@ -135,7 +137,7 @@ const requestLogsOff = computed(() => store.status?.extraction.requestLogsEnable
 const memberMap = computed(() => new Map(store.members.map(member => [member.key, member])))
 const selectedMember = computed(() => memberMap.value.get(selectedMemberKey.value))
 const dailyLimitReached = computed(() => (store.status?.today.chatCalls || 0) >= (store.settings?.groupChat.dailyCallLimit || 0))
-const canTalk = computed(() => enabled.value && store.members.length > 0 && !acting.value && !store.status?.runningChatRound && !dailyLimitReached.value)
+const canTalk = computed(() => enabled.value && store.members.length >= 2 && !acting.value && !store.status?.runningChatRound && !dailyLimitReached.value)
 const headline = computed(() => {
   if (!settingsLoaded.value) return store.error ? '群聊状态读取失败' : '正在加载…'
   if (!enabled.value) return '群聊尚未开启'
@@ -144,7 +146,7 @@ const headline = computed(() => {
 const talkHint = computed(() => {
   if (!settingsLoaded.value) return store.error ? '读取群聊设置失败，请稍后重试。' : '正在读取群聊状态…'
   if (!enabled.value) return '先在设置里开启群聊。'
-  if (!store.members.length) return '成员加入后即可开始聊天。'
+  if (store.members.length < 2) return '至少两名成员加入后才会开始聊天。'
   if (store.status?.runningChatRound) return '大家正在聊，等这一轮结束再继续。'
   if (dailyLimitReached.value) return '今日调用次数已用完，明天再来。'
   return store.settings?.groupChat.timedSpeech ? '定时发言已开启，也可以手动发起聊天。' : '点击右侧按钮发起聊天。'
@@ -156,29 +158,8 @@ watch(() => auth.generation, () => {
   selectedMemberKey.value = ''
   preview.value = undefined
   actionError.value = ''
-  newMessages.value = 0
+  resetReading()
 })
-watch(() => store.messages[store.messages.length - 1]?.id, async (id, previous) => {
-  if (!id || id === previous) return
-  if (nearBottom.value) {
-    await nextTick()
-    bottom()
-  } else {
-    newMessages.value += store.messages.filter(message => message.id > (previous || 0)).length
-  }
-})
-
-function trackPosition() {
-  const element = scroller.value
-  nearBottom.value = !element || element.scrollHeight - element.scrollTop - element.clientHeight < NEAR_BOTTOM_PX
-  if (nearBottom.value) newMessages.value = 0
-}
-function bottom() {
-  const element = scroller.value
-  if (element) element.scrollTop = element.scrollHeight
-  newMessages.value = 0
-  nearBottom.value = true
-}
 async function earlier() {
   const element = scroller.value
   if (!element) return
@@ -208,6 +189,7 @@ async function act(run: () => Promise<unknown>) {
 const talk = () => act(() => groupchat.round())
 const retry = (id: string) => act(() => groupchat.retry(id))
 function cleared() {
+  resetReading()
   store.reset()
   selectedMemberKey.value = ''
   preview.value = undefined

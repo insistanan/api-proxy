@@ -19,7 +19,7 @@ func TestAutomation_ReviewThresholdAndNoRetryAfterFailure(t *testing.T) {
 		return TextResult{}, nil
 	}, &settings)
 	for _, key := range []string{"eligible", "short", "ongoing", "subagent"} {
-		seedReviewSession(t, store, key, time.Now().UnixMilli())
+		seedReviewSession(t, store, key, time.Now().Add(-4*time.Hour).UnixMilli())
 	}
 	_, err := store.db.Exec(`UPDATE sessions SET user_turns=5 WHERE session_key<>'short'`)
 	require.NoError(t, err)

@@ -44,12 +44,7 @@ func TestReview_MarksOldReportWhenLocalBranchChanges(t *testing.T) {
 	require.True(t, detail.Session.HasReport, "旧报告应保留供查看")
 	require.True(t, detail.Session.ReportStale, "轮数不变的分支更新也应提示报告过期")
 	_, err = service.QueueReview(ctx, "local:native", "")
-	require.NoError(t, err)
-	_, err = service.runNextReview(ctx)
-	require.NoError(t, err)
-	detail, err = store.Session(ctx, "local:native", false)
-	require.NoError(t, err)
-	require.False(t, detail.Session.ReportStale)
+	require.ErrorIs(t, err, ErrConflict, "成功分析过的会话，即使分支更新也不能再次分析")
 }
 
 func TestReviewBatch_CountsEncodedEvidenceAndRejectsOversizedSingleTurn(t *testing.T) {

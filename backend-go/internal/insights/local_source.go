@@ -17,7 +17,10 @@ type LocalSource interface {
 	ReadLocal(context.Context, map[string]string, func(LocalSession) error) error
 }
 
+const LocalAnalysisComplete = "analysis-complete"
+
 type LocalSession struct {
+	Deferred                         bool
 	Key, Revision, ID, Client, Title string
 	Updated                          int64
 	Transcript                       Transcript
@@ -26,7 +29,7 @@ type LocalSession struct {
 }
 
 func (s *Store) localRevisions(ctx context.Context) (map[string]string, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT local_key,revision FROM local_revisions`)
+	rows, err := s.db.QueryContext(ctx, `SELECT r.local_key,CASE WHEN EXISTS(SELECT 1 FROM summaries u WHERE u.session_key=r.session_key AND u.status='completed') THEN 'analysis-complete' ELSE r.revision END FROM local_revisions r`)
 	if err != nil {
 		return nil, err
 	}
@@ -43,6 +46,10 @@ func (s *Store) localRevisions(ctx context.Context) (map[string]string, error) {
 }
 
 func (s *Store) applyLocalSession(ctx context.Context, local LocalSession, now time.Time) error {
+	if local.Deferred {
+		_, err := s.db.ExecContext(ctx, `UPDATE sessions SET last_at=MAX(last_at,?),ended_at=0 WHERE local_key=?`, local.Updated, local.Key)
+		return err
+	}
 	if local.Key == "" || local.Revision == "" || local.ID == "" || local.Updated <= 0 {
 		return fmt.Errorf("本地历史缺少身份、修订或更新时间")
 	}

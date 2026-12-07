@@ -9,7 +9,7 @@ const fixture = vi.hoisted(() => ({
   status: { runningChatRound: '', today: { chatCalls: 60 }, extraction: { requestLogsEnabled: true, lastError: '' } }
 }))
 vi.mock('@/features/insights/groupchat/stores/chat', () => ({ useGroupchatStore: () => ({
-  messages: [], members: [{ key: 'gpt', nickname: '卷王', family: 'gpt', summaryCount: 3 }], jobs: [], error: '',
+  messages: [], members: [{ key: 'gpt', nickname: '龙王', family: 'gpt', summaryCount: 3 }, { key: 'gemini', nickname: '咕咕', family: 'gemini', summaryCount: 3 }], jobs: [], error: '',
   settings: fixture.settings, status: fixture.status, poll: fixture.refresh, refresh: vi.fn(), pause: fixture.pause, reset: vi.fn(), earlier: vi.fn()
 }) }))
 vi.mock('@/shared/stores/auth', () => ({ useAuthStore: () => ({ generation: 1, isAuthenticated: true }) }))

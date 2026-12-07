@@ -77,11 +77,13 @@ type CallMetadata struct {
 
 type callLogContext struct {
 	CallMetadata
-	recorded bool
-	sent     bool
+	firstTokenMs int64
+	stream       bool
+	recorded     bool
+	sent         bool
 }
 
-// Call 在选中渠道上发起一次非流式单轮调用。prompt 是 Claude Messages 格式的
+// Call 在选中渠道上发起单轮调用并返回完整文本。prompt 是 Claude Messages 格式的
 // 请求参数（system / messages），由 provider 按渠道 ServiceType 转换为对应上游协议。
 // 渠道由 PickChannel 的规则决定：channelID 为空时自动按四协议优先级复用主链路
 // 编排（prompt.Model 作为分组匹配词参与选路，空模型走兜底分组）；渠道级失败
@@ -246,7 +248,9 @@ type Prompt struct {
 	Messages []PromptMessage
 	Metadata CallMetadata
 	// MaxTokens 为 0 时取 DefaultMaxTokens。
-	MaxTokens int
+	MaxTokens       int
+	ReasoningEffort string
+	Stream          bool
 	// Protocol 为空/chat 时使用对话 API；decisions 使用原生决策格式，systemone 仅兼容旧配置。
 	Protocol string
 	// ChannelKind 限定显式渠道 ID 所属的渠道池。
@@ -477,6 +481,8 @@ func (c *Caller) sendRequest(
 	retried bool,
 ) (*CallResult, error) {
 	trace.sent = false
+	trace.firstTokenMs = 0
+	trace.stream = false
 	timeout := c.timeoutDuration()
 	if c.EnvConfig != nil && c.EnvConfig.Current().EnableRequestLogs && trace.APIType != "cmd_gate" {
 		body, readErr := io.ReadAll(request.Body)
@@ -519,7 +525,19 @@ func (c *Caller) sendRequest(
 		c.recordAttempt(selection, upstream, trace, attemptID, model, baseURL, apiKey, "failed", 0, false, attemptStart, "network", requestErr.Error(), retried, nil)
 		return nil, err
 	}
-	body, readErr := readBoundedResponse(response)
+	defer response.Body.Close()
+	var streamed *types.ClaudeResponse
+	var body []byte
+	var readErr error
+	if response.StatusCode >= 200 && response.StatusCode < 300 && strings.Contains(response.Header.Get("Content-Type"), "text/event-stream") {
+		trace.stream = true
+		streamed, readErr = collectStream(request.Context(), response, upstream.ServiceType, trace, attemptStart)
+		if readErr == nil {
+			body, readErr = codec.MarshalJSONNoEscape(streamed)
+		}
+	} else {
+		body, readErr = readBoundedResponse(response)
+	}
 	_ = response.Body.Close()
 	if readErr == nil && c.EnvConfig != nil && c.EnvConfig.Current().EnableResponseLogs && trace.APIType != "cmd_gate" {
 		logger.RecordTraffic(logger.TrafficLog{
@@ -563,11 +581,11 @@ func (c *Caller) sendRequest(
 		c.recordAttempt(selection, upstream, trace, attemptID, model, baseURL, apiKey, "failed", response.StatusCode, false, attemptStart, "upstream", string(body), retried, nil)
 		return nil, err
 	}
-	claudeResponse, convertErr := convertResponse(&types.ProviderResponse{
-		StatusCode: response.StatusCode,
-		Headers:    response.Header,
-		Body:       body,
-	})
+	claudeResponse := streamed
+	var convertErr error
+	if claudeResponse == nil {
+		claudeResponse, convertErr = convertResponse(&types.ProviderResponse{StatusCode: response.StatusCode, Headers: response.Header, Body: body})
+	}
 	if convertErr != nil {
 		c.recordFinalizeFailure(baseURL, apiKey, selection, metricsRequestID)
 		if !upstreamreq.IsUpstreamErrorEnvelope(body) || upstreamreq.IsEndpointFailure(response.StatusCode, body) {
@@ -674,7 +692,10 @@ func buildClaudeRequestBody(model string, prompt Prompt) ([]byte, error) {
 	request := map[string]any{
 		"model":      model,
 		"max_tokens": maxTokens,
-		"stream":     false,
+		"stream":     prompt.Stream,
+	}
+	if prompt.ReasoningEffort != "" {
+		request["output_config"] = map[string]any{"effort": prompt.ReasoningEffort}
 	}
 	if system := strings.TrimSpace(prompt.System); system != "" {
 		request["system"] = system
@@ -747,7 +768,7 @@ func (c *Caller) recordAttempt(
 		ErrorType:           errorType,
 		ErrorMessage:        truncateBody([]byte(redactCallText(errorMessage, apiKey))),
 		Retried:             retried,
-		Stream:              false,
+		Stream:              trace.stream,
 	}
 	if store := c.ChannelScheduler.GetChannelLogStore(selection.Kind); store != nil {
 		store.Record(&entry)
@@ -776,6 +797,8 @@ func (c *Caller) recordAttempt(
 			StatusCode:          entry.StatusCode,
 			Success:             entry.Success,
 			DurationMs:          entry.DurationMs,
+			FirstTokenMs:        trace.firstTokenMs,
+			Stream:              trace.stream,
 			Model:               entry.Model,
 			ResolvedModel:       entry.Model,
 			InputTokens:         entry.InputTokens,

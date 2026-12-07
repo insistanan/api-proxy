@@ -26,7 +26,6 @@ import (
 	"insistanan/api-proxy/internal/storage/metrics"
 	"insistanan/api-proxy/internal/storage/usageledger"
 	"sync"
-	"sync/atomic"
 )
 
 // app 聚合一次进程运行的全部组件。
@@ -63,8 +62,6 @@ type app struct {
 	extensionsGitAPI      *adminextensions.ExtensionsGitAPI
 	disguiseSyncer        *clients.DisguiseSyncer
 	engine                *gin.Engine
-	adminRequests         atomic.Uint64
-	dashboardRequests     atomic.Uint64
 	cleanups              []appCleanup
 	workers               []appCleanup
 	shutdownOnce          sync.Once

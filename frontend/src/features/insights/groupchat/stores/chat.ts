@@ -75,6 +75,12 @@ export const useGroupchatStore = defineStore('groupchat', () => {
         slow ? groupchat.jobs(signal) : undefined
       ])
       signal.throwIfAborted()
+      // 入群通知和新成员发言不能领先于侧栏；在发布这一批消息前补取成员。
+      const memberKeys = new Set((people?.members ?? members.value).map(member => member.key))
+      const membershipChanged = page.messages.some(message => message.kind === 'system' || (message.memberKey && !memberKeys.has(message.memberKey)))
+      const nextPeople = membershipChanged ? await groupchat.members(signal) : people
+      signal.throwIfAborted()
+      if (nextPeople) members.value = nextPeople.members
       const knownIds = new Set([...messages.value, ...page.messages].map(message => message.id))
       const updates = page.updates.filter(message => knownIds.has(message.id))
       if (page.messages.length || updates.length) {
@@ -82,8 +88,7 @@ export const useGroupchatStore = defineStore('groupchat', () => {
       }
       if (!after) hasMore.value = page.messages.length === PAGE_SIZE
       status.value = nextStatus
-      if (people && nextSettings && failed) {
-        members.value = people.members
+      if (nextSettings && failed) {
         settings.value = nextSettings
         jobs.value = failed.jobs
       }

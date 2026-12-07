@@ -163,14 +163,12 @@ func TestSummary_FailedSessionsDoNotStarveOlderCandidates(t *testing.T) {
 	settings := config.DefaultInsightsSettings()
 	settings.GroupChat.Enabled = true
 	service := testService(t, store, func(context.Context, TextRequest) (TextResult, error) { return TextResult{}, nil }, &settings)
-	now := time.Now().UnixMilli()
+	now := time.Now().Add(-4 * time.Hour).UnixMilli()
 	for i := 0; i < 25; i++ {
 		key := fmt.Sprintf("chat:s%02d", i)
 		seedReviewSession(t, store, key, now-int64(i)*1000)
-		_, err := store.db.Exec(`UPDATE sessions SET ended_at=0 WHERE session_key=?`, key)
-		require.NoError(t, err)
 		if i < 20 {
-			jobID := summaryJobID(key, 3, false)
+			jobID := summaryJobID(key, 3, true)
 			_, err := store.db.Exec(`INSERT INTO jobs(job_id,kind,target,status,error) VALUES(?,'summary',?,'failed','boom')`, jobID, key)
 			require.NoError(t, err)
 		}

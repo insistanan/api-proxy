@@ -41,10 +41,10 @@ func TestChatSchedule_OnlySpeaksWhenDueAndHasReason(t *testing.T) {
 		want   int
 	}{
 		{name: "no-new-material", timed: true},
-		{name: "active", active: true, timed: true, want: 1},
+		{name: "active", active: true, timed: true, want: 2},
 		{name: "active-six-rounds", active: true, rounds: 6, timed: true},
 		{name: "next-round-in-future", active: true, future: true, timed: true},
-		{name: "new-summary", fresh: true, timed: true, want: 1},
+		{name: "new-summary", fresh: true, timed: true, want: 2},
 		{name: "timed-disabled", active: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -58,7 +58,7 @@ func TestChatSchedule_OnlySpeaksWhenDueAndHasReason(t *testing.T) {
 				calls++
 				return TextResult{Text: `{"messages":["今天收工。"],"image":null}`}, nil
 			}, &settings)
-			_, err := store.db.Exec(`INSERT INTO members(member_key,family,top_model,persona,joined_at) VALUES('gpt','gpt','gpt-5','你是卷王',1)`)
+			_, err := store.db.Exec(`INSERT INTO members(member_key,family,top_model,persona,joined_at) VALUES('gpt','gpt','gpt-5','你是龙王',1),('gemini','gemini','gemini-pro','你是咕咕',1)`)
 			require.NoError(t, err)
 			activeUntil, nextAt := int64(0), int64(0)
 			if tc.active {
@@ -87,7 +87,7 @@ func TestChatSchedule_OnlySpeaksWhenDueAndHasReason(t *testing.T) {
 	}
 }
 
-func TestChat_ManualConflictOfflineRetryAndImageThresholds(t *testing.T) {
+func TestChat_SpeechFailureRetryAndImageThresholds(t *testing.T) {
 	ctx := context.Background()
 	store := openTestStore(t, filepath.Join(t.TempDir(), "insights.db"))
 	settings := config.DefaultInsightsSettings()
@@ -108,17 +108,13 @@ func TestChat_ManualConflictOfflineRetryAndImageThresholds(t *testing.T) {
 	}, &settings)
 	_, err := store.db.Exec(`INSERT INTO members(member_key,family,top_model,persona,joined_at) VALUES('gpt','gpt','gpt-5','你是卷王',1)`)
 	require.NoError(t, err)
-	_, err = service.QueueRound(ctx)
+	round := ChatRound{ID: "direct"}
+	_, err = store.db.Exec(`INSERT INTO chat_rounds(round_id,status) VALUES('direct','running')`)
 	require.NoError(t, err)
-	_, err = service.QueueRound(ctx)
-	require.ErrorIs(t, err, ErrConflict)
-	require.NoError(t, service.runRound(ctx, chatSchedule{}, 0, false))
 	member, err := store.member(ctx, "gpt")
 	require.NoError(t, err)
-	require.Contains(t, member.OfflineReason, "test offline")
-	messages, err := store.Messages(ctx, MessageQuery{}, time.Now())
-	require.NoError(t, err)
-	require.Contains(t, messages[0].Content, "掉线了")
+	_, err = service.speak(ctx, round, member, map[string]string{"gpt": "龙王"}, "opening", 1)
+	require.ErrorContains(t, err, "test offline")
 	for _, target := range []int{0, 19, 20, 79, 80} {
 		var count int
 		require.NoError(t, store.db.QueryRow(`SELECT count(*) FROM chat_messages WHERE kind='text'`).Scan(&count))
@@ -127,9 +123,8 @@ func TestChat_ManualConflictOfflineRetryAndImageThresholds(t *testing.T) {
 			require.NoError(t, err)
 			count++
 		}
-		_, err = service.QueueRound(ctx)
+		_, err = service.speak(ctx, round, member, map[string]string{"gpt": "龙王"}, "reply", 1)
 		require.NoError(t, err)
-		require.NoError(t, service.runRound(ctx, chatSchedule{}, 0, false))
 	}
 	member, err = store.member(ctx, "gpt")
 	require.NoError(t, err)

@@ -3,7 +3,6 @@ package insights
 import (
 	"context"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"insistanan/api-proxy/internal/infra/upstreamcontrol"
 	"insistanan/api-proxy/internal/storage/sqlitedb"
 )
 
@@ -42,9 +42,8 @@ func summaryJobID(key string, turns int, ended bool) string {
 
 func (s *Service) scheduleSummaries(ctx context.Context, backfill bool) error {
 	query := `SELECT s.session_key,s.user_turns,s.ended_at,s.local_revision FROM sessions s LEFT JOIN summaries u USING(session_key)
-		WHERE s.subagent=0 AND s.member_key<>'' AND s.user_turns>=3 AND
-		((COALESCE(u.turns_covered,0)=0) OR s.user_turns-COALESCE(u.turns_covered,0)>=5 OR (s.ended_at>0 AND (s.user_turns>COALESCE(u.turns_covered,0) OR s.ended_at<>COALESCE(u.source_ended_at,0) OR s.local_revision<>COALESCE(u.source_revision,''))))`
-	args := []any{}
+		WHERE s.subagent=0 AND s.member_key<>'' AND s.user_turns>=3 AND s.ended_at>0 AND s.last_at<=? AND COALESCE(u.status,'')<>'completed'`
+	args := []any{time.Now().Add(-3 * time.Hour).UnixMilli()}
 	if backfill {
 		query += ` AND s.ended_at>0 AND s.last_at>=?`
 		args = append(args, time.Now().AddDate(0, 0, -7).UnixMilli())
@@ -56,7 +55,7 @@ func (s *Service) scheduleSummaries(ctx context.Context, backfill bool) error {
 		query += ` AND (s.last_at>=? OR s.ended_at>=?)`
 		args = append(args, since, since)
 	}
-	query += ` ORDER BY s.last_at DESC`
+	query += ` ORDER BY (SELECT count(*) FROM summaries WHERE member_key=s.member_key AND status='completed'),s.last_at DESC`
 	rows, err := s.store.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return err
@@ -108,37 +107,24 @@ func (s *Service) generateSummary(ctx context.Context, job Job) error {
 	if err != nil {
 		return err
 	}
+	if detail.Session.EndedAt == 0 || detail.Session.LastAt > time.Now().Add(-3*time.Hour).UnixMilli() {
+		return fmt.Errorf("会话尚未静置满 3 小时")
+	}
 	turns := s.redactTurns(detail.Turns)
 	var previous SummaryContent
-	covered := 0
-	var summarizedEnd int64
-	var summarizedRevision string
-	var raw string
-	err = s.store.db.QueryRowContext(ctx, `SELECT summary_json,turns_covered,source_ended_at,source_revision FROM summaries WHERE session_key=? AND status='completed'`, job.Target).Scan(&raw, &covered, &summarizedEnd, &summarizedRevision)
-	if err != nil && err != sql.ErrNoRows {
+	var completed bool
+	err = s.store.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM summaries WHERE session_key=? AND status='completed')`, job.Target).Scan(&completed)
+	if err != nil {
 		return err
 	}
-	if err == nil {
-		if err := json.Unmarshal([]byte(raw), &previous); err != nil {
-			return err
-		}
-	}
-	if detail.Session.LocalRevision != summarizedRevision {
-		// 活动分支或工具结果可能变化而用户轮数不变，不能沿用旧分支日记。
-		covered, previous = 0, SummaryContent{}
-	}
-	if covered >= len(turns) {
-		if summarizedEnd == detail.Session.EndedAt || len(turns) == 0 {
-			return nil
-		}
-		// 结束时重读末轮，包含抽取器刚补齐的回复和最终结果。
-		covered = len(turns) - 1
+	if completed {
+		return nil
 	}
 	system, err := promptText("summary")
 	if err != nil {
 		return err
 	}
-	batches, err := batchTurns(turns[covered:])
+	batches, err := batchTurns(turns)
 	if err != nil {
 		return err
 	}
@@ -176,7 +162,7 @@ func (s *Service) generateSummary(ctx context.Context, job Job) error {
 		return err
 	}
 	_, err = s.store.db.ExecContext(ctx, `INSERT INTO summaries(session_key,member_key,summary_json,turns_covered,model,status,updated_at,source_ended_at,source_revision) VALUES(?,?,?,?,?,'completed',?,?,?)
-		ON CONFLICT(session_key) DO UPDATE SET member_key=excluded.member_key,summary_json=excluded.summary_json,turns_covered=excluded.turns_covered,model=excluded.model,status='completed',error='',updated_at=excluded.updated_at,source_ended_at=excluded.source_ended_at,source_revision=excluded.source_revision`, job.Target, detail.Session.MemberKey, string(data), len(turns), detail.Session.TopModel, time.Now().UnixMilli(), detail.Session.EndedAt, detail.Session.LocalRevision)
+		ON CONFLICT(session_key) DO UPDATE SET member_key=excluded.member_key,summary_json=excluded.summary_json,turns_covered=excluded.turns_covered,model=excluded.model,status='completed',error='',updated_at=excluded.updated_at,source_ended_at=excluded.source_ended_at,source_revision=excluded.source_revision WHERE summaries.status<>'completed'`, job.Target, detail.Session.MemberKey, string(data), len(turns), detail.Session.TopModel, time.Now().UnixMilli(), detail.Session.EndedAt, detail.Session.LocalRevision)
 	if err != nil {
 		return err
 	}
@@ -341,13 +327,11 @@ func (s *Service) runChatJob(ctx context.Context, kind string, run func(context.
 		return err
 	}
 	err = run(ctx, job)
-	if err != nil && ctx.Err() == nil {
+	if err != nil && ctx.Err() == nil && !errors.Is(err, upstreamcontrol.ErrBackgroundBusy) {
 		log.Printf("[Insights-Job] %s 任务失败: %s", kind, s.redact(err.Error()))
 	}
 	if err := s.store.finishJob(ctx, job, err, s.redact); err != nil {
 		return err
 	}
-	// 每次完成一个后台任务后轮转其他工作，再继续处理积压。
-	s.wake(wakeChatJobs)
 	return nil
 }

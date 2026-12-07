@@ -29,6 +29,9 @@ func messageText(message Message) string {
 }
 
 func readMessages(ctx context.Context, item Session) ([]Message, []string, error) {
+	if item.Agent != "pi" {
+		return readLinearMessages(ctx, item)
+	}
 	var records []gjson.Result
 	err := readJSONL(ctx, item.Source, maxSourceBytes, true, func(record gjson.Result) error {
 		records = append(records, record)
@@ -103,6 +106,45 @@ func readMessages(ctx context.Context, item Session) ([]Message, []string, error
 		}
 	}
 	return messages, notices, nil
+}
+
+// 线性历史逐行解析后即释放原始 JSON，避免原始记录、图片和解析结果同时驻留。
+// 输入总量与保留正文分别限额；大文件中的加密思考不会挤占可读会话预算。
+func readLinearMessages(ctx context.Context, item Session) ([]Message, []string, error) {
+	messages := []Message{}
+	seen := map[string]bool{}
+	model, size, records := "", 0, 0
+	err := readJSONL(ctx, item.Source, 512<<20, true, func(record gjson.Result) error {
+		records++
+		if records > 200000 {
+			return fmt.Errorf("会话记录超过 200000 条，请在原生客户端处理")
+		}
+		if item.Agent == "codex" && record.Get("type").String() == "turn_context" {
+			model = record.Get("payload.model").String()
+		}
+		for _, message := range parseRecord(item.Agent, record) {
+			if len(message.Blocks) == 0 || (message.ID != "" && seen[message.ID]) {
+				continue
+			}
+			if message.Role == "assistant" && message.Model == "" {
+				message.Model = model
+			}
+			if message.ID == "" {
+				message.ID = fmt.Sprintf("message-%d", len(messages))
+			}
+			size += 256 + len(message.ID) + len(message.Model)
+			for _, block := range message.Blocks {
+				size += 128 + len(block.Text) + len(block.Name) + len(block.CallID)
+			}
+			if size > maxSourceBytes {
+				return fmt.Errorf("会话可读正文超过 64 MiB 上限，请在原生客户端处理")
+			}
+			seen[message.ID] = true
+			messages = append(messages, message)
+		}
+		return nil
+	})
+	return messages, nil, err
 }
 
 func parseRecord(agent string, record gjson.Result) []Message {

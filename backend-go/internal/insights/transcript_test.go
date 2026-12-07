@@ -108,8 +108,8 @@ func TestBuildTranscript_SkipsEmptyInputsAndBoundsReply(t *testing.T) {
 
 func TestModelFamily_DefaultNicknamesAndUnknownFamilies(t *testing.T) {
 	for _, test := range []struct{ model, key, nickname string }{
-		{"provider/deepseek-v3", "deepseek", "大肥鱼"}, {"openai/GPT-5", "gpt", "卷王"},
-		{"o3-mini", "gpt", "卷王"}, {"codex-latest", "gpt", "卷王"}, {"Claude-sonnet", "claude", "小C"},
+		{"provider/deepseek-v3", "deepseek", "大肥鱼"}, {"openai/GPT-5", "gpt", "龙王"},
+		{"o3-mini", "gpt", "龙王"}, {"codex-latest", "gpt", "龙王"}, {"Claude-sonnet", "claude", "小C"},
 		{"gemini-3-pro", "gemini", "咕咕嘎嘎"}, {"qwq-32b", "qwen", "千问大小姐"},
 		{"moonshot-v1", "kimi", "月神"}, {"chatglm-4", "glm", "小狐狸"}, {"grok-4", "grok", "小G娘"},
 		{"seed-2", "doubao", "糖宝"}, {"abab-7", "minimax", "小章鱼"},

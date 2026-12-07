@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"insistanan/api-proxy/internal/infra/config"
+	"insistanan/api-proxy/internal/infra/upstreamcontrol"
 	"insistanan/api-proxy/internal/storage/sqlitedb"
 )
 
@@ -39,6 +40,7 @@ func NewService(store *Store, text TextCaller, image ImageCaller, selector Model
 	}
 	defer sqlitedb.Rollback(tx, "Insights")
 	for _, statement := range []string{
+		`UPDATE members SET nickname='龙王' WHERE member_key='gpt' AND nickname='卷王'`,
 		`UPDATE review_tasks SET status='interrupted', error='进程退出，任务未完成' WHERE status IN ('pending','running')`,
 		`UPDATE jobs SET status='interrupted', error='进程退出，任务未完成' WHERE status IN ('pending','running')`,
 		`UPDATE chat_rounds SET status='interrupted', error='进程退出，轮次未完成' WHERE status IN ('pending','running')`,
@@ -52,12 +54,13 @@ func NewService(store *Store, text TextCaller, image ImageCaller, selector Model
 		return nil, err
 	}
 	countedText := func(ctx context.Context, request TextRequest) (TextResult, error) {
-		if request.APIType != "insights_chat" {
-			if _, err := store.db.ExecContext(ctx, `INSERT INTO daily_usage(day,background_calls) VALUES(?,1) ON CONFLICT(day) DO UPDATE SET background_calls=background_calls+1`, time.Now().Format("2006-01-02")); err != nil {
-				return TextResult{}, err
-			}
+		day := time.Now().Format("2006-01-02")
+		result, callErr := text(ctx, request)
+		if request.APIType != "insights_chat" && !errors.Is(callErr, upstreamcontrol.ErrBackgroundBusy) {
+			_, saveErr := store.db.ExecContext(context.WithoutCancel(ctx), `INSERT INTO daily_usage(day,background_calls) VALUES(?,1) ON CONFLICT(day) DO UPDATE SET background_calls=background_calls+1`, day)
+			callErr = errors.Join(callErr, saveErr)
 		}
-		return text(ctx, request)
+		return result, callErr
 	}
 	return &Service{store: store, text: countedText, image: image, selectModel: selector, settings: settings, redact: redact, wakes: [3]chan struct{}{make(chan struct{}, 1), make(chan struct{}, 1), make(chan struct{}, 1)}}, nil
 }
@@ -133,11 +136,7 @@ func (s *Service) loop(ctx context.Context, wake <-chan struct{}, name string, r
 
 func (s *Service) runReviewStep(ctx context.Context) error {
 	scheduleErr := s.scheduleReviews(ctx)
-	handled, reviewErr := s.runNextReview(ctx)
-	// 每份复盘后先处理画像，再回到队列，持续有任务时也不会饿死画像。
-	if handled && reviewErr == nil {
-		s.wake(wakeReview)
-	}
+	_, reviewErr := s.runNextReview(ctx)
 	if ctx.Err() != nil {
 		return nil
 	}
@@ -148,9 +147,6 @@ func (s *Service) QueueReview(ctx context.Context, key, model string) (ReviewTas
 	defer s.mu.Unlock()
 	if s.closed {
 		return ReviewTask{}, fmt.Errorf("服务正在关闭")
-	}
-	if model == "" {
-		model = s.settings().Review.Model
 	}
 	task, err := s.store.EnqueueReview(ctx, key, model, "manual")
 	if err == nil {
@@ -200,6 +196,9 @@ func (s *Service) runNextReview(ctx context.Context) (bool, error) {
 	s.mu.Unlock()
 	if err != nil {
 		status, message := "failed", s.redact(err.Error())
+		if errors.Is(err, upstreamcontrol.ErrBackgroundBusy) {
+			status, message = "pending", "等待上游空闲"
+		}
 		if cancelled {
 			status, message = "cancelled", ""
 		}
@@ -219,8 +218,9 @@ func (s *Service) scheduleReviews(ctx context.Context) error {
 	if !settings.AutoEnabled {
 		return nil
 	}
-	rows, err := s.store.db.QueryContext(ctx, `SELECT session_key FROM sessions s WHERE subagent=0 AND ended_at>0 AND user_turns>=5
-		AND NOT EXISTS(SELECT 1 FROM review_tasks t WHERE t.session_key=s.session_key AND (t.trigger='auto' OR t.status IN ('pending','running'))) ORDER BY last_at LIMIT 200`)
+	rows, err := s.store.db.QueryContext(ctx, `SELECT session_key FROM sessions s WHERE subagent=0 AND ended_at>0 AND last_at<=? AND user_turns>=5
+		AND NOT EXISTS(SELECT 1 FROM review_reports r WHERE r.session_key=s.session_key)
+		AND NOT EXISTS(SELECT 1 FROM review_tasks t WHERE t.session_key=s.session_key AND (t.trigger='auto' OR t.status IN ('pending','running'))) ORDER BY last_at LIMIT 200`, time.Now().Add(-3*time.Hour).UnixMilli())
 	if err != nil {
 		return err
 	}
@@ -239,7 +239,7 @@ func (s *Service) scheduleReviews(ctx context.Context) error {
 		return errors.Join(err, closeErr)
 	}
 	for _, key := range keys {
-		if _, err := s.store.EnqueueReview(ctx, key, settings.Model, "auto"); err != nil && !errors.Is(err, ErrConflict) {
+		if _, err := s.store.EnqueueReview(ctx, key, "", "auto"); err != nil && !errors.Is(err, ErrConflict) {
 			return err
 		}
 	}

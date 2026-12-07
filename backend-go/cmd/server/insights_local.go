@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
+	"time"
 
 	"insistanan/api-proxy/internal/clients/history"
 	"insistanan/api-proxy/internal/insights"
@@ -26,7 +28,13 @@ func (s insightsLogSource) ReadLocal(ctx context.Context, revisions map[string]s
 		}
 	}
 	for _, item := range listing.Sessions {
-		if item.Subagent {
+		if item.Subagent || revisions[item.Key] == insights.LocalAnalysisComplete {
+			continue
+		}
+		if item.Updated > time.Now().Add(-3*time.Hour).UnixMilli() {
+			if err := visit(insights.LocalSession{Key: item.Key, Updated: item.Updated, Deferred: true}); err != nil {
+				return err
+			}
 			continue
 		}
 		snapshot, err := s.history.ReadSnapshot(ctx, item.Key, revisions[item.Key])
@@ -52,7 +60,7 @@ func localInsightSession(snapshot history.Snapshot) insights.LocalSession {
 	counts := map[string]int{}
 	for _, original := range snapshot.Messages {
 		message := insights.Message{Role: original.Role, Model: original.Model, At: original.Time}
-		if original.Role == "assistant" && original.Model != "" {
+		if original.Role == "assistant" && original.Model != "" && !strings.HasPrefix(original.Model, "<") {
 			counts[original.Model]++
 		}
 		for _, block := range original.Blocks {

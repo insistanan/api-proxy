@@ -149,8 +149,8 @@ func (s *Store) enqueueRound(ctx context.Context, trigger string, limit int, now
 	if used >= limit {
 		return round, ErrDailyLimit
 	}
-	if members == 0 {
-		return round, fmt.Errorf("%w: 大家还在整理日记，暂时没有可发言的成员", ErrInvalidInput)
+	if members < 2 {
+		return round, fmt.Errorf("%w: 至少需要两名成员才能聊天，其他成员还在整理日记", ErrInvalidInput)
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO chat_rounds(round_id,trigger,status,started_at) VALUES(?,?,'pending',?)`, id, trigger, now.UnixMilli())
 	if err != nil {
@@ -184,6 +184,21 @@ func (s *Store) reserveChatCall(ctx context.Context, roundID string, limit int, 
 		return ErrDailyLimit
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE chat_rounds SET calls=calls+1 WHERE round_id=?`, roundID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (s *Store) releaseChatCall(ctx context.Context, roundID string, reservedAt time.Time) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer sqlitedb.Rollback(tx, "Insights")
+	if _, err := tx.ExecContext(ctx, `UPDATE daily_usage SET chat_calls=MAX(0,chat_calls-1) WHERE day=?`, reservedAt.Format("2006-01-02")); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE chat_rounds SET calls=MAX(0,calls-1) WHERE round_id=?`, roundID); err != nil {
 		return err
 	}
 	return tx.Commit()

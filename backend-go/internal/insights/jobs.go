@@ -3,7 +3,9 @@ package insights
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
+	"insistanan/api-proxy/internal/infra/upstreamcontrol"
 	"time"
 )
 
@@ -26,10 +28,15 @@ func (s *Store) enqueueJob(ctx context.Context, id, kind, target string) (bool, 
 }
 func (s *Store) claimJob(ctx context.Context, kind string) (Job, error) {
 	var job Job
+	if _, err := s.db.ExecContext(ctx, `UPDATE jobs SET status='completed',error='会话已完成分析，跳过重复任务' WHERE kind='summary' AND status='pending' AND EXISTS(SELECT 1 FROM summaries WHERE session_key=jobs.target AND status='completed')`); err != nil {
+		return job, err
+	}
 	// 单个 UPDATE 在清空事务前后只会取得仍存在的任务，删除后不能调用模型。
-	err := s.db.QueryRowContext(ctx, `UPDATE jobs SET status='running',error='',attempted_at=? WHERE job_id=(SELECT job_id FROM jobs WHERE kind=? AND status='pending' ORDER BY attempted_at,job_id LIMIT 1) AND status='pending'
+	err := s.db.QueryRowContext(ctx, `UPDATE jobs SET status='running',error='',attempted_at=? WHERE job_id=(SELECT j.job_id FROM jobs j LEFT JOIN sessions s ON s.session_key=j.target WHERE j.kind=? AND j.status='pending'
+		AND (j.kind<>'summary' OR (s.subagent=0 AND s.ended_at>0 AND s.last_at<=? AND NOT EXISTS(SELECT 1 FROM summaries u WHERE u.session_key=j.target AND u.status='completed')))
+		ORDER BY (SELECT count(*) FROM summaries u WHERE u.member_key=s.member_key AND u.status='completed'),j.attempted_at,j.job_id LIMIT 1) AND status='pending'
 		AND ((kind='summary' AND EXISTS(SELECT 1 FROM sessions WHERE session_key=jobs.target AND subagent=0))
-		OR (kind IN ('persona','avatar') AND EXISTS(SELECT 1 FROM members WHERE member_key=jobs.target))) RETURNING job_id,kind,target,status,error,attempted_at`, time.Now().UnixMilli(), kind).
+		OR (kind IN ('persona','avatar') AND EXISTS(SELECT 1 FROM members WHERE member_key=jobs.target))) RETURNING job_id,kind,target,status,error,attempted_at`, time.Now().UnixMilli(), kind, time.Now().Add(-3*time.Hour).UnixMilli()).
 		Scan(&job.ID, &job.Kind, &job.Target, &job.Status, &job.Error, &job.AttemptedAt)
 	if err == sql.ErrNoRows {
 		return job, ErrNotFound
@@ -40,6 +47,9 @@ func (s *Store) finishJob(ctx context.Context, job Job, taskErr error, redact fu
 	status, message := "completed", ""
 	if taskErr != nil {
 		status, message = "failed", redact(taskErr.Error())
+		if errors.Is(taskErr, upstreamcontrol.ErrBackgroundBusy) {
+			status, message = "pending", "等待上游空闲"
+		}
 		if ctx.Err() != nil {
 			status = "interrupted"
 		}

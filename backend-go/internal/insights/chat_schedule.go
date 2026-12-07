@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"insistanan/api-proxy/internal/infra/upstreamcontrol"
 	"insistanan/api-proxy/internal/storage/sqlitedb"
 )
 
@@ -173,6 +174,9 @@ func (s *Service) finishRound(ctx context.Context, round ChatRound, state chatSc
 	status, message := "completed", ""
 	if success == 0 {
 		status = "failed"
+		if errors.Is(runErr, upstreamcontrol.ErrBackgroundBusy) {
+			status = "pending"
+		}
 	}
 	if runErr != nil {
 		message = s.redact(runErr.Error())
@@ -194,7 +198,7 @@ func (s *Service) finishRound(ctx context.Context, round ChatRound, state chatSc
 	if active {
 		values["chat_active_rounds"] = fmt.Sprint(state.ActiveRounds + 1)
 	}
-	if round.Trigger == "welcome" {
+	if round.Trigger == "welcome" && status != "pending" {
 		queue, err := readMeta(ctx, tx, "chat_welcome_member")
 		if err != nil {
 			return err

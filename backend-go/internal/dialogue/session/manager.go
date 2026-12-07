@@ -48,8 +48,6 @@ type SessionManager struct {
 	stopCh            chan struct{}
 	doneCh            chan struct{}
 	stopOnce          sync.Once
-	timingMu          sync.Mutex
-	timings           CommitTimings
 }
 
 func NewPersistentSessionManager(path string, maxAge time.Duration, maxMessages int, maxTokens int) (*SessionManager, error) {
@@ -322,8 +320,6 @@ func (sm *SessionManager) commitSnapshot(ctx context.Context, current *Session, 
 	if current == nil {
 		return fmt.Errorf("会话快照不能为空")
 	}
-	var timing CommitTimings
-	defer sm.recordCommitTimings(&timing)
 	next := *current
 	replace = replace || respitems.ResponsesItemsContainCompaction(items)
 	if replace {
@@ -350,14 +346,12 @@ func (sm *SessionManager) commitSnapshot(ctx context.Context, current *Session, 
 	next.Version++
 	// 所有历史编码在全局锁外完成，失败不会留下任何半更新状态。
 	// 非 replace 的合并只在旧历史末尾追加，普通续轮只编码新增条目。
-	encodingStart := time.Now()
 	var write historyWrite
 	if !replace {
 		write.base = len(current.Messages)
 	}
 	var err error
 	write.items, err = encodeHistoryItems(next.Messages[write.base:], write.base)
-	timing.Encoding = time.Since(encodingStart)
 	if err != nil {
 		return err
 	}
@@ -373,12 +367,8 @@ func (sm *SessionManager) commitSnapshot(ctx context.Context, current *Session, 
 	// 所有权随提交转移：调用方快照本就是请求独占的深拷贝（缓存命中 cloneSession，
 	// 冷加载直接移交），新增 items 同样归请求所有，Commit 后不得再改动其中的容器。
 	// 合并数组由 MergeResponsesItemsDedup 新建，缓存直接发布，不再整份深拷贝。
-	lockStart := time.Now()
-	lockAttempted := false
 	err = sm.withConversation(ctx, next.ConversationID, func() error {
 		lockErr := sm.mu.LockContext(ctx)
-		timing.LockWait = time.Since(lockStart)
-		lockAttempted = true
 		if lockErr != nil {
 			return lockErr
 		}
@@ -391,9 +381,7 @@ func (sm *SessionManager) commitSnapshot(ctx context.Context, current *Session, 
 			alias = conversation.ResponseAliasKey(responseID)
 		}
 		if sm.store != nil {
-			sqliteStart := time.Now()
 			commitErr := sm.store.commit(ctx, &next, write, current.Version, replace, responseID, owner, alias)
-			timing.SQLite = time.Since(sqliteStart)
 			if commitErr != nil {
 				return commitErr
 			}
@@ -427,9 +415,6 @@ func (sm *SessionManager) commitSnapshot(ctx context.Context, current *Session, 
 		sm.pruneCacheLocked("")
 		return nil
 	})
-	if !lockAttempted {
-		timing.LockWait = time.Since(lockStart)
-	}
 	return err
 }
 

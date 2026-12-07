@@ -61,7 +61,10 @@ func TestReviews_PersistSuccessKeepOldReportOnFailureAndCancelByID(t *testing.T)
 	require.Equal(t, task.ID, report.TaskID)
 	require.Equal(t, 3, report.TurnsCovered)
 	fail = true
-	second, err := service.QueueReview(ctx, "chat:s", "")
+	_, err = service.QueueReview(ctx, "chat:s", "")
+	require.ErrorIs(t, err, ErrConflict)
+	seedReviewSession(t, store, "chat:failed", time.Now().UnixMilli())
+	second, err := service.QueueReview(ctx, "chat:failed", "")
 	require.NoError(t, err)
 	_, err = service.runNextReview(ctx)
 	require.NoError(t, err)
@@ -80,7 +83,7 @@ func TestReviews_PersistSuccessKeepOldReportOnFailureAndCancelByID(t *testing.T)
 	}
 	require.True(t, foundFailed)
 	settings.Review.Model = "default-model"
-	third, err := service.QueueReview(ctx, "chat:s", "explicit-model")
+	third, err := service.QueueReview(ctx, "chat:failed", "explicit-model")
 	require.NoError(t, err)
 	require.Equal(t, "explicit-model", third.Model)
 	require.NoError(t, service.CancelReview(ctx, third.ID))
@@ -165,7 +168,7 @@ func TestChat_DiariesPersonaBudgetAndPartialImageFailure(t *testing.T) {
 	store := openTestStore(t, filepath.Join(t.TempDir(), "insights.db"))
 	settings := config.DefaultInsightsSettings()
 	settings.GroupChat.Enabled = true
-	settings.GroupChat.DailyCallLimit = 2
+	settings.GroupChat.DailyCallLimit = 4
 	service := testService(t, store, func(_ context.Context, r TextRequest) (TextResult, error) {
 		switch r.APIType {
 		case "insights_summary":
@@ -183,7 +186,7 @@ func TestChat_DiariesPersonaBudgetAndPartialImageFailure(t *testing.T) {
 	}, &settings)
 	now := time.Now()
 	for _, key := range []string{"chat:a", "chat:b", "chat:c"} {
-		seedReviewSession(t, store, key, now.UnixMilli())
+		seedReviewSession(t, store, key, now.Add(-4*time.Hour).UnixMilli())
 	}
 	require.NoError(t, service.syncMembers(ctx))
 	require.NoError(t, service.scheduleSummaries(ctx, true))
@@ -206,6 +209,8 @@ func TestChat_DiariesPersonaBudgetAndPartialImageFailure(t *testing.T) {
 		_, err = store.insertMessage(ctx, "", "text", "gpt", "历史消息", "")
 		require.NoError(t, err)
 	}
+	_, err = store.db.Exec(`INSERT INTO members(member_key,family,top_model,persona,joined_at) VALUES('gemini','gemini','gemini-pro','人设',1)`)
+	require.NoError(t, err)
 	round, err := service.QueueRound(ctx)
 	require.NoError(t, err)
 	state, err := store.chatSchedule(ctx)
@@ -215,7 +220,7 @@ func TestChat_DiariesPersonaBudgetAndPartialImageFailure(t *testing.T) {
 	var calls int
 	require.NoError(t, store.db.QueryRow(`SELECT status,calls,error FROM chat_rounds WHERE round_id=?`, round.ID).Scan(&status, &calls, &roundError))
 	require.Equal(t, "completed", status)
-	require.Equal(t, 2, calls)
+	require.Equal(t, 4, calls)
 	require.Contains(t, roundError, "生图不可用")
 	require.NoError(t, store.db.QueryRow(`SELECT offline_reason FROM members WHERE member_key='gpt'`).Scan(&offline))
 	require.Empty(t, offline)
@@ -227,9 +232,9 @@ func TestChat_DiariesPersonaBudgetAndPartialImageFailure(t *testing.T) {
 	require.NoError(t, store.ClearChat(ctx, "清空群聊"))
 	usage, err := store.Status(ctx, time.Now())
 	require.NoError(t, err)
-	require.Equal(t, 2, usage.Today.ChatCalls)
+	require.Equal(t, 4, usage.Today.ChatCalls)
 }
-func TestSummary_RefreshesFinalReplyWithoutNewUserTurns(t *testing.T) {
+func TestSummary_WaitsForIdleAndThenRecordsOnlyOnce(t *testing.T) {
 	ctx := context.Background()
 	store := openTestStore(t, filepath.Join(t.TempDir(), "insights.db"))
 	settings := config.DefaultInsightsSettings()
@@ -237,13 +242,13 @@ func TestSummary_RefreshesFinalReplyWithoutNewUserTurns(t *testing.T) {
 	calls := 0
 	service := testService(t, store, func(_ context.Context, request TextRequest) (TextResult, error) {
 		calls++
-		if calls == 2 {
+		if calls == 1 {
 			require.Contains(t, request.Input, `"ended":true`)
 			require.Contains(t, request.Input, "最终回复")
 		}
 		return TextResult{Text: `{"goal":"修复分页","progress":"进展","stuck":"","roasts":[],"praises":[],"mood":"轻松","outcome":"done"}`}, nil
 	}, &settings)
-	seedReviewSession(t, store, "chat:final", time.Now().UnixMilli())
+	seedReviewSession(t, store, "chat:final", time.Now().Add(-4*time.Hour).UnixMilli())
 	_, err := store.db.Exec(`UPDATE sessions SET ended_at=0 WHERE session_key='chat:final'`)
 	require.NoError(t, err)
 	require.NoError(t, service.scheduleSummaries(ctx, false))
@@ -256,7 +261,7 @@ func TestSummary_RefreshesFinalReplyWithoutNewUserTurns(t *testing.T) {
 	require.NoError(t, service.runChatJob(ctx, "summary", service.generateSummary))
 	require.NoError(t, service.scheduleSummaries(ctx, false))
 	require.NoError(t, service.runChatJob(ctx, "summary", service.generateSummary))
-	require.Equal(t, 2, calls)
+	require.Equal(t, 1, calls)
 }
 
 func TestReview_MultiBatchMergeKeepsItemsAndUpdatesProgress(t *testing.T) {

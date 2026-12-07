@@ -310,10 +310,6 @@ func (r *responsesStreamRun) processEvents(events []string) (usage *types.Usage,
 		}
 		r.trackContentPhase(info.kind)
 		terminal := isResponsesTerminalType(info.kind)
-		var terminalAt time.Time
-		if terminal {
-			terminalAt = time.Now()
-		}
 		eventToSend, err := r.prepareEventForClient(event, info.kind)
 		if err != nil {
 			return nil, err
@@ -344,18 +340,12 @@ func (r *responsesStreamRun) processEvents(events []string) (usage *types.Usage,
 			deliveredTerminal = isResponsesTerminalType(responsesEventType(eventToSend))
 		}
 		if deliveredTerminal {
-			if terminalAt.IsZero() {
-				terminalAt = time.Now()
-			}
 			r.sessionCollector.consumeEvent(eventToSend)
 			if err := r.commitStream(false); err != nil {
 				return r.upstreamUsage.snapshot(false), err
 			}
 		}
 		if r.writeEvent(eventToSend, deliveredTerminal) {
-			if deliveredTerminal {
-				r.in.SessionManager.ObserveTerminalWrite(time.Since(terminalAt))
-			}
 			if r.sessionCollector.output.HasCompletedTool() {
 				r.toolCallDelivered = true
 			}
