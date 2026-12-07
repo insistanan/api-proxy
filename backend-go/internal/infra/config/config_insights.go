@@ -13,10 +13,10 @@ type InsightsSettings struct {
 	GroupChat InsightsGroupChatSettings `json:"groupChat"`
 }
 
-// InsightsReviewSettings 控制自动复盘与复盘模型覆盖。
+// InsightsReviewSettings 控制自动复盘与用户画像模型。
 type InsightsReviewSettings struct {
 	AutoEnabled bool `json:"autoEnabled"`
-	// Model 为空时按会话的主力模型复盘；非空时覆盖所有复盘调用。
+	// Model 指定用户画像模型；会话复盘使用会话自身模型。
 	Model string `json:"model"`
 }
 
@@ -36,7 +36,7 @@ func DefaultInsightsSettings() InsightsSettings {
 			Enabled:         false,
 			TimedSpeech:     true,
 			IntervalMinutes: 30,
-			DailyCallLimit:  60,
+			DailyCallLimit:  100,
 		},
 	}
 }

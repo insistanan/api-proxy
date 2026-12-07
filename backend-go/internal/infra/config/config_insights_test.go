@@ -17,8 +17,8 @@ func TestInsightsDefaults_PreserveExplicitValues(t *testing.T) {
 	}{
 		{"missing", "", DefaultInsightsSettings(), true},
 		{"partial", `{"review":{"autoEnabled":true,"model":" claude "}}`, InsightsSettings{Review: InsightsReviewSettings{AutoEnabled: true, Model: "claude"}, GroupChat: DefaultInsightsSettings().GroupChat}, true},
-		{"disabledTimer", `{"groupChat":{"timedSpeech":false}}`, InsightsSettings{GroupChat: InsightsGroupChatSettings{IntervalMinutes: 30, DailyCallLimit: 60}}, true},
-		{"explicitZero", `{"groupChat":{"intervalMinutes":0}}`, InsightsSettings{GroupChat: InsightsGroupChatSettings{TimedSpeech: true, DailyCallLimit: 60}}, false},
+		{"disabledTimer", `{"groupChat":{"timedSpeech":false}}`, InsightsSettings{GroupChat: InsightsGroupChatSettings{IntervalMinutes: 30, DailyCallLimit: 100}}, true},
+		{"explicitZero", `{"groupChat":{"intervalMinutes":0}}`, InsightsSettings{GroupChat: InsightsGroupChatSettings{TimedSpeech: true, DailyCallLimit: 100}}, false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			var settings InsightsSettings

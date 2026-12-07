@@ -257,7 +257,7 @@ func (s *Service) generatePersona(ctx context.Context, job Job) error {
 	if err != nil {
 		return err
 	}
-	input, err := json.Marshal(map[string]any{"family": member.Family, "model": member.TopModel, "display_name": member.DisplayName, "previous": member.Persona, "summaries": summaries})
+	input, err := json.Marshal(map[string]any{"nickname": memberName(member), "previous": member.Persona, "summaries": summaries})
 	if err != nil {
 		return err
 	}

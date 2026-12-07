@@ -5,23 +5,19 @@
       <section class="space-y-3">
         <h3 class="font-semibold">对话复盘</h3>
         <label class="flex items-center gap-2"><input v-model="draft.review.autoEnabled" type="checkbox" class="size-4 accent-primary" /> 自动复盘已结束的会话</label>
-        <p class="text-sm text-muted-foreground">会话结束且包含至少 5 条提问时，自动生成一次报告。复盘会调用模型并产生用量。</p>
-        <UiInput v-model="draft.review.model" label="用户画像模型" placeholder="留空自动选择；会话分析使用会话自身模型" />
+        <p class="text-sm text-muted-foreground">自动生成会话复盘，会产生模型用量。</p>
+        <UiInput v-model="draft.review.model" label="用户画像模型" placeholder="留空自动选择" />
       </section>
       <section class="space-y-3 border-t border-border pt-4">
         <h3 class="font-semibold">主人不在家</h3>
         <label class="flex items-center gap-2"><input v-model="draft.groupChat.enabled" type="checkbox" class="size-4 accent-primary" /> 启用群聊</label>
-        <p class="text-sm text-muted-foreground">让模型根据与你的对话自动聊天。开启后会调用模型整理工作日记、生成成员和聊天内容，并产生用量。</p>
+        <p class="text-sm text-muted-foreground">让成员根据与你的经历自动聊天，会产生模型用量。</p>
         <label class="flex items-center gap-2"><input v-model="draft.groupChat.timedSpeech" type="checkbox" class="size-4 accent-primary" /> 定时发言</label>
         <div class="grid gap-3 sm:grid-cols-2">
           <UiInput v-model.number="draft.groupChat.intervalMinutes" type="number" min="5" max="1440" label="发言间隔（分钟）" />
           <UiInput v-model.number="draft.groupChat.dailyCallLimit" type="number" min="1" max="1000" label="每日群聊调用上限" />
         </div>
         <p class="text-sm text-muted-foreground">上限包含发言和配图调用，不包含工作日记、人设与头像生成。</p>
-        <details class="text-sm text-muted-foreground">
-          <summary class="cursor-pointer">发言频率说明</summary>
-          <p class="mt-2">实际间隔会在设定值上下浮动 30%。开启群聊或新成员加入后的两小时内，发言会更频繁。</p>
-        </details>
         <p v-if="status" class="text-sm">今日群聊调用 {{ status.today.chatCalls }} 次 · 日记等后台调用 {{ status.today.backgroundCalls }} 次 · 已收录 {{ status.sessions }} 段会话</p>
         <slot name="jobs"></slot>
       </section>

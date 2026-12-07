@@ -45,7 +45,7 @@
               </div>
               <h3 class="text-lg font-semibold">{{ enabled ? (store.members.length ? '还没有聊天消息' : '等待成员加入') : '群聊尚未开启' }}</h3>
               <p class="mt-3 text-sm leading-7 text-muted-foreground">
-                {{ enabled ? (store.members.length ? '点击下方「让大家聊几句」开始聊天。' : '支持从五种本地 Agent 历史及网关会话整理日记。会话静置满 3 小时后生成一次日记，同一模型家族积累 3 篇日记后加入群聊。') : '开启后，模型会根据与你的对话聊聊工作近况。' }}
+                {{ enabled ? (store.members.length ? '点击下方「让大家聊几句」开始聊天。' : '成员正在准备，稍后再来看看。') : '开启后，成员会聊聊与你的经历。' }}
               </p>
               <UiButton v-if="!enabled" variant="tonal" class="mt-5" @click="settingsOpen = true">开启群聊</UiButton>
             </template>
@@ -85,14 +85,17 @@
     </AppDialog>
     <InsightsSettingsDialog v-model="settingsOpen" scope="chat" @changed="store.refresh()" @cleared="cleared">
       <template #jobs>
-        <div v-if="store.jobs.length" class="space-y-3">
-          <h4 class="text-sm font-semibold">需要处理的后台任务</h4>
-          <div v-for="job in store.jobs" :key="job.id" class="rounded-control bg-muted p-3 text-sm">
-            <p>{{ jobLabels[job.kind] || job.kind }} · {{ job.target }}</p>
-            <p class="my-2 break-words text-xs text-destructive">{{ job.error }}</p>
-            <UiButton size="small" variant="outlined" :disabled="acting || !enabled" @click="retry(job.id)">重试</UiButton>
+        <details v-if="store.jobs.length" class="rounded-control border border-border p-3 text-sm">
+          <summary class="cursor-pointer text-muted-foreground">{{ store.jobs.length }} 项后台任务未完成 · 查看与重试</summary>
+          <div class="mt-3 max-h-64 space-y-2 overflow-y-auto">
+            <details v-for="(job, index) in store.jobs" :key="job.id" class="rounded-control bg-muted p-3">
+              <summary class="cursor-pointer">{{ jobLabels[job.kind] || job.kind }} {{ index + 1 }} · 查看详情</summary>
+              <p class="mt-2 break-all text-xs text-muted-foreground">任务对象：{{ job.target }}</p>
+              <pre class="my-2 max-h-32 overflow-auto whitespace-pre-wrap break-words text-xs text-muted-foreground">{{ job.error }}</pre>
+              <UiButton size="small" variant="outlined" :disabled="acting || !enabled" @click="retry(job.id)">重试此任务</UiButton>
+            </details>
           </div>
-        </div>
+        </details>
       </template>
     </InsightsSettingsDialog>
   </div>

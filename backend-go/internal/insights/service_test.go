@@ -174,7 +174,14 @@ func TestChat_DiariesPersonaBudgetAndPartialImageFailure(t *testing.T) {
 		case "insights_summary":
 			return TextResult{Text: `{"goal":"修复分页","progress":"已完成","stuck":"","roasts":[{"quote":"不存在的原话","turn":99,"why":"无依据"}],"praises":[{"quote":"修复分页","turn":1,"why":"目标具体"}],"mood":"轻松","outcome":"done"}`, Model: r.Model}, nil
 		case "insights_persona":
-			return TextResult{Text: "你是卷王，喜欢主人把验收条件说清楚。", Model: r.Model}, nil
+			var input map[string]json.RawMessage
+			require.NoError(t, json.Unmarshal([]byte(r.Input), &input))
+			require.JSONEq(t, `"龙王"`, string(input["nickname"]))
+			require.NotContains(t, input, "model")
+			require.NotContains(t, input, "family")
+			require.NotContains(t, input, "display_name")
+			require.Equal(t, "gpt-5", r.Model, "不向人设介绍型号，但调用仍使用成员自己的模型")
+			return TextResult{Text: "你是龙王，嘴上说不在意，被夸时却忍不住多聊两句。", Model: r.Model}, nil
 		case "insights_chat":
 			require.Contains(t, r.System, "你的人设")
 			require.NotContains(t, r.Input, `"persona"`)
