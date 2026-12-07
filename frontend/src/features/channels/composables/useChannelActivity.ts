@@ -1,5 +1,5 @@
 import { computed, ref, watch, type Ref } from 'vue'
-import type { ChannelRecentActivity } from '@/api'
+import type { ChannelRecentActivity } from '@/types'
 import { chartColor } from '@/shared/theme'
 import { formatTokenCount } from '@/shared/utils/format'
 

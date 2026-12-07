@@ -76,7 +76,8 @@ import UiSpinner from '@/shared/ui/feedback/Spinner.vue'
 import UiInput from '@/shared/ui/field/Input.vue'
 import UiSelect from '@/shared/ui/select/Select.vue'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, toRefs, watch } from 'vue'
-import { api, type LogAPIType, type RequestStatsDrill, type RequestStatsParams, type RequestStatsResponse, type StatsDuration } from '@/api'
+import type { LogAPIType, RequestStatsDrill, RequestStatsParams, RequestStatsResponse, StatsDuration } from '@/types'
+import { observabilityApi } from '@/api/observability'
 import type { RequestStatsDimensionSort } from '@/types/metrics'
 import StatsMetricCards from '@/features/observability/components/stats/StatsMetricCards.vue'
 import StatsTrendChart, { type StatsTrendMode } from '@/features/observability/components/stats/StatsTrendChart.vue'
@@ -187,7 +188,7 @@ async function loadStats(silent = false) {
   errorMessage.value = ''
   try {
     const filters = dimensionQuery(dimensions)
-    const result = await api.getRequestStats(queryParams(filters), controller.signal)
+    const result = await observabilityApi.getRequestStats(queryParams(filters), controller.signal)
     if (current === revision) {
       loaded.value = { result, filters }
       lastUpdated.value = Date.now()

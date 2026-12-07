@@ -192,7 +192,8 @@ import UiSelect from '@/shared/ui/select/Select.vue'
 // 其余元数据由后端固定骨架生成（推理档位 low/high/max、priority=99、search_tool=false），
 // 指令模板（model_messages）由后端从内置清单复制，满足 Codex 0.144+ 的硬性校验。
 import { computed, reactive, ref, watch } from 'vue'
-import { api, type CodexCatalogModel, type CodexSettings, type SaveCodexModelCatalog } from '@/api'
+import type { CodexCatalogModel, CodexSettings, SaveCodexModelCatalog } from '@/types'
+import { clientConfigApi } from '@/api/clients'
 import { useToast } from '@/shared/composables/useToast'
 import ConfirmDialog from '@/shared/components/overlay/ConfirmDialog.vue'
 import AppDialog from '@/shared/components/overlay/AppDialog.vue'
@@ -328,7 +329,7 @@ const saveModel = async () => {
       contextWindow: form.contextWindow,
       defaultReasoningLevel: form.defaultReasoningLevel
     }
-    const response = await api.saveCodexModelCatalog(payload)
+    const response = await clientConfigApi.saveCodexModelCatalog(payload)
     showToast(`已保存到 ${response.modelsPath}`, 'success')
     closeForm()
     emit('saved')
@@ -353,7 +354,7 @@ const saveDefault = async () => {
     } else if (props.settings?.modelReasoningEffort) {
       payload.clearReasoningEffort = true
     }
-    const response = await api.saveCodexModelCatalog(payload)
+    const response = await clientConfigApi.saveCodexModelCatalog(payload)
     showToast(`已写入 ${response.configPath}`, 'success')
     emit('saved')
   } catch (saveError) {
@@ -375,7 +376,7 @@ const deleteModel = (model: CodexCatalogModel) => {
 const removeModel = async (model: CodexCatalogModel, revision: string) => {
   deletingSlug.value = model.slug
   try {
-    const response = await api.saveCodexModelCatalog({ action: 'delete', slug: model.slug, revision })
+    const response = await clientConfigApi.saveCodexModelCatalog({ action: 'delete', slug: model.slug, revision })
     showToast(`已从 ${response.modelsPath} 删除`, 'success')
     if (form.visible && form.editing && form.slug === model.slug) closeForm()
     emit('saved')

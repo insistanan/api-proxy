@@ -61,7 +61,7 @@ import UiBadge from '@/shared/ui/feedback/Badge.vue'
 import UiProgress from '@/shared/ui/feedback/Progress.vue'
 import JsonPreviewTrigger from '@/shared/components/data/JsonPreviewTrigger.vue'
 import AppDialog from '@/shared/components/overlay/AppDialog.vue'
-import type { BlockedLogEntry } from '@/api'
+import type { BlockedLogEntry } from '@/types'
 import {
   apiTypeLabel,
   blockTypeColor,

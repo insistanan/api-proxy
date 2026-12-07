@@ -255,7 +255,8 @@ import AgentPromptCard from '@/features/clients/components/AgentPromptCard.vue'
 import ToolInstallBanner from '@/features/clients/components/ToolInstallBanner.vue'
 import ConfirmDialog from '@/shared/components/overlay/ConfirmDialog.vue'
 import EmptyState from '@/shared/components/feedback/EmptyState.vue'
-import { api, type OpenCodeConfig, type OpenCodeProtocol, type OpenCodeProvider, type OpenCodeVariant, type SaveOpenCodeProvider, type ApiTab } from '@/api'
+import type { OpenCodeConfig, OpenCodeProtocol, OpenCodeProvider, OpenCodeVariant, SaveOpenCodeProvider, ApiTab } from '@/types'
+import { clientConfigApi } from '@/api/clients'
 import ProxyProtocolPicker from '@/features/clients/components/ProxyProtocolPicker.vue'
 import { useProxyProtocolPick } from '@/features/clients/composables/useProxyProtocolPick'
 import { useProxyModelImport } from '@/features/clients/composables/useProxyModelImport'
@@ -425,7 +426,7 @@ const loadConfig = async () => {
   loading.value = true
   loadError.value = ''
   try {
-    const loaded = await api.getOpenCodeConfig()
+    const loaded = await clientConfigApi.getOpenCodeConfig()
     applyLoadedConfig(loaded)
   } catch (error) {
     loadError.value = error instanceof Error ? error.message : '加载 OpenCode 配置失败'
@@ -582,12 +583,12 @@ const saveConfig = async () => {
   saving.value = true
   try {
     const payload = { providers: providers.value.map(prepareProvider), revision: config.value.revision }
-    const response = await api.saveOpenCodeConfig(payload)
+    const response = await clientConfigApi.saveOpenCodeConfig(payload)
     config.value.revision = response.revision
     markSaved()
     showToast(`已保存到 ${response.path}`, 'success')
     try {
-      applyLoadedConfig(await api.getOpenCodeConfig())
+      applyLoadedConfig(await clientConfigApi.getOpenCodeConfig())
     } catch (error) {
       requireReload()
       showToast(`配置已保存，但刷新失败: ${error instanceof Error ? error.message : '未知错误'}。请刷新查看实际状态，请勿重复提交`, 'warning')

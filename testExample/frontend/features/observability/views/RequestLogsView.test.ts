@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createSSRApp, type Ref, type SetupContext } from 'vue'
 import { renderToString } from '@vue/server-renderer'
 import { createPinia, setActivePinia } from 'pinia'
-import { api } from '@/api'
+import { observabilityApi } from '@/api/observability'
 import RequestLogsView from '@/features/observability/views/RequestLogsView.vue'
 import type { RequestLogEntry } from '@/types/logs'
 import type { RequestStatsDrill } from '@/types/metrics'
@@ -65,7 +65,7 @@ describe('模型调用逐次尝试', () => {
   })
 
   it('直接按逐次尝试加载，流量详情在当前页打开并保留当前调用的版本', async () => {
-    const fetch = vi.spyOn(api, 'getRequestLogs').mockResolvedValue({ logs: [attempt], limit: 50 })
+    const fetch = vi.spyOn(observabilityApi, 'getRequestLogs').mockResolvedValue({ logs: [attempt], limit: 50 })
     const state = await setupView()
     await (state.loadLogs as () => Promise<void>)()
     expect(fetch).toHaveBeenCalledWith(expect.objectContaining({ limit: 50 }))
@@ -78,7 +78,7 @@ describe('模型调用逐次尝试', () => {
   })
 
   it('统计下钻沿用同一组筛选和毫秒边界，清除后恢复全部调用', async () => {
-    const fetch = vi.spyOn(api, 'getRequestLogs').mockResolvedValue({ logs: [], limit: 50 })
+    const fetch = vi.spyOn(observabilityApi, 'getRequestLogs').mockResolvedValue({ logs: [], limit: 50 })
     const state = await setupView()
     const load = state.loadLogs as () => Promise<void>
     const drill: RequestStatsDrill = {
@@ -102,7 +102,7 @@ describe('模型调用逐次尝试', () => {
   })
 
   it('读取失败保留已加载尝试并明确显示错误', async () => {
-    const fetch = vi.spyOn(api, 'getRequestLogs').mockResolvedValue({ logs: [attempt], limit: 50 })
+    const fetch = vi.spyOn(observabilityApi, 'getRequestLogs').mockResolvedValue({ logs: [attempt], limit: 50 })
     const state = await setupView()
     const load = state.loadLogs as () => Promise<void>
     await load()

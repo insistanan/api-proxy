@@ -1,7 +1,8 @@
 // 渠道弹窗的候选资源：渠道分组与图片理解渠道的加载、去重合并，以及过期请求失效。
 import { computed, onUnmounted, ref, watch } from 'vue'
-import type { Channel, ChannelPool } from '@/api'
-import { api, channelApiByType } from '@/api'
+import type { Channel, ChannelPool } from '@/types'
+import { channelApiByType, channelsApi } from '@/api/channels'
+
 import type { ChannelFormState } from '@/features/channels/composables/useChannelEditor'
 import type { ChannelModalProps } from '@/features/channels/composables/useChannelModal'
 import type { ApiTab } from '@/features/channels/services/channel-api'
@@ -66,7 +67,7 @@ export function useChannelModalResources({ props, form, protocolLabel }: UseChan
     try {
       const [owned, shared] = await Promise.all([
         channelApiByType(kind).getChannels(),
-        api.getVisionChannels()
+        channelsApi.getVisionChannels()
       ])
       if (revision !== resourceRevision) return
       // 合并本协议渠道（用于同分组选择）与跨协议公用池；按协议 + ID 去重。
@@ -95,7 +96,7 @@ export function useChannelModalResources({ props, form, protocolLabel }: UseChan
     poolsLoading.value = true
     poolLoadError.value = ''
     try {
-      const response = await api.getChannelPools(kind)
+      const response = await channelsApi.getChannelPools(kind)
       if (revision !== resourceRevision) return
       if (!Array.isArray(response.pools)) throw new Error('渠道分组响应格式无效')
       pools.value = response.pools

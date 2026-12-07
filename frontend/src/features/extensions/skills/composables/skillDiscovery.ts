@@ -1,7 +1,8 @@
 // Skill 发现：skills.sh 搜索、远程预览与安装。
 import { ref, watch } from 'vue'
-import { api } from '@/api'
-import type { RemoteSkillPreview, SkillSearchResult } from '@/api'
+import type { RemoteSkillPreview, SkillSearchResult } from '@/types'
+import { skillsApi } from '@/api/skills'
+
 import { useToast } from '@/shared/composables/useToast'
 import { formatCompactNumber } from '@/shared/utils/format'
 import type { SkillsCatalog } from '@/features/extensions/skills/composables/skillsCatalog'
@@ -50,7 +51,7 @@ export function createSkillDiscovery(catalog: SkillsCatalog) {
     discoverError.value = ''
     remoteSearched.value = false
     try {
-      const result = await api.searchSkills(discoverQuery.value.trim())
+      const result = await skillsApi.searchSkills(discoverQuery.value.trim())
       if (disposed || revision !== searchRevision) return
       remoteResults.value = result.skills
       remoteSearched.value = true
@@ -68,7 +69,7 @@ export function createSkillDiscovery(catalog: SkillsCatalog) {
     remoteInspectingId.value = id
     remoteError.value = ''
     try {
-      const preview = await api.inspectRemoteSkill(id)
+      const preview = await skillsApi.inspectRemoteSkill(id)
       if (disposed || revision !== inspectRevision) return
       remotePreview.value = preview
       remoteTargets.value = []
@@ -88,7 +89,7 @@ export function createSkillDiscovery(catalog: SkillsCatalog) {
     remoteInstalling.value = true
     remoteError.value = ''
     try {
-      const result = await api.installRemoteSkill(preview.id, targets, preview.commit, (remoteGroup.value || '').trim())
+      const result = await skillsApi.installRemoteSkill(preview.id, targets, preview.commit, (remoteGroup.value || '').trim())
       showToast(`已安装 ${result.name}`, 'success')
       remotePreviewDialog.value = false
       await catalog.loadSkills()

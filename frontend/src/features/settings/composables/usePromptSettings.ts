@@ -1,6 +1,6 @@
 import { ref, type Ref } from 'vue'
 import { useDraftSnapshot } from '@/shared/composables/useDraftSnapshot'
-import { api } from '@/api'
+import { settingsApi } from '@/api/settings'
 import type { PromptEntry } from '@/types'
 import type { SettingsNotice as Notice } from '@/features/settings/composables/types'
 import { reportSettingsSaveError, requireSavedSection } from '@/features/settings/composables/reportSettingsSaveError'
@@ -68,7 +68,7 @@ export function usePromptSettings(saving: Ref<boolean>, reloadRequired: Ref<bool
     }
     saving.value = true
     try {
-      const settings = await api.updateSettings({
+      const settings = await settingsApi.updateSettings({
         prompts: { entries: promptEntries.value, activeVersion: promptActiveVersion.value }
       })
       const saved = requireSavedSection(settings.prompts, '提示词')

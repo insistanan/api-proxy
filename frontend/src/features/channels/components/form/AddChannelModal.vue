@@ -116,7 +116,7 @@ import UiIcon from '@/shared/ui/icon/Icon.vue'
 import UiDialog from '@/shared/ui/overlay/Dialog.vue'
 import UiSelect from '@/shared/ui/select/Select.vue'
 // 渠道弹窗入口：保持公开事件，编排逻辑与两种表单分别维护。
-import type { Channel } from '@/api'
+import type { Channel } from '@/types'
 import { computed, ref, watch } from 'vue'
 import { findNavigation } from '@/router/navigation'
 import { API_TABS, API_TAB_LABELS, type ApiTab } from '@/features/channels/services/channel-api'

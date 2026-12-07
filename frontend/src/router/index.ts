@@ -32,7 +32,7 @@ const routes = [
   {
     path: '/groupchat',
     name: 'groupchat',
-    component: () => import('@/features/groupchat/views/GroupchatView.vue'),
+    component: () => import('@/features/insights/groupchat/views/GroupchatView.vue'),
     meta: { requiresAuth: true }
   },
   {

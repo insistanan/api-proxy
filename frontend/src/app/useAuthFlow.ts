@@ -8,7 +8,8 @@ import { useModelAvailabilityStore } from '@/features/channels/stores/modelAvail
 import { useLogsStore } from '@/features/observability/stores/logs'
 import { useUsageJournal } from '@/features/usage-journal/store'
 import { useForest } from '@/features/usage-journal/forest/store'
-import { ApiError, channelApiByType } from '@/api'
+import { ApiError } from '@/shared/services/http'
+import { channelApiByType } from '@/api/channels'
 
 export const MAX_AUTH_ATTEMPTS = 5
 

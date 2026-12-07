@@ -1,7 +1,7 @@
 // 日志状态唯一来源：稳定会话选择、摘要分页和有界详情缓存；正文不持久化到浏览器。
 import { computed, ref, shallowRef } from 'vue'
 import { defineStore } from 'pinia'
-import { api } from '@/api'
+import { observabilityApi } from '@/api/observability'
 import type { LogAPIType, LogConversationSummary, LogStorageStatus, SystemLogDetail, SystemLogSummary } from '@/types/logs'
 import { logConversationKey } from '@/features/observability/utils/logConversation'
 
@@ -94,7 +94,7 @@ function createDetailCache(relatedVersionFor: (summary?: SystemLogSummary) => st
     if (!force && inFlight && inFlight.relatedVersion === relatedVersion && (!version || inFlight.version === version)) return inFlight.promise
     const epoch = currentLifetime()
     const isCurrent = () => epoch === currentLifetime() && pending.get(id)?.promise === promise
-    const promise: Promise<SystemLogDetail> = api.getSystemLog(id).then(detail => {
+    const promise: Promise<SystemLogDetail> = observabilityApi.getSystemLog(id).then(detail => {
       if (isCurrent()) {
         cacheDetail(detail, relatedVersion)
         delete detailErrors.value[id]
@@ -124,7 +124,7 @@ function createLogStorage(clearDetailCache: () => void, reset: () => void) {
     const revision = ++storageRevision
     storageLoading.value = true
     try {
-      const next = await api.getLogStorageStatus()
+      const next = await observabilityApi.getLogStorageStatus()
       if (revision !== storageRevision) return
       if (storage.value && (next.maintenance.expiredBodies !== storage.value.maintenance.expiredBodies || next.maintenance.deletedRows !== storage.value.maintenance.deletedRows)) {
         clearDetailCache()
@@ -136,11 +136,11 @@ function createLogStorage(clearDetailCache: () => void, reset: () => void) {
     } finally { if (revision === storageRevision) storageLoading.value = false }
   }
 
-  async function purgeLogs(scope: Parameters<typeof api.purgeLogs>[0]) {
+  async function purgeLogs(scope: Parameters<typeof observabilityApi.purgeLogs>[0]) {
     if (purging.value) throw new Error('日志正在清理，请等待完成。')
     purging.value = true
     try {
-      const { success, purged } = await api.purgeLogs(scope)
+      const { success, purged } = await observabilityApi.purgeLogs(scope)
       if (!success) throw new Error('日志清理未完成，请刷新存储状态。')
       reset()
       compactionError.value = purged.compactionError || ''
@@ -198,7 +198,7 @@ export function createLogsState() {
     listLoading.value = true
     listError.value = ''
     try {
-      const page = await api.getLogConversations({ type: typeFilter.value, q: searchFilter.value, status: statusFilter.value, from: fromFilter.value, to: toFilter.value, cursor: more ? nextConversationCursor.value : undefined, limit: 50 })
+      const page = await observabilityApi.getLogConversations({ type: typeFilter.value, q: searchFilter.value, status: statusFilter.value, from: fromFilter.value, to: toFilter.value, cursor: more ? nextConversationCursor.value : undefined, limit: 50 })
       if (revision !== listRevision) return
       // 首屏明确为空时，清掉已删除日志的选择与正文，避免继续钉住旧会话。
       if (!more && page.conversations.length === 0 && !page.nextCursor) { reset(); totalConversations.value = page.total ?? 0; return }
@@ -230,7 +230,7 @@ export function createLogsState() {
     roundsLoading.value = true
     roundsError.value = ''
     try {
-      const page = await api.getLogConversationRequests({ key, before: options.more ? nextRequestCursor.value : undefined, anchor: options.anchor, limit: 20 })
+      const page = await observabilityApi.getLogConversationRequests({ key, before: options.more ? nextRequestCursor.value : undefined, anchor: options.anchor, limit: 20 })
       if (revision !== roundsRevision || key !== selectedKey.value) return
       if (!options.more && !options.anchor && page.logs.length === 0) {
         selectionRevision++

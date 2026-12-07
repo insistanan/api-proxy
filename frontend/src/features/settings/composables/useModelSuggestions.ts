@@ -1,5 +1,6 @@
 import { computed, ref, type Ref } from 'vue'
-import { api, type ModelSuggestion } from '@/api'
+import type { ModelSuggestion } from '@/types'
+import { settingsApi } from '@/api/settings'
 import { useDraftSnapshot } from '@/shared/composables/useDraftSnapshot'
 import { apiErrorText } from '@/shared/services/http'
 import type { SettingsNotice } from '@/features/settings/composables/types'
@@ -24,7 +25,7 @@ export function useModelSuggestions(saving: Ref<boolean>) {
     loading.value = true
     notice.value = null
     try {
-      applySaved(await api.getModelSuggestions())
+      applySaved(await settingsApi.getModelSuggestions())
       loaded.value = true
     } catch (error) {
       notice.value = { type: 'error', message: apiErrorText(error) }
@@ -60,7 +61,7 @@ export function useModelSuggestions(saving: Ref<boolean>) {
     saving.value = true
     notice.value = null
     try {
-      applySaved(await api.saveModelSuggestions(entries.value))
+      applySaved(await settingsApi.saveModelSuggestions(entries.value))
       notice.value = { type: 'success', message: '模型建议已保存，下次打开渠道编辑页时生效。' }
     } catch (error) {
       notice.value = { type: 'error', message: apiErrorText(error) }

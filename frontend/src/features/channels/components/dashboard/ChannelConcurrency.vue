@@ -34,7 +34,9 @@
 </template>
 
 <script setup lang="ts">
-import { ApiError, channelApiByType, type ApiTab, type Channel } from '@/api'
+import { ApiError } from '@/shared/services/http'
+import { channelApiByType } from '@/api/channels'
+import type { ApiTab, Channel } from '@/types'
 import { computed, nextTick, ref, watch } from 'vue'
 import UiInput from '@/shared/ui/field/Input.vue'
 import { useFreeChannelsStore } from '@/features/channels/stores/freeChannels'

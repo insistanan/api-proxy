@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApp, nextTick, type App, type Ref, type SetupContext } from 'vue'
 import { createPinia } from 'pinia'
-import { api } from '@/api'
+import { observabilityApi } from '@/api/observability'
 import { useAuthStore } from '@/shared/stores/auth'
 import RequestStatsPanel from '@/features/observability/components/stats/RequestStatsPanel.vue'
 import type { RequestStatsResponse } from '@/types/metrics'
@@ -40,7 +40,7 @@ afterEach(() => { apps.splice(0).forEach(app => app.unmount()); vi.clearAllTimer
 
 describe('统计查询调度', () => {
   it('只加载一次初始结果，排序不请求，连动筛选合并为一次查询', async () => {
-    const fetch = vi.spyOn(api, 'getRequestStats').mockResolvedValue(response())
+    const fetch = vi.spyOn(observabilityApi, 'getRequestStats').mockResolvedValue(response())
     const { state } = setupPanel()
     await nextTick()
     expect(fetch).toHaveBeenCalledTimes(1)
@@ -60,7 +60,7 @@ describe('统计查询调度', () => {
 
   it('筛选改变立即取消旧请求，旧结果不能覆盖新结果', async () => {
     let finishOld!: (value: RequestStatsResponse) => void
-    const fetch = vi.spyOn(api, 'getRequestStats')
+    const fetch = vi.spyOn(observabilityApi, 'getRequestStats')
       .mockImplementationOnce(() => new Promise(resolve => { finishOld = resolve }))
       .mockResolvedValue(response('2026-11-29T00:00:00Z'))
     const { state } = setupPanel()
@@ -76,7 +76,7 @@ describe('统计查询调度', () => {
   })
 
   it('刷新沿用已应用范围，自定义时间草稿不触发请求或改变范围', async () => {
-    const fetch = vi.spyOn(api, 'getRequestStats').mockResolvedValue(response())
+    const fetch = vi.spyOn(observabilityApi, 'getRequestStats').mockResolvedValue(response())
     const { state } = setupPanel()
     await nextTick()
     ;(state.selectedDuration as Ref<string>).value = 'custom'
@@ -97,7 +97,7 @@ describe('统计查询调度', () => {
 
   it('认证代次变化后清除统计并拒绝迟到回填', async () => {
     let finish!: (value: RequestStatsResponse) => void
-    vi.spyOn(api, 'getRequestStats').mockImplementation(() => new Promise(resolve => { finish = resolve }))
+    vi.spyOn(observabilityApi, 'getRequestStats').mockImplementation(() => new Promise(resolve => { finish = resolve }))
     const { state, auth } = setupPanel()
     auth.setApiKey('new-session')
     finish(response())

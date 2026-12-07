@@ -139,8 +139,11 @@ import UiSelect from '@/shared/ui/select/Select.vue'
 // 以及把设置页维护的通用提示词版本一键写入该文件。
 // 状态自管（同 ToolInstallBanner 的先例），不进 store——数据只服务于本卡片。
 import { computed, onMounted, ref, watch } from 'vue'
-import { apiErrorText } from '@/shared/services/http'
-import { api, ApiError, type AgentPromptAgent, type AgentPromptFile, type PromptEntry } from '@/api'
+
+import { ApiError, apiErrorText } from '@/shared/services/http'
+import type { AgentPromptAgent, AgentPromptFile, PromptEntry } from '@/types'
+import { clientConfigApi } from '@/api/clients'
+import { settingsApi } from '@/api/settings'
 import { formatDateTimeOr } from '@/shared/utils/datetime'
 import { formatBytes } from '@/shared/utils/format'
 import ConfirmDialog from '@/shared/components/overlay/ConfirmDialog.vue'
@@ -210,7 +213,7 @@ const load = async (afterWrite = false) => {
   loading.value = true
   loadError.value = ''
   try {
-    info.value = await api.getAgentPrompt(props.agent)
+    info.value = await clientConfigApi.getAgentPrompt(props.agent)
     if (editing.value && !info.value.writable) {
       // 文件在编辑期间变为不可写：退出编辑避免白写
       editing.value = false
@@ -225,7 +228,7 @@ const load = async (afterWrite = false) => {
 // 通用提示词版本库懒加载：与提示词文件并行拉取，失败不阻断卡片（一键写入区就地提示）
 const loadPromptVersions = async () => {
   try {
-    const settings = await api.getSettings()
+    const settings = await settingsApi.getSettings()
     const prompts = settings.prompts
     promptEntries.value = prompts?.entries ?? []
     // 默认选中当前生效版本；未指定生效版本时退化为第一个版本
@@ -259,7 +262,7 @@ const save = async () => {
   saving.value = true
   saveError.value = ''
   try {
-    await api.saveAgentPrompt(props.agent, draft.value, editRevision.value)
+    await clientConfigApi.saveAgentPrompt(props.agent, draft.value, editRevision.value)
     editing.value = false
     await load(true)
   } catch (error) {
@@ -293,7 +296,7 @@ const writePromptEntry = async (entry: PromptEntry) => {
   applying.value = true
   applyError.value = ''
   try {
-    await api.saveAgentPrompt(props.agent, entry.content, info.value?.revision ?? '')
+    await clientConfigApi.saveAgentPrompt(props.agent, entry.content, info.value?.revision ?? '')
     await load(true)
   } catch (error) {
     applyError.value = apiErrorText(error)

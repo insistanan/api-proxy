@@ -1,19 +1,15 @@
-// API 门面：组合各功能域的 service，页面与 Store 统一从 @/api 取接口与类型。
-import { channelsApi } from '@/features/channels/services/channels'
-import { observabilityApi } from '@/features/observability/services/observability'
-import { securityGateApi } from '@/features/observability/services/security-gate'
-import { settingsApi } from '@/features/settings/services/settings'
-import { clientConfigApi } from '@/features/clients/services/client-config'
-import { skillsApi } from '@/features/extensions/skills/services/skills'
-import { mcpApi } from '@/features/extensions/mcp/services/mcp'
-import type { ApiTab, ModelsResponse, UpstreamModelsRequest } from '@/types'
-import type { ChannelApi } from '@/features/channels/services/channel-api'
+// 兼容聚合入口；业务代码使用 @/api/<领域>，契约类型直接引用 @/types。
+import { channelsApi } from '@/api/channels'
+import { observabilityApi } from '@/api/observability'
+import { securityGateApi } from '@/api/security'
+import { settingsApi } from '@/api/settings'
+import { clientConfigApi } from '@/api/clients'
+import { skillsApi } from '@/api/skills'
+import { mcpApi } from '@/api/mcp'
 
 export { ApiError } from '@/shared/services/http'
 export { fetchHealth, type HealthResponse } from '@/shared/services/health'
-export { testChannel, testChannelWithModel, type TestChannelContext } from '@/features/channels/services/channel-test'
-export { API_TABS, API_TAB_LABELS } from '@/features/channels/services/channel-api'
-export type { ChannelApi } from '@/features/channels/services/channel-api'
+export { channelApiByType, fetchUpstreamModels, testChannel, testChannelWithModel, API_TABS, API_TAB_LABELS, type ChannelApi, type TestChannelContext } from '@/api/channels'
 export * from '@/types'
 
 export const api = {
@@ -24,24 +20,6 @@ export const api = {
   ...clientConfigApi,
   ...skillsApi,
   ...mcpApi
-}
-
-export function fetchUpstreamModels(
-  baseUrl: string,
-  apiKey: string = '',
-  serviceType?: string,
-  options: Omit<UpstreamModelsRequest, 'baseUrl' | 'apiKey' | 'serviceType'> = {}
-): Promise<ModelsResponse> {
-  return api.discoverUpstreamModels({
-    baseUrl,
-    apiKey,
-    serviceType,
-    ...options
-  })
-}
-
-export function channelApiByType(type: ApiTab): ChannelApi {
-  return api.channelApi(type)
 }
 
 export default api

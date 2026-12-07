@@ -1,7 +1,8 @@
 // 渠道日志查看：维护一次弹窗查询与趋势派生，渠道配置仍由 store 管理。
 import { computed, ref } from 'vue'
 import type { ApexOptions } from 'apexcharts'
-import { api, type ApiTab, type Channel, type ChannelLogEntry } from '@/api'
+import type { ApiTab, Channel, ChannelLogEntry } from '@/types'
+import { channelsApi } from '@/api/channels'
 import { useChartColors } from '@/shared/theme'
 import { formatDateTimeOr, formatShortDateTime } from '@/shared/utils/datetime'
 import { formatCompactNumber, formatDuration, formatNumber } from '@/shared/utils/format'
@@ -195,7 +196,7 @@ export function useChannelLogs(props: { channelType: ApiTab }) {
     channelLogs.value = []
     isLoadingLogs.value = true
     try {
-      const response = await api.getChannelLogs(channel.kind ?? props.channelType, channel.index)
+      const response = await channelsApi.getChannelLogs(channel.kind ?? props.channelType, channel.index)
       if (version === requestVersion && showLogsDialog.value) channelLogs.value = response.logs ?? []
     } catch (error) {
       if (version !== requestVersion || !showLogsDialog.value) return

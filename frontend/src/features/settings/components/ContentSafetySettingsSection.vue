@@ -368,7 +368,8 @@ import UiIcon from '@/shared/ui/icon/Icon.vue'
 import UiSelect from '@/shared/ui/select/Select.vue'
 import ChannelPicker from '@/shared/components/domain/ChannelPicker.vue'
 import { computed, onMounted, ref, watch } from 'vue'
-import { api, type ContentSafetySettings, type CredentialRule, type DangerousCommandRule, type SensitiveInfoRule } from '@/api'
+import type { ContentSafetySettings, CredentialRule, DangerousCommandRule, SensitiveInfoRule } from '@/types'
+import { securityGateApi } from '@/api/security'
 import type { SettingsNotice as Notice } from '@/features/settings/composables/types'
 
 const contentSafety = defineModel<ContentSafetySettings>({ required: true })
@@ -404,7 +405,7 @@ const gateProtocolItems = [
   { title: '大模型对话 API', value: 'chat' },
   { title: 'Decisions API（原生决策格式）', value: 'decisions' }
 ]
-const gateChannels = ref<Awaited<ReturnType<typeof api.getGateChannels>>['channels']>([])
+const gateChannels = ref<Awaited<ReturnType<typeof securityGateApi.getGateChannels>>['channels']>([])
 const gateChannelsLoading = ref(false)
 const gateChannelsError = ref('')
 const loadGateChannels = async () => {
@@ -412,7 +413,7 @@ const loadGateChannels = async () => {
   gateChannelsLoading.value = true
   gateChannelsError.value = ''
   try {
-    gateChannels.value = (await api.getGateChannels()).channels
+    gateChannels.value = (await securityGateApi.getGateChannels()).channels
   } catch (error) {
     gateChannelsError.value = error instanceof Error ? error.message : '读取审批渠道失败'
   } finally {

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { createSSRApp, nextTick, type Ref, type SetupContext } from 'vue'
 import { renderToString } from '@vue/server-renderer'
-import { api } from '@/api'
+import { observabilityApi } from '@/api/observability'
 import { useLogsStore } from '@/features/observability/stores/logs'
 import type { SystemLogDetail, SystemLogSummary } from '@/types/logs'
 import ConversationLogTimeline from '@/features/observability/components/conversation/ConversationLogTimeline.vue'
@@ -33,7 +33,7 @@ describe('会话时间线按需加载', () => {
       { ...summary('main'), status: 'processing', startedAt: 1000, promptPreview: '检查主线问题' },
       { ...summary('side', 2), status: 'retrying', startedAt: 61000, promptPreview: '检查旁路问题' }
     ]
-    vi.spyOn(api, 'getSystemLog').mockImplementation(id => Promise.resolve({ ...detail(id), summary: requests.find(item => item.requestId === id)! }))
+    vi.spyOn(observabilityApi, 'getSystemLog').mockImplementation(id => Promise.resolve({ ...detail(id), summary: requests.find(item => item.requestId === id)! }))
     const state = await mountSetup({ groupKey: 'conversation', requests })
     await (state.loadOpened as () => Promise<void>)()
     const duration = state.requestDuration as (item: SystemLogSummary) => string
@@ -52,7 +52,7 @@ describe('会话时间线按需加载', () => {
 
   it('折叠调用的旧详情不能覆盖最新终态和耗时', async () => {
     const requests = [{ ...summary('done'), endedAt: 5001, durationMs: 5000 }, summary('latest', 2)]
-    vi.spyOn(api, 'getSystemLog').mockImplementation(id => Promise.resolve({ ...detail(id), summary: { ...summary(id), status: 'processing' } }))
+    vi.spyOn(observabilityApi, 'getSystemLog').mockImplementation(id => Promise.resolve({ ...detail(id), summary: { ...summary(id), status: 'processing' } }))
     const state = await mountSetup({ groupKey: 'conversation', requests })
     await (state.loadOpened as () => Promise<void>)()
     const row = get<{ active: boolean; summary: SystemLogSummary; status: { label: string } }[]>(state, 'rows')[0]!
@@ -63,7 +63,7 @@ describe('会话时间线按需加载', () => {
 
   it('只加载展开轮次及前序，重复刷新复用正文', async () => {
     const requests = Array.from({ length: 6 }, (_, index) => summary(String(index + 1), index + 1))
-    const fetch = vi.spyOn(api, 'getSystemLog').mockImplementation(id => Promise.resolve(detail(id, Number(id))))
+    const fetch = vi.spyOn(observabilityApi, 'getSystemLog').mockImplementation(id => Promise.resolve(detail(id, Number(id))))
     const state = await mountSetup({ groupKey: 'conversation', requests })
     await (state.loadOpened as () => Promise<void>)()
     expect(fetch.mock.calls.map(([id]) => id).sort()).toEqual(['5', '6'])
@@ -76,7 +76,7 @@ describe('会话时间线按需加载', () => {
 
   it('加载更早摘要时不下载折叠轮次正文', async () => {
     const requests = Array.from({ length: 6 }, (_, index) => summary(String(index + 1), index + 1))
-    const fetch = vi.spyOn(api, 'getSystemLog').mockImplementation(id => Promise.resolve(detail(id, Number(id))))
+    const fetch = vi.spyOn(observabilityApi, 'getSystemLog').mockImplementation(id => Promise.resolve(detail(id, Number(id))))
     const state = await mountSetup({ groupKey: 'conversation', requests })
     await (state.loadOpened as () => Promise<void>)()
     await (state.loadEarlier as () => Promise<void>)()
@@ -85,7 +85,7 @@ describe('会话时间线按需加载', () => {
   })
 
   it('一轮读取失败不阻断前序加载，重试后清除错误', async () => {
-    const fetch = vi.spyOn(api, 'getSystemLog').mockImplementation(id => id === 'bad' ? Promise.reject(new Error('读取失败')) : Promise.resolve(detail(id)))
+    const fetch = vi.spyOn(observabilityApi, 'getSystemLog').mockImplementation(id => id === 'bad' ? Promise.reject(new Error('读取失败')) : Promise.resolve(detail(id)))
     const state = await mountSetup({ groupKey: 'conversation', requests: [summary('ok'), summary('bad', 2)] })
     await (state.loadOpened as () => Promise<void>)()
     const store = useLogsStore()

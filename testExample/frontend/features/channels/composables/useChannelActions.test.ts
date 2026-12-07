@@ -1,7 +1,9 @@
 // 渠道写入与刷新回归：固定协议目标，区分已提交状态，并避免重复写入。
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
-import { api, ApiError, type Channel, type ChannelDashboardResponse } from '@/api'
+import { ApiError } from '@/shared/services/http'
+import type { Channel, ChannelDashboardResponse } from '@/types'
+import { channelsApi } from '@/api/channels'
 import { useChannelStore } from '@/features/channels/stores/channel'
 import { useDialogStore } from '@/features/channels/stores/dialog'
 import { useChannelActions } from '@/features/channels/composables/useChannelActions'
@@ -26,7 +28,7 @@ it('公共池按稳定渠道 ID 展示同索引的跨协议流量，下一次快
   const local = { ...channel, excludeFromConversation: true, visionCapable: true }
   const view = dashboard([local])
   const activity = { channelIndex: 0, segments: [], rpm: 1, tpm: 0 }
-  vi.spyOn(api, 'getChannelDashboard')
+  vi.spyOn(channelsApi, 'getChannelDashboard')
     .mockResolvedValueOnce({ ...view, recentActivity: [activity], otherPoolActivity: { otherVision: { ...activity, rpm: 2 } } })
     .mockResolvedValueOnce({ ...view, recentActivity: [activity], otherPoolActivity: {} })
   await store.refreshChannels()
@@ -47,11 +49,11 @@ const arrange = () => {
   const remove = vi.fn().mockResolvedValue(undefined)
   const add = vi.fn().mockResolvedValue({ channel })
   const promotion = vi.fn().mockResolvedValue(undefined)
-  const originalApi = api.channelApi.bind(api)
-  const factory = vi.spyOn(api, 'channelApi').mockImplementation(type => ({
+  const originalApi = channelsApi.channelApi.bind(channelsApi)
+  const factory = vi.spyOn(channelsApi, 'channelApi').mockImplementation(type => ({
     ...originalApi(type), updateChannel: update, deleteChannel: remove, addChannel: add, setPromotion: promotion
   }))
-  const refresh = vi.spyOn(api, 'getChannelDashboard').mockResolvedValue(dashboard())
+  const refresh = vi.spyOn(channelsApi, 'getChannelDashboard').mockResolvedValue(dashboard())
   const notify = vi.fn()
   return { store, dialog, update, remove, add, promotion, factory, refresh, notify, actions: useChannelActions(notify) }
 }
@@ -139,7 +141,7 @@ describe('渠道刷新与稳定身份', () => {
   it('注销清空后旧读取不回填，也不阻塞新会话刷新', async () => {
     const store = useChannelStore()
     const old = deferred<ChannelDashboardResponse>()
-    vi.spyOn(api, 'getChannelDashboard').mockReturnValueOnce(old.promise).mockResolvedValue(dashboard())
+    vi.spyOn(channelsApi, 'getChannelDashboard').mockReturnValueOnce(old.promise).mockResolvedValue(dashboard())
     const pending = store.refreshChannels('messages')
     await Promise.resolve()
     store.clearChannels()
@@ -153,7 +155,7 @@ describe('渠道刷新与稳定身份', () => {
     vi.useFakeTimers()
     const store = useChannelStore()
     const old = deferred<ChannelDashboardResponse>()
-    const refresh = vi.spyOn(api, 'getChannelDashboard').mockReturnValueOnce(old.promise).mockResolvedValue(dashboard())
+    const refresh = vi.spyOn(channelsApi, 'getChannelDashboard').mockReturnValueOnce(old.promise).mockResolvedValue(dashboard())
     try {
       store.startAutoRefresh()
       await vi.advanceTimersByTimeAsync(2000)
@@ -175,7 +177,7 @@ describe('渠道刷新与稳定身份', () => {
   it('同协议在刷新进行中再次请求，会补一次刷新并合并排队请求', async () => {
     const store = useChannelStore()
     const first = deferred<ChannelDashboardResponse>()
-    const refresh = vi.spyOn(api, 'getChannelDashboard').mockReturnValueOnce(first.promise).mockResolvedValue(dashboard([channel]))
+    const refresh = vi.spyOn(channelsApi, 'getChannelDashboard').mockReturnValueOnce(first.promise).mockResolvedValue(dashboard([channel]))
     const a = store.refreshChannels('messages')
     await vi.waitFor(() => expect(refresh).toHaveBeenCalledTimes(1))
     const b = store.refreshChannels('messages')
@@ -191,7 +193,7 @@ describe('渠道刷新与稳定身份', () => {
     vi.stubGlobal('document', { hidden: false })
     const store = useChannelStore()
     const recentActivity = [{ channelIndex: 0, rpm: 1, tpm: 1, segments: [{ requestCount: 1, successCount: 1, failureCount: 0, inputTokens: 1, outputTokens: 1 }] }]
-    const refresh = vi.spyOn(api, 'getChannelDashboard')
+    const refresh = vi.spyOn(channelsApi, 'getChannelDashboard')
       .mockResolvedValueOnce(dashboard())
       .mockResolvedValue({ ...dashboard([channel]), recentActivity })
     try {
@@ -213,7 +215,7 @@ describe('渠道刷新与稳定身份', () => {
   it('某协议刷新失败不阻断另一协议，也不把错误传播给另一协议', async () => {
     const store = useChannelStore()
     const first = deferred<ChannelDashboardResponse>()
-    const refresh = vi.spyOn(api, 'getChannelDashboard').mockImplementation(type => type === 'messages' ? first.promise : Promise.resolve(dashboard([channel])))
+    const refresh = vi.spyOn(channelsApi, 'getChannelDashboard').mockImplementation(type => type === 'messages' ? first.promise : Promise.resolve(dashboard([channel])))
     const a = store.refreshChannels('messages')
     const rejected = expect(a).rejects.toThrow('messages 失败')
     const b = store.refreshChannels('responses')
@@ -227,7 +229,7 @@ describe('渠道刷新与稳定身份', () => {
   it('渠道移动索引后延迟仍绑定稳定 ID，其他渠道不继承该延迟', async () => {
     const store = useChannelStore()
     store.channelsDataMap.messages.channels = [{ ...channel, latency: 123, latencyTestTime: Date.now() }]
-    vi.spyOn(api, 'getChannelDashboard').mockResolvedValue(dashboard([
+    vi.spyOn(channelsApi, 'getChannelDashboard').mockResolvedValue(dashboard([
       { ...channel, id: 'other', index: 0 }, { ...channel, index: 1 }
     ]))
     await store.refreshChannels('messages')
@@ -239,8 +241,8 @@ describe('渠道刷新与稳定身份', () => {
     const store = useChannelStore()
     store.channelsDataMap.messages.channels = [{ ...channel }]
     const pending = deferred<{ success: boolean; status: string; latency: number }>()
-    const originalApi = api.channelApi.bind(api)
-    vi.spyOn(api, 'channelApi').mockImplementation(type => ({ ...originalApi(type), pingChannel: () => pending.promise }))
+    const originalApi = channelsApi.channelApi.bind(channelsApi)
+    vi.spyOn(channelsApi, 'channelApi').mockImplementation(type => ({ ...originalApi(type), pingChannel: () => pending.promise }))
     const ping = store.pingChannel(0)
     store.channelsDataMap.messages.channels = [{ ...channel, id: 'other' }, { ...channel, index: 1 }]
     pending.resolve({ success: true, status: 'ok', latency: 456 })
@@ -253,8 +255,8 @@ describe('渠道刷新与稳定身份', () => {
     const store = useChannelStore()
     store.channelsDataMap.messages.channels = [channel, { ...channel, id: 'removed', index: 1 }]
     const pending = deferred<Array<{ id: number; name: string; latency: number; status: string }>>()
-    const originalApi = api.channelApi.bind(api)
-    vi.spyOn(api, 'channelApi').mockImplementation(type => ({ ...originalApi(type), pingAllChannels: () => pending.promise }))
+    const originalApi = channelsApi.channelApi.bind(channelsApi)
+    vi.spyOn(channelsApi, 'channelApi').mockImplementation(type => ({ ...originalApi(type), pingAllChannels: () => pending.promise }))
 
     const ping = store.pingAllChannels()
     store.activeTab = 'chat'

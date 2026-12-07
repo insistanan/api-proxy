@@ -67,7 +67,8 @@ import UiBadge from '@/shared/ui/feedback/Badge.vue'
 import UiSelect from '@/shared/ui/select/Select.vue'
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import type { ApexOptions } from 'apexcharts'
-import { api, ApiError } from '@/api'
+import { ApiError } from '@/shared/services/http'
+import { observabilityApi } from '@/api/observability'
 import type { ContextOverview, ContextTrendPoint } from '@/types/logs'
 import { contextKind, estimatedLabel } from '@/features/observability/utils/contextPresentation'
 import { formatDateTime } from '@/shared/utils/datetime'
@@ -143,7 +144,7 @@ async function load() {
   loading.value = true
   error.value = ''
   try {
-    const result = await api.getLogContextOverview(props.groupKey)
+    const result = await observabilityApi.getLogContextOverview(props.groupKey)
     if (version === revision) overview.value = result
   } catch (failure) {
     if (version !== revision) return

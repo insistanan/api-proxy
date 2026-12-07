@@ -1,5 +1,6 @@
 import { computed, ref, watch } from 'vue'
-import { api, type Channel, type ChannelStatus, type ModelSuggestion } from '@/api'
+import type { Channel, ChannelStatus, ModelSuggestion } from '@/types'
+import { settingsApi } from '@/api/settings'
 import { API_TAB_LABELS, type ApiTab } from '@/features/channels/services/channel-api'
 import type { ChannelModalProps } from '@/features/channels/composables/useChannelModal'
 import { apiErrorText } from '@/shared/services/http'
@@ -55,7 +56,7 @@ export function useChannelModalOptions(props: ChannelModalProps) {
     const controller = new AbortController()
     onCleanup(() => controller.abort())
     try {
-      const entries = await api.getModelSuggestions(controller.signal)
+      const entries = await settingsApi.getModelSuggestions(controller.signal)
       if (!controller.signal.aborted) suggestions.value = entries
     } catch (error) {
       if (!controller.signal.aborted) modelSuggestionsError.value = apiErrorText(error)

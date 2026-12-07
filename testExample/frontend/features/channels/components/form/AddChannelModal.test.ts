@@ -4,7 +4,8 @@ import { createRenderer, createSSRApp, nextTick, reactive, type Ref, type SetupC
 import { renderToString } from '@vue/server-renderer'
 import type { ChannelFormState } from '@/features/channels/composables/useChannelEditor'
 import AddChannelModal from '@/features/channels/components/form/AddChannelModal.vue'
-import { api, type ApiTab, type Channel, type ChannelPool, type MappingTargetChannel, type MappingTargetChannelsResponse } from '@/api'
+import type { ApiTab, Channel, ChannelPool, MappingTargetChannel, MappingTargetChannelsResponse } from '@/types'
+import { channelsApi } from '@/api/channels'
 import { useChannelModal } from '@/features/channels/composables/useChannelModal'
 
 vi.mock('@/shared/stores/auth', () => ({ useAuthStore: () => ({ apiKey: null, clearAuth: vi.fn() }) }))
@@ -47,10 +48,10 @@ const setupProtocolForm = (copying = true) => {
 
 const defaultPool: ChannelPool = { id: 'default', name: '兜底分组', modelMatcher: '', priority: 0 }
 const mockCopyResources = () => {
-  vi.spyOn(api, 'getChannelPools').mockResolvedValue({ pools: [defaultPool, { ...defaultPool, id: 'builtin-free', name: 'Free' }] })
-  vi.spyOn(api, 'getVisionChannels').mockResolvedValue({ channels: [] })
-  const factory = api.channelApi.bind(api)
-  vi.spyOn(api, 'channelApi').mockImplementation(kind => ({
+  vi.spyOn(channelsApi, 'getChannelPools').mockResolvedValue({ pools: [defaultPool, { ...defaultPool, id: 'builtin-free', name: 'Free' }] })
+  vi.spyOn(channelsApi, 'getVisionChannels').mockResolvedValue({ channels: [] })
+  const factory = channelsApi.channelApi.bind(channelsApi)
+  vi.spyOn(channelsApi, 'channelApi').mockImplementation(kind => ({
     ...factory(kind), getChannels: vi.fn().mockResolvedValue({ channels: [] }), listMappingTargets: vi.fn().mockResolvedValue({ channels: [] })
   }))
   return factory
@@ -93,11 +94,11 @@ describe('复制渠道协议切换', () => {
   it('原协议的迟到分组和模型候选不会覆盖目标协议', async () => {
     const factory = mockCopyResources()
     let resolvePools!: (value: { pools: ChannelPool[] }) => void
-    vi.mocked(api.getChannelPools).mockImplementation(kind => kind === 'responses'
+    vi.mocked(channelsApi.getChannelPools).mockImplementation(kind => kind === 'responses'
       ? new Promise(resolve => { resolvePools = resolve })
       : Promise.resolve({ pools: [defaultPool, { ...defaultPool, id: 'chat-pool', name: 'Chat 分组' }] }))
     let resolveTargets!: (value: MappingTargetChannelsResponse) => void
-    vi.mocked(api.channelApi).mockImplementation(kind => ({
+    vi.mocked(channelsApi.channelApi).mockImplementation(kind => ({
       ...factory(kind),
       getChannels: vi.fn().mockResolvedValue({ channels: [], current: -1, loadBalance: 'failover' }),
       listMappingTargets: () => kind === 'responses'
@@ -120,7 +121,7 @@ describe('复制渠道协议切换', () => {
 
   it('目标协议加载分组失败时显示错误并阻止保存', async () => {
     mockCopyResources()
-    vi.mocked(api.getChannelPools).mockRejectedValue(new Error('目标分组读取失败'))
+    vi.mocked(channelsApi.getChannelPools).mockRejectedValue(new Error('目标分组读取失败'))
     const { props, editor, emit } = setupProtocolForm()
     props.show = true
     await nextTick()
@@ -136,7 +137,7 @@ it('快捷添加切换目标协议时保留各自的输入和分组', async () =
   const extraPool = { ...defaultPool, id: 'responses-only', name: 'Responses 分组' }
   const fixtureKey = `sk-${'x'.repeat(32)}`
   mockCopyResources()
-  vi.mocked(api.getChannelPools).mockImplementation(async kind => ({
+  vi.mocked(channelsApi.getChannelPools).mockImplementation(async kind => ({
     pools: kind === 'responses' ? [defaultPool, extraPool] : [defaultPool]
   }))
   const { props, editor, emit } = setupProtocolForm(false)

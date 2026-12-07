@@ -1,7 +1,8 @@
 // 技能详情与逐条翻译：草稿状态机、渠道/模型联动、译文保存与全局备注。
 import { computed, reactive, ref } from 'vue'
-import { api } from '@/api'
-import type { ManagedSkill } from '@/api'
+import type { ManagedSkill } from '@/types'
+import { skillsApi } from '@/api/skills'
+
 import { useAuthStore } from '@/shared/stores/auth'
 import { useToast } from '@/shared/composables/useToast'
 import { translateSkillDocument } from '@/features/extensions/skills/services/translation'
@@ -85,8 +86,8 @@ function createActiveStateView(
 function applySkillContent(
   skill: ManagedSkill,
   state: TranslationState,
-  contentResult: Awaited<ReturnType<typeof api.getSkillContent>>,
-  backupResult: Awaited<ReturnType<typeof api.getLatestSkillBackup>>
+  contentResult: Awaited<ReturnType<typeof skillsApi.getSkillContent>>,
+  backupResult: Awaited<ReturnType<typeof skillsApi.getLatestSkillBackup>>
 ) {
   const originalChanged = Boolean(state.original && state.original !== contentResult.content)
   if (originalChanged) {
@@ -145,7 +146,7 @@ async function runTranslation({ channels, showToast, skill, state, isDisposed, s
     const auth = useAuthStore()
     const generation = auth.generation
     if (skill.locationKey !== 'project') {
-      await api.archiveSkill(skill.locationKey, skill.name, controller.signal)
+      await skillsApi.archiveSkill(skill.locationKey, skill.name, controller.signal)
       controller.signal.throwIfAborted()
       if (isDisposed() || generation !== auth.generation || state.translationRequestId !== requestId)
         throw new Error('页面、会话或原文已变更，本次翻译未开始')
@@ -199,7 +200,7 @@ async function persistBackup(
     const channelName = channel
       ? `${TRANSLATION_PROTOCOL_LABELS[channel.protocol]} · ${channel.channel.name}`
       : undefined
-    const result = await api.backupSkill({
+    const result = await skillsApi.backupSkill({
       locationKey: skill.locationKey,
       name: skill.name,
       original,
@@ -273,8 +274,8 @@ export function createSkillTranslation(channels: TranslationCatalog, catalog: Sk
     detailDialog.value = true
     try {
       const [contentResult, backupResult] = await Promise.all([
-        api.getSkillContent(skill.locationKey, skill.name),
-        api.getLatestSkillBackup(skill.locationKey, skill.name)
+        skillsApi.getSkillContent(skill.locationKey, skill.name),
+        skillsApi.getLatestSkillBackup(skill.locationKey, skill.name)
       ])
       applySkillContent(skill, state, contentResult, backupResult)
     } catch (loadError) {
@@ -292,7 +293,7 @@ export function createSkillTranslation(channels: TranslationCatalog, catalog: Sk
     if (!skill) return
     savingNote.value = true
     try {
-      const result = await api.updateSkillNote(skill.name, skill.note || '')
+      const result = await skillsApi.updateSkillNote(skill.name, skill.note || '')
       catalog.skills.value.forEach(item => {
         if (item.name === skill.name) item.note = result.note
       })

@@ -2,7 +2,8 @@
 // 开关本体保存在服务端，preferences store 只镜像最近一次已知状态供多处渲染；
 // 加载失败时保持“未知”并禁止切换，不用本地缓存冒充服务端配置。
 import { computed, ref } from 'vue'
-import { api, ApiError } from '@/api'
+import { ApiError } from '@/shared/services/http'
+import { settingsApi } from '@/api/settings'
 import { API_TABS, type ApiTab } from '@/features/channels/services/channel-api'
 import { useChannelStore } from '@/features/channels/stores/channel'
 import { usePreferencesStore } from '@/shared/stores/preferences'
@@ -40,7 +41,7 @@ export function useRoutingModes(notify: (message: string, type: ToastType) => vo
 
   const loadFuzzyMode = async () => {
     try {
-      const { fuzzyModeByProtocol } = await api.getFuzzyMode()
+      const { fuzzyModeByProtocol } = await settingsApi.getFuzzyMode()
       if (API_TABS.some(protocol => typeof fuzzyModeByProtocol?.[protocol] !== 'boolean')) {
         throw new Error('服务端未返回完整的协议故障转移状态')
       }
@@ -54,7 +55,7 @@ export function useRoutingModes(notify: (message: string, type: ToastType) => vo
 
   const loadClientDisguise = async () => {
     try {
-      const status = await api.getClientDisguise()
+      const status = await settingsApi.getClientDisguise()
       if (status.identitiesByProtocol) {
         for (const protocol of CLIENT_DISGUISE_PROTOCOLS) {
           preferencesStore.setClientDisguise(protocol, status.identitiesByProtocol[protocol] ?? 'off')
@@ -78,7 +79,7 @@ export function useRoutingModes(notify: (message: string, type: ToastType) => vo
     const next = !fuzzyEnabled.value
     fuzzySaving.value[protocol] = true
     try {
-      await api.setFuzzyMode(protocol, next)
+      await settingsApi.setFuzzyMode(protocol, next)
       preferencesStore.setFuzzyMode(protocol, next)
       notify(`${protocol} 自动故障转移已${next ? '启用' : '关闭'}`, 'success')
     } catch (error) {
@@ -127,7 +128,7 @@ export function useRoutingModes(notify: (message: string, type: ToastType) => vo
     if (previous === identity) return
     disguiseLoading.value = true
     try {
-      await api.setClientDisguise(protocol, identity)
+      await settingsApi.setClientDisguise(protocol, identity)
       preferencesStore.setClientDisguise(protocol, identity)
       const action = identity === 'off' ? '已关闭' : `已切换为 ${clientIdentityLabel(identity)}`
       notify(`${disguiseClients[protocol]} 客户端伪装${action}`, 'success')

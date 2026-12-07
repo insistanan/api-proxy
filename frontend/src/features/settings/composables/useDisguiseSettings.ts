@@ -1,6 +1,6 @@
 import { ApiError, apiErrorText } from '@/shared/services/http'
 import { computed, onUnmounted, reactive, ref, toRefs, watch, type Ref } from 'vue'
-import { api } from '@/api'
+import { settingsApi } from '@/api/settings'
 import { usePreferencesStore } from '@/shared/stores/preferences'
 import {
   CLIENT_DISGUISE_PROTOCOLS as DISGUISE_PROTOCOLS,
@@ -87,7 +87,7 @@ export function useDisguiseSettings(saving: Ref<boolean>, reloadRequired: Ref<bo
 
   const loadDisguiseStatus = async () => {
     try {
-      const info = await api.getClientDisguise()
+      const info = await settingsApi.getClientDisguise()
       disguiseInfo.value = info
       syncDisguisePreferences(preferencesStore, info)
       disguiseStatusError.value = ''
@@ -105,7 +105,7 @@ export function useDisguiseSettings(saving: Ref<boolean>, reloadRequired: Ref<bo
     disguiseNotice.value = null
     disguiseToggleLoading.value = protocol
     try {
-      await api.setClientDisguise(protocol, identity)
+      await settingsApi.setClientDisguise(protocol, identity)
       preferencesStore.setClientDisguise(protocol, identity)
       if (disguiseInfo.value?.identitiesByProtocol) {
         disguiseInfo.value.identitiesByProtocol[protocol] = identity
@@ -135,7 +135,7 @@ export function useDisguiseSettings(saving: Ref<boolean>, reloadRequired: Ref<bo
     disguiseChecking.value = true
     disguiseStatusError.value = ''
     try {
-      await api.refreshClientDisguise()
+      await settingsApi.refreshClientDisguise()
       disguiseNotice.value = { type: 'success', message: '版本查询已排队，结果会自动刷新' }
       await loadDisguiseStatus()
     } catch (error) {
@@ -171,7 +171,7 @@ export function useDisguiseSettings(saving: Ref<boolean>, reloadRequired: Ref<bo
     try {
       const { valid } = await disguiseFormRef.value.validate()
       if (!valid) return
-      const settings = await api.updateSettings({ disguise: disguiseDraft.value })
+      const settings = await settingsApi.updateSettings({ disguise: disguiseDraft.value })
       applySaved(requireSavedSection(settings.disguise, '伪装'))
       disguiseNotice.value = { type: 'success', message: '客户端伪装设置已保存' }
       await loadDisguiseStatus()

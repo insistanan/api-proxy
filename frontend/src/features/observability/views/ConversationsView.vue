@@ -127,7 +127,8 @@ import ConversationToolbar from '@/features/observability/components/conversatio
 import ConversationTable from '@/features/observability/components/conversation/ConversationTable.vue'
 import ConversationDetailDialog from '@/features/observability/components/conversation/ConversationDetailDialog.vue'
 import ConversationTraceDialog from '@/features/observability/components/conversation/ConversationTraceDialog.vue'
-import { api, type ConversationEntry, type ConversationKind, type ConversationRouteOptionChannel } from '@/api'
+import type { ConversationEntry, ConversationKind, ConversationRouteOptionChannel } from '@/types'
+import { observabilityApi } from '@/api/observability'
 import { API_TABS } from '@/features/channels'
 import { useToast } from '@/shared/composables/useToast'
 import { useClipboard } from '@/shared/composables/useClipboard'
@@ -227,7 +228,7 @@ const saveName = async () => {
   if (saving.value || !editingNameConversation.value || !conversationName.value.trim()) return
   saving.value = true
   try {
-    const updated = await api.setConversationName(editingNameConversation.value.id, conversationName.value.trim())
+    const updated = await observabilityApi.setConversationName(editingNameConversation.value.id, conversationName.value.trim())
     invalidateConversationReads()
     updateConversation(updated)
     if (selectedConversation.value?.id === updated.id) detailName.value = updated.name || ''
@@ -245,7 +246,7 @@ const saveDetailName = async () => {
   if (!target || !name || savingName.value || name === (target.name || '')) return
   savingName.value = true
   try {
-    const updated = await api.setConversationName(target.id, name)
+    const updated = await observabilityApi.setConversationName(target.id, name)
     invalidateConversationReads()
     updateConversation(updated)
     if (selectedConversation.value?.id === target.id) detailName.value = updated.name || ''
@@ -266,7 +267,7 @@ const deleteConversation = async () => {
   saving.value = true
   try {
     const id = deletingConversation.value.id
-    await api.deleteConversation(id)
+    await observabilityApi.deleteConversation(id)
     invalidateConversationReads()
     await loadConversations()
     if (selectedConversation.value?.id === id) {
@@ -291,7 +292,7 @@ const deleteAllConversations = async () => {
   if (deleteAllConfirmation.value !== '清空全部') return
   saving.value = true
   try {
-    await api.deleteAllConversations()
+    await observabilityApi.deleteAllConversations()
     invalidateConversationReads()
     conversations.value = []
     totalConversations.value = 0
@@ -321,7 +322,7 @@ const routeChannelItems = computed(() => {
 const loadRouteOptions = async () => {
   routeOptionsError.value = ''
   try {
-    const res = await api.getConversationRouteOptions()
+    const res = await observabilityApi.getConversationRouteOptions()
     const next: Record<ConversationKind, RouteSelectItem[]> = {
       messages: [],
       responses: [],
@@ -350,7 +351,7 @@ const loadConversations = async (silent = false) => {
   conversationRequestsInFlight++
   if (!silent) loading.value = true
   try {
-    const res = await api.getConversations({
+    const res = await observabilityApi.getConversations({
       page: page.value, pageSize: pageSize.value, q: searchText.value.trim(),
       kind: kindFilter.value ?? undefined, status: statusFilter.value, order: orderMode.value
     })
@@ -386,7 +387,7 @@ const saveRoute = async () => {
   try {
     const target = routeChannelItems.value.find(item => item.value === selectedChannelId.value)?.channel
     if (!target?.channelId) throw new Error('渠道选项缺少稳定 ID，请刷新后重新选择')
-    const updated = await api.setConversationRoute(
+    const updated = await observabilityApi.setConversationRoute(
       editingConversation.value.id,
       editingConversation.value.apiKind,
       target.channelIndex,
@@ -404,7 +405,7 @@ const saveRoute = async () => {
 
 const clearRoute = async (item: ConversationEntry) => {
   try {
-    const updated = await api.clearConversationRoute(item.id)
+    const updated = await observabilityApi.clearConversationRoute(item.id)
     invalidateConversationReads()
     updateConversation(updated)
   } catch (error) {

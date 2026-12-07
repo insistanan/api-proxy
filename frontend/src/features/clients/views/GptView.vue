@@ -129,7 +129,8 @@ import AgentPromptCard from '@/features/clients/components/AgentPromptCard.vue'
 import CodexModelCatalog from '@/features/clients/components/CodexModelCatalog.vue'
 import ToolInstallBanner from '@/features/clients/components/ToolInstallBanner.vue'
 import { fetchProxyBaseUrl } from '@/features/clients/composables/useProxyProtocolPick'
-import { api, type CodexSettings } from '@/api'
+import type { CodexSettings } from '@/types'
+import { clientConfigApi } from '@/api/clients'
 import { useAuthStore } from '@/shared/stores/auth'
 import { useToast } from '@/shared/composables/useToast'
 
@@ -173,7 +174,7 @@ const loadSettings = async (afterSave = false) => {
   loading.value = true
   error.value = ''
   try {
-    const loaded = await api.getCodexSettings()
+    const loaded = await clientConfigApi.getCodexSettings()
     settings.value = loaded
     provider.value = loaded.selectedProvider
     baseUrl.value = loaded.providers.find(item => item.id === loaded.selectedProvider)?.baseUrl ?? ''
@@ -243,7 +244,7 @@ const saveSettings = async () => {
   }
   saving.value = true
   try {
-    const response = await api.saveCodexSettings({
+    const response = await clientConfigApi.saveCodexSettings({
       revision: settings.value?.revision ?? '',
       provider: providerID,
       baseUrl: baseUrl.value,

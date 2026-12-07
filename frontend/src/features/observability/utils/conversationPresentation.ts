@@ -1,5 +1,5 @@
 // 对话列表与详情共用的展示格式化，避免视图与拆分子组件重复实现。
-import type { ConversationEntry, ConversationKind } from '@/api'
+import type { ConversationEntry, ConversationKind } from '@/types'
 
 export type ConversationStatusFilter = 'all' | 'active' | 'idle'
 export type ConversationOrderMode = 'created' | 'status'

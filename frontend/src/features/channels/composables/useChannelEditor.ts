@@ -1,7 +1,7 @@
 // 渠道表单编辑独立草稿，提交时才组装请求。
 import { reactive, toValue, type MaybeRefOrGetter } from 'vue'
 import { DEFAULT_BRANCH_CONCURRENCY, isPositiveInteger } from '@/features/channels/utils/branchConcurrency'
-import type { Channel, ChannelStatus } from '@/api'
+import type { Channel, ChannelStatus } from '@/types'
 import { rowsFromImagesExtraParams, type ImagesExtraParamRow } from '@/features/channels/utils/imagesExtraParams'
 import type { ApiTab, ImagesOutputFormat } from '@/types/channel'
 import { isConversationProtocol } from '@/features/channels/services/channel-api'

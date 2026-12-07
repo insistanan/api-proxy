@@ -46,7 +46,7 @@
 </template>
 
 <script setup lang="ts">
-import { API_TABS, API_TAB_LABELS } from '@/api'
+import { API_TABS, API_TAB_LABELS } from '@/api/channels'
 import UiButton from '@/shared/ui/button/Button.vue'
 import UiAlert from '@/shared/ui/feedback/Alert.vue'
 import UiTextarea from '@/shared/ui/field/Textarea.vue'

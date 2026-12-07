@@ -3,7 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createSSRApp, type Ref, type SetupContext } from 'vue'
 import { renderToString } from '@vue/server-renderer'
 import { createPinia, setActivePinia } from 'pinia'
-import { api, ApiError, type Channel } from '@/api'
+import { ApiError } from '@/shared/services/http'
+import type { Channel } from '@/types'
+import { channelsApi } from '@/api/channels'
 import { useDialogStore } from '@/features/channels/stores/dialog'
 import { useChannelStore } from '@/features/channels/stores/channel'
 import ChannelsView from '@/features/channels/views/ChannelsView.vue'
@@ -113,10 +115,10 @@ it('全局添加保存到选定协议后留在当前页面', async () => {
 
 describe('渠道删除组件确认', () => {
   it('列出跨协议图片理解引用，确认后才向目标协议发出一次删除', async () => {
-    vi.spyOn(api, 'getChannelDeletionImpact').mockResolvedValue({ channelId: 'target-id', name: '待删除渠道', channelCount: 1, dependents: [{ kind: 'messages', index: 4, name: '引用方' }] })
+    vi.spyOn(channelsApi, 'getChannelDeletionImpact').mockResolvedValue({ channelId: 'target-id', name: '待删除渠道', channelCount: 1, dependents: [{ kind: 'messages', index: 4, name: '引用方' }] })
     const env = await setupView()
     await env.requestDelete(2, 'chat')
-    expect(api.getChannelDeletionImpact).toHaveBeenCalledWith('chat', 2)
+    expect(channelsApi.getChannelDeletionImpact).toHaveBeenCalledWith('chat', 2)
     expect(env.remove).not.toHaveBeenCalled()
     expect(env.pending.value?.message).toContain('Messages：引用方')
     expect(env.pending.value?.message).toContain('关闭这些渠道的图片理解支持和图片理解层')
@@ -127,7 +129,7 @@ describe('渠道删除组件确认', () => {
   })
 
   it('取消确认不执行删除', async () => {
-    vi.spyOn(api, 'getChannelDeletionImpact').mockResolvedValue({ channelId: 'target-id', name: '待删除渠道', channelCount: 1, dependents: [] })
+    vi.spyOn(channelsApi, 'getChannelDeletionImpact').mockResolvedValue({ channelId: 'target-id', name: '待删除渠道', channelCount: 1, dependents: [] })
     const env = await setupView()
     await env.requestDelete(0)
     env.cancel()
@@ -136,7 +138,7 @@ describe('渠道删除组件确认', () => {
   })
 
   it('读取影响失败时不显示确认框，也不执行删除', async () => {
-    vi.spyOn(api, 'getChannelDeletionImpact').mockRejectedValue(new Error('读取失败'))
+    vi.spyOn(channelsApi, 'getChannelDeletionImpact').mockRejectedValue(new Error('读取失败'))
     const env = await setupView()
     await env.requestDelete(0)
     expect(env.pending.value).toBeNull()

@@ -114,13 +114,9 @@ import {
   type BlockedLogGroupDetailState,
   type DisplayedBlockedLogEntry
 } from '@/features/observability/utils/blockedLogPresentation'
-import {
-  api,
-  type BlockedLogEntry,
-  type BlockedLogGroup,
-  type BlockedLogType,
-  type ContentSafetyAPIType
-} from '@/api'
+import type { BlockedLogEntry, BlockedLogGroup, BlockedLogType, ContentSafetyAPIType } from '@/types'
+import { observabilityApi } from '@/api/observability'
+import { securityGateApi } from '@/api/security'
 
 const pageSizeItems = [20, 50, 100]
 const entryPageSize = 50
@@ -199,7 +195,7 @@ const loadLogs = async () => {
   loading.value = true
   error.value = ''
   try {
-    const response = await api.getBlockedLogs({
+    const response = await observabilityApi.getBlockedLogs({
       apiType: apiType.value,
       blockType: blockType.value,
       category: category.value,
@@ -266,7 +262,7 @@ const openDetail = async (id: number) => {
   detailLoading.value = true
   selectedLog.value = null
   try {
-    const detail = await api.getBlockedLog(id)
+    const detail = await observabilityApi.getBlockedLog(id)
     if (disposed || revision !== detailRevision) return
     selectedLog.value = detail
   } catch (err) {
@@ -288,7 +284,7 @@ const confirmDelete = async () => {
   deleting.value = true
   error.value = ''
   try {
-    await api.deleteBlockedLog(deletingLog.value.id)
+    await observabilityApi.deleteBlockedLog(deletingLog.value.id)
     listRevision++
     detailRevision++
     detailDialog.value = false
@@ -306,7 +302,7 @@ const confirmClear = async () => {
   deleting.value = true
   error.value = ''
   try {
-    await api.clearBlockedLogs()
+    await observabilityApi.clearBlockedLogs()
     listRevision++
     detailRevision++
     detailDialog.value = false
@@ -330,7 +326,7 @@ const loadEntriesPage = async (key: string, reset: boolean) => {
   detail.error = ''
   const nextPage = reset ? 1 : Math.floor(detail.logs.length / entryPageSize) + 1
   try {
-    const response = await api.getBlockedLogGroupEntries({
+    const response = await observabilityApi.getBlockedLogGroupEntries({
       apiType: apiType.value,
       blockType: blockType.value,
       category: category.value,
@@ -378,7 +374,7 @@ const updatingDecision = ref(false)
 
 const loadDecisions = async () => {
   try {
-    const response = await api.listGateDecisions()
+    const response = await securityGateApi.listGateDecisions()
     const map = new Map<string, 'allow' | 'block'>()
     for (const decision of response.decisions || []) {
       if (decision.commandHash) {
@@ -396,7 +392,7 @@ const applyGateDecision = async (entry: BlockedLogEntry, decision: 'allow' | 'bl
   updatingDecision.value = true
   error.value = ''
   try {
-    await api.addGateDecision({
+    await securityGateApi.addGateDecision({
       conversationId: entry.conversationId,
       decision,
       rule: entry.ruleName,
@@ -416,7 +412,7 @@ const removeGateDecision = async (entry: BlockedLogEntry) => {
   updatingDecision.value = true
   error.value = ''
   try {
-    await api.removeGateDecisions(entry.conversationId, entry.commandHash)
+    await securityGateApi.removeGateDecisions(entry.conversationId, entry.commandHash)
     await loadDecisions()
   } catch (err) {
     error.value = err instanceof Error ? err.message : '解除会话名单失败'

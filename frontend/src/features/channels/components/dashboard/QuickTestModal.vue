@@ -120,8 +120,9 @@ import UiSelect from '@/shared/ui/select/Select.vue'
 import { ref, computed, watch, onUnmounted } from 'vue'
 import SpecialTestResultView from '@/features/channels/components/dashboard/SpecialTestResult.vue'
 import { specialTestDefaults, defaultDecisionQuestion, defaultDecisionCriteria, type SpecialTestResult } from '@/features/channels/services/channel-special-test'
-import type { Channel } from '@/api'
-import { api, testChannelWithModel } from '@/api'
+import type { Channel } from '@/types'
+import { testChannelWithModel, channelsApi } from '@/api/channels'
+
 import type { ApiTab } from '@/features/channels/services/channel-api'
 import AppDialog from '@/shared/components/overlay/AppDialog.vue'
 import ModelFingerprintPanel from '@/features/channels/components/dashboard/ModelFingerprintPanel.vue'
@@ -224,7 +225,7 @@ const loadModels = async () => {
   modelLoadError.value = ''
 
   try {
-    const response = await api.discoverUpstreamModels({
+    const response = await channelsApi.discoverUpstreamModels({
       baseUrl,
       baseUrls,
       apiKey: keys[0] || '',

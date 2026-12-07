@@ -254,7 +254,9 @@ import UiIcon from '@/shared/ui/icon/Icon.vue'
 import UiSelect from '@/shared/ui/select/Select.vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import draggable from 'vuedraggable'
-import { api, ApiError, type Channel, type ChannelPool, type ChannelDeletionImpact, type VisionChannel } from '@/api'
+import { ApiError } from '@/shared/services/http'
+import type { Channel, ChannelPool, ChannelDeletionImpact, VisionChannel } from '@/types'
+import { channelsApi } from '@/api/channels'
 import { deletionImpactWarning } from '@/features/channels/utils/deletionImpact'
 import ChannelStatusBadge from '@/features/channels/components/dashboard/ChannelStatusBadge.vue'
 import PoolChannelActivity from '@/features/channels/components/dashboard/PoolChannelActivity.vue'
@@ -499,7 +501,7 @@ const saveLayout = async () => {
         return channel.id
       })
     }))
-    await api.saveChannelPoolLayout(props.channelType, layout)
+    await channelsApi.saveChannelPoolLayout(props.channelType, layout)
     saved = true
     emit('success', '分组故障转移顺序已保存')
   } catch (error) {
@@ -567,10 +569,10 @@ const savePool = async () => {
   saving.value = true
   try {
     if (editingPool.value) {
-      await api.updateChannelPool(props.channelType, editingPool.value.id, { name, modelMatcher })
+      await channelsApi.updateChannelPool(props.channelType, editingPool.value.id, { name, modelMatcher })
       emit('success', '分组配置已更新')
     } else {
-      await api.createChannelPool(props.channelType, { name, modelMatcher })
+      await channelsApi.createChannelPool(props.channelType, { name, modelMatcher })
       emit('success', '分组已创建')
     }
     poolDialog.value = false
@@ -593,7 +595,7 @@ const openDeletePoolDialog = async (pool: ChannelPool) => {
   const kind = props.channelType
   preparingDelete.value = true
   try {
-    const impact = await api.getChannelPoolDeletionImpact(kind, pool.id)
+    const impact = await channelsApi.getChannelPoolDeletionImpact(kind, pool.id)
     if (kind !== props.channelType) return
     deletingPool.value = pool
     deletingPoolKind.value = kind
@@ -610,7 +612,7 @@ const deletePool = async () => {
   if (!deletingPool.value || saving.value) return
   saving.value = true
   try {
-    await api.deleteChannelPool(deletingPoolKind.value, deletingPool.value.id)
+    await channelsApi.deleteChannelPool(deletingPoolKind.value, deletingPool.value.id)
     deletePoolDialog.value = false
     emit('success', '分组及其渠道已删除')
     emit('refresh')

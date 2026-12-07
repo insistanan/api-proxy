@@ -85,7 +85,8 @@ import UiTooltip from '@/shared/ui/overlay/Tooltip.vue'
 // 版本对比用偏序比较：仅 latest 严格大于 current 才提示有更新，
 // 本地装了抢先/预发布版（current >= latest）时显示"已最新"而非误报。
 import { computed, onMounted, ref } from 'vue'
-import { api, type ToolVersionInfo } from '@/api'
+import type { ToolVersionInfo } from '@/types'
+import { clientConfigApi } from '@/api/clients'
 import { formatClockTime } from '@/shared/utils/datetime'
 import { useClipboard } from '@/shared/composables/useClipboard'
 
@@ -186,7 +187,7 @@ const check = async (force: boolean) => {
   checking.value = true
   loadError.value = ''
   try {
-    info.value = await api.getToolVersion(props.tool, force)
+    info.value = await clientConfigApi.getToolVersion(props.tool, force)
   } catch (error) {
     // 已有数据时保留旧值；错误文案由 loadError 统一展示
     loadError.value = error instanceof Error ? error.message : '检测工具版本失败'

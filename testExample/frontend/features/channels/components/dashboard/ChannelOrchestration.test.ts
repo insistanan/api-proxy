@@ -2,7 +2,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createSSRApp, reactive, type Ref, type SetupContext } from 'vue'
 import { renderToString } from '@vue/server-renderer'
-import { api, ApiError, type Channel, type ChannelMetrics } from '@/api'
+import { ApiError } from '@/shared/services/http'
+import type { Channel, ChannelMetrics } from '@/types'
+import { channelsApi } from '@/api/channels'
 import ChannelOrchestration from '@/features/channels/components/dashboard/ChannelOrchestration.vue'
 
 const { refreshChannels } = vi.hoisted(() => ({ refreshChannels: vi.fn() }))
@@ -40,8 +42,8 @@ beforeEach(() => {
   status.mockReset().mockResolvedValue(undefined)
   promote.mockReset().mockResolvedValue(undefined)
   updateChannel.mockReset().mockResolvedValue(undefined)
-  const factory = api.channelApi.bind(api)
-  vi.spyOn(api, 'channelApi').mockImplementation(type => ({ ...factory(type), resumeChannel: resume, setStatus: status, setPromotion: promote, updateChannel }))
+  const factory = channelsApi.channelApi.bind(channelsApi)
+  vi.spyOn(channelsApi, 'channelApi').mockImplementation(type => ({ ...factory(type), resumeChannel: resume, setStatus: status, setPromotion: promote, updateChannel }))
 })
 afterEach(() => { vi.restoreAllMocks() })
 

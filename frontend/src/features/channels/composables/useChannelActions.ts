@@ -4,7 +4,8 @@
 // 并查看实际状态，不自动重试，避免重复提交（R3）。
 import { useChannelStore } from '@/features/channels/stores/channel'
 import { useDialogStore } from '@/features/channels/stores/dialog'
-import { ApiError, type ApiTab, type Channel } from '@/api'
+import { ApiError } from '@/shared/services/http'
+import type { ApiTab, Channel } from '@/types'
 import type { ToastType } from '@/shared/composables/useToast'
 import { useAuthStore } from '@/shared/stores/auth'
 

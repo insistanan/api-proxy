@@ -40,7 +40,7 @@ import UiButton from '@/shared/ui/button/Button.vue'
 import UiSwitch from '@/shared/ui/check/Switch.vue'
 import UiInput from '@/shared/ui/field/Input.vue'
 import UiSelect from '@/shared/ui/select/Select.vue'
-import type { BlockedLogType, ContentSafetyAPIType } from '@/api'
+import type { BlockedLogType, ContentSafetyAPIType } from '@/types'
 
 const apiType = defineModel<ContentSafetyAPIType | ''>('apiType', { required: true })
 const blockType = defineModel<BlockedLogType | ''>('blockType', { required: true })

@@ -169,7 +169,8 @@ import { useCountUp } from '@/shared/composables/useCountUp'
 import { useRoutingModes } from '@/features/channels/composables/useRoutingModes'
 import { useToast } from '@/shared/composables/useToast'
 import { findNavigation } from '@/router/navigation'
-import { api, clientIdentityLabel, type ApiTab, type Channel, type ClientDisguiseIdentity } from '@/api'
+import { clientIdentityLabel, type ApiTab, type Channel, type ClientDisguiseIdentity } from '@/types'
+import { channelsApi } from '@/api/channels'
 import { useChannelStore } from '@/features/channels/stores/channel'
 import { useDialogStore } from '@/features/channels/stores/dialog'
 import { usePreferencesStore } from '@/shared/stores/preferences'
@@ -261,7 +262,7 @@ const handleDeleteChannel = async (channelId: number, kind?: ApiTab) => {
   const sourceKind = channelType.value
   preparingDelete.value = true
   try {
-    const impact = await api.getChannelDeletionImpact(targetKind, channelId)
+    const impact = await channelsApi.getChannelDeletionImpact(targetKind, channelId)
     if (sourceKind !== channelType.value) return
     const expectedId = impact.channelId
     if (!expectedId) throw new Error('删除目标缺少稳定渠道 ID，请刷新后重试')

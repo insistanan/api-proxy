@@ -1,6 +1,6 @@
 // 详细表单提交：字段校验展开定位、图片参数编译与保存事件发送。
 import { nextTick, type ComputedRef, type Ref } from 'vue'
-import type { Channel } from '@/api'
+import type { Channel } from '@/types'
 import { validateImagesOutputSettings } from '@/features/channels/utils/imagesChannelProtocol'
 import { compileImagesExtraParams } from '@/features/channels/utils/imagesExtraParams'
 import { compileChannelExtraParams } from '@/features/channels/utils/channelExtraParams'

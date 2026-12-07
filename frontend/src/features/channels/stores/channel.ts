@@ -1,7 +1,9 @@
 import { defineStore } from 'pinia'
 import { ref, shallowRef, computed, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { api, ApiError, API_TABS, channelApiByType, type ApiTab, type Channel, type ChannelsResponse, type ChannelMetrics, type ChannelRecentActivity, type ChannelDashboardResponse, type VisionChannel } from '@/api'
+import { ApiError } from '@/shared/services/http'
+import { API_TABS, channelApiByType, channelsApi } from '@/api/channels'
+import type { ApiTab, Channel, ChannelsResponse, ChannelMetrics, ChannelRecentActivity, ChannelDashboardResponse, VisionChannel } from '@/types'
 import type { ChannelPool } from '@/types/channel'
 
 // Dashboard 是只读响应快照，整体替换；不为大量统计段创建深层响应式代理。
@@ -236,7 +238,7 @@ function createPoolAndVisionState(activeTab: { value: ApiTab }) {
 
   async function refreshChannelPools(tab: ApiTab = activeTab.value) {
     const revision = ++poolRevisions[tab]
-    const response = await api.getChannelPools(tab)
+    const response = await channelsApi.getChannelPools(tab)
     if (!Array.isArray(response.pools)) throw new Error('渠道分组响应格式无效')
     if (poolRevisions[tab] === revision) {
       channelPoolsMap.value = { ...channelPoolsMap.value, [tab]: response.pools }
@@ -246,7 +248,7 @@ function createPoolAndVisionState(activeTab: { value: ApiTab }) {
   /** 刷新跨协议共享的公用图片理解池。 */
   async function refreshVisionChannels() {
     const revision = ++visionRevision
-    const response = await api.getVisionChannels()
+    const response = await channelsApi.getVisionChannels()
     if (!Array.isArray(response.channels)) throw new Error('图片理解池响应格式无效')
     if (revision === visionRevision) visionChannels.value = response.channels
   }
@@ -354,7 +356,7 @@ export const useChannelStore = defineStore('channel', () => {
     const generation = lifetime
     return refreshQueue.enqueue(tab, () => generation !== lifetime, async () => {
       try {
-        const dashboard = await api.getChannelDashboard(tab)
+        const dashboard = await channelsApi.getChannelDashboard(tab)
         if (generation !== lifetime) return
         applyDashboardSnapshot(tab, dashboard, channelsDataMap, dashboardCache)
         lastRefreshSuccess.value = true

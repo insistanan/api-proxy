@@ -99,7 +99,7 @@ import { formatClockTime } from '@/shared/utils/datetime'
 import { logProtocolOptions } from '@/features/observability/utils/logFilters'
 import type { LogConversationSummary } from '@/types/logs'
 import { useRouter } from 'vue-router'
-import { insightsReview } from '@/features/observability/services/insights-review'
+import { insightsReview } from '@/features/insights'
 import { ApiError, apiErrorText } from '@/shared/services/http'
 import { useAuthStore } from '@/shared/stores/auth'
 

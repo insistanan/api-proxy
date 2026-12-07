@@ -1,0 +1,530 @@
+package config
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+)
+
+const currentConfigSchema = 1
+
+// 仅无版本文件允许一对一模型映射；保留其余原始字段供严格解码报错。
+func migrateLegacyModelMappings(data []byte) ([]byte, error) {
+	var root map[string]json.RawMessage
+	if err := json.Unmarshal(data, &root); err != nil {
+		return nil, err
+	}
+	changed := false
+	for _, name := range []string{"upstream", "responsesUpstream", "geminiUpstream", "chatUpstream", "imagesUpstream", "embeddingsUpstream", "decisionsUpstream"} {
+		raw, exists := root[name]
+		if !exists {
+			continue
+		}
+		var channels []map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &channels); err != nil {
+			return nil, err
+		}
+		listChanged := false
+		for _, channel := range channels {
+			raw, exists := channel["modelMapping"]
+			if !exists {
+				continue
+			}
+			var mapping map[string]json.RawMessage
+			if err := json.Unmarshal(raw, &mapping); err != nil {
+				return nil, err
+			}
+			mappingChanged := false
+			for source, target := range mapping {
+				if bytes.HasPrefix(bytes.TrimSpace(target), []byte(`"`)) {
+					mapping[source] = append(append([]byte{'['}, target...), ']')
+					mappingChanged = true
+				}
+			}
+			if mappingChanged {
+				encoded, err := json.Marshal(mapping)
+				if err != nil {
+					return nil, err
+				}
+				channel["modelMapping"] = encoded
+				listChanged = true
+			}
+		}
+		if listChanged {
+			encoded, err := json.Marshal(channels)
+			if err != nil {
+				return nil, err
+			}
+			root[name], changed = encoded, true
+		}
+	}
+	if !changed {
+		return data, nil
+	}
+	return json.Marshal(root)
+}
+
+// 仅在读取配置文件时接收已退役字段，沿用 encoding/json 的字段名匹配和严格校验。
+func decodeStoredConfig(data []byte, candidate *Config) (bool, error) {
+	var stored struct {
+		*Config
+		IntentRouting json.RawMessage `json:"intentRouting"`
+		Settings      struct {
+			*SettingsConfig
+			ContentSafety struct {
+				*ContentSafetyConfig
+				DangerousCmd struct {
+					*DangerousCmdConfig
+					Semantic json.RawMessage `json:"semantic"`
+				} `json:"dangerousCmd"`
+			} `json:"contentSafety"`
+			// 旧版日志策略：保留期拆成三项，并带日志路径与指标持久化开关；现已收敛。
+			Gateway struct {
+				*GatewaySettings
+				LogRuntimeRetentionDays   *int    `json:"logRuntimeRetentionDays"`
+				LogCallRetentionDays      *int    `json:"logCallRetentionDays"`
+				LogBodyRetentionDays      *int    `json:"logBodyRetentionDays"`
+				MetricsPersistenceEnabled *bool   `json:"metricsPersistenceEnabled"`
+				LogDBPath                 *string `json:"logDBPath"`
+			} `json:"gateway"`
+		} `json:"settings"`
+	}
+	stored.Config = candidate
+	stored.Settings.SettingsConfig = &candidate.Settings
+	stored.Settings.Gateway.GatewaySettings = &candidate.Settings.Gateway
+	safety := &stored.Settings.ContentSafety
+	safety.ContentSafetyConfig = &candidate.Settings.ContentSafety
+	safety.DangerousCmd.DangerousCmdConfig = &candidate.Settings.ContentSafety.DangerousCmd
+	if err := decodeStrictConfigJSON(data, &stored); err != nil {
+		return false, err
+	}
+	return stored.IntentRouting != nil || safety.DangerousCmd.Semantic != nil ||
+		stored.Settings.Gateway.LogRuntimeRetentionDays != nil ||
+		stored.Settings.Gateway.LogCallRetentionDays != nil ||
+		stored.Settings.Gateway.LogBodyRetentionDays != nil ||
+		stored.Settings.Gateway.MetricsPersistenceEnabled != nil ||
+		stored.Settings.Gateway.LogDBPath != nil, nil
+}
+
+// prepareCandidate 在临时候选中完成解码、默认值/旧格式迁移、归一化与
+// 校验（R3：读者只能拿到完整旧快照或完整新快照，不存在边改边检查）。
+// 返回 (候选配置, 是否需要回写, 错误)。错误时候选不发布。
+func (cm *ConfigManager) prepareCandidate(data []byte) (Config, bool, error) {
+	if trimmed := bytes.TrimSpace(data); len(trimmed) == 0 || trimmed[0] != '{' {
+		return Config{}, false, proxyConfigErrorf("配置根节点必须是 JSON 对象")
+	}
+	var candidate Config
+	var version struct {
+		SchemaVersion int `json:"schemaVersion"`
+	}
+	if err := json.Unmarshal(data, &version); err != nil {
+		return Config{}, false, fmt.Errorf("读取配置版本失败: %w", err)
+	}
+	if version.SchemaVersion == 0 {
+		var err error
+		data, err = migrateLegacyModelMappings(data)
+		if err != nil {
+			return Config{}, false, fmt.Errorf("迁移旧模型映射失败: %w", err)
+		}
+	}
+	retiredSettings, err := decodeStoredConfig(data, &candidate)
+	if err != nil {
+		return Config{}, false, fmt.Errorf("配置 JSON 解析失败: %w", err)
+	}
+	if candidate.SchemaVersion < 0 || candidate.SchemaVersion > currentConfigSchema {
+		return Config{}, false, proxyConfigErrorf("不支持的配置 schemaVersion: %d", candidate.SchemaVersion)
+	}
+	if err := validateFuzzyModeProtocols(&candidate); err != nil {
+		return Config{}, false, err
+	}
+	if err := materializeFreeChannels(&candidate); err != nil {
+		return Config{}, false, err
+	}
+
+	needSaveDefaults, err := applyConfigDefaultsTo(&candidate, data)
+	if err != nil {
+		return Config{}, false, err
+	}
+	needManagedMigration, err := migrateManagedSettings(&candidate, data)
+	if err != nil {
+		return Config{}, false, fmt.Errorf("迁移全局设置失败: %w", err)
+	}
+	needMigration := candidate.SchemaVersion == 0
+	if needMigration {
+		migrateOldFormatIn(&candidate)
+		candidate.CurrentUpstream, candidate.CurrentResponsesUpstream = 0, 0
+	}
+	if clearRuntimePromotions(&candidate) {
+		needMigration = true
+	}
+	needNormalization := normalizeChannelListsIn(&candidate)
+	if normalizeClientDisguiseIn(&candidate) {
+		needNormalization = true
+	}
+	// 旧相对路径只在读取边界转换一次，保存与运行时统一使用规范值。
+	if path := candidate.Settings.Extensions.SkillsDir; path != "" && !filepath.IsAbs(path) {
+		resolved, err := ResolveSkillsDir(path)
+		if err != nil {
+			return Config{}, false, err
+		}
+		candidate.Settings.Extensions.SkillsDir = resolved
+		needNormalization = true
+	}
+	beforeValidation := cloneConfig(candidate)
+	candidate.SchemaVersion = currentConfigSchema
+	if err := validateConfig(&candidate); err != nil {
+		return Config{}, false, err
+	}
+	needNormalization = needNormalization || !reflect.DeepEqual(beforeValidation, candidate)
+
+	// 自检：没有配置 key 的渠道自动暂停
+	needKeyCheck := validateChannelKeysIn(&candidate)
+
+	return candidate, retiredSettings || needSaveDefaults || needManagedMigration || needMigration || needNormalization || needKeyCheck, nil
+}
+
+// applyConfigDefaultsTo 应用配置默认值到候选（在候选上进行，不触碰当前快照）。
+// rawJSON: 原始 JSON 数据，用于检测字段是否存在
+// 返回是否需要保存迁移结果；格式或分组校验失败时不发布候选。
+func applyConfigDefaultsTo(candidate *Config, rawJSON []byte) (bool, error) {
+	needSave := false
+
+	// 七组渠道都按配置顺序故障转移，统一迁移历史上的其他模式。
+	for _, set := range candidate.channelSets() {
+		if *set.loadBalance == "" || (candidate.SchemaVersion == 0 && *set.loadBalance != "failover") {
+			*set.loadBalance = "failover"
+			needSave = true
+		}
+	}
+
+	// 只解码需要区分“缺失”和“零值”的字段，避免逐层重复解析同一份配置。
+	var fields struct {
+		FuzzyModeEnabled  json.RawMessage              `json:"fuzzyModeEnabled"`
+		Insights          json.RawMessage              `json:"insights"`
+		ResponsesUpstream []map[string]json.RawMessage `json:"responsesUpstream"`
+		GeminiUpstream    []map[string]json.RawMessage `json:"geminiUpstream"`
+		Settings          struct {
+			ContentSafety json.RawMessage            `json:"contentSafety"`
+			Network       map[string]json.RawMessage `json:"network"`
+		} `json:"settings"`
+	}
+	if err := json.Unmarshal(rawJSON, &fields); err != nil {
+		return false, fmt.Errorf("解析配置迁移字段失败: %w", err)
+	}
+	if len(fields.FuzzyModeEnabled) == 0 {
+		candidate.FuzzyModeEnabled = true
+		needSave = true
+	}
+	insightsChanged, err := applyInsightsDefaults(&candidate.Insights, fields.Insights)
+	if err != nil {
+		return false, err
+	}
+	needSave = needSave || insightsChanged
+	for _, group := range []struct {
+		upstreams []UpstreamConfig
+		fields    []map[string]json.RawMessage
+	}{
+		{candidate.ResponsesUpstream, fields.ResponsesUpstream},
+		{candidate.GeminiUpstream, fields.GeminiUpstream},
+	} {
+		for index := range group.upstreams {
+			if index >= len(group.fields) {
+				break
+			}
+			upstream := &group.upstreams[index]
+			// 墓碑只保存身份字段，不能为其补入每次序列化都会丢弃的能力默认值。
+			if GetChannelStatus(upstream) == ChannelStatusDeleted {
+				continue
+			}
+			_, capabilityConfigured := group.fields[index]["visionCapable"]
+			_, layerConfigured := group.fields[index]["visionLayerEnabled"]
+			if !capabilityConfigured && !layerConfigured {
+				upstream.VisionCapable = true
+				upstream.VisionLayerEnabled = false
+				upstream.VisionLayerChannelID = ""
+				upstream.VisionLayerModel = ""
+				needSave = true
+			}
+		}
+	}
+	if len(fields.Settings.ContentSafety) == 0 {
+		candidate.Settings.ContentSafety = DefaultContentSafetyConfig()
+		needSave = true
+	} else if candidate.SchemaVersion == 0 && migrateContentSafetyConfig(&candidate.Settings.ContentSafety, fields.Settings.ContentSafety) {
+		needSave = true
+	}
+	// 旧版代理地址非空即生效，仅在缺少开关时保持这个行为。
+	if _, hasEnabled := fields.Settings.Network["upstreamProxyEnabled"]; candidate.SchemaVersion == 0 && !hasEnabled &&
+		strings.TrimSpace(candidate.Settings.Network.UpstreamProxyURL) != "" {
+		candidate.Settings.Network.UpstreamProxyEnabled = true
+		needSave = true
+	}
+
+	for _, set := range candidate.channelSets() {
+		normalized, changed, err := ensurePoolsAndAssignments(*set.pools, *set.upstreams)
+		if err != nil {
+			return false, fmt.Errorf("%s 分组配置无效: %w", set.name, err)
+		}
+		*set.pools = normalized
+		needSave = needSave || changed
+	}
+
+	return needSave, nil
+}
+
+func migrateContentSafetyConfig(settings *ContentSafetyConfig, rawJSON []byte) bool {
+	if settings == nil {
+		return false
+	}
+	defaults := DefaultContentSafetyConfig()
+	if isNullJSON(rawJSON) {
+		*settings = defaults
+		return true
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(rawJSON, &raw); err != nil {
+		return false
+	}
+	changed := false
+	if rawSensitiveData, exists := raw["sensitiveData"]; !exists {
+		settings.SensitiveData = defaults.SensitiveData
+		changed = true
+	} else {
+		var fields map[string]json.RawMessage
+		if json.Unmarshal(rawSensitiveData, &fields) == nil {
+			if _, exists := fields["mode"]; !exists || strings.TrimSpace(settings.SensitiveData.Mode) == "" {
+				settings.SensitiveData = defaults.SensitiveData
+				changed = true
+			}
+		}
+	}
+	if _, exists := raw["sensitiveWord"]; !exists {
+		settings.SensitiveWord = defaults.SensitiveWord
+		changed = true
+	}
+	if rawInfo, exists := raw["sensitiveInfo"]; !exists {
+		settings.SensitiveInfo = defaults.SensitiveInfo
+		changed = true
+	} else {
+		var fields map[string]json.RawMessage
+		if json.Unmarshal(rawInfo, &fields) == nil {
+			if _, exists := fields["mode"]; !exists || strings.TrimSpace(settings.SensitiveInfo.Mode) == "" {
+				settings.SensitiveInfo.Mode = defaults.SensitiveInfo.Mode
+				changed = true
+			}
+			if _, exists := fields["ipMaskScope"]; !exists || strings.TrimSpace(settings.SensitiveInfo.IPMaskScope) == "" {
+				settings.SensitiveInfo.IPMaskScope = defaults.SensitiveInfo.IPMaskScope
+				changed = true
+			}
+		}
+	}
+
+	_, credentialExists := raw["credential"]
+	if !credentialExists {
+		settings.Credential = defaults.Credential
+		changed = true
+	} else {
+		var fields map[string]json.RawMessage
+		if json.Unmarshal(raw["credential"], &fields) == nil {
+			if _, exists := fields["userInputMode"]; !exists || strings.TrimSpace(settings.Credential.UserInputMode) == "" {
+				settings.Credential.UserInputMode = defaults.Credential.UserInputMode
+				changed = true
+			}
+			if _, exists := fields["toolResultMode"]; !exists || strings.TrimSpace(settings.Credential.ToolResultMode) == "" {
+				settings.Credential.ToolResultMode = defaults.Credential.ToolResultMode
+				changed = true
+			}
+			if _, exists := fields["toolArgumentMode"]; !exists || strings.TrimSpace(settings.Credential.ToolArgumentMode) == "" {
+				settings.Credential.ToolArgumentMode = defaults.Credential.ToolArgumentMode
+				changed = true
+			}
+		}
+	}
+
+	legacyAPIKey := false
+	legacySensitiveInfoEnabled := settings.SensitiveInfo.Enabled
+	filteredInfoRules := make([]string, 0, len(settings.SensitiveInfo.EnabledRules))
+	for _, rule := range settings.SensitiveInfo.EnabledRules {
+		if rule == CredentialRuleAPIKey {
+			legacyAPIKey = true
+			changed = true
+			continue
+		}
+		filteredInfoRules = append(filteredInfoRules, rule)
+	}
+	settings.SensitiveInfo.EnabledRules = filteredInfoRules
+	if legacyAPIKey && len(filteredInfoRules) == 0 && settings.SensitiveInfo.Enabled {
+		settings.SensitiveInfo.Enabled = false
+		changed = true
+	}
+	if legacyAPIKey && !slices.Contains(settings.Credential.EnabledRules, CredentialRuleAPIKey) {
+		settings.Credential.EnabledRules = append(settings.Credential.EnabledRules, CredentialRuleAPIKey)
+		if !credentialExists {
+			settings.Credential.Enabled = legacySensitiveInfoEnabled
+			settings.Credential.UserInputMode = ContentSafetyModeMask
+		}
+	}
+
+	if _, exists := raw["dangerousCmd"]; !exists {
+		settings.DangerousCmd = defaults.DangerousCmd
+		changed = true
+	}
+	// 旧配置的 dangerousCmd 没有 aiGate 子对象（Go 零值 WaitSeconds=0）：
+	// 补默认等待秒数，保持"未启用但参数就绪"的形态。
+	if settings.DangerousCmd.AIGate.WaitSeconds == 0 {
+		settings.DangerousCmd.AIGate.WaitSeconds = defaults.DangerousCmd.AIGate.WaitSeconds
+		changed = true
+	}
+	if settings.SensitiveWord.CustomWords == nil {
+		settings.SensitiveWord.CustomWords = []string{}
+		changed = true
+	}
+	if settings.SensitiveInfo.EnabledRules == nil {
+		settings.SensitiveInfo.EnabledRules = []string{}
+		changed = true
+	}
+	if settings.Credential.EnabledRules == nil {
+		settings.Credential.EnabledRules = []string{}
+		changed = true
+	}
+	if settings.DangerousCmd.EnabledRules == nil {
+		settings.DangerousCmd.EnabledRules = []string{}
+		changed = true
+	}
+	return changed
+}
+
+func isNullJSON(raw []byte) bool {
+	return strings.TrimSpace(string(raw)) == "null"
+}
+
+// migrateOldFormatIn 在候选上迁移旧格式配置，返回是否有迁移。
+func migrateOldFormatIn(candidate *Config) bool {
+	changed := false
+	for _, set := range candidate.channelSets() {
+		current := 0
+		switch set.kind {
+		case "messages":
+			current = candidate.CurrentUpstream
+		case "responses":
+			current = candidate.CurrentResponsesUpstream
+		}
+		changed = migrateUpstreamsList(*set.upstreams, current) || changed
+	}
+	return changed
+}
+
+func normalizeChannelListsIn(candidate *Config) bool {
+	changed := false
+	lists := upstreamLists(candidate)
+	for _, upstreams := range lists {
+		if candidate.SchemaVersion == 0 {
+			changed = ensureUpstreamIDs(upstreams) || changed
+		}
+		changed = normalizeUpstreamPriorities(upstreams) || changed
+	}
+	return changed
+}
+
+// 配置属于封闭契约；拒绝未知字段，避免拼写错误在下一次保存时静默消失。
+func decodeStrictConfigJSON(data []byte, target any) error {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(target); err != nil {
+		return err
+	}
+	if err := decoder.Decode(new(any)); err != io.EOF {
+		return fmt.Errorf("配置必须且只能包含一个 JSON 对象")
+	}
+	return nil
+}
+
+// normalizeClientDisguiseIn 把旧版两个布尔开关迁移为按协议的单一身份配置。
+// 已存在的 ClientDisguiseByProtocol 只补齐缺失协议，不覆盖用户显式选择。
+func normalizeClientDisguiseIn(candidate *Config) bool {
+	changed := false
+	if candidate.ClientDisguiseByProtocol == nil {
+		candidate.ClientDisguiseByProtocol = make(map[string]string, len(ClientDisguiseProtocols))
+		changed = true
+	}
+	defaults := map[string]string{
+		"messages":  ClientDisguiseOff,
+		"responses": ClientDisguiseOff,
+		"chat":      ClientDisguiseOff,
+		"gemini":    ClientDisguiseOff,
+	}
+	if candidate.ClaudeCodeDisguiseEnabled {
+		defaults["messages"] = ClientDisguiseClaudeCode
+	}
+	if candidate.CodexDisguiseEnabled {
+		defaults["responses"] = ClientDisguiseCodex
+	}
+	for _, protocol := range ClientDisguiseProtocols {
+		current := strings.TrimSpace(candidate.ClientDisguiseByProtocol[protocol])
+		if IsClientDisguiseIdentity(current) {
+			continue
+		}
+		candidate.ClientDisguiseByProtocol[protocol] = defaults[protocol]
+		changed = true
+	}
+	return changed
+}
+
+// migrateUpstreamsList 迁移单个渠道列表
+func migrateUpstreamsList(upstreams []UpstreamConfig, currentIdx int) bool {
+	if len(upstreams) == 0 {
+		return false
+	}
+
+	// 检查是否已有 status 字段
+	for _, up := range upstreams {
+		if up.Status != "" {
+			return false
+		}
+	}
+
+	// 需要迁移
+	if currentIdx < 0 || currentIdx >= len(upstreams) {
+		currentIdx = 0
+	}
+
+	for i := range upstreams {
+		if i == currentIdx {
+			upstreams[i].Status = "active"
+		} else {
+			upstreams[i].Status = "disabled"
+		}
+	}
+
+	return true
+}
+
+// validateChannelKeysIn 在候选上自检渠道密钥配置：
+// 没有配置 API key 的渠道，即使状态为 active 也应暂停。
+// 返回 true 表示有配置被修改，需要保存。
+func validateChannelKeysIn(candidate *Config) bool {
+	changed := false
+	for _, set := range candidate.channelSets() {
+		changed = validateUpstreamKeys(*set.upstreams, set.name) || changed
+	}
+	return changed
+}
+
+func validateUpstreamKeys(upstreams []UpstreamConfig, label string) bool {
+	changed := false
+	for index := range upstreams {
+		upstream := &upstreams[index]
+		if upstream.Status == ChannelStatusActive && len(upstream.APIKeys) == 0 {
+			upstream.Status = ChannelStatusSuspended
+			changed = true
+			log.Printf("[Config-Validate] 警告: %s 渠道 [%d] %s 没有配置 API key，已自动暂停", label, index, upstream.Name)
+		}
+	}
+	return changed
+}

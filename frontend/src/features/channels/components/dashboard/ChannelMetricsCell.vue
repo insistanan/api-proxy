@@ -36,7 +36,7 @@
 import UiTooltip from '@/shared/ui/overlay/Tooltip.vue'
 // 渠道行的成功率 / 缓存命中率指标条。只接收本渠道的指标快照，其他渠道刷新时不重新渲染。
 import { computed } from 'vue'
-import type { ChannelMetrics } from '@/api'
+import type { ChannelMetrics } from '@/types'
 import { chartColor } from '@/shared/theme'
 import {
   formatCacheStats,

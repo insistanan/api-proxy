@@ -89,6 +89,30 @@ describe('管理 HTTP 响应契约', () => {
     await expect(apiRequest('/data')).rejects.toMatchObject({ code: 'INVALID_RESPONSE' })
   })
 
+  it.each([200, 401])('正文读取期间切换认证，丢弃迟到的 %s 正文', async status => {
+    let finish!: (value: string) => void
+    let started!: () => void
+    const reading = new Promise<void>(resolve => { started = resolve })
+    const response = new Response(null, { status })
+    vi.spyOn(response, 'text').mockImplementation(() => {
+      started()
+      return new Promise<string>(resolve => { finish = resolve })
+    })
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response))
+    const auth = useAuthStore()
+    auth.setApiKey('old-key')
+    auth.confirmAuthentication(auth.generation)
+    const pending = apiRequest('/data')
+    const rejected = expect(pending).rejects.toMatchObject({ name: 'AbortError' })
+    await reading
+    auth.setApiKey('new-key')
+    auth.confirmAuthentication(auth.generation)
+    finish('{"value":"old session"}')
+    await rejected
+    expect(auth.apiKey).toBe('new-key')
+    expect(auth.isAuthenticated).toBe(true)
+  })
+
   it('保留 Headers 和元组头部，204 独立返回空结果', async () => {
     const fetch = vi.fn().mockImplementation(() => Promise.resolve(new Response(null, { status: 204 })))
     vi.stubGlobal('fetch', fetch)

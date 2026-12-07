@@ -1,7 +1,7 @@
 import { apiErrorText } from '@/shared/services/http'
 import { ref, type Ref } from 'vue'
 import { useDraftSnapshot } from '@/shared/composables/useDraftSnapshot'
-import { api } from '@/api'
+import { settingsApi } from '@/api/settings'
 import type { GatewaySettings } from '@/types'
 import type { SettingsNotice as Notice } from '@/features/settings/composables/types'
 import { reportSettingsSaveError, requireSavedSection } from '@/features/settings/composables/reportSettingsSaveError'
@@ -71,7 +71,7 @@ export function useGatewaySettings(saving: Ref<boolean>, reloadRequired: Ref<boo
         gatewayNotice.value = { type: 'error', message: '请展开日志保留与容量或高级部署设置，检查标记的字段。' }
         return
       }
-      const settings = await api.updateSettings({ gateway: { ...current } })
+      const settings = await settingsApi.updateSettings({ gateway: { ...current } })
       applySaved(requireSavedSection(settings.gateway, '请求与日志'))
       gatewayNotice.value = { type: 'success', message: '设置已保存' }
       void logs.loadStorageStatus().catch(error => { gatewayNotice.value = { type: 'warning', message: '设置已保存，但日志状态刷新失败：' + apiErrorText(error) } })

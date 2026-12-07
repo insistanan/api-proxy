@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createSSRApp, type Ref, type SetupContext } from 'vue'
 import { renderToString } from '@vue/server-renderer'
 import { createPinia, setActivePinia } from 'pinia'
-import { api } from '@/api'
+import { observabilityApi } from '@/api/observability'
 import type { ConversationEntry } from '@/types/conversation'
 import ConversationsView from '@/features/observability/views/ConversationsView.vue'
 import { useToast } from '@/shared/composables/useToast'
@@ -25,7 +25,7 @@ afterEach(() => vi.restoreAllMocks())
 describe('对话详情命名', () => {
   it('在详情中命名并同步列表和所选会话，保存期间重复提交只发送一次', async () => {
     let finish!: (result: ConversationEntry) => void
-    const save = vi.spyOn(api, 'setConversationName').mockReturnValue(new Promise(resolve => { finish = resolve }))
+    const save = vi.spyOn(observabilityApi, 'setConversationName').mockReturnValue(new Promise(resolve => { finish = resolve }))
     const state = await setupView()
     ;(state.detailName as Ref<string>).value = '  新名称  '
     const action = state.saveDetailName as () => Promise<void>
@@ -41,7 +41,7 @@ describe('对话详情命名', () => {
   })
 
   it('保存失败保留名称草稿和原数据，并显示错误', async () => {
-    vi.spyOn(api, 'setConversationName').mockRejectedValue(new Error('写入失败'))
+    vi.spyOn(observabilityApi, 'setConversationName').mockRejectedValue(new Error('写入失败'))
     const state = await setupView()
     ;(state.detailName as Ref<string>).value = '待保存'
     await (state.saveDetailName as () => Promise<void>)()
@@ -53,7 +53,7 @@ describe('对话详情命名', () => {
 
   it('保存期间切换到另一对话，晚到响应只更新原列表项', async () => {
     let finish!: (result: ConversationEntry) => void
-    vi.spyOn(api, 'setConversationName').mockReturnValue(new Promise(resolve => { finish = resolve }))
+    vi.spyOn(observabilityApi, 'setConversationName').mockReturnValue(new Promise(resolve => { finish = resolve }))
     const state = await setupView()
     ;(state.detailName as Ref<string>).value = '第一条'
     const pending = (state.saveDetailName as () => Promise<void>)()

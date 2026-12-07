@@ -3,7 +3,7 @@
  * 折叠仅作用于已加载的脱敏审计记录，保留每次请求，不能据此判断敏感原文相同。
  */
 import type { BlockedLogEntry } from '@/types/logs'
-import type { BlockedLogType, ContentSafetyAPIType } from '@/api'
+import type { BlockedLogType, ContentSafetyAPIType } from '@/types'
 import { formatDateTimeOr } from '@/shared/utils/datetime'
 
 export interface BlockedLogSnippet {

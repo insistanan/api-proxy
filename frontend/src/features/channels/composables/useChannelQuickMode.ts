@@ -1,6 +1,6 @@
 // 快速输入模式编排：粘贴草稿解析、快速/详细模式往返、渠道商预设与快速提交。
 import { computed, ref, watch, type ComputedRef, type Ref } from 'vue'
-import type { Channel } from '@/api'
+import type { Channel } from '@/types'
 import { DEFAULT_BRANCH_CONCURRENCY } from '@/features/channels/utils/branchConcurrency'
 import { isImagesServiceType, validateImagesOutputSettings } from '@/features/channels/utils/imagesChannelProtocol'
 import { EMBEDDINGS_DIMENSIONS_DEFAULT, supportsChannelClientIdentity, buildImagesOutputSettings, type ChannelFormState } from '@/features/channels/composables/useChannelEditor'

@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest'
 import { compileChannelExtraParams } from '@/features/channels/utils/channelExtraParams'
 import { buildChannelPayload, defaultChannelForm, useChannelEditor } from '@/features/channels/composables/useChannelEditor'
-import type { Channel } from '@/api'
+import type { Channel } from '@/types'
 
 describe('compileChannelExtraParams', () => {
   it('去除首尾空白并保留点号路径', () => {

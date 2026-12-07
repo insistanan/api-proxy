@@ -189,7 +189,7 @@ import UiBadge from '@/shared/ui/feedback/Badge.vue'
 import UiInput from '@/shared/ui/field/Input.vue'
 import AppDialog from '@/shared/components/overlay/AppDialog.vue'
 import CommandSafetyHistory from '@/features/observability/components/conversation/CommandSafetyHistory.vue'
-import type { ConversationEntry } from '@/api'
+import type { ConversationEntry } from '@/types'
 import {
   conversationPrompts,
   displayConversationName,

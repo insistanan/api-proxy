@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { effectScope, reactive, ref } from 'vue'
-import { api, type ModelsResponse } from '@/api'
+import type { ModelsResponse } from '@/types'
+import { channelsApi } from '@/api/channels'
 import { defaultChannelForm } from '@/features/channels/composables/useChannelEditor'
 import { useChannelModels } from '@/features/channels/composables/useChannelModels'
 import type { ChannelModalProps } from '@/features/channels/composables/useChannelModal'
@@ -33,7 +34,7 @@ describe('渠道模型候选加载', () => {
     form.apiKeys = ['key-a', 'key-b']
     form.disabledBaseUrls = [form.baseUrl]
     form.disabledApiKeys = ['key-a']
-    const discover = vi.spyOn(api, 'discoverUpstreamModels').mockResolvedValue(models('available'))
+    const discover = vi.spyOn(channelsApi, 'discoverUpstreamModels').mockResolvedValue(models('available'))
     await state.fetchTargetModels()
     expect(discover).toHaveBeenCalledTimes(1)
     expect(discover).toHaveBeenCalledWith(expect.objectContaining({ baseUrl: 'https://backup.example.com', baseUrls: ['https://backup.example.com'], apiKey: 'key-b' }))
@@ -52,7 +53,7 @@ describe('渠道模型候选加载', () => {
     const { form, state } = setupModels()
     form.apiKeys = ['key-a', 'key-b']
     let failed = false
-    const discover = vi.spyOn(api, 'discoverUpstreamModels').mockImplementation(async request => {
+    const discover = vi.spyOn(channelsApi, 'discoverUpstreamModels').mockImplementation(async request => {
       if (request.apiKey === 'key-b' && !failed) { failed = true; throw new Error('上游暂不可用') }
       return models(request.apiKey!)
     })
@@ -67,7 +68,7 @@ describe('渠道模型候选加载', () => {
 
   it('全部失败时展示原因，下一次打开允许重试', async () => {
     const { state } = setupModels()
-    const discover = vi.spyOn(api, 'discoverUpstreamModels').mockRejectedValueOnce(new Error('密钥无效')).mockResolvedValue(models('recovered'))
+    const discover = vi.spyOn(channelsApi, 'discoverUpstreamModels').mockRejectedValueOnce(new Error('密钥无效')).mockResolvedValue(models('recovered'))
     await state.fetchTargetModels()
     expect(state.fetchModelsError.value).toContain('密钥无效')
     await state.fetchTargetModels()
@@ -81,7 +82,7 @@ describe('渠道模型候选加载', () => {
     form.apiKeys = ['key-1', 'key-2', 'key-3', 'key-4', 'key-5']
     let finishOld!: (value: ModelsResponse) => void
     const old = new Promise<ModelsResponse>(resolve => { finishOld = resolve })
-    const discover = vi.spyOn(api, 'discoverUpstreamModels').mockReturnValue(old)
+    const discover = vi.spyOn(channelsApi, 'discoverUpstreamModels').mockReturnValue(old)
     const first = state.fetchTargetModels()
     await state.fetchTargetModels()
     expect(discover).toHaveBeenCalledTimes(4)
@@ -101,7 +102,7 @@ describe('渠道模型候选加载', () => {
   it('关闭编辑器后迟到的模型结果不回填候选', async () => {
     const { props, state } = setupModels()
     let finish!: (value: ModelsResponse) => void
-    vi.spyOn(api, 'discoverUpstreamModels').mockReturnValue(new Promise(resolve => { finish = resolve }))
+    vi.spyOn(channelsApi, 'discoverUpstreamModels').mockReturnValue(new Promise(resolve => { finish = resolve }))
     const pending = state.fetchTargetModels()
     props.show = false
     finish(models('old-model'))

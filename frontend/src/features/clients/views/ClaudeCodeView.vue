@@ -125,7 +125,8 @@ import AgentConfigHeader from '@/features/clients/components/AgentConfigHeader.v
 import AgentConfigLocation from '@/features/clients/components/AgentConfigLocation.vue'
 import AgentPromptCard from '@/features/clients/components/AgentPromptCard.vue'
 import ToolInstallBanner from '@/features/clients/components/ToolInstallBanner.vue'
-import { api, type ClaudeCodeModelDefault, type ClaudeCodeSettings } from '@/api'
+import type { ClaudeCodeModelDefault, ClaudeCodeSettings } from '@/types'
+import { clientConfigApi } from '@/api/clients'
 import { buildClaudeCodeModelDefaults } from '@/features/clients/utils/proxyModelImport'
 import { fetchProxyBaseUrl } from '@/features/clients/composables/useProxyProtocolPick'
 import { fetchProxyModelIds } from '@/features/clients/services/client-config'
@@ -166,7 +167,7 @@ const loadSettings = async (afterSave = false) => {
   loading.value = true
   error.value = ''
   try {
-    const loaded = await api.getClaudeCodeSettings()
+    const loaded = await clientConfigApi.getClaudeCodeSettings()
     settings.value = loaded
     baseUrl.value = loaded.baseUrl
     credentialKind.value = loaded.credentialKind
@@ -251,7 +252,7 @@ const saveSettings = async () => {
   if (editorBusy.value || reloadRequired.value || !settings.value) return
   saving.value = true
   try {
-    const response = await api.saveClaudeCodeSettings({
+    const response = await clientConfigApi.saveClaudeCodeSettings({
       revision: settings.value?.revision ?? '',
       baseUrl: baseUrl.value,
       credentialKind: credentialKind.value,

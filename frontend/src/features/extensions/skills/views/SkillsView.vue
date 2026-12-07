@@ -2,7 +2,7 @@
   <div class="skills-page">
     <div v-if="!embedded" class="skills-header-sticky">
       <PageHeader title="Skills" description="发现、安装并管理各客户端使用的技能。">
-        <UiButton variant="outlined" size="small" prepend-icon="mdi-refresh" :loading="loading" @click="loadSkills">刷新</UiButton>
+        <UiButton variant="outlined" size="small" prepend-icon="mdi-refresh" :loading="loading" @click="refresh">刷新</UiButton>
         <UiButton
           variant="tonal"
           size="small"
@@ -52,7 +52,7 @@
     <div v-else class="mb-3 flex flex-wrap items-center justify-between gap-2">
       <p class="m-0 text-xs text-muted-foreground">发现、安装并管理各客户端使用的技能。</p>
       <div class="flex flex-wrap items-center gap-2">
-        <UiButton variant="outlined" size="small" prepend-icon="mdi-refresh" :loading="loading" @click="loadSkills">刷新</UiButton>
+        <UiButton variant="outlined" size="small" prepend-icon="mdi-refresh" :loading="loading" @click="refresh">刷新</UiButton>
         <UiButton
           variant="tonal"
           size="small"
@@ -188,7 +188,7 @@ import {
 } from '@/features/extensions/skills/composables/translationBatch'
 import { provideSkillsPage } from '@/features/extensions/skills/composables/skillsPage'
 
-const { catalog, batch, discovery } = provideSkillsPage()
+const { catalog, batch, discovery, refresh } = provideSkillsPage()
 const {
   loading,
   error,

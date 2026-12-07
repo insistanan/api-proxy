@@ -76,7 +76,7 @@ import UiListItem from '@/shared/ui/navigation/ListItem.vue'
 import UiMenu from '@/shared/ui/overlay/Menu.vue'
 import UiTooltip from '@/shared/ui/overlay/Tooltip.vue'
 import { computed } from 'vue'
-import type { ChannelStatus, ChannelMetrics } from '@/api'
+import type { ChannelStatus, ChannelMetrics } from '@/types'
 import { formatRelativeTime } from '@/shared/utils/datetime'
 
 export type StatusQuickAction = 'resume' | 'suspend' | 'disable' | 'deprecate'

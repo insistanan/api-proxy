@@ -122,7 +122,8 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { validateProxyUrl } from '@/shared/utils/proxyUrl'
 import { useRoute, useRouter } from 'vue-router'
 import PageHeader from '@/shared/components/layout/PageHeader.vue'
-import { api, type ContentSafetySettings } from '@/api'
+import type { ContentSafetySettings } from '@/types'
+import { settingsApi } from '@/api/settings'
 
 import GatewaySettingsSection from '@/features/settings/components/GatewaySettingsSection.vue'
 import { useGatewaySettings } from '@/features/settings/composables/useGatewaySettings'
@@ -194,7 +195,7 @@ async function downloadConfig() {
   exporting.value = true
   exportNotice.value = null
   try {
-    const blob = await api.exportConfig()
+    const blob = await settingsApi.exportConfig()
     const url = URL.createObjectURL(blob)
     const link = document.createElement('a')
     try {
@@ -247,7 +248,7 @@ const loadSettings = async () => {
   loading.value = true
   loadError.value = ''
   try {
-    const settings = await api.getSettings()
+    const settings = await settingsApi.getSettings()
     configReloadError.value = settings.configReload?.error ?? ''
     if (!settings.gateway) throw new Error('服务端未返回请求与日志设置，请确认后端版本')
     gatewayEditor.applySaved(settings.gateway)
@@ -278,7 +279,7 @@ const saveNetworkSettings = async () => {
       const { valid } = await formRef.value.validate()
       if (!valid) return
     }
-    const settings = await api.updateSettings({
+    const settings = await settingsApi.updateSettings({
       network: {
         // 提交规范化值：开关关闭时同步清空地址，避免后端残留旧代理地址强制生效
         upstreamProxyUrl: normalizedProxyUrl.value,
@@ -309,7 +310,7 @@ const saveContentSafetySettings = async () => {
 
   saving.value = true
   try {
-    const settings = await api.updateSettings({ contentSafety: settingsToSave })
+    const settings = await settingsApi.updateSettings({ contentSafety: settingsToSave })
     const saved = requireSavedSection(settings.contentSafety, '内容安全')
     applyContentSafety(saved)
     window.dispatchEvent(new CustomEvent('gate-config-changed', {

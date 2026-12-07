@@ -231,28 +231,15 @@ func (j *Jobs) Start(target *Target) (*Task, error) {
 	if current != nil && (taskActive(current.task) || current.cancel != nil) {
 		return nil, ErrTaskRunning
 	}
-	if j.closed {
-		return nil, ErrClosed
-	}
 	if j.activeLocked() >= maxActiveTasks {
 		return nil, ErrTaskCapacity
 	}
 	now := time.Now().UTC()
 	task := Task{ID: uuid.NewString(), Status: "loading", Target: target, Samples: []Sample{}, SDKVersion: detectorSDKVersion(), CreatedAt: now, UpdatedAt: now}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
-	current = &taskRun{task: task, cancel: cancel}
+	current = &taskRun{task: task}
 	j.makeRoomLocked()
 	j.tasks[target.ChannelID] = current
-	j.workers.Add(1)
-	if err := j.saveRunLocked(current); err != nil {
-		cancel()
-		current.cancel = nil
-		stopTask(&current.task, "failed", err.Error())
-		j.workers.Done()
-		return nil, err
-	}
-	go j.execute(ctx, current, func(emit func(Event)) { j.run(ctx, target, emit) })
-	return taskSnapshot(current.task), nil
+	return j.launchLocked(current, func(ctx context.Context, emit func(Event)) { j.run(ctx, target, emit) })
 }
 
 func (j *Jobs) Retry(channelID, taskID string, index int) (*Task, error) {
@@ -282,9 +269,6 @@ func (j *Jobs) retrySamples(channelID, taskID string, indexes []int) (*Task, err
 	}
 	if taskActive(current.task) || current.cancel != nil {
 		return nil, ErrTaskRunning
-	}
-	if j.closed {
-		return nil, ErrClosed
 	}
 	if j.activeLocked() >= maxActiveTasks {
 		return nil, ErrTaskCapacity
@@ -323,17 +307,21 @@ func (j *Jobs) retrySamples(channelID, taskID string, indexes []int) (*Task, err
 	next.Status, next.Error, next.Analysis = "loading", "", nil
 	next.UpdatedAt = time.Now().UTC()
 	current.task = next
+	return j.launchLocked(current, func(ctx context.Context, emit func(Event)) { j.retry(ctx, target, previous, indexes, emit) })
+}
+
+// launchLocked 先保存任务，再登记并启动工作；持锁保证 Close 不会越过 worker 登记。
+func (j *Jobs) launchLocked(current *taskRun, run func(context.Context, func(Event))) (*Task, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	current.cancel = cancel
-	j.workers.Add(1)
 	if err := j.saveRunLocked(current); err != nil {
 		cancel()
 		current.cancel = nil
 		stopTask(&current.task, "failed", err.Error())
-		j.workers.Done()
 		return nil, err
 	}
-	go j.execute(ctx, current, func(emit func(Event)) { j.retry(ctx, target, previous, indexes, emit) })
+	j.workers.Add(1)
+	go j.execute(ctx, current, func(emit func(Event)) { run(ctx, emit) })
 	return taskSnapshot(current.task), nil
 }
 

@@ -66,7 +66,7 @@ import UiButton from '@/shared/ui/button/Button.vue'
 import UiCard from '@/shared/ui/card/Card.vue'
 import UiInput from '@/shared/ui/field/Input.vue'
 import UiSelect from '@/shared/ui/select/Select.vue'
-import type { ConversationKind } from '@/api'
+import type { ConversationKind } from '@/types'
 import { API_TABS } from '@/features/channels'
 import type { ConversationOrderMode, ConversationStatusFilter } from '@/features/observability/utils/conversationPresentation'
 

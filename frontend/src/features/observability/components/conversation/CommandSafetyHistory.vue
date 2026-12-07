@@ -74,7 +74,8 @@ import UiAccordionItem from '@/shared/ui/disclosure/AccordionItem.vue'
 import UiAlert from '@/shared/ui/feedback/Alert.vue'
 import UiBadge from '@/shared/ui/feedback/Badge.vue'
 import { onMounted, onUnmounted, ref, watch } from 'vue'
-import { api, type BlockedLogEntry, type CommandAIReview } from '@/api'
+import type { BlockedLogEntry, CommandAIReview } from '@/types'
+import { observabilityApi } from '@/api/observability'
 import { formatDateTime } from '@/shared/utils/datetime'
 import EmptyState from '@/shared/components/feedback/EmptyState.vue'
 import JsonPreviewTrigger from '@/shared/components/data/JsonPreviewTrigger.vue'
@@ -100,7 +101,7 @@ const loadPage = async (nextPage: number) => {
   loading.value = true
   error.value = ''
   try {
-    const response = await api.getBlockedLogGroupEntries({
+    const response = await observabilityApi.getBlockedLogGroupEntries({
       groupKey: `conversation:${props.conversationId}`,
       category: 'dangerous_cmd',
       page: nextPage,

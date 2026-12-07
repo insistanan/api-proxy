@@ -206,8 +206,9 @@ import ConfirmDialog from '@/shared/components/overlay/ConfirmDialog.vue'
 import AppDialog from '@/shared/components/overlay/AppDialog.vue'
 import { useConfirm } from '@/shared/composables/useConfirm'
 import { useClipboard } from '@/shared/composables/useClipboard'
-import { api, ApiError } from '@/api'
-import { apiErrorText } from '@/shared/services/http'
+import { ApiError, apiErrorText } from '@/shared/services/http'
+import { mcpApi } from '@/api/mcp'
+
 import { useAuthStore } from '@/shared/stores/auth'
 import { AGENT_OPTIONS, emptyForm, parseKeyValueLines, parseArgs, validateHttpUrl, toPayload, connectionOf, configForAgent, configKey, formFromServer, type McpFormState } from '@/features/extensions/mcp/utils/mcpForm'
 import { discoverRows, sourceKey, withDetectedConfigs, type DiscoveredRow } from '@/features/extensions/mcp/utils/mcpDiscovery'
@@ -343,7 +344,7 @@ const applyToggleToDrafts = (target: McpServer, agent: McpAgentKey, enabled: boo
 // 开关已提交后重新读取状态；读取失败只报告，不当作开关失败。
 const refreshAfterToggle = async (request: AbortController, hadDrafts: boolean, previousNames: Set<string>, ok: boolean) => {
   try {
-    const state = await api.getMcp(request.signal)
+    const state = await mcpApi.getMcp(request.signal)
     if (request.signal.aborted) return
     revision.value = state.revision
     baseline.value = withDetectedConfigs(state.servers, state.detected)
@@ -388,7 +389,7 @@ const toggleServer = async (server: McpServer, agent: McpAgentKey, enabled: bool
   toggleNotice.value = ''
   try {
     const target = configForAgent(server, agent)
-    const result = await api.toggleMcp({ revision: revision.value, agentRevision: status.revision, agent, server: toPayload(target), enabled }, request.signal)
+    const result = await mcpApi.toggleMcp({ revision: revision.value, agentRevision: status.revision, agent, server: toPayload(target), enabled }, request.signal)
     if (request.signal.aborted) return
     revision.value = result.revision
     const outcome = result.agents.find(item => item.key === agent)
@@ -547,7 +548,7 @@ const loadList = async () => {
   loaded.value = false
   loadError.value = ''
   try {
-    const data = await api.getMcp(request.signal)
+    const data = await mcpApi.getMcp(request.signal)
     if (request.signal.aborted) return
     const normalized = withDetectedConfigs(data.servers, data.detected)
     revision.value = data.revision
@@ -588,7 +589,7 @@ const saveList = async () => {
   saveResults.value = null
   try {
     const payload = servers.value.map(toPayload)
-    const result = await api.saveMcp(revision.value, payload, pendingChanges.value, request.signal)
+    const result = await mcpApi.saveMcp(revision.value, payload, pendingChanges.value, request.signal)
     if (request.signal.aborted) return
     revision.value = result.revision
     baseline.value = payload
@@ -597,7 +598,7 @@ const saveList = async () => {
     pendingChanges.value = pendingChanges.value.filter(change => !result.agents.find(agent => agent.key === change.agent)?.ok)
     // 仅重新读取状态，不能把读取失败误报为保存失败，也不能触发再次写入。
     try {
-      const state = await api.getMcp(request.signal)
+      const state = await mcpApi.getMcp(request.signal)
       if (request.signal.aborted) return
       agentStatuses.value = state.agents
       detected.value = state.detected

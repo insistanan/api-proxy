@@ -152,7 +152,7 @@ func SetFuzzyMode(cfgManager *config.ConfigManager) gin.HandlerFunc {
 }
 
 // GetClientDisguise 获取 Messages 与 Responses 的客户端伪装状态及生效版本。
-func GetClientDisguise(cfgManager *config.ConfigManager, syncer *DisguiseSyncer) gin.HandlerFunc {
+func GetClientDisguise(cfgManager *config.ConfigManager, syncer *clients.DisguiseSyncer) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if syncer == nil {
 			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "版本同步任务未初始化"})
@@ -180,7 +180,7 @@ func GetClientDisguise(cfgManager *config.ConfigManager, syncer *DisguiseSyncer)
 }
 
 // RefreshClientDisguise 排队查询并立即返回，不将保存设置挂在外部网络上。
-func RefreshClientDisguise(syncer *DisguiseSyncer) gin.HandlerFunc {
+func RefreshClientDisguise(syncer *clients.DisguiseSyncer) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if syncer == nil || !syncer.RequestSync() {
 			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "版本同步任务未运行或正在停止"})

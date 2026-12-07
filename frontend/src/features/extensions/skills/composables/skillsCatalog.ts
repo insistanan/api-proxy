@@ -1,10 +1,10 @@
 // 技能目录：列表与位置数据、筛选分页、显示语言切换及列表级操作（同步、导入、开关 Agent、复制、删除）。
 import { computed, ref, watch, type Ref } from 'vue'
-import { api } from '@/api'
-import type { ManagedSkill, SkillLanguage, SkillLocation } from '@/api'
+import type { ManagedSkill, SkillLanguage, SkillLocation } from '@/types'
+import { skillsApi } from '@/api/skills'
+
 import { useToast } from '@/shared/composables/useToast'
 import { useClipboard } from '@/shared/composables/useClipboard'
-import type { TranslationCatalog } from '@/features/extensions/skills/composables/translationCatalog'
 
 const AGENT_SHORT_LABELS: Record<string, string> = {
   agents: '通用',
@@ -179,7 +179,7 @@ function createSkillBatchOps({ skills, visibleSkills, loadSkills, showToast }: S
     const group = (groupInput.value || '').trim()
     groupSaving.value = true
     try {
-      await api.setSkillGroup(names, group)
+      await skillsApi.setSkillGroup(names, group)
       showToast(
         group ? `已将 ${names.length} 个 Skill 归入「${group}」` : `已清除 ${names.length} 个 Skill 的分组`,
         'success'
@@ -213,7 +213,7 @@ function createSkillBatchOps({ skills, visibleSkills, loadSkills, showToast }: S
         for (const copy of ordered) {
           if (copy.readOnly) continue
           try {
-            await api.deleteSkill(copy.locationKey, name)
+            await skillsApi.deleteSkill(copy.locationKey, name)
           } catch (deleteError) {
             failures.push(`${name} / ${sourceName(copy.agent)}: ${deleteError instanceof Error ? deleteError.message : String(deleteError)}`)
           }
@@ -262,7 +262,7 @@ function createSkillBatchOps({ skills, visibleSkills, loadSkills, showToast }: S
           continue
         }
         try {
-          await api.copySkill(source.locationKey, name, targets)
+          await skillsApi.copySkill(source.locationKey, name, targets)
           copied++
         } catch (copyError) {
           failures.push(`${name}: ${copyError instanceof Error ? copyError.message : String(copyError)}`)
@@ -319,7 +319,7 @@ function createSkillItemOps({ selectedSkill, loadSkills, showToast }: SkillItemD
     try {
       const file = importFile.value
       const base64 = await fileToBase64(file)
-      const result = await api.importSkill(file.name, base64, importTargets.value)
+      const result = await skillsApi.importSkill(file.name, base64, importTargets.value)
       showToast(`已安装 ${result.name}`, 'success')
       importDialog.value = false
       await loadSkills()
@@ -344,7 +344,7 @@ function createSkillItemOps({ selectedSkill, loadSkills, showToast }: SkillItemD
     if (!selectedSkill.value || copyTargets.value.length === 0) return
     copying.value = true
     try {
-      const result = await api.copySkill(selectedSkill.value.locationKey, selectedSkill.value.name, copyTargets.value)
+      const result = await skillsApi.copySkill(selectedSkill.value.locationKey, selectedSkill.value.name, copyTargets.value)
       showToast(`已复制 ${result.name} 到 ${result.targets.length} 个 Agent`, 'success')
       copyDialog.value = false
       await loadSkills()
@@ -363,7 +363,7 @@ function createSkillItemOps({ selectedSkill, loadSkills, showToast }: SkillItemD
     if (!selectedSkill.value) return
     deleting.value = true
     try {
-      await api.deleteSkill(selectedSkill.value.locationKey, selectedSkill.value.name)
+      await skillsApi.deleteSkill(selectedSkill.value.locationKey, selectedSkill.value.name)
       showToast('Skill 已删除', 'success')
       deleteDialog.value = false
       await loadSkills()
@@ -380,7 +380,7 @@ function createSkillItemOps({ selectedSkill, loadSkills, showToast }: SkillItemD
   }
 }
 
-export function createSkillsCatalog(channels: TranslationCatalog) {
+export function createSkillsCatalog() {
   const { showToast } = useToast()
   const { copyText } = useClipboard()
 
@@ -405,21 +405,11 @@ export function createSkillsCatalog(channels: TranslationCatalog) {
     loading.value = true
     error.value = ''
     try {
-      const data = await api.getSkills()
+      const data = await skillsApi.getSkills()
       locations.value = data.locations
       skills.value = data.skills
       manifest.value = data.manifest ?? {}
       managedAgents.value = data.managedAgents ?? []
-      try {
-        await channels.loadTranslationChannels()
-        await channels.loadTranslationAvailability()
-      } catch (channelError) {
-        channels.translationChannels.value = []
-        error.value =
-          channelError instanceof Error
-            ? `Skills 已加载，但翻译渠道不可用：${channelError.message}`
-            : 'Skills 已加载，但翻译渠道不可用'
-      }
     } catch (loadError) {
       error.value = loadError instanceof Error ? loadError.message : '加载 Skills 失败'
     } finally {
@@ -433,7 +423,7 @@ export function createSkillsCatalog(channels: TranslationCatalog) {
     const nextEnabled = !isAgentEnabled(skillName, agentKey)
     togglingKey.value = lockKey
     try {
-      const res = await api.toggleSkillAgent(skillName, agentKey, nextEnabled)
+      const res = await skillsApi.toggleSkillAgent(skillName, agentKey, nextEnabled)
       manifest.value = res.manifest ?? {}
       const label = AGENT_SHORT_LABELS[agentKey] || agentKey
       showToast(`${skillName} 已在 ${label} ${nextEnabled ? '启用并同步' : '禁用并移除'}`, 'success')
@@ -450,7 +440,7 @@ export function createSkillsCatalog(channels: TranslationCatalog) {
     if (syncing.value) return
     syncing.value = true
     try {
-      const res = await api.syncSkills()
+      const res = await skillsApi.syncSkills()
       const { synced, removed, skipped, errors } = res.report
       const summary = `同步 ${synced}，清理 ${removed}，跳过 ${skipped}${errors?.length ? `，失败 ${errors.length}` : ''}`
       showToast([summary, ...(errors ?? [])].join('\n'), errors?.length ? 'warning' : 'success')
@@ -466,7 +456,7 @@ export function createSkillsCatalog(channels: TranslationCatalog) {
     if (consolidating.value) return
     consolidating.value = true
     try {
-      const { imported, duplicates, errors } = await api.consolidateSkills()
+      const { imported, duplicates, errors } = await skillsApi.consolidateSkills()
       const summary = imported ? `已收集 ${imported} 个新 Skill` : '没有需要收集的新 Skill'
       const skipped = duplicates ? `，跳过 ${duplicates} 个同名来源` : ''
       showToast([`${summary}${skipped}`, ...(errors ?? [])].join('\n'), errors?.length ? 'warning' : 'success')

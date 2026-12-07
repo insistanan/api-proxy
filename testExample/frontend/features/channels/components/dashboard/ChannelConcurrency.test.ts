@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createSSRApp, type Ref, type SetupContext } from 'vue'
 import { renderToString } from '@vue/server-renderer'
-import { api, ApiError, type Channel } from '@/api'
+import { ApiError } from '@/shared/services/http'
+import type { Channel } from '@/types'
+import { channelsApi } from '@/api/channels'
 import ChannelConcurrency from '@/features/channels/components/dashboard/ChannelConcurrency.vue'
 
 const { freeUpdate } = vi.hoisted(() => ({ freeUpdate: vi.fn() }))
@@ -15,8 +17,8 @@ const update = vi.fn()
 beforeEach(() => {
   update.mockReset().mockResolvedValue(undefined)
   freeUpdate.mockReset().mockResolvedValue(undefined)
-  const factory = api.channelApi.bind(api)
-  vi.spyOn(api, 'channelApi').mockImplementation(kind => ({ ...factory(kind), updateChannel: update }))
+  const factory = channelsApi.channelApi.bind(channelsApi)
+  vi.spyOn(channelsApi, 'channelApi').mockImplementation(kind => ({ ...factory(kind), updateChannel: update }))
 })
 afterEach(() => vi.restoreAllMocks())
 

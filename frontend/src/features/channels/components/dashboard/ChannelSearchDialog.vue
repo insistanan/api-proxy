@@ -68,7 +68,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, useId, watch } from 'vue'
 import { isNavigationFailure, NavigationFailureType, useRouter } from 'vue-router'
-import { api, channelApiByType } from '@/api'
+import { channelApiByType, channelsApi } from '@/api/channels'
 import { API_TABS, API_TAB_LABELS } from '@/features/channels/services/channel-api'
 import { channelSearchResults, filterChannelSearch, type ChannelSearchResult } from '@/features/channels/utils/channelSearch'
 import { useChannelStore } from '@/features/channels/stores/channel'
@@ -102,7 +102,7 @@ async function loadChannels() {
   results.value = []
   activeIndex.value = 0
   const responses = await Promise.allSettled(API_TABS.map(async protocol => {
-    const [channels, pools] = await Promise.all([channelApiByType(protocol).getChannels(), api.getChannelPools(protocol)])
+    const [channels, pools] = await Promise.all([channelApiByType(protocol).getChannels(), channelsApi.getChannelPools(protocol)])
     return channelSearchResults(protocol, channels.channels, pools.pools)
   }))
   if (request !== revision) return

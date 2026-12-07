@@ -13,7 +13,6 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
 	"insistanan/api-proxy/internal/api/common"
-	"insistanan/api-proxy/internal/dialogue/prompt/cacheinject"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/infra/middleware"
 	"insistanan/api-proxy/internal/infra/upstreamreq"
@@ -22,6 +21,7 @@ import (
 	"insistanan/api-proxy/internal/protocol/contract"
 	"insistanan/api-proxy/internal/protocol/converters"
 	"insistanan/api-proxy/internal/protocol/converters/togemini"
+	"insistanan/api-proxy/internal/protocol/prompt"
 	"insistanan/api-proxy/internal/protocol/tokenusage"
 	"insistanan/api-proxy/internal/protocol/types"
 	"insistanan/api-proxy/internal/proxycore"
@@ -306,7 +306,7 @@ func buildProviderRequest(
 		return nil, err
 	}
 	if upstream.ServiceType == "claude" && !upstream.DisablePromptCacheInjection {
-		requestBody, _, _ = cacheinject.InjectPromptCacheBreakpoints(requestBody)
+		requestBody, _, _ = prompt.InjectPromptCacheBreakpoints(requestBody)
 	}
 	requestBody, err = converters.ApplyChannelExtraParams(requestBody, upstream)
 	if err != nil {

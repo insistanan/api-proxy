@@ -1,7 +1,7 @@
 // 表单提交契约：草稿隔离、地址规范化与协议字段转换。
 import { describe, expect, it } from 'vitest'
 import { buildChannelPayload, defaultChannelForm, useChannelEditor } from '@/features/channels/composables/useChannelEditor'
-import type { Channel } from '@/api'
+import type { Channel } from '@/types'
 
 const source: Channel = {
   id: 'source-id', name: '供应商A', index: 3, poolId: 'source-pool', status: 'disabled', serviceType: 'openai',

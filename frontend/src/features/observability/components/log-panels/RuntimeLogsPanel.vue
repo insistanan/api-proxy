@@ -22,7 +22,7 @@ import UiButton from '@/shared/ui/button/Button.vue'
 import UiAlert from '@/shared/ui/feedback/Alert.vue'
 import UiInput from '@/shared/ui/field/Input.vue'
 import { onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
-import { api } from '@/api'
+import { observabilityApi } from '@/api/observability'
 import type { RuntimeLogEntry } from '@/types/logs'
 import { formatDateTime } from '@/shared/utils/datetime'
 import EmptyState from '@/shared/components/feedback/EmptyState.vue'
@@ -38,7 +38,7 @@ async function load(more = false) {
   loading.value = true
   error.value = ''
   try {
-    const page = await api.getRuntimeLogs({ q: (search.value || '').trim(), before: more ? nextCursor.value : undefined })
+    const page = await observabilityApi.getRuntimeLogs({ q: (search.value || '').trim(), before: more ? nextCursor.value : undefined })
     if (current !== revision) return
     const merged = new Map((more ? entries.value : []).map(entry => [entry.id, entry]))
     page.logs.forEach(entry => merged.set(entry.id, entry))

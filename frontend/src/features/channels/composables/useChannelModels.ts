@@ -1,6 +1,7 @@
 // 渠道编辑器的模型探测与候选缓存；只操作传入的草稿，不提交渠道配置。
 import { computed, ref, watch, type Ref } from 'vue'
-import { fetchUpstreamModels, channelApiByType, ApiError } from '@/api'
+import { fetchUpstreamModels, channelApiByType } from '@/api/channels'
+import { ApiError } from '@/shared/services/http'
 import { imagesProtocolLabel } from '@/features/channels/utils/imagesChannelProtocol'
 import type { ChannelFormState } from '@/features/channels/composables/useChannelEditor'
 import type { ChannelModalProps } from '@/features/channels/composables/useChannelModal'

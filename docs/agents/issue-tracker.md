@@ -19,13 +19,11 @@ Issue 和规格统一放在 `insistanan/api-proxy` 的 GitHub Issues。使用 `g
 - 用 `gh api repos/insistanan/api-proxy/issues/<n>/dependencies/blocked_by --paginate --jq '.[] | select(.state == "open") | .number'` 查开放的阻塞项。查询成功且没有输出时，议题才可开始。
 - 确认仓库无法使用原生功能时，在子议题正文开头用 `Part of #<parent>` 和 `Blocked by: #<n>, #<n>` 记录关系，并在父议题维护任务列表。权限或网络错误应明确报告。
 
-## Pull requests as a triage surface
+## 议题与 PR
 
-**PRs as a request surface: no.**
+需求和分诊使用 Issue。GitHub 的 Issue 与 PR 共用编号；只收到编号时先确认类型。处理明确指定的 PR 使用 `gh pr`，不把它当作需求队列。
 
-如启用，使用 `gh pr view`、`gh pr diff`、`gh pr comment`、`gh pr edit` 和 `gh pr close` 处理外部 PR，共用分诊状态。GitHub 的 Issue 和 PR 共用编号；只收到编号时，先确认条目类型。
-
-## Wayfinding operations
+## 地图与任务
 
 - 地图：使用带 `wayfinder:map` 标签的 Issue，正文维护 Notes、Decisions-so-far 和 Fog。
 - 任务：关联为地图的子议题，按类型加 `wayfinder:research`、`wayfinder:prototype`、`wayfinder:grilling` 或 `wayfinder:task`。

@@ -1,7 +1,7 @@
 // channelMetricsFormat 渠道指标格式化与等级判定（R5，方案 8.1：
 // ChannelOrchestration 的展示辅助逻辑收敛）。
 // 纯函数：输入指标输出展示文本/等级，不持有状态。
-import type { Channel, TimeWindowStats } from '@/api'
+import type { Channel, TimeWindowStats } from '@/types'
 import { formatTokenCount } from '@/shared/utils/format'
 import { cacheHitRate } from '@/shared/utils/tokens'
 

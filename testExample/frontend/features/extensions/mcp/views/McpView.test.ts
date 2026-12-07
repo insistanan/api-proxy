@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createSSRApp, type Ref, type SetupContext } from 'vue'
 import { renderToString } from '@vue/server-renderer'
-import { api } from '@/api'
+import { mcpApi } from '@/api/mcp'
 import type { McpAgentKey, McpListResponse, McpServer } from '@/types'
 import McpView from '@/features/extensions/mcp/views/McpView.vue'
 
@@ -49,8 +49,8 @@ describe('MCP 统一管理', () => {
     refreshed.revision = 'list-v2'
     refreshed.servers[0] = { ...server, agents: [] }
     refreshed.detected[0] = { ...refreshed.detected[0]!, enabled: false }
-    vi.spyOn(api, 'getMcp').mockResolvedValueOnce(listing()).mockResolvedValueOnce(refreshed)
-    const toggle = vi.spyOn(api, 'toggleMcp').mockResolvedValue({ success: true, revision: 'list-v2', agents: [{ key: 'claude-code', name: 'Claude Code', path: '/claude.json', ok: true }] })
+    vi.spyOn(mcpApi, 'getMcp').mockResolvedValueOnce(listing()).mockResolvedValueOnce(refreshed)
+    const toggle = vi.spyOn(mcpApi, 'toggleMcp').mockResolvedValue({ success: true, revision: 'list-v2', agents: [{ key: 'claude-code', name: 'Claude Code', path: '/claude.json', ok: true }] })
     const state = await setupView()
     await state.loadList()
     await state.toggleServer(server, 'claude-code', false)
@@ -61,8 +61,8 @@ describe('MCP 统一管理', () => {
   })
 
   it('新增草稿通过统一入口保存，失败保留草稿并要求重新核对', async () => {
-    vi.spyOn(api, 'getMcp').mockResolvedValue(listing())
-    const save = vi.spyOn(api, 'saveMcp').mockRejectedValue(new Error('配置已被外部修改'))
+    vi.spyOn(mcpApi, 'getMcp').mockResolvedValue(listing())
+    const save = vi.spyOn(mcpApi, 'saveMcp').mockRejectedValue(new Error('配置已被外部修改'))
     const state = await setupView()
     await state.loadList()
     state.servers.value.push({ ...server, agents: ['codex'] })
@@ -79,8 +79,8 @@ describe('MCP 统一管理', () => {
   it('不同的同名原生配置会阻止跨客户端启用', async () => {
     const result = listing()
     result.detected.push({ name: 'demo', agent: 'codex', enabled: true, server: { ...server, command: 'different', agents: ['codex'] } })
-    vi.spyOn(api, 'getMcp').mockResolvedValue(result)
-    const toggle = vi.spyOn(api, 'toggleMcp')
+    vi.spyOn(mcpApi, 'getMcp').mockResolvedValue(result)
+    const toggle = vi.spyOn(mcpApi, 'toggleMcp')
     const state = await setupView()
     await state.loadList()
     await state.toggleServer(server, 'codex', true)
@@ -89,7 +89,7 @@ describe('MCP 统一管理', () => {
   })
 
   it('读取失败后禁用写入，保留未保存内容供用户恢复', async () => {
-    vi.spyOn(api, 'getMcp').mockResolvedValueOnce(listing()).mockRejectedValueOnce(new Error('读取失败'))
+    vi.spyOn(mcpApi, 'getMcp').mockResolvedValueOnce(listing()).mockRejectedValueOnce(new Error('读取失败'))
     const state = await setupView()
     await state.loadList()
     state.servers.value.push({ ...server })

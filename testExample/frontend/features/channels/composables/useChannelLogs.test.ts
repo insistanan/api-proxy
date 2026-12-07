@@ -1,7 +1,7 @@
 // 渠道日志趋势：输入曲线使用逐条归一后的输入总量，不能用原始 inputTokens 直接加总。
 import { beforeEach, describe, expect, it } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
-import type { ChannelLogEntry } from '@/api'
+import type { ChannelLogEntry } from '@/types'
 import { useChannelLogs } from '@/features/channels/composables/useChannelLogs'
 
 const entry = (patch: Partial<ChannelLogEntry>): ChannelLogEntry => ({

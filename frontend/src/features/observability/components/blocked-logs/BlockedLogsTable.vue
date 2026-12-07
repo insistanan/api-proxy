@@ -276,7 +276,7 @@ import UiSpinner from '@/shared/ui/feedback/Spinner.vue'
 import UiIcon from '@/shared/ui/icon/Icon.vue'
 import UiTooltip from '@/shared/ui/overlay/Tooltip.vue'
 import EmptyState from '@/shared/components/feedback/EmptyState.vue'
-import type { BlockedLogEntry, BlockedLogGroup } from '@/api'
+import type { BlockedLogEntry, BlockedLogGroup } from '@/types'
 import {
   apiTypeColor,
   apiTypeLabel,

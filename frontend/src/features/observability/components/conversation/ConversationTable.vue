@@ -133,7 +133,7 @@
 import UiButton from '@/shared/ui/button/Button.vue'
 import UiDataTable from '@/shared/ui/data/DataTable.vue'
 import UiBadge from '@/shared/ui/feedback/Badge.vue'
-import type { ConversationEntry } from '@/api'
+import type { ConversationEntry } from '@/types'
 import {
   conversationPrompts,
   displayConversationName,

@@ -14,7 +14,7 @@ const onlyBackend = process.argv.includes("--backend-only");
 
 // 受限层可依赖的层；未列出的 app、router 与入口文件负责装配，不受限制。
 // 依据 frontend/AGENTS.md：types 不依赖业务；shared 不依赖 features、app 或业务 API 门面；
-// api 聚合各业务服务；features 不依赖 app，跨模块编排放 app。
+// api 提供领域入口；业务不依赖聚合兼容入口，跨模块编排放 app。
 const ALLOWED_LAYERS = {
   types: ["types"],
   shared: ["shared", "types"],
@@ -80,6 +80,10 @@ function checkFrontend() {
         continue;
       }
       if (!/\.(ts|vue)$/.test(target)) continue;
+      // 按解析后的路径检查，别名、相对路径和显式 index.ts 都不能绕过。
+      if (fromLayer !== "api" && rel(target) === "api/index.ts") {
+        problems.push(`[API 归属] ${rel(file)} 应引用 api/<领域>；契约类型直接引用 types`);
+      }
       const toLayer = layerOf(target);
       const allowed = ALLOWED_LAYERS[fromLayer];
       if (allowed && !allowed.includes(toLayer)) {

@@ -98,7 +98,7 @@
 <script setup lang="ts">
 import ClientDirtySaveBar from '@/features/clients/components/ClientDirtySaveBar.vue'
 import DraftGuard from '@/shared/components/overlay/DraftGuard.vue'
-import { apiErrorText } from '@/shared/services/http'
+
 import { useDraftSnapshot } from '@/shared/composables/useDraftSnapshot'
 import UiButton from '@/shared/ui/button/Button.vue'
 import UiCard from '@/shared/ui/card/Card.vue'
@@ -115,8 +115,10 @@ import PiAgentProviderList from '@/features/clients/components/PiAgentProviderLi
 import PiAgentProviderEditor from '@/features/clients/components/PiAgentProviderEditor.vue'
 import ConfirmDialog from '@/shared/components/overlay/ConfirmDialog.vue'
 import EmptyState from '@/shared/components/feedback/EmptyState.vue'
-import { api, type ApiError, type PiAgentProvider, type PiAgentStatus, type ApiTab } from '@/api'
-import type { PiAgentModel } from '@/types'
+import { type ApiError, apiErrorText } from '@/shared/services/http'
+import type { PiAgentProvider, PiAgentStatus, ApiTab, PiAgentModel } from '@/types'
+import { clientConfigApi } from '@/api/clients'
+
 import type { EditableModel, EditableProvider, ModelSettingsDraft } from '@/features/clients/utils/piAgentDraft'
 import { useProxyProtocolPick } from '@/features/clients/composables/useProxyProtocolPick'
 import { useProxyModelImport } from '@/features/clients/composables/useProxyModelImport'
@@ -368,11 +370,11 @@ const saveSelectedProvider = async () => {
     const existing = providers.value.find(p => p.id === provider.id && p.localId !== provider.localId)
     if (existing) throw new Error(`供应商 ${provider.id} 已存在`)
     if (provider.persisted) {
-      const result = await api.updatePiAgentProvider(provider.id, { revision: providersRevision.value, provider: providerObj })
+      const result = await clientConfigApi.updatePiAgentProvider(provider.id, { revision: providersRevision.value, provider: providerObj })
       providersRevision.value = result.revision
       notice.value = { visible: true, type: 'success', message: `已更新供应商 ${provider.id}` }
     } else {
-      const result = await api.createPiAgentProvider({ id: provider.id.trim(), revision: providersRevision.value, provider: providerObj })
+      const result = await clientConfigApi.createPiAgentProvider({ id: provider.id.trim(), revision: providersRevision.value, provider: providerObj })
       providersRevision.value = result.revision
       notice.value = { visible: true, type: 'success', message: `已创建供应商 ${provider.id}` }
     }
@@ -380,7 +382,7 @@ const saveSelectedProvider = async () => {
     provider.persisted = true
     provider.id = provider.id.trim()
     providerBaselines.value[provider.localId] = JSON.stringify(provider)
-    const refreshed = await api.getPiAgentProviders()
+    const refreshed = await clientConfigApi.getPiAgentProviders()
     const saved = refreshed.providers.find(p => p.id === provider.id)
     if (!saved) throw new Error(`保存后未找到供应商 ${provider.id}`)
     // 只刷新本次保存的供应商，其余供应商的未保存草稿保留。
@@ -414,7 +416,7 @@ const confirmDeleteProvider = async () => {
   deleteProviderError.value = ''
   try {
     if (provider.persisted) {
-      const result = await api.deletePiAgentProvider(provider.id, provider.revision)
+      const result = await clientConfigApi.deletePiAgentProvider(provider.id, provider.revision)
       providersRevision.value = result.revision
     }
     // 仅移除已删除的供应商，保留其他供应商尚未保存的编辑。
@@ -440,7 +442,7 @@ const testProvider = async () => {
   testing.value = true
   try {
     if (!provider.baseUrl.trim()) throw new Error('请先填写 Base URL')
-    const result = await api.testPiAgentProvider(provider.id, { baseUrl: provider.baseUrl.trim(), apiKey: provider.apiKey || undefined, api: provider.api || undefined })
+    const result = await clientConfigApi.testPiAgentProvider(provider.id, { baseUrl: provider.baseUrl.trim(), apiKey: provider.apiKey || undefined, api: provider.api || undefined })
     if (result.success) {
       notice.value = { visible: true, type: 'success', message: `连通性测试通过（${result.latencyMs}ms，HTTP ${result.statusCode}）` }
     } else {
@@ -459,7 +461,7 @@ const discoverModels = async () => {
   discovering.value = true
   try {
     if (!provider.baseUrl.trim()) throw new Error('请先填写 Base URL')
-    const result = await api.discoverPiAgentModels(provider.id, { baseUrl: provider.baseUrl.trim(), apiKey: provider.apiKey || undefined, api: provider.api || undefined })
+    const result = await clientConfigApi.discoverPiAgentModels(provider.id, { baseUrl: provider.baseUrl.trim(), apiKey: provider.apiKey || undefined, api: provider.api || undefined })
     if (result.success && result.models?.length) {
       const existing = new Set(provider.models.map(m => m.id).filter(Boolean))
       for (const modelID of result.models) {
@@ -483,7 +485,7 @@ const saveModelSettings = async () => {
   if (editorBusy.value || loading.value || deleteProviderDialog.value) return
   savingSettings.value = true
   try {
-    const result = await api.updatePiAgentModelSettings({
+    const result = await clientConfigApi.updatePiAgentModelSettings({
       revision: settingsRevision.value,
       settings: {
         defaultProvider: modelSettings.value.defaultProvider || undefined,
@@ -518,7 +520,7 @@ const handleApiError = (error: unknown, fallback: string) => {
   return notice.value.message
 }
 
-const applyProviders = (result: Awaited<ReturnType<typeof api.getPiAgentProviders>>) => {
+const applyProviders = (result: Awaited<ReturnType<typeof clientConfigApi.getPiAgentProviders>>) => {
   providersRevision.value = result.revision
   const prevSelectionId = selectedProvider.value?.id ?? ''
   providers.value = result.providers.map(toEditableProvider)
@@ -527,7 +529,7 @@ const applyProviders = (result: Awaited<ReturnType<typeof api.getPiAgentProvider
   selectedProviderId.value = target?.localId ?? providers.value[0]?.localId ?? ''
 }
 
-const applyModelSettings = (result: Awaited<ReturnType<typeof api.getPiAgentModelSettings>>) => {
+const applyModelSettings = (result: Awaited<ReturnType<typeof clientConfigApi.getPiAgentModelSettings>>) => {
   settingsRevision.value = result.revision
   modelSettings.value = {
     defaultProvider: result.settings.defaultProvider ?? '',
@@ -542,9 +544,9 @@ const loadAll = async () => {
   loading.value = true
   loadError.value = ''
   try {
-    status.value = await api.getPiAgentStatus()
+    status.value = await clientConfigApi.getPiAgentStatus()
     disabled.value = false
-    const [loadedProviders, loadedSettings] = await Promise.all([api.getPiAgentProviders(), api.getPiAgentModelSettings()])
+    const [loadedProviders, loadedSettings] = await Promise.all([clientConfigApi.getPiAgentProviders(), clientConfigApi.getPiAgentModelSettings()])
     applyProviders(loadedProviders)
     applyModelSettings(loadedSettings)
     markSettingsSaved()

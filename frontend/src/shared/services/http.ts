@@ -93,24 +93,30 @@ const PROXY_BASE = import.meta.env.PROD ? '' : import.meta.env.VITE_BACKEND_URL 
 
 /** 管理接口的原始响应入口，流式请求也复用相同的鉴权和错误处理。 */
 export function apiStreamRequest(url: string, options: RequestInit = {}): Promise<Response> {
-  return authorizedFetch(`${API_BASE}${url}`, options)
+  return authorizedFetch(`${API_BASE}${url}`, options, response => response)
 }
 
 /** 代理协议端点的原始响应入口，与管理接口共用鉴权、认证代次、401 和错误解析。 */
 export function proxyStreamRequest(url: string, options: RequestInit = {}): Promise<Response> {
-  return authorizedFetch(`${PROXY_BASE}${url}`, options)
+  return authorizedFetch(`${PROXY_BASE}${url}`, options, response => response)
 }
 
-async function authorizedFetch(fullUrl: string, options: RequestInit): Promise<Response> {
+async function authorizedFetch<T>(
+  fullUrl: string,
+  options: RequestInit,
+  read: (response: Response) => T | Promise<T>,
+  timeout?: number
+): Promise<T> {
   const authStore = useAuthStore()
   const generation = authStore.generation
   const apiKey = authStore.apiKey
   const headers = new Headers(options.headers)
   if (!headers.has('Content-Type')) headers.set('Content-Type', 'application/json')
-  const signals = [options.signal, authStore.requestSignal].filter((signal): signal is AbortSignal => !!signal)
-  const signal = signals.length ? AbortSignal.any(signals) : undefined
+  const signals = [options.signal, authStore.requestSignal, timeout === undefined ? undefined : AbortSignal.timeout(timeout)]
+    .filter((signal): signal is AbortSignal => !!signal)
+  const signal = AbortSignal.any(signals)
   const assertCurrent = () => {
-    signal?.throwIfAborted()
+    signal.throwIfAborted()
     if (generation !== authStore.generation || apiKey !== authStore.apiKey) throw new DOMException('认证会话已更改', 'AbortError')
   }
 
@@ -151,22 +157,18 @@ async function authorizedFetch(fullUrl: string, options: RequestInit): Promise<R
     throw new ApiError(errorMessage, response.status, errorBody, errorCode, committed)
   }
 
-  return response
+  // 正文读取也属于同一次认证会话；即使读取方忽略取消，迟到结果也不能交付。
+  const result = await read(response)
+  assertCurrent()
+  return result
 }
 
-export async function apiRequest<T = unknown>(url: string, options: RequestInit = {}): Promise<T> {
-  const auth = useAuthStore()
-  const generation = auth.generation
-  const key = auth.apiKey
+export function apiRequest<T = unknown>(url: string, options: RequestInit = {}): Promise<T> {
   const reading = !options.method || ['GET', 'HEAD'].includes(options.method.toUpperCase())
-  const signals = [options.signal, auth.requestSignal, reading ? AbortSignal.timeout(30_000) : undefined]
-    .filter((signal): signal is AbortSignal => !!signal)
-  const signal = signals.length ? AbortSignal.any(signals) : undefined
-  const response = await apiStreamRequest(url, { ...options, signal })
-  const result = response.status === 204 ? null : await parseResponseBody(response, true)
-  signal?.throwIfAborted()
-  if (auth.generation !== generation || auth.apiKey !== key) throw new DOMException('认证会话已更改', 'AbortError')
-  return result as T
+  return authorizedFetch(`${API_BASE}${url}`, options, async response => {
+    const result = response.status === 204 ? null : await parseResponseBody(response, true)
+    return result as T
+  }, reading ? 30_000 : undefined)
 }
 
 /** 写入已完成和读取刷新失败必须在提示中保留提交边界。 */

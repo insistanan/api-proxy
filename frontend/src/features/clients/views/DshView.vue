@@ -315,7 +315,8 @@ import AgentPromptCard from '@/features/clients/components/AgentPromptCard.vue'
 import ToolInstallBanner from '@/features/clients/components/ToolInstallBanner.vue'
 import ConfirmDialog from '@/shared/components/overlay/ConfirmDialog.vue'
 import EmptyState from '@/shared/components/feedback/EmptyState.vue'
-import { api, type DSHSettings, type DSHProvider, type DSHModel, type SaveDSHSettings, type ApiTab } from '@/api'
+import type { DSHSettings, DSHProvider, DSHModel, SaveDSHSettings, ApiTab } from '@/types'
+import { clientConfigApi } from '@/api/clients'
 import ProxyProtocolPicker from '@/features/clients/components/ProxyProtocolPicker.vue'
 import { useProxyProtocolPick } from '@/features/clients/composables/useProxyProtocolPick'
 import { useProxyModelImport } from '@/features/clients/composables/useProxyModelImport'
@@ -478,7 +479,7 @@ const loadSettings = async (afterSave = false) => {
   loading.value = true
   error.value = ''
   try {
-    const loaded = await api.getDSHSettings()
+    const loaded = await clientConfigApi.getDSHSettings()
     settings.value = loaded
     const { providerMap, providerKeys: orderedKeys, credentials } = normalizeDSHSettings(loaded)
     providers.value = Object.fromEntries(Object.entries(providerMap).map(([key, provider]) => {
@@ -646,7 +647,7 @@ const saveSettings = async () => {
       : null
     const hasCredentialUpdates = Object.keys(credentialUpdates).length > 0
 
-    const response = await api.saveDSHSettings({
+    const response = await clientConfigApi.saveDSHSettings({
       revision: settings.value?.revision ?? '',
       providers: providersPayload,
       providerKeys: orderedKeys,

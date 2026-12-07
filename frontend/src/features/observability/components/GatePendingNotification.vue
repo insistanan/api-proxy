@@ -80,7 +80,8 @@ import UiButton from '@/shared/ui/button/Button.vue'
 import UiProgress from '@/shared/ui/feedback/Progress.vue'
 import UiIcon from '@/shared/ui/icon/Icon.vue'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { api, type GatePending } from '@/api'
+import type { GatePending } from '@/types'
+import { securityGateApi } from '@/api/security'
 import { useAuthStore } from '@/shared/stores/auth'
 import { useNotificationStore } from '@/shared/stores/notifications'
 
@@ -156,7 +157,7 @@ const poll = async () => {
   const timeout = setTimeout(() => controller.abort(), 4000)
   let shouldReschedule = true
   try {
-    const response = await api.getGatePending(controller.signal)
+    const response = await securityGateApi.getGatePending(controller.signal)
     if (stopped || revision !== pendingRevision) return
     if (!Array.isArray(response.pending)) throw new Error('命令审核通知返回格式无效')
     const fresh = response.pending
@@ -213,7 +214,7 @@ const decide = async (item: GatePending, decision: 'allow' | 'block') => {
   decisionController = controller
   const timeout = setTimeout(() => controller.abort(), 4000)
   try {
-    await api.decideGatePending(item.id, decision, controller.signal)
+    await securityGateApi.decideGatePending(item.id, decision, controller.signal)
     if (stopped) return
     const outcome = decision === 'allow' ? '已放行' : item.aiVerdict === 'allow' ? '已禁止后续同命令，已交付内容无法撤回' : '已拦截'
     notifications.addMessage(`${outcome}：${item.command}`, 'success', { level: 'notice', source: '命令审核', key: `gate-decision:${item.id}:${decision}` })

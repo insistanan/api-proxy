@@ -269,7 +269,7 @@ import { useRoute, useRouter } from 'vue-router'
 import RequestFailureDialog from '@/features/observability/components/log-panels/RequestFailureDialog.vue'
 import SystemLogsPanel from '@/features/observability/components/log-panels/SystemLogsPanel.vue'
 import RuntimeLogsPanel from '@/features/observability/components/log-panels/RuntimeLogsPanel.vue'
-import ReviewPanel from '@/features/observability/components/review/ReviewPanel.vue'
+import { ReviewPanel } from '@/features/insights'
 import RequestLogDetail from '@/features/observability/components/log-panels/RequestLogDetail.vue'
 import RequestStatsPanel from '@/features/observability/components/stats/RequestStatsPanel.vue'
 import { dimensionQuery, logProtocol, logProtocolOptions, logStatusItems, requestDimensions } from '@/features/observability/utils/logFilters'
@@ -278,7 +278,8 @@ import { useLogsStore } from '@/features/observability/stores/logs'
 import { formatDateTimeOr, toDateTimeLocal } from '@/shared/utils/datetime'
 import { formatDuration, formatTokenCount } from '@/shared/utils/format'
 import { cacheHitRate, totalInputTokens } from '@/shared/utils/tokens'
-import { api, type LogAPIType, type LogAvailableDate, type RequestLogEntry, type RequestStatsDrill } from '@/api'
+import type { LogAPIType, LogAvailableDate, RequestLogEntry, RequestStatsDrill } from '@/types'
+import { observabilityApi } from '@/api/observability'
 
 type TypeFilter = LogAPIType | ''
 type LogsTab = 'request' | 'stats' | 'system' | 'runtime' | 'review'
@@ -449,7 +450,7 @@ const loadLogs = async () => {
   loading.value = true
   error.value = ''
   try {
-    const response = await api.getRequestLogs({
+    const response = await observabilityApi.getRequestLogs({
       ...dimensionQuery(dimensions),
       limit: 50,
       page: page.value,
@@ -540,7 +541,7 @@ const openPurgeDialog = async () => {
   purgeError.value = ''
   purgeDatesLoading.value = true
   try {
-    const response = await api.getLogDates()
+    const response = await observabilityApi.getLogDates()
     purgeDates.value = response.dates || []
     if (!purgeDate.value && purgeDates.value.length > 0) {
       purgeDate.value = purgeDates.value[0].date

@@ -1,5 +1,5 @@
 import { computed, ref, watch, type Ref } from 'vue'
-import { api } from '@/api'
+import { settingsApi } from '@/api/settings'
 import type { ExtensionsGitStatus, ExtensionsGitSyncResponse } from '@/types'
 import type { SettingsNotice as Notice, SettingsSection } from '@/features/settings/composables/types'
 import { reportSettingsSaveError, requireSavedSection } from '@/features/settings/composables/reportSettingsSaveError'
@@ -76,7 +76,7 @@ export function useExtensionsSettings(saving: Ref<boolean>, reloadRequired: Ref<
     gitStatusLoading.value = true
     gitStatusError.value = ''
     try {
-      gitStatus.value = await api.getExtensionsGitStatus()
+      gitStatus.value = await settingsApi.getExtensionsGitStatus()
     } catch (error) {
       gitStatusError.value = error instanceof Error ? error.message : '读取 Git 状态失败'
     } finally {
@@ -109,7 +109,7 @@ export function useExtensionsSettings(saving: Ref<boolean>, reloadRequired: Ref<
     try {
       const { valid } = await extensionsFormRef.value.validate()
       if (!valid) return
-      const settings = await api.updateSettings({
+      const settings = await settingsApi.updateSettings({
         extensions: {
           skillsDir: skillsDir.value.trim(),
           skillsRepoUrl: skillsRepoUrl.value.trim()
@@ -156,15 +156,15 @@ export function useExtensionsSettings(saving: Ref<boolean>, reloadRequired: Ref<
   }
 
   const initGitRepo = () =>
-    runGitAction('init', () => api.initExtensionsGit(skillsRepoUrl.value.trim()))
+    runGitAction('init', () => settingsApi.initExtensionsGit(skillsRepoUrl.value.trim()))
 
   const cloneGitRepo = () =>
-    runGitAction('clone', () => api.cloneExtensionsGit(skillsRepoUrl.value.trim()))
+    runGitAction('clone', () => settingsApi.cloneExtensionsGit(skillsRepoUrl.value.trim()))
 
-  const pullGitRepo = () => runGitAction('pull', () => api.pullExtensionsGit())
+  const pullGitRepo = () => runGitAction('pull', () => settingsApi.pullExtensionsGit())
 
   const pushGitRepo = () =>
-    runGitAction('push', () => api.pushExtensionsGit(commitMessage.value.trim(), gitStatus.value?.exportRevision || ''))
+    runGitAction('push', () => settingsApi.pushExtensionsGit(commitMessage.value.trim(), gitStatus.value?.exportRevision || ''))
 
   return {
     applySaved,

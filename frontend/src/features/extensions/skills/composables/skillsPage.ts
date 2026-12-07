@@ -16,20 +16,24 @@ export type SkillsPage = {
   translation: SkillTranslation
   discovery: SkillDiscovery
   batch: SkillBatchTranslation
+  refresh: () => Promise<void>
 }
 
 const skillsPageKey: InjectionKey<SkillsPage> = Symbol('skills-page')
 
 export function provideSkillsPage(): SkillsPage {
   const channels = createTranslationCatalog()
-  const catalog = createSkillsCatalog(channels)
+  const catalog = createSkillsCatalog()
   const translation = createSkillTranslation(channels, catalog)
   const discovery = createSkillDiscovery(catalog)
   const batch = createSkillBatchTranslation(channels, catalog)
-  provide(skillsPageKey, { channels, catalog, translation, discovery, batch })
+  const refresh = async () => {
+    await Promise.all([catalog.loadSkills(), channels.loadTranslationChannels(), channels.loadTranslationAvailability()])
+  }
+  provide(skillsPageKey, { channels, catalog, translation, discovery, batch, refresh })
 
   onMounted(() => {
-    void catalog.loadSkills()
+    void refresh()
     void refreshSkillTranslation()
   })
   onUnmounted(() => {
@@ -38,7 +42,7 @@ export function provideSkillsPage(): SkillsPage {
     discovery.dispose()
   })
 
-  return { channels, catalog, translation, discovery, batch }
+  return { channels, catalog, translation, discovery, batch, refresh }
 }
 
 export function useSkillsPage(): SkillsPage {

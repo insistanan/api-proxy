@@ -34,7 +34,7 @@ import UiTooltip from '@/shared/ui/overlay/Tooltip.vue'
  * 三处此前各写一遍同样的 chip + tooltip，改一处忘另一处的成本比抽组件高。
  */
 import { computed } from 'vue'
-import type { ApiTab, Channel } from '@/api'
+import type { ApiTab, Channel } from '@/types'
 
 const props = withDefaults(
   defineProps<{

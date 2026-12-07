@@ -67,7 +67,7 @@
 
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from 'vue'
-import { api } from '@/api'
+import { skillsApi } from '@/api/skills'
 import type { SkillUpdate } from '@/types'
 import AppDialog from '@/shared/components/overlay/AppDialog.vue'
 import { ApiError, apiErrorText } from '@/shared/services/http'
@@ -112,7 +112,7 @@ async function check() {
   outcomes.value.clear()
   error.value = ''
   try {
-    const response = await api.checkSkillUpdates(request.signal)
+    const response = await skillsApi.checkSkillUpdates(request.signal)
     if (!request.signal.aborted) {
       rows.value = response.updates.sort((left, right) => Number(left.status === 'current') - Number(right.status === 'current'))
     }
@@ -137,7 +137,7 @@ async function applySelected() {
       if (request.signal.aborted) break
       if (!selected.value.includes(row.name) || !row.latest || !row.revision || outcomes.value.has(row.name)) continue
       try {
-        const { report } = await api.applySkillUpdate(row.name, row.latest, row.revision, request.signal)
+        const { report } = await skillsApi.applySkillUpdate(row.name, row.latest, row.revision, request.signal)
         changed = true
         row.installed = row.latest
         row.status = 'current'

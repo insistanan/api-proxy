@@ -172,7 +172,7 @@ import UiSelect from '@/shared/ui/select/Select.vue'
 import JsonPreviewTrigger from '@/shared/components/data/JsonPreviewTrigger.vue'
 import EmptyState from '@/shared/components/feedback/EmptyState.vue'
 import ProxyProtocolPicker from '@/features/clients/components/ProxyProtocolPicker.vue'
-import type { ApiTab } from '@/api'
+import type { ApiTab } from '@/types'
 import type { EditableProvider } from '@/features/clients/utils/piAgentDraft'
 
 const provider = defineModel<EditableProvider | null>('provider', { required: true })

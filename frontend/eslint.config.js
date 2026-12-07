@@ -6,7 +6,7 @@ import tsPlugin from '@typescript-eslint/eslint-plugin'
 import prettierConfig from 'eslint-config-prettier'
 
 const featureModules = [
-  'channels', 'clients', 'settings', 'observability', 'usage-journal', 'groupchat',
+  'channels', 'clients', 'settings', 'observability', 'usage-journal', 'insights',
   'extensions', 'extensions/mcp', 'extensions/skills', 'extensions/plugins'
 ]
 

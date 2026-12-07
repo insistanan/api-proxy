@@ -111,7 +111,7 @@ import UiIcon from '@/shared/ui/icon/Icon.vue'
 import UiList from '@/shared/ui/navigation/List.vue'
 import UiListItem from '@/shared/ui/navigation/ListItem.vue'
 import UiMenu from '@/shared/ui/overlay/Menu.vue'
-import type { Channel } from '@/api'
+import type { Channel } from '@/types'
 
 withDefaults(defineProps<{
   channel: Channel
