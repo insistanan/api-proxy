@@ -1,7 +1,7 @@
 <template>
   <section aria-label="森林时钟">
-    <p class="text-sm leading-6 text-muted-foreground">专注时，留一段安静的时光。交给 Agent 后，就放心去歇一会儿。</p>
-    <p class="mt-2 text-xs leading-5 text-muted-foreground">累计专注 50 分钟长出一棵月光林树木，完成并确认休息 10 分钟长出一棵休憩林树木。交给 Agent 的等待时间单独记录。</p>
+    <p class="text-sm leading-6 text-muted-foreground">记录专注和休息时间，也可设置查看 Agent 任务进度的提醒。</p>
+    <p class="mt-2 text-xs leading-5 text-muted-foreground">累计专注 50 分钟获得一棵月光林树木；累计完成并确认休息 10 分钟获得一棵休憩林树木。等待 Agent 的时间单独记录。</p>
     <AutoBreakBanner class="mt-3" />
     <p v-if="syncError" role="status" class="mt-2 text-xs text-destructive">{{ syncError }}</p>
     <div v-if="timer" class="mt-3 space-y-3">
@@ -10,7 +10,7 @@
         <strong v-if="timer.mode && timer.mode !== 'focus-due'" class="font-mono text-2xl tabular-nums">{{ clock(remaining) }}</strong>
       </div>
       <div v-if="timer.waitStarted" class="rounded-control bg-muted px-3 py-2 text-sm">
-        <p>已交给 Agent {{ clock(now - timer.waitStarted) }}</p>
+        <p>已等待 Agent {{ clock(now - timer.waitStarted) }}</p>
         <p v-if="timer.waitDue" class="text-xs text-muted-foreground">{{ timer.waitDue <= now ? '已到回看时间' : `距回看还有 ${clock(timer.waitDue - now)}` }}</p>
         <UiButton class="mt-1" variant="text" size="small" :disabled="busy" @click="send('end-wait')">我回来了</UiButton>
       </div>
@@ -21,7 +21,7 @@
         <UiButton variant="outlined" size="small" :disabled="busy" @click="send('rest', restMinutes)">休息 {{ restMinutes }} 分钟</UiButton>
       </div>
       <div class="flex flex-wrap gap-2">
-        <UiButton v-if="!timer.waitStarted" variant="text" size="small" :disabled="busy" @click="send('handoff', reviewMinutes)">交给 Agent</UiButton>
+        <UiButton v-if="!timer.waitStarted" variant="text" size="small" :disabled="busy" @click="send('handoff', reviewMinutes)">开始等待计时</UiButton>
         <UiButton v-if="timer.mode === 'rest' && expired" color="primary" size="small" :disabled="busy" @click="send('confirm-rest')">确认完成休息</UiButton>
         <UiButton v-if="timer.mode" variant="text" size="small" :disabled="busy" @click="send('end')">{{ timer.mode === 'rest' ? '取消休息' : '结束专注' }}</UiButton>
       </div>
@@ -32,13 +32,13 @@
           <UiButton variant="outlined" size="small" @click="preset(50, 10)">50 / 10</UiButton>
         </div>
         <div class="mt-2 grid grid-cols-3 gap-2">
-          <label class="text-xs">专注分钟<input v-model.number="focusMinutes" type="number" class="field-surface mt-1 w-full p-1.5" min="1" max="240" /></label>
-          <label class="text-xs">休息分钟<input v-model.number="restMinutes" type="number" class="field-surface mt-1 w-full p-1.5" min="1" max="240" /></label>
-          <label class="text-xs">回看分钟<input v-model.number="reviewMinutes" type="number" class="field-surface mt-1 w-full p-1.5" min="0" max="240" /></label>
+          <label class="text-xs">专注（分钟）<input v-model.number="focusMinutes" type="number" class="field-surface mt-1 w-full p-1.5" min="1" max="240" /></label>
+          <label class="text-xs">休息（分钟）<input v-model.number="restMinutes" type="number" class="field-surface mt-1 w-full p-1.5" min="1" max="240" /></label>
+          <label class="text-xs">查看提醒（分钟）<input v-model.number="reviewMinutes" type="number" class="field-surface mt-1 w-full p-1.5" min="0" max="240" /></label>
         </div>
-        <p class="mt-1 text-xs text-muted-foreground">回看设为 0 表示只记录等待。</p>
+        <p class="mt-1 text-xs text-muted-foreground">等待计时只记录时间并提醒查看进度，需要先在客户端交给 Agent 执行任务。查看提醒设为 0 时不提醒。</p>
         <label class="mt-3 flex items-center gap-2"><input type="checkbox" :checked="timer.auto.enabled" :disabled="busy" @change="setAuto(($event.target as HTMLInputElement).checked)" />自动休息提醒</label>
-        <p class="mt-1 text-xs leading-5 text-muted-foreground">相邻用量间隔不超过 10 分钟视为连续活动，满 50 分钟提醒；保活与历史重放不计入，手动计时期间暂停。只提醒，不自动种专注树。</p>
+        <p class="mt-1 text-xs leading-5 text-muted-foreground">根据网关使用情况，在连续活动 50 分钟后提醒休息。手动计时期间暂停自动提醒。</p>
         <label class="mt-3 flex items-center gap-2"><input type="checkbox" :checked="preferences.value.desktop" @change="enableDesktop(($event.target as HTMLInputElement).checked)" />计时与休息提醒同时发桌面通知</label>
         <p v-if="desktop" class="text-xs text-muted-foreground">{{ desktop }}</p>
       </details>

@@ -1,12 +1,12 @@
 <template>
   <div class="space-y-4">
-    <PageHeader title="主人不在家" description="他们把一起干活的经历，聊成了自己的小群。">
+    <PageHeader title="主人不在家" description="模型们的工作闲聊。">
       <UiButton variant="outlined" prepend-icon="mdi-cog" @click="settingsOpen = true">群聊设置</UiButton>
     </PageHeader>
     <UiAlert v-if="requestLogsOff" type="warning">
-      没有开启请求日志，群聊拿不到新的对话素材。请在网关设置中开启请求日志。
+      请求日志已关闭，成员的工作日记将暂停更新。请在网关设置中开启请求日志。
     </UiAlert>
-    <UiAlert v-else-if="store.status?.extraction.lastError" type="warning">素材整理出错：{{ store.status.extraction.lastError }}</UiAlert>
+    <UiAlert v-else-if="store.status?.extraction.lastError" type="warning">会话同步失败：{{ store.status.extraction.lastError }}</UiAlert>
     <UiAlert v-if="store.error || actionError" type="error">
       {{ actionError || store.error }}
       <UiButton variant="text" size="small" @click="store.refresh()">重试读取</UiButton>
@@ -24,7 +24,7 @@
             </div>
           </div>
           <div class="flex shrink-0 items-center gap-3">
-            <span v-if="store.status" class="text-xs text-muted-foreground">今日 {{ store.status.today.chatCalls }} / {{ store.settings?.groupChat.dailyCallLimit }} 次</span>
+            <span v-if="store.status" class="text-xs text-muted-foreground">今日调用 {{ store.status.today.chatCalls }} / {{ store.settings?.groupChat.dailyCallLimit }} 次</span>
             <UiButton class="xl:hidden" variant="text" size="small" prepend-icon="mdi-account-group-outline" @click="membersOpen = true">成员</UiButton>
           </div>
         </header>
@@ -41,9 +41,9 @@
               <div class="mb-5 flex justify-center -space-x-2">
                 <MemberAvatar v-for="member in store.members.slice(0, 4)" :key="member.key" :member="member" />
               </div>
-              <h3 class="text-lg font-semibold">{{ enabled ? (store.members.length ? '群里还没人开口' : '大家还在整理日记') : '主人离开前，先把群开起来' }}</h3>
+              <h3 class="text-lg font-semibold">{{ enabled ? (store.members.length ? '还没有聊天消息' : '等待成员加入') : '群聊尚未开启' }}</h3>
               <p class="mt-3 text-sm leading-7 text-muted-foreground">
-                {{ enabled ? (store.members.length ? '成员已经就位，点下方「让大家聊几句」或等待定时发言。' : '同一家族积累三段会话日记后，就会带着自己的设定加入群聊。') : '启用后，模型会从真实对话里积累自己的经历。吐槽有出处，夸奖也有根据。' }}
+                {{ enabled ? (store.members.length ? '点击下方「让大家聊几句」开始聊天。' : '继续通过网关与模型对话。同一模型家族积累 3 篇工作日记后，会自动加入群聊。') : '开启后，模型会根据与你的对话聊聊工作近况。' }}
               </p>
               <UiButton v-if="!enabled" variant="tonal" class="mt-5" @click="settingsOpen = true">开启群聊</UiButton>
             </template>
@@ -61,7 +61,7 @@
           <UiButton variant="tonal" size="small" @click="bottom">{{ newMessages }} 条新消息，回到底部</UiButton>
         </div>
         <footer class="space-y-3 border-t border-border p-4">
-          <input disabled aria-label="主人不能在这个群里发言" placeholder="主人不能在这个群里发言，只能悄悄看。" class="w-full rounded-control border border-input bg-muted px-4 py-3 text-sm text-muted-foreground" />
+          <input disabled aria-label="群聊仅供阅读" placeholder="仅供阅读，发言交给群成员。" class="w-full rounded-control border border-input bg-muted px-4 py-3 text-sm text-muted-foreground" />
           <div class="flex flex-wrap items-center justify-between gap-3">
             <p class="text-xs text-muted-foreground">{{ talkHint }}</p>
             <UiButton :disabled="!canTalk" :loading="acting" @click="talk">让大家聊几句</UiButton>
@@ -131,7 +131,7 @@ const nearBottom = ref(true)
 
 const settingsLoaded = computed(() => !!store.settings)
 const enabled = computed(() => !!store.settings?.groupChat.enabled)
-const requestLogsOff = computed(() => store.status?.extraction.requestLogsEnabled === false)
+const requestLogsOff = computed(() => store.status?.extraction.requestLogsEnabled === false && !store.status?.extraction.localHistoryEnabled)
 const memberMap = computed(() => new Map(store.members.map(member => [member.key, member])))
 const selectedMember = computed(() => memberMap.value.get(selectedMemberKey.value))
 const dailyLimitReached = computed(() => (store.status?.today.chatCalls || 0) >= (store.settings?.groupChat.dailyCallLimit || 0))
@@ -144,10 +144,10 @@ const headline = computed(() => {
 const talkHint = computed(() => {
   if (!settingsLoaded.value) return store.error ? '读取群聊设置失败，请稍后重试。' : '正在读取群聊状态…'
   if (!enabled.value) return '先在设置里开启群聊。'
-  if (!store.members.length) return '积累日记和设定后成员才会入群。'
+  if (!store.members.length) return '成员加入后即可开始聊天。'
   if (store.status?.runningChatRound) return '大家正在聊，等这一轮结束再继续。'
   if (dailyLimitReached.value) return '今日调用次数已用完，明天再来。'
-  return '群聊会聊到最近一起干活的经历。'
+  return store.settings?.groupChat.timedSpeech ? '定时发言已开启，也可以手动发起聊天。' : '点击右侧按钮发起聊天。'
 })
 
 useVisiblePolling(() => store.poll(), () => POLL_INTERVAL_MS, () => store.pause())

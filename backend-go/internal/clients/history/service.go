@@ -461,6 +461,7 @@ func (s *Service) summary(ctx context.Context, agent, root, path string) (Sessio
 	}
 	visit := func(record gjson.Result) error {
 		kind := record.Get("type").String()
+		item.Subagent = item.Subagent || record.Get("isSidechain").Bool() || record.Get("payload.source.subagent").Exists()
 		if kind == "session_meta" {
 			item.ID = first(record, "payload.id", "id")
 			item.Project = first(record, "payload.cwd", "cwd")
@@ -584,6 +585,10 @@ func readJSONL(ctx context.Context, path string, limit int64, complete bool, vis
 }
 
 func (s *Service) load(ctx context.Context, id string) (*transcript, error) {
+	return s.loadRevision(ctx, id, "")
+}
+
+func (s *Service) loadRevision(ctx context.Context, id, previous string) (*transcript, error) {
 	// 详情整解析有硬上限，并串行限流，避免并发请求放大解压与正文内存。
 	select {
 	case s.loadGate <- struct{}{}:
@@ -622,6 +627,9 @@ func (s *Service) load(ctx context.Context, id string) (*transcript, error) {
 	if item.schema != "" {
 		revision += sqliteSidecarStamp(item.Source)
 	}
+	if previous != "" && item.schema != "legacy" && previous == revision {
+		return nil, nil
+	}
 	s.mu.Lock()
 	for _, cached := range s.cache {
 		if item.schema != "legacy" && cached.session.Key == id && cached.revision == revision {
@@ -658,6 +666,9 @@ func (s *Service) load(ctx context.Context, id string) (*transcript, error) {
 			return nil, err
 		}
 		revision = fmt.Sprintf("%x", hash.Sum(nil))
+	}
+	if previous != "" && previous == revision {
+		return nil, nil
 	}
 	loaded := &transcript{session: item, revision: revision, messages: messages, turns: []Turn{}, notices: notices}
 	for index, message := range messages {

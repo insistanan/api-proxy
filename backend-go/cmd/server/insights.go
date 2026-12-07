@@ -30,7 +30,7 @@ func (a *app) initInsightsService(caller *llmgate.Caller) error {
 }
 
 func (a *app) startInsightsExtractor() error {
-	extractor, err := insights.StartExtractor(a.insightsStore, insightsLogSource{logs: a.logStore}, func() bool {
+	extractor, err := insights.StartExtractor(a.insightsStore, insightsLogSource{logs: a.logStore, history: a.localHistory}, func() bool {
 		return a.cfgManager.GetGatewaySettings().EnableRequestLogs
 	})
 	if err != nil {

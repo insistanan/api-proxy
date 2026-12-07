@@ -78,9 +78,20 @@ type sessionExtractionState struct {
 	lastRequestID    string
 	lastMessageCount int
 	subagent         bool
+	localKey         string
 }
 
 func applyRequest(ctx context.Context, tx *sql.Tx, request ExtractedRequest) error {
+	if request.ConversationID != "" && request.AgentID == "" {
+		var localKey string
+		err := tx.QueryRowContext(ctx, `SELECT session_key FROM sessions WHERE conversation_id=? AND local_key<>'' AND subagent=0 AND (client_family=? OR ? IN ('','unknown')) AND (SELECT count(*) FROM sessions WHERE conversation_id=? AND local_key<>'')=1`, request.ConversationID, request.ClientFamily, request.ClientFamily, request.ConversationID).Scan(&localKey)
+		if err != nil && err != sql.ErrNoRows {
+			return err
+		}
+		if err == nil {
+			request.SessionKey = localKey
+		}
+	}
 	_, err := tx.ExecContext(ctx, `INSERT INTO sessions(session_key, api_type, conversation_id, client_family, title, first_at, last_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(session_key) DO NOTHING`,
 		request.SessionKey, request.APIType, request.ConversationID, request.ClientFamily, request.Title, request.StartedAt, request.StartedAt)
@@ -88,8 +99,8 @@ func applyRequest(ctx context.Context, tx *sql.Tx, request ExtractedRequest) err
 		return err
 	}
 	var state sessionExtractionState
-	if err := tx.QueryRowContext(ctx, `SELECT last_request_at, last_request_id, last_message_count, subagent FROM sessions WHERE session_key=?`, request.SessionKey).
-		Scan(&state.lastRequestAt, &state.lastRequestID, &state.lastMessageCount, &state.subagent); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT last_request_at, last_request_id, last_message_count, subagent, local_key FROM sessions WHERE session_key=?`, request.SessionKey).
+		Scan(&state.lastRequestAt, &state.lastRequestID, &state.lastMessageCount, &state.subagent, &state.localKey); err != nil {
 		return err
 	}
 	if !cursorBefore(ExtractCursor{state.lastRequestAt, state.lastRequestID}, ExtractCursor{request.StartedAt, request.RequestID}) {
@@ -97,14 +108,14 @@ func applyRequest(ctx context.Context, tx *sql.Tx, request ExtractedRequest) err
 	}
 	subagent := state.subagent || request.AgentID != ""
 	reset, incomplete, reason := false, false, ""
-	if !subagent {
+	if !subagent && state.localKey == "" {
 		var err error
 		reset, incomplete, reason, err = mergeRequestTurns(ctx, tx, request, state.lastMessageCount)
 		if err != nil {
 			return err
 		}
 	}
-	if request.IncompleteReason != "" {
+	if request.IncompleteReason != "" && state.localKey == "" {
 		incomplete, reason = true, request.IncompleteReason
 	}
 	if err := recordModelObservations(ctx, tx, request); err != nil {
@@ -170,6 +181,9 @@ func mergeRequestTurns(ctx context.Context, tx *sql.Tx, request ExtractedRequest
 				old.Filtered, changed = append(old.Filtered, filtered), true
 			}
 		}
+		if len(incoming[i].Context) >= len(old.Context) && len(incoming[i].Context) > 0 {
+			old.Context, old.OmittedEvents, changed = incoming[i].Context, incoming[i].OmittedEvents, true
+		}
 		if changed {
 			if err := saveTurn(ctx, tx, request.SessionKey, old); err != nil {
 				return false, false, "", err
@@ -194,8 +208,8 @@ func scanTurnRows(rows *sql.Rows, capacity int) ([]Turn, error) {
 	turns := make([]Turn, 0, capacity)
 	for rows.Next() {
 		var turn Turn
-		var tools, filtered string
-		if err := rows.Scan(&turn.Number, &turn.RequestID, &turn.At, &turn.UserText, &turn.UserHash, &turn.AssistantText, &tools, &filtered); err != nil {
+		var tools, filtered, events string
+		if err := rows.Scan(&turn.Number, &turn.RequestID, &turn.At, &turn.UserText, &turn.UserHash, &turn.AssistantText, &tools, &filtered, &events, &turn.OmittedEvents); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal([]byte(tools), &turn.ToolNames); err != nil {
@@ -204,13 +218,16 @@ func scanTurnRows(rows *sql.Rows, capacity int) ([]Turn, error) {
 		if err := json.Unmarshal([]byte(filtered), &turn.Filtered); err != nil {
 			return nil, fmt.Errorf("读取轮次过滤预览失败: %w", err)
 		}
+		if err := json.Unmarshal([]byte(events), &turn.Context); err != nil {
+			return nil, fmt.Errorf("读取轮次上下文失败: %w", err)
+		}
 		turns = append(turns, turn)
 	}
 	return turns, rows.Err()
 }
 
 func loadTurns(ctx context.Context, tx *sql.Tx, key string) ([]Turn, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT turn_no, request_id, at, user_text, user_hash, assistant_text, tool_names_json, filtered_json FROM turns WHERE session_key=? ORDER BY turn_no`, key)
+	rows, err := tx.QueryContext(ctx, `SELECT turn_no, request_id, at, user_text, user_hash, assistant_text, tool_names_json, filtered_json, context_json, omitted_events FROM turns WHERE session_key=? ORDER BY turn_no`, key)
 	if err != nil {
 		return nil, err
 	}
@@ -219,7 +236,7 @@ func loadTurns(ctx context.Context, tx *sql.Tx, key string) ([]Turn, error) {
 }
 
 func loadTailTurns(ctx context.Context, tx *sql.Tx, key string, limit int) ([]Turn, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT turn_no, request_id, at, user_text, user_hash, assistant_text, tool_names_json, filtered_json FROM turns WHERE session_key=? ORDER BY turn_no DESC LIMIT ?`, key, limit)
+	rows, err := tx.QueryContext(ctx, `SELECT turn_no, request_id, at, user_text, user_hash, assistant_text, tool_names_json, filtered_json, context_json, omitted_events FROM turns WHERE session_key=? ORDER BY turn_no DESC LIMIT ?`, key, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -241,10 +258,16 @@ func saveTurn(ctx context.Context, tx *sql.Tx, key string, turn Turn) error {
 	if err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO turns(session_key, turn_no, request_id, at, user_text, user_hash, assistant_text, tool_names_json, filtered_json)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(session_key, turn_no) DO UPDATE SET
-		assistant_text=excluded.assistant_text, tool_names_json=excluded.tool_names_json, filtered_json=excluded.filtered_json`,
-		key, turn.Number, turn.RequestID, turn.At, turn.UserText, turn.UserHash, limitReply(turn.AssistantText), string(tools), string(filtered))
+	events, err := json.Marshal(append([]ContextEvent{}, turn.Context...))
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO turns(session_key, turn_no, request_id, at, user_text, user_hash, assistant_text, tool_names_json, filtered_json, context_json, omitted_events)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(session_key, turn_no) DO UPDATE SET
+		user_text=excluded.user_text,user_hash=excluded.user_hash,at=excluded.at,
+		assistant_text=excluded.assistant_text, tool_names_json=excluded.tool_names_json, filtered_json=excluded.filtered_json,
+		context_json=excluded.context_json,omitted_events=excluded.omitted_events`,
+		key, turn.Number, turn.RequestID, turn.At, turn.UserText, turn.UserHash, limitReply(turn.AssistantText), string(tools), string(filtered), string(events), turn.OmittedEvents)
 	return err
 }
 
@@ -280,7 +303,8 @@ func recordModelObservations(ctx context.Context, tx *sql.Tx, request ExtractedR
 	if err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE sessions SET top_model=?, member_key=? WHERE session_key=?`, top, family.Key, request.SessionKey)
+	_, err = tx.ExecContext(ctx, `UPDATE sessions SET top_model=?, member_key=?, models_json=(SELECT json_group_array(value) FROM (SELECT resolved_model AS value FROM session_models WHERE session_key=? AND success>0
+		UNION SELECT value FROM json_each(sessions.models_json) WHERE sessions.local_key<>'')) WHERE session_key=?`, top, family.Key, request.SessionKey, request.SessionKey)
 	return err
 }
 

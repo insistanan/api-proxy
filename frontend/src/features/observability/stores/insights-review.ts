@@ -6,6 +6,20 @@ import { insightsReview } from '@/features/observability/services/insights-revie
 import { insightsSettings } from '@/features/settings'
 import type { InsightSession, SessionDetail, ReviewReport, ReviewTask, InsightProfile, InsightsStatus } from '@/types/insights'
 
+async function readCompletedReview(key: string, previous: SessionDetail | undefined, signal: AbortSignal) {
+  const result = await Promise.all([
+    insightsReview.report(key, signal),
+    insightsReview.session(key, previous?.turns.some(turn => !!turn.filtered?.length) ?? false, signal)
+  ])
+  signal.throwIfAborted()
+  return result
+}
+
+function markReviewedSessions(sessions: InsightSession[], tasks: ReviewTask[]) {
+  const reported = new Set(tasks.filter(task => task.status === 'completed').map(task => task.sessionKey))
+  for (const session of sessions) if (!session.hasReport && reported.has(session.key)) session.hasReport = true
+}
+
 export const useInsightsReviewStore = defineStore('insights-review', () => {
   const auth = useAuthStore()
   const sessions = ref<InsightSession[]>([])
@@ -142,13 +156,14 @@ export const useInsightsReviewStore = defineStore('insights-review', () => {
       tasks.value = queue.tasks
       profile.value = nextProfile
       pollError.value = ''
-      const reported = new Set(queue.tasks.filter(task => task.status === 'completed').map(task => task.sessionKey))
-      for (const session of sessions.value) if (!session.hasReport && reported.has(session.key)) session.hasReport = true
+      markReviewedSessions(sessions.value, queue.tasks)
       if (completed && !detailLoading.value) {
         const key = selectedKey.value
-        const next = await insightsReview.report(key, current.signal)
-        current.signal.throwIfAborted()
-        if (key === selectedKey.value) report.value = next
+        const loaded = await readCompletedReview(key, detail.value, current.signal)
+        if (key === selectedKey.value) {
+          [report.value, detail.value] = loaded
+          sessions.value = sessions.value.map(session => session.key === key ? loaded[1].session : session)
+        }
       }
     } catch (err) {
       if (!current.signal.aborted) pollError.value = apiErrorText(err)

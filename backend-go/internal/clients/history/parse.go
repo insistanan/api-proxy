@@ -71,6 +71,7 @@ func readMessages(ctx context.Context, item Session) ([]Message, []string, error
 	}
 	messages := []Message{}
 	seen := map[string]bool{}
+	model := ""
 	for recordIndex, record := range records {
 		if item.Agent == "pi" && !active[record.Get("id").String()] {
 			continue
@@ -78,7 +79,16 @@ func readMessages(ctx context.Context, item Session) ([]Message, []string, error
 		if item.Agent == "pi" && latest[record.Get("id").String()] != recordIndex {
 			continue
 		}
+		if item.Agent == "codex" && record.Get("type").String() == "turn_context" {
+			model = record.Get("payload.model").String()
+		}
+		if item.Agent == "pi" && record.Get("type").String() == "model_change" {
+			model = record.Get("modelId").String()
+		}
 		for _, message := range parseRecord(item.Agent, record) {
+			if message.Role == "assistant" && message.Model == "" {
+				message.Model = model
+			}
 			if len(message.Blocks) == 0 {
 				continue
 			}
@@ -121,7 +131,7 @@ func parseRecord(agent string, record gjson.Result) []Message {
 			}
 			return []Message{{ID: first(message, "id", "call_id"), Role: "assistant", Time: timestamp(record.Get("timestamp")), Blocks: []Block{{Kind: blockKind, Name: message.Get("name").String(), CallID: message.Get("call_id").String(), Text: first(message, "arguments", "input")}}}}
 		case "function_call_output", "custom_tool_call_output":
-			return []Message{{Role: "tool", Time: timestamp(record.Get("timestamp")), Blocks: []Block{{Kind: "tool_result", CallID: message.Get("call_id").String(), Text: message.Get("output").String()}}}}
+			return []Message{{Role: "tool", Time: timestamp(record.Get("timestamp")), Blocks: []Block{{Kind: "tool_result", CallID: message.Get("call_id").String(), Text: toolOutputText(message.Get("output"))}}}}
 		case "reasoning":
 			text := []string{}
 			for _, part := range message.Get("summary").Array() {
@@ -210,12 +220,26 @@ func parseRecord(agent string, record gjson.Result) []Message {
 	return []Message{result}
 }
 
+func toolOutputText(content gjson.Result) string {
+	if content.IsArray() {
+		return contentText(content)
+	}
+	return content.String()
+}
+
 func contentText(content gjson.Result) string {
 	if content.Type == gjson.String {
 		return content.String()
 	}
 	texts := []string{}
 	for _, block := range contentBlocks(content) {
+		if block.Kind == "thinking" {
+			continue
+		}
+		if block.Kind == "image" {
+			texts = append(texts, "[图片内容未提供给分析模型]")
+			continue
+		}
 		if block.Text != "" {
 			texts = append(texts, block.Text)
 		}

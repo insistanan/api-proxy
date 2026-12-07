@@ -18,7 +18,7 @@
         <div>
           <p class="mb-2 text-sm">随身饰品</p>
           <div class="flex flex-wrap gap-2" aria-label="饰品预览">
-            <UiButton size="small" :variant="!draft.accessory ? 'tonal' : 'outlined'" :aria-pressed="!draft.accessory" @click="update({ accessory: '' })">轻装上阵</UiButton>
+            <UiButton size="small" :variant="!draft.accessory ? 'tonal' : 'outlined'" :aria-pressed="!draft.accessory" @click="update({ accessory: '' })">不佩戴</UiButton>
             <UiButton v-for="item in accessories" :key="item.id" size="small" :variant="draft.accessory === item.id ? 'tonal' : 'outlined'" :aria-pressed="draft.accessory === item.id" @click="item.owned ? update({ accessory: item.id }) : emit('shop')">{{ item.name }}{{ item.owned ? '' : ' · 去商城' }}</UiButton>
           </div>
           <p class="mt-2 text-xs text-muted-foreground">点选后在地图预览，保存后生效。</p>

@@ -22,7 +22,7 @@ export const navigationGroups: Array<{ key: string; label: string; items: Naviga
   {
     key: 'activity', label: '运行观测',
     items: [
-      { label: '用量', to: '/usage-journal', description: '查看用量足迹，打理森林与收藏。' },
+      { label: '用量', to: '/usage-journal', description: '查看每日用量、用量日历与森林成长。' },
       { label: '对话', to: '/conversations', description: '查看网关对话，以及五种客户端保存的本机会话。' },
       { label: '日志', to: '/logs', description: '按时间和入口筛选请求，查看正文及详细运行日志。' },
       { label: '拦截', to: '/blocked-logs', description: '查看内容安全检测与危险命令审批记录。' }
@@ -42,7 +42,7 @@ export const navigationGroups: Array<{ key: string; label: string; items: Naviga
     key: 'extensions', label: '工具与扩展',
     items: [
       { label: '拓展', to: '/skills', description: '统一管理 Skills、MCP 与客户端插件。' },
-      { label: '主人不在家', to: '/groupchat', description: '看看模型们根据真实工作经历聊了什么。' }
+      { label: '主人不在家', to: '/groupchat', description: '查看模型群聊，管理成员与发言设置。' }
     ]
   }
 ]

@@ -1,6 +1,6 @@
 <template>
   <div>
-    <p v-if="!members.length" class="py-5 text-sm leading-7 text-muted-foreground">还没有成员入群。先积累真实对话，大家就会慢慢出现。</p>
+    <p v-if="!members.length" class="py-5 text-sm leading-7 text-muted-foreground">暂无群成员。开启群聊后，成员会随工作日记的积累自动加入。</p>
     <div class="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-1">
       <button
         v-for="member in members"

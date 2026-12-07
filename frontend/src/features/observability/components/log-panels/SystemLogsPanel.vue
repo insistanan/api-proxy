@@ -105,7 +105,7 @@ import { useAuthStore } from '@/shared/stores/auth'
 
 const router = useRouter()
 const auth = useAuthStore()
-const reviewReady = ref(false), reviewUnavailable = ref('正在检查素材…')
+const reviewReady = ref(false), reviewUnavailable = ref('正在检查是否可复盘…')
 function reviewConversation() { void router.push({ path: '/logs', query: { tab: 'review', session: logs.selectedKey } }) }
 
 const props = defineProps<{ requestId?: string; highlightRequestId?: string }>()
@@ -114,13 +114,13 @@ const logs = useLogsStore()
 watch(() => [logs.selectedKey, auth.generation] as const, async ([key], _previous, onCleanup) => {
   const controller = new AbortController()
   onCleanup(() => controller.abort())
-  reviewReady.value = false; reviewUnavailable.value = '正在检查素材…'
+  reviewReady.value = false; reviewUnavailable.value = '正在检查是否可复盘…'
   if (!key || !auth.isAuthenticated) return
   try {
     await insightsReview.hasSession(key, controller.signal)
     controller.signal.throwIfAborted(); reviewReady.value = true; reviewUnavailable.value = ''
   } catch (err) {
-    if (!controller.signal.aborted) reviewUnavailable.value = err instanceof ApiError && err.status === 404 ? '尚未抽取为素材，或属于子代理会话' : apiErrorText(err)
+    if (!controller.signal.aborted) reviewUnavailable.value = err instanceof ApiError && err.status === 404 ? '会话尚未同步，或属于不支持复盘的子代理会话' : apiErrorText(err)
   }
 }, { immediate: true })
 const search = ref(logs.searchFilter)

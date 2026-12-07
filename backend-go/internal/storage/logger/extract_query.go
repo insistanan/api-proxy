@@ -2,10 +2,9 @@ package logger
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
-	"errors"
 	"fmt"
+	"strings"
 )
 
 // ExtractLogRequest 提供按开始时间排序的稳定素材来源，不把 insights 类型引入日志层。
@@ -83,22 +82,39 @@ func (s *Store) QueryExtractInput(ctx context.Context, requestID string) (*Traff
 	return original, nil
 }
 
-// QueryExtractReply 按优先级读取已合成响应或成功的普通响应，正文过期时返回空。
+// QueryExtractReply 优先读取成功的上游原始响应（JSON 或 SSE），缺失时读取合成日志。
+// stream_synth 是供人阅读的文本，可能混有工具参数，不能当作协议 JSON。
 func (s *Store) QueryExtractReply(ctx context.Context, requestID string) (*TrafficLog, error) {
-	row := s.readDB.QueryRowContext(ctx, s.trafficSelect()+` WHERE t.request_id=?
-		AND (t.phase='stream_synth' OR (t.phase='upstream_response' AND t.status_code>=200 AND t.status_code<300))
-		ORDER BY CASE WHEN t.phase='stream_synth' THEN 0 ELSE 1 END, t.id DESC LIMIT 1`, requestID)
-	entry, err := s.scanTrafficRow(row)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
+	rows, err := s.readDB.QueryContext(ctx, s.trafficSelect()+` WHERE t.id IN (
+		SELECT MAX(id) FROM traffic_logs WHERE request_id=?
+		AND (phase='stream_synth' OR (phase='upstream_response' AND status_code>=200 AND status_code<300)) GROUP BY phase)
+		ORDER BY CASE WHEN t.phase='upstream_response' THEN 0 ELSE 1 END`, requestID)
 	if err != nil {
 		return nil, err
 	}
-	if entry.Body == "" || entry.BodyState == "expired" || entry.BodyState == "omitted" {
-		return nil, nil
+	defer rows.Close()
+	var truncated *TrafficLog
+	for rows.Next() {
+		entry, err := s.scanTrafficRow(rows)
+		if err != nil {
+			return nil, err
+		}
+		if entry.Body == "" || entry.BodyState == "expired" || entry.BodyState == "omitted" {
+			continue
+		}
+		// 旧版日志清理器曾把 data: 开头的 SSE 整段误当图片省略；正文已丢失。
+		if entry.Phase == PhaseUpstreamResponse && strings.HasPrefix(entry.Body, "[omitted image;") {
+			continue
+		}
+		if entry.Truncated {
+			if truncated == nil {
+				truncated = &entry
+			}
+			continue
+		}
+		return &entry, nil
 	}
-	return &entry, nil
+	return truncated, rows.Err()
 }
 
 type ExtractModelObservation struct {

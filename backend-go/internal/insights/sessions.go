@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"insistanan/api-proxy/internal/storage/sqlitedb"
@@ -19,22 +20,25 @@ var (
 )
 
 type Session struct {
-	Key              string `json:"key"`
-	APIType          string `json:"apiType"`
-	ConversationID   string `json:"conversationId"`
-	ClientFamily     string `json:"clientFamily"`
-	Title            string `json:"title"`
-	FirstAt          int64  `json:"firstAt"`
-	LastAt           int64  `json:"lastAt"`
-	RequestCount     int    `json:"requestCount"`
-	UserTurns        int    `json:"userTurns"`
-	Incomplete       bool   `json:"incomplete"`
-	IncompleteReason string `json:"incompleteReason"`
-	ContextResets    int    `json:"contextResets"`
-	TopModel         string `json:"topModel"`
-	MemberKey        string `json:"memberKey"`
-	EndedAt          int64  `json:"endedAt"`
-	HasReport        bool   `json:"hasReport"`
+	Key              string   `json:"key"`
+	APIType          string   `json:"apiType"`
+	ConversationID   string   `json:"conversationId"`
+	ClientFamily     string   `json:"clientFamily"`
+	Title            string   `json:"title"`
+	FirstAt          int64    `json:"firstAt"`
+	LastAt           int64    `json:"lastAt"`
+	RequestCount     int      `json:"requestCount"`
+	UserTurns        int      `json:"userTurns"`
+	Incomplete       bool     `json:"incomplete"`
+	IncompleteReason string   `json:"incompleteReason"`
+	ContextResets    int      `json:"contextResets"`
+	TopModel         string   `json:"topModel"`
+	Models           []string `json:"models"`
+	LocalRevision    string   `json:"-"`
+	MemberKey        string   `json:"memberKey"`
+	EndedAt          int64    `json:"endedAt"`
+	HasReport        bool     `json:"hasReport"`
+	ReportStale      bool     `json:"reportStale"`
 }
 
 type SessionDetail struct {
@@ -54,13 +58,24 @@ type SessionQuery struct {
 
 const sessionColumns = `s.session_key, s.api_type, s.conversation_id, s.client_family, s.title, s.first_at, s.last_at,
 	s.request_count, s.user_turns, s.incomplete, s.incomplete_reason, s.context_resets, s.top_model, s.member_key, s.ended_at,
-	EXISTS(SELECT 1 FROM review_reports r WHERE r.session_key=s.session_key)`
+	EXISTS(SELECT 1 FROM review_reports r WHERE r.session_key=s.session_key), s.models_json, s.local_revision,
+	EXISTS(SELECT 1 FROM review_reports r WHERE r.session_key=s.session_key AND (r.source_revision<>s.local_revision OR r.turns_covered<s.user_turns))`
 
 func scanSession(row interface{ Scan(...any) error }) (Session, error) {
 	var s Session
+	var models string
 	err := row.Scan(&s.Key, &s.APIType, &s.ConversationID, &s.ClientFamily, &s.Title, &s.FirstAt, &s.LastAt,
-		&s.RequestCount, &s.UserTurns, &s.Incomplete, &s.IncompleteReason, &s.ContextResets, &s.TopModel, &s.MemberKey, &s.EndedAt, &s.HasReport)
-	return s, err
+		&s.RequestCount, &s.UserTurns, &s.Incomplete, &s.IncompleteReason, &s.ContextResets, &s.TopModel, &s.MemberKey, &s.EndedAt, &s.HasReport, &models, &s.LocalRevision, &s.ReportStale)
+	if err != nil {
+		return s, err
+	}
+	if err := json.Unmarshal([]byte(models), &s.Models); err != nil {
+		return s, fmt.Errorf("读取会话模型失败: %w", err)
+	}
+	if s.TopModel != "" && !slices.Contains(s.Models, s.TopModel) {
+		s.Models = append([]string{s.TopModel}, s.Models...)
+	}
+	return s, nil
 }
 
 func (s *Store) Sessions(ctx context.Context, query SessionQuery) (SessionPage, error) {

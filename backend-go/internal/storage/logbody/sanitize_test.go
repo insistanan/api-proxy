@@ -42,6 +42,31 @@ func TestPrepareBodyReplacesMediaPayloads(t *testing.T) {
 	}
 }
 
+func TestPrepareBody_PreservesSSEAndRemovesEmbeddedImages(t *testing.T) {
+	for _, raw := range []string{
+		"data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"完成\"}}]}\n\n",
+		"data: {\"candidates\":[{\"index\":0,\"content\":{\"parts\":[{\"text\":\"完成\"}]}}]}\n\n",
+	} {
+		body, _, truncated := PrepareBody([]byte(raw))
+		if truncated || body != raw {
+			t.Fatalf("SSE 不应被当作图片省略: %q", body)
+		}
+	}
+	raw := "data: {\"candidates\":[{\"text\":\"data:image/png;base64,AAAA\"}]}\n\n"
+	body, _, _ := PrepareBody([]byte(raw))
+	if !strings.HasPrefix(body, "data: {") || strings.Contains(body, "base64,AAAA") || !strings.Contains(body, "media_type=image/png") {
+		t.Fatalf("应保留 SSE 结构并省略内嵌图片: %q", body)
+	}
+}
+
+func BenchmarkPrepareBodySSE(b *testing.B) {
+	raw := []byte("data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"完成\"}}]}\n\n")
+	b.ReportAllocs()
+	for b.Loop() {
+		PrepareBody(raw)
+	}
+}
+
 func TestPrepareBodyTruncatesOverCap(t *testing.T) {
 	raw := []byte(`{"text":"` + strings.Repeat("a", MaxBodyBytes+64) + `"}`)
 	body, originalBytes, truncated := PrepareBody(raw)

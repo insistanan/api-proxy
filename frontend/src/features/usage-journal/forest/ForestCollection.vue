@@ -6,11 +6,11 @@
           <p class="text-xs font-medium tracking-[0.25em] text-primary">
             {{ shop ? 'FOREST BOUTIQUE' : 'THE HALL OF WONDERS' }}
           </p>
-          <h2 class="mt-3 text-3xl font-semibold">{{ shop ? '林间商店' : '把走过的路，收藏成光' }}</h2>
+          <h2 class="mt-3 text-3xl font-semibold">{{ shop ? '林间商店' : '森林成就' }}</h2>
           <p class="mt-3 text-sm text-muted-foreground">
             {{
               shop
-                ? '挑一份喜欢的，让林间多一点惊喜。'
+                ? '使用成就点和材料兑换树种、饰品与景观。'
                 : `${unlocked.length} / ${world.achievements.length} 枚徽章已点亮`
             }}
           </p>
@@ -95,7 +95,7 @@
       </div>
       <div class="flex items-center justify-between pt-3">
         <h3 class="text-xl font-semibold">林间图鉴</h3>
-        <span class="text-sm text-muted-foreground">{{ world.discoveries.length }} 种相遇</span>
+        <span class="text-sm text-muted-foreground">已发现 {{ world.discoveries.length }} 种树木</span>
       </div>
       <div class="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-6">
         <div
@@ -151,8 +151,8 @@
             selectedItem && world.level < selectedItem.level
               ? `Lv. ${selectedItem.level} 开放`
               : selectedItem && !affordable(selectedItem)
-                ? '还差一点材料或成就点'
-                : '收入收藏'
+                ? '材料或成就点不足'
+                : '兑换'
           }}
         </UiButton>
       </template>
@@ -217,7 +217,7 @@ const buying = ref(false),
   purchaseError = ref(''),
   filter = ref('all')
 const categories = [
-  { id: 'all', label: '全部珍藏' },
+  { id: 'all', label: '全部商品' },
   { id: 'species', label: '树种' },
   { id: 'accessory', label: '饰品' },
   { id: 'landscape', label: '林地景观' }
@@ -264,7 +264,7 @@ async function buy() {
       await forest.load()
       selectedItem.value = world.value?.ornaments.find(item => item.id === id)
     } catch (cause) {
-      purchaseError.value = `已收入收藏，刷新失败：${cause instanceof Error ? cause.message : String(cause)}`
+      purchaseError.value = `已兑换，刷新失败：${cause instanceof Error ? cause.message : String(cause)}`
     }
   } catch (cause) {
     purchaseError.value = cause instanceof Error ? cause.message : String(cause)

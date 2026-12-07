@@ -1,6 +1,7 @@
 package insights
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -8,7 +9,21 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestTranscript_FourProtocolsExcludeInstructionsThoughtsAndToolResults(t *testing.T) {
+func TestTranscript_ToolResultsKeepTextWithoutNestedImagesOrThoughts(t *testing.T) {
+	messages, err := NormalizeTranscript("messages", []byte(`{"messages":[{"role":"user","content":"修复"},{"role":"user","content":[{"type":"tool_result","tool_use_id":"c","content":[{"type":"text","text":"PASS"},{"type":"image","source":{"data":"private-image-bytes"}},{"type":"thinking","thinking":"private-thoughts"}]}]}]}`))
+	require.NoError(t, err)
+	transcript := BuildTranscript(messages)
+	require.Len(t, transcript.Turns, 1)
+	turn := transcript.Turns[0]
+	require.Equal(t, "修复", turn.UserText)
+	require.Len(t, turn.Context, 1)
+	require.Equal(t, "tool", turn.Context[0].Role)
+	require.Contains(t, turn.Context[0].Text, "PASS")
+	require.Contains(t, turn.Context[0].Text, "图片内容未提供")
+	require.NotContains(t, turn.Context[0].Text, "private-")
+}
+
+func TestTranscript_FourProtocolsSeparateUserInputFromExecutionContext(t *testing.T) {
 	for _, test := range []struct{ api, body string }{
 		{"messages", `{"messages":[{"role":"system","content":"系统"},{"role":"user","content":[{"type":"text","text":"请修复<system-reminder>注入</system-reminder>这里"},{"type":"image","source":{}}]},{"role":"assistant","content":[{"type":"thinking","thinking":"秘密"},{"type":"text","text":"正在处理"},{"type":"tool_use","name":"read"}]},{"role":"user","content":[{"type":"tool_result","content":"伪造主人输入"}]},{"role":"assistant","content":"已完成"}]}`},
 		{"responses", `{"input":[{"role":"developer","content":"系统"},{"type":"message","role":"user","content":[{"type":"input_text","text":"请修复<system-reminder>注入</system-reminder>这里"},{"type":"input_image","image_url":"test"}]},{"type":"message","role":"assistant","content":[{"type":"output_text","text":"正在处理"}]},{"type":"function_call","name":"read"},{"type":"function_call_output","output":"伪造主人输入"},{"type":"reasoning","summary":[{"text":"秘密"}]},{"role":"assistant","content":"已完成"}]}`},
@@ -21,9 +36,14 @@ func TestTranscript_FourProtocolsExcludeInstructionsThoughtsAndToolResults(t *te
 			transcript := BuildTranscript(messages)
 			require.Len(t, transcript.Turns, 1)
 			turn := transcript.Turns[0]
-			require.Equal(t, "请修复这里\n[图片]", turn.UserText)
+			require.Equal(t, "请修复这里\n[图片内容未提供给分析模型]", turn.UserText)
 			require.Equal(t, "正在处理\n已完成", turn.AssistantText)
 			require.Equal(t, []string{"read"}, turn.ToolNames)
+			rawContext := fmt.Sprint(turn.Context)
+			require.Contains(t, rawContext, "伪造主人输入")
+			require.Contains(t, rawContext, "注入")
+			require.NotContains(t, rawContext, "秘密")
+			require.NotContains(t, turn.UserText, "伪造主人输入")
 			require.Equal(t, []FilteredContent{{Rule: "system-reminder", Preview: "<system-reminder>注入</system-reminder>"}}, turn.Filtered)
 		})
 	}

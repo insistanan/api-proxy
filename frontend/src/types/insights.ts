@@ -9,17 +9,19 @@ export interface InsightsStatus {
   runningReviewTask: string
   runningChatRound: string
   runningBackgrounds: number
-  extraction: { requestLogsEnabled: boolean; running: boolean; lastRunAt: number; lastSuccessAt: number; lastError: string }
+  extraction: { requestLogsEnabled: boolean; localHistoryEnabled?: boolean; running: boolean; lastRunAt: number; lastSuccessAt: number; lastError: string }
 }
 export interface InsightSession {
   key: string; apiType: string; conversationId: string; clientFamily: string; title: string
   firstAt: number; lastAt: number; requestCount: number; userTurns: number
   incomplete: boolean; incompleteReason: string; contextResets: number
-  topModel: string; memberKey: string; endedAt: number; hasReport: boolean
+  topModel: string; models?: string[]; memberKey: string; endedAt: number; hasReport: boolean; reportStale?: boolean
 }
 export interface InsightTurn {
   number: number; requestId: string; at: number; userText: string; assistantText: string
   toolNames: string[]; filtered: Array<{ rule: string; preview: string }> | null
+  context?: Array<{ role: string; kind: string; text: string; name?: string; callId?: string; model?: string; error?: boolean; truncated?: boolean }>
+  omittedEvents?: number
 }
 export interface SessionPage { sessions: InsightSession[]; nextCursor: string }
 export interface SessionDetail { session: InsightSession; turns: InsightTurn[] }

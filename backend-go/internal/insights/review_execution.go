@@ -12,16 +12,18 @@ import (
 )
 
 type promptTurn struct {
-	Number        int      `json:"number"`
-	UserText      string   `json:"userText"`
-	AssistantText string   `json:"assistantText"`
-	ToolNames     []string `json:"toolNames"`
+	Number        int            `json:"number"`
+	UserText      string         `json:"userText"`
+	AssistantText string         `json:"assistantText"`
+	ToolNames     []string       `json:"toolNames"`
+	Context       []ContextEvent `json:"context,omitempty"`
+	OmittedEvents int            `json:"omittedEvents,omitempty"`
 }
 
 func promptTurns(turns []Turn) []promptTurn {
 	result := make([]promptTurn, len(turns))
 	for i, turn := range turns {
-		result[i] = promptTurn{turn.Number, turn.UserText, turn.AssistantText, turn.ToolNames}
+		result[i] = promptTurn{turn.Number, turn.UserText, turn.AssistantText, turn.ToolNames, turn.Context, turn.OmittedEvents}
 	}
 	return result
 }
@@ -32,17 +34,36 @@ func (s *Service) redactTurns(turns []Turn) []Turn {
 	for i, turn := range turns {
 		turn.UserText = s.redact(turn.UserText)
 		turn.AssistantText = s.redact(turn.AssistantText)
+		turn.ToolNames = append([]string{}, turn.ToolNames...)
+		for j := range turn.ToolNames {
+			turn.ToolNames[j] = s.redact(turn.ToolNames[j])
+		}
+		turn.Context = append([]ContextEvent{}, turn.Context...)
+		for j := range turn.Context {
+			turn.Context[j].Text = s.redact(turn.Context[j].Text)
+			turn.Context[j].Name = s.redact(turn.Context[j].Name)
+			turn.Context[j].CallID = s.redact(turn.Context[j].CallID)
+			turn.Context[j].Model = s.redact(turn.Context[j].Model)
+		}
 		result[i] = turn
 	}
 	return result
 }
 
-func batchTurns(turns []Turn) [][]Turn {
+func batchTurns(turns []Turn) ([][]Turn, error) {
 	batches := [][]Turn{}
 	start, tokens := 0, 0
 	for i, turn := range turns {
-		cost := tokenusage.EstimateTokens(turn.UserText) + tokenusage.EstimateTokens(turn.AssistantText) + tokenusage.EstimateTokens(fmt.Sprint(turn.ToolNames)) + 80
-		if tokens > 0 && tokens+cost > 24000 {
+		// 计入 JSON 转义和模型、调用 ID 等全部字段，另留前情与外层结构预算。
+		encoded, err := json.Marshal(promptTurns([]Turn{turn})[0])
+		if err != nil {
+			return nil, err
+		}
+		cost := tokenusage.EstimateTokens(string(encoded)) + 1
+		if cost > 23000 {
+			return nil, fmt.Errorf("第 %d 轮超过分析输入上限，无法在单轮预算内分析", turn.Number)
+		}
+		if tokens > 0 && tokens+cost > 23000 {
 			batches = append(batches, turns[start:i])
 			start, tokens = i, 0
 		}
@@ -51,7 +72,7 @@ func batchTurns(turns []Turn) [][]Turn {
 	if start < len(turns) {
 		batches = append(batches, turns[start:])
 	}
-	return batches
+	return batches, nil
 }
 
 type reviewOverview struct {
@@ -127,7 +148,10 @@ func (s *Service) executeReview(ctx context.Context, task ReviewTask) error {
 		return err
 	}
 	turns := s.redactTurns(detail.Turns)
-	batches := batchTurns(turns)
+	batches, err := batchTurns(turns)
+	if err != nil {
+		return err
+	}
 	if len(batches) == 0 {
 		return fmt.Errorf("会话没有可分析的轮次")
 	}
@@ -179,6 +203,10 @@ func (s *Service) executeReview(ctx context.Context, task ReviewTask) error {
 	}
 	content := contents[0]
 	if len(contents) > 1 {
+		items, err = s.auditReviewItems(ctx, task, items, batches)
+		if err != nil {
+			return err
+		}
 		content, output, err = s.mergeReviews(ctx, task, contents)
 		if err != nil {
 			return err

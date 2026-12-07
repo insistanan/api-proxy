@@ -8,12 +8,14 @@ import (
 	"strings"
 	"time"
 
+	"insistanan/api-proxy/internal/clients/history"
 	"insistanan/api-proxy/internal/insights"
 	"insistanan/api-proxy/internal/storage/logger"
 )
 
 type insightsLogSource struct {
-	logs *logger.Store
+	logs    *logger.Store
+	history *history.Service
 }
 
 func (s insightsLogSource) ReadReply(ctx context.Context, requestID string) (string, error) {
@@ -21,13 +23,13 @@ func (s insightsLogSource) ReadReply(ctx context.Context, requestID string) (str
 	if err != nil || entry == nil {
 		return "", err
 	}
-	text, err := insights.ResponseText([]byte(entry.Body))
+	if entry.Truncated {
+		log.Printf("[Insights-补全] 跳过被截断的末轮回复: request=%s phase=%s", requestID, entry.Phase)
+		return "", nil
+	}
+	text, err := insightsReplyText(ctx, *entry)
 	if err != nil {
-		if entry.Truncated {
-			log.Printf("[Insights] 跳过被截断的末轮回复 %s: %v", requestID, err)
-			return "", nil
-		}
-		return "", err
+		return "", fmt.Errorf("读取请求 %s 的 %s 回复失败: %w", requestID, entry.Phase, err)
 	}
 	return text, nil
 }

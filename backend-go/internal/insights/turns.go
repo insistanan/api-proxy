@@ -16,6 +16,8 @@ type Turn struct {
 	AssistantText string            `json:"assistantText"`
 	ToolNames     []string          `json:"toolNames"`
 	Filtered      []FilteredContent `json:"filtered"`
+	Context       []ContextEvent    `json:"context,omitempty"`
+	OmittedEvents int               `json:"omittedEvents,omitempty"`
 }
 
 type Transcript struct {
@@ -26,12 +28,18 @@ type Transcript struct {
 
 func BuildTranscript(messages []Message) Transcript {
 	result := Transcript{Turns: []Turn{}, MessageCount: len(messages)}
-	pending := []FilteredContent{}
+	pending := Turn{}
+	current := func() *Turn {
+		if len(result.Turns) == 0 {
+			return &pending
+		}
+		return &result.Turns[len(result.Turns)-1]
+	}
 	for _, message := range messages {
+		text := []string{}
+		filtered := []FilteredContent{}
+		environment := []ContextEvent{}
 		if message.Role == "user" {
-			text := []string{}
-			filtered := []FilteredContent{}
-			images := 0
 			for _, block := range message.Blocks {
 				switch block.Kind {
 				case "text":
@@ -40,47 +48,51 @@ func BuildTranscript(messages []Message) Transcript {
 						text = append(text, clean.Text)
 					}
 					filtered = append(filtered, clean.Filtered...)
+					environment = append(environment, clean.Context...)
 					result.ContextReset = result.ContextReset || clean.ContextReset
 				case "image":
-					images++
+					text = append(text, "[图片内容未提供给分析模型]")
 				}
 			}
-			if len(text) == 0 {
-				pending = append(pending, filtered...)
+			if len(text) > 0 {
+				user := strings.TrimSpace(strings.Join(text, "\n"))
+				turn := Turn{At: message.At, UserText: user, UserHash: fmt.Sprintf("%x", sha256.Sum256([]byte(user))), ToolNames: []string{}}
+				if len(result.Turns) == 0 {
+					turn.Context, turn.OmittedEvents, turn.Filtered = pending.Context, pending.OmittedEvents, pending.Filtered
+				}
+				result.Turns = append(result.Turns, turn)
+			}
+			current().Filtered = append(current().Filtered, filtered...)
+			for _, event := range environment {
+				appendContext(current(), event)
+			}
+		}
+		for _, block := range message.Blocks {
+			event := ContextEvent{Role: message.Role, Kind: block.Kind, Text: block.Text, Name: block.Name, CallID: block.CallID, Error: block.Error, Model: message.Model}
+			switch {
+			case block.Kind == "thinking":
+				continue
+			case block.Kind == "tool_call" || block.Kind == "diff":
+				event.Role = "assistant"
+				if block.Name != "" && !slices.Contains(current().ToolNames, block.Name) {
+					current().ToolNames = append(current().ToolNames, block.Name)
+				}
+			case block.Kind == "tool_result":
+				event.Role = "tool"
+			case message.Role == "assistant" && block.Kind == "text":
+				if current().AssistantText != "" {
+					current().AssistantText += "\n"
+				}
+				current().AssistantText += block.Text
+			case message.Role == "system" || message.Role == "developer":
+				event.Kind = "environment"
+			case block.Kind == "notice":
+				event.Role = "environment"
+			default:
 				continue
 			}
-			for range images {
-				text = append(text, "[图片]")
-			}
-			user := strings.TrimSpace(strings.Join(text, "\n"))
-			result.Turns = append(result.Turns, Turn{
-				UserText: user, UserHash: fmt.Sprintf("%x", sha256.Sum256([]byte(user))),
-				ToolNames: []string{}, Filtered: append(append([]FilteredContent{}, pending...), filtered...),
-			})
-			pending = nil
-			continue
+			appendContext(current(), event)
 		}
-		if message.Role != "assistant" || len(result.Turns) == 0 {
-			continue
-		}
-		turn := &result.Turns[len(result.Turns)-1]
-		for _, block := range message.Blocks {
-			switch block.Kind {
-			case "text":
-				if turn.AssistantText != "" {
-					turn.AssistantText += "\n"
-				}
-				turn.AssistantText += block.Text
-			case "tool_call":
-				if block.Name != "" && !slices.Contains(turn.ToolNames, block.Name) {
-					turn.ToolNames = append(turn.ToolNames, block.Name)
-				}
-			}
-		}
-	}
-	if len(result.Turns) > 0 {
-		last := &result.Turns[len(result.Turns)-1]
-		last.Filtered = append(last.Filtered, pending...)
 	}
 	for i := range result.Turns {
 		result.Turns[i].AssistantText = limitReply(result.Turns[i].AssistantText)

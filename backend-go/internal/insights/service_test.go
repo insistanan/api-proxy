@@ -277,7 +277,7 @@ func TestReview_MultiBatchMergeKeepsItemsAndUpdatesProgress(t *testing.T) {
 		return TextResult{Text: `{"overall":"本批评价","context_note":"上一批进展","strengths":[],"items":[]}`, Model: "gpt-5"}, nil
 	}, &settings)
 	seedReviewSession(t, store, "chat:long", time.Now().UnixMilli())
-	_, err := store.db.Exec(`UPDATE turns SET user_text=? WHERE session_key='chat:long'`, strings.Repeat("很长的主人原话", 15000))
+	_, err := store.db.Exec(`UPDATE turns SET user_text=? WHERE session_key='chat:long'`, strings.Repeat("很长的主人原话", 3000))
 	require.NoError(t, err)
 	task, err := service.QueueReview(ctx, "chat:long", "")
 	require.NoError(t, err)

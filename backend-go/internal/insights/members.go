@@ -121,8 +121,13 @@ func (s *Service) QueueAvatar(ctx context.Context, key string) error {
 }
 
 func (s *Service) syncMembers(ctx context.Context) error {
-	rows, err := s.store.db.QueryContext(ctx, `SELECT s.member_key,m.resolved_model,sum(m.success) FROM session_models m JOIN sessions s USING(session_key)
-		WHERE s.subagent=0 AND s.member_key<>'' AND s.last_at>=? GROUP BY s.member_key,m.resolved_model HAVING sum(m.success)>0 ORDER BY s.member_key,sum(m.success) DESC,m.resolved_model`, time.Now().AddDate(0, 0, -30).UnixMilli())
+	rows, err := s.store.db.QueryContext(ctx, `WITH observed AS (
+		SELECT s.member_key,m.resolved_model,m.success AS weight FROM session_models m JOIN sessions s USING(session_key)
+		WHERE s.subagent=0 AND s.member_key<>'' AND s.last_at>=? AND m.success>0
+		UNION ALL
+		SELECT s.member_key,s.top_model,1 FROM sessions s WHERE s.subagent=0 AND s.local_key<>'' AND s.member_key<>'' AND s.last_at>=?
+		AND NOT EXISTS(SELECT 1 FROM session_models m WHERE m.session_key=s.session_key AND m.success>0)
+	) SELECT member_key,resolved_model,sum(weight) FROM observed GROUP BY member_key,resolved_model ORDER BY member_key,sum(weight) DESC,resolved_model`, time.Now().AddDate(0, 0, -30).UnixMilli(), time.Now().AddDate(0, 0, -30).UnixMilli())
 	if err != nil {
 		return err
 	}

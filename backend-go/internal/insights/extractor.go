@@ -2,6 +2,7 @@ package insights
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"sync"
@@ -19,11 +20,12 @@ type ExtractSource interface {
 }
 
 type ExtractionStatus struct {
-	RequestLogsEnabled bool   `json:"requestLogsEnabled"`
-	Running            bool   `json:"running"`
-	LastRunAt          int64  `json:"lastRunAt"`
-	LastSuccessAt      int64  `json:"lastSuccessAt"`
-	LastError          string `json:"lastError"`
+	RequestLogsEnabled  bool   `json:"requestLogsEnabled"`
+	LocalHistoryEnabled bool   `json:"localHistoryEnabled"`
+	Running             bool   `json:"running"`
+	LastRunAt           int64  `json:"lastRunAt"`
+	LastSuccessAt       int64  `json:"lastSuccessAt"`
+	LastError           string `json:"lastError"`
 }
 
 type Extractor struct {
@@ -70,18 +72,35 @@ func (e *Extractor) Status() ExtractionStatus {
 	defer e.mu.Unlock()
 	status := e.status
 	status.RequestLogsEnabled = e.enabled()
+	_, status.LocalHistoryEnabled = e.source.(LocalSource)
 	return status
 }
 
 func (e *Extractor) run(ctx context.Context, now time.Time) {
-	if !e.enabled() || ctx.Err() != nil {
+	local, hasLocal := e.source.(LocalSource)
+	if (!e.enabled() && !hasLocal) || ctx.Err() != nil {
 		return
 	}
 	e.mu.Lock()
 	e.status.Running = true
 	e.status.LastRunAt = now.UnixMilli()
 	e.mu.Unlock()
-	err := e.extract(ctx, now)
+	var errs []error
+	if e.enabled() {
+		errs = append(errs, e.extract(ctx, now))
+	}
+	if hasLocal {
+		revisions, err := e.store.localRevisions(ctx)
+		if err == nil {
+			err = local.ReadLocal(ctx, revisions, func(session LocalSession) error {
+				return e.store.applyLocalSession(ctx, session, now)
+			})
+		}
+		errs = append(errs, err)
+	}
+	// 本地历史不依赖请求日志开关，也需要在闲置后结束。
+	errs = append(errs, e.finishIdleSessions(ctx, now))
+	err := errors.Join(errs...)
 	e.mu.Lock()
 	e.status.Running = false
 	if err != nil {
@@ -114,5 +133,5 @@ func (e *Extractor) extract(ctx context.Context, now time.Time) error {
 			break
 		}
 	}
-	return e.finishIdleSessions(ctx, now)
+	return ctx.Err()
 }

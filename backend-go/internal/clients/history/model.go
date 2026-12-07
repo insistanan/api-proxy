@@ -12,6 +12,7 @@ type Session struct {
 	Source       string `json:"source"`
 	Resume       string `json:"resume,omitempty"`
 	ResumeReason string `json:"resumeReason,omitempty"`
+	Subagent     bool   `json:"subagent,omitempty"`
 	root         string
 	schema       string
 	fingerprint  string

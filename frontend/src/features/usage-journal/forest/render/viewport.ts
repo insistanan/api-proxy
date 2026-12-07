@@ -2,9 +2,23 @@ import type { ForestPoint } from '@/types/forest'
 
 export interface Camera { x: number; y: number; zoom: number }
 export interface ViewSize { width: number; height: number }
-export const minZoom = 0.2
+export interface ViewBounds { left: number; right: number; top: number; bottom: number }
+export const minZoom = 0.05
 export const maxZoom = 4
 export const clampZoom = (zoom: number) => Math.max(minZoom, Math.min(maxZoom, zoom))
+// 对数刻度让全景和近景都有足够的拖动精度。
+export const zoomProgress = (zoom: number) => Math.log(clampZoom(zoom) / minZoom) / Math.log(maxZoom / minZoom) * 100
+export const progressZoom = (progress: number) => clampZoom(minZoom * (maxZoom / minZoom) ** (progress / 100))
+// 全景包含树冠，顶部为缩放工具留空间；少量树不无限放大。
+export function fitCamera(bounds: ViewBounds, size: ViewSize): Camera {
+  const side = Math.min(40, size.width * .06), top = 76, bottom = 28
+  const width = Math.max(1, size.width - side * 2), height = Math.max(1, size.height - top - bottom)
+  const zoom = clampZoom(Math.min(1.4, width / Math.max(160, bounds.right - bounds.left), height / Math.max(140, bounds.bottom - bounds.top)))
+  return { x: (bounds.left + bounds.right) / 2, y: (bounds.top + bounds.bottom) / 2 - (top - bottom) / 2 / zoom, zoom }
+}
+export function forestHeight(count: number): number {
+  return Math.round(320 + Math.min(360, Math.sqrt(Math.max(0, count)) * 20))
+}
 export function worldToScreen(p: ForestPoint, camera: Camera, size: ViewSize): ForestPoint {
   return { x: (p.x - camera.x) * camera.zoom + size.width / 2, y: (p.y - camera.y) * camera.zoom + size.height / 2 }
 }

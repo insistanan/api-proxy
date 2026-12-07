@@ -43,13 +43,20 @@ describe('复盘状态', () => {
     await selecting
     expect(store.detail?.session.key).toBe('chat:one')
   })
-  it('完成报告只刷新一次，重新复盘失败后保留旧报告', async () => {
+  it('完成报告同步最新会话并清除过期提示，重新复盘失败后保留旧报告', async () => {
+    const session: InsightSession = { key: 'chat:one', apiType: 'chat', conversationId: 'one', clientFamily: '', title: '新分支', firstAt: 1, lastAt: 1, requestCount: 1, userTurns: 3, incomplete: false, incompleteReason: '', contextResets: 0, topModel: 'gpt', memberKey: 'gpt', endedAt: 1, hasReport: true, reportStale: false }
+    const readSession = vi.spyOn(insightsReview, 'session').mockResolvedValue({ session, turns: [] })
     vi.spyOn(insightsReview, 'tasks').mockResolvedValue({ tasks: [{ ...task, id: 'failed', status: 'failed' }, task] })
     vi.spyOn(insightsReview, 'profile').mockResolvedValue(profile)
     const read = vi.spyOn(insightsReview, 'report').mockResolvedValue(report)
     const store = useInsightsReviewStore(); store.selectedKey = task.sessionKey
+    store.sessions = [{ ...session, reportStale: true }]
+    store.detail = { session: { ...session, reportStale: true }, turns: [] }
     await store.poll(); await store.poll()
     expect(read).toHaveBeenCalledOnce(); expect(store.report).toEqual(report)
+    expect(readSession).toHaveBeenCalledOnce()
+    expect(store.detail.session.reportStale).toBe(false)
+    expect(store.sessions[0].reportStale).toBe(false)
   })
   it('poll 看到已完成任务后，同步列表里对应会话的已有报告标记', async () => {
     vi.spyOn(insightsReview, 'tasks').mockResolvedValue({ tasks: [task] })

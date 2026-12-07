@@ -1,21 +1,21 @@
 <template>
   <section class="space-y-4">
     <div class="flex flex-wrap items-center gap-3">
-      <UiInput v-model="store.search" label="搜索素材会话" class="min-w-48 flex-1" @keyup.enter="store.load()" />
+      <UiInput v-model="store.search" label="搜索会话" class="min-w-48 flex-1" @keyup.enter="store.load()" />
       <UiSelect v-model="store.filter" :items="filters" label="筛选" class="w-40" @update:model-value="store.load()" />
-      <UiButton variant="tonal" :loading="store.loading" @click="store.load()">搜索 / 刷新</UiButton>
-      <UiButton variant="outlined" @click="settingsOpen = true">设置</UiButton>
+      <UiButton variant="tonal" :loading="store.loading" @click="store.load()">刷新列表</UiButton>
+      <UiButton variant="outlined" @click="settingsOpen = true">复盘设置</UiButton>
     </div>
-    <UiAlert v-if="store.extraction?.requestLogsEnabled === false" type="warning">
-      没有开启请求日志，不会产生新的会话素材。请在网关设置中开启请求日志。
+    <UiAlert v-if="store.extraction?.requestLogsEnabled === false && !store.extraction?.localHistoryEnabled" type="warning">
+      请求日志已关闭，无法收录新会话。请在网关设置中开启请求日志。
     </UiAlert>
-    <UiAlert v-else-if="store.extraction?.lastError" type="warning">素材整理出错：{{ store.extraction.lastError }}</UiAlert>
+    <UiAlert v-else-if="store.extraction?.lastError" type="warning">会话同步失败：{{ store.extraction.lastError }}</UiAlert>
     <UiAlert v-if="store.error || store.pollError || store.statusError || actionError" type="error">{{ actionError || store.error || store.pollError || store.statusError }}</UiAlert>
     <div class="grid items-start gap-4 lg:grid-cols-[280px_minmax(0,1fr)]">
       <aside class="overflow-hidden rounded-panel border border-border bg-card" aria-label="复盘会话列表">
-        <p class="border-b border-border px-4 py-3 text-sm font-semibold">会话素材</p>
+        <p class="border-b border-border px-4 py-3 text-sm font-semibold">会话列表</p>
         <p v-if="!store.sessions.length" class="p-5 text-sm text-muted-foreground">
-          {{ store.loading ? '正在加载…' : '暂无素材。启用请求日志后，素材会每两分钟整理一次。' }}
+          {{ store.loading ? '正在加载…' : store.search || store.filter !== 'all' ? '没有符合条件的会话，请调整搜索或筛选条件。' : '暂无可复盘的会话。本机 Agent 历史会自动同步；远程会话需开启请求日志。' }}
         </p>
         <div class="max-h-[65vh] overflow-y-auto">
           <button
@@ -29,10 +29,10 @@
           >
             <span class="line-clamp-2 text-sm font-medium">{{ session.title || '未命名会话' }}</span>
             <span class="mt-2 block text-xs text-muted-foreground">
-              {{ [session.clientFamily, session.topModel].filter(Boolean).join(' · ') }} · {{ session.userTurns }} 条输入
+              {{ session.models?.length ? session.models.join(' · ') : session.topModel || '模型未记录' }} · {{ session.userTurns }} 条输入
             </span>
             <span class="mt-1 block text-xs text-muted-foreground">
-              {{ formatShortDateTime(session.lastAt) }} · {{ session.hasReport ? '已有报告' : '未复盘' }}{{ session.incomplete ? ' · 素材不完整' : '' }}
+              {{ formatShortDateTime(session.lastAt) }} · {{ session.reportStale ? '报告待更新' : session.hasReport ? '已有报告' : '未复盘' }}{{ session.incomplete ? ' · 记录不完整' : '' }}
             </span>
           </button>
         </div>
@@ -47,22 +47,25 @@
             <div class="min-w-0 flex-1">
               <h2 class="break-words text-lg font-semibold">{{ store.detail.session.title || '未命名会话' }}</h2>
               <p class="mt-1 text-sm text-muted-foreground">
-                {{ store.detail.session.topModel }} · {{ store.detail.session.userTurns }} 条主人输入 · {{ store.detail.session.endedAt ? '已结束' : '进行中' }}
+                {{ store.detail.session.models?.length ? store.detail.session.models.join(' · ') : store.detail.session.topModel || '模型未记录' }} · {{ store.detail.session.userTurns }} 条提问 · {{ store.detail.session.endedAt ? '已结束' : '进行中' }}
               </p>
             </div>
             <UiButton :disabled="!!activeTask || acting" :loading="acting" @click="queue">{{ store.report ? '重新复盘' : '开始复盘' }}</UiButton>
           </header>
           <UiAlert v-if="store.detail.session.incomplete" type="warning">
-            素材不完整：{{ store.detail.session.incompleteReason }}。报告仅基于保留下来的内容。
+            记录不完整：{{ store.detail.session.incompleteReason }}。报告仅基于保留下来的内容。
+          </UiAlert>
+          <UiAlert v-if="store.detail.session.reportStale" type="warning">
+            会话内容已更新，现有报告基于之前的记录。可点击「重新复盘」分析最新内容。
           </UiAlert>
           <div v-if="latestTask" class="flex flex-wrap items-center gap-3 rounded-panel bg-muted p-3 text-sm" role="status">
-            <span>{{ taskLabel(latestTask) }} · {{ latestTask.done }} / {{ latestTask.total || '待分批' }}</span>
+            <span>{{ taskLabel(latestTask) }}<template v-if="latestTask.total"> · 已处理 {{ latestTask.done }} / {{ latestTask.total }} 段</template></span>
             <span v-if="latestTask.error" class="break-all text-destructive">{{ latestTask.error }}</span>
             <UiButton v-if="activeTask && !activeTask.cancelling" size="small" variant="text" :disabled="acting" @click="cancel">取消任务</UiButton>
           </div>
           <div class="flex gap-2" role="tablist" aria-label="复盘内容">
             <UiButton role="tab" :aria-selected="mode === 'report'" :variant="mode === 'report' ? 'tonal' : 'text'" @click="mode = 'report'">复盘报告</UiButton>
-            <UiButton role="tab" :aria-selected="mode === 'inputs'" :variant="mode === 'inputs' ? 'tonal' : 'text'" @click="mode = 'inputs'">主人输入</UiButton>
+            <UiButton role="tab" :aria-selected="mode === 'inputs'" :variant="mode === 'inputs' ? 'tonal' : 'text'" @click="mode = 'inputs'">我的提问</UiButton>
           </div>
           <ReviewReportView v-if="mode === 'report'" :report="store.report" @jump="jump" />
           <ReviewInputsView v-else :turns="store.detail.turns" :show-filtered="filtered" @update:show-filtered="setFiltered" />
@@ -99,7 +102,7 @@ const filters = [
   { title: '全部会话', value: 'all' },
   { title: '未复盘', value: 'unreviewed' },
   { title: '已复盘', value: 'reviewed' },
-  { title: '素材不完整', value: 'incomplete' }
+  { title: '记录不完整', value: 'incomplete' }
 ]
 
 const store = useInsightsReviewStore()

@@ -164,7 +164,8 @@ func replaceMappedString(object map[string]interface{}, key string) {
 }
 
 func replaceImageString(text string) (string, bool) {
-	if mediaType, data, ok := visionmedia.ParseImageDataURL(text); ok {
+	// SSE 也以 data: 开头且 JSON 内含逗号，只有图片媒体类型才是整段图片 URL。
+	if mediaType, data, ok := visionmedia.ParseImageDataURL(text); ok && strings.HasPrefix(mediaType, "image/") {
 		return omittedImagePlaceholder(mediaType, data), true
 	}
 	if !dataURLPattern.MatchString(text) {

@@ -36,7 +36,7 @@ func TestInsightsLogSource_StopsAtPendingSkipsCompactionAndExtractsOriginalInput
 	write("r2", start+1000, true, "compact")
 	write("r3", start+2000, false, "")
 	write("r4", start+3000, true, "")
-	require.NoError(t, logs.RecordTraffic(logger.TrafficLog{RequestID: "r1", APIType: "chat", Phase: logger.PhaseStreamSynth, UnixMilli: start + 101, Body: `{"choices":[{"message":{"content":"完整回复"}}]}`}))
+	require.NoError(t, logs.RecordTraffic(logger.TrafficLog{RequestID: "r1", APIType: "chat", Phase: logger.PhaseStreamSynth, UnixMilli: start + 101, Body: "完整回复"}))
 	require.NoError(t, logs.Flush())
 	source := insightsLogSource{logs: logs}
 	batch, err := source.ReadBatch(context.Background(), insights.ExtractCursor{}, now)

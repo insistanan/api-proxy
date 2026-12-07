@@ -14,7 +14,7 @@
       <UiInput v-model="draft.nickname" label="昵称" maxlength="40" />
       <UiTextarea v-model="draft.persona" label="人设" :rows="12" maxlength="2000" />
       <label class="flex items-center gap-2 text-sm"><input v-model="draft.locked" type="checkbox" class="size-4 accent-primary" /> 锁定人设，保留我的修改</label>
-      <p class="text-xs text-muted-foreground">未锁定时，新增日记积累到一定数量后会自动重写人设。</p>
+      <p class="text-xs text-muted-foreground">锁定后停止自动更新；取消锁定后，人设会随工作日记更新。</p>
       <p v-if="error" role="alert" class="text-sm text-destructive">{{ error }}</p>
     </fieldset>
     <template #actions>

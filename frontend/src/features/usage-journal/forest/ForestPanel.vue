@@ -6,29 +6,29 @@
     <UiAlert v-if="operationError && (!selected || moving)" type="error">{{ operationError }}</UiAlert>
     <template v-if="world">
       <header class="flex flex-wrap items-center justify-between gap-3">
-        <div><h2 class="font-serif text-2xl font-semibold">林间慢慢</h2><p class="mt-1 text-sm text-muted-foreground">{{ formatNumber(totalTrees) }} 棵树 · 灵感、专注与休息的足迹</p>
+        <div><h2 class="font-serif text-2xl font-semibold">我的森林</h2><p class="mt-1 text-sm text-muted-foreground">{{ formatNumber(totalTrees) }} 棵树 · 由用量积累、专注和休息获得</p>
           <button v-if="careTrees.length" class="mt-2 min-h-10 text-sm text-warning underline underline-offset-4" :disabled="saving" @click="nextCare">{{ careCounts.damaged }} 棵待照料 · {{ careCounts.destroyed }} 处待重种 →</button>
         </div>
-        <div class="flex flex-wrap items-center gap-2"><UiButton variant="text" @click="leaveFor(() => emit('collection'))">Lv. {{ world.level }} · 收藏</UiButton><UiButton variant="outlined" @click="timerOpen = true">{{ timer?.mode ? '查看计时' : '留一点时间给自己' }}</UiButton></div>
+        <div class="flex flex-wrap items-center gap-2"><UiButton variant="text" @click="leaveFor(() => emit('collection'))">Lv. {{ world.level }} · 成就</UiButton><UiButton variant="outlined" @click="timerOpen = true">{{ timer?.mode ? '查看计时' : '专注与休息计时' }}</UiButton></div>
       </header>
-      <p v-if="world.catchingUp" role="status" class="text-xs text-muted-foreground">新的绿意正在赶来…</p>
+      <p v-if="world.catchingUp" role="status" class="text-xs text-muted-foreground">正在同步森林成长记录…</p>
       <UiAlert v-if="world.syncIssue" type="warning">森林更新暂时遇到问题，请稍后刷新。</UiAlert>
       <AutoBreakBanner />
       <div class="panel-surface overflow-hidden">
-        <div class="flex flex-wrap items-center justify-between gap-2 border-b border-border p-3"><p class="text-sm text-muted-foreground">点一棵树，听听它的故事</p><div class="flex gap-2"><UiButton size="small" variant="text" @click="directoryOpen = true">树木列表</UiButton><UiButton v-if="world.latest" size="small" variant="text" :disabled="saving" @click="locate(world.latest.id)">最近的生长</UiButton></div></div>
+        <div class="flex flex-wrap items-center justify-between gap-2 border-b border-border p-3"><p class="text-sm text-muted-foreground">点击树木查看详情、修改外观或移动位置</p><div class="flex gap-2"><UiButton size="small" variant="text" @click="directoryOpen = true">树木列表</UiButton><UiButton v-if="world.latest" size="small" variant="text" :disabled="saving" @click="locate(world.latest.id)">定位最新树木</UiButton></div></div>
         <div v-if="equip" class="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted p-3 text-sm" role="status"><span>为「{{ equip.name }}」选一棵树，预览后保存</span><UiButton variant="text" size="small" :disabled="saving" @click="cancelEquip">取消佩戴</UiButton></div>
         <div v-if="moving" class="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted p-3 text-sm" role="status"><span>{{ placementError || '点击选落点，或拖动这棵树；双指仍可浏览地图。' }}</span><div class="flex gap-2"><UiButton size="small" :disabled="saving || !placing || !!placementError" @click="commitPosition">确认放置</UiButton><UiButton size="small" variant="text" :disabled="saving" @click="cancelMove">取消</UiButton></div></div>
-        <div class="relative h-[680px] max-h-[80vh] min-h-[540px]">
+        <div class="relative h-[min(var(--forest-height),72svh)] min-h-[280px]" :style="{ '--forest-height': `${forestHeight(scene?.trees.length ?? 0)}px` }">
           <ForestCanvas v-if="scene" ref="map" :scene="scene" :selected="selectedId" :preview="preview" :moving="moving" :placing="placing" :busy="saving" @select="chooseTree" @place="placing = $event" @commit="commitPosition" @cancel="cancelMove" />
           <p v-else role="status" class="p-12 text-center text-muted-foreground">正在展开森林…</p>
-          <div v-if="scene && !scene.trees.length" class="pointer-events-none absolute inset-x-6 top-10 mx-auto max-w-sm rounded-card bg-popover/95 p-5 text-center"><h3 class="text-lg font-semibold">第一阵风已经到了</h3><p class="mt-2 text-sm text-muted-foreground">下一次灵感，就从这里萌芽。</p></div>
-          <ForestProgress v-if="scene && !selected && !moving" :world="world" />
+          <div v-if="scene && !scene.trees.length" class="pointer-events-none absolute inset-x-6 top-24 mx-auto max-w-sm rounded-card bg-popover/95 p-5 text-center"><h3 class="text-lg font-semibold">还没有树木</h3><p class="mt-2 text-sm text-muted-foreground">积累用量，或完成专注与休息计时，即可获得树木。下方可查看生长进度。</p></div>
           <TreeSidebar v-if="selected && !moving" v-model:draft="draft" :tree="selected" :world="world" :dirty="dirty" :busy="saving" :error="operationError" :time-zone="timeZone" @close="chooseTree()" @save="saveTree" @move="startMove" @recover="recover" @shop="leaveFor(() => emit('shop'))" />
         </div>
-        <footer class="px-4 py-3 text-xs text-muted-foreground">拖动平移 · 滚轮或双指缩放 · 方向键平移 · 加减键缩放 · 树木列表可直接定位</footer>
+        <ForestProgress v-if="scene" :world="world" />
+        <footer class="border-t border-border px-4 py-3 text-xs leading-5 text-muted-foreground">拖动平移 · 右上角滑杆或加减按钮缩放 · 双指缩放 · 方向键平移 · 归林查看全景</footer>
       </div>
     </template>
-    <AppDialog v-model="timerOpen" title="给自己一点时间"><ForestTimer @changed="refresh()" /></AppDialog>
+    <AppDialog v-model="timerOpen" title="专注与休息计时"><ForestTimer @changed="refresh()" /></AppDialog>
     <AppDialog v-model="directoryOpen" title="寻找一棵树"><TreeList v-if="scene" :trees="scene.trees" :accessories="accessories" @select="chooseFromList" /></AppDialog>
   </section>
 </template>
@@ -54,6 +54,7 @@ import TreeSidebar from '@/features/usage-journal/forest/TreeSidebar.vue'
 import TreeList from '@/features/usage-journal/forest/TreeList.vue'
 import { forestApi, useForest } from '@/features/usage-journal/forest/store'
 import { placementIssue } from '@/features/usage-journal/forest/hit-test'
+import { forestHeight } from '@/features/usage-journal/forest/render/viewport'
 const props = defineProps<{ timeZone: string; targetTree: number }>()
 const emit = defineEmits<{ collection: []; shop: [] }>()
 const forest = useForest(), route = useRoute(), router = useRouter()

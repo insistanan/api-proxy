@@ -85,10 +85,10 @@ export class SceneRenderer {
   }
   /** Build far tiles during scene loading; ordinary camera frames reuse them. */
   prepare(camera: Camera, size: ViewSize) {
-    this.far.draw(null, { ...camera, zoom: .2 }, size, this.paintFar)
+    if (size.width > 0 && size.height > 0 && camera.zoom < .35) this.far.draw(null, camera, size, this.paintFar)
   }
   draw(ctx: CanvasRenderingContext2D, camera: Camera, size: ViewSize, options: RenderOptions): boolean {
-    this.ground.draw(ctx, this.atlas, this.scene.bounds.forestRadius, camera, size, options.dark)
+    this.ground.draw(ctx, this.atlas, camera, size, options.dark)
     ctx.save(); ctx.translate(size.width / 2, size.height / 2); ctx.scale(camera.zoom, camera.zoom); ctx.translate(-camera.x, -camera.y)
     const lod = camera.zoom >= 1.2 ? 0 : camera.zoom >= .35 ? 1 : 2
     const view = this.resolveView(camera, size, options.preview)

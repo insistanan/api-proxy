@@ -27,7 +27,7 @@
         <UiButton size="small" variant="outlined" @click="copyText(item.improved, '已复制改写')">复制改写</UiButton>
       </article>
     </template>
-    <p v-else class="rounded-panel border border-dashed border-border p-8 text-center text-muted-foreground">开始复盘后，这里会展示具体问题和可以直接复制的改写。</p>
+    <p v-else class="rounded-panel border border-dashed border-border p-8 text-center text-muted-foreground">点击「开始复盘」，生成提问分析与改写建议。</p>
   </div>
 </template>
 <script setup lang="ts">

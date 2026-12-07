@@ -3,7 +3,7 @@
     <header class="page-sticky-header flex flex-wrap items-end justify-between gap-3">
       <div>
         <h1 class="text-2xl font-semibold tracking-tight">用量</h1>
-        <p class="mt-1.5 text-[13px] text-muted-foreground">每一点灵感，都留下生长的痕迹。</p>
+        <p class="mt-1.5 text-[13px] text-muted-foreground">查看每日 Token 用量、缓存命中率与森林成长。</p>
       </div>
       <UiButton variant="outlined" size="small" :loading="loading" @click="refresh()">刷新</UiButton>
       <nav v-if="status?.enabledAt" class="flex w-full flex-wrap gap-1" role="tablist" aria-label="用量" @keydown="moveTab">
@@ -13,13 +13,13 @@
     <UiAlert v-if="error" type="error">{{ error }}</UiAlert>
     <UiAlert v-if="status?.syncIssue" type="warning">部分用量尚未成功记录，请查看服务状态。</UiAlert>
     <section v-if="status && !status.enabledAt" class="journal-start panel-surface p-8 sm:p-12">
-      <h2 class="text-2xl font-semibold">从今天，留下一点绿意</h2>
+      <h2 class="text-2xl font-semibold">开启用量记录</h2>
       <p class="my-4 max-w-lg text-sm leading-7 text-muted-foreground">
-        收藏每天的用量，让灵感、专注与休息在林间留下生长的足迹。
+        开启后记录网关的每日 Token 用量，可查看用量日历、保存每日票据。用量积累也会让森林长出新树。
       </p>
-      <UiButton :loading="loading" @click="enable">开启旅程</UiButton>
+      <UiButton :loading="loading" @click="enable">开启记录</UiButton>
     </section>
-    <p v-if="!status && loading" role="status" class="text-sm text-muted-foreground">正在打开用量…</p>
+    <p v-if="!status && loading" role="status" class="text-sm text-muted-foreground">正在加载用量…</p>
     <template v-if="status?.enabledAt">
       <div
         :id="`usage-panel-${tab}`"
@@ -62,15 +62,15 @@
               <p class="mt-3 text-3xl font-semibold tabular-nums">
                 {{ detail ? cacheHitShare(detail.upstream) : '—' }}
               </p>
-              <p class="mt-4 text-xs leading-5 text-muted-foreground">熟悉的上下文，再次派上用场。</p>
+              <p class="mt-4 text-xs leading-5 text-muted-foreground">缓存读取 Token 占输入总量的比例。</p>
             </section>
             <button class="panel-surface p-5 text-left" @click="go('forest')">
-              <p class="text-xs text-muted-foreground">林间的绿意</p>
+              <p class="text-xs text-muted-foreground">森林树木</p>
               <p class="mt-3 text-3xl font-semibold tabular-nums">
                 {{ formatNumber(totalTrees) }}
                 <span class="text-sm font-normal text-muted-foreground">棵树</span>
               </p>
-              <p class="mt-4 text-xs text-primary">去林间走走，看一看新的生长 →</p>
+              <p class="mt-4 text-xs text-primary">查看森林 →</p>
             </button>
           </div>
         </template>
@@ -98,14 +98,14 @@
     <AppDialog v-model="ticketOpen" title="每日用量票据" size="md">
       <UiAlert v-if="ticketError" type="error">{{ ticketError }}</UiAlert>
       <UiAlert v-if="growthError" type="warning">{{ growthError }}</UiAlert>
-      <p v-if="ticketLoading" role="status">正在整理这一天…</p>
+      <p v-if="ticketLoading" role="status">正在加载当日用量…</p>
       <article v-else-if="detail && ticketReady" class="ticket space-y-5">
         <header class="flex items-center justify-between border-b border-dashed border-border pb-4">
           <span class="font-mono">{{ detail.date }}</span>
           <span class="text-xs text-muted-foreground">{{ coverageText(detail) }}</span>
         </header>
         <div class="py-3">
-          <p class="text-xs tracking-widest text-muted-foreground">TODAY'S FOOTPRINT</p>
+          <p class="text-xs tracking-widest text-muted-foreground">当日用量</p>
           <p class="ticket-total mt-3 font-semibold tabular-nums">{{ formatNumber(detail.tokens) }}</p>
           <p class="mt-2 text-sm text-muted-foreground">Token</p>
         </div>

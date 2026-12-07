@@ -27,6 +27,11 @@ export function drawTerrain(ctx: CanvasRenderingContext2D, atlas: Atlas, terrain
   }
   ctx.restore()
 }
+export function landmarkBounds(atlas: Atlas, id: string, p: ForestPoint) {
+  const item = sprite(atlas, `landmark:${id}`), scale = (id === 'watchtower' ? 110 : 64) / item.rect[3]
+  return { left: p.x - item.anchors.base[0] * scale, right: p.x + (item.rect[2] - item.anchors.base[0]) * scale,
+    top: p.y - item.anchors.base[1] * scale, bottom: p.y + (item.rect[3] - item.anchors.base[1]) * scale }
+}
 export function drawLandmark(ctx: CanvasRenderingContext2D, atlas: Atlas, id: string, p: ForestPoint, lod: number) {
   const item = sprite(atlas, `landmark:${id}`)
   drawSprite(ctx, atlas, item, p.x, p.y, (id === 'watchtower' ? 110 : 64) / item.rect[3], lod)

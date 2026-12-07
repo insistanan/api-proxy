@@ -10,14 +10,15 @@ import (
 )
 
 type idleSession struct {
-	key, lastRequestID, turnRequestID, reply string
-	lastAt                                   int64
-	turnNumber                               int
+	key, lastRequestID, reply string
+	localKey                  string
+	lastAt                    int64
+	turnNumber                int
 }
 
 func (e *Extractor) finishIdleSessions(ctx context.Context, now time.Time) error {
 	rows, err := e.store.db.QueryContext(ctx, `SELECT s.session_key, s.last_at, s.last_request_id,
-		COALESCE(t.turn_no, 0), COALESCE(t.request_id, ''), COALESCE(t.assistant_text, '')
+		COALESCE(t.turn_no, 0), COALESCE(t.assistant_text, ''), s.local_key
 		FROM sessions s LEFT JOIN turns t ON t.session_key=s.session_key AND t.turn_no=(SELECT max(turn_no) FROM turns WHERE session_key=s.session_key)
 		WHERE s.ended_at=0 AND s.last_at<=? ORDER BY s.last_at LIMIT 200`, now.Add(-3*time.Hour).UnixMilli())
 	if err != nil {
@@ -27,7 +28,7 @@ func (e *Extractor) finishIdleSessions(ctx context.Context, now time.Time) error
 	pending := []idleSession{}
 	for rows.Next() {
 		var session idleSession
-		if err := rows.Scan(&session.key, &session.lastAt, &session.lastRequestID, &session.turnNumber, &session.turnRequestID, &session.reply); err != nil {
+		if err := rows.Scan(&session.key, &session.lastAt, &session.lastRequestID, &session.turnNumber, &session.reply, &session.localKey); err != nil {
 			return err
 		}
 		pending = append(pending, session)
@@ -41,8 +42,9 @@ func (e *Extractor) finishIdleSessions(ctx context.Context, now time.Time) error
 	}
 	var errs []error
 	for _, session := range pending {
-		if session.turnNumber > 0 && session.reply == "" {
-			session.reply, err = e.source.ReadReply(ctx, session.turnRequestID)
+		if session.turnNumber > 0 && session.reply == "" && session.localKey == "" {
+			// 同一主人轮次可能包含多个工具续轮请求，最终回复属于会话最后一次请求。
+			session.reply, err = e.source.ReadReply(ctx, session.lastRequestID)
 			if err != nil {
 				// 单个会话读不到回复不应阻塞其余会话结束，下一轮会重试。
 				errs = append(errs, fmt.Errorf("补全会话 %s 最后回复失败: %w", session.key, err))

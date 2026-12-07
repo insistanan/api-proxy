@@ -84,7 +84,16 @@ func (s *Service) scanOpenCode(ctx context.Context, root string) ([]Session, []S
 				if !exists {
 					continue
 				}
-				rows, err := db.QueryContext(ctx, "SELECT id,COALESCE(title,''),directory,time_updated FROM "+table+" ORDER BY time_updated DESC")
+				var hasParent int
+				if err := db.QueryRowContext(ctx, `SELECT count(*) FROM pragma_table_info(?) WHERE name='parent_id'`, table).Scan(&hasParent); err != nil {
+					state.addError(err.Error())
+					continue
+				}
+				parent := "0"
+				if hasParent > 0 {
+					parent = "COALESCE(parent_id,'')<>''"
+				}
+				rows, err := db.QueryContext(ctx, "SELECT id,COALESCE(title,''),directory,time_updated,"+parent+" FROM "+table+" ORDER BY time_updated DESC")
 				if err != nil {
 					state.addError(err.Error())
 					continue
@@ -95,7 +104,7 @@ func (s *Service) scanOpenCode(ctx context.Context, root string) ([]Session, []S
 						break
 					}
 					item := Session{Agent: "opencode", Source: path, root: filepath.Dir(path), schema: table}
-					if err := rows.Scan(&item.ID, &item.Title, &item.Project, &item.Updated); err != nil {
+					if err := rows.Scan(&item.ID, &item.Title, &item.Project, &item.Updated, &item.Subagent); err != nil {
 						state.addError(err.Error())
 						continue
 					}
@@ -156,7 +165,7 @@ func (s *Service) scanOpenCode(ctx context.Context, root string) ([]Session, []S
 				return nil
 			}
 			seen[id] = true
-			items = append(items, Session{Key: key("opencode", path, id), Agent: "opencode", ID: id, Title: value.Get("title").String(), Project: value.Get("directory").String(), Updated: value.Get("time.updated").Int(), Source: path, root: filepath.Join(root, "storage"), schema: "legacy", Resume: "opencode -s " + quote(id)})
+			items = append(items, Session{Key: key("opencode", path, id), Agent: "opencode", ID: id, Title: value.Get("title").String(), Project: value.Get("directory").String(), Updated: value.Get("time.updated").Int(), Source: path, root: filepath.Join(root, "storage"), schema: "legacy", Subagent: value.Get("parentID").String() != "", Resume: "opencode -s " + quote(id)})
 			return nil
 		})
 		if err != nil {

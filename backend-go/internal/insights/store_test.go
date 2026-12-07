@@ -68,7 +68,7 @@ func TestStore_PersistsMaterialsMediaAndCursorAcrossReopen(t *testing.T) {
 	require.Equal(t, "1", version)
 	var count int
 	require.NoError(t, store.db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'`).Scan(&count))
-	require.Equal(t, 14, count)
+	require.Equal(t, 15, count)
 	_, err = store.db.Exec(`INSERT INTO turns(session_key, turn_no) VALUES ('chat:one', 1)`)
 	require.Error(t, err, "轮次主键必须阻止重复写入")
 }

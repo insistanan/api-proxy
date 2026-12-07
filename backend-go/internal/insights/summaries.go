@@ -41,9 +41,9 @@ func summaryJobID(key string, turns int, ended bool) string {
 }
 
 func (s *Service) scheduleSummaries(ctx context.Context, backfill bool) error {
-	query := `SELECT s.session_key,s.user_turns,s.ended_at FROM sessions s LEFT JOIN summaries u USING(session_key)
+	query := `SELECT s.session_key,s.user_turns,s.ended_at,s.local_revision FROM sessions s LEFT JOIN summaries u USING(session_key)
 		WHERE s.subagent=0 AND s.member_key<>'' AND s.user_turns>=3 AND
-		((COALESCE(u.turns_covered,0)=0) OR s.user_turns-COALESCE(u.turns_covered,0)>=5 OR (s.ended_at>0 AND (s.user_turns>COALESCE(u.turns_covered,0) OR s.ended_at<>COALESCE(u.source_ended_at,0))))`
+		((COALESCE(u.turns_covered,0)=0) OR s.user_turns-COALESCE(u.turns_covered,0)>=5 OR (s.ended_at>0 AND (s.user_turns>COALESCE(u.turns_covered,0) OR s.ended_at<>COALESCE(u.source_ended_at,0) OR s.local_revision<>COALESCE(u.source_revision,''))))`
 	args := []any{}
 	if backfill {
 		query += ` AND s.ended_at>0 AND s.last_at>=?`
@@ -62,14 +62,15 @@ func (s *Service) scheduleSummaries(ctx context.Context, backfill bool) error {
 		return err
 	}
 	type pending struct {
-		key   string
-		turns int
-		ended int64
+		key      string
+		turns    int
+		ended    int64
+		revision string
 	}
 	all := []pending{}
 	for rows.Next() {
 		var p pending
-		if err := rows.Scan(&p.key, &p.turns, &p.ended); err != nil {
+		if err := rows.Scan(&p.key, &p.turns, &p.ended, &p.revision); err != nil {
 			rows.Close()
 			return err
 		}
@@ -84,7 +85,11 @@ func (s *Service) scheduleSummaries(ctx context.Context, backfill bool) error {
 	}
 	enqueued := 0
 	for _, p := range all {
-		inserted, err := s.store.enqueueJob(ctx, summaryJobID(p.key, p.turns, p.ended > 0), "summary", p.key)
+		id := summaryJobID(p.key, p.turns, p.ended > 0)
+		if p.revision != "" {
+			id += fmt.Sprintf("-%x", sha256.Sum256([]byte(p.revision)))
+		}
+		inserted, err := s.store.enqueueJob(ctx, id, "summary", p.key)
 		if err != nil {
 			return err
 		}
@@ -107,8 +112,9 @@ func (s *Service) generateSummary(ctx context.Context, job Job) error {
 	var previous SummaryContent
 	covered := 0
 	var summarizedEnd int64
+	var summarizedRevision string
 	var raw string
-	err = s.store.db.QueryRowContext(ctx, `SELECT summary_json,turns_covered,source_ended_at FROM summaries WHERE session_key=? AND status='completed'`, job.Target).Scan(&raw, &covered, &summarizedEnd)
+	err = s.store.db.QueryRowContext(ctx, `SELECT summary_json,turns_covered,source_ended_at,source_revision FROM summaries WHERE session_key=? AND status='completed'`, job.Target).Scan(&raw, &covered, &summarizedEnd, &summarizedRevision)
 	if err != nil && err != sql.ErrNoRows {
 		return err
 	}
@@ -116,6 +122,10 @@ func (s *Service) generateSummary(ctx context.Context, job Job) error {
 		if err := json.Unmarshal([]byte(raw), &previous); err != nil {
 			return err
 		}
+	}
+	if detail.Session.LocalRevision != summarizedRevision {
+		// 活动分支或工具结果可能变化而用户轮数不变，不能沿用旧分支日记。
+		covered, previous = 0, SummaryContent{}
 	}
 	if covered >= len(turns) {
 		if summarizedEnd == detail.Session.EndedAt || len(turns) == 0 {
@@ -128,8 +138,12 @@ func (s *Service) generateSummary(ctx context.Context, job Job) error {
 	if err != nil {
 		return err
 	}
+	batches, err := batchTurns(turns[covered:])
+	if err != nil {
+		return err
+	}
 	dropped := 0
-	for _, batch := range batchTurns(turns[covered:]) {
+	for _, batch := range batches {
 		input, err := json.Marshal(map[string]any{"previous": previous, "ended": detail.Session.EndedAt > 0, "turns": promptTurns(batch)})
 		if err != nil {
 			return err
@@ -161,8 +175,8 @@ func (s *Service) generateSummary(ctx context.Context, job Job) error {
 	if err != nil {
 		return err
 	}
-	_, err = s.store.db.ExecContext(ctx, `INSERT INTO summaries(session_key,member_key,summary_json,turns_covered,model,status,updated_at,source_ended_at) VALUES(?,?,?,?,?,'completed',?,?)
-		ON CONFLICT(session_key) DO UPDATE SET member_key=excluded.member_key,summary_json=excluded.summary_json,turns_covered=excluded.turns_covered,model=excluded.model,status='completed',error='',updated_at=excluded.updated_at,source_ended_at=excluded.source_ended_at`, job.Target, detail.Session.MemberKey, string(data), len(turns), detail.Session.TopModel, time.Now().UnixMilli(), detail.Session.EndedAt)
+	_, err = s.store.db.ExecContext(ctx, `INSERT INTO summaries(session_key,member_key,summary_json,turns_covered,model,status,updated_at,source_ended_at,source_revision) VALUES(?,?,?,?,?,'completed',?,?,?)
+		ON CONFLICT(session_key) DO UPDATE SET member_key=excluded.member_key,summary_json=excluded.summary_json,turns_covered=excluded.turns_covered,model=excluded.model,status='completed',error='',updated_at=excluded.updated_at,source_ended_at=excluded.source_ended_at,source_revision=excluded.source_revision`, job.Target, detail.Session.MemberKey, string(data), len(turns), detail.Session.TopModel, time.Now().UnixMilli(), detail.Session.EndedAt, detail.Session.LocalRevision)
 	if err != nil {
 		return err
 	}

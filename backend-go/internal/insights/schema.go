@@ -25,7 +25,12 @@ var tables = []tableSchema{
 		`member_key TEXT NOT NULL DEFAULT ''`, `ended_at INTEGER NOT NULL DEFAULT 0`,
 		`last_request_at INTEGER NOT NULL DEFAULT 0`, `last_request_id TEXT NOT NULL DEFAULT ''`,
 		`last_message_count INTEGER NOT NULL DEFAULT 0`,
+		`local_key TEXT NOT NULL DEFAULT ''`, `local_revision TEXT NOT NULL DEFAULT ''`,
+		`models_json TEXT NOT NULL DEFAULT '[]'`,
 	}, []string{"session_key"}},
+	{"local_revisions", []string{
+		`local_key TEXT NOT NULL`, `revision TEXT NOT NULL DEFAULT ''`, `session_key TEXT NOT NULL DEFAULT ''`,
+	}, []string{"local_key"}},
 	{"session_models", []string{
 		`session_key TEXT NOT NULL`, `kind TEXT NOT NULL`, `channel_id TEXT NOT NULL`,
 		`resolved_model TEXT NOT NULL`, `requested_model TEXT NOT NULL`,
@@ -38,6 +43,7 @@ var tables = []tableSchema{
 		`user_text TEXT NOT NULL DEFAULT ''`, `user_hash TEXT NOT NULL DEFAULT ''`,
 		`assistant_text TEXT NOT NULL DEFAULT ''`, `tool_names_json TEXT NOT NULL DEFAULT '[]'`,
 		`filtered_json TEXT NOT NULL DEFAULT '[]'`,
+		`context_json TEXT NOT NULL DEFAULT '[]'`, `omitted_events INTEGER NOT NULL DEFAULT 0`,
 	}, []string{"session_key", "turn_no"}},
 	{"review_tasks", []string{
 		`task_id TEXT NOT NULL`, `session_key TEXT NOT NULL DEFAULT ''`,
@@ -50,6 +56,7 @@ var tables = []tableSchema{
 		`session_key TEXT NOT NULL`, `task_id TEXT NOT NULL DEFAULT ''`,
 		`model TEXT NOT NULL DEFAULT ''`, `channel_name TEXT NOT NULL DEFAULT ''`,
 		`turns_covered INTEGER NOT NULL DEFAULT 0`, `report_json TEXT NOT NULL DEFAULT '{}'`,
+		`source_revision TEXT NOT NULL DEFAULT ''`,
 		`created_at INTEGER NOT NULL DEFAULT 0`,
 	}, []string{"session_key"}},
 	{"profile", []string{
@@ -72,7 +79,7 @@ var tables = []tableSchema{
 		`summary_json TEXT NOT NULL DEFAULT '{}'`, `turns_covered INTEGER NOT NULL DEFAULT 0`,
 		`model TEXT NOT NULL DEFAULT ''`, `status TEXT NOT NULL DEFAULT ''`,
 		`error TEXT NOT NULL DEFAULT ''`, `updated_at INTEGER NOT NULL DEFAULT 0`,
-		`source_ended_at INTEGER NOT NULL DEFAULT 0`,
+		`source_ended_at INTEGER NOT NULL DEFAULT 0`, `source_revision TEXT NOT NULL DEFAULT ''`,
 	}, []string{"session_key"}},
 	{"chat_rounds", []string{
 		`round_id TEXT NOT NULL`, `trigger TEXT NOT NULL DEFAULT ''`,

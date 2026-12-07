@@ -2,7 +2,7 @@
   <section class="panel-surface p-4 sm:p-7" aria-labelledby="calendar-title">
     <div class="mb-6 flex flex-wrap items-center justify-between gap-3">
       <div>
-        <h2 id="calendar-title" class="text-lg font-semibold">{{ year }} · 灵感足迹</h2>
+        <h2 id="calendar-title" class="text-lg font-semibold">{{ year }} 年用量日历</h2>
         <p class="mt-1 text-xs text-muted-foreground">{{ formatNumber(total) }} Token · {{ activeDays }} 个活跃日</p>
       </div>
       <div class="flex flex-wrap gap-1.5">

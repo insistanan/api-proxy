@@ -1,6 +1,6 @@
 <template>
   <div v-if="forest.timer?.auto.pending" class="rounded-control border border-primary/30 bg-primary/5 p-4" role="status">
-    <p class="font-medium">已经忙了一阵，给自己一点休息时间吧。</p><p class="mt-1 text-sm text-muted-foreground">连续活动已满 50 分钟。提醒不会替你开启计时或种下专注树。</p>
+    <p class="font-medium">已经忙了一阵，给自己一点休息时间吧。</p><p class="mt-1 text-sm text-muted-foreground">连续活动已满 50 分钟，可开始休息计时，或稍后再提醒。</p>
     <div class="mt-3 flex flex-wrap gap-2"><UiButton size="small" :loading="busy" @click="act('rest')">休息 {{ preferences.value.rest }} 分钟</UiButton><UiButton size="small" variant="text" :disabled="busy" @click="act('snooze')">再干一会儿 · 10 分钟后提醒</UiButton></div>
     <p v-if="error" role="alert" class="mt-2 text-sm text-destructive">{{ error }}</p>
   </div>

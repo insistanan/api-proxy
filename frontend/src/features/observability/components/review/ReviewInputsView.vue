@@ -18,6 +18,14 @@
         <p v-if="turn.assistantText" class="mt-3 whitespace-pre-wrap break-words text-sm leading-6">{{ turn.assistantText }}</p>
         <p v-if="turn.toolNames.length" class="mt-2 text-xs text-muted-foreground">{{ turn.toolNames.join('、') }}</p>
       </details>
+      <details v-if="turn.context?.length" class="text-sm">
+        <summary class="cursor-pointer text-muted-foreground">分析时参考的上下文</summary>
+        <p v-if="turn.omittedEvents" class="mt-3 text-xs text-muted-foreground">已省略 {{ turn.omittedEvents }} 条过程记录，分析模型无法查看这些内容。</p>
+        <div v-for="(event, i) in turn.context" :key="i" class="mt-3 rounded-control bg-muted p-3">
+          <p class="text-xs font-medium">{{ event.role === 'assistant' ? '助手' : event.role === 'tool' ? '工具结果' : '环境与规则' }}{{ event.name ? ` · ${event.name}` : '' }}{{ event.model ? ` · ${event.model}` : '' }}{{ event.error ? ' · 执行失败' : '' }}{{ event.truncated ? ' · 内容有省略' : '' }}</p>
+          <p class="mt-2 max-h-72 overflow-y-auto whitespace-pre-wrap break-words text-xs leading-6">{{ event.text }}</p>
+        </div>
+      </details>
       <div v-if="showFiltered && turn.filtered?.length" class="space-y-2 rounded-control bg-muted p-3 text-xs">
         <div v-for="(entry, i) in turn.filtered" :key="i">
           <strong>{{ entry.rule }}</strong>
