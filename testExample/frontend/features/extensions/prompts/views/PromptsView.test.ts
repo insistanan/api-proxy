@@ -1,0 +1,88 @@
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createApp, h, nextTick } from 'vue'
+import { createPinia } from 'pinia'
+import { createMemoryHistory, createRouter, RouterView } from 'vue-router'
+import PromptsView from '@/features/extensions/prompts/views/PromptsView.vue'
+import { usePromptLibraryStore } from '@/features/extensions/prompts/stores/promptLibrary'
+import { promptsApi } from '@/api/prompts'
+import type { PromptSnippet } from '@/types/prompt-library'
+
+const { showToast } = vi.hoisted(() => ({ showToast: vi.fn() }))
+vi.mock('@/shared/composables/useToast', () => ({ useToast: () => ({ showToast }) }))
+vi.mock('@/features/extensions/prompts/components/PromptShareDialog.vue', () => ({ default: { props: ['prompts'], template: '<div data-share>分享 {{ prompts.length }} 条</div>' } }))
+vi.mock('@/shared/components/overlay/ConfirmDialog.vue', () => ({ default: { props: ['modelValue', 'message'], emits: ['confirm', 'update:modelValue'], template: '<div v-if="modelValue" data-confirm>{{ message }}<button data-confirm-delete @click="$emit(\'confirm\')">确认删除</button></div>' } }))
+const cleanups: (() => void)[] = []
+afterEach(() => { cleanups.splice(0).forEach(cleanup => cleanup()); vi.restoreAllMocks(); showToast.mockClear() })
+const settle = async () => { await new Promise(resolve => setTimeout(resolve, 0)); await nextTick() }
+const entry = (id: number): PromptSnippet => ({ id: String(id), title: `提示词 ${id}`, content: '正文', tags: [], pinned: false, createdAt: id, updatedAt: id })
+async function mount() {
+  const host = document.createElement('div'); document.body.appendChild(host)
+  const pinia = createPinia()
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/', component: PromptsView }] })
+  await router.push('/'); await router.isReady()
+  const app = createApp({ render: () => h(RouterView) }); app.use(pinia); app.use(router); app.mount(host)
+  cleanups.push(() => { app.unmount(); host.remove() })
+  await settle()
+  return { host, store: usePromptLibraryStore(pinia) }
+}
+function button(host: HTMLElement, text: string) { return [...host.querySelectorAll('button')].find(item => item.textContent?.trim() === text)! }
+
+describe('提示词库列表操作', () => {
+  it('空列表禁用导出，选中当前结果后分享所选并可清空选择', async () => {
+    vi.spyOn(promptsApi, 'list').mockResolvedValue([])
+    const { host, store } = await mount()
+    expect(button(host, '导出全部').disabled).toBe(true)
+    store.upsert(entry(1)); store.upsert(entry(2)); await nextTick()
+    expect(button(host, '导出全部').disabled).toBe(false)
+    button(host, '全选当前结果').click(); await nextTick()
+    expect(host.querySelectorAll('article input:checked')).toHaveLength(2)
+    button(host, '分享所选').click(); await nextTick()
+    expect(host.querySelector('[data-share]')?.textContent).toContain('分享 2 条')
+    button(host, '清空选择').click(); await nextTick()
+    expect(host.querySelectorAll('article input:checked')).toHaveLength(0)
+    expect(button(host, '分享所选')).toBeUndefined()
+  })
+  it('置顶成功后更新列表；删除必须先确认，再提交修订并移除条目', async () => {
+    const original = entry(1)
+    vi.spyOn(promptsApi, 'list').mockResolvedValue([original])
+    const update = vi.spyOn(promptsApi, 'update').mockResolvedValue({ ...original, pinned: true, updatedAt: 2 })
+    const remove = vi.spyOn(promptsApi, 'remove').mockResolvedValue(null)
+    const { host } = await mount()
+    button(host, '置顶').click(); await settle()
+    expect(update).toHaveBeenCalledWith({ ...original, pinned: true })
+    expect(host.textContent).toContain('已置顶')
+    button(host, '删除').click(); await nextTick()
+    expect(remove).not.toHaveBeenCalled()
+    expect(host.querySelector('[data-confirm]')?.textContent).toContain('提示词 1')
+    host.querySelector<HTMLButtonElement>('[data-confirm-delete]')!.click(); await settle()
+    expect(remove).toHaveBeenCalledWith(expect.objectContaining({ id: '1', updatedAt: 2 }))
+    expect(host.querySelector('article')).toBeNull()
+    expect(button(host, '导出全部').disabled).toBe(true)
+  })
+  it('超过 200 条的全部导出和选中分享均提示分批且不打开空弹窗', async () => {
+    vi.spyOn(promptsApi, 'list').mockResolvedValue(Array.from({ length: 201 }, (_, i) => entry(i)))
+    const { host } = await mount()
+    expect(host.querySelectorAll('article')).toHaveLength(24)
+    button(host, '导出全部').click(); await nextTick()
+    expect(host.querySelector('[data-share]')).toBeNull()
+    expect(showToast).toHaveBeenCalledWith(expect.stringContaining('分批'), 'info')
+    button(host, '全选当前结果').click(); await nextTick()
+    button(host, '分享所选').click(); await nextTick()
+    expect(host.querySelector('[data-share]')).toBeNull()
+    expect(showToast).toHaveBeenCalledTimes(2)
+    button(host, '下一页').click(); await nextTick()
+    expect(host.querySelectorAll('article')).toHaveLength(24)
+    expect(host.querySelector('article')?.textContent).toContain('提示词 176')
+  })
+  it('加载中和读取失败时禁用导出', async () => {
+    let reject!: (reason: Error) => void
+    vi.spyOn(promptsApi, 'list').mockImplementation(() => new Promise((_, fail) => { reject = fail }))
+    const { host, store } = await mount()
+    store.upsert(entry(1)); await nextTick()
+    expect(button(host, '导出全部').disabled).toBe(true)
+    reject(new Error('读取失败')); await settle()
+    expect(host.textContent).toContain('读取失败')
+    expect(button(host, '导出全部').disabled).toBe(true)
+  })
+})

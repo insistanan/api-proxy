@@ -1,0 +1,90 @@
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createApp } from 'vue'
+import { createPinia } from 'pinia'
+import { usePromptLibrary } from '@/features/extensions/prompts/composables/usePromptLibrary'
+import { useAuthStore } from '@/shared/stores/auth'
+import { promptsApi } from '@/api/prompts'
+import type { PromptSnippet } from '@/types/prompt-library'
+
+const cleanups: (() => void)[] = []
+afterEach(() => { cleanups.splice(0).forEach(cleanup => cleanup()); vi.restoreAllMocks() })
+async function setup() {
+  const pinia = createPinia(), host = document.createElement('div')
+  let state!: ReturnType<typeof usePromptLibrary>
+  const app = createApp({ setup() { state = usePromptLibrary(); return () => null } })
+  app.use(pinia); app.mount(host)
+  cleanups.push(() => app.unmount())
+  await new Promise(resolve => setTimeout(resolve, 0))
+  return { state, auth: useAuthStore(pinia) }
+}
+const base = { content: '正文', tags: ['Go'], pinned: false, createdAt: 1, updatedAt: 1 }
+
+describe('提示词库列表状态', () => {
+  it('置顶优先、按更新时间排序，支持搜索正文和标签以及标签筛选', async () => {
+    vi.spyOn(promptsApi, 'list').mockResolvedValue([
+      { ...base, id: '1', title: '最早', pinned: true },
+      { ...base, id: '2', title: '最新', updatedAt: 9, tags: ['Vue'], content: '前端正文' },
+      { ...base, id: '3', title: '其他', updatedAt: 4 }
+    ])
+    const { state } = await setup()
+    expect(state.filtered.value.map(item => item.id)).toEqual(['1', '2', '3'])
+    state.search.value = '前端'
+    expect(state.filtered.value.map(item => item.id)).toEqual(['2'])
+    state.search.value = 'go'
+    expect(state.filtered.value).toHaveLength(2)
+    state.tag.value = 'Vue'
+    expect(state.filtered.value).toHaveLength(0)
+    state.search.value = ''
+    state.selectVisible()
+    expect(state.selected.value.map(item => item.id)).toEqual(['2'])
+  })
+  it('认证代次变化时同步清理已提交列表', async () => {
+    vi.spyOn(promptsApi, 'list').mockResolvedValue([{ ...base, id: '1', title: '私有提示词' }])
+    const { state, auth } = await setup()
+    expect(state.store.entries).toHaveLength(1)
+    auth.setApiKey('another-key')
+    expect(state.store.entries).toHaveLength(0)
+  })
+  it('重新加载取消前一请求且迟到结果不能覆盖新列表', async () => {
+    vi.spyOn(promptsApi, 'list').mockResolvedValueOnce([])
+    const { state } = await setup()
+    let resolveOld!: (entries: PromptSnippet[]) => void
+    const list = vi.spyOn(promptsApi, 'list').mockImplementationOnce(() => new Promise(resolve => { resolveOld = resolve }))
+      .mockResolvedValueOnce([{ ...base, id: 'new', title: '新列表' }])
+    const old = state.load()
+    const signal = list.mock.calls[0][0]!
+    await state.load()
+    expect(signal.aborted).toBe(true)
+    resolveOld([{ ...base, id: 'old', title: '旧列表' }])
+    await old
+    expect(state.store.entries.map(item => item.id)).toEqual(['new'])
+    expect(state.loading.value).toBe(false)
+  })
+  it('旧请求失败不能清除新请求的加载状态或覆盖错误', async () => {
+    vi.spyOn(promptsApi, 'list').mockResolvedValueOnce([])
+    const { state } = await setup()
+    let rejectOld!: (error: Error) => void
+    let rejectNew!: (error: Error) => void
+    vi.spyOn(promptsApi, 'list').mockImplementationOnce(() => new Promise((_, reject) => { rejectOld = reject }))
+      .mockImplementationOnce(() => new Promise((_, reject) => { rejectNew = reject }))
+    const old = state.load(), current = state.load()
+    rejectOld(new Error('旧错误'))
+    await old
+    expect(state.loading.value).toBe(true)
+    expect(state.error.value).toBe('')
+    rejectNew(new Error('新错误'))
+    await current
+    expect(state.loading.value).toBe(false)
+    expect(state.error.value).toBe('新错误')
+  })
+  it('更新失败时保留已提交状态', async () => {
+    const entry = { ...base, id: '1', title: '条目' }
+    vi.spyOn(promptsApi, 'list').mockResolvedValue([entry])
+    vi.spyOn(promptsApi, 'update').mockRejectedValue(new Error('冲突'))
+    const { state } = await setup()
+    await state.togglePin(entry)
+    expect(state.store.entries[0].pinned).toBe(false)
+    expect(state.busy.value).toBe(false)
+  })
+})

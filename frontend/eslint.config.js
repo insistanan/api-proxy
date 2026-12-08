@@ -7,7 +7,7 @@ import prettierConfig from 'eslint-config-prettier'
 
 const featureModules = [
   'channels', 'clients', 'settings', 'observability', 'usage-journal', 'insights',
-  'extensions', 'extensions/mcp', 'extensions/skills', 'extensions/plugins'
+  'extensions', 'extensions/mcp', 'extensions/skills', 'extensions/plugins', 'extensions/prompts'
 ]
 
 // 父模块（如 extensions）只管自己的直属文件，子模块按各自规则检查。

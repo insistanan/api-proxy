@@ -13,6 +13,7 @@ api-proxy is a self-hosted LLM API gateway for connecting multiple models, routi
 - **Content safety & command review**: block or reversibly redact sensitive content, and optionally gate dangerous commands with AI and human review.
 - **Observability & usage journal**: store runtime, request, and interception logs in SQLite for the admin UI or `api-proxy logs`; enable the usage journal for a yearly heatmap, daily receipts, and a continuous forest.
 - **Client & extension management**: configure Claude Code, Codex (GPT page), OpenCode, pi-agent, and DSH (including client version overrides), manage MCP, Skills, and supported native plugins, and browse local sessions.
+- **Prompt library**: save, search, tag, and copy reusable prompts; share individual prompts or lists as codes or JSON files, then preview and import with deduplication.
 - **Conversation review & group chat**: aggregate local history and gateway logs to generate reviews and prompting profiles; enable “While You're Away” for models to chat using session summaries.
 
 > Note: Content safety, automatic reviews, and group chat are off by default (automatic reviews and group chat make model calls when enabled). Unsupported cross-protocol features return an explicit error, and model fingerprinting results are for reference only.

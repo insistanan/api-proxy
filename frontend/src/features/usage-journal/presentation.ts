@@ -1,6 +1,7 @@
 import type { JournalDay, JournalDetail, JournalUsage } from '@/types/usage-journal'
 import { formatNumber } from '@/shared/utils/format'
 import { formatClockTime } from '@/shared/utils/datetime'
+import { downloadBlob } from '@/shared/utils/download'
 
 export const journalTimeZone = 'Asia/Shanghai'
 
@@ -96,10 +97,5 @@ export async function exportTicket(detail: JournalDetail) {
     if (value) resolve(value)
     else reject(new Error('无法导出 PNG 票据'))
   }))
-  const url = window.URL.createObjectURL(blob)
-  const link = document.createElement('a')
-  link.href = url
-  link.download = `用量票据-${detail.date}.png`
-  link.click()
-  window.setTimeout(() => window.URL.revokeObjectURL(url), 1000)
+  downloadBlob(`用量票据-${detail.date}.png`, blob)
 }

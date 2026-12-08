@@ -4,6 +4,7 @@ import (
 	"github.com/gin-gonic/gin"
 	adminforest "insistanan/api-proxy/internal/api/admin/forest"
 	admininsights "insistanan/api-proxy/internal/api/admin/insights"
+	adminprompts "insistanan/api-proxy/internal/api/admin/promptlibrary"
 	adminusage "insistanan/api-proxy/internal/api/admin/usage"
 	apiclients "insistanan/api-proxy/internal/api/clients"
 	"insistanan/api-proxy/internal/safety/sensitive"
@@ -77,6 +78,7 @@ func (a *app) setupExperienceAPI(apiGroup *gin.RouterGroup) {
 }
 
 func (a *app) setupExtensionsGitAPI(apiGroup *gin.RouterGroup) {
+	adminprompts.Register(apiGroup, a.promptLibrary)
 	// 项目 Skills 目录 Git 同步
 	apiGroup.GET("/extensions/git/status", a.extensionsGitAPI.Status())
 	apiGroup.POST("/extensions/git/init", a.extensionsGitAPI.Init())

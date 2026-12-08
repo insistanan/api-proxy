@@ -1,3 +1,5 @@
+import { downloadBlob } from '@/shared/utils/download'
+
 export type CsvCell = string | number | boolean | null | undefined
 
 function csvCell(value: CsvCell): string {
@@ -14,13 +16,5 @@ export function createCsv(headers: string[], rows: CsvCell[][]): string {
 /** 浏览器端导出已取得的脱敏数据，不上传正文，也不额外发起模型请求。 */
 export function downloadCsv(filename: string, headers: string[], rows: CsvCell[][]): void {
   const blob = new Blob([`\uFEFF${createCsv(headers, rows)}`], { type: 'text/csv;charset=utf-8' })
-  const url = URL.createObjectURL(blob)
-  const link = document.createElement('a')
-  link.href = url
-  link.download = filename
-  link.style.display = 'none'
-  document.body.appendChild(link)
-  link.click()
-  link.remove()
-  URL.revokeObjectURL(url)
+  downloadBlob(filename, blob)
 }

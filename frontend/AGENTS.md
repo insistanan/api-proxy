@@ -15,7 +15,7 @@
 | `features/usage-journal/` | 用量手账、热力图、每日票据、连续森林（`forest/render`）与计时 |
 | `features/settings/` | 网关、伪装、提示词与内容安全设置 |
 | `features/clients/` | 五类客户端配置与本机会话阅读器（`history`） |
-| `features/extensions/` | MCP、Skills、Plugins 视图与服务（统一入口在 `app/pages`） |
+| `features/extensions/` | MCP、Skills、Plugins 与提示词库（`prompts/`）的视图、状态与分享工具，统一入口在 `app/pages` |
 | `shared/` | 跨业务复用组件（`ui/`、`components/`）、`theme/`、composables、HTTP/认证 Store 与工具 |
 | `types/` | 前后端契约类型（不依赖业务服务） |
 | `styles/` | Tailwind 入口、基础样式、字体与语义主题令牌 |

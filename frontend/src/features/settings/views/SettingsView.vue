@@ -140,6 +140,7 @@ import { defaultContentSafety, normalizeContentSafety, validateContentSafetyForS
 import ThemePanel from '@/shared/theme/components/ThemePanel.vue'
 import type { SettingsSection, SettingsNotice as Notice } from '@/features/settings/composables/types'
 import { reportSettingsSaveError, requireSavedSection } from '@/features/settings/composables/reportSettingsSaveError'
+import { downloadBlob } from '@/shared/utils/download'
 
 const formRef = ref()
 const settingsSections: Array<{ key: SettingsSection; label: string; icon: string }> = [
@@ -196,18 +197,8 @@ async function downloadConfig() {
   exportNotice.value = null
   try {
     const blob = await settingsApi.exportConfig()
-    const url = URL.createObjectURL(blob)
-    const link = document.createElement('a')
-    try {
-      link.href = url
-      link.download = 'config.json'
-      document.body.appendChild(link)
-      link.click()
-      exportNotice.value = { type: 'success', message: '已发起浏览器下载。' }
-    } finally {
-      link.remove()
-      window.setTimeout(() => URL.revokeObjectURL(url), 0)
-    }
+    downloadBlob('config.json', blob)
+    exportNotice.value = { type: 'success', message: '已发起浏览器下载。' }
   } catch (error) {
     exportNotice.value = { type: 'error', message: '导出失败：' + (error instanceof Error ? error.message : String(error)) }
   } finally {

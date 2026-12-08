@@ -10,6 +10,7 @@ import (
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/management/forest"
 	"insistanan/api-proxy/internal/management/modelsuggestions"
+	"insistanan/api-proxy/internal/management/promptlibrary"
 	"insistanan/api-proxy/internal/safety/llmgate"
 	"insistanan/api-proxy/internal/storage/usageledger"
 	"log"
@@ -45,6 +46,16 @@ func (a *app) initModelSuggestions() {
 	}
 	a.modelSuggestions = modelSuggestions
 	a.registerCleanup("模型建议存储", modelSuggestions.Close)
+}
+
+func (a *app) initPromptLibrary(path string) {
+	store, err := promptlibrary.Open(context.Background(), path)
+	if err != nil {
+		log.Printf("[PromptLibrary-Open] 提示词库不可用: %v", err)
+		return
+	}
+	a.promptLibrary = store
+	a.registerCleanup("提示词库", store.Close)
 }
 
 func (a *app) initClients(gateCaller *llmgate.Caller) error {

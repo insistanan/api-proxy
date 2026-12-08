@@ -15,6 +15,7 @@ import (
 	"insistanan/api-proxy/internal/insights"
 	"insistanan/api-proxy/internal/management/forest"
 	"insistanan/api-proxy/internal/management/modelsuggestions"
+	"insistanan/api-proxy/internal/management/promptlibrary"
 	"insistanan/api-proxy/internal/orchestration/cachekeepalive"
 	"insistanan/api-proxy/internal/orchestration/scheduler"
 	"insistanan/api-proxy/internal/protocol/tokenusage"
@@ -38,6 +39,7 @@ type app struct {
 	usageLedger           *usageledger.Store
 	forest                *forest.Store
 	modelSuggestions      *modelsuggestions.Store
+	promptLibrary         *promptlibrary.Store
 	insightsStore         *insights.Store
 	insightsExtractor     *insights.Extractor
 	insightsService       *insights.Service
@@ -88,6 +90,7 @@ func newApp() (_ *app, err error) {
 	}
 	a.initUsageJournal()
 	a.initModelSuggestions()
+	a.initPromptLibrary(".config/prompt-library.db")
 	if err := a.initInsightsStore(context.Background(), ".config/insights.db"); err != nil {
 		return nil, err
 	}

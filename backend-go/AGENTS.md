@@ -17,7 +17,7 @@
 | `api/` | 协议与管理 HTTP/SSE 接入；`api/common` 放共用适配，纯协议转换留在 `protocol` |
 | `proxycore/` | 统一请求编排、故障转移、强类型状态与日志策略 |
 | `clients/` | 客户端配置、工具版本探测、伪装同步与插件任务 |
-| `management/` | 管理支撑：`channelcrud`、`modelcatalog`、`modelfingerprint`、`modelsuggestions`、`forest` |
+| `management/` | 管理支撑：`channelcrud`、`modelcatalog`、`modelfingerprint`、`modelsuggestions`、`forest`；`promptlibrary` 负责常用提示词存储与批量导入 |
 | `insights/` | 本机/网关素材抽取、复盘、画像、群聊循环与提示词 |
 | `orchestration/` | `scheduler`、`circuit`、`cachekeepalive`、`proxy`、`urlhealth` |
 | `protocol/` | `converters`、`providers`、`prompt`、`sse`、`contract`、`schema`、`codec`、`items`、`tokenusage`、`visionmedia`、`types` |
@@ -32,7 +32,7 @@
 |---|---|
 | `api/messages`、`api/responses`、`api/chat`、`api/gemini`、`api/images` | 五类编排协议入口 |
 | `api/embeddings`、`api/decisions` | 原样透传入口 |
-| `api/admin/` | 分域管理接口（`conversations`、`extensions`、`forest`、`insights`、`logs`、`security`、`settings`、`usage`、`shared`） |
+| `api/admin/` | 分域管理接口（`conversations`、`extensions`、`forest`、`insights`、`logs`、`promptlibrary`、`security`、`settings`、`usage`、`shared`） |
 | `api/channels`、`api/modelapi` | 渠道（含 `api/channels/crud`）与模型目录接口 |
 | `api/clients` | 客户端配置、提示词、MCP、本机会话、插件、Skills 与翻译接口 |
 | `api/system` | 健康检查、前端资源、诊断与代理模型列表 |
