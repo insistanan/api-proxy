@@ -144,7 +144,7 @@ func TestChat_FinishRoundFailureDoesNotAdvanceAndHidesRawErrorFromChatLines(t *t
 	fail := true
 	service := testService(t, store, func(_ context.Context, r TextRequest) (TextResult, error) {
 		seenInputs = append(seenInputs, r.Input)
-		require.Equal(t, "low", r.ReasoningEffort)
+		require.Equal(t, "high", r.ReasoningEffort)
 		require.Equal(t, 2048, r.MaxTokens)
 		if fail {
 			return TextResult{}, errors.New("原始上游 JSON 解析报错不应暴露到聊天正文")

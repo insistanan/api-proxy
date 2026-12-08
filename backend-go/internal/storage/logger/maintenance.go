@@ -173,6 +173,7 @@ func budgetShouldPause(used, budget int64, paused bool) bool {
 func (s *Store) expireTrafficBodies(cutoff int64) (bool, int64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.clearDeltaBasesLocked()
 	if time.Now().Before(s.bodyCleanupSkipUntil) {
 		return false, 0, nil
 	}

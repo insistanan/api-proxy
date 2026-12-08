@@ -56,15 +56,11 @@ func buildWithChannelReasoning(input RequestInput, source conversion.ConversionS
 	if err := errors.Join(readErr, replay.Close()); err != nil {
 		return outcome, fmt.Errorf("读取上游请求副本失败: %w", err)
 	}
-	controlled := body
+	model := ""
 	if overrideReasoning {
-		model := upstream.ResolveModel(gjson.GetBytes(input.Body, "model").String())
-		controlled, err = converters.ApplyChannelReasoningOverride(controlled, upstream, model)
-		if err != nil {
-			return outcome, err
-		}
+		model = upstream.ResolveModel(gjson.GetBytes(input.Body, "model").String())
 	}
-	controlled, err = converters.ApplyChannelExtraParams(controlled, upstream)
+	controlled, err := converters.ApplyChannelRequestOverrides(body, upstream, model)
 	if err != nil {
 		return outcome, err
 	}

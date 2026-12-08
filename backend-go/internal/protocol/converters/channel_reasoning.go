@@ -5,8 +5,6 @@ import (
 	"insistanan/api-proxy/internal/infra/conversion"
 	"strings"
 
-	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
 	"insistanan/api-proxy/internal/protocol/types"
 )
 
@@ -18,28 +16,31 @@ func HasChannelReasoningOverride(source conversion.ConversionSource) bool {
 // RemoveRequestReasoningParameters 只清除请求级思考配置，不触碰历史内容、签名或会话链。
 // 在协议转换之前执行，让被渠道覆盖的非法/冲突等级不再参与转换校验。
 func RemoveRequestReasoningParameters(body []byte) ([]byte, error) {
-	if !gjson.ValidBytes(body) || !gjson.ParseBytes(body).IsObject() {
-		return nil, fmt.Errorf("思考参数覆盖需要有效的 JSON 请求对象")
+	editor, err := newChannelRequestEditor(body)
+	if err != nil {
+		return nil, err
 	}
-	result := body
+	if err := removeRequestReasoningParameters(editor); err != nil {
+		return nil, err
+	}
+	return editor.bytes()
+}
+
+func removeRequestReasoningParameters(editor *channelRequestEditor) error {
 	for _, path := range []string{"thinking", "reasoning_effort", "reasoning.effort", "output_config.effort", "generationConfig.thinkingConfig"} {
-		var err error
-		result, err = sjson.DeleteBytes(result, path)
-		if err != nil {
-			return nil, fmt.Errorf("移除请求思考参数 %s 失败: %w", path, err)
+		if err := editor.delete(path); err != nil {
+			return err
 		}
 	}
 	for _, path := range []string{"reasoning", "output_config"} {
-		value := gjson.GetBytes(result, path)
+		value := editor.get(path)
 		if value.Exists() && (!value.IsObject() || len(value.Map()) == 0) {
-			var err error
-			result, err = sjson.DeleteBytes(result, path)
-			if err != nil {
-				return nil, fmt.Errorf("清理请求思考配置 %s 失败: %w", path, err)
+			if err := editor.delete(path); err != nil {
+				return err
 			}
 		}
 	}
-	return result, nil
+	return nil
 }
 
 // ApplyChannelReasoningOverride 在模型映射与协议转换完成后渲染实际协议的参数。
@@ -49,22 +50,31 @@ func ApplyChannelReasoningOverride(body []byte, source conversion.ConversionSour
 	if !HasChannelReasoningOverride(upstream) {
 		return body, nil
 	}
-	if err := conversion.ValidateConversionReasoning(upstream); err != nil {
-		return nil, err
-	}
-	result, err := RemoveRequestReasoningParameters(body)
+	editor, err := newChannelRequestEditor(body)
 	if err != nil {
 		return nil, err
 	}
-	if resolved := gjson.GetBytes(result, "model").String(); resolved != "" {
+	if err := applyChannelReasoning(editor, upstream, model); err != nil {
+		return nil, err
+	}
+	return editor.bytes()
+}
+
+func applyChannelReasoning(editor *channelRequestEditor, upstream *conversion.ConversionOptions, model string) error {
+	if err := conversion.ValidateConversionReasoning(upstream); err != nil {
+		return err
+	}
+	if err := removeRequestReasoningParameters(editor); err != nil {
+		return err
+	}
+	if resolved := editor.get("model").String(); resolved != "" {
 		model = resolved
 	}
 	// 只保留目标协议的配置容器，避免兼容扩展通过原生透传混入另一种协议。
 	for field, owner := range map[string]string{"reasoning": "responses", "output_config": "claude", "generationConfig": "gemini"} {
 		if upstream.ServiceType != owner {
-			result, err = sjson.DeleteBytes(result, field)
-			if err != nil {
-				return nil, fmt.Errorf("清理跨协议思考字段 %s 失败: %w", field, err)
+			if err := editor.delete(field); err != nil {
+				return err
 			}
 		}
 	}
@@ -72,11 +82,7 @@ func ApplyChannelReasoningOverride(body []byte, source conversion.ConversionSour
 	if effort == "auto" {
 		// 渠道自动与跟随请求不同：不发送请求级思考控制，使用模型默认。
 		// Responses 的 summary 等选项也属于 reasoning 控制；历史 item 不受影响。
-		result, err = sjson.DeleteBytes(result, "reasoning")
-		if err != nil {
-			return nil, fmt.Errorf("清理自动思考配置失败: %w", err)
-		}
-		return result, nil
+		return editor.delete("reasoning")
 	}
 	var path string
 	var value interface{}
@@ -90,29 +96,25 @@ func ApplyChannelReasoningOverride(body []byte, source conversion.ConversionSour
 		if effort == "none" {
 			value = map[string]interface{}{"type": "disabled"}
 		} else {
-			if err := validateClaudeThinkingToolChoice(gjson.GetBytes(result, "tool_choice").Value()); err != nil {
-				return nil, err
+			if err := validateClaudeThinkingToolChoice(editor.get("tool_choice").Value()); err != nil {
+				return err
 			}
 			value = map[string]interface{}{"type": "adaptive"}
-			result, err = sjson.SetBytes(result, "output_config.effort", effort)
-			if err != nil {
-				return nil, fmt.Errorf("覆盖 Claude effort 失败: %w", err)
+			if err := editor.set("output_config.effort", effort); err != nil {
+				return err
 			}
 		}
 	case "gemini":
 		path = "generationConfig.thinkingConfig"
+		var err error
 		value, err = channelGeminiThinking(model, effort)
 		if err != nil {
-			return nil, err
+			return err
 		}
 	default:
-		return nil, &types.UnsupportedProtocolError{Err: fmt.Errorf("上游协议 %q 不支持渠道思考控制", upstream.ServiceType)}
+		return &types.UnsupportedProtocolError{Err: fmt.Errorf("上游协议 %q 不支持渠道思考控制", upstream.ServiceType)}
 	}
-	result, err = sjson.SetBytes(result, path, value)
-	if err != nil {
-		return nil, fmt.Errorf("覆盖渠道思考参数失败: %w", err)
-	}
-	return result, nil
+	return editor.set(path, value)
 }
 
 func channelGeminiThinking(model, effort string) (interface{}, error) {

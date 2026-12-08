@@ -23,7 +23,7 @@ type streamPump struct {
 func newStreamPump(ctx context.Context) *streamPump {
 	return &streamPump{
 		ctx:       ctx,
-		eventChan: make(chan string),
+		eventChan: make(chan string, 16),
 		errChan:   make(chan error, 1),
 	}
 }

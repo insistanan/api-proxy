@@ -300,7 +300,11 @@ func TestLogReadersDoNotBlockWriterConnection(t *testing.T) {
 	t.Cleanup(func() { _ = store.Close() })
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	for i := 0; i < 4; i++ {
+	readLimit := store.readDB.Stats().MaxOpenConnections
+	if readLimit <= 0 {
+		t.Fatal("测试需要有界读取连接池，才能占满连接验证写入隔离")
+	}
+	for i := 0; i < readLimit; i++ {
 		conn, err := store.readDB.Conn(ctx)
 		if err != nil {
 			t.Fatal(err)

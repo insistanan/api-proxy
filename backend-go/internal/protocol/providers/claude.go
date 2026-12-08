@@ -13,37 +13,39 @@ import (
 	"io"
 	"net/http"
 	"strings"
+
+	"github.com/tidwall/gjson"
+	"github.com/tidwall/sjson"
 )
 
 // ClaudeProvider Claude 提供商（直接透传）
 type ClaudeProvider struct{}
 
-// redirectModelInBody 仅修改请求体中的 model 字段，保持其他内容不变
-// 使用 map[string]interface{} 避免结构体字段丢失问题。
-// Claude Code auto mode 的未知字段（含 safeguards）会留下来，这里也不改写 tool_use.id。
+// redirectModelInBody 仅修改请求体中的 model 字段，保持其他内容不变。
+// 直接替换顶层 model 字段，不反序列化整份历史和工具定义，保留未知字段与数字精度。
 func redirectModelInBody(bodyBytes []byte, upstream *conversion.ConversionOptions) []byte {
-	decoder := json.NewDecoder(bytes.NewReader(bodyBytes))
-	decoder.UseNumber() // 保留数字精度
-
-	var data map[string]interface{}
-	if err := decoder.Decode(&data); err != nil {
-		return bodyBytes // 解析失败，返回原始数据
+	if len(bodyBytes) == 0 || !gjson.ValidBytes(bodyBytes) {
+		return bodyBytes
+	}
+	root := gjson.ParseBytes(bodyBytes)
+	if !root.IsObject() {
+		return bodyBytes
+	}
+	modelVal := root.Get("model")
+	if modelVal.Type != gjson.String {
+		return bodyBytes
 	}
 
-	model, ok := data["model"].(string)
-	if !ok {
-		return bodyBytes // 没有 model 字段或类型不对
-	}
-
-	newModel := upstream.ResolveModel(model)
-	if newModel == model {
+	newModel := upstream.ResolveModel(modelVal.Str)
+	if newModel == modelVal.Str {
 		return bodyBytes // 模型未变，无需重编码
 	}
 
-	data["model"] = newModel
-
-	// 使用 Encoder 并禁用 HTML 转义，保持原始格式
-	newBytes, err := codec.MarshalJSONNoEscape(data)
+	encodedModel, err := codec.MarshalJSONNoEscape(newModel)
+	if err != nil {
+		return bodyBytes
+	}
+	newBytes, err := sjson.SetRawBytes(bodyBytes, "model", encodedModel)
 	if err != nil {
 		return bodyBytes // 编码失败，返回原始数据
 	}
@@ -54,14 +56,13 @@ func redirectModelInBody(bodyBytes []byte, upstream *conversion.ConversionOption
 func (p *ClaudeProvider) buildRequest(input RequestInput, upstream *conversion.ConversionOptions, apiKey string) (*RequestOutcome, error) {
 	bodyBytes := input.Body
 
-	// 模型重定向、缓存断点注入和伪装都走 map，不按结构体重编码。
-	// 因此 safeguards 等未知字段和已有 tool_use.id 会原样送到 Claude 上游。
-	// 模型重定向本身只改 model。
+	// 仅展开需改写的参数和缓存块，避免为整份历史创建对象树。
+	// safeguards 等未知字段、数字精度与已有 tool_use.id 保持原样。
 	if len(upstream.ModelMapping) > 0 || upstream.DefaultModel != "" {
 		bodyBytes = redirectModelInBody(bodyBytes, upstream)
 	}
 
-	// 自动 Prompt Caching 断点注入（参照 cc-switch cache_injector）：
+	// 自动 Prompt Caching 断点注入：
 	// 若现有断点 < 4，在 tools 末尾、system 末尾、最新消息与历史 anchor 自动补充 cache_control
 	if !upstream.DisablePromptCacheInjection {
 		injectedBytes, _, _ := prompt.InjectPromptCacheBreakpoints(bodyBytes)
@@ -89,18 +90,19 @@ func (p *ClaudeProvider) buildRequest(input RequestInput, upstream *conversion.C
 	upstreamreq.PrepareTargetIdentity(req.Header, "claude", compatibility, identity)
 	if compatibility {
 		upstreamreq.SeedDisguiseSession(req.Header, input.ConversationID, identity)
-		var streamRequest struct {
-			Stream bool `json:"stream"`
+		if !gjson.ValidBytes(bodyBytes) {
+			return nil, fmt.Errorf("解析请求体 stream 字段失败: 请求体不是有效 JSON")
 		}
-		if err := json.Unmarshal(bodyBytes, &streamRequest); err != nil {
-			return nil, fmt.Errorf("解析请求体 stream 字段失败: %w", err)
+		streamField := gjson.GetBytes(bodyBytes, "stream")
+		if streamField.Exists() && streamField.Type != gjson.True && streamField.Type != gjson.False && streamField.Type != gjson.Null {
+			return nil, fmt.Errorf("解析请求体 stream 字段失败: stream 必须为布尔值")
 		}
 		bodyBytes = upstreamreq.ApplyDisguisedIdentity(
 			req.Header,
 			bodyBytes,
 			identity,
 			upstreamreq.BodyFormatMessages,
-			streamRequest.Stream,
+			streamField.Bool(),
 		)
 	}
 

@@ -76,16 +76,35 @@ func (s *Store) enqueueContext(ctx context.Context, item queuedWrite) (err error
 
 func (s *Store) writeLoop() {
 	defer s.wg.Done()
+	defer s.clearDeltaBases()
 	batch := make([]queuedWrite, 0, maxWriteBatchEntries)
 	for {
 		var first queuedWrite
-		select {
-		case first = <-s.queue:
-		case <-s.done:
+		if s.hasDeltaBases() {
+			idleTimer := time.NewTimer(deltaBaseIdleTTL)
 			select {
 			case first = <-s.queue:
-			default:
-				return
+				idleTimer.Stop()
+			case <-idleTimer.C:
+				s.clearDeltaBases()
+				continue
+			case <-s.done:
+				idleTimer.Stop()
+				select {
+				case first = <-s.queue:
+				default:
+					return
+				}
+			}
+		} else {
+			select {
+			case first = <-s.queue:
+			case <-s.done:
+				select {
+				case first = <-s.queue:
+				default:
+					return
+				}
 			}
 		}
 		batch = append(batch[:0], first)
@@ -120,6 +139,12 @@ func (s *Store) writeLoop() {
 }
 
 func (s *Store) writeBatchWithRetry(batch []queuedWrite) error {
+	// 只在后台解析一次，避开请求协程以及 SQLite 写锁和事务。
+	for i := range batch {
+		if batch[i].kind == writeTraffic {
+			batch[i].traffic.toolObservations = extractToolObservations(batch[i].traffic)
+		}
+	}
 	for {
 		err := s.applyBatch(batch)
 		s.queueMu.Lock()
@@ -174,7 +199,13 @@ func (s *Store) applyBatch(batch []queuedWrite) error {
 	return s.applyBatchLocked(batch)
 }
 
-func (s *Store) applyBatchLocked(batch []queuedWrite) error {
+func (s *Store) applyBatchLocked(batch []queuedWrite) (err error) {
+	defer func() {
+		if err != nil {
+			// 缓存可能来自当前未提交事务，回滚后不能再用作差分基准。
+			s.clearDeltaBasesLocked()
+		}
+	}()
 	if len(batch) == 1 && batch[0].kind == writeFlush {
 		return nil
 	}
@@ -193,7 +224,7 @@ func (s *Store) applyBatchLocked(batch []queuedWrite) error {
 	}()
 	requestIDs := make(map[string]struct{})
 	for _, item := range batch {
-		if err := applyLogWrite(ctx, tx, statements, item); err != nil {
+		if err := s.applyLogWriteLocked(ctx, tx, statements, item); err != nil {
 			return err
 		}
 		if item.kind == writeTraffic && item.traffic.RequestID != "" {
@@ -237,7 +268,7 @@ func execLogWrite(ctx context.Context, tx *sql.Tx, statements map[string]*sql.St
 	return statement.ExecContext(ctx, args...)
 }
 
-func applyLogWrite(ctx context.Context, tx *sql.Tx, statements map[string]*sql.Stmt, item queuedWrite) error {
+func (s *Store) applyLogWriteLocked(ctx context.Context, tx *sql.Tx, statements map[string]*sql.Stmt, item queuedWrite) error {
 	var query string
 	var args []any
 	var bodyHash string
@@ -288,7 +319,7 @@ func applyLogWrite(ctx context.Context, tx *sql.Tx, statements map[string]*sql.S
 		if err != nil {
 			return fmt.Errorf("读取流量日志 ID 失败: %w", err)
 		}
-		record, err := buildBodyRecord(ctx, tx, item.traffic, bodyHash)
+		record, err := buildBodyRecord(ctx, tx, s, item.traffic, bodyHash)
 		if err != nil {
 			return err
 		}
@@ -300,6 +331,9 @@ func applyLogWrite(ctx context.Context, tx *sql.Tx, statements map[string]*sql.S
 		}
 		if _, err := execLogWrite(ctx, tx, statements, `INSERT INTO traffic_body_refs (traffic_id, body_hash) VALUES (?, ?)`, id, record.hash); err != nil {
 			return fmt.Errorf("写入正文引用失败: %w", err)
+		}
+		if item.traffic.Phase == PhaseClientRequest && record.delta.baseHash == "" {
+			s.rememberDeltaBaseLocked(item.traffic.RequestID, record.hash, item.traffic.Body)
 		}
 	}
 	if item.kind == writeTraffic && contentPhase(item.traffic.Phase) {
@@ -331,19 +365,22 @@ func applyLogWrite(ctx context.Context, tx *sql.Tx, statements map[string]*sql.S
 			return fmt.Errorf("写入可用性样本失败: %w", err)
 		}
 	}
-	if item.kind == writeTraffic && len(item.traffic.toolObservations) > 0 {
-		id, err := result.LastInsertId()
-		if err != nil {
-			return fmt.Errorf("读取工具关联流量 ID 失败: %w", err)
-		}
-		for ordinal, observation := range item.traffic.toolObservations {
-			body, err := json.Marshal(observation)
+	if item.kind == writeTraffic {
+		observations := item.traffic.toolObservations
+		if len(observations) > 0 {
+			id, err := result.LastInsertId()
 			if err != nil {
-				return fmt.Errorf("编码工具关联失败: %w", err)
+				return fmt.Errorf("读取工具关联流量 ID 失败: %w", err)
 			}
-			if _, err := execLogWrite(ctx, tx, statements, `INSERT INTO log_tool_observations (traffic_id, ordinal, request_id, call_id, payload_json) VALUES (?, ?, ?, ?, ?)`,
-				id, ordinal, item.traffic.RequestID, observation.CallID, string(body)); err != nil {
-				return fmt.Errorf("写入工具关联失败: %w", err)
+			for ordinal, observation := range observations {
+				body, err := json.Marshal(observation)
+				if err != nil {
+					return fmt.Errorf("编码工具关联失败: %w", err)
+				}
+				if _, err := execLogWrite(ctx, tx, statements, `INSERT INTO log_tool_observations (traffic_id, ordinal, request_id, call_id, payload_json) VALUES (?, ?, ?, ?, ?)`,
+					id, ordinal, item.traffic.RequestID, observation.CallID, string(body)); err != nil {
+					return fmt.Errorf("写入工具关联失败: %w", err)
+				}
 			}
 		}
 	}

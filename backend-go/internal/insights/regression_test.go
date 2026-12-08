@@ -40,6 +40,7 @@ func TestProfile_SingleTableClaimTriggersOnceAndFailureNeedsManualRetry(t *testi
 	fail := false
 	service := testService(t, store, func(_ context.Context, r TextRequest) (TextResult, error) {
 		require.Equal(t, "insights_profile", r.APIType)
+		require.Equal(t, "chat", r.Kind)
 		calls++
 		if fail {
 			return TextResult{}, errors.New("画像模型失败")
@@ -97,7 +98,9 @@ func TestReview_PromptUsesRedactedTurnsOnly(t *testing.T) {
 		input = r.Input
 		return TextResult{Text: `{"overall":"目标清晰，沟通顺畅。","context_note":"上下文完整。","strengths":["说明了目标"],"items":[]}`, Model: r.Model}, nil
 	}, func(context.Context, string) (ImageResult, error) { return ImageResult{}, errors.New("不画图") },
-		func(context.Context) (string, error) { return "gpt-5", nil },
+		func(context.Context) (ModelSelection, error) {
+			return ModelSelection{Model: "gpt-5", Kind: "chat"}, nil
+		},
 		func() config.InsightsSettings { return settings },
 		func(text string) string { return strings.ReplaceAll(text, "sk-secret-value", "[已脱敏]") })
 	require.NoError(t, err)

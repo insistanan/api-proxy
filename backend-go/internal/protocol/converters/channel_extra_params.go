@@ -6,9 +6,6 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
-
 	"insistanan/api-proxy/internal/infra/conversion"
 )
 
@@ -20,25 +17,54 @@ func ApplyChannelExtraParams(body []byte, source conversion.ConversionSource) ([
 	if upstream == nil || len(upstream.ExtraParams) == 0 {
 		return body, nil
 	}
-	params, err := conversion.ParseExtraParams(upstream.ExtraParams)
+	editor, err := newChannelRequestEditor(body)
 	if err != nil {
 		return nil, err
 	}
-	if !gjson.ValidBytes(body) || !gjson.ParseBytes(body).IsObject() {
-		return nil, fmt.Errorf("渠道自定义参数需要有效的 JSON 请求对象")
+	if err := applyChannelExtraParams(editor, upstream); err != nil {
+		return nil, err
+	}
+	return editor.bytes()
+}
+
+// ApplyChannelRequestOverrides 在同一次正文拼接中依次应用思考与自定义参数。
+func ApplyChannelRequestOverrides(body []byte, source conversion.ConversionSource, model string) ([]byte, error) {
+	upstream := conversion.ConversionOptionsOf(source)
+	if !HasChannelReasoningOverride(upstream) && (upstream == nil || len(upstream.ExtraParams) == 0) {
+		return body, nil
+	}
+	editor, err := newChannelRequestEditor(body)
+	if err != nil {
+		return nil, err
+	}
+	if HasChannelReasoningOverride(upstream) {
+		if err := applyChannelReasoning(editor, upstream, model); err != nil {
+			return nil, err
+		}
+	}
+	if len(upstream.ExtraParams) > 0 {
+		if err := applyChannelExtraParams(editor, upstream); err != nil {
+			return nil, err
+		}
+	}
+	return editor.bytes()
+}
+
+func applyChannelExtraParams(editor *channelRequestEditor, upstream *conversion.ConversionOptions) error {
+	params, err := conversion.ParseExtraParams(upstream.ExtraParams)
+	if err != nil {
+		return err
 	}
 	keys := make([]string, 0, len(params))
 	for key := range params {
 		keys = append(keys, key)
 	}
 	sort.Strings(keys)
-	result := body
 	for _, key := range keys {
-		result, err = sjson.SetBytes(result, key, params[key])
-		if err != nil {
-			return nil, fmt.Errorf("写入渠道自定义参数 %s 失败: %w", key, err)
+		if err := editor.set(key, params[key]); err != nil {
+			return fmt.Errorf("写入渠道自定义参数 %s 失败: %w", key, err)
 		}
 	}
 	log.Printf("[ExtraParams] 渠道 %s 已覆盖请求参数: %s", upstream.Name, strings.Join(keys, ", "))
-	return result, nil
+	return nil
 }

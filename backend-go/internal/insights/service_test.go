@@ -17,7 +17,9 @@ func testService(t *testing.T, store *Store, text TextCaller, settings *config.I
 	t.Helper()
 	service, err := NewService(store, text, func(context.Context, string) (ImageResult, error) {
 		return ImageResult{}, errors.New("生图不可用")
-	}, func(context.Context) (string, error) { return "gpt-5", nil }, func() config.InsightsSettings { return *settings }, func(text string) string { return text })
+	}, func(context.Context) (ModelSelection, error) {
+		return ModelSelection{Model: "gpt-5", Kind: "chat"}, nil
+	}, func() config.InsightsSettings { return *settings }, func(text string) string { return text })
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, service.Close()) })
 	return service
@@ -368,10 +370,10 @@ func TestSummary_NormalizesNullQuotesAndEnforcesThreeItemLimit(t *testing.T) {
 	require.ErrorContains(t, err, "超过 3 条")
 }
 
-func TestPersona_IncludesPeersAndMigratesLegacyNickname(t *testing.T) {
+func TestPersona_IncludesPeersAndPreservesSavedNickname(t *testing.T) {
 	ctx := context.Background()
 	store := openTestStore(t, filepath.Join(t.TempDir(), "insights.db"))
-	_, err := store.db.Exec(`INSERT INTO members(member_key,family,display_name,nickname,top_model,persona,joined_at) VALUES('gpt','gpt','GPT','卷王','gpt-5','你是卷王，爱接话。',1),('gemini','gemini','Gemini','咕咕嘎嘎','gemini-pro','',0)`)
+	_, err := store.db.Exec(`INSERT INTO members(member_key,family,display_name,nickname,top_model,persona,joined_at) VALUES('gpt','gpt','GPT','自定昵称','gpt-5','你是自定昵称，爱接话。',1),('gemini','gemini','Gemini','咕咕嘎嘎','gemini-pro','',0)`)
 	require.NoError(t, err)
 	settings := config.DefaultInsightsSettings()
 	var captured map[string]json.RawMessage
@@ -381,8 +383,8 @@ func TestPersona_IncludesPeersAndMigratesLegacyNickname(t *testing.T) {
 	}, &settings)
 	gpt, err := store.member(ctx, "gpt")
 	require.NoError(t, err)
-	require.Equal(t, "龙王", gpt.Nickname)
-	require.Equal(t, "你是龙王，爱接话。", gpt.Persona)
+	require.Equal(t, "自定昵称", gpt.Nickname)
+	require.Equal(t, "你是自定昵称，爱接话。", gpt.Persona)
 	require.NoError(t, service.generatePersona(ctx, Job{Target: "gemini"}))
-	require.Contains(t, string(captured["others"]), "龙王")
+	require.Contains(t, string(captured["others"]), "自定昵称")
 }

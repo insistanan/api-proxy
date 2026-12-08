@@ -32,7 +32,7 @@ func TestCleanupEvictsIdleCachedSessionButKeepsHistory(t *testing.T) {
 	turn.Close()
 	id := turn.Snapshot.ID
 	require.True(t, cachedSession(m, id))
-	ageCachedSession(m, id, 31*time.Minute)
+	ageCachedSession(m, id, m.cacheIdleTTL+time.Minute)
 
 	m.cleanup()
 
@@ -56,7 +56,7 @@ func TestCleanupKeepsIdleCachedSessionWithActiveTurn(t *testing.T) {
 	require.NoError(t, err)
 	defer inflight.Close()
 	id := inflight.Snapshot.ID
-	ageCachedSession(m, id, 31*time.Minute)
+	ageCachedSession(m, id, m.cacheIdleTTL+time.Minute)
 
 	m.cleanup()
 
@@ -70,7 +70,8 @@ func TestCleanupKeepsRecentlyUsedCachedSession(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, turn.Commit(ctx, []types.ResponsesItem{{Type: "message", Content: "fresh"}}, 0, false, "fresh-response", "owner", false))
 	turn.Close()
-	ageCachedSession(m, turn.Snapshot.ID, 29*time.Minute)
+	require.Greater(t, m.cacheIdleTTL, time.Minute)
+	ageCachedSession(m, turn.Snapshot.ID, m.cacheIdleTTL-time.Minute)
 
 	m.cleanup()
 

@@ -8,7 +8,8 @@ import (
 	"insistanan/api-proxy/internal/infra/config"
 )
 
-// 已解析模型不会再经过映射，必须按实际目标筛选渠道，不能把任意非空默认模型当作匹配。
+// 已知入口池的自动选渠复用普通分组与兜底路由，实际模型不必在渠道中重复登记。
+// 未指定入口池的通用内部调用仍须按模型配置限制跨池候选。
 func (c *Caller) restrictResolvedModelChannels(channelID string, prompt *Prompt) error {
 	if !prompt.ResolvedModel {
 		return nil
@@ -16,6 +17,9 @@ func (c *Caller) restrictResolvedModelChannels(channelID string, prompt *Prompt)
 	model := strings.TrimSpace(prompt.Model)
 	if model == "" {
 		return fmt.Errorf("内部调用缺少实际模型")
+	}
+	if prompt.ChannelKind != "" && channelID == "" {
+		return nil
 	}
 	kinds, err := protocolKinds(prompt.Protocol)
 	if err != nil {

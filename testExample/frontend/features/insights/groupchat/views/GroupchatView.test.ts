@@ -5,7 +5,7 @@ import GroupchatView from '@/features/insights/groupchat/views/GroupchatView.vue
 
 const fixture = vi.hoisted(() => ({
   refresh: vi.fn<() => Promise<void>>(), pause: vi.fn(),
-  settings: { review: { autoEnabled: false, model: '' }, groupChat: { enabled: true, timedSpeech: true, dailyCallLimit: 60, intervalMinutes: 30 } },
+  settings: { fallbackProtocol: '', review: { autoEnabled: false, model: '' }, groupChat: { enabled: true, timedSpeech: true, dailyCallLimit: 60, intervalMinutes: 30 } },
   status: { runningChatRound: '', today: { chatCalls: 60 }, extraction: { requestLogsEnabled: true, lastError: '' } }
 }))
 vi.mock('@/features/insights/groupchat/stores/chat', () => ({ useGroupchatStore: () => ({

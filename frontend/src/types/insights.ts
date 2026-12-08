@@ -1,4 +1,5 @@
 export interface InsightsSettings {
+  fallbackProtocol: '' | 'messages' | 'responses' | 'chat' | 'gemini'
   review: { autoEnabled: boolean; model: string }
   groupChat: { enabled: boolean; timedSpeech: boolean; intervalMinutes: number; dailyCallLimit: number }
 }

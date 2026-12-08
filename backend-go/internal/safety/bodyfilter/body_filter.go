@@ -18,6 +18,12 @@ func FilterPrivateParamsWithWhitelist(requestBodyBytes []byte, whitelist []strin
 	if len(requestBodyBytes) == 0 {
 		return requestBodyBytes, false, nil
 	}
+	// 无以下划线开头或 Unicode 转义的键时，跳过整包解码与递归遍历。
+	if !bytes.Contains(requestBodyBytes, []byte(`"_`)) &&
+		!bytes.Contains(requestBodyBytes, []byte(`"\u`)) &&
+		!bytes.Contains(requestBodyBytes, []byte(`"\U`)) {
+		return requestBodyBytes, false, nil
+	}
 
 	var payload interface{}
 	decoder := json.NewDecoder(bytes.NewReader(requestBodyBytes))

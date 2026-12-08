@@ -125,7 +125,7 @@ func TestLogPolicyMigrationPreservesExistingCollection(t *testing.T) {
 			t.Fatal(err)
 		}
 		gateway := candidate.Settings.Gateway
-		if gateway.EnableRequestLogs != enabled || gateway.EnableResponseLogs != enabled || gateway.LogCaptureMode != "bounded" || gateway.LogBodyLimitKB != 1024 || gateway.LogRetentionDays != 2 || gateway.LogBudgetMB != 0 || gateway.HistoryCacheMB != 64 {
+		if gateway.EnableRequestLogs != enabled || gateway.EnableResponseLogs != enabled || gateway.LogCaptureMode != "bounded" || gateway.LogBodyLimitKB != 1024 || gateway.LogRetentionDays != 2 || gateway.LogBudgetMB != 0 || gateway.HistoryCacheMB != 16 {
 			t.Fatalf("日志迁移改变原行为: %+v", gateway)
 		}
 	}
@@ -138,7 +138,7 @@ func TestRejectInvalidLogPolicy(t *testing.T) {
 		func(s *GatewaySettings) { s.LogRetentionDays = 0 },
 		func(s *GatewaySettings) { s.LogRetentionDays = 366 },
 		func(s *GatewaySettings) { s.LogBudgetMB = 1 },
-		func(s *GatewaySettings) { s.HistoryCacheMB = 8 },
+		func(s *GatewaySettings) { s.HistoryCacheMB = 2 },
 		func(s *GatewaySettings) { s.HistoryCacheMB = 2048 },
 		func(s *GatewaySettings) { s.StreamContentIdleTimeout = 29 },
 		func(s *GatewaySettings) { s.StreamIdleTimeout, s.StreamContentIdleTimeout = 60, 61 },

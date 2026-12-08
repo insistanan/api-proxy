@@ -9,7 +9,7 @@ package messages
 import (
 	"bytes"
 	"context"
-	"encoding/json"
+	"errors"
 	"fmt"
 	"insistanan/api-proxy/internal/api/common"
 	"insistanan/api-proxy/internal/infra/upstreamreq"
@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/tidwall/gjson"
 	"insistanan/api-proxy/internal/api/streams"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/infra/httpclient"
@@ -124,35 +125,35 @@ func (ctx *Context) bindCompaction(requestBody []byte) {
 // Claude Code 的部分内部调用会在 messages 里预置一条 assistant 内容（例如 "{"），让模型只输出“续写”部分。
 // 这会导致我们仅基于 SSE delta 合成的日志缺失开头。这里用请求体做一次轻量补齐。
 func seedSynthesizerFromRequest(ctx *Context, requestBody []byte) {
-	if ctx == nil || ctx.Synthesizer == nil || len(requestBody) == 0 {
+	if ctx == nil || ctx.Synthesizer == nil || len(requestBody) == 0 || !gjson.ValidBytes(requestBody) {
 		return
 	}
 
-	var req struct {
-		Messages []struct {
-			Role    string `json:"role"`
-			Content []struct {
-				Type string `json:"type"`
-				Text string `json:"text"`
-			} `json:"content"`
-		} `json:"messages"`
-	}
-	if err := json.Unmarshal(requestBody, &req); err != nil {
+	messages := gjson.GetBytes(requestBody, "messages")
+	if !messages.IsArray() {
 		return
 	}
+	elems := messages.Array()
 
-	// 只取最后一条 assistant，避免把历史上下文都拼进日志
-	for i := len(req.Messages) - 1; i >= 0; i-- {
-		msg := req.Messages[i]
-		if msg.Role != "assistant" {
+	// 只取最后一条 assistant，避免把历史上下文都拼进日志，也不整包反序列化请求体。
+	for i := len(elems) - 1; i >= 0; i-- {
+		msg := elems[i]
+		if !msg.IsObject() || msg.Get("role").Str != "assistant" {
 			continue
 		}
-		var b strings.Builder
-		for _, c := range msg.Content {
-			if c.Type == "text" && c.Text != "" {
-				b.WriteString(c.Text)
-			}
+		content := msg.Get("content")
+		if !content.IsArray() {
+			return
 		}
+		var b strings.Builder
+		content.ForEach(func(_, block gjson.Result) bool {
+			if block.IsObject() && block.Get("type").Str == "text" {
+				if text := block.Get("text"); text.Type == gjson.String && text.Str != "" {
+					b.WriteString(text.Str)
+				}
+			}
+			return true
+		})
 		prefill := b.String()
 		// 防止把很长的预置内容刷进日志
 		if len(prefill) > 0 && len(prefill) <= 256 {
@@ -234,6 +235,7 @@ func HandleStreamResponse(
 	// 返回 error 让上层 proxycore 触发 Key/渠道级 Failover。
 	var firstEvent string
 	var primed bool
+	var pendingUpstreamErr error
 
 	for !primed && (eventChan != nil || errChan != nil) {
 		select {
@@ -251,8 +253,7 @@ func HandleStreamResponse(
 				continue
 			}
 			if err != nil {
-				log.Printf("[Messages-Stream] 预读首个流事件失败: %v", err)
-				return nil, err
+				pendingUpstreamErr = errors.Join(pendingUpstreamErr, err)
 			}
 
 		case event, ok := <-eventChan:
@@ -275,6 +276,9 @@ func HandleStreamResponse(
 	}
 
 	if !primed {
+		if pendingUpstreamErr != nil {
+			return nil, pendingUpstreamErr
+		}
 		return nil, fmt.Errorf("upstream stream closed without sending any events: %w", io.ErrUnexpectedEOF)
 	}
 
@@ -301,7 +305,7 @@ func HandleStreamResponse(
 		return ctx.upstreamUsageSnapshot(), ctx.failStream(c, w, flusher, envCfg, err)
 	}
 
-	usage, processErr := ProcessStreamEvents(c, w, flusher, eventChan, errChan, ctx, envCfg, startTime, requestBody)
+	usage, processErr := processStreamEvents(c, w, flusher, eventChan, errChan, ctx, envCfg, startTime, requestBody, pendingUpstreamErr)
 	if processErr == nil {
 		processErr = ctx.cacheClaudeReasoning(c.Request.Context())
 	}
@@ -320,6 +324,15 @@ func ProcessStreamEvents(
 	envCfg *config.EnvConfig,
 	startTime time.Time,
 	requestBody []byte,
+) (*types.Usage, error) {
+	return processStreamEvents(c, w, flusher, eventChan, errChan, ctx, envCfg, startTime, requestBody, nil)
+}
+
+func processStreamEvents(
+	c *gin.Context, w gin.ResponseWriter, flusher http.Flusher,
+	eventChan <-chan string, errChan <-chan error,
+	ctx *Context, envCfg *config.EnvConfig, startTime time.Time,
+	requestBody []byte, pendingUpstreamErr error,
 ) (*types.Usage, error) {
 	ctx.bindCompaction(requestBody)
 	// 事件和错误由两个通道交付。必须等两者都关闭后才能认定成功，
@@ -367,10 +380,14 @@ func ProcessStreamEvents(
 				continue
 			}
 			if err != nil {
-				return ctx.upstreamUsageSnapshot(), ctx.failStream(c, w, flusher, envCfg, err)
+				// Provider 先排入的事件必须先交付，避免错误通道抢先导致正文或工具块丢失。
+				pendingUpstreamErr = errors.Join(pendingUpstreamErr, err)
 			}
 
 		}
+	}
+	if pendingUpstreamErr != nil {
+		return ctx.upstreamUsageSnapshot(), ctx.failStream(c, w, flusher, envCfg, pendingUpstreamErr)
 	}
 	remaining, err := pipeline.DrainAttachedStreamRestoration(common.SafetyContext(c))
 	if err != nil {
@@ -478,8 +495,18 @@ func ProcessStreamEvent(
 		//nolint:errcheck // 内存日志缓冲写入不会失败
 		_, _ = ctx.LogBuffer.WriteString(event)
 		if ctx.Synthesizer != nil {
-			for _, line := range strings.Split(event, "\n") {
-				ctx.Synthesizer.ProcessLine(line)
+			dataLines := 0
+			for line := range strings.SplitSeq(event, "\n") {
+				if _, ok := codec.ParseSSEDataLine(strings.TrimSpace(line)); ok {
+					dataLines++
+				}
+			}
+			for line := range strings.SplitSeq(event, "\n") {
+				if _, isData := codec.ParseSSEDataLine(line); isData && hasEventData && eventData != nil && dataLines == 1 {
+					ctx.Synthesizer.ProcessEventData(len(line), eventData)
+				} else {
+					ctx.Synthesizer.ProcessLine(line)
+				}
 			}
 		}
 	}

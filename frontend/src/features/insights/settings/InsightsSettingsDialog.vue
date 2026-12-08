@@ -2,6 +2,7 @@
   <AppDialog :model-value="modelValue" title="复盘与群聊设置" :busy="busy" @update:model-value="close">
     <p v-if="error" role="alert" class="mb-4 text-destructive">{{ error }}</p>
     <fieldset v-if="draft" :disabled="busy" class="space-y-6">
+      <UiSelect v-model="draft.fallbackProtocol" :items="protocols" :disabled="busy" label="无来源任务的入口协议" hint="优先沿用会话或模型历史的入口。仅在来源缺失或并列时使用此选择；留空会报错。" persistent-hint />
       <section class="space-y-3">
         <h3 class="font-semibold">对话复盘</h3>
         <label class="flex items-center gap-2"><input v-model="draft.review.autoEnabled" type="checkbox" class="size-4 accent-primary" /> 自动复盘已结束的会话</label>
@@ -44,12 +45,17 @@ import ConfirmDialog from '@/shared/components/overlay/ConfirmDialog.vue'
 import DraftGuard from '@/shared/components/overlay/DraftGuard.vue'
 import UiButton from '@/shared/ui/button/Button.vue'
 import UiInput from '@/shared/ui/field/Input.vue'
+import UiSelect from '@/shared/ui/select/Select.vue'
 import { useDraftSnapshot } from '@/shared/composables/useDraftSnapshot'
 import { useConfirm } from '@/shared/composables/useConfirm'
 import { useToast } from '@/shared/composables/useToast'
 import { apiErrorText } from '@/shared/services/http'
 import { insightsSettings } from '@/features/insights/settings/service'
 import type { InsightsSettings, InsightsStatus } from '@/types/insights'
+const protocols = [
+  { title: '留空，要求明确来源', value: '' },
+  ...['messages', 'responses', 'chat', 'gemini'].map(value => ({ title: value, value }))
+]
 const props = defineProps<{ modelValue: boolean; scope: 'materials' | 'chat' }>()
 const emit = defineEmits<{ 'update:modelValue': [open: boolean]; changed: []; cleared: [] }>()
 const auth = useAuthStore()

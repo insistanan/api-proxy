@@ -80,12 +80,13 @@ func NewMappingStore(dbPath, masterKeyPath string) (*MappingStore, error) {
 	}
 	encKey, macKey := deriveMappingKeys(masterKey)
 
-	dsn := dbPath + "?_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=busy_timeout(5000)"
+	dsn := dbPath + "?_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=busy_timeout(5000)&_pragma=cache_size(-512)"
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("打开映射库失败: %w", err)
 	}
 	db.SetMaxOpenConns(1)
+	db.SetMaxIdleConns(1)
 	store := &MappingStore{
 		db:            db,
 		masterKeyPath: masterKeyPath,

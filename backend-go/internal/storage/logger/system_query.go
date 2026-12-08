@@ -592,6 +592,7 @@ func (s *Store) Purge(ctx context.Context, opts PurgeOptions) (PurgeResult, erro
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.clearDeltaBasesLocked()
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return result, fmt.Errorf("开始日志清理事务失败: %w", err)

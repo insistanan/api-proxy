@@ -7,7 +7,6 @@ import (
 	"github.com/tidwall/gjson"
 	"insistanan/api-proxy/internal/infra/utils"
 	"insistanan/api-proxy/internal/protocol/codec"
-	"insistanan/api-proxy/internal/protocol/contract"
 	"insistanan/api-proxy/internal/protocol/tokenusage"
 	"insistanan/api-proxy/internal/protocol/types"
 )
@@ -43,14 +42,19 @@ func (s *Stream) Feed(payload []byte) ([]types.GeminiStreamChunk, error) {
 		s.terminated = true
 		return nil, nil
 	}
-	object, err := contract.Object(payload, "上游 SSE 数据")
-	if err != nil {
-		return nil, err
-	}
-	if object["error"] != nil || object["type"] == "error" {
-		return nil, fmt.Errorf("上游流返回错误: %s", utils.TruncateErrorPayload(string(payload)))
+	if !gjson.ValidBytes(payload) {
+		return nil, fmt.Errorf("上游 SSE 数据不是有效 JSON 对象")
 	}
 	root := gjson.ParseBytes(payload)
+	if root.Type == gjson.Null {
+		return nil, fmt.Errorf("上游 SSE 数据不能为 null")
+	}
+	if !root.IsObject() {
+		return nil, fmt.Errorf("上游 SSE 数据不是有效 JSON 对象")
+	}
+	if errField := root.Get("error"); (errField.Exists() && errField.Type != gjson.Null) || root.Get("type").Str == "error" {
+		return nil, fmt.Errorf("上游流返回错误: %s", utils.TruncateErrorPayload(string(payload)))
+	}
 	switch s.protocol {
 	case "claude":
 		return s.feedClaude(root, payload)

@@ -81,9 +81,9 @@ func newSessionManager(maxAge time.Duration, maxMessages int, maxTokens int, sto
 		maxMessages:       maxMessages,
 		maxTokens:         maxTokens,
 		maxSessions:       0, // 默认不限制，由调用方按需设置
-		maxLoadedSessions: 128,
-		maxLoadedBytes:    64 << 20,
-		cacheIdleTTL:      30 * time.Minute,
+		maxLoadedSessions: 64,
+		maxLoadedBytes:    16 << 20,
+		cacheIdleTTL:      10 * time.Minute,
 		sessionBytes:      make(map[string]int),
 		store:             store,
 		stopCh:            make(chan struct{}),

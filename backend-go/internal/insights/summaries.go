@@ -174,7 +174,7 @@ func (s *Service) generateSummary(ctx context.Context, job Job) error {
 		if err != nil {
 			return err
 		}
-		result, err := s.text(ctx, TextRequest{Model: detail.Session.TopModel, System: system, Input: s.redact(string(input)), APIType: "insights_summary", SessionKey: job.Target, ReasoningEffort: "low", TimeoutSecs: 300, MaxTokens: 4096})
+		result, err := s.text(ctx, TextRequest{Model: detail.Session.TopModel, System: system, Input: s.redact(string(input)), APIType: "insights_summary", SessionKey: job.Target, ReasoningEffort: "high", TimeoutSecs: 300, MaxTokens: 4096})
 		if err != nil {
 			return err
 		}
@@ -329,7 +329,7 @@ func (s *Service) generatePersona(ctx context.Context, job Job) error {
 	if err != nil {
 		return err
 	}
-	result, err := s.text(ctx, TextRequest{Model: member.TopModel, System: system, Input: s.redact(string(input)), APIType: "insights_persona", ReasoningEffort: "low", TimeoutSecs: 300, MaxTokens: 4096})
+	result, err := s.text(ctx, TextRequest{Model: member.TopModel, System: system, Input: s.redact(string(input)), APIType: "insights_persona", ReasoningEffort: "high", TimeoutSecs: 300, MaxTokens: 4096})
 	if err != nil {
 		return err
 	}

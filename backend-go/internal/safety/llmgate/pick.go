@@ -144,6 +144,10 @@ func pickChannelForProtocol(ctx context.Context, cfgManager *config.ConfigManage
 	if err != nil {
 		return nil, err
 	}
+	return pickChannelForKinds(ctx, cfgManager, channelScheduler, channelID, model, failedChannels, kinds)
+}
+
+func pickChannelForKinds(ctx context.Context, cfgManager *config.ConfigManager, channelScheduler *scheduler.ChannelScheduler, channelID, model string, failedChannels map[scheduler.ChannelKind]map[int]bool, kinds []scheduler.ChannelKind) (*SelectedChannel, error) {
 	channelID = strings.TrimSpace(channelID)
 	model = strings.TrimSpace(model)
 	if channelID != "" {

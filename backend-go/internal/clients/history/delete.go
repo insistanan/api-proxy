@@ -265,8 +265,15 @@ func writeReceipt(receipt *deleteReceipt) error {
 func (s *Service) invalidateHistory(agent string) {
 	delete(s.scannedAt, agent)
 	delete(s.snapshots, agent)
+	if agent == "opencode" {
+		s.openCodeDB = openCodeDBCache{}
+	}
+	if agent == "codex" {
+		s.codexTitles = codexTitleCache{}
+	}
 	s.mu.Lock()
 	s.cache = nil
+	s.stopCacheTimerLocked()
 	s.mu.Unlock()
 }
 
@@ -371,7 +378,6 @@ func (s *Service) Delete(ctx context.Context, id, token string) (DeleteResult, e
 		}
 		if remove {
 			delete(s.sessions, key)
-			delete(s.summaries, key)
 		}
 	}
 	s.mu.Unlock()

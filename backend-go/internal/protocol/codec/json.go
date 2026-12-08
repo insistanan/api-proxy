@@ -717,5 +717,8 @@ func FormatJSONBytesRaw(jsonData []byte) string {
 // RedactSensitivePlaceholdersForLog 去掉请求级占位符中的随机映射 ID，日志只保留类型。
 // 仅覆盖新格式的完整语义占位符。
 func RedactSensitivePlaceholdersForLog(text string) string {
+	if !strings.Contains(text, "MASKED_") {
+		return text
+	}
 	return semanticPlaceholderPattern.ReplaceAllString(text, `MASKED_${1}_REDACTED`)
 }

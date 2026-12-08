@@ -57,9 +57,10 @@ const gemini: ParameterPreset[] = [
   preset('generationConfig.presencePenalty', '话题重复惩罚', '正数鼓励引入新话题，具体范围以模型文档为准。', ['0', '0.5', '1'])
 ]
 export const imagesParamPresets: ParameterPreset[] = [
-  preset('size', '图片尺寸', '供应商支持的尺寸字符串，具体尺寸取决于图片模型。', ['auto', '1024x1024', '1536x1024', '1024x1536']),
-  preset('quality', '图片质量', '不同模型支持不同枚举，auto 交由上游决定。', ['auto', 'low', 'medium', 'high', 'standard', 'hd']),
-  preset('n', '图片数量', '正整数，可用范围由图片模型决定；数量增加通常会增加费用。', ['1', '2', '4']),
+  preset('size', '图片尺寸', '输出图片尺寸，常用值为 1024x1024；支持的尺寸取决于图片模型。', ['1024x1024', '1792x1024', '1024x1792', '1536x1024', '1024x1536', '512x512', '256x256', 'auto']),
+  preset('quality', '图片质量', '生成质量预设：standard、hd 或 auto、low、medium、high，支持的枚举取决于图片模型。', ['standard', 'hd', 'auto', 'low', 'medium', 'high']),
+  preset('style', '画风', 'vivid 生动鲜明，natural 自然写实；需图片模型支持。', ['vivid', 'natural']),
+  preset('n', '图片数量', '生成图片数量，常见范围 1–10，部分模型仅支持 1；数量增加通常会增加费用。', ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10']),
   preset('background', '背景', '透明、实色或自动，需要图片模型支持。', ['auto', 'transparent', 'opaque']),
   preset('output_format', '上游图片格式', '控制上游输出编码，与渠道最终输出格式设置不同；需模型支持。', ['png', 'jpeg', 'webp']),
   preset('response_format', '响应格式', '返回图片 URL 或 Base64 数据，具体支持情况由模型决定。', ['url', 'b64_json']),

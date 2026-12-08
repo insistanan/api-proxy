@@ -17,11 +17,13 @@ func (s *geminiShadowStore) clearConversation(id string) {
 		if id == "" || key.SessionID == id {
 			s.usedBytes -= shadowBytes(key, s.sessions[key])
 			delete(s.sessions, key)
+			delete(s.lastAccess, key)
 		} else {
 			kept = append(kept, key)
 		}
 	}
 	s.order = kept
+	s.rescheduleIdleTimerLocked()
 }
 
 func (c *reasoningContentCache) clearConversation(id string) {
@@ -33,9 +35,11 @@ func (c *reasoningContentCache) clearConversation(id string) {
 		if id == "" || strings.HasPrefix(key, prefix) {
 			c.usedBytes -= len(key) + len(c.entries[key])
 			delete(c.entries, key)
+			delete(c.lastAccess, key)
 		} else {
 			kept = append(kept, key)
 		}
 	}
 	c.order = kept
+	c.rescheduleIdleTimerLocked()
 }

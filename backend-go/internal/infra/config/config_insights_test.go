@@ -44,9 +44,11 @@ func TestInsightsSettings_SaveAndRejectWithoutChangingSnapshot(t *testing.T) {
 	beforeChannels := cm.GetConfig().Upstream
 	settings := DefaultInsightsSettings()
 	settings.Review = InsightsReviewSettings{AutoEnabled: true, Model: " claude "}
+	settings.FallbackProtocol = " responses "
 	settings.GroupChat.Enabled = true
 	require.NoError(t, cm.UpdateInsightsSettings(settings))
 	settings.Review.Model = "claude"
+	settings.FallbackProtocol = "responses"
 	require.Equal(t, settings, cm.GetInsightsSettings())
 	require.Equal(t, beforeChannels, cm.GetConfig().Upstream)
 	disk, err := os.ReadFile(cm.configFile)
@@ -57,6 +59,10 @@ func TestInsightsSettings_SaveAndRejectWithoutChangingSnapshot(t *testing.T) {
 	require.NoError(t, cm.loadConfig())
 	require.Equal(t, settings, cm.GetInsightsSettings())
 
+	invalidProtocol := settings
+	invalidProtocol.FallbackProtocol = "images"
+	require.Error(t, cm.UpdateInsightsSettings(invalidProtocol))
+	require.Equal(t, settings, cm.GetInsightsSettings())
 	for _, test := range []struct{ interval, limit int }{{4, 60}, {1441, 60}, {30, 0}, {30, 1001}} {
 		invalid := settings
 		invalid.GroupChat.IntervalMinutes, invalid.GroupChat.DailyCallLimit = test.interval, test.limit

@@ -46,7 +46,7 @@ func DefaultGatewaySettings() GatewaySettings {
 		StreamContentIdleTimeout: 120,
 		MaxRequestBodySizeMB:     50,
 		MetricsRetentionDays:     7,
-		HistoryCacheMB:           64,
+		HistoryCacheMB:           16,
 		EnableCORS:               true,
 		CORSOrigin:               "*",
 	}
@@ -83,8 +83,8 @@ func ValidateGatewaySettings(settings GatewaySettings) error {
 	if settings.MetricsRetentionDays < 3 || settings.MetricsRetentionDays > 30 {
 		return fmt.Errorf("指标保留期必须在 3 至 30 天之间")
 	}
-	if settings.HistoryCacheMB != 0 && (settings.HistoryCacheMB < 16 || settings.HistoryCacheMB > 1024) {
-		return fmt.Errorf("Responses 历史缓存预算必须为 0（不缓存）或 16 至 1024 MiB")
+	if settings.HistoryCacheMB != 0 && (settings.HistoryCacheMB < 4 || settings.HistoryCacheMB > 1024) {
+		return fmt.Errorf("Responses 历史缓存预算必须为 0（不缓存）或 4 至 1024 MiB")
 	}
 	if strings.TrimSpace(settings.CORSOrigin) == "" || strings.ContainsAny(settings.CORSOrigin, "\r\n\x00") {
 		return fmt.Errorf("跨域来源不能为空或包含控制字符")

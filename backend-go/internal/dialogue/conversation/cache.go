@@ -11,8 +11,8 @@ import (
 )
 
 const (
-	defaultCachedRecords = 256
-	defaultCacheBytes    = 8 << 20
+	defaultCachedRecords = 128
+	defaultCacheBytes    = 2 << 20
 )
 
 const storedColumns = `c.id, c.identity_key, c.api_kind, c.name, c.last_model, c.last_resolved_model,

@@ -167,7 +167,7 @@ func (s *Service) syncMembers(ctx context.Context) error {
 	}
 	for _, r := range all {
 		family := r.family
-		_, err := s.store.db.ExecContext(ctx, `INSERT INTO members(member_key,family,display_name,nickname,top_model) VALUES(?,?,?,?,?) ON CONFLICT(member_key) DO UPDATE SET top_model=excluded.top_model,nickname=CASE WHEN members.member_key='gpt' AND members.nickname='卷王' THEN excluded.nickname ELSE members.nickname END`, r.key, family.Key, family.DisplayName, family.Nickname, r.model)
+		_, err := s.store.db.ExecContext(ctx, `INSERT INTO members(member_key,family,display_name,nickname,top_model) VALUES(?,?,?,?,?) ON CONFLICT(member_key) DO UPDATE SET top_model=excluded.top_model`, r.key, family.Key, family.DisplayName, family.Nickname, r.model)
 		if err != nil {
 			return err
 		}
@@ -188,7 +188,7 @@ func (s *Service) generateAvatar(ctx context.Context, job Job) error {
 	if err != nil {
 		return err
 	}
-	output, err := s.text(ctx, TextRequest{Model: member.TopModel, System: system, Input: s.redact(string(input)), APIType: "insights_avatar", ReasoningEffort: "low", TimeoutSecs: 120, MaxTokens: 2048})
+	output, err := s.text(ctx, TextRequest{Model: member.TopModel, System: system, Input: s.redact(string(input)), APIType: "insights_avatar", ReasoningEffort: "high", TimeoutSecs: 120, MaxTokens: 2048})
 	if err != nil {
 		return err
 	}

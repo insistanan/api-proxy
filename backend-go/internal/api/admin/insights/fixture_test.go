@@ -31,7 +31,9 @@ func registerForTest(t *testing.T, group *gin.RouterGroup, manager *config.Confi
 		return domain.TextResult{}, errors.New("unexpected model call")
 	}, func(context.Context, string) (domain.ImageResult, error) {
 		return domain.ImageResult{}, errors.New("unused")
-	}, func(context.Context) (string, error) { return "gpt-5", nil }, func() config.InsightsSettings { return settings }, func(s string) string { return s })
+	}, func(context.Context) (domain.ModelSelection, error) {
+		return domain.ModelSelection{Model: "gpt-5", Kind: "chat"}, nil
+	}, func() config.InsightsSettings { return settings }, func(s string) string { return s })
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, service.Close()) })
 	Register(group, manager, store, extractor, service)

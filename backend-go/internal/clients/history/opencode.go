@@ -67,66 +67,86 @@ func (s *Service) scanOpenCode(ctx context.Context, root string) ([]Session, []S
 	path = absolute
 	items := []Session{}
 	seen := map[string]bool{}
-	if _, err := os.Stat(path); err == nil {
+	if info, err := os.Stat(path); err == nil {
 		state.Exists = true
-		db, err := openDatabase(ctx, path)
-		if err != nil {
-			state.addError(err.Error())
+		currentStamp := stamp(info) + sqliteSidecarStamp(path)
+		if s.openCodeDB.path == path && s.openCodeDB.stamp == currentStamp {
+			// 复用已发布摘要，不为数据库缓存再保存一份完整会话集合。
+			for _, item := range s.snapshots["opencode"].Sessions {
+				if item.Source == path && item.schema != "legacy" {
+					items = append(items, item)
+					seen[item.ID] = true
+				}
+			}
 		} else {
-			defer db.Close()
-			// 两代数据库可同时存在；先读 V2，同 ID 只保留一份。
-			for _, table := range []string{"session_v2", "session"} {
-				exists, err := hasTable(ctx, db, table)
-				if err != nil {
-					state.addError(err.Error())
-					continue
-				}
-				if !exists {
-					continue
-				}
-				var hasParent int
-				if err := db.QueryRowContext(ctx, `SELECT count(*) FROM pragma_table_info(?) WHERE name='parent_id'`, table).Scan(&hasParent); err != nil {
-					state.addError(err.Error())
-					continue
-				}
-				parent := "0"
-				if hasParent > 0 {
-					parent = "COALESCE(parent_id,'')<>''"
-				}
-				rows, err := db.QueryContext(ctx, "SELECT id,COALESCE(title,''),directory,time_updated,"+parent+" FROM "+table+" ORDER BY time_updated DESC")
-				if err != nil {
-					state.addError(err.Error())
-					continue
-				}
-				for rows.Next() {
-					if len(items) >= 50000 {
-						state.addError("会话数量超过 50000，请缩小来源")
-						break
-					}
-					item := Session{Agent: "opencode", Source: path, root: filepath.Dir(path), schema: table}
-					if err := rows.Scan(&item.ID, &item.Title, &item.Project, &item.Updated, &item.Subagent); err != nil {
+			db, err := openDatabase(ctx, path)
+			if err != nil {
+				state.addError(err.Error())
+			} else {
+				defer db.Close()
+				// 两代数据库可同时存在；先读 V2，同 ID 只保留一份。
+				for _, table := range []string{"session_v2", "session"} {
+					exists, err := hasTable(ctx, db, table)
+					if err != nil {
 						state.addError(err.Error())
 						continue
 					}
-					if seen[item.ID] {
+					if !exists {
 						continue
 					}
-					seen[item.ID] = true
-					item.Key = key("opencode", path, item.ID)
-					item.Resume = "opencode -s " + quote(item.ID)
-					if item.Title == "" {
-						item.Title = item.ID
+					var hasParent int
+					if err := db.QueryRowContext(ctx, `SELECT count(*) FROM pragma_table_info(?) WHERE name='parent_id'`, table).Scan(&hasParent); err != nil {
+						state.addError(err.Error())
+						continue
 					}
-					items = append(items, item)
+					parent := "0"
+					if hasParent > 0 {
+						parent = "COALESCE(parent_id,'')<>''"
+					}
+					rows, err := db.QueryContext(ctx, "SELECT id,COALESCE(title,''),directory,time_updated,"+parent+" FROM "+table+" ORDER BY time_updated DESC")
+					if err != nil {
+						state.addError(err.Error())
+						continue
+					}
+					for rows.Next() {
+						if len(items) >= 50000 {
+							state.addError("会话数量超过 50000，请缩小来源")
+							break
+						}
+						item := Session{Agent: "opencode", Source: path, root: filepath.Dir(path), schema: table}
+						if err := rows.Scan(&item.ID, &item.Title, &item.Project, &item.Updated, &item.Subagent); err != nil {
+							state.addError(err.Error())
+							continue
+						}
+						if seen[item.ID] {
+							continue
+						}
+						seen[item.ID] = true
+						item.Key = key("opencode", path, item.ID)
+						item.Resume = "opencode -s " + quote(item.ID)
+						if item.Title == "" {
+							item.Title = item.ID
+						}
+						items = append(items, item)
+					}
+					if err := rows.Err(); err != nil {
+						state.addError(err.Error())
+					}
+					rows.Close()
 				}
-				if err := rows.Err(); err != nil {
-					state.addError(err.Error())
-				}
-				rows.Close()
+			}
+			// 扫描中数据库变化或读取失败时，下一轮必须重新查询。
+			if finalInfo, statErr := os.Stat(path); statErr == nil && state.ErrorCount == 0 && ctx.Err() == nil && stamp(finalInfo)+sqliteSidecarStamp(path) == currentStamp {
+				s.openCodeDB = openCodeDBCache{path: path, stamp: currentStamp}
+			} else {
+				s.openCodeDB = openCodeDBCache{}
 			}
 		}
-	} else if !errors.Is(err, os.ErrNotExist) {
-		state.addError(err.Error())
+	} else {
+		s.openCodeDB = openCodeDBCache{}
+		if !errors.Is(err, os.ErrNotExist) {
+			state.addError(err.Error())
+		}
 	}
 	legacyRoot := filepath.Join(root, "storage", "session")
 	legacy := SourceStatus{Agent: "opencode", Path: legacyRoot, Errors: []string{}}

@@ -70,6 +70,26 @@ func (s *StreamSynthesizer) ProcessLine(line string) {
 		s.parseFailed = false
 	}
 
+	s.dispatchParsed(data)
+}
+
+// ProcessEventData 复用调用方已解析的 SSE JSON 对象，避免每个事件重复反序列化。
+func (s *StreamSynthesizer) ProcessEventData(rawBytes int, data map[string]interface{}) {
+	if s.truncated || data == nil {
+		return
+	}
+	if rawBytes > s.maxBytes-s.consumed {
+		s.truncated = true
+		return
+	}
+	s.consumed += rawBytes
+	if s.parseFailed {
+		s.parseFailed = false
+	}
+	s.dispatchParsed(data)
+}
+
+func (s *StreamSynthesizer) dispatchParsed(data map[string]interface{}) {
 	// 根据服务类型解析
 	switch s.serviceType {
 	case "gemini":

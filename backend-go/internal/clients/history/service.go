@@ -25,25 +25,40 @@ import (
 )
 
 const maxSourceBytes = 64 << 20
-const maxCacheBytes = 16 << 20
+const maxCacheBytes = 4 << 20
+const maxCacheEntries = 2
+const cacheIdleTTL = 5 * time.Minute
+
+type openCodeDBCache struct {
+	path  string
+	stamp string
+}
+
+type codexTitleCache struct {
+	path   string
+	stamp  string
+	titles map[string]string
+}
 
 type Service struct {
 	mu           sync.Mutex
 	scanMu       sync.Mutex
 	loadGate     chan struct{}
 	sessions     map[string]Session
-	summaries    map[string]Session
 	cache        []*transcript
+	cacheTimer   *time.Timer
 	readFailures map[string]readFailure
 	snapshots    map[string]Listing
 	scannedAt    map[string]time.Time
+	openCodeDB   openCodeDBCache
+	codexTitles  codexTitleCache
 	deletes      map[string]*deletePlan
 	undo         map[string]*deleteReceipt
 }
 
 func New() *Service {
 	return &Service{
-		sessions: map[string]Session{}, summaries: map[string]Session{},
+		sessions:  map[string]Session{},
 		snapshots: map[string]Listing{}, scannedAt: map[string]time.Time{},
 		deletes: map[string]*deletePlan{}, undo: map[string]*deleteReceipt{},
 		loadGate:     make(chan struct{}, 1),
@@ -73,6 +88,11 @@ func (s *Service) List(ctx context.Context, agent string) (Listing, error) {
 }
 
 func (s *Service) listLocked(ctx context.Context, agent string) (Listing, error) {
+	defer func() {
+		if ctx.Err() != nil {
+			s.openCodeDB = openCodeDBCache{}
+		}
+	}()
 	result := Listing{Sessions: []Session{}, Sources: []SourceStatus{}}
 	agents := []string{"claude", "codex", "opencode", "pi", "dsh"}
 	if agent != "" {
@@ -105,6 +125,7 @@ func (s *Service) listLocked(ctx context.Context, agent string) (Listing, error)
 		return result, err
 	}
 	s.mu.Lock()
+	// 每次扫描替换摘要集合，已删除来源不会永久占用缓存。
 	for id, item := range s.sessions {
 		if agent == "" || item.Agent == agent {
 			delete(s.sessions, id)
@@ -112,15 +133,6 @@ func (s *Service) listLocked(ctx context.Context, agent string) (Listing, error)
 	}
 	for _, item := range result.Sessions {
 		s.sessions[item.Key] = item
-	}
-	// 每次扫描替换摘要集合，已删除来源不会永久占用缓存。
-	for id, item := range s.summaries {
-		if agent == "" || item.Agent == agent {
-			delete(s.summaries, id)
-		}
-	}
-	for _, item := range result.Sessions {
-		s.summaries[item.Key] = item
 	}
 	s.mu.Unlock()
 	if ctx.Err() == nil {
@@ -240,7 +252,7 @@ func (s *Service) scan(ctx context.Context, agent string) ([]Session, []SourceSt
 		statuses = append(statuses, state)
 	}
 	if agent == "codex" {
-		if indexStatus := applyCodexTitles(ctx, root, items); indexStatus != nil {
+		if indexStatus := s.applyCodexTitles(ctx, root, items); indexStatus != nil {
 			statuses = append(statuses, *indexStatus)
 		}
 	}
@@ -294,7 +306,11 @@ func (s *Service) scanSessionRoot(ctx context.Context, agent, sessionRoot string
 		return nil, state
 	}
 	state.Exists = true
-	files := []string{}
+	type scannedFile struct {
+		path string
+		info fs.FileInfo
+	}
+	files := []scannedFile{}
 	walkErr := filepath.WalkDir(sessionRoot, func(path string, entry fs.DirEntry, walkErr error) error {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -317,7 +333,12 @@ func (s *Service) scanSessionRoot(ctx context.Context, agent, sessionRoot string
 			return nil
 		}
 		if strings.HasSuffix(name, ".jsonl") || strings.HasSuffix(name, ".jsonl.zst") || strings.HasSuffix(name, ".jsonl.zstd") {
-			files = append(files, path)
+			fileInfo, infoErr := entry.Info()
+			if infoErr != nil {
+				state.addError(path + ": " + infoErr.Error())
+				return nil
+			}
+			files = append(files, scannedFile{path: path, info: fileInfo})
 		}
 		if len(files) > 50000 {
 			return fmt.Errorf("会话文件超过 50000，扫描未完成，请缩小数据目录")
@@ -327,27 +348,36 @@ func (s *Service) scanSessionRoot(ctx context.Context, agent, sessionRoot string
 	if walkErr != nil {
 		state.addError(walkErr.Error())
 	}
-	files = latestSessionFiles(agent, files)
+	infoByPath := make(map[string]fs.FileInfo, len(files))
+	paths := make([]string, len(files))
+	for i, file := range files {
+		paths[i] = file.path
+		if file.info != nil {
+			infoByPath[file.path] = file.info
+		}
+	}
+	paths = latestSessionFiles(agent, paths)
 	// 有界并发读取摘要，避免大量 JSONL 在冷缓存下逐个等待磁盘。
 	type summaryResult struct {
 		item Session
 		err  error
 		path string
 	}
-	results := make([]summaryResult, len(files))
+	results := make([]summaryResult, len(paths))
 	jobs := make(chan int)
 	var workers sync.WaitGroup
-	for worker := 0; worker < min(4, len(files)); worker++ {
+	for worker := 0; worker < min(4, len(paths)); worker++ {
 		workers.Add(1)
 		go func() {
 			defer workers.Done()
 			for index := range jobs {
-				item, err := s.summary(ctx, agent, sessionRoot, files[index])
-				results[index] = summaryResult{item: item, err: err, path: files[index]}
+				path := paths[index]
+				item, err := s.summaryWithInfo(ctx, agent, sessionRoot, path, infoByPath[path])
+				results[index] = summaryResult{item: item, err: err, path: path}
 			}
 		}()
 	}
-	for index := range files {
+	for index := range paths {
 		if ctx.Err() != nil {
 			break
 		}
@@ -402,19 +432,35 @@ func latestSessionFiles(agent string, files []string) []string {
 }
 
 // applyCodexTitles 用 session_index.jsonl 的 thread_name 覆盖标题；索引读取失败时返回来源状态。
-func applyCodexTitles(ctx context.Context, root string, items []Session) *SourceStatus {
+// 文件指纹未变化时复用上次解析的标题表，避免每轮扫描重复解析整份索引。
+func (s *Service) applyCodexTitles(ctx context.Context, root string, items []Session) *SourceStatus {
 	indexPath := filepath.Join(root, "session_index.jsonl")
-	titles := map[string]string{}
-	indexErr := readJSONL(ctx, indexPath, 16<<20, true, func(record gjson.Result) error {
-		id, title := record.Get("id").String(), record.Get("thread_name").String()
-		if id != "" && title != "" {
-			titles[id] = title
-		}
+	info, statErr := os.Stat(indexPath)
+	if errors.Is(statErr, os.ErrNotExist) {
+		s.codexTitles = codexTitleCache{}
 		return nil
-	})
+	}
+	if statErr != nil {
+		return &SourceStatus{Agent: "codex", Path: indexPath, Exists: true, Errors: []string{statErr.Error()}, ErrorCount: 1}
+	}
+	currentStamp := stamp(info)
+	titles := s.codexTitles.titles
 	var status *SourceStatus
-	if indexErr != nil && !errors.Is(indexErr, os.ErrNotExist) {
-		status = &SourceStatus{Agent: "codex", Path: indexPath, Exists: true, Errors: []string{indexErr.Error()}, ErrorCount: 1}
+	if s.codexTitles.path != indexPath || s.codexTitles.stamp != currentStamp || titles == nil {
+		titles = map[string]string{}
+		indexErr := readJSONL(ctx, indexPath, 16<<20, true, func(record gjson.Result) error {
+			id, title := record.Get("id").String(), record.Get("thread_name").String()
+			if id != "" && title != "" {
+				titles[id] = title
+			}
+			return nil
+		})
+		if indexErr != nil && !errors.Is(indexErr, os.ErrNotExist) {
+			status = &SourceStatus{Agent: "codex", Path: indexPath, Exists: true, Errors: []string{indexErr.Error()}, ErrorCount: 1}
+			s.codexTitles = codexTitleCache{}
+		} else {
+			s.codexTitles = codexTitleCache{path: indexPath, stamp: currentStamp, titles: titles}
+		}
 	}
 	for index := range items {
 		if title := titles[items[index].ID]; title != "" {
@@ -438,18 +484,29 @@ func generation(path string) int {
 }
 
 func (s *Service) summary(ctx context.Context, agent, root, path string) (Session, error) {
-	info, err := os.Stat(path)
-	if err != nil {
-		return Session{}, err
+	return s.summaryWithInfo(ctx, agent, root, path, nil)
+}
+
+func (s *Service) summaryWithInfo(ctx context.Context, agent, root, path string, info fs.FileInfo) (Session, error) {
+	if info == nil {
+		var err error
+		info, err = os.Stat(path)
+		if err != nil {
+			return Session{}, err
+		}
 	}
 	cacheKey := key(agent, path, "")
 	if agent == "dsh" {
 		cacheKey = key(agent, filepath.Dir(path), "")
 	}
 	s.mu.Lock()
-	cached, exists := s.summaries[cacheKey]
+	cached, exists := s.sessions[cacheKey]
 	s.mu.Unlock()
 	if exists && cached.Source == path && cached.fingerprint == stamp(info) {
+		// 索引标题在扫描末尾覆盖；缓存仍保留文件标题，使索引删除或改名立即生效。
+		if agent == "codex" {
+			cached.Title = cached.sourceTitle
+		}
 		return cached, nil
 	}
 	if err := agentpaths.Within(root, path); err != nil {
@@ -511,6 +568,7 @@ func (s *Service) summary(ctx context.Context, agent, root, path string) (Sessio
 	if item.ID == "" {
 		return Session{}, fmt.Errorf("会话记录缺少 ID")
 	}
+	item.sourceTitle = item.Title
 	switch agent {
 	case "claude":
 		item.Resume = "claude --resume " + quote(item.ID)
@@ -612,14 +670,18 @@ func (s *Service) loadRevision(ctx context.Context, id, previous string, backgro
 		if err != nil {
 			return nil, err
 		}
+		previousSource := item.Source
 		for _, entry := range entries {
 			if !entry.IsDir() && generation(entry.Name()) > generation(item.Source) {
 				item.Source = filepath.Join(filepath.Dir(item.Source), entry.Name())
 			}
 		}
-		s.mu.Lock()
-		s.sessions[id] = item
-		s.mu.Unlock()
+		if item.Source != previousSource {
+			item.fingerprint = ""
+			s.mu.Lock()
+			s.sessions[id] = item
+			s.mu.Unlock()
+		}
 	}
 	if err := agentpaths.Within(item.root, item.Source); err != nil {
 		return nil, err
@@ -644,8 +706,12 @@ func (s *Service) loadRevision(ctx context.Context, id, previous string, backgro
 		return nil, failed.err
 	}
 	s.mu.Lock()
+	now := time.Now()
+	s.evictExpiredCacheLocked(now)
 	for _, cached := range s.cache {
 		if item.schema != "legacy" && cached.session.Key == id && cached.revision == revision {
+			cached.lastAccess = now
+			s.rescheduleCacheTimerLocked()
 			s.mu.Unlock()
 			return cached, nil
 		}
@@ -705,18 +771,72 @@ func (s *Service) loadRevision(ctx context.Context, id, previous string, backgro
 	}
 	if loaded.bytes <= maxCacheBytes {
 		s.mu.Lock()
+		now := time.Now()
+		loaded.lastAccess = now
+		s.evictExpiredCacheLocked(now)
 		kept := []*transcript{loaded}
 		size := loaded.bytes
 		for _, cached := range s.cache {
-			if cached.session.Key != id && size+cached.bytes <= maxCacheBytes && len(kept) < 4 {
+			if cached.session.Key != id && size+cached.bytes <= maxCacheBytes && len(kept) < maxCacheEntries {
 				kept = append(kept, cached)
 				size += cached.bytes
 			}
 		}
 		s.cache = kept
+		s.rescheduleCacheTimerLocked()
 		s.mu.Unlock()
 	}
 	return loaded, nil
+}
+
+func (s *Service) evictExpiredCacheLocked(now time.Time) {
+	if len(s.cache) == 0 {
+		s.stopCacheTimerLocked()
+		return
+	}
+	cutoff := now.Add(-cacheIdleTTL)
+	kept := s.cache[:0]
+	for _, cached := range s.cache {
+		if cached.lastAccess.After(cutoff) {
+			kept = append(kept, cached)
+		}
+	}
+	if len(kept) == 0 {
+		s.cache = nil
+	} else {
+		s.cache = kept
+	}
+	s.rescheduleCacheTimerLocked()
+}
+
+func (s *Service) stopCacheTimerLocked() {
+	if s.cacheTimer != nil {
+		s.cacheTimer.Stop()
+		s.cacheTimer = nil
+	}
+}
+
+func (s *Service) rescheduleCacheTimerLocked() {
+	if len(s.cache) == 0 {
+		s.stopCacheTimerLocked()
+		return
+	}
+	earliest := s.cache[0].lastAccess
+	for _, cached := range s.cache[1:] {
+		if cached.lastAccess.Before(earliest) {
+			earliest = cached.lastAccess
+		}
+	}
+	wait := time.Until(earliest.Add(cacheIdleTTL))
+	if wait < time.Millisecond {
+		wait = time.Millisecond
+	}
+	s.stopCacheTimerLocked()
+	s.cacheTimer = time.AfterFunc(wait, func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.evictExpiredCacheLocked(time.Now())
+	})
 }
 
 func (s *Service) Page(ctx context.Context, id, expected string, offset, limit int) (Page, error) {

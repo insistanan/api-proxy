@@ -173,6 +173,7 @@ func (s *Store) cleanupTable(target cleanupTarget, cutoff int64, table int) (boo
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.clearDeltaBasesLocked()
 	if until := s.cleanupSkipUntil[table]; !until.IsZero() && time.Now().Before(until) {
 		return false, 0, nil
 	}

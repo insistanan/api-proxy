@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"time"
 	"unicode/utf8"
 )
 
@@ -28,7 +29,74 @@ const (
 
 	bodyEncodingRaw  = ""
 	bodyEncodingGzip = "gzip"
+
+	maxDeltaBaseCache = 2
+	deltaBaseIdleTTL  = 15 * time.Second
 )
+
+type cachedDeltaBase struct {
+	requestID string
+	hash      string
+	body      string
+}
+
+func (s *Store) rememberDeltaBaseLocked(requestID, hash, body string) {
+	if s == nil || requestID == "" || hash == "" || len(body) < minDeltaBaseBytes || len(body) > 1<<20 {
+		return
+	}
+	for i := range s.deltaBases {
+		if s.deltaBases[i].requestID == requestID {
+			s.deltaBases[i] = cachedDeltaBase{requestID: requestID, hash: hash, body: body}
+			return
+		}
+	}
+	if len(s.deltaBases) >= maxDeltaBaseCache {
+		copy(s.deltaBases, s.deltaBases[1:])
+		s.deltaBases[len(s.deltaBases)-1] = cachedDeltaBase{requestID: requestID, hash: hash, body: body}
+		return
+	}
+	s.deltaBases = append(s.deltaBases, cachedDeltaBase{requestID: requestID, hash: hash, body: body})
+}
+
+func (s *Store) lookupDeltaBaseLocked(requestID string) (string, string, bool) {
+	if s == nil || requestID == "" {
+		return "", "", false
+	}
+	for i := len(s.deltaBases) - 1; i >= 0; i-- {
+		if s.deltaBases[i].requestID == requestID {
+			cached := s.deltaBases[i]
+			copy(s.deltaBases[i:], s.deltaBases[i+1:])
+			s.deltaBases[len(s.deltaBases)-1] = cachedDeltaBase{}
+			s.deltaBases = s.deltaBases[:len(s.deltaBases)-1]
+			return cached.hash, cached.body, true
+		}
+	}
+	return "", "", false
+}
+
+func (s *Store) clearDeltaBases() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.clearDeltaBasesLocked()
+	s.mu.Unlock()
+}
+
+func (s *Store) clearDeltaBasesLocked() {
+	clear(s.deltaBases)
+	s.deltaBases = nil
+}
+
+func (s *Store) hasDeltaBases() bool {
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	has := len(s.deltaBases) > 0
+	s.mu.Unlock()
+	return has
+}
 
 // bodyDelta 描述一条正文相对基准正文的公共前后缀（按 rune 计）。
 type bodyDelta struct {
@@ -273,13 +341,17 @@ type bodyRecord struct {
 
 // buildBodyRecord 决定大正文的入库形态：与同请求客户端正文高度重合时只存中间段，再按长度压缩。
 // 完整正文沿用全文哈希继续按内容去重；差分行的键由基准、边界和中间段原文决定，与压缩结果无关。
-func buildBodyRecord(ctx context.Context, tx *sql.Tx, traffic TrafficLog, fullHash string) (bodyRecord, error) {
+func buildBodyRecord(ctx context.Context, tx *sql.Tx, store *Store, traffic TrafficLog, fullHash string) (bodyRecord, error) {
 	record := bodyRecord{hash: fullHash}
 	payload := []byte(traffic.Body)
 	if traffic.Phase == PhaseUpstreamRequest {
-		baseHash, baseBody, found, err := loadDeltaBase(ctx, tx, traffic.RequestID)
-		if err != nil {
-			return bodyRecord{}, err
+		baseHash, baseBody, found := store.lookupDeltaBaseLocked(traffic.RequestID)
+		var err error
+		if !found {
+			baseHash, baseBody, found, err = loadDeltaBase(ctx, tx, traffic.RequestID)
+			if err != nil {
+				return bodyRecord{}, err
+			}
 		}
 		if found {
 			if delta, middle, ok := sharedBodyDelta(baseBody, traffic.Body); ok {

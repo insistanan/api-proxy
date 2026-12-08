@@ -1,6 +1,8 @@
 // Package history 查询本机 Agent 历史，并提供带预览及备份的会话删除；不参与网关用量账本。
 package history
 
+import "time"
+
 type Session struct {
 	Key          string `json:"key"`
 	Agent        string `json:"agent"`
@@ -16,6 +18,7 @@ type Session struct {
 	root         string
 	schema       string
 	fingerprint  string
+	sourceTitle  string
 }
 
 type SourceStatus struct {
@@ -76,10 +79,11 @@ type Page struct {
 }
 
 type transcript struct {
-	session  Session
-	revision string
-	messages []Message
-	turns    []Turn
-	notices  []string
-	bytes    int
+	session    Session
+	revision   string
+	messages   []Message
+	turns      []Turn
+	notices    []string
+	bytes      int
+	lastAccess time.Time
 }

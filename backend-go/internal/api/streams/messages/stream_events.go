@@ -22,6 +22,13 @@ import (
 
 // 还原器可能一次释放多个 SSE 事件，只记录成功写给客户端的文本与思考块。
 func (ctx *Context) trackDeliveredBlocks(events string) {
+	// 绝大多数流事件是 content_block_delta；不含生命周期关键字时直接跳过逐行解析。
+	if !strings.Contains(events, "content_block_start") &&
+		!strings.Contains(events, "content_block_stop") &&
+		!strings.Contains(events, "message_stop") &&
+		!strings.Contains(events, `\u`) {
+		return
+	}
 	for _, line := range strings.Split(events, "\n") {
 		payload, ok := codec.ParseSSEDataLine(line)
 		if !ok {

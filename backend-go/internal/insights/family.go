@@ -21,14 +21,14 @@ type familyRule struct {
 var modelFamilies = []familyRule{
 	{"deepseek", "DeepSeek", "大肥鱼", []string{"deepseek"}},
 	{"gpt", "GPT", "龙王", []string{"gpt", "chatgpt", "o1", "o3", "o4", "codex"}},
-	{"claude", "Claude", "小C", []string{"claude"}},
+	{"claude", "Claude", "克老师", []string{"claude"}},
 	{"gemini", "Gemini", "咕咕嘎嘎", []string{"gemini"}},
 	{"qwen", "Qwen", "千问大小姐", []string{"qwen", "qwq"}},
-	{"kimi", "Kimi", "月神", []string{"kimi", "moonshot"}},
+	{"kimi", "Kimi", "小月饼", []string{"kimi", "moonshot"}},
 	{"glm", "GLM", "小狐狸", []string{"glm", "chatglm", "zhipu"}},
-	{"grok", "Grok", "小G娘", []string{"grok"}},
-	{"doubao", "Doubao", "糖宝", []string{"doubao", "seed"}},
-	{"minimax", "MiniMax", "小章鱼", []string{"minimax", "abab"}},
+	{"grok", "Grok", "格格", []string{"grok"}},
+	{"doubao", "Doubao", "糖包", []string{"doubao", "seed"}},
+	{"minimax", "MiniMax", "小小大大", []string{"minimax", "abab"}},
 }
 
 func IdentifyModelFamily(model string) (ModelFamily, error) {

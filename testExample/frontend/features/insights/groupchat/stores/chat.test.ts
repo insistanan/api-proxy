@@ -25,7 +25,7 @@ describe('群消息状态', () => {
       .mockResolvedValueOnce({ messages: [{ ...message(2, 'system'), memberKey: '', content: '小G娘加入了群聊' }], updates: [] })
     const people = vi.spyOn(groupchat, 'members').mockResolvedValue({ members: [] })
     vi.spyOn(groupchat, 'jobs').mockResolvedValue({ jobs: [] })
-    vi.spyOn(insightsSettings, 'get').mockResolvedValue({ review: { autoEnabled: false, model: '' }, groupChat: { enabled: true, timedSpeech: true, dailyCallLimit: 60, intervalMinutes: 30 } })
+    vi.spyOn(insightsSettings, 'get').mockResolvedValue({ fallbackProtocol: '', review: { autoEnabled: false, model: '' }, groupChat: { enabled: true, timedSpeech: true, dailyCallLimit: 60, intervalMinutes: 30 } })
     vi.spyOn(insightsSettings, 'status').mockResolvedValue({ sessions: 0, userTurns: 0, today: { chatCalls: 0, backgroundCalls: 0 }, runningReviewTask: '', runningChatRound: '', runningBackgrounds: 0, extraction: { requestLogsEnabled: true, running: false, lastRunAt: 0, lastSuccessAt: 0, lastError: '' } })
     const store = useGroupchatStore()
     await store.poll()
@@ -46,7 +46,7 @@ describe('群消息状态', () => {
       .mockResolvedValueOnce({ messages: [message(3)], updates: [] })
     vi.spyOn(groupchat, 'members').mockResolvedValue({ members: [] })
     vi.spyOn(groupchat, 'jobs').mockResolvedValue({ jobs: [] })
-    vi.spyOn(insightsSettings, 'get').mockResolvedValue({ review: { autoEnabled: false, model: '' }, groupChat: { enabled: true, timedSpeech: true, dailyCallLimit: 60, intervalMinutes: 30 } })
+    vi.spyOn(insightsSettings, 'get').mockResolvedValue({ fallbackProtocol: '', review: { autoEnabled: false, model: '' }, groupChat: { enabled: true, timedSpeech: true, dailyCallLimit: 60, intervalMinutes: 30 } })
     vi.spyOn(insightsSettings, 'status').mockResolvedValue({ sessions: 0, userTurns: 0, today: { chatCalls: 0, backgroundCalls: 0 }, runningReviewTask: '', runningChatRound: '', runningBackgrounds: 0, extraction: { requestLogsEnabled: true, running: false, lastRunAt: 0, lastSuccessAt: 0, lastError: '' } })
     const store = useGroupchatStore()
     await store.refresh(); await store.refresh()
@@ -64,7 +64,7 @@ describe('群消息状态', () => {
     vi.spyOn(groupchat, 'messages').mockImplementation((_query, requestSignal) => { signal = requestSignal; return new Promise(done => { resolve = done }) })
     vi.spyOn(groupchat, 'members').mockResolvedValue({ members: [] })
     vi.spyOn(groupchat, 'jobs').mockResolvedValue({ jobs: [] })
-    vi.spyOn(insightsSettings, 'get').mockResolvedValue({ review: { autoEnabled: false, model: '' }, groupChat: { enabled: true, timedSpeech: true, dailyCallLimit: 60, intervalMinutes: 30 } })
+    vi.spyOn(insightsSettings, 'get').mockResolvedValue({ fallbackProtocol: '', review: { autoEnabled: false, model: '' }, groupChat: { enabled: true, timedSpeech: true, dailyCallLimit: 60, intervalMinutes: 30 } })
     vi.spyOn(insightsSettings, 'status').mockResolvedValue({ sessions: 0, userTurns: 0, today: { chatCalls: 0, backgroundCalls: 0 }, runningReviewTask: '', runningChatRound: '', runningBackgrounds: 0, extraction: { requestLogsEnabled: true, running: false, lastRunAt: 0, lastSuccessAt: 0, lastError: '' } })
     const store = useGroupchatStore(); const pending = store.refresh()
     auth.setApiKey('second'); await nextTick()
@@ -80,10 +80,10 @@ describe('群消息状态', () => {
       .mockResolvedValueOnce({ messages: [message(2)], updates: [] })
     vi.spyOn(groupchat, 'members').mockResolvedValue({ members: [] })
     vi.spyOn(groupchat, 'jobs').mockResolvedValue({ jobs: [] })
-    const getSettings = vi.spyOn(insightsSettings, 'get').mockResolvedValue({ review: { autoEnabled: false, model: '' }, groupChat: { enabled: true, timedSpeech: true, dailyCallLimit: 60, intervalMinutes: 30 } })
+    const getSettings = vi.spyOn(insightsSettings, 'get').mockResolvedValue({ fallbackProtocol: '', review: { autoEnabled: false, model: '' }, groupChat: { enabled: true, timedSpeech: true, dailyCallLimit: 60, intervalMinutes: 30 } })
     vi.spyOn(insightsSettings, 'status').mockResolvedValue({ sessions: 0, userTurns: 0, today: { chatCalls: 0, backgroundCalls: 0 }, runningReviewTask: '', runningChatRound: '', runningBackgrounds: 0, extraction: { requestLogsEnabled: true, running: false, lastRunAt: 0, lastSuccessAt: 0, lastError: '' } })
     const store = useGroupchatStore()
-    store.settings = { review: { autoEnabled: false, model: '' }, groupChat: { enabled: false, timedSpeech: true, dailyCallLimit: 60, intervalMinutes: 30 } }
+    store.settings = { fallbackProtocol: '', review: { autoEnabled: false, model: '' }, groupChat: { enabled: false, timedSpeech: true, dailyCallLimit: 60, intervalMinutes: 30 } }
     const first = store.poll() // 非全量轮询（settings 已有）
     const queued = store.refresh() // 用户保存设置后触发全量刷新
     resolveFirst({ messages: [message(1)], updates: [] })

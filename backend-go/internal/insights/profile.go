@@ -135,9 +135,9 @@ func (s *Service) generateProfile(ctx context.Context, previous Profile) error {
 	if err != nil {
 		return err
 	}
-	model := s.settings().Review.Model
-	if model == "" {
-		model, err = s.selectModel(ctx)
+	selection := ModelSelection{Model: s.settings().Review.Model}
+	if selection.Model == "" {
+		selection, err = s.selectModel(ctx)
 		if err != nil {
 			return err
 		}
@@ -146,7 +146,7 @@ func (s *Service) generateProfile(ctx context.Context, previous Profile) error {
 	if err != nil {
 		return err
 	}
-	result, err := s.text(ctx, TextRequest{Model: model, System: system, Input: s.redact(string(input)), APIType: "insights_profile", ReasoningEffort: "high", TimeoutSecs: 300, MaxTokens: 8192})
+	result, err := s.text(ctx, TextRequest{Model: selection.Model, Kind: selection.Kind, System: system, Input: s.redact(string(input)), APIType: "insights_profile", ReasoningEffort: "high", TimeoutSecs: 300, MaxTokens: 8192})
 	if err != nil {
 		return err
 	}

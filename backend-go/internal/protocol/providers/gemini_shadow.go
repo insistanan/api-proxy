@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sync"
+	"time"
 )
 
 const geminiSynthesizedIDPrefix = "gemini_synth_"
@@ -36,9 +37,12 @@ type geminiShadowStore struct {
 	mu          sync.Mutex
 	maxSessions int
 	maxBytes    int
+	idleTTL     time.Duration
 	usedBytes   int
 	order       []geminiShadowKey
 	sessions    map[geminiShadowKey][]json.RawMessage
+	lastAccess  map[geminiShadowKey]time.Time
+	idleTimer   *time.Timer
 	persistence GeminiShadowPersistence
 }
 
@@ -48,7 +52,8 @@ type GeminiShadowPersistence interface {
 	AppendGeminiShadow(context.Context, string, string, json.RawMessage) error
 }
 
-var defaultGeminiShadowStore = newGeminiShadowStore(200, 32<<20)
+// 签名历史已持久化到 conversations.db，内存只保留少量热会话并在空闲后释放。
+var defaultGeminiShadowStore = newGeminiShadowStore(64, 4<<20, 15*time.Minute)
 
 func BindGeminiShadowPersistence(persistence GeminiShadowPersistence) {
 	s := defaultGeminiShadowStore
@@ -56,14 +61,21 @@ func BindGeminiShadowPersistence(persistence GeminiShadowPersistence) {
 	defer s.mu.Unlock()
 	s.persistence = persistence
 	s.sessions = make(map[geminiShadowKey][]json.RawMessage)
+	s.lastAccess = make(map[geminiShadowKey]time.Time)
 	s.order = nil
 	s.usedBytes = 0
+	s.stopIdleTimerLocked()
 }
 
-func newGeminiShadowStore(maxSessions, maxBytes int) *geminiShadowStore {
+func newGeminiShadowStore(maxSessions, maxBytes int, idleTTL ...time.Duration) *geminiShadowStore {
+	ttl := time.Duration(0)
+	if len(idleTTL) > 0 {
+		ttl = idleTTL[0]
+	}
 	return &geminiShadowStore{
-		maxSessions: maxSessions, maxBytes: maxBytes,
-		sessions: make(map[geminiShadowKey][]json.RawMessage),
+		maxSessions: maxSessions, maxBytes: maxBytes, idleTTL: ttl,
+		sessions:   make(map[geminiShadowKey][]json.RawMessage),
+		lastAccess: make(map[geminiShadowKey]time.Time),
 	}
 }
 
@@ -74,6 +86,7 @@ func (s *geminiShadowStore) Get(ctx context.Context, providerID string, sessionI
 	key := geminiShadowKey{ProviderID: providerID, SessionID: sessionID}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.evictExpiredLocked(time.Now())
 
 	encoded, found := s.sessions[key]
 	if !found && s.persistence != nil {
@@ -115,6 +128,7 @@ func (s *geminiShadowStore) Record(ctx context.Context, providerID string, sessi
 	key := geminiShadowKey{ProviderID: providerID, SessionID: sessionID}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.evictExpiredLocked(time.Now())
 
 	if s.persistence != nil {
 		if err := s.persistence.AppendGeminiShadow(ctx, providerID, sessionID, encoded); err != nil {
@@ -144,6 +158,11 @@ func (s *geminiShadowStore) touchLocked(key geminiShadowKey) {
 		}
 	}
 	s.order = append(s.order, key)
+	if s.lastAccess == nil {
+		s.lastAccess = make(map[geminiShadowKey]time.Time)
+	}
+	s.lastAccess[key] = time.Now()
+	s.rescheduleIdleTimerLocked()
 }
 
 func (s *geminiShadowStore) pruneLocked() {
@@ -152,7 +171,54 @@ func (s *geminiShadowStore) pruneLocked() {
 		s.order = s.order[1:]
 		s.usedBytes -= shadowBytes(oldest, s.sessions[oldest])
 		delete(s.sessions, oldest)
+		delete(s.lastAccess, oldest)
 	}
+	s.rescheduleIdleTimerLocked()
+}
+
+func (s *geminiShadowStore) evictExpiredLocked(now time.Time) {
+	if s.idleTTL <= 0 || len(s.order) == 0 {
+		return
+	}
+	cutoff := now.Add(-s.idleTTL)
+	for len(s.order) > 0 {
+		oldest := s.order[0]
+		if accessed, ok := s.lastAccess[oldest]; ok && accessed.After(cutoff) {
+			break
+		}
+		s.order = s.order[1:]
+		s.usedBytes -= shadowBytes(oldest, s.sessions[oldest])
+		delete(s.sessions, oldest)
+		delete(s.lastAccess, oldest)
+	}
+	s.rescheduleIdleTimerLocked()
+}
+
+func (s *geminiShadowStore) stopIdleTimerLocked() {
+	if s.idleTimer != nil {
+		s.idleTimer.Stop()
+		s.idleTimer = nil
+	}
+}
+
+func (s *geminiShadowStore) rescheduleIdleTimerLocked() {
+	if s.idleTTL <= 0 || len(s.order) == 0 {
+		s.stopIdleTimerLocked()
+		return
+	}
+	wait := s.idleTTL
+	if accessed, ok := s.lastAccess[s.order[0]]; ok {
+		wait = time.Until(accessed.Add(s.idleTTL))
+		if wait < time.Millisecond {
+			wait = time.Millisecond
+		}
+	}
+	s.stopIdleTimerLocked()
+	s.idleTimer = time.AfterFunc(wait, func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.evictExpiredLocked(time.Now())
+	})
 }
 
 func shadowBytes(key geminiShadowKey, turns []json.RawMessage) int {

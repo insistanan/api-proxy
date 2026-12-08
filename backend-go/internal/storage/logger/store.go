@@ -25,7 +25,7 @@ const (
 )
 
 const (
-	maxQueuedLogBytes    = 32 << 20
+	maxQueuedLogBytes    = 16 << 20
 	maxWriteBatchBytes   = 2 << 20
 	maxWriteBatchEntries = 256
 	logWriteTimeout      = 5 * time.Second
@@ -93,6 +93,11 @@ type Store struct {
 	bodyCleanupBatch     int
 	bodyCleanupSkipUntil time.Time
 	bodyCleanupError     error
+
+	// 短期缓存刚落库的 client_request 原文（最多 2 条，空闲 15 秒自动清空），
+	// 让紧随其后的 upstream_request 差分直接命中内存，避免刚压完立刻从 SQLite 读出解压。
+	// 只在持有 s.mu 时访问。
+	deltaBases []cachedDeltaBase
 }
 
 func logDatabaseURI(path string) (string, error) {
@@ -276,7 +281,8 @@ func openWithPolicy(path string, provider func() StoragePolicy) (*Store, error) 
 		return nil, err
 	}
 	writeMode, readMode := "rwc", "ro"
-	pragmas := "&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=busy_timeout(3000)"
+	// 与其他业务库统一页缓存预算，避免多连接各自持有默认 2 MiB 页缓存。
+	pragmas := "&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=busy_timeout(3000)&_pragma=cache_size(-512)"
 	if path == ":memory:" {
 		writeMode, readMode = "memory&cache=shared", "memory&cache=shared"
 	} else {
@@ -297,7 +303,7 @@ func openWithPolicy(path string, provider func() StoragePolicy) (*Store, error) 
 		_ = db.Close()
 		return nil, err
 	}
-	readDB, err := openSQLite(uri+"?mode="+readMode+"&_pragma=query_only(1)&_pragma=busy_timeout(3000)", 4)
+	readDB, err := openSQLite(uri+"?mode="+readMode+"&_pragma=query_only(1)&_pragma=busy_timeout(3000)&_pragma=cache_size(-512)", 2)
 	if err != nil {
 		_ = db.Close()
 		return nil, err
@@ -348,7 +354,7 @@ func OpenReadOnly(path string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	db, err := openSQLite(uri+"?mode=ro&_pragma=query_only(1)&_pragma=busy_timeout(3000)", 4)
+	db, err := openSQLite(uri+"?mode=ro&_pragma=query_only(1)&_pragma=busy_timeout(3000)&_pragma=cache_size(-512)", 2)
 	if err != nil {
 		return nil, err
 	}
@@ -433,7 +439,6 @@ func (s *Store) RecordAppLog(entry AppLog) error {
 func (s *Store) RecordTraffic(entry TrafficLog) error {
 	entry = applyCapture(entry)
 	entry = normalizeTrafficLog(entry)
-	entry.toolObservations = extractToolObservations(entry)
 	// 索引依赖生命周期 JSON；非法输入在入队前拒绝，避免永久重试阻塞后续日志。
 	if _, err := parseTrafficLifecycle(entry.Phase, entry.Body); err != nil {
 		s.reportError(err)

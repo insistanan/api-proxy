@@ -1,6 +1,7 @@
 package logbody
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"insistanan/api-proxy/internal/protocol/codec"
@@ -53,59 +54,82 @@ func PrepareBodyWithLimit(raw []byte, limit int) (body string, originalBytes int
 	if originalBytes > limit {
 		return OmittedBodyWithLimit(originalBytes, limit), originalBytes, true
 	}
-	sanitized := stripImages([]byte(codec.RedactSensitivePlaceholdersForLog(string(raw))))
+	working := raw
+	if bytes.Contains(working, []byte("MASKED_")) {
+		working = []byte(codec.RedactSensitivePlaceholdersForLog(string(working)))
+	}
+	sanitized := stripImages(working)
 	if len(sanitized) <= limit {
 		return string(sanitized), originalBytes, false
 	}
 	return string(sanitized[:limit]), originalBytes, true
 }
 
+func mayContainImagePayload(raw []byte) bool {
+	// 内联媒体必须带 data 字段、b64 字段或 data URL；转义可能隐藏这些标记。
+	return bytes.Contains(raw, []byte(`\u`)) ||
+		bytes.Contains(raw, []byte("data:")) ||
+		bytes.Contains(raw, []byte(`"data"`)) ||
+		bytes.Contains(raw, []byte("b64"))
+}
+
 func stripImages(raw []byte) []byte {
+	if !mayContainImagePayload(raw) {
+		return raw
+	}
 	var payload interface{}
 	if err := json.Unmarshal(raw, &payload); err != nil {
-		return []byte(stripImagesInText(string(raw)))
+		if replaced, did := replaceImageString(string(raw)); did {
+			return []byte(replaced)
+		}
+		return raw
 	}
-	stripImagesValue(payload)
+	if !stripImagesValue(payload) {
+		return raw
+	}
 	encoded, err := json.Marshal(payload)
 	if err != nil {
-		return []byte(stripImagesInText(string(raw)))
+		if replaced, did := replaceImageString(string(raw)); did {
+			return []byte(replaced)
+		}
+		return raw
 	}
 	return encoded
 }
 
-func stripImagesInText(text string) string {
-	if text == "" {
-		return text
-	}
-	if replaced, did := replaceImageString(text); did {
-		return replaced
-	}
-	return text
-}
-
-func stripImagesValue(value interface{}) {
+func stripImagesValue(value interface{}) bool {
+	modified := false
 	switch typed := value.(type) {
 	case []interface{}:
 		for index, item := range typed {
 			if text, ok := item.(string); ok {
 				if replaced, did := replaceImageString(text); did {
 					typed[index] = replaced
+					modified = true
 					continue
 				}
 			}
-			stripImagesValue(item)
+			if stripImagesValue(item) {
+				modified = true
+			}
 		}
 	case map[string]interface{}:
-		stripImagesObject(typed)
+		if stripImagesObject(typed) {
+			modified = true
+		}
 	}
+	return modified
 }
 
-func stripImagesObject(object map[string]interface{}) {
+func stripImagesObject(object map[string]interface{}) bool {
+	modified := false
 	if payload, ok := object["b64_json"].(string); ok && payload != "" {
 		object["b64_json"] = omittedImagePlaceholder("image", payload)
+		modified = true
 	}
 	if payload, ok := object["b64Json"].(string); ok && payload != "" {
 		object["b64Json"] = omittedImagePlaceholder("image", payload)
+		modified = true
 	}
 
 	for _, key := range []string{"inlineData", "inline_data"} {
@@ -115,6 +139,7 @@ func stripImagesObject(object map[string]interface{}) {
 		}
 		if payload, ok := nested["data"].(string); ok && payload != "" {
 			nested["data"] = omittedImagePlaceholder(firstString(nested, "mimeType", "mime_type", "mediaType", "media_type"), payload)
+			modified = true
 		}
 	}
 
@@ -123,47 +148,75 @@ func stripImagesObject(object map[string]interface{}) {
 		if strings.EqualFold(strings.TrimSpace(sourceType), "base64") {
 			if payload, ok := source["data"].(string); ok && payload != "" {
 				source["data"] = omittedImagePlaceholder(firstString(source, "media_type", "mediaType", "mimeType"), payload)
+				modified = true
 			}
 		}
 		if url, ok := source["url"].(string); ok {
 			if replaced, did := replaceImageString(url); did {
 				source["url"] = replaced
+				modified = true
 			}
 		}
 	}
 
-	replaceMappedString(object, "image_url")
+	if replaceMappedString(object, "image_url") {
+		modified = true
+	}
 	if nested, ok := object["image_url"].(map[string]interface{}); ok {
-		replaceMappedString(nested, "url")
+		if replaceMappedString(nested, "url") {
+			modified = true
+		}
 	}
-	replaceMappedString(object, "imageUrl")
+	if replaceMappedString(object, "imageUrl") {
+		modified = true
+	}
 	if nested, ok := object["imageUrl"].(map[string]interface{}); ok {
-		replaceMappedString(nested, "url")
+		if replaceMappedString(nested, "url") {
+			modified = true
+		}
 	}
-	replaceMappedString(object, "url")
+	if replaceMappedString(object, "url") {
+		modified = true
+	}
 
 	for key, child := range object {
 		if text, ok := child.(string); ok {
 			if replaced, did := replaceImageString(text); did {
 				object[key] = replaced
+				modified = true
 			}
 			continue
 		}
-		stripImagesValue(child)
+		if stripImagesValue(child) {
+			modified = true
+		}
 	}
+	return modified
 }
 
-func replaceMappedString(object map[string]interface{}, key string) {
+func replaceMappedString(object map[string]interface{}, key string) bool {
 	text, ok := object[key].(string)
 	if !ok || text == "" {
-		return
+		return false
 	}
 	if replaced, did := replaceImageString(text); did {
 		object[key] = replaced
+		return true
 	}
+	return false
+}
+
+func stripImagesInText(text string) string {
+	if replaced, changed := replaceImageString(text); changed {
+		return replaced
+	}
+	return text
 }
 
 func replaceImageString(text string) (string, bool) {
+	if !strings.Contains(text, "data:") {
+		return text, false
+	}
 	// SSE 也以 data: 开头且 JSON 内含逗号，只有图片媒体类型才是整段图片 URL。
 	if mediaType, data, ok := visionmedia.ParseImageDataURL(text); ok && strings.HasPrefix(mediaType, "image/") {
 		return omittedImagePlaceholder(mediaType, data), true

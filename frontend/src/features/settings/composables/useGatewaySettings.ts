@@ -28,7 +28,7 @@ export function useGatewaySettings(saving: Ref<boolean>, reloadRequired: Ref<boo
     { key: 'streamIdleTimeout', label: '流式空闲超时（秒）', min: 30, max: 3600 },
     { key: 'streamContentIdleTimeout', label: '正文输出空闲超时（秒，不超过流式空闲超时）', min: 30, max: 3600 },
     { key: 'maxRequestBodySizeMB', label: '请求体最大大小（MB）', min: 1, max: 1024 },
-    { key: 'historyCacheMB', label: 'Responses 历史缓存预算（MiB，0 为不缓存）', min: 16, max: 1024, allowZero: true, zeroMeaning: '不缓存' }
+    { key: 'historyCacheMB', label: 'Responses 历史缓存预算（MiB，0 为不缓存）', min: 4, max: 1024, allowZero: true, zeroMeaning: '不缓存' }
   ]
   const integerRangeRule = (min: number, max: number) => (value: unknown) => {
     const number = Number(value)

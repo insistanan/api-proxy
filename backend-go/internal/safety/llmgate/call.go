@@ -3,6 +3,7 @@ package llmgate
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -81,6 +82,7 @@ type callLogContext struct {
 	stream       bool
 	recorded     bool
 	sent         bool
+	sentErr      error
 }
 
 // Call 在选中渠道上发起单轮调用并返回完整文本。prompt 是 Claude Messages 格式的
@@ -107,6 +109,10 @@ func (c *Caller) Call(ctx context.Context, channelID string, prompt Prompt) (res
 	}
 	startedAt := time.Now()
 	defer func() {
+		// 已发送失败后遇到繁忙候选，不得被调用方当作完全未发送而退还预算。
+		if trace.sentErr != nil && errors.Is(err, upstreamcontrol.ErrBackgroundBusy) {
+			err = fmt.Errorf("内部调用已发送请求后失败: %w；后续渠道暂忙: %v", trace.sentErr, err)
+		}
 		// 选渠前失败也要有记录，不能只记成功发到上游的调用。
 		if err != nil && !trace.recorded && c.ChannelScheduler != nil {
 			if store := c.requestLogStore(); store != nil {
@@ -146,23 +152,23 @@ func (c *Caller) Call(ctx context.Context, channelID string, prompt Prompt) (res
 	}
 	callCtx, cancel := context.WithTimeout(upstreamcontrol.WithScope(ctx), time.Duration(timeout)*time.Second)
 	defer cancel()
+	kinds, err := protocolKinds(prompt.Protocol)
+	if err != nil {
+		return nil, err
+	}
+	if prompt.ChannelKind != "" {
+		if !slices.Contains(kinds, prompt.ChannelKind) {
+			return nil, fmt.Errorf("内部调用渠道类型 %q 与协议 %q 不兼容", prompt.ChannelKind, prompt.Protocol)
+		}
+		kinds = []scheduler.ChannelKind{prompt.ChannelKind}
+	}
 	if err := c.restrictResolvedModelChannels(channelID, &prompt); err != nil {
 		return nil, err
 	}
 
 	// channelID 显式指定代表用户意图：不换渠道，选不中即失败。
 	if channelID != "" {
-		var selection *SelectedChannel
-		var err error
-		if prompt.ChannelKind != "" {
-			kinds, kindErr := protocolKinds(prompt.Protocol)
-			if kindErr != nil || !slices.Contains(kinds, prompt.ChannelKind) {
-				return nil, fmt.Errorf("内部调用渠道类型 %q 与协议 %q 不兼容", prompt.ChannelKind, prompt.Protocol)
-			}
-			selection, err = pickByID(c.CfgManager, c.ChannelScheduler, channelID, prompt.Model, []scheduler.ChannelKind{prompt.ChannelKind})
-		} else {
-			selection, err = pickChannelForProtocol(callCtx, c.CfgManager, c.ChannelScheduler, channelID, prompt.Model, nil, prompt.Protocol)
-		}
+		selection, err := pickChannelForKinds(callCtx, c.CfgManager, c.ChannelScheduler, channelID, prompt.Model, nil, kinds)
 		if err != nil {
 			return nil, err
 		}
@@ -193,7 +199,7 @@ func (c *Caller) Call(ctx context.Context, channelID string, prompt Prompt) (res
 	}
 	var lastErr error
 	for range attempts {
-		selection, err := pickChannelForProtocol(callCtx, c.CfgManager, c.ChannelScheduler, "", prompt.Model, failed, prompt.Protocol)
+		selection, err := pickChannelForKinds(callCtx, c.CfgManager, c.ChannelScheduler, "", prompt.Model, failed, kinds)
 		if err != nil {
 			if lastErr != nil {
 				return nil, fmt.Errorf("%w（换渠道重试后仍失败）", lastErr)
@@ -256,15 +262,15 @@ type Prompt struct {
 	Stream          bool
 	// Protocol 为空/chat 时使用对话 API；decisions 使用原生决策格式，systemone 仅兼容旧配置。
 	Protocol string
-	// ChannelKind 限定显式渠道 ID 所属的渠道池。
+	// ChannelKind 限定入口渠道池，自动选渠及换渠重试也不得跨池。
 	ChannelKind scheduler.ChannelKind
 	// ExcludedChannels 是自动选渠时跳过的稳定渠道；仅内部调用路由使用。
 	ExcludedChannels []ChannelRef
-	// SingleChannel 禁止自动换渠；用于历史渠道第一跳。
+	// SingleChannel 限制自动选渠只尝试一个渠道。
 	SingleChannel bool
 	// OverrideModel 允许审批配置显式覆盖渠道默认模型，不改变助手原有模型优先级。
 	OverrideModel bool
-	// ResolvedModel 要求当前渠道配置包含该实际模型，发送时跳过渠道映射。
+	// ResolvedModel 发送时跳过渠道映射；指定入口池的自动选渠按实际模型正常选组和兜底。
 	ResolvedModel bool
 	Decision      *DecisionQuestion
 }
@@ -321,6 +327,10 @@ func (c *Caller) callOnChannel(ctx context.Context, selection *SelectedChannel, 
 	gateUpstream.ClientIdentityMode = c.CfgManager.ClientIdentityModeFor(upstream)
 	gateUpstream.DefaultModel = model
 	gateUpstream.ModelMapping = nil
+	if prompt.ReasoningEffort != "" {
+		// 后台任务显式指定的强度不能被所选渠道的默认强度降档。
+		gateUpstream.ReasoningEffort = prompt.ReasoningEffort
+	}
 
 	var body []byte
 	var buildRequest func(context.Context, *config.UpstreamConfig, string, []byte) (*http.Request, error)
@@ -390,6 +400,9 @@ func (c *Caller) callOnChannel(ctx context.Context, selection *SelectedChannel, 
 			result, attemptErr := c.sendRequest(convertResponse, selection, upstreamCopy, trace, attemptID, model, baseURL, apiKey, request, attemptStart, attempt > 0)
 			if attemptErr == nil {
 				return result, nil
+			}
+			if trace.sent {
+				trace.sentErr = attemptErr
 			}
 			lastErr = attemptErr
 			if upstreamcontrol.IsLocalError(attemptErr) {

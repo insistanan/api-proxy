@@ -7,6 +7,8 @@ import (
 	"insistanan/api-proxy/internal/protocol/codec"
 	"net/http"
 	"strings"
+
+	"github.com/tidwall/gjson"
 )
 
 // SubagentMarker 是 Claude Code 子代理请求中的标识符。
@@ -31,44 +33,37 @@ func ClassifyRequest(
 	compactDetection bool,
 	subagentDetection bool,
 ) CopilotClassification {
-	if len(bodyBytes) == 0 {
+	if len(bodyBytes) == 0 || !gjson.ValidBytes(bodyBytes) {
 		return CopilotClassification{
 			Initiator: "user",
 		}
 	}
 
-	var payload map[string]interface{}
-	decoder := json.NewDecoder(bytes.NewReader(bodyBytes))
-	decoder.UseNumber()
-	if err := decoder.Decode(&payload); err != nil {
+	root := gjson.ParseBytes(bodyBytes)
+	if !root.IsObject() {
 		return CopilotClassification{Initiator: "user"}
 	}
 
-	isCompact := compactDetection && isCompactRequest(payload)
-	isSubagent := subagentDetection && detectSubagent(payload)
+	messagesVal := lastTopLevelField(root, "messages")
+	var msgElems []gjson.Result
+	if messagesVal.IsArray() {
+		msgElems = messagesVal.Array()
+	}
 
-	rawMessages, exists := payload["messages"]
-	if !exists {
+	isCompact := compactDetection && isCompactRequestGJSON(root, msgElems)
+	isSubagent := subagentDetection && detectSubagentGJSON(msgElems)
+
+	if len(msgElems) == 0 {
 		return CopilotClassification{
 			Initiator:  "user",
-			IsWarmup:   isWarmupRequest(payload, hasAnthropicBeta, false),
+			IsWarmup:   isWarmupRequestGJSON(root, hasAnthropicBeta, false),
 			IsCompact:  false,
 			IsSubagent: isSubagent,
 		}
 	}
 
-	messagesSlice, ok := rawMessages.([]interface{})
-	if !ok || len(messagesSlice) == 0 {
-		return CopilotClassification{
-			Initiator:  "user",
-			IsWarmup:   isWarmupRequest(payload, hasAnthropicBeta, false),
-			IsCompact:  false,
-			IsSubagent: isSubagent,
-		}
-	}
-
-	lastMsg, ok := messagesSlice[len(messagesSlice)-1].(map[string]interface{})
-	if !ok {
+	lastMsg := msgElems[len(msgElems)-1]
+	if !lastMsg.IsObject() {
 		return CopilotClassification{
 			Initiator:  "user",
 			IsCompact:  isCompact,
@@ -76,8 +71,7 @@ func ClassifyRequest(
 		}
 	}
 
-	role, _ := lastMsg["role"].(string)
-	if role != "user" {
+	if lastMsg.Get("role").Str != "user" {
 		initiator := "user"
 		if isSubagent {
 			initiator = "agent"
@@ -92,22 +86,15 @@ func ClassifyRequest(
 
 	// 最后一条为 user 消息：检查是否为纯用户发起
 	isUserInitiated := true
-	if rawContent, hasContent := lastMsg["content"]; hasContent {
-		if blocks, ok := rawContent.([]interface{}); ok {
-			// 只要含有 tool_result 就归为 agent 工具续写
-			hasToolResult := false
-			for _, rawBlock := range blocks {
-				if bMap, ok := rawBlock.(map[string]interface{}); ok {
-					if bType, _ := bMap["type"].(string); bType == "tool_result" {
-						hasToolResult = true
-						break
-					}
-				}
-			}
-			if hasToolResult {
+	if content := lastMsg.Get("content"); content.IsArray() {
+		// 只要含有 tool_result 就归为 agent 工具续写
+		content.ForEach(func(_, block gjson.Result) bool {
+			if block.IsObject() && block.Get("type").Str == "tool_result" {
 				isUserInitiated = false
+				return false
 			}
-		}
+			return true
+		})
 	}
 
 	initiator := "user"
@@ -117,115 +104,99 @@ func ClassifyRequest(
 
 	return CopilotClassification{
 		Initiator:  initiator,
-		IsWarmup:   initiator == "user" && isWarmupRequest(payload, hasAnthropicBeta, isCompact),
+		IsWarmup:   initiator == "user" && isWarmupRequestGJSON(root, hasAnthropicBeta, isCompact),
 		IsCompact:  isCompact,
 		IsSubagent: isSubagent,
 	}
 }
 
-func isWarmupRequest(payload map[string]interface{}, hasAnthropicBeta bool, isCompact bool) bool {
+func isWarmupRequestGJSON(root gjson.Result, hasAnthropicBeta bool, isCompact bool) bool {
 	if !hasAnthropicBeta || isCompact {
 		return false
 	}
-	rawTools, exists := payload["tools"]
-	if !exists {
+	tools := lastTopLevelField(root, "tools")
+	if !tools.Exists() {
 		return true
 	}
-	toolsSlice, ok := rawTools.([]interface{})
-	return !ok || len(toolsSlice) == 0
+	return !tools.IsArray() || len(tools.Array()) == 0
 }
 
-func isCompactRequest(payload map[string]interface{}) bool {
+func isCompactRequestGJSON(root gjson.Result, msgElems []gjson.Result) bool {
 	// 信号 1: 专用 system prompt 前缀
-	systemText := extractSystemText(payload)
+	systemText := extractSystemTextGJSON(lastTopLevelField(root, "system"))
 	if strings.HasPrefix(systemText, "You are a helpful AI assistant tasked with summarizing conversations") {
 		return true
 	}
 
 	// 信号 2 & 3: 检查最后一条用户消息中的机器生成特征
-	rawMessages, exists := payload["messages"]
-	if !exists {
+	if len(msgElems) == 0 {
 		return false
 	}
-	messagesSlice, ok := rawMessages.([]interface{})
-	if !ok || len(messagesSlice) == 0 {
+	lastMsg := msgElems[len(msgElems)-1]
+	if !lastMsg.IsObject() || lastMsg.Get("role").Str != "user" {
 		return false
 	}
-
-	lastMsg, ok := messagesSlice[len(messagesSlice)-1].(map[string]interface{})
-	if !ok {
-		return false
-	}
-	if role, _ := lastMsg["role"].(string); role != "user" {
-		return false
-	}
-
-	msgText := extractTextFromMessage(lastMsg)
+	msgText := extractTextFromMessageGJSON(lastMsg)
 	if strings.Contains(msgText, "CRITICAL: Respond with TEXT ONLY. Do NOT call any tools.") {
 		return true
 	}
 	if strings.Contains(msgText, "Pending Tasks:") && strings.Contains(msgText, "Current Work:") {
 		return true
 	}
-
 	return false
 }
 
-func detectSubagent(payload map[string]interface{}) bool {
-	rawMessages, exists := payload["messages"]
-	if !exists {
+func detectSubagentGJSON(msgElems []gjson.Result) bool {
+	if len(msgElems) == 0 {
 		return false
 	}
-	messagesSlice, ok := rawMessages.([]interface{})
-	if !ok || len(messagesSlice) == 0 {
+	firstMsg := msgElems[0]
+	if !firstMsg.IsObject() {
 		return false
 	}
-	firstMsg, ok := messagesSlice[0].(map[string]interface{})
-	if !ok {
-		return false
-	}
-	return strings.Contains(extractTextFromMessage(firstMsg), SubagentMarker)
+	return strings.Contains(extractTextFromMessageGJSON(firstMsg), SubagentMarker)
 }
 
-func extractSystemText(payload map[string]interface{}) string {
-	rawSystem, exists := payload["system"]
-	if !exists {
+func extractSystemTextGJSON(system gjson.Result) string {
+	if !system.Exists() {
 		return ""
 	}
-	if str, ok := rawSystem.(string); ok {
-		return str
+	if system.Type == gjson.String {
+		return system.Str
 	}
-	if slice, ok := rawSystem.([]interface{}); ok {
+	if system.IsArray() {
 		var sb strings.Builder
-		for _, rawBlock := range slice {
-			if bMap, ok := rawBlock.(map[string]interface{}); ok {
-				if text, ok := bMap["text"].(string); ok {
-					sb.WriteString(text)
+		system.ForEach(func(_, block gjson.Result) bool {
+			if block.IsObject() {
+				if text := block.Get("text"); text.Type == gjson.String {
+					sb.WriteString(text.Str)
 				}
 			}
-		}
+			return true
+		})
 		return sb.String()
 	}
 	return ""
 }
 
-func extractTextFromMessage(msg map[string]interface{}) string {
-	rawContent, exists := msg["content"]
-	if !exists {
+func extractTextFromMessageGJSON(msg gjson.Result) string {
+	content := msg.Get("content")
+	if !content.Exists() {
 		return ""
 	}
-	if str, ok := rawContent.(string); ok {
-		return str
+	if content.Type == gjson.String {
+		return content.Str
 	}
-	if slice, ok := rawContent.([]interface{}); ok {
+	if content.IsArray() {
 		var sb strings.Builder
-		for _, rawBlock := range slice {
-			if bMap, ok := rawBlock.(map[string]interface{}); ok {
-				if text, ok := bMap["text"].(string); ok {
-					sb.WriteString(text)
+		content.ForEach(func(_, block gjson.Result) bool {
+			if block.IsObject() {
+				if text := block.Get("text"); text.Type == gjson.String {
+					sb.WriteString(text.Str)
 				}
 			}
-		}
+			return true
+		})
 		return sb.String()
 	}
 	return ""
@@ -234,7 +205,18 @@ func extractTextFromMessage(msg map[string]interface{}) string {
 // MergeToolResults 将单条 user 消息内的 [tool_result, text] 混合形态吸收合并为纯 tool_result 块，
 // 并将连续的 tool_result 用户消息合并为单条，避免 Copilot 将工具续写判定为新的计费交互。
 func MergeToolResults(requestBodyBytes []byte) ([]byte, bool) {
-	if len(requestBodyBytes) == 0 {
+	if len(requestBodyBytes) == 0 || (!bytes.Contains(requestBodyBytes, []byte("tool_result")) && !bytes.Contains(requestBodyBytes, []byte(`\u`))) {
+		return requestBodyBytes, false
+	}
+	if !gjson.ValidBytes(requestBodyBytes) {
+		return requestBodyBytes, false
+	}
+	root := gjson.ParseBytes(requestBodyBytes)
+	if !root.IsObject() {
+		return requestBodyBytes, false
+	}
+	messagesVal := lastTopLevelField(root, "messages")
+	if !messagesVal.IsArray() || !needsToolResultMergeGJSON(messagesVal) {
 		return requestBodyBytes, false
 	}
 
@@ -399,6 +381,57 @@ func isToolResultOnlyMessage(msg map[string]interface{}) bool {
 		}
 	}
 	return true
+}
+
+func needsToolResultMergeGJSON(messagesVal gjson.Result) bool {
+	prevToolResultOnly := false
+	needs := false
+	messagesVal.ForEach(func(_, msg gjson.Result) bool {
+		if !msg.IsObject() || msg.Get("role").Str != "user" {
+			prevToolResultOnly = false
+			return true
+		}
+		content := msg.Get("content")
+		if !content.IsArray() {
+			prevToolResultOnly = false
+			return true
+		}
+		toolCount := 0
+		textCount := 0
+		total := 0
+		allRecognized := true
+		content.ForEach(func(_, block gjson.Result) bool {
+			total++
+			if !block.IsObject() {
+				allRecognized = false
+				return false
+			}
+			switch block.Get("type").Str {
+			case "tool_result":
+				toolCount++
+			case "text":
+				if block.Get("text").Type == gjson.String {
+					textCount++
+				}
+			default:
+				allRecognized = false
+				return false
+			}
+			return true
+		})
+		if total > 1 && allRecognized && toolCount > 0 && textCount > 0 {
+			needs = true
+			return false
+		}
+		isToolResultOnly := total > 0 && allRecognized && toolCount == total
+		if isToolResultOnly && prevToolResultOnly {
+			needs = true
+			return false
+		}
+		prevToolResultOnly = isToolResultOnly
+		return true
+	})
+	return needs
 }
 
 // ApplyCopilotHeaders 依据分类结果设置发往 Copilot 上游的专属头部。

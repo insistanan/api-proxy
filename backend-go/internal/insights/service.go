@@ -42,8 +42,6 @@ func NewService(store *Store, text TextCaller, image ImageCaller, selector Model
 	}
 	defer sqlitedb.Rollback(tx, "Insights")
 	for _, statement := range []string{
-		`UPDATE members SET nickname='龙王' WHERE member_key='gpt' AND nickname='卷王'`,
-		`UPDATE members SET persona=REPLACE(persona,'卷王','龙王') WHERE persona LIKE '%卷王%'`,
 		`UPDATE review_tasks SET status='interrupted', error='进程退出，任务未完成' WHERE status IN ('pending','running')`,
 		`UPDATE jobs SET status='interrupted', error='进程退出，任务未完成' WHERE status IN ('pending','running')`,
 		`UPDATE chat_rounds SET status='interrupted', error='进程退出，轮次未完成' WHERE status IN ('pending','running')`,
