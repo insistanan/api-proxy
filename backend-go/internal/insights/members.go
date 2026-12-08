@@ -184,11 +184,11 @@ func (s *Service) generateAvatar(ctx context.Context, job Job) error {
 	if err != nil {
 		return err
 	}
-	input, err := json.Marshal(map[string]string{"family": member.Family, "display_name": member.DisplayName, "persona": member.Persona})
+	input, err := json.Marshal(map[string]string{"nickname": memberName(member), "family": member.Family, "display_name": member.DisplayName, "persona": member.Persona})
 	if err != nil {
 		return err
 	}
-	output, err := s.text(ctx, TextRequest{Model: member.TopModel, System: system, Input: s.redact(string(input)), APIType: "insights_avatar", TimeoutSecs: 120, MaxTokens: 1024})
+	output, err := s.text(ctx, TextRequest{Model: member.TopModel, System: system, Input: s.redact(string(input)), APIType: "insights_avatar", ReasoningEffort: "low", TimeoutSecs: 120, MaxTokens: 2048})
 	if err != nil {
 		return err
 	}

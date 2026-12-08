@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"insistanan/api-proxy/internal/infra/upstreamcontrol"
+	"insistanan/api-proxy/internal/protocol/tokenusage"
 	"insistanan/api-proxy/internal/storage/sqlitedb"
 )
 
@@ -102,6 +103,45 @@ func (s *Service) scheduleSummaries(ctx context.Context, backfill bool) error {
 	return nil
 }
 
+type summaryTurn struct {
+	Number        int    `json:"number"`
+	UserText      string `json:"userText"`
+	AssistantText string `json:"assistantText,omitempty"`
+}
+
+// summaryTurns 只保留主人与助手的对话文字，不喂工具调用、参数和底层日志，
+// 让日记更像人对一件事的回忆，而不是把接口名和报错码搬进群聊。
+func summaryTurns(turns []Turn) []summaryTurn {
+	result := make([]summaryTurn, len(turns))
+	for i, turn := range turns {
+		userText, _ := limitContext(turn.UserText, 6000)
+		assistantText, _ := limitContext(turn.AssistantText, 6000)
+		result[i] = summaryTurn{Number: turn.Number, UserText: userText, AssistantText: assistantText}
+	}
+	return result
+}
+
+func batchSummaryTurns(turns []Turn) ([][]Turn, error) {
+	batches := [][]Turn{}
+	start, tokens := 0, 0
+	for i, turn := range turns {
+		encoded, err := json.Marshal(summaryTurns([]Turn{turn})[0])
+		if err != nil {
+			return nil, err
+		}
+		cost := tokenusage.EstimateTokens(string(encoded)) + 1
+		if tokens > 0 && tokens+cost > 23000 {
+			batches = append(batches, turns[start:i])
+			start, tokens = i, 0
+		}
+		tokens += cost
+	}
+	if start < len(turns) {
+		batches = append(batches, turns[start:])
+	}
+	return batches, nil
+}
+
 func (s *Service) generateSummary(ctx context.Context, job Job) error {
 	detail, err := s.store.Session(ctx, job.Target, false)
 	if err != nil {
@@ -124,17 +164,17 @@ func (s *Service) generateSummary(ctx context.Context, job Job) error {
 	if err != nil {
 		return err
 	}
-	batches, err := batchTurns(turns)
+	batches, err := batchSummaryTurns(turns)
 	if err != nil {
 		return err
 	}
 	dropped := 0
 	for _, batch := range batches {
-		input, err := json.Marshal(map[string]any{"previous": previous, "ended": detail.Session.EndedAt > 0, "turns": promptTurns(batch)})
+		input, err := json.Marshal(map[string]any{"previous": previous, "ended": detail.Session.EndedAt > 0, "turns": summaryTurns(batch)})
 		if err != nil {
 			return err
 		}
-		result, err := s.text(ctx, TextRequest{Model: detail.Session.TopModel, System: system, Input: s.redact(string(input)), APIType: "insights_summary", SessionKey: job.Target, TimeoutSecs: 300, MaxTokens: 4096})
+		result, err := s.text(ctx, TextRequest{Model: detail.Session.TopModel, System: system, Input: s.redact(string(input)), APIType: "insights_summary", SessionKey: job.Target, ReasoningEffort: "low", TimeoutSecs: 300, MaxTokens: 4096})
 		if err != nil {
 			return err
 		}
@@ -142,8 +182,14 @@ func (s *Service) generateSummary(ctx context.Context, job Job) error {
 		if err := ParseOutput(s.redact(result.Text), &content); err != nil {
 			return err
 		}
-		if content.Goal == "" || content.Progress == "" || content.Mood == "" || content.Roasts == nil || content.Praises == nil || len(content.Roasts) > 5 || len(content.Praises) > 5 {
-			return fmt.Errorf("摘要缺少必填字段或引用超过 5 条")
+		if content.Roasts == nil {
+			content.Roasts = []SummaryQuote{}
+		}
+		if content.Praises == nil {
+			content.Praises = []SummaryQuote{}
+		}
+		if strings.TrimSpace(content.Goal) == "" || strings.TrimSpace(content.Progress) == "" || strings.TrimSpace(content.Mood) == "" || len(content.Roasts) > 3 || len(content.Praises) > 3 {
+			return fmt.Errorf("摘要缺少必填字段或引用超过 3 条")
 		}
 		switch content.Outcome {
 		case "done", "partial", "abandoned", "ongoing":
@@ -257,7 +303,25 @@ func (s *Service) generatePersona(ctx context.Context, job Job) error {
 	if err != nil {
 		return err
 	}
-	input, err := json.Marshal(map[string]any{"nickname": memberName(member), "previous": member.Persona, "summaries": summaries})
+	members, err := s.store.Members(ctx)
+	if err != nil {
+		return err
+	}
+	type peerPersona struct {
+		Nickname string `json:"nickname"`
+		Persona  string `json:"persona"`
+	}
+	others := []peerPersona{}
+	for _, peer := range members {
+		if peer.Key != member.Key && strings.TrimSpace(peer.Persona) != "" {
+			others = append(others, peerPersona{Nickname: memberName(peer), Persona: firstRunes(peer.Persona, 160)})
+		}
+	}
+	payload := map[string]any{"nickname": memberName(member), "previous": member.Persona, "summaries": chatDiaries(summaries)}
+	if len(others) > 0 {
+		payload["others"] = others
+	}
+	input, err := json.Marshal(payload)
 	if err != nil {
 		return err
 	}
@@ -265,13 +329,13 @@ func (s *Service) generatePersona(ctx context.Context, job Job) error {
 	if err != nil {
 		return err
 	}
-	result, err := s.text(ctx, TextRequest{Model: member.TopModel, System: system, Input: s.redact(string(input)), APIType: "insights_persona", TimeoutSecs: 300, MaxTokens: 4096})
+	result, err := s.text(ctx, TextRequest{Model: member.TopModel, System: system, Input: s.redact(string(input)), APIType: "insights_persona", ReasoningEffort: "low", TimeoutSecs: 300, MaxTokens: 4096})
 	if err != nil {
 		return err
 	}
 	persona := strings.TrimSpace(s.redact(result.Text))
-	if persona == "" || utf8.RuneCountInString(persona) > 2000 {
-		return fmt.Errorf("人设为空或超过 2000 字")
+	if persona == "" || utf8.RuneCountInString(persona) > 600 {
+		return fmt.Errorf("人设为空或超过 600 字")
 	}
 	tx, err := s.store.db.BeginTx(ctx, nil)
 	if err != nil {

@@ -63,20 +63,41 @@ func TestMaskKnownSkipsShortOriginalEmbeddedInIdentifier(t *testing.T) {
 	}
 }
 
-func TestMaskKnownBlocksLongOriginalEmbeddedInIdentifier(t *testing.T) {
-	vault := NewVault()
-	original := "sk-live-0123456789abcdef"
-	placeholder := registerKnown(t, vault, original)
-	text := "prefix" + original
-	if masked := vault.MaskKnown(text); masked != text {
-		t.Fatalf("阻断时不应返回已改写文本: %q", masked)
-	}
-	err := vault.Err()
-	if err == nil {
-		t.Fatal("嵌入标识符的长原值必须阻断")
-	}
-	if strings.Contains(err.Error(), original) || !strings.Contains(err.Error(), placeholder) {
-		t.Fatalf("错误应指明占位符且不含原文: %v", err)
+func TestMaskKnown_MasksLongOriginalWithWholeIdentifier(t *testing.T) {
+	const original = "sk-live-0123456789abcdef"
+	for _, text := range []string{
+		"prefix" + original,
+		original + "_suffix",
+		"文件 prefix" + original + "_suffix.txt",
+		"(" + original + ") prefix" + original + "_suffix",
+		"prefix" + original + "_" + original + "_suffix",
+	} {
+		t.Run(text, func(t *testing.T) {
+			vault := NewVault()
+			registerKnown(t, vault, original)
+			masked := vault.MaskKnown(text)
+			if err := vault.Err(); err != nil {
+				t.Fatalf("长原值应连同完整标识符一起脱敏: %v", err)
+			}
+			if strings.Contains(masked, original) {
+				t.Fatalf("脱敏结果包含敏感原值: %q", masked)
+			}
+			if err := vault.ValidateRequestPlaceholders(masked); err != nil {
+				t.Fatalf("脱敏结果包含粘连占位符: %v", err)
+			}
+			if err := vault.ValidateToolText(masked); err != nil {
+				t.Fatalf("脱敏结果不可安全交付: %v", err)
+			}
+			if restored := vault.Restore(masked); restored != text {
+				t.Fatalf("标识符还原不一致: got=%q want=%q", restored, text)
+			}
+			if again := vault.MaskKnown(text); again != masked {
+				t.Fatalf("完整标识符应复用稳定映射: got=%q want=%q", again, masked)
+			}
+			if again := vault.MaskKnown(masked); again != masked {
+				t.Fatalf("已有占位符不应再次脱敏: got=%q want=%q", again, masked)
+			}
+		})
 	}
 }
 

@@ -205,6 +205,13 @@ func (d *CredentialDetector) FindAll(text string) []CredentialMatch {
 	lastEnd := -1
 	for _, candidate := range candidates {
 		if candidate.start < lastEnd {
+			// 部分重叠也必须覆盖到末尾，不能因为前一规则先命中就漏掉剩余秘密。
+			if candidate.end > lastEnd {
+				previous := &matches[len(matches)-1]
+				previous.End = candidate.end
+				previous.Original = text[previous.Start:previous.End]
+				lastEnd = candidate.end
+			}
 			continue
 		}
 		matches = append(matches, CredentialMatch{

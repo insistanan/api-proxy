@@ -559,6 +559,9 @@ func readJSONL(ctx context.Context, path string, limit int64, complete bool, vis
 		lineNumber++
 		if consumed > limit {
 			if complete {
+				if limit == maxSourceBytes {
+					return ErrSessionTooLarge
+				}
 				return fmt.Errorf("会话解压后超过 %d MiB 读取上限", limit>>20)
 			}
 			return nil
@@ -625,6 +628,10 @@ func (s *Service) loadRevision(ctx context.Context, id, previous string, backgro
 	if err != nil {
 		return nil, err
 	}
+	// OpenCode 数据库由多个会话共享，不能按整个数据库的大小跳过。
+	if background && item.schema == "" && info.Size() > maxSourceBytes {
+		return nil, ErrSessionTooLarge
+	}
 	revision := item.Source + ":" + stamp(info)
 	if item.schema != "" {
 		revision += sqliteSidecarStamp(item.Source)
@@ -648,6 +655,8 @@ func (s *Service) loadRevision(ctx context.Context, id, previous string, backgro
 	var notices []string
 	if item.schema != "" {
 		messages, err = readOpenCode(ctx, item)
+	} else if background {
+		messages, notices, err = readMessagesWithLimit(ctx, item, maxSourceBytes)
 	} else {
 		messages, notices, err = readMessages(ctx, item)
 	}
@@ -670,7 +679,7 @@ func (s *Service) loadRevision(ctx context.Context, id, previous string, backgro
 		afterRevision += sqliteSidecarStamp(item.Source)
 	}
 	if afterRevision != revision {
-		return nil, fmt.Errorf("会话在读取期间发生变化，请刷新")
+		return nil, ErrSessionChanged
 	}
 	if item.schema == "legacy" {
 		// 旧版消息与内容块分散存储，不能只用 session.json 的时间戳缓存。

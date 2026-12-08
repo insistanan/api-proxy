@@ -9,7 +9,6 @@
     <UiAlert v-if="store.extraction?.requestLogsEnabled === false && !store.extraction?.localHistoryEnabled" type="warning">
       请求日志已关闭，无法收录新会话。请在网关设置中开启请求日志。
     </UiAlert>
-    <UiAlert v-else-if="store.extraction?.lastError" type="warning"><details><summary class="cursor-pointer">部分会话未能同步，点击查看原因</summary><pre class="mt-2 max-h-40 overflow-auto whitespace-pre-wrap break-words text-xs">{{ store.extraction.lastError }}</pre></details></UiAlert>
     <UiAlert v-if="store.error || store.pollError || store.statusError || actionError" type="error">{{ actionError || store.error || store.pollError || store.statusError }}</UiAlert>
     <div class="grid items-start gap-4 lg:grid-cols-[280px_minmax(0,1fr)]">
       <aside class="overflow-hidden rounded-panel border border-border bg-card" aria-label="复盘会话列表">
@@ -32,7 +31,7 @@
               {{ session.models?.length ? session.models.join(' · ') : session.topModel || '模型未记录' }} · {{ session.userTurns }} 条输入
             </span>
             <span class="mt-1 block text-xs text-muted-foreground">
-              {{ formatShortDateTime(session.lastAt) }} · {{ session.hasReport ? '已完成分析' : '未复盘' }}{{ session.incomplete ? ' · 记录不完整' : '' }}
+              {{ formatShortDateTime(session.lastAt) }} · {{ session.hasReport ? '已完成分析' : '未复盘' }}
             </span>
           </button>
         </div>
@@ -52,9 +51,6 @@
             </div>
             <UiButton :disabled="store.detail.session.hasReport || !!activeTask || acting" :loading="acting" @click="queue">{{ store.detail.session.hasReport ? '已完成分析' : '开始复盘' }}</UiButton>
           </header>
-          <UiAlert v-if="store.detail.session.incomplete" type="warning">
-            记录不完整：{{ store.detail.session.incompleteReason }}。报告仅基于保留下来的内容。
-          </UiAlert>
           <UiAlert v-if="store.detail.session.reportStale" type="warning">
             会话内容已更新，报告保留首次分析时的记录，不会重复分析。
           </UiAlert>
@@ -101,8 +97,7 @@ const IDLE_POLL_MS = 10000
 const filters = [
   { title: '全部会话', value: 'all' },
   { title: '未复盘', value: 'unreviewed' },
-  { title: '已复盘', value: 'reviewed' },
-  { title: '记录不完整', value: 'incomplete' }
+  { title: '已复盘', value: 'reviewed' }
 ]
 
 const store = useInsightsReviewStore()

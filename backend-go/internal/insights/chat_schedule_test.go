@@ -23,11 +23,13 @@ func TestChatSchedule_JitterAndActiveInterval(t *testing.T) {
 		require.InDelta(t, now.Add(time.Duration(tc.minutes)*time.Minute).UnixMilli(), nextRoundAt(now, 30, tc.active, tc.random), 1)
 	}
 	members := []Member{{Key: "gpt"}, {Key: "claude"}, {Key: "gemini"}}
-	picked := selectParticipants(members, "gpt", "claude", func() float64 { return 0 })
+	picked := selectParticipants(members, 2, "gpt", "claude", func() float64 { return 0 })
 	require.Equal(t, "claude", picked[0].Key)
 	require.Len(t, picked, 2)
 	require.NotEqual(t, picked[0].Key, picked[1].Key)
-	require.NotEqual(t, "gpt", selectParticipants(members, "gpt", "", func() float64 { return 0 })[0].Key)
+	require.NotEqual(t, "gpt", selectParticipants(members, 2, "gpt", "", func() float64 { return 0 })[0].Key)
+	require.Len(t, planRound(members, "", "", func() float64 { return 0.1 }), 3)
+	require.Len(t, planRound(members, "", "", func() float64 { return 0.9 }), 2)
 }
 
 func TestChatSchedule_OnlySpeaksWhenDueAndHasReason(t *testing.T) {
@@ -58,6 +60,7 @@ func TestChatSchedule_OnlySpeaksWhenDueAndHasReason(t *testing.T) {
 				calls++
 				return TextResult{Text: `{"messages":["今天收工。"],"image":null}`}, nil
 			}, &settings)
+			service.random = func() float64 { return 0.9 }
 			_, err := store.db.Exec(`INSERT INTO members(member_key,family,top_model,persona,joined_at) VALUES('gpt','gpt','gpt-5','你是龙王',1),('gemini','gemini','gemini-pro','你是咕咕',1)`)
 			require.NoError(t, err)
 			activeUntil, nextAt := int64(0), int64(0)
@@ -113,7 +116,7 @@ func TestChat_SpeechFailureRetryAndImageThresholds(t *testing.T) {
 	require.NoError(t, err)
 	member, err := store.member(ctx, "gpt")
 	require.NoError(t, err)
-	_, err = service.speak(ctx, round, member, map[string]string{"gpt": "龙王"}, "opening", 1)
+	_, err = service.speak(ctx, round, member, map[string]string{"gpt": "龙王"}, chatCue{situation: "opening", mode: "work", maxBubbles: 1})
 	require.ErrorContains(t, err, "test offline")
 	for _, target := range []int{0, 19, 20, 79, 80} {
 		var count int
@@ -123,11 +126,98 @@ func TestChat_SpeechFailureRetryAndImageThresholds(t *testing.T) {
 			require.NoError(t, err)
 			count++
 		}
-		_, err = service.speak(ctx, round, member, map[string]string{"gpt": "龙王"}, "reply", 1)
+		_, err = service.speak(ctx, round, member, map[string]string{"gpt": "龙王"}, chatCue{situation: "reply", mode: "work", maxBubbles: 1})
 		require.NoError(t, err)
 	}
 	member, err = store.member(ctx, "gpt")
 	require.NoError(t, err)
 	require.Empty(t, member.OfflineReason)
 	require.Equal(t, 6, calls)
+}
+
+func TestChat_FinishRoundFailureDoesNotAdvanceAndHidesRawErrorFromChatLines(t *testing.T) {
+	ctx := context.Background()
+	store := openTestStore(t, filepath.Join(t.TempDir(), "insights.db"))
+	settings := config.DefaultInsightsSettings()
+	settings.GroupChat.Enabled = true
+	var seenInputs []string
+	fail := true
+	service := testService(t, store, func(_ context.Context, r TextRequest) (TextResult, error) {
+		seenInputs = append(seenInputs, r.Input)
+		require.Equal(t, "low", r.ReasoningEffort)
+		require.Equal(t, 2048, r.MaxTokens)
+		if fail {
+			return TextResult{}, errors.New("原始上游 JSON 解析报错不应暴露到聊天正文")
+		}
+		return TextResult{Text: "今天难得清净\n喝杯茶歇会儿"}, nil
+	}, &settings)
+	service.random = func() float64 { return 0.9 }
+	_, err := store.db.Exec(`INSERT INTO members(member_key,family,nickname,top_model,persona,joined_at) VALUES('gpt','gpt','龙王','gpt-5','人设A',1),('gemini','gemini','咕咕嘎嘎','gemini-pro','人设B',1)`)
+	require.NoError(t, err)
+	_, err = service.QueueRound(ctx)
+	require.NoError(t, err)
+	state := chatSchedule{Enabled: true, ActiveUntil: time.Now().Add(time.Hour).UnixMilli(), ActiveRounds: 2, SummaryAt: 100}
+	require.NoError(t, service.runRound(ctx, state, 500, true))
+
+	afterFail, err := store.chatSchedule(ctx)
+	require.NoError(t, err)
+	require.Equal(t, int64(0), afterFail.SummaryAt, "全员失败时不得推进 chat_summary_at")
+	require.Equal(t, 0, afterFail.ActiveRounds, "全员失败时不得消耗活跃期轮次")
+	messages, err := store.Messages(ctx, MessageQuery{Limit: 20}, time.Now().Add(time.Hour))
+	require.NoError(t, err)
+	require.NotEmpty(t, messages)
+	for _, msg := range messages {
+		require.NotContains(t, msg.Content, "原始上游")
+		require.Contains(t, msg.Content, "原因可在成员资料里查看")
+	}
+	member, err := store.member(ctx, "gpt")
+	require.NoError(t, err)
+	require.Contains(t, member.OfflineReason, "原始上游")
+
+	// 下一轮恢复后，掉线系统消息不得进入 chatLines 上下文，纯文本多行应拆为两条气泡。
+	fail = false
+	_, err = service.QueueRound(ctx)
+	require.NoError(t, err)
+	require.NoError(t, service.runRound(ctx, state, 500, true))
+	require.GreaterOrEqual(t, len(seenInputs), 3)
+	for _, input := range seenInputs[2:] {
+		require.NotContains(t, input, "掉线了")
+		require.Contains(t, input, `"members"`)
+	}
+	afterOK, err := store.chatSchedule(ctx)
+	require.NoError(t, err)
+	require.Equal(t, int64(500), afterOK.SummaryAt)
+	require.Equal(t, 3, afterOK.ActiveRounds)
+	var textCount int
+	require.NoError(t, store.db.QueryRow(`SELECT count(*) FROM chat_messages WHERE kind='text'`).Scan(&textCount))
+	require.Equal(t, 4, textCount)
+}
+
+func TestChat_FreeModeOmitsDiariesAndInvalidImageOnlyDropsImage(t *testing.T) {
+	ctx := context.Background()
+	store := openTestStore(t, filepath.Join(t.TempDir(), "insights.db"))
+	settings := config.DefaultInsightsSettings()
+	settings.GroupChat.Enabled = true
+	var captured map[string]any
+	service := testService(t, store, func(_ context.Context, r TextRequest) (TextResult, error) {
+		require.NoError(t, json.Unmarshal([]byte(r.Input), &captured))
+		return TextResult{Text: `{"messages":["文字照常发出去"],"image":{"prompt":"","caption":"超过三十个字的一段无效配文一二三四五六七八九十一二三四五六七八九十"}}`}, nil
+	}, &settings)
+	_, err := store.db.Exec(`INSERT INTO members(member_key,family,nickname,top_model,persona,joined_at) VALUES('gpt','gpt','龙王','gpt-5','人设',1),('gemini','gemini','咕咕嘎嘎','gemini-pro','人设',1)`)
+	require.NoError(t, err)
+	for range 20 {
+		_, err = store.insertMessage(ctx, "", "text", "gemini", "消息", "")
+		require.NoError(t, err)
+	}
+	member, err := store.member(ctx, "gpt")
+	require.NoError(t, err)
+	_, err = store.db.Exec(`INSERT INTO chat_rounds(round_id,status) VALUES('r-free','running')`)
+	require.NoError(t, err)
+	count, err := service.speak(ctx, ChatRound{ID: "r-free"}, member, map[string]string{"gpt": "龙王", "gemini": "咕咕嘎嘎"}, chatCue{situation: "opening", mode: "free", topic: "猜猜主人这会儿在干嘛", maxBubbles: 2})
+	require.ErrorContains(t, err, "已跳过配图")
+	require.Equal(t, 1, count)
+	require.NotContains(t, captured, "diaries")
+	require.Equal(t, "free", captured["mode"])
+	require.Equal(t, "猜猜主人这会儿在干嘛", captured["topic"])
+	require.Equal(t, []any{"咕咕嘎嘎"}, captured["members"])
 }

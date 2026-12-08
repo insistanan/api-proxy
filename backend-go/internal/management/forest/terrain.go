@@ -1,6 +1,12 @@
 package forest
 
-import "math"
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"math"
+)
 
 type Landmark struct {
 	ID string `json:"id"`
@@ -20,39 +26,73 @@ type Terrain struct {
 	Landmarks      []Landmark `json:"landmarks"`
 }
 
-// 所有水域从建库起固定；显示阈值正好为排斥区最近距离，未显示时不会挡住可用林地。
-func makeTerrain(seed string, radius float64, trail, watchtower, stele bool) (Terrain, []Exclusion) {
-	rng := seededRandom(seed + ":terrain")
+// 地形仅随档位变化，同档生长不让水岸从树下穿过；小地标预留区放在林侧。
+func makeTerrain(seed string, count int64, trail, watchtower, stele bool) (Terrain, []Exclusion) {
+	tier := forestDensity(count).Tier
+	rng := seededRandom(fmt.Sprintf("%s:terrain:%d", seed, tier))
 	angle := rng.Float64() * 2 * math.Pi
+	scale := layoutRadius([]int64{12, 25, 96, 300}[tier])
 	rotate := func(x, y float64) Point {
-		return Point{x*math.Cos(angle) - y*math.Sin(angle), x*math.Sin(angle) + y*math.Cos(angle)}
+		return Point{x*math.Cos(angle) - y*math.Sin(angle), (x*math.Sin(angle) + y*math.Cos(angle)) * .7}
 	}
-	t := Terrain{ClearingRadius: clearingRadius, Trail: []Point{}, StreamWidth: 18, Pond: rotate(570, 80), PondRX: 65, PondRY: 42, Landmarks: []Landmark{}}
-	stream := []Point{rotate(390, -70), rotate(440, -15), rotate(505, 0), t.Pond}
-	exclusions := []Exclusion{{Kind: "circle", Radius: clearingRadius}}
-	streamNear := math.Inf(1)
-	for i := 1; i < len(stream); i++ {
-		zone := Exclusion{Kind: "capsule", A: stream[i-1], B: stream[i], Radius: 24}
-		exclusions = append(exclusions, zone)
-		streamNear = math.Min(streamNear, segmentDistance(Point{}, zone.A, zone.B)-zone.Radius)
+	t := Terrain{Trail: []Point{}, Stream: []Point{}, StreamWidth: 14, Pond: rotate(scale*.43, scale*.18), PondRX: 48, PondRY: 30, Landmarks: []Landmark{}}
+	tower, stone := rotate(-scale*.52, -60), rotate(-scale*.52, 65)
+	zones := []Exclusion{{Kind: "circle", A: tower, B: tower, Radius: 38}, {Kind: "circle", A: stone, B: stone, Radius: 30}}
+	path := []Point{tower, rotate(-scale*.27, 30), rotate(-scale*.08, 70), stone}
+	for i := 1; i < len(path); i++ {
+		zones = append(zones, Exclusion{Kind: "capsule", A: path[i-1], B: path[i], Radius: 12})
 	}
-	// 圆形保留区完整覆盖椭圆及其岸边，客户端使用同一份几何数据。
-	pondZone := Exclusion{Kind: "circle", A: t.Pond, B: t.Pond, Radius: t.PondRX + 12}
-	exclusions = append(exclusions, pondZone)
-	t.StreamVisible = radius >= streamNear
-	t.PondVisible = radius >= math.Hypot(t.Pond.X, t.Pond.Y)-pondZone.Radius
-	t.Stream = []Point{}
-	if t.StreamVisible {
-		t.Stream = stream
+	if tier > 0 {
+		t.StreamVisible, t.PondVisible = true, true
+		t.Stream = []Point{rotate(scale*.12, -scale*.35), rotate(scale*.25, -scale*.18), rotate(scale*.22, 0), t.Pond}
+		for i := 1; i < len(t.Stream); i++ {
+			zones = append(zones, Exclusion{Kind: "capsule", A: t.Stream[i-1], B: t.Stream[i], Radius: 23})
+		}
+		zones = append(zones, Exclusion{Kind: "circle", A: t.Pond, B: t.Pond, Radius: t.PondRX + 12})
 	}
 	if trail {
-		t.Trail = []Point{rotate(-45, 0), rotate(-120, 15), rotate(-radius*0.65, 30), rotate(-radius, 10)}
+		t.Trail = path
 	}
 	if watchtower {
-		t.Landmarks = append(t.Landmarks, Landmark{ID: "watchtower", Point: rotate(25, -40)})
+		t.Landmarks = append(t.Landmarks, Landmark{ID: "watchtower", Point: tower})
 	}
 	if stele {
-		t.Landmarks = append(t.Landmarks, Landmark{ID: "stele", Point: rotate(45, 45)})
+		t.Landmarks = append(t.Landmarks, Landmark{ID: "stele", Point: stone})
 	}
-	return t, exclusions
+	return t, zones
+}
+
+func terrainFor(ctx context.Context, tx *sql.Tx, seed string, count int64, trail, tower, stele bool) (Terrain, []Exclusion, error) {
+	tier := forestDensity(count).Tier
+	var saved int
+	err := tx.QueryRowContext(ctx, `SELECT variant FROM forest_terrain WHERE tier=?`, tier).Scan(&saved)
+	if err == nil {
+		t, zones := makeTerrain(fmt.Sprintf("%s:%d", seed, saved), count, trail, tower, stele)
+		return t, zones, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return Terrain{}, nil, err
+	}
+	pins, err := queryList(ctx, tx, func(row scanner, p *Point) error { return row.Scan(&p.X, &p.Y) }, `SELECT x,y FROM trees JOIN tree_positions ON tree_id=trees.id ORDER BY trees.id`)
+	if err != nil {
+		return Terrain{}, nil, err
+	}
+	// 跨档优先保留人工位置，用确定性地形变体避开它们。
+	for variant := 0; variant < 512; variant++ {
+		t, zones := makeTerrain(fmt.Sprintf("%s:%d", seed, variant), count, trail, tower, stele)
+		clear := true
+		for _, p := range pins {
+			if !validGround(p, math.Inf(1), zones) {
+				clear = false
+				break
+			}
+		}
+		if clear {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO forest_terrain(tier,variant) VALUES(?,?)`, tier, variant); err != nil {
+				return Terrain{}, nil, err
+			}
+			return t, zones, nil
+		}
+	}
+	return Terrain{}, nil, fmt.Errorf("无法在保留手动树位的同时安排森林地形")
 }

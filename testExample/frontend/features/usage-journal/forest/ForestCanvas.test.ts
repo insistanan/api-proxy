@@ -21,7 +21,7 @@ vi.mock('@/features/usage-journal/forest/render/scene', () => ({ SceneRenderer: 
 const cleanups: Array<() => void> = []
 afterEach(() => { cleanups.splice(0).forEach(cleanup => cleanup()); vi.restoreAllMocks(); vi.unstubAllGlobals(); draw.mockClear() })
 const tree = (id: number, x: number): ForestTree => ({ id, x, y: 0, kind: 'usage', style: 0, name: '', variant: 0, planted: 0, accessory: '', condition: 'healthy', conditionRevision: 0, assetVersion: 2 })
-const scene = (trees: ForestTree[]): ForestScene => ({ revision: trees.length, trees, companions: [], exclusions: [], bounds: { forestRadius: 1000, minTreeSpacing: 40 },
+const scene = (trees: ForestTree[]): ForestScene => ({ revision: trees.length, trees, companions: [], exclusions: [], bounds: { forestRadius: 1000, minTreeSpacing: 40, layoutTier: 0, treeHeight: 116 },
   terrain: { clearingRadius: 120, trail: [], stream: [], streamVisible: false, streamWidth: 18, pondVisible: false, pond: { x: 600, y: 0 }, pondRx: 65, pondRy: 42, landmarks: [] } })
 
 type FrameCallback = Parameters<typeof requestAnimationFrame>[0]
@@ -73,7 +73,8 @@ describe('森林取景和显式缩放操作', () => {
     await env.click('缩小森林地图')
     expect(env.camera().zoom).toBeCloseTo(4 / 1.3)
     slider.value = '0'; slider.dispatchEvent(new Event('input')); await env.flush()
-    expect(env.camera().zoom).toBe(.05)
+    expect(env.camera().zoom).toBeCloseTo(original.zoom * .65)
+    expect(env.camera().zoom).toBeGreaterThan(.5)
     expect(env.host.querySelector<HTMLButtonElement>('[aria-label="缩小森林地图"]')?.disabled).toBe(true)
   })
   it('全景随新增树和窗口适配，手动缩放后保留视角，归林恢复自动适配', async () => {
@@ -91,6 +92,15 @@ describe('森林取景和显式缩放操作', () => {
     const narrow = env.camera()
     await env.size(1200)
     expect(env.camera().zoom).toBeGreaterThan(narrow.zoom)
+  })
+  it('跨档后重新取景，手动缩放不会把新布局留在屏幕外', async () => {
+    const env = await setup()
+    await env.click('放大森林地图')
+    env.props.scene = { ...scene([tree(1, -800), tree(2, 800)]), bounds: { forestRadius: 1200, minTreeSpacing: 58, treeHeight: 102, layoutTier: 1 } }
+    await env.flush()
+    const after = env.camera()
+    await env.click('归林')
+    expect(env.camera()).toEqual(after)
   })
   it('保存期间禁用缩放与归林，避免写入时改变地图状态', async () => {
     const env = await setup(), original = env.camera()

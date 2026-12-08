@@ -216,7 +216,11 @@ func readOpenCode(ctx context.Context, item Session) ([]Message, error) {
 			return nil, err
 		}
 		bytesRead += len(entry.raw)
-		if bytesRead > maxSourceBytes || len(records) >= 200000 {
+		if bytesRead > maxSourceBytes {
+			rows.Close()
+			return nil, ErrSessionTooLarge
+		}
+		if len(records) >= 200000 {
 			rows.Close()
 			return nil, fmt.Errorf("OpenCode 会话超过读取上限")
 		}
@@ -250,7 +254,7 @@ func readOpenCode(ctx context.Context, item Session) ([]Message, error) {
 			bytesRead += len(raw)
 			if bytesRead > maxSourceBytes {
 				partRows.Close()
-				return nil, fmt.Errorf("OpenCode 会话超过 64 MiB 读取上限")
+				return nil, ErrSessionTooLarge
 			}
 			if !gjson.Valid(raw) {
 				partRows.Close()
@@ -366,7 +370,10 @@ func readLegacyOpenCode(ctx context.Context, item Session) ([]Message, error) {
 			return nil, fmt.Errorf("OpenCode 消息不是有效 JSON")
 		}
 		bytesRead += len(raw)
-		if bytesRead > maxSourceBytes || len(messages) >= 200000 {
+		if bytesRead > maxSourceBytes {
+			return nil, ErrSessionTooLarge
+		}
+		if len(messages) >= 200000 {
 			return nil, fmt.Errorf("OpenCode 会话超过读取上限")
 		}
 		data := gjson.ParseBytes(raw)
@@ -398,7 +405,7 @@ func readLegacyOpenCode(ctx context.Context, item Session) ([]Message, error) {
 			parts = append(parts, gjson.ParseBytes(partRaw))
 			bytesRead += len(partRaw)
 			if bytesRead > maxSourceBytes {
-				return nil, fmt.Errorf("OpenCode 会话超过 64 MiB 读取上限")
+				return nil, ErrSessionTooLarge
 			}
 		}
 		messages = append(messages, openCodeMessage(id, data, parts))

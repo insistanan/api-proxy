@@ -6,7 +6,6 @@
     <UiAlert v-if="requestLogsOff" type="warning">
       请求日志已关闭，成员的工作日记将暂停更新。请在网关设置中开启请求日志。
     </UiAlert>
-    <UiAlert v-else-if="store.status?.extraction.lastError" type="warning"><details><summary class="cursor-pointer">部分会话未能同步，点击查看原因</summary><pre class="mt-2 max-h-40 overflow-auto whitespace-pre-wrap break-words text-xs">{{ store.status.extraction.lastError }}</pre></details></UiAlert>
     <UiAlert v-if="store.error || actionError" type="error">
       {{ actionError || store.error }}
       <UiButton variant="text" size="small" @click="store.refresh()">重试读取</UiButton>

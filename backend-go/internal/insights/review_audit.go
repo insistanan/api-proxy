@@ -59,7 +59,7 @@ func (s *Service) auditReviewItems(ctx context.Context, task ReviewTask, items [
 			if _, err := s.store.db.ExecContext(ctx, `UPDATE review_tasks SET total=total+1,updated_at=? WHERE task_id=? AND status='running'`, time.Now().UnixMilli(), task.ID); err != nil {
 				return nil, err
 			}
-			output, err := s.text(ctx, TextRequest{Model: task.Model, System: system, Input: s.redact(string(input)), APIType: "insights_review", SessionKey: task.SessionKey, TimeoutSecs: 600, MaxTokens: 4096})
+			output, err := s.text(ctx, TextRequest{Model: task.Model, System: system, Input: s.redact(string(input)), APIType: "insights_review", SessionKey: task.SessionKey, ReasoningEffort: "high", TimeoutSecs: 600, MaxTokens: 4096})
 			if err != nil {
 				return nil, err
 			}

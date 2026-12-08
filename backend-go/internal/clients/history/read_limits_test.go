@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestSnapshot_LargeEncryptedHistoryPreservesReadableMessages(t *testing.T) {
+func TestReader_LargeEncryptedHistoryPreservesReadableMessages(t *testing.T) {
 	root := t.TempDir()
 	path := filepath.Join(root, "session.jsonl")
 	file, err := os.Create(path)
@@ -25,10 +25,31 @@ func TestSnapshot_LargeEncryptedHistoryPreservesReadableMessages(t *testing.T) {
 	require.NoError(t, file.Close())
 	service := New()
 	service.sessions["key"] = Session{Key: "key", Agent: "codex", Source: path, root: root}
-	snapshot, err := service.ReadSnapshot(context.Background(), "key", "")
+	loaded, err := service.load(context.Background(), "key")
 	require.NoError(t, err)
-	require.Len(t, snapshot.Messages, 66)
-	require.Equal(t, "完整的末条输入", messageText(snapshot.Messages[65]))
+	require.Len(t, loaded.messages, 66)
+	require.Equal(t, "完整的末条输入", messageText(loaded.messages[65]))
+	_, err = service.ReadSnapshot(context.Background(), "key", "")
+	require.ErrorIs(t, err, ErrSessionTooLarge)
+}
+
+func TestSnapshot_OversizedFileIsNotParsedAndCanShrink(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "session.jsonl")
+	require.NoError(t, os.WriteFile(path, []byte("invalid\n"), 0600))
+	require.NoError(t, os.Truncate(path, maxSourceBytes+1))
+	service := New()
+	service.sessions["key"] = Session{Key: "key", Agent: "codex", Source: path, root: root}
+	for range 2 {
+		snapshot, err := service.ReadSnapshot(context.Background(), "key", "")
+		require.ErrorIs(t, err, ErrSessionTooLarge, "应在解析无效正文之前跳过超大文件")
+		require.Empty(t, snapshot.Messages)
+	}
+	require.Empty(t, service.readFailures)
+	require.Empty(t, service.cache)
+	require.NoError(t, os.WriteFile(path, []byte("{\"type\":\"turn_context\",\"payload\":{}}\n"), 0600))
+	_, err := service.ReadSnapshot(context.Background(), "key", "")
+	require.NoError(t, err)
 }
 
 func TestSnapshot_ReadFailureIsRetainedUntilRevisionChanges(t *testing.T) {

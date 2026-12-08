@@ -67,7 +67,11 @@ func GetRequestLogs(store *metrics.RequestLogStore) gin.HandlerFunc {
 // 列表与统计共用过滤语义；显式未知值不能变成空结果或默认排序。
 func validateLogQuery(c *gin.Context, stats bool) bool {
 	choices := map[string][]string{
-		"type":   {"messages", "responses", "gemini", "chat", "images", "embeddings", "decisions", "cmd_gate", "llmgate"},
+		"type": {
+			"messages", "responses", "gemini", "chat", "images", "embeddings", "decisions",
+			"cmd_gate", "llmgate", "skill_translation",
+			"insights_review", "insights_profile", "insights_summary", "insights_persona", "insights_avatar", "insights_chat",
+		},
 		"status": {"completed", "failed", "cancelled", "interrupted", "blocked", "unknown"},
 	}
 	if stats {

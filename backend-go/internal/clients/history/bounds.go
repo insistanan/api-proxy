@@ -67,12 +67,15 @@ func readBoundedFile(path string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	if before.Size() > maxSourceBytes {
+		return nil, ErrSessionTooLarge
+	}
 	raw, err := io.ReadAll(io.LimitReader(file, maxSourceBytes+1))
 	if err != nil {
 		return nil, err
 	}
 	if len(raw) > maxSourceBytes {
-		return nil, fmt.Errorf("文件超过 64 MiB 读取上限")
+		return nil, ErrSessionTooLarge
 	}
 	after, err := file.Stat()
 	if err != nil {

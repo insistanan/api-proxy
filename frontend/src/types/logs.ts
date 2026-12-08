@@ -2,7 +2,18 @@
 
 import type { ConversationKind } from '@/types/conversation'
 
-export type LogAPIType = ConversationKind | 'cmd_gate' | 'llmgate'
+export type InternalLogAPIType =
+  | 'cmd_gate'
+  | 'llmgate'
+  | 'skill_translation'
+  | 'insights_review'
+  | 'insights_profile'
+  | 'insights_summary'
+  | 'insights_persona'
+  | 'insights_avatar'
+  | 'insights_chat'
+
+export type LogAPIType = ConversationKind | InternalLogAPIType
 
 export interface ChannelLogEntry {
   requestId: string
@@ -44,7 +55,7 @@ export interface RequestLogEntry extends ChannelLogEntry {
   responseHeadersMs?: number
   upstreamStatusCode?: number
   apiType: LogAPIType
-  entry?: 'claude' | 'codex' | 'gemini' | 'chat' | 'images' | 'embeddings' | 'decisions' | 'cmd_gate' | 'llmgate'
+  entry?: 'claude' | 'codex' | 'gemini' | 'chat' | 'images' | 'embeddings' | 'decisions' | InternalLogAPIType
   firstTokenMs?: number
   resolvedModel?: string
   transform?: string

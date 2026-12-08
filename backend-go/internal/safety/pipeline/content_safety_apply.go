@@ -22,6 +22,7 @@ type segmentSafetyPass struct {
 	vault    *sensitive.Vault
 	prompts  *[]string
 	skipped  []bool
+	matches  []sensitive.RedactionMatch
 	changed  bool
 }
 
@@ -119,6 +120,7 @@ func (p *segmentSafetyPass) processSegment(segment *SafetySegment, index int) er
 		return nil
 	}
 
+	p.matches = p.matches[:0]
 	if err := p.blockSensitiveWords(segment); err != nil {
 		return err
 	}
@@ -130,6 +132,9 @@ func (p *segmentSafetyPass) processSegment(segment *SafetySegment, index int) er
 		return err
 	}
 	if err := p.applyCustomMatches(segment); err != nil {
+		return err
+	}
+	if err := p.maskSegment(segment); err != nil {
 		return err
 	}
 	return p.verifyUnclassifiedRemnants(segment, infoChecked)
@@ -175,8 +180,7 @@ func (p *segmentSafetyPass) blockSensitiveWords(segment *SafetySegment) error {
 	return nil
 }
 
-// applyCredentialMatches 检测凭据：block 或不可变段拦截，mask 模式改写并登记审计。
-// credentialSource 是检测时的原文；掩码会改写 segment.Text，命中偏移只对原文有效。
+// 各检测器读取同一份原文，mask 模式先收集区间，避免提前替换破坏其他规则的语境。
 func (p *segmentSafetyPass) applyCredentialMatches(segment *SafetySegment) error {
 	credentialSource := segment.Text
 	credentialMatches := p.snapshot.credentialMatches(segment.Field, segment.Text)
@@ -200,18 +204,12 @@ func (p *segmentSafetyPass) applyCredentialMatches(segment *SafetySegment) error
 		}
 	}
 	if mode == config.ContentSafetyModeMask {
-		masked, maskErr := p.vault.Mask(segment.Text, credentialRedactionMatches(credentialMatches))
-		if maskErr != nil {
-			return maskErr
-		}
-		segment.Text = masked
-		p.changed = true
+		p.matches = append(p.matches, credentialRedactionMatches(credentialMatches)...)
 	}
 	return recordSafetyMatches(p.ctx, p.metadata, p.recorder, sensitive.BlockTypeCredential, mode, *segment, credentialSource, credentialHits(credentialMatches))
 }
 
-// applyInfoMatches 检测个人信息：在凭据掩码之后执行，命中偏移相对当前文本。
-// 返回该片段是否属于参与个人信息检测的来源。
+// applyInfoMatches 返回该片段是否属于参与个人信息检测的来源。
 func (p *segmentSafetyPass) applyInfoMatches(segment *SafetySegment) (bool, error) {
 	infoChecked := segment.Source == safetySourceUser || segment.Source == safetySourceSystem || segment.Source == safetySourceAssistant ||
 		segment.Source == safetySourceToolResult || segment.Source == safetySourceToolArgument
@@ -241,20 +239,12 @@ func (p *segmentSafetyPass) applyInfoMatches(segment *SafetySegment) (bool, erro
 		}
 	}
 	if mode == config.ContentSafetyModeMask {
-		masked, maskErr := p.vault.Mask(segment.Text, infoRedactionMatches(infoMatches))
-		if maskErr != nil {
-			return true, maskErr
-		}
-		segment.Text = masked
-		p.changed = true
+		p.matches = append(p.matches, infoRedactionMatches(infoMatches)...)
 	}
 	return true, recordSafetyMatches(p.ctx, p.metadata, p.recorder, sensitive.BlockTypeSensitiveInfo, mode, *segment, infoSource, infoHits(infoMatches))
 }
 
-// applyCustomMatches 应用自定义规则（可逆脱敏，最低优先级）：仅 mask 模式参与，
-// 且在凭据/个人信息之后执行——内置规则先占住各自区间，自定义规则只处理剩余
-// 文本；且它是最后的掩码步骤，宽正则不会把已生成的占位符再包一层。
-// 放行字面量过滤同样生效（命中原文与条目相等则丢弃）。
+// applyCustomMatches 在原文上检测自定义规则，放行过滤后与内置规则统一合并。
 func (p *segmentSafetyPass) applyCustomMatches(segment *SafetySegment) error {
 	if !reversibleRedactionEnabled(p.snapshot.settings) || p.snapshot.custom == nil || !p.snapshot.custom.Enabled() {
 		return nil
@@ -262,21 +252,29 @@ func (p *segmentSafetyPass) applyCustomMatches(segment *SafetySegment) error {
 	customSource := segment.Text
 	customMatches := p.snapshot.customMatches(segment.Text)
 	customMatches = filterAllowlistedCustomMatches(customMatches, p.snapshot.settings.Allowlist)
-	customMatches = sensitive.ResolveCustomOverlaps(customMatches)
 	if len(customMatches) == 0 {
 		return nil
 	}
 	if !segment.Mutable || segment.Signed {
 		return &ContentSafetyError{BlockType: sensitive.BlockTypeCustomRule, RuleName: customMatches[0].Rule}
 	}
-	masked, maskErr := p.vault.Mask(segment.Text, customRedactionMatches(customMatches))
-	if maskErr != nil {
-		return maskErr
+	p.matches = append(p.matches, customRedactionMatches(customMatches)...)
+	return recordSafetyMatches(p.ctx, p.metadata, p.recorder, sensitive.BlockTypeCustomRule,
+		config.ContentSafetyModeMask, *segment, customSource, customHits(customMatches))
+}
+
+// maskSegment 统一生成映射；各规则的审计仍使用合并前的原文与偏移。
+func (p *segmentSafetyPass) maskSegment(segment *SafetySegment) error {
+	if len(p.matches) == 0 {
+		return nil
+	}
+	masked, err := p.vault.MaskOverlapping(segment.Text, p.matches)
+	if err != nil {
+		return err
 	}
 	segment.Text = masked
 	p.changed = true
-	return recordSafetyMatches(p.ctx, p.metadata, p.recorder, sensitive.BlockTypeCustomRule,
-		config.ContentSafetyModeMask, *segment, customSource, customHits(customMatches))
+	return nil
 }
 
 // verifyUnclassifiedRemnants 对未分类来源做末尾校验：这些片段没有经过前面的

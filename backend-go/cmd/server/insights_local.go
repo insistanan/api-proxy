@@ -38,6 +38,9 @@ func (s insightsLogSource) ReadLocal(ctx context.Context, revisions map[string]s
 			continue
 		}
 		snapshot, err := s.history.ReadSnapshot(ctx, item.Key, revisions[item.Key])
+		if errors.Is(err, history.ErrSessionTooLarge) || errors.Is(err, history.ErrSessionChanged) {
+			continue
+		}
 		if err != nil {
 			errs = append(errs, fmt.Errorf("读取 %s 会话 %s 失败: %w", item.Agent, item.ID, err))
 			continue

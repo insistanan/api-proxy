@@ -6,12 +6,10 @@ import (
 	"fmt"
 	"math"
 	"math/rand/v2"
-	"sort"
 )
 
-const clearingRadius = 120.0
-const minTreeSpacing = 40.0
 const RoundCapacity = 96
+const cellSize = 80.0 // 覆盖所有密度档位的最大间距，跨档不用改变空间索引。
 
 type Point struct {
 	X float64 `json:"x"`
@@ -25,8 +23,37 @@ type Exclusion struct {
 	Radius float64 `json:"radius"`
 }
 
+type density struct {
+	Tier            int
+	Spacing, Height float64
+}
+
+func forestDensity(n int64) density {
+	switch {
+	case n < 25:
+		return density{0, 78, 116}
+	case n < 96:
+		return density{1, 58, 102}
+	case n < 300:
+		return density{2, 44, 88}
+	default:
+		return density{3, 34, 74}
+	}
+}
+
+func layoutRadius(n int64) float64 {
+	return math.Max(130, forestDensity(n).Spacing*math.Sqrt(float64(max(1, n)))*1.2)
+}
+
+// 可编辑范围只扩展，换档收紧自动布局时仍容纳之前手动摆放的树。
 func forestRadius(n int64) float64 {
-	return math.Max(240, math.Sqrt(clearingRadius*clearingRadius+900*float64(n)))
+	radius := math.Max(240, layoutRadius(n))
+	for _, end := range []int64{24, 95, 299} {
+		if n > end {
+			radius = math.Max(radius, layoutRadius(end))
+		}
+	}
+	return math.Max(radius, math.Sqrt(14400+900*float64(n)))
 }
 
 func seededRandom(seed string) *rand.Rand {
@@ -55,63 +82,47 @@ func validGround(p Point, radius float64, exclusions []Exclusion) bool {
 	return true
 }
 
-func cell(v float64) int64 { return int64(math.Floor(v / minTreeSpacing)) }
+func cell(v float64) int64 { return int64(math.Floor(v / cellSize)) }
 
-// 候选评分和重试只依赖种子与序号；首轮在偏好方向附近采样，重试在当前森林环带内均匀采样，始终留在森林半径内。
-func layoutCandidates(identity string, id int64, kind string) [][]Point {
-	rng := seededRandom(fmt.Sprintf("%s:tree:%d", identity, id))
-	radius := forestRadius(id)
-	angle := float64(id) * 0.025
-	switch kind {
-	case "focus":
-		angle += 2 * math.Pi / 3
-	case "rest":
-		angle += 4 * math.Pi / 3
+// 树丛与散点共用不规则林缘；档位参与种子，同档新增树不移动已有树。
+func placeTree(identity string, id, count int64, exclusions []Exclusion, nearby func(Point) ([]Point, error)) (Point, error) {
+	d := forestDensity(count)
+	radius := layoutRadius(count)
+	shape := seededRandom(fmt.Sprintf("%s:groves:%d", identity, d.Tier))
+	phase := shape.Float64() * 2 * math.Pi
+	centers := make([]Point, 3+d.Tier)
+	for i := range centers {
+		centers[i] = Point{(shape.Float64() - .5) * radius, (shape.Float64() - .5) * radius * .8}
 	}
-	preferred := clearingRadius + (radius-clearingRadius)*0.72
-	center := Point{math.Cos(angle) * preferred, math.Sin(angle) * preferred}
-	batches := make([][]Point, 32)
-	for attempt := range batches {
-		points := make([]Point, 24)
-		for i := range points {
-			if attempt == 0 {
-				points[i] = Point{center.X + rng.NormFloat64()*(radius-clearingRadius)*0.35, center.Y + rng.NormFloat64()*(radius-clearingRadius)*0.35}
-			} else {
-				a := rng.Float64() * 2 * math.Pi
-				r := math.Sqrt(clearingRadius*clearingRadius + rng.Float64()*(radius*radius-clearingRadius*clearingRadius))
-				points[i] = Point{math.Cos(a) * r, math.Sin(a) * r}
+	rng := seededRandom(fmt.Sprintf("%s:tier:%d:tree:%d", identity, d.Tier, id))
+	for attempt := 0; attempt < 4096; attempt++ {
+		x, y := (rng.Float64()*2-1)*radius, (rng.Float64()*2-1)*radius
+		if attempt < 256 && rng.Float64() < .7 {
+			center := centers[rng.IntN(len(centers))]
+			x, y = center.X+rng.NormFloat64()*radius*.27, center.Y+rng.NormFloat64()*radius*.27
+		}
+		a := math.Atan2(y, x)
+		edge := radius * (.80 + .12*math.Sin(3*a+phase) + .07*math.Sin(5*a-phase))
+		if math.Hypot(x, y) > edge {
+			continue
+		}
+		p := Point{x, y*.70 + math.Sin(x/radius*3+phase)*radius*.08}
+		if !validGround(p, forestRadius(count), exclusions) {
+			continue
+		}
+		neighbors, err := nearby(p)
+		if err != nil {
+			return Point{}, err
+		}
+		valid := true
+		for _, other := range neighbors {
+			if math.Hypot(p.X-other.X, p.Y-other.Y) < d.Spacing {
+				valid = false
+				break
 			}
 		}
-		score := func(p Point) float64 {
-			return math.Hypot(p.X-center.X, p.Y-center.Y)*0.4 + math.Abs(math.Hypot(p.X, p.Y)-preferred)
-		}
-		sort.SliceStable(points, func(i, j int) bool { return score(points[i]) < score(points[j]) })
-		batches[attempt] = points
-	}
-	return batches
-}
-
-// nearby 注入格子近邻查询；候选和几何约束为纯计算，数据库错误直接交回调用方。
-func placeTree(identity string, id int64, kind string, exclusions []Exclusion, nearby func(Point) ([]Point, error)) (Point, error) {
-	for _, points := range layoutCandidates(identity, id, kind) {
-		for _, p := range points {
-			if !validGround(p, forestRadius(id), exclusions) {
-				continue
-			}
-			neighbors, err := nearby(p)
-			if err != nil {
-				return Point{}, err
-			}
-			valid := true
-			for _, other := range neighbors {
-				if math.Hypot(p.X-other.X, p.Y-other.Y) < minTreeSpacing {
-					valid = false
-					break
-				}
-			}
-			if valid {
-				return p, nil
-			}
+		if valid {
+			return p, nil
 		}
 	}
 	return Point{}, fmt.Errorf("森林中未找到满足间距和地形约束的位置（树 %d）", id)

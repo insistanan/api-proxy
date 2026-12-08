@@ -347,8 +347,7 @@ func plant(ctx context.Context, tx *sql.Tx, kind, day string, now time.Time, lev
 		return err
 	}
 	id := last + 1
-	_, zones := makeTerrain(seed, forestRadius(id), false, false, false)
-	p, err := placeTree(identity, id, kind, zones, func(p Point) ([]Point, error) { return nearbyPoints(ctx, tx, p, 0) })
+	p, err := plantingPoint(ctx, tx, identity, seed, id)
 	if err != nil {
 		return err
 	}

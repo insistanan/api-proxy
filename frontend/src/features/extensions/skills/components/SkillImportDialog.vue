@@ -25,7 +25,7 @@
       chips
     />
     <UiAlert type="warning" density="compact" variant="tonal"
-      >安装会整目录替换同名 Skill，并更新已勾选的客户端副本。ZIP 必须包含单一、有效的 <code>SKILL.md</code>。</UiAlert
+      >安装会整目录替换同名 Skill，并更新已勾选的客户端副本。ZIP 须包含唯一主 Skill 的有效 <code>SKILL.md</code>，其目录内可包含子 Skill 和配套资源。</UiAlert
     >
     <template #actions>
       <UiButton variant="text" :disabled="importing" @click="importDialog = false">取消</UiButton>

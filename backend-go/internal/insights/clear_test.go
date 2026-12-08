@@ -12,6 +12,7 @@ func seedClearData(t *testing.T, store *Store) {
 	t.Helper()
 	_, err := store.db.Exec(`
 		INSERT INTO sessions(session_key) VALUES ('session');
+		INSERT INTO local_revisions(local_key, revision, session_key) VALUES ('local-1', 'rev-1', 'session');
 		INSERT INTO session_models(session_key, kind, channel_id, resolved_model, requested_model) VALUES ('session', 'chat', 'c', 'm', 'alias');
 		INSERT INTO turns(session_key, turn_no) VALUES ('session', 1);
 		INSERT INTO review_tasks(task_id, status) VALUES ('review', 'completed');
@@ -24,6 +25,7 @@ func seedClearData(t *testing.T, store *Store) {
 		INSERT INTO media(media_id, data) VALUES ('media', X'0102');
 		INSERT INTO daily_usage(day, chat_calls, background_calls) VALUES ('2026-12-06', 10, 3);
 		INSERT INTO jobs(job_id, kind, status) VALUES ('summary', 'summary', 'completed'), ('persona', 'persona', 'completed'), ('avatar', 'avatar', 'failed'), ('profile', 'profile', 'completed');
+		INSERT INTO meta(key, value) VALUES ('chat_enabled', '1'), ('chat_summary_at', '999'), ('chat_active_rounds', '3'), ('chat_welcome_member', 'gpt');
 		UPDATE meta SET value = '{"startedAt":100,"requestId":"r"}' WHERE key='extract_cursor';
 	`)
 	require.NoError(t, err)
@@ -56,6 +58,7 @@ func TestClear_DeletesOnlyItsOwnScopeAndPreservesBudgetAndCursor(t *testing.T) {
 				clear = func() error { return store.ClearChat(context.Background(), "清空群聊") }
 				removed = []string{"members", "chat_rounds", "chat_messages", "media"}
 				want["jobs"] = 2
+				want["meta"] -= 4
 			}
 			for _, table := range removed {
 				want[table] = 0

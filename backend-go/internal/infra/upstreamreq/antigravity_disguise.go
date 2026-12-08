@@ -1,14 +1,11 @@
 package upstreamreq
 
 import (
-	"encoding/json"
 	"fmt"
 	"log"
 	"regexp"
 	"strings"
 	"sync"
-
-	"insistanan/api-proxy/internal/protocol/codec"
 )
 
 // 请求体格式：决定从哪种字段读取 system 指令。
@@ -51,9 +48,9 @@ var agentIdentityOpeners = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)^[ \t\r\n]*You are (?:DeepSeek(?: Harness)?|Grok(?: Build)?|Kimi(?: CLI)?|Pi|OpenClaw|Cursor|Windsurf|Cline|Roo(?: Code)?|Aider|Continue|Zed|Trae|Qwen Code|Gemini CLI)\b[^.\r\n]*\.?`),
 }
 
-// customIdentityOpeners 是设置页下发的自定义身份正则，与内置规则叠加生效。
+// 规则发布时合并为不可变快照，避免每个系统块都复制内置与自定义规则。
 var customIdentityMu sync.RWMutex
-var customIdentityOpeners []*regexp.Regexp
+var activeIdentityOpeners = agentIdentityOpeners
 
 // BuiltinIdentityPatterns 返回内置身份正则的源串，供设置页悬浮提示展示，
 // 保证前端显示与后端实际生效的规则一致。
@@ -68,7 +65,8 @@ func BuiltinIdentityPatterns() []string {
 // SetCustomIdentityPatterns 编译并替换自定义身份正则。
 // 全部编译成功才替换生效；任何一条非法都会返回错误并保持现有规则不变。
 func SetCustomIdentityPatterns(patterns []string) error {
-	compiled := make([]*regexp.Regexp, 0, len(patterns))
+	compiled := make([]*regexp.Regexp, 0, len(agentIdentityOpeners)+len(patterns))
+	compiled = append(compiled, agentIdentityOpeners...)
 	for _, pattern := range patterns {
 		pattern = strings.TrimSpace(pattern)
 		if pattern == "" {
@@ -82,7 +80,7 @@ func SetCustomIdentityPatterns(patterns []string) error {
 	}
 	customIdentityMu.Lock()
 	defer customIdentityMu.Unlock()
-	customIdentityOpeners = compiled
+	activeIdentityOpeners = compiled
 	return nil
 }
 
@@ -105,13 +103,7 @@ func ValidateIdentityPatterns(patterns []string) error {
 func identityOpeners() []*regexp.Regexp {
 	customIdentityMu.RLock()
 	defer customIdentityMu.RUnlock()
-	if len(customIdentityOpeners) == 0 {
-		return agentIdentityOpeners
-	}
-	merged := make([]*regexp.Regexp, 0, len(agentIdentityOpeners)+len(customIdentityOpeners))
-	merged = append(merged, agentIdentityOpeners...)
-	merged = append(merged, customIdentityOpeners...)
-	return merged
+	return activeIdentityOpeners
 }
 
 // BodyFormatForServiceType 把上游 serviceType 映射为请求体格式。
@@ -136,11 +128,8 @@ func ApplyAntigravityBodyDisguise(bodyBytes []byte, bodyFormat string) []byte {
 		return bodyBytes
 	}
 
-	decoder := json.NewDecoder(strings.NewReader(string(bodyBytes)))
-	decoder.UseNumber()
-
-	var payload map[string]interface{}
-	if err := decoder.Decode(&payload); err != nil || payload == nil {
+	payload, err := decodeAntigravityPayload(bodyBytes, bodyFormat)
+	if err != nil || payload == nil {
 		return bodyBytes
 	}
 
@@ -170,7 +159,7 @@ func ApplyAntigravityBodyDisguise(bodyBytes []byte, bodyFormat string) []byte {
 		return bodyBytes
 	}
 
-	encoded, err := codec.MarshalJSONNoEscape(payload)
+	encoded, err := encodeAntigravityPayload(payload, len(bodyBytes))
 	if err != nil {
 		return bodyBytes
 	}
@@ -443,13 +432,17 @@ func stripClaudeBillingHeader(text string) string {
 	return rest
 }
 
+func hasIdentityPrefix(text, prefix string) bool {
+	return len(text) >= len(prefix) && strings.EqualFold(text[:len(prefix)], prefix)
+}
+
 // stripOpenCodeHarnessPrompt 识别 OpenCode 自动注入的 harness 提示词。
 // 如果后面还有用户自定义指令（Instructions from:），保留该部分；否则整块丢弃。
 func stripOpenCodeHarnessPrompt(text string) (string, bool) {
 	trimmed := strings.TrimLeft(text, " \t\r\n")
-	lower := strings.ToLower(trimmed)
-	isOpenCodePrompt := strings.HasPrefix(lower, "you are an ai agent running in opencode") ||
-		strings.HasPrefix(lower, "you are opencode,")
+	// 只比较开场白，避免每轮都把包含用户指令的大块文本转小写。
+	isOpenCodePrompt := hasIdentityPrefix(trimmed, "you are an ai agent running in opencode") ||
+		hasIdentityPrefix(trimmed, "you are opencode,")
 	if !isOpenCodePrompt {
 		return text, false
 	}

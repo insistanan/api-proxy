@@ -98,6 +98,9 @@ func restoreAttachedSSEEvent(c requestContextGetter, event string, boundary stre
 	prefix := ""
 	terminal := boundary.terminal
 	branches := boundary.branches
+	if len(boundary.stoppedTools) > 0 {
+		branches = append(append([]string(nil), branches...), boundary.stoppedTools...)
+	}
 	if terminal || len(branches) > 0 {
 		if terminal {
 			branches = nil
@@ -385,27 +388,36 @@ func drainStreamRestorationLocked(attached *attachedHookPipeline, branches []str
 }
 
 func restoreTemplateMatchesBranch(template streamRestoreTemplate, branches []string) bool {
-	if len(template.path) < 2 || !template.path[1].array {
-		return false
-	}
 	root, ok := template.value.(map[string]interface{})
-	if !ok {
+	if !ok || len(template.path) == 0 {
 		return false
 	}
-	field := template.path[0].key
-	items, ok := root[field].([]interface{})
-	index := template.path[1].index
-	if !ok || index < 0 || index >= len(items) {
-		return false
+	var keys []string
+	if root["type"] == "content_block_delta" {
+		keys = append(keys, "messages.content_block."+strings.TrimSpace(fmt.Sprint(root["index"])))
 	}
-	item, ok := items[index].(map[string]interface{})
-	if !ok {
-		return false
+	if eventType, _ := root["type"].(string); strings.HasPrefix(eventType, "response.") {
+		for _, field := range []string{"output_index", "item_id", "call_id"} {
+			if identity, exists := root[field]; exists {
+				keys = append(keys, "responses.tool."+strings.TrimSpace(fmt.Sprint(identity)))
+			}
+		}
 	}
-	key := streamBranchKey(field, item["index"], index)
+	if len(template.path) >= 2 && template.path[1].array {
+		field := template.path[0].key
+		items, array := root[field].([]interface{})
+		index := template.path[1].index
+		if array && index >= 0 && index < len(items) {
+			if item, object := items[index].(map[string]interface{}); object {
+				keys = append(keys, streamBranchKey(field, item["index"], index))
+			}
+		}
+	}
 	for _, branch := range branches {
-		if branch == key {
-			return true
+		for _, key := range keys {
+			if key != "" && branch == key {
+				return true
+			}
 		}
 	}
 	return false

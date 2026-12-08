@@ -146,13 +146,13 @@ func (s *Service) generateProfile(ctx context.Context, previous Profile) error {
 	if err != nil {
 		return err
 	}
-	result, err := s.text(ctx, TextRequest{Model: model, System: system, Input: s.redact(string(input)), APIType: "insights_profile", TimeoutSecs: 300, MaxTokens: 4096})
+	result, err := s.text(ctx, TextRequest{Model: model, System: system, Input: s.redact(string(input)), APIType: "insights_profile", ReasoningEffort: "high", TimeoutSecs: 300, MaxTokens: 8192})
 	if err != nil {
 		return err
 	}
 	content := strings.TrimSpace(s.redact(result.Text))
-	if content == "" || utf8.RuneCountInString(content) > 3000 {
-		return fmt.Errorf("画像为空或超过 3000 字")
+	if content == "" || utf8.RuneCountInString(content) > 6000 {
+		return fmt.Errorf("画像为空或超过 6000 字")
 	}
 	_, err = s.store.db.ExecContext(ctx, `UPDATE profile SET content=?,report_count=?,model=?,status='completed',error='',updated_at=? WHERE singleton=1 AND status='running'`, content, previous.AvailableReports, result.Model, time.Now().UnixMilli())
 	return err

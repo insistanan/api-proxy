@@ -7,9 +7,11 @@ import (
 	"time"
 )
 
+// TextRequest.ReasoningEffort 为空时不覆盖渠道思考档位；短输出任务不能沿用长分析的高档位，
+// 否则思考会挤占输出上限。
 type TextRequest struct {
-	Model, System, Input, APIType, SessionKey string
-	TimeoutSecs, MaxTokens                    int
+	Model, System, Input, APIType, SessionKey, ReasoningEffort string
+	TimeoutSecs, MaxTokens                                     int
 }
 
 type TextResult struct {

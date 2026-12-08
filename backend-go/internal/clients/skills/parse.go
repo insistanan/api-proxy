@@ -42,6 +42,7 @@ func parseZip(content []byte, modes ...map[string]fs.FileMode) (map[string][]byt
 	seen := make(map[string]bool)
 	var expanded uint64
 	var skillPath string
+	var skillPaths []string
 	for _, file := range reader.File {
 		name := strings.TrimSuffix(file.Name, "/")
 		if !fs.ValidPath(name) || strings.ContainsAny(name, "\\:") || path.Clean(name) != name {
@@ -61,15 +62,22 @@ func parseZip(content []byte, modes ...map[string]fs.FileMode) (map[string][]byt
 			return nil, "", errors.New("ZIP 展开后不能超过 64 MB，单文件不能超过 20 MB")
 		}
 		expanded += file.UncompressedSize64
-		if strings.EqualFold(filepath.Base(name), "SKILL.md") {
-			if skillPath != "" {
-				return nil, "", errors.New("ZIP 中只能包含一个 SKILL.md")
+		if strings.EqualFold(path.Base(name), "SKILL.md") {
+			directory := path.Dir(name)
+			skillPaths = append(skillPaths, directory)
+			// 主入口必须包含所有子 Skill，不能依赖 ZIP 条目顺序。
+			if skillPath == "" || directory == "." || len(directory) < len(skillPath) {
+				skillPath = directory
 			}
-			skillPath = path.Dir(name)
 		}
 	}
 	if skillPath == "" {
 		return nil, "", errors.New("ZIP 中缺少 SKILL.md")
+	}
+	for _, directory := range skillPaths {
+		if skillPath != "." && directory != skillPath && !strings.HasPrefix(directory, skillPath+"/") {
+			return nil, "", errors.New("ZIP 包含多个独立的 Skill，无法确定主 SKILL.md")
+		}
 	}
 	for _, file := range reader.File {
 		name := filepath.ToSlash(file.Name)

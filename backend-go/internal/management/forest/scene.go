@@ -10,6 +10,8 @@ import (
 type Bounds struct {
 	ForestRadius   float64 `json:"forestRadius"`
 	MinTreeSpacing float64 `json:"minTreeSpacing"`
+	LayoutTier     int     `json:"layoutTier"`
+	TreeHeight     float64 `json:"treeHeight"`
 }
 type Companion struct {
 	ID     string `json:"id"`
@@ -42,7 +44,8 @@ func (s *Store) Scene(ctx context.Context, since *int64) (*Scene, error) {
 	if since != nil && *since == scene.Revision {
 		return nil, tx.Commit()
 	}
-	scene.Bounds = Bounds{ForestRadius: forestRadius(count), MinTreeSpacing: minTreeSpacing}
+	density := forestDensity(count)
+	scene.Bounds = Bounds{ForestRadius: forestRadius(count), MinTreeSpacing: density.Spacing, LayoutTier: density.Tier, TreeHeight: density.Height}
 	scene.Trees, err = queryList(ctx, tx, scanTree, `SELECT `+treeColumns+` FROM trees ORDER BY id`)
 	if err != nil {
 		return nil, err
@@ -63,6 +66,9 @@ func (s *Store) Scene(ctx context.Context, since *int64) (*Scene, error) {
 	if err != nil {
 		return nil, err
 	}
-	scene.Terrain, scene.Exclusions = makeTerrain(seed, scene.Bounds.ForestRadius, trail, tower, stele)
+	scene.Terrain, scene.Exclusions, err = terrainFor(ctx, tx, seed, count, trail, tower, stele)
+	if err != nil {
+		return nil, err
+	}
 	return scene, tx.Commit()
 }

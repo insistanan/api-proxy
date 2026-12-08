@@ -64,8 +64,8 @@ func (d *CustomDetector) Enabled() bool {
 
 // FindAll 返回文本中全部自定义规则命中，按 (Start, 长度降序) 稳定排序，
 // 同位置同长度时保持规则配置顺序。不同规则的命中区间可能互相重叠，
-// 调用方应在过滤放行字面量之后调用 ResolveCustomOverlaps 再交给 Vault.Mask
-// （Vault.Mask 对重叠区间报错，不会静默丢命中）。
+// 调用方在过滤放行字面量之后交给 Vault.MaskOverlapping，与其他检测器的原文命中统一处理。
+// 仅整理自定义命中时可用 ResolveCustomOverlaps；Vault.Mask 本身仍拒绝重叠区间。
 func (d *CustomDetector) FindAll(text string) []CustomMatch {
 	if d == nil || !d.enabled || len(d.rules) == 0 || text == "" {
 		return nil

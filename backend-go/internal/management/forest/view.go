@@ -325,7 +325,10 @@ func (s *Store) EditTree(ctx context.Context, id int64, edit TreeEdit, now time.
 		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*),(SELECT terrain_seed FROM forest_meta WHERE id=1) FROM trees`).Scan(&count, &seed); err != nil {
 			return err
 		}
-		_, zones := makeTerrain(seed, forestRadius(count), false, false, false)
+		_, zones, err := terrainFor(ctx, tx, seed, count, false, false, false)
+		if err != nil {
+			return err
+		}
 		if !validGround(p, forestRadius(count), zones) {
 			return fmt.Errorf("%w：位置超出林地或压到地形", ErrInvalid)
 		}
@@ -334,11 +337,14 @@ func (s *Store) EditTree(ctx context.Context, id int64, edit TreeEdit, now time.
 			return err
 		}
 		for _, other := range neighbors {
-			if math.Hypot(p.X-other.X, p.Y-other.Y) < minTreeSpacing {
+			if math.Hypot(p.X-other.X, p.Y-other.Y) < forestDensity(count).Spacing {
 				return fmt.Errorf("%w：离其他树太近", ErrInvalid)
 			}
 		}
 		t.X, t.Y = p.X, p.Y
+		if _, err := tx.ExecContext(ctx, `INSERT INTO tree_positions(tree_id) VALUES(?) ON CONFLICT DO NOTHING`, id); err != nil {
+			return err
+		}
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE trees SET name=?,style=?,x=?,y=?,cell_x=?,cell_y=? WHERE id=?`, t.Name, t.Style, t.X, t.Y, cell(t.X), cell(t.Y), id); err != nil {
 		return err

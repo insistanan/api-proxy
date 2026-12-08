@@ -17,7 +17,7 @@ func TestScene_CompletePersistentAndRevisionAware(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(scene.Trees) != 300 || len(scene.Companions) < 20 || scene.Bounds.MinTreeSpacing != 40 {
+	if len(scene.Trees) != 300 || len(scene.Companions) < 20 || scene.Bounds.MinTreeSpacing != 34 {
 		t.Fatalf("场景被分页截断: trees=%d companions=%d", len(scene.Trees), len(scene.Companions))
 	}
 	foundStorm, foundStones := false, false
@@ -50,7 +50,7 @@ func TestScene_CompletePersistentAndRevisionAware(t *testing.T) {
 	if err != nil || updated == nil || updated.Revision <= scene.Revision || updated.Trees[0].Name != name {
 		t.Fatalf("编辑后未更新场景: %v", err)
 	}
-	for _, test := range []struct{ x, y float64 }{{0, 0}, {10000, 0}, {scene.Trees[1].X, scene.Trees[1].Y}, {scene.Terrain.Pond.X, scene.Terrain.Pond.Y}} {
+	for _, test := range []struct{ x, y float64 }{{10000, 0}, {scene.Trees[1].X, scene.Trees[1].Y}, {scene.Terrain.Pond.X, scene.Terrain.Pond.Y}} {
 		if err := store.EditTree(ctx, 1, TreeEdit{X: &test.x, Y: &test.y}, now); !errors.Is(err, ErrInvalid) {
 			t.Fatalf("非法位置未拒绝: %+v %v", test, err)
 		}

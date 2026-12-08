@@ -172,6 +172,8 @@ func TestChat_DiariesPersonaBudgetAndPartialImageFailure(t *testing.T) {
 	service := testService(t, store, func(_ context.Context, r TextRequest) (TextResult, error) {
 		switch r.APIType {
 		case "insights_summary":
+			require.NotContains(t, r.Input, `"toolNames"`)
+			require.NotContains(t, r.Input, `"context"`)
 			return TextResult{Text: `{"goal":"修复分页","progress":"已完成","stuck":"","roasts":[{"quote":"不存在的原话","turn":99,"why":"无依据"}],"praises":[{"quote":"修复分页","turn":1,"why":"目标具体"}],"mood":"轻松","outcome":"done"}`, Model: r.Model}, nil
 		case "insights_persona":
 			var input map[string]json.RawMessage
@@ -191,6 +193,7 @@ func TestChat_DiariesPersonaBudgetAndPartialImageFailure(t *testing.T) {
 			return TextResult{}, nil
 		}
 	}, &settings)
+	service.random = func() float64 { return 0.9 }
 	now := time.Now()
 	for _, key := range []string{"chat:a", "chat:b", "chat:c"} {
 		seedReviewSession(t, store, key, now.Add(-4*time.Hour).UnixMilli())
@@ -335,4 +338,51 @@ func TestOutput_QuotedBracesFencesAndStrictFields(t *testing.T) {
 	var content ReviewContent
 	require.NoError(t, json.Unmarshal([]byte(`{"overall":"明确","strengths":[],"items":[{"turn":1,"original":"伪造","problem":"问题","improved":"改写","reason":"原因","category":"goal","severity":"low"}]}`), &content))
 	require.Error(t, validateReview(content, []Turn{{Number: 1, UserText: "实际原文"}}))
+}
+
+func TestSummary_NormalizesNullQuotesAndEnforcesThreeItemLimit(t *testing.T) {
+	ctx := context.Background()
+	store := openTestStore(t, filepath.Join(t.TempDir(), "insights.db"))
+	settings := config.DefaultInsightsSettings()
+	settings.GroupChat.Enabled = true
+	responses := []string{
+		`{"goal":"改排版","progress":"已调好","stuck":"","roasts":null,"praises":null,"mood":"顺手","outcome":"done"}`,
+		`{"goal":"改排版","progress":"已调好","stuck":"","roasts":[{"quote":"修复分页","turn":1,"why":"一"},{"quote":"修复分页","turn":1,"why":"二"},{"quote":"修复分页","turn":1,"why":"三"},{"quote":"修复分页","turn":1,"why":"四"}],"praises":[],"mood":"顺手","outcome":"done"}`,
+	}
+	index := 0
+	service := testService(t, store, func(_ context.Context, r TextRequest) (TextResult, error) {
+		text := responses[index]
+		index++
+		return TextResult{Text: text, Model: r.Model}, nil
+	}, &settings)
+	past := time.Now().Add(-4 * time.Hour).UnixMilli()
+	seedReviewSession(t, store, "chat:null", past)
+	seedReviewSession(t, store, "chat:four", past)
+	require.NoError(t, service.generateSummary(ctx, Job{Target: "chat:null"}))
+	summaries, err := store.memberSummaries(ctx, "gpt", 5)
+	require.NoError(t, err)
+	require.Len(t, summaries, 1)
+	require.NotNil(t, summaries[0].Content.Roasts)
+	require.Empty(t, summaries[0].Content.Roasts)
+	err = service.generateSummary(ctx, Job{Target: "chat:four"})
+	require.ErrorContains(t, err, "超过 3 条")
+}
+
+func TestPersona_IncludesPeersAndMigratesLegacyNickname(t *testing.T) {
+	ctx := context.Background()
+	store := openTestStore(t, filepath.Join(t.TempDir(), "insights.db"))
+	_, err := store.db.Exec(`INSERT INTO members(member_key,family,display_name,nickname,top_model,persona,joined_at) VALUES('gpt','gpt','GPT','卷王','gpt-5','你是卷王，爱接话。',1),('gemini','gemini','Gemini','咕咕嘎嘎','gemini-pro','',0)`)
+	require.NoError(t, err)
+	settings := config.DefaultInsightsSettings()
+	var captured map[string]json.RawMessage
+	service := testService(t, store, func(_ context.Context, r TextRequest) (TextResult, error) {
+		require.NoError(t, json.Unmarshal([]byte(r.Input), &captured))
+		return TextResult{Text: "你是咕咕嘎嘎，慢热但热心，爱顺着大家的话茬接个轻松玩笑。", Model: r.Model}, nil
+	}, &settings)
+	gpt, err := store.member(ctx, "gpt")
+	require.NoError(t, err)
+	require.Equal(t, "龙王", gpt.Nickname)
+	require.Equal(t, "你是龙王，爱接话。", gpt.Persona)
+	require.NoError(t, service.generatePersona(ctx, Job{Target: "gemini"}))
+	require.Contains(t, string(captured["others"]), "龙王")
 }

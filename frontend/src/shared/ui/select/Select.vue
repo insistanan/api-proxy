@@ -36,12 +36,13 @@
             :readonly="!searchable"
             :placeholder="multiple && inlineChips && hasValue ? undefined : placeholder"
             :aria-label="($attrs['aria-label'] as string) || label"
+            :aria-labelledby="($attrs['aria-labelledby'] as string | undefined)"
             :aria-required="required || undefined"
             :aria-invalid="!!message"
             :aria-describedby="message || hint ? `${id}-message` : undefined"
             class="min-w-0 flex-1 bg-transparent text-sm outline-none! placeholder:text-muted-foreground/70 disabled:cursor-not-allowed"
             :class="multiple && inlineChips ? 'w-12 basis-12 py-1' : 'py-2'"
-            @update:model-value="query = $event"
+            @update:model-value="updateQuery"
             @focus="emit('focus', $event)"
             @blur="validate"
           />
@@ -148,6 +149,8 @@ const props = withDefaults(
     returnObject?: boolean
     searchable?: boolean
     creatable?: boolean
+    /** 单选时输入即更新值，无需另选“添加”；配合 searchable 使用。 */
+    editable?: boolean
     multiple?: boolean
     chips?: boolean
     inlineChips?: boolean
@@ -220,11 +223,12 @@ const keys = computed(() => {
 const filtered = computed(() => {
   const search = (query.value ?? '').toLocaleLowerCase()
   if (!props.searchable || !search) return options.value
-  return options.value.filter(item => item.title.toLocaleLowerCase().includes(search))
+  return options.value.filter(item => `${item.title} ${item.subtitle ?? ''}`.toLocaleLowerCase().includes(search))
 })
 const customValue = computed(() => {
   const value = query.value?.trim()
   return props.creatable &&
+    !props.editable &&
     value &&
     !options.value.some(item => item.title === value || item.value === value) &&
     !values.value.includes(value)
@@ -243,6 +247,10 @@ function titleFor(value: unknown) {
 const inputText = computed(
   () => (isOpen.value ? query.value : null) ?? (props.multiple ? '' : titleFor(props.modelValue))
 )
+function updateQuery(value: string) {
+  query.value = value
+  if (props.editable && props.searchable && !props.multiple) emit('update:modelValue', value as T)
+}
 function select(value: AcceptableValue | AcceptableValue[]) {
   const chosen = (Array.isArray(value) ? value : [value])
     .map(key => options.value.find(item => item.key === key))

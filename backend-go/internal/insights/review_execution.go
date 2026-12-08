@@ -121,7 +121,7 @@ func (s *Service) mergeReviews(ctx context.Context, task ReviewTask, contents []
 			if err != nil {
 				return ReviewContent{}, output, err
 			}
-			output, err = s.text(ctx, TextRequest{Model: task.Model, System: system, Input: s.redact(string(input)), APIType: "insights_review", SessionKey: task.SessionKey, TimeoutSecs: 300, MaxTokens: 4096})
+			output, err = s.text(ctx, TextRequest{Model: task.Model, System: system, Input: s.redact(string(input)), APIType: "insights_review", SessionKey: task.SessionKey, ReasoningEffort: "high", TimeoutSecs: 300, MaxTokens: 4096})
 			if err != nil {
 				return ReviewContent{}, output, err
 			}
@@ -175,7 +175,7 @@ func (s *Service) executeReview(ctx context.Context, task ReviewTask) error {
 		if err != nil {
 			return err
 		}
-		output, err = s.text(ctx, TextRequest{Model: task.Model, System: system, Input: s.redact(string(input)), APIType: "insights_review", SessionKey: task.SessionKey, TimeoutSecs: 600, MaxTokens: 8192})
+		output, err = s.text(ctx, TextRequest{Model: task.Model, System: system, Input: s.redact(string(input)), APIType: "insights_review", SessionKey: task.SessionKey, ReasoningEffort: "high", TimeoutSecs: 600, MaxTokens: 8192})
 		if err != nil {
 			return err
 		}

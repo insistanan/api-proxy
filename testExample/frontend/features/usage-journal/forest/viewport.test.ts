@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { fitCamera, flight, forestHeight, minZoom, progressZoom, screenToWorld, worldToScreen, zoomAt, zoomProgress, selectionCamera } from '@/features/usage-journal/forest/render/viewport'
+import { fitCamera, overviewMinimum, flight, forestHeight, minZoom, progressZoom, screenToWorld, worldToScreen, zoomAt, zoomProgress, selectionCamera } from '@/features/usage-journal/forest/render/viewport'
 import { sceneBounds } from '@/features/usage-journal/forest/render/framing'
 import { treeBounds } from '@/features/usage-journal/forest/render/tree'
 import manifest from '@/features/usage-journal/forest/assets/atlas.json'
@@ -22,7 +22,7 @@ describe('连续森林相机与空间行为', () => {
   it.each([1, 12, 252, 2000])('全景适配 %i 棵树，桌面和窄屏不裁切树冠并避开顶部工具', count => {
     const atlas = { manifest, pages: [] } as unknown as Atlas
     const trees = Array.from({ length: count }, (_, i) => tree(i + 1, 600 + Math.cos(i * 2.4) * Math.sqrt(i) * 32, -400 + Math.sin(i * 2.4) * Math.sqrt(i) * 32))
-    const scene = { trees, terrain: { trail: [], streamVisible: false, pondVisible: false, landmarks: [] } } as unknown as ForestScene
+    const scene = { bounds: { treeHeight: 108 }, trees, terrain: { trail: [], streamVisible: false, pondVisible: false, landmarks: [] } } as unknown as ForestScene
     const bounds = sceneBounds(scene, atlas)
     for (const size of [{ width: 1400, height: forestHeight(count) }, { width: 360, height: 400 }]) {
       const camera = fitCamera(bounds, size)
@@ -51,6 +51,27 @@ describe('连续森林相机与空间行为', () => {
     expect(forestHeight(1)).toBeLessThan(forestHeight(252))
     expect(forestHeight(100000)).toBe(680)
     for (const zoom of [.05, .2, 1, 1.4, 4]) expect(progressZoom(zoomProgress(zoom))).toBeCloseTo(zoom)
+  })
+  it.each([200, 2000, 40000])('缩放下限跟随 %i 宽的林区，超大森林仍完整取景', width => {
+    const bounds = { left: -width / 2, right: width / 2, top: -width / 3, bottom: width / 3 }
+    const size = { width: 360, height: 500 }, fit = fitCamera(bounds, size)
+    const minimum = overviewMinimum(bounds, size)
+    expect(minimum).toBeCloseTo(fit.zoom * .65)
+    expect(progressZoom(0, minimum)).toBeCloseTo(minimum)
+    expect(progressZoom(100, minimum)).toBeCloseTo(4)
+    const next = zoomAt(fit, .000001, { x: 180, y: 250 }, size, minimum)
+    expect(next.zoom).toBeCloseTo(minimum)
+    const edge = worldToScreen({ x: bounds.right, y: bounds.bottom }, fit, size)
+    expect(edge.x).toBeLessThanOrEqual(340)
+    expect(edge.y).toBeLessThanOrEqual(472)
+  })
+  it('密度档位改变树冠范围与全景取景，点击范围使用相同比例', () => {
+    const atlas = { manifest, pages: [] } as unknown as Atlas, item = tree(1, 0, 0)
+    const sparse = treeBounds(item, atlas, 116), dense = treeBounds(item, atlas, 74)
+    expect(Math.abs(dense.top / sparse.top)).toBeCloseTo(74 / 116)
+    expect(hitTree({ x: 0, y: sparse.top + 1 }, [item], t => treeBounds(t, atlas, 74))).toBeUndefined()
+    const scene = { bounds: { treeHeight: 74 }, trees: [item], terrain: { trail: [], landmarks: [] } } as unknown as ForestScene
+    expect(sceneBounds(scene, atlas)).toEqual(dense)
   })
   it('飞行精确到达终点，树木避开右侧栏与底部抽屉', () => {
     const from = { x: 0, y: 0, zoom: .4 }, target = { x: 200, y: 300 }, size = { width: 1000, height: 680 }

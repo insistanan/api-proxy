@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math/rand/v2"
 	"strconv"
 	"strings"
 	"time"
@@ -194,9 +193,13 @@ func (s *Service) finishRound(ctx context.Context, round ChatRound, state chatSc
 	if _, err := tx.ExecContext(ctx, `UPDATE chat_rounds SET status=?,error=?,finished_at=? WHERE round_id=? AND status='running'`, status, message, now.UnixMilli(), round.ID); err != nil {
 		return err
 	}
-	values := map[string]string{"chat_next_round_at": fmt.Sprint(nextRoundAt(now, s.settings().GroupChat.IntervalMinutes, active, rand.Float64())), "chat_summary_at": fmt.Sprint(newest), "chat_last_opener": opener}
-	if active {
-		values["chat_active_rounds"] = fmt.Sprint(state.ActiveRounds + 1)
+	values := map[string]string{"chat_next_round_at": fmt.Sprint(nextRoundAt(now, s.settings().GroupChat.IntervalMinutes, active, s.random()))}
+	// 没有任何成员发言成功时，新日记仍算未聊过，活跃期轮次也不消耗。
+	if success > 0 {
+		values["chat_summary_at"], values["chat_last_opener"] = fmt.Sprint(newest), opener
+		if active {
+			values["chat_active_rounds"] = fmt.Sprint(state.ActiveRounds + 1)
+		}
 	}
 	if round.Trigger == "welcome" && status != "pending" {
 		queue, err := readMeta(ctx, tx, "chat_welcome_member")

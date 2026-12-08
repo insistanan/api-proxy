@@ -37,8 +37,12 @@ func newInsightsTextCaller(store *insights.Store, caller *llmgate.Caller) insigh
 		}
 		textCaller := *caller
 		textCaller.TimeoutSecs = request.TimeoutSecs
+		effort := request.ReasoningEffort
+		if effort == "" {
+			effort = "high"
+		}
 		prompt := llmgate.Prompt{
-			Model: request.Model, System: request.System, MaxTokens: request.MaxTokens, OverrideModel: true, ResolvedModel: true, SingleChannel: true, ReasoningEffort: "high", Stream: true,
+			Model: request.Model, System: request.System, MaxTokens: request.MaxTokens, OverrideModel: true, ResolvedModel: true, SingleChannel: true, ReasoningEffort: effort, Stream: true,
 			Messages: []llmgate.PromptMessage{{Role: "user", Content: request.Input}},
 			Metadata: llmgate.CallMetadata{APIType: request.APIType, ConversationID: request.SessionKey},
 		}
@@ -95,7 +99,7 @@ func newInsightsModelSelector(logs *logger.Store, manager *config.ConfigManager)
 		}
 		sort.SliceStable(ranked, func(i, j int) bool { return availability.Better(ranked[i], ranked[j]) })
 		if len(ranked) == 0 {
-			return "", fmt.Errorf("暂无有效可用率样本，请在设置中指定复盘模型")
+			return "", fmt.Errorf("暂无有效可用率样本，请在设置中指定用户画像模型")
 		}
 		return ranked[0].Model, nil
 	}

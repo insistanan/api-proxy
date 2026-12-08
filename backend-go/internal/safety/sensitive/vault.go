@@ -564,6 +564,9 @@ func (v *Vault) MaskKnown(text string) string {
 	matcher := v.maskReplacer
 	v.mu.Unlock()
 	masked, err := maskKnownText(matcher, text)
+	if _, embedded := err.(*embeddedOriginalError); embedded {
+		masked, err = v.maskKnownIdentifiers(matcher, text)
+	}
 	if err != nil {
 		v.mu.Lock()
 		if v.err == nil {

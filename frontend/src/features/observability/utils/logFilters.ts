@@ -10,7 +10,14 @@ const protocols: Record<LogAPIType, { title: string; color: string }> = {
   embeddings: { title: 'Embeddings', color: 'info' },
   decisions: { title: 'Decisions', color: 'success' },
   cmd_gate: { title: '命令 AI 复核', color: 'warning' },
-  llmgate: { title: '内部 AI 调用', color: 'secondary' }
+  llmgate: { title: '内部 AI 调用', color: 'secondary' },
+  skill_translation: { title: 'Skill 翻译', color: 'info' },
+  insights_review: { title: '对话复盘', color: 'primary' },
+  insights_profile: { title: '提问画像', color: 'primary' },
+  insights_summary: { title: '工作日记', color: 'secondary' },
+  insights_persona: { title: '群聊人设', color: 'secondary' },
+  insights_avatar: { title: '群聊头像', color: 'secondary' },
+  insights_chat: { title: '群聊发言', color: 'success' }
 }
 
 export function logProtocolOptions(all = '全部协议') {

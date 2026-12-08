@@ -70,7 +70,12 @@ func TestBackgroundBusy_DoesNotConsumeUsage(t *testing.T) {
 	require.ErrorIs(t, err, upstreamcontrol.ErrBackgroundBusy)
 	_, err = store.db.Exec(`INSERT INTO chat_rounds(round_id,status) VALUES('round','running')`)
 	require.NoError(t, err)
-	_, err = service.speak(ctx, ChatRound{ID: "round"}, Member{Key: "grok", TopModel: "grok-4"}, map[string]string{}, "opening", 1)
+	_, err = service.speak(ctx, ChatRound{ID: "round"}, Member{Key: "grok", TopModel: "grok-4"}, map[string]string{}, chatCue{situation: "opening", mode: "work", maxBubbles: 1})
+	require.ErrorIs(t, err, upstreamcontrol.ErrBackgroundBusy)
+	service.image = func(context.Context, string) (ImageResult, error) {
+		return ImageResult{}, upstreamcontrol.ErrBackgroundBusy
+	}
+	err = service.drawChatImage(ctx, ChatRound{ID: "round"}, Member{Key: "grok", DisplayName: "Grok"}, speechImage{Prompt: "小猫", Caption: "猫"})
 	require.ErrorIs(t, err, upstreamcontrol.ErrBackgroundBusy)
 	var chats, background, calls int
 	require.NoError(t, store.db.QueryRow(`SELECT COALESCE(sum(chat_calls),0),COALESCE(sum(background_calls),0) FROM daily_usage`).Scan(&chats, &background))

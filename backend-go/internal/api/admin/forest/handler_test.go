@@ -73,9 +73,10 @@ func TestForestRoutes_SceneConditionalReadsValidationAndMissingObjects(t *testin
 		{"GET", "/trees/999999", "", 404},
 		{"GET", "/events/missing", "", 404},
 		{"PATCH", "/trees/999999", `{"name":"x"}`, 404},
-		{"PATCH", "/trees/1", `{"x":0,"y":0}`, 400},
+		{"PATCH", "/trees/1", `{"x":10000,"y":0}`, 400},
+		{"PATCH", "/trees/1", `{"x":0,"y":0}`, 204},
 		{"PATCH", "/trees/1", `{"x":150}`, 400},
-		{"PATCH", "/trees/1", `{"x":150,"y":10}`, 204},
+		{"PATCH", "/trees/1", `{"x":239,"y":0}`, 204},
 	} {
 		t.Run(test.method+test.path, func(t *testing.T) {
 			rec := request(test.method, test.path, test.body)

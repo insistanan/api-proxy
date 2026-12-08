@@ -13,7 +13,7 @@ var (
 	ErrBusy                = errors.New("存在运行中的复盘、群聊或后台任务，请完成或取消后再清空")
 )
 
-// ClearMaterials 保留抽取位置和群聊内容，防止旧日志被重新抽取。
+// ClearMaterials 保留抽取位置、local_revisions 和群聊内容，防止旧日志和未变化的本地历史被重新收录。
 func (s *Store) ClearMaterials(ctx context.Context, confirmation string) error {
 	if confirmation != "清空素材" {
 		return fmt.Errorf("%w，请输入「清空素材」", ErrInvalidConfirmation)
@@ -42,7 +42,7 @@ func (s *Store) ClearChat(ctx context.Context, confirmation string) error {
 		`DELETE FROM members`,
 		`DELETE FROM media`,
 		`DELETE FROM jobs WHERE kind IN ('persona', 'avatar')`,
-		`DELETE FROM meta WHERE key IN ('chat_welcome_member', 'chat_last_opener')`,
+		`DELETE FROM meta WHERE key LIKE 'chat\_%' ESCAPE '\'`,
 	})
 }
 

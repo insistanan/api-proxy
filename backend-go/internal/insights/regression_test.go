@@ -202,7 +202,7 @@ func TestChatImage_SaveFailureUpdatesPlaceholderAndNonePolicyDropsImage(t *testi
 	_, err = store.db.Exec(`INSERT INTO chat_rounds(round_id,trigger,status,started_at) VALUES('round-1','manual','running',1)`)
 	require.NoError(t, err)
 	// policy=none 时忽略多余 image 字段，保留文本，不生图。
-	count, err := service.speak(ctx, round, member, map[string]string{"gpt": "卷王"}, "opening", 3)
+	count, err := service.speak(ctx, round, member, map[string]string{"gpt": "卷王"}, chatCue{situation: "opening", mode: "work", maxBubbles: 3})
 	require.NoError(t, err)
 	require.Equal(t, 1, count)
 	require.Zero(t, imageCalls)

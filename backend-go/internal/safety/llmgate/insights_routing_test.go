@@ -32,7 +32,7 @@ func TestCall_ExcludedStableChannelAndResolvedModel(t *testing.T) {
 	manager, sch := newGateTestEnv(t)
 	_, err := manager.AddChannel("messages", config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{ID: "excluded", Name: "excluded", BaseURL: excluded.URL, ServiceType: "claude", APIKeys: []string{"key"}}, UpstreamModelRouting: config.UpstreamModelRouting{DefaultModel: "fallback"}})
 	require.NoError(t, err)
-	_, err = manager.AddChannel("chat", config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{ID: "working", Name: "working", BaseURL: working.URL, ServiceType: "openai", APIKeys: []string{"key"}}, UpstreamModelRouting: config.UpstreamModelRouting{DefaultModel: "default", ModelMapping: map[string][]string{"actual-model": {"wrong-double-map"}}}})
+	_, err = manager.AddChannel("chat", config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{ID: "working", Name: "working", BaseURL: working.URL, ServiceType: "openai", APIKeys: []string{"key"}}, UpstreamModelRouting: config.UpstreamModelRouting{DefaultModel: "default", ModelMapping: map[string][]string{"actual-model": {"wrong-double-map"}, "alias": {"actual-model"}}}})
 	require.NoError(t, err)
 	caller := &Caller{EnvConfig: config.DefaultEnvConfig(), CfgManager: manager, ChannelScheduler: sch}
 	result, err := caller.Call(context.Background(), "", Prompt{Model: "actual-model", OverrideModel: true, ResolvedModel: true, SingleChannel: true, ExcludedChannels: []ChannelRef{{Kind: scheduler.ChannelKindMessages, ID: "excluded"}}, Messages: []PromptMessage{{Role: "user", Content: "ping"}}})

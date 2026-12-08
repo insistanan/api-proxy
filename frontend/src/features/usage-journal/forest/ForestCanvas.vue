@@ -8,8 +8,8 @@
       @keydown="keydown" @pointerleave="leave"></canvas>
     <p v-if="error" class="absolute inset-x-4 top-20 rounded-control bg-popover p-4 text-sm text-destructive" role="alert">{{ error }}</p>
     <div class="absolute right-3 top-3 flex max-w-[calc(100%-1.5rem)] items-center gap-1 rounded-control border border-border bg-popover/95 p-1 shadow-sm" :class="selected && !moving ? 'md:right-[352px]' : ''" role="group" aria-label="地图缩放">
-      <UiButton variant="text" icon class="min-h-11 min-w-11" :disabled="busy || scale <= minZoom" aria-label="缩小森林地图" @click="zoom(1 / 1.3)">−</UiButton>
-      <input type="range" class="h-11 w-20 min-w-0 cursor-pointer accent-primary focus-visible:outline-2 focus-visible:outline-ring sm:w-32" :min="0" :max="100" :step=".1" :value="zoomProgress(scale)" :disabled="busy" aria-label="森林缩放比例" :aria-valuetext="`${Math.round(scale * 100)}%`" @input="slideZoom" />
+      <UiButton variant="text" icon class="min-h-11 min-w-11" :disabled="busy || scale <= minimumZoom" aria-label="缩小森林地图" @click="zoom(1 / 1.3)">−</UiButton>
+      <input type="range" class="h-11 w-20 min-w-0 cursor-pointer accent-primary focus-visible:outline-2 focus-visible:outline-ring sm:w-32" :min="0" :max="100" :step=".1" :value="zoomProgress(scale, minimumZoom)" :disabled="busy" aria-label="森林缩放比例" :aria-valuetext="`${Math.round(scale * 100)}%`" @input="slideZoom" />
       <UiButton variant="text" icon class="min-h-11 min-w-11" :disabled="busy || scale >= maxZoom" aria-label="放大森林地图" @click="zoom(1.3)">＋</UiButton>
       <output class="min-w-10 text-center text-xs tabular-nums" aria-label="当前缩放比例">{{ Math.round(scale * 100) }}%</output>
       <UiButton variant="text" class="min-h-11 px-2" :disabled="busy" @click="home">归林</UiButton>
@@ -24,13 +24,14 @@ import type { ForestPoint, ForestScene, ForestTree } from '@/types/forest'
 import { loadAtlas, type Atlas } from '@/features/usage-journal/forest/render/atlas'
 import { SceneRenderer } from '@/features/usage-journal/forest/render/scene'
 import { treeBounds } from '@/features/usage-journal/forest/render/tree'
-import { fitCamera, flight, maxZoom, minZoom, progressZoom, screenToWorld, selectionCamera, zoomAt, zoomProgress, type Camera } from '@/features/usage-journal/forest/render/viewport'
+import { fitCamera, flight, maxZoom, overviewMinimum, progressZoom, screenToWorld, selectionCamera, zoomAt, zoomProgress, type Camera } from '@/features/usage-journal/forest/render/viewport'
 import { sceneBounds } from '@/features/usage-journal/forest/render/framing'
 import { hitTree, placementIssue } from '@/features/usage-journal/forest/hit-test'
 const props = defineProps<{ scene: ForestScene; selected: number; preview?: ForestTree; moving?: boolean; placing?: ForestPoint; busy?: boolean }>()
 const emit = defineEmits<{ select: [tree?: ForestTree]; place: [point: ForestPoint]; commit: []; cancel: [] }>()
 const theme = useTheme()
 const host = ref<HTMLElement>(), canvas = ref<HTMLCanvasElement>(), error = ref(''), scale = ref(.9)
+const minimumZoom = ref(.5)
 let camera: Camera = { x: 0, y: 0, zoom: .9 }
 let autoFrame = true
 let pendingFocus: ForestTree | undefined
@@ -102,7 +103,7 @@ function local(event: PointerEvent): ForestPoint {
   return { x: event.clientX - rect.left, y: event.clientY - rect.top }
 }
 function stopAnimation() { animation = undefined; momentum = { x: 0, y: 0 } }
-function target(p: ForestPoint) { return atlas && renderer ? hitTree(screenToWorld(p, camera, size), renderer.visible, tree => treeBounds(tree, atlas!)) : undefined }
+function target(p: ForestPoint) { return atlas && renderer ? hitTree(screenToWorld(p, camera, size), renderer.visible, tree => treeBounds(tree, atlas!, props.scene.bounds.treeHeight)) : undefined }
 function down(event: PointerEvent) {
   if (props.busy || event.button !== 0) return
   stopAnimation(); canvas.value?.focus({ preventScroll: true }); canvas.value?.setPointerCapture(event.pointerId)
@@ -127,7 +128,7 @@ function move(event: PointerEvent) {
     const newCenter = { x: (after[0].x + after[1].x) / 2, y: (after[0].y + after[1].y) / 2 }
     const oldDistance = Math.hypot(before[0].x - before[1].x, before[0].y - before[1].y)
     const distance = Math.hypot(after[0].x - after[1].x, after[0].y - after[1].y)
-    camera = zoomAt(camera, camera.zoom * (oldDistance > 0 ? distance / oldDistance : 1), oldCenter, size)
+    camera = zoomAt(camera, camera.zoom * (oldDistance > 0 ? distance / oldDistance : 1), oldCenter, size, minimumZoom.value)
     camera.x -= (newCenter.x - oldCenter.x) / camera.zoom; camera.y -= (newCenter.y - oldCenter.y) / camera.zoom
   } else {
     if (!gesture.moved && Math.hypot(p.x - gesture.origin.x, p.y - gesture.origin.y) <= 4) return
@@ -160,13 +161,19 @@ function leave() { if (!pointers.size && hover) { hover = 0; requestDraw() } }
 function setZoom(value: number) {
   if (props.busy) return
   autoFrame = false; stopAnimation()
-  camera = zoomAt(camera, value, { x: size.width / 2, y: size.height / 2 }, size)
+  camera = zoomAt(camera, value, { x: size.width / 2, y: size.height / 2 }, size, minimumZoom.value)
   requestDraw()
 }
 function zoom(factor: number) { setZoom(camera.zoom * factor) }
-function slideZoom(event: Event) { setZoom(progressZoom(Number((event.target as HTMLInputElement).value))) }
+function slideZoom(event: Event) { setZoom(progressZoom(Number((event.target as HTMLInputElement).value), minimumZoom.value)) }
+function updateZoomLimit() {
+  if (!atlas || !size.width || !size.height) return
+  minimumZoom.value = overviewMinimum(sceneBounds(props.scene, atlas), size)
+  if (camera.zoom < minimumZoom.value) { stopAnimation(); camera.zoom = minimumZoom.value }
+}
 function fitView() {
   if (!atlas || !size.width || !size.height) return
+  updateZoomLimit()
   camera = fitCamera(sceneBounds(props.scene, atlas), size)
   scale.value = camera.zoom
 }
@@ -204,9 +211,15 @@ watch(() => props.busy, busy => {
     pointers.clear(); gesture = undefined; stopAnimation()
   }
 })
-watch(() => props.scene, scene => {
+watch(() => props.scene, (scene, previous) => {
   renderer?.update(scene, performance.now())
-  if (autoFrame && !props.selected && !props.moving) { stopAnimation(); fitView() }
+  updateZoomLimit()
+  const changedTier = scene.bounds.layoutTier !== previous.bounds.layoutTier
+  if ((autoFrame || changedTier) && !props.selected && !props.moving) { stopAnimation(); autoFrame = true; fitView() }
+  else if (changedTier && props.selected && !props.moving) {
+    const selected = scene.trees.find(tree => tree.id === props.selected)
+    if (selected) flyTo(selected)
+  }
   renderer?.prepare(camera, size); requestDraw()
 })
 watch(() => [props.selected, props.preview, props.placing, props.moving, theme.isDark], requestDraw)
@@ -218,6 +231,7 @@ onMounted(async () => {
   observer = new ResizeObserver(entries => {
     const { width, height } = entries[0].contentRect; size.width = width; size.height = height
     syncCanvasSize()
+    updateZoomLimit()
     if (autoFrame) fitView()
     else if (pendingFocus) flyTo(pendingFocus)
     renderer?.prepare(camera, size)

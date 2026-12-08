@@ -20,7 +20,7 @@ export class GroundCache {
     for (let i = 0; i < 12; i++) {
       const x = 150 + (i * 197 % 724), y = 150 + (i * 283 % 724)
       const wash = ground.createRadialGradient(x, y, 0, x, y, 140)
-      wash.addColorStop(0, i % 3 ? (dark ? '#3b4c3660' : '#a8ba7860') : (dark ? '#66583b30' : '#ddd1a750'))
+      wash.addColorStop(0, i % 3 ? (dark ? '#3b4c3624' : '#a8ba7824') : (dark ? '#66583b18' : '#ddd1a728'))
       wash.addColorStop(1, 'transparent')
       ground.fillStyle = wash
       ground.fillRect(x - 140, y - 140, 280, 280)

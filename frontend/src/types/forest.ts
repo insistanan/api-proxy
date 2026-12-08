@@ -44,7 +44,7 @@ export interface ForestCompanion {
 }
 export interface ForestScene {
   revision: number
-  bounds: { forestRadius: number; minTreeSpacing: number }
+  bounds: { forestRadius: number; minTreeSpacing: number; layoutTier: number; treeHeight: number }
   trees: ForestTree[]
   companions: ForestCompanion[]
   terrain: ForestTerrain

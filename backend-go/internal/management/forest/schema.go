@@ -34,6 +34,9 @@ CREATE TABLE IF NOT EXISTS trees (
  x REAL NOT NULL, y REAL NOT NULL, cell_x INTEGER NOT NULL, cell_y INTEGER NOT NULL,
  name TEXT NOT NULL DEFAULT '', variant INTEGER NOT NULL, asset_version INTEGER NOT NULL DEFAULT 2
 );
+CREATE TABLE IF NOT EXISTS tree_positions (tree_id INTEGER PRIMARY KEY REFERENCES trees(id));
+CREATE TABLE IF NOT EXISTS forest_layout (id INTEGER PRIMARY KEY CHECK(id=1), version INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS forest_terrain (tier INTEGER PRIMARY KEY, variant INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS trees_day ON trees(day,id);
 CREATE INDEX IF NOT EXISTS trees_cell ON trees(cell_x,cell_y);
 CREATE TABLE IF NOT EXISTS discoveries (kind TEXT NOT NULL, style INTEGER NOT NULL, first_planted INTEGER NOT NULL, PRIMARY KEY(kind,style));
@@ -96,7 +99,7 @@ func openDatabase(ctx context.Context, path string, usage UsageSource) (*sql.DB,
 	}
 	rebuild := tables > 0 && version < 2
 	if !rebuild && tables > 0 {
-		if _, err := db.ExecContext(ctx, schema); err != nil {
+		if err := upgradeForest(ctx, db); err != nil {
 			return fail(fmt.Errorf("升级个人森林结构: %w", err))
 		}
 		return db, nil
@@ -129,6 +132,9 @@ func openDatabase(ctx context.Context, path string, usage UsageSource) (*sql.DB,
 	if _, err := tx.ExecContext(ctx, schema); err != nil {
 		return txFail(fmt.Errorf("初始化个人森林: %w", err))
 	}
+	if err := migrateLayout(ctx, tx); err != nil {
+		return txFail(fmt.Errorf("初始化森林布局: %w", err))
+	}
 	if _, err := tx.ExecContext(ctx, `UPDATE forest_meta SET replay_until=?,replay_cursor=? WHERE id=1`, until, cursor); err != nil {
 		return txFail(err)
 	}
@@ -142,6 +148,21 @@ func openDatabase(ctx context.Context, path string, usage UsageSource) (*sql.DB,
 		log.Printf("[Forest-Migrate] 检测到旧版森林数据，已删除并按用量账本重建")
 	}
 	return db, nil
+}
+
+func upgradeForest(ctx context.Context, db *sql.DB) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer sqlitedb.Rollback(tx, "Forest")
+	if _, err := tx.ExecContext(ctx, schema); err != nil {
+		return err
+	}
+	if err := migrateLayout(ctx, tx); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func bumpRevision(ctx context.Context, tx *sql.Tx) error {

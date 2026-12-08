@@ -10,7 +10,7 @@ export function sceneBounds(scene: ForestScene, atlas: Atlas): ViewBounds {
     bounds = bounds ? { left: Math.min(bounds.left, box.left), right: Math.max(bounds.right, box.right),
       top: Math.min(bounds.top, box.top), bottom: Math.max(bounds.bottom, box.bottom) } : { ...box }
   }
-  for (const tree of scene.trees) include(treeBounds(tree, atlas))
+  for (const tree of scene.trees) include(treeBounds(tree, atlas, scene.bounds.treeHeight))
   const terrain = scene.terrain
   for (const point of terrain.trail) include({ left: point.x - 8, right: point.x + 8, top: point.y - 8, bottom: point.y + 8 })
   if (terrain.streamVisible) {

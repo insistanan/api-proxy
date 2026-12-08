@@ -5,10 +5,20 @@ import (
 	"strings"
 )
 
-// embeddedOriginalBlockMinBytes 是已知原值嵌入更长标识符时阻断的最小字节数。
-// 更短的原值（如 abc12345）与文件名、变量名碰巧重合的概率高，跳过不替换；
-// 足够长的原值几乎不可能偶然重合，嵌入即视为真实泄露，必须阻断。
-const embeddedOriginalBlockMinBytes = 16
+// embeddedOriginalMinBytes 是已知原值嵌入更长标识符时扩大脱敏范围的最小字节数。
+// 更短的原值（如 abc12345）与文件名、变量名碰巧重合的概率高，仍跳过不替换。
+const embeddedOriginalMinBytes = 16
+
+// embeddedOriginalError 将需要扩大范围的匹配交给 Vault 登记完整标识符映射。
+// 普通匹配继续复用只读匹配器，不为每次扫描收集区间。
+type embeddedOriginalError struct {
+	end         int
+	placeholder string
+}
+
+func (e *embeddedOriginalError) Error() string {
+	return fmt.Sprintf("已识别的敏感原值 %s 嵌入在更长的标识符中，需要扩大脱敏范围", e.placeholder)
+}
 
 // maskMatcher 按最长优先替换已登记原值，并要求原值两端落在标识符边界上。
 // 原值首尾若本身是标点，则该侧不要求边界。
@@ -52,7 +62,7 @@ func newMaskMatcher(byOriginal map[string]string) *maskMatcher {
 	return matcher
 }
 
-// replace 返回替换后的文本。长原值嵌入更长标识符时返回错误，此时文本不可用。
+// replace 返回替换后的文本。长原值嵌入更长标识符时交给调用方扩大脱敏范围。
 func (m *maskMatcher) replace(text string) (string, error) {
 	var out strings.Builder
 	last := 0
@@ -69,6 +79,19 @@ func (m *maskMatcher) replace(text string) (string, error) {
 			index++
 			continue
 		}
+		// 另一个原值可能起于当前命中内部并延伸到外部，交由区间合并保护完整并集。
+		for next := index + 1; next < end; next++ {
+			if !m.first[text[next]] {
+				continue
+			}
+			overlapEnd, _, overlapErr := m.matchAt(text, next)
+			if overlapErr != nil && overlapErr.end > end {
+				return text, overlapErr
+			}
+			if overlapEnd > end {
+				return text, &embeddedOriginalError{end: overlapEnd, placeholder: placeholder}
+			}
+		}
 		out.WriteString(text[last:index])
 		out.WriteString(placeholder)
 		index, last = end, end
@@ -80,7 +103,7 @@ func (m *maskMatcher) replace(text string) (string, error) {
 	return out.String(), nil
 }
 
-func (m *maskMatcher) matchAt(text string, start int) (int, string, error) {
+func (m *maskMatcher) matchAt(text string, start int) (int, string, *embeddedOriginalError) {
 	var buffer [8]maskCandidate
 	candidates := buffer[:0]
 	node := int32(0)
@@ -97,8 +120,8 @@ func (m *maskMatcher) matchAt(text string, start int) (int, string, error) {
 	for index := len(candidates) - 1; index >= 0; index-- {
 		candidate := candidates[index]
 		if embeddedInIdentifier(text, start, candidate.end) {
-			if candidate.end-start >= embeddedOriginalBlockMinBytes {
-				return -1, "", fmt.Errorf("已识别的敏感原值 %s 嵌入在更长的标识符中，无法安全脱敏", m.nodes[candidate.node].placeholder)
+			if candidate.end-start >= embeddedOriginalMinBytes {
+				return -1, "", &embeddedOriginalError{end: candidate.end, placeholder: m.nodes[candidate.node].placeholder}
 			}
 			continue
 		}

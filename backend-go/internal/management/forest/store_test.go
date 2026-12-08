@@ -130,7 +130,7 @@ func openTestForest(t *testing.T, path string, usage UsageSource) *Store {
 			t.Error(err)
 		}
 	})
-	if _, err := db.Exec(schema); err != nil {
+	if err := upgradeForest(context.Background(), db); err != nil {
 		t.Fatal(err)
 	}
 	return &Store{db: db, usage: usage}
@@ -146,7 +146,7 @@ func TestGrowth_CommitSurvivesReplayAndKeepsCoordinates(t *testing.T) {
 		t.Fatal(err)
 	}
 	name := "第一棵"
-	x, y := 150.0, 20.0
+	x, y := 239.0, 0.0
 	if err := store.EditTree(ctx, 1, TreeEdit{Name: &name, X: &x, Y: &y}, now); err != nil {
 		t.Fatal(err)
 	}

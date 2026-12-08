@@ -29,8 +29,12 @@ func messageText(message Message) string {
 }
 
 func readMessages(ctx context.Context, item Session) ([]Message, []string, error) {
+	return readMessagesWithLimit(ctx, item, 512<<20)
+}
+
+func readMessagesWithLimit(ctx context.Context, item Session, inputLimit int64) ([]Message, []string, error) {
 	if item.Agent != "pi" {
-		return readLinearMessages(ctx, item)
+		return readLinearMessages(ctx, item, inputLimit)
 	}
 	var records []gjson.Result
 	err := readJSONL(ctx, item.Source, maxSourceBytes, true, func(record gjson.Result) error {
@@ -110,11 +114,11 @@ func readMessages(ctx context.Context, item Session) ([]Message, []string, error
 
 // 线性历史逐行解析后即释放原始 JSON，避免原始记录、图片和解析结果同时驻留。
 // 输入总量与保留正文分别限额；大文件中的加密思考不会挤占可读会话预算。
-func readLinearMessages(ctx context.Context, item Session) ([]Message, []string, error) {
+func readLinearMessages(ctx context.Context, item Session, inputLimit int64) ([]Message, []string, error) {
 	messages := []Message{}
 	seen := map[string]bool{}
 	model, size, records := "", 0, 0
-	err := readJSONL(ctx, item.Source, 512<<20, true, func(record gjson.Result) error {
+	err := readJSONL(ctx, item.Source, inputLimit, true, func(record gjson.Result) error {
 		records++
 		if records > 200000 {
 			return fmt.Errorf("会话记录超过 200000 条，请在原生客户端处理")
@@ -137,7 +141,7 @@ func readLinearMessages(ctx context.Context, item Session) ([]Message, []string,
 				size += 128 + len(block.Text) + len(block.Name) + len(block.CallID)
 			}
 			if size > maxSourceBytes {
-				return fmt.Errorf("会话可读正文超过 64 MiB 上限，请在原生客户端处理")
+				return ErrSessionTooLarge
 			}
 			seen[message.ID] = true
 			messages = append(messages, message)

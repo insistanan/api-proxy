@@ -146,6 +146,9 @@ func (c *Caller) Call(ctx context.Context, channelID string, prompt Prompt) (res
 	}
 	callCtx, cancel := context.WithTimeout(upstreamcontrol.WithScope(ctx), time.Duration(timeout)*time.Second)
 	defer cancel()
+	if err := c.restrictResolvedModelChannels(channelID, &prompt); err != nil {
+		return nil, err
+	}
 
 	// channelID 显式指定代表用户意图：不换渠道，选不中即失败。
 	if channelID != "" {
@@ -261,7 +264,7 @@ type Prompt struct {
 	SingleChannel bool
 	// OverrideModel 允许审批配置显式覆盖渠道默认模型，不改变助手原有模型优先级。
 	OverrideModel bool
-	// ResolvedModel 表明调用方持有历史实际模型，跳过渠道映射。
+	// ResolvedModel 要求当前渠道配置包含该实际模型，发送时跳过渠道映射。
 	ResolvedModel bool
 	Decision      *DecisionQuestion
 }

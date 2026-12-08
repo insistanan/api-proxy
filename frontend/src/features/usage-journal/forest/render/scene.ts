@@ -77,10 +77,10 @@ export class SceneRenderer {
   private paintFar = (ctx: CanvasRenderingContext2D, x: number, y: number) => {
     const trees = this.index.visible(x - 90, y - 10, x + 1024 + 90, y + 1024 + 150)
     drawTerrain(ctx, this.atlas, this.scene.terrain, 2)
-    for (const tree of trees) for (const c of this.companions.get(tree.id) ?? []) if (isGroundCompanion(c.type)) drawCompanion(ctx, this.atlas, c, tree, 2, false)
+    for (const tree of trees) for (const c of this.companions.get(tree.id) ?? []) if (isGroundCompanion(c.type)) drawCompanion(ctx, this.atlas, c, tree, 2, false, this.scene.bounds.treeHeight)
     for (const object of this.objects(trees)) {
       if ('landmark' in object) drawLandmark(ctx, this.atlas, object.landmark.id, object.landmark, 2)
-      else drawTree(ctx, this.atlas, object.tree, 2)
+      else drawTree(ctx, this.atlas, object.tree, 2, false, this.scene.bounds.treeHeight)
     }
   }
   /** Build far tiles during scene loading; ordinary camera frames reuse them. */
@@ -105,7 +105,7 @@ export class SceneRenderer {
       }
     } else {
       drawTerrain(ctx, this.atlas, this.scene.terrain, lod)
-      for (const tree of trees) for (const c of this.companions.get(tree.id) ?? []) if (isGroundCompanion(c.type)) drawCompanion(ctx, this.atlas, c, tree, lod, options.dark)
+      for (const tree of trees) for (const c of this.companions.get(tree.id) ?? []) if (isGroundCompanion(c.type)) drawCompanion(ctx, this.atlas, c, tree, lod, options.dark, this.scene.bounds.treeHeight)
       for (const object of view.objects) {
         if ('landmark' in object) { drawLandmark(ctx, this.atlas, object.landmark.id, object.landmark, lod); continue }
         const tree = object.tree
@@ -117,12 +117,12 @@ export class SceneRenderer {
           const scale = .6 + .4 * (1 - (1 - progress) ** 3)
           ctx.globalAlpha = progress; ctx.translate(tree.x, tree.y); ctx.scale(scale, scale); ctx.translate(-tree.x, -tree.y)
         }
-        drawTree(ctx, this.atlas, tree, lod, tree.id === options.selected || tree.id === options.hover)
-        for (const c of this.companions.get(tree.id) ?? []) if (!isGroundCompanion(c.type)) drawCompanion(ctx, this.atlas, c, tree, lod, options.dark)
+        drawTree(ctx, this.atlas, tree, lod, tree.id === options.selected || tree.id === options.hover, this.scene.bounds.treeHeight)
+        for (const c of this.companions.get(tree.id) ?? []) if (!isGroundCompanion(c.type)) drawCompanion(ctx, this.atlas, c, tree, lod, options.dark, this.scene.bounds.treeHeight)
         ctx.restore()
       }
     }
-    for (const tree of trees) if (tree.condition !== 'healthy' && lod < 2) drawCareMarker(ctx, this.atlas, tree, camera.zoom)
+    for (const tree of trees) if (tree.condition !== 'healthy' && lod < 2) drawCareMarker(ctx, this.atlas, tree, camera.zoom, this.scene.bounds.treeHeight)
     if (options.placing) {
       ctx.strokeStyle = options.placing.valid ? '#3d8055' : '#b65245'; ctx.lineWidth = 2 / camera.zoom
       ctx.beginPath(); ctx.ellipse(options.placing.x, options.placing.y, 24, 10, 0, 0, Math.PI * 2); ctx.stroke()
@@ -132,7 +132,7 @@ export class SceneRenderer {
       drawNight(ctx, size.width, size.height)
       if (lod === 0) {
         ctx.save(); ctx.translate(size.width / 2, size.height / 2); ctx.scale(camera.zoom, camera.zoom); ctx.translate(-camera.x, -camera.y)
-        for (const tree of trees) if (tree.accessory === 'fireflies' || this.companions.get(tree.id)?.some(c => c.type === 'fireflies')) drawGlow(ctx, this.atlas, tree)
+        for (const tree of trees) if (tree.accessory === 'fireflies' || this.companions.get(tree.id)?.some(c => c.type === 'fireflies')) drawGlow(ctx, this.atlas, tree, this.scene.bounds.treeHeight)
         ctx.restore()
       }
     }

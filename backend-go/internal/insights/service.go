@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"math/rand/v2"
 	"sync"
 	"time"
 
@@ -20,6 +21,7 @@ type Service struct {
 	selectModel  ModelSelector
 	settings     func() config.InsightsSettings
 	redact       func(string) string
+	random       func() float64
 	mu           sync.Mutex
 	cancel       context.CancelFunc
 	activeID     string
@@ -41,6 +43,7 @@ func NewService(store *Store, text TextCaller, image ImageCaller, selector Model
 	defer sqlitedb.Rollback(tx, "Insights")
 	for _, statement := range []string{
 		`UPDATE members SET nickname='龙王' WHERE member_key='gpt' AND nickname='卷王'`,
+		`UPDATE members SET persona=REPLACE(persona,'卷王','龙王') WHERE persona LIKE '%卷王%'`,
 		`UPDATE review_tasks SET status='interrupted', error='进程退出，任务未完成' WHERE status IN ('pending','running')`,
 		`UPDATE jobs SET status='interrupted', error='进程退出，任务未完成' WHERE status IN ('pending','running')`,
 		`UPDATE chat_rounds SET status='interrupted', error='进程退出，轮次未完成' WHERE status IN ('pending','running')`,
@@ -62,7 +65,7 @@ func NewService(store *Store, text TextCaller, image ImageCaller, selector Model
 		}
 		return result, callErr
 	}
-	return &Service{store: store, text: countedText, image: image, selectModel: selector, settings: settings, redact: redact, wakes: [3]chan struct{}{make(chan struct{}, 1), make(chan struct{}, 1), make(chan struct{}, 1)}}, nil
+	return &Service{store: store, text: countedText, image: image, selectModel: selector, settings: settings, redact: redact, random: rand.Float64, wakes: [3]chan struct{}{make(chan struct{}, 1), make(chan struct{}, 1), make(chan struct{}, 1)}}, nil
 }
 
 // Start 启动三条互不阻塞的后台循环：复盘与画像、群聊素材任务、群聊发言。
