@@ -79,8 +79,7 @@ import UiBadge from '@/shared/ui/feedback/Badge.vue'
 import UiProgress from '@/shared/ui/feedback/Progress.vue'
 import UiIcon from '@/shared/ui/icon/Icon.vue'
 import UiTooltip from '@/shared/ui/overlay/Tooltip.vue'
-// CLI 工具安装横幅：客户端配置页（GPT / Claude Code / OpenCode / pi）顶部展示
-// 工具的当前版本、npm 最新版本与当前平台的安装命令。
+// CLI 工具安装横幅：客户端配置页展示当前版本、官方最新版本与安装命令。
 // 后端成功结果缓存 1 小时，失败结果缓存 1 分钟；"重新检测"绕过缓存。
 // 版本对比用偏序比较：仅 latest 严格大于 current 才提示有更新，
 // 本地装了抢先/预发布版（current >= latest）时显示"已最新"而非误报。
@@ -91,7 +90,7 @@ import { formatClockTime } from '@/shared/utils/datetime'
 import { useClipboard } from '@/shared/composables/useClipboard'
 
 const props = defineProps<{
-  /** 工具标识，须在后端白名单内：claude / codex / opencode / pi */
+  /** 工具标识，须在后端 toolSpecs 白名单内 */
   tool: string
 }>()
 

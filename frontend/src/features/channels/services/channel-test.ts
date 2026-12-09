@@ -50,12 +50,11 @@ export const testChannelWithModel = async (
   const selectedModel = model?.trim() || ''
   if (!selectedModel) throw new Error('请选择或输入用于快捷测试的模型')
   const testPurpose = sessionContext?.purpose || 'quick_test'
+  // 向量和决策接口不接受会话 metadata，只携带转发前会移除的选渠字段。
   const metadata = {
     channel_index: channelIndex,
     purpose: testPurpose,
-    user_id: sessionId,
-    session_id: sessionId,
-    thread_id: threadId
+    ...(apiType === 'embeddings' || apiType === 'decisions' ? {} : { user_id: sessionId, session_id: sessionId, thread_id: threadId })
   }
 
   const headers: Record<string, string> = { 'x-proxy-purpose': testPurpose }

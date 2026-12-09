@@ -469,7 +469,7 @@ func TestConvertResponsesToOpenAIChatRequest_FlattensNamespaceTool(t *testing.T)
 	}
 }
 
-func TestConvertResponsesToOpenAIChatRequest_RejectsHostedWebSearchTool(t *testing.T) {
+func TestConvertResponsesToOpenAIChatRequest_DropsHostedWebSearchTool(t *testing.T) {
 	input := `{
 		"model":"gpt-4o",
 		"tools":[{"type":"web_search","description":"Search the web"}],
@@ -480,12 +480,15 @@ func TestConvertResponsesToOpenAIChatRequest_RejectsHostedWebSearchTool(t *testi
 	if err := json.Unmarshal([]byte(input), &req); err != nil {
 		t.Fatal(err)
 	}
-	_, err := ConvertResponsesRequestToUpstream(ResponsesUpstreamOpenAI, "gpt-4o", []byte(input), false, nil, &req, nil)
-	if _, ok := err.(*types.UnsupportedProtocolError); !ok {
-		t.Fatalf("应保留渠道能力错误: %v", err)
+	result, err := ConvertResponsesRequestToUpstream(ResponsesUpstreamOpenAI, "gpt-4o", []byte(input), false, nil, &req, nil)
+	if err != nil {
+		t.Fatalf("内置搜索应降级为丢弃而不是拒绝: %v", err)
 	}
-	if req.ToolChoice == nil || req.Tools == nil {
-		t.Fatal("不能修改原始搜索要求")
+	if strings.Contains(string(result), "web_search") {
+		t.Fatalf("内置搜索工具不应发送给 Chat 上游: %s", result)
+	}
+	if gjson.GetBytes(result, "tool_choice").Exists() {
+		t.Fatalf("内置搜索 tool_choice 应一并移除: %s", result)
 	}
 }
 
@@ -505,14 +508,15 @@ func TestResponsesHostedSearchAndClientFunction(t *testing.T) {
 					t.Fatal(err)
 				}
 				result, err := ConvertResponsesRequestToUpstream(serviceType, req.Model, body, false, nil, &req, nil)
-				if toolType != "function" && serviceType != ResponsesUpstreamResponses {
-					if _, ok := err.(*types.UnsupportedProtocolError); !ok {
-						t.Fatalf("必须返回能力错误: %v", err)
-					}
-					return
-				}
 				if err != nil {
 					t.Fatal(err)
+				}
+				hosted := toolType == "web_search" || toolType == "web_search_preview"
+				if hosted && serviceType != ResponsesUpstreamResponses {
+					if strings.Contains(string(result), `"web_search"`) || strings.Contains(string(result), `"web_search_preview"`) {
+						t.Fatalf("非原生渠道应丢弃内置搜索定义: %s", result)
+					}
+					return
 				}
 				if !strings.Contains(string(result), "web_search") {
 					t.Fatalf("丢失搜索工具定义: %s", result)
@@ -538,21 +542,89 @@ func TestNativeResponsesSearchOutputPreservesAction(t *testing.T) {
 	}
 }
 
-func TestResponsesDynamicHostedSearchRequiresNativeUpstream(t *testing.T) {
+func TestResponsesDynamicHostedSearchDegradesForNonNativeUpstreams(t *testing.T) {
 	for _, serviceType := range []string{ResponsesUpstreamOpenAI, ResponsesUpstreamClaude, ResponsesUpstreamGemini} {
-		for _, body := range []string{
-			`{"model":"test-model","input":[{"type":"tool_search_call","call_id":"load-tools","arguments":"{}"},{"type":"tool_search_output","call_id":"load-tools","tools":[{"type":"web_search"}]},{"role":"user","content":"继续"}]}`,
-			`{"model":"test-model","input":"搜索","tools":[{"type":"namespace","name":"search","tools":[{"type":"web_search_preview"}]}]}`,
+		for _, tc := range []struct{ body, wantText string }{
+			{`{"model":"test-model","max_output_tokens":4096,"input":[{"type":"tool_search_call","call_id":"load-tools","arguments":"{}"},{"type":"tool_search_output","call_id":"load-tools","tools":[{"type":"web_search"}]},{"role":"user","content":"继续"}]}`, "继续"},
+			{`{"model":"test-model","max_output_tokens":4096,"input":"搜索","tools":[{"type":"namespace","name":"search","tools":[{"type":"web_search_preview"}]}]}`, "搜索"},
 		} {
 			var req types.ResponsesRequest
-			if err := json.Unmarshal([]byte(body), &req); err != nil {
+			if err := json.Unmarshal([]byte(tc.body), &req); err != nil {
 				t.Fatal(err)
 			}
-			_, err := ConvertResponsesRequestToUpstream(serviceType, req.Model, []byte(body), false, nil, &req, nil)
-			if _, ok := err.(*types.UnsupportedProtocolError); !ok {
-				t.Fatalf("%s 必须明确拒绝动态内置搜索: %v", serviceType, err)
+			result, err := ConvertResponsesRequestToUpstream(serviceType, req.Model, []byte(tc.body), false, nil, &req, nil)
+			if err != nil {
+				t.Fatalf("%s 应丢弃动态内置搜索并继续: %v", serviceType, err)
+			}
+			if strings.Contains(string(result), "web_search") || strings.Contains(string(result), "tool_search") {
+				t.Fatalf("%s 不应把内置搜索或悬空 tool_search 发给上游: %s", serviceType, result)
+			}
+			if !strings.Contains(string(result), tc.wantText) {
+				t.Fatalf("%s 丢失降级后的用户消息: %s", serviceType, result)
 			}
 		}
+	}
+}
+
+func TestResponsesHostedSearchHistoryDroppedFromSession(t *testing.T) {
+	sess := &types.Session{Messages: []types.ResponsesItem{
+		{Type: "message", Role: "user", Content: "第一次"},
+		{Type: "web_search_call", CallID: "ws_1", Action: map[string]interface{}{"type": "search", "query": "Go"}},
+		{Type: "message", Role: "assistant", Content: "上一次结果"},
+	}}
+	for _, serviceType := range []string{ResponsesUpstreamOpenAI, ResponsesUpstreamClaude, ResponsesUpstreamGemini} {
+		body := []byte(`{"model":"test-model","max_output_tokens":4096,"input":"继续"}`)
+		var req types.ResponsesRequest
+		if err := json.Unmarshal(body, &req); err != nil {
+			t.Fatal(err)
+		}
+		result, err := ConvertResponsesRequestToUpstream(serviceType, req.Model, body, false, sess, &req, nil)
+		if err != nil {
+			t.Fatalf("%s 应丢弃会话中的内置搜索历史: %v", serviceType, err)
+		}
+		if strings.Contains(string(result), "web_search") {
+			t.Fatalf("%s 把内置搜索历史发给了上游: %s", serviceType, result)
+		}
+		if !strings.Contains(string(result), "继续") {
+			t.Fatalf("%s 丢失降级后的用户输入: %s", serviceType, result)
+		}
+	}
+}
+
+func TestResponsesHostedSearchKeepsOtherToolsAndNamespaceChildren(t *testing.T) {
+	body := []byte(`{
+		"model":"test-model","max_output_tokens":4096,"input":"搜索",
+		"tools":[
+			{"type":"web_search"},
+			{"type":"function","name":"local","parameters":{"type":"object"}},
+			{"type":"namespace","name":"ns","tools":[
+				{"type":"web_search_preview"},
+				{"type":"function","name":"child","parameters":{"type":"object"}}
+			]}
+		],
+		"tool_choice":{"type":"web_search"},
+		"parallel_tool_calls":false
+	}`)
+	var req types.ResponsesRequest
+	if err := json.Unmarshal(body, &req); err != nil {
+		t.Fatal(err)
+	}
+	result, err := ConvertResponsesRequestToUpstream(ResponsesUpstreamOpenAI, req.Model, body, false, nil, &req, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := gjson.ParseBytes(result)
+	if strings.Contains(string(result), "web_search") {
+		t.Fatalf("内置搜索应被移除: %s", result)
+	}
+	if !strings.Contains(string(result), "local") || !strings.Contains(string(result), "child") {
+		t.Fatalf("普通工具与 namespace 子工具应保留: %s", result)
+	}
+	if root.Get("tool_choice").Exists() {
+		t.Fatalf("内置搜索 tool_choice 应被移除: %s", result)
+	}
+	if root.Get("parallel_tool_calls").Bool() != false || !root.Get("parallel_tool_calls").Exists() {
+		t.Fatalf("仍有普通工具时应保留 parallel_tool_calls: %s", result)
 	}
 }
 

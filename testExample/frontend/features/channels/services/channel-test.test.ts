@@ -70,6 +70,9 @@ describe('专用测试的请求接线', () => {
     expect(endpoint).toBe(`/api/console/v1/${protocol === 'images' ? 'images/generations' : protocol}`)
     expect(new Headers(request.headers).get('x-api-key')).toBe('test-access-key')
     expect(JSON.parse(request.body)).toMatchObject({ model: 'selected-model', metadata: { channel_index: 7, purpose: 'quick_test' } })
+    if (protocol === 'embeddings' || protocol === 'decisions') {
+      expect(JSON.parse(request.body).metadata).toEqual({ channel_index: 7, purpose: 'quick_test' })
+    }
     expect(onResult).toHaveBeenCalledWith(expect.objectContaining({ kind: protocol }))
     expect(onChunk).not.toHaveBeenCalled()
   })

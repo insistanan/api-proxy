@@ -13,20 +13,19 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
 )
 
 // CLI 工具版本检测：为客户端配置页（GPT / Claude Code / OpenCode / pi / DSH）提供
-// "当前版本 + npm 最新版本 + 安装命令"展示数据。
+// "当前版本 + 官方最新版本 + 安装命令"展示数据。
 //
 // 设计要点（参考 cc-switch 的实现并按本项目情况裁剪）：
 //   - 当前版本：exec.LookPath 定位后跑 `{tool} --version`，正则提取版本号；
 //     Windows 上 npm 全局安装的 CLI 是 .cmd/.bat 脚本，需经 cmd /c（同 codex_models.go）。
 //     未找到命令视为"未安装"，不算错误。
-//   - 最新版本：npm registry 轻量 dist-tags 端点，只拿 latest，不加载完整包文档。
+//   - 最新版本：npm dist-tags；Antigravity 使用官方 GitHub Releases。
 //   - 缓存：per-tool 互斥锁 + 结果缓存，TTL 1 小时；锁内探测，同工具并发请求在锁上
 //     排队，拿锁后先复查缓存避免重复探测；force=true 绕过 TTL。
 //   - 当前版本与最新版本独立探测、独立过期，一端失败不影响另一端的有效缓存。
@@ -47,6 +46,9 @@ var toolVersionRe = regexp.MustCompile(`\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A
 
 // toolSpec 受支持工具的静态描述。
 type toolSpec struct {
+	// command 与页面工具标识不同时显式指定，例如 antigravity 对应 agy。
+	command       string
+	latestVersion func(context.Context, func(context.Context, string) ([]byte, int, error)) (string, string)
 	// npmPackage npm registry 包名，用于最新版本查询。
 	npmPackage string
 	// displayName 页面展示名。
@@ -73,6 +75,13 @@ func unixScriptInstall(url string) string {
 }
 
 var toolSpecs = map[string]toolSpec{
+	"antigravity": {
+		command:        "agy",
+		displayName:    "Antigravity CLI",
+		latestVersion:  FetchAntigravityLatestVersionUsing,
+		installWindows: "irm https://antigravity.google/cli/install.ps1 | iex",
+		installUnix:    unixScriptInstall("https://antigravity.google/cli/install.sh"),
+	},
 	"claude": {
 		npmPackage:     "@anthropic-ai/claude-code",
 		displayName:    "Claude Code",
@@ -115,7 +124,7 @@ type ToolVersionResult struct {
 	DisplayName  string `json:"displayName"`
 	Current      string `json:"current"`      // 当前版本，空 = 未安装
 	CurrentError string `json:"currentError"` // 当前版本探测失败原因（未安装不算）
-	Latest       string `json:"latest"`       // npm latest 版本，空 = 未知
+	Latest       string `json:"latest"`       // 官方最新版本，空 = 未知
 	LatestError  string `json:"latestError"`  // 最新版本查询失败原因
 	InstallCmd   string `json:"installCmd"`   // 当前平台的安装命令
 	// DetectedAt 结果生成时间（Unix 毫秒），前端可展示"检测于 xx:xx"。
@@ -170,8 +179,8 @@ func httpGetDefault(ctx context.Context, url string) ([]byte, int, error) {
 		return nil, 0, err
 	}
 	defer response.Body.Close()
-	// 1 MiB 读取上限，dist-tags 响应仅几 KB。
-	body, err := httpclient.ReadLimitedBody(response.Body, response.ContentLength, 1<<20)
+	// 官方发行元数据与 npm dist-tags 都限制响应大小。
+	body, err := httpclient.ReadLimitedBody(response.Body, response.ContentLength, 4<<20)
 	if err != nil {
 		return nil, response.StatusCode, err
 	}
@@ -222,12 +231,22 @@ func getToolVersionResult(_ context.Context, tool string, spec toolSpec, force b
 	result.InstallCmd = installCommandFor(spec)
 
 	if !curValid {
-		result.Current, result.CurrentError = toolVersionProbeLocal(context.Background(), tool)
+		command := spec.command
+		if command == "" {
+			command = tool
+		}
+		result.Current, result.CurrentError = toolVersionProbeLocal(context.Background(), command)
 		state.currentAt = time.Now()
 		state.hasCur = true
 	}
 	if !latValid {
-		result.Latest, result.LatestError = fetchNpmLatestVersion(context.Background(), spec.npmPackage)
+		if spec.latestVersion != nil {
+			ctx, cancel := context.WithTimeout(context.Background(), toolVersionHTTPTimeout)
+			result.Latest, result.LatestError = spec.latestVersion(ctx, toolVersionHTTPGet)
+			cancel()
+		} else {
+			result.Latest, result.LatestError = fetchNpmLatestVersion(context.Background(), spec.npmPackage)
+		}
 		state.latestAt = time.Now()
 		state.hasLat = true
 	}
@@ -309,67 +328,34 @@ func FetchNpmLatestVersionUsing(ctx context.Context, pkg string, get func(contex
 	return strings.TrimSpace(latest), ""
 }
 
-// antigravityChangelogURL 是 Antigravity 官方 changelog 页面。
-// 短地址 /changelog?app=... 会经 JS/meta 重定向到 /docs/changelog?app=...，直接请求后者。
-// 页面为服务端渲染的静态 HTML，CLI 版本以锚点 #rel-cli-X.Y.Z 形式出现。
-const antigravityChangelogURL = "https://antigravity.google/docs/changelog?app=antigravity-cli"
+// 官方发行版直接对应安装器，避免文档 changelog 发布滞后。
+const antigravityReleaseURL = "https://api.github.com/repos/google-antigravity/antigravity-cli/releases/latest"
 
-// antigravityCLIAnchorRe 匹配 changelog 页中的 CLI 版本锚点（导航与正文标题都会出现）。
-var antigravityCLIAnchorRe = regexp.MustCompile(`#rel-cli-(\d+\.\d+\.\d+)`)
-
-// FetchAntigravityLatestVersionUsing 从 Antigravity 官方 changelog 解析 CLI 最新版本。
-// Antigravity 不在 npm 分发，这是唯一公开的版本来源。取全部锚点中最高的版本号，
-// 避免依赖页面排序；版本号需通过伪装版本校验。返回 (version, errMessage)，
-// 与 FetchNpmLatestVersionUsing 保持一致。
+// FetchAntigravityLatestVersionUsing 与安装横幅、伪装自动同步共用同一官方来源。
 func FetchAntigravityLatestVersionUsing(ctx context.Context, get func(context.Context, string) ([]byte, int, error)) (string, string) {
-	body, status, err := get(ctx, antigravityChangelogURL)
+	body, status, err := get(ctx, antigravityReleaseURL)
 	if err != nil {
-		return "", fmt.Sprintf("查询 Antigravity changelog 失败: %v", err)
+		return "", fmt.Sprintf("查询 Antigravity 官方发行版失败: %v", err)
 	}
 	if status < 200 || status >= 300 {
-		return "", fmt.Sprintf("查询 Antigravity changelog 失败: HTTP %d", status)
+		return "", fmt.Sprintf("查询 Antigravity 官方发行版失败: HTTP %d", status)
 	}
-	latest := ""
-	for _, match := range antigravityCLIAnchorRe.FindAllStringSubmatch(string(body), -1) {
-		version := match[1]
-		if upstreamreq.ValidateDisguiseVersion(version) != nil {
-			continue
-		}
-		if latest == "" || compareSemanticVersion(version, latest) > 0 {
-			latest = version
-		}
+	var release struct {
+		Tag        string `json:"tag_name"`
+		Draft      bool   `json:"draft"`
+		Prerelease bool   `json:"prerelease"`
 	}
-	if latest == "" {
-		return "", "changelog 页面中未找到 CLI 版本锚点"
+	if err := json.Unmarshal(body, &release); err != nil {
+		return "", fmt.Sprintf("解析 Antigravity 官方发行版失败: %v", err)
+	}
+	latest := strings.TrimPrefix(strings.TrimSpace(release.Tag), "v")
+	if release.Draft || release.Prerelease || latest == "" {
+		return "", "Antigravity 官方发行版缺少稳定版本号"
+	}
+	if err := upstreamreq.ValidateDisguiseVersion(latest); err != nil {
+		return "", fmt.Sprintf("Antigravity 官方版本号无效: %v", err)
 	}
 	return latest, ""
-}
-
-// compareSemanticVersion 按数值逐段比较点分版本号，段数不足或非法段按 0 处理。
-// 返回 1/0/-1 分别表示 a 大于/等于/小于 b。
-func compareSemanticVersion(a, b string) int {
-	partsA := strings.Split(a, ".")
-	partsB := strings.Split(b, ".")
-	for i := 0; i < len(partsA) || i < len(partsB); i++ {
-		numA, numB := 0, 0
-		if i < len(partsA) {
-			if parsed, err := strconv.Atoi(partsA[i]); err == nil {
-				numA = parsed
-			}
-		}
-		if i < len(partsB) {
-			if parsed, err := strconv.Atoi(partsB[i]); err == nil {
-				numB = parsed
-			}
-		}
-		if numA != numB {
-			if numA > numB {
-				return 1
-			}
-			return -1
-		}
-	}
-	return 0
 }
 
 // installCommandFor 返回当前平台的安装命令。

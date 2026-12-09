@@ -135,15 +135,17 @@ async function authorizedFetch<T>(
     assertCurrent()
     const errorMessage = responseErrorMessage(errorBody) || `Request failed (${response.status})`
 
-    // 如果是401错误，清除认证信息并提示用户重新登录
+    // 只有管理鉴权本身失败才清除登录信息。控制台代理已通过管理鉴权后，
+    // 上游模型或渠道也可能返回 401，这类错误不能把用户踢回登录框。
     if (response.status === 401) {
-      // 待验证凭据交给认证流程处理；业务会话失效统一触发清理。
-      if (authStore.isAuthenticated) authStore.clearAuth()
-      // 记录认证失败(前端日志)
-      if (import.meta.env.DEV) {
-        console.warn('🔒 认证失败 - 时间:', new Date().toISOString())
+      const adminAuthVerified = response.headers.get('X-Admin-Auth-Verified') === 'true'
+      if (!adminAuthVerified) {
+        // 待验证凭据交给认证流程处理；业务会话失效统一触发清理。
+        if (authStore.isAuthenticated) authStore.clearAuth()
+        if (import.meta.env.DEV) console.warn('🔒 管理台认证失败 - 时间:', new Date().toISOString())
+        throw new ApiError('认证失败，请重新输入浏览器控制台密码', response.status, errorBody)
       }
-      throw new ApiError('认证失败，请重新输入浏览器控制台密码', response.status, errorBody)
+      throw new ApiError(errorMessage, response.status, errorBody)
     }
 
     // 提取后端的业务错误码与已提交标记。

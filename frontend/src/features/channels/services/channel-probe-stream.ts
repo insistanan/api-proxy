@@ -28,8 +28,11 @@ export class ProbeStreamAccumulator {
 
   private usage(value: unknown) {
     const usage = row(value)
+    const details = row(usage.output_tokens_details ?? usage.completion_tokens_details)
     this.outputTokens = count(usage.output_tokens ?? usage.completion_tokens ?? usage.candidatesTokenCount) ?? this.outputTokens
-    this.reasoningTokens = count(row(usage.output_tokens_details ?? usage.completion_tokens_details).reasoning_tokens ?? usage.thoughtsTokenCount) ?? this.reasoningTokens
+    // Claude 的思考明细字段是 thinking_tokens，OpenAI/Gemini 分别是 reasoning_tokens/thoughtsTokenCount。
+    // 缺失时保留上一次值，避免后续不含明细的 usage 事件覆盖已读到的拆分。
+    this.reasoningTokens = count(details.reasoning_tokens ?? details.thinking_tokens ?? usage.thoughtsTokenCount) ?? this.reasoningTokens
   }
 
   private stop(reason: unknown, allowed: string[]) {

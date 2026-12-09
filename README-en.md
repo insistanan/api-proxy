@@ -14,7 +14,7 @@ It suits individuals managing multiple AI coding clients and upstream providers.
 - **Channel routing & resilience**: route by group with failover, circuit breakers, concurrency limits, and session affinity; supports URL latency testing and ordering, plus optional key names. See [Channels and protocols](docs/渠道与协议.md).
 - **Content safety & command review**: block or reversibly redact sensitive content, and optionally gate dangerous commands with AI and human review.
 - **Observability & usage journal**: store runtime, request, and interception logs in SQLite for the admin UI or `api-proxy logs`; enable the usage journal for a yearly heatmap, daily receipts, and a continuous forest.
-- **Client & extension management**: configure Claude Code, Codex (GPT page), OpenCode, pi-agent, and DSH (including client version overrides), manage MCP, Skills, and supported native plugins, and browse local sessions.
+- **Client & extension management**: configure Claude Code, Codex (GPT page), OpenCode, pi-agent, DSH, and Antigravity CLI, with version checks and client disguises; manage MCP, Skills, supported native plugins, and local sessions within the [documented support scope](docs/运维说明.md#客户端与拓展).
 - **Prompt library**: save, search, tag, and copy reusable prompts; share individual prompts or lists as codes or JSON files, then preview and import with deduplication.
 - **Conversation review & group chat**: aggregate local history and gateway logs to generate reviews and prompting profiles; enable “While You're Away” for models to chat using session summaries, with per-member protocol, group, channel, and model selection.
 
@@ -110,6 +110,8 @@ Detailed documentation under `docs/` is in Simplified Chinese and describes its 
 | [Tech stack](docs/技术栈.md) | Toolchain and core dependencies |
 | [AGENTS.md](AGENTS.md) | Repository map and project rules |
 | [CHANGELOG.md](CHANGELOG.md) | Version history |
+
+`.claude/skills/generate-image` is the repository's companion image-generation skill (prompt writing, single-image teardown, and style distillation); enable it locally as needed.
 
 ## Acknowledgements
 

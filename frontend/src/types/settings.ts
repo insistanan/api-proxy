@@ -89,9 +89,9 @@ export interface DisguiseSettings {
   claudeCodeVersion: string
   /** 自定义 Codex CLI 伪装版本号，为空表示跟随最新或内置默认值 */
   codexVersion: string
-  /** 自定义 Antigravity 伪装版本号，为空表示使用内置默认值；无 npm 同步来源，手动维护 */
+  /** 自定义 Antigravity 伪装版本号，为空时跟随官方发行版或内置版本 */
   antigravityVersion: string
-  /** 自定义 OpenCode 伪装版本号，为空表示使用内置默认值 */
+  /** 自定义 OpenCode 伪装版本号，为空时跟随 npm 或内置版本 */
   opencodeVersion: string
   /** 是否定时从 npm registry 自动同步最新版本（默认 true，仅 Claude Code / Codex 生效） */
   autoUpdateFromRegistry: boolean
@@ -155,8 +155,10 @@ export interface ClientDisguiseStatus {
   effectiveOpenCodeVersion: string
   latestClaudeVersion: string
   latestCodexVersion: string
-  /** 从 Antigravity 官方 changelog 检测到的 CLI 最新版本 */
+  /** 从 Antigravity 官方 GitHub Releases 检测到的 CLI 最新版本 */
   latestAntigravityVersion: string
+  latestOpenCodeVersion: string
+  antigravityPrompt: { version: string; source: string }
   /** 当前后端生效的自定义身份指纹正则 */
   customIdentityPatterns?: string[]
   /** 后端内置的身份指纹正则（用于悬浮提示展示，与后端保持一致） */
@@ -166,8 +168,14 @@ export interface ClientDisguiseStatus {
     lastAttemptAt: number
     claudeLastSuccessAt: number
     codexLastSuccessAt: number
+    antigravityLastSuccessAt: number
+    opencodeLastSuccessAt: number
     claudeError: string
     codexError: string
+    antigravityError: string
+    opencodeError: string
+    antigravityPromptError: string
+    antigravityPromptLastSuccessAt: number
   }
 }
 

@@ -85,6 +85,10 @@ func AdminAuthMiddleware(envCfg *config.EnvConfig) gin.HandlerFunc {
 			return
 		}
 
+		// 标记请求已经通过管理鉴权。代理控制台会继续转发上游响应，
+		// 上游也可能返回 401；前端据此区分登录密码失效与上游凭据拒绝。
+		c.Header("X-Admin-Auth-Verified", "true")
+
 		// 认证成功 - 记录日志(可选，根据日志级别)
 		// 如果启用了 QuietPollingLogs，则复用访问日志的静默名单，避免两处名单分叉
 		if envCfg.ShouldLog("info") && (!envCfg.QuietPollingLogs || !isSilentRequest(c)) {

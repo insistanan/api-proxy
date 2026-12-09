@@ -158,7 +158,7 @@ func GetClientDisguise(cfgManager *config.ConfigManager, syncer *clients.Disguis
 			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "版本同步任务未初始化"})
 			return
 		}
-		effClaude, effCodex, effAntigravity, effOpenCode, latClaude, latCodex, latAntigravity := upstreamreq.GetEffectiveDisguiseVersions()
+		effClaude, effCodex, effAntigravity, effOpenCode, latClaude, latCodex, latAntigravity, latOpenCode := upstreamreq.GetEffectiveDisguiseVersions()
 		status := syncer.Status()
 		identities := cfgManager.ClientDisguiseByProtocolSnapshot()
 		c.JSON(http.StatusOK, gin.H{
@@ -170,6 +170,8 @@ func GetClientDisguise(cfgManager *config.ConfigManager, syncer *clients.Disguis
 			"latestClaudeVersion":         latClaude,
 			"latestCodexVersion":          latCodex,
 			"latestAntigravityVersion":    latAntigravity,
+			"latestOpenCodeVersion":       latOpenCode,
+			"antigravityPrompt":           upstreamreq.AntigravityIdentityStatus(),
 			"customIdentityPatterns":      cfgManager.GetSettings().Disguise.IdentityPatterns,
 			"builtinIdentityPatterns":     upstreamreq.BuiltinIdentityPatterns(),
 			"sync":                        status,

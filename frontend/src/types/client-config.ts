@@ -1,4 +1,12 @@
-// 四客户端配置页（OpenCode / ClaudeCode / pi-agent / DSH）共用的配置类型。
+// 客户端配置页共用的配置类型。
+
+export interface AntigravitySettings {
+  revision: string
+  path: string
+  exists: boolean
+  writable: boolean
+  settings: Record<string, unknown>
+}
 
 // ============== 全局提示词（客户端配置页"全局提示词"卡片） ==============
 
@@ -34,7 +42,7 @@ export interface ToolVersionInfo {
   /** 当前已安装版本，空 = 未安装 */
   current: string
   currentError: string
-  /** npm latest 版本，空 = 未知 */
+  /** 官方最新版本（npm 或 changelog），空 = 未知 */
   latest: string
   latestError: string
   /** 当前平台的安装/升级命令 */

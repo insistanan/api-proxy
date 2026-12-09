@@ -16,7 +16,7 @@ const (
 	// 伪装版本默认值：与真实客户端版本对齐。
 	defaultClaudeCodeDisguiseVersion = "2.1.238"
 	defaultCodexDisguiseVersion      = "0.150.1"
-	// Antigravity / OpenCode 目前只做固定指纹，不参与 npm 版本同步。
+	// 远程版本未知时使用内置版本。
 	defaultAntigravityDisguiseVersion = "1.5.21"
 	defaultOpenCodeDisguiseVersion    = "2.4.3"
 
@@ -33,9 +33,10 @@ var (
 	customOpenCodeVersion      string
 	latestNpmClaudeCodeVersion string
 	latestNpmCodexVersion      string
-	// latestChangelogAntigravityVersion 从官方 changelog 检测到的 CLI 最新版本。
-	latestChangelogAntigravityVersion string
-	disguiseAutoUpdate                bool
+	latestNpmOpenCodeVersion   string
+	// latestReleaseAntigravityVersion 从官方发行版检测到的 CLI 最新版本。
+	latestReleaseAntigravityVersion string
+	disguiseAutoUpdate              bool
 )
 
 var disguiseVersionPattern = regexp.MustCompile(`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$`)
@@ -60,7 +61,7 @@ func SetDisguiseSettings(claudeVer, codexVer, antigravityVer, opencodeVer string
 }
 
 // SetDisguiseLatestVersions 仅更新查询成功的缓存；失败保留上次成功值。
-func SetDisguiseLatestVersions(latestClaude, latestCodex, latestAntigravity string) {
+func SetDisguiseLatestVersions(latestClaude, latestCodex, latestAntigravity, latestOpenCode string) {
 	disguiseMu.Lock()
 	defer disguiseMu.Unlock()
 	if strings.TrimSpace(latestClaude) != "" {
@@ -70,13 +71,16 @@ func SetDisguiseLatestVersions(latestClaude, latestCodex, latestAntigravity stri
 		latestNpmCodexVersion = strings.TrimSpace(latestCodex)
 	}
 	if strings.TrimSpace(latestAntigravity) != "" {
-		latestChangelogAntigravityVersion = strings.TrimSpace(latestAntigravity)
+		latestReleaseAntigravityVersion = strings.TrimSpace(latestAntigravity)
+	}
+	if strings.TrimSpace(latestOpenCode) != "" {
+		latestNpmOpenCodeVersion = strings.TrimSpace(latestOpenCode)
 	}
 }
 
 // GetEffectiveDisguiseVersions 返回当前生效的伪装版本号以及检测到的最新版本号。
-// Antigravity 版本来自官方 changelog 检测；OpenCode 没有公开版本源，仅自定义与内置默认两级。
-func GetEffectiveDisguiseVersions() (effectiveClaude, effectiveCodex, effectiveAntigravity, effectiveOpenCode, latestClaude, latestCodex, latestAntigravity string) {
+// Antigravity 版本来自官方发行版，其余客户端来自 npm。
+func GetEffectiveDisguiseVersions() (effectiveClaude, effectiveCodex, effectiveAntigravity, effectiveOpenCode, latestClaude, latestCodex, latestAntigravity, latestOpenCode string) {
 	disguiseMu.RLock()
 	defer disguiseMu.RUnlock()
 
@@ -101,19 +105,22 @@ func GetEffectiveDisguiseVersions() (effectiveClaude, effectiveCodex, effectiveA
 	effectiveAntigravity = customAntigravityVersion
 	if effectiveAntigravity == "" {
 		effectiveAntigravity = defaultAntigravityDisguiseVersion
-		// changelog 公开发布可能滞后于真实客户端的灰度版本，只在检测值更高时采用，
+		// 稳定版公开发布可能滞后于真实客户端的灰度版本，只在检测值更高时采用，
 		// 避免把版本号降级到比实际流量更旧。
-		if disguiseAutoUpdate && versionNewer(latestChangelogAntigravityVersion, effectiveAntigravity) {
-			effectiveAntigravity = latestChangelogAntigravityVersion
+		if disguiseAutoUpdate && versionNewer(latestReleaseAntigravityVersion, effectiveAntigravity) {
+			effectiveAntigravity = latestReleaseAntigravityVersion
 		}
 	}
 
 	effectiveOpenCode = customOpenCodeVersion
 	if effectiveOpenCode == "" {
 		effectiveOpenCode = defaultOpenCodeDisguiseVersion
+		if disguiseAutoUpdate && latestNpmOpenCodeVersion != "" {
+			effectiveOpenCode = latestNpmOpenCodeVersion
+		}
 	}
 
-	return effectiveClaude, effectiveCodex, effectiveAntigravity, effectiveOpenCode, latestNpmClaudeCodeVersion, latestNpmCodexVersion, latestChangelogAntigravityVersion
+	return effectiveClaude, effectiveCodex, effectiveAntigravity, effectiveOpenCode, latestNpmClaudeCodeVersion, latestNpmCodexVersion, latestReleaseAntigravityVersion, latestNpmOpenCodeVersion
 }
 
 // versionNewer 判断点分版本号 a 是否严格大于 b；非法格式视为不更新。
@@ -151,27 +158,27 @@ func versionNewer(candidate, baseline string) bool {
 // claudeCodeDisguiseVersion 返回 Claude Code 伪装版本号：
 // 优先取自定义版本，开启自动跟随时才取 npm 最新版本，最后使用内置默认值。
 func claudeCodeDisguiseVersion() string {
-	effClaude, _, _, _, _, _, _ := GetEffectiveDisguiseVersions()
+	effClaude, _, _, _, _, _, _, _ := GetEffectiveDisguiseVersions()
 	return effClaude
 }
 
 // codexDisguiseVersion 返回 Codex CLI 伪装版本号：
 // 优先取自定义版本，开启自动跟随时才取 npm 最新版本，最后使用内置默认值。
 func codexDisguiseVersion() string {
-	_, effCodex, _, _, _, _, _ := GetEffectiveDisguiseVersions()
+	_, effCodex, _, _, _, _, _, _ := GetEffectiveDisguiseVersions()
 	return effCodex
 }
 
 // antigravityDisguiseVersion 返回 Antigravity 伪装版本号：自定义优先，
-// 开启自动跟随时取 changelog 检测值（仅当高于内置默认），否则内置默认。
+// 开启自动跟随时取官方发行版（仅当高于内置默认），否则内置默认。
 func antigravityDisguiseVersion() string {
-	_, _, effAntigravity, _, _, _, _ := GetEffectiveDisguiseVersions()
+	_, _, effAntigravity, _, _, _, _, _ := GetEffectiveDisguiseVersions()
 	return effAntigravity
 }
 
-// openCodeDisguiseVersion 返回 OpenCode 伪装版本号：自定义优先，否则内置默认。
+// openCodeDisguiseVersion 返回 OpenCode 伪装版本号：自定义优先，再跟随 npm 或内置默认。
 func openCodeDisguiseVersion() string {
-	_, _, _, effOpenCode, _, _, _ := GetEffectiveDisguiseVersions()
+	_, _, _, effOpenCode, _, _, _, _ := GetEffectiveDisguiseVersions()
 	return effOpenCode
 }
 
@@ -288,6 +295,7 @@ func ForwardResponseHeadersEx(upstreamHeaders http.Header, clientWriter http.Res
 	// Header.Add 会把两套头叠在一起，浏览器随即拒绝响应并断开连接；
 	// 此时上游通常已经完成生图并扣费。
 	skipHeaders := map[string]bool{
+		"x-admin-auth-verified":                true,
 		"transfer-encoding":                    true,
 		"content-length":                       true,
 		"connection":                           true,

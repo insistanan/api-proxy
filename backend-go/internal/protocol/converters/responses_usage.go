@@ -89,6 +89,9 @@ func parseResponsesUsage(usageRaw interface{}) types.ResponsesUsage {
 		usage.OutputTokensDetails = &types.OutputTokensDetails{}
 		if v, ok := getIntFromMap(detailsMap, "reasoning_tokens"); ok {
 			usage.OutputTokensDetails.ReasoningTokens = v
+		} else if v, ok := getIntFromMap(detailsMap, "thinking_tokens"); ok {
+			// 兼容只给 Anthropic 字段名的上游：同为 output_tokens 内的思考明细。
+			usage.OutputTokensDetails.ReasoningTokens = v
 		}
 	}
 
@@ -152,6 +155,14 @@ func parseClaudeUsage(usageRaw interface{}) types.ResponsesUsage {
 	if cacheRead > 0 {
 		usage.InputTokensDetails = &types.InputTokensDetails{
 			CachedTokens: cacheRead,
+		}
+	}
+
+	// 思考明细：Anthropic 的 thinking 已计入 output_tokens，明细放在
+	// output_tokens_details.thinking_tokens；Responses 出口统一用 reasoning_tokens。
+	if detailsMap, ok := usageMap["output_tokens_details"].(map[string]interface{}); ok {
+		if v, ok := getIntFromMap(detailsMap, "thinking_tokens"); ok && v > 0 {
+			usage.OutputTokensDetails = &types.OutputTokensDetails{ReasoningTokens: v}
 		}
 	}
 

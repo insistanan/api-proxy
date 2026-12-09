@@ -53,6 +53,26 @@ func TestExtractUsageMetrics_ClaudeCacheReadDoesNotDoubleSubtract(t *testing.T) 
 	}
 }
 
+// Claude 的 output_tokens 已含 thinking，明细字段是 thinking_tokens；
+// 转成 Responses 后必须落在 reasoning_tokens，供客户端分离正文与思考用量。
+func TestExtractUsageMetrics_ClaudeThinkingTokensExposedAsReasoning(t *testing.T) {
+	usage := ExtractUsageMetrics(map[string]interface{}{
+		"input_tokens":            100,
+		"output_tokens":           50,
+		"cache_read_input_tokens": 900,
+		"output_tokens_details": map[string]interface{}{
+			"thinking_tokens": 40,
+		},
+	})
+
+	if usage.OutputTokens != 50 {
+		t.Fatalf("output_tokens 应保持上游报告的 50，实际 %d", usage.OutputTokens)
+	}
+	if usage.OutputTokensDetails == nil || usage.OutputTokensDetails.ReasoningTokens != 40 {
+		t.Fatalf("thinking_tokens 应映射为 reasoning_tokens=40，实际 %+v", usage.OutputTokensDetails)
+	}
+}
+
 // Gemini 的 candidatesTokenCount 不含 thoughtsTokenCount（官方等式：
 // totalTokenCount = promptTokenCount + candidatesTokenCount + thoughtsTokenCount），
 // 而 Responses/Anthropic 两家的 output_tokens 都**含**推理 token。所以出口必须相加，

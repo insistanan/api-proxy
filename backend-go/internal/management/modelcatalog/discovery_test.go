@@ -228,6 +228,186 @@ func TestParseModelsFlexibleFormats(t *testing.T) {
 	}
 }
 
+func TestDiscoveryAttempts_CompatSuffixFallbacks(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name        string
+		service     string
+		baseURL     string
+		wantMethods []string
+		wantURLs    []string
+	}{
+		{
+			name:        "deepseek anthropic subpath",
+			service:     "claude",
+			baseURL:     "https://api.deepseek.com/anthropic",
+			wantMethods: []string{"anthropic", "anthropic-root", "anthropic", "anthropic-root"},
+			wantURLs: []string{
+				"https://api.deepseek.com/anthropic/v1/models?limit=1000",
+				"https://api.deepseek.com/anthropic/models",
+				"https://api.deepseek.com/v1/models?limit=1000",
+				"https://api.deepseek.com/models",
+			},
+		},
+		{
+			name:        "longest compat suffix wins",
+			service:     "claude",
+			baseURL:     "https://api.z.ai/api/anthropic",
+			wantMethods: []string{"anthropic", "anthropic-root", "anthropic", "anthropic-root"},
+			wantURLs: []string{
+				"https://api.z.ai/api/anthropic/v1/models?limit=1000",
+				"https://api.z.ai/api/anthropic/models",
+				"https://api.z.ai/v1/models?limit=1000",
+				"https://api.z.ai/models",
+			},
+		},
+		{
+			name:        "bailian apps anthropic adds openai compatible",
+			service:     "claude",
+			baseURL:     "https://dashscope.aliyuncs.com/apps/anthropic",
+			wantMethods: []string{"anthropic", "anthropic-root", "anthropic", "anthropic-root", "openai-v1"},
+			wantURLs: []string{
+				"https://dashscope.aliyuncs.com/apps/anthropic/v1/models?limit=1000",
+				"https://dashscope.aliyuncs.com/apps/anthropic/models",
+				"https://dashscope.aliyuncs.com/v1/models?limit=1000",
+				"https://dashscope.aliyuncs.com/models",
+				"https://dashscope.aliyuncs.com/compatible-mode/v1/models",
+			},
+		},
+		{
+			name:        "zhipu version segment keeps models before v1",
+			service:     "openai",
+			baseURL:     "https://open.bigmodel.cn/api/coding/paas/v4",
+			wantMethods: []string{"openai-v1", "openai-root"},
+			wantURLs: []string{
+				"https://open.bigmodel.cn/api/coding/paas/v4/models",
+				"https://open.bigmodel.cn/api/coding/paas/v4/v1/models",
+			},
+		},
+		{
+			name:        "openai v1 dedupes root and versioned",
+			service:     "openai",
+			baseURL:     "https://api.openai.com/v1",
+			wantMethods: []string{"openai-v1"},
+			wantURLs:    []string{"https://api.openai.com/v1/models"},
+		},
+		{
+			name:        "gemini never strips compat suffix",
+			service:     "gemini",
+			baseURL:     "https://gateway.example.com/anthropic",
+			wantMethods: []string{"gemini"},
+			wantURLs:    []string{"https://gateway.example.com/anthropic/v1beta/models?pageSize=100"},
+		},
+		{
+			name:        "hash suffix means full address",
+			service:     "claude",
+			baseURL:     "https://gateway.example.com/api/anthropic#",
+			wantMethods: []string{"anthropic"},
+			wantURLs:    []string{"https://gateway.example.com/api/anthropic/models?limit=1000"},
+		},
+	}
+
+	for _, tt := range tests {
+		tt := tt
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			attempts, err := discoveryAttempts(tt.service, tt.baseURL)
+			require.NoError(t, err)
+			require.Len(t, attempts, len(tt.wantURLs))
+			for i, attempt := range attempts {
+				require.Equal(t, tt.wantMethods[i], attempt.Method)
+				require.Equal(t, tt.wantURLs[i], attempt.URL)
+			}
+		})
+	}
+}
+
+func TestDiscoveryRetriesNextCandidateOn404And405(t *testing.T) {
+	cm := newTestConfigManager(t, config.Config{})
+	for _, status := range []int{http.StatusNotFound, http.StatusMethodNotAllowed} {
+		calls := 0
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			calls++
+			if strings.HasPrefix(r.URL.Path, "/anthropic/") {
+				w.WriteHeader(status)
+				_, _ = w.Write([]byte(`{"error":"not found"}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"data":[{"id":"claude-sonnet-4"}]}`))
+		}))
+		upstream := &config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{
+			Name: "兼容入口", ServiceType: "claude", BaseURL: server.URL + "/anthropic", ProxyMode: "direct",
+		}}
+		result, err := DiscoverUpstreamModels(context.Background(), cm, upstream, "fixture-key")
+		server.Close()
+		require.NoError(t, err)
+		require.Equal(t, []string{"claude-sonnet-4"}, modelIDs(result.Data))
+		require.Equal(t, 3, calls, "兼容子路径 404/405 后应继续尝试剥离后缀的候选")
+	}
+}
+
+func TestDiscoveryStopsOnAuthenticationFailureAndRedactsBody(t *testing.T) {
+	cm := newTestConfigManager(t, config.Config{})
+	calls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte(`{"error":"invalid api key fixture-key"}`))
+	}))
+	defer server.Close()
+
+	upstream := &config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{
+		Name: "鉴权失败", ServiceType: "claude", BaseURL: server.URL + "/anthropic", ProxyMode: "direct",
+	}}
+	_, err := DiscoverUpstreamModels(context.Background(), cm, upstream, "fixture-key")
+	require.Error(t, err)
+	require.Equal(t, 1, calls, "401 说明鉴权失败，不能换路径重试")
+	require.ErrorContains(t, err, "HTTP 401")
+	require.NotContains(t, err.Error(), "fixture-key", "错误体中的密钥必须脱敏")
+}
+
+func TestAnthropicModelsAuthFollowsKeyFormat(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		apiKey            string
+		wantXAPIKey       string
+		wantAuthorization string
+	}{
+		{apiKey: "sk-ant-api03-fixture", wantXAPIKey: "sk-ant-api03-fixture"},
+		{apiKey: "sk-ant-oat01-fixture", wantAuthorization: "Bearer sk-ant-oat01-fixture"},
+		{apiKey: "third-party-key", wantAuthorization: "Bearer third-party-key"},
+	}
+	for _, tt := range tests {
+		tt := tt
+		t.Run(tt.apiKey, func(t *testing.T) {
+			t.Parallel()
+			req, err := http.NewRequest(http.MethodGet, "https://example.test/v1/models", nil)
+			require.NoError(t, err)
+			require.NoError(t, applyModelsAuth(req, tt.apiKey, "anthropic"))
+			require.Equal(t, "2023-06-01", req.Header.Get("anthropic-version"))
+			require.Equal(t, "api-proxy", req.Header.Get("User-Agent"))
+			require.Equal(t, tt.wantXAPIKey, req.Header.Get("x-api-key"))
+			require.Equal(t, tt.wantAuthorization, req.Header.Get("Authorization"))
+		})
+	}
+}
+
+func TestAnthropicPageFallsBackToOpenAIFormat(t *testing.T) {
+	t.Parallel()
+
+	page, err := parseAnthropicPage([]byte(`{"object":"list","data":[{"id":"glm-4.7"},{"id":"glm-4.5"}]}`))
+	require.NoError(t, err)
+	require.False(t, page.hasMore)
+	require.Equal(t, []string{"glm-4.7", "glm-4.5"}, page.models)
+
+	// 真正的空目录不能被误判成解析失败。
+	empty, err := parseAnthropicPage([]byte(`{"data":[],"has_more":false}`))
+	require.NoError(t, err)
+	require.Empty(t, empty.models)
+}
+
 func TestBuildModelsURLs(t *testing.T) {
 	t.Parallel()
 

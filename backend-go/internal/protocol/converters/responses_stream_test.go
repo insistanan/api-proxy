@@ -106,6 +106,46 @@ func TestConvertGeminiStreamToResponses_CachedPromptSubtractedFromInput(t *testi
 	}
 }
 
+// Claude 的思考明细字段 thinking_tokens 必须进入 response.completed 的
+// output_tokens_details.reasoning_tokens，客户端才能从总输出中分离思考用量。
+func TestConvertClaudeStreamToResponses_ThinkingTokensExposedAsReasoning(t *testing.T) {
+	var state any
+	lines := []string{
+		`data: {"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant","model":"claude-sonnet-4","usage":{"input_tokens":10,"output_tokens":1}}}`,
+		`data: {"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}`,
+		`data: {"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"先想一想"}}`,
+		`data: {"type":"content_block_stop","index":0}`,
+		`data: {"type":"content_block_start","index":1,"content_block":{"type":"text","text":""}}`,
+		`data: {"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"42"}}`,
+		`data: {"type":"content_block_stop","index":1}`,
+		`data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":50,"output_tokens_details":{"thinking_tokens":40}}}`,
+		`data: {"type":"message_stop"}`,
+	}
+	var events []string
+	for i, line := range lines {
+		out, err := ConvertClaudeStreamToResponses(context.Background(), "claude-sonnet-4", []byte(`{"model":"claude-sonnet-4","input":"问题"}`), []byte(line), &state)
+		if err != nil {
+			t.Fatalf("第 %d 行转换失败: %v", i, err)
+		}
+		events = append(events, out...)
+	}
+
+	completed := ""
+	for _, ev := range events {
+		if strings.Contains(ev, `"type":"response.completed"`) {
+			completed = ev
+		}
+	}
+	if completed == "" {
+		t.Fatal("未产出 response.completed")
+	}
+	for _, want := range []string{`"output_tokens":50`, `"reasoning_tokens":40`} {
+		if !strings.Contains(completed, want) {
+			t.Errorf("response.completed 缺少 %s，实际: %s", want, completed)
+		}
+	}
+}
+
 // 尾包终值必须进入唯一的 response.completed，不得提前按零 usage 定稿。
 func TestConvertGeminiStreamToResponses_TrailingUsageChunkKeepsSingleCompleted(t *testing.T) {
 	events := collectGeminiResponsesEvents(t, []string{

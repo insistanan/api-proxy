@@ -256,7 +256,7 @@ func TestOpenAIProviderHandleStreamResponse_MapsCachedUsage(t *testing.T) {
 	}
 }
 
-func TestOpenAIProviderHandleStreamResponse_StreamsToolCallArguments(t *testing.T) {
+func TestOpenAIProviderHandleStreamResponse_DeliversCompletedToolCallArguments(t *testing.T) {
 	body := strings.Join([]string{
 		`data: {"id":"chatcmpl_test","model":"gpt-4o","choices":[{"index":0,"delta":{"role":"assistant"},"finish_reason":null}]}`,
 		``,
@@ -295,9 +295,10 @@ func TestOpenAIProviderHandleStreamResponse_StreamsToolCallArguments(t *testing.
 	if !strings.Contains(got, `"input":{}`) {
 		t.Fatalf("missing initial tool_use input object:\n%s", got)
 	}
-	if count := strings.Count(got, `"type":"input_json_delta"`); count != 3 {
-		t.Fatalf("input_json_delta count = %d, want 3; events:\n%s", count, got)
+	if count := strings.Count(got, `"type":"input_json_delta"`); count != 1 {
+		t.Fatalf("input_json_delta count = %d, want 1; events:\n%s", count, got)
 	}
+	require.Contains(t, got, `"partial_json":"{\"cmd\":\"pwd\"}"`)
 	if strings.Index(got, `"type":"tool_use"`) > strings.Index(got, `"type":"input_json_delta"`) {
 		t.Fatalf("tool_use start should precede argument deltas:\n%s", got)
 	}

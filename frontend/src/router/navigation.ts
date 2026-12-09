@@ -33,6 +33,7 @@ export const navigationGroups: Array<{ key: string; label: string; items: Naviga
     items: [
       { label: 'Claude Code', to: '/claude-code', description: '连接代理，配置模型与 Claude Code 客户端选项。' },
       { label: 'GPT', to: '/gpt', description: '连接代理，管理 Codex 的模型与客户端配置。' },
+      { label: 'Antigravity', to: '/antigravity', description: '管理 Antigravity CLI 配置、版本与 Gemini 代理连接。' },
       { label: 'OpenCode', to: '/opencode', description: '管理 OpenCode 服务商、模型与代理连接。' },
       { label: 'pi', to: '/pi-agent', description: '管理 pi-agent 服务商、模型与代理连接。' },
       { label: 'DSH', to: '/dsh', description: '管理 DSH 模型与代理连接。' }

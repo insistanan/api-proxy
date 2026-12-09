@@ -81,15 +81,12 @@ func (p *OpenAIProvider) HandleStreamResponseCtx(ctx context.Context, body io.Re
 	return eventChan, errChan, nil
 }
 
-// ToolCallAccumulator 工具调用累加器（Chat / Responses 上游流共用）。
+// ToolCallAccumulator 缓存 Chat 上游工具调用，定稿后统一校验并交付。
 type ToolCallAccumulator struct {
-	ID                 string
-	Name               string
-	Arguments          string
-	BlockIndex         int
-	Started            bool
-	StartEventEmitted  bool
-	EmittedArgumentLen int
+	ID         string
+	Name       string
+	Arguments  string
+	BlockIndex int
 }
 
 func buildOpenAIMessageDeltaEvent(stopReason string, usage types.Usage, hasUsage bool) string {

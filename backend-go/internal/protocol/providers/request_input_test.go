@@ -218,7 +218,7 @@ func assertRequestBodyReplay(t *testing.T, req *http.Request) []byte {
 }
 
 func TestResponsesProviderBuildRequest_CodexDisguiseBodyIsReplayable(t *testing.T) {
-	_, codexVersion, _, _, _, _, _ := upstreamreq.GetEffectiveDisguiseVersions()
+	_, codexVersion, _, _, _, _, _, _ := upstreamreq.GetEffectiveDisguiseVersions()
 	body := `{"model":"gpt-5","input":"你好","stream":true,"prompt_cache_key":"old-key","prompt_cache_retention":"24h"}`
 	for _, disguise := range []bool{false, true} {
 		name := "关闭伪装"

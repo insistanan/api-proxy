@@ -95,9 +95,9 @@ export function useRoutingModes(notify: (message: string, type: ToastType) => vo
       : '当前协议已关闭故障转移：固定首个渠道，仅重试其 Key 与地址'
   })
 
-  // 客户端伪装快捷入口只保留 Messages / Responses 两个页签。
+  // 三种原生客户端对应的协议都提供快捷入口。
   const disguiseProtocol = computed<ClientDisguiseProtocol | null>(() =>
-    channelStore.activeTab === 'messages' || channelStore.activeTab === 'responses' ? channelStore.activeTab : null
+    channelStore.activeTab === 'messages' || channelStore.activeTab === 'responses' || channelStore.activeTab === 'gemini' ? channelStore.activeTab : null
   )
   const disguiseIdentity = computed<ClientDisguiseIdentity>(() => {
     if (!disguiseProtocol.value) return 'off'

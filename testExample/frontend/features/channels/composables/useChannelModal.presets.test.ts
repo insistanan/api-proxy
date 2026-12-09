@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { createSSRApp, nextTick } from 'vue'
 import { renderToString } from '@vue/server-renderer'
 import { useChannelModal } from '@/features/channels/composables/useChannelModal'
+import { channelEditorOptions } from '@/features/channels/composables/useChannelModalOptions'
 import { CHANNEL_PRESETS, resolveChannelPreset } from '@/features/channels/utils/channelPresets'
 import type { ApiTab } from '@/features/channels/services/channel-api'
 
@@ -23,6 +24,11 @@ const preset = (id: string) => {
 }
 
 describe('官方渠道快捷接入', () => {
+  it('Responses 入口可选择 Gemini 上游协议', () => {
+    const services = channelEditorOptions('responses').services.map(option => option.value)
+    expect(services).toEqual(['responses', 'openai', 'claude', 'gemini'])
+  })
+
   it('详细草稿返回快速提交时保留编辑，并共用字段规范化', async () => {
     const { editor, emit } = await setup('responses')
     const input = '名称：初始名称\nURL：https://api.example.com/v1\n密钥：sk-fixture-0123456789abcdefghij'

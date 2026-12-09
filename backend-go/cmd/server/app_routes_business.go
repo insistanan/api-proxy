@@ -48,6 +48,8 @@ func (a *app) setupClientAPI(apiGroup *gin.RouterGroup) {
 	apiclients.RegisterLocalHistory(apiGroup, a.localHistory)
 	apiclients.RegisterPlugins(apiGroup, a.pluginManager)
 	apiGroup.GET("/tools/:tool/version", apiclients.GetToolVersion())
+	apiGroup.GET("/settings/antigravity", apiclients.GetAntigravitySettings())
+	apiGroup.PUT("/settings/antigravity", apiclients.SaveAntigravitySettings())
 	apiGroup.GET("/settings/opencode", apiclients.GetOpenCodeConfig())
 	apiGroup.PUT("/settings/opencode", apiclients.SaveOpenCodeConfig())
 	apiGroup.GET("/settings/claude-code", apiclients.GetClaudeCodeSettings())

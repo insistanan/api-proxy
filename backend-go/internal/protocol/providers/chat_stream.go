@@ -4,7 +4,7 @@
 //   - 懒发送 message_start（首个带 model 的 chunk 时发出）。
 //   - reasoning_content / reasoning / thinking 默认映射为独立 thinking block；
 //     d70d8be 的隐藏决策改为显式 hide 配置，正文标签仅在渠道开启解析时拆分。
-//   - 工具调用按上游 index 聚合，延迟 start（id/name 未齐先缓存 arguments）。
+//   - 工具调用按上游 index 聚合，定稿并校验完整身份与参数后才交付。
 //   - finish_reason 只关闭块并记 pendingStopReason（去重），message_delta 延迟
 //     到流尾（[DONE] / scanner 结束）统一发送——保证其后到达的 usage chunk
 //     不丢，usage 三桶换算在 normalizeOpenAIUsage。
@@ -19,6 +19,7 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+	"github.com/tidwall/gjson"
 	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/contract"
@@ -159,12 +160,8 @@ func (s *chatToClaudeStreamState) ProcessLine(line string) []string {
 		out = append(out, s.closeThinkingBlock()...)
 		out = append(out, s.closeTextBlock()...)
 		for _, tc := range toolCalls {
-			acc, ok := s.accumulateToolCall(tc)
-			if !ok {
-				continue
-			}
-			if ensureChatToolCallStarted(s, acc) {
-				out = append(out, emitPendingChatToolArgumentDelta(acc)...)
+			if _, ok := s.accumulateToolCall(tc); !ok {
+				return nil
 			}
 		}
 	}
@@ -180,6 +177,9 @@ func (s *chatToClaudeStreamState) ProcessLine(line string) []string {
 		out = append(out, s.closeThinkingBlock()...)
 		out = append(out, s.closeTextBlock()...)
 		out = append(out, s.closeAllToolCalls()...)
+		if s.streamFailed {
+			return nil
+		}
 		if s.pendingStopReason == "" {
 			s.pendingStopReason = chatStopReasonFromFinish(finishReason)
 		}
@@ -249,6 +249,8 @@ func (s *chatToClaudeStreamState) finishEmbedded() ([]reasoningTextPart, bool) {
 func (s *chatToClaudeStreamState) accumulateToolCall(tc interface{}) (*ToolCallAccumulator, bool) {
 	toolCall, ok := tc.(map[string]interface{})
 	if !ok {
+		s.streamFailed = true
+		s.streamError = fmt.Errorf("上游 Chat 工具增量必须是对象")
 		return nil, false
 	}
 	index := 0
@@ -265,7 +267,7 @@ func (s *chatToClaudeStreamState) accumulateToolCall(tc interface{}) (*ToolCallA
 	}
 	if function, ok := toolCall["function"].(map[string]interface{}); ok {
 		if name, ok := function["name"].(string); ok {
-			acc.Name = name
+			acc.Name += name
 		}
 		if args, ok := function["arguments"].(string); ok {
 			acc.Arguments += args
@@ -306,11 +308,16 @@ func (s *chatToClaudeStreamState) Finish() []string {
 		s.streamError = NewUpstreamStreamFailedError(false, "上游模型仅返回思考内容，没有回复正文或工具调用；请重试或更换模型")
 		return nil
 	}
-	s.messageStopEmitted = true
-
 	out = append(out, s.closeTextBlock()...)
 	out = append(out, s.closeThinkingBlock()...)
 	out = append(out, s.closeAllToolCalls()...)
+	if s.streamFailed {
+		return nil
+	}
+	s.messageStopEmitted = true
+	if len(s.assistantToolCalls) > 0 && (s.pendingStopReason == "" || s.pendingStopReason == "end_turn") {
+		s.pendingStopReason = "tool_use"
+	}
 	if s.messageStartEmitted {
 		if s.pendingStopReason == "" {
 			s.pendingStopReason = "end_turn"
@@ -478,57 +485,17 @@ func emitChatContentBlockStop(index int) string {
 	}}.Encode()
 }
 
-// ensureChatToolCallStarted 延迟 start：id/name 未齐时不发 start 事件，
-// arguments 先缓存在 acc；凑齐后分配块索引、发 start 并补发已缓存的 arguments。
-func ensureChatToolCallStarted(s *chatToClaudeStreamState, acc *ToolCallAccumulator) bool {
-	if acc == nil {
-		return false
-	}
-	if acc.Started {
-		return true
-	}
-	if acc.ID == "" || acc.Name == "" {
-		return false
-	}
-	acc.BlockIndex = s.nextBlockIndex
-	s.nextBlockIndex++
-	acc.Started = true
-	return true
-}
-
-// emitPendingChatToolArgumentDelta 发出 acc 中尚未下发的 arguments 增量。
-// 调用前提：ensureChatToolCallStarted 已返回 true（start 事件已发或本调用链发出）。
-func emitPendingChatToolArgumentDelta(acc *ToolCallAccumulator) []string {
-	if acc == nil || !acc.Started {
-		return nil
-	}
-	var out []string
-	if !acc.StartEventEmitted {
-		out = append(out, emitChatToolCallStart(acc))
-		acc.StartEventEmitted = true
-	}
-	if acc.EmittedArgumentLen >= len(acc.Arguments) {
-		return out
-	}
-	if delta := emitChatToolArgumentDelta(acc, acc.Arguments[acc.EmittedArgumentLen:]); delta != "" {
-		out = append(out, delta)
-	}
-	acc.EmittedArgumentLen = len(acc.Arguments)
-	return out
-}
-
+// closeToolCall 只在整批调用通过校验后交付，名称与原始参数各发送一次。
 func (s *chatToClaudeStreamState) closeToolCall(index int) []string {
 	acc := s.toolCallAccumulator[index]
-	if acc == nil {
-		return nil
-	}
-	var out []string
-	if ensureChatToolCallStarted(s, acc) {
-		out = append(out, emitPendingChatToolArgumentDelta(acc)...)
-		out = append(out, emitChatContentBlockStop(acc.BlockIndex))
-	}
+	acc.BlockIndex = s.nextBlockIndex
+	s.nextBlockIndex++
 	delete(s.toolCallAccumulator, index)
-	return out
+	return []string{
+		emitChatToolCallStart(acc),
+		emitChatToolArgumentDelta(acc, acc.Arguments),
+		emitChatContentBlockStop(acc.BlockIndex),
+	}
 }
 
 func (s *chatToClaudeStreamState) closeAllToolCalls() []string {
@@ -540,11 +507,31 @@ func (s *chatToClaudeStreamState) closeAllToolCalls() []string {
 		indexes = append(indexes, index)
 	}
 	sort.Ints(indexes)
+	// 同批全部校验后才发任何工具，避免其它调用无效时客户端已执行了部分工具。
+	for _, index := range indexes {
+		acc := s.toolCallAccumulator[index]
+		if err := validateChatStreamToolCall(index, acc); err != nil {
+			s.streamFailed = true
+			s.streamError = err
+			return nil
+		}
+	}
 	var out []string
 	for _, index := range indexes {
 		out = append(out, s.closeToolCall(index)...)
 	}
 	return out
+}
+
+func validateChatStreamToolCall(index int, acc *ToolCallAccumulator) error {
+	if strings.TrimSpace(acc.ID) == "" || strings.TrimSpace(acc.Name) == "" {
+		return fmt.Errorf("上游 Chat 工具 %d 缺少调用 ID 或名称", index)
+	}
+	// 只校验不反序列化再编码，避免大整数精度损失和定稿路径的额外对象分配。
+	if !gjson.Valid(acc.Arguments) || !gjson.Parse(acc.Arguments).IsObject() {
+		return fmt.Errorf("上游 Chat 工具 %d 的参数不是有效 JSON 对象", index)
+	}
+	return nil
 }
 
 func snapshotChatAssistantToolCalls(calls map[int]types.OpenAIToolCall) []types.OpenAIToolCall {

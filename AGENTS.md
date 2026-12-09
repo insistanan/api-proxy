@@ -12,7 +12,7 @@
 | `testExample/` | 前端正式测试（镜像 `src`）与测试分层清单；`scratch/` 为不入仓探索测试 |
 | `.githooks/` | 规范化暂存文件行尾 |
 | `.github/` | CI 门禁与 tag 发布工作流 |
-| `.claude/` | 项目技能：`version-bump`、`github-release`、`generate-image` |
+| `.claude/` | 项目技能：`version-bump`、`github-release`，以及配套生图技能 `generate-image` |
 | `dist/` | 本地构建产物（不入仓） |
 | `CHANGELOG.md` | 版本变更记录 |
 | `VERSION` | 当前版本号唯一入口 |

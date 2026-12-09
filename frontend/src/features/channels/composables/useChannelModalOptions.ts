@@ -16,7 +16,7 @@ const openAICompatible = [{ title: 'OpenAI 兼容', value: 'openai' }]
 
 const protocolOptions = {
   messages: { services: conversationServices, quickDefault: 'claude' },
-  responses: { services: [{ title: 'Responses (原生接口)', value: 'responses' }, chat, messages], quickDefault: 'responses' },
+  responses: { services: [{ title: 'Responses (原生接口)', value: 'responses' }, chat, messages, gemini], quickDefault: 'responses' },
   gemini: { services: [gemini, chat, messages, responses], quickDefault: 'gemini' },
   chat: { services: [chat], quickDefault: 'openai' },
   images: { services: conversationServices, quickDefault: 'openai' },

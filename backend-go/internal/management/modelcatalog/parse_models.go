@@ -102,6 +102,13 @@ func parseAnthropicPage(body []byte) (modelsPage, error) {
 			models = append(models, id)
 		}
 	}
+	// Anthropic 兼容入口（根 /models 或无分页的网关）可能返回 OpenAI 形状。
+	// 只有标准分页字段解析不出任何模型时才回退，真实空目录仍按空列表返回。
+	if len(models) == 0 && !page.HasMore {
+		if flexible, err := parseFlexiblePage(body); err == nil && len(flexible.models) > 0 {
+			return flexible, nil
+		}
+	}
 	return modelsPage{models: models, hasMore: page.HasMore, cursor: page.LastID}, nil
 }
 

@@ -497,7 +497,7 @@ func normalizeClientDisguiseIn(candidate *Config) bool {
 		"messages":  ClientDisguiseOff,
 		"responses": ClientDisguiseOff,
 		"chat":      ClientDisguiseOff,
-		"gemini":    ClientDisguiseOff,
+		"gemini":    ClientDisguiseAntigravity,
 	}
 	if candidate.legacyClaudeCodeDisguiseEnabled {
 		defaults["messages"] = ClientDisguiseClaudeCode

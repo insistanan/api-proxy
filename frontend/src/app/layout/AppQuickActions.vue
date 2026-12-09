@@ -31,7 +31,7 @@ const dialogStore = useDialogStore()
 
 const canScrollToTop = ref(false)
 const searchOpen = ref(false)
-const isClientRoute = computed(() => ['opencode', 'claude-code', 'gpt', 'pi-agent', 'dsh'].includes(String(route.name ?? '')))
+const isClientRoute = computed(() => ['opencode', 'claude-code', 'gpt', 'pi-agent', 'dsh', 'antigravity'].includes(String(route.name ?? '')))
 
 function updateScrollPosition() {
   canScrollToTop.value = window.scrollY > 360

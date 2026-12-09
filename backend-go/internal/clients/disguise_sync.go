@@ -14,14 +14,18 @@ import (
 
 // DisguiseSyncStatus 区分设置保存和远程查询，保留各客户端最后成功时间及错误。
 type DisguiseSyncStatus struct {
-	Syncing                  bool   `json:"syncing"`
-	LastAttemptAt            int64  `json:"lastAttemptAt"`
-	ClaudeLastSuccessAt      int64  `json:"claudeLastSuccessAt"`
-	CodexLastSuccessAt       int64  `json:"codexLastSuccessAt"`
-	AntigravityLastSuccessAt int64  `json:"antigravityLastSuccessAt"`
-	ClaudeError              string `json:"claudeError"`
-	CodexError               string `json:"codexError"`
-	AntigravityError         string `json:"antigravityError"`
+	Syncing                        bool   `json:"syncing"`
+	LastAttemptAt                  int64  `json:"lastAttemptAt"`
+	ClaudeLastSuccessAt            int64  `json:"claudeLastSuccessAt"`
+	CodexLastSuccessAt             int64  `json:"codexLastSuccessAt"`
+	AntigravityLastSuccessAt       int64  `json:"antigravityLastSuccessAt"`
+	OpenCodeLastSuccessAt          int64  `json:"opencodeLastSuccessAt"`
+	ClaudeError                    string `json:"claudeError"`
+	CodexError                     string `json:"codexError"`
+	AntigravityError               string `json:"antigravityError"`
+	OpenCodeError                  string `json:"opencodeError"`
+	AntigravityPromptError         string `json:"antigravityPromptError"`
+	AntigravityPromptLastSuccessAt int64  `json:"antigravityPromptLastSuccessAt"`
 }
 
 // DisguiseSyncer 串行处理手动、配置变更和定时刷新；停止时取消网络请求并等待退出。
@@ -81,17 +85,24 @@ func (s *DisguiseSyncer) run() {
 		case <-s.ctx.Done():
 			return
 		case <-s.refresh:
-			s.syncOnce(true)
+			s.syncOnce(true, true)
 		case <-s.cfgManager.DisguiseChanges():
-			s.syncOnce(false)
+			s.syncOnce(false, true)
 		case <-ticker.C:
-			s.syncOnce(false)
+			s.syncOnce(false, false)
 		}
 	}
 }
 
-func (s *DisguiseSyncer) syncOnce(manual bool) {
-	if s.ctx.Err() != nil || (!manual && !s.cfgManager.GetSettings().Disguise.AutoUpdateFromRegistry) {
+func (s *DisguiseSyncer) syncOnce(manual, refreshPrompt bool) {
+	if s.ctx.Err() != nil {
+		return
+	}
+	autoUpdate := s.cfgManager.GetSettings().Disguise.AutoUpdateFromRegistry
+	if !manual && !autoUpdate {
+		if refreshPrompt {
+			s.syncAntigravityPrompt()
+		}
 		return
 	}
 	ctx, cancel := context.WithTimeout(s.ctx, 10*time.Second)
@@ -102,11 +113,11 @@ func (s *DisguiseSyncer) syncOnce(manual bool) {
 	s.mu.Unlock()
 
 	type fetchResult struct {
-		kind string // claude / codex / antigravity
+		kind string // claude / codex / antigravity / opencode
 		ver  string
 		err  string
 	}
-	results := make(chan fetchResult, 3)
+	results := make(chan fetchResult, 4)
 	go func() {
 		ver, err := FetchNpmLatestVersionUsing(ctx, "@anthropic-ai/claude-code", s.registryGet)
 		results <- fetchResult{kind: "claude", ver: ver, err: err}
@@ -119,10 +130,14 @@ func (s *DisguiseSyncer) syncOnce(manual bool) {
 		ver, err := FetchAntigravityLatestVersionUsing(ctx, s.registryGet)
 		results <- fetchResult{kind: "antigravity", ver: ver, err: err}
 	}()
+	go func() {
+		ver, err := FetchNpmLatestVersionUsing(ctx, toolSpecs["opencode"].npmPackage, s.registryGet)
+		results <- fetchResult{kind: "opencode", ver: ver, err: err}
+	}()
 
-	var claude, codex, antigravity fetchResult
-	// HTTP 请求继承应用 context；必须收完三个结果，Stop 才能完整等待后台任务。
-	for i := 0; i < 3; i++ {
+	var claude, codex, antigravity, opencode fetchResult
+	// HTTP 请求继承应用 context；必须收完结果，Stop 才能完整等待后台任务。
+	for i := 0; i < 4; i++ {
 		result := <-results
 		switch result.kind {
 		case "claude":
@@ -131,15 +146,17 @@ func (s *DisguiseSyncer) syncOnce(manual bool) {
 			codex = result
 		case "antigravity":
 			antigravity = result
+		case "opencode":
+			opencode = result
 		}
 	}
-	upstreamreq.SetDisguiseLatestVersions(claude.ver, codex.ver, antigravity.ver)
+	upstreamreq.SetDisguiseLatestVersions(claude.ver, codex.ver, antigravity.ver, opencode.ver)
 	now := time.Now().UnixMilli()
 	s.mu.Lock()
-	s.status.Syncing = false
 	s.status.ClaudeError = claude.err
 	s.status.CodexError = codex.err
 	s.status.AntigravityError = antigravity.err
+	s.status.OpenCodeError = opencode.err
 	if claude.err == "" {
 		s.status.ClaudeLastSuccessAt = now
 	}
@@ -149,11 +166,46 @@ func (s *DisguiseSyncer) syncOnce(manual bool) {
 	if antigravity.err == "" {
 		s.status.AntigravityLastSuccessAt = now
 	}
+	if opencode.err == "" {
+		s.status.OpenCodeLastSuccessAt = now
+	}
 	s.mu.Unlock()
-	if claude.err != "" || codex.err != "" || antigravity.err != "" {
-		log.Printf("[Disguise-Sync] 版本查询失败: Claude Code=%s, Codex=%s, Antigravity=%s", claude.err, codex.err, antigravity.err)
+	if claude.err != "" || codex.err != "" || antigravity.err != "" || opencode.err != "" {
+		log.Printf("[Disguise-Sync] 版本查询失败: Claude Code=%s, Codex=%s, Antigravity=%s, OpenCode=%s", claude.err, codex.err, antigravity.err, opencode.err)
 	} else {
-		log.Printf("[Disguise-Sync] 官方最新版本已查询: Claude Code=%s, Codex=%s, Antigravity=%s", claude.ver, codex.ver, antigravity.ver)
+		log.Printf("[Disguise-Sync] 官方最新版本已查询: Claude Code=%s, Codex=%s, Antigravity=%s, OpenCode=%s", claude.ver, codex.ver, antigravity.ver, opencode.ver)
+	}
+	s.syncAntigravityPrompt()
+}
+
+// 提示词与生效的伪装版本精确对应；自定义固定版本也应在配置变更后立即同步。
+func (s *DisguiseSyncer) syncAntigravityPrompt() {
+	if s.ctx.Err() != nil {
+		return
+	}
+	s.mu.Lock()
+	s.status.Syncing = true
+	s.status.LastAttemptAt = time.Now().UnixMilli()
+	s.mu.Unlock()
+	// 独立超时，避免版本查询耗尽提示词下载预算。
+	promptCtx, promptCancel := context.WithTimeout(s.ctx, 10*time.Second)
+	defer promptCancel()
+	_, _, version, _, _, _, _, _ := upstreamreq.GetEffectiveDisguiseVersions()
+	identity, source, promptErr := FetchAntigravityIdentityUsing(promptCtx, version, s.registryGet)
+	if promptErr == nil {
+		promptErr = upstreamreq.SetAntigravityIdentity(version, source, identity)
+	}
+	s.mu.Lock()
+	s.status.Syncing = false
+	s.status.AntigravityPromptError = ""
+	if promptErr != nil {
+		s.status.AntigravityPromptError = promptErr.Error()
+	} else {
+		s.status.AntigravityPromptLastSuccessAt = time.Now().UnixMilli()
+	}
+	s.mu.Unlock()
+	if promptErr != nil {
+		log.Printf("[Disguise-Sync] Antigravity 身份提示词同步失败: %v", promptErr)
 	}
 }
 
@@ -177,7 +229,7 @@ func (s *DisguiseSyncer) registryGet(ctx context.Context, url string) ([]byte, i
 		return nil, 0, err
 	}
 	defer resp.Body.Close()
-	// 上限 4MB：Antigravity changelog 页面约 1.6MB，1MB 会截断导致解析失败；npm 响应远小于该值。
+	// 同一出口读取版本元数据和提示词归档，统一限制响应大小。
 	body, err := httpclient.ReadLimitedBody(resp.Body, resp.ContentLength, 4<<20)
 	return body, resp.StatusCode, err
 }

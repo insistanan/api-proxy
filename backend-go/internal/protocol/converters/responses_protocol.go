@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"insistanan/api-proxy/internal/infra/conversion"
 	"insistanan/api-proxy/internal/protocol/prompt"
+	"log"
 	"strings"
 
 	"github.com/tidwall/gjson"
@@ -30,6 +31,29 @@ const (
 // upstream may be nil (tests); when set it drives history-thinking and prompt_cache_key options.
 func ConvertResponsesRequestToUpstream(serviceType string, model string, bodyBytes []byte, stream bool, sess *types.Session, req *types.ResponsesRequest, source conversion.ConversionSource) ([]byte, error) {
 	upstream := conversion.ConversionOptionsOf(source)
+	if serviceType != ResponsesUpstreamResponses {
+		strippedBody, removed, err := stripHostedToolsForConvertedUpstream(bodyBytes)
+		if err != nil {
+			return nil, err
+		}
+		if removed > 0 {
+			bodyBytes = strippedBody
+			if req != nil {
+				var parsed types.ResponsesRequest
+				if err := json.Unmarshal(bodyBytes, &parsed); err != nil {
+					return nil, fmt.Errorf("解析移除内置搜索后的 Responses 请求失败: %w", err)
+				}
+				parsed.TransformerMetadata = req.TransformerMetadata
+				*req = parsed
+			}
+			log.Printf("[ResponsesCompatibility] 目标协议 %s 无法执行内置联网搜索，已移除 %d 处工具定义、历史或约束并继续", serviceType, removed)
+		}
+		filteredSess, sessionRemoved := stripHostedToolsFromSession(sess)
+		if sessionRemoved > 0 {
+			sess = filteredSess
+			log.Printf("[ResponsesCompatibility] 目标协议 %s 无法重放内置联网搜索，已从会话历史移除 %d 项", serviceType, sessionRemoved)
+		}
+	}
 	if serviceType != ResponsesUpstreamResponses && req != nil &&
 		respitems.ResponsesItemsContainCompactionFromInput(req.Input) {
 		// 非原生 Responses 上游没有 previous_response_id 语义。当前 input

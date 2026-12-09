@@ -147,7 +147,7 @@ describe('proxyStreamRequest', () => {
     expect(headers.get('content-type')).toBe('application/json')
   })
 
-  it('已认证会话收到 401 时清理认证并抛出 401 ApiError', async () => {
+  it('管理鉴权失败的 401 会清理认证并抛出登录错误', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('{"error":"invalid key"}', { status: 401 })))
     const auth = useAuthStore()
     auth.setApiKey('expired-key')
@@ -160,6 +160,24 @@ describe('proxyStreamRequest', () => {
     })
     expect(auth.isAuthenticated).toBe(false)
     expect(auth.apiKey).toBeNull()
+  })
+
+  it('已通过管理鉴权的上游 401 不清理认证', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('{"error":"upstream key rejected"}', {
+      status: 401,
+      headers: { 'X-Admin-Auth-Verified': 'true' }
+    })))
+    const auth = useAuthStore()
+    auth.setApiKey('console-key')
+    auth.confirmAuthentication(auth.generation)
+
+    await expect(proxyStreamRequest('/v1/messages')).rejects.toMatchObject({
+      name: 'ApiError',
+      status: 401,
+      message: 'upstream key rejected'
+    })
+    expect(auth.isAuthenticated).toBe(true)
+    expect(auth.apiKey).toBe('console-key')
   })
 
   it('未完成认证时的 401 不清空待验证密钥', async () => {

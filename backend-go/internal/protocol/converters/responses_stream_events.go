@@ -358,6 +358,10 @@ func (s *responsesStreamState) captureUsage(usage gjson.Result) {
 	if v := usage.Get("output_tokens"); v.Exists() {
 		s.Usage.OutputTokens = int(v.Int())
 	}
+	if v := usage.Get("output_tokens_details.thinking_tokens"); v.Exists() && v.Int() > 0 {
+		// 上游 Claude 的思考明细字段名是 thinking_tokens，Responses 出口统一为 reasoning_tokens。
+		s.Usage.OutputTokensDetails = &types.OutputTokensDetails{ReasoningTokens: int(v.Int())}
+	}
 	if v := usage.Get("cache_creation_input_tokens"); v.Exists() {
 		s.Usage.CacheCreationInputTokens = int(v.Int())
 	}

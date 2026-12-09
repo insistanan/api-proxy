@@ -101,6 +101,14 @@ func rewriteEmbeddingsPayload(bodyBytes []byte, upstream *config.UpstreamConfig)
 	if upstream.EmbeddingsDimensions > 0 {
 		payload["dimensions"] = upstream.EmbeddingsDimensions
 	}
+	// 兼容旧版快捷测试：会话标识只供网关观测，严格的向量接口不接受这些字段。
+	if metadata, ok := payload["metadata"].(map[string]interface{}); ok {
+		if purpose, _ := metadata["purpose"].(string); strings.EqualFold(strings.TrimSpace(purpose), "quick_test") {
+			for _, field := range []string{"user_id", "session_id", "thread_id"} {
+				delete(metadata, field)
+			}
+		}
+	}
 	upstreamreq.StripRoutingMetadata(payload)
 	bodyBytes, err := codec.MarshalJSONNoEscape(payload)
 	if err != nil {

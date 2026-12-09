@@ -65,6 +65,8 @@ func TestClientRoutes_PreserveAdminBoundaryAndResponseContract(t *testing.T) {
 		{http.MethodGet, "/plugins/tasks"},
 		{http.MethodDelete, "/plugins/tasks/:id"},
 		{http.MethodGet, "/tools/:tool/version"},
+		{http.MethodGet, "/settings/antigravity"},
+		{http.MethodPut, "/settings/antigravity"},
 		{http.MethodGet, "/settings/claude-code"},
 		{http.MethodPut, "/settings/claude-code"},
 		{http.MethodGet, "/settings/opencode"},
@@ -111,6 +113,7 @@ func TestClientRoutes_PreserveAdminBoundaryAndResponseContract(t *testing.T) {
 		{"/settings/codex", `{}`},
 		{"/settings/codex/model-catalog", `{"action":"invalid"}`},
 		{"/settings/dsh", `{}`},
+		{"/settings/antigravity", `{}`},
 		{"/settings/agent-prompt/unsupported", `invalid-json`},
 	} {
 		channelAdminRequest(t, r, http.MethodPut, "/api"+test.path, test.body, http.StatusBadRequest)

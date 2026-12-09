@@ -3,6 +3,7 @@ import { apiRequest } from '@/shared/services/http'
 import { filterProxyModelsByKind } from '@/features/clients/utils/proxyModelImport'
 import type {
   AgentPromptAgent,
+  AntigravitySettings,
   AgentPromptFile,
   ApiTab,
   ClaudeCodeSettings,
@@ -26,6 +27,13 @@ import type {
 } from '@/types'
 
 export const clientConfigApi = {
+  async getAntigravitySettings(): Promise<AntigravitySettings> {
+    return apiRequest('/settings/antigravity')
+  },
+
+  async saveAntigravitySettings(settings: Pick<AntigravitySettings, 'revision' | 'settings'>): Promise<{ success: boolean; path: string }> {
+    return apiRequest('/settings/antigravity', { method: 'PUT', body: JSON.stringify(settings) })
+  },
   // ============== OpenCode 配置 API ==============
   async getOpenCodeConfig(): Promise<OpenCodeConfig> {
     return apiRequest('/settings/opencode')
@@ -87,8 +95,8 @@ export const clientConfigApi = {
   // ============== CLI 工具版本检测（客户端配置页用） ==============
 
   /**
-   * 查询指定 CLI 工具（claude / codex / opencode / pi）的当前版本、
-   * npm 最新版本与当前平台的安装命令。force=true 绕过后端 1 小时缓存。
+   * 查询指定 CLI 工具的当前版本、官方最新版本与安装命令。
+   * force=true 绕过后端 1 小时缓存。
    */
   async getToolVersion(tool: string, force = false): Promise<ToolVersionInfo> {
     const query = force ? '?force=true' : ''

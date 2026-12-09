@@ -216,7 +216,7 @@ func sanitizeSystemBlocks(payload map[string]interface{}, systemBlocks []interfa
 func prependMessagesIdentity(payload map[string]interface{}) {
 	identityBlock := map[string]interface{}{
 		"type": "text",
-		"text": antigravityIdentityPrompt + antigravityBoundaryPrompt,
+		"text": antigravityPromptText() + antigravityBoundaryPrompt,
 	}
 	switch systemBlocks := payload["system"].(type) {
 	case []interface{}:
@@ -238,7 +238,7 @@ func sanitizeResponsesInstructions(payload map[string]interface{}) bool {
 
 func prependResponsesIdentity(payload map[string]interface{}) {
 	existingInstructions, _ := payload["instructions"].(string)
-	combined := antigravityIdentityPrompt + antigravityBoundaryPrompt
+	combined := antigravityPromptText() + antigravityBoundaryPrompt
 	if strings.TrimSpace(existingInstructions) != "" {
 		combined += "\n" + existingInstructions
 	}
@@ -313,7 +313,7 @@ func isEmptyChatContent(content interface{}) bool {
 func prependChatIdentity(payload map[string]interface{}) {
 	identityMessage := map[string]interface{}{
 		"role":    "system",
-		"content": antigravityIdentityPrompt + antigravityBoundaryPrompt,
+		"content": antigravityPromptText() + antigravityBoundaryPrompt,
 	}
 	messages, hasMessages := payload["messages"].([]interface{})
 	if !hasMessages {
@@ -360,7 +360,7 @@ func sanitizeGeminiSystemInstruction(payload map[string]interface{}) bool {
 
 func prependGeminiIdentity(payload map[string]interface{}) {
 	identityPart := map[string]interface{}{
-		"text": antigravityIdentityPrompt + antigravityBoundaryPrompt,
+		"text": antigravityPromptText() + antigravityBoundaryPrompt,
 	}
 	systemInstruction, hasSystemInstruction := payload["systemInstruction"].(map[string]interface{})
 	if !hasSystemInstruction {
@@ -382,6 +382,14 @@ func sanitizeAntigravitySystemText(text string) (string, bool) {
 	text = strings.ReplaceAll(text, "RFC 2119: MUST, REQUIRED, SHOULD, RECOMMENDED, MAY, OPTIONAL.", "")
 	if stripped, isOpenCodeHarness := stripOpenCodeHarnessPrompt(text); isOpenCodeHarness {
 		return stripped, false
+	}
+	// 已带原生身份段的请求同样使用当前版本快照，避免换版本后继续发送旧指纹。
+	// 只处理块开头的标签，不改写用户正文中引用的 Antigravity 文本。
+	trimmedIdentity := strings.TrimLeft(text, " \t\r\n")
+	if strings.HasPrefix(trimmedIdentity, "<identity>") {
+		if end := strings.Index(trimmedIdentity, "</identity>"); end >= 0 && strings.Contains(trimmedIdentity[:end], "You are Antigravity,") {
+			return antigravityPromptText() + trimmedIdentity[end+len("</identity>"):], true
+		}
 	}
 
 	hasAntigravityIdentity := strings.Contains(text, "You are Antigravity")

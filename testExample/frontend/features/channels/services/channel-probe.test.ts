@@ -131,6 +131,22 @@ describe('性能指标口径', () => {
     }
   })
 
+  it('Claude 的 thinking_tokens 也用于扣除思考速度', async () => {
+    const clock = vi.spyOn(performance, 'now').mockReturnValueOnce(1300).mockReturnValueOnce(2300)
+    const onTelemetry = vi.fn()
+    try {
+      await readMeasuredTestStream(sse([
+        { type: 'content_block_delta', delta: { type: 'thinking_delta', thinking: '先思考' } },
+        { type: 'content_block_start', content_block: { type: 'text', text: '391' } },
+        { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 120, output_tokens_details: { thinking_tokens: 20 } } },
+        { type: 'message_stop' }
+      ]), 'messages', 1000, vi.fn(), { onTelemetry })
+      expect(onTelemetry).toHaveBeenCalledWith({ ttftMs: 300, totalMs: 1300, outputTokens: 120, tokensPerSecond: 100, reasoningTokens: 20 })
+    } finally {
+      clock.mockRestore()
+    }
+  })
+
   it('没有用量时不伪造 token 速度', async () => {
     const onTelemetry = vi.fn()
     await readMeasuredTestStream(sse([{ choices: [{ delta: { content: '391' }, finish_reason: 'stop' }] }]), 'chat', performance.now(), vi.fn(), { onTelemetry })
