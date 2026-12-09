@@ -85,11 +85,13 @@ var toolSpecs = map[string]toolSpec{
 		installWindows: unixNpmInstall("@openai/codex"),
 		installUnix:    unixNpmInstall("@openai/codex"),
 	},
+	// OpenCode 2 使用独立的 npm 包 @opencode/cli 与 /v2 安装脚本；V1 的 opencode-ai
+	// 不再作为最新版本来源，但 `opencode --version` 仍能识别 V1 已安装版本。
 	"opencode": {
-		npmPackage:     "opencode-ai",
+		npmPackage:     "@opencode/cli",
 		displayName:    "OpenCode",
-		installWindows: unixNpmInstall("opencode-ai"),
-		installUnix:    unixScriptInstall("https://opencode.ai/install"),
+		installWindows: unixNpmInstall("@opencode/cli"),
+		installUnix:    unixScriptInstall("https://opencode.ai/v2/install"),
 	},
 	"pi": {
 		npmPackage:     "@earendil-works/pi-coding-agent",

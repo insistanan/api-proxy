@@ -22,6 +22,7 @@
         :label="config?.exists ? '当前配置文件' : '首次保存将创建配置文件'"
         :path="config?.path"
       >
+        <UiBadge v-if="config" size="x-small" label>{{ formatBadge }}</UiBadge>
         <UiBadge v-if="config?.jsonc" size="x-small" label>JSONC 将在保存后规范化为 JSON</UiBadge>
       </AgentConfigLocation>
 
@@ -62,7 +63,7 @@
             <div class="agent-config-panel-header">
               <div>
                 <div class="agent-config-panel-title">{{ selectedProvider.name || '新提供商' }}</div>
-                <!-- 配置会写入 OpenCode 标准 provider 字段 -->
+                <!-- 写入格式跟随已安装的 OpenCode 主版本：V2 写 providers/package/settings，V1 写 provider/options -->
               </div>
               <div class="agent-config-panel-actions">
                 <UiButton color="error" variant="text" size="small" prepend-icon="mdi-delete" @click="removeProvider(selectedProvider.id)">删除</UiButton>
@@ -162,11 +163,11 @@
                       </div>
                       <div  class="min-w-0 col-span-12 flex items-center">
                         <UiSwitch v-model="model.supportsImage" label="支持图片输入（识图）" color="primary" density="compact" hide-details />
-                        <!-- 开启后写入 options.attachment 与 options.modalities；本项目有图片理解层兜底 -->
+                        <!-- V1 写入 options.attachment/modalities，V2 写入 capabilities.input/output；本项目有图片理解层兜底 -->
                       </div>
                     </div>
 
-                    <!-- Variants 配置 -->
+                    <!-- 思考等级：V2 写 variants 数组与模型 settings.reasoningEffort，读取时兼容 V1 的 variants 对象 -->
                     <div class="variants-section mt-4">
                       <div class="flex items-center justify-between mb-2">
                         <div>
@@ -174,6 +175,10 @@
                           <!-- 开启后可在 OpenCode TUI 中按 Ctrl+T 切换思考等级 -->
                         </div>
                         <UiSwitch v-model="model.variantsEnabled" color="primary" density="compact" hide-details />
+                      </div>
+                      <div class="flex flex-wrap items-center gap-3 mb-3">
+                        <UiSelect v-model="model.defaultReasoningEffort" label="默认思考等级" variant="outlined" density="compact" hide-details :items="defaultReasoningEfforts" item-title="title" item-value="value" style="max-width: 240px;" />
+                        <span class="text-xs text-muted-foreground">V2 写入 variants 数组与 settings.reasoningEffort；保存格式跟随已安装的 OpenCode 主版本</span>
                       </div>
                       <Transition name="ui-expand">
                         <div v-show="model.variantsEnabled" class="variants-list pl-1">
@@ -286,6 +291,7 @@ interface EditableModel {
   contextLimit: number
   inputLimit: number
   outputLimit: number
+  defaultReasoningEffort: string
   variantsEnabled: boolean
   variants: EditableVariant[]
   supportsImage: boolean
@@ -324,6 +330,12 @@ const reasoningEfforts = [
   { title: '最高', value: 'max' }
 ]
 
+// 默认思考等级可以为空，表示沿用模型自身的默认设置。
+const defaultReasoningEfforts = [
+  { title: '不设置（跟随模型默认）', value: '' },
+  ...reasoningEfforts
+]
+
 // 思考等级从低到高的标准排序，用于加载后端配置时保证 variants 显示顺序一致
 const reasoningEffortOrder = reasoningEfforts.map(effort => effort.value)
 
@@ -337,6 +349,16 @@ const { importing, importModels } = useProxyModelImport(
 const editorBusy = computed(() => saving.value || importing.value || protocolLoading.value)
 const loadError = ref('')
 const config = ref<OpenCodeConfig | null>(null)
+// 写入格式由后端按已安装的 OpenCode 主版本决定；文件代际与写入代际不同时提示迁移。
+const formatName = (format: OpenCodeConfig['format']) => format === 'v2' ? 'V2' : 'V1'
+const formatBadge = computed(() => {
+  const current = config.value
+  if (!current) return ''
+  if (current.format === current.writeFormat) {
+    return current.writeFormat === 'v2' ? 'V2 原生格式' : 'V1 兼容格式'
+  }
+  return `当前 ${formatName(current.format)} · 保存为 ${formatName(current.writeFormat)}`
+})
 const providers = ref<EditableProvider[]>([])
 const selectedProviderId = ref('')
 const { dirty: draftDirty, markSaved } = useDraftSnapshot(() => providers.value)
@@ -377,7 +399,8 @@ const localID = () => `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
 
 const stringifyJSON = (value: Record<string, unknown>) => Object.keys(value).length ? JSON.stringify(value, null, 2) : ''
 
-// 从后端 options 推断识图开关状态（attachment 为 false 或 modalities.input 不含 image 视为关闭）
+// 从后端 options 推断识图开关状态（attachment 为 false 或 modalities.input 不含 image 视为关闭；
+// V2 的 capabilities 已由后端映射为同样的字段）
 const detectSupportsImage = (options: Record<string, unknown>): boolean => {
   if (options.attachment === false) return false
   const modalities = options.modalities as { input?: string[] } | undefined
@@ -411,12 +434,11 @@ const toEditableProvider = (provider: OpenCodeProvider): EditableProvider => ({
       if (indexB === -1) return -1
       return indexA - indexB
     })
-    // 旧配置只记录单个 reasoningEffort；已有 variants 时以它们为准。
-    const oldEffort = !variantNames.length && typeof model.options.reasoningEffort === 'string' ? model.options.reasoningEffort : ''
-    const variantsEnabled = variantNames.length > 0 || Boolean(oldEffort)
+    // 默认思考等级由后端单独映射：V2 取 models.<id>.settings.reasoningEffort，V1 取 options.reasoningEffort。
+    const variantsEnabled = variantNames.length > 0
     const variants = variantNames.length
       ? variantNames.map(name => ({ name, reasoningEffort: rawVariants[name]?.reasoningEffort ?? 'high', enabled: true }))
-      : reasoningEffortOrder.map(name => ({ name, reasoningEffort: name, enabled: !oldEffort || name === oldEffort }))
+      : reasoningEffortOrder.map(name => ({ name, reasoningEffort: name, enabled: !model.defaultReasoningEffort || name === model.defaultReasoningEffort }))
     return { ...model, localId: localID(), variantsEnabled, variants, supportsImage, optionsText: stringifyJSON(options) }
   })
 })
@@ -485,6 +507,7 @@ const removeProvider = (id: string) => {
 const newModelDraft = (model: ReturnType<typeof buildOpenCodeModel>, variantsEnabled: boolean): EditableModel => ({
   ...model,
   localId: localID(),
+  defaultReasoningEffort: '',
   variantsEnabled,
   variants: Object.entries(model.variants).map(([name, variant]) => ({ name, reasoningEffort: variant.reasoningEffort, enabled: true })),
   optionsText: ''
@@ -571,6 +594,7 @@ const prepareProvider = (provider: EditableProvider): SaveOpenCodeProvider => {
         contextLimit: optionalModelLimit(model.contextLimit, '模型 ' + model.key + ' 的上下文窗口') ?? 0,
         inputLimit: optionalModelLimit(model.inputLimit, '模型 ' + model.key + ' 的最大输入') ?? 0,
         outputLimit: optionalModelLimit(model.outputLimit, '模型 ' + model.key + ' 的最大输出') ?? 0,
+        defaultReasoningEffort: model.defaultReasoningEffort,
         options,
         variants: model.variantsEnabled ? variants : {}
       }

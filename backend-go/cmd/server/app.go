@@ -70,6 +70,7 @@ type app struct {
 	workers               []appCleanup
 	shutdownOnce          sync.Once
 	shutdownErr           error
+	startupMem            []startupMemSample
 }
 
 // newApp 构造并装配全部组件：基础设施 → 存储 → 调度器 → 路由。
@@ -87,19 +88,24 @@ func newApp() (_ *app, err error) {
 		}
 	}()
 
-	if err := a.initConfigAndLogs(); err != nil {
+	if err := a.initTimed("配置与日志", a.initConfigAndLogs); err != nil {
 		return nil, err
 	}
-	a.initUsageJournal()
-	a.initModelSuggestions()
-	a.initPromptLibrary(".config/prompt-library.db")
-	if err := a.initInsightsStore(context.Background(), ".config/insights.db"); err != nil {
+	//nolint:errcheck // 三个阶段均无错误返回，只借用 initTimed 的阶段内存采样
+	_ = a.initTimed("用量账本", func() error { a.initUsageJournal(); return nil })
+	//nolint:errcheck // 同上
+	_ = a.initTimed("模型建议", func() error { a.initModelSuggestions(); return nil })
+	//nolint:errcheck // 同上
+	_ = a.initTimed("提示词库", func() error { a.initPromptLibrary(".config/prompt-library.db"); return nil })
+	if err := a.initTimed("洞察存储", func() error {
+		return a.initInsightsStore(context.Background(), ".config/insights.db")
+	}); err != nil {
 		return nil, err
 	}
-	if err := a.initStores(); err != nil {
+	if err := a.initTimed("业务存储", a.initStores); err != nil {
 		return nil, err
 	}
-	if err := a.initScheduling(); err != nil {
+	if err := a.initTimed("调度与画像", a.initScheduling); err != nil {
 		return nil, err
 	}
 	gateCaller := &llmgate.Caller{
@@ -108,7 +114,7 @@ func newApp() (_ *app, err error) {
 		ChannelScheduler: a.channelScheduler,
 		RequestLogStore:  a.requestLogStore,
 	}
-	if err := a.initSafety(gateCaller); err != nil {
+	if err := a.initTimed("内容安全", func() error { return a.initSafety(gateCaller) }); err != nil {
 		return nil, err
 	}
 	a.cacheKeepalive = cachekeepalive.New(a.cfgManager, proxycore.CheckCacheKeepalivePrompt(a.contentSafetyPipeline), func(fact tokenusage.Fact) {
@@ -117,18 +123,19 @@ func newApp() (_ *app, err error) {
 		}
 	})
 	a.registerWorker("缓存保活", func() error { a.cacheKeepalive.Stop(); return nil })
-	if err := a.initClients(gateCaller); err != nil {
+	if err := a.initTimed("客户端与拓展", func() error { return a.initClients(gateCaller) }); err != nil {
 		return nil, err
 	}
 	a.initDisguiseSync()
-	if err := a.startInsightsExtractor(); err != nil {
+	if err := a.initTimed("素材抽取", a.startInsightsExtractor); err != nil {
 		return nil, err
 	}
-	if err := a.initInsightsService(gateCaller); err != nil {
+	if err := a.initTimed("会话分析", func() error { return a.initInsightsService(gateCaller) }); err != nil {
 		return nil, err
 	}
 	a.engine = a.setupHTTP()
 	a.insightsService.Start()
+	a.logStartupMemSummary()
 
 	return a, nil
 }

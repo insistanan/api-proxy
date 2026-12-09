@@ -368,6 +368,118 @@ func (s *Store) reclaimFreePagesLocked(pages int) (bool, error) {
 	return true, nil
 }
 
+// compactionLoop 在后台响应手动清理后的收缩请求；与请求处理解耦，
+// 让前端先拿到清理结果，再慢慢回收空闲页。
+func (s *Store) compactionLoop() {
+	defer s.wg.Done()
+	for {
+		select {
+		case <-s.done:
+			return
+		case <-s.compactRequest:
+			if err := s.compactPending(); err != nil {
+				s.reportCleanupError(err)
+			}
+		}
+	}
+}
+
+// requestCompaction 非阻塞地请求一次后台收缩；重复请求合并为一次。
+func (s *Store) requestCompaction() {
+	if s == nil || s.readOnly || s.compactRequest == nil {
+		return
+	}
+	select {
+	case s.compactRequest <- struct{}{}:
+	default:
+	}
+}
+
+func (s *Store) compactPending() error {
+	if s.autoVacuum == autoVacuumIncremental {
+		return s.compactIncrementalBackground()
+	}
+	return s.compactFullBackground()
+}
+
+// compactIncrementalBackground 分批截断尾部空闲页，批间让出写锁。
+// 写入积压或退避导致本轮没有进展时立即返回，留给下一轮清理继续。
+func (s *Store) compactIncrementalBackground() error {
+	ctx, cancel := s.stopContext()
+	defer cancel()
+	for ctx.Err() == nil {
+		before, err := s.freelistCount()
+		if err != nil {
+			return err
+		}
+		if before == 0 {
+			return nil
+		}
+		if err := s.reclaimFreePages(cleanupVacuumPages); err != nil {
+			return err
+		}
+		after, err := s.freelistCount()
+		if err != nil {
+			return err
+		}
+		if after >= before {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	return nil
+}
+
+// compactFullBackground 只为旧库整库 VACUUM；写锁在整个 VACUUM 期间仍被占用，
+// 但清理请求已经返回，UI 不再等待。失败记录到状态接口并退避一小时。
+func (s *Store) compactFullBackground() error {
+	ctx, cancel := s.stopContext()
+	defer cancel()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	free, err := s.freelistCount()
+	if err != nil {
+		return err
+	}
+	if free == 0 {
+		return nil
+	}
+	if err := s.compactLocked(ctx); err != nil {
+		s.vacuumSkipUntil = time.Now().Add(cleanupRetryInterval)
+		s.vacuumError = fmt.Errorf("日志库后台压缩失败（%s 内不再重试）: %w", cleanupRetryInterval, err)
+		return s.vacuumError
+	}
+	s.vacuumSkipUntil = time.Time{}
+	s.vacuumError = nil
+	return nil
+}
+
+// freelistCount 读取空闲页数；用只读连接，避免和写事务争用唯一写连接。
+func (s *Store) freelistCount() (int, error) {
+	var free int
+	if err := s.readDB.QueryRow(`PRAGMA freelist_count`).Scan(&free); err != nil {
+		return 0, fmt.Errorf("读取日志库空闲页失败: %w", err)
+	}
+	return free, nil
+}
+
+// stopContext 在 Store 关闭时取消，用于结束可能持续较久的后台压缩。
+func (s *Store) stopContext() (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		select {
+		case <-s.done:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	return ctx, cancel
+}
+
 // 清理失败属于存储自诊断，直接写 stderr，避免再进一次日志队列。
 func (s *Store) reportCleanupError(err error) {
 	if err == nil {

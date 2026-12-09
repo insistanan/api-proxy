@@ -22,7 +22,7 @@ func entryFingerprints(adapter Adapter, raw []byte) (map[string]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	entries, err := objectField(root, field)
+	entries, err := configEntries(root, field)
 	if err != nil {
 		return nil, err
 	}

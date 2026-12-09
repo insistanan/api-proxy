@@ -25,7 +25,14 @@ func saveOpenCodeConfiguration(req SaveOpenCodeConfigRequest) (string, string, e
 	if _, exists := root["$schema"]; !exists {
 		root["$schema"] = openCodeSchemaURL
 	}
-	root["provider"] = mergeOpenCodeProviders(objectValue(root["provider"]), req.Providers)
+	// 写入格式跟随已安装的 OpenCode 主版本；跨代保存时迁移并移除旧字段。
+	if openCodeTargetFormat(openCodeConfigFormat(root)) == openCodeFormatV1 {
+		root["provider"] = mergeOpenCodeProviders(objectValue(root["provider"]), req.Providers)
+		delete(root, "providers")
+	} else {
+		root["providers"] = mergeOpenCodeV2Providers(objectValue(root["providers"]), req.Providers)
+		delete(root, "provider")
+	}
 	data, err := json.MarshalIndent(root, "", "  ")
 	if err != nil {
 		return path, "", fmt.Errorf("序列化 OpenCode 配置失败: %w", err)

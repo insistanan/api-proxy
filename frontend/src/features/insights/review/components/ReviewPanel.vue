@@ -5,6 +5,7 @@
       <UiSelect v-model="store.filter" :items="filters" label="筛选" class="w-40" @update:model-value="store.load()" />
       <UiButton variant="tonal" :loading="store.loading" @click="store.load()">刷新列表</UiButton>
       <UiButton variant="outlined" @click="settingsOpen = true">复盘设置</UiButton>
+      <UiButton color="error" variant="tonal" prepend-icon="mdi-broom" :loading="clearing" @click="requestClear">清理记录</UiButton>
     </div>
     <UiAlert v-if="store.extraction?.requestLogsEnabled === false && !store.extraction?.localHistoryEnabled" type="warning">
       请求日志已关闭，无法收录新会话。请在网关设置中开启请求日志。
@@ -70,6 +71,7 @@
       </main>
     </div>
     <InsightsSettingsDialog v-model="settingsOpen" scope="materials" @changed="store.loadStatus()" @cleared="cleared" />
+    <ConfirmDialog :model-value="pending !== null" :title="pending?.title" :message="pending?.message ?? ''" :confirm-text="pending?.confirmText" :confirm-color="pending?.confirmColor" @update:model-value="cancelConfirm" @confirm="acceptConfirm" />
   </section>
 </template>
 <script setup lang="ts">
@@ -79,7 +81,9 @@ import UiButton from '@/shared/ui/button/Button.vue'
 import UiInput from '@/shared/ui/field/Input.vue'
 import UiSelect from '@/shared/ui/select/Select.vue'
 import UiAlert from '@/shared/ui/feedback/Alert.vue'
+import ConfirmDialog from '@/shared/components/overlay/ConfirmDialog.vue'
 import { InsightsSettingsDialog } from '@/features/insights/settings'
+import { insightsSettings } from '@/features/insights/settings/service'
 import ReviewInputsView from '@/features/insights/review/components/ReviewInputsView.vue'
 import ReviewProfileCard from '@/features/insights/review/components/ReviewProfileCard.vue'
 import ReviewReportView from '@/features/insights/review/components/ReviewReportView.vue'
@@ -88,6 +92,8 @@ import { insightsReview } from '@/features/insights/review/service'
 import { insightTaskLabels } from '@/types/insights'
 import type { ReviewTask } from '@/types/insights'
 import { useAuthStore } from '@/shared/stores/auth'
+import { useConfirm } from '@/shared/composables/useConfirm'
+import { useToast } from '@/shared/composables/useToast'
 import { useVisiblePolling } from '@/shared/composables/useVisiblePolling'
 import { apiErrorText } from '@/shared/services/http'
 import { formatShortDateTime } from '@/shared/utils/datetime'
@@ -109,6 +115,9 @@ const acting = ref(false)
 const filtered = ref(false)
 const actionError = ref('')
 const mode = ref<'report' | 'inputs'>('report')
+const clearing = ref(false)
+const { pending, askConfirm, acceptConfirm, cancelConfirm } = useConfirm()
+const { showToast } = useToast()
 
 const selected = computed(() => typeof route.query.session === 'string' ? route.query.session : '')
 const isActive = (task: ReviewTask) => task.status === 'pending' || task.status === 'running'
@@ -171,5 +180,28 @@ function cleared() {
   void store.loadStatus()
   void store.poll()
   void router.replace({ query: { ...route.query, session: undefined } })
+}
+function requestClear() {
+  askConfirm({
+    title: '清理复盘记录',
+    message: '将永久删除本功能收录的会话记录、复盘报告、提问画像和工作日记，保留群聊内容。每日调用计数与功能开关保留，删除后无法恢复。',
+    confirmText: '永久清理',
+    action: clearReview
+  })
+}
+async function clearReview() {
+  clearing.value = true
+  actionError.value = ''
+  const generation = auth.generation
+  try {
+    await insightsSettings.clear('materials', '清空素材')
+    if (generation !== auth.generation) return
+    cleared()
+    showToast('复盘记录已清理', 'success')
+  } catch (err) {
+    if (generation === auth.generation) actionError.value = apiErrorText(err)
+  } finally {
+    clearing.value = false
+  }
 }
 </script>

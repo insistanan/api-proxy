@@ -7,11 +7,65 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"runtime"
+	"runtime/debug"
 	"sync"
 	"time"
 
 	"insistanan/api-proxy/internal/infra/config"
 )
+
+// startupMemSample 记录一个装配阶段结束时的 Go 堆快照。
+// HeapAlloc 含尚未回收的垃圾，用来判断启动峰值来自 GC 堆还是某一步初始化。
+type startupMemSample struct {
+	stage string
+	heap  uint64
+	sys   uint64
+	took  time.Duration
+}
+
+// initTimed 执行一个装配阶段并采样内存；阶段名用于启动诊断输出。
+func (a *app) initTimed(stage string, init func() error) error {
+	started := time.Now()
+	err := init()
+	var stats runtime.MemStats
+	runtime.ReadMemStats(&stats)
+	sample := startupMemSample{stage: stage, heap: stats.HeapAlloc, sys: stats.HeapSys, took: time.Since(started)}
+	a.startupMem = append(a.startupMem, sample)
+	if a.envCfg != nil && a.envCfg.LogLevel == "debug" {
+		log.Printf("[Startup-Mem] %s: 堆 %.1f MiB / HeapSys %.1f MiB，用时 %s",
+			stage, bytesToMiB(sample.heap), bytesToMiB(sample.sys), sample.took.Round(time.Millisecond))
+	}
+	return err
+}
+
+// logStartupMemSummary 输出堆峰值所在阶段与收尾水位，便于定位启动内存尖峰。
+func (a *app) logStartupMemSummary() {
+	if len(a.startupMem) == 0 {
+		return
+	}
+	peak := a.startupMem[0]
+	for _, sample := range a.startupMem[1:] {
+		if sample.heap > peak.heap {
+			peak = sample
+		}
+	}
+	last := a.startupMem[len(a.startupMem)-1]
+	log.Printf("[Startup-Mem] 峰值阶段 %s（堆 %.1f MiB），收尾堆 %.1f MiB / HeapSys %.1f MiB，软内存上限 %s",
+		peak.stage, bytesToMiB(peak.heap), bytesToMiB(last.heap), bytesToMiB(last.sys),
+		formatMemoryLimit(debug.SetMemoryLimit(-1)))
+}
+
+func bytesToMiB(value uint64) float64 {
+	return float64(value) / (1 << 20)
+}
+
+func formatMemoryLimit(limit int64) string {
+	if limit <= 0 || limit >= 1<<62 {
+		return "off"
+	}
+	return fmt.Sprintf("%.0f MiB", float64(limit)/(1<<20))
+}
 
 // logStartupInfo 输出紧凑的启动摘要：地址与构建信息一次展示。
 func (a *app) logStartupInfo() {

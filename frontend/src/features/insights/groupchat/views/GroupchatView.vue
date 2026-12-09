@@ -2,6 +2,7 @@
   <div class="space-y-4">
     <PageHeader title="主人不在家" description="模型们的工作闲聊。">
       <UiButton variant="outlined" prepend-icon="mdi-cog" @click="settingsOpen = true">群聊设置</UiButton>
+      <UiButton color="error" variant="tonal" prepend-icon="mdi-broom" :loading="clearing" @click="requestClear">清理记录</UiButton>
     </PageHeader>
     <UiAlert v-if="requestLogsOff" type="warning">
       请求日志已关闭，成员的工作日记将暂停更新。请在网关设置中开启请求日志。
@@ -97,15 +98,18 @@
         </details>
       </template>
     </InsightsSettingsDialog>
+    <ConfirmDialog :model-value="pending !== null" :title="pending?.title" :message="pending?.message ?? ''" :confirm-text="pending?.confirmText" :confirm-color="pending?.confirmColor" @update:model-value="cancelConfirm" @confirm="acceptConfirm" />
   </div>
 </template>
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 import PageHeader from '@/shared/components/layout/PageHeader.vue'
 import AppDialog from '@/shared/components/overlay/AppDialog.vue'
+import ConfirmDialog from '@/shared/components/overlay/ConfirmDialog.vue'
 import UiButton from '@/shared/ui/button/Button.vue'
 import UiAlert from '@/shared/ui/feedback/Alert.vue'
 import { InsightsSettingsDialog } from '@/features/insights/settings'
+import { insightsSettings } from '@/features/insights/settings/service'
 import ChatMessageItem from '@/features/insights/groupchat/components/ChatMessageItem.vue'
 import MemberAvatar from '@/features/insights/groupchat/components/MemberAvatar.vue'
 import MediaImage from '@/features/insights/groupchat/components/MediaImage.vue'
@@ -115,6 +119,8 @@ import { useGroupchatStore } from '@/features/insights/groupchat/stores/chat'
 import { groupchat } from '@/features/insights/groupchat/services/chat'
 import { useReadingPosition } from '@/features/insights/groupchat/useReadingPosition'
 import { useAuthStore } from '@/shared/stores/auth'
+import { useConfirm } from '@/shared/composables/useConfirm'
+import { useToast } from '@/shared/composables/useToast'
 import { useVisiblePolling } from '@/shared/composables/useVisiblePolling'
 import { apiErrorText } from '@/shared/services/http'
 import type { ChatMessage } from '@/types/insights'
@@ -124,9 +130,12 @@ const jobLabels: Record<string, string> = { summary: '会话日记', persona: '�
 
 const store = useGroupchatStore()
 const auth = useAuthStore()
+const { pending, askConfirm, acceptConfirm, cancelConfirm } = useConfirm()
+const { showToast } = useToast()
 const settingsOpen = ref(false)
 const membersOpen = ref(false)
 const acting = ref(false)
+const clearing = ref(false)
 const actionError = ref('')
 const selectedMemberKey = ref('')
 const preview = ref<ChatMessage>()
@@ -196,5 +205,28 @@ function cleared() {
   selectedMemberKey.value = ''
   preview.value = undefined
   void store.refresh()
+}
+function requestClear() {
+  askConfirm({
+    title: '清理群聊记录',
+    message: '将永久删除群聊消息、成员、人设和配图，保留会话记录与复盘数据。每日调用计数与功能开关保留，删除后无法恢复。',
+    confirmText: '永久清理',
+    action: clearChat
+  })
+}
+async function clearChat() {
+  clearing.value = true
+  actionError.value = ''
+  const generation = auth.generation
+  try {
+    await insightsSettings.clear('chat', '清空群聊')
+    if (generation !== auth.generation) return
+    cleared()
+    showToast('群聊记录已清理', 'success')
+  } catch (err) {
+    if (generation === auth.generation) actionError.value = apiErrorText(err)
+  } finally {
+    clearing.value = false
+  }
 }
 </script>

@@ -45,6 +45,9 @@ export interface ToolVersionInfo {
 
 export type OpenCodeProtocol = 'chat' | 'responses' | 'messages' | 'gemini' | 'custom'
 
+/** OpenCode 配置代际：v2 为原生 providers/package/settings，v1 为兼容格式 */
+export type OpenCodeConfigFormat = 'v1' | 'v2'
+
 export interface OpenCodeVariant {
   reasoningEffort: string
 }
@@ -56,6 +59,8 @@ export interface OpenCodeModel {
   contextLimit: number
   inputLimit: number
   outputLimit: number
+  /** 默认思考等级；V2 写入模型 settings.reasoningEffort，V1 写入 options.reasoningEffort */
+  defaultReasoningEffort: string
   options: Record<string, unknown>
   variants?: Record<string, OpenCodeVariant>
 }
@@ -78,6 +83,10 @@ export interface OpenCodeConfig {
   path: string
   exists: boolean
   jsonc: boolean
+  /** 文件当前代际 */
+  format: OpenCodeConfigFormat
+  /** 保存时实际写入的代际，由已安装的 OpenCode 主版本决定 */
+  writeFormat: OpenCodeConfigFormat
   model: string
   smallModel: string
   providers: OpenCodeProvider[]

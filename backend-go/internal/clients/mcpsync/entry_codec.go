@@ -127,12 +127,35 @@ func (piAdapter) EntryCodec() EntryCodec {
 }
 
 func (a openCodeAdapter) EntryCodec() EntryCodec {
-	return jsonEntryCodec(AgentOpenCode, "mcp", func(raw []byte) (map[string]any, error) {
+	decode := func(raw []byte) (map[string]any, error) {
 		if raw == nil {
 			return map[string]any{}, nil
 		}
 		return a.decode(raw)
-	}, openCodeEntry, true)
+	}
+	codec := jsonEntryCodec(AgentOpenCode, openCodeMCPField, decode, func(server Server) map[string]any {
+		return openCodeEntry(openCodeMCPField, server)
+	}, false)
+	codec.Object = func(raw []byte) (map[string]any, string, error) {
+		root, err := decode(raw)
+		if err != nil {
+			return nil, "", err
+		}
+		return root, openCodeEntriesField(root), nil
+	}
+	codec.Replace = func(raw []byte, name string, entry map[string]any) ([]byte, bool, error) {
+		return replaceOpenCodeEntry(decode, raw, name, entry)
+	}
+	codec.Merge = func(entry map[string]any, server Server) (map[string]any, error) {
+		field := openCodeMCPServersField
+		if _, v1 := entry["enabled"]; v1 {
+			field = openCodeMCPField
+		}
+		return mergeEntry(entry, server, AgentOpenCode, func(server Server) map[string]any {
+			return openCodeEntry(field, server)
+		}), nil
+	}
+	return codec
 }
 
 func (dshAdapter) EntryCodec() EntryCodec {

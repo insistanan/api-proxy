@@ -49,6 +49,8 @@ func TestCompactShrinksIncrementalDatabase(t *testing.T) {
 	require.NoError(t, err)
 	_, err = store.Purge(context.Background(), PurgeOptions{All: true})
 	require.NoError(t, err)
+	// 清理请求只负责删除，收缩由后台任务完成；这里显式压缩以验证收缩结果。
+	require.NoError(t, store.Compact(context.Background()))
 	after, err := store.GetStorageStatus(context.Background())
 	require.NoError(t, err)
 	require.Zero(t, after.FreeBytes)

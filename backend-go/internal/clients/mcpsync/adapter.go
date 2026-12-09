@@ -8,6 +8,7 @@ import (
 	"maps"
 	"reflect"
 	"slices"
+	"strings"
 )
 
 // decodeJSONObject 解析 JSON 对象；只有不存在（nil）视为空对象，损坏文件明确报错。
@@ -54,6 +55,20 @@ func objectField(root map[string]any, key string) (map[string]any, error) {
 		return nil, fmt.Errorf("%s 不是 JSON 对象", key)
 	}
 	return object, nil
+}
+
+// configEntries 读取条目表。field 支持点路径（如 mcp.servers），
+// 用于同一客户端不同代际配置的嵌套结构。
+func configEntries(root map[string]any, field string) (map[string]any, error) {
+	parent, child, nested := strings.Cut(field, ".")
+	if !nested {
+		return objectField(root, field)
+	}
+	object, err := objectField(root, parent)
+	if err != nil || object == nil {
+		return nil, err
+	}
+	return objectField(object, child)
 }
 
 // anyStringMap 把字符串 map 转为 JSON 解码后的同构结构，便于与磁盘内容做 reflect.DeepEqual 比较。

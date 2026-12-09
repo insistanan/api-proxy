@@ -57,6 +57,7 @@ type Store struct {
 	mu             sync.Mutex
 	queue          chan queuedWrite
 	done           chan struct{}
+	compactRequest chan struct{}
 	closeOnce      sync.Once
 	wg             sync.WaitGroup
 	readOnly       bool
@@ -143,7 +144,27 @@ func openSQLite(dsn string, connections int) (*sql.DB, error) {
 }
 
 func initLogSchema(db *sql.DB) error {
-	statements := []string{
+	if err := createLogSchema(db); err != nil {
+		return err
+	}
+	if err := migrateBodyStorage(db); err != nil {
+		return err
+	}
+	return initRequestIndex(db)
+}
+
+// createLogSchema 只建表、索引与触发器；清理全部后的重建复用同一份定义。
+func createLogSchema(db *sql.DB) error {
+	for _, statement := range logSchemaStatements() {
+		if _, err := db.Exec(statement); err != nil {
+			return fmt.Errorf("初始化日志表失败: %w", err)
+		}
+	}
+	return nil
+}
+
+func logSchemaStatements() []string {
+	return []string{
 		`CREATE TABLE IF NOT EXISTS app_logs (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			unix_milli INTEGER NOT NULL,
@@ -223,15 +244,6 @@ func initLogSchema(db *sql.DB) error {
 		`CREATE TRIGGER IF NOT EXISTS delete_availability_sample AFTER DELETE ON request_logs
 			BEGIN DELETE FROM availability_samples WHERE request_log_id = OLD.id; END`,
 	}
-	for _, statement := range statements {
-		if _, err := db.Exec(statement); err != nil {
-			return fmt.Errorf("初始化日志表失败: %w", err)
-		}
-	}
-	if err := migrateBodyStorage(db); err != nil {
-		return err
-	}
-	return initRequestIndex(db)
 }
 
 // migrateBodyStorage 给旧库补齐差分层列并回填正文编码，再按需建索引。
@@ -327,6 +339,7 @@ func openWithPolicy(path string, provider func() StoragePolicy) (*Store, error) 
 		policyProvider: provider,
 		queue:          make(chan queuedWrite, writeQueueSize),
 		done:           make(chan struct{}),
+		compactRequest: make(chan struct{}, 1),
 		spaceReady:     make(chan struct{}),
 		flushWaiters:   make(map[chan error]struct{}),
 	}
@@ -335,9 +348,10 @@ func openWithPolicy(path string, provider func() StoragePolicy) (*Store, error) 
 		_ = db.Close()
 		return nil, fmt.Errorf("读取日志库回收模式失败: %w", err)
 	}
-	store.wg.Add(2)
+	store.wg.Add(3)
 	go store.writeLoop()
 	go store.cleanupLoop()
+	go store.compactionLoop()
 	return store, nil
 }
 

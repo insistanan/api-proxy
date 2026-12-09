@@ -68,7 +68,7 @@ func (s *Service) Toggle(req ToggleRequest) (SaveResult, error) {
 	if err != nil {
 		return SaveResult{}, fmt.Errorf("%w: %w", ErrAgentPrepare, err)
 	}
-	entries, err := objectField(root, field)
+	entries, err := configEntries(root, field)
 	if err != nil {
 		return SaveResult{}, fmt.Errorf("%w: %w", ErrAgentPrepare, err)
 	}

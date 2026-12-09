@@ -34,7 +34,7 @@ const setupView = async (component: unknown): Promise<State> => {
 
 const piProviders = (providers: PiAgentProvider[], revision = 'r1') => ({ revision, providers, rawExists: true })
 const openConfig = (revision = 'r1', apiKeyPresent = false): OpenCodeConfig => ({
-  revision, path: '/test/opencode.json', exists: true, jsonc: false, model: '', smallModel: '',
+  revision, path: '/test/opencode.json', exists: true, jsonc: false, format: 'v2', writeFormat: 'v2', model: '', smallModel: '',
   providers: [{ id: 'local', name: 'local', protocol: 'chat', npm: '@ai-sdk/openai-compatible', baseUrl: '', apiKeyMasked: apiKeyPresent ? 'masked' : '', apiKeyPresent, headers: {}, options: {}, models: [] }]
 })
 beforeEach(() => {

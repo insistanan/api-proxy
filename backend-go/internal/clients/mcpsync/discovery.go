@@ -22,7 +22,7 @@ type DetectedServer struct {
 
 // readEntries 只转换统一模型能表达的字段。其余字段留在原客户端，分发时由适配器保留。
 func readEntries(root map[string]any, field string, agent AgentKey) ([]DetectedServer, error) {
-	entries, err := objectField(root, field)
+	entries, err := configEntries(root, field)
 	if err != nil {
 		return nil, err
 	}
@@ -73,6 +73,7 @@ func decodeEntry(name string, entry map[string]any, agent AgentKey) (Server, boo
 		Headers     map[string]string `json:"headers"`
 		HTTPHeaders map[string]string `json:"http_headers"`
 		Enabled     *bool             `json:"enabled"`
+		Disabled    *bool             `json:"disabled"`
 	}
 	raw, err := json.Marshal(entry)
 	if err != nil {
@@ -82,6 +83,10 @@ func decodeEntry(name string, entry map[string]any, agent AgentKey) (Server, boo
 		return Server{}, false, fmt.Errorf("MCP 字段类型无效: %w", err)
 	}
 	enabled := config.Enabled == nil || *config.Enabled
+	// V2 用 disabled 表达停用；V1 的 enabled 保持不变。
+	if agent == AgentOpenCode && config.Disabled != nil && *config.Disabled {
+		enabled = false
+	}
 	server := Server{Name: name, Agents: []AgentKey{}}
 	if enabled {
 		server.Agents = []AgentKey{agent}
@@ -162,7 +167,7 @@ func sameConfig(a, b Server) bool {
 func entryFields(agent AgentKey) []string {
 	switch agent {
 	case AgentOpenCode:
-		return []string{"type", "command", "environment", "url", "headers", "enabled"}
+		return []string{"type", "command", "environment", "url", "headers", "enabled", "disabled"}
 	case AgentCodex:
 		return []string{"command", "args", "env", "url", "http_headers", "enabled"}
 	case AgentPi, AgentDSH:

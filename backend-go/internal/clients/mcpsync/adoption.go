@@ -26,7 +26,7 @@ func prepareAdoptions(adapter Adapter, current []byte, file *storeFile, changes 
 	if err != nil {
 		return nil, nil, err
 	}
-	entries, err := objectField(root, field)
+	entries, err := configEntries(root, field)
 	if err != nil {
 		return nil, nil, err
 	}

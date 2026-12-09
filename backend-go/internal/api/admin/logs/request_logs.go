@@ -168,7 +168,7 @@ type purgeLogRequest struct {
 	Date  string `json:"date"`
 }
 
-// PurgeLogs 清理指定范围的日志及关联索引、无引用正文，随后 VACUUM 收缩数据库。
+// PurgeLogs 清理指定范围的日志及关联索引、无引用正文，数据库文件在后台收缩。
 func PurgeLogs(store *logger.Store) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if store == nil {
