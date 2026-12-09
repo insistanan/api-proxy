@@ -33,7 +33,14 @@
     </div>
     <p class="rounded-md bg-muted/50 px-3 py-2 text-xs leading-5 text-muted-foreground break-words" role="status">当前范围：{{ routeSummary }}</p>
     <p v-if="selectionError || error" role="alert" class="text-xs text-destructive">{{ selectionError || error }}</p>
-    <UiSelect v-if="showModel" searchable creatable :editable="allowScope" :model-value="model" :items="modelOptions" :return-object="false" :label="modelLabel" :disabled="disabled || (!allowScope && !selected && !automatic)" clearable @update:model-value="selectModel" />
+    <UiSelect
+      v-if="showModel" searchable creatable :editable="allowScope" :model-value="model" :items="modelOptions" :return-object="false" :label="modelLabel"
+      hint="可按模型名、协议、分组或渠道名搜索。" :disabled="disabled || (!allowScope && !selected && !automatic)" clearable @update:model-value="selectModel">
+      <template #item="{ item }">
+        <span class="block font-medium">{{ item.title }}</span>
+        <span class="mt-0.5 block whitespace-pre-line text-xs leading-5 text-muted-foreground">{{ item.subtitle }}</span>
+      </template>
+    </UiSelect>
   </div>
 </template>
 
@@ -64,7 +71,20 @@ const pools = computed(() => [...new Map(eligible.value.filter(item => item.kind
 const poolItems = computed(() => props.allowScope ? [{ value: '', title: '自动匹配分组' }, ...pools.value] : pools.value)
 const channels = computed(() => eligible.value.filter(item => item.kind === protocol.value && !!pool.value && poolId(item) === pool.value))
 const selected = computed(() => eligible.value.find(item => item.id === channel.value && (!props.allowScope || item.kind === protocol.value)))
-const modelOptions = computed(() => selected.value?.models ?? (props.allowScope ? [...new Set(eligible.value.filter(item => automatic.value || item.kind === protocol.value && (!pool.value || poolId(item) === pool.value)).flatMap(item => item.models ?? []))] : []))
+const modelChannels = computed(() => selected.value ? [selected.value] : props.allowScope
+  ? eligible.value.filter(item => automatic.value || item.kind === protocol.value && (!pool.value || poolId(item) === pool.value)) : [])
+const modelOptions = computed(() => {
+  const models = new Map<string, Set<string>>()
+  for (const item of modelChannels.value) {
+    const group = item.poolName || (poolId(item) === 'default' ? '兜底分组' : poolId(item))
+    const source = `${protocolTitles[item.kind] ?? item.kind} · ${group} · ${item.name}`
+    for (const name of item.models ?? []) {
+      if (!models.has(name)) models.set(name, new Set())
+      models.get(name)!.add(source)
+    }
+  }
+  return [...models].map(([name, sources]) => ({ title: name, value: name, subtitle: [...sources].join('\n') }))
+})
 const routeSummary = computed(() => automatic.value ? '自动选择协议、分组与渠道'
   : [protocolTitles[protocol.value] || '待选协议', pool.value ? pools.value.find(item => item.value === pool.value)?.title || '分组已失效' : '按模型匹配分组', channel.value ? selected.value?.name || '渠道已失效' : '自动选择渠道'].join(' → '))
 const selectionError = computed(() => {

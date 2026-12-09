@@ -30,13 +30,14 @@
         </div>
       </header>
       <section v-if="showGuide" class="mx-3 mt-3 rounded-control border border-primary/40 bg-primary/5 p-4 text-sm" aria-label="首次使用免费池指引">
-        <h4 class="font-semibold text-foreground">先用 free 免费池发起一次对话</h4>
+        <h4 class="font-semibold text-foreground">Kilo 免费模型使用说明</h4>
+        <p class="mt-2 text-muted-foreground">免费池接入 Kilo（kilo.ai）提供的免费模型，无需注册 Kilo 账号或配置 Kilo API Key。</p>
         <ol class="mt-2 list-decimal space-y-2 pl-5 text-muted-foreground">
-          <li><strong class="text-foreground">刷新模型列表</strong>：点击右上方按钮获取最新免费模型；若已停用，先打开「启用」。刷新失败可重试，旧列表会保留。</li>
-          <li><strong class="text-foreground">复制模型名称</strong>：使用下方 <code>free/完整模型ID</code> 优先尝试指定模型。只填 <code>free</code> 时会按健康状态、成功率自动选模，同分按列表顺序，并非随机；指定模型失败后也可能切换其他免费候选。</li>
-          <li><strong class="text-foreground">配置客户端</strong>：Key 填 <code>PROXY_ACCESS_KEY</code>；OpenAI 兼容客户端地址填「网关地址/v1」，Claude Code 填网关地址。支持 Messages、Responses、Chat、Gemini。</li>
+          <li><strong class="text-foreground">启用免费池</strong>：打开右上方「启用」，点击「刷新模型列表」获取当前免费模型。</li>
+          <li><strong class="text-foreground">选择模型</strong>：客户端模型名填 <code>free</code> 即可自动选模；也可复制下方 <code>free/完整模型ID</code>，优先使用对应模型。</li>
+          <li><strong class="text-foreground">连接网关</strong>：客户端 API Key 填你的代理密钥（<code>PROXY_ACCESS_KEY</code>）；OpenAI 兼容客户端地址填「网关地址/v1」，Claude Code 填网关地址，即可开始对话。</li>
         </ol>
-        <p class="mt-2 text-xs text-muted-foreground">登录密码 PROXY_LOGIN_KEY 仅用于控制台。模型可用性与免费政策由上游决定。</p>
+        <p class="mt-2 text-xs text-muted-foreground">模型可用性与免费政策由 Kilo 决定。</p>
         <UiButton class="mt-3" size="small" variant="outlined" @click="dismissGuide">知道了</UiButton>
       </section>
       <div v-if="!collapsed" class="free-pool-body">

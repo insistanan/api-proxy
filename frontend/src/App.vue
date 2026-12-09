@@ -41,6 +41,7 @@
               v-model="authStore.authKeyInput"
               :label="setupRequired ? (accessKeyRequired ? '设置代理 API 密钥 (PROXY_ACCESS_KEY)' : '原代理 API 密钥 (PROXY_ACCESS_KEY)') : '浏览器控制台密码 (PROXY_LOGIN_KEY)'"
               type="password"
+              password-toggle
               :autocomplete="setupRequired && accessKeyRequired ? 'new-password' : 'current-password'"
               prepend-inner-icon="mdi-key"
               :rules="[v => !!v || '请输入访问密钥']"
@@ -49,8 +50,18 @@
             />
 
             <template v-if="setupRequired">
-              <UiInput v-model="newLoginKey" class="mt-3" :label="loginKeyRequired ? '新浏览器密码 (PROXY_LOGIN_KEY)' : '已有浏览器密码 (PROXY_LOGIN_KEY)'" type="password" :autocomplete="loginKeyRequired ? 'new-password' : 'current-password'" :hint="loginKeyRequired ? '12–256 个字符，与代理 API 密钥不同' : '验证已有密码后补齐代理密钥'" persistent-hint required />
-              <UiInput v-if="loginKeyRequired" v-model="confirmLoginKey" class="mt-3" label="确认新浏览器密码" type="password" autocomplete="new-password" required />
+              <UiInput
+                v-model="newLoginKey"
+                class="mt-3"
+                :label="loginKeyRequired ? '新浏览器密码 (PROXY_LOGIN_KEY)' : '已有浏览器密码 (PROXY_LOGIN_KEY)'"
+                type="password"
+                password-toggle
+                :autocomplete="loginKeyRequired ? 'new-password' : 'current-password'"
+                :hint="loginKeyRequired ? '密码要求：12–256 个字符，不能含控制字符或首尾空格，且不能与代理 API 密钥相同。' : '验证已有密码后补齐代理密钥'"
+                persistent-hint
+                required
+              />
+              <UiInput v-if="loginKeyRequired" v-model="confirmLoginKey" class="mt-3" label="确认新浏览器密码" type="password" password-toggle autocomplete="new-password" required />
             </template>
             <UiButton type="submit" color="primary" variant="flat" block size="large" class="mt-4" :loading="authStore.authLoading">
               {{ setupRequired ? '保存配置并进入' : '登录控制台' }}

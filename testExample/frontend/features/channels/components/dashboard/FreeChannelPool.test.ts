@@ -30,7 +30,7 @@ describe('免费池首次使用引导', () => {
     const root = mountPool()
     await vi.waitFor(() => expect(root.textContent).toContain('free/vendor/model'))
     expect(root.querySelector('[aria-label="首次使用免费池指引"]')).not.toBeNull()
-    expect(root.textContent).toContain('并非随机')
+    expect(root.textContent).toContain('Kilo 免费模型使用说明')
     expect(root.querySelector('.free-pool-toggle')?.getAttribute('aria-expanded')).toBe('true')
     button(root, '知道了').click()
     await nextTick()

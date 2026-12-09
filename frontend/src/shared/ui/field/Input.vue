@@ -13,7 +13,7 @@
       <input
         :id="id"
         v-bind="nativeAttrs"
-        :type="type ?? 'text'"
+        :type="type === 'password' && passwordToggle && passwordVisible ? 'text' : (type ?? 'text')"
         :value="modelValue ?? ''"
         :disabled="disabled"
         :required="required"
@@ -36,6 +36,19 @@
         <Icon icon="mdi-close" :size="14" />
       </button>
       <slot name="append-inner"></slot>
+      <button
+        v-if="type === 'password' && passwordToggle"
+        type="button"
+        :aria-label="passwordVisible ? '隐藏密码' : '显示密码'"
+        :aria-controls="id"
+        :title="passwordVisible ? '隐藏密码' : '显示密码'"
+        :disabled="disabled"
+        class="grid size-8 shrink-0 place-items-center rounded-control text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30 disabled:cursor-not-allowed disabled:opacity-50"
+        @mousedown.prevent
+        @click="passwordVisible = !passwordVisible"
+      >
+        <Icon :icon="passwordVisible ? 'mdi-eye-off' : 'mdi-eye-outline'" :size="18" />
+      </button>
       <Icon v-if="loading" icon="mdi-loading" :size="16" class="animate-spin" />
     </div>
     <p
@@ -61,6 +74,7 @@ const props = defineProps<{
   modelModifiers?: { number?: boolean; trim?: boolean }
   label?: string
   type?: string
+  passwordToggle?: boolean
   disabled?: boolean
   required?: boolean
   rules?: ValidationRule<T>[]
@@ -84,6 +98,7 @@ const nativeAttrs = computed(() =>
 const id = useId()
 const { disabled, message, validate } = useField(props)
 const focused = ref(false)
+const passwordVisible = ref(false)
 const showHint = computed(() => !!props.hint && (props.persistentHint || focused.value))
 const showDetails = computed(() => props.hideDetails !== true && (!!message.value || showHint.value || !!props.counter))
 function input(event: Event) {

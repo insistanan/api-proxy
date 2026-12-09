@@ -8,11 +8,11 @@ import type { ChannelSelectionOption } from '@/types/channel-selection'
 vi.mock('@/shared/ui/select/Select.vue', () => ({ default: {
   props: ['modelValue', 'items', 'label', 'disabled', 'itemTitle', 'itemValue', 'errorMessages'],
   emits: ['update:modelValue'],
-  setup: (props: { modelValue: string; label: string; disabled: boolean; items: Array<string | Record<string, string>>; itemValue?: string; itemTitle?: string; errorMessages?: string }, { emit }: SetupContext) => () => h('label', [props.label, h('select', {
+  setup: (props: { modelValue: string; label: string; disabled: boolean; items: Array<string | Record<string, string>>; itemValue?: string; itemTitle?: string; errorMessages?: string }, { emit, slots }: SetupContext) => () => h('label', [props.label, h('select', {
     'aria-label': props.label, value: props.modelValue, disabled: props.disabled,
     onChange: (event: Event) => emit('update:modelValue', (event.target as HTMLSelectElement).value)
   }, [h('option', { value: '' }, '自动'), ...(props.items as Array<string | Record<string, string>>).map(item =>
-    typeof item === 'string' ? h('option', { value: item }, item) : h('option', { value: item[props.itemValue || 'value'] }, item[props.itemTitle || 'title']))]), props.errorMessages])
+    typeof item === 'string' ? h('option', { value: item }, item) : h('option', { value: item[props.itemValue || 'value'] }, slots.item?.({ item }) ?? item[props.itemTitle || 'title']))]), props.errorMessages])
 } }))
 vi.mock('@/shared/ui/check/Checkbox.vue', () => ({ default: {
   props: ['modelValue', 'label', 'disabled'], emits: ['update:modelValue'],
@@ -57,6 +57,42 @@ function mount(scope = true, initial = {}) {
   return { state, host, choose, auto }
 }
 describe('ChannelPicker 成员路由范围', () => {
+  it('同名模型合并展示所有启用来源，选择后只保存模型 ID', async () => {
+    const sources: ChannelSelectionOption[] = [
+      { id: 'a', name: '消息渠道', kind: 'messages', poolId: 'one', poolName: '分组一', models: ['shared-model', 'shared-model'] },
+      { id: 'b', name: '聊天渠道', kind: 'chat', models: ['shared-model'] },
+      { id: 'c', name: '停用渠道', kind: 'responses', status: 'disabled', models: ['shared-model'] }
+    ]
+    const { host, choose, state } = mount(true, { options: sources })
+    await nextTick()
+    const items = host.querySelectorAll('select[aria-label="模型"] option[value="shared-model"]')
+    expect(items).toHaveLength(1)
+    expect(items[0]?.textContent).toBe('shared-modelMessages · 分组一 · 消息渠道\nChat · 兜底分组 · 聊天渠道')
+    await choose('模型', 'shared-model')
+    expect(state).toMatchObject({ model: 'shared-model', protocol: '', pool: '', channel: '', valid: true })
+  })
+  it('模型来源随协议、分组和固定渠道缩小范围', async () => {
+    const sources: ChannelSelectionOption[] = [
+      { id: 'a', name: '渠道 A', kind: 'messages', poolId: 'one', poolName: '分组一', models: ['shared-model'] },
+      { id: 'b', name: '渠道 B', kind: 'messages', poolId: 'two', poolName: '分组二', models: ['shared-model', 'other-model'] },
+      { id: 'c', name: '渠道 C', kind: 'messages', poolId: 'one', poolName: '分组一', models: ['shared-model'] },
+      { id: 'd', name: '渠道 D', kind: 'chat', models: ['shared-model'] }
+    ]
+    const { host, choose, auto } = mount(true, { options: sources })
+    const modelText = () => host.querySelector('select[aria-label="模型"]')!.textContent
+    await auto(false)
+    await choose('协议', 'messages')
+    expect(modelText()).toContain('Messages · 分组二 · 渠道 B')
+    expect(modelText()).not.toContain('渠道 D')
+    await choose('分组', 'one')
+    expect(modelText()).toContain('Messages · 分组一 · 渠道 A')
+    expect(modelText()).toContain('Messages · 分组一 · 渠道 C')
+    expect(modelText()).not.toContain('渠道 B')
+    expect(modelText()).not.toContain('other-model')
+    await choose('渠道', 'a')
+    expect(modelText()).toContain('Messages · 分组一 · 渠道 A')
+    expect(modelText()).not.toContain('渠道 C')
+  })
   it('只选协议或分组即可保存，模型可以独立指定', async () => {
     const { state, choose, auto, host } = mount()
     await nextTick()
