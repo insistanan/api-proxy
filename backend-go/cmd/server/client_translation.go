@@ -16,7 +16,7 @@ func newSkillTranslator(caller *llmgate.Caller) clients.SkillTranslator {
 	translationCaller.TimeoutSecs = int((10 * time.Minute).Seconds())
 	return func(ctx context.Context, protocol, channelID, model, instructions, original string) (string, string, error) {
 		result, err := translationCaller.Call(ctx, channelID, llmgate.Prompt{
-			Model: model, System: instructions, MaxTokens: 8192, OverrideModel: true,
+			Model: model, System: instructions, MaxTokens: 8192, ModelMode: llmgate.ModelMapped,
 			ChannelKind: scheduler.ChannelKind(protocol),
 			Messages:    []llmgate.PromptMessage{{Role: "user", Content: original}},
 			Metadata:    llmgate.CallMetadata{APIType: "skill_translation"},

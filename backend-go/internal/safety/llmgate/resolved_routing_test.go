@@ -38,7 +38,7 @@ func TestCall_ResolvedModelHonorsMappingTargetChannel(t *testing.T) {
 		require.NoError(t, err)
 	}
 	caller := &Caller{EnvConfig: config.DefaultEnvConfig(), CfgManager: manager, ChannelScheduler: sch}
-	_, err := caller.Call(context.Background(), "", Prompt{Model: "gpt-5", ResolvedModel: true, SingleChannel: true, Messages: []PromptMessage{{Role: "user", Content: "ping"}}})
+	_, err := caller.Call(context.Background(), "", Prompt{Model: "gpt-5", ModelMode: ModelResolved, SingleChannel: true, Messages: []PromptMessage{{Role: "user", Content: "ping"}}})
 	require.NoError(t, err)
 	mu.Lock()
 	defer mu.Unlock()
@@ -102,7 +102,7 @@ func TestCall_ResolvedModelUsesConfiguredChannels(t *testing.T) {
 				_, err := manager.AddChannel(kind, config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{ID: kind, Name: kind, BaseURL: server.URL, ServiceType: serviceType, APIKeys: []string{"test"}}, UpstreamModelRouting: routing})
 				require.NoError(t, err)
 			}
-			prompt := Prompt{Model: "gpt-5", OverrideModel: true, ResolvedModel: true, SingleChannel: true, Stream: true, Messages: []PromptMessage{{Role: "user", Content: "ping"}}}
+			prompt := Prompt{Model: "gpt-5", ModelMode: ModelResolved, SingleChannel: true, Stream: true, Messages: []PromptMessage{{Role: "user", Content: "ping"}}}
 			if tc.channelID != "" {
 				prompt.ChannelKind = scheduler.ChannelKind(tc.channelID)
 			}

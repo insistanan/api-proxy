@@ -84,12 +84,11 @@ func (cm *ConfigManager) EnsureFreeChannels() error {
 }
 
 func (cm *ConfigManager) GetFreeChannels() (FreeChannelsConfig, error) {
-	cm.mu.RLock()
-	defer cm.mu.RUnlock()
-	if cm.config.FreeChannels == nil {
+	snapshot := cm.readSnapshot()
+	if snapshot.config.FreeChannels == nil {
 		return FreeChannelsConfig{}, fmt.Errorf("免费分组尚未初始化")
 	}
-	result := *cm.config.FreeChannels
+	result := *snapshot.config.FreeChannels
 	result.Kilo.Models = slices.Clone(result.Kilo.Models)
 	return result, nil
 }
@@ -229,20 +228,19 @@ func rejectBuiltinChannel(upstreams []UpstreamConfig, index int, expectedID ...s
 
 // 校验在共享请求骨架中执行，指定渠道和会话固定也不能绕过免费边界。
 func (cm *ConfigManager) ValidateFreeRequest(kind, model string, channelIndex *int) error {
-	cm.mu.RLock()
-	defer cm.mu.RUnlock()
-	cs, err := cm.config.channelSetFor(kind)
+	snapshot := cm.readSnapshot()
+	cs, err := snapshot.config.channelSetFor(kind)
 	if err != nil {
 		return err
 	}
 	if IsFreeModel(model) {
-		if !SupportsFreeChannels(kind) || cm.config.FreeChannels == nil {
+		if !SupportsFreeChannels(kind) || snapshot.config.FreeChannels == nil {
 			return fmt.Errorf("该协议未启用免费分组")
 		}
-		if !cm.config.FreeChannels.Kilo.Enabled {
+		if !snapshot.config.FreeChannels.Kilo.Enabled {
 			return fmt.Errorf("Kilo 免费渠道已停用")
 		}
-		if model != FreeModelID && !slices.Contains(cm.config.FreeChannels.Kilo.Models, strings.TrimPrefix(model, "free/")) {
+		if model != FreeModelID && !slices.Contains(snapshot.config.FreeChannels.Kilo.Models, strings.TrimPrefix(model, "free/")) {
 			return fmt.Errorf("未知免费模型，请同步免费模型清单后重试")
 		}
 	}

@@ -13,12 +13,12 @@ import (
 const (
 	DefaultConcurrency = 5
 	MaxQueue           = 3
-	QueueTimeout       = 10 * time.Second
+	QueueTimeout       = 30 * time.Second
 )
 
 var (
 	ErrQueueFull    = errors.New("上游共享队列已满（最多排队 3 个请求）")
-	ErrQueueTimeout = errors.New("上游共享队列等待超过 10 秒")
+	ErrQueueTimeout = errors.New("上游共享队列等待超过 30 秒")
 	ErrRemoved      = errors.New("上游组合已从有效配置中移除")
 	ErrCooldown     = errors.New("上游限流冷却超过剩余排队预算")
 )
@@ -100,7 +100,7 @@ func (l *Lease) Release() {
 	})
 }
 
-// Acquire 的十秒截止只覆盖等待阶段，不改变上游请求的 context。
+// Acquire 的三十秒截止只覆盖等待阶段，不改变上游请求的 context。
 func (c *Controller) Acquire(ctx context.Context, id Identity) (*Lease, time.Duration, error) {
 	started := time.Now()
 	c.mu.Lock()

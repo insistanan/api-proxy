@@ -29,10 +29,10 @@ func Handler(
 	cfgManager *config.ConfigManager,
 	channelScheduler *scheduler.ChannelScheduler,
 ) gin.HandlerFunc {
-	spec := common.ProtocolSpec{
+	spec := proxycore.ProtocolSpec{
 		Kind:    scheduler.ChannelKindDecisions,
 		LogName: "Decisions",
-		ParseRequest: func(c *gin.Context, body []byte) (string, bool, []string, bool) {
+		ParseRequest: func(c *proxycore.ProxyContext, body []byte) (string, bool, []string, bool) {
 			if len(body) == 0 {
 				c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid Decisions request body"})
 				return "", false, nil, false
@@ -49,8 +49,11 @@ func Handler(
 			}
 			return strings.TrimSpace(model), false, extractDecisionPrompts(payload), true
 		},
-		BuildUpstreamRequest: buildUpstreamRequest,
-		HandleSuccess: func(c *gin.Context, resp *http.Response, up *config.UpstreamConfig, apiKey string, body []byte, startTime time.Time) (*types.Usage, error) {
+		BuildUpstreamRequest: func(core *proxycore.ProxyContext, up *config.UpstreamConfig, apiKey string, body []byte) (*http.Request, error) {
+			return buildUpstreamRequest(core.Request, up, apiKey, body)
+		},
+		HandleSuccess: func(core *proxycore.ProxyContext, resp *http.Response, up *config.UpstreamConfig, apiKey string, body []byte, startTime time.Time) (*types.Usage, error) {
+			c := common.HTTPContext(core)
 			return handleSuccess(c, resp, envCfg, startTime, body)
 		},
 	}
@@ -59,7 +62,7 @@ func Handler(
 	}
 }
 
-func buildUpstreamRequest(c *gin.Context, upstream *config.UpstreamConfig, apiKey string, originalBody []byte) (*http.Request, error) {
+func buildUpstreamRequest(incoming *http.Request, upstream *config.UpstreamConfig, apiKey string, originalBody []byte) (*http.Request, error) {
 	if err := config.ValidateDecisionsUpstream(upstream); err != nil {
 		return nil, err
 	}
@@ -69,12 +72,12 @@ func buildUpstreamRequest(c *gin.Context, upstream *config.UpstreamConfig, apiKe
 	}
 
 	url := upstreamreq.BuildUpstreamURL(upstream.GetEffectiveBaseURL(), "/v1", "/decisions", upstream.UseFullURL)
-	req, err := http.NewRequestWithContext(c.Request.Context(), http.MethodPost, url, bytes.NewReader(bodyBytes))
+	req, err := http.NewRequestWithContext(incoming.Context(), http.MethodPost, url, bytes.NewReader(bodyBytes))
 	if err != nil {
 		return nil, &config.ConfigError{Message: fmt.Sprintf("创建 Decisions 请求失败: %s", err)}
 	}
 
-	req.Header = upstreamreq.PrepareUpstreamHeadersFromHeader(c.Request.Header, req.URL.Host)
+	req.Header = upstreamreq.PrepareUpstreamHeadersFromHeader(incoming.Header, req.URL.Host)
 	req.Header.Set("Content-Type", "application/json")
 	upstreamreq.SetAuthenticationHeader(req.Header, apiKey)
 	return req, nil

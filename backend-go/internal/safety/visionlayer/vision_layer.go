@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"insistanan/api-proxy/internal/dialogue/conversation"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/infra/upstreamcontrol"
 	"insistanan/api-proxy/internal/infra/upstreamreq"
@@ -24,6 +25,7 @@ func PrepareRequest(
 	envCfg *config.EnvConfig,
 	cfgManager *config.ConfigManager,
 	channelScheduler *scheduler.ChannelScheduler,
+	registry *conversation.Registry,
 	kind scheduler.ChannelKind,
 	targetUpstream *config.UpstreamConfig,
 	requestedModel string,
@@ -116,13 +118,17 @@ func PrepareRequest(
 		})
 	}
 
+	var cacheStore visionCacheStore
+	if registry != nil {
+		cacheStore = registry
+	}
 	for start := 0; start < len(pendingImages); start += maxVisionBatchImages {
 		end := start + maxVisionBatchImages
 		if end > len(pendingImages) {
 			end = len(pendingImages)
 		}
 		batch := pendingImages[start:end]
-		batchResult, err := describeImages(c, envCfg, cfgManager, channelScheduler, kind, targetUpstream.PoolID, visionChannelID, visionModelInput, conversationID, profile, batch)
+		batchResult, err := describeImages(c, envCfg, cfgManager, channelScheduler, cacheStore, kind, targetUpstream.PoolID, visionChannelID, visionModelInput, conversationID, profile, batch)
 		if err != nil {
 			if c.Context().Err() != nil || upstreamcontrol.IsLocalError(err) {
 				return err

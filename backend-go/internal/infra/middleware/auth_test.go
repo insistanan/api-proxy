@@ -62,7 +62,8 @@ func setupRouterWithAuth(envCfg *config.EnvConfig) *gin.Engine {
 
 func TestWebAuthMiddleware_APIRequiresKey(t *testing.T) {
 	envCfg := &config.EnvConfig{
-		ProxyAccessKey: "secret-key",
+		ProxyAccessKey: "proxy-key",
+		ProxyLoginKey:  "secret-key",
 		EnableWebUI:    true,
 	}
 	router := setupRouterWithAuth(envCfg)
@@ -92,7 +93,7 @@ func TestWebAuthMiddleware_APIRequiresKey(t *testing.T) {
 
 	t.Run("correct key allows access", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/api/channels", nil)
-		req.Header.Set("x-api-key", envCfg.ProxyAccessKey)
+		req.Header.Set("x-api-key", envCfg.ProxyLoginKey)
 		w := httptest.NewRecorder()
 
 		router.ServeHTTP(w, req)
@@ -105,7 +106,8 @@ func TestWebAuthMiddleware_APIRequiresKey(t *testing.T) {
 
 func TestWebAuthMiddleware_SPAPassesThrough(t *testing.T) {
 	envCfg := &config.EnvConfig{
-		ProxyAccessKey: "secret-key",
+		ProxyAccessKey: "proxy-key",
+		ProxyLoginKey:  "secret-key",
 		EnableWebUI:    true,
 	}
 	router := setupRouterWithAuth(envCfg)
@@ -122,7 +124,8 @@ func TestWebAuthMiddleware_SPAPassesThrough(t *testing.T) {
 
 func TestWebAuthMiddleware_RegisteredAssetsPassThrough(t *testing.T) {
 	envCfg := &config.EnvConfig{
-		ProxyAccessKey: "secret-key",
+		ProxyAccessKey: "proxy-key",
+		ProxyLoginKey:  "secret-key",
 		EnableWebUI:    true,
 	}
 	router := setupRouterWithAuth(envCfg)
@@ -142,7 +145,8 @@ func TestWebAuthMiddleware_RegisteredAssetsPassThrough(t *testing.T) {
 // 这些已注册的管理方法不得因后缀被当成静态资源放行。
 func TestWebAuthMiddleware_SuffixDisguiseCannotBypassAdminAuth(t *testing.T) {
 	envCfg := &config.EnvConfig{
-		ProxyAccessKey: "secret-key",
+		ProxyAccessKey: "proxy-key",
+		ProxyLoginKey:  "secret-key",
 		EnableWebUI:    true,
 	}
 	router := setupRouterWithAuth(envCfg)
@@ -172,7 +176,7 @@ func TestWebAuthMiddleware_SuffixDisguiseCannotBypassAdminAuth(t *testing.T) {
 	// 正确密钥仍能访问（已有合法后缀 ID 不受影响）
 	for _, id := range providerIDs {
 		req := httptest.NewRequest(http.MethodGet, "/api/settings/pi-agent/providers/"+id, nil)
-		req.Header.Set("x-api-key", envCfg.ProxyAccessKey)
+		req.Header.Set("x-api-key", envCfg.ProxyLoginKey)
 		w := httptest.NewRecorder()
 
 		router.ServeHTTP(w, req)
@@ -185,7 +189,8 @@ func TestWebAuthMiddleware_SuffixDisguiseCannotBypassAdminAuth(t *testing.T) {
 
 func TestWebAuthMiddleware_AdminRequiresKey(t *testing.T) {
 	envCfg := &config.EnvConfig{
-		ProxyAccessKey: "secret-key",
+		ProxyAccessKey: "proxy-key",
+		ProxyLoginKey:  "secret-key",
 		EnableWebUI:    true,
 	}
 	router := setupRouterWithAuth(envCfg)
@@ -203,7 +208,7 @@ func TestWebAuthMiddleware_AdminRequiresKey(t *testing.T) {
 
 	t.Run("correct key allows access", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, "/admin/config/save", nil)
-		req.Header.Set("x-api-key", envCfg.ProxyAccessKey)
+		req.Header.Set("x-api-key", envCfg.ProxyLoginKey)
 		w := httptest.NewRecorder()
 
 		router.ServeHTTP(w, req)
@@ -217,7 +222,8 @@ func TestWebAuthMiddleware_AdminRequiresKey(t *testing.T) {
 func TestWebAuthMiddleware_DevInfoRequiresKeyInDevelopment(t *testing.T) {
 	envCfg := &config.EnvConfig{
 		Env:            "development",
-		ProxyAccessKey: "secret-key",
+		ProxyAccessKey: "proxy-key",
+		ProxyLoginKey:  "secret-key",
 		EnableWebUI:    true,
 	}
 	router := setupRouterWithAuth(envCfg)
@@ -235,7 +241,7 @@ func TestWebAuthMiddleware_DevInfoRequiresKeyInDevelopment(t *testing.T) {
 
 	t.Run("correct key allows access", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/admin/dev/info", nil)
-		req.Header.Set("x-api-key", envCfg.ProxyAccessKey)
+		req.Header.Set("x-api-key", envCfg.ProxyLoginKey)
 		w := httptest.NewRecorder()
 
 		router.ServeHTTP(w, req)
@@ -248,7 +254,8 @@ func TestWebAuthMiddleware_DevInfoRequiresKeyInDevelopment(t *testing.T) {
 
 func TestWebAuthMiddleware_AllowsV1BetaRoutesWhenWebUIDisabled(t *testing.T) {
 	envCfg := &config.EnvConfig{
-		ProxyAccessKey: "secret-key",
+		ProxyAccessKey: "proxy-key",
+		ProxyLoginKey:  "secret-key",
 		EnableWebUI:    false,
 	}
 
@@ -272,14 +279,15 @@ func TestWebAuthMiddleware_AllowsV1BetaRoutesWhenWebUIDisabled(t *testing.T) {
 
 func TestWebAuthMiddleware_AdminEndpointsUnavailableWhenWebUIDisabled(t *testing.T) {
 	envCfg := &config.EnvConfig{
-		ProxyAccessKey: "secret-key",
+		ProxyAccessKey: "proxy-key",
+		ProxyLoginKey:  "secret-key",
 		EnableWebUI:    false,
 	}
 	router := setupRouterWithAuth(envCfg)
 
 	// Web UI 关闭（纯 API 模式）时管理端点不可用：即使携带正确密钥也返回 404
 	req := httptest.NewRequest(http.MethodGet, "/api/channels", nil)
-	req.Header.Set("x-api-key", envCfg.ProxyAccessKey)
+	req.Header.Set("x-api-key", envCfg.ProxyLoginKey)
 	w := httptest.NewRecorder()
 
 	router.ServeHTTP(w, req)
@@ -294,7 +302,8 @@ func TestWebAuthMiddleware_AdminEndpointsUnavailableWhenWebUIDisabled(t *testing
 // 与管理鉴权（预检不携带密钥）。
 func TestWebAuthMiddleware_CORSPreflightDoesNotHitBusinessHandler(t *testing.T) {
 	envCfg := &config.EnvConfig{
-		ProxyAccessKey: "secret-key",
+		ProxyAccessKey: "proxy-key",
+		ProxyLoginKey:  "secret-key",
 		EnableWebUI:    true,
 		EnableCORS:     true,
 	}

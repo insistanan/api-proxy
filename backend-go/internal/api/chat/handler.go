@@ -39,11 +39,11 @@ func Handler(
 	contentSafetyPipelines ...*pipeline.Pipeline,
 ) gin.HandlerFunc {
 	contentSafetyPipeline := pipeline.ResolveContentSafetyPipeline(cfgManager, contentSafetyPipelines...)
-	spec := common.ProtocolSpec{
+	spec := proxycore.ProtocolSpec{
 		Kind:         scheduler.ChannelKindChat,
 		LogName:      "Chat",
 		HookPipeline: contentSafetyPipeline,
-		ParseRequest: func(c *gin.Context, body []byte) (string, bool, []string, bool) {
+		ParseRequest: func(c *proxycore.ProxyContext, body []byte) (string, bool, []string, bool) {
 			if len(body) == 0 {
 				c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid Chat Completions request body"})
 				return "", false, nil, false
@@ -67,10 +67,12 @@ func Handler(
 			prompts := proxycore.ExtractPromptsFromOpenAI(chatReq.Messages)
 			return chatReq.Model, chatReq.Stream, prompts, true
 		},
-		BuildUpstreamRequest: func(c *gin.Context, up *config.UpstreamConfig, apiKey string, body []byte) (*http.Request, error) {
+		BuildUpstreamRequest: func(core *proxycore.ProxyContext, up *config.UpstreamConfig, apiKey string, body []byte) (*http.Request, error) {
+			c := common.HTTPContext(core)
 			return buildChatUpstreamRequest(c, up, apiKey, body)
 		},
-		HandleSuccess: func(c *gin.Context, resp *http.Response, up *config.UpstreamConfig, apiKey string, body []byte, startTime time.Time) (*types.Usage, error) {
+		HandleSuccess: func(core *proxycore.ProxyContext, resp *http.Response, up *config.UpstreamConfig, apiKey string, body []byte, startTime time.Time) (*types.Usage, error) {
+			c := common.HTTPContext(core)
 			var chatReq types.OpenAIRequest
 			if err := json.Unmarshal(body, &chatReq); err != nil {
 				return nil, fmt.Errorf("解析 chat 请求体失败: %w", err)

@@ -4,14 +4,23 @@ import (
 	"strings"
 )
 
-func ClearConversationCaches(id string) {
-	defaultGeminiShadowStore.clearConversation(id)
+func ClearReasoningCache(id string) {
 	reasoningCache.clearConversation(id)
 }
 
-func (s *geminiShadowStore) clearConversation(id string) {
+func (s *GeminiShadowStore) ClearConversation(id string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.clearConversationLocked(id)
+}
+
+func (s *GeminiShadowStore) clearConversationLocked(id string) {
+	// 删除不能等待分片锁：持久层的会话删除租约可能正等待在途访问退出。
+	for i := range s.shards {
+		if id == "" || s.shards[i].sessionID == id {
+			s.shards[i].invalidated = true
+		}
+	}
 	kept := s.order[:0]
 	for _, key := range s.order {
 		if id == "" || key.SessionID == id {

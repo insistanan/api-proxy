@@ -7,7 +7,7 @@
     </template>
 
     <div class="space-y-5">
-      <div v-if="availableModes.length > 1" class="grid gap-1 rounded-control bg-muted/70 p-1" :class="availableModes.length === 3 ? 'grid-cols-3' : 'grid-cols-2'" role="group" aria-label="测试方式">
+      <div v-if="availableModes.length > 1" class="grid grid-cols-2 gap-1 rounded-control bg-muted/70 p-1 sm:grid-flow-col sm:auto-cols-fr sm:grid-cols-none" role="group" aria-label="测试方式">
         <button
           v-for="mode in availableModes"
           :key="mode.value"
@@ -15,7 +15,7 @@
           class="flex min-h-10 items-center justify-center gap-2 rounded-control px-3 text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50"
           :class="testMode === mode.value ? 'bg-card text-primary shadow-sm' : 'text-muted-foreground hover:text-foreground'"
           :aria-pressed="testMode === mode.value"
-          :disabled="isSending || fingerprintBusy || reasoningBusy"
+          :disabled="isSending || fingerprintBusy || reasoningBusy || capabilityBusy"
           @click="testMode = mode.value"
         >
           <UiIcon :icon="mode.icon" :size="17" />
@@ -35,7 +35,7 @@
           label="模型"
           placeholder="选择或输入模型名称"
           prepend-inner-icon="mdi-robot-outline"
-          :disabled="isSending || fingerprintBusy || reasoningBusy"
+          :disabled="isSending || fingerprintBusy || reasoningBusy || capabilityBusy"
           :loading="isLoadingModels"
           clearable
         >
@@ -52,13 +52,13 @@
           :items="thinkingOptions"
           label="思考档位"
           prepend-inner-icon="mdi-brain"
-          :disabled="isSending || fingerprintBusy || reasoningBusy"
+          :disabled="isSending || fingerprintBusy || reasoningBusy || capabilityBusy"
         />
       </div>
 
       <UiAlert v-if="modelLoadError" type="warning">
         <span class="min-w-0 flex-1 break-words leading-6">{{ modelLoadError }}</span>
-        <UiButton size="x-small" variant="text" color="warning" :loading="isLoadingModels" :disabled="isSending || fingerprintBusy || reasoningBusy" @click="loadModels">重新获取</UiButton>
+        <UiButton size="x-small" variant="text" color="warning" :loading="isLoadingModels" :disabled="isSending || fingerprintBusy || reasoningBusy || capabilityBusy" @click="loadModels">重新获取</UiButton>
       </UiAlert>
 
       <ModelFingerprintPanel
@@ -82,6 +82,16 @@
         @busy="reasoningBusy = $event"
       />
 
+      <CapabilityProbePanel
+        v-else-if="isOpen && testMode === 'capabilities' && channel"
+        :key="`${channel.id}:${apiType}`"
+        :channel="channel"
+        :api-type="apiType"
+        :model="selectedModel"
+        :effort="selectedThinking"
+        @busy="capabilityBusy = $event"
+      />
+
       <template v-else>
         <UiTextarea v-model="testMessage" :label="inputLabel" rows="3" :disabled="isSending" :placeholder="inputPlaceholder" />
         <p v-if="isSpecialTest" class="text-xs text-muted-foreground">{{ inputHint }}</p>
@@ -94,6 +104,7 @@
             <span class="flex items-center gap-2 text-sm font-medium"><UiIcon icon="mdi-message-reply-text" :size="17" />响应结果</span>
             <span class="text-xs" :class="responseError ? 'text-destructive' : isSending ? 'text-primary' : 'text-success'" role="status">{{ responseError ? '请求失败' : isSending ? '正在接收…' : '已完成' }}</span>
           </header>
+          <TestTelemetry v-if="telemetry" :value="telemetry" class="border-b border-border px-4 py-3" />
           <div class="max-h-80 overflow-y-auto p-4">
             <UiAlert v-if="responseError" type="error">
               <span class="min-w-0 whitespace-pre-wrap break-words">{{ responseError }}</span>
@@ -107,7 +118,10 @@
         </section>
       </template>
     </div>
-    <template v-if="testMode === 'message'" #actions><UiButton color="primary" prepend-icon="mdi-send" :disabled="!canSend" :loading="isSending" @click="sendTest">发送测试</UiButton></template>
+    <template v-if="testMode === 'message'" #actions>
+      <UiButton v-if="!isSpecialTest" variant="outlined" prepend-icon="mdi-speedometer" :disabled="!channel?.id || !selectedModel?.trim() || isSending" @click="sendSpeedTest">延迟与速度</UiButton>
+      <UiButton color="primary" prepend-icon="mdi-send" :disabled="!canSend" :loading="isSending" @click="sendTest">发送测试</UiButton>
+    </template>
   </AppDialog>
 </template>
 <script setup lang="ts">
@@ -121,12 +135,16 @@ import { ref, computed, watch, onUnmounted } from 'vue'
 import SpecialTestResultView from '@/features/channels/components/dashboard/SpecialTestResult.vue'
 import { specialTestDefaults, defaultDecisionQuestion, defaultDecisionCriteria, type SpecialTestResult } from '@/features/channels/services/channel-special-test'
 import type { Channel } from '@/types'
-import { testChannelWithModel, channelsApi } from '@/api/channels'
+import { testChannelWithModel } from '@/features/channels/services/channel-test'
+import { channelsApi } from '@/features/channels/services/channels'
 
 import type { ApiTab } from '@/features/channels/services/channel-api'
 import AppDialog from '@/shared/components/overlay/AppDialog.vue'
 import ModelFingerprintPanel from '@/features/channels/components/dashboard/ModelFingerprintPanel.vue'
 import CandyReasoningPanel from '@/features/channels/components/dashboard/CandyReasoningPanel.vue'
+import CapabilityProbePanel from '@/features/channels/components/dashboard/CapabilityProbePanel.vue'
+import TestTelemetry from '@/features/channels/components/dashboard/TestTelemetry.vue'
+import type { TestTelemetry as Telemetry } from '@/features/channels/services/channel-probe'
 import type { FingerprintTask } from '@/types/model-fingerprint'
 
 const props = defineProps<{
@@ -147,17 +165,19 @@ const isOpen = computed({
 const modelOptions = ref<Array<{ title: string; value: string }>>([])
 const testModes = [
   { value: 'message', label: '消息测试', icon: 'mdi-chat-outline' },
+  { value: 'capabilities', label: '能力测试', icon: 'mdi-test-tube' },
   { value: 'fingerprint', label: '模型指纹', icon: 'mdi-chart-box-outline' },
   { value: 'reasoning', label: '糖果推理', icon: 'mdi-puzzle-outline' }
 ] as const
-const testMode = ref<'message' | 'fingerprint' | 'reasoning'>('message')
+const testMode = ref<'message' | 'capabilities' | 'fingerprint' | 'reasoning'>('message')
 const fingerprintBusy = ref(false)
 const reasoningBusy = ref(false)
+const capabilityBusy = ref(false)
 const supportsFingerprint = computed(() => !props.channel?.builtinProvider && ['messages', 'responses', 'chat', 'gemini'].includes(props.apiType))
 // 推理题只需要对话入口；内置渠道也能向指定渠道发题。
 const showReasoning = computed(() => ['messages', 'responses', 'chat', 'gemini'].includes(props.apiType))
-// 指纹测试沿用渠道编辑器的思考档位；推理测试在对话入口也允许指定档位。
-const showThinking = computed(() => supportsFingerprint.value || (showReasoning.value && testMode.value === 'reasoning'))
+// 对话测试共用思考档位，包括内置渠道。
+const showThinking = computed(() => supportsFingerprint.value || showReasoning.value)
 const availableModes = computed(() => testModes.filter(mode => mode.value === 'message' || (mode.value === 'fingerprint' ? supportsFingerprint.value : showReasoning.value)))
 const selectedModel = ref<string | null>(null)
 const isLoadingModels = ref(false)
@@ -179,6 +199,7 @@ let testRevision = 0
 const isSending = ref(false)
 const responseText = ref('')
 const responseError = ref<string | null>(null)
+const telemetry = ref<Telemetry | null>(null)
 let modelLoadRequestId = 0
 
 const thinkingOptions = computed(() => [
@@ -270,6 +291,7 @@ const sendTest = async () => {
   responseText.value = ''
   specialResult.value = null
   responseError.value = null
+  telemetry.value = null
 
   try {
     await testChannelWithModel(
@@ -287,6 +309,7 @@ const sendTest = async () => {
         signal: testController.signal,
         decisionQuestion: decisionQuestion.value,
         decisionCriteria: decisionOptions.value,
+        onTelemetry: isSpecialTest.value ? undefined : value => { if (revision === testRevision) telemetry.value = value },
         onResult: result => { if (revision === testRevision) specialResult.value = result }
       }
     )
@@ -297,17 +320,25 @@ const sendTest = async () => {
   }
 }
 
+function sendSpeedTest() {
+  // 使用足够长的输出，避免单句回答只落在一个流事件中而无法测量生成速度。
+  testMessage.value = '请从 1 数到 200，按顺序输出每个整数，以空格分隔，不要省略、解释或使用代码块。'
+  void sendTest()
+}
+
 // 监听弹窗打开或渠道切换，自动加载对应渠道的模型。
 watch([() => props.modelValue, () => props.channel?.id, () => props.apiType], ([newVal, channelId], [, previousChannelId]) => {
   testRevision++
   testController?.abort()
   isSending.value = false
   specialResult.value = null
+  telemetry.value = null
   if (newVal && props.channel) {
     // 只重置当前渠道不再支持的测试方式，保留同渠道切换协议前的选择。
     if (channelId !== previousChannelId || !availableModes.value.some(mode => mode.value === testMode.value)) testMode.value = 'message'
     fingerprintBusy.value = false
     reasoningBusy.value = false
+    capabilityBusy.value = false
     // 重置状态
     modelLoadRequestId++
     responseText.value = ''

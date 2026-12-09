@@ -36,11 +36,12 @@ func Handler(
 	contentSafetyPipelines ...*pipeline.Pipeline,
 ) gin.HandlerFunc {
 	contentSafetyPipeline := pipeline.ResolveContentSafetyPipeline(cfgManager, contentSafetyPipelines...)
-	spec := common.ProtocolSpec{
+	spec := proxycore.ProtocolSpec{
 		Kind:         scheduler.ChannelKindGemini,
 		LogName:      "Gemini",
 		HookPipeline: contentSafetyPipeline,
-		ParseRequest: func(c *gin.Context, body []byte) (string, bool, []string, bool) {
+		ParseRequest: func(core *proxycore.ProxyContext, body []byte) (string, bool, []string, bool) {
+			c := common.HTTPContext(core)
 			model, action := parseModelAction(c.Param("modelAction"))
 			if model == "" {
 				writeGeminiError(c, 400, "Model name is required in URL path", "INVALID_ARGUMENT")
@@ -71,17 +72,22 @@ func Handler(
 			prompts := proxycore.ExtractPromptsFromGemini(geminiReq.Contents)
 			return model, isStream, prompts, true
 		},
-		PreRoute:             nil,
-		BuildUpstreamRequest: buildPreparedProviderRequest,
-		HandleSuccess: func(c *gin.Context, resp *http.Response, up *config.UpstreamConfig, apiKey string, body []byte, startTime time.Time) (*types.Usage, error) {
+		PreRoute: nil,
+		BuildUpstreamRequest: func(core *proxycore.ProxyContext, up *config.UpstreamConfig, apiKey string, body []byte) (*http.Request, error) {
+			return buildPreparedProviderRequest(common.HTTPContext(core), up, apiKey, body)
+		},
+		HandleSuccess: func(core *proxycore.ProxyContext, resp *http.Response, up *config.UpstreamConfig, apiKey string, body []byte, startTime time.Time) (*types.Usage, error) {
+			c := common.HTTPContext(core)
 			geminiReq := common.RequestState(c).GeminiRequest
 			model, action := parseModelAction(c.Param("modelAction"))
 			return handleSuccess(c, resp, up.ServiceType, envCfg, startTime, geminiReq, model, action == actionStreamGenerateContent)
 		},
-		HandleAllFailed: func(c *gin.Context, failure *proxycore.FailoverError, _ error) {
+		HandleAllFailed: func(core *proxycore.ProxyContext, failure *proxycore.FailoverError, _ error) {
+			c := common.HTTPContext(core)
 			writeGeminiFailoverError(c, failure, "All channels failed")
 		},
-		HandleAllKeysFailed: func(c *gin.Context, _ bool, failure *proxycore.FailoverError, _ error) {
+		HandleAllKeysFailed: func(core *proxycore.ProxyContext, _ bool, failure *proxycore.FailoverError, _ error) {
+			c := common.HTTPContext(core)
 			writeGeminiFailoverError(c, failure, "All keys failed")
 		},
 	}

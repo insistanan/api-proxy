@@ -3,6 +3,7 @@ export interface ChannelSelectionOption {
   id: string
   name: string
   kind: string
+  status?: string
   poolId?: string
   poolName?: string
   defaultModel?: string

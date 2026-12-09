@@ -155,11 +155,10 @@ func compactAttempt(
 			ChannelIndex:    channelIndex,
 			Model:           compactRequestModel(bodyBytes),
 			LogStore:        channelScheduler.GetChannelLogStore(scheduler.ChannelKindResponses),
-			RequestLogStore: channelScheduler.GetRequestLogStore(),
+			RequestLogStore: common.ProxyContext(c).Services.RequestLogs,
 		},
 		BuildRequest: func(core *proxycore.ProxyContext, candidate *config.UpstreamConfig, apiKey string) (*http.Request, error) {
-			c.Request = core.Request
-			defer func() { core.Request = c.Request }()
+			c = common.HTTPContext(core)
 			return buildCompactRequest(c, candidate, apiKey, bodyBytes, cfgManager, sessionManager, conversationID)
 		},
 		MarkURLFailure: func(baseURL string) {
@@ -169,8 +168,7 @@ func compactAttempt(
 			channelScheduler.MarkURLSuccess(scheduler.ChannelKindResponses, channelIndex, baseURL)
 		},
 		HandleSuccess: func(core *proxycore.ProxyContext, resp *http.Response, candidate *config.UpstreamConfig, apiKey string) (*types.Usage, error) {
-			c.Request = core.Request
-			defer func() { core.Request = c.Request }()
+			c = common.HTTPContext(core)
 			return finishCompactResponse(c, resp, bodyBytes, sessionManager, channelScheduler, conversationID)
 		},
 	}

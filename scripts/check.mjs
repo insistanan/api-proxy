@@ -18,6 +18,7 @@ const isCI = process.env.GITHUB_ACTIONS === "true";
 const fullGate = process.argv.includes("--full") || process.env.CHECK_FULL === "1";
 const baseIndex = process.argv.indexOf("--base");
 const baseRef = baseIndex === -1 ? null : process.argv[baseIndex + 1];
+let comparisonBase = null;
 
 const runIsolatedBuild = isCI || fullGate;
 const localWarnings = [];
@@ -99,6 +100,10 @@ if (baseRef) {
   const verify = spawnSync("git", ["rev-parse", "--verify", "--quiet", `${baseRef}^{commit}`], { encoding: "utf8" });
   if (verify.error) fail("参数校验", verify.error.message);
   if (verify.status !== 0) fail("参数校验", `--base ${baseRef} 不是有效的提交引用`);
+  const mergeBase = spawnSync("git", ["merge-base", "HEAD", baseRef], { encoding: "utf8" });
+  if (mergeBase.error) fail("比较基准", mergeBase.error.message);
+  if (mergeBase.status !== 0 || !mergeBase.stdout.trim()) fail("比较基准", mergeBase.stderr || "无法确定共同祖先");
+  comparisonBase = mergeBase.stdout.trim();
 }
 
 ensureHooksPath();
@@ -245,7 +250,7 @@ const testEslintArgs = [path.resolve("frontend/node_modules/eslint/bin/eslint.js
 if (!isCI) testEslintArgs.push("--cache", "--cache-location", path.resolve("frontend/node_modules/.cache/eslint-test-example/"));
 
 // 增量测试由 affected-tests.mjs 按改动判定，判定失败时它会自行回退全量；成功时也回放判定摘要，便于看到回退原因。
-const affectedArgs = (side) => ["scripts/affected-tests.mjs", "--only", side, "--short", ...(baseRef ? ["--base", baseRef] : [])];
+const affectedArgs = (side) => ["scripts/affected-tests.mjs", "--only", side, "--short", ...(comparisonBase ? ["--base", comparisonBase] : [])];
 const affectedTask = (name, side) => runTask(name, process.execPath, affectedArgs(side), ".", { echoPrefix: "[affected]" });
 const testTier = fullGate ? "全量回归" : "护栏 + 增量";
 
@@ -260,7 +265,8 @@ async function settleLane(tasks) {
 
 // 两次 golangci-lint 串行复用缓存，避免并发争用构建缓存锁。
 const runBackendLint = async () => {
-  await runTask("后端 golangci-lint（增量）", "golangci-lint", ["run"], "backend-go");
+  const args = ["run", ...(comparisonBase ? ["--new=false", `--new-from-rev=${comparisonBase}`] : [])];
+  await runTask("后端 golangci-lint（增量）", "golangci-lint", args, "backend-go");
   await runTask("后端 golangci-lint（全量 errcheck + funlen）", "golangci-lint", ["run", "--new=false", "--enable-only=errcheck,funlen"], "backend-go");
 };
 

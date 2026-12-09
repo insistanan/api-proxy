@@ -18,6 +18,7 @@ import (
 	"insistanan/api-proxy/internal/management/promptlibrary"
 	"insistanan/api-proxy/internal/orchestration/cachekeepalive"
 	"insistanan/api-proxy/internal/orchestration/scheduler"
+	"insistanan/api-proxy/internal/protocol/providers"
 	"insistanan/api-proxy/internal/protocol/tokenusage"
 	"insistanan/api-proxy/internal/proxycore"
 	"insistanan/api-proxy/internal/safety/llmgate"
@@ -49,6 +50,7 @@ type app struct {
 	cmdGate               *pipeline.CmdGate
 	contentSafetyPipeline *pipeline.Pipeline
 	sessionManager        *session.SessionManager
+	geminiShadows         *providers.GeminiShadowStore
 	conversationRegistry  *conversation.Registry
 	metricsStore          *metrics.SQLiteStore
 	metricsByKind         map[scheduler.ChannelKind]*metrics.MetricsManager
@@ -114,7 +116,6 @@ func newApp() (_ *app, err error) {
 			a.usageLedger.Record(fact)
 		}
 	})
-	a.channelScheduler.SetCacheKeepalive(a.cacheKeepalive)
 	a.registerWorker("缓存保活", func() error { a.cacheKeepalive.Stop(); return nil })
 	if err := a.initClients(gateCaller); err != nil {
 		return nil, err

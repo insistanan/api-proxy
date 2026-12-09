@@ -88,17 +88,14 @@ function responseErrorMessage(body: unknown): string | undefined {
   return undefined
 }
 
-// 代理协议端点（/v1/...）不在 /api 下：生产环境同源，开发环境直连后端。
-const PROXY_BASE = import.meta.env.PROD ? '' : import.meta.env.VITE_BACKEND_URL || ''
-
 /** 管理接口的原始响应入口，流式请求也复用相同的鉴权和错误处理。 */
 export function apiStreamRequest(url: string, options: RequestInit = {}): Promise<Response> {
   return authorizedFetch(`${API_BASE}${url}`, options, response => response)
 }
 
-/** 代理协议端点的原始响应入口，与管理接口共用鉴权、认证代次、401 和错误解析。 */
+/** 控制台模型调用走管理入口，浏览器只持有登录密码。 */
 export function proxyStreamRequest(url: string, options: RequestInit = {}): Promise<Response> {
-  return authorizedFetch(`${PROXY_BASE}${url}`, options, response => response)
+  return apiStreamRequest(`/console${url}`, options)
 }
 
 async function authorizedFetch<T>(
@@ -146,7 +143,7 @@ async function authorizedFetch<T>(
       if (import.meta.env.DEV) {
         console.warn('🔒 认证失败 - 时间:', new Date().toISOString())
       }
-      throw new ApiError('认证失败，请重新输入访问密钥', response.status, errorBody)
+      throw new ApiError('认证失败，请重新输入浏览器控制台密码', response.status, errorBody)
     }
 
     // 提取后端的业务错误码与已提交标记。

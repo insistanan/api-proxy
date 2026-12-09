@@ -83,7 +83,7 @@ func TestCallDecisionProtocolsUseSelectedChannelAndModel(t *testing.T) {
 			}
 			caller := &Caller{EnvConfig: config.DefaultEnvConfig(), CfgManager: cfgManager, ChannelScheduler: sch}
 			prompt := Prompt{
-				Protocol: protocol, Model: "approval-alias", OverrideModel: true,
+				Protocol: protocol, Model: "approval-alias", ModelMode: ModelMapped,
 				Messages: []PromptMessage{{Role: "user", Content: `{"command":"rm -rf /tmp/build"}`}},
 				Decision: &DecisionQuestion{Name: "command_safety", Instructions: "判断完整命令是否可以执行", Criteria: map[string]string{"allow": "安全", "block": "危险或无法确认"}},
 			}

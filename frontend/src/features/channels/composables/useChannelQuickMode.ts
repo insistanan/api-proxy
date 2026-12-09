@@ -1,9 +1,11 @@
 // 快速输入模式编排：粘贴草稿解析、快速/详细模式往返、渠道商预设与快速提交。
 import { computed, ref, watch, type ComputedRef, type Ref } from 'vue'
 import type { Channel } from '@/types'
-import { DEFAULT_BRANCH_CONCURRENCY } from '@/features/channels/utils/branchConcurrency'
 import { isImagesServiceType, validateImagesOutputSettings } from '@/features/channels/utils/imagesChannelProtocol'
-import { EMBEDDINGS_DIMENSIONS_DEFAULT, supportsChannelClientIdentity, buildImagesOutputSettings, type ChannelFormState } from '@/features/channels/composables/useChannelEditor'
+import { supportsChannelClientIdentity, buildChannelPayload, type ChannelFormState } from '@/features/channels/composables/useChannelEditor'
+import { compileImagesExtraParams } from '@/features/channels/utils/imagesExtraParams'
+import { compileChannelExtraParams } from '@/features/channels/utils/channelExtraParams'
+import { isConversationProtocol } from '@/features/channels/services/channel-api'
 import { channelEditorOptions } from '@/features/channels/composables/useChannelModalOptions'
 import { useQuickChannelDraft } from '@/features/channels/composables/useQuickChannelDraft'
 import { resolveChannelPreset, type ChannelPreset, type ChannelPresetEndpoint } from '@/features/channels/utils/channelPresets'
@@ -41,45 +43,6 @@ const CLIENT_IDENTITY_MODE_ITEMS = [
 const CLIENT_IDENTITY_HINT =
   '继承时使用设置页中该渠道所属入口协议（Messages / Responses / Chat / Gemini）选择的身份；显式选择与入口协议无关。伪装 Antigravity 时会同时清洗其它 Agent 的系统提示词指纹。'
 
-interface QuickDetectedValues {
-  name: string
-  serviceType: Channel['serviceType']
-  baseUrl: string
-  baseUrls: string[]
-  apiKeys: string[]
-}
-
-// 快速创建的渠道配置：连接信息取自快速输入，其余字段使用快速模式默认值。
-function buildQuickChannelData(props: ChannelModalProps, form: ChannelFormState, detected: QuickDetectedValues) {
-  const isVisionPreset = props.draftPreset === 'vision'
-  return {
-    maxConcurrency: 5,
-    maxBranchConcurrency: DEFAULT_BRANCH_CONCURRENCY,
-    clientIdentityMode: form.clientIdentityMode,
-    name: detected.name,
-    website: form.website,
-    serviceType: detected.serviceType,
-    responsesModel: props.channelType === 'images' && form.serviceType === 'responses' ? form.responsesModel.trim() : '',
-    ...(props.channelType === 'images' ? buildImagesOutputSettings(form) : {}),
-    embeddingsDimensions: props.channelType === 'embeddings' ? EMBEDDINGS_DIMENSIONS_DEFAULT : 0,
-    baseUrl: detected.baseUrl,
-    baseUrls: detected.baseUrls,
-    useFullUrl: form.useFullUrl,
-    apiKeys: detected.apiKeys,
-    disabledBaseUrls: form.disabledBaseUrls.filter(url => (detected.baseUrls.length ? detected.baseUrls : [detected.baseUrl]).includes(url)),
-    disabledApiKeys: form.disabledApiKeys.filter(key => detected.apiKeys.includes(key)),
-    modelMapping: {},
-    defaultModel: '',
-    poolId: form.poolId,
-    visionCapable: isVisionPreset || props.channelType === 'responses' || props.channelType === 'gemini',
-    excludeFromConversation: isVisionPreset,
-    visionLayerEnabled: false,
-    disablePromptCacheKey: false,
-    proxyMode: 'direct' as const,
-    proxyUrl: ''
-  }
-}
-
 interface QuickSyncDetected {
   baseUrl: string
   baseUrls: string[]
@@ -90,7 +53,6 @@ interface QuickSyncDetected {
 function syncQuickFieldsToForm(
   form: ChannelFormState,
   baseUrlsText: Ref<string>,
-  channelType: ChannelModalProps['channelType'],
   next: QuickTransferValues,
   previous: QuickTransferValues | null,
   detected: QuickSyncDetected
@@ -106,7 +68,7 @@ function syncQuickFieldsToForm(
   if (next.name && next.name !== previous?.name) {
     form.name = next.name
   }
-  if (channelType !== 'images' && next.serviceType !== previous?.serviceType) {
+  if (next.serviceType !== previous?.serviceType) {
     form.serviceType = next.serviceType
   }
 }
@@ -172,7 +134,7 @@ export function useChannelQuickMode(deps: UseChannelQuickModeDeps) {
 
     const previous = quickValuesBeforeReturn.value
     const next = quickTransferValues()
-    syncQuickFieldsToForm(form, baseUrlsText, props.channelType, next, previous, {
+    syncQuickFieldsToForm(form, baseUrlsText, next, previous, {
       baseUrl: detectedBaseUrl.value,
       baseUrls: detectedBaseUrls.value,
       apiKeys: detectedApiKeys.value
@@ -200,6 +162,7 @@ export function useChannelQuickMode(deps: UseChannelQuickModeDeps) {
   const quickServiceType = computed(() => {
     if (isFixedOpenAIProtocol.value) return inferredServiceType.value
     if (props.channelType === 'images' || (props.draftPreset && form.serviceType)) return form.serviceType
+    if (quickValuesBeforeReturn.value?.serviceType === inferredServiceType.value && form.serviceType) return form.serviceType
     return inferredServiceType.value
   })
 
@@ -217,16 +180,23 @@ export function useChannelQuickMode(deps: UseChannelQuickModeDeps) {
     if (!isQuickFormValid.value) return
 
     const isVisionPreset = props.draftPreset === 'vision'
-    const channelData = buildQuickChannelData(props, form, {
-      name: generatedChannelName.value,
-      serviceType: quickServiceType.value as Channel['serviceType'],
+    syncQuickFieldsToForm(form, baseUrlsText, {
+      ...quickTransferValues(), serviceType: quickServiceType.value as Channel['serviceType']
+    }, quickValuesBeforeReturn.value, {
       baseUrl: detectedBaseUrl.value,
       baseUrls: detectedBaseUrls.value,
       apiKeys: detectedApiKeys.value
     })
-
-    // 公用图片理解渠道不参与常规对话促销；常规渠道继续沿用快速创建后的促销设置。
-    emit('save', channelData, { isQuickAdd: !isVisionPreset })
+    try {
+      const images = props.channelType === 'images' ? compileImagesExtraParams(form.imagesExtraParams) : undefined
+      const extra = isConversationProtocol(props.channelType) ? compileChannelExtraParams(form.extraParams) : undefined
+      if (images?.error || extra?.error) throw new Error(images?.error || extra?.error)
+      const channelData = buildChannelPayload(form, props.channelType, false, images?.params, extra?.params)
+      emit('save', channelData, { isQuickAdd: !isVisionPreset })
+      submitError.value = ''
+    } catch (error) {
+      submitError.value = error instanceof Error ? error.message : '渠道配置无法保存，请检查参数'
+    }
   }
 
   // 选择渠道商预设：把端点与身份写进草稿，并同步快速输入内容。

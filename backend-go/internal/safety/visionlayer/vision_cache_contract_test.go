@@ -44,7 +44,7 @@ func TestVisionCache_ResolvedModelAndQuestionControlReuse(t *testing.T) {
 	t.Cleanup(func() { ClearConversationCache(conversationID) })
 	call := func(inputModel, question string) string {
 		t.Helper()
-		result, err := describeImages(ctx.Request, config.DefaultEnvConfig(), cfg, sch, scheduler.ChannelKindMessages, config.DefaultChannelPoolID, "vision", inputModel, conversationID, resolveVisionAnalysisProfile(question), images)
+		result, err := describeImages(ctx.Request, config.DefaultEnvConfig(), cfg, sch, nil, scheduler.ChannelKindMessages, config.DefaultChannelPoolID, "vision", inputModel, conversationID, resolveVisionAnalysisProfile(question), images)
 		require.NoError(t, err)
 		require.Zero(t, sch.GetChannelInFlight(scheduler.ChannelKindMessages, 0))
 		return result["image_1"]
@@ -111,7 +111,7 @@ func TestVisionCache_PartialHitPreservesFullComparisonContext(t *testing.T) {
 	finishAnalysis(first.memoryKey, first.call, visionAnalysisResult{result: "已有比较结果"})
 	call := func(batch []visionImage) map[string]string {
 		t.Helper()
-		result, err := describeImages(ctx.Request, config.DefaultEnvConfig(), cfg, sch, scheduler.ChannelKindMessages, config.DefaultChannelPoolID, "vision", "test", conversationID, profile, batch)
+		result, err := describeImages(ctx.Request, config.DefaultEnvConfig(), cfg, sch, nil, scheduler.ChannelKindMessages, config.DefaultChannelPoolID, "vision", "test", conversationID, profile, batch)
 		require.NoError(t, err)
 		require.Zero(t, sch.GetChannelInFlight(scheduler.ChannelKindMessages, 0))
 		return result
@@ -160,7 +160,7 @@ func TestPrepareRequest_KnownImageFailureIsReturned(t *testing.T) {
 	target := &config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{ServiceType: "claude"}, UpstreamVision: config.UpstreamVision{VisionLayerEnabled: true, VisionLayerChannelID: "vision"}}
 	for range 2 {
 		request := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(body))
-		err := PrepareRequest(ctx.Request, config.DefaultEnvConfig(), cfg, sch, scheduler.ChannelKindMessages, target, "test", record.ID, request)
+		err := PrepareRequest(ctx.Request, config.DefaultEnvConfig(), cfg, sch, registry, scheduler.ChannelKindMessages, target, "test", record.ID, request)
 		require.Error(t, err)
 		status, code := ErrorResponse(err)
 		require.Equal(t, http.StatusBadGateway, status)
@@ -191,7 +191,7 @@ func TestVisionCache_AbnormalStopReasonIsNotCached(t *testing.T) {
 			conversationID := t.Name()
 			t.Cleanup(func() { ClearConversationCache(conversationID) })
 			call := func() (map[string]string, error) {
-				return describeImages(ctx.Request, config.DefaultEnvConfig(), cfg, sch, scheduler.ChannelKindMessages, config.DefaultChannelPoolID, "vision", "test", conversationID, resolveVisionAnalysisProfile("观察"), images)
+				return describeImages(ctx.Request, config.DefaultEnvConfig(), cfg, sch, nil, scheduler.ChannelKindMessages, config.DefaultChannelPoolID, "vision", "test", conversationID, resolveVisionAnalysisProfile("观察"), images)
 			}
 			result, err := call()
 			require.ErrorContains(t, err, stopReason)
@@ -234,7 +234,7 @@ func TestVisionCache_ReadFailureReleasesEarlierClaims(t *testing.T) {
 	require.NoError(t, registry.SaveConversationImageUnderstanding(context.Background(), record.ID, secondKey, "已有描述"))
 	_, err = db.Exec(`CREATE TRIGGER reject_vision_cache_touch BEFORE UPDATE OF last_used_at ON conversation_image_understandings BEGIN SELECT RAISE(ABORT, 'cache unavailable'); END`)
 	require.NoError(t, err)
-	result := describeImagesOnChannel(ctx.Request, config.DefaultEnvConfig(), cfg, sch, selection, "test", record.ID, profile, images, 2)
+	result := describeImagesOnChannel(ctx.Request, config.DefaultEnvConfig(), cfg, sch, registry, selection, "test", record.ID, profile, images, 2)
 	require.ErrorContains(t, result.err, "cache unavailable")
 	require.False(t, result.retryable)
 	require.Zero(t, sch.GetChannelInFlight(scheduler.ChannelKindMessages, 0))
@@ -262,7 +262,7 @@ func TestVisionCache_WaiterPreservesRetryDecisionWithoutHealthFailure(t *testing
 				defer finishAnalysis(key, call, visionAnalysisResult{err: failure, retryable: true})
 				finished := make(chan visionAttemptResult, 1)
 				go func() {
-					finished <- describeImagesOnChannel(ctx.Request, config.DefaultEnvConfig(), cfg, sch, selection, "test", conversationID, profile, images, 2)
+					finished <- describeImagesOnChannel(ctx.Request, config.DefaultEnvConfig(), cfg, sch, nil, selection, "test", conversationID, profile, images, 2)
 				}()
 				synctest.Wait()
 				// 上游自身超时不等于发起者取消，不能在此处重新调用。
@@ -308,7 +308,7 @@ func TestVisionCache_ActiveWaitersTakeOverCanceledOwner(t *testing.T) {
 					waiterContext, _ := gin.CreateTestContext(httptest.NewRecorder())
 					waiterContext.Request = ctx.Request.Clone(ctx.Request.Context())
 					go func() {
-						finished <- describeImagesOnChannel(waiterContext.Request, config.DefaultEnvConfig(), cfg, sch, selection, "test", conversationID, profile, images, 2)
+						finished <- describeImagesOnChannel(waiterContext.Request, config.DefaultEnvConfig(), cfg, sch, nil, selection, "test", conversationID, profile, images, 2)
 					}()
 				}
 				synctest.Wait()
@@ -355,7 +355,7 @@ func TestVisionCache_OwnerCancellationPublishesTakeover(t *testing.T) {
 	key := memoryCacheKey(conversationID, buildImageCacheKey(images[0].fingerprint, selection.Upstream, "test", profile, images))
 	finished := make(chan visionAttemptResult, 1)
 	go func() {
-		finished <- describeImagesOnChannel(ctx.Request, config.DefaultEnvConfig(), cfg, sch, selection, "test", conversationID, profile, images, 2)
+		finished <- describeImagesOnChannel(ctx.Request, config.DefaultEnvConfig(), cfg, sch, nil, selection, "test", conversationID, profile, images, 2)
 	}()
 	<-started
 	_, cached, call, owner := claimAnalysis(key)
@@ -393,7 +393,7 @@ func TestVisionCache_CancelingWaiterLeavesOwnerRunning(t *testing.T) {
 		defer finishAnalysis(key, call, visionAnalysisResult{result: "有效描述"})
 		finished := make(chan visionAttemptResult, 1)
 		go func() {
-			finished <- describeImagesOnChannel(ctx.Request, config.DefaultEnvConfig(), cfg, sch, selection, "test", conversationID, profile, images, 2)
+			finished <- describeImagesOnChannel(ctx.Request, config.DefaultEnvConfig(), cfg, sch, nil, selection, "test", conversationID, profile, images, 2)
 		}()
 		synctest.Wait()
 		cancel()

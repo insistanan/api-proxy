@@ -11,6 +11,32 @@ const source: Channel = {
 }
 
 describe('渠道编辑器草稿与提交', () => {
+  it('只在载入边界归一化旧 Chat 别名，未知上游类型显式拒绝', () => {
+    const editor = useChannelEditor('chat')
+    editor.loadChannelData({ ...source, serviceType: 'chat' } as unknown as Channel)
+    expect(editor.form.serviceType).toBe('openai')
+    expect(editor.buildPayload(true).serviceType).toBe('openai')
+    expect(() => editor.loadChannelData({ ...source, serviceType: 'unknown' } as unknown as Channel)).toThrow('不支持的上游协议')
+  })
+
+  it('名称按密钥绑定，隔离原配置并在提交时清理删除项与空名称', () => {
+    const channel = { ...source, apiKeys: ['one', 'two'], apiKeyNames: { one: '主账号', two: '备用' } }
+    const editor = useChannelEditor('messages')
+    editor.loadChannelData(channel)
+    editor.form.apiKeyNames.one = ' 改名 '
+    editor.form.apiKeys.reverse()
+    expect(editor.buildPayload(true).apiKeyNames).toEqual({ two: '备用', one: '改名' })
+    expect(channel.apiKeyNames.one).toBe('主账号')
+    editor.form.apiKeys = ['two']
+    expect(editor.buildPayload(true).apiKeyNames).toEqual({ two: '备用' })
+    editor.form.apiKeyNames.two = ' '
+    expect(editor.buildPayload(true).apiKeyNames).toEqual({})
+    editor.loadChannelCopy(channel, 'messages')
+    expect(editor.form.apiKeyNames).toEqual(channel.apiKeyNames)
+    editor.resetForm()
+    expect(editor.form.apiKeyNames).toEqual({})
+  })
+
   it('禁用项保留原顺序与内容，草稿隔离并清理已删除条目的禁用状态', () => {
     const channel = { ...source, disabledBaseUrls: [source.baseUrl], disabledApiKeys: ['sk-fixture-key'] }
     const editor = useChannelEditor('messages')

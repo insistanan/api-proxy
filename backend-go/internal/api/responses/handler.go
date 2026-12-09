@@ -53,19 +53,14 @@ func responsesHandler(
 ) gin.HandlerFunc {
 	contentSafetyPipeline := pipeline.ResolveContentSafetyPipeline(cfgManager, contentSafetyPipelines...)
 	provider := &providers.ResponsesProvider{SessionManager: responseSessions(sessionManager)}
-	if sessionManager != nil && channelScheduler != nil {
-		if err := sessionManager.BindRegistry(channelScheduler.GetConversationRegistry()); err != nil {
-			return func(c *gin.Context) { c.JSON(http.StatusServiceUnavailable, gin.H{"error": err.Error()}) }
-		}
-	}
 
-	spec := common.ProtocolSpec{
+	spec := proxycore.ProtocolSpec{
 		Kind:         scheduler.ChannelKindResponses,
 		LogName:      "Responses",
 		HookPipeline: contentSafetyPipeline,
 		// 多渠道模式下内容审核错误跨渠道转移（与历史行为一致；单渠道不生效）。
 		AllowContentPolicyChannelFailover: cfgManager.GetFuzzyModeEnabledForProtocol("responses"),
-		ParseRequest: func(c *gin.Context, body []byte) (string, bool, []string, bool) {
+		ParseRequest: func(c *proxycore.ProxyContext, body []byte) (string, bool, []string, bool) {
 			var responsesReq types.ResponsesRequest
 			if len(body) > 0 {
 				var err error
@@ -85,7 +80,8 @@ func responsesHandler(
 				return "", false, nil, false
 			}
 		},
-		BuildUpstreamRequest: func(c *gin.Context, up *config.UpstreamConfig, apiKey string, body []byte) (*http.Request, error) {
+		BuildUpstreamRequest: func(core *proxycore.ProxyContext, up *config.UpstreamConfig, apiKey string, body []byte) (*http.Request, error) {
+			c := common.HTTPContext(core)
 			if err := beginResponsesTurn(c, sessionManager, body, common.ProxyContext(c).State.ConversationID); err != nil {
 				return nil, err
 			}
@@ -98,7 +94,8 @@ func responsesHandler(
 			}
 			return 0
 		},
-		HandleSuccess: func(c *gin.Context, resp *http.Response, up *config.UpstreamConfig, apiKey string, body []byte, startTime time.Time) (*types.Usage, error) {
+		HandleSuccess: func(core *proxycore.ProxyContext, resp *http.Response, up *config.UpstreamConfig, apiKey string, body []byte, startTime time.Time) (*types.Usage, error) {
+			c := common.HTTPContext(core)
 			var responsesReq types.ResponsesRequest
 			if len(body) > 0 {
 				var err error
@@ -111,10 +108,12 @@ func responsesHandler(
 		},
 	}
 	if compact {
-		spec.BuildUpstreamRequest = func(c *gin.Context, up *config.UpstreamConfig, apiKey string, body []byte) (*http.Request, error) {
+		spec.BuildUpstreamRequest = func(core *proxycore.ProxyContext, up *config.UpstreamConfig, apiKey string, body []byte) (*http.Request, error) {
+			c := common.HTTPContext(core)
 			return buildCompactRequest(c, up, apiKey, body, cfgManager, sessionManager, common.ProxyContext(c).State.ConversationID)
 		}
-		spec.HandleSuccess = func(c *gin.Context, resp *http.Response, up *config.UpstreamConfig, apiKey string, body []byte, startTime time.Time) (*types.Usage, error) {
+		spec.HandleSuccess = func(core *proxycore.ProxyContext, resp *http.Response, up *config.UpstreamConfig, apiKey string, body []byte, startTime time.Time) (*types.Usage, error) {
+			c := common.HTTPContext(core)
 			defer resp.Body.Close()
 			return finishCompactResponse(c, resp, body, sessionManager, channelScheduler, common.ProxyContext(c).State.ConversationID)
 		}

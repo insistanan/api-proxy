@@ -242,11 +242,11 @@ func migrateManagedSettings(candidate *Config, rawJSON []byte) (bool, error) {
 
 // Current 读取完整策略快照，保留 EnvConfig 作为旧消费方的适配器；不原地修改共享字段。
 func (c *EnvConfig) Current() *EnvConfig {
-	if c.settingsProvider == nil {
-		return c
-	}
 	current := *c
-	current.applyGatewaySettings(c.settingsProvider())
+	current.ProxyAccessKey, current.ProxyLoginKey = c.credentials()
+	if c.settingsProvider != nil {
+		current.applyGatewaySettings(c.settingsProvider())
+	}
 	return &current
 }
 
@@ -273,9 +273,8 @@ func (c *EnvConfig) applyGatewaySettings(settings GatewaySettings) {
 }
 
 func (cm *ConfigManager) GetGatewaySettings() GatewaySettings {
-	cm.mu.RLock()
-	defer cm.mu.RUnlock()
-	return cm.config.Settings.Gateway
+	snapshot := cm.readSnapshot()
+	return snapshot.config.Settings.Gateway
 }
 
 // WithSettings 仅在应用装配时绑定；手工构造的 EnvConfig 保持显式字段语义。

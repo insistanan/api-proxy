@@ -6,19 +6,28 @@
         <span class="font-bold">{{ form.useFullUrl ? '完整请求地址 *' : '基础 URL *' }}</span>
         <UiBadge size="x-small" variant="tonal">{{ urls.length }} 个</UiBadge>
       </div>
-      <UiSwitch v-model="autoCompleteUrl" label="自动补全请求地址" density="compact" hide-details />
+      <div class="flex flex-wrap items-center gap-2">
+        <UiButton size="small" variant="tonal" :loading="running" :disabled="!enabledURLs.length" @click="measure()">一键测速并排序</UiButton>
+        <UiSwitch v-model="autoCompleteUrl" label="自动补全请求地址" density="compact" hide-details />
+      </div>
     </div>
     <div class="space-y-3 p-4 pt-2">
       <p class="text-xs text-muted-foreground">{{ form.useFullUrl ? '按填写的完整地址请求，不再追加版本号或接口路径。' : '支持多个上游地址；网关自动补全对应接口路径。' }} 禁用项保留，保存后不参与请求和探测。</p>
+      <p class="text-xs text-muted-foreground">从代理服务器探测 HTTP 响应头延迟（含建连），沿用渠道代理设置；不携带密钥。地址越靠前优先级越高，测速不代表模型可用。</p>
+      <p v-if="notice" class="text-xs text-muted-foreground" role="status">{{ notice }}</p>
       <div v-for="(url, index) in urls" :key="index" class="space-y-1 rounded-control border border-border p-3">
         <div class="flex flex-wrap items-center gap-2">
           <UiInput :model-value="url" :aria-label="`上游地址 ${index + 1}`" class="min-w-0 grow" :rules="[rules.required, rules.baseUrls]" @update:model-value="updateUrl(index, String($event ?? ''))" />
           <UiSwitch :model-value="!form.disabledBaseUrls.includes(url.trim())" :label="form.disabledBaseUrls.includes(url.trim()) ? '已禁用' : '已启用'" :aria-label="`启用上游地址 ${index + 1}`" hide-details @update:model-value="setEnabled(url, Boolean($event))" />
+          <UiButton size="small" variant="tonal" :loading="pending.includes(url.trim())" :disabled="running || !enabledURLs.includes(url.trim())" :aria-label="`测速上游地址 ${index + 1}`" @click="measure(url)">测速</UiButton>
           <UiButton icon variant="text" :aria-label="`复制上游地址 ${index + 1}`" @click="copyUrl(url)"><UiIcon>mdi-content-copy</UiIcon></UiButton>
           <UiButton v-if="urls.length > 1" icon variant="text" :aria-label="index === 0 ? '将地址移到末位' : '将地址移到首位'" @click="moveUrl(index)"><UiIcon>{{ index === 0 ? 'mdi-arrow-down-bold' : 'mdi-arrow-up-bold' }}</UiIcon></UiButton>
           <UiButton icon variant="text" color="error" :aria-label="`删除上游地址 ${index + 1}`" @click="removeUrl(index)"><UiIcon>mdi-close</UiIcon></UiButton>
         </div>
         <div v-if="!form.useFullUrl" class="break-all text-xs text-muted-foreground">请求地址：{{ preview(url) }}</div>
+        <p v-if="results[url.trim()]" class="break-all text-xs" :class="results[url.trim()].reachable ? 'text-muted-foreground' : 'text-destructive'" role="status">
+          {{ results[url.trim()].reachable ? `${Math.round(results[url.trim()].latencyMs)} ms · HTTP ${results[url.trim()].statusCode}` : results[url.trim()].error }}
+        </p>
       </div>
       <div class="flex items-end gap-2">
         <UiInput v-model="newUrl" label="添加上游地址" :placeholder="form.useFullUrl ? '输入完整请求地址' : 'https://api.example.com'" class="min-w-0 grow" :rules="urls.length ? [] : [rules.required]" @keydown.enter.prevent="addUrl" />
@@ -42,6 +51,7 @@ import UiIcon from '@/shared/ui/icon/Icon.vue'
 import type { useChannelModal } from '@/features/channels/composables/useChannelModal'
 import { deduplicateBaseUrls } from '@/features/channels/composables/useChannelEditor'
 import { buildEndpointPreviews } from '@/features/channels/utils/upstreamEndpointPreview'
+import { useURLLatency } from '@/features/channels/composables/useURLLatency'
 
 const props = defineProps<{ editor: ReturnType<typeof useChannelModal> }>()
 const { form, baseUrlsText, autoCompleteUrl, rules, channelType } = props.editor
@@ -56,6 +66,8 @@ const writeUrls = (values: string[]) => {
   urls.value = values
   baseUrlsText.value = values.join('\n')
 }
+const { results, pending, running, notice, enabledURLs, measure, invalidate } = useURLLatency(form, urls, writeUrls)
+watch(() => [props.editor.channel.value, channelType.value, props.editor.saving.value], invalidate, { flush: 'sync' })
 async function copyUrl(url: string) {
   error.value = await copyText(url) ? '' : '复制地址失败，请检查浏览器剪贴板权限'
 }

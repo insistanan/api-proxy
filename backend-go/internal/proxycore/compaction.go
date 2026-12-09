@@ -47,8 +47,8 @@ func ResolveCompactionSource(c *ProxyContext, cfg *config.ConfigManager, sch *sc
 	if err != nil {
 		return nil, 0, err
 	}
-	if conversationID != "" && sch.GetConversationRegistry() != nil {
-		record, err := sch.GetConversationRegistry().Lookup(c.Request.Context(), conversationID)
+	if conversationID != "" && c.Services.Conversations != nil {
+		record, err := c.Services.Conversations.Lookup(c.Request.Context(), conversationID)
 		if err != nil {
 			return nil, 0, err
 		}
@@ -124,7 +124,7 @@ func runIndependentCompactionRequest(c *ProxyContext, env *config.EnvConfig, cfg
 		c.JSON(http.StatusBadRequest, map[string]any{"error": err.Error(), "code": "INVALID_REQUEST_BODY"})
 		return
 	}
-	conversationID, err := ResolveExistingConversationID(c.Request.Context(), sch, spec.Kind, identity)
+	conversationID, err := ResolveExistingConversationID(c.Request.Context(), c.Services.Conversations, spec.Kind, identity)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, map[string]any{"error": err.Error(), "code": "CONVERSATION_STORE_ERROR"})
 		return

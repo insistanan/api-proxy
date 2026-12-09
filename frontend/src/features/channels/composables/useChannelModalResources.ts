@@ -1,7 +1,7 @@
 // 渠道弹窗的候选资源：渠道分组与图片理解渠道的加载、去重合并，以及过期请求失效。
 import { computed, onUnmounted, ref, watch } from 'vue'
 import type { Channel, ChannelPool } from '@/types'
-import { channelApiByType, channelsApi } from '@/api/channels'
+import { channelApiByType, channelsApi } from '@/features/channels/services/channels'
 
 import type { ChannelFormState } from '@/features/channels/composables/useChannelEditor'
 import type { ChannelModalProps } from '@/features/channels/composables/useChannelModal'

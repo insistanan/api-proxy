@@ -16,7 +16,7 @@ services:
     volumes:
       # 保存主配置和 SQLite 数据库，默认日志库也在这个目录中。
       - ./.config:/app/.config
-      # 保留旧版日志目录挂载；只有将 logDBPath 设到 /app/logs 下时才会使用。
+      # 仅保留旧版日志目录挂载；当前日志库固定在 /app/.config/logs.db，不再读取 logDBPath。
       - ./logs:/app/logs
     environment:
       # 基础配置
@@ -27,8 +27,10 @@ services:
       # - GOGC=50
       # true 时提供 Web 管理界面，false 时仅提供 API。
       - ENABLE_WEB_UI=true
-      # 客户端和管理 API 共用的访问密钥，启动前请替换为自己的密钥。
-      - PROXY_ACCESS_KEY=your-super-strong-secret-key
+      # 在同目录 .env 或宿主环境中设置；缺失或为空时 Compose 立即报错。
+      - PROXY_ACCESS_KEY=${PROXY_ACCESS_KEY:?请设置自己的代理密钥}
+      # 容器部署显式传入独立控制台密码，避免初始化密码仅存于容器可写层。
+      - PROXY_LOGIN_KEY=${PROXY_LOGIN_KEY:?请设置独立的控制台密码}
       # 日志级别 (error, warn, info, debug)
       - LOG_LEVEL=warn
       # 旧请求日志开关，只在 settings.gateway 尚未保存对应字段时用于迁移。

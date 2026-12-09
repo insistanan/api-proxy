@@ -9,7 +9,6 @@ import (
 	"insistanan/api-proxy/internal/dialogue/conversation"
 	"insistanan/api-proxy/internal/dialogue/session"
 	"insistanan/api-proxy/internal/infra/config"
-	"insistanan/api-proxy/internal/orchestration/cachekeepalive"
 	"insistanan/api-proxy/internal/orchestration/circuit"
 	"insistanan/api-proxy/internal/orchestration/urlhealth"
 	"insistanan/api-proxy/internal/storage/metrics"
@@ -17,12 +16,10 @@ import (
 
 // ChannelScheduler 多渠道调度器
 type ChannelScheduler struct {
-	cacheKeepalive       *cachekeepalive.Manager
 	mu                   sync.RWMutex
 	configManager        *config.ConfigManager
 	metricsManagers      map[ChannelKind]*metrics.MetricsManager // 各渠道类型对应的指标管理器
 	channelLogStores     map[ChannelKind]*metrics.ChannelLogStore
-	requestLogStore      *metrics.RequestLogStore
 	traceAffinity        *session.TraceAffinityManager
 	baseURLAffinity      *session.BaseURLAffinityManager
 	conversationRegistry *conversation.Registry
@@ -248,24 +245,6 @@ func (s *ChannelScheduler) GetChannelLogStore(kind ChannelKind) *metrics.Channel
 	return s.channelLogStores[kind]
 }
 
-func (s *ChannelScheduler) SetRequestLogStore(store *metrics.RequestLogStore) {
-	if s == nil {
-		return
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.requestLogStore = store
-}
-
-func (s *ChannelScheduler) GetRequestLogStore() *metrics.RequestLogStore {
-	if s == nil {
-		return nil
-	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return s.requestLogStore
-}
-
 func (s *ChannelScheduler) SetConversationRegistry(registry *conversation.Registry) {
 	if s == nil {
 		return
@@ -275,7 +254,7 @@ func (s *ChannelScheduler) SetConversationRegistry(registry *conversation.Regist
 	s.conversationRegistry = registry
 }
 
-func (s *ChannelScheduler) GetConversationRegistry() *conversation.Registry {
+func (s *ChannelScheduler) conversationRegistrySnapshot() *conversation.Registry {
 	if s == nil {
 		return nil
 	}

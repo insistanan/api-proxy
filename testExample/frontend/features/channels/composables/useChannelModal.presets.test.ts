@@ -23,6 +23,43 @@ const preset = (id: string) => {
 }
 
 describe('官方渠道快捷接入', () => {
+  it('详细草稿返回快速提交时保留编辑，并共用字段规范化', async () => {
+    const { editor, emit } = await setup('responses')
+    const input = '名称：初始名称\nURL：https://api.example.com/v1\n密钥：sk-fixture-0123456789abcdefghij'
+    editor.parseQuickInput(input)
+    editor.toggleMode()
+    await nextTick()
+    Object.assign(editor.form, {
+      name: '  详细名称  ', maxConcurrency: 8, maxBranchConcurrency: 4,
+      serviceType: 'claude', modelMapping: { ' alias ': [' model ', 'model'] },
+      description: '  保留说明  ', reasoningEffort: 'high', proxyMode: 'custom', proxyUrl: 'http://localhost:7897'
+    })
+    editor.toggleMode()
+    expect(editor.quickInput.value).toBe(input)
+    expect(editor.quickServiceType.value).toBe('claude')
+    editor.handleQuickSubmit()
+    expect(emit).toHaveBeenCalledWith('save', expect.objectContaining({
+      name: '详细名称', maxConcurrency: 8, maxBranchConcurrency: 4, serviceType: 'claude',
+      modelMapping: { alias: ['model'] }, description: '保留说明', reasoningEffort: 'high',
+      proxyMode: 'custom', proxyUrl: 'http://localhost:7897'
+    }), { isQuickAdd: true })
+    // 父级保存失败后草稿与原文仍可重试，提交不会重置编辑会话。
+    editor.handleQuickSubmit()
+    expect(emit.mock.calls.filter(call => call[0] === 'save')).toHaveLength(2)
+    expect(editor.quickInput.value).toBe(input)
+    expect(editor.form.modelMapping).toEqual({ ' alias ': [' model ', 'model'] })
+  })
+
+  it('快速提交沿用详细参数校验，失败时保留草稿', async () => {
+    const { editor, emit } = await setup('responses')
+    editor.parseQuickInput('https://api.example.com/v1\nsk-fixture-0123456789abcdefghij')
+    editor.form.maxBranchConcurrency = 0
+    editor.handleQuickSubmit()
+    expect(emit).not.toHaveBeenCalled()
+    expect(editor.submitError.value).toContain('分支并发')
+    expect(editor.quickInput.value).toContain('api.example.com')
+  })
+
   it.each([
     ['messages', 'claude', 'https://api.deepseek.com/anthropic/v1/messages'],
     ['responses', 'responses', 'https://api.deepseek.com/responses'],

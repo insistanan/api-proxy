@@ -3,6 +3,7 @@ package main
 import (
 	"github.com/gin-gonic/gin"
 	"insistanan/api-proxy/internal/api/chat"
+	"insistanan/api-proxy/internal/api/common"
 	"insistanan/api-proxy/internal/api/decisions"
 	"insistanan/api-proxy/internal/api/embeddings"
 	"insistanan/api-proxy/internal/api/gemini"
@@ -10,13 +11,37 @@ import (
 	"insistanan/api-proxy/internal/api/messages"
 	"insistanan/api-proxy/internal/api/modelapi"
 	"insistanan/api-proxy/internal/api/responses"
+	"insistanan/api-proxy/internal/infra/middleware"
 	"insistanan/api-proxy/internal/protocol/tokenusage"
+	"insistanan/api-proxy/internal/proxycore"
+	"strings"
 )
 
 // setupProxyEndpoints 注册各协议代理端点。
 func (a *app) setupProxyEndpoints(r *gin.Engine) {
-	// 仅代理端点注入用量采集，管理操作不会形成用量记录。
-	proxy := r.Group("")
+	modelapi.RegisterRoutes(r, a.envCfg, a.cfgManager)
+	r.POST("/v1/messages/count_tokens", messages.CountTokensHandler(a.envCfg, a.cfgManager, a.channelScheduler))
+	a.registerProxyHandlers(r.Group(""))
+
+	// 浏览器调用先验证登录密码，再由服务端注入代理凭据；外部代理入口只接受 API 密钥。
+	console := r.Group("/api/console", middleware.AdminAuthMiddleware(a.envCfg), func(c *gin.Context) {
+		c.Request.Header.Set("x-api-key", a.envCfg.AccessKey())
+		c.Request.Header.Del("Authorization")
+		c.Request.Header.Del("x-goog-api-key")
+		path, rawPath := c.Request.URL.Path, c.Request.URL.RawPath
+		c.Request.URL.Path = strings.TrimPrefix(path, "/api/console")
+		c.Request.URL.RawPath = strings.TrimPrefix(rawPath, "/api/console")
+		defer func() { c.Request.URL.Path, c.Request.URL.RawPath = path, rawPath }()
+		c.Next()
+	})
+	a.registerProxyHandlers(console)
+}
+
+func (a *app) registerProxyHandlers(proxy *gin.RouterGroup) {
+	proxy.Use(common.BindProxyServices(proxycore.Services{
+		Conversations: a.conversationRegistry, RequestLogs: a.requestLogStore, CacheKeepalive: a.cacheKeepalive, GeminiShadows: a.geminiShadows,
+	}))
+	// 实际发起模型调用的控制台操作也要记录用量。
 	if a.usageLedger != nil {
 		proxy.Use(func(c *gin.Context) {
 			if a.usageLedger.Enabled() {
@@ -27,10 +52,6 @@ func (a *app) setupProxyEndpoints(r *gin.Engine) {
 	}
 	// 代理端点 - Messages API
 	proxy.POST("/v1/messages", messages.Handler(a.envCfg, a.cfgManager, a.channelScheduler, a.contentSafetyPipeline))
-	r.POST("/v1/messages/count_tokens", messages.CountTokensHandler(a.envCfg, a.cfgManager, a.channelScheduler))
-
-	// 模型目录只读取本地分组配置，按入口协议筛选并输出客户端所需格式。
-	modelapi.RegisterRoutes(r, a.envCfg, a.cfgManager)
 
 	// 代理端点 - Responses API
 	proxy.POST("/v1/responses", responses.Handler(a.envCfg, a.cfgManager, a.sessionManager, a.channelScheduler, a.contentSafetyPipeline))

@@ -29,7 +29,7 @@ describe('群消息状态', () => {
     vi.spyOn(insightsSettings, 'status').mockResolvedValue({ sessions: 0, userTurns: 0, today: { chatCalls: 0, backgroundCalls: 0 }, runningReviewTask: '', runningChatRound: '', runningBackgrounds: 0, extraction: { requestLogsEnabled: true, running: false, lastRunAt: 0, lastSuccessAt: 0, lastError: '' } })
     const store = useGroupchatStore()
     await store.poll()
-    people.mockResolvedValue({ members: [{ key: 'grok', family: 'grok', displayName: 'Grok', nickname: '小G娘', topModel: 'grok-4', persona: '成员设定', personaLocked: false, personaSummaryCount: 3, personaUpdatedAt: 1, avatarMediaId: '', joinedAt: 1, lastSpokeAt: 0, offlineReason: '', summaryCount: 3, latestSummaryAt: 1 }] })
+    people.mockResolvedValue({ members: [{ key: 'grok', family: 'grok', displayName: 'Grok', nickname: '小G娘', topModel: 'grok-4', routing: { protocol: '', poolId: '', channelId: '', model: '' }, persona: '成员设定', personaLocked: false, personaSummaryCount: 3, personaUpdatedAt: 1, avatarMediaId: '', joinedAt: 1, lastSpokeAt: 0, offlineReason: '', summaryCount: 3, latestSummaryAt: 1 }] })
     await store.poll()
     expect(store.messages[1].content).toBe('小G娘加入了群聊')
     expect(store.members.map(member => member.key)).toEqual(['grok'])

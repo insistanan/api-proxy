@@ -19,8 +19,8 @@ import (
 	"time"
 )
 
-func beginCacheKeepalive(c *ProxyContext, sch *scheduler.ChannelScheduler, kind scheduler.ChannelKind, identity conversation.Identity, accessKey string, quickTest bool, startedAt time.Time) *cachekeepalive.Turn {
-	m := sch.CacheKeepalive()
+func beginCacheKeepalive(c *ProxyContext, kind scheduler.ChannelKind, identity conversation.Identity, accessKey string, quickTest bool, startedAt time.Time) *cachekeepalive.Turn {
+	m := c.Services.CacheKeepalive
 	if m == nil || quickTest || !keepaliveConversationKind(kind) || identity.ExplicitID == "" || identity.Source == "previous_response" {
 		return nil
 	}

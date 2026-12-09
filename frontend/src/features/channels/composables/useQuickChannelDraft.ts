@@ -1,16 +1,13 @@
 // 快速添加草稿：输入检测与名称生成，独立于详细表单和网络请求。
-import { computed, ref } from 'vue'
+import { computed, reactive, ref, toRefs } from 'vue'
 import { parseQuickInput } from '@/features/channels/utils/quickInputParser'
 
 export function useQuickChannelDraft() {
   // 快速添加模式的数据
   const quickInput = ref('')
   const quickChannelName = ref('')
-  const detectedBaseUrl = ref('')
-  const detectedBaseUrls = ref<string[]>([])
-  const detectedApiKeys = ref<string[]>([])
-  const detectedChannelName = ref('')
-  const detectedServiceType = ref<'openai' | 'gemini' | 'claude' | 'responses' | 'chat' | null>(null)
+  const detected = reactive(parseQuickInput(''))
+  const { detectedBaseUrl, detectedBaseUrls, detectedApiKeys, detectedChannelName, detectedServiceType } = toRefs(detected)
 
   // 生成随机字符串
   const generateRandomString = (length: number): string => {
@@ -65,22 +62,13 @@ export function useQuickChannelDraft() {
   })
 
   const parse = (useFullUrl: boolean) => {
-    const result = parseQuickInput(quickInput.value, { useFullUrl })
-    detectedBaseUrl.value = result.detectedBaseUrl
-    detectedBaseUrls.value = result.detectedBaseUrls
-    detectedApiKeys.value = result.detectedApiKeys
-    detectedChannelName.value = result.detectedChannelName
-    detectedServiceType.value = result.detectedServiceType
+    Object.assign(detected, parseQuickInput(quickInput.value, { useFullUrl }))
   }
 
   const reset = () => {
     quickInput.value = ''
     quickChannelName.value = ''
-    detectedBaseUrl.value = ''
-    detectedBaseUrls.value = []
-    detectedApiKeys.value = []
-    detectedChannelName.value = ''
-    detectedServiceType.value = null
+    Object.assign(detected, parseQuickInput(''))
     randomSuffix.value = generateRandomString(6)
   }
 

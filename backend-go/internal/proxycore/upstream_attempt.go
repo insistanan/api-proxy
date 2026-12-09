@@ -64,20 +64,20 @@ type UpstreamAttempt struct {
 // 健康度意味着什么"，与"客户端响应是否已写回"（Handled）和"接下来如何
 // 重试"（FailoverError 是否存在）正交，不能由 SuccessKey 是否为空或
 // LastError 是否为 nil 推断。
-type channelHealthResult uint8
+type channelHealthResult = scheduler.ChannelHealthOutcome
 
 const (
 	// channelHealthUnset 表示本次没有产生有效尝试或结果未确定（如预检失败、
 	// 未选中渠道），调用方不应据此记账；记账属于契约错误。
-	channelHealthUnset channelHealthResult = iota
+	channelHealthUnset = scheduler.ChannelHealthUnset
 	// channelHealthSuccess 最终成功（含前面有候选失败）。
-	channelHealthSuccess
+	channelHealthSuccess = scheduler.ChannelHealthSuccess
 	// channelHealthFailure 可重试的真实故障耗尽渠道内候选，或已提交响应后的
 	// 真实上游中断。
-	channelHealthFailure
+	channelHealthFailure = scheduler.ChannelHealthFailure
 	// channelHealthNeutral 中性结束：内容审核拒绝、客户端取消、容量耗尽、
 	// 本地构建/检查错误、不可重试的请求参数错误。不改变渠道健康度。
-	channelHealthNeutral
+	channelHealthNeutral = scheduler.ChannelHealthNeutral
 )
 
 // UpstreamAttemptResult 是一次上游尝试的命名结果，避免调用方依赖位置返回值。

@@ -108,16 +108,17 @@ func (a *app) initStores() error {
 	if err := a.sessionManager.BindRegistry(a.conversationRegistry); err != nil {
 		return fmt.Errorf("绑定会话生命周期失败: %w", err)
 	}
+	a.geminiShadows = providers.NewGeminiShadowStore(a.sessionManager)
+	a.registerCleanup("Gemini 签名缓存", a.geminiShadows.Close)
 	a.conversationRegistry.RegisterCacheInvalidator("protocol", func(id string) {
 		if id == "" {
 			session.DefaultResponseChainManager().ClearAll()
 		} else {
 			session.DefaultResponseChainManager().Clear(id)
 		}
-		providers.ClearConversationCaches(id)
+		a.geminiShadows.ClearConversation(id)
+		providers.ClearReasoningCache(id)
 	})
-	providers.BindGeminiShadowPersistence(a.sessionManager)
-	a.registerCleanup("Gemini 签名缓存", func() error { providers.BindGeminiShadowPersistence(nil); return nil })
 
 	// 初始化指标持久化存储；历史 API Key 与指标同库。
 	a.metricsStore, err = metrics.NewSQLiteStore(&metrics.SQLiteStoreConfig{
@@ -178,7 +179,6 @@ func (a *app) initScheduling() error {
 		urlManager,
 	)
 	a.registerWorker("调度与观测", func() error { a.channelScheduler.Stop(); return nil })
-	a.channelScheduler.SetRequestLogStore(a.requestLogStore)
 	a.channelScheduler.SetConversationRegistry(a.conversationRegistry)
 	logInitf(a.envCfg, "[Scheduler-Init] 多渠道调度器已初始化 (失败率阈值: %.0f%%, 滑动窗口: %d)",
 		a.metricsByKind[scheduler.ChannelKindMessages].GetFailureThreshold()*100,

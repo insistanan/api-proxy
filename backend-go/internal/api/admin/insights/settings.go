@@ -12,7 +12,7 @@ import (
 // Register 将复盘与群聊管理接口挂在已有管理鉴权的路由组下。
 func Register(group *gin.RouterGroup, manager *config.ConfigManager, store *insights.Store, extractor *insights.Extractor, service *insights.Service) {
 	registerReviews(group, store, service)
-	registerChat(group, store, service)
+	registerChat(group, manager, store, service)
 	group.GET("/insights/status", getStatus(store, extractor))
 	group.GET("/insights/settings", GetSettings(manager))
 	group.PUT("/insights/settings", UpdateSettings(manager, service.Wake))

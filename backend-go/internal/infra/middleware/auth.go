@@ -58,13 +58,11 @@ func WebAuthMiddleware(envCfg *config.EnvConfig, cfgManager *config.ConfigManage
 	}
 }
 
-// AdminAuthMiddleware 管理鉴权中间件：校验访问密钥，供 /api 与 /admin
-// 路由组显式绑定。密钥提取与比较规则、日志格式与原 WebAuthMiddleware
-// 管理分支保持一致。
+// AdminAuthMiddleware 仅接受浏览器控制台密码；未设置时保持管理接口锁定。
 func AdminAuthMiddleware(envCfg *config.EnvConfig) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		providedKey := getAPIKey(c)
-		expectedKey := envCfg.ProxyAccessKey
+		expectedKey := envCfg.LoginKey()
 
 		// 记录认证尝试
 		clientIP := c.ClientIP()
@@ -136,7 +134,7 @@ func getAPIKey(c *gin.Context) string {
 func ProxyAuthMiddleware(envCfg *config.EnvConfig) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		providedKey := getAPIKey(c)
-		expectedKey := envCfg.ProxyAccessKey
+		expectedKey := envCfg.AccessKey()
 
 		if providedKey == "" || providedKey != expectedKey {
 			if envCfg.ShouldLog("warn") {

@@ -8,6 +8,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"insistanan/api-proxy/internal/infra/config"
+	"insistanan/api-proxy/internal/orchestration/cachekeepalive"
 	"insistanan/api-proxy/internal/orchestration/scheduler"
 	"insistanan/api-proxy/internal/storage/metrics"
 )
@@ -261,7 +262,7 @@ func channelHistoryKeys(upstream config.UpstreamConfig) []string {
 
 // GetChannelDashboard 获取渠道仪表盘数据（合并 channels + metrics + stats）
 // 通过 kind 参数直接指定渠道类型，不再依赖 ?type= 查询参数
-func GetChannelDashboard(cfgManager *config.ConfigManager, sch *scheduler.ChannelScheduler, kind scheduler.ChannelKind) gin.HandlerFunc {
+func GetChannelDashboard(cfgManager *config.ConfigManager, sch *scheduler.ChannelScheduler, keepalive *cachekeepalive.Manager, kind scheduler.ChannelKind) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		upstreams, loadBalance, err := cfgManager.GetChannelConfig(string(kind))
 		if err != nil {
@@ -272,7 +273,7 @@ func GetChannelDashboard(cfgManager *config.ConfigManager, sch *scheduler.Channe
 
 		channels := config.ChannelListToDTO(upstreams)
 		circuitSnapshots := sch.GetCircuitSnapshotForKind(kind)
-		keepaliveCounts := sch.CacheKeepalive().ActiveChannels()
+		keepaliveCounts := keepalive.ActiveChannels()
 		metricsResult := make([]gin.H, 0, len(upstreams))
 		recentActivity := make([]*metrics.ChannelRecentActivity, 0, len(upstreams))
 		for i, upstream := range upstreams {

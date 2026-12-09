@@ -89,7 +89,9 @@ func (s *Store) cleanupLoop() {
 				delay = 100 * time.Millisecond
 			} else {
 				if roundDeleted > 0 {
-					s.checkpointAfterCleanup()
+					if err := s.checkpointAfterCleanup(); err != nil {
+						s.reportCleanupError(err)
+					}
 					log.Printf("[Logger-Cleanup] 已清理 %d 行过期日志", roundDeleted)
 				}
 				roundDeleted = 0
@@ -116,13 +118,7 @@ func (s *Store) cleanupExpired() (bool, int64, error) {
 	}
 	budgetErr := s.refreshBudget(policy)
 	// 写入积压时让写循环先排空，避免自动删除持续争用唯一写连接。
-	s.queueMu.Lock()
-	deferred := s.queueStatus.PendingEntries > cap(s.queue)/2 || s.queueBytes > maxQueuedLogBytes/2
-	s.queueMu.Unlock()
-	s.statusMu.Lock()
-	s.maintenance.CleanupDeferred = deferred
-	s.statusMu.Unlock()
-	if deferred {
+	if s.deferCleanupForWrites() {
 		return true, 0, budgetErr
 	}
 	cutoff := retentionCutoffDays(time.Now(), policy.CallDays).UnixMilli()
@@ -279,14 +275,36 @@ func isCleanupTimeout(ctx context.Context, err error) bool {
 	return strings.Contains(message, "SQLITE_INTERRUPT") || strings.Contains(message, "sqlite3_interrupt")
 }
 
-// checkpointAfterCleanup 删除后把已提交的 WAL 页写回主库，让 WAL 可以复用。
-// 用 PASSIVE 不等待读者，避免为了收缩 WAL 反而阻塞日志写入；失败只输出诊断，不影响清理结果。
-func (s *Store) checkpointAfterCleanup() {
+func (s *Store) deferCleanupForWrites() bool {
+	s.queueMu.Lock()
+	deferred := s.queueStatus.PendingEntries > cap(s.queue)/2 || s.queueBytes > maxQueuedLogBytes/2
+	s.queueMu.Unlock()
+	s.statusMu.Lock()
+	s.maintenance.CleanupDeferred = deferred
+	s.statusMu.Unlock()
+	return deferred
+}
+
+// checkpointAfterCleanup 用独立预算写回已提交的 WAL，避免继承回收阶段耗尽的期限。
+// PASSIVE 不等待读者；失败保留到状态接口并退避，不影响已经提交的删除。
+func (s *Store) checkpointAfterCleanup() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, err := s.db.Exec(`PRAGMA wal_checkpoint(PASSIVE)`); err != nil {
-		fmt.Fprintf(os.Stderr, "[Logger-Cleanup] WAL checkpoint 失败（不影响清理结果）: %v\n", err)
+	if time.Now().Before(s.checkpointSkipUntil) || s.deferCleanupForWrites() {
+		return nil
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), cleanupTimeout)
+	defer cancel()
+	started := time.Now()
+	if _, err := s.db.ExecContext(ctx, `PRAGMA wal_checkpoint(PASSIVE)`); err != nil {
+		s.checkpointSkipUntil = time.Now().Add(cleanupRetryInterval)
+		s.checkpointError = fmt.Errorf("日志库 WAL checkpoint 失败（耗时 %s，%s 内不再重试，不影响清理结果）: %w",
+			time.Since(started).Round(time.Millisecond), cleanupRetryInterval, err)
+		return s.checkpointError
+	}
+	s.checkpointSkipUntil = time.Time{}
+	s.checkpointError = nil
+	return nil
 }
 
 // cleanupVacuumPages 是每轮自动清理后最多回收的空闲页数；按 4 KiB 页约 4 MiB。
@@ -297,27 +315,57 @@ const cleanupVacuumPages = 1024
 // 非增量模式不做任何事，交由用户手动 Compact（整体 VACUUM）处理。
 // pages 必须为正：incremental_vacuum(0) 会一次回收全部空闲页。
 func (s *Store) reclaimFreePages(pages int) error {
+	if pages <= 0 {
+		return fmt.Errorf("日志库增量回收页数必须为正: %d", pages)
+	}
 	if s.autoVacuum != autoVacuumIncremental {
 		return nil
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	ctx, cancel := context.WithTimeout(context.Background(), cleanupTimeout)
-	defer cancel()
-	var free int
-	if err := s.db.QueryRowContext(ctx, `PRAGMA freelist_count`).Scan(&free); err != nil {
-		return fmt.Errorf("读取日志库空闲页失败: %w", err)
-	}
-	if free == 0 {
-		return nil
-	}
-	if err := s.incrementalVacuum(ctx, fmt.Sprintf(`PRAGMA incremental_vacuum(%d)`, pages)); err != nil {
+	reclaimed, err := s.reclaimFreePagesLocked(pages)
+	s.mu.Unlock()
+	if err != nil || !reclaimed {
 		return err
 	}
-	if _, err := s.db.ExecContext(ctx, `PRAGMA wal_checkpoint(PASSIVE)`); err != nil {
-		return fmt.Errorf("增量回收后日志库 checkpoint 失败: %w", err)
+	// 两阶段之间释放写锁，让等待中的日志写入有机会先提交。
+	return s.checkpointAfterCleanup()
+}
+
+func (s *Store) reclaimFreePagesLocked(pages int) (bool, error) {
+	if time.Now().Before(s.vacuumSkipUntil) || s.deferCleanupForWrites() {
+		return false, nil
 	}
-	return nil
+	if s.vacuumBatch > 0 && s.vacuumBatch < pages {
+		pages = s.vacuumBatch
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), cleanupTimeout)
+	defer cancel()
+	started := time.Now()
+	var free int
+	err := s.db.QueryRowContext(ctx, `PRAGMA freelist_count`).Scan(&free)
+	if err != nil {
+		err = fmt.Errorf("读取日志库空闲页失败: %w", err)
+	} else if free == 0 {
+		s.vacuumSkipUntil = time.Time{}
+		s.vacuumError = nil
+		return false, nil
+	} else {
+		err = s.incrementalVacuum(ctx, fmt.Sprintf(`PRAGMA incremental_vacuum(%d)`, pages))
+	}
+	if isCleanupTimeout(ctx, err) && pages > 1 {
+		// 预算耗尽时缩批，下轮继续；记住可用上限，避免每分钟撞同一批量。
+		s.vacuumBatch = pages / 2
+		return false, nil
+	}
+	if err != nil {
+		s.vacuumSkipUntil = time.Now().Add(cleanupRetryInterval)
+		s.vacuumError = fmt.Errorf("日志库增量回收失败（批量 %d 页，耗时 %s，%s 内不再重试）: %w",
+			pages, time.Since(started).Round(time.Millisecond), cleanupRetryInterval, err)
+		return false, s.vacuumError
+	}
+	s.vacuumSkipUntil = time.Time{}
+	s.vacuumError = nil
+	return true, nil
 }
 
 // 清理失败属于存储自诊断，直接写 stderr，避免再进一次日志队列。

@@ -42,7 +42,7 @@ func (p *GeminiProvider) buildRequest(input RequestInput, upstream *conversion.C
 
 	p.shadowProviderID = upstream.RequestIdentity(apiKey).Fingerprint() + "|" + upstream.ResolveModel(claudeReq.Model)
 	p.shadowSessionID = input.ConversationID
-	shadow, err := defaultGeminiShadowStore.Get(input.Ctx, p.shadowProviderID, p.shadowSessionID)
+	shadow, err := input.GeminiShadows.Get(input.Ctx, p.shadowProviderID, p.shadowSessionID)
 	if err != nil {
 		return nil, err
 	}
@@ -51,7 +51,7 @@ func (p *GeminiProvider) buildRequest(input RequestInput, upstream *conversion.C
 	providerID, sessionID, lease := p.shadowProviderID, p.shadowSessionID, p.cacheLease
 	p.persistShadow = func(turn GeminiShadowTurn) error {
 		var err error
-		lease.Store(func() { err = defaultGeminiShadowStore.Record(input.Ctx, providerID, sessionID, turn) })
+		lease.Store(func() { err = input.GeminiShadows.Record(input.Ctx, providerID, sessionID, turn) })
 		return err
 	}
 	p.stripThoughtSignature = upstream.StripThoughtSignature

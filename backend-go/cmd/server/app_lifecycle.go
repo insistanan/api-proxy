@@ -28,10 +28,11 @@ func (a *app) logStartupInfo() {
 	fmt.Printf("  管理台  http://localhost:%d\n", a.envCfg.Port)
 	fmt.Printf("  API     http://localhost:%d/v1\n", a.envCfg.Port)
 	fmt.Printf("  健康    http://localhost:%d/health\n", a.envCfg.Port)
-	// 检查是否使用默认密码，给予提示
-	if a.envCfg.ProxyAccessKey == "your-proxy-access-key" {
-		fmt.Printf("  警告    访问密钥仍是默认值，建议在 .env 中修改\n")
+	// 首次启动保留空凭据，由控制台引导完成配置。
+	if a.envCfg.AccessKey() == "" || a.envCfg.LoginKey() == "" {
+		fmt.Printf("  初始化  请打开管理台填写代理 API 密钥和独立的浏览器密码\n")
 	}
+	fmt.Printf("  端口    默认 3000，可在 .env 中手动修改 PORT 后重启\n")
 	fmt.Println()
 }
 

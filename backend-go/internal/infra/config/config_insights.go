@@ -100,9 +100,8 @@ func ValidateInsightsSettings(settings InsightsSettings) error {
 
 // GetInsightsSettings 返回深拷贝后的设置快照。
 func (cm *ConfigManager) GetInsightsSettings() InsightsSettings {
-	cm.mu.RLock()
-	defer cm.mu.RUnlock()
-	return cm.config.Insights
+	snapshot := cm.readSnapshot()
+	return snapshot.config.Insights
 }
 
 // UpdateInsightsSettings 原子替换设置分组；与渠道配置共用同一次保存事务。

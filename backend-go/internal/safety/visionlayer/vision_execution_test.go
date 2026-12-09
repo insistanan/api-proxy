@@ -106,7 +106,7 @@ func TestVisionFailover_UsesErrorKindInsteadOfFailureCount(t *testing.T) {
 				if entry == "explicit" {
 					preferred = "first"
 				}
-				result, err := describeImages(ctx.Request, config.DefaultEnvConfig(), cfg, sch, scheduler.ChannelKindMessages, config.DefaultChannelPoolID, preferred, "test", t.Name(), visionAnalysisProfile{}, images)
+				result, err := describeImages(ctx.Request, config.DefaultEnvConfig(), cfg, sch, nil, scheduler.ChannelKindMessages, config.DefaultChannelPoolID, preferred, "test", t.Name(), visionAnalysisProfile{}, images)
 				require.EqualValues(t, 1, firstCalls.Load())
 				if scenario.fallback {
 					require.NoError(t, err)
@@ -160,7 +160,7 @@ func TestVisionAttempt_ReusesKeysOnBackupURL(t *testing.T) {
 	require.NoError(t, err)
 	selection, err := sch.AdmitChannelCandidate(ctx.Request.Context(), &scheduler.SelectionResult{Upstream: &upstreams[0], Kind: scheduler.ChannelKindMessages, ChannelIndex: 0})
 	require.NoError(t, err)
-	result := describeImagesOnChannel(ctx.Request, config.DefaultEnvConfig(), cfg, sch, selection, "test", t.Name(), visionAnalysisProfile{}, images, 2)
+	result := describeImagesOnChannel(ctx.Request, config.DefaultEnvConfig(), cfg, sch, nil, selection, "test", t.Name(), visionAnalysisProfile{}, images, 2)
 	require.NoError(t, result.err)
 	require.Equal(t, "图片中有一只猫", result.descriptions["image_1"])
 	require.Zero(t, primaryCalls.Load())
@@ -189,7 +189,7 @@ func TestVisionAttempt_HalfOpenSuccessAndCancellationReleasePermit(t *testing.T)
 		cancelCtx, cancel := context.WithCancel(originalRequest.Context())
 		cancel()
 		ctx.Request = originalRequest.WithContext(cancelCtx)
-		result := describeImagesOnChannel(ctx.Request, config.DefaultEnvConfig(), cfg, sch, selection, "test", t.Name(), visionAnalysisProfile{}, images, 2)
+		result := describeImagesOnChannel(ctx.Request, config.DefaultEnvConfig(), cfg, sch, nil, selection, "test", t.Name(), visionAnalysisProfile{}, images, 2)
 		require.ErrorIs(t, result.err, context.Canceled)
 		require.False(t, result.retryable)
 		require.Zero(t, breaker.SnapshotEntry("messages", 0).HalfOpenInFlight)
@@ -197,7 +197,7 @@ func TestVisionAttempt_HalfOpenSuccessAndCancellationReleasePermit(t *testing.T)
 		ctx.Request = originalRequest
 		selection, err = sch.SelectVisionChannel(ctx.Request.Context(), scheduler.ChannelKindMessages, "vision", config.DefaultChannelPoolID)
 		require.NoError(t, err)
-		result = describeImagesOnChannel(ctx.Request, config.DefaultEnvConfig(), cfg, sch, selection, "test", t.Name(), visionAnalysisProfile{}, images, 2)
+		result = describeImagesOnChannel(ctx.Request, config.DefaultEnvConfig(), cfg, sch, nil, selection, "test", t.Name(), visionAnalysisProfile{}, images, 2)
 		require.NoError(t, result.err)
 		require.Equal(t, circuit.StateClosed, breaker.SnapshotEntry("messages", 0).State)
 		require.Zero(t, sch.GetChannelInFlight(scheduler.ChannelKindMessages, 0))
@@ -210,6 +210,6 @@ func TestPrepareRequest_RejectsInvalidImageBeforeAnalysis(t *testing.T) {
 	fingerprints := visionmedia.ExtractImageFingerprints([]byte(body))
 	require.Len(t, fingerprints, 1)
 	request := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(body))
-	err := PrepareRequest(nil, nil, nil, nil, scheduler.ChannelKindMessages, &config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{ServiceType: "claude"}}, "test", conversationID, request)
+	err := PrepareRequest(nil, nil, nil, nil, nil, scheduler.ChannelKindMessages, &config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{ServiceType: "claude"}}, "test", conversationID, request)
 	require.ErrorContains(t, err, "指纹")
 }

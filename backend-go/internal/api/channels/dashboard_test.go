@@ -83,7 +83,7 @@ func TestGetDashboard_IncludesStripThoughtSignature(t *testing.T) {
 	defer finishRetry()
 
 	r := gin.New()
-	r.GET("/gemini/channels/dashboard", GetChannelDashboard(cfgManager, sch, scheduler.ChannelKindGemini))
+	r.GET("/gemini/channels/dashboard", GetChannelDashboard(cfgManager, sch, nil, scheduler.ChannelKindGemini))
 
 	req := httptest.NewRequest(http.MethodGet, "/gemini/channels/dashboard", nil)
 	w := httptest.NewRecorder()

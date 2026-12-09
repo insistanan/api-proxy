@@ -37,11 +37,11 @@ func Handler(
 	contentSafetyPipelines ...*pipeline.Pipeline,
 ) gin.HandlerFunc {
 	contentSafetyPipeline := pipeline.ResolveContentSafetyPipeline(cfgManager, contentSafetyPipelines...)
-	spec := common.ProtocolSpec{
+	spec := proxycore.ProtocolSpec{
 		Kind:         scheduler.ChannelKindMessages,
 		LogName:      "Messages",
 		HookPipeline: contentSafetyPipeline,
-		ParseRequest: func(c *gin.Context, body []byte) (string, bool, []string, bool) {
+		ParseRequest: func(c *proxycore.ProxyContext, body []byte) (string, bool, []string, bool) {
 			body, _ = proxycore.RemoveEmptySignatures(body, envCfg.Current().EnableRequestLogs, "Messages")
 			var claudeReq types.ClaudeRequest
 			if len(body) > 0 {
@@ -54,7 +54,8 @@ func Handler(
 			return claudeReq.Model, claudeReq.Stream, prompts, true
 		},
 		PreRoute: nil,
-		BuildUpstreamRequest: func(c *gin.Context, up *config.UpstreamConfig, apiKey string, body []byte) (*http.Request, error) {
+		BuildUpstreamRequest: func(core *proxycore.ProxyContext, up *config.UpstreamConfig, apiKey string, body []byte) (*http.Request, error) {
+			c := common.HTTPContext(core)
 			provider := providers.GetProvider(up.ServiceType)
 			if provider == nil {
 				return nil, fmt.Errorf("unsupported service type: %s", up.ServiceType)
@@ -67,7 +68,8 @@ func Handler(
 			req, _, err := common.ConvertToProviderRequest(c, provider, up, apiKey)
 			return req, err
 		},
-		HandleSuccess: func(c *gin.Context, resp *http.Response, up *config.UpstreamConfig, apiKey string, body []byte, startTime time.Time) (*types.Usage, error) {
+		HandleSuccess: func(core *proxycore.ProxyContext, resp *http.Response, up *config.UpstreamConfig, apiKey string, body []byte, startTime time.Time) (*types.Usage, error) {
+			c := common.HTTPContext(core)
 			provider := common.RequestState(c).Provider
 			if provider == nil {
 				return nil, fmt.Errorf("Messages 请求缺少已构建的 Provider")

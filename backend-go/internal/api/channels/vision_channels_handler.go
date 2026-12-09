@@ -38,10 +38,10 @@ func GetChannelDeletionImpact(cfgManager *config.ConfigManager, kind string, poo
 func GetVisionChannels(cfgManager *config.ConfigManager) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		channels := cfgManager.PublicVisionChannels()
-		payload := make([]map[string]interface{}, 0, len(channels))
+		payload := make([]config.ChannelDTO, 0, len(channels))
 		for _, channel := range channels {
 			dto := config.ChannelToDTO(&channel.Upstream, channel.Index)
-			dto["kind"] = channel.Kind
+			dto.Kind = string(channel.Kind)
 			payload = append(payload, dto)
 		}
 		c.JSON(http.StatusOK, gin.H{"channels": payload})

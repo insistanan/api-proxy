@@ -13,28 +13,29 @@ import (
 )
 
 type Member struct {
-	Key                 string `json:"key"`
-	Family              string `json:"family"`
-	DisplayName         string `json:"displayName"`
-	Nickname            string `json:"nickname"`
-	TopModel            string `json:"topModel"`
-	Persona             string `json:"persona"`
-	PersonaLocked       bool   `json:"personaLocked"`
-	PersonaSummaryCount int    `json:"personaSummaryCount"`
-	PersonaUpdatedAt    int64  `json:"personaUpdatedAt"`
-	AvatarMediaID       string `json:"avatarMediaId"`
-	JoinedAt            int64  `json:"joinedAt"`
-	LastSpokeAt         int64  `json:"lastSpokeAt"`
-	OfflineReason       string `json:"offlineReason"`
-	SummaryCount        int    `json:"summaryCount"`
-	LatestSummaryAt     int64  `json:"latestSummaryAt"`
+	Key                 string        `json:"key"`
+	Family              string        `json:"family"`
+	DisplayName         string        `json:"displayName"`
+	Nickname            string        `json:"nickname"`
+	TopModel            string        `json:"topModel"`
+	Routing             MemberRouting `json:"routing"`
+	Persona             string        `json:"persona"`
+	PersonaLocked       bool          `json:"personaLocked"`
+	PersonaSummaryCount int           `json:"personaSummaryCount"`
+	PersonaUpdatedAt    int64         `json:"personaUpdatedAt"`
+	AvatarMediaID       string        `json:"avatarMediaId"`
+	JoinedAt            int64         `json:"joinedAt"`
+	LastSpokeAt         int64         `json:"lastSpokeAt"`
+	OfflineReason       string        `json:"offlineReason"`
+	SummaryCount        int           `json:"summaryCount"`
+	LatestSummaryAt     int64         `json:"latestSummaryAt"`
 }
 
-const memberColumns = `m.member_key,m.family,m.display_name,m.nickname,m.top_model,m.persona,m.persona_locked,m.persona_summary_count,m.persona_updated_at,m.avatar_media_id,m.joined_at,m.last_spoke_at,m.offline_reason,(SELECT count(*) FROM summaries s WHERE s.member_key=m.member_key AND s.status='completed'),COALESCE((SELECT max(updated_at) FROM summaries s WHERE s.member_key=m.member_key AND s.status='completed'),0)`
+const memberColumns = `m.member_key,m.family,m.display_name,m.nickname,m.top_model,m.persona,m.persona_locked,m.persona_summary_count,m.persona_updated_at,m.avatar_media_id,m.joined_at,m.last_spoke_at,m.offline_reason,(SELECT count(*) FROM summaries s WHERE s.member_key=m.member_key AND s.status='completed'),COALESCE((SELECT max(updated_at) FROM summaries s WHERE s.member_key=m.member_key AND s.status='completed'),0),m.routing_protocol,m.routing_pool_id,m.routing_channel_id,m.routing_model`
 
 func scanMember(row interface{ Scan(...any) error }) (Member, error) {
 	var m Member
-	err := row.Scan(&m.Key, &m.Family, &m.DisplayName, &m.Nickname, &m.TopModel, &m.Persona, &m.PersonaLocked, &m.PersonaSummaryCount, &m.PersonaUpdatedAt, &m.AvatarMediaID, &m.JoinedAt, &m.LastSpokeAt, &m.OfflineReason, &m.SummaryCount, &m.LatestSummaryAt)
+	err := row.Scan(&m.Key, &m.Family, &m.DisplayName, &m.Nickname, &m.TopModel, &m.Persona, &m.PersonaLocked, &m.PersonaSummaryCount, &m.PersonaUpdatedAt, &m.AvatarMediaID, &m.JoinedAt, &m.LastSpokeAt, &m.OfflineReason, &m.SummaryCount, &m.LatestSummaryAt, &m.Routing.Protocol, &m.Routing.PoolID, &m.Routing.ChannelID, &m.Routing.Model)
 	return m, err
 }
 func (s *Store) member(ctx context.Context, key string) (Member, error) {
@@ -62,9 +63,10 @@ func (s *Store) Members(ctx context.Context) ([]Member, error) {
 }
 
 type MemberEdit struct {
-	Nickname string `json:"nickname"`
-	Persona  string `json:"persona"`
-	Locked   bool   `json:"locked"`
+	Nickname string         `json:"nickname"`
+	Persona  string         `json:"persona"`
+	Locked   bool           `json:"locked"`
+	Routing  *MemberRouting `json:"routing"`
 }
 
 func (s *Service) UpdateMember(ctx context.Context, key string, edit MemberEdit) error {
@@ -73,10 +75,21 @@ func (s *Service) UpdateMember(ctx context.Context, key string, edit MemberEdit)
 	if utf8.RuneCountInString(nickname) > 40 || strings.TrimSpace(persona) == "" || utf8.RuneCountInString(persona) > 2000 {
 		return fmt.Errorf("%w: 昵称最多 40 字，人设必须为 1–2000 字", ErrInvalidInput)
 	}
-	// 只在人设内容实际变化时推进 persona_updated_at，避免单纯改昵称触发正在进行的人设任务冲突。
+	// 旧客户端不传 routing 时保留覆盖；显式空对象才恢复自动路由。
+	routingSQL := ""
+	args := []any{nickname, persona, edit.Locked, persona, time.Now().UnixMilli()}
+	if edit.Routing != nil {
+		routing := *edit.Routing
+		if err := routing.normalize(); err != nil {
+			return err
+		}
+		routingSQL = ",routing_protocol=?,routing_pool_id=?,routing_channel_id=?,routing_model=?"
+		args = append(args, routing.Protocol, routing.PoolID, routing.ChannelID, routing.Model)
+	}
+	args = append(args, key)
+	// 只在人设内容实际变化时推进时间，避免路由修改与人设任务冲突。
 	result, err := s.store.db.ExecContext(ctx, `UPDATE members SET nickname=?,persona=?,persona_locked=?,
-		persona_updated_at=CASE WHEN persona<>? THEN ? ELSE persona_updated_at END WHERE member_key=? AND persona<>''`,
-		nickname, persona, edit.Locked, persona, time.Now().UnixMilli(), key)
+		persona_updated_at=CASE WHEN persona<>? THEN ? ELSE persona_updated_at END`+routingSQL+` WHERE member_key=? AND persona<>''`, args...)
 	if err != nil {
 		return err
 	}
@@ -188,7 +201,7 @@ func (s *Service) generateAvatar(ctx context.Context, job Job) error {
 	if err != nil {
 		return err
 	}
-	output, err := s.text(ctx, TextRequest{Model: member.TopModel, System: system, Input: s.redact(string(input)), APIType: "insights_avatar", ReasoningEffort: "high", TimeoutSecs: 120, MaxTokens: 2048})
+	output, err := s.text(ctx, member.textRequest(TextRequest{System: system, Input: s.redact(string(input)), APIType: "insights_avatar", ReasoningEffort: "high", TimeoutSecs: 120, MaxTokens: 2048}))
 	if err != nil {
 		return err
 	}

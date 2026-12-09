@@ -5,6 +5,9 @@ import type { ChannelRecentActivity } from '@/types/metrics'
 /** 渠道入口协议，与后端 scheduler.ChannelKind 及管理路由前缀对齐。 */
 export type ApiTab = 'messages' | 'responses' | 'gemini' | 'chat' | 'images' | 'embeddings' | 'decisions'
 
+/** 实际上游协议；Chat 入口使用 openai 上游。 */
+export type UpstreamProtocol = 'openai' | 'gemini' | 'claude' | 'responses'
+
 export interface ChannelDeletionImpact {
   channelId?: string
   name: string
@@ -81,11 +84,12 @@ export interface Channel {
   kind?: ApiTab
   poolId?: string
   name: string
-  serviceType: 'openai' | 'gemini' | 'claude' | 'responses' | 'chat'
+  serviceType: UpstreamProtocol
   baseUrl: string
   baseUrls?: string[] // 多 BaseURL 支持（failover 模式）
   useFullUrl?: boolean // 使用完整请求地址，不自动追加版本号和接口路径
   apiKeys: string[]
+  apiKeyNames?: Record<string, string> // 按密钥关联的可选名称
   disabledBaseUrls?: string[]
   disabledApiKeys?: string[]
   description?: string

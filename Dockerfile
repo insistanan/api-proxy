@@ -42,7 +42,7 @@ RUN apk --no-cache add ca-certificates tzdata
 # 从构建阶段复制 Go 二进制文件（已内嵌前端资源）
 COPY --from=builder /src/dist/api-proxy-go /app/api-proxy
 
-# 配置和默认日志库保存在 /app/.config；/app/logs 保留给旧版挂载或自定义日志路径。
+# 配置和当前日志库保存在 /app/.config；/app/logs 仅保留用于旧版目录兼容。
 RUN mkdir -p /app/.config/backups /app/logs
 
 # 默认使用上海时区，可在启动容器时覆盖 TZ。

@@ -1,24 +1,15 @@
 // 本文件是单次上游尝试的状态载体：候选（BaseURL）级重试状态、单次尝试的观测与
 // 生命周期收尾、以及跨候选累积的能力/故障转移状态。
-// candidateRetryState 每进入一个 BaseURL 必须新建，避免状态跨候选泄漏。
 package proxycore
 
 import (
 	"net/http"
 
 	"insistanan/api-proxy/internal/infra/config"
-	"insistanan/api-proxy/internal/orchestration/proxy"
 	"insistanan/api-proxy/internal/orchestration/scheduler"
 	"insistanan/api-proxy/internal/protocol/types"
 	"insistanan/api-proxy/internal/storage/metrics"
 )
-
-// candidateRetryState 实现位于 internal/orchestration/proxy，此处为类型别名。
-type candidateRetryState = proxy.CandidateRetryState
-
-func newCandidateRetryState(apiKeyCount int) *candidateRetryState {
-	return proxy.NewCandidateRetryState(apiKeyCount)
-}
 
 type compatibilityRetryResult struct {
 	Response         *http.Response

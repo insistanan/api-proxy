@@ -2,6 +2,7 @@
 package config
 
 import (
+	"maps"
 	"strings"
 	"time"
 )
@@ -150,6 +151,9 @@ func applyChannelBasicUpdates(upstream *UpstreamConfig, index int, updates Upstr
 	shouldResetMetrics := false
 	if updates.APIKeys != nil {
 		shouldResetMetrics = applyAPIKeysUpdate(upstream, index, updates.APIKeys, label)
+	}
+	if updates.APIKeyNames != nil {
+		upstream.APIKeyNames = maps.Clone(updates.APIKeyNames)
 	}
 	if updates.ModelMapping != nil {
 		upstream.ModelMapping = normalizeModelMapping(updates.ModelMapping)

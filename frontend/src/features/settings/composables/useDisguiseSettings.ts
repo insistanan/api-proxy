@@ -41,15 +41,12 @@ function syncDisguisePreferences(
   info: ClientDisguiseStatus
 ) {
   const identities = info.identitiesByProtocol
-  if (identities) {
-    for (const protocol of DISGUISE_PROTOCOLS) {
-      preferencesStore.setClientDisguise(protocol, identities[protocol] ?? 'off')
-    }
-    return
+  if (DISGUISE_PROTOCOLS.some(protocol => !identities?.[protocol])) {
+    throw new Error('服务端未返回完整的协议身份状态')
   }
-  // 兼容尚未升级的后端：只有 Messages / Responses 有状态。
-  preferencesStore.setClientDisguise('messages', info.claudeCodeDisguiseEnabled ? 'claude-code' : 'off')
-  preferencesStore.setClientDisguise('responses', info.codexDisguiseEnabled ? 'codex' : 'off')
+  for (const protocol of DISGUISE_PROTOCOLS) {
+    preferencesStore.setClientDisguise(protocol, identities[protocol])
+  }
 }
 
 export function useDisguiseSettings(saving: Ref<boolean>, reloadRequired: Ref<boolean>, activeSection: Ref<SettingsSection>) {
@@ -81,8 +78,6 @@ export function useDisguiseSettings(saving: Ref<boolean>, reloadRequired: Ref<bo
   const { dirty: disguiseDirty, markSaved } = useDraftSnapshot(() => disguiseDraft.value)
 
   // 开关本体持久化在服务端配置中，这里只镜像到 preferences store 供两个页面共同渲染。
-  const claudeCodeDisguiseEnabled = computed(() => preferencesStore.claudeCodeDisguiseEnabled)
-  const codexDisguiseEnabled = computed(() => preferencesStore.codexDisguiseEnabled)
   const disguiseToggleLoading = ref<ClientDisguiseProtocol | null>(null)
 
   const loadDisguiseStatus = async () => {
@@ -190,8 +185,6 @@ export function useDisguiseSettings(saving: Ref<boolean>, reloadRequired: Ref<bo
     disguiseClaudeVersion,
     disguiseCodexVersion,
     disguiseAutoUpdate,
-    claudeCodeDisguiseEnabled,
-    codexDisguiseEnabled,
     identities,
     disguiseToggleLoading,
     setClientDisguiseIdentity,

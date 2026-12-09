@@ -1,6 +1,6 @@
 // 翻译渠道目录：协议渠道列表、模型可用率统计与渠道模型选项加载。
 import { computed, ref } from 'vue'
-import { channelApiByType, fetchUpstreamModels } from '@/api/channels'
+import { channelApiByType, fetchUpstreamModels } from '@/features/channels'
 import type { ApiTab, AvailabilityCounts, Channel, ModelAvailabilityRow, SkillLanguage } from '@/types'
 import { CONVERSATION_PROTOCOLS, getModelAvailability } from '@/features/channels'
 

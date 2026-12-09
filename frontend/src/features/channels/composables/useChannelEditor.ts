@@ -8,6 +8,12 @@ import { isConversationProtocol } from '@/features/channels/services/channel-api
 import { imagesGIFDefaults } from '@/features/channels/utils/imagesChannelProtocol'
 import { buildCacheKeepalive, defaultCacheKeepalive, supportsCacheKeepalive, type CacheKeepaliveDraft } from '@/features/channels/utils/cacheKeepalive'
 
+function normalizeUpstreamProtocol(value: string): Channel['serviceType'] {
+  if (value === 'chat') return 'openai'
+  if (value === 'openai' || value === 'claude' || value === 'responses' || value === 'gemini') return value
+  throw new Error(`不支持的上游协议：${value}`)
+}
+
 /** 表单草稿：AddChannelModal 的唯一可编辑状态本体。 */
 export type ChannelFormState = {
   cacheKeepalive: CacheKeepaliveDraft
@@ -15,7 +21,7 @@ export type ChannelFormState = {
   maxBranchConcurrency: number | string | null
   clientIdentityMode: 'inherit' | 'api' | 'claude-code' | 'codex' | 'antigravity' | 'opencode'
   name: string
-  serviceType: 'openai' | 'gemini' | 'claude' | 'responses' | 'chat' | ''
+  serviceType: Channel['serviceType'] | ''
   status: ChannelStatus
   baseUrl: string
   baseUrls: string[]
@@ -43,6 +49,7 @@ export type ChannelFormState = {
   parseEmbeddedReasoning: boolean
   description: string
   apiKeys: string[]
+  apiKeyNames: Record<string, string>
   modelMapping: Record<string, string[]>
   /** 模型重定向源键的匹配顺序：越靠前优先级越高，编辑页可拖拽调整。 */
   modelMappingOrder: string[]
@@ -130,6 +137,7 @@ export function defaultChannelForm(channelType: string): ChannelFormState {
     parseEmbeddedReasoning: false,
     description: '',
     apiKeys: [],
+    apiKeyNames: {},
     modelMapping: {},
     modelMappingOrder: [],
     modelMappingChannels: {},
@@ -281,6 +289,7 @@ export function buildChannelPayload(
     parseEmbeddedReasoning: form.parseEmbeddedReasoning,
     description: form.description.trim(),
     apiKeys: form.apiKeys.filter(key => key.trim()),
+    apiKeyNames: Object.fromEntries(form.apiKeys.filter(key => form.apiKeyNames[key]?.trim()).map(key => [key, form.apiKeyNames[key].trim()])),
     modelMapping: mapping,
     modelMappingOrder: isChat ? [] : syncModelMappingOrder(form.modelMappingOrder, mapping),
     modelMappingChannels: isChat ? {} : cloneModelMappingChannels(mapping, form.modelMappingChannels),
@@ -324,7 +333,8 @@ export function useChannelEditor(channelType: MaybeRefOrGetter<string>) {
     form.maxConcurrency = channel.maxConcurrency ?? 5
     form.maxBranchConcurrency = channel.maxBranchConcurrency ?? DEFAULT_BRANCH_CONCURRENCY
     form.name = channel.name
-    form.serviceType = channel.serviceType
+    // 旧导入数据可能使用入口名 chat；只在载入边界转换为实际上游协议。
+    form.serviceType = normalizeUpstreamProtocol(channel.serviceType)
     // 只对支持伪装的入口协议保留配置，避免误显示与回写。
     // 旧版 compatibility（按协议强制伪装）无损映射为新值，保存后不再产生旧值。
     form.clientIdentityMode = supportsChannelClientIdentity(currentChannelType)
@@ -359,6 +369,7 @@ export function useChannelEditor(channelType: MaybeRefOrGetter<string>) {
     form.parseEmbeddedReasoning = !!channel.parseEmbeddedReasoning
     form.description = channel.description || ''
     form.apiKeys = [...channel.apiKeys]
+    form.apiKeyNames = { ...channel.apiKeyNames }
     form.modelMapping = cloneModelMapping(channel.modelMapping)
     form.modelMappingOrder = syncModelMappingOrder(channel.modelMappingOrder, form.modelMapping)
     form.modelMappingChannels = cloneModelMappingChannels(form.modelMapping, channel.modelMappingChannels)

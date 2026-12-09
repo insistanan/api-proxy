@@ -15,7 +15,9 @@ import (
 type EnvConfig struct {
 	Port           int
 	Env            string
-	ProxyAccessKey string
+	ProxyAccessKey string `json:"-"`
+	ProxyLoginKey  string `json:"-"`
+	loginKeyState  *loginKeyState
 	EnableWebUI    bool
 	LogLevel       string
 	LogToConsole   bool
@@ -53,10 +55,11 @@ func DefaultEnvConfig() *EnvConfig {
 	defaults := DefaultGatewaySettings()
 
 	return &EnvConfig{
-		// 6 项核心外部环境变量
+		loginKeyState: &loginKeyState{},
+		// 核心外部环境变量
 		Port:           3000,
 		Env:            "production",
-		ProxyAccessKey: "your-proxy-access-key",
+		ProxyAccessKey: "",
 		EnableWebUI:    true,
 		LogLevel:       "info",
 		LogToConsole:   false,
@@ -121,20 +124,42 @@ func LoadEnvConfig() (*EnvConfig, error) {
 			return nil, fmt.Errorf("LOG_LEVEL 必须是 error、warn、info 或 debug")
 		}
 	}
-	if value, exists := os.LookupEnv("PROXY_ACCESS_KEY"); exists {
-		if strings.TrimSpace(value) == "" || strings.ContainsAny(value, "\r\n") {
-			return nil, fmt.Errorf("PROXY_ACCESS_KEY 不能为空")
-		}
-		current.ProxyAccessKey = value
+	current.ProxyAccessKey = os.Getenv("PROXY_ACCESS_KEY")
+	if strings.ContainsAny(current.ProxyAccessKey, "\r\n") || (current.ProxyAccessKey != "" && strings.TrimSpace(current.ProxyAccessKey) == "") {
+		return nil, fmt.Errorf("PROXY_ACCESS_KEY 不能只含空白或换行")
 	}
-	if current.IsProduction() && current.ProxyAccessKey == "your-proxy-access-key" {
+	if current.IsProduction() && isPublicExampleCredential(current.ProxyAccessKey) {
 		return nil, fmt.Errorf("生产模式必须显式设置 PROXY_ACCESS_KEY，不能使用公开示例值")
+	}
+	current.ProxyLoginKey = os.Getenv("PROXY_LOGIN_KEY")
+	if strings.ContainsAny(current.ProxyLoginKey, "\r\n") || (current.ProxyLoginKey != "" && strings.TrimSpace(current.ProxyLoginKey) == "") {
+		return nil, fmt.Errorf("PROXY_LOGIN_KEY 不能只含空白或换行")
+	}
+	if current.IsProduction() && isPublicExampleCredential(current.ProxyLoginKey) {
+		return nil, fmt.Errorf("PROXY_LOGIN_KEY 不能使用公开示例值")
+	}
+	paths, err := candidateDotEnvPaths()
+	if err != nil {
+		return nil, err
+	}
+	current.loginKeyState.path, err = loginDotEnvPath(paths)
+	if err != nil {
+		return nil, err
 	}
 	current.QuietPollingLogs = current.LogLevel != "debug"
 	return current, nil
 }
 
-// ListenAddress 将显式开发模式限制在本机；生产模式启动前已校验访问密钥。
+func isPublicExampleCredential(value string) bool {
+	switch strings.TrimSpace(value) {
+	case "your-proxy-access-key", "your-super-strong-secret-key", "your-secure-access-key-here", "your-secure-key", "your-separate-console-password":
+		return true
+	default:
+		return false
+	}
+}
+
+// ListenAddress 将显式开发模式限制在本机；生产模式监听所有网络接口。
 func (c *EnvConfig) ListenAddress() string {
 	if c.IsDevelopment() {
 		return fmt.Sprintf("127.0.0.1:%d", c.Port)
@@ -152,15 +177,20 @@ func (c *EnvConfig) IsProduction() bool {
 	return c.Env == "production"
 }
 
-// LoadDotEnv 加载 .env。先读可执行文件同目录，再读进程工作目录；
-// 已存在的环境变量不覆盖。两条路径相同则只加载一次。
-// 返回实际加载成功的文件路径（可能为空）。
+// DefaultDotEnvContent 是无配置文件时创建的最小启动配置。
+const DefaultDotEnvContent = "PROXY_ACCESS_KEY=\r\nPROXY_LOGIN_KEY=\r\nPORT=3000\r\nENV=production\r\nENABLE_WEB_UI=true\r\nLOG_TO_CONSOLE=false\r\n"
+
+// LoadDotEnv 保留进程环境优先级，无文件时在工作目录排他创建默认配置。
 func LoadDotEnv() ([]string, error) {
-	loaded := make([]string, 0, 2)
 	paths, err := candidateDotEnvPaths()
 	if err != nil {
 		return nil, err
 	}
+	return loadDotEnvPaths(paths)
+}
+
+func loadDotEnvPaths(paths []string) ([]string, error) {
+	loaded := make([]string, 0, len(paths))
 	for _, envPath := range paths {
 		if _, err := os.Stat(envPath); err != nil {
 			if !os.IsNotExist(err) {
@@ -173,7 +203,30 @@ func LoadDotEnv() ([]string, error) {
 		}
 		loaded = append(loaded, envPath)
 	}
-	return loaded, nil
+	if len(loaded) != 0 {
+		return loaded, nil
+	}
+	path := paths[len(paths)-1]
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err == nil {
+		_, writeErr := file.WriteString(DefaultDotEnvContent)
+		if writeErr == nil {
+			writeErr = file.Sync()
+		}
+		closeErr := file.Close()
+		if writeErr != nil {
+			return nil, fmt.Errorf("创建 %s 失败: %w", path, writeErr)
+		}
+		if closeErr != nil {
+			return nil, fmt.Errorf("关闭 %s 失败: %w", path, closeErr)
+		}
+	} else if !os.IsExist(err) {
+		return nil, fmt.Errorf("创建 %s 失败: %w", path, err)
+	}
+	if err := godotenv.Load(path); err != nil {
+		return nil, fmt.Errorf("加载 %s 失败: %w", path, err)
+	}
+	return append(loaded, path), nil
 }
 
 func candidateDotEnvPaths() ([]string, error) {

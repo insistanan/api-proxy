@@ -1,7 +1,6 @@
 package proxycore
 
 import (
-	"errors"
 	"fmt"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/orchestration/scheduler"
@@ -36,7 +35,6 @@ func HandleMultiChannelFailover(
 	trySelectedChannel TrySelectedChannelFunc,
 	onHandled OnMultiChannelHandledFunc,
 	handleAllFailed HandleAllFailedFunc,
-	capacitySkipped ...int,
 ) {
 	if c == nil || envCfg == nil || channelScheduler == nil || trySelectedChannel == nil {
 		return
@@ -50,13 +48,8 @@ func HandleMultiChannelFailover(
 	failedChannels := make(map[int]bool)
 	var lastError error
 	var lastFailoverError *FailoverError
-	for _, index := range capacitySkipped {
-		failedChannels[index] = true
-		lastError = scheduler.ErrBranchCapacity
-	}
-
-	maxChannelAttempts := channelScheduler.GetActiveChannelCountForModel(kind, requestedModel) - len(failedChannels)
-	// 容量不足是选渠跳过条件；只有 fuzzy 模式允许真实失败后的跨渠道重试。
+	maxChannelAttempts := channelScheduler.GetActiveChannelCountForModel(kind, requestedModel)
+	// 容量不足与其他错误一样，只有开启故障转移才允许更换渠道。
 
 	for channelAttempt := 0; channelAttempt < maxChannelAttempts; channelAttempt++ {
 		// 检查客户端是否已断开连接
@@ -84,14 +77,8 @@ func HandleMultiChannelFailover(
 		// （探测名额随记账释放），最后释放许可句柄。
 		// 注意：上游实际 ActiveRequests 仍由 ProfileManager 独立维护。
 		releaseAttempt := func(result UpstreamAttemptResult) {
-			if selection.Permit != nil {
-				selection.Permit.ReleaseReservation()
-			}
 			recordChannelHealth(channelScheduler, kind, channelIndex, result.Health, result.Attempted, apiType, selection.Permit)
-			if selection.Permit != nil {
-				selection.Permit.Release()
-				selection.Permit = nil
-			}
+			selection.Permit = nil
 		}
 
 		if envCfg.ShouldLog("info") && upstream != nil {
@@ -145,7 +132,7 @@ func HandleMultiChannelFailover(
 			}
 		}
 		lastFailoverError, lastError = mergeFailoverFailure(lastFailoverError, lastError, result.FailoverError, currentError)
-		if !fuzzyMode && !errors.Is(currentError, scheduler.ErrBranchCapacity) {
+		if !fuzzyMode {
 			break
 		}
 
@@ -163,20 +150,13 @@ func HandleMultiChannelFailover(
 // 没有给出渠道结束结论——跳过记账并记录警告，让契约缺陷可见而不是补成
 // 默认成功/失败。
 func recordChannelHealth(channelScheduler *scheduler.ChannelScheduler, kind scheduler.ChannelKind, channelIndex int, health channelHealthResult, attempted bool, apiType string, permit *scheduler.ChannelPermit) {
-	var outcome func()
 	if permit != nil {
+		defer permit.Release()
 		switch health {
-		case channelHealthSuccess:
-			outcome = permit.RecordHealthSuccess
-		case channelHealthFailure:
-			outcome = permit.RecordHealthFailure
-		case channelHealthNeutral:
-			outcome = permit.RecordHealthNeutral
+		case channelHealthSuccess, channelHealthFailure, channelHealthNeutral:
+			permit.Finish(health)
+			return
 		}
-	}
-	if outcome != nil {
-		outcome()
-		return
 	}
 	switch health {
 	case channelHealthSuccess:

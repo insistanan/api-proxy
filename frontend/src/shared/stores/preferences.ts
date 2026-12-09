@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import { computed, ref } from 'vue'
+import { ref } from 'vue'
 import type { ApiTab, ClientDisguiseIdentity, ClientDisguiseProtocol } from '@/types'
 
 /**
@@ -19,8 +19,6 @@ export const usePreferencesStore = defineStore('preferences', () => {
 
   // 服务端持久化的客户端伪装：每个入口协议单选一个身份。
   const clientDisguiseByProtocol = ref<Partial<Record<ClientDisguiseProtocol, ClientDisguiseIdentity>>>({})
-  const claudeCodeDisguiseEnabled = computed(() => clientDisguiseByProtocol.value.messages === 'claude-code')
-  const codexDisguiseEnabled = computed(() => clientDisguiseByProtocol.value.responses === 'codex')
 
   // 全局统计面板展开状态
   const showGlobalStats = ref(false)
@@ -44,8 +42,6 @@ export const usePreferencesStore = defineStore('preferences', () => {
     // 状态
     fuzzyModeByProtocol,
     clientDisguiseByProtocol,
-    claudeCodeDisguiseEnabled,
-    codexDisguiseEnabled,
     showGlobalStats,
     headerSoundEnabled,
     autoCheckVersion,

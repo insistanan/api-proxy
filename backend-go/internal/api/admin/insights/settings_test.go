@@ -24,7 +24,7 @@ func TestSettings_RequireAdminAndPersistValidConfiguration(t *testing.T) {
 	store, err := insights.Open(context.Background(), filepath.Join(t.TempDir(), "insights.db"))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
-	registerForTest(t, router.Group("/api", middleware.AdminAuthMiddleware(&config.EnvConfig{ProxyAccessKey: "test-admin"})), manager, store, config.DefaultInsightsSettings())
+	registerForTest(t, router.Group("/api", middleware.AdminAuthMiddleware(&config.EnvConfig{ProxyLoginKey: "test-admin"})), manager, store, config.DefaultInsightsSettings())
 	request := func(method, body, key string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(method, "/api/insights/settings", strings.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")

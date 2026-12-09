@@ -9,7 +9,6 @@ import (
 	"insistanan/api-proxy/internal/infra/upstreamcontrol"
 	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"insistanan/api-proxy/internal/infra/utils"
-	"insistanan/api-proxy/internal/orchestration/proxy"
 	"insistanan/api-proxy/internal/protocol/providers"
 	"insistanan/api-proxy/internal/protocol/types"
 	"insistanan/api-proxy/internal/storage/logger"
@@ -227,7 +226,7 @@ func (step candidateAttempt) deliverResponse(resp *http.Response) (UpstreamAttem
 			finishAttempt(c, logCtx, upstream, apiType, requestLogID, currentBaseURL, apiKey, "failed", resp.StatusCode, false, attemptStart, availability.ModelCapacity, err.Error(), canRetry, isStream, usage)
 			if canRetry {
 				retryCount := retryState.RecordCandidateRetry(candidate)
-				log.Printf("[%s-Capacity] 上游未产出内容，使用同一 BaseURL 和 Key 重试 (%d/%d)", apiType, retryCount, proxy.DefaultMaxSameCandidateRetries)
+				log.Printf("[%s-Capacity] 上游未产出内容，使用同一 BaseURL 和 Key 重试 (%d/%d)", apiType, retryCount, defaultMaxSameCandidateRetries)
 				return UpstreamAttemptResult{}, true
 			}
 
@@ -279,7 +278,7 @@ func (step candidateAttempt) deliverResponse(resp *http.Response) (UpstreamAttem
 	if channelScheduler != nil && logCtx.ConversationID != "" {
 		channelScheduler.SetPreferredBaseURL(logCtx.ConversationID, currentBaseURL)
 		// 这里仍持有实际交付候选，外层可能只知道映射前的渠道。
-		if registry := channelScheduler.GetConversationRegistry(); registry != nil {
+		if registry := c.Services.Conversations; registry != nil {
 			registry.MarkSuccess(logCtx.ConversationID, conversation.DeliveryTarget{
 				Kind: string(a.Kind), ChannelID: upstreamCopy.ID, ChannelIndex: logCtx.ChannelIndex,
 				ChannelName: upstreamCopy.Name, Model: config.ResolveUpstreamModel(a.RequestedModel, upstreamCopy),

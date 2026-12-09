@@ -9,12 +9,14 @@ import { useLogsStore } from '@/features/observability/stores/logs'
 import { useUsageJournal } from '@/features/usage-journal/store'
 import { useForest } from '@/features/usage-journal/forest/store'
 import { ApiError } from '@/shared/services/http'
-import { channelApiByType } from '@/api/channels'
+import { channelApiByType } from '@/features/channels'
+import { useLoginSetup } from '@/app/useLoginSetup'
 
 export const MAX_AUTH_ATTEMPTS = 5
 
 export function useAuthFlow(notify: (message: string, type: 'success' | 'error' | 'warning' | 'info') => void) {
   const authStore = useAuthStore()
+  const loginSetup = useLoginSetup()
   const channelStore = useChannelStore()
   const dialogStore = useDialogStore()
   const availability = useModelAvailabilityStore()
@@ -56,16 +58,16 @@ export function useAuthFlow(notify: (message: string, type: 'success' | 'error' 
         try {
           authStore.rejectAuthentication(automatic, MAX_AUTH_ATTEMPTS)
         } catch (storageError) {
-          authStore.setAuthError('访问密钥验证失败；' + (storageError instanceof Error ? storageError.message : String(storageError)))
+          authStore.setAuthError('浏览器密码验证失败；' + (storageError instanceof Error ? storageError.message : String(storageError)))
           return false
         }
         if (authStore.authAttempts >= MAX_AUTH_ATTEMPTS) {
           authStore.setAuthError('认证尝试次数过多，请在 5 分钟后重试')
         } else {
-          authStore.setAuthError(automatic ? '保存的访问密钥已失效，请重新输入' : '访问密钥验证失败（剩余 ' + (MAX_AUTH_ATTEMPTS - authStore.authAttempts) + ' 次）')
+          authStore.setAuthError(automatic ? '保存的浏览器密码已失效，请重新输入' : '浏览器密码验证失败（剩余 ' + (MAX_AUTH_ATTEMPTS - authStore.authAttempts) + ' 次）')
         }
       } else {
-        authStore.setAuthError('无法验证访问密钥：' + (error instanceof Error ? error.message : String(error)))
+        authStore.setAuthError('无法验证浏览器密码：' + (error instanceof Error ? error.message : String(error)))
       }
       return false
     } finally {
@@ -78,16 +80,22 @@ export function useAuthFlow(notify: (message: string, type: 'success' | 'error' 
   }
 
   async function autoAuthenticate() {
-    if (authStore.apiKey) return verify(authStore.apiKey, true)
-    if (!authStore.authError) authStore.setAuthError('请输入访问密钥以继续')
-    authStore.setAutoAuthenticating(false)
-    authStore.setInitialized(true)
+    authStore.setAutoAuthenticating(true)
+    try {
+      await loginSetup.refreshStatus()
+      if (!loginSetup.setupRequired.value && authStore.apiKey) return await verify(authStore.apiKey, true)
+    } catch (error) {
+      authStore.setAuthError('无法读取登录状态：' + (error instanceof Error ? error.message : String(error)))
+    } finally {
+      authStore.setAutoAuthenticating(false)
+      authStore.setInitialized(true)
+    }
     return false
   }
   async function handleAuthSubmit() {
     if (authStore.authLoading) return
-    const key = authStore.authKeyInput.trim()
-    if (!key) { authStore.setAuthError('请输入访问密钥'); return }
+    const key = authStore.authKeyInput
+    if (!key) { authStore.setAuthError(loginSetup.setupRequired.value ? '请输入代理 API 密钥' : '请输入浏览器密码'); return }
     const remaining = authStore.lockoutSeconds()
     if (remaining) { authStore.setAuthError('认证尝试次数过多，请在 ' + remaining + ' 秒后重试'); return }
     try {
@@ -96,7 +104,24 @@ export function useAuthFlow(notify: (message: string, type: 'success' | 'error' 
       authStore.setAuthError(error instanceof Error ? error.message : String(error))
       return
     }
-    await verify(key, false)
+    authStore.setAuthLoading(true)
+    authStore.setAuthError('')
+    try {
+      await loginSetup.refreshStatus()
+      if (loginSetup.setupRequired.value) {
+        const loginKey = await loginSetup.setup(key)
+        if (loginKey) {
+          authStore.setAuthKeyInput(loginKey)
+          await verify(loginKey, false)
+        }
+      } else {
+        await verify(key, false)
+      }
+    } catch (error) {
+      authStore.setAuthError(error instanceof Error ? error.message : String(error))
+    } finally {
+      authStore.setAuthLoading(false)
+    }
   }
   function handleLogout() {
     authStore.clearAuth()
@@ -104,5 +129,6 @@ export function useAuthFlow(notify: (message: string, type: 'success' | 'error' 
     authStore.setInitialized(true)
     notify('已注销', 'info')
   }
-  return { isAuthenticated, showAuthDialog, autoAuthenticate, handleAuthSubmit, handleLogout }
+  return { isAuthenticated, showAuthDialog, autoAuthenticate, handleAuthSubmit, handleLogout,
+    setupRequired: loginSetup.setupRequired, accessKeyRequired: loginSetup.accessKeyRequired, loginKeyRequired: loginSetup.loginKeyRequired, newLoginKey: loginSetup.newLoginKey, confirmLoginKey: loginSetup.confirmLoginKey }
 }

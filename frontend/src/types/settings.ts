@@ -149,8 +149,6 @@ export function clientIdentityLabel(identity: ClientDisguiseIdentity): string {
 export interface ClientDisguiseStatus {
   /** 各入口协议当前选择的身份 */
   identitiesByProtocol: Record<ClientDisguiseProtocol, ClientDisguiseIdentity>
-  claudeCodeDisguiseEnabled: boolean
-  codexDisguiseEnabled: boolean
   effectiveClaudeVersion: string
   effectiveCodexVersion: string
   effectiveAntigravityVersion: string
@@ -196,9 +194,6 @@ export interface ContentSafetySettings {
   }
   credential: {
     enabled: boolean
-    userInputMode: ContentSafetyMode
-    toolResultMode: Exclude<ContentSafetyMode, 'mask'>
-    toolArgumentMode: Exclude<ContentSafetyMode, 'mask'>
     enabledRules: CredentialRule[]
   }
   dangerousCmd: {

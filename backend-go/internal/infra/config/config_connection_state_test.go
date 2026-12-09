@@ -73,7 +73,7 @@ func TestDisabledConnections_ManagementUpdatePersists(t *testing.T) {
 		t.Fatal("禁用状态未持久化")
 	}
 	dto := ChannelToDTO(channel, 0)
-	if !reflect.DeepEqual(dto["disabledBaseUrls"], []string{address}) || !reflect.DeepEqual(dto["disabledApiKeys"], []string{"k1"}) {
+	if !reflect.DeepEqual(dto.DisabledBaseURLs, []string{address}) || !reflect.DeepEqual(dto.DisabledAPIKeys, []string{"k1"}) {
 		t.Fatal("管理响应遗漏禁用状态")
 	}
 	_, err = cm.UpdateChannel("messages", 0, UpstreamUpdate{UpstreamUpdateIdentity: UpstreamUpdateIdentity{

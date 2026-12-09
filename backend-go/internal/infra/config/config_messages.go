@@ -1,18 +1,31 @@
 package config
 
-import "log"
+import (
+	"log"
+	"slices"
+)
 
 // ConsumePromotionCount 消费促销请求次数（多 kind 共享方法）
 func (cm *ConfigManager) ConsumePromotionCount(channelIndex int, channelType string) {
 	cm.mu.Lock()
 	defer cm.mu.Unlock()
 
-	cs, err := cm.config.channelSetFor(channelType)
+	candidate := cm.config
+	cs, err := candidate.channelSetFor(channelType)
 	if err != nil {
 		log.Printf("[Config-Promotion] 消费促销次数失败: %v", err)
 		return
 	}
-	consumePromotionOp(*cs.upstreams, channelIndex, channelType)
+	// 只复制促销所属列表，保持其他已发布配置共享且只读。
+	list := *cs.upstreams
+	if channelIndex < 0 || channelIndex >= len(list) || list[channelIndex].PromotionCount <= 0 || !IsChannelInPromotion(&list[channelIndex]) {
+		return
+	}
+	*cs.upstreams = slices.Clone(list)
+	if consumePromotionOp(*cs.upstreams, channelIndex, channelType) {
+		cm.config = candidate
+		cm.publishReadSnapshotLocked()
+	}
 }
 
 // 按次数促销属于进程运行态。混合限制也整体结束，避免重启后变成仅按时间促销。

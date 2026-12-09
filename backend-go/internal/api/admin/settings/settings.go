@@ -163,8 +163,6 @@ func GetClientDisguise(cfgManager *config.ConfigManager, syncer *clients.Disguis
 		identities := cfgManager.ClientDisguiseByProtocolSnapshot()
 		c.JSON(http.StatusOK, gin.H{
 			"identitiesByProtocol":        identities,
-			"claudeCodeDisguiseEnabled":   identities["messages"] == config.ClientDisguiseClaudeCode,
-			"codexDisguiseEnabled":        identities["responses"] == config.ClientDisguiseCodex,
 			"effectiveClaudeVersion":      effClaude,
 			"effectiveCodexVersion":       effCodex,
 			"effectiveAntigravityVersion": effAntigravity,

@@ -29,7 +29,7 @@ func TestChatMessages_UpdatesOnlyReturnedWhenRefreshRequested(t *testing.T) {
 		require.NoError(t, err)
 	}
 	router := gin.New()
-	registerForTest(t, router.Group("/api", middleware.AdminAuthMiddleware(&config.EnvConfig{ProxyAccessKey: "test-admin"})), nil, store, config.DefaultInsightsSettings())
+	registerForTest(t, router.Group("/api", middleware.AdminAuthMiddleware(&config.EnvConfig{ProxyLoginKey: "test-admin"})), nil, store, config.DefaultInsightsSettings())
 	get := func(query string) string {
 		request := httptest.NewRequest(http.MethodGet, "/api/insights/chat/messages?"+query, nil)
 		request.Header.Set("x-api-key", "test-admin")
@@ -53,7 +53,7 @@ func TestSessionHead_ReportsExistenceWithoutLoadingTurns(t *testing.T) {
 	_, err = db.Exec(`INSERT INTO sessions(session_key, subagent) VALUES('chat:ok', 0), ('chat:sub', 1)`)
 	require.NoError(t, err)
 	router := gin.New()
-	registerForTest(t, router.Group("/api", middleware.AdminAuthMiddleware(&config.EnvConfig{ProxyAccessKey: "test-admin"})), nil, store, config.DefaultInsightsSettings())
+	registerForTest(t, router.Group("/api", middleware.AdminAuthMiddleware(&config.EnvConfig{ProxyLoginKey: "test-admin"})), nil, store, config.DefaultInsightsSettings())
 	head := func(key string) int {
 		request := httptest.NewRequest(http.MethodHead, "/api/insights/sessions/"+base64.RawURLEncoding.EncodeToString([]byte(key)), nil)
 		request.Header.Set("x-api-key", "test-admin")

@@ -5,6 +5,15 @@ import (
 	"strings"
 )
 
+// ForBaseURL 绑定一次 URL×Key 候选的地址；字段集合仍是只读视图。
+// 清除备用地址，避免候选失效后由 GetEffectiveBaseURL 悄悄跳到另一身份。
+// 需要修改嵌套配置的请求构建方必须先 Clone。
+func (u UpstreamConfig) ForBaseURL(address string) UpstreamConfig {
+	u.BaseURL = address
+	u.BaseURLs = nil
+	return u
+}
+
 // GetConfiguredBaseURLs 返回包括禁用项的完整配置，供校验及管理使用。
 func (u *UpstreamConfig) GetConfiguredBaseURLs() []string {
 	if len(u.BaseURLs) > 0 {
@@ -67,6 +76,13 @@ func (u *UpstreamConfig) normalizeConnectionState() {
 	}
 	u.DisabledBaseURLs = disabledURLs
 	u.DisabledAPIKeys = connectionSubset(u.DisabledAPIKeys, u.APIKeys)
+	names := make(map[string]string)
+	for _, key := range u.APIKeys {
+		if name := strings.TrimSpace(u.APIKeyNames[key]); name != "" {
+			names[key] = name
+		}
+	}
+	u.APIKeyNames = names
 }
 
 func connectionSubset(values, configured []string) []string {

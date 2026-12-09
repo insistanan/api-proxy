@@ -9,6 +9,7 @@ import (
 
 // TextRequest.ReasoningEffort 为空时由装配层使用 high，与对话分析和群聊任务保持一致。
 type TextRequest struct {
+	Routing                                                          MemberRouting
 	Model, System, Input, APIType, SessionKey, ReasoningEffort, Kind string
 	TimeoutSecs, MaxTokens                                           int
 }

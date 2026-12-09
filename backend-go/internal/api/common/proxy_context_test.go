@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/orchestration/scheduler"
+	"insistanan/api-proxy/internal/proxycore"
 )
 
 func TestRunProxyRequest_AuthenticatesBeforeParsing(t *testing.T) {
@@ -19,9 +20,9 @@ func TestRunProxyRequest_AuthenticatesBeforeParsing(t *testing.T) {
 			parsed := false
 			router := gin.New()
 			router.POST("/v1/messages", func(c *gin.Context) {
-				RunProxyRequest(c, &config.EnvConfig{ProxyAccessKey: "expected", MaxRequestBodySize: 1024}, nil, nil, ProtocolSpec{
+				RunProxyRequest(c, &config.EnvConfig{ProxyAccessKey: "expected", MaxRequestBodySize: 1024}, nil, nil, proxycore.ProtocolSpec{
 					Kind: scheduler.ChannelKindMessages,
-					ParseRequest: func(c *gin.Context, body []byte) (string, bool, []string, bool) {
+					ParseRequest: func(c *proxycore.ProxyContext, body []byte) (string, bool, []string, bool) {
 						parsed = true
 						require.JSONEq(t, `{"model":"test"}`, string(body))
 						c.JSON(http.StatusBadRequest, gin.H{"error": "stop after parsing"})
@@ -60,4 +61,44 @@ func TestSafetyContext_UsesCurrentCoreRequest(t *testing.T) {
 	cancel()
 	require.ErrorIs(t, binding.RequestContext().Err(), context.Canceled)
 	require.Same(t, core, binding)
+}
+
+func TestProxyContext_PreservesCoreRequestUntilHTTPDelivery(t *testing.T) {
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+	original := c.Request
+	core := ProxyContext(c)
+	ctx, cancel := context.WithCancel(core.Request.Context())
+	defer cancel()
+	updated := core.Request.WithContext(ctx)
+	core.Request = updated
+	require.Same(t, core, ProxyContext(c))
+	require.Same(t, updated, core.Request)
+	require.Same(t, original, c.Request)
+	require.Same(t, c, HTTPContext(core))
+	require.Same(t, updated, c.Request)
+	cancel()
+	require.ErrorIs(t, c.Request.Context().Err(), context.Canceled)
+}
+
+func TestReplaceHTTPRequest_PreservesHTTPLifecycle(t *testing.T) {
+	for _, initialized := range []bool{false, true} {
+		t.Run(map[bool]string{false: "before_core", true: "after_core"}[initialized], func(t *testing.T) {
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/images/generations", nil)
+			if initialized {
+				ProxyContext(c)
+			}
+			ctx, cancel := context.WithCancel(c.Request.Context())
+			defer cancel()
+			updated := c.Request.WithContext(ctx)
+			ReplaceHTTPRequest(c, updated)
+			core := ProxyContext(c)
+			require.Same(t, updated, core.Request)
+			HTTPContext(core)
+			require.Same(t, updated, c.Request)
+			cancel()
+			require.ErrorIs(t, core.RequestContext().Err(), context.Canceled)
+		})
+	}
 }

@@ -24,9 +24,6 @@ export const defaultContentSafety = (): ContentSafetySettings => ({
   },
   credential: {
     enabled: false,
-    userInputMode: 'block',
-    toolResultMode: 'block',
-    toolArgumentMode: 'block',
     enabledRules: []
   },
   dangerousCmd: {
@@ -74,7 +71,7 @@ export const normalizeContentSafety = (
   return {
     enabled: settings.enabled,
     sensitiveData: {
-      mode: settings.sensitiveData?.mode === 'mask' ? 'mask' : 'block'
+      mode: legacyAPIKey ? 'mask' : settings.sensitiveData?.mode === 'mask' ? 'mask' : 'block'
     },
     sensitiveWord: {
       ...defaults.sensitiveWord,
@@ -95,9 +92,6 @@ export const normalizeContentSafety = (
       ...defaults.credential,
       ...(credential || {}),
       enabled: credential?.enabled ?? (legacyAPIKey && Boolean(sensitiveInfo?.enabled)),
-      userInputMode: credential?.userInputMode ?? (legacyAPIKey ? 'mask' : defaults.credential.userInputMode),
-      toolResultMode: credential?.toolResultMode ?? defaults.credential.toolResultMode,
-      toolArgumentMode: credential?.toolArgumentMode ?? defaults.credential.toolArgumentMode,
       enabledRules: Array.isArray(credential?.enabledRules)
         ? [...credential.enabledRules]
         : legacyAPIKey

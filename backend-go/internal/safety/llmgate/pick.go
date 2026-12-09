@@ -30,6 +30,7 @@ var preferredKinds = []scheduler.ChannelKind{
 // ChannelOption 只返回审批设置所需的公开字段，不向页面暴露渠道密钥。
 type ChannelOption struct {
 	Kind         string   `json:"kind"`
+	Status       string   `json:"status"`
 	Builtin      bool     `json:"builtin"`
 	SharedKey    string   `json:"sharedKey"`
 	ID           string   `json:"id"`
@@ -43,6 +44,15 @@ type ChannelOption struct {
 // ChannelOptions 独立列出审批候选，避免受助手所选模型或助手配置影响。
 // 没有默认模型的渠道仍可列出，由审批页显式指定模型；探测许可立即中性释放。
 func (c *Caller) ChannelOptions(ctx context.Context) ([]ChannelOption, error) {
+	return c.channelOptions(ctx, false)
+}
+
+// TextChannelOptions 保留四种文本入口各自的身份，供协议、分组联动选择。
+func (c *Caller) TextChannelOptions(ctx context.Context) ([]ChannelOption, error) {
+	return c.channelOptions(ctx, true)
+}
+
+func (c *Caller) channelOptions(ctx context.Context, textOnly bool) ([]ChannelOption, error) {
 	if c == nil || c.CfgManager == nil {
 		return nil, fmt.Errorf("审批调用器未初始化")
 	}
@@ -60,6 +70,9 @@ func (c *Caller) ChannelOptions(ctx context.Context) ([]ChannelOption, error) {
 	options := make([]ChannelOption, 0)
 	shared := make(map[string]bool)
 	for _, group := range groups {
+		if textOnly && group.kind == scheduler.ChannelKindDecisions {
+			continue
+		}
 		for index := range group.upstreams {
 			if err := ctx.Err(); err != nil {
 				return nil, err
@@ -78,12 +91,19 @@ func (c *Caller) ChannelOptions(ctx context.Context) ([]ChannelOption, error) {
 			sharedKey := ""
 			if upstream.BuiltinProvider == "kilo" {
 				sharedKey = "kilo"
-				if shared[sharedKey] {
+				if shared[sharedKey] && !textOnly {
 					continue
 				}
 				shared[sharedKey] = true
 			}
 			modelIDs := config.ConfiguredModelOptions(upstream)
+			defaultModel := upstream.DefaultModel
+			if textOnly {
+				modelIDs = actualModelOptions(upstream)
+				if upstream.BuiltinProvider != "" {
+					defaultModel = config.FreeModelID
+				}
+			}
 			poolName := upstream.PoolID
 			for _, pool := range c.CfgManager.GetChannelPools(string(group.kind)) {
 				if pool.ID == upstream.PoolID {
@@ -91,10 +111,34 @@ func (c *Caller) ChannelOptions(ctx context.Context) ([]ChannelOption, error) {
 					break
 				}
 			}
-			options = append(options, ChannelOption{Kind: string(group.kind), Builtin: upstream.BuiltinProvider != "", SharedKey: sharedKey, ID: upstream.ID, Name: upstream.Name, PoolID: upstream.PoolID, PoolName: poolName, DefaultModel: upstream.DefaultModel, Models: modelIDs})
+			options = append(options, ChannelOption{Kind: string(group.kind), Status: config.GetChannelStatus(upstream), Builtin: upstream.BuiltinProvider != "", SharedKey: sharedKey, ID: upstream.ID, Name: upstream.Name, PoolID: upstream.PoolID, PoolName: poolName, DefaultModel: defaultModel, Models: modelIDs})
 		}
 	}
 	return options, nil
+}
+
+func actualModelOptions(upstream *config.UpstreamConfig) []string {
+	models := make(map[string]bool)
+	if upstream.DefaultModel != "" {
+		models[upstream.DefaultModel] = true
+	}
+	for source, targets := range upstream.ModelMapping {
+		if upstream.BuiltinProvider != "" {
+			models[source] = true
+			continue
+		}
+		for _, target := range targets {
+			if target != "" {
+				models[target] = true
+			}
+		}
+	}
+	options := make([]string, 0, len(models))
+	for model := range models {
+		options = append(options, model)
+	}
+	sort.Strings(options)
+	return options
 }
 
 // SelectedChannel 描述一次内部调用选中的渠道。
@@ -148,13 +192,27 @@ func pickChannelForProtocol(ctx context.Context, cfgManager *config.ConfigManage
 }
 
 func pickChannelForKinds(ctx context.Context, cfgManager *config.ConfigManager, channelScheduler *scheduler.ChannelScheduler, channelID, model string, failedChannels map[scheduler.ChannelKind]map[int]bool, kinds []scheduler.ChannelKind) (*SelectedChannel, error) {
+	return pickChannelForScope(ctx, cfgManager, channelScheduler, channelID, model, failedChannels, kinds, "")
+}
+
+func pickChannelForScope(ctx context.Context, cfgManager *config.ConfigManager, channelScheduler *scheduler.ChannelScheduler, channelID, model string, failedChannels map[scheduler.ChannelKind]map[int]bool, kinds []scheduler.ChannelKind, poolID string) (*SelectedChannel, error) {
 	channelID = strings.TrimSpace(channelID)
 	model = strings.TrimSpace(model)
 	if channelID != "" {
-		return pickByID(cfgManager, channelScheduler, channelID, model, kinds)
+		selected, err := pickByID(cfgManager, channelScheduler, channelID, model, kinds)
+		if err == nil && poolID != "" && selected.Upstream.PoolID != poolID {
+			if selected.Permit != nil {
+				selected.Permit.Release()
+			}
+			return nil, fmt.Errorf("指定渠道不属于分组 %q", poolID)
+		}
+		return selected, err
 	}
 	if channelScheduler != nil && model != "" {
-		return pickByOrchestration(ctx, channelScheduler, model, failedChannels, kinds)
+		return pickByOrchestration(ctx, channelScheduler, model, failedChannels, kinds, poolID)
+	}
+	if poolID != "" {
+		return nil, fmt.Errorf("指定分组选渠需要调度器和模型")
 	}
 	for _, kind := range kinds {
 		var kindFailed map[int]bool
@@ -180,7 +238,7 @@ func pickChannelForKinds(ctx context.Context, cfgManager *config.ConfigManager, 
 // 内部调用结束时以 Circuit 记账（Success/Failure/Neutral）释放——真实调用
 // 见 Caller.callOnChannel，探测见 Caller.PreviewChannel；漏记会把渠道卡死在
 // HalfOpen，表现为"状态栏显示该渠道、实际请求却选不中它"。
-func pickByOrchestration(ctx context.Context, channelScheduler *scheduler.ChannelScheduler, model string, failedChannels map[scheduler.ChannelKind]map[int]bool, kinds []scheduler.ChannelKind) (*SelectedChannel, error) {
+func pickByOrchestration(ctx context.Context, channelScheduler *scheduler.ChannelScheduler, model string, failedChannels map[scheduler.ChannelKind]map[int]bool, kinds []scheduler.ChannelKind, poolID string) (*SelectedChannel, error) {
 	var lastErr error
 	for _, kind := range kinds {
 		// 组内排除集：入参 failedChannels（跨渠道重试）+ 本轮模型过滤排除，
@@ -192,7 +250,13 @@ func pickByOrchestration(ctx context.Context, channelScheduler *scheduler.Channe
 			}
 		}
 		for {
-			result, err := channelScheduler.SelectChannel(ctx, "", excluded, kind, model)
+			var result *scheduler.SelectionResult
+			var err error
+			if poolID != "" {
+				result, err = channelScheduler.SelectChannelInPool(ctx, excluded, kind, model, poolID)
+			} else {
+				result, err = channelScheduler.SelectChannel(ctx, "", excluded, kind, model)
+			}
 			if err != nil {
 				lastErr = err
 				break

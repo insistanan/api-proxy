@@ -25,7 +25,7 @@ func TestClearRoutes_RequireAdminExactConfirmationAndIdleTasks(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, db.Close()) })
 	router := gin.New()
-	registerForTest(t, router.Group("/api", middleware.AdminAuthMiddleware(&config.EnvConfig{ProxyAccessKey: "test-admin"})), nil, store, config.DefaultInsightsSettings())
+	registerForTest(t, router.Group("/api", middleware.AdminAuthMiddleware(&config.EnvConfig{ProxyLoginKey: "test-admin"})), nil, store, config.DefaultInsightsSettings())
 	request := func(path, body, key string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")

@@ -33,6 +33,7 @@ type runProxyTestEnv struct {
 	envCfg           *config.EnvConfig
 	cfgManager       *config.ConfigManager
 	channelScheduler *scheduler.ChannelScheduler
+	services         Services
 }
 
 func TestRunProxyRequestFiltersPrivateParams(t *testing.T) {
@@ -222,6 +223,7 @@ func TestRunProxyRequestTracksBranchesWithinOneConversation(t *testing.T) {
 	registry := conversation.NewRegistry()
 	t.Cleanup(func() { registry.Stop() })
 	env.channelScheduler.SetConversationRegistry(registry)
+	env.services.Conversations = registry
 	server := newRecordingUpstreamServer(t, nil)
 	addTestUpstream(t, env, "branch-channel", server.URL(), "key-a")
 	upstreams, _, err := env.cfgManager.GetChannelConfig("messages")
@@ -259,6 +261,7 @@ func TestRunProxyRequestTracksBranchesWithinOneConversation(t *testing.T) {
 		c.Request.Header.Set("Authorization", "Bearer test-access-key")
 		c.Request.Header.Set("Session-Id", "shared-session")
 		c.Request.Header.Set("Thread-Id", thread)
+		c.Services = env.services
 		RunProxyRequest(c, env.envCfg, env.cfgManager, env.channelScheduler, spec)
 		if response.Code != http.StatusOK {
 			t.Errorf("分支 %s 请求失败: %d %s", thread, response.Code, response.Body.String())
@@ -375,6 +378,7 @@ func performRunProxyRequest(t *testing.T, env *runProxyTestEnv, spec ProtocolSpe
 	httpContext.Request = req
 	middleware.ProxyAuthMiddleware(env.envCfg)(httpContext)
 	if !httpContext.IsAborted() {
+		c.Services = env.services
 		RunProxyRequest(c, env.envCfg, env.cfgManager, env.channelScheduler, spec)
 	}
 	return w
@@ -462,6 +466,7 @@ func TestRunProxyRequest_ManualBindingKeepsTheSelectedChannel(t *testing.T) {
 			registry := conversation.NewRegistry()
 			t.Cleanup(func() { registry.Stop() })
 			env.channelScheduler.SetConversationRegistry(registry)
+			env.services.Conversations = registry
 			server := newRecordingUpstreamServer(t, nil)
 			addTestUpstream(t, env, "bound", server.URL(), "bound-key")
 			addTestUpstream(t, env, "default", server.URL(), "default-key")
@@ -648,6 +653,7 @@ func TestRunProxyRequestQuickTestBypassesModelMappingAndDefaultModel(t *testing.
 	req.Header.Set("Authorization", "Bearer test-access-key")
 	req.Header.Set("X-Proxy-Purpose", "quick_test")
 	c.Request = req
+	c.Services = env.services
 	RunProxyRequest(c, env.envCfg, env.cfgManager, env.channelScheduler, spec)
 	if wHeader.Code != http.StatusOK {
 		t.Fatalf("请求头快捷测试期望 200，实际 %d，响应体: %s", wHeader.Code, wHeader.Body.String())

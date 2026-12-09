@@ -125,11 +125,13 @@ func TestResponsesToolArgumentsUseLatestSnapshot(t *testing.T) {
 
 func TestGeminiShadowUsesConversationCredentialAndMappedModel(t *testing.T) {
 	upstream := &config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{ServiceType: "gemini", BaseURL: "https://example.test"}, UpstreamModelRouting: config.UpstreamModelRouting{DefaultModel: "model-a"}}
-	input := RequestInput{Ctx: context.Background(), ConversationID: t.Name(), Body: []byte(`{"model":"client","max_tokens":2048,"messages":[{"role":"assistant","content":"answer"}]}`)}
+	store := NewGeminiShadowStore(nil)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	input := RequestInput{Ctx: context.Background(), GeminiShadows: store, ConversationID: t.Name(), Body: []byte(`{"model":"client","max_tokens":2048,"messages":[{"role":"assistant","content":"answer"}]}`)}
 	owner := &GeminiProvider{}
 	_, err := owner.BuildRequest(input, upstream, "key-a")
 	require.NoError(t, err)
-	require.NoError(t, defaultGeminiShadowStore.Record(input.Ctx, owner.shadowProviderID, owner.shadowSessionID, GeminiShadowTurn{AssistantContent: map[string]interface{}{"parts": []interface{}{map[string]interface{}{"text": "answer", "thoughtSignature": "signed"}}}}))
+	require.NoError(t, store.Record(input.Ctx, owner.shadowProviderID, owner.shadowSessionID, GeminiShadowTurn{AssistantContent: map[string]interface{}{"parts": []interface{}{map[string]interface{}{"text": "answer", "thoughtSignature": "signed"}}}}))
 	for _, tc := range []struct {
 		name, key, model, conversation string
 		strip, signed                  bool

@@ -56,13 +56,11 @@ export function useRoutingModes(notify: (message: string, type: ToastType) => vo
   const loadClientDisguise = async () => {
     try {
       const status = await settingsApi.getClientDisguise()
-      if (status.identitiesByProtocol) {
-        for (const protocol of CLIENT_DISGUISE_PROTOCOLS) {
-          preferencesStore.setClientDisguise(protocol, status.identitiesByProtocol[protocol] ?? 'off')
-        }
-      } else {
-        preferencesStore.setClientDisguise('messages', status.claudeCodeDisguiseEnabled ? 'claude-code' : 'off')
-        preferencesStore.setClientDisguise('responses', status.codexDisguiseEnabled ? 'codex' : 'off')
+      if (CLIENT_DISGUISE_PROTOCOLS.some(protocol => !status.identitiesByProtocol?.[protocol])) {
+        throw new Error('服务端未返回完整的协议身份状态')
+      }
+      for (const protocol of CLIENT_DISGUISE_PROTOCOLS) {
+        preferencesStore.setClientDisguise(protocol, status.identitiesByProtocol[protocol])
       }
       disguiseUnknown.value = false
     } catch (error) {

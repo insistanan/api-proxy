@@ -19,7 +19,7 @@
 | `clients/` | 客户端配置、工具版本探测、伪装同步与插件任务 |
 | `management/` | 管理支撑：`channelcrud`、`modelcatalog`、`modelfingerprint`、`modelsuggestions`、`forest`；`promptlibrary` 负责常用提示词存储与批量导入 |
 | `insights/` | 本机/网关素材抽取、复盘、画像、群聊循环与提示词 |
-| `orchestration/` | `scheduler`、`circuit`、`cachekeepalive`、`proxy`、`urlhealth` |
+| `orchestration/` | `scheduler`、`circuit`、`cachekeepalive`、`urlhealth` |
 | `protocol/` | `converters`、`providers`、`prompt`、`sse`、`contract`、`schema`、`codec`、`items`、`tokenusage`、`visionmedia`、`types` |
 | `safety/` | `sensitive`、`llmgate`、`pipeline`、`bodyfilter`、`mediasanitizer`、`visionlayer`、`imagecompress` |
 | `dialogue/` | `session`、`conversation`、`prompt/rectifier`、`dialogue/internal/syncstate` |
@@ -31,7 +31,7 @@
 | 子包 | 职责 |
 |---|---|
 | `api/messages`、`api/responses`、`api/chat`、`api/gemini`、`api/images` | 五类编排协议入口 |
-| `api/embeddings`、`api/decisions` | 原样透传入口 |
+| `api/embeddings`、`api/decisions` | 保持原生协议的转发入口（按渠道配置改写指定字段） |
 | `api/admin/` | 分域管理接口（`conversations`、`extensions`、`forest`、`insights`、`logs`、`promptlibrary`、`security`、`settings`、`usage`、`shared`） |
 | `api/channels`、`api/modelapi` | 渠道（含 `api/channels/crud`）与模型目录接口 |
 | `api/clients` | 客户端配置、提示词、MCP、本机会话、插件、Skills 与翻译接口 |

@@ -108,9 +108,7 @@ func (cm *ConfigManager) ResolveUpstreamProxyURL(upstream *UpstreamConfig) (stri
 		}
 		return strings.TrimSpace(upstream.ProxyURL), nil
 	case ProxyModeInherit:
-		cm.mu.RLock()
-		network := cm.config.Settings.Network
-		cm.mu.RUnlock()
+		network := cm.readSnapshot().config.Settings.Network
 		// 全局代理开关未启用时按直连处理，避免残留的代理地址强制走代理
 		if !network.UpstreamProxyEnabled {
 			return "", nil
@@ -126,16 +124,14 @@ func (cm *ConfigManager) ResolveUpstreamProxyURL(upstream *UpstreamConfig) (stri
 }
 
 func (cm *ConfigManager) GetSettings() SettingsConfig {
-	cm.mu.RLock()
-	defer cm.mu.RUnlock()
-	return cloneSettingsConfig(cm.config.Settings)
+	snapshot := cm.readSnapshot()
+	return cloneSettingsConfig(snapshot.config.Settings)
 }
 
 // GetContentSafetyConfig 只复制安全策略，避免请求检查复制无关的提示词设置。
 func (cm *ConfigManager) GetContentSafetyConfig() ContentSafetyConfig {
-	cm.mu.RLock()
-	defer cm.mu.RUnlock()
-	return cloneContentSafetyConfig(cm.config.Settings.ContentSafety)
+	snapshot := cm.readSnapshot()
+	return cloneContentSafetyConfig(snapshot.config.Settings.ContentSafety)
 }
 
 // UpdateSettings 原子更新可由管理界面维护的全部全局设置。
@@ -281,15 +277,6 @@ func ValidateContentSafetyConfig(settings ContentSafetyConfig) error {
 		return err
 	}
 	if err := validateEnabledRuleSelection("凭据", settings.Credential.Enabled, settings.Credential.EnabledRules); err != nil {
-		return err
-	}
-	if err := validateSafetyMode("凭据用户输入", settings.Credential.UserInputMode, true); err != nil {
-		return err
-	}
-	if err := validateSafetyMode("凭据工具结果", settings.Credential.ToolResultMode, false); err != nil {
-		return err
-	}
-	if err := validateSafetyMode("凭据工具参数", settings.Credential.ToolArgumentMode, false); err != nil {
 		return err
 	}
 	if err := validateRuleSelection(

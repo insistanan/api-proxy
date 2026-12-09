@@ -2,10 +2,13 @@ package proxycore
 
 import (
 	"context"
+	"insistanan/api-proxy/internal/dialogue/conversation"
 	"insistanan/api-proxy/internal/orchestration/cachekeepalive"
 	"insistanan/api-proxy/internal/protocol/contract"
+	"insistanan/api-proxy/internal/protocol/providers"
 	"insistanan/api-proxy/internal/safety/pipeline"
 	"insistanan/api-proxy/internal/storage/logger"
+	"insistanan/api-proxy/internal/storage/metrics"
 	"net/http"
 	"time"
 )
@@ -23,7 +26,6 @@ type ResponsePort interface {
 // RequestState 显式保存同一请求及全部候选共享的状态。
 type RequestState struct {
 	RequestID, ConversationID, BranchKey string
-	ClaudeCodeDisguise, CodexDisguise    bool
 	Compaction                           contract.CompactionRequest
 	compactionSource                     *compactionSourceTarget
 	lifecycle                            *logger.RequestLifecycle
@@ -32,12 +34,22 @@ type RequestState struct {
 	keepalive                            *cachekeepalive.Turn
 }
 
+// Services 由装配层提供；请求编排不通过调度器定位会话、日志和保活任务。
+// 生命周期由应用拥有，字段在路由注册后保持不变。
+type Services struct {
+	Conversations  *conversation.Registry
+	RequestLogs    *metrics.RequestLogStore
+	CacheKeepalive *cachekeepalive.Manager
+	GeminiShadows  *providers.GeminiShadowStore
+}
+
 // ProxyContext 是已经通过入口鉴权的请求，不持有 HTTP 框架上下文。
 type ProxyContext struct {
 	*pipeline.RequestBinding
-	Request *http.Request
-	Writer  ResponsePort
-	State   RequestState
+	Request  *http.Request
+	Writer   ResponsePort
+	State    RequestState
+	Services Services
 }
 
 func NewProxyContext(request *http.Request, output ResponsePort) *ProxyContext {

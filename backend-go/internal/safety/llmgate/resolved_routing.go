@@ -11,14 +11,14 @@ import (
 // 已知入口池的自动选渠复用普通分组与兜底路由，实际模型不必在渠道中重复登记。
 // 未指定入口池的通用内部调用仍须按模型配置限制跨池候选。
 func (c *Caller) restrictResolvedModelChannels(channelID string, prompt *Prompt) error {
-	if !prompt.ResolvedModel {
+	if prompt.ModelMode != ModelResolved {
 		return nil
 	}
 	model := strings.TrimSpace(prompt.Model)
 	if model == "" {
 		return fmt.Errorf("内部调用缺少实际模型")
 	}
-	if prompt.ChannelKind != "" && channelID == "" {
+	if prompt.ChannelKind != "" && (channelID == "" || prompt.AllowUnlistedModel) {
 		return nil
 	}
 	kinds, err := protocolKinds(prompt.Protocol)

@@ -11,9 +11,7 @@ type UpstreamAdmissionState struct {
 }
 
 func (cm *ConfigManager) ChannelAdmission(upstream *UpstreamConfig) []UpstreamAdmissionState {
-	cm.mu.RLock()
-	controller := cm.admission
-	cm.mu.RUnlock()
+	controller := cm.readSnapshot().admission
 	result := make([]UpstreamAdmissionState, 0)
 	if controller == nil {
 		return result

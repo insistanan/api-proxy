@@ -189,6 +189,7 @@ func (cm *ConfigManager) finishHistoricalKeysLocked() error {
 	err = atomicfile.Write(cm.configFile, data, atomicfile.Options{TempPrefix: ".config-", Mode: 0600})
 	if err == nil || atomicfile.IsCommitted(err) {
 		cm.config.HistoricalKeysPending = false
+		cm.publishReadSnapshotLocked()
 		cm.persistedDigest = configDigest(data)
 	}
 	return err

@@ -1,10 +1,4 @@
-// Package proxy 管理候选重试状态和错误分类，这些逻辑不依赖 HTTP 框架。
-//
-// proxycore 调用本包记录 BaseURL 和 API Key 候选的失败情况、同一候选的重试次数，
-// 并判断请求是否由客户端取消。HTTP 请求、渠道许可和结果记录仍由 proxycore 负责。
-//
-// 依赖约束（go_test 静态断言）：不导入 gin、internal/api、SQLite 驱动。
-package proxy
+package proxycore
 
 import (
 	"context"
@@ -13,31 +7,31 @@ import (
 	"insistanan/api-proxy/internal/protocol/types"
 )
 
-// CandidateRetryState 保存一个 BaseURL 下的失败 Key 和同候选重试次数。
+// candidateRetryState 保存一个 BaseURL 下的失败 Key 和同候选重试次数。
 // 每进入一个 BaseURL 都要创建新实例，避免上一轮失败状态影响后续候选。
-type CandidateRetryState struct {
+type candidateRetryState struct {
 	failedKeys           map[string]bool
 	sameCandidateRetries map[string]int
 	maxSameCandidate     int
 	maxRetries           int
 }
 
-// DefaultMaxSameCandidateRetries 同一候选（URL×Key）的最大就地重试次数。
-const DefaultMaxSameCandidateRetries = 1
+// defaultMaxSameCandidateRetries 同一候选（URL×Key）的最大就地重试次数。
+const defaultMaxSameCandidateRetries = 1
 
-// NewCandidateRetryState 构造候选重试状态。
-func NewCandidateRetryState(apiKeyCount int) *CandidateRetryState {
-	return &CandidateRetryState{
+// newCandidateRetryState 构造候选重试状态。
+func newCandidateRetryState(apiKeyCount int) *candidateRetryState {
+	return &candidateRetryState{
 		failedKeys:           make(map[string]bool),
 		sameCandidateRetries: make(map[string]int),
-		maxSameCandidate:     DefaultMaxSameCandidateRetries,
-		maxRetries:           apiKeyCount * (DefaultMaxSameCandidateRetries + 1),
+		maxSameCandidate:     defaultMaxSameCandidateRetries,
+		maxRetries:           apiKeyCount * (defaultMaxSameCandidateRetries + 1),
 	}
 }
 
 // FailedKeys 返回已失败 Key 集合的快照（供 NextAPIKey 排除选取）。
 // 每次调用拷贝一份，避免调用方直接修改内部状态。
-func (s *CandidateRetryState) FailedKeys() map[string]bool {
+func (s *candidateRetryState) FailedKeys() map[string]bool {
 	if s == nil {
 		return nil
 	}
@@ -49,7 +43,7 @@ func (s *CandidateRetryState) FailedKeys() map[string]bool {
 }
 
 // MaxRetries 返回本候选集的总尝试上限。
-func (s *CandidateRetryState) MaxRetries() int {
+func (s *candidateRetryState) MaxRetries() int {
 	if s == nil {
 		return 0
 	}
@@ -57,7 +51,7 @@ func (s *CandidateRetryState) MaxRetries() int {
 }
 
 // MarkKeyFailed 标记 Key 失败（本候选集内不再选取）。
-func (s *CandidateRetryState) MarkKeyFailed(apiKey string) {
+func (s *candidateRetryState) MarkKeyFailed(apiKey string) {
 	if s == nil {
 		return
 	}
@@ -65,7 +59,7 @@ func (s *CandidateRetryState) MarkKeyFailed(apiKey string) {
 }
 
 // CanRetryCandidate 判断同候选是否还可就地重试（含 context 取消检查）。
-func (s *CandidateRetryState) CanRetryCandidate(candidate string, ctx context.Context) bool {
+func (s *candidateRetryState) CanRetryCandidate(candidate string, ctx context.Context) bool {
 	if s == nil || s.sameCandidateRetries[candidate] >= s.maxSameCandidate {
 		return false
 	}
@@ -73,7 +67,7 @@ func (s *CandidateRetryState) CanRetryCandidate(candidate string, ctx context.Co
 }
 
 // RecordCandidateRetry 记录一次同候选重试并返回已重试次数。
-func (s *CandidateRetryState) RecordCandidateRetry(candidate string) int {
+func (s *candidateRetryState) RecordCandidateRetry(candidate string) int {
 	if s == nil {
 		return 0
 	}
@@ -106,20 +100,20 @@ func NewRetrySameCandidateError(err error) error {
 	return &RetrySameCandidateError{err: err}
 }
 
-// IsRetrySameCandidateError 判断错误是否为同候选重试类。
-func IsRetrySameCandidateError(err error) bool {
+// isRetrySameCandidateError 判断错误是否为同候选重试类。
+func isRetrySameCandidateError(err error) bool {
 	var target *RetrySameCandidateError
 	return errors.As(err, &target)
 }
 
-// IsUpstreamModelCapacityErrorBody 判断上游响应体是否为已知模型容量错误。
+// IsUpstreamModelCapacityError 判断上游响应体是否为已知模型容量错误。
 // 判据位于 internal/infra/upstreamreq。
-func IsUpstreamModelCapacityErrorBody(body []byte) bool {
+func IsUpstreamModelCapacityError(body []byte) bool {
 	return upstreamreq.IsUpstreamModelCapacityErrorBody(body)
 }
 
-// IsClientSideCancel 仅使用明确的取消或下游交付来源，不从网络错误文本猜测方向。
-func IsClientSideCancel(err error) bool {
+// isClientSideError 仅使用明确的取消或下游交付来源，不从网络错误文本猜测方向。
+func isClientSideError(err error) bool {
 	switch wrapped := err.(type) {
 	case *types.DownstreamWriteError:
 		return true
@@ -130,13 +124,13 @@ func IsClientSideCancel(err error) bool {
 			return false
 		}
 		for _, cause := range causes {
-			if !IsClientSideCancel(cause) {
+			if !isClientSideError(cause) {
 				return false
 			}
 		}
 		return true
 	case interface{ Unwrap() error }:
-		return IsClientSideCancel(wrapped.Unwrap())
+		return isClientSideError(wrapped.Unwrap())
 	default:
 		return errors.Is(err, context.Canceled)
 	}

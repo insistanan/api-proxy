@@ -125,7 +125,7 @@ describe('管理 HTTP 响应契约', () => {
 })
 
 describe('proxyStreamRequest', () => {
-  it('直接请求代理路径、注入密钥并保留原始响应', async () => {
+  it('通过控制台入口调用模型、注入登录密码并保留原始响应', async () => {
     const mockFetch = vi.fn().mockResolvedValue(new Response('data: ok\n\n', { status: 200 }))
     vi.stubGlobal('fetch', mockFetch)
     const auth = useAuthStore()
@@ -140,8 +140,7 @@ describe('proxyStreamRequest', () => {
 
     expect(await resp.text()).toBe('data: ok\n\n')
     const [url, init] = mockFetch.mock.calls[0] as [string, RequestInit]
-    expect(url.endsWith('/v1/messages')).toBe(true)
-    expect(url.includes('/api/v1/messages')).toBe(false)
+    expect(url).toBe('/api/console/v1/messages')
     const headers = new Headers(init.headers)
     expect(headers.get('x-api-key')).toBe('secret-key')
     expect(headers.get('x-proxy-purpose')).toBe('quick_test')
@@ -157,7 +156,7 @@ describe('proxyStreamRequest', () => {
     await expect(proxyStreamRequest('/v1/messages')).rejects.toMatchObject({
       name: 'ApiError',
       status: 401,
-      message: '认证失败，请重新输入访问密钥'
+      message: '认证失败，请重新输入浏览器控制台密码'
     })
     expect(auth.isAuthenticated).toBe(false)
     expect(auth.apiKey).toBeNull()

@@ -2,10 +2,15 @@
 import { proxyStreamRequest } from '@/shared/services/http'
 import { useAuthStore } from '@/shared/stores/auth'
 import { readSSEStream } from '@/shared/utils/sse'
+import { applyProbeRequest, type ProbeChallenge, type ProbeEvidence, type ProbeVerdict, type TestTelemetry } from '@/features/channels/services/channel-probe'
+import { readMeasuredTestStream } from '@/features/channels/services/channel-probe-stream'
 import type { ApiTab } from '@/features/channels/services/channel-api'
 import { buildSpecialTestBody, parseSpecialTestResult, type SpecialTestOptions, type SpecialTestResult } from '@/features/channels/services/channel-special-test'
 
 export interface TestChannelContext extends SpecialTestOptions {
+  probe?: ProbeChallenge
+  onTelemetry?: (_value: TestTelemetry) => void
+  onProbeResult?: (_result: ProbeVerdict, _evidence: ProbeEvidence) => void
   onResult?: (_result: SpecialTestResult) => void
   purpose?: 'quick_test'
   channelIndex?: number
@@ -56,7 +61,10 @@ export const testChannelWithModel = async (
   const headers: Record<string, string> = { 'x-proxy-purpose': testPurpose }
   if (sessionContext?.thinking) headers['x-proxy-test-effort'] = sessionContext.thinking
   const { endpoint, body } = buildTestRequest(apiType, selectedModel, message, metadata, sessionId, sessionContext)
+  if (sessionContext?.probe) applyProbeRequest(apiType, body, sessionContext.probe)
+  if (apiType === 'chat' && sessionContext?.onTelemetry) body.stream_options = { include_usage: true }
 
+  const started = performance.now()
   const response = await proxyStreamRequest(endpoint, {
     method: 'POST',
     headers,
@@ -75,6 +83,10 @@ export const testChannelWithModel = async (
   }
 
   if (!response.body) throw new Error('上游响应缺少响应体')
+  if (sessionContext?.probe || sessionContext?.onTelemetry) {
+    await readMeasuredTestStream(response, apiType, started, onChunk, sessionContext)
+    return
+  }
   if (sessionContext?.requireComplete) {
     await readCompleteTestStream(response, apiType, onChunk, sessionContext)
     return

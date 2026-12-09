@@ -115,15 +115,18 @@ func TestClaudeProviderBuildRequest_FinalBodyIsReplayable(t *testing.T) {
 			headers := http.Header{}
 			headers.Set("Content-Length", "999999")
 			headers.Set("X-Claude-Code-Session-Id", "session-test")
+			identityMode := config.ClientIdentityAPI
+			if tc.disguise {
+				identityMode = config.ClientIdentityClaudeCode
+			}
 			outcome, err := (&ClaudeProvider{}).BuildRequest(RequestInput{
-				Ctx:                context.Background(),
-				Method:             http.MethodPost,
-				Path:               "/v1/messages",
-				RawQuery:           "beta=true",
-				Header:             headers,
-				Body:               []byte(tc.body),
-				ClaudeCodeDisguise: tc.disguise,
-			}, &config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{BaseURL: "https://upstream.example.com"}, UpstreamReasoning: config.UpstreamReasoning{DisablePromptCacheInjection: true}}, "sk-test")
+				Ctx:      context.Background(),
+				Method:   http.MethodPost,
+				Path:     "/v1/messages",
+				RawQuery: "beta=true",
+				Header:   headers,
+				Body:     []byte(tc.body),
+			}, &config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{BaseURL: "https://upstream.example.com", ClientIdentityMode: identityMode}, UpstreamReasoning: config.UpstreamReasoning{DisablePromptCacheInjection: true}}, "sk-test")
 			require.NoError(t, err)
 			body := assertRequestBodyReplay(t, outcome.Request)
 			require.Equal(t, outcome.OriginalBody, body)
@@ -232,10 +235,9 @@ func TestResponsesProviderBuildRequest_CodexDisguiseBodyIsReplayable(t *testing.
 				identityMode = config.ClientIdentityCodex
 			}
 			outcome, err := (&ResponsesProvider{}).BuildRequest(RequestInput{
-				Ctx:           context.Background(),
-				Header:        headers,
-				Body:          []byte(body),
-				CodexDisguise: disguise,
+				Ctx:    context.Background(),
+				Header: headers,
+				Body:   []byte(body),
 			}, &config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{BaseURL: "https://upstream.example.com", ServiceType: "responses", ClientIdentityMode: identityMode}, UpstreamModelRouting: config.UpstreamModelRouting{ModelMapping: map[string][]string{"gpt-5": {"mapped-model"}}}, UpstreamReasoning: config.UpstreamReasoning{DisablePromptCacheKey: true}}, "sk-test")
 			require.NoError(t, err)
 			finalBody := assertRequestBodyReplay(t, outcome.Request)

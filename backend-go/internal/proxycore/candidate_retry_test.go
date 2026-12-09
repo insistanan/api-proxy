@@ -1,4 +1,4 @@
-package proxy
+package proxycore
 
 import (
 	"context"
@@ -8,7 +8,7 @@ import (
 
 func TestCandidateRetryStateLifecycle(t *testing.T) {
 	ctx := context.Background()
-	s := NewCandidateRetryState(2)
+	s := newCandidateRetryState(2)
 
 	if s.MaxRetries() != 4 { // 2 keys × (1 same-candidate retry + 1)
 		t.Fatalf("MaxRetries = %d, want 4", s.MaxRetries())
@@ -37,16 +37,16 @@ func TestCandidateRetryStateLifecycle(t *testing.T) {
 func TestRetrySameCandidateErrorChain(t *testing.T) {
 	inner := errors.New("inner")
 	err := NewRetrySameCandidateError(inner)
-	if !IsRetrySameCandidateError(err) {
+	if !isRetrySameCandidateError(err) {
 		t.Fatal("应识别为同候选重试错误")
 	}
 	if !errors.Is(err, inner) {
 		t.Fatal("应保留错误链")
 	}
-	if !IsRetrySameCandidateError(errors.Join(errors.New("other"), err)) {
+	if !isRetrySameCandidateError(errors.Join(errors.New("other"), err)) {
 		t.Fatal("合并错误中也应识别同候选重试错误")
 	}
-	if IsRetrySameCandidateError(errors.New("plain")) {
+	if isRetrySameCandidateError(errors.New("plain")) {
 		t.Fatal("普通错误不得误判")
 	}
 }

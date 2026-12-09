@@ -49,7 +49,7 @@ func newFixtureService(t *testing.T, upstream config.UpstreamConfig) (*Service, 
 	}
 	data, err := json.Marshal(config.Config{
 		Settings: config.SettingsConfig{Gateway: config.DefaultGatewaySettings()},
-		Upstream: []config.UpstreamConfig{upstream}, ClaudeCodeDisguiseEnabled: true, CodexDisguiseEnabled: true,
+		Upstream: []config.UpstreamConfig{upstream}, ClientDisguiseByProtocol: map[string]string{"messages": config.ClientDisguiseClaudeCode, "responses": config.ClientDisguiseCodex},
 	})
 	require.NoError(t, err)
 	path := filepath.Join(t.TempDir(), "config.json")

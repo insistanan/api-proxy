@@ -1,5 +1,5 @@
 <template>
-  <div class="free-pool" :class="{ 'is-collapsed': collapsed }">
+  <div class="free-pool" :class="{ 'is-collapsed': collapsed, 'is-guided': showGuide }">
     <div class="free-pool-content">
       <header class="free-pool-header">
         <slot name="activity"></slot>
@@ -9,17 +9,18 @@
             <div class="free-pool-title">
               <h3 class="text-sm font-semibold">免费分组</h3>
               <UiBadge size="x-small" variant="tonal">Kilo</UiBadge>
+              <UiBadge v-if="showGuide" size="small" color="primary" variant="tonal">从这里开始</UiBadge>
               <span v-if="free.config" class="text-xs text-muted-foreground">{{ free.config.kilo.models.length }} 个模型</span>
               <slot name="summary"></slot>
             </div>
             <div class="flex items-center text-xs text-muted-foreground">
               自动选择：<code>free</code>
-              <UiButton icon="mdi-content-copy" size="x-small" variant="text" aria-label="复制免费分组 free" @click.stop="copyModel()" />
             </div>
           </div>
         </button>
         <div class="free-pool-actions">
-          <UiButton size="small" variant="outlined" prepend-icon="mdi-refresh" :disabled="loading || !free.config" :loading="free.busy" @click="syncModels">同步模型</UiButton>
+          <UiButton icon="mdi-content-copy" size="small" variant="text" aria-label="复制免费分组 free" @click="copyModel()" />
+          <UiButton size="small" :variant="showGuide ? 'flat' : 'outlined'" color="primary" prepend-icon="mdi-refresh" :disabled="loading || !free.config" :loading="free.busy" @click="syncModels">刷新模型列表</UiButton>
           <UiSwitch
             :model-value="free.config?.kilo.enabled ?? false" label="启用"
             color="primary" hide-details density="compact" inset
@@ -28,6 +29,16 @@
           />
         </div>
       </header>
+      <section v-if="showGuide" class="mx-3 mt-3 rounded-control border border-primary/40 bg-primary/5 p-4 text-sm" aria-label="首次使用免费池指引">
+        <h4 class="font-semibold text-foreground">先用 free 免费池发起一次对话</h4>
+        <ol class="mt-2 list-decimal space-y-2 pl-5 text-muted-foreground">
+          <li><strong class="text-foreground">刷新模型列表</strong>：点击右上方按钮获取最新免费模型；若已停用，先打开「启用」。刷新失败可重试，旧列表会保留。</li>
+          <li><strong class="text-foreground">复制模型名称</strong>：使用下方 <code>free/完整模型ID</code> 优先尝试指定模型。只填 <code>free</code> 时会按健康状态、成功率自动选模，同分按列表顺序，并非随机；指定模型失败后也可能切换其他免费候选。</li>
+          <li><strong class="text-foreground">配置客户端</strong>：Key 填 <code>PROXY_ACCESS_KEY</code>；OpenAI 兼容客户端地址填「网关地址/v1」，Claude Code 填网关地址。支持 Messages、Responses、Chat、Gemini。</li>
+        </ol>
+        <p class="mt-2 text-xs text-muted-foreground">登录密码 PROXY_LOGIN_KEY 仅用于控制台。模型可用性与免费政策由上游决定。</p>
+        <UiButton class="mt-3" size="small" variant="outlined" @click="dismissGuide">知道了</UiButton>
+      </section>
       <div v-if="!collapsed" class="free-pool-body">
         <UiAlert v-if="error" type="error" variant="tonal" density="compact" class="mt-3" role="alert">
           {{ error }}
@@ -69,6 +80,14 @@ const { showToast } = useToast()
 const { copyText } = useClipboard()
 const loading = ref(false)
 const collapsed = ref(true)
+const showGuide = ref(false)
+const guideStorageKey = 'api-proxy-free-onboarding-v1'
+function dismissGuide() {
+  try {
+    localStorage.setItem(guideStorageKey, 'done')
+    showGuide.value = false
+  } catch { showToast('无法保存引导状态，请检查浏览器存储权限', 'error') }
+}
 const error = ref('')
 const search = ref<string | null>('')
 const visibleModels = computed(() => (free.config?.kilo.models ?? []).filter(model => model.toLowerCase().includes((search.value ?? '').trim().toLowerCase())))
@@ -100,19 +119,28 @@ function setEnabled(value: boolean | null) {
   if (value === null) return
   void update(() => free.setEnabled(value), value ? 'Kilo 已在四个协议下启用' : 'Kilo 已在四个协议下停用')
 }
-function syncModels() { void update(() => free.syncModels(), '免费模型清单已同步') }
+function syncModels() {
+  collapsed.value = false
+  void update(() => free.syncModels(), '免费模型清单已刷新，可复制下方模型名称到客户端')
+}
 async function copyModel(model?: string) {
   if (!await copyText(model ? `free/${model}` : 'free', '模型名称已复制')) {
     error.value = '复制失败，请手动选择模型名称'
   }
 }
-onMounted(() => void load())
+onMounted(() => {
+  try { showGuide.value = localStorage.getItem(guideStorageKey) !== 'done' }
+  catch { showGuide.value = true; showToast('无法读取引导状态，请检查浏览器存储权限', 'error') }
+  if (showGuide.value) collapsed.value = false
+  void load()
+})
 </script>
 
 <style scoped>
 @reference "@/styles/index.css";
 
 .free-pool { @apply relative [isolation:isolate] overflow-hidden [border-radius:inherit] min-w-0; }
+.free-pool.is-guided { box-shadow: inset 0 0 0 2px var(--primary); }
 .free-pool-content { @apply relative [z-index:1]; }
 .free-pool-header, .free-pool-title, .free-pool-actions { @apply flex items-center gap-2; }
 .free-pool-header {

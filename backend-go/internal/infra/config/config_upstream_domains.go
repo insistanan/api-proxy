@@ -29,6 +29,8 @@ type UpstreamIdentity struct {
 	ClientIdentityMode string `json:"clientIdentityMode,omitempty"`
 	// StreamMode 仅控制对话上游；客户端交付方式仍由原请求决定。
 	StreamMode string `json:"streamMode,omitempty"` // inherit、stream、non_stream
+	// APIKeyNames 按密钥关联可选名称，不参与选路或认证。
+	APIKeyNames map[string]string `json:"apiKeyNames,omitempty"`
 }
 
 // UpstreamScheduling 调度、状态、促销与并发。
@@ -132,6 +134,8 @@ type UpstreamUpdateIdentity struct {
 	ProxyURL           *string  `json:"proxyUrl"`
 	ClientIdentityMode *string  `json:"clientIdentityMode"`
 	StreamMode         *string  `json:"streamMode"`
+
+	APIKeyNames map[string]string `json:"apiKeyNames"`
 }
 
 // UpstreamUpdateScheduling 是 UpstreamScheduling 的部分更新镜像。

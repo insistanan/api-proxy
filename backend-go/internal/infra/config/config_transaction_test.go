@@ -101,6 +101,59 @@ func TestExportConfigRoundTripPreservesSavedSettings(t *testing.T) {
 	require.False(t, reloaded.Upstream[0].VisionCapable)
 }
 
+func TestRetiredSettingsMigrateAtConfigInput(t *testing.T) {
+	cm := newTransactionTestManager(t, "messages")
+	raw, err := os.ReadFile(cm.configFile)
+	require.NoError(t, err)
+	var document map[string]any
+	require.NoError(t, json.Unmarshal(raw, &document))
+	document["claudeCodeDisguiseEnabled"] = true
+	delete(document, "clientDisguiseByProtocol")
+	settings := document["settings"].(map[string]any)
+	contentSafety := settings["contentSafety"].(map[string]any)
+	contentSafety["credential"].(map[string]any)["userInputMode"] = "mask"
+	contentSafety["credential"].(map[string]any)["toolResultMode"] = "block"
+	contentSafety["credential"].(map[string]any)["toolArgumentMode"] = "audit"
+	raw, err = json.Marshal(document)
+	require.NoError(t, err)
+
+	candidate, changed, err := cm.prepareCandidate(raw)
+	require.NoError(t, err)
+	require.True(t, changed, "退役字段应触发一次回写")
+	require.Equal(t, ClientDisguiseClaudeCode, candidate.ClientDisguiseIdentity("messages"))
+	require.Equal(t, ContentSafetyModeMask, candidate.Settings.ContentSafety.SensitiveData.Mode)
+
+	encoded, err := json.Marshal(candidate)
+	require.NoError(t, err)
+	require.NotContains(t, string(encoded), "claudeCodeDisguiseEnabled")
+	require.NotContains(t, string(encoded), "userInputMode")
+	require.NotContains(t, string(encoded), "toolResultMode")
+	require.NotContains(t, string(encoded), "toolArgumentMode")
+
+	reloaded, changed, err := cm.prepareCandidate(encoded)
+	require.NoError(t, err)
+	require.False(t, changed, "规范化后的配置再次加载应保持幂等")
+	require.Equal(t, candidate.ClientDisguiseByProtocol, reloaded.ClientDisguiseByProtocol)
+	require.Equal(t, candidate.Settings.ContentSafety, reloaded.Settings.ContentSafety)
+
+	unknown := bytes.Replace(encoded, []byte(`"credential":{`), []byte(`"credential":{"unknownLegacyField":true,`), 1)
+	if _, _, err := cm.prepareCandidate(unknown); err == nil {
+		t.Fatal("未知字段必须继续被拒绝")
+	}
+	for _, invalid := range []string{`null`, `true`, `"invalid"`} {
+		invalidInput := bytes.Replace(encoded, []byte(`"credential":{`), []byte(`"credential":{"toolResultMode":`+invalid+`,`), 1)
+		_, _, err := cm.prepareCandidate(invalidInput)
+		require.Error(t, err)
+	}
+
+	document["clientDisguiseByProtocol"] = map[string]string{"messages": ClientDisguiseOff}
+	raw, err = json.Marshal(document)
+	require.NoError(t, err)
+	candidate, _, err = cm.prepareCandidate(raw)
+	require.NoError(t, err)
+	require.Equal(t, ClientDisguiseOff, candidate.ClientDisguiseIdentity("messages"), "新版显式选择优先于旧开关")
+}
+
 func TestSettingsPatchPreservesConcurrentCategories(t *testing.T) {
 	cm := newTransactionTestManager(t, "messages")
 	network := NetworkSettings{UpstreamProxyURL: "http://127.0.0.1:8080", UpstreamProxyEnabled: true}
@@ -279,6 +332,7 @@ func TestConfigSnapshotsAreIsolatedFromCallers(t *testing.T) {
 		cm.config.Settings.ContentSafety.Allowlist.Entries = []string{"original"}
 		cm.config.Settings.ContentSafety.CustomRules.Rules = []CustomRuleItem{{Name: "original"}}
 		cm.config.Settings.Prompts.Entries = []PromptEntry{{Version: "original"}}
+		cm.publishReadSnapshotLocked()
 		before := cm.GetConfig()
 		snapshot := cm.GetConfig()
 		snapshot.Settings.ContentSafety.Allowlist.Entries[0] = "changed"
@@ -402,8 +456,10 @@ func TestSettingsTransactionsKeepSnapshotOnSaveFailure(t *testing.T) {
 	}{
 		{"fuzzy", func(cm *ConfigManager) error { return cm.SetFuzzyModeEnabled(true) }},
 		{"fuzzy-protocol", func(cm *ConfigManager) error { return cm.SetFuzzyModeForProtocol("responses", true) }},
-		{"claude-disguise", func(cm *ConfigManager) error { return cm.SetClientDisguiseEnabled("messages", true) }},
-		{"codex-disguise", func(cm *ConfigManager) error { return cm.SetClientDisguiseEnabled("responses", true) }},
+		{"claude-disguise", func(cm *ConfigManager) error {
+			return cm.SetClientDisguiseIdentity("messages", ClientDisguiseClaudeCode)
+		}},
+		{"codex-disguise", func(cm *ConfigManager) error { return cm.SetClientDisguiseIdentity("responses", ClientDisguiseCodex) }},
 		{"network", func(cm *ConfigManager) error {
 			return cm.UpdateNetworkSettings(NetworkSettings{UpstreamProxyEnabled: true, UpstreamProxyURL: "http://127.0.0.1:7897"})
 		}},

@@ -44,7 +44,13 @@ func TestResolveClientIdentityModes(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			upstream := &UpstreamConfig{UpstreamIdentity: UpstreamIdentity{ServiceType: tc.serviceType, ClientIdentityMode: tc.mode}, noClientIdentity: tc.noIdentity}
 			upstream.upstreamProtocol = tc.serviceType
-			enabled, identity := upstream.ResolveClientIdentity(tc.inherited)
+			if tc.inherited {
+				upstream.inheritedClientIdentity = ClientDisguiseCodex
+				if tc.serviceType == "claude" {
+					upstream.inheritedClientIdentity = ClientDisguiseClaudeCode
+				}
+			}
+			enabled, identity := upstream.ResolveClientIdentity()
 			require.Equal(t, tc.wantEnabled, enabled)
 			require.Equal(t, tc.wantIdentity, identity)
 		})
@@ -82,7 +88,7 @@ func TestResolveClientIdentityModes(t *testing.T) {
 	t.Run("模式值忽略首尾空白", func(t *testing.T) {
 		upstream := &UpstreamConfig{UpstreamIdentity: UpstreamIdentity{ServiceType: "responses", ClientIdentityMode: " codex "}}
 		upstream.upstreamProtocol = "responses"
-		enabled, identity := upstream.ResolveClientIdentity(false)
+		enabled, identity := upstream.ResolveClientIdentity()
 		require.True(t, enabled)
 		require.Equal(t, "codex", identity)
 	})

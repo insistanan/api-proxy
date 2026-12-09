@@ -41,7 +41,7 @@ func NewUpstreamAttempt(
 			Model:           requestedModel,
 			ConversationID:  conversationID,
 			LogStore:        channelScheduler.GetChannelLogStore(kind),
-			RequestLogStore: channelScheduler.GetRequestLogStore(),
+			RequestLogStore: c.Services.RequestLogs,
 		},
 	}
 }

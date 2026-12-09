@@ -66,6 +66,8 @@ var tables = []tableSchema{
 		`updated_at INTEGER NOT NULL DEFAULT 0`,
 	}, []string{"singleton"}},
 	{"members", []string{
+		`routing_protocol TEXT NOT NULL DEFAULT ''`, `routing_pool_id TEXT NOT NULL DEFAULT ''`,
+		`routing_channel_id TEXT NOT NULL DEFAULT ''`, `routing_model TEXT NOT NULL DEFAULT ''`,
 		`member_key TEXT NOT NULL`, `family TEXT NOT NULL DEFAULT ''`,
 		`display_name TEXT NOT NULL DEFAULT ''`, `nickname TEXT NOT NULL DEFAULT ''`,
 		`top_model TEXT NOT NULL DEFAULT ''`, `persona TEXT NOT NULL DEFAULT ''`,

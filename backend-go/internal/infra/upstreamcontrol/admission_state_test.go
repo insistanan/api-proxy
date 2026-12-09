@@ -32,7 +32,8 @@ func TestAdmission_CooldownUpdatesWakeQueuedRequests(t *testing.T) {
 		require.NoError(t, err)
 		pending := asyncAcquire(context.Background(), c, id)
 		synctest.Wait()
-		c.CoolDown(id, time.Now().Add(15*time.Second))
+		cooldown := QueueTimeout + 5*time.Second
+		c.CoolDown(id, time.Now().Add(cooldown))
 		result := <-pending
 		require.ErrorIs(t, result.err, ErrCooldown)
 		require.True(t, IsLocalError(result.err))
@@ -50,7 +51,7 @@ func TestAdmission_CooldownUpdatesWakeQueuedRequests(t *testing.T) {
 		c.CoolDown(id, time.Now().Add(time.Second))
 		unchanged, _ := c.State(id)
 		require.Equal(t, detail.State.CooldownUntil, unchanged.CooldownUntil)
-		time.Sleep(15 * time.Second)
+		time.Sleep(cooldown)
 		lease, _, err = c.Acquire(context.Background(), id)
 		require.NoError(t, err)
 		lease.Release()

@@ -30,6 +30,19 @@ function normalizePromotionValue(value: unknown): number {
   return parsed
 }
 
+export function fetchUpstreamModels(
+  baseUrl: string,
+  apiKey: string = '',
+  serviceType?: string,
+  options: Omit<UpstreamModelsRequest, 'baseUrl' | 'apiKey' | 'serviceType'> = {}
+): Promise<ModelsResponse> {
+  return channelsApi.discoverUpstreamModels({ baseUrl, apiKey, serviceType, ...options })
+}
+
+export function channelApiByType(type: ApiTab): ChannelApi {
+  return channelsApi.channelApi(type)
+}
+
 export const channelsApi = {
   getChannelDeletionImpact(type: ApiTab, channelId: number): Promise<ChannelDeletionImpact> {
     return apiRequest(`/${type}/channels/${channelId}/deletion-impact`)

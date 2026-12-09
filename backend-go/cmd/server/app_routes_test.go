@@ -46,7 +46,7 @@ func TestClientRoutes_PreserveAdminBoundaryAndResponseContract(t *testing.T) {
 	a.registerWorker("技能翻译任务", a.skillsAPI.CloseSkillTranslations)
 	t.Cleanup(func() { require.NoError(t, a.shutdown()) })
 	r := gin.New()
-	group := r.Group("/api", middleware.AdminAuthMiddleware(&config.EnvConfig{ProxyAccessKey: "test-admin"}))
+	group := r.Group("/api", middleware.AdminAuthMiddleware(&config.EnvConfig{ProxyAccessKey: "test-admin", ProxyLoginKey: "test-admin"}))
 	a.setupClientAPI(group)
 	endpoints := []struct{ method, path string }{
 		{http.MethodGet, "/local-sessions"},
@@ -155,7 +155,7 @@ func TestFingerprintRouteRequiresAdminAndStableChannel(t *testing.T) {
 
 func TestModelCatalogRoutesCoexistWithProxyEndpoints(t *testing.T) {
 	r, a := newChannelAdminTestRouter(t)
-	a.envCfg = &config.EnvConfig{ProxyAccessKey: "test-admin"}
+	a.envCfg = &config.EnvConfig{ProxyAccessKey: "test-admin", ProxyLoginKey: "test-admin"}
 	a.contentSafetyPipeline = pipeline.NewContentSafetyPipeline(a.cfgManager)
 	require.NoError(t, a.cfgManager.EnsureFreeChannels())
 	a.setupProxyEndpoints(r)
@@ -194,7 +194,7 @@ func newChannelAdminTestRouter(t *testing.T) (*gin.Engine, *app) {
 	})
 	a := &app{cfgManager: cm, channelScheduler: sch, metricsByKind: mms}
 	r := gin.New()
-	group := r.Group("/api", middleware.AdminAuthMiddleware(&config.EnvConfig{ProxyAccessKey: "test-admin"}))
+	group := r.Group("/api", middleware.AdminAuthMiddleware(&config.EnvConfig{ProxyAccessKey: "test-admin", ProxyLoginKey: "test-admin"}))
 	a.setupChannelAdminAPI(group)
 	t.Cleanup(func() { require.NoError(t, a.shutdown()) })
 	return r, a

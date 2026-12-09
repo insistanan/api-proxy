@@ -100,12 +100,12 @@ func (a UpstreamAttempt) prepareCandidateUpstream(
 	capabilities upstreamCapabilityState,
 ) *config.UpstreamConfig {
 	upstreamCopy := a.Upstream.Clone()
-	upstreamCopy.BaseURL = baseURL
+	*upstreamCopy = upstreamCopy.ForBaseURL(baseURL)
 	// 在构建正文前固化本候选的具体身份模式，避免全局热更新使正文与发送头不一致。
 	upstreamCopy.ClientIdentityMode = a.ConfigManager.ClientIdentityModeFor(a.Upstream)
 	upstreamCopy.DisablePromptCacheKey = capabilities.disablePromptCacheKey
 	upstreamCopy.RequireReasoningContent = capabilities.requireReasoningContent
-	recordConversationAttempt(a.ChannelScheduler, a.Kind, a.Upstream, a.LogContext, a.IsStream)
+	recordConversationAttempt(a.Context.Services.Conversations, a.Kind, a.Upstream, a.LogContext, a.IsStream)
 	return upstreamCopy
 }
 
@@ -184,6 +184,7 @@ func prepareRequestForUpstream(
 		envCfg,
 		cfgManager,
 		channelScheduler,
+		c.Services.Conversations,
 		kind,
 		upstream,
 		model,

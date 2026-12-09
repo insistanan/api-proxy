@@ -53,11 +53,6 @@ type Caller struct {
 	TimeoutSecs int
 }
 
-// requestLogStore 返回装配层显式注入的请求日志存储。
-func (c *Caller) requestLogStore() *metrics.RequestLogStore {
-	return c.RequestLogStore
-}
-
 // CallResult 是一次内部调用的结果。
 type CallResult struct {
 	Text        string
@@ -100,6 +95,9 @@ func (c *Caller) Call(ctx context.Context, channelID string, prompt Prompt) (res
 	if c.ChannelScheduler == nil {
 		return nil, fmt.Errorf("内部调用器未绑定渠道调度器")
 	}
+	if prompt.ModelMode != ModelChannelDefault && prompt.ModelMode != ModelMapped && prompt.ModelMode != ModelResolved {
+		return nil, fmt.Errorf("无效的内部调用模型模式: %q", prompt.ModelMode)
+	}
 	trace := &callLogContext{CallMetadata: prompt.Metadata}
 	if trace.RequestID == "" {
 		trace.RequestID = "llmgate-" + logger.NewRequestID()
@@ -115,7 +113,7 @@ func (c *Caller) Call(ctx context.Context, channelID string, prompt Prompt) (res
 		}
 		// 选渠前失败也要有记录，不能只记成功发到上游的调用。
 		if err != nil && !trace.recorded && c.ChannelScheduler != nil {
-			if store := c.requestLogStore(); store != nil {
+			if store := c.RequestLogStore; store != nil {
 				store.Record(metrics.RequestLogEntry{
 					RequestID:       trace.RequestID,
 					AttemptID:       trace.RequestID + "-unavailable",
@@ -168,7 +166,7 @@ func (c *Caller) Call(ctx context.Context, channelID string, prompt Prompt) (res
 
 	// channelID 显式指定代表用户意图：不换渠道，选不中即失败。
 	if channelID != "" {
-		selection, err := pickChannelForKinds(callCtx, c.CfgManager, c.ChannelScheduler, channelID, prompt.Model, nil, kinds)
+		selection, err := pickChannelForScope(callCtx, c.CfgManager, c.ChannelScheduler, channelID, prompt.Model, nil, kinds, prompt.PoolID)
 		if err != nil {
 			return nil, err
 		}
@@ -199,7 +197,7 @@ func (c *Caller) Call(ctx context.Context, channelID string, prompt Prompt) (res
 	}
 	var lastErr error
 	for range attempts {
-		selection, err := pickChannelForKinds(callCtx, c.CfgManager, c.ChannelScheduler, "", prompt.Model, failed, kinds)
+		selection, err := pickChannelForScope(callCtx, c.CfgManager, c.ChannelScheduler, "", prompt.Model, failed, kinds, prompt.PoolID)
 		if err != nil {
 			if lastErr != nil {
 				return nil, fmt.Errorf("%w（换渠道重试后仍失败）", lastErr)
@@ -264,15 +262,18 @@ type Prompt struct {
 	Protocol string
 	// ChannelKind 限定入口渠道池，自动选渠及换渠重试也不得跨池。
 	ChannelKind scheduler.ChannelKind
+	// PoolID 非空时仅在人工指定的分组内调度和重试。
+	PoolID string
 	// ExcludedChannels 是自动选渠时跳过的稳定渠道；仅内部调用路由使用。
 	ExcludedChannels []ChannelRef
 	// SingleChannel 限制自动选渠只尝试一个渠道。
 	SingleChannel bool
-	// OverrideModel 允许审批配置显式覆盖渠道默认模型，不改变助手原有模型优先级。
-	OverrideModel bool
-	// ResolvedModel 发送时跳过渠道映射；指定入口池的自动选渠按实际模型正常选组和兜底。
-	ResolvedModel bool
-	Decision      *DecisionQuestion
+	// ModelMode 显式区分渠道默认、映射后覆盖和已解析的实际模型。
+	ModelMode ModelSelectionMode
+	// AllowUnlistedModel 仅用于人工指定入口与渠道，允许直传未登记的实际模型。
+	// 历史渠道回放不设置此项，仍校验其模型归属。
+	AllowUnlistedModel bool
+	Decision           *DecisionQuestion
 }
 
 type ChannelRef struct {
@@ -295,30 +296,19 @@ func (c *Caller) callOnChannel(ctx context.Context, selection *SelectedChannel, 
 		}
 		var rateLimitErr *gateAttemptError
 		rateLimited := asGateAttemptError(err, &rateLimitErr) && rateLimitErr.StatusCode == http.StatusTooManyRequests
+		outcome := scheduler.ChannelHealthSuccess
 		switch {
 		case ctx.Err() != nil || upstreamcontrol.IsLocalError(err) || rateLimited:
 			// 整体超时/取消：不计入渠道健康度（与主链路客户端取消口径一致）。
-			selection.Permit.RecordHealthNeutral()
+			outcome = scheduler.ChannelHealthNeutral
 		case err != nil:
-			selection.Permit.RecordHealthFailure()
-		default:
-			selection.Permit.RecordHealthSuccess()
+			outcome = scheduler.ChannelHealthFailure
 		}
-		selection.Permit.Release()
+		selection.Permit.Finish(outcome)
 		selection.Permit = nil
 	}()
 	upstream := selection.Upstream
-	model, resolvable := internalCallModel(prompt.Model, upstream)
-	if prompt.OverrideModel && strings.TrimSpace(prompt.Model) != "" {
-		modelUpstream := upstream.Clone()
-		modelUpstream.DefaultModel = ""
-		model = strings.TrimSpace(config.ResolveUpstreamModel(prompt.Model, modelUpstream))
-		resolvable = model != ""
-	}
-	if prompt.ResolvedModel {
-		model = strings.TrimSpace(prompt.Model)
-		resolvable = model != ""
-	}
+	model, resolvable := resolveCallModel(prompt, upstream)
 	if !resolvable {
 		return nil, fmt.Errorf("内部调用渠道 %q 未能解析可用模型（请配置默认模型或模型映射）", upstream.Name)
 	}
@@ -367,12 +357,13 @@ func (c *Caller) callOnChannel(ctx context.Context, selection *SelectedChannel, 
 
 	for _, urlResult := range urlResults {
 		baseURL := urlResult.URL
+		keySelection := gateUpstream.ForBaseURL(baseURL)
 		failedKeys := make(map[string]bool)
 		for attempt := 0; attempt < len(upstream.APIKeys); attempt++ {
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
-			apiKey, keyErr := c.CfgManager.GetNextAPIKey(gateUpstream, failedKeys, "LlmGate")
+			apiKey, keyErr := c.CfgManager.GetNextAPIKey(&keySelection, failedKeys, "LlmGate")
 			if keyErr != nil {
 				lastErr = keyErr
 				break
@@ -383,8 +374,7 @@ func (c *Caller) callOnChannel(ctx context.Context, selection *SelectedChannel, 
 			}
 			attemptStart := time.Now()
 			attemptID := logger.NewRequestID()
-			upstreamCopy := gateUpstream.Clone()
-			upstreamCopy.BaseURL = baseURL
+			upstreamCopy := keySelection.Clone()
 			request, requestErr := buildRequest(ctx, upstreamCopy, apiKey, body)
 			if requestErr != nil {
 				requestErr = &gateAttemptError{Err: requestErr, message: redactCallText(requestErr.Error(), apiKey)}
@@ -789,7 +779,7 @@ func (c *Caller) recordAttempt(
 	if store := c.ChannelScheduler.GetChannelLogStore(selection.Kind); store != nil {
 		store.Record(&entry)
 	}
-	if store := c.requestLogStore(); store != nil {
+	if store := c.RequestLogStore; store != nil {
 		var sample *availability.Sample
 		switch errorType {
 		case "build_request", "request_body", "local_admission":

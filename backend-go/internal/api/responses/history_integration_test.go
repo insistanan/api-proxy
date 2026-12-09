@@ -17,11 +17,13 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
+	"insistanan/api-proxy/internal/api/common"
 	"insistanan/api-proxy/internal/dialogue/conversation"
 	"insistanan/api-proxy/internal/dialogue/session"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/orchestration/scheduler"
 	"insistanan/api-proxy/internal/protocol/providers"
+	"insistanan/api-proxy/internal/proxycore"
 	"insistanan/api-proxy/internal/storage/metrics"
 	"insistanan/api-proxy/internal/storage/sqlitedb"
 )
@@ -66,7 +68,9 @@ func newHistoryRouteFixture(t *testing.T, path, url, key string) *historyRouteFi
 		scheduler.ChannelKindMessages:  metrics.NewMetricsManager(),
 	}, nil, nil)
 	sch.SetConversationRegistry(registry)
+	require.NoError(t, manager.BindRegistry(registry))
 	router := gin.New()
+	router.Use(common.BindProxyServices(proxycore.Services{Conversations: registry}))
 	env := &config.EnvConfig{ProxyAccessKey: "test-access", RequestTimeout: 5000, ResponseHeaderTimeout: 5, MaxRequestBodySize: 10 << 20}
 	router.POST("/v1/responses", Handler(env, cfg, manager, sch))
 	router.POST("/v1/responses/compact", CompactHandler(env, cfg, manager, sch))

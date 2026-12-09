@@ -1,7 +1,7 @@
 // 渠道促销编辑：保持恢复熔断、写入状态、设置促销及部分提交错误的顺序。
 import { ref } from 'vue'
 import { ApiError } from '@/shared/services/http'
-import { channelApiByType } from '@/api/channels'
+import { channelApiByType } from '@/features/channels/services/channels'
 import type { ApiTab, Channel } from '@/types'
 import { useChannelStore } from '@/features/channels/stores/channel'
 

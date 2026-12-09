@@ -35,7 +35,7 @@ func TestCall_ExcludedStableChannelAndResolvedModel(t *testing.T) {
 	_, err = manager.AddChannel("chat", config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{ID: "working", Name: "working", BaseURL: working.URL, ServiceType: "openai", APIKeys: []string{"key"}}, UpstreamModelRouting: config.UpstreamModelRouting{DefaultModel: "default", ModelMapping: map[string][]string{"actual-model": {"wrong-double-map"}, "alias": {"actual-model"}}}})
 	require.NoError(t, err)
 	caller := &Caller{EnvConfig: config.DefaultEnvConfig(), CfgManager: manager, ChannelScheduler: sch}
-	result, err := caller.Call(context.Background(), "", Prompt{Model: "actual-model", OverrideModel: true, ResolvedModel: true, SingleChannel: true, ExcludedChannels: []ChannelRef{{Kind: scheduler.ChannelKindMessages, ID: "excluded"}}, Messages: []PromptMessage{{Role: "user", Content: "ping"}}})
+	result, err := caller.Call(context.Background(), "", Prompt{Model: "actual-model", ModelMode: ModelResolved, SingleChannel: true, ExcludedChannels: []ChannelRef{{Kind: scheduler.ChannelKindMessages, ID: "excluded"}}, Messages: []PromptMessage{{Role: "user", Content: "ping"}}})
 	require.NoError(t, err)
 	require.Equal(t, "ok", result.Text)
 	require.Zero(t, excludedCalls.Load())

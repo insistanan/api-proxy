@@ -7,14 +7,24 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/insights"
+	"insistanan/api-proxy/internal/safety/llmgate"
 )
 
-func registerChat(group *gin.RouterGroup, store *insights.Store, service *insights.Service) {
+func registerChat(group *gin.RouterGroup, manager *config.ConfigManager, store *insights.Store, service *insights.Service) {
 	ready := func(c *gin.Context) {
 		c.Header("Cache-Control", "no-store")
 	}
 	routes := group.Group("/insights/chat", ready)
+	routes.GET("/route-options", func(c *gin.Context) {
+		options, err := (&llmgate.Caller{CfgManager: manager}).TextChannelOptions(c.Request.Context())
+		if err != nil {
+			writeInsightsError(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"options": options})
+	})
 	routes.GET("/messages", func(c *gin.Context) {
 		q := insights.MessageQuery{Limit: 50}
 		for key, target := range map[string]*int64{"after": &q.After, "before": &q.Before} {
@@ -64,6 +74,12 @@ func registerChat(group *gin.RouterGroup, store *insights.Store, service *insigh
 		if err := c.ShouldBindJSON(&edit); err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "成员资料无效"})
 			return
+		}
+		if edit.Routing != nil {
+			if err := edit.Routing.Validate(manager); err != nil {
+				writeInsightsError(c, err)
+				return
+			}
 		}
 		if err := service.UpdateMember(c.Request.Context(), c.Param("key"), edit); err != nil {
 			writeInsightsError(c, err)

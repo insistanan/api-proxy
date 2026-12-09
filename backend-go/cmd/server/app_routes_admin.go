@@ -83,6 +83,7 @@ func (a *app) setupAdminAPI(apiGroup *gin.RouterGroup) {
 	apiGroup.GET("/settings", adminsettings.GetSettings(a.cfgManager))
 	apiGroup.PUT("/settings", adminsettings.UpdateSettings(a.cfgManager, a.skillsAPI))
 	apiGroup.POST("/upstream/models", channels.DiscoverUpstreamModels(a.cfgManager))
+	apiGroup.POST("/upstream/latency", channels.ProbeUpstreamURL(a.cfgManager))
 	apiGroup.GET("/settings/client-disguise", adminsettings.GetClientDisguise(a.cfgManager, a.disguiseSyncer))
 	apiGroup.POST("/settings/client-disguise/sync", adminsettings.RefreshClientDisguise(a.disguiseSyncer))
 	apiGroup.PUT("/settings/client-disguise", adminsettings.SetClientDisguise(a.cfgManager))
@@ -110,7 +111,7 @@ func (a *app) setupChannelAdminAPI(apiGroup *gin.RouterGroup) {
 	for _, kind := range scheduler.ChannelKinds() {
 		opts := channels.ChannelRouteOptions{
 			LoadBalance: true,
-			Dashboard:   channels.GetChannelDashboard(a.cfgManager, a.channelScheduler, kind),
+			Dashboard:   channels.GetChannelDashboard(a.cfgManager, a.channelScheduler, a.cacheKeepalive, kind),
 		}
 		if kind == scheduler.ChannelKindMessages {
 			opts.SchedulerStats = channels.GetSchedulerStats(a.channelScheduler)

@@ -27,6 +27,15 @@ func newInsightsTextCaller(store *insights.Store, caller *llmgate.Caller) insigh
 		defer func() { <-slots }()
 		ctx = upstreamcontrol.WithBackgroundAdmission(ctx)
 		var result insights.TextResult
+		if err := request.Routing.Validate(caller.CfgManager); err != nil {
+			return result, err
+		}
+		if request.Routing.Model != "" {
+			request.Model = request.Routing.Model
+		}
+		if request.Routing.Protocol != "" {
+			request.Kind = request.Routing.Protocol
+		}
 		if strings.TrimSpace(request.Model) == "" {
 			return result, fmt.Errorf("尚无可用于此任务的模型，请指定模型")
 		}
@@ -41,11 +50,22 @@ func newInsightsTextCaller(store *insights.Store, caller *llmgate.Caller) insigh
 			effort = "high"
 		}
 		prompt := llmgate.Prompt{
-			Model: request.Model, System: request.System, MaxTokens: request.MaxTokens, ResolvedModel: true, ChannelKind: scheduler.ChannelKind(kind), ReasoningEffort: effort, Stream: true,
-			Messages: []llmgate.PromptMessage{{Role: "user", Content: request.Input}},
-			Metadata: llmgate.CallMetadata{APIType: request.APIType, ConversationID: request.SessionKey},
+			Model: request.Model, System: request.System, MaxTokens: request.MaxTokens, ModelMode: llmgate.ModelResolved, ChannelKind: scheduler.ChannelKind(kind), ReasoningEffort: effort, Stream: true,
+			PoolID:             request.Routing.PoolID,
+			AllowUnlistedModel: request.Routing.ChannelID != "",
+			Messages:           []llmgate.PromptMessage{{Role: "user", Content: request.Input}},
+			Metadata:           llmgate.CallMetadata{APIType: request.APIType, ConversationID: request.SessionKey},
 		}
-		output, err := textCaller.Call(ctx, "", prompt)
+		if config.IsFreeModel(request.Model) {
+			prompt.ModelMode = llmgate.ModelChannelDefault
+			if request.Routing.Model != "" || request.Routing.ChannelID != "" {
+				prompt.ModelMode = llmgate.ModelMapped
+			}
+		}
+		if err := caller.CfgManager.ValidateFreeRequest(kind, request.Model, nil); err != nil {
+			return result, err
+		}
+		output, err := textCaller.Call(ctx, request.Routing.ChannelID, prompt)
 		if err != nil {
 			return result, err
 		}

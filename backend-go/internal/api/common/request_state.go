@@ -11,6 +11,7 @@ import (
 
 // HTTPRequestState 保存只由协议入口与交付阶段使用的类型化状态。
 type HTTPRequestState struct {
+	Services                             proxycore.Services
 	Core                                 *proxycore.ProxyContext
 	Provider                             providers.Provider
 	ResponseSession                      *types.Session

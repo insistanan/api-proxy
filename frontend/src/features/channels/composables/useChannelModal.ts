@@ -138,8 +138,6 @@ function createProtocolDrafts(deps: ProtocolDraftDeps) {
       form.serviceType = cached.form.serviceType
     } else if (props.copySource) {
       deps.loadChannelCopy(props.copySource, props.copySourceType ?? props.channelType)
-      // 旧配置中的 Chat 别名与 OpenAI 兼容类型等价。
-      if (form.serviceType === 'chat') form.serviceType = 'openai'
       const supported = props.channelType === 'images'
         ? isImagesServiceType(form.serviceType)
         : deps.serviceTypeOptions.value.some(option => option.value === form.serviceType)

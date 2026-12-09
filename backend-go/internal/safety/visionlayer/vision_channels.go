@@ -12,6 +12,7 @@ func describeImages(
 	envCfg *config.EnvConfig,
 	cfgManager *config.ConfigManager,
 	channelScheduler *scheduler.ChannelScheduler,
+	cacheStore visionCacheStore,
 	kind scheduler.ChannelKind,
 	targetPoolID string,
 	visionChannelID string,
@@ -31,7 +32,7 @@ func describeImages(
 	if visionChannelID != "" {
 		selection, err := channelScheduler.SelectVisionChannel(requestContext, kind, visionChannelID, targetPoolID)
 		if err == nil {
-			result := describeImagesOnChannel(c, envCfg, cfgManager, channelScheduler, selection, visionModelInput, conversationID, profile, images, 2)
+			result := describeImagesOnChannel(c, envCfg, cfgManager, channelScheduler, cacheStore, selection, visionModelInput, conversationID, profile, images, 2)
 			if result.err == nil {
 				return result.descriptions, nil
 			}
@@ -71,7 +72,7 @@ func describeImages(
 			if err != nil {
 				return nil, err
 			}
-			result := describeImagesOnChannel(c, envCfg, cfgManager, channelScheduler, selection, visionModelInput, conversationID, profile, images, 2)
+			result := describeImagesOnChannel(c, envCfg, cfgManager, channelScheduler, cacheStore, selection, visionModelInput, conversationID, profile, images, 2)
 			if result.err == nil {
 				return result.descriptions, nil
 			}

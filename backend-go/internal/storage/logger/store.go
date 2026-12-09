@@ -93,6 +93,12 @@ type Store struct {
 	bodyCleanupBatch     int
 	bodyCleanupSkipUntil time.Time
 	bodyCleanupError     error
+	// 回收超时后只缩批；回收与 checkpoint 的错误、退避分别保存，均由 s.mu 保护。
+	vacuumBatch         int
+	vacuumSkipUntil     time.Time
+	vacuumError         error
+	checkpointSkipUntil time.Time
+	checkpointError     error
 
 	// 短期缓存刚落库的 client_request 原文（最多 2 条，空闲 15 秒自动清空），
 	// 让紧随其后的 upstream_request 差分直接命中内存，避免刚压完立刻从 SQLite 读出解压。

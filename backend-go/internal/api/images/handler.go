@@ -36,23 +36,25 @@ func Handler(
 	contentSafetyPipelines ...*pipeline.Pipeline,
 ) gin.HandlerFunc {
 	contentSafetyPipeline := pipeline.ResolveContentSafetyPipeline(cfgManager, contentSafetyPipelines...)
-	spec := common.ProtocolSpec{
+	spec := proxycore.ProtocolSpec{
 		Kind:         scheduler.ChannelKindImages,
 		LogName:      "Images",
 		HookPipeline: contentSafetyPipeline,
 		PreRoute:     nil,
-		ParseRequest: func(c *gin.Context, body []byte) (string, bool, []string, bool) {
+		ParseRequest: func(c *proxycore.ProxyContext, body []byte) (string, bool, []string, bool) {
 			contentType := c.GetHeader("Content-Type")
 			requestMeta := extractImagesRequestMetadata(contentType, body)
 			return requestMeta.Model, requestMeta.Stream, extractImagesPrompts(contentType, body), true
 		},
-		BuildUpstreamRequest: func(c *gin.Context, up *config.UpstreamConfig, apiKey string, body []byte) (*http.Request, error) {
+		BuildUpstreamRequest: func(core *proxycore.ProxyContext, up *config.UpstreamConfig, apiKey string, body []byte) (*http.Request, error) {
+			c := common.HTTPContext(core)
 			return buildImagesUpstreamRequest(c, up, apiKey, endpoint, body)
 		},
 		RequestTimeoutOverride: func([]byte) time.Duration {
 			return imagesRequestTimeout
 		},
-		HandleSuccess: func(c *gin.Context, resp *http.Response, up *config.UpstreamConfig, apiKey string, body []byte, startTime time.Time) (*types.Usage, error) {
+		HandleSuccess: func(core *proxycore.ProxyContext, resp *http.Response, up *config.UpstreamConfig, apiKey string, body []byte, startTime time.Time) (*types.Usage, error) {
+			c := common.HTTPContext(core)
 			// Images 的 stream 位于 JSON 或 multipart 字段中；解析阶段已经识别，
 			// 成功出口也必须用原始请求判断回程格式。强制非流式只改写出站正文，
 			// 不能用改写后的 stream=false 去决定返回 JSON 还是 SSE。

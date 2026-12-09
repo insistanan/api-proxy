@@ -170,7 +170,7 @@ import { useRoutingModes } from '@/features/channels/composables/useRoutingModes
 import { useToast } from '@/shared/composables/useToast'
 import { findNavigation } from '@/router/navigation'
 import { clientIdentityLabel, type ApiTab, type Channel, type ClientDisguiseIdentity } from '@/types'
-import { channelsApi } from '@/api/channels'
+import { channelsApi } from '@/features/channels/services/channels'
 import { useChannelStore } from '@/features/channels/stores/channel'
 import { useDialogStore } from '@/features/channels/stores/dialog'
 import { usePreferencesStore } from '@/shared/stores/preferences'

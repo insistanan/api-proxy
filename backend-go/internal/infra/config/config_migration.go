@@ -7,7 +7,6 @@ import (
 	"io"
 	"log"
 	"path/filepath"
-	"reflect"
 	"slices"
 	"strings"
 )
@@ -74,11 +73,19 @@ func migrateLegacyModelMappings(data []byte) ([]byte, error) {
 func decodeStoredConfig(data []byte, candidate *Config) (bool, error) {
 	var stored struct {
 		*Config
-		IntentRouting json.RawMessage `json:"intentRouting"`
-		Settings      struct {
+		IntentRouting             json.RawMessage `json:"intentRouting"`
+		ClaudeCodeDisguiseEnabled *bool           `json:"claudeCodeDisguiseEnabled"`
+		CodexDisguiseEnabled      *bool           `json:"codexDisguiseEnabled"`
+		Settings                  struct {
 			*SettingsConfig
 			ContentSafety struct {
 				*ContentSafetyConfig
+				Credential struct {
+					*CredentialConfig
+					UserInputMode    json.RawMessage `json:"userInputMode"`
+					ToolResultMode   json.RawMessage `json:"toolResultMode"`
+					ToolArgumentMode json.RawMessage `json:"toolArgumentMode"`
+				} `json:"credential"`
 				DangerousCmd struct {
 					*DangerousCmdConfig
 					Semantic json.RawMessage `json:"semantic"`
@@ -100,11 +107,39 @@ func decodeStoredConfig(data []byte, candidate *Config) (bool, error) {
 	stored.Settings.Gateway.GatewaySettings = &candidate.Settings.Gateway
 	safety := &stored.Settings.ContentSafety
 	safety.ContentSafetyConfig = &candidate.Settings.ContentSafety
+	safety.Credential.CredentialConfig = &candidate.Settings.ContentSafety.Credential
 	safety.DangerousCmd.DangerousCmdConfig = &candidate.Settings.ContentSafety.DangerousCmd
 	if err := decodeStrictConfigJSON(data, &stored); err != nil {
 		return false, err
 	}
-	return stored.IntentRouting != nil || safety.DangerousCmd.Semantic != nil ||
+	legacyCredentialModes := false
+	for _, mode := range []struct {
+		name string
+		raw  json.RawMessage
+	}{
+		{"userInputMode", safety.Credential.UserInputMode},
+		{"toolResultMode", safety.Credential.ToolResultMode},
+		{"toolArgumentMode", safety.Credential.ToolArgumentMode},
+	} {
+		if len(mode.raw) == 0 {
+			continue
+		}
+		legacyCredentialModes = true
+		var value string
+		if err := json.Unmarshal(mode.raw, &value); err != nil {
+			return false, fmt.Errorf("credential.%s 必须是字符串: %w", mode.name, err)
+		}
+		if value != ContentSafetyModeAudit && value != ContentSafetyModeBlock && value != ContentSafetyModeMask {
+			return false, fmt.Errorf("credential.%s 的值无效: %q", mode.name, value)
+		}
+		if mode.name == "userInputMode" && value == ContentSafetyModeMask {
+			candidate.Settings.ContentSafety.SensitiveData.Mode = ContentSafetyModeMask
+		}
+	}
+	candidate.legacyClaudeCodeDisguiseEnabled = stored.ClaudeCodeDisguiseEnabled != nil && *stored.ClaudeCodeDisguiseEnabled
+	candidate.legacyCodexDisguiseEnabled = stored.CodexDisguiseEnabled != nil && *stored.CodexDisguiseEnabled
+	candidate.legacyDisguiseFieldsPresent = stored.ClaudeCodeDisguiseEnabled != nil || stored.CodexDisguiseEnabled != nil
+	return legacyCredentialModes || stored.IntentRouting != nil || safety.DangerousCmd.Semantic != nil ||
 		stored.Settings.Gateway.LogRuntimeRetentionDays != nil ||
 		stored.Settings.Gateway.LogCallRetentionDays != nil ||
 		stored.Settings.Gateway.LogBodyRetentionDays != nil ||
@@ -176,12 +211,19 @@ func (cm *ConfigManager) prepareCandidate(data []byte) (Config, bool, error) {
 		candidate.Settings.Extensions.SkillsDir = resolved
 		needNormalization = true
 	}
-	beforeValidation := cloneConfig(candidate)
 	candidate.SchemaVersion = currentConfigSchema
+	beforeValidation, err := json.Marshal(candidate)
+	if err != nil {
+		return Config{}, false, fmt.Errorf("编码规范化前配置失败: %w", err)
+	}
 	if err := validateConfig(&candidate); err != nil {
 		return Config{}, false, err
 	}
-	needNormalization = needNormalization || !reflect.DeepEqual(beforeValidation, candidate)
+	afterValidation, err := json.Marshal(candidate)
+	if err != nil {
+		return Config{}, false, fmt.Errorf("编码规范化后配置失败: %w", err)
+	}
+	needNormalization = needNormalization || !bytes.Equal(beforeValidation, afterValidation)
 
 	// 自检：没有配置 key 的渠道自动暂停
 	needKeyCheck := validateChannelKeysIn(&candidate)
@@ -332,17 +374,15 @@ func migrateContentSafetyConfig(settings *ContentSafetyConfig, rawJSON []byte) b
 	} else {
 		var fields map[string]json.RawMessage
 		if json.Unmarshal(raw["credential"], &fields) == nil {
-			if _, exists := fields["userInputMode"]; !exists || strings.TrimSpace(settings.Credential.UserInputMode) == "" {
-				settings.Credential.UserInputMode = defaults.Credential.UserInputMode
-				changed = true
-			}
-			if _, exists := fields["toolResultMode"]; !exists || strings.TrimSpace(settings.Credential.ToolResultMode) == "" {
-				settings.Credential.ToolResultMode = defaults.Credential.ToolResultMode
-				changed = true
-			}
-			if _, exists := fields["toolArgumentMode"]; !exists || strings.TrimSpace(settings.Credential.ToolArgumentMode) == "" {
-				settings.Credential.ToolArgumentMode = defaults.Credential.ToolArgumentMode
-				changed = true
+			// 旧模式字段由 decodeStoredConfig 消耗；这里仅据 userInputMode=mask
+			// 还原旧版 API Key 的可逆脱敏语义。
+			if mode, ok := fields["userInputMode"]; ok {
+				var value string
+				if json.Unmarshal(mode, &value) == nil && strings.TrimSpace(value) == ContentSafetyModeMask &&
+					settings.SensitiveData.Mode != ContentSafetyModeMask {
+					settings.SensitiveData.Mode = ContentSafetyModeMask
+					changed = true
+				}
 			}
 		}
 	}
@@ -367,7 +407,7 @@ func migrateContentSafetyConfig(settings *ContentSafetyConfig, rawJSON []byte) b
 		settings.Credential.EnabledRules = append(settings.Credential.EnabledRules, CredentialRuleAPIKey)
 		if !credentialExists {
 			settings.Credential.Enabled = legacySensitiveInfoEnabled
-			settings.Credential.UserInputMode = ContentSafetyModeMask
+			settings.SensitiveData.Mode = ContentSafetyModeMask
 		}
 	}
 
@@ -448,7 +488,7 @@ func decodeStrictConfigJSON(data []byte, target any) error {
 // normalizeClientDisguiseIn 把旧版两个布尔开关迁移为按协议的单一身份配置。
 // 已存在的 ClientDisguiseByProtocol 只补齐缺失协议，不覆盖用户显式选择。
 func normalizeClientDisguiseIn(candidate *Config) bool {
-	changed := false
+	changed := candidate.legacyDisguiseFieldsPresent
 	if candidate.ClientDisguiseByProtocol == nil {
 		candidate.ClientDisguiseByProtocol = make(map[string]string, len(ClientDisguiseProtocols))
 		changed = true
@@ -459,10 +499,10 @@ func normalizeClientDisguiseIn(candidate *Config) bool {
 		"chat":      ClientDisguiseOff,
 		"gemini":    ClientDisguiseOff,
 	}
-	if candidate.ClaudeCodeDisguiseEnabled {
+	if candidate.legacyClaudeCodeDisguiseEnabled {
 		defaults["messages"] = ClientDisguiseClaudeCode
 	}
-	if candidate.CodexDisguiseEnabled {
+	if candidate.legacyCodexDisguiseEnabled {
 		defaults["responses"] = ClientDisguiseCodex
 	}
 	for _, protocol := range ClientDisguiseProtocols {
@@ -473,6 +513,9 @@ func normalizeClientDisguiseIn(candidate *Config) bool {
 		candidate.ClientDisguiseByProtocol[protocol] = defaults[protocol]
 		changed = true
 	}
+	candidate.legacyClaudeCodeDisguiseEnabled = false
+	candidate.legacyCodexDisguiseEnabled = false
+	candidate.legacyDisguiseFieldsPresent = false
 	return changed
 }
 

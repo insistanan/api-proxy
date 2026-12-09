@@ -37,6 +37,18 @@ func (s *ChannelScheduler) SelectChannel(
 	kind ChannelKind,
 	requestedModel string,
 ) (*SelectionResult, error) {
+	return s.selectChannel(ctx, conversationID, failedChannels, kind, requestedModel, "")
+}
+
+// SelectChannelInPool 复用优先级、健康和准入逻辑，但人工指定分组不走兜底组。
+func (s *ChannelScheduler) SelectChannelInPool(ctx context.Context, failedChannels map[int]bool, kind ChannelKind, requestedModel, poolID string) (*SelectionResult, error) {
+	if poolID == "" {
+		return nil, fmt.Errorf("指定分组不能为空")
+	}
+	return s.selectChannel(ctx, "", failedChannels, kind, requestedModel, poolID)
+}
+
+func (s *ChannelScheduler) selectChannel(ctx context.Context, conversationID string, failedChannels map[int]bool, kind ChannelKind, requestedModel, poolID string) (*SelectionResult, error) {
 	if ctx != nil {
 		select {
 		case <-ctx.Done():
@@ -50,7 +62,7 @@ func (s *ChannelScheduler) SelectChannel(
 	registry := s.conversationRegistry
 	s.mu.RUnlock()
 
-	poolRoute, err := config.SelectChannelPoolRoute(s.getChannelPools(kind), requestedModel)
+	poolRoute, err := s.selectionPoolRoute(kind, requestedModel, poolID)
 	if err != nil {
 		return nil, fmt.Errorf("选择 %s 分组失败: %w", kind, err)
 	}
@@ -116,6 +128,22 @@ func (s *ChannelScheduler) SelectChannel(
 	return nil, fmt.Errorf("所有渠道都不可用")
 }
 
+func (s *ChannelScheduler) selectionPoolRoute(kind ChannelKind, model, poolID string) ([]config.ChannelPool, error) {
+	pools := s.getChannelPools(kind)
+	if poolID == "" {
+		return config.SelectChannelPoolRoute(pools, model)
+	}
+	if config.IsFreeModel(model) != (poolID == config.FreeChannelPoolID) {
+		return nil, fmt.Errorf("免费模型只能使用免费分组，免费分组仅接受 free 或 free/模型ID")
+	}
+	for _, pool := range pools {
+		if pool.ID == poolID {
+			return []config.ChannelPool{pool}, nil
+		}
+	}
+	return nil, fmt.Errorf("指定分组 %q 不存在", poolID)
+}
+
 // FixedChannelForRequest 在普通调度前解析人工固定的渠道，未绑定时不复制渠道配置。
 // 实际准入由单渠道请求路径负责，固定目标不可用时不切换到其他渠道。
 func (s *ChannelScheduler) FixedChannelForRequest(ctx context.Context, conversationID string, kind ChannelKind) (*SelectionResult, error) {
@@ -124,7 +152,7 @@ func (s *ChannelScheduler) FixedChannelForRequest(ctx context.Context, conversat
 	}
 	selected, _, err := s.selectConversationRouteOverride(ctx, conversationID, kind, func() []ChannelInfo {
 		return s.getActiveChannels(kind)
-	}, nil, s.GetConversationRegistry())
+	}, nil, s.conversationRegistrySnapshot())
 	return selected, err
 }
 

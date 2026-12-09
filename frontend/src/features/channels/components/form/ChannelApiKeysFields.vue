@@ -16,23 +16,19 @@
     <div v-if="copyNotice" class="text-xs text-muted-foreground mb-3" role="status">{{ copyNotice }}</div>
     <!-- 现有密钥列表 -->
     <div v-if="form.apiKeys.length" class="mb-4">
-      <UiList density="compact" class="bg-transparent">
-        <UiListItem
+      <div>
+        <div
           v-for="(key, index) in form.apiKeys"
-          :key="index"
-          class="mb-2"
-          rounded="lg"
-          variant="tonal"
-          :color="duplicateKeyIndex === index ? 'error' : 'surface-variant'"
+          :key="key"
+          class="mb-2 flex flex-wrap items-center gap-2 rounded-control bg-muted/50 p-3"
           :class="{ 'animate-pulse': duplicateKeyIndex === index }"
         >
-          <template #prepend>
             <UiIcon size="small" :color="duplicateKeyIndex === index ? 'error' : 'primary'">
               {{ duplicateKeyIndex === index ? 'mdi-alert' : 'mdi-key' }}
             </UiIcon>
-          </template>
 
-          <span class="block">
+          <div class="min-w-0 grow basis-56 space-y-2">
+            <UiInput v-model="form.apiKeyNames[key]" label="名称（可选）" :aria-label="`密钥 ${index + 1} 名称`" placeholder="给这个 Key 取个名字" density="compact" hide-details />
             <div class="flex items-center justify-between flex-wrap gap-2">
               <code class="text-xs">{{ maskApiKey(key) }}</code>
               <div class="flex items-center gap-1">
@@ -77,9 +73,8 @@
                 </UiBadge>
               </div>
             </div>
-          </span>
+          </div>
 
-          <template #append>
             <div class="flex items-center gap-1">
               <UiSwitch
                 :model-value="!form.disabledApiKeys.includes(key)"
@@ -171,9 +166,8 @@
                 </template>
               </UiTooltip>
             </div>
-          </template>
-        </UiListItem>
-      </UiList>
+        </div>
+      </div>
     </div>
 
     <!-- 添加新密钥 -->
@@ -214,8 +208,6 @@ import UiCard from '@/shared/ui/card/Card.vue'
 import UiBadge from '@/shared/ui/feedback/Badge.vue'
 import UiInput from '@/shared/ui/field/Input.vue'
 import UiIcon from '@/shared/ui/icon/Icon.vue'
-import UiList from '@/shared/ui/navigation/List.vue'
-import UiListItem from '@/shared/ui/navigation/ListItem.vue'
 import UiTooltip from '@/shared/ui/overlay/Tooltip.vue'
 // 密钥列表与输入共用父级编辑草稿，切换模式或取消时不写入已保存配置。
 import type { useChannelModal } from '@/features/channels/composables/useChannelModal'

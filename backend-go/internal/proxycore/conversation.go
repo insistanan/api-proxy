@@ -21,14 +21,10 @@ func ExtractConversationID(c *ProxyContext, bodyBytes []byte) (string, error) {
 // 请求不能直接把外部 ID 当作内部 ID，否则亲和性会分裂。未找到已有记录时返回空，避免
 // 控制面请求创建孤儿亲和记录或误合并并行客户端窗口。
 func ResolveExistingConversationID(ctx context.Context,
-	channelScheduler *scheduler.ChannelScheduler,
+	registry *conversation.Registry,
 	kind scheduler.ChannelKind,
 	identity conversation.Identity,
 ) (string, error) {
-	if channelScheduler == nil {
-		return identity.ExplicitID, nil
-	}
-	registry := channelScheduler.GetConversationRegistry()
 	if registry == nil {
 		return identity.ExplicitID, nil
 	}
@@ -36,7 +32,7 @@ func ResolveExistingConversationID(ctx context.Context,
 }
 
 func ObserveConversationRequest(ctx context.Context,
-	channelScheduler *scheduler.ChannelScheduler,
+	registry *conversation.Registry,
 	kind scheduler.ChannelKind,
 	identity conversation.Identity,
 	transcript conversation.Transcript,
@@ -45,10 +41,6 @@ func ObserveConversationRequest(ctx context.Context,
 	imageFingerprints []string,
 	stream bool,
 ) (string, error) {
-	if channelScheduler == nil {
-		return identity.ExplicitID, nil
-	}
-	registry := channelScheduler.GetConversationRegistry()
 	if registry == nil {
 		return identity.ExplicitID, nil
 	}
@@ -74,16 +66,16 @@ func ObserveConversationRequest(ctx context.Context,
 	return record.ID, nil
 }
 
-func MarkConversationComplete(channelScheduler *scheduler.ChannelScheduler, conversationID string, kind scheduler.ChannelKind) {
-	if channelScheduler == nil || conversationID == "" {
+func MarkConversationComplete(registry *conversation.Registry, conversationID string, kind scheduler.ChannelKind) {
+	if registry == nil || conversationID == "" {
 		return
 	}
-	channelScheduler.MarkConversationComplete(conversationID, kind)
+	registry.MarkComplete(conversationID, string(kind))
 }
 
-func MarkConversationFailure(channelScheduler *scheduler.ChannelScheduler, conversationID string, kind scheduler.ChannelKind, err error) {
-	if channelScheduler == nil || conversationID == "" || err == nil {
+func MarkConversationFailure(registry *conversation.Registry, conversationID string, kind scheduler.ChannelKind, err error) {
+	if registry == nil || conversationID == "" || err == nil {
 		return
 	}
-	channelScheduler.MarkConversationFailure(conversationID, kind, err.Error())
+	registry.MarkFailure(conversationID, string(kind), err.Error())
 }

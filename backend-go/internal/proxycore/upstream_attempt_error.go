@@ -6,37 +6,12 @@ package proxycore
 
 import (
 	"insistanan/api-proxy/internal/infra/availability"
-	"insistanan/api-proxy/internal/orchestration/proxy"
 	"insistanan/api-proxy/internal/protocol/providers"
 	"insistanan/api-proxy/internal/safety/pipeline"
 
 	"errors"
 	"net/http"
 )
-
-// isClientSideError 判断错误是否由客户端明确取消（不应计入渠道失败）。
-// 实现委托 internal/orchestration/proxy。
-func isClientSideError(err error) bool {
-	return proxy.IsClientSideCancel(err)
-}
-
-// RetrySameCandidateError 表示响应已成功到达代理，但模型暂时无法产出内容
-// （模型容量状态，不应污染失败指标）。实现委托 internal/orchestration/proxy。
-type RetrySameCandidateError = proxy.RetrySameCandidateError
-
-func NewRetrySameCandidateError(err error) error {
-	return proxy.NewRetrySameCandidateError(err)
-}
-
-func isRetrySameCandidateError(err error) bool {
-	return proxy.IsRetrySameCandidateError(err)
-}
-
-// IsUpstreamModelCapacityError 判断上游响应体是否为已知模型容量错误。
-// 判据位于 internal/infra/upstreamreq，经 internal/orchestration/proxy 转发。
-func IsUpstreamModelCapacityError(body []byte) bool {
-	return proxy.IsUpstreamModelCapacityErrorBody(body)
-}
 
 type upstreamFailureAction uint8
 

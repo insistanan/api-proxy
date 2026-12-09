@@ -17,10 +17,9 @@ func (cm *ConfigManager) FindChannelByID(id string) (LocatedChannel, bool) {
 		return LocatedChannel{}, false
 	}
 
-	cm.mu.RLock()
-	defer cm.mu.RUnlock()
+	snapshot := cm.readSnapshot()
 
-	for _, set := range cm.config.channelSets() {
+	for _, set := range snapshot.config.channelSets() {
 		if located, ok := findChannelInSlice(*set.upstreams, set.kind, id, false); ok {
 			return located, true
 		}
@@ -30,10 +29,9 @@ func (cm *ConfigManager) FindChannelByID(id string) (LocatedChannel, bool) {
 
 // FindChannelByIDForKind 在指定协议内精确匹配 ID，只复制命中的渠道。
 func (cm *ConfigManager) FindChannelByIDForKind(kind, id string) (LocatedChannel, bool, error) {
-	cm.mu.RLock()
-	defer cm.mu.RUnlock()
+	snapshot := cm.readSnapshot()
 
-	set, err := cm.config.channelSetFor(kind)
+	set, err := snapshot.config.channelSetFor(kind)
 	if err != nil || id == "" {
 		return LocatedChannel{}, false, err
 	}
@@ -43,10 +41,9 @@ func (cm *ConfigManager) FindChannelByIDForKind(kind, id string) (LocatedChannel
 
 // GetChannelAtIndex 只复制指定下标的渠道，保留删除占位；下标不存在时返回 nil。
 func (cm *ConfigManager) GetChannelAtIndex(kind string, index int) (*UpstreamConfig, error) {
-	cm.mu.RLock()
-	defer cm.mu.RUnlock()
+	snapshot := cm.readSnapshot()
 
-	set, err := cm.config.channelSetFor(kind)
+	set, err := snapshot.config.channelSetFor(kind)
 	if err != nil {
 		return nil, err
 	}

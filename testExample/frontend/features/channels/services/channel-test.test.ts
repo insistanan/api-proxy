@@ -17,6 +17,36 @@ async function collect(response: Response, apiType: 'chat' | 'gemini' = 'chat') 
 }
 
 describe('专用测试的请求接线', () => {
+  it('能力测试复用认证、指定渠道和思考策略，Chat 请求开启流式用量', async () => {
+    setActivePinia(createPinia())
+    vi.stubGlobal('localStorage', { getItem: () => null, setItem: vi.fn(), removeItem: vi.fn() })
+    const auth = useAuthStore()
+    auth.setApiKey('test-access-key')
+    auth.confirmAuthentication(auth.generation)
+    const fetcher = vi.fn().mockResolvedValue(sse(
+      'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"probe_echo","arguments":"{\\"code\\":\\"challenge-code\\"}"}}]},"finish_reason":"tool_calls"}]}',
+      'data: {"choices":[],"usage":{"completion_tokens":20}}',
+      'data: [DONE]'
+    ))
+    vi.stubGlobal('fetch', fetcher)
+    const onProbeResult = vi.fn()
+    const onTelemetry = vi.fn()
+    await testChannelWithModel('chat', 'stable-id', 'selected-model', '调用工具', vi.fn(), {
+      channelIndex: 7, thinking: 'high', onTelemetry, onProbeResult,
+      probe: { kind: 'tools', prompt: '调用工具', expected: 'challenge-code' }
+    })
+    const [endpoint, request] = fetcher.mock.calls[0]
+    expect(endpoint).toBe('/api/console/v1/chat/completions')
+    expect(new Headers(request.headers).get('x-api-key')).toBe('test-access-key')
+    expect(new Headers(request.headers).get('x-proxy-test-effort')).toBe('high')
+    expect(JSON.parse(request.body)).toMatchObject({
+      metadata: { channel_index: 7, purpose: 'quick_test' }, stream_options: { include_usage: true },
+      tools: [{ type: 'function', function: { name: 'probe_echo' } }]
+    })
+    expect(onTelemetry).toHaveBeenCalledWith(expect.objectContaining({ outputTokens: 20, ttftMs: null, tokensPerSecond: null }))
+    expect(onProbeResult).toHaveBeenCalledWith(expect.objectContaining({ status: 'passed' }), expect.anything())
+  })
+
   it.each([
     ['images', { data: [{ url: 'https://example.com/image.png' }] }],
     ['embeddings', { data: [0, 1, 2].map(index => ({ index, embedding: [1, 0] })) }],
@@ -33,7 +63,7 @@ describe('专用测试的请求接线', () => {
     const onChunk = vi.fn()
     await testChannelWithModel(protocol, 'stable-id', 'selected-model', specialTestDefaults[protocol], onChunk, { channelIndex: 7, onResult })
     const [endpoint, request] = fetcher.mock.calls[0]
-    expect(endpoint).toBe(`/v1/${protocol === 'images' ? 'images/generations' : protocol}`)
+    expect(endpoint).toBe(`/api/console/v1/${protocol === 'images' ? 'images/generations' : protocol}`)
     expect(new Headers(request.headers).get('x-api-key')).toBe('test-access-key')
     expect(JSON.parse(request.body)).toMatchObject({ model: 'selected-model', metadata: { channel_index: 7, purpose: 'quick_test' } })
     expect(onResult).toHaveBeenCalledWith(expect.objectContaining({ kind: protocol }))

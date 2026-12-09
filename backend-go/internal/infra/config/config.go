@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"insistanan/api-proxy/internal/infra/upstreamcontrol"
@@ -241,16 +242,10 @@ type SensitiveInfoConfig struct {
 	IPMaskScope string `json:"ipMaskScope,omitempty"`
 }
 
-// CredentialConfig 凭据检测设置。
-// 注意：UserInputMode / ToolResultMode / ToolArgumentMode 是历史遗留的按来源细分
-// 处置模式，运行时已不再读取——凭据处置统一由 SensitiveData.Mode 决定（与个人信息
-// 同一个切换器）。字段保留仅为兼容旧配置文件的加载与校验，勿在新代码中消费。
+// CredentialConfig 凭据检测设置。处置模式统一由 SensitiveData.Mode 决定。
 type CredentialConfig struct {
-	Enabled          bool     `json:"enabled"`
-	UserInputMode    string   `json:"userInputMode"`
-	ToolResultMode   string   `json:"toolResultMode"`
-	ToolArgumentMode string   `json:"toolArgumentMode"`
-	EnabledRules     []string `json:"enabledRules"`
+	Enabled      bool     `json:"enabled"`
+	EnabledRules []string `json:"enabledRules"`
 }
 
 // DangerousCmdConfig 响应方向的危险命令检测设置。
@@ -339,13 +334,7 @@ func DefaultContentSafetyConfig() ContentSafetyConfig {
 			EnabledRules: []string{},
 			IPMaskScope:  SensitiveInfoIPMaskScopeAll,
 		},
-		Credential: CredentialConfig{
-			Enabled:          false,
-			UserInputMode:    ContentSafetyModeBlock,
-			ToolResultMode:   ContentSafetyModeBlock,
-			ToolArgumentMode: ContentSafetyModeBlock,
-			EnabledRules:     []string{},
-		},
+		Credential: CredentialConfig{Enabled: false, EnabledRules: []string{}},
 		Whitelist: WhitelistConfig{
 			Enabled:   false,
 			ToolNames: []string{},
@@ -423,9 +412,10 @@ type Config struct {
 	// 客户端伪装：按入口协议选择要伪装的身份（messages / responses / chat / gemini）。
 	// 取值 off、claude-code、codex、antigravity、opencode；渠道选择“继承全局”时读取对应协议的值。
 	ClientDisguiseByProtocol map[string]string `json:"clientDisguiseByProtocol,omitempty"`
-	// 以下两个布尔值是旧版配置的兼容字段，读取时迁移到 ClientDisguiseByProtocol。
-	ClaudeCodeDisguiseEnabled bool `json:"claudeCodeDisguiseEnabled,omitempty"`
-	CodexDisguiseEnabled      bool `json:"codexDisguiseEnabled,omitempty"`
+	// 旧伪装布尔开关只在读取配置文件时接收，迁移后不进入运行时快照。
+	legacyClaudeCodeDisguiseEnabled bool
+	legacyCodexDisguiseEnabled      bool
+	legacyDisguiseFieldsPresent     bool
 
 	// Insights 是对话复盘与群聊设置，两个功能开关默认关闭。
 	// omitzero 让零值结构体不落盘，加载时再补默认值；显式写入的 0 仍交给校验器拒绝。
@@ -445,7 +435,9 @@ type ConfigManager struct {
 	keepaliveSince    map[string]time.Time // 按渠道记录本次允许采集上下文的起点，不随快照持久化。
 	keepaliveChanges  chan struct{}
 	admission         *upstreamcontrol.Controller
-	mu                sync.RWMutex
+	mu                sync.RWMutex // 串行化配置写事务、重载与促销变更。
+	published         atomic.Pointer[configSnapshot]
+	failedMu          sync.RWMutex
 	config            Config
 	configFile        string
 	watcher           *fsnotify.Watcher
@@ -473,12 +465,11 @@ type ConfigManager struct {
 
 // GetConfig 获取配置（返回深拷贝，确保并发安全）
 func (cm *ConfigManager) GetConfig() Config {
-	cm.mu.RLock()
-	defer cm.mu.RUnlock()
-	return cloneConfig(cm.config)
+	snapshot := cm.readSnapshot()
+	return cloneConfig(snapshot.config)
 }
 
-// cloneConfig 隔离读取快照与写入候选；调用方持锁读取当前配置后再复制。
+// cloneConfig 隔离读取结果与写入候选；来源须为已发布快照或持锁的事务配置。
 func cloneConfig(current Config) Config {
 	cloned := current
 	cloned.FuzzyModeByProtocol = maps.Clone(current.FuzzyModeByProtocol)
@@ -502,8 +493,8 @@ func (cm *ConfigManager) GetNextAPIKey(upstream *UpstreamConfig, failedKeys map[
 	if len(upstream.APIKeys) == 0 {
 		return "", fmt.Errorf("上游 %s 没有可用的API密钥", upstream.Name)
 	}
-	cm.mu.RLock()
-	defer cm.mu.RUnlock()
+	cm.failedMu.RLock()
+	defer cm.failedMu.RUnlock()
 	now := time.Now()
 	oldestTime := now
 	oldestKey := ""
@@ -532,8 +523,8 @@ func (cm *ConfigManager) GetNextAPIKey(upstream *UpstreamConfig, failedKeys map[
 // MarkKeyAsFailed 标记密钥失败
 // apiType: 接口类型（Messages/Responses/Gemini），用于日志标签前缀
 func (cm *ConfigManager) MarkKeyAsFailed(upstream *UpstreamConfig, apiKey string, apiType string) {
-	cm.mu.Lock()
-	defer cm.mu.Unlock()
+	cm.failedMu.Lock()
+	defer cm.failedMu.Unlock()
 	identity := upstream.RequestIdentity(apiKey).Fingerprint()
 	if cm.failedKeysCache == nil {
 		cm.failedKeysCache = make(map[string]*FailedKey)
@@ -553,7 +544,7 @@ func (cm *ConfigManager) MarkKeyAsFailed(upstream *UpstreamConfig, apiKey string
 		apiType, codec.MaskAPIKey(apiKey), failure.FailureCount, cm.failureRecoveryTime(failure))
 }
 
-// failureRecoveryTime 在持有配置锁时读取失败次数对应的冷却窗口。
+// failureRecoveryTime 在持有 failedMu 时读取失败次数对应的冷却窗口。
 func (cm *ConfigManager) failureRecoveryTime(failure *FailedKey) time.Duration {
 	if failure.FailureCount > cm.maxFailureCount {
 		return cm.keyRecoveryTime * 2
@@ -563,6 +554,8 @@ func (cm *ConfigManager) failureRecoveryTime(failure *FailedKey) time.Duration {
 
 // 删除渠道后只清理无引用身份；多个渠道指向同一真实上游时共享故障记录。
 func (cm *ConfigManager) pruneFailedKeysLocked() {
+	cm.failedMu.Lock()
+	defer cm.failedMu.Unlock()
 	active := make(map[string]bool)
 	for _, set := range cm.config.channelSets() {
 		for _, upstream := range *set.upstreams {
@@ -594,7 +587,7 @@ func (cm *ConfigManager) cleanupExpiredFailures() {
 		case <-cm.stopChan:
 			return
 		case <-ticker.C:
-			cm.mu.Lock()
+			cm.failedMu.Lock()
 			now := time.Now()
 			for key, failure := range cm.failedKeysCache {
 				if now.Sub(failure.Timestamp) > cm.failureRecoveryTime(failure) {
@@ -602,7 +595,7 @@ func (cm *ConfigManager) cleanupExpiredFailures() {
 					log.Printf("[Config-Key] 上游身份 %s 已从失败列表中恢复", key[:12])
 				}
 			}
-			cm.mu.Unlock()
+			cm.failedMu.Unlock()
 		}
 	}
 }
@@ -611,16 +604,14 @@ func (cm *ConfigManager) cleanupExpiredFailures() {
 
 // GetFuzzyModeEnabled 获取 Fuzzy 模式状态
 func (cm *ConfigManager) GetFuzzyModeEnabled() bool {
-	cm.mu.RLock()
-	defer cm.mu.RUnlock()
-	return cm.config.FuzzyModeEnabled
+	snapshot := cm.readSnapshot()
+	return snapshot.config.FuzzyModeEnabled
 }
 
 // GetFuzzyModeEnabledForProtocol 按入口协议读取开关；旧配置沿用原全局状态。
 func (cm *ConfigManager) GetFuzzyModeEnabledForProtocol(protocol string) bool {
-	cm.mu.RLock()
-	defer cm.mu.RUnlock()
-	return cm.config.fuzzyModeForProtocol(protocol)
+	snapshot := cm.readSnapshot()
+	return snapshot.config.fuzzyModeForProtocol(protocol)
 }
 
 func (cfg *Config) fuzzyModeForProtocol(protocol string) bool {
@@ -630,17 +621,16 @@ func (cfg *Config) fuzzyModeForProtocol(protocol string) bool {
 	return cfg.FuzzyModeEnabled
 }
 
-// FuzzyModeSnapshot 在同一把读锁下取全局及各协议的有效值，返回的映射归调用方。
+// FuzzyModeSnapshot 从同一发布版本读取全局及各协议的有效值，返回的映射归调用方。
 func (cm *ConfigManager) FuzzyModeSnapshot() (bool, map[string]bool) {
-	cm.mu.RLock()
-	defer cm.mu.RUnlock()
+	snapshot := cm.readSnapshot()
 
-	sets := cm.config.channelSets()
+	sets := snapshot.config.channelSets()
 	modes := make(map[string]bool, len(sets))
 	for _, set := range sets {
-		modes[set.kind] = cm.config.fuzzyModeForProtocol(set.kind)
+		modes[set.kind] = snapshot.config.fuzzyModeForProtocol(set.kind)
 	}
-	return cm.config.FuzzyModeEnabled, modes
+	return snapshot.config.FuzzyModeEnabled, modes
 }
 
 func validateFuzzyModeProtocols(candidate *Config) error {
@@ -687,42 +677,14 @@ func (cm *ConfigManager) SetFuzzyModeEnabled(enabled bool) error {
 	return nil
 }
 
-// GetClaudeCodeDisguiseEnabled 获取 Messages 协议的全局伪装是否为 Claude Code。
-func (cm *ConfigManager) GetClaudeCodeDisguiseEnabled() bool {
-	cm.mu.RLock()
-	defer cm.mu.RUnlock()
-	return cm.config.ClientDisguiseIdentity("messages") == ClientDisguiseClaudeCode
-}
-
-// GetCodexDisguiseEnabled 获取 Responses 协议的全局伪装是否为 Codex。
-func (cm *ConfigManager) GetCodexDisguiseEnabled() bool {
-	cm.mu.RLock()
-	defer cm.mu.RUnlock()
-	return cm.config.ClientDisguiseIdentity("responses") == ClientDisguiseCodex
-}
-
 // ClientDisguiseByProtocolSnapshot 返回各入口协议当前生效的全局伪装身份副本。
 func (cm *ConfigManager) ClientDisguiseByProtocolSnapshot() map[string]string {
-	cm.mu.RLock()
-	defer cm.mu.RUnlock()
+	current := cm.readSnapshot()
 	snapshot := make(map[string]string, len(ClientDisguiseProtocols))
 	for _, protocol := range ClientDisguiseProtocols {
-		snapshot[protocol] = cm.config.ClientDisguiseIdentity(protocol)
+		snapshot[protocol] = current.config.ClientDisguiseIdentity(protocol)
 	}
 	return snapshot
-}
-
-// SetClientDisguiseEnabled 兼容旧接口：开启时按协议选择默认身份，关闭时置为 off。
-func (cm *ConfigManager) SetClientDisguiseEnabled(protocol string, enabled bool) error {
-	identity := ClientDisguiseOff
-	if enabled {
-		if protocol == "messages" {
-			identity = ClientDisguiseClaudeCode
-		} else {
-			identity = ClientDisguiseCodex
-		}
-	}
-	return cm.SetClientDisguiseIdentity(protocol, identity)
 }
 
 // SetClientDisguiseIdentity 设置指定入口协议的全局伪装身份。
@@ -743,10 +705,6 @@ func (cm *ConfigManager) SetClientDisguiseIdentity(protocol, identity string) er
 		candidate.ClientDisguiseByProtocol = make(map[string]string, len(ClientDisguiseProtocols))
 	}
 	candidate.ClientDisguiseByProtocol[protocol] = identity
-	// 旧布尔字段只用于兼容旧版本读取，保持与新的单一身份配置一致。
-	candidate.ClaudeCodeDisguiseEnabled = candidate.ClientDisguiseIdentity("messages") == ClientDisguiseClaudeCode
-	candidate.CodexDisguiseEnabled = candidate.ClientDisguiseIdentity("responses") == ClientDisguiseCodex
-
 	if err := cm.saveConfigLocked(candidate); err != nil {
 		return err
 	}

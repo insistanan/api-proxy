@@ -10,7 +10,6 @@ import (
 	"insistanan/api-proxy/internal/infra/conversion"
 	"insistanan/api-proxy/internal/infra/upstreamcontrol"
 	"insistanan/api-proxy/internal/infra/upstreamreq"
-	"insistanan/api-proxy/internal/orchestration/proxy"
 	"insistanan/api-proxy/internal/orchestration/scheduler"
 	"insistanan/api-proxy/internal/orchestration/urlhealth"
 	"insistanan/api-proxy/internal/protocol/codec"
@@ -124,8 +123,7 @@ func newAllKeysRunner(a UpstreamAttempt) (*allKeysRunner, UpstreamAttemptResult,
 // runURL 遍历一个 BaseURL 下所有 Key；done=true 表示已有最终结果。
 func (r *allKeysRunner) runURL(urlIdx int, urlResult urlhealth.Candidate) (UpstreamAttemptResult, bool) {
 	currentBaseURL := urlResult.URL
-	keySelection := *r.Upstream
-	keySelection.BaseURL = currentBaseURL
+	keySelection := r.Upstream.ForBaseURL(currentBaseURL)
 	retryState := newCandidateRetryState(len(r.Upstream.APIKeys))
 
 	for attempt := 0; attempt < retryState.MaxRetries(); attempt++ {
@@ -468,7 +466,7 @@ func (r *allKeysRunner) handleModelCapacity(step candidateAttempt, resp *http.Re
 		resp.StatusCode, false, attemptStart, availability.ModelCapacity, string(body), canRetry, r.IsStream, nil)
 	if canRetry {
 		retryCount := step.retries.RecordCandidateRetry(candidate)
-		log.Printf("[%s-Capacity] 模型暂时满载，使用同一 BaseURL 和 Key 重试 (%d/%d)", r.APIType, retryCount, proxy.DefaultMaxSameCandidateRetries)
+		log.Printf("[%s-Capacity] 模型暂时满载，使用同一 BaseURL 和 Key 重试 (%d/%d)", r.APIType, retryCount, defaultMaxSameCandidateRetries)
 		return true, candidateRetry()
 	}
 	step.retries.MarkKeyFailed(step.apiKey)

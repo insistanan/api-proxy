@@ -59,3 +59,40 @@ jobs:
       - name: Run gate (full regression)
         if: github.event_name != 'pull_request'
         run: node scripts/check.mjs --full
+
+  race:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: backend-go/go.mod
+          cache-dependency-path: backend-go/go.sum
+      - name: Check scheduling and cache concurrency
+        working-directory: ./backend-go
+        env:
+          CGO_ENABLED: '1'
+        run: >-
+          go test -mod=readonly -race -short -timeout=5m
+          ./internal/orchestration/scheduler ./internal/infra/upstreamcontrol
+          ./internal/orchestration/cachekeepalive ./internal/infra/config
+          ./internal/protocol/providers ./internal/dialogue/conversation ./internal/dialogue/session
+
+  windows-files:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: backend-go/go.mod
+          cache-dependency-path: backend-go/go.sum
+      - name: Check Windows file transactions and paths
+        working-directory: ./backend-go
+        env:
+          CGO_ENABLED: '0'
+        run: >-
+          go test -mod=readonly -short -timeout=5m
+          ./internal/storage/atomicfile ./internal/clients/filetxn
+          ./internal/clients/history ./internal/infra/config

@@ -2,7 +2,7 @@
 import { computed, ref } from 'vue'
 import type { ApexOptions } from 'apexcharts'
 import type { ApiTab, Channel, ChannelLogEntry } from '@/types'
-import { channelsApi } from '@/api/channels'
+import { channelsApi } from '@/features/channels/services/channels'
 import { useChartColors } from '@/shared/theme'
 import { formatDateTimeOr, formatShortDateTime } from '@/shared/utils/datetime'
 import { formatCompactNumber, formatDuration, formatNumber } from '@/shared/utils/format'

@@ -484,6 +484,7 @@ func (u *UpstreamConfig) Clone() *UpstreamConfig {
 	cloned.EffectiveConcurrency = cloneEffectiveConcurrency(u.EffectiveConcurrency)
 	cloned.DisabledBaseURLs = slices.Clone(u.DisabledBaseURLs)
 	cloned.DisabledAPIKeys = slices.Clone(u.DisabledAPIKeys)
+	cloned.APIKeyNames = maps.Clone(u.APIKeyNames)
 
 	// 深拷贝切片字段
 	if u.BaseURLs != nil {

@@ -5,13 +5,19 @@ import (
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/infra/middleware"
 	"insistanan/api-proxy/internal/orchestration/scheduler"
-	"insistanan/api-proxy/internal/protocol/types"
 	"insistanan/api-proxy/internal/proxycore"
 	"net/http"
-	"time"
 )
 
 type proxyResponse struct{ c *gin.Context }
+
+// BindProxyServices 将应用拥有的依赖直接绑定到请求编排，覆盖普通与 compact 入口。
+func BindProxyServices(services proxycore.Services) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		RequestState(c).Services = services
+		c.Next()
+	}
+}
 
 func (r proxyResponse) JSON(status int, body any) { r.c.JSON(status, body) }
 func (r proxyResponse) Data(status int, contentType string, body []byte) {
@@ -33,66 +39,41 @@ func (r proxyResponse) SafetyError(err error, stream, hook bool) error {
 // ProxyContext 将框架状态限制在接入层，同一请求只创建一次编排状态。
 func ProxyContext(c *gin.Context) *proxycore.ProxyContext {
 	if state := RequestState(c).Core; state != nil {
-		state.Request = c.Request
 		return state
 	}
 	state := proxycore.NewProxyContext(c.Request, proxyResponse{c})
+	state.Services = RequestState(c).Services
 	RequestState(c).Core = state
 	return state
 }
 
-func syncProxyToHTTP(c *gin.Context, state *proxycore.ProxyContext) {
-	c.Request = state.Request
+// HTTPContext 是核心请求到 HTTP 交付层的单向视图。当前请求始终由 core 持有。
+func HTTPContext(core *proxycore.ProxyContext) *gin.Context {
+	output, ok := core.Writer.(proxyResponse)
+	if !ok {
+		panic("HTTP 交付缺少 Gin 响应适配器")
+	}
+	output.c.Request = core.Request
+	return output.c
 }
 
-// RunProxyRequest 在交给编排层之前认证，并适配协议回调中的 HTTP 读写。
-func RunProxyRequest(c *gin.Context, env *config.EnvConfig, cfg *config.ConfigManager, sch *scheduler.ChannelScheduler, spec ProtocolSpec) {
+// ReplaceHTTPRequest 供 HTTP 特有生命周期显式更新核心请求，避免隐含的回调回写。
+func ReplaceHTTPRequest(c *gin.Context, request *http.Request) {
+	if core := RequestState(c).Core; core != nil {
+		core.Request = request
+	}
+	c.Request = request
+}
+
+// RunProxyRequest 认证后直接执行核心协议契约。
+func RunProxyRequest(c *gin.Context, env *config.EnvConfig, cfg *config.ConfigManager, sch *scheduler.ChannelScheduler, spec proxycore.ProtocolSpec) {
 	middleware.ProxyAuthMiddleware(env)(c)
 	if c.IsAborted() {
 		return
 	}
 	state := ProxyContext(c)
-	enter := func(core *proxycore.ProxyContext) func() {
-		syncProxyToHTTP(c, core)
-		return func() { core.Request = c.Request }
-	}
-	coreSpec := proxycore.ProtocolSpec{
-		Kind: spec.Kind, LogName: spec.LogName, HookPipeline: spec.HookPipeline,
-		AllowContentPolicyChannelFailover: spec.AllowContentPolicyChannelFailover,
-		RequestTimeoutOverride:            spec.RequestTimeoutOverride,
-		ParseRequest: func(core *proxycore.ProxyContext, body []byte) (string, bool, []string, bool) {
-			defer enter(core)()
-			return spec.ParseRequest(c, body)
-		},
-		BuildUpstreamRequest: func(core *proxycore.ProxyContext, up *config.UpstreamConfig, key string, body []byte) (*http.Request, error) {
-			defer enter(core)()
-			return spec.BuildUpstreamRequest(c, up, key, body)
-		},
-		HandleSuccess: func(core *proxycore.ProxyContext, resp *http.Response, up *config.UpstreamConfig, key string, body []byte, start time.Time) (*types.Usage, error) {
-			defer enter(core)()
-			return spec.HandleSuccess(c, resp, up, key, body, start)
-		},
-	}
-	if spec.PreRoute != nil {
-		coreSpec.PreRoute = func(core *proxycore.ProxyContext, body []byte, model, id string, start time.Time) bool {
-			defer enter(core)()
-			return spec.PreRoute(c, body, model, id, start)
-		}
-	}
-	if spec.HandleAllFailed != nil {
-		coreSpec.HandleAllFailed = func(core *proxycore.ProxyContext, failure *proxycore.FailoverError, err error) {
-			defer enter(core)()
-			spec.HandleAllFailed(c, failure, err)
-		}
-	}
-	if spec.HandleAllKeysFailed != nil {
-		coreSpec.HandleAllKeysFailed = func(core *proxycore.ProxyContext, fuzzy bool, failure *proxycore.FailoverError, err error) {
-			defer enter(core)()
-			spec.HandleAllKeysFailed(c, fuzzy, failure, err)
-		}
-	}
-	proxycore.RunProxyRequest(state, env, cfg, sch, coreSpec)
-	syncProxyToHTTP(c, state)
+	proxycore.RunProxyRequest(state, env, cfg, sch, spec)
+	HTTPContext(state)
 }
 
 // SafetyContext 返回当前请求的安全绑定，不以尚未同步的 c.Request 覆盖已存在的 core.Request。

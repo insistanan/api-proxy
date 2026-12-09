@@ -112,11 +112,6 @@ func RunProxyRequest(
 		requestState.ErrorMessage = "请求参数或协议格式校验失败，网关已拒绝转发"
 		return
 	}
-	// 两种支持伪装的入口都提供完整开关，转换器按实际目标选择身份。
-	if spec.Kind == scheduler.ChannelKindMessages || spec.Kind == scheduler.ChannelKindResponses {
-		c.State.ClaudeCodeDisguise = cfgManager.GetClaudeCodeDisguiseEnabled()
-		c.State.CodexDisguise = cfgManager.GetCodexDisguiseEnabled()
-	}
 	identity, transcript, imageFingerprints, err := parseConversationObservation(c, string(spec.Kind), bodyBytes)
 	if err != nil {
 		// Messages 客户端只认 Anthropic 错误信封，其他协议保持原有结构。
@@ -131,7 +126,7 @@ func RunProxyRequest(
 		return
 	}
 	c.State.BranchKey = conversationBranchKey(identity)
-	keepaliveTurn := beginCacheKeepalive(c, channelScheduler, spec.Kind, identity, envCfg.Current().ProxyAccessKey, IsQuickTestRequest(c, bodyBytes) || compactionRequest(c).Kind == "automatic", startTime)
+	keepaliveTurn := beginCacheKeepalive(c, spec.Kind, identity, envCfg.Current().ProxyAccessKey, IsQuickTestRequest(c, bodyBytes) || compactionRequest(c).Kind == "automatic", startTime)
 	defer keepaliveTurn.End()
 	requestState.ClientFamily = identity.ClientFamily
 	requestState.IdentitySource = identity.Source
@@ -164,7 +159,7 @@ func RunProxyRequest(
 
 	// 4. 会话观测
 	conversationID, observeErr := ObserveConversationRequest(c.Request.Context(),
-		channelScheduler,
+		c.Services.Conversations,
 		spec.Kind,
 		identity,
 		transcript,
@@ -177,14 +172,14 @@ func RunProxyRequest(
 		c.JSON(http.StatusInternalServerError, map[string]any{"error": observeErr.Error(), "code": "CONVERSATION_STORE_ERROR"})
 		return
 	}
-	bindConversationLease(c, channelScheduler, conversationID)
-	defer MarkConversationComplete(channelScheduler, conversationID, spec.Kind)
+	bindConversationLease(c, conversationID)
+	defer MarkConversationComplete(c.Services.Conversations, conversationID, spec.Kind)
 	keepaliveTurn.BindConversation(conversationID)
 	// 会话记录 ID 写入请求上下文，供协议回调（如 HandleSuccess）取用。
 	c.State.ConversationID = conversationID
 	if err := pipeline.AssignAttachedConversation(c.Request.Context(), c, conversationID); err != nil {
 		c.JSON(http.StatusInternalServerError, map[string]any{"error": "关联内容安全记录会话失败", "code": "CONTENT_SAFETY_LOG_ERROR"})
-		MarkConversationFailure(channelScheduler, conversationID, spec.Kind, err)
+		MarkConversationFailure(c.Services.Conversations, conversationID, spec.Kind, err)
 		return
 	}
 
@@ -205,7 +200,7 @@ func RunProxyRequest(
 // rejectPreRequestHook 处理请求前 Hook 失败：先观测并关联会话，再标记失败与完成，最后写出内容安全错误并记录生命周期状态。
 func rejectPreRequestHook(c *ProxyContext, channelScheduler *scheduler.ChannelScheduler, spec ProtocolSpec, identity conversation.Identity, transcript conversation.Transcript, model string, imageFingerprints []string, stream bool, hookErr error, requestState *logger.RequestLifecycle) {
 	conversationID, observeErr := ObserveConversationRequest(c.Request.Context(),
-		channelScheduler, spec.Kind, identity, transcript, model, nil, imageFingerprints, stream,
+		c.Services.Conversations, spec.Kind, identity, transcript, model, nil, imageFingerprints, stream,
 	)
 	if observeErr != nil {
 		c.JSON(http.StatusInternalServerError, map[string]any{"error": observeErr.Error(), "code": "CONVERSATION_STORE_ERROR"})
@@ -213,12 +208,12 @@ func rejectPreRequestHook(c *ProxyContext, channelScheduler *scheduler.ChannelSc
 	}
 	if assignErr := pipeline.AssignAttachedConversation(c.Request.Context(), c, conversationID); assignErr != nil {
 		c.JSON(http.StatusInternalServerError, map[string]any{"error": "关联内容安全记录会话失败", "code": "CONTENT_SAFETY_LOG_ERROR"})
-		MarkConversationFailure(channelScheduler, conversationID, spec.Kind, assignErr)
-		MarkConversationComplete(channelScheduler, conversationID, spec.Kind)
+		MarkConversationFailure(c.Services.Conversations, conversationID, spec.Kind, assignErr)
+		MarkConversationComplete(c.Services.Conversations, conversationID, spec.Kind)
 		return
 	}
-	MarkConversationFailure(channelScheduler, conversationID, spec.Kind, hookErr)
-	MarkConversationComplete(channelScheduler, conversationID, spec.Kind)
+	MarkConversationFailure(c.Services.Conversations, conversationID, spec.Kind, hookErr)
+	MarkConversationComplete(c.Services.Conversations, conversationID, spec.Kind)
 	status := handleContentSafetyPreparationError(c, spec.LogName, hookErr)
 	requestState.ErrorType, requestState.ErrorMessage = "content_safety", truncateLogMessage(hookErr.Error(), 500)
 	if status == http.StatusForbidden {
@@ -256,11 +251,8 @@ func maskObservedPrompts(c *ProxyContext, prompts []string) error {
 }
 
 // bindConversationLease 为请求上下文绑定会话租约与缓存租约。
-func bindConversationLease(c *ProxyContext, channelScheduler *scheduler.ChannelScheduler, conversationID string) {
-	if channelScheduler == nil {
-		return
-	}
-	if registry := channelScheduler.GetConversationRegistry(); registry != nil {
+func bindConversationLease(c *ProxyContext, conversationID string) {
+	if registry := c.Services.Conversations; registry != nil {
 		leaseContext := registry.WithRequestLease(c.Request.Context(), conversationID)
 		c.Request = c.Request.WithContext(providers.WithCacheLease(leaseContext, conversation.RequestLeaseFrom(leaseContext).Store))
 	}
@@ -331,7 +323,7 @@ func dispatchProxyRequest(singleReq singleChannelRequest, requestState *logger.R
 
 	fixed, err := channelScheduler.FixedChannelForRequest(c.Request.Context(), conversationID, spec.Kind)
 	if err != nil {
-		MarkConversationFailure(channelScheduler, conversationID, spec.Kind, err)
+		MarkConversationFailure(c.Services.Conversations, conversationID, spec.Kind, err)
 		c.JSON(http.StatusConflict, map[string]any{"error": err.Error(), "code": "CONVERSATION_ROUTE_OVERRIDE"})
 		return
 	}
@@ -436,7 +428,6 @@ func handleSingleChannelProxy(req singleChannelRequest, upstream *config.Upstrea
 	c, envCfg, cfgManager, channelScheduler, spec := req.c, req.envCfg, req.cfgManager, req.channelScheduler, req.spec
 	bodyBytes, model, stream, conversationID, startTime := req.bodyBytes, req.model, req.stream, req.conversationID, req.startTime
 	// 未指定渠道时，从配置获取
-	allowCapacityFailover := upstream == nil
 	if upstream == nil {
 		var err error
 		upstream, channelIndex, err = cfgManager.GetCurrentUpstreamWithIndexForModelForKind(string(spec.Kind), model)
@@ -450,7 +441,7 @@ func handleSingleChannelProxy(req singleChannelRequest, upstream *config.Upstrea
 	}
 
 	if err := channelScheduler.ValidateFixedChannel(c.Request.Context(), conversationID, spec.Kind, upstream.ID); err != nil {
-		MarkConversationFailure(channelScheduler, conversationID, spec.Kind, err)
+		MarkConversationFailure(c.Services.Conversations, conversationID, spec.Kind, err)
 		c.JSON(http.StatusConflict, map[string]any{"error": err.Error(), "code": "CONVERSATION_ROUTE_OVERRIDE"})
 		return
 	}
@@ -522,16 +513,7 @@ func handleSingleChannelProxy(req singleChannelRequest, upstream *config.Upstrea
 	attempt := buildProtocolAttempt(c, envCfg, cfgManager, channelScheduler, spec, bodyBytes, model, stream, conversationID, upstream, channelIndex, startTime, urlResults, spec.Kind, nil, nil, false)
 	attempt.Permit = singlePermit
 	result := attempt.TryWithModelMappingFailover()
-	if !result.Handled && !result.AbortFailover && errors.Is(result.LastError, scheduler.ErrBranchCapacity) && allowCapacityFailover &&
-		channelScheduler.GetActiveChannelCountForModel(spec.Kind, model) > 1 {
-		// 自动选渠的额度不足可跳过；显式指定渠道和会话路由约束仍由各自入口守住。
-		recordChannelHealth(channelScheduler, spec.Kind, channelIndex, channelHealthNeutral, false, spec.LogName, singlePermit)
-		if singlePermit != nil {
-			singlePermit.Release()
-		}
-		handleMultiChannelProxy(c, envCfg, cfgManager, channelScheduler, spec, bodyBytes, model, stream, conversationID, startTime, channelIndex)
-		return
-	}
+	// 单渠道分派表示关闭故障转移或显式固定目标，容量不足也必须留在该渠道。
 	if !result.Handled && isLocalAdmissionError(result.LastError) {
 		result = localAdmissionResult(c, result.LastError, false)
 	}
@@ -539,7 +521,7 @@ func handleSingleChannelProxy(req singleChannelRequest, upstream *config.Upstrea
 		if result.SuccessKey != "" || result.Health == channelHealthSuccess {
 			channelScheduler.ConsumePromotionCount(channelIndex, spec.Kind)
 		} else if result.LastError != nil && !errors.Is(result.LastError, context.Canceled) {
-			MarkConversationFailure(channelScheduler, conversationID, spec.Kind, result.LastError)
+			MarkConversationFailure(c.Services.Conversations, conversationID, spec.Kind, result.LastError)
 		}
 		// 渠道级熔断记账：经许可句柄带代次记账。
 		recordChannelHealth(channelScheduler, spec.Kind, channelIndex, result.Health, true, spec.LogName, singlePermit)
@@ -555,7 +537,7 @@ func handleSingleChannelProxy(req singleChannelRequest, upstream *config.Upstrea
 	}
 	recordChannelHealth(channelScheduler, spec.Kind, channelIndex, singleHealth, true, spec.LogName, singlePermit)
 	log.Printf("[%s-Error] 所有API密钥都失败了", spec.LogName)
-	MarkConversationFailure(channelScheduler, conversationID, spec.Kind, result.LastError)
+	MarkConversationFailure(c.Services.Conversations, conversationID, spec.Kind, result.LastError)
 	if spec.HandleAllKeysFailed != nil {
 		spec.HandleAllKeysFailed(c, cfgManager.GetFuzzyModeEnabledForProtocol(string(spec.Kind)), result.FailoverError, result.LastError)
 	} else {
@@ -575,7 +557,6 @@ func handleMultiChannelProxy(
 	stream bool,
 	conversationID string,
 	startTime time.Time,
-	capacitySkipped ...int,
 ) {
 	HandleMultiChannelFailover(
 		c,
@@ -620,7 +601,7 @@ func handleMultiChannelProxy(
 				return
 			}
 			if result.LastError != nil && !errors.Is(result.LastError, context.Canceled) {
-				MarkConversationFailure(channelScheduler, conversationID, spec.Kind, result.LastError)
+				MarkConversationFailure(c.Services.Conversations, conversationID, spec.Kind, result.LastError)
 			}
 		},
 		func(ctx *ProxyContext, failoverErr *FailoverError, lastError error) {
@@ -628,13 +609,12 @@ func handleMultiChannelProxy(
 				localAdmissionResult(ctx, lastError, false)
 				return
 			}
-			MarkConversationFailure(channelScheduler, conversationID, spec.Kind, lastError)
+			MarkConversationFailure(c.Services.Conversations, conversationID, spec.Kind, lastError)
 			if spec.HandleAllFailed != nil {
 				spec.HandleAllFailed(ctx, failoverErr, lastError)
 			} else {
 				HandleAllChannelsFailed(ctx, cfgManager.GetFuzzyModeEnabledForProtocol(string(spec.Kind)), failoverErr, lastError, spec.LogName)
 			}
 		},
-		capacitySkipped...,
 	)
 }

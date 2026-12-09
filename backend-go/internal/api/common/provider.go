@@ -36,18 +36,17 @@ func ConvertToProviderRequest(c *gin.Context, provider providers.Provider, upstr
 	}
 	core := ProxyContext(c)
 	outcome, err := providers.BuildUpstreamRequest(provider, providers.RequestInput{
-		Ctx:                providers.WithCacheLease(c.Request.Context(), conversation.RequestLeaseFrom(c.Request.Context()).Store),
-		Chains:             session.DefaultResponseChainManager(),
-		Method:             c.Request.Method,
-		Path:               c.Request.URL.Path,
-		RawQuery:           c.Request.URL.RawQuery,
-		Header:             c.Request.Header,
-		Body:               body,
-		Query:              c.Query,
-		ConversationID:     core.State.ConversationID,
-		ResponseSession:    state.ResponseSession,
-		ClaudeCodeDisguise: core.State.ClaudeCodeDisguise,
-		CodexDisguise:      core.State.CodexDisguise,
+		Ctx:             providers.WithCacheLease(c.Request.Context(), conversation.RequestLeaseFrom(c.Request.Context()).Store),
+		Chains:          session.DefaultResponseChainManager(),
+		GeminiShadows:   core.Services.GeminiShadows,
+		Method:          c.Request.Method,
+		Path:            c.Request.URL.Path,
+		RawQuery:        c.Request.URL.RawQuery,
+		Header:          c.Request.Header,
+		Body:            body,
+		Query:           c.Query,
+		ConversationID:  core.State.ConversationID,
+		ResponseSession: state.ResponseSession,
 	}, upstream, apiKey)
 	if outcome != nil {
 		state.PreviousIDDropped = outcome.PreviousIDDropped

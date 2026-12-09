@@ -17,6 +17,30 @@ type ChannelPermit struct {
 	finishHealth       func(circuitOutcome)
 }
 
+// ChannelHealthOutcome 独立于响应交付和重试决策，供各请求编排报告渠道结论。
+type ChannelHealthOutcome uint8
+
+const (
+	ChannelHealthUnset ChannelHealthOutcome = iota
+	ChannelHealthSuccess
+	ChannelHealthFailure
+	ChannelHealthNeutral
+)
+
+// Finish 先归还预留，再按代次记账并释放许可；与 Release 一样可重复调用。
+func (p *ChannelPermit) Finish(outcome ChannelHealthOutcome) {
+	p.ReleaseReservation()
+	switch outcome {
+	case ChannelHealthSuccess:
+		p.RecordHealthSuccess()
+	case ChannelHealthFailure:
+		p.RecordHealthFailure()
+	case ChannelHealthNeutral:
+		p.RecordHealthNeutral()
+	}
+	p.Release()
+}
+
 func (p *ChannelPermit) RecordHealthSuccess() { p.recordHealth(circuitOutcomeSuccess) }
 func (p *ChannelPermit) RecordHealthFailure() { p.recordHealth(circuitOutcomeFailure) }
 func (p *ChannelPermit) RecordHealthNeutral() { p.recordHealth(circuitOutcomeNeutral) }

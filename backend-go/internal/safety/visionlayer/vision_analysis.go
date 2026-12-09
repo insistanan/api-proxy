@@ -14,6 +14,7 @@ func describeImagesOnChannel(
 	envCfg *config.EnvConfig,
 	cfgManager *config.ConfigManager,
 	channelScheduler *scheduler.ChannelScheduler,
+	cacheStore visionCacheStore,
 	selection *scheduler.SelectionResult,
 	visionModelInput string,
 	conversationID string,
@@ -26,11 +27,6 @@ func describeImagesOnChannel(
 	pendingImages := make([]visionImage, 0, len(images))
 	waitingImages := make([]visionImage, 0, len(images))
 	remainingImages := images
-	var cacheStore visionCacheStore
-	if registry := channelScheduler.GetConversationRegistry(); registry != nil {
-		cacheStore = registry
-	}
-	defer selection.Permit.Release()
 	defer func() {
 		if result.err != nil {
 			// 包括收集后续图片时的缓存错误；已完成的占位不会被重复改写。
@@ -38,18 +34,16 @@ func describeImagesOnChannel(
 				err: result.err, retryable: result.retryable, ownerCanceled: ctx.Err() != nil,
 			})
 		}
-		if ctx.Err() != nil {
-			selection.Permit.RecordHealthNeutral()
-			return
+		outcome := scheduler.ChannelHealthNeutral
+		if ctx.Err() == nil {
+			switch result.health {
+			case visionHealthSuccess:
+				outcome = scheduler.ChannelHealthSuccess
+			case visionHealthFailure:
+				outcome = scheduler.ChannelHealthFailure
+			}
 		}
-		switch result.health {
-		case visionHealthSuccess:
-			selection.Permit.RecordHealthSuccess()
-		case visionHealthFailure:
-			selection.Permit.RecordHealthFailure()
-		default:
-			selection.Permit.RecordHealthNeutral()
-		}
+		selection.Permit.Finish(outcome)
 	}()
 	if err := ctx.Err(); err != nil {
 		return visionAttemptResult{err: err}

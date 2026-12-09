@@ -3,6 +3,7 @@ package images
 import (
 	"context"
 	"errors"
+	"insistanan/api-proxy/internal/api/common"
 	"sync"
 	"time"
 
@@ -111,14 +112,14 @@ func responsesLifecycle(c *gin.Context) *responsesImageLifecycle {
 		return lifecycle
 	}
 	lifecycle := newResponsesImageLifecycle(c.Request.Context())
-	c.Request = c.Request.WithContext(context.WithValue(c.Request.Context(), responsesImageLifecycleKey{}, lifecycle))
+	common.ReplaceHTTPRequest(c, c.Request.WithContext(context.WithValue(c.Request.Context(), responsesImageLifecycleKey{}, lifecycle)))
 	return lifecycle
 }
 
 func resetResponsesLifecycle(c *gin.Context) *responsesImageLifecycle {
 	finishResponsesLifecycle(c)
 	lifecycle := newResponsesImageLifecycle(c.Request.Context())
-	c.Request = c.Request.WithContext(context.WithValue(c.Request.Context(), responsesImageLifecycleKey{}, lifecycle))
+	common.ReplaceHTTPRequest(c, c.Request.WithContext(context.WithValue(c.Request.Context(), responsesImageLifecycleKey{}, lifecycle)))
 	return lifecycle
 }
 

@@ -142,12 +142,7 @@ func (cm *ConfigManager) publishConfigLocked(candidate Config) {
 	if configChanged {
 		cm.keepaliveRevision++
 	}
-	if cm.keepaliveChanges != nil && (configChanged || !maps.Equal(cm.keepaliveSince, keepaliveSince)) {
-		select {
-		case cm.keepaliveChanges <- struct{}{}:
-		default:
-		}
-	}
+	keepaliveChanged := configChanged || !maps.Equal(cm.keepaliveSince, keepaliveSince)
 	cm.keepaliveEnabled = keepaliveEnabled
 	cm.keepaliveSince = keepaliveSince
 	cm.config = candidate
@@ -157,6 +152,14 @@ func (cm *ConfigManager) publishConfigLocked(candidate Config) {
 	if err := upstreamreq.SetCustomIdentityPatterns(disguise.IdentityPatterns); err != nil {
 		// validateSettings 已拦截非法正则；走到这里说明磁盘上存在绕过校验的数据，显式记录。
 		log.Printf("[Config-Disguise] 自定义身份指纹规则发布失败，已保留现有规则: %v", err)
+	}
+	// 通知消费者现在直接读取快照，发布必须先于通知，避免读旧版本后漏掉更新。
+	cm.publishReadSnapshotLocked()
+	if cm.keepaliveChanges != nil && keepaliveChanged {
+		select {
+		case cm.keepaliveChanges <- struct{}{}:
+		default:
+		}
 	}
 	// DisguiseSettings 含 slice，不能直接 ==；DeepEqual 涵盖版本与指纹规则变化。
 	if !reflect.DeepEqual(disguise, previousDisguise) {
@@ -174,9 +177,7 @@ func (cm *ConfigManager) DisguiseChanges() <-chan struct{} {
 
 // UpstreamRequestContext 必须使用本次实际 URL、上游协议和 Key，不能使用入口协议。
 func (cm *ConfigManager) UpstreamRequestContext(ctx context.Context, upstream *UpstreamConfig, apiKey string) context.Context {
-	cm.mu.RLock()
-	controller := cm.admission
-	cm.mu.RUnlock()
+	controller := cm.readSnapshot().admission
 	id := upstreamIdentity(upstream, upstream.GetEffectiveBaseURL(), apiKey)
 	compatibility, identity := upstream.ResolveClientIdentity()
 	return upstreamcontrol.WithCandidate(ctx, controller, id, compatibility, identity)
@@ -199,9 +200,7 @@ func (u *UpstreamConfig) RequestIdentity(apiKey string) upstreamcontrol.Identity
 
 // UpstreamCooldowns 对已发布配置读取准入状态，不暴露 URL、明文凭据或可变控制器。
 func (cm *ConfigManager) UpstreamCooldowns() map[string]int64 {
-	cm.mu.RLock()
-	controller := cm.admission
-	cm.mu.RUnlock()
+	controller := cm.readSnapshot().admission
 	result := make(map[string]int64)
 	for id, until := range controller.Cooldowns() {
 		result[id.Fingerprint()] = until.UnixMilli()
@@ -277,22 +276,11 @@ func IsClientDisguiseIdentity(identity string) bool {
 	}
 }
 
-// ClientDisguiseIdentity 返回指定协议的全局伪装身份，未配置时回退旧版布尔开关。
+// ClientDisguiseIdentity 返回指定协议的全局伪装身份；未配置时使用关闭状态。
 func (c Config) ClientDisguiseIdentity(protocol string) string {
 	identity := strings.TrimSpace(c.ClientDisguiseByProtocol[protocol])
 	if IsClientDisguiseIdentity(identity) {
 		return identity
-	}
-	// 兼容尚未迁移的旧配置与直接构造 Config 的测试代码。
-	switch protocol {
-	case "messages":
-		if c.ClaudeCodeDisguiseEnabled {
-			return ClientDisguiseClaudeCode
-		}
-	case "responses":
-		if c.CodexDisguiseEnabled {
-			return ClientDisguiseCodex
-		}
 	}
 	return ClientDisguiseOff
 }
@@ -315,8 +303,7 @@ func identityKindForSetting(setting string) string {
 
 // ResolveClientIdentity 把渠道身份模式解析为「是否伪装 + 身份类型」。
 // 继承模式读取发布快照时写入的 inheritedClientIdentity，因此与入口协议解耦。
-// 可选参数 inherited 仅用于兼容旧调用/测试，生产路径不传。
-func (u *UpstreamConfig) ResolveClientIdentity(inheritedOptional ...bool) (compatibility bool, identity string) {
+func (u *UpstreamConfig) ResolveClientIdentity() (compatibility bool, identity string) {
 	if u.noClientIdentity {
 		return false, ""
 	}
@@ -337,12 +324,6 @@ func (u *UpstreamConfig) ResolveClientIdentity(inheritedOptional ...bool) (compa
 	case ClientIdentityLegacy:
 		return true, defaultIdentityKindForChannel(u.channelKind, u.ServiceType)
 	default: // "" / inherit
-		if len(inheritedOptional) > 0 {
-			if inheritedOptional[0] {
-				return true, defaultIdentityKindForProtocol(u.ServiceType)
-			}
-			return false, ""
-		}
 		identity := identityKindForSetting(u.inheritedClientIdentity)
 		if identity == "" {
 			return false, ""

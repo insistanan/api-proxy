@@ -54,8 +54,7 @@ func TestMigrateContentSafetyLegacyAPIKeyRule(t *testing.T) {
 		if !migrateContentSafetyConfig(&settings, raw) {
 			t.Fatal("旧版 API Key 规则应触发配置迁移")
 		}
-		if !settings.Credential.Enabled || settings.Credential.UserInputMode != ContentSafetyModeMask ||
-			settings.Credential.ToolResultMode != ContentSafetyModeBlock ||
+		if !settings.Credential.Enabled || settings.SensitiveData.Mode != ContentSafetyModeMask ||
 			len(settings.Credential.EnabledRules) != 1 || settings.Credential.EnabledRules[0] != CredentialRuleAPIKey {
 			t.Fatalf("凭据迁移结果错误: %+v", settings.Credential)
 		}
@@ -78,7 +77,7 @@ func TestMigrateContentSafetyLegacyAPIKeyRule(t *testing.T) {
 		if settings.SensitiveInfo.Enabled || len(settings.SensitiveInfo.EnabledRules) != 0 {
 			t.Fatalf("旧版 API Key 不应继续留在个人信息配置: %+v", settings.SensitiveInfo)
 		}
-		if !settings.Credential.Enabled || settings.Credential.UserInputMode != ContentSafetyModeMask ||
+		if !settings.Credential.Enabled || settings.SensitiveData.Mode != ContentSafetyModeMask ||
 			len(settings.Credential.EnabledRules) != 1 || settings.Credential.EnabledRules[0] != CredentialRuleAPIKey {
 			t.Fatalf("旧版仅 API Key 规则迁移后不应被意外关闭: %+v", settings.Credential)
 		}

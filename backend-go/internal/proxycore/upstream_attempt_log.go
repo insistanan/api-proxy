@@ -1,11 +1,12 @@
 // 本文件是上游尝试的观测侧：把每次尝试写入 ChannelLogStore / RequestLogStore 两份日志
-// （含首 token 计时与 codec.MaskAPIKey 脱敏）、向调度器登记对话尝试，
+// （含首 token 计时与 codec.MaskAPIKey 脱敏）、向会话注册表登记对话尝试，
 // 以及从 types.Usage 读取各类 token 字段的取值口径。
 // 这些函数只做记录与读数，不参与故障转移决策。
 package proxycore
 
 import (
 	"fmt"
+	"insistanan/api-proxy/internal/dialogue/conversation"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/infra/utils"
 	"insistanan/api-proxy/internal/orchestration/scheduler"
@@ -56,13 +57,13 @@ func requestLogFirstTokenMs(c *ProxyContext, start time.Time) int64 {
 	return markedAt.Sub(start).Milliseconds()
 }
 
-func recordConversationAttempt(channelScheduler *scheduler.ChannelScheduler, kind scheduler.ChannelKind, upstream *config.UpstreamConfig, logCtx AttemptLogContext, isStream bool) {
-	if channelScheduler == nil || strings.TrimSpace(logCtx.ConversationID) == "" || upstream == nil {
+func recordConversationAttempt(registry *conversation.Registry, kind scheduler.ChannelKind, upstream *config.UpstreamConfig, logCtx AttemptLogContext, isStream bool) {
+	if registry == nil || strings.TrimSpace(logCtx.ConversationID) == "" || upstream == nil {
 		return
 	}
-	channelScheduler.MarkConversationAttempt(
+	registry.MarkAttempt(
 		logCtx.ConversationID,
-		kind,
+		string(kind),
 		logCtx.ChannelIndex,
 		upstream.Name,
 		logCtx.Model,

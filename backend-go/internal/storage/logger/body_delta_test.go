@@ -145,6 +145,10 @@ func TestCorruptDeltaBaseDoesNotBlockWrites(t *testing.T) {
 	require.NoError(t, store.Flush())
 	_, err = store.db.Exec(`UPDATE traffic_bodies SET encoding = 'unknown'`)
 	require.NoError(t, err)
+	// 重新打开以读取损坏的磁盘基底，避免热缓存是否已被后台清理影响测试路径。
+	require.NoError(t, store.Close())
+	store, err = Open(store.Path())
+	require.NoError(t, err)
 
 	require.NoError(t, store.RecordTraffic(TrafficLog{RequestID: "req", Phase: PhaseUpstreamRequest, Body: shared + "tail"}))
 	require.NoError(t, store.Flush())

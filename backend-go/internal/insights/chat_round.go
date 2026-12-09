@@ -343,7 +343,7 @@ func (s *Service) speak(ctx context.Context, round ChatRound, member Member, nam
 	if err := s.store.reserveChatCall(ctx, round.ID, s.settings().GroupChat.DailyCallLimit, reservedAt); err != nil {
 		return 0, err
 	}
-	result, err := s.text(ctx, TextRequest{Model: member.TopModel, System: system, Input: s.redact(string(input)), APIType: "insights_chat", ReasoningEffort: "high", TimeoutSecs: 120, MaxTokens: 2048})
+	result, err := s.text(ctx, member.textRequest(TextRequest{System: system, Input: s.redact(string(input)), APIType: "insights_chat", ReasoningEffort: "high", TimeoutSecs: 120, MaxTokens: 2048}))
 	if err != nil {
 		if errors.Is(err, upstreamcontrol.ErrBackgroundBusy) {
 			err = errors.Join(err, s.store.releaseChatCall(context.WithoutCancel(ctx), round.ID, reservedAt))

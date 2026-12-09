@@ -81,8 +81,7 @@ func requestImageDescriptions(
 
 	for _, urlResult := range urlResults {
 		baseURL := urlResult.URL
-		keySelection := *visionUpstream
-		keySelection.BaseURL = baseURL
+		keySelection := visionUpstream.ForBaseURL(baseURL)
 		// 失败与暂停按 URL + Key 隔离，前一地址不能排除备用地址的同一个 Key。
 		failedKeys := make(map[string]bool)
 		for attempt := 0; attempt < len(upstream.APIKeys); attempt++ {
@@ -104,8 +103,7 @@ func requestImageDescriptions(
 			attemptStart := time.Now()
 			retried := attemptCount > 0
 			attemptCount++
-			upstreamCopy := visionUpstream.Clone()
-			upstreamCopy.BaseURL = baseURL
+			upstreamCopy := keySelection.Clone()
 			request, requestErr := buildProviderRequest(c, provider, upstreamCopy, apiKey, visionBody, images)
 			if requestErr != nil {
 				recordVisionAttempt(channelScheduler, selection, upstream, visionRequestID, visionModel, baseURL, apiKey, "failed", 0, false, attemptStart, "build_request", requestErr.Error(), retried, nil)

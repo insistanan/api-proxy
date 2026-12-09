@@ -229,7 +229,7 @@
               :rules="[rules.maxBranchConcurrency]"
             />
           </div>
-          <!-- 并发按 URL、上游协议和 Key 共享最小上限，默认 5，FIFO 最多排队 3 个、等待 10 秒。 -->
+          <!-- 并发按 URL、上游协议和 Key 共享最小上限，默认 5，FIFO 最多排队 3 个、等待 30 秒。 -->
           <div class="min-w-0 col-span-12 md:col-span-6"  >
             <UiInput
               v-model="form.maxConcurrency"

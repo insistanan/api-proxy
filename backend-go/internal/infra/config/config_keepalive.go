@@ -70,9 +70,8 @@ func ValidateCacheKeepalive(kind string, upstream *UpstreamConfig) error {
 
 // CacheKeepaliveState 不复制渠道或正文，供真实请求的快速启用判断和版本校验。
 func (cm *ConfigManager) CacheKeepaliveState() (bool, uint64) {
-	cm.mu.RLock()
-	defer cm.mu.RUnlock()
-	return cm.keepaliveEnabled, cm.keepaliveRevision
+	snapshot := cm.readSnapshot()
+	return snapshot.keepaliveEnabled, snapshot.keepaliveRevision
 }
 
 // CacheKeepaliveChanges 仅由一个保活管理器消费；配置发布合并通知。
@@ -112,24 +111,22 @@ func cacheKeepaliveConfigChanged(previous, candidate Config) bool {
 
 // AcceptsCacheKeepalive 在准备或发送心跳前检查采集起点，无需重算配置摘要。
 func (cm *ConfigManager) AcceptsCacheKeepalive(id string, startedAt time.Time) bool {
-	cm.mu.RLock()
-	defer cm.mu.RUnlock()
-	return cm.acceptsCacheKeepaliveLocked(id, startedAt)
+	snapshot := cm.readSnapshot()
+	return snapshot.acceptsCacheKeepalive(id, startedAt)
 }
 
-func (cm *ConfigManager) acceptsCacheKeepaliveLocked(id string, startedAt time.Time) bool {
-	since, ok := cm.keepaliveSince[id]
+func (snapshot *configSnapshot) acceptsCacheKeepalive(id string, startedAt time.Time) bool {
+	since, ok := snapshot.keepaliveSince[id]
 	return ok && !startedAt.Before(since)
 }
 
 // CacheKeepaliveTargetDigest 对照真实请求的到达时间；即使暂停和恢复通知被合并，旧请求和快照仍失效。
 func (cm *ConfigManager) CacheKeepaliveTargetDigest(kind, id string, startedAt time.Time) (string, uint64) {
-	cm.mu.RLock()
-	defer cm.mu.RUnlock()
-	if !cm.acceptsCacheKeepaliveLocked(id, startedAt) {
-		return "", cm.keepaliveRevision
+	snapshot := cm.readSnapshot()
+	if !snapshot.acceptsCacheKeepalive(id, startedAt) {
+		return "", snapshot.keepaliveRevision
 	}
-	for _, set := range cm.config.channelSets() {
+	for _, set := range snapshot.config.channelSets() {
 		if set.kind != kind {
 			continue
 		}
@@ -146,15 +143,15 @@ func (cm *ConfigManager) CacheKeepaliveTargetDigest(kind, id string, startedAt t
 				Network    NetworkSettings
 				Identities map[string]string
 				Disguise   DisguiseSettings
-			}{upstream, cm.config.Settings.ContentSafety, cm.config.Settings.Network,
-				cm.config.ClientDisguiseByProtocol,
-				cm.config.Settings.Disguise})
+			}{upstream, snapshot.config.Settings.ContentSafety, snapshot.config.Settings.Network,
+				snapshot.config.ClientDisguiseByProtocol,
+				snapshot.config.Settings.Disguise})
 			if err != nil {
-				return "", cm.keepaliveRevision
+				return "", snapshot.keepaliveRevision
 			}
 			digest := sha256.Sum256(data)
-			return hex.EncodeToString(digest[:]), cm.keepaliveRevision
+			return hex.EncodeToString(digest[:]), snapshot.keepaliveRevision
 		}
 	}
-	return "", cm.keepaliveRevision
+	return "", snapshot.keepaliveRevision
 }

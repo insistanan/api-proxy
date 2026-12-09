@@ -140,6 +140,11 @@ func validateChannelProtocol(kind string, upstream *UpstreamConfig) error {
 		return err
 	}
 	switch kind {
+	case "chat":
+		if upstream.ServiceType != "openai" {
+			return proxyConfigErrorf("Chat 入口只支持 OpenAI Chat 上游协议（openai）")
+		}
+		return nil
 	case "images":
 		return ValidateImagesUpstream(upstream)
 	case "embeddings":

@@ -264,7 +264,7 @@ func (g *CmdGate) askModel(ctx context.Context, metadata HookContext, match sens
 		return review, err
 	}
 	prompt.Model = strings.TrimSpace(settings.Model)
-	prompt.OverrideModel = true
+	prompt.ModelMode = llmgate.ModelMapped
 	prompt.Protocol = settings.Protocol
 	if settings.Protocol == "decisions" || settings.Protocol == "systemone" {
 		prompt.Decision = &llmgate.DecisionQuestion{

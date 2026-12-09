@@ -44,11 +44,15 @@ export interface InsightProfile {
   content: string; reportCount: number; availableReports: number; model: string
   status: string; error: string; updatedAt: number
 }
+export interface MemberRouting {
+  protocol: string; poolId: string; channelId: string; model: string
+}
 export interface ChatMember {
   key: string; family: string; displayName: string; nickname: string; topModel: string
   persona: string; personaLocked: boolean; personaSummaryCount: number; personaUpdatedAt: number
   avatarMediaId: string; joinedAt: number; lastSpokeAt: number; offlineReason: string
   summaryCount: number; latestSummaryAt: number
+  routing: MemberRouting
 }
 export interface ChatMessage {
   id: number; roundId: string; kind: 'text' | 'system' | 'drawing' | 'image'

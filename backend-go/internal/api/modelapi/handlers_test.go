@@ -38,7 +38,7 @@ func newCatalogRouter(t *testing.T) *gin.Engine {
 	cm, err := config.NewConfigManager(path)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, cm.Close()) })
-	env := &config.EnvConfig{ProxyAccessKey: "fixture", EnableCORS: true, CORSOrigin: "*"}
+	env := &config.EnvConfig{ProxyAccessKey: "fixture", ProxyLoginKey: "fixture", EnableCORS: true, CORSOrigin: "*"}
 	r := gin.New()
 	r.Use(middleware.CORSMiddleware(env))
 	RegisterRoutes(r, env, cm)

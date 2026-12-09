@@ -261,10 +261,9 @@ func (cm *ConfigManager) SetLoadBalanceFor(kind string, strategy string) error {
 
 // CurrentChannelForModel 返回当前活跃渠道（指定模型）。
 func (cm *ConfigManager) CurrentChannelForModel(kind string, model string) (*UpstreamConfig, int, error) {
-	cm.mu.RLock()
-	defer cm.mu.RUnlock()
+	snapshot := cm.readSnapshot()
 
-	cs, err := cm.config.channelSetFor(kind)
+	cs, err := snapshot.config.channelSetFor(kind)
 	if err != nil {
 		return nil, -1, err
 	}
@@ -283,9 +282,8 @@ func (cm *ConfigManager) GetCurrentUpstreamWithIndexForModelForKind(kind string,
 
 // GetChannelConfig 返回同一快照中的上游列表和负载均衡策略。
 func (cm *ConfigManager) GetChannelConfig(kind string) ([]UpstreamConfig, string, error) {
-	cm.mu.RLock()
-	defer cm.mu.RUnlock()
-	cs, err := cm.config.channelSetFor(kind)
+	snapshot := cm.readSnapshot()
+	cs, err := snapshot.config.channelSetFor(kind)
 	if err != nil {
 		return nil, "", err
 	}

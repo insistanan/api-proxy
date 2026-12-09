@@ -44,14 +44,13 @@ func (cfg *Config) conversationSlice(kind string) ([]UpstreamConfig, bool) {
 
 // publicPoolChannels 在同一快照内枚举公共池成员；看板可跳过已取得本地指标的协议。
 func (cm *ConfigManager) publicPoolChannels(skipKind string) []VisionChannelRef {
-	cm.mu.RLock()
-	defer cm.mu.RUnlock()
+	snapshot := cm.readSnapshot()
 	result := make([]VisionChannelRef, 0)
 	for _, kind := range conversationChannelKinds {
 		if kind == skipKind {
 			continue
 		}
-		upstreams, ok := cm.config.conversationSlice(kind)
+		upstreams, ok := snapshot.config.conversationSlice(kind)
 		if !ok {
 			continue
 		}
@@ -155,10 +154,9 @@ func disableVisionLayer(owner *UpstreamConfig) {
 
 // GetChannelDeletionImpact 预览单渠道或分组删除的影响；真正删除时重新按最新快照解除引用。
 func (cm *ConfigManager) GetChannelDeletionImpact(kind string, channelIndex *int, poolID string) (ChannelDeletionImpact, error) {
-	cm.mu.RLock()
-	defer cm.mu.RUnlock()
+	snapshot := cm.readSnapshot()
 	impact := ChannelDeletionImpact{}
-	cs, err := cm.config.channelSetFor(kind)
+	cs, err := snapshot.config.channelSetFor(kind)
 	if err != nil {
 		return impact, err
 	}
@@ -201,8 +199,8 @@ func (cm *ConfigManager) GetChannelDeletionImpact(kind string, channelIndex *int
 			}
 		}
 	}
-	impact.Dependents = cm.config.visionLayerDependents(targetIDs)
-	impact.Dependents = append(impact.Dependents, cm.config.blockingChannelDependents(targetIDs)...)
+	impact.Dependents = snapshot.config.visionLayerDependents(targetIDs)
+	impact.Dependents = append(impact.Dependents, snapshot.config.blockingChannelDependents(targetIDs)...)
 	return impact, nil
 }
 

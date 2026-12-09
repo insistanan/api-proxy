@@ -13,17 +13,17 @@
       <UiCard class="p-6 text-center" max-width="400" rounded="lg">
         <UiSpinner indeterminate :size="64" :width="6" color="primary" class="mb-4" />
         <div class="text-lg mb-2">正在验证访问权限</div>
-        <div class="text-sm text-muted-foreground">使用保存的访问密钥进行身份验证...</div>
+        <div class="text-sm text-muted-foreground">正在读取登录状态并验证保存的浏览器密码...</div>
       </UiCard>
     </UiOverlay>
 
-    <UiDialog v-model="showAuthDialog" persistent max-width="440" title="验证访问权限">
+    <UiDialog v-model="showAuthDialog" persistent max-width="480" :title="setupRequired ? (accessKeyRequired ? '完成首次配置' : '请设置新的浏览器控制台密码') : '登录浏览器控制台'">
       <UiCard class="px-6 pt-7 pb-5">
         <div class="mb-5 flex items-center gap-3">
           <span class="grid size-9 shrink-0 place-items-center rounded-control bg-primary/10 text-primary"><UiIcon size="22">mdi-api</UiIcon></span>
           <div>
             <h1 class="text-lg font-semibold tracking-tight">API Proxy</h1>
-            <p class="mt-1 text-[13px] text-muted-foreground">输入部署时设置的访问密钥进入管理控制台</p>
+            <p class="mt-1 text-sm text-muted-foreground">{{ setupRequired ? (accessKeyRequired ? '填写代理 API 密钥和独立的浏览器密码' : '请设置新的浏览器控制台密码') : '输入 PROXY_LOGIN_KEY 登录管理控制台' }}</p>
           </div>
         </div>
 
@@ -32,24 +32,33 @@
             {{ authStore.authError }}
           </UiAlert>
 
+          <UiAlert v-if="setupRequired" type="info" variant="tonal" class="mb-4">
+            {{ accessKeyRequired ? (loginKeyRequired ? '请先填写代理 API 密钥和独立的浏览器密码。配置完成前代理请求不可用。' : '请填写新的代理 API 密钥，并输入已有浏览器密码验证身份。') : '请验证原代理密钥，再设置独立的浏览器密码。已有代理 API 可继续使用。' }}保存后会写入服务器 .env 并立即生效。
+            <p class="mt-2">默认端口为 3000。如需修改，请手动编辑服务器 .env 中的 PORT，然后重启服务。</p>
+          </UiAlert>
           <UiForm @submit.prevent="submitAuth">
             <UiInput
               v-model="authStore.authKeyInput"
-              label="访问密钥 (PROXY_ACCESS_KEY)"
+              :label="setupRequired ? (accessKeyRequired ? '设置代理 API 密钥 (PROXY_ACCESS_KEY)' : '原代理 API 密钥 (PROXY_ACCESS_KEY)') : '浏览器控制台密码 (PROXY_LOGIN_KEY)'"
               type="password"
+              :autocomplete="setupRequired && accessKeyRequired ? 'new-password' : 'current-password'"
               prepend-inner-icon="mdi-key"
               :rules="[v => !!v || '请输入访问密钥']"
               required
               autofocus
             />
 
+            <template v-if="setupRequired">
+              <UiInput v-model="newLoginKey" class="mt-3" :label="loginKeyRequired ? '新浏览器密码 (PROXY_LOGIN_KEY)' : '已有浏览器密码 (PROXY_LOGIN_KEY)'" type="password" :autocomplete="loginKeyRequired ? 'new-password' : 'current-password'" :hint="loginKeyRequired ? '12–256 个字符，与代理 API 密钥不同' : '验证已有密码后补齐代理密钥'" persistent-hint required />
+              <UiInput v-if="loginKeyRequired" v-model="confirmLoginKey" class="mt-3" label="确认新浏览器密码" type="password" autocomplete="new-password" required />
+            </template>
             <UiButton type="submit" color="primary" variant="flat" block size="large" class="mt-4" :loading="authStore.authLoading">
-              验证并进入
+              {{ setupRequired ? '保存配置并进入' : '登录控制台' }}
             </UiButton>
           </UiForm>
           <div class="mt-4 flex items-center justify-center gap-1.5 text-[13px] text-muted-foreground">
             <UiIcon size="15">mdi-shield-alert</UiIcon>
-            <span>密钥仅保存在当前浏览器</span>
+            <span>浏览器记住登录密码；客户端 API 使用代理密钥</span>
           </div>
         </div>
       </UiCard>
@@ -169,7 +178,7 @@ const updateNavigation = () => {
 }
 
 // 认证流程由 useAuthFlow 编排（R5，方案 8.1），状态本体在 authStore。
-const { isAuthenticated, showAuthDialog, autoAuthenticate, handleAuthSubmit, handleLogout } = useAuthFlow(showToast)
+const { isAuthenticated, showAuthDialog, setupRequired, accessKeyRequired, loginKeyRequired, newLoginKey, confirmLoginKey, autoAuthenticate, handleAuthSubmit, handleLogout } = useAuthFlow(showToast)
 
 const submitAuth = () => {
   if (!authStore.authLoading) void handleAuthSubmit()

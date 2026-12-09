@@ -111,6 +111,12 @@ func (s *Store) GetStorageStatus(ctx context.Context) (StorageStatus, error) {
 	if s.bodyCleanupError != nil {
 		cleanupErrors = append(cleanupErrors, fmt.Errorf("%w；下次尝试 %s", s.bodyCleanupError, s.bodyCleanupSkipUntil.Format(time.RFC3339)))
 	}
+	if s.vacuumError != nil {
+		cleanupErrors = append(cleanupErrors, fmt.Errorf("%w；下次尝试 %s", s.vacuumError, s.vacuumSkipUntil.Format(time.RFC3339)))
+	}
+	if s.checkpointError != nil {
+		cleanupErrors = append(cleanupErrors, fmt.Errorf("%w；下次尝试 %s", s.checkpointError, s.checkpointSkipUntil.Format(time.RFC3339)))
+	}
 	s.mu.Unlock()
 	if failure := errors.Join(cleanupErrors...); failure != nil {
 		if result.Maintenance.CleanupError != "" {

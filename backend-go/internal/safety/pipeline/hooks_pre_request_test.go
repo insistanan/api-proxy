@@ -195,8 +195,6 @@ func TestToolResultCredentialIsBlockedWithoutMutatingPayload(t *testing.T) {
 	settings.Enabled = true
 	settings.Credential.Enabled = true
 	settings.Credential.EnabledRules = []string{config.CredentialRuleAPIKey, config.CredentialRuleNamedSecret}
-	settings.Credential.UserInputMode = config.ContentSafetyModeMask
-	settings.Credential.ToolResultMode = config.ContentSafetyModeBlock
 	words, err := sensitive.NewWordFilter(settings.SensitiveWord)
 	if err != nil {
 		t.Fatalf("创建敏感词检测器失败: %v", err)
