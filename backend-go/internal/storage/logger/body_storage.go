@@ -12,9 +12,16 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"sync"
 	"time"
 	"unicode/utf8"
 )
+
+var gzipWriterPool = sync.Pool{
+	New: func() interface{} {
+		return gzip.NewWriter(io.Discard)
+	},
+}
 
 const (
 	// 小于该长度的正文内联在 traffic_logs.body，不建内容寻址行。
@@ -224,11 +231,14 @@ func encodeStoredBody(body []byte) ([]byte, string, error) {
 	}
 	var buf bytes.Buffer
 	buf.Grow(len(body) / 2)
-	writer := gzip.NewWriter(&buf)
+	writer := gzipWriterPool.Get().(*gzip.Writer)
+	writer.Reset(&buf)
 	_, err := writer.Write(body)
 	if err == nil {
 		err = writer.Close()
 	}
+	writer.Reset(io.Discard)
+	gzipWriterPool.Put(writer)
 	if err != nil {
 		return nil, "", fmt.Errorf("压缩日志正文失败: %w", err)
 	}

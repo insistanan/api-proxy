@@ -2,10 +2,10 @@ package common
 
 import (
 	"fmt"
-	"io"
 	"net/http"
 
 	"insistanan/api-proxy/internal/infra/upstreamreq"
+	"insistanan/api-proxy/internal/infra/utils"
 	"insistanan/api-proxy/internal/protocol/codec"
 )
 
@@ -22,7 +22,7 @@ func ReadDecodedUpstreamBody(resp *http.Response, maximumBytes int64) ([]byte, e
 		return nil, codec.ErrDecompressedBodyTooLarge
 	}
 	// 预读 maximumBytes+1 字节即可判断是否超限，不会把超额响应体整块读进内存。
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maximumBytes+1))
+	body, err := utils.ReadAllWithLimit(resp.Body, resp.ContentLength, maximumBytes)
 	if err != nil {
 		return nil, fmt.Errorf("读取上游响应失败: %w", err)
 	}

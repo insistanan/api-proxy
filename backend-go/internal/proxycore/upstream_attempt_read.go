@@ -4,6 +4,7 @@ package proxycore
 import (
 	"bytes"
 	"fmt"
+	"insistanan/api-proxy/internal/infra/utils"
 	"insistanan/api-proxy/internal/protocol/codec"
 	"io"
 	"net/http"
@@ -26,8 +27,8 @@ type prefixReadCloser struct {
 
 // readBodyWithLimit 读取响应体，超过 limit 返回错误（与静默截断相比，
 // 显式失败能触发 failover 而不是把半个 JSON 交给下游解析）。
-func readBodyWithLimit(body io.Reader, limit int64) ([]byte, error) {
-	limited, err := io.ReadAll(io.LimitReader(body, limit+1))
+func readBodyWithLimit(body io.Reader, contentLength, limit int64) ([]byte, error) {
+	limited, err := utils.ReadAllWithLimit(body, contentLength, limit)
 	if err != nil {
 		return nil, fmt.Errorf("读取上游响应体失败: %w", err)
 	}
@@ -41,7 +42,7 @@ func readBodyWithLimit(body io.Reader, limit int64) ([]byte, error) {
 // 超限或读取失败立即关闭响应，不排空异常正文，也不把截断内容用于错误分类。
 func readUpstreamErrorBody(resp *http.Response) ([]byte, error) {
 	defer resp.Body.Close()
-	body, err := readBodyWithLimit(resp.Body, maxEnvelopeSniffBytes)
+	body, err := readBodyWithLimit(resp.Body, resp.ContentLength, maxEnvelopeSniffBytes)
 	if err != nil {
 		return nil, err
 	}

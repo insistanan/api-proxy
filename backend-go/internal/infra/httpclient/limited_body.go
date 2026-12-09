@@ -4,14 +4,16 @@ import (
 	"errors"
 	"fmt"
 	"io"
+
+	"insistanan/api-proxy/internal/infra/utils"
 )
 
 // ReadLimitedBody 读取至多 maxBytes 字节的响应体，超限时返回错误而不是截断。
-func ReadLimitedBody(reader io.Reader, maxBytes int64) ([]byte, error) {
+func ReadLimitedBody(reader io.Reader, contentLength, maxBytes int64) ([]byte, error) {
 	if maxBytes <= 0 {
 		return nil, errors.New("响应大小限制无效")
 	}
-	body, err := io.ReadAll(io.LimitReader(reader, maxBytes+1))
+	body, err := utils.ReadAllWithLimit(reader, contentLength, maxBytes)
 	if err != nil {
 		return nil, err
 	}

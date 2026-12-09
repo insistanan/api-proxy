@@ -512,7 +512,7 @@ func extractRemoteSkillArchive(reader io.Reader, wanted map[string]string) (map[
 			if header.Size > maxRemoteSkillFileBytes {
 				return nil, fmt.Errorf("远程 Skill 文件过大: %s", relative)
 			}
-			content, err = httpclient.ReadLimitedBody(tarReader, maxRemoteSkillFileBytes)
+			content, err = httpclient.ReadLimitedBody(tarReader, header.Size, maxRemoteSkillFileBytes)
 			if err != nil {
 				return nil, fmt.Errorf("读取归档文件 %s 失败: %w", relative, err)
 			}
@@ -763,7 +763,7 @@ func fetchJSONOnce(ctx context.Context, endpoint string, maxBytes int64, target 
 		return err
 	}
 	defer response.Body.Close()
-	body, err := httpclient.ReadLimitedBody(response.Body, maxBytes)
+	body, err := httpclient.ReadLimitedBody(response.Body, response.ContentLength, maxBytes)
 	if err != nil {
 		return err
 	}

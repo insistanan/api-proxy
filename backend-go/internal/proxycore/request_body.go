@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/infra/upstreamreq"
+	"insistanan/api-proxy/internal/infra/utils"
 	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/storage/logbody"
 	"insistanan/api-proxy/internal/storage/logger"
@@ -16,8 +17,7 @@ import (
 // 返回: (bodyBytes, error)
 // 如果请求体过大，会自动返回 413 错误并排空剩余数据
 func ReadRequestBody(c *ProxyContext, maxBodySize int64) ([]byte, error) {
-	limitedReader := io.LimitReader(c.Request.Body, maxBodySize+1)
-	bodyBytes, err := io.ReadAll(limitedReader)
+	bodyBytes, err := utils.ReadAllWithLimit(c.Request.Body, c.Request.ContentLength, maxBodySize)
 	if err != nil {
 		c.JSON(400, map[string]any{"error": "Failed to read request body"})
 		return nil, err

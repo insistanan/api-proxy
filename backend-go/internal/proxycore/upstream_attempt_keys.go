@@ -517,7 +517,7 @@ func (r *allKeysRunner) deliverSuccess(step candidateAttempt, resp *http.Respons
 		if r.Kind == scheduler.ChannelKindImages {
 			sniff, sniffComplete, readErr = readImagesErrorEnvelopePrefix(resp)
 		} else {
-			sniff, readErr = readBodyWithLimit(resp.Body, maxEnvelopeSniffBytes)
+			sniff, readErr = readBodyWithLimit(resp.Body, resp.ContentLength, maxEnvelopeSniffBytes)
 		}
 		if readErr != nil {
 			// 响应体读取中断/超上限：连接已不可靠或响应异常巨大，按网络故障处理。

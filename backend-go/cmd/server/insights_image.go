@@ -105,7 +105,7 @@ func downloadInsightsImage(ctx context.Context, rawURL string) ([]byte, error) {
 	if response.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("下载图片返回 %d", response.StatusCode)
 	}
-	return httpclient.ReadLimitedBody(response.Body, insightsImageLimit)
+	return httpclient.ReadLimitedBody(response.Body, response.ContentLength, insightsImageLimit)
 }
 
 type insightsImageWriter struct {

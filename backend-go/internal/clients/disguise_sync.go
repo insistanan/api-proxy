@@ -178,6 +178,6 @@ func (s *DisguiseSyncer) registryGet(ctx context.Context, url string) ([]byte, i
 	}
 	defer resp.Body.Close()
 	// 上限 4MB：Antigravity changelog 页面约 1.6MB，1MB 会截断导致解析失败；npm 响应远小于该值。
-	body, err := httpclient.ReadLimitedBody(resp.Body, 4<<20)
+	body, err := httpclient.ReadLimitedBody(resp.Body, resp.ContentLength, 4<<20)
 	return body, resp.StatusCode, err
 }

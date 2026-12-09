@@ -169,7 +169,7 @@ func httpGetDefault(ctx context.Context, url string) ([]byte, int, error) {
 	}
 	defer response.Body.Close()
 	// 1 MiB 读取上限，dist-tags 响应仅几 KB。
-	body, err := httpclient.ReadLimitedBody(response.Body, 1<<20)
+	body, err := httpclient.ReadLimitedBody(response.Body, response.ContentLength, 1<<20)
 	if err != nil {
 		return nil, response.StatusCode, err
 	}

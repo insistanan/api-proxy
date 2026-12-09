@@ -23,6 +23,9 @@ var ErrDecompressedBodyTooLarge = errors.New("decompressed body exceeds maximum 
 // ErrUnsupportedContentEncoding 表示遇到了不受支持的压缩算法。
 var ErrUnsupportedContentEncoding = errors.New("unsupported content-encoding")
 
+// minZstdDecoderMemory 保证输出很小但声明常规窗口的 zstd 帧也能解码。
+const minZstdDecoderMemory = 8 << 20
+
 // SplitContentCodings 将 Content-Encoding 头部值按逗号拆分为小写且去除 identity 和空值的 coding 列表。
 func SplitContentCodings(contentEncoding string) []string {
 	trimmedEncoding := strings.TrimSpace(contentEncoding)
@@ -155,10 +158,9 @@ func DecompressSingle(coding string, bodyBytes []byte, maximumBytes int64) ([]by
 			return nil, ErrDecompressedBodyTooLarge
 		}
 		// 输出限额本身不能限制解码器的窗口分配；单独约束窗口并关闭并行解码。
-		// 保留至少 8 MiB，兼容输出很小但声明常规窗口的流式压缩帧。
 		decoderMemory := uint64(maximumBytes)
-		if decoderMemory < 8<<20 {
-			decoderMemory = 8 << 20
+		if decoderMemory < minZstdDecoderMemory {
+			decoderMemory = minZstdDecoderMemory
 		}
 		zstdDecoder, err := zstd.NewReader(bytes.NewReader(bodyBytes), zstd.WithDecoderMaxMemory(decoderMemory), zstd.WithDecoderConcurrency(1))
 		if err != nil {
@@ -324,7 +326,7 @@ func WrapStreamReaderIfNeeded(response *http.Response) (io.ReadCloser, bool, err
 			sourceCloser: response.Body,
 		}, true, nil
 	case "zstd", "zst":
-		zstdDecoder, err := zstd.NewReader(response.Body)
+		zstdDecoder, err := zstd.NewReader(response.Body, zstd.WithDecoderMaxMemory(minZstdDecoderMemory), zstd.WithDecoderConcurrency(1))
 		if err != nil {
 			return response.Body, false, fmt.Errorf("创建流式 zstd reader 失败: %w", err)
 		}

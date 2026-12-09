@@ -167,6 +167,33 @@ func TestWrapStreamReaderIfNeeded(t *testing.T) {
 	assert.Equal(t, testPayload, readBytes)
 }
 
+// 流式 zstd 需在并发 1 与 8 MiB 窗口上限下正常解码常规 SSE 流。
+func TestWrapStreamReaderIfNeeded_ZstdSSE(t *testing.T) {
+	testPayload := []byte("event: message_start\ndata: {\"type\":\"message_start\"}\n\nevent: content_block_delta\ndata: {\"delta\":{\"text\":\"你好\"}}\n\n")
+	var compressedBuffer bytes.Buffer
+	encoder, encoderErr := zstd.NewWriter(&compressedBuffer, zstd.WithWindowSize(1<<20))
+	require.NoError(t, encoderErr)
+	_, writeErr := encoder.Write(testPayload)
+	require.NoError(t, writeErr)
+	require.NoError(t, encoder.Close())
+
+	httpResponse := &http.Response{
+		Header: http.Header{
+			"Content-Encoding": []string{"zstd"},
+		},
+		Body: io.NopCloser(bytes.NewReader(compressedBuffer.Bytes())),
+	}
+
+	wrappedBody, wasWrapped, wrapErr := WrapStreamReaderIfNeeded(httpResponse)
+	require.NoError(t, wrapErr)
+	assert.True(t, wasWrapped)
+	defer wrappedBody.Close()
+
+	readBytes, readErr := io.ReadAll(wrappedBody)
+	require.NoError(t, readErr)
+	assert.Equal(t, testPayload, readBytes)
+}
+
 func ioNopCloserWithReader(reader *bytes.Buffer) io.ReadCloser {
 	return io.NopCloser(reader)
 }
