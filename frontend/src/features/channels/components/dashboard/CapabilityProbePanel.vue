@@ -17,7 +17,7 @@
           <TestTelemetry v-if="results[item.kind]?.telemetry" :value="results[item.kind]!.telemetry!" />
           <details v-if="results[item.kind]?.evidence || results[item.kind]?.image" class="text-xs text-muted-foreground">
             <summary class="cursor-pointer hover:text-foreground">查看测试内容与返回证据</summary>
-            <img v-if="results[item.kind]?.image" :src="results[item.kind]?.image" alt="本次视觉测试图片" class="mt-3 h-auto max-w-full rounded-control" width="320" height="100" />
+            <img v-if="results[item.kind]?.image" :src="results[item.kind]?.image" alt="本次视觉测试图片" class="mt-3 h-auto max-w-full rounded-control" width="360" height="170" />
             <pre class="mt-2 max-h-56 overflow-auto whitespace-pre-wrap break-words font-mono leading-6">{{ results[item.kind]?.evidence }}</pre>
           </details>
         </div>
@@ -43,9 +43,9 @@ const props = defineProps<{ channel: Channel; apiType: ApiTab; model: string | n
 const emit = defineEmits<{ busy: [value: boolean] }>()
 type Result = { status: ProbeVerdict['status'] | 'error' | 'cancelled'; detail: string; telemetry?: Telemetry; evidence?: string; image?: string }
 const items: Array<{ kind: ProbeKind; label: string; icon: string; description: string }> = [
-  { kind: 'vision', label: '视觉识别', icon: 'mdi-eye-outline', description: '识别随机图片中的六位数字，校验图片输入是否可用。' },
-  { kind: 'tools', label: '工具调用', icon: 'mdi-wrench', description: '要求返回指定工具与随机参数，校验结构化调用。' },
-  { kind: 'thinking', label: '思考能力', icon: 'mdi-brain', description: '计算随机乘法题，并检查思考内容或思考 token 用量。' }
+  { kind: 'vision', label: '视觉识别', icon: 'mdi-eye-outline', description: '比较随机图片中两组圆点的数量，校验图片输入与视觉判断。' },
+  { kind: 'tools', label: '工具调用', icon: 'mdi-wrench', description: '要求按随机工单号与优先级调用指定工具，校验结构化参数。' },
+  { kind: 'thinking', label: '思考能力', icon: 'mdi-brain', description: '由乘加结果反推原数，并检查思考内容或思考 token 用量。' }
 ]
 const results = ref<Partial<Record<ProbeKind, Result>>>({})
 const running = ref<ProbeKind | null>(null)
@@ -70,7 +70,8 @@ async function run(kinds: ProbeKind[]) {
       const signal = AbortSignal.any([request.signal, AbortSignal.timeout(90_000)])
       try {
         const probe = createProbeChallenge(kind)
-        results.value[kind] = { status: 'unverified', detail: '等待模型返回…', image: probe.image }
+        const image = probe.kind === 'vision' ? probe.image : undefined
+        results.value[kind] = { status: 'unverified', detail: '等待模型返回…', image }
         await testChannelWithModel(props.apiType, props.channel.id, props.model, probe.prompt, chunk => { text += chunk }, {
           channelIndex: props.channel.index,
           thinking: props.effort || (kind === 'thinking' ? 'high' : ''),
@@ -80,8 +81,8 @@ async function run(kinds: ProbeKind[]) {
           onProbeResult: (verdict, evidence) => {
             if (current !== revision) return
             results.value[kind] = {
-              ...verdict, telemetry, image: probe.image,
-              evidence: JSON.stringify({ question: probe.prompt, response: evidence.text, thinking: evidence.thinking, reasoningTokens: evidence.reasoningTokens, toolCalls: evidence.calls }, null, 2)
+              ...verdict, telemetry, image,
+              evidence: JSON.stringify({ question: probe.prompt, expected: probe.expected, response: evidence.text, thinking: evidence.thinking, reasoningTokens: evidence.reasoningTokens, toolCalls: evidence.calls }, null, 2)
             }
           }
         })

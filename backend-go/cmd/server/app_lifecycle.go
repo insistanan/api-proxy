@@ -32,7 +32,7 @@ func (a *app) logStartupInfo() {
 	if a.envCfg.AccessKey() == "" || a.envCfg.LoginKey() == "" {
 		fmt.Printf("  初始化  请打开管理台填写代理 API 密钥和独立的浏览器密码\n")
 	}
-	fmt.Printf("  端口    默认 3000，可在 .env 中手动修改 PORT 后重启\n")
+	fmt.Printf("  端口    默认 3000，当前 %d，可在 .env 中手动修改 PORT 后重启\n", a.envCfg.Port)
 	fmt.Println()
 }
 

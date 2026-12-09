@@ -4,59 +4,75 @@ import { ProbeStreamAccumulator, readMeasuredTestStream } from '@/features/chann
 import type { ApiTab } from '@/types'
 
 const evidence = (extra: Partial<ProbeEvidence> = {}): ProbeEvidence => ({ text: '391', thinking: '', reasoningTokens: null, calls: [], ...extra })
-const toolProbe: ProbeChallenge = { kind: 'tools', prompt: '调用工具', expected: 'random-code' }
-const thinkingProbe: ProbeChallenge = { kind: 'thinking', prompt: '17 × 23', expected: '391' }
+const toolProbe: ProbeChallenge = {
+  kind: 'tools',
+  prompt: '创建工单',
+  tool: { name: 'create_ticket', description: '创建一条本地测试工单', parameters: {} },
+  expected: { title: 'T-9F2A', priority: 3 }
+}
+const thinkingProbe: ProbeChallenge = { kind: 'thinking', prompt: '反推原数', expected: '391' }
 const sse = (events: unknown[]) => new Response(events.map(event => `data: ${JSON.stringify(event)}\n\n`).join(''), { headers: { 'Content-Type': 'text/event-stream' } })
 
 describe('能力测试必须验证返回证据', () => {
   it.each([
     [evidence({ text: '我支持工具调用' }), 'failed'],
-    [evidence({ calls: [{ name: 'probe_echo', arguments: '{"code":"random-code"}' }] }), 'passed'],
-    [evidence({ calls: [{ name: 'other', arguments: '{"code":"random-code"}' }] }), 'failed'],
-    [evidence({ calls: [{ name: 'probe_echo', arguments: '{"code":"wrong"}' }] }), 'failed'],
-    [evidence({ calls: [{ name: 'probe_echo', arguments: '{"code":' }] }), 'failed']
-  ] as const)('校验工具名和完整 JSON 参数 %#', (value, status) => {
+    [evidence({ calls: [{ name: 'create_ticket', arguments: '{"title":"T-9F2A","priority":3}' }] }), 'passed'],
+    [evidence({ calls: [{ name: 'get_weather', arguments: '{"title":"T-9F2A","priority":3}' }] }), 'failed'],
+    [evidence({ calls: [{ name: 'create_ticket', arguments: '{"title":"T-9F2A","priority":4}' }] }), 'failed'],
+    [evidence({ calls: [{ name: 'create_ticket', arguments: '{"title":"T-9F2A","priority":"3"}' }] }), 'failed'],
+    [evidence({ calls: [{ name: 'create_ticket', arguments: '{"title":"T-9F2A","priority":3,"extra":1}' }] }), 'failed'],
+    [evidence({ calls: [{ name: 'create_ticket', arguments: '{"title":"T-9F2A",' }] }), 'failed']
+  ] as const)('校验工具名、参数类型与完整 JSON %#', (value, status) => {
     expect(evaluateProbe(toolProbe, value).status).toBe(status)
   })
 
   it('正确答案不能代替思考证据，错误答案也不能因有思考而通过', () => {
     expect(evaluateProbe(thinkingProbe, evidence()).status).toBe('unverified')
-    expect(evaluateProbe(thinkingProbe, evidence({ thinking: '计算乘积' })).status).toBe('passed')
+    expect(evaluateProbe(thinkingProbe, evidence({ thinking: '先减后除' })).status).toBe('passed')
     expect(evaluateProbe(thinkingProbe, evidence({ reasoningTokens: 12 })).status).toBe('passed')
     expect(evaluateProbe(thinkingProbe, evidence({ text: '392', reasoningTokens: 12 })).status).toBe('failed')
   })
 
-  it('视觉答案只接受匹配的随机验证码', () => {
-    const probe: ProbeChallenge = { kind: 'vision', prompt: '识图', expected: '123456' }
-    expect(evaluateProbe(probe, evidence({ text: '123456' })).status).toBe('passed')
-    expect(evaluateProbe(probe, evidence({ text: '图片是红色' })).status).toBe('failed')
+  it('视觉答案只接受本次生成的分组字母', () => {
+    const probe: ProbeChallenge = { kind: 'vision', prompt: '识图', expected: 'B', image: 'data:image/png;base64,aW1hZ2U=' }
+    expect(evaluateProbe(probe, evidence({ text: 'B' })).status).toBe('passed')
+    expect(evaluateProbe(probe, evidence({ text: 'A' })).status).toBe('failed')
+    expect(evaluateProbe(probe, evidence({ text: 'B 组更多' })).status).toBe('failed')
   })
 
-  it.each(['chat', 'messages', 'responses', 'gemini'] as const)('%s 的图片请求携带图片但不泄露预期答案', api => {
+  it.each(['chat', 'messages', 'responses', 'gemini'] as const)('%s 的图片请求携带图片与问题，不携带本地判定字段', api => {
     const body: Record<string, unknown> = {}
-    applyProbeRequest(api, body, { kind: 'vision', prompt: '读取图片', expected: 'secret-answer', image: 'data:image/png;base64,aW1hZ2U=' })
+    applyProbeRequest(api, body, { kind: 'vision', prompt: '读取图片', expected: 'A', image: 'data:image/png;base64,aW1hZ2U=' })
     expect(JSON.stringify(body)).toContain(api === 'chat' || api === 'responses' ? 'data:image/png;base64,aW1hZ2U=' : 'aW1hZ2U=')
-    expect(JSON.stringify(body)).not.toContain('secret-answer')
+    expect(JSON.stringify(body)).toContain('读取图片')
+    expect(JSON.stringify(body)).not.toContain('"expected"')
+  })
+
+  it('工具请求只声明工具与随机参数，不泄露预期结果之外的字段', () => {
+    const body: Record<string, unknown> = {}
+    applyProbeRequest('chat', body, toolProbe)
+    expect(body).toMatchObject({ tools: [{ type: 'function', function: { name: 'create_ticket' } }] })
+    expect(JSON.stringify(body)).not.toContain('"expected"')
   })
 })
 
 describe('四种协议的流式能力证据', () => {
   const cases: Array<[ApiTab, Record<string, unknown>[]]> = [
     ['chat', [
-      { choices: [{ delta: { tool_calls: [{ index: 0, function: { name: 'probe_echo', arguments: '{"code":' } }] } }] },
-      { choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: '"random-code"}' } }] }, finish_reason: 'tool_calls' }] }
+      { choices: [{ delta: { tool_calls: [{ index: 0, function: { name: 'create_ticket', arguments: '{"title":' } }] } }] },
+      { choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: '"T-9F2A","priority":3}' } }] }, finish_reason: 'tool_calls' }] }
     ]],
     ['messages', [
-      { type: 'content_block_start', index: 2, content_block: { type: 'tool_use', name: 'probe_echo', input: {} } },
-      { type: 'content_block_delta', index: 2, delta: { type: 'input_json_delta', partial_json: '{"code":"random-code"}' } },
+      { type: 'content_block_start', index: 2, content_block: { type: 'tool_use', name: 'create_ticket', input: {} } },
+      { type: 'content_block_delta', index: 2, delta: { type: 'input_json_delta', partial_json: '{"title":"T-9F2A","priority":3}' } },
       { type: 'message_delta', delta: { stop_reason: 'tool_use' } }, { type: 'message_stop' }
     ]],
     ['responses', [
-      { type: 'response.output_item.added', output_index: 0, item: { type: 'function_call', name: 'probe_echo', arguments: '' } },
-      { type: 'response.function_call_arguments.delta', output_index: 0, delta: '{"code":"random-code"}' },
-      { type: 'response.completed', response: { status: 'completed', output: [{ type: 'function_call', name: 'probe_echo', arguments: '{"code":"random-code"}' }] } }
+      { type: 'response.output_item.added', output_index: 0, item: { type: 'function_call', name: 'create_ticket', arguments: '' } },
+      { type: 'response.function_call_arguments.delta', output_index: 0, delta: '{"title":"T-9F2A","priority":3}' },
+      { type: 'response.completed', response: { status: 'completed', output: [{ type: 'function_call', name: 'create_ticket', arguments: '{"title":"T-9F2A","priority":3}' }] } }
     ]],
-    ['gemini', [{ candidates: [{ content: { parts: [{ functionCall: { name: 'probe_echo', args: { code: 'random-code' } } }] }, finishReason: 'STOP' }] }]]
+    ['gemini', [{ candidates: [{ content: { parts: [{ functionCall: { name: 'create_ticket', args: { title: 'T-9F2A', priority: 3 } } }] }, finishReason: 'STOP' }] }]]
   ]
 
   it.each(cases)('%s 拼接并验证真实工具调用', (api, events) => {
@@ -110,7 +126,9 @@ describe('性能指标口径', () => {
         { choices: [], usage: { completion_tokens: 120, completion_tokens_details: { reasoning_tokens: 20 } } }
       ]), 'chat', 1000, vi.fn(), { onTelemetry })
       expect(onTelemetry).toHaveBeenCalledWith({ ttftMs: 300, totalMs: 1300, outputTokens: 120, tokensPerSecond: 100, reasoningTokens: 20 })
-    } finally { clock.mockRestore() }
+    } finally {
+      clock.mockRestore()
+    }
   })
 
   it('没有用量时不伪造 token 速度', async () => {
@@ -129,7 +147,9 @@ describe('性能指标口径', () => {
         { choices: [{ delta: { content: '391' }, finish_reason: 'stop' }], usage: { completion_tokens: 10, completion_tokens_details: { reasoning_tokens: 20 } } }
       ]), 'chat', 0, vi.fn(), { onTelemetry })
       expect(onTelemetry.mock.calls[0][0].tokensPerSecond).toBeNull()
-    } finally { clock.mockRestore() }
+    } finally {
+      clock.mockRestore()
+    }
   })
 
   it('收到思考内容但无法从总用量分离时不夸大正文速度', async () => {
@@ -141,7 +161,9 @@ describe('性能指标口径', () => {
         { choices: [{ delta: { content: '391' }, finish_reason: 'stop' }], usage: { completion_tokens: 100 } }
       ]), 'chat', 0, vi.fn(), { onTelemetry })
       expect(onTelemetry.mock.calls[0][0].tokensPerSecond).toBeNull()
-    } finally { clock.mockRestore() }
+    } finally {
+      clock.mockRestore()
+    }
   })
 
   it('中途失败不交付成功指标或能力判定', async () => {

@@ -157,7 +157,7 @@ func restoreStreamValue(attached *attachedHookPipeline, root, value interface{},
 		if !business && sensitive.IsSignedProtocolValue(typed) {
 			if call, ok := typed["functionCall"].(map[string]interface{}); ok {
 				body, err := codec.MarshalJSONNoEscape(call["args"])
-				if err != nil || strings.Contains(string(body), "MASKED_") {
+				if err != nil || sensitive.ContainsPlaceholderCandidate(string(body)) {
 					attached.restoreErr = fmt.Errorf("签名工具参数包含脱敏占位符，无法安全还原并保持签名")
 				}
 			}
@@ -173,13 +173,13 @@ func restoreStreamValue(attached *attachedHookPipeline, root, value interface{},
 			}
 			childPath := appendPath(path, streamPathStep{key: field})
 			// 工具完整快照独立还原；末尾占位符不能留到客户端已开始执行之后才释放。
-			childComplete := complete || field == "input" && (typed["type"] == "tool_use" || typed["type"] == "custom_tool_call" ||
+			childComplete := complete || field == "input" && (typed["type"] == "tool_use" || typed["type"] == "custom_tool_call" || typed["type"] == "tool_search_call" ||
 				equalString(rootEventType(root), "response.custom_tool_call_input.done")) ||
-				field == "arguments" && (typed["type"] == "function_call" || equalString(rootEventType(root), "response.function_call_arguments.done")) ||
+				field == "arguments" && (typed["type"] == "function_call" || typed["type"] == "tool_search_call" || equalString(rootEventType(root), "response.function_call_arguments.done")) ||
 				field == "args" && typed["name"] != nil && streamPathHasFunction(path)
 			if text, ok := typed[field].(string); ok {
 				stateKey := streamStateKey(key, eventName, childPath, identities)
-				jsonEncoded := !business && (field == "partial_json" || field == "arguments" && (typed["name"] != nil || typed["type"] == "function_call" ||
+				jsonEncoded := !business && (field == "partial_json" || field == "arguments" && (typed["name"] != nil || typed["type"] == "function_call" || typed["type"] == "tool_search_call" ||
 					equalString(rootEventType(root), "response.function_call_arguments.done") || streamPathHasFunction(path)) ||
 					field == "delta" && equalString(rootEventType(root), "response.function_call_arguments.delta"))
 				if childComplete && (business || jsonEncoded) && json.Valid([]byte(text)) && (jsonEncoded || strings.HasPrefix(strings.TrimSpace(text), "{") || strings.HasPrefix(strings.TrimSpace(text), "[")) {
@@ -607,7 +607,7 @@ func streamSafetyBoundaryForEvent(event string) streamSafetyBoundary {
 			boundary.stoppedTools = append(boundary.stoppedTools, "messages.content_block."+strings.TrimSpace(fmt.Sprint(data["index"])))
 		case "response.output_item.done":
 			item, _ := data["item"].(map[string]interface{})
-			if item["type"] == "function_call" || item["type"] == "custom_tool_call" {
+			if item["type"] == "function_call" || item["type"] == "custom_tool_call" || item["type"] == "tool_search_call" {
 				for _, field := range []string{"output_index", "item_id", "call_id"} {
 					if value, exists := data[field]; exists {
 						boundary.stoppedTools = append(boundary.stoppedTools, "responses.tool."+strings.TrimSpace(fmt.Sprint(value)))

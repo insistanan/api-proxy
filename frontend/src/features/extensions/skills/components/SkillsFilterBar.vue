@@ -1,5 +1,5 @@
 <template>
-  <div class="panel-surface grid grid-cols-12 gap-3 mb-3 p-3">
+  <div class="skills-filter-bar panel-surface grid grid-cols-12 gap-3 mb-3">
     <div class="min-w-0 col-span-12 md:col-span-6">
       <UiInput
         v-model.trim="query"
@@ -46,3 +46,10 @@ import { useSkillsPage } from '@/features/extensions/skills/composables/skillsPa
 const { catalog } = useSkillsPage()
 const { query, agentFilter, groupFilter, agentOptions, groupOptions } = catalog
 </script>
+
+<style scoped>
+@reference "@/styles/index.css";
+
+.skills-filter-bar { @apply [padding:12px_20px]; }
+@media (max-width: 600px) { .skills-filter-bar { @apply p-3.5; } }
+</style>

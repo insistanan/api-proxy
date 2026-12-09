@@ -43,7 +43,11 @@ func extractSafetySegments(apiType string, root map[string]interface{}) ([]Safet
 	case "chat":
 		segments = extractChatSafetySegments(root)
 	case "responses":
-		segments = extractResponsesSafetySegments(root)
+		var err error
+		segments, err = extractResponsesSafetySegments(root)
+		if err != nil {
+			return nil, err
+		}
 	case "gemini":
 		segments = extractGeminiSafetySegments(root)
 	case "images":
@@ -144,6 +148,9 @@ func appendKnownTextContent(segments *[]SafetySegment, protocol, source, path st
 			continue
 		}
 		blockType := strings.ToLower(codec.StringValue(block["type"]))
+		if protocol == "responses" && blockType == "input_file" {
+			appendResponsesFileSegments(segments, fmt.Sprintf("%s[%d]", path, index), block)
+		}
 		if blockType == "" || blockType == "text" || blockType == "input_text" || blockType == "output_text" || blockType == "summary_text" {
 			appendMapTextField(segments, protocol, source, fmt.Sprintf("%s[%d]", path, index), block)
 		}

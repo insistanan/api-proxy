@@ -1,12 +1,32 @@
 import type { ApiTab } from '@/types'
 
 export type ProbeKind = 'vision' | 'tools' | 'thinking'
-export interface ProbeChallenge {
-  kind: ProbeKind
+export interface ProbeTool {
+  name: string
+  description: string
+  parameters: Record<string, unknown>
+}
+/** 视觉题：比较 A、B 两组圆点，正确答案为圆点更多的一组。 */
+export interface VisionProbe {
+  kind: 'vision'
+  prompt: string
+  expected: 'A' | 'B'
+  image: string
+}
+/** 工具题：按随机工单号与优先级校验结构化调用。 */
+export interface ToolsProbe {
+  kind: 'tools'
+  prompt: string
+  tool: ProbeTool
+  expected: Record<string, string | number>
+}
+/** 思考题：已知乘加结果反推原数。 */
+export interface ThinkingProbe {
+  kind: 'thinking'
   prompt: string
   expected: string
-  image?: string
 }
+export type ProbeChallenge = VisionProbe | ToolsProbe | ThinkingProbe
 export interface ProbeVerdict {
   status: 'passed' | 'failed' | 'unverified'
   detail: string
@@ -31,36 +51,85 @@ function randomNumber(min: number, range: number) {
   return min + value[0] % range
 }
 
-export function createProbeChallenge(kind: ProbeKind): ProbeChallenge {
-  if (kind === 'tools') {
-    const expected = crypto.randomUUID()
-    return { kind, expected, prompt: `请调用 probe_echo 工具，code 参数必须为 ${expected}。不要用普通文本代替工具调用。` }
-  }
-  if (kind === 'thinking') {
-    const a = randomNumber(123, 700)
-    const b = randomNumber(23, 70)
-    return { kind, expected: String(a * b), prompt: `请认真思考并计算 ${a} × ${b}。最终回答只输出整数结果。` }
-  }
-  const expected = String(randomNumber(100000, 900000))
+function visionProbe(): VisionProbe {
   const canvas = document.createElement('canvas')
-  canvas.width = 320
-  canvas.height = 100
+  canvas.width = 360
+  canvas.height = 170
   const context = canvas.getContext('2d')
   if (!context) throw new Error('浏览器无法生成视觉测试图片')
+  // 两组圆点数量随机且差距不小于 2，避免肉眼难以分辨。
+  const fewer = randomNumber(3, 5)
+  const more = randomNumber(fewer + 2, 4)
+  const expected = randomNumber(0, 2) === 0 ? 'A' : 'B'
+  const [countA, countB] = expected === 'A' ? [more, fewer] : [fewer, more]
   context.fillStyle = '#ffffff'
   context.fillRect(0, 0, canvas.width, canvas.height)
-  context.fillStyle = '#182536'
-  context.font = 'bold 54px monospace'
-  context.textAlign = 'center'
-  context.fillText(expected, 160, 70)
-  return { kind, expected, image: canvas.toDataURL('image/png'), prompt: '识别图片中的六位数字，只输出这六位数字。' }
+  context.fillStyle = '#cbd5e1'
+  context.fillRect(179, 20, 2, 130)
+  const drawGroup = (label: string, count: number, left: number) => {
+    context.textAlign = 'center'
+    context.fillStyle = '#182536'
+    context.font = 'bold 20px sans-serif'
+    context.fillText(label, left + 68, 36)
+    context.fillStyle = '#1d4ed8'
+    for (let index = 0; index < count; index += 1) {
+      context.beginPath()
+      context.arc(left + 22 + index % 3 * 34, 68 + Math.floor(index / 3) * 26, 9, 0, Math.PI * 2)
+      context.fill()
+    }
+  }
+  drawGroup('A', countA, 22)
+  drawGroup('B', countB, 202)
+  return {
+    kind: 'vision',
+    expected,
+    image: canvas.toDataURL('image/png'),
+    prompt: '图片中是 A、B 两组圆点，哪一组更多？只输出字母 A 或 B。'
+  }
+}
+
+function toolsProbe(): ToolsProbe {
+  const title = `T-${crypto.randomUUID().slice(0, 8).toUpperCase()}`
+  const priority = randomNumber(1, 5)
+  return {
+    kind: 'tools',
+    expected: { title, priority },
+    prompt: `请调用 create_ticket 工具创建测试工单：title 必须为 ${title}，priority 必须为 ${priority}。不要用普通文本代替工具调用。`,
+    tool: {
+      name: 'create_ticket',
+      description: '创建一条本地测试工单',
+      parameters: {
+        type: 'object',
+        properties: { title: { type: 'string' }, priority: { type: 'integer' } },
+        required: ['title', 'priority'],
+        additionalProperties: false
+      }
+    }
+  }
+}
+
+function thinkingProbe(): ThinkingProbe {
+  const factor = randomNumber(3, 7)
+  const answer = randomNumber(4, 16)
+  const offset = randomNumber(11, 30)
+  return {
+    kind: 'thinking',
+    expected: String(answer),
+    prompt: `某数乘以 ${factor} 再加上 ${offset} 等于 ${factor * answer + offset}，求这个数。最终回答只输出整数结果。`
+  }
+}
+
+export function createProbeChallenge(kind: ProbeKind): ProbeChallenge {
+  if (kind === 'tools') return toolsProbe()
+  if (kind === 'thinking') return thinkingProbe()
+  return visionProbe()
 }
 
 /** 只发送图片与问题；预期答案留在本地，避免提示词泄露答案。 */
 export function applyProbeRequest(api: ApiTab, body: Record<string, unknown>, probe: ProbeChallenge) {
   if (!['messages', 'chat', 'responses', 'gemini'].includes(api)) throw new Error('能力测试仅支持对话协议')
   if (probe.kind === 'vision') {
-    if (!probe.image?.startsWith('data:image/png;base64,')) throw new Error('视觉测试缺少有效的 PNG 图片')
+    if (!probe.image.startsWith('data:image/png;base64,')) throw new Error('视觉测试缺少有效的 PNG 图片')
     const data = probe.image.slice('data:image/png;base64,'.length)
     if (api === 'messages') body.messages = [{ role: 'user', content: [
       { type: 'image', source: { type: 'base64', media_type: 'image/png', data } }, { type: 'text', text: probe.prompt }
@@ -76,9 +145,7 @@ export function applyProbeRequest(api: ApiTab, body: Record<string, unknown>, pr
     ] }]
   }
   if (probe.kind === 'tools') {
-    const name = 'probe_echo'
-    const description = '提交指定的测试验证码'
-    const parameters = { type: 'object', properties: { code: { type: 'string' } }, required: ['code'], additionalProperties: false }
+    const { name, description, parameters } = probe.tool
     if (api === 'messages') {
       body.tools = [{ name, description, input_schema: parameters }]
       body.tool_choice = { type: 'auto' }
@@ -104,23 +171,31 @@ export function applyProbeRequest(api: ApiTab, body: Record<string, unknown>, pr
   }
 }
 
+function matchesTool(probe: ToolsProbe, call: ProbeEvidence['calls'][number]) {
+  if (call.name !== probe.tool.name) return false
+  let args: unknown
+  try {
+    args = JSON.parse(call.arguments)
+  } catch {
+    return false
+  }
+  if (!args || typeof args !== 'object' || Array.isArray(args)) return false
+  const values = args as Record<string, unknown>
+  const expected = Object.entries(probe.expected)
+  return Object.keys(values).length === expected.length && expected.every(([key, value]) => values[key] === value)
+}
+
 export function evaluateProbe(probe: ProbeChallenge, evidence: ProbeEvidence): ProbeVerdict {
   if (probe.kind === 'tools') {
     if (!evidence.calls.length) return { status: 'failed', detail: '没有收到结构化工具调用；文本中提到工具不算通过。' }
-    const valid = evidence.calls.length === 1 && evidence.calls.every(call => {
-      if (call.name !== 'probe_echo') return false
-      try {
-        const args = JSON.parse(call.arguments)
-        return args && typeof args === 'object' && args.code === probe.expected && Object.keys(args).length === 1
-      } catch { return false }
-    })
+    const valid = evidence.calls.length === 1 && evidence.calls.every(call => matchesTool(probe, call))
     return valid
-      ? { status: 'passed', detail: '工具名和随机验证码参数均正确，结构化调用可用。' }
+      ? { status: 'passed', detail: '工具名与随机参数均正确，结构化调用可用。' }
       : { status: 'failed', detail: '工具名、调用数量或 JSON 参数不符合要求。' }
   }
   if (evidence.calls.length) return { status: 'failed', detail: '模型返回了工具调用，未按要求作答。' }
   if (evidence.text.trim() !== probe.expected) return { status: 'failed', detail: `答案未匹配；预期 ${probe.expected}。` }
-  if (probe.kind === 'vision') return { status: 'passed', detail: '正确识别了本次随机生成的图片验证码。' }
+  if (probe.kind === 'vision') return { status: 'passed', detail: '正确比较了本次随机生成的圆点数量。' }
   if (evidence.thinking.trim() || (evidence.reasoningTokens ?? 0) > 0) {
     return { status: 'passed', detail: '计算正确，并收到思考内容或上游报告的思考 token 用量。' }
   }

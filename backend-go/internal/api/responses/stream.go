@@ -426,7 +426,10 @@ func (r *responsesStreamRun) prepareEventForClient(event, kind string) (string, 
 			common.RequestState(r.in.GinCtx).PreviousIDDropped) {
 		eventToSend = clearResponsesPreviousIDsFromCompletedEvent(eventToSend)
 	}
-	text, toolArguments := extractResponsesStreamSafetyFragments(eventToSend)
+	text, toolArguments, err := extractResponsesStreamSafetyFragments(eventToSend)
+	if err != nil {
+		return "", err
+	}
 	if err := pipeline.FeedAttachedStreamText(common.SafetyContext(r.in.GinCtx), text); err != nil {
 		return "", err
 	}
@@ -776,7 +779,7 @@ type responsesStreamToolArgumentFragment struct {
 	rawInput bool
 }
 
-func extractResponsesStreamSafetyFragments(event string) (string, []responsesStreamToolArgumentFragment) {
+func extractResponsesStreamSafetyFragments(event string) (string, []responsesStreamToolArgumentFragment, error) {
 	var text strings.Builder
 	toolArguments := make([]responsesStreamToolArgumentFragment, 0)
 	for lineIndex, line := range strings.Split(event, "\n") {
@@ -817,11 +820,21 @@ func extractResponsesStreamSafetyFragments(event string) (string, []responsesStr
 		case "response.output_item.added", "response.output_item.done":
 			item, _ := data["item"].(map[string]interface{})
 			itemType, _ := item["type"].(string)
-			if itemType != "function_call" && itemType != "custom_tool_call" {
+			if itemType != "function_call" && itemType != "custom_tool_call" && itemType != "tool_search_call" {
 				continue
 			}
 			name, _ := item["name"].(string)
 			arguments, _ := item["arguments"].(string)
+			if itemType == "tool_search_call" {
+				if name == "" {
+					name = "tool_search"
+				}
+				var err error
+				arguments, err = responsesToolSearchArguments(item)
+				if err != nil {
+					return "", nil, err
+				}
+			}
 			if itemType == "custom_tool_call" {
 				arguments, _ = item["input"].(string)
 			}
@@ -830,17 +843,27 @@ func extractResponsesStreamSafetyFragments(event string) (string, []responsesStr
 				snapshot: eventType == "response.output_item.done" || arguments != "",
 				rawInput: itemType == "custom_tool_call",
 			})
-		case "response.completed":
+		case "response.completed", "response.incomplete":
 			response, _ := data["response"].(map[string]interface{})
 			outputs, _ := response["output"].([]interface{})
 			for index, rawItem := range outputs {
 				item, _ := rawItem.(map[string]interface{})
 				itemType, _ := item["type"].(string)
-				if itemType != "function_call" && itemType != "custom_tool_call" {
+				if itemType != "function_call" && itemType != "custom_tool_call" && itemType != "tool_search_call" {
 					continue
 				}
 				name, _ := item["name"].(string)
 				arguments, _ := item["arguments"].(string)
+				if itemType == "tool_search_call" {
+					if name == "" {
+						name = "tool_search"
+					}
+					var err error
+					arguments, err = responsesToolSearchArguments(item)
+					if err != nil {
+						return "", nil, err
+					}
+				}
 				if itemType == "custom_tool_call" {
 					arguments, _ = item["input"].(string)
 				}
@@ -851,7 +874,25 @@ func extractResponsesStreamSafetyFragments(event string) (string, []responsesStr
 			}
 		}
 	}
-	return text.String(), toolArguments
+	return text.String(), toolArguments, nil
+}
+
+func responsesToolSearchArguments(item map[string]interface{}) (string, error) {
+	// 同时校验两个业务字段，不能因 arguments 存在而漏过 input。
+	values := make(map[string]interface{}, 2)
+	for _, field := range []string{"arguments", "input"} {
+		if value, exists := item[field]; exists {
+			values[field] = value
+		}
+	}
+	if len(values) == 0 {
+		return "", nil // added 事件可能尚未携带参数。
+	}
+	body, err := codec.MarshalJSONNoEscape(values)
+	if err != nil {
+		return "", fmt.Errorf("编码 Responses 工具搜索参数失败: %w", err)
+	}
+	return string(body), nil
 }
 
 func responsesStreamToolArgumentKey(data map[string]interface{}, fallback int) string {

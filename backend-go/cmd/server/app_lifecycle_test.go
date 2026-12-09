@@ -3,14 +3,36 @@ package main
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
 	"net/http"
+	"os"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"insistanan/api-proxy/internal/infra/config"
 )
+
+func TestStartupInfoShowsCurrentPort(t *testing.T) {
+	envCfg := config.DefaultEnvConfig()
+	envCfg.Port = 9996
+	reader, writer, err := os.Pipe()
+	require.NoError(t, err)
+	original := os.Stdout
+	os.Stdout = writer
+	t.Cleanup(func() { os.Stdout = original })
+
+	(&app{envCfg: envCfg}).logStartupInfo()
+	require.NoError(t, writer.Close())
+	output, err := io.ReadAll(reader)
+	require.NoError(t, err)
+
+	// 端口提示必须跟随实际监听端口，而不是固定写死默认值。
+	require.Contains(t, string(output), "默认 3000，当前 9996")
+	require.Contains(t, string(output), "http://localhost:9996")
+}
 
 func TestAppShutdownReversesDependenciesAndKeepsAllErrors(t *testing.T) {
 	a := &app{}

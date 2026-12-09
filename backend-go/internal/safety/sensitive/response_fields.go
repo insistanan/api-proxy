@@ -8,6 +8,54 @@ import (
 	"strings"
 )
 
+// 保留长 token 片段（12 位起，含大小写/非 base32 数字的改写）或带完整
+// 终止标记的 token；随后严格验证 13 位 base32、类型、后缀、边界与授权。
+// 更短且没有终止标记的片段与 MASKED_SECRET_REDACTED 等源码标识符无法
+// 无歧义区分，按普通文本处理；不要把这个完整字段判定用于流式尾部暂存。
+func isPlaceholderCandidate(token string) bool {
+	// token 已按 ASCII 标识符边界截取；下划线前至少保留一个类型字符。
+	// 逐段扫描避免每个合法占位符同时执行候选正则和完整格式正则。
+	for index := len("MASKED_") + 1; index < len(token); index++ {
+		if token[index] != '_' {
+			continue
+		}
+		end := index + 1
+		for end < len(token) && token[end] != '_' {
+			end++
+		}
+		if end-index-1 >= 12 || end > index+1 && (strings.HasPrefix(token[end:], "_END") || strings.HasPrefix(token[end:], "_PRESERVE_EXACTLY")) {
+			return true
+		}
+		index = end - 1
+	}
+	return false
+}
+
+func nextPlaceholderCandidate(text string, offset int) (int, int) {
+	for offset < len(text) {
+		index := strings.Index(text[offset:], "MASKED_")
+		if index < 0 {
+			break
+		}
+		start := offset + index
+		end := start + len("MASKED_")
+		for end < len(text) && isPlaceholderIdentifierByte(text[end]) {
+			end++
+		}
+		if isPlaceholderCandidate(text[start:end]) {
+			return start, end
+		}
+		offset = end
+	}
+	return -1, -1
+}
+
+// ContainsPlaceholderCandidate 用于不能改写的签名字段与 JSON 键，同校验入口共享边界。
+func ContainsPlaceholderCandidate(text string) bool {
+	start, _ := nextPlaceholderCandidate(text, 0)
+	return start >= 0
+}
+
 // IsProtocolStructuralField 仅用于协议外壳，工具业务对象中的同名键不适用。
 func IsProtocolStructuralField(key string) bool {
 	switch strings.ToLower(key) {
@@ -29,28 +77,37 @@ func IsSignedProtocolValue(value map[string]interface{}) bool {
 
 // ValidateToolText 在工具交付前拒绝未知或破损占位符，不输出敏感原文。
 func (v *Vault) ValidateToolText(text string) error {
+	return v.validatePlaceholders(text, false)
+}
+
+func (v *Vault) validatePlaceholders(text string, request bool) error {
 	for offset := 0; offset < len(text); {
-		index := strings.Index(text[offset:], "MASKED_")
-		if index < 0 {
+		start, end := nextPlaceholderCandidate(text, offset)
+		if start < 0 {
 			break
 		}
-		start := offset + index
-		end := start + len("MASKED_")
-		for end < len(text) && isPlaceholderIdentifierByte(text[end]) {
-			end++
-		}
 		token := text[start:end]
-		if len(token) > maxPlaceholderBytes || reservedPlaceholderPattern.FindString(token) != token {
+		if len(token) > maxPlaceholderBytes || reservedPlaceholderPattern.FindString(token) != token || start > 0 && isPlaceholderIdentifierByte(text[start-1]) {
+			if request {
+				return fmt.Errorf("请求包含破损或与其他标识符粘连的脱敏占位符，无法保证可逆还原")
+			}
 			return fmt.Errorf("工具参数包含不完整或已被改写的脱敏占位符")
+		}
+		if request {
+			v.mu.RLock()
+			_, known := v.byPlaceholder[token]
+			v.mu.RUnlock()
+			if !known {
+				return fmt.Errorf("请求包含未获会话授权的脱敏占位符，请使用稳定会话标识并提供完整原始历史")
+			}
+			offset = end
+			continue
 		}
 		if _, ok := v.lookupPlaceholder(token); !ok {
 			if err := v.Err(); err != nil {
 				return err
 			}
 			return fmt.Errorf("工具参数的脱敏占位符未获当前请求或会话授权，拒绝交付")
-		}
-		if start > 0 && isPlaceholderIdentifierByte(text[start-1]) {
-			return fmt.Errorf("工具参数的脱敏占位符边界已被改写")
 		}
 		offset = end
 	}
@@ -59,24 +116,7 @@ func (v *Vault) ValidateToolText(text string) error {
 
 // ValidateRequestPlaceholders 防止伪造占位符绕过检测；必须由当前映射解释其来源。
 func (v *Vault) ValidateRequestPlaceholders(text string) error {
-	if !strings.Contains(text, "MASKED_") {
-		return v.Err()
-	}
-	spans := placeholderTokenPattern.FindAllStringIndex(text, -1)
-	for _, span := range spans {
-		start, end := span[0], span[1]
-		token := text[start:end]
-		if len(token) > maxPlaceholderBytes || start > 0 && isPlaceholderIdentifierByte(text[start-1]) || end < len(text) && isPlaceholderIdentifierByte(text[end]) {
-			return fmt.Errorf("请求包含破损或与其他标识符粘连的脱敏占位符，无法保证可逆还原")
-		}
-		v.mu.RLock()
-		_, known := v.byPlaceholder[token]
-		v.mu.RUnlock()
-		if !known {
-			return fmt.Errorf("请求包含未获会话授权的脱敏占位符，请使用稳定会话标识并提供完整原始历史")
-		}
-	}
-	return v.Err()
+	return v.validatePlaceholders(text, true)
 }
 
 func (v *Vault) ValidateToolJSON(body []byte) error {
@@ -103,7 +143,7 @@ func (v *Vault) validateToolValue(value any) error {
 		return v.ValidateToolText(typed)
 	case map[string]interface{}:
 		for key, child := range typed {
-			if strings.Contains(key, "MASKED_") {
+			if ContainsPlaceholderCandidate(key) {
 				return fmt.Errorf("工具参数键包含脱敏占位符，无法保持 schema")
 			}
 			if err := v.validateToolValue(child); err != nil {

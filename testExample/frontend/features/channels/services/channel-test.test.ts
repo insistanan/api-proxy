@@ -24,7 +24,7 @@ describe('专用测试的请求接线', () => {
     auth.setApiKey('test-access-key')
     auth.confirmAuthentication(auth.generation)
     const fetcher = vi.fn().mockResolvedValue(sse(
-      'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"probe_echo","arguments":"{\\"code\\":\\"challenge-code\\"}"}}]},"finish_reason":"tool_calls"}]}',
+      'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"create_ticket","arguments":"{\\"title\\":\\"T-9F2A\\",\\"priority\\":3}"}}]},"finish_reason":"tool_calls"}]}',
       'data: {"choices":[],"usage":{"completion_tokens":20}}',
       'data: [DONE]'
     ))
@@ -33,7 +33,11 @@ describe('专用测试的请求接线', () => {
     const onTelemetry = vi.fn()
     await testChannelWithModel('chat', 'stable-id', 'selected-model', '调用工具', vi.fn(), {
       channelIndex: 7, thinking: 'high', onTelemetry, onProbeResult,
-      probe: { kind: 'tools', prompt: '调用工具', expected: 'challenge-code' }
+      probe: {
+        kind: 'tools', prompt: '调用工具',
+        tool: { name: 'create_ticket', description: '创建测试工单', parameters: {} },
+        expected: { title: 'T-9F2A', priority: 3 }
+      }
     })
     const [endpoint, request] = fetcher.mock.calls[0]
     expect(endpoint).toBe('/api/console/v1/chat/completions')
@@ -41,7 +45,7 @@ describe('专用测试的请求接线', () => {
     expect(new Headers(request.headers).get('x-proxy-test-effort')).toBe('high')
     expect(JSON.parse(request.body)).toMatchObject({
       metadata: { channel_index: 7, purpose: 'quick_test' }, stream_options: { include_usage: true },
-      tools: [{ type: 'function', function: { name: 'probe_echo' } }]
+      tools: [{ type: 'function', function: { name: 'create_ticket' } }]
     })
     expect(onTelemetry).toHaveBeenCalledWith(expect.objectContaining({ outputTokens: 20, ttftMs: null, tokensPerSecond: null }))
     expect(onProbeResult).toHaveBeenCalledWith(expect.objectContaining({ status: 'passed' }), expect.anything())

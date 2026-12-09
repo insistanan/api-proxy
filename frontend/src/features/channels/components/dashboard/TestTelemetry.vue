@@ -7,7 +7,7 @@
       <UiIcon icon="mdi-speedometer" :size="15" /><dt>吐字速度</dt><dd class="font-medium text-foreground">{{ value.tokensPerSecond === null ? '不可用' : `${value.tokensPerSecond.toFixed(1)} tok/s` }}</dd>
     </div>
     <div class="flex items-center gap-1.5"><dt>总耗时</dt><dd>{{ seconds(value.totalMs) }}</dd></div>
-    <div v-if="value.outputTokens !== null" class="flex items-center gap-1.5"><dt>输出</dt><dd>{{ value.outputTokens }} tokens</dd></div>
+    <div class="flex items-center gap-1.5"><dt>输出</dt><dd>{{ value.outputTokens === null ? '不可用' : `${value.outputTokens} tokens` }}</dd></div>
   </dl>
 </template>
 <script setup lang="ts">

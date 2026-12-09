@@ -162,19 +162,22 @@ func extractChatSafetySegments(root map[string]interface{}) []SafetySegment {
 	return segments
 }
 
-func extractResponsesSafetySegments(root map[string]interface{}) []SafetySegment {
+func extractResponsesSafetySegments(root map[string]interface{}) ([]SafetySegment, error) {
 	segments := make([]SafetySegment, 0, 8)
 	appendRootTextSegments(&segments, "responses", safetySourceSystem, "instructions", root, "instructions")
 	input, exists := root["input"]
 	if !exists {
-		return segments
+		return segments, nil
 	}
 	if text, ok := input.(string); ok {
 		appendMapStringSegment(&segments, "responses", safetySourceUser, "input", root, "input", text)
-		return segments
+		return segments, nil
 	}
-	items, _ := input.([]interface{})
-	// 先扫描所有 function_call / custom_tool_call / tool_search_call，建立
+	items, ok := input.([]interface{})
+	if !ok {
+		return nil, fmt.Errorf("内容安全无法检查 Responses input：必须为文本或条目数组")
+	}
+	// 先扫描工具调用条目，建立
 	// call_id -> tool_name 映射，供后续 output 项按 call_id 反查工具名。
 	toolNameByCallID := make(map[string]string)
 	for _, rawItem := range items {
@@ -183,11 +186,14 @@ func extractResponsesSafetySegments(root map[string]interface{}) []SafetySegment
 			continue
 		}
 		itemType := strings.ToLower(codec.StringValue(item["type"]))
-		if itemType != "function_call" && itemType != "custom_tool_call" && itemType != "tool_search_call" {
+		if !strings.HasSuffix(itemType, "_call") {
 			continue
 		}
 		callID := codec.StringValue(item["call_id"])
 		toolName := codec.StringValue(item["name"])
+		if toolName == "" {
+			toolName = strings.TrimSuffix(itemType, "_call")
+		}
 		if callID != "" && toolName != "" {
 			toolNameByCallID[callID] = toolName
 		}
@@ -195,23 +201,52 @@ func extractResponsesSafetySegments(root map[string]interface{}) []SafetySegment
 	for itemIndex, rawItem := range items {
 		item, ok := rawItem.(map[string]interface{})
 		if !ok {
-			continue
+			return nil, fmt.Errorf("内容安全无法检查 Responses input[%d]：条目必须为对象", itemIndex)
 		}
 		itemType := strings.ToLower(codec.StringValue(item["type"]))
 		path := fmt.Sprintf("input[%d]", itemIndex)
 		switch itemType {
-		case "function_call_output", "custom_tool_call_output", "tool_search_output":
+		case "function_call_output", "custom_tool_call_output", "tool_search_output", "local_shell_call_output", "shell_call_output", "apply_patch_call_output", "mcp_call_output", "computer_call_output", "code_interpreter_call_output":
 			toolName := toolNameByCallID[codec.StringValue(item["call_id"])]
+			if toolName == "" {
+				toolName = strings.TrimSuffix(strings.TrimSuffix(itemType, "_output"), "_call")
+			}
 			if output, exists := item["output"]; exists {
 				appendMutableJSONValue(&segments, "responses", safetySourceToolResult, path+".output", output, toolName, func(masked interface{}) { item["output"] = masked })
 			}
 			continue
-		case "function_call", "custom_tool_call", "tool_search_call":
+		case "function_call", "custom_tool_call", "tool_search_call", "local_shell_call", "shell_call", "apply_patch_call", "mcp_call", "computer_call", "code_interpreter_call", "mcp_approval_request", "mcp_approval_response", "mcp_list_tools", "web_search_call", "file_search_call":
 			toolName := codec.StringValue(item["name"])
-			if arguments, exists := item["arguments"]; exists {
-				appendMutableJSONValue(&segments, "responses", safetySourceToolArgument, path+".arguments", arguments, toolName, func(masked interface{}) { item["arguments"] = masked })
-			} else if input, exists := item["input"]; exists {
-				appendMutableJSONValue(&segments, "responses", safetySourceToolArgument, path+".input", input, toolName, func(masked interface{}) { item["input"] = masked })
+			if toolName == "" {
+				toolName = strings.TrimSuffix(itemType, "_call")
+			}
+			// 只扫描明确的业务字段，协议 ID、状态与签名保持不变。
+			for _, field := range []string{"arguments", "input", "action", "commands", "operation", "code", "queries", "query", "output", "outputs", "results", "error", "tools", "reason"} {
+				if value, exists := item[field]; exists {
+					if field == "tools" {
+						// MCP 返回的 schema 也受枚举/默认值不可改写约束。
+						appendToolDefinitionSegments(&segments, "responses", path+".tools", value)
+						continue
+					}
+					source := safetySourceToolArgument
+					if field == "output" || field == "outputs" || field == "results" || field == "error" {
+						source = safetySourceToolResult
+					}
+					appendMutableJSONValue(&segments, "responses", source, path+"."+field, value, toolName, func(masked interface{}) { item[field] = masked })
+				}
+			}
+			continue
+		case "input_file":
+			appendResponsesFileSegments(&segments, path, item)
+			continue
+		case "item_reference", "input_image", "input_audio":
+			// 引用与二进制媒体不含此管线支持的可读正文。
+			continue
+		case "compaction":
+			start := len(segments)
+			appendRootTextSegments(&segments, "responses", safetySourceAssistant, path+".content", item, "content")
+			for i := start; i < len(segments); i++ {
+				segments[i].Signed = true
 			}
 			continue
 		case "input_text":
@@ -224,6 +259,10 @@ func extractResponsesSafetySegments(root map[string]interface{}) []SafetySegment
 			appendRootTextSegments(&segments, "responses", safetySourceAssistant, path+".summary", item, "summary")
 			appendRootTextSegments(&segments, "responses", safetySourceAssistant, path+".content", item, "content")
 			continue
+		case "", "message":
+			// 消息沿用角色分类；未知类型即使自带 role 也不能伪装为消息。
+		default:
+			return nil, fmt.Errorf("内容安全不支持 Responses 条目类型（%s），请使用已支持的条目", path)
 		}
 		role := strings.ToLower(codec.StringValue(item["role"]))
 		source := ""
@@ -235,7 +274,7 @@ func extractResponsesSafetySegments(root map[string]interface{}) []SafetySegment
 		case "assistant":
 			source = safetySourceAssistant
 		default:
-			continue
+			return nil, fmt.Errorf("内容安全不支持 Responses 消息角色（%s）", path)
 		}
 		if content, exists := item["content"]; exists {
 			appendKnownTextContent(&segments, "responses", source, path+".content", content, func(value string) {
@@ -243,7 +282,16 @@ func extractResponsesSafetySegments(root map[string]interface{}) []SafetySegment
 			})
 		}
 	}
-	return segments
+	return segments, nil
+}
+
+func appendResponsesFileSegments(segments *[]SafetySegment, path string, item map[string]interface{}) {
+	// file_data 是编码附件，不把 base64 当正文改写；可读名称/URL/文本仍需扫描。
+	for _, field := range []string{"filename", "file_url", "text"} {
+		if value, exists := item[field]; exists {
+			appendMutableJSONValue(segments, "responses", safetySourceUser, path+"."+field, value, "", func(masked interface{}) { item[field] = masked })
+		}
+	}
 }
 
 func extractGeminiSafetySegments(root map[string]interface{}) []SafetySegment {
@@ -362,7 +410,8 @@ func extractResponseToolArgumentSegments(apiType string, root map[string]interfa
 			case "function_call", "custom_tool_call", "tool_search_call":
 				if arguments, exists := output["arguments"]; exists {
 					appendImmutableJSONSegmentWithTool(&segments, apiType, safetySourceToolArgument, fmt.Sprintf("output[%d].arguments", index), arguments, codec.StringValue(output["name"]))
-				} else if input, exists := output["input"]; exists {
+				}
+				if input, exists := output["input"]; exists {
 					appendImmutableJSONSegmentWithTool(&segments, apiType, safetySourceToolArgument, fmt.Sprintf("output[%d].input", index), input, codec.StringValue(output["name"]))
 				}
 			}

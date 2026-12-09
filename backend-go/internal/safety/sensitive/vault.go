@@ -17,7 +17,6 @@ import (
 )
 
 var reservedPlaceholderPattern = regexp.MustCompile(`\bMASKED_[A-Z0-9_]+_[A-Z2-7]{13}_(?:END|PRESERVE_EXACTLY)\b`)
-var placeholderTokenPattern = regexp.MustCompile(`MASKED_[A-Z0-9_]+_[A-Z2-7]{13}_(?:END|PRESERVE_EXACTLY)`)
 
 const maxPlaceholderBytes = 256
 
@@ -104,7 +103,7 @@ func restoreJSONValue(value interface{}, vault *Vault, business bool) interface{
 			// 签名工具调用不能同时提供改写参数与有效签名，明确拒绝这种交付。
 			if call, ok := typed["functionCall"].(map[string]interface{}); ok {
 				encoded, err := json.Marshal(call["args"])
-				if err != nil || bytes.Contains(encoded, []byte("MASKED_")) {
+				if err != nil || ContainsPlaceholderCandidate(string(encoded)) {
 					vault.setError(fmt.Errorf("签名工具参数包含脱敏占位符，无法安全还原并保持签名"))
 				}
 			}
@@ -115,8 +114,8 @@ func restoreJSONValue(value interface{}, vault *Vault, business bool) interface{
 				continue
 			}
 			toolValue := !business && (key == "args" && typed["name"] != nil ||
-				key == "input" && (typed["type"] == "tool_use" || typed["type"] == "custom_tool_call") ||
-				key == "arguments" && (typed["type"] == "function_call" || typed["name"] != nil))
+				key == "input" && (typed["type"] == "tool_use" || typed["type"] == "custom_tool_call" || typed["type"] == "tool_search_call") ||
+				key == "arguments" && (typed["type"] == "function_call" || typed["type"] == "tool_search_call" || typed["name"] != nil))
 			// Chat/Responses 的工具参数是 JSON 内嵌字符串；先还原其 JSON 值，
 			// 避免明文中的引号、反斜杠或换行破坏客户端将要解析的参数。
 			if toolValue && key == "arguments" {
