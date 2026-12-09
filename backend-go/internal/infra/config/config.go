@@ -694,6 +694,9 @@ func (cm *ConfigManager) SetClientDisguiseIdentity(protocol, identity string) er
 	if !IsClientDisguiseIdentity(identity) {
 		return fmt.Errorf("不支持的伪装身份: %s", identity)
 	}
+	if protocol == "gemini" && identity != ClientDisguiseAntigravity {
+		return fmt.Errorf("Gemini 入口固定伪装为 Antigravity CLI，不能设置为 %s", identity)
+	}
 
 	cm.mu.Lock()
 	defer cm.mu.Unlock()

@@ -101,18 +101,25 @@ export function useRoutingModes(notify: (message: string, type: ToastType) => vo
   )
   const disguiseIdentity = computed<ClientDisguiseIdentity>(() => {
     if (!disguiseProtocol.value) return 'off'
+    // Gemini 入口固定伪装为 Antigravity CLI，不提供切换。
+    if (disguiseProtocol.value === 'gemini') return 'antigravity'
     return preferencesStore.clientDisguiseByProtocol[disguiseProtocol.value] ?? 'off'
   })
   const disguiseEnabled = computed(() => disguiseIdentity.value !== 'off')
   const disguiseLabel = computed(() =>
     disguiseEnabled.value ? `${clientIdentityLabel(disguiseIdentity.value)} 伪装` : '客户端伪装'
   )
-  const disguiseOptions = computed(() => CLIENT_IDENTITY_OPTIONS.map(option => ({
-    ...option,
-    active: option.value === disguiseIdentity.value
-  })))
+  const disguiseOptions = computed(() =>
+    disguiseProtocol.value === 'gemini'
+      ? [{ label: 'Antigravity', value: 'antigravity' as ClientDisguiseIdentity, active: true }]
+      : CLIENT_IDENTITY_OPTIONS.map(option => ({
+        ...option,
+        active: option.value === disguiseIdentity.value
+      }))
+  )
   const disguiseTooltip = computed(() => {
     if (!disguiseProtocol.value) return ''
+    if (disguiseProtocol.value === 'gemini') return 'Gemini 入口固定伪装为 Antigravity CLI'
     if (disguiseUnknown.value) return '加载失败，请刷新页面'
     return disguiseEnabled.value
       ? `${disguiseClients[disguiseProtocol.value]} 渠道正在伪装为 ${clientIdentityLabel(disguiseIdentity.value)}；点击可切换或关闭`
@@ -122,6 +129,8 @@ export function useRoutingModes(notify: (message: string, type: ToastType) => vo
   const setClientDisguiseIdentity = async (identity: ClientDisguiseIdentity) => {
     const protocol = disguiseProtocol.value
     if (!protocol || disguiseLoading.value) return
+    // Gemini 入口固定伪装，不接受切换。
+    if (protocol === 'gemini') return
     const previous = disguiseIdentity.value
     if (previous === identity) return
     disguiseLoading.value = true

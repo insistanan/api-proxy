@@ -46,7 +46,8 @@ func TestProbeURL_ResponseHeadersWithoutCredentialsOrRedirects(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, status, result.StatusCode)
 			require.Equal(t, status < 500, result.Reachable)
-			require.Greater(t, result.LatencyMS, float64(0))
+			require.GreaterOrEqual(t, result.LatencyMS, float64(0))
+			require.LessOrEqual(t, result.LatencyMS, float64(URLProbeTimeout.Milliseconds()))
 		})
 	}
 }

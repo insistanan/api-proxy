@@ -11,28 +11,29 @@ beforeEach(() => setActivePinia(createPinia()))
 afterEach(() => vi.restoreAllMocks())
 
 describe('Gemini 客户端伪装快捷入口', () => {
-  it('显示 Antigravity 身份并按 Gemini 协议保存切换', async () => {
-    const store = useChannelStore()
-    store.activeTab = 'gemini'
-    const preferences = usePreferencesStore()
-    preferences.setClientDisguise('gemini', 'antigravity')
-    const save = vi.spyOn(settingsApi, 'setClientDisguise').mockResolvedValue(undefined)
+  it('固定显示 Antigravity 身份且不可切换', async () => {
+    useChannelStore().activeTab = 'gemini'
+    const save = vi.spyOn(settingsApi, 'setClientDisguise')
     const modes = useRoutingModes(vi.fn())
     expect(modes.disguiseProtocol.value).toBe('gemini')
+    expect(modes.disguiseIdentity.value).toBe('antigravity')
     expect(modes.disguiseLabel.value).toBe('Antigravity 伪装')
+    expect(modes.disguiseOptions.value).toEqual([
+      { label: 'Antigravity', value: 'antigravity', active: true }
+    ])
+    expect(modes.disguiseTooltip.value).toBe('Gemini 入口固定伪装为 Antigravity CLI')
     await modes.setClientDisguiseIdentity('off')
-    expect(save).toHaveBeenCalledWith('gemini', 'off')
-    expect(preferences.clientDisguiseByProtocol.gemini).toBe('off')
+    expect(save).not.toHaveBeenCalled()
   })
 
-  it('保存失败保留原身份', async () => {
-    useChannelStore().activeTab = 'gemini'
+  it('其它协议仍可切换并回写偏好', async () => {
+    useChannelStore().activeTab = 'messages'
     const preferences = usePreferencesStore()
-    preferences.setClientDisguise('gemini', 'antigravity')
-    vi.spyOn(settingsApi, 'setClientDisguise').mockRejectedValue(new Error('保存失败'))
-    const notify = vi.fn()
-    await useRoutingModes(notify).setClientDisguiseIdentity('off')
-    expect(preferences.clientDisguiseByProtocol.gemini).toBe('antigravity')
-    expect(notify).toHaveBeenCalledWith(expect.stringContaining('保存失败'), 'error')
+    preferences.setClientDisguise('messages', 'off')
+    const save = vi.spyOn(settingsApi, 'setClientDisguise').mockResolvedValue(undefined)
+    const modes = useRoutingModes(vi.fn())
+    await modes.setClientDisguiseIdentity('claude-code')
+    expect(save).toHaveBeenCalledWith('messages', 'claude-code')
+    expect(preferences.clientDisguiseByProtocol.messages).toBe('claude-code')
   })
 })

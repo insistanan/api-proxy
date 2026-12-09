@@ -497,7 +497,6 @@ func normalizeClientDisguiseIn(candidate *Config) bool {
 		"messages":  ClientDisguiseOff,
 		"responses": ClientDisguiseOff,
 		"chat":      ClientDisguiseOff,
-		"gemini":    ClientDisguiseAntigravity,
 	}
 	if candidate.legacyClaudeCodeDisguiseEnabled {
 		defaults["messages"] = ClientDisguiseClaudeCode
@@ -506,6 +505,14 @@ func normalizeClientDisguiseIn(candidate *Config) bool {
 		defaults["responses"] = ClientDisguiseCodex
 	}
 	for _, protocol := range ClientDisguiseProtocols {
+		// Gemini 入口固定伪装为 Antigravity CLI，不接受关闭或其它身份。
+		if protocol == "gemini" {
+			if candidate.ClientDisguiseByProtocol[protocol] != ClientDisguiseAntigravity {
+				candidate.ClientDisguiseByProtocol[protocol] = ClientDisguiseAntigravity
+				changed = true
+			}
+			continue
+		}
 		current := strings.TrimSpace(candidate.ClientDisguiseByProtocol[protocol])
 		if IsClientDisguiseIdentity(current) {
 			continue

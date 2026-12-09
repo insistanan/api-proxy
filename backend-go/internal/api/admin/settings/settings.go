@@ -224,6 +224,10 @@ func SetClientDisguise(cfgManager *config.ConfigManager) gin.HandlerFunc {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "identity 仅支持 off、claude-code、codex、antigravity 或 opencode"})
 			return
 		}
+		if req.Protocol == "gemini" && identity != config.ClientDisguiseAntigravity {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Gemini 入口固定伪装为 Antigravity CLI，无需设置"})
+			return
+		}
 
 		if err := cfgManager.SetClientDisguiseIdentity(req.Protocol, identity); err != nil {
 			common.WriteSaveError(c, "保存客户端伪装设置失败", err)

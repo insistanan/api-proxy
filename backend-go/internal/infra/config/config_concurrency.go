@@ -277,7 +277,11 @@ func IsClientDisguiseIdentity(identity string) bool {
 }
 
 // ClientDisguiseIdentity 返回指定协议的全局伪装身份；未配置时使用关闭状态。
+// Gemini 入口固定伪装为 Antigravity CLI。
 func (c Config) ClientDisguiseIdentity(protocol string) string {
+	if protocol == "gemini" {
+		return ClientDisguiseAntigravity
+	}
 	identity := strings.TrimSpace(c.ClientDisguiseByProtocol[protocol])
 	if IsClientDisguiseIdentity(identity) {
 		return identity

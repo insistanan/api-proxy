@@ -95,6 +95,8 @@ export function useDisguiseSettings(saving: Ref<boolean>, reloadRequired: Ref<bo
   // 设置页下拉与渠道页顶部快捷菜单调用同一接口，保证两条入口没有独立状态。
   const setClientDisguiseIdentity = async (protocol: ClientDisguiseProtocol, identity: ClientDisguiseIdentity) => {
     if (disguiseToggleLoading.value || saving.value || reloadRequired.value) return
+    // Gemini 入口固定伪装为 Antigravity CLI，不接受切换。
+    if (protocol === 'gemini') return
     const previous = preferencesStore.clientDisguiseByProtocol[protocol] ?? 'off'
     if (previous === identity) return
     disguiseNotice.value = null
@@ -146,7 +148,7 @@ export function useDisguiseSettings(saving: Ref<boolean>, reloadRequired: Ref<bo
     messages: preferencesStore.clientDisguiseByProtocol.messages ?? 'off',
     responses: preferencesStore.clientDisguiseByProtocol.responses ?? 'off',
     chat: preferencesStore.clientDisguiseByProtocol.chat ?? 'off',
-    gemini: preferencesStore.clientDisguiseByProtocol.gemini ?? 'off'
+    gemini: 'antigravity'
   }))
 
   function applySaved(saved: DisguiseSettings) {

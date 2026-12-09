@@ -11,7 +11,7 @@
       <div class="setting-copy">
         <div class="text-base font-medium">全局伪装身份</div>
         <div class="text-sm text-muted-foreground">
-          与渠道页顶部快捷菜单同步。渠道设为「继承全局设置」时，按所属入口协议使用对应行的身份。
+          与渠道页顶部快捷菜单同步。渠道设为「继承全局设置」时，按所属入口协议使用对应行的身份；Gemini 入口固定伪装为 Antigravity CLI。
         </div>
       </div>
       <div class="grid w-full max-w-xl grid-cols-2 gap-3">
@@ -19,12 +19,12 @@
           v-for="protocol in disguiseProtocols"
           :key="protocol"
           :model-value="identities[protocol]"
-          :items="identityItems"
+          :items="protocol === 'gemini' ? antigravityOnlyItems : identityItems"
           item-title="title"
           item-value="value"
           :label="protocolLabels[protocol]"
           :loading="disguiseToggleLoading === protocol"
-          :disabled="!disguiseInfo || disguiseToggleLoading !== null"
+          :disabled="protocol === 'gemini' || !disguiseInfo || disguiseToggleLoading !== null"
           variant="outlined"
           density="comfortable"
           @update:model-value="handleIdentityChange(protocol, $event)"
@@ -221,8 +221,12 @@ const {
 const disguiseProtocols = CLIENT_DISGUISE_PROTOCOLS
 const protocolLabels = CLIENT_DISGUISE_PROTOCOL_LABELS
 const identityItems = CLIENT_IDENTITY_OPTIONS.map(option => ({ title: option.label, value: option.value }))
+// Gemini 入口固定伪装为 Antigravity CLI，只展示不可切换的单项。
+const antigravityOnlyItems = [{ title: 'Antigravity', value: 'antigravity' }]
 
 function handleIdentityChange(protocol: ClientDisguiseProtocol, identity: unknown) {
+  // Gemini 入口固定伪装为 Antigravity CLI，忽略任何切换请求。
+  if (protocol === 'gemini') return
   if (typeof identity === 'string') void setClientDisguiseIdentity(protocol, identity as ClientDisguiseIdentity)
 }
 
