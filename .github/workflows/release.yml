@@ -13,20 +13,86 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # 发版前先跑全量回归门禁，失败则不构建任何平台产物。
   gate:
     uses: ./.github/workflows/ci.yml
-  windows:
-    needs: [gate]
-    uses: ./.github/workflows/release-windows.yml
-  linux:
-    needs: [gate]
-    uses: ./.github/workflows/release-linux.yml
-  macos:
-    needs: [gate]
-    uses: ./.github/workflows/release-macos.yml
+
+  build:
+    needs: gate
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: 校验发布 tag 与 VERSION
+        run: |
+          version=$(tr -d '\r\n' < VERSION)
+          expected_tag="v${version#v}"
+          if [[ "$GITHUB_REF_NAME" != "$expected_tag" ]]; then
+            echo "发布 tag $GITHUB_REF_NAME 与 VERSION $expected_tag 不一致" >&2
+            exit 1
+          fi
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+
+      - name: Build Frontend
+        run: bun install --frozen-lockfile && bun run build
+        working-directory: ./frontend
+
+      - name: Copy Frontend to Backend
+        run: node scripts/copy-frontend.mjs
+
+      - name: Setup Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: backend-go/go.mod
+          cache-dependency-path: backend-go/go.sum
+
+      # 纯 Go 且 CGO_ENABLED=0，六个平台统一在 Ubuntu 交叉编译，避免 macOS/Windows 托管机排队。
+      - name: 交叉编译六个平台
+        shell: bash
+        working-directory: ./backend-go
+        env:
+          VERSION: ${{ github.ref_name }}
+          COMMIT: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          build_time=$(date -u '+%Y-%m-%d_%H:%M:%S')
+          ldflags="-s -w -X main.Version=${VERSION} -X main.BuildTime=${build_time} -X main.GitCommit=${COMMIT}"
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -mod=readonly -ldflags "$ldflags" -o api-proxy-windows-amd64.exe ./cmd/server
+          CGO_ENABLED=0 GOOS=windows GOARCH=arm64 go build -mod=readonly -ldflags "$ldflags" -o api-proxy-windows-arm64.exe ./cmd/server
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -mod=readonly -ldflags "$ldflags" -o api-proxy-linux-amd64 ./cmd/server
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -mod=readonly -ldflags "$ldflags" -o api-proxy-linux-arm64 ./cmd/server
+          CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 go build -mod=readonly -ldflags "$ldflags" -o api-proxy-darwin-amd64 ./cmd/server
+          CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -mod=readonly -ldflags "$ldflags" -o api-proxy-darwin-arm64 ./cmd/server
+
+      - name: 保存构建产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-all
+          path: |
+            backend-go/api-proxy-windows-amd64.exe
+            backend-go/api-proxy-windows-arm64.exe
+            backend-go/api-proxy-linux-amd64
+            backend-go/api-proxy-linux-arm64
+            backend-go/api-proxy-darwin-amd64
+            backend-go/api-proxy-darwin-arm64
+          if-no-files-found: error
+          retention-days: 7
+
   assemble:
-    needs: [windows, linux, macos]
+    needs: [build]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -34,9 +100,8 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v4
         with:
-          pattern: release-*
+          name: release-all
           path: release-assets
-          merge-multiple: true
       - name: 核对六个平台产物
         shell: bash
         run: |

@@ -36,7 +36,7 @@ jobs:
         working-directory: ./frontend
 
       # 后端通过 //go:embed all:frontend/dist 打包前端，门禁里的 go vet/test 需要该目录存在。
-      # main/PR 只做检查，不放真实前端产物；打包编译只在打 tag 的 Release 工作流执行。
+      # PR/发版门禁只做检查，不放真实前端产物；打包编译只在 Release 的 build 任务执行。
       - name: Prepare frontend embed placeholder
         run: |
           mkdir -p backend-go/frontend/dist
@@ -54,7 +54,7 @@ jobs:
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
 
       # PR 跑核心护栏 + 增量测试；打 tag 发版（release.yml 调用）跑全量回归。
-      # main 推送不触发 CI；只有发版时才执行隔离构建（真实前端产物 + Go 链接）。
+      # main 推送不触发 CI；构建编译由 Release 的 build 任务统一执行。
       - name: Run gate (PR, incremental)
         if: github.event_name == 'pull_request'
         env:
@@ -65,10 +65,11 @@ jobs:
       - name: Run gate (full regression)
         if: github.event_name != 'pull_request'
         env:
-          CHECK_SKIP_ISOLATED_BUILD: ${{ github.ref_type == 'tag' && '0' || '1' }}
+          CHECK_SKIP_ISOLATED_BUILD: '1'
         run: node scripts/check.mjs --full
 
   race:
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -88,6 +89,7 @@ jobs:
           ./internal/protocol/providers ./internal/dialogue/conversation ./internal/dialogue/session
 
   windows-files:
+    if: github.event_name == 'pull_request'
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
