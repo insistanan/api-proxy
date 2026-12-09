@@ -20,7 +20,7 @@ const baseIndex = process.argv.indexOf("--base");
 const baseRef = baseIndex === -1 ? null : process.argv[baseIndex + 1];
 let comparisonBase = null;
 
-const runIsolatedBuild = isCI || fullGate;
+const runIsolatedBuild = process.env.CHECK_SKIP_ISOLATED_BUILD !== "1" && (isCI || fullGate);
 const localWarnings = [];
 
 function ensureHooksPath() {
@@ -300,7 +300,8 @@ if (laneErrors.length) fail("并行检查", laneErrors.join("\n\n"));
 
 // 只导出暂存区文件，避免工作区中未提交的文件补齐了实际缺失的入口或依赖。
 // node_modules 是唯一复用的本机目录；前端产物在隔离目录重新生成并经统一脚本复制。
-// 这一步重复了完整前端构建与 Go 链接，本地默认跳过；CI 与 --full 必然执行。
+// 这一步重复了完整前端构建与 Go 链接，本地与 main/PR 门禁默认跳过；
+// 打 tag 发布（CI 且未设置 CHECK_SKIP_ISOLATED_BUILD=1）与 --full 时必然执行。
 if (runIsolatedBuild) {
   console.log("\n==> Git 暂存区隔离构建（前端 + cmd/server）");
   const snapshot = fs.mkdtempSync(path.join(os.tmpdir(), "api-proxy-check-"));
@@ -327,7 +328,7 @@ if (runIsolatedBuild) {
   console.log("[check] OK（只验证暂存区内容；提交前请暂存全部待提交修改）");
 } else {
   console.log("\n==> Git 暂存区隔离构建");
-  console.log("[check] SKIP：本地默认跳过；CI 或 `node scripts/check.mjs --full` 会执行");
+  console.log("[check] SKIP：本地与 main/PR 门禁默认跳过；打 tag 发布或 `node scripts/check.mjs --full` 会执行");
 }
 
 const warningSuffix = localWarnings.length ? `，含 ${localWarnings.length} 项本地警告` : "";

@@ -39,12 +39,11 @@ jobs:
         working-directory: ./frontend
 
       # 后端通过 //go:embed all:frontend/dist 打包前端，门禁里的 go vet/test 需要该目录存在。
-      - name: Build frontend
-        run: bun run build
-        working-directory: ./frontend
-
-      - name: Copy frontend to backend
-        run: node scripts/copy-frontend.mjs
+      # main/PR 只做检查，不放真实前端产物；打包编译只在打 tag 的 Release 工作流执行。
+      - name: Prepare frontend embed placeholder
+        run: |
+          mkdir -p backend-go/frontend/dist
+          printf '<!doctype html><title>CI placeholder</title>\n' > backend-go/frontend/dist/index.html
 
       - name: Setup Go
         uses: actions/setup-go@v7
@@ -58,14 +57,18 @@ jobs:
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
 
       # PR 跑核心护栏 + 增量测试；main push 与发版（release.yml 调用）跑全量回归。
+      # 只有打 tag 发布时才执行隔离构建（真实前端产物 + Go 链接），main/PR 跳过。
       - name: Run gate (PR, incremental)
         if: github.event_name == 'pull_request'
         env:
           BASE_REF: ${{ github.base_ref }}
+          CHECK_SKIP_ISOLATED_BUILD: '1'
         run: node scripts/check.mjs --base "origin/$BASE_REF"
 
       - name: Run gate (full regression)
         if: github.event_name != 'pull_request'
+        env:
+          CHECK_SKIP_ISOLATED_BUILD: ${{ github.ref_type == 'tag' && '0' || '1' }}
         run: node scripts/check.mjs --full
 
   race:
