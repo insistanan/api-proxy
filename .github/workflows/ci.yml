@@ -38,6 +38,14 @@ jobs:
         run: bun install --frozen-lockfile
         working-directory: ./frontend
 
+      # 后端通过 //go:embed all:frontend/dist 打包前端，门禁里的 go vet/test 需要该目录存在。
+      - name: Build frontend
+        run: bun run build
+        working-directory: ./frontend
+
+      - name: Copy frontend to backend
+        run: node scripts/copy-frontend.mjs
+
       - name: Setup Go
         uses: actions/setup-go@v7
         with:
