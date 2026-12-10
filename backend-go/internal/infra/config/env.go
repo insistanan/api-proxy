@@ -84,9 +84,10 @@ func DefaultEnvConfig() *EnvConfig {
 		StreamIdleTimeout:        defaults.StreamIdleTimeout,
 		StreamContentIdleTimeout: defaults.StreamContentIdleTimeout,
 
-		// 指标稳态常量
-		MetricsWindowSize:       10,
-		MetricsFailureThreshold: 0.5,
+		// 指标稳态常量：窗口与失败率阈值都按“上游本来就不稳”放宽，
+		// 避免偶发抖动就把整个 Key 判死。
+		MetricsWindowSize:       20,
+		MetricsFailureThreshold: 0.7,
 
 		MetricsRetentionDays: defaults.MetricsRetentionDays,
 	}

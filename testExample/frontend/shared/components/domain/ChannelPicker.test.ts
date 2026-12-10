@@ -48,7 +48,7 @@ function mount(scope = true, initial = {}) {
       return
     }
     const select = host.querySelector<HTMLSelectElement>(`select[aria-label="${label}"]`)!
-    select.value = value; select.dispatchEvent(new Event('change')); await nextTick()
+    select.value = [...select.options].find(option => option.value === value || option.textContent?.startsWith(value))?.value ?? value; select.dispatchEvent(new Event('change')); await nextTick()
   }
   const auto = async (value: boolean) => {
     const checkbox = host.querySelector<HTMLInputElement>('input')!
@@ -57,7 +57,7 @@ function mount(scope = true, initial = {}) {
   return { state, host, choose, auto }
 }
 describe('ChannelPicker 成员路由范围', () => {
-  it('同名模型合并展示所有启用来源，选择后只保存模型 ID', async () => {
+  it('同名模型按协议和渠道分别选择，并保存完整路由范围', async () => {
     const sources: ChannelSelectionOption[] = [
       { id: 'a', name: '消息渠道', kind: 'messages', poolId: 'one', poolName: '分组一', models: ['shared-model', 'shared-model'] },
       { id: 'b', name: '聊天渠道', kind: 'chat', models: ['shared-model'] },
@@ -65,11 +65,12 @@ describe('ChannelPicker 成员路由范围', () => {
     ]
     const { host, choose, state } = mount(true, { options: sources })
     await nextTick()
-    const items = host.querySelectorAll('select[aria-label="模型"] option[value="shared-model"]')
-    expect(items).toHaveLength(1)
-    expect(items[0]?.textContent).toBe('shared-modelMessages · 分组一 · 消息渠道\nChat · 兜底分组 · 聊天渠道')
-    await choose('模型', 'shared-model')
-    expect(state).toMatchObject({ model: 'shared-model', protocol: '', pool: '', channel: '', valid: true })
+    const items = [...host.querySelector<HTMLSelectElement>('select[aria-label="模型"]')!.options].filter(item => item.textContent?.includes('shared-model'))
+    expect(items).toHaveLength(2)
+    const chat = items.find(item => item.textContent?.includes('聊天渠道'))!
+    await choose('模型', chat.value)
+    expect(state).toMatchObject({ model: 'shared-model', protocol: 'chat', pool: 'default', channel: 'b', valid: true })
+    expect(host.querySelector<HTMLInputElement>('input')?.checked).toBe(false)
   })
   it('模型来源随协议、分组和固定渠道缩小范围', async () => {
     const sources: ChannelSelectionOption[] = [
@@ -99,6 +100,7 @@ describe('ChannelPicker 成员路由范围', () => {
     await choose('模型', 'model-c')
     expect(state.model).toBe('model-c')
     expect(state.valid).toBe(true)
+    await auto(true)
     await auto(false)
     expect(state.valid).toBe(false)
     await choose('协议', 'messages')

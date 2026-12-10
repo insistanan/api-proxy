@@ -49,6 +49,9 @@ func validateConfig(candidate *Config) (err error) {
 	if err := validateFuzzyModeProtocols(candidate); err != nil {
 		return err
 	}
+	if err := validateCircuitBreakerProtocols(candidate); err != nil {
+		return err
+	}
 	if err := validateConcurrency(candidate); err != nil {
 		return err
 	}

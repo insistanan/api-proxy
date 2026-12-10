@@ -31,13 +31,7 @@ export interface ProbeVerdict {
   status: 'passed' | 'failed' | 'unverified'
   detail: string
 }
-export interface TestTelemetry {
-  ttftMs: number | null
-  totalMs: number
-  outputTokens: number | null
-  tokensPerSecond: number | null
-  reasoningTokens: number | null
-}
+export type { TestTelemetry } from '@/types/model-test'
 export interface ProbeEvidence {
   text: string
   thinking: string

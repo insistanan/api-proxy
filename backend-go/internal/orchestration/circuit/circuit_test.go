@@ -38,24 +38,34 @@ func TestBreakerOpensOnConsecutiveFailures(t *testing.T) {
 }
 
 func TestBreakerOpensOnErrorRate(t *testing.T) {
-	// 错误率阈值 0.6 且需至少 10 次请求：9 次请求 5 失败不触发，第 10 次请求失败后 6/10 触发。
+	// 默认阈值 0.85 且需至少 20 次请求。用成功穿插把连续失败压在其下，
+	// 专门验证错误率分支：19 次请求 16 失败（0.842）不触发，第 20 次失败后
+	// 17/20（0.85）才熔断。
 	cfg := DefaultConfig()
 	cfg.FailureMergeWindow = -1
 	b := NewBreaker(cfg)
-	for i := 0; i < 4; i++ {
+	fail := func(n int) {
+		for i := 0; i < n; i++ {
+			b.Allow()
+			b.RecordFailure()
+		}
+	}
+	succeed := func() {
 		b.Allow()
 		b.RecordSuccess()
-		b.Allow()
-		b.RecordFailure()
 	}
+	fail(6)
+	succeed()
+	fail(6)
+	succeed()
+	fail(4)
+	succeed()
 	if got := b.Allow(); !got.Allowed {
-		t.Fatalf("样本不足 10 不应按错误率熔断: %+v", got)
+		t.Fatalf("样本不足 %d 不应按错误率熔断: %+v", cfg.MinRequests, got)
 	}
-	b.RecordFailure()
-	b.Allow()
 	b.RecordFailure()
 	if got := b.Allow(); got.Allowed {
-		t.Fatalf("错误率 0.6（10 请求）应熔断: %+v", got)
+		t.Fatalf("错误率 %.2f（%d 请求）应熔断: %+v", cfg.ErrorRateThreshold, cfg.MinRequests, got)
 	}
 	if b.Snapshot().State != StateOpen {
 		t.Fatalf("期望 Open，实际 %s", b.Snapshot().State)
@@ -115,6 +125,61 @@ func TestManagerDisabledBypassesAll(t *testing.T) {
 	}
 	if len(m.Snapshot()) != 0 {
 		t.Fatalf("禁用时不应创建熔断器: %+v", m.Snapshot())
+	}
+}
+
+// 默认阈值刻意放宽：上游本身不稳时，几次抖动不应把渠道整体踢出调度。
+func TestDefaultConfigRelaxedThresholds(t *testing.T) {
+	cfg := DefaultConfig()
+	if cfg.FailureThreshold < 8 {
+		t.Fatalf("连续失败阈值过严: %d", cfg.FailureThreshold)
+	}
+	if cfg.ErrorRateThreshold < 0.85 {
+		t.Fatalf("错误率阈值过严: %v", cfg.ErrorRateThreshold)
+	}
+	if cfg.MinRequests < 20 {
+		t.Fatalf("最小样本过小: %d", cfg.MinRequests)
+	}
+	if cfg.SuccessThreshold < 3 {
+		t.Fatalf("半开恢复阈值过小: %d", cfg.SuccessThreshold)
+	}
+}
+
+// 运行时按协议开关：关闭瞬间清空该协议状态，重新启用后从干净状态开始，
+// 避免旧的 Open 冷却继续挡请求。
+func TestManagerEnabledProviderTogglesAtRuntime(t *testing.T) {
+	enabled := true
+	m := NewManager(Config{FailureThreshold: 1, Cooldown: time.Hour}, true)
+	m.SetEnabledProvider(func(kind string) bool { return kind == "messages" && enabled })
+
+	m.Allow("messages", 0)
+	m.RecordFailure("messages", 0)
+	if got := m.Allow("messages", 0); got.Allowed {
+		t.Fatalf("启用时应正常熔断: %+v", got)
+	}
+	// 其他协议不受该协议开关影响：未在 provider 中启用，始终放行。
+	if got := m.Allow("chat", 0); !got.Allowed {
+		t.Fatalf("未启用熔断的协议应放行: %+v", got)
+	}
+
+	enabled = false
+	if got := m.Allow("messages", 0); !got.Allowed {
+		t.Fatalf("关闭熔断后应立即放行: %+v", got)
+	}
+	if entries := m.SnapshotForKind("messages"); len(entries) != 0 {
+		t.Fatalf("关闭熔断后不应再暴露熔断态: %+v", entries)
+	}
+
+	enabled = true
+	if got := m.Allow("messages", 0); !got.Allowed {
+		t.Fatalf("重新启用后应从未熔断状态开始: %+v", got)
+	}
+	if snap := m.SnapshotEntry("messages", 0); snap.State != StateClosed {
+		t.Fatalf("重新启用后状态应为 Closed: %+v", snap)
+	}
+	// 重新启用后仍需重新累计失败才熔断，旧的失败不应立刻生效。
+	if got := m.Allow("messages", 0); !got.Allowed {
+		t.Fatalf("旧失败记录不应在重新启用后触发熔断: %+v", got)
 	}
 }
 

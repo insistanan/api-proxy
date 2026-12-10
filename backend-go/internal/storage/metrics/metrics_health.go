@@ -6,6 +6,19 @@ import (
 	"time"
 )
 
+// SetCircuitEnabledProvider 注入按入口协议读取的熔断总开关。
+// 关闭时只停止“依据失败率剔除 Key/渠道”，失败统计与展示照常记录。
+func (m *MetricsManager) SetCircuitEnabledProvider(provider func() bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.circuitEnabledProvider = provider
+}
+
+// circuitEnabledLocked 读取熔断开关，调用前需持有锁（任一方向）。
+func (m *MetricsManager) circuitEnabledLocked() bool {
+	return m.circuitEnabledProvider == nil || m.circuitEnabledProvider()
+}
+
 // IsChannelHealthyWithKeys 判断渠道是否健康（逐 Key 独立判断）
 //
 // 改为逐 Key 独立判断而非简单聚合：
@@ -21,6 +34,10 @@ func (m *MetricsManager) IsChannelHealthyWithKeys(baseURL string, activeKeys []s
 
 	m.mu.RLock()
 	defer m.mu.RUnlock()
+
+	if !m.circuitEnabledLocked() {
+		return true
+	}
 
 	minRequests := max(3, m.windowSize/2)
 
@@ -278,6 +295,10 @@ func (m *MetricsManager) GetWindowSize() int {
 func (m *MetricsManager) ShouldSuspendKey(baseURL, apiKey string, channelIndex int) bool {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
+
+	if !m.circuitEnabledLocked() {
+		return false
+	}
 
 	metricsKey := generateMetricsKey(baseURL, apiKey, channelIndex)
 	metrics, exists := m.keyMetrics[metricsKey]

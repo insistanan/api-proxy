@@ -9,13 +9,21 @@ import (
 	"time"
 )
 
+const (
+	// 与 config.DefaultEnvConfig 的 MetricsWindowSize / MetricsFailureThreshold 保持一致：
+	// 上游本身不稳时，窗口过小或阈值过低会让 Key 级熔断过度敏感。
+	defaultWindowSize       = 20
+	defaultFailureThreshold = 0.7
+	defaultCircuitRecovery  = 15 * time.Minute
+)
+
 // NewMetricsManager 创建指标管理器
 func NewMetricsManager() *MetricsManager {
 	m := &MetricsManager{
 		keyMetrics:          make(map[string]*KeyMetrics),
-		windowSize:          10,               // 默认基于最近 10 次请求计算失败率
-		failureThreshold:    0.5,              // 默认 50% 失败率阈值
-		circuitRecoveryTime: 15 * time.Minute, // 默认 15 分钟自动恢复
+		windowSize:          defaultWindowSize,
+		failureThreshold:    defaultFailureThreshold,
+		circuitRecoveryTime: defaultCircuitRecovery,
 		stopCh:              make(chan struct{}),
 		doneCh:              make(chan struct{}),
 	}
@@ -30,13 +38,13 @@ func NewMetricsManagerWithConfig(windowSize int, failureThreshold float64) *Metr
 		windowSize = 3 // 最小 3
 	}
 	if failureThreshold <= 0 || failureThreshold > 1 {
-		failureThreshold = 0.5
+		failureThreshold = defaultFailureThreshold
 	}
 	m := &MetricsManager{
 		keyMetrics:          make(map[string]*KeyMetrics),
 		windowSize:          windowSize,
 		failureThreshold:    failureThreshold,
-		circuitRecoveryTime: 15 * time.Minute,
+		circuitRecoveryTime: defaultCircuitRecovery,
 		stopCh:              make(chan struct{}),
 		doneCh:              make(chan struct{}),
 	}
@@ -51,13 +59,13 @@ func NewMetricsManagerWithPersistence(windowSize int, failureThreshold float64, 
 		windowSize = 3
 	}
 	if failureThreshold <= 0 || failureThreshold > 1 {
-		failureThreshold = 0.5
+		failureThreshold = defaultFailureThreshold
 	}
 	m := &MetricsManager{
 		keyMetrics:          make(map[string]*KeyMetrics),
 		windowSize:          windowSize,
 		failureThreshold:    failureThreshold,
-		circuitRecoveryTime: 15 * time.Minute,
+		circuitRecoveryTime: defaultCircuitRecovery,
 		stopCh:              make(chan struct{}),
 		doneCh:              make(chan struct{}),
 		store:               store,

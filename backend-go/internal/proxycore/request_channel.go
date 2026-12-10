@@ -128,6 +128,7 @@ func ResolveRequestedUpstream(
 	cfgManager *config.ConfigManager,
 	kind scheduler.ChannelKind,
 	channelIndex int,
+	expectedID ...string,
 ) (*config.UpstreamConfig, int, error) {
 	upstreams, _, err := cfgManager.GetChannelConfig(string(kind))
 	if err != nil {
@@ -139,6 +140,9 @@ func ResolveRequestedUpstream(
 	}
 	if channelIndex < 0 || channelIndex >= len(upstreams) {
 		return nil, -1, fmt.Errorf("metadata.channel_index [%d] 超出 %s 渠道范围", channelIndex, kind)
+	}
+	if len(expectedID) > 0 && expectedID[0] != "" && upstreams[channelIndex].ID != expectedID[0] {
+		return nil, -1, fmt.Errorf("渠道配置已变化，指定索引不再对应原渠道，请重新测试")
 	}
 
 	upstream := upstreams[channelIndex].Clone()

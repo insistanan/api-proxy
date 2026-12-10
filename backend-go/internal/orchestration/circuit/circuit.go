@@ -38,14 +38,17 @@ type Config struct {
 }
 
 // DefaultConfig 返回默认配置。
+//
+// 阈值刻意放得比"看起来合理"更宽松：上游本身不稳定时，连续几次抖动不应
+// 直接把整个渠道踢出调度，否则用户只能频繁手动恢复。
 func DefaultConfig() Config {
 	return Config{
-		FailureThreshold:   4,
-		ErrorRateThreshold: 0.6,
-		MinRequests:        10,
+		FailureThreshold:   8,
+		ErrorRateThreshold: 0.85,
+		MinRequests:        20,
 		Cooldown:           15 * time.Second,
 		MaxCooldown:        120 * time.Second,
-		SuccessThreshold:   2,
+		SuccessThreshold:   3,
 		FailureMergeWindow: 2 * time.Second,
 	}
 }
@@ -459,11 +462,13 @@ func (b *Breaker) resetLocked() {
 
 // Manager 管理全部 (kind, channelIndex) 组合的熔断器。
 type Manager struct {
-	mu       sync.Mutex
-	config   Config
-	enabled  bool
-	breakers map[channelKey]*Breaker
-	names    map[channelKey]string
+	mu          sync.Mutex
+	config      Config
+	enabled     bool
+	enabledFor  func(kind string) bool // 动态按协议读取开关；nil 时回落到 enabled
+	breakers    map[channelKey]*Breaker
+	names       map[channelKey]string
+	lastEnabled map[string]bool // 上次观察到的各协议开关，用于识别关闭瞬间
 }
 
 type channelKey struct {
@@ -474,11 +479,46 @@ type channelKey struct {
 // NewManager 创建熔断器管理器。enabled=false 时所有 Allow 直接放行（一键回滚开关）。
 func NewManager(config Config, enabled bool) *Manager {
 	return &Manager{
-		config:   config.withDefaults(),
-		enabled:  enabled,
-		breakers: make(map[channelKey]*Breaker),
-		names:    make(map[channelKey]string),
+		config:      config.withDefaults(),
+		enabled:     enabled,
+		breakers:    make(map[channelKey]*Breaker),
+		names:       make(map[channelKey]string),
+		lastEnabled: make(map[string]bool),
 	}
+}
+
+// SetEnabledProvider 注入按入口协议读取的开关；nil 表示回落到构造时的 enabled。
+// 关闭某个协议后该协议不再创建熔断器，已有状态在快照查询时被过滤。
+func (m *Manager) SetEnabledProvider(provider func(kind string) bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.enabledFor = provider
+}
+
+// isEnabledFor 读取指定协议的开关，调用前需持有 m.mu。
+func (m *Manager) isEnabledFor(kind string) bool {
+	if m.enabledFor != nil {
+		return m.enabledFor(kind)
+	}
+	return m.enabled
+}
+
+// enabledForKindLocked 读取开关并处理关闭瞬间：清空该协议的熔断状态，
+// 使重新启用时从干净状态开始（不必等旧冷却自然过期）。
+func (m *Manager) enabledForKindLocked(kind string) bool {
+	enabled := m.isEnabledFor(kind)
+	if previous, seen := m.lastEnabled[kind]; seen && previous == enabled {
+		return enabled
+	}
+	m.lastEnabled[kind] = enabled
+	if !enabled {
+		for key, breaker := range m.breakers {
+			if key.kind == kind {
+				breaker.Reset()
+			}
+		}
+	}
+	return enabled
 }
 
 func (m *Manager) getOrCreateLocked(kind string, channelIndex int) *Breaker {
@@ -491,115 +531,94 @@ func (m *Manager) getOrCreateLocked(kind string, channelIndex int) *Breaker {
 	return breaker
 }
 
+// breakerFor 在单次临界区内读取开关并取得（必要时创建）熔断器。
+// 返回 nil 表示该协议已关闭熔断，调用方必须直接放行/跳过记账。
+func (m *Manager) breakerFor(kind string, channelIndex int) *Breaker {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !m.enabledForKindLocked(kind) {
+		return nil
+	}
+	return m.getOrCreateLocked(kind, channelIndex)
+}
+
 // Allow 判定某渠道是否放行。enabled=false 或未知渠道（首次出现）时放行。
 func (m *Manager) Allow(kind string, channelIndex int) AllowResult {
-	if !m.enabled {
+	breaker := m.breakerFor(kind, channelIndex)
+	if breaker == nil {
 		return AllowResult{Allowed: true, State: StateClosed}
 	}
-	m.mu.Lock()
-	breaker := m.getOrCreateLocked(kind, channelIndex)
-	m.mu.Unlock()
 	return breaker.Allow()
 }
 
 // AllowFallbackProbe 在所有渠道均处于 Open 状态时用于兜底探测。
 func (m *Manager) AllowFallbackProbe(kind string, channelIndex int) AllowResult {
-	if !m.enabled {
+	breaker := m.breakerFor(kind, channelIndex)
+	if breaker == nil {
 		return AllowResult{Allowed: true, State: StateClosed}
 	}
-	m.mu.Lock()
-	breaker := m.getOrCreateLocked(kind, channelIndex)
-	m.mu.Unlock()
 	return breaker.AllowFallbackProbe()
 }
 
 // RemainingCooldown 返回指定渠道的剩余冷却时间。
 func (m *Manager) RemainingCooldown(kind string, channelIndex int) time.Duration {
-	if !m.enabled {
+	breaker := m.breakerFor(kind, channelIndex)
+	if breaker == nil {
 		return 0
 	}
-	m.mu.Lock()
-	breaker := m.getOrCreateLocked(kind, channelIndex)
-	m.mu.Unlock()
 	return breaker.RemainingCooldown()
 }
 
 // Peek 预判某渠道是否放行，但不占用 HalfOpen 探测名额（选渠候选过滤用）。
 // 选中渠道后仍必须以 Allow 正式占位。
 func (m *Manager) Peek(kind string, channelIndex int) AllowResult {
-	if !m.enabled {
+	breaker := m.breakerFor(kind, channelIndex)
+	if breaker == nil {
 		return AllowResult{Allowed: true, State: StateClosed}
 	}
-	m.mu.Lock()
-	breaker := m.getOrCreateLocked(kind, channelIndex)
-	m.mu.Unlock()
 	return breaker.Peek()
 }
 
 // RecordSuccess 记录渠道成功。
 func (m *Manager) RecordSuccess(kind string, channelIndex int) {
-	if !m.enabled {
-		return
+	if breaker := m.breakerFor(kind, channelIndex); breaker != nil {
+		breaker.RecordSuccess()
 	}
-	m.mu.Lock()
-	breaker := m.getOrCreateLocked(kind, channelIndex)
-	m.mu.Unlock()
-	breaker.RecordSuccess()
 }
 
 // RecordSuccessGeneration 带状态代次的成功记账。
 func (m *Manager) RecordSuccessGeneration(kind string, channelIndex int, generation uint64) {
-	if !m.enabled {
-		return
+	if breaker := m.breakerFor(kind, channelIndex); breaker != nil {
+		breaker.RecordSuccessGeneration(generation)
 	}
-	m.mu.Lock()
-	breaker := m.getOrCreateLocked(kind, channelIndex)
-	m.mu.Unlock()
-	breaker.RecordSuccessGeneration(generation)
 }
 
 // RecordFailure 记录渠道失败。
 func (m *Manager) RecordFailure(kind string, channelIndex int) {
-	if !m.enabled {
-		return
+	if breaker := m.breakerFor(kind, channelIndex); breaker != nil {
+		breaker.RecordFailure()
 	}
-	m.mu.Lock()
-	breaker := m.getOrCreateLocked(kind, channelIndex)
-	m.mu.Unlock()
-	breaker.RecordFailure()
 }
 
 // RecordFailureGeneration 带状态代次的失败记账。
 func (m *Manager) RecordFailureGeneration(kind string, channelIndex int, generation uint64) {
-	if !m.enabled {
-		return
+	if breaker := m.breakerFor(kind, channelIndex); breaker != nil {
+		breaker.RecordFailureGeneration(generation)
 	}
-	m.mu.Lock()
-	breaker := m.getOrCreateLocked(kind, channelIndex)
-	m.mu.Unlock()
-	breaker.RecordFailureGeneration(generation)
 }
 
 // RecordNeutral 记录不影响健康度的结果。
 func (m *Manager) RecordNeutral(kind string, channelIndex int) {
-	if !m.enabled {
-		return
+	if breaker := m.breakerFor(kind, channelIndex); breaker != nil {
+		breaker.RecordNeutral()
 	}
-	m.mu.Lock()
-	breaker := m.getOrCreateLocked(kind, channelIndex)
-	m.mu.Unlock()
-	breaker.RecordNeutral()
 }
 
 // RecordNeutralGeneration 带状态代次的中性记账。
 func (m *Manager) RecordNeutralGeneration(kind string, channelIndex int, generation uint64) {
-	if !m.enabled {
-		return
+	if breaker := m.breakerFor(kind, channelIndex); breaker != nil {
+		breaker.RecordNeutralGeneration(generation)
 	}
-	m.mu.Lock()
-	breaker := m.getOrCreateLocked(kind, channelIndex)
-	m.mu.Unlock()
-	breaker.RecordNeutralGeneration(generation)
 }
 
 // Reset 手动重置指定渠道。
@@ -653,6 +672,10 @@ func (m *Manager) snapshot(kind string, filter bool) []Entry {
 		if filter && key.kind != kind {
 			continue
 		}
+		// 已关闭熔断的协议不再暴露历史熔断态，避免界面显示“已熔断但仍在调度”。
+		if !m.isEnabledFor(key.kind) {
+			continue
+		}
 		entries = append(entries, Entry{
 			Kind:         key.kind,
 			ChannelIndex: key.index,
@@ -670,8 +693,9 @@ func (m *Manager) SnapshotEntry(kind string, channelIndex int) Snapshot {
 	m.mu.Lock()
 	breaker, exists := m.breakers[key]
 	name := m.names[key]
+	enabled := m.isEnabledFor(kind)
 	m.mu.Unlock()
-	if !exists {
+	if !exists || !enabled {
 		return Snapshot{State: StateClosed}
 	}
 	snap := breaker.Snapshot()

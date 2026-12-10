@@ -14,6 +14,7 @@ import (
 	"insistanan/api-proxy/internal/infra/httpclient"
 	"insistanan/api-proxy/internal/insights"
 	"insistanan/api-proxy/internal/management/forest"
+	"insistanan/api-proxy/internal/management/modelcatalog"
 	"insistanan/api-proxy/internal/management/modelsuggestions"
 	"insistanan/api-proxy/internal/management/promptlibrary"
 	"insistanan/api-proxy/internal/orchestration/cachekeepalive"
@@ -40,6 +41,8 @@ type app struct {
 	usageLedger           *usageledger.Store
 	forest                *forest.Store
 	modelSuggestions      *modelsuggestions.Store
+	modelTests            *modelcatalog.TestStore
+	quickTests            *modelcatalog.QuickTestJobs
 	promptLibrary         *promptlibrary.Store
 	insightsStore         *insights.Store
 	insightsExtractor     *insights.Extractor

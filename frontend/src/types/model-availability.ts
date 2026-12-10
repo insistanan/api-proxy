@@ -1,3 +1,5 @@
+import type { ModelTestRecord } from '@/types/model-test'
+
 export type AvailabilityState = 'unknown' | 'healthy' | 'degraded' | 'cooling' | 'unsupported'
 
 export interface AvailabilityCounts {
@@ -31,6 +33,7 @@ export interface ModelAvailabilityRow extends AvailabilityCounts {
   recent: AvailabilityCounts
   buckets: Array<AvailabilityCounts & { from: number }>
   candidates: AvailabilityCandidate[]
+  tests?: ModelTestRecord[]
 }
 
 export interface ModelAvailabilityResponse {

@@ -77,6 +77,7 @@ Without an upstream key, you can try `free` using the [Built-in free pool](docs/
 | `ENV` | `production` | Set to `development` to bind `127.0.0.1` only. |
 | `LOG_LEVEL` | `info` | Runtime log level (the bundled Compose file sets `warn`). |
 | `LOG_TO_CONSOLE` | `false` | Also print runtime logs to the terminal. |
+| `GOMEMLIMIT` / `GOGC` | `256MiB` / `50` | Go runtime soft memory limit and GC target percentage (also configurable in `.env`, or set to `off`). |
 
 Configuration and databases default to `.config/` in the working directory. Configure body capture, timeouts, request size limits, and CORS in Settings → Requests and Logs (legacy environment variables only backfill missing fields during old-schema migration and never overwrite existing settings).
 

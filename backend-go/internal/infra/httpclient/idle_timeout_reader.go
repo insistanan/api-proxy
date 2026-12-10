@@ -67,7 +67,9 @@ func (c *StreamIdleControl) set(content bool) {
 // idleTimeout 无数据，则关闭底层连接解阻塞，返回 ErrStreamIdleTimeout。
 //
 // 设计要点：
-//   - 每次成功读取后重置计时（每次 Read 独立计时），长流中持续有数据不受影响；
+//   - 计时基准是「最后一次实质进展」，不是本次 Read 的起点，也不是任意字节：
+//     SSE 注释行（行首 ":"）是上游保活，不产出内容，不能重置计时，
+//     否则上游只发 ":" 就能一直续命，直到客户端自己超时；
 //   - 默认值应保守（如 5 分钟），避免思考模型 1-2 分钟无输出被误杀；
 //   - 仅对流式响应启用，普通请求不走此包装；
 //   - 底层数据读入按 len(p) 分配的私有缓冲再 copy 给调用方：超时返回后
@@ -87,6 +89,8 @@ func newIdleTimeoutReader(inner io.ReadCloser, idleTimeout, contentTimeout time.
 		control:        control,
 		apiType:        apiType,
 		lastData:       time.Now(),
+		lastProgress:   time.Now(),
+		atLineStart:    true,
 	}
 }
 
@@ -105,6 +109,33 @@ type idleTimeoutReader struct {
 	// 只在 Read 调用方更新；失败时保留已收字节和静默时长，不记录正文。
 	received int64
 	lastData time.Time
+	// lastProgress 是最后一次实质进展（非 SSE 注释行）的时间，空闲期限从这里算。
+	lastProgress time.Time
+	// SSE 行的位置状态，跨 Read 保留：注释行只是保活，不算进展。
+	atLineStart bool
+	inComment   bool
+}
+
+// isProgress 判断本次读到的字节是否包含实质进展。
+// SSE 注释行（行首 ":" 到行尾）由上游用来保活，不代表在产出内容；
+// 把它计入进展会让只发 ":" 的僵尸流永远不超时。其余字节都算进展。
+func (r *idleTimeoutReader) isProgress(p []byte) bool {
+	progress := false
+	for _, b := range p {
+		if b == '\n' || b == '\r' {
+			r.atLineStart = true
+			r.inComment = false
+			continue
+		}
+		if r.atLineStart {
+			r.inComment = b == ':'
+			r.atLineStart = false
+		}
+		if !r.inComment {
+			progress = true
+		}
+	}
+	return progress
 }
 
 type readResult struct {
@@ -142,12 +173,13 @@ func (r *idleTimeoutReader) Read(p []byte) (int, error) {
 		done <- readResult{buf: buf[:n], err: err}
 	}()
 
-	started := time.Now()
 	timeout, _ := r.currentTimeout()
+	// 首次计时也按最后一次实质进展算，避免前一个 Read 的保活字节白送一整段期限。
+	initial := max(0, timeout-time.Since(r.lastProgress))
 	if r.timer == nil {
-		r.timer = time.NewTimer(timeout)
+		r.timer = time.NewTimer(initial)
 	} else {
-		r.timer.Reset(timeout)
+		r.timer.Reset(initial)
 	}
 	defer r.timer.Stop()
 	var changed <-chan struct{}
@@ -162,6 +194,10 @@ func (r *idleTimeoutReader) Read(p []byte) (int, error) {
 			if n > 0 {
 				r.received += int64(n)
 				r.lastData = time.Now()
+				// 只有实质进展才重置空闲期限；SSE 注释保活不续命。
+				if r.isProgress(res.buf) {
+					r.lastProgress = time.Now()
+				}
 			}
 			if res.err != nil && !errors.Is(res.err, io.EOF) {
 				// socket 超时与本 reader 主动取消是两种故障；保留原始错误链。
@@ -171,21 +207,22 @@ func (r *idleTimeoutReader) Read(p []byte) (int, error) {
 			}
 			return n, res.err
 		case <-changed:
-			// 阶段切换后按本次读取的起点重算期限，已超出新期限时立即判定。
+			// 阶段切换后按最后一次实质进展重算期限，已超出新期限时立即判定。
 			timeout, _ = r.currentTimeout()
-			r.timer.Reset(max(0, timeout-time.Since(started)))
+			r.timer.Reset(max(0, timeout-time.Since(r.lastProgress)))
 		case <-r.timer.C:
 			timeout, content := r.currentTimeout()
-			if remaining := timeout - time.Since(started); remaining > 0 {
+			// 期限从最后一次实质进展算起：注释保活不续命，长思考的 delta 正常续命。
+			if remaining := timeout - time.Since(r.lastProgress); remaining > 0 {
 				// 计时器按切换前的较短期限触发，阶段已恢复宽松超时。
 				r.timer.Reset(remaining)
 				continue
 			}
 			// 空闲超时：关闭底层连接以解阻塞 pending Read，返回超时错误。
 			if content {
-				log.Printf("[%s-Stream-IdleTimeout] 警告: 正文输出中断（%.0f 秒无数据），判定上游卡住，已中止流", r.apiType, timeout.Seconds())
+				log.Printf("[%s-Stream-IdleTimeout] 警告: 正文输出中断（距上次实质进展已 %.0f 秒，期间仅收到保活），判定上游卡住，已中止流", r.apiType, timeout.Seconds())
 			} else {
-				log.Printf("[%s-Stream-IdleTimeout] 警告: 流式响应空闲超时（%.0f 秒无数据），判定上游挂起，已中止流", r.apiType, timeout.Seconds())
+				log.Printf("[%s-Stream-IdleTimeout] 警告: 流式响应空闲超时（距上次实质进展已 %.0f 秒，期间仅收到保活），判定上游挂起，已中止流", r.apiType, timeout.Seconds())
 			}
 			r.timedOut = true
 			_ = r.inner.Close()

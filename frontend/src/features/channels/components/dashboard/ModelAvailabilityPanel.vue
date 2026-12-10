@@ -18,7 +18,8 @@
             <UiButton v-bind="menuProps" variant="outlined" size="small" prepend-icon="mdi-information">统计口径</UiButton>
           </template>
           <UiCard class="p-4 text-sm availability-help">
-            <p>每行对应一个渠道下的实际模型，包含配置中的模型和真实请求中出现的模型。</p>
+            <p>每行对应一个渠道下的实际模型，包含配置、真实请求与快捷测试中出现的模型。</p>
+            <p>快捷测试记录按协议、渠道、模型与思考档位分别保存；同类测试展示最近一次结果。性能仅展示实测值，缺少用量时不估算速度。</p>
             <p>仅统计真实请求中的上游尝试，不主动测试。参数错误、内容拒绝和客户端取消不计入成功率。</p>
             <p>状态参考最近 1 小时；正常需至少 {{ snapshot?.minSamples ?? 5 }} 个有效样本且成功率 ≥ 95%。未调用或样本不足时显示未知。</p>
             <p>趋势展示最近 24 个小时桶（含当前小时），灰色为无有效样本。免费池参考这些观测选模型，普通渠道调度不变。</p>
@@ -33,7 +34,7 @@
     <UiProgress :active="loading" indeterminate color="primary" aria-label="加载可用性观测" />
     <UiTable fixed-header class="availability-table" density="compact">
       <thead>
-        <tr><th scope="col">实际模型</th><th scope="col">渠道 / 分组</th><th scope="col">状态</th><th scope="col">近 1 小时成功率</th><th scope="col">24 小时趋势</th><th scope="col">最近请求</th><th scope="col">明细</th></tr>
+        <tr><th scope="col">实际模型</th><th scope="col">渠道 / 分组</th><th scope="col">状态</th><th scope="col">近 1 小时成功率</th><th scope="col">快捷测试</th><th scope="col">24 小时趋势</th><th scope="col">最近请求</th><th scope="col">明细</th></tr>
       </thead>
       <tbody>
         <template v-for="row in visibleRows" :key="rowKey(row)">
@@ -56,6 +57,7 @@
               <strong>{{ successRate(row.recent) }}</strong>
               <div class="text-xs text-muted-foreground">{{ eligible(row.recent) }} 次有效请求</div>
             </td>
+            <td class="min-w-72"><ModelTestResults :records="row.tests ?? []" /></td>
             <td>
               <div class="availability-trend" aria-label="每小时请求成功率，灰色表示没有有效样本">
                 <UiTooltip v-for="bucket in row.buckets" :key="bucket.from" :text="bucketText(bucket)" location="top">
@@ -69,7 +71,8 @@
             <td><UiButton size="small" variant="text" :aria-label="`${row.channelName} 的 ${row.model} 观测明细`" :aria-expanded="expanded === rowKey(row)" @click="toggle(row)">{{ expanded === rowKey(row) ? '收起' : '明细' }}</UiButton></td>
           </tr>
           <tr v-if="expanded === rowKey(row)">
-            <td colspan="7" class="availability-detail">
+            <td colspan="8" class="availability-detail">
+              <div class="mb-4"><ModelTestResults :records="row.tests ?? []" detailed /></div>
               <p class="text-sm mb-2">24 小时成功率 {{ successRate(row) }} · {{ eligible(row) }} 次有效请求</p>
               <p class="text-sm mb-3">
                 成功 {{ row.success }} · 上游故障 {{ row.failure }} · 不支持 {{ row.unsupported }} · 凭据／额度 {{ row.credential }} · 限流 {{ row.rateLimited }} · 排除 {{ row.ignored }}
@@ -90,7 +93,7 @@
           </tr>
         </template>
         <tr v-if="!visibleRows.length">
-          <td colspan="7">
+          <td colspan="8">
             <EmptyState v-if="loading" variant="table" icon="mdi-progress-clock" title="正在加载模型观测…" />
             <EmptyState v-else-if="error" variant="table" icon="mdi-information" title="模型观测加载失败，请重试。" description="检查网络或后端服务后，点击刷新重新加载。" />
             <EmptyState v-else-if="snapshot?.rows.length" variant="table" icon="mdi-filter-remove-outline" title="没有符合筛选条件的模型。" description="放宽搜索、分组或状态筛选后再试。" />
@@ -121,6 +124,7 @@ import UiSelect from '@/shared/ui/select/Select.vue'
 import { computed, onUnmounted, ref, watch } from 'vue'
 import type { ApiTab } from '@/features/channels/services/channel-api'
 import type { Channel } from '@/types/channel'
+import ModelTestResults from '@/features/channels/components/dashboard/ModelTestResults.vue'
 import { getModelAvailability } from '@/features/channels/services/model-availability'
 import { useModelAvailabilityStore } from '@/features/channels/stores/modelAvailability'
 import { useChannelStore } from '@/features/channels/stores/channel'

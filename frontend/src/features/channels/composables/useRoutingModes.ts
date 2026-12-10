@@ -1,4 +1,4 @@
-// 渠道页按协议独立管理的自动故障转移（Fuzzy）与客户端伪装开关。
+// 渠道页按协议独立管理的自动故障转移（Fuzzy）、熔断机制与客户端伪装开关。
 // 开关本体保存在服务端，preferences store 只镜像最近一次已知状态供多处渲染；
 // 加载失败时保持“未知”并禁止切换，不用本地缓存冒充服务端配置。
 import { computed, ref } from 'vue'
@@ -27,31 +27,89 @@ const errorText = (error: unknown) => error instanceof Error ? error.message : '
 // 401 由认证流程统一提示，这里不再重复弹出加载失败。
 const isAuthFailure = (error: unknown) => error instanceof ApiError && error.status === 401
 
+// 按协议独立的服务端布尔开关：加载失败保持“未知”，切换失败回读真实状态。
+// 故障转移与熔断机制共用这套状态机，只有接口与提示文案不同。
+interface ProtocolToggleOptions {
+  notify: (message: string, type: ToastType) => void
+  readStates: () => Partial<Record<ApiTab, boolean>>
+  writeState: (protocol: ApiTab, enabled: boolean) => void
+  fetchStates: () => Promise<Partial<Record<ApiTab, boolean>>>
+  persist: (protocol: ApiTab, enabled: boolean) => Promise<void>
+  successMessage: (protocol: ApiTab, enabled: boolean) => string
+  loadFailure: string
+  toggleFailure: string
+}
+
+function useProtocolToggle(options: ProtocolToggleOptions) {
+  const channelStore = useChannelStore()
+  const saving = ref<Partial<Record<ApiTab, boolean>>>({})
+  const loaded = ref(false)
+  const loading = computed(() => !!saving.value[channelStore.activeTab])
+  const unknown = computed(() => !loaded.value || options.readStates()[channelStore.activeTab] === undefined)
+  const enabled = computed(() => options.readStates()[channelStore.activeTab] === true)
+
+  const load = async () => {
+    try {
+      const states = await options.fetchStates()
+      if (API_TABS.some(protocol => typeof states?.[protocol] !== 'boolean')) {
+        throw new Error('服务端未返回完整的协议开关状态')
+      }
+      for (const protocol of API_TABS) options.writeState(protocol, states[protocol]!)
+      loaded.value = true
+    } catch (error) {
+      loaded.value = false
+      if (!isAuthFailure(error)) options.notify(options.loadFailure, 'warning')
+    }
+  }
+
+  const toggle = async () => {
+    if (unknown.value || loading.value) return
+    const protocol = channelStore.activeTab
+    const next = !enabled.value
+    saving.value[protocol] = true
+    try {
+      await options.persist(protocol, next)
+      options.writeState(protocol, next)
+      options.notify(options.successMessage(protocol, next), 'success')
+    } catch (error) {
+      if (error instanceof ApiError && error.committed) await load()
+      options.notify(`${options.toggleFailure}: ${errorText(error)}`, 'error')
+    } finally {
+      saving.value[protocol] = false
+    }
+  }
+
+  return { loading, unknown, enabled, load, toggle }
+}
+
 export function useRoutingModes(notify: (message: string, type: ToastType) => void) {
   const channelStore = useChannelStore()
   const preferencesStore = usePreferencesStore()
 
-  const fuzzySaving = ref<Partial<Record<ApiTab, boolean>>>({})
-  const fuzzyLoaded = ref(false)
-  const fuzzyLoading = computed(() => !!fuzzySaving.value[channelStore.activeTab])
-  const fuzzyUnknown = computed(() => !fuzzyLoaded.value || preferencesStore.fuzzyModeByProtocol[channelStore.activeTab] === undefined)
-  const fuzzyEnabled = computed(() => preferencesStore.fuzzyModeByProtocol[channelStore.activeTab] === true)
+  const fuzzy = useProtocolToggle({
+    notify,
+    readStates: () => preferencesStore.fuzzyModeByProtocol,
+    writeState: (protocol, enabled) => preferencesStore.setFuzzyMode(protocol, enabled),
+    fetchStates: async () => (await settingsApi.getFuzzyMode()).fuzzyModeByProtocol,
+    persist: (protocol, enabled) => settingsApi.setFuzzyMode(protocol, enabled),
+    successMessage: (protocol, enabled) => `${protocol} 自动故障转移已${enabled ? '启用' : '关闭'}`,
+    loadFailure: '加载自动故障转移状态失败，请刷新页面重试',
+    toggleFailure: '切换自动故障转移失败'
+  })
+
+  const circuit = useProtocolToggle({
+    notify,
+    readStates: () => preferencesStore.circuitBreakerByProtocol,
+    writeState: (protocol, enabled) => preferencesStore.setCircuitBreaker(protocol, enabled),
+    fetchStates: async () => (await settingsApi.getCircuitBreaker()).circuitBreakerByProtocol,
+    persist: (protocol, enabled) => settingsApi.setCircuitBreaker(protocol, enabled),
+    successMessage: (protocol, enabled) => `${protocol} 熔断机制已${enabled ? '启用' : '禁用'}`,
+    loadFailure: '加载熔断机制状态失败，请刷新页面重试',
+    toggleFailure: '切换熔断机制失败'
+  })
+
   const disguiseLoading = ref(false)
   const disguiseUnknown = ref(false)
-
-  const loadFuzzyMode = async () => {
-    try {
-      const { fuzzyModeByProtocol } = await settingsApi.getFuzzyMode()
-      if (API_TABS.some(protocol => typeof fuzzyModeByProtocol?.[protocol] !== 'boolean')) {
-        throw new Error('服务端未返回完整的协议故障转移状态')
-      }
-      for (const protocol of API_TABS) preferencesStore.setFuzzyMode(protocol, fuzzyModeByProtocol[protocol])
-      fuzzyLoaded.value = true
-    } catch (error) {
-      fuzzyLoaded.value = false
-      if (!isAuthFailure(error)) notify('加载自动故障转移状态失败，请刷新页面重试', 'warning')
-    }
-  }
 
   const loadClientDisguise = async () => {
     try {
@@ -69,30 +127,29 @@ export function useRoutingModes(notify: (message: string, type: ToastType) => vo
     }
   }
 
-  const loadModes = () => Promise.all([loadFuzzyMode(), loadClientDisguise()])
+  const loadModes = () => Promise.all([fuzzy.load(), circuit.load(), loadClientDisguise()])
 
-  const toggleFuzzyMode = async () => {
-    if (fuzzyUnknown.value || fuzzyLoading.value) return
-    const protocol = channelStore.activeTab
-    const next = !fuzzyEnabled.value
-    fuzzySaving.value[protocol] = true
-    try {
-      await settingsApi.setFuzzyMode(protocol, next)
-      preferencesStore.setFuzzyMode(protocol, next)
-      notify(`${protocol} 自动故障转移已${next ? '启用' : '关闭'}`, 'success')
-    } catch (error) {
-      if (error instanceof ApiError && error.committed) await loadFuzzyMode()
-      notify(`切换自动故障转移失败: ${errorText(error)}`, 'error')
-    } finally {
-      fuzzySaving.value[protocol] = false
-    }
-  }
+  const fuzzyEnabled = fuzzy.enabled
+  const fuzzyLoading = fuzzy.loading
+  const fuzzyUnknown = fuzzy.unknown
+  const toggleFuzzyMode = fuzzy.toggle
+  const circuitEnabled = circuit.enabled
+  const circuitLoading = circuit.loading
+  const circuitUnknown = circuit.unknown
+  const toggleCircuitBreaker = circuit.toggle
 
   const fuzzyTooltip = computed(() => {
     if (fuzzyUnknown.value) return '加载失败，请刷新页面'
     return fuzzyEnabled.value
       ? '当前协议已启用故障转移：请求失败时按分组规则尝试后续渠道'
       : '当前协议已关闭故障转移：固定首个渠道，仅重试其 Key 与地址'
+  })
+
+  const circuitTooltip = computed(() => {
+    if (circuitUnknown.value) return '加载失败，请刷新页面'
+    return circuitEnabled.value
+      ? '当前协议已启用熔断：失败率超过阈值时暂跳过该渠道与 Key，稍后自动恢复探测'
+      : '当前协议已禁用熔断：无论失败率如何都继续调度，仅保留失败统计'
   })
 
   // 三种原生客户端对应的协议都提供快捷入口。
@@ -150,6 +207,7 @@ export function useRoutingModes(notify: (message: string, type: ToastType) => vo
   return {
     loadModes,
     fuzzyEnabled, fuzzyLoading, fuzzyUnknown, fuzzyTooltip, toggleFuzzyMode,
+    circuitEnabled, circuitLoading, circuitUnknown, circuitTooltip, toggleCircuitBreaker,
     disguiseProtocol, disguiseIdentity, disguiseEnabled, disguiseLabel, disguiseOptions, disguiseTooltip,
     disguiseLoading, disguiseUnknown, setClientDisguiseIdentity
   }

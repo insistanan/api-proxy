@@ -322,6 +322,18 @@ const modes = computed<ModeControl[]>(() => [
     icon: routing.fuzzyEnabled.value ? 'mdi-shield-refresh' : 'mdi-shield-off-outline',
     tooltip: routing.fuzzyTooltip.value,
     toggle: routing.toggleFuzzyMode
+  },
+  {
+    key: 'circuit',
+    label: '熔断机制',
+    enabled: routing.circuitEnabled.value,
+    stateText: routing.circuitEnabled.value ? '开' : '关',
+    unknown: routing.circuitUnknown.value,
+    loading: routing.circuitLoading.value,
+    color: 'info',
+    icon: routing.circuitEnabled.value ? 'mdi-fuse' : 'mdi-fuse-off',
+    tooltip: routing.circuitTooltip.value,
+    toggle: routing.toggleCircuitBreaker
   }
 ])
 

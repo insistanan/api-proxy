@@ -64,6 +64,19 @@ export const settingsApi = {
     })
   },
 
+  // 获取各入口协议的熔断机制开关状态
+  async getCircuitBreaker(): Promise<{ circuitBreakerEnabled: boolean; circuitBreakerByProtocol: Record<ApiTab, boolean> }> {
+    return apiRequest('/settings/circuit-breaker')
+  },
+
+  // 设置指定入口协议的熔断机制开关
+  async setCircuitBreaker(protocol: ApiTab, enabled: boolean): Promise<void> {
+    await apiRequest('/settings/circuit-breaker', {
+      method: 'PUT',
+      body: JSON.stringify({ protocol, enabled })
+    })
+  },
+
   // 获取各入口协议的客户端伪装状态
   async getClientDisguise(): Promise<ClientDisguiseStatus> {
     return apiRequest('/settings/client-disguise')

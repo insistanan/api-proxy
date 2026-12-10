@@ -1,4 +1,6 @@
-// 快捷测试的请求构造与流读取，独立于管理 API。
+// 快捷测试的请求构造、流测量与显式结果记录。
+import { saveModelTest, TestRecordSaveError } from '@/features/channels/services/model-tests'
+import type { ModelTestRecord } from '@/types/model-test'
 import { proxyStreamRequest } from '@/shared/services/http'
 import { useAuthStore } from '@/shared/stores/auth'
 import { readSSEStream } from '@/shared/utils/sse'
@@ -8,6 +10,7 @@ import type { ApiTab } from '@/features/channels/services/channel-api'
 import { buildSpecialTestBody, parseSpecialTestResult, type SpecialTestOptions, type SpecialTestResult } from '@/features/channels/services/channel-special-test'
 
 export interface TestChannelContext extends SpecialTestOptions {
+  recordKind?: ModelTestRecord['kind']
   probe?: ProbeChallenge
   onTelemetry?: (_value: TestTelemetry) => void
   onProbeResult?: (_result: ProbeVerdict, _evidence: ProbeEvidence) => void
@@ -27,7 +30,49 @@ export interface TestChannelContext extends SpecialTestOptions {
   requireComplete?: boolean
 }
 
-export const testChannelWithModel = async (
+export async function testChannelWithModel(
+  apiType: ApiTab,
+  channelId: string,
+  model: string | undefined,
+  message: string,
+  onChunk: (_chunk: string) => void,
+  options?: TestChannelContext
+): Promise<void> {
+  if (!options?.recordKind) return executeChannelTest(apiType, channelId, model, message, onChunk, options)
+  const auth = useAuthStore()
+  const generation = auth.generation
+  let telemetry: TestTelemetry | undefined
+  let verdict: ProbeVerdict | undefined
+  let failure: unknown
+  let failed = false
+  try {
+    await executeChannelTest(apiType, channelId, model, message, onChunk, {
+      ...options,
+      onTelemetry: value => { telemetry = value; options.onTelemetry?.(value) },
+      onProbeResult: (result, evidence) => { verdict = result; options.onProbeResult?.(result, evidence) }
+    })
+  } catch (error) {
+    failed = true
+    failure = error
+  }
+  if (generation !== auth.generation) throw new DOMException('认证会话已更改', 'AbortError')
+  try {
+    await saveModelTest({
+      protocol: apiType, channelId, model: model?.trim() ?? '', effort: options.thinking ?? '',
+      kind: options.recordKind,
+      status: failed ? options.signal?.aborted && options.signal.reason?.name !== 'TimeoutError' ? 'cancelled' : 'error' : verdict?.status ?? 'passed',
+      telemetry
+    })
+  } catch (error) {
+    if (failed && error instanceof TestRecordSaveError) {
+      throw new TestRecordSaveError(`${error.message}；测试失败：${failure instanceof Error ? failure.message : String(failure)}`)
+    }
+    throw error
+  }
+  if (failed) throw failure
+}
+
+const executeChannelTest = async (
   apiType: ApiTab,
   channelId: string,
   model: string | undefined,
@@ -93,7 +138,7 @@ export const testChannelWithModel = async (
   await readTestStream(response.body, apiType, onChunk, sessionContext)
 }
 
-function buildTestRequest(
+export function buildTestRequest(
   apiType: ApiTab,
   selectedModel: string,
   message: string,

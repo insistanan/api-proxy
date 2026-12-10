@@ -43,6 +43,14 @@ it('故障转移设置只发送指定协议的开关', async () => {
   expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({ protocol: 'responses', enabled: false })
 })
 
+it('熔断机制设置只发送指定协议的开关', async () => {
+  const fetch = vi.fn().mockResolvedValue(new Response('{}', { status: 200 }))
+  vi.stubGlobal('fetch', fetch)
+  await api.setCircuitBreaker('chat', false)
+  expect(fetch.mock.calls[0][0]).toBe('/api/settings/circuit-breaker')
+  expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({ protocol: 'chat', enabled: false })
+})
+
 describe('促销输入校验', () => {
   it.each([-1, 1.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1])('非法限制 %s 不发送请求', value => {
     const fetch = vi.fn()

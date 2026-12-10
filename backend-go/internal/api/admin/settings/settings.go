@@ -151,6 +151,51 @@ func SetFuzzyMode(cfgManager *config.ConfigManager) gin.HandlerFunc {
 	}
 }
 
+// GetCircuitBreaker 获取渠道级与 Key 级熔断机制开关状态。
+func GetCircuitBreaker(cfgManager *config.ConfigManager) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		enabled, modes := cfgManager.CircuitBreakerSnapshot()
+		c.JSON(200, gin.H{
+			"circuitBreakerEnabled":    enabled,
+			"circuitBreakerByProtocol": modes,
+		})
+	}
+}
+
+// SetCircuitBreaker 按协议切换熔断机制，保存后立即生效（读取方直接读配置快照）。
+func SetCircuitBreaker(cfgManager *config.ConfigManager) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		var req struct {
+			Enabled  *bool   `json:"enabled"`
+			Protocol *string `json:"protocol"`
+		}
+		if err := c.ShouldBindJSON(&req); err != nil || req.Enabled == nil {
+			c.JSON(400, gin.H{"error": "必须提供 enabled 布尔值"})
+			return
+		}
+
+		var err error
+		switch {
+		case req.Protocol == nil:
+			err = cfgManager.SetCircuitBreakerEnabled(*req.Enabled)
+		case slices.Contains(config.ChannelKinds(), *req.Protocol):
+			err = cfgManager.SetCircuitBreakerForProtocol(*req.Protocol, *req.Enabled)
+		default:
+			c.JSON(400, gin.H{"error": "不支持的渠道协议"})
+			return
+		}
+		if err != nil {
+			common.WriteSaveError(c, "保存熔断机制设置失败", err)
+			return
+		}
+
+		c.JSON(200, gin.H{
+			"success":               true,
+			"circuitBreakerEnabled": *req.Enabled,
+		})
+	}
+}
+
 // GetClientDisguise 获取 Messages 与 Responses 的客户端伪装状态及生效版本。
 func GetClientDisguise(cfgManager *config.ConfigManager, syncer *clients.DisguiseSyncer) gin.HandlerFunc {
 	return func(c *gin.Context) {

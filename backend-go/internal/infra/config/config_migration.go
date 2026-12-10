@@ -178,6 +178,9 @@ func (cm *ConfigManager) prepareCandidate(data []byte) (Config, bool, error) {
 	if err := validateFuzzyModeProtocols(&candidate); err != nil {
 		return Config{}, false, err
 	}
+	if err := validateCircuitBreakerProtocols(&candidate); err != nil {
+		return Config{}, false, err
+	}
 	if err := materializeFreeChannels(&candidate); err != nil {
 		return Config{}, false, err
 	}
@@ -247,11 +250,12 @@ func applyConfigDefaultsTo(candidate *Config, rawJSON []byte) (bool, error) {
 
 	// 只解码需要区分“缺失”和“零值”的字段，避免逐层重复解析同一份配置。
 	var fields struct {
-		FuzzyModeEnabled  json.RawMessage              `json:"fuzzyModeEnabled"`
-		Insights          json.RawMessage              `json:"insights"`
-		ResponsesUpstream []map[string]json.RawMessage `json:"responsesUpstream"`
-		GeminiUpstream    []map[string]json.RawMessage `json:"geminiUpstream"`
-		Settings          struct {
+		FuzzyModeEnabled      json.RawMessage              `json:"fuzzyModeEnabled"`
+		CircuitBreakerEnabled json.RawMessage              `json:"circuitBreakerEnabled"`
+		Insights              json.RawMessage              `json:"insights"`
+		ResponsesUpstream     []map[string]json.RawMessage `json:"responsesUpstream"`
+		GeminiUpstream        []map[string]json.RawMessage `json:"geminiUpstream"`
+		Settings              struct {
 			ContentSafety json.RawMessage            `json:"contentSafety"`
 			Network       map[string]json.RawMessage `json:"network"`
 		} `json:"settings"`
@@ -261,6 +265,10 @@ func applyConfigDefaultsTo(candidate *Config, rawJSON []byte) (bool, error) {
 	}
 	if len(fields.FuzzyModeEnabled) == 0 {
 		candidate.FuzzyModeEnabled = true
+		needSave = true
+	}
+	if len(fields.CircuitBreakerEnabled) == 0 {
+		candidate.CircuitBreakerEnabled = true
 		needSave = true
 	}
 	insightsChanged, err := applyInsightsDefaults(&candidate.Insights, fields.Insights)

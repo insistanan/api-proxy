@@ -309,7 +309,7 @@ func dispatchProxyRequest(singleReq singleChannelRequest, requestState *logger.R
 		return
 	}
 	if hasRequestedChannel {
-		upstream, channelIndex, err := ResolveRequestedUpstream(cfgManager, spec.Kind, requestedChannelIndex)
+		upstream, channelIndex, err := ResolveRequestedUpstream(cfgManager, spec.Kind, requestedChannelIndex, c.GetHeader("X-Channel-ID"))
 		if err != nil {
 			c.JSON(http.StatusBadRequest, map[string]any{
 				"error": err.Error(),

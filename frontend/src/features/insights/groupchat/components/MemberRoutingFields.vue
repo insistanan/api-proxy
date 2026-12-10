@@ -3,7 +3,7 @@
     <ChannelPicker
       v-model="routing.channelId" v-model:selected-protocol="routing.protocol" v-model:selected-pool="routing.poolId" v-model:selected-model="routing.model"
       :options="options" :loading="loading" :disabled="disabled" :error="error" allow-auto allow-scope show-model model-label="指定模型（留空使用历史常用模型）" @valid="emit('valid', $event)" />
-    <p class="text-xs text-muted-foreground">可只指定协议或分组，也可固定渠道。模型可直接输入实际模型 ID；留空使用 {{ historyModel || '历史常用模型' }}。设置用于发言、人设更新与头像描述，实际生图仍使用生图渠道。</p>
+    <p class="text-xs text-muted-foreground">下拉选项按协议、分组与渠道区分，选中后固定对应渠道。也可先限定协议或分组，再直接输入实际模型 ID；留空使用 {{ historyModel || '历史常用模型' }}。设置用于发言、人设更新与头像描述，实际生图仍使用生图渠道。</p>
     <UiButton v-if="error" variant="text" size="sm" :disabled="loading || disabled" @click="load">重新加载渠道</UiButton>
   </section>
 </template>

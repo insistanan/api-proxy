@@ -612,10 +612,10 @@ func TestUpstreamAttemptBreaksURLOnTransportError(t *testing.T) {
 		ChannelScheduler: channelScheduler,
 		Kind:             scheduler.ChannelKindMessages,
 		MetricsManager:   metricsManager,
-		Upstream:       upstream,
-		RequestedModel: "claude-3-7-sonnet-20250219",
-		RequestBody:    []byte(`{"model":"claude-3-7-sonnet-20250219","messages":[{"role":"user","content":"hi"}]}`),
-		URLResults:     BuildDefaultURLResults(upstream.GetAllBaseURLs()),
+		Upstream:         upstream,
+		RequestedModel:   "claude-3-7-sonnet-20250219",
+		RequestBody:      []byte(`{"model":"claude-3-7-sonnet-20250219","messages":[{"role":"user","content":"hi"}]}`),
+		URLResults:       BuildDefaultURLResults(upstream.GetAllBaseURLs()),
 		NextAPIKey: func(up *config.UpstreamConfig, failedKeys map[string]bool) (string, error) {
 			attemptsByURL[up.BaseURL]++
 			for _, k := range up.APIKeys {

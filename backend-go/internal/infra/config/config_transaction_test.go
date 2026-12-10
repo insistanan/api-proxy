@@ -456,6 +456,8 @@ func TestSettingsTransactionsKeepSnapshotOnSaveFailure(t *testing.T) {
 	}{
 		{"fuzzy", func(cm *ConfigManager) error { return cm.SetFuzzyModeEnabled(true) }},
 		{"fuzzy-protocol", func(cm *ConfigManager) error { return cm.SetFuzzyModeForProtocol("responses", true) }},
+		{"circuit", func(cm *ConfigManager) error { return cm.SetCircuitBreakerEnabled(false) }},
+		{"circuit-protocol", func(cm *ConfigManager) error { return cm.SetCircuitBreakerForProtocol("chat", false) }},
 		{"claude-disguise", func(cm *ConfigManager) error {
 			return cm.SetClientDisguiseIdentity("messages", ClientDisguiseClaudeCode)
 		}},

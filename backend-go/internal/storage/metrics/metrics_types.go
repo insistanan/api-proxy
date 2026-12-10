@@ -89,6 +89,10 @@ type MetricsManager struct {
 	stopOnce            sync.Once
 	nextRequestID       uint64 // 单进程递增请求ID（用于 pendingHistoryIdx）
 
+	// circuitEnabledProvider 按入口协议读取熔断总开关；nil 视为启用。
+	// 关闭时只停止"依据失败率剔除 Key/渠道"，失败统计照常记录。
+	circuitEnabledProvider func() bool
+
 	// 持久化存储（可选）
 	store   PersistenceStore
 	apiType string // "messages"、"responses"、"gemini" 或 "chat"

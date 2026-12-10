@@ -41,12 +41,13 @@
         <span class="flex items-center gap-2 text-sm font-medium"><UiIcon icon="mdi-puzzle-outline" :size="17" />作答与评分</span>
         <div class="flex items-center gap-2">
           <UiButton v-if="running" size="small" variant="text" color="warning" @click="stop">停止</UiButton>
+          <UiButton v-if="running" size="small" variant="tonal" @click="emit('background')">后台运行</UiButton>
           <UiButton
             size="small"
             color="primary"
             :prepend-icon="running ? 'mdi-loading' : 'mdi-play-circle'"
             :loading="running"
-            :disabled="!challenge || !props.model?.trim()"
+            :disabled="busy || !challenge || !props.model?.trim()"
             @click="run"
           >{{ attempts.length ? '再测一次' : '开始测试' }}</UiButton>
         </div>
@@ -104,9 +105,10 @@
   </div>
 </template>
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import type { Channel } from '@/types'
-import { testChannelWithModel } from '@/features/channels/services/channel-test'
+import { useQuickTestTask } from '@/features/channels/composables/useQuickTestTask'
+import { prepareQuickTestInput } from '@/features/channels/services/quick-tests'
 import type { ApiTab } from '@/features/channels/services/channel-api'
 import {
   generatePair,
@@ -131,7 +133,8 @@ interface Attempt {
 }
 
 const props = defineProps<{ channel: Channel; apiType: ApiTab; model: string | null; effort: string }>()
-const emit = defineEmits<{ busy: [value: boolean] }>()
+const emit = defineEmits<{ busy: [value: boolean]; background: []; target: [value: { model: string; effort: string }] }>()
+const jobs = useQuickTestTask(() => props.channel.id, () => props.apiType, 'reasoning')
 
 const modes: Array<{ value: Mode; label: string; icon: string }> = [
   { value: 'original', label: '原题校准', icon: 'mdi-test-tube' },
@@ -143,14 +146,13 @@ const challenge = ref<CandyChallenge | null>(null)
 // 变题与对照必须共用同一组数量；换题时成对替换。
 const pair = ref<{ variant: CandyChallenge; control: CandyChallenge } | null>(null)
 const attemptsByMode = ref<Record<Mode, Attempt[]>>({ original: [], variant: [], control: [] })
-const running = ref(false)
+const running = computed(() => jobs.running.value)
 const currentText = ref('')
-const runError = ref('')
+const runError = computed(() => jobs.error.value || jobs.task.value?.error || jobs.task.value?.results.find(result => result.status === 'error')?.detail || '')
 const setupError = ref('')
-let controller: AbortController | null = null
 
 const attempts = computed(() => attemptsByMode.value[challengeMode.value])
-const busy = computed(() => running.value)
+const busy = computed(() => jobs.busy.value)
 const correctCount = computed(() => attempts.value.filter(attempt => attempt.correct).length)
 const modeHint = computed(() => ({
   original: '固定原题，用来确认模型能读懂“形状可凭手感分辨”这一条件。参考答案 21。',
@@ -179,7 +181,6 @@ function newPair(): { variant: CandyChallenge; control: CandyChallenge } {
 
 function show(mode: Mode) {
   challengeMode.value = mode
-  runError.value = ''
   setupError.value = ''
   try {
     if (mode === 'original') {
@@ -200,7 +201,7 @@ function selectMode(mode: Mode) {
 
 // 换题只影响变题与对照，两者一起更新并清空这两组作答，避免拿旧答案对照新题。
 function regenerate() {
-  if (running.value) return
+  if (busy.value) return
   try {
     pair.value = newPair()
     attemptsByMode.value = { ...attemptsByMode.value, variant: [], control: [] }
@@ -212,55 +213,43 @@ function regenerate() {
 }
 
 async function run() {
-  if (running.value || !challenge.value || !props.channel.id) return
+  if (busy.value || !challenge.value || !props.model?.trim()) return
   const target = challenge.value
-  const mode = challengeMode.value
-  const request = new AbortController()
-  running.value = true
-  currentText.value = ''
-  runError.value = ''
-  emit('busy', true)
-  controller = request
-  const started = performance.now()
   try {
-    await testChannelWithModel(
-      props.apiType,
-      props.channel.id,
-      props.model || undefined,
-      target.prompt,
-      chunk => { currentText.value += chunk },
-      { purpose: 'quick_test', channelIndex: props.channel.index, thinking: props.effort, signal: request.signal, requireComplete: true }
-    )
-    const text = currentText.value.trim()
-    if (!text) throw new Error('模型没有返回任何文本')
-    const grade = gradeChallenge(target, text)
-    attemptsByMode.value = {
-      ...attemptsByMode.value,
-      [mode]: [{
-        id: `${target.id}-${attemptsByMode.value[mode].length + 1}`,
-        text,
-        extracted: grade.extracted,
-        answer: target.answer,
-        correct: grade.correct,
-        durationMs: performance.now() - started,
-        kind: target.kind
-      }, ...attemptsByMode.value[mode]]
-    }
-  } catch (error) {
-    // 用户主动停止或面板关闭不算作答失败，也不写入历史。
-    if (!request.signal.aborted) runError.value = error instanceof Error ? error.message : String(error)
-  } finally {
-    if (controller === request) controller = null
-    running.value = false
-    emit('busy', false)
+    const input = prepareQuickTestInput(props.apiType, props.model.trim(), target.prompt, {
+      kind: 'reasoning', effort: props.effort, expected: target.answer,
+      view: { challenge: target, mode: challengeMode.value, pair: pair.value, attempts: attemptsByMode.value }
+    })
+    await jobs.start(props.model.trim(), [input])
+  } catch (cause) { setupError.value = cause instanceof Error ? cause.message : String(cause) }
+}
+const stop = jobs.stop
+let restoredTaskId = ''
+let gradedTaskId = ''
+watch(jobs.busy, value => emit('busy', value), { immediate: true })
+watch(jobs.task, task => {
+  if (!task) return
+  const input = task.plan.inputs[0]
+  const view = input?.view as { challenge: CandyChallenge; mode: Mode; pair: typeof pair.value; attempts: typeof attemptsByMode.value } | undefined
+  if (!view) return
+  if (restoredTaskId !== task.id) {
+    restoredTaskId = task.id
+    challenge.value = view.challenge
+    challengeMode.value = view.mode
+    pair.value = view.pair
+    attemptsByMode.value = view.attempts
+    emit('target', { model: task.plan.model, effort: input.effort })
   }
-}
-
-function stop() {
-  controller?.abort()
-}
-
-onBeforeUnmount(() => { controller?.abort() })
+  const result = task.results[0]
+  currentText.value = result?.text ?? ''
+  if (!result || !['passed', 'failed', 'unverified'].includes(result.status) || gradedTaskId === task.id) return
+  gradedTaskId = task.id
+  const grade = gradeChallenge(view.challenge, result.text)
+  attemptsByMode.value = { ...attemptsByMode.value, [view.mode]: [{
+    id: task.id, text: result.text, extracted: grade.extracted, answer: view.challenge.answer,
+    correct: grade.correct, durationMs: result.telemetry?.totalMs ?? 0, kind: view.challenge.kind
+  }, ...attemptsByMode.value[view.mode]].slice(0, 20) }
+})
 
 show('variant')
 </script>

@@ -17,6 +17,9 @@ export const usePreferencesStore = defineStore('preferences', () => {
   // 服务端开关按入口协议镜像；加载前保持未知，不使用旧的全局缓存。
   const fuzzyModeByProtocol = ref<Partial<Record<ApiTab, boolean>>>({})
 
+  // 熔断机制开关同样按入口协议镜像，独立于自动故障转移。
+  const circuitBreakerByProtocol = ref<Partial<Record<ApiTab, boolean>>>({})
+
   // 服务端持久化的客户端伪装：每个入口协议单选一个身份。
   const clientDisguiseByProtocol = ref<Partial<Record<ClientDisguiseProtocol, ClientDisguiseIdentity>>>({})
 
@@ -34,6 +37,10 @@ export const usePreferencesStore = defineStore('preferences', () => {
     fuzzyModeByProtocol.value[protocol] = enabled
   }
 
+  function setCircuitBreaker(protocol: ApiTab, enabled: boolean) {
+    circuitBreakerByProtocol.value[protocol] = enabled
+  }
+
   function setClientDisguise(protocol: ClientDisguiseProtocol, identity: ClientDisguiseIdentity) {
     clientDisguiseByProtocol.value[protocol] = identity
   }
@@ -41,6 +48,7 @@ export const usePreferencesStore = defineStore('preferences', () => {
   return {
     // 状态
     fuzzyModeByProtocol,
+    circuitBreakerByProtocol,
     clientDisguiseByProtocol,
     showGlobalStats,
     headerSoundEnabled,
@@ -48,6 +56,7 @@ export const usePreferencesStore = defineStore('preferences', () => {
 
     // 方法
     setFuzzyMode,
+    setCircuitBreaker,
     setClientDisguise,
   }
 }, {

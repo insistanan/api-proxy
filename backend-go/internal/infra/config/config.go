@@ -407,6 +407,11 @@ type Config struct {
 	FuzzyModeEnabled    bool            `json:"fuzzyModeEnabled"`
 	FuzzyModeByProtocol map[string]bool `json:"fuzzyModeByProtocol,omitempty"`
 
+	// 渠道级与 Key 级熔断总开关。仅作为未单独配置协议时的默认值；
+	// 关闭后该协议不再依据失败率跳过渠道或 Key，但仍照常记录失败统计。
+	CircuitBreakerEnabled    bool            `json:"circuitBreakerEnabled"`
+	CircuitBreakerByProtocol map[string]bool `json:"circuitBreakerByProtocol,omitempty"`
+
 	// 客户端伪装：按入口协议选择要伪装的身份（messages / responses / chat / gemini）。
 	// 取值 off、claude-code、codex、antigravity、opencode；渠道选择“继承全局”时读取对应协议的值。
 	ClientDisguiseByProtocol map[string]string `json:"clientDisguiseByProtocol,omitempty"`
@@ -471,6 +476,7 @@ func (cm *ConfigManager) GetConfig() Config {
 func cloneConfig(current Config) Config {
 	cloned := current
 	cloned.FuzzyModeByProtocol = maps.Clone(current.FuzzyModeByProtocol)
+	cloned.CircuitBreakerByProtocol = maps.Clone(current.CircuitBreakerByProtocol)
 	cloned.ClientDisguiseByProtocol = maps.Clone(current.ClientDisguiseByProtocol)
 	if current.FreeChannels != nil {
 		free := *current.FreeChannels
@@ -672,6 +678,87 @@ func (cm *ConfigManager) SetFuzzyModeEnabled(enabled bool) error {
 		status = "启用"
 	}
 	log.Printf("[Config-FuzzyMode] Fuzzy 模式已%s", status)
+	return nil
+}
+
+// ============== 熔断总开关相关方法 ==============
+//
+// 开关只影响"是否依据健康度剔除渠道/Key"，失败统计与展示照常记录。
+// 与 Fuzzy 模式一样按入口协议独立保存，未单独配置时回落到全局值。
+
+// CircuitBreakerSnapshot 从同一发布版本读取全局及各协议的有效开关。
+func (cm *ConfigManager) CircuitBreakerSnapshot() (bool, map[string]bool) {
+	snapshot := cm.readSnapshot()
+
+	sets := snapshot.config.channelSets()
+	modes := make(map[string]bool, len(sets))
+	for _, set := range sets {
+		modes[set.kind] = snapshot.config.circuitBreakerForProtocol(set.kind)
+	}
+	return snapshot.config.CircuitBreakerEnabled, modes
+}
+
+// GetCircuitBreakerEnabledForProtocol 读取指定入口协议的熔断开关。
+func (cm *ConfigManager) GetCircuitBreakerEnabledForProtocol(protocol string) bool {
+	snapshot := cm.readSnapshot()
+	return snapshot.config.circuitBreakerForProtocol(protocol)
+}
+
+func (cfg *Config) circuitBreakerForProtocol(protocol string) bool {
+	if enabled, ok := cfg.CircuitBreakerByProtocol[protocol]; ok {
+		return enabled
+	}
+	return cfg.CircuitBreakerEnabled
+}
+
+func validateCircuitBreakerProtocols(candidate *Config) error {
+	for protocol := range candidate.CircuitBreakerByProtocol {
+		if _, err := candidate.channelSetFor(protocol); err != nil {
+			return fmt.Errorf("熔断开关配置无效: %w", err)
+		}
+	}
+	return nil
+}
+
+// SetCircuitBreakerForProtocol 仅更新指定入口的熔断开关。
+func (cm *ConfigManager) SetCircuitBreakerForProtocol(protocol string, enabled bool) error {
+	cm.mu.Lock()
+	defer cm.mu.Unlock()
+	candidate := cloneConfig(cm.config)
+	if _, err := candidate.channelSetFor(protocol); err != nil {
+		return err
+	}
+	if candidate.CircuitBreakerByProtocol == nil {
+		candidate.CircuitBreakerByProtocol = make(map[string]bool)
+	}
+	candidate.CircuitBreakerByProtocol[protocol] = enabled
+	if err := cm.saveConfigLocked(candidate); err != nil {
+		return err
+	}
+	status := "已禁用"
+	if enabled {
+		status = "已启用"
+	}
+	log.Printf("[Config-Circuit] %s 渠道熔断机制%s", protocol, status)
+	return nil
+}
+
+// SetCircuitBreakerEnabled 保留全局设置语义，同时清除协议覆盖值。
+func (cm *ConfigManager) SetCircuitBreakerEnabled(enabled bool) error {
+	cm.mu.Lock()
+	defer cm.mu.Unlock()
+
+	candidate := cloneConfig(cm.config)
+	candidate.CircuitBreakerEnabled = enabled
+	candidate.CircuitBreakerByProtocol = nil
+	if err := cm.saveConfigLocked(candidate); err != nil {
+		return err
+	}
+	status := "关闭"
+	if enabled {
+		status = "启用"
+	}
+	log.Printf("[Config-Circuit] 熔断机制已%s", status)
 	return nil
 }
 

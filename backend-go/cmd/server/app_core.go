@@ -7,6 +7,7 @@ import (
 	"insistanan/api-proxy/internal/dialogue/conversation"
 	"insistanan/api-proxy/internal/dialogue/session"
 	"insistanan/api-proxy/internal/infra/config"
+	"insistanan/api-proxy/internal/management/modelcatalog"
 	"insistanan/api-proxy/internal/orchestration/circuit"
 	"insistanan/api-proxy/internal/orchestration/scheduler"
 	"insistanan/api-proxy/internal/orchestration/urlhealth"
@@ -60,6 +61,18 @@ func (a *app) initConfigAndLogs() error {
 }
 
 func (a *app) initStores() error {
+	var err error
+	a.modelTests, err = modelcatalog.OpenTestStore(context.Background(), ".config/model-tests.db")
+	if err != nil {
+		return fmt.Errorf("初始化快捷测试记录失败: %w", err)
+	}
+	a.registerCleanup("快捷测试记录", a.modelTests.Close)
+	a.quickTests, err = modelcatalog.NewQuickTestJobs(a.modelTests, a.runQuickTest)
+	if err != nil {
+		return fmt.Errorf("初始化后台快捷测试失败: %w", err)
+	}
+	a.registerWorker("后台快捷测试", a.quickTests.Close)
+
 	blockedDB, err := sqlitedb.Open(".config/blocked-logs.db")
 	if err != nil {
 		return err
@@ -162,8 +175,14 @@ func (a *app) initScheduling() error {
 	for _, kind := range metricsKinds {
 		// apiType 必须无条件传入：空串会被当成 messages 口径，
 		// 影响 Token 统计的缓存口径归属。
-		a.metricsByKind[kind] = metrics.NewMetricsManagerWithPersistence(
+		manager := metrics.NewMetricsManagerWithPersistence(
 			a.envCfg.MetricsWindowSize, a.envCfg.MetricsFailureThreshold, a.metricsStore, string(kind))
+		// Key 级滑动窗口熔断同样受管理台“熔断机制”开关控制，按入口协议读取。
+		protocol := string(kind)
+		manager.SetCircuitEnabledProvider(func() bool {
+			return a.cfgManager.GetCircuitBreakerEnabledForProtocol(protocol)
+		})
+		a.metricsByKind[kind] = manager
 	}
 
 	traceAffinityManager := session.NewTraceAffinityManager()
@@ -185,10 +204,12 @@ func (a *app) initScheduling() error {
 		a.metricsByKind[scheduler.ChannelKindMessages].GetWindowSize())
 
 	// 渠道级三态熔断器以 circuit.DefaultConfig() 为唯一默认来源，不从旧 CIRCUIT_* 环境变量读取。
+	// 是否启用按入口协议读取管理台开关，关闭后不再依据健康度剔除渠道。
 	circuitConfig := circuit.DefaultConfig()
 	circuitManager := circuit.NewManager(circuitConfig, true)
+	circuitManager.SetEnabledProvider(a.cfgManager.GetCircuitBreakerEnabledForProtocol)
 	a.channelScheduler.SetCircuitManager(circuitManager)
-	logInitf(a.envCfg, "[Circuit-Init] 渠道级熔断已启用 (连续失败阈值: %d, 错误率: %.0f%%, 最小样本: %d, 冷却: %ds, 半开成功阈值: %d)",
+	logInitf(a.envCfg, "[Circuit-Init] 渠道级熔断已注册 (连续失败阈值: %d, 错误率: %.0f%%, 最小样本: %d, 冷却: %ds, 半开成功阈值: %d)",
 		circuitConfig.FailureThreshold, circuitConfig.ErrorRateThreshold*100, circuitConfig.MinRequests,
 		int(circuitConfig.Cooldown/time.Second), circuitConfig.SuccessThreshold)
 

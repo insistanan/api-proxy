@@ -331,6 +331,9 @@ func (m *MetricsManager) RecordRequestEnd(baseURL, apiKey string, channelIndex i
 
 // isKeyCircuitBroken 判断 Key 是否达到熔断条件（内部方法，调用前需持有锁）
 func (m *MetricsManager) isKeyCircuitBroken(metrics *KeyMetrics) bool {
+	if !m.circuitEnabledLocked() {
+		return false
+	}
 	// 最小请求数保护：至少 max(3, windowSize/2) 次请求才判断熔断
 	minRequests := max(3, m.windowSize/2)
 	if len(metrics.recentResults) < minRequests {

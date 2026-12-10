@@ -105,8 +105,9 @@ func (cm *ConfigManager) applyConfigDataLocked(data []byte) (published bool, err
 // createDefaultConfig 创建默认配置
 func (cm *ConfigManager) createDefaultConfig() error {
 	defaultConfig := Config{
-		FuzzyModeEnabled: true,
-		Insights:         DefaultInsightsSettings(),
+		FuzzyModeEnabled:      true,
+		CircuitBreakerEnabled: true,
+		Insights:              DefaultInsightsSettings(),
 		Settings: SettingsConfig{
 			ContentSafety: DefaultContentSafetyConfig(),
 			Disguise:      DisguiseSettings{AutoUpdateFromRegistry: true},

@@ -7,6 +7,7 @@
     </template>
 
     <div class="space-y-5">
+      <p class="text-xs text-muted-foreground">测试由后台执行，关闭弹窗或切换页面后仍会继续；重新打开可查看进度与结果。</p>
       <div v-if="availableModes.length > 1" class="grid grid-cols-2 gap-1 rounded-control bg-muted/70 p-1 sm:grid-flow-col sm:auto-cols-fr sm:grid-cols-none" role="group" aria-label="测试方式">
         <button
           v-for="mode in availableModes"
@@ -80,6 +81,8 @@
         :model="selectedModel"
         :effort="selectedThinking"
         @busy="reasoningBusy = $event"
+        @background="close"
+        @target="restoreTestTarget"
       />
 
       <CapabilityProbePanel
@@ -90,6 +93,8 @@
         :model="selectedModel"
         :effort="selectedThinking"
         @busy="capabilityBusy = $event"
+        @background="close"
+        @target="restoreTestTarget"
       />
 
       <template v-else>
@@ -119,8 +124,10 @@
       </template>
     </div>
     <template v-if="testMode === 'message'" #actions>
+      <UiButton v-if="messageJobs.running.value" variant="outlined" @click="messageJobs.stop">停止</UiButton>
+      <UiButton v-if="isSending" variant="tonal" @click="close">后台运行</UiButton>
       <UiButton v-if="!isSpecialTest" variant="outlined" prepend-icon="mdi-speedometer" :disabled="!channel?.id || !selectedModel?.trim() || isSending" @click="sendSpeedTest">延迟与速度</UiButton>
-      <UiButton color="primary" prepend-icon="mdi-send" :disabled="!canSend" :loading="isSending" @click="sendTest">发送测试</UiButton>
+      <UiButton color="primary" prepend-icon="mdi-send" :disabled="!canSend" :loading="isSending" @click="sendTest()">发送测试</UiButton>
     </template>
   </AppDialog>
 </template>
@@ -133,9 +140,10 @@ import UiIcon from '@/shared/ui/icon/Icon.vue'
 import UiSelect from '@/shared/ui/select/Select.vue'
 import { ref, computed, watch, onUnmounted } from 'vue'
 import SpecialTestResultView from '@/features/channels/components/dashboard/SpecialTestResult.vue'
-import { specialTestDefaults, defaultDecisionQuestion, defaultDecisionCriteria, type SpecialTestResult } from '@/features/channels/services/channel-special-test'
+import { specialTestDefaults, defaultDecisionQuestion, defaultDecisionCriteria, parseSpecialTestResult, type SpecialTestResult } from '@/features/channels/services/channel-special-test'
 import type { Channel } from '@/types'
-import { testChannelWithModel } from '@/features/channels/services/channel-test'
+import { prepareQuickTestInput } from '@/features/channels/services/quick-tests'
+import { useQuickTestTask } from '@/features/channels/composables/useQuickTestTask'
 import { channelsApi } from '@/features/channels/services/channels'
 
 import type { ApiTab } from '@/features/channels/services/channel-api'
@@ -194,13 +202,37 @@ const isSpecialTest = computed(() => ['images', 'embeddings', 'decisions'].inclu
 const inputLabel = computed(() => props.apiType === 'images' ? '生图提示词' : props.apiType === 'embeddings' ? '待向量化文本（每行一条）' : props.apiType === 'decisions' ? '决策输入 state（JSON 对象）' : '测试消息')
 const inputPlaceholder = computed(() => props.apiType === 'images' ? '描述要生成的画面…' : props.apiType === 'embeddings' ? '输入一条或多条文本…' : props.apiType === 'decisions' ? '{ "message": "待判断的内容" }' : '输入测试消息…')
 const inputHint = computed(() => props.apiType === 'images' ? '生成一张图片，完成后可直接预览并点击放大。' : props.apiType === 'embeddings' ? '每行生成一条浮点向量，展示维度、分量与前两条文本的余弦相似度。' : '使用 state 与具名 questions 发送原生选择题，返回所选标签。')
-let testController: AbortController | undefined
-let testRevision = 0
-const isSending = ref(false)
 const responseText = ref('')
 const responseError = ref<string | null>(null)
 const telemetry = ref<Telemetry | null>(null)
 let modelLoadRequestId = 0
+const messageJobs = useQuickTestTask(() => props.channel?.id, () => props.apiType, 'message', () => isOpen.value && testMode.value === 'message')
+const isSending = computed(() => messageJobs.busy.value)
+let restoredTaskId = ''
+watch([messageJobs.task, messageJobs.error], ([task, error]) => {
+  responseError.value = error || task?.error || null
+  if (!task) return
+  const input = task.plan.inputs[0]
+  const view = input?.view as { message: string; decisionQuestion: string; decisionCriteria: string } | undefined
+  if (task.id !== restoredTaskId || selectedModel.value !== task.plan.model) {
+    restoredTaskId = task.id
+    selectedModel.value = task.plan.model
+    selectedThinking.value = input?.effort ?? ''
+    if (view) {
+      testMessage.value = view.message
+      decisionQuestion.value = view.decisionQuestion
+      decisionOptions.value = view.decisionCriteria
+    }
+  }
+  const result = task.results[0]
+  responseText.value = result?.text ?? ''
+  telemetry.value = result?.status === 'running' ? null : result?.telemetry ?? null
+  if (result?.status === 'error' || result?.status === 'cancelled') responseError.value = result.detail
+  if (result?.raw) {
+    try { specialResult.value = parseSpecialTestResult(task.plan.protocol, result.raw, view) }
+    catch (cause) { responseError.value = cause instanceof Error ? cause.message : String(cause) }
+  }
+})
 
 const thinkingOptions = computed(() => [
   { title: '使用模型默认值', value: '' },
@@ -218,6 +250,11 @@ const canSend = computed(() => {
 const close = () => {
   modelLoadRequestId++
   isOpen.value = false
+}
+
+function restoreTestTarget(target: { model: string; effort: string }) {
+  selectedModel.value = target.model
+  selectedThinking.value = target.effort
 }
 
 function restoreFingerprintTarget(target: FingerprintTask['target']) {
@@ -282,55 +319,33 @@ const loadModels = async () => {
   }
 }
 
-const sendTest = async () => {
-  if (!canSend.value || !props.channel) return
-
-  const revision = ++testRevision
-  testController = new AbortController()
-  isSending.value = true
+const sendTest = async (kind: 'message' | 'speed' = 'message') => {
+  if (!canSend.value || !props.channel || !selectedModel.value) return
   responseText.value = ''
   specialResult.value = null
   responseError.value = null
   telemetry.value = null
-
   try {
-    await testChannelWithModel(
-      props.apiType,
-      props.channel.id!,
-      selectedModel.value || undefined,
-      testMessage.value.trim(),
-      (chunk: string) => {
-        if (revision === testRevision) responseText.value += chunk
-      },
-      {
-        purpose: 'quick_test',
-        channelIndex: props.channel.index,
-        thinking: selectedThinking.value,
-        signal: testController.signal,
-        decisionQuestion: decisionQuestion.value,
-        decisionCriteria: decisionOptions.value,
-        onTelemetry: isSpecialTest.value ? undefined : value => { if (revision === testRevision) telemetry.value = value },
-        onResult: result => { if (revision === testRevision) specialResult.value = result }
-      }
-    )
-  } catch (error) {
-    if (revision === testRevision) responseError.value = error instanceof Error ? error.message : '测试失败'
-  } finally {
-    if (revision === testRevision) isSending.value = false
+    const input = prepareQuickTestInput(props.apiType, selectedModel.value, testMessage.value.trim(), {
+      kind, effort: selectedThinking.value,
+      decisionQuestion: decisionQuestion.value, decisionCriteria: decisionOptions.value,
+      view: { message: testMessage.value, decisionQuestion: decisionQuestion.value, decisionCriteria: decisionOptions.value }
+    })
+    await messageJobs.start(selectedModel.value, [input])
+  } catch (cause) {
+    responseError.value = cause instanceof Error ? cause.message : String(cause)
   }
 }
 
 function sendSpeedTest() {
   // 使用足够长的输出，避免单句回答只落在一个流事件中而无法测量生成速度。
   testMessage.value = '请从 1 数到 200，按顺序输出每个整数，以空格分隔，不要省略、解释或使用代码块。'
-  void sendTest()
+  void sendTest('speed')
 }
 
 // 监听弹窗打开或渠道切换，自动加载对应渠道的模型。
 watch([() => props.modelValue, () => props.channel?.id, () => props.apiType], ([newVal, channelId], [, previousChannelId]) => {
-  testRevision++
-  testController?.abort()
-  isSending.value = false
+  restoredTaskId = ''
   specialResult.value = null
   telemetry.value = null
   if (newVal && props.channel) {
@@ -358,5 +373,5 @@ watch([() => props.modelValue, () => props.channel?.id, () => props.apiType], ([
     isLoadingModels.value = false
   }
 })
-onUnmounted(() => { testRevision++; modelLoadRequestId++; testController?.abort() })
+onUnmounted(() => { modelLoadRequestId++ })
 </script>

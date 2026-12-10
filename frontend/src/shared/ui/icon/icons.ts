@@ -116,6 +116,8 @@ import {
   mdiEyedropper,
   mdiShieldRefresh,
   mdiShieldOffOutline,
+  mdiFuse,
+  mdiFuseOff,
   mdiAlertCircleOutline,
   mdiChartTimelineVariant,
   mdiChartAreaspline,
@@ -274,6 +276,8 @@ export const iconMap: Record<string, string> = {
 
   'shield-refresh': mdiShieldRefresh,
   'shield-off-outline': mdiShieldOffOutline,
+  fuse: mdiFuse,
+  'fuse-off': mdiFuseOff,
   'shield-lock': mdiShieldLock,
   'shield-check': mdiShieldCheck,
   'eye-off': mdiEyeOff,

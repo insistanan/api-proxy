@@ -328,6 +328,14 @@ func (m *MetricsManager) ToResponseMultiURL(channelIndex int, baseURLs []string,
 
 	resp.KeyMetrics = keyResponses
 
+	// 熔断关闭时不再暴露历史熔断态，避免界面显示“已熔断”但调度照常放行。
+	if !m.circuitEnabledLocked() {
+		resp.CircuitBrokenAt = nil
+		for _, key := range keyResponses {
+			key.CircuitBroken = false
+		}
+	}
+
 	// 计算聚合的时间窗口统计（多 URL 版本）
 	resp.TimeWindows = m.calculateAggregatedTimeWindowsMultiURL(baseURLs, activeKeys, channelIndex)
 
