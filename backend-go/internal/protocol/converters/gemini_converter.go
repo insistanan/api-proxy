@@ -3,6 +3,7 @@ package converters
 import (
 	"strings"
 
+	"insistanan/api-proxy/internal/infra/conversion"
 	"insistanan/api-proxy/internal/protocol/contract"
 	"insistanan/api-proxy/internal/protocol/types"
 )
@@ -11,6 +12,12 @@ import (
 
 // GeminiToClaudeRequest 将 Gemini 请求转换为 Claude Messages API 格式
 func GeminiToClaudeRequest(geminiReq *types.GeminiRequest, model string) (map[string]interface{}, error) {
+	return GeminiToClaudeRequestWithSource(geminiReq, model, nil)
+}
+
+// GeminiToClaudeRequestWithSource 将 Gemini 请求转换为 Claude Messages API 格式，
+// 并让渠道的 max_tokens 覆盖参与思考预算计算。
+func GeminiToClaudeRequestWithSource(geminiReq *types.GeminiRequest, model string, source conversion.ConversionSource) (map[string]interface{}, error) {
 	if err := validateGeminiConversion(geminiReq, "claude"); err != nil {
 		return nil, err
 	}
@@ -22,7 +29,14 @@ func GeminiToClaudeRequest(geminiReq *types.GeminiRequest, model string) (map[st
 	if geminiReq.GenerationConfig != nil {
 		budget = geminiReq.GenerationConfig.MaxOutputTokens
 	}
-	budget, err := claudeOutputBudget(model, budget)
+	channelMaxTokens, err := claudeOutputBudgetFromSource(source)
+	if err != nil {
+		return nil, err
+	}
+	if channelMaxTokens > 0 {
+		budget = channelMaxTokens
+	}
+	budget, err = claudeOutputBudget(budget)
 	if err != nil {
 		return nil, err
 	}
@@ -45,9 +59,6 @@ func GeminiToClaudeRequest(geminiReq *types.GeminiRequest, model string) (map[st
 	// 3. 转换 generationConfig
 	if geminiReq.GenerationConfig != nil {
 		cfg := geminiReq.GenerationConfig
-		if cfg.MaxOutputTokens > 0 {
-			claudeReq["max_tokens"] = cfg.MaxOutputTokens
-		}
 		if cfg.Temperature != nil {
 			claudeReq["temperature"] = *cfg.Temperature
 		}
@@ -63,7 +74,7 @@ func GeminiToClaudeRequest(geminiReq *types.GeminiRequest, model string) (map[st
 		// 转换 thinkingConfig -> Claude thinking（type=enabled + budget_tokens）。
 		// 之前完全漏读 ThinkingConfig，导致 Gemini 入口转 Claude 上游时思考配置被静默丢弃。
 		if cfg.ThinkingConfig != nil {
-			reasoningCfg, err := ExtractReasoningFromGemini(cfg.ThinkingConfig, cfg.MaxOutputTokens)
+			reasoningCfg, err := ExtractReasoningFromGemini(cfg.ThinkingConfig, budget)
 			if err != nil {
 				return nil, err
 			}
@@ -147,7 +158,7 @@ func GeminiToOpenAIRequest(geminiReq *types.GeminiRequest, model string) (map[st
 	if geminiReq.GenerationConfig != nil {
 		cfg := geminiReq.GenerationConfig
 		if cfg.MaxOutputTokens > 0 {
-			openaiReq["max_tokens"] = cfg.MaxOutputTokens
+			openaiReq[ChatOutputTokenLimitField(model)] = cfg.MaxOutputTokens
 		}
 		if cfg.Temperature != nil {
 			openaiReq["temperature"] = *cfg.Temperature
@@ -179,12 +190,16 @@ func GeminiToOpenAIRequest(geminiReq *types.GeminiRequest, model string) (map[st
 		openaiTools := []map[string]interface{}{}
 		for _, tool := range geminiReq.Tools {
 			for _, fn := range tool.FunctionDeclarations {
+				parameters := fn.JSONSchema()
+				if parameters == nil {
+					parameters = emptyOpenAIChatToolParameters()
+				}
 				openaiTool := map[string]interface{}{
 					"type": "function",
 					"function": map[string]interface{}{
 						"name":        fn.Name,
 						"description": fn.Description,
-						"parameters":  fn.JSONSchema(),
+						"parameters":  parameters,
 					},
 				}
 				openaiTools = append(openaiTools, openaiTool)

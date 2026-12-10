@@ -37,7 +37,14 @@ func (c *ClaudeConverter) ToProviderRequest(sess *types.Session, req *types.Resp
 	if effectiveMaxTokens <= 0 {
 		effectiveMaxTokens = req.MaxTokens
 	}
-	effectiveMaxTokens, err = claudeOutputBudget(req.Model, effectiveMaxTokens)
+	channelMaxTokens, err := claudeOutputBudgetFromSource(c.Upstream)
+	if err != nil {
+		return nil, err
+	}
+	if channelMaxTokens > 0 {
+		effectiveMaxTokens = channelMaxTokens
+	}
+	effectiveMaxTokens, err = claudeOutputBudget(effectiveMaxTokens)
 	if err != nil {
 		return nil, err
 	}

@@ -130,3 +130,53 @@ func TestSelection_ExplicitTargetsShareCircuitAdmission(t *testing.T) {
 		})
 	}
 }
+
+func TestSelection_AllChannelsOpenTriggersFallbackProbe(t *testing.T) {
+	sch, cleanup := createTestScheduler(t, config.Config{
+		Upstream: []config.UpstreamConfig{
+			{UpstreamIdentity: config.UpstreamIdentity{ID: "ch0", Name: "ch0", BaseURL: "https://ch0.example", APIKeys: []string{"k0"}}, UpstreamScheduling: config.UpstreamScheduling{Status: "active", Priority: 1}},
+			{UpstreamIdentity: config.UpstreamIdentity{ID: "ch1", Name: "ch1", BaseURL: "https://ch1.example", APIKeys: []string{"k1"}}, UpstreamScheduling: config.UpstreamScheduling{Status: "active", Priority: 2}},
+		},
+	})
+	t.Cleanup(cleanup)
+
+	synctest.Test(t, func(t *testing.T) {
+		manager := circuit.NewManager(circuit.Config{
+			FailureThreshold:   1,
+			MinRequests:        1,
+			Cooldown:           time.Minute,
+			SuccessThreshold:   1,
+			FailureMergeWindow: -1,
+		}, true)
+		sch.SetCircuitManager(manager)
+
+		// ch0 先熔断，10s 后 ch1 再熔断；ch0 剩余冷却更短。
+		manager.RecordFailure("messages", 0)
+		time.Sleep(10 * time.Second)
+		manager.RecordFailure("messages", 1)
+
+		// 第一次选渠：应选中剩余冷却更短的 ch0 作为兜底探测。
+		first, err := sch.SelectChannel(context.Background(), "", nil, ChannelKindMessages, "model")
+		require.NoError(t, err)
+		require.Equal(t, 0, first.ChannelIndex)
+		require.Equal(t, "circuit_fallback_probe", first.Reason)
+
+		// ch0 探测在途期间，第二次选渠应落到 ch1 兜底探测。
+		second, err := sch.SelectChannel(context.Background(), "", nil, ChannelKindMessages, "model")
+		require.NoError(t, err)
+		require.Equal(t, 1, second.ChannelIndex)
+		require.Equal(t, "circuit_fallback_probe", second.Reason)
+
+		// 两个渠道探测名额均被占用时，第三次应拒绝。
+		_, err = sch.SelectChannel(context.Background(), "", nil, ChannelKindMessages, "model")
+		require.Error(t, err)
+
+		// 首个兜底探测成功并释放后，ch0 应恢复 Closed。
+		first.Permit.RecordHealthSuccess()
+		first.Permit.Release()
+		second.Permit.RecordHealthNeutral()
+		second.Permit.Release()
+		require.Equal(t, circuit.StateClosed, manager.SnapshotEntry("messages", 0).State)
+		require.Equal(t, circuit.StateOpen, manager.SnapshotEntry("messages", 1).State)
+	})
+}

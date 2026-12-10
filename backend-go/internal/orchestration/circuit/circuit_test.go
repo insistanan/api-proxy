@@ -6,7 +6,7 @@ import (
 )
 
 func TestBreakerOpensOnConsecutiveFailures(t *testing.T) {
-	b := NewBreaker(Config{FailureThreshold: 4})
+	b := NewBreaker(Config{FailureThreshold: 4, FailureMergeWindow: -1})
 	for i := 0; i < 3; i++ {
 		if got := b.Allow(); !got.Allowed {
 			t.Fatalf("未达阈值前被拒绝: %+v", got)
@@ -39,7 +39,9 @@ func TestBreakerOpensOnConsecutiveFailures(t *testing.T) {
 
 func TestBreakerOpensOnErrorRate(t *testing.T) {
 	// 错误率阈值 0.6 且需至少 10 次请求：9 次请求 5 失败不触发，第 10 次请求失败后 6/10 触发。
-	b := NewBreaker(DefaultConfig())
+	cfg := DefaultConfig()
+	cfg.FailureMergeWindow = -1
+	b := NewBreaker(cfg)
 	for i := 0; i < 4; i++ {
 		b.Allow()
 		b.RecordSuccess()
@@ -153,5 +155,119 @@ func TestManagerIsolatesChannelsAndReset(t *testing.T) {
 	}
 	if missing := m.SnapshotForKind("responses"); missing == nil || len(missing) != 0 {
 		t.Fatalf("无记录的协议应返回空列表: %#v", missing)
+	}
+}
+
+func TestBreakerFailureMergeWindow(t *testing.T) {
+	b := NewBreaker(Config{
+		FailureThreshold:   2,
+		FailureMergeWindow: 30 * time.Millisecond,
+	})
+	// 窗口内的突发连续失败合并为 1 次，不应触发 2 次阈值。
+	b.RecordFailure()
+	b.RecordFailure()
+	b.RecordFailure()
+	if snap := b.Snapshot(); snap.State != StateClosed || snap.ConsecutiveFailures != 1 {
+		t.Fatalf("窗口内连续失败应合并为 1 次且保持 Closed: %+v", snap)
+	}
+
+	// 超过合并窗口后的下一次失败，应计为第 2 次并触发熔断。
+	time.Sleep(35 * time.Millisecond)
+	b.RecordFailure()
+	if snap := b.Snapshot(); snap.State != StateOpen {
+		t.Fatalf("超过合并窗口后的第 2 次失败应触发 Open: %+v", snap)
+	}
+}
+
+func TestBreakerProgressiveCooldown(t *testing.T) {
+	b := NewBreaker(Config{
+		FailureThreshold:   1,
+		Cooldown:           20 * time.Millisecond,
+		MaxCooldown:        50 * time.Millisecond,
+		SuccessThreshold:   1,
+		FailureMergeWindow: -1,
+	})
+	// 首次熔断：冷却 20ms
+	b.RecordFailure()
+	if b.currentCooldown != 20*time.Millisecond {
+		t.Fatalf("首次冷却应为 20ms，实际 %v", b.currentCooldown)
+	}
+
+	// 等待到期转 HalfOpen，探测失败 -> 翻倍为 40ms
+	time.Sleep(25 * time.Millisecond)
+	if res := b.Allow(); !res.Allowed || res.State != StateHalfOpen {
+		t.Fatalf("冷却到期应进入 HalfOpen 并放行探测: %+v", res)
+	}
+	b.RecordFailure()
+	if b.currentCooldown != 40*time.Millisecond {
+		t.Fatalf("首次探测失败后冷却应翻倍为 40ms，实际 %v", b.currentCooldown)
+	}
+
+	// 25ms 内不应转 HalfOpen（冷却已变为 40ms）
+	time.Sleep(25 * time.Millisecond)
+	if res := b.Allow(); res.Allowed {
+		t.Fatalf("40ms 冷却未到期不应放行: %+v", res)
+	}
+
+	// 再等 20ms 到期后探测再次失败 -> 翻倍受限于 MaxCooldown=50ms
+	time.Sleep(20 * time.Millisecond)
+	if res := b.Allow(); !res.Allowed || res.State != StateHalfOpen {
+		t.Fatalf("40ms 冷却到期应进入 HalfOpen: %+v", res)
+	}
+	b.RecordFailure()
+	if b.currentCooldown != 50*time.Millisecond {
+		t.Fatalf("二次探测失败后冷却应封顶 50ms，实际 %v", b.currentCooldown)
+	}
+
+	// 等 55ms 到期后探测成功 -> 恢复 Closed 并重置 currentCooldown 为 20ms
+	time.Sleep(55 * time.Millisecond)
+	if res := b.Allow(); !res.Allowed || res.State != StateHalfOpen {
+		t.Fatalf("50ms 冷却到期应进入 HalfOpen: %+v", res)
+	}
+	b.RecordSuccess()
+	if snap := b.Snapshot(); snap.State != StateClosed {
+		t.Fatalf("探测成功后应恢复 Closed: %+v", snap)
+	}
+	if b.currentCooldown != 20*time.Millisecond {
+		t.Fatalf("恢复后冷却应重置为 20ms，实际 %v", b.currentCooldown)
+	}
+}
+
+func TestBreakerAllowFallbackProbe(t *testing.T) {
+	b := NewBreaker(Config{
+		FailureThreshold:   1,
+		Cooldown:           10 * time.Second,
+		SuccessThreshold:   1,
+		FailureMergeWindow: -1,
+	})
+	b.RecordFailure()
+	if res := b.Allow(); res.Allowed {
+		t.Fatalf("Open 冷却期内普通 Allow 应拒绝: %+v", res)
+	}
+
+	// 兜底探测应放行至多 1 个并发探测
+	probe1 := b.AllowFallbackProbe()
+	if !probe1.Allowed || !probe1.Probe {
+		t.Fatalf("首个兜底探测应被放行: %+v", probe1)
+	}
+	probe2 := b.AllowFallbackProbe()
+	if probe2.Allowed {
+		t.Fatalf("已有在途兜底探测时第二个应被拒绝: %+v", probe2)
+	}
+
+	// 兜底探测失败：释放名额但不重置/延长状态，仍为 Open
+	b.RecordFailureGeneration(probe1.Generation)
+	if snap := b.Snapshot(); snap.State != StateOpen || snap.HalfOpenInFlight != 0 {
+		t.Fatalf("兜底探测失败后应保持 Open 且释放名额: %+v", snap)
+	}
+
+	// 再次发起兜底探测并成功 -> 熔断恢复 Closed
+	probe3 := b.AllowFallbackProbe()
+	if !probe3.Allowed || !probe3.Probe {
+		t.Fatalf("释放名额后应允许新的兜底探测: %+v", probe3)
+	}
+	b.RecordSuccessGeneration(probe3.Generation)
+	if snap := b.Snapshot(); snap.State != StateClosed {
+		t.Fatalf("兜底探测成功后应恢复 Closed: %+v", snap)
 	}
 }

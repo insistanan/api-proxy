@@ -31,8 +31,10 @@ type Config struct {
 	FailureThreshold   int           // 连续失败多少次转 Open
 	ErrorRateThreshold float64       // 错误率阈值（0-1）
 	MinRequests        int           // 计算错误率前的最小累计请求数
-	Cooldown           time.Duration // Open 冷却时长，到期后转 HalfOpen
+	Cooldown           time.Duration // 首次 Open 冷却时长，到期后转 HalfOpen
+	MaxCooldown        time.Duration // 渐进式冷却上限（HalfOpen 探测连续失败时指数退避至此上限）
 	SuccessThreshold   int           // HalfOpen 连续成功多少次转 Closed
+	FailureMergeWindow time.Duration // 连续失败合并窗口（窗口内的突发连续失败合并为 1 次；<0 禁用）
 }
 
 // DefaultConfig 返回默认配置。
@@ -41,8 +43,10 @@ func DefaultConfig() Config {
 		FailureThreshold:   4,
 		ErrorRateThreshold: 0.6,
 		MinRequests:        10,
-		Cooldown:           60 * time.Second,
+		Cooldown:           15 * time.Second,
+		MaxCooldown:        120 * time.Second,
 		SuccessThreshold:   2,
+		FailureMergeWindow: 2 * time.Second,
 	}
 }
 
@@ -60,8 +64,18 @@ func (c Config) withDefaults() Config {
 	if c.Cooldown <= 0 {
 		c.Cooldown = defaults.Cooldown
 	}
+	if c.MaxCooldown <= 0 {
+		if c.Cooldown > defaults.MaxCooldown {
+			c.MaxCooldown = c.Cooldown
+		} else {
+			c.MaxCooldown = defaults.MaxCooldown
+		}
+	}
 	if c.SuccessThreshold <= 0 {
 		c.SuccessThreshold = defaults.SuccessThreshold
+	}
+	if c.FailureMergeWindow == 0 {
+		c.FailureMergeWindow = defaults.FailureMergeWindow
 	}
 	return c
 }
@@ -78,7 +92,9 @@ type Breaker struct {
 	totalRequests        int
 	failedRequests       int
 	lastOpenedAt         time.Time
-	halfOpenInFlight     int // HalfOpen 状态下在途探测请求数
+	lastFailureAt        time.Time     // 上一次失败发生的时间（用于失败合并窗口）
+	currentCooldown      time.Duration // 当前冷却时长（渐进式退避）
+	halfOpenInFlight     int           // HalfOpen 状态下在途探测请求数
 
 	// generation 状态代次：Reset / 重新 Open→HalfOpen 时递增。
 	// Allow 占用探测名额时返回当时的代次；记账携带代次且不匹配时忽略，
@@ -88,9 +104,11 @@ type Breaker struct {
 
 // NewBreaker 创建熔断器。config 零值字段回落默认值。
 func NewBreaker(config Config) *Breaker {
+	cfg := config.withDefaults()
 	return &Breaker{
-		config: config.withDefaults(),
-		state:  StateClosed,
+		config:          cfg,
+		state:           StateClosed,
+		currentCooldown: cfg.Cooldown,
 	}
 }
 
@@ -128,6 +146,46 @@ func (b *Breaker) Allow() AllowResult {
 	default:
 		return AllowResult{Allowed: true, State: b.state, Generation: b.generation}
 	}
+}
+
+// AllowFallbackProbe 在所有渠道均处于 Open 状态时用于兜底探测：
+// 即使仍在冷却期内也放行至多 1 个在途探测请求，避免局部网络恢复后所有请求持续被直接拒绝。
+func (b *Breaker) AllowFallbackProbe() AllowResult {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	b.lazyTransitionLocked(time.Now())
+
+	switch b.state {
+	case StateOpen, StateHalfOpen:
+		if b.halfOpenInFlight >= 1 {
+			return AllowResult{Allowed: false, State: b.state, Generation: b.generation}
+		}
+		b.halfOpenInFlight++
+		return AllowResult{Allowed: true, Probe: true, State: b.state, Generation: b.generation}
+	default:
+		return AllowResult{Allowed: true, State: b.state, Generation: b.generation}
+	}
+}
+
+// RemainingCooldown 返回当前剩余冷却时间；非 Open 状态或已到期返回 0。
+func (b *Breaker) RemainingCooldown() time.Duration {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	b.lazyTransitionLocked(time.Now())
+	if b.state != StateOpen {
+		return 0
+	}
+	cooldown := b.currentCooldown
+	if cooldown <= 0 {
+		cooldown = b.config.Cooldown
+	}
+	rem := cooldown - time.Since(b.lastOpenedAt)
+	if rem < 0 {
+		return 0
+	}
+	return rem
 }
 
 // Peek 预判是否放行，但不占用 HalfOpen 探测名额（选渠候选过滤用）。
@@ -251,7 +309,11 @@ func (b *Breaker) Snapshot() Snapshot {
 		snap.LastOpenedAt = b.lastOpenedAt.Format(time.RFC3339)
 	}
 	if b.state == StateOpen {
-		remaining := b.config.Cooldown - time.Since(b.lastOpenedAt)
+		cooldown := b.currentCooldown
+		if cooldown <= 0 {
+			cooldown = b.config.Cooldown
+		}
+		remaining := cooldown - time.Since(b.lastOpenedAt)
 		if remaining < 0 {
 			remaining = 0
 		}
@@ -267,17 +329,22 @@ func (b *Breaker) lazyTransitionLocked(now time.Time) {
 	if b.state != StateOpen {
 		return
 	}
-	if now.Sub(b.lastOpenedAt) < b.config.Cooldown {
+	cooldown := b.currentCooldown
+	if cooldown <= 0 {
+		cooldown = b.config.Cooldown
+	}
+	if now.Sub(b.lastOpenedAt) < cooldown {
 		return
 	}
 	b.state = StateHalfOpen
 	b.consecutiveSuccesses = 0
+	b.halfOpenInFlight = 0
 	b.generation++ // 新一轮探测开始：上一轮迟到结果不再作用于本轮
 	log.Printf("[Circuit-Probe] 熔断冷却到期，进入半开状态（探测限额: 1）")
 }
 
 func (b *Breaker) recordSuccessLocked(now time.Time) {
-	releaseProbe := b.state == StateHalfOpen && b.halfOpenInFlight > 0
+	releaseProbe := (b.state == StateHalfOpen || b.state == StateOpen) && b.halfOpenInFlight > 0
 	if releaseProbe {
 		b.halfOpenInFlight--
 	}
@@ -285,33 +352,52 @@ func (b *Breaker) recordSuccessLocked(now time.Time) {
 	switch b.state {
 	case StateHalfOpen:
 		b.consecutiveFailures = 0
+		b.lastFailureAt = time.Time{}
 		b.consecutiveSuccesses++
 		if b.consecutiveSuccesses >= b.config.SuccessThreshold {
 			b.resetLocked()
 			log.Printf("[Circuit-Close] 半开探测连续成功 %d 次，熔断恢复", b.config.SuccessThreshold)
 		}
 	case StateOpen:
-		// 冷却期内到达的成功回报（竞态窗口）：仅释放名额，不改变状态。
+		// 若是兜底探测在冷却期内成功，推进到 HalfOpen（或直接恢复 Closed）。
+		if releaseProbe {
+			b.state = StateHalfOpen
+			b.consecutiveFailures = 0
+			b.lastFailureAt = time.Time{}
+			b.consecutiveSuccesses = 1
+			if b.consecutiveSuccesses >= b.config.SuccessThreshold {
+				b.resetLocked()
+				log.Printf("[Circuit-Close] 兜底探测成功，熔断恢复")
+			} else {
+				log.Printf("[Circuit-Probe] 兜底探测成功，进入半开状态")
+			}
+		}
 	default:
 		b.consecutiveFailures = 0
+		b.lastFailureAt = time.Time{}
 		b.totalRequests++
 	}
 }
 
 func (b *Breaker) recordFailureLocked(now time.Time) {
-	releaseProbe := b.state == StateHalfOpen && b.halfOpenInFlight > 0
+	releaseProbe := (b.state == StateHalfOpen || b.state == StateOpen) && b.halfOpenInFlight > 0
 	if releaseProbe {
 		b.halfOpenInFlight--
 	}
 
 	switch b.state {
 	case StateHalfOpen:
-		// 探测失败立即回 Open 重新计时。
+		// 探测失败立即回 Open 重新计时，并应用渐进式退避。
 		b.tripOpenLocked(now)
-		log.Printf("[Circuit-Open] 半开探测失败，重新熔断并重置冷却计时")
+		log.Printf("[Circuit-Open] 半开探测失败，重新熔断并重置冷却计时（冷却: %v）", b.currentCooldown)
 	case StateOpen:
-		// 冷却期内的失败回报：忽略。
+		// 冷却期内的失败回报（含兜底探测失败）：忽略，不重复延长冷却。
 	default:
+		// 失败合并窗口：短时间内的突发连续失败合并为 1 次，防止单次网络抖动瞬时打满阈值。
+		if b.config.FailureMergeWindow > 0 && !b.lastFailureAt.IsZero() && now.Sub(b.lastFailureAt) < b.config.FailureMergeWindow {
+			return
+		}
+		b.lastFailureAt = now
 		b.totalRequests++
 		b.failedRequests++
 		b.consecutiveFailures++
@@ -319,26 +405,38 @@ func (b *Breaker) recordFailureLocked(now time.Time) {
 
 		if b.consecutiveFailures >= b.config.FailureThreshold {
 			b.tripOpenLocked(now)
-			log.Printf("[Circuit-Open] 连续失败 %d 次触发熔断", b.consecutiveFailures)
+			log.Printf("[Circuit-Open] 连续失败 %d 次触发熔断（冷却: %v）", b.consecutiveFailures, b.currentCooldown)
 			return
 		}
 		if b.totalRequests >= b.config.MinRequests {
 			errorRate := float64(b.failedRequests) / float64(b.totalRequests)
 			if errorRate >= b.config.ErrorRateThreshold {
 				b.tripOpenLocked(now)
-				log.Printf("[Circuit-Open] 错误率 %.0f%%（%d/%d）触发熔断", errorRate*100, b.failedRequests, b.totalRequests)
+				log.Printf("[Circuit-Open] 错误率 %.0f%%（%d/%d）触发熔断（冷却: %v）", errorRate*100, b.failedRequests, b.totalRequests, b.currentCooldown)
 			}
 		}
 	}
 }
 
 func (b *Breaker) recordNeutralLocked() {
-	if b.state == StateHalfOpen && b.halfOpenInFlight > 0 {
+	if (b.state == StateHalfOpen || b.state == StateOpen) && b.halfOpenInFlight > 0 {
 		b.halfOpenInFlight--
 	}
 }
 
 func (b *Breaker) tripOpenLocked(now time.Time) {
+	if b.state == StateHalfOpen {
+		next := b.currentCooldown * 2
+		if next <= 0 {
+			next = b.config.Cooldown * 2
+		}
+		if b.config.MaxCooldown > 0 && next > b.config.MaxCooldown {
+			next = b.config.MaxCooldown
+		}
+		b.currentCooldown = next
+	} else {
+		b.currentCooldown = b.config.Cooldown
+	}
 	b.state = StateOpen
 	b.lastOpenedAt = now
 	b.halfOpenInFlight = 0
@@ -353,6 +451,8 @@ func (b *Breaker) resetLocked() {
 	b.totalRequests = 0
 	b.failedRequests = 0
 	b.lastOpenedAt = time.Time{}
+	b.lastFailureAt = time.Time{}
+	b.currentCooldown = b.config.Cooldown
 	b.halfOpenInFlight = 0
 	b.generation++ // 手动重置：旧请求的迟到结果不得归还新探测的名额
 }
@@ -400,6 +500,28 @@ func (m *Manager) Allow(kind string, channelIndex int) AllowResult {
 	breaker := m.getOrCreateLocked(kind, channelIndex)
 	m.mu.Unlock()
 	return breaker.Allow()
+}
+
+// AllowFallbackProbe 在所有渠道均处于 Open 状态时用于兜底探测。
+func (m *Manager) AllowFallbackProbe(kind string, channelIndex int) AllowResult {
+	if !m.enabled {
+		return AllowResult{Allowed: true, State: StateClosed}
+	}
+	m.mu.Lock()
+	breaker := m.getOrCreateLocked(kind, channelIndex)
+	m.mu.Unlock()
+	return breaker.AllowFallbackProbe()
+}
+
+// RemainingCooldown 返回指定渠道的剩余冷却时间。
+func (m *Manager) RemainingCooldown(kind string, channelIndex int) time.Duration {
+	if !m.enabled {
+		return 0
+	}
+	m.mu.Lock()
+	breaker := m.getOrCreateLocked(kind, channelIndex)
+	m.mu.Unlock()
+	return breaker.RemainingCooldown()
 }
 
 // Peek 预判某渠道是否放行，但不占用 HalfOpen 探测名额（选渠候选过滤用）。

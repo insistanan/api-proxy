@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"log"
+	"time"
 
 	"insistanan/api-proxy/internal/orchestration/circuit"
 )
@@ -34,6 +35,29 @@ func (s *ChannelScheduler) CircuitAllow(kind ChannelKind, channelIndex int, chan
 	snap := manager.SnapshotEntry(string(kind), channelIndex)
 	log.Printf("[%s-Circuit] 跳过熔断中的渠道: [%d] %s (冷却剩余: %ds)", prefix, channelIndex, channelName, snap.CooldownRemainingSec)
 	return result
+}
+
+// CircuitAllowFallbackProbe 在所有渠道均处于 Open 状态时放行兜底探测请求。
+func (s *ChannelScheduler) CircuitAllowFallbackProbe(kind ChannelKind, channelIndex int, channelName string) circuit.AllowResult {
+	manager := s.CircuitManager()
+	if manager == nil {
+		return circuit.AllowResult{Allowed: true}
+	}
+	result := manager.AllowFallbackProbe(string(kind), channelIndex)
+	if result.Allowed && result.Probe {
+		prefix := kindSchedulerLogPrefix(kind)
+		log.Printf("[%s-Circuit-FallbackProbe] 所有渠道均处于熔断状态，放行兜底探测: [%d] %s", prefix, channelIndex, channelName)
+	}
+	return result
+}
+
+// circuitRemainingCooldown 返回指定渠道的剩余熔断冷却时间。
+func (s *ChannelScheduler) circuitRemainingCooldown(kind ChannelKind, channelIndex int) time.Duration {
+	manager := s.CircuitManager()
+	if manager == nil {
+		return 0
+	}
+	return manager.RemainingCooldown(string(kind), channelIndex)
 }
 
 // RecordCircuitSuccess / RecordCircuitFailure / RecordCircuitNeutral 渠道级熔断记账。

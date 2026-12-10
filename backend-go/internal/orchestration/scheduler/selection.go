@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"sort"
+	"time"
 
 	"insistanan/api-proxy/internal/dialogue/conversation"
 	"insistanan/api-proxy/internal/infra/config"
@@ -122,6 +123,14 @@ func (s *ChannelScheduler) selectChannel(ctx context.Context, conversationID str
 			if poolIndex > 0 {
 				log.Printf("[%s-GroupFallback] 前序分组已无可准入渠道，切换到分组 %s", kindSchedulerLogPrefix(kind), pool.Name)
 			}
+			return result, nil
+		}
+	}
+
+	// 所有未失败的活跃渠道均被熔断器挡在冷却期内时，放行 1 个兜底探测请求，
+	// 避免局部网络短暂恢复后全部渠道仍锁死在 Open 状态。
+	for _, pool := range poolRoute {
+		if result := s.selectFallbackProbeChannel(ctx, channelsByPool[pool.ID], excluded, kind); result != nil {
 			return result, nil
 		}
 	}
@@ -306,5 +315,59 @@ func (s *ChannelScheduler) selectFallbackChannel(
 		}
 	}
 
+	return nil
+}
+
+// selectFallbackProbeChannel 在分组内所有可用渠道均处于 Open 冷却期时，
+// 按剩余冷却时间最短优先（其次配置优先级、索引）挑选一个渠道放行兜底探测。
+func (s *ChannelScheduler) selectFallbackProbeChannel(
+	ctx context.Context,
+	activeChannels []ChannelInfo,
+	excluded map[int]bool,
+	kind ChannelKind,
+) *SelectionResult {
+	type probeCandidate struct {
+		ch        ChannelInfo
+		remaining time.Duration
+	}
+	var candidates []probeCandidate
+	for _, ch := range activeChannels {
+		if !canSelectChannel(ch, excluded) {
+			continue
+		}
+		candidates = append(candidates, probeCandidate{
+			ch:        ch,
+			remaining: s.circuitRemainingCooldown(kind, ch.Index),
+		})
+	}
+	if len(candidates) == 0 {
+		return nil
+	}
+	sort.SliceStable(candidates, func(i, j int) bool {
+		if candidates[i].remaining != candidates[j].remaining {
+			return candidates[i].remaining < candidates[j].remaining
+		}
+		if candidates[i].ch.Priority != candidates[j].ch.Priority {
+			return candidates[i].ch.Priority < candidates[j].ch.Priority
+		}
+		return candidates[i].ch.Index < candidates[j].ch.Index
+	})
+	for _, cand := range candidates {
+		if ctx != nil && ctx.Err() != nil {
+			return nil
+		}
+		result, err := s.reserveAndReturnFallbackProbe(&SelectionResult{
+			Upstream:     cand.ch.upstream,
+			ChannelIndex: cand.ch.Index,
+			Reason:       "circuit_fallback_probe",
+		}, kind)
+		if IsCandidateUnavailable(err) {
+			continue
+		}
+		if err != nil {
+			return nil
+		}
+		return result
+	}
 	return nil
 }

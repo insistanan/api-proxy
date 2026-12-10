@@ -55,6 +55,23 @@ func applyChannelExtraParams(editor *channelRequestEditor, upstream *conversion.
 	if err != nil {
 		return err
 	}
+	if upstream.ServiceType == "openai" || upstream.ServiceType == "chat" {
+		_, maxTokens := params["max_tokens"]
+		_, maxCompletion := params["max_completion_tokens"]
+		if maxTokens && maxCompletion {
+			return &conversion.OptionsError{Message: "Chat 渠道不能同时设置 max_tokens 和 max_completion_tokens"}
+		}
+		// 渠道明确选择预算字段时，移除转换器按模型生成的另一个互斥字段。
+		if maxTokens {
+			if err := editor.delete("max_completion_tokens"); err != nil {
+				return err
+			}
+		} else if maxCompletion {
+			if err := editor.delete("max_tokens"); err != nil {
+				return err
+			}
+		}
+	}
 	keys := make([]string, 0, len(params))
 	for key := range params {
 		keys = append(keys, key)

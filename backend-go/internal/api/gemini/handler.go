@@ -259,7 +259,7 @@ func buildProviderRequest(
 	switch upstream.ServiceType {
 	case "claude":
 		// Claude 上游：需要转换
-		claudeReq, err := converters.GeminiToClaudeRequest(geminiReq, mappedModel)
+		claudeReq, err := converters.GeminiToClaudeRequestWithSource(geminiReq, mappedModel, upstream)
 		if err != nil {
 			return nil, err
 		}

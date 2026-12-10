@@ -39,9 +39,10 @@ type allKeysRunner struct {
 
 // candidateOutcome 表示单次候选尝试之后的走向。
 type candidateOutcome struct {
-	result UpstreamAttemptResult
-	done   bool
-	retry  bool
+	result   UpstreamAttemptResult
+	done     bool
+	retry    bool
+	breakURL bool
 }
 
 func candidateDone(result UpstreamAttemptResult) candidateOutcome {
@@ -50,6 +51,10 @@ func candidateDone(result UpstreamAttemptResult) candidateOutcome {
 
 func candidateRetry() candidateOutcome {
 	return candidateOutcome{retry: true}
+}
+
+func candidateBreakURL() candidateOutcome {
+	return candidateOutcome{breakURL: true}
 }
 
 func (a UpstreamAttempt) tryWithAllKeys() UpstreamAttemptResult {
@@ -62,6 +67,11 @@ func (a UpstreamAttempt) tryWithAllKeys() UpstreamAttemptResult {
 	for urlIdx, urlResult := range runner.URLResults {
 		if result, done := runner.runURL(urlIdx, urlResult); done {
 			return result
+		}
+		if urlIdx < len(runner.URLResults)-1 {
+			if !sleepWithContextJitter(runner.Context.Request.Context(), 150*time.Millisecond, 200*time.Millisecond) {
+				return newUpstreamAttemptResult(true, "", 0, nil, nil, runner.Context.Request.Context().Err()).withHealth(channelHealthNeutral)
+			}
 		}
 	}
 	return runner.finishCandidates()
@@ -160,6 +170,14 @@ func (r *allKeysRunner) runURL(urlIdx int, urlResult urlhealth.Candidate) (Upstr
 		outcome := r.tryCandidate(currentBaseURL, urlResult.OriginalIdx, apiKey, attemptStart, retryState)
 		if outcome.done {
 			return outcome.result, true
+		}
+		if outcome.breakURL {
+			break
+		}
+		if attempt+1 < retryState.MaxRetries() {
+			if !sleepWithContextJitter(r.Context.Request.Context(), 100*time.Millisecond, 150*time.Millisecond) {
+				return newUpstreamAttemptResult(true, "", 0, nil, nil, r.Context.Request.Context().Err()).withHealth(channelHealthNeutral), true
+			}
 		}
 	}
 
@@ -330,6 +348,19 @@ func (r *allKeysRunner) handleSendError(err error, upstreamCopy *config.Upstream
 		log.Printf("[%s-Cancel] 请求已取消（SendRequest 阶段）", r.APIType)
 		// 客户端明确取消：中性结束，立即停止。
 		return candidateDone(newUpstreamAttemptResult(true, "", 0, nil, nil, err).withHealth(channelHealthNeutral))
+	}
+
+	if isTransportError(err) {
+		// BaseURL/网络传输层错误（DNS、连接拒绝、TLS 握手、超时等）：
+		// 换同 URL 下的其他 Key 无法恢复，直接跳过该 BaseURL 剩余 Key，且不污染单个 Key 指标。
+		lifecycle.finalizeFailed()
+		if r.MarkURLFailure != nil {
+			r.MarkURLFailure(currentBaseURL)
+		}
+		finishAttempt(r.Context, r.LogContext, r.Upstream, r.APIType, r.requestLogID, currentBaseURL, apiKey, "failed",
+			0, false, attemptStart, "network", err.Error(), true, r.IsStream, nil)
+		log.Printf("[%s-BaseURL] 警告: 传输层错误，跳过当前 BaseURL 剩余 Key: %v", r.APIType, err)
+		return candidateBreakURL()
 	}
 
 	// 真实渠道故障：计入失败，继续 failover

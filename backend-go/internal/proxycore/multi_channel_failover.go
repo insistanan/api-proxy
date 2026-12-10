@@ -5,6 +5,7 @@ import (
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/orchestration/scheduler"
 	"log"
+	"time"
 )
 
 // TrySelectedChannelFunc 尝试一次选中的渠道，返回该渠道的尝试结果。
@@ -48,6 +49,7 @@ func HandleMultiChannelFailover(
 	failedChannels := make(map[int]bool)
 	var lastError error
 	var lastFailoverError *FailoverError
+	consecutiveTransportFailures := 0
 	maxChannelAttempts := channelScheduler.GetActiveChannelCountForModel(kind, requestedModel)
 	// 容量不足与其他错误一样，只有开启故障转移才允许更换渠道。
 
@@ -114,6 +116,18 @@ func HandleMultiChannelFailover(
 		}
 
 		// 当前渠道失败，先结束本次尝试再选下一渠道，避免失败渠道继续占负载。
+		if isTransportError(result.LastError) {
+			consecutiveTransportFailures++
+			if consecutiveTransportFailures >= 2 && result.Health == channelHealthFailure {
+				// 连续多个独立渠道均发生传输层失败，判定为局部网络中断，降级为中性记账以免误伤全部渠道熔断。
+				result.Health = channelHealthNeutral
+				if envCfg.ShouldLog("info") {
+					log.Printf("[%s-Outage] 连续 %d 个渠道发生传输层故障，渠道 [%d] 按中性结果记账", apiType, consecutiveTransportFailures, channelIndex)
+				}
+			}
+		} else {
+			consecutiveTransportFailures = 0
+		}
 		releaseAttempt(result)
 		failedChannels[channelIndex] = true
 
@@ -138,6 +152,14 @@ func HandleMultiChannelFailover(
 
 		if result.Attempted && upstream != nil {
 			log.Printf("[%s-Failover] 警告: 渠道 [%d] %s 所有密钥都失败，尝试下一个渠道", apiType, channelIndex, upstream.Name)
+		}
+		if channelAttempt+1 < maxChannelAttempts {
+			if !sleepWithContextJitter(c.Request.Context(), 200*time.Millisecond, 300*time.Millisecond) {
+				if envCfg.ShouldLog("info") {
+					log.Printf("[%s-Cancel] 请求已取消，停止渠道 failover", apiType)
+				}
+				return
+			}
 		}
 	}
 

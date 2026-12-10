@@ -5,6 +5,11 @@ import (
 	"errors"
 	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"insistanan/api-proxy/internal/protocol/types"
+	"io"
+	"math/rand"
+	"net"
+	"net/url"
+	"time"
 )
 
 // candidateRetryState 保存一个 BaseURL 下的失败 Key 和同候选重试次数。
@@ -133,5 +138,51 @@ func isClientSideError(err error) bool {
 		return isClientSideError(wrapped.Unwrap())
 	default:
 		return errors.Is(err, context.Canceled)
+	}
+}
+
+// isTransportError 判断错误是否为传输/网络层错误（DNS、TCP 连接拒绝、TLS 握手、超时、EOF 等），
+// 排除客户端主动取消和同候选容量重试错误。这类错误归因于网络或 BaseURL 可达性，而非单个 API Key。
+func isTransportError(err error) bool {
+	if err == nil || isClientSideError(err) || isRetrySameCandidateError(err) {
+		return false
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) {
+		return true
+	}
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		return urlErr.Err != nil && !errors.Is(urlErr.Err, context.Canceled)
+	}
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return true
+	}
+	return false
+}
+
+// sleepWithContextJitter 在 base + [0, jitterMax) 的退避期间等待，支持 ctx 取消立即返回。
+// 返回 true 表示等待完成，false 表示 ctx 已取消。
+func sleepWithContextJitter(ctx context.Context, base, jitterMax time.Duration) bool {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if ctx.Err() != nil {
+		return false
+	}
+	delay := base
+	if jitterMax > 0 {
+		delay += time.Duration(rand.Int63n(int64(jitterMax)))
+	}
+	if delay <= 0 {
+		return true
+	}
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
 	}
 }

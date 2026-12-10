@@ -247,14 +247,7 @@ func shouldUseMaxCompletionTokens(targetModel string, claudeReq *types.ClaudeReq
 		return true
 	}
 
-	// Kimi/Moonshot 兼容网关更容易接受 max_completion_tokens。
-	if looksLikeKimiOrMoonshot(targetModel) {
-		return true
-	}
-
-	// OpenAI o-series / gpt-5 推理模型只接受 max_completion_tokens
-	//（cc-switch transform.rs 同判据；对官方与兼容网关都发 max_tokens 会被 400 拒绝）。
-	if isOpenAIReasoningModelFamily(targetModel) {
+	if converters.ChatOutputTokenLimitField(targetModel) == "max_completion_tokens" {
 		return true
 	}
 
@@ -269,15 +262,6 @@ func shouldUseMaxCompletionTokens(targetModel string, claudeReq *types.ClaudeReq
 	}
 
 	return false
-}
-
-// isOpenAIReasoningModelFamily 判断目标模型是否属于只接受 max_completion_tokens 的
-// OpenAI 推理模型家族（o1/o3/o4 系列与 gpt-5 系列）。子串匹配与 cc-switch 的
-// is_openai_o_series 判据一致。
-func isOpenAIReasoningModelFamily(model string) bool {
-	value := strings.ToLower(model)
-	return strings.Contains(value, "o1") || strings.Contains(value, "o3") ||
-		strings.Contains(value, "o4") || strings.Contains(value, "gpt-5")
 }
 
 func looksLikeKimiOrMoonshot(value string) bool {

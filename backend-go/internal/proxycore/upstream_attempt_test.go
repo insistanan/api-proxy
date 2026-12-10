@@ -571,3 +571,76 @@ func TestUpstreamAttemptMediaSanitizerRetriesSuccessfully(t *testing.T) {
 		t.Fatalf("期望请求上游 2 次（初次失败+就地重试），实际: %d", requestCount)
 	}
 }
+
+func TestUpstreamAttemptBreaksURLOnTransportError(t *testing.T) {
+	closedServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	closedURL := closedServer.URL
+	closedServer.Close()
+
+	goodServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"id":"msg_ok","content":[{"type":"text","text":"ok"}]}`))
+	}))
+	defer goodServer.Close()
+
+	cfgManager, err := config.NewConfigManager(filepath.Join(t.TempDir(), "config.json"))
+	if err != nil {
+		t.Fatalf("创建配置管理器失败: %v", err)
+	}
+	t.Cleanup(func() { _ = cfgManager.Close() })
+
+	metricsManager := metrics.NewMetricsManager()
+	t.Cleanup(metricsManager.Stop)
+
+	channelScheduler := scheduler.NewChannelScheduler(cfgManager, map[scheduler.ChannelKind]*metrics.MetricsManager{scheduler.ChannelKindMessages: metricsManager}, nil, nil)
+	t.Cleanup(channelScheduler.Stop)
+
+	upstream := &config.UpstreamConfig{
+		UpstreamIdentity: config.UpstreamIdentity{
+			BaseURL:  closedURL,
+			BaseURLs: []string{closedURL, goodServer.URL},
+			APIKeys:  []string{"key-1", "key-2"},
+		},
+	}
+
+	attemptsByURL := make(map[string]int)
+	result := runConfiguredAttempt(t, UpstreamAttempt{
+		Context:          newAttemptTestContext(context.Background()),
+		EnvConfig:        &config.EnvConfig{LogLevel: "error"},
+		ConfigManager:    cfgManager,
+		ChannelScheduler: channelScheduler,
+		Kind:             scheduler.ChannelKindMessages,
+		MetricsManager:   metricsManager,
+		Upstream:       upstream,
+		RequestedModel: "claude-3-7-sonnet-20250219",
+		RequestBody:    []byte(`{"model":"claude-3-7-sonnet-20250219","messages":[{"role":"user","content":"hi"}]}`),
+		URLResults:     BuildDefaultURLResults(upstream.GetAllBaseURLs()),
+		NextAPIKey: func(up *config.UpstreamConfig, failedKeys map[string]bool) (string, error) {
+			attemptsByURL[up.BaseURL]++
+			for _, k := range up.APIKeys {
+				if !failedKeys[k] {
+					return k, nil
+				}
+			}
+			return "", errors.New("no key available")
+		},
+		BuildRequest: func(c *ProxyContext, up *config.UpstreamConfig, apiKey string) (*http.Request, error) {
+			return http.NewRequest(http.MethodPost, up.BaseURL, strings.NewReader(`{}`))
+		},
+		HandleSuccess: func(_ *ProxyContext, resp *http.Response, _ *config.UpstreamConfig, apiKey string) (*types.Usage, error) {
+			defer resp.Body.Close()
+			return &types.Usage{}, nil
+		},
+	})
+
+	if !result.Handled || result.SuccessKey != "key-1" {
+		t.Fatalf("期望在第二个 BaseURL 使用 key-1 成功，实际: Handled=%v SuccessKey=%q LastError=%v", result.Handled, result.SuccessKey, result.LastError)
+	}
+	if attemptsByURL[closedURL] != 1 {
+		t.Fatalf("传输层错误应立即跳过 BaseURL 剩余 Key，期望 1 次尝试，实际: %d", attemptsByURL[closedURL])
+	}
+	if attemptsByURL[goodServer.URL] != 1 {
+		t.Fatalf("第二个 BaseURL 期望 1 次尝试，实际: %d", attemptsByURL[goodServer.URL])
+	}
+}

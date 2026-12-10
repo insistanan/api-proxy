@@ -101,8 +101,6 @@ func TestUnsupportedConversionAndInvalidReasoningRemainExplicit(t *testing.T) {
 		_, err := dispatchRequest(t, "claude", `{"model":"m","max_output_tokens":4096,`+fields+`}`, nil)
 		require.True(t, types.IsUnsupportedProtocol(err))
 	}
-	_, err := GeminiToClaudeRequest(&types.GeminiRequest{}, "unknown")
-	require.True(t, types.IsUnsupportedProtocol(err), "缺失 Claude 输出预算应跳过该候选")
 	for _, field := range []string{`"maxOutputTokens":0`, `"candidateCount":0`, `"maxOutputTokens":-1`} {
 		var request types.GeminiRequest
 		require.NoError(t, json.Unmarshal([]byte(`{"generationConfig":{`+field+`}}`), &request))
@@ -110,7 +108,7 @@ func TestUnsupportedConversionAndInvalidReasoningRemainExplicit(t *testing.T) {
 		var invalid *types.InvalidRequestError
 		require.ErrorAs(t, err, &invalid)
 	}
-	err = ValidateClaudeConversion([]byte(`{"system":[{"type":"image","source":{"type":"base64","data":"AQID","media_type":"image/png"}}]}`), "openai")
+	err := ValidateClaudeConversion([]byte(`{"system":[{"type":"image","source":{"type":"base64","data":"AQID","media_type":"image/png"}}]}`), "openai")
 	require.True(t, types.IsUnsupportedProtocol(err))
 }
 

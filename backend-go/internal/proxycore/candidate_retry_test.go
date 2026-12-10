@@ -3,7 +3,11 @@ package proxycore
 import (
 	"context"
 	"errors"
+	"io"
+	"net"
+	"net/url"
 	"testing"
+	"time"
 )
 
 func TestCandidateRetryStateLifecycle(t *testing.T) {
@@ -48,5 +52,44 @@ func TestRetrySameCandidateErrorChain(t *testing.T) {
 	}
 	if isRetrySameCandidateError(errors.New("plain")) {
 		t.Fatal("普通错误不得误判")
+	}
+}
+
+func TestIsTransportError(t *testing.T) {
+	if isTransportError(nil) {
+		t.Fatal("nil 不应判定为传输错误")
+	}
+	if isTransportError(context.Canceled) {
+		t.Fatal("context.Canceled 属于客户端取消，不应判定为传输错误")
+	}
+	if isTransportError(&url.Error{Op: "Post", URL: "https://example.com", Err: context.Canceled}) {
+		t.Fatal("包装 context.Canceled 的 url.Error 不应判定为传输错误")
+	}
+	if isTransportError(NewRetrySameCandidateError(&net.OpError{Op: "dial", Err: errors.New("refused")})) {
+		t.Fatal("同候选重试错误不应判定为传输错误")
+	}
+	if !isTransportError(&net.DNSError{Err: "no such host", Name: "api.example.com"}) {
+		t.Fatal("DNSError 应判定为传输错误")
+	}
+	if !isTransportError(&url.Error{Op: "Post", URL: "https://example.com", Err: errors.New("connection refused")}) {
+		t.Fatal("非取消的 url.Error 应判定为传输错误")
+	}
+	if !isTransportError(io.EOF) || !isTransportError(io.ErrUnexpectedEOF) {
+		t.Fatal("EOF / ErrUnexpectedEOF 应判定为传输错误")
+	}
+	if isTransportError(errors.New("plain error")) {
+		t.Fatal("普通错误不应判定为传输错误")
+	}
+}
+
+func TestSleepWithContextJitter(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if sleepWithContextJitter(ctx, 50*time.Millisecond, 50*time.Millisecond) {
+		t.Fatal("已取消的 context 应立即返回 false")
+	}
+
+	if !sleepWithContextJitter(context.Background(), 1*time.Millisecond, 2*time.Millisecond) {
+		t.Fatal("正常等待完成应返回 true")
 	}
 }

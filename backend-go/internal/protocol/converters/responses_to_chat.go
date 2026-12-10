@@ -217,10 +217,11 @@ func ConvertResponsesToOpenAIChatRequestWithOptions(modelName string, inputRawJS
 		}
 	}
 	// 映射生成参数
+	budgetField := ChatOutputTokenLimitField(modelName)
 	if maxTokens := root.Get("max_output_tokens"); maxTokens.Exists() {
-		out = mustSet(out, "max_tokens", maxTokens.Int())
+		out = mustSet(out, budgetField, maxTokens.Int())
 	} else if maxTokens := root.Get("max_tokens"); maxTokens.Exists() {
-		out = mustSet(out, "max_tokens", maxTokens.Int())
+		out = mustSet(out, budgetField, maxTokens.Int())
 	}
 
 	if temperature := root.Get("temperature"); temperature.Exists() {

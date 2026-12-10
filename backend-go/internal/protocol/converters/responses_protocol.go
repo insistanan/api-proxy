@@ -43,6 +43,8 @@ func ConvertResponsesRequestToUpstream(serviceType string, model string, bodyByt
 				if err := json.Unmarshal(bodyBytes, &parsed); err != nil {
 					return nil, fmt.Errorf("解析移除内置搜索后的 Responses 请求失败: %w", err)
 				}
+				// 清理工具只重读客户端内容，不能撤销入口已完成的模型映射。
+				parsed.Model = req.Model
 				parsed.TransformerMetadata = req.TransformerMetadata
 				*req = parsed
 			}

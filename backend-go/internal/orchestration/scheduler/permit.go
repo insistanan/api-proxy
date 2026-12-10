@@ -144,6 +144,21 @@ func (s *ChannelScheduler) reserveAndReturn(result *SelectionResult, kind Channe
 	return result, nil
 }
 
+// reserveAndReturnFallbackProbe 在所有渠道均处于 Open 状态时，通过兜底探测许可准入并预留渠道在途计数。
+func (s *ChannelScheduler) reserveAndReturnFallbackProbe(result *SelectionResult, kind ChannelKind) (*SelectionResult, error) {
+	if result == nil || result.Upstream == nil {
+		return nil, fmt.Errorf("选渠结果缺少上游配置")
+	}
+	allow := s.CircuitAllowFallbackProbe(kind, result.ChannelIndex, result.Upstream.Name)
+	if !allow.Allowed {
+		return nil, errCandidateUnavailable
+	}
+	result.Kind = kind
+	s.ReserveChannel(kind, result.ChannelIndex)
+	result.Permit = s.newChannelPermit(kind, result.ChannelIndex, allow, true)
+	return result, nil
+}
+
 // ReserveChannel 增加渠道在途预留（选渠后、请求结束前）
 func (s *ChannelScheduler) ReserveChannel(kind ChannelKind, channelIndex int) {
 	if s == nil || channelIndex < 0 {
