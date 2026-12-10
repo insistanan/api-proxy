@@ -86,7 +86,7 @@ func validateResponsesConversion(req *types.ResponsesRequest, sess *types.Sessio
 			if _, ok := item.Content.(string); !ok || item.CallID == "" || item.Name == "" {
 				return contract.Invalid("custom_tool_call 必须包含 call_id、name 和字符串 input")
 			}
-		case "tool_search_output", "reasoning", "compaction", "tool_call", "tool_result":
+		case "additional_tools", "tool_search_output", "reasoning", "compaction", "tool_call", "tool_result":
 		case "web_search_call":
 			return contract.Unsupported("%s 无法重放内置 web_search 历史", target)
 		default:

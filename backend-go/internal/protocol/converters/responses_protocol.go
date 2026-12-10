@@ -378,8 +378,8 @@ func convertResponsesRequestToOpenAIChat(model string, bodyBytes []byte, stream 
 		}
 	}
 
-	// session input 已在 Responses item 层合并；这里仅补齐从历史 tool_search_output
-	// 恢复出来的工具定义，避免工具转换因协议字段缺失而静默退化。
+	// session input 已在 Responses item 层合并；这里补齐历史中动态声明的工具，
+	// 避免工具转换因协议字段缺失而静默退化。
 	if len(mergedItems) > 0 && req != nil {
 		if toolDefinitions, err := collectResponsesToolDefinitions(req.Tools, mergedItems); err != nil {
 			return nil, fmt.Errorf("构建 OpenAI Chat tools 失败: %w", err)

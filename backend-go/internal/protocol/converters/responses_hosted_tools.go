@@ -95,7 +95,7 @@ func filterHostedResponsesItems(items []types.ResponsesItem) ([]types.ResponsesI
 		case "web_search_call":
 			removed++
 			continue
-		case "tool_search_output":
+		case "additional_tools", "tool_search_output":
 			filtered, count := filterHostedResponsesToolList(item.Tools)
 			if count == 0 {
 				out = append(out, item)
@@ -152,7 +152,7 @@ func stripHostedToolsForConvertedUpstream(body []byte) ([]byte, int, error) {
 			switch item.Get("type").String() {
 			case "web_search_call":
 				needsFilter = true
-			case "tool_search_output":
+			case "additional_tools", "tool_search_output":
 				if strings.Contains(item.Get("tools").Raw, "web_search") {
 					needsFilter = true
 				}
@@ -188,7 +188,12 @@ func stripHostedToolsForConvertedUpstream(body []byte) ([]byte, int, error) {
 
 	if removed > 0 {
 		tools := gjson.GetBytes(result, "tools")
-		if !tools.Exists() || (tools.IsArray() && len(tools.Array()) == 0) {
+		// 动态声明也可能是唯一剩余工具，不能只看顶层 tools 就清除选择约束。
+		definitions, definitionsErr := collectResponsesToolDefinitions(tools.Value(), gjson.GetBytes(result, "input").Value())
+		if definitionsErr != nil {
+			return nil, 0, &types.InvalidRequestError{Err: fmt.Errorf("读取剩余 Responses 工具声明失败: %w", definitionsErr)}
+		}
+		if len(definitions) == 0 {
 			result, err = sjson.DeleteBytes(result, "tool_choice")
 			if err != nil {
 				return nil, 0, fmt.Errorf("移除 Responses tool_choice 失败: %w", err)

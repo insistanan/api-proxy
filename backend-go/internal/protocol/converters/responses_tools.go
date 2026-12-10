@@ -149,7 +149,7 @@ func collectResponseToolContextFromToolSearchOutputs(context map[string]response
 		}
 	case map[string]interface{}:
 		itemType, _ := value["type"].(string)
-		if itemType == "tool_search_output" {
+		if itemType == "tool_search_output" || itemType == "additional_tools" {
 			collectResponseToolContextFromTools(context, value["tools"])
 		}
 	case []types.ResponsesItem:
@@ -157,7 +157,7 @@ func collectResponseToolContextFromToolSearchOutputs(context map[string]response
 			collectResponseToolContextFromToolSearchOutputs(context, item)
 		}
 	case types.ResponsesItem:
-		if value.Type == "tool_search_output" {
+		if value.Type == "tool_search_output" || value.Type == "additional_tools" {
 			collectResponseToolContextFromTools(context, value.Tools)
 		}
 	}

@@ -63,6 +63,7 @@ func TestResponsesRequestRedaction_NativeItemsRoundTrip(t *testing.T) {
 		{"mcp_approval_request", `"name":"lookup","arguments":"{\"phone\":\"18012345523\"}"`, safetySourceToolArgument, "lookup"},
 		{"mcp_approval_response", `"reason":"18012345523"`, safetySourceToolArgument, "mcp_approval_response"},
 		{"mcp_list_tools", `"tools":[{"description":"18012345523"}]`, safetySourceSystem, ""},
+		{"additional_tools", `"role":"developer","tools":[{"type":"namespace","name":"workspace","description":"18012345523","tools":[{"type":"function","name":"inspect","description":"18012345523","parameters":{"type":"object","properties":{"path":{"type":"string","description":"18012345523"}}}}]}]`, safetySourceSystem, ""},
 		{"mcp_call", `"name":"lookup","output":"18012345523"`, safetySourceToolResult, "lookup"},
 		{"code_interpreter_call", `"outputs":[{"text":"18012345523"}]`, safetySourceToolResult, "code_interpreter"},
 		{"file_search_call", `"results":[{"text":"18012345523"}]`, safetySourceToolResult, "file_search"},

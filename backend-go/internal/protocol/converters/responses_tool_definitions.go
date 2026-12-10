@@ -10,7 +10,7 @@ import (
 	"insistanan/api-proxy/internal/protocol/types"
 )
 
-// collectResponsesToolDefinitions 只读取工具声明和顶层 tool_search_output，
+// collectResponsesToolDefinitions 只读取工具声明及顶层 additional_tools/tool_search_output，
 // 按工具身份合并动态发现，避免把业务结果里的同名对象误认为工具定义。
 func collectResponsesToolDefinitions(toolsRaw interface{}, inputRaws ...interface{}) ([]map[string]interface{}, error) {
 	definitions, err := normalizeMapSlice(toolsRaw)
@@ -31,12 +31,15 @@ func collectResponsesToolDefinitions(toolsRaw interface{}, inputRaws ...interfac
 			}
 		}
 		for _, item := range items {
-			if item.Type != "tool_search_output" {
+			if item.Type != "tool_search_output" && item.Type != "additional_tools" {
 				continue
+			}
+			if item.Type == "additional_tools" && item.Tools == nil {
+				return nil, fmt.Errorf("additional_tools 的 tools 必须是数组")
 			}
 			found, err := normalizeMapSlice(item.Tools)
 			if err != nil {
-				return nil, fmt.Errorf("tool_search_output %s 的 tools 无效: %w", item.CallID, err)
+				return nil, fmt.Errorf("%s 的 tools 无效: %w", item.Type, err)
 			}
 			definitions = append(definitions, found...)
 		}

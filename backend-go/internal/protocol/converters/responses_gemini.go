@@ -400,7 +400,7 @@ func responsesItemToGeminiContent(item types.ResponsesItem, callNames map[string
 		}
 		content.Role = "user"
 		content.Parts = []types.GeminiPart{{FunctionResponse: &types.GeminiFunctionResponse{ID: item.CallID, Name: name, Response: response, Parts: media}}}
-	case "reasoning":
+	case "additional_tools", "reasoning":
 		return types.GeminiContent{}, false, nil
 	}
 	if len(content.Parts) == 0 {

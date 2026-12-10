@@ -77,9 +77,9 @@ func ValidateResponsesToOpenAIChatRequest(inputRawJSON []byte) (validationErr er
 						}
 					}
 				}
-			case "tool_search_output":
+			case "additional_tools", "tool_search_output":
 				if tools := item.Get("tools"); tools.Exists() {
-					if err = validateResponsesToolsArray(tools, fmt.Sprintf("OpenAI Chat input 第 %d 项 tool_search_output.tools", key.Int())); err != nil {
+					if err = validateResponsesToolsArray(tools, fmt.Sprintf("OpenAI Chat input 第 %d 项 %s.tools", key.Int(), itemType)); err != nil {
 						return false
 					}
 				}
@@ -462,6 +462,10 @@ func convertInputArrayToMessagesWithOptions(input gjson.Result, out string, _ bo
 
 	input.ForEach(func(_, item gjson.Result) bool {
 		itemType := item.Get("type").String()
+		if itemType == "additional_tools" {
+			// 声明不打断 assistant/tool 批次，实际工具由独立的 tools 收集器处理。
+			return true
+		}
 		if itemType != "function_call_output" && itemType != "custom_tool_call_output" && itemType != "tool_search_output" {
 			flushToolImages()
 		}

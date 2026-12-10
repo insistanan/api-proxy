@@ -206,6 +206,9 @@ func extractResponsesSafetySegments(root map[string]interface{}) ([]SafetySegmen
 		itemType := strings.ToLower(codec.StringValue(item["type"]))
 		path := fmt.Sprintf("input[%d]", itemIndex)
 		switch itemType {
+		case "additional_tools":
+			appendToolDefinitionSegments(&segments, "responses", path+".tools", item["tools"])
+			continue
 		case "function_call_output", "custom_tool_call_output", "tool_search_output", "local_shell_call_output", "shell_call_output", "apply_patch_call_output", "mcp_call_output", "computer_call_output", "code_interpreter_call_output":
 			toolName := toolNameByCallID[codec.StringValue(item["call_id"])]
 			if toolName == "" {

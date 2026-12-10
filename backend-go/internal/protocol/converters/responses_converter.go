@@ -48,6 +48,9 @@ func ResponsesToClaudeMessagesWithOptions(sess *types.Session, newInput interfac
 
 func responsesItemToClaudeMessageWithOptions(item types.ResponsesItem, includeHistoryThinking bool) (*types.ClaudeMessage, error) {
 	switch item.Type {
+	case "additional_tools":
+		// 工具声明已合并到请求 tools，不应伪造成 developer 聊天消息。
+		return nil, nil
 	case "message":
 		role := normalizeResponsesMessageRole(item.Role)
 
