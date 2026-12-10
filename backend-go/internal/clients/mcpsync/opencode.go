@@ -51,54 +51,19 @@ func (a openCodeAdapter) Render(current []byte, desired map[string]Server, manag
 		root = parsed
 	}
 	field := openCodeEntriesField(root)
-
-	var mcp map[string]any
-	var entries map[string]any
-	var err error
-	if field == openCodeMCPServersField {
-		mcp, err = objectField(root, "mcp")
-		if err != nil {
-			return nil, false, fmt.Errorf("解析 OpenCode 配置失败: %w", err)
-		}
-		if mcp == nil {
-			mcp = map[string]any{}
-		}
-		entries, err = objectField(mcp, "servers")
-	} else {
-		entries, err = objectField(root, "mcp")
-	}
+	data, changed, err := editJSONEntries(root, field, func(entries map[string]any) bool {
+		return applyManagedEntries(entries, desired, managed, AgentOpenCode, func(server Server) map[string]any {
+			return openCodeEntry(field, server)
+		})
+	})
 	if err != nil {
-		return nil, false, fmt.Errorf("解析 OpenCode 配置失败: %w", err)
-	}
-	if entries == nil {
-		entries = map[string]any{}
-	}
-
-	if !applyManagedEntries(entries, desired, managed, AgentOpenCode, func(server Server) map[string]any {
-		return openCodeEntry(field, server)
-	}) {
-		return current, false, nil
-	}
-
-	if field == openCodeMCPServersField {
-		if len(entries) == 0 {
-			delete(mcp, "servers")
-		} else {
-			mcp["servers"] = entries
+		if !changed {
+			err = fmt.Errorf("解析 OpenCode 配置失败: %w", err)
 		}
-		if len(mcp) == 0 {
-			delete(root, "mcp")
-		} else {
-			root["mcp"] = mcp
-		}
-	} else if len(entries) == 0 {
-		delete(root, "mcp")
-	} else {
-		root["mcp"] = entries
-	}
-	data, err := marshalJSON(root)
-	if err != nil {
 		return nil, false, err
+	}
+	if !changed {
+		return current, false, nil
 	}
 	return data, true, nil
 }
@@ -123,69 +88,6 @@ func openCodeEntriesField(root map[string]any) string {
 		}
 	}
 	return openCodeMCPServersField
-}
-
-// replaceOpenCodeEntry 按目标文件代际写入条目：V2 不写 enabled 标记，
-// V1 写 enabled: true，避免把另一代字段混入当前条目。
-func replaceOpenCodeEntry(decode func([]byte) (map[string]any, error), raw []byte, name string, entry map[string]any) ([]byte, bool, error) {
-	root, err := decode(raw)
-	if err != nil {
-		return nil, false, err
-	}
-	field := openCodeEntriesField(root)
-	if field == openCodeMCPServersField {
-		mcp, err := objectField(root, "mcp")
-		if err != nil {
-			return nil, false, err
-		}
-		if mcp == nil {
-			mcp = map[string]any{}
-		}
-		servers, err := objectField(mcp, "servers")
-		if err != nil {
-			return nil, false, err
-		}
-		servers = maps.Clone(servers)
-		if servers == nil {
-			servers = map[string]any{}
-		}
-		if entry == nil {
-			delete(servers, name)
-		} else {
-			servers[name] = normalizeOpenCodeEntry(entry, true)
-		}
-		if len(servers) == 0 {
-			delete(mcp, "servers")
-		} else {
-			mcp["servers"] = servers
-		}
-		if len(mcp) == 0 {
-			delete(root, "mcp")
-		} else {
-			root["mcp"] = mcp
-		}
-	} else {
-		entries, err := objectField(root, "mcp")
-		if err != nil {
-			return nil, false, err
-		}
-		entries = maps.Clone(entries)
-		if entries == nil {
-			entries = map[string]any{}
-		}
-		if entry == nil {
-			delete(entries, name)
-		} else {
-			entries[name] = normalizeOpenCodeEntry(entry, false)
-		}
-		if len(entries) == 0 {
-			delete(root, "mcp")
-		} else {
-			root["mcp"] = entries
-		}
-	}
-	data, err := marshalJSON(root)
-	return data, true, err
 }
 
 func normalizeOpenCodeEntry(entry map[string]any, v2 bool) map[string]any {

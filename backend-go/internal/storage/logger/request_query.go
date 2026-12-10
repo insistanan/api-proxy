@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"insistanan/api-proxy/internal/storage/sqlitedb"
 	"strings"
 )
 
@@ -143,15 +144,15 @@ func (s *Store) QueryRequestLogPage(ctx context.Context, opts RequestLogPageOpti
 	if err != nil {
 		return page, fmt.Errorf("查询请求日志分页失败: %w", err)
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var payload []byte
-		if err := rows.Scan(&payload); err != nil {
-			return page, err
+	err = sqlitedb.VisitRows(rows, func(row sqlitedb.Scanner) error {
+		var payload json.RawMessage
+		if err := sqlitedb.ScanJSON(row, &payload); err != nil {
+			return err
 		}
-		page.Payloads = append(page.Payloads, json.RawMessage(payload))
-	}
-	return page, rows.Err()
+		page.Payloads = append(page.Payloads, payload)
+		return nil
+	})
+	return page, err
 }
 
 // queryRequestLogPercentiles 在数据库内共用一次排序计算 P50/P95，不把耗时样本载入 Go 堆。

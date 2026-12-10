@@ -324,7 +324,7 @@ func scanAttachedStreamCredentials(c requestContextGetter, attached *attachedHoo
 		return recordAllowlistAllowed(attachedRequestContext(c), metadata, attached.pipeline.blockedLogRecorder, segment)
 	}
 	matches := attached.streamCredential.FindField(segment.Field, segment.Text)
-	matches = filterAllowlistedCredentialMatches(matches, segment.Text, settings.Allowlist)
+	matches = filterAllowlistedMatches(matches, segment.Text, settings.Allowlist, false)
 	if len(matches) == 0 {
 		return nil
 	}
@@ -340,7 +340,7 @@ func scanAttachedStreamCredentials(c requestContextGetter, attached *attachedHoo
 		return attached.recordContentSafetyError(attachedRequestContext(c), metadata, safetyErr)
 	}
 	return recordSafetyMatches(attachedRequestContext(c), metadata, attached.pipeline.blockedLogRecorder,
-		sensitive.BlockTypeCredential, attached.streamMaskMode, segment, segment.Text, credentialHits(matches))
+		sensitive.BlockTypeCredential, attached.streamMaskMode, segment, segment.Text, matches)
 }
 
 // FlushAttachedStreamHooks 必须在协议终止事件写出前调用。

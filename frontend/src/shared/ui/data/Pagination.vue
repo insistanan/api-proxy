@@ -26,9 +26,6 @@ const props = defineProps<{
   modelValue?: number
   length: number | string
   disabled?: boolean
-  totalVisible?: number | string
-  density?: string
-  size?: string
 }>()
 const emit = defineEmits<{ 'update:modelValue': [value: number] }>()
 const current = computed(() => props.modelValue ?? 1)

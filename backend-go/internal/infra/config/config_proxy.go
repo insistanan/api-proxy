@@ -141,11 +141,10 @@ func (cm *ConfigManager) UpdateSettings(settings SettingsConfig) error {
 	settings.Extensions = NormalizeExtensionsSettings(settings.Extensions)
 	settings = cloneSettingsConfig(settings)
 
-	cm.mu.Lock()
-	defer cm.mu.Unlock()
-	candidate := cloneConfig(cm.config)
-	candidate.Settings = settings
-	return cm.saveConfigLocked(candidate)
+	return cm.mutateConfig(func(candidate *Config) error {
+		candidate.Settings = settings
+		return nil
+	})
 }
 
 // normalizeDisguiseSettings 规整伪装设置：trim 版本号、清洗指纹正则列表（去空行）。
@@ -228,11 +227,10 @@ func (cm *ConfigManager) UpdateNetworkSettings(settings NetworkSettings) error {
 		return err
 	}
 
-	cm.mu.Lock()
-	defer cm.mu.Unlock()
-	candidate := cloneConfig(cm.config)
-	candidate.Settings.Network = settings
-	return cm.saveConfigLocked(candidate)
+	return cm.mutateConfig(func(candidate *Config) error {
+		candidate.Settings.Network = settings
+		return nil
+	})
 }
 
 // ValidateContentSafetyConfig 校验内容安全规则选择，拒绝未知、空白或重复配置。
@@ -254,58 +252,19 @@ func ValidateContentSafetyConfig(settings ContentSafetyConfig) error {
 		len(settings.SensitiveWord.CustomWords) == 0 {
 		return proxyConfigErrorf("敏感词检测已启用，但未选择任何分类或自定义词")
 	}
-	if err := validateEnabledRuleSelection("敏感信息", settings.SensitiveInfo.Enabled, settings.SensitiveInfo.EnabledRules); err != nil {
-		return err
-	}
-	if err := validateSafetyMode("敏感信息", settings.SensitiveInfo.Mode, true); err != nil {
-		return err
-	}
-	if err := validateRuleSelection(
-		"敏感信息",
-		settings.SensitiveInfo.EnabledRules,
-		map[string]struct{}{
-			SensitiveInfoRulePhone:     {},
-			SensitiveInfoRuleIDCard:    {},
-			SensitiveInfoRuleEmail:     {},
-			SensitiveInfoRuleIPAddress: {},
-			SensitiveInfoRuleBankCard:  {},
-		},
-	); err != nil {
+	if err := validateRuleSelection("敏感信息", settings.SensitiveInfo.Enabled, settings.SensitiveInfo.EnabledRules, &settings.SensitiveInfo.Mode,
+		SensitiveInfoRulePhone, SensitiveInfoRuleIDCard, SensitiveInfoRuleEmail, SensitiveInfoRuleIPAddress, SensitiveInfoRuleBankCard); err != nil {
 		return err
 	}
 	if err := validateIPMaskScope(settings.SensitiveInfo.IPMaskScope); err != nil {
 		return err
 	}
-	if err := validateEnabledRuleSelection("凭据", settings.Credential.Enabled, settings.Credential.EnabledRules); err != nil {
+	if err := validateRuleSelection("凭据", settings.Credential.Enabled, settings.Credential.EnabledRules, nil,
+		CredentialRuleAPIKey, CredentialRuleNamedSecret, CredentialRulePrivateKey, CredentialRuleConnectionString, CredentialRuleHighEntropy); err != nil {
 		return err
 	}
-	if err := validateRuleSelection(
-		"凭据",
-		settings.Credential.EnabledRules,
-		map[string]struct{}{
-			CredentialRuleAPIKey:           {},
-			CredentialRuleNamedSecret:      {},
-			CredentialRulePrivateKey:       {},
-			CredentialRuleConnectionString: {},
-			CredentialRuleHighEntropy:      {},
-		},
-	); err != nil {
-		return err
-	}
-	if err := validateEnabledRuleSelection("危险命令", settings.DangerousCmd.Enabled, settings.DangerousCmd.EnabledRules); err != nil {
-		return err
-	}
-	if err := validateRuleSelection(
-		"危险命令",
-		settings.DangerousCmd.EnabledRules,
-		map[string]struct{}{
-			DangerousCmdRuleDestructive:          {},
-			DangerousCmdRuleDownloadExecute:      {},
-			DangerousCmdRuleReverseShell:         {},
-			DangerousCmdRulePrivilegeEscalation:  {},
-			DangerousCmdRuleEnvironmentTampering: {},
-		},
-	); err != nil {
+	if err := validateRuleSelection("危险命令", settings.DangerousCmd.Enabled, settings.DangerousCmd.EnabledRules, nil,
+		DangerousCmdRuleDestructive, DangerousCmdRuleDownloadExecute, DangerousCmdRuleReverseShell, DangerousCmdRulePrivilegeEscalation, DangerousCmdRuleEnvironmentTampering); err != nil {
 		return err
 	}
 	if err := validateDangerousCmdAIGate(settings.DangerousCmd); err != nil {
@@ -476,13 +435,6 @@ func validateWhitelistConfig(settings WhitelistConfig) error {
 	return nil
 }
 
-func validateEnabledRuleSelection(label string, enabled bool, rules []string) error {
-	if enabled && len(rules) == 0 {
-		return proxyConfigErrorf("%s已启用，但未选择任何规则", label)
-	}
-	return nil
-}
-
 func validateSafetyMode(label, mode string, allowMask bool) error {
 	switch mode {
 	case ContentSafetyModeAudit, ContentSafetyModeBlock:
@@ -506,13 +458,21 @@ func validateIPMaskScope(scope string) error {
 	}
 }
 
-func validateRuleSelection(label string, rules []string, allowed map[string]struct{}) error {
+func validateRuleSelection(label string, enabled bool, rules []string, mode *string, allowed ...string) error {
+	if enabled && len(rules) == 0 {
+		return proxyConfigErrorf("%s已启用，但未选择任何规则", label)
+	}
+	if mode != nil {
+		if err := validateSafetyMode(label, *mode, true); err != nil {
+			return err
+		}
+	}
 	seen := make(map[string]struct{}, len(rules))
 	for _, rule := range rules {
 		if strings.TrimSpace(rule) == "" {
 			return proxyConfigErrorf("%s规则名不能为空", label)
 		}
-		if _, exists := allowed[rule]; !exists {
+		if !slices.Contains(allowed, rule) {
 			return proxyConfigErrorf("不支持的%s规则 %q", label, rule)
 		}
 		if _, exists := seen[rule]; exists {

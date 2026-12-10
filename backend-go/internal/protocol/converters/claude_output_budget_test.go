@@ -63,7 +63,7 @@ func TestClaudeOutputBudget_DefaultAndExplicit(t *testing.T) {
 			require.Equal(t, tc.want, result.(map[string]interface{})["max_tokens"])
 		})
 	}
-	gemini, err := GeminiToClaudeRequest(&types.GeminiRequest{}, "unknown")
+	gemini, err := ConvertGeminiRequestToUpstream(&types.GeminiRequest{}, "unknown", "claude", nil)
 	require.NoError(t, err)
 	require.Equal(t, 65536, gemini["max_tokens"])
 }
@@ -86,7 +86,7 @@ func TestGeminiClaudeBudget_ChannelOverridesBeforeThinking(t *testing.T) {
 				ThinkingConfig:  &types.GeminiThinkingConfig{ThinkingLevel: "high"},
 			}}
 			upstream := &conversion.ConversionOptions{ExtraParams: map[string]string{"max_tokens": "8192"}}
-			result, err := GeminiToClaudeRequestWithSource(req, "deepseek", upstream)
+			result, err := ConvertGeminiRequestToUpstream(req, "deepseek", "claude", upstream)
 			require.NoError(t, err)
 			require.Equal(t, 8192, result["max_tokens"])
 			require.Equal(t, ReasoningBudgetTokens("high", 8192), result["thinking"].(map[string]interface{})["budget_tokens"])

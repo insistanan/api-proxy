@@ -6,14 +6,14 @@
         <p class="text-sm text-muted-foreground">给每个模型选择生效的渠道协议。删除建议不影响渠道已有的映射和默认模型。</p>
       </div>
     </div>
-    <UiAlert v-if="notice" :type="notice.type" variant="tonal" class="mb-4" role="status">
+    <UiAlert v-if="notice" :type="notice.type" class="mb-4" role="status">
       {{ notice.message }}
     </UiAlert>
     <p v-if="loading" class="text-sm text-muted-foreground" role="status">正在加载模型建议…</p>
     <UiButton v-else-if="!loaded" variant="tonal" @click="load">重新加载</UiButton>
     <div v-else class="space-y-5">
       <div class="flex flex-wrap items-start gap-3">
-        <UiTextarea v-model="newNames" label="新模型名" hint="每行一个模型名，加入列表后再选协议。" persistent-hint rows="2" class="min-w-48 flex-1" />
+        <UiTextarea v-model="newNames" label="新模型名" hint="每行一个模型名，加入列表后再选协议。" rows="2" class="min-w-48 flex-1" />
         <UiButton variant="tonal" :disabled="!hasNewNames" @click="addModels">加入列表</UiButton>
       </div>
       <p v-if="!entries.length" class="text-sm text-muted-foreground">还没有模型建议。</p>
@@ -27,25 +27,20 @@
             :label="`${entry.name} 的生效协议`"
             placeholder="未启用"
             multiple
-            chips
             inline-chips
             closable-chips
-            hide-details
-            variant="outlined"
-            density="compact"
             class="min-w-48 flex-2"
           />
           <UiButton variant="text" color="error" :aria-label="`删除 ${entry.name}`" @click="removeModel(entry.name)">删除</UiButton>
         </li>
       </ul>
-      <div class="settings-actions">
-        <UiButton color="primary" prepend-icon="mdi-content-save" :loading="saving" :disabled="!dirty || hasNewNames" @click="save">保存模型建议</UiButton>
-      </div>
+      <SettingsSaveAction :loading="saving" :disabled="!dirty || hasNewNames" @click="save">保存模型建议</SettingsSaveAction>
     </div>
   </section>
 </template>
 
 <script setup lang="ts">
+import SettingsSaveAction from '@/features/settings/components/SettingsSaveAction.vue'
 import { API_TABS, API_TAB_LABELS } from '@/features/channels'
 import UiButton from '@/shared/ui/button/Button.vue'
 import UiAlert from '@/shared/ui/feedback/Alert.vue'

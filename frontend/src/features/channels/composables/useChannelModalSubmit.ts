@@ -1,4 +1,4 @@
-// 详细表单提交：字段校验展开定位、图片参数编译与保存事件发送。
+// 提交共用参数编译与载荷构造；详细表单额外展开并定位错误。
 import { nextTick, type ComputedRef, type Ref } from 'vue'
 import type { Channel } from '@/types'
 import { validateImagesOutputSettings } from '@/features/channels/utils/imagesChannelProtocol'
@@ -61,19 +61,30 @@ export function useChannelModalSubmit(deps: UseChannelModalSubmitDeps) {
     return form.cacheKeepalive.enabled && form.lowQuality ? '缓存保活需要真实上游用量，请先关闭低质量渠道标记' : ''
   }
 
-  const prepareImagesParams = () => {
-    imagesOutputError.value = validateImagesOutputSettings(form)
-    if (imagesOutputError.value) return { error: imagesOutputError.value, params: undefined }
-
-    const compiled = compileImagesExtraParams(form.imagesExtraParams)
-    imagesExtraParamsError.value = compiled.error
-    return compiled
-  }
-
-  const prepareExtraParams = () => {
-    const compiled = compileChannelExtraParams(form.extraParams)
-    extraParamsError.value = compiled.error
-    return compiled
+  const saveDraft = (quick = false) => {
+    const images = props.channelType === 'images' ? compileImagesExtraParams(form.imagesExtraParams) : undefined
+    const extra = isConversationProtocol(props.channelType) ? compileChannelExtraParams(form.extraParams) : undefined
+    if (!quick) {
+      if (images) imagesExtraParamsError.value = images.error
+      if (extra) extraParamsError.value = extra.error
+    }
+    const error = images?.error || extra?.error
+    if (error) {
+      if (!quick) return revealFormError(error)
+      submitError.value = error
+      return
+    }
+    try {
+      const payload = buildPayload(!quick && isEditing.value, images?.params, extra?.params)
+      if (quick) {
+        emit('save', payload, { isQuickAdd: props.draftPreset !== 'vision' })
+        submitError.value = ''
+      } else {
+        emit('save', payload)
+      }
+    } catch (error) {
+      submitError.value = error instanceof Error ? error.message : '渠道配置无法保存，请检查参数'
+    }
   }
 
   const handleSubmit = async () => {
@@ -88,18 +99,12 @@ export function useChannelModalSubmit(deps: UseChannelModalSubmitDeps) {
       return revealFormError('尚有配置未完成，请检查标出的字段；折叠区域中的错误会自动展开。')
     }
 
-    const images = props.channelType === 'images' ? prepareImagesParams() : undefined
-    if (images?.error) return revealFormError(images.error)
-
-    const extra = isConversationProtocol(props.channelType) ? prepareExtraParams() : undefined
-    if (extra?.error) return revealFormError(extra.error)
-
-    try {
-      emit('save', buildPayload(isEditing.value, images?.params, extra?.params))
-    } catch (error) {
-      submitError.value = error instanceof Error ? error.message : '渠道配置无法保存，请检查参数'
+    if (props.channelType === 'images') {
+      imagesOutputError.value = validateImagesOutputSettings(form)
+      if (imagesOutputError.value) return revealFormError(imagesOutputError.value)
     }
+    return saveDraft()
   }
 
-  return { handleSubmit }
+  return { handleSubmit, saveQuickDraft: () => { void saveDraft(true) } }
 }

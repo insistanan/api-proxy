@@ -5,7 +5,7 @@
     custom-title
     :title="`${protocolLabel} 模型列表`"
   >
-    <template #activator="slotProps"><slot name="activator" v-bind="slotProps"></slot></template>
+    <template #activator><slot name="activator"></slot></template>
     <UiCard class="flex h-full min-h-0 flex-col overflow-hidden rounded-none dialog-card-shell">
       <header class="dialog-card-header flex shrink-0 items-center justify-between gap-4 border-b border-border px-4 py-3 md:pl-6">
         <DialogTitle :id="titleId" as="h2" class="text-lg font-semibold">{{ protocolLabel }} 模型列表</DialogTitle>

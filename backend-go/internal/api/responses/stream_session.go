@@ -50,8 +50,7 @@ func (c *responsesStreamSessionCollector) consumeEvent(event string) {
 	}
 	c.err = reader.Err()
 }
-func (c *responsesStreamSessionCollector) Err() error      { return c.err }
-func (c *responsesStreamSessionCollector) Completed() bool { return c.output.Completed() }
+func (c *responsesStreamSessionCollector) Err() error { return c.err }
 func (c *responsesStreamSessionCollector) Items() []types.ResponsesItem {
 	items, err := c.output.Items()
 	if err != nil {

@@ -98,12 +98,6 @@ func (s *ChannelScheduler) GetCircuitSnapshotForKind(kind ChannelKind) map[int]c
 	return result
 }
 
-// CircuitManagerSnapshot 返回全部渠道熔断器快照（管理 API 用）。
-// 未启用熔断时返回空切片（非 nil，便于 JSON 序列化为 []）。
-func (s *ChannelScheduler) CircuitManagerSnapshot() []circuit.Entry {
-	return s.CircuitManagerSnapshotForKind("")
-}
-
 // CircuitManagerSnapshotForKind 供管理接口按协议筛选，空值时返回全部。
 func (s *ChannelScheduler) CircuitManagerSnapshotForKind(kind string) []circuit.Entry {
 	manager := s.CircuitManager()

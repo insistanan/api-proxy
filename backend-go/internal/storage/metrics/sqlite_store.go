@@ -172,14 +172,8 @@ func initSchema(db *sql.DB) error {
 		{"model", "TEXT NOT NULL DEFAULT ''"},
 		{"input_total_tokens", "INTEGER NOT NULL DEFAULT 0"},
 	} {
-		var exists bool
-		if err := db.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info('request_records') WHERE name = ?)", col.name).Scan(&exists); err != nil {
-			return fmt.Errorf("读取指标表结构失败: %w", err)
-		}
-		if !exists {
-			if _, err := db.Exec("ALTER TABLE request_records ADD COLUMN " + col.name + " " + col.declaration); err != nil {
-				return fmt.Errorf("迁移指标 %s 列失败: %w", col.name, err)
-			}
+		if _, err := sqlitedb.EnsureColumn(context.Background(), db, "request_records", col.name, col.declaration); err != nil {
+			return fmt.Errorf("迁移指标 %s 列失败: %w", col.name, err)
 		}
 	}
 	return nil
@@ -261,38 +255,35 @@ func (s *SQLiteStore) batchInsertRecords(records []PersistentRecord) error {
 
 	ctx, cancel := context.WithTimeout(context.Background(), metricsWriteTimeout)
 	defer cancel()
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer sqlitedb.Rollback(tx, "Metrics")
+	return sqlitedb.WithWriteTx(ctx, s.db, "Metrics", func(tx *sql.Tx) error {
 
-	stmt, err := tx.PrepareContext(ctx, `
+		stmt, err := tx.PrepareContext(ctx, `
 		INSERT INTO request_records
 		(metrics_key, base_url, key_mask, timestamp, success,
 		 input_tokens, input_total_tokens, output_tokens, cache_creation_tokens, cache_read_tokens, api_type, model)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`)
-	if err != nil {
-		return err
-	}
-	defer stmt.Close()
-
-	for _, r := range records {
-		success := 0
-		if r.Success {
-			success = 1
-		}
-		_, err := stmt.ExecContext(ctx,
-			r.MetricsKey, r.BaseURL, r.KeyMask, r.Timestamp.Unix(), success,
-			r.InputTokens, r.InputTotalTokens, r.OutputTokens, r.CacheCreationTokens, r.CacheReadTokens, r.APIType, r.Model,
-		)
 		if err != nil {
 			return err
 		}
-	}
+		defer stmt.Close()
 
-	return tx.Commit()
+		for _, r := range records {
+			success := 0
+			if r.Success {
+				success = 1
+			}
+			_, err := stmt.ExecContext(ctx,
+				r.MetricsKey, r.BaseURL, r.KeyMask, r.Timestamp.Unix(), success,
+				r.InputTokens, r.InputTotalTokens, r.OutputTokens, r.CacheCreationTokens, r.CacheReadTokens, r.APIType, r.Model,
+			)
+			if err != nil {
+				return err
+			}
+		}
+
+		return nil
+	})
 }
 
 // LoadRecords 加载指定时间范围内的记录
@@ -307,29 +298,23 @@ func (s *SQLiteStore) LoadRecords(since time.Time, apiType string) ([]Persistent
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-
-	var records []PersistentRecord
-	for rows.Next() {
-		var r PersistentRecord
+	return sqlitedb.CollectRows(rows, []PersistentRecord(nil), func(row sqlitedb.Scanner, r *PersistentRecord) error {
 		var ts int64
 		var success int
 
-		err := rows.Scan(
+		err := row.Scan(
 			&r.MetricsKey, &r.BaseURL, &r.KeyMask, &ts, &success,
 			&r.InputTokens, &r.InputTotalTokens, &r.OutputTokens, &r.CacheCreationTokens, &r.CacheReadTokens, &r.Model,
 		)
 		if err != nil {
-			return nil, err
+			return err
 		}
 
 		r.Timestamp = time.Unix(ts, 0)
 		r.Success = success == 1
 		r.APIType = apiType
-		records = append(records, r)
-	}
-
-	return records, rows.Err()
+		return nil
+	})
 }
 
 // CleanupOldRecords 清理过期数据
@@ -502,11 +487,4 @@ func (s *SQLiteStore) Close() error {
 		s.closeErr = errors.Join(s.flushErr, s.db.Close())
 	})
 	return s.closeErr
-}
-
-// GetRecordCount 获取记录总数（用于调试）
-func (s *SQLiteStore) GetRecordCount() (int64, error) {
-	var count int64
-	err := s.db.QueryRow("SELECT COUNT(*) FROM request_records").Scan(&count)
-	return count, err
 }

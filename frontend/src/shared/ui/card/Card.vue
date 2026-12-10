@@ -17,9 +17,5 @@
 import { cn } from '@/shared/utils/classes'
 defineProps<{
   maxWidth?: string | number
-  color?: string
-  variant?: string
-  rounded?: string
-  elevation?: string | number
 }>()
 </script>

@@ -1,6 +1,7 @@
 package channels
 
 import (
+	"insistanan/api-proxy/internal/api/common"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -31,8 +32,7 @@ func StopCacheKeepalive(cfg *config.ConfigManager, manager *cachekeepalive.Manag
 		var input struct {
 			SessionID string `json:"sessionId"`
 		}
-		if err := c.ShouldBindJSON(&input); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "停止保活参数无效"})
+		if !common.BindJSON(c, &input, "停止保活参数无效") {
 			return
 		}
 		c.JSON(http.StatusOK, gin.H{"stopped": manager.StopChannel(channel.ID, input.SessionID)})

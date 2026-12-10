@@ -39,13 +39,7 @@ const props = defineProps<{
   required?: boolean
   rules?: ValidationRule<T>[]
   errorMessages?: string | string[]
-  prependInnerIcon?: string
   hint?: string
-  persistentHint?: boolean
-  hideDetails?: boolean | string
-  variant?: string
-  density?: string
-  loading?: boolean
   rows?: string | number
   maxRows?: string | number
   autoGrow?: boolean

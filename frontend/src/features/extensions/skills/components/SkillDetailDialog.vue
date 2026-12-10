@@ -1,12 +1,11 @@
 <template>
   <AppDialog v-model="detailDialog" :title="selectedDisplayName" :description="selectedSkill ? sourceName(selectedSkill.agent) : undefined" size="xl">
-    <UiAlert v-if="detailError" type="error" variant="tonal" class="mb-4">{{ detailError }}</UiAlert>
-    <UiAlert v-else type="info" variant="tonal" density="compact" class="mb-4">{{ translationRecommendation }}</UiAlert>
+    <UiAlert v-if="detailError" type="error" class="mb-4">{{ detailError }}</UiAlert>
+    <UiAlert v-else type="info" class="mb-4">{{ translationRecommendation }}</UiAlert>
     <div class="mb-4 grid grid-cols-1 gap-3 md:grid-cols-3">
       <UiInput
         v-model="skillNote"
         label="全局备注"
-        variant="outlined"
         clearable
         hide-details="auto"
         @keyup.enter="saveSkillNote"
@@ -27,7 +26,6 @@
         item-title="title"
         item-value="value"
         label="翻译协议 / 渠道"
-        variant="outlined"
         :disabled="translationInProgress || batchRunning"
       />
       <UiSelect
@@ -38,7 +36,6 @@
         item-title="title"
         item-value="value"
         label="翻译模型"
-        variant="outlined"
         clearable
         :disabled="translationInProgress || batchRunning"
         :loading="translationModelsLoading"
@@ -50,7 +47,6 @@
         <UiTextarea
           :model-value="originalContent"
           label="原 Skill（只读）"
-          variant="outlined"
           rows="19"
           readonly
           no-resize
@@ -61,7 +57,6 @@
         <UiTextarea
           v-model="translatedContent"
           :label="translationLabel"
-          variant="outlined"
           rows="19"
           no-resize
           class="skill-editor"

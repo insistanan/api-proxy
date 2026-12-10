@@ -134,14 +134,6 @@ func (m *MetricsManager) ResetKeyFailureState(baseURL, apiKey string, channelInd
 	}
 }
 
-// ResetAll 重置所有指标
-func (m *MetricsManager) ResetAll() {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
-	m.keyMetrics = make(map[string]*KeyMetrics)
-}
-
 // Stop 停止并等待后台清理退出；并发或重复调用共享同一次关闭。
 func (m *MetricsManager) Stop() {
 	m.stopOnce.Do(func() { close(m.stopCh) })

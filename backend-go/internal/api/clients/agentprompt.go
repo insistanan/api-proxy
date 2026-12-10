@@ -3,6 +3,7 @@ package clients
 import (
 	"errors"
 	"fmt"
+	"insistanan/api-proxy/internal/api/common"
 
 	"github.com/gin-gonic/gin"
 	"insistanan/api-proxy/internal/clients"
@@ -27,8 +28,7 @@ func SaveAgentPrompt() gin.HandlerFunc {
 			return
 		}
 		var req clients.SaveAgentPromptRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(400, gin.H{"error": "提示词保存请求无效"})
+		if !common.BindJSON(c, &req, "提示词保存请求无效") {
 			return
 		}
 		result, err := clients.SaveAgentPrompt(agent, req)

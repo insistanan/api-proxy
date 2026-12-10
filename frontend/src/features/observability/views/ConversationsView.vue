@@ -14,7 +14,7 @@
       @delete-all="openDeleteAllDialog"
     />
 
-    <UiAlert v-if="loadError" type="error" variant="tonal" density="compact" class="mb-4">{{ loadError }}<span v-if="conversations.length">；下方保留上次成功加载的结果。</span></UiAlert>
+    <UiAlert v-if="loadError" type="error" class="mb-4">{{ loadError }}<span v-if="conversations.length">；下方保留上次成功加载的结果。</span></UiAlert>
 
     <ConversationTable
       v-model:page="page"
@@ -32,7 +32,10 @@
       @open-delete="openDeleteDialog"
     />
 
-    <AppDialog v-model="routeDialog" title="设置固定渠道" size="md">
+    <AppDialog
+v-model="routeDialog" title="设置固定渠道" size="md"
+      :confirm="{ text: '保存', loading: saving }" @confirm="saveRoute"
+    >
       <div class="mb-3 text-sm text-muted-foreground">
         {{ editingConversation?.id }}
       </div>
@@ -44,32 +47,24 @@
         :items="routeChannelItems"
         label="渠道"
         :error-messages="routeOptionsError"
-        variant="outlined"
-        density="compact"
         class="mt-3"
       />
-      <template #actions>
-        <UiButton variant="text" @click="routeDialog = false">取消</UiButton>
-        <UiButton color="primary" :loading="saving" @click="saveRoute">保存</UiButton>
-      </template>
     </AppDialog>
 
-    <AppDialog v-model="nameDialog" title="给对话命名" size="md">
+    <AppDialog
+v-model="nameDialog" title="给对话命名" size="md"
+      :confirm="{ text: '保存', loading: saving }" @confirm="saveName"
+    >
       <div class="text-sm text-muted-foreground mb-3">{{ editingNameConversation?.id }}</div>
       <UiInput
         v-model="conversationName"
         label="对话名称"
         maxlength="120"
         counter="120"
-        variant="outlined"
         density="compact"
         autofocus
         @keyup.enter="saveName"
       />
-      <template #actions>
-        <UiButton variant="text" @click="nameDialog = false">取消</UiButton>
-        <UiButton color="primary" :loading="saving" @click="saveName">保存</UiButton>
-      </template>
     </AppDialog>
 
     <ConfirmDialog
@@ -81,21 +76,19 @@
       @confirm="deleteConversation"
     />
 
-    <AppDialog v-model="deleteAllDialog" title="清空全部对话" size="md">
+    <AppDialog
+v-model="deleteAllDialog" title="清空全部对话" size="md"
+      :confirm="{ text: '清空全部', color: 'error', loading: saving, disabled: deleteAllConfirmation !== '清空全部' }" @confirm="deleteAllConversations"
+    >
       此操作会删除全部对话、图片理解结果、固定渠道设置和 Responses 持久化会话链，且无法恢复。
       <UiInput
         v-model="deleteAllConfirmation"
         label="输入 清空全部 以确认"
-        variant="outlined"
         density="compact"
         class="mt-4"
         autofocus
         @keyup.enter="deleteAllConversations"
       />
-      <template #actions>
-        <UiButton variant="text" @click="deleteAllDialog = false">取消</UiButton>
-        <UiButton color="error" :disabled="deleteAllConfirmation !== '清空全部'" :loading="saving" @click="deleteAllConversations">清空全部</UiButton>
-      </template>
     </AppDialog>
 
     <!-- 详情 Dialog -->
@@ -115,8 +108,10 @@
 </template>
 
 <script setup lang="ts">
+import { runWithBusy } from '@/shared/composables/runWithBusy'
+
 const props = defineProps<{ embedded?: boolean; hideSearch?: boolean; externalSearch?: string }>()
-import UiButton from '@/shared/ui/button/Button.vue'
+import { useLatestLoad } from '@/shared/composables/useLatestLoad'
 import UiAlert from '@/shared/ui/feedback/Alert.vue'
 import UiBadge from '@/shared/ui/feedback/Badge.vue'
 import UiInput from '@/shared/ui/field/Input.vue'
@@ -182,8 +177,7 @@ let clockTimer: ReturnType<typeof setInterval> | null = null
 let refreshTimer: ReturnType<typeof setInterval> | null = null
 let searchTimer: ReturnType<typeof setTimeout> | null = null
 let disposed = false
-let conversationRequestSequence = 0
-let conversationRequestsInFlight = 0
+const conversationReads = useLatestLoad(loading)
 
 const detailDialog = ref(false)
 const selectedConversation = ref<ConversationEntry | null>(null)
@@ -206,10 +200,7 @@ const openTraceDialog = (item: ConversationEntry) => {
 }
 
 // 所有写入统一使此前启动的轮询失效，已提交结果才可更新列表。
-const invalidateConversationReads = () => {
-  conversationRequestSequence++
-  loading.value = false
-}
+const invalidateConversationReads = conversationReads.invalidate
 
 const updateConversation = (updated: ConversationEntry) => {
   conversations.value = conversations.value.map(item => item.id === updated.id ? updated : item)
@@ -225,36 +216,31 @@ const openNameDialog = (item: ConversationEntry) => {
 }
 
 const saveName = async () => {
-  if (saving.value || !editingNameConversation.value || !conversationName.value.trim()) return
-  saving.value = true
-  try {
-    const updated = await observabilityApi.setConversationName(editingNameConversation.value.id, conversationName.value.trim())
+  const target = editingNameConversation.value
+  if (saving.value || !target || !conversationName.value.trim()) return
+  return runWithBusy(saving, async () => {
+    const updated = await observabilityApi.setConversationName(target.id, conversationName.value.trim())
     invalidateConversationReads()
     updateConversation(updated)
     if (selectedConversation.value?.id === updated.id) detailName.value = updated.name || ''
     nameDialog.value = false
-  } catch (error) {
+  }, (error) => {
     showOperationError(error, '保存对话名称失败')
-  } finally {
-    saving.value = false
-  }
+  })
 }
 
 const saveDetailName = async () => {
   const target = selectedConversation.value
   const name = detailName.value.trim()
   if (!target || !name || savingName.value || name === (target.name || '')) return
-  savingName.value = true
-  try {
+  return runWithBusy(savingName, async () => {
     const updated = await observabilityApi.setConversationName(target.id, name)
     invalidateConversationReads()
     updateConversation(updated)
     if (selectedConversation.value?.id === target.id) detailName.value = updated.name || ''
-  } catch (error) {
+  }, (error) => {
     showOperationError(error, '保存对话名称失败')
-  } finally {
-    savingName.value = false
-  }
+  })
 }
 
 const openDeleteDialog = (item: ConversationEntry) => {
@@ -263,10 +249,10 @@ const openDeleteDialog = (item: ConversationEntry) => {
 }
 
 const deleteConversation = async () => {
-  if (!deletingConversation.value) return
-  saving.value = true
-  try {
-    const id = deletingConversation.value.id
+  const target = deletingConversation.value
+  if (!target) return
+  return runWithBusy(saving, async () => {
+    const id = target.id
     await observabilityApi.deleteConversation(id)
     invalidateConversationReads()
     await loadConversations()
@@ -276,11 +262,9 @@ const deleteConversation = async () => {
     }
     deleteDialog.value = false
     showToast('对话已删除', 'success')
-  } catch (error) {
+  }, (error) => {
     showToast(error instanceof Error ? error.message : '删除对话失败', 'error')
-  } finally {
-    saving.value = false
-  }
+  })
 }
 
 const openDeleteAllDialog = () => {
@@ -290,8 +274,7 @@ const openDeleteAllDialog = () => {
 
 const deleteAllConversations = async () => {
   if (deleteAllConfirmation.value !== '清空全部') return
-  saving.value = true
-  try {
+  return runWithBusy(saving, async () => {
     await observabilityApi.deleteAllConversations()
     invalidateConversationReads()
     conversations.value = []
@@ -301,11 +284,9 @@ const deleteAllConversations = async () => {
     detailDialog.value = false
     deleteAllDialog.value = false
     showToast('已清空全部对话', 'success')
-  } catch (error) {
+  }, (error) => {
     showToast(error instanceof Error ? error.message : '清空全部对话失败', 'error')
-  } finally {
-    saving.value = false
-  }
+  })
 }
 
 const openRouteOverrideFromDetail = () => {
@@ -346,33 +327,24 @@ const loadRouteOptions = async () => {
 }
 
 const loadConversations = async (silent = false) => {
-  if (disposed || (silent && (document.hidden || conversationRequestsInFlight > 0))) return
-  const sequence = ++conversationRequestSequence
-  conversationRequestsInFlight++
-  if (!silent) loading.value = true
-  try {
-    const res = await observabilityApi.getConversations({
-      page: page.value, pageSize: pageSize.value, q: searchText.value.trim(),
-      kind: kindFilter.value ?? undefined, status: statusFilter.value, order: orderMode.value
-    })
-    if (disposed || sequence !== conversationRequestSequence) return
+  if (disposed || (silent && (document.hidden || conversationReads.inFlight()))) return
+  return conversationReads.run(() => observabilityApi.getConversations({
+    page: page.value, pageSize: pageSize.value, q: searchText.value.trim(),
+    kind: kindFilter.value ?? undefined, status: statusFilter.value, order: orderMode.value
+  }), res => {
     loadError.value = ''
     conversations.value = res.conversations
     totalConversations.value = res.total ?? res.conversations.length
-    if (page.value > Math.max(1, Math.ceil(totalConversations.value / pageSize.value))) {
-      page.value = Math.max(1, Math.ceil(totalConversations.value / pageSize.value))
+    const lastPage = Math.max(1, Math.ceil(totalConversations.value / pageSize.value))
+    if (page.value > lastPage) {
+      page.value = lastPage
       return
     }
     if (selectedConversation.value) {
       const current = res.conversations.find(item => item.id === selectedConversation.value?.id)
       if (current) selectedConversation.value = current
     }
-  } catch (error) {
-    if (!disposed && sequence === conversationRequestSequence) loadError.value = error instanceof Error ? error.message : '加载对话失败'
-  } finally {
-    conversationRequestsInFlight--
-    if (sequence === conversationRequestSequence) loading.value = false
-  }
+  }, cause => { loadError.value = cause instanceof Error ? cause.message : '加载对话失败' }, silent)
 }
 
 const openRouteDialog = (item: ConversationEntry) => {
@@ -382,25 +354,23 @@ const openRouteDialog = (item: ConversationEntry) => {
 }
 
 const saveRoute = async () => {
-  if (!editingConversation.value || selectedChannelId.value === null) return
-  saving.value = true
-  try {
+  const conversation = editingConversation.value
+  if (!conversation || selectedChannelId.value === null) return
+  return runWithBusy(saving, async () => {
     const target = routeChannelItems.value.find(item => item.value === selectedChannelId.value)?.channel
     if (!target?.channelId) throw new Error('渠道选项缺少稳定 ID，请刷新后重新选择')
     const updated = await observabilityApi.setConversationRoute(
-      editingConversation.value.id,
-      editingConversation.value.apiKind,
+      conversation.id,
+      conversation.apiKind,
       target.channelIndex,
       target.channelId
     )
     invalidateConversationReads()
     updateConversation(updated)
     routeDialog.value = false
-  } catch (error) {
+  }, (error) => {
     showOperationError(error, '保存固定渠道失败')
-  } finally {
-    saving.value = false
-  }
+  })
 }
 
 const clearRoute = async (item: ConversationEntry) => {
@@ -478,7 +448,7 @@ watch([kindFilter, statusFilter, orderMode], () => {
 watch(searchText, () => {
   if (searchTimer) clearTimeout(searchTimer)
   // 立即使旧请求失效，防抖期间不能把旧筛选结果当成新结果。
-  conversationRequestSequence++
+  conversationReads.invalidate(false)
   searchTimer = setTimeout(() => {
     if (page.value !== 1) page.value = 1
     else void loadConversations()
@@ -499,7 +469,6 @@ onMounted(async () => {
 onUnmounted(() => {
   if (searchTimer) clearTimeout(searchTimer)
   disposed = true
-  conversationRequestSequence++
   if (clockTimer) {
     clearInterval(clockTimer)
     clockTimer = null

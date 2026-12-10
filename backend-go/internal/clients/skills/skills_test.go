@@ -5,33 +5,23 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestDiscoverClaudePluginSkillLocationsOnlyUsesInstalledPlugins(t *testing.T) {
 	claudeHome := t.TempDir()
 	installedSkillDir := filepath.Join(claudeHome, "plugins", "cache", "official", "installed-plugin", "1.0.0", "skills")
 	marketplaceSkillDir := filepath.Join(claudeHome, "plugins", "marketplaces", "official", "plugins", "available-plugin", "skills")
-	if err := os.MkdirAll(installedSkillDir, 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(marketplaceSkillDir, 0700); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, os.MkdirAll(installedSkillDir, 0700))
+	require.NoError(t, os.MkdirAll(marketplaceSkillDir, 0700))
 	installedJSON := `{"plugins":{"installed-plugin@official":[{"installPath":"` + filepath.ToSlash(filepath.Dir(installedSkillDir)) + `"}]}}`
-	if err := os.WriteFile(filepath.Join(claudeHome, "plugins", "installed_plugins.json"), []byte(installedJSON), 0600); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, os.WriteFile(filepath.Join(claudeHome, "plugins", "installed_plugins.json"), []byte(installedJSON), 0600))
 
 	locations, err := discoverClaudePluginLocations(claudeHome)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(locations) != 1 {
-		t.Fatalf("识别到 %d 个目录，期望仅识别已安装插件的 1 个目录: %#v", len(locations), locations)
-	}
-	if locations[0].Path != installedSkillDir || locations[0].Agent != "Claude 插件 · installed-plugin" {
-		t.Fatalf("识别结果错误: %#v", locations[0])
-	}
+	require.NoError(t, err)
+	require.False(t, len(locations) != 1, "识别到 %d 个目录，期望仅识别已安装插件的 1 个目录: %#v", len(locations), locations)
+	require.False(t, locations[0].Path != installedSkillDir || locations[0].Agent != "Claude 插件 · installed-plugin", "识别结果错误: %#v", locations[0])
 }
 
 func TestSaveTranslationBackup_PreservesExistingProjectSkill(t *testing.T) {
@@ -39,21 +29,13 @@ func TestSaveTranslationBackup_PreservesExistingProjectSkill(t *testing.T) {
 	projectDir := t.TempDir()
 	destination := writeTestSkill(t, projectDir, name, "项目原文")
 	script := filepath.Join(destination, "scripts", "run.sh")
-	if err := os.MkdirAll(filepath.Dir(script), 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(script, []byte("echo project"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, os.MkdirAll(filepath.Dir(script), 0700))
+	require.NoError(t, os.WriteFile(script, []byte("echo project"), 0600))
 	ref := Item{Name: name, LocationKey: "codex", Path: writeTestSkill(t, t.TempDir(), name, "来源原文")}
 	original, err := ReadContent(ref)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	backup, err := SaveTranslationBackup(projectDir, ref, original, BackupInput{Translated: "译文"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	if content, err := os.ReadFile(filepath.Join(destination, "SKILL.md")); err != nil || !strings.HasSuffix(string(content), "项目原文") {
 		t.Fatalf("项目原文被替换，content=%q err=%v", content, err)
 	}
@@ -72,33 +54,17 @@ func TestCopySkillDir(t *testing.T) {
 		backup := filepath.Join(destination, backupsDirName, "20260801-120000.000000000", "translated.zh-CN.md")
 		stale := filepath.Join(destination, "scripts", "obsolete.sh")
 
-		if err := os.MkdirAll(filepath.Dir(backup), 0700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.MkdirAll(filepath.Dir(stale), 0700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(backup, []byte("旧译文"), 0600); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(stale, []byte("旧脚本"), 0600); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.MkdirAll(filepath.Join(source, "references"), 0700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(source, "SKILL.md"), []byte("---\nname: archify\ndescription: 架构图\n---\n"), 0600); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, os.MkdirAll(filepath.Dir(backup), 0700))
+		require.NoError(t, os.MkdirAll(filepath.Dir(stale), 0700))
+		require.NoError(t, os.WriteFile(backup, []byte("旧译文"), 0600))
+		require.NoError(t, os.WriteFile(stale, []byte("旧脚本"), 0600))
+		require.NoError(t, os.MkdirAll(filepath.Join(source, "references"), 0700))
+		require.NoError(t, os.WriteFile(filepath.Join(source, "SKILL.md"), []byte("---\nname: archify\ndescription: 架构图\n---\n"), 0600))
 		// 单个 8MB 资源文件：验证流式拷贝不受总大小与文件数上限影响。
 		bigAsset := strings.Repeat("A", 8<<20)
-		if err := os.WriteFile(filepath.Join(source, "references", "big.svg"), []byte(bigAsset), 0600); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, os.WriteFile(filepath.Join(source, "references", "big.svg"), []byte(bigAsset), 0600))
 
-		if err := CopyDir(source, destination, true); err != nil {
-			t.Fatalf("流式拷贝失败: %v", err)
-		}
+		require.NoError(t, CopyDir(source, destination, true), "流式拷贝失败")
 
 		if _, err := os.Stat(stale); !os.IsNotExist(err) {
 			t.Fatalf("过期文件未清理，err=%v", err)
@@ -117,12 +83,8 @@ func TestCopySkillDir(t *testing.T) {
 	t.Run("缺少 SKILL.md 时拒绝拷贝", func(t *testing.T) {
 		source := filepath.Join(t.TempDir(), "broken")
 		destination := filepath.Join(t.TempDir(), "broken")
-		if err := os.MkdirAll(source, 0700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(source, "README.md"), []byte("没有 SKILL.md"), 0600); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, os.MkdirAll(source, 0700))
+		require.NoError(t, os.WriteFile(filepath.Join(source, "README.md"), []byte("没有 SKILL.md"), 0600))
 		if err := CopyDir(source, destination, false); err == nil || !strings.Contains(err.Error(), "SKILL.md") {
 			t.Fatalf("期望缺少 SKILL.md 报错，得到: %v", err)
 		}
@@ -131,16 +93,10 @@ func TestCopySkillDir(t *testing.T) {
 	t.Run("单文件超过上限时拒绝拷贝且保留目标原文", func(t *testing.T) {
 		source := filepath.Join(t.TempDir(), "fat")
 		destination := writeTestSkill(t, t.TempDir(), "fat", "目标原文")
-		if err := os.MkdirAll(source, 0700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(source, "SKILL.md"), []byte("---\nname: fat\ndescription: 超限\n---\n"), 0600); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, os.MkdirAll(source, 0700))
+		require.NoError(t, os.WriteFile(filepath.Join(source, "SKILL.md"), []byte("---\nname: fat\ndescription: 超限\n---\n"), 0600))
 		oversized := strings.Repeat("B", maxCopyFileBytes+1)
-		if err := os.WriteFile(filepath.Join(source, "blob.bin"), []byte(oversized), 0600); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, os.WriteFile(filepath.Join(source, "blob.bin"), []byte(oversized), 0600))
 		if err := CopyDir(source, destination, false); err == nil || !strings.Contains(err.Error(), "Skill 文件过大") {
 			t.Fatalf("期望超大文件报错，得到: %v", err)
 		}
@@ -162,33 +118,23 @@ func TestStagedInstall(t *testing.T) {
 		stale := filepath.Join(agentsDestination, "obsolete.md")
 
 		for _, directory := range []string{filepath.Dir(backup), agentsDestination} {
-			if err := os.MkdirAll(directory, 0700); err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, os.MkdirAll(directory, 0700))
 		}
-		if err := os.WriteFile(backup, []byte("旧译文"), 0600); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(stale, []byte("旧文件"), 0600); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, os.WriteFile(backup, []byte("旧译文"), 0600))
+		require.NoError(t, os.WriteFile(stale, []byte("旧文件"), 0600))
 
 		files := map[string][]byte{
 			"SKILL.md":              []byte("---\nname: demo\ndescription: 示例\n---\n"),
 			"references/current.md": []byte("当前资源"),
 		}
 		staged, err := stageInstallTargets([]Location{agents, project}, "demo", "", files, nil)
-		if err != nil {
-			t.Fatalf("暂存失败: %v", err)
-		}
+		require.NoError(t, err, "暂存失败: %v", err)
 		defer func() {
 			for _, item := range staged {
 				item.abort()
 			}
 		}()
-		if err := commitInstalls(staged); err != nil {
-			t.Fatalf("安装失败: %v", err)
-		}
+		require.NoError(t, commitInstalls(staged), "安装失败")
 
 		if _, err := os.Stat(stale); !os.IsNotExist(err) {
 			t.Fatalf("过期文件未清理，err=%v", err)
@@ -208,22 +154,14 @@ func TestStagedInstall(t *testing.T) {
 		root := t.TempDir()
 		location := Location{Key: "agents", Agent: "Agents 目录", Path: root}
 		destination := filepath.Join(root, "demo")
-		if err := os.MkdirAll(destination, 0700); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, os.MkdirAll(destination, 0700))
 		original := filepath.Join(destination, "SKILL.md")
-		if err := os.WriteFile(original, []byte("旧内容"), 0600); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, os.WriteFile(original, []byte("旧内容"), 0600))
 
 		_, err := stageInstallTargets([]Location{location}, "demo", "", map[string][]byte{"../escape.md": []byte("越界")}, nil)
-		if err == nil || !strings.Contains(err.Error(), "Skill 文件路径无效") {
-			t.Fatalf("期望路径校验失败，得到: %v", err)
-		}
+		require.False(t, err == nil || !strings.Contains(err.Error(), "Skill 文件路径无效"), "期望路径校验失败，得到: %v", err)
 		content, readErr := os.ReadFile(original)
-		if readErr != nil || string(content) != "旧内容" {
-			t.Fatalf("已有 Skill 被破坏，content=%q err=%v", content, readErr)
-		}
+		require.False(t, readErr != nil || string(content) != "旧内容", "已有 Skill 被破坏，content=%q err=%v", content, readErr)
 		assertNoSkillTempEntries(t, root)
 	})
 }
@@ -232,9 +170,7 @@ func assertNoSkillTempEntries(t *testing.T, roots ...string) {
 	t.Helper()
 	for _, root := range roots {
 		entries, err := os.ReadDir(root)
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		for _, entry := range entries {
 			if strings.HasPrefix(entry.Name(), ".skill-stage-") || strings.HasPrefix(entry.Name(), ".skill-old-") {
 				t.Fatalf("目录 %s 残留临时条目: %s", root, entry.Name())

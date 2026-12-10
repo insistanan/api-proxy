@@ -1,5 +1,5 @@
 <template>
-  <UiCard elevation="0" class="agent-config-panel mb-5">
+  <UiCard class="agent-config-panel mb-5">
     <div class="agent-config-panel-header">
       <div>
         <div class="agent-config-panel-title">默认模型设置</div>
@@ -10,15 +10,9 @@
     <hr class="border-0 border-t border-border" />
     <div class="p-4 p-5">
       <div class="grid grid-cols-12 gap-4">
-        <div class="min-w-0 col-span-12 md:col-span-6">
-          <UiSelect v-model="modelSettings.defaultProvider" label="默认供应商" placeholder="未设置" variant="outlined" density="comfortable" :items="providerItems" item-title="title" item-value="value" clearable />
-        </div>
-        <div class="min-w-0 col-span-12 md:col-span-6">
-          <UiInput v-model="modelSettings.defaultModel" label="默认模型" variant="outlined" density="comfortable" placeholder="例如 anthropic/claude-opus-4-8" />
-        </div>
-        <div class="min-w-0 col-span-12 md:col-span-6">
-          <UiSelect v-model="modelSettings.defaultThinkingLevel" label="默认思考等级" placeholder="未设置" variant="outlined" density="comfortable" :items="thinkingLevelsSettings" item-title="title" item-value="value" clearable />
-        </div>
+        <UiSelect v-model="modelSettings.defaultProvider" class="min-w-0 col-span-12 md:col-span-6" label="默认供应商" placeholder="未设置" :items="providerItems" item-title="title" item-value="value" clearable />
+        <UiInput v-model="modelSettings.defaultModel" class="min-w-0 col-span-12 md:col-span-6" label="默认模型" density="comfortable" placeholder="例如 anthropic/claude-opus-4-8" />
+        <UiSelect v-model="modelSettings.defaultThinkingLevel" class="min-w-0 col-span-12 md:col-span-6" label="默认思考等级" placeholder="未设置" :items="thinkingLevelsSettings" item-title="title" item-value="value" clearable />
       </div>
     </div>
   </UiCard>

@@ -2,7 +2,6 @@ package config
 
 import (
 	"errors"
-	"fmt"
 	"log"
 	"strings"
 	"time"
@@ -58,20 +57,23 @@ func (cfg *Config) channelSetFor(kind string) (*channelSet, error) {
 	return nil, proxyConfigErrorf("不支持的渠道类型: %s", kind)
 }
 
-// mutateChannelSet 统一无返回值的渠道写操作：只修改候选，提交后发布。
-func (cm *ConfigManager) mutateChannelSet(kind string, mutate func(*channelSet) error) error {
-	cm.mu.Lock()
-	defer cm.mu.Unlock()
-
-	candidate := cloneConfig(cm.config)
-	cs, err := candidate.channelSetFor(kind)
+// ChannelGroup 在同一份配置中取得某协议的渠道和分组。运行态读取方先使用 GetConfig 取得副本。
+func (cfg *Config) ChannelGroup(kind string) ([]UpstreamConfig, []ChannelPool, error) {
+	set, err := cfg.channelSetFor(kind)
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
-	if err := mutate(cs); err != nil {
-		return err
-	}
-	return cm.saveConfigLocked(candidate)
+	return *set.upstreams, *set.pools, nil
+}
+
+func (cm *ConfigManager) mutateChannelSet(kind string, edit func(*Config, *channelSet) error, afterCommit ...func()) error {
+	return cm.mutateConfig(func(candidate *Config) error {
+		cs, err := candidate.channelSetFor(kind)
+		if err != nil {
+			return err
+		}
+		return edit(candidate, cs)
+	}, afterCommit...)
 }
 
 // =============================================================================
@@ -84,98 +86,75 @@ func (cm *ConfigManager) AddChannel(kind string, up UpstreamConfig) (AddedUpstre
 	if up.BuiltinProvider != "" {
 		return AddedUpstream{}, proxyConfigErrorf("不能通过普通接口创建内置免费渠道")
 	}
-	cm.mu.Lock()
-	defer cm.mu.Unlock()
-
-	candidate := cloneConfig(cm.config)
-	cs, err := candidate.channelSetFor(kind)
-	if err != nil {
-		return AddedUpstream{}, err
-	}
-	up.DefaultModel = strings.TrimSpace(up.DefaultModel)
-	if kind == "images" {
-		up.ResponsesModel = strings.TrimSpace(up.ResponsesModel)
-	}
-	result, err := addValidatedUpstreamOp(&candidate, cs, up)
-	if err != nil {
-		return AddedUpstream{}, err
-	}
-	err = cm.saveConfigLocked(candidate)
+	var result AddedUpstream
+	var label, name string
+	err := cm.mutateChannelSet(kind, func(candidate *Config, cs *channelSet) error {
+		up.DefaultModel = strings.TrimSpace(up.DefaultModel)
+		if kind == "images" {
+			up.ResponsesModel = strings.TrimSpace(up.ResponsesModel)
+		}
+		var err error
+		result, err = addValidatedUpstreamOp(candidate, cs, up)
+		if err == nil {
+			label, name = cs.name, (*cs.upstreams)[result.Index].Name
+		}
+		return err
+	}, func() { log.Printf("[Config-Upstream] 已添加 %s 上游（优先级1）: %s", label, name) })
 	if err != nil && !IsCommittedError(err) {
 		return AddedUpstream{}, err
 	}
-	log.Printf("[Config-Upstream] 已添加 %s 上游（优先级1）: %s", cs.name, (*cs.upstreams)[result.Index].Name)
 	return result, err
 }
 
 // UpdateChannel 部分更新上游（通用版）。
 func (cm *ConfigManager) UpdateChannel(kind string, index int, updates UpstreamUpdate) (bool, error) {
-	cm.mu.Lock()
-	defer cm.mu.Unlock()
-
-	candidate := cloneConfig(cm.config)
-	cs, err := candidate.channelSetFor(kind)
-	if err != nil {
-		return false, err
-	}
-	upstreams := *cs.upstreams
-
-	if err := rejectBuiltinChannel(upstreams, index); err != nil {
-		return false, err
-	}
-
-	if index < 0 || index >= len(upstreams) {
-		return false, fmt.Errorf("%w: %s 上游索引 %d", ErrChannelNotFound, cs.name, index)
-	}
-
-	if updates.ExpectedChannelID != nil && (*updates.ExpectedChannelID == "" || upstreams[index].ID != *updates.ExpectedChannelID) {
-		return false, ErrChannelIdentityConflict
-	}
-	shouldReset, err := applyCommonUpdatesToList(&candidate, cs, index, updates)
-	if err != nil {
-		return false, err
-	}
-
-	err = cm.saveConfigLocked(candidate)
+	var shouldReset bool
+	var label, name string
+	err := cm.mutateChannelSet(kind, func(candidate *Config, cs *channelSet) error {
+		upstreams := *cs.upstreams
+		if err := rejectBuiltinChannel(upstreams, index); err != nil {
+			return err
+		}
+		if updates.ExpectedChannelID != nil && (*updates.ExpectedChannelID == "" || upstreams[index].ID != *updates.ExpectedChannelID) {
+			return ErrChannelIdentityConflict
+		}
+		var err error
+		shouldReset, err = applyCommonUpdatesToList(candidate, cs, index, updates)
+		label, name = cs.name, upstreams[index].Name
+		return err
+	}, func() { log.Printf("[Config-Upstream] 已更新 %s 上游: [%d] %s", label, index, name) })
 	if err != nil && !IsCommittedError(err) {
 		return false, err
 	}
-	log.Printf("[Config-Upstream] 已更新 %s 上游: [%d] %s", cs.name, index, (*cs.upstreams)[index].Name)
 	return shouldReset, err
 }
 
 // RemoveChannel 删除上游（通用版）。
 func (cm *ConfigManager) RemoveChannel(kind string, index int, expectedID ...string) (*UpstreamConfig, error) {
-	cm.mu.Lock()
-	defer cm.mu.Unlock()
-
-	candidate := cloneConfig(cm.config)
-	cs, err := candidate.channelSetFor(kind)
-	if err != nil {
-		return nil, err
-	}
-	if err := rejectBuiltinChannel(*cs.upstreams, index, expectedID...); err != nil {
-		return nil, err
-	}
-	if index < 0 || index >= len(*cs.upstreams) {
-		return nil, fmt.Errorf("%w: %s 上游索引 %d", ErrChannelNotFound, cs.name, index)
-	}
-	removedUpstream := (*cs.upstreams)[index]
-	if removedUpstream.ID != "" {
-		candidate.detachVisionLayers(map[string]struct{}{removedUpstream.ID: {}})
-	}
-	newSlice, removed, err := removeFromSlice(*cs.upstreams, index, cs.name)
-	if err != nil {
-		return nil, err
-	}
-	*cs.upstreams = newSlice
-	err = cm.saveConfigLocked(candidate)
+	var removed UpstreamConfig
+	var label string
+	err := cm.mutateChannelSet(kind, func(candidate *Config, cs *channelSet) error {
+		upstreams := *cs.upstreams
+		if err := rejectBuiltinChannel(upstreams, index, expectedID...); err != nil {
+			return err
+		}
+		upstream := &upstreams[index]
+		if upstream.ID != "" {
+			candidate.detachVisionLayers(map[string]struct{}{upstream.ID: {}})
+		}
+		removed, label = *upstream, cs.name
+		// 以占位记录保留索引，避免会话路由和健康状态错绑后续渠道。
+		*upstream = UpstreamConfig{
+			UpstreamIdentity:   UpstreamIdentity{ID: removed.ID, Name: removed.Name},
+			UpstreamScheduling: UpstreamScheduling{Priority: removed.Priority, Status: ChannelStatusDeleted},
+		}
+		moveChannelToStatusPoolTail(upstreams, index)
+		return nil
+	}, cm.pruneFailedKeysLocked, func() { log.Printf("[Config-Upstream] 已删除 %s 上游: %s", label, removed.Name) })
 	if err != nil && !IsCommittedError(err) {
 		return nil, err
 	}
-	cm.pruneFailedKeysLocked()
-	log.Printf("[Config-Upstream] 已删除 %s 上游: %s", cs.name, removed.Name)
-	return removed, err
+	return &removed, err
 }
 
 // AddChannelKey 为指定渠道添加 API 密钥。
@@ -207,7 +186,7 @@ func (cm *ConfigManager) MoveChannelKeyBottom(kind string, index int, apiKey str
 }
 
 func (cm *ConfigManager) changeChannelKey(kind string, index int, expectedID []string, change func(*UpstreamConfig, string) error) error {
-	return cm.mutateChannelSet(kind, func(cs *channelSet) error {
+	return cm.mutateChannelSet(kind, func(_ *Config, cs *channelSet) error {
 		upstreams := *cs.upstreams
 		if err := rejectBuiltinChannel(upstreams, index, expectedID...); err != nil {
 			return err
@@ -218,14 +197,14 @@ func (cm *ConfigManager) changeChannelKey(kind string, index int, expectedID []s
 
 // ReorderChannels 按给定顺序重排渠道。
 func (cm *ConfigManager) ReorderChannels(kind string, order []int) error {
-	return cm.mutateChannelSet(kind, func(cs *channelSet) error {
+	return cm.mutateChannelSet(kind, func(_ *Config, cs *channelSet) error {
 		return reorderOp(*cs.upstreams, order, cs.name)
 	})
 }
 
 // SetChannelStatusFor 设置渠道状态。
 func (cm *ConfigManager) SetChannelStatusFor(kind string, index int, status string, expectedID ...string) error {
-	return cm.mutateChannelSet(kind, func(cs *channelSet) error {
+	return cm.mutateChannelSet(kind, func(_ *Config, cs *channelSet) error {
 		if err := rejectBuiltinChannel(*cs.upstreams, index, expectedID...); err != nil {
 			return err
 		}
@@ -235,7 +214,7 @@ func (cm *ConfigManager) SetChannelStatusFor(kind string, index int, status stri
 
 // SetChannelPromotionFor 设置渠道促销期。
 func (cm *ConfigManager) SetChannelPromotionFor(kind string, index int, duration time.Duration, count int, expectedID ...string) error {
-	return cm.mutateChannelSet(kind, func(cs *channelSet) error {
+	return cm.mutateChannelSet(kind, func(_ *Config, cs *channelSet) error {
 		if err := rejectBuiltinChannel(*cs.upstreams, index, expectedID...); err != nil {
 			return err
 		}
@@ -245,7 +224,7 @@ func (cm *ConfigManager) SetChannelPromotionFor(kind string, index int, duration
 
 // SetLoadBalanceFor 设置负载均衡策略。
 func (cm *ConfigManager) SetLoadBalanceFor(kind string, strategy string) error {
-	err := cm.mutateChannelSet(kind, func(cs *channelSet) error {
+	err := cm.mutateChannelSet(kind, func(_ *Config, cs *channelSet) error {
 		if err := validateLoadBalanceStrategy(strategy); err != nil {
 			return err
 		}

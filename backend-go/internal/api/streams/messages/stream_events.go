@@ -7,8 +7,8 @@ package messages
 import (
 	"encoding/json"
 	"fmt"
-	"insistanan/api-proxy/internal/protocol/codec"
 	"io"
+	"iter"
 	"log"
 	"net/http"
 	"sort"
@@ -18,6 +18,7 @@ import (
 	"github.com/google/uuid"
 	"insistanan/api-proxy/internal/api/common"
 	"insistanan/api-proxy/internal/infra/utils"
+	"insistanan/api-proxy/internal/protocol/codec"
 )
 
 // 还原器可能一次释放多个 SSE 事件，只记录成功写给客户端的文本与思考块。
@@ -139,55 +140,36 @@ func IsMessageStartEvent(event string) bool {
 		strings.Contains(event, "\"type\": \"message_start\"")
 }
 
-// IsContentBlockStartEvent 检测是否为 content_block_start 事件
-func IsContentBlockStartEvent(event string) bool {
-	return strings.Contains(event, "\"type\":\"content_block_start\"") ||
-		strings.Contains(event, "\"type\": \"content_block_start\"")
-}
-
-// IsMessageStopEvent 检测是否为 message_stop 事件
-func IsMessageStopEvent(event string) bool {
-	if strings.Contains(event, "event: message_stop") {
-		return true
-	}
-
-	for _, line := range strings.Split(event, "\n") {
-		jsonStr, isData := codec.ParseSSEDataLine(line)
-		if !isData {
-			continue
-		}
-
-		var data map[string]interface{}
-		if err := json.Unmarshal([]byte(jsonStr), &data); err != nil {
-			continue
-		}
-
-		if data["type"] == "message_stop" {
+func hasMessageEventType(event string, kinds ...string) bool {
+	for _, kind := range kinds {
+		if strings.Contains(event, "event: "+kind) {
 			return true
+		}
+	}
+	for data := range parsedEventDataLines(event) {
+		for _, kind := range kinds {
+			if data["type"] == kind {
+				return true
+			}
 		}
 	}
 	return false
 }
 
-// IsMessageDeltaEvent 检测是否为 message_delta 事件
-func IsMessageDeltaEvent(event string) bool {
-	if strings.Contains(event, "event: message_delta") {
-		return true
-	}
-	for _, line := range strings.Split(event, "\n") {
-		jsonStr, isData := codec.ParseSSEDataLine(line)
-		if !isData {
-			continue
-		}
-		var data map[string]interface{}
-		if err := json.Unmarshal([]byte(jsonStr), &data); err != nil {
-			continue
-		}
-		if data["type"] == "message_delta" {
-			return true
+// Observational readers can skip malformed lines. Delivery still validates the first data line.
+func parsedEventDataLines(event string) iter.Seq[map[string]any] {
+	return func(yield func(map[string]any) bool) {
+		for line := range strings.SplitSeq(event, "\n") {
+			payload, ok := codec.SSEDataJSON(line)
+			if !ok {
+				continue
+			}
+			var data map[string]any
+			if json.Unmarshal([]byte(payload), &data) == nil && !yield(data) {
+				return
+			}
 		}
 	}
-	return false
 }
 
 // IsStreamErrorEvent 判断 SSE 事件是否为上游错误事件。
@@ -217,28 +199,6 @@ func IsStreamErrorEvent(event string) bool {
 	}
 
 	return false
-}
-
-// BuildMessageStartEvent 构造一个合成的 message_start 事件
-func BuildMessageStartEvent(model string) string {
-	if model == "" {
-		model = "unknown"
-	}
-	event := map[string]interface{}{
-		"type": "message_start",
-		"message": map[string]interface{}{
-			"id":            fmt.Sprintf("msg_%s", uuid.New().String()),
-			"type":          "message",
-			"role":          "assistant",
-			"content":       []interface{}{},
-			"model":         model,
-			"stop_reason":   nil,
-			"stop_sequence": nil,
-			"usage":         map[string]interface{}{"input_tokens": 0, "output_tokens": 1},
-		},
-	}
-	eventJSON := codec.MustMarshal(event)
-	return fmt.Sprintf("event: message_start\ndata: %s\n\n", eventJSON)
 }
 
 // PatchMessageStartEvent 修补 message_start 事件中的 id 和 model 字段
@@ -296,17 +256,7 @@ func PatchMessageStartEvent(event string, requestModel string, rewriteModel bool
 
 // ExtractTextFromEvent 从 SSE 事件中提取文本内容
 func ExtractTextFromEvent(event string, buf io.StringWriter) {
-	for _, line := range strings.Split(event, "\n") {
-		jsonStr, isData := codec.ParseSSEDataLine(line)
-		if !isData {
-			continue
-		}
-
-		var data map[string]interface{}
-		if err := json.Unmarshal([]byte(jsonStr), &data); err != nil {
-			continue
-		}
-
+	for data := range parsedEventDataLines(event) {
 		ExtractTextFromEventData(data, buf)
 	}
 }
@@ -342,17 +292,7 @@ func ExtractTextFromEventData(data map[string]interface{}, buf io.StringWriter) 
 
 // extractSSEEventInfo 从 SSE 事件中提取事件类型、block 索引和 block 类型
 func extractSSEEventInfo(event string) (eventType string, blockIndex int, blockType string) {
-	for _, line := range strings.Split(event, "\n") {
-		jsonStr, isData := codec.ParseSSEDataLine(line)
-		if !isData {
-			continue
-		}
-
-		var data map[string]interface{}
-		if err := json.Unmarshal([]byte(jsonStr), &data); err != nil {
-			continue
-		}
-
+	for data := range parsedEventDataLines(event) {
 		eventType, _ = data["type"].(string)
 		if idx, ok := data["index"].(float64); ok {
 			blockIndex = int(idx)

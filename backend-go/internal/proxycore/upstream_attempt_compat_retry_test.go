@@ -21,6 +21,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 )
 
 // compatRetryHarness 聚合主循环测试所需的最小依赖。
@@ -33,9 +35,7 @@ type compatRetryHarness struct {
 func newCompatRetryHarness(t *testing.T) *compatRetryHarness {
 	t.Helper()
 	cfgManager, err := config.NewConfigManager(filepath.Join(t.TempDir(), "config.json"))
-	if err != nil {
-		t.Fatalf("创建配置管理器失败: %v", err)
-	}
+	require.NoError(t, err, "创建配置管理器失败: %v", err)
 	t.Cleanup(func() { _ = cfgManager.Close() })
 
 	newMetrics := func() *metrics.MetricsManager {
@@ -178,21 +178,13 @@ func TestPromptCacheKeyUnsupportedStripsFieldAndRetriesSameKey(t *testing.T) {
 		},
 		successRecorder(&successKeys))
 
-	if !result.Handled || result.SuccessKey != "key-a" {
-		t.Fatalf("Handled=%v SuccessKey=%q, want 同一 key 重试后成功", result.Handled, result.SuccessKey)
-	}
+	require.Falsef(t, !result.Handled || result.SuccessKey != "key-a", "Handled=%v SuccessKey=%q, want 同一 key 重试后成功", result.Handled, result.SuccessKey)
 	if n := rs.requestCount(); n != 2 {
 		t.Fatalf("上游请求数 = %d, want 2（首次拒绝 + 移除字段重试）", n)
 	}
-	if rs.headerAt(0).Get("x-prompt-cache-key") == "" {
-		t.Fatal("首次请求应携带 prompt_cache_key")
-	}
-	if rs.headerAt(1).Get("x-prompt-cache-key") != "" {
-		t.Fatal("重试请求应已移除 prompt_cache_key")
-	}
-	if len(successKeys) != 1 || successKeys[0] != "key-a" {
-		t.Fatalf("成功 key = %v, want [key-a]", successKeys)
-	}
+	require.False(t, rs.headerAt(0).Get("x-prompt-cache-key") == "", "首次请求应携带 prompt_cache_key")
+	require.False(t, rs.headerAt(1).Get("x-prompt-cache-key") != "", "重试请求应已移除 prompt_cache_key")
+	require.False(t, len(successKeys) != 1 || successKeys[0] != "key-a", "成功 key = %v, want [key-a]", successKeys)
 }
 
 // TestModelCapacityErrorRetriesSameCandidateOnce 锚点：模型满载不计入 Key 失败，
@@ -216,9 +208,7 @@ func TestModelCapacityErrorRetriesSameCandidateOnce(t *testing.T) {
 		},
 		successRecorder(&successKeys))
 
-	if !result.Handled || result.SuccessKey != "key-a" {
-		t.Fatalf("Handled=%v SuccessKey=%q, want 同候选重试后成功", result.Handled, result.SuccessKey)
-	}
+	require.Falsef(t, !result.Handled || result.SuccessKey != "key-a", "Handled=%v SuccessKey=%q, want 同候选重试后成功", result.Handled, result.SuccessKey)
 	if n := rs.requestCount(); n != 2 {
 		t.Fatalf("上游请求数 = %d, want 2（满载一次 + 重试成功）", n)
 	}
@@ -243,9 +233,7 @@ func TestRateLimit429RetriesSameCandidateOnce(t *testing.T) {
 		},
 		successRecorder(&successKeys))
 
-	if !result.Handled || result.SuccessKey != "key-a" {
-		t.Fatalf("Handled=%v SuccessKey=%q, want 同候选在 429 退避后重试成功", result.Handled, result.SuccessKey)
-	}
+	require.Falsef(t, !result.Handled || result.SuccessKey != "key-a", "Handled=%v SuccessKey=%q, want 同候选在 429 退避后重试成功", result.Handled, result.SuccessKey)
 }
 
 // TestContentPolicyEscapeRetryOnResponsesChannel 锚点：Responses 渠道把请求正文中的
@@ -290,25 +278,15 @@ func TestContentPolicyEscapeRetryOnResponsesChannel(t *testing.T) {
 		HandleSuccess: successRecorder(&successKeys),
 	})
 
-	if !attempt.Handled || attempt.SuccessKey != "key-a" {
-		t.Fatalf("Handled=%v SuccessKey=%q, want 转义重试后成功", attempt.Handled, attempt.SuccessKey)
-	}
+	require.Falsef(t, !attempt.Handled || attempt.SuccessKey != "key-a", "Handled=%v SuccessKey=%q, want 转义重试后成功", attempt.Handled, attempt.SuccessKey)
 	if n := rs.requestCount(); n != 2 {
 		t.Fatalf("上游请求数 = %d, want 2（原文被拒 + 转义重试）", n)
 	}
-	if !strings.Contains(rs.bodyAt(0), marker) {
-		t.Fatal("首次请求应包含审核错误码原文")
-	}
-	if strings.Contains(rs.bodyAt(1), marker) {
-		t.Fatal("重试请求不应再包含可被字节扫描误判的原文")
-	}
+	require.True(t, strings.Contains(rs.bodyAt(0), marker), "首次请求应包含审核错误码原文")
+	require.False(t, strings.Contains(rs.bodyAt(1), marker), "重试请求不应再包含可被字节扫描误判的原文")
 	var escaped map[string]interface{}
-	if err := json.Unmarshal([]byte(rs.bodyAt(1)), &escaped); err != nil {
-		t.Fatalf("转义后请求体应为合法 JSON: %v", err)
-	}
-	if len(successKeys) != 1 {
-		t.Fatalf("成功次数 = %d, want 1", len(successKeys))
-	}
+	require.NoError(t, json.Unmarshal([]byte(rs.bodyAt(1)), &escaped), "转义后请求体应为合法 JSON")
+	require.False(t, len(successKeys) != 1, "成功次数 = %d, want 1", len(successKeys))
 }
 
 func TestCompatibilityRetry_MissingReasoningReturnsClientError(t *testing.T) {
@@ -320,12 +298,8 @@ func TestCompatibilityRetry_MissingReasoningReturnsClientError(t *testing.T) {
 		response, []byte(`{"error":"reasoning_content required"}`), false,
 		"Messages", compatRetryLogs{}, func(err error) { reported = err },
 	)
-	if !errors.Is(reported, historyErr) || aborted == nil || !aborted.Handled || succeeded {
-		t.Fatalf("无法恢复原文应向客户端报错并终止重试：reported=%v aborted=%+v succeeded=%v", reported, aborted, succeeded)
-	}
-	if aborted.Health != channelHealthNeutral || !errors.Is(aborted.LastError, historyErr) {
-		t.Fatalf("历史缺失不能记为上游故障：%+v", aborted)
-	}
+	require.False(t, !errors.Is(reported, historyErr) || aborted == nil || !aborted.Handled || succeeded, "无法恢复原文应向客户端报错并终止重试：reported=%v aborted=%+v succeeded=%v", reported, aborted, succeeded)
+	require.False(t, aborted.Health != channelHealthNeutral || !errors.Is(aborted.LastError, historyErr), "历史缺失不能记为上游故障：%+v", aborted)
 }
 
 // TestQuotaFailureDeprioritizesKeyAfterSuccess 锚点：quota 相关失败在本次请求内
@@ -368,13 +342,7 @@ func TestQuotaFailureDeprioritizesKeyAfterSuccess(t *testing.T) {
 		HandleSuccess: successRecorder(&successKeys),
 	})
 
-	if !result.Handled || result.SuccessKey != "key-b" {
-		t.Fatalf("Handled=%v SuccessKey=%q, want key-b 成功", result.Handled, result.SuccessKey)
-	}
-	if len(deprioritized) != 1 || deprioritized[0] != "key-a" {
-		t.Fatalf("降级 key = %v, want [key-a]", deprioritized)
-	}
-	if len(successKeys) != 1 || successKeys[0] != "key-b" {
-		t.Fatalf("成功 key = %v, want [key-b]", successKeys)
-	}
+	require.Falsef(t, !result.Handled || result.SuccessKey != "key-b", "Handled=%v SuccessKey=%q, want key-b 成功", result.Handled, result.SuccessKey)
+	require.False(t, len(deprioritized) != 1 || deprioritized[0] != "key-a", "降级 key = %v, want [key-a]", deprioritized)
+	require.False(t, len(successKeys) != 1 || successKeys[0] != "key-b", "成功 key = %v, want [key-b]", successKeys)
 }

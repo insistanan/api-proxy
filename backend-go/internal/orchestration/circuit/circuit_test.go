@@ -3,6 +3,8 @@ package circuit
 import (
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestBreakerOpensOnConsecutiveFailures(t *testing.T) {
@@ -29,12 +31,8 @@ func TestBreakerOpensOnConsecutiveFailures(t *testing.T) {
 		t.Fatalf("连续失败 4 次后应熔断拒绝: %+v", got)
 	}
 	snap := b.Snapshot()
-	if snap.State != StateOpen {
-		t.Fatalf("期望 Open，实际 %s", snap.State)
-	}
-	if snap.CooldownRemainingSec <= 0 {
-		t.Fatalf("Open 状态应报告冷却剩余时间: %+v", snap)
-	}
+	require.False(t, snap.State != StateOpen, "期望 Open，实际 %s", snap.State)
+	require.False(t, snap.CooldownRemainingSec <= 0, "Open 状态应报告冷却剩余时间: %+v", snap)
 }
 
 func TestBreakerOpensOnErrorRate(t *testing.T) {
@@ -86,12 +84,8 @@ func TestBreakerHalfOpenProbeSuccessCloses(t *testing.T) {
 	b.Allow()
 	b.RecordSuccess()
 	snap := b.Snapshot()
-	if snap.State != StateClosed {
-		t.Fatalf("连续成功达到阈值应转 Closed: %+v", snap)
-	}
-	if snap.ConsecutiveFailures != 0 || snap.TotalRequests != 0 || snap.FailedRequests != 0 {
-		t.Fatalf("恢复后应清零计数: %+v", snap)
-	}
+	require.False(t, snap.State != StateClosed, "连续成功达到阈值应转 Closed: %+v", snap)
+	require.False(t, snap.ConsecutiveFailures != 0 || snap.TotalRequests != 0 || snap.FailedRequests != 0, "恢复后应清零计数: %+v", snap)
 }
 
 func TestBreakerHalfOpenProbeFailureReopensAndIgnoresStrayResults(t *testing.T) {
@@ -131,18 +125,10 @@ func TestManagerDisabledBypassesAll(t *testing.T) {
 // 默认阈值刻意放宽：上游本身不稳时，几次抖动不应把渠道整体踢出调度。
 func TestDefaultConfigRelaxedThresholds(t *testing.T) {
 	cfg := DefaultConfig()
-	if cfg.FailureThreshold < 8 {
-		t.Fatalf("连续失败阈值过严: %d", cfg.FailureThreshold)
-	}
-	if cfg.ErrorRateThreshold < 0.85 {
-		t.Fatalf("错误率阈值过严: %v", cfg.ErrorRateThreshold)
-	}
-	if cfg.MinRequests < 20 {
-		t.Fatalf("最小样本过小: %d", cfg.MinRequests)
-	}
-	if cfg.SuccessThreshold < 3 {
-		t.Fatalf("半开恢复阈值过小: %d", cfg.SuccessThreshold)
-	}
+	require.False(t, cfg.FailureThreshold < 8, "连续失败阈值过严: %d", cfg.FailureThreshold)
+	require.False(t, cfg.ErrorRateThreshold < 0.85, "错误率阈值过严: %v", cfg.ErrorRateThreshold)
+	require.False(t, cfg.MinRequests < 20, "最小样本过小: %d", cfg.MinRequests)
+	require.False(t, cfg.SuccessThreshold < 3, "半开恢复阈值过小: %d", cfg.SuccessThreshold)
 }
 
 // 运行时按协议开关：关闭瞬间清空该协议状态，重新启用后从干净状态开始，
@@ -189,19 +175,11 @@ func TestManagerIsolatesChannelsAndReset(t *testing.T) {
 	m.Allow("messages", 0)
 	m.RecordFailure("messages", 0)
 
-	if !m.Reset("messages", 0) {
-		t.Fatalf("Reset 已存在的渠道应返回 true")
-	}
-	if m.Reset("messages", 99) {
-		t.Fatalf("Reset 不存在的渠道应返回 false")
-	}
+	require.True(t, m.Reset("messages", 0), "Reset 已存在的渠道应返回 true")
+	require.False(t, m.Reset("messages", 99), "Reset 不存在的渠道应返回 false")
 	entries := m.Snapshot()
-	if len(entries) != 1 {
-		t.Fatalf("期望 1 条快照: %+v", entries)
-	}
-	if entries[0].ChannelName != "商汤" || entries[0].Kind != "messages" || entries[0].ChannelIndex != 0 || entries[0].Snapshot.State != StateClosed {
-		t.Fatalf("重置后快照不正确: %+v", entries[0])
-	}
+	require.False(t, len(entries) != 1, "期望 1 条快照: %+v", entries)
+	require.False(t, entries[0].ChannelName != "商汤" || entries[0].Kind != "messages" || entries[0].ChannelIndex != 0 || entries[0].Snapshot.State != StateClosed, "重置后快照不正确: %+v", entries[0])
 
 	m.Allow("messages", 0)
 	m.RecordFailure("messages", 0)
@@ -215,9 +193,7 @@ func TestManagerIsolatesChannelsAndReset(t *testing.T) {
 		t.Fatalf("chat:0 不应受影响: %+v", got)
 	}
 	chat := m.SnapshotForKind("chat")
-	if len(chat) != 1 || chat[0].Kind != "chat" || chat[0].ChannelIndex != 0 || chat[0].Snapshot.State != StateClosed {
-		t.Fatalf("同下标的其他协议不能混入快照: %+v", chat)
-	}
+	require.False(t, len(chat) != 1 || chat[0].Kind != "chat" || chat[0].ChannelIndex != 0 || chat[0].Snapshot.State != StateClosed, "同下标的其他协议不能混入快照: %+v", chat)
 	if missing := m.SnapshotForKind("responses"); missing == nil || len(missing) != 0 {
 		t.Fatalf("无记录的协议应返回空列表: %#v", missing)
 	}
@@ -254,9 +230,7 @@ func TestBreakerProgressiveCooldown(t *testing.T) {
 	})
 	// 首次熔断：冷却 20ms
 	b.RecordFailure()
-	if b.currentCooldown != 20*time.Millisecond {
-		t.Fatalf("首次冷却应为 20ms，实际 %v", b.currentCooldown)
-	}
+	require.False(t, b.currentCooldown != 20*time.Millisecond, "首次冷却应为 20ms，实际 %v", b.currentCooldown)
 
 	// 等待到期转 HalfOpen，探测失败 -> 翻倍为 40ms
 	time.Sleep(25 * time.Millisecond)
@@ -264,9 +238,7 @@ func TestBreakerProgressiveCooldown(t *testing.T) {
 		t.Fatalf("冷却到期应进入 HalfOpen 并放行探测: %+v", res)
 	}
 	b.RecordFailure()
-	if b.currentCooldown != 40*time.Millisecond {
-		t.Fatalf("首次探测失败后冷却应翻倍为 40ms，实际 %v", b.currentCooldown)
-	}
+	require.False(t, b.currentCooldown != 40*time.Millisecond, "首次探测失败后冷却应翻倍为 40ms，实际 %v", b.currentCooldown)
 
 	// 25ms 内不应转 HalfOpen（冷却已变为 40ms）
 	time.Sleep(25 * time.Millisecond)
@@ -280,9 +252,7 @@ func TestBreakerProgressiveCooldown(t *testing.T) {
 		t.Fatalf("40ms 冷却到期应进入 HalfOpen: %+v", res)
 	}
 	b.RecordFailure()
-	if b.currentCooldown != 50*time.Millisecond {
-		t.Fatalf("二次探测失败后冷却应封顶 50ms，实际 %v", b.currentCooldown)
-	}
+	require.False(t, b.currentCooldown != 50*time.Millisecond, "二次探测失败后冷却应封顶 50ms，实际 %v", b.currentCooldown)
 
 	// 等 55ms 到期后探测成功 -> 恢复 Closed 并重置 currentCooldown 为 20ms
 	time.Sleep(55 * time.Millisecond)
@@ -293,9 +263,7 @@ func TestBreakerProgressiveCooldown(t *testing.T) {
 	if snap := b.Snapshot(); snap.State != StateClosed {
 		t.Fatalf("探测成功后应恢复 Closed: %+v", snap)
 	}
-	if b.currentCooldown != 20*time.Millisecond {
-		t.Fatalf("恢复后冷却应重置为 20ms，实际 %v", b.currentCooldown)
-	}
+	require.False(t, b.currentCooldown != 20*time.Millisecond, "恢复后冷却应重置为 20ms，实际 %v", b.currentCooldown)
 }
 
 func TestBreakerAllowFallbackProbe(t *testing.T) {
@@ -312,13 +280,9 @@ func TestBreakerAllowFallbackProbe(t *testing.T) {
 
 	// 兜底探测应放行至多 1 个并发探测
 	probe1 := b.AllowFallbackProbe()
-	if !probe1.Allowed || !probe1.Probe {
-		t.Fatalf("首个兜底探测应被放行: %+v", probe1)
-	}
+	require.False(t, !probe1.Allowed || !probe1.Probe, "首个兜底探测应被放行: %+v", probe1)
 	probe2 := b.AllowFallbackProbe()
-	if probe2.Allowed {
-		t.Fatalf("已有在途兜底探测时第二个应被拒绝: %+v", probe2)
-	}
+	require.False(t, probe2.Allowed, "已有在途兜底探测时第二个应被拒绝: %+v", probe2)
 
 	// 兜底探测失败：释放名额但不重置/延长状态，仍为 Open
 	b.RecordFailureGeneration(probe1.Generation)
@@ -328,9 +292,7 @@ func TestBreakerAllowFallbackProbe(t *testing.T) {
 
 	// 再次发起兜底探测并成功 -> 熔断恢复 Closed
 	probe3 := b.AllowFallbackProbe()
-	if !probe3.Allowed || !probe3.Probe {
-		t.Fatalf("释放名额后应允许新的兜底探测: %+v", probe3)
-	}
+	require.False(t, !probe3.Allowed || !probe3.Probe, "释放名额后应允许新的兜底探测: %+v", probe3)
 	b.RecordSuccessGeneration(probe3.Generation)
 	if snap := b.Snapshot(); snap.State != StateClosed {
 		t.Fatalf("兜底探测成功后应恢复 Closed: %+v", snap)

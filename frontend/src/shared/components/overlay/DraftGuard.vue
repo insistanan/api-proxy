@@ -1,7 +1,5 @@
 <template>
-  <ConfirmDialog
-:model-value="pending !== null" :message="pending?.message ?? ''" :title="pending?.title"
-    :confirm-text="pending?.confirmText" @update:model-value="cancelConfirm" @confirm="acceptConfirm" />
+  <ConfirmDialog v-bind="confirmDialog" />
 </template>
 <script setup lang="ts">
 import { onScopeDispose, watch } from 'vue'
@@ -11,7 +9,7 @@ import { useConfirm } from '@/shared/composables/useConfirm'
 import { useToast } from '@/shared/composables/useToast'
 
 const props = defineProps<{ dirty: boolean; busy?: boolean; guardUpdates?: boolean }>()
-const { pending, askConfirm, acceptConfirm, cancelConfirm } = useConfirm()
+const { askConfirm, dialog: confirmDialog } = useConfirm()
 const { showToast } = useToast()
 const beforeUnload = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = '' }
 

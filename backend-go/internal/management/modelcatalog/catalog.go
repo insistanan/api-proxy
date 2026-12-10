@@ -39,31 +39,12 @@ type ModelsResponse struct {
 	Data   []ModelEntry `json:"data"`
 }
 
-func OpenAIModels(ctx context.Context, cfgManager *config.ConfigManager) ModelsResponse {
-	_ = ctx
-	return ModelsResponse{Object: "list", Data: publicModelEntriesForKind(cfgManager, "")}
-}
-
 // ModelsForKind 按客户端入口协议筛选目录，与渠道实际上游协议无关。空串表示全部入口。
 func ModelsForKind(cfgManager *config.ConfigManager, kind string) (ModelsResponse, error) {
 	if kind != "" && !slices.Contains(publicPoolKinds, kind) {
 		return ModelsResponse{}, fmt.Errorf("无效的入口协议 %q", kind)
 	}
 	return ModelsResponse{Object: "list", Data: publicModelEntriesForKind(cfgManager, kind)}, nil
-}
-
-func ModelDetail(ctx context.Context, cfgManager *config.ConfigManager, modelID string) (ModelEntry, bool) {
-	_ = ctx
-	modelID = strings.TrimSpace(modelID)
-	if modelID == "" {
-		return ModelEntry{}, false
-	}
-	for _, model := range publicModelEntriesForKind(cfgManager, "") {
-		if model.ID == modelID {
-			return model, true
-		}
-	}
-	return ModelEntry{}, false
 }
 
 // IsRetiredChatAlias 只识别已退役的完整语法，普通模型名中的相似片段不受影响。

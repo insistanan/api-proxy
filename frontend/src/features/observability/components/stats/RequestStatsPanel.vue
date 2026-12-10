@@ -2,7 +2,7 @@
   <section class="request-stats" :class="{ compact }">
     <div class="stats-toolbar">
       <div class="stats-filters">
-        <UiToggleGroup v-model="selectedDuration" mandatory density="compact" variant="outlined" divided color="primary" class="duration-toggle">
+        <UiToggleGroup v-model="selectedDuration" class="duration-toggle">
           <UiButton v-for="item in durationItems" :key="item.value" :value="item.value" size="small">{{ item.title }}</UiButton>
         </UiToggleGroup>
         <template v-if="selectedDuration === 'custom'">
@@ -13,10 +13,10 @@
         <UiButton size="small" :variant="showFilters || activeFilterCount ? 'tonal' : 'outlined'" :color="activeFilterCount ? 'primary' : undefined" prepend-icon="mdi-filter-variant" :aria-expanded="showFilters" @click="showFilters = !showFilters">
           {{ showFilters ? '收起筛选' : '筛选' }}{{ activeFilterCount ? ` · ${activeFilterCount}` : '' }}
         </UiButton>
-        <UiSwitch v-model="comparePrevious" label="对比上期" color="primary" density="compact" hide-details class="compare-switch" />
+        <UiSwitch v-model="comparePrevious" label="对比上期" class="compare-switch" />
       </div>
       <div v-if="showTitle || !compact" class="stats-actions">
-        <UiSelect v-model="autoRefreshSeconds" :items="refreshItems" label="自动刷新" density="compact" hide-details class="refresh-select" />
+        <UiSelect v-model="autoRefreshSeconds" :items="refreshItems" label="自动刷新" class="refresh-select" />
         <UiButton variant="outlined" size="small" prepend-icon="mdi-download" :disabled="loading || !stats?.dataPoints.length" @click="exportStats">导出</UiButton>
         <UiButton variant="outlined" size="small" prepend-icon="mdi-refresh" :loading="loading" @click="refreshData()">刷新</UiButton>
         <UiButton size="small" color="primary" variant="tonal" prepend-icon="mdi-text-box-search-outline" :disabled="loading || !stats" @click="openLogs()">查看日志</UiButton>
@@ -29,17 +29,17 @@
       <UiButton size="small" variant="outlined" @click="clearFilters">全部清除</UiButton>
     </div>
     <div v-if="showFilters" class="stats-filters extra-filters">
-      <UiSelect v-if="showProtocol" v-model="dimensions.type" :items="protocolItems" label="协议" placeholder="全部协议" density="compact" hide-details clearable class="filter-field" />
-      <UiSelect v-model="dimensions.channel" searchable :items="stats?.facets.channels || []" label="渠道" placeholder="全部渠道" density="compact" hide-details clearable class="filter-field" />
-      <UiSelect v-model="dimensions.model" searchable :items="stats?.facets.models || []" label="模型" placeholder="全部模型" density="compact" hide-details clearable class="filter-field" />
-      <UiSelect v-model="dimensions.status" :items="logStatusItems" label="状态" density="compact" hide-details class="filter-field" />
-      <UiSelect v-model="dimensions.errorType" :items="stats?.errors.map(item => item.name) || []" label="错误类型" placeholder="全部错误" density="compact" hide-details clearable class="filter-field" />
-      <UiSelect v-model="dimensions.upstream" searchable creatable :items="stats?.upstreams?.map(item => item.name) || []" label="上游地址" placeholder="全部地址" density="compact" hide-details clearable class="filter-field" />
-      <UiSelect v-model="dimensions.keyMask" searchable creatable :items="stats?.keys?.map(item => item.name) || []" label="密钥掩码" placeholder="全部密钥" density="compact" hide-details clearable class="filter-field" />
+      <UiSelect v-if="showProtocol" v-model="dimensions.type" :items="protocolItems" label="协议" placeholder="全部协议" clearable class="filter-field" />
+      <UiSelect v-model="dimensions.channel" searchable :items="stats?.facets.channels || []" label="渠道" placeholder="全部渠道" clearable class="filter-field" />
+      <UiSelect v-model="dimensions.model" searchable :items="stats?.facets.models || []" label="模型" placeholder="全部模型" clearable class="filter-field" />
+      <UiSelect v-model="dimensions.status" :items="logStatusItems" label="状态" class="filter-field" />
+      <UiSelect v-model="dimensions.errorType" :items="stats?.errors.map(item => item.name) || []" label="错误类型" placeholder="全部错误" clearable class="filter-field" />
+      <UiSelect v-model="dimensions.upstream" searchable creatable :items="stats?.upstreams?.map(item => item.name) || []" label="上游地址" placeholder="全部地址" clearable class="filter-field" />
+      <UiSelect v-model="dimensions.keyMask" searchable creatable :items="stats?.keys?.map(item => item.name) || []" label="密钥掩码" placeholder="全部密钥" clearable class="filter-field" />
       <UiButton size="small" variant="text" :disabled="!activeFilterCount" @click="clearFilters">清除筛选</UiButton>
     </div>
 
-    <UiAlert v-if="errorMessage" type="error" variant="tonal" density="compact" class="my-3" closable @click:close="errorMessage = ''">
+    <UiAlert v-if="errorMessage" type="error" class="my-3" closable @click:close="errorMessage = ''">
       {{ errorMessage }}<span v-if="stats">；下方保留上一次成功加载的数据。</span>
     </UiAlert>
     <UiProgress :active="loading" :indeterminate="loading" color="primary" height="2" class="mt-3" />
@@ -62,7 +62,7 @@
         <span>{{ formatDateTime(stats.from) }} — {{ formatDateTime(stats.to) }}</span>
       </div>
     </template>
-    <div v-else-if="loading" class="stats-initial-loading"><UiSpinner indeterminate color="primary" /><span>正在汇总调用记录…</span></div>
+    <div v-else-if="loading" class="stats-initial-loading"><UiSpinner color="primary" /><span>正在汇总调用记录…</span></div>
   </section>
 </template>
 

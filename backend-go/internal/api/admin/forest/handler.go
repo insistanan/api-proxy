@@ -1,6 +1,7 @@
 package forest
 
 import (
+	"context"
 	"errors"
 	"log"
 	"net/http"
@@ -8,6 +9,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"insistanan/api-proxy/internal/api/common"
 	domain "insistanan/api-proxy/internal/management/forest"
 )
 
@@ -19,35 +21,25 @@ func Register(parent *gin.RouterGroup, store *domain.Store) {
 		}
 		c.Next()
 	})
-	r.GET("/world", func(c *gin.Context) {
-		value, err := store.World(c.Request.Context(), time.Now())
-		reply(c, value, err)
-	})
+	r.GET("/world", forestReadAt(store.World))
 	r.POST("/visit", func(c *gin.Context) {
-		reply(c, nil, store.Visit(c.Request.Context(), time.Now()))
+		common.WriteJSON(c, http.StatusNoContent, nil, store.Visit(c.Request.Context(), time.Now()), respondError)
 	})
-	r.POST("/trees/:id/recover", withID(func(c *gin.Context, id int64) {
-		var input domain.RecoveryCommand
-		if !bind(c, &input) {
-			return
-		}
-		reply(c, nil, store.RecoverTree(c.Request.Context(), id, input, time.Now()))
-	}))
+	r.POST("/trees/:id/recover", forestTreeEdit(store.RecoverTree))
 	r.GET("/events", func(c *gin.Context) {
 		after, ok := nonnegative(c, c.DefaultQuery("after", "0"))
 		if !ok {
 			return
 		}
 		value, err := store.Events(c.Request.Context(), after)
-		reply(c, value, err)
+		common.WriteJSON(c, http.StatusOK, value, err, respondError)
 	})
-	r.GET("/events/:id", func(c *gin.Context) {
-		value, err := store.Event(c.Request.Context(), c.Param("id"))
-		reply(c, value, err)
-	})
+	r.GET("/events/:id", common.JSONHandler(http.StatusOK, func(c *gin.Context) (domain.Event, error) {
+		return store.Event(c.Request.Context(), c.Param("id"))
+	}, respondError))
 	r.GET("/trees/:id", withID(func(c *gin.Context, id int64) {
 		value, err := store.Tree(c.Request.Context(), id)
-		reply(c, value, err)
+		common.WriteJSON(c, http.StatusOK, value, err, respondError)
 	}))
 	r.GET("/scene", func(c *gin.Context) {
 		var since *int64
@@ -63,52 +55,48 @@ func Register(parent *gin.RouterGroup, store *domain.Store) {
 			c.Status(http.StatusNoContent)
 			return
 		}
-		reply(c, value, err)
+		common.WriteJSON(c, http.StatusOK, value, err, respondError)
 	})
-	r.PATCH("/trees/:id", withID(func(c *gin.Context, id int64) {
-		var input domain.TreeEdit
-		if !bind(c, &input) {
-			return
-		}
-		reply(c, nil, store.EditTree(c.Request.Context(), id, input, time.Now()))
-	}))
+	r.PATCH("/trees/:id", forestTreeEdit(store.EditTree))
 	r.GET("/days/:date", func(c *gin.Context) {
 		after, ok := nonnegative(c, c.DefaultQuery("after", "0"))
 		if !ok {
 			return
 		}
 		value, err := store.Day(c.Request.Context(), c.Param("date"), after)
-		reply(c, value, err)
+		common.WriteJSON(c, http.StatusOK, value, err, respondError)
 	})
-	r.POST("/timer", func(c *gin.Context) {
-		var input domain.TimerCommand
-		if !bind(c, &input) {
-			return
-		}
-		value, err := store.ChangeTimer(c.Request.Context(), input, time.Now())
-		reply(c, value, err)
-	})
-	r.POST("/auto-break", func(c *gin.Context) {
-		var input domain.AutoBreakCommand
-		if !bind(c, &input) {
-			return
-		}
-		value, err := store.ChangeAutoBreak(c.Request.Context(), input, time.Now())
-		reply(c, value, err)
-	})
-	r.GET("/timer", func(c *gin.Context) {
-		value, err := store.Timer(c.Request.Context(), time.Now())
-		reply(c, value, err)
-	})
+	r.POST("/timer", forestCommandAt(store.ChangeTimer))
+	r.POST("/auto-break", forestCommandAt(store.ChangeAutoBreak))
+	r.GET("/timer", forestReadAt(store.Timer))
 	r.POST("/ornaments/:id", func(c *gin.Context) {
-		reply(c, nil, store.Redeem(c.Request.Context(), c.Param("id"), time.Now()))
+		common.WriteJSON(c, http.StatusNoContent, nil, store.Redeem(c.Request.Context(), c.Param("id"), time.Now()), respondError)
+	})
+}
+
+func forestReadAt[T any](read func(context.Context, time.Time) (T, error)) gin.HandlerFunc {
+	return common.JSONQuery(func(ctx context.Context) (T, error) { return read(ctx, time.Now()) }, respondError)
+}
+
+func forestCommandAt[I, T any](write func(context.Context, I, time.Time) (T, error)) gin.HandlerFunc {
+	return common.JSONBody(http.StatusOK, bind, func(c *gin.Context, input I) (T, error) {
+		return write(c.Request.Context(), input, time.Now())
+	}, respondError)
+}
+
+func forestTreeEdit[I any](write func(context.Context, int64, I, time.Time) error) gin.HandlerFunc {
+	return withID(func(c *gin.Context, id int64) {
+		var input I
+		if bind(c, &input) {
+			common.WriteJSON(c, http.StatusNoContent, nil, write(c.Request.Context(), id, input, time.Now()), respondError)
+		}
 	})
 }
 
 func bind(c *gin.Context, input any) bool {
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 4096)
 	if err := c.ShouldBindJSON(input); err != nil {
-		reply(c, nil, domain.ErrInvalid)
+		respondError(c, domain.ErrInvalid)
 		return false
 	}
 	return true
@@ -125,18 +113,14 @@ func withID(handle func(*gin.Context, int64)) gin.HandlerFunc {
 func nonnegative(c *gin.Context, raw string) (int64, bool) {
 	value, err := strconv.ParseInt(raw, 10, 64)
 	if err != nil || value < 0 {
-		reply(c, nil, domain.ErrInvalid)
+		respondError(c, domain.ErrInvalid)
 		return 0, false
 	}
 	return value, true
 }
 
-func reply(c *gin.Context, value any, err error) {
+func respondError(c *gin.Context, err error) {
 	switch {
-	case err == nil && value == nil:
-		c.Status(http.StatusNoContent)
-	case err == nil:
-		c.JSON(http.StatusOK, value)
 	case errors.Is(err, domain.ErrNotFound):
 		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
 	case errors.Is(err, domain.ErrInvalid):

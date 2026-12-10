@@ -225,19 +225,9 @@ func (s *Service) scheduleReviews(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	keys := []string{}
-	for rows.Next() {
-		var key string
-		if err := rows.Scan(&key); err != nil {
-			rows.Close()
-			return err
-		}
-		keys = append(keys, key)
-	}
-	err = rows.Err()
-	closeErr := rows.Close()
-	if err != nil || closeErr != nil {
-		return errors.Join(err, closeErr)
+	keys, err := sqlitedb.CollectColumn(rows, []string{})
+	if err != nil {
+		return err
 	}
 	for _, key := range keys {
 		if _, err := s.store.EnqueueReview(ctx, key, "", "auto"); err != nil && !errors.Is(err, ErrConflict) {

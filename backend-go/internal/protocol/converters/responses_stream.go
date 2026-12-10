@@ -21,7 +21,7 @@ type responsesStreamState struct {
 	Completion        contract.Completion
 	Err               error
 	Candidate         *int
-	Seq               int
+	events            responsesEvents
 	Started           bool
 	Completed         bool
 	FinishPending     bool

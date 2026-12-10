@@ -2,7 +2,8 @@ package metrics
 
 import (
 	"insistanan/api-proxy/internal/protocol/codec"
-	"insistanan/api-proxy/internal/protocol/tokenusage"
+	"iter"
+	"slices"
 	"sort"
 	"time"
 )
@@ -31,6 +32,19 @@ func (m *MetricsManager) GetKeyMetrics(baseURL, apiKey string, channelIndex int)
 	return nil
 }
 
+// existingKeyMetrics requires the manager lock and preserves URL/key iteration order.
+func (m *MetricsManager) existingKeyMetrics(baseURLs, keys []string, channelIndex int) iter.Seq2[string, *KeyMetrics] {
+	return func(yield func(string, *KeyMetrics) bool) {
+		for _, baseURL := range baseURLs {
+			for _, key := range keys {
+				if metrics, exists := m.keyMetrics[generateMetricsKey(baseURL, key, channelIndex)]; exists && !yield(key, metrics) {
+					return
+				}
+			}
+		}
+	}
+}
+
 // KeyUsageInfo Key 使用信息（用于排序筛选）
 type KeyUsageInfo struct {
 	APIKey       string
@@ -55,30 +69,21 @@ func (m *MetricsManager) GetChannelKeyUsageInfoMultiURL(baseURLs []string, apiKe
 		var requestCount int64
 		var lastUsedAt *time.Time
 		hasMetrics := false
-
-		// 遍历所有 BaseURL 聚合同一 Key 的指标
-		for _, baseURL := range baseURLs {
-			metricsKey := generateMetricsKey(baseURL, apiKey, channelIndex)
-			if metrics, exists := m.keyMetrics[metricsKey]; exists {
-				hasMetrics = true
-				if keyMask == "" {
-					keyMask = metrics.KeyMask
-				}
-				requestCount += metrics.RequestCount
-
-				// 取最近的使用时间：优先成功时间，没有再用失败时间
-				usedAt := metrics.LastSuccessAt
-				if usedAt == nil {
-					usedAt = metrics.LastFailureAt
-				}
-				lastUsedAt = latestTime(lastUsedAt, usedAt)
+		for _, metrics := range m.existingKeyMetrics(baseURLs, []string{apiKey}, channelIndex) {
+			hasMetrics = true
+			if keyMask == "" {
+				keyMask = metrics.KeyMask
 			}
+			requestCount += metrics.RequestCount
+			// 优先使用每个地址的成功时间，没有再取失败时间。
+			usedAt := metrics.LastSuccessAt
+			if usedAt == nil {
+				usedAt = metrics.LastFailureAt
+			}
+			lastUsedAt = latestTime(lastUsedAt, usedAt)
 		}
-
 		if !hasMetrics {
-			// Key 还没有指标记录，使用默认脱敏
 			keyMask = codec.MaskAPIKey(apiKey)
-			requestCount = 0
 		}
 
 		infos = append(infos, KeyUsageInfo{
@@ -113,35 +118,13 @@ func SelectTopKeys(infos []KeyUsageInfo, maxDisplay int) []KeyUsageInfo {
 		return infos
 	}
 
-	// 分离：最近使用的和未使用的
-	var recentKeys []KeyUsageInfo
-	var otherKeys []KeyUsageInfo
-
-	for i, info := range infos {
-		if i < 5 {
-			recentKeys = append(recentKeys, info)
-		} else {
-			otherKeys = append(otherKeys, info)
-		}
+	recentCount := min(5, len(infos))
+	result := append(make([]KeyUsageInfo, 0, maxDisplay), infos[:recentCount]...)
+	if need := maxDisplay - recentCount; need > 0 {
+		other := slices.Clone(infos[recentCount:])
+		sort.Slice(other, func(i, j int) bool { return other[i].RequestCount > other[j].RequestCount })
+		result = append(result, other[:min(need, len(other))]...)
 	}
-
-	// 其他 Key 按访问量排序（降序）
-	sort.Slice(otherKeys, func(i, j int) bool {
-		return otherKeys[i].RequestCount > otherKeys[j].RequestCount
-	})
-
-	// 补全到 maxDisplay 个
-	result := make([]KeyUsageInfo, 0, maxDisplay)
-	result = append(result, recentKeys...)
-
-	needCount := maxDisplay - len(recentKeys)
-	if needCount > 0 && len(otherKeys) > 0 {
-		if len(otherKeys) > needCount {
-			otherKeys = otherKeys[:needCount]
-		}
-		result = append(result, otherKeys...)
-	}
-
 	return result
 }
 
@@ -180,137 +163,60 @@ type KeyMetricsResponse struct {
 // baseURLs: 渠道配置的所有 BaseURL（用于多端点 failover 场景）
 // historicalKeys: 历史 API Key（用于统计聚合，只计入总数不显示在 KeyMetrics 中）
 func (m *MetricsManager) ToResponseMultiURL(channelIndex int, baseURLs []string, activeKeys []string, latency int64, historicalKeys ...[]string) *MetricsResponse {
-	// 如果没有配置 BaseURL，返回空响应
-	if len(baseURLs) == 0 {
-		return &MetricsResponse{
-			ChannelIndex: channelIndex,
-			Latency:      latency,
-			SuccessRate:  100,
-			ErrorRate:    0,
-		}
+	resp := &MetricsResponse{ChannelIndex: channelIndex, Latency: latency, SuccessRate: 100}
+	if len(baseURLs) == 0 || len(activeKeys) == 0 {
+		return resp
 	}
 
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 
-	resp := &MetricsResponse{
-		ChannelIndex: channelIndex,
-		Latency:      latency,
-	}
-
-	if len(activeKeys) == 0 {
-		resp.SuccessRate = 100
-		resp.ErrorRate = 0
-		return resp
-	}
-
-	// 用于按 API Key 聚合的临时结构
-	type keyAggregation struct {
-		keyMask             string
-		requestCount        int64
-		successCount        int64
-		failureCount        int64
-		consecutiveFailures int64
-		circuitBroken       bool
-	}
-	keyAggMap := make(map[string]*keyAggregation) // key: apiKey
-
+	keyMetrics := make(map[string]*KeyMetricsResponse)
 	var latestSuccess, latestFailure, latestCircuitBroken *time.Time
-	var totalResults []bool
-	var maxConsecutiveFailures int64
-
-	// 遍历所有 BaseURL 和 Key 的组合
-	for _, baseURL := range baseURLs {
-		for _, apiKey := range activeKeys {
-			metricsKey := generateMetricsKey(baseURL, apiKey, channelIndex)
-			if metrics, exists := m.keyMetrics[metricsKey]; exists {
-				addRequestCounts(resp, metrics)
-				resp.ActiveRequests += metrics.ActiveRequests
-				if metrics.ConsecutiveFailures > maxConsecutiveFailures {
-					maxConsecutiveFailures = metrics.ConsecutiveFailures
-				}
-				totalResults = append(totalResults, metrics.recentResults...)
-
-				// 取最新的时间戳
-				latestSuccess = latestTime(latestSuccess, metrics.LastSuccessAt)
-				latestFailure = latestTime(latestFailure, metrics.LastFailureAt)
-				latestCircuitBroken = latestTime(latestCircuitBroken, metrics.CircuitBrokenAt)
-
-				// 按 API Key 聚合（同一 Key 在不同 URL 的指标合并）
-				if agg, ok := keyAggMap[apiKey]; ok {
-					agg.requestCount += metrics.RequestCount
-					agg.successCount += metrics.SuccessCount
-					agg.failureCount += metrics.FailureCount
-					if metrics.ConsecutiveFailures > agg.consecutiveFailures {
-						agg.consecutiveFailures = metrics.ConsecutiveFailures
-					}
-					if metrics.CircuitBrokenAt != nil {
-						agg.circuitBroken = true
-					}
-				} else {
-					keyAggMap[apiKey] = &keyAggregation{
-						keyMask:             metrics.KeyMask,
-						requestCount:        metrics.RequestCount,
-						successCount:        metrics.SuccessCount,
-						failureCount:        metrics.FailureCount,
-						consecutiveFailures: metrics.ConsecutiveFailures,
-						circuitBroken:       metrics.CircuitBrokenAt != nil,
-					}
-				}
-			}
-		}
-	}
-
-	// 聚合历史 Key 的指标（只计入总数，不显示在 KeyMetrics 中）
-	if len(historicalKeys) > 0 && len(historicalKeys[0]) > 0 {
-		for _, baseURL := range baseURLs {
-			for _, apiKey := range historicalKeys[0] {
-				metricsKey := generateMetricsKey(baseURL, apiKey, channelIndex)
-				if metrics, exists := m.keyMetrics[metricsKey]; exists {
-					addRequestCounts(resp, metrics)
-					// 历史 Key 不计入 totalResults（不影响实时失败率计算）
-					// 历史 Key 不计入 maxConsecutiveFailures（不影响熔断判断）
-				}
-			}
-		}
-	}
-
-	// 构建按 Key 聚合后的响应（保持 activeKeys 顺序）
-	var keyResponses []*KeyMetricsResponse
-	for _, apiKey := range activeKeys {
-		if agg, ok := keyAggMap[apiKey]; ok {
-			keySuccessRate := float64(100)
-			if agg.requestCount > 0 {
-				keySuccessRate = float64(agg.successCount) / float64(agg.requestCount) * 100
-			}
-			keyResponses = append(keyResponses, &KeyMetricsResponse{
-				KeyMask:             agg.keyMask,
-				RequestCount:        agg.requestCount,
-				SuccessCount:        agg.successCount,
-				FailureCount:        agg.failureCount,
-				SuccessRate:         keySuccessRate,
-				ConsecutiveFailures: agg.consecutiveFailures,
-				CircuitBroken:       agg.circuitBroken,
-			})
-		}
-	}
-
-	// 计算聚合失败率
-	resp.ConsecutiveFailures = maxConsecutiveFailures
-
-	if len(totalResults) > 0 {
-		failures := 0
-		for _, success := range totalResults {
+	var totalRecent, failedRecent int
+	for apiKey, metrics := range m.existingKeyMetrics(baseURLs, activeKeys, channelIndex) {
+		addRequestCounts(resp, metrics)
+		resp.ActiveRequests += metrics.ActiveRequests
+		resp.ConsecutiveFailures = max(resp.ConsecutiveFailures, metrics.ConsecutiveFailures)
+		totalRecent += len(metrics.recentResults)
+		for _, success := range metrics.recentResults {
 			if !success {
-				failures++
+				failedRecent++
 			}
 		}
-		failureRate := float64(failures) / float64(len(totalResults))
-		resp.SuccessRate = (1 - failureRate) * 100
-		resp.ErrorRate = failureRate * 100
-	} else {
-		resp.SuccessRate = 100
-		resp.ErrorRate = 0
+		latestSuccess = latestTime(latestSuccess, metrics.LastSuccessAt)
+		latestFailure = latestTime(latestFailure, metrics.LastFailureAt)
+		latestCircuitBroken = latestTime(latestCircuitBroken, metrics.CircuitBrokenAt)
+
+		key := keyMetrics[apiKey]
+		if key == nil {
+			key = &KeyMetricsResponse{KeyMask: metrics.KeyMask, SuccessRate: 100}
+			keyMetrics[apiKey] = key
+		}
+		key.RequestCount += metrics.RequestCount
+		key.SuccessCount += metrics.SuccessCount
+		key.FailureCount += metrics.FailureCount
+		key.ConsecutiveFailures = max(key.ConsecutiveFailures, metrics.ConsecutiveFailures)
+		key.CircuitBroken = key.CircuitBroken || metrics.CircuitBrokenAt != nil
+	}
+
+	// 历史 Key 只影响累计请求计数。
+	if len(historicalKeys) > 0 {
+		for _, metrics := range m.existingKeyMetrics(baseURLs, historicalKeys[0], channelIndex) {
+			addRequestCounts(resp, metrics)
+		}
+	}
+	for _, apiKey := range activeKeys {
+		if key := keyMetrics[apiKey]; key != nil {
+			if key.RequestCount > 0 {
+				key.SuccessRate = historyPercent(key.SuccessCount, key.RequestCount)
+			}
+			resp.KeyMetrics = append(resp.KeyMetrics, key)
+		}
+	}
+	if totalRecent > 0 {
+		failureRate := float64(failedRecent) / float64(totalRecent)
+		resp.SuccessRate, resp.ErrorRate = (1-failureRate)*100, failureRate*100
 	}
 
 	if latestSuccess != nil {
@@ -326,12 +232,10 @@ func (m *MetricsManager) ToResponseMultiURL(channelIndex int, baseURLs []string,
 		resp.CircuitBrokenAt = &t
 	}
 
-	resp.KeyMetrics = keyResponses
-
 	// 熔断关闭时不再暴露历史熔断态，避免界面显示“已熔断”但调度照常放行。
 	if !m.circuitEnabledLocked() {
 		resp.CircuitBrokenAt = nil
-		for _, key := range keyResponses {
+		for _, key := range resp.KeyMetrics {
 			key.CircuitBroken = false
 		}
 	}
@@ -359,70 +263,49 @@ func addRequestCounts(resp *MetricsResponse, metrics *KeyMetrics) {
 
 // calculateAggregatedTimeWindowsMultiURL 计算聚合的时间窗口统计（多 URL 版本，内部方法，调用前需持有锁）
 func (m *MetricsManager) calculateAggregatedTimeWindowsMultiURL(baseURLs []string, activeKeys []string, channelIndex int) map[string]TimeWindowStats {
-	windows := map[string]time.Duration{
-		"15m": 15 * time.Minute,
-		"1h":  1 * time.Hour,
-		"6h":  6 * time.Hour,
-		"24h": 24 * time.Hour,
+	now := time.Now()
+	windows := [...]struct {
+		label      string
+		cutoff     time.Time
+		usage      GlobalHistoryDataPoint
+		cacheInput int64
+	}{
+		{label: "15m", cutoff: now.Add(-15 * time.Minute)},
+		{label: "1h", cutoff: now.Add(-time.Hour)},
+		{label: "6h", cutoff: now.Add(-6 * time.Hour)},
+		{label: "24h", cutoff: now.Add(-24 * time.Hour)},
 	}
 
-	result := make(map[string]TimeWindowStats)
-	now := time.Now()
-
-	for label, duration := range windows {
-		cutoff := now.Add(-duration)
-		var requestCount, successCount, failureCount int64
-		var inputTokens, outputTokens, cacheCreationTokens, cacheReadTokens, cacheInputTotal int64
-
-		// 遍历所有 BaseURL 和 Key 的组合
-		for _, baseURL := range baseURLs {
-			for _, apiKey := range activeKeys {
-				metricsKey := generateMetricsKey(baseURL, apiKey, channelIndex)
-				if metrics, exists := m.keyMetrics[metricsKey]; exists {
-					for _, record := range metrics.requestHistory {
-						if record.Timestamp.After(cutoff) {
-							requestCount++
-							if record.Success {
-								successCount++
-							} else {
-								failureCount++
-							}
-							inputTokens += record.InputTokens
-							outputTokens += record.OutputTokens
-							cacheCreationTokens += record.CacheCreationInputTokens
-							cacheReadTokens += record.CacheReadInputTokens
-							cacheInputTotal += tokenusage.ObservedInputTokens(
-								record.InputTotalTokens, record.InputTokens, record.CacheReadInputTokens, record.CacheCreationInputTokens)
-						}
-					}
+	// 同一条记录的上游输入口径只归一一次，所有命中的窗口共享结果。
+	for _, key := range m.existingKeyMetrics(baseURLs, activeKeys, channelIndex) {
+		for _, record := range key.requestHistory {
+			if !record.Timestamp.After(windows[len(windows)-1].cutoff) {
+				continue
+			}
+			input := observedCacheInput(record)
+			for i := range windows {
+				window := &windows[i]
+				if record.Timestamp.After(window.cutoff) {
+					window.usage.addRecord(record)
+					window.cacheInput += input
 				}
 			}
 		}
-
-		successRate := float64(100)
-		if requestCount > 0 {
-			successRate = float64(successCount) / float64(requestCount) * 100
-		}
-
-		// 按记录逐条归一后再汇总：同一窗口里可能同时存在“input 含缓存”与
-		// “input 仅未缓存余量”两种上游，直接套公式会把混合口径算错。
-		cacheHitRate := float64(0)
-		if cacheInputTotal > 0 {
-			cacheHitRate = float64(cacheReadTokens) / float64(cacheInputTotal) * 100
-		}
-
-		result[label] = TimeWindowStats{
-			RequestCount:        requestCount,
-			SuccessCount:        successCount,
-			FailureCount:        failureCount,
-			SuccessRate:         successRate,
-			InputTokens:         inputTokens,
-			OutputTokens:        outputTokens,
-			CacheCreationTokens: cacheCreationTokens,
-			CacheReadTokens:     cacheReadTokens,
-			CacheHitRate:        cacheHitRate,
-		}
 	}
 
+	result := make(map[string]TimeWindowStats, len(windows))
+	for _, window := range windows {
+		u := window.usage
+		rate := float64(100)
+		if u.RequestCount > 0 {
+			rate = historyPercent(u.SuccessCount, u.RequestCount)
+		}
+		result[window.label] = TimeWindowStats{
+			RequestCount: u.RequestCount, SuccessCount: u.SuccessCount, FailureCount: u.FailureCount,
+			SuccessRate: rate, InputTokens: u.InputTokens, OutputTokens: u.OutputTokens,
+			CacheCreationTokens: u.CacheCreationTokens, CacheReadTokens: u.CacheReadTokens,
+			CacheHitRate: historyPercent(u.CacheReadTokens, window.cacheInput),
+		}
+	}
 	return result
 }

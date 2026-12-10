@@ -313,50 +313,47 @@ func usageBucketTime(at time.Time, zone *time.Location) (day string, hourMS int6
 }
 
 func (s *Store) flush(ctx context.Context, zone *time.Location, batch []tokenusage.Fact, gaps map[string]struct{}, now time.Time, checkpoint, clean bool) error {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer sqlitedb.Rollback(tx, "UsageLedger")
-	for _, fact := range batch {
-		inputTotal := tokenusage.ObservedInputTokens(fact.InputTotal, fact.Input, fact.CacheRead, fact.CacheCreation)
-		result, err := tx.ExecContext(ctx, `INSERT INTO usage_facts(attempt_id, at_ms, protocol, model, source, input, output, creation, cache_read, input_total)
+	return sqlitedb.WithWriteTx(ctx, s.db, "UsageLedger", func(tx *sql.Tx) error {
+		for _, fact := range batch {
+			inputTotal := tokenusage.ObservedInputTokens(fact.InputTotal, fact.Input, fact.CacheRead, fact.CacheCreation)
+			result, err := tx.ExecContext(ctx, `INSERT INTO usage_facts(attempt_id, at_ms, protocol, model, source, input, output, creation, cache_read, input_total)
 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(attempt_id) DO NOTHING`, fact.AttemptID, fact.At.UnixMilli(), fact.Protocol, fact.Model, fact.Source,
-			fact.Input, fact.Output, fact.CacheCreation, fact.CacheRead, inputTotal)
-		if err != nil {
-			return err
-		}
-		rows, err := result.RowsAffected()
-		if err != nil {
-			return err
-		}
-		if rows == 0 {
-			continue
-		}
-		day, hour := usageBucketTime(fact.At, zone)
-		if _, err := tx.ExecContext(ctx, `INSERT INTO usage_buckets(day, hour_ms, model, source, input, output, creation, cache_read, attempts, updated, input_total)
+				fact.Input, fact.Output, fact.CacheCreation, fact.CacheRead, inputTotal)
+			if err != nil {
+				return err
+			}
+			rows, err := result.RowsAffected()
+			if err != nil {
+				return err
+			}
+			if rows == 0 {
+				continue
+			}
+			day, hour := usageBucketTime(fact.At, zone)
+			if _, err := tx.ExecContext(ctx, `INSERT INTO usage_buckets(day, hour_ms, model, source, input, output, creation, cache_read, attempts, updated, input_total)
 VALUES(?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
 ON CONFLICT(day, hour_ms, model, source) DO UPDATE SET input = input + excluded.input, output = output + excluded.output,
 creation = creation + excluded.creation, cache_read = cache_read + excluded.cache_read,
 input_total = input_total + excluded.input_total,
 attempts = attempts + 1, updated = excluded.updated`, day, hour, fact.Model, fact.Source,
-			fact.Input, fact.Output, fact.CacheCreation, fact.CacheRead, now.UnixMilli(), inputTotal); err != nil {
-			return err
+				fact.Input, fact.Output, fact.CacheCreation, fact.CacheRead, now.UnixMilli(), inputTotal); err != nil {
+				return err
+			}
 		}
-	}
-	for day := range gaps {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO usage_gaps VALUES(?, ?) ON CONFLICT DO NOTHING`, day, day); err != nil {
-			return err
+		for day := range gaps {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO usage_gaps VALUES(?, ?) ON CONFLICT DO NOTHING`, day, day); err != nil {
+				return err
+			}
 		}
-	}
-	if checkpoint {
-		value := now.UnixMilli()
-		if clean {
-			value = 0
+		if checkpoint {
+			value := now.UnixMilli()
+			if clean {
+				value = 0
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE ledger_state SET checkpoint = ? WHERE id = 1`, value); err != nil {
+				return err
+			}
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE ledger_state SET checkpoint = ? WHERE id = 1`, value); err != nil {
-			return err
-		}
-	}
-	return tx.Commit()
+		return nil
+	})
 }

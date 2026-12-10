@@ -19,12 +19,12 @@
       <UiButton v-if="hasMore" size="small" variant="text" :loading="loading" @click="loadMore">继续读取原文</UiButton>
     </details>
     <UiButton v-if="block.kind === 'text' && hasMore" size="small" variant="text" :loading="loading" @click="loadMore">继续读取原文</UiButton>
-    <UiAlert v-if="error" type="error" density="compact" class="mt-2">{{ error }}</UiAlert>
+    <UiAlert v-if="error" type="error" class="mt-2">{{ error }}</UiAlert>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onUnmounted, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import type { HistoryBlock, HistoryMatch } from '@/types/agent-history'
 import { localHistory } from '@/features/clients/history/service'
 import { apiErrorText } from '@/shared/services/http'
@@ -35,59 +35,57 @@ import HistoryCode from '@/shared/components/data/CodeContent.vue'
 import HistoryDiff from '@/shared/components/data/DiffContent.vue'
 import HistoryHighlight from '@/features/clients/history/components/HistoryHighlight.vue'
 import { useClipboard } from '@/shared/composables/useClipboard'
+import { useLatestLoad } from '@/shared/composables/useLatestLoad'
 
 const props = defineProps<{ sessionKey: string; revision: string; message: number; index: number; block: HistoryBlock; hit?: HistoryMatch }>()
 const { copyText } = useClipboard()
 const contentOffset = ref(0)
 const text = ref(props.block.text), error = ref(''), loading = ref(false), hasMore = ref(Boolean(props.block.more)), image = ref('')
-let controller: AbortController | undefined
+const content = useLatestLoad(loading)
+const read = (offset: number, signal: AbortSignal) =>
+  localHistory.content(props.sessionKey, props.revision, props.message, props.index, offset, signal)
+const report = (cause: unknown) => { error.value = apiErrorText(cause) }
 const label = computed(() => { const names: Record<string, string> = { text: '正文', thinking: '思考', tool_call: '工具调用', tool_result: '工具结果', diff: '改动记录', notice: '记录说明' }; return names[props.block.kind] ?? props.block.kind })
 const isDiff = computed(() => props.block.kind === 'diff' || props.block.kind === 'tool_call' && /edit|patch/i.test(props.block.name ?? '') || /^(?:diff --git |\*\*\* Begin Patch|@@ -\d)/m.test(text.value))
 const parsedJSON = computed(() => { if (!/^\s*[[{]/.test(text.value)) return undefined; try { return JSON.stringify(JSON.parse(text.value), null, 2) } catch { return undefined } })
 const isJSON = computed(() => parsedJSON.value !== undefined)
 const formattedText = computed(() => parsedJSON.value ?? text.value)
 
-async function loadMore() {
+function loadMore() {
   if (loading.value) return
-  const request = new AbortController(); controller = request; loading.value = true; error.value = ''
-  try {
-    const result = await localHistory.content(props.sessionKey, props.revision, props.message, props.index, contentOffset.value + [...text.value].length, request.signal)
-    if (request.signal.aborted) return
-    if (!result.text && contentOffset.value + [...text.value].length < result.total) throw new Error('正文读取提前结束，请刷新会话后重试')
+  error.value = ''
+  const offset = contentOffset.value + [...text.value].length
+  return content.run(signal => read(offset, signal), result => {
+    if (!result.text && offset < result.total) throw new Error('正文读取提前结束，请刷新会话后重试')
     text.value += result.text; hasMore.value = contentOffset.value + [...text.value].length < result.total
-  } catch (cause) { if (!request.signal.aborted) error.value = apiErrorText(cause) }
-  finally { if (controller === request) loading.value = false }
+  }, report)
 }
-async function loadImage() {
+function loadImage() {
   if (loading.value) return
-  const request = new AbortController(); controller = request; loading.value = true; error.value = ''
-  try {
+  error.value = ''
+  return content.run(async signal => {
     let value = '', total = 1, offset = 0
     while (offset < total) {
-      const result = await localHistory.content(props.sessionKey, props.revision, props.message, props.index, offset, request.signal)
-      if (request.signal.aborted) return
+      const result = await read(offset, signal)
+      signal.throwIfAborted()
       total = result.total; value += result.text; offset += [...result.text].length
       if (total > 12 * 1024 * 1024) throw new Error('图片超过 12 MiB 展示上限')
       if (!result.text && offset < total) throw new Error('图片读取提前结束')
     }
     if (!/^data:image\/(?:png|jpeg|webp|gif);base64,[a-z0-9+/=\s]+$/i.test(value)) throw new Error('仅直接展示记录内的 PNG、JPEG、WebP、GIF 图片；外部图片地址与文件路径不自动加载')
-    image.value = value
-  } catch (cause) { if (!request.signal.aborted) error.value = apiErrorText(cause) }
-  finally { if (controller === request) loading.value = false }
+    return value
+  }, value => { image.value = value }, report)
 }
-watch(() => [props.revision, props.block, props.hit] as const, async () => {
-  controller?.abort(); text.value = props.block.text; contentOffset.value = 0; hasMore.value = Boolean(props.block.more); error.value = ''; image.value = ''; loading.value = false
+watch(() => [props.sessionKey, props.revision, props.message, props.index, props.block, props.hit] as const, () => {
+  content.invalidate()
+  text.value = props.block.text; contentOffset.value = 0; hasMore.value = Boolean(props.block.more); error.value = ''; image.value = ''
   const hit = props.hit
   if (!hit || hit.offset + hit.length <= [...text.value].length) return
-  const request = new AbortController(); controller = request; loading.value = true
-  try {
-    const offset = Math.max(0, hit.offset - 2000)
-    const result = await localHistory.content(props.sessionKey, props.revision, props.message, props.index, offset, request.signal)
-    if (request.signal.aborted) return
-    if ([...result.text].length < hit.offset + hit.length - offset) throw new Error('未能完整读取搜索命中原文，请刷新后重新查找')
-    text.value = result.text; contentOffset.value = offset; hasMore.value = offset + [...result.text].length < result.total
-  } catch (cause) { if (!request.signal.aborted) error.value = apiErrorText(cause) }
-  finally { if (controller === request) loading.value = false }
+  const offset = Math.max(0, hit.offset - 2000)
+  void content.run(signal => read(offset, signal), result => {
+    const length = [...result.text].length
+    if (length < hit.offset + hit.length - offset) throw new Error('未能完整读取搜索命中原文，请刷新后重新查找')
+    text.value = result.text; contentOffset.value = offset; hasMore.value = offset + length < result.total
+  }, report)
 }, { immediate: true })
-onUnmounted(() => controller?.abort())
 </script>

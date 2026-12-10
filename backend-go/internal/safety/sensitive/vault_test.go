@@ -4,18 +4,16 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestVault_LargeSensitiveValueRemainsReversible(t *testing.T) {
 	vault := NewVault()
 	original := strings.Repeat("private-value", 700000)
 	masked, err := vault.Mask(original, []RedactionMatch{{Type: "CUSTOM", Rule: "large", Original: original, Start: 0, End: len(original)}})
-	if err != nil {
-		t.Fatalf("大值脱敏失败: %v", err)
-	}
-	if masked == original || vault.Restore(masked) != original {
-		t.Fatal("大值必须完整脱敏和还原，不能截断或绕过")
-	}
+	require.NoError(t, err, "大值脱敏失败: %v", err)
+	require.False(t, masked == original || vault.Restore(masked) != original, "大值必须完整脱敏和还原，不能截断或绕过")
 }
 
 func TestVaultMasksReusesAndRestoresExactValues(t *testing.T) {
@@ -27,16 +25,10 @@ func TestVaultMasksReusesAndRestoresExactValues(t *testing.T) {
 		{Type: "SECRET", Rule: "named_secret", Original: original, Start: len("first=") + len(original) + len(", second="), End: len(text)},
 	}
 	masked, err := vault.Mask(text, matches)
-	if err != nil {
-		t.Fatalf("脱敏失败: %v", err)
-	}
-	if strings.Contains(masked, original) || strings.Count(masked, "MASKED_SECRET_") != 2 || !strings.Contains(masked, "_END") {
-		t.Fatalf("脱敏结果错误: %q", masked)
-	}
+	require.NoError(t, err, "脱敏失败: %v", err)
+	require.False(t, strings.Contains(masked, original) || strings.Count(masked, "MASKED_SECRET_") != 2 || !strings.Contains(masked, "_END"), "脱敏结果错误: %q", masked)
 	parts := strings.Split(masked, ", second=")
-	if len(parts) != 2 || strings.TrimPrefix(parts[0], "first=") != parts[1] {
-		t.Fatalf("同一原文未复用占位符: %q", masked)
-	}
+	require.False(t, len(parts) != 2 || strings.TrimPrefix(parts[0], "first=") != parts[1], "同一原文未复用占位符: %q", masked)
 	if restored := vault.Restore(masked); restored != text {
 		t.Fatalf("还原结果 = %q，期望 %q", restored, text)
 	}
@@ -51,9 +43,7 @@ func TestVaultRestoresKnownBarePlaceholderWithIdentifierBoundaries(t *testing.T)
 	placeholder, err := vault.Mask(original, []RedactionMatch{{
 		Type: "API_TOKEN", Rule: "api_token", Original: original, Start: 0, End: len(original),
 	}})
-	if err != nil {
-		t.Fatalf("创建占位符失败: %v", err)
-	}
+	require.NoError(t, err, "创建占位符失败: %v", err)
 	bare := placeholder
 
 	if got := vault.Restore("$env:" + bare + "; done"); got != "$env:"+original+"; done" {
@@ -76,16 +66,12 @@ func TestStreamRestorerHandlesEveryPlaceholderSplit(t *testing.T) {
 	placeholder, err := vault.Mask(original, []RedactionMatch{{
 		Type: "PHONE", Rule: "phone", Original: original, Start: 0, End: len(original),
 	}})
-	if err != nil {
-		t.Fatalf("创建占位符失败: %v", err)
-	}
+	require.NoError(t, err, "创建占位符失败: %v", err)
 	for split := 0; split <= len(placeholder); split++ {
 		t.Run(strconv.Itoa(split), func(t *testing.T) {
 			restorer := NewStreamRestorer(vault)
 			got := restorer.Feed(placeholder[:split]) + restorer.Feed(placeholder[split:]) + restorer.Flush()
-			if got != original {
-				t.Fatalf("split=%d 还原结果 = %q", split, got)
-			}
+			require.False(t, got != original, "split=%d 还原结果 = %q", split, got)
 		})
 	}
 
@@ -103,20 +89,12 @@ func TestVaultRestoreJSONEscapesOriginalText(t *testing.T) {
 	vault := NewVault()
 	original := "line 1\n\"line 2\""
 	placeholder, err := vault.Mask(original, []RedactionMatch{{Type: "SECRET", Rule: "test", Original: original, Start: 0, End: len(original)}})
-	if err != nil {
-		t.Fatalf("创建占位符失败: %v", err)
-	}
+	require.NoError(t, err, "创建占位符失败: %v", err)
 	body, err := vault.RestoreJSON([]byte(`{"text":"` + placeholder + `","nested":{"arguments":"` + placeholder + `"}}`))
-	if err != nil {
-		t.Fatalf("递归还原失败: %v", err)
-	}
-	if strings.Count(string(body), `line 1\n\"line 2\"`) != 2 {
-		t.Fatalf("JSON 转义或递归还原错误: %s", body)
-	}
+	require.NoError(t, err, "递归还原失败: %v", err)
+	require.False(t, strings.Count(string(body), `line 1\n\"line 2\"`) != 2, "JSON 转义或递归还原错误: %s", body)
 	topLevel, err := vault.RestoreJSON([]byte(strconv.Quote(placeholder)))
-	if err != nil {
-		t.Fatalf("还原顶层 JSON 字符串失败: %v", err)
-	}
+	require.NoError(t, err, "还原顶层 JSON 字符串失败: %v", err)
 	if got := string(topLevel); got != strconv.Quote(original) {
 		t.Fatalf("顶层 JSON 字符串还原结果 = %s", got)
 	}
@@ -128,16 +106,10 @@ func TestVaultMappingsAreRequestLocalWithStablePlaceholders(t *testing.T) {
 	original := "user@example.com"
 	match := []RedactionMatch{{Type: "EMAIL", Rule: "email", Original: original, Start: 0, End: len(original)}}
 	firstPlaceholder, err := first.Mask(original, match)
-	if err != nil {
-		t.Fatalf("首次脱敏失败: %v", err)
-	}
+	require.NoError(t, err, "首次脱敏失败: %v", err)
 	secondPlaceholder, err := second.Mask(original, match)
-	if err != nil {
-		t.Fatalf("第二次脱敏失败: %v", err)
-	}
-	if firstPlaceholder != secondPlaceholder {
-		t.Fatalf("同一原文应生成稳定占位符: first=%q second=%q", firstPlaceholder, secondPlaceholder)
-	}
+	require.NoError(t, err, "第二次脱敏失败: %v", err)
+	require.False(t, firstPlaceholder != secondPlaceholder, "同一原文应生成稳定占位符: first=%q second=%q", firstPlaceholder, secondPlaceholder)
 	if got := second.Restore(firstPlaceholder); got != original {
 		t.Fatalf("当前请求应能还原自身稳定占位符: %q", got)
 	}

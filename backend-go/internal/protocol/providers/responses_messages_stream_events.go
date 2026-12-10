@@ -56,17 +56,7 @@ func (s *responsesToClaudeStreamState) ensureMessageStart(root gjson.Result) []s
 	if s.cacheCreationInputTokens > 0 {
 		startUsage["cache_creation_input_tokens"] = s.cacheCreationInputTokens
 	}
-	return []string{sse.Event{Name: "message_start", Payload: sse.ClaudeMessageStart{
-		Type: "message_start",
-		Message: sse.ClaudeMessage{
-			ID:      s.responseID,
-			Type:    "message",
-			Role:    "assistant",
-			Content: []interface{}{},
-			Model:   s.model,
-			Usage:   startUsage,
-		},
-	}}.Encode()}
+	return []string{sse.ClaudeStart(s.responseID, s.model, startUsage)}
 }
 
 func (s *responsesToClaudeStreamState) emitTextDelta(text string) []string {
@@ -75,154 +65,68 @@ func (s *responsesToClaudeStreamState) emitTextDelta(text string) []string {
 	}
 	s.assistantText.WriteString(text)
 	out := s.closeReasoningBlock()
-	if !s.textBlockOpen {
-		s.textBlockIndex = s.nextBlockIndex
-		s.nextBlockIndex++
-		s.textBlockOpen = true
-		out = append(out, sse.Event{Name: "content_block_start", Payload: sse.ClaudeContentBlockStart{
-			Type: "content_block_start", Index: s.textBlockIndex,
-			ContentBlock: sse.ClaudeTextBlock{Type: "text"},
-		}}.Encode())
-	}
-	out = append(out, sse.Event{Name: "content_block_delta", Payload: sse.ClaudeContentBlockDelta{
-		Type: "content_block_delta", Index: s.textBlockIndex,
-		Delta: sse.ClaudeTextDelta{Type: "text_delta", Text: text},
-	}}.Encode())
-	return out
+	out = s.blocks.text.start(out, &s.blocks, sse.ClaudeTextStart)
+	return append(out, sse.ClaudeText(s.blocks.text.index, text))
 }
 
-func (s *responsesToClaudeStreamState) emitToolUse(root gjson.Result) []string {
-	if status := root.Get("item.status").String(); status != "" && status != "completed" {
-		return nil
-	}
-	key := responsesToolCallKey(root)
-	if key != "" && s.emittedToolCalls[key] {
+func (s *responsesToClaudeStreamState) emitToolUse(root, item gjson.Result, key string, call *contract.ToolCallBuffer) []string {
+	if status := item.Get("status").String(); (status != "" && status != "completed") || s.emittedToolCalls[key] {
 		return nil
 	}
 	out := s.closeReasoningBlock()
 	out = append(out, s.closeTextBlock()...)
-	stored := s.toolCalls[key]
-	callID := root.Get("item.call_id").String()
-	if callID == "" {
-		callID = root.Get("call_id").String()
+	if call.CallID == "" {
+		call.CallID = fmt.Sprintf("call_%d", s.blocks.next)
 	}
-	if callID == "" && stored != nil {
-		callID = stored.CallID
-	}
-	name := root.Get("item.name").String()
-	if name == "" {
-		name = root.Get("name").String()
-	}
-	if name == "" && stored != nil {
-		name = stored.Name
-	}
-	arguments := root.Get("arguments").String()
-	if arguments == "" {
-		arguments = root.Get("item.arguments").String()
-	}
-	if arguments == "" {
-		input := root.Get("item.input")
-		if input.Exists() {
-			if input.Type == gjson.String {
-				arguments = string(codec.MustMarshal(map[string]string{"input": input.String()}))
-			} else if strings.TrimSpace(input.Raw) != "" {
-				arguments = input.Raw
-			}
-		}
-	}
-	if arguments == "" && stored != nil {
-		arguments = stored.Arguments.String()
-	}
-	if callID == "" {
-		callID = fmt.Sprintf("call_%d", s.nextBlockIndex)
-	}
-	input, err := contract.Arguments(arguments, callID)
+	call.SetArguments(root.Get("arguments").String())
+	input, err := contract.Arguments(call.Arguments.String(), call.CallID)
 	if err != nil {
-		s.failed = true
-		s.failedMessage = err.Error()
+		s.failed, s.failedMessage = true, err.Error()
 		return nil
 	}
-
-	if stored != nil {
-		stored.CallID = callID
-		stored.Name = name
-		// captureToolCall 已保存完成快照，相同参数不再分配并复制一遍。
-		if stored.Arguments.String() != arguments {
-			stored.Arguments.Reset()
-			stored.Arguments.WriteString(arguments)
-		}
-	}
-	index := s.nextBlockIndex
-	s.nextBlockIndex++
 	s.stopReason = "tool_use"
 	if key != "" {
 		s.emittedToolCalls[key] = true
 	}
-	return append(out, processToolUsePart(callID, name, input, index)...)
+	return append(out, processToolUsePart(call.CallID, call.Name, input, s.blocks.takeIndex())...)
 }
 
-func (s *responsesToClaudeStreamState) captureToolCall(root gjson.Result) {
-	key := responsesToolCallKey(root)
-	if key == "" {
-		return
-	}
-	itemType := root.Get("item.type").String()
-	if itemType != "" && itemType != "function_call" && itemType != "custom_tool_call" {
-		return
-	}
+func (s *responsesToClaudeStreamState) toolCall(key string) *contract.ToolCallBuffer {
 	call := s.toolCalls[key]
 	if call == nil {
-		call = &responsesStreamToolCall{}
-		s.toolCalls[key] = call
-		s.toolCallOrder = append(s.toolCallOrder, key)
-	}
-	if callID := root.Get("item.call_id").String(); callID != "" {
-		call.CallID = callID
-	} else if callID := root.Get("call_id").String(); callID != "" {
-		call.CallID = callID
-	}
-	if name := root.Get("item.name").String(); name != "" {
-		call.Name = name
-	} else if name := root.Get("name").String(); name != "" {
-		call.Name = name
-	}
-	if arguments := root.Get("item.arguments").String(); arguments != "" {
-		call.Arguments.Reset()
-		call.Arguments.WriteString(arguments)
-	} else if arguments := root.Get("arguments").String(); arguments != "" {
-		call.Arguments.Reset()
-		call.Arguments.WriteString(arguments)
-	} else if input := root.Get("item.input"); input.Exists() {
-		if input.Type == gjson.String {
-			call.Arguments.Reset()
-			call.Arguments.Write(codec.MustMarshal(map[string]string{"input": input.String()}))
-		} else if strings.TrimSpace(input.Raw) != "" {
-			call.Arguments.Reset()
-			call.Arguments.WriteString(input.Raw)
+		call = &contract.ToolCallBuffer{}
+		if key != "" {
+			s.toolCalls[key] = call
+			s.toolCallOrder = append(s.toolCallOrder, key)
 		}
 	}
+	return call
 }
 
-func (s *responsesToClaudeStreamState) captureToolArgumentDelta(root gjson.Result) {
-	key := responsesToolCallKey(root)
-	if key == "" {
-		return
+func (s *responsesToClaudeStreamState) captureToolCall(root, item gjson.Result, key string) *contract.ToolCallBuffer {
+	call := s.toolCall(key)
+	id, name := item.Get("call_id").String(), item.Get("name").String()
+	if id == "" {
+		id = root.Get("call_id").String()
 	}
-	call := s.toolCalls[key]
-	if call == nil {
-		call = &responsesStreamToolCall{}
-		s.toolCalls[key] = call
-		s.toolCallOrder = append(s.toolCallOrder, key)
+	if name == "" {
+		name = root.Get("name").String()
 	}
-	if callID := root.Get("call_id").String(); callID != "" {
-		call.CallID = callID
+	call.SetIdentity(id, name)
+	arguments := item.Get("arguments").String()
+	if arguments == "" {
+		arguments = root.Get("arguments").String()
 	}
-	if name := root.Get("name").String(); name != "" {
-		call.Name = name
+	if arguments == "" {
+		if input := item.Get("input"); input.Exists() {
+			arguments = input.Raw
+			if input.Type == gjson.String {
+				arguments = string(codec.MustMarshal(map[string]string{"input": input.String()}))
+			}
+		}
 	}
-	if delta := root.Get("delta").String(); delta != "" {
-		call.Arguments.WriteString(delta)
-	}
+	call.SetArguments(arguments)
+	return call
 }
 
 func (s *responsesToClaudeStreamState) outputFingerprint() (string, error) {
@@ -253,8 +157,8 @@ func (s *responsesToClaudeStreamState) outputFingerprint() (string, error) {
 	return responsesAssistantOutputFingerprint(items)
 }
 
-func responsesToolCallKey(root gjson.Result) string {
-	if itemID := root.Get("item.id").String(); itemID != "" {
+func responsesToolCallKey(root, item gjson.Result) string {
+	if itemID := item.Get("id").String(); itemID != "" {
 		return itemID
 	}
 	if itemID := root.Get("item_id").String(); itemID != "" {
@@ -263,7 +167,7 @@ func responsesToolCallKey(root gjson.Result) string {
 	if outputIndex := root.Get("output_index"); outputIndex.Exists() {
 		return fmt.Sprintf("output_%d", outputIndex.Int())
 	}
-	if callID := root.Get("item.call_id").String(); callID != "" {
+	if callID := item.Get("call_id").String(); callID != "" {
 		return callID
 	}
 	if callID := root.Get("call_id").String(); callID != "" {
@@ -273,44 +177,19 @@ func responsesToolCallKey(root gjson.Result) string {
 }
 
 func (s *responsesToClaudeStreamState) closeTextBlock() []string {
-	if !s.textBlockOpen {
-		return nil
-	}
-	s.textBlockOpen = false
-	return []string{sse.Event{Name: "content_block_stop", Payload: sse.ClaudeContentBlockStop{
-		Type: "content_block_stop", Index: s.textBlockIndex,
-	}}.Encode()}
+	return s.blocks.text.stop(nil)
 }
 
 func (s *responsesToClaudeStreamState) emitReasoningDelta(text string) []string {
 	if text == "" {
 		return nil
 	}
-	out := []string{}
-	if !s.reasoningBlockOpen {
-		s.reasoningBlockIndex = s.nextBlockIndex
-		s.nextBlockIndex++
-		s.reasoningBlockOpen = true
-		out = append(out, sse.Event{Name: "content_block_start", Payload: sse.ClaudeContentBlockStart{
-			Type: "content_block_start", Index: s.reasoningBlockIndex,
-			ContentBlock: sse.ClaudeThinkingBlock{Type: "thinking"},
-		}}.Encode())
-	}
-	s.reasoningEmittedLen += len(text)
-	return append(out, sse.Event{Name: "content_block_delta", Payload: sse.ClaudeContentBlockDelta{
-		Type: "content_block_delta", Index: s.reasoningBlockIndex,
-		Delta: sse.ClaudeThinkingDelta{Type: "thinking_delta", Thinking: text},
-	}}.Encode())
+	out := s.blocks.reasoning.start(nil, &s.blocks, sse.ClaudeThinkingStart)
+	return append(out, sse.ClaudeThinking(s.blocks.reasoning.index, text))
 }
 
 func (s *responsesToClaudeStreamState) closeReasoningBlock() []string {
-	if !s.reasoningBlockOpen {
-		return nil
-	}
-	s.reasoningBlockOpen = false
-	return []string{sse.Event{Name: "content_block_stop", Payload: sse.ClaudeContentBlockStop{
-		Type: "content_block_stop", Index: s.reasoningBlockIndex,
-	}}.Encode()}
+	return s.blocks.reasoning.stop(nil)
 }
 
 func responsesStreamOutputItem(item gjson.Result) (types.ResponsesItem, bool) {
@@ -339,31 +218,10 @@ func (s *responsesToClaudeStreamState) emitMessageDelta() []string {
 	if s.stopReason == "" {
 		s.stopReason = "end_turn"
 	}
-	// s.inputTokens 已由 captureResponsesUsage 收敛成 uncached 余量。
-	// cache_read_input_tokens 和 cache_creation_input_tokens 既给管理端采集，也会到达
-	// Claude 客户端，让客户端按 Anthropic 契约求和 input_tokens + cache_read +
-	// cache_creation 得到真实上下文占用。三者必须同步：把 input_tokens 改回总量会双计。
-	clientInputTokens := s.inputTokens
-	usageMap := map[string]interface{}{
-		"output_tokens": s.outputTokens,
-	}
-	if clientInputTokens > 0 {
-		usageMap["input_tokens"] = clientInputTokens
-	}
-	if s.cacheReadInputTokens > 0 {
-		usageMap["cache_read_input_tokens"] = s.cacheReadInputTokens
-		usageMap["input_tokens_details"] = map[string]interface{}{
-			"cached_tokens": s.cacheReadInputTokens,
-		}
-	}
-	if s.cacheCreationInputTokens > 0 {
-		usageMap["cache_creation_input_tokens"] = s.cacheCreationInputTokens
-	}
-	return []string{sse.Event{Name: "message_delta", Payload: sse.ClaudeMessageDelta{
-		Type:  "message_delta",
-		Delta: sse.ClaudeStopDelta{StopReason: s.stopReason},
-		Usage: usageMap,
-	}}.Encode()}
+	return []string{claudeDeltaWithOpenAIUsage(s.stopReason, types.Usage{
+		InputTokens: s.inputTokens, OutputTokens: s.outputTokens,
+		CacheReadInputTokens: s.cacheReadInputTokens, CacheCreationInputTokens: s.cacheCreationInputTokens,
+	}, true)}
 }
 
 // captureResponsesUsage extracts usage/cache fields from Responses SSE payloads.
@@ -391,14 +249,11 @@ func (s *responsesToClaudeStreamState) captureResponsesUsage(root gjson.Result) 
 	}
 	if reportedInput > 0 {
 		s.inputTokens = reportedInput
-		s.hasUsage = true
 	}
 	if v := usageNode.Get("output_tokens"); v.Exists() && v.Int() > 0 {
 		s.outputTokens = int(v.Int())
-		s.hasUsage = true
 	} else if v := usageNode.Get("completion_tokens"); v.Exists() && v.Int() > 0 {
 		s.outputTokens = int(v.Int())
-		s.hasUsage = true
 	}
 
 	// 缓存量按字段名分开保存 provenance：折叠成一个值就判不出 input_tokens 是否已含缓存。
@@ -420,12 +275,10 @@ func (s *responsesToClaudeStreamState) captureResponsesUsage(root gjson.Result) 
 	}
 	if cacheRead > 0 {
 		s.cacheReadInputTokens = int(cacheRead)
-		s.hasUsage = true
 	}
 
 	if v := usageNode.Get("cache_creation_input_tokens"); v.Exists() && v.Int() > 0 {
 		s.cacheCreationInputTokens = int(v.Int())
-		s.hasUsage = true
 	}
 
 	// input_tokens 收敛到 Anthropic uncached 口径，判据与 normalizeOpenAIUsage 完全一致：

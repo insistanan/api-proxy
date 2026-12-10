@@ -3,6 +3,7 @@ package security
 
 import (
 	"errors"
+	"insistanan/api-proxy/internal/api/common"
 	"net/http"
 	"strconv"
 
@@ -60,8 +61,7 @@ func DecideGatePending(gate *pipeline.CmdGate) gin.HandlerFunc {
 		var req struct {
 			Decision string `json:"decision" binding:"required"`
 		}
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "无效的请求参数"})
+		if !common.BindJSON(c, &req, "无效的请求参数") {
 			return
 		}
 		pending, ok, decideErr := gate.Decide(id, req.Decision)
@@ -135,8 +135,7 @@ func AddGateDecision(gate *pipeline.CmdGate) gin.HandlerFunc {
 			Command        string `json:"command"`
 			CommandHash    string `json:"commandHash" binding:"required"`
 		}
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "无效的请求参数"})
+		if !common.BindJSON(c, &req, "无效的请求参数") {
 			return
 		}
 		if req.Decision != sensitive.GateDecisionAllow && req.Decision != sensitive.GateDecisionBlock {

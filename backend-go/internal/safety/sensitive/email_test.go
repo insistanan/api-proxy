@@ -4,6 +4,8 @@ import (
 	"testing"
 
 	"insistanan/api-proxy/internal/infra/config"
+
+	"github.com/stretchr/testify/require"
 )
 
 func newEmailDetector(t *testing.T) *InfoDetector {
@@ -12,9 +14,7 @@ func newEmailDetector(t *testing.T) *InfoDetector {
 		Enabled:      true,
 		EnabledRules: []string{config.SensitiveInfoRuleEmail},
 	})
-	if err != nil {
-		t.Fatalf("创建检测器失败: %v", err)
-	}
+	require.NoError(t, err, "创建检测器失败: %v", err)
 	return detector
 }
 
@@ -47,17 +47,11 @@ func TestEmailDetection(t *testing.T) {
 			var got []string
 			for _, match := range detector.FindAll(tc.text) {
 				got = append(got, match.Original)
-				if tc.text[match.Start:match.End] != match.Original {
-					t.Fatalf("偏移与原文不一致: %+v", match)
-				}
+				require.False(t, tc.text[match.Start:match.End] != match.Original, "偏移与原文不一致: %+v", match)
 			}
-			if len(got) != len(tc.want) {
-				t.Fatalf("命中 = %q，期望 %q", got, tc.want)
-			}
+			require.Falsef(t, len(got) != len(tc.want), "命中 = %q，期望 %q", got, tc.want)
 			for index := range got {
-				if got[index] != tc.want[index] {
-					t.Fatalf("命中 = %q，期望 %q", got, tc.want)
-				}
+				require.False(t, got[index] != tc.want[index], "命中 = %q，期望 %q", got, tc.want)
 			}
 		})
 	}

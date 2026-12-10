@@ -1,8 +1,7 @@
 <template>
-  <UiTooltip v-if="preview" location="top" :open-delay="200" :open-on-focus="false">
-    <template #activator="{ props: tooltipProps }">
+  <UiTooltip v-if="preview" location="top" :open-delay="200">
+    <template #activator>
       <button
-        v-bind="tooltipProps"
         type="button"
         class="meta-block meta-block--mapping"
         :aria-label="`模型映射 ${preview}，点击编辑渠道`"

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	lmfpd "github.com/Ikaleio/lm-detector/sdk/go"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"insistanan/api-proxy/internal/infra/config"
 )
@@ -193,9 +194,7 @@ func TestRetryRunsOnlySpecifiedSampleAndKeepsTaskIdentity(t *testing.T) {
 	release := make(chan struct{})
 	jobs.run = func(context.Context, *Target, func(Event)) { t.Error("单条重试不能重新运行整轮") }
 	jobs.retry = func(ctx context.Context, _ *Target, saved Task, indexes []int, emit func(Event)) {
-		if len(indexes) != 1 || indexes[0] != 1 {
-			t.Errorf("只应重试第二条，实际为 %v", indexes)
-		}
+		assert.False(t, len(indexes) != 1 || indexes[0] != 1, "只应重试第二条，实际为 %v", indexes)
 		started <- saved
 		select {
 		case <-ctx.Done():

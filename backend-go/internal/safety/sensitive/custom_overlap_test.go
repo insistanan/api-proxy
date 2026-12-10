@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"insistanan/api-proxy/internal/infra/config"
+
+	"github.com/stretchr/testify/require"
 )
 
 func custom(rule string, start, end int, text string) CustomMatch {
@@ -39,17 +41,11 @@ func TestResolveCustomOverlaps(t *testing.T) {
 			last := -1
 			for _, match := range resolved {
 				got = append(got, span{match.Rule, match.Start, match.End})
-				if match.Start <= last {
-					t.Fatalf("结果仍有重叠或相接: %+v", resolved)
-				}
+				require.False(t, match.Start <= last, "结果仍有重叠或相接: %+v", resolved)
 				last = match.End
-				if text[match.Start:match.End] != match.Original {
-					t.Fatalf("合并后原文 %q 与区间 [%d,%d) 不一致", match.Original, match.Start, match.End)
-				}
+				require.Falsef(t, text[match.Start:match.End] != match.Original, "合并后原文 %q 与区间 [%d,%d) 不一致", match.Original, match.Start, match.End)
 			}
-			if !slices.Equal(got, tc.want) {
-				t.Fatalf("得到 %v，期望 %v", got, tc.want)
-			}
+			require.Falsef(t, !slices.Equal(got, tc.want), "得到 %v，期望 %v", got, tc.want)
 		})
 	}
 }
@@ -61,9 +57,7 @@ func TestResolveCustomOverlapsCoversEveryMatchedByte(t *testing.T) {
 		{Name: "cn", Type: "CN", Pattern: `代号-零号`},
 		{Name: "cn2", Type: "CN2", Pattern: `零号-九`},
 	}})
-	if err != nil {
-		t.Fatalf("创建检测器失败: %v", err)
-	}
+	require.NoError(t, err, "创建检测器失败: %v", err)
 	raw := detector.FindAll(text)
 	covered := make([]bool, len(text))
 	for _, match := range raw {
@@ -75,13 +69,9 @@ func TestResolveCustomOverlapsCoversEveryMatchedByte(t *testing.T) {
 	after := make([]bool, len(text))
 	for _, match := range resolved {
 		for index := match.Start; index < match.End; index++ {
-			if after[index] {
-				t.Fatalf("字节 %d 被重复覆盖: %+v", index, resolved)
-			}
+			require.False(t, after[index], "字节 %d 被重复覆盖: %+v", index, resolved)
 			after[index] = true
 		}
 	}
-	if !slices.Equal(covered, after) {
-		t.Fatalf("重叠整理改变了被掩码的字节范围:\n整理前 %v\n整理后 %v", covered, after)
-	}
+	require.True(t, slices.Equal(covered, after), "重叠整理改变了被掩码的字节范围:\n整理前 %v\n整理后 %v", covered, after)
 }

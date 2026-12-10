@@ -44,22 +44,6 @@ type KeyMetrics struct {
 	pendingHistoryIdx map[uint64]int
 }
 
-// ChannelMetrics 渠道聚合指标，供 API 返回。
-type ChannelMetrics struct {
-	ChannelIndex        int        `json:"channelIndex"`
-	RequestCount        int64      `json:"requestCount"`
-	SuccessCount        int64      `json:"successCount"`
-	FailureCount        int64      `json:"failureCount"`
-	ConsecutiveFailures int64      `json:"consecutiveFailures"`
-	LastSuccessAt       *time.Time `json:"lastSuccessAt,omitempty"`
-	LastFailureAt       *time.Time `json:"lastFailureAt,omitempty"`
-	CircuitBrokenAt     *time.Time `json:"circuitBrokenAt,omitempty"`
-	// 滑动窗口成功/失败结果，供健康判定使用
-	recentResults []bool
-	// 带时间戳的请求记录
-	requestHistory []RequestRecord
-}
-
 // TimeWindowStats 分时段统计
 type TimeWindowStats struct {
 	RequestCount int64   `json:"requestCount"`

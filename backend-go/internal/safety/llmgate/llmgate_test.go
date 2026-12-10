@@ -19,6 +19,8 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/orchestration/circuit"
 	"insistanan/api-proxy/internal/orchestration/scheduler"
@@ -30,13 +32,9 @@ import (
 func newGateTestEnv(t *testing.T) (*config.ConfigManager, *scheduler.ChannelScheduler) {
 	t.Helper()
 	cfgManager, err := config.NewConfigManager(filepath.Join(t.TempDir(), "config.json"))
-	if err != nil {
-		t.Fatalf("创建配置管理器失败: %v", err)
-	}
+	require.NoError(t, err, "创建配置管理器失败: %v", err)
 	t.Cleanup(func() {
-		if err := cfgManager.Close(); err != nil {
-			t.Errorf("关闭配置管理器失败: %v", err)
-		}
+		assert.NoError(t, cfgManager.Close(), "关闭配置管理器失败")
 	})
 	// scheduler 的指标方法不允许 nil manager（ShouldSuspendKey 等直接调用其方法），
 	// 各协议各建一份，决策审批也沿用真实调度和准入链路。
@@ -67,12 +65,8 @@ func TestCallDecisionProtocolsUseSelectedChannelAndModel(t *testing.T) {
 		t.Run(protocol, func(t *testing.T) {
 			var received map[string]json.RawMessage
 			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Path != "/v1/decisions" || r.Header.Get("Authorization") != "Bearer decision-test-key" {
-					t.Errorf("决策请求路径或鉴权不正确: %s", r.URL.Path)
-				}
-				if err := json.NewDecoder(r.Body).Decode(&received); err != nil {
-					t.Error(err)
-				}
+				assert.False(t, r.URL.Path != "/v1/decisions" || r.Header.Get("Authorization") != "Bearer decision-test-key", "决策请求路径或鉴权不正确: %s", r.URL.Path)
+				assert.NoError(t, json.NewDecoder(r.Body).Decode(&received))
 				w.Header().Set("Content-Type", "application/json")
 				_, _ = io.WriteString(w, `{"answers":{"command_safety":{"type":"choice","choice":"allow"}},"usage":{"input_tokens":18,"output_tokens":0}}`)
 			}))
@@ -88,18 +82,10 @@ func TestCallDecisionProtocolsUseSelectedChannelAndModel(t *testing.T) {
 				Decision: &DecisionQuestion{Name: "command_safety", Instructions: "判断完整命令是否可以执行", Criteria: map[string]string{"allow": "安全", "block": "危险或无法确认"}},
 			}
 			result, err := caller.Call(context.Background(), "decision-1", prompt)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if result.Text != "allow" || result.Model != "selected-decision-model" || result.ChannelName != "decision-reviewer" || result.Usage == nil || result.Usage.InputTokens != 18 {
-				t.Fatalf("决策审批结果或调用身份不正确: %+v", result)
-			}
-			if string(received["model"]) != `"selected-decision-model"` || received["messages"] != nil || received["max_tokens"] != nil {
-				t.Fatalf("决策请求不应被转为聊天请求，且应优先使用显式审批模型: %s", received)
-			}
-			if received["state"] == nil || received["input"] != nil || !strings.HasPrefix(string(received["questions"]), "{") {
-				t.Fatalf("Decisions 及旧配置别名应使用相同对象格式: %s", received)
-			}
+			require.NoError(t, err)
+			require.False(t, result.Text != "allow" || result.Model != "selected-decision-model" || result.ChannelName != "decision-reviewer" || result.Usage == nil || result.Usage.InputTokens != 18, "决策审批结果或调用身份不正确: %+v", result)
+			require.False(t, string(received["model"]) != `"selected-decision-model"` || received["messages"] != nil || received["max_tokens"] != nil, "决策请求不应被转为聊天请求，且应优先使用显式审批模型: %s", received)
+			require.False(t, received["state"] == nil || received["input"] != nil || !strings.HasPrefix(string(received["questions"]), "{"), "Decisions 及旧配置别名应使用相同对象格式: %s", received)
 			if _, err := caller.Call(context.Background(), "decision-1", Prompt{}); err == nil {
 				t.Fatal("对话调用不能误用 Decisions 渠道")
 			}
@@ -144,9 +130,7 @@ func TestReadBoundedResponse(t *testing.T) {
 					if _, err := writer.Write(plain); err != nil {
 						t.Fatal(err)
 					}
-					if err := writer.Close(); err != nil {
-						t.Fatal(err)
-					}
+					require.NoError(t, writer.Close())
 					body = compressed.Bytes()
 				}
 				response := &http.Response{Header: make(http.Header), Body: io.NopCloser(bytes.NewReader(body))}
@@ -154,9 +138,7 @@ func TestReadBoundedResponse(t *testing.T) {
 					response.Header.Set("Content-Encoding", encoding)
 				}
 				decoded, err := readBoundedResponse(response)
-				if err != nil || !bytes.Equal(decoded, plain) {
-					t.Fatalf("解码结果 = %s, %v", decoded, err)
-				}
+				require.False(t, err != nil || !bytes.Equal(decoded, plain), "解码结果 = %s, %v", decoded, err)
 			})
 		}
 	})
@@ -170,9 +152,7 @@ func TestReadBoundedResponse(t *testing.T) {
 		if _, err := writer.Write(large); err != nil {
 			t.Fatal(err)
 		}
-		if err := writer.Close(); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, writer.Close())
 		response := &http.Response{Body: io.NopCloser(bytes.NewReader(compressed.Bytes()))}
 		if _, err := readBoundedResponse(response); !errors.Is(err, codec.ErrDecompressedBodyTooLarge) {
 			t.Fatalf("小压缩体展开超过上限时必须保留错误类型: %v", err)
@@ -184,18 +164,10 @@ func TestGateNetworkErrorIsRetryableAndMasksActualKey(t *testing.T) {
 	key := "q8!"
 	cause := errors.New("request https://example.invalid/?key=" + key + ": connection closed")
 	err := &gateAttemptError{Err: cause, message: redactCallText(cause.Error(), key)}
-	if strings.Contains(err.Error(), key) {
-		t.Fatal("即使实际 API Key 很短，错误文本也必须隐藏它")
-	}
-	if !errors.Is(err, cause) {
-		t.Fatal("脱敏不能破坏原始错误链")
-	}
-	if !isRetryable(err) {
-		t.Fatal("尚未收到 HTTP 状态码的网络错误应尝试下一 URL 或渠道")
-	}
-	if isRetryable(&gateAttemptError{StatusCode: http.StatusBadRequest}) {
-		t.Fatal("客户端参数错误不能当成网络故障重试")
-	}
+	require.False(t, strings.Contains(err.Error(), key), "即使实际 API Key 很短，错误文本也必须隐藏它")
+	require.True(t, errors.Is(err, cause), "脱敏不能破坏原始错误链")
+	require.True(t, isRetryable(err), "尚未收到 HTTP 状态码的网络错误应尝试下一 URL 或渠道")
+	require.False(t, isRetryable(&gateAttemptError{StatusCode: http.StatusBadRequest}), "客户端参数错误不能当成网络故障重试")
 }
 
 func mustAddMessagesChannel(t *testing.T, cfgManager *config.ConfigManager, name, id string, active bool, keys []string) {
@@ -226,22 +198,14 @@ func TestPickChannelPriorityOrder(t *testing.T) {
 		t.Fatalf("添加 gemini 渠道失败: %v", err)
 	}
 	selected, err := PickChannel(context.Background(), cfgManager, sch, "", "", nil)
-	if err != nil {
-		t.Fatalf("PickChannel 失败: %v", err)
-	}
-	if selected.Kind != scheduler.ChannelKindChat || selected.Upstream.Name != "chat-primary" {
-		t.Fatalf("应优先选择 chat 渠道，实际: kind=%s name=%s", selected.Kind, selected.Upstream.Name)
-	}
+	require.NoError(t, err, "PickChannel 失败: %v", err)
+	require.Falsef(t, selected.Kind != scheduler.ChannelKindChat || selected.Upstream.Name != "chat-primary", "应优先选择 chat 渠道，实际: kind=%s name=%s", selected.Kind, selected.Upstream.Name)
 
 	// 补一个 messages 渠道后应改选 messages。
 	mustAddMessagesChannel(t, cfgManager, "messages-primary", "messages-1", true, []string{"sk-msg"})
 	selected, err = PickChannel(context.Background(), cfgManager, sch, "", "", nil)
-	if err != nil {
-		t.Fatalf("PickChannel 失败: %v", err)
-	}
-	if selected.Kind != scheduler.ChannelKindMessages || selected.Upstream.Name != "messages-primary" {
-		t.Fatalf("应优先选择 messages 渠道，实际: kind=%s name=%s", selected.Kind, selected.Upstream.Name)
-	}
+	require.NoError(t, err, "PickChannel 失败: %v", err)
+	require.Falsef(t, selected.Kind != scheduler.ChannelKindMessages || selected.Upstream.Name != "messages-primary", "应优先选择 messages 渠道，实际: kind=%s name=%s", selected.Kind, selected.Upstream.Name)
 }
 
 // TestPickChannelSkipsUnusableChannels 锁定选渠只会落在可用且可解析出模型的渠道上。
@@ -252,19 +216,13 @@ func TestPickChannelSkipsUnusableChannels(t *testing.T) {
 		if _, err := cfgManager.AddChannel("responses", config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{ID: "resp-1", Name: "disabled-resp", BaseURL: "https://resp.example.com", APIKeys: []string{"sk-resp"}, ServiceType: "openai"}}); err != nil {
 			t.Fatalf("添加 responses 渠道失败: %v", err)
 		}
-		if err := cfgManager.SetChannelStatusFor("responses", 0, config.ChannelStatusDisabled); err != nil {
-			t.Fatalf("停用 responses 渠道失败: %v", err)
-		}
+		require.NoError(t, cfgManager.SetChannelStatusFor("responses", 0, config.ChannelStatusDisabled), "停用 responses 渠道失败")
 		if _, err := cfgManager.AddChannel("chat", config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{ID: "chat-1", Name: "chat-primary", BaseURL: "https://chat.example.com", APIKeys: []string{"sk-chat"}, ServiceType: "openai"}, UpstreamModelRouting: config.UpstreamModelRouting{DefaultModel: "chat-model"}}); err != nil {
 			t.Fatalf("添加 chat 渠道失败: %v", err)
 		}
 		selected, err := PickChannel(context.Background(), cfgManager, sch, "", "", nil)
-		if err != nil {
-			t.Fatalf("PickChannel 失败: %v", err)
-		}
-		if selected.Kind != scheduler.ChannelKindChat {
-			t.Fatalf("无 Key 与未启用的渠道应被跳过，实际选到: kind=%s name=%s", selected.Kind, selected.Upstream.Name)
-		}
+		require.NoError(t, err, "PickChannel 失败: %v", err)
+		require.Falsef(t, selected.Kind != scheduler.ChannelKindChat, "无 Key 与未启用的渠道应被跳过，实际选到: kind=%s name=%s", selected.Kind, selected.Upstream.Name)
 	})
 	t.Run("解析不出模型的渠道在选渠阶段被排除", func(t *testing.T) {
 		cfgManager, sch := newGateTestEnv(t)
@@ -275,12 +233,8 @@ func TestPickChannelSkipsUnusableChannels(t *testing.T) {
 			t.Fatalf("添加 chat 渠道失败: %v", err)
 		}
 		selected, err := PickChannel(context.Background(), cfgManager, sch, "", "", nil)
-		if err != nil {
-			t.Fatalf("PickChannel 失败: %v", err)
-		}
-		if selected.Kind != scheduler.ChannelKindChat || selected.Upstream.Name != "chat-primary" {
-			t.Fatalf("应跳过解析不出模型的渠道，实际: kind=%s name=%s", selected.Kind, selected.Upstream.Name)
-		}
+		require.NoError(t, err, "PickChannel 失败: %v", err)
+		require.Falsef(t, selected.Kind != scheduler.ChannelKindChat || selected.Upstream.Name != "chat-primary", "应跳过解析不出模型的渠道，实际: kind=%s name=%s", selected.Kind, selected.Upstream.Name)
 		if selected.Permit != nil {
 			selected.Permit.Release()
 		}
@@ -294,15 +248,11 @@ func TestPickChannelSkipsUnusableChannels(t *testing.T) {
 			t.Fatalf("添加 chat 渠道失败: %v", err)
 		}
 		selected, err := PickChannel(context.Background(), cfgManager, sch, "", "", nil)
-		if err != nil {
-			t.Fatalf("PickChannel 失败: %v", err)
-		}
+		require.NoError(t, err, "PickChannel 失败: %v", err)
 		if selected.Permit != nil {
 			selected.Permit.Release()
 		}
-		if selected.Kind != scheduler.ChannelKindMessages || selected.Upstream.Name != "mapping-only" {
-			t.Fatalf("自动模式应优先命中仅配具体映射的 messages 渠道，实际: kind=%s name=%s", selected.Kind, selected.Upstream.Name)
-		}
+		require.Falsef(t, selected.Kind != scheduler.ChannelKindMessages || selected.Upstream.Name != "mapping-only", "自动模式应优先命中仅配具体映射的 messages 渠道，实际: kind=%s name=%s", selected.Kind, selected.Upstream.Name)
 	})
 }
 
@@ -311,12 +261,8 @@ func TestPickChannelExplicitID(t *testing.T) {
 	cfgManager, sch := newGateTestEnv(t)
 	mustAddMessagesChannel(t, cfgManager, "messages-primary", "messages-1", true, []string{"sk-msg"})
 	selected, err := PickChannel(context.Background(), cfgManager, sch, "messages-1", "", nil)
-	if err != nil {
-		t.Fatalf("PickChannel 显式指定失败: %v", err)
-	}
-	if selected.Upstream.Name != "messages-primary" {
-		t.Fatalf("应选中显式指定的渠道，实际: %s", selected.Upstream.Name)
-	}
+	require.NoError(t, err, "PickChannel 显式指定失败: %v", err)
+	require.False(t, selected.Upstream.Name != "messages-primary", "应选中显式指定的渠道，实际: %s", selected.Upstream.Name)
 	if _, err := PickChannel(context.Background(), cfgManager, sch, "not-exist", "", nil); err == nil {
 		t.Fatal("指定不存在的渠道 ID 应返回错误")
 	}
@@ -327,9 +273,7 @@ func TestPickChannelExplicitID(t *testing.T) {
 func TestPickChannelGroupRouting(t *testing.T) {
 	cfgManager, sch := newGateTestEnv(t)
 	pool, err := cfgManager.CreateChannelPool("messages", config.ChannelPool{Name: "glm 组", ModelMatcher: "glm"})
-	if err != nil {
-		t.Fatalf("创建分组失败: %v", err)
-	}
+	require.NoError(t, err, "创建分组失败: %v", err)
 	// 分组内渠道与兜底分组渠道各一，分组内渠道优先级更靠后也必须被模型路由选中。
 	if _, err := cfgManager.AddChannel("messages", config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{ID: "messages-glm", Name: "glm-channel", BaseURL: "https://glm.example.com", APIKeys: []string{"sk-glm"}, ServiceType: "claude", PoolID: pool.ID}, UpstreamScheduling: config.UpstreamScheduling{Priority: 9}}); err != nil {
 		t.Fatalf("添加分组渠道失败: %v", err)
@@ -345,34 +289,20 @@ func TestPickChannelGroupRouting(t *testing.T) {
 	}
 
 	selected, err := PickChannel(context.Background(), cfgManager, sch, "", "glm", nil)
-	if err != nil {
-		t.Fatalf("PickChannel 失败: %v", err)
-	}
-	if selected.Upstream.Name != "glm-channel" {
-		t.Fatalf("模型 glm 应命中分组渠道，实际: %s", selected.Upstream.Name)
-	}
+	require.NoError(t, err, "PickChannel 失败: %v", err)
+	require.False(t, selected.Upstream.Name != "glm-channel", "模型 glm 应命中分组渠道，实际: %s", selected.Upstream.Name)
 	releasePick(selected)
 
 	selected, err = PickChannel(context.Background(), cfgManager, sch, "", "", nil)
-	if err != nil {
-		t.Fatalf("PickChannel 失败: %v", err)
-	}
-	if selected.Upstream.Name != "fallback-channel" {
-		t.Fatalf("空模型应走兜底分组，实际: %s", selected.Upstream.Name)
-	}
+	require.NoError(t, err, "PickChannel 失败: %v", err)
+	require.False(t, selected.Upstream.Name != "fallback-channel", "空模型应走兜底分组，实际: %s", selected.Upstream.Name)
 	releasePick(selected)
 
 	caller := &Caller{EnvConfig: config.DefaultEnvConfig(), CfgManager: cfgManager, ChannelScheduler: sch}
 	preview, err := caller.PreviewChannel(context.Background(), "", "glm")
-	if err != nil {
-		t.Fatalf("PreviewChannel 失败: %v", err)
-	}
-	if preview.Upstream.Name != "glm-channel" {
-		t.Fatalf("PreviewChannel 应命中分组渠道，实际: %s", preview.Upstream.Name)
-	}
-	if preview.Permit != nil {
-		t.Fatal("PreviewChannel 不应保留许可（in-flight 预留 / 探测名额）")
-	}
+	require.NoError(t, err, "PreviewChannel 失败: %v", err)
+	require.False(t, preview.Upstream.Name != "glm-channel", "PreviewChannel 应命中分组渠道，实际: %s", preview.Upstream.Name)
+	require.False(t, preview.Permit != nil, "PreviewChannel 不应保留许可（in-flight 预留 / 探测名额）")
 	if inFlight := sch.GetChannelInFlight(scheduler.ChannelKindMessages, preview.ChannelIndex); inFlight != 0 {
 		t.Fatalf("PreviewChannel 应释放 in-flight 预留，实际: %d", inFlight)
 	}
@@ -392,19 +322,11 @@ func TestPreviewChannelReleasesCircuitProbe(t *testing.T) {
 
 	caller := &Caller{EnvConfig: config.DefaultEnvConfig(), CfgManager: cfgManager, ChannelScheduler: sch}
 	preview, err := caller.PreviewChannel(context.Background(), "", "")
-	if err != nil {
-		t.Fatalf("PreviewChannel 失败: %v", err)
-	}
-	if preview.Upstream.Name != "primary" {
-		t.Fatalf("冷却到期的半开渠道应可被探测选中，实际: %s", preview.Upstream.Name)
-	}
+	require.NoError(t, err, "PreviewChannel 失败: %v", err)
+	require.False(t, preview.Upstream.Name != "primary", "冷却到期的半开渠道应可被探测选中，实际: %s", preview.Upstream.Name)
 	snap := circuitManager.SnapshotEntry("messages", 0)
-	if snap.State != circuit.StateHalfOpen {
-		t.Fatalf("渠道应处于半开状态，实际: %s", snap.State)
-	}
-	if snap.HalfOpenInFlight != 0 {
-		t.Fatalf("PreviewChannel 必须释放熔断探测名额，实际 halfOpenInFlight=%d", snap.HalfOpenInFlight)
-	}
+	require.False(t, snap.State != circuit.StateHalfOpen, "渠道应处于半开状态，实际: %s", snap.State)
+	require.False(t, snap.HalfOpenInFlight != 0, "PreviewChannel 必须释放熔断探测名额，实际 halfOpenInFlight=%d", snap.HalfOpenInFlight)
 }
 
 // TestCallFailoverAcrossChannels 锁定自动模式渠道级故障转移：
@@ -434,15 +356,9 @@ func TestCallFailoverAcrossChannels(t *testing.T) {
 
 	caller := &Caller{EnvConfig: config.DefaultEnvConfig(), CfgManager: cfgManager, ChannelScheduler: sch}
 	result, err := caller.Call(context.Background(), "", Prompt{Messages: []PromptMessage{{Role: "user", Content: "ping"}}})
-	if err != nil {
-		t.Fatalf("渠道级失败应换渠道重试，实际整体失败: %v", err)
-	}
-	if result.Text != "pong" {
-		t.Fatalf("应取到 chat 渠道响应，实际: %q", result.Text)
-	}
-	if brokenCount.Load() == 0 {
-		t.Fatal("首选 messages 渠道应已被尝试过")
-	}
+	require.NoError(t, err, "渠道级失败应换渠道重试，实际整体失败: %v", err)
+	require.False(t, result.Text != "pong", "应取到 chat 渠道响应，实际: %q", result.Text)
+	require.False(t, brokenCount.Load() == 0, "首选 messages 渠道应已被尝试过")
 }
 
 // TestCallClaudeUpstream 走完整 provider 链路：Claude serviceType 请求构造与响应文本抽取。
@@ -450,13 +366,9 @@ func TestCallClaudeUpstream(t *testing.T) {
 	previousWriter, previousFlags := log.Writer(), log.Flags()
 	previousGinWriter, previousGinErrorWriter := gin.DefaultWriter, gin.DefaultErrorWriter
 	logStore, err := logger.Setup(&logger.Config{DBPath: filepath.Join(t.TempDir(), "logs.db")})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	t.Cleanup(func() {
-		if err := logger.CloseDefault(); err != nil {
-			t.Error(err)
-		}
+		assert.NoError(t, logger.CloseDefault())
 		log.SetOutput(previousWriter)
 		log.SetFlags(previousFlags)
 		gin.DefaultWriter, gin.DefaultErrorWriter = previousGinWriter, previousGinErrorWriter
@@ -464,9 +376,7 @@ func TestCallClaudeUpstream(t *testing.T) {
 	var receivedBody map[string]any
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
-		if err := json.Unmarshal(body, &receivedBody); err != nil {
-			t.Errorf("上游收到的请求体不是合法 JSON: %v", err)
-		}
+		assert.NoError(t, json.Unmarshal(body, &receivedBody), "上游收到的请求体不是合法 JSON")
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"id":      "msg_test",
@@ -492,15 +402,9 @@ func TestCallClaudeUpstream(t *testing.T) {
 		Messages: []PromptMessage{{Role: "user", Content: "命令: rm -rf /tmp/test"}},
 		Metadata: CallMetadata{RequestID: "review-1", ParentRequestID: "request-1", ConversationID: "conversation-1", APIType: "cmd_gate"},
 	})
-	if err != nil {
-		t.Fatalf("Call 失败: %v", err)
-	}
-	if !strings.Contains(result.Text, "allow") {
-		t.Fatalf("应抽取到响应文本，实际: %q", result.Text)
-	}
-	if result.Usage == nil || result.Usage.InputTokens != 10 {
-		t.Fatalf("应返回上游 usage，实际: %+v", result.Usage)
-	}
+	require.NoError(t, err, "Call 失败: %v", err)
+	require.Falsef(t, !strings.Contains(result.Text, "allow"), "应抽取到响应文本，实际: %q", result.Text)
+	require.False(t, result.Usage == nil || result.Usage.InputTokens != 10, "应返回上游 usage，实际: %+v", result.Usage)
 	// system 可能被缓存断点注入改写为 blocks 数组，断言时取其文本。
 	systemText := ""
 	switch system := receivedBody["system"].(type) {
@@ -518,47 +422,25 @@ func TestCallClaudeUpstream(t *testing.T) {
 	if systemText != "你是安全审查员" {
 		t.Fatalf("system 提示词未送达上游: %+v", receivedBody["system"])
 	}
-	if receivedBody["model"] != "test-model" {
-		t.Fatalf("应使用渠道 DefaultModel，实际: %v", receivedBody["model"])
-	}
-	if receivedBody["stream"] != false {
-		t.Fatalf("内部调用必须非流式: %v", receivedBody["stream"])
-	}
-	if result.RequestID != "review-1" || result.Model != "test-model" || result.ChannelName != "claude-primary" {
-		t.Fatalf("应返回实际复核调用信息: %+v", result)
-	}
-	if err := logStore.Flush(); err != nil {
-		t.Fatalf("刷新复核日志失败: %v", err)
-	}
+	require.False(t, receivedBody["model"] != "test-model", "应使用渠道 DefaultModel，实际: %v", receivedBody["model"])
+	require.False(t, receivedBody["stream"] != false, "内部调用必须非流式: %v", receivedBody["stream"])
+	require.False(t, result.RequestID != "review-1" || result.Model != "test-model" || result.ChannelName != "claude-primary", "应返回实际复核调用信息: %+v", result)
+	require.NoError(t, logStore.Flush(), "刷新复核日志失败")
 	// cmd_gate 类调用不写流量正文，避免复核刷屏；准入结果与请求元数据仍需记录。
 	traffic, err := logStore.QueryTrafficByRequestID(context.Background(), "review-1")
-	if err != nil {
-		t.Fatalf("读取复核准入日志失败: %v", err)
-	}
+	require.NoError(t, err, "读取复核准入日志失败: %v", err)
 	for _, entry := range traffic {
-		if entry.Phase != logger.PhaseUpstreamAdmission {
-			t.Fatalf("cmd_gate 调用不应记录请求或响应正文: %+v", entry)
-		}
+		require.False(t, entry.Phase != logger.PhaseUpstreamAdmission, "cmd_gate 调用不应记录请求或响应正文: %+v", entry)
 	}
 	payloads, err := logStore.QueryRequestLogs(context.Background(), logger.QueryOptions{RequestID: "review-1"})
-	if err != nil || len(payloads) != 1 {
-		t.Fatalf("网页请求日志应有内部调用记录: %d err=%v", len(payloads), err)
-	}
+	require.False(t, err != nil || len(payloads) != 1, "网页请求日志应有内部调用记录: %d err=%v", len(payloads), err)
 	var recorded metrics.RequestLogEntry
-	if err := json.Unmarshal(payloads[0], &recorded); err != nil {
-		t.Fatal(err)
-	}
-	if recorded.ParentRequestID != "request-1" || recorded.ConversationID != "conversation-1" || recorded.APIType != "cmd_gate" || !recorded.Success {
-		t.Fatalf("复核日志应关联原请求与原会话: %+v", recorded)
-	}
-	if recorded.InputTokens != 10 || recorded.InputTotalTokens != 10 {
-		t.Fatalf("请求日志应写入归一输入口径: %+v", recorded)
-	}
+	require.NoError(t, json.Unmarshal(payloads[0], &recorded))
+	require.False(t, recorded.ParentRequestID != "request-1" || recorded.ConversationID != "conversation-1" || recorded.APIType != "cmd_gate" || !recorded.Success, "复核日志应关联原请求与原会话: %+v", recorded)
+	require.False(t, recorded.InputTokens != 10 || recorded.InputTotalTokens != 10, "请求日志应写入归一输入口径: %+v", recorded)
 	// 渠道日志与请求日志共用 tokenusage.AttemptNumbers，界面展示的也是同一份总量。
 	channelLogs := sch.GetChannelLogStore(scheduler.ChannelKindMessages).Get(0)
-	if len(channelLogs) != 1 || channelLogs[0].InputTokens != 10 || channelLogs[0].InputTotalTokens != 10 {
-		t.Fatalf("渠道日志应写入归一输入口径: %+v", channelLogs)
-	}
+	require.False(t, len(channelLogs) != 1 || channelLogs[0].InputTokens != 10 || channelLogs[0].InputTotalTokens != 10, "渠道日志应写入归一输入口径: %+v", channelLogs)
 	// 非 cmd_gate 的内部调用开启正文日志时记录提交内容、上游请求和响应。
 	if _, err := caller.Call(context.Background(), "", Prompt{
 		Messages: []PromptMessage{{Role: "user", Content: "assistant ping"}},
@@ -566,18 +448,12 @@ func TestCallClaudeUpstream(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := logStore.Flush(); err != nil {
-		t.Fatalf("刷新助手日志失败: %v", err)
-	}
+	require.NoError(t, logStore.Flush(), "刷新助手日志失败")
 	traffic, err = logStore.QueryTrafficByRequestID(context.Background(), "review-body")
-	if err != nil {
-		t.Fatalf("读取助手正文日志失败: %v", err)
-	}
+	require.NoError(t, err, "读取助手正文日志失败: %v", err)
 	bodyTraffic := make(map[string]logger.TrafficLog)
 	for _, entry := range traffic {
-		if entry.APIType == "cmd_gate" || strings.Contains(entry.HeadersJSON, "sk-test") {
-			t.Fatalf("调用分类应正确且请求头密钥必须脱敏: %+v", entry)
-		}
+		require.False(t, entry.APIType == "cmd_gate" || strings.Contains(entry.HeadersJSON, "sk-test"), "调用分类应正确且请求头密钥必须脱敏: %+v", entry)
 		if entry.Phase == logger.PhaseUpstreamAdmission {
 			continue
 		}
@@ -586,9 +462,7 @@ func TestCallClaudeUpstream(t *testing.T) {
 		}
 		bodyTraffic[entry.Phase] = entry
 	}
-	if len(bodyTraffic) != 3 || bodyTraffic[logger.PhaseClientRequest].Body == "" || bodyTraffic[logger.PhaseUpstreamRequest].Body == "" || bodyTraffic[logger.PhaseUpstreamResponse].Body == "" {
-		t.Fatalf("非 cmd_gate 调用应持久化提交内容、上游请求和响应: %+v", traffic)
-	}
+	require.False(t, len(bodyTraffic) != 3 || bodyTraffic[logger.PhaseClientRequest].Body == "" || bodyTraffic[logger.PhaseUpstreamRequest].Body == "" || bodyTraffic[logger.PhaseUpstreamResponse].Body == "", "非 cmd_gate 调用应持久化提交内容、上游请求和响应: %+v", traffic)
 	envCfg.EnableRequestLogs = false
 	envCfg.EnableResponseLogs = false
 	if _, err := caller.Call(context.Background(), "", Prompt{
@@ -597,22 +471,14 @@ func TestCallClaudeUpstream(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := logStore.Flush(); err != nil {
-		t.Fatalf("刷新关闭正文后的日志失败: %v", err)
-	}
+	require.NoError(t, logStore.Flush(), "刷新关闭正文后的日志失败")
 	traffic, err = logStore.QueryTrafficByRequestID(context.Background(), "review-no-body")
-	if err != nil {
-		t.Fatalf("读取关闭正文后的日志失败: %v", err)
-	}
+	require.NoError(t, err, "读取关闭正文后的日志失败: %v", err)
 	for _, entry := range traffic {
-		if entry.Phase != logger.PhaseUpstreamAdmission {
-			t.Fatalf("关闭正文日志后不应继续记录请求或响应正文: %+v", entry)
-		}
+		require.False(t, entry.Phase != logger.PhaseUpstreamAdmission, "关闭正文日志后不应继续记录请求或响应正文: %+v", entry)
 	}
 	payloads, err = logStore.QueryRequestLogs(context.Background(), logger.QueryOptions{RequestID: "review-no-body"})
-	if err != nil || len(payloads) != 1 {
-		t.Fatalf("关闭正文日志不应丢失请求元数据: %d err=%v", len(payloads), err)
-	}
+	require.False(t, err != nil || len(payloads) != 1, "关闭正文日志不应丢失请求元数据: %d err=%v", len(payloads), err)
 }
 
 // TestCallTimeout 锁定整体超时生效：超时必须作为错误返回，由闸门按失败即拦截处理。
@@ -644,9 +510,7 @@ func TestCallTimeout(t *testing.T) {
 func TestPickChannelAutoScansNamedPools(t *testing.T) {
 	cfgManager, sch := newGateTestEnv(t)
 	pool, err := cfgManager.CreateChannelPool("messages", config.ChannelPool{Name: "命名分组", ModelMatcher: "foo"})
-	if err != nil {
-		t.Fatalf("创建分组失败: %v", err)
-	}
+	require.NoError(t, err, "创建分组失败: %v", err)
 	// messages 渠道全部挂在命名分组（兜底分组为空），且配置了默认模型。
 	if _, err := cfgManager.AddChannel("messages", config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{ID: "messages-named", Name: "named-channel", BaseURL: "https://named.example.com", APIKeys: []string{"sk-named"}, ServiceType: "claude", PoolID: pool.ID}, UpstreamModelRouting: config.UpstreamModelRouting{DefaultModel: "named-model"}}); err != nil {
 		t.Fatalf("添加命名分组渠道失败: %v", err)
@@ -656,12 +520,8 @@ func TestPickChannelAutoScansNamedPools(t *testing.T) {
 	}
 
 	selected, err := PickChannel(context.Background(), cfgManager, sch, "", "", nil)
-	if err != nil {
-		t.Fatalf("PickChannel 失败: %v", err)
-	}
-	if selected.Kind != scheduler.ChannelKindMessages || selected.Upstream.Name != "named-channel" {
-		t.Fatalf("自动模式应全池扫描选中 messages 命名分组渠道，实际: kind=%s name=%s", selected.Kind, selected.Upstream.Name)
-	}
+	require.NoError(t, err, "PickChannel 失败: %v", err)
+	require.Falsef(t, selected.Kind != scheduler.ChannelKindMessages || selected.Upstream.Name != "named-channel", "自动模式应全池扫描选中 messages 命名分组渠道，实际: kind=%s name=%s", selected.Kind, selected.Upstream.Name)
 	if selected.Permit != nil {
 		selected.Permit.Release()
 		selected.Permit = nil

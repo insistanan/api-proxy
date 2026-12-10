@@ -54,15 +54,6 @@ func (f *WordFilter) Enabled() bool {
 	return compiled != nil && compiled.enabled
 }
 
-// PatternCount 返回当前快照编译后的词条数量，包含变体和自定义词。
-func (f *WordFilter) PatternCount() int {
-	compiled := f.snapshot.Load()
-	if compiled == nil || compiled.automaton == nil {
-		return 0
-	}
-	return len(compiled.automaton.patterns)
-}
-
 // FindFirst 返回扫描顺序中的第一个命中。
 func (f *WordFilter) FindFirst(text string) (WordMatch, bool) {
 	compiled := f.snapshot.Load()

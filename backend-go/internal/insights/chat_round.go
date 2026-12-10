@@ -393,29 +393,26 @@ func (s *Store) insertMessage(ctx context.Context, round, kind, member, content,
 	return result.LastInsertId()
 }
 func (s *Store) saveSpeech(ctx context.Context, round, member string, messages []string) error {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer sqlitedb.Rollback(tx, "Insights")
-	now := time.Now().UnixMilli()
-	var last int64
-	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(max(visible_at),0) FROM chat_messages`).Scan(&last); err != nil {
-		return err
-	}
-	visible := max(now, last)
-	for i, message := range messages {
-		if i > 0 {
-			visible += []int64{3000, 5000}[min(i, 2)-1]
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO chat_messages(round_id,kind,member_key,content,visible_at,created_at) VALUES(?,'text',?,?,?,?)`, round, member, message, visible, now); err != nil {
+	return sqlitedb.WithWriteTx(ctx, s.db, "Insights", func(tx *sql.Tx) error {
+		now := time.Now().UnixMilli()
+		var last int64
+		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(max(visible_at),0) FROM chat_messages`).Scan(&last); err != nil {
 			return err
 		}
-	}
-	if _, err := tx.ExecContext(ctx, `UPDATE members SET offline_reason='',last_spoke_at=? WHERE member_key=?`, now, member); err != nil {
-		return err
-	}
-	return tx.Commit()
+		visible := max(now, last)
+		for i, message := range messages {
+			if i > 0 {
+				visible += []int64{3000, 5000}[min(i, 2)-1]
+			}
+			if _, err := tx.ExecContext(ctx, `INSERT INTO chat_messages(round_id,kind,member_key,content,visible_at,created_at) VALUES(?,'text',?,?,?,?)`, round, member, message, visible, now); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE members SET offline_reason='',last_spoke_at=? WHERE member_key=?`, now, member); err != nil {
+			return err
+		}
+		return nil
+	})
 }
 
 func (s *Service) drawChatImage(ctx context.Context, round ChatRound, member Member, image speechImage) error {

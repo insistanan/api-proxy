@@ -4,7 +4,7 @@
 <script setup lang="ts" generic="T">
 import { computed, provide } from 'vue'
 import { toggleKey } from '@/shared/ui/button/context'
-const props = defineProps<{ modelValue?: T; color?: string; density?: string }>()
+const props = defineProps<{ modelValue?: T; }>()
 const emit = defineEmits<{ 'update:modelValue': [value: T] }>()
 provide(toggleKey, {
   value: computed(() => props.modelValue),

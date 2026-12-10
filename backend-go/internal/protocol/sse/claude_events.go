@@ -1,17 +1,11 @@
-// Claude（Anthropic Messages）SSE 事件的类型化载荷。各上游协议 → Claude
-// Messages 的流式转换共用这组类型；payload.type 与 SSE 事件名同值是协议约定，
-// 由调用方同时填写两处。
 package sse
 
-// ClaudeMessageStart 是 message_start 的载荷。
-type ClaudeMessageStart struct {
+type claudeMessageStart struct {
 	Type    string        `json:"type"`
-	Message ClaudeMessage `json:"message"`
+	Message claudeMessage `json:"message"`
 }
 
-// ClaudeMessage 是 message_start 携带的消息信封。usage 的字段集合因上游而异
-// （是否带 cache_* 明细），保持 map 由调用方组装。
-type ClaudeMessage struct {
+type claudeMessage struct {
 	ID           string         `json:"id"`
 	Type         string         `json:"type"`
 	Role         string         `json:"role"`
@@ -22,77 +16,122 @@ type ClaudeMessage struct {
 	Usage        map[string]any `json:"usage"`
 }
 
-// ClaudeContentBlockStart / ClaudeContentBlockDelta / ClaudeContentBlockStop
-// 是内容块生命周期事件。block 与 delta 的形态因条目类型而异（见下方变体）。
-type ClaudeContentBlockStart struct {
+type claudeContentBlockStart struct {
 	Type         string `json:"type"`
 	Index        int    `json:"index"`
 	ContentBlock any    `json:"content_block"`
 }
 
-type ClaudeContentBlockDelta struct {
+type claudeContentBlockDelta struct {
 	Type  string `json:"type"`
 	Index int    `json:"index"`
 	Delta any    `json:"delta"`
 }
 
-type ClaudeContentBlockStop struct {
+type claudeContentBlockStop struct {
 	Type  string `json:"type"`
 	Index int    `json:"index"`
 }
 
-// ClaudeMessageDelta 是 message_delta 的载荷：stop_reason 与最终 usage。
-type ClaudeMessageDelta struct {
+type claudeMessageDelta struct {
 	Type  string          `json:"type"`
-	Delta ClaudeStopDelta `json:"delta"`
+	Delta claudeStopDelta `json:"delta"`
 	Usage map[string]any  `json:"usage"`
 }
 
-// ClaudeStopDelta 是 message_delta 内的终止状态（stop_sequence 恒为 null）。
-type ClaudeStopDelta struct {
+type claudeStopDelta struct {
 	StopReason   string `json:"stop_reason"`
 	StopSequence any    `json:"stop_sequence"`
 }
 
-// ClaudeMessageStop 是 message_stop 的载荷。
-type ClaudeMessageStop struct {
+type claudeMessageStop struct {
 	Type string `json:"type"`
 }
 
-// --- content_block 变体 ---
-
-// ClaudeTextBlock / ClaudeThinkingBlock / ClaudeToolUseBlock 是
-// content_block_start 携带的三种块。
-type ClaudeTextBlock struct {
+type claudeTextBlock struct {
 	Type string `json:"type"`
 	Text string `json:"text"`
 }
 
-type ClaudeThinkingBlock struct {
+type claudeThinkingBlock struct {
 	Type     string `json:"type"`
 	Thinking string `json:"thinking"`
 }
 
-type ClaudeToolUseBlock struct {
+type claudeToolUseBlock struct {
 	Type  string `json:"type"`
 	ID    string `json:"id"`
 	Name  string `json:"name"`
 	Input any    `json:"input"`
 }
 
-// ClaudeTextDelta / ClaudeThinkingDelta / ClaudeInputJSONDelta 是
-// content_block_delta 携带的三种增量。
-type ClaudeTextDelta struct {
+type claudeTextDelta struct {
 	Type string `json:"type"`
 	Text string `json:"text"`
 }
 
-type ClaudeThinkingDelta struct {
+type claudeThinkingDelta struct {
 	Type     string `json:"type"`
 	Thinking string `json:"thinking"`
 }
 
-type ClaudeInputJSONDelta struct {
+type claudeInputJSONDelta struct {
 	Type        string `json:"type"`
 	PartialJSON string `json:"partial_json"`
+}
+
+func ClaudeStart(id, model string, usage map[string]any) string {
+	const name = "message_start"
+	return Event{Name: name, Payload: claudeMessageStart{Type: name, Message: claudeMessage{
+		ID: id, Type: "message", Role: "assistant", Content: []any{}, Model: model, Usage: usage,
+	}}}.Encode()
+}
+
+func ClaudeFinish(reason string, usage map[string]any) string {
+	const name = "message_delta"
+	return Event{Name: name, Payload: claudeMessageDelta{Type: name, Delta: claudeStopDelta{StopReason: reason}, Usage: usage}}.Encode()
+}
+
+func ClaudeStop() string {
+	const name = "message_stop"
+	return Event{Name: name, Payload: claudeMessageStop{Type: name}}.Encode()
+}
+
+func claudeBlockStart(index int, block any) string {
+	const name = "content_block_start"
+	return Event{Name: name, Payload: claudeContentBlockStart{Type: name, Index: index, ContentBlock: block}}.Encode()
+}
+
+func ClaudeTextStart(index int) string {
+	return claudeBlockStart(index, claudeTextBlock{Type: "text"})
+}
+
+func ClaudeThinkingStart(index int) string {
+	return claudeBlockStart(index, claudeThinkingBlock{Type: "thinking"})
+}
+
+func ClaudeToolStart(index int, id, name string) string {
+	return claudeBlockStart(index, claudeToolUseBlock{Type: "tool_use", ID: id, Name: name, Input: map[string]any{}})
+}
+
+func claudeBlockDelta(index int, delta any) string {
+	const name = "content_block_delta"
+	return Event{Name: name, Payload: claudeContentBlockDelta{Type: name, Index: index, Delta: delta}}.Encode()
+}
+
+func ClaudeText(index int, text string) string {
+	return claudeBlockDelta(index, claudeTextDelta{Type: "text_delta", Text: text})
+}
+
+func ClaudeThinking(index int, text string) string {
+	return claudeBlockDelta(index, claudeThinkingDelta{Type: "thinking_delta", Thinking: text})
+}
+
+func ClaudeToolInput(index int, inputJSON string) string {
+	return claudeBlockDelta(index, claudeInputJSONDelta{Type: "input_json_delta", PartialJSON: inputJSON})
+}
+
+func ClaudeBlockStop(index int) string {
+	const name = "content_block_stop"
+	return Event{Name: name, Payload: claudeContentBlockStop{Type: name, Index: index}}.Encode()
 }

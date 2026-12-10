@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"insistanan/api-proxy/internal/infra/utils"
+
+	"github.com/stretchr/testify/require"
 )
 
 // Error() 是日志与响应处理日志的入口，必须截断上游正文；
@@ -14,22 +16,12 @@ func TestUpstreamStreamFailedError_TruncatesDisplayedPayload(t *testing.T) {
 	original := NewUpstreamStreamFailedError(false, large)
 
 	failure, ok := IsUpstreamStreamFailed(original)
-	if !ok {
-		t.Fatal("应能识别为流内失败错误")
-	}
-	if failure.Payload != large {
-		t.Fatal("Payload 必须保留完整正文供分类使用")
-	}
+	require.True(t, ok, "应能识别为流内失败错误")
+	require.False(t, failure.Payload != large, "Payload 必须保留完整正文供分类使用")
 	message := original.Error()
-	if !strings.HasPrefix(message, "upstream stream failed: ") {
-		t.Fatalf("错误前缀不符: %q", message)
-	}
-	if len([]rune(message)) > len("upstream stream failed: ")+utils.ErrorPayloadLimit {
-		t.Fatalf("错误消息未截断，长度 %d", len(message))
-	}
-	if !strings.HasSuffix(message, "...") {
-		t.Fatalf("截断的错误消息应以省略号结尾")
-	}
+	require.True(t, strings.HasPrefix(message, "upstream stream failed: "), "错误前缀不符: %q", message)
+	require.False(t, len([]rune(message)) > len("upstream stream failed: ")+utils.ErrorPayloadLimit, "错误消息未截断，长度 %d", len(message))
+	require.True(t, strings.HasSuffix(message, "..."), "截断的错误消息应以省略号结尾")
 }
 
 func TestUpstreamStreamFailedError_KeepsCapacityMessage(t *testing.T) {

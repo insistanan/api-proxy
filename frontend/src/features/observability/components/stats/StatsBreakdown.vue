@@ -5,7 +5,7 @@
         <h3>维度排行</h3>
         <p v-if="tab === 'keys'">相同密钥掩码合并统计</p>
       </div>
-      <UiSelect v-model="sort" :items="sortItems" label="排序" class="breakdown-sort" variant="outlined" density="compact" hide-details />
+      <UiSelect v-model="sort" :items="sortItems" label="排序" class="breakdown-sort" />
     </div>
     <div class="breakdown-dimensions" aria-label="统计维度">
       <UiButton
@@ -20,7 +20,7 @@
     </div>
     <div class="breakdown-tools">
       <UiInput v-model="search" type="search" :label="`搜索${heading}`" density="compact" hide-details class="breakdown-search" />
-      <UiSelect v-model="pageSize" :items="pageSizeItems" label="每页" density="compact" hide-details class="breakdown-size" />
+      <UiSelect v-model="pageSize" :items="pageSizeItems" label="每页" class="breakdown-size" />
       <UiButton size="small" variant="text" prepend-icon="mdi-download" :disabled="loading || !rows.length" @click="exportRows">导出{{ heading }}</UiButton>
     </div>
     <EmptyState v-if="!rows.length" variant="inline" icon="mdi-chart-box-outline" :title="search ? '没有匹配项' : '暂无维度数据'" />

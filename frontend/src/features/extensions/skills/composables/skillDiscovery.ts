@@ -1,5 +1,6 @@
 // Skill 发现：skills.sh 搜索、远程预览与安装。
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
+import { useLatestLoad } from '@/shared/composables/useLatestLoad'
 import type { RemoteSkillPreview, SkillSearchResult } from '@/types'
 import { skillsApi } from '@/api/skills'
 
@@ -12,9 +13,6 @@ export const formatInstalls = (value: number) => formatCompactNumber(value || 0)
 export function createSkillDiscovery(catalog: SkillsCatalog) {
   const { showToast } = useToast()
 
-  let disposed = false
-  let searchRevision = 0
-  let inspectRevision = 0
   const discoverDialog = ref(false)
   const discoverQuery = ref('')
   const remoteResults = ref<SkillSearchResult[]>([])
@@ -28,7 +26,11 @@ export function createSkillDiscovery(catalog: SkillsCatalog) {
   const remoteError = ref('')
   const remoteSearching = ref(false)
   const remoteInstalling = ref(false)
-  const remoteInspectingId = ref('')
+  const inspecting = ref(false)
+  const inspectingId = ref('')
+  const remoteInspectingId = computed(() => inspecting.value ? inspectingId.value : '')
+  const searchReads = useLatestLoad(remoteSearching)
+  const previewReads = useLatestLoad(inspecting)
 
   const openDiscover = () => {
     discoverDialog.value = true
@@ -37,49 +39,40 @@ export function createSkillDiscovery(catalog: SkillsCatalog) {
     remoteResults.value = []
   }
 
-  const searchRemote = async () => {
-    if (!discoverQuery.value.trim()) {
+  const searchRemote = () => {
+    const query = discoverQuery.value.trim()
+    if (!query) {
       discoverError.value = '请输入搜索关键词'
       return
     }
-    const revision = ++searchRevision
-    inspectRevision++
-    remoteInspectingId.value = ''
+    previewReads.invalidate()
     remotePreviewDialog.value = false
     remotePreview.value = null
-    remoteSearching.value = true
     discoverError.value = ''
     remoteSearched.value = false
-    try {
-      const result = await skillsApi.searchSkills(discoverQuery.value.trim())
-      if (disposed || revision !== searchRevision) return
-      remoteResults.value = result.skills
-      remoteSearched.value = true
-    } catch (searchError) {
-      if (disposed || revision !== searchRevision) return
-      discoverError.value = searchError instanceof Error ? searchError.message : '搜索 Skill 失败'
-    } finally {
-      if (revision === searchRevision) remoteSearching.value = false
-    }
+    return searchReads.run(
+      () => skillsApi.searchSkills(query),
+      result => {
+        remoteResults.value = result.skills
+        remoteSearched.value = true
+      },
+      cause => { discoverError.value = cause instanceof Error ? cause.message : '搜索 Skill 失败' }
+    )
   }
 
-  const inspectRemote = async (id: string) => {
+  const inspectRemote = (id: string) => {
     if (remoteInstalling.value) return
-    const revision = ++inspectRevision
-    remoteInspectingId.value = id
+    inspectingId.value = id
     remoteError.value = ''
-    try {
-      const preview = await skillsApi.inspectRemoteSkill(id)
-      if (disposed || revision !== inspectRevision) return
-      remotePreview.value = preview
-      remoteTargets.value = []
-      remotePreviewDialog.value = true
-    } catch (inspectError) {
-      if (disposed || revision !== inspectRevision) return
-      discoverError.value = inspectError instanceof Error ? inspectError.message : '读取远程 Skill 失败'
-    } finally {
-      if (revision === inspectRevision) remoteInspectingId.value = ''
-    }
+    return previewReads.run(
+      () => skillsApi.inspectRemoteSkill(id),
+      preview => {
+        remotePreview.value = preview
+        remoteTargets.value = []
+        remotePreviewDialog.value = true
+      },
+      cause => { discoverError.value = cause instanceof Error ? cause.message : '读取远程 Skill 失败' }
+    )
   }
 
   const installRemote = async () => {
@@ -100,34 +93,15 @@ export function createSkillDiscovery(catalog: SkillsCatalog) {
     }
   }
 
-  watch(
-    remotePreviewDialog,
-    open => {
-      if (!open) {
-        inspectRevision++
-        remoteInspectingId.value = ''
-      }
-    },
-    { flush: 'sync' }
-  )
-  watch(
-    discoverDialog,
-    open => {
-      if (!open) {
-        searchRevision++
-        inspectRevision++
-        remoteSearching.value = false
-        remoteInspectingId.value = ''
-      }
-    },
-    { flush: 'sync' }
-  )
-
-  const dispose = () => {
-    disposed = true
-    searchRevision++
-    inspectRevision++
-  }
+  watch(remotePreviewDialog, open => {
+    if (!open) previewReads.invalidate()
+  }, { flush: 'sync' })
+  watch(discoverDialog, open => {
+    if (!open) {
+      searchReads.invalidate()
+      previewReads.invalidate()
+    }
+  }, { flush: 'sync' })
 
   return {
     discoverDialog,
@@ -146,8 +120,7 @@ export function createSkillDiscovery(catalog: SkillsCatalog) {
     openDiscover,
     searchRemote,
     inspectRemote,
-    installRemote,
-    dispose
+    installRemote
   }
 }
 

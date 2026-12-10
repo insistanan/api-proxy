@@ -2,6 +2,7 @@ package usageledger
 
 import (
 	"context"
+	"insistanan/api-proxy/internal/storage/sqlitedb"
 	"time"
 
 	"insistanan/api-proxy/internal/protocol/tokenusage"
@@ -13,16 +14,9 @@ FROM usage_facts WHERE seq > ? AND source = 'upstream' ORDER BY seq LIMIT ?`, af
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	var credits []tokenusage.Credit
-	for rows.Next() {
-		var item tokenusage.Credit
-		if err := rows.Scan(&item.Cursor, &item.Tokens, &item.At, &item.Keepalive); err != nil {
-			return nil, err
-		}
-		credits = append(credits, item)
-	}
-	return credits, rows.Err()
+	return sqlitedb.CollectRows(rows, []tokenusage.Credit(nil), func(row sqlitedb.Scanner, item *tokenusage.Credit) error {
+		return row.Scan(&item.Cursor, &item.Tokens, &item.At, &item.Keepalive)
+	})
 }
 
 // GrowthReplayBoundary 在同一个快照中固定历史游标和最新活动时间；同毫秒或迟到事实不会延长重放。

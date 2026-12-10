@@ -23,10 +23,6 @@ const props = defineProps<{
   label?: string
   disabled?: boolean
   loading?: boolean
-  color?: string
-  hideDetails?: boolean
-  density?: string
-  inset?: boolean
   hint?: string
   persistentHint?: boolean
 }>()

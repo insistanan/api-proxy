@@ -1,6 +1,7 @@
 package config
 
 import (
+	"github.com/stretchr/testify/require"
 	"strings"
 	"testing"
 )
@@ -14,9 +15,7 @@ func TestLoadEnvConfig_RejectsPublicExampleCredentials(t *testing.T) {
 				t.Setenv("PROXY_LOGIN_KEY", "")
 				t.Setenv(variable, sample)
 				_, err := LoadEnvConfig()
-				if err == nil || !strings.Contains(err.Error(), variable) {
-					t.Fatalf("生产环境接受了公开占位值: %v", err)
-				}
+				require.False(t, err == nil || !strings.Contains(err.Error(), variable), "生产环境接受了公开占位值: %v", err)
 			})
 		}
 	}

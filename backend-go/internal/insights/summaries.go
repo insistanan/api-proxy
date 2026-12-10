@@ -67,20 +67,10 @@ func (s *Service) scheduleSummaries(ctx context.Context, backfill bool) error {
 		ended    int64
 		revision string
 	}
-	all := []pending{}
-	for rows.Next() {
-		var p pending
-		if err := rows.Scan(&p.key, &p.turns, &p.ended, &p.revision); err != nil {
-			rows.Close()
-			return err
-		}
-		all = append(all, p)
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return err
-	}
-	if err := rows.Close(); err != nil {
+	all, err := sqlitedb.CollectRows(rows, []pending{}, func(row sqlitedb.Scanner, p *pending) error {
+		return row.Scan(&p.key, &p.turns, &p.ended, &p.revision)
+	})
+	if err != nil {
 		return err
 	}
 	enqueued := 0
@@ -122,24 +112,13 @@ func summaryTurns(turns []Turn) []summaryTurn {
 }
 
 func batchSummaryTurns(turns []Turn) ([][]Turn, error) {
-	batches := [][]Turn{}
-	start, tokens := 0, 0
-	for i, turn := range turns {
+	return batchByBudget(turns, 23000, func(turn Turn) (int, error) {
 		encoded, err := json.Marshal(summaryTurns([]Turn{turn})[0])
 		if err != nil {
-			return nil, err
+			return 0, err
 		}
-		cost := tokenusage.EstimateTokens(string(encoded)) + 1
-		if tokens > 0 && tokens+cost > 23000 {
-			batches = append(batches, turns[start:i])
-			start, tokens = i, 0
-		}
-		tokens += cost
-	}
-	if start < len(turns) {
-		batches = append(batches, turns[start:])
-	}
-	return batches, nil
+		return tokenusage.EstimateTokens(string(encoded)) + 1, nil
+	})
 }
 
 func (s *Service) generateSummary(ctx context.Context, job Job) error {
@@ -170,16 +149,9 @@ func (s *Service) generateSummary(ctx context.Context, job Job) error {
 	}
 	dropped := 0
 	for _, batch := range batches {
-		input, err := json.Marshal(map[string]any{"previous": previous, "ended": detail.Session.EndedAt > 0, "turns": summaryTurns(batch)})
-		if err != nil {
-			return err
-		}
-		result, err := s.text(ctx, TextRequest{Model: detail.Session.TopModel, System: system, Input: s.redact(string(input)), APIType: "insights_summary", SessionKey: job.Target, ReasoningEffort: "high", TimeoutSecs: 300, MaxTokens: 4096})
-		if err != nil {
-			return err
-		}
 		var content SummaryContent
-		if err := ParseOutput(s.redact(result.Text), &content); err != nil {
+		_, err := s.callJSON(ctx, TextRequest{Model: detail.Session.TopModel, System: system, APIType: "insights_summary", SessionKey: job.Target, ReasoningEffort: "high", TimeoutSecs: 300, MaxTokens: 4096}, map[string]any{"previous": previous, "ended": detail.Session.EndedAt > 0, "turns": summaryTurns(batch)}, &content)
+		if err != nil {
 			return err
 		}
 		if content.Roasts == nil {
@@ -237,24 +209,16 @@ func validateQuotes(quotes []SummaryQuote, turns []Turn) ([]SummaryQuote, int) {
 }
 
 func (s *Store) memberSummaries(ctx context.Context, key string, limit int) ([]Summary, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT session_key,summary_json,turns_covered,updated_at FROM summaries WHERE member_key=? AND status='completed' ORDER BY updated_at DESC,session_key LIMIT ?`, key, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	all := []Summary{}
-	for rows.Next() {
-		var summary Summary
+	return sqlitedb.QueryList(ctx, s.db, func(row sqlitedb.Scanner, summary *Summary) error {
 		var raw string
-		if err := rows.Scan(&summary.SessionKey, &raw, &summary.TurnsCovered, &summary.UpdatedAt); err != nil {
-			return nil, err
+		if err := row.Scan(&summary.SessionKey, &raw, &summary.TurnsCovered, &summary.UpdatedAt); err != nil {
+			return err
 		}
 		if err := json.Unmarshal([]byte(raw), &summary.Content); err != nil {
-			return nil, err
+			return err
 		}
-		all = append(all, summary)
-	}
-	return all, rows.Err()
+		return nil
+	}, `SELECT session_key,summary_json,turns_covered,updated_at FROM summaries WHERE member_key=? AND status='completed' ORDER BY updated_at DESC,session_key LIMIT ?`, key, limit)
 }
 
 func (s *Service) schedulePersonas(ctx context.Context) error {
@@ -267,20 +231,10 @@ func (s *Service) schedulePersonas(ctx context.Context) error {
 		key   string
 		count int
 	}
-	all := []target{}
-	for rows.Next() {
-		var t target
-		if err := rows.Scan(&t.key, &t.count); err != nil {
-			rows.Close()
-			return err
-		}
-		all = append(all, t)
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return err
-	}
-	if err := rows.Close(); err != nil {
+	all, err := sqlitedb.CollectRows(rows, []target{}, func(row sqlitedb.Scanner, t *target) error {
+		return row.Scan(&t.key, &t.count)
+	})
+	if err != nil {
 		return err
 	}
 	for _, t := range all {

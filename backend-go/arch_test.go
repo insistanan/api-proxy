@@ -8,6 +8,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 )
 
 const internalModulePrefix = "insistanan/api-proxy/internal/"
@@ -145,9 +147,7 @@ func TestArchitectureBoundaries(t *testing.T) {
 		}
 
 		parsed, parseErr := parser.ParseFile(fset, path, nil, parser.ImportsOnly)
-		if parseErr != nil {
-			t.Fatalf("解析 %s 失败: %v", path, parseErr)
-		}
+		require.NoError(t, parseErr, "解析 %s 失败: %v", path, parseErr)
 
 		for _, imp := range parsed.Imports {
 			impPath := strings.Trim(imp.Path.Value, `"`)
@@ -230,9 +230,7 @@ func TestArchitectureBoundaries(t *testing.T) {
 		}
 		return nil
 	})
-	if err != nil {
-		t.Fatalf("扫描 internal 目录失败: %v", err)
-	}
+	require.NoError(t, err, "扫描 internal 目录失败: %v", err)
 
 	var unexpected []string
 	for v := range found {

@@ -1,9 +1,11 @@
+import { runWithBusy } from '@/shared/composables/runWithBusy'
 // 技能目录：列表与位置数据、筛选分页、显示语言切换及列表级操作（同步、导入、开关 Agent、复制、删除）。
 import { computed, ref, watch, type Ref } from 'vue'
 import type { ManagedSkill, SkillLanguage, SkillLocation } from '@/types'
 import { skillsApi } from '@/api/skills'
 
-import { useToast } from '@/shared/composables/useToast'
+import { useToast, type ToastType } from '@/shared/composables/useToast'
+import { useLatestLoad } from '@/shared/composables/useLatestLoad'
 import { useClipboard } from '@/shared/composables/useClipboard'
 
 const AGENT_SHORT_LABELS: Record<string, string> = {
@@ -36,6 +38,30 @@ const fileToBase64 = (file: File) =>
   })
 
 type ShowToast = ReturnType<typeof useToast>['showToast']
+type SkillNotice = { message: string; type?: ToastType }
+
+function createSkillWriter(loadSkills: () => Promise<void>, showToast: ShowToast) {
+  return async (
+    busy: Ref<boolean>,
+    change: () => Promise<string | SkillNotice>,
+    options: { failure?: string; dialog?: Ref<boolean>; after?: () => void } = {}
+  ) => {
+    if (busy.value) return
+    return runWithBusy(busy, async () => {
+      const result = await change()
+      if (typeof result === 'string') showToast(result, 'success')
+      else showToast(result.message, result.type ?? 'success')
+      if (options.dialog) options.dialog.value = false
+      options.after?.()
+      await loadSkills()
+    }, (error) => {
+      if (!options.failure) throw error
+      showToast(error instanceof Error ? error.message : options.failure, 'error')
+    })
+  }
+}
+
+type SkillWriter = ReturnType<typeof createSkillWriter>
 
 interface SkillsViewSources {
   locations: Ref<SkillLocation[]>
@@ -131,12 +157,11 @@ function createSkillsView(sources: SkillsViewSources) {
 interface SkillBatchDeps {
   skills: Ref<ManagedSkill[]>
   visibleSkills: { value: ManagedSkill[] }
-  loadSkills: () => Promise<void>
-  showToast: ShowToast
+  write: SkillWriter
 }
 
 // 批量选择、分组、删除与复制；选择按 Skill 名聚合。
-function createSkillBatchOps({ skills, visibleSkills, loadSkills, showToast }: SkillBatchDeps) {
+function createSkillBatchOps({ skills, visibleSkills, write }: SkillBatchDeps) {
   // 选择按 Skill 名聚合：同名 Skill 的分组是项目级共享元数据，跨目录副本视为同一条。
   const selectedNames = ref<Set<string>>(new Set())
   const groupDialog = ref(false)
@@ -173,25 +198,14 @@ function createSkillBatchOps({ skills, visibleSkills, loadSkills, showToast }: S
     groupInput.value = groups.size === 1 ? [...groups][0]! : ''
     groupDialog.value = true
   }
-  const applyBatchGroup = async () => {
+  const applyBatchGroup = () => {
     const names = [...selectedNames.value]
     if (names.length === 0) return
     const group = (groupInput.value || '').trim()
-    groupSaving.value = true
-    try {
+    return write(groupSaving, async () => {
       await skillsApi.setSkillGroup(names, group)
-      showToast(
-        group ? `已将 ${names.length} 个 Skill 归入「${group}」` : `已清除 ${names.length} 个 Skill 的分组`,
-        'success'
-      )
-      groupDialog.value = false
-      clearSelection()
-      await loadSkills()
-    } catch (groupError) {
-      showToast(groupError instanceof Error ? groupError.message : '保存分组失败', 'error')
-    } finally {
-      groupSaving.value = false
-    }
+      return group ? `已将 ${names.length} 个 Skill 归入「${group}」` : `已清除 ${names.length} 个 Skill 的分组`
+    }, { failure: '保存分组失败', dialog: groupDialog, after: clearSelection })
   }
 
   const batchDeleteDialog = ref(false)
@@ -200,11 +214,10 @@ function createSkillBatchOps({ skills, visibleSkills, loadSkills, showToast }: S
     if (selectedCount.value === 0) return
     batchDeleteDialog.value = true
   }
-  const deleteBatchSkills = async () => {
+  const deleteBatchSkills = () => {
     const names = [...selectedNames.value]
     if (names.length === 0) return
-    batchDeleting.value = true
-    try {
+    return write(batchDeleting, async () => {
       const failures: string[] = []
       for (const name of names) {
         const copies = skills.value.filter(skill => skill.name === name)
@@ -219,17 +232,10 @@ function createSkillBatchOps({ skills, visibleSkills, loadSkills, showToast }: S
           }
         }
       }
-      if (failures.length) {
-        showToast(`批量删除存在失败：${failures.join('；')}`, 'error')
-      } else {
-        showToast(`已删除 ${names.length} 个 Skill 的全部副本`, 'success')
-      }
-      batchDeleteDialog.value = false
-      clearSelection()
-      await loadSkills()
-    } finally {
-      batchDeleting.value = false
-    }
+      return failures.length
+        ? { message: `批量删除存在失败：${failures.join('；')}`, type: 'error' }
+        : `已删除 ${names.length} 个 Skill 的全部副本`
+    }, { dialog: batchDeleteDialog, after: clearSelection })
   }
 
   const batchCopyDialog = ref(false)
@@ -244,10 +250,9 @@ function createSkillBatchOps({ skills, visibleSkills, loadSkills, showToast }: S
     const writable = skills.value.filter(skill => skill.name === name && !skill.readOnly)
     return writable.find(skill => skill.locationKey === 'project') ?? writable[0]
   }
-  const applyBatchCopy = async () => {
+  const applyBatchCopy = () => {
     if (batchCopyTargets.value.length === 0 || selectedCount.value === 0) return
-    batchCopying.value = true
-    try {
+    return write(batchCopying, async () => {
       const failures: string[] = []
       let copied = 0
       for (const name of [...selectedNames.value]) {
@@ -268,17 +273,10 @@ function createSkillBatchOps({ skills, visibleSkills, loadSkills, showToast }: S
           failures.push(`${name}: ${copyError instanceof Error ? copyError.message : String(copyError)}`)
         }
       }
-      if (failures.length) {
-        showToast(`批量复制存在失败（成功 ${copied}）：${failures.join('；')}`, 'error')
-      } else {
-        showToast(`已将 ${copied} 个 Skill 复制到 ${batchCopyTargets.value.length} 个 Agent`, 'success')
-      }
-      batchCopyDialog.value = false
-      clearSelection()
-      await loadSkills()
-    } finally {
-      batchCopying.value = false
-    }
+      return failures.length
+        ? { message: `批量复制存在失败（成功 ${copied}）：${failures.join('；')}`, type: 'error' }
+        : `已将 ${copied} 个 Skill 复制到 ${batchCopyTargets.value.length} 个 Agent`
+    }, { dialog: batchCopyDialog, after: clearSelection })
   }
 
   return {
@@ -291,12 +289,11 @@ function createSkillBatchOps({ skills, visibleSkills, loadSkills, showToast }: S
 
 interface SkillItemDeps {
   selectedSkill: Ref<ManagedSkill | null>
-  loadSkills: () => Promise<void>
-  showToast: ShowToast
+  write: SkillWriter
 }
 
 // 单个 Skill 的导入、复制与删除对话框。
-function createSkillItemOps({ selectedSkill, loadSkills, showToast }: SkillItemDeps) {
+function createSkillItemOps({ selectedSkill, write }: SkillItemDeps) {
   const importDialog = ref(false)
   const importFile = ref<File | null>(null)
   const importTargets = ref<string[]>([])
@@ -313,21 +310,13 @@ function createSkillItemOps({ selectedSkill, loadSkills, showToast }: SkillItemD
     importDialog.value = true
   }
 
-  const importSelected = async () => {
-    if (!importFile.value) return
-    importing.value = true
-    try {
-      const file = importFile.value
-      const base64 = await fileToBase64(file)
-      const result = await skillsApi.importSkill(file.name, base64, importTargets.value)
-      showToast(`已安装 ${result.name}`, 'success')
-      importDialog.value = false
-      await loadSkills()
-    } catch (importError) {
-      showToast(importError instanceof Error ? importError.message : '导入 Skill 失败', 'error')
-    } finally {
-      importing.value = false
-    }
+  const importSelected = () => {
+    const file = importFile.value
+    if (!file) return
+    return write(importing, async () => {
+      const result = await skillsApi.importSkill(file.name, await fileToBase64(file), importTargets.value)
+      return `已安装 ${result.name}`
+    }, { failure: '导入 Skill 失败', dialog: importDialog })
   }
 
   const openCopy = (skill: ManagedSkill) => {
@@ -340,38 +329,26 @@ function createSkillItemOps({ selectedSkill, loadSkills, showToast }: SkillItemD
     if (selectedSkill.value) openCopy(selectedSkill.value)
   }
 
-  const copySelected = async () => {
-    if (!selectedSkill.value || copyTargets.value.length === 0) return
-    copying.value = true
-    try {
-      const result = await skillsApi.copySkill(selectedSkill.value.locationKey, selectedSkill.value.name, copyTargets.value)
-      showToast(`已复制 ${result.name} 到 ${result.targets.length} 个 Agent`, 'success')
-      copyDialog.value = false
-      await loadSkills()
-    } catch (copyError) {
-      showToast(copyError instanceof Error ? copyError.message : '复制 Skill 失败', 'error')
-    } finally {
-      copying.value = false
-    }
+  const copySelected = () => {
+    const skill = selectedSkill.value
+    if (!skill || copyTargets.value.length === 0) return
+    return write(copying, async () => {
+      const result = await skillsApi.copySkill(skill.locationKey, skill.name, copyTargets.value)
+      return `已复制 ${result.name} 到 ${result.targets.length} 个 Agent`
+    }, { failure: '复制 Skill 失败', dialog: copyDialog })
   }
 
   const confirmDelete = (skill: ManagedSkill) => {
     selectedSkill.value = skill
     deleteDialog.value = true
   }
-  const deleteSelected = async () => {
-    if (!selectedSkill.value) return
-    deleting.value = true
-    try {
-      await skillsApi.deleteSkill(selectedSkill.value.locationKey, selectedSkill.value.name)
-      showToast('Skill 已删除', 'success')
-      deleteDialog.value = false
-      await loadSkills()
-    } catch (deleteError) {
-      showToast(deleteError instanceof Error ? deleteError.message : '删除失败', 'error')
-    } finally {
-      deleting.value = false
-    }
+  const deleteSelected = () => {
+    const skill = selectedSkill.value
+    if (!skill) return
+    return write(deleting, async () => {
+      await skillsApi.deleteSkill(skill.locationKey, skill.name)
+      return 'Skill 已删除'
+    }, { failure: '删除失败', dialog: deleteDialog })
   }
 
   return {
@@ -401,21 +378,20 @@ export function createSkillsCatalog() {
   const view = createSkillsView({ locations, skills, manifest, managedAgents, selectedSkill, displayLanguage, query, agentFilter, groupFilter })
   const { isAgentEnabled } = view
 
-  const loadSkills = async () => {
-    loading.value = true
+  const reads = useLatestLoad(loading)
+  const loadSkills = () => {
     error.value = ''
-    try {
-      const data = await skillsApi.getSkills()
+    return reads.run(skillsApi.getSkills, data => {
       locations.value = data.locations
       skills.value = data.skills
       manifest.value = data.manifest ?? {}
       managedAgents.value = data.managedAgents ?? []
-    } catch (loadError) {
-      error.value = loadError instanceof Error ? loadError.message : '加载 Skills 失败'
-    } finally {
-      loading.value = false
-    }
+    }, cause => {
+      error.value = cause instanceof Error ? cause.message : '加载 Skills 失败'
+    })
   }
+
+  const write = createSkillWriter(loadSkills, showToast)
 
   const toggleSkillAgent = async (skillName: string, agentKey: string) => {
     const lockKey = `${skillName}:${agentKey}`
@@ -436,37 +412,18 @@ export function createSkillsCatalog() {
     }
   }
 
-  const syncManifest = async () => {
-    if (syncing.value) return
-    syncing.value = true
-    try {
-      const res = await skillsApi.syncSkills()
-      const { synced, removed, skipped, errors } = res.report
-      const summary = `同步 ${synced}，清理 ${removed}，跳过 ${skipped}${errors?.length ? `，失败 ${errors.length}` : ''}`
-      showToast([summary, ...(errors ?? [])].join('\n'), errors?.length ? 'warning' : 'success')
-      await loadSkills()
-    } catch (syncError) {
-      showToast(syncError instanceof Error ? syncError.message : '同步 Skills 失败', 'error')
-    } finally {
-      syncing.value = false
-    }
-  }
+  const syncManifest = () => write(syncing, async () => {
+    const { report: { synced, removed, skipped, errors } } = await skillsApi.syncSkills()
+    const summary = `同步 ${synced}，清理 ${removed}，跳过 ${skipped}${errors?.length ? `，失败 ${errors.length}` : ''}`
+    return { message: [summary, ...(errors ?? [])].join('\n'), type: errors?.length ? 'warning' : 'success' }
+  }, { failure: '同步 Skills 失败' })
 
-  const consolidateInstalledSkills = async () => {
-    if (consolidating.value) return
-    consolidating.value = true
-    try {
-      const { imported, duplicates, errors } = await skillsApi.consolidateSkills()
-      const summary = imported ? `已收集 ${imported} 个新 Skill` : '没有需要收集的新 Skill'
-      const skipped = duplicates ? `，跳过 ${duplicates} 个同名来源` : ''
-      showToast([`${summary}${skipped}`, ...(errors ?? [])].join('\n'), errors?.length ? 'warning' : 'success')
-      await loadSkills()
-    } catch (consolidateError) {
-      showToast(consolidateError instanceof Error ? consolidateError.message : '收集本机 Skill 失败', 'error')
-    } finally {
-      consolidating.value = false
-    }
-  }
+  const consolidateInstalledSkills = () => write(consolidating, async () => {
+    const { imported, duplicates, errors } = await skillsApi.consolidateSkills()
+    const summary = imported ? `已收集 ${imported} 个新 Skill` : '没有需要收集的新 Skill'
+    const skipped = duplicates ? `，跳过 ${duplicates} 个同名来源` : ''
+    return { message: [`${summary}${skipped}`, ...(errors ?? [])].join('\n'), type: errors?.length ? 'warning' : 'success' }
+  }, { failure: '收集本机 Skill 失败' })
 
   const filterByAgent = (locationKey: string) => {
     agentFilter.value = agentFilter.value === locationKey ? '' : locationKey
@@ -475,8 +432,8 @@ export function createSkillsCatalog() {
     groupFilter.value = groupFilter.value === group ? '' : group
   }
 
-  const batch = createSkillBatchOps({ skills, visibleSkills: view.visibleSkills, loadSkills, showToast })
-  const items = createSkillItemOps({ selectedSkill, loadSkills, showToast })
+  const batch = createSkillBatchOps({ skills, visibleSkills: view.visibleSkills, write })
+  const items = createSkillItemOps({ selectedSkill, write })
 
   const copySkillPath = (path: string) => {
     void copyText(path, '路径已复制')

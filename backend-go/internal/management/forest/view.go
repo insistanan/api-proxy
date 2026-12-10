@@ -103,133 +103,108 @@ type World struct {
 
 const treeColumns = `id,kind,style,name,x,y,variant,planted,asset_version,COALESCE((SELECT item FROM tree_accessories WHERE tree_id=trees.id),''),` + conditionSchemaColumn + `,COALESCE((SELECT revision FROM tree_condition WHERE tree_id=trees.id),0)`
 
-type scanner interface{ Scan(...any) error }
+type scanner = sqlitedb.Scanner
 
 func scanTree(row scanner, t *Tree) error {
 	return row.Scan(&t.ID, &t.Kind, &t.Style, &t.Name, &t.X, &t.Y, &t.Variant, &t.Planted, &t.AssetVersion, &t.Accessory, &t.Condition, &t.ConditionRevision)
 }
 func (s *Store) World(ctx context.Context, now time.Time) (World, error) {
 	w := World{Counts: newTreeCounts(), Ornaments: append([]Ornament{}, catalog...), SyncIssue: s.syncIssue.Load()}
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return w, err
-	}
-	defer sqlitedb.Rollback(tx, "Forest")
-	g, err := readGrowth(ctx, tx)
-	if err != nil {
-		return w, err
-	}
-	w.Tokens, w.Seed, w.SeedGoal, w.Focus, w.Rest = g.tokens, g.seed, g.seedGoal, g.focus, g.rest
-	var boundary int64
-	if err := tx.QueryRowContext(ctx, `SELECT revision,replay_cursor FROM forest_meta WHERE id=1`).Scan(&w.Revision, &boundary); err != nil {
-		return w, err
-	}
-	w.CatchingUp = s.syncPending.Load() || g.pending() || g.cursor < boundary
-	w.Level, w.LevelProgress, w.LevelGoal, w.Baseline = g.level, g.progress, g.goal, g.baseline
-	w.Timer, err = readTimer(ctx, tx, now)
-	if err != nil {
-		return w, err
-	}
-	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(SUM(max(points,0)),0),COALESCE(SUM(points),0) FROM rewards`).Scan(&w.Points, &w.Balance); err != nil {
-		return w, err
-	}
-	var tree Tree
-	err = scanTree(tx.QueryRowContext(ctx, `SELECT `+treeColumns+` FROM trees ORDER BY id DESC LIMIT 1`), &tree)
-	if err == nil {
-		w.Latest = &tree
-	} else if !errors.Is(err, sql.ErrNoRows) {
-		return w, err
-	}
-	if err := readTreeCounts(ctx, tx, w.Counts, conditionSchemaColumn+`!='destroyed'`); err != nil {
-		return w, err
-	}
-	w.Discoveries, err = queryDiscoveries(ctx, tx)
-	if err != nil {
-		return w, err
-	}
-	owned := map[string]bool{}
-	oRows, err := tx.QueryContext(ctx, `SELECT key FROM rewards WHERE key LIKE 'ornament:%'`)
-	if err != nil {
-		return w, err
-	}
-	for oRows.Next() {
-		var key string
-		if err := oRows.Scan(&key); err != nil {
-			oRows.Close()
+	return sqlitedb.ReadSnapshot(ctx, s.db, "Forest", w, func(tx *sql.Tx) (World, error) {
+		g, err := readGrowth(ctx, tx)
+		if err != nil {
 			return w, err
 		}
-		owned[key] = true
-	}
-	if err := errors.Join(oRows.Err(), oRows.Close()); err != nil {
-		return w, err
-	}
-	for i := range w.Ornaments {
-		w.Ornaments[i].Owned = owned["ornament:"+w.Ornaments[i].ID]
-	}
-	w.Milestones, err = queryEvents(ctx, tx, `WHERE key LIKE 'round:%' OR key LIKE 'level:%' OR key LIKE 'ornament:%'`)
-	if err != nil {
-		return w, err
-	}
-	w.Resources, err = readResources(ctx, tx)
-	if err != nil {
-		return w, err
-	}
-	w.Achievements, err = readAchievements(ctx, tx)
-	if err != nil {
-		return w, err
-	}
-	w.Ecology, err = readEcology(ctx, tx)
-	if err != nil {
-		return w, err
-	}
-	return w, tx.Commit()
-}
-
-type listReader interface {
-	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
-}
-
-func queryList[T any](ctx context.Context, db listReader, scan func(scanner, *T) error, query string, args ...any) ([]T, error) {
-	rows, err := db.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []T{}
-	for rows.Next() {
-		var item T
-		if err := scan(rows, &item); err != nil {
-			return nil, err
+		w.Tokens, w.Seed, w.SeedGoal, w.Focus, w.Rest = g.tokens, g.seed, g.seedGoal, g.focus, g.rest
+		var boundary int64
+		if err := tx.QueryRowContext(ctx, `SELECT revision,replay_cursor FROM forest_meta WHERE id=1`).Scan(&w.Revision, &boundary); err != nil {
+			return w, err
 		}
-		items = append(items, item)
-	}
-	return items, rows.Err()
+		w.CatchingUp = s.syncPending.Load() || g.pending() || g.cursor < boundary
+		w.Level, w.LevelProgress, w.LevelGoal, w.Baseline = g.level, g.progress, g.goal, g.baseline
+		w.Timer, err = readTimer(ctx, tx, now)
+		if err != nil {
+			return w, err
+		}
+		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(SUM(max(points,0)),0),COALESCE(SUM(points),0) FROM rewards`).Scan(&w.Points, &w.Balance); err != nil {
+			return w, err
+		}
+		var tree Tree
+		err = scanTree(tx.QueryRowContext(ctx, `SELECT `+treeColumns+` FROM trees ORDER BY id DESC LIMIT 1`), &tree)
+		if err == nil {
+			w.Latest = &tree
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return w, err
+		}
+		if err := readTreeCounts(ctx, tx, w.Counts, conditionSchemaColumn+`!='destroyed'`); err != nil {
+			return w, err
+		}
+		w.Discoveries, err = queryDiscoveries(ctx, tx)
+		if err != nil {
+			return w, err
+		}
+		owned := map[string]bool{}
+		oRows, err := tx.QueryContext(ctx, `SELECT key FROM rewards WHERE key LIKE 'ornament:%'`)
+		if err != nil {
+			return w, err
+		}
+		if err := sqlitedb.VisitRows(oRows, func(row sqlitedb.Scanner) error {
+			var key string
+			if err := row.Scan(&key); err != nil {
+				return err
+			}
+			owned[key] = true
+			return nil
+		}); err != nil {
+			return w, err
+		}
+		for i := range w.Ornaments {
+			w.Ornaments[i].Owned = owned["ornament:"+w.Ornaments[i].ID]
+		}
+		w.Milestones, err = queryEvents(ctx, tx, `WHERE key LIKE 'round:%' OR key LIKE 'level:%' OR key LIKE 'ornament:%'`)
+		if err != nil {
+			return w, err
+		}
+		w.Resources, err = readResources(ctx, tx)
+		if err != nil {
+			return w, err
+		}
+		w.Achievements, err = readAchievements(ctx, tx)
+		if err != nil {
+			return w, err
+		}
+		w.Ecology, err = readEcology(ctx, tx)
+		if err != nil {
+			return w, err
+		}
+		return w, nil
+	})
 }
+
 func newTreeCounts() map[string]int64 { return map[string]int64{"usage": 0, "focus": 0, "rest": 0} }
-func readTreeCounts(ctx context.Context, db listReader, counts map[string]int64, where string, args ...any) error {
+func readTreeCounts(ctx context.Context, db sqlitedb.ListReader, counts map[string]int64, where string, args ...any) error {
 	rows, err := db.QueryContext(ctx, `SELECT kind,COUNT(*) FROM trees WHERE `+where+` GROUP BY kind`, args...)
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
-	for rows.Next() {
+	return sqlitedb.VisitRows(rows, func(row sqlitedb.Scanner) error {
 		var kind string
 		var count int64
-		if err := rows.Scan(&kind, &count); err != nil {
+		if err := row.Scan(&kind, &count); err != nil {
 			return err
 		}
 		counts[kind] = count
-	}
-	return rows.Err()
+		return nil
+	})
 }
-func queryDiscoveries(ctx context.Context, db listReader) ([]Discovery, error) {
-	return queryList(ctx, db, func(row scanner, d *Discovery) error { return row.Scan(&d.Kind, &d.Style, &d.FirstPlanted) }, `SELECT kind,style,first_planted FROM discoveries ORDER BY kind,style`)
+func queryDiscoveries(ctx context.Context, db sqlitedb.ListReader) ([]Discovery, error) {
+	return sqlitedb.QueryList(ctx, db, func(row scanner, d *Discovery) error { return row.Scan(&d.Kind, &d.Style, &d.FirstPlanted) }, `SELECT kind,style,first_planted FROM discoveries ORDER BY kind,style`)
 }
-func queryTrees(ctx context.Context, db listReader, where string, args ...any) ([]Tree, error) {
-	return queryList(ctx, db, scanTree, `SELECT `+treeColumns+` FROM trees `+where+` ORDER BY id LIMIT 200`, args...)
+func queryTrees(ctx context.Context, db sqlitedb.ListReader, where string, args ...any) ([]Tree, error) {
+	return sqlitedb.QueryList(ctx, db, scanTree, `SELECT `+treeColumns+` FROM trees `+where+` ORDER BY id LIMIT 200`, args...)
 }
-func queryEvents(ctx context.Context, db listReader, where string, args ...any) ([]Event, error) {
-	return queryList(ctx, db, scanEvent, `SELECT `+eventColumns+` FROM forest_events `+where+` ORDER BY rowid DESC LIMIT 20`, args...)
+func queryEvents(ctx context.Context, db sqlitedb.ListReader, where string, args ...any) ([]Event, error) {
+	return sqlitedb.QueryList(ctx, db, scanEvent, `SELECT `+eventColumns+` FROM forest_events `+where+` ORDER BY rowid DESC LIMIT 20`, args...)
 }
 
 type DayView struct {
@@ -243,23 +218,21 @@ func (s *Store) Day(ctx context.Context, day string, after int64) (DayView, erro
 	if _, err := time.Parse("2006-01-02", day); err != nil {
 		return result, ErrInvalid
 	}
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return result, err
-	}
-	defer sqlitedb.Rollback(tx, "Forest")
-	result.Trees, err = queryTrees(ctx, tx, `WHERE day=? AND id>?`, day, after)
-	if err != nil {
-		return result, err
-	}
-	if err := readTreeCounts(ctx, tx, result.Counts, "day=?", day); err != nil {
-		return result, err
-	}
-	result.Events, err = queryEvents(ctx, tx, `WHERE day=?`, day)
-	if err != nil {
-		return result, err
-	}
-	return result, tx.Commit()
+	return sqlitedb.ReadSnapshot(ctx, s.db, "Forest", result, func(tx *sql.Tx) (DayView, error) {
+		var err error
+		result.Trees, err = queryTrees(ctx, tx, `WHERE day=? AND id>?`, day, after)
+		if err != nil {
+			return result, err
+		}
+		if err := readTreeCounts(ctx, tx, result.Counts, "day=?", day); err != nil {
+			return result, err
+		}
+		result.Events, err = queryEvents(ctx, tx, `WHERE day=?`, day)
+		if err != nil {
+			return result, err
+		}
+		return result, nil
+	})
 }
 
 type TreeEdit struct {
@@ -274,90 +247,87 @@ func (s *Store) EditTree(ctx context.Context, id int64, edit TreeEdit, now time.
 	if edit.Name == nil && edit.Style == nil && edit.X == nil && edit.Y == nil && edit.Accessory == nil {
 		return ErrInvalid
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer sqlitedb.Rollback(tx, "Forest")
-	t, err := readTree(ctx, tx, id)
-	if err != nil {
-		return err
-	}
-	if edit.Name != nil {
-		t.Name = strings.TrimSpace(*edit.Name)
-		if utf8.RuneCountInString(t.Name) > 30 {
-			return ErrInvalid
-		}
-	}
-	if edit.Style != nil {
-		if err := validateTreeStyle(ctx, tx, t.Kind, *edit.Style); err != nil {
+	return sqlitedb.WithWriteTx(ctx, s.db, "Forest", func(tx *sql.Tx) error {
+		t, err := readTree(ctx, tx, id)
+		if err != nil {
 			return err
 		}
-		t.Style = *edit.Style
-	}
-	if edit.Accessory != nil {
-		if *edit.Accessory != "" {
-			valid := false
-			for _, item := range catalog {
-				if item.ID == *edit.Accessory && item.Category == "accessory" {
-					valid = true
-				}
-			}
-			owned, err := ornamentOwned(ctx, tx, *edit.Accessory)
-			if err != nil {
-				return err
-			}
-			if !valid || !owned {
+		if edit.Name != nil {
+			t.Name = strings.TrimSpace(*edit.Name)
+			if utf8.RuneCountInString(t.Name) > 30 {
 				return ErrInvalid
 			}
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO tree_accessories VALUES(?,?) ON CONFLICT(tree_id) DO UPDATE SET item=excluded.item`, id, *edit.Accessory); err != nil {
-			return err
+		if edit.Style != nil {
+			if err := validateTreeStyle(ctx, tx, t.Kind, *edit.Style); err != nil {
+				return err
+			}
+			t.Style = *edit.Style
 		}
-	}
-	if edit.X != nil || edit.Y != nil {
-		if edit.X == nil || edit.Y == nil {
-			return ErrInvalid
-		}
-		p := Point{*edit.X, *edit.Y}
-		var count int64
-		var seed string
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*),(SELECT terrain_seed FROM forest_meta WHERE id=1) FROM trees`).Scan(&count, &seed); err != nil {
-			return err
-		}
-		_, zones, err := terrainFor(ctx, tx, seed, count, false, false, false)
-		if err != nil {
-			return err
-		}
-		if !validGround(p, forestRadius(count), zones) {
-			return fmt.Errorf("%w：位置超出林地或压到地形", ErrInvalid)
-		}
-		neighbors, err := nearbyPoints(ctx, tx, p, id)
-		if err != nil {
-			return err
-		}
-		for _, other := range neighbors {
-			if math.Hypot(p.X-other.X, p.Y-other.Y) < forestDensity(count).Spacing {
-				return fmt.Errorf("%w：离其他树太近", ErrInvalid)
+		if edit.Accessory != nil {
+			if *edit.Accessory != "" {
+				valid := false
+				for _, item := range catalog {
+					if item.ID == *edit.Accessory && item.Category == "accessory" {
+						valid = true
+					}
+				}
+				owned, err := ornamentOwned(ctx, tx, *edit.Accessory)
+				if err != nil {
+					return err
+				}
+				if !valid || !owned {
+					return ErrInvalid
+				}
+			}
+			if _, err := tx.ExecContext(ctx, `INSERT INTO tree_accessories VALUES(?,?) ON CONFLICT(tree_id) DO UPDATE SET item=excluded.item`, id, *edit.Accessory); err != nil {
+				return err
 			}
 		}
-		t.X, t.Y = p.X, p.Y
-		if _, err := tx.ExecContext(ctx, `INSERT INTO tree_positions(tree_id) VALUES(?) ON CONFLICT DO NOTHING`, id); err != nil {
+		if edit.X != nil || edit.Y != nil {
+			if edit.X == nil || edit.Y == nil {
+				return ErrInvalid
+			}
+			p := Point{*edit.X, *edit.Y}
+			var count int64
+			var seed string
+			if err := tx.QueryRowContext(ctx, `SELECT COUNT(*),(SELECT terrain_seed FROM forest_meta WHERE id=1) FROM trees`).Scan(&count, &seed); err != nil {
+				return err
+			}
+			_, zones, err := terrainFor(ctx, tx, seed, count, false, false, false)
+			if err != nil {
+				return err
+			}
+			if !validGround(p, forestRadius(count), zones) {
+				return fmt.Errorf("%w：位置超出林地或压到地形", ErrInvalid)
+			}
+			neighbors, err := nearbyPoints(ctx, tx, p, id)
+			if err != nil {
+				return err
+			}
+			for _, other := range neighbors {
+				if math.Hypot(p.X-other.X, p.Y-other.Y) < forestDensity(count).Spacing {
+					return fmt.Errorf("%w：离其他树太近", ErrInvalid)
+				}
+			}
+			t.X, t.Y = p.X, p.Y
+			if _, err := tx.ExecContext(ctx, `INSERT INTO tree_positions(tree_id) VALUES(?) ON CONFLICT DO NOTHING`, id); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE trees SET name=?,style=?,x=?,y=?,cell_x=?,cell_y=? WHERE id=?`, t.Name, t.Style, t.X, t.Y, cell(t.X), cell(t.Y), id); err != nil {
 			return err
 		}
-	}
-	if _, err := tx.ExecContext(ctx, `UPDATE trees SET name=?,style=?,x=?,y=?,cell_x=?,cell_y=? WHERE id=?`, t.Name, t.Style, t.X, t.Y, cell(t.X), cell(t.Y), id); err != nil {
-		return err
-	}
-	if edit.Style != nil {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO discoveries VALUES(?,?,?) ON CONFLICT DO NOTHING`, t.Kind, t.Style, now.UnixMilli()); err != nil {
+		if edit.Style != nil {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO discoveries VALUES(?,?,?) ON CONFLICT DO NOTHING`, t.Kind, t.Style, now.UnixMilli()); err != nil {
+				return err
+			}
+		}
+		if err := bumpRevision(ctx, tx); err != nil {
 			return err
 		}
-	}
-	if err := bumpRevision(ctx, tx); err != nil {
-		return err
-	}
-	return tx.Commit()
+		return nil
+	})
 }
 func validateTreeStyle(ctx context.Context, db growthReader, kind string, style int) error {
 	if style < 0 || style > 5 || (kind != "usage" && style > 4) {
@@ -402,36 +372,33 @@ func (s *Store) Redeem(ctx context.Context, id string, now time.Time) error {
 	if item.ID == "" {
 		return ErrInvalid
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer sqlitedb.Rollback(tx, "Forest")
-	var owned bool
-	var balance, level int64
-	key := "ornament:" + id
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM rewards WHERE key=?),COALESCE(SUM(points),0),(SELECT level FROM growth WHERE id=1) FROM rewards`, key).Scan(&owned, &balance, &level); err != nil {
-		return err
-	}
-	if owned {
-		return tx.Commit()
-	}
-	if level < item.Level || balance < item.Price {
-		return fmt.Errorf("%w：等级或成就点不足", ErrInvalid)
-	}
-	if err := spendResources(ctx, tx, key, item.Cost, "材料不足"); err != nil {
-		return err
-	}
-	if err := reward(ctx, tx, key, -item.Price); err != nil {
-		return err
-	}
-	if err := event(ctx, tx, key, s.usage.GrowthDate(now), now, 0, "兑换了"+item.Name, fmt.Sprintf("使用了 %d 点成就余额。", item.Price)); err != nil {
-		return err
-	}
-	if item.Category == "landscape" {
-		if err := bumpRevision(ctx, tx); err != nil {
+	return sqlitedb.WithWriteTx(ctx, s.db, "Forest", func(tx *sql.Tx) error {
+		var owned bool
+		var balance, level int64
+		key := "ornament:" + id
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM rewards WHERE key=?),COALESCE(SUM(points),0),(SELECT level FROM growth WHERE id=1) FROM rewards`, key).Scan(&owned, &balance, &level); err != nil {
 			return err
 		}
-	}
-	return tx.Commit()
+		if owned {
+			return nil
+		}
+		if level < item.Level || balance < item.Price {
+			return fmt.Errorf("%w：等级或成就点不足", ErrInvalid)
+		}
+		if err := spendResources(ctx, tx, key, item.Cost, "材料不足"); err != nil {
+			return err
+		}
+		if err := reward(ctx, tx, key, -item.Price); err != nil {
+			return err
+		}
+		if err := event(ctx, tx, key, s.usage.GrowthDate(now), now, 0, "兑换了"+item.Name, fmt.Sprintf("使用了 %d 点成就余额。", item.Price)); err != nil {
+			return err
+		}
+		if item.Category == "landscape" {
+			if err := bumpRevision(ctx, tx); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }

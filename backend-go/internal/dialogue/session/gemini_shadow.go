@@ -3,7 +3,7 @@ package session
 import (
 	"context"
 	"encoding/json"
-	"errors"
+	"insistanan/api-proxy/internal/storage/sqlitedb"
 )
 
 func (sm *SessionManager) LoadGeminiShadows(ctx context.Context, providerID, conversationID string) ([]json.RawMessage, error) {
@@ -11,16 +11,7 @@ func (sm *SessionManager) LoadGeminiShadows(ctx context.Context, providerID, con
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	var turns []json.RawMessage
-	for rows.Next() {
-		var data []byte
-		if err := rows.Scan(&data); err != nil {
-			return nil, err
-		}
-		turns = append(turns, json.RawMessage(data))
-	}
-	return turns, errors.Join(rows.Err(), rows.Close())
+	return sqlitedb.CollectRows(rows, []json.RawMessage(nil), sqlitedb.ScanJSON)
 }
 
 // 只追加本轮，不重写完整历史。外键使删除对话和签名清理共用事务。

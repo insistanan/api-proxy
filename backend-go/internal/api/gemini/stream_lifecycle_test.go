@@ -48,7 +48,7 @@ func TestGeminiEntry_LargeEventsAndMidstreamFailure(t *testing.T) {
 					tail = "data: {\"error\":{\"message\":\"upstream boom\"}}\n\n" + tail
 				}
 				body := io.NopCloser(strings.NewReader("data: " + fmt.Sprintf(protocol.payload, large) + "\n\n" + tail))
-				_, err := handleStreamSuccess(c, &http.Response{StatusCode: 200, Header: make(http.Header), Body: body}, protocol.name, &config.EnvConfig{}, time.Now(), "m")
+				_, err := handleStreamSuccess(c, &http.Response{StatusCode: 200, Header: make(http.Header), Body: body}, protocol.name, &config.EnvConfig{}, time.Now())
 				require.Contains(t, recorder.Body.String(), large)
 				if failure {
 					require.ErrorContains(t, err, "upstream boom")
@@ -81,7 +81,7 @@ func TestGeminiEntryStreamLifecycle(t *testing.T) {
 					if complete {
 						sse += protocol.terminal
 					}
-					_, err := handleStreamSuccess(c, &http.Response{StatusCode: 200, Header: make(http.Header), Body: &geminiResetBody{Reader: strings.NewReader(sse), err: readErr}}, protocol.name, &config.EnvConfig{}, time.Now(), "m")
+					_, err := handleStreamSuccess(c, &http.Response{StatusCode: 200, Header: make(http.Header), Body: &geminiResetBody{Reader: strings.NewReader(sse), err: readErr}}, protocol.name, &config.EnvConfig{}, time.Now())
 					if complete {
 						require.NoError(t, err)
 						require.Equal(t, 1, strings.Count(recorder.Body.String(), `"finishReason":"STOP"`))
@@ -108,7 +108,7 @@ func TestGeminiEntryLateUsageAndInvalidPayload(t *testing.T) {
 		recorder := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(recorder)
 		c.Request = httptest.NewRequest(http.MethodPost, "/v1beta/models/m:streamGenerateContent", nil)
-		usage, err := handleStreamSuccess(c, &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(tc.sse))}, tc.upstream, &config.EnvConfig{}, time.Now(), "m")
+		usage, err := handleStreamSuccess(c, &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(tc.sse))}, tc.upstream, &config.EnvConfig{}, time.Now())
 		require.NoError(t, err)
 		require.Equal(t, 8, usage.OutputTokens)
 		require.Contains(t, recorder.Body.String(), `"candidatesTokenCount":8`)
@@ -120,7 +120,7 @@ func TestGeminiEntryLateUsageAndInvalidPayload(t *testing.T) {
 			recorder := httptest.NewRecorder()
 			c, _ := gin.CreateTestContext(recorder)
 			c.Request = httptest.NewRequest(http.MethodPost, "/v1beta/models/m:streamGenerateContent", nil)
-			_, err := handleStreamSuccess(c, &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader("data: " + payload))}, upstream, &config.EnvConfig{}, time.Now(), "m")
+			_, err := handleStreamSuccess(c, &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader("data: " + payload))}, upstream, &config.EnvConfig{}, time.Now())
 			require.Error(t, err)
 			require.NotContains(t, recorder.Body.String(), `"finishReason"`)
 		}
@@ -155,7 +155,7 @@ func TestGeminiEntryCancellationUnblocksRead(t *testing.T) {
 		}
 		done := make(chan error, 1)
 		go func() {
-			_, err := handleStreamSuccess(c, &http.Response{StatusCode: 200, Header: header, Body: body}, "gemini", &config.EnvConfig{}, time.Now(), "m")
+			_, err := handleStreamSuccess(c, &http.Response{StatusCode: 200, Header: header, Body: body}, "gemini", &config.EnvConfig{}, time.Now())
 			done <- err
 		}()
 		select {
@@ -187,7 +187,7 @@ func TestGeminiEntryPropagatesWriteFailure(t *testing.T) {
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1beta/models/m:streamGenerateContent", nil)
 	c.Writer = &geminiFailWriter{ResponseWriter: c.Writer, err: writeErr}
 	body := `data: {"candidates":[{"content":{"parts":[{"text":"hello"}]}}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":5}}`
-	usage, err := handleStreamSuccess(c, &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body))}, "gemini", &config.EnvConfig{}, time.Now(), "m")
+	usage, err := handleStreamSuccess(c, &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body))}, "gemini", &config.EnvConfig{}, time.Now())
 	require.ErrorIs(t, err, writeErr)
 	require.NotNil(t, usage)
 	require.Equal(t, 10, usage.InputTokens)

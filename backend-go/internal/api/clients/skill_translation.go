@@ -2,6 +2,7 @@ package clients
 
 import (
 	"errors"
+	"insistanan/api-proxy/internal/api/common"
 
 	"github.com/gin-gonic/gin"
 	"insistanan/api-proxy/internal/clients"
@@ -32,8 +33,7 @@ func (api *SkillTranslationAPI) Cancel(c *gin.Context) {
 
 func (api *SkillTranslationAPI) Start(c *gin.Context) {
 	var req clients.SkillTranslationRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(400, gin.H{"error": "翻译请求无效"})
+	if !common.BindJSON(c, &req, "翻译请求无效") {
 		return
 	}
 	task, err := api.service.StartSkillTranslation(req, api.translate, api.redactError)

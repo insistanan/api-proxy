@@ -9,7 +9,7 @@
     </header>
 
     <form class="flex flex-wrap items-center gap-2.5 rounded-card border border-border bg-card px-3.5 py-2.5" @submit.prevent="submitUnifiedSearch">
-      <UiToggleGroup v-model="searchScope" mandatory density="compact" aria-label="搜索范围" class="shrink-0">
+      <UiToggleGroup v-model="searchScope" aria-label="搜索范围" class="shrink-0">
         <UiButton value="gateway" size="x-small">网关对话</UiButton>
         <UiButton value="local" size="x-small">全部本机会话</UiButton>
       </UiToggleGroup>

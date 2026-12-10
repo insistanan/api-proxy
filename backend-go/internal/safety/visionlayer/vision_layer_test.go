@@ -21,20 +21,12 @@ import (
 func TestPrepareRequestSkipsImagesProtocolImageToImage(t *testing.T) {
 	body := []byte(`{"model":"gpt-4.1","input":[{"role":"user","content":[{"type":"input_text","text":"给猫加帽子"},{"type":"input_image","image_url":"https://example.com/cat.png"}]}],"tools":[{"type":"image_generation","model":"gpt-image-2"}]}`)
 	req, err := http.NewRequest(http.MethodPost, "https://upstream.example.com/v1/responses", bytes.NewReader(body))
-	if err != nil {
-		t.Fatalf("创建请求失败: %v", err)
-	}
+	require.NoError(t, err, "创建请求失败: %v", err)
 	err = PrepareRequest(nil, nil, nil, nil, nil, scheduler.ChannelKindImages, &config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{Name: "shuai", ServiceType: "responses"}}, "gpt-image-2", "", req)
-	if err != nil {
-		t.Fatalf("Images 图生图不应进入图片理解层: %v", err)
-	}
+	require.NoError(t, err, "Images 图生图不应进入图片理解层: %v", err)
 	got, err := io.ReadAll(req.Body)
-	if err != nil {
-		t.Fatalf("读取请求体失败: %v", err)
-	}
-	if string(got) != string(body) {
-		t.Fatalf("Images 图生图请求体被改写: %s", got)
-	}
+	require.NoError(t, err, "读取请求体失败: %v", err)
+	require.False(t, string(got) != string(body), "Images 图生图请求体被改写: %s", got)
 }
 
 func TestPrepareRequest_NativeVisionDoesNotRebuildBody(t *testing.T) {
@@ -273,21 +265,15 @@ func TestReplaceImagesUsesEachImageOwnDescription(t *testing.T) {
 	}
 
 	transformed, err := transformImagesForUpstream(payload, "claude", descriptions, nil)
-	if err != nil {
-		t.Fatalf("transformImagesForUpstream() error = %v", err)
-	}
+	require.NoError(t, err, "transformImagesForUpstream() error = %v", err)
 
 	result := transformed.(map[string]interface{})
 	message := result["messages"].([]interface{})[0].(map[string]interface{})
 	items := message["content"].([]interface{})
 	firstText := items[0].(map[string]interface{})["text"].(string)
 	secondText := items[1].(map[string]interface{})["text"].(string)
-	if !strings.Contains(firstText, "第一张图片：你好") || strings.Contains(firstText, "第二张图片：世界") {
-		t.Fatalf("first image replacement = %q", firstText)
-	}
-	if !strings.Contains(secondText, "第二张图片：世界") || strings.Contains(secondText, "第一张图片：你好") {
-		t.Fatalf("second image replacement = %q", secondText)
-	}
+	require.False(t, !strings.Contains(firstText, "第一张图片：你好") || strings.Contains(firstText, "第二张图片：世界"), "first image replacement = %q", firstText)
+	require.False(t, !strings.Contains(secondText, "第二张图片：世界") || strings.Contains(secondText, "第一张图片：你好"), "second image replacement = %q", secondText)
 }
 
 func TestImageCacheKeyIncludesVisionProfile(t *testing.T) {
@@ -417,16 +403,10 @@ func TestTransformImagesForTargetProtocols(t *testing.T) {
 			transformed, err := transformImagesForUpstream(payload, tt.serviceType, map[string]string{
 				fingerprint: "稳定的图片描述",
 			}, &fingerprints)
-			if err != nil {
-				t.Fatalf("transformImagesForUpstream() error = %v", err)
-			}
+			require.NoError(t, err, "transformImagesForUpstream() error = %v", err)
 			images, err := collectImagesForUpstream(transformed, tt.serviceType)
-			if err != nil {
-				t.Fatalf("collectImagesForUpstream() error = %v", err)
-			}
-			if len(images) != 0 {
-				t.Fatalf("transformed payload still contains %d image blocks", len(images))
-			}
+			require.NoError(t, err, "collectImagesForUpstream() error = %v", err)
+			require.False(t, len(images) != 0, "transformed payload still contains %d image blocks", len(images))
 			if text := extractUserText(transformed); !strings.Contains(text, "稳定的图片描述") {
 				t.Fatalf("transformed payload text = %q", text)
 			}
@@ -442,12 +422,8 @@ func TestParseVisionBatchResponseMatchesImagesByID(t *testing.T) {
 	raw := "```json\n{\"images\":[{\"id\":\"image_2\",\"description\":\"第二张\"},{\"id\":\"image_1\",\"description\":\"第一张\"}]}\n```"
 
 	result, err := parseVisionBatchResponse(raw, images)
-	if err != nil {
-		t.Fatalf("parseVisionBatchResponse() error = %v", err)
-	}
-	if result["image_1"] != "第一张" || result["image_2"] != "第二张" {
-		t.Fatalf("parseVisionBatchResponse() = %#v", result)
-	}
+	require.NoError(t, err, "parseVisionBatchResponse() error = %v", err)
+	require.False(t, result["image_1"] != "第一张" || result["image_2"] != "第二张", "parseVisionBatchResponse() = %#v", result)
 }
 
 func TestParseVisionBatchResponseAcceptsSingleImageMarkdown(t *testing.T) {
@@ -455,12 +431,8 @@ func TestParseVisionBatchResponseAcceptsSingleImageMarkdown(t *testing.T) {
 	raw := "```markdown\n这是一张终端截图，能看到一行错误信息。\n```"
 
 	result, err := parseVisionBatchResponse(raw, images)
-	if err != nil {
-		t.Fatalf("parseVisionBatchResponse() error = %v", err)
-	}
-	if result["image_1"] != "这是一张终端截图，能看到一行错误信息。" {
-		t.Fatalf("parseVisionBatchResponse() = %#v", result)
-	}
+	require.NoError(t, err, "parseVisionBatchResponse() error = %v", err)
+	require.False(t, result["image_1"] != "这是一张终端截图，能看到一行错误信息。", "parseVisionBatchResponse() = %#v", result)
 }
 
 func TestParseVisionBatchResponseAcceptsNamedMarkdownSections(t *testing.T) {
@@ -468,12 +440,8 @@ func TestParseVisionBatchResponseAcceptsNamedMarkdownSections(t *testing.T) {
 	raw := "```markdown\n[image_1]\n第一张图片的结果\n\n## 图片 2：第二张图片的结果\n```"
 
 	result, err := parseVisionBatchResponse(raw, images)
-	if err != nil {
-		t.Fatalf("parseVisionBatchResponse() error = %v", err)
-	}
-	if result["image_1"] != "第一张图片的结果" || result["image_2"] != "第二张图片的结果" {
-		t.Fatalf("parseVisionBatchResponse() = %#v", result)
-	}
+	require.NoError(t, err, "parseVisionBatchResponse() error = %v", err)
+	require.False(t, result["image_1"] != "第一张图片的结果" || result["image_2"] != "第二张图片的结果", "parseVisionBatchResponse() = %#v", result)
 }
 
 func TestParseVisionBatchResponseRejectsUnlabeledMultipleImages(t *testing.T) {
@@ -636,9 +604,7 @@ func TestVisionMemoryCacheHasHardLimit(t *testing.T) {
 	visionCache.Lock()
 	count := len(visionCache.items)
 	visionCache.Unlock()
-	if count != 512 {
-		t.Fatalf("memory cache size = %d, want 512", count)
-	}
+	require.False(t, count != 512, "memory cache size = %d, want 512", count)
 	ClearCache()
 }
 
@@ -647,24 +613,16 @@ func TestClaimAnalysisDeduplicatesConcurrentImage(t *testing.T) {
 	ClearCache()
 
 	_, cached, ownerCall, owner := claimAnalysis(key)
-	if cached || !owner || ownerCall == nil {
-		t.Fatalf("first claim = cached:%v owner:%v call:%v", cached, owner, ownerCall)
-	}
+	require.False(t, cached || !owner || ownerCall == nil, "first claim = cached:%v owner:%v call:%v", cached, owner, ownerCall)
 	_, cached, waiterCall, owner := claimAnalysis(key)
-	if cached || owner || waiterCall != ownerCall {
-		t.Fatalf("second claim = cached:%v owner:%v sameCall:%v", cached, owner, waiterCall == ownerCall)
-	}
+	require.Falsef(t, cached || owner || waiterCall != ownerCall, "second claim = cached:%v owner:%v sameCall:%v", cached, owner, waiterCall == ownerCall)
 
 	storeMemoryCache(key, ownerCall, "shared result")
 	finishAnalysis(key, ownerCall, visionAnalysisResult{result: "shared result"})
 	<-waiterCall.done
-	if waiterCall.err != nil || waiterCall.result != "shared result" {
-		t.Fatalf("waiter result = (%q, %v)", waiterCall.result, waiterCall.err)
-	}
+	require.Falsef(t, waiterCall.err != nil || waiterCall.result != "shared result", "waiter result = (%q, %v)", waiterCall.result, waiterCall.err)
 	result, cached, _, owner := claimAnalysis(key)
-	if !cached || owner || result != "shared result" {
-		t.Fatalf("completed claim = (%q, cached:%v, owner:%v)", result, cached, owner)
-	}
+	require.False(t, !cached || owner || result != "shared result", "completed claim = (%q, cached:%v, owner:%v)", result, cached, owner)
 	ClearCache()
 }
 
@@ -675,13 +633,9 @@ func TestToClaudeImageBlockSupportsGeminiFileData(t *testing.T) {
 			"fileUri":  "https://example.com/image.png",
 		},
 	})
-	if !ok {
-		t.Fatal("toClaudeImageBlock() ok = false")
-	}
+	require.True(t, ok, "toClaudeImageBlock() ok = false")
 	source := block["source"].(map[string]interface{})
-	if source["type"] != "url" || source["url"] != "https://example.com/image.png" {
-		t.Fatalf("source = %#v", source)
-	}
+	require.False(t, source["type"] != "url" || source["url"] != "https://example.com/image.png", "source = %#v", source)
 }
 
 // TestShouldRetryVisionAttemptSkipsNonRetryableBody 锁定图片理解层的重试判定

@@ -26,6 +26,23 @@ func (cm *ConfigManager) ExportConfig() ([]byte, error) {
 	return json.MarshalIndent(snapshot, "", "  ")
 }
 
+// mutateConfig 在候选快照上应用更改；提交后的收尾仍在写锁内执行。
+func (cm *ConfigManager) mutateConfig(edit func(*Config) error, afterCommit ...func()) error {
+	cm.mu.Lock()
+	defer cm.mu.Unlock()
+	candidate := cloneConfig(cm.config)
+	if err := edit(&candidate); err != nil {
+		return err
+	}
+	err := cm.saveConfigLocked(candidate)
+	if err == nil || IsCommittedError(err) {
+		for _, finish := range afterCommit {
+			finish()
+		}
+	}
+	return err
+}
+
 // saveConfigLocked 提交配置变更（R3 唯一提交入口，调用方必须已持锁）。
 // 顺序：序列化候选 → 备份旧文件 → 原子替换（提交点）→ 发布新快照。
 //   - 提交点前失败：原文件保持原样，当前快照不变，返回普通错误（未提交）；

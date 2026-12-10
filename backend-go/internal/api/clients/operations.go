@@ -1,16 +1,13 @@
 package clients
 
 import (
+	"context"
 	"errors"
 	"github.com/gin-gonic/gin"
 	"insistanan/api-proxy/internal/clients"
 	"insistanan/api-proxy/internal/clients/filetxn"
 	"insistanan/api-proxy/internal/clients/piagent"
 )
-
-type SkillsAPI struct{ service *clients.SkillsAPI }
-
-func NewSkillsAPI(service *clients.SkillsAPI) *SkillsAPI { return &SkillsAPI{service: service} }
 
 func respondClientOperationError(c *gin.Context, err error) {
 	var operation *clients.ClientOperationError
@@ -55,4 +52,43 @@ func respondClientOperationError(c *gin.Context, err error) {
 	default:
 		c.JSON(500, gin.H{"error": err.Error()})
 	}
+}
+
+func writeOperation(c *gin.Context, result any, err error) {
+	if err != nil {
+		respondClientOperationError(c, err)
+		return
+	}
+	c.JSON(200, result)
+}
+
+func readOperation(run func(*gin.Context) (any, error)) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		result, err := run(c)
+		writeOperation(c, result, err)
+	}
+}
+
+func bodyOperation[T any](invalid gin.H, run func(*gin.Context, T) (any, error)) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		var req T
+		if err := c.ShouldBindJSON(&req); err != nil {
+			c.JSON(400, invalid)
+			return
+		}
+		result, err := run(c, req)
+		writeOperation(c, result, err)
+	}
+}
+
+func requestOperation[T any](invalid string, run func(T) (any, error)) gin.HandlerFunc {
+	return bodyOperation(gin.H{"error": invalid}, func(_ *gin.Context, req T) (any, error) {
+		return run(req)
+	})
+}
+
+func contextOperation[T any](invalid string, run func(context.Context, T) (any, error)) gin.HandlerFunc {
+	return bodyOperation(gin.H{"error": invalid}, func(c *gin.Context, req T) (any, error) {
+		return run(c.Request.Context(), req)
+	})
 }

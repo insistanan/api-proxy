@@ -60,10 +60,9 @@ func (s *geminiHistoryCalls) result(result *types.GeminiFunctionResponse) (strin
 	return id, nil
 }
 
-// convertGeminiHistory 在整个请求内关联调用，允许一条 Content 展开多个工具结果。
-func convertGeminiHistory(contents []types.GeminiContent, target string) ([]map[string]interface{}, error) {
+// writeGeminiHistory 统一验证角色、媒体和工具关联，目标协议只决定如何交付条目。
+func writeGeminiHistory(contents []types.GeminiContent, target string, emit func(map[string]any)) error {
 	state := newGeminiHistoryCalls()
-	messages := make([]map[string]interface{}, 0, len(contents))
 	for _, content := range contents {
 		role := content.Role
 		switch role {
@@ -72,19 +71,29 @@ func convertGeminiHistory(contents []types.GeminiContent, target string) ([]map[
 		case "model":
 			role = "assistant"
 		default:
-			return nil, &types.InvalidRequestError{Err: fmt.Errorf("Gemini contents role 无效: %q", role)}
+			return &types.InvalidRequestError{Err: fmt.Errorf("Gemini contents role 无效: %q", role)}
 		}
-		blocks := []map[string]interface{}{}
-		calls := []map[string]interface{}{}
+		textType := "text"
+		if target == "responses" {
+			textType = "input_text"
+			if role == "assistant" {
+				textType = "output_text"
+			}
+		}
+		blocks := []map[string]any{}
+		var calls []map[string]any
 		flush := func() {
 			if len(blocks) == 0 && len(calls) == 0 {
 				return
 			}
-			message := map[string]interface{}{"role": role, "content": blocks}
+			message := map[string]any{"role": role, "content": blocks}
+			if target == "responses" {
+				message["type"] = "message"
+			}
 			if len(calls) > 0 {
 				message["tool_calls"] = calls
 			}
-			messages = append(messages, message)
+			emit(message)
 			blocks, calls = nil, nil
 		}
 		for _, part := range content.Parts {
@@ -92,144 +101,67 @@ func convertGeminiHistory(contents []types.GeminiContent, target string) ([]map[
 				continue
 			}
 			if part.Text != "" {
-				blocks = append(blocks, map[string]interface{}{"type": "text", "text": part.Text})
+				blocks = append(blocks, map[string]any{"type": textType, "text": part.Text})
 			}
 			if part.InlineData != nil || part.FileData != nil {
+				if target == "responses" && role != "user" {
+					return &types.UnsupportedProtocolError{Err: fmt.Errorf("Gemini → responses 不支持模型消息中的图片")}
+				}
 				media, err := geminiHistoryMedia(part, target)
 				if err != nil {
-					return nil, err
+					return err
 				}
 				blocks = append(blocks, media)
 			}
 			if call := part.FunctionCall; call != nil {
 				if role != "assistant" {
-					return nil, &types.InvalidRequestError{Err: fmt.Errorf("Gemini functionCall 必须位于 model 内容中")}
+					return &types.InvalidRequestError{Err: fmt.Errorf("Gemini functionCall 必须位于 model 内容中")}
 				}
 				id, err := state.call(call)
 				if err != nil {
-					return nil, err
+					return err
 				}
 				if target == "claude" {
-					blocks = append(blocks, map[string]interface{}{"type": "tool_use", "id": id, "name": call.Name, "input": call.Args})
+					blocks = append(blocks, map[string]any{"type": "tool_use", "id": id, "name": call.Name, "input": call.Args})
 				} else {
 					args, err := json.Marshal(call.Args)
 					if err != nil {
-						return nil, fmt.Errorf("编码工具 %s 参数失败: %w", id, err)
+						return fmt.Errorf("编码工具 %s 参数失败: %w", id, err)
 					}
-					calls = append(calls, map[string]interface{}{"id": id, "type": "function", "function": map[string]interface{}{"name": call.Name, "arguments": string(args)}})
+					if target == "responses" {
+						flush()
+						emit(map[string]any{"type": "function_call", "call_id": id, "name": call.Name, "arguments": string(args)})
+					} else {
+						calls = append(calls, map[string]any{"id": id, "type": "function", "function": map[string]any{"name": call.Name, "arguments": string(args)}})
+					}
 				}
 			}
 			if result := part.FunctionResponse; result != nil {
 				if role != "user" {
-					return nil, &types.InvalidRequestError{Err: fmt.Errorf("Gemini functionResponse 必须位于 user 内容中")}
+					return &types.InvalidRequestError{Err: fmt.Errorf("Gemini functionResponse 必须位于 user 内容中")}
 				}
 				id, err := state.result(result)
 				if err != nil {
-					return nil, err
+					return err
 				}
 				encoded, err := json.Marshal(result.Response)
 				if err != nil {
-					return nil, fmt.Errorf("编码工具 %s 结果失败: %w", id, err)
+					return fmt.Errorf("编码工具 %s 结果失败: %w", id, err)
 				}
-				if target == "claude" {
-					blocks = append(blocks, map[string]interface{}{"type": "tool_result", "tool_use_id": id, "content": string(encoded)})
-				} else {
-					messages = append(messages, map[string]interface{}{"role": "tool", "tool_call_id": id, "content": string(encoded)})
+				switch target {
+				case "claude":
+					blocks = append(blocks, map[string]any{"type": "tool_result", "tool_use_id": id, "content": string(encoded)})
+				case "responses":
+					flush()
+					emit(map[string]any{"type": "function_call_output", "call_id": id, "output": string(encoded)})
+				default:
+					emit(map[string]any{"role": "tool", "tool_call_id": id, "content": string(encoded)})
 				}
 			}
 		}
 		flush()
 	}
-	return messages, nil
-}
-
-// convertGeminiHistoryToResponses 将 Gemini contents 转为 Responses input 条目列表，
-// 保持 user/assistant 文本、图片以及 function_call / function_call_output 的顺序与调用 ID 关联。
-func convertGeminiHistoryToResponses(contents []types.GeminiContent) ([]interface{}, error) {
-	state := newGeminiHistoryCalls()
-	items := make([]interface{}, 0, len(contents))
-	for _, content := range contents {
-		role := content.Role
-		switch role {
-		case "", "user":
-			role = "user"
-		case "model":
-			role = "assistant"
-		default:
-			return nil, &types.InvalidRequestError{Err: fmt.Errorf("Gemini contents role 无效: %q", role)}
-		}
-		blocks := []map[string]interface{}{}
-		flush := func() {
-			if len(blocks) == 0 {
-				return
-			}
-			items = append(items, map[string]interface{}{"type": "message", "role": role, "content": blocks})
-			blocks = nil
-		}
-		textType := "input_text"
-		if role == "assistant" {
-			textType = "output_text"
-		}
-		for _, part := range content.Parts {
-			if part.Thought {
-				continue
-			}
-			if part.Text != "" {
-				blocks = append(blocks, map[string]interface{}{"type": textType, "text": part.Text})
-			}
-			if part.InlineData != nil || part.FileData != nil {
-				if role != "user" {
-					return nil, &types.UnsupportedProtocolError{Err: fmt.Errorf("Gemini → responses 不支持模型消息中的图片")}
-				}
-				media, err := geminiHistoryMedia(part, "responses")
-				if err != nil {
-					return nil, err
-				}
-				blocks = append(blocks, media)
-			}
-			if call := part.FunctionCall; call != nil {
-				if role != "assistant" {
-					return nil, &types.InvalidRequestError{Err: fmt.Errorf("Gemini functionCall 必须位于 model 内容中")}
-				}
-				flush()
-				id, err := state.call(call)
-				if err != nil {
-					return nil, err
-				}
-				args, err := json.Marshal(call.Args)
-				if err != nil {
-					return nil, fmt.Errorf("编码工具 %s 参数失败: %w", id, err)
-				}
-				items = append(items, map[string]interface{}{
-					"type":      "function_call",
-					"call_id":   id,
-					"name":      call.Name,
-					"arguments": string(args),
-				})
-			}
-			if result := part.FunctionResponse; result != nil {
-				if role != "user" {
-					return nil, &types.InvalidRequestError{Err: fmt.Errorf("Gemini functionResponse 必须位于 user 内容中")}
-				}
-				flush()
-				id, err := state.result(result)
-				if err != nil {
-					return nil, err
-				}
-				encoded, err := json.Marshal(result.Response)
-				if err != nil {
-					return nil, fmt.Errorf("编码工具 %s 结果失败: %w", id, err)
-				}
-				items = append(items, map[string]interface{}{
-					"type":    "function_call_output",
-					"call_id": id,
-					"output":  string(encoded),
-				})
-			}
-		}
-		flush()
-	}
-	return items, nil
+	return nil
 }
 
 func geminiHistoryMedia(part types.GeminiPart, target string) (map[string]interface{}, error) {
@@ -257,11 +189,14 @@ func geminiHistoryMedia(part types.GeminiPart, target string) (map[string]interf
 	if target == "openai" {
 		return map[string]interface{}{"type": "image_url", "image_url": map[string]interface{}{"url": url}}, nil
 	}
-	source := map[string]interface{}{"type": "url", "url": url}
+	return map[string]any{"type": "image", "source": geminiClaudeMediaSource(part, mimeType, url)}, nil
+}
+
+func geminiClaudeMediaSource(part types.GeminiPart, mimeType, url string) map[string]any {
 	if part.InlineData != nil {
-		source = map[string]interface{}{"type": "base64", "media_type": mimeType, "data": part.InlineData.Data}
+		return map[string]any{"type": "base64", "media_type": mimeType, "data": part.InlineData.Data}
 	}
-	return map[string]interface{}{"type": "image", "source": source}, nil
+	return map[string]any{"type": "url", "url": url}
 }
 
 // geminiHistoryPDF 把 PDF 映射为各目标的文档块：Claude document、Responses input_file、Chat file。
@@ -271,11 +206,7 @@ func geminiHistoryPDF(part types.GeminiPart, target, mimeType, url string) (map[
 	inline := part.InlineData != nil
 	switch target {
 	case "claude":
-		source := map[string]interface{}{"type": "url", "url": url}
-		if inline {
-			source = map[string]interface{}{"type": "base64", "media_type": mimeType, "data": part.InlineData.Data}
-		}
-		return map[string]interface{}{"type": "document", "source": source}, nil
+		return map[string]any{"type": "document", "source": geminiClaudeMediaSource(part, mimeType, url)}, nil
 	case "responses":
 		if inline {
 			return map[string]interface{}{"type": "input_file", "filename": filename, "file_data": url}, nil

@@ -1,4 +1,5 @@
 // 日志状态唯一来源：稳定会话选择、摘要分页和有界详情缓存；正文不持久化到浏览器。
+import { useLatestLoad } from '@/shared/composables/useLatestLoad'
 import { computed, ref, shallowRef } from 'vue'
 import { defineStore } from 'pinia'
 import { observabilityApi } from '@/api/observability'
@@ -118,22 +119,16 @@ function createLogStorage(clearDetailCache: () => void, reset: () => void) {
   const storageError = ref('')
   const purging = ref(false)
   const compactionError = ref('')
-  let storageRevision = 0
+  const storageReads = useLatestLoad(storageLoading)
 
-  async function loadStorageStatus() {
-    const revision = ++storageRevision
-    storageLoading.value = true
-    try {
-      const next = await observabilityApi.getLogStorageStatus()
-      if (revision !== storageRevision) return
+  function loadStorageStatus() {
+    return storageReads.run(observabilityApi.getLogStorageStatus, next => {
       if (storage.value && (next.maintenance.expiredBodies !== storage.value.maintenance.expiredBodies || next.maintenance.deletedRows !== storage.value.maintenance.deletedRows)) {
         clearDetailCache()
       }
       storage.value = next
       storageError.value = ''
-    } catch (error) {
-      if (revision === storageRevision) storageError.value = error instanceof Error ? error.message : '读取日志存储状态失败'
-    } finally { if (revision === storageRevision) storageLoading.value = false }
+    }, cause => { storageError.value = cause instanceof Error ? cause.message : '读取日志存储状态失败' })
   }
 
   async function purgeLogs(scope: Parameters<typeof observabilityApi.purgeLogs>[0]) {
@@ -181,8 +176,7 @@ export function createLogsState() {
   const roundsLoading = ref(false)
   const listError = ref('')
   const roundsError = ref('')
-  let listRevision = 0
-  let roundsRevision = 0
+  const listReads = useLatestLoad(listLoading), roundsReads = useLatestLoad(roundsLoading)
   let selectionRevision = 0
   let lifetime = 0
   const { details, detailErrors, loadDetail, clearDetailCache, clearConversationDetails } = createDetailCache(
@@ -193,13 +187,11 @@ export function createLogsState() {
 
   const active = computed(() => conversations.value.some(group => isActiveStatus(group.latest.status)))
 
-  async function loadConversations(more = false) {
-    const revision = ++listRevision
-    listLoading.value = true
+  function loadConversations(more = false) {
     listError.value = ''
-    try {
-      const page = await observabilityApi.getLogConversations({ type: typeFilter.value, q: searchFilter.value, status: statusFilter.value, from: fromFilter.value, to: toFilter.value, cursor: more ? nextConversationCursor.value : undefined, limit: 50 })
-      if (revision !== listRevision) return
+    return listReads.run(signal => observabilityApi.getLogConversations({
+      type: typeFilter.value, q: searchFilter.value, status: statusFilter.value, from: fromFilter.value, to: toFilter.value, cursor: more ? nextConversationCursor.value : undefined, limit: 50
+    }, signal), page => {
       // 首屏明确为空时，清掉已删除日志的选择与正文，避免继续钉住旧会话。
       if (!more && page.conversations.length === 0 && !page.nextCursor) { reset(); totalConversations.value = page.total ?? 0; return }
       if (!more || page.conversations.length) totalConversations.value = page.total ?? null
@@ -209,9 +201,7 @@ export function createLogsState() {
       conversations.value = Array.from(merged.values()).sort((a, b) => b.latest.unixMilli - a.latest.unixMilli || a.key.localeCompare(b.key))
       nextConversationCursor.value = page.nextCursor || ''
       selectedConversation.value = merged.get(selectedKey.value) || selectedConversation.value
-    } catch (error) {
-      if (revision === listRevision) listError.value = error instanceof Error ? error.message : '加载会话列表失败'
-    } finally { if (revision === listRevision) listLoading.value = false }
+    }, error => { listError.value = error instanceof Error ? error.message : '加载会话列表失败' })
   }
 
   function setSelection(group: LogConversationSummary | null) {
@@ -225,13 +215,12 @@ export function createLogsState() {
   async function loadRounds(options: { more?: boolean; anchor?: string; latest?: boolean } = {}) {
     const key = selectedKey.value
     if (!key) return
-    const revision = ++roundsRevision
     const initial = requests.value.length === 0
-    roundsLoading.value = true
     roundsError.value = ''
-    try {
-      const page = await observabilityApi.getLogConversationRequests({ key, before: options.more ? nextRequestCursor.value : undefined, anchor: options.anchor, limit: 20 })
-      if (revision !== roundsRevision || key !== selectedKey.value) return
+    return roundsReads.run(signal => observabilityApi.getLogConversationRequests({
+      key, before: options.more ? nextRequestCursor.value : undefined, anchor: options.anchor, limit: 20
+    }, signal), page => {
+      if (key !== selectedKey.value) return
       if (!options.more && !options.anchor && page.logs.length === 0) {
         selectionRevision++
         conversations.value = conversations.value.filter(group => group.key !== key)
@@ -246,14 +235,12 @@ export function createLogsState() {
       if (options.more || replace || initial) nextRequestCursor.value = page.nextCursor || ''
       if (options.anchor) anchored.value = true
       if (options.latest) anchored.value = false
-    } catch (error) {
-      if (revision === roundsRevision) roundsError.value = error instanceof Error ? error.message : '加载会话调用失败'
-    } finally { if (revision === roundsRevision) roundsLoading.value = false }
+    }, error => { roundsError.value = error instanceof Error ? error.message : '加载会话调用失败' })
   }
 
   async function chooseConversation(group: LogConversationSummary) {
     if (selectedKey.value === group.key) return
-    roundsRevision++
+    roundsReads.invalidate(false)
     setSelection(group)
     await loadRounds({ latest: true })
   }
@@ -284,16 +271,14 @@ export function createLogsState() {
     compactionError.value = ''
     lifetime++
     selectionRevision++
-    listRevision++
-    roundsRevision++
+    listReads.invalidate()
+    roundsReads.invalidate()
     clearDetailCache()
     detailErrors.value = {}
     conversations.value = []
     setSelection(null)
     nextConversationCursor.value = ''
     totalConversations.value = null
-    listLoading.value = false
-    roundsLoading.value = false
     listError.value = ''
     roundsError.value = ''
   }

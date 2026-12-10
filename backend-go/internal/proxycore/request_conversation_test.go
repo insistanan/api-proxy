@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/require"
 	"insistanan/api-proxy/internal/dialogue/conversation"
 )
 
@@ -37,16 +38,10 @@ func TestConversationBranchesUseStableClientIdentity(t *testing.T) {
 			}
 			identity := mustResolveIdentity(t, ctx, []byte(test.body))
 			// Cursor 仍沿用既有的 session 匹配范围规则。
-			if identity.ClientFamily != "cursor" && (identity.ExplicitID != "root" || identity.Source != "session_header") {
-				t.Fatalf("分支身份改变了已有会话归组: %+v", identity)
-			}
-			if identity.ThreadID != test.thread || identity.BranchID != test.branch || identity.AgentID != test.agent {
-				t.Fatalf("分支身份提取错误: %+v", identity)
-			}
+			require.False(t, identity.ClientFamily != "cursor" && (identity.ExplicitID != "root" || identity.Source != "session_header"), "分支身份改变了已有会话归组: %+v", identity)
+			require.False(t, identity.ThreadID != test.thread || identity.BranchID != test.branch || identity.AgentID != test.agent, "分支身份提取错误: %+v", identity)
 			wantKey := conversationBranchKey(conversation.Identity{ThreadID: test.thread, BranchID: test.branch, AgentID: test.agent})
-			if conversationBranchKey(identity) != wantKey {
-				t.Fatal("分支键包含了无关请求字段")
-			}
+			require.False(t, conversationBranchKey(identity) != wantKey, "分支键包含了无关请求字段")
 		})
 	}
 }
@@ -58,9 +53,7 @@ func TestConversationBranchKeysDoNotCollideAcrossDimensions(t *testing.T) {
 		{ThreadID: "a:b", BranchID: "c"}, {ThreadID: "a", BranchID: "b:c"},
 	} {
 		key := conversationBranchKey(identity)
-		if key == "" || seen[key] {
-			t.Fatalf("不同分支身份发生碰撞: %+v", identity)
-		}
+		require.False(t, key == "" || seen[key], "不同分支身份发生碰撞: %+v", identity)
 		seen[key] = true
 	}
 }
@@ -70,9 +63,7 @@ func TestGenericThreadHeaderProvidesIdentityWithoutSession(t *testing.T) {
 	ctx.Request = httptest.NewRequest("POST", "/v1/chat/completions", nil)
 	ctx.Request.Header.Set("Thread-Id", "standalone-thread")
 	identity := mustResolveIdentity(t, ctx, []byte(`{}`))
-	if identity.ExplicitID != "standalone-thread" || identity.Source != "thread_header" {
-		t.Fatalf("单独线程标识未形成稳定会话: %+v", identity)
-	}
+	require.False(t, identity.ExplicitID != "standalone-thread" || identity.Source != "thread_header", "单独线程标识未形成稳定会话: %+v", identity)
 }
 
 func TestExtractConversationID(t *testing.T) {
@@ -111,12 +102,8 @@ func TestExtractConversationID(t *testing.T) {
 			}
 			ctx.Request = request
 			got, err := ExtractConversationID(ctx, []byte(tt.body))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got != tt.want {
-				t.Fatalf("ExtractConversationID() = %q, want %q", got, tt.want)
-			}
+			require.NoError(t, err)
+			require.False(t, got != tt.want, "ExtractConversationID() = %q, want %q", got, tt.want)
 		})
 	}
 }
@@ -124,9 +111,7 @@ func TestExtractConversationID(t *testing.T) {
 func mustResolveIdentity(t *testing.T, ctx *ProxyContext, body []byte) conversation.Identity {
 	t.Helper()
 	identity, err := ResolveConversationIdentity(ctx, body)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	return identity
 }
 
@@ -150,24 +135,16 @@ func TestResolveConversationIdentitySeparatesCursorRootAndAgent(t *testing.T) {
 	ctx.Request = request
 
 	identity := mustResolveIdentity(t, ctx, []byte(`{"messages":[],"prompt_cache_key":"cache-scope"}`))
-	if identity.ClientFamily != "cursor" || identity.ExplicitID != "composer-1" || identity.AgentID != "agent-2" || identity.ParentAgentID != "agent-1" {
-		t.Fatalf("unexpected identity: %#v", identity)
-	}
-	if identity.ScopeID != "cache-scope" {
-		t.Fatalf("scope ID = %q", identity.ScopeID)
-	}
+	require.False(t, identity.ClientFamily != "cursor" || identity.ExplicitID != "composer-1" || identity.AgentID != "agent-2" || identity.ParentAgentID != "agent-1", "unexpected identity: %#v", identity)
+	require.False(t, identity.ScopeID != "cache-scope", "scope ID = %q", identity.ScopeID)
 }
 
 func TestPromptCacheKeyIsScopeNotExplicitConversation(t *testing.T) {
 	ctx, _ := createProxyTestContext(httptest.NewRecorder())
 	ctx.Request = httptest.NewRequest("POST", "/v1/messages", nil)
 	identity := mustResolveIdentity(t, ctx, []byte(`{"prompt_cache_key":"shared-cache","messages":[]}`))
-	if identity.ExplicitID != "" {
-		t.Fatalf("prompt cache key became explicit conversation ID: %#v", identity)
-	}
-	if identity.ScopeID != "shared-cache" {
-		t.Fatalf("scope ID = %q", identity.ScopeID)
-	}
+	require.False(t, identity.ExplicitID != "", "prompt cache key became explicit conversation ID: %#v", identity)
+	require.False(t, identity.ScopeID != "shared-cache", "scope ID = %q", identity.ScopeID)
 }
 
 func TestCursorSessionIDIsOnlyAMatchingScope(t *testing.T) {
@@ -177,12 +154,8 @@ func TestCursorSessionIDIsOnlyAMatchingScope(t *testing.T) {
 	request.Header.Set("Session-Id", "cursor-window-session")
 	ctx.Request = request
 	identity := mustResolveIdentity(t, ctx, []byte(`{"messages":[]}`))
-	if identity.ExplicitID != "" {
-		t.Fatalf("Cursor session ID became an explicit conversation: %#v", identity)
-	}
-	if identity.ScopeID != "cursor-window-session" {
-		t.Fatalf("scope ID = %q", identity.ScopeID)
-	}
+	require.False(t, identity.ExplicitID != "", "Cursor session ID became an explicit conversation: %#v", identity)
+	require.False(t, identity.ScopeID != "cursor-window-session", "scope ID = %q", identity.ScopeID)
 }
 
 func TestCursorMasqueradingAsClaudeCodeDoesNotMergeBySessionHeader(t *testing.T) {
@@ -191,9 +164,7 @@ func TestCursorMasqueradingAsClaudeCodeDoesNotMergeBySessionHeader(t *testing.T)
 	request.Header.Set("X-Claude-Code-Session-Id", "shared-editor-session")
 	ctx.Request = request
 	identity := mustResolveIdentity(t, ctx, []byte(`{"messages":[{"role":"user","content":"<user_info>cursor</user_info><user_query>hello</user_query>"}]}`))
-	if identity.ClientFamily != "cursor" || identity.ExplicitID != "" || identity.ScopeID != "shared-editor-session" {
-		t.Fatalf("unexpected masquerading Cursor identity: %#v", identity)
-	}
+	require.False(t, identity.ClientFamily != "cursor" || identity.ExplicitID != "" || identity.ScopeID != "shared-editor-session", "unexpected masquerading Cursor identity: %#v", identity)
 }
 
 func TestBuildConversationTranscriptProducesStableStrictPrefixes(t *testing.T) {
@@ -202,17 +173,13 @@ func TestBuildConversationTranscriptProducesStableStrictPrefixes(t *testing.T) {
 	if first.Depth() != 1 || continued.Depth() != 3 {
 		t.Fatalf("unexpected transcript depths: %d and %d", first.Depth(), continued.Depth())
 	}
-	if first.FrontierHash() != continued.PrefixHashes[0] {
-		t.Fatal("continued request does not preserve the original transcript prefix")
-	}
+	require.False(t, first.FrontierHash() != continued.PrefixHashes[0], "continued request does not preserve the original transcript prefix")
 }
 
 func TestBuildConversationTranscriptIgnoresThinkingSignatures(t *testing.T) {
 	left := BuildConversationTranscript("messages", []byte(`{"messages":[{"role":"assistant","content":[{"type":"thinking","thinking":"secret","signature":"a"},{"type":"text","text":"answer"}]}]}`))
 	right := BuildConversationTranscript("messages", []byte(`{"messages":[{"role":"assistant","content":[{"type":"thinking","thinking":"changed","signature":"b"},{"type":"text","text":"answer"}]}]}`))
-	if left.FrontierHash() == "" || left.FrontierHash() != right.FrontierHash() {
-		t.Fatal("thinking-only changes affected transcript identity")
-	}
+	require.False(t, left.FrontierHash() == "" || left.FrontierHash() != right.FrontierHash(), "thinking-only changes affected transcript identity")
 }
 
 func TestBuildConversationTranscriptPreservesUserSuppliedTranscriptMarkup(t *testing.T) {
@@ -221,7 +188,5 @@ func TestBuildConversationTranscriptPreservesUserSuppliedTranscriptMarkup(t *tes
 	if first.Depth() != 2 || continued.Depth() != 4 {
 		t.Fatalf("unexpected transcript depths: %d and %d", first.Depth(), continued.Depth())
 	}
-	if first.FrontierHash() == continued.PrefixHashes[1] {
-		t.Fatal("different user text must not share a transcript identity")
-	}
+	require.False(t, first.FrontierHash() == continued.PrefixHashes[1], "different user text must not share a transcript identity")
 }

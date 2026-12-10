@@ -74,22 +74,16 @@ func TestOpenAIProviderHandleStreamResponse_EmitsSingleTerminalEvent(t *testing.
 				`data: {"model":"deepseek","choices":[{"delta":{},"finish_reason":"stop"}]}`,
 			}, "\n\n") + "\n\n" + tt.tail
 			eventChan, errChan, err := (&OpenAIProvider{}).HandleStreamResponseCtx(context.Background(), io.NopCloser(strings.NewReader(body)))
-			if err != nil {
-				t.Fatalf("启动流处理失败: %v", err)
-			}
+			require.NoError(t, err, "启动流处理失败: %v", err)
 			var events strings.Builder
 			seenStop := false
 			for event := range eventChan {
-				if seenStop {
-					t.Fatalf("message_stop 后不应再发送事件: %s", event)
-				}
+				require.False(t, seenStop, "message_stop 后不应再发送事件: %s", event)
 				events.WriteString(event)
 				seenStop = strings.Contains(event, "event: message_stop\n")
 			}
 			for err := range errChan {
-				if err != nil {
-					t.Fatalf("流处理失败: %v", err)
-				}
+				require.NoError(t, err, "流处理失败: %v", err)
 			}
 			for _, eventType := range []string{"message_start", "message_delta", "message_stop"} {
 				if got := strings.Count(events.String(), "event: "+eventType+"\n"); got != 1 {
@@ -118,22 +112,7 @@ func TestOpenAIProviderHandleStreamResponse_EmptyToolCallsKeepsSingleTextBlock(t
 	}, "\n")
 
 	p := &OpenAIProvider{}
-	eventChan, errChan, err := p.HandleStreamResponseCtx(context.Background(), io.NopCloser(strings.NewReader(body)))
-	if err != nil {
-		t.Fatalf("HandleStreamResponse() err = %v", err)
-	}
-
-	var events strings.Builder
-	for event := range eventChan {
-		events.WriteString(event)
-	}
-	select {
-	case err := <-errChan:
-		if err != nil {
-			t.Fatalf("stream err = %v", err)
-		}
-	default:
-	}
+	events := collectOpenAIStream(t, p, body)
 
 	got := strings.Count(events.String(), "event: content_block_start")
 	if got != 1 {
@@ -158,30 +137,11 @@ func TestOpenAIProviderHandleStreamResponse_HidesReasoningFromClientStream(t *te
 	}, "\n")
 
 	p := &OpenAIProvider{hideReasoning: true}
-	eventChan, errChan, err := p.HandleStreamResponseCtx(context.Background(), io.NopCloser(strings.NewReader(body)))
-	if err != nil {
-		t.Fatalf("HandleStreamResponse() err = %v", err)
-	}
-
-	var events strings.Builder
-	for event := range eventChan {
-		events.WriteString(event)
-	}
-	select {
-	case err := <-errChan:
-		if err != nil {
-			t.Fatalf("stream err = %v", err)
-		}
-	default:
-	}
+	events := collectOpenAIStream(t, p, body)
 
 	got := events.String()
-	if strings.Contains(got, `"type":"thinking"`) || strings.Contains(got, `"type":"thinking_delta"`) {
-		t.Fatalf("reasoning 不应进入客户端事件:\n%s", got)
-	}
-	if !strings.Contains(got, `"text":"I will inspect."`) {
-		t.Fatalf("missing text events:\n%s", got)
-	}
+	require.False(t, strings.Contains(got, `"type":"thinking"`) || strings.Contains(got, `"type":"thinking_delta"`), "reasoning 不应进入客户端事件:\n%s", got)
+	require.True(t, strings.Contains(got, `"text":"I will inspect."`), "missing text events:\n%s", got)
 }
 
 func TestOpenAIProviderHandleStreamResponse_HidesEmbeddedThinkingFromClientStream(t *testing.T) {
@@ -194,20 +154,14 @@ func TestOpenAIProviderHandleStreamResponse_HidesEmbeddedThinkingFromClientStrea
 	}, "\n\n")
 
 	eventChan, _, err := (&OpenAIProvider{hideReasoning: true, parseEmbeddedReasoning: true}).HandleStreamResponseCtx(context.Background(), io.NopCloser(strings.NewReader(body)))
-	if err != nil {
-		t.Fatalf("HandleStreamResponse() err = %v", err)
-	}
+	require.NoError(t, err, "HandleStreamResponse() err = %v", err)
 	var events strings.Builder
 	for event := range eventChan {
 		events.WriteString(event)
 	}
 	got := events.String()
-	if strings.Contains(got, `"type":"thinking_delta"`) || strings.Contains(got, "private reasoning") {
-		t.Fatalf("嵌入式 reasoning 不应进入客户端事件:\n%s", got)
-	}
-	if !strings.Contains(got, `"text":"Final answer."`) || strings.Contains(got, `"text":"<think>`) {
-		t.Fatalf("text events leaked thinking tags:\n%s", got)
-	}
+	require.False(t, strings.Contains(got, `"type":"thinking_delta"`) || strings.Contains(got, "private reasoning"), "嵌入式 reasoning 不应进入客户端事件:\n%s", got)
+	require.False(t, !strings.Contains(got, `"text":"Final answer."`) || strings.Contains(got, `"text":"<think>`), "text events leaked thinking tags:\n%s", got)
 }
 
 func TestOpenAIProviderHandleStreamResponse_MapsCachedUsage(t *testing.T) {
@@ -223,37 +177,16 @@ func TestOpenAIProviderHandleStreamResponse_MapsCachedUsage(t *testing.T) {
 	}, "\n")
 
 	p := &OpenAIProvider{}
-	eventChan, errChan, err := p.HandleStreamResponseCtx(context.Background(), io.NopCloser(strings.NewReader(body)))
-	if err != nil {
-		t.Fatalf("HandleStreamResponse() err = %v", err)
-	}
-
-	var events strings.Builder
-	for event := range eventChan {
-		events.WriteString(event)
-	}
-	select {
-	case err := <-errChan:
-		if err != nil {
-			t.Fatalf("stream err = %v", err)
-		}
-	default:
-	}
+	events := collectOpenAIStream(t, p, body)
 
 	got := events.String()
 	// prompt_tokens=120 且 prompt_tokens_details.cached_tokens=80（OpenAI 语义：cached ⊆ prompt）。
 	// Anthropic 格式出口必须把 input_tokens 报成 uncached 余量 40，缓存量另由
 	// cache_read_input_tokens 单列 —— 客户端按契约求和 40+80 才回到真实占用 120。
 	// 若这里改回 120，规范客户端会算成 200，上下文满度虚高 67%。
-	if !strings.Contains(got, `"input_tokens":40`) {
-		t.Fatalf("input_tokens 应为 uncached 余量 40（120-80）; events:\n%s", got)
-	}
-	if !strings.Contains(got, `"cache_read_input_tokens":80`) {
-		t.Fatalf("missing cache_read_input_tokens; events:\n%s", got)
-	}
-	if !strings.Contains(got, `"cached_tokens":80`) {
-		t.Fatalf("missing input_tokens_details.cached_tokens; events:\n%s", got)
-	}
+	require.True(t, strings.Contains(got, `"input_tokens":40`), "input_tokens 应为 uncached 余量 40（120-80）; events:\n%s", got)
+	require.True(t, strings.Contains(got, `"cache_read_input_tokens":80`), "missing cache_read_input_tokens; events:\n%s", got)
+	require.True(t, strings.Contains(got, `"cached_tokens":80`), "missing input_tokens_details.cached_tokens; events:\n%s", got)
 }
 
 func TestOpenAIProviderHandleStreamResponse_DeliversCompletedToolCallArguments(t *testing.T) {
@@ -271,37 +204,16 @@ func TestOpenAIProviderHandleStreamResponse_DeliversCompletedToolCallArguments(t
 	}, "\n")
 
 	p := &OpenAIProvider{}
-	eventChan, errChan, err := p.HandleStreamResponseCtx(context.Background(), io.NopCloser(strings.NewReader(body)))
-	if err != nil {
-		t.Fatalf("HandleStreamResponse() err = %v", err)
-	}
-
-	var events strings.Builder
-	for event := range eventChan {
-		events.WriteString(event)
-	}
-	select {
-	case err := <-errChan:
-		if err != nil {
-			t.Fatalf("stream err = %v", err)
-		}
-	default:
-	}
+	events := collectOpenAIStream(t, p, body)
 
 	got := events.String()
-	if !strings.Contains(got, `"type":"tool_use"`) {
-		t.Fatalf("missing streamed tool_use start event:\n%s", got)
-	}
-	if !strings.Contains(got, `"input":{}`) {
-		t.Fatalf("missing initial tool_use input object:\n%s", got)
-	}
+	require.True(t, strings.Contains(got, `"type":"tool_use"`), "missing streamed tool_use start event:\n%s", got)
+	require.True(t, strings.Contains(got, `"input":{}`), "missing initial tool_use input object:\n%s", got)
 	if count := strings.Count(got, `"type":"input_json_delta"`); count != 1 {
 		t.Fatalf("input_json_delta count = %d, want 1; events:\n%s", count, got)
 	}
 	require.Contains(t, got, `"partial_json":"{\"cmd\":\"pwd\"}"`)
-	if strings.Index(got, `"type":"tool_use"`) > strings.Index(got, `"type":"input_json_delta"`) {
-		t.Fatalf("tool_use start should precede argument deltas:\n%s", got)
-	}
+	require.False(t, strings.Index(got, `"type":"tool_use"`) > strings.Index(got, `"type":"input_json_delta"`), "tool_use start should precede argument deltas:\n%s", got)
 }
 
 // finish_reason=tool_calls 不再提前结束流，
@@ -318,21 +230,15 @@ func TestChatStream_ToolCallsFinishDoesNotDropTrailingUsage(t *testing.T) {
 
 	p := &OpenAIProvider{}
 	eventChan, _, err := p.HandleStreamResponseCtx(context.Background(), io.NopCloser(strings.NewReader(body)))
-	if err != nil {
-		t.Fatalf("HandleStreamResponse() err = %v", err)
-	}
+	require.NoError(t, err, "HandleStreamResponse() err = %v", err)
 	var events strings.Builder
 	for event := range eventChan {
 		events.WriteString(event)
 	}
 	got := events.String()
 	// usage 在 finish_reason 之后到达：message_delta 必须携带它。
-	if !strings.Contains(got, `"output_tokens":5`) {
-		t.Fatalf("trailing usage dropped; events:\n%s", got)
-	}
-	if !strings.Contains(got, `"stop_reason":"tool_use"`) {
-		t.Fatalf("missing tool_use stop_reason; events:\n%s", got)
-	}
+	require.True(t, strings.Contains(got, `"output_tokens":5`), "trailing usage dropped; events:\n%s", got)
+	require.True(t, strings.Contains(got, `"stop_reason":"tool_use"`), "missing tool_use stop_reason; events:\n%s", got)
 }
 
 // 上游 error 事件不再伪造 message_stop，
@@ -346,19 +252,29 @@ func TestChatStream_UpstreamErrorDoesNotFakeMessageStop(t *testing.T) {
 
 	p := &OpenAIProvider{}
 	eventChan, errChan, err := p.HandleStreamResponseCtx(context.Background(), io.NopCloser(strings.NewReader(body)))
-	if err != nil {
-		t.Fatalf("HandleStreamResponse() err = %v", err)
-	}
+	require.NoError(t, err, "HandleStreamResponse() err = %v", err)
 	var events strings.Builder
 	for event := range eventChan {
 		events.WriteString(event)
 	}
 	err = <-errChan
-	if err == nil {
-		t.Fatalf("上游 error 应通过 errChan 上报")
-	}
+	require.Error(t, err, "上游 error 应通过 errChan 上报")
 	got := events.String()
-	if strings.Contains(got, "message_stop") {
-		t.Fatalf("错误流不应伪造 message_stop; events:\n%s", got)
+	require.False(t, strings.Contains(got, "message_stop"), "错误流不应伪造 message_stop; events:\n%s", got)
+}
+
+func collectOpenAIStream(t *testing.T, provider *OpenAIProvider, body string) *strings.Builder {
+	t.Helper()
+	events, failures, err := provider.HandleStreamResponseCtx(context.Background(), io.NopCloser(strings.NewReader(body)))
+	require.NoError(t, err)
+	var output strings.Builder
+	for event := range events {
+		output.WriteString(event)
 	}
+	select {
+	case err := <-failures:
+		require.NoError(t, err)
+	default:
+	}
+	return &output
 }

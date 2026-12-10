@@ -26,8 +26,6 @@ import { toneClass } from '@/shared/ui/variants'
 withDefaults(
   defineProps<{
     type?: string
-    variant?: string
-    density?: string
     role?: 'alert' | 'status'
     closable?: boolean
     icon?: string | boolean

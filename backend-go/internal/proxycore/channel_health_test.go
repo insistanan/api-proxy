@@ -19,6 +19,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/require"
 )
 
 // healthAttemptEnv 装配 UpstreamAttempt 所需的最小环境。
@@ -43,12 +45,8 @@ func TestUnsupportedProtocolSkipsKeysURLsAndLocalModels(t *testing.T) {
 		return nil, fmt.Errorf("转换失败: %w", &types.UnsupportedProtocolError{Err: errors.New("只能使用原生 Responses")})
 	}
 	result := attempt.TryWithModelMappingFailover()
-	if result.Handled || result.Health != channelHealthNeutral || !types.IsUnsupportedProtocol(result.LastError) {
-		t.Fatalf("协议不支持应保留错误并中性交给其他渠道: %+v", result)
-	}
-	if builds != 1 || urlFailures != 0 {
-		t.Fatalf("不应更换 Key/URL/同协议模型: builds=%d, urlFailures=%d", builds, urlFailures)
-	}
+	require.False(t, result.Handled || result.Health != channelHealthNeutral || !types.IsUnsupportedProtocol(result.LastError), "协议不支持应保留错误并中性交给其他渠道: %+v", result)
+	require.False(t, builds != 1 || urlFailures != 0, "不应更换 Key/URL/同协议模型: builds=%d, urlFailures=%d", builds, urlFailures)
 	for _, key := range attempt.Upstream.APIKeys {
 		if got := env.metricsManager.GetKeyMetrics(attempt.Upstream.BaseURL, key, 0); got != nil && got.FailureCount != 0 {
 			t.Fatalf("本地协议错误不能计入 Key 健康: %+v", got)
@@ -71,9 +69,7 @@ func TestFailoverFailureKeepsRealErrorInEitherOrder(t *testing.T) {
 				aggregated, lastErr = mergeFailoverFailure(aggregated, lastErr, protocolFailure, unsupported)
 				aggregated, lastErr = mergeFailoverFailure(aggregated, lastErr, realFailure, nil)
 			}
-			if aggregated != realFailure || types.IsUnsupportedProtocol(lastErr) {
-				t.Fatalf("不能用本地协议错误覆盖真实上游失败: failure=%+v error=%v", aggregated, lastErr)
-			}
+			require.False(t, aggregated != realFailure || types.IsUnsupportedProtocol(lastErr), "不能用本地协议错误覆盖真实上游失败: failure=%+v error=%v", aggregated, lastErr)
 		})
 	}
 	for _, fuzzy := range []bool{false, true} {
@@ -132,9 +128,7 @@ func TestUnsupportedProtocolContinuesMappedTargets(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if err := env.cfgManager.SetFuzzyModeEnabled(true); err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, env.cfgManager.SetFuzzyModeEnabled(true))
 			attempt.AllowModelFailover = true
 			attempt.Upstream.ModelMapping = map[string][]string{"test-model": {"bad-model", "native-model"}}
 			attempt.Upstream.ModelMappingChannels = map[string]map[string]string{"test-model": {"native-model": "native"}}
@@ -153,9 +147,7 @@ func TestUnsupportedProtocolContinuesMappedTargets(t *testing.T) {
 				return http.NewRequestWithContext(c.Request.Context(), http.MethodPost, up.BaseURL, nil)
 			}
 			result := attempt.TryWithModelMappingFailover()
-			if !result.Handled || result.SuccessKey != "native-key" || result.Health != channelHealthNeutral || builds != 2 {
-				t.Fatalf("应继续原生目标且源渠道健康中性: builds=%d result=%+v", builds, result)
-			}
+			require.False(t, !result.Handled || result.SuccessKey != "native-key" || result.Health != channelHealthNeutral || builds != 2, "应继续原生目标且源渠道健康中性: builds=%d result=%+v", builds, result)
 		})
 	}
 }
@@ -163,9 +155,7 @@ func TestUnsupportedProtocolContinuesMappedTargets(t *testing.T) {
 func newHealthAttemptEnv(t *testing.T) *healthAttemptEnv {
 	t.Helper()
 	cfgManager, err := config.NewConfigManager(filepath.Join(t.TempDir(), "config.json"))
-	if err != nil {
-		t.Fatalf("创建配置管理器失败: %v", err)
-	}
+	require.NoError(t, err, "创建配置管理器失败: %v", err)
 	t.Cleanup(func() { _ = cfgManager.Close() })
 
 	metricsManager := metrics.NewMetricsManager()
@@ -240,12 +230,8 @@ func TestUpstreamAttemptHealthSuccessAfterCandidateFailure(t *testing.T) {
 
 	result := newHealthAttempt(env, server.URL, []string{"key-a", "key-b"}).TryWithModelMappingFailover()
 
-	if !result.Handled || result.SuccessKey != "key-b" {
-		t.Fatalf("期望 key-b 成功，实际 Handled=%v SuccessKey=%q LastError=%v", result.Handled, result.SuccessKey, result.LastError)
-	}
-	if result.Health != channelHealthSuccess {
-		t.Fatalf("Health = %v, want channelHealthSuccess（最终成功，前面候选失败不影响）", result.Health)
-	}
+	require.Falsef(t, !result.Handled || result.SuccessKey != "key-b", "期望 key-b 成功，实际 Handled=%v SuccessKey=%q LastError=%v", result.Handled, result.SuccessKey, result.LastError)
+	require.False(t, result.Health != channelHealthSuccess, "Health = %v, want channelHealthSuccess（最终成功，前面候选失败不影响）", result.Health)
 }
 
 // 场景：可重试的真实故障耗尽渠道内候选 → channelHealthFailure。
@@ -259,12 +245,8 @@ func TestUpstreamAttemptHealthFailureWhenCandidatesExhausted(t *testing.T) {
 
 	result := newHealthAttempt(env, server.URL, []string{"key-a", "key-b"}).TryWithModelMappingFailover()
 
-	if result.Handled {
-		t.Fatalf("Handled = true, want false（可重试故障应交外层换渠道）")
-	}
-	if result.Health != channelHealthFailure {
-		t.Fatalf("Health = %v, want channelHealthFailure（真实故障耗尽候选）", result.Health)
-	}
+	require.False(t, result.Handled, "Handled = true, want false（可重试故障应交外层换渠道）")
+	require.False(t, result.Health != channelHealthFailure, "Health = %v, want channelHealthFailure（真实故障耗尽候选）", result.Health)
 }
 
 // 场景：不可重试的请求参数错误（413）→ 中性 + 返回该协议错误。
@@ -278,12 +260,8 @@ func TestUpstreamAttemptHealthNeutralOnNonRetryable4xx(t *testing.T) {
 
 	result := newHealthAttempt(env, server.URL, []string{"key-a"}).TryWithModelMappingFailover()
 
-	if !result.Handled {
-		t.Fatalf("Handled = false, want true（413 应写回客户端后结束）")
-	}
-	if result.Health != channelHealthNeutral {
-		t.Fatalf("Health = %v, want channelHealthNeutral（请求参数错误与渠道健康无关）", result.Health)
-	}
+	require.True(t, result.Handled, "Handled = false, want true（413 应写回客户端后结束）")
+	require.False(t, result.Health != channelHealthNeutral, "Health = %v, want channelHealthNeutral（请求参数错误与渠道健康无关）", result.Health)
 }
 
 // 场景：内容审核拒绝 → 中性（即使开启了跨渠道审核转移，也不计渠道失败）。
@@ -300,9 +278,7 @@ func TestUpstreamAttemptHealthNeutralOnContentPolicyRejection(t *testing.T) {
 	result := attempt.TryWithModelMappingFailover()
 
 	// 内容审核错误体被识别为不可重试；多渠道可用时换渠道（Handled=false）。
-	if result.Health != channelHealthNeutral {
-		t.Fatalf("Health = %v, want channelHealthNeutral（内容审核拒绝不计渠道故障）", result.Health)
-	}
+	require.False(t, result.Health != channelHealthNeutral, "Health = %v, want channelHealthNeutral（内容审核拒绝不计渠道故障）", result.Health)
 }
 
 // 场景：客户端明确取消 → 中性 + 立即停止。
@@ -352,12 +328,8 @@ func TestUpstreamAttemptHealthNeutralOnClientCancel(t *testing.T) {
 	}()
 	result := attempt.TryWithModelMappingFailover()
 
-	if !result.Handled {
-		t.Fatalf("Handled = false, want true（取消后应立即停止）")
-	}
-	if result.Health != channelHealthNeutral {
-		t.Fatalf("Health = %v, want channelHealthNeutral（客户端取消中性）", result.Health)
-	}
+	require.True(t, result.Handled, "Handled = false, want true（取消后应立即停止）")
+	require.False(t, result.Health != channelHealthNeutral, "Health = %v, want channelHealthNeutral（客户端取消中性）", result.Health)
 }
 
 // 场景：本地配置错误（渠道代理无效）→ 中性 + 显式错误。
@@ -370,12 +342,8 @@ func TestUpstreamAttemptHealthNeutralOnLocalConfigError(t *testing.T) {
 
 	result := attempt.TryWithModelMappingFailover()
 
-	if result.LastError == nil {
-		t.Fatalf("LastError = nil, want 显式本地配置错误")
-	}
-	if result.Health != channelHealthNeutral {
-		t.Fatalf("Health = %v, want channelHealthNeutral（本地错误不计上游故障）", result.Health)
-	}
+	require.False(t, result.LastError == nil, "LastError = nil, want 显式本地配置错误")
+	require.False(t, result.Health != channelHealthNeutral, "Health = %v, want channelHealthNeutral（本地错误不计上游故障）", result.Health)
 }
 
 func TestUpstreamAttempt_InvalidConversionOptionsAreNeutral(t *testing.T) {
@@ -389,9 +357,7 @@ func TestUpstreamAttempt_InvalidConversionOptionsAreNeutral(t *testing.T) {
 		return nil, conversion.ValidateConversionReasoning(options)
 	}
 	result := attempt.TryWithModelMappingFailover()
-	if builds != 1 || !result.Handled || result.Health != channelHealthNeutral || attempt.Context.Writer.Status() != http.StatusInternalServerError {
-		t.Fatalf("本地转换配置错误必须 500 中性终止且不能换 Key 重试: builds=%d result=%+v", builds, result)
-	}
+	require.False(t, builds != 1 || !result.Handled || result.Health != channelHealthNeutral || attempt.Context.Writer.Status() != http.StatusInternalServerError, "本地转换配置错误必须 500 中性终止且不能换 Key 重试: builds=%d result=%+v", builds, result)
 	for _, key := range attempt.Upstream.APIKeys {
 		if got := env.metricsManager.GetKeyMetrics(attempt.Upstream.BaseURL, key, 0); got != nil && got.FailureCount != 0 {
 			t.Fatalf("本地转换配置错误不能计入 Key 健康: %+v", got)
@@ -411,7 +377,5 @@ func TestUpstreamAttemptHealthNeutralOnModelCapacityExhausted(t *testing.T) {
 	result := newHealthAttempt(env, server.URL, []string{"key-a"}).TryWithModelMappingFailover()
 
 	// 容量错误按中性处理（同候选重试耗尽后 Key 排除，最终交外层）。
-	if result.Health != channelHealthNeutral {
-		t.Fatalf("Health = %v, want channelHealthNeutral（模型容量错误中性）", result.Health)
-	}
+	require.False(t, result.Health != channelHealthNeutral, "Health = %v, want channelHealthNeutral（模型容量错误中性）", result.Health)
 }

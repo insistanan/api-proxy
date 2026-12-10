@@ -16,11 +16,6 @@ defineProps<{
   label?: string
   accept?: string
   disabled?: boolean
-  density?: string
-  hideDetails?: boolean
-  variant?: string
-  prependIcon?: string
-  showSize?: boolean
 }>()
 const emit = defineEmits<{ 'update:modelValue': [value: File | null] }>()
 function change(event: Event) {

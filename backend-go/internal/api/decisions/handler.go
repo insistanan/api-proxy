@@ -2,115 +2,29 @@
 package decisions
 
 import (
-	"bytes"
-	"encoding/json"
-	"fmt"
-	"insistanan/api-proxy/internal/api/common"
-	"net/http"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/gin-gonic/gin"
 	"insistanan/api-proxy/internal/api/streams"
 	"insistanan/api-proxy/internal/infra/config"
-	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"insistanan/api-proxy/internal/orchestration/scheduler"
-	"insistanan/api-proxy/internal/protocol/codec"
-	"insistanan/api-proxy/internal/protocol/types"
 	"insistanan/api-proxy/internal/proxycore"
 )
+
+var nativeJSON = streams.NativeJSONSpec{
+	Kind:             scheduler.ChannelKindDecisions,
+	LogName:          "Decisions",
+	Path:             "/decisions",
+	ValidateUpstream: config.ValidateDecisionsUpstream,
+	ExtractPrompts:   extractDecisionPrompts,
+}
 
 // Handler Decisions API 代理处理器。
 // Decisions 是独立一等公民：只走 Decisions 渠道池，请求原样透传到 {baseUrl}/v1/decisions。
 // 不接入内容安全管道（不做敏感数据检测与脱敏），仅负责鉴权、模型映射、调度与故障转移。
-func Handler(
-	envCfg *config.EnvConfig,
-	cfgManager *config.ConfigManager,
-	channelScheduler *scheduler.ChannelScheduler,
-) gin.HandlerFunc {
-	spec := proxycore.ProtocolSpec{
-		Kind:    scheduler.ChannelKindDecisions,
-		LogName: "Decisions",
-		ParseRequest: func(c *proxycore.ProxyContext, body []byte) (string, bool, []string, bool) {
-			if len(body) == 0 {
-				c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid Decisions request body"})
-				return "", false, nil, false
-			}
-			var payload map[string]interface{}
-			if err := json.Unmarshal(body, &payload); err != nil {
-				c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid Decisions request body", "detail": err.Error()})
-				return "", false, nil, false
-			}
-			model, _ := payload["model"].(string)
-			if strings.TrimSpace(model) == "" {
-				c.JSON(http.StatusBadRequest, gin.H{"error": "model is required"})
-				return "", false, nil, false
-			}
-			return strings.TrimSpace(model), false, extractDecisionPrompts(payload), true
-		},
-		BuildUpstreamRequest: func(core *proxycore.ProxyContext, up *config.UpstreamConfig, apiKey string, body []byte) (*http.Request, error) {
-			return buildUpstreamRequest(core.Request, up, apiKey, body)
-		},
-		HandleSuccess: func(core *proxycore.ProxyContext, resp *http.Response, up *config.UpstreamConfig, apiKey string, body []byte, startTime time.Time) (*types.Usage, error) {
-			c := common.HTTPContext(core)
-			return handleSuccess(c, resp, envCfg, startTime, body)
-		},
-	}
-	return func(c *gin.Context) {
-		common.RunProxyRequest(c, envCfg, cfgManager, channelScheduler, spec)
-	}
-}
-
-func buildUpstreamRequest(incoming *http.Request, upstream *config.UpstreamConfig, apiKey string, originalBody []byte) (*http.Request, error) {
-	if err := config.ValidateDecisionsUpstream(upstream); err != nil {
-		return nil, err
-	}
-	bodyBytes, err := applyModelMapping(originalBody, upstream)
-	if err != nil {
-		return nil, err
-	}
-
-	url := upstreamreq.BuildUpstreamURL(upstream.GetEffectiveBaseURL(), "/v1", "/decisions", upstream.UseFullURL)
-	req, err := http.NewRequestWithContext(incoming.Context(), http.MethodPost, url, bytes.NewReader(bodyBytes))
-	if err != nil {
-		return nil, &config.ConfigError{Message: fmt.Sprintf("创建 Decisions 请求失败: %s", err)}
-	}
-
-	req.Header = upstreamreq.PrepareUpstreamHeadersFromHeader(incoming.Header, req.URL.Host)
-	req.Header.Set("Content-Type", "application/json")
-	upstreamreq.SetAuthenticationHeader(req.Header, apiKey)
-	return req, nil
-}
-
-func applyModelMapping(bodyBytes []byte, upstream *config.UpstreamConfig) ([]byte, error) {
-	var payload map[string]interface{}
-	decoder := json.NewDecoder(bytes.NewReader(bodyBytes))
-	decoder.UseNumber()
-	if err := decoder.Decode(&payload); err != nil {
-		return nil, &proxycore.RequestValidationError{Err: fmt.Errorf("解析 Decisions 请求体失败: %w", err)}
-	}
-	model, ok := payload["model"].(string)
-	if !ok || strings.TrimSpace(model) == "" {
-		return nil, &proxycore.RequestValidationError{Err: fmt.Errorf("model is required")}
-	}
-	if mapped := config.ResolveUpstreamModel(model, upstream); strings.TrimSpace(mapped) != "" {
-		payload["model"] = mapped
-	}
-	// 兼容旧版快捷测试：会话标识只供网关观测，不能作为决策适配器的扩展字段。
-	if metadata, ok := payload["metadata"].(map[string]interface{}); ok {
-		if purpose, _ := metadata["purpose"].(string); strings.EqualFold(strings.TrimSpace(purpose), "quick_test") {
-			for _, field := range []string{"user_id", "session_id", "thread_id"} {
-				delete(metadata, field)
-			}
-		}
-	}
-	upstreamreq.StripRoutingMetadata(payload)
-	bodyBytes, err := codec.MarshalJSONNoEscape(payload)
-	if err != nil {
-		return nil, &proxycore.RequestValidationError{Err: err}
-	}
-	return bodyBytes, nil
+func Handler(env *config.EnvConfig, cfg *config.ConfigManager, sch *scheduler.ChannelScheduler) gin.HandlerFunc {
+	return nativeJSON.Handler(env, cfg, sch)
 }
 
 // extractDecisionPrompts 把 state 与 questions 中的文本抽取为会话观测用的 prompt。
@@ -155,8 +69,4 @@ func collectStrings(value interface{}, out *[]string) {
 			collectStrings(typed[key], out)
 		}
 	}
-}
-
-func handleSuccess(c *gin.Context, resp *http.Response, envCfg *config.EnvConfig, startTime time.Time, originalBody []byte) (*types.Usage, error) {
-	return streams.ForwardJSONWithUsage(c, resp, envCfg, startTime, originalBody, "Decisions")
 }

@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestCollection_RedeemChecksLevelPointsResourcesAndIsIdempotent(t *testing.T) {
@@ -33,17 +35,9 @@ func TestCollection_RedeemChecksLevelPointsResourcesAndIsIdempotent(t *testing.T
 	if _, err := store.db.Exec(`INSERT INTO forest_resources VALUES('fixture',20,0,0)`); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.Redeem(ctx, "trail", now); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.Redeem(ctx, "trail", now); err != nil {
-		t.Fatalf("重复兑换应幂等: %v", err)
-	}
+	require.NoError(t, store.Redeem(ctx, "trail", now))
+	require.NoError(t, store.Redeem(ctx, "trail", now), "重复兑换应幂等")
 	world, err := store.World(ctx, now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if world.Balance != 85 || world.Resources.Wood != 12 {
-		t.Fatalf("兑换扣费或幂等不符: balance=%d resources=%+v", world.Balance, world.Resources)
-	}
+	require.NoError(t, err)
+	require.Falsef(t, world.Balance != 85 || world.Resources.Wood != 12, "兑换扣费或幂等不符: balance=%d resources=%+v", world.Balance, world.Resources)
 }

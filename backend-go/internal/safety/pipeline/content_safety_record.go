@@ -42,8 +42,8 @@ func (a *attachedHookPipeline) recordRestoreMiss(ctx context.Context, placeholde
 // recordSafetyMatches 写入 mask/audit 模式的内容安全事件。sourceText 是命中
 // 时的原始片段文本（掩码改写之前），hits 携带每个命中规则的原始字节偏移；
 // 凭据命中只落规则名，绝不把明文写入拦截记录。
-func recordSafetyMatches(ctx context.Context, metadata HookContext, recorder BlockedLogRecorder, blockType, mode string, segment SafetySegment, sourceText string, hits []safetyHit) error {
-	if len(hits) == 0 || mode == "" || mode == config.ContentSafetyModeBlock {
+func recordSafetyMatches[T detectedMatch](ctx context.Context, metadata HookContext, recorder BlockedLogRecorder, blockType, mode string, segment SafetySegment, sourceText string, matches []T) error {
+	if len(matches) == 0 || mode == "" || mode == config.ContentSafetyModeBlock {
 		return nil
 	}
 	if recorder == nil {
@@ -52,11 +52,12 @@ func recordSafetyMatches(ctx context.Context, metadata HookContext, recorder Blo
 		}
 		return nil
 	}
-	seen := make(map[string]struct{}, len(hits))
+	seen := make(map[string]struct{}, len(matches))
 	contentHash := sha256.Sum256([]byte(sourceText))
 	var safeContext string
 	contextPrepared := false
-	for _, hit := range hits {
+	for _, match := range matches {
+		hit := detectionHit(redactionMatch(match), blockType)
 		if _, exists := seen[hit.rule]; exists {
 			continue
 		}

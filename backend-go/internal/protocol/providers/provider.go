@@ -7,13 +7,14 @@ import (
 	"io"
 )
 
-// Provider 提供商接口
-type Provider interface {
-
-	// BuildRequest 以显式输入构造上游请求。
-	// HTTP 解析由接入层负责；
-	// 内部调用方（llmgate / vision）直接调用本方法，不伪造 HTTP 框架上下文。
+// RequestBuilder 以显式输入构造上游请求，HTTP 解析由调用方负责。
+type RequestBuilder interface {
 	BuildRequest(input RequestInput, upstream conversion.ConversionSource, apiKey string) (*RequestOutcome, error)
+}
+
+// Provider 构造 Messages 上游请求，并将回包转换为 Messages 协议。
+type Provider interface {
+	RequestBuilder
 
 	// ConvertToClaudeResponse 将提供商响应转换为 Claude 响应
 	ConvertToClaudeResponse(providerResp *types.ProviderResponse) (*types.ClaudeResponse, error)

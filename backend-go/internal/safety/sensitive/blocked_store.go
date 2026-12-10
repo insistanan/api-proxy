@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"sync"
 	"time"
 
 	"insistanan/api-proxy/internal/infra/utils"
@@ -134,31 +133,20 @@ type BlockedLogGroupPage struct {
 }
 
 // BlockedStore 使用独立 blocked_logs 表持久化内容安全事件。
-type BlockedStore struct {
-	db        *sql.DB
-	mu        sync.RWMutex
-	closed    bool
-	closeOnce sync.Once
-	ownsDB    bool
-}
+type BlockedStore struct{ auditDB }
 
 // NewBlockedStore 创建并初始化拦截记录存储。
 func NewBlockedStore(path string) (*BlockedStore, error) {
-	db, err := sqlitedb.Open(path)
-	if err != nil {
-		return nil, err
+	store, err := sqlitedb.OpenInitialized(path, NewBlockedStoreWithDB)
+	if err == nil {
+		store.ownsDB = true
 	}
-	store, err := NewBlockedStoreWithDB(db)
-	if err != nil {
-		return nil, errors.Join(err, db.Close())
-	}
-	store.ownsDB = true
-	return store, nil
+	return store, err
 }
 
 // NewBlockedStoreWithDB 借用共享连接，Close 不关闭底层数据库。
 func NewBlockedStoreWithDB(db *sql.DB) (*BlockedStore, error) {
-	store := &BlockedStore{db: db}
+	store := &BlockedStore{auditDB: auditDB{db: db}}
 	if err := store.initSchema(); err != nil {
 		return nil, err
 	}
@@ -181,19 +169,15 @@ func (s *BlockedStore) initSchema() error {
 		)`); err != nil {
 		return fmt.Errorf("初始化拦截记录表失败: %w", err)
 	}
-	if err := s.ensureColumn("blocked_logs", "conversation_id", "TEXT NOT NULL DEFAULT ''"); err != nil {
-		return fmt.Errorf("迁移拦截记录会话字段失败: %w", err)
+	if err := s.ensureTextFields("blocked_logs",
+		auditTextField{"conversation_id", "迁移拦截记录会话字段失败"},
+		auditTextField{"command", "迁移拦截记录命令字段失败"},
+		auditTextField{"ai_review_json", "迁移命令 AI 复核记录失败"},
+		auditTextField{"command_hash", "迁移命令授权身份失败"},
+	); err != nil {
+		return err
 	}
-	if err := s.ensureColumn("blocked_logs", "command", "TEXT NOT NULL DEFAULT ''"); err != nil {
-		return fmt.Errorf("迁移拦截记录命令字段失败: %w", err)
-	}
-	if err := s.ensureColumn("blocked_logs", "ai_review_json", "TEXT NOT NULL DEFAULT ''"); err != nil {
-		return fmt.Errorf("迁移命令 AI 复核记录失败: %w", err)
-	}
-	if err := s.ensureColumn("blocked_logs", "command_hash", "TEXT NOT NULL DEFAULT ''"); err != nil {
-		return fmt.Errorf("迁移命令授权身份失败: %w", err)
-	}
-	statements := []string{
+	return s.initStatements("初始化拦截记录表失败",
 		`CREATE INDEX IF NOT EXISTS idx_blocked_logs_timestamp ON blocked_logs(timestamp DESC, id DESC)`,
 		`CREATE INDEX IF NOT EXISTS idx_blocked_logs_type_timestamp ON blocked_logs(block_type, timestamp DESC, id DESC)`,
 		`CREATE INDEX IF NOT EXISTS idx_blocked_logs_api_timestamp ON blocked_logs(api_type, timestamp DESC, id DESC)`,
@@ -202,13 +186,7 @@ func (s *BlockedStore) initSchema() error {
 		`CREATE TRIGGER IF NOT EXISTS blocked_logs_capacity AFTER INSERT ON blocked_logs BEGIN
 			DELETE FROM blocked_logs WHERE id <= NEW.id - 100000;
 		END`,
-	}
-	for _, statement := range statements {
-		if _, err := s.db.Exec(statement); err != nil {
-			return fmt.Errorf("初始化拦截记录表失败: %w", err)
-		}
-	}
-	return nil
+	)
 }
 
 // Record 写入一条拦截记录并返回持久化后的数据。
@@ -323,35 +301,40 @@ func (s *BlockedStore) List(ctx context.Context, options BlockedLogListOptions) 
 	if err := s.ensureOpen(); err != nil {
 		return BlockedLogPage{}, err
 	}
+	return s.listEntries(ctx, options, "")
+}
+
+const blockedLogSelect = `SELECT id, timestamp, api_type, block_type, rule_name,
+	prompt_snippet, command, channel_name, model, request_id, conversation_id, created_at, ai_review_json, command_hash FROM blocked_logs`
+
+func (s *BlockedStore) listEntries(ctx context.Context, options BlockedLogListOptions, groupKey string) (BlockedLogPage, error) {
 	options, err := normalizeBlockedLogListOptions(options)
 	if err != nil {
 		return BlockedLogPage{}, err
 	}
 	where, args := blockedLogWhere(options)
+	label := "拦截记录"
+	if groupKey != "" {
+		label += "明细"
+		if where == "" {
+			where = " WHERE "
+		} else {
+			where += " AND "
+		}
+		where += blockedLogGroupKeySQL + " = ?"
+		args = append(args, groupKey)
+	}
 	var total int64
 	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM blocked_logs`+where, args...).Scan(&total); err != nil {
-		return BlockedLogPage{}, fmt.Errorf("统计拦截记录失败: %w", err)
+		return BlockedLogPage{}, fmt.Errorf("统计%s失败: %w", label, err)
 	}
 
-	queryArgs := append(append([]any(nil), args...), options.PageSize, (options.Page-1)*options.PageSize)
-	rows, err := s.db.QueryContext(ctx, `SELECT id, timestamp, api_type, block_type, rule_name,
-		prompt_snippet, command, channel_name, model, request_id, conversation_id, created_at, ai_review_json, command_hash
-		FROM blocked_logs`+where+` ORDER BY timestamp DESC, id DESC LIMIT ? OFFSET ?`, queryArgs...)
-	if err != nil {
-		return BlockedLogPage{}, fmt.Errorf("查询拦截记录失败: %w", err)
-	}
-	defer rows.Close()
-
+	args = append(args, options.PageSize, (options.Page-1)*options.PageSize)
 	logs := make([]BlockedLog, 0, options.PageSize)
-	for rows.Next() {
-		entry, err := scanBlockedLog(rows)
-		if err != nil {
-			return BlockedLogPage{}, err
-		}
+	if err := s.visitBlockedLogs(ctx, label, blockedLogSelect+where+` ORDER BY timestamp DESC, id DESC LIMIT ? OFFSET ?`, args, func(entry BlockedLog) {
 		logs = append(logs, entry)
-	}
-	if err := rows.Err(); err != nil {
-		return BlockedLogPage{}, fmt.Errorf("读取拦截记录失败: %w", err)
+	}); err != nil {
+		return BlockedLogPage{}, err
 	}
 	return BlockedLogPage{Logs: logs, Total: total, Page: options.Page, PageSize: options.PageSize}, nil
 }
@@ -467,45 +450,7 @@ func (s *BlockedStore) ListGroupEntries(ctx context.Context, options BlockedLogL
 	if !validBlockedLogGroupKey(groupKey) {
 		return BlockedLogPage{}, fmt.Errorf("%w: %q", ErrInvalidBlockedLogGroupKey, groupKey)
 	}
-	options, err := normalizeBlockedLogListOptions(options)
-	if err != nil {
-		return BlockedLogPage{}, err
-	}
-	where, args := blockedLogWhere(options)
-	if where == "" {
-		where = " WHERE "
-	} else {
-		where += " AND "
-	}
-	where += blockedLogGroupKeySQL + " = ?"
-	args = append(args, groupKey)
-
-	var total int64
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM blocked_logs`+where, args...).Scan(&total); err != nil {
-		return BlockedLogPage{}, fmt.Errorf("统计拦截记录明细失败: %w", err)
-	}
-
-	queryArgs := append(append([]any(nil), args...), options.PageSize, (options.Page-1)*options.PageSize)
-	rows, err := s.db.QueryContext(ctx, `SELECT id, timestamp, api_type, block_type, rule_name,
-		prompt_snippet, command, channel_name, model, request_id, conversation_id, created_at, ai_review_json, command_hash
-		FROM blocked_logs`+where+` ORDER BY timestamp DESC, id DESC LIMIT ? OFFSET ?`, queryArgs...)
-	if err != nil {
-		return BlockedLogPage{}, fmt.Errorf("查询拦截记录明细失败: %w", err)
-	}
-	defer rows.Close()
-
-	logs := make([]BlockedLog, 0, options.PageSize)
-	for rows.Next() {
-		entry, err := scanBlockedLog(rows)
-		if err != nil {
-			return BlockedLogPage{}, err
-		}
-		logs = append(logs, entry)
-	}
-	if err := rows.Err(); err != nil {
-		return BlockedLogPage{}, fmt.Errorf("读取拦截记录明细失败: %w", err)
-	}
-	return BlockedLogPage{Logs: logs, Total: total, Page: options.Page, PageSize: options.PageSize}, nil
+	return s.listEntries(ctx, options, groupKey)
 }
 
 // blockedLogsByIDs 按 ID 批量读取记录，返回 ID 到记录的映射。
@@ -516,25 +461,33 @@ func (s *BlockedStore) blockedLogsByIDs(ctx context.Context, ids []int64) (map[i
 		placeholders[index] = "?"
 		args[index] = id
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT id, timestamp, api_type, block_type, rule_name,
-		prompt_snippet, command, channel_name, model, request_id, conversation_id, created_at, ai_review_json, command_hash
-		FROM blocked_logs WHERE id IN (`+strings.Join(placeholders, ",")+`)`, args...)
+	result := make(map[int64]BlockedLog, len(ids))
+	err := s.visitBlockedLogs(ctx, "拦截记录代表记录", blockedLogSelect+` WHERE id IN (`+strings.Join(placeholders, ",")+`)`, args, func(entry BlockedLog) {
+		result[entry.ID] = entry
+	})
 	if err != nil {
-		return nil, fmt.Errorf("查询拦截记录代表记录失败: %w", err)
+		return nil, err
+	}
+	return result, nil
+}
+
+func (s *BlockedStore) visitBlockedLogs(ctx context.Context, label, query string, args []any, accept func(BlockedLog)) error {
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return fmt.Errorf("查询%s失败: %w", label, err)
 	}
 	defer rows.Close()
-	result := make(map[int64]BlockedLog, len(ids))
 	for rows.Next() {
 		entry, err := scanBlockedLog(rows)
 		if err != nil {
-			return nil, err
+			return err
 		}
-		result[entry.ID] = entry
+		accept(entry)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("读取拦截记录代表记录失败: %w", err)
+		return fmt.Errorf("读取%s失败: %w", label, err)
 	}
-	return result, nil
+	return nil
 }
 
 // Get 返回指定 ID 的拦截记录。
@@ -545,8 +498,7 @@ func (s *BlockedStore) Get(ctx context.Context, id int64) (BlockedLog, bool, err
 	if id <= 0 {
 		return BlockedLog{}, false, fmt.Errorf("拦截记录 ID 必须大于 0")
 	}
-	entry, err := scanBlockedLog(s.db.QueryRowContext(ctx, `SELECT id, timestamp, api_type, block_type, rule_name,
-		prompt_snippet, command, channel_name, model, request_id, conversation_id, created_at, ai_review_json, command_hash FROM blocked_logs WHERE id = ?`, id))
+	entry, err := scanBlockedLog(s.db.QueryRowContext(ctx, blockedLogSelect+` WHERE id = ?`, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return BlockedLog{}, false, nil
 	}
@@ -596,25 +548,11 @@ func (s *BlockedStore) Close() error {
 	if s == nil {
 		return nil
 	}
-	var closeErr error
-	s.closeOnce.Do(func() {
-		s.mu.Lock()
-		s.closed = true
-		if s.ownsDB {
-			closeErr = s.db.Close()
-		}
-		s.mu.Unlock()
-	})
-	return closeErr
+	return s.close()
 }
 
 func (s *BlockedStore) ensureOpen() error {
-	if s == nil || s.db == nil {
-		return ErrBlockedStoreClosed
-	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	if s.closed {
+	if s == nil || !s.isOpen() {
 		return ErrBlockedStoreClosed
 	}
 	return nil
@@ -740,11 +678,7 @@ func blockedLogWhere(options BlockedLogListOptions) (string, []any) {
 	return " WHERE " + strings.Join(conditions, " AND "), args
 }
 
-type blockedLogScanner interface {
-	Scan(...any) error
-}
-
-func scanBlockedLog(scanner blockedLogScanner) (BlockedLog, error) {
+func scanBlockedLog(scanner sqlitedb.Scanner) (BlockedLog, error) {
 	var entry BlockedLog
 	var timestamp string
 	var createdAt string
@@ -794,43 +728,6 @@ func validBlockedLogGroupKey(value string) bool {
 	default:
 		return false
 	}
-}
-
-func (s *BlockedStore) ensureColumn(tableName, columnName, declaration string) error {
-	return ensureSQLiteColumn(s.db, tableName, columnName, declaration)
-}
-
-func ensureSQLiteColumn(db *sql.DB, tableName, columnName, declaration string) error {
-	rows, err := db.Query("PRAGMA table_info(" + tableName + ")")
-	if err != nil {
-		return err
-	}
-	found := false
-	for rows.Next() {
-		var cid int
-		var name, dataType string
-		var notNull, primaryKey int
-		var defaultValue any
-		if err := rows.Scan(&cid, &name, &dataType, &notNull, &defaultValue, &primaryKey); err != nil {
-			_ = rows.Close()
-			return err
-		}
-		if name == columnName {
-			found = true
-		}
-	}
-	if err := rows.Err(); err != nil {
-		_ = rows.Close()
-		return err
-	}
-	if err := rows.Close(); err != nil {
-		return err
-	}
-	if found {
-		return nil
-	}
-	_, err = db.Exec("ALTER TABLE " + tableName + " ADD COLUMN " + columnName + " " + declaration)
-	return err
 }
 
 func truncatePromptSnippet(value string) string {

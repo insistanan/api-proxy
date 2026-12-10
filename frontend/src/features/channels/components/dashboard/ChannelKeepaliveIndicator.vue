@@ -1,8 +1,7 @@
 <template>
   <UiTooltip location="bottom" :open-delay="150" @update:open="handleOpenChange">
-    <template #activator="{ props: tooltipProps }">
+    <template #activator>
       <button
-        v-bind="tooltipProps"
         type="button"
         class="inline-flex size-7 shrink-0 items-center justify-center rounded-control focus-visible:outline-2 focus-visible:outline-ring"
         :class="paused ? 'text-muted-foreground/50 hover:bg-muted' : 'text-destructive hover:bg-destructive/10'"
@@ -62,7 +61,7 @@
 import { computed, onUnmounted, ref, watch } from 'vue'
 import UiIcon from '@/shared/ui/icon/Icon.vue'
 import UiTooltip from '@/shared/ui/overlay/Tooltip.vue'
-import { apiRequest } from '@/shared/services/http'
+import { useCacheKeepaliveStatus } from '@/features/channels/composables/useCacheKeepaliveStatus'
 import { formatDateTime } from '@/shared/utils/datetime'
 import { cacheKeepaliveStateLabels } from '@/features/channels/utils/cacheKeepalive'
 import type { CacheKeepaliveConfig, CacheKeepaliveStatus } from '@/types/channel'
@@ -70,12 +69,11 @@ import type { CacheKeepaliveConfig, CacheKeepaliveStatus } from '@/types/channel
 const props = defineProps<{ channelId: string; policy: CacheKeepaliveConfig; liveSessions?: number; paused: boolean; saving: boolean }>()
 const emit = defineEmits<{ toggle: [] }>()
 const liveSessions = computed(() => props.liveSessions ?? 0)
-const sessions = ref<CacheKeepaliveStatus[]>([])
+const status = useCacheKeepaliveStatus()
+const { loading, error } = status
+const sessions = computed(() => status.result.value?.sessions ?? [])
+const loaded = computed(() => status.result.value !== undefined)
 const visible = ref(false)
-const loading = ref(false)
-const loaded = ref(false)
-const error = ref('')
-let controller: AbortController | undefined
 let refreshTimer: ReturnType<typeof setTimeout> | undefined
 
 function nextHeartbeatText(session: CacheKeepaliveStatus): string {
@@ -90,9 +88,7 @@ function nextHeartbeatText(session: CacheKeepaliveStatus): string {
 function stopRefresh() {
   clearTimeout(refreshTimer)
   refreshTimer = undefined
-  controller?.abort()
-  controller = undefined
-  loading.value = false
+  status.cancel()
 }
 
 function handleOpenChange(open: boolean) {
@@ -103,41 +99,14 @@ function handleOpenChange(open: boolean) {
 
 async function refresh() {
   if (!visible.value || props.paused) return
-  if (document.hidden) {
-    refreshTimer = setTimeout(refresh, 10000)
-    return
-  }
-  const current = new AbortController()
-  controller = current
-  loading.value = true
-  error.value = ''
-  let timedOut = false
-  const timeout = setTimeout(() => { timedOut = true; current.abort() }, 15000)
-  try {
-    const result = await apiRequest<{ sessions: CacheKeepaliveStatus[] }>(
-      `/channels/${encodeURIComponent(props.channelId)}/cache-keepalive`, { signal: current.signal }
-    )
-    if (controller !== current) return
-    sessions.value = result.sessions
-    loaded.value = true
-  } catch (cause) {
-    if (controller !== current) return
-    error.value = timedOut ? '读取保活状态超时' : cause instanceof Error ? cause.message : '读取保活状态失败'
-  } finally {
-    clearTimeout(timeout)
-    if (controller === current) {
-      controller = undefined
-      loading.value = false
-      if (visible.value) refreshTimer = setTimeout(refresh, 10000)
-    }
+  if (document.hidden || await status.load(props.channelId, 15000)) {
+    if (visible.value) refreshTimer = setTimeout(refresh, 10000)
   }
 }
 
 watch(() => props.paused, () => {
   stopRefresh()
-  sessions.value = []
-  loaded.value = false
-  error.value = ''
+  status.reset()
   if (visible.value && !props.paused) void refresh()
 })
 

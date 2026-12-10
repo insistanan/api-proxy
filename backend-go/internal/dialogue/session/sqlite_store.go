@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -21,16 +20,11 @@ type sqliteStore struct {
 }
 
 func newSQLiteStore(path string) (*sqliteStore, error) {
-	db, err := sqlitedb.Open(path)
-	if err != nil {
-		return nil, err
+	store, err := sqlitedb.OpenInitialized(path, newSQLiteStoreWithDB)
+	if err == nil {
+		store.ownsDB = true
 	}
-	store, err := newSQLiteStoreWithDB(db)
-	if err != nil {
-		return nil, errors.Join(err, db.Close())
-	}
-	store.ownsDB = true
-	return store, nil
+	return store, err
 }
 
 func newSQLiteStoreWithDB(db *sql.DB) (*sqliteStore, error) {
@@ -63,7 +57,7 @@ func (s *sqliteStore) initSchema() error {
 	)`); err != nil {
 		return err
 	}
-	if err := s.ensureColumnVoid("response_sessions", "conversation_id", "TEXT NOT NULL DEFAULT ''"); err != nil {
+	if _, err := sqlitedb.EnsureColumn(context.Background(), s.db, "response_sessions", "conversation_id", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
 	}
 	if _, err := s.db.Exec(`CREATE TABLE IF NOT EXISTS response_session_mappings (
@@ -72,7 +66,7 @@ func (s *sqliteStore) initSchema() error {
 	)`); err != nil {
 		return err
 	}
-	if err := s.ensureColumnVoid("response_session_mappings", "upstream_identity", "TEXT NOT NULL DEFAULT ''"); err != nil {
+	if _, err := sqlitedb.EnsureColumn(context.Background(), s.db, "response_session_mappings", "upstream_identity", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
 	}
 	if _, err := s.db.Exec(`CREATE TABLE IF NOT EXISTS response_session_access (
@@ -87,19 +81,19 @@ func (s *sqliteStore) initSchema() error {
 	if _, err := s.db.Exec("CREATE INDEX IF NOT EXISTS idx_response_session_mappings_session_id ON response_session_mappings(session_id)"); err != nil {
 		return err
 	}
-	if err := s.ensureColumnVoid("response_sessions", "version", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+	if _, err := sqlitedb.EnsureColumn(context.Background(), s.db, "response_sessions", "version", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		return err
 	}
-	if err := s.ensureColumnVoid("response_session_mappings", "alias_key", "TEXT NOT NULL DEFAULT ''"); err != nil {
+	if _, err := sqlitedb.EnsureColumn(context.Background(), s.db, "response_session_mappings", "alias_key", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
 	}
-	if err := s.ensureColumnVoid("response_session_mappings", "boundary_json", "TEXT"); err != nil {
+	if _, err := sqlitedb.EnsureColumn(context.Background(), s.db, "response_session_mappings", "boundary_json", "TEXT"); err != nil {
 		return err
 	}
-	if err := s.ensureColumnVoid("response_sessions", "history_format", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+	if _, err := sqlitedb.EnsureColumn(context.Background(), s.db, "response_sessions", "history_format", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		return err
 	}
-	if err := s.ensureColumnVoid("response_sessions", "message_count", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+	if _, err := sqlitedb.EnsureColumn(context.Background(), s.db, "response_sessions", "message_count", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		return err
 	}
 	if _, err := s.db.Exec(`CREATE TABLE IF NOT EXISTS response_session_items (
@@ -115,35 +109,32 @@ func (s *sqliteStore) initSchema() error {
 
 func (s *sqliteStore) initPrefixSchema() error {
 	ctx := context.Background()
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer sqlitedb.Rollback(tx, "Session")
-	// 补列与回填一起提交，避免中断后把部分迁移误认为已经完成。
-	needsBackfill := false
-	for _, column := range []struct{ name, declaration string }{
-		{"parent_id", "TEXT NOT NULL DEFAULT ''"},
-		{"prefix_count", "INTEGER NOT NULL DEFAULT 0"},
-		{"head_hash", "TEXT NOT NULL DEFAULT ''"},
-		{"history_hash", "TEXT NOT NULL DEFAULT ''"},
-	} {
-		found, err := ensureColumn(tx, "response_sessions", column.name, column.declaration)
-		if err != nil {
-			return err
+	return sqlitedb.WithWriteTx(ctx, s.db, "Session", func(tx *sql.Tx) error {
+		// 补列与回填一起提交，避免中断后把部分迁移误认为已经完成。
+		needsBackfill := false
+		for _, column := range []struct{ name, declaration string }{
+			{"parent_id", "TEXT NOT NULL DEFAULT ''"},
+			{"prefix_count", "INTEGER NOT NULL DEFAULT 0"},
+			{"head_hash", "TEXT NOT NULL DEFAULT ''"},
+			{"history_hash", "TEXT NOT NULL DEFAULT ''"},
+		} {
+			found, err := sqlitedb.EnsureColumn(ctx, tx, "response_sessions", column.name, column.declaration)
+			if err != nil {
+				return err
+			}
+			needsBackfill = needsBackfill || !found
 		}
-		needsBackfill = needsBackfill || !found
-	}
-	if _, err := tx.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS idx_response_sessions_head ON response_sessions(conversation_id, head_hash, created_at);
+		if _, err := tx.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS idx_response_sessions_head ON response_sessions(conversation_id, head_hash, created_at);
 		CREATE INDEX IF NOT EXISTS idx_response_sessions_parent ON response_sessions(parent_id)`); err != nil {
-		return err
-	}
-	if needsBackfill {
-		if err := backfillHeadHashes(ctx, tx); err != nil {
 			return err
 		}
-	}
-	return tx.Commit()
+		if needsBackfill {
+			if err := backfillHeadHashes(ctx, tx); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // backfillHeadHashes 只为逐条格式的既有会话补首条目哈希；旧整份 JSON 行留给 3D 清理，
@@ -157,16 +148,10 @@ func backfillHeadHashes(ctx context.Context, tx *sql.Tx) error {
 		id    string
 		count int
 	}
-	var sessions []pending
-	for rows.Next() {
-		var current pending
-		if err := rows.Scan(&current.id, &current.count); err != nil {
-			rows.Close()
-			return err
-		}
-		sessions = append(sessions, current)
-	}
-	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+	sessions, err := sqlitedb.CollectRows(rows, []pending(nil), func(row sqlitedb.Scanner, current *pending) error {
+		return row.Scan(&current.id, &current.count)
+	})
+	if err != nil {
 		return err
 	}
 	for _, current := range sessions {
@@ -281,16 +266,7 @@ func (s *sqliteStore) create(ctx context.Context, session *Session, limit int, a
 			if err != nil {
 				return nil, err
 			}
-			for rows.Next() {
-				var id string
-				if err = rows.Scan(&id); err != nil {
-					rows.Close()
-					return nil, err
-				}
-				removed = append(removed, id)
-			}
-			err = errors.Join(rows.Err(), rows.Close())
-			if err != nil {
+			if removed, err = sqlitedb.CollectColumn(rows, removed); err != nil {
 				return nil, err
 			}
 			if len(removed) < count-limit {
@@ -386,16 +362,8 @@ func (s *sqliteStore) prune(ctx context.Context, cutoff time.Time, maxMessages, 
 	if err != nil {
 		return nil, err
 	}
-	var ids []string
-	for rows.Next() {
-		var id string
-		if err = rows.Scan(&id); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		ids = append(ids, id)
-	}
-	if err = errors.Join(rows.Err(), rows.Close()); err != nil {
+	ids, err := sqlitedb.CollectColumn(rows, []string(nil))
+	if err != nil {
 		return nil, err
 	}
 	if ids, err = deleteSessionIDs(ctx, tx, ids); err != nil {
@@ -405,27 +373,6 @@ func (s *sqliteStore) prune(ctx context.Context, cutoff time.Time, maxMessages, 
 		return nil, err
 	}
 	return ids, nil
-}
-
-// ensureColumn 返回列是否已存在；调用方据此判断是否需要一次性回填。
-func ensureColumn(db interface {
-	QueryRow(string, ...any) *sql.Row
-	Exec(string, ...any) (sql.Result, error)
-}, tableName, columnName, declaration string) (bool, error) {
-	var found bool
-	if err := db.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info(?) WHERE name=?)`, tableName, columnName).Scan(&found); err != nil {
-		return false, err
-	}
-	if found {
-		return true, nil
-	}
-	_, err := db.Exec("ALTER TABLE " + tableName + " ADD COLUMN " + columnName + " " + declaration)
-	return false, err
-}
-
-func (s *sqliteStore) ensureColumnVoid(tableName string, columnName string, declaration string) error {
-	_, err := ensureColumn(s.db, tableName, columnName, declaration)
-	return err
 }
 
 func (s *sqliteStore) close() error {

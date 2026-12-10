@@ -163,7 +163,18 @@ func TestResponsesRecoveryTracksEachItemAndContentPart(t *testing.T) {
 	events := state.processLine(`data: {"type":"response.completed","response":{"status":"completed","output":[{"id":"a","type":"message","role":"assistant","content":[{"type":"output_text","text":"A+"},{"type":"output_text","text":"B"}]},{"id":"b","type":"message","role":"assistant","content":[{"type":"output_text","text":"C"}]},{"id":"r1","type":"reasoning","summary":[{"type":"summary_text","text":"R1"}]},{"id":"r2","type":"reasoning","summary":[{"type":"summary_text","text":"R2"}]}]}}`)
 	require.False(t, state.failed, state.failedMessage)
 	require.Equal(t, "A+BC", state.assistantText.String())
-	require.Equal(t, "R1R2", state.reasoning.String())
+	var thinking strings.Builder
+	for _, line := range strings.Split(strings.Join(events, ""), "\n") {
+		if !strings.HasPrefix(line, "data: ") {
+			continue
+		}
+		var payload struct {
+			Delta struct{ Thinking string } `json:"delta"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(strings.TrimPrefix(line, "data: ")), &payload))
+		thinking.WriteString(payload.Delta.Thinking)
+	}
+	require.Equal(t, "R1R2", thinking.String())
 	require.Len(t, state.completedOutput, 4)
 	require.NotContains(t, strings.Join(events, ""), `"text":"A"`)
 }

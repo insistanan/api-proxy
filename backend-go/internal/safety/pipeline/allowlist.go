@@ -48,58 +48,26 @@ func allowlistSkipsWholeSegment(settings config.AllowlistConfig, text string) bo
 	return index.allows(text)
 }
 
-// filterAllowlistedCredentialMatches 丢弃原文与放行字面量精确相等的凭据命中。
-func filterAllowlistedCredentialMatches(matches []sensitive.CredentialMatch, source string, settings config.AllowlistConfig) []sensitive.CredentialMatch {
+// 自定义规则按检测器给出的原值过滤，内置规则按原文区间过滤；无效区间保留给后续校验。
+func filterAllowlistedMatches[T detectedMatch](matches []T, source string, settings config.AllowlistConfig, useOriginal bool) []T {
 	if !settings.Enabled || len(matches) == 0 {
 		return matches
 	}
 	index := buildAllowlistIndex(settings)
-	kept := make([]sensitive.CredentialMatch, 0, len(matches))
+	kept := make([]T, 0, len(matches))
 	for _, match := range matches {
-		if match.Start < 0 || match.End > len(source) {
+		span := redactionMatch(match)
+		value := span.Original
+		if !useOriginal {
+			if span.Start < 0 || span.End > len(source) {
+				kept = append(kept, match)
+				continue
+			}
+			value = source[span.Start:span.End]
+		}
+		if !index.allows(value) {
 			kept = append(kept, match)
-			continue
 		}
-		if index.allows(source[match.Start:match.End]) {
-			continue
-		}
-		kept = append(kept, match)
-	}
-	return kept
-}
-
-// filterAllowlistedInfoMatches 丢弃原文与放行字面量精确相等的个人信息命中。
-func filterAllowlistedInfoMatches(matches []sensitive.InfoMatch, source string, settings config.AllowlistConfig) []sensitive.InfoMatch {
-	if !settings.Enabled || len(matches) == 0 {
-		return matches
-	}
-	index := buildAllowlistIndex(settings)
-	kept := make([]sensitive.InfoMatch, 0, len(matches))
-	for _, match := range matches {
-		if match.Start < 0 || match.End > len(source) {
-			kept = append(kept, match)
-			continue
-		}
-		if index.allows(source[match.Start:match.End]) {
-			continue
-		}
-		kept = append(kept, match)
-	}
-	return kept
-}
-
-// filterAllowlistedCustomMatches 丢弃原文与放行字面量精确相等的自定义规则命中。
-func filterAllowlistedCustomMatches(matches []sensitive.CustomMatch, settings config.AllowlistConfig) []sensitive.CustomMatch {
-	if !settings.Enabled || len(matches) == 0 {
-		return matches
-	}
-	index := buildAllowlistIndex(settings)
-	kept := make([]sensitive.CustomMatch, 0, len(matches))
-	for _, match := range matches {
-		if index.allows(match.Original) {
-			continue
-		}
-		kept = append(kept, match)
 	}
 	return kept
 }
@@ -128,33 +96,4 @@ func recordAllowlistAllowed(ctx context.Context, metadata HookContext, recorder 
 		return err
 	}
 	return nil
-}
-
-// customRedactionMatches 把自定义规则命中转换为 Vault 掩码区间。
-func customRedactionMatches(matches []sensitive.CustomMatch) []sensitive.RedactionMatch {
-	result := make([]sensitive.RedactionMatch, 0, len(matches))
-	for _, match := range matches {
-		result = append(result, sensitive.RedactionMatch{
-			Type:     match.Type,
-			Rule:     match.Rule,
-			Original: match.Original,
-			Start:    match.Start,
-			End:      match.End,
-		})
-	}
-	return result
-}
-
-// customHits 把自定义规则命中转换为审计安全命中（不暴露原文）。
-func customHits(matches []sensitive.CustomMatch) []safetyHit {
-	hits := make([]safetyHit, 0, len(matches))
-	for _, match := range matches {
-		hits = append(hits, safetyHit{
-			rule:   match.Rule,
-			start:  match.Start,
-			end:    match.End,
-			reveal: "[自定义规则已脱敏:" + match.Rule + "]",
-		})
-	}
-	return hits
 }

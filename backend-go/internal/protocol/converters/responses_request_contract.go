@@ -31,10 +31,33 @@ func validateResponsesConversion(req *types.ResponsesRequest, sess *types.Sessio
 		if err != nil {
 			return contract.Invalid("Responses input 无效: %v", err)
 		}
+		req.Input = items
 	}
-	if sess != nil {
-		items = append(append([]types.ResponsesItem(nil), sess.Messages...), items...)
+	if err := validateResponsesItems(sessionResponseItems(sess), target); err != nil {
+		return err
 	}
+	if err := validateResponsesItems(items, target); err != nil {
+		return err
+	}
+	definitions, err := collectResponsesToolDefinitions(req.Tools, items, sessionResponseItems(sess))
+	if err != nil {
+		return contract.Invalid("Responses 工具定义无效: %v", err)
+	}
+	if err := validateToolIdentities(definitions, target); err != nil {
+		return err
+	}
+	choice, err := ResponsesToolChoiceToClaude(req.ToolChoice)
+	if err != nil {
+		return err
+	}
+	names := make(map[string]bool)
+	for name := range buildResponseToolContext(definitions, nil) {
+		names[name] = true
+	}
+	return contract.ToolChoice(choice, names)
+}
+
+func validateResponsesItems(items []types.ResponsesItem, target string) error {
 	for _, item := range items {
 		switch item.Type {
 		case "message", "text":
@@ -93,22 +116,7 @@ func validateResponsesConversion(req *types.ResponsesRequest, sess *types.Sessio
 			return contract.Unsupported("Responses → %s 不支持 item type %q", target, item.Type)
 		}
 	}
-	definitions, err := collectResponsesToolDefinitions(req.Tools, req.Input, sessionResponseItems(sess))
-	if err != nil {
-		return contract.Invalid("Responses 工具定义无效: %v", err)
-	}
-	if err := validateToolIdentities(definitions, target); err != nil {
-		return err
-	}
-	choice, err := ResponsesToolChoiceToClaude(req.ToolChoice)
-	if err != nil {
-		return err
-	}
-	names := make(map[string]bool)
-	for name := range buildResponseToolContext(definitions, nil) {
-		names[name] = true
-	}
-	return contract.ToolChoice(choice, names)
+	return nil
 }
 
 func extractResponsesSystem(items []types.ResponsesItem, instructions string) ([]types.ResponsesItem, string, error) {

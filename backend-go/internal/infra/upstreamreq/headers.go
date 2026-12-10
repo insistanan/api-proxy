@@ -84,23 +84,8 @@ func GetEffectiveDisguiseVersions() (effectiveClaude, effectiveCodex, effectiveA
 	disguiseMu.RLock()
 	defer disguiseMu.RUnlock()
 
-	effectiveClaude = customClaudeCodeVersion
-	if effectiveClaude == "" {
-		if disguiseAutoUpdate && latestNpmClaudeCodeVersion != "" {
-			effectiveClaude = latestNpmClaudeCodeVersion
-		} else {
-			effectiveClaude = defaultClaudeCodeDisguiseVersion
-		}
-	}
-
-	effectiveCodex = customCodexVersion
-	if effectiveCodex == "" {
-		if disguiseAutoUpdate && latestNpmCodexVersion != "" {
-			effectiveCodex = latestNpmCodexVersion
-		} else {
-			effectiveCodex = defaultCodexDisguiseVersion
-		}
-	}
+	effectiveClaude = effectiveNpmVersion(customClaudeCodeVersion, latestNpmClaudeCodeVersion, defaultClaudeCodeDisguiseVersion)
+	effectiveCodex = effectiveNpmVersion(customCodexVersion, latestNpmCodexVersion, defaultCodexDisguiseVersion)
 
 	effectiveAntigravity = customAntigravityVersion
 	if effectiveAntigravity == "" {
@@ -112,15 +97,20 @@ func GetEffectiveDisguiseVersions() (effectiveClaude, effectiveCodex, effectiveA
 		}
 	}
 
-	effectiveOpenCode = customOpenCodeVersion
-	if effectiveOpenCode == "" {
-		effectiveOpenCode = defaultOpenCodeDisguiseVersion
-		if disguiseAutoUpdate && latestNpmOpenCodeVersion != "" {
-			effectiveOpenCode = latestNpmOpenCodeVersion
-		}
-	}
+	effectiveOpenCode = effectiveNpmVersion(customOpenCodeVersion, latestNpmOpenCodeVersion, defaultOpenCodeDisguiseVersion)
 
 	return effectiveClaude, effectiveCodex, effectiveAntigravity, effectiveOpenCode, latestNpmClaudeCodeVersion, latestNpmCodexVersion, latestReleaseAntigravityVersion, latestNpmOpenCodeVersion
+}
+
+// 调用方持有 disguiseMu，确保自定义版本、远程版本与开关来自同一快照。
+func effectiveNpmVersion(custom, latest, builtin string) string {
+	if custom != "" {
+		return custom
+	}
+	if disguiseAutoUpdate && latest != "" {
+		return latest
+	}
+	return builtin
 }
 
 // versionNewer 判断点分版本号 a 是否严格大于 b；非法格式视为不更新。
@@ -205,23 +195,14 @@ func PrepareUpstreamHeadersFromHeader(source http.Header, targetHost string) htt
 	// 设置正确的Host头部
 	headers.Set("Host", targetHost)
 
-	// 移除代理相关头部
-	headers.Del("x-proxy-key")
-	headers.Del("X-Forwarded-Host")
-	headers.Del("X-Forwarded-Proto")
-
-	// 移除所有可能泄露客户端真实 IP 的头部，确保上游只能看到代理服务器的 IP
-	headers.Del("X-Forwarded-For")
-	headers.Del("X-Real-IP")
-	headers.Del("X-Forwarded")
-	headers.Del("Forwarded")
-	headers.Del("CF-Connecting-IP")
-	headers.Del("True-Client-IP")
-	headers.Del("X-Client-IP")
-
-	// 移除 Accept-Encoding，让 Go 的 http.Client 自动处理 gzip 压缩/解压缩
-	// 这样可以避免在原始请求包含 Accept-Encoding 时 Go 不自动解压缩的问题
-	headers.Del("Accept-Encoding")
+	// 去除代理控制信息、客户端来源及显式压缩协商，让 Go 接管 gzip 解压。
+	for _, name := range []string{
+		"x-proxy-key", "X-Forwarded-Host", "X-Forwarded-Proto",
+		"X-Forwarded-For", "X-Real-IP", "X-Forwarded", "Forwarded",
+		"CF-Connecting-IP", "True-Client-IP", "X-Client-IP", "Accept-Encoding",
+	} {
+		headers.Del(name)
+	}
 
 	return headers
 }
@@ -255,18 +236,6 @@ func SetGeminiAuthenticationHeader(headers http.Header, apiKey string) {
 	headers.Del("authorization")
 	headers.Del("x-api-key")
 	headers.Set("x-goog-api-key", apiKey)
-}
-
-// EnsureCompatibleUserAgent 确保兼容的User-Agent（仅在必要时设置）
-func EnsureCompatibleUserAgent(headers http.Header, serviceType string) {
-	userAgent := headers.Get("User-Agent")
-
-	// 仅在Claude服务类型且用户未设置或设置不正确时才修改
-	if serviceType == "claude" {
-		if userAgent == "" || !strings.HasPrefix(strings.ToLower(userAgent), "claude-cli") {
-			headers.Set("User-Agent", "claude-cli/2.0.34 (external, cli)")
-		}
-	}
 }
 
 // StripEntityHeadersForRebuiltBody 移除在解压或重建响应体后会失真的实体头部。
@@ -371,14 +340,6 @@ func ApplyClaudeCodeDisguise(headers http.Header, stream bool) {
 	isClaudeCodeClient := isClaudeCodeUserAgent(headers.Get("User-Agent"))
 	if !isClaudeCodeClient {
 		headers.Set("User-Agent", "claude-cli/"+claudeCodeDisguiseVersion()+" (external, cli)")
-		headers.Set("X-Stainless-Lang", "js")
-		headers.Set("X-Stainless-Package-Version", claudeDisguiseSDKPackageVersion)
-		headers.Set("X-Stainless-Runtime", "node")
-		headers.Set("X-Stainless-Runtime-Version", claudeDisguiseSDKRuntimeVersion)
-		headers.Set("X-Stainless-Os", stainlessOS())
-		headers.Set("X-Stainless-Arch", stainlessArch())
-		headers.Set("X-Stainless-Retry-Count", "0")
-		headers.Set("X-Stainless-Timeout", "600")
 	}
 
 	// X-App 和 Beta 集合是严格 Claude Code 网关识别客户端的必要信号。
@@ -391,33 +352,20 @@ func ApplyClaudeCodeDisguise(headers http.Header, stream bool) {
 		headers.Set("X-Claude-Code-Session-Id", fallbackDisguiseSessionID)
 	}
 
-	// 真实 Claude Code 请求可能缺少部分可选字段，仅补缺失值。
-	if headers.Get("X-App") == "" {
-		headers.Set("X-App", "cli")
-	}
-	if headers.Get("X-Stainless-Lang") == "" {
-		headers.Set("X-Stainless-Lang", "js")
-	}
-	if headers.Get("X-Stainless-Package-Version") == "" {
-		headers.Set("X-Stainless-Package-Version", claudeDisguiseSDKPackageVersion)
-	}
-	if headers.Get("X-Stainless-Runtime") == "" {
-		headers.Set("X-Stainless-Runtime", "node")
-	}
-	if headers.Get("X-Stainless-Runtime-Version") == "" {
-		headers.Set("X-Stainless-Runtime-Version", claudeDisguiseSDKRuntimeVersion)
-	}
-	if headers.Get("X-Stainless-Os") == "" {
-		headers.Set("X-Stainless-Os", stainlessOS())
-	}
-	if headers.Get("X-Stainless-Arch") == "" {
-		headers.Set("X-Stainless-Arch", stainlessArch())
-	}
-	if headers.Get("X-Stainless-Retry-Count") == "" {
-		headers.Set("X-Stainless-Retry-Count", "0")
-	}
-	if headers.Get("X-Stainless-Timeout") == "" {
-		headers.Set("X-Stainless-Timeout", "600")
+	// 真实 Claude Code 只补缺失字段；其他客户端覆盖 SDK 身份，避免残留冲突指纹。
+	for _, header := range []struct{ name, value string }{
+		{"X-Stainless-Lang", "js"},
+		{"X-Stainless-Package-Version", claudeDisguiseSDKPackageVersion},
+		{"X-Stainless-Runtime", "node"},
+		{"X-Stainless-Runtime-Version", claudeDisguiseSDKRuntimeVersion},
+		{"X-Stainless-Os", stainlessOS()},
+		{"X-Stainless-Arch", stainlessArch()},
+		{"X-Stainless-Retry-Count", "0"},
+		{"X-Stainless-Timeout", "600"},
+	} {
+		if !isClaudeCodeClient || headers.Get(header.name) == "" {
+			headers.Set(header.name, header.value)
+		}
 	}
 
 	// anthropic-version: API 版本
@@ -425,11 +373,7 @@ func ApplyClaudeCodeDisguise(headers http.Header, stream bool) {
 		headers.Set("anthropic-version", "2023-06-01")
 	}
 	if headers.Get("Accept") == "" {
-		if stream {
-			headers.Set("Accept", "text/event-stream")
-		} else {
-			headers.Set("Accept", "application/json")
-		}
+		headers.Set("Accept", acceptHeaderForStream(stream))
 	}
 }
 

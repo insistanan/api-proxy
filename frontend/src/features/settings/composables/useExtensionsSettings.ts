@@ -2,7 +2,7 @@ import { computed, ref, watch, type Ref } from 'vue'
 import { settingsApi } from '@/api/settings'
 import type { ExtensionsGitStatus, ExtensionsGitSyncResponse } from '@/types'
 import type { SettingsNotice as Notice, SettingsSection } from '@/features/settings/composables/types'
-import { reportSettingsSaveError, requireSavedSection } from '@/features/settings/composables/reportSettingsSaveError'
+import { settingsSaver, updateSettingsSection } from '@/features/settings/composables/reportSettingsSaveError'
 
 type GitAction = 'init' | 'clone' | 'pull' | 'push'
 
@@ -101,33 +101,21 @@ export function useExtensionsSettings(saving: Ref<boolean>, reloadRequired: Ref<
     skillsRepoUrl.value = url
   }
 
-  const saveExtensionsSettings = async () => {
-    if (saving.value || reloadRequired.value) return
-    extensionsNotice.value = null
-    saving.value = true
+  const saveExtensionsSettings = settingsSaver(saving, reloadRequired, extensionsNotice)(async () => {
     const dirChanged = skillsDir.value.trim() !== savedSkillsDir.value
-    try {
-      const { valid } = await extensionsFormRef.value.validate()
-      if (!valid) return
-      const settings = await settingsApi.updateSettings({
-        extensions: {
-          skillsDir: skillsDir.value.trim(),
-          skillsRepoUrl: skillsRepoUrl.value.trim()
-        }
-      })
-      const saved = requireSavedSection(settings.extensions, '扩展')
-      applySaved(saved.skillsDir, saved.skillsRepoUrl)
-      extensionsNotice.value = {
-        type: 'success',
-        message: dirChanged ? '扩展目录已迁移并保存' : '扩展与同步设置已保存'
-      }
-      await loadGitStatus()
-    } catch (error) {
-      extensionsNotice.value = reportSettingsSaveError(error, reloadRequired)
-    } finally {
-      saving.value = false
+    const { valid } = await extensionsFormRef.value.validate()
+    if (!valid) return
+    const saved = await updateSettingsSection('extensions', {
+      skillsDir: skillsDir.value.trim(),
+      skillsRepoUrl: skillsRepoUrl.value.trim()
+    }, '扩展')
+    applySaved(saved.skillsDir, saved.skillsRepoUrl)
+    extensionsNotice.value = {
+      type: 'success',
+      message: dirChanged ? '扩展目录已迁移并保存' : '扩展与同步设置已保存'
     }
-  }
+    await loadGitStatus()
+  })
 
   const runGitAction = async (
     action: GitAction,

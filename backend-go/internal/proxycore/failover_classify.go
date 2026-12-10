@@ -167,92 +167,51 @@ func classifyByErrorMessage(bodyBytes []byte, apiType string) (bool, bool) {
 }
 
 func classifyMessage(msg string) (bool, bool) {
-	msgLower := strings.ToLower(msg)
-
-	// 配额/余额相关关键词 (failover + quota)
-	quotaKeywords := []string{
+	text := strings.ToLower(msg)
+	if containsKeyword(text,
 		"insufficient", "quota", "credit", "balance",
 		"rate limit", "limit exceeded", "exceeded",
 		"billing", "payment", "subscription",
 		"积分不足", "余额不足", "请求数限制", "额度", "预扣费",
+	) {
+		return true, true
 	}
-	for _, keyword := range quotaKeywords {
-		if strings.Contains(msgLower, keyword) {
-			return true, true
-		}
-	}
-
-	// 认证/授权相关关键词 (failover + 非 quota)
-	authKeywords := []string{
+	return containsKeyword(text,
 		"invalid", "unauthorized", "authentication",
 		"api key", "apikey", "token", "expired",
 		"permission", "forbidden", "denied",
 		"密钥无效", "认证失败", "权限不足",
-	}
-	for _, keyword := range authKeywords {
-		if strings.Contains(msgLower, keyword) {
-			return true, false
-		}
-	}
-
-	// 模型容量错误措辞由 upstreamreq 单点维护，避免此处与响应体分类各写一份后漂移。
-	if upstreamreq.IsUpstreamModelCapacityMessage(msg) {
-		return true, false
-	}
-
-	// 临时错误关键词 (failover + 非 quota)
-	transientKeywords := []string{
+	) || upstreamreq.IsUpstreamModelCapacityMessage(msg) || containsKeyword(text,
 		"timeout", "timed out", "temporarily",
 		"overloaded", "unavailable", "retry",
 		"server error", "internal error",
 		"超时", "暂时", "重试",
-	}
-	for _, keyword := range transientKeywords {
-		if strings.Contains(msgLower, keyword) {
-			return true, false
-		}
-	}
-
-	return false, false
+	), false
 }
 
 func classifyErrorType(errType string) (bool, bool) {
-	typeLower := strings.ToLower(errType)
-
-	// 配额相关的错误类型 (failover + quota)
-	quotaTypes := []string{
+	text := strings.ToLower(errType)
+	if containsKeyword(text,
 		"over_quota", "quota_exceeded", "rate_limit",
 		"billing", "insufficient", "payment",
+	) {
+		return true, true
 	}
-	for _, t := range quotaTypes {
-		if strings.Contains(typeLower, t) {
-			return true, true
-		}
-	}
-
-	// 认证相关的错误类型 (failover + 非 quota)
-	authTypes := []string{
+	return containsKeyword(text,
 		"authentication", "authorization", "permission",
 		"invalid_api_key", "invalid_token", "expired",
-	}
-	for _, t := range authTypes {
-		if strings.Contains(typeLower, t) {
-			return true, false
-		}
-	}
-
-	// 服务端错误类型 (failover + 非 quota)
-	serverTypes := []string{
 		"server_error", "internal_error", "service_unavailable",
 		"timeout", "overloaded",
-	}
-	for _, t := range serverTypes {
-		if strings.Contains(typeLower, t) {
-			return true, false
+	), false
+}
+
+func containsKeyword(text string, keywords ...string) bool {
+	for _, keyword := range keywords {
+		if strings.Contains(text, keyword) {
+			return true
 		}
 	}
-
-	return false, false
+	return false
 }
 
 func getMapKeys(m map[string]interface{}) []string {

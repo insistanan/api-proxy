@@ -6,26 +6,56 @@ import (
 	"io"
 )
 
-// streamPump 聚合各 provider 流式实现共有的脚手架：事件/错误双通道、
-// 带断连中止的 send/fail、上游 SSE scanner 构造。四个协议的
-// HandleStreamResponseCtx 共用此骨架，协议差异（事件合成、收尾动作）
-// 留在各自的循环体内。
-//
-// 约定：pump goroutine 必须 defer close 双通道。消费方
-// （api/streams/messages.ProcessStreamEvents）对 errChan 关闭有专门分支；
-// close 不清除已缓冲的错误，fail 先入队的错误仍会被消费。
 type streamPump struct {
 	ctx       context.Context
 	eventChan chan string
 	errChan   chan error
 }
 
-func newStreamPump(ctx context.Context) *streamPump {
-	return &streamPump{
-		ctx:       ctx,
-		eventChan: make(chan string, 16),
-		errChan:   make(chan error, 1),
+// startStream owns the channels and binds the upstream body to client cancellation.
+func startStream(ctx context.Context, body io.ReadCloser, run func(*streamPump, *codec.SSEEventReader)) (<-chan string, <-chan error, error) {
+	p := &streamPump{ctx: ctx, eventChan: make(chan string, 16), errChan: make(chan error, 1)}
+	go func() {
+		defer close(p.eventChan)
+		defer close(p.errChan)
+		defer codec.BindStreamBody(ctx, body)()
+		run(p, codec.NewSSEEventReader(ctx, body))
+	}()
+	return p.eventChan, p.errChan, nil
+}
+
+type streamStep uint8
+
+const (
+	streamNext   streamStep = iota
+	streamFinish            // wind down the protocol, checking the reason the read stopped
+	streamDone              // already delivered the terminal event, or aborted
+)
+
+func (p *streamPump) read(scanner *codec.SSEEventReader, step func(codec.SSEEvent, string) streamStep) bool {
+	for scanner.Scan() {
+		line, err := scanner.DataLine()
+		if err != nil {
+			p.fail(err)
+			return false
+		}
+		switch step(scanner.Event(), line) {
+		case streamDone:
+			return false
+		case streamFinish:
+			return true
+		}
 	}
+	return true
+}
+
+func (p *streamPump) sendAll(events []string) bool {
+	for _, event := range events {
+		if !p.send(event) {
+			return false
+		}
+	}
+	return true
 }
 
 // send 向 eventChan 发送一个事件；客户端断连（ctx 取消）时返回 false，调用方应立即退出。
@@ -47,11 +77,6 @@ func (p *streamPump) fail(err error) {
 	case p.errChan <- err:
 	case <-p.ctx.Done():
 	}
-}
-
-// newScanner 共用完整 SSE 事件读取器，大小由实际事件决定。
-func (p *streamPump) newScanner(body io.Reader) *codec.SSEEventReader {
-	return codec.NewSSEEventReader(p.ctx, body)
 }
 
 // finishRead 验证协议完成状态；取消不伪造成功，也不记录上游故障。

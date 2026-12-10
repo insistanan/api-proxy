@@ -71,7 +71,7 @@
       </main>
     </div>
     <InsightsSettingsDialog v-model="settingsOpen" scope="materials" @changed="store.loadStatus()" @cleared="cleared" />
-    <ConfirmDialog :model-value="pending !== null" :title="pending?.title" :message="pending?.message ?? ''" :confirm-text="pending?.confirmText" :confirm-color="pending?.confirmColor" @update:model-value="cancelConfirm" @confirm="acceptConfirm" />
+    <ConfirmDialog v-bind="confirmDialog" />
   </section>
 </template>
 <script setup lang="ts">
@@ -116,7 +116,7 @@ const filtered = ref(false)
 const actionError = ref('')
 const mode = ref<'report' | 'inputs'>('report')
 const clearing = ref(false)
-const { pending, askConfirm, acceptConfirm, cancelConfirm } = useConfirm()
+const { pending, askConfirm, dialog: confirmDialog } = useConfirm()
 const { showToast } = useToast()
 
 const selected = computed(() => typeof route.query.session === 'string' ? route.query.session : '')

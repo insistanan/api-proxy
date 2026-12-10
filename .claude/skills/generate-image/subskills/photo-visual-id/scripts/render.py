@@ -27,6 +27,8 @@ import pv_draw as D  # noqa: E402
 import pv_layout  # noqa: E402
 import pv_modules as M  # noqa: E402
 from pv_draw import QC  # noqa: E402
+from board_previews import save_board  # noqa: E402
+from board_validation import DataError, box as _box, items as _items, number as _num, text as _text  # noqa: E402
 
 for _s in (sys.stdout, sys.stderr):
     try:
@@ -37,45 +39,10 @@ for _s in (sys.stdout, sys.stderr):
 GUIDE_TYPES = ("thirds", "golden", "diagonal", "line", "curve", "rect", "circle", "focus", "point", "axis")
 
 
-class DataError(Exception):
-    """analysis.json 内容有误。"""
-
-
-def _num(v, where):
-    try:
-        return float(v)
-    except (TypeError, ValueError):
-        raise DataError("%s 应为数字，实际是 %r" % (where, v))
-
-
 def _pt(v, where):
     if not (isinstance(v, (list, tuple)) and len(v) == 2):
         raise DataError("%s 应为 [x, y] 两个百分数，实际是 %r" % (where, v))
     return [_num(v[0], where + "[0]"), _num(v[1], where + "[1]")]
-
-
-def _box(v, where):
-    if not (isinstance(v, (list, tuple)) and len(v) == 4):
-        raise DataError("%s 应为 [x0, y0, x1, y1] 四个百分数，实际是 %r" % (where, v))
-    return [_num(x, where) for x in v]
-
-
-def _text(v, where, required=True):
-    if v is None:
-        if required:
-            raise DataError("缺少 %s" % where)
-        return ""
-    if not isinstance(v, str):
-        raise DataError("%s 应为字符串" % where)
-    return v.strip()
-
-
-def _items(v, where):
-    if v is None:
-        return []
-    if not isinstance(v, list):
-        raise DataError("%s 应为列表" % where)
-    return v
 
 
 def normalize(data):
@@ -290,25 +257,14 @@ def render(analysis_path, out_path=None, width=D.W, crop=None):
     M.draw_footer(b, info)
 
     hero = rects["hero"]
-    board = b.compose()
-    if width != D.W:
-        board = board.resize((width, round(width * D.H / D.W)), Image.LANCZOS)
-
     out_path = Path(out_path) if out_path else original.with_name(original.stem + "_视觉分析板.png")
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    board.save(out_path, compress_level=5)
+    board, preview, zoom_out = save_board(b.compose(), out_path, work, width, (1920, 1080), crop, zoom=2)
     scale = board.width / D.W
-    board.resize((1920, 1080), Image.LANCZOS).save(work / "preview.jpg", quality=90)
-    zoom_out = None
-    if crop:
-        x, y, w_, h_ = (int(round(float(v) * board.width / 1920)) for v in crop.split(","))
-        zoom_out = work / "zoom.png"
-        board.crop((x, y, x + w_, y + h_)).resize((w_ * 2, h_ * 2), Image.LANCZOS).save(zoom_out)
     qc_hero = work / "qc_hero.png"
     board.crop((int(hero.x * scale), int(hero.y * scale), int(hero.x1 * scale), int(hero.y1 * scale))).save(qc_hero)
 
     report = {"board": str(out_path), "size": list(board.size), "layout": rects["mode"],
-              "preview": str(work / "preview.jpg"), "qc_hero": str(qc_hero), "zoom": str(zoom_out) if zoom_out else None,
+              "preview": str(preview), "qc_hero": str(qc_hero), "zoom": str(zoom_out) if zoom_out else None,
               "palette": [{"name": s["name"], "hex": s["hex"], "source": s["source"], "desc": s["desc"]} for s in swatches],
               "notes": qc.notes, "warnings": qc.warnings}
     return report

@@ -353,14 +353,6 @@ func (s *StreamCmdScanner) Flush() (*CommandMatch, bool) {
 	return s.nextMatch()
 }
 
-// BufferedBytes 返回尚未完成代码块的暂存大小。
-func (s *StreamCmdScanner) BufferedBytes() int {
-	if s == nil {
-		return 0
-	}
-	return s.buffer.Len() + len(s.pending)
-}
-
 func (s *StreamCmdScanner) appendCode(fragment string, final bool) {
 	s.buffer.WriteString(fragment)
 	s.window = s.buffer.String()

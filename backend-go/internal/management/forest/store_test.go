@@ -9,6 +9,9 @@ import (
 
 	"insistanan/api-proxy/internal/protocol/tokenusage"
 	"insistanan/api-proxy/internal/storage/sqlitedb"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 type testUsage struct {
@@ -27,13 +30,9 @@ func TestGrowth_ConsumerDrainsBacklogWithoutWaitingBetweenFullBatches(t *testing
 		usage.credits = append(usage.credits, tokenusage.Credit{Cursor: int64(i), Tokens: 1, At: now.UnixMilli()})
 	}
 	store := openTestForest(t, filepath.Join(t.TempDir(), "forest.db"), usage)
-	if err := store.runTick(ctx, now); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, store.runTick(ctx, now))
 	state, err := readGrowth(ctx, store.db)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	if state.cursor != int64(len(usage.credits)) || store.syncPending.Load() {
 		t.Fatalf("单次追赶未连续消费满批积压: cursor=%d want=%d pending=%v", state.cursor, len(usage.credits), store.syncPending.Load())
 	}
@@ -44,32 +43,18 @@ func TestGrowth_UnavailableBaselineKeepsExistingTargets(t *testing.T) {
 	now := time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)
 	usage := &testUsage{available: true, baseline: 2400000}
 	store := openTestForest(t, filepath.Join(t.TempDir(), "forest.db"), usage)
-	if err := store.advance(ctx, now); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, store.advance(ctx, now))
 	usage.available, usage.baseline = false, 0
 	usage.credits = []tokenusage.Credit{{Cursor: 1, Tokens: 20000, At: now.AddDate(0, 0, 8).UnixMilli()}}
-	if err := store.advance(ctx, now.AddDate(0, 0, 8)); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, store.advance(ctx, now.AddDate(0, 0, 8)))
 	state, err := readGrowth(ctx, store.db)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if state.baseline != 2400000 || state.baselineAt != now.UnixMilli() || state.seedGoal != 250000 || state.cursor != 1 {
-		t.Fatalf("基准不可用时应保留原基准并继续结算: %+v", state)
-	}
+	require.NoError(t, err)
+	require.False(t, state.baseline != 2400000 || state.baselineAt != now.UnixMilli() || state.seedGoal != 250000 || state.cursor != 1, "基准不可用时应保留原基准并继续结算: %+v", state)
 	usage.available = true
-	if err := store.advance(ctx, now.AddDate(0, 0, 8)); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, store.advance(ctx, now.AddDate(0, 0, 8)))
 	state, err = readGrowth(ctx, store.db)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if state.baseline != 0 || state.seedGoal != 250000 {
-		t.Fatalf("确认历史不足后应清除基准并保留进行中的目标: %+v", state)
-	}
+	require.NoError(t, err)
+	require.False(t, state.baseline != 0 || state.seedGoal != 250000, "确认历史不足后应清除基准并保留进行中的目标: %+v", state)
 }
 
 func (s testUsage) Credits(_ context.Context, after int64) ([]tokenusage.Credit, error) {
@@ -122,17 +107,11 @@ func (s testUsage) GrowthBaseline(context.Context, time.Time) (int64, bool, erro
 func openTestForest(t *testing.T, path string, usage UsageSource) *Store {
 	t.Helper()
 	db, err := sqlitedb.Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	t.Cleanup(func() {
-		if err := db.Close(); err != nil {
-			t.Error(err)
-		}
+		assert.NoError(t, db.Close())
 	})
-	if err := upgradeForest(context.Background(), db); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, upgradeForest(context.Background(), db))
 	return &Store{db: db, usage: usage}
 }
 
@@ -142,51 +121,31 @@ func TestGrowth_CommitSurvivesReplayAndKeepsCoordinates(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "forest.db")
 	usage := &testUsage{credits: []tokenusage.Credit{{Cursor: 9, Tokens: 20000, At: now.UnixMilli()}}}
 	store := openTestForest(t, path, usage)
-	if err := store.advance(ctx, now); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, store.advance(ctx, now))
 	name := "第一棵"
 	x, y := 239.0, 0.0
-	if err := store.EditTree(ctx, 1, TreeEdit{Name: &name, X: &x, Y: &y}, now); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, store.EditTree(ctx, 1, TreeEdit{Name: &name, X: &x, Y: &y}, now))
 	if err := store.EditTree(ctx, 1, TreeEdit{}, now); !errors.Is(err, ErrInvalid) {
 		t.Fatal("空更新必须拒绝")
 	}
-	if err := store.db.Close(); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, store.db.Close())
 	reopened := openTestForest(t, path, usage)
 	for day := 1; day <= 12; day++ {
 		usage.credits = append(usage.credits, tokenusage.Credit{Cursor: 9 + int64(day), Tokens: 2000000, At: now.AddDate(0, 0, day).UnixMilli()})
-		if err := reopened.advance(ctx, now.AddDate(0, 0, day)); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, reopened.advance(ctx, now.AddDate(0, 0, day)))
 	}
 	for range 2 {
-		if err := reopened.advance(ctx, now.AddDate(0, 0, 12)); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, reopened.advance(ctx, now.AddDate(0, 0, 12)))
 	}
 	world, err := reopened.World(ctx, now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if world.Tokens != 20000+24000000 || world.Counts["usage"] != RoundCapacity+1 || world.Latest == nil ||
-		world.Points != RoundCapacity+1+(world.Level-1)*3+50+3 {
-		t.Fatalf("重放或森林扩展后的状态不符: %+v", world)
-	}
-	if len(world.Discoveries) < 2 || world.Discoveries[0].Kind != "usage" ||
-		world.Discoveries[0].Style != 0 || world.Discoveries[0].FirstPlanted != now.UnixMilli() {
-		t.Fatalf("图鉴应保留首次种植记录: %+v", world.Discoveries)
-	}
+	require.NoError(t, err)
+	require.False(t, world.Tokens != 20000+24000000 || world.Counts["usage"] != RoundCapacity+1 || world.Latest == nil ||
+		world.Points != RoundCapacity+1+(world.Level-1)*3+50+3, "重放或森林扩展后的状态不符: %+v", world)
+	require.Falsef(t, len(world.Discoveries) < 2 || world.Discoveries[0].Kind != "usage" ||
+		world.Discoveries[0].Style != 0 || world.Discoveries[0].FirstPlanted != now.UnixMilli(), "图鉴应保留首次种植记录: %+v", world.Discoveries)
 	first, err := reopened.Tree(ctx, 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if first.Name != name || first.X != x || first.Y != y || first.AssetVersion != 2 {
-		t.Fatalf("森林扩展影响了已编辑树木: %+v", first)
-	}
+	require.NoError(t, err)
+	require.False(t, first.Name != name || first.X != x || first.Y != y || first.AssetVersion != 2, "森林扩展影响了已编辑树木: %+v", first)
 }
 
 func TestTimer_HandoffAndRestConfirmationSettleOnlyEarnedTime(t *testing.T) {
@@ -199,49 +158,35 @@ func TestTimer_HandoffAndRestConfirmationSettleOnlyEarnedTime(t *testing.T) {
 		var err error
 		timer, err = store.ChangeTimer(ctx, TimerCommand{Revision: timer.Revision, Action: action, Minutes: minutes},
 			start.Add(time.Duration(at)*time.Minute))
-		if err != nil {
-			t.Fatalf("%s: %v", action, err)
-		}
+		require.NoError(t, err, "%s: %v", action, err)
 	}
 	worldAt := func(at int) World {
 		t.Helper()
 		world, err := store.World(ctx, start.Add(time.Duration(at)*time.Minute))
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		return world
 	}
 	change(0, "focus", 50)
 	change(12, "handoff", 15)
 	waiting := worldAt(62)
-	if waiting.Focus != 12*60000 || waiting.Rest != 0 || waiting.Timer.Mode != "" || waiting.Timer.WaitDue == 0 || waiting.Points != 0 {
-		t.Fatalf("等待时间被计成专注或休息: %+v", waiting)
-	}
+	require.False(t, waiting.Focus != 12*60000 || waiting.Rest != 0 || waiting.Timer.Mode != "" || waiting.Timer.WaitDue == 0 || waiting.Points != 0, "等待时间被计成专注或休息: %+v", waiting)
 	change(62, "focus", 38)
-	if err := store.finishDueFocus(ctx, start.Add(104*time.Minute)); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, store.finishDueFocus(ctx, start.Add(104*time.Minute)))
 	settled := worldAt(104)
 	timer = settled.Timer
-	if timer.WaitStarted == 0 || timer.Mode != "focus-due" || settled.Counts["focus"] != 1 || settled.Focus != 0 {
-		t.Fatalf("专注到期的结算与等待状态不符: %+v", settled)
-	}
+	require.False(t, timer.WaitStarted == 0 || timer.Mode != "focus-due" || settled.Counts["focus"] != 1 || settled.Focus != 0, "专注到期的结算与等待状态不符: %+v", settled)
 	change(104, "end-wait", 0)
 	change(104, "rest", 10)
 	before := worldAt(114)
-	if before.Counts["rest"] != 0 {
-		t.Fatalf("休息未确认便种了树: %+v", before)
-	}
+	require.False(t, before.Counts["rest"] != 0, "休息未确认便种了树: %+v", before)
 	old := timer.Revision
 	change(114, "confirm-rest", 0)
 	if _, err := store.ChangeTimer(ctx, TimerCommand{Revision: old, Action: "confirm-rest"}, start.Add(114*time.Minute)); !errors.Is(err, ErrConflict) {
 		t.Fatalf("重复确认未返回冲突: %v", err)
 	}
 	final := worldAt(114)
-	if final.Counts["focus"] != 1 || final.Counts["rest"] != 1 || final.Counts["usage"] != 0 ||
-		final.Rest != 0 || final.Level != 1 || final.Points != 29 || final.Resources != (Resources{Wood: 2, Seeds: 1, Dew: 2}) {
-		t.Fatalf("三类进度或奖励结算不符: %+v", final)
-	}
+	require.False(t, final.Counts["focus"] != 1 || final.Counts["rest"] != 1 || final.Counts["usage"] != 0 ||
+		final.Rest != 0 || final.Level != 1 || final.Points != 29 || final.Resources != (Resources{Wood: 2, Seeds: 1, Dew: 2}), "三类进度或奖励结算不符: %+v", final)
 }
 
 func TestGrowth_FailureKeepsSyncPendingUntilRecovery(t *testing.T) {
@@ -257,9 +202,7 @@ func TestGrowth_FailureKeepsSyncPendingUntilRecovery(t *testing.T) {
 		t.Fatalf("失败后应保持追赶与告警状态: pending=%v issue=%v", store.syncPending.Load(), store.syncIssue.Load())
 	}
 	usage.creditsErr = nil
-	if err := store.runTick(ctx, now); err != nil {
-		t.Fatalf("恢复后不应报错: %v", err)
-	}
+	require.NoError(t, store.runTick(ctx, now), "恢复后不应报错")
 	if store.syncPending.Load() || store.syncIssue.Load() {
 		t.Fatalf("恢复后应清除追赶与告警状态: pending=%v issue=%v", store.syncPending.Load(), store.syncIssue.Load())
 	}

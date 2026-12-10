@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"insistanan/api-proxy/internal/infra/config"
 )
 
@@ -74,9 +76,7 @@ func TestWebAuthMiddleware_APIRequiresKey(t *testing.T) {
 
 		router.ServeHTTP(w, req)
 
-		if w.Code != http.StatusUnauthorized {
-			t.Fatalf("status = %d, want %d", w.Code, http.StatusUnauthorized)
-		}
+		require.False(t, w.Code != http.StatusUnauthorized, "status = %d, want %d", w.Code, http.StatusUnauthorized)
 	})
 
 	t.Run("wrong key returns 401", func(t *testing.T) {
@@ -86,9 +86,7 @@ func TestWebAuthMiddleware_APIRequiresKey(t *testing.T) {
 
 		router.ServeHTTP(w, req)
 
-		if w.Code != http.StatusUnauthorized {
-			t.Fatalf("status = %d, want %d", w.Code, http.StatusUnauthorized)
-		}
+		require.False(t, w.Code != http.StatusUnauthorized, "status = %d, want %d", w.Code, http.StatusUnauthorized)
 	})
 
 	t.Run("correct key allows access", func(t *testing.T) {
@@ -98,9 +96,7 @@ func TestWebAuthMiddleware_APIRequiresKey(t *testing.T) {
 
 		router.ServeHTTP(w, req)
 
-		if w.Code != http.StatusOK {
-			t.Fatalf("status = %d, want %d", w.Code, http.StatusOK)
-		}
+		require.False(t, w.Code != http.StatusOK, "status = %d, want %d", w.Code, http.StatusOK)
 	})
 }
 
@@ -117,9 +113,7 @@ func TestWebAuthMiddleware_SPAPassesThrough(t *testing.T) {
 
 	router.ServeHTTP(w, req)
 
-	if w.Code != http.StatusOK {
-		t.Fatalf("status = %d, want %d", w.Code, http.StatusOK)
-	}
+	require.False(t, w.Code != http.StatusOK, "status = %d, want %d", w.Code, http.StatusOK)
 }
 
 func TestWebAuthMiddleware_RegisteredAssetsPassThrough(t *testing.T) {
@@ -135,9 +129,7 @@ func TestWebAuthMiddleware_RegisteredAssetsPassThrough(t *testing.T) {
 
 	router.ServeHTTP(w, req)
 
-	if w.Code != http.StatusOK {
-		t.Fatalf("status = %d, want %d", w.Code, http.StatusOK)
-	}
+	require.False(t, w.Code != http.StatusOK, "status = %d, want %d", w.Code, http.StatusOK)
 }
 
 // TestWebAuthMiddleware_SuffixDisguiseCannotBypassAdminAuth 是 R1 的核心验收：
@@ -165,10 +157,7 @@ func TestWebAuthMiddleware_SuffixDisguiseCannotBypassAdminAuth(t *testing.T) {
 
 				router.ServeHTTP(w, req)
 
-				if w.Code != http.StatusUnauthorized {
-					t.Errorf("provider %s method %s key=%q: status = %d, want %d",
-						id, method, keyHeader, w.Code, http.StatusUnauthorized)
-				}
+				assert.False(t, w.Code != http.StatusUnauthorized, "provider %s method %s key=%q: status = %d, want %d", id, method, keyHeader, w.Code, http.StatusUnauthorized)
 			}
 		}
 	}
@@ -181,9 +170,7 @@ func TestWebAuthMiddleware_SuffixDisguiseCannotBypassAdminAuth(t *testing.T) {
 
 		router.ServeHTTP(w, req)
 
-		if w.Code != http.StatusOK {
-			t.Errorf("provider %s with correct key: status = %d, want %d", id, w.Code, http.StatusOK)
-		}
+		assert.False(t, w.Code != http.StatusOK, "provider %s with correct key: status = %d, want %d", id, w.Code, http.StatusOK)
 	}
 }
 
@@ -201,9 +188,7 @@ func TestWebAuthMiddleware_AdminRequiresKey(t *testing.T) {
 
 		router.ServeHTTP(w, req)
 
-		if w.Code != http.StatusUnauthorized {
-			t.Fatalf("status = %d, want %d", w.Code, http.StatusUnauthorized)
-		}
+		require.False(t, w.Code != http.StatusUnauthorized, "status = %d, want %d", w.Code, http.StatusUnauthorized)
 	})
 
 	t.Run("correct key allows access", func(t *testing.T) {
@@ -213,9 +198,7 @@ func TestWebAuthMiddleware_AdminRequiresKey(t *testing.T) {
 
 		router.ServeHTTP(w, req)
 
-		if w.Code != http.StatusOK {
-			t.Fatalf("status = %d, want %d", w.Code, http.StatusOK)
-		}
+		require.False(t, w.Code != http.StatusOK, "status = %d, want %d", w.Code, http.StatusOK)
 	})
 }
 
@@ -234,9 +217,7 @@ func TestWebAuthMiddleware_DevInfoRequiresKeyInDevelopment(t *testing.T) {
 
 		router.ServeHTTP(w, req)
 
-		if w.Code != http.StatusUnauthorized {
-			t.Fatalf("status = %d, want %d", w.Code, http.StatusUnauthorized)
-		}
+		require.False(t, w.Code != http.StatusUnauthorized, "status = %d, want %d", w.Code, http.StatusUnauthorized)
 	})
 
 	t.Run("correct key allows access", func(t *testing.T) {
@@ -246,9 +227,7 @@ func TestWebAuthMiddleware_DevInfoRequiresKeyInDevelopment(t *testing.T) {
 
 		router.ServeHTTP(w, req)
 
-		if w.Code != http.StatusOK {
-			t.Fatalf("status = %d, want %d", w.Code, http.StatusOK)
-		}
+		require.False(t, w.Code != http.StatusOK, "status = %d, want %d", w.Code, http.StatusOK)
 	})
 }
 
@@ -272,9 +251,7 @@ func TestWebAuthMiddleware_AllowsV1BetaRoutesWhenWebUIDisabled(t *testing.T) {
 
 	r.ServeHTTP(w, req)
 
-	if w.Code != http.StatusOK {
-		t.Fatalf("status = %d, want %d", w.Code, http.StatusOK)
-	}
+	require.False(t, w.Code != http.StatusOK, "status = %d, want %d", w.Code, http.StatusOK)
 }
 
 func TestWebAuthMiddleware_AdminEndpointsUnavailableWhenWebUIDisabled(t *testing.T) {
@@ -292,9 +269,7 @@ func TestWebAuthMiddleware_AdminEndpointsUnavailableWhenWebUIDisabled(t *testing
 
 	router.ServeHTTP(w, req)
 
-	if w.Code != http.StatusNotFound {
-		t.Fatalf("status = %d, want %d", w.Code, http.StatusNotFound)
-	}
+	require.False(t, w.Code != http.StatusNotFound, "status = %d, want %d", w.Code, http.StatusNotFound)
 }
 
 // TestWebAuthMiddleware_CORSPreflightDoesNotHitBusinessHandler 验证：
@@ -316,9 +291,7 @@ func TestWebAuthMiddleware_CORSPreflightDoesNotHitBusinessHandler(t *testing.T) 
 
 	router.ServeHTTP(w, req)
 
-	if w.Code != http.StatusNoContent {
-		t.Fatalf("status = %d, want %d", w.Code, http.StatusNoContent)
-	}
+	require.False(t, w.Code != http.StatusNoContent, "status = %d, want %d", w.Code, http.StatusNoContent)
 	// 业务 handler 未执行（响应体应为空）
 	if body := w.Body.String(); body != "" {
 		t.Fatalf("preflight should not execute business handler, got body: %s", body)

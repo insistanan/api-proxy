@@ -5,24 +5,20 @@ func (m *MetricsManager) SyncToProfile(pm *ProfileManager, baseURL string, apiKe
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 
-	channelIdx := identity.Index
 	profile := pm.GetOrCreateProfile(baseURL, apiKeys, model, identity)
 	if profile == nil {
 		return
 	}
 
 	var totalReq, totalSuccess int64
-	var recentSuccessCount int
-
-	for _, key := range apiKeys {
-		metricsKey := generateMetricsKey(baseURL, key, channelIdx)
-		if km, exists := m.keyMetrics[metricsKey]; exists {
-			totalReq += km.RequestCount
-			totalSuccess += km.SuccessCount
-			for _, r := range km.recentResults {
-				if r {
-					recentSuccessCount++
-				}
+	var recentSuccessCount, totalRecent int
+	for _, km := range m.existingKeyMetrics([]string{baseURL}, apiKeys, identity.Index) {
+		totalReq += km.RequestCount
+		totalSuccess += km.SuccessCount
+		totalRecent += len(km.recentResults)
+		for _, success := range km.recentResults {
+			if success {
+				recentSuccessCount++
 			}
 		}
 	}
@@ -36,14 +32,6 @@ func (m *MetricsManager) SyncToProfile(pm *ProfileManager, baseURL string, apiKe
 		profile.SuccessRate = 100.0
 	}
 
-	// 从现有指标的滑动窗口计算最近成功率
-	totalRecent := 0
-	for _, key := range apiKeys {
-		metricsKey := generateMetricsKey(baseURL, key, channelIdx)
-		if km, exists := m.keyMetrics[metricsKey]; exists {
-			totalRecent += len(km.recentResults)
-		}
-	}
 	if totalRecent > 0 {
 		profile.RecentSuccessRate = float64(recentSuccessCount) / float64(totalRecent) * 100
 	} else {

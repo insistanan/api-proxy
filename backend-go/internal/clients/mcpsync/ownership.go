@@ -18,11 +18,11 @@ type AppliedEntry struct {
 }
 
 func entryFingerprints(adapter Adapter, raw []byte) (map[string]string, error) {
-	root, field, err := configObject(adapter, raw)
+	codec, err := codecFor(adapter)
 	if err != nil {
 		return nil, err
 	}
-	entries, err := configEntries(root, field)
+	entries, err := codec.entries(raw)
 	if err != nil {
 		return nil, err
 	}
@@ -32,7 +32,7 @@ func entryFingerprints(adapter Adapter, raw []byte) (map[string]string, error) {
 		if !ok {
 			return nil, fmt.Errorf("MCP 条目 %s 必须是对象", name)
 		}
-		encoded, err := encodeEntry(adapter, name, object)
+		encoded, err := codec.Encode(name, object)
 		if err != nil {
 			return nil, err
 		}

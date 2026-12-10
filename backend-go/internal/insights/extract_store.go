@@ -204,44 +204,35 @@ func mergeRequestTurns(ctx context.Context, tx *sql.Tx, request ExtractedRequest
 	return reset, incomplete, reason, nil
 }
 
-func scanTurnRows(rows *sql.Rows, capacity int) ([]Turn, error) {
-	turns := make([]Turn, 0, capacity)
-	for rows.Next() {
-		var turn Turn
-		var tools, filtered, events string
-		if err := rows.Scan(&turn.Number, &turn.RequestID, &turn.At, &turn.UserText, &turn.UserHash, &turn.AssistantText, &tools, &filtered, &events, &turn.OmittedEvents); err != nil {
-			return nil, err
-		}
-		if err := json.Unmarshal([]byte(tools), &turn.ToolNames); err != nil {
-			return nil, fmt.Errorf("读取轮次工具名失败: %w", err)
-		}
-		if err := json.Unmarshal([]byte(filtered), &turn.Filtered); err != nil {
-			return nil, fmt.Errorf("读取轮次过滤预览失败: %w", err)
-		}
-		if err := json.Unmarshal([]byte(events), &turn.Context); err != nil {
-			return nil, fmt.Errorf("读取轮次上下文失败: %w", err)
-		}
-		turns = append(turns, turn)
+const turnColumns = "turn_no, request_id, at, user_text, user_hash, assistant_text, tool_names_json, filtered_json, context_json, omitted_events"
+
+func scanTurn(row sqlitedb.Scanner, turn *Turn) error {
+	var tools, filtered, events string
+	if err := row.Scan(&turn.Number, &turn.RequestID, &turn.At, &turn.UserText, &turn.UserHash, &turn.AssistantText, &tools, &filtered, &events, &turn.OmittedEvents); err != nil {
+		return err
 	}
-	return turns, rows.Err()
+	if err := json.Unmarshal([]byte(tools), &turn.ToolNames); err != nil {
+		return fmt.Errorf("读取轮次工具名失败: %w", err)
+	}
+	if err := json.Unmarshal([]byte(filtered), &turn.Filtered); err != nil {
+		return fmt.Errorf("读取轮次过滤预览失败: %w", err)
+	}
+	if err := json.Unmarshal([]byte(events), &turn.Context); err != nil {
+		return fmt.Errorf("读取轮次上下文失败: %w", err)
+	}
+	return nil
 }
 
 func loadTurns(ctx context.Context, tx *sql.Tx, key string) ([]Turn, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT turn_no, request_id, at, user_text, user_hash, assistant_text, tool_names_json, filtered_json, context_json, omitted_events FROM turns WHERE session_key=? ORDER BY turn_no`, key)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	return scanTurnRows(rows, 0)
+	return sqlitedb.QueryList(ctx, tx, scanTurn, "SELECT "+turnColumns+" FROM turns WHERE session_key=? ORDER BY turn_no", key)
 }
 
 func loadTailTurns(ctx context.Context, tx *sql.Tx, key string, limit int) ([]Turn, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT turn_no, request_id, at, user_text, user_hash, assistant_text, tool_names_json, filtered_json, context_json, omitted_events FROM turns WHERE session_key=? ORDER BY turn_no DESC LIMIT ?`, key, limit)
+	rows, err := tx.QueryContext(ctx, "SELECT "+turnColumns+" FROM turns WHERE session_key=? ORDER BY turn_no DESC LIMIT ?", key, limit)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	turns, err := scanTurnRows(rows, limit)
+	turns, err := sqlitedb.CollectRows(rows, make([]Turn, 0, limit), scanTurn)
 	if err != nil {
 		return nil, err
 	}

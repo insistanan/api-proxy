@@ -7,7 +7,7 @@
   >
     <div class="failure-type">{{ log?.errorType || '未提供错误类型' }}</div>
     <JsonPreviewTrigger :data="log?.errorMessage || ''" title="完整失败原因" :disabled="!log?.errorMessage"><pre class="failure-message" tabindex="0" aria-label="完整失败原因">{{ log?.errorMessage || '此记录未提供详细原因。' }}</pre></JsonPreviewTrigger>
-    <UiAlert v-if="copyError" type="error" variant="tonal" density="compact" class="mt-3">{{ copyError }}</UiAlert>
+    <UiAlert v-if="copyError" type="error" class="mt-3">{{ copyError }}</UiAlert>
     <template #actions>
       <UiButton v-if="log?.requestId" variant="text" @click="openRequest">查看请求日志</UiButton>
       <UiButton variant="tonal" color="primary" :prepend-icon="copied ? 'mdi-check' : 'mdi-content-copy'" :disabled="!log?.errorMessage" @click="copyMessage">

@@ -113,61 +113,35 @@ func (s *DisguiseSyncer) syncOnce(manual, refreshPrompt bool) {
 	s.mu.Unlock()
 
 	type fetchResult struct {
-		kind string // claude / codex / antigravity / opencode
-		ver  string
-		err  string
+		kind        string
+		ver, err    string
+		failure     *string
+		lastSuccess *int64
 	}
-	results := make(chan fetchResult, 4)
-	go func() {
-		ver, err := FetchNpmLatestVersionUsing(ctx, "@anthropic-ai/claude-code", s.registryGet)
-		results <- fetchResult{kind: "claude", ver: ver, err: err}
-	}()
-	go func() {
-		ver, err := FetchNpmLatestVersionUsing(ctx, "@openai/codex", s.registryGet)
-		results <- fetchResult{kind: "codex", ver: ver, err: err}
-	}()
-	go func() {
-		ver, err := FetchAntigravityLatestVersionUsing(ctx, s.registryGet)
-		results <- fetchResult{kind: "antigravity", ver: ver, err: err}
-	}()
-	go func() {
-		ver, err := FetchNpmLatestVersionUsing(ctx, toolSpecs["opencode"].npmPackage, s.registryGet)
-		results <- fetchResult{kind: "opencode", ver: ver, err: err}
-	}()
-
-	var claude, codex, antigravity, opencode fetchResult
-	// HTTP 请求继承应用 context；必须收完结果，Stop 才能完整等待后台任务。
-	for i := 0; i < 4; i++ {
-		result := <-results
-		switch result.kind {
-		case "claude":
-			claude = result
-		case "codex":
-			codex = result
-		case "antigravity":
-			antigravity = result
-		case "opencode":
-			opencode = result
-		}
+	results := []fetchResult{
+		{kind: "claude", failure: &s.status.ClaudeError, lastSuccess: &s.status.ClaudeLastSuccessAt},
+		{kind: "codex", failure: &s.status.CodexError, lastSuccess: &s.status.CodexLastSuccessAt},
+		{kind: "antigravity", failure: &s.status.AntigravityError, lastSuccess: &s.status.AntigravityLastSuccessAt},
+		{kind: "opencode", failure: &s.status.OpenCodeError, lastSuccess: &s.status.OpenCodeLastSuccessAt},
 	}
+	var pending sync.WaitGroup
+	for i := range results {
+		pending.Go(func() {
+			result := &results[i]
+			result.ver, result.err = toolSpecs[result.kind].fetchLatest(ctx, s.registryGet)
+		})
+	}
+	// HTTP 请求继承应用 context；等待全部结束，Stop 才能完整排空后台任务。
+	pending.Wait()
+	claude, codex, antigravity, opencode := results[0], results[1], results[2], results[3]
 	upstreamreq.SetDisguiseLatestVersions(claude.ver, codex.ver, antigravity.ver, opencode.ver)
 	now := time.Now().UnixMilli()
 	s.mu.Lock()
-	s.status.ClaudeError = claude.err
-	s.status.CodexError = codex.err
-	s.status.AntigravityError = antigravity.err
-	s.status.OpenCodeError = opencode.err
-	if claude.err == "" {
-		s.status.ClaudeLastSuccessAt = now
-	}
-	if codex.err == "" {
-		s.status.CodexLastSuccessAt = now
-	}
-	if antigravity.err == "" {
-		s.status.AntigravityLastSuccessAt = now
-	}
-	if opencode.err == "" {
-		s.status.OpenCodeLastSuccessAt = now
+	for _, result := range results {
+		*result.failure = result.err
+		if result.err == "" {
+			*result.lastSuccess = now
+		}
 	}
 	s.mu.Unlock()
 	if claude.err != "" || codex.err != "" || antigravity.err != "" || opencode.err != "" {

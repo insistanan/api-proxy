@@ -1,5 +1,9 @@
 package contract
 
+import (
+	"github.com/stretchr/testify/require"
+)
+
 import "testing"
 
 func TestDetectCompactionResponsesInputShapes(t *testing.T) {
@@ -13,12 +17,8 @@ func TestDetectCompactionResponsesInputShapes(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r, err := DetectCompaction("responses", "/v1/responses", []byte(tc.body))
-			if err != nil {
-				t.Fatalf("合法输入不能报错: %v", err)
-			}
-			if r.Kind != tc.kind || r.Evidence != tc.evidence {
-				t.Fatalf("识别结果 = %q/%q, 期望 %q/%q", r.Kind, r.Evidence, tc.kind, tc.evidence)
-			}
+			require.False(t, err != nil, "合法输入不能报错: %v", err)
+			require.Falsef(t, r.Kind != tc.kind || r.Evidence != tc.evidence, "识别结果 = %q/%q, 期望 %q/%q", r.Kind, r.Evidence, tc.kind, tc.evidence)
 		})
 	}
 }

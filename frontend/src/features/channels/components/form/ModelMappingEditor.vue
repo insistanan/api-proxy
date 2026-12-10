@@ -1,5 +1,5 @@
 <template>
-  <UiCard variant="outlined" rounded="lg">
+  <UiCard>
     <div class="ui-card-title px-4 pt-4 text-base font-semibold flex items-center justify-between p-4 pb-2">
       <div class="flex items-center gap-2">
         <UiIcon color="primary">mdi-swap-horizontal</UiIcon>
@@ -27,7 +27,6 @@
             <UiListItem
               class="mb-0"
               rounded="lg"
-              variant="tonal"
               color="surface-variant"
             >
               <template #prepend>
@@ -94,9 +93,6 @@
           :label="imageMode ? '客户端图片模型' : '源模型名'"
           :placeholder="imageMode ? undefined : '选择或输入源模型名'"
           :items="sourceOptions"
-          variant="outlined"
-          density="comfortable"
-          hide-details
           class="flex-1-1"
           clearable
           @keyup.enter="!imageMode && addMapping()"
@@ -109,9 +105,6 @@
           :items="targetChannelOptions"
           item-title="title"
           item-value="value"
-          variant="outlined"
-          density="comfortable"
-          hide-details
           class="flex-1-1"
           placeholder="沿用本渠道"
           clearable
@@ -128,9 +121,6 @@
           :items="availableTargetOptions"
           :loading="activeTargetModels?.loading ?? false"
           :no-data-text="targetEmptyText"
-          variant="outlined"
-          density="comfortable"
-          hide-details
           class="flex-1-1"
           clearable
           @update:menu="onTargetMenuChange"

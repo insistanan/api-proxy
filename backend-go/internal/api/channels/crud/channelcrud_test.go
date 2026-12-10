@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"insistanan/api-proxy/internal/dialogue/session"
 	"insistanan/api-proxy/internal/infra/config"
@@ -114,13 +115,9 @@ func TestPromotionInputValidationBeforeWrite(t *testing.T) {
 				requireDuration := time.Duration(0)
 				if input.body == `{"duration":60,"count":2}` {
 					requireDuration = time.Minute
-					if count != 2 {
-						t.Fatalf("次数 = %d", count)
-					}
+					require.False(t, count != 2, "次数 = %d", count)
 				}
-				if duration != requireDuration {
-					t.Fatalf("时长 = %v", duration)
-				}
+				require.False(t, duration != requireDuration, "时长 = %v", duration)
 				return nil
 			}}}
 			rr := httptest.NewRecorder()
@@ -150,13 +147,9 @@ func TestCommittedOperationsFinishSchedulerCleanup(t *testing.T) {
 		for _, tc := range cases {
 			t.Run(operation+"/"+tc.name, func(t *testing.T) {
 				cm, err := config.NewConfigManager(filepath.Join(t.TempDir(), "config.json"))
-				if err != nil {
-					t.Fatal(err)
-				}
+				require.NoError(t, err)
 				t.Cleanup(func() {
-					if err := cm.Close(); err != nil {
-						t.Error(err)
-					}
+					assert.NoError(t, cm.Close())
 				})
 				up := config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{Name: "test", BaseURL: "https://example.com", APIKeys: []string{"test-key"}, ServiceType: "openai"}}
 				if _, err := cm.AddChannel("messages", up); err != nil {
@@ -206,25 +199,17 @@ func TestCommittedOperationsFinishSchedulerCleanup(t *testing.T) {
 					Code      string `json:"code"`
 					Committed bool   `json:"committed"`
 				}
-				if err := json.Unmarshal(rr.Body.Bytes(), &body); err != nil {
-					t.Fatal(err)
-				}
-				if body.Committed != tc.committed || (tc.committed && body.Code != "CONFIG_COMMITTED") {
-					t.Fatalf("已提交标记不符: %+v", body)
-				}
+				require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &body))
+				require.False(t, body.Committed != tc.committed || (tc.committed && body.Code != "CONFIG_COMMITTED"), "已提交标记不符: %+v", body)
 				applied := tc.err == nil || tc.committed
 				_, affinityExists := trace.GetPreferredChannelForKind("messages", "conversation")
 				if operation == "delete" {
 					count := mm.GetChannelRequestCount(up.BaseURL, up.APIKeys, 0)
-					if (count == 0) != applied || affinityExists == applied {
-						t.Fatalf("删除清理时机不符: count=%d affinity=%v applied=%v", count, affinityExists, applied)
-					}
+					require.False(t, (count == 0) != applied || affinityExists == applied, "删除清理时机不符: count=%d affinity=%v applied=%v", count, affinityExists, applied)
 				} else {
 					reset := applied && operation != "suspend"
 					rate := mm.CalculateChannelFailureRate(up.BaseURL, up.APIKeys, 0)
-					if (rate == 0) != reset || !affinityExists {
-						t.Fatalf("更新重置时机不符: failureRate=%v affinity=%v applied=%v", rate, affinityExists, applied)
-					}
+					require.False(t, (rate == 0) != reset || !affinityExists, "更新重置时机不符: failureRate=%v affinity=%v applied=%v", rate, affinityExists, applied)
 					if snap := breaker.SnapshotEntry("messages", 0); (snap.State == circuit.StateClosed) != reset {
 						t.Fatalf("渠道级熔断重置时机不符: %+v, reset=%v", snap, reset)
 					}

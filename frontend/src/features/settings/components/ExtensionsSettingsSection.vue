@@ -17,7 +17,6 @@
         hint="填写绝对路径，留空使用工作区下的 skills/；修改后原目录会自动迁移到新位置。"
         persistent-hint
         prepend-inner-icon="mdi-folder-open"
-        variant="outlined"
         density="comfortable"
         autocomplete="off"
         spellcheck="false"
@@ -31,28 +30,17 @@
         hint="支持 HTTPS、SSH、file:// 或 Git 的 SCP 格式。"
         persistent-hint
         prepend-inner-icon="mdi-link-variant"
-        variant="outlined"
         density="comfortable"
         autocomplete="off"
         spellcheck="false"
         :rules="[skillsRepoUrlRule]"
       />
 
-      <UiAlert v-if="extensionsNotice" :type="extensionsNotice.type" variant="tonal" density="compact" class="mt-4">
+      <UiAlert v-if="extensionsNotice" :type="extensionsNotice.type" class="mt-4">
         {{ extensionsNotice.message }}
       </UiAlert>
 
-      <div class="settings-actions">
-        <UiButton
-          type="submit"
-          color="primary"
-          prepend-icon="mdi-content-save"
-          :loading="saving"
-          :disabled="!extensionsDirty"
-        >
-          保存 Skills 设置
-        </UiButton>
-      </div>
+      <SettingsSaveAction type="submit" :loading="saving" :disabled="!extensionsDirty">保存 Skills 设置</SettingsSaveAction>
     </UiForm>
 
     <section class="mt-7 overflow-hidden rounded-lg border border-border" aria-labelledby="skills-git-title">
@@ -74,10 +62,10 @@
       </header>
 
       <div class="space-y-4 px-4 py-4 sm:px-5">
-        <UiAlert v-if="extensionsDirty" type="info" variant="tonal" density="compact">
+        <UiAlert v-if="extensionsDirty" type="info">
           有未保存的设置。请先保存，再操作仓库。
         </UiAlert>
-        <UiAlert v-if="gitStatusError" type="error" variant="tonal" density="compact">
+        <UiAlert v-if="gitStatusError" type="error">
           {{ gitStatusError }}
         </UiAlert>
         <p v-if="gitStatusLoading && !gitStatus" role="status" class="text-sm text-muted-foreground">正在读取仓库状态…</p>
@@ -104,10 +92,10 @@
             <dd class="min-w-0 break-all"><code>{{ gitStatus.remoteUrl || savedSkillsRepoUrl || '未配置' }}</code></dd>
           </dl>
 
-          <UiAlert v-if="gitStatus.exportError" type="error" variant="tonal" density="compact">
+          <UiAlert v-if="gitStatus.exportError" type="error">
             <span class="font-medium">无法推送：</span>{{ gitStatus.exportError }}
           </UiAlert>
-          <UiAlert v-if="gitStatus.migration && gitStatus.migration.stage !== 'complete'" type="warning" variant="tonal" density="compact">
+          <UiAlert v-if="gitStatus.migration && gitStatus.migration.stage !== 'complete'" type="warning">
             目录迁移阶段：{{ gitStatus.migration.stage }}。目标：{{ gitStatus.migration.target }}；来源：{{ gitStatus.migration.source }}；记录：{{ gitStatus.migration.recordPath }}
           </UiAlert>
 
@@ -117,7 +105,6 @@
               v-model="commitMessage"
               label="提交说明（可选）"
               placeholder="同步 Skills"
-              variant="outlined"
               density="compact"
               hide-details
               class="w-full sm:max-w-xs"
@@ -166,7 +153,7 @@
           <ExtensionsGitDialog v-if="gitStatus.isGitRepo" v-model="showGitDetails" :status="gitStatus" />
         </template>
 
-        <UiAlert v-if="gitNotice" :type="gitNotice.type" variant="tonal" density="compact" class="whitespace-pre-line">
+        <UiAlert v-if="gitNotice" :type="gitNotice.type" class="whitespace-pre-line">
           {{ gitNotice.message }}
         </UiAlert>
       </div>
@@ -175,6 +162,7 @@
 </template>
 
 <script setup lang="ts">
+import SettingsSaveAction from '@/features/settings/components/SettingsSaveAction.vue'
 import { computed, ref } from 'vue'
 import UiButton from '@/shared/ui/button/Button.vue'
 import UiAlert from '@/shared/ui/feedback/Alert.vue'

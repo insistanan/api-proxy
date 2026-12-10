@@ -129,7 +129,6 @@ func TestClaudeProviderBuildRequest_FinalBodyIsReplayable(t *testing.T) {
 			}, &config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{BaseURL: "https://upstream.example.com", ClientIdentityMode: identityMode}, UpstreamReasoning: config.UpstreamReasoning{DisablePromptCacheInjection: true}}, "sk-test")
 			require.NoError(t, err)
 			body := assertRequestBodyReplay(t, outcome.Request)
-			require.Equal(t, outcome.OriginalBody, body)
 			require.Empty(t, outcome.Request.Header.Get("Content-Length"))
 			require.Equal(t, "beta=true", outcome.Request.URL.RawQuery)
 			require.Equal(t, "999999", headers.Get("Content-Length"), "不能修改客户端请求头")

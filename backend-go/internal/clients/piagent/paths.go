@@ -51,11 +51,6 @@ func ResolveConfigDir() (string, error) {
 	return filepath.Join(home, ".pi", "agent"), nil
 }
 
-// FilePath 返回指定配置文件的绝对路径。
-func (c Config) FilePath(kind FileKind) string {
-	return filepath.Join(c.ConfigDir, string(kind))
-}
-
 // Status 描述 pi-agent 配置目录及三个文件的存在与可写状态。
 type Status struct {
 	ConfigDir string                `json:"configDir"`

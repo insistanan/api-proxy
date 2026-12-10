@@ -25,71 +25,38 @@ type Store struct {
 }
 
 func Open(ctx context.Context, path string) (*Store, error) {
-	db, err := sqlitedb.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	if err := initialize(ctx, db); err != nil {
-		return nil, errors.Join(err, db.Close())
-	}
-	return &Store{db: db}, nil
+	return sqlitedb.OpenInitialized(path, func(db *sql.DB) (*Store, error) {
+		return &Store{db: db}, initialize(ctx, db)
+	})
 }
 
 func initialize(ctx context.Context, db *sql.DB) error {
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer sqlitedb.Rollback(tx, "ModelSuggestions")
-
-	// 版本号与默认数据一起提交；即使用户清空目录，重启也不会补回。
-	var version int
-	if err := tx.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version); err != nil {
-		return err
-	}
-	if version == 1 {
-		return tx.Commit()
-	}
-	if version != 0 {
-		return fmt.Errorf("不支持的模型建议数据库版本: %d", version)
-	}
-	if _, err := tx.ExecContext(ctx, `CREATE TABLE model_suggestions (
+	// 即使用户清空目录，重启也不会补回默认数据。
+	return sqlitedb.InitializeV1(ctx, db, "ModelSuggestions", "模型建议数据库", func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `CREATE TABLE model_suggestions (
 		position INTEGER PRIMARY KEY,
 		name TEXT NOT NULL UNIQUE,
 		protocols TEXT NOT NULL
 	)`); err != nil {
-		return err
-	}
-	if err := insertEntries(ctx, tx, defaultEntries()); err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, `PRAGMA user_version = 1`); err != nil {
-		return err
-	}
-	return tx.Commit()
+			return err
+		}
+		return insertEntries(ctx, tx, defaultEntries())
+	})
 }
 
 func (s *Store) Close() error { return s.db.Close() }
 
 func (s *Store) List(ctx context.Context) ([]Entry, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT name, protocols FROM model_suggestions ORDER BY position`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	entries := []Entry{}
-	for rows.Next() {
-		var entry Entry
+	return sqlitedb.QueryList(ctx, s.db, func(row sqlitedb.Scanner, entry *Entry) error {
 		var protocols string
-		if err := rows.Scan(&entry.Name, &protocols); err != nil {
-			return nil, err
+		if err := row.Scan(&entry.Name, &protocols); err != nil {
+			return err
 		}
 		if err := json.Unmarshal([]byte(protocols), &entry.Protocols); err != nil {
-			return nil, fmt.Errorf("读取模型 %q 的协议: %w", entry.Name, err)
+			return fmt.Errorf("读取模型 %q 的协议: %w", entry.Name, err)
 		}
-		entries = append(entries, entry)
-	}
-	return entries, rows.Err()
+		return nil
+	}, `SELECT name, protocols FROM model_suggestions ORDER BY position`)
 }
 
 func (s *Store) Save(ctx context.Context, entries []Entry) ([]Entry, error) {
@@ -97,18 +64,12 @@ func (s *Store) Save(ctx context.Context, entries []Entry) ([]Entry, error) {
 	if err != nil {
 		return nil, err
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return nil, err
-	}
-	defer sqlitedb.Rollback(tx, "ModelSuggestions")
-	if _, err := tx.ExecContext(ctx, `DELETE FROM model_suggestions`); err != nil {
-		return nil, err
-	}
-	if err := insertEntries(ctx, tx, normalized); err != nil {
-		return nil, err
-	}
-	if err := tx.Commit(); err != nil {
+	if err := sqlitedb.WithWriteTx(ctx, s.db, "ModelSuggestions", func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM model_suggestions`); err != nil {
+			return err
+		}
+		return insertEntries(ctx, tx, normalized)
+	}); err != nil {
 		return nil, err
 	}
 	return normalized, nil

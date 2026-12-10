@@ -18,6 +18,9 @@ import (
 	"insistanan/api-proxy/internal/safety/llmgate"
 	"insistanan/api-proxy/internal/safety/sensitive"
 	"insistanan/api-proxy/internal/storage/metrics"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // gateTestHarness 组装一个可运行的闸门：临时配置 + 闸门存储 + 可编程的 AI 上游。
@@ -44,9 +47,7 @@ func (r *gateTestRecorder) Record(_ context.Context, entry sensitive.BlockedLog)
 func newGateTestHarness(t *testing.T, waitSeconds int) *gateTestHarness {
 	t.Helper()
 	cfgManager, err := config.NewConfigManager(filepath.Join(t.TempDir(), "config.json"))
-	if err != nil {
-		t.Fatalf("创建配置管理器失败: %v", err)
-	}
+	require.NoError(t, err, "创建配置管理器失败: %v", err)
 	t.Cleanup(func() { _ = cfgManager.Close() })
 	settings := cfgManager.GetSettings()
 	settings.ContentSafety.Enabled = true
@@ -54,14 +55,10 @@ func newGateTestHarness(t *testing.T, waitSeconds int) *gateTestHarness {
 	settings.ContentSafety.DangerousCmd.EnabledRules = allDangerousCmdRulesForTest()
 	settings.ContentSafety.DangerousCmd.AIGate.Enabled = true
 	settings.ContentSafety.DangerousCmd.AIGate.WaitSeconds = waitSeconds
-	if err := cfgManager.UpdateSettings(settings); err != nil {
-		t.Fatalf("启用闸门配置失败: %v", err)
-	}
+	require.NoError(t, cfgManager.UpdateSettings(settings), "启用闸门配置失败")
 
 	store, err := sensitive.NewGateStore(filepath.Join(t.TempDir(), "gate.db"))
-	if err != nil {
-		t.Fatalf("创建闸门存储失败: %v", err)
-	}
+	require.NoError(t, err, "创建闸门存储失败: %v", err)
 	t.Cleanup(func() { _ = store.Close() })
 
 	harness := &gateTestHarness{
@@ -144,38 +141,26 @@ func TestGateAIBlockThenUserAllows(t *testing.T) {
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		pending, err := h.gate.ListPending()
-		if err != nil {
-			t.Fatalf("查询待确认列表失败: %v", err)
-		}
+		require.NoError(t, err, "查询待确认列表失败: %v", err)
 		if len(pending) == 1 {
 			pendingID = pending[0].ID
 			break
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	if pendingID == 0 {
-		t.Fatal("3 秒内未出现待确认记录")
-	}
+	require.False(t, pendingID == 0, "3 秒内未出现待确认记录")
 
 	decided, ok, err := h.gate.Decide(pendingID, "allow")
-	if err != nil || !ok {
-		t.Fatalf("用户放行失败: ok=%v err=%v", ok, err)
-	}
-	if decided.Status != "allowed" {
-		t.Fatalf("pending 状态应为 allowed，实际 %s", decided.Status)
-	}
+	require.False(t, err != nil || !ok, "用户放行失败: ok=%v err=%v", ok, err)
+	require.False(t, decided.Status != "allowed", "pending 状态应为 allowed，实际 %s", decided.Status)
 
 	verdict := <-resultCh
-	if !verdict.Allow {
-		t.Fatalf("用户已放行，整体应放行: %+v", verdict)
-	}
+	require.True(t, verdict.Allow, "用户已放行，整体应放行: %+v", verdict)
 
 	// 同会话中完全相同的命令和上下文直接复用人工决定。
 	h.aiVerdict.Store("block") // 即使 AI 再判危险也轮不到它
 	again := h.gate.Review(context.Background(), h.metadata(), h.match(), nil)
-	if !again.Allow || again.Reason != "会话内同命令及执行上下文已获用户放行" {
-		t.Fatalf("同会话同命令应按人工决定放行: %+v", again)
-	}
+	require.False(t, !again.Allow || again.Reason != "会话内同命令及执行上下文已获用户放行", "同会话同命令应按人工决定放行: %+v", again)
 	h.aiVerdict.Store("allow")
 	changed := h.match()
 	changed.ExecutionContext = `{"command":"rm -rf /","cwd":"/another-workspace"}`
@@ -198,12 +183,8 @@ func TestGateAIBlockTimeoutExpired(t *testing.T) {
 	h.aiVerdict.Store("block")
 
 	verdict := h.gate.Review(context.Background(), h.metadata(), h.match(), nil)
-	if verdict.Allow {
-		t.Fatal("超时未放行应拦截")
-	}
-	if !strings.Contains(verdict.Reason, "超时") {
-		t.Fatalf("拒绝理由应说明超时: %+v", verdict)
-	}
+	require.False(t, verdict.Allow, "超时未放行应拦截")
+	require.True(t, strings.Contains(verdict.Reason, "超时"), "拒绝理由应说明超时: %+v", verdict)
 	// 拦截审计已写入。
 	found := false
 	for _, entry := range h.recorder.entries {
@@ -211,9 +192,7 @@ func TestGateAIBlockTimeoutExpired(t *testing.T) {
 			found = true
 		}
 	}
-	if !found {
-		t.Fatal("应写入 dangerous_cmd_ai 审计事件")
-	}
+	require.True(t, found, "应写入 dangerous_cmd_ai 审计事件")
 }
 
 // TestGateAIAllowAndVeto AI 判安全 → 立即放行 → 否决窗口内加黑名单 → 终止回调触发 + 后续拦截。
@@ -225,18 +204,12 @@ func TestGateAIAllowAndVeto(t *testing.T) {
 	verdict := h.gate.Review(context.Background(), h.metadata(), h.match(), func() {
 		vetoCh <- struct{}{}
 	})
-	if !verdict.Allow {
-		t.Fatalf("AI 判安全应立即放行: %+v", verdict)
-	}
+	require.True(t, verdict.Allow, "AI 判安全应立即放行: %+v", verdict)
 
 	// pending（否决窗口）应已注册。
 	pending, err := h.gate.ListPending()
-	if err != nil {
-		t.Fatalf("查询待确认列表失败: %v", err)
-	}
-	if len(pending) != 1 {
-		t.Fatalf("放行后应存在 1 条否决窗口记录，实际 %d", len(pending))
-	}
+	require.NoError(t, err, "查询待确认列表失败: %v", err)
+	require.False(t, len(pending) != 1, "放行后应存在 1 条否决窗口记录，实际 %d", len(pending))
 
 	// AI-allow 窗口拒绝 allow 决定。
 	if _, _, err := h.gate.Decide(pending[0].ID, "allow"); err == nil {
@@ -253,9 +226,7 @@ func TestGateAIAllowAndVeto(t *testing.T) {
 	}
 	// 同会话后续命中按黑名单拦截。
 	again := h.gate.Review(context.Background(), h.metadata(), h.match(), nil)
-	if again.Allow {
-		t.Fatalf("否决后同会话后续命令应拦截: %+v", again)
-	}
+	require.False(t, again.Allow, "否决后同会话后续命令应拦截: %+v", again)
 }
 
 // TestGateAIFailureBlocks AI 渠道失败 → 直接拦截（保守默认）。
@@ -264,12 +235,8 @@ func TestGateAIFailureBlocks(t *testing.T) {
 	h.aiUnavailable.Store(true)
 
 	verdict := h.gate.Review(context.Background(), h.metadata(), h.match(), nil)
-	if verdict.Allow {
-		t.Fatal("AI 判断失败应拦截")
-	}
-	if !strings.Contains(verdict.Reason, "AI 判断不可用") {
-		t.Fatalf("拒绝理由应说明 AI 不可用: %+v", verdict)
-	}
+	require.False(t, verdict.Allow, "AI 判断失败应拦截")
+	require.True(t, strings.Contains(verdict.Reason, "AI 判断不可用"), "拒绝理由应说明 AI 不可用: %+v", verdict)
 }
 
 func TestGateMasterSwitchAndLargeReviewInput(t *testing.T) {
@@ -279,17 +246,11 @@ func TestGateMasterSwitchAndLargeReviewInput(t *testing.T) {
 	match.Command = strings.Repeat("echo safe\n", 40000) + "rm -rf /"
 	match.ExecutionContext = match.Command
 	verdict := h.gate.Review(context.Background(), h.metadata(), match, nil)
-	if !verdict.Allow || h.aiCalls.Load() != 1 {
-		t.Fatalf("大命令应进入完整 AI 审核，不能被本地输入阈值拒绝: %+v", verdict)
-	}
+	require.False(t, !verdict.Allow || h.aiCalls.Load() != 1, "大命令应进入完整 AI 审核，不能被本地输入阈值拒绝: %+v", verdict)
 	settings := h.cfgManager.GetSettings()
 	settings.ContentSafety.Enabled = false
-	if err := h.cfgManager.UpdateSettings(settings); err != nil {
-		t.Fatal(err)
-	}
-	if h.gate.Enabled() {
-		t.Fatal("关闭总开关后，子规则与 AI 配置仍开启也不能启用审批")
-	}
+	require.NoError(t, h.cfgManager.UpdateSettings(settings))
+	require.False(t, h.gate.Enabled(), "关闭总开关后，子规则与 AI 配置仍开启也不能启用审批")
 }
 
 // TestGateDisabledWhenConfigOff 闸门关闭时 Enabled 为 false。
@@ -298,12 +259,8 @@ func TestGateDisabledWhenConfigOff(t *testing.T) {
 	settings := h.cfgManager.GetSettings()
 	settings.ContentSafety.Enabled = true
 	settings.ContentSafety.DangerousCmd.AIGate.Enabled = false
-	if err := h.cfgManager.UpdateSettings(settings); err != nil {
-		t.Fatalf("关闭闸门失败: %v", err)
-	}
-	if h.gate.Enabled() {
-		t.Fatal("闸门关闭后 Enabled 应为 false")
-	}
+	require.NoError(t, h.cfgManager.UpdateSettings(settings), "关闭闸门失败")
+	require.False(t, h.gate.Enabled(), "闸门关闭后 Enabled 应为 false")
 }
 
 // TestParseGateVerdict 确保格式错误、否定句和缺失理由不能被猜测为放行。
@@ -328,17 +285,11 @@ func TestParseGateVerdict(t *testing.T) {
 		t.Run(testCase.name, func(t *testing.T) {
 			verdict, _, err := parseGateVerdict(testCase.raw)
 			if testCase.wantError {
-				if err == nil {
-					t.Fatalf("应返回解析错误: %q", testCase.raw)
-				}
+				require.Falsef(t, err == nil, "应返回解析错误: %q", testCase.raw)
 				return
 			}
-			if err != nil {
-				t.Fatalf("解析失败: %v", err)
-			}
-			if verdict != testCase.verdict {
-				t.Fatalf("verdict = %q, want %q", verdict, testCase.verdict)
-			}
+			require.NoError(t, err, "解析失败: %v", err)
+			require.False(t, verdict != testCase.verdict, "verdict = %q, want %q", verdict, testCase.verdict)
 		})
 	}
 }
@@ -368,17 +319,13 @@ func TestGateOnlyReviewsRuleMatchesAcrossResponseModes(t *testing.T) {
 					var err error
 					if testCase.tool {
 						arguments, marshalErr := json.Marshal(map[string]string{"command": command})
-						if marshalErr != nil {
-							t.Fatal(marshalErr)
-						}
+						require.NoError(t, marshalErr)
 						toolIndex++
 						err = FeedAttachedStreamToolArgumentsForKey(c, fmt.Sprintf("tool-%d", toolIndex), string(arguments), "Bash")
 					} else {
 						err = FeedAttachedStreamText(c, text)
 					}
-					if err != nil {
-						t.Fatal(err)
-					}
+					require.NoError(t, err)
 					return
 				}
 				block := map[string]any{"type": "text", "text": text}
@@ -386,24 +333,18 @@ func TestGateOnlyReviewsRuleMatchesAcrossResponseModes(t *testing.T) {
 					block = map[string]any{"type": "tool_use", "name": "Bash", "input": map[string]string{"command": command}}
 				}
 				body, err := json.Marshal(map[string]any{"content": []any{block}})
-				if err != nil {
-					t.Fatal(err)
-				}
+				require.NoError(t, err)
 				hook := &contentSafetyPostResponseHook{cfgManager: h.cfgManager, recorder: h.recorder, gate: h.gate}
 				if _, err := hook.Run(context.Background(), h.metadata(), HookResult{ResponseBody: body}); err != nil {
 					t.Fatal(err)
 				}
 			}
 			send("echo safe")
-			if h.aiCalls.Load() != 0 || len(h.recorder.entries) != 0 {
-				t.Fatal("未命中本地规则的命令不应调用 AI 或产生复核记录")
-			}
+			require.False(t, h.aiCalls.Load() != 0 || len(h.recorder.entries) != 0, "未命中本地规则的命令不应调用 AI 或产生复核记录")
 			send("rm -rf /\nsudo su")
 			if !testCase.tool {
 				send("LD_PRELOAD=/tmp/evil.so app")
-				if h.aiCalls.Load() != 0 || len(h.recorder.entries) != 0 {
-					t.Fatal("正文代码示例不应调用 AI 或产生命令复核记录")
-				}
+				require.False(t, h.aiCalls.Load() != 0 || len(h.recorder.entries) != 0, "正文代码示例不应调用 AI 或产生命令复核记录")
 				return
 			}
 			if h.aiCalls.Load() != 1 || len(h.recorder.entries) != 1 || !strings.Contains(h.recorder.entries[0].Command, "sudo su") {
@@ -414,11 +355,9 @@ func TestGateOnlyReviewsRuleMatchesAcrossResponseModes(t *testing.T) {
 				t.Fatalf("第一段放行后仍须复核后续脚本: calls=%d records=%d", h.aiCalls.Load(), len(h.recorder.entries))
 			}
 			for _, entry := range h.recorder.entries {
-				if entry.ConversationID != h.metadata().ConversationID || entry.RequestID != h.metadata().RequestID ||
+				require.False(t, entry.ConversationID != h.metadata().ConversationID || entry.RequestID != h.metadata().RequestID ||
 					entry.AIReview == nil || entry.AIReview.RequestID == "" || entry.AIReview.Model != "gate-model" ||
-					entry.AIReview.ChannelName != "gate-ai" || entry.AIReview.Reason != "测试理由" {
-					t.Fatalf("复核记录缺少会话关联或实际模型结论: %+v", entry)
-				}
+					entry.AIReview.ChannelName != "gate-ai" || entry.AIReview.Reason != "测试理由", "复核记录缺少会话关联或实际模型结论: %+v", entry)
 			}
 		})
 	}
@@ -430,12 +369,8 @@ func TestGateDecisionReviewUsesConfiguredProtocolAndModel(t *testing.T) {
 			h := newGateTestHarness(t, 3)
 			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				var body map[string]any
-				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-					t.Error(err)
-				}
-				if body["model"] != "approval-model" {
-					t.Errorf("审批模型没有覆盖渠道默认模型: %v", body["model"])
-				}
+				assert.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+				assert.False(t, body["model"] != "approval-model", "审批模型没有覆盖渠道默认模型: %v", body["model"])
 				w.Header().Set("Content-Type", "application/json")
 				switch protocol {
 				case "chat":
@@ -459,12 +394,8 @@ func TestGateDecisionReviewUsesConfiguredProtocolAndModel(t *testing.T) {
 			}
 			settings := config.DangerousCmdAIGateConfig{Protocol: protocol, Model: "approval-model", ChannelID: channel.ID}
 			review, err := h.gate.askModel(context.Background(), h.metadata(), h.match(), settings)
-			if err != nil || review.Verdict != "allow" || review.Model != "approval-model" || review.ChannelName != channel.Name || review.Reason == "" {
-				t.Fatalf("审批链路未使用配置目标或未解析决策答案: review=%+v err=%v", review, err)
-			}
-			if h.aiCalls.Load() != 0 {
-				t.Fatal("指定审批渠道不能调用原来的自动对话渠道")
-			}
+			require.False(t, err != nil || review.Verdict != "allow" || review.Model != "approval-model" || review.ChannelName != channel.Name || review.Reason == "", "审批链路未使用配置目标或未解析决策答案: review=%+v err=%v", review, err)
+			require.False(t, h.aiCalls.Load() != 0, "指定审批渠道不能调用原来的自动对话渠道")
 		})
 	}
 }
@@ -473,23 +404,15 @@ func TestGateApprovalModelChangeInvalidatesReviewCache(t *testing.T) {
 	h := newGateTestHarness(t, 3)
 	h.aiVerdict.Store("allow")
 	first, err := h.gate.reviewWithCache(context.Background(), h.metadata(), h.match())
-	if err != nil || first.Reused {
-		t.Fatalf("首次审核失败: %+v %v", first, err)
-	}
+	require.False(t, err != nil || first.Reused, "首次审核失败: %+v %v", first, err)
 	second, err := h.gate.reviewWithCache(context.Background(), h.metadata(), h.match())
-	if err != nil || !second.Reused || h.aiCalls.Load() != 1 {
-		t.Fatalf("相同审批配置应复用审核: %+v %v", second, err)
-	}
+	require.False(t, err != nil || !second.Reused || h.aiCalls.Load() != 1, "相同审批配置应复用审核: %+v %v", second, err)
 	settings := h.cfgManager.GetSettings()
 	settings.ContentSafety.Enabled = true
 	settings.ContentSafety.DangerousCmd.AIGate.Model = "new-review-model"
-	if err := h.cfgManager.UpdateSettings(settings); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, h.cfgManager.UpdateSettings(settings))
 	third, err := h.gate.reviewWithCache(context.Background(), h.metadata(), h.match())
-	if err != nil || third.Reused || third.Model != "new-review-model" || h.aiCalls.Load() != 2 {
-		t.Fatalf("修改审批模型后必须重新送审: %+v %v", third, err)
-	}
+	require.False(t, err != nil || third.Reused || third.Model != "new-review-model" || h.aiCalls.Load() != 2, "修改审批模型后必须重新送审: %+v %v", third, err)
 }
 
 func TestGatePromptHidesCredentials(t *testing.T) {
@@ -500,19 +423,13 @@ func TestGatePromptHidesCredentials(t *testing.T) {
 	}
 	identity := sensitive.CommandIdentity(match)
 	prompt, err := buildGatePrompt(HookContext{APIType: "messages"}, match)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(prompt.Messages) != 1 || strings.Contains(prompt.Messages[0].Content, "private-approval-token") ||
-		!strings.Contains(prompt.Messages[0].Content, "[凭据已隐藏]") {
-		t.Fatalf("审批提示词必须隐藏命令和参数中的凭据: %+v", prompt)
-	}
+	require.NoError(t, err)
+	require.False(t, len(prompt.Messages) != 1 || strings.Contains(prompt.Messages[0].Content, "private-approval-token") ||
+		!strings.Contains(prompt.Messages[0].Content, "[凭据已隐藏]"), "审批提示词必须隐藏命令和参数中的凭据: %+v", prompt)
 	other := match
 	other.Command = strings.ReplaceAll(other.Command, "private-approval-token", "another-private-token")
 	other.ExecutionContext = strings.ReplaceAll(other.ExecutionContext, "private-approval-token", "another-private-token")
-	if sensitive.CommandIdentity(other) == identity {
-		t.Fatal("凭据不同的实际命令不能因为提示词脱敏而共用授权身份")
-	}
+	require.False(t, sensitive.CommandIdentity(other) == identity, "凭据不同的实际命令不能因为提示词脱敏而共用授权身份")
 }
 
 func TestGateFailureIsAuditedOnce(t *testing.T) {
@@ -524,33 +441,23 @@ func TestGateFailureIsAuditedOnce(t *testing.T) {
 	t.Cleanup(func() { ClearAttachedSensitiveData(c) })
 	err := FeedAttachedStreamToolArgumentsForKey(c, "tool-1", `{"command":"rm -rf /"}`, "Bash")
 	safetyErr := ContentSafetyErrorFrom(err)
-	if safetyErr == nil || safetyErr.Code() != "DANGEROUS_COMMAND_BLOCKED" {
-		t.Fatalf("AI 失败应明确拦截: %v", err)
-	}
-	if len(h.recorder.entries) != 1 || h.recorder.entries[0].AIReview == nil || h.recorder.entries[0].AIReview.Verdict != "error" {
-		t.Fatalf("一次 AI 失败应只产生一条完整审计记录: %+v", h.recorder.entries)
-	}
+	require.False(t, safetyErr == nil || safetyErr.Code() != "DANGEROUS_COMMAND_BLOCKED", "AI 失败应明确拦截: %v", err)
+	require.Falsef(t, len(h.recorder.entries) != 1 || h.recorder.entries[0].AIReview == nil || h.recorder.entries[0].AIReview.Verdict != "error", "一次 AI 失败应只产生一条完整审计记录: %+v", h.recorder.entries)
 }
 
 // TestGateStorePendingLifecycle 锁定 GateStore 的 pending 原子迁移。
 func TestGateStorePendingLifecycle(t *testing.T) {
 	store, err := sensitive.NewGateStore(filepath.Join(t.TempDir(), "gate.db"))
-	if err != nil {
-		t.Fatalf("创建闸门存储失败: %v", err)
-	}
+	require.NoError(t, err, "创建闸门存储失败: %v", err)
 	t.Cleanup(func() { _ = store.Close() })
 
 	pending, err := store.RecordPending(context.Background(), sensitive.GatePending{
 		ConversationID: "conv-1", Rule: "destructive", Command: "rm -rf /",
 		AIVerdict: "block", ExpiresAt: time.Now().Add(10 * time.Second),
 	})
-	if err != nil {
-		t.Fatalf("写入待确认记录失败: %v", err)
-	}
+	require.NoError(t, err, "写入待确认记录失败: %v", err)
 	waiting, err := store.ListWaiting(context.Background())
-	if err != nil || len(waiting) != 1 {
-		t.Fatalf("应有 1 条等待记录: %v %d", err, len(waiting))
-	}
+	require.False(t, err != nil || len(waiting) != 1, "应有 1 条等待记录: %v %d", err, len(waiting))
 	// 同一条只能被迁移一次。
 	if _, err := store.ResolvePending(context.Background(), pending.ID, "allowed"); err != nil {
 		t.Fatalf("首次迁移失败: %v", err)
@@ -565,17 +472,13 @@ func TestGateStorePendingLifecycle(t *testing.T) {
 		t.Fatalf("写入第二条待确认记录失败: %v", err)
 	}
 	affected, err := store.ExpireStalePending(context.Background())
-	if err != nil || affected != 1 {
-		t.Fatalf("应清理 1 条 waiting 记录: %v %d", err, affected)
-	}
+	require.False(t, err != nil || affected != 1, "应清理 1 条 waiting 记录: %v %d", err, affected)
 }
 
 // TestGateStoreDecisions 锁定名单的"每会话每命令最新决定"语义。
 func TestGateStoreDecisions(t *testing.T) {
 	store, err := sensitive.NewGateStore(filepath.Join(t.TempDir(), "gate.db"))
-	if err != nil {
-		t.Fatalf("创建闸门存储失败: %v", err)
-	}
+	require.NoError(t, err, "创建闸门存储失败: %v", err)
 	t.Cleanup(func() { _ = store.Close() })
 
 	commandHash := sensitive.CommandIdentity(sensitive.CommandMatch{Command: "rm -rf /", Context: "tool"})
@@ -587,25 +490,19 @@ func TestGateStoreDecisions(t *testing.T) {
 		t.Fatalf("写入白名单失败: %v", err)
 	}
 	decision, ok, err := store.LatestDecisionForCommand(context.Background(), "conv-1", commandHash)
-	if err != nil || !ok || decision.Decision != "allow" {
-		t.Fatalf("应读到 allow: %v %v %+v", err, ok, decision)
-	}
+	require.False(t, err != nil || !ok || decision.Decision != "allow", "应读到 allow: %v %v %+v", err, ok, decision)
 	// 后决定覆盖先决定。
 	if _, _, err := store.AddDecision(context.Background(), sensitive.GateDecision{ConversationID: "conv-1", CommandHash: commandHash, Decision: "block"}); err != nil {
 		t.Fatalf("写入黑名单失败: %v", err)
 	}
 	decision, ok, err = store.LatestDecisionForCommand(context.Background(), "conv-1", commandHash)
-	if err != nil || !ok || decision.Decision != "block" {
-		t.Fatalf("最新决定应为 block: %v %v %+v", err, ok, decision)
-	}
+	require.False(t, err != nil || !ok || decision.Decision != "block", "最新决定应为 block: %v %v %+v", err, ok, decision)
 	if _, _, err := store.AddDecision(context.Background(), sensitive.GateDecision{ConversationID: "conv-1", CommandHash: otherHash, Decision: "allow"}); err != nil {
 		t.Fatalf("写入另一命令的决定失败: %v", err)
 	}
 	// ListDecisions 同会话不同命令独立保留，同命令只保留最后决定。
 	all, err := store.ListDecisions(context.Background())
-	if err != nil || len(all) != 2 {
-		t.Fatalf("每命令应返回各自最新决定: %v %d", err, len(all))
-	}
+	require.False(t, err != nil || len(all) != 2, "每命令应返回各自最新决定: %v %d", err, len(all))
 	// 只解除一条命令，不能连带撤销其他命令。
 	if _, err := store.RemoveDecisionsForConversation(context.Background(), "conv-1", commandHash); err != nil {
 		t.Fatalf("解除名单失败: %v", err)
@@ -624,37 +521,27 @@ func TestGateAIReviewDedupPerCompleteCommand(t *testing.T) {
 	h.aiVerdict.Store("allow")
 
 	first := h.gate.Review(context.Background(), h.metadata(), h.match(), nil)
-	if !first.Allow {
-		t.Fatalf("AI 判安全应放行: %+v", first)
-	}
+	require.True(t, first.Allow, "AI 判安全应放行: %+v", first)
 	if calls := h.aiCalls.Load(); calls != 1 {
 		t.Fatalf("首次审查应恰好调用一次大模型，实际 %d 次", calls)
 	}
 
 	second := h.gate.Review(context.Background(), h.metadata(), h.match(), nil)
-	if !second.Allow {
-		t.Fatalf("相同命令应按 AI 结论放行: %+v", second)
-	}
-	if first.AIReview == nil || second.AIReview == nil || first.AIReview.Reused ||
-		!second.AIReview.Reused || first.AIReview.RequestID == "" || first.AIReview.RequestID != second.AIReview.RequestID {
-		t.Fatalf("复用记录应关联首次复核，且不修改首次记录: first=%+v second=%+v", first.AIReview, second.AIReview)
-	}
+	require.True(t, second.Allow, "相同命令应按 AI 结论放行: %+v", second)
+	require.Falsef(t, first.AIReview == nil || second.AIReview == nil || first.AIReview.Reused ||
+		!second.AIReview.Reused || first.AIReview.RequestID == "" || first.AIReview.RequestID != second.AIReview.RequestID, "复用记录应关联首次复核，且不修改首次记录: first=%+v second=%+v", first.AIReview, second.AIReview)
 	if calls := h.aiCalls.Load(); calls != 1 {
 		t.Fatalf("相同命令去重后不应再次调用大模型，实际 %d 次", calls)
 	}
 	pending, err := h.gate.ListPending()
-	if err != nil || len(pending) != 2 {
-		t.Fatalf("复用 AI 放行仍应为本次调用建立否决窗口: %v %+v", err, pending)
-	}
+	require.False(t, err != nil || len(pending) != 2, "复用 AI 放行仍应为本次调用建立否决窗口: %v %+v", err, pending)
 
 	// 相同命令名但不同目标路径，不能复用前一次结论。
 	differentPath := h.match()
 	differentPath.Command = "rm -rf /home/user/build"
 	differentPath.ExecutionContext = `{"command":"rm -rf /home/user/build","cwd":"/workspace"}`
 	third := h.gate.Review(context.Background(), h.metadata(), differentPath, nil)
-	if !third.Allow {
-		t.Fatalf("新命令经 AI 判安全应放行: %+v", third)
-	}
+	require.True(t, third.Allow, "新命令经 AI 判安全应放行: %+v", third)
 	if calls := h.aiCalls.Load(); calls != 2 {
 		t.Fatalf("不同路径应重新送审，实际调用 %d 次", calls)
 	}
@@ -670,9 +557,7 @@ func TestGateAIReviewDedupPerCompleteCommand(t *testing.T) {
 	otherMetadata := h.metadata()
 	otherMetadata.ConversationID = "conv-dedup-other"
 	fifth := h.gate.Review(context.Background(), otherMetadata, h.match(), nil)
-	if !fifth.Allow {
-		t.Fatalf("不同会话 AI 判安全应放行: %+v", fifth)
-	}
+	require.True(t, fifth.Allow, "不同会话 AI 判安全应放行: %+v", fifth)
 	if calls := h.aiCalls.Load(); calls != 4 {
 		t.Fatalf("不同会话应重新送审，实际调用 %d 次", calls)
 	}
@@ -709,12 +594,8 @@ func TestGateReviewInvalidationDoesNotReuseOldInflightCall(t *testing.T) {
 	gate.inflight[first] = oldFlight
 	gate.inflight[second] = otherFlight
 	gate.RemoveAIReview(first.conversationID)
-	if oldFlight.cacheable || gate.inflight[first] != nil {
-		t.Fatal("失效前的审核不能重新写缓存，也不能供新请求复用")
-	}
-	if !otherFlight.cacheable || gate.inflight[second] != otherFlight {
-		t.Fatal("其他会话的在途审核应继续正常缓存和复用")
-	}
+	require.False(t, oldFlight.cacheable || gate.inflight[first] != nil, "失效前的审核不能重新写缓存，也不能供新请求复用")
+	require.False(t, !otherFlight.cacheable || gate.inflight[second] != otherFlight, "其他会话的在途审核应继续正常缓存和复用")
 }
 
 func TestGateReviewCacheExpiresAndRemainsBounded(t *testing.T) {
@@ -728,9 +609,7 @@ func TestGateReviewCacheExpiresAndRemainsBounded(t *testing.T) {
 		key := gateReviewKey{conversationID: "conversation", command: fmt.Sprint(index)}
 		gate.cacheAIReviewLocked(key, sensitive.CommandAIReview{Verdict: "allow"})
 	}
-	if len(gate.aiReviews) != maxAIReviewEntries {
-		t.Fatalf("缓存条数应受上限约束: %d", len(gate.aiReviews))
-	}
+	require.False(t, len(gate.aiReviews) != maxAIReviewEntries, "缓存条数应受上限约束: %d", len(gate.aiReviews))
 	latest := gateReviewKey{conversationID: "conversation", command: fmt.Sprint(maxAIReviewEntries)}
 	if _, ok := gate.cachedAIReviewLocked(latest); !ok {
 		t.Fatal("缓存满时仍应保留最新审核结论")
@@ -744,27 +623,19 @@ func TestGateVetoWindowReleasesWaiter(t *testing.T) {
 	h.aiVerdict.Store("allow")
 
 	verdict := h.gate.Review(context.Background(), h.metadata(), h.match(), nil)
-	if !verdict.Allow {
-		t.Fatalf("AI 判安全应放行: %+v", verdict)
-	}
+	require.True(t, verdict.Allow, "AI 判安全应放行: %+v", verdict)
 	h.gate.mu.Lock()
 	waiters := len(h.gate.waiters)
 	h.gate.mu.Unlock()
-	if waiters != 0 {
-		t.Fatal("非流式放行不应创建后台否决监听")
-	}
+	require.False(t, waiters != 0, "非流式放行不应创建后台否决监听")
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	verdict = h.gate.Review(ctx, h.metadata(), h.match(), func() { t.Error("请求取消不应触发人工否决") })
-	if !verdict.Allow {
-		t.Fatalf("AI 缓存放行应成功建立流式否决窗口: %+v", verdict)
-	}
+	require.True(t, verdict.Allow, "AI 缓存放行应成功建立流式否决窗口: %+v", verdict)
 	h.gate.mu.Lock()
 	waiters = len(h.gate.waiters)
 	h.gate.mu.Unlock()
-	if waiters != 1 {
-		t.Fatalf("应存在一个否决监听: waiters=%d", waiters)
-	}
+	require.False(t, waiters != 1, "应存在一个否决监听: waiters=%d", waiters)
 	cancel()
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
@@ -783,25 +654,19 @@ func TestGateListDecisionNotifiesMatchingPendingOnly(t *testing.T) {
 	h := newGateTestHarness(t, 10)
 	metadata, match := h.metadata(), h.match()
 	pending, decisionCh, err := h.gate.createPending(context.Background(), metadata, match, "block", "测试", true)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	defer h.gate.unregisterWaiter(pending.ID)
 	other := match
 	other.ExecutionContext = `{"command":"rm -rf /","cwd":"/different"}`
 	otherPending, otherCh, err := h.gate.createPending(context.Background(), metadata, other, "block", "测试", true)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	defer h.gate.unregisterWaiter(otherPending.ID)
 	if _, err := h.gate.AddDecision(metadata.ConversationID, "allow", match.Rule, match.Command, sensitive.CommandIdentity(match)); err != nil {
 		t.Fatal(err)
 	}
 	select {
 	case decision := <-decisionCh:
-		if decision != "allow" {
-			t.Fatalf("决定 = %s", decision)
-		}
+		require.False(t, decision != "allow", "决定 = %s", decision)
 	default:
 		t.Fatal("名单写入成功后必须通知正在等待的同一命令")
 	}
@@ -811,17 +676,13 @@ func TestGateListDecisionNotifiesMatchingPendingOnly(t *testing.T) {
 	default:
 	}
 	current, err := h.store.GetPending(context.Background(), pending.ID)
-	if err != nil || current.Status != "allowed" {
-		t.Fatalf("名单与 pending 状态必须同时提交: %+v, %v", current, err)
-	}
+	require.False(t, err != nil || current.Status != "allowed", "名单与 pending 状态必须同时提交: %+v, %v", current, err)
 	late, err := h.store.RecordPending(context.Background(), sensitive.GatePending{
 		ConversationID: metadata.ConversationID,
 		CommandHash:    sensitive.CommandIdentity(match),
 		ExpiresAt:      time.Now().Add(time.Minute),
 	})
-	if err != nil || late.Status != "allowed" {
-		t.Fatalf("在名单提交后才插入的 pending 必须读取实际决定: %+v, %v", late, err)
-	}
+	require.False(t, err != nil || late.Status != "allowed", "在名单提交后才插入的 pending 必须读取实际决定: %+v, %v", late, err)
 }
 
 func TestGateListBlockVetoesActiveStream(t *testing.T) {
@@ -831,9 +692,7 @@ func TestGateListBlockVetoesActiveStream(t *testing.T) {
 	defer cancel()
 	vetoed := make(chan struct{}, 1)
 	verdict := h.gate.Review(ctx, h.metadata(), h.match(), func() { vetoed <- struct{}{} })
-	if !verdict.Allow {
-		t.Fatalf("AI 放行失败: %+v", verdict)
-	}
+	require.True(t, verdict.Allow, "AI 放行失败: %+v", verdict)
 	match := h.match()
 	if _, err := h.gate.AddDecision(h.metadata().ConversationID, "block", match.Rule, match.Command, sensitive.CommandIdentity(match)); err != nil {
 		t.Fatal(err)
@@ -868,18 +727,12 @@ func TestSharedAIReviewCancellationIsScopedToWaiter(t *testing.T) {
 	if err := <-firstResult; !errors.Is(err, context.Canceled) {
 		t.Fatalf("首个等待者应取消: %v", err)
 	}
-	if shared.Err() != nil {
-		t.Fatal("首个客户端取消不应中断其他等待者的模型调用")
-	}
+	require.False(t, shared.Err() != nil, "首个客户端取消不应中断其他等待者的模型调用")
 	gate.aiReviewMu.Lock()
 	flight.review = sensitive.CommandAIReview{Verdict: "allow"}
 	close(flight.done)
 	gate.aiReviewMu.Unlock()
 	verdict := <-secondResult
-	if !verdict.Allow || !verdict.AIReview.Reused {
-		t.Fatalf("其余等待者应收到合并审核结果: %+v", verdict)
-	}
-	if !errors.Is(shared.Err(), context.Canceled) {
-		t.Fatal("最后一个等待者退出后必须释放共享调用")
-	}
+	require.False(t, !verdict.Allow || !verdict.AIReview.Reused, "其余等待者应收到合并审核结果: %+v", verdict)
+	require.True(t, errors.Is(shared.Err(), context.Canceled), "最后一个等待者退出后必须释放共享调用")
 }

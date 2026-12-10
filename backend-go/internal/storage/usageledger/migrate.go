@@ -35,16 +35,7 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		{"ledger_state", "revision", "INTEGER NOT NULL DEFAULT 0"},
 	}
 	for _, column := range columns {
-		// 表名是固定常量，直接内联；pragma_table_info 只按名字查询列是否存在。
-		var exists int
-		query := fmt.Sprintf(`SELECT COUNT(*) FROM pragma_table_info('%s') WHERE name = ?`, column.table)
-		if err := db.QueryRowContext(ctx, query, column.name).Scan(&exists); err != nil {
-			return fmt.Errorf("读取用量账本表结构失败: %w", err)
-		}
-		if exists > 0 {
-			continue
-		}
-		if _, err := db.ExecContext(ctx, `ALTER TABLE `+column.table+` ADD COLUMN `+column.name+` `+column.declaration); err != nil {
+		if _, err := sqlitedb.EnsureColumn(ctx, db, column.table, column.name, column.declaration); err != nil {
 			return fmt.Errorf("升级用量账本列 %s.%s 失败: %w", column.table, column.name, err)
 		}
 	}
@@ -79,26 +70,23 @@ type bucketSum struct {
 // 分桶里原本混有“input 含缓存”和“input 只是余量”两种上游，只能从事实重建，
 // 对聚合值再套公式仍有误差（基线库 109 桶中 70 桶混用，聚合近似偏差 0.53%）。
 func backfillInputTotal(ctx context.Context, db *sql.DB) error {
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer sqlitedb.Rollback(tx, "UsageLedger")
-	if _, err := tx.ExecContext(ctx, `UPDATE usage_facts SET input_total = `+normalizedInputTotalSQL); err != nil {
-		return fmt.Errorf("回填用量事实输入总量失败: %w", err)
-	}
-	if err := rebuildBuckets(ctx, tx); err != nil {
-		return err
-	}
-	// 旧索引表达式按四项直接相加，重建为归一口径，供成长活跃时间查询命中。
-	if _, err := tx.ExecContext(ctx, `DROP INDEX IF EXISTS usage_activity`); err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS usage_activity ON usage_facts(at_ms)
+	return sqlitedb.WithWriteTx(ctx, db, "UsageLedger", func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `UPDATE usage_facts SET input_total = `+normalizedInputTotalSQL); err != nil {
+			return fmt.Errorf("回填用量事实输入总量失败: %w", err)
+		}
+		if err := rebuildBuckets(ctx, tx); err != nil {
+			return err
+		}
+		// 旧索引表达式按四项直接相加，重建为归一口径，供成长活跃时间查询命中。
+		if _, err := tx.ExecContext(ctx, `DROP INDEX IF EXISTS usage_activity`); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS usage_activity ON usage_facts(at_ms)
  WHERE source='upstream' AND input_total + output > 0`); err != nil {
-		return err
-	}
-	return tx.Commit()
+			return err
+		}
+		return nil
+	})
 }
 
 // rebuildBuckets 按事实重写每个分桶的合计列。
@@ -117,13 +105,12 @@ func rebuildBuckets(ctx context.Context, tx *sql.Tx) error {
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
 	sums := make(map[bucketKey]*bucketSum)
-	for rows.Next() {
+	if err := sqlitedb.VisitRows(rows, func(row sqlitedb.Scanner) error {
 		var at int64
 		var model, source string
 		var sum bucketSum
-		if err := rows.Scan(&at, &model, &source, &sum.input, &sum.output, &sum.creation, &sum.cacheRead, &sum.inputTotal); err != nil {
+		if err := row.Scan(&at, &model, &source, &sum.input, &sum.output, &sum.creation, &sum.cacheRead, &sum.inputTotal); err != nil {
 			return err
 		}
 		day, hour := usageBucketTime(time.UnixMilli(at), zone)
@@ -140,11 +127,10 @@ func rebuildBuckets(ctx context.Context, tx *sql.Tx) error {
 		entry.inputTotal += sum.inputTotal
 		entry.attempts++
 		entry.updated = max(entry.updated, at)
-	}
-	if err := rows.Err(); err != nil {
+		return nil
+	}); err != nil {
 		return err
 	}
-	rows.Close()
 	update, err := tx.PrepareContext(ctx, `UPDATE usage_buckets SET input = ?, output = ?, creation = ?, cache_read = ?, input_total = ?
 WHERE day = ? AND hour_ms = ? AND model = ? AND source = ?`)
 	if err != nil {

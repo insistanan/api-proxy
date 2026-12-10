@@ -1,5 +1,7 @@
 package proxycore
 
+import "github.com/stretchr/testify/require"
+
 import "testing"
 
 func TestCalculateRequestTPS(t *testing.T) {
@@ -63,10 +65,8 @@ func TestCalculateRequestTPS(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			got := calculateRequestTPS(tc.outputTokens, tc.durationMs, tc.firstTokenMs, tc.isStream)
-			if got != tc.want {
-				t.Fatalf("calculateRequestTPS(%d, %d, %d, %v) = %v, want %v",
-					tc.outputTokens, tc.durationMs, tc.firstTokenMs, tc.isStream, got, tc.want)
-			}
+			require.Falsef(t, got != tc.want, "calculateRequestTPS(%d, %d, %d, %v) = %v, want %v",
+				tc.outputTokens, tc.durationMs, tc.firstTokenMs, tc.isStream, got, tc.want)
 		})
 	}
 }

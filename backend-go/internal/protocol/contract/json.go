@@ -74,3 +74,32 @@ func StreamArguments(initial, delta, callID string) (string, error) {
 	}
 	return delta, nil
 }
+
+// ToolCallBuffer 保存到达顺序不固定的工具身份和参数；交付前由目标协议校验。
+type ToolCallBuffer struct {
+	CallID    string
+	Name      string
+	Arguments strings.Builder
+}
+
+func (c *ToolCallBuffer) SetIdentity(id, name string) {
+	if id != "" {
+		c.CallID = id
+	}
+	if name != "" {
+		c.Name = name
+	}
+}
+
+func (c *ToolCallBuffer) SetArguments(arguments string) {
+	if arguments != "" && arguments != c.Arguments.String() {
+		c.Arguments.Reset()
+		c.Arguments.WriteString(arguments)
+	}
+}
+
+// Chat 允许工具名和参数跨多个 chunk 分片。
+func (c *ToolCallBuffer) AppendChatFragments(name, arguments string) {
+	c.Name += name
+	c.Arguments.WriteString(arguments)
+}

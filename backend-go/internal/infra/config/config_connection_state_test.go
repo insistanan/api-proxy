@@ -6,6 +6,8 @@ import (
 	"reflect"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestDisabledConnections_PersistAndExcludeFromFailover(t *testing.T) {
@@ -15,40 +17,26 @@ func TestDisabledConnections_PersistAndExcludeFromFailover(t *testing.T) {
 	upstream.DisabledBaseURLs = []string{upstream.BaseURL}
 	upstream.DisabledAPIKeys = []string{"k1"}
 	encoded, err := json.Marshal(upstream)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	var decoded UpstreamConfig
-	if err := json.Unmarshal(encoded, &decoded); err != nil {
-		t.Fatal(err)
-	}
-	if len(decoded.GetConfiguredBaseURLs()) != 2 || len(decoded.APIKeys) != 2 {
-		t.Fatal("禁用不应删除原配置")
-	}
+	require.NoError(t, json.Unmarshal(encoded, &decoded))
+	require.False(t, len(decoded.GetConfiguredBaseURLs()) != 2 || len(decoded.APIKeys) != 2, "禁用不应删除原配置")
 	if got := decoded.GetAllBaseURLs(); !reflect.DeepEqual(got, []string{"https://backup.example.com"}) {
 		t.Fatalf("禁用地址进入候选: %v", got)
 	}
-	if decoded.GetEffectiveBaseURL() != "https://backup.example.com" {
-		t.Fatal("回退到禁用主地址")
-	}
+	require.False(t, decoded.GetEffectiveBaseURL() != "https://backup.example.com", "回退到禁用主地址")
 	cm.keyRecoveryTime = time.Hour
 	cm.MarkKeyAsFailed(&decoded, "k2", "test")
 	key, err := cm.GetNextAPIKey(&decoded, nil, "test")
-	if err != nil || key != "k2" {
-		t.Fatalf("恢复探测选到了禁用密钥: %q %v", key, err)
-	}
+	require.False(t, err != nil || key != "k2", "恢复探测选到了禁用密钥: %q %v", key, err)
 	decoded.DisabledAPIKeys = []string{"k1", "k2"}
 	if _, err := cm.GetNextAPIKey(&decoded, nil, "test"); err == nil {
 		t.Fatal("全禁用仍选到了密钥")
 	}
-	if decoded.HasEnabledConnections() {
-		t.Fatal("全禁用渠道仍然可调度")
-	}
+	require.False(t, decoded.HasEnabledConnections(), "全禁用渠道仍然可调度")
 	decoded.DisabledAPIKeys = nil
 	decoded.DisabledBaseURLs = decoded.GetConfiguredBaseURLs()
-	if decoded.HasEnabledConnections() || decoded.GetEffectiveBaseURL() != "" {
-		t.Fatal("全禁用仍选到了地址")
-	}
+	require.False(t, decoded.HasEnabledConnections() || decoded.GetEffectiveBaseURL() != "", "全禁用仍选到了地址")
 }
 
 func TestDisabledConnections_ManagementUpdatePersists(t *testing.T) {
@@ -57,35 +45,21 @@ func TestDisabledConnections_ManagementUpdatePersists(t *testing.T) {
 	_, err := cm.UpdateChannel("messages", 0, UpstreamUpdate{UpstreamUpdateIdentity: UpstreamUpdateIdentity{
 		DisabledBaseURLs: []string{address}, DisabledAPIKeys: []string{"k1"},
 	}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	data, err := os.ReadFile(cm.configFile)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	var saved Config
-	if err := json.Unmarshal(data, &saved); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, json.Unmarshal(data, &saved))
 	channel := &saved.Upstream[0]
-	if len(channel.GetAllBaseURLs()) != 0 || !reflect.DeepEqual(channel.GetEnabledAPIKeys(), []string{"k2"}) {
-		t.Fatal("禁用状态未持久化")
-	}
+	require.False(t, len(channel.GetAllBaseURLs()) != 0 || !reflect.DeepEqual(channel.GetEnabledAPIKeys(), []string{"k2"}), "禁用状态未持久化")
 	dto := ChannelToDTO(channel, 0)
-	if !reflect.DeepEqual(dto.DisabledBaseURLs, []string{address}) || !reflect.DeepEqual(dto.DisabledAPIKeys, []string{"k1"}) {
-		t.Fatal("管理响应遗漏禁用状态")
-	}
+	require.False(t, !reflect.DeepEqual(dto.DisabledBaseURLs, []string{address}) || !reflect.DeepEqual(dto.DisabledAPIKeys, []string{"k1"}), "管理响应遗漏禁用状态")
 	_, err = cm.UpdateChannel("messages", 0, UpstreamUpdate{UpstreamUpdateIdentity: UpstreamUpdateIdentity{
 		DisabledBaseURLs: []string{}, DisabledAPIKeys: []string{},
 	}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	restored := cm.GetConfig().Upstream[0]
-	if !restored.HasEnabledConnections() || len(restored.GetEnabledAPIKeys()) != 2 {
-		t.Fatal("管理接口未恢复连接")
-	}
+	require.False(t, !restored.HasEnabledConnections() || len(restored.GetEnabledAPIKeys()) != 2, "管理接口未恢复连接")
 }
 
 func BenchmarkHasEnabledConnections(b *testing.B) {
@@ -120,22 +94,14 @@ func TestDisabledConnections_UpdateRestoreAndClone(t *testing.T) {
 	cloned := upstream.Clone()
 	cloned.DisabledAPIKeys[0] = "k2"
 	cloned.DisabledBaseURLs[0] = "https://other.example.com"
-	if upstream.DisabledAPIKeys[0] != "k1" || upstream.DisabledBaseURLs[0] != upstream.BaseURL {
-		t.Fatal("副本修改污染原配置")
-	}
+	require.False(t, upstream.DisabledAPIKeys[0] != "k1" || upstream.DisabledBaseURLs[0] != upstream.BaseURL, "副本修改污染原配置")
 	_, err := applyCommonUpdates(&upstream, 0, UpstreamUpdate{UpstreamUpdateIdentity: UpstreamUpdateIdentity{
 		DisabledBaseURLs: []string{}, DisabledAPIKeys: []string{},
 	}}, "test")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !upstream.HasEnabledConnections() || len(upstream.GetEnabledAPIKeys()) != 2 {
-		t.Fatal("清空禁用列表未恢复候选")
-	}
+	require.NoError(t, err)
+	require.False(t, !upstream.HasEnabledConnections() || len(upstream.GetEnabledAPIKeys()) != 2, "清空禁用列表未恢复候选")
 	upstream.DisabledAPIKeys = []string{"k1", "removed"}
 	upstream.APIKeys = []string{"k2"}
 	upstream.normalizeConnectionState()
-	if len(upstream.DisabledAPIKeys) != 0 {
-		t.Fatal("删除条目后残留禁用状态")
-	}
+	require.False(t, len(upstream.DisabledAPIKeys) != 0, "删除条目后残留禁用状态")
 }

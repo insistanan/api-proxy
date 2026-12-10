@@ -1,3 +1,4 @@
+import { runWithBusy } from '@/shared/composables/runWithBusy'
 import { computed, onMounted, onScopeDispose, ref } from 'vue'
 import { promptsApi } from '@/api/prompts'
 import { usePromptLibraryStore } from '@/features/extensions/prompts/stores/promptLibrary'
@@ -28,16 +29,10 @@ export function usePromptLibrary() {
   }
   async function togglePin(entry: PromptSnippet) {
     if (busy.value) return
-    busy.value = true
-    try { store.upsert(await promptsApi.update({ ...entry, pinned: !entry.pinned })) }
-    catch (cause) { showToast(apiErrorText(cause), 'error') }
-    finally { busy.value = false }
+    return runWithBusy(busy, async () => { store.upsert(await promptsApi.update({ ...entry, pinned: !entry.pinned })) }, (cause) => { showToast(apiErrorText(cause), 'error') })
   }
   async function remove(entry: PromptSnippet) {
-    busy.value = true
-    try { await promptsApi.remove(entry); store.remove(entry.id); selection.value = selection.value.filter(id => id !== entry.id) }
-    catch (cause) { showToast(apiErrorText(cause), 'error') }
-    finally { busy.value = false }
+    return runWithBusy(busy, async () => { await promptsApi.remove(entry); store.remove(entry.id); selection.value = selection.value.filter(id => id !== entry.id) }, (cause) => { showToast(apiErrorText(cause), 'error') })
   }
   function selectVisible() {
     selection.value = [...new Set([...selection.value, ...filtered.value.map(entry => entry.id)])]

@@ -1,7 +1,7 @@
 <template>
   <TooltipProvider :delay-duration="Number(openDelay ?? 300)"
     ><TooltipRoot :disabled="disabled" @update:open="emit('update:open', $event)"
-      ><TooltipTrigger as-child><slot name="activator" :props="{}"></slot></TooltipTrigger
+      ><TooltipTrigger as-child><slot name="activator"></slot></TooltipTrigger
       ><TooltipPortal
         ><TooltipContent
           :side="side"
@@ -28,10 +28,7 @@ const props = defineProps<{
   disabled?: boolean
   location?: string
   openDelay?: string | number
-  openOnFocus?: boolean
   contentClass?: string
-  maxWidth?: string | number
-  theme?: string
 }>()
 const side = computed(() =>
   ['top', 'bottom', 'left', 'right'].includes(props.location ?? '')

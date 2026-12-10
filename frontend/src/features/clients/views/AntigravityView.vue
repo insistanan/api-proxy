@@ -1,19 +1,10 @@
 <template>
-  <div class="agent-config-page antigravity-page">
-    <DraftGuard :dirty="dirty" :busy="busy" />
-    <UiAlert v-if="reloadRequired" type="warning" class="mb-4">{{ clientSettingsReloadNotice }}</UiAlert>
-    <AgentConfigHeader title="Antigravity CLI 配置">
-      <UiButton variant="text" prepend-icon="mdi-refresh" :loading="loading" :disabled="busy" @click="loadSettings()">刷新</UiButton>
-      <UiButton color="primary" prepend-icon="mdi-content-save" :loading="saving" :disabled="busy || reloadRequired || !settings?.writable || !dirty" @click="saveSettings">保存配置</UiButton>
-    </AgentConfigHeader>
-    <ToolInstallBanner tool="antigravity" class="mb-5" />
-    <UiAlert v-if="error" type="error" class="mb-5">{{ error }}</UiAlert>
-    <UiProgress v-if="loading" indeterminate class="mb-5" />
+  <AgentConfigPage title="Antigravity CLI 配置" tool="antigravity" class="antigravity-page" :editor="editor" :save-blocked="!settings?.writable || !dirty" @save="saveSettings">
     <template v-if="settings">
       <AgentConfigLocation :label="settings.exists ? '当前配置文件' : '首次保存将创建配置文件'" :path="settings.path">
         <UiBadge :color="settings.writable ? 'success' : 'error'" size="x-small">{{ settings.writable ? '可写' : '不可写' }}</UiBadge>
       </AgentConfigLocation>
-      <UiCard class="agent-config-panel mb-5" :inert="busy || reloadRequired" elevation="0">
+      <UiCard class="agent-config-panel mb-5" :inert="busy || reloadRequired">
         <div class="agent-config-panel-header">
           <div class="agent-config-panel-title">Gemini 代理连接</div>
           <UiButton variant="tonal" :loading="connecting" :disabled="!settings.writable" @click="connectToProxy">连接本代理</UiButton>
@@ -30,7 +21,7 @@
           <p v-else class="text-sm text-muted-foreground">填写地址和访问密钥后生成启动命令。密钥不会保存到 settings.json。</p>
         </div>
       </UiCard>
-      <UiCard class="agent-config-panel" :inert="busy || reloadRequired || !settings.writable" elevation="0">
+      <UiCard class="agent-config-panel" :inert="busy || reloadRequired || !settings.writable">
         <div class="agent-config-panel-header"><div class="agent-config-panel-title">CLI 设置</div></div>
         <div class="p-5 space-y-3">
           <p class="text-sm text-muted-foreground">编辑官方 settings.json；保留不需要调整的字段。保存前会检查文件是否被外部修改，并备份原文件。</p>
@@ -39,46 +30,35 @@
         </div>
       </UiCard>
     </template>
-  </div>
+  </AgentConfigPage>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { runWithBusy } from '@/shared/composables/runWithBusy'
+
+import AgentConfigPage from '@/features/clients/components/AgentConfigPage.vue'
+import { computed, ref } from 'vue'
 import { clientConfigApi } from '@/api/clients'
-import type { AntigravitySettings } from '@/types'
-import { useDraftSnapshot } from '@/shared/composables/useDraftSnapshot'
+import { useClientConfig } from '@/features/clients/composables/useClientConfig'
 import { useClipboard } from '@/shared/composables/useClipboard'
 import { useToast } from '@/shared/composables/useToast'
 import { useAuthStore } from '@/shared/stores/auth'
-import DraftGuard from '@/shared/components/overlay/DraftGuard.vue'
 import UiButton from '@/shared/ui/button/Button.vue'
 import UiCard from '@/shared/ui/card/Card.vue'
-import UiAlert from '@/shared/ui/feedback/Alert.vue'
 import UiBadge from '@/shared/ui/feedback/Badge.vue'
-import UiProgress from '@/shared/ui/feedback/Progress.vue'
 import UiInput from '@/shared/ui/field/Input.vue'
 import UiTextarea from '@/shared/ui/field/Textarea.vue'
 import UiSelect from '@/shared/ui/select/Select.vue'
-import AgentConfigHeader from '@/features/clients/components/AgentConfigHeader.vue'
 import AgentConfigLocation from '@/features/clients/components/AgentConfigLocation.vue'
-import ToolInstallBanner from '@/features/clients/components/ToolInstallBanner.vue'
-import { clientSettingsReloadNotice, useClientSettingsSave } from '@/features/clients/composables/useClientSettingsSave'
 import { fetchProxyBaseUrl } from '@/features/clients/composables/useProxyProtocolPick'
 
-const settings = ref<AntigravitySettings | null>(null)
 const settingsText = ref('')
 const baseUrl = ref('')
 const apiKey = ref('')
 const shell = ref('PowerShell')
-const loading = ref(false)
-const saving = ref(false)
 const connecting = ref(false)
-const error = ref('')
-const busy = computed(() => loading.value || saving.value || connecting.value)
-const { dirty, markSaved } = useDraftSnapshot(() => settingsText.value)
 const { showToast } = useToast()
 const { copyText } = useClipboard()
-const { reloadRequired, reportSaveError, confirmReloaded, requireReload } = useClientSettingsSave(markSaved, showToast)
 
 function parseSettings(): Record<string, unknown> {
   const parsed: unknown = JSON.parse(settingsText.value)
@@ -86,43 +66,27 @@ function parseSettings(): Record<string, unknown> {
   return parsed as Record<string, unknown>
 }
 
-async function loadSettings(afterSave = false) {
-  if (busy.value && !afterSave) return
-  loading.value = true
-  error.value = ''
-  try {
-    const loaded = await clientConfigApi.getAntigravitySettings()
-    settings.value = loaded
+const editor = useClientConfig({
+  read: clientConfigApi.getAntigravitySettings,
+  draft: () => settingsText.value,
+  otherBusy: () => connecting.value,
+  loadError: '读取 Antigravity 配置失败',
+  apply(loaded) {
     settingsText.value = JSON.stringify(loaded.settings, null, 2)
-    markSaved()
-    confirmReloaded()
-  } catch (cause) {
-    if (afterSave) requireReload()
-    error.value = cause instanceof Error ? cause.message : '读取 Antigravity 配置失败'
-  } finally {
-    loading.value = false
   }
-}
+})
+const { settings, busy, dirty, reloadRequired, save } = editor
 
 async function saveSettings() {
-  if (busy.value || reloadRequired.value || !settings.value) return
-  saving.value = true
-  try {
-    await clientConfigApi.saveAntigravitySettings({ revision: settings.value.revision, settings: parseSettings() })
-    markSaved()
-    await loadSettings(true)
-    if (!reloadRequired.value) showToast('Antigravity 配置已保存', 'success')
-  } catch (cause) {
-    reportSaveError(cause)
-  } finally {
-    saving.value = false
-  }
+  const refreshed = await save(async ({ revision }) => {
+    await clientConfigApi.saveAntigravitySettings({ revision, settings: parseSettings() })
+  })
+  if (refreshed) showToast('Antigravity 配置已保存', 'success')
 }
 
 async function connectToProxy() {
   if (busy.value || reloadRequired.value) return
-  connecting.value = true
-  try {
+  return runWithBusy(connecting, async () => {
     const draft = parseSettings()
     const url = await fetchProxyBaseUrl()
     draft.modelProvider = 'gemini'
@@ -130,11 +94,9 @@ async function connectToProxy() {
     baseUrl.value = url.replace(/\/$/, '')
     apiKey.value = useAuthStore().apiKey || ''
     showToast('已填入代理连接，请保存配置后复制启动命令', 'success')
-  } catch (cause) {
+  }, (cause) => {
     showToast(cause instanceof Error ? cause.message : '连接本代理失败', 'error')
-  } finally {
-    connecting.value = false
-  }
+  })
 }
 
 function buildLaunchCommand(key: string) {
@@ -153,6 +115,4 @@ async function copyCommand() {
   const ok = await copyText(launchCommand.value)
   showToast(ok ? '启动命令已复制' : '复制失败，请检查剪贴板权限', ok ? 'success' : 'error')
 }
-
-onMounted(() => loadSettings())
 </script>

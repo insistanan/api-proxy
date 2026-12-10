@@ -2,25 +2,6 @@ package converters
 
 // ============== FinishReason 映射 ==============
 
-// OpenAIFinishReasonToAnthropic 将 OpenAI finish_reason 转换为 Anthropic stop_reason
-// 未知原因保持原值透传，避免隐藏上游状态
-func OpenAIFinishReasonToAnthropic(reason string) string {
-	switch reason {
-	case "stop":
-		return "end_turn"
-	case "length":
-		return "max_tokens"
-	case "tool_calls", "function_call":
-		return "tool_use"
-	case "content_filter":
-		return "refusal"
-	case "", "empty":
-		return "end_turn"
-	default:
-		return reason // 未知原因透传
-	}
-}
-
 // AnthropicStopReasonToOpenAI 将 Anthropic stop_reason 转换为 OpenAI finish_reason
 // 未知原因保持原值透传，避免隐藏上游状态
 func AnthropicStopReasonToOpenAI(reason string) string {

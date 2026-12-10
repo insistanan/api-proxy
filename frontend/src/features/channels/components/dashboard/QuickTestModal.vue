@@ -116,7 +116,7 @@
             </UiAlert>
             <SpecialTestResultView v-else-if="specialResult" :result="specialResult" />
             <div v-else-if="isSending && !responseText" class="flex items-center justify-center gap-3 py-6 text-sm text-muted-foreground">
-              <UiSpinner indeterminate size="20" />{{ apiType === 'images' ? '正在生成图片…' : apiType === 'embeddings' ? '正在计算向量…' : apiType === 'decisions' ? '正在执行决策…' : '等待模型回答…' }}
+              <UiSpinner size="20" />{{ apiType === 'images' ? '正在生成图片…' : apiType === 'embeddings' ? '正在计算向量…' : apiType === 'decisions' ? '正在执行决策…' : '等待模型回答…' }}
             </div>
             <div v-else class="whitespace-pre-wrap break-words text-sm leading-7">{{ responseText }}</div>
           </div>

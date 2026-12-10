@@ -13,6 +13,9 @@ import (
 
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/safety/sensitive"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // newContentSafetySnapshotForTest 按给定配置组装检测器快照。
@@ -21,17 +24,11 @@ import (
 func newContentSafetySnapshotForTest(t *testing.T, settings config.ContentSafetyConfig) *contentSafetySnapshot {
 	t.Helper()
 	words, err := sensitive.NewWordFilter(settings.SensitiveWord)
-	if err != nil {
-		t.Fatalf("创建敏感词检测器失败: %v", err)
-	}
+	require.NoError(t, err, "创建敏感词检测器失败: %v", err)
 	info, err := sensitive.NewInfoDetector(settings.SensitiveInfo)
-	if err != nil {
-		t.Fatalf("创建个人信息检测器失败: %v", err)
-	}
+	require.NoError(t, err, "创建个人信息检测器失败: %v", err)
 	credential, err := sensitive.NewCredentialDetector(settings.Credential)
-	if err != nil {
-		t.Fatalf("创建凭据检测器失败: %v", err)
-	}
+	require.NoError(t, err, "创建凭据检测器失败: %v", err)
 	return &contentSafetySnapshot{settings: settings, words: words, info: info, credential: credential}
 }
 
@@ -80,39 +77,21 @@ func TestSafetySegmentsMaskUserTextAcrossProtocols(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.protocol, func(t *testing.T) {
 			var payload map[string]interface{}
-			if err := json.Unmarshal([]byte(test.body), &payload); err != nil {
-				t.Fatalf("解析测试请求失败: %v", err)
-			}
+			require.NoError(t, json.Unmarshal([]byte(test.body), &payload), "解析测试请求失败")
 			segments, err := extractSafetySegments(test.protocol, payload)
-			if err != nil {
-				t.Fatalf("提取片段失败: %v", err)
-			}
-			if len(segments) != 2 || segments[0].Source != safetySourceAssistant || segments[1].Source != safetySourceUser {
-				t.Fatalf("用户正文与助手历史都应进入敏感数据检查范围: %+v", segments)
-			}
+			require.NoError(t, err, "提取片段失败: %v", err)
+			require.False(t, len(segments) != 2 || segments[0].Source != safetySourceAssistant || segments[1].Source != safetySourceUser, "用户正文与助手历史都应进入敏感数据检查范围: %+v", segments)
 
 			prompts := make([]string, 0, 1)
 			changed, err := applyContentSafetySegments(context.Background(), HookContext{APIType: test.protocol}, segments, snapshot, nil, &prompts, false)
-			if err != nil {
-				t.Fatalf("应用内容安全策略失败: %v", err)
-			}
-			if !changed {
-				t.Fatal("预期用户正文被掩码改写")
-			}
+			require.NoError(t, err, "应用内容安全策略失败: %v", err)
+			require.True(t, changed, "预期用户正文被掩码改写")
 			raw, err := json.Marshal(payload)
-			if err != nil {
-				t.Fatalf("序列化测试请求失败: %v", err)
-			}
+			require.NoError(t, err, "序列化测试请求失败: %v", err)
 			text := string(raw)
-			if !strings.Contains(text, test.masked) || strings.Contains(text, test.original) {
-				t.Errorf("用户正文掩码结果不正确: %s", text)
-			}
-			if strings.Contains(text, "13800138001") {
-				t.Errorf("助手历史敏感信息未脱敏: %s", text)
-			}
-			if len(prompts) != 1 || !strings.Contains(prompts[0], test.masked) {
-				t.Errorf("观测 prompts 应为掩码后的用户正文: %#v", prompts)
-			}
+			assert.False(t, !strings.Contains(text, test.masked) || strings.Contains(text, test.original), "用户正文掩码结果不正确: %s", text)
+			assert.False(t, strings.Contains(text, "13800138001"), "助手历史敏感信息未脱敏: %s", text)
+			assert.False(t, len(prompts) != 1 || !strings.Contains(prompts[0], test.masked), "观测 prompts 应为掩码后的用户正文: %#v", prompts)
 		})
 	}
 }
@@ -135,24 +114,16 @@ func TestSafetySegmentsBlockOnlyUserSensitiveWord(t *testing.T) {
 		},
 	}
 	segments, err := extractSafetySegments("messages", payload)
-	if err != nil {
-		t.Fatalf("提取片段失败: %v", err)
-	}
+	require.NoError(t, err, "提取片段失败: %v", err)
 	changed, err := applyContentSafetySegments(context.Background(), HookContext{APIType: "messages"}, segments, snapshot, nil, new([]string), false)
-	if err != nil || changed {
-		t.Fatalf("assistant 历史命中不应拦截或修改: changed=%v err=%v", changed, err)
-	}
+	require.False(t, err != nil || changed, "assistant 历史命中不应拦截或修改: changed=%v err=%v", changed, err)
 
 	payload["messages"].([]interface{})[1].(map[string]interface{})["content"] = "用户包含危险词"
 	segments, err = extractSafetySegments("messages", payload)
-	if err != nil {
-		t.Fatalf("提取片段失败: %v", err)
-	}
+	require.NoError(t, err, "提取片段失败: %v", err)
 	_, err = applyContentSafetySegments(context.Background(), HookContext{APIType: "messages"}, segments, snapshot, nil, new([]string), false)
 	var safetyErr *ContentSafetyError
-	if !errors.As(err, &safetyErr) || safetyErr.Code() != "SENSITIVE_WORD_BLOCKED" {
-		t.Fatalf("用户命中错误 = %#v", err)
-	}
+	require.False(t, !errors.As(err, &safetyErr) || safetyErr.Code() != "SENSITIVE_WORD_BLOCKED", "用户命中错误 = %#v", err)
 }
 
 func TestExtractSafetySegmentsFindsToolResultsInAllProtocols(t *testing.T) {
@@ -169,13 +140,9 @@ func TestExtractSafetySegmentsFindsToolResultsInAllProtocols(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.apiType, func(t *testing.T) {
 			var payload map[string]interface{}
-			if err := json.Unmarshal([]byte(test.body), &payload); err != nil {
-				t.Fatalf("解析测试请求失败: %v", err)
-			}
+			require.NoError(t, json.Unmarshal([]byte(test.body), &payload), "解析测试请求失败")
 			segments, err := extractSafetySegments(test.apiType, payload)
-			if err != nil {
-				t.Fatalf("提取片段失败: %v", err)
-			}
+			require.NoError(t, err, "提取片段失败: %v", err)
 			var toolResult *SafetySegment
 			for index := range segments {
 				if segments[index].Source == safetySourceToolResult && segments[index].Mutable {
@@ -183,9 +150,7 @@ func TestExtractSafetySegmentsFindsToolResultsInAllProtocols(t *testing.T) {
 					break
 				}
 			}
-			if toolResult == nil || !toolResult.Mutable || !strings.Contains(toolResult.Text, "sk-1234567890abcdefghijklmnop") {
-				t.Fatalf("工具结果片段不正确: %+v", segments)
-			}
+			require.False(t, toolResult == nil || !toolResult.Mutable || !strings.Contains(toolResult.Text, "sk-1234567890abcdefghijklmnop"), "工具结果片段不正确: %+v", segments)
 		})
 	}
 }
@@ -195,19 +160,7 @@ func TestToolResultCredentialIsBlockedWithoutMutatingPayload(t *testing.T) {
 	settings.Enabled = true
 	settings.Credential.Enabled = true
 	settings.Credential.EnabledRules = []string{config.CredentialRuleAPIKey, config.CredentialRuleNamedSecret}
-	words, err := sensitive.NewWordFilter(settings.SensitiveWord)
-	if err != nil {
-		t.Fatalf("创建敏感词检测器失败: %v", err)
-	}
-	info, err := sensitive.NewInfoDetector(settings.SensitiveInfo)
-	if err != nil {
-		t.Fatalf("创建个人信息检测器失败: %v", err)
-	}
-	credential, err := sensitive.NewCredentialDetector(settings.Credential)
-	if err != nil {
-		t.Fatalf("创建凭据检测器失败: %v", err)
-	}
-	snapshot := &contentSafetySnapshot{settings: settings, words: words, info: info, credential: credential}
+	snapshot := newContentSafetySnapshotForTest(t, settings)
 	payload := map[string]interface{}{
 		"messages": []interface{}{
 			map[string]interface{}{"role": "user", "content": []interface{}{
@@ -216,18 +169,12 @@ func TestToolResultCredentialIsBlockedWithoutMutatingPayload(t *testing.T) {
 		},
 	}
 	segments, err := extractSafetySegments("messages", payload)
-	if err != nil {
-		t.Fatalf("提取片段失败: %v", err)
-	}
+	require.NoError(t, err, "提取片段失败: %v", err)
 	_, err = applyContentSafetySegments(context.Background(), HookContext{APIType: "messages"}, segments, snapshot, nil, new([]string), false)
 	var safetyErr *ContentSafetyError
-	if !errors.As(err, &safetyErr) || safetyErr.Code() != "CREDENTIAL_BLOCKED" {
-		t.Fatalf("工具结果凭据未被阻断: %v", err)
-	}
+	require.False(t, !errors.As(err, &safetyErr) || safetyErr.Code() != "CREDENTIAL_BLOCKED", "工具结果凭据未被阻断: %v", err)
 	body, _ := json.Marshal(payload)
-	if !strings.Contains(string(body), "sk-1234567890abcdefghijklmnop") || strings.Contains(string(body), "MASKED_CREDENTIAL") {
-		t.Fatalf("阻断前不应改写原始工具结果: %s", body)
-	}
+	require.False(t, !strings.Contains(string(body), "sk-1234567890abcdefghijklmnop") || strings.Contains(string(body), "MASKED_CREDENTIAL"), "阻断前不应改写原始工具结果: %s", body)
 }
 
 func TestExtractorCoversAssistantHistoryWithoutTouchingUnrelatedFields(t *testing.T) {
@@ -239,13 +186,9 @@ func TestExtractorCoversAssistantHistoryWithoutTouchingUnrelatedFields(t *testin
 		},
 	}
 	segments, err := extractSafetySegments("chat", payload)
-	if err != nil {
-		t.Fatalf("提取片段失败: %v", err)
-	}
-	if len(segments) != 2 || segments[0].Text != "assistant@example.com" || segments[0].Path != "messages[0].content" ||
-		segments[1].Text != "user@example.com" || segments[1].Path != "messages[1].content" {
-		t.Fatalf("精确提取范围错误: %+v", segments)
-	}
+	require.NoError(t, err, "提取片段失败: %v", err)
+	require.False(t, len(segments) != 2 || segments[0].Text != "assistant@example.com" || segments[0].Path != "messages[0].content" ||
+		segments[1].Text != "user@example.com" || segments[1].Path != "messages[1].content", "精确提取范围错误: %+v", segments)
 }
 
 func TestPayloadProtocolUsesConvertedUpstreamShape(t *testing.T) {
@@ -280,16 +223,12 @@ func TestExtractResponseToolArgumentsUsesProtocolFieldsOnly(t *testing.T) {
 		"metadata": map[string]interface{}{"arguments": "PASSWORD=metadata-value"},
 	}
 	segments := extractResponseToolArgumentSegments("messages", payload)
-	if len(segments) != 2 || segments[0].Text != "value" || !strings.Contains(segments[1].Text, "actual-tool-value") || segments[1].Source != safetySourceToolArgument {
-		t.Fatalf("工具参数提取范围错误: %+v", segments)
-	}
+	require.False(t, len(segments) != 2 || segments[0].Text != "value" || !strings.Contains(segments[1].Text, "actual-tool-value") || segments[1].Source != safetySourceToolArgument, "工具参数提取范围错误: %+v", segments)
 }
 
 func TestContentSafetyPipelineReplacesRequestBodyAndHonorsSettings(t *testing.T) {
 	configManager, err := config.NewConfigManager(filepath.Join(t.TempDir(), "config.json"))
-	if err != nil {
-		t.Fatalf("创建配置管理器失败: %v", err)
-	}
+	require.NoError(t, err, "创建配置管理器失败: %v", err)
 	defer configManager.Close()
 
 	settings := configManager.GetSettings()
@@ -298,67 +237,43 @@ func TestContentSafetyPipelineReplacesRequestBodyAndHonorsSettings(t *testing.T)
 	settings.ContentSafety.SensitiveInfo.Enabled = true
 	settings.ContentSafety.SensitiveData.Mode = config.ContentSafetyModeMask
 	settings.ContentSafety.SensitiveInfo.EnabledRules = []string{config.SensitiveInfoRulePhone}
-	if err := configManager.UpdateSettings(settings); err != nil {
-		t.Fatalf("更新内容安全设置失败: %v", err)
-	}
+	require.NoError(t, configManager.UpdateSettings(settings), "更新内容安全设置失败")
 	pipeline := NewContentSafetyPipeline(configManager)
 	c := &RequestBinding{Ctx: t.Context()}
 	AttachHookPipeline(c, pipeline, HookContext{APIType: "messages", Model: "test"})
 
 	req := httptest.NewRequest("POST", "/v1/messages", bytes.NewBufferString(`{"messages":[{"role":"user","content":"联系电话 13800138000"}]}`))
 	req.Header.Set("Content-Type", "application/json")
-	if err := runAttachedPreRequestHooks(context.Background(), c, req, "channel"); err != nil {
-		t.Fatalf("请求前 Hook 执行失败: %v", err)
-	}
+	require.NoError(t, runAttachedPreRequestHooks(context.Background(), c, req, "channel"), "请求前 Hook 执行失败")
 	prepared, ok := PreparedRequestBody(req)
-	if !ok || !strings.Contains(string(prepared), "MASKED_PHONE_") || strings.Contains(string(prepared), "13800138000") {
-		t.Fatalf("未复用处理后的脱敏正文: %s", prepared)
-	}
+	require.False(t, !ok || !strings.Contains(string(prepared), "MASKED_PHONE_") || strings.Contains(string(prepared), "13800138000"), "未复用处理后的脱敏正文: %s", prepared)
 	again, ok := PreparedRequestBody(req)
-	if !ok || &again[0] != &prepared[0] {
-		t.Fatal("处理后的正文不应被再次复制")
-	}
+	require.False(t, !ok || &again[0] != &prepared[0], "处理后的正文不应被再次复制")
 	body, err := io.ReadAll(req.Body)
-	if err != nil {
-		t.Fatalf("读取替换后的请求体失败: %v", err)
-	}
-	if !strings.Contains(string(body), "MASKED_PHONE_") || strings.Contains(string(body), "13800138000") {
-		t.Fatalf("上游请求体未掩码: %s", body)
-	}
-	if req.ContentLength != int64(len(body)) {
-		t.Fatalf("ContentLength = %d，实际长度 = %d", req.ContentLength, len(body))
-	}
-	if !bytes.Equal(body, prepared) {
-		t.Fatal("借用正文与实际转发内容不一致")
-	}
+	require.NoError(t, err, "读取替换后的请求体失败: %v", err)
+	require.False(t, !strings.Contains(string(body), "MASKED_PHONE_") || strings.Contains(string(body), "13800138000"), "上游请求体未掩码: %s", body)
+	require.False(t, req.ContentLength != int64(len(body)), "ContentLength = %d，实际长度 = %d", req.ContentLength, len(body))
+	require.True(t, bytes.Equal(body, prepared), "借用正文与实际转发内容不一致")
 	if _, ok := PreparedRequestBody(req); ok {
 		t.Fatal("已消费的正文不能再作为完整处理结果复用")
 	}
 
 	settings.ContentSafety.SensitiveInfo.Enabled = false
-	if err := configManager.UpdateSettings(settings); err != nil {
-		t.Fatalf("关闭敏感信息设置失败: %v", err)
-	}
+	require.NoError(t, configManager.UpdateSettings(settings), "关闭敏感信息设置失败")
 	// 热更新从下一个请求生效；同一请求的多次检查使用已固定的设置快照。
 	ClearAttachedSensitiveData(c)
 	c = &RequestBinding{Ctx: t.Context()}
 	AttachHookPipeline(c, pipeline, HookContext{APIType: "messages", Model: "test"})
 	req = httptest.NewRequest("POST", "/v1/messages", bytes.NewBufferString(`{"messages":[{"role":"user","content":"请联系 18012345523"}]}`))
 	req.Header.Set("Content-Type", "application/json")
-	if err := runAttachedPreRequestHooks(context.Background(), c, req, "channel"); err != nil {
-		t.Fatalf("关闭开关后 Hook 执行失败: %v", err)
-	}
+	require.NoError(t, runAttachedPreRequestHooks(context.Background(), c, req, "channel"), "关闭开关后 Hook 执行失败")
 	body, _ = io.ReadAll(req.Body)
-	if string(body) != `{"messages":[{"role":"user","content":"请联系 18012345523"}]}` {
-		t.Fatalf("关闭敏感信息设置后请求体不应发生任何改写: %s", body)
-	}
+	require.False(t, string(body) != `{"messages":[{"role":"user","content":"请联系 18012345523"}]}`, "关闭敏感信息设置后请求体不应发生任何改写: %s", body)
 }
 
 func TestDisabledContentSafetyPreservesRequestBytesAndMetadata(t *testing.T) {
 	configManager, err := config.NewConfigManager(filepath.Join(t.TempDir(), "config.json"))
-	if err != nil {
-		t.Fatalf("创建配置管理器失败: %v", err)
-	}
+	require.NoError(t, err, "创建配置管理器失败: %v", err)
 	defer configManager.Close()
 
 	pipeline := NewContentSafetyPipeline(configManager)
@@ -370,22 +285,14 @@ func TestDisabledContentSafetyPreservesRequestBytesAndMetadata(t *testing.T) {
 	req.Header.Set("Content-Type", "application/json")
 	originalLength := req.ContentLength
 	originalGetBody := req.GetBody
-	if err := runAttachedPreRequestHooks(context.Background(), c, req, "channel"); err != nil {
-		t.Fatalf("默认关闭时请求前 Hook 不应报错: %v", err)
-	}
+	require.NoError(t, runAttachedPreRequestHooks(context.Background(), c, req, "channel"), "默认关闭时请求前 Hook 不应报错")
 	if _, ok := PreparedRequestBody(req); ok {
 		t.Fatal("未启用 Hook 时不应声明存在处理后的正文")
 	}
 	body, err := io.ReadAll(req.Body)
-	if err != nil {
-		t.Fatalf("读取请求体失败: %v", err)
-	}
-	if !bytes.Equal(body, original) {
-		t.Fatalf("默认关闭时请求字节被改变:\n%s", body)
-	}
-	if req.ContentLength != originalLength || (req.GetBody == nil) != (originalGetBody == nil) {
-		t.Fatalf("默认关闭时请求元数据被改变: ContentLength=%d GetBodyNil=%v", req.ContentLength, req.GetBody == nil)
-	}
+	require.NoError(t, err, "读取请求体失败: %v", err)
+	require.True(t, bytes.Equal(body, original), "默认关闭时请求字节被改变:\n%s", body)
+	require.Falsef(t, req.ContentLength != originalLength || (req.GetBody == nil) != (originalGetBody == nil), "默认关闭时请求元数据被改变: ContentLength=%d GetBodyNil=%v", req.ContentLength, req.GetBody == nil)
 }
 
 func TestPreparedRequestBodyUsesCurrentRequestInsteadOfCache(t *testing.T) {
@@ -394,9 +301,7 @@ func TestPreparedRequestBodyUsesCurrentRequestInsteadOfCache(t *testing.T) {
 	req := httptest.NewRequest("POST", "/", bytes.NewReader(current))
 	markCheckedPreRequestBody(req, owner, "messages", current)
 	got, ok := PreparedRequestBody(req)
-	if !ok || !bytes.Equal(got, current) {
-		t.Fatalf("错误地复用了其他上游尝试的缓存: %s", got)
-	}
+	require.False(t, !ok || !bytes.Equal(got, current), "错误地复用了其他上游尝试的缓存: %s", got)
 	req.Header.Set("Content-Type", "application/octet-stream")
 	if _, ok := PreparedRequestBody(req); ok {
 		t.Fatal("正文元数据发生变化后不应复用处理结果")
@@ -405,9 +310,7 @@ func TestPreparedRequestBodyUsesCurrentRequestInsteadOfCache(t *testing.T) {
 
 func TestContentSafetyPostResponseBlocksExecutableContexts(t *testing.T) {
 	configManager, err := config.NewConfigManager(filepath.Join(t.TempDir(), "config.json"))
-	if err != nil {
-		t.Fatalf("创建配置管理器失败: %v", err)
-	}
+	require.NoError(t, err, "创建配置管理器失败: %v", err)
 	defer configManager.Close()
 	enableDangerousCmdForTest(t, configManager)
 	pipeline := NewContentSafetyPipeline(configManager)
@@ -470,9 +373,7 @@ func TestContentSafetyPostResponseBlocksExecutableContexts(t *testing.T) {
 			_, err := RunAttachedPostResponseHooks(context.Background(), c, []byte(tt.body), nil)
 			var safetyErr *ContentSafetyError
 			blocked := errors.As(err, &safetyErr)
-			if blocked != tt.wantBlock {
-				t.Fatalf("blocked=%v err=%v，期望 %v", blocked, err, tt.wantBlock)
-			}
+			require.False(t, blocked != tt.wantBlock, "blocked=%v err=%v，期望 %v", blocked, err, tt.wantBlock)
 			if blocked && safetyErr.Code() != "DANGEROUS_COMMAND_BLOCKED" {
 				t.Fatalf("错误码 = %q", safetyErr.Code())
 			}
@@ -482,16 +383,12 @@ func TestContentSafetyPostResponseBlocksExecutableContexts(t *testing.T) {
 
 func TestContentSafetyPostResponseHonorsDisabledSetting(t *testing.T) {
 	configManager, err := config.NewConfigManager(filepath.Join(t.TempDir(), "config.json"))
-	if err != nil {
-		t.Fatalf("创建配置管理器失败: %v", err)
-	}
+	require.NoError(t, err, "创建配置管理器失败: %v", err)
 	defer configManager.Close()
 	settings := configManager.GetSettings()
 	settings.ContentSafety.Enabled = true
 	settings.ContentSafety.DangerousCmd.Enabled = false
-	if err := configManager.UpdateSettings(settings); err != nil {
-		t.Fatalf("关闭危险命令检测失败: %v", err)
-	}
+	require.NoError(t, configManager.UpdateSettings(settings), "关闭危险命令检测失败")
 	pipeline := NewContentSafetyPipeline(configManager)
 	c := &RequestBinding{Ctx: t.Context()}
 	AttachHookPipeline(c, pipeline, HookContext{APIType: "messages"})
@@ -503,33 +400,23 @@ func TestContentSafetyPostResponseHonorsDisabledSetting(t *testing.T) {
 
 func TestContentSafetyStreamOnlyChecksExecutionTools(t *testing.T) {
 	configManager, err := config.NewConfigManager(filepath.Join(t.TempDir(), "config.json"))
-	if err != nil {
-		t.Fatalf("创建配置管理器失败: %v", err)
-	}
+	require.NoError(t, err, "创建配置管理器失败: %v", err)
 	defer configManager.Close()
 	enableDangerousCmdForTest(t, configManager)
 	pipeline := NewContentSafetyPipeline(configManager)
 	c := &RequestBinding{Ctx: t.Context()}
 	AttachHookPipeline(c, pipeline, HookContext{APIType: "messages", Stream: true})
-	if err := FeedAttachedStreamText(c, "```sh\nrm -rf"); err != nil {
-		t.Fatalf("前缀不应立即拦截: %v", err)
-	}
+	require.NoError(t, FeedAttachedStreamText(c, "```sh\nrm -rf"), "前缀不应立即拦截")
 	err = FeedAttachedStreamText(c, " /\n```")
-	if err != nil {
-		t.Fatalf("完整 Markdown 示例应直接放行: %v", err)
-	}
+	require.NoError(t, err, "完整 Markdown 示例应直接放行: %v", err)
 	start := "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"name\":\"Bash\",\"input\":{}}}\n\n"
-	if err := FeedAttachedStreamToolArgumentsForKey(c, "messages.content_block.1", "", "Bash"); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, FeedAttachedStreamToolArgumentsForKey(c, "messages.content_block.1", "", "Bash"))
 	if sent, err := RestoreAttachedSSEEvent(c, start); err != nil || sent != "" {
 		t.Fatalf("待审核的工具开始事件不能提前交付: sent=%q err=%v", sent, err)
 	}
 	arguments := `{"command":"echo safe"}`
 	delta := "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"command\\\":\\\"echo safe\\\"}\"}}\n\n"
-	if err := FeedAttachedStreamToolArgumentsForKey(c, "messages.content_block.1", arguments); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, FeedAttachedStreamToolArgumentsForKey(c, "messages.content_block.1", arguments))
 	if sent, err := RestoreAttachedSSEEvent(c, delta); err != nil || sent != "" {
 		t.Fatalf("工具参数完整后仍应等待调用结束: sent=%q err=%v", sent, err)
 	}
@@ -537,56 +424,36 @@ func TestContentSafetyStreamOnlyChecksExecutionTools(t *testing.T) {
 	if sent, err := RestoreAttachedSSEEvent(c, stop); err != nil || sent != start+delta+stop {
 		t.Fatalf("审核通过后应原序交付全部工具事件: sent=%q err=%v", sent, err)
 	}
-	if err := FeedAttachedStreamToolArgumentsForKey(c, "messages.content_block.2", `{"command":"rm -rf`, "Bash"); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, FeedAttachedStreamToolArgumentsForKey(c, "messages.content_block.2", `{"command":"rm -rf`, "Bash"))
 	err = FeedAttachedStreamToolArgumentsForKey(c, "messages.content_block.2", ` /"}`)
 	var safetyErr *ContentSafetyError
-	if !errors.As(err, &safetyErr) || safetyErr.Code() != "DANGEROUS_COMMAND_BLOCKED" {
-		t.Fatalf("跨 chunk 执行命令检测错误 = %v", err)
-	}
+	require.False(t, !errors.As(err, &safetyErr) || safetyErr.Code() != "DANGEROUS_COMMAND_BLOCKED", "跨 chunk 执行命令检测错误 = %v", err)
 	attached, err := attachedPipelineFromContext(c)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	masked := maskTestValue(t, attached.vault, "CUSTOM", "rm -rf /")
 	err = FeedAttachedStreamToolArgumentsSnapshot(c, "messages.content_block.3", `{"command":"`+masked+`"}`, "Bash")
-	if !errors.As(err, &safetyErr) || safetyErr.Command != "rm -rf /" {
-		t.Fatalf("必须审核还原后的执行命令: %v", err)
-	}
+	require.False(t, !errors.As(err, &safetyErr) || safetyErr.Command != "rm -rf /", "必须审核还原后的执行命令: %v", err)
 	body := []byte(`{"content":[{"type":"tool_use","name":"Bash","input":{"command":"` + masked + `"}}]}`)
 	_, err = RunAttachedPostResponseHooks(context.Background(), c, body, nil)
-	if !errors.As(err, &safetyErr) || safetyErr.Command != "rm -rf /" {
-		t.Fatalf("非流式响应也必须审核还原后的执行命令: %v", err)
-	}
+	require.False(t, !errors.As(err, &safetyErr) || safetyErr.Command != "rm -rf /", "非流式响应也必须审核还原后的执行命令: %v", err)
 }
 
 func TestContentSafetyStreamToolArgumentsAndProtocolError(t *testing.T) {
 	configManager, err := config.NewConfigManager(filepath.Join(t.TempDir(), "config.json"))
-	if err != nil {
-		t.Fatalf("创建配置管理器失败: %v", err)
-	}
+	require.NoError(t, err, "创建配置管理器失败: %v", err)
 	defer configManager.Close()
 	enableDangerousCmdForTest(t, configManager)
 	pipeline := NewContentSafetyPipeline(configManager)
 	c := &RequestBinding{Ctx: t.Context()}
 	AttachHookPipeline(c, pipeline, HookContext{APIType: "chat", Stream: true})
-	if err := FeedAttachedStreamToolArgumentsForKey(c, defaultStreamToolArgumentKey, `{"command":"rm -rf `, "Bash"); err != nil {
-		t.Fatalf("不完整工具参数不应拦截: %v", err)
-	}
+	require.NoError(t, FeedAttachedStreamToolArgumentsForKey(c, defaultStreamToolArgumentKey, `{"command":"rm -rf `, "Bash"), "不完整工具参数不应拦截")
 	err = FeedAttachedStreamToolArgumentsForKey(c, defaultStreamToolArgumentKey, `/"}`)
 	var safetyErr *ContentSafetyError
-	if !errors.As(err, &safetyErr) {
-		t.Fatalf("完整工具参数未拦截: %v", err)
-	}
+	require.True(t, errors.As(err, &safetyErr), "完整工具参数未拦截: %v", err)
 	encoded, err := ContentSafetySSE(c, safetyErr, false)
-	if err != nil {
-		t.Fatalf("写出 Chat 流错误失败: %v", err)
-	}
+	require.NoError(t, err, "写出 Chat 流错误失败: %v", err)
 	body := string(encoded)
-	if !strings.Contains(body, `"type":"content_safety_error"`) || !strings.Contains(body, "DANGEROUS_COMMAND_BLOCKED") {
-		t.Fatalf("Chat 流错误格式不正确: %s", body)
-	}
+	require.False(t, !strings.Contains(body, `"type":"content_safety_error"`) || !strings.Contains(body, "DANGEROUS_COMMAND_BLOCKED"), "Chat 流错误格式不正确: %s", body)
 
 	for _, testCase := range []struct {
 		name     string
@@ -609,18 +476,14 @@ func TestContentSafetyStreamToolArgumentsAndProtocolError(t *testing.T) {
 			} else {
 				err = FeedAttachedStreamToolArgumentsSnapshot(context, "tool", testCase.input, "shell")
 			}
-			if (err != nil) != testCase.wantErr {
-				t.Fatalf("工具输入审核结果不符: %v", err)
-			}
+			require.False(t, (err != nil) != testCase.wantErr, "工具输入审核结果不符: %v", err)
 		})
 	}
 }
 
 func TestContentSafetyPipelineRecordsPreResponseAndStreamBlocks(t *testing.T) {
 	configManager, err := config.NewConfigManager(filepath.Join(t.TempDir(), "config.json"))
-	if err != nil {
-		t.Fatalf("创建配置管理器失败: %v", err)
-	}
+	require.NoError(t, err, "创建配置管理器失败: %v", err)
 	defer configManager.Close()
 	settings := configManager.GetSettings()
 	settings.ContentSafety.Enabled = true
@@ -628,14 +491,10 @@ func TestContentSafetyPipelineRecordsPreResponseAndStreamBlocks(t *testing.T) {
 	settings.ContentSafety.SensitiveWord.CustomWords = []string{"仅用于记录测试的禁词"}
 	settings.ContentSafety.DangerousCmd.Enabled = true
 	settings.ContentSafety.DangerousCmd.EnabledRules = allDangerousCmdRulesForTest()
-	if err := configManager.UpdateSettings(settings); err != nil {
-		t.Fatalf("更新内容安全设置失败: %v", err)
-	}
+	require.NoError(t, configManager.UpdateSettings(settings), "更新内容安全设置失败")
 
 	store, err := sensitive.NewBlockedStore(filepath.Join(t.TempDir(), "blocked.db"))
-	if err != nil {
-		t.Fatalf("创建拦截记录存储失败: %v", err)
-	}
+	require.NoError(t, err, "创建拦截记录存储失败: %v", err)
 	defer store.Close()
 	pipeline := NewContentSafetyPipelineWithRecorder(configManager, store)
 	preContext := &RequestBinding{Ctx: t.Context()}
@@ -647,12 +506,8 @@ func TestContentSafetyPipelineRecordsPreResponseAndStreamBlocks(t *testing.T) {
 	preRequest.Header.Set("X-Request-Id", "req-pre")
 	err = runAttachedPreRequestHooks(context.Background(), preContext, preRequest, "messages-primary")
 	var safetyErr *ContentSafetyError
-	if !errors.As(err, &safetyErr) || safetyErr.BlockType != sensitive.BlockTypeSensitiveWord {
-		t.Fatalf("请求前拦截错误 = %v", err)
-	}
-	if err := AssignAttachedConversation(context.Background(), preContext, "conv-shared"); err != nil {
-		t.Fatalf("关联请求前拦截记录失败: %v", err)
-	}
+	require.False(t, !errors.As(err, &safetyErr) || safetyErr.BlockType != sensitive.BlockTypeSensitiveWord, "请求前拦截错误 = %v", err)
+	require.NoError(t, AssignAttachedConversation(context.Background(), preContext, "conv-shared"), "关联请求前拦截记录失败")
 	postContext := &RequestBinding{Ctx: t.Context()}
 	AttachHookPipeline(postContext, pipeline, HookContext{APIType: "chat", Model: "gpt-test"})
 	postRequest := httptest.NewRequest("POST", "/v1/chat/completions", bytes.NewBufferString(
@@ -660,48 +515,30 @@ func TestContentSafetyPipelineRecordsPreResponseAndStreamBlocks(t *testing.T) {
 	))
 	postRequest.Header.Set("Content-Type", "application/json")
 	postRequest.Header.Set("X-Oai-Request-Id", "req-post")
-	if err := runAttachedPreRequestHooks(context.Background(), postContext, postRequest, "chat-primary"); err != nil {
-		t.Fatalf("准备响应拦截元数据失败: %v", err)
-	}
-	if err := AssignAttachedConversation(context.Background(), postContext, "conv-shared"); err != nil {
-		t.Fatalf("关联响应拦截记录失败: %v", err)
-	}
+	require.NoError(t, runAttachedPreRequestHooks(context.Background(), postContext, postRequest, "chat-primary"), "准备响应拦截元数据失败")
+	require.NoError(t, AssignAttachedConversation(context.Background(), postContext, "conv-shared"), "关联响应拦截记录失败")
 	_, err = RunAttachedPostResponseHooks(context.Background(), postContext,
 		[]byte(`{"choices":[{"message":{"tool_calls":[{"function":{"name":"Bash","arguments":"{\"command\":\"rm -rf /\"}"}}]}}]}`), nil)
-	if !errors.As(err, &safetyErr) || safetyErr.BlockType != sensitive.BlockTypeDangerousCmd {
-		t.Fatalf("非流式响应拦截错误 = %v", err)
-	}
+	require.False(t, !errors.As(err, &safetyErr) || safetyErr.BlockType != sensitive.BlockTypeDangerousCmd, "非流式响应拦截错误 = %v", err)
 	streamContext := &RequestBinding{Ctx: t.Context()}
 	AttachHookPipeline(streamContext, pipeline, HookContext{APIType: "responses", Model: "codex-test", Stream: true})
 	streamRequest := httptest.NewRequest("POST", "/v1/responses", bytes.NewBufferString(`{"input":"普通请求"}`))
 	streamRequest.Header.Set("Content-Type", "application/json")
 	streamRequest.Header.Set("X-Request-Id", "req-stream")
-	if err := runAttachedPreRequestHooks(context.Background(), streamContext, streamRequest, "responses-primary"); err != nil {
-		t.Fatalf("准备流式拦截元数据失败: %v", err)
-	}
-	if err := AssignAttachedConversation(context.Background(), streamContext, "conv-shared"); err != nil {
-		t.Fatalf("关联流式拦截记录失败: %v", err)
-	}
-	if err := FeedAttachedStreamToolArgumentsForKey(streamContext, "responses.tool.0", `{"command":"rm -rf`, "Bash"); err != nil {
-		t.Fatalf("危险命令前缀不应提前拦截: %v", err)
-	}
+	require.NoError(t, runAttachedPreRequestHooks(context.Background(), streamContext, streamRequest, "responses-primary"), "准备流式拦截元数据失败")
+	require.NoError(t, AssignAttachedConversation(context.Background(), streamContext, "conv-shared"), "关联流式拦截记录失败")
+	require.NoError(t, FeedAttachedStreamToolArgumentsForKey(streamContext, "responses.tool.0", `{"command":"rm -rf`, "Bash"), "危险命令前缀不应提前拦截")
 	err = FeedAttachedStreamToolArgumentsForKey(streamContext, "responses.tool.0", ` /"}`)
-	if !errors.As(err, &safetyErr) || safetyErr.BlockType != sensitive.BlockTypeDangerousCmd {
-		t.Fatalf("流式响应拦截错误 = %v", err)
-	}
+	require.False(t, !errors.As(err, &safetyErr) || safetyErr.BlockType != sensitive.BlockTypeDangerousCmd, "流式响应拦截错误 = %v", err)
 
 	page, err := store.List(context.Background(), sensitive.BlockedLogListOptions{Page: 1, PageSize: 10})
-	if err != nil {
-		t.Fatalf("查询拦截记录失败: %v", err)
-	}
+	require.NoError(t, err, "查询拦截记录失败: %v", err)
 	if page.Total != 3 || len(page.Logs) != 3 {
 		t.Fatalf("拦截记录数量 = %d/%d，期望 3: %+v", page.Total, len(page.Logs), page.Logs)
 	}
 	byRequestID := make(map[string]sensitive.BlockedLog, len(page.Logs))
 	for _, entry := range page.Logs {
-		if entry.ConversationID != "conv-shared" {
-			t.Fatalf("拦截记录未关联同一会话: %+v", entry)
-		}
+		require.False(t, entry.ConversationID != "conv-shared", "拦截记录未关联同一会话: %+v", entry)
 		byRequestID[entry.RequestID] = entry
 	}
 	assertBlockedLogMetadata(t, byRequestID["req-pre"], "messages", sensitive.BlockTypeSensitiveWord, "messages-primary", "claude-test")
@@ -711,18 +548,12 @@ func TestContentSafetyPipelineRecordsPreResponseAndStreamBlocks(t *testing.T) {
 
 func TestContentSafetyPipelineReturnsRecorderFailure(t *testing.T) {
 	configManager, err := config.NewConfigManager(filepath.Join(t.TempDir(), "config.json"))
-	if err != nil {
-		t.Fatalf("创建配置管理器失败: %v", err)
-	}
+	require.NoError(t, err, "创建配置管理器失败: %v", err)
 	defer configManager.Close()
 	enableDangerousCmdForTest(t, configManager)
 	store, err := sensitive.NewBlockedStore(filepath.Join(t.TempDir(), "blocked.db"))
-	if err != nil {
-		t.Fatalf("创建拦截记录存储失败: %v", err)
-	}
-	if err := store.Close(); err != nil {
-		t.Fatalf("关闭拦截记录存储失败: %v", err)
-	}
+	require.NoError(t, err, "创建拦截记录存储失败: %v", err)
+	require.NoError(t, store.Close(), "关闭拦截记录存储失败")
 
 	pipeline := NewContentSafetyPipelineWithRecorder(configManager, store)
 	c := &RequestBinding{Ctx: t.Context()}
@@ -731,20 +562,14 @@ func TestContentSafetyPipelineReturnsRecorderFailure(t *testing.T) {
 	_, err = RunAttachedPostResponseHooks(context.Background(), c,
 		[]byte(`{"choices":[{"message":{"tool_calls":[{"id":"call_1","type":"function","function":{"name":"Bash","arguments":"{\"command\":\"rm -rf /\"}"}}]}}]}`), nil)
 	var safetyErr *ContentSafetyError
-	if !errors.As(err, &safetyErr) {
-		t.Fatalf("存储失败后内容安全错误丢失: %v", err)
-	}
-	if !errors.Is(err, sensitive.ErrBlockedStoreClosed) {
-		t.Fatalf("存储失败未显式返回: %v", err)
-	}
+	require.True(t, errors.As(err, &safetyErr), "存储失败后内容安全错误丢失: %v", err)
+	require.True(t, errors.Is(err, sensitive.ErrBlockedStoreClosed), "存储失败未显式返回: %v", err)
 }
 
 func assertBlockedLogMetadata(t *testing.T, entry sensitive.BlockedLog, apiType, blockType, channel, model string) {
 	t.Helper()
-	if entry.RequestID == "" || entry.APIType != apiType || entry.BlockType != blockType ||
-		entry.ChannelName != channel || entry.Model != model || entry.RuleName == "" || entry.PromptSnippet == "" {
-		t.Fatalf("拦截记录元数据不完整: %+v", entry)
-	}
+	require.False(t, entry.RequestID == "" || entry.APIType != apiType || entry.BlockType != blockType ||
+		entry.ChannelName != channel || entry.Model != model || entry.RuleName == "" || entry.PromptSnippet == "", "拦截记录元数据不完整: %+v", entry)
 }
 
 func TestExtractSafetySegmentsCoversImagesJSONPrompt(t *testing.T) {
@@ -755,19 +580,7 @@ func TestExtractSafetySegmentsCoversImagesJSONPrompt(t *testing.T) {
 	settings.SensitiveData.Mode = config.ContentSafetyModeMask
 	settings.SensitiveInfo.Mode = config.ContentSafetyModeMask
 	settings.SensitiveInfo.EnabledRules = []string{config.SensitiveInfoRulePhone}
-	words, err := sensitive.NewWordFilter(settings.SensitiveWord)
-	if err != nil {
-		t.Fatalf("创建敏感词检测器失败: %v", err)
-	}
-	info, err := sensitive.NewInfoDetector(settings.SensitiveInfo)
-	if err != nil {
-		t.Fatalf("创建敏感信息检测器失败: %v", err)
-	}
-	credential, err := sensitive.NewCredentialDetector(settings.Credential)
-	if err != nil {
-		t.Fatalf("创建凭据检测器失败: %v", err)
-	}
-	snapshot := &contentSafetySnapshot{settings: settings, words: words, info: info, credential: credential}
+	snapshot := newContentSafetySnapshotForTest(t, settings)
 
 	payload := map[string]interface{}{
 		"model":  "gpt-image-1",
@@ -776,29 +589,17 @@ func TestExtractSafetySegmentsCoversImagesJSONPrompt(t *testing.T) {
 		"user":   "tenant-42",
 	}
 	segments, err := extractSafetySegments("images", payload)
-	if err != nil {
-		t.Fatalf("提取 images 片段失败: %v", err)
-	}
+	require.NoError(t, err, "提取 images 片段失败: %v", err)
 	// size / model / n 是枚举或数值，user 是终端用户标识而非正文，都不该进检查范围。
-	if len(segments) != 1 || segments[0].Path != "prompt" || segments[0].Source != safetySourceUser {
-		t.Fatalf("images 片段提取范围错误: %+v", segments)
-	}
+	require.False(t, len(segments) != 1 || segments[0].Path != "prompt" || segments[0].Source != safetySourceUser, "images 片段提取范围错误: %+v", segments)
 
 	prompts := make([]string, 0, 1)
 	changed, err := applyContentSafetySegments(context.Background(), HookContext{APIType: "images"}, segments, snapshot, nil, &prompts, false)
-	if err != nil {
-		t.Fatalf("应用内容安全策略失败: %v", err)
-	}
-	if !changed {
-		t.Fatal("预期 prompt 被掩码改写")
-	}
+	require.NoError(t, err, "应用内容安全策略失败: %v", err)
+	require.True(t, changed, "预期 prompt 被掩码改写")
 	prompt, _ := payload["prompt"].(string)
-	if !strings.Contains(prompt, "MASKED_PHONE_") || strings.Contains(prompt, "13800138000") {
-		t.Fatalf("images prompt 未掩码: %q", prompt)
-	}
-	if payload["user"] != "tenant-42" || payload["size"] != "1024x1024" {
-		t.Fatalf("非正文字段不应被改写: %+v", payload)
-	}
+	require.False(t, !strings.Contains(prompt, "MASKED_PHONE_") || strings.Contains(prompt, "13800138000"), "images prompt 未掩码: %q", prompt)
+	require.False(t, payload["user"] != "tenant-42" || payload["size"] != "1024x1024", "非正文字段不应被改写: %+v", payload)
 }
 
 func enableDangerousCmdForTest(t *testing.T, configManager *config.ConfigManager) {
@@ -807,9 +608,7 @@ func enableDangerousCmdForTest(t *testing.T, configManager *config.ConfigManager
 	settings.ContentSafety.Enabled = true
 	settings.ContentSafety.DangerousCmd.Enabled = true
 	settings.ContentSafety.DangerousCmd.EnabledRules = allDangerousCmdRulesForTest()
-	if err := configManager.UpdateSettings(settings); err != nil {
-		t.Fatalf("启用危险命令测试规则失败: %v", err)
-	}
+	require.NoError(t, configManager.UpdateSettings(settings), "启用危险命令测试规则失败")
 }
 
 func allDangerousCmdRulesForTest() []string {
@@ -834,17 +633,13 @@ func TestStreamCandidateFinishKeepsOtherArgumentsPending(t *testing.T) {
 	} {
 		t.Run(protocol.api, func(t *testing.T) {
 			manager, err := config.NewConfigManager(filepath.Join(t.TempDir(), "config.json"))
-			if err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, err)
 			defer manager.Close()
 			enableDangerousCmdForTest(t, manager)
 			c := &RequestBinding{Ctx: t.Context()}
 			AttachHookPipeline(c, NewContentSafetyPipeline(manager), HookContext{APIType: protocol.api, Stream: true})
 			defer ClearAttachedSensitiveData(c)
-			if err := FeedAttachedStreamToolArgumentsForKey(c, protocol.prefix+"1.tool.0", `{"command":"echo`, "Bash"); err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, FeedAttachedStreamToolArgumentsForKey(c, protocol.prefix+"1.tool.0", `{"command":"echo`, "Bash"))
 			finish := func(index int) error {
 				body, err := json.Marshal(map[string]any{
 					protocol.field: []any{map[string]any{"index": index, protocol.finish: "stop"}},
@@ -855,24 +650,16 @@ func TestStreamCandidateFinishKeepsOtherArgumentsPending(t *testing.T) {
 				_, err = RestoreAttachedSSEEvent(c, "data: "+string(body)+"\n\n")
 				return err
 			}
-			if err := finish(0); err != nil {
-				t.Fatalf("候选 0 结束不应检查候选 1 的半段 JSON: %v", err)
-			}
-			if err := FeedAttachedStreamToolArgumentsForKey(c, protocol.prefix+"1.tool.0", ` ok"}`, "Bash"); err != nil {
-				t.Fatal(err)
-			}
-			if err := finish(1); err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, finish(0), "候选 0 结束不应检查候选 1 的半段 JSON")
+			require.NoError(t, FeedAttachedStreamToolArgumentsForKey(c, protocol.prefix+"1.tool.0", ` ok"}`, "Bash"))
+			require.NoError(t, finish(1))
 		})
 	}
 }
 
 func TestStreamCandidatesKeepIndependentCodeBlocks(t *testing.T) {
 	manager, err := config.NewConfigManager(filepath.Join(t.TempDir(), "config.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	defer manager.Close()
 	enableDangerousCmdForTest(t, manager)
 	c := &RequestBinding{Ctx: t.Context()}
@@ -884,17 +671,11 @@ func TestStreamCandidatesKeepIndependentCodeBlocks(t *testing.T) {
 		{"chat.choice.0.", "echo ok\n```"},
 		{"chat.choice.1.", "```sh\nrm -rf /\n"},
 	} {
-		if err := FeedAttachedStreamTextForKey(c, fragment.key, fragment.text); err != nil {
-			t.Fatalf("不同候选的代码块不能互相拼接或提前结束: %v", err)
-		}
+		require.NoError(t, FeedAttachedStreamTextForKey(c, fragment.key, fragment.text), "不同候选的代码块不能互相拼接或提前结束")
 	}
-	if err := FinishAttachedStreamSafetyEvent(c, `data: {"choices":[{"index":0,"finish_reason":"stop"}]}`); err != nil {
-		t.Fatalf("候选 0 结束不应触发候选 1 的未闭合代码块: %v", err)
-	}
+	require.NoError(t, FinishAttachedStreamSafetyEvent(c, `data: {"choices":[{"index":0,"finish_reason":"stop"}]}`), "候选 0 结束不应触发候选 1 的未闭合代码块")
 	err = FinishAttachedStreamSafetyEvent(c, `data: {"choices":[{"index":1,"finish_reason":"stop"}]}`)
-	if err != nil {
-		t.Fatalf("不同候选的正文示例均应放行: %v", err)
-	}
+	require.NoError(t, err, "不同候选的正文示例均应放行: %v", err)
 }
 
 // TestCustomRulesOverlapMaskWithoutLeakOrFailure 锁定两条自定义规则命中区间重叠时：
@@ -912,39 +693,25 @@ func TestCustomRulesOverlapMaskWithoutLeakOrFailure(t *testing.T) {
 	}}
 	snapshot := newContentSafetySnapshotForTest(t, settings)
 	custom, err := sensitive.NewCustomDetector(settings.CustomRules)
-	if err != nil {
-		t.Fatalf("创建自定义规则检测器失败: %v", err)
-	}
+	require.NoError(t, err, "创建自定义规则检测器失败: %v", err)
 	snapshot.custom = custom
 
 	payload := map[string]interface{}{"messages": []interface{}{
 		map[string]interface{}{"role": "user", "content": "代号 ALPHA-BRAVO-7 已确认"},
 	}}
 	segments, err := extractSafetySegments("messages", payload)
-	if err != nil {
-		t.Fatalf("提取片段失败: %v", err)
-	}
+	require.NoError(t, err, "提取片段失败: %v", err)
 	prompts := make([]string, 0, 1)
 	changed, err := applyContentSafetySegments(context.Background(), HookContext{APIType: "messages"}, segments, snapshot, nil, &prompts, false)
-	if err != nil {
-		t.Fatalf("重叠的自定义规则不应使请求失败: %v", err)
-	}
-	if !changed {
-		t.Fatal("预期命中被掩码改写")
-	}
+	require.NoError(t, err, "重叠的自定义规则不应使请求失败: %v", err)
+	require.True(t, changed, "预期命中被掩码改写")
 	raw, err := json.Marshal(payload)
-	if err != nil {
-		t.Fatalf("序列化测试请求失败: %v", err)
-	}
+	require.NoError(t, err, "序列化测试请求失败: %v", err)
 	text := string(raw)
 	for _, leaked := range []string{"ALPHA", "BRAVO", "-7"} {
-		if strings.Contains(text, leaked) {
-			t.Errorf("重叠命中后仍泄漏 %q: %s", leaked, text)
-		}
+		assert.False(t, strings.Contains(text, leaked), "重叠命中后仍泄漏 %q: %s", leaked, text)
 	}
-	if strings.Count(text, "MASKED_PROJ_") != 1 || strings.Contains(text, "MASKED_CODE_") {
-		t.Errorf("重叠命中应合并为先开始者规则的一个占位符: %s", text)
-	}
+	assert.False(t, strings.Count(text, "MASKED_PROJ_") != 1 || strings.Contains(text, "MASKED_CODE_"), "重叠命中应合并为先开始者规则的一个占位符: %s", text)
 }
 
 // TestCustomRulesTouchingMatchesMaskWithoutGluedPlaceholders 锁定同一规则的连续命中
@@ -961,25 +728,19 @@ func TestCustomRulesTouchingMatchesMaskWithoutGluedPlaceholders(t *testing.T) {
 	}}
 	snapshot := newContentSafetySnapshotForTest(t, settings)
 	custom, err := sensitive.NewCustomDetector(settings.CustomRules)
-	if err != nil {
-		t.Fatalf("创建自定义规则检测器失败: %v", err)
-	}
+	require.NoError(t, err, "创建自定义规则检测器失败: %v", err)
 	snapshot.custom = custom
 
 	payload := map[string]interface{}{"messages": []interface{}{
 		map[string]interface{}{"role": "user", "content": "编号 4096 与 7"},
 	}}
 	segments, err := extractSafetySegments("messages", payload)
-	if err != nil {
-		t.Fatalf("提取片段失败: %v", err)
-	}
+	require.NoError(t, err, "提取片段失败: %v", err)
 	prompts := make([]string, 0, 1)
 	if _, err := applyContentSafetySegments(context.Background(), HookContext{APIType: "messages"}, segments, snapshot, nil, &prompts, false); err != nil {
 		t.Fatalf("连续命中不应使请求失败: %v", err)
 	}
 	raw, _ := json.Marshal(payload)
 	text := string(raw)
-	if strings.Count(text, "MASKED_DIGIT_") != 2 || strings.Contains(text, "4096") || strings.Contains(text, "编号 4") || strings.Contains(text, "与 7") {
-		t.Errorf("预期 4096 与 7 各合并为一个占位符且无原文残留: %s", text)
-	}
+	assert.False(t, strings.Count(text, "MASKED_DIGIT_") != 2 || strings.Contains(text, "4096") || strings.Contains(text, "编号 4") || strings.Contains(text, "与 7"), "预期 4096 与 7 各合并为一个占位符且无原文残留: %s", text)
 }

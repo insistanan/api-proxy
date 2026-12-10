@@ -8,8 +8,6 @@ import (
 	"path/filepath"
 	"sort"
 	"time"
-
-	"insistanan/api-proxy/internal/clients/filetxn"
 )
 
 type CollectionReport struct {
@@ -151,55 +149,6 @@ func Scan(location Location, projectDir string) ([]Item, error) {
 		items = append(items, item)
 	}
 	return items, nil
-}
-
-// RestoreProjectBackups 兼容早期仅保存 original.md 的翻译备份，
-// 使其成为项目目录中可查看、可复制的标准 Skill。
-func RestoreProjectBackups(root string) (resultErr error) {
-	var restored []string
-	defer func() {
-		if resultErr != nil && len(restored) > 0 {
-			resultErr = &filetxn.CommitError{Files: restored, Err: resultErr}
-		}
-	}()
-	entries, err := os.ReadDir(root)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	for _, entry := range entries {
-		if !entry.IsDir() || !namePattern.MatchString(entry.Name()) {
-			continue
-		}
-		skillDir := filepath.Join(root, entry.Name())
-		if _, err := os.Stat(filepath.Join(skillDir, "SKILL.md")); err == nil {
-			continue
-		} else if !errors.Is(err, fs.ErrNotExist) {
-			return err
-		}
-		backupDirs, err := projectBackupDirectories(skillDir)
-		if err != nil {
-			return err
-		}
-		for _, backupDir := range backupDirs {
-			original, err := os.ReadFile(filepath.Join(backupDir, "original.md"))
-			if err != nil {
-				return fmt.Errorf("读取旧备份 %s 失败: %w", backupDir, err)
-			}
-			name, _, err := ParseFrontmatter(original)
-			if err != nil || name != entry.Name() {
-				continue
-			}
-			if err := filetxn.Replace(filepath.Join(skillDir, "SKILL.md"), nil, original, "", 0600); err != nil {
-				return err
-			}
-			restored = append(restored, filepath.Join(skillDir, "SKILL.md"))
-			break
-		}
-	}
-	return nil
 }
 
 // projectBackupDirectories 同时读取当前 .backups 目录和早期的扁平时间目录。

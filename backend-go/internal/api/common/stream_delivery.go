@@ -5,9 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
+	"insistanan/api-proxy/internal/infra/upstreamreq"
+	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/types"
 	"insistanan/api-proxy/internal/safety/pipeline"
 )
@@ -42,9 +45,110 @@ func WriteStream(w io.Writer, flusher http.Flusher, body []byte) error {
 
 // WriteJSONResponse 保留普通响应交付失败，供编排层记录下游故障。
 func WriteJSONResponse(c *gin.Context, status int, body []byte) error {
+	MarkRequestLogFirstToken(c)
 	c.Header("Content-Type", "application/json; charset=utf-8")
 	c.Status(status)
 	return WriteStream(c.Writer, nil, body)
+}
+
+func WriteUpstreamJSON(c *gin.Context, resp *http.Response, status int, body []byte) error {
+	upstreamreq.ForwardResponseHeaders(resp.Header, c.Writer)
+	return WriteJSONResponse(c, status, body)
+}
+
+func SetSSEHeaders(c *gin.Context) {
+	c.Header("Content-Type", "text/event-stream")
+	c.Header("Cache-Control", "no-cache")
+	c.Header("Connection", "keep-alive")
+	c.Header("X-Accel-Buffering", "no")
+}
+
+// OpenUpstreamStream manages the original body and any decoded reader as one lifecycle.
+func OpenUpstreamStream(c *gin.Context, resp *http.Response, protocol string) (func(), error) {
+	body := resp.Body
+	stopVeto := pipeline.BindAttachedStreamVeto(SafetyContext(c), body)
+	stopBody := codec.BindStreamBody(c.Request.Context(), body)
+	wrapper, err := DecodeUpstreamStream(c, resp, protocol)
+	if err != nil {
+		stopBody()
+		stopVeto()
+		return nil, err
+	}
+	return func() {
+		if wrapper != nil {
+			CloseUpstreamStream(wrapper, protocol)
+		}
+		stopBody()
+		stopVeto()
+	}, nil
+}
+
+// DecodeUpstreamStream 兼容无视 Accept-Encoding: identity 的上游。调用方负责关闭返回的解压 reader。
+func DecodeUpstreamStream(c *gin.Context, resp *http.Response, protocol string) (io.ReadCloser, error) {
+	encoding := codec.GetContentEncoding(resp.Header)
+	if encoding == "" {
+		return nil, nil
+	}
+	log.Printf("[%s-Stream] 警告: 上游流式响应包含 Content-Encoding: %s，尝试流式解压", protocol, encoding)
+	body, wrapped, err := codec.WrapStreamReaderIfNeeded(resp)
+	if err != nil {
+		if contextErr := c.Request.Context().Err(); contextErr != nil {
+			return nil, contextErr
+		}
+		return nil, fmt.Errorf("包装 %s 流式解压 Reader 失败 (%s): %w", protocol, encoding, err)
+	}
+	if !wrapped {
+		return nil, nil
+	}
+	resp.Body = body
+	upstreamreq.StripEntityHeadersForRebuiltBody(resp.Header)
+	return body, nil
+}
+
+func CloseUpstreamStream(body io.Closer, protocol string) {
+	if err := body.Close(); err != nil {
+		log.Printf("[%s-Stream] 警告: 关闭流式解压 Reader 失败: %v", protocol, err)
+	}
+}
+
+// VerifyUpstreamSSE 优先报告内容否决，再检查读取错误与协议终态。
+func VerifyUpstreamSSE(c *gin.Context, completed bool, readErr error) error {
+	if err := pipeline.AttachedStreamVetoError(SafetyContext(c)); err != nil {
+		return err
+	}
+	return codec.CheckStreamCompletion(c.Request.Context(), completed, readErr)
+}
+
+func DeliverRestoredSSE(c *gin.Context, wire, suffix string, markFirstToken bool) error {
+	event, err := pipeline.RestoreAttachedSSEEvent(SafetyContext(c), wire)
+	if err != nil || event == "" {
+		return err
+	}
+	if markFirstToken {
+		MarkRequestLogFirstToken(c)
+	}
+	return WriteStream(c.Writer, c.Writer, []byte(event+suffix))
+}
+
+func FinishUpstreamSSE(c *gin.Context, completed bool, readErr error) error {
+	if err := VerifyUpstreamSSE(c, completed, readErr); err != nil {
+		return err
+	}
+	return FlushStreamRestoration(c)
+}
+
+func FlushStreamRestoration(c *gin.Context) error {
+	safety := SafetyContext(c)
+	events, err := pipeline.DrainAttachedStreamRestoration(safety)
+	if err != nil {
+		return err
+	}
+	for _, event := range events {
+		if err := WriteStream(c.Writer, c.Writer, []byte(event)); err != nil {
+			return err
+		}
+	}
+	return pipeline.FlushAttachedStreamHooks(safety)
 }
 
 // ReportStreamFailure 只为已经开始交付的流发送一次失败事件。

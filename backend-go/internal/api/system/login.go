@@ -2,6 +2,7 @@ package system
 
 import (
 	"errors"
+	"insistanan/api-proxy/internal/api/common"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -24,8 +25,7 @@ func RegisterLoginRoutes(r gin.IRoutes, env *config.EnvConfig) {
 			AccessKey string `json:"accessKey"`
 			LoginKey  string `json:"loginKey"`
 		}
-		if err := c.ShouldBindJSON(&input); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "请输入代理 API 密钥和浏览器控制台密码"})
+		if !common.BindJSON(c, &input, "请输入代理 API 密钥和浏览器控制台密码") {
 			return
 		}
 		err := env.SetupLoginKey(input.AccessKey, input.LoginKey)

@@ -7,8 +7,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"net/url"
-	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -34,21 +32,7 @@ func sqlName(value string) string {
 }
 
 func openHistoryWriteDB(ctx context.Context, path string) (*sql.DB, error) {
-	filePath := filepath.ToSlash(path)
-	if !strings.HasPrefix(filePath, "/") {
-		filePath = "/" + filePath
-	}
-	dsn := (&url.URL{Scheme: "file", Path: filePath, RawQuery: "mode=rw&_pragma=busy_timeout(1000)&_pragma=foreign_keys(ON)"}).String()
-	db, err := sql.Open("sqlite", dsn)
-	if err != nil {
-		return nil, err
-	}
-	db.SetMaxOpenConns(1)
-	if err := db.PingContext(ctx); err != nil {
-		db.Close()
-		return nil, err
-	}
-	return db, nil
+	return openHistoryDB(ctx, path, "mode=rw&_pragma=busy_timeout(1000)&_pragma=foreign_keys(ON)")
 }
 
 func snapshotRevision(tables []savedTable) (string, error) {
@@ -132,16 +116,9 @@ func listOpenCodeTables(ctx context.Context, tx *sql.Tx) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	names := []string{}
-	for rows.Next() {
-		var name string
-		if err := rows.Scan(&name); err != nil {
-			return nil, err
-		}
-		names = append(names, name)
-	}
-	return names, rows.Err()
+	return sqlitedb.CollectRows(rows, []string{}, func(row sqlitedb.Scanner, name *string) error {
+		return row.Scan(name)
+	})
 }
 
 func readOpenCodeColumns(ctx context.Context, tx *sql.Tx, names []string) (map[string][]string, error) {
@@ -159,22 +136,11 @@ func readOpenCodeColumns(ctx context.Context, tx *sql.Tx, names []string) (map[s
 }
 
 func readOpenCodeTableColumns(ctx context.Context, tx *sql.Tx, name string) ([]string, error) {
-	rows, err := tx.QueryContext(ctx, "PRAGMA table_info("+sqlName(name)+")")
+	rows, err := tx.QueryContext(ctx, "SELECT name FROM pragma_table_info(?) ORDER BY cid", name)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	var cols []string
-	for rows.Next() {
-		var cid, notNull, pk int
-		var column, kind string
-		var defaultValue any
-		if err := rows.Scan(&cid, &column, &kind, &notNull, &defaultValue, &pk); err != nil {
-			return nil, err
-		}
-		cols = append(cols, column)
-	}
-	return cols, rows.Err()
+	return sqlitedb.CollectColumn[string](rows, nil)
 }
 
 // checkOpenCodeSessionTarget 确认会话存在且没有子会话，避免级联误删。

@@ -1,6 +1,6 @@
 // 执行真实页面 setup，验证读取删除影响后必须经组件确认才能提交。
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createSSRApp, type Ref, type SetupContext } from 'vue'
+import { createSSRApp, type SetupContext } from 'vue'
 import { renderToString } from '@vue/server-renderer'
 import { createPinia, setActivePinia } from 'pinia'
 import { ApiError } from '@/shared/services/http'
@@ -10,7 +10,7 @@ import { useDialogStore } from '@/features/channels/stores/dialog'
 import { useChannelStore } from '@/features/channels/stores/channel'
 import ChannelsView from '@/features/channels/views/ChannelsView.vue'
 import ChannelEditorDialog from '@/features/channels/components/form/ChannelEditorDialog.vue'
-import type { ConfirmRequest } from '@/shared/composables/useConfirm'
+import type { useConfirm } from '@/shared/composables/useConfirm'
 
 vi.mock('vue3-apexcharts', () => ({ default: {} }))
 const { push } = vi.hoisted(() => ({ push: vi.fn() }))
@@ -36,12 +36,12 @@ const setupView = async () => {
   const remove = vi.spyOn(store, 'deleteChannel').mockResolvedValue({ success: true, message: '渠道删除成功' })
   vi.spyOn(store, 'refreshChannels').mockResolvedValue(undefined)
   vi.spyOn(store, 'refreshVisionChannels').mockResolvedValue(undefined)
+  const dialog = state.confirmDialog as ReturnType<typeof useConfirm>['dialog']
   return {
-    state, store, remove,
+    state, store, remove, dialog,
     requestDelete: state.handleDeleteChannel as (id: number, kind?: 'chat') => Promise<void>,
-    pending: state.pendingConfirm as Ref<ConfirmRequest | null>,
-    accept: state.acceptConfirm as () => Promise<void>,
-    cancel: state.cancelConfirm as () => void
+    accept: () => dialog.value.onConfirm(),
+    cancel: () => dialog.value['onUpdate:modelValue'](false)
   }
 }
 
@@ -120,12 +120,12 @@ describe('渠道删除组件确认', () => {
     await env.requestDelete(2, 'chat')
     expect(channelsApi.getChannelDeletionImpact).toHaveBeenCalledWith('chat', 2)
     expect(env.remove).not.toHaveBeenCalled()
-    expect(env.pending.value?.message).toContain('Messages：引用方')
-    expect(env.pending.value?.message).toContain('关闭这些渠道的图片理解支持和图片理解层')
+    expect(env.dialog.value.message).toContain('Messages：引用方')
+    expect(env.dialog.value.message).toContain('关闭这些渠道的图片理解支持和图片理解层')
     await env.accept()
     await env.accept()
     expect(env.remove).toHaveBeenCalledExactlyOnceWith(2, 'target-id', 'chat')
-    expect(env.pending.value).toBeNull()
+    expect(env.dialog.value.modelValue).toBe(false)
   })
 
   it('取消确认不执行删除', async () => {
@@ -141,7 +141,7 @@ describe('渠道删除组件确认', () => {
     vi.spyOn(channelsApi, 'getChannelDeletionImpact').mockRejectedValue(new Error('读取失败'))
     const env = await setupView()
     await env.requestDelete(0)
-    expect(env.pending.value).toBeNull()
+    expect(env.dialog.value.modelValue).toBe(false)
     expect(env.remove).not.toHaveBeenCalled()
   })
 })

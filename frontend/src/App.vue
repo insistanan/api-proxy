@@ -10,8 +10,8 @@
       class="items-center justify-center"
       scrim="black"
     >
-      <UiCard class="p-6 text-center" max-width="400" rounded="lg">
-        <UiSpinner indeterminate :size="64" :width="6" color="primary" class="mb-4" />
+      <UiCard class="p-6 text-center" max-width="400">
+        <UiSpinner :size="64" :width="6" color="primary" class="mb-4" />
         <div class="text-lg mb-2">正在验证访问权限</div>
         <div class="text-sm text-muted-foreground">正在读取登录状态并验证保存的浏览器密码...</div>
       </UiCard>
@@ -28,11 +28,11 @@
         </div>
 
         <div class="p-0">
-          <UiAlert v-if="authStore.authError" type="error" variant="tonal" class="mb-4">
+          <UiAlert v-if="authStore.authError" type="error" class="mb-4">
             {{ authStore.authError }}
           </UiAlert>
 
-          <UiAlert v-if="setupRequired" type="info" variant="tonal" class="mb-4">
+          <UiAlert v-if="setupRequired" type="info" class="mb-4">
             {{ accessKeyRequired ? (loginKeyRequired ? '请先填写代理 API 密钥和独立的浏览器密码。配置完成前代理请求不可用。' : '请填写新的代理 API 密钥，并输入已有浏览器密码验证身份。') : '请验证原代理密钥，再设置独立的浏览器密码。已有代理 API 可继续使用。' }}保存后会写入服务器 .env 并立即生效。
             <p class="mt-2">默认端口为 3000。如需修改，请手动编辑服务器 .env 中的 PORT，然后重启服务。</p>
           </UiAlert>
@@ -86,9 +86,8 @@
         <VersionBadge class="header-version" />
         <div class="header-utility-group" role="group" aria-label="界面与账户">
           <UiTooltip text="设置" location="bottom">
-            <template #activator="{ props }">
+            <template #activator>
               <UiButton
-                v-bind="props"
                 icon="mdi-cog"
                 variant="text"
                 size="small"

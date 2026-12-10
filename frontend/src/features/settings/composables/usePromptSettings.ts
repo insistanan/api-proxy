@@ -1,9 +1,8 @@
 import { ref, type Ref } from 'vue'
 import { useDraftSnapshot } from '@/shared/composables/useDraftSnapshot'
-import { settingsApi } from '@/api/settings'
 import type { PromptEntry } from '@/types'
 import type { SettingsNotice as Notice } from '@/features/settings/composables/types'
-import { reportSettingsSaveError, requireSavedSection } from '@/features/settings/composables/reportSettingsSaveError'
+import { settingsSaver, updateSettingsSection } from '@/features/settings/composables/reportSettingsSaveError'
 import { formatDateTimeOr } from '@/shared/utils/datetime'
 
 export function usePromptSettings(saving: Ref<boolean>, reloadRequired: Ref<boolean>) {
@@ -58,28 +57,16 @@ export function usePromptSettings(saving: Ref<boolean>, reloadRequired: Ref<bool
     markSaved()
   }
 
-  const savePromptSettings = async () => {
-    if (saving.value || reloadRequired.value) return
-    promptNotice.value = null
+  const savePromptSettings = settingsSaver(saving, reloadRequired, promptNotice)(async () => {
     const validationError = validatePromptsForSave()
     if (validationError) {
       promptNotice.value = { type: 'error', message: validationError }
       return
     }
-    saving.value = true
-    try {
-      const settings = await settingsApi.updateSettings({
-        prompts: { entries: promptEntries.value, activeVersion: promptActiveVersion.value }
-      })
-      const saved = requireSavedSection(settings.prompts, '提示词')
-      applySaved(saved.entries, saved.activeVersion)
-      promptNotice.value = { type: 'success', message: '通用提示词已保存' }
-    } catch (error) {
-      promptNotice.value = reportSettingsSaveError(error, reloadRequired)
-    } finally {
-      saving.value = false
-    }
-  }
+    const saved = await updateSettingsSection('prompts', { entries: promptEntries.value, activeVersion: promptActiveVersion.value }, '提示词')
+    applySaved(saved.entries, saved.activeVersion)
+    promptNotice.value = { type: 'success', message: '通用提示词已保存' }
+  })
 
   return {
     applySaved,

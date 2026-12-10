@@ -53,68 +53,59 @@ type ProviderConfig struct {
 	Extra          map[string]json.RawMessage `json:"-"`
 }
 
-// UnmarshalJSON 读取已知字段，同时保留 pi-agent 未来版本新增的字段。
+// UnmarshalJSON 保留 pi-agent 未来版本新增的字段。
 func (m *ModelConfig) UnmarshalJSON(data []byte) error {
 	type plain ModelConfig
-	var decoded plain
-	if err := json.Unmarshal(data, &decoded); err != nil {
-		return err
+	decoded, extra, err := decodeConfigObject[plain](data, "model", "id", "name", "api", "baseUrl", "reasoning", "thinkingLevelMap", "input", "contextWindow", "maxTokens", "cost", "headers", "compat")
+	if err == nil {
+		*m = ModelConfig(decoded)
+		m.Extra = extra
 	}
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(data, &fields); err != nil {
-		return err
-	}
-	if fields == nil {
-		return fmt.Errorf("model 必须是对象，不能为 null")
-	}
-	for _, key := range []string{"id", "name", "api", "baseUrl", "reasoning", "thinkingLevelMap", "input", "contextWindow", "maxTokens", "cost", "headers", "compat"} {
-		delete(fields, key)
-	}
-	*m = ModelConfig(decoded)
-	m.Extra = fields
-	return nil
+	return err
 }
 
-// MarshalJSON 将已知字段与未识别字段合并，避免保存配置时破坏新字段。
 func (m ModelConfig) MarshalJSON() ([]byte, error) {
 	type plain ModelConfig
-	data, err := json.Marshal(plain(m))
-	if err != nil {
-		return nil, err
-	}
-	return mergeJSONObjects(data, m.Extra)
+	return encodeConfigObject(plain(m), m.Extra)
 }
 
-// UnmarshalJSON 读取已知字段，同时保留 pi-agent 未来版本新增的字段。
 func (p *ProviderConfig) UnmarshalJSON(data []byte) error {
 	type plain ProviderConfig
-	var decoded plain
-	if err := json.Unmarshal(data, &decoded); err != nil {
-		return err
+	decoded, extra, err := decodeConfigObject[plain](data, "provider", "name", "baseUrl", "api", "apiKey", "authHeader", "headers", "compat", "models", "modelOverrides")
+	if err == nil {
+		*p = ProviderConfig(decoded)
+		p.Extra = extra
 	}
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(data, &fields); err != nil {
-		return err
-	}
-	if fields == nil {
-		return fmt.Errorf("provider 必须是对象，不能为 null")
-	}
-	for _, key := range []string{"name", "baseUrl", "api", "apiKey", "authHeader", "headers", "compat", "models", "modelOverrides"} {
-		delete(fields, key)
-	}
-	*p = ProviderConfig(decoded)
-	p.Extra = fields
-	return nil
+	return err
 }
 
-// MarshalJSON 将已知字段与未识别字段合并，避免保存配置时破坏新字段。
 func (p ProviderConfig) MarshalJSON() ([]byte, error) {
 	type plain ProviderConfig
-	data, err := json.Marshal(plain(p))
+	return encodeConfigObject(plain(p), p.Extra)
+}
+
+func decodeConfigObject[T any](data []byte, shape string, known ...string) (decoded T, fields map[string]json.RawMessage, err error) {
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return decoded, nil, err
+	}
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return decoded, nil, err
+	}
+	if fields == nil {
+		return decoded, nil, fmt.Errorf("%s 必须是对象，不能为 null", shape)
+	}
+	for _, key := range known {
+		delete(fields, key)
+	}
+	return decoded, fields, nil
+}
+
+func encodeConfigObject(known any, extra map[string]json.RawMessage) ([]byte, error) {
+	data, err := json.Marshal(known)
 	if err != nil {
 		return nil, err
 	}
-	return mergeJSONObjects(data, p.Extra)
+	return mergeJSONObjects(data, extra)
 }
 
 func mergeJSONObjects(known []byte, extra map[string]json.RawMessage) ([]byte, error) {

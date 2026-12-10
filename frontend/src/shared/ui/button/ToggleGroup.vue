@@ -9,11 +9,6 @@ import { toggleKey } from '@/shared/ui/button/context'
 const props = defineProps<{
   modelValue?: T
   disabled?: boolean
-  mandatory?: boolean
-  density?: string
-  variant?: string
-  color?: string
-  divided?: boolean
 }>()
 const emit = defineEmits<{ 'update:modelValue': [value: T] }>()
 provide(toggleKey, {

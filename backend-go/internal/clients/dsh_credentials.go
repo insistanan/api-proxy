@@ -9,13 +9,12 @@ package clients
 import (
 	"bytes"
 	"fmt"
+	"gopkg.in/yaml.v3"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
-
-	"gopkg.in/yaml.v3"
 
 	"insistanan/api-proxy/internal/protocol/codec"
 )
@@ -332,14 +331,6 @@ func marshalDSHCredentialsDocument(document *yaml.Node) ([]byte, error) {
 		return nil, fmt.Errorf("关闭 DSH 凭据文件编码器失败: %w", err)
 	}
 	return buf.Bytes(), nil
-}
-
-func readDSHCredentialStatuses(path string, providers map[string]DSHProvider) (map[string]DSHCredentialStatus, error) {
-	document, _, err := readDSHCredentialsDocument(path)
-	if err != nil {
-		return nil, err
-	}
-	return dshCredentialStatuses(document, providers, checkDSHWritable(path))
 }
 
 func dshCredentialStatuses(document *yaml.Node, providers map[string]DSHProvider, writable bool) (map[string]DSHCredentialStatus, error) {

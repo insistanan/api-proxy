@@ -1,5 +1,7 @@
 package chat
 
+import "github.com/stretchr/testify/require"
+
 import "testing"
 
 func TestExtractChatUsageInputTotal(t *testing.T) {
@@ -17,9 +19,7 @@ func TestExtractChatUsageInputTotal(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			usage := extractChatUsage([]byte(tt.body))
-			if usage.InputTokens != tt.wantInput || usage.InputTotalTokens != tt.wantTotal || (usage.UnattributedCacheInput != nil) != tt.wantUnattributed {
-				t.Fatalf("usage = %+v, want input=%d total=%d unattributed=%v", usage, tt.wantInput, tt.wantTotal, tt.wantUnattributed)
-			}
+			require.Falsef(t, usage.InputTokens != tt.wantInput || usage.InputTotalTokens != tt.wantTotal || (usage.UnattributedCacheInput != nil) != tt.wantUnattributed, "usage = %+v, want input=%d total=%d unattributed=%v", usage, tt.wantInput, tt.wantTotal, tt.wantUnattributed)
 		})
 	}
 }
@@ -29,13 +29,9 @@ func TestMergeChatUsageInputTotal(t *testing.T) {
 
 	// 只带输出的尾包不改动输入总量。
 	merged := mergeChatUsage(current, extractChatUsage([]byte(`{"usage":{"completion_tokens":20}}`)))
-	if merged.InputTotalTokens != 1000 || merged.OutputTokens != 20 {
-		t.Fatalf("尾包覆盖了总量: %+v", merged)
-	}
+	require.False(t, merged.InputTotalTokens != 1000 || merged.OutputTokens != 20, "尾包覆盖了总量: %+v", merged)
 
 	// prompt=0、cached>0 的后续 chunk：缓存无法归属，总量随缓存明细一起覆盖为 0。
 	merged = mergeChatUsage(merged, extractChatUsage([]byte(`{"usage":{"prompt_tokens":0,"prompt_tokens_details":{"cached_tokens":300}}}`)))
-	if merged.InputTotalTokens != 0 || merged.CacheReadInputTokens != 300 || merged.UnattributedCacheInput == nil || *merged.UnattributedCacheInput != 0 {
-		t.Fatalf("缓存无法归属时总量应归 0: %+v", merged)
-	}
+	require.False(t, merged.InputTotalTokens != 0 || merged.CacheReadInputTokens != 300 || merged.UnattributedCacheInput == nil || *merged.UnattributedCacheInput != 0, "缓存无法归属时总量应归 0: %+v", merged)
 }

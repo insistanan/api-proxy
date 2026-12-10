@@ -209,20 +209,14 @@ func TestParseModelsFlexibleFormats(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			got, err := parseModelsFlexible([]byte(tt.body))
-			if err != nil {
-				t.Fatalf("parseModelsFlexible() error = %v", err)
-			}
-			if tt.wantCount > 0 && len(got) != tt.wantCount {
-				t.Fatalf("len(got)=%d want %d; got=%v", len(got), tt.wantCount, got)
-			}
+			require.NoError(t, err, "parseModelsFlexible() error = %v", err)
+			require.False(t, tt.wantCount > 0 && len(got) != tt.wantCount, "len(got)=%d want %d; got=%v", len(got), tt.wantCount, got)
 			set := make(map[string]bool, len(got))
 			for _, id := range got {
 				set[id] = true
 			}
 			for _, want := range tt.wantContains {
-				if !set[want] {
-					t.Fatalf("missing model %q in %v", want, got)
-				}
+				require.True(t, set[want], "missing model %q in %v", want, got)
 			}
 		})
 	}
@@ -430,24 +424,16 @@ func TestBuildModelsURLs(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			got := tt.fn(tt.in)
-			if got != tt.want {
-				t.Fatalf("got %q, want %q", got, tt.want)
-			}
+			require.False(t, got != tt.want, "got %q, want %q", got, tt.want)
 		})
 	}
 
 	azureURL := buildAzureModelsURL("https://my-resource.openai.azure.com")
-	if !strings.HasPrefix(azureURL, "https://my-resource.openai.azure.com/openai/models?") {
-		t.Fatalf("unexpected azure url: %s", azureURL)
-	}
-	if !strings.Contains(azureURL, "api-version=") {
-		t.Fatalf("azure url missing api-version: %s", azureURL)
-	}
+	require.False(t, !strings.HasPrefix(azureURL, "https://my-resource.openai.azure.com/openai/models?"), "unexpected azure url: %s", azureURL)
+	require.True(t, strings.Contains(azureURL, "api-version="), "azure url missing api-version: %s", azureURL)
 
 	geminiURL := buildGeminiModelsURL("https://generativelanguage.googleapis.com/v1beta")
-	if geminiURL != "https://generativelanguage.googleapis.com/v1beta/models" {
-		t.Fatalf("unexpected gemini url: %s", geminiURL)
-	}
+	require.False(t, geminiURL != "https://generativelanguage.googleapis.com/v1beta/models", "unexpected gemini url: %s", geminiURL)
 }
 
 func TestParseAnthropicAndGeminiPages(t *testing.T) {
@@ -459,28 +445,16 @@ func TestParseAnthropicAndGeminiPages(t *testing.T) {
 		"last_id":"claude-sonnet-4"
 	}`)
 	anthropic, err := parseAnthropicPage(anthropicBody)
-	if err != nil {
-		t.Fatalf("parseAnthropicPage error: %v", err)
-	}
-	if !anthropic.hasMore || anthropic.cursor != "claude-sonnet-4" {
-		t.Fatalf("unexpected anthropic meta: %+v", anthropic)
-	}
-	if len(anthropic.models) != 2 {
-		t.Fatalf("anthropic models=%v", anthropic.models)
-	}
+	require.NoError(t, err, "parseAnthropicPage error: %v", err)
+	require.False(t, !anthropic.hasMore || anthropic.cursor != "claude-sonnet-4", "unexpected anthropic meta: %+v", anthropic)
+	require.Falsef(t, len(anthropic.models) != 2, "anthropic models=%v", anthropic.models)
 
 	geminiBody := []byte(`{
 		"models":[{"name":"models/gemini-2.5-pro","supportedGenerationMethods":["generateContent"]},{"name":"models/embedding-001","supportedGenerationMethods":["embedContent"]}],
 		"nextPageToken":"page-2"
 	}`)
 	gemini, gErr := parseGeminiPage(geminiBody)
-	if gErr != nil {
-		t.Fatalf("parseGeminiPage error: %v", gErr)
-	}
-	if !gemini.hasMore || gemini.cursor != "page-2" {
-		t.Fatalf("unexpected gemini meta: %+v", gemini)
-	}
-	if len(gemini.models) != 1 || gemini.models[0] != "gemini-2.5-pro" {
-		t.Fatalf("gemini models=%v", gemini.models)
-	}
+	require.NoError(t, gErr, "parseGeminiPage error: %v", gErr)
+	require.False(t, !gemini.hasMore || gemini.cursor != "page-2", "unexpected gemini meta: %+v", gemini)
+	require.Falsef(t, len(gemini.models) != 1 || gemini.models[0] != "gemini-2.5-pro", "gemini models=%v", gemini.models)
 }

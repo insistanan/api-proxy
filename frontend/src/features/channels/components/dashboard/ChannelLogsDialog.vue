@@ -7,9 +7,9 @@
     @update:model-value="value => { if (!value) closeLogsDialog() }"
   >
     <div v-if="isLoadingLogs" class="flex items-center justify-center py-8">
-      <UiSpinner indeterminate color="primary" />
+      <UiSpinner color="primary" />
     </div>
-    <UiAlert v-else-if="logsError" type="error" variant="tonal" density="compact">
+    <UiAlert v-else-if="logsError" type="error">
       {{ logsError }}
     </UiAlert>
     <div v-else class="channel-log-content" :style="statusColors">
@@ -23,7 +23,7 @@
         <section class="log-trend-panel">
           <div class="log-trend-header">
             <div class="text-xs text-muted-foreground">最近记录 · 按分钟聚合</div>
-            <UiToggleGroup v-model="trendMode" mandatory density="compact" variant="tonal" color="primary" aria-label="趋势指标">
+            <UiToggleGroup v-model="trendMode" aria-label="趋势指标">
               <UiButton v-for="mode in trendModes" :key="mode.value" :value="mode.value" size="small">{{ mode.label }}</UiButton>
             </UiToggleGroup>
           </div>
@@ -37,7 +37,7 @@
       </div>
 
       <div class="channel-logs-table-shell">
-        <UiTable density="compact" class="channel-logs-table">
+        <UiTable class="channel-logs-table">
           <colgroup>
             <col class="log-col-time" />
             <col class="log-col-status" />

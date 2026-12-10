@@ -4,12 +4,10 @@
 package messages
 
 import (
-	"encoding/json"
-	"insistanan/api-proxy/internal/protocol/codec"
+	"log"
+
 	"insistanan/api-proxy/internal/protocol/tokenusage"
 	"insistanan/api-proxy/internal/protocol/types"
-	"log"
-	"strings"
 )
 
 // updateCollectedUsage 更新收集的 usage 数据
@@ -18,12 +16,8 @@ func updateCollectedUsage(collected *CollectedUsageData, usageData CollectedUsag
 	if len(usageData.Iterations) > 0 {
 		collected.Iterations = usageData.Iterations
 	}
-	if usageData.InputTokens > collected.InputTokens {
-		collected.InputTokens = usageData.InputTokens
-	}
-	if usageData.OutputTokens > collected.OutputTokens {
-		collected.OutputTokens = usageData.OutputTokens
-	}
+	collected.InputTokens = max(collected.InputTokens, usageData.InputTokens)
+	collected.OutputTokens = max(collected.OutputTokens, usageData.OutputTokens)
 	if usageData.CacheCreationInputTokens > 0 {
 		collected.CacheCreationInputTokens = usageData.CacheCreationInputTokens
 	}
@@ -46,17 +40,7 @@ func updateCollectedUsage(collected *CollectedUsageData, usageData CollectedUsag
 
 // CheckEventUsageStatus 检测事件是否包含 usage 字段
 func CheckEventUsageStatus(event string, enableLog bool) (bool, bool, bool, CollectedUsageData) {
-	for _, line := range strings.Split(event, "\n") {
-		jsonStr, isData := codec.ParseSSEDataLine(line)
-		if !isData {
-			continue
-		}
-
-		var data map[string]interface{}
-		if err := json.Unmarshal([]byte(jsonStr), &data); err != nil {
-			continue
-		}
-
+	for data := range parsedEventDataLines(event) {
 		return CheckEventUsageStatusFromData(data, enableLog)
 	}
 	return false, false, false, CollectedUsageData{}
@@ -162,49 +146,10 @@ func logUsageDetection(location string, usage map[string]interface{}, needPatch 
 
 // HasEventWithUsage 检查事件是否包含 usage 字段
 func HasEventWithUsage(event string) bool {
-	for line := range strings.SplitSeq(event, "\n") {
-		jsonStr, isData := codec.ParseSSEDataLine(line)
-		if !isData {
-			continue
-		}
-
-		var data map[string]interface{}
-		if err := json.Unmarshal([]byte(jsonStr), &data); err != nil {
-			continue
-		}
-
+	for data := range parsedEventDataLines(event) {
 		if _, ok := tokenusage.FirstUsageObject(data); ok {
 			return true
 		}
 	}
 	return false
-}
-
-// ExtractInputTokensFromEvent 从 SSE 事件中提取 input_tokens
-// 支持 message_start 事件的 message.usage.input_tokens 和顶层 usage.input_tokens
-func ExtractInputTokensFromEvent(event string) int {
-	for _, line := range strings.Split(event, "\n") {
-		jsonStr, isData := codec.ParseSSEDataLine(line)
-		if !isData {
-			continue
-		}
-
-		var data map[string]interface{}
-		if err := json.Unmarshal([]byte(jsonStr), &data); err != nil {
-			continue
-		}
-
-		// message_start 先看 message.usage，message_delta 再看顶层 usage。
-		if usage, ok := tokenusage.MessageUsage(data); ok {
-			if v := tokenusage.TokenValue(usage, tokenusage.FieldInputTokens); v > 0 {
-				return v
-			}
-		}
-		if usage, ok := tokenusage.TopLevelUsage(data); ok {
-			if v := tokenusage.TokenValue(usage, tokenusage.FieldInputTokens); v > 0 {
-				return v
-			}
-		}
-	}
-	return 0
 }

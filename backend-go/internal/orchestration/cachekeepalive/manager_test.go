@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/protocol/types"
@@ -67,14 +68,10 @@ func TestKeepalive_OnlyPreparesAfterIdleAndReusesFrozenRequest(t *testing.T) {
 	finishReal(m.Begin("session"), sampleSource(sampleBody, "attempt", &reads))
 	*now = now.Add(59 * time.Second)
 	m.dispatch()
-	if reads != 0 || len(m.jobs) != 0 {
-		t.Fatal("空闲未满一分钟时读取了上下文")
-	}
+	require.False(t, reads != 0 || len(m.jobs) != 0, "空闲未满一分钟时读取了上下文")
 	*now = now.Add(time.Second)
 	runDue(t, m)
-	if reads != 1 {
-		t.Fatalf("正文应只延迟读取一次，实际 %d", reads)
-	}
+	require.False(t, reads != 1, "正文应只延迟读取一次，实际 %d", reads)
 	var sentBodies []string
 	m.send = func(_ context.Context, s *snapshot) sendResult {
 		sentBodies = append(sentBodies, string(s.body))
@@ -84,16 +81,10 @@ func TestKeepalive_OnlyPreparesAfterIdleAndReusesFrozenRequest(t *testing.T) {
 	runDue(t, m)
 	*now = now.Add(280 * time.Second)
 	runDue(t, m)
-	if len(sentBodies) != 2 || sentBodies[0] != sentBodies[1] {
-		t.Fatalf("两次心跳没有使用同一冻结请求: %d", len(sentBodies))
-	}
-	if gjson.Get(sentBodies[0], "messages.#").Int() != 2 || gjson.Get(sentBodies[0], "messages.0").Raw != gjson.Get(sampleBody, "messages.0").Raw {
-		t.Fatal("心跳改变了原消息前缀，或累计了额外心跳")
-	}
+	require.False(t, len(sentBodies) != 2 || sentBodies[0] != sentBodies[1], "两次心跳没有使用同一冻结请求: %d", len(sentBodies))
+	require.False(t, gjson.Get(sentBodies[0], "messages.#").Int() != 2 || gjson.Get(sentBodies[0], "messages.0").Raw != gjson.Get(sampleBody, "messages.0").Raw, "心跳改变了原消息前缀，或累计了额外心跳")
 	status := m.Status("channel-test")[0]
-	if status.Attempts != 2 || status.State != "stopped" || m.bytes != 0 || len(m.queue) != 0 {
-		t.Fatalf("次数达到上限后未释放快照: %+v, bytes=%d", status, m.bytes)
-	}
+	require.Falsef(t, status.Attempts != 2 || status.State != "stopped" || m.bytes != 0 || len(m.queue) != 0, "次数达到上限后未释放快照: %+v, bytes=%d", status, m.bytes)
 }
 
 func TestKeepalive_LateRealResponseCannotReplaceLatest(t *testing.T) {
@@ -102,15 +93,11 @@ func TestKeepalive_LateRealResponseCannotReplaceLatest(t *testing.T) {
 	old := m.Begin("session")
 	old.Capture(sampleSource(sampleBody, "old", &reads))
 	latest := m.Begin("session")
-	if m.bytes != 0 {
-		t.Fatal("新请求到来未立即释放旧候选")
-	}
+	require.False(t, m.bytes != 0, "新请求到来未立即释放旧候选")
 	finishReal(latest, sampleSource(sampleBody, "latest", &reads))
 	old.Result("old", true, &types.Usage{CacheReadInputTokens: 9999})
 	old.End()
-	if m.entries["session"].snapshot.source.AttemptID != "latest" || len(m.queue) != 1 {
-		t.Fatal("乱序响应覆盖了最新候选或产生重复到期项")
-	}
+	require.False(t, m.entries["session"].snapshot.source.AttemptID != "latest" || len(m.queue) != 1, "乱序响应覆盖了最新候选或产生重复到期项")
 }
 
 func TestKeepalive_ClaudeCodePreserveAllThinkingReachesFirstHeartbeat(t *testing.T) {
@@ -118,18 +105,14 @@ func TestKeepalive_ClaudeCodePreserveAllThinkingReachesFirstHeartbeat(t *testing
 	reads := 0
 	body := strings.TrimSuffix(sampleBody, "}") + `,"thinking":{"type":"adaptive","display":"updates"},"context_management":{"edits":[{"type":"clear_thinking_20251015","keep":"all"}]}}`
 	finishReal(m.Begin("session"), sampleSource(body, "attempt", &reads))
-	if len(m.ActiveChannels()) != 0 {
-		t.Fatal("尚未保存上下文时不应展示保活图标")
-	}
+	require.False(t, len(m.ActiveChannels()) != 0, "尚未保存上下文时不应展示保活图标")
 	*now = now.Add(time.Minute)
 	runDue(t, m)
 	if status := m.Status("channel-test")[0]; status.State != "ready" || status.Attempts != 0 ||
 		status.SnapshotAt != now.UnixMilli() || status.NextHeartbeatAt != now.Add(220*time.Second).UnixMilli() {
 		t.Fatalf("保留全部思考的 Claude Code 请求未进入等待心跳状态: %+v", status)
 	}
-	if m.ActiveChannels()["channel-test"] != 1 {
-		t.Fatal("等待下一次心跳的会话应展示保活图标")
-	}
+	require.False(t, m.ActiveChannels()["channel-test"] != 1, "等待下一次心跳的会话应展示保活图标")
 	snapshotAt := now.UnixMilli()
 	*now = now.Add(220 * time.Second)
 	runDue(t, m)
@@ -152,21 +135,15 @@ func TestKeepalive_NewRequestCancelsInFlightAndAccountsPinnedMemory(t *testing.T
 	charge := m.bytes
 	m.send = func(ctx context.Context, s *snapshot) sendResult {
 		latest := m.Begin("session")
-		if ctx.Err() != context.Canceled || m.bytes != charge || len(s.body) == 0 {
-			t.Fatal("在途任务未取消，或提前漏算其持有的正文")
-		}
+		require.False(t, ctx.Err() != context.Canceled || m.bytes != charge || len(s.body) == 0, "在途任务未取消，或提前漏算其持有的正文")
 		finishReal(latest, sampleSource(sampleBody, "new", &reads))
-		if m.bytes != charge*2 {
-			t.Fatal("新旧正文同时存活时未全部计入预算")
-		}
+		require.False(t, m.bytes != charge*2, "新旧正文同时存活时未全部计入预算")
 		return sendResult{sent: true, sentAt: *now, usage: &types.Usage{CacheReadInputTokens: 1000}}
 	}
 	*now = now.Add(220 * time.Second)
 	runDue(t, m)
 	status := m.Status("channel-test")[0]
-	if status.Attempts != 0 || status.State != "waiting" || m.bytes != charge {
-		t.Fatalf("旧心跳回调污染新状态或泄漏内存: %+v bytes=%d", status, m.bytes)
-	}
+	require.Falsef(t, status.Attempts != 0 || status.State != "waiting" || m.bytes != charge, "旧心跳回调污染新状态或泄漏内存: %+v bytes=%d", status, m.bytes)
 }
 
 func TestKeepalive_StopsOnMissingUsageAndExpiredCache(t *testing.T) {
@@ -190,9 +167,7 @@ func TestKeepalive_StopsOnMissingUsageAndExpiredCache(t *testing.T) {
 			turn.End()
 			*now = now.Add(time.Minute)
 			runDue(t, m)
-			if m.Status("channel-test")[0].State != "stopped" || m.bytes != 0 {
-				t.Fatal("不满足保活条件仍保留了快照")
-			}
+			require.False(t, m.Status("channel-test")[0].State != "stopped" || m.bytes != 0, "不满足保活条件仍保留了快照")
 		})
 	}
 	m, _, _ := fixture(t)
@@ -201,9 +176,7 @@ func TestKeepalive_StopsOnMissingUsageAndExpiredCache(t *testing.T) {
 	turn.Capture(sampleSource(sampleBody, "missing", &reads))
 	turn.Result("missing", true, nil)
 	turn.End()
-	if m.bytes != 0 || len(m.queue) != 0 {
-		t.Fatal("缺少用量时不应安排付费探测")
-	}
+	require.False(t, m.bytes != 0 || len(m.queue) != 0, "缺少用量时不应安排付费探测")
 }
 
 func TestKeepalive_FirstHeartbeatUsesSendTimeAndKeepsIdleInsideInterval(t *testing.T) {
@@ -219,12 +192,8 @@ func TestKeepalive_FirstHeartbeatUsesSendTimeAndKeepsIdleInsideInterval(t *testi
 	runDue(t, m)
 	status := m.Status("channel-test")[0]
 	want := started.Add(280 * time.Second).UnixMilli()
-	if status.State != "ready" || status.NextHeartbeatAt != want {
-		t.Fatalf("首跳应从请求发出后计算间隔: %+v want=%d", status, want)
-	}
-	if m.ActiveChannels()["channel-test"] != 1 {
-		t.Fatal("仍在窗口内的会话应展示保活图标")
-	}
+	require.False(t, status.State != "ready" || status.NextHeartbeatAt != want, "首跳应从请求发出后计算间隔: %+v want=%d", status, want)
+	require.False(t, m.ActiveChannels()["channel-test"] != 1, "仍在窗口内的会话应展示保活图标")
 }
 
 func TestKeepalive_DoesNotPrepareEarlyWhenFiveMinuteWindowWouldBeMissed(t *testing.T) {
@@ -235,20 +204,14 @@ func TestKeepalive_DoesNotPrepareEarlyWhenFiveMinuteWindowWouldBeMissed(t *testi
 	turn.Result("attempt", true, &types.Usage{InputTokens: 10, CacheCreationInputTokens: 1000, OutputTokens: 5})
 	*now = now.Add(4 * time.Minute)
 	turn.End()
-	if len(m.queue) != 1 {
-		t.Fatal("请求结束后应先安排一分钟空闲准备")
-	}
+	require.False(t, len(m.queue) != 1, "请求结束后应先安排一分钟空闲准备")
 	*now = now.Add(25 * time.Second)
 	m.dispatch()
-	if reads != 0 || len(m.jobs) != 0 {
-		t.Fatal("空闲未满一分钟时提前读取了上下文")
-	}
+	require.False(t, reads != 0 || len(m.jobs) != 0, "空闲未满一分钟时提前读取了上下文")
 	*now = now.Add(35 * time.Second)
 	runDue(t, m)
 	status := m.Status("channel-test")
-	if reads != 1 || len(status) == 0 || status[0].State != "stopped" || m.bytes != 0 {
-		t.Fatalf("等满一分钟空闲后已错过窗口时应停止而不是提前准备: reads=%d status=%+v bytes=%d", reads, status, m.bytes)
-	}
+	require.Falsef(t, reads != 1 || len(status) == 0 || status[0].State != "stopped" || m.bytes != 0, "等满一分钟空闲后已错过窗口时应停止而不是提前准备: reads=%d status=%+v bytes=%d", reads, status, m.bytes)
 }
 
 func TestKeepalive_CountOnlyIgnoresCumulativeTokensAndUnconfiguredDuration(t *testing.T) {
@@ -274,15 +237,11 @@ func TestKeepalive_CountOnlyIgnoresCumulativeTokensAndUnconfiguredDuration(t *te
 	for attempt := 1; attempt <= 6; attempt++ {
 		runDue(t, m)
 		status := m.Status("channel-test")[0]
-		if status.Attempts != attempt || attempt < 6 && status.State != "ready" {
-			t.Fatalf("次数未达到上限却提前停止: %+v", status)
-		}
+		require.False(t, status.Attempts != attempt || attempt < 6 && status.State != "ready", "次数未达到上限却提前停止: %+v", status)
 		*now = now.Add(280 * time.Second)
 	}
 	status := m.Status("channel-test")[0]
-	if status.State != "stopped" || status.Reason != "已达到保活次数上限" || status.CacheRead != 6000000 || m.bytes != 0 {
-		t.Fatalf("超过旧 Token 限制后没有完整执行六次并释放快照: %+v", status)
-	}
+	require.False(t, status.State != "stopped" || status.Reason != "已达到保活次数上限" || status.CacheRead != 6000000 || m.bytes != 0, "超过旧 Token 限制后没有完整执行六次并释放快照: %+v", status)
 }
 
 func TestKeepalive_ExplicitCacheAlsoWaitsConfiguredIdleInterval(t *testing.T) {
@@ -297,17 +256,13 @@ func TestKeepalive_ExplicitCacheAlsoWaitsConfiguredIdleInterval(t *testing.T) {
 	finishReal(m.Begin("session"), source)
 	m.send = func(_ context.Context, s *snapshot) sendResult {
 		sends++
-		if s.mode != "explicit" {
-			t.Fatal("显式缓存不应发送生成心跳")
-		}
+		require.False(t, s.mode != "explicit", "显式缓存不应发送生成心跳")
 		return sendResult{sent: true, sentAt: *now, expiresAt: now.Add(10 * time.Minute)}
 	}
 	*now = started.Add(time.Minute)
 	runDue(t, m)
 	m.dispatch()
-	if len(m.jobs) != 0 || sends != 0 || m.Status("channel-test")[0].NextAt != started.Add(280*time.Second).UnixMilli() {
-		t.Fatal("显式缓存空闲一分钟后提前续期")
-	}
+	require.False(t, len(m.jobs) != 0 || sends != 0 || m.Status("channel-test")[0].NextAt != started.Add(280*time.Second).UnixMilli(), "显式缓存空闲一分钟后提前续期")
 	*now = started.Add(280 * time.Second)
 	runDue(t, m)
 	if status := m.Status("channel-test")[0]; sends != 1 || status.State != "stopped" || status.Attempts != 1 {
@@ -321,19 +276,13 @@ func TestKeepalive_ConfigChangesDeletionAndCleanupReleaseContext(t *testing.T) {
 	finishReal(m.Begin("session"), sampleSource(sampleBody, "attempt", &reads))
 	(*revision)++
 	m.invalidate()
-	if m.bytes != 0 || len(m.queue) != 0 {
-		t.Fatal("配置变化未释放旧快照")
-	}
+	require.False(t, m.bytes != 0 || len(m.queue) != 0, "配置变化未释放旧快照")
 	*now = now.Add(statusRetention)
 	m.clean()
-	if len(m.entries) != 0 {
-		t.Fatal("定期清理未移除过期状态记录")
-	}
+	require.False(t, len(m.entries) != 0, "定期清理未移除过期状态记录")
 	finishReal(m.Begin("session"), sampleSource(sampleBody, "next", &reads))
 	m.Forget("conv-test")
-	if m.bytes != 0 || len(m.entries) != 0 || len(m.queue) != 0 {
-		t.Fatal("删除会话后仍持有上下文")
-	}
+	require.False(t, m.bytes != 0 || len(m.entries) != 0 || len(m.queue) != 0, "删除会话后仍持有上下文")
 }
 
 func TestKeepalive_DropsWhenCacheCoverageDecreases(t *testing.T) {
@@ -348,9 +297,7 @@ func TestKeepalive_DropsWhenCacheCoverageDecreases(t *testing.T) {
 	}
 	*now = now.Add(220 * time.Second)
 	runDue(t, m)
-	if m.Status("channel-test")[0].State != "stopped" || m.bytes != 0 {
-		t.Fatal("只比较命中率会误保活已经丢失的大段上下文")
-	}
+	require.False(t, m.Status("channel-test")[0].State != "stopped" || m.bytes != 0, "只比较命中率会误保活已经丢失的大段上下文")
 }
 
 func TestKeepalive_UsesRelativeBaselineForPartiallyCachedRequests(t *testing.T) {
@@ -369,9 +316,7 @@ func TestKeepalive_UsesRelativeBaselineForPartiallyCachedRequests(t *testing.T) 
 	*now = now.Add(220 * time.Second)
 	runDue(t, m)
 	status := m.Status("channel-test")[0]
-	if status.State != "ready" || status.Attempts != 1 || status.BaselineCacheHit != 60 {
-		t.Fatalf("基本不变的部分命中不应被绝对 90%% 阈值误停: %+v", status)
-	}
+	require.False(t, status.State != "ready" || status.Attempts != 1 || status.BaselineCacheHit != 60, "基本不变的部分命中不应被绝对 90%% 阈值误停: %+v", status)
 }
 
 func TestKeepalive_FirstHeartbeatWaitsFullIdleInterval(t *testing.T) {
@@ -424,12 +369,8 @@ func TestKeepalive_ManualStopIsScopedAndLateResultsCannotRestart(t *testing.T) {
 	*now = now.Add(time.Second)
 	runDue(t, m)
 	m.send = func(ctx context.Context, s *snapshot) sendResult {
-		if s.source.Upstream.ID != "channel-test" {
-			t.Fatal("未预期的渠道进入心跳")
-		}
-		if m.StopChannel("channel-test", "first") != 1 || ctx.Err() == nil {
-			t.Fatal("手动停止未取消在途心跳")
-		}
+		require.False(t, s.source.Upstream.ID != "channel-test", "未预期的渠道进入心跳")
+		require.False(t, m.StopChannel("channel-test", "first") != 1 || ctx.Err() == nil, "手动停止未取消在途心跳")
 		return sendResult{sent: true, sentAt: *now, usage: &types.Usage{CacheReadInputTokens: 1000}}
 	}
 	// 另一渠道尚未到期，防止最小堆同一时刻的任意顺序影响断言。
@@ -441,44 +382,30 @@ func TestKeepalive_ManualStopIsScopedAndLateResultsCannotRestart(t *testing.T) {
 	if status := m.Status("channel-test")[0]; status.State != "stopped" || status.Attempts != 0 {
 		t.Fatalf("旧发送回调复活了手动停止的任务: %+v", status)
 	}
-	if m.Status("other-channel")[0].State != "ready" {
-		t.Fatal("停止一个会话影响其他渠道")
-	}
+	require.False(t, m.Status("other-channel")[0].State != "ready", "停止一个会话影响其他渠道")
 	turn := m.Begin("first")
 	turn.Capture(sampleSource(sampleBody, "inflight", &reads))
-	if m.StopChannel("channel-test", "") != 1 {
-		t.Fatal("无法停止处理中会话")
-	}
+	require.False(t, m.StopChannel("channel-test", "") != 1, "无法停止处理中会话")
 	turn.Result("inflight", true, &types.Usage{CacheReadInputTokens: 1000})
 	turn.End()
-	if m.Status("channel-test")[0].State != "stopped" {
-		t.Fatal("旧真实请求的晚返回复活了保活")
-	}
+	require.False(t, m.Status("channel-test")[0].State != "stopped", "旧真实请求的晚返回复活了保活")
 	finishReal(m.Begin("first"), sampleSource(sampleBody, "fresh", &reads))
-	if m.Status("channel-test")[0].State != "waiting" {
-		t.Fatal("新的真实请求未建立新一轮保活")
-	}
+	require.False(t, m.Status("channel-test")[0].State != "waiting", "新的真实请求未建立新一轮保活")
 }
 
 func TestKeepalive_CapacityAndLongActiveRequestStayBounded(t *testing.T) {
 	m, now, _ := fixture(t)
 	for i := 0; i < MaxSessions; i++ {
-		if m.Begin(fmt.Sprintf("session-%d", i)) == nil {
-			t.Fatal("达到容量前不应拒绝会话")
-		}
+		require.False(t, m.Begin(fmt.Sprintf("session-%d", i)) == nil, "达到容量前不应拒绝会话")
 	}
-	if m.Begin("overflow") != nil || m.CapacityRejections() != 1 || len(m.entries) != MaxSessions {
-		t.Fatal("容量满时没有明确记账或突破会话上限")
-	}
+	require.False(t, m.Begin("overflow") != nil || m.CapacityRejections() != 1 || len(m.entries) != MaxSessions, "容量满时没有明确记账或突破会话上限")
 	m.Forget("")
 	reads := 0
 	turn := m.Begin("long-stream")
 	turn.Capture(sampleSource(sampleBody, "attempt", &reads))
 	*now = now.Add(time.Hour)
 	m.clean()
-	if m.bytes != 0 || reads != 0 || m.Status("channel-test")[0].State != "stopped" {
-		t.Fatal("未结束的长请求无限保留了过期候选，或清理时读取了正文")
-	}
+	require.False(t, m.bytes != 0 || reads != 0 || m.Status("channel-test")[0].State != "stopped", "未结束的长请求无限保留了过期候选，或清理时读取了正文")
 	turn.End()
 }
 
@@ -499,9 +426,7 @@ func TestKeepalive_RejectsOversizedSnapshotsWithoutReading(t *testing.T) {
 			before := m.bytes
 			finishReal(m.Begin("session"), source)
 			status := m.Status("channel-test")[0]
-			if m.bytes != before || reads != 0 || status.State != "stopped" || status.Reason == "" {
-				t.Fatalf("超限时未拒绝候选或额外读取上下文: %+v", status)
-			}
+			require.False(t, m.bytes != before || reads != 0 || status.State != "stopped" || status.Reason == "", "超限时未拒绝候选或额外读取上下文: %+v", status)
 		})
 	}
 }
@@ -523,11 +448,7 @@ func TestKeepalive_DeadlineAndPromptRejectionReleaseSnapshot(t *testing.T) {
 			m.dispatch()
 		}
 		status := m.Status("channel-test")[0]
-		if status.State != "stopped" || status.Attempts != 0 || m.bytes != 0 || len(m.jobs) != 0 {
-			t.Fatalf("期限或内容检查未阻止后台发送: %+v", status)
-		}
-		if reads != 1 {
-			t.Fatal("空闲阶段应只读取一次历史")
-		}
+		require.False(t, status.State != "stopped" || status.Attempts != 0 || m.bytes != 0 || len(m.jobs) != 0, "期限或内容检查未阻止后台发送: %+v", status)
+		require.False(t, reads != 1, "空闲阶段应只读取一次历史")
 	}
 }

@@ -2,6 +2,7 @@ package channels
 
 import (
 	"errors"
+	"insistanan/api-proxy/internal/api/common"
 	"net/http"
 	"path/filepath"
 	"strconv"
@@ -17,8 +18,7 @@ func RegisterModelFingerprintRoutes(group *gin.RouterGroup, cfg *config.ConfigMa
 	jobs := modelfingerprint.NewJobs(service, filepath.Join(modelfingerprint.DataDirectory, "tasks"))
 	group.POST("/channels/:id/fingerprint", func(c *gin.Context) {
 		var input modelfingerprint.Request
-		if err := c.ShouldBindJSON(&input); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "请提供有效的模型和采样目标"})
+		if !common.BindJSON(c, &input, "请提供有效的模型和采样目标") {
 			return
 		}
 		target, err := service.Prepare(c.Param("id"), input)

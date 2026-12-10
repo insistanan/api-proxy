@@ -14,24 +14,15 @@ func ResponsesToolsToClaudeTools(raw interface{}) (_ []types.ClaudeTool, err err
 			err = &types.InvalidRequestError{Err: err}
 		}
 	}()
-	items, err := interfaceSlice(raw)
-	if err != nil || len(items) == 0 {
+	items, err := normalizeMapSlice(raw)
+	if err != nil {
 		return nil, err
 	}
-
-	tools := make([]types.ClaudeTool, 0, len(items))
-	for index, item := range items {
-		m, ok := item.(map[string]interface{})
-		if !ok {
-			return nil, fmt.Errorf("Responses tools 项必须是对象")
-		}
-		converted, err := responsesToolToClaudeTools(m, index)
-		if err != nil {
-			return nil, err
-		}
-		tools = append(tools, converted...)
-	}
-	return tools, nil
+	return mapResponsesTools(items, "Claude", func(function map[string]any) types.ClaudeTool {
+		name, _ := function["name"].(string)
+		description, _ := function["description"].(string)
+		return types.ClaudeTool{Name: strings.TrimSpace(name), Description: description, InputSchema: function["parameters"]}
+	})
 }
 
 func ResponsesToolChoiceToClaude(raw interface{}) (_ interface{}, err error) {
@@ -82,91 +73,6 @@ func ResponsesToolChoiceToClaude(raw interface{}) (_ interface{}, err error) {
 		}
 	default:
 		return nil, fmt.Errorf("不支持的 tool_choice 类型: %T", raw)
-	}
-}
-
-func responsesToolToClaudeTools(tool map[string]interface{}, index int) ([]types.ClaudeTool, error) {
-	spec := normalizeResponsesToolDefinition(tool)
-	switch spec.ToolType {
-	case "", "function", "custom":
-		if spec.Name == "" {
-			return nil, fmt.Errorf("Responses function tool 缺少 name")
-		}
-		return []types.ClaudeTool{buildClaudeTool(spec.Name, spec.Description, spec.Parameters)}, nil
-	case "namespace":
-		return buildClaudeNamespaceTools(tool, index)
-	case "tool_search":
-		return []types.ClaudeTool{buildClaudeToolSearchTool()}, nil
-	case "web_search", "web_search_preview":
-		return nil, &types.UnsupportedProtocolError{Err: fmt.Errorf("Claude 转换不支持 Responses 内置 web_search 的服务器执行与回程，请使用原生 Responses 渠道")}
-	default:
-		return nil, &types.UnsupportedProtocolError{Err: fmt.Errorf("Claude 上游暂不支持 Responses tool type %q", spec.ToolType)}
-	}
-}
-
-func buildClaudeNamespaceTools(tool map[string]interface{}, index int) ([]types.ClaudeTool, error) {
-	namespace, _ := tool["name"].(string)
-	namespace = strings.TrimSpace(namespace)
-	if namespace == "" {
-		return nil, fmt.Errorf("Claude namespace tool 第 %d 项缺少 name", index)
-	}
-
-	rawChildren := tool["tools"]
-	if rawChildren == nil {
-		rawChildren = tool["children"]
-	}
-	children, err := normalizeMapSlice(rawChildren)
-	if err != nil {
-		return nil, fmt.Errorf("Claude namespace tool 第 %d 项 children 非法: %w", index, err)
-	}
-
-	out := make([]types.ClaudeTool, 0, len(children))
-	for _, child := range children {
-		childSpec := normalizeResponsesToolDefinition(child)
-		if childSpec.ToolType != "" && childSpec.ToolType != "function" && childSpec.ToolType != "custom" {
-			continue
-		}
-		if childSpec.Name == "" {
-			continue
-		}
-		out = append(out, buildClaudeTool(
-			flattenNamespaceToolName(namespace, childSpec.Name),
-			childSpec.Description,
-			childSpec.Parameters,
-		))
-	}
-	return out, nil
-}
-
-func buildClaudeTool(name, description string, inputSchema interface{}) types.ClaudeTool {
-	if inputSchema == nil {
-		inputSchema = emptyOpenAIChatToolParameters()
-	}
-	return types.ClaudeTool{
-		Name:        name,
-		Description: description,
-		InputSchema: inputSchema,
-	}
-}
-
-func buildClaudeToolSearchTool() types.ClaudeTool {
-	return types.ClaudeTool{
-		Name:        "tool_search",
-		Description: "Search and load Codex tools, plugins, connectors, and MCP namespaces for the current task.",
-		InputSchema: map[string]interface{}{
-			"type": "object",
-			"properties": map[string]interface{}{
-				"query": map[string]interface{}{
-					"type":        "string",
-					"description": "Search query for tools or connectors to load.",
-				},
-				"limit": map[string]interface{}{
-					"type":        "integer",
-					"description": "Maximum number of tool groups to return.",
-				},
-			},
-			"required": []string{"query"},
-		},
 	}
 }
 

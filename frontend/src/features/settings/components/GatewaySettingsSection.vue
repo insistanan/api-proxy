@@ -7,35 +7,23 @@
       </UiButton>
     </div>
     <LogStorageStatus />
-    <UiAlert v-if="logs.compactionError" type="warning" variant="tonal" class="mb-4">
+    <UiAlert v-if="logs.compactionError" type="warning" class="mb-4">
       日志已删除，空间回收未完成：{{ logs.compactionError }}
       <UiButton variant="text" :loading="logs.purging" @click="logs.retryCompaction">仅重试压缩</UiButton>
     </UiAlert>
-    <UiAlert v-if="purgeNotice" :type="purgeNotice.type" variant="tonal" density="compact" class="mb-4" role="status">
+    <UiAlert v-if="purgeNotice" :type="purgeNotice.type" class="mb-4" role="status">
       {{ purgeNotice.message }}
     </UiAlert>
     <UiForm v-if="gateway" ref="gatewayFormRef" @submit.prevent="saveGatewaySettings">
       <UiSelect
         v-model="gateway.logCaptureMode"
         :items="[{ title: '受限正文', value: 'bounded' }, { title: '仅元数据', value: 'metadata' }]"
-        label="采集档位" variant="outlined" density="comfortable"
-        hint="仅元数据保留调用结果，不保存新请求的正文、头部或任务预览。" persistent-hint
+        label="采集档位"
+        hint="仅元数据保留调用结果，不保存新请求的正文、头部或任务预览。"
       />
-      <div v-if="gateway.logCaptureMode === 'bounded'" class="setting-row mt-4">
-        <div class="setting-copy">
-          <div class="text-base font-medium">记录请求正文</div>
-          <div class="text-sm text-muted-foreground">用于排查请求问题；关闭后不再记录新的请求正文。</div>
-        </div>
-        <UiSwitch v-model="gateway.enableRequestLogs" inset hide-details color="primary" aria-label="记录请求正文" />
-      </div>
-      <div v-if="gateway.logCaptureMode === 'bounded'" class="setting-row">
-        <div class="setting-copy">
-          <div class="text-base font-medium">记录响应正文</div>
-          <div class="text-sm text-muted-foreground">用于排查上游响应；关闭后不再记录新的响应正文。</div>
-        </div>
-        <UiSwitch v-model="gateway.enableResponseLogs" inset hide-details color="primary" aria-label="记录响应正文" />
-      </div>
-      <UiAccordion variant="accordion" class="mt-5">
+      <SettingRow v-if="gateway.logCaptureMode === 'bounded'" v-model="gateway.enableRequestLogs" class="mt-4" title="记录请求正文" description="用于排查请求问题；关闭后不再记录新的请求正文。" switch-label="记录请求正文" />
+      <SettingRow v-if="gateway.logCaptureMode === 'bounded'" v-model="gateway.enableResponseLogs" title="记录响应正文" description="用于排查上游响应；关闭后不再记录新的响应正文。" switch-label="记录响应正文" />
+      <UiAccordion class="mt-5">
         <UiAccordionItem title="日志保留与容量">
           <div class="px-4 pb-4" >
             <div class="flex flex-col gap-5">
@@ -57,44 +45,33 @@
                   :min="field.min"
                   :max="field.max"
                   :rules="[fieldRule(field)]"
-                  variant="outlined"
                   density="comfortable"
                 />
               </div>
             </div>
-            <UiSwitch v-model="gateway.enableCORS" label="允许跨域访问" color="primary" inset />
+            <UiSwitch v-model="gateway.enableCORS" label="允许跨域访问" />
             <UiInput
               v-model="gateway.corsOrigin"
               label="允许的跨域来源"
               hint="填写 * 或完整来源，例如 https://example.com"
               :rules="[nonEmptyHeaderRule]"
-              variant="outlined"
               density="comfortable"
             />
           </div>
         </UiAccordionItem>
       </UiAccordion>
-      <UiAlert v-if="gatewayNotice" :type="gatewayNotice.type" variant="tonal" density="compact" class="mt-5">
+      <UiAlert v-if="gatewayNotice" :type="gatewayNotice.type" class="mt-5">
         {{ gatewayNotice.message }}
       </UiAlert>
-      <div class="settings-actions">
-        <UiButton type="submit" color="primary" prepend-icon="mdi-content-save" :loading="saving" :disabled="!gatewayDirty">
-          保存请求与日志设置
-        </UiButton>
-      </div>
+      <SettingsSaveAction type="submit" :loading="saving" :disabled="!gatewayDirty">保存请求与日志设置</SettingsSaveAction>
     </UiForm>
-    <ConfirmDialog
-      :model-value="!!pending"
-      :title="pending?.title"
-      :message="pending?.message ?? ''"
-      :confirm-text="pending?.confirmText"
-      @update:model-value="value => { if (!value) cancelConfirm() }"
-      @confirm="acceptConfirm"
-    />
+    <ConfirmDialog v-bind="confirmDialog" />
   </section>
 </template>
 
 <script setup lang="ts">
+import SettingsSaveAction from '@/features/settings/components/SettingsSaveAction.vue'
+import SettingRow from '@/features/settings/components/SettingRow.vue'
 import UiButton from '@/shared/ui/button/Button.vue'
 import UiSwitch from '@/shared/ui/check/Switch.vue'
 import UiAccordion from '@/shared/ui/disclosure/Accordion.vue'
@@ -127,7 +104,7 @@ const {
 
 const logs = useLogsStore()
 const purgeNotice = ref<SettingsNotice>(null)
-const { pending, askConfirm, acceptConfirm, cancelConfirm } = useConfirm()
+const { askConfirm, dialog: confirmDialog } = useConfirm()
 
 function confirmClearLogs() {
   if (logs.purging) return

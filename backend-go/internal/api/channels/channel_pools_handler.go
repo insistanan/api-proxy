@@ -70,8 +70,7 @@ func SaveChannelPoolLayout(cfgManager *config.ConfigManager, kind string) gin.Ha
 		var request struct {
 			Pools []config.ChannelPoolLayout `json:"pools"`
 		}
-		if err := c.ShouldBindJSON(&request); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "无效的分组布局"})
+		if !common.BindJSON(c, &request, "无效的分组布局") {
 			return
 		}
 		if err := cfgManager.SaveChannelPoolLayout(kind, request.Pools); err != nil {

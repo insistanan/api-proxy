@@ -144,7 +144,7 @@ func convertImagesRequestToResponses(payload map[string]interface{}, upstream *c
 	if upstream == nil {
 		return nil, fmt.Errorf("Responses 图片渠道配置缺失")
 	}
-	applyImagesOutputConfig(payload, upstream)
+	imagesOutputOverrides(upstream).applyJSON(payload)
 	model, _ := payload["model"].(string)
 	resolvedModel, changed := resolveImagesUpstreamModel(model, upstream)
 	if changed {

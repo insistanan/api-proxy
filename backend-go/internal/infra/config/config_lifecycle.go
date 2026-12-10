@@ -8,22 +8,14 @@ import (
 )
 
 func (cm *ConfigManager) DuplicateChannel(kind string, index int) error {
-	cm.mu.Lock()
-	defer cm.mu.Unlock()
-
-	candidate := cloneConfig(cm.config)
-	cs, err := candidate.channelSetFor(kind)
-	if err != nil {
+	return cm.mutateChannelSet(kind, func(_ *Config, cs *channelSet) error {
+		if err := rejectBuiltinChannel(*cs.upstreams, index); err != nil {
+			return err
+		}
+		var err error
+		*cs.upstreams, err = insertClonedUpstream(*cs.upstreams, index, time.Now())
 		return err
-	}
-	if err := rejectBuiltinChannel(*cs.upstreams, index); err != nil {
-		return err
-	}
-	*cs.upstreams, err = insertClonedUpstream(*cs.upstreams, index, time.Now())
-	if err != nil {
-		return err
-	}
-	return cm.saveConfigLocked(candidate)
+	})
 }
 
 func (cm *ConfigManager) TidyProblemChannels(kind string) error {

@@ -40,7 +40,7 @@
         <div class="round-actions">
           <UiButton size="small" variant="text" prepend-icon="mdi-text-box-search-outline" @click="emit('inspect', row.summary.requestId)">流量详情</UiButton>
         </div>
-        <UiAlert v-if="logs.detailErrors[row.summary.requestId]" type="error" variant="tonal" density="compact">{{ logs.detailErrors[row.summary.requestId] }}</UiAlert>
+        <UiAlert v-if="logs.detailErrors[row.summary.requestId]" type="error">{{ logs.detailErrors[row.summary.requestId] }}</UiAlert>
         <UiButton v-if="!row.detail || logs.detailErrors[row.summary.requestId]" size="small" variant="text" @click="loadOpened">加载本轮内容</UiButton>
         <template v-if="row.detail">
           <ContextSnapshotPanel v-if="row.context && row.input" :snapshot="row.context" :body="row.input.body || ''" />
@@ -68,7 +68,7 @@
               <span v-if="attempt.error" class="text-destructive">{{ attempt.error.body }}</span>
             </div>
           </details>
-          <UiAlert v-if="row.detail.summary.errorMessage" class="mt-3" type="warning" variant="tonal" density="compact">{{ row.detail.summary.errorMessage }}</UiAlert>
+          <UiAlert v-if="row.detail.summary.errorMessage" class="mt-3" type="warning">{{ row.detail.summary.errorMessage }}</UiAlert>
         </template>
       </div>
     </details>

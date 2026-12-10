@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"insistanan/api-proxy/internal/infra/upstreamcontrol"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestDeleteChannelPoolDeletesAllMembersAtomically(t *testing.T) {
@@ -15,9 +17,7 @@ func TestDeleteChannelPoolDeletesAllMembersAtomically(t *testing.T) {
 		t.Run(kind, func(t *testing.T) {
 			cm := newTransactionTestManager(t, kind)
 			cs, err := cm.config.channelSetFor(kind)
-			if err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, err)
 			original := (*cs.upstreams)[1]
 			for _, status := range []string{ChannelStatusActive, ChannelStatusSuspended, ChannelStatusDisabled, ChannelStatusDeprecated} {
 				channel := (*cs.upstreams)[0]
@@ -28,46 +28,24 @@ func TestDeleteChannelPoolDeletesAllMembersAtomically(t *testing.T) {
 				channel.VisionCapable = channel.ExcludeFromConversation
 				*cs.upstreams = append(*cs.upstreams, channel)
 			}
-			if err := cm.SaveConfig(); err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, cm.SaveConfig())
 			removed, err := cm.DeleteChannelPoolWithChannels(kind, "empty")
-			if err != nil {
-				t.Fatal(err)
-			}
-			if len(removed) != 4 {
-				t.Fatalf("removed = %d, want 4", len(removed))
-			}
+			require.NoError(t, err)
+			require.False(t, len(removed) != 4, "removed = %d, want 4", len(removed))
 			got, _, err := cm.GetChannelConfig(kind)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !reflect.DeepEqual(got[1], original) {
-				t.Fatal("其他渠道发生变化")
-			}
+			require.NoError(t, err)
+			require.True(t, reflect.DeepEqual(got[1], original), "其他渠道发生变化")
 			for i, channel := range removed {
-				if channel.Index != i+2 || got[channel.Index].Status != ChannelStatusDeleted || len(got[channel.Index].APIKeys) != 0 {
-					t.Fatalf("渠道未删除或索引发生变化: %+v", channel)
-				}
+				require.False(t, channel.Index != i+2 || got[channel.Index].Status != ChannelStatusDeleted || len(got[channel.Index].APIKeys) != 0, "渠道未删除或索引发生变化: %+v", channel)
 			}
-			if poolExists(cm.GetChannelPools(kind), "empty") {
-				t.Fatal("分组未删除")
-			}
+			require.False(t, poolExists(cm.GetChannelPools(kind), "empty"), "分组未删除")
 			data, err := os.ReadFile(cm.configFile)
-			if err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, err)
 			var persisted Config
-			if err := json.Unmarshal(data, &persisted); err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, json.Unmarshal(data, &persisted))
 			persistedSet, err := persisted.channelSetFor(kind)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if poolExists(*persistedSet.pools, "empty") || (*persistedSet.upstreams)[2].Status != ChannelStatusDeleted {
-				t.Fatal("删除未完整落盘")
-			}
+			require.NoError(t, err)
+			require.False(t, poolExists(*persistedSet.pools, "empty") || (*persistedSet.upstreams)[2].Status != ChannelStatusDeleted, "删除未完整落盘")
 		})
 	}
 }
@@ -78,13 +56,9 @@ func TestDeleteChannelPoolVisionReferences(t *testing.T) {
 		cm := newTransactionTestManager(t, "messages")
 		cm.config.Upstream[0].PoolID = "empty"
 		cm.config.ChatUpstream = []UpstreamConfig{{UpstreamIdentity: UpstreamIdentity{ID: "owner", Name: "owner", BaseURL: "https://example.test"}, UpstreamScheduling: UpstreamScheduling{Status: ChannelStatusSuspended, MaxConcurrency: upstreamcontrol.DefaultConcurrency}, UpstreamVision: UpstreamVision{VisionCapable: true, VisionLayerEnabled: true, VisionLayerChannelID: "first", VisionLayerModel: "vision-model"}}}
-		if err := cm.DeleteChannelPool("messages", "empty"); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, cm.DeleteChannelPool("messages", "empty"))
 		owner := cm.config.ChatUpstream[0]
-		if owner.VisionCapable || owner.VisionLayerEnabled || owner.VisionLayerChannelID != "" || owner.VisionLayerModel != "" {
-			t.Fatalf("引用方仍保留图片理解配置: %+v", owner)
-		}
+		require.False(t, owner.VisionCapable || owner.VisionLayerEnabled || owner.VisionLayerChannelID != "" || owner.VisionLayerModel != "", "引用方仍保留图片理解配置: %+v", owner)
 	})
 	t.Run("internal reference is allowed", func(t *testing.T) {
 		cm := newTransactionTestManager(t, "messages")
@@ -93,13 +67,9 @@ func TestDeleteChannelPoolVisionReferences(t *testing.T) {
 		}
 		cm.config.Upstream[0].VisionLayerEnabled = true
 		cm.config.Upstream[0].VisionLayerChannelID = "second"
-		if err := cm.DeleteChannelPool("messages", "empty"); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, cm.DeleteChannelPool("messages", "empty"))
 		for _, channel := range cm.config.Upstream {
-			if channel.Status != ChannelStatusDeleted {
-				t.Fatal("同组渠道未全部删除")
-			}
+			require.False(t, channel.Status != ChannelStatusDeleted, "同组渠道未全部删除")
 		}
 	})
 }
@@ -112,12 +82,8 @@ func TestSelectChannelPoolRouting(t *testing.T) {
 			{ID: "sonnet", Name: "Sonnet", ModelMatcher: "claude-sonnet", Priority: 3},
 		}
 		selected, err := SelectChannelPool(pools, "CLAUDE-SONNET-4")
-		if err != nil {
-			t.Fatalf("SelectChannelPool() error = %v", err)
-		}
-		if selected.ID != "sonnet" {
-			t.Fatalf("SelectChannelPool() ID = %q, want sonnet", selected.ID)
-		}
+		require.NoError(t, err, "SelectChannelPool() error = %v", err)
+		require.False(t, selected.ID != "sonnet", "SelectChannelPool() ID = %q, want sonnet", selected.ID)
 	})
 
 	t.Run("route returns matched then fallback", func(t *testing.T) {
@@ -126,19 +92,11 @@ func TestSelectChannelPoolRouting(t *testing.T) {
 			defaultChannelPool(),
 		}
 		route, err := SelectChannelPoolRoute(pools, "gpt-5.4")
-		if err != nil {
-			t.Fatalf("SelectChannelPoolRoute() error = %v", err)
-		}
-		if len(route) != 2 || route[0].ID != "gpt" || route[1].ID != DefaultChannelPoolID {
-			t.Fatalf("SelectChannelPoolRoute() = %#v", route)
-		}
+		require.NoError(t, err, "SelectChannelPoolRoute() error = %v", err)
+		require.False(t, len(route) != 2 || route[0].ID != "gpt" || route[1].ID != DefaultChannelPoolID, "SelectChannelPoolRoute() = %#v", route)
 		route, err = SelectChannelPoolRoute(pools, "claude-sonnet")
-		if err != nil {
-			t.Fatalf("SelectChannelPoolRoute() fallback error = %v", err)
-		}
-		if len(route) != 1 || route[0].ID != DefaultChannelPoolID {
-			t.Fatalf("SelectChannelPoolRoute() fallback = %#v", route)
-		}
+		require.NoError(t, err, "SelectChannelPoolRoute() fallback error = %v", err)
+		require.False(t, len(route) != 1 || route[0].ID != DefaultChannelPoolID, "SelectChannelPoolRoute() fallback = %#v", route)
 	})
 }
 
@@ -168,9 +126,7 @@ func TestNormalizeUpstreamPrioritiesScopesByPool(t *testing.T) {
 	if upstreams[2].Priority != 2 || upstreams[3].Priority != 1 {
 		t.Fatalf("gpt pool priorities = [%d, %d], want [2, 1]", upstreams[2].Priority, upstreams[3].Priority)
 	}
-	if upstreams[4].Priority != 1 {
-		t.Fatalf("public vision priority = %d, want 1", upstreams[4].Priority)
-	}
+	require.False(t, upstreams[4].Priority != 1, "public vision priority = %d, want 1", upstreams[4].Priority)
 }
 
 func TestSaveChannelPoolLayoutMovesAndReordersChannels(t *testing.T) {
@@ -198,23 +154,13 @@ func TestSaveChannelPoolLayoutMovesAndReordersChannels(t *testing.T) {
 		{PoolID: "gpt", ChannelIDs: []string{"a", "c"}},
 		{PoolID: DefaultChannelPoolID, ChannelIDs: []string{"b"}},
 	})
-	if err != nil {
-		t.Fatalf("SaveChannelPoolLayout() error = %v", err)
-	}
+	require.NoError(t, err, "SaveChannelPoolLayout() error = %v", err)
 
 	got := manager.config.Upstream
-	if got[0].PoolID != "gpt" || got[0].Priority != 1 {
-		t.Fatalf("moved channel = %#v, want pool gpt priority 1", got[0])
-	}
-	if got[2].PoolID != "gpt" || got[2].Priority != 2 {
-		t.Fatalf("gpt tail channel = %#v, want priority 2", got[2])
-	}
-	if got[3].Priority != 3 {
-		t.Fatalf("disabled channel priority = %d, want 3", got[3].Priority)
-	}
-	if got[1].PoolID != DefaultChannelPoolID || got[1].Priority != 1 {
-		t.Fatalf("default channel = %#v, want default priority 1", got[1])
-	}
+	require.False(t, got[0].PoolID != "gpt" || got[0].Priority != 1, "moved channel = %#v, want pool gpt priority 1", got[0])
+	require.False(t, got[2].PoolID != "gpt" || got[2].Priority != 2, "gpt tail channel = %#v, want priority 2", got[2])
+	require.False(t, got[3].Priority != 3, "disabled channel priority = %d, want 3", got[3].Priority)
+	require.False(t, got[1].PoolID != DefaultChannelPoolID || got[1].Priority != 1, "default channel = %#v, want default priority 1", got[1])
 }
 
 func TestEnsurePoolsAndAssignmentsMigratesLegacyWildcardGroup(t *testing.T) {
@@ -228,21 +174,11 @@ func TestEnsurePoolsAndAssignmentsMigratesLegacyWildcardGroup(t *testing.T) {
 	}
 
 	normalized, changed, err := ensurePoolsAndAssignments(pools, upstreams)
-	if err != nil {
-		t.Fatalf("ensurePoolsAndAssignments() error = %v", err)
-	}
-	if !changed {
-		t.Fatal("ensurePoolsAndAssignments() changed = false, want true")
-	}
-	if normalized[0].ID != "legacy-fallback" || normalized[0].Name != "GPT" || normalized[0].ModelMatcher != "gpt" {
-		t.Fatalf("migrated matched group = %#v", normalized[0])
-	}
-	if normalized[1].ID != DefaultChannelPoolID || normalized[1].Name != FallbackChannelPoolName || normalized[1].ModelMatcher != "*" {
-		t.Fatalf("migrated fallback group = %#v", normalized[1])
-	}
-	if upstreams[0].PoolID != "legacy-fallback" || upstreams[1].PoolID != DefaultChannelPoolID {
-		t.Fatalf("migrated assignments = %#v", upstreams)
-	}
+	require.NoError(t, err, "ensurePoolsAndAssignments() error = %v", err)
+	require.True(t, changed, "ensurePoolsAndAssignments() changed = false, want true")
+	require.False(t, normalized[0].ID != "legacy-fallback" || normalized[0].Name != "GPT" || normalized[0].ModelMatcher != "gpt", "migrated matched group = %#v", normalized[0])
+	require.False(t, normalized[1].ID != DefaultChannelPoolID || normalized[1].Name != FallbackChannelPoolName || normalized[1].ModelMatcher != "*", "migrated fallback group = %#v", normalized[1])
+	require.False(t, upstreams[0].PoolID != "legacy-fallback" || upstreams[1].PoolID != DefaultChannelPoolID, "migrated assignments = %#v", upstreams)
 }
 
 func TestValidateAllVisionLayerConfigsChecksDependents(t *testing.T) {
@@ -253,22 +189,18 @@ func TestValidateAllVisionLayerConfigsChecksDependents(t *testing.T) {
 
 	cfg := Config{Upstream: upstreams}
 
-	if err := validateAllVisionLayerConfigs(&cfg); err == nil {
-		t.Fatal("validateAllVisionLayerConfigs() error = nil")
-	}
+	require.Error(t, validateAllVisionLayerConfigs(&cfg), "validateAllVisionLayerConfigs() error = nil")
 
 	upstreams[1].ExcludeFromConversation = true
 	cfg.Upstream = upstreams
-	if err := validateAllVisionLayerConfigs(&cfg); err != nil {
-		t.Fatalf("public vision channel should be valid: %v", err)
-	}
+	require.NoError(t, validateAllVisionLayerConfigs(&cfg), "public vision channel should be valid")
 }
 
 // 多渠道模式密钥降级必须按实际 kind 写入对应渠道池，不能跨协议写错。
 func TestMoveAPIKeyToBottomForKindWritesCorrectPool(t *testing.T) {
 	dir := t.TempDir()
 	configFile := filepath.Join(dir, "config.json")
-	if err := os.WriteFile(configFile, []byte(`{
+	require.NoError(t, os.WriteFile(configFile, []byte(`{
 		"chatUpstream": [{
 			"name": "chat-ch",
 			"baseUrl": "https://chat.example.com",
@@ -281,19 +213,13 @@ func TestMoveAPIKeyToBottomForKindWritesCorrectPool(t *testing.T) {
 			"apiKeys": ["msg-key"],
 			"status": "active"
 		}]
-	}`), 0644); err != nil {
-		t.Fatalf("写入配置失败: %v", err)
-	}
+	}`), 0644), "写入配置失败")
 
 	cm, err := NewConfigManager(configFile)
-	if err != nil {
-		t.Fatalf("NewConfigManager() error = %v", err)
-	}
+	require.NoError(t, err, "NewConfigManager() error = %v", err)
 	defer cm.Close()
 
-	if err := cm.MoveAPIKeyToBottomForKind("chat", 0, "key-a"); err != nil {
-		t.Fatalf("MoveAPIKeyToBottomForKind() error = %v", err)
-	}
+	require.NoError(t, cm.MoveAPIKeyToBottomForKind("chat", 0, "key-a"), "MoveAPIKeyToBottomForKind() error =")
 
 	cfg := cm.GetConfig()
 	if got, want := cfg.ChatUpstream[0].APIKeys[0], "key-b"; got != want {

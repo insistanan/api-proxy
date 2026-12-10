@@ -71,20 +71,9 @@ func (s *Store) Messages(ctx context.Context, q MessageQuery, now time.Time) ([]
 	return messages, nil
 }
 func (s *Store) queryMessages(ctx context.Context, where string, args ...any) ([]ChatMessage, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id,round_id,kind,member_key,content,media_id,visible_at,created_at FROM chat_messages WHERE `+where, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	messages := []ChatMessage{}
-	for rows.Next() {
-		var m ChatMessage
-		if err := rows.Scan(&m.ID, &m.RoundID, &m.Kind, &m.MemberKey, &m.Content, &m.MediaID, &m.VisibleAt, &m.CreatedAt); err != nil {
-			return nil, err
-		}
-		messages = append(messages, m)
-	}
-	return messages, rows.Err()
+	return sqlitedb.QueryList(ctx, s.db, func(row sqlitedb.Scanner, m *ChatMessage) error {
+		return row.Scan(&m.ID, &m.RoundID, &m.Kind, &m.MemberKey, &m.Content, &m.MediaID, &m.VisibleAt, &m.CreatedAt)
+	}, `SELECT id,round_id,kind,member_key,content,media_id,visible_at,created_at FROM chat_messages WHERE `+where, args...)
 }
 func validateMedia(image ImageResult) error {
 	if len(image.Data) == 0 || len(image.Data) > 10<<20 {
@@ -132,74 +121,65 @@ func (s *Store) enqueueRound(ctx context.Context, trigger string, limit int, now
 	if err != nil {
 		return round, err
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return round, err
-	}
-	defer sqlitedb.Rollback(tx, "Insights")
-	var used, members int
-	var busy bool
-	err = tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT chat_calls FROM daily_usage WHERE day=?),0),(SELECT count(*) FROM members WHERE persona<>''),EXISTS(SELECT 1 FROM chat_rounds WHERE status IN ('pending','running'))`, now.Format("2006-01-02")).Scan(&used, &members, &busy)
-	if err != nil {
-		return round, err
-	}
-	if busy {
-		return round, ErrConflict
-	}
-	if used >= limit {
-		return round, ErrDailyLimit
-	}
-	if members < 2 {
-		return round, fmt.Errorf("%w: 至少需要两名成员才能聊天，其他成员还在整理日记", ErrInvalidInput)
-	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO chat_rounds(round_id,trigger,status,started_at) VALUES(?,?,'pending',?)`, id, trigger, now.UnixMilli())
-	if err != nil {
-		return round, err
-	}
-	round = ChatRound{ID: id, Trigger: trigger, Status: "pending", StartedAt: now.UnixMilli()}
-	return round, tx.Commit()
+	return sqlitedb.TxResult(ctx, s.db, nil, "Insights", func(tx *sql.Tx) (ChatRound, error) {
+		var used, members int
+		var busy bool
+		err = tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT chat_calls FROM daily_usage WHERE day=?),0),(SELECT count(*) FROM members WHERE persona<>''),EXISTS(SELECT 1 FROM chat_rounds WHERE status IN ('pending','running'))`, now.Format("2006-01-02")).Scan(&used, &members, &busy)
+		if err != nil {
+			return round, err
+		}
+		if busy {
+			return round, ErrConflict
+		}
+		if used >= limit {
+			return round, ErrDailyLimit
+		}
+		if members < 2 {
+			return round, fmt.Errorf("%w: 至少需要两名成员才能聊天，其他成员还在整理日记", ErrInvalidInput)
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO chat_rounds(round_id,trigger,status,started_at) VALUES(?,?,'pending',?)`, id, trigger, now.UnixMilli())
+		if err != nil {
+			return round, err
+		}
+		round = ChatRound{ID: id, Trigger: trigger, Status: "pending", StartedAt: now.UnixMilli()}
+		return round, nil
+	})
 }
 func (s *Store) reserveChatCall(ctx context.Context, roundID string, limit int, now time.Time) error {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer sqlitedb.Rollback(tx, "Insights")
-	var running bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM chat_rounds WHERE round_id=? AND status='running')`, roundID).Scan(&running); err != nil {
-		return err
-	}
-	if !running {
-		return ErrConflict
-	}
-	result, err := tx.ExecContext(ctx, `INSERT INTO daily_usage(day,chat_calls) VALUES(?,1) ON CONFLICT(day) DO UPDATE SET chat_calls=chat_calls+1 WHERE chat_calls<?`, now.Format("2006-01-02"), limit)
-	if err != nil {
-		return err
-	}
-	count, err := result.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if count == 0 {
-		return ErrDailyLimit
-	}
-	if _, err := tx.ExecContext(ctx, `UPDATE chat_rounds SET calls=calls+1 WHERE round_id=?`, roundID); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return sqlitedb.WithWriteTx(ctx, s.db, "Insights", func(tx *sql.Tx) error {
+		var running bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM chat_rounds WHERE round_id=? AND status='running')`, roundID).Scan(&running); err != nil {
+			return err
+		}
+		if !running {
+			return ErrConflict
+		}
+		result, err := tx.ExecContext(ctx, `INSERT INTO daily_usage(day,chat_calls) VALUES(?,1) ON CONFLICT(day) DO UPDATE SET chat_calls=chat_calls+1 WHERE chat_calls<?`, now.Format("2006-01-02"), limit)
+		if err != nil {
+			return err
+		}
+		count, err := result.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if count == 0 {
+			return ErrDailyLimit
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE chat_rounds SET calls=calls+1 WHERE round_id=?`, roundID); err != nil {
+			return err
+		}
+		return nil
+	})
 }
 
 func (s *Store) releaseChatCall(ctx context.Context, roundID string, reservedAt time.Time) error {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer sqlitedb.Rollback(tx, "Insights")
-	if _, err := tx.ExecContext(ctx, `UPDATE daily_usage SET chat_calls=MAX(0,chat_calls-1) WHERE day=?`, reservedAt.Format("2006-01-02")); err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, `UPDATE chat_rounds SET calls=MAX(0,calls-1) WHERE round_id=?`, roundID); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return sqlitedb.WithWriteTx(ctx, s.db, "Insights", func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `UPDATE daily_usage SET chat_calls=MAX(0,chat_calls-1) WHERE day=?`, reservedAt.Format("2006-01-02")); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE chat_rounds SET calls=MAX(0,calls-1) WHERE round_id=?`, roundID); err != nil {
+			return err
+		}
+		return nil
+	})
 }

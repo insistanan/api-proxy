@@ -333,14 +333,6 @@ type ClaudeOutputTokensDetails struct {
 	ThinkingTokens int `json:"thinking_tokens,omitempty"`
 }
 
-// ProviderRequest 提供商请求（通用）
-type ProviderRequest struct {
-	URL     string
-	Method  string
-	Headers map[string]string
-	Body    interface{}
-}
-
 // ProviderResponse 提供商响应（通用）
 type ProviderResponse struct {
 	StatusCode int

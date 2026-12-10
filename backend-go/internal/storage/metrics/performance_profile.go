@@ -225,15 +225,6 @@ const (
 	RequestOutcomeNeutral
 )
 
-// GetProfileSnapshot 获取已存在画像的只读快照。
-func (pm *ProfileManager) GetProfileSnapshot(baseURL string, apiKeys []string, model string, identity ProfileIdentity) (PerformanceSnapshotView, bool) {
-	profile := pm.GetProfile(baseURL, apiKeys, model, identity)
-	if profile == nil {
-		return PerformanceSnapshotView{}, false
-	}
-	return profile.Snapshot(), true
-}
-
 // GetAllProfileSnapshots 获取所有画像的只读快照。
 func (pm *ProfileManager) GetAllProfileSnapshots() []PerformanceSnapshotView {
 	pm.mu.RLock()

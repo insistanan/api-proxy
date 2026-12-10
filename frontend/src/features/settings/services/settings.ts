@@ -1,5 +1,5 @@
 // 网关设置 API：复用统一 HTTP 基础层，保留端点与返回契约。
-import { apiRequest, apiStreamRequest } from '@/shared/services/http'
+import { apiRequest, apiStreamRequest, apiEndpoint, apiJSON, apiJSONEndpoint } from '@/shared/services/http'
 import type {
   ApiTab,
   AppSettings,
@@ -31,96 +31,59 @@ export const settingsApi = {
   },
 
   // 获取网关设置
-  async getSettings(): Promise<AppSettings> {
-    return apiRequest('/settings')
-  },
+  getSettings: apiEndpoint<AppSettings>('/settings'),
 
-  async updateSettings(settings: Partial<AppSettings>): Promise<AppSettings> {
-    return apiRequest('/settings', {
-      method: 'PUT',
-      body: JSON.stringify(settings)
-    })
-  },
+  updateSettings: apiJSONEndpoint<Partial<AppSettings>, AppSettings>('/settings', 'PUT'),
 
   async getModelSuggestions(signal?: AbortSignal): Promise<ModelSuggestion[]> {
     return readModelSuggestions(await apiRequest<ModelSuggestion[]>('/settings/model-suggestions', { signal }))
   },
 
   async saveModelSuggestions(entries: ModelSuggestion[]): Promise<ModelSuggestion[]> {
-    const saved = await apiRequest<ModelSuggestion[]>('/settings/model-suggestions', { method: 'PUT', body: JSON.stringify(entries) })
+    const saved = await apiJSON<ModelSuggestion[]>('/settings/model-suggestions', 'PUT', entries)
     return readModelSuggestions(saved)
   },
 
   // 获取 Fuzzy 模式状态
-  async getFuzzyMode(): Promise<{ fuzzyModeEnabled: boolean; fuzzyModeByProtocol: Record<ApiTab, boolean> }> {
-    return apiRequest('/settings/fuzzy-mode')
-  },
+  getFuzzyMode: apiEndpoint<{ fuzzyModeEnabled: boolean; fuzzyModeByProtocol: Record<ApiTab, boolean> }>('/settings/fuzzy-mode'),
 
   // 设置 Fuzzy 模式状态
   async setFuzzyMode(protocol: ApiTab, enabled: boolean): Promise<void> {
-    await apiRequest('/settings/fuzzy-mode', {
-      method: 'PUT',
-      body: JSON.stringify({ protocol, enabled })
-    })
+    await apiJSON('/settings/fuzzy-mode', 'PUT', { protocol, enabled })
   },
 
   // 获取各入口协议的熔断机制开关状态
-  async getCircuitBreaker(): Promise<{ circuitBreakerEnabled: boolean; circuitBreakerByProtocol: Record<ApiTab, boolean> }> {
-    return apiRequest('/settings/circuit-breaker')
-  },
+  getCircuitBreaker: apiEndpoint<{ circuitBreakerEnabled: boolean; circuitBreakerByProtocol: Record<ApiTab, boolean> }>('/settings/circuit-breaker'),
 
   // 设置指定入口协议的熔断机制开关
   async setCircuitBreaker(protocol: ApiTab, enabled: boolean): Promise<void> {
-    await apiRequest('/settings/circuit-breaker', {
-      method: 'PUT',
-      body: JSON.stringify({ protocol, enabled })
-    })
+    await apiJSON('/settings/circuit-breaker', 'PUT', { protocol, enabled })
   },
 
   // 获取各入口协议的客户端伪装状态
-  async getClientDisguise(): Promise<ClientDisguiseStatus> {
-    return apiRequest('/settings/client-disguise')
-  },
+  getClientDisguise: apiEndpoint<ClientDisguiseStatus>('/settings/client-disguise'),
 
-  async refreshClientDisguise(): Promise<{ queued: boolean }> {
-    return apiRequest('/settings/client-disguise/sync', { method: 'POST' })
-  },
+  refreshClientDisguise: apiEndpoint<{ queued: boolean }>('/settings/client-disguise/sync', 'POST'),
 
   // 设置指定入口协议的客户端伪装身份
   async setClientDisguise(protocol: ClientDisguiseProtocol, identity: ClientDisguiseIdentity): Promise<void> {
-    await apiRequest('/settings/client-disguise', {
-      method: 'PUT',
-      body: JSON.stringify({ protocol, identity })
-    })
+    await apiJSON('/settings/client-disguise', 'PUT', { protocol, identity })
   },
 
   // 获取项目 Skills 目录 Git 状态
-  async getExtensionsGitStatus(): Promise<ExtensionsGitStatus> {
-    return apiRequest('/extensions/git/status')
-  },
+  getExtensionsGitStatus: apiEndpoint<ExtensionsGitStatus>('/extensions/git/status'),
 
   async initExtensionsGit(repoUrl?: string): Promise<ExtensionsGitSyncResponse> {
-    return apiRequest('/extensions/git/init', {
-      method: 'POST',
-      body: JSON.stringify({ repoUrl: repoUrl ?? '' })
-    })
+    return apiJSON('/extensions/git/init', 'POST', { repoUrl: repoUrl ?? '' })
   },
 
   async cloneExtensionsGit(repoUrl?: string): Promise<ExtensionsGitSyncResponse> {
-    return apiRequest('/extensions/git/clone', {
-      method: 'POST',
-      body: JSON.stringify({ repoUrl: repoUrl ?? '' })
-    })
+    return apiJSON('/extensions/git/clone', 'POST', { repoUrl: repoUrl ?? '' })
   },
 
-  async pullExtensionsGit(): Promise<ExtensionsGitSyncResponse> {
-    return apiRequest('/extensions/git/pull', { method: 'POST' })
-  },
+  pullExtensionsGit: apiEndpoint<ExtensionsGitSyncResponse>('/extensions/git/pull', 'POST'),
 
   async pushExtensionsGit(message: string, exportRevision: string): Promise<ExtensionsGitSyncResponse> {
-    return apiRequest('/extensions/git/push', {
-      method: 'POST',
-      body: JSON.stringify({ message, exportRevision })
-    })
+    return apiJSON('/extensions/git/push', 'POST', { message, exportRevision })
   }
 }

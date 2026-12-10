@@ -1,12 +1,11 @@
 package clients
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 
@@ -46,12 +45,7 @@ type SaveClaudeCodeSettingsRequest struct {
 	ModelDefaults    []SaveClaudeCodeModelDefault `json:"modelDefaults"`
 }
 
-type SaveClaudeCodeModelDefault struct {
-	Family     string `json:"family"`
-	Model      string `json:"model"`
-	Name       string `json:"name"`
-	Supports1M bool   `json:"supports1M"`
-}
+type SaveClaudeCodeModelDefault = ClaudeCodeModelDefaultView
 
 // claudeCode1MSuffix 是 Claude Code 客户端识别 1M 上下文的模型名后缀。
 // 写入 ANTHROPIC_DEFAULT_{FAMILY}_MODEL 时追加；读取时反向剥离以还原 supports1M 标记。
@@ -72,7 +66,7 @@ func GetClaudeCodeSettings() (ClaudeCodeSettingsResponse, error) {
 	defer claudeCodeSettingsMu.Unlock()
 
 	path := resolveClaudeCodeSettingsPath()
-	root, raw, exists, err := readClaudeCodeSettings(path)
+	root, raw, err := readClaudeCodeSettings(path)
 	if err != nil {
 		return ClaudeCodeSettingsResponse{}, fmt.Errorf("读取 Claude Code 配置失败: %w", err)
 	}
@@ -81,7 +75,7 @@ func GetClaudeCodeSettings() (ClaudeCodeSettingsResponse, error) {
 	return ClaudeCodeSettingsResponse{
 		Revision:          filetxn.Revision(raw),
 		Path:              path,
-		Exists:            exists,
+		Exists:            raw != nil,
 		JSONC:             isJSONC(raw),
 		BaseURL:           codec.StringValue(env["ANTHROPIC_BASE_URL"]),
 		CredentialKind:    credentialKind,
@@ -110,37 +104,21 @@ func resolveClaudeCodeSettingsPath() string {
 	return filepath.Join(home, ".claude", "settings.json")
 }
 
-func readClaudeCodeSettings(path string) (map[string]interface{}, []byte, bool, error) {
-	raw, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return map[string]interface{}{}, nil, false, nil
-	}
-	if err != nil {
-		return nil, nil, false, err
-	}
-	cleaned, err := normalizeJSONC(raw)
-	if err != nil {
-		return nil, raw, true, err
-	}
-	var root map[string]interface{}
-	if err := json.Unmarshal(cleaned, &root); err != nil {
-		return nil, raw, true, fmt.Errorf("JSON/JSONC 格式无效: %w", err)
-	}
-	if root == nil {
-		return nil, raw, true, fmt.Errorf("配置根节点必须是 JSON 对象")
-	}
-	if value, exists := root["env"]; exists {
-		env, ok := value.(map[string]interface{})
-		if !ok {
-			return nil, raw, true, fmt.Errorf("env 必须是对象")
-		}
-		for key := range env {
-			if err := configStringFields(env, "env", key); err != nil {
-				return nil, raw, true, err
+func readClaudeCodeSettings(path string) (map[string]any, []byte, error) {
+	return readClientJSONC(path, "配置根节点必须是 JSON 对象", func(root map[string]any) error {
+		if value, exists := root["env"]; exists {
+			env, ok := value.(map[string]any)
+			if !ok {
+				return fmt.Errorf("env 必须是对象")
+			}
+			for key := range env {
+				if err := configStringFields(env, "env", key); err != nil {
+					return err
+				}
 			}
 		}
-	}
-	return root, raw, true, nil
+		return nil
+	})
 }
 
 func validateClaudeCodeRequest(req SaveClaudeCodeSettingsRequest) error {
@@ -153,7 +131,7 @@ func validateClaudeCodeRequest(req SaveClaudeCodeSettingsRequest) error {
 	seen := make(map[string]struct{}, len(req.ModelDefaults))
 	for _, model := range req.ModelDefaults {
 		family := strings.ToUpper(strings.TrimSpace(model.Family))
-		if !isClaudeCodeModelFamily(family) {
+		if !slices.Contains(claudeCodeModelFamilies, family) {
 			return fmt.Errorf("不支持的模型系列: %s", model.Family)
 		}
 		if _, exists := seen[family]; exists {
@@ -162,15 +140,6 @@ func validateClaudeCodeRequest(req SaveClaudeCodeSettingsRequest) error {
 		seen[family] = struct{}{}
 	}
 	return nil
-}
-
-func isClaudeCodeModelFamily(family string) bool {
-	for _, allowed := range claudeCodeModelFamilies {
-		if family == allowed {
-			return true
-		}
-	}
-	return false
 }
 
 func claudeCodeCredential(env map[string]interface{}) (string, string) {
@@ -214,15 +183,8 @@ func claudeCodeModelDefaults(env map[string]interface{}) []ClaudeCodeModelDefaul
 }
 
 func mergeClaudeCodeModelDefaults(env map[string]interface{}, defaults []SaveClaudeCodeModelDefault) {
-	byFamily := make(map[string]SaveClaudeCodeModelDefault, len(defaults))
 	for _, model := range defaults {
-		byFamily[strings.ToUpper(strings.TrimSpace(model.Family))] = model
-	}
-	for _, family := range claudeCodeModelFamilies {
-		model, exists := byFamily[family]
-		if !exists {
-			continue
-		}
+		family := strings.ToUpper(strings.TrimSpace(model.Family))
 		// 支持任一 family 的 1M 上下文时，向模型标识追加 [1m] 后缀，
 		// Claude Code 客户端据此启用 1M 模式；保存时按 family 独立判断。
 		modelID := strings.TrimSpace(model.Model)
@@ -232,8 +194,4 @@ func mergeClaudeCodeModelDefaults(env map[string]interface{}, defaults []SaveCla
 		setOptionalString(env, "ANTHROPIC_DEFAULT_"+family+"_MODEL", modelID)
 		setOptionalString(env, "ANTHROPIC_DEFAULT_"+family+"_MODEL_NAME", model.Name)
 	}
-}
-
-func writeClaudeCodeSettings(path string, previous, data []byte) error {
-	return filetxn.Replace(path, previous, data, filepath.Dir(path), 0600)
 }

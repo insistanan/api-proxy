@@ -8,292 +8,162 @@ import (
 	"insistanan/api-proxy/internal/protocol/types"
 )
 
-// ============== Gemini -> Claude/OpenAI 转换器 ==============
-
-// GeminiToClaudeRequest 将 Gemini 请求转换为 Claude Messages API 格式
-func GeminiToClaudeRequest(geminiReq *types.GeminiRequest, model string) (map[string]interface{}, error) {
-	return GeminiToClaudeRequestWithSource(geminiReq, model, nil)
-}
-
-// GeminiToClaudeRequestWithSource 将 Gemini 请求转换为 Claude Messages API 格式，
-// 并让渠道的 max_tokens 覆盖参与思考预算计算。
-func GeminiToClaudeRequestWithSource(geminiReq *types.GeminiRequest, model string, source conversion.ConversionSource) (map[string]interface{}, error) {
-	if err := validateGeminiConversion(geminiReq, "claude"); err != nil {
+// ConvertGeminiRequestToUpstream maps Gemini content to a non-native request.
+func ConvertGeminiRequestToUpstream(input *types.GeminiRequest, model, target string, source conversion.ConversionSource) (map[string]interface{}, error) {
+	switch target {
+	case "claude", "openai", "responses":
+	default:
+		return nil, contract.Unsupported("不支持将 Gemini 请求转换到 %q", target)
+	}
+	if err := validateGeminiConversion(input, target); err != nil {
 		return nil, err
 	}
-	claudeReq := map[string]interface{}{
-		"model": model,
-	}
-
+	request := map[string]interface{}{"model": model}
+	cfg := input.GenerationConfig
 	budget := 0
-	if geminiReq.GenerationConfig != nil {
-		budget = geminiReq.GenerationConfig.MaxOutputTokens
+	if cfg != nil {
+		budget = cfg.MaxOutputTokens
 	}
-	channelMaxTokens, err := claudeOutputBudgetFromSource(source)
-	if err != nil {
+	if target == "claude" {
+		override, err := claudeOutputBudgetFromSource(source)
+		if err != nil {
+			return nil, err
+		}
+		if override > 0 {
+			budget = override
+		}
+		budget, err = claudeOutputBudget(budget)
+		if err != nil {
+			return nil, err
+		}
+		request["max_tokens"] = budget
+	}
+	if err := putGeminiHistory(input, target, request); err != nil {
 		return nil, err
 	}
-	if channelMaxTokens > 0 {
-		budget = channelMaxTokens
-	}
-	budget, err = claudeOutputBudget(budget)
-	if err != nil {
-		return nil, err
-	}
-	claudeReq["max_tokens"] = budget
-	// 1. 转换 systemInstruction -> system
-	if geminiReq.SystemInstruction != nil && len(geminiReq.SystemInstruction.Parts) > 0 {
-		systemText := extractTextFromGeminiParts(geminiReq.SystemInstruction.Parts)
-		if systemText != "" {
-			claudeReq["system"] = systemText
+	if cfg != nil {
+		if err := putGeminiGenerationConfig(cfg, target, model, budget, request); err != nil {
+			return nil, err
 		}
 	}
+	if tools := convertGeminiTools(input.Tools, target); len(tools) > 0 {
+		request["tools"] = tools
+	}
+	if err := applyGeminiToolChoice(input, target, request); err != nil {
+		return nil, err
+	}
+	return request, nil
+}
 
-	// 2. 转换 contents -> messages
-	messages, err := convertGeminiHistory(geminiReq.Contents, "claude")
-	if err != nil {
-		return nil, err
+func putGeminiHistory(input *types.GeminiRequest, target string, request map[string]interface{}) error {
+	var system string
+	if input.SystemInstruction != nil {
+		system = extractTextFromGeminiParts(input.SystemInstruction.Parts)
 	}
-	claudeReq["messages"] = messages
+	if target == "responses" {
+		if system != "" {
+			request["instructions"] = system
+		}
+		history := make([]any, 0, len(input.Contents))
+		err := writeGeminiHistory(input.Contents, target, func(item map[string]any) { history = append(history, item) })
+		request["input"] = history
+		return err
+	}
+	messages := make([]map[string]any, 0, len(input.Contents))
+	if system != "" {
+		if target == "claude" {
+			request["system"] = system
+		} else {
+			messages = append(messages, map[string]any{"role": "system", "content": system})
+		}
+	}
+	err := writeGeminiHistory(input.Contents, target, func(item map[string]any) { messages = append(messages, item) })
+	request["messages"] = messages
+	return err
+}
 
-	// 3. 转换 generationConfig
-	if geminiReq.GenerationConfig != nil {
-		cfg := geminiReq.GenerationConfig
-		if cfg.Temperature != nil {
-			claudeReq["temperature"] = *cfg.Temperature
+func putGeminiGenerationConfig(cfg *types.GeminiGenerationConfig, target, model string, budget int, request map[string]interface{}) error {
+	if target != "claude" && budget > 0 {
+		field := "max_output_tokens"
+		if target == "openai" {
+			field = ChatOutputTokenLimitField(model)
 		}
-		if cfg.TopP != nil {
-			claudeReq["top_p"] = *cfg.TopP
-		}
+		request[field] = budget
+	}
+	if cfg.Temperature != nil {
+		request["temperature"] = *cfg.Temperature
+	}
+	if cfg.TopP != nil {
+		request["top_p"] = *cfg.TopP
+	}
+	stopField := "stop"
+	if target == "claude" {
+		stopField = "stop_sequences"
 		if cfg.TopK != nil {
-			claudeReq["top_k"] = *cfg.TopK
-		}
-		if len(cfg.StopSequences) > 0 {
-			claudeReq["stop_sequences"] = cfg.StopSequences
-		}
-		// 转换 thinkingConfig -> Claude thinking（type=enabled + budget_tokens）。
-		// 之前完全漏读 ThinkingConfig，导致 Gemini 入口转 Claude 上游时思考配置被静默丢弃。
-		if cfg.ThinkingConfig != nil {
-			reasoningCfg, err := ExtractReasoningFromGemini(cfg.ThinkingConfig, budget)
-			if err != nil {
-				return nil, err
-			}
-			if reasoningCfg.BudgetTokens > 0 && (reasoningCfg.BudgetTokens < 1024 || reasoningCfg.BudgetTokens >= budget) {
-				return nil, contract.Unsupported("Claude 思考预算必须至少 1024 且小于 max_tokens")
-			}
-			ApplyReasoningToClaude(reasoningCfg, claudeReq, budget)
-		}
-		if format, err := parseGeminiStructuredOutput(cfg); err != nil {
-			return nil, err
-		} else if format != nil {
-			claudeReq["output_config"] = map[string]interface{}{"format": format.toClaudeOutputFormat()}
+			request["top_k"] = *cfg.TopK
 		}
 	}
-
-	// 4. 转换 tools -> tools
-	if len(geminiReq.Tools) > 0 {
-		claudeTools := []map[string]interface{}{}
-		for _, tool := range geminiReq.Tools {
-			for _, fn := range tool.FunctionDeclarations {
-				claudeTool := map[string]interface{}{
-					"name": fn.Name,
-				}
-				if fn.Description != "" {
-					claudeTool["description"] = fn.Description
-				}
-				if fn.JSONSchema() != nil {
-					claudeTool["input_schema"] = fn.JSONSchema()
-				} else {
-					// Claude 需要 input_schema，提供空 schema
-					claudeTool["input_schema"] = map[string]interface{}{
-						"type":       "object",
-						"properties": map[string]interface{}{},
-					}
-				}
-				claudeTools = append(claudeTools, claudeTool)
+	if len(cfg.StopSequences) > 0 {
+		request[stopField] = cfg.StopSequences
+	}
+	if cfg.ThinkingConfig != nil {
+		reasoning, err := ExtractReasoningFromGemini(cfg.ThinkingConfig, budget)
+		if err != nil {
+			return err
+		}
+		switch target {
+		case "claude":
+			if reasoning.BudgetTokens > 0 && (reasoning.BudgetTokens < 1024 || reasoning.BudgetTokens >= budget) {
+				return contract.Unsupported("Claude 思考预算必须至少 1024 且小于 max_tokens")
 			}
-		}
-		if len(claudeTools) > 0 {
-			claudeReq["tools"] = claudeTools
+			ApplyReasoningToClaude(reasoning, request, budget)
+		case "openai":
+			ApplyReasoningToOpenAIChat(reasoning, request)
+		case "responses":
+			ApplyReasoningToResponses(reasoning, request)
 		}
 	}
-
-	if err := applyGeminiToolChoice(geminiReq, "claude", claudeReq); err != nil {
-		return nil, err
+	format, err := parseGeminiStructuredOutput(cfg)
+	if err != nil || format == nil {
+		return err
 	}
-	return claudeReq, nil
+	switch target {
+	case "claude":
+		request["output_config"] = map[string]interface{}{"format": format.toClaudeOutputFormat()}
+	case "openai":
+		request["response_format"] = format.toChatResponseFormat()
+	case "responses":
+		request["text"] = format.toResponsesTextFormat()
+	}
+	return nil
 }
 
-// GeminiToOpenAIRequest 将 Gemini 请求转换为 OpenAI Chat Completions 格式
-func GeminiToOpenAIRequest(geminiReq *types.GeminiRequest, model string) (map[string]interface{}, error) {
-	if err := validateGeminiConversion(geminiReq, "openai"); err != nil {
-		return nil, err
-	}
-	openaiReq := map[string]interface{}{
-		"model": model,
-	}
-
-	messages := []map[string]interface{}{}
-
-	// 1. 转换 systemInstruction -> system message
-	if geminiReq.SystemInstruction != nil && len(geminiReq.SystemInstruction.Parts) > 0 {
-		systemText := extractTextFromGeminiParts(geminiReq.SystemInstruction.Parts)
-		if systemText != "" {
-			messages = append(messages, map[string]interface{}{
-				"role":    "system",
-				"content": systemText,
-			})
-		}
-	}
-
-	// 2. 转换 contents -> messages
-	history, err := convertGeminiHistory(geminiReq.Contents, "openai")
-	if err != nil {
-		return nil, err
-	}
-	messages = append(messages, history...)
-	openaiReq["messages"] = messages
-
-	// 3. 转换 generationConfig
-	if geminiReq.GenerationConfig != nil {
-		cfg := geminiReq.GenerationConfig
-		if cfg.MaxOutputTokens > 0 {
-			openaiReq[ChatOutputTokenLimitField(model)] = cfg.MaxOutputTokens
-		}
-		if cfg.Temperature != nil {
-			openaiReq["temperature"] = *cfg.Temperature
-		}
-		if cfg.TopP != nil {
-			openaiReq["top_p"] = *cfg.TopP
-		}
-		if len(cfg.StopSequences) > 0 {
-			openaiReq["stop"] = cfg.StopSequences
-		}
-		// 转换 thinkingConfig -> reasoning_effort。之前完全漏读 ThinkingConfig，
-		// 导致 Gemini 入口转 OpenAI Chat 上游时思考配置被静默丢弃。
-		if cfg.ThinkingConfig != nil {
-			reasoningCfg, err := ExtractReasoningFromGemini(cfg.ThinkingConfig, cfg.MaxOutputTokens)
-			if err != nil {
-				return nil, err
+func convertGeminiTools(tools []types.GeminiTool, target string) []map[string]interface{} {
+	var result []map[string]interface{}
+	for _, tool := range tools {
+		for _, fn := range tool.FunctionDeclarations {
+			schema := fn.JSONSchema()
+			if schema == nil {
+				schema = emptyOpenAIChatToolParameters()
 			}
-			ApplyReasoningToOpenAIChat(reasoningCfg, openaiReq)
-		}
-		if format, err := parseGeminiStructuredOutput(cfg); err != nil {
-			return nil, err
-		} else if format != nil {
-			openaiReq["response_format"] = format.toChatResponseFormat()
-		}
-	}
-
-	// 4. 转换 tools -> tools
-	if len(geminiReq.Tools) > 0 {
-		openaiTools := []map[string]interface{}{}
-		for _, tool := range geminiReq.Tools {
-			for _, fn := range tool.FunctionDeclarations {
-				parameters := fn.JSONSchema()
-				if parameters == nil {
-					parameters = emptyOpenAIChatToolParameters()
-				}
-				openaiTool := map[string]interface{}{
-					"type": "function",
-					"function": map[string]interface{}{
-						"name":        fn.Name,
-						"description": fn.Description,
-						"parameters":  parameters,
-					},
-				}
-				openaiTools = append(openaiTools, openaiTool)
+			entry := map[string]interface{}{"name": fn.Name}
+			if fn.Description != "" || target == "openai" {
+				entry["description"] = fn.Description
 			}
-		}
-		if len(openaiTools) > 0 {
-			openaiReq["tools"] = openaiTools
-		}
-	}
-
-	if err := applyGeminiToolChoice(geminiReq, "openai", openaiReq); err != nil {
-		return nil, err
-	}
-	return openaiReq, nil
-}
-
-// GeminiToResponsesRequest 将 Gemini 请求转换为 OpenAI Responses API 格式。
-func GeminiToResponsesRequest(geminiReq *types.GeminiRequest, model string) (map[string]interface{}, error) {
-	if err := validateGeminiConversion(geminiReq, "responses"); err != nil {
-		return nil, err
-	}
-	responsesReq := map[string]interface{}{
-		"model": model,
-	}
-
-	if geminiReq.SystemInstruction != nil && len(geminiReq.SystemInstruction.Parts) > 0 {
-		systemText := extractTextFromGeminiParts(geminiReq.SystemInstruction.Parts)
-		if systemText != "" {
-			responsesReq["instructions"] = systemText
-		}
-	}
-
-	input, err := convertGeminiHistoryToResponses(geminiReq.Contents)
-	if err != nil {
-		return nil, err
-	}
-	responsesReq["input"] = input
-
-	if geminiReq.GenerationConfig != nil {
-		cfg := geminiReq.GenerationConfig
-		if cfg.MaxOutputTokens > 0 {
-			responsesReq["max_output_tokens"] = cfg.MaxOutputTokens
-		}
-		if cfg.Temperature != nil {
-			responsesReq["temperature"] = *cfg.Temperature
-		}
-		if cfg.TopP != nil {
-			responsesReq["top_p"] = *cfg.TopP
-		}
-		if len(cfg.StopSequences) > 0 {
-			responsesReq["stop"] = cfg.StopSequences
-		}
-		if cfg.ThinkingConfig != nil {
-			reasoningCfg, err := ExtractReasoningFromGemini(cfg.ThinkingConfig, cfg.MaxOutputTokens)
-			if err != nil {
-				return nil, err
+			switch target {
+			case "claude":
+				entry["input_schema"] = schema
+			case "openai":
+				entry["parameters"] = schema
+				entry = map[string]interface{}{"type": "function", "function": entry}
+			case "responses":
+				entry["parameters"] = schema
+				entry["type"] = "function"
 			}
-			ApplyReasoningToResponses(reasoningCfg, responsesReq)
-		}
-		if format, err := parseGeminiStructuredOutput(cfg); err != nil {
-			return nil, err
-		} else if format != nil {
-			responsesReq["text"] = format.toResponsesTextFormat()
+			result = append(result, entry)
 		}
 	}
-
-	if len(geminiReq.Tools) > 0 {
-		responsesTools := []map[string]interface{}{}
-		for _, tool := range geminiReq.Tools {
-			for _, fn := range tool.FunctionDeclarations {
-				params := fn.JSONSchema()
-				if params == nil {
-					params = map[string]interface{}{"type": "object", "properties": map[string]interface{}{}}
-				}
-				entry := map[string]interface{}{
-					"type":       "function",
-					"name":       fn.Name,
-					"parameters": params,
-				}
-				if fn.Description != "" {
-					entry["description"] = fn.Description
-				}
-				responsesTools = append(responsesTools, entry)
-			}
-		}
-		if len(responsesTools) > 0 {
-			responsesReq["tools"] = responsesTools
-		}
-	}
-
-	if err := applyGeminiToolChoice(geminiReq, "responses", responsesReq); err != nil {
-		return nil, err
-	}
-	return responsesReq, nil
+	return result
 }
 
 // extractTextFromGeminiParts 从 Gemini Parts 中提取文本

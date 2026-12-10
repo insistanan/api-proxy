@@ -1,6 +1,6 @@
 <template>
   <DropdownMenuRoot :open="open" @update:open="handleOpenChange"
-    ><DropdownMenuTrigger as-child><slot name="activator" :props="{}"></slot></DropdownMenuTrigger
+    ><DropdownMenuTrigger as-child><slot name="activator"></slot></DropdownMenuTrigger
     ><DropdownMenuPortal
       ><DropdownMenuContent
         :side-offset="6"

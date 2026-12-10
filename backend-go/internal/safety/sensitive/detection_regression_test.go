@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"insistanan/api-proxy/internal/infra/config"
+
+	"github.com/stretchr/testify/require"
 )
 
 // 本文件是误报 / 漏报回归语料：want 为期望被掩码的原文片段（按出现顺序）。
@@ -17,9 +19,7 @@ func newInfoRuleDetector(t *testing.T, rule, ipScope string) *InfoDetector {
 		EnabledRules: []string{rule},
 		IPMaskScope:  ipScope,
 	})
-	if err != nil {
-		t.Fatalf("创建检测器失败: %v", err)
-	}
+	require.NoError(t, err, "创建检测器失败: %v", err)
 	return detector
 }
 
@@ -119,9 +119,7 @@ func newCredentialRuleDetector(t *testing.T, rule string) *CredentialDetector {
 		Enabled:      true,
 		EnabledRules: []string{rule},
 	})
-	if err != nil {
-		t.Fatalf("创建凭据检测器失败: %v", err)
-	}
+	require.NoError(t, err, "创建凭据检测器失败: %v", err)
 	return detector
 }
 
@@ -133,9 +131,7 @@ func runCredentialCases(t *testing.T, detector *CredentialDetector, cases []dete
 			for _, match := range detector.FindAll(tc.text) {
 				got = append(got, match.Original)
 			}
-			if !slices.Equal(got, tc.want) {
-				t.Fatalf("命中 = %q，期望 %q", got, tc.want)
-			}
+			require.Falsef(t, !slices.Equal(got, tc.want), "命中 = %q，期望 %q", got, tc.want)
 		})
 	}
 }

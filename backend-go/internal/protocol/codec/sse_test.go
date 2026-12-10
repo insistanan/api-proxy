@@ -1,5 +1,7 @@
 package codec
 
+import "github.com/stretchr/testify/require"
+
 import "testing"
 
 // TestParseSSEDataLine 固定 SSE data 行判定的行为契约：
@@ -31,20 +33,12 @@ func TestParseSSEDataLine(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			payload, isData := ParseSSEDataLine(tc.line)
-			if isData != tc.wantIsData {
-				t.Fatalf("isData = %v, want %v", isData, tc.wantIsData)
-			}
-			if payload != tc.wantPayload {
-				t.Fatalf("payload = %q, want %q", payload, tc.wantPayload)
-			}
+			require.False(t, isData != tc.wantIsData, "isData = %v, want %v", isData, tc.wantIsData)
+			require.False(t, payload != tc.wantPayload, "payload = %q, want %q", payload, tc.wantPayload)
 
 			gotBytes, isDataBytes := ParseSSEDataLineBytes([]byte(tc.line))
-			if isDataBytes != tc.wantIsData {
-				t.Fatalf("bytes 版 isData = %v, want %v", isDataBytes, tc.wantIsData)
-			}
-			if string(gotBytes) != tc.wantPayload {
-				t.Fatalf("bytes 版 payload = %q, want %q", gotBytes, tc.wantPayload)
-			}
+			require.False(t, isDataBytes != tc.wantIsData, "bytes 版 isData = %v, want %v", isDataBytes, tc.wantIsData)
+			require.False(t, string(gotBytes) != tc.wantPayload, "bytes 版 payload = %q, want %q", gotBytes, tc.wantPayload)
 		})
 	}
 }
@@ -74,12 +68,8 @@ func TestRewriteSSEDataLinesFidelity(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			got, changed := RewriteSSEDataLines(tc.event, keepAll)
-			if changed {
-				t.Fatal("changed = true, want false（回调从未改写）")
-			}
-			if got != tc.event {
-				t.Fatalf("重建结果与原事件不一致:\n got  %q\n want %q", got, tc.event)
-			}
+			require.False(t, changed, "changed = true, want false（回调从未改写）")
+			require.False(t, got != tc.event, "重建结果与原事件不一致:\n got  %q\n want %q", got, tc.event)
 		})
 	}
 }
@@ -90,18 +80,12 @@ func TestRewriteSSEDataLinesRewrites(t *testing.T) {
 	t.Run("改写单条 data 行", func(t *testing.T) {
 		event := "event: message_delta\ndata:{\"a\":1}\n\n"
 		got, changed := RewriteSSEDataLines(event, func(payload string) (string, bool) {
-			if payload != `{"a":1}` {
-				t.Fatalf("payload = %q, want %q", payload, `{"a":1}`)
-			}
+			require.False(t, payload != `{"a":1}`, "payload = %q, want %q", payload, `{"a":1}`)
 			return `{"a":2}`, true
 		})
-		if !changed {
-			t.Fatal("changed = false, want true")
-		}
+		require.True(t, changed, "changed = false, want true")
 		want := "event: message_delta\ndata: {\"a\":2}\n\n"
-		if got != want {
-			t.Fatalf("got  %q\nwant %q", got, want)
-		}
+		require.False(t, got != want, "got  %q\nwant %q", got, want)
 	})
 
 	t.Run("只改写首条 data 行时另一条原样保留", func(t *testing.T) {
@@ -114,14 +98,10 @@ func TestRewriteSSEDataLinesRewrites(t *testing.T) {
 			first = false
 			return `{"a":9}`, true
 		})
-		if !changed {
-			t.Fatal("changed = false, want true")
-		}
+		require.True(t, changed, "changed = false, want true")
 		// 首行前缀被规范化，次行保留上游原始写法
 		want := "data: {\"a\":9}\ndata: {\"b\":2}\n\n"
-		if got != want {
-			t.Fatalf("got  %q\nwant %q", got, want)
-		}
+		require.False(t, got != want, "got  %q\nwant %q", got, want)
 	})
 
 	t.Run("回调对 DONE 载荷同样被调用", func(t *testing.T) {
@@ -130,8 +110,6 @@ func TestRewriteSSEDataLinesRewrites(t *testing.T) {
 			seen = append(seen, payload)
 			return "", false
 		})
-		if len(seen) != 1 || seen[0] != SSEDoneMarker {
-			t.Fatalf("回调收到的载荷 = %#v, want [%q]", seen, SSEDoneMarker)
-		}
+		require.False(t, len(seen) != 1 || seen[0] != SSEDoneMarker, "回调收到的载荷 = %#v, want [%q]", seen, SSEDoneMarker)
 	})
 }

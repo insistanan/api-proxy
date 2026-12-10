@@ -1,5 +1,5 @@
 <template>
-  <UiCard elevation="0" class="settings-card agent-config-panel tool-install-banner mb-4" :class="{ 'is-compact': isCompact }">
+  <UiCard class="settings-card agent-config-panel tool-install-banner mb-4" :class="{ 'is-compact': isCompact }">
     <div class="agent-config-panel-header" :class="isCompact ? 'py-2.5!' : ''">
       <div class="min-w-0 flex-1">
         <div class="agent-config-panel-title flex flex-wrap items-center gap-2">
@@ -52,9 +52,8 @@
           <div class="tool-install-banner__cmd">
             <code>{{ info.installCmd }}</code>
             <UiTooltip location="top" :text="copied ? '已复制' : '复制命令'">
-              <template #activator="{ props: activatorProps }">
+              <template #activator>
                 <UiButton
-                  v-bind="activatorProps"
                   icon
                   size="small"
                   variant="text"

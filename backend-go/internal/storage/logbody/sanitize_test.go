@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestPrepareBodyReplacesMediaPayloads(t *testing.T) {
@@ -29,15 +31,9 @@ func TestPrepareBodyReplacesMediaPayloads(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			body, originalBytes, truncated := PrepareBody(test.raw)
-			if originalBytes != len(test.raw) || truncated {
-				t.Fatalf("originalBytes=%d truncated=%v, want %d false", originalBytes, truncated, len(test.raw))
-			}
-			if strings.Contains(body, test.leaked) {
-				t.Fatalf("media payload still present: %s", body)
-			}
-			if !strings.Contains(body, test.wantMeta) {
-				t.Fatalf("placeholder missing: %s", body)
-			}
+			require.False(t, originalBytes != len(test.raw) || truncated, "originalBytes=%d truncated=%v, want %d false", originalBytes, truncated, len(test.raw))
+			require.False(t, strings.Contains(body, test.leaked), "media payload still present: %s", body)
+			require.True(t, strings.Contains(body, test.wantMeta), "placeholder missing: %s", body)
 		})
 	}
 }
@@ -48,15 +44,11 @@ func TestPrepareBody_PreservesSSEAndRemovesEmbeddedImages(t *testing.T) {
 		"data: {\"candidates\":[{\"index\":0,\"content\":{\"parts\":[{\"text\":\"完成\"}]}}]}\n\n",
 	} {
 		body, _, truncated := PrepareBody([]byte(raw))
-		if truncated || body != raw {
-			t.Fatalf("SSE 不应被当作图片省略: %q", body)
-		}
+		require.False(t, truncated || body != raw, "SSE 不应被当作图片省略: %q", body)
 	}
 	raw := "data: {\"candidates\":[{\"text\":\"data:image/png;base64,AAAA\"}]}\n\n"
 	body, _, _ := PrepareBody([]byte(raw))
-	if !strings.HasPrefix(body, "data: {") || strings.Contains(body, "base64,AAAA") || !strings.Contains(body, "media_type=image/png") {
-		t.Fatalf("应保留 SSE 结构并省略内嵌图片: %q", body)
-	}
+	require.False(t, !strings.HasPrefix(body, "data: {") || strings.Contains(body, "base64,AAAA") || !strings.Contains(body, "media_type=image/png"), "应保留 SSE 结构并省略内嵌图片: %q", body)
 }
 
 func BenchmarkPrepareBodySSE(b *testing.B) {
@@ -70,26 +62,16 @@ func BenchmarkPrepareBodySSE(b *testing.B) {
 func TestPrepareBodyTruncatesOverCap(t *testing.T) {
 	raw := []byte(`{"text":"` + strings.Repeat("a", MaxBodyBytes+64) + `"}`)
 	body, originalBytes, truncated := PrepareBody(raw)
-	if originalBytes != len(raw) {
-		t.Fatalf("originalBytes=%d, want %d", originalBytes, len(raw))
-	}
-	if !truncated {
-		t.Fatal("expected truncation")
-	}
-	if len(body) > MaxBodyBytes || !strings.Contains(body, "正文已省略") {
-		t.Fatalf("超大正文应返回有界的省略说明: %s", body)
-	}
+	require.False(t, originalBytes != len(raw), "originalBytes=%d, want %d", originalBytes, len(raw))
+	require.True(t, truncated, "expected truncation")
+	require.False(t, len(body) > MaxBodyBytes || !strings.Contains(body, "正文已省略"), "超大正文应返回有界的省略说明: %s", body)
 }
 
 func TestPrepareBodyOmitsLargeMediaWithoutLeakingContent(t *testing.T) {
 	raw := []byte(`{"text":"MASKED_SECRET_7K4M2P7QAB2CD_PRESERVE_EXACTLY","inlineData":{"mimeType":"image/png","data":"` + strings.Repeat("A", 2*MaxBodyBytes) + `"}}`)
 	body, originalBytes, truncated := PrepareBody(raw)
-	if originalBytes != len(raw) || !truncated {
-		t.Fatalf("原始长度或省略标记错误: originalBytes=%d, truncated=%v", originalBytes, truncated)
-	}
-	if !strings.Contains(body, "正文已省略") || strings.Contains(body, "7K4M2P7QAB2CD") || strings.Contains(body, strings.Repeat("A", 64)) {
-		t.Fatalf("省略说明泄露了原始正文: %s", body)
-	}
+	require.False(t, originalBytes != len(raw) || !truncated, "原始长度或省略标记错误: originalBytes=%d, truncated=%v", originalBytes, truncated)
+	require.False(t, !strings.Contains(body, "正文已省略") || strings.Contains(body, "7K4M2P7QAB2CD") || strings.Contains(body, strings.Repeat("A", 64)), "省略说明泄露了原始正文: %s", body)
 }
 
 func TestPrepareBodyRemovesPlaceholderMappingIDs(t *testing.T) {
@@ -98,8 +80,6 @@ func TestPrepareBodyRemovesPlaceholderMappingIDs(t *testing.T) {
 		{"MASKED_API_TOKEN_TM5A7UUJ4YMVY_PRESERVE_EXACTLY", "MASKED_API_TOKEN_REDACTED"},
 	} {
 		body, _, _ := PrepareBody([]byte(`{"text":"` + test.marker + `"}`))
-		if strings.Contains(body, test.marker) || !strings.Contains(body, test.redacted) {
-			t.Fatalf("流量日志未移除占位符映射 ID: %s", body)
-		}
+		require.False(t, strings.Contains(body, test.marker) || !strings.Contains(body, test.redacted), "流量日志未移除占位符映射 ID: %s", body)
 	}
 }

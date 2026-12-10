@@ -208,12 +208,6 @@ func (cm *ConfigManager) UpstreamCooldowns() map[string]int64 {
 	return result
 }
 
-// ClientCompatibilityEnabled 让辅助推理的正文构建与最终发送使用同一身份模式。
-func (cm *ConfigManager) ClientCompatibilityEnabled(upstream *UpstreamConfig) bool {
-	compatibility, _ := upstream.ResolveClientIdentity()
-	return compatibility
-}
-
 // ClientIdentityModeFor 返回上游当前生效的具体身份模式，供固化点写入请求副本，
 // 避免全局热更新导致正文与发送头不一致。不支持伪装的渠道返回 "api"。
 func (cm *ConfigManager) ClientIdentityModeFor(upstream *UpstreamConfig) string {

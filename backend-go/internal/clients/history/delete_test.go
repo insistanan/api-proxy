@@ -7,15 +7,15 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 )
 
 func fileSession(t *testing.T, agent string) (*Service, Session) {
 	t.Helper()
 	root := t.TempDir()
 	path := filepath.Join(root, "session.jsonl")
-	if err := os.WriteFile(path, []byte("{\"type\":\"session\",\"id\":\"session\"}\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, os.WriteFile(path, []byte("{\"type\":\"session\",\"id\":\"session\"}\n"), 0600))
 	service := New()
 	item := Session{Key: "key", ID: "session", Agent: agent, Source: path, root: root}
 	service.sessions[item.Key] = item
@@ -25,27 +25,15 @@ func fileSession(t *testing.T, agent string) (*Service, Session) {
 func TestDelete_PreviewsMovesSidecarsAndCanUndo(t *testing.T) {
 	service, item := fileSession(t, "claude")
 	sidecar := filepath.Join(item.root, "session")
-	if err := os.Mkdir(sidecar, 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(sidecar, "attachment.txt"), []byte("keep"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, os.Mkdir(sidecar, 0700))
+	require.NoError(t, os.WriteFile(filepath.Join(sidecar, "attachment.txt"), []byte("keep"), 0600))
 	other := filepath.Join(item.root, "other.jsonl")
-	if err := os.WriteFile(other, []byte("other"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, os.WriteFile(other, []byte("other"), 0600))
 	preview, err := service.PreviewDelete(context.Background(), item.Key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(preview.Targets) != 2 {
-		t.Fatalf("未预览会话与附件: %+v", preview)
-	}
+	require.NoError(t, err)
+	require.False(t, len(preview.Targets) != 2, "未预览会话与附件: %+v", preview)
 	result, err := service.Delete(context.Background(), item.Key, preview.Token)
-	if err != nil || !result.Committed || result.Undo == "" {
-		t.Fatalf("安全删除失败: %+v %v", result, err)
-	}
+	require.False(t, err != nil || !result.Committed || result.Undo == "", "安全删除失败: %+v %v", result, err)
 	if _, err := os.Stat(item.Source); !os.IsNotExist(err) {
 		t.Fatalf("原会话未移走: %v", err)
 	}
@@ -63,12 +51,8 @@ func TestDelete_PreviewsMovesSidecarsAndCanUndo(t *testing.T) {
 func TestDelete_RejectsChangedFileAndCannotReplayToken(t *testing.T) {
 	service, item := fileSession(t, "pi")
 	preview, err := service.PreviewDelete(context.Background(), item.Key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(item.Source, []byte("new content"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(item.Source, []byte("new content"), 0600))
 	if _, err := service.Delete(context.Background(), item.Key, preview.Token); err == nil {
 		t.Fatal("确认期间变更的文件不应删除")
 	}
@@ -83,16 +67,10 @@ func TestDelete_RejectsChangedFileAndCannotReplayToken(t *testing.T) {
 func TestUndoDelete_RefusesToOverwriteRecreatedSession(t *testing.T) {
 	service, item := fileSession(t, "pi")
 	preview, err := service.PreviewDelete(context.Background(), item.Key)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	result, err := service.Delete(context.Background(), item.Key, preview.Token)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(item.Source, []byte("new native session"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(item.Source, []byte("new native session"), 0600))
 	if _, err := service.UndoDelete(context.Background(), result.Undo); err == nil {
 		t.Fatal("恢复不能覆盖原生端新建的记录")
 	}
@@ -102,9 +80,7 @@ func TestDeleteOpenCode_BackupTransactionAndRestorePreserveOtherSessions(t *test
 	root := t.TempDir()
 	path := filepath.Join(root, "opencode.db")
 	db, err := sql.Open("sqlite", path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	defer db.Close()
 	for _, statement := range []string{
 		`CREATE TABLE session (id TEXT PRIMARY KEY, parent_id TEXT, title TEXT)`,
@@ -121,13 +97,9 @@ func TestDeleteOpenCode_BackupTransactionAndRestorePreserveOtherSessions(t *test
 	service := New()
 	service.sessions["key"] = Session{Key: "key", ID: "target", Agent: "opencode", Source: path, root: root, schema: "session"}
 	preview, err := service.PreviewDelete(context.Background(), "key")
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	result, err := service.Delete(context.Background(), "key", preview.Token)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	var count int
 	if err := db.QueryRow(`SELECT count(*) FROM session`).Scan(&count); err != nil || count != 1 {
 		t.Fatalf("删除影响其他会话: %d %v", count, err)
@@ -148,35 +120,23 @@ func TestMoveExclusive_RefusesExistingTarget(t *testing.T) {
 	root := t.TempDir()
 	from, to := filepath.Join(root, "from"), filepath.Join(root, "to")
 	for path, text := range map[string]string{from: "original", to: "native session"} {
-		if err := os.WriteFile(path, []byte(text), 0600); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, os.WriteFile(path, []byte(text), 0600))
 	}
-	if err := moveExclusive(from, to); err == nil {
-		t.Fatal("已有目标必须被系统原子保护")
-	}
+	require.Error(t, moveExclusive(from, to), "已有目标必须被系统原子保护")
 	for path, text := range map[string]string{from: "original", to: "native session"} {
 		raw, err := os.ReadFile(path)
-		if err != nil || string(raw) != text {
-			t.Fatalf("移动覆盖了已有文件: %s %q %v", path, raw, err)
-		}
+		require.False(t, err != nil || string(raw) != text, "移动覆盖了已有文件: %s %q %v", path, raw, err)
 	}
 }
 
 func TestUndoDelete_RejectsModifiedBackup(t *testing.T) {
 	service, item := fileSession(t, "pi")
 	preview, err := service.PreviewDelete(context.Background(), item.Key)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	result, err := service.Delete(context.Background(), item.Key, preview.Token)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	path := service.undo[result.Undo].Paths[0].To
-	if err := os.WriteFile(path, []byte("externally modified backup"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, os.WriteFile(path, []byte("externally modified backup"), 0600))
 	if _, err := service.UndoDelete(context.Background(), result.Undo); err == nil || !strings.Contains(err.Error(), "备份文件已被外部修改") {
 		t.Fatalf("不应恢复被外部修改的备份: %v", err)
 	}
@@ -188,18 +148,12 @@ func TestUndoDelete_RejectsModifiedBackup(t *testing.T) {
 func TestDelete_CodexCompressedSiblingsMoveTogether(t *testing.T) {
 	service, item := fileSession(t, "codex")
 	for _, suffix := range []string{".zst", ".zstd"} {
-		if err := os.WriteFile(item.Source+suffix, []byte("compressed copy"), 0600); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, os.WriteFile(item.Source+suffix, []byte("compressed copy"), 0600))
 	}
 	preview, err := service.PreviewDelete(context.Background(), item.Key)
-	if err != nil || len(preview.Targets) != 3 {
-		t.Fatalf("未包含全部同名副本: %+v %v", preview, err)
-	}
+	require.False(t, err != nil || len(preview.Targets) != 3, "未包含全部同名副本: %+v %v", preview, err)
 	result, err := service.Delete(context.Background(), item.Key, preview.Token)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	for _, suffix := range []string{"", ".zst", ".zstd"} {
 		if _, err := os.Stat(item.Source + suffix); !os.IsNotExist(err) {
 			t.Fatalf("原位置仍有副本: %s %v", suffix, err)
@@ -214,24 +168,16 @@ func TestDelete_DSHMovesAllGenerationsAndAttachments(t *testing.T) {
 	service := New()
 	root := t.TempDir()
 	dir := filepath.Join(root, "project", "session-id")
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, os.MkdirAll(dir, 0700))
 	for _, name := range []string{"session.v0.jsonl", "session.v1.jsonl", "attachment.png"} {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(name), 0600); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(name), 0600))
 	}
 	item := Session{Key: "key", ID: "session-id", Agent: "dsh", Source: filepath.Join(dir, "session.v1.jsonl"), root: root}
 	service.sessions[item.Key] = item
 	preview, err := service.PreviewDelete(context.Background(), item.Key)
-	if err != nil || len(preview.Targets) != 1 || preview.Targets[0] != dir {
-		t.Fatalf("未限定完整的单会话目录: %+v %v", preview, err)
-	}
+	require.False(t, err != nil || len(preview.Targets) != 1 || preview.Targets[0] != dir, "未限定完整的单会话目录: %+v %v", preview, err)
 	result, err := service.Delete(context.Background(), item.Key, preview.Token)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	if _, err := os.Stat(dir); !os.IsNotExist(err) {
 		t.Fatalf("目录未移走: %v", err)
 	}
@@ -255,9 +201,7 @@ func TestDeleteOpenCode_RejectsChildSessionsTriggersAndUnbackedDependencies(t *t
 			root := t.TempDir()
 			path := filepath.Join(root, "opencode.db")
 			db, err := sql.Open("sqlite", path)
-			if err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, err)
 			defer db.Close()
 			for _, statement := range []string{
 				`CREATE TABLE session (id TEXT PRIMARY KEY, parent_id TEXT)`,

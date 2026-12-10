@@ -96,19 +96,10 @@ type remoteSkillPreview struct {
 }
 
 type remoteSkillPackage struct {
-	Origin          skills.RemoteSource
-	Modes           map[string]fs.FileMode
-	ID              string
-	Name            string
-	Description     string
-	Source          string
-	RepositoryURL   string
-	SkillURL        string
-	Commit          string
-	License         string
-	Files           map[string][]byte
-	FileInfo        []remoteSkillFileInfo
-	ContainsScripts bool
+	remoteSkillPreview
+	Origin skills.RemoteSource
+	Modes  map[string]fs.FileMode
+	Files  map[string][]byte
 }
 
 type githubRepositoryResponse struct {
@@ -174,18 +165,7 @@ func (s *SkillsAPI) InspectRemote(ctx context.Context, req RemoteSkillRequest) (
 	if err != nil {
 		return nil, operationFailure("remote", fmt.Sprintf("读取远程 Skill 失败: %v", err), "")
 	}
-	return remoteSkillPreview{
-		ID:              pkg.ID,
-		Name:            pkg.Name,
-		Description:     pkg.Description,
-		Source:          pkg.Source,
-		RepositoryURL:   pkg.RepositoryURL,
-		SkillURL:        pkg.SkillURL,
-		Commit:          pkg.Commit,
-		License:         pkg.License,
-		Files:           pkg.FileInfo,
-		ContainsScripts: pkg.ContainsScripts,
-	}, nil
+	return pkg.remoteSkillPreview, nil
 }
 
 // InstallRemoteSkill 从 GitHub 暂存并校验远程 Skill，然后安装到用户可写的目标目录。
@@ -203,54 +183,34 @@ func (s *SkillsAPI) InstallRemote(req RemoteSkillInstallRequest) (any, error) {
 		return nil, operationFailure("conflict", "预览已过期或版本已变化，请重新预览后安装", "")
 	}
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	opts, err := s.locationOptions()
-	if err != nil {
-		return nil, operationFailure("internal", err.Error(), "")
-	}
-	locations, err := skills.BaseLocations(opts)
-	if err != nil {
-		return nil, operationFailure("internal", err.Error(), "")
-	}
-	locationByKey := make(map[string]skills.Location, len(locations))
-	for _, location := range locations {
-		locationByKey[location.Key] = location
-	}
-	targets := skills.EnsureProjectTarget(req.Targets)
-	targetLocations := make([]skills.Location, 0, len(targets))
-	for _, target := range targets {
-		location, exists := locationByKey[target]
-		if !exists {
-			return nil, operationFailure("invalid", fmt.Sprintf("未知安装目标: %s", target), "")
+	return s.withManagedLocations(func(opts skills.LocationOptions, locations map[string]skills.Location) (any, error) {
+		targetLocations, err := skillTargetLocations(locations, req.Targets, "")
+		if err != nil {
+			return nil, err
 		}
-		if location.ReadOnly {
-			return nil, operationFailure("invalid", fmt.Sprintf("安装目标 %s 为只读目录，请选择用户 Skill 目录", location.Agent), "")
+		if err := skills.InstallRemote(opts, targetLocations, pkg.Name, pkg.Files, pkg.Modes, pkg.Origin); err != nil {
+			return nil, clientFileError(err)
 		}
-		targetLocations = append(targetLocations, location)
-	}
-	if err := skills.InstallRemote(opts, targetLocations, pkg.Name, pkg.Files, pkg.Modes, pkg.Origin); err != nil {
-		return nil, clientFileError(err)
-	}
-	if group != "" {
-		// 安装时指定分组：保留已有备注，只写分组字段；失败不影响安装结果，但错误要暴露给前端。
-		metadata, metaErr := skills.ReadGlobalMetadata(opts.ProjectDir, pkg.Name)
-		if metaErr != nil {
-			return nil, clientFileError(fmt.Errorf("安装完成，但读取 Skill 元数据失败: %w", metaErr))
+		if group != "" {
+			// 安装时指定分组：保留已有备注，只写分组字段；失败不影响安装结果，但错误要暴露给前端。
+			metadata, metaErr := skills.ReadGlobalMetadata(opts.ProjectDir, pkg.Name)
+			if metaErr != nil {
+				return nil, clientFileError(fmt.Errorf("安装完成，但读取 Skill 元数据失败: %w", metaErr))
+			}
+			metadata.Group = group
+			metadata.UpdatedAt = time.Now().Format(time.RFC3339)
+			if err := skills.WriteGlobalMetadata(opts.ProjectDir, pkg.Name, metadata); err != nil {
+				return nil, clientFileError(fmt.Errorf("安装完成，但保存 Skill 分组失败: %w", err))
+			}
 		}
-		metadata.Group = group
-		metadata.UpdatedAt = time.Now().Format(time.RFC3339)
-		if err := skills.WriteGlobalMetadata(opts.ProjectDir, pkg.Name, metadata); err != nil {
-			return nil, clientFileError(fmt.Errorf("安装完成，但保存 Skill 分组失败: %w", err))
-		}
-	}
-	return map[string]any{
-		"success":       true,
-		"name":          pkg.Name,
-		"source":        pkg.Source,
-		"repositoryUrl": pkg.RepositoryURL,
-		"commit":        pkg.Commit,
-	}, nil
+		return map[string]any{
+			"success":       true,
+			"name":          pkg.Name,
+			"source":        pkg.Source,
+			"repositoryUrl": pkg.RepositoryURL,
+			"commit":        pkg.Commit,
+		}, nil
+	})
 }
 
 func remoteSkillLinks(id, source string) (string, string) {
@@ -393,19 +353,14 @@ func loadRemoteSkillAt(ctx context.Context, owner, repository, commit, skillFile
 	}
 	sort.Slice(fileInfo, func(i, j int) bool { return fileInfo[i].Path < fileInfo[j].Path })
 	return &remoteSkillPackage{
-		Origin:          skills.RemoteSource{Repository: owner + "/" + repository, Path: skillFile, Commit: commit, Files: versions},
-		Modes:           modes,
-		ID:              id,
-		Name:            name,
-		Description:     description,
-		Source:          owner + "/" + repository,
-		RepositoryURL:   repositoryURL,
-		SkillURL:        skillURL,
-		Commit:          commit,
-		License:         license,
-		Files:           files,
-		FileInfo:        fileInfo,
-		ContainsScripts: containsScripts,
+		Origin: skills.RemoteSource{Repository: owner + "/" + repository, Path: skillFile, Commit: commit, Files: versions},
+		Modes:  modes,
+		Files:  files,
+		remoteSkillPreview: remoteSkillPreview{
+			ID: id, Name: name, Description: description, Source: owner + "/" + repository,
+			RepositoryURL: repositoryURL, SkillURL: skillURL, Commit: commit, License: license,
+			Files: fileInfo, ContainsScripts: containsScripts,
+		},
 	}, nil
 }
 

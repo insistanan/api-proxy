@@ -18,7 +18,7 @@
           clearable
           class="pool-search-input"
         />
-        <UiToggleGroup v-model="statusFilter" mandatory density="compact" aria-label="渠道状态筛选" class="pool-status-filter">
+        <UiToggleGroup v-model="statusFilter" aria-label="渠道状态筛选" class="pool-status-filter">
           <UiButton value="all" size="x-small">全部</UiButton>
           <UiButton value="active" size="x-small">活跃</UiButton>
           <UiButton value="suspended" size="x-small">熔断</UiButton>
@@ -217,21 +217,18 @@
     </div>
   </section>
 
-  <AppDialog v-model="poolDialog" :title="editingPool ? '编辑分组' : '新建分组'" size="sm">
-    <UiInput v-model="poolName" label="名称" variant="outlined" density="compact" autofocus />
+  <AppDialog
+v-model="poolDialog" :title="editingPool ? '编辑分组' : '新建分组'" size="sm"
+    :confirm="{ text: '保存', loading: saving, disabled: !poolName.trim() || !normalizedPoolMatcher }" @confirm="savePool"
+  >
+    <UiInput v-model="poolName" label="名称" density="compact" autofocus />
     <UiSelect
 v-model="poolMatcher" searchable
       creatable
       label="模型名称包含"
       :items="matcherOptions"
-      variant="outlined"
-      density="compact"
       @keyup.enter="savePool"
     />
-    <template #actions>
-      <UiButton variant="text" @click="poolDialog = false">取消</UiButton>
-      <UiButton color="primary" :loading="saving" :disabled="!poolName.trim() || !normalizedPoolMatcher" @click="savePool">保存</UiButton>
-    </template>
   </AppDialog>
 
   <ConfirmDialog
@@ -245,6 +242,8 @@ v-model="poolMatcher" searchable
 </template>
 
 <script setup lang="ts">
+import { runWithBusy } from '@/shared/composables/runWithBusy'
+
 import UiButton from '@/shared/ui/button/Button.vue'
 import UiToggleGroup from '@/shared/ui/button/ToggleGroup.vue'
 import UiBadge from '@/shared/ui/feedback/Badge.vue'
@@ -254,6 +253,7 @@ import UiIcon from '@/shared/ui/icon/Icon.vue'
 import UiSelect from '@/shared/ui/select/Select.vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import draggable from 'vuedraggable'
+import { useLatestLoad } from '@/shared/composables/useLatestLoad'
 import { ApiError } from '@/shared/services/http'
 import type { Channel, ChannelPool, ChannelDeletionImpact, VisionChannel } from '@/types'
 import { channelsApi } from '@/features/channels/services/channels'
@@ -331,23 +331,13 @@ let layoutSavePending = false
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error)
 const normalizedPoolMatcher = computed(() => String(poolMatcher.value ?? '').trim())
 
-let poolLoadRequest = 0
+const poolReads = useLatestLoad(loading)
 let poolLoad: Promise<void> | undefined
-const loadPools = () => {
-  const request = ++poolLoadRequest
-  const protocol = props.channelType
-  loading.value = true
-  poolLoad = (async () => {
-    try {
-      await channelStore.refreshChannelPools(protocol)
-    } catch (error) {
-      if (request === poolLoadRequest) emit('error', `加载渠道分组失败：${errorMessage(error)}`)
-    } finally {
-      if (request === poolLoadRequest) loading.value = false
-    }
-  })()
-  return poolLoad
-}
+const loadPools = () => (poolLoad = poolReads.run(
+  () => channelStore.refreshChannelPools(props.channelType),
+  () => undefined,
+  error => emit('error', `加载渠道分组失败：${errorMessage(error)}`)
+))
 
 async function revealChannel(channel: Channel) {
   await poolLoad
@@ -372,7 +362,6 @@ onMounted(() => {
   window.addEventListener('keydown', focusSearchOnSlash)
 })
 onBeforeUnmount(() => {
-  poolLoadRequest++
   if (layoutSaveTimer) clearTimeout(layoutSaveTimer)
   window.removeEventListener('keydown', focusSearchOnSlash)
 })
@@ -566,8 +555,7 @@ const savePool = async () => {
   const name = poolName.value.trim()
   const modelMatcher = normalizedPoolMatcher.value
   if (!name || !modelMatcher) return
-  saving.value = true
-  try {
+  return runWithBusy(saving, async () => {
     if (editingPool.value) {
       await channelsApi.updateChannelPool(props.channelType, editingPool.value.id, { name, modelMatcher })
       emit('success', '分组配置已更新')
@@ -577,7 +565,7 @@ const savePool = async () => {
     }
     poolDialog.value = false
     await loadPools()
-  } catch (error) {
+  }, async (error) => {
     if (error instanceof ApiError && error.committed) {
       poolDialog.value = false
       emit('error', `${errorMessage(error)}（分组已写入，请刷新核对，请勿重复创建）`)
@@ -585,39 +573,34 @@ const savePool = async () => {
       return
     }
     emit('error', `保存分组失败：${errorMessage(error)}`)
-  } finally {
-    saving.value = false
-  }
+  })
 }
 
 const openDeletePoolDialog = async (pool: ChannelPool) => {
   if (preparingDelete.value || saving.value || deletePoolDialog.value) return
   const kind = props.channelType
-  preparingDelete.value = true
-  try {
+  return runWithBusy(preparingDelete, async () => {
     const impact = await channelsApi.getChannelPoolDeletionImpact(kind, pool.id)
     if (kind !== props.channelType) return
     deletingPool.value = pool
     deletingPoolKind.value = kind
     deletingPoolImpact.value = impact
     deletePoolDialog.value = true
-  } catch (error) {
+  }, (error) => {
     emit('error', `读取分组删除影响失败：${errorMessage(error)}`)
-  } finally {
-    preparingDelete.value = false
-  }
+  })
 }
 
 const deletePool = async () => {
-  if (!deletingPool.value || saving.value) return
-  saving.value = true
-  try {
-    await channelsApi.deleteChannelPool(deletingPoolKind.value, deletingPool.value.id)
+  const pool = deletingPool.value
+  if (!pool || saving.value) return
+  return runWithBusy(saving, async () => {
+    await channelsApi.deleteChannelPool(deletingPoolKind.value, pool.id)
     deletePoolDialog.value = false
     emit('success', '分组及其渠道已删除')
     emit('refresh')
     await loadPools()
-  } catch (error) {
+  }, async (error) => {
     if (error instanceof ApiError && error.committed) {
       deletePoolDialog.value = false
       emit('refresh')
@@ -626,9 +609,7 @@ const deletePool = async () => {
       return
     }
     emit('error', `删除分组失败：${errorMessage(error)}`)
-  } finally {
-    saving.value = false
-  }
+  })
 }
 </script>
 

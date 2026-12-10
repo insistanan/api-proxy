@@ -24,7 +24,7 @@ func TestGeminiPDFAndAudioHistoryMedia(t *testing.T) {
 	ogg := `{"inlineData":{"mimeType":"audio/ogg","data":"T2dn"}}`
 
 	chat := func(part string) (string, error) {
-		out, err := GeminiToOpenAIRequest(geminiMediaRequest(t, part), "m")
+		out, err := ConvertGeminiRequestToUpstream(geminiMediaRequest(t, part), "m", "openai", nil)
 		if err != nil {
 			return "", err
 		}
@@ -32,7 +32,7 @@ func TestGeminiPDFAndAudioHistoryMedia(t *testing.T) {
 		return string(raw), err
 	}
 	claude := func(part string) (string, error) {
-		out, err := GeminiToClaudeRequest(geminiMediaRequest(t, part), "m")
+		out, err := ConvertGeminiRequestToUpstream(geminiMediaRequest(t, part), "m", "claude", nil)
 		if err != nil {
 			return "", err
 		}
@@ -40,7 +40,7 @@ func TestGeminiPDFAndAudioHistoryMedia(t *testing.T) {
 		return string(raw), err
 	}
 	responses := func(part string) (string, error) {
-		out, err := GeminiToResponsesRequest(geminiMediaRequest(t, part), "m")
+		out, err := ConvertGeminiRequestToUpstream(geminiMediaRequest(t, part), "m", "responses", nil)
 		if err != nil {
 			return "", err
 		}

@@ -1,5 +1,5 @@
 // 智能体配置 API：复用统一 HTTP 基础层，保留端点与返回契约。
-import { apiRequest } from '@/shared/services/http'
+import { apiRequest, apiEndpoint, apiJSON, apiJSONEndpoint } from '@/shared/services/http'
 import { filterProxyModelsByKind } from '@/features/clients/utils/proxyModelImport'
 import type {
   AgentPromptAgent,
@@ -27,59 +27,25 @@ import type {
 } from '@/types'
 
 export const clientConfigApi = {
-  async getAntigravitySettings(): Promise<AntigravitySettings> {
-    return apiRequest('/settings/antigravity')
-  },
+  getAntigravitySettings: apiEndpoint<AntigravitySettings>('/settings/antigravity'),
 
-  async saveAntigravitySettings(settings: Pick<AntigravitySettings, 'revision' | 'settings'>): Promise<{ success: boolean; path: string }> {
-    return apiRequest('/settings/antigravity', { method: 'PUT', body: JSON.stringify(settings) })
-  },
+  saveAntigravitySettings: apiJSONEndpoint<Pick<AntigravitySettings, 'revision' | 'settings'>, { success: boolean; path: string; }>('/settings/antigravity', 'PUT'),
   // ============== OpenCode 配置 API ==============
-  async getOpenCodeConfig(): Promise<OpenCodeConfig> {
-    return apiRequest('/settings/opencode')
-  },
+  getOpenCodeConfig: apiEndpoint<OpenCodeConfig>('/settings/opencode'),
 
-  async saveOpenCodeConfig(config: { providers: SaveOpenCodeProvider[]; revision: string }): Promise<{ success: boolean; path: string; revision: string }> {
-    return apiRequest('/settings/opencode', {
-      method: 'PUT',
-      body: JSON.stringify(config)
-    })
-  },
+  saveOpenCodeConfig: apiJSONEndpoint<{ providers: SaveOpenCodeProvider[]; revision: string; }, { success: boolean; path: string; revision: string; }>('/settings/opencode', 'PUT'),
 
   // ============== Claude Code 配置 API ==============
-  async getClaudeCodeSettings(): Promise<ClaudeCodeSettings> {
-    return apiRequest('/settings/claude-code')
-  },
+  getClaudeCodeSettings: apiEndpoint<ClaudeCodeSettings>('/settings/claude-code'),
 
-  async saveClaudeCodeSettings(settings: SaveClaudeCodeSettings): Promise<{ success: boolean; path: string }> {
-    return apiRequest('/settings/claude-code', {
-      method: 'PUT',
-      body: JSON.stringify(settings)
-    })
-  },
+  saveClaudeCodeSettings: apiJSONEndpoint<SaveClaudeCodeSettings, { success: boolean; path: string; }>('/settings/claude-code', 'PUT'),
 
   // ============== GPT / Codex 配置 API ==============
-  async getCodexSettings(): Promise<CodexSettings> {
-    return apiRequest('/settings/codex')
-  },
+  getCodexSettings: apiEndpoint<CodexSettings>('/settings/codex'),
 
-  async saveCodexSettings(
-    settings: SaveCodexSettings
-  ): Promise<{ success: boolean; configPath: string; authPath: string }> {
-    return apiRequest('/settings/codex', {
-      method: 'PUT',
-      body: JSON.stringify(settings)
-    })
-  },
+  saveCodexSettings: apiJSONEndpoint<SaveCodexSettings, { success: boolean; configPath: string; authPath: string; }>('/settings/codex', 'PUT'),
 
-  async saveCodexModelCatalog(
-    payload: SaveCodexModelCatalog
-  ): Promise<{ success: boolean; modelsPath: string; configPath: string }> {
-    return apiRequest('/settings/codex/model-catalog', {
-      method: 'PUT',
-      body: JSON.stringify(payload)
-    })
-  },
+  saveCodexModelCatalog: apiJSONEndpoint<SaveCodexModelCatalog, { success: boolean; modelsPath: string; configPath: string; }>('/settings/codex/model-catalog', 'PUT'),
 
   // ============== 本代理模型列表（客户端配置页用） ==============
 
@@ -104,16 +70,9 @@ export const clientConfigApi = {
   },
 
   // ============== DSH 配置 API ==============
-  async getDSHSettings(): Promise<DSHSettings> {
-    return apiRequest('/settings/dsh')
-  },
+  getDSHSettings: apiEndpoint<DSHSettings>('/settings/dsh'),
 
-  async saveDSHSettings(settings: SaveDSHSettings): Promise<{ success: boolean; path: string; credentialsPath: string }> {
-    return apiRequest('/settings/dsh', {
-      method: 'PUT',
-      body: JSON.stringify(settings)
-    })
-  },
+  saveDSHSettings: apiJSONEndpoint<SaveDSHSettings, { success: boolean; path: string; credentialsPath: string; }>('/settings/dsh', 'PUT'),
 
   // ============== 智能体全局提示词 API（客户端配置页"全局提示词"卡片） ==============
 
@@ -124,88 +83,46 @@ export const clientConfigApi = {
 
   /** 整体替换指定智能体的全局提示词文件；后端会先备份原文件再原子写入 */
   async saveAgentPrompt(agent: AgentPromptAgent, content: string, revision: string): Promise<{ success: boolean; path: string; sizeBytes: number }> {
-    return apiRequest(`/settings/agent-prompt/${encodeURIComponent(agent)}`, {
-      method: 'PUT',
-      body: JSON.stringify({ content, revision })
-    })
+    return apiJSON(`/settings/agent-prompt/${encodeURIComponent(agent)}`, 'PUT', { content, revision })
   },
 
   // ============== pi-agent 配置管理 API ==============
-  async getPiAgentStatus(): Promise<PiAgentStatus> {
-    return apiRequest('/settings/pi-agent')
-  },
+  getPiAgentStatus: apiEndpoint<PiAgentStatus>('/settings/pi-agent'),
 
-  async getPiAgentProviders(): Promise<PiAgentProvidersResponse> {
-    return apiRequest('/settings/pi-agent/providers')
-  },
+  getPiAgentProviders: apiEndpoint<PiAgentProvidersResponse>('/settings/pi-agent/providers'),
 
-  async createPiAgentProvider(payload: Record<string, unknown>): Promise<{ success: boolean; revision: string }> {
-    return apiRequest('/settings/pi-agent/providers', {
-      method: 'POST',
-      body: JSON.stringify(payload)
-    })
-  },
+  createPiAgentProvider: apiJSONEndpoint<Record<string, unknown>, { success: boolean; revision: string; }>('/settings/pi-agent/providers', 'POST'),
 
   async updatePiAgentProvider(
     id: string,
     payload: Record<string, unknown>
   ): Promise<{ success: boolean; revision: string }> {
-    return apiRequest(`/settings/pi-agent/providers/${encodeURIComponent(id)}`, {
-      method: 'PUT',
-      body: JSON.stringify(payload)
-    })
+    return apiJSON(`/settings/pi-agent/providers/${encodeURIComponent(id)}`, 'PUT', payload)
   },
 
   async deletePiAgentProvider(id: string, revision: string): Promise<{ success: boolean; revision: string }> {
-    return apiRequest(`/settings/pi-agent/providers/${encodeURIComponent(id)}`, {
-      method: 'DELETE',
-      body: JSON.stringify({ revision })
-    })
+    return apiJSON(`/settings/pi-agent/providers/${encodeURIComponent(id)}`, 'DELETE', { revision })
   },
 
-  async validatePiAgentProvider(payload: {
-    id: string
-    provider: Partial<PiAgentProvider>
-  }): Promise<{ valid: boolean; errors: string[] }> {
-    return apiRequest('/settings/pi-agent/validate', {
-      method: 'POST',
-      body: JSON.stringify(payload)
-    })
-  },
+  validatePiAgentProvider: apiJSONEndpoint<{ id: string; provider: Partial<PiAgentProvider>; }, { valid: boolean; errors: string[]; }>('/settings/pi-agent/validate', 'POST'),
 
   async testPiAgentProvider(
     id: string,
     payload: { baseUrl?: string; apiKey?: string; api?: string }
   ): Promise<PiAgentProbeResult> {
-    return apiRequest(`/settings/pi-agent/providers/${encodeURIComponent(id)}/test`, {
-      method: 'POST',
-      body: JSON.stringify(payload)
-    })
+    return apiJSON(`/settings/pi-agent/providers/${encodeURIComponent(id)}/test`, 'POST', payload)
   },
 
   async discoverPiAgentModels(
     id: string,
     payload: { baseUrl?: string; apiKey?: string; api?: string }
   ): Promise<PiAgentDiscoverResult> {
-    return apiRequest(`/settings/pi-agent/providers/${encodeURIComponent(id)}/discover-models`, {
-      method: 'POST',
-      body: JSON.stringify(payload)
-    })
+    return apiJSON(`/settings/pi-agent/providers/${encodeURIComponent(id)}/discover-models`, 'POST', payload)
   },
 
-  async getPiAgentModelSettings(): Promise<PiAgentModelSettingsResponse> {
-    return apiRequest('/settings/pi-agent/model-settings')
-  },
+  getPiAgentModelSettings: apiEndpoint<PiAgentModelSettingsResponse>('/settings/pi-agent/model-settings'),
 
-  async updatePiAgentModelSettings(payload: {
-    revision: string
-    settings: Partial<PiAgentModelSettings>
-  }): Promise<{ success: boolean; revision: string }> {
-    return apiRequest('/settings/pi-agent/model-settings', {
-      method: 'PATCH',
-      body: JSON.stringify(payload)
-    })
-  },
+  updatePiAgentModelSettings: apiJSONEndpoint<{ revision: string; settings: Partial<PiAgentModelSettings>; }, { success: boolean; revision: string; }>('/settings/pi-agent/model-settings', 'PATCH'),
 }
 
 export async function fetchProxyModelIds(kind: ApiTab): Promise<string[]> {

@@ -10,6 +10,7 @@ import type { ToastType } from '@/shared/composables/useToast'
 import { useAuthStore } from '@/shared/stores/auth'
 
 type ToastFn = (message: string, type: ToastType) => void
+type ChannelSaveResult = { message: string; quickAddMessage?: string; warning?: string }
 
 export function useChannelActions(notify: ToastFn) {
   const channelStore = useChannelStore()
@@ -55,40 +56,50 @@ export function useChannelActions(notify: ToastFn) {
     }
   }
 
+  async function mutate(
+    state: 'isSavingChannel' | 'isDeletingChannel',
+    tab: ApiTab,
+    action: () => Promise<ChannelSaveResult>,
+    committedLabel: string,
+    onCommitted: () => void,
+    onAuthError?: (error: unknown) => void
+  ) {
+    if (channelStore.isSavingChannel || channelStore.isDeletingChannel) return
+    const generation = authStore.generation
+    channelStore[state] = true
+    try {
+      try {
+        const result = await action()
+        if (generation !== authStore.generation) return
+        notify(result.message, 'success')
+        if (result.quickAddMessage) notify(result.quickAddMessage, 'info')
+        if (result.warning) notify(result.warning, 'warning')
+      } catch (error) {
+        if (generation !== authStore.generation) return
+        if (!(error instanceof ApiError && error.committed)) {
+          reportError(error, onAuthError)
+          return
+        }
+        notify(`${error.message}（${committedLabel}已写入，请刷新查看实际状态，请勿重复提交）`, 'warning')
+      }
+      onCommitted()
+      await refreshAfterMutation(tab, onAuthError)
+    } finally {
+      if (generation === authStore.generation) channelStore[state] = false
+    }
+  }
+
   const saveChannel = async (
     channel: Omit<Channel, 'id' | 'index' | 'latency'>,
     options?: { isQuickAdd?: boolean },
     onAuthError?: (error: unknown) => void
   ): Promise<void> => {
-    if (channelStore.isSavingChannel || channelStore.isDeletingChannel) return
     const tab = dialogStore.channelType
     const editingIndex = dialogStore.editingChannel?.index ?? null
-    const generation = authStore.generation
-    channelStore.isSavingChannel = true
-    try {
-      const result = await channelStore.saveChannel(channel, editingIndex, { ...options, expectedChannelId: dialogStore.editingChannel?.id }, tab)
-      if (generation !== authStore.generation) return
-      notify(result.message, 'success')
-      if (result.quickAddMessage) {
-        notify(result.quickAddMessage, 'info')
-      }
-      if (result.warning) notify(result.warning, 'warning')
-      dialogStore.closeAddChannelModal()
-      await refreshAfterMutation(tab, onAuthError)
-    } catch (error) {
-      // 配置已过提交点（文件已写入，收尾失败）：不得自动重试，
-      // 提示用户刷新查看实际状态。
-      if (generation !== authStore.generation) return
-      if (error instanceof ApiError && error.committed) {
-        notify(`${error.message}（变更已写入，请刷新查看实际状态，请勿重复提交）`, 'warning')
-        dialogStore.closeAddChannelModal()
-        await refreshAfterMutation(tab, onAuthError)
-        return
-      }
-      reportError(error, onAuthError)
-    } finally {
-      if (generation === authStore.generation) channelStore.isSavingChannel = false
-    }
+    const expectedChannelId = dialogStore.editingChannel?.id
+    return mutate('isSavingChannel', tab,
+      () => channelStore.saveChannel(channel, editingIndex, { ...options, expectedChannelId }, tab),
+      '变更', dialogStore.closeAddChannelModal, onAuthError)
   }
 
   const deleteChannel = async (
@@ -96,27 +107,8 @@ export function useChannelActions(notify: ToastFn) {
     expectedId: string,
     onAuthError?: (error: unknown) => void,
     tab: ApiTab = channelStore.activeTab
-  ): Promise<void> => {
-    if (channelStore.isSavingChannel || channelStore.isDeletingChannel) return
-    const generation = authStore.generation
-    channelStore.isDeletingChannel = true
-    try {
-      const result = await channelStore.deleteChannel(channelId, expectedId, tab)
-      if (generation !== authStore.generation) return
-      notify(result.message, 'success')
-      await refreshAfterMutation(tab, onAuthError)
-    } catch (error) {
-      if (generation !== authStore.generation) return
-      if (error instanceof ApiError && error.committed) {
-        notify(`${error.message}（删除已写入，请刷新查看实际状态，请勿重复提交）`, 'warning')
-        await refreshAfterMutation(tab, onAuthError)
-        return
-      }
-      reportError(error, onAuthError)
-    } finally {
-      if (generation === authStore.generation) channelStore.isDeletingChannel = false
-    }
-  }
+  ): Promise<void> => mutate('isDeletingChannel', tab,
+    () => channelStore.deleteChannel(channelId, expectedId, tab), '删除', () => {}, onAuthError)
 
   const pingChannel = async (channelId: number): Promise<void> => {
     try {

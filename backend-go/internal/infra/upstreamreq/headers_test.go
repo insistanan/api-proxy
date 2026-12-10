@@ -1,6 +1,8 @@
 package upstreamreq
 
 import (
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -12,9 +14,7 @@ func TestAnonymousAuthenticationRemovesInboundCredentials(t *testing.T) {
 		headers.Set(key, "private-client-key")
 		SetAuthenticationHeader(headers, "")
 		for _, name := range []string{"Authorization", "X-Api-Key", "X-Goog-Api-Key"} {
-			if headers.Get(name) != "" {
-				t.Fatalf("匿名请求仍包含认证头 %s", name)
-			}
+			require.False(t, headers.Get(name) != "", "匿名请求仍包含认证头 %s", name)
 		}
 	}
 }
@@ -121,9 +121,7 @@ func TestPrepareUpstreamHeaders(t *testing.T) {
 			// 验证头部是否存在
 			for header, shouldExist := range tt.shouldExist {
 				exists := result.Get(header) != ""
-				if exists != shouldExist {
-					t.Errorf("Header %s existence = %v, want %v", header, exists, shouldExist)
-				}
+				assert.False(t, exists != shouldExist, "Header %s existence = %v, want %v", header, exists, shouldExist)
 			}
 		})
 	}
@@ -221,9 +219,7 @@ func TestForwardResponseHeadersExSkipsUpstreamCORS(t *testing.T) {
 	ForwardResponseHeadersEx(upstream, recorder, true)
 
 	origin := recorder.Header().Values("Access-Control-Allow-Origin")
-	if len(origin) != 1 || origin[0] != "https://user.github.io" {
-		t.Fatalf("上游 CORS 来源不应叠加，得到 %#v", origin)
-	}
+	require.False(t, len(origin) != 1 || origin[0] != "https://user.github.io", "上游 CORS 来源不应叠加，得到 %#v", origin)
 	if got := recorder.Header().Get("Access-Control-Allow-Credentials"); got != "" {
 		t.Fatalf("不应转发上游 Allow-Credentials，得到 %q", got)
 	}

@@ -7,6 +7,3 @@
     </table>
   </div>
 </template>
-<script setup lang="ts">
-defineProps<{ density?: string; fixedHeader?: boolean }>()
-</script>

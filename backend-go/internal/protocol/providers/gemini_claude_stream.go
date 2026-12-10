@@ -37,12 +37,7 @@ func parseGeminiSSEDataLine(line string) (string, bool) {
 // geminiToClaudeStreamState 聚合一次 Gemini 上游流的全部转换状态。
 // 单 goroutine 顺序使用，不加锁。
 type geminiToClaudeStreamState struct {
-	// 块索引分配
-	nextBlockIndex int
-
-	// 文本块状态
-	textBlockStarted bool
-	textBlockIndex   int
+	blocks claudeStreamBlocks
 
 	// message_start 状态
 	messageStartEmitted bool
@@ -72,20 +67,7 @@ type geminiToClaudeStreamState struct {
 func newGeminiToClaudeStreamState() *geminiToClaudeStreamState {
 	return &geminiToClaudeStreamState{
 		seenStreamToolCalls: make(map[string]struct{}),
-		textBlockIndex:      -1,
 	}
-}
-
-func (s *geminiToClaudeStreamState) closeTextBlock() []string {
-	if !s.textBlockStarted {
-		return nil
-	}
-	stop := sse.Event{Name: "content_block_stop", Payload: sse.ClaudeContentBlockStop{
-		Type: "content_block_stop", Index: s.textBlockIndex,
-	}}.Encode()
-	s.textBlockStarted = false
-	s.textBlockIndex = -1
-	return []string{stop}
 }
 
 // captureUsage last-wins 覆盖，不能改成"首个非空生效"：thinking 模型的早期
@@ -149,11 +131,7 @@ func (s *geminiToClaudeStreamState) buildMessageDeltaUsage() map[string]interfac
 
 // emitMessageDelta 定稿事件（stop_reason + usage），只发一次。
 func (s *geminiToClaudeStreamState) emitMessageDelta(stopReason string) string {
-	return sse.Event{Name: "message_delta", Payload: sse.ClaudeMessageDelta{
-		Type:  "message_delta",
-		Delta: sse.ClaudeStopDelta{StopReason: stopReason},
-		Usage: s.buildMessageDeltaUsage(),
-	}}.Encode()
+	return sse.ClaudeFinish(stopReason, s.buildMessageDeltaUsage())
 }
 
 // ProcessChunk 处理一个上游 SSE data JSON，返回要发给客户端的 Claude SSE 事件。
@@ -227,7 +205,7 @@ func (s *geminiToClaudeStreamState) ProcessChunk(jsonStr string) []string {
 			s.streamError = err
 			return nil
 		}
-		out = append(out, s.closeTextBlock()...)
+		out = s.blocks.text.stop(out)
 		s.pendingStopReason = stopReason
 	}
 
@@ -275,37 +253,16 @@ func (s *geminiToClaudeStreamState) startMessage(chunk map[string]interface{}) s
 		s.streamModel = m
 	}
 	s.messageStartEmitted = true
-	return sse.Event{Name: "message_start", Payload: sse.ClaudeMessageStart{
-		Type: "message_start",
-		Message: sse.ClaudeMessage{
-			ID:      fmt.Sprintf("msg_%s", uuid.New().String()),
-			Type:    "message",
-			Role:    "assistant",
-			Content: []interface{}{},
-			Model:   s.streamModel,
-			Usage:   map[string]interface{}{"input_tokens": 0, "output_tokens": 1},
-		},
-	}}.Encode()
+	return sse.ClaudeStart(fmt.Sprintf("msg_%s", uuid.New().String()), s.streamModel, map[string]interface{}{"input_tokens": 0, "output_tokens": 1})
 }
 
 func (s *geminiToClaudeStreamState) processTextPart(out []string, part map[string]interface{}, text string) []string {
-	if !s.textBlockStarted {
-		s.textBlockIndex = s.nextBlockIndex
-		s.nextBlockIndex++
-		out = append(out, sse.Event{Name: "content_block_start", Payload: sse.ClaudeContentBlockStart{
-			Type: "content_block_start", Index: s.textBlockIndex,
-			ContentBlock: sse.ClaudeTextBlock{Type: "text"},
-		}}.Encode())
-		s.textBlockStarted = true
-	}
+	out = s.blocks.text.start(out, &s.blocks, sse.ClaudeTextStart)
 	if text != "" {
 		s.assistantText.WriteString(text)
 		s.shadowParts = append(s.shadowParts, cloneMapStringInterface(part))
 	}
-	return append(out, sse.Event{Name: "content_block_delta", Payload: sse.ClaudeContentBlockDelta{
-		Type: "content_block_delta", Index: s.textBlockIndex,
-		Delta: sse.ClaudeTextDelta{Type: "text_delta", Text: text},
-	}}.Encode())
+	return append(out, sse.ClaudeText(s.blocks.text.index, text))
 }
 
 func (s *geminiToClaudeStreamState) processFunctionCallPart(out []string, part, fc map[string]interface{}) []string {
@@ -321,10 +278,9 @@ func (s *geminiToClaudeStreamState) processFunctionCallPart(out []string, part, 
 	if streamToolCallKey != "" {
 		s.seenStreamToolCalls[streamToolCallKey] = struct{}{}
 	}
-	out = append(out, s.closeTextBlock()...)
+	out = s.blocks.text.stop(out)
 
-	toolUseBlockIndex := s.nextBlockIndex
-	s.nextBlockIndex++
+	toolUseBlockIndex := s.blocks.takeIndex()
 	id, _ := fc["id"].(string)
 	if id == "" {
 		id = synthesizeGeminiToolCallID()
@@ -358,7 +314,7 @@ func (s *geminiToClaudeStreamState) Finish() []string {
 	}
 	s.messageStopped = true
 	// 确保流结束时关闭任何未关闭的文本块
-	out := s.closeTextBlock()
+	out := s.blocks.text.stop(nil)
 	out = append(out, s.emitMessageDelta(s.pendingStopReason))
 
 	// usage 失配留痕：两种情况都会让客户端与指标看到 0，必须能从日志查出来，
@@ -368,6 +324,6 @@ func (s *geminiToClaudeStreamState) Finish() []string {
 		log.Printf("[Gemini-Stream-Token] 警告: 上游整条流未提供 usageMetadata, usage 记为 0")
 	}
 
-	out = append(out, sse.Event{Name: "message_stop", Payload: sse.ClaudeMessageStop{Type: "message_stop"}}.Encode())
+	out = append(out, sse.ClaudeStop())
 	return out
 }

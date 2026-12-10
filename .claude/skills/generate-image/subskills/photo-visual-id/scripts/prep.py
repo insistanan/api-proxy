@@ -19,10 +19,11 @@ import sys
 from pathlib import Path
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageOps
+from PIL import Image, ImageOps
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from pv_fonts import font  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
+from board_previews import make_grid, make_palette_strip as draw_palette_strip  # noqa: E402
 
 for _s in (sys.stdout, sys.stderr):
     try:
@@ -65,48 +66,6 @@ def load_source(path):
         rgba = img.convert("RGBA")
         img = Image.alpha_composite(Image.new("RGBA", rgba.size, (255, 255, 255, 255)), rgba)
     return img.convert("RGB"), (info or None)
-
-
-def make_grid(img, out_path):
-    """生成坐标网格图：每 10% 一条带标签的网格线，50% 线用强调色，每 5% 一个短刻度。"""
-    w, h = img.size
-    size = max(18, round(min(w, h) * 0.024))
-    face = font("sans", size, 500)
-    band = max(44, round(face.getlength("100")) + 28)  # 边带要放得下最宽的标签 "100"
-    W, H = w + 2 * band, h + 2 * band
-    canvas = Image.new("RGB", (W, H), (16, 20, 19))
-    canvas.paste(img, (band, band))
-    canvas = canvas.convert("RGBA")
-    overlay = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    d = ImageDraw.Draw(overlay)
-    lw = max(2, round(min(w, h) / 450))
-    for p in range(10, 100, 10):
-        x, y = band + round(w * p / 100), band + round(h * p / 100)
-        col = (255, 206, 96, 240) if p == 50 else (255, 255, 255, 175)
-        for a, b in (((x, band), (x, band + h)), ((band, y), (band + w, y))):
-            d.line([a, b], fill=(0, 0, 0, 120), width=lw + 2)
-            d.line([a, b], fill=col, width=lw)
-    for p in range(5, 100, 5):
-        if p % 10 == 0:
-            continue
-        x, y = band + round(w * p / 100), band + round(h * p / 100)
-        t = max(12, band // 3)
-        col = (255, 255, 255, 190)
-        d.line([(x, band), (x, band + t)], fill=col, width=lw)
-        d.line([(x, band + h - t), (x, band + h)], fill=col, width=lw)
-        d.line([(band, y), (band + t, y)], fill=col, width=lw)
-        d.line([(band + w - t, y), (band + w, y)], fill=col, width=lw)
-    canvas = Image.alpha_composite(canvas, overlay)
-    d = ImageDraw.Draw(canvas)
-    for p in range(0, 101, 10):
-        x, y = band + round(w * p / 100), band + round(h * p / 100)
-        label = str(p)
-        col = (255, 206, 96) if p == 50 else (255, 255, 255)
-        d.text((x, band // 2), label, font=face, fill=col, anchor="mm")
-        d.text((x, band + h + band // 2), label, font=face, fill=col, anchor="mm")
-        d.text((band - 8, y), label, font=face, fill=col, anchor="rm")
-        d.text((band + w + 8, y), label, font=face, fill=col, anchor="lm")
-    canvas.convert("RGB").save(out_path, quality=92)
 
 
 def _hex(rgb):
@@ -201,21 +160,8 @@ def make_palette_strip(palette, out_path):
     groups = [("主色聚类（按占比）", palette["dominant"])]
     if palette["accents"]:
         groups.append(("高饱和强调色聚类", palette["accents"]))
-    n = max(len(g) for _, g in groups)
-    cw, ch, pad = 190, 110, 16
-    W, H = pad + n * (cw + pad), pad + len(groups) * (ch + 96)
-    img = Image.new("RGB", (W, H), (18, 22, 21))
-    d = ImageDraw.Draw(img)
-    for gi, (title, colors) in enumerate(groups):
-        y0 = pad + gi * (ch + 96)
-        d.text((pad, y0), title, font=font("sans", 24, 500), fill=(201, 214, 205))
-        for i, c in enumerate(colors):
-            x = pad + i * (cw + pad)
-            y = y0 + 40
-            d.rectangle([x, y, x + cw, y + ch], fill=tuple(c["rgb"]), outline=(255, 255, 255), width=1)
-            d.text((x, y + ch + 10), c["hex"], font=font("mono", 24), fill=(255, 255, 255))
-            d.text((x, y + ch + 44), "%.1f%%" % c["share"], font=font("sans", 22), fill=(160, 172, 166))
-    img.save(out_path)
+    draw_palette_strip(groups, out_path, swatch=(190, 110), row_height=206,
+                       hex_label=(10, 24), share_label=(44, 22))
 
 
 def main():

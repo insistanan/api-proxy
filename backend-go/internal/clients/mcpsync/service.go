@@ -8,11 +8,8 @@ import (
 	"log"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
-	"strings"
 	"sync"
-	"time"
 
 	"insistanan/api-proxy/internal/clients/filetxn"
 )
@@ -50,209 +47,6 @@ type Service struct {
 // NewService 创建服务。adapters 决定分发目标与列表中可用的智能体。
 func NewService(store *Store, adapters ...Adapter) *Service {
 	return &Service{store: store, adapters: adapters}
-}
-
-// WithLock 在 MCP 服务互斥锁保护下执行目录迁移或 Git 操作，避免与并发 MCP 读写竞态。
-func (s *Service) WithLock(fn func() error) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return fn()
-}
-
-// MigrateLegacy 将旧路径（如 .config/mcp.json）中的统一 MCP 列表迁移到当前动态存储路径。
-// 若旧文件不存在或目标文件已存在，不覆盖目标文件；成功迁移后将旧文件重命名为 .migrated。
-func (s *Service) MigrateLegacy(legacyPath string) (bool, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	if strings.TrimSpace(legacyPath) == "" {
-		return false, nil
-	}
-	if _, err := os.Stat(legacyPath); errors.Is(err, fs.ErrNotExist) {
-		return false, nil
-	} else if err != nil {
-		return false, fmt.Errorf("检查旧 MCP 列表失败: %w", err)
-	}
-	targetPath, err := s.store.Path()
-	if err != nil {
-		return false, fmt.Errorf("解析目标 MCP 列表路径失败: %w", err)
-	}
-	if sameFilePath(legacyPath, targetPath) {
-		return false, nil
-	}
-	if _, err := os.Stat(targetPath); err == nil {
-		log.Printf("[MCP-Migrate] 目标路径 %s 已存在，跳过旧配置 %s 迁移", targetPath, legacyPath)
-		return false, nil
-	} else if !errors.Is(err, fs.ErrNotExist) {
-		return false, fmt.Errorf("检查目标 MCP 列表失败: %w", err)
-	}
-
-	raw, err := os.ReadFile(legacyPath)
-	if err != nil {
-		return false, fmt.Errorf("读取旧 MCP 列表失败: %w", err)
-	}
-	if len(bytes.TrimSpace(raw)) == 0 {
-		return false, nil
-	}
-	if _, err := decodeStoreFile(raw); err != nil {
-		return false, fmt.Errorf("校验旧 MCP 列表失败: %w", err)
-	}
-	if err := filetxn.Replace(targetPath, nil, raw, "", 0600); err != nil {
-		return false, fmt.Errorf("写入迁移后的 MCP 列表失败: %w", err)
-	}
-	migratedPath := legacyPath + ".migrated"
-	if _, err := os.Stat(migratedPath); err == nil {
-		migratedPath = legacyPath + "." + time.Now().Format("20060102-150405") + ".migrated"
-	}
-	if err := os.Rename(legacyPath, migratedPath); err != nil {
-		return true, &filetxn.CommitError{Files: []string{targetPath}, Err: fmt.Errorf("重命名旧 MCP 列表失败: %w", err)}
-	}
-	return true, nil
-}
-
-func sameFilePath(a, b string) bool {
-	ca, cb := filepath.Clean(a), filepath.Clean(b)
-	if absA, err := filepath.Abs(ca); err == nil {
-		ca = absA
-	}
-	if absB, err := filepath.Abs(cb); err == nil {
-		cb = absB
-	}
-	if runtime.GOOS == "windows" {
-		return strings.EqualFold(ca, cb)
-	}
-	return ca == cb
-}
-
-// SyncToAgents 根据当前存储的 mcp.json 将启用的 MCP 条目分发到各智能体配置文件。
-// 与 Save 不同，单个智能体不可用或写入失败只记录在该智能体的 AgentResult 中，不中断其他智能体。
-// 文件内容未变化时跳过写入，避免产生多余备份或无谓磁盘 IO。
-func (s *Service) SyncToAgents(expectedDirectory ...string) ([]AgentResult, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	path, err := s.store.Path()
-	if err != nil {
-		return nil, err
-	}
-	if len(expectedDirectory) > 0 && !sameFilePath(filepath.Dir(path), expectedDirectory[0]) {
-		return nil, fmt.Errorf("MCP 目录已切换，未同步其他仓库；请刷新后重试同步")
-	}
-	// 同一轮分发固定列表及托管状态路径，配置热更新不能把写入导向另一个目录。
-	store := NewStore(path)
-	raw, err := store.ReadRaw()
-	if err != nil {
-		return nil, err
-	}
-	if raw == nil {
-		return nil, nil
-	}
-	file, err := decodeStoreFile(raw)
-	if err != nil {
-		return nil, err
-	}
-
-	results := make([]AgentResult, 0, len(s.adapters))
-	for _, adapter := range s.adapters {
-		res := AgentResult{Key: adapter.Key(), Name: adapter.Name(), OK: true}
-		path, err := adapter.Path()
-		if err != nil {
-			res.OK = false
-			res.Error = err.Error()
-			res.Committed = filetxn.Committed(err)
-			results = append(results, res)
-			continue
-		}
-		res.Path = path
-		current, err := readOptional(path)
-		if err != nil {
-			res.OK = false
-			res.Error = fmt.Sprintf("读取配置失败: %v", err)
-			results = append(results, res)
-			continue
-		}
-		entries, err := adapter.Read(current)
-		if err != nil {
-			res.OK = false
-			res.Error = err.Error()
-			res.Committed = filetxn.Committed(err)
-			results = append(results, res)
-			continue
-		}
-
-		desired := DesiredFor(file.Servers, adapter.Key())
-		managed := managedEntries(file, adapter.Key(), desired)
-		if err := checkOwnership(file, adapter, path, current, managed, desired, nil); err != nil {
-			res.OK, res.Error = false, err.Error()
-			results = append(results, res)
-			continue
-		}
-		entryByName := make(map[string]DetectedServer, len(entries))
-		for _, entry := range entries {
-			entryByName[entry.Name] = entry
-		}
-		base := current
-		for _, saved := range file.Disabled {
-			if saved.Agent != adapter.Key() {
-				continue
-			}
-			if _, wanted := desired[saved.Name]; !wanted {
-				continue
-			}
-			if _, present := entryByName[saved.Name]; present {
-				continue
-			}
-			entry, err := decodeEntrySnapshot(adapter, saved)
-			if err != nil {
-				res.OK = false
-				res.Error = err.Error()
-				res.Committed = filetxn.Committed(err)
-				break
-			}
-			base, _, err = replaceEntry(adapter, base, saved.Name, entry)
-			if err != nil {
-				res.OK = false
-				res.Error = err.Error()
-				res.Committed = filetxn.Committed(err)
-				break
-			}
-		}
-		if !res.OK {
-			results = append(results, res)
-			continue
-		}
-
-		next, _, err := adapter.Render(base, desired, managed)
-		if err != nil {
-			res.OK = false
-			res.Error = err.Error()
-			res.Committed = filetxn.Committed(err)
-			results = append(results, res)
-			continue
-		}
-		if err := trackOwnership(&file, adapter, path, current, next, managed); err != nil {
-			return results, err
-		}
-		if _, err := store.writeFile(&file); err != nil {
-			return results, err
-		}
-		if !bytes.Equal(current, next) {
-			if err := writeAgentFile(path, current, next); err != nil {
-				log.Printf("[MCP-Sync] 自动同步写入 %s 配置失败: %v", adapter.Name(), err)
-				res.OK = false
-				res.Error = err.Error()
-				res.Committed = filetxn.Committed(err)
-			}
-		}
-		if res.OK {
-			confirmOwnership(&file, adapter.Key())
-			if _, err := store.writeFile(&file); err != nil {
-				return results, &filetxn.CommitError{Files: []string{path}, Err: err}
-			}
-		}
-		results = append(results, res)
-	}
-	return results, nil
 }
 
 // AgentStatus 描述智能体配置文件的当前状态，用于列表页展示。
@@ -351,23 +145,6 @@ func (s *Service) State() (State, error) {
 	return State{Revision: Revision(raw), Servers: servers, Agents: agents, Detected: detected}, nil
 }
 
-// Discover 只读取各客户端当前配置，不读取统一列表，也不返回连接配置或凭据。
-func Discover(adapters ...Adapter) ([]AgentStatus, []DetectedServer) {
-	agents := make([]AgentStatus, 0, len(adapters))
-	detected := make([]DetectedServer, 0)
-	for _, adapter := range adapters {
-		status, entries := discoverAgent(adapter)
-		status.Revision = ""
-		agents = append(agents, status)
-		for _, entry := range entries {
-			entry.Server = nil
-			entry.Warning = ""
-			detected = append(detected, entry)
-		}
-	}
-	return agents, detected
-}
-
 func discoverAgent(adapter Adapter) (AgentStatus, []DetectedServer) {
 	status := AgentStatus{Key: adapter.Key(), Name: adapter.Name()}
 	path, err := adapter.Path()
@@ -426,14 +203,7 @@ func (s *Service) Save(revision string, servers []Server, adoptions ...Adoption)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	raw, err := s.store.ReadRaw()
-	if err != nil {
-		return SaveResult{}, err
-	}
-	if revision != Revision(raw) {
-		return SaveResult{}, ErrRevisionConflict
-	}
-	file, err := decodeStoreFile(raw)
+	file, err := s.readRevision(revision)
 	if err != nil {
 		return SaveResult{}, err
 	}
@@ -443,7 +213,6 @@ func (s *Service) Save(revision string, servers []Server, adoptions ...Adoption)
 		path    string
 		current []byte
 		next    []byte
-		changed bool
 	}
 	plans := make([]plan, 0, len(s.adapters))
 	for _, adapter := range s.adapters {
@@ -456,17 +225,13 @@ func (s *Service) Save(revision string, servers []Server, adoptions ...Adoption)
 			return SaveResult{}, fmt.Errorf("%w: 读取 %s 配置失败: %w", ErrAgentPrepare, adapter.Name(), err)
 		}
 		desired := DesiredFor(servers, adapter.Key())
-		prior := make(map[string]Server)
 		base, adopted, err := prepareAdoptions(adapter, current, &file, adoptions, servers)
 		if err != nil {
 			return SaveResult{}, fmt.Errorf("处理 %s 编辑失败: %w", adapter.Name(), err)
 		}
-		for name, original := range adopted {
-			prior[name] = original
-		}
 		// 每个应用独立计算托管范围，不能删除从未在该应用中接管过的同名条目。
 		managed := managedEntries(file, adapter.Key(), desired)
-		for name := range prior {
+		for name := range adopted {
 			managed[name] = struct{}{}
 		}
 		for name := range desired {
@@ -479,32 +244,9 @@ func (s *Service) Save(revision string, servers []Server, adoptions ...Adoption)
 		if err := checkOwnership(file, adapter, path, current, managed, desired, adopted); err != nil {
 			return SaveResult{}, err
 		}
-		// 编辑列表后重新启用停用项时，同样恢复原应用附加设置。
-		for _, saved := range file.Disabled {
-			if saved.Agent != adapter.Key() {
-				continue
-			}
-			if _, wanted := desired[saved.Name]; !wanted {
-				continue
-			}
-			present := false
-			for _, entry := range entries {
-				if entry.Name == saved.Name {
-					present = true
-					break
-				}
-			}
-			if present {
-				continue
-			}
-			entry, err := decodeEntrySnapshot(adapter, saved)
-			if err != nil {
-				return SaveResult{}, fmt.Errorf("%w: %w", ErrAgentPrepare, err)
-			}
-			base, _, err = replaceEntry(adapter, base, saved.Name, entry)
-			if err != nil {
-				return SaveResult{}, fmt.Errorf("%w: %w", ErrAgentPrepare, err)
-			}
+		base, err = restoreDisabledEntries(adapter, base, file.Disabled, entries, desired)
+		if err != nil {
+			return SaveResult{}, fmt.Errorf("%w: %w", ErrAgentPrepare, err)
 		}
 		next, _, err := adapter.Render(base, desired, managed)
 		if err != nil {
@@ -513,7 +255,7 @@ func (s *Service) Save(revision string, servers []Server, adoptions ...Adoption)
 		if err := trackOwnership(&file, adapter, path, current, next, managed); err != nil {
 			return SaveResult{}, err
 		}
-		plans = append(plans, plan{adapter: adapter, path: path, current: current, next: next, changed: !bytes.Equal(current, next)})
+		plans = append(plans, plan{adapter: adapter, path: path, current: current, next: next})
 	}
 
 	file.Servers = servers
@@ -528,14 +270,7 @@ func (s *Service) Save(revision string, servers []Server, adoptions ...Adoption)
 	results := make([]AgentResult, 0, len(plans))
 	for _, p := range plans {
 		result := AgentResult{Key: p.adapter.Key(), Name: p.adapter.Name(), Path: p.path, OK: true}
-		if p.changed {
-			if err := writeAgentFile(p.path, p.current, p.next); err != nil {
-				log.Printf("[MCP-Sync] 写入 %s 配置失败: %v", p.adapter.Name(), err)
-				result.OK = false
-				result.Error = err.Error()
-				result.Committed = filetxn.Committed(err)
-			}
-		}
+		result = writeAgentResult(result, p.current, p.next, !bytes.Equal(p.current, p.next), "写入")
 		if result.OK {
 			confirmOwnership(&file, p.adapter.Key())
 		}
@@ -546,6 +281,59 @@ func (s *Service) Save(revision string, servers []Server, adoptions ...Adoption)
 		return SaveResult{Revision: Revision(newRaw), Agents: results}, &filetxn.CommitError{Files: []string{"MCP 列表与已成功分发的客户端文件"}, Err: err}
 	}
 	return SaveResult{Revision: Revision(newRaw), Agents: results}, nil
+}
+
+func (s *Service) readRevision(revision string) (storeFile, error) {
+	raw, err := s.store.ReadRaw()
+	if err != nil {
+		return storeFile{}, err
+	}
+	if Revision(raw) != revision {
+		return storeFile{}, ErrRevisionConflict
+	}
+	return decodeStoreFile(raw)
+}
+
+// Re-enable a saved entry with its original settings unless the app already has it.
+func restoreDisabledEntries(adapter Adapter, base []byte, saved []DisabledEntry, existing []DetectedServer, desired map[string]Server) ([]byte, error) {
+	for _, item := range saved {
+		if item.Agent != adapter.Key() {
+			continue
+		}
+		if _, wanted := desired[item.Name]; !wanted || slices.ContainsFunc(existing, func(entry DetectedServer) bool { return entry.Name == item.Name }) {
+			continue
+		}
+		codec, err := codecFor(adapter)
+		if err != nil {
+			return nil, err
+		}
+		entry, err := codec.Decode(item.Name, item.Config)
+		if err != nil {
+			return nil, err
+		}
+		base, _, err = codec.Replace(base, item.Name, entry)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return base, nil
+}
+
+func (r AgentResult) fail(err error) AgentResult {
+	r.OK, r.Error, r.Committed = false, err.Error(), filetxn.Committed(err)
+	return r
+}
+
+func writeAgentResult(result AgentResult, current, next []byte, changed bool, action string) AgentResult {
+	if changed {
+		if err := writeAgentFile(result.Path, current, next); err != nil {
+			if action != "" {
+				log.Printf("[MCP-Sync] %s %s 配置失败: %v", action, result.Name, err)
+			}
+			return result.fail(err)
+		}
+	}
+	return result
 }
 
 // readOptional 读取文件；不存在时返回 nil 而不是错误，便于适配器判断"从零创建"。

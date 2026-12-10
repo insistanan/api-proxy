@@ -73,9 +73,7 @@ func TestSelection_ExplicitTargetsShareCircuitAdmission(t *testing.T) {
 			registry := conversation.NewRegistry()
 			t.Cleanup(func() { registry.Stop() })
 			record, observeErr := registry.ObserveRequestWithError(context.Background(), conversation.Observation{APIKind: "messages", ConversationID: "fixed-admission"})
-			if observeErr != nil {
-				t.Fatal(observeErr)
-			}
+			require.NoError(t, observeErr)
 			_, err := registry.SetRouteOverride(context.Background(), record.ID, "messages", 0, "primary", "primary")
 			require.NoError(t, err)
 			sch.SetConversationRegistry(registry)

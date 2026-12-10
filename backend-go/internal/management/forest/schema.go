@@ -151,18 +151,15 @@ func openDatabase(ctx context.Context, path string, usage UsageSource) (*sql.DB,
 }
 
 func upgradeForest(ctx context.Context, db *sql.DB) error {
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer sqlitedb.Rollback(tx, "Forest")
-	if _, err := tx.ExecContext(ctx, schema); err != nil {
-		return err
-	}
-	if err := migrateLayout(ctx, tx); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return sqlitedb.WithWriteTx(ctx, db, "Forest", func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, schema); err != nil {
+			return err
+		}
+		if err := migrateLayout(ctx, tx); err != nil {
+			return err
+		}
+		return nil
+	})
 }
 
 func bumpRevision(ctx context.Context, tx *sql.Tx) error {

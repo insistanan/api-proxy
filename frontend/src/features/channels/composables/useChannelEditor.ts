@@ -6,7 +6,7 @@ import { rowsFromImagesExtraParams, type ImagesExtraParamRow } from '@/features/
 import type { ApiTab, ImagesOutputFormat } from '@/types/channel'
 import { isConversationProtocol } from '@/features/channels/services/channel-api'
 import { imagesGIFDefaults } from '@/features/channels/utils/imagesChannelProtocol'
-import { buildCacheKeepalive, defaultCacheKeepalive, supportsCacheKeepalive, type CacheKeepaliveDraft } from '@/features/channels/utils/cacheKeepalive'
+import { buildCacheKeepalive, defaultCacheKeepalive, supportsCacheKeepalive } from '@/features/channels/utils/cacheKeepalive'
 
 function normalizeUpstreamProtocol(value: string): Channel['serviceType'] {
   if (value === 'chat') return 'openai'
@@ -14,59 +14,7 @@ function normalizeUpstreamProtocol(value: string): Channel['serviceType'] {
   throw new Error(`不支持的上游协议：${value}`)
 }
 
-/** 表单草稿：AddChannelModal 的唯一可编辑状态本体。 */
-export type ChannelFormState = {
-  cacheKeepalive: CacheKeepaliveDraft
-  maxConcurrency: number | string | null
-  maxBranchConcurrency: number | string | null
-  clientIdentityMode: 'inherit' | 'api' | 'claude-code' | 'codex' | 'antigravity' | 'opencode'
-  name: string
-  serviceType: Channel['serviceType'] | ''
-  status: ChannelStatus
-  baseUrl: string
-  baseUrls: string[]
-  disabledBaseUrls: string[]
-  disabledApiKeys: string[]
-  useFullUrl: boolean
-  website: string
-  insecureSkipVerify: boolean
-  proxyMode: 'inherit' | 'direct' | 'custom'
-  proxyUrl: string
-  lowQuality: boolean
-  visionCapable: boolean
-  poolId: string
-  excludeFromConversation: boolean
-  visionLayerEnabled: boolean
-  visionLayerChannelId: string
-  visionLayerModel: string
-  temporary: boolean
-  injectDummyThoughtSignature: boolean
-  stripThoughtSignature: boolean
-  disablePromptCacheKey: boolean
-  reasoningOutputMode: 'preserve' | 'hide'
-  reasoningEffort: NonNullable<Channel['reasoningEffort']>
-  streamMode: NonNullable<Channel['streamMode']>
-  parseEmbeddedReasoning: boolean
-  description: string
-  apiKeys: string[]
-  apiKeyNames: Record<string, string>
-  modelMapping: Record<string, string[]>
-  /** 模型重定向源键的匹配顺序：越靠前优先级越高，编辑页可拖拽调整。 */
-  modelMappingOrder: string[]
-  /** 模型映射的目标渠道登记：源模型 -> 目标模型 -> 目标渠道 ID；未登记即沿用本渠道。 */
-  modelMappingChannels: Record<string, Record<string, string>>
-  defaultModel: string
-  responsesModel: string
-  imagesExtraParams: ImagesExtraParamRow[]
-  /** Messages / Responses / Gemini / Chat 的通用自定义上游参数行。 */
-  extraParams: ImagesExtraParamRow[]
-  imagesForceNonStream: boolean
-  imagesOutputFormat: ImagesOutputFormat
-  imagesFrameCount: number | string | null
-  imagesFrameDurationMs: number | string | null
-  /** Embeddings 输出维度；0 表示不覆盖请求中的 dimensions。 */
-  embeddingsDimensions: number | string | null
-}
+export type ChannelFormState = ReturnType<typeof defaultChannelForm>
 
 /** 新建 Embeddings 渠道的默认输出维度，与常用的 1024 维向量模型一致。 */
 export const EMBEDDINGS_DIMENSIONS_DEFAULT = 1024
@@ -90,9 +38,7 @@ export function validateEmbeddingsDimensions(value: unknown): string {
  * 客户端伪装是否对该渠道生效：四类对话入口都支持，具体身份可跨上游协议选择。
  * 继承全局时按渠道所属入口协议读取设置页中的对应身份。
  */
-export function supportsChannelClientIdentity(channelType: string): boolean {
-  return ['messages', 'responses', 'chat', 'gemini'].includes(channelType)
-}
+export const supportsChannelClientIdentity = isConversationProtocol
 
 /** 把接口返回的身份模式规整为表单值：旧版 compatibility 按上游协议映射为等价的新值。 */
 function normalizeClientIdentityMode(mode: string | undefined, serviceType: string): ChannelFormState['clientIdentityMode'] {
@@ -102,23 +48,23 @@ function normalizeClientIdentityMode(mode: string | undefined, serviceType: stri
 }
 
 /** 新渠道的默认草稿。Responses 和 Gemini 默认支持原生图片理解。 */
-export function defaultChannelForm(channelType: string): ChannelFormState {
+export function defaultChannelForm(channelType: string) {
   return {
     cacheKeepalive: defaultCacheKeepalive(),
-    maxConcurrency: 5,
-    maxBranchConcurrency: DEFAULT_BRANCH_CONCURRENCY,
-    clientIdentityMode: 'inherit',
+    maxConcurrency: 5 as number | string | null,
+    maxBranchConcurrency: DEFAULT_BRANCH_CONCURRENCY as number | string | null,
+    clientIdentityMode: 'inherit' as 'inherit' | 'api' | 'claude-code' | 'codex' | 'antigravity' | 'opencode',
     name: '',
-    serviceType: channelType === 'images' || channelType === 'embeddings' || channelType === 'decisions' ? 'openai' : '',
-    status: 'active',
+    serviceType: (channelType === 'images' || channelType === 'embeddings' || channelType === 'decisions' ? 'openai' : '') as Channel['serviceType'] | '',
+    status: 'active' as ChannelStatus,
     baseUrl: '',
-    baseUrls: [],
-    disabledBaseUrls: [],
-    disabledApiKeys: [],
+    baseUrls: [] as string[],
+    disabledBaseUrls: [] as string[],
+    disabledApiKeys: [] as string[],
     useFullUrl: false,
     website: '',
     insecureSkipVerify: false,
-    proxyMode: 'direct',
+    proxyMode: 'direct' as 'inherit' | 'direct' | 'custom',
     proxyUrl: '',
     lowQuality: false,
     visionCapable: channelType === 'responses' || channelType === 'gemini',
@@ -131,25 +77,25 @@ export function defaultChannelForm(channelType: string): ChannelFormState {
     injectDummyThoughtSignature: false,
     stripThoughtSignature: false,
     disablePromptCacheKey: false,
-    reasoningOutputMode: 'preserve',
-    reasoningEffort: 'inherit',
-    streamMode: 'inherit',
+    reasoningOutputMode: 'preserve' as 'preserve' | 'hide',
+    reasoningEffort: 'inherit' as NonNullable<Channel['reasoningEffort']>,
+    streamMode: 'inherit' as NonNullable<Channel['streamMode']>,
     parseEmbeddedReasoning: false,
     description: '',
-    apiKeys: [],
-    apiKeyNames: {},
-    modelMapping: {},
-    modelMappingOrder: [],
-    modelMappingChannels: {},
+    apiKeys: [] as string[],
+    apiKeyNames: {} as Record<string, string>,
+    modelMapping: {} as Record<string, string[]>,
+    modelMappingOrder: [] as string[],
+    modelMappingChannels: {} as Record<string, Record<string, string>>,
     defaultModel: '',
     responsesModel: '',
-    imagesExtraParams: [],
-    extraParams: [],
+    imagesExtraParams: [] as ImagesExtraParamRow[],
+    extraParams: [] as ImagesExtraParamRow[],
     imagesForceNonStream: false,
-    imagesOutputFormat: '',
-    imagesFrameCount: imagesGIFDefaults.frameCount,
-    imagesFrameDurationMs: imagesGIFDefaults.frameDurationMs,
-    embeddingsDimensions: EMBEDDINGS_DIMENSIONS_DEFAULT
+    imagesOutputFormat: '' as ImagesOutputFormat,
+    imagesFrameCount: imagesGIFDefaults.frameCount as number | string | null,
+    imagesFrameDurationMs: imagesGIFDefaults.frameDurationMs as number | string | null,
+    embeddingsDimensions: EMBEDDINGS_DIMENSIONS_DEFAULT as number | string | null
   }
 }
 
@@ -326,8 +272,7 @@ export function useChannelEditor(channelType: MaybeRefOrGetter<string>) {
   /** 载入编辑目标（草稿复制自服务端数据，未保存前不影响 store）。 */
   const loadChannelData = (channel: Channel): void => {
     const currentChannelType = toValue(channelType)
-    const supportsConversationFeatures =
-      currentChannelType !== 'images' && currentChannelType !== 'embeddings' && currentChannelType !== 'decisions'
+    const supportsConversationFeatures = isConversationProtocol(currentChannelType)
     form.cacheKeepalive = channel.cacheKeepalive?.intervalSeconds
       ? { ...channel.cacheKeepalive } : defaultCacheKeepalive()
     form.maxConcurrency = channel.maxConcurrency ?? 5

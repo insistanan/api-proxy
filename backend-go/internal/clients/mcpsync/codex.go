@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	toml "github.com/pelletier/go-toml/v2"
-	"insistanan/api-proxy/internal/protocol/codec"
 )
 
 // codexAdapter 写入 Codex 的 config.toml（$CODEX_HOME/config.toml，默认 ~/.codex/config.toml）中的 [mcp_servers.<name>] 表。
@@ -32,20 +31,17 @@ func (codexAdapter) Name() string { return "Codex" }
 func (a codexAdapter) Path() (string, error) { return a.path() }
 
 func (codexAdapter) Read(current []byte) ([]DetectedServer, error) {
-	var root map[string]any
-	if err := toml.Unmarshal(current, &root); err != nil {
-		return nil, fmt.Errorf("解析 config.toml 失败: %w", err)
+	root, err := decodeCodexConfig(current)
+	if err != nil {
+		return nil, err
 	}
 	return readEntries(root, "mcp_servers", AgentCodex)
 }
 
 func (codexAdapter) Render(current []byte, desired map[string]Server, managed map[string]struct{}) ([]byte, bool, error) {
-	var root map[string]any
-	if len(current) > 0 {
-		// 原文件必须先能解析；否则补丁结果不可信，直接拒绝。
-		if err := toml.Unmarshal(current, &root); err != nil {
-			return nil, false, fmt.Errorf("解析 config.toml 失败: %w", err)
-		}
+	root, err := decodeCodexConfig(current)
+	if err != nil {
+		return nil, false, err
 	}
 	entries, err := objectField(root, "mcp_servers")
 	if err != nil {
@@ -72,26 +68,12 @@ func (codexAdapter) Render(current []byte, desired map[string]Server, managed ma
 		if existing, enabled, err := decodeEntry(name, entry, AgentCodex); err == nil && enabled && sameConfig(existing, server) {
 			continue
 		}
-		generated := map[string]any{}
-		if err := toml.Unmarshal([]byte(strings.Join(codexBlock(server), "\n")), &generated); err != nil {
-			return nil, false, fmt.Errorf("生成 MCP 配置失败: %w", err)
-		}
-		mcp := generated["mcp_servers"].(map[string]any)
-		merged := mergeEntry(entry, server, AgentCodex, func(Server) map[string]any {
-			return mcp[name].(map[string]any)
-		})
-		block, err := toml.Marshal(map[string]any{"mcp_servers": map[string]any{name: merged}})
+		merged := mergeEntry(entry, server, AgentCodex, codexEntry)
+		block, err := codexEntryBlock(name, merged)
 		if err != nil {
-			return nil, false, fmt.Errorf("编码 MCP 配置失败: %w", err)
+			return nil, false, err
 		}
-		// 每个块只保留服务器自身及其子表，避免多条更新重复声明父表。
-		var lines []string
-		for line := range strings.SplitSeq(string(block), "\n") {
-			if strings.TrimSpace(line) != "[mcp_servers]" {
-				lines = append(lines, line)
-			}
-		}
-		blocks = append(blocks, strings.TrimSpace(strings.Join(lines, "\n")))
+		blocks = append(blocks, block)
 		expectedEntries[name] = merged
 		patches[name] = struct{}{}
 	}
@@ -172,46 +154,42 @@ func isManagedCodexTable(keys []string, managed map[string]struct{}) bool {
 	return ok
 }
 
-// codexBlock 生成单个 MCP 服务器的 TOML 表。env 与 http_headers 作为子表输出。
-func codexBlock(server Server) []string {
-	header := "[mcp_servers." + server.Name + "]"
-	lines := []string{header}
-	if server.Transport == TransportHTTP {
-		lines = append(lines, "url = "+quoteTOML(server.URL))
-		if len(server.Headers) > 0 {
-			lines = append(lines, "", "[mcp_servers."+server.Name+".http_headers]")
-			lines = append(lines, quoteTOMLPairs(server.Headers)...)
-		}
-		return lines
+// codexEntry 使用与 JSON 适配器相同的连接投影，TOML 转义和序列化统一交给编码器。
+func codexEntry(server Server) map[string]any {
+	entry := claudeEntry(server)
+	delete(entry, "type")
+	if headers, exists := entry["headers"]; exists {
+		entry["http_headers"] = headers
+		delete(entry, "headers")
 	}
-	lines = append(lines, "command = "+quoteTOML(server.Command))
-	if len(server.Args) > 0 {
-		quoted := make([]string, 0, len(server.Args))
-		for _, arg := range server.Args {
-			quoted = append(quoted, quoteTOML(arg))
-		}
-		lines = append(lines, "args = ["+strings.Join(quoted, ", ")+"]")
-	}
-	if len(server.Env) > 0 {
-		lines = append(lines, "", "[mcp_servers."+server.Name+".env]")
-		lines = append(lines, quoteTOMLPairs(server.Env)...)
-	}
-	return lines
+	return entry
 }
 
-// quoteTOMLPairs 按键名排序输出 "key" = "value" 行。
-func quoteTOMLPairs(values map[string]string) []string {
-	keys := sortedKeys(values)
-	lines := make([]string, 0, len(keys))
-	for _, key := range keys {
-		lines = append(lines, quoteTOML(key)+" = "+quoteTOML(values[key]))
+func decodeCodexConfig(raw []byte) (map[string]any, error) {
+	root := map[string]any{}
+	if err := toml.Unmarshal(raw, &root); err != nil {
+		return nil, fmt.Errorf("解析 config.toml 失败: %w", err)
 	}
-	return lines
+	return root, nil
 }
 
-// quoteTOML 把字符串转为 TOML 基本字符串。JSON 的转义（\"、\\、\n、\uXXXX 等）与 TOML 基本字符串兼容。
-func quoteTOML(value string) string {
-	return string(codec.MustMarshal(value))
+func encodeCodexEntry(name string, entry map[string]any) ([]byte, error) {
+	return toml.Marshal(map[string]any{"mcp_servers": map[string]any{name: entry}})
+}
+
+// 合并多条补丁时仅保留条目自身的表，避免重复声明父表。
+func codexEntryBlock(name string, entry map[string]any) (string, error) {
+	encoded, err := encodeCodexEntry(name, entry)
+	if err != nil {
+		return "", fmt.Errorf("编码 MCP 配置失败: %w", err)
+	}
+	var lines []string
+	for line := range strings.SplitSeq(string(encoded), "\n") {
+		if strings.TrimSpace(line) != "[mcp_servers]" {
+			lines = append(lines, line)
+		}
+	}
+	return strings.TrimSpace(strings.Join(lines, "\n")), nil
 }
 
 // parseTOMLHeader 解析表头（[a.b] 或 [[a.b]]）的键路径，返回去引号后的各段。非表头行返回 false。

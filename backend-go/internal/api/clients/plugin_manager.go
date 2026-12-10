@@ -3,6 +3,7 @@ package clients
 import (
 	"context"
 	"errors"
+	"insistanan/api-proxy/internal/api/common"
 	"strconv"
 
 	"github.com/gin-gonic/gin"
@@ -59,16 +60,14 @@ func RegisterPlugins(group *gin.RouterGroup, manager *clients.PluginManager) {
 	})
 	group.POST("/plugins/actions", func(c *gin.Context) {
 		var action plugins.Action
-		if err := c.ShouldBindJSON(&action); err != nil {
-			c.JSON(400, gin.H{"error": "插件操作参数无效"})
+		if !common.BindJSON(c, &action, "插件操作参数无效") {
 			return
 		}
 		start(c, action.Agent, action.Profile, action.Operation, action.Runtime, func(ctx context.Context) (plugins.Outcome, error) { return service.Execute(ctx, action) })
 	})
 	group.POST("/plugins/markets", func(c *gin.Context) {
 		var request struct{ Agent, Profile, Operation, Source, Revision string }
-		if err := c.ShouldBindJSON(&request); err != nil {
-			c.JSON(400, gin.H{"error": "市场参数无效"})
+		if !common.BindJSON(c, &request, "市场参数无效") {
 			return
 		}
 		start(c, request.Agent, request.Profile, "market-"+request.Operation, false, func(ctx context.Context) (plugins.Outcome, error) {
@@ -81,8 +80,7 @@ func RegisterPlugins(group *gin.RouterGroup, manager *clients.PluginManager) {
 			Address string `json:"address"`
 			Token   string `json:"token"`
 		}
-		if err := c.ShouldBindJSON(&request); err != nil {
-			c.JSON(400, gin.H{"error": "连接参数无效"})
+		if !common.BindJSON(c, &request, "连接参数无效") {
 			return
 		}
 		status, err := service.ConnectRuntime(c.Request.Context(), "", request.Address, request.Token)

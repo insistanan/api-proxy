@@ -30,7 +30,6 @@ const props = defineProps<{
   active?: boolean
   color?: string
   rounded?: string
-  variant?: string
 }>()
 const emit = defineEmits<{ click: [event: MouseEvent] }>()
 const list = inject(listKey, null)

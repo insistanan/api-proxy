@@ -31,8 +31,23 @@ func ExtractGeminiUsage(bodyBytes []byte) *types.Usage {
 	if err := json.Unmarshal(bodyBytes, &envelope); err != nil || envelope.UsageMetadata == nil {
 		return nil
 	}
-	meta := envelope.UsageMetadata
-	return &types.Usage{
+	usage := geminiUsageCounts(envelope.UsageMetadata)
+	return &usage
+}
+
+func GeminiUsageFromMetadata(meta *types.GeminiUsageMetadata) *types.Usage {
+	if meta == nil {
+		return nil
+	}
+	usage := geminiUsageCounts(meta)
+	if meta.ThoughtsTokenCount > 0 {
+		usage.OutputTokensDetails = &types.ClaudeOutputTokensDetails{ThinkingTokens: meta.ThoughtsTokenCount}
+	}
+	return &usage
+}
+
+func geminiUsageCounts(meta *types.GeminiUsageMetadata) types.Usage {
+	return types.Usage{
 		UnattributedCacheInput: UnattributedCacheInput(meta.PromptTokenCount, meta.CachedContentTokenCount),
 		InputTotalTokens:       meta.PromptTokenCount,
 		InputTokens:            UncachedInputTokens(meta.PromptTokenCount, meta.CachedContentTokenCount),

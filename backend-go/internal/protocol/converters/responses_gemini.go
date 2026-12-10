@@ -7,23 +7,12 @@ import (
 
 	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/contract"
-	"insistanan/api-proxy/internal/protocol/items"
 	"insistanan/api-proxy/internal/protocol/types"
 	"insistanan/api-proxy/internal/protocol/visionmedia"
 )
 
 func ConvertResponsesToGeminiRequest(model string, sess *types.Session, req *types.ResponsesRequest) ([]byte, error) {
-	items, err := parseResponsesInput(req.Input)
-	if err != nil {
-		return nil, err
-	}
-	if sess != nil && len(sess.Messages) > 0 {
-		items = respitems.MergeResponsesItemsDedup(sess.Messages, items)
-	}
-	if respitems.ResponsesItemsContainCompaction(items) {
-		return nil, &types.UnsupportedProtocolError{Err: fmt.Errorf("Responses compaction item 只能由 Responses 原生上游处理，无法转换为 Gemini")}
-	}
-	items, instructions, err := extractResponsesSystem(items, req.Instructions)
+	items, instructions, err := responsesMessagesAndSystem(sess, req.Input, req.Instructions, "Gemini")
 	if err != nil {
 		return nil, err
 	}
@@ -190,27 +179,17 @@ func ConvertGeminiResponseToResponses(originalRequestJSON []byte, upstreamRespon
 	return resp, nil
 }
 
-func responsesToolsToGeminiTools(raw interface{}) ([]types.GeminiTool, error) {
-	definitions, err := collectResponsesToolDefinitions(raw)
-	if err != nil {
-		return nil, err
-	}
+func responsesToolsToGeminiTools(definitions []map[string]any) ([]types.GeminiTool, error) {
 	if err := validateToolIdentities(definitions, "gemini"); err != nil {
 		return nil, err
 	}
-	chatTools, err := responsesToolDefinitionsToOpenAIChatTools(definitions)
-	if err != nil {
-		return nil, err
-	}
-	declarations := make([]types.GeminiFunctionDeclaration, 0, len(chatTools))
-	for _, tool := range chatTools {
-		function := tool["function"].(map[string]interface{})
+	declarations, err := mapResponsesTools(definitions, "Gemini", func(function map[string]any) types.GeminiFunctionDeclaration {
 		name, _ := function["name"].(string)
 		description, _ := function["description"].(string)
-		declarations = append(declarations, types.GeminiFunctionDeclaration{Name: name, Description: description, ParametersJSONSchema: function["parameters"]})
-	}
-	if len(declarations) == 0 {
-		return nil, nil
+		return types.GeminiFunctionDeclaration{Name: name, Description: description, ParametersJSONSchema: function["parameters"]}
+	})
+	if err != nil || len(declarations) == 0 {
+		return nil, err
 	}
 	return []types.GeminiTool{{FunctionDeclarations: declarations}}, nil
 }

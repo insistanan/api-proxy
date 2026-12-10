@@ -65,20 +65,20 @@ func TestResponsesCustomHistoryUsesInput(t *testing.T) {
 func TestGeminiHistoryLinksEveryToolResult(t *testing.T) {
 	var request types.GeminiRequest
 	require.NoError(t, json.Unmarshal([]byte(`{"generationConfig":{"maxOutputTokens":4096},"contents":[{"role":"model","parts":[{"functionCall":{"id":"a","name":"find","args":{"q":1}}},{"functionCall":{"id":"b","name":"find","args":{"q":2}}}]},{"role":"user","parts":[{"functionResponse":{"id":"b","name":"find","response":{"answer":2}}},{"functionResponse":{"id":"a","name":"find","response":{"answer":1}}}]}]}`), &request))
-	chat, err := GeminiToOpenAIRequest(&request, "m")
+	chat, err := ConvertGeminiRequestToUpstream(&request, "m", "openai", nil)
 	require.NoError(t, err)
 	raw, err := json.Marshal(chat)
 	require.NoError(t, err)
 	require.Len(t, gjson.GetBytes(raw, "messages").Array(), 3)
 	require.Equal(t, "b", gjson.GetBytes(raw, "messages.1.tool_call_id").String())
 	require.Equal(t, "a", gjson.GetBytes(raw, "messages.2.tool_call_id").String())
-	claude, err := GeminiToClaudeRequest(&request, "m")
+	claude, err := ConvertGeminiRequestToUpstream(&request, "m", "claude", nil)
 	require.NoError(t, err)
 	raw, err = json.Marshal(claude)
 	require.NoError(t, err)
 	require.Equal(t, "b", gjson.GetBytes(raw, "messages.1.content.0.tool_use_id").String())
 	request.Contents[1].Parts[0].FunctionResponse.ID = ""
-	_, err = GeminiToOpenAIRequest(&request, "m")
+	_, err = ConvertGeminiRequestToUpstream(&request, "m", "openai", nil)
 	require.True(t, types.IsUnsupportedProtocol(err), "同名并行调用不能猜测归属")
 }
 
@@ -104,7 +104,7 @@ func TestUnsupportedConversionAndInvalidReasoningRemainExplicit(t *testing.T) {
 	for _, field := range []string{`"maxOutputTokens":0`, `"candidateCount":0`, `"maxOutputTokens":-1`} {
 		var request types.GeminiRequest
 		require.NoError(t, json.Unmarshal([]byte(`{"generationConfig":{`+field+`}}`), &request))
-		_, err := GeminiToClaudeRequest(&request, "m")
+		_, err := ConvertGeminiRequestToUpstream(&request, "m", "claude", nil)
 		var invalid *types.InvalidRequestError
 		require.ErrorAs(t, err, &invalid)
 	}

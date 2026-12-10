@@ -46,10 +46,7 @@ func validateConfig(candidate *Config) (err error) {
 	if err := ValidateInsightsSettings(candidate.Insights); err != nil {
 		return fmt.Errorf("对话复盘配置无效: %w", err)
 	}
-	if err := validateFuzzyModeProtocols(candidate); err != nil {
-		return err
-	}
-	if err := validateCircuitBreakerProtocols(candidate); err != nil {
+	if err := validateProtocolFlags(candidate); err != nil {
 		return err
 	}
 	if err := validateConcurrency(candidate); err != nil {

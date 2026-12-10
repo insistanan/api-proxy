@@ -1,6 +1,6 @@
 <template>
   <div class="request-log-detail">
-    <UiAlert v-if="error" type="error" variant="tonal">{{ error }}</UiAlert>
+    <UiAlert v-if="error" type="error">{{ error }}</UiAlert>
     <div v-if="loading" class="p-4 text-center">正在加载请求详情…</div>
     <template v-else-if="detail">
       <div class="detail-meta">
@@ -58,10 +58,10 @@
         <p v-if="detail.contextChange.orderChanged">内容块相同，但排列顺序发生变化。</p>
         <UiButton size="small" variant="text" @click="emit('locate', detail.contextChange.previousRequestId)">查看前序调用</UiButton>
       </div>
-      <UiSelect v-if="attempts.length > 1" v-model="selectedAttempt" :items="attemptItems" label="上游尝试" density="compact" hide-details class="mb-4" />
-      <UiAlert v-if="currentAttempt?.admission" type="info" variant="tonal" density="compact" class="mb-4">{{ currentAttempt.admission.body }}</UiAlert>
-      <UiAlert v-if="currentAttempt?.error" type="warning" variant="tonal" density="compact" class="mb-4">{{ currentAttempt.error.body }}</UiAlert>
-      <UiTabs v-model="phase" density="compact">
+      <UiSelect v-if="attempts.length > 1" v-model="selectedAttempt" :items="attemptItems" label="上游尝试" class="mb-4" />
+      <UiAlert v-if="currentAttempt?.admission" type="info" class="mb-4">{{ currentAttempt.admission.body }}</UiAlert>
+      <UiAlert v-if="currentAttempt?.error" type="warning" class="mb-4">{{ currentAttempt.error.body }}</UiAlert>
+      <UiTabs v-model="phase">
         <UiButton role="tab" variant="text" value="client">入口输入</UiButton>
         <UiButton role="tab" variant="text" value="upstream">发送上游</UiButton>
         <UiButton role="tab" variant="text" value="response">上游响应</UiButton>
@@ -70,7 +70,7 @@
         <p v-if="phase === 'client'" class="text-xs text-muted-foreground mb-3">入口输入在内容安全处理后采集，媒体已省略；摘要不能用于重放请求。</p>
         <ContextSnapshotPanel v-if="currentContext && bodyAvailable" :snapshot="currentContext" :body="currentLog.body || ''" />
         <div class="text-xs text-muted-foreground phase-meta">{{ currentLog.method }} {{ currentLog.url }} <span v-if="currentLog.statusCode"> · HTTP {{ currentLog.statusCode }}</span></div>
-        <UiAlert v-if="bodyNotice" type="info" variant="tonal" density="compact" class="mb-3">{{ bodyNotice }}</UiAlert>
+        <UiAlert v-if="bodyNotice" type="info" class="mb-3">{{ bodyNotice }}</UiAlert>
         <SessionInspector v-if="bodyAvailable" :body="currentLog.body || ''" :method="currentLog.method" :url="currentLog.url" :replayable="phase !== 'response' && currentLog.phase !== 'client_input' && !currentLog.truncated" wrap />
         <details v-if="currentLog.headers" class="mt-4" :open="headersOpen" @toggle="headersOpen = ($event.target as HTMLElement).hasAttribute('open')"><summary>请求头与响应头</summary><JsonBodyPane v-if="headersOpen" :body="currentLog.headers" title="请求头与响应头" :meta="requestId" wrap /></details>
       </div>

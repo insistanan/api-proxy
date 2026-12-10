@@ -8,10 +8,10 @@
       <UiButton variant="outlined" size="small" prepend-icon="mdi-refresh" :loading="loading" :disabled="starting" @click="refresh">刷新</UiButton>
     </div>
     <div class="flex flex-wrap items-center gap-3">
-      <UiSelect v-model="agent" :items="agentOptions" label="客户端" class="min-w-44" :disabled="busy" density="compact" />
-      <UiToggleGroup v-if="agent === 'dsh'" v-model="dshMode" mandatory density="compact" :disabled="busy"><UiButton value="profile" :disabled="busy">磁盘 profile</UiButton><UiButton value="runtime" :disabled="busy">运行实例</UiButton></UiToggleGroup>
-      <UiSelect v-if="agent === 'dsh' && !runtimeMode" v-model="profile" :items="profileOptions" label="DSH profile" class="min-w-44" :disabled="busy" density="compact" />
-      <UiToggleGroup v-model="tab" mandatory density="compact">
+      <UiSelect v-model="agent" :items="agentOptions" label="客户端" class="min-w-44" :disabled="busy" />
+      <UiToggleGroup v-if="agent === 'dsh'" v-model="dshMode" :disabled="busy"><UiButton value="profile" :disabled="busy">磁盘 profile</UiButton><UiButton value="runtime" :disabled="busy">运行实例</UiButton></UiToggleGroup>
+      <UiSelect v-if="agent === 'dsh' && !runtimeMode" v-model="profile" :items="profileOptions" label="DSH profile" class="min-w-44" :disabled="busy" />
+      <UiToggleGroup v-model="tab">
         <UiButton value="installed">{{ listing ? `已安装 · ${listing.installed.length}` : '已安装' }}</UiButton>
         <UiButton value="discover">{{ discoveredCount === null ? '发现' : `发现 · ${discoveredCount}` }}</UiButton>
         <UiButton v-if="hasMarketTab" value="markets">市场源</UiButton>
@@ -145,7 +145,7 @@
       </article>
     </div>
     <div v-if="pages > 1" class="flex items-center justify-end gap-3 text-sm"><span>共 {{ entries.length }} 项</span><UiButton size="small" variant="text" :disabled="page <= 1" @click="page--">上一页</UiButton><span>{{ page }} / {{ pages }}</span><UiButton size="small" variant="text" :disabled="page >= pages" @click="page++">下一页</UiButton></div>
-    <ConfirmDialog :model-value="Boolean(pending)" :title="pending?.title" :message="pending?.message ?? ''" :confirm-text="pending?.confirmText" :cancel-text="pending?.cancelText" :confirm-color="pending?.confirmColor" @confirm="acceptConfirm" @update:model-value="value => { if (!value) cancelConfirm() }" />
+    <ConfirmDialog v-bind="confirmDialog" />
   </div>
 </template>
 
@@ -158,6 +158,7 @@ import { pluginsApi } from '@/features/extensions/plugins/services/plugins'
 import { apiErrorText } from '@/shared/services/http'
 import { useAuthStore } from '@/shared/stores/auth'
 import { useConfirm } from '@/shared/composables/useConfirm'
+import { useLatestLoad } from '@/shared/composables/useLatestLoad'
 import { formatShortDateTime } from '@/shared/utils/datetime'
 import PageHeader from '@/shared/components/layout/PageHeader.vue'
 import ConfirmDialog from '@/shared/components/overlay/ConfirmDialog.vue'
@@ -168,7 +169,7 @@ import UiInput from '@/shared/ui/field/Input.vue'
 import UiAlert from '@/shared/ui/feedback/Alert.vue'
 import UiBadge from '@/shared/ui/feedback/Badge.vue'
 
-const auth = useAuthStore(), { pending, askConfirm, acceptConfirm, cancelConfirm } = useConfirm()
+const auth = useAuthStore(), { pending, askConfirm, dialog: confirmDialog, cancelConfirm } = useConfirm()
 const agent = ref<PluginAgent>('claude'), profile = ref(''), tab = ref<'installed' | 'discover' | 'markets'>('installed'), query = ref(''), marketSource = ref(''), error = ref(''), loading = ref(false), starting = ref(false)
 const bundledOnly = ref(false), discoverReady = ref(false), discoveredCount = ref<number | null>(null)
 const listing = ref<PluginListing>(), task = ref<PluginTask>(), page = ref(1)
@@ -177,8 +178,10 @@ const versionTarget = ref<PluginEntry>(), versions = ref<PluginVersions>(), vers
 const npmQuery = ref(''), npmSearch = ref(''), npmOffset = ref(0)
 const runtimeMode = computed(() => agent.value === 'dsh' && dshMode.value === 'runtime')
 const hasMarketTab = computed(() => agent.value !== 'pi' && !runtimeMode.value)
-let versionRequest: AbortController | undefined
-let active: AbortController | undefined, taskRequest: AbortController | undefined, operationRequest: AbortController | undefined, timer: ReturnType<typeof setTimeout> | undefined
+const catalogReads = useLatestLoad(loading), versionReads = useLatestLoad(versionLoading)
+const taskWrites = useLatestLoad(starting), runtimeWrites = useLatestLoad(connecting), cancelWrites = useLatestLoad()
+const report = (cause: unknown) => { error.value = apiErrorText(cause) }
+let taskRequest: AbortController | undefined, timer: ReturnType<typeof setTimeout> | undefined
 const agentOptions = [{ title: 'Claude Code', value: 'claude' }, { title: 'GPT / Codex', value: 'codex' }, { title: 'pi', value: 'pi' }, { title: 'DSH', value: 'dsh' }]
 const profileOptions = computed(() => (listing.value?.profiles ?? []).map(value => ({ title: value, value })))
 const busy = computed(() => starting.value || connecting.value || Boolean(pending.value) || task.value?.state === 'running')
@@ -237,23 +240,25 @@ function operationLabel(operation: string) {
   return labels[operation] ?? operation
 }
 
-async function load() {
+function load() {
   if (!auth.isAuthenticated) return
-  active?.abort(); const request = new AbortController(); active = request; loading.value = true; error.value = ''
+  error.value = ''
   const discover = tab.value === 'discover'
   if (discover) resetDiscovery()
-  try {
-    const result = await pluginsApi.list(agent.value, runtimeMode.value ? '' : profile.value, discover, request.signal, runtimeMode.value, npmSearch.value, npmOffset.value)
-    if (request.signal.aborted) return
+  return catalogReads.run(signal => pluginsApi.list(agent.value, runtimeMode.value ? '' : profile.value, discover, signal, runtimeMode.value, npmSearch.value, npmOffset.value), result => {
     listing.value = result
     if (discover) {
       discoverReady.value = true
       discoveredCount.value = result.available.length
     }
     if (agent.value === 'dsh' && !runtimeMode.value && profile.value !== result.profile) profile.value = result.profile
-  } catch (cause) { if (!request.signal.aborted) error.value = apiErrorText(cause) }
-  finally { if (active === request) loading.value = false }
+  }, report)
 }
+function schedulePoll(delay: number) {
+  clearTimeout(timer)
+  timer = setTimeout(poll, delay)
+}
+
 async function poll() {
   if (!auth.isAuthenticated) return
   clearTimeout(timer)
@@ -269,7 +274,17 @@ async function poll() {
       await load()
     } else if (runtimeMode.value && listing.value?.runtime?.connected && !loading.value && !busy.value && document.visibilityState === 'visible') await load()
   } catch (cause) { if (!request.signal.aborted) error.value = `查询插件任务失败：${apiErrorText(cause)}；将继续检查，也可手动刷新。` }
-  finally { if (!request.signal.aborted) timer = setTimeout(poll, task.value?.state === 'running' ? 1000 : 5000) }
+  finally { if (!request.signal.aborted) schedulePoll(task.value?.state === 'running' ? 1000 : 5000) }
+}
+
+function startTask(write: (signal: AbortSignal) => Promise<PluginTask>, afterStart?: () => void, onError = report) {
+  if (starting.value) return
+  return taskWrites.run(write, result => {
+    taskRequest?.abort()
+    task.value = result
+    schedulePoll(500)
+    afterStart?.()
+  }, onError)
 }
 function operate(operation: 'install' | 'update' | 'remove' | 'toggle', entry: PluginEntry, version = '') {
   if (changesBlocked.value || operation === 'remove' && !entry.removable || operation === 'update' && !entry.updateable) return
@@ -290,22 +305,11 @@ function operate(operation: 'install' | 'update' | 'remove' | 'toggle', entry: P
     confirmText: operation === 'remove' ? '确认移除' : verb,
     cancelText: operation === 'remove' ? '保留插件' : '取消',
     confirmColor: operation === 'remove' ? 'error' : 'primary',
-    action: async () => {
-      starting.value = true
+    action: () => {
       error.value = ''
-      const request = new AbortController()
-      operationRequest = request
-      try {
-        const result = await pluginsApi.action({ agent: targetAgent, profile: targetProfile, operation, id: entry.id, revision, enabled: !entry.enabled, runtime: targetRuntime, version }, request.signal)
-        if (request.signal.aborted) return
-        task.value = result
-        clearTimeout(timer)
-        timer = setTimeout(poll, 500)
-      } catch (cause) {
-        if (!request.signal.aborted) error.value = `${apiErrorText(cause)}；若请求已提交，请刷新任务状态核对。`
-      } finally {
-        starting.value = false
-      }
+      return startTask(signal => pluginsApi.action({ agent: targetAgent, profile: targetProfile, operation, id: entry.id, revision, enabled: !entry.enabled, runtime: targetRuntime, version }, signal), undefined, cause => {
+        error.value = `${apiErrorText(cause)}；若请求已提交，请刷新任务状态核对。`
+      })
     }
   })
 }
@@ -320,18 +324,14 @@ function changeMarket(operation: 'add' | 'remove', source: string) {
   if (changesBlocked.value || !source || !hasMarketTab.value || agent.value === 'dsh' && !profile.value) return
   const targetAgent = agent.value, targetProfile = profile.value, revision = listing.value?.revision ?? ''
   const removing = operation === 'remove'
-  askConfirm({ title: removing ? '移除市场源' : '添加市场源', message: `${removing ? '移除' : '添加'}「${source}」${targetAgent === 'dsh' ? `，作用于 profile「${targetProfile}」` : ''}？${removing ? '移除后可能无法从此市场发现或更新插件。' : ''}`, confirmText: removing ? '确认移除' : '添加市场源', confirmColor: removing ? 'error' : 'primary', action: async () => {
-    starting.value = true; const request = new AbortController(); operationRequest = request
-    try { const result = await pluginsApi.market({ agent: targetAgent, profile: targetProfile, operation, source, revision }, request.signal); if (!request.signal.aborted) { task.value = result; clearTimeout(timer); timer = setTimeout(poll, 500); marketSource.value = '' } }
-    catch (cause) { if (!request.signal.aborted) error.value = apiErrorText(cause) }
-    finally { starting.value = false }
-  } })
+  askConfirm({ title: removing ? '移除市场源' : '添加市场源', message: `${removing ? '移除' : '添加'}「${source}」${targetAgent === 'dsh' ? `，作用于 profile「${targetProfile}」` : ''}？${removing ? '移除后可能无法从此市场发现或更新插件。' : ''}`, confirmText: removing ? '确认移除' : '添加市场源', confirmColor: removing ? 'error' : 'primary',
+    action: () => startTask(signal => pluginsApi.market({ agent: targetAgent, profile: targetProfile, operation, source, revision }, signal), () => { marketSource.value = '' })
+  })
 }
-async function cancelTask() {
-  if (!task.value) return
-  const request = new AbortController(); operationRequest = request
-  try { await pluginsApi.cancel(task.value.id, request.signal) }
-  catch (cause) { if (!request.signal.aborted) error.value = apiErrorText(cause) }
+function cancelTask() {
+  const id = task.value?.id
+  if (!id || cancelWrites.inFlight()) return
+  return cancelWrites.run(signal => pluginsApi.cancel(id, signal), () => {}, report)
 }
 function resetDiscovery() {
   discoverReady.value = false
@@ -348,41 +348,45 @@ watch([agent, profile, tab, runtimeMode], () => { page.value = 1; void load() })
 watch(() => listing.value?.runtime?.id, (value, previous) => { if (value !== previous) closeVersions() })
 watch([query, bundledOnly], () => { page.value = 1 })
 watch(pages, value => { page.value = Math.min(page.value, value) })
-watch(() => auth.requestSignal, () => { active?.abort(); taskRequest?.abort(); operationRequest?.abort(); clearTimeout(timer); listing.value = undefined; task.value = undefined; runtimeToken.value = ''; error.value = ''; resetDiscovery(); cancelConfirm(); closeVersions() })
+watch(() => auth.requestSignal, () => {
+  catalogReads.invalidate(); taskWrites.invalidate(); runtimeWrites.invalidate(); cancelWrites.invalidate(); taskRequest?.abort()
+  clearTimeout(timer); listing.value = undefined; task.value = undefined; runtimeToken.value = ''; error.value = ''; resetDiscovery(); cancelConfirm(); closeVersions()
+})
 onMounted(() => { void load(); void poll() })
-onUnmounted(() => { active?.abort(); taskRequest?.abort(); operationRequest?.abort(); versionRequest?.abort(); runtimeToken.value = ''; clearTimeout(timer) })
+onUnmounted(() => { taskRequest?.abort(); runtimeToken.value = ''; clearTimeout(timer) })
 
 function runtimeEntries(entry: PluginEntry) { const ids = new Set(listing.value?.runtime?.bundles.find(bundle => bundle.name === entry.name)?.rows.map(row => row.entryId).filter(Boolean)); return listing.value?.runtime?.entries.filter(component => ids.has(component.entryId)) ?? [] }
 function phaseName(phase: string | null) { const names: Record<string, string> = { pending: '等待中', loading: '加载中', active: '运行中', failed: '加载失败', unloading: '卸载中' }; return phase ? names[phase] ?? phase : '未运行' }
 function requirementText(requirements: Record<string, string>) { return Object.entries(requirements).map(([name, range]) => `${name} ${range}`).join('；') }
-function closeVersions() { versionRequest?.abort(); versionTarget.value = undefined; versions.value = undefined; versionLoading.value = false }
+function closeVersions() { versionReads.invalidate(); versionTarget.value = undefined; versions.value = undefined }
 function updateVersion(version: string) { if (versionTarget.value) operate('update', versionTarget.value, version) }
 function repairProfile() {
   const targetProfile = profile.value, revision = listing.value?.revision ?? ''
-  askConfirm({ title: '修复 DSH profile 依赖', message: `请先停止 DSH profile「${targetProfile}」。继续将按当前 package.json 重装此 profile 的依赖，用于处理原生安装恢复失败；可能下载依赖和执行包声明的安装步骤，不会删除锁文件或运行记录。`, confirmText: '已停止，开始修复', confirmColor: 'primary', action: async () => {
-    starting.value = true; const request = new AbortController(); operationRequest = request
-    try { const result = await pluginsApi.action({ agent: 'dsh', profile: targetProfile, operation: 'repair', id: '', revision, enabled: false }, request.signal); if (!request.signal.aborted) { task.value = result; clearTimeout(timer); timer = setTimeout(poll, 500) } }
-    catch (cause) { if (!request.signal.aborted) error.value = apiErrorText(cause) }
-    finally { starting.value = false }
-  } })
+  askConfirm({ title: '修复 DSH profile 依赖', message: `请先停止 DSH profile「${targetProfile}」。继续将按当前 package.json 重装此 profile 的依赖，用于处理原生安装恢复失败；可能下载依赖和执行包声明的安装步骤，不会删除锁文件或运行记录。`, confirmText: '已停止，开始修复', confirmColor: 'primary',
+    action: () => startTask(signal => pluginsApi.action({ agent: 'dsh', profile: targetProfile, operation: 'repair', id: '', revision, enabled: false }, signal))
+  })
 }
-async function checkVersions(entry: PluginEntry) {
-  closeVersions(); versionTarget.value = entry; versionLoading.value = true
-  const request = new AbortController(); versionRequest = request
-  try { const result = await pluginsApi.versions(entry.name, listing.value?.runtime?.id ?? '', request.signal); if (!request.signal.aborted) versions.value = result }
-  catch (cause) { if (!request.signal.aborted) error.value = apiErrorText(cause) }
-  finally { if (versionRequest === request) versionLoading.value = false }
+function checkVersions(entry: PluginEntry) {
+  closeVersions(); versionTarget.value = entry
+  return versionReads.run(signal => pluginsApi.versions(entry.name, listing.value?.runtime?.id ?? '', signal), result => {
+    versions.value = result
+  }, report)
+}
+function changeRuntime(write: (signal: AbortSignal) => Promise<unknown>, afterWrite?: () => void) {
+  if (connecting.value) return
+  return runtimeWrites.run(write, async () => {
+    afterWrite?.()
+    await load()
+  }, report)
 }
 async function connectRuntime() {
-  const request = new AbortController(); operationRequest = request; connecting.value = true; error.value = ''
-  try { await pluginsApi.connect(runtimeAddress.value, runtimeToken.value, request.signal); if (!request.signal.aborted) await load() }
-  catch (cause) { if (!request.signal.aborted) error.value = apiErrorText(cause) }
-  finally { runtimeToken.value = ''; connecting.value = false }
+  if (connecting.value) return
+  error.value = ''
+  const session = auth.requestSignal
+  try { await changeRuntime(signal => pluginsApi.connect(runtimeAddress.value, runtimeToken.value, signal)) }
+  finally { if (!session.aborted) runtimeToken.value = '' }
 }
-async function disconnectRuntime() {
-  const request = new AbortController(); operationRequest = request; connecting.value = true
-  try { await pluginsApi.disconnect(listing.value?.runtime?.id ?? '', request.signal); if (!request.signal.aborted) { closeVersions(); await load() } }
-  catch (cause) { if (!request.signal.aborted) error.value = apiErrorText(cause) }
-  finally { connecting.value = false }
+function disconnectRuntime() {
+  return changeRuntime(signal => pluginsApi.disconnect(listing.value?.runtime?.id ?? '', signal), closeVersions)
 }
 </script>

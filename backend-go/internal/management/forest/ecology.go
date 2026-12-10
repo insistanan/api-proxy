@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/binary"
-	"errors"
 	"fmt"
 	"math/rand/v2"
 	"strings"
@@ -84,15 +83,8 @@ AND (?<0 OR (id-1)/?=?) AND planted<=? AND (?='' OR EXISTS(SELECT 1 FROM tree_co
 	if err != nil {
 		return 0, err
 	}
-	var ids []int64
-	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
-			return 0, errors.Join(err, rows.Close())
-		}
-		ids = append(ids, id)
-	}
-	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+	ids, err := sqlitedb.CollectColumn(rows, []int64(nil))
+	if err != nil {
 		return 0, err
 	}
 	rng, err := eventRandom(ctx, tx, key+":"+after)
@@ -313,31 +305,28 @@ func (s *Store) Visit(ctx context.Context, now time.Time) error {
 	if err != nil {
 		return err
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer sqlitedb.Rollback(tx, "Forest")
-	var last, checked int64
-	if err := tx.QueryRowContext(ctx, `SELECT last_usage,checked_usage FROM forest_activity WHERE id=1`).Scan(&last, &checked); err != nil {
-		return err
-	}
-	g, err := readGrowth(ctx, tx)
-	if err != nil {
-		return err
-	}
-	var boundary int64
-	if err := tx.QueryRowContext(ctx, `SELECT replay_cursor FROM forest_meta WHERE id=1`).Scan(&boundary); err != nil {
-		return err
-	}
-	if s.syncPending.Load() || g.cursor < boundary || g.pending() {
-		return tx.Commit()
-	}
-	// 回访只判断最新真实用量之后的闲置；消费进度仍由增量事实推进。
-	if err := settleAbsence(ctx, tx, max(last, latest), checked, now, now, day); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return sqlitedb.WithWriteTx(ctx, s.db, "Forest", func(tx *sql.Tx) error {
+		var last, checked int64
+		if err := tx.QueryRowContext(ctx, `SELECT last_usage,checked_usage FROM forest_activity WHERE id=1`).Scan(&last, &checked); err != nil {
+			return err
+		}
+		g, err := readGrowth(ctx, tx)
+		if err != nil {
+			return err
+		}
+		var boundary int64
+		if err := tx.QueryRowContext(ctx, `SELECT replay_cursor FROM forest_meta WHERE id=1`).Scan(&boundary); err != nil {
+			return err
+		}
+		if s.syncPending.Load() || g.cursor < boundary || g.pending() {
+			return nil
+		}
+		// 回访只判断最新真实用量之后的闲置；消费进度仍由增量事实推进。
+		if err := settleAbsence(ctx, tx, max(last, latest), checked, now, now, day); err != nil {
+			return err
+		}
+		return nil
+	})
 }
 
 type RecoveryCommand struct {
@@ -345,48 +334,45 @@ type RecoveryCommand struct {
 }
 
 func (s *Store) RecoverTree(ctx context.Context, id int64, cmd RecoveryCommand, now time.Time) error {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer sqlitedb.Rollback(tx, "Forest")
-	tree, err := readTree(ctx, tx, id)
-	if err != nil {
-		return err
-	}
-	key := fmt.Sprintf("recovery:%d:%d", id, cmd.Revision)
-	var done bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM forest_events WHERE key=?)`, key).Scan(&done); err != nil {
-		return err
-	}
-	if done {
-		return tx.Commit()
-	}
-	if tree.ConditionRevision != cmd.Revision {
-		return ErrConflict
-	}
-	cost, title := repairCost, "枝条重新舒展开了"
-	switch tree.Condition {
-	case "destroyed":
-		cost, title = replantCost, "残桩旁重新长出了绿意"
-	case "damaged":
-	default:
-		return fmt.Errorf("%w：这棵树现在不需要照料", ErrInvalid)
-	}
-	if err := spendResources(ctx, tx, key, cost, "照料这棵树所需的材料不足"); err != nil {
-		return err
-	}
-	if err := event(ctx, tx, key, s.usage.GrowthDate(now), now, tree.ID, title, "你带来了材料，也带回了这片树荫。"); err != nil {
-		return err
-	}
-	if err := changeCondition(ctx, tx, key, id, tree.Condition, "healthy", now); err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, `UPDATE event_trees SET tree_id=? WHERE event_key=?`, id, key); err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, `UPDATE event_outcomes SET restored=1 WHERE event_key=?`, key); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return sqlitedb.WithWriteTx(ctx, s.db, "Forest", func(tx *sql.Tx) error {
+		tree, err := readTree(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		key := fmt.Sprintf("recovery:%d:%d", id, cmd.Revision)
+		var done bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM forest_events WHERE key=?)`, key).Scan(&done); err != nil {
+			return err
+		}
+		if done {
+			return nil
+		}
+		if tree.ConditionRevision != cmd.Revision {
+			return ErrConflict
+		}
+		cost, title := repairCost, "枝条重新舒展开了"
+		switch tree.Condition {
+		case "destroyed":
+			cost, title = replantCost, "残桩旁重新长出了绿意"
+		case "damaged":
+		default:
+			return fmt.Errorf("%w：这棵树现在不需要照料", ErrInvalid)
+		}
+		if err := spendResources(ctx, tx, key, cost, "照料这棵树所需的材料不足"); err != nil {
+			return err
+		}
+		if err := event(ctx, tx, key, s.usage.GrowthDate(now), now, tree.ID, title, "你带来了材料，也带回了这片树荫。"); err != nil {
+			return err
+		}
+		if err := changeCondition(ctx, tx, key, id, tree.Condition, "healthy", now); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE event_trees SET tree_id=? WHERE event_key=?`, id, key); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE event_outcomes SET restored=1 WHERE event_key=?`, key); err != nil {
+			return err
+		}
+		return nil
+	})
 }

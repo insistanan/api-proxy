@@ -315,21 +315,11 @@ func (s *Store) contextChange(ctx context.Context, summary SystemLogSummary, cur
 	if err != nil {
 		return nil, fmt.Errorf("查询前序输入失败: %w", err)
 	}
-	defer rows.Close()
-	entries := make([]TrafficLog, 0, 2)
-	bytes := 0
-	for rows.Next() {
-		entry, err := s.scanTrafficRow(rows)
-		if err != nil {
-			return nil, err
-		}
-		bytes += len(entry.Body) + len(entry.HeadersJSON) + 512
-		if len(entries) >= maxDetailTrafficRows || bytes > maxDetailTrafficBytes {
-			return &ContextChange{PreviousRequestID: previousID, Notice: "前序输入超过查询预算，本次未比较上下文；可使用 CLI 查询前序记录"}, nil
-		}
-		entries = append(entries, entry)
+	entries, err := s.collectTrafficRows(rows, true, false)
+	if errors.Is(err, ErrLogDetailTooLarge) {
+		return &ContextChange{PreviousRequestID: previousID, Notice: "前序输入超过查询预算，本次未比较上下文；可使用 CLI 查询前序记录"}, nil
 	}
-	if err := rows.Err(); err != nil {
+	if err != nil {
 		return nil, err
 	}
 	return CompareContexts(previousID, inputContext(entries), current), nil

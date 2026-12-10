@@ -170,6 +170,23 @@ export function apiRequest<T = unknown>(url: string, options: RequestInit = {}):
   }, reading ? 30_000 : undefined)
 }
 
+export function apiJSON<T = unknown>(
+  url: string,
+  method: 'POST' | 'PUT' | 'PATCH' | 'DELETE',
+  value: unknown,
+  options?: Omit<RequestInit, 'method' | 'body'>
+): Promise<T> {
+  return apiRequest(url, { ...options, method, body: JSON.stringify(value) })
+}
+
+export function apiEndpoint<T>(url: string, method?: 'POST' | 'PUT' | 'PATCH' | 'DELETE'): () => Promise<T> {
+  return () => apiRequest(url, method ? { method } : undefined)
+}
+
+export function apiJSONEndpoint<I, T>(url: string, method: 'POST' | 'PUT' | 'PATCH' | 'DELETE'): (value: I) => Promise<T> {
+  return async value => apiJSON(url, method, value)
+}
+
 /** 写入已完成和读取刷新失败必须在提示中保留提交边界。 */
 export function apiErrorText(error: unknown): string {
   let message = error instanceof Error ? error.message : String(error)

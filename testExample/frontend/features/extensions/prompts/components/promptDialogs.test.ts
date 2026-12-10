@@ -11,7 +11,10 @@ import { promptsApi } from '@/api/prompts'
 import { packageJson } from '@/features/extensions/prompts/utils/promptShare'
 import { ApiError } from '@/shared/services/http'
 
-vi.mock('@/shared/components/overlay/AppDialog.vue', () => ({ default: { props: ['modelValue'], template: '<div v-if="modelValue"><slot /><slot name="actions" /></div>' } }))
+vi.mock('@/shared/components/overlay/AppDialog.vue', () => ({ default: {
+  props: ['modelValue', 'confirm'], emits: ['confirm'],
+  template: '<div v-if="modelValue"><slot /><slot name="actions"><button v-if="confirm" :disabled="confirm.disabled || confirm.loading" @click="$emit(\'confirm\')">{{ confirm.text }}</button></slot></div>'
+} }))
 const cleanups: (() => void)[] = []
 afterEach(() => { cleanups.splice(0).forEach(cleanup => cleanup()); vi.restoreAllMocks() })
 const settle = async () => { await new Promise(resolve => setTimeout(resolve, 0)); await nextTick() }

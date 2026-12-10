@@ -1,7 +1,6 @@
 package providers
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -13,7 +12,6 @@ import (
 	"insistanan/api-proxy/internal/protocol/types"
 	"io"
 	"log"
-	"net/http"
 	"strings"
 )
 
@@ -81,31 +79,8 @@ func (p *MessagesResponsesProvider) buildRequest(input RequestInput, upstream *c
 		return nil, fmt.Errorf("序列化Responses请求体失败: %w", err)
 	}
 
-	req, err := http.NewRequestWithContext(input.Ctx, http.MethodPost, upstreamreq.BuildUpstreamURL(upstream.GetEffectiveBaseURL(), "/v1", "/responses", upstream.UseFullURL), bytes.NewReader(reqBodyBytes))
-	if err != nil {
-		return nil, fmt.Errorf("创建Responses请求失败: %w", err)
-	}
-	req.Header = upstreamreq.PrepareUpstreamHeadersFromHeader(input.Header, req.URL.Host)
-	compatibility, identity := upstream.ResolveClientIdentity()
-	upstreamreq.PrepareTargetIdentity(req.Header, "responses", compatibility, identity)
-	if compatibility {
-		upstreamreq.SeedDisguiseSession(req.Header, conversationID, identity)
-		reqBodyBytes = upstreamreq.ApplyDisguisedIdentity(
-			req.Header,
-			reqBodyBytes,
-			identity,
-			upstreamreq.BodyFormatResponses,
-			claudeReq.Stream,
-		)
-		req.Body = io.NopCloser(bytes.NewReader(reqBodyBytes))
-		req.ContentLength = int64(len(reqBodyBytes))
-		req.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(reqBodyBytes)), nil }
-		req.Header.Del("Content-Length")
-	}
-	upstreamreq.SetAuthenticationHeader(req.Header, apiKey)
-	req.Header.Set("Content-Type", "application/json")
-
-	return &RequestOutcome{Request: req, OriginalBody: originalBodyBytes}, nil
+	input.ConversationID = conversationID
+	return buildMessagesConversionRequest(input, upstream, upstreamreq.BuildUpstreamURL(upstream.GetEffectiveBaseURL(), "/v1", "/responses", upstream.UseFullURL), "responses", reqBodyBytes, apiKey, claudeReq.Stream)
 }
 
 func (p *MessagesResponsesProvider) ConvertToClaudeResponse(providerResp *types.ProviderResponse) (*types.ClaudeResponse, error) {
@@ -122,70 +97,39 @@ func (p *MessagesResponsesProvider) ConvertToClaudeResponse(providerResp *types.
 }
 
 func (p *MessagesResponsesProvider) HandleStreamResponseCtx(ctx context.Context, body io.ReadCloser) (<-chan string, <-chan error, error) {
-	pump := newStreamPump(ctx)
-	eventChan, errChan := pump.eventChan, pump.errChan
-
-	conversationID := p.conversationID
-	claudeReq := p.claudeReq
-	upstream := p.upstream
-	resolvedModel := p.resolvedModel
-	enableChain := p.enableChain
-	chainIdentity := p.chainIdentity
-	chains := p.chainStore
-
-	go func() {
-		defer close(eventChan)
-		defer close(errChan)
-		defer codec.BindStreamBody(ctx, body)()
-
-		send := pump.send
-		fail := pump.fail
-
+	conversationID, claudeReq := p.conversationID, p.claudeReq
+	upstream, resolvedModel := p.upstream, p.resolvedModel
+	enableChain, chainIdentity, chains := p.enableChain, p.chainIdentity, p.chainStore
+	return startStream(ctx, body, func(pump *streamPump, scanner *codec.SSEEventReader) {
 		state := newResponsesToClaudeStreamState()
-		scanner := pump.newScanner(body)
-
-		for scanner.Scan() {
-			select {
-			case <-ctx.Done():
-				return
-			default:
+		if !pump.read(scanner, func(_ codec.SSEEvent, line string) streamStep {
+			if ctx.Err() != nil {
+				return streamDone
 			}
-			line, err := scanner.DataLine()
-			if err != nil {
-				fail(err)
-				return
-			}
-			if payload, isData := codec.ParseSSEDataLine(line); isData && payload == codec.SSEDoneMarker {
-				break
+			if line == codec.SSEDataLinePrefix+codec.SSEDoneMarker {
+				return streamFinish
 			}
 			if line == "" {
-				continue
+				return streamNext
 			}
 			events := state.processLine(line)
-			// 先登记总量再发事件，消费端处理 message_delta 时已能读到同一轮的值。
 			p.store(state.inputTotalTokens)
-			for _, event := range events {
-				if !send(event) {
-					return
-				}
+			if !pump.sendAll(events) {
+				return streamDone
 			}
 			if state.completed || state.failed {
-				break
+				return streamFinish
 			}
+			return streamNext
+		}) {
+			return
 		}
-		// 流内失败（response.failed / 顶层 error）：经 errChan 上报由消费端统一
-		// 写错误事件并补终止序列；不伪造 message_stop，也不登记链/缓存。
 		if state.failed {
-			fail(NewUpstreamStreamFailedError(state.capacityError, state.failedMessage))
+			pump.fail(NewUpstreamStreamFailedError(state.capacityError, state.failedMessage))
 			return
 		}
-		if !pump.finishRead(state.completed, scanner.Err()) {
+		if !pump.finishRead(state.completed, scanner.Err()) || !pump.sendAll(state.finish()) {
 			return
-		}
-		for _, event := range state.finish() {
-			if !send(event) {
-				return
-			}
 		}
 
 		if enableChain && chains != nil && state.completed && claudeReq != nil && state.upstreamResponseID != "" {
@@ -201,7 +145,5 @@ func (p *MessagesResponsesProvider) HandleStreamResponseCtx(ctx context.Context,
 				}
 			})
 		}
-	}()
-
-	return eventChan, errChan, nil
+	})
 }

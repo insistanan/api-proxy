@@ -22,11 +22,7 @@ func prepareAdoptions(adapter Adapter, current []byte, file *storeFile, changes 
 	if err != nil {
 		return nil, nil, err
 	}
-	root, field, err := configObject(adapter, current)
-	if err != nil {
-		return nil, nil, err
-	}
-	entries, err := configEntries(root, field)
+	entries, err := codec.entries(current)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -48,7 +44,7 @@ func prepareAdoptions(adapter Adapter, current []byte, file *storeFile, changes 
 		if !present {
 			for _, saved := range file.Disabled {
 				if saved.Agent == change.Agent && saved.Name == name {
-					entry, err = decodeEntrySnapshot(adapter, saved)
+					entry, err = codec.Decode(saved.Name, saved.Config)
 					if err != nil {
 						return nil, nil, err
 					}
@@ -89,12 +85,12 @@ func prepareAdoptions(adapter Adapter, current []byte, file *storeFile, changes 
 			return nil, nil, err
 		}
 		if slices.Contains(servers[index].Agents, change.Agent) {
-			base, _, err = replaceEntry(adapter, base, replacement.Name, merged)
+			base, _, err = codec.Replace(base, replacement.Name, merged)
 			if err != nil {
 				return nil, nil, err
 			}
 		} else {
-			snapshot, err := encodeEntry(adapter, replacement.Name, merged)
+			snapshot, err := codec.Encode(replacement.Name, merged)
 			if err != nil {
 				return nil, nil, err
 			}

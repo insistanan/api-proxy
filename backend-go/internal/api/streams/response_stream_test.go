@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/require"
 )
 
 func TestForwardUpstreamResponseBody(t *testing.T) {
@@ -28,18 +29,14 @@ func TestForwardUpstreamResponseBody(t *testing.T) {
 			Header:     http.Header{},
 			Body:       io.NopCloser(strings.NewReader("hello")),
 		}
-		if err := ForwardUpstreamResponseBody(c, resp, "application/json", false); err != nil {
-			t.Fatalf("err = %v", err)
-		}
+		require.NoError(t, ForwardUpstreamResponseBody(c, resp, "application/json", false), "err =")
 		if w.Body.String() != "hello" {
 			t.Fatalf("body = %q", w.Body.String())
 		}
 		if got := w.Header().Get("Content-Type"); got != "application/json" {
 			t.Fatalf("缺省 Content-Type 未生效, got %q", got)
 		}
-		if w.Code != 200 {
-			t.Fatalf("status = %d", w.Code)
-		}
+		require.False(t, w.Code != 200, "status = %d", w.Code)
 	})
 
 	t.Run("preserves upstream content type over default", func(t *testing.T) {
@@ -50,9 +47,7 @@ func TestForwardUpstreamResponseBody(t *testing.T) {
 			Body:       io.NopCloser(strings.NewReader("x")),
 		}
 		resp.Header.Set("Content-Type", "image/png")
-		if err := ForwardUpstreamResponseBody(c, resp, "application/json", false); err != nil {
-			t.Fatalf("err = %v", err)
-		}
+		require.NoError(t, ForwardUpstreamResponseBody(c, resp, "application/json", false), "err =")
 		if got := w.Header().Get("Content-Type"); got != "image/png" {
 			t.Fatalf("上游 Content-Type 应优先, got %q", got)
 		}
@@ -66,9 +61,7 @@ func TestForwardUpstreamResponseBody(t *testing.T) {
 			Body:       io.NopCloser(strings.NewReader("data: {}\n\n")),
 		}
 		resp.Header.Set("Content-Type", "text/event-stream")
-		if err := ForwardUpstreamResponseBody(c, resp, "", false); err != nil {
-			t.Fatalf("err = %v", err)
-		}
+		require.NoError(t, ForwardUpstreamResponseBody(c, resp, "", false), "err =")
 		if got := w.Header().Get("Cache-Control"); got != "no-cache" {
 			t.Fatalf("SSE 响应应强制 no-cache, got %q", got)
 		}
@@ -93,9 +86,7 @@ func TestForwardUpstreamResponseBody(t *testing.T) {
 	})
 
 	t.Run("missing response is an explicit error", func(t *testing.T) {
-		if err := ForwardUpstreamResponseBody(nil, nil, "", false); err == nil {
-			t.Fatal("缺少响应体不能被当作转发成功")
-		}
+		require.Error(t, ForwardUpstreamResponseBody(nil, nil, "", false), "缺少响应体不能被当作转发成功")
 	})
 }
 

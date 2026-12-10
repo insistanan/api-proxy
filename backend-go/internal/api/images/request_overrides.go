@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"mime"
 	"net/textproto"
 	"reflect"
@@ -51,14 +52,13 @@ func applyImagesModelMapping(contentType string, bodyBytes []byte, upstream *con
 	if err != nil {
 		return nil, "", err
 	}
-	outputParams, _, outputNonStream := imagesOutputOverrides(upstream)
-	for key, value := range outputParams {
-		extra[key] = value
-	}
-	forceNonStream = forceNonStream || outputNonStream
+	overrides := imagesOutputOverrides(upstream)
+	maps.Copy(extra, overrides.extra)
+	overrides.extra = extra
+	overrides.forceNonStream = overrides.forceNonStream || forceNonStream
 
 	if boundary, ok := codec.MultipartBoundary(contentType); ok {
-		return applyImagesMultipartOverrides(boundary, contentType, bodyBytes, upstream, extra, forceNonStream)
+		return applyImagesMultipartOverrides(boundary, contentType, bodyBytes, upstream, overrides)
 	}
 
 	payload, ok, err := readImagesJSONObject(contentType, bodyBytes)
@@ -66,34 +66,24 @@ func applyImagesModelMapping(contentType string, bodyBytes []byte, upstream *con
 		return nil, "", err
 	}
 	if ok {
-		return applyImagesJSONOverrides(contentType, bodyBytes, payload, upstream, extra, forceNonStream)
+		return applyImagesJSONOverrides(contentType, bodyBytes, payload, upstream, overrides)
 	}
-	if len(extra) > 0 {
+	if len(overrides.extra) > 0 {
 		return nil, "", &config.ConfigError{Message: "Images 自定义参数只能写入 JSON 或 multipart 请求"}
 	}
-	if forceNonStream {
+	if overrides.forceNonStream {
 		return nil, "", &config.ConfigError{Message: "强制非流式只能写入 JSON 或 multipart 请求"}
 	}
 	return bodyBytes, contentType, nil
 }
 
-func applyImagesJSONOverrides(contentType string, bodyBytes []byte, payload map[string]interface{}, upstream *config.UpstreamConfig, extra map[string]interface{}, forceNonStream bool) ([]byte, string, error) {
+func applyImagesJSONOverrides(contentType string, bodyBytes []byte, payload map[string]interface{}, upstream *config.UpstreamConfig, overrides imagesRequestOverrides) ([]byte, string, error) {
 	changed, err := rewriteImagesJSONModel(payload, upstream)
 	if err != nil {
 		return nil, "", err
 	}
-	if upstreamreq.StripRoutingMetadata(payload) {
-		changed = true
-	}
-	if injectImagesExtraParams(payload, extra) {
-		changed = true
-	}
-	if applyImagesOutputConfig(payload, upstream) {
-		changed = true
-	}
-	if forceNonStream && applyImagesForceNonStreamJSON(payload) {
-		changed = true
-	}
+	changed = upstreamreq.StripRoutingMetadata(payload) || changed
+	changed = overrides.applyJSON(payload) || changed
 	if err := toimages.ValidateOutputParameters(payload, false); err != nil {
 		return nil, "", err
 	}
@@ -141,30 +131,10 @@ func injectImagesExtraParams(payload map[string]interface{}, extra map[string]in
 	return changed
 }
 
-// applyImagesForceNonStreamJSON 把 stream 写成布尔 false，并去掉对非流式无意义的 partial_images。
-// 缺字段也补上，避免上游按默认值走流式。
-func applyImagesForceNonStreamJSON(payload map[string]interface{}) bool {
-	changed := false
-	if !imagesJSONBoolFalse(payload["stream"]) {
-		payload["stream"] = false
-		changed = true
-	}
-	if _, exists := payload["partial_images"]; exists {
-		delete(payload, "partial_images")
-		changed = true
-	}
-	return changed
-}
-
-func imagesJSONBoolFalse(value interface{}) bool {
-	flag, ok := value.(bool)
-	return ok && !flag
-}
-
-func applyImagesMultipartOverrides(boundary, contentType string, bodyBytes []byte, upstream *config.UpstreamConfig, extra map[string]interface{}, forceNonStream bool) ([]byte, string, error) {
+func applyImagesMultipartOverrides(boundary, contentType string, bodyBytes []byte, upstream *config.UpstreamConfig, overrides imagesRequestOverrides) ([]byte, string, error) {
 	metadata := extractImagesRequestMetadata(contentType, bodyBytes)
 	resolved, modelChanged := resolveImagesUpstreamModel(metadata.Model, upstream)
-	if !modelChanged && len(extra) == 0 && !forceNonStream {
+	if !modelChanged && len(overrides.extra) == 0 && !overrides.forceNonStream {
 		return bodyBytes, contentType, nil
 	}
 
@@ -174,39 +144,29 @@ func applyImagesMultipartOverrides(boundary, contentType string, bodyBytes []byt
 	}
 	changed := false
 	if modelChanged {
-		updated, wrote, err := rewriteImagesMultipartModel(parts, resolved, metadata.Model)
+		parts, changed, err = setImagesMultipartText(parts, "model", resolved, true)
 		if err != nil {
 			return nil, "", err
 		}
-		parts = updated
-		changed = wrote
+		if changed {
+			logImagesModelMapping(metadata.Model, resolved)
+		}
 	}
-	updated, wrote, err := appendImagesMultipartParams(parts, extra)
+	parts, wrote, err := appendImagesMultipartParams(parts, overrides.extra)
 	if err != nil {
 		return nil, "", err
 	}
-	parts = updated
-	if wrote {
-		changed = true
-	}
-	_, removedFields, _ := imagesOutputOverrides(upstream)
-	updated, wrote = stripImagesMultipartFields(parts, removedFields)
-	parts = updated
 	changed = changed || wrote
-	if forceNonStream {
-		updated, wrote, err = rewriteImagesMultipartStreamFalse(parts)
+	parts, wrote = stripImagesMultipartFields(parts, overrides.removed)
+	changed = changed || wrote
+	if overrides.forceNonStream {
+		parts, wrote, err = setImagesMultipartText(parts, "stream", "false", false)
 		if err != nil {
 			return nil, "", err
 		}
-		parts = updated
-		if wrote {
-			changed = true
-		}
-		updated, wrote = stripImagesMultipartPartialImages(parts)
-		parts = updated
-		if wrote {
-			changed = true
-		}
+		changed = changed || wrote
+		parts, wrote = stripImagesMultipartFields(parts, []string{"partial_images"})
+		changed = changed || wrote
 	}
 	if !changed {
 		return bodyBytes, contentType, nil
@@ -218,52 +178,32 @@ func applyImagesMultipartOverrides(boundary, contentType string, bodyBytes []byt
 	return mappedBody, mappedContentType, nil
 }
 
-func rewriteImagesMultipartModel(parts []codec.MultipartPart, resolved, requested string) ([]codec.MultipartPart, bool, error) {
+// model 忽略已经等于目标值的重复部件；stream 以第一个文本部件为准。
+func setImagesMultipartText(parts []codec.MultipartPart, field, value string, skipMatching bool) ([]codec.MultipartPart, bool, error) {
 	found := false
-	for index := range parts {
-		// 带 filename 的部件是上传文件，即使字段名恰好叫 model 也不是模型名。
-		if parts[index].FormName != "model" || parts[index].FileName != "" {
+	for i := range parts {
+		part := &parts[i]
+		if part.FormName != field || part.FileName != "" {
 			continue
 		}
 		found = true
-		if strings.TrimSpace(string(parts[index].Content)) == resolved {
-			continue
+		if strings.TrimSpace(string(part.Content)) == value {
+			if skipMatching {
+				continue
+			}
+			return parts, false, nil
 		}
-		parts[index].Content = []byte(resolved)
-		logImagesModelMapping(requested, resolved)
+		part.Content = []byte(value)
 		return parts, true, nil
 	}
 	if found {
 		return parts, false, nil
 	}
-	part, err := newImagesTextPart("model", resolved)
-	if err != nil {
-		return nil, false, err
-	}
-	logImagesModelMapping(requested, resolved)
-	return append(parts, part), true, nil
-}
-
-func rewriteImagesMultipartStreamFalse(parts []codec.MultipartPart) ([]codec.MultipartPart, bool, error) {
-	for index := range parts {
-		if parts[index].FormName != "stream" || parts[index].FileName != "" {
-			continue
-		}
-		if strings.TrimSpace(string(parts[index].Content)) == "false" {
-			return parts, false, nil
-		}
-		parts[index].Content = []byte("false")
-		return parts, true, nil
-	}
-	part, err := newImagesTextPart("stream", "false")
+	part, err := newImagesTextPart(field, value)
 	if err != nil {
 		return nil, false, err
 	}
 	return append(parts, part), true, nil
-}
-
-func stripImagesMultipartPartialImages(parts []codec.MultipartPart) ([]codec.MultipartPart, bool) {
-	return stripImagesMultipartFields(parts, []string{"partial_images"})
 }
 
 func stripImagesMultipartFields(parts []codec.MultipartPart, names []string) ([]codec.MultipartPart, bool) {
@@ -288,9 +228,9 @@ func stripImagesMultipartFields(parts []codec.MultipartPart, names []string) ([]
 
 // imagesOutputOverrides 是两种上游协议的唯一输出覆盖规则。
 // 显式切换格式时清除仅属于其他格式的控制参数，蒙版和多图数量仍保留并校验。
-func imagesOutputOverrides(upstream *config.UpstreamConfig) (map[string]interface{}, []string, bool) {
+func imagesOutputOverrides(upstream *config.UpstreamConfig) imagesRequestOverrides {
 	if upstream == nil || upstream.ImagesOutputFormat == "" {
-		return nil, nil, false
+		return imagesRequestOverrides{}
 	}
 	format := upstream.ImagesOutputFormat
 	params := map[string]interface{}{"output_format": format}
@@ -312,20 +252,33 @@ func imagesOutputOverrides(upstream *config.UpstreamConfig) (map[string]interfac
 	if specialFormat {
 		removed = append(removed, "output_compression", "partial_images", "prompt_rewriter")
 	}
-	return params, removed, specialFormat && upstream.ServiceType != "responses"
+	return imagesRequestOverrides{params, removed, specialFormat && upstream.ServiceType != "responses"}
 }
 
-func applyImagesOutputConfig(payload map[string]interface{}, upstream *config.UpstreamConfig) bool {
-	params, removed, forceNonStream := imagesOutputOverrides(upstream)
-	changed := injectImagesExtraParams(payload, params)
-	for _, key := range removed {
+type imagesRequestOverrides struct {
+	extra          map[string]any
+	removed        []string
+	forceNonStream bool
+}
+
+func (o imagesRequestOverrides) applyJSON(payload map[string]any) bool {
+	changed := injectImagesExtraParams(payload, o.extra)
+	for _, key := range o.removed {
 		if _, exists := payload[key]; exists {
 			delete(payload, key)
 			changed = true
 		}
 	}
-	if forceNonStream && applyImagesForceNonStreamJSON(payload) {
-		changed = true
+	if o.forceNonStream {
+		flag, ok := payload["stream"].(bool)
+		if !ok || flag {
+			payload["stream"] = false
+			changed = true
+		}
+		if _, exists := payload["partial_images"]; exists {
+			delete(payload, "partial_images")
+			changed = true
+		}
 	}
 	return changed
 }

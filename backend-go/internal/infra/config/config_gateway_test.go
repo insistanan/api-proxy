@@ -3,6 +3,8 @@ package config
 import (
 	"encoding/json"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 )
 
 func clearManagedEnv(t *testing.T) {
@@ -29,31 +31,19 @@ func TestManagedSettingsMigration(t *testing.T) {
 	for _, raw := range []string{`{}`, `{"settings":{}}`} {
 		var candidate Config
 		changed, err := migrateManagedSettings(&candidate, []byte(raw))
-		if err != nil || !changed {
-			t.Fatalf("迁移失败: changed=%v err=%v", changed, err)
-		}
+		require.False(t, err != nil || !changed, "迁移失败: changed=%v err=%v", changed, err)
 		gateway := candidate.Settings.Gateway
-		if gateway.EnableRequestLogs || gateway.EnableResponseLogs || gateway.MetricsRetentionDays != 30 || gateway.RequestTimeout != 600000 || gateway.StreamIdleTimeout != 900 {
-			t.Fatalf("旧部署策略未保留: %+v", gateway)
-		}
-		if candidate.Settings.Disguise.ClaudeCodeVersion != "7.1.1" || !candidate.Settings.Disguise.AutoUpdateFromRegistry {
-			t.Fatal("旧版本迁移或缺失 settings 默认值错误")
-		}
+		require.False(t, gateway.EnableRequestLogs || gateway.EnableResponseLogs || gateway.MetricsRetentionDays != 30 || gateway.RequestTimeout != 600000 || gateway.StreamIdleTimeout != 900, "旧部署策略未保留: %+v", gateway)
+		require.False(t, candidate.Settings.Disguise.ClaudeCodeVersion != "7.1.1" || !candidate.Settings.Disguise.AutoUpdateFromRegistry, "旧版本迁移或缺失 settings 默认值错误")
 		// 迁移结果持久化后，旧 env 再变化也不能覆盖用户设置。
 		encoded, err := json.Marshal(candidate)
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		t.Setenv("CLAUDE_CODE_DISGUISE_VERSION", "8.1.1")
 		t.Setenv("METRICS_RETENTION_DAYS", "3")
 		var restored Config
-		if err := json.Unmarshal(encoded, &restored); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, json.Unmarshal(encoded, &restored))
 		changed, err = migrateManagedSettings(&restored, encoded)
-		if err != nil || changed || restored.Settings.Disguise.ClaudeCodeVersion != "7.1.1" || restored.Settings.Gateway.MetricsRetentionDays != 30 {
-			t.Fatalf("重复迁移改写了已保存设置: changed=%v err=%v", changed, err)
-		}
+		require.False(t, err != nil || changed || restored.Settings.Disguise.ClaudeCodeVersion != "7.1.1" || restored.Settings.Gateway.MetricsRetentionDays != 30, "重复迁移改写了已保存设置: changed=%v err=%v", changed, err)
 		t.Setenv("CLAUDE_CODE_DISGUISE_VERSION", "7.1.1")
 		t.Setenv("METRICS_RETENTION_DAYS", "30")
 	}
@@ -65,15 +55,11 @@ func TestManagedSettingsPreserveExplicitValues(t *testing.T) {
 	t.Setenv("ENABLE_REQUEST_LOGS", "true")
 	data := []byte(`{"settings":{"gateway":{"enableRequestLogs":false},"disguise":{"claudeCodeVersion":"","codexVersion":"","autoUpdateFromRegistry":false}}}`)
 	var candidate Config
-	if err := json.Unmarshal(data, &candidate); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, json.Unmarshal(data, &candidate))
 	if _, err := migrateManagedSettings(&candidate, data); err != nil {
 		t.Fatal(err)
 	}
-	if candidate.Settings.Gateway.EnableRequestLogs || candidate.Settings.Disguise.AutoUpdateFromRegistry || candidate.Settings.Disguise.ClaudeCodeVersion != "" {
-		t.Fatal("显式 false 或空版本不得被旧 env 或默认值覆盖")
-	}
+	require.False(t, candidate.Settings.Gateway.EnableRequestLogs || candidate.Settings.Disguise.AutoUpdateFromRegistry || candidate.Settings.Disguise.ClaudeCodeVersion != "", "显式 false 或空版本不得被旧 env 或默认值覆盖")
 }
 
 func TestManagedSettingsRejectInvalidEnv(t *testing.T) {
@@ -100,9 +86,7 @@ func TestStreamContentIdleTimeoutMigrationFollowsStreamIdleTimeout(t *testing.T)
 			clearManagedEnv(t)
 			t.Setenv("STREAM_IDLE_TIMEOUT", tc.env)
 			var candidate Config
-			if err := json.Unmarshal([]byte(tc.raw), &candidate); err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, json.Unmarshal([]byte(tc.raw), &candidate))
 			if _, err := migrateManagedSettings(&candidate, []byte(tc.raw)); err != nil {
 				t.Fatalf("迁移失败: %v", err)
 			}
@@ -117,17 +101,13 @@ func TestLogPolicyMigrationPreservesExistingCollection(t *testing.T) {
 	clearManagedEnv(t)
 	for _, enabled := range []bool{false, true} {
 		raw, err := json.Marshal(map[string]any{"settings": map[string]any{"gateway": map[string]any{"enableRequestLogs": enabled, "enableResponseLogs": enabled}}})
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		var candidate Config
 		if _, err := migrateManagedSettings(&candidate, raw); err != nil {
 			t.Fatal(err)
 		}
 		gateway := candidate.Settings.Gateway
-		if gateway.EnableRequestLogs != enabled || gateway.EnableResponseLogs != enabled || gateway.LogCaptureMode != "bounded" || gateway.LogBodyLimitKB != 1024 || gateway.LogRetentionDays != 2 || gateway.LogBudgetMB != 0 || gateway.HistoryCacheMB != 16 {
-			t.Fatalf("日志迁移改变原行为: %+v", gateway)
-		}
+		require.False(t, gateway.EnableRequestLogs != enabled || gateway.EnableResponseLogs != enabled || gateway.LogCaptureMode != "bounded" || gateway.LogBodyLimitKB != 1024 || gateway.LogRetentionDays != 2 || gateway.LogBudgetMB != 0 || gateway.HistoryCacheMB != 16, "日志迁移改变原行为: %+v", gateway)
 	}
 }
 
@@ -145,9 +125,7 @@ func TestRejectInvalidLogPolicy(t *testing.T) {
 	} {
 		settings := DefaultGatewaySettings()
 		change(&settings)
-		if err := ValidateGatewaySettings(settings); err == nil {
-			t.Fatalf("无效日志策略未被拒绝: %+v", settings)
-		}
+		require.Errorf(t, ValidateGatewaySettings(settings), "无效日志策略未被拒绝: %+v", settings)
 	}
 }
 
@@ -157,12 +135,8 @@ func TestLegacyLogRetentionFieldsMigrate(t *testing.T) {
 	raw := []byte(`{"settings":{"gateway":{"logRuntimeRetentionDays":3,"logCallRetentionDays":7,"logBodyRetentionDays":1,"metricsPersistenceEnabled":true,"logDBPath":".config/logs.db"}}}`)
 	var candidate Config
 	retired, err := decodeStoredConfig(raw, &candidate)
-	if err != nil {
-		t.Fatalf("旧日志字段不应阻止配置解码: %v", err)
-	}
-	if !retired {
-		t.Fatal("旧日志字段应标记为需要回写")
-	}
+	require.NoError(t, err, "旧日志字段不应阻止配置解码: %v", err)
+	require.True(t, retired, "旧日志字段应标记为需要回写")
 	if _, err := migrateManagedSettings(&candidate, raw); err != nil {
 		t.Fatalf("旧日志字段迁移失败: %v", err)
 	}

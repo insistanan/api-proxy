@@ -37,44 +37,34 @@ func (s *Store) ListLogCalls(ctx context.Context, opts LogConversationListOption
 	if s == nil || !s.requestIndex {
 		return page, fmt.Errorf("日志调用索引不可用")
 	}
-	limit := opts.Limit
-	if limit <= 0 {
-		limit = 50
-	}
-	limit = min(limit, 100)
+	limit := logPageLimit(opts.Limit, 50)
 	filter, args := requestIndexPredicate(opts, s.bootID)
 	query := `SELECT summary_json, boot_id,
 		(SELECT COUNT(DISTINCT ` + attemptRecordKeySQL + `) FROM request_logs r WHERE r.request_id = i.request_id),
 		COALESCE((SELECT MAX(id) FROM request_logs r WHERE r.request_id = i.request_id), 0)
 		FROM log_request_index i WHERE 1 = 1` + filter
-	if opts.Cursor != "" {
-		cursor, err := decodeLogCursor(opts.Cursor)
-		if err != nil {
-			return page, err
-		}
-		query += ` AND (started_at < ? OR (started_at = ? AND request_id < ?))`
-		args = append(args, cursor.Time, cursor.Time, cursor.Key)
+	query, args, err := startedLogPage(query, args, opts.Cursor, logCursor{}, limit)
+	if err != nil {
+		return page, err
 	}
-	query += ` ORDER BY started_at DESC, request_id DESC LIMIT ?`
-	args = append(args, limit+1)
 	rows, err := s.readDB.QueryContext(ctx, query, args...)
 	if err != nil {
 		return page, fmt.Errorf("查询模型调用失败: %w", err)
 	}
-	defer rows.Close()
-	for rows.Next() {
+	err = sqlitedb.VisitRows(rows, func(row sqlitedb.Scanner) error {
 		var call LogCallSummary
 		var body, bootID string
-		if err := rows.Scan(&body, &bootID, &call.AttemptCount, &call.AttemptsVersion); err != nil {
-			return page, err
+		if err := row.Scan(&body, &bootID, &call.AttemptCount, &call.AttemptsVersion); err != nil {
+			return err
 		}
+		var err error
 		call.Summary, err = s.decodeIndexedSummary(body, bootID)
-		if err != nil {
-			return page, err
+		if err == nil {
+			page.Calls = append(page.Calls, call)
 		}
-		page.Calls = append(page.Calls, call)
-	}
-	if err := rows.Err(); err != nil {
+		return err
+	})
+	if err != nil {
 		return page, err
 	}
 	if len(page.Calls) > limit {

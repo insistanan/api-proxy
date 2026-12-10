@@ -20,19 +20,22 @@ import (
 )
 
 func openDatabase(ctx context.Context, path string) (*sql.DB, error) {
+	return openHistoryDB(ctx, path, "mode=ro&_pragma=busy_timeout(1000)")
+}
+
+func openHistoryDB(ctx context.Context, path, options string) (*sql.DB, error) {
 	filePath := filepath.ToSlash(path)
 	if !strings.HasPrefix(filePath, "/") {
 		filePath = "/" + filePath
 	}
-	dsn := (&url.URL{Scheme: "file", Path: filePath, RawQuery: "mode=ro&_pragma=busy_timeout(1000)"}).String()
+	dsn := (&url.URL{Scheme: "file", Path: filePath, RawQuery: options}).String()
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
 	if err := db.PingContext(ctx); err != nil {
-		db.Close()
-		return nil, err
+		return nil, errors.Join(err, db.Close())
 	}
 	return db, nil
 }

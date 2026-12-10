@@ -125,27 +125,37 @@ func mergeDSHProviders(previous map[string]interface{}, next map[string]DSHProvi
 				}
 			}
 		}
-		for _, field := range []string{"apiKeyEnv", "api", "baseURL", "displayName", "models"} {
-			delete(old, field)
-		}
-		for field, value := range dshProviderToMap(provider) {
-			old[field] = value
-		}
+		setDSHText(old, "apiKeyEnv", strings.TrimSpace(provider.APIKeyEnv))
+		setDSHText(old, "api", provider.API)
+		setDSHText(old, "baseURL", provider.BaseURL)
+		setDSHText(old, "displayName", provider.DisplayName)
 		models := make([]interface{}, 0, len(provider.Models))
 		for _, model := range provider.Models {
 			merged := copyObject(oldModels[model.ID])
-			for _, field := range []string{"id", "name", "input", "reasoningEfforts", "contextWindow", "maxTokens"} {
-				delete(merged, field)
-			}
-			for field, value := range dshModelToMap(model) {
-				merged[field] = value
-			}
+			merged["id"] = model.ID
+			setDSHText(merged, "name", model.Name)
+			setDSHField(merged, "input", model.Input, len(model.Input) != 0)
+			setDSHField(merged, "reasoningEfforts", model.ReasoningEfforts, model.ReasoningEfforts != nil)
+			setDSHField(merged, "contextWindow", model.ContextWindow, model.ContextWindow != nil)
+			setDSHField(merged, "maxTokens", model.MaxTokens, model.MaxTokens != nil)
 			models = append(models, merged)
 		}
 		old["models"] = models
 		result[name] = old
 	}
 	return result
+}
+
+func setDSHText(object map[string]any, key, value string) {
+	setDSHField(object, key, value, value != "")
+}
+
+func setDSHField(object map[string]any, key string, value any, set bool) {
+	if set {
+		object[key] = value
+	} else {
+		delete(object, key)
+	}
 }
 
 // prepareDSHCredentials 使用新引用发布替换值，旧 settings 在提交前仍读到原凭据。

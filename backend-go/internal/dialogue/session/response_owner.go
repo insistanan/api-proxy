@@ -50,13 +50,6 @@ func (sm *SessionManager) setResponseMappingLocked(responseID string, ref respon
 	ids[responseID] = struct{}{}
 }
 
-func (sm *SessionManager) forgetResponseMappingLocked(responseID string) {
-	if ref, exists := sm.responseMapping[responseID]; exists {
-		sm.unindexResponseLocked(ref.SessionID, responseID)
-	}
-	delete(sm.responseMapping, responseID)
-}
-
 func (sm *SessionManager) forgetSessionResponsesLocked(sessionID string) {
 	for responseID := range sm.responseIndex[sessionID] {
 		delete(sm.responseMapping, responseID)

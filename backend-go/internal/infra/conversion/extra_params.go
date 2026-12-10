@@ -20,47 +20,103 @@ var reservedExtraParamRoots = map[string]struct{}{
 	"system": {}, "systemInstruction": {}, "system_instruction": {}, "tools": {}, "previous_response_id": {},
 }
 
-// NormalizeExtraParams 归一化渠道自定义参数。键是上游请求体里的点号路径，如 seed、generationConfig.topK。
-// nil 与空 map 都表示没有参数。键会去掉首尾空白；空路径、保留字段、含通配符的路径、
-// 互为前缀的路径（a 与 a.b）和非法值都显式报错，不静默丢弃。
-func NormalizeExtraParams(params map[string]string) (map[string]string, error) {
-	if len(params) == 0 {
-		return nil, nil
-	}
-	rawKeys := make([]string, 0, len(params))
-	for key := range params {
-		rawKeys = append(rawKeys, key)
-	}
-	sort.Strings(rawKeys)
+// 非图片渠道的参数名是点号路径，Images 的参数名是原生字段。
+type extraParamKind bool
 
-	normalized := make(map[string]string, len(rawKeys))
-	for _, rawKey := range rawKeys {
+const (
+	conversationParams extraParamKind = false
+	imagesParams       extraParamKind = true
+)
+
+func NormalizeExtraParams(params map[string]string) (map[string]string, error) {
+	normalized, _, err := collectExtraParams(params, conversationParams, false)
+	return normalized, err
+}
+
+func NormalizeImagesExtraParams(params map[string]string) (map[string]string, error) {
+	normalized, _, err := collectExtraParams(params, imagesParams, false)
+	return normalized, err
+}
+
+func ParseExtraParams(params map[string]string) (map[string]any, error) {
+	_, parsed, err := collectExtraParams(params, conversationParams, true)
+	return parsed, err
+}
+
+func ParseImagesExtraParams(params map[string]string) (map[string]any, error) {
+	_, parsed, err := collectExtraParams(params, imagesParams, true)
+	return parsed, err
+}
+
+func collectExtraParams(params map[string]string, kind extraParamKind, parse bool) (map[string]string, map[string]any, error) {
+	var parsed map[string]any
+	if parse {
+		parsed = make(map[string]any, len(params))
+	}
+	if len(params) == 0 {
+		return nil, parsed, nil
+	}
+	var prefix string
+	validate := validateExtraParamPath
+	if kind == imagesParams {
+		prefix, validate = "Images ", validateImageParamKey
+	}
+	keys := sortedParamKeys(params)
+	normalized := make(map[string]string, len(keys))
+	for _, rawKey := range keys {
 		key := strings.TrimSpace(rawKey)
-		if err := validateExtraParamPath(key); err != nil {
-			return nil, err
+		if err := validate(key); err != nil {
+			return nil, nil, err
 		}
 		if _, exists := normalized[key]; exists {
-			return nil, &OptionsError{Message: fmt.Sprintf("自定义参数名重复: %s", key)}
+			return nil, nil, &OptionsError{Message: fmt.Sprintf("%s自定义参数名重复: %s", prefix, key)}
 		}
 		value := strings.TrimSpace(params[rawKey])
-		if _, err := ParseExtraParamValue(value); err != nil {
-			return nil, &OptionsError{Message: fmt.Sprintf("自定义参数 %q 的值无效: %s", key, err.Error())}
+		typed, err := ParseExtraParamValue(value)
+		if err != nil {
+			return nil, nil, &OptionsError{Message: fmt.Sprintf("%s自定义参数 %q 的值无效: %s", prefix, key, err)}
 		}
 		normalized[key] = value
+		if parse {
+			parsed[key] = typed
+		}
 	}
-	keys := make([]string, 0, len(normalized))
-	for key := range normalized {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	for index, key := range keys {
-		for _, other := range keys[index+1:] {
-			if strings.HasPrefix(other, key+".") {
-				return nil, &OptionsError{Message: fmt.Sprintf("自定义参数 %q 与 %q 互相包含，请只保留一个", key, other)}
+	if kind == conversationParams {
+		keys = keys[:0]
+		for key := range normalized {
+			keys = append(keys, key)
+		}
+		sort.Strings(keys)
+		for index, key := range keys {
+			path := key + "."
+			after := keys[index+1:]
+			if i := sort.SearchStrings(after, path); i < len(after) && strings.HasPrefix(after[i], path) {
+				return nil, nil, &OptionsError{Message: fmt.Sprintf("自定义参数 %q 与 %q 互相包含，请只保留一个", key, after[i])}
 			}
 		}
 	}
-	return normalized, nil
+	return normalized, parsed, nil
+}
+
+func sortedParamKeys(params map[string]string) []string {
+	keys := make([]string, 0, len(params))
+	for key := range params {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+func validateImageParamKey(key string) error {
+	switch {
+	case key == "":
+		return &OptionsError{Message: "Images 自定义参数名不能为空"}
+	case strings.ContainsAny(key, "\r\n"):
+		return &OptionsError{Message: "Images 自定义参数名不能包含换行"}
+	case key == "model" || key == "stream":
+		return &OptionsError{Message: fmt.Sprintf("Images 自定义参数不能使用保留字段 %q", key)}
+	}
+	return nil
 }
 
 func validateExtraParamPath(key string) error {
@@ -80,23 +136,6 @@ func validateExtraParamPath(key string) error {
 		return &OptionsError{Message: fmt.Sprintf("自定义参数不能使用保留字段 %q", segments[0])}
 	}
 	return nil
-}
-
-// ParseExtraParams 把已保存的文本参数解析成可写入 JSON 的值。
-func ParseExtraParams(params map[string]string) (map[string]interface{}, error) {
-	normalized, err := NormalizeExtraParams(params)
-	if err != nil {
-		return nil, err
-	}
-	parsed := make(map[string]interface{}, len(normalized))
-	for key, value := range normalized {
-		typed, err := ParseExtraParamValue(value)
-		if err != nil {
-			return nil, &OptionsError{Message: fmt.Sprintf("自定义参数 %q 的值无效: %s", key, err.Error())}
-		}
-		parsed[key] = typed
-	}
-	return parsed, nil
 }
 
 // ParseExtraParamValue 按文本推断 JSON 类型：true/false/null、JSON 数字、对象和数组按对应类型，

@@ -68,6 +68,76 @@ func (s *SkillsAPI) locationOptions() (skills.LocationOptions, error) {
 	}, nil
 }
 
+func (s *SkillsAPI) managedLocations() (skills.LocationOptions, map[string]skills.Location, error) {
+	opts, err := s.locationOptions()
+	if err != nil {
+		return opts, nil, operationFailure("internal", err.Error(), "")
+	}
+	locations, err := skills.BaseLocations(opts)
+	if err != nil {
+		return opts, nil, operationFailure("internal", err.Error(), "")
+	}
+	byKey := make(map[string]skills.Location, len(locations))
+	for _, location := range locations {
+		byKey[location.Key] = location
+	}
+	return opts, byKey, nil
+}
+
+// 目录解析和使用在同一次持锁期间完成，避免目录切换穿过读写操作。
+func (s *SkillsAPI) withLocations(run func(skills.LocationOptions) (any, error)) (any, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	opts, err := s.locationOptions()
+	if err != nil {
+		return nil, operationFailure("internal", err.Error(), "")
+	}
+	return run(opts)
+}
+
+func (s *SkillsAPI) withReference(req SkillReferenceRequest, run func(skills.LocationOptions, skills.Item) (any, error)) (any, error) {
+	return s.withLocations(func(opts skills.LocationOptions) (any, error) {
+		ref, err := skills.Resolve(req.LocationKey, req.Name, opts)
+		if err != nil {
+			return nil, invalidClientInput(err)
+		}
+		return run(opts, ref)
+	})
+}
+
+func (s *SkillsAPI) withManagedLocations(run func(skills.LocationOptions, map[string]skills.Location) (any, error)) (any, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	opts, locations, err := s.managedLocations()
+	if err != nil {
+		return nil, err
+	}
+	return run(opts, locations)
+}
+
+func skillTargetLocations(locations map[string]skills.Location, targets []string, source string) ([]skills.Location, error) {
+	action, readOnlyHint := "复制", ""
+	if source == "" {
+		action, readOnlyHint = "安装", "，请选择用户 Skill 目录"
+		targets = skills.EnsureProjectTarget(targets)
+	}
+	result := make([]skills.Location, 0, len(targets))
+	for _, target := range targets {
+		location, ok := locations[target]
+		if !ok {
+			return nil, operationFailure("invalid", fmt.Sprintf("未知%s目标: %s", action, target), "")
+		}
+		if location.ReadOnly {
+			return nil, operationFailure("invalid", fmt.Sprintf("%s目标 %s 为只读目录%s", action, location.Agent, readOnlyHint), "")
+		}
+		if target == source {
+			return nil, operationFailure("invalid", "复制目标不能与来源相同", "")
+		}
+		result = append(result, location)
+	}
+	return result, nil
+}
+
 // openCodeSkillsDir 由本层解析：OpenCode 配置路径的多级回退规则归 OpenCode 配置页所有，
 // internal/clients/skills 不重复实现该规则，改为按参数接收。
 func openCodeSkillsDir() string {
@@ -129,102 +199,81 @@ type SkillToggleRequest struct {
 
 // ListSkills 仅枚举当前运行用户的已知 Agent Skill 目录，避免把任意路径暴露为文件浏览器。
 func (s *SkillsAPI) List() (any, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	opts, err := s.locationOptions()
-	if err != nil {
-		return nil, operationFailure("internal", err.Error(), "")
-	}
-	locations, err := skills.Locations(opts)
-	if err != nil {
-		return nil, operationFailure("internal", fmt.Sprintf("解析 Skills 目录失败: %v", err), "")
-	}
-
-	remote, err := skills.ProjectRemoteInstallations(opts.ProjectDir)
-	if err != nil {
-		return nil, clientFileError(err)
-	}
-	items := make([]skills.Item, 0)
-	for index, location := range locations {
-		found, err := skills.Scan(location, opts.ProjectDir)
+	return s.withLocations(func(opts skills.LocationOptions) (any, error) {
+		locations, err := skills.Locations(opts)
 		if err != nil {
-			locations[index].Error = err.Error()
-			continue
+			return nil, operationFailure("internal", fmt.Sprintf("解析 Skills 目录失败: %v", err), "")
 		}
-		if location.Key == "project" {
-			for i := range found {
-				found[i].Repository = remote[found[i].Name].Source.Repository
+
+		remote, err := skills.ProjectRemoteInstallations(opts.ProjectDir)
+		if err != nil {
+			return nil, clientFileError(err)
+		}
+		items := make([]skills.Item, 0)
+		for index, location := range locations {
+			found, err := skills.Scan(location, opts.ProjectDir)
+			if err != nil {
+				locations[index].Error = err.Error()
+				continue
 			}
+			if location.Key == "project" {
+				for i := range found {
+					found[i].Repository = remote[found[i].Name].Source.Repository
+				}
+			}
+			items = append(items, found...)
 		}
-		items = append(items, found...)
-	}
-	manifest, err := skills.ReadManifest(opts.ProjectDir)
-	if err != nil {
-		return nil, operationFailure("internal", err.Error(), "")
-	}
-	sort.Slice(items, func(i, j int) bool {
-		if items[i].Agent == items[j].Agent {
-			return items[i].Name < items[j].Name
+		manifest, err := skills.ReadManifest(opts.ProjectDir)
+		if err != nil {
+			return nil, operationFailure("internal", err.Error(), "")
 		}
-		return items[i].Agent < items[j].Agent
+		sort.Slice(items, func(i, j int) bool {
+			if items[i].Agent == items[j].Agent {
+				return items[i].Name < items[j].Name
+			}
+			return items[i].Agent < items[j].Agent
+		})
+		return map[string]any{
+			"locations":     locations,
+			"skills":        items,
+			"manifest":      manifest.Skills,
+			"managedAgents": skills.ManagedAgentKeys,
+		}, nil
 	})
-	return map[string]any{
-		"locations":     locations,
-		"skills":        items,
-		"manifest":      manifest.Skills,
-		"managedAgents": skills.ManagedAgentKeys,
-	}, nil
 }
 
 func (s *SkillsAPI) GetContent(req SkillReferenceRequest) (any, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	opts, err := s.locationOptions()
-	if err != nil {
-		return nil, operationFailure("internal", err.Error(), "")
-	}
-	ref, err := skills.Resolve(req.LocationKey, req.Name, opts)
-	if err != nil {
-		return nil, invalidClientInput(err)
-	}
-	content, err := skills.ReadContent(ref)
-	if err != nil {
-		return nil, operationFailure("internal", fmt.Sprintf("读取 Skill 失败: %v", err), "")
-	}
-	return map[string]any{"content": string(content), "path": skills.ContentPath(ref), "language": skills.ContentLanguage(content)}, nil
+	return s.withReference(req, func(opts skills.LocationOptions, ref skills.Item) (any, error) {
+		content, err := skills.ReadContent(ref)
+		if err != nil {
+			return nil, operationFailure("internal", fmt.Sprintf("读取 Skill 失败: %v", err), "")
+		}
+		return map[string]any{"content": string(content), "path": skills.ContentPath(ref), "language": skills.ContentLanguage(content)}, nil
+	})
 }
 
 // GetLatestSkillBackup 返回与当前内容匹配的最近一份译文。
 // 相同原文的不同 Agent 副本共享译文；原文内容变化时不恢复旧译文。
 func (s *SkillsAPI) GetLatestBackup(req SkillReferenceRequest) (any, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	opts, err := s.locationOptions()
-	if err != nil {
-		return nil, operationFailure("internal", err.Error(), "")
-	}
-	ref, err := skills.Resolve(req.LocationKey, req.Name, opts)
-	if err != nil {
-		return nil, invalidClientInput(err)
-	}
-	original, err := skills.ReadContent(ref)
-	if err != nil {
-		return nil, operationFailure("internal", fmt.Sprintf("读取原 Skill 失败: %v", err), "")
-	}
-	backup, found, err := skills.LatestBackup(opts.ProjectDir, ref, original)
-	if err != nil {
-		return nil, operationFailure("internal", fmt.Sprintf("读取翻译备份失败: %v", err), "")
-	}
-	if !found {
-		return map[string]any{"found": false}, nil
-	}
-	name, description, language := backup.Presentation()
-	return map[string]any{
-		"found": true, "translated": backup.Translated, "path": backup.Path,
-		"createdAt": backup.Metadata.CreatedAt, "model": backup.Metadata.Model, "channelName": backup.Metadata.ChannelName,
-		"translatedName": name, "translatedDescription": description, "translationLanguage": language,
-	}, nil
+	return s.withReference(req, func(opts skills.LocationOptions, ref skills.Item) (any, error) {
+		original, err := skills.ReadContent(ref)
+		if err != nil {
+			return nil, operationFailure("internal", fmt.Sprintf("读取原 Skill 失败: %v", err), "")
+		}
+		backup, found, err := skills.LatestBackup(opts.ProjectDir, ref, original)
+		if err != nil {
+			return nil, operationFailure("internal", fmt.Sprintf("读取翻译备份失败: %v", err), "")
+		}
+		if !found {
+			return map[string]any{"found": false}, nil
+		}
+		name, description, language := backup.Presentation()
+		return map[string]any{
+			"found": true, "translated": backup.Translated, "path": backup.Path,
+			"createdAt": backup.Metadata.CreatedAt, "model": backup.Metadata.Model, "channelName": backup.Metadata.ChannelName,
+			"translatedName": name, "translatedDescription": description, "translationLanguage": language,
+		}, nil
+	})
 }
 
 // UpdateSkillNote 保存项目级备注。同名 Skill 无论位于哪个 Agent 目录都会读取这份备注。
@@ -237,22 +286,18 @@ func (s *SkillsAPI) UpdateNote(req SkillNoteRequest) (any, error) {
 	if len([]rune(note)) > 500 {
 		return nil, operationFailure("invalid", "备注不能超过 500 个字符", "")
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	opts, err := s.locationOptions()
-	if err != nil {
-		return nil, operationFailure("internal", err.Error(), "")
-	}
-	metadata, err := skills.ReadGlobalMetadata(opts.ProjectDir, req.Name)
-	if err != nil {
-		return nil, clientFileError(fmt.Errorf("读取 Skill 备注失败: %w", err))
-	}
-	metadata.Note = note
-	metadata.UpdatedAt = time.Now().Format(time.RFC3339)
-	if err := skills.WriteGlobalMetadata(opts.ProjectDir, req.Name, metadata); err != nil {
-		return nil, clientFileError(fmt.Errorf("保存 Skill 备注失败: %w", err))
-	}
-	return map[string]any{"success": true, "note": note}, nil
+	return s.withLocations(func(opts skills.LocationOptions) (any, error) {
+		metadata, err := skills.ReadGlobalMetadata(opts.ProjectDir, req.Name)
+		if err != nil {
+			return nil, clientFileError(fmt.Errorf("读取 Skill 备注失败: %w", err))
+		}
+		metadata.Note = note
+		metadata.UpdatedAt = time.Now().Format(time.RFC3339)
+		if err := skills.WriteGlobalMetadata(opts.ProjectDir, req.Name, metadata); err != nil {
+			return nil, clientFileError(fmt.Errorf("保存 Skill 备注失败: %w", err))
+		}
+		return map[string]any{"success": true, "note": note}, nil
+	})
 }
 
 // SetSkillGroup 把一批 Skill 归入同一分组，group 为空表示清除分组。
@@ -261,30 +306,22 @@ func (s *SkillsAPI) SetGroup(req SkillGroupRequest) (any, error) {
 	if err != nil {
 		return nil, operationFailure("invalid", err.Error(), "")
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	opts, err := s.locationOptions()
-	if err != nil {
-		return nil, operationFailure("internal", err.Error(), "")
-	}
-	if err := skills.SetSkillGroup(opts.ProjectDir, req.Names, group); err != nil {
-		return nil, clientFileError(fmt.Errorf("保存 Skill 分组失败: %w", err))
-	}
-	return map[string]any{"success": true, "group": group, "names": req.Names}, nil
+	return s.withLocations(func(opts skills.LocationOptions) (any, error) {
+		if err := skills.SetSkillGroup(opts.ProjectDir, req.Names, group); err != nil {
+			return nil, clientFileError(fmt.Errorf("保存 Skill 分组失败: %w", err))
+		}
+		return map[string]any{"success": true, "group": group, "names": req.Names}, nil
+	})
 }
 
 func (s *SkillsAPI) Consolidate() (any, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	opts, err := s.locationOptions()
-	if err != nil {
-		return nil, operationFailure("internal", err.Error(), "")
-	}
-	report, err := skills.CollectMissing(opts)
-	if err != nil {
-		return nil, clientFileError(err)
-	}
-	return report, nil
+	return s.withLocations(func(opts skills.LocationOptions) (any, error) {
+		report, err := skills.CollectMissing(opts)
+		if err != nil {
+			return nil, clientFileError(err)
+		}
+		return report, nil
+	})
 }
 
 // Archive 在翻译外部 Skill 前归档原文及资源，不覆盖库内同名副本。
@@ -374,62 +411,34 @@ func (s *SkillsAPI) Import(req SkillImportRequest) (any, error) {
 		return nil, operationFailure("invalid", "导入文件不能超过 20 MB", "")
 	}
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	opts, err := s.locationOptions()
-	if err != nil {
-		return nil, operationFailure("internal", err.Error(), "")
-	}
-	locations, err := skills.BaseLocations(opts)
-	if err != nil {
-		return nil, operationFailure("internal", err.Error(), "")
-	}
-	locationByKey := make(map[string]skills.Location, len(locations))
-	for _, location := range locations {
-		locationByKey[location.Key] = location
-	}
+	return s.withManagedLocations(func(opts skills.LocationOptions, locations map[string]skills.Location) (any, error) {
 
-	modes := make(map[string]fs.FileMode)
-	files, skillName, err := skills.ParseImported(req.FileName, content, modes)
-	if err != nil {
-		return nil, operationFailure("invalid", err.Error(), "")
-	}
-	targets := skills.EnsureProjectTarget(req.Targets)
-	targetLocations := make([]skills.Location, 0, len(targets))
-	for _, target := range targets {
-		location, exists := locationByKey[target]
-		if !exists {
-			return nil, operationFailure("invalid", fmt.Sprintf("未知安装目标: %s", target), "")
+		modes := make(map[string]fs.FileMode)
+		files, skillName, err := skills.ParseImported(req.FileName, content, modes)
+		if err != nil {
+			return nil, operationFailure("invalid", err.Error(), "")
 		}
-		if location.ReadOnly {
-			return nil, operationFailure("invalid", fmt.Sprintf("安装目标 %s 为只读目录，请选择用户 Skill 目录", location.Agent), "")
+		targetLocations, err := skillTargetLocations(locations, req.Targets, "")
+		if err != nil {
+			return nil, err
 		}
-		targetLocations = append(targetLocations, location)
-	}
-	if err := skills.InstallManaged(opts, targetLocations, skillName, files, modes); err != nil {
-		return nil, clientFileError(err)
-	}
-	return map[string]any{"success": true, "name": skillName}, nil
+		if err := skills.InstallManaged(opts, targetLocations, skillName, files, modes); err != nil {
+			return nil, clientFileError(err)
+		}
+		return map[string]any{"success": true, "name": skillName}, nil
+	})
 }
 
 func (s *SkillsAPI) Delete(req SkillReferenceRequest) (any, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	opts, err := s.locationOptions()
-	if err != nil {
-		return nil, operationFailure("internal", err.Error(), "")
-	}
-	ref, err := skills.Resolve(req.LocationKey, req.Name, opts)
-	if err != nil {
-		return nil, invalidClientInput(err)
-	}
-	if ref.ReadOnly {
-		return nil, operationFailure("invalid", "该 Skill 来自插件缓存或内置目录，不能直接删除；请通过原 Agent 的插件管理功能移除", "")
-	}
-	if err := skills.DeleteManaged(opts, ref); err != nil {
-		return nil, clientFileError(err)
-	}
-	return map[string]any{"success": true}, nil
+	return s.withReference(req, func(opts skills.LocationOptions, ref skills.Item) (any, error) {
+		if ref.ReadOnly {
+			return nil, operationFailure("invalid", "该 Skill 来自插件缓存或内置目录，不能直接删除；请通过原 Agent 的插件管理功能移除", "")
+		}
+		if err := skills.DeleteManaged(opts, ref); err != nil {
+			return nil, clientFileError(err)
+		}
+		return map[string]any{"success": true}, nil
+	})
 }
 
 // CopySkill 将用户目录中的 Skill（包含 SKILL.md 及其 references/scripts 等资源）复制到其他可写 Agent 目录。
@@ -439,54 +448,30 @@ func (s *SkillsAPI) Copy(req SkillCopyRequest) (any, error) {
 		return nil, operationFailure("invalid", "至少选择一个复制目标", "")
 	}
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	opts, err := s.locationOptions()
-	if err != nil {
-		return nil, operationFailure("internal", err.Error(), "")
-	}
-	locations, err := skills.BaseLocations(opts)
-	if err != nil {
-		return nil, operationFailure("internal", err.Error(), "")
-	}
-	locationByKey := make(map[string]skills.Location, len(locations))
-	for _, location := range locations {
-		locationByKey[location.Key] = location
-	}
-	sourceLocation, exists := locationByKey[req.LocationKey]
-	if !exists {
-		return nil, operationFailure("invalid", "未知 Skill 来源目录", "")
-	}
-	if sourceLocation.ReadOnly {
-		return nil, operationFailure("invalid", "内置或插件 Skill 为只读来源，不能复制；请先复制用户目录中的 Skill", "")
-	}
-	if !skills.ValidName(req.Name) {
-		return nil, operationFailure("invalid", "Skill 名称必须为小写字母、数字和连字符", "")
-	}
-	sourcePath := filepath.Join(sourceLocation.Path, req.Name)
-	if filepath.Dir(sourcePath) != filepath.Clean(sourceLocation.Path) {
-		return nil, operationFailure("invalid", "Skill 路径无效", "")
-	}
-	for _, target := range req.Targets {
-		location, ok := locationByKey[target]
-		if !ok {
-			return nil, operationFailure("invalid", fmt.Sprintf("未知复制目标: %s", target), "")
+	return s.withManagedLocations(func(opts skills.LocationOptions, locations map[string]skills.Location) (any, error) {
+		sourceLocation, exists := locations[req.LocationKey]
+		if !exists {
+			return nil, operationFailure("invalid", "未知 Skill 来源目录", "")
 		}
-		if location.ReadOnly {
-			return nil, operationFailure("invalid", fmt.Sprintf("复制目标 %s 为只读目录", location.Agent), "")
+		if sourceLocation.ReadOnly {
+			return nil, operationFailure("invalid", "内置或插件 Skill 为只读来源，不能复制；请先复制用户目录中的 Skill", "")
 		}
-		if target == req.LocationKey {
-			return nil, operationFailure("invalid", "复制目标不能与来源相同", "")
+		if !skills.ValidName(req.Name) {
+			return nil, operationFailure("invalid", "Skill 名称必须为小写字母、数字和连字符", "")
 		}
-	}
-	targetLocations := make([]skills.Location, 0, len(req.Targets))
-	for _, target := range req.Targets {
-		targetLocations = append(targetLocations, locationByKey[target])
-	}
-	if err := skills.CopyManaged(opts, targetLocations, req.Name, sourcePath); err != nil {
-		return nil, clientFileError(err)
-	}
-	return map[string]any{"success": true, "name": req.Name, "targets": req.Targets}, nil
+		sourcePath := filepath.Join(sourceLocation.Path, req.Name)
+		if filepath.Dir(sourcePath) != filepath.Clean(sourceLocation.Path) {
+			return nil, operationFailure("invalid", "Skill 路径无效", "")
+		}
+		targetLocations, err := skillTargetLocations(locations, req.Targets, req.LocationKey)
+		if err != nil {
+			return nil, err
+		}
+		if err := skills.CopyManaged(opts, targetLocations, req.Name, sourcePath); err != nil {
+			return nil, clientFileError(err)
+		}
+		return map[string]any{"success": true, "name": req.Name, "targets": req.Targets}, nil
+	})
 }
 
 // Toggle 切换单个项目 Skill 在指定 Agent 上的启用状态，并立即写入 manifest 与对应 Agent 目录。
@@ -494,32 +479,24 @@ func (s *SkillsAPI) Toggle(req SkillToggleRequest) (any, error) {
 	if req.Enabled == nil {
 		return nil, operationFailure("invalid", "Skill 开关请求无效", "")
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	opts, err := s.locationOptions()
-	if err != nil {
-		return nil, operationFailure("internal", err.Error(), "")
-	}
-	manifest, err := skills.ToggleAgent(opts, req.Name, req.Agent, *req.Enabled)
-	if err != nil {
-		return nil, clientFileError(err)
-	}
-	return map[string]any{"success": true, "manifest": manifest.Skills}, nil
+	return s.withLocations(func(opts skills.LocationOptions) (any, error) {
+		manifest, err := skills.ToggleAgent(opts, req.Name, req.Agent, *req.Enabled)
+		if err != nil {
+			return nil, clientFileError(err)
+		}
+		return map[string]any{"success": true, "manifest": manifest.Skills}, nil
+	})
 }
 
 // Sync 按项目目录中的 skills-manifest.json 全量同步 Skill 到各 Agent 目录。
 func (s *SkillsAPI) Sync() (any, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	opts, err := s.locationOptions()
-	if err != nil {
-		return nil, operationFailure("internal", err.Error(), "")
-	}
-	report, err := skills.SyncManifestToAgents(opts)
-	if err != nil {
-		return nil, clientFileError(fmt.Errorf("同步 Skills 失败: %w", err))
-	}
-	return map[string]any{"success": len(report.Errors) == 0, "report": report}, nil
+	return s.withLocations(func(opts skills.LocationOptions) (any, error) {
+		report, err := skills.SyncManifestToAgents(opts)
+		if err != nil {
+			return nil, clientFileError(fmt.Errorf("同步 Skills 失败: %w", err))
+		}
+		return map[string]any{"success": len(report.Errors) == 0, "report": report}, nil
+	})
 }
 
 // BackupSkill 将原文和翻译文本并列保存，并同步项目目录副本，不回写来源 Agent 的 SKILL.md。
@@ -527,34 +504,30 @@ func (s *SkillsAPI) Backup(req SkillBackupRequest) (any, error) {
 	if strings.TrimSpace(req.Translated) == "" {
 		return nil, operationFailure("invalid", "翻译文本不能为空", "")
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	opts, err := s.locationOptions()
-	if err != nil {
-		return nil, operationFailure("internal", err.Error(), "")
-	}
-	ref, err := skills.Resolve(req.LocationKey, req.Name, opts)
-	if err != nil {
-		return nil, operationFailure("invalid", err.Error(), "")
-	}
-	original, err := skills.ReadContent(ref)
-	if err != nil {
-		return nil, operationFailure("internal", fmt.Sprintf("读取原 Skill 失败: %v", err), "")
-	}
-	if req.Original == "" || skills.ContentSHA256([]byte(req.Original)) != skills.ContentSHA256(original) {
-		return nil, operationFailure("conflict", "原 Skill 已变更，请重新打开后再保存译文", "")
-	}
-	if req.Automatic {
-		if err := skills.ValidateTranslation(ref.Name, original, req.Translated); err != nil {
-			return nil, operationFailure("translation", err.Error(), "")
+	return s.withLocations(func(opts skills.LocationOptions) (any, error) {
+		ref, err := skills.Resolve(req.LocationKey, req.Name, opts)
+		if err != nil {
+			return nil, operationFailure("invalid", err.Error(), "")
 		}
-	}
-	backupDir, err := skills.SaveTranslationBackup(opts.ProjectDir, ref, original, skills.BackupInput{
-		Translated: req.Translated, Model: req.Model, ChannelName: req.ChannelName,
+		original, err := skills.ReadContent(ref)
+		if err != nil {
+			return nil, operationFailure("internal", fmt.Sprintf("读取原 Skill 失败: %v", err), "")
+		}
+		if req.Original == "" || skills.ContentSHA256([]byte(req.Original)) != skills.ContentSHA256(original) {
+			return nil, operationFailure("conflict", "原 Skill 已变更，请重新打开后再保存译文", "")
+		}
+		if req.Automatic {
+			if err := skills.ValidateTranslation(ref.Name, original, req.Translated); err != nil {
+				return nil, operationFailure("translation", err.Error(), "")
+			}
+		}
+		backupDir, err := skills.SaveTranslationBackup(opts.ProjectDir, ref, original, skills.BackupInput{
+			Translated: req.Translated, Model: req.Model, ChannelName: req.ChannelName,
+		})
+		if err != nil {
+			return nil, clientFileError(err)
+		}
+		name, description, language := (skills.Backup{Translated: req.Translated}).Presentation()
+		return map[string]any{"success": true, "path": backupDir, "translatedName": name, "translatedDescription": description, "translationLanguage": language}, nil
 	})
-	if err != nil {
-		return nil, clientFileError(err)
-	}
-	name, description, language := (skills.Backup{Translated: req.Translated}).Presentation()
-	return map[string]any{"success": true, "path": backupDir, "translatedName": name, "translatedDescription": description, "translationLanguage": language}, nil
 }

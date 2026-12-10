@@ -1,6 +1,7 @@
 package channels
 
 import (
+	"insistanan/api-proxy/internal/api/common"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -16,8 +17,7 @@ func ProbeUpstreamURL(cfg *config.ConfigManager) gin.HandlerFunc {
 			ProxyURL           string `json:"proxyUrl"`
 			InsecureSkipVerify bool   `json:"insecureSkipVerify"`
 		}
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "请提供有效的测速地址"})
+		if !common.BindJSON(c, &req, "请提供有效的测速地址") {
 			return
 		}
 		upstream := &config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{

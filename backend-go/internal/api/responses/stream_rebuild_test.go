@@ -9,6 +9,9 @@ import (
 
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/protocol/types"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // 上游正值与全缓存输入不能因本地估算被覆盖。
@@ -17,18 +20,14 @@ func TestResponsesUsagePreservesOneTokenCounts(t *testing.T) {
 	request := []byte(`{"input":"a long input should not replace a valid upstream count"}`)
 	response := &types.ResponsesResponse{Usage: types.ResponsesUsage{InputTokens: 1, OutputTokens: 1, TotalTokens: 2}}
 	patchResponsesUsage(response, request, envCfg)
-	if response.Usage.InputTokens != 1 || response.Usage.OutputTokens != 1 || response.Usage.TotalTokens != 2 {
-		t.Fatalf("有效的 1 token 不能被估算覆盖: %+v", response.Usage)
-	}
+	require.False(t, response.Usage.InputTokens != 1 || response.Usage.OutputTokens != 1 || response.Usage.TotalTokens != 2, "有效的 1 token 不能被估算覆盖: %+v", response.Usage)
 	for _, usage := range []string{
 		`{"input_tokens":1,"output_tokens":1,"total_tokens":2}`,
 		`{"input_tokens":1,"output_tokens":1,"total_tokens":2,"input_tokens_details":{"cached_tokens":1}}`,
 	} {
 		event := "data: {\"type\":\"response.completed\",\"response\":{\"usage\":" + usage + "}}\n\n"
 		info, err := inspectResponsesStreamEvent(event, false)
-		if err != nil || !info.hasUsage || info.needPatch {
-			t.Fatalf("有效统计无需补全，全部输入命中缓存也一样: %s", event)
-		}
+		require.False(t, err != nil || !info.hasUsage || info.needPatch, "有效统计无需补全，全部输入命中缓存也一样: %s", event)
 	}
 }
 
@@ -39,26 +38,20 @@ func TestResponsesUsageOutputEstimateUpdatesTotal(t *testing.T) {
 		Output: []types.ResponsesItem{{Type: "message", Content: "hello world"}},
 	}
 	patchResponsesUsage(response, nil, envCfg)
-	if response.Usage.OutputTokens <= 0 || response.Usage.TotalTokens != 42+response.Usage.OutputTokens {
-		t.Fatalf("仅补输出时也必须更新总量: %+v", response.Usage)
-	}
+	require.False(t, response.Usage.OutputTokens <= 0 || response.Usage.TotalTokens != 42+response.Usage.OutputTokens, "仅补输出时也必须更新总量: %+v", response.Usage)
 	for _, cached := range []int{0, 42} {
 		event := "data: {\"type\":\"response.completed\",\"response\":{\"usage\":{\"input_tokens\":42,\"output_tokens\":0,\"total_tokens\":42,\"input_tokens_details\":{\"cached_tokens\":" + strconv.Itoa(cached) + "}}}}\n\n"
 		info, err := inspectResponsesStreamEvent(event, false)
-		if err != nil || !info.hasUsage {
-			t.Fatalf("读取上游用量失败: %v", err)
-		}
+		require.False(t, err != nil || !info.hasUsage, "读取上游用量失败: %v", err)
 		collected := info.usage
-		patched := patchResponsesCompletedEventUsageWithTokens(event, []byte(`{"input":"do not estimate this input"}`), 7, &collected, envCfg)
+		patched := finalizeResponsesCompletedUsage(event, []byte(`{"input":"do not estimate this input"}`), 7, &collected, true, true, false, envCfg)
 		assertResponsesUsage(t, patched, 42, 7)
 		payload := extractCompletedPayload(t, patched)
 		usage := payload["response"].(map[string]interface{})["usage"].(map[string]interface{})
 		if total, _ := usage["total_tokens"].(float64); total != 49 {
 			t.Fatalf("响应总量必须包含原始输入与补全输出: %v", total)
 		}
-		if collected.InputTokens != 42-cached || collected.TotalTokens != 49-cached {
-			t.Fatalf("上游输入与采集的未缓存输入不能混用: cached=%d collected=%+v", cached, collected)
-		}
+		require.False(t, collected.InputTokens != 42-cached || collected.TotalTokens != 49-cached, "上游输入与采集的未缓存输入不能混用: cached=%d collected=%+v", cached, collected)
 	}
 }
 
@@ -68,9 +61,7 @@ func TestResponsesUsageKeepsCacheOnlyInput(t *testing.T) {
 		Output: []types.ResponsesItem{{Type: "message", Content: "hello world"}},
 	}
 	patchResponsesUsage(response, []byte(`{"input":"cached context"}`), &config.EnvConfig{})
-	if response.Usage.InputTokens != 0 || response.Usage.CacheReadInputTokens != 100 || response.Usage.TotalTokens != response.Usage.OutputTokens {
-		t.Fatalf("全缓存输入无需伪造未缓存输入: %+v", response.Usage)
-	}
+	require.False(t, response.Usage.InputTokens != 0 || response.Usage.CacheReadInputTokens != 100 || response.Usage.TotalTokens != response.Usage.OutputTokens, "全缓存输入无需伪造未缓存输入: %+v", response.Usage)
 }
 
 func TestFinalizeResponsesUsageKeepsCollectionSeparate(t *testing.T) {
@@ -88,18 +79,12 @@ func TestFinalizeResponsesUsageKeepsCollectionSeparate(t *testing.T) {
 			data := extractCompletedPayload(t, out)
 			response := data["response"].(map[string]interface{})
 			usage := response["usage"].(map[string]interface{})
-			if usage["input_tokens"] != float64(50) || usage["output_tokens"] != float64(7) || usage["total_tokens"] != float64(57) {
-				t.Fatalf("补全后的 int 必须能被后续规则读取，明确上下文值最后生效: %v", usage)
-			}
+			require.False(t, usage["input_tokens"] != float64(50) || usage["output_tokens"] != float64(7) || usage["total_tokens"] != float64(57), "补全后的 int 必须能被后续规则读取，明确上下文值最后生效: %v", usage)
 			if _, exists := usage["input_tokens_details"]; exists {
 				t.Fatal("累积缓存应从客户端副本剥离")
 			}
-			if collected.InputTokens != 100 || collected.OutputTokens != 7 || collected.TotalTokens != 107 {
-				t.Fatalf("客户端上下文修正不得回写采集值: %+v", collected)
-			}
-			if data["extension"] != "keep" || response["custom"] != true || !strings.HasPrefix(out, "id: event_1\nevent: response.completed\n") || !strings.HasSuffix(out, "\n\n") {
-				t.Fatalf("未知字段与 SSE 边界必须保留: %s", out)
-			}
+			require.False(t, collected.InputTokens != 100 || collected.OutputTokens != 7 || collected.TotalTokens != 107, "客户端上下文修正不得回写采集值: %+v", collected)
+			require.False(t, data["extension"] != "keep" || response["custom"] != true || !strings.HasPrefix(out, "id: event_1\nevent: response.completed\n") || !strings.HasSuffix(out, "\n\n"), "未知字段与 SSE 边界必须保留: %s", out)
 		})
 	}
 }
@@ -109,9 +94,7 @@ func assertSameLineStructure(t *testing.T, in, out string) {
 	if gotN, wantN := strings.Count(out, "\n"), strings.Count(in, "\n"); gotN != wantN {
 		t.Fatalf("换行数量 = %d, want %d\n in  %q\n out %q", gotN, wantN, in, out)
 	}
-	if strings.HasSuffix(out, "\n\n\n") {
-		t.Fatalf("结果多出一个换行: %q", out)
-	}
+	require.False(t, strings.HasSuffix(out, "\n\n\n"), "结果多出一个换行: %q", out)
 }
 
 func assertResponsesUsage(t *testing.T, event string, wantInput, wantOutput int) {
@@ -124,22 +107,16 @@ func assertResponsesUsage(t *testing.T, event string, wantInput, wantOutput int)
 			break
 		}
 	}
-	if payload == "" {
-		t.Fatalf("事件中没有 data 行: %q", event)
-	}
+	require.False(t, payload == "", "事件中没有 data 行: %q", event)
 
 	var data map[string]interface{}
 	if err := json.Unmarshal([]byte(payload), &data); err != nil {
 		t.Fatalf("data 载荷无法解析: %v (%q)", err, payload)
 	}
 	response, ok := data["response"].(map[string]interface{})
-	if !ok {
-		t.Fatalf("缺少 response: %#v", data)
-	}
+	require.True(t, ok, "缺少 response: %#v", data)
 	usage, ok := response["usage"].(map[string]interface{})
-	if !ok {
-		t.Fatalf("缺少 response.usage: %#v", response)
-	}
+	require.True(t, ok, "缺少 response.usage: %#v", response)
 	if got, _ := usage["input_tokens"].(float64); int(got) != wantInput {
 		t.Errorf("input_tokens = %v, want %d", usage["input_tokens"], wantInput)
 	}
@@ -166,18 +143,10 @@ func TestExtractResponsesUsageFromMapCacheSemantics(t *testing.T) {
 			},
 		}
 		got := extractResponsesUsageFromMap(usage)
-		if got.InputTokens != 271 {
-			t.Errorf("InputTokens = %d, want 271", got.InputTokens)
-		}
-		if got.CacheReadInputTokens != 204800 {
-			t.Errorf("CacheReadInputTokens = %d, want 204800", got.CacheReadInputTokens)
-		}
-		if got.TotalTokens != 459 {
-			t.Errorf("TotalTokens = %d, want 459（须与拆分后的口径一致）", got.TotalTokens)
-		}
-		if got.HasClaudeCache {
-			t.Errorf("OpenAI 格式不应置 HasClaudeCache")
-		}
+		assert.False(t, got.InputTokens != 271, "InputTokens = %d, want 271", got.InputTokens)
+		assert.False(t, got.CacheReadInputTokens != 204800, "CacheReadInputTokens = %d, want 204800", got.CacheReadInputTokens)
+		assert.False(t, got.TotalTokens != 459, "TotalTokens = %d, want 459（须与拆分后的口径一致）", got.TotalTokens)
+		assert.False(t, got.HasClaudeCache, "OpenAI 格式不应置 HasClaudeCache")
 	})
 
 	t.Run("累积式: cached 超过 input 时不做减法", func(t *testing.T) {
@@ -190,18 +159,10 @@ func TestExtractResponsesUsageFromMapCacheSemantics(t *testing.T) {
 			},
 		}
 		got := extractResponsesUsageFromMap(usage)
-		if got.InputTokens != 271 {
-			t.Errorf("InputTokens = %d, want 271（不得被累积器减成 0）", got.InputTokens)
-		}
-		if got.TotalTokens != 459 {
-			t.Errorf("TotalTokens = %d, want 459", got.TotalTokens)
-		}
-		if got.CacheReadInputTokens != 204800 {
-			t.Errorf("CacheReadInputTokens = %d, want 204800", got.CacheReadInputTokens)
-		}
-		if got.UnattributedCacheInput == nil || *got.UnattributedCacheInput != 271 {
-			t.Errorf("账本必须保留本次输入总量并排除累积缓存: %+v", got.UnattributedCacheInput)
-		}
+		assert.False(t, got.InputTokens != 271, "InputTokens = %d, want 271（不得被累积器减成 0）", got.InputTokens)
+		assert.False(t, got.TotalTokens != 459, "TotalTokens = %d, want 459", got.TotalTokens)
+		assert.False(t, got.CacheReadInputTokens != 204800, "CacheReadInputTokens = %d, want 204800", got.CacheReadInputTokens)
+		assert.False(t, got.UnattributedCacheInput == nil || *got.UnattributedCacheInput != 271, "账本必须保留本次输入总量并排除累积缓存: %+v", got.UnattributedCacheInput)
 	})
 
 	t.Run("Anthropic 显式 cache_read 时 input_tokens 不再拆分", func(t *testing.T) {
@@ -214,12 +175,8 @@ func TestExtractResponsesUsageFromMapCacheSemantics(t *testing.T) {
 			},
 		}
 		got := extractResponsesUsageFromMap(usage)
-		if got.InputTokens != 271 {
-			t.Errorf("InputTokens = %d, want 271", got.InputTokens)
-		}
-		if !got.HasClaudeCache {
-			t.Errorf("非零 cache_read_input_tokens 应置 HasClaudeCache")
-		}
+		assert.False(t, got.InputTokens != 271, "InputTokens = %d, want 271", got.InputTokens)
+		assert.False(t, !got.HasClaudeCache, "非零 cache_read_input_tokens 应置 HasClaudeCache")
 	})
 }
 
@@ -231,9 +188,7 @@ func extractCompletedPayload(t *testing.T, event string) map[string]interface{} 
 			continue
 		}
 		var data map[string]interface{}
-		if err := json.Unmarshal([]byte(payload), &data); err != nil {
-			t.Fatalf("data 载荷解析失败: %v", err)
-		}
+		require.NoError(t, json.Unmarshal([]byte(payload), &data), "data 载荷解析失败")
 		return data
 	}
 	t.Fatalf("事件无 data 行: %q", event)
@@ -259,9 +214,7 @@ func makeLargeResponsesRequestBody(t *testing.T) []byte {
 			map[string]interface{}{"role": "user", "content": strings.Repeat("abcdefgh", 17500)},
 		},
 	})
-	if err != nil {
-		t.Fatalf("构造请求体失败: %v", err)
-	}
+	require.NoError(t, err, "构造请求体失败: %v", err)
 	if estimated := tokenusage.EstimateResponsesRequestTokens(body); estimated < tokenusage.UsageSanityMinTokensForTest {
 		t.Fatalf("测试请求体估算 %d 未达校正下限 %d，需调大填充", estimated, tokenusage.UsageSanityMinTokensForTest)
 	}
@@ -282,35 +235,28 @@ func TestCorrectUnderreportedInputTokens(t *testing.T) {
 
 	t.Run("Codex client metadata disables local correction", func(t *testing.T) {
 		var request map[string]interface{}
-		if err := json.Unmarshal(largeBody, &request); err != nil {
-			t.Fatalf("解析测试请求失败: %v", err)
-		}
+		require.NoError(t, json.Unmarshal(largeBody, &request), "解析测试请求失败")
 		request["client_metadata"] = map[string]interface{}{
 			"x-codex-window-id":     "window-1",
 			"x-codex-turn-metadata": "{\"request_kind\":\"turn\"}",
 		}
 		codexBody, err := json.Marshal(request)
-		if err != nil {
-			t.Fatalf("构造 Codex 测试请求失败: %v", err)
-		}
+		require.NoError(t, err, "构造 Codex 测试请求失败: %v", err)
 		event := "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"r1\",\"usage\":{\"input_tokens\":294466,\"output_tokens\":188,\"total_tokens\":294654}}}\n\n"
-		if out := correctUnderreportedInputTokensInCompletedEvent(event, codexBody, envCfg); out != event {
+		if out := finalizeResponsesCompletedUsage(event, codexBody, 0, nil, true, false, true, envCfg); out != event {
 			t.Fatalf("Codex usage 不应被本地估算覆盖:\n got  %q\n want %q", out, event)
 		}
 
 		resp := &types.ResponsesResponse{
 			Usage: types.ResponsesUsage{InputTokens: 294466, OutputTokens: 188, TotalTokens: 294654},
 		}
-		clientUsage := resp.Usage
-		correctUnderreportedInputTokensInResponse(resp, &clientUsage, codexBody, envCfg)
-		if clientUsage.InputTokens != 294466 || clientUsage.TotalTokens != 294654 {
-			t.Fatalf("Codex 非流式 usage 不应被本地估算覆盖: %+v", clientUsage)
-		}
+		clientUsage := correctedResponseUsage(resp, codexBody, envCfg)
+		require.False(t, clientUsage.InputTokens != 294466 || clientUsage.TotalTokens != 294654, "Codex 非流式 usage 不应被本地估算覆盖: %+v", clientUsage)
 	})
 
 	t.Run("流式: 上游严重少报则校正并同步 total", func(t *testing.T) {
 		event := "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"r1\",\"usage\":{\"input_tokens\":7723,\"output_tokens\":188,\"total_tokens\":7911}}}\n\n"
-		out := correctUnderreportedInputTokensInCompletedEvent(event, largeBody, envCfg)
+		out := finalizeResponsesCompletedUsage(event, largeBody, 0, nil, true, false, true, envCfg)
 
 		usage := extractCompletedPayload(t, out)["response"].(map[string]interface{})["usage"].(map[string]interface{})
 		if got, _ := usage["input_tokens"].(float64); int(got) != estimated {
@@ -329,10 +275,8 @@ func TestCorrectUnderreportedInputTokens(t *testing.T) {
 		// 实测案例：压缩后 24KB 请求被上游报成 209736，客户端据此再次触发压缩
 		smallBody := []byte(`{"model":"grok-4.6","input":"summary + new question"}`)
 		event := "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"r1\",\"usage\":{\"input_tokens\":209736,\"output_tokens\":188,\"total_tokens\":209924}}}\n\n"
-		out := correctUnderreportedInputTokensInCompletedEvent(event, smallBody, envCfg)
-		if out == event {
-			t.Fatalf("多报的假大值应被校正")
-		}
+		out := finalizeResponsesCompletedUsage(event, smallBody, 0, nil, true, false, true, envCfg)
+		require.False(t, out == event, "多报的假大值应被校正")
 		usage := extractCompletedPayload(t, out)["response"].(map[string]interface{})["usage"].(map[string]interface{})
 		if got, _ := usage["input_tokens"].(float64); int(got) > 20000 {
 			t.Errorf("假大值应被压回估算量级, got %v", usage["input_tokens"])
@@ -343,10 +287,8 @@ func TestCorrectUnderreportedInputTokens(t *testing.T) {
 		// 链式增量请求：requestBody 极小，但服务端历史累计 919612 tokens，不能被误判为多报而改写
 		chainBody := []byte(`{"model":"gpt-5.6-luna","input":"next question","previous_response_id":"resp_123"}`)
 		event := "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"r1\",\"usage\":{\"input_tokens\":919612,\"output_tokens\":532,\"total_tokens\":920144}}}\n\n"
-		out := correctUnderreportedInputTokensInCompletedEvent(event, chainBody, envCfg)
-		if out != event {
-			t.Fatalf("带 previous_response_id 的链式请求不应被改写:\n got  %q\n want %q", out, event)
-		}
+		out := finalizeResponsesCompletedUsage(event, chainBody, 0, nil, true, false, true, envCfg)
+		require.False(t, out != event, "带 previous_response_id 的链式请求不应被改写:\n got  %q\n want %q", out, event)
 	})
 
 	t.Run("非流式: 携带 previous_response_id 时跳过校正", func(t *testing.T) {
@@ -354,77 +296,52 @@ func TestCorrectUnderreportedInputTokens(t *testing.T) {
 		resp := &types.ResponsesResponse{
 			Usage: types.ResponsesUsage{InputTokens: 919612, OutputTokens: 532, TotalTokens: 920144},
 		}
-		clientUsage := resp.Usage
-		correctUnderreportedInputTokensInResponse(resp, &clientUsage, chainBody, envCfg)
-		if clientUsage.InputTokens != 919612 || clientUsage.TotalTokens != 920144 {
-			t.Errorf("带 previous_response_id 的非流式请求不应被改写: got %+v", clientUsage)
-		}
+		clientUsage := correctedResponseUsage(resp, chainBody, envCfg)
+		assert.False(t, clientUsage.InputTokens != 919612 || clientUsage.TotalTokens != 920144, "带 previous_response_id 的非流式请求不应被改写: got %+v", clientUsage)
 	})
 
 	t.Run("流式: 上游回报可信则原样返回", func(t *testing.T) {
 		// 上游报数与本地估算同量级（未达 2 倍差），不得改动
 		event := "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"r1\",\"usage\":{\"input_tokens\":" +
 			strconv.Itoa(estimated) + ",\"output_tokens\":188}}}\n\n"
-		out := correctUnderreportedInputTokensInCompletedEvent(event, largeBody, envCfg)
-		if out != event {
-			t.Fatalf("可信回报应原样返回:\n got  %q\n want %q", out, event)
-		}
+		out := finalizeResponsesCompletedUsage(event, largeBody, 0, nil, true, false, true, envCfg)
+		require.False(t, out != event, "可信回报应原样返回:\n got  %q\n want %q", out, event)
 	})
 
 	t.Run("流式: 小请求体不进入校正路径", func(t *testing.T) {
 		smallBody := []byte(`{"model":"grok-4.6","input":"hello"}`)
 		event := "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"r1\",\"usage\":{\"input_tokens\":1,\"output_tokens\":5}}}\n\n"
-		out := correctUnderreportedInputTokensInCompletedEvent(event, smallBody, envCfg)
-		if out != event {
-			t.Fatalf("小请求体不应触发校正:\n got  %q\n want %q", out, event)
-		}
+		out := finalizeResponsesCompletedUsage(event, smallBody, 0, nil, true, false, true, envCfg)
+		require.False(t, out != event, "小请求体不应触发校正:\n got  %q\n want %q", out, event)
 	})
 
 	t.Run("流式: 开关关闭则原样返回", func(t *testing.T) {
 		off := &config.EnvConfig{CorrectResponsesInputTokens: false}
 		event := "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"r1\",\"usage\":{\"input_tokens\":7723,\"output_tokens\":188}}}\n\n"
-		out := correctUnderreportedInputTokensInCompletedEvent(event, largeBody, off)
-		if out != event {
-			t.Fatalf("开关关闭应原样返回:\n got  %q\n want %q", out, event)
-		}
+		out := finalizeResponsesCompletedUsage(event, largeBody, 0, nil, true, false, true, off)
+		require.False(t, out != event, "开关关闭应原样返回:\n got  %q\n want %q", out, event)
 	})
 
 	t.Run("非流式: 上游严重少报则校正副本并同步 total", func(t *testing.T) {
 		resp := &types.ResponsesResponse{
 			Usage: types.ResponsesUsage{InputTokens: 7723, OutputTokens: 188, TotalTokens: 7911},
 		}
-		clientUsage := resp.Usage
-		correctUnderreportedInputTokensInResponse(resp, &clientUsage, largeBody, envCfg)
-		if clientUsage.InputTokens != estimated {
-			t.Errorf("客户端副本 InputTokens 应校正为 %d, got %d", estimated, clientUsage.InputTokens)
-		}
-		if clientUsage.TotalTokens != estimated+188 {
-			t.Errorf("TotalTokens 应同步为 %d, got %d", estimated+188, clientUsage.TotalTokens)
-		}
+		clientUsage := correctedResponseUsage(resp, largeBody, envCfg)
+		assert.False(t, clientUsage.InputTokens != estimated, "客户端副本 InputTokens 应校正为 %d, got %d", estimated, clientUsage.InputTokens)
+		assert.False(t, clientUsage.TotalTokens != estimated+188, "TotalTokens 应同步为 %d, got %d", estimated+188, clientUsage.TotalTokens)
 		// 副本隔离契约：原件保持上游原值，指标/计费不受校正影响
-		if resp.Usage.InputTokens != 7723 {
-			t.Errorf("原件 InputTokens 不应被改动: got %d, want 7723", resp.Usage.InputTokens)
-		}
-		if resp.Usage.TotalTokens != 7911 {
-			t.Errorf("原件 TotalTokens 不应被改动: got %d, want 7911", resp.Usage.TotalTokens)
-		}
-		if clientUsage.OutputTokens != 188 {
-			t.Errorf("OutputTokens 不应被改动: %d", clientUsage.OutputTokens)
-		}
+		assert.False(t, resp.Usage.InputTokens != 7723, "原件 InputTokens 不应被改动: got %d, want 7723", resp.Usage.InputTokens)
+		assert.False(t, resp.Usage.TotalTokens != 7911, "原件 TotalTokens 不应被改动: got %d, want 7911", resp.Usage.TotalTokens)
+		assert.False(t, clientUsage.OutputTokens != 188, "OutputTokens 不应被改动: %d", clientUsage.OutputTokens)
 	})
 
 	t.Run("非流式: 上游回报可信则不动", func(t *testing.T) {
 		resp := &types.ResponsesResponse{
 			Usage: types.ResponsesUsage{InputTokens: estimated, OutputTokens: 188, TotalTokens: estimated + 188},
 		}
-		clientUsage := resp.Usage
-		correctUnderreportedInputTokensInResponse(resp, &clientUsage, largeBody, envCfg)
-		if clientUsage.InputTokens != estimated {
-			t.Errorf("可信回报不应被改动: got %d, want %d", clientUsage.InputTokens, estimated)
-		}
-		if clientUsage.TotalTokens != estimated+188 {
-			t.Errorf("TotalTokens 不应被改动: got %d", clientUsage.TotalTokens)
-		}
+		clientUsage := correctedResponseUsage(resp, largeBody, envCfg)
+		assert.False(t, clientUsage.InputTokens != estimated, "可信回报不应被改动: got %d, want %d", clientUsage.InputTokens, estimated)
+		assert.False(t, clientUsage.TotalTokens != estimated+188, "TotalTokens 不应被改动: got %d", clientUsage.TotalTokens)
 	})
 
 	// 以下两例锁定「缓存必须计入判定基数」：Claude 语义下 input_tokens 不含缓存部分，
@@ -435,10 +352,8 @@ func TestCorrectUnderreportedInputTokens(t *testing.T) {
 		cacheRead := estimated - 1000
 		event := "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"r1\",\"usage\":{\"input_tokens\":271,\"output_tokens\":188," +
 			"\"cache_read_input_tokens\":" + strconv.Itoa(cacheRead) + ",\"cache_creation_input_tokens\":500}}}\n\n"
-		out := correctUnderreportedInputTokensInCompletedEvent(event, largeBody, envCfg)
-		if out != event {
-			t.Fatalf("Claude 语义分开报缓存应原样返回:\n got  %q\n want %q", out, event)
-		}
+		out := finalizeResponsesCompletedUsage(event, largeBody, 0, nil, true, false, true, envCfg)
+		require.False(t, out != event, "Claude 语义分开报缓存应原样返回:\n got  %q\n want %q", out, event)
 	})
 
 	t.Run("非流式: 校正值扣掉上游已单独回报的缓存量", func(t *testing.T) {
@@ -450,30 +365,20 @@ func TestCorrectUnderreportedInputTokens(t *testing.T) {
 				CacheReadInputTokens: 1000,
 			},
 		}
-		clientUsage := resp.Usage
-		correctUnderreportedInputTokensInResponse(resp, &clientUsage, largeBody, envCfg)
+		clientUsage := correctedResponseUsage(resp, largeBody, envCfg)
 		want := estimated - 1000
-		if clientUsage.InputTokens != want {
-			t.Errorf("校正值应扣掉缓存量: got %d, want %d", clientUsage.InputTokens, want)
-		}
-		if clientUsage.CacheReadInputTokens != 1000 {
-			t.Errorf("缓存字段不应被改动: %d", clientUsage.CacheReadInputTokens)
-		}
+		assert.False(t, clientUsage.InputTokens != want, "校正值应扣掉缓存量: got %d, want %d", clientUsage.InputTokens, want)
+		assert.False(t, clientUsage.CacheReadInputTokens != 1000, "缓存字段不应被改动: %d", clientUsage.CacheReadInputTokens)
 		// input + cache 之和回到真实上下文规模，不双倍
-		if clientUsage.InputTokens+clientUsage.CacheReadInputTokens != estimated {
-			t.Errorf("input+cache 应等于估算总量 %d, got %d",
-				estimated, clientUsage.InputTokens+clientUsage.CacheReadInputTokens)
-		}
-		if resp.Usage.InputTokens != 100 {
-			t.Errorf("原件 InputTokens 不应被改动: got %d, want 100", resp.Usage.InputTokens)
-		}
+		assert.False(t, clientUsage.InputTokens+clientUsage.CacheReadInputTokens != estimated, "input+cache 应等于估算总量 %d, got %d", estimated, clientUsage.InputTokens+clientUsage.CacheReadInputTokens)
+		assert.False(t, resp.Usage.InputTokens != 100, "原件 InputTokens 不应被改动: got %d, want 100", resp.Usage.InputTokens)
 	})
 }
 
 func TestNormalizeContextDetailsInputTokens(t *testing.T) {
 	t.Run("流式使用明确的当前上下文值", func(t *testing.T) {
 		event := "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"usage\":{\"input_tokens\":272884,\"output_tokens\":1484,\"total_tokens\":274368,\"context_details\":{\"input_tokens\":99463}}}}\n\n"
-		out := normalizeContextDetailsInputTokensInCompletedEvent(event, false)
+		out := finalizeResponsesCompletedUsage(event, nil, 0, nil, true, false, true, &config.EnvConfig{})
 		usage := extractCompletedPayload(t, out)["response"].(map[string]interface{})["usage"].(map[string]interface{})
 		if got := int(usage["input_tokens"].(float64)); got != 99463 {
 			t.Fatalf("input_tokens = %d, want 99463", got)
@@ -485,7 +390,7 @@ func TestNormalizeContextDetailsInputTokens(t *testing.T) {
 
 	t.Run("缺少明确上下文值时保持原样", func(t *testing.T) {
 		event := "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"usage\":{\"input_tokens\":100,\"output_tokens\":5,\"total_tokens\":105}}}\n\n"
-		if out := normalizeContextDetailsInputTokensInCompletedEvent(event, false); out != event {
+		if out := finalizeResponsesCompletedUsage(event, nil, 0, nil, true, false, true, &config.EnvConfig{}); out != event {
 			t.Fatalf("缺少 context_details 时不应改写")
 		}
 	})
@@ -498,13 +403,8 @@ func TestNormalizeContextDetailsInputTokens(t *testing.T) {
 				"context_details": map[string]interface{}{"input_tokens": 99463.0},
 			}},
 		}
-		clientUsage := resp.Usage
-		normalizeContextDetailsInputTokensInResponse(resp, &clientUsage, false)
-		if clientUsage.InputTokens != 99463 || clientUsage.TotalTokens != 100947 {
-			t.Fatalf("客户端副本 usage = %+v", clientUsage)
-		}
-		if resp.Usage.InputTokens != 272884 {
-			t.Fatalf("原始 usage 不应被修改: %+v", resp.Usage)
-		}
+		clientUsage := correctedResponseUsage(resp, nil, &config.EnvConfig{})
+		require.False(t, clientUsage.InputTokens != 99463 || clientUsage.TotalTokens != 100947, "客户端副本 usage = %+v", clientUsage)
+		require.False(t, resp.Usage.InputTokens != 272884, "原始 usage 不应被修改: %+v", resp.Usage)
 	})
 }

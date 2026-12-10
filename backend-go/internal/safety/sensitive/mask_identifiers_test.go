@@ -5,6 +5,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestMaskKnown_ExpandedIdentifierPreservesExistingPlaceholders(t *testing.T) {
@@ -13,12 +16,8 @@ func TestMaskKnown_ExpandedIdentifierPreservesExistingPlaceholders(t *testing.T)
 	placeholder := registerKnown(t, vault, original)
 	text := placeholder + " 文件 prefix" + original + "_suffix.txt " + placeholder
 	masked := vault.MaskKnown(text)
-	if err := vault.ValidateRequestPlaceholders(masked); err != nil {
-		t.Fatal(err)
-	}
-	if strings.Count(masked, placeholder) != 2 || strings.Contains(masked, original) {
-		t.Fatalf("完整占位符应保留，嵌入原值应脱敏: %q", masked)
-	}
+	require.NoError(t, vault.ValidateRequestPlaceholders(masked))
+	require.False(t, strings.Count(masked, placeholder) != 2 || strings.Contains(masked, original), "完整占位符应保留，嵌入原值应脱敏: %q", masked)
 	want := original + " 文件 prefix" + original + "_suffix.txt " + original
 	if got := vault.Restore(masked); got != want {
 		t.Fatalf("还原不一致: got=%q want=%q", got, want)
@@ -53,12 +52,8 @@ func TestMaskKnown_ExpandedIdentifierMergesOverlappingRanges(t *testing.T) {
 	registerKnown(t, vault, second)
 	text := "file prefix" + first + second + " tail"
 	masked := vault.MaskKnown(text)
-	if err := vault.ValidateRequestPlaceholders(masked); err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(masked, first) || strings.Contains(masked, second) || strings.Count(masked, "MASKED_") != 1 {
-		t.Fatalf("重叠的扩大区间必须合并且无泄露: %q", masked)
-	}
+	require.NoError(t, vault.ValidateRequestPlaceholders(masked))
+	require.False(t, strings.Contains(masked, first) || strings.Contains(masked, second) || strings.Count(masked, "MASKED_") != 1, "重叠的扩大区间必须合并且无泄露: %q", masked)
 	if got := vault.Restore(masked); got != text {
 		t.Fatalf("还原不一致: got=%q want=%q", got, text)
 	}
@@ -70,50 +65,32 @@ func TestMaskKnown_RepeatedOriginalsUseOneIdentifierMapping(t *testing.T) {
 	registerKnown(t, vault, original)
 	text := "prefix_" + strings.Repeat(original+"_", 2048) + "suffix"
 	masked := vault.MaskKnown(text)
-	if err := vault.ValidateRequestPlaceholders(masked); err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(masked, original) || strings.Count(masked, "MASKED_") != 1 {
-		t.Fatalf("同一标识符的重复原值必须合并为一个映射: %q", masked)
-	}
+	require.NoError(t, vault.ValidateRequestPlaceholders(masked))
+	require.False(t, strings.Contains(masked, original) || strings.Count(masked, "MASKED_") != 1, "同一标识符的重复原值必须合并为一个映射: %q", masked)
 	for split := 0; split <= len(masked); split++ {
 		restorer := NewStreamRestorer(vault)
 		got := restorer.Feed(masked[:split]) + restorer.Feed(masked[split:]) + restorer.Flush()
-		if got != text {
-			t.Fatalf("完整标识符流式还原不一致: split=%d", split)
-		}
+		require.False(t, got != text, "完整标识符流式还原不一致: split=%d", split)
 	}
 }
 
 func TestMaskKnown_ExpandedIdentifierPersistsWithinAuthorizedScope(t *testing.T) {
 	dir := t.TempDir()
 	store, err := NewMappingStore(filepath.Join(dir, "mappings.db"), filepath.Join(dir, "master-key"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	t.Cleanup(func() {
-		if err := store.Close(); err != nil {
-			t.Error(err)
-		}
+		assert.NoError(t, store.Close())
 	})
 	const original = "sk-test-0123456789abcdef"
 	seed := store.NewScopedVault(context.Background(), "test-session", nil)
 	registerKnown(t, seed, original)
-	if err := seed.CommitScope(); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, seed.CommitScope())
 	vault := store.NewScopedVault(context.Background(), "test-session", nil)
 	text := "prefix" + original + "_suffix"
 	masked := vault.MaskKnown(text)
-	if err := vault.ValidateRequestPlaceholders(masked); err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(masked, original) {
-		t.Fatal("已授权的历史原值必须脱敏")
-	}
-	if err := vault.CommitScope(); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, vault.ValidateRequestPlaceholders(masked))
+	require.False(t, strings.Contains(masked, original), "已授权的历史原值必须脱敏")
+	require.NoError(t, vault.CommitScope())
 	next := store.NewScopedVault(context.Background(), "test-session", nil)
 	if got := next.Restore(masked); got != text {
 		t.Fatalf("后续请求必须能还原完整标识符: got=%q want=%q", got, text)
@@ -130,15 +107,11 @@ func TestMaskKnown_ExpandedIdentifierPersistsWithinAuthorizedScope(t *testing.T)
 func TestMaskKnown_ExpandedIdentifierFailsWhenMappingStoreUnavailable(t *testing.T) {
 	dir := t.TempDir()
 	store, err := NewMappingStore(filepath.Join(dir, "mappings.db"), filepath.Join(dir, "master-key"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	vault := store.NewVault(context.Background(), nil)
 	const original = "sk-test-0123456789abcdef"
 	registerKnown(t, vault, original)
-	if err := store.Close(); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, store.Close())
 	text := "prefix" + original + "_suffix"
 	if got := vault.MaskKnown(text); got != text {
 		t.Fatalf("映射失败不能返回部分改写结果: %q", got)

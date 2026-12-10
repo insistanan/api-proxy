@@ -2,13 +2,13 @@
   <div class="system-logs-panel">
     <div class="system-toolbar">
       <UiInput v-model="search" label="搜索历史会话、任务、模型、渠道或请求 ID" maxlength="200" prepend-inner-icon="mdi-magnify" hide-details density="compact" clearable class="search-field" />
-      <UiSelect v-model="logs.typeFilter" :items="typeItems" label="协议" hide-details density="compact" class="type-field" />
-      <UiSelect v-model="logs.statusFilter" :items="statusItems" label="包含调用状态" hide-details density="compact" class="type-field" />
-      <UiSelect v-model="days" :items="dateItems" label="调用时间" hide-details density="compact" class="type-field" />
+      <UiSelect v-model="logs.typeFilter" :items="typeItems" label="协议" class="type-field" />
+      <UiSelect v-model="logs.statusFilter" :items="statusItems" label="包含调用状态" class="type-field" />
+      <UiSelect v-model="days" :items="dateItems" label="调用时间" class="type-field" />
       <UiButton variant="tonal" prepend-icon="mdi-refresh" :loading="logs.listLoading" @click="logs.refresh()">刷新</UiButton>
     </div>
-    <UiAlert v-if="logs.listError" type="error" variant="tonal" density="compact">{{ logs.listError }}</UiAlert>
-    <UiAlert v-if="locateError" type="error" variant="tonal" density="compact">{{ locateError }}</UiAlert>
+    <UiAlert v-if="logs.listError" type="error">{{ logs.listError }}</UiAlert>
+    <UiAlert v-if="locateError" type="error">{{ locateError }}</UiAlert>
     <div class="system-layout">
       <aside class="system-list" aria-label="日志会话列表">
         <div class="system-list-heading"><strong>历史会话</strong><span>{{ logs.conversations.length }} / {{ logs.totalConversations ?? '—' }}</span></div>
@@ -34,8 +34,8 @@
       <main ref="detailScroller" class="system-detail" :class="{ 'is-compact': compactHeading, 'system-detail--fullscreen': fullscreen && fullscreenHost }" @scroll.passive="updateCompactHeading">
         <EmptyState v-if="!logs.selectedKey" variant="inline" icon="mdi-format-list-bulleted" title="选择一个会话，查看每次请求的新增输入和回复。" />
         <template v-else>
-          <UiAlert v-if="logs.roundsError" type="error" variant="tonal" density="compact">{{ logs.roundsError }}</UiAlert>
-          <UiAlert v-if="!logs.selectedConversation?.latest.conversationId" type="info" variant="tonal" density="compact">此请求没有可靠的会话标识，单独保留。</UiAlert>
+          <UiAlert v-if="logs.roundsError" type="error">{{ logs.roundsError }}</UiAlert>
+          <UiAlert v-if="!logs.selectedConversation?.latest.conversationId" type="info">此请求没有可靠的会话标识，单独保留。</UiAlert>
           <ConversationLogTimeline :group-key="logs.selectedKey" :requests="logs.requests" :highlight-request-id="highlightRequestId || requestId" docked @inspect="inspectRequest">
             <template #heading>
               <div class="conversation-heading">

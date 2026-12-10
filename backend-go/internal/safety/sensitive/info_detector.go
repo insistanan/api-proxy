@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"net"
 	"regexp"
-	"sort"
 	"strings"
 	"time"
 
@@ -185,15 +184,7 @@ func NewInfoDetector(settings config.SensitiveInfoConfig) (*InfoDetector, error)
 		return detector, nil
 	}
 
-	selected := make(map[string]struct{}, len(settings.EnabledRules))
-	for _, rule := range settings.EnabledRules {
-		selected[rule] = struct{}{}
-	}
-	for _, rule := range allInfoRules(ipMaskScope) {
-		if _, ok := selected[rule.name]; ok {
-			detector.rules = append(detector.rules, rule)
-		}
-	}
+	detector.rules = selectDetectorRules(allInfoRules(ipMaskScope), settings.EnabledRules, func(rule infoRule) string { return rule.name })
 	return detector, nil
 }
 
@@ -204,37 +195,26 @@ func (d *InfoDetector) FindAll(text string) []InfoMatch {
 	}
 
 	features := scanTextFeatures(text)
-	candidates := make([]infoCandidateWithRule, 0)
-	for ruleIndex, rule := range d.rules {
+	candidates := make([]detectorHit[infoCandidate], 0)
+	for _, rule := range d.rules {
 		if rule.gate != nil && !rule.gate(features) {
 			continue
 		}
-		for _, candidate := range findRuleCandidates(rule, text) {
-			candidates = append(candidates, infoCandidateWithRule{
-				infoCandidate: candidate,
-				ruleIndex:     ruleIndex,
-				ruleName:      rule.name,
-			})
+		for _, candidate := range rule.find(text) {
+			candidates = append(candidates, detectorHit[infoCandidate]{candidate, rule.name})
 		}
 	}
-	sort.SliceStable(candidates, func(i, j int) bool {
-		if candidates[i].start != candidates[j].start {
-			return candidates[i].start < candidates[j].start
-		}
-		if candidates[i].end != candidates[j].end {
-			return candidates[i].end > candidates[j].end
-		}
-		return candidates[i].ruleIndex < candidates[j].ruleIndex
-	})
+	sortDetectorHits(candidates)
 
 	matches := make([]InfoMatch, 0, len(candidates))
 	lastEnd := -1
-	for _, candidate := range candidates {
+	for _, hit := range candidates {
+		candidate := hit.value
 		if candidate.start < lastEnd {
 			continue
 		}
 		matches = append(matches, InfoMatch{
-			Rule:        candidate.ruleName,
+			Rule:        hit.rule,
 			Original:    text[candidate.start:candidate.end],
 			Replacement: candidate.replacement,
 			Start:       candidate.start,
@@ -247,55 +227,21 @@ func (d *InfoDetector) FindAll(text string) []InfoMatch {
 
 // Mask 掩码替换请求文本，并返回命中明细。
 func (d *InfoDetector) Mask(text string) (string, []InfoMatch) {
-	matches := d.FindAll(text)
-	if len(matches) == 0 {
-		return text, nil
-	}
-
-	var builder strings.Builder
-	builder.Grow(len(text))
-	last := 0
-	for _, match := range matches {
-		builder.WriteString(text[last:match.Start])
-		builder.WriteString(match.Replacement)
-		last = match.End
-	}
-	builder.WriteString(text[last:])
-	return builder.String(), matches
+	return maskDetectorHits(text, d.FindAll(text), func(match InfoMatch) (int, int, string) {
+		return match.Start, match.End, match.Replacement
+	})
 }
 
-type infoCandidateWithRule struct {
-	infoCandidate
-	ruleIndex int
-	ruleName  string
-}
-
-func findRuleCandidates(rule infoRule, text string) []infoCandidate {
-	return rule.find(text)
-}
+func (c infoCandidate) extent() (int, int) { return c.start, c.end }
 
 func validateInfoRules(rules []string) error {
-	allowed := map[string]struct{}{
-		config.SensitiveInfoRulePhone:     {},
-		config.SensitiveInfoRuleIDCard:    {},
-		config.SensitiveInfoRuleEmail:     {},
-		config.SensitiveInfoRuleIPAddress: {},
-		config.SensitiveInfoRuleBankCard:  {},
-	}
-	seen := make(map[string]struct{}, len(rules))
-	for _, rule := range rules {
-		if strings.TrimSpace(rule) == "" {
-			return fmt.Errorf("敏感信息规则名不能为空")
-		}
-		if _, ok := allowed[rule]; !ok {
-			return fmt.Errorf("不支持的敏感信息规则 %q", rule)
-		}
-		if _, ok := seen[rule]; ok {
-			return fmt.Errorf("敏感信息规则 %q 重复", rule)
-		}
-		seen[rule] = struct{}{}
-	}
-	return nil
+	return validateDetectorRules("敏感信息", rules, []string{
+		config.SensitiveInfoRulePhone,
+		config.SensitiveInfoRuleIDCard,
+		config.SensitiveInfoRuleEmail,
+		config.SensitiveInfoRuleIPAddress,
+		config.SensitiveInfoRuleBankCard,
+	})
 }
 
 // normalizeIPMaskScope 归一化 IP 掩码范围：合法值原样返回，零值继续按 public

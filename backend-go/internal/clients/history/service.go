@@ -1,17 +1,16 @@
 package history
 
 import (
-	"bufio"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -19,7 +18,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/klauspost/compress/zstd"
 	"github.com/tidwall/gjson"
 	"insistanan/api-proxy/internal/clients/agentpaths"
 )
@@ -81,6 +79,26 @@ func short(text string, limit int) string {
 	return text
 }
 
+func selectedAgents(agent string) ([]string, error) {
+	agents := []string{"claude", "codex", "opencode", "pi", "dsh"}
+	if agent == "" {
+		return agents, nil
+	}
+	if !slices.Contains(agents, agent) {
+		return nil, fmt.Errorf("未知客户端: %s", agent)
+	}
+	return []string{agent}, nil
+}
+
+func sortSessions(items []Session) {
+	sort.SliceStable(items, func(i, j int) bool {
+		if items[i].Updated == items[j].Updated {
+			return items[i].Key < items[j].Key
+		}
+		return items[i].Updated > items[j].Updated
+	})
+}
+
 func (s *Service) List(ctx context.Context, agent string) (Listing, error) {
 	s.scanMu.Lock()
 	defer s.scanMu.Unlock()
@@ -94,18 +112,9 @@ func (s *Service) listLocked(ctx context.Context, agent string) (Listing, error)
 		}
 	}()
 	result := Listing{Sessions: []Session{}, Sources: []SourceStatus{}}
-	agents := []string{"claude", "codex", "opencode", "pi", "dsh"}
-	if agent != "" {
-		found := false
-		for _, candidate := range agents {
-			if agent == candidate {
-				found = true
-			}
-		}
-		if !found {
-			return result, fmt.Errorf("未知客户端: %s", agent)
-		}
-		agents = []string{agent}
+	agents, err := selectedAgents(agent)
+	if err != nil {
+		return result, err
 	}
 	for _, current := range agents {
 		if err := ctx.Err(); err != nil {
@@ -115,12 +124,7 @@ func (s *Service) listLocked(ctx context.Context, agent string) (Listing, error)
 		result.Sessions = append(result.Sessions, items...)
 		result.Sources = append(result.Sources, sources...)
 	}
-	sort.SliceStable(result.Sessions, func(i, j int) bool {
-		if result.Sessions[i].Updated == result.Sessions[j].Updated {
-			return result.Sessions[i].Key < result.Sessions[j].Key
-		}
-		return result.Sessions[i].Updated > result.Sessions[j].Updated
-	})
+	sortSessions(result.Sessions)
 	if err := ctx.Err(); err != nil {
 		return result, err
 	}
@@ -136,19 +140,22 @@ func (s *Service) listLocked(ctx context.Context, agent string) (Listing, error)
 	}
 	s.mu.Unlock()
 	if ctx.Err() == nil {
+		snapshots := make(map[string]*Listing, len(agents))
 		for _, current := range agents {
-			snapshot := Listing{Sessions: []Session{}, Sources: []SourceStatus{}}
-			for _, item := range result.Sessions {
-				if item.Agent == current {
-					snapshot.Sessions = append(snapshot.Sessions, item)
-				}
+			snapshots[current] = &Listing{Sessions: []Session{}, Sources: []SourceStatus{}}
+		}
+		for _, item := range result.Sessions {
+			if snapshot := snapshots[item.Agent]; snapshot != nil {
+				snapshot.Sessions = append(snapshot.Sessions, item)
 			}
-			for _, source := range result.Sources {
-				if source.Agent == current {
-					snapshot.Sources = append(snapshot.Sources, source)
-				}
+		}
+		for _, source := range result.Sources {
+			if snapshot := snapshots[source.Agent]; snapshot != nil {
+				snapshot.Sources = append(snapshot.Sources, source)
 			}
-			s.snapshots[current] = snapshot
+		}
+		for _, current := range agents {
+			s.snapshots[current] = *snapshots[current]
 			s.scannedAt[current] = time.Now()
 		}
 	}
@@ -165,18 +172,9 @@ func (s *Service) Query(ctx context.Context, agent, query, project string, offse
 	if len(query) > 4096 || offset < 0 || limit < 1 || limit > 200 {
 		return result, fmt.Errorf("会话搜索或分页参数无效")
 	}
-	agents := []string{"claude", "codex", "opencode", "pi", "dsh"}
-	if agent != "" {
-		valid := false
-		for _, candidate := range agents {
-			if candidate == agent {
-				valid = true
-			}
-		}
-		if !valid {
-			return result, fmt.Errorf("未知客户端: %s", agent)
-		}
-		agents = []string{agent}
+	agents, err := selectedAgents(agent)
+	if err != nil {
+		return result, err
 	}
 	s.scanMu.Lock()
 	defer s.scanMu.Unlock()
@@ -205,12 +203,7 @@ func (s *Service) Query(ctx context.Context, agent, query, project string, offse
 			items = append(items, item)
 		}
 	}
-	sort.SliceStable(items, func(i, j int) bool {
-		if items[i].Updated == items[j].Updated {
-			return items[i].Key < items[j].Key
-		}
-		return items[i].Updated > items[j].Updated
-	})
+	sortSessions(items)
 	result.Total = len(items)
 	if offset < len(items) {
 		result.Sessions = items[offset : offset+min(limit, len(items)-offset)]
@@ -588,63 +581,6 @@ func quote(value string) string {
 		return "'" + strings.ReplaceAll(value, "'", "''") + "'"
 	}
 	return "'" + strings.ReplaceAll(value, "'", "'\"'\"'") + "'"
-}
-
-func readJSONL(ctx context.Context, path string, limit int64, complete bool, visit func(gjson.Result) error) error {
-	file, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	defer file.Close()
-	var reader io.Reader = file
-	if strings.HasSuffix(path, ".zst") || strings.HasSuffix(path, ".zstd") {
-		decoder, decodeErr := zstd.NewReader(file, zstd.WithDecoderConcurrency(1), zstd.WithDecoderMaxMemory(128<<20))
-		if decodeErr != nil {
-			return fmt.Errorf("解压会话失败: %w", decodeErr)
-		}
-		defer decoder.Close()
-		reader = decoder
-	}
-	buffered := bufio.NewReaderSize(io.LimitReader(reader, limit+1), 64<<10)
-	var consumed int64
-	lineNumber := 0
-	for {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		line, readErr := readBoundedLine(buffered)
-		consumed += int64(len(line))
-		lineNumber++
-		if consumed > limit {
-			if complete {
-				if limit == maxSourceBytes {
-					return ErrSessionTooLarge
-				}
-				return fmt.Errorf("会话解压后超过 %d MiB 读取上限", limit>>20)
-			}
-			return nil
-		}
-		if len(strings.TrimSpace(string(line))) > 0 {
-			if !gjson.ValidBytes(line) {
-				if readErr == io.EOF {
-					if complete {
-						return fmt.Errorf("会话末行尚未写完，请稍后刷新")
-					}
-					return nil
-				}
-				return fmt.Errorf("第 %d 行不是有效 JSON", lineNumber)
-			}
-			if err := visit(gjson.ParseBytes(line)); err != nil {
-				return err
-			}
-		}
-		if readErr == io.EOF {
-			return nil
-		}
-		if readErr != nil {
-			return fmt.Errorf("读取会话失败（可能仍在写入压缩帧）: %w", readErr)
-		}
-	}
 }
 
 func (s *Service) load(ctx context.Context, id string) (*transcript, error) {

@@ -1,7 +1,7 @@
 <template>
 <UiForm ref="formRef" @submit.prevent="handleSubmit">
-  <UiAlert v-if="submitError" type="error" variant="tonal" class="mb-4" role="alert">{{ submitError }}</UiAlert>
-  <UiAlert v-if="mappingTargetChannelsError" type="error" variant="tonal" class="mb-4" role="alert">{{ mappingTargetChannelsError }}</UiAlert>
+  <UiAlert v-if="submitError" type="error" class="mb-4" role="alert">{{ submitError }}</UiAlert>
+  <UiAlert v-if="mappingTargetChannelsError" type="error" class="mb-4" role="alert">{{ mappingTargetChannelsError }}</UiAlert>
   <div class="grid grid-cols-12 gap-4">
     <div class="min-w-0 col-span-12" >
       <div class="form-section-heading">
@@ -9,37 +9,25 @@
         <p>客户端接入地址与凭据；上游服务类型决定网关的对接方式。</p>
       </div>
     </div>    <!-- 基本信息 -->
-    <div class="min-w-0 col-span-12 md:col-span-6"  >
-      <UiInput
-        v-model="form.name"
-        label="渠道名称"
-        placeholder="例如：GPT-4 渠道"
-        prepend-inner-icon="mdi-tag"
-        variant="outlined"
-        density="comfortable"
-        :rules="[rules.required]"
-        required
-      />
-    </div>
+    <UiInput
+v-model="form.name"
+      class="min-w-0 col-span-12 md:col-span-6"
+      label="渠道名称"
+      placeholder="例如：GPT-4 渠道"
+      prepend-inner-icon="mdi-tag"
+      density="comfortable"
+      :rules="[rules.required]"
+      required
+    />
 
     <div class="min-w-0 col-span-12 md:col-span-6"  >
-      <ImagesChannelProtocolFields
-        v-if="channelType === 'images'"
-        v-model:service-type="form.serviceType"
-        v-model:responses-model="form.responsesModel"
-        :model-options="targetModelOptions"
-        :models-loading="fetchingModels"
-        :models-error="fetchModelsError"
-        @fetch-models="handleFetchModels('')"
-      />
+      <ImagesChannelProtocolFields v-if="channelType === 'images'" :editor="editor" />
       <UiSelect
         v-else
         v-model="form.serviceType"
         label="上游服务类型 *"
         :items="serviceTypeOptions"
         prepend-inner-icon="mdi-cog"
-        variant="outlined"
-        density="comfortable"
         :rules="[rules.required]"
         required
       />
@@ -61,7 +49,7 @@
         <p>{{ channelType === 'chat' ? '默认模型可覆盖客户端请求；留空则保留原模型。' : '把客户端模型名映射到上游模型。' }}</p>
       </div>
     </div>
-    <UiAlert v-if="modelSuggestionsError" type="warning" variant="tonal" class="col-span-12" role="status">
+    <UiAlert v-if="modelSuggestionsError" type="warning" class="col-span-12" role="status">
       读取模型建议失败：{{ modelSuggestionsError }}
     </UiAlert>
 
@@ -71,8 +59,6 @@
         v-model="form.status"
         label="渠道状态"
         :items="channelStatusOptions"
-        variant="outlined"
-        density="comfortable"
       />
     </div>
 
@@ -84,8 +70,6 @@
         :items="poolOptions"
         :loading="poolsLoading"
         :error-messages="poolLoadError"
-        variant="outlined"
-        density="comfortable"
       />
     </div>
 
@@ -94,10 +78,7 @@
         v-model="form.reasoningEffort"
         label="思考控制"
         :items="reasoningEffortItems"
-        variant="outlined"
-        density="comfortable"
         :hint="reasoningEffortHint"
-        persistent-hint
       />
     </div>
 
@@ -107,19 +88,11 @@
         label="上游响应方式"
         :items="streamModeItems"
         :hint="streamModeHint"
-        persistent-hint
-        variant="outlined"
-        density="comfortable"
       />
     </div>
 
     <div v-if="channelType === 'images'" class="min-w-0 col-span-12"  :data-form-error="!!imagesOutputError" tabindex="-1">
-      <ImagesOutputFields
-        v-model:output-format="form.imagesOutputFormat"
-        v-model:frame-count="form.imagesFrameCount"
-        v-model:frame-duration-ms="form.imagesFrameDurationMs"
-        :service-type="form.serviceType"
-      />
+      <ImagesOutputFields :editor="editor" />
       <div v-if="imagesOutputError" class="text-destructive text-xs mt-2" role="alert">{{ imagesOutputError }}</div>
     </div>
 
@@ -133,7 +106,6 @@
         step="1"
         hint="覆盖请求中的 dimensions，需与上游模型支持的维度一致；0 表示不覆盖"
         persistent-hint
-        variant="outlined"
         density="comfortable"
         :rules="[rules.embeddingsDimensions]"
       />
@@ -141,7 +113,7 @@
 
     <!-- Chat 默认模型 -->
     <div v-if="channelType === 'chat' && form.serviceType" class="min-w-0 col-span-12" >
-      <UiCard variant="outlined" rounded="lg">
+      <UiCard>
         <div class="ui-card-title px-4 pt-4 text-base font-semibold flex items-center justify-between p-4 pb-2">
           <div class="flex items-center gap-2">
             <UiIcon color="primary">mdi-format-list-bulleted</UiIcon>
@@ -164,8 +136,6 @@
             item-value="value"
             :return-object="false"
             :loading="fetchingModels"
-            variant="outlined"
-            density="comfortable"
             clearable
             @focus="handleFetchModels('')"
           />
@@ -203,47 +173,40 @@
           :model-value="form.imagesForceNonStream || isNativeSpecialOutput"
           aria-label="图片生成使用非流式请求"
           :disabled="isNativeSpecialOutput"
-          inset
-          color="primary"
-          hide-details
           @update:model-value="form.imagesForceNonStream = Boolean($event)"
         />
       </div>
     </div>
 
-    <ChannelImagesExtraParams v-if="channelType === 'images'" :editor="editor" />
-    <ChannelExtraParams v-if="isConversationProtocol(channelType)" :editor="editor" />
+    <ChannelExtraParams v-if="channelType === 'images' || isConversationProtocol(channelType)" :editor="editor" :images="channelType === 'images'" />
 
     <div class="min-w-0 col-span-12" >
       <DisclosureSection v-model="detailedSections.connection" title="调度与容量" :description="connectionSummary" icon="mdi-speedometer" data-form-section="connection">
         <div class="grid grid-cols-12 gap-4 pt-3">
-          <div class="min-w-0 col-span-12 md:col-span-6">
-            <UiInput
-              v-model="form.maxBranchConcurrency"
-              label="渠道分支并发上限 *"
-              type="number"
-              min="1"
-              step="1"
-              hint="默认 3；同分支重复请求只计一次。"
-              persistent-hint
-              :rules="[rules.maxBranchConcurrency]"
-            />
-          </div>
+          <UiInput
+v-model="form.maxBranchConcurrency"
+            class="min-w-0 col-span-12 md:col-span-6"
+            label="渠道分支并发上限 *"
+            type="number"
+            min="1"
+            step="1"
+            hint="默认 3；同分支重复请求只计一次。"
+            persistent-hint
+            :rules="[rules.maxBranchConcurrency]"
+          />
           <!-- 并发按 URL、上游协议和 Key 共享最小上限，默认 5，FIFO 最多排队 3 个、等待 30 秒。 -->
-          <div class="min-w-0 col-span-12 md:col-span-6"  >
-            <UiInput
-              v-model="form.maxConcurrency"
-              label="上游请求并发上限 *"
-              type="number"
-              min="1"
-              step="1"
-              hint="同地址、同协议、同密钥共享上限；限流冷却超过排队预算时立即换候选。"
-              persistent-hint
-              variant="outlined"
-              density="comfortable"
-              :rules="[rules.maxConcurrency]"
-            />
-          </div>
+          <UiInput
+v-model="form.maxConcurrency"
+            class="min-w-0 col-span-12 md:col-span-6"
+            label="上游请求并发上限 *"
+            type="number"
+            min="1"
+            step="1"
+            hint="同地址、同协议、同密钥共享上限；限流冷却超过排队预算时立即换候选。"
+            persistent-hint
+            density="comfortable"
+            :rules="[rules.maxConcurrency]"
+          />
 
           <div v-if="channel?.effectiveConcurrency?.length" class="min-w-0 col-span-12" >
             <details class="text-sm">
@@ -280,24 +243,18 @@
               label="客户端身份"
               :items="clientIdentityModeItems"
               :hint="clientIdentityHint"
-              persistent-hint
-              variant="outlined"
-              density="comfortable"
             />
           </div>
 
           <!-- 出站代理策略 -->
-          <div class="min-w-0 col-span-12 md:col-span-6"  >
-            <UiSelect
-              v-model="form.proxyMode"
-              label="出站代理"
-              :items="proxyModeOptions"
-              prepend-inner-icon="mdi-web"
-              variant="outlined"
-              density="comfortable"
-              @update:model-value="handleProxyModeChange"
-            />
-          </div>
+          <UiSelect
+v-model="form.proxyMode"
+            class="min-w-0 col-span-12 md:col-span-6"
+            label="出站代理"
+            :items="proxyModeOptions"
+            prepend-inner-icon="mdi-web"
+            @update:model-value="handleProxyModeChange"
+          />
 
           <div v-if="form.proxyMode === 'custom'" class="min-w-0 col-span-12 md:col-span-6"  >
             <UiInput
@@ -305,7 +262,6 @@
               label="独立代理地址 *"
               placeholder="http://localhost:7897"
               prepend-inner-icon="mdi-web"
-              variant="outlined"
               density="comfortable"
               autocomplete="off"
               spellcheck="false"
@@ -341,7 +297,6 @@ import ImagesOutputFields from '@/features/channels/components/form/ImagesOutput
 import ChannelCacheKeepaliveFields from '@/features/channels/components/form/ChannelCacheKeepaliveFields.vue'
 import ChannelConversationSection from '@/features/channels/components/form/ChannelConversationSection.vue'
 import ChannelAdvancedSection from '@/features/channels/components/form/ChannelAdvancedSection.vue'
-import ChannelImagesExtraParams from '@/features/channels/components/form/ChannelImagesExtraParams.vue'
 import ChannelExtraParams from '@/features/channels/components/form/ChannelExtraParams.vue'
 import { supportsCacheKeepalive } from '@/features/channels/utils/cacheKeepalive'
 import { isConversationProtocol } from '@/features/channels/services/channel-api'

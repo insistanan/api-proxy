@@ -1,3 +1,4 @@
+import { runWithBusy } from '@/shared/composables/runWithBusy'
 // 渠道页按协议独立管理的自动故障转移（Fuzzy）、熔断机制与客户端伪装开关。
 // 开关本体保存在服务端，preferences store 只镜像最近一次已知状态供多处渲染；
 // 加载失败时保持“未知”并禁止切换，不用本地缓存冒充服务端配置。
@@ -190,18 +191,15 @@ export function useRoutingModes(notify: (message: string, type: ToastType) => vo
     if (protocol === 'gemini') return
     const previous = disguiseIdentity.value
     if (previous === identity) return
-    disguiseLoading.value = true
-    try {
+    return runWithBusy(disguiseLoading, async () => {
       await settingsApi.setClientDisguise(protocol, identity)
       preferencesStore.setClientDisguise(protocol, identity)
       const action = identity === 'off' ? '已关闭' : `已切换为 ${clientIdentityLabel(identity)}`
       notify(`${disguiseClients[protocol]} 客户端伪装${action}`, 'success')
-    } catch (error) {
+    }, (error) => {
       preferencesStore.setClientDisguise(protocol, previous)
       notify(`切换客户端伪装失败: ${errorText(error)}`, 'error')
-    } finally {
-      disguiseLoading.value = false
-    }
+    })
   }
 
   return {

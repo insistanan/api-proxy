@@ -3,8 +3,8 @@
     <UiAlert v-if="deleting" type="info" role="status">正在备份并处理会话，请等待完成后再切换页面。</UiAlert>
     <template v-if="!selected">
       <div class="flex flex-wrap items-center gap-3">
-        <UiSelect v-model="project" label="项目目录" :items="projectOptions" class="min-w-60 flex-1" density="compact" />
-        <UiToggleGroup v-model="grouping" mandatory density="compact"><UiButton value="project">按项目</UiButton><UiButton value="time">按时间</UiButton></UiToggleGroup>
+        <UiSelect v-model="project" label="项目目录" :items="projectOptions" class="min-w-60 flex-1" />
+        <UiToggleGroup v-model="grouping"><UiButton value="project">按项目</UiButton><UiButton value="time">按时间</UiButton></UiToggleGroup>
         <UiButton variant="tonal" :loading="loading" @click="loadList(true)">刷新</UiButton>
         <span class="text-sm text-muted-foreground" role="status">共 {{ total }} 个会话 · 每页 50 个</span>
       </div>
@@ -48,7 +48,7 @@
       <UiAlert v-if="error" type="error">{{ error }}</UiAlert>
       <UiAlert v-for="(notice, index) in page?.notices" :key="index" type="warning">{{ notice }}</UiAlert>
       <div class="flex flex-wrap items-center gap-3">
-        <UiToggleGroup v-model="mode" mandatory density="compact"><UiButton value="all">全部</UiButton><UiButton value="dialogue">对话</UiButton><UiButton value="changes">改动</UiButton></UiToggleGroup>
+        <UiToggleGroup v-model="mode"><UiButton value="all">全部</UiButton><UiButton value="dialogue">对话</UiButton><UiButton value="changes">改动</UiButton></UiToggleGroup>
         <UiInput v-model="search" label="在此会话中查找" density="compact" class="min-w-44 flex-1" @keyup.enter="find" />
         <UiButton variant="tonal" :loading="searching" @click="find">查找</UiButton>
         <UiButton variant="tonal" @click="latest">最新<span v-if="newMessages"> · {{ newMessages }} 条新消息</span><span v-else-if="changed"> · 内容已更新</span></UiButton>
@@ -89,7 +89,7 @@
       </div>
     </template>
     <UiAlert v-if="deleteResult" type="info">{{ deleteResult.message }}<span class="mt-2 block break-all text-xs">备份位置：{{ deleteResult.backup }}</span><UiButton v-if="deleteResult.undo" size="small" variant="text" :loading="deleting" @click="undoDelete">撤销删除</UiButton></UiAlert>
-    <ConfirmDialog :model-value="Boolean(pending)" :title="pending?.title" :message="pending?.message ?? ''" :confirm-text="pending?.confirmText" :confirm-color="pending?.confirmColor" @confirm="acceptConfirm" @update:model-value="value => { if (!value) cancelConfirm() }" />
+    <ConfirmDialog v-bind="confirmDialog" />
   </section>
 </template>
 
@@ -109,14 +109,14 @@ import { useConfirm } from '@/shared/composables/useConfirm'
 import { ApiError, apiErrorText } from '@/shared/services/http'
 import { formatDateTime, formatShortDateTime } from '@/shared/utils/datetime'
 import { useClipboard } from '@/shared/composables/useClipboard'
+import { useLatestLoad } from '@/shared/composables/useLatestLoad'
 import { useAuthStore } from '@/shared/stores/auth'
 
 const props = defineProps<{ agent: LocalAgent; globalQuery?: string }>()
 const emit = defineEmits<{ changed: [] }>()
 const auth = useAuthStore(), { copyText } = useClipboard()
-const { pending, askConfirm, acceptConfirm, cancelConfirm } = useConfirm()
+const { pending, askConfirm, dialog: confirmDialog, cancelConfirm } = useConfirm()
 const deleting = ref(false), deleteResult = ref<HistoryDeleteResult>()
-let deleteRequest: AbortController | undefined
 const sessions = ref<LocalSession[]>([]), sources = ref<HistorySource[]>([]), selected = ref<LocalSession>(), page = ref<HistoryPage>()
 const search = ref(''), grouping = ref('project'), mode = ref('all'), error = ref(''), loading = ref(false)
 const reader = ref<HTMLElement>(), following = ref(true), newMessages = ref(0)
@@ -127,7 +127,9 @@ const projectOptions = computed(() => [{ title: '全部项目', value: '' }, ...
 const turnQuery = ref(''), turnPage = ref(1)
 const matches = ref<HistoryMatch[]>([]), matchPosition = ref(-1), truncated = ref(false)
 const activeMatch = computed(() => matches.value[matchPosition.value])
-let active: AbortController | undefined, searchRequest: AbortController | undefined, timer: ReturnType<typeof setTimeout> | undefined
+const historyReads = useLatestLoad(loading), searches = useLatestLoad(searching), deletions = useLatestLoad(deleting)
+const report = (cause: unknown) => { error.value = apiErrorText(cause) }
+let timer: ReturnType<typeof setTimeout> | undefined
 let listScroll = 0
 const filteredTurns = computed(() => { const value = turnQuery.value.trim().toLocaleLowerCase(); return (page.value?.turns ?? []).map((turn, index) => ({ ...turn, ordinal: index + 1 })).filter(turn => turn.title.toLocaleLowerCase().includes(value)) })
 const turnPages = computed(() => Math.max(1, Math.ceil(filteredTurns.value.length / 100)))
@@ -153,72 +155,57 @@ function deletionError(cause: unknown) {
 function visible(block: HistoryBlock) {
   return mode.value === 'all' || mode.value === 'dialogue' && ['text', 'image'].includes(block.kind) || mode.value === 'changes' && (block.kind === 'diff' || block.kind === 'tool_call' && /edit|write|patch/i.test(block.name ?? ''))
 }
-async function loadList(refresh = false) {
+function loadList(refresh = false) {
   if (!auth.isAuthenticated) return
-  active?.abort(); const request = new AbortController(); active = request; loading.value = true; error.value = ''
-  try {
-    const result = await localHistory.list(props.agent, request.signal, { query: props.globalQuery, project: project.value, offset: listOffset.value, refresh })
-    if (request.signal.aborted) return
+  error.value = ''
+  return historyReads.run(signal => localHistory.list(props.agent, signal, {
+    query: props.globalQuery, project: project.value, offset: listOffset.value, refresh
+  }), result => {
     sessions.value = result.sessions; sources.value = result.sources; projects.value = result.projects; total.value = result.total
     if (refresh) emit('changed')
     if (listOffset.value >= result.total && listOffset.value > 0) {
       listOffset.value = Math.max(0, Math.ceil(result.total / 50) - 1) * 50
       void loadList()
     }
-  }
-  catch (cause) { if (!request.signal.aborted) error.value = apiErrorText(cause) }
-  finally { if (active === request) loading.value = false }
+  }, report)
 }
 function changePage(delta: number) { listOffset.value = Math.max(0, Math.min(listPages.value - 1, listPage.value - 1 + delta)) * 50; void loadList(); window.scrollTo({ top: 0, behavior: 'instant' }) }
-async function removeSession(session: LocalSession) {
+function removeSession(session: LocalSession) {
   if (deleting.value || pending.value) return
-  const request = new AbortController(); deleteRequest = request; deleting.value = true; error.value = ''
-  try {
-    const preview = await localHistory.previewDelete(session.key, request.signal)
-    if (request.signal.aborted) return
-    askConfirm({ title: '安全删除本机会话', message: `将移除「${session.title}」的以下数据：\n${preview.targets.join('\n')}\n\n${preview.message}`, confirmText: '已停止会话，备份并删除', confirmColor: 'error', action: async () => {
-      const operation = new AbortController(); deleteRequest = operation; deleting.value = true; error.value = ''
+  error.value = ''
+  return deletions.run(signal => localHistory.previewDelete(session.key, signal), preview => {
+    askConfirm({ title: '安全删除本机会话', message: `将移除「${session.title}」的以下数据：\n${preview.targets.join('\n')}\n\n${preview.message}`, confirmText: '已停止会话，备份并删除', confirmColor: 'error', action: () => {
+      error.value = ''
       const agent = props.agent
-      try {
-        const result = await localHistory.remove(session.key, preview.token, operation.signal)
-        if (operation.signal.aborted) return
+      return deletions.run(signal => localHistory.remove(session.key, preview.token, signal), async result => {
         deleteResult.value = result
         if (selected.value?.key === session.key) close()
         if (props.agent === agent) await loadList(true)
         else emit('changed')
-      } catch (cause) {
-        if (!operation.signal.aborted) {
-          if (selected.value?.key === session.key) close()
-          error.value = deletionError(cause)
-          emit('changed')
-        }
-      }
-      finally { if (deleteRequest === operation) deleting.value = false }
+      }, cause => {
+        if (selected.value?.key === session.key) close()
+        error.value = deletionError(cause)
+        emit('changed')
+      })
     } })
-  } catch (cause) { if (!request.signal.aborted) error.value = apiErrorText(cause) }
-  finally { if (deleteRequest === request) deleting.value = false }
+  }, report)
 }
-async function undoDelete() {
+function undoDelete() {
   const token = deleteResult.value?.undo
   if (!token || deleting.value) return
-  const request = new AbortController(); deleteRequest = request; deleting.value = true
-  try { const result = await localHistory.restore(token, request.signal); if (!request.signal.aborted) { deleteResult.value = result; await loadList(true) } }
-  catch (cause) {
-    if (!request.signal.aborted) {
-      error.value = deletionError(cause)
-      if (cause instanceof ApiError && cause.committed && deleteResult.value) deleteResult.value.undo = undefined
-    }
-  }
-  finally { if (deleteRequest === request) deleting.value = false }
+  return deletions.run(signal => localHistory.restore(token, signal), async result => {
+    deleteResult.value = result
+    await loadList(true)
+  }, cause => {
+    error.value = deletionError(cause)
+    if (cause instanceof ApiError && cause.committed && deleteResult.value) deleteResult.value.undo = undefined
+  })
 }
-async function loadPage(offset: number, background = false) {
+function loadPage(offset: number, background = false) {
   if (!selected.value || background && loading.value) return
-  active?.abort(); const request = new AbortController(); active = request
   const key = selected.value.key, position = reader.value?.scrollTop ?? 0
-  if (!background) loading.value = true
-  try {
-    const result = await localHistory.messages(key, offset, request.signal)
-    if (request.signal.aborted || selected.value?.key !== key) return
+  return historyReads.run(signal => localHistory.messages(key, offset, signal), async (result, signal) => {
+    if (selected.value?.key !== key) return
     const previous = page.value
     if (background && previous) {
       newMessages.value = Math.max(0, result.total - previous.total)
@@ -229,13 +216,12 @@ async function loadPage(offset: number, background = false) {
     if (previous && previous.revision !== result.revision) { matches.value = []; searchNotice.value = ''; matchPosition.value = -1 }
     page.value = result; selected.value = result.session; error.value = ''; changed.value = false; newMessages.value = 0
     await nextTick()
-    if (reader.value) reader.value.scrollTop = following.value ? reader.value.scrollHeight : position
-  } catch (cause) { if (!request.signal.aborted) error.value = apiErrorText(cause) }
-  finally { if (active === request) loading.value = false }
+    if (!signal.aborted && reader.value) reader.value.scrollTop = following.value ? reader.value.scrollHeight : position
+  }, report, background)
 }
 function schedule() { clearTimeout(timer); timer = setTimeout(async () => { if (selected.value && document.visibilityState === 'visible' && auth.isAuthenticated) await loadPage(following.value ? -1 : page.value?.offset ?? -1, true); if (selected.value) schedule() }, 5000) }
 function open(session: LocalSession) { listScroll = window.scrollY; turnQuery.value = ''; turnPage.value = 1; search.value = ''; searchNotice.value = ''; matches.value = []; selected.value = session; page.value = undefined; following.value = true; newMessages.value = 0; changed.value = false; void loadPage(-1); schedule(); window.scrollTo({ top: 0, behavior: 'instant' }) }
-function close(restoreScroll = false) { const hadSelection = Boolean(selected.value); active?.abort(); searchRequest?.abort(); clearTimeout(timer); selected.value = undefined; page.value = undefined; matches.value = []; search.value = ''; searchNotice.value = ''; error.value = ''; loading.value = false; searching.value = false; changed.value = false; if (hadSelection && restoreScroll) void nextTick(() => { if (!selected.value) window.scrollTo({ top: listScroll, behavior: 'instant' }) }) }
+function close(restoreScroll = false) { const hadSelection = Boolean(selected.value); historyReads.invalidate(); searches.invalidate(); clearTimeout(timer); selected.value = undefined; page.value = undefined; matches.value = []; search.value = ''; searchNotice.value = ''; error.value = ''; changed.value = false; if (hadSelection && restoreScroll) void nextTick(() => { if (!selected.value) window.scrollTo({ top: listScroll, behavior: 'instant' }) }) }
 function onScroll() { const element = reader.value; if (element && (element.scrollHeight - element.scrollTop - element.clientHeight >= 80 || (page.value?.offset ?? 0) + (page.value?.messages.length ?? 0) < (page.value?.total ?? 0))) following.value = false }
 async function latest() { following.value = true; newMessages.value = 0; await loadPage(-1) }
 async function previous() { following.value = false; await loadPage(Math.max(0, (page.value?.offset ?? 0) - 60)); if (reader.value) reader.value.scrollTop = 0 }
@@ -248,25 +234,33 @@ async function jump(index: number) {
   if (!page.value || index < page.value.offset || index >= page.value.offset + page.value.messages.length) await loadPage(Math.floor(index / 60) * 60)
   await nextTick(); if (selected.value?.key === key) document.getElementById(`history-message-${index}`)?.scrollIntoView({ block: 'nearest' })
 }
-async function find() {
+function find() {
   if (!selected.value || !search.value.trim()) return
-  searchRequest?.abort(); const request = new AbortController(); searchRequest = request
-  searching.value = true; searchNotice.value = ''; error.value = ''
+  searchNotice.value = ''; error.value = ''
   const key = selected.value.key
-  try { const result = await localHistory.search(key, search.value.trim(), request.signal); if (request.signal.aborted || selected.value?.key !== key) return; if (page.value?.revision !== result.revision) { await loadPage(page.value?.offset ?? 0); if (request.signal.aborted || selected.value?.key !== key) return; if (page.value?.revision !== result.revision) throw new Error('会话在搜索期间发生变化，请重新查找') }; matches.value = result.matches; truncated.value = result.truncated; matchPosition.value = -1; if (result.matches.length) await jumpMatch(1); else searchNotice.value = '此会话中未找到匹配内容' }
-  catch (cause) { if (!request.signal.aborted) error.value = apiErrorText(cause) }
-  finally { if (searchRequest === request) searching.value = false }
+  return searches.run(signal => localHistory.search(key, search.value.trim(), signal), async (result, signal) => {
+    if (selected.value?.key !== key) return
+    if (page.value?.revision !== result.revision) {
+      await loadPage(page.value?.offset ?? 0)
+      if (signal.aborted || selected.value?.key !== key) return
+      if (page.value?.revision !== result.revision) throw new Error('会话在搜索期间发生变化，请重新查找')
+    }
+    matches.value = result.matches; truncated.value = result.truncated; matchPosition.value = -1
+    if (result.matches.length) await jumpMatch(1)
+    else searchNotice.value = '此会话中未找到匹配内容'
+  }, report)
 }
 async function jumpMatch(direction: number) { if (!matches.value.length) return; matchPosition.value = (matchPosition.value + direction + matches.value.length) % matches.value.length; const match = matches.value[matchPosition.value]; if (match) { await jump(match.index); await nextTick(); reader.value?.querySelector<HTMLElement>('[data-history-hit]')?.scrollIntoView({ block: 'center', behavior: 'instant' }) } }
-watch(() => [props.agent, props.globalQuery] as const, () => { close(); cancelConfirm(); project.value = ''; listOffset.value = 0; sessions.value = []; sources.value = []; projects.value = {}; total.value = 0; openedGroups.value = {}; void loadList() })
+function clearList() { sessions.value = []; sources.value = []; projects.value = {}; total.value = 0; openedGroups.value = {} }
+watch(() => [props.agent, props.globalQuery] as const, () => { close(); cancelConfirm(); project.value = ''; listOffset.value = 0; clearList(); void loadList() })
 watch(project, () => { listOffset.value = 0; openedGroups.value = {}; void loadList() })
 watch(grouping, () => { openedGroups.value = {} })
 watch(turnQuery, () => { turnPage.value = 1 })
-watch(search, () => { searchRequest?.abort(); matches.value = []; matchPosition.value = -1; searching.value = false; searchNotice.value = '' })
+watch(search, () => { searches.invalidate(); matches.value = []; matchPosition.value = -1; searchNotice.value = '' })
 watch(turnPages, value => { turnPage.value = Math.min(turnPage.value, value) })
-watch(() => auth.requestSignal, () => { close(); deleteRequest?.abort(); deleting.value = false; deleteResult.value = undefined; cancelConfirm(); sessions.value = []; sources.value = []; projects.value = {}; total.value = 0; openedGroups.value = {} })
+watch(() => auth.requestSignal, () => { close(); deletions.invalidate(); deleteResult.value = undefined; cancelConfirm(); clearList() })
 onBeforeRouteLeave(() => !deleting.value)
 onBeforeRouteUpdate(() => !deleting.value)
 onMounted(() => { void loadList() })
-onUnmounted(() => { active?.abort(); searchRequest?.abort(); deleteRequest?.abort(); clearTimeout(timer) })
+onUnmounted(() => clearTimeout(timer))
 </script>

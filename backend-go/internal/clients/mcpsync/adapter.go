@@ -71,6 +71,47 @@ func configEntries(root map[string]any, field string) (map[string]any, error) {
 	return objectField(object, child)
 }
 
+// editJSONEntries keeps unrelated keys in both flat and nested client configs.
+func editJSONEntries(root map[string]any, field string, edit func(map[string]any) bool) ([]byte, bool, error) {
+	outer, inner, nested := strings.Cut(field, ".")
+	container, key := root, outer
+	if nested {
+		var err error
+		container, err = objectField(root, outer)
+		if err != nil {
+			return nil, false, err
+		}
+		if container == nil {
+			container = map[string]any{}
+		}
+		key = inner
+	}
+	entries, err := objectField(container, key)
+	if err != nil {
+		return nil, false, err
+	}
+	if entries == nil {
+		entries = map[string]any{}
+	}
+	if !edit(entries) {
+		return nil, false, nil
+	}
+	putEntryObject(container, key, entries)
+	if nested {
+		putEntryObject(root, outer, container)
+	}
+	data, err := marshalJSON(root)
+	return data, true, err
+}
+
+func putEntryObject(root map[string]any, key string, entries map[string]any) {
+	if len(entries) == 0 {
+		delete(root, key)
+	} else {
+		root[key] = entries
+	}
+}
+
 // anyStringMap 把字符串 map 转为 JSON 解码后的同构结构，便于与磁盘内容做 reflect.DeepEqual 比较。
 func anyStringMap(values map[string]string) map[string]any {
 	result := make(map[string]any, len(values))

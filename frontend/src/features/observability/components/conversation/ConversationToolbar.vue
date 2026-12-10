@@ -1,11 +1,10 @@
 <template>
-  <UiCard class="conversation-toolbar mb-3 p-3" rounded="lg">
+  <UiCard class="conversation-toolbar mb-3 p-3">
     <div class="conversation-filters">
       <UiInput
         v-if="!hideSearch"
         v-model="searchText"
         label="搜索对话"
-        variant="outlined"
         density="compact"
         prepend-inner-icon="mdi-magnify"
         hide-details
@@ -18,9 +17,6 @@
         :items="kindItems"
         label="类型"
         placeholder="全部类型"
-        variant="outlined"
-        density="compact"
-        hide-details
         class="filter-field"
       />
 
@@ -28,9 +24,6 @@
         v-model="statusFilter"
         :items="statusItems"
         label="状态"
-        variant="outlined"
-        density="compact"
-        hide-details
         class="filter-field"
       />
 
@@ -38,9 +31,6 @@
         v-model="orderMode"
         :items="orderItems"
         label="排序"
-        variant="outlined"
-        density="compact"
-        hide-details
         class="order-field"
         prepend-inner-icon="mdi-sort"
       />

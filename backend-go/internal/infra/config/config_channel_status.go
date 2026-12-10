@@ -32,22 +32,9 @@ func reorderOp(upstreams []UpstreamConfig, order []int, label string) error {
 			remaining = append(remaining, index)
 		}
 	}
-	sort.SliceStable(remaining, func(i, j int) bool {
-		left, right := remaining[i], remaining[j]
-		leftPriority := GetChannelPriority(&upstreams[left], left)
-		rightPriority := GetChannelPriority(&upstreams[right], right)
-		if leftPriority != rightPriority {
-			return leftPriority < rightPriority
-		}
-		return left < right
-	})
+	sortChannelIndexes(upstreams, remaining)
 	allOrder = append(allOrder, remaining...)
-	poolPriorities := make(map[string]int)
-	for _, idx := range allOrder {
-		scope := upstreamPriorityScope(&upstreams[idx])
-		poolPriorities[scope]++
-		upstreams[idx].Priority = poolPriorities[scope]
-	}
+	assignChannelPriorities(upstreams, allOrder)
 	log.Printf("[Config-Reorder] 已更新 %s 渠道优先级顺序 (%d 个显式渠道，%d 个总渠道)", label, len(order), len(allOrder))
 	return nil
 }
@@ -59,42 +46,41 @@ func moveChannelToStatusPoolTail(upstreams []UpstreamConfig, targetIndex int) {
 			ordered = append(ordered, index)
 		}
 	}
+	sortChannelIndexes(upstreams, ordered)
+	// 先把目标放在尾部，再稳定分组；它在目标状态分组中仍排最后。
+	ordered = append(ordered, targetIndex)
 	sort.SliceStable(ordered, func(i, j int) bool {
-		left, right := ordered[i], ordered[j]
-		leftPriority := GetChannelPriority(&upstreams[left], left)
-		rightPriority := GetChannelPriority(&upstreams[right], right)
+		return channelStatusPool(&upstreams[ordered[i]]) < channelStatusPool(&upstreams[ordered[j]])
+	})
+	for priority, index := range ordered {
+		upstreams[index].Priority = priority + 1
+	}
+}
+
+func sortChannelIndexes(upstreams []UpstreamConfig, indexes []int) {
+	sort.SliceStable(indexes, func(i, j int) bool {
+		left, right := indexes[i], indexes[j]
+		leftPriority, rightPriority := GetChannelPriority(&upstreams[left], left), GetChannelPriority(&upstreams[right], right)
 		if leftPriority != rightPriority {
 			return leftPriority < rightPriority
 		}
 		return left < right
 	})
+}
 
-	active := make([]int, 0, len(ordered)+1)
-	suspended := make([]int, 0, len(ordered)+1)
-	inactive := make([]int, 0, len(ordered)+1)
-	for _, index := range ordered {
-		switch channelStatusPool(&upstreams[index]) {
-		case 0:
-			active = append(active, index)
-		case 1:
-			suspended = append(suspended, index)
-		default:
-			inactive = append(inactive, index)
+// 每个分组独立编号；排序只改变优先级，不移动被会话与日志引用的数组位置。
+func assignChannelPriorities(upstreams []UpstreamConfig, order []int) (changed bool) {
+	priorities := make(map[string]int)
+	for _, index := range order {
+		channel := &upstreams[index]
+		scope := upstreamPriorityScope(channel)
+		priorities[scope]++
+		if channel.Priority != priorities[scope] {
+			channel.Priority = priorities[scope]
+			changed = true
 		}
 	}
-	switch channelStatusPool(&upstreams[targetIndex]) {
-	case 0:
-		active = append(active, targetIndex)
-	case 1:
-		suspended = append(suspended, targetIndex)
-	default:
-		inactive = append(inactive, targetIndex)
-	}
-	ordered = append(active, suspended...)
-	ordered = append(ordered, inactive...)
-	for priority, index := range ordered {
-		upstreams[index].Priority = priority + 1
-	}
+	return changed
 }
 
 func channelStatusPool(upstream *UpstreamConfig) int {

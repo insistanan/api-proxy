@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/require"
 	"insistanan/api-proxy/internal/dialogue/session"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/infra/upstreamcontrol"
@@ -34,17 +35,11 @@ func TestGetDashboard_IncludesStripThoughtSignature(t *testing.T) {
 	tmpDir := t.TempDir()
 	configFile := filepath.Join(tmpDir, "config.json")
 	data, err := json.MarshalIndent(cfg, "", "  ")
-	if err != nil {
-		t.Fatalf("序列化配置失败: %v", err)
-	}
-	if err := os.WriteFile(configFile, data, 0644); err != nil {
-		t.Fatalf("写入配置文件失败: %v", err)
-	}
+	require.NoError(t, err, "序列化配置失败: %v", err)
+	require.NoError(t, os.WriteFile(configFile, data, 0644), "写入配置文件失败")
 
 	cfgManager, err := config.NewConfigManager(configFile)
-	if err != nil {
-		t.Fatalf("创建配置管理器失败: %v", err)
-	}
+	require.NoError(t, err, "创建配置管理器失败: %v", err)
 	t.Cleanup(func() { cfgManager.Close() })
 
 	messagesMetrics := metrics.NewMetricsManager()
@@ -71,9 +66,7 @@ func TestGetDashboard_IncludesStripThoughtSignature(t *testing.T) {
 	}, traceAffinity, urlManager)
 	t.Cleanup(sch.Stop)
 	upstreams, _, err := cfgManager.GetChannelConfig("gemini")
-	if err != nil || len(upstreams) != 2 {
-		t.Fatalf("读取渠道失败: %v", err)
-	}
+	require.False(t, err != nil || len(upstreams) != 2, "读取渠道失败: %v", err)
 	channelID := upstreams[liveIndex].ID
 	finishMain := sch.TrackChannelConversation(scheduler.ChannelKindGemini, channelID, "one-conversation", "main")
 	defer finishMain()
@@ -109,18 +102,10 @@ func TestGetDashboard_IncludesStripThoughtSignature(t *testing.T) {
 		} `json:"metrics"`
 		RecentActivity []metrics.ChannelRecentActivity `json:"recentActivity"`
 	}
-	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
-		t.Fatalf("解析响应失败: %v", err)
-	}
-	if len(resp.Channels) != 1 {
-		t.Fatalf("channels len=%d, want=1", len(resp.Channels))
-	}
-	if len(resp.Metrics) != 1 || resp.Metrics[0].Conversations == nil || resp.Metrics[0].Branches == nil || resp.Metrics[0].Unidentified == nil {
-		t.Fatalf("响应未包含完整的并发快照: %+v", resp.Metrics)
-	}
-	if len(resp.RecentActivity) != 1 {
-		t.Fatalf("近期活跃度应跳过已删除渠道，得到 %d 项", len(resp.RecentActivity))
-	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp), "解析响应失败")
+	require.False(t, len(resp.Channels) != 1, "channels len=%d, want=1", len(resp.Channels))
+	require.Falsef(t, len(resp.Metrics) != 1 || resp.Metrics[0].Conversations == nil || resp.Metrics[0].Branches == nil || resp.Metrics[0].Unidentified == nil, "响应未包含完整的并发快照: %+v", resp.Metrics)
+	require.False(t, len(resp.RecentActivity) != 1, "近期活跃度应跳过已删除渠道，得到 %d 项", len(resp.RecentActivity))
 	if resp.Metrics[0].ChannelIndex != liveIndex || resp.RecentActivity[0].ChannelIndex != liveIndex {
 		t.Fatalf("指标索引=%d，活跃度索引=%d，预期均为 %d", resp.Metrics[0].ChannelIndex, resp.RecentActivity[0].ChannelIndex, liveIndex)
 	}
@@ -130,19 +115,13 @@ func TestGetDashboard_IncludesStripThoughtSignature(t *testing.T) {
 	if len(resp.Metrics[0].Shared) != 1 || resp.Metrics[0].Shared[0].Protocol != "gemini" || resp.Metrics[0].Shared[0].Limit != upstreamcontrol.DefaultConcurrency {
 		t.Fatalf("仪表盘应给出共享上游组合的实时状态: %+v", resp.Metrics[0].Shared)
 	}
-	if resp.Metrics[0].Shared[0].Running < 0 || resp.Metrics[0].Shared[0].Queued < 0 {
-		t.Fatalf("共享状态计数不能为负: %+v", resp.Metrics[0].Shared)
-	}
+	require.False(t, resp.Metrics[0].Shared[0].Running < 0 || resp.Metrics[0].Shared[0].Queued < 0, "共享状态计数不能为负: %+v", resp.Metrics[0].Shared)
 
 	value, ok := resp.Channels[0]["stripThoughtSignature"]
 	if !ok {
 		t.Fatalf("响应缺少 stripThoughtSignature 字段: %v", resp.Channels[0])
 	}
 	strip, ok := value.(bool)
-	if !ok {
-		t.Fatalf("stripThoughtSignature 类型=%T, want=bool", value)
-	}
-	if strip != true {
-		t.Fatalf("stripThoughtSignature=%v, want=true", strip)
-	}
+	require.True(t, ok, "stripThoughtSignature 类型=%T, want=bool", value)
+	require.False(t, strip != true, "stripThoughtSignature=%v, want=true", strip)
 }

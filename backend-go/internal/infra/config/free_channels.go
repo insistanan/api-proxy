@@ -93,10 +93,6 @@ func (cm *ConfigManager) GetFreeChannels() (FreeChannelsConfig, error) {
 	return result, nil
 }
 
-func (cm *ConfigManager) SetKiloEnabled(enabled bool) error {
-	return cm.updateKilo(func(kilo *KiloFreeConfig) { kilo.Enabled = enabled })
-}
-
 // UpdateKiloSettings 原子更新共享设置，四个协议入口使用相同的分支上限。
 func (cm *ConfigManager) UpdateKiloSettings(enabled *bool, limit *int) error {
 	if limit != nil {
@@ -122,14 +118,13 @@ func (cm *ConfigManager) SetKiloModels(models []string, syncedAt string) error {
 }
 
 func (cm *ConfigManager) updateKilo(update func(*KiloFreeConfig)) error {
-	cm.mu.Lock()
-	defer cm.mu.Unlock()
-	if cm.config.FreeChannels == nil {
-		return fmt.Errorf("免费分组尚未初始化")
-	}
-	candidate := cloneConfig(cm.config)
-	update(&candidate.FreeChannels.Kilo)
-	return cm.saveConfigLocked(candidate)
+	return cm.mutateConfig(func(candidate *Config) error {
+		if candidate.FreeChannels == nil {
+			return fmt.Errorf("免费分组尚未初始化")
+		}
+		update(&candidate.FreeChannels.Kilo)
+		return nil
+	})
 }
 
 func materializeFreeChannels(candidate *Config) error {

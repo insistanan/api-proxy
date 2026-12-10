@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"insistanan/api-proxy/internal/infra/upstreamcontrol"
+	"insistanan/api-proxy/internal/storage/sqlitedb"
 	"time"
 )
 
@@ -58,20 +59,9 @@ func (s *Store) finishJob(ctx context.Context, job Job, taskErr error, redact fu
 	return err
 }
 func (s *Store) Jobs(ctx context.Context) ([]Job, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT job_id,kind,target,status,error,attempted_at FROM jobs WHERE kind IN ('summary','persona','avatar') AND status IN ('failed','interrupted') ORDER BY attempted_at DESC LIMIT 100`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	jobs := []Job{}
-	for rows.Next() {
-		var job Job
-		if err := rows.Scan(&job.ID, &job.Kind, &job.Target, &job.Status, &job.Error, &job.AttemptedAt); err != nil {
-			return nil, err
-		}
-		jobs = append(jobs, job)
-	}
-	return jobs, rows.Err()
+	return sqlitedb.QueryList(ctx, s.db, func(row sqlitedb.Scanner, job *Job) error {
+		return row.Scan(&job.ID, &job.Kind, &job.Target, &job.Status, &job.Error, &job.AttemptedAt)
+	}, `SELECT job_id,kind,target,status,error,attempted_at FROM jobs WHERE kind IN ('summary','persona','avatar') AND status IN ('failed','interrupted') ORDER BY attempted_at DESC LIMIT 100`)
 }
 func (s *Service) RetryJob(ctx context.Context, id string) error {
 	if !s.settings().GroupChat.Enabled {

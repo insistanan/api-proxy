@@ -1,5 +1,5 @@
 <template>
-  <UiCard variant="outlined" rounded="lg">
+  <UiCard>
     <div class="flex flex-wrap items-center justify-between gap-3 p-4 pb-2">
       <div class="flex items-center gap-2">
         <UiIcon color="primary">mdi-web</UiIcon>
@@ -8,7 +8,7 @@
       </div>
       <div class="flex flex-wrap items-center gap-2">
         <UiButton size="small" variant="tonal" :loading="running" :disabled="!enabledURLs.length" @click="measure()">一键测速并排序</UiButton>
-        <UiSwitch v-model="autoCompleteUrl" label="自动补全请求地址" density="compact" hide-details />
+        <UiSwitch v-model="autoCompleteUrl" label="自动补全请求地址" />
       </div>
     </div>
     <div class="space-y-3 p-4 pt-2">
@@ -18,7 +18,7 @@
       <div v-for="(url, index) in urls" :key="index" class="space-y-1 rounded-control border border-border p-3">
         <div class="flex flex-wrap items-center gap-2">
           <UiInput :model-value="url" :aria-label="`上游地址 ${index + 1}`" class="min-w-0 grow" :rules="[rules.required, rules.baseUrls]" @update:model-value="updateUrl(index, String($event ?? ''))" />
-          <UiSwitch :model-value="!form.disabledBaseUrls.includes(url.trim())" :label="form.disabledBaseUrls.includes(url.trim()) ? '已禁用' : '已启用'" :aria-label="`启用上游地址 ${index + 1}`" hide-details @update:model-value="setEnabled(url, Boolean($event))" />
+          <UiSwitch :model-value="!form.disabledBaseUrls.includes(url.trim())" :label="form.disabledBaseUrls.includes(url.trim()) ? '已禁用' : '已启用'" :aria-label="`启用上游地址 ${index + 1}`" @update:model-value="setEnabled(url, Boolean($event))" />
           <UiButton size="small" variant="tonal" :loading="pending.includes(url.trim())" :disabled="running || !enabledURLs.includes(url.trim())" :aria-label="`测速上游地址 ${index + 1}`" @click="measure(url)">测速</UiButton>
           <UiButton icon variant="text" :aria-label="`复制上游地址 ${index + 1}`" @click="copyUrl(url)"><UiIcon>mdi-content-copy</UiIcon></UiButton>
           <UiButton v-if="urls.length > 1" icon variant="text" :aria-label="index === 0 ? '将地址移到末位' : '将地址移到首位'" @click="moveUrl(index)"><UiIcon>{{ index === 0 ? 'mdi-arrow-down-bold' : 'mdi-arrow-up-bold' }}</UiIcon></UiButton>

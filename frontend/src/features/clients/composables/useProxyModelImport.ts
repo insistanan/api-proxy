@@ -1,3 +1,4 @@
+import { runWithBusy } from '@/shared/composables/runWithBusy'
 import { ref } from 'vue'
 import type { ApiTab } from '@/types'
 import { fetchProxyModelIds } from '@/features/clients/services/client-config'
@@ -16,16 +17,13 @@ export function useProxyModelImport(
     replaceModels: (models: T[]) => void
   ) {
     if (importing.value) return
-    importing.value = true
-    try {
+    return runWithBusy(importing, async () => {
       const modelIds = await fetchProxyModelIds(kind)
       const count = importProxyModels(kind, modelIds, buildModel, replaceModels)
       onSuccess('已导入本代理 ' + kind + ' 分组的 ' + count + ' 个模型（已替换原有模型）')
-    } catch (error) {
+    }, (error) => {
       onError(error, '获取本代理模型列表失败')
-    } finally {
-      importing.value = false
-    }
+    })
   }
 
   return { importing, importModels }

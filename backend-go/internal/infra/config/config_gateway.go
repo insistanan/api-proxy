@@ -283,21 +283,3 @@ func (c *EnvConfig) WithSettings(cm *ConfigManager) *EnvConfig {
 	current.settingsProvider = cm.GetGatewaySettings
 	return current.Current()
 }
-
-// ReadGatewaySettings 供只读 CLI 读取存储路径，不启动 watcher 或回写迁移。
-func ReadGatewaySettings(configFile string) (GatewaySettings, error) {
-	data, err := os.ReadFile(configFile)
-	if os.IsNotExist(err) {
-		data = []byte(`{}`)
-	} else if err != nil {
-		return GatewaySettings{}, err
-	}
-	var candidate Config
-	if err := json.Unmarshal(data, &candidate); err != nil {
-		return GatewaySettings{}, err
-	}
-	if _, err := migrateManagedSettings(&candidate, data); err != nil {
-		return GatewaySettings{}, err
-	}
-	return candidate.Settings.Gateway, nil
-}

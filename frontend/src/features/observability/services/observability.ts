@@ -1,5 +1,5 @@
 // 日志与对话 API：复用统一 HTTP 基础层，保留端点与返回契约。
-import { apiRequest } from '@/shared/services/http'
+import { apiRequest, apiEndpoint, apiJSON, apiJSONEndpoint } from '@/shared/services/http'
 import type {
   BlockedLogEntry,
   BlockedLogFilters,
@@ -45,9 +45,7 @@ function querySuffix(search: URLSearchParams): string {
 const blockedLogFields = ['apiType', 'blockType', 'category', 'activeOnly', 'from', 'to', 'page'] as const
 
 export const observabilityApi = {
-  async getLogStorageStatus(): Promise<LogStorageStatus> {
-    return apiRequest('/logs/storage')
-  },
+  getLogStorageStatus: apiEndpoint<LogStorageStatus>('/logs/storage'),
   async getLogCalls(params: LogCallFilters & { cursor?: string; limit?: number } = {}): Promise<LogCallsResponse> {
     const search = logSearch(params, ['type', 'q', 'status', 'from', 'to', 'cursor', 'limit'])
     return apiRequest(`/log-calls?${search}`)
@@ -84,23 +82,23 @@ export const observabilityApi = {
     return apiRequest(`/system-logs/${encodeURIComponent(requestId)}`)
   },
 
-  async getLogConversations(params: { type?: LogAPIType | ''; cursor?: string; limit?: number; q?: string; status?: string; from?: string; to?: string } = {}): Promise<LogConversationsResponse> {
+  async getLogConversations(params: { type?: LogAPIType | ''; cursor?: string; limit?: number; q?: string; status?: string; from?: string; to?: string } = {}, signal?: AbortSignal): Promise<LogConversationsResponse> {
     const search = logSearch(params, ['type', 'cursor', 'q', 'status', 'from', 'to', 'limit'])
-    return apiRequest(`/log-conversations?${search}`)
+    return apiRequest(`/log-conversations?${search}`, { signal })
   },
 
-  async getLogConversationRequests(params: { key: string; before?: string; anchor?: string; limit?: number }): Promise<LogConversationRequestsResponse> {
+  async getLogConversationRequests(params: { key: string; before?: string; anchor?: string; limit?: number }, signal?: AbortSignal): Promise<LogConversationRequestsResponse> {
     const search = logSearch(params, ['before', 'anchor', 'limit'], { key: params.key })
-    return apiRequest(`/log-conversation-requests?${search}`)
+    return apiRequest(`/log-conversation-requests?${search}`, { signal })
   },
 
   async getLogContextOverview(key: string): Promise<ContextOverview> {
     return apiRequest(`/log-context-overview?${new URLSearchParams({ key })}`)
   },
 
-  async getRuntimeLogs(params: { q?: string; before?: string } = {}): Promise<RuntimeLogsResponse> {
+  async getRuntimeLogs(params: { q?: string; before?: string } = {}, signal?: AbortSignal): Promise<RuntimeLogsResponse> {
     const search = logSearch(params, ['q', 'before'])
-    return apiRequest(`/runtime-logs?${search}`)
+    return apiRequest(`/runtime-logs?${search}`, { signal })
   },
 
   async getBlockedLogs(params: BlockedLogFilters = {}): Promise<BlockedLogsResponse> {
@@ -123,17 +121,11 @@ export const observabilityApi = {
     await apiRequest(`/blocked-logs/${id}`, { method: 'DELETE' })
   },
 
-  async clearBlockedLogs(): Promise<{ deleted: number }> {
-    return apiRequest('/blocked-logs', { method: 'DELETE' })
-  },
+  clearBlockedLogs: apiEndpoint<{ deleted: number }>('/blocked-logs', 'DELETE'),
 
-  async getLogDates(): Promise<LogDatesResponse> {
-    return apiRequest('/logs/dates')
-  },
+  getLogDates: apiEndpoint<LogDatesResponse>('/logs/dates'),
 
-  async purgeLogs(body: { scope: 'all' | 'day' | 'compact'; date?: string }): Promise<{ success: boolean; purged: PurgeLogsResult }> {
-    return apiRequest('/logs/purge', { method: 'POST', body: JSON.stringify(body) })
-  },
+  purgeLogs: apiJSONEndpoint<{ scope: 'all' | 'day' | 'compact'; date?: string; }, { success: boolean; purged: PurgeLogsResult; }>('/logs/purge', 'POST'),
 
   async getConversations(params?: { q?: string; kind?: ConversationKind; page?: number; pageSize?: number; status?: 'all' | 'active' | 'idle'; order?: 'created' | 'status' }): Promise<ConversationsResponse> {
     if (!params) return apiRequest('/conversations')
@@ -146,10 +138,7 @@ export const observabilityApi = {
   },
 
   async setConversationName(id: string, name: string): Promise<ConversationEntry> {
-    return apiRequest(`/conversations/${encodeURIComponent(id)}/name`, {
-      method: 'PUT',
-      body: JSON.stringify({ name })
-    })
+    return apiJSON(`/conversations/${encodeURIComponent(id)}/name`, 'PUT', { name })
   },
 
   async deleteConversation(id: string): Promise<void> {
@@ -164,15 +153,10 @@ export const observabilityApi = {
     })
   },
 
-  async getConversationRouteOptions(): Promise<ConversationRouteOptionsResponse> {
-    return apiRequest('/conversations/route-options')
-  },
+  getConversationRouteOptions: apiEndpoint<ConversationRouteOptionsResponse>('/conversations/route-options'),
 
   async setConversationRoute(id: string, kind: ConversationKind, channelIndex: number, channelId: string): Promise<ConversationEntry> {
-    return apiRequest(`/conversations/${encodeURIComponent(id)}/route`, {
-      method: 'PUT',
-      body: JSON.stringify({ kind, channelIndex, channelId })
-    })
+    return apiJSON(`/conversations/${encodeURIComponent(id)}/route`, 'PUT', { kind, channelIndex, channelId })
   },
 
   async clearConversationRoute(id: string): Promise<ConversationEntry> {

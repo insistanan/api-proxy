@@ -10,29 +10,19 @@
 
     <form @submit.prevent="submit">
       <div class="safety-group">
-        <div class="setting-row safety-master-row">
-          <div class="setting-copy">
-            <div class="text-base font-medium">启用内容安全</div>
-            <p class="mt-1 text-sm text-muted-foreground">关闭后不执行内容检测、脱敏还原和命令审批，保留下方规则配置。保存后对新请求生效。</p>
-          </div>
-          <UiSwitch v-model="contentSafety.enabled" color="primary" inset hide-details aria-label="启用内容安全" />
-        </div>
+        <SettingRow v-model="contentSafety.enabled" class="safety-master-row" title="启用内容安全" description="关闭后不执行内容检测、脱敏还原和命令审批，保留下方规则配置。保存后对新请求生效。" description-class="mt-1" switch-label="启用内容安全" />
       </div>
 
       <div v-if="contentSafety.enabled">
         <div class="safety-group">
-          <div class="setting-row safety-master-row">
-            <div class="setting-copy">
-              <div class="text-base font-medium">敏感数据处置</div>
+          <SettingRow class="safety-master-row" title="敏感数据处置">
+            <template #description>
               <p v-if="contentSafety.sensitiveData.mode === 'mask'" class="mt-1 text-xs text-muted-foreground">
                 模型接收占位符，客户端正文与工具参数按已授权映射还原。跨轮恢复需要稳定会话标识；签名内容、敏感数字或无法还原的工具参数可能被阻断。
               </p>
-            </div>
+            </template>
             <UiToggleGroup
               v-model="contentSafety.sensitiveData.mode"
-              mandatory
-              divided
-              density="compact"
               class="mode-toggle"
             >
               <UiButton value="block" prepend-icon="mdi-shield-lock" selected-class="disposal-toggle__block">
@@ -42,40 +32,29 @@
                 可逆脱敏
               </UiButton>
             </UiToggleGroup>
-          </div>
+          </SettingRow>
         </div>
 
-        <UiAlert v-if="legacyWordFilterEnabled" type="info" variant="tonal" class="mb-4">
+        <UiAlert v-if="legacyWordFilterEnabled" type="info" class="mb-4">
           当前配置保留了旧敏感词检测。启用内容安全并保存本页时将关闭该检测，保留个人信息、凭据和危险命令保护。
         </UiAlert>
 
-        <div class="safety-group">
-          <div class="setting-row safety-master-row">
-            <div class="setting-copy">
-              <div class="text-base font-medium">个人信息保护</div>
-            </div>
-            <UiSwitch
-              v-model="contentSafety.sensitiveInfo.enabled"
-              color="primary"
-              inset
-              hide-details
-              aria-label="启用个人信息保护"
-            />
-          </div>
-          <div v-if="contentSafety.sensitiveInfo.enabled" class="option-grid">
+        <div v-for="group in ruleGroups" :key="group.key" class="safety-group">
+          <SettingRow v-model="contentSafety[group.key].enabled" class="safety-master-row" :title="group.title" :description="group.hint" description-class="mt-1" :switch-label="'启用' + group.title" />
+          <div v-if="contentSafety[group.key].enabled" class="option-grid">
             <UiCheckbox
-              v-for="item in sensitiveInfoRules"
+              v-for="item in group.rules"
               :key="item.value"
-              v-model="contentSafety.sensitiveInfo.enabledRules"
+              v-model="contentSafety[group.key].enabledRules"
               :value="item.value"
               :label="item.label"
-              :disabled="!contentSafety.sensitiveInfo.enabled"
+              :disabled="!contentSafety[group.key].enabled"
               density="compact"
-              color="primary"
+              :color="group.color"
               hide-details
             />
           </div>
-          <Transition name="ui-expand">
+          <Transition v-if="group.key === 'sensitiveInfo'" name="ui-expand">
             <div
               v-if="
                 contentSafety.sensitiveInfo.enabled && contentSafety.sensitiveInfo.enabledRules.includes('ip_address')
@@ -85,9 +64,6 @@
               <span class="text-sm">IP 掩码范围</span>
               <UiToggleGroup
                 v-model="contentSafety.sensitiveInfo.ipMaskScope"
-                mandatory
-                divided
-                density="compact"
                 class="mode-toggle"
               >
                 <UiButton value="public" selected-class="scope-toggle__selected">仅公网地址</UiButton>
@@ -95,88 +71,18 @@
               </UiToggleGroup>
             </div>
           </Transition>
-        </div>
-
-        <div class="safety-group">
-          <div class="setting-row safety-master-row">
-            <div class="setting-copy">
-              <div class="text-base font-medium">凭据保护</div>
-            </div>
-            <UiSwitch
-              v-model="contentSafety.credential.enabled"
-              color="error"
-              inset
-              hide-details
-              aria-label="启用凭据保护"
-            />
-          </div>
-          <div v-if="contentSafety.credential.enabled" class="option-grid">
-            <UiCheckbox
-              v-for="item in credentialRules"
-              :key="item.value"
-              v-model="contentSafety.credential.enabledRules"
-              :value="item.value"
-              :label="item.label"
-              :disabled="!contentSafety.credential.enabled"
-              density="compact"
-              color="error"
-              hide-details
-            />
-          </div>
-        </div>
-
-        <div class="safety-group">
-          <div class="setting-row safety-master-row">
-            <div class="setting-copy">
-              <div class="text-base font-medium">危险命令检测</div>
-              <div class="text-sm text-muted-foreground mt-1">在交付 Bash、exec_command 等已知执行工具前检查。拦截会结束当前响应，Agent 可能报错或重试；本地权限和沙箱仍由 Agent 管理。</div>
-            </div>
-            <UiSwitch
-              v-model="contentSafety.dangerousCmd.enabled"
-              color="warning"
-              inset
-              hide-details
-              aria-label="启用危险命令检测"
-            />
-          </div>
-          <div v-if="contentSafety.dangerousCmd.enabled" class="option-grid">
-            <UiCheckbox
-              v-for="item in dangerousCommandRules"
-              :key="item.value"
-              v-model="contentSafety.dangerousCmd.enabledRules"
-              :value="item.value"
-              :label="item.label"
-              :disabled="!contentSafety.dangerousCmd.enabled"
-              density="compact"
-              color="warning"
-              hide-details
-            />
-          </div>
-          <Transition name="ui-expand">
+          <Transition v-if="group.key === 'dangerousCmd'" name="ui-expand">
             <div v-if="contentSafety.dangerousCmd.enabled" class="ai-gate-panel">
-              <div class="setting-row ai-gate-head-row">
-                <div class="setting-copy">
-                  <div class="text-base font-medium">
-                    <UiIcon size="18" class="mr-1" color="warning">mdi-brain</UiIcon>
-                    AI 闸门
-                  </div>
-                  <div class="text-sm text-muted-foreground mt-1">关闭时，规则命中直接拦截。开启后增加一次模型审批：AI 判安全立即交付，事后否决不能撤回执行；判危险才等待人工确认，超时或审批失败则拦截。</div>
-                </div>
-                <UiSwitch
-                  v-model="contentSafety.dangerousCmd.aiGate.enabled"
-                  color="warning"
-                  inset
-                  hide-details
-                  aria-label="启用危险命令 AI 闸门"
-                />
-              </div>
+              <SettingRow v-model="contentSafety.dangerousCmd.aiGate.enabled" class="ai-gate-head-row" description="关闭时，规则命中直接拦截。开启后增加一次模型审批：AI 判安全立即交付，事后否决不能撤回执行；判危险才等待人工确认，超时或审批失败则拦截。" description-class="mt-1" switch-label="启用危险命令 AI 闸门">
+                <template #title>
+                  <UiIcon size="18" class="mr-1" color="warning">mdi-brain</UiIcon> AI 闸门
+                </template>
+              </SettingRow>
               <div v-if="contentSafety.dangerousCmd.aiGate.enabled" class="ai-gate-options">
                 <UiSelect
                   v-model="contentSafety.dangerousCmd.aiGate.protocol"
                   :items="gateProtocolItems"
                   label="审批协议"
-                  variant="outlined"
-                  density="compact"
                   class="ai-gate-select"
                   @update:model-value="resetGateTarget"
                 />
@@ -187,7 +93,6 @@
                   min="3"
                   max="120"
                   label="人工确认窗口（秒）"
-                  variant="outlined"
                   density="compact"
                   class="ai-gate-wait"
                 />
@@ -203,19 +108,7 @@
           <summary class="cursor-pointer text-base font-medium">高级规则与放行例外{{ advancedSafetyActive ? '（已有启用项）' : '' }}</summary>
           <p class="mt-2 text-sm text-muted-foreground">用于处理误报和自定义敏感数据。工具白名单跳过该工具输入、输出的上行检测；放行值会绕过对应上行检测，请仅添加确认可公开的内容。</p>
           <div class="safety-group">
-            <div class="setting-row safety-master-row">
-              <div class="setting-copy">
-                <div class="text-base font-medium">白名单</div>
-                <!-- 命中工具名的 tool_result 与 tool_argument 跳过全部检测，并在拦截记录里留审计条目 -->
-              </div>
-              <UiSwitch
-                v-model="contentSafety.whitelist.enabled"
-                color="success"
-                inset
-                hide-details
-                aria-label="启用白名单放行"
-              />
-            </div>
+            <SettingRow v-model="contentSafety.whitelist.enabled" class="safety-master-row" title="白名单" switch-label="启用白名单放行" />
             <UiSelect
               v-model="contentSafety.whitelist.toolNames"
               searchable
@@ -224,32 +117,17 @@
               label="放行工具名"
               placeholder="例如 tavily-search、tavily_search"
               multiple
-              chips
               closable-chips
-              variant="outlined"
-              density="comfortable"
-              hide-details="auto"
               class="mt-3"
             />
           </div>
 
           <div class="safety-group">
-            <div class="setting-row safety-master-row">
-              <div class="setting-copy">
-                <div class="text-base font-medium">
-                  <UiIcon size="18" class="mr-1" color="success">mdi-check-underline-circle</UiIcon>
-                  放行字面量
-                </div>
-                <!-- 与命中片段完全相等的字符串跳过全部检测维度（整段相等跳过整个字段，子串相等丢弃该命中），出厂含 127.0.0.1 等回环地址 -->
-              </div>
-              <UiSwitch
-                v-model="contentSafety.allowlist.enabled"
-                color="success"
-                inset
-                hide-details
-                aria-label="启用放行字面量"
-              />
-            </div>
+            <SettingRow v-model="contentSafety.allowlist.enabled" class="safety-master-row" switch-label="启用放行字面量">
+              <template #title>
+                <UiIcon size="18" class="mr-1" color="success">mdi-check-underline-circle</UiIcon> 放行字面量
+              </template>
+            </SettingRow>
             <UiSelect
               v-model="contentSafety.allowlist.entries"
               searchable
@@ -258,39 +136,23 @@
               label="放行字面量"
               placeholder="例如 10.0.0.5、sk-demo-12345"
               multiple
-              chips
               closable-chips
-              variant="outlined"
-              density="comfortable"
-              hide-details="auto"
               class="mt-3"
             />
           </div>
 
           <div class="safety-group">
-            <div class="setting-row safety-master-row">
-              <div class="setting-copy">
-                <div class="text-base font-medium">
-                  <UiIcon size="18" class="mr-1" color="warning">mdi-regex</UiIcon>
-                  自定义检测规则
-                </div>
-                <!-- 自定义正则命中后走可逆脱敏（占位符发给模型，回答自动还原）；保护项目代号、内部人名等只有你自己知道的敏感信息。依赖"敏感数据处置 = 可逆脱敏" -->
-              </div>
-              <UiSwitch
-                v-model="contentSafety.customRules.enabled"
-                color="warning"
-                inset
-                hide-details
-                aria-label="启用自定义检测规则"
-              />
-            </div>
+            <SettingRow v-model="contentSafety.customRules.enabled" class="safety-master-row" switch-label="启用自定义检测规则">
+              <template #title>
+                <UiIcon size="18" class="mr-1" color="warning">mdi-regex</UiIcon> 自定义检测规则
+              </template>
+            </SettingRow>
             <div v-if="contentSafety.customRules.enabled" class="custom-rules-editor">
               <div v-for="(rule, index) in contentSafety.customRules.rules" :key="index" class="custom-rule-row">
                 <UiInput
                   v-model="rule.name"
                   label="规则名"
                   density="compact"
-                  variant="outlined"
                   hide-details
                   class="custom-rule-name"
                 />
@@ -298,7 +160,6 @@
                   v-model="rule.type"
                   label="类型前缀"
                   density="compact"
-                  variant="outlined"
                   hide-details
                   class="custom-rule-type"
                 />
@@ -306,7 +167,6 @@
                   v-model="rule.pattern"
                   label="正则表达式"
                   density="compact"
-                  variant="outlined"
                   hide-details
                   class="custom-rule-pattern"
                 />
@@ -337,30 +197,21 @@
         <p class="mt-3 text-sm text-muted-foreground">桌面提醒在右上角消息中心启用和测试。浏览器通知需要保持管理台打开。</p>
       </div>
 
-      <UiAlert v-if="notice" :type="notice.type" variant="tonal" density="compact" class="mt-5">
+      <UiAlert v-if="notice" :type="notice.type" class="mt-5">
         {{ notice.message }}
       </UiAlert>
 
-      <div class="settings-actions">
-        <UiButton
-          type="submit"
-          color="primary"
-          prepend-icon="mdi-content-save"
-          :loading="saving"
-          :disabled="!dirty || gateSubmitBlocked"
-        >
-          保存内容安全设置
-        </UiButton>
-      </div>
+      <SettingsSaveAction type="submit" :loading="saving" :disabled="!dirty || gateSubmitBlocked">保存内容安全设置</SettingsSaveAction>
     </form>
   </section>
 </template>
 
 <script setup lang="ts">
+import SettingsSaveAction from '@/features/settings/components/SettingsSaveAction.vue'
+import SettingRow from '@/features/settings/components/SettingRow.vue'
 import UiButton from '@/shared/ui/button/Button.vue'
 import UiToggleGroup from '@/shared/ui/button/ToggleGroup.vue'
 import UiCheckbox from '@/shared/ui/check/Checkbox.vue'
-import UiSwitch from '@/shared/ui/check/Switch.vue'
 import UiAlert from '@/shared/ui/feedback/Alert.vue'
 import UiBadge from '@/shared/ui/feedback/Badge.vue'
 import UiInput from '@/shared/ui/field/Input.vue'
@@ -399,6 +250,15 @@ const dangerousCommandRules: Array<{ value: DangerousCommandRule; label: string 
   { value: 'privilege_escalation', label: '权限提升' },
   { value: 'environment_tampering', label: '环境变量篡改' }
 ]
+
+const ruleGroups = [
+  { key: 'sensitiveInfo', title: '个人信息保护', color: 'primary', rules: sensitiveInfoRules, hint: '' },
+  { key: 'credential', title: '凭据保护', color: 'error', rules: credentialRules, hint: '' },
+  {
+    key: 'dangerousCmd', title: '危险命令检测', color: 'warning', rules: dangerousCommandRules,
+    hint: '在交付 Bash、exec_command 等已知执行工具前检查。拦截会结束当前响应，Agent 可能报错或重试；本地权限和沙箱仍由 Agent 管理。'
+  }
+] as const
 
 // 审批候选按命令审核使用的协议筛选。
 const gateProtocolItems = [

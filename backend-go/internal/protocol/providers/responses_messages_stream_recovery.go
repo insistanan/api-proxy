@@ -1,7 +1,7 @@
 package providers
 
 import (
-	"encoding/json"
+	"fmt"
 	"strings"
 
 	"github.com/tidwall/gjson"
@@ -87,7 +87,6 @@ func (s *responsesToClaudeStreamState) deliverPart(key responsesPartKey, value s
 	}
 	buffer.WriteString(value)
 	if reasoning {
-		s.reasoning.WriteString(value)
 		return s.emitReasoningDelta(value)
 	}
 	return s.emitTextDelta(value)
@@ -129,15 +128,12 @@ func (s *responsesToClaudeStreamState) emitCompletedOutput(root gjson.Result) []
 			if root.Get("response.status").String() == "incomplete" && item.Get("status").String() != "completed" {
 				continue
 			}
-			payload, err := json.Marshal(map[string]interface{}{"item": item.Value(), "output_index": index})
-			if err != nil {
-				s.failed = true
-				s.failedMessage = err.Error()
-				return nil
+			key := id
+			if key == "" {
+				key = fmt.Sprintf("output_%d", index)
 			}
-			itemRoot := gjson.ParseBytes(payload)
-			s.captureToolCall(itemRoot)
-			out = append(out, s.emitToolUse(itemRoot)...)
+			call := s.captureToolCall(gjson.Result{}, item, key)
+			out = append(out, s.emitToolUse(gjson.Result{}, item, key, call)...)
 		}
 		if s.failed {
 			return nil

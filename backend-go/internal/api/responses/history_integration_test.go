@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
 	"insistanan/api-proxy/internal/api/common"
@@ -256,9 +257,7 @@ func TestResponsesLocalCommitFailureDoesNotRetryOrPublishTerminal(t *testing.T) 
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				calls.Add(1)
 				_, err := fixture.db.Exec(`CREATE TRIGGER fail_commit BEFORE UPDATE ON response_sessions BEGIN SELECT RAISE(ABORT,'injected'); END`)
-				if err != nil {
-					t.Error(err)
-				}
+				assert.False(t, err != nil, err)
 				response := `{"id":"not-published","model":"m","status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"answer"}]}],"usage":{"input_tokens":11,"output_tokens":7}}`
 				if stream {
 					w.Header().Set("Content-Type", "text/event-stream")

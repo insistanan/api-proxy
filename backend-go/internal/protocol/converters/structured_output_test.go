@@ -81,20 +81,20 @@ func TestGeminiStructuredOutputMapsToEveryTarget(t *testing.T) {
 	schemaConfig := `"responseMimeType":"application/json","responseJsonSchema":` + structuredSchema
 	request := geminiStructuredRequest(t, schemaConfig)
 
-	claude, err := GeminiToClaudeRequest(request, "m")
+	claude, err := ConvertGeminiRequestToUpstream(request, "m", "claude", nil)
 	require.NoError(t, err)
 	raw, err := json.Marshal(claude)
 	require.NoError(t, err)
 	require.JSONEq(t, `{"type":"json_schema","schema":`+structuredSchema+`}`, gjson.GetBytes(raw, "output_config.format").Raw)
 
-	chat, err := GeminiToOpenAIRequest(request, "m")
+	chat, err := ConvertGeminiRequestToUpstream(request, "m", "openai", nil)
 	require.NoError(t, err)
 	raw, err = json.Marshal(chat)
 	require.NoError(t, err)
 	require.Equal(t, "json_schema", gjson.GetBytes(raw, "response_format.type").String())
 	require.JSONEq(t, structuredSchema, gjson.GetBytes(raw, "response_format.json_schema.schema").Raw)
 
-	responses, err := GeminiToResponsesRequest(request, "m")
+	responses, err := ConvertGeminiRequestToUpstream(request, "m", "responses", nil)
 	require.NoError(t, err)
 	raw, err = json.Marshal(responses)
 	require.NoError(t, err)
@@ -103,12 +103,12 @@ func TestGeminiStructuredOutputMapsToEveryTarget(t *testing.T) {
 
 	// 只有 mimeType 时：Chat/Responses 用 json_object，Claude 无法表达。
 	mimeOnly := geminiStructuredRequest(t, `"responseMimeType":"application/json"`)
-	chat, err = GeminiToOpenAIRequest(mimeOnly, "m")
+	chat, err = ConvertGeminiRequestToUpstream(mimeOnly, "m", "openai", nil)
 	require.NoError(t, err)
 	raw, err = json.Marshal(chat)
 	require.NoError(t, err)
 	require.Equal(t, "json_object", gjson.GetBytes(raw, "response_format.type").String())
-	_, err = GeminiToClaudeRequest(mimeOnly, "m")
+	_, err = ConvertGeminiRequestToUpstream(mimeOnly, "m", "claude", nil)
 	require.True(t, types.IsUnsupportedProtocol(err), "%v", err)
 }
 
@@ -137,7 +137,7 @@ func TestGeminiStructuredOutputContract(t *testing.T) {
 	}
 	t.Run("schema without mime type is invalid", func(t *testing.T) {
 		request := geminiStructuredRequest(t, `"responseJsonSchema":`+structuredSchema)
-		_, err := GeminiToOpenAIRequest(request, "m")
+		_, err := ConvertGeminiRequestToUpstream(request, "m", "openai", nil)
 		var invalid *types.InvalidRequestError
 		require.ErrorAs(t, err, &invalid)
 	})

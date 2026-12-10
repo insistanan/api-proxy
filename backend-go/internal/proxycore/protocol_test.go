@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"insistanan/api-proxy/internal/dialogue/conversation"
 	"insistanan/api-proxy/internal/infra/config"
@@ -56,15 +57,9 @@ func TestRunProxyRequestFiltersPrivateParams(t *testing.T) {
 
 	inputBody := `{"model":"test-model","_internal_trace_id":"xyz-123","messages":[{"role":"user","content":"hi","_debug":true}]}`
 	w := performRunProxyRequest(t, env, spec, inputBody, "test-access-key")
-	if w.Code != http.StatusOK {
-		t.Fatalf("期望 200，实际: %d", w.Code)
-	}
-	if strings.Contains(receivedBody, "_internal_trace_id") {
-		t.Errorf("上游收到的请求体仍包含 _internal_trace_id: %s", receivedBody)
-	}
-	if strings.Contains(receivedBody, "_debug") {
-		t.Errorf("上游收到的请求体仍包含 _debug: %s", receivedBody)
-	}
+	require.False(t, w.Code != http.StatusOK, "期望 200，实际: %d", w.Code)
+	assert.False(t, strings.Contains(receivedBody, "_internal_trace_id"), "上游收到的请求体仍包含 _internal_trace_id: %s", receivedBody)
+	assert.False(t, strings.Contains(receivedBody, "_debug"), "上游收到的请求体仍包含 _debug: %s", receivedBody)
 }
 
 func TestRunProxyRequestMasksBeforeRoutingAndUpstreamBuild(t *testing.T) {
@@ -76,18 +71,14 @@ func TestRunProxyRequestMasksBeforeRoutingAndUpstreamBuild(t *testing.T) {
 	settings.ContentSafety.SensitiveData.Mode = config.ContentSafetyModeMask
 	settings.ContentSafety.SensitiveInfo.Enabled = true
 	settings.ContentSafety.SensitiveInfo.EnabledRules = []string{config.SensitiveInfoRulePhone}
-	if err := env.cfgManager.UpdateSettings(settings); err != nil {
-		t.Fatalf("更新内容安全设置失败: %v", err)
-	}
+	require.NoError(t, env.cfgManager.UpdateSettings(settings), "更新内容安全设置失败")
 
 	var receivedBody string
 	rec := &specRecorder{}
 	spec := rec.newSpec()
 	spec.HookPipeline = pipeline.NewContentSafetyPipeline(env.cfgManager)
 	spec.PreRoute = func(c *ProxyContext, body []byte, model string, conversationID string, startTime time.Time) bool {
-		if strings.Contains(string(body), "13800138000") || !strings.Contains(string(body), "MASKED_PHONE_") {
-			t.Errorf("路由阶段收到未脱敏请求体: %s", body)
-		}
+		assert.False(t, strings.Contains(string(body), "13800138000") || !strings.Contains(string(body), "MASKED_PHONE_"), "路由阶段收到未脱敏请求体: %s", body)
 		return false
 	}
 	spec.BuildUpstreamRequest = func(c *ProxyContext, up *config.UpstreamConfig, apiKey string, bodyBytes []byte) (*http.Request, error) {
@@ -105,9 +96,7 @@ func TestRunProxyRequestMasksBeforeRoutingAndUpstreamBuild(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("期望 200，实际 %d，响应体: %s", w.Code, w.Body.String())
 	}
-	if strings.Contains(receivedBody, "13800138000") || !strings.Contains(receivedBody, "MASKED_PHONE_") {
-		t.Fatalf("上游构建阶段收到未脱敏请求体: %s", receivedBody)
-	}
+	require.False(t, strings.Contains(receivedBody, "13800138000") || !strings.Contains(receivedBody, "MASKED_PHONE_"), "上游构建阶段收到未脱敏请求体: %s", receivedBody)
 }
 
 func TestRunProxyRequestRecordsRequestAndConversationIDs(t *testing.T) {
@@ -116,14 +105,10 @@ func TestRunProxyRequestRecordsRequestAndConversationIDs(t *testing.T) {
 	settings.ContentSafety.Enabled = true
 	settings.ContentSafety.SensitiveWord.Enabled = true
 	settings.ContentSafety.SensitiveWord.CustomWords = []string{"仅用于代理入口归组测试的禁词"}
-	if err := env.cfgManager.UpdateSettings(settings); err != nil {
-		t.Fatalf("更新内容安全设置失败: %v", err)
-	}
+	require.NoError(t, env.cfgManager.UpdateSettings(settings), "更新内容安全设置失败")
 
 	store, err := sensitive.NewBlockedStore(filepath.Join(t.TempDir(), "blocked.db"))
-	if err != nil {
-		t.Fatalf("创建拦截记录存储失败: %v", err)
-	}
+	require.NoError(t, err, "创建拦截记录存储失败: %v", err)
 	defer store.Close()
 
 	rec := &specRecorder{}
@@ -138,33 +123,19 @@ func TestRunProxyRequestRecordsRequestAndConversationIDs(t *testing.T) {
 	}
 
 	page, err := store.ListGrouped(context.Background(), sensitive.BlockedLogListOptions{Page: 1, PageSize: 20})
-	if err != nil {
-		t.Fatalf("读取会话分组失败: %v", err)
-	}
-	if page.Total != 2 || page.TotalGroups != 1 || len(page.Groups) != 1 || page.Groups[0].Count != 2 {
-		t.Fatalf("代理入口拦截记录未归入同一会话: %+v", page)
-	}
+	require.NoError(t, err, "读取会话分组失败: %v", err)
+	require.False(t, page.Total != 2 || page.TotalGroups != 1 || len(page.Groups) != 1 || page.Groups[0].Count != 2, "代理入口拦截记录未归入同一会话: %+v", page)
 	group := page.Groups[0]
-	if group.ConversationID == "" {
-		t.Fatal("代理入口拦截记录缺少内部会话 ID")
-	}
+	require.False(t, group.ConversationID == "", "代理入口拦截记录缺少内部会话 ID")
 	entries, err := store.ListGroupEntries(context.Background(), sensitive.BlockedLogListOptions{Page: 1, PageSize: 20}, group.Key)
-	if err != nil {
-		t.Fatalf("读取会话组内明细失败: %v", err)
-	}
-	if entries.Total != 2 || len(entries.Logs) != 2 {
-		t.Fatalf("会话组内明细数量错误: %+v", entries)
-	}
+	require.NoError(t, err, "读取会话组内明细失败: %v", err)
+	require.False(t, entries.Total != 2 || len(entries.Logs) != 2, "会话组内明细数量错误: %+v", entries)
 	requestIDs := make(map[string]struct{}, len(entries.Logs))
 	for _, entry := range entries.Logs {
-		if entry.RequestID == "" || entry.ConversationID != group.ConversationID {
-			t.Fatalf("拦截记录请求或会话 ID 不完整: %+v", entry)
-		}
+		require.False(t, entry.RequestID == "" || entry.ConversationID != group.ConversationID, "拦截记录请求或会话 ID 不完整: %+v", entry)
 		requestIDs[entry.RequestID] = struct{}{}
 	}
-	if len(requestIDs) != 2 {
-		t.Fatalf("两次 HTTP 请求应保留不同 requestId，实际: %+v", entries.Logs)
-	}
+	require.Falsef(t, len(requestIDs) != 2, "两次 HTTP 请求应保留不同 requestId，实际: %+v", entries.Logs)
 }
 
 func TestRunProxyRequestLatestPromptPreviewRespectsCaptureAndMasking(t *testing.T) {
@@ -187,9 +158,7 @@ func TestRunProxyRequestLatestPromptPreviewRespectsCaptureAndMasking(t *testing.
 			settings.ContentSafety.SensitiveData.Mode = config.ContentSafetyModeMask
 			settings.ContentSafety.SensitiveInfo.Enabled = true
 			settings.ContentSafety.SensitiveInfo.EnabledRules = []string{config.SensitiveInfoRulePhone}
-			if err := env.cfgManager.UpdateSettings(settings); err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, env.cfgManager.UpdateSettings(settings))
 			rec := &specRecorder{}
 			spec := rec.newSpec()
 			spec.HookPipeline = pipeline.NewContentSafetyPipeline(env.cfgManager)
@@ -204,13 +173,9 @@ func TestRunProxyRequestLatestPromptPreviewRespectsCaptureAndMasking(t *testing.
 				t.Fatalf("请求失败: %d %s", response.Code, response.Body.String())
 			}
 			if test.mode == "metadata" {
-				if preview != "" {
-					t.Fatalf("仅元数据模式不应记录摘要: %q", preview)
-				}
+				require.False(t, preview != "", "仅元数据模式不应记录摘要: %q", preview)
 			} else if test.preserved {
-				if preview != test.prompt {
-					t.Fatalf("业务编号被错误脱敏: %q", preview)
-				}
+				require.False(t, preview != test.prompt, "业务编号被错误脱敏: %q", preview)
 			} else if !strings.HasPrefix(preview, "最新问题") || strings.Contains(preview, "13800138000") {
 				t.Fatalf("摘要未使用脱敏后的最新输入: %q", preview)
 			}
@@ -227,9 +192,7 @@ func TestRunProxyRequestTracksBranchesWithinOneConversation(t *testing.T) {
 	server := newRecordingUpstreamServer(t, nil)
 	addTestUpstream(t, env, "branch-channel", server.URL(), "key-a")
 	upstreams, _, err := env.cfgManager.GetChannelConfig("messages")
-	if err != nil || len(upstreams) != 1 {
-		t.Fatalf("读取测试渠道失败: %v", err)
-	}
+	require.False(t, err != nil || len(upstreams) != 1, "读取测试渠道失败: %v", err)
 	channelID := upstreams[0].ID
 	rec := &specRecorder{}
 	spec := rec.newSpec()
@@ -241,9 +204,7 @@ func TestRunProxyRequestTracksBranchesWithinOneConversation(t *testing.T) {
 			wantBranches = 2
 		}
 		activity := env.channelScheduler.ActiveChannelActivity(scheduler.ChannelKindMessages, channelID)
-		if activity.Conversations != 1 || activity.Branches != wantBranches || activity.UnidentifiedConversations != 0 {
-			t.Errorf("渠道并发观测错误: %+v，期望一个会话、%d 个分支", activity, wantBranches)
-		}
+		assert.False(t, activity.Conversations != 1 || activity.Branches != wantBranches || activity.UnidentifiedConversations != 0, "渠道并发观测错误: %+v，期望一个会话、%d 个分支", activity, wantBranches)
 		if wantBranches == 1 {
 			// 主线响应尚未结束时同步处理旁路，两个生命周期确定重叠，无需等待计时器。
 			invoke("side")
@@ -278,9 +239,7 @@ func newRunProxyTestEnv(t *testing.T, extraKinds ...scheduler.ChannelKind) *runP
 	gin.SetMode(gin.TestMode)
 
 	cfgManager, err := config.NewConfigManager(filepath.Join(t.TempDir(), "config.json"))
-	if err != nil {
-		t.Fatalf("创建配置管理器失败: %v", err)
-	}
+	require.NoError(t, err, "创建配置管理器失败: %v", err)
 	t.Cleanup(func() { _ = cfgManager.Close() })
 
 	managers := map[scheduler.ChannelKind]*metrics.MetricsManager{scheduler.ChannelKindMessages: metrics.NewMetricsManager()}
@@ -405,9 +364,7 @@ func TestRunProxyRequestAuthFailureAbortsBeforeParse(t *testing.T) {
 		t.Fatalf("期望 401 响应体包含 Invalid proxy access key，实际: %s", w.Body.String())
 	}
 	_, parseCalls, buildCalls, successCalls := rec.snapshot()
-	if parseCalls != 0 || buildCalls != 0 || successCalls != 0 {
-		t.Fatalf("认证失败后不应进入任何协议阶段，parse=%d build=%d success=%d", parseCalls, buildCalls, successCalls)
-	}
+	require.False(t, parseCalls != 0 || buildCalls != 0 || successCalls != 0, "认证失败后不应进入任何协议阶段，parse=%d build=%d success=%d", parseCalls, buildCalls, successCalls)
 }
 
 func TestRunProxyRequestParseFailureStopsFlow(t *testing.T) {
@@ -421,12 +378,8 @@ func TestRunProxyRequestParseFailureStopsFlow(t *testing.T) {
 		t.Fatalf("期望 400，实际 %d，响应体: %s", w.Code, w.Body.String())
 	}
 	_, parseCalls, buildCalls, successCalls := rec.snapshot()
-	if parseCalls != 1 {
-		t.Fatalf("ParseRequest 应恰好被调用一次，实际 %d", parseCalls)
-	}
-	if buildCalls != 0 || successCalls != 0 {
-		t.Fatalf("ParseRequest 失败后不应构建上游请求，build=%d success=%d", buildCalls, successCalls)
-	}
+	require.False(t, parseCalls != 1, "ParseRequest 应恰好被调用一次，实际 %d", parseCalls)
+	require.False(t, buildCalls != 0 || successCalls != 0, "ParseRequest 失败后不应构建上游请求，build=%d success=%d", buildCalls, successCalls)
 }
 
 func TestRunProxyRequestPreRouteShortCircuitsDispatch(t *testing.T) {
@@ -437,9 +390,7 @@ func TestRunProxyRequestPreRouteShortCircuitsDispatch(t *testing.T) {
 		rec.mu.Lock()
 		rec.preRouteCalls++
 		rec.mu.Unlock()
-		if model != "test-model" {
-			t.Errorf("PreRoute 收到的 model 应为 test-model，实际 %q", model)
-		}
+		assert.False(t, model != "test-model", "PreRoute 收到的 model 应为 test-model，实际 %q", model)
 		c.JSON(http.StatusAccepted, gin.H{"handled": true})
 		return true
 	}
@@ -450,12 +401,8 @@ func TestRunProxyRequestPreRouteShortCircuitsDispatch(t *testing.T) {
 		t.Fatalf("期望 202，实际 %d，响应体: %s", w.Code, w.Body.String())
 	}
 	preRouteCalls, parseCalls, buildCalls, successCalls := rec.snapshot()
-	if preRouteCalls != 1 || parseCalls != 1 {
-		t.Fatalf("PreRoute 应在 ParseRequest 之后调用一次，preRoute=%d parse=%d", preRouteCalls, parseCalls)
-	}
-	if buildCalls != 0 || successCalls != 0 {
-		t.Fatalf("PreRoute 短路后不应分派上游请求，build=%d success=%d", buildCalls, successCalls)
-	}
+	require.False(t, preRouteCalls != 1 || parseCalls != 1, "PreRoute 应在 ParseRequest 之后调用一次，preRoute=%d parse=%d", preRouteCalls, parseCalls)
+	require.False(t, buildCalls != 0 || successCalls != 0, "PreRoute 短路后不应分派上游请求，build=%d success=%d", buildCalls, successCalls)
 }
 
 func TestRunProxyRequest_ManualBindingKeepsTheSelectedChannel(t *testing.T) {
@@ -534,16 +481,12 @@ func TestRunProxyRequestSingleChannelEndToEnd(t *testing.T) {
 		t.Fatalf("上游应收到 key-a，实际: %v", got)
 	}
 	_, parseCalls, buildCalls, successCalls := rec.snapshot()
-	if parseCalls != 1 || buildCalls != 1 || successCalls != 1 {
-		t.Fatalf("单渠道成功路径各阶段应各调用一次，parse=%d build=%d success=%d", parseCalls, buildCalls, successCalls)
-	}
+	require.False(t, parseCalls != 1 || buildCalls != 1 || successCalls != 1, "单渠道成功路径各阶段应各调用一次，parse=%d build=%d success=%d", parseCalls, buildCalls, successCalls)
 }
 
 func TestRunProxyRequestMultiChannelEndToEnd(t *testing.T) {
 	env := newRunProxyTestEnv(t)
-	if err := env.cfgManager.SetFuzzyModeEnabled(true); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, env.cfgManager.SetFuzzyModeEnabled(true))
 	server := newRecordingUpstreamServer(t, nil)
 	addTestUpstream(t, env, "ch-0", server.URL(), "key-a")
 	addTestUpstream(t, env, "ch-1", server.URL(), "key-b")
@@ -560,28 +503,18 @@ func TestRunProxyRequestMultiChannelEndToEnd(t *testing.T) {
 		t.Fatalf("期望透传上游响应体 {\"ok\":true}，实际: %s", w.Body.String())
 	}
 	keys := server.receivedKeys()
-	if len(keys) != 1 {
-		t.Fatalf("成功路径应只向上游发送一次请求，实际: %v", keys)
-	}
-	if keys[0] != "key-a" && keys[0] != "key-b" {
-		t.Fatalf("上游收到的 key 应为配置的渠道 key，实际: %v", keys)
-	}
+	require.False(t, len(keys) != 1, "成功路径应只向上游发送一次请求，实际: %v", keys)
+	require.False(t, keys[0] != "key-a" && keys[0] != "key-b", "上游收到的 key 应为配置的渠道 key，实际: %v", keys)
 	_, parseCalls, buildCalls, successCalls := rec.snapshot()
-	if parseCalls != 1 || buildCalls != 1 || successCalls != 1 {
-		t.Fatalf("多渠道成功路径各阶段应各调用一次，parse=%d build=%d success=%d", parseCalls, buildCalls, successCalls)
-	}
+	require.False(t, parseCalls != 1 || buildCalls != 1 || successCalls != 1, "多渠道成功路径各阶段应各调用一次，parse=%d build=%d success=%d", parseCalls, buildCalls, successCalls)
 }
 
 func TestRunProxyRequestUsesEntryProtocolFailover(t *testing.T) {
 	for _, enabled := range []bool{true, false} {
 		t.Run(fmt.Sprint(enabled), func(t *testing.T) {
 			env := newRunProxyTestEnv(t)
-			if err := env.cfgManager.SetFuzzyModeEnabled(!enabled); err != nil {
-				t.Fatal(err)
-			}
-			if err := env.cfgManager.SetFuzzyModeForProtocol("messages", enabled); err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, env.cfgManager.SetFuzzyModeEnabled(!enabled))
+			require.NoError(t, env.cfgManager.SetFuzzyModeForProtocol("messages", enabled))
 			server := newRecordingUpstreamServer(t, func(w http.ResponseWriter, r *http.Request) {
 				if r.Header.Get("x-api-key") == "key-a" {
 					w.WriteHeader(http.StatusBadRequest)
@@ -641,9 +574,7 @@ func TestRunProxyRequestQuickTestBypassesModelMappingAndDefaultModel(t *testing.
 	if w.Code != http.StatusOK {
 		t.Fatalf("快捷测试期望 200，实际 %d，响应体: %s", w.Code, w.Body.String())
 	}
-	if upstreamReceivedModel != "user-selected-model" {
-		t.Fatalf("快捷测试应绕过 ModelMapping 和 DefaultModel 直接使用请求模型，实际: %q", upstreamReceivedModel)
-	}
+	require.False(t, upstreamReceivedModel != "user-selected-model", "快捷测试应绕过 ModelMapping 和 DefaultModel 直接使用请求模型，实际: %q", upstreamReceivedModel)
 
 	// 2. 快捷测试请求（通过请求头 X-Proxy-Purpose = quick_test）
 	wHeader := httptest.NewRecorder()
@@ -658,18 +589,14 @@ func TestRunProxyRequestQuickTestBypassesModelMappingAndDefaultModel(t *testing.
 	if wHeader.Code != http.StatusOK {
 		t.Fatalf("请求头快捷测试期望 200，实际 %d，响应体: %s", wHeader.Code, wHeader.Body.String())
 	}
-	if upstreamReceivedModel != "user-selected-model" {
-		t.Fatalf("请求头快捷测试应绕过 ModelMapping 和 DefaultModel，实际: %q", upstreamReceivedModel)
-	}
+	require.False(t, upstreamReceivedModel != "user-selected-model", "请求头快捷测试应绕过 ModelMapping 和 DefaultModel，实际: %q", upstreamReceivedModel)
 
 	// 3. 非测试的指定渠道请求（正常请求仍应触发 ModelMapping / DefaultModel）
 	wNormal := performRunProxyRequest(t, env, spec, `{"model":"user-selected-model","metadata":{"channel_index":0}}`, "test-access-key")
 	if wNormal.Code != http.StatusOK {
 		t.Fatalf("普通请求期望 200，实际 %d，响应体: %s", wNormal.Code, wNormal.Body.String())
 	}
-	if upstreamReceivedModel != "upstream-default-model" {
-		t.Fatalf("非测试请求应正常使用渠道 DefaultModel，实际: %q", upstreamReceivedModel)
-	}
+	require.False(t, upstreamReceivedModel != "upstream-default-model", "非测试请求应正常使用渠道 DefaultModel，实际: %q", upstreamReceivedModel)
 }
 
 // recordingUpstreamServer 模拟上游服务：记录收到的 x-api-key 并返回固定成功响应。

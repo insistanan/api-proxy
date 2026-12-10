@@ -9,8 +9,6 @@
         v-model="protocol"
         label="模型协议"
         placeholder="选择协议并自动填入本代理地址"
-        variant="outlined"
-        density="comfortable"
         :items="defaultQuickPickTypeOptions"
         item-title="title"
         item-value="value"

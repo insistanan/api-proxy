@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/protocol/types"
 )
@@ -33,9 +35,7 @@ func TestHandler_RequiresProxyAccessKeyEvenWhenGeminiKeyProvided(t *testing.T) {
 
 		r.ServeHTTP(w, req)
 
-		if w.Code != http.StatusUnauthorized {
-			t.Fatalf("status = %d, want %d", w.Code, http.StatusUnauthorized)
-		}
+		require.False(t, w.Code != http.StatusUnauthorized, "status = %d, want %d", w.Code, http.StatusUnauthorized)
 	})
 
 	t.Run("query key does not bypass proxy auth", func(t *testing.T) {
@@ -45,9 +45,7 @@ func TestHandler_RequiresProxyAccessKeyEvenWhenGeminiKeyProvided(t *testing.T) {
 
 		r.ServeHTTP(w, req)
 
-		if w.Code != http.StatusUnauthorized {
-			t.Fatalf("status = %d, want %d", w.Code, http.StatusUnauthorized)
-		}
+		require.False(t, w.Code != http.StatusUnauthorized, "status = %d, want %d", w.Code, http.StatusUnauthorized)
 	})
 }
 
@@ -74,29 +72,19 @@ func TestHandler_ActionDispatch(t *testing.T) {
 
 	t.Run("未支持的方法返回明确的 Gemini 错误", func(t *testing.T) {
 		w := doRequest("/v1beta/models/gemini-2.0-flash:embedContent", `{"contents":[]}`)
-		if w.Code != http.StatusBadRequest {
-			t.Fatalf("status = %d, want %d", w.Code, http.StatusBadRequest)
-		}
+		require.False(t, w.Code != http.StatusBadRequest, "status = %d, want %d", w.Code, http.StatusBadRequest)
 		var geminiErr types.GeminiError
 		if err := json.Unmarshal(w.Body.Bytes(), &geminiErr); err != nil {
 			t.Fatalf("响应不是 Gemini 错误信封: %v, body=%s", err, w.Body.String())
 		}
-		if geminiErr.Error.Status != "INVALID_ARGUMENT" {
-			t.Errorf("status = %q, want INVALID_ARGUMENT", geminiErr.Error.Status)
-		}
-		if geminiErr.Error.Code != http.StatusBadRequest {
-			t.Errorf("code = %d, want %d", geminiErr.Error.Code, http.StatusBadRequest)
-		}
-		if !strings.Contains(geminiErr.Error.Message, "embedContent") {
-			t.Errorf("错误消息应回显请求的方法名，实际: %s", geminiErr.Error.Message)
-		}
+		assert.False(t, geminiErr.Error.Status != "INVALID_ARGUMENT", "status = %q, want INVALID_ARGUMENT", geminiErr.Error.Status)
+		assert.False(t, geminiErr.Error.Code != http.StatusBadRequest, "code = %d, want %d", geminiErr.Error.Code, http.StatusBadRequest)
+		assert.Falsef(t, !strings.Contains(geminiErr.Error.Message, "embedContent"), "错误消息应回显请求的方法名，实际: %s", geminiErr.Error.Message)
 	})
 
 	t.Run("缺少方法名返回错误", func(t *testing.T) {
 		w := doRequest("/v1beta/models/gemini-2.0-flash", `{"contents":[]}`)
-		if w.Code != http.StatusBadRequest {
-			t.Fatalf("status = %d, want %d", w.Code, http.StatusBadRequest)
-		}
+		require.False(t, w.Code != http.StatusBadRequest, "status = %d, want %d", w.Code, http.StatusBadRequest)
 	})
 
 	t.Run("countTokens 本地估算且不访问上游", func(t *testing.T) {
@@ -111,9 +99,7 @@ func TestHandler_ActionDispatch(t *testing.T) {
 		if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
 			t.Fatalf("解析响应失败: %v, body=%s", err, w.Body.String())
 		}
-		if resp.TotalTokens <= 0 {
-			t.Errorf("totalTokens = %d, want > 0", resp.TotalTokens)
-		}
+		assert.False(t, resp.TotalTokens <= 0, "totalTokens = %d, want > 0", resp.TotalTokens)
 	})
 
 	t.Run("countTokens 也需要代理访问密钥", func(t *testing.T) {
@@ -121,9 +107,7 @@ func TestHandler_ActionDispatch(t *testing.T) {
 		req.Header.Set("x-goog-api-key", "any-gemini-key")
 		w := httptest.NewRecorder()
 		r.ServeHTTP(w, req)
-		if w.Code != http.StatusUnauthorized {
-			t.Fatalf("status = %d, want %d", w.Code, http.StatusUnauthorized)
-		}
+		require.False(t, w.Code != http.StatusUnauthorized, "status = %d, want %d", w.Code, http.StatusUnauthorized)
 	})
 
 	t.Run("countTokens 支持完整生成请求", func(t *testing.T) {
@@ -135,12 +119,8 @@ func TestHandler_ActionDispatch(t *testing.T) {
 		var resp struct {
 			TotalTokens int `json:"totalTokens"`
 		}
-		if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
-			t.Fatalf("解析响应失败: %v", err)
-		}
-		if resp.TotalTokens < 150 {
-			t.Fatalf("完整请求的工具声明未计入: totalTokens = %d", resp.TotalTokens)
-		}
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp), "解析响应失败")
+		require.False(t, resp.TotalTokens < 150, "完整请求的工具声明未计入: totalTokens = %d", resp.TotalTokens)
 	})
 
 	t.Run("countTokens 拒绝错误的请求结构", func(t *testing.T) {
@@ -156,12 +136,8 @@ func TestHandler_ActionDispatch(t *testing.T) {
 				t.Fatalf("请求 %q 的状态码 = %d，预期 400，响应 = %s", body, w.Code, w.Body.String())
 			}
 			var geminiErr types.GeminiError
-			if err := json.Unmarshal(w.Body.Bytes(), &geminiErr); err != nil {
-				t.Fatalf("解析错误响应失败: %v", err)
-			}
-			if geminiErr.Error.Code != http.StatusBadRequest || geminiErr.Error.Status != "INVALID_ARGUMENT" || geminiErr.Error.Message == "" {
-				t.Fatalf("请求 %q 未返回明确的 Gemini 错误: %+v", body, geminiErr.Error)
-			}
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &geminiErr), "解析错误响应失败")
+			require.False(t, geminiErr.Error.Code != http.StatusBadRequest || geminiErr.Error.Status != "INVALID_ARGUMENT" || geminiErr.Error.Message == "", "请求 %q 未返回明确的 Gemini 错误: %+v", body, geminiErr.Error)
 		}
 	})
 }
@@ -237,36 +213,22 @@ func TestBuildProviderRequest_StripThoughtSignature(t *testing.T) {
 			c.Request = httptest.NewRequest(http.MethodPost, "/test", nil)
 
 			req, err := buildProviderRequest(c, upstream, upstream.BaseURL, "test-key", geminiReq, "gemini-2.0-flash", actionGenerateContent)
-			if err != nil {
-				t.Fatalf("buildProviderRequest failed: %v", err)
-			}
+			require.NoError(t, err, "buildProviderRequest failed: %v", err)
 
 			// 解析请求体
 			var resultReq types.GeminiRequest
-			if err := json.NewDecoder(req.Body).Decode(&resultReq); err != nil {
-				t.Fatalf("Failed to decode request body: %v", err)
-			}
+			require.NoError(t, json.NewDecoder(req.Body).Decode(&resultReq), "Failed to decode request body")
 
 			// 验证 thought_signature
-			if len(resultReq.Contents) == 0 || len(resultReq.Contents[0].Parts) == 0 {
-				t.Fatal("Request body is empty")
-			}
+			require.False(t, len(resultReq.Contents) == 0 || len(resultReq.Contents[0].Parts) == 0, "Request body is empty")
 
 			part := resultReq.Contents[0].Parts[0]
-			if part.FunctionCall == nil {
-				t.Fatal("FunctionCall is nil")
-			}
+			require.False(t, part.FunctionCall == nil, "FunctionCall is nil")
 
-			if part.FunctionCall.ThoughtSignature != tt.expectedThoughtSignature {
-				t.Errorf("ThoughtSignature mismatch: got %q, want %q",
-					part.FunctionCall.ThoughtSignature, tt.expectedThoughtSignature)
-			}
+			assert.False(t, part.FunctionCall.ThoughtSignature != tt.expectedThoughtSignature, "ThoughtSignature mismatch: got %q, want %q", part.FunctionCall.ThoughtSignature, tt.expectedThoughtSignature)
 
 			// 验证原始请求未被修改（深拷贝机制）
-			if geminiReq.Contents[0].Parts[0].FunctionCall.ThoughtSignature != tt.inputThoughtSignature {
-				t.Errorf("Original request was modified: got %q, want %q",
-					geminiReq.Contents[0].Parts[0].FunctionCall.ThoughtSignature, tt.inputThoughtSignature)
-			}
+			assert.False(t, geminiReq.Contents[0].Parts[0].FunctionCall.ThoughtSignature != tt.inputThoughtSignature, "Original request was modified: got %q, want %q", geminiReq.Contents[0].Parts[0].FunctionCall.ThoughtSignature, tt.inputThoughtSignature)
 		})
 	}
 }
@@ -278,7 +240,7 @@ func TestBuildProviderRequest_InjectDummyThoughtSignature_PreservesThoughtSignat
 
 	// 模拟 Gemini CLI：thoughtSignature 出现在 part 层级（而非 functionCall 内部）
 	var geminiReq types.GeminiRequest
-	if err := json.Unmarshal([]byte(`{
+	require.NoError(t, json.Unmarshal([]byte(`{
   "contents": [
     {
       "parts": [
@@ -292,28 +254,20 @@ func TestBuildProviderRequest_InjectDummyThoughtSignature_PreservesThoughtSignat
       ]
     }
   ]
-}`), &geminiReq); err != nil {
-		t.Fatalf("Unmarshal 请求失败: %v", err)
-	}
+}`), &geminiReq), "Unmarshal 请求失败")
 
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())
 	c.Request = httptest.NewRequest(http.MethodPost, "/test", nil)
 
 	req, err := buildProviderRequest(c, upstream, upstream.BaseURL, "test-key", &geminiReq, "gemini-2.0-flash", actionGenerateContent)
-	if err != nil {
-		t.Fatalf("buildProviderRequest failed: %v", err)
-	}
+	require.NoError(t, err, "buildProviderRequest failed: %v", err)
 
 	bodyBytes, err := io.ReadAll(req.Body)
-	if err != nil {
-		t.Fatalf("读取请求体失败: %v", err)
-	}
+	require.NoError(t, err, "读取请求体失败: %v", err)
 
 	// 解析为通用 map，验证字段名格式（thought_signature vs thoughtSignature）
 	var raw map[string]interface{}
-	if err := json.Unmarshal(bodyBytes, &raw); err != nil {
-		t.Fatalf("解析请求体 JSON 失败: %v", err)
-	}
+	require.NoError(t, json.Unmarshal(bodyBytes, &raw), "解析请求体 JSON 失败")
 
 	contents, ok := raw["contents"].([]interface{})
 	if !ok || len(contents) != 1 {

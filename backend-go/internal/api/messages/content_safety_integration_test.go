@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	adminlogs "insistanan/api-proxy/internal/api/admin/logs"
 	"insistanan/api-proxy/internal/dialogue/session"
 	"insistanan/api-proxy/internal/infra/config"
@@ -33,9 +35,7 @@ const (
 func TestMessagesRejectsRequest_InvalidJSON(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	cfg, err := config.NewConfigManager(filepath.Join(t.TempDir(), "config.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	env := &config.EnvConfig{ProxyAccessKey: contentSafetyTestAccessKey, MaxRequestBodySize: 1024}
 	router := gin.New()
 	router.POST("/v1/messages", Handler(env, cfg, nil))
@@ -77,9 +77,7 @@ func (c *contentSafetyUpstreamCapture) lastBody(t *testing.T) []byte {
 	t.Helper()
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if len(c.bodies) == 0 {
-		t.Fatal("假上游尚未收到请求")
-	}
+	require.False(t, len(c.bodies) == 0, "假上游尚未收到请求")
 	return bytes.Clone(c.bodies[len(c.bodies)-1])
 }
 
@@ -108,9 +106,7 @@ func TestContentSafetyVerificationSurfaceEndToEnd(t *testing.T) {
 			t.Fatalf("状态码 = %d，期望 200，响应 = %s", response.Code, response.Body.String())
 		}
 		upstreamBody := string(capture.lastBody(t))
-		if !strings.Contains(upstreamBody, "MASKED_PHONE_") || strings.Contains(upstreamBody, "13800138000") {
-			t.Fatalf("上游请求体手机号掩码不正确: %s", upstreamBody)
-		}
+		require.False(t, !strings.Contains(upstreamBody, "MASKED_PHONE_") || strings.Contains(upstreamBody, "13800138000"), "上游请求体手机号掩码不正确: %s", upstreamBody)
 	})
 
 	t.Run("非流式危险工具调用返回协议错误", func(t *testing.T) {
@@ -130,17 +126,11 @@ func TestContentSafetyVerificationSurfaceEndToEnd(t *testing.T) {
 			t.Fatalf("流式状态码 = %d，期望 200，响应 = %s", response.Code, response.Body.String())
 		}
 		body := response.Body.String()
-		if !strings.Contains(body, "event: error") ||
+		require.False(t, !strings.Contains(body, "event: error") ||
 			!strings.Contains(body, `"type":"content_safety_error"`) ||
-			!strings.Contains(body, "DANGEROUS_COMMAND_BLOCKED") {
-			t.Fatalf("流式内容安全错误事件不完整: %s", body)
-		}
-		if strings.Contains(body, `"type":"stream_error"`) {
-			t.Fatalf("流式内容安全错误不应混入通用 stream_error: %s", body)
-		}
-		if strings.Contains(body, "tool_use") || strings.Contains(body, "input_json_delta") {
-			t.Fatalf("被拦截的工具开始和参数事件都不应交付: %s", body)
-		}
+			!strings.Contains(body, "DANGEROUS_COMMAND_BLOCKED"), "流式内容安全错误事件不完整: %s", body)
+		require.False(t, strings.Contains(body, `"type":"stream_error"`), "流式内容安全错误不应混入通用 stream_error: %s", body)
+		require.False(t, strings.Contains(body, "tool_use") || strings.Contains(body, "input_json_delta"), "被拦截的工具开始和参数事件都不应交付: %s", body)
 	})
 
 	t.Run("关闭赌博分类后对应敏感词不再拦截", func(t *testing.T) {
@@ -148,9 +138,7 @@ func TestContentSafetyVerificationSurfaceEndToEnd(t *testing.T) {
 		settings.ContentSafety.Enabled = true
 		settings.ContentSafety.SensitiveWord.GamblingEnabled = false
 		settings.ContentSafety.SensitiveWord.Enabled = false
-		if err := cfgManager.UpdateSettings(settings); err != nil {
-			t.Fatalf("关闭赌博分类失败: %v", err)
-		}
+		require.NoError(t, cfgManager.UpdateSettings(settings), "关闭赌博分类失败")
 
 		before := capture.count()
 		response := performContentSafetyMessagesRequest(t, router,
@@ -183,16 +171,12 @@ func TestContentSafetyVerificationSurfaceEndToEnd(t *testing.T) {
 
 		counts := make(map[string]int, len(page.Logs))
 		for _, entry := range page.Logs {
-			if entry.RequestID == "" {
-				t.Fatalf("拦截记录缺少内部请求 ID: %+v", entry)
-			}
+			require.False(t, entry.RequestID == "", "拦截记录缺少内部请求 ID: %+v", entry)
 			counts[entry.BlockType+":"+entry.RuleName]++
 		}
-		if counts[sensitive.BlockTypeSensitiveWord+":gambling"] != 1 ||
+		require.Falsef(t, counts[sensitive.BlockTypeSensitiveWord+":gambling"] != 1 ||
 			counts[sensitive.BlockTypeSensitiveInfo+":"+config.SensitiveInfoRulePhone] != 1 ||
-			counts[sensitive.BlockTypeDangerousCmd+":"+config.DangerousCmdRuleDestructive] != 2 {
-			t.Fatalf("安全处置记录类型或规则不完整: %+v", page.Logs)
-		}
+			counts[sensitive.BlockTypeDangerousCmd+":"+config.DangerousCmdRuleDestructive] != 2, "安全处置记录类型或规则不完整: %+v", page.Logs)
 	})
 }
 
@@ -241,20 +225,12 @@ func newContentSafetyTestRouter(t *testing.T) (*gin.Engine, *config.ConfigManage
 		Upstream:    []config.UpstreamConfig{{UpstreamIdentity: config.UpstreamIdentity{Name: "content-safety-e2e", ServiceType: "claude", BaseURL: upstream.URL, APIKeys: []string{"upstream-test-key"}}, UpstreamScheduling: config.UpstreamScheduling{MaxConcurrency: upstreamcontrol.DefaultConcurrency}}},
 		LoadBalance: "failover",
 	})
-	if err != nil {
-		t.Fatalf("序列化端到端配置失败: %v", err)
-	}
-	if err := os.WriteFile(configFile, configBytes, 0600); err != nil {
-		t.Fatalf("写入端到端配置失败: %v", err)
-	}
+	require.NoError(t, err, "序列化端到端配置失败: %v", err)
+	require.NoError(t, os.WriteFile(configFile, configBytes, 0600), "写入端到端配置失败")
 	cfgManager, err := config.NewConfigManager(configFile)
-	if err != nil {
-		t.Fatalf("创建配置管理器失败: %v", err)
-	}
+	require.NoError(t, err, "创建配置管理器失败: %v", err)
 	t.Cleanup(func() {
-		if err := cfgManager.Close(); err != nil {
-			t.Errorf("关闭配置管理器失败: %v", err)
-		}
+		assert.NoError(t, cfgManager.Close(), "关闭配置管理器失败")
 	})
 
 	metricsManagers := []*metrics.MetricsManager{
@@ -277,13 +253,9 @@ func newContentSafetyTestRouter(t *testing.T) (*gin.Engine, *config.ConfigManage
 	}, traceAffinity, urlhealth.NewURLManager(30*time.Second, 3))
 
 	store, err := sensitive.NewBlockedStore(filepath.Join(t.TempDir(), "blocked-logs.db"))
-	if err != nil {
-		t.Fatalf("创建拦截记录存储失败: %v", err)
-	}
+	require.NoError(t, err, "创建拦截记录存储失败: %v", err)
 	t.Cleanup(func() {
-		if err := store.Close(); err != nil {
-			t.Errorf("关闭拦截记录存储失败: %v", err)
-		}
+		assert.NoError(t, store.Close(), "关闭拦截记录存储失败")
 	})
 	pipeline := pipeline.NewContentSafetyPipelineWithRecorder(cfgManager, store)
 
@@ -327,15 +299,6 @@ func assertMessagesContentSafetyError(t *testing.T, response *httptest.ResponseR
 	}
 	if payload.Type != "error" || payload.Error.Type != "content_safety_error" || payload.Error.Code != code {
 		t.Fatalf("Messages 内容安全错误格式不正确: %+v，响应 = %s", payload, response.Body.String())
-	}
-}
-
-func assertContentSafetyBlockedLog(t *testing.T, entry sensitive.BlockedLog, blockType, ruleName string) {
-	t.Helper()
-	if entry.ID == 0 || entry.APIType != "messages" || entry.BlockType != blockType ||
-		entry.RuleName != ruleName || (entry.ChannelName != "" && entry.ChannelName != "content-safety-e2e") ||
-		entry.Model != contentSafetyTestModel || entry.PromptSnippet == "" {
-		t.Fatalf("拦截记录不完整: %+v", entry)
 	}
 }
 

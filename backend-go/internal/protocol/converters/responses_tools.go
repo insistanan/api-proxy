@@ -3,12 +3,9 @@ package converters
 
 import (
 	"encoding/json"
-	"fmt"
 	"strings"
 
-	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/types"
-	"insistanan/api-proxy/internal/protocol/visionmedia"
 )
 
 type responseToolKind string
@@ -52,10 +49,6 @@ func buildResponseToolContextFromRawRequest(raw []byte) map[string]responseToolS
 		return nil
 	}
 	return buildResponseToolContext(request["tools"], request["input"])
-}
-
-func buildCustomToolContextFromResponsesTools(raw interface{}) map[string]customToolSpec {
-	return buildResponseToolContext(raw, nil)
 }
 
 func buildResponseToolContext(toolsRaw interface{}, inputRaw interface{}) map[string]responseToolSpec {
@@ -277,29 +270,4 @@ func extractNamedToolChoice(raw map[string]interface{}) string {
 
 func isResponsesToolOutputType(itemType string) bool {
 	return itemType == "function_call_output" || itemType == "custom_tool_call_output" || itemType == "tool_search_output"
-}
-
-func stringifyResponsesToolOutput(content interface{}) string {
-	if content == nil {
-		return ""
-	}
-	if text, ok := content.(string); ok {
-		return text
-	}
-	if blocks := visionmedia.NormalizeContentBlocks(content); len(blocks) > 0 {
-		texts := make([]string, 0, len(blocks))
-		for _, block := range blocks {
-			if text, ok := visionmedia.ExtractTextFromBlock(block); ok {
-				texts = append(texts, text)
-			}
-		}
-		if len(texts) > 0 {
-			return strings.Join(texts, "\n")
-		}
-	}
-	contentJSON, err := codec.MarshalJSONNoEscape(content)
-	if err != nil {
-		return fmt.Sprint(content)
-	}
-	return string(contentJSON)
 }

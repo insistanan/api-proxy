@@ -6,6 +6,8 @@ import (
 	"io"
 	"math"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestReadAllWithLimit(t *testing.T) {
@@ -32,15 +34,9 @@ func TestReadAllWithLimit(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			got, err := ReadAllWithLimit(bytes.NewReader([]byte(tt.body)), tt.contentLength, tt.limit)
-			if err != nil {
-				t.Fatalf("读取失败: %v", err)
-			}
-			if string(got) != tt.want {
-				t.Fatalf("读取结果 %q，期望 %q", got, tt.want)
-			}
-			if int64(len(got)) > tt.limit+1 {
-				t.Fatalf("读取 %d 字节，超过上限加一 %d", len(got), tt.limit+1)
-			}
+			require.NoError(t, err, "读取失败: %v", err)
+			require.False(t, string(got) != tt.want, "读取结果 %q，期望 %q", got, tt.want)
+			require.False(t, int64(len(got)) > tt.limit+1, "读取 %d 字节，超过上限加一 %d", len(got), tt.limit+1)
 		})
 	}
 }
@@ -50,9 +46,7 @@ var errFailingRead = errors.New("读取失败")
 func TestReadAllWithLimit_ReadError(t *testing.T) {
 	for _, contentLength := range []int64{-1, 10} {
 		_, err := ReadAllWithLimit(&failingReader{data: []byte("hello")}, contentLength, 10)
-		if !errors.Is(err, errFailingRead) {
-			t.Fatalf("contentLength=%d 时错误 %v，期望 %v", contentLength, err, errFailingRead)
-		}
+		require.True(t, errors.Is(err, errFailingRead), "contentLength=%d 时错误 %v，期望 %v", contentLength, err, errFailingRead)
 	}
 }
 

@@ -9,7 +9,6 @@
     <UiInput
       v-model.trim="discoverQuery"
       label="搜索 Skill，例如 ui、testing、react"
-      variant="outlined"
       hide-details="auto"
       clearable
       @keyup.enter="searchRemote"
@@ -18,7 +17,7 @@
         ><UiButton icon="mdi-magnify" variant="text" size="small" :loading="remoteSearching" @click="searchRemote"
       /></template>
     </UiInput>
-    <UiAlert v-if="discoverError" type="error" variant="tonal" class="mt-4">{{ discoverError }}</UiAlert>
+    <UiAlert v-if="discoverError" type="error" class="mt-4">{{ discoverError }}</UiAlert>
     <UiProgress v-if="remoteSearching" indeterminate color="primary" class="mt-4" />
     <EmptyState
       v-if="!remoteSearching && remoteResults.length === 0 && remoteSearched"
@@ -27,7 +26,7 @@
       title="没有找到匹配的 Skill"
       description="换个关键词再搜一次，例如 ui、testing、react。"
     />
-    <UiTable v-if="remoteResults.length" density="comfortable" class="mt-4 remote-results-table">
+    <UiTable v-if="remoteResults.length" class="mt-4 remote-results-table">
       <thead>
         <tr>
           <th>Skill</th>

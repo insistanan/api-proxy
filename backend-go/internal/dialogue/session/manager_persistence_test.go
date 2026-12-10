@@ -13,38 +13,24 @@ import (
 func TestPersistentCommitCompactionPreservesCompleteWindow(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "responses.db")
 	manager, err := NewPersistentSessionManager(dbPath, time.Hour, 0, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	sess, err := manager.GetOrCreateSessionForConversation(context.Background(), "", "compact-window")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := commitFixtureTurn(manager, sess, []types.ResponsesItem{{Type: "message", Role: "user", Content: "旧历史"}}, 10, false, "old-response", "old-owner"); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
+	require.NoError(t, commitFixtureTurn(manager, sess, []types.ResponsesItem{{Type: "message", Role: "user", Content: "旧历史"}}, 10, false, "old-response", "old-owner"))
 	window := []types.ResponsesItem{
 		{Type: "message", Role: "user", Content: "compact 保留的用户消息"},
 		{Type: "compaction", EncryptedContent: "opaque"},
 		{Type: "message", Role: "user", Content: "新问"},
 		{Type: "message", Role: "assistant", Content: "回答"},
 	}
-	if err := commitFixtureTurn(manager, sess, window, 20, false, "new-response", "new-owner"); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, commitFixtureTurn(manager, sess, window, 20, false, "new-response", "new-owner"))
 	manager.Stop()
 	restored, err := NewPersistentSessionManager(dbPath, time.Hour, 0, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	defer restored.Stop()
 	continued, err := restored.GetOrCreateSessionForConversation(context.Background(), "new-response", "compact-window")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(continued.Messages) != 4 || continued.Messages[0].Content != window[0].Content || continued.Messages[1].EncryptedContent != "opaque" {
-		t.Fatalf("完整压缩窗口必须落盘并恢复: %+v", continued.Messages)
-	}
+	require.NoError(t, err)
+	require.Falsef(t, len(continued.Messages) != 4 || continued.Messages[0].Content != window[0].Content || continued.Messages[1].EncryptedContent != "opaque", "完整压缩窗口必须落盘并恢复: %+v", continued.Messages)
 	if _, found, err := restored.ResponseOwner(context.Background(), "old-response"); err != nil || found {
 		t.Fatalf("旧映射应原子失效: found=%v err=%v", found, err)
 	}
@@ -53,36 +39,20 @@ func TestPersistentCommitCompactionPreservesCompleteWindow(t *testing.T) {
 func TestPersistentSessionManagerRestoresPreviousResponseChain(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "conversations.db")
 	manager, err := NewPersistentSessionManager(dbPath, 7*24*time.Hour, 100, 100000)
-	if err != nil {
-		t.Fatalf("NewPersistentSessionManager() error = %v", err)
-	}
+	require.NoError(t, err, "NewPersistentSessionManager() error = %v", err)
 	session, err := manager.GetOrCreateSessionForConversation(context.Background(), "", "conv_123")
-	if err != nil {
-		t.Fatalf("GetOrCreateSession() error = %v", err)
-	}
-	if err := commitFixtureTurn(manager, session, []types.ResponsesItem{{Type: "message", Role: "user", Content: "hello"}}, 12, false, "resp_123", "fixture-owner"); err != nil {
-		t.Fatalf("CommitTurn() error = %v", err)
-	}
+	require.NoError(t, err, "GetOrCreateSession() error = %v", err)
+	require.NoError(t, commitFixtureTurn(manager, session, []types.ResponsesItem{{Type: "message", Role: "user", Content: "hello"}}, 12, false, "resp_123", "fixture-owner"), "CommitTurn() error =")
 	manager.Stop()
 
 	restored, err := NewPersistentSessionManager(dbPath, 7*24*time.Hour, 100, 100000)
-	if err != nil {
-		t.Fatalf("restore NewPersistentSessionManager() error = %v", err)
-	}
+	require.NoError(t, err, "restore NewPersistentSessionManager() error = %v", err)
 	defer restored.Stop()
 	continued, err := restored.GetOrCreateSessionForConversation(context.Background(), "resp_123", "conv_123")
-	if err != nil {
-		t.Fatalf("restored GetOrCreateSession() error = %v", err)
-	}
-	if continued.ID != session.ID {
-		t.Fatalf("session ID = %q, want %q", continued.ID, session.ID)
-	}
-	if len(continued.Messages) != 1 || continued.TotalTokens != 12 {
-		t.Fatalf("restored session = %#v", continued)
-	}
-	if continued.ConversationID != "conv_123" {
-		t.Fatalf("ConversationID = %q", continued.ConversationID)
-	}
+	require.NoError(t, err, "restored GetOrCreateSession() error = %v", err)
+	require.False(t, continued.ID != session.ID, "session ID = %q, want %q", continued.ID, session.ID)
+	require.False(t, len(continued.Messages) != 1 || continued.TotalTokens != 12, "restored session = %#v", continued)
+	require.False(t, continued.ConversationID != "conv_123", "ConversationID = %q", continued.ConversationID)
 	if owner, known, err := restored.ResponseOwner(context.Background(), "resp_123"); err != nil || !known || owner != "fixture-owner" {
 		t.Fatalf("重启后凭据归属 = (%q, %v, %v)", owner, known, err)
 	}
@@ -125,9 +95,7 @@ func TestPersistentSessionManagerDeletesResponseMappingsAcrossRestart(t *testing
 
 func TestPersistentSessionManagerRejectsUnknownPreviousResponseID(t *testing.T) {
 	manager, err := NewPersistentSessionManager(filepath.Join(t.TempDir(), "conversations.db"), 7*24*time.Hour, 0, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	defer manager.Stop()
 	if _, err := manager.GetOrCreateSessionForConversation(context.Background(), "unknown", ""); err == nil {
 		t.Fatal("未知 ID 不得创建伪历史")

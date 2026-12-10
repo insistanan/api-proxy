@@ -1,4 +1,4 @@
-import { ref, onScopeDispose } from 'vue'
+import { computed, ref, onScopeDispose } from 'vue'
 
 /** 一次待确认的危险操作。 */
 export interface ConfirmRequest {
@@ -42,5 +42,15 @@ export function useConfirm() {
   }
 
   onScopeDispose(cancelConfirm, true)
-  return { pending, askConfirm, acceptConfirm, cancelConfirm }
+  const dialog = computed(() => ({
+    modelValue: pending.value !== null,
+    message: pending.value?.message ?? '',
+    title: pending.value?.title,
+    confirmText: pending.value?.confirmText,
+    cancelText: pending.value?.cancelText,
+    confirmColor: pending.value?.confirmColor,
+    'onUpdate:modelValue': (open: boolean) => { if (!open) cancelConfirm() },
+    onConfirm: acceptConfirm
+  }))
+  return { pending, askConfirm, cancelConfirm, dialog }
 }

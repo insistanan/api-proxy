@@ -2,6 +2,7 @@ package promptlibrary
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 
 	"insistanan/api-proxy/internal/storage/sqlitedb"
@@ -30,27 +31,24 @@ func (s *Store) Import(ctx context.Context, inputs []Input) (ImportResult, error
 	if total > MaxPackageBytes {
 		return ImportResult{}, fmt.Errorf("%w: 导入内容总量不能超过 8 MiB", ErrInvalid)
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return ImportResult{}, err
-	}
-	defer sqlitedb.Rollback(tx, "PromptLibrary")
-	result := ImportResult{Entries: []Entry{}}
-	for _, input := range normalized {
-		var exists bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM prompts WHERE title=? AND content=?)`, input.Title, input.Content).Scan(&exists); err != nil {
-			return ImportResult{}, err
+	return sqlitedb.TxResult(ctx, s.db, nil, "PromptLibrary", func(tx *sql.Tx) (ImportResult, error) {
+		result := ImportResult{Entries: []Entry{}}
+		for _, input := range normalized {
+			var exists bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM prompts WHERE title=? AND content=?)`, input.Title, input.Content).Scan(&exists); err != nil {
+				return ImportResult{}, err
+			}
+			if exists {
+				result.Skipped++
+				continue
+			}
+			entry, err := insert(ctx, tx, input)
+			if err != nil {
+				return ImportResult{}, err
+			}
+			result.Entries = append(result.Entries, entry)
+			result.Added++
 		}
-		if exists {
-			result.Skipped++
-			continue
-		}
-		entry, err := insert(ctx, tx, input)
-		if err != nil {
-			return ImportResult{}, err
-		}
-		result.Entries = append(result.Entries, entry)
-		result.Added++
-	}
-	return result, tx.Commit()
+		return result, nil
+	})
 }

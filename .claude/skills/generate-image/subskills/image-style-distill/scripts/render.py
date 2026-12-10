@@ -22,13 +22,13 @@ import sys
 from datetime import date
 from pathlib import Path
 
-from PIL import Image
-
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import sd_draw as D  # noqa: E402
 import sd_layout  # noqa: E402
 import sd_modules as M  # noqa: E402
 from sd_draw import QC  # noqa: E402
+from board_previews import save_board  # noqa: E402
+from board_validation import DataError, box as _box, items as _items, number as _num, text as _shared_text  # noqa: E402
 
 for _s in (sys.stdout, sys.stderr):
     try:
@@ -44,39 +44,8 @@ MEASURED_TOL = 48         # 与最近一个实测色的 RGB 欧氏距离不超�
 KEY_CN = {"low": "低调", "mid": "中间调", "high": "高调"}
 
 
-class DataError(Exception):
-    """distill.json 内容有误。"""
-
-
-def _num(v, where):
-    try:
-        return float(v)
-    except (TypeError, ValueError):
-        raise DataError("%s 应为数字，实际是 %r" % (where, v))
-
-
-def _box(v, where):
-    if not (isinstance(v, (list, tuple)) and len(v) == 4):
-        raise DataError("%s 应为 [x0, y0, x1, y1] 四个百分数，实际是 %r" % (where, v))
-    return [_num(x, where) for x in v]
-
-
 def _text(v, where, required=True):
-    if v is None or (isinstance(v, str) and not v.strip()):
-        if required:
-            raise DataError("缺少 %s" % where)
-        return ""
-    if not isinstance(v, str):
-        raise DataError("%s 应为字符串" % where)
-    return v.strip()
-
-
-def _items(v, where):
-    if v is None:
-        return []
-    if not isinstance(v, list):
-        raise DataError("%s 应为列表" % where)
-    return v
+    return _shared_text(v, where, required, nonblank=True)
 
 
 def _str_list(v, where):
@@ -552,23 +521,13 @@ def render(distill_path, out_path=None, width=D.W, crop=None, archive=True):
                     "" if prov["content_traits"] == "无" else prov["content_traits"], qc)
     M.draw_footer(b, info)
 
-    board = b.compose()
-    if width != D.W:
-        board = board.resize((width, round(width * D.H / D.W)), Image.LANCZOS)
     out_path = Path(out_path) if out_path else work.parent / ("%s_风格蒸馏板.png" % style["slug"])
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    board.save(out_path, compress_level=5)
-    board.resize((2400, 1600), Image.LANCZOS).save(work / "preview.jpg", quality=90)
-    zoom_out = None
-    if crop:
-        x, y, w_, h_ = (int(round(float(v) * board.width / 2400)) for v in crop.split(","))
-        zoom_out = work / "zoom.png"
-        board.crop((x, y, x + w_, y + h_)).save(zoom_out)
+    board, preview, zoom_out = save_board(b.compose(), out_path, work, width, (2400, 1600), crop)
     archive_path = None
     if archive:
         archive_path = export_archive(data, fp, roles, work / "styles" / ("%s.md" % style["slug"]))
 
-    report = {"board": str(out_path), "size": list(board.size), "preview": str(work / "preview.jpg"),
+    report = {"board": str(out_path), "size": list(board.size), "preview": str(preview),
               "zoom": str(zoom_out) if zoom_out else None, "archive": str(archive_path) if archive_path else None,
               "anchor_words": word_count(en_text) if en_text else None,
               "palette": [{"role": r["role"], "hexes": [{"hex": h["hex"], "source": "measured" if h["measured"] else "guessed",

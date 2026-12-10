@@ -2,7 +2,7 @@
   <div class="session-inspector">
     <div v-if="!compact" class="inspector-toolbar mb-2">
       <div class="flex items-center gap-2">
-        <UiToggleGroup v-model="viewMode" mandatory density="compact" variant="outlined" divided>
+        <UiToggleGroup v-model="viewMode">
           <UiButton value="structured" size="small">
             对话内容
           </UiButton>
@@ -34,14 +34,14 @@
       </div>
     </div>
 
-    <UiAlert v-if="copyError" type="error" variant="tonal" density="compact" class="mb-2">{{ copyError }}</UiAlert>
+    <UiAlert v-if="copyError" type="error" class="mb-2">{{ copyError }}</UiAlert>
     <div v-if="viewMode === 'structured' && needsExpansion" class="p-4 text-muted-foreground">
       结构化正文较大，展开后再解析与渲染。
       <UiButton size="small" variant="text" @click="structuredExpanded = true">展开内容</UiButton>
     </div>
     <!-- 轨迹视图：按 user / reasoning / tool_calls / tool 结果 / assistant 内容顺序展开 -->
     <div v-else-if="viewMode === 'structured' && blocks.length > 0" class="trace-list">
-      <UiAlert v-if="parsed.notice" type="warning" variant="tonal" density="compact">{{ parsed.notice }}</UiAlert>
+      <UiAlert v-if="parsed.notice" type="warning">{{ parsed.notice }}</UiAlert>
       <div
         v-for="(block, index) in blocks"
         :key="index"

@@ -7,13 +7,7 @@
     </div>
 
     <!-- 全局伪装：每个入口协议单选一个客户端身份 -->
-    <div class="setting-row">
-      <div class="setting-copy">
-        <div class="text-base font-medium">全局伪装身份</div>
-        <div class="text-sm text-muted-foreground">
-          与渠道页顶部快捷菜单同步。渠道设为「继承全局设置」时，按所属入口协议使用对应行的身份；Gemini 入口固定伪装为 Antigravity CLI。
-        </div>
-      </div>
+    <SettingRow title="全局伪装身份" description="与渠道页顶部快捷菜单同步。渠道设为「继承全局设置」时，按所属入口协议使用对应行的身份；Gemini 入口固定伪装为 Antigravity CLI。">
       <div class="grid w-full max-w-xl grid-cols-2 gap-3">
         <UiSelect
           v-for="protocol in disguiseProtocols"
@@ -25,23 +19,15 @@
           :label="protocolLabels[protocol]"
           :loading="disguiseToggleLoading === protocol"
           :disabled="protocol === 'gemini' || !disguiseInfo || disguiseToggleLoading !== null"
-          variant="outlined"
-          density="comfortable"
           @update:model-value="handleIdentityChange(protocol, $event)"
         />
       </div>
-    </div>
+    </SettingRow>
 
     <hr class="border-0 border-t border-border my-4" />
 
     <UiForm ref="disguiseFormRef" @submit.prevent="saveDisguiseSettings">
-      <div class="setting-row">
-        <div class="setting-copy">
-          <div class="text-base font-medium">自动跟随官方最新版本</div>
-          <div class="text-sm text-muted-foreground">开启后，版本号留空的 Claude Code / Codex / OpenCode 定时跟随 npm，Antigravity 跟随官方 GitHub Releases；填写版本号后固定使用该版本</div>
-        </div>
-        <UiSwitch v-model="disguiseAutoUpdate" color="primary" inset hide-details aria-label="自动跟随官方最新版本" />
-      </div>
+      <SettingRow v-model="disguiseAutoUpdate" title="自动跟随官方最新版本" description="开启后，版本号留空的 Claude Code / Codex / OpenCode 定时跟随 npm，Antigravity 跟随官方 GitHub Releases；填写版本号后固定使用该版本" switch-label="自动跟随官方最新版本" />
 
       <template v-for="field in versionFields" :key="field.version">
         <hr class="border-0 border-t border-border my-4" />
@@ -59,7 +45,6 @@
               :label="field.label"
               :placeholder="field.placeholder"
               prepend-inner-icon="mdi-tag"
-              variant="outlined"
               density="comfortable"
               autocomplete="off"
               spellcheck="false"
@@ -123,8 +108,6 @@
           v-model="identityPatternsText"
           label="自定义身份指纹正则（每行一条）"
           placeholder="(?i)^[ \t\r\n]*You are Example Agent, built by Example Corp\."
-          variant="outlined"
-          density="comfortable"
           auto-grow
           rows="4"
           spellcheck="false"
@@ -145,13 +128,13 @@
           OpenCode 上次查询成功：{{ formatSyncTime(disguiseInfo?.sync.opencodeLastSuccessAt) }}
         </div>
       </div>
-      <UiAlert v-if="disguiseStatusError" type="error" variant="tonal" density="compact" class="mt-4">
+      <UiAlert v-if="disguiseStatusError" type="error" class="mt-4">
         {{ disguiseStatusError }}
       </UiAlert>
-      <UiAlert v-if="disguiseInfo?.sync.antigravityPromptError" type="warning" variant="tonal" class="mt-4">
+      <UiAlert v-if="disguiseInfo?.sync.antigravityPromptError" type="warning" class="mt-4">
         {{ disguiseInfo.sync.antigravityPromptError }}
       </UiAlert>
-      <UiAlert v-if="disguiseInfo?.sync.claudeError || disguiseInfo?.sync.codexError || disguiseInfo?.sync.antigravityError || disguiseInfo?.sync.opencodeError" type="warning" variant="tonal" density="compact" class="mt-4">
+      <UiAlert v-if="disguiseInfo?.sync.claudeError || disguiseInfo?.sync.codexError || disguiseInfo?.sync.antigravityError || disguiseInfo?.sync.opencodeError" type="warning" class="mt-4">
         <div v-if="disguiseInfo?.sync.claudeError">Claude Code：{{ disguiseInfo.sync.claudeError }}</div>
         <div v-if="disguiseInfo?.sync.codexError">Codex：{{ disguiseInfo.sync.codexError }}</div>
         <div v-if="disguiseInfo?.sync.antigravityError">Antigravity：{{ disguiseInfo.sync.antigravityError }}</div>
@@ -159,28 +142,19 @@
         查询失败时保留上次成功结果。
       </UiAlert>
 
-      <UiAlert v-if="disguiseNotice" :type="disguiseNotice.type" variant="tonal" density="compact" class="mt-5">
+      <UiAlert v-if="disguiseNotice" :type="disguiseNotice.type" class="mt-5">
         {{ disguiseNotice.message }}
       </UiAlert>
 
-      <div class="settings-actions">
-        <UiButton
-          type="submit"
-          color="primary"
-          prepend-icon="mdi-content-save"
-          :loading="saving"
-          :disabled="!disguiseDirty"
-        >
-          保存伪装设置
-        </UiButton>
-      </div>
+      <SettingsSaveAction type="submit" :loading="saving" :disabled="!disguiseDirty">保存伪装设置</SettingsSaveAction>
     </UiForm>
   </section>
 </template>
 
 <script setup lang="ts">
+import SettingsSaveAction from '@/features/settings/components/SettingsSaveAction.vue'
+import SettingRow from '@/features/settings/components/SettingRow.vue'
 import UiButton from '@/shared/ui/button/Button.vue'
-import UiSwitch from '@/shared/ui/check/Switch.vue'
 import UiAlert from '@/shared/ui/feedback/Alert.vue'
 import UiInput from '@/shared/ui/field/Input.vue'
 import UiTextarea from '@/shared/ui/field/Textarea.vue'

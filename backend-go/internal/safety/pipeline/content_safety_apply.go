@@ -180,87 +180,48 @@ func (p *segmentSafetyPass) blockSensitiveWords(segment *SafetySegment) error {
 	return nil
 }
 
-// 各检测器读取同一份原文，mask 模式先收集区间，避免提前替换破坏其他规则的语境。
+// 各检测器读取同一份原文，统一经过放行、不可变片段检查、区间收集和审计。
 func (p *segmentSafetyPass) applyCredentialMatches(segment *SafetySegment) error {
-	credentialSource := segment.Text
-	credentialMatches := p.snapshot.credentialMatches(segment.Field, segment.Text)
-	credentialMatches = filterAllowlistedCredentialMatches(credentialMatches, credentialSource, p.snapshot.settings.Allowlist)
-	if len(credentialMatches) == 0 {
-		return nil
-	}
-
-	mode := p.snapshot.settings.SensitiveData.Mode
-	if mode == config.ContentSafetyModeBlock || mode == config.ContentSafetyModeMask && (!segment.Mutable || segment.Signed) {
-		first := credentialMatches[0]
-		return &ContentSafetyError{
-			BlockType: sensitive.BlockTypeCredential,
-			RuleName:  first.Rule,
-			Snippet: safetyHitSnippet("block", *segment, credentialSource, safetyHit{
-				rule:   first.Rule,
-				start:  first.Start,
-				end:    first.End,
-				reveal: "[凭据已隐藏:" + first.Rule + "]",
-			}),
-		}
-	}
-	if mode == config.ContentSafetyModeMask {
-		p.matches = append(p.matches, credentialRedactionMatches(credentialMatches)...)
-	}
-	return recordSafetyMatches(p.ctx, p.metadata, p.recorder, sensitive.BlockTypeCredential, mode, *segment, credentialSource, credentialHits(credentialMatches))
+	return p.applyDetection(segment, sensitive.BlockTypeCredential, p.snapshot.credentialMatches(segment.Field, segment.Text))
 }
 
-// applyInfoMatches 返回该片段是否属于参与个人信息检测的来源。
 func (p *segmentSafetyPass) applyInfoMatches(segment *SafetySegment) (bool, error) {
-	infoChecked := segment.Source == safetySourceUser || segment.Source == safetySourceSystem || segment.Source == safetySourceAssistant ||
-		segment.Source == safetySourceToolResult || segment.Source == safetySourceToolArgument
-	if !infoChecked {
+	switch segment.Source {
+	case safetySourceUser, safetySourceSystem, safetySourceAssistant, safetySourceToolResult, safetySourceToolArgument:
+		return true, p.applyDetection(segment, sensitive.BlockTypeSensitiveInfo, p.snapshot.infoMatches(segment.Field, segment.Text))
+	default:
 		return false, nil
 	}
-
-	infoSource := segment.Text
-	infoMatches := p.snapshot.infoMatches(segment.Field, segment.Text)
-	infoMatches = filterAllowlistedInfoMatches(infoMatches, infoSource, p.snapshot.settings.Allowlist)
-	if len(infoMatches) == 0 {
-		return true, nil
-	}
-
-	mode := p.snapshot.settings.SensitiveData.Mode
-	if mode == config.ContentSafetyModeBlock || mode == config.ContentSafetyModeMask && (!segment.Mutable || segment.Signed) {
-		first := infoMatches[0]
-		return true, &ContentSafetyError{
-			BlockType: sensitive.BlockTypeSensitiveInfo,
-			RuleName:  first.Rule,
-			Snippet: safetyHitSnippet("block", *segment, infoSource, safetyHit{
-				rule:   first.Rule,
-				start:  first.Start,
-				end:    first.End,
-				reveal: first.Original,
-			}),
-		}
-	}
-	if mode == config.ContentSafetyModeMask {
-		p.matches = append(p.matches, infoRedactionMatches(infoMatches)...)
-	}
-	return true, recordSafetyMatches(p.ctx, p.metadata, p.recorder, sensitive.BlockTypeSensitiveInfo, mode, *segment, infoSource, infoHits(infoMatches))
 }
 
-// applyCustomMatches 在原文上检测自定义规则，放行过滤后与内置规则统一合并。
 func (p *segmentSafetyPass) applyCustomMatches(segment *SafetySegment) error {
 	if !reversibleRedactionEnabled(p.snapshot.settings) || p.snapshot.custom == nil || !p.snapshot.custom.Enabled() {
 		return nil
 	}
-	customSource := segment.Text
-	customMatches := p.snapshot.customMatches(segment.Text)
-	customMatches = filterAllowlistedCustomMatches(customMatches, p.snapshot.settings.Allowlist)
-	if len(customMatches) == 0 {
+	return p.applyDetection(segment, sensitive.BlockTypeCustomRule, p.snapshot.customMatches(segment.Text))
+}
+
+func (p *segmentSafetyPass) applyDetection(segment *SafetySegment, kind string, matches []sensitive.RedactionMatch) error {
+	custom := kind == sensitive.BlockTypeCustomRule
+	matches = filterAllowlistedMatches(matches, segment.Text, p.snapshot.settings.Allowlist, custom)
+	if len(matches) == 0 {
 		return nil
 	}
-	if !segment.Mutable || segment.Signed {
-		return &ContentSafetyError{BlockType: sensitive.BlockTypeCustomRule, RuleName: customMatches[0].Rule}
+	mode := p.snapshot.settings.SensitiveData.Mode
+	if custom {
+		mode = config.ContentSafetyModeMask
 	}
-	p.matches = append(p.matches, customRedactionMatches(customMatches)...)
-	return recordSafetyMatches(p.ctx, p.metadata, p.recorder, sensitive.BlockTypeCustomRule,
-		config.ContentSafetyModeMask, *segment, customSource, customHits(customMatches))
+	if mode == config.ContentSafetyModeBlock || mode == config.ContentSafetyModeMask && (!segment.Mutable || segment.Signed) {
+		safetyErr := &ContentSafetyError{BlockType: kind, RuleName: matches[0].Rule}
+		if !custom {
+			safetyErr.Snippet = safetyHitSnippet("block", *segment, segment.Text, detectionHit(matches[0], kind))
+		}
+		return safetyErr
+	}
+	if mode == config.ContentSafetyModeMask {
+		p.matches = append(p.matches, matches...)
+	}
+	return recordSafetyMatches(p.ctx, p.metadata, p.recorder, kind, mode, *segment, segment.Text, matches)
 }
 
 // maskSegment 统一生成映射；各规则的审计仍使用合并前的原文与偏移。
@@ -286,13 +247,13 @@ func (p *segmentSafetyPass) verifyUnclassifiedRemnants(segment *SafetySegment, i
 		return nil
 	}
 	if matches := p.snapshot.credential.FindAll(segment.Text); len(matches) > 0 {
-		matches = filterAllowlistedCredentialMatches(matches, segment.Text, p.snapshot.settings.Allowlist)
+		matches = filterAllowlistedMatches(matches, segment.Text, p.snapshot.settings.Allowlist, false)
 		if len(matches) > 0 {
 			return fmt.Errorf("凭据脱敏后仍命中规则 %q", matches[0].Rule)
 		}
 	}
 	if matches := p.snapshot.info.FindAll(segment.Text); len(matches) > 0 {
-		matches = filterAllowlistedInfoMatches(matches, segment.Text, p.snapshot.settings.Allowlist)
+		matches = filterAllowlistedMatches(matches, segment.Text, p.snapshot.settings.Allowlist, false)
 		if len(matches) > 0 {
 			return fmt.Errorf("敏感信息脱敏后仍命中规则 %q", matches[0].Rule)
 		}
@@ -352,28 +313,34 @@ func (p *segmentSafetyPass) commitChanges(segments []SafetySegment) error {
 	return nil
 }
 
-func credentialRedactionMatches(matches []sensitive.CredentialMatch) []sensitive.RedactionMatch {
-	result := make([]sensitive.RedactionMatch, 0, len(matches))
-	for _, match := range matches {
-		result = append(result, sensitive.RedactionMatch{
-			Type: credentialPlaceholderType(match.Rule), Rule: match.Rule, Original: match.Original,
-			Start: match.Start, End: match.End,
-		})
-	}
-	return result
+type detectedMatch interface {
+	sensitive.CredentialMatch | sensitive.InfoMatch | sensitive.CustomMatch | sensitive.RedactionMatch
 }
 
-func infoRedactionMatches(matches []sensitive.InfoMatch) []sensitive.RedactionMatch {
-	result := make([]sensitive.RedactionMatch, 0, len(matches))
-	for _, match := range matches {
+// 检测器保留自己的输出契约；策略层与缓存只使用共同的脱敏区间。
+func redactionMatch[T detectedMatch](match T) sensitive.RedactionMatch {
+	switch m := any(match).(type) {
+	case sensitive.CredentialMatch:
+		return sensitive.RedactionMatch{Type: credentialPlaceholderType(m.Rule), Rule: m.Rule, Original: m.Original, Start: m.Start, End: m.End}
+	case sensitive.InfoMatch:
 		kind := map[string]string{
 			config.SensitiveInfoRulePhone: "PHONE", config.SensitiveInfoRuleIDCard: "ID_CARD",
 			config.SensitiveInfoRuleEmail: "EMAIL", config.SensitiveInfoRuleIPAddress: "PRIVATE_IP",
 			config.SensitiveInfoRuleBankCard: "BANK_CARD",
-		}[match.Rule]
-		result = append(result, sensitive.RedactionMatch{
-			Type: kind, Rule: match.Rule, Original: match.Original, Start: match.Start, End: match.End,
-		})
+		}[m.Rule]
+		return sensitive.RedactionMatch{Type: kind, Rule: m.Rule, Original: m.Original, Start: m.Start, End: m.End}
+	case sensitive.CustomMatch:
+		return sensitive.RedactionMatch{Type: m.Type, Rule: m.Rule, Original: m.Original, Start: m.Start, End: m.End}
+	case sensitive.RedactionMatch:
+		return m
+	}
+	panic("unreachable detection match type")
+}
+
+func redactionMatches[T detectedMatch](matches []T) []sensitive.RedactionMatch {
+	result := make([]sensitive.RedactionMatch, 0, len(matches))
+	for _, match := range matches {
+		result = append(result, redactionMatch(match))
 	}
 	return result
 }
@@ -395,33 +362,15 @@ func credentialPlaceholderType(rule string) string {
 	}
 }
 
-// credentialHits 把凭据命中转换为 safetyHit；reveal 只落规则名，明文不落库。
-func credentialHits(matches []sensitive.CredentialMatch) []safetyHit {
-	hits := make([]safetyHit, 0, len(matches))
-	for _, match := range matches {
-		hits = append(hits, safetyHit{
-			rule:   match.Rule,
-			start:  match.Start,
-			end:    match.End,
-			reveal: "[凭据已隐藏:" + match.Rule + "]",
-		})
+func detectionHit(match sensitive.RedactionMatch, kind string) safetyHit {
+	reveal := match.Original
+	switch kind {
+	case sensitive.BlockTypeCredential:
+		reveal = "[凭据已隐藏:" + match.Rule + "]"
+	case sensitive.BlockTypeCustomRule:
+		reveal = "[自定义规则已脱敏:" + match.Rule + "]"
 	}
-	return hits
-}
-
-// infoHits 把敏感信息命中转换为 safetyHit；reveal 显示命中原文（管理员
-// 已确认 PII 明文落库，用于拦截记录页审计定位）。
-func infoHits(matches []sensitive.InfoMatch) []safetyHit {
-	hits := make([]safetyHit, 0, len(matches))
-	for _, match := range matches {
-		hits = append(hits, safetyHit{
-			rule:   match.Rule,
-			start:  match.Start,
-			end:    match.End,
-			reveal: match.Original,
-		})
-	}
-	return hits
+	return safetyHit{rule: match.Rule, start: match.Start, end: match.End, reveal: reveal}
 }
 
 // isWhitelistedSegment 判断片段是否命中白名单：仅 tool_result / tool_argument

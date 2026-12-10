@@ -21,9 +21,7 @@ func newTransactionTestManager(t *testing.T, kind string) *ConfigManager {
 	t.Helper()
 	cfg := Config{Settings: SettingsConfig{Gateway: DefaultGatewaySettings(), ContentSafety: DefaultContentSafetyConfig()}}
 	cs, err := cfg.channelSetFor(kind)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	*cs.loadBalance = "failover"
 	*cs.pools = []ChannelPool{defaultChannelPool(), {ID: "empty", Name: "空分组", ModelMatcher: "empty", Priority: 1}}
 	*cs.upstreams = []UpstreamConfig{
@@ -34,18 +32,14 @@ func newTransactionTestManager(t *testing.T, kind string) *ConfigManager {
 		config: cfg, configFile: filepath.Join(t.TempDir(), "config.json"),
 		failedKeysCache: map[string]*FailedKey{transactionFailureIdentity(): {Timestamp: time.Now(), FailureCount: 1}},
 	}
-	if err := cm.SaveConfig(); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, cm.SaveConfig())
 	return cm
 }
 
 func blockTransactionBackup(t *testing.T, cm *ConfigManager) {
 	t.Helper()
 	// 首次写入没有旧文件，无备份目录；用普通文件占位使下一次提交前备份失败。
-	if err := os.WriteFile(filepath.Join(filepath.Dir(cm.configFile), "backups"), []byte("blocked"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(cm.configFile), "backups"), []byte("blocked"), 0o600))
 }
 
 var allChannelKinds = []string{"messages", "responses", "gemini", "chat", "images", "embeddings", "decisions"}
@@ -173,14 +167,10 @@ func TestSettingsPatchPreservesConcurrentCategories(t *testing.T) {
 	workers.Wait()
 	close(results)
 	for err := range results {
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 	}
 	settings := cm.GetSettings()
-	if settings.Network != network || settings.Gateway.EnableRequestLogs {
-		t.Fatal("并发分类保存丢失了其他分类的修改")
-	}
+	require.False(t, settings.Network != network || settings.Gateway.EnableRequestLogs, "并发分类保存丢失了其他分类的修改")
 }
 
 func TestConfigSaveRejectsExternalEditBeforeWatcher(t *testing.T) {
@@ -189,25 +179,15 @@ func TestConfigSaveRejectsExternalEditBeforeWatcher(t *testing.T) {
 	external := cloneConfig(before)
 	external.Upstream[0].Name = "external"
 	data, err := json.Marshal(external)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(cm.configFile, data, 0600); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(cm.configFile, data, 0600))
 	if err := cm.SaveConfig(); !errors.Is(err, ErrConfigConflict) {
 		t.Fatalf("旧快照必须报告版本冲突，得到 %v", err)
 	}
 	actual, err := os.ReadFile(cm.configFile)
-	if err != nil || !bytes.Equal(actual, data) || !reflect.DeepEqual(before, cm.GetConfig()) {
-		t.Fatal("冲突后修改了磁盘或已发布快照")
-	}
-	if err := cm.reloadFromDisk(); err != nil {
-		t.Fatal(err)
-	}
-	if cm.GetConfig().Upstream[0].Name != "external" {
-		t.Fatal("外部修改未在重载后生效")
-	}
+	require.False(t, err != nil || !bytes.Equal(actual, data) || !reflect.DeepEqual(before, cm.GetConfig()), "冲突后修改了磁盘或已发布快照")
+	require.NoError(t, cm.reloadFromDisk())
+	require.False(t, cm.GetConfig().Upstream[0].Name != "external", "外部修改未在重载后生效")
 }
 
 func TestConfigRejectsNonObjectRoot(t *testing.T) {
@@ -235,9 +215,7 @@ func TestChannelWritesCheckIdentityAndTombstones(t *testing.T) {
 			t.Fatalf("旧身份未被拒绝: %v", err)
 		}
 	}
-	if !reflect.DeepEqual(before, cm.GetConfig()) {
-		t.Fatal("身份冲突改变了配置")
-	}
+	require.True(t, reflect.DeepEqual(before, cm.GetConfig()), "身份冲突改变了配置")
 	if _, err := cm.RemoveChannel("messages", 0, "first"); err != nil {
 		t.Fatal(err)
 	}
@@ -260,9 +238,7 @@ func TestChannelIDsAreUniqueAcrossProtocols(t *testing.T) {
 	candidate := cm.GetConfig()
 	candidate.ChatUpstream = []UpstreamConfig{duplicate}
 	raw, err := json.Marshal(candidate)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	if _, _, err := cm.prepareCandidate(raw); err == nil {
 		t.Fatal("热重载静默改写了重复 ID")
 	}
@@ -270,24 +246,14 @@ func TestChannelIDsAreUniqueAcrossProtocols(t *testing.T) {
 
 func TestKeyEditsPreserveExplicitSuspension(t *testing.T) {
 	cm := newTransactionTestManager(t, "messages")
-	if err := cm.RemoveChannelKey("messages", 1, "k3"); err != nil {
-		t.Fatal(err)
-	}
-	if cm.GetConfig().Upstream[1].Status != ChannelStatusSuspended {
-		t.Fatal("删除最后一个 Key 后没有立即暂停")
-	}
-	if err := cm.AddChannelKey("messages", 1, "new"); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, cm.RemoveChannelKey("messages", 1, "k3"))
+	require.False(t, cm.GetConfig().Upstream[1].Status != ChannelStatusSuspended, "删除最后一个 Key 后没有立即暂停")
+	require.NoError(t, cm.AddChannelKey("messages", 1, "new"))
 	if _, err := cm.UpdateChannel("messages", 1, UpstreamUpdate{UpstreamUpdateIdentity: UpstreamUpdateIdentity{APIKeys: []string{"replacement"}}}); err != nil {
 		t.Fatal(err)
 	}
-	if cm.GetConfig().Upstream[1].Status != ChannelStatusSuspended {
-		t.Fatal("更换 Key 意外恢复了暂停状态")
-	}
-	if err := cm.reloadFromDisk(); err != nil {
-		t.Fatal(err)
-	}
+	require.False(t, cm.GetConfig().Upstream[1].Status != ChannelStatusSuspended, "更换 Key 意外恢复了暂停状态")
+	require.NoError(t, cm.reloadFromDisk())
 }
 
 func TestConfigSnapshotsAreIsolatedFromCallers(t *testing.T) {
@@ -295,21 +261,13 @@ func TestConfigSnapshotsAreIsolatedFromCallers(t *testing.T) {
 		t.Run("channels/"+kind, func(t *testing.T) {
 			cm := newTransactionTestManager(t, kind)
 			list, strategy, err := cm.GetChannelConfig(kind)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if len(list) != 2 || strategy != "failover" {
-				t.Fatalf("读取了错误的渠道集合: list=%+v strategy=%s", list, strategy)
-			}
+			require.NoError(t, err)
+			require.False(t, len(list) != 2 || strategy != "failover", "读取了错误的渠道集合: list=%+v strategy=%s", list, strategy)
 			list[0].Name = "outside"
 			list[0].APIKeys[0] = "outside"
 			again, _, err := cm.GetChannelConfig(kind)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if again[0].Name != "first" || again[0].APIKeys[0] != "k1" {
-				t.Fatalf("返回值修改污染了配置快照: %+v", again[0])
-			}
+			require.NoError(t, err)
+			require.False(t, again[0].Name != "first" || again[0].APIKeys[0] != "k1", "返回值修改污染了配置快照: %+v", again[0])
 		})
 	}
 
@@ -319,12 +277,8 @@ func TestConfigSnapshotsAreIsolatedFromCallers(t *testing.T) {
 		if _, _, err := cm.GetChannelConfig("invalid"); err == nil {
 			t.Fatal("未知协议必须报错，不能退回 Messages")
 		}
-		if err := cm.DuplicateChannel("messeges", 0); err == nil {
-			t.Fatal("未知渠道类型必须报错")
-		}
-		if !reflect.DeepEqual(before, cm.GetConfig()) {
-			t.Fatal("未知类型误写 Messages 配置")
-		}
+		require.Error(t, cm.DuplicateChannel("messeges", 0), "未知渠道类型必须报错")
+		require.True(t, reflect.DeepEqual(before, cm.GetConfig()), "未知类型误写 Messages 配置")
 	})
 
 	t.Run("settings slices", func(t *testing.T) {
@@ -342,9 +296,7 @@ func TestConfigSnapshotsAreIsolatedFromCallers(t *testing.T) {
 		safety := cm.GetContentSafetyConfig()
 		safety.Allowlist.Entries[0] = "changed"
 		safety.CustomRules.Rules[0].Name = "changed"
-		if !reflect.DeepEqual(before, cm.GetConfig()) {
-			t.Fatal("修改读取快照污染运行配置")
-		}
+		require.True(t, reflect.DeepEqual(before, cm.GetConfig()), "修改读取快照污染运行配置")
 	})
 }
 
@@ -412,38 +364,24 @@ func TestChannelTransactionsKeepSnapshotOnSaveFailure(t *testing.T) {
 				if op.prepare != nil {
 					op.prepare(cm, kind)
 					data, err := json.MarshalIndent(cm.config, "", "  ")
-					if err != nil {
-						t.Fatal(err)
-					}
-					if err := os.WriteFile(cm.configFile, data, 0o600); err != nil {
-						t.Fatal(err)
-					}
+					require.NoError(t, err)
+					require.NoError(t, os.WriteFile(cm.configFile, data, 0o600))
 					cm.persistedDigest = configDigest(data)
 				}
 				before := cm.GetConfig()
 				failure := *cm.failedKeysCache[transactionFailureIdentity()]
 				diskBefore, err := os.ReadFile(cm.configFile)
-				if err != nil {
-					t.Fatal(err)
-				}
+				require.NoError(t, err)
 				blockTransactionBackup(t, cm)
 				err = op.mutate(cm, kind)
-				if err == nil || IsCommittedError(err) {
-					t.Fatalf("备份失败应返回未提交错误: %v", err)
-				}
-				if !strings.Contains(err.Error(), "备份当前配置失败") {
-					t.Fatalf("写操作没有到达备份阶段: %v", err)
-				}
-				if !reflect.DeepEqual(before, cm.GetConfig()) {
-					t.Fatal("提交前失败污染当前配置")
-				}
+				require.False(t, err == nil || IsCommittedError(err), "备份失败应返回未提交错误: %v", err)
+				require.True(t, strings.Contains(err.Error(), "备份当前配置失败"), "写操作没有到达备份阶段: %v", err)
+				require.True(t, reflect.DeepEqual(before, cm.GetConfig()), "提交前失败污染当前配置")
 				if got := cm.failedKeysCache[transactionFailureIdentity()]; got == nil || *got != failure {
 					t.Fatal("提交前失败提前清理失败密钥")
 				}
 				diskAfter, err := os.ReadFile(cm.configFile)
-				if err != nil || !bytes.Equal(diskBefore, diskAfter) {
-					t.Fatalf("提交前失败改变磁盘配置: %v", err)
-				}
+				require.False(t, err != nil || !bytes.Equal(diskBefore, diskAfter), "提交前失败改变磁盘配置: %v", err)
 			})
 		}
 	}
@@ -479,9 +417,7 @@ func TestSettingsTransactionsKeepSnapshotOnSaveFailure(t *testing.T) {
 			if err := op.mutate(cm); err == nil || IsCommittedError(err) {
 				t.Fatalf("应返回未提交错误: %v", err)
 			}
-			if !reflect.DeepEqual(before, cm.GetConfig()) {
-				t.Fatal("设置保存失败污染当前配置")
-			}
+			require.True(t, reflect.DeepEqual(before, cm.GetConfig()), "设置保存失败污染当前配置")
 		})
 	}
 }
@@ -493,24 +429,14 @@ func TestInvalidPoolReloadKeepsPublishedSnapshot(t *testing.T) {
 		t.Run(kind, func(t *testing.T) {
 			candidate := cm.GetConfig()
 			set, err := candidate.channelSetFor(kind)
-			if err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, err)
 			// 普通分组不能占用兜底分组的 * 规则。
 			*set.pools = append(*set.pools, ChannelPool{ID: "broken", Name: "broken", ModelMatcher: "*"})
 			data, err := json.Marshal(candidate)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(cm.configFile, data, 0o600); err != nil {
-				t.Fatal(err)
-			}
-			if err := cm.reloadFromDisk(); err == nil {
-				t.Fatal("无效分组必须阻止候选发布")
-			}
-			if !reflect.DeepEqual(before, cm.GetConfig()) {
-				t.Fatal("分组校验失败污染当前配置")
-			}
+			require.NoError(t, err)
+			require.NoError(t, os.WriteFile(cm.configFile, data, 0o600))
+			require.Error(t, cm.reloadFromDisk(), "无效分组必须阻止候选发布")
+			require.True(t, reflect.DeepEqual(before, cm.GetConfig()), "分组校验失败污染当前配置")
 		})
 	}
 }
@@ -527,9 +453,7 @@ func TestVisionMigrationSkipsDeletedTombstones(t *testing.T) {
 		]
 	}`)
 	var candidate Config
-	if err := json.Unmarshal(rawOld, &candidate); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, json.Unmarshal(rawOld, &candidate))
 	for _, set := range candidate.channelSets() {
 		*set.loadBalance = "failover"
 		*set.pools = []ChannelPool{defaultChannelPool()}
@@ -539,32 +463,18 @@ func TestVisionMigrationSkipsDeletedTombstones(t *testing.T) {
 	}
 
 	needSave, err := applyConfigDefaultsTo(&candidate, rawOld)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !needSave {
-		t.Fatal("在线渠道缺少图片能力字段时应迁移")
-	}
-	if !candidate.ResponsesUpstream[0].VisionCapable {
-		t.Fatal("在线渠道应默认启用图片理解")
-	}
-	if candidate.ResponsesUpstream[1].VisionCapable {
-		t.Fatal("删除占位不应写入图片能力")
-	}
+	require.NoError(t, err)
+	require.True(t, needSave, "在线渠道缺少图片能力字段时应迁移")
+	require.True(t, candidate.ResponsesUpstream[0].VisionCapable, "在线渠道应默认启用图片理解")
+	require.False(t, candidate.ResponsesUpstream[1].VisionCapable, "删除占位不应写入图片能力")
 
 	// 第二次加载：墓碑仍缺字段（只落盘 4 字段），但迁移必须已经稳定，不能再次要求保存。
 	saved, err := json.Marshal(candidate)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	again := cloneConfig(candidate)
 	needSave, err = applyConfigDefaultsTo(&again, saved)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if needSave {
-		t.Fatal("第二次加载不应再次触发迁移写入")
-	}
+	require.NoError(t, err)
+	require.False(t, needSave, "第二次加载不应再次触发迁移写入")
 }
 
 func TestVisionDefaults_PreserveExplicitSettingsAndSkipDeletedChannels(t *testing.T) {
@@ -612,9 +522,7 @@ func TestPromotionConsumptionDoesNotRequireDiskWrite(t *testing.T) {
 	cm.config.Upstream[0].PromotionCount = 3
 	blockTransactionBackup(t, cm)
 	cm.ConsumePromotionCount(0, "messages")
-	if cm.GetConfig().Upstream[0].PromotionCount != 2 {
-		t.Fatal("促销次数应在内存中消费，不依赖配置备份")
-	}
+	require.False(t, cm.GetConfig().Upstream[0].PromotionCount != 2, "促销次数应在内存中消费，不依赖配置备份")
 }
 
 // 删除渠道先落盘墓碑再清理失败密钥；墓碑只保留身份字段，索引稳定。
@@ -623,35 +531,21 @@ func TestChannelRemovalCommitsTombstoneBeforeCleanup(t *testing.T) {
 		t.Run(kind, func(t *testing.T) {
 			cm := newTransactionTestManager(t, kind)
 			removed, err := cm.RemoveChannel(kind, 0)
-			if err != nil || removed == nil || removed.ID != "first" {
-				t.Fatalf("删除失败: %v", err)
-			}
-			if cm.failedKeysCache[transactionFailureIdentity()] != nil {
-				t.Fatal("提交成功未清理失败密钥")
-			}
+			require.False(t, err != nil || removed == nil || removed.ID != "first", "删除失败: %v", err)
+			require.False(t, cm.failedKeysCache[transactionFailureIdentity()] != nil, "提交成功未清理失败密钥")
 			raw, err := os.ReadFile(cm.configFile)
-			if err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, err)
 			var persisted Config
-			if err := json.Unmarshal(raw, &persisted); err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, json.Unmarshal(raw, &persisted))
 			cs, err := persisted.channelSetFor(kind)
-			if err != nil || (*cs.upstreams)[0].Status != ChannelStatusDeleted {
-				t.Fatalf("删除结果未落盘: %v", err)
-			}
+			require.False(t, err != nil || (*cs.upstreams)[0].Status != ChannelStatusDeleted, "删除结果未落盘: %v", err)
 			if kind != "messages" {
 				return
 			}
 			var doc map[string]json.RawMessage
-			if err := json.Unmarshal(raw, &doc); err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, json.Unmarshal(raw, &doc))
 			var upstreams []map[string]json.RawMessage
-			if err := json.Unmarshal(doc["upstream"], &upstreams); err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, json.Unmarshal(doc["upstream"], &upstreams))
 			var tombstone map[string]json.RawMessage
 			for _, entry := range upstreams {
 				var status string
@@ -660,12 +554,8 @@ func TestChannelRemovalCommitsTombstoneBeforeCleanup(t *testing.T) {
 					break
 				}
 			}
-			if tombstone == nil {
-				t.Fatal("删除占位未落盘")
-			}
-			if len(tombstone) != 4 {
-				t.Fatalf("墓碑字段应为 id/name/priority/status，实际 %d 个: %v", len(tombstone), tombstone)
-			}
+			require.False(t, tombstone == nil, "删除占位未落盘")
+			require.False(t, len(tombstone) != 4, "墓碑字段应为 id/name/priority/status，实际 %d 个: %v", len(tombstone), tombstone)
 			for _, key := range []string{"id", "name", "priority", "status"} {
 				if _, ok := tombstone[key]; !ok {
 					t.Fatalf("墓碑缺少字段 %s", key)
@@ -680,15 +570,9 @@ func TestMigrationSaveFailureKeepsPublishedSnapshot(t *testing.T) {
 	before := cm.GetConfig()
 	blockTransactionBackup(t, cm)
 	// 旧格式必须补全默认设置并回写；失败时不应提前发布迁移候选。
-	if err := os.WriteFile(cm.configFile, []byte(`{"upstream":[]}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := cm.reloadFromDisk(); err == nil {
-		t.Fatal("迁移回写应失败")
-	}
-	if !reflect.DeepEqual(before, cm.GetConfig()) {
-		t.Fatal("迁移回写失败提前发布候选")
-	}
+	require.NoError(t, os.WriteFile(cm.configFile, []byte(`{"upstream":[]}`), 0o600))
+	require.Error(t, cm.reloadFromDisk(), "迁移回写应失败")
+	require.True(t, reflect.DeepEqual(before, cm.GetConfig()), "迁移回写失败提前发布候选")
 }
 
 func transactionFailureIdentity() string {
@@ -702,22 +586,16 @@ func TestKeyFailuresUseActualUpstreamIdentity(t *testing.T) {
 	first := cm.GetConfig().Upstream[0]
 	cm.MarkKeyAsFailed(&first, "k1", "test")
 	key, err := cm.GetNextAPIKey(&first, nil, "test")
-	if err != nil || key != "k2" {
-		t.Fatalf("失败身份未被避开: key=%s err=%v", key, err)
-	}
+	require.False(t, err != nil || key != "k2", "失败身份未被避开: key=%s err=%v", key, err)
 	other := first
 	other.BaseURL = "https://other.example.com"
 	key, err = cm.GetNextAPIKey(&other, nil, "test")
-	if err != nil || key != "k1" {
-		t.Fatalf("另一地址被错误隔离: key=%s err=%v", key, err)
-	}
+	require.False(t, err != nil || key != "k1", "另一地址被错误隔离: key=%s err=%v", key, err)
 	other = first
 	other.ServiceType = "gemini"
 	other.upstreamProtocol = "gemini"
 	key, err = cm.GetNextAPIKey(&other, nil, "test")
-	if err != nil || key != "k1" {
-		t.Fatalf("另一协议被错误隔离: key=%s err=%v", key, err)
-	}
+	require.False(t, err != nil || key != "k1", "另一协议被错误隔离: key=%s err=%v", key, err)
 	other.APIKeys = []string{"k1"}
 	if _, err = cm.GetNextAPIKey(&other, map[string]bool{"k1": true}, "test"); err == nil {
 		t.Fatal("单 Key 必须遵守请求内排除")

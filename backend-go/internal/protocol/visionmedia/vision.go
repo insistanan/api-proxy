@@ -62,27 +62,6 @@ func (f *ImageFingerprinter) FromValue(payload any) []string {
 	return extractImageFingerprintsFromValue(payload, f)
 }
 
-// DetectImageContent 检测请求体中是否包含图片内容。
-func DetectImageContent(body []byte) bool {
-	if len(body) == 0 {
-		return false
-	}
-
-	var payload map[string]interface{}
-	if err := json.Unmarshal(body, &payload); err != nil {
-		return false
-	}
-
-	if messages, ok := payload["messages"]; ok && ValueHasVisionContent(messages) {
-		return true
-	}
-	if input, ok := payload["input"]; ok && ValueHasVisionContent(input) {
-		return true
-	}
-
-	return false
-}
-
 // ExtractImageFingerprints 提取请求中图片的不可逆指纹。
 // 内嵌图片按解码后的原始字节计算 SHA-256；远程图片不会下载，
 // 仅记录 URL 的 SHA-256，避免代理因会话记录额外访问外部地址。

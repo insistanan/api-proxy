@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
 	"insistanan/api-proxy/internal/protocol/types"
@@ -15,24 +16,16 @@ func TestConvertResponsesPassthroughRequest_ModelMappingPreservesBody(t *testing
 	want := []byte("{\n  \"input\" : [{\"text\":\"\\u003ctag\\u003e\"}],\n  \"model\" : \"gpt-sol\",\n  \"number\": 1.0\n}")
 
 	got, err := convertResponsesPassthroughRequest("gpt-sol", body, nil)
-	if err != nil {
-		t.Fatalf("模型映射失败: %v", err)
-	}
-	if !bytes.Equal(got, want) {
-		t.Fatalf("模型映射改动了 model 之外的请求字节\nwant: %s\n got: %s", want, got)
-	}
+	require.NoError(t, err, "模型映射失败: %v", err)
+	require.True(t, bytes.Equal(got, want), "模型映射改动了 model 之外的请求字节\nwant: %s\n got: %s", want, got)
 }
 
 func TestConvertResponsesPassthroughRequest_NoChangeReturnsOriginalBody(t *testing.T) {
 	body := []byte(`{ "model" : "gpt-sol", "input" : "keep formatting" }`)
 
 	got, err := convertResponsesPassthroughRequest("gpt-sol", body, nil)
-	if err != nil {
-		t.Fatalf("Responses 透传失败: %v", err)
-	}
-	if !bytes.Equal(got, body) {
-		t.Fatalf("未修改请求不应被重新序列化\nwant: %s\n got: %s", body, got)
-	}
+	require.NoError(t, err, "Responses 透传失败: %v", err)
+	require.True(t, bytes.Equal(got, body), "未修改请求不应被重新序列化\nwant: %s\n got: %s", body, got)
 }
 
 func TestExtractUsageMetrics_ClaudeCacheReadDoesNotDoubleSubtract(t *testing.T) {
@@ -45,12 +38,8 @@ func TestExtractUsageMetrics_ClaudeCacheReadDoesNotDoubleSubtract(t *testing.T) 
 		},
 	})
 
-	if usage.InputTokens != 100 {
-		t.Fatalf("expected input_tokens to stay 100, got %d", usage.InputTokens)
-	}
-	if usage.CacheReadInputTokens != 900 {
-		t.Fatalf("expected cache_read_input_tokens=900, got %d", usage.CacheReadInputTokens)
-	}
+	require.False(t, usage.InputTokens != 100, "expected input_tokens to stay 100, got %d", usage.InputTokens)
+	require.False(t, usage.CacheReadInputTokens != 900, "expected cache_read_input_tokens=900, got %d", usage.CacheReadInputTokens)
 }
 
 // Claude 的 output_tokens 已含 thinking，明细字段是 thinking_tokens；
@@ -65,12 +54,8 @@ func TestExtractUsageMetrics_ClaudeThinkingTokensExposedAsReasoning(t *testing.T
 		},
 	})
 
-	if usage.OutputTokens != 50 {
-		t.Fatalf("output_tokens 应保持上游报告的 50，实际 %d", usage.OutputTokens)
-	}
-	if usage.OutputTokensDetails == nil || usage.OutputTokensDetails.ReasoningTokens != 40 {
-		t.Fatalf("thinking_tokens 应映射为 reasoning_tokens=40，实际 %+v", usage.OutputTokensDetails)
-	}
+	require.False(t, usage.OutputTokens != 50, "output_tokens 应保持上游报告的 50，实际 %d", usage.OutputTokens)
+	require.False(t, usage.OutputTokensDetails == nil || usage.OutputTokensDetails.ReasoningTokens != 40, "thinking_tokens 应映射为 reasoning_tokens=40，实际 %+v", usage.OutputTokensDetails)
 }
 
 // Gemini 的 candidatesTokenCount 不含 thoughtsTokenCount（官方等式：
@@ -86,18 +71,10 @@ func TestExtractUsageMetrics_GeminiThoughtsCountedIntoOutput(t *testing.T) {
 		"totalTokenCount":      103,
 	})
 
-	if usage.OutputTokens != 76 {
-		t.Fatalf("output_tokens 应为 45+31=76，实际 %d", usage.OutputTokens)
-	}
-	if usage.OutputTokensDetails == nil || usage.OutputTokensDetails.ReasoningTokens != 31 {
-		t.Fatalf("reasoning_tokens 应单列为 31，实际 %+v", usage.OutputTokensDetails)
-	}
-	if usage.InputTokens != 27 {
-		t.Fatalf("input_tokens 应为 27，实际 %d", usage.InputTokens)
-	}
-	if usage.TotalTokens != 103 {
-		t.Fatalf("total_tokens 应为 27+76=103，实际 %d", usage.TotalTokens)
-	}
+	require.False(t, usage.OutputTokens != 76, "output_tokens 应为 45+31=76，实际 %d", usage.OutputTokens)
+	require.False(t, usage.OutputTokensDetails == nil || usage.OutputTokensDetails.ReasoningTokens != 31, "reasoning_tokens 应单列为 31，实际 %+v", usage.OutputTokensDetails)
+	require.False(t, usage.InputTokens != 27, "input_tokens 应为 27，实际 %d", usage.InputTokens)
+	require.False(t, usage.TotalTokens != 103, "total_tokens 应为 27+76=103，实际 %d", usage.TotalTokens)
 }
 
 // 缓存与推理同时出现：input 侧减缓存、output 侧加推理，两个方向互不干扰。
@@ -109,15 +86,9 @@ func TestExtractUsageMetrics_GeminiCachedAndThoughtsTogether(t *testing.T) {
 		"thoughtsTokenCount":      7,
 	})
 
-	if usage.InputTokens != 100 {
-		t.Fatalf("input_tokens 应为 1000-900=100，实际 %d", usage.InputTokens)
-	}
-	if usage.OutputTokens != 27 {
-		t.Fatalf("output_tokens 应为 20+7=27，实际 %d", usage.OutputTokens)
-	}
-	if usage.CacheReadInputTokens != 900 {
-		t.Fatalf("cache_read_input_tokens 应为 900，实际 %d", usage.CacheReadInputTokens)
-	}
+	require.False(t, usage.InputTokens != 100, "input_tokens 应为 1000-900=100，实际 %d", usage.InputTokens)
+	require.False(t, usage.OutputTokens != 27, "output_tokens 应为 20+7=27，实际 %d", usage.OutputTokens)
+	require.False(t, usage.CacheReadInputTokens != 900, "cache_read_input_tokens 应为 900，实际 %d", usage.CacheReadInputTokens)
 }
 
 func TestOpenAIChatResponseToResponses_WithReasoningAndToolCalls(t *testing.T) {
@@ -146,28 +117,14 @@ func TestOpenAIChatResponseToResponses_WithReasoningAndToolCalls(t *testing.T) {
 	}
 
 	result, err := convertChatResponseFixture(resp, "sess_test")
-	if err != nil {
-		t.Fatalf("转换失败: %v", err)
-	}
+	require.NoError(t, err, "转换失败: %v", err)
 
-	if result.Object != "response" {
-		t.Errorf("object 不匹配")
-	}
-	if result.Status != "completed" {
-		t.Errorf("status 不匹配")
-	}
-	if len(result.Output) != 3 {
-		t.Fatalf("期望 3 个 output item，实际为 %d", len(result.Output))
-	}
-	if result.Output[0].Type != "reasoning" {
-		t.Errorf("第一个 item 应为 reasoning")
-	}
-	if result.Output[1].Type != "message" || result.Output[1].Role != "assistant" {
-		t.Errorf("第二个 item 应为 assistant message")
-	}
-	if result.Output[2].Type != "function_call" || result.Output[2].CallID != "call_lookup" || result.Output[2].Name != "lookup" {
-		t.Errorf("第三个 item 应为 function_call")
-	}
+	assert.False(t, result.Object != "response", "object 不匹配")
+	assert.False(t, result.Status != "completed", "status 不匹配")
+	require.False(t, len(result.Output) != 3, "期望 3 个 output item，实际为 %d", len(result.Output))
+	assert.False(t, result.Output[0].Type != "reasoning", "第一个 item 应为 reasoning")
+	assert.False(t, result.Output[1].Type != "message" || result.Output[1].Role != "assistant", "第二个 item 应为 assistant message")
+	assert.False(t, result.Output[2].Type != "function_call" || result.Output[2].CallID != "call_lookup" || result.Output[2].Name != "lookup", "第三个 item 应为 function_call")
 }
 
 func TestResponsesToChatDispatcher_SystemAndCustomHistory(t *testing.T) {
@@ -241,13 +198,9 @@ func TestResponsesToChatDispatcher_ForwardsPromptCacheKey(t *testing.T) {
 func TestResponsesPassthroughPreservesImageGenerationFields(t *testing.T) {
 	body := []byte(`{"model":"gpt-image-1","stream":true,"tools":[{"type":"image_generation","n":3,"quality":"high","size":"1536x1024","background":"transparent","output_format":"png","output_compression":80,"moderation":"low","partial_images":2,"input_fidelity":"high","input_image_mask":{"image_url":"data:image/png;base64,mask"},"action":"edit"}],"tool_choice":{"type":"image_generation"},"metadata":{"trace":"keep"}}`)
 	got, err := convertResponsesPassthroughRequest("gpt-image-1", body, nil)
-	if err != nil {
-		t.Fatalf("透传生图请求失败: %v", err)
-	}
+	require.NoError(t, err, "透传生图请求失败: %v", err)
 	var payload map[string]interface{}
-	if err := json.Unmarshal(got, &payload); err != nil {
-		t.Fatalf("透传结果不是有效 JSON: %v", err)
-	}
+	require.NoError(t, json.Unmarshal(got, &payload), "透传结果不是有效 JSON")
 	tools, ok := payload["tools"].([]interface{})
 	if !ok || len(tools) != 1 {
 		t.Fatalf("生图工具字段丢失: %#v", payload["tools"])
@@ -261,9 +214,7 @@ func TestResponsesPassthroughPreservesImageGenerationFields(t *testing.T) {
 		"output_format": "png", "output_compression": float64(80), "moderation": "low",
 		"partial_images": float64(2), "input_fidelity": "high", "action": "edit",
 	} {
-		if tool[key] != want {
-			t.Errorf("工具字段 %s 被改写或丢失: got %#v, want %#v", key, tool[key], want)
-		}
+		assert.False(t, tool[key] != want, "工具字段 %s 被改写或丢失: got %#v, want %#v", key, tool[key], want)
 	}
 	if _, ok := tool["input_image_mask"].(map[string]interface{}); !ok {
 		t.Errorf("input_image_mask 被丢失: %#v", tool["input_image_mask"])

@@ -57,21 +57,15 @@ func TestRestoreAttachedSSEEventAcrossChunksAndFlushesIncompletePrefix(t *testin
 	placeholder, err := attached.vault.Mask(original, []sensitive.RedactionMatch{{
 		Type: "PHONE", Rule: "phone", Original: original, Start: 0, End: len(original),
 	}})
-	if err != nil {
-		t.Fatalf("创建占位符失败: %v", err)
-	}
+	require.NoError(t, err, "创建占位符失败: %v", err)
 
 	for split := 0; split <= len(placeholder); split++ {
 		attached.restorers = nil
 		attached.restorePending = nil
 		first, restoreErr := RestoreAttachedSSEEvent(c, sseTextEvent(t, placeholder[:split]))
-		if restoreErr != nil {
-			t.Fatalf("split=%d 处理首段失败: %v", split, restoreErr)
-		}
+		require.NoError(t, restoreErr, "split=%d 处理首段失败: %v", split, restoreErr)
 		second, restoreErr := RestoreAttachedSSEEvent(c, sseTextEvent(t, placeholder[split:]+" ok"))
-		if restoreErr != nil {
-			t.Fatalf("split=%d 处理末段失败: %v", split, restoreErr)
-		}
+		require.NoError(t, restoreErr, "split=%d 处理末段失败: %v", split, restoreErr)
 		if got := sseDeltaText(t, first) + sseDeltaText(t, second); got != original+" ok" {
 			t.Fatalf("split=%d 跨事件还原结果 = %q", split, got)
 		}
@@ -80,38 +74,26 @@ func TestRestoreAttachedSSEEventAcrossChunksAndFlushesIncompletePrefix(t *testin
 	attached.restorers = nil
 	attached.restorePending = nil
 	exact, err := RestoreAttachedSSEEvent(c, sseTextEvent(t, placeholder))
-	if err != nil {
-		t.Fatalf("处理完整占位符事件失败: %v", err)
-	}
+	require.NoError(t, err, "处理完整占位符事件失败: %v", err)
 	if got := sseDeltaText(t, exact); got != "" {
 		t.Fatalf("尚未确认右边界时不应提前还原: %q", got)
 	}
 	terminal, err := RestoreAttachedSSEEvent(c, "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n")
-	if err != nil {
-		t.Fatalf("处理完整占位符后的终止事件失败: %v", err)
-	}
-	if !strings.Contains(terminal, original) || strings.Index(terminal, original) > strings.Index(terminal, "message_stop") {
-		t.Fatalf("完整占位符必须在终止事件前还原: %q", terminal)
-	}
+	require.NoError(t, err, "处理完整占位符后的终止事件失败: %v", err)
+	require.False(t, !strings.Contains(terminal, original) || strings.Index(terminal, original) > strings.Index(terminal, "message_stop"), "完整占位符必须在终止事件前还原: %q", terminal)
 
 	attached.restorers = nil
 	attached.restorePending = nil
 	split := len(placeholder) / 2
 	incomplete := placeholder[:split]
 	event, err := RestoreAttachedSSEEvent(c, sseTextEvent(t, incomplete))
-	if err != nil {
-		t.Fatalf("处理未完成占位符失败: %v", err)
-	}
+	require.NoError(t, err, "处理未完成占位符失败: %v", err)
 	if got := sseDeltaText(t, event); got != "" {
 		t.Fatalf("未完成前缀不应提前输出: %q", got)
 	}
 	terminal, err = RestoreAttachedSSEEvent(c, "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n")
-	if err != nil {
-		t.Fatalf("处理终止事件失败: %v", err)
-	}
-	if !strings.Contains(terminal, incomplete) || strings.Index(terminal, incomplete) > strings.Index(terminal, "message_stop") {
-		t.Fatalf("残片必须在终止事件前释放: %q", terminal)
-	}
+	require.NoError(t, err, "处理终止事件失败: %v", err)
+	require.False(t, !strings.Contains(terminal, incomplete) || strings.Index(terminal, incomplete) > strings.Index(terminal, "message_stop"), "残片必须在终止事件前释放: %q", terminal)
 }
 
 func TestRestoreAttachedSSEEventIsolatesParallelToolCallStreams(t *testing.T) {
@@ -127,21 +109,13 @@ func TestRestoreAttachedSSEEventIsolatesParallelToolCallStreams(t *testing.T) {
 	secondSplit := len(secondPlaceholder) / 2
 
 	firstHead, err := RestoreAttachedSSEEvent(c, sseToolArgumentEvent(t, 0, firstPlaceholder[:firstSplit]))
-	if err != nil {
-		t.Fatalf("处理第一个工具流首段失败: %v", err)
-	}
+	require.NoError(t, err, "处理第一个工具流首段失败: %v", err)
 	secondHead, err := RestoreAttachedSSEEvent(c, sseToolArgumentEvent(t, 1, secondPlaceholder[:secondSplit]))
-	if err != nil {
-		t.Fatalf("处理第二个工具流首段失败: %v", err)
-	}
+	require.NoError(t, err, "处理第二个工具流首段失败: %v", err)
 	firstTail, err := RestoreAttachedSSEEvent(c, sseToolArgumentEvent(t, 0, firstPlaceholder[firstSplit:]+" "))
-	if err != nil {
-		t.Fatalf("处理第一个工具流末段失败: %v", err)
-	}
+	require.NoError(t, err, "处理第一个工具流末段失败: %v", err)
 	secondTail, err := RestoreAttachedSSEEvent(c, sseToolArgumentEvent(t, 1, secondPlaceholder[secondSplit:]+" "))
-	if err != nil {
-		t.Fatalf("处理第二个工具流末段失败: %v", err)
-	}
+	require.NoError(t, err, "处理第二个工具流末段失败: %v", err)
 
 	if got := sseToolArguments(t, firstHead) + sseToolArguments(t, firstTail); got != firstOriginal+" " {
 		t.Fatalf("第一个工具流还原结果 = %q", got)
@@ -156,20 +130,12 @@ func TestRestoreAttachedSSEEventIsolatesParallelToolCallStreams(t *testing.T) {
 			attached.restorers = nil
 			attached.restorePending = nil
 			first, err := RestoreAttachedSSEEvent(c, sseToolArgumentEvent(t, 2, arguments[:split]))
-			if err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, err)
 			second, err := RestoreAttachedSSEEvent(c, sseToolArgumentEvent(t, 2, arguments[split:]))
-			if err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, err)
 			var decoded map[string]string
-			if err := json.Unmarshal([]byte(sseToolArguments(t, first)+sseToolArguments(t, second)), &decoded); err != nil {
-				t.Fatalf("还原后的工具参数必须保持合法 JSON: %v", err)
-			}
-			if decoded["command"] != original {
-				t.Fatalf("工具参数转义改变了执行内容: got=%q want=%q", decoded["command"], original)
-			}
+			require.NoError(t, json.Unmarshal([]byte(sseToolArguments(t, first)+sseToolArguments(t, second)), &decoded), "还原后的工具参数必须保持合法 JSON")
+			require.False(t, decoded["command"] != original, "工具参数转义改变了执行内容: got=%q want=%q", decoded["command"], original)
 		}
 	}
 }
@@ -183,25 +149,17 @@ func TestResetAttachedStreamRestorationKeepsVaultAndDropsAttemptFragments(t *tes
 	split := len(placeholder) / 2
 
 	firstAttempt, err := RestoreAttachedSSEEvent(c, sseTextEvent(t, placeholder[:split]))
-	if err != nil {
-		t.Fatalf("处理首次尝试分片失败: %v", err)
-	}
+	require.NoError(t, err, "处理首次尝试分片失败: %v", err)
 	if got := sseDeltaText(t, firstAttempt); got != "" {
 		t.Fatalf("首次尝试的未完成前缀不应输出: %q", got)
 	}
 	attached.toolDelivery = []string{"data: stale-tool-event\n\n"}
 	attached.toolArgs = map[string]*streamToolArgumentState{"old-tool": {name: "Bash"}}
-	if err := ResetAttachedStreamRestoration(c); err != nil {
-		t.Fatalf("重置流式还原状态失败: %v", err)
-	}
-	if len(attached.toolDelivery) != 0 || len(attached.toolArgs) != 0 {
-		t.Fatal("重试必须清除上一轮未交付的工具事件和审核状态")
-	}
+	require.NoError(t, ResetAttachedStreamRestoration(c), "重置流式还原状态失败")
+	require.False(t, len(attached.toolDelivery) != 0 || len(attached.toolArgs) != 0, "重试必须清除上一轮未交付的工具事件和审核状态")
 
 	retry, err := RestoreAttachedSSEEvent(c, sseTextEvent(t, placeholder+" "))
-	if err != nil {
-		t.Fatalf("处理重试事件失败: %v", err)
-	}
+	require.NoError(t, err, "处理重试事件失败: %v", err)
 	if got := sseDeltaText(t, retry); got != original+" " {
 		t.Fatalf("重试应复用 Vault 且不拼接旧分片: %q", got)
 	}
@@ -215,17 +173,11 @@ func TestRestoreAttachedResponseBodyRestoresJSONAndPlainErrorBodies(t *testing.T
 	placeholder := maskTestValue(t, attached.vault, "SECRET", original)
 
 	jsonBody, err := RestoreAttachedResponseBody(c, []byte(`{"error":{"message":"`+placeholder+`"}}`))
-	if err != nil {
-		t.Fatalf("还原 JSON 错误体失败: %v", err)
-	}
-	if strings.Contains(string(jsonBody), placeholder) || !strings.Contains(string(jsonBody), original) {
-		t.Fatalf("JSON 错误体未精确还原: %s", jsonBody)
-	}
+	require.NoError(t, err, "还原 JSON 错误体失败: %v", err)
+	require.False(t, strings.Contains(string(jsonBody), placeholder) || !strings.Contains(string(jsonBody), original), "JSON 错误体未精确还原: %s", jsonBody)
 
 	plainBody, err := RestoreAttachedResponseBody(c, []byte("upstream error: "+placeholder))
-	if err != nil {
-		t.Fatalf("还原纯文本错误体失败: %v", err)
-	}
+	require.NoError(t, err, "还原纯文本错误体失败: %v", err)
 	if got := string(plainBody); got != "upstream error: "+original {
 		t.Fatalf("纯文本错误体还原结果 = %q", got)
 	}
@@ -233,40 +185,26 @@ func TestRestoreAttachedResponseBodyRestoresJSONAndPlainErrorBodies(t *testing.T
 		placeholder := maskTestValue(t, attached.vault, "SECRET", original)
 		body := []byte(`{"output":[{"type":"function_call","name":"Bash","arguments":"{\"command\":\"` + placeholder + `\"}"}]}`)
 		restored, err := RestoreAttachedResponseBody(c, body)
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		var response struct {
 			Output []struct {
 				Arguments string `json:"arguments"`
 			} `json:"output"`
 		}
-		if err := json.Unmarshal(restored, &response); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, json.Unmarshal(restored, &response))
 		var arguments map[string]string
-		if err := json.Unmarshal([]byte(response.Output[0].Arguments), &arguments); err != nil {
-			t.Fatalf("非流式工具参数还原后必须保持合法 JSON: %v", err)
-		}
-		if arguments["command"] != original {
-			t.Fatalf("非流式工具参数含义被改变: got=%q want=%q", arguments["command"], original)
-		}
+		require.NoError(t, json.Unmarshal([]byte(response.Output[0].Arguments), &arguments), "非流式工具参数还原后必须保持合法 JSON")
+		require.False(t, arguments["command"] != original, "非流式工具参数含义被改变: got=%q want=%q", arguments["command"], original)
 		encodedOriginal, err := json.Marshal(original)
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		for _, payload := range []string{
 			`{"type":"content_block_start","content_block":{"type":"tool_use","input":{"command":"` + placeholder + `"}}}`,
 			`{"candidates":[{"content":{"parts":[{"functionCall":{"name":"Bash","args":{"command":"` + placeholder + `"}}}]}}]}`,
 			`{"type":"response.output_item.done","output_index":0,"item":{"type":"custom_tool_call","name":"shell","input":"` + placeholder + `"}}`,
 		} {
 			event, err := RestoreAttachedSSEEvent(c, "data: "+payload+"\n\n")
-			if err != nil {
-				t.Fatal(err)
-			}
-			if strings.Contains(event, placeholder) || !strings.Contains(event, string(encodedOriginal)) {
-				t.Fatalf("工具完整快照必须立即还原末尾占位符: %s", event)
-			}
+			require.NoError(t, err)
+			require.False(t, strings.Contains(event, placeholder) || !strings.Contains(event, string(encodedOriginal)), "工具完整快照必须立即还原末尾占位符: %s", event)
 		}
 	}
 }
@@ -277,9 +215,7 @@ func sseTextEvent(t *testing.T, text string) string {
 		"type":  "content_block_delta",
 		"delta": map[string]interface{}{"type": "text_delta", "text": text},
 	})
-	if err != nil {
-		t.Fatalf("序列化 SSE 测试事件失败: %v", err)
-	}
+	require.NoError(t, err, "序列化 SSE 测试事件失败: %v", err)
 	return "event: content_block_delta\ndata: " + string(body) + "\n\n"
 }
 
@@ -300,9 +236,7 @@ func sseToolArgumentEvent(t *testing.T, index int, arguments string) string {
 			},
 		},
 	})
-	if err != nil {
-		t.Fatalf("序列化工具参数 SSE 测试事件失败: %v", err)
-	}
+	require.NoError(t, err, "序列化工具参数 SSE 测试事件失败: %v", err)
 	return "data: " + string(body) + "\n\n"
 }
 
@@ -314,9 +248,7 @@ func sseToolArguments(t *testing.T, event string) string {
 			continue
 		}
 		var value map[string]interface{}
-		if err := json.Unmarshal([]byte(payload), &value); err != nil {
-			t.Fatalf("解析工具参数 SSE 测试事件失败: %v", err)
-		}
+		require.NoError(t, json.Unmarshal([]byte(payload), &value), "解析工具参数 SSE 测试事件失败")
 		choices := value["choices"].([]interface{})
 		choice := choices[0].(map[string]interface{})
 		delta := choice["delta"].(map[string]interface{})
@@ -333,9 +265,7 @@ func maskTestValue(t *testing.T, vault *sensitive.Vault, kind, original string) 
 	placeholder, err := vault.Mask(original, []sensitive.RedactionMatch{{
 		Type: kind, Rule: "test", Original: original, Start: 0, End: len(original),
 	}})
-	if err != nil {
-		t.Fatalf("创建测试占位符失败: %v", err)
-	}
+	require.NoError(t, err, "创建测试占位符失败: %v", err)
 	return placeholder
 }
 
@@ -347,9 +277,7 @@ func sseDeltaText(t *testing.T, event string) string {
 			continue
 		}
 		var value map[string]interface{}
-		if err := json.Unmarshal([]byte(payload), &value); err != nil {
-			t.Fatalf("解析 SSE 测试事件失败: %v", err)
-		}
+		require.NoError(t, json.Unmarshal([]byte(payload), &value), "解析 SSE 测试事件失败")
 		delta, _ := value["delta"].(map[string]interface{})
 		text, _ := delta["text"].(string)
 		return text
@@ -393,9 +321,7 @@ func TestRestorationKeepsLogicalChoiceWhenArrayPositionChanges(t *testing.T) {
 			map[string]any{"index": 1, "delta": map[string]any{"content": placeholder[:split]}},
 		},
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	if _, err := RestoreAttachedSSEEvent(c, "data: "+string(first)+"\n\n"); err != nil {
 		t.Fatal(err)
 	}
@@ -403,14 +329,8 @@ func TestRestorationKeepsLogicalChoiceWhenArrayPositionChanges(t *testing.T) {
 	second, err := json.Marshal(map[string]any{
 		"choices": []any{map[string]any{"index": 1, "delta": map[string]any{"content": placeholder[split:] + " "}}},
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	output, err := RestoreAttachedSSEEvent(c, "data: "+string(second)+"\n\n")
-	if err != nil || !strings.Contains(output, "original-value") {
-		t.Fatalf("候选位置变化后应完整还原: %s, %v", output, err)
-	}
-	if len(attached.restorePending) != 0 {
-		t.Fatal("完整还原后不应遗留旧数组位置的暂存状态")
-	}
+	require.False(t, err != nil || !strings.Contains(output, "original-value"), "候选位置变化后应完整还原: %s, %v", output, err)
+	require.False(t, len(attached.restorePending) != 0, "完整还原后不应遗留旧数组位置的暂存状态")
 }

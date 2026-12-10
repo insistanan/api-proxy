@@ -3,17 +3,18 @@ package responses
 import (
 	"encoding/json"
 	"fmt"
-	"insistanan/api-proxy/internal/protocol/codec"
-	"insistanan/api-proxy/internal/protocol/converters"
-	"insistanan/api-proxy/internal/protocol/tokenusage"
-	"insistanan/api-proxy/internal/protocol/visionmedia"
 	"log"
 	"strings"
 
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
+
 	"insistanan/api-proxy/internal/infra/config"
+	"insistanan/api-proxy/internal/protocol/codec"
+	"insistanan/api-proxy/internal/protocol/converters"
+	"insistanan/api-proxy/internal/protocol/tokenusage"
 	"insistanan/api-proxy/internal/protocol/types"
+	"insistanan/api-proxy/internal/protocol/visionmedia"
 )
 
 // prepareResponsesUsageRequestBody 返回用于客户端 usage 修正的请求体。
@@ -87,67 +88,46 @@ func estimateResponsesInputForClient(requestBody []byte) (int, bool) {
 	return estimated, true
 }
 
-// patchResponsesUsage 补全 Responses 响应的 Token 统计
 func patchResponsesUsage(resp *types.ResponsesResponse, requestBody []byte, envCfg *config.EnvConfig) {
-	// 检查是否有 Claude 原生缓存 token（有时才跳过 input_tokens 修补）
-	// 仅检测 Claude 原生字段：cache_creation_input_tokens, cache_read_input_tokens,
-	// cache_creation_5m_input_tokens, cache_creation_1h_input_tokens
-	// 注意：不检测 input_tokens_details.cached_tokens（OpenAI 格式），避免错误跳过
-	hasClaudeCache := resp.Usage.CacheCreationInputTokens > 0 ||
-		resp.Usage.CacheReadInputTokens > 0 ||
-		resp.Usage.CacheCreation5mInputTokens > 0 ||
-		resp.Usage.CacheCreation1hInputTokens > 0
-
-	// 检查是否需要补全
-	needInputPatch := resp.Usage.InputTokens <= 0 && !hasClaudeCache
-	needOutputPatch := resp.Usage.OutputTokens <= 0
-
-	// 如果 usage 完全为空，只对可由请求体代表的完整上下文估算 input；链式/Codex
-	// 请求的 input 由服务端掌握，不能用单轮 body 覆盖。output 仍可按已返回内容估算。
-	if resp.Usage.InputTokens == 0 && resp.Usage.OutputTokens == 0 && resp.Usage.TotalTokens == 0 && !hasClaudeCache {
-		estimatedInput, _ := estimateResponsesInputForClient(requestBody)
-		estimatedOutput := estimateResponsesOutputFromItems(resp.Output)
-		resp.Usage.InputTokens = estimatedInput
-		resp.Usage.OutputTokens = estimatedOutput
-		resp.Usage.TotalTokens = estimatedInput + estimatedOutput
-		if envCfg.Current().EnableResponseLogs {
-			log.Printf("[Responses-Token] 上游无Usage, 本地估算: input=%d, output=%d", estimatedInput, estimatedOutput)
-		}
-		return
-	}
-
-	// 只补全缺失统计，保留上游的有效正值（包括 1 token）。
-	originalInput := resp.Usage.InputTokens
-	originalOutput := resp.Usage.OutputTokens
-	patched := false
-
-	if needInputPatch {
-		if estimatedInput, ok := estimateResponsesInputForClient(requestBody); ok {
-			resp.Usage.InputTokens = estimatedInput
-			patched = true
-		}
-	}
-	if needOutputPatch {
-		resp.Usage.OutputTokens = estimateResponsesOutputFromItems(resp.Output)
-		patched = true
-	}
-
-	// 重新计算 TotalTokens（修补时或 total_tokens 为 0 但 input/output 有效时）
-	if patched || (resp.Usage.TotalTokens == 0 && (resp.Usage.InputTokens > 0 || resp.Usage.OutputTokens > 0)) {
-		resp.Usage.TotalTokens = resp.Usage.InputTokens + resp.Usage.OutputTokens
+	u := &resp.Usage
+	hasCache := u.CacheReadInputTokens > 0 || u.CacheCreationInputTokens > 0 || u.CacheCreation5mInputTokens > 0 || u.CacheCreation1hInputTokens > 0
+	beforeInput, beforeOutput := u.InputTokens, u.OutputTokens
+	empty := beforeInput == 0 && beforeOutput == 0 && u.TotalTokens == 0 && !hasCache
+	patch := completeUsageCounts(requestBody, &u.InputTokens, &u.OutputTokens, u.TotalTokens, hasCache, func() int {
+		return estimateResponsesOutputFromItems(resp.Output)
+	})
+	if patch.total {
+		u.TotalTokens = u.InputTokens + u.OutputTokens
 	}
 
 	if envCfg.Current().EnableResponseLogs {
-		if patched {
+		if empty {
+			log.Printf("[Responses-Token] 上游无Usage, 本地估算: input=%d, output=%d", u.InputTokens, u.OutputTokens)
+			return
+		}
+		if patch.input || patch.output {
 			log.Printf("[Responses-Token] 缺失统计补全: InputTokens=%d->%d, OutputTokens=%d->%d",
-				originalInput, resp.Usage.InputTokens, originalOutput, resp.Usage.OutputTokens)
+				beforeInput, u.InputTokens, beforeOutput, u.OutputTokens)
 		}
 		log.Printf("[Responses-Token] InputTokens=%d, OutputTokens=%d, TotalTokens=%d, CacheCreation=%d, CacheRead=%d, CacheCreation5m=%d, CacheCreation1h=%d, CacheTTL=%s",
-			resp.Usage.InputTokens, resp.Usage.OutputTokens, resp.Usage.TotalTokens,
-			resp.Usage.CacheCreationInputTokens, resp.Usage.CacheReadInputTokens,
-			resp.Usage.CacheCreation5mInputTokens, resp.Usage.CacheCreation1hInputTokens,
-			resp.Usage.CacheTTL)
+			u.InputTokens, u.OutputTokens, u.TotalTokens, u.CacheCreationInputTokens, u.CacheReadInputTokens,
+			u.CacheCreation5mInputTokens, u.CacheCreation1hInputTokens, u.CacheTTL)
 	}
+}
+
+type usageCountPatch struct{ input, output, total bool }
+
+func completeUsageCounts(requestBody []byte, input, output *int, total int, reportedInput bool, estimateOutput func() int) (patch usageCountPatch) {
+	if *input <= 0 && !reportedInput {
+		if estimate, ok := estimateResponsesInputForClient(requestBody); ok {
+			*input, patch.input = estimate, true
+		}
+	}
+	if *output <= 0 {
+		*output, patch.output = estimateOutput(), true
+	}
+	patch.total = patch.input || patch.output || total == 0 && (*input > 0 || *output > 0)
+	return patch
 }
 
 // estimateResponsesOutputFromItems 从 ResponsesItem 的语义字段估算输出 token。
@@ -260,42 +240,24 @@ func responsesEventUsage(data map[string]interface{}, kind string, enableLog boo
 
 // extractResponsesUsageFromMap 从 usage map 中提取数据
 func extractResponsesUsageFromMap(usage map[string]interface{}) responsesStreamUsage {
-	var data responsesStreamUsage
-
-	if v, ok := usage["input_tokens"].(float64); ok {
-		data.InputTokens = int(v)
+	number := func(key string) float64 {
+		n, _ := usage[key].(float64)
+		return n
 	}
-	if v, ok := usage["output_tokens"].(float64); ok {
-		data.OutputTokens = int(v)
-	}
-	if v, ok := usage["total_tokens"].(float64); ok {
-		data.TotalTokens = int(v)
-	}
-	if v, ok := usage["cache_creation_input_tokens"].(float64); ok {
-		data.CacheCreationInputTokens = int(v)
-		if v > 0 {
-			data.HasClaudeCache = true
-		}
-	}
-	hasExplicitCacheRead := false
-	if v, ok := usage["cache_read_input_tokens"].(float64); ok {
-		data.CacheReadInputTokens = int(v)
-		hasExplicitCacheRead = v > 0
-		if v > 0 {
-			data.HasClaudeCache = true
-		}
-	}
-	if v, ok := usage["cache_creation_5m_input_tokens"].(float64); ok {
-		data.CacheCreation5mInputTokens = int(v)
-		if v > 0 {
-			data.HasClaudeCache = true
-		}
-	}
-	if v, ok := usage["cache_creation_1h_input_tokens"].(float64); ok {
-		data.CacheCreation1hInputTokens = int(v)
-		if v > 0 {
-			data.HasClaudeCache = true
-		}
+	creation := number(tokenusage.FieldCacheCreation)
+	read := number(tokenusage.FieldCacheRead)
+	hasExplicitCacheRead := read > 0
+	cache5m := number(tokenusage.FieldCacheCreation5m)
+	cache1h := number(tokenusage.FieldCacheCreation1h)
+	data := responsesStreamUsage{
+		InputTokens:                int(number(tokenusage.FieldInputTokens)),
+		OutputTokens:               int(number(tokenusage.FieldOutputTokens)),
+		TotalTokens:                int(number("total_tokens")),
+		CacheCreationInputTokens:   int(creation),
+		CacheReadInputTokens:       int(read),
+		CacheCreation5mInputTokens: int(cache5m),
+		CacheCreation1hInputTokens: int(cache1h),
+		HasClaudeCache:             creation > 0 || read > 0 || cache5m > 0 || cache1h > 0,
 	}
 
 	// 检查 input_tokens_details.cached_tokens (OpenAI 格式，不设置 HasClaudeCache)
@@ -382,15 +344,9 @@ func responsesUsageHasAccumulatedOpenAICache(usage *types.ResponsesUsage) bool {
 
 // updateResponsesStreamUsage 更新收集的 usage 数据
 func updateResponsesStreamUsage(collected *responsesStreamUsage, usageData responsesStreamUsage) {
-	if usageData.InputTokens > collected.InputTokens {
-		collected.InputTokens = usageData.InputTokens
-	}
-	if usageData.OutputTokens > collected.OutputTokens {
-		collected.OutputTokens = usageData.OutputTokens
-	}
-	if usageData.TotalTokens > collected.TotalTokens {
-		collected.TotalTokens = usageData.TotalTokens
-	}
+	collected.InputTokens = max(collected.InputTokens, usageData.InputTokens)
+	collected.OutputTokens = max(collected.OutputTokens, usageData.OutputTokens)
+	collected.TotalTokens = max(collected.TotalTokens, usageData.TotalTokens)
 	if usageData.CacheCreationInputTokens > 0 {
 		collected.CacheCreationInputTokens = usageData.CacheCreationInputTokens
 	}
@@ -471,68 +427,28 @@ func rewriteResponsesCompletedEvent(event string, mutate func(map[string]interfa
 	return event, false
 }
 
-func injectResponsesUsageToCompletedEvent(event string, requestBody []byte, outputText string, envCfg *config.EnvConfig) (string, int, int) {
-	return injectResponsesUsageToCompletedEventWithTokens(event, requestBody, tokenusage.EstimateTokens(outputText), envCfg)
-}
-
-func injectResponsesUsageToCompletedEventWithTokens(event string, requestBody []byte, outputTokens int, envCfg *config.EnvConfig) (string, int, int) {
-	inputTokens, _ := estimateResponsesInputForClient(requestBody)
-	rewritten, changed := injectUsageIntoMultiLineDataEvent(event, inputTokens, outputTokens, inputTokens+outputTokens)
-	if !changed && envCfg.Current().EnableResponseLogs {
-		log.Printf("[Responses-Stream-Token] 未能向结束事件注入缺失的 usage")
-	}
-	return rewritten, inputTokens, outputTokens
-}
-
-func injectUsageIntoMultiLineDataEvent(event string, inputTokens, outputTokens, totalTokens int) (string, bool) {
-	return rewriteResponsesCompletedEvent(event, func(response map[string]interface{}) bool {
-		response["usage"] = map[string]interface{}{
-			"input_tokens": inputTokens, "output_tokens": outputTokens, "total_tokens": totalTokens,
-		}
-		return true
-	})
-}
-
-func patchResponsesCompletedEventUsage(event string, requestBody []byte, outputText string, collected *responsesStreamUsage, envCfg *config.EnvConfig) string {
-	return patchResponsesCompletedEventUsageWithTokens(event, requestBody, tokenusage.EstimateTokens(outputText), collected, envCfg)
-}
-
-func patchResponsesCompletedEventUsageWithTokens(event string, requestBody []byte, outputTokens int, collected *responsesStreamUsage, envCfg *config.EnvConfig) string {
-	rewritten, _ := rewriteResponsesCompletedEvent(event, func(response map[string]interface{}) bool {
-		usage, ok := response["usage"].(map[string]interface{})
-		return ok && patchCompletedUsage(usage, requestBody, outputTokens, collected, envCfg)
-	})
-	return rewritten
-}
-
 func patchCompletedUsage(usage map[string]interface{}, requestBody []byte, outputTokens int, collected *responsesStreamUsage, envCfg *config.EnvConfig) bool {
 	originalInput, originalOutput := collected.InputTokens, collected.OutputTokens
 	rawInput := usageTokenCount(usage, "input_tokens")
-	patched := false
-	if rawInput <= 0 && collected.InputTokens <= 0 && !collected.HasClaudeCache {
-		if input, ok := estimateResponsesInputForClient(requestBody); ok {
-			usage["input_tokens"] = input
-			rawInput = input
-			collected.InputTokens = input
-			patched = true
-		}
+	patch := completeUsageCounts(requestBody, &collected.InputTokens, &collected.OutputTokens,
+		usageTokenCount(usage, "total_tokens"), rawInput > 0 || collected.HasClaudeCache, func() int { return outputTokens })
+	if patch.input {
+		rawInput = collected.InputTokens
+		usage["input_tokens"] = rawInput
 	}
-	if collected.OutputTokens <= 0 {
+	if patch.output {
 		usage["output_tokens"] = outputTokens
-		collected.OutputTokens = outputTokens
-		patched = true
 	}
-	changed := patched || (usageTokenCount(usage, "total_tokens") == 0 && (collected.InputTokens > 0 || collected.OutputTokens > 0))
-	if changed {
+	if patch.total {
 		collected.TotalTokens = collected.InputTokens + collected.OutputTokens
 		// 下发事件使用上游输入口径；采集值可能已拆分缓存，不能混用。
 		usage["total_tokens"] = rawInput + collected.OutputTokens
 	}
-	if patched && envCfg.Current().EnableResponseLogs && envCfg.ShouldLog("debug") {
+	if (patch.input || patch.output) && envCfg.Current().EnableResponseLogs && envCfg.ShouldLog("debug") {
 		log.Printf("[Responses-Stream-Token] 缺失统计补全: InputTokens=%d->%d, OutputTokens=%d->%d",
 			originalInput, collected.InputTokens, originalOutput, collected.OutputTokens)
 	}
-	return changed
+	return patch.total
 }
 
 // usageTokenCount 同时读取 JSON 解码后的 float64 和本地补全写入的 int，
@@ -546,17 +462,6 @@ func usageTokenCount(usage map[string]interface{}, key string) int {
 	default:
 		return 0
 	}
-}
-
-// stripAccumulatedCacheFromCompletedEvent 仅修改客户端副本，保留原始采集值。
-// 链式请求只剥离 cached_tokens 超过 input_tokens 的自证累积缓存；
-// Claude 原生缓存创建字段表示真实缓存语义，必须保留 cache_read_input_tokens。
-func stripAccumulatedCacheFromCompletedEvent(event string, requestBody []byte) string {
-	rewritten, _ := rewriteResponsesCompletedEvent(event, func(response map[string]interface{}) bool {
-		usage, ok := response["usage"].(map[string]interface{})
-		return ok && stripCompletedCache(usage, hasPreviousResponseID(requestBody))
-	})
-	return rewritten
 }
 
 func stripCompletedCache(usage map[string]interface{}, chained bool) bool {
@@ -607,71 +512,26 @@ func contextDetailsInputTokensFromUsageMap(usage map[string]interface{}) (int, b
 	return int(value), true
 }
 
-// normalizeContextDetailsInputTokensInCompletedEvent 将上游明确的当前上下文
-// 统计同步到客户端 usage。原始 upstreamUsage 在调用此函数前已经单独收集，
-// 因此这里只改变下发给客户端的副本。
-func normalizeContextDetailsInputTokensInCompletedEvent(event string, enableLog bool) string {
-	rewritten, _ := rewriteResponsesCompletedEvent(event, func(response map[string]interface{}) bool {
-		usage, ok := response["usage"].(map[string]interface{})
-		return ok && normalizeCompletedContext(usage, enableLog)
-	})
-	return rewritten
-}
-
-func normalizeCompletedContext(usage map[string]interface{}, enableLog bool) bool {
-	contextInput, ok := contextDetailsInputTokensFromUsageMap(usage)
-	if !ok {
-		return false
+// 服务端给出的当前上下文优先；链式与 Codex 请求的正文无法代表全量上下文。
+// 返回值只用于客户端，计费仍使用调用方预先采集的上游数据。
+func correctedClientInput(rawUsage map[string]interface{}, requestBody []byte, input, cached int, envCfg *config.EnvConfig, logLabel string) (int, bool) {
+	enableLog := envCfg != nil && envCfg.Current().EnableResponseLogs
+	if contextInput, ok := contextDetailsInputTokensFromUsageMap(rawUsage); ok {
+		if enableLog && input != contextInput {
+			log.Printf("[%s] 使用上游 context_details.input_tokens: %d -> %d（仅改下发值）", logLabel, input, contextInput)
+		}
+		return contextInput, true
 	}
-	upstreamInput := usageTokenCount(usage, "input_tokens")
-	usage["input_tokens"] = contextInput
-	usage["total_tokens"] = contextInput + usageTokenCount(usage, "output_tokens")
-	if enableLog && upstreamInput != contextInput {
-		log.Printf("[Responses-Stream-Token] 使用上游 context_details.input_tokens: %d -> %d（仅改下发值）",
-			upstreamInput, contextInput)
-	}
-	return true
-}
-
-// normalizeContextDetailsInputTokensInResponse 是非流式响应对应的客户端副本
-// 修正。resp.Extra 保留了上游原始响应，不能从已归一化的 ResponsesUsage 反推。
-func normalizeContextDetailsInputTokensInResponse(resp *types.ResponsesResponse, clientUsage *types.ResponsesUsage, enableLog bool) {
-	if resp == nil || clientUsage == nil || resp.Extra == nil {
-		return
-	}
-	rawUsage, ok := resp.Extra["usage"].(map[string]interface{})
-	if !ok {
-		return
-	}
-	contextInput, ok := contextDetailsInputTokensFromUsageMap(rawUsage)
-	if !ok {
-		return
-	}
-	if enableLog && clientUsage.InputTokens != contextInput {
-		log.Printf("[Responses-Token] 使用上游 context_details.input_tokens: %d -> %d（仅改下发值）",
-			clientUsage.InputTokens, contextInput)
-	}
-	clientUsage.InputTokens = contextInput
-	clientUsage.TotalTokens = contextInput + clientUsage.OutputTokens
-}
-
-// correctedInputTokens 是 Responses 透传分支的 usage 合理性校正入口。
-// 具体阈值和双向判定统一由 tokenusage.SanityCheckedInputTokens 管理，避免各协议各自维护
-// 一套容易漂移的规则。
-
-// correctedInputTokens 判断上游回报的上下文规模是否错报，返回校正后的 input_tokens。
-// 薄封装：把本地估算交给 tokenusage.SanityCheckedInputTokens（全代理共用的合理性校验，
-// 双向判定 + 语义归一，契约见该函数注释与 utils/usage_sanity_test.go）。
-func correctedInputTokens(requestBody []byte, upstreamInput, upstreamCached int) (int, bool) {
-	if len(requestBody) == 0 {
+	if envCfg == nil || !envCfg.CorrectResponsesInputTokens || len(requestBody) == 0 || hasPreviousResponseID(requestBody) || isCodexResponsesRequest(requestBody) {
 		return 0, false
 	}
-	return tokenusage.SanityCheckedInputTokensForRequest(
-		requestBody,
-		tokenusage.EstimateResponsesRequestTokens(requestBody),
-		upstreamInput,
-		upstreamCached,
+	corrected, changed := tokenusage.SanityCheckedInputTokensForRequest(
+		requestBody, tokenusage.EstimateResponsesRequestTokens(requestBody), input, cached,
 	)
+	if changed && enableLog {
+		log.Printf("[%s] 上游 input_tokens 错报校正: %d -> %d（本地估算，仅改下发值）", logLabel, input, corrected)
+	}
+	return corrected, changed
 }
 
 // upstreamCachedTokensFromUsageMap 汇总 usage 里上游单独回报的缓存 token 总量。
@@ -690,39 +550,6 @@ func upstreamCachedTokensFromUsageMap(usage map[string]interface{}) int {
 		}
 	}
 	return total
-}
-
-// correctUnderreportedInputTokensInCompletedEvent 校正下发给客户端的 response.completed 事件里
-// 被上游错报的 input_tokens，让 Cursor 这类依据回包 usage 做压缩决策的客户端看到真实上下文规模。
-//
-// 注意：携带 previous_response_id 或 Codex client_metadata 的请求不能用本地请求体估算校正。
-// 前者的 requestBody 仅包含单轮增量，后者的 input_tokens 还可能包含服务端注入内容。
-//
-// 只改下发给客户端的 SSE，不动 collectedUsage——计费、熔断、性能画像仍用上游原值。
-func correctUnderreportedInputTokensInCompletedEvent(event string, requestBody []byte, envCfg *config.EnvConfig) string {
-	rewritten, _ := rewriteResponsesCompletedEvent(event, func(response map[string]interface{}) bool {
-		usage, ok := response["usage"].(map[string]interface{})
-		return ok && correctCompletedInput(usage, requestBody, envCfg)
-	})
-	return rewritten
-}
-
-func correctCompletedInput(usage map[string]interface{}, requestBody []byte, envCfg *config.EnvConfig) bool {
-	if envCfg == nil || !envCfg.CorrectResponsesInputTokens || hasPreviousResponseID(requestBody) || isCodexResponsesRequest(requestBody) {
-		return false
-	}
-	upstreamInput := usageTokenCount(usage, "input_tokens")
-	corrected, need := correctedInputTokens(requestBody, upstreamInput, upstreamCachedTokensFromUsageMap(usage))
-	if !need {
-		return false
-	}
-	usage["input_tokens"] = corrected
-	usage["total_tokens"] = corrected + usageTokenCount(usage, "output_tokens")
-	if envCfg.Current().EnableResponseLogs {
-		log.Printf("[Responses-Stream-Token] 上游 input_tokens 错报校正: %d -> %d（本地估算，仅改下发值）",
-			upstreamInput, corrected)
-	}
-	return true
 }
 
 // finalizeResponsesCompletedUsage 按固定顺序修改客户端副本，只编解码一次 JSON。
@@ -748,36 +575,26 @@ func finalizeResponsesCompletedUsage(event string, requestBody []byte, outputTok
 		}
 		if native {
 			changed = stripCompletedCache(usage, hasPreviousResponseID(requestBody)) || changed
-			changed = correctCompletedInput(usage, requestBody, envCfg) || changed
-			changed = normalizeCompletedContext(usage, envCfg.Current().EnableResponseLogs) || changed
+			input, correct := correctedClientInput(usage, requestBody, usageTokenCount(usage, "input_tokens"),
+				upstreamCachedTokensFromUsageMap(usage), envCfg, "Responses-Stream-Token")
+			if correct {
+				usage["input_tokens"], usage["total_tokens"] = input, input+usageTokenCount(usage, "output_tokens")
+				changed = true
+			}
 		}
 		return changed
 	})
 	return rewritten
 }
 
-// correctUnderreportedInputTokensInResponse 非流式版本，语义同
-// correctUnderreportedInputTokensInCompletedEvent。
-//
-// 注意：本函数改的是传入的 clientUsage 副本（调用方先做 `clientUsage := *resp.Usage` 再传入），
-// resp 原件保持上游原值——handler 随后仍要拿原件上报计费与请求日志。
-func correctUnderreportedInputTokensInResponse(resp *types.ResponsesResponse, clientUsage *types.ResponsesUsage, requestBody []byte, envCfg *config.EnvConfig) {
-	if resp == nil || clientUsage == nil || envCfg == nil || !envCfg.CorrectResponsesInputTokens || len(requestBody) == 0 || hasPreviousResponseID(requestBody) || isCodexResponsesRequest(requestBody) {
-		return
+func correctedResponseUsage(resp *types.ResponsesResponse, requestBody []byte, envCfg *config.EnvConfig) types.ResponsesUsage {
+	client := resp.Usage
+	raw, _ := resp.Extra["usage"].(map[string]interface{})
+	cached := client.CacheReadInputTokens + client.CacheCreationInputTokens + client.CacheCreation5mInputTokens + client.CacheCreation1hInputTokens
+	if input, changed := correctedClientInput(raw, requestBody, client.InputTokens, cached, envCfg, "Responses-Token"); changed {
+		client.InputTokens, client.TotalTokens = input, input+client.OutputTokens
 	}
-	// 同流式：把上游单独回报的缓存量计入判定基数，避免误伤 Claude 语义的分开报数。
-	upstreamCached := resp.Usage.CacheReadInputTokens + resp.Usage.CacheCreationInputTokens +
-		resp.Usage.CacheCreation5mInputTokens + resp.Usage.CacheCreation1hInputTokens
-	corrected, need := correctedInputTokens(requestBody, resp.Usage.InputTokens, upstreamCached)
-	if !need {
-		return
-	}
-	if envCfg != nil && envCfg.Current().EnableResponseLogs {
-		log.Printf("[Responses-Token] 上游 input_tokens 错报校正: %d -> %d（本地估算，仅改下发值）",
-			resp.Usage.InputTokens, corrected)
-	}
-	clientUsage.InputTokens = corrected
-	clientUsage.TotalTokens = corrected + clientUsage.OutputTokens
+	return client
 }
 
 // stripAccumulatedCacheFromResponse 从非流式 ResponsesResponse 的 usage 里剥离累积式缓存统计。

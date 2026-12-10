@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/protocol/providers"
@@ -182,12 +183,8 @@ func TestHandleStreamResponse_PrimeThenCommit(t *testing.T) {
 
 		provider := &mockPrimeStreamProvider{}
 		_, err := HandleStreamResponse(c, resp, provider, envCfg, time.Now(), upstream, requestBody, "claude-3-5-sonnet")
-		if err == nil {
-			t.Fatal("expected error for non-event-stream response")
-		}
-		if c.Writer.Written() {
-			t.Fatal("c.Writer.Written() should be false when non-event-stream fails")
-		}
+		require.Error(t, err, "expected error for non-event-stream response")
+		require.False(t, c.Writer.Written(), "c.Writer.Written() should be false when non-event-stream fails")
 	})
 
 	t.Run("empty stream fails without writing headers", func(t *testing.T) {
@@ -209,15 +206,9 @@ func TestHandleStreamResponse_PrimeThenCommit(t *testing.T) {
 		}
 
 		_, err := HandleStreamResponse(c, resp, provider, envCfg, time.Now(), upstream, requestBody, "claude-3-5-sonnet")
-		if err == nil {
-			t.Fatal("expected error for empty stream")
-		}
-		if !strings.Contains(err.Error(), "closed without sending any events") {
-			t.Fatalf("unexpected error message: %v", err)
-		}
-		if c.Writer.Written() {
-			t.Fatal("c.Writer.Written() should be false when empty stream is primed")
-		}
+		require.Error(t, err, "expected error for empty stream")
+		require.True(t, strings.Contains(err.Error(), "closed without sending any events"), "unexpected error message: %v", err)
+		require.False(t, c.Writer.Written(), "c.Writer.Written() should be false when empty stream is primed")
 	})
 
 	t.Run("initial error event fails without writing headers", func(t *testing.T) {
@@ -241,15 +232,9 @@ func TestHandleStreamResponse_PrimeThenCommit(t *testing.T) {
 		}
 
 		_, err := HandleStreamResponse(c, resp, provider, envCfg, time.Now(), upstream, requestBody, "claude-3-5-sonnet")
-		if err == nil {
-			t.Fatal("expected error for initial error event")
-		}
-		if !strings.Contains(err.Error(), "Server Overloaded") {
-			t.Fatalf("error should contain Server Overloaded, got: %v", err)
-		}
-		if c.Writer.Written() {
-			t.Fatal("c.Writer.Written() should be false when error event is primed (allows failover)")
-		}
+		require.Error(t, err, "expected error for initial error event")
+		require.True(t, strings.Contains(err.Error(), "Server Overloaded"), "error should contain Server Overloaded, got: %v", err)
+		require.False(t, c.Writer.Written(), "c.Writer.Written() should be false when error event is primed (allows failover)")
 	})
 
 	t.Run("valid stream primes and commits successfully", func(t *testing.T) {
@@ -278,15 +263,9 @@ func TestHandleStreamResponse_PrimeThenCommit(t *testing.T) {
 		}
 
 		usage, err := HandleStreamResponse(c, resp, provider, envCfg, time.Now(), upstream, requestBody, "claude-3-5-sonnet")
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if !c.Writer.Written() {
-			t.Fatal("c.Writer.Written() should be true after valid stream commits")
-		}
-		if usage == nil {
-			t.Fatal("expected non-nil usage")
-		}
+		require.NoError(t, err, "unexpected error: %v", err)
+		require.True(t, c.Writer.Written(), "c.Writer.Written() should be true after valid stream commits")
+		require.False(t, usage == nil, "expected non-nil usage")
 	})
 }
 
@@ -315,27 +294,21 @@ func TestPatchTokensInEventPreservesCache(t *testing.T) {
 		event := "event: message_delta\ndata: {\"type\":\"message_delta\",\"usage\":{\"input_tokens\":20000,\"output_tokens\":100}}\n\n"
 		patched := PatchTokensInEvent(event, 20000, 100, false)
 		got := extractCacheRead(t, patched)
-		if got != 0 {
-			t.Errorf("expected cache_read_input_tokens=0, got %v", got)
-		}
+		assert.False(t, got != 0, "expected cache_read_input_tokens=0, got %v", got)
 	})
 
 	t.Run("should not overwrite existing cache_read", func(t *testing.T) {
 		event := "event: message_delta\ndata: {\"type\":\"message_delta\",\"usage\":{\"input_tokens\":20000,\"output_tokens\":100,\"cache_read_input_tokens\":50000}}\n\n"
 		patched := PatchTokensInEvent(event, 20000, 100, false)
 		got := extractCacheRead(t, patched)
-		if got != 50000 {
-			t.Errorf("expected cache_read_input_tokens=50000 (unchanged), got %v", got)
-		}
+		assert.False(t, got != 50000, "expected cache_read_input_tokens=50000 (unchanged), got %v", got)
 	})
 
 	t.Run("should not invent cache usage", func(t *testing.T) {
 		event := "event: message_delta\ndata: {\"type\":\"message_delta\",\"usage\":{\"input_tokens\":20000,\"output_tokens\":100}}\n\n"
 		patched := PatchTokensInEvent(event, 20000, 100, false)
 		got := extractCacheRead(t, patched)
-		if got != 0 {
-			t.Errorf("expected cache_read_input_tokens=0, got %v", got)
-		}
+		assert.False(t, got != 0, "expected cache_read_input_tokens=0, got %v", got)
 	})
 
 	t.Run("should not overwrite explicit zero from upstream", func(t *testing.T) {
@@ -343,8 +316,6 @@ func TestPatchTokensInEventPreservesCache(t *testing.T) {
 		event := "event: message_delta\ndata: {\"type\":\"message_delta\",\"usage\":{\"input_tokens\":20000,\"output_tokens\":100,\"cache_read_input_tokens\":0}}\n\n"
 		patched := PatchTokensInEvent(event, 20000, 100, false)
 		got := extractCacheRead(t, patched)
-		if got != 0 {
-			t.Errorf("expected cache_read_input_tokens=0 (explicit zero preserved), got %v", got)
-		}
+		assert.False(t, got != 0, "expected cache_read_input_tokens=0 (explicit zero preserved), got %v", got)
 	})
 }

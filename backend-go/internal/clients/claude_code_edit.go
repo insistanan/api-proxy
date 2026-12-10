@@ -1,7 +1,6 @@
 package clients
 
 import (
-	"encoding/json"
 	"fmt"
 
 	"insistanan/api-proxy/internal/clients/filetxn"
@@ -13,7 +12,7 @@ func saveClaudeCodeConfiguration(req SaveClaudeCodeSettingsRequest) (string, err
 	defer claudeCodeSettingsMu.Unlock()
 
 	path := resolveClaudeCodeSettingsPath()
-	root, raw, _, err := readClaudeCodeSettings(path)
+	root, raw, err := readClaudeCodeSettings(path)
 	if err != nil {
 		return path, fmt.Errorf("读取 Claude Code 配置失败: %w", err)
 	}
@@ -29,9 +28,6 @@ func saveClaudeCodeConfiguration(req SaveClaudeCodeSettingsRequest) (string, err
 	} else {
 		root["env"] = env
 	}
-	data, err := json.MarshalIndent(root, "", "  ")
-	if err != nil {
-		return path, fmt.Errorf("序列化 Claude Code 配置失败: %w", err)
-	}
-	return path, writeClaudeCodeSettings(path, raw, append(data, '\n'))
+	_, err = writeClientJSON(path, "Claude Code", raw, root)
+	return path, err
 }

@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 )
 
 type importZipEntry struct {
@@ -26,16 +28,12 @@ func makeImportZip(t *testing.T, entries []importZipEntry) []byte {
 			header.SetMode(entry.mode)
 		}
 		file, err := writer.CreateHeader(header)
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		if _, err := file.Write([]byte(entry.content)); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := writer.Close(); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, writer.Close())
 	return buffer.Bytes()
 }
 
@@ -106,9 +104,7 @@ func TestParseImportedZip_RejectsAmbiguousOrUnsafePackages(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			_, _, err := ParseImported("demo.zip", makeImportZip(t, test.entries))
-			if err == nil || !strings.Contains(err.Error(), test.wantErr) {
-				t.Fatalf("期望错误 %q，得到 %v", test.wantErr, err)
-			}
+			require.Falsef(t, err == nil || !strings.Contains(err.Error(), test.wantErr), "期望错误 %q，得到 %v", test.wantErr, err)
 		})
 	}
 }
@@ -120,32 +116,24 @@ func TestParseImportedZip_InstallsNestedSkills(t *testing.T) {
 		{name: "demo/subskills/child/scripts/run.py", content: "print('child')"},
 	}
 	files, name, err := ParseImported("demo.zip", makeImportZip(t, entries))
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	locations := []Location{
 		{Key: "project", Path: t.TempDir()},
 		{Key: "agents", Path: t.TempDir()},
 	}
 	staged, err := stageInstallTargets(locations, name, "", files, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	defer func() {
 		for _, item := range staged {
 			item.abort()
 		}
 	}()
-	if err := commitInstalls(staged); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, commitInstalls(staged))
 	for _, location := range locations {
 		for _, entry := range entries {
 			file := filepath.Join(location.Path, filepath.FromSlash(entry.name))
 			content, err := os.ReadFile(file)
-			if err != nil || string(content) != entry.content {
-				t.Fatalf("主 Skill 或子 Skill 未完整安装: %s，err=%v", file, err)
-			}
+			require.False(t, err != nil || string(content) != entry.content, "主 Skill 或子 Skill 未完整安装: %s，err=%v", file, err)
 		}
 		assertNoSkillTempEntries(t, location.Path)
 	}
@@ -166,21 +154,13 @@ func TestParseImportedZip_NestedSkills(t *testing.T) {
 			}
 			modes := make(map[string]fs.FileMode)
 			files, name, err := ParseImported("generate-image.zip", makeImportZip(t, entries), modes)
-			if err != nil {
-				t.Fatalf("包含子 Skill 的 ZIP 应允许安装: %v", err)
-			}
-			if name != "generate-image" || len(files) != len(entries) {
-				t.Fatalf("主 Skill 或文件数错误: name=%q files=%d", name, len(files))
-			}
+			require.NoError(t, err, "包含子 Skill 的 ZIP 应允许安装: %v", err)
+			require.False(t, name != "generate-image" || len(files) != len(entries), "主 Skill 或文件数错误: name=%q files=%d", name, len(files))
 			for _, entry := range entries {
 				relative := entry.name[len(prefix):]
-				if string(files[relative]) != entry.content {
-					t.Fatalf("资源未完整保留: %s", relative)
-				}
+				require.False(t, string(files[relative]) != entry.content, "资源未完整保留: %s", relative)
 			}
-			if modes["subskills/photo-visual-id/scripts/analyze.py"] != 0711 {
-				t.Fatalf("子 Skill 脚本执行权限丢失: %v", modes)
-			}
+			require.False(t, modes["subskills/photo-visual-id/scripts/analyze.py"] != 0711, "子 Skill 脚本执行权限丢失: %v", modes)
 		})
 	}
 }

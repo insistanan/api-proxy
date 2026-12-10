@@ -51,28 +51,18 @@ func (s *Service) redactTurns(turns []Turn) []Turn {
 }
 
 func batchTurns(turns []Turn) ([][]Turn, error) {
-	batches := [][]Turn{}
-	start, tokens := 0, 0
-	for i, turn := range turns {
+	return batchByBudget(turns, 23000, func(turn Turn) (int, error) {
 		// 计入 JSON 转义和模型、调用 ID 等全部字段，另留前情与外层结构预算。
 		encoded, err := json.Marshal(promptTurns([]Turn{turn})[0])
 		if err != nil {
-			return nil, err
+			return 0, err
 		}
 		cost := tokenusage.EstimateTokens(string(encoded)) + 1
 		if cost > 23000 {
-			return nil, fmt.Errorf("第 %d 轮超过分析输入上限，无法在单轮预算内分析", turn.Number)
+			return 0, fmt.Errorf("第 %d 轮超过分析输入上限，无法在单轮预算内分析", turn.Number)
 		}
-		if tokens > 0 && tokens+cost > 23000 {
-			batches = append(batches, turns[start:i])
-			start, tokens = i, 0
-		}
-		tokens += cost
-	}
-	if start < len(turns) {
-		batches = append(batches, turns[start:])
-	}
-	return batches, nil
+		return cost, nil
+	})
 }
 
 type reviewOverview struct {
@@ -91,24 +81,20 @@ func (s *Service) mergeReviews(ctx context.Context, task ReviewTask, contents []
 	}
 	var output TextResult
 	for len(level) > 1 {
-		groups := [][]reviewOverview{}
-		start, cost := 0, 0
-		for i, overview := range level {
+		groups, err := batchByBudget(level, 24000, func(overview reviewOverview) (int, error) {
 			data, err := json.Marshal(overview)
 			if err != nil {
-				return ReviewContent{}, output, err
+				return 0, err
 			}
 			n := tokenusage.EstimateTokens(string(data))
 			if n > 24000 {
-				return ReviewContent{}, output, fmt.Errorf("单批复盘概述超过汇总输入上限")
+				return 0, fmt.Errorf("单批复盘概述超过汇总输入上限")
 			}
-			if cost+n > 24000 {
-				groups = append(groups, level[start:i])
-				start, cost = i, 0
-			}
-			cost += n
+			return n, nil
+		})
+		if err != nil {
+			return ReviewContent{}, output, err
 		}
-		groups = append(groups, level[start:])
 		if len(groups) >= len(level) {
 			return ReviewContent{}, output, fmt.Errorf("复盘概述过长，无法在汇总预算内合并")
 		}
@@ -117,16 +103,9 @@ func (s *Service) mergeReviews(ctx context.Context, task ReviewTask, contents []
 		}
 		next := make([]reviewOverview, 0, len(groups))
 		for _, group := range groups {
-			input, err := json.Marshal(group)
-			if err != nil {
-				return ReviewContent{}, output, err
-			}
-			output, err = s.text(ctx, TextRequest{Model: task.Model, System: system, Input: s.redact(string(input)), APIType: "insights_review", SessionKey: task.SessionKey, ReasoningEffort: "high", TimeoutSecs: 300, MaxTokens: 4096})
-			if err != nil {
-				return ReviewContent{}, output, err
-			}
 			var merged reviewOverview
-			if err := ParseOutput(s.redact(output.Text), &merged); err != nil {
+			output, err = s.callJSON(ctx, TextRequest{Model: task.Model, System: system, APIType: "insights_review", SessionKey: task.SessionKey, ReasoningEffort: "high", TimeoutSecs: 300, MaxTokens: 4096}, group, &merged)
+			if err != nil {
 				return ReviewContent{}, output, err
 			}
 			if err := validateReview(ReviewContent{Overall: merged.Overall, Strengths: merged.Strengths, Items: []ReviewItem{}}, nil); err != nil {
@@ -168,22 +147,16 @@ func (s *Service) executeReview(ctx context.Context, task ReviewTask) error {
 	items := []ReviewItem{}
 	var output TextResult
 	for i, batch := range batches {
-		input, err := json.Marshal(struct {
+		input := struct {
 			ContextNote string       `json:"context_note"`
 			Turns       []promptTurn `json:"turns"`
-		}{note, promptTurns(batch)})
-		if err != nil {
-			return err
-		}
-		output, err = s.text(ctx, TextRequest{Model: task.Model, System: system, Input: s.redact(string(input)), APIType: "insights_review", SessionKey: task.SessionKey, ReasoningEffort: "high", TimeoutSecs: 600, MaxTokens: 8192})
-		if err != nil {
-			return err
-		}
+		}{note, promptTurns(batch)}
 		var parsed struct {
 			ReviewContent
 			ContextNote string `json:"context_note"`
 		}
-		if err := ParseOutput(s.redact(output.Text), &parsed); err != nil {
+		output, err = s.callJSON(ctx, TextRequest{Model: task.Model, System: system, APIType: "insights_review", SessionKey: task.SessionKey, ReasoningEffort: "high", TimeoutSecs: 600, MaxTokens: 8192}, input, &parsed)
+		if err != nil {
 			return err
 		}
 		if err := validateReview(parsed.ReviewContent, batch); err != nil {

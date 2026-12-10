@@ -20,7 +20,7 @@
     </div>
 
     <form class="flex items-start flex-wrap gap-2 mb-4" @submit.prevent="emit('save-name')">
-      <UiInput v-model="detailName" label="对话名称" placeholder="为对话命名" maxlength="120" counter="120" variant="outlined" density="compact" :disabled="savingName" />
+      <UiInput v-model="detailName" label="对话名称" placeholder="为对话命名" maxlength="120" counter="120" density="compact" :disabled="savingName" />
       <UiButton type="submit" color="primary" :loading="savingName" :disabled="!detailName.trim() || detailName.trim() === (conversation?.name || '')">保存名称</UiButton>
       <UiButton variant="tonal" prepend-icon="mdi-history" @click="emit('open-trace')">查看上下文与轨迹</UiButton>
     </form>
@@ -105,11 +105,9 @@
     <UiAlert
       v-if="conversation?.lastError"
       type="error"
-      variant="tonal"
       icon="mdi-alert-circle"
       title="最近一次请求报错"
       class="mb-4 text-xs border-error border"
-      density="compact"
     >
       <div class="flex items-start justify-between mt-1">
         <pre class="error-pre">{{ conversation.lastError }}</pre>

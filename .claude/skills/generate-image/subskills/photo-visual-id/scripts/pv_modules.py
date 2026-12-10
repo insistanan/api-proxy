@@ -14,6 +14,7 @@ from PIL import Image, ImageDraw
 import pv_draw as D
 import pv_lineart
 from pv_draw import Rect, capsule, draw_lines, fit_paragraph, font, text_width, tracked, wrap
+from board_draw import board_footer, draw_chips, module_title, panel
 
 AMBER = (255, 205, 112)
 INK_ON_SAGE = (18, 28, 24, 255)
@@ -23,35 +24,6 @@ PAPER = (237, 234, 227)
 
 
 # ---------------------------------------------------------------- 通用
-
-def panel(b, rect):
-    b.pen.rect((rect.x, rect.y, rect.x1, rect.y1), radius=22, fill=D.PANEL_FILL, outline=D.PANEL_LINE, width=1)
-
-
-def module_title(b, inner, num, title, suffix=""):
-    """编号方块 + 标题 + 延伸到右侧的细线。返回内容区起始 y。"""
-    chip = 38
-    b.pen.rect((inner.x, inner.y, inner.x + chip, inner.y + chip), radius=10,
-               fill=D.SAGE_FILL, outline=D.SAGE_LINE, width=1)
-    b.td.text((inner.x + chip / 2, inner.y + chip / 2 + 0.36 * 21), num,
-              font=font("mono", 21, 600), fill=D.SAGE_TEXT, anchor="ms")
-    tx = inner.x + chip + 16
-    size = 38
-    face = font("sans", size, 600)
-    while size > 28 and face.getlength(title) > inner.w - chip - 40:
-        size -= 2
-        face = font("sans", size, 600)
-    b.td.text((tx, inner.y + chip / 2 + 0.36 * size), title, font=face, fill=D.TEXT, anchor="ls")
-    end = tx + face.getlength(title)
-    if suffix:
-        sface = font("sans", 23, 400)
-        if end + 16 + sface.getlength(suffix) < inner.x1 - 80:
-            b.td.text((end + 16, inner.y + chip / 2 + 0.36 * 23), suffix, font=sface, fill=D.TEXT_3, anchor="ls")
-            end += 16 + sface.getlength(suffix)
-    if end + 24 < inner.x1:
-        b.pen.line([(end + 24, inner.y + chip / 2), (inner.x1, inner.y + chip / 2)], D.PANEL_LINE, 1)
-    return inner.y + chip + 24
-
 
 def _split_by_weight(rect, weights, gap):
     total = sum(weights) or 1
@@ -69,13 +41,7 @@ def draw_header(b, data, info):
     tracked(b.td, x + 26, y, "VISUAL GENE ANALYSIS BOARD  /  V2.0", font("mono", 23, 500), D.SAGE_TEXT, tracking=2.6)
 
     right = D.W - D.M
-    cx = right
-    for text in [c for c in data.get("meta", []) if c][:3]:
-        cx -= font("sans", 23, 500).getlength(text) + 40
-        capsule(b.pen, b.td, cx, y + 18, text, size=23, pad=20,
-                fill=(255, 255, 255, 10), outline=(255, 255, 255, 48), color=D.TEXT_2)
-        cx -= 12
-    meta_w = right - cx
+    meta_w = draw_chips(b, right, y + 18, [c for c in data.get("meta", []) if c][:3], 23)
     facts = ["%d × %d" % (info["w"], info["h"]), info["ratio"], info["format"].upper()]
     if info.get("exif"):
         facts.append(info["exif"])
@@ -94,13 +60,9 @@ def draw_header(b, data, info):
 
 
 def draw_footer(b, info):
-    y = 2044
-    b.pen.line([(D.M, y), (D.W - D.M, y)], D.PANEL_LINE, 1)
-    by = y + 34
-    b.td.text((D.M, by), "原图  " + info["name"], font=font("sans", 21), fill=D.TEXT_3, anchor="ls")
-    b.td.text((D.W / 2, by), "色值为对原图的近似采样 · 机位与镜头为依据画面透视的推测，非实拍参数",
-              font=font("sans", 21), fill=D.TEXT_3, anchor="ms")
-    b.td.text((D.W - D.M, by), "VISUAL ANALYSIS  " + info["date"], font=font("mono", 21), fill=D.TEXT_3, anchor="rs")
+    board_footer(b, D.W, D.M, 2044, "原图  " + info["name"],
+                 "色值为对原图的近似采样 · 机位与镜头为依据画面透视的推测，非实拍参数",
+                 "VISUAL ANALYSIS  " + info["date"])
 
 
 # ---------------------------------------------------------------- 01 原图与视觉标注

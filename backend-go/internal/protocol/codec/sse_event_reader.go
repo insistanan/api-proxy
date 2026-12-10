@@ -33,15 +33,6 @@ func (e SSEEvent) DataLine() (string, error) {
 	return SSEDataLinePrefix + compact.String(), nil
 }
 
-// Normalized 合并 data 字段供交付钩子读取，其余 SSE 字段和注释保留。
-func (e SSEEvent) Normalized() (string, error) {
-	data, err := e.DataLine()
-	if err != nil {
-		return "", err
-	}
-	return e.WithDataLine(data), nil
-}
-
 // WithDataLine 用已校验的规范 data 行重建完整事件。
 func (e SSEEvent) WithDataLine(data string) string {
 	var result strings.Builder
@@ -110,28 +101,95 @@ func (r *SSEEventReader) Err() error {
 // EOF 或读取错误可与最后一个事件同时返回，调用方先判定事件再处理读错误。
 func ReadSSEEvent(ctx context.Context, reader *bufio.Reader) (SSEEvent, error) {
 	var raw strings.Builder
+	err, captureErr := readSSEFrame(ctx, reader, func(fragment []byte, _, _ bool) error {
+		raw.Write(fragment)
+		return nil
+	})
+	if captureErr != nil {
+		return SSEEvent{}, captureErr
+	}
+	if cancelErr := ctx.Err(); cancelErr != nil {
+		return SSEEvent{}, cancelErr
+	}
+	event := SSEEvent{Raw: raw.String()}
+	var data []string
+	for field := range strings.SplitSeq(event.Raw, "\n") {
+		field = strings.TrimSuffix(field, "\r")
+		if payload, ok := ParseSSEDataLine(field); ok {
+			data = append(data, payload)
+		} else if name, ok := strings.CutPrefix(field, "event:"); ok {
+			event.Name = strings.TrimSpace(name)
+		}
+	}
+	event.Data = strings.Join(data, "\n")
+	return event, err
+}
+
+// ReadBoundedSSEData 丢弃不相关的 data 字段，不保留 Raw；图片载荷可能跨多个缓冲区。
+func ReadBoundedSSEData(ctx context.Context, reader *bufio.Reader, maxBytes int64, accept func(string) bool) (SSEEvent, error) {
+	if maxBytes <= 0 {
+		return SSEEvent{}, fmt.Errorf("SSE 事件大小限制必须为正数")
+	}
+	var event SSEEvent
+	var data strings.Builder
+	collect := false
+	err, captureErr := readSSEFrame(ctx, reader, func(fragment []byte, first, last bool) error {
+		if last {
+			fragment = bytes.TrimSuffix(bytes.TrimSuffix(fragment, []byte("\n")), []byte("\r"))
+		}
+		if first {
+			collect = false
+			if name, ok := bytes.CutPrefix(fragment, []byte("event:")); ok {
+				if !last || len(fragment) > 1024 {
+					return fmt.Errorf("SSE 事件名称过长")
+				}
+				event.Name = strings.TrimSpace(string(name))
+			}
+			part, isData := bytes.CutPrefix(fragment, []byte(sseDataPrefix))
+			if !isData || !accept(event.Name) {
+				return nil
+			}
+			collect = true
+			fragment = bytes.TrimPrefix(part, []byte(" "))
+			if data.Len() > 0 {
+				if int64(data.Len()) >= maxBytes {
+					return fmt.Errorf("SSE 事件超过大小限制（%d 字节）", maxBytes)
+				}
+				data.WriteByte('\n')
+			}
+		}
+		if collect {
+			if int64(len(fragment)) > maxBytes-int64(data.Len()) {
+				return fmt.Errorf("SSE 事件超过大小限制（%d 字节）", maxBytes)
+			}
+			data.Write(fragment)
+		}
+		return nil
+	})
+	if captureErr != nil {
+		return SSEEvent{}, captureErr
+	}
+	event.Data = data.String()
+	return event, err
+}
+
+func readSSEFrame(ctx context.Context, reader *bufio.Reader, visit func(fragment []byte, first, last bool) error) (readErr, captureErr error) {
+	first := true
 	for {
 		if err := ctx.Err(); err != nil {
-			return SSEEvent{}, err
+			return err, nil
 		}
-		line, err := reader.ReadString('\n')
+		fragment, err := reader.ReadSlice('\n')
 		if cancelErr := ctx.Err(); cancelErr != nil {
-			return SSEEvent{}, cancelErr
+			return cancelErr, nil
 		}
-		raw.WriteString(line)
-		if err != nil || strings.TrimRight(line, "\r\n") == "" {
-			event := SSEEvent{Raw: raw.String()}
-			var data []string
-			for field := range strings.SplitSeq(event.Raw, "\n") {
-				field = strings.TrimSuffix(field, "\r")
-				if payload, ok := ParseSSEDataLine(field); ok {
-					data = append(data, payload)
-				} else if name, ok := strings.CutPrefix(field, "event:"); ok {
-					event.Name = strings.TrimSpace(name)
-				}
-			}
-			event.Data = strings.Join(data, "\n")
-			return event, err
+		last := err != bufio.ErrBufferFull
+		if visitErr := visit(fragment, first, last); visitErr != nil {
+			return nil, visitErr
 		}
+		if last && (err != nil || first && len(bytes.TrimRight(fragment, "\r\n")) == 0) {
+			return err, nil
+		}
+		first = last
 	}
 }

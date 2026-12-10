@@ -1,40 +1,30 @@
 <template>
   <div class="skills-filter-bar panel-surface grid grid-cols-12 gap-3 mb-3">
-    <div class="min-w-0 col-span-12 md:col-span-6">
-      <UiInput
-        v-model.trim="query"
-        density="compact"
-        variant="outlined"
-        prepend-inner-icon="mdi-magnify"
-        placeholder="搜索中英文名称、描述或来源"
-        hide-details
-        clearable
-      />
-    </div>
-    <div class="min-w-0 col-span-12 md:col-span-3">
-      <UiSelect
-        v-model="agentFilter"
-        :items="agentOptions"
-        item-title="title"
-        item-value="value"
-        label="来源"
-        density="compact"
-        variant="outlined"
-        hide-details
-      />
-    </div>
-    <div class="min-w-0 col-span-12 md:col-span-3">
-      <UiSelect
-        v-model="groupFilter"
-        :items="groupOptions"
-        item-title="title"
-        item-value="value"
-        label="分组"
-        density="compact"
-        variant="outlined"
-        hide-details
-      />
-    </div>
+    <UiInput
+v-model.trim="query"
+      class="min-w-0 col-span-12 md:col-span-6"
+      density="compact"
+      prepend-inner-icon="mdi-magnify"
+      placeholder="搜索中英文名称、描述或来源"
+      hide-details
+      clearable
+    />
+    <UiSelect
+v-model="agentFilter"
+      class="min-w-0 col-span-12 md:col-span-3"
+      :items="agentOptions"
+      item-title="title"
+      item-value="value"
+      label="来源"
+    />
+    <UiSelect
+v-model="groupFilter"
+      class="min-w-0 col-span-12 md:col-span-3"
+      :items="groupOptions"
+      item-title="title"
+      item-value="value"
+      label="分组"
+    />
   </div>
 </template>
 

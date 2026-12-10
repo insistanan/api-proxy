@@ -24,7 +24,7 @@
       <UiButton :disabled="!dirty || !draft.persona.trim() || !routingValid" :loading="busy" @click="save">保存资料</UiButton>
     </template>
   </AppDialog>
-  <ConfirmDialog :model-value="pending !== null" :message="pending?.message ?? ''" :confirm-text="pending?.confirmText" @update:model-value="cancelConfirm" @confirm="acceptConfirm" />
+  <ConfirmDialog v-bind="confirmDialog" />
   <DraftGuard :dirty="!!member && dirty" :busy="busy" />
 </template>
 <script setup lang="ts">
@@ -56,7 +56,7 @@ const routingValid = ref(false)
 let saveRequest: AbortController | undefined
 onBeforeUnmount(() => saveRequest?.abort())
 const { dirty, markSaved } = useDraftSnapshot(() => draft)
-const { pending, askConfirm, acceptConfirm, cancelConfirm } = useConfirm()
+const { askConfirm, dialog: confirmDialog, cancelConfirm } = useConfirm()
 const { showToast } = useToast()
 watch(() => props.member?.key, () => {
   saveRequest?.abort()

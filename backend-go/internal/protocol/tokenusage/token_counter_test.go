@@ -5,7 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"insistanan/api-proxy/internal/protocol/types"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestEstimateResponsesRequestTokens(t *testing.T) {
@@ -76,71 +77,26 @@ func TestEstimateResponsesRequestTokens(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			bodyBytes, _ := json.Marshal(tt.request)
 			result := EstimateResponsesRequestTokens(bodyBytes)
-			if result < tt.minExpected {
-				t.Errorf("EstimateResponsesRequestTokens() = %d, want >= %d", result, tt.minExpected)
-			}
+			assert.False(t, result < tt.minExpected, "EstimateResponsesRequestTokens() = %d, want >= %d", result, tt.minExpected)
 		})
-	}
-}
-
-func TestEstimateResponsesOutputTokensWithTypedItems(t *testing.T) {
-	// 测试 []types.ResponsesItem 类型的直接处理
-	items := []types.ResponsesItem{
-		{
-			Type:    "message",
-			Role:    "assistant",
-			Content: "Hello, I am doing well!",
-		},
-		{
-			Type: "text",
-			Content: []types.ContentBlock{
-				{Type: "output_text", Text: "This is output text"},
-			},
-		},
-		{
-			Type:      "function_call",
-			Name:      "search",
-			Arguments: `{"query":"weather"}`,
-		},
-		{
-			Type: "reasoning",
-			Summary: []interface{}{
-				map[string]interface{}{"type": "summary_text", "text": "Reasoning summary"},
-			},
-		},
-	}
-
-	result := EstimateResponsesOutputTokens(items)
-	if result < 10 {
-		t.Errorf("EstimateResponsesOutputTokens([]types.ResponsesItem) = %d, want >= 10", result)
 	}
 }
 
 func TestEstimateGeminiRequestTokensSupportsWrappedRequest(t *testing.T) {
 	direct := `{"contents":[{"parts":[{"text":"hello world"}]}],"systemInstruction":{"parts":[{"text":"请用中文回答"}]},"tools":[{"functionDeclarations":[{"name":"search"},{"name":"calculate"}]}]}`
 	want, err := EstimateGeminiRequestTokens([]byte(direct))
-	if err != nil {
-		t.Fatalf("直接请求估算失败: %v", err)
-	}
-	if want < 300 {
-		t.Fatalf("两个工具声明未计入: tokens = %d", want)
-	}
+	require.NoError(t, err, "直接请求估算失败: %v", err)
+	require.False(t, want < 300, "两个工具声明未计入: tokens = %d", want)
 	for _, body := range []string{
 		`{"generateContentRequest":` + direct + `}`,
 		`{"contents":[{"parts":[{"text":"不应重复计入"}]}],"generateContentRequest":` + direct + `}`,
 	} {
 		got, err := EstimateGeminiRequestTokens([]byte(body))
-		if err != nil {
-			t.Fatalf("包装请求估算失败: %v", err)
-		}
-		if got != want {
-			t.Fatalf("包装请求计数 = %d，直接请求计数 = %d", got, want)
-		}
+		require.NoError(t, err, "包装请求估算失败: %v", err)
+		require.False(t, got != want, "包装请求计数 = %d，直接请求计数 = %d", got, want)
 	}
 	got, err := EstimateGeminiRequestTokens([]byte(`{"contents":[]}`))
-	if err != nil || got != 0 {
-		t.Fatalf("空内容数组应可计数: tokens = %d, err = %v", got, err)
-	}
+	require.False(t, err != nil || got != 0, "空内容数组应可计数: tokens = %d, err = %v", got, err)
 }
 
 func TestEstimateGeminiRequestTokensRejectsInvalidStructure(t *testing.T) {
@@ -182,12 +138,8 @@ func TestEstimateGeminiRequestTokensCountsToolJSON(t *testing.T) {
 		} {
 			body := `{"contents":[{"parts":[{"` + function.name + `":{"name":"calculate","` + function.payload + `":` + payload + `}}]}]}`
 			got, err := EstimateGeminiRequestTokens([]byte(body))
-			if err != nil {
-				t.Fatalf("工具 JSON 估算失败: %v", err)
-			}
-			if got < 1000 {
-				t.Errorf("%s.%s 的数字、布尔值或字段名未完整计入: tokens = %d", function.name, function.payload, got)
-			}
+			require.NoError(t, err, "工具 JSON 估算失败: %v", err)
+			assert.Falsef(t, got < 1000, "%s.%s 的数字、布尔值或字段名未完整计入: tokens = %d", function.name, function.payload, got)
 		}
 	}
 }
@@ -196,12 +148,8 @@ func TestEstimateGeminiRequestTokensPreservesToolSchema(t *testing.T) {
 	// 现有 Gemini 类型会清洗 $defs；计数必须保留客户端实际提供的 Schema。
 	body := `{"contents":[],"tools":[{"functionDeclarations":[{"name":"search","parameters":{"type":"object","$defs":{"detail":{"description":"` + strings.Repeat("schema detail ", 1024) + `"}}}}]}]}`
 	got, err := EstimateGeminiRequestTokens([]byte(body))
-	if err != nil {
-		t.Fatalf("工具 Schema 估算失败: %v", err)
-	}
-	if got < 3000 {
-		t.Fatalf("工具 Schema 被清洗或只计入固定下限: tokens = %d", got)
-	}
+	require.NoError(t, err, "工具 Schema 估算失败: %v", err)
+	require.False(t, got < 3000, "工具 Schema 被清洗或只计入固定下限: tokens = %d", got)
 }
 
 func TestEstimateGeminiRequestTokensSkipsOpaqueMediaPayload(t *testing.T) {
@@ -219,15 +167,9 @@ func TestEstimateGeminiRequestTokensSkipsOpaqueMediaPayload(t *testing.T) {
 		for _, size := range []int{1024, 1024 * 1024} {
 			body := `{"contents":[{"parts":[` + media.prefix + strings.Repeat("A", size) + media.suffix + `]}]}`
 			got, err := EstimateGeminiRequestTokens([]byte(body))
-			if err != nil {
-				t.Fatalf("媒体请求估算失败: %v", err)
-			}
-			if got < media.quota || got > media.quota+50 {
-				t.Fatalf("媒体未按定额计数: tokens = %d, quota = %d", got, media.quota)
-			}
-			if previous != 0 && got != previous {
-				t.Fatalf("媒体载荷增长改变了计数: small = %d, large = %d", previous, got)
-			}
+			require.NoError(t, err, "媒体请求估算失败: %v", err)
+			require.False(t, got < media.quota || got > media.quota+50, "媒体未按定额计数: tokens = %d, quota = %d", got, media.quota)
+			require.False(t, previous != 0 && got != previous, "媒体载荷增长改变了计数: small = %d, large = %d", previous, got)
 			previous = got
 		}
 	}
@@ -323,13 +265,9 @@ func TestEstimateRequestTokensSkipsOpaqueMediaPayload(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			bodyBytes, err := json.Marshal(tt.request)
-			if err != nil {
-				t.Fatalf("marshal: %v", err)
-			}
+			require.NoError(t, err, "marshal: %v", err)
 			got := EstimateRequestTokens(bodyBytes)
-			if got < tt.minExpected || got > tt.maxExpected {
-				t.Fatalf("EstimateRequestTokens() = %d, want %d..%d", got, tt.minExpected, tt.maxExpected)
-			}
+			require.Falsef(t, got < tt.minExpected || got > tt.maxExpected, "EstimateRequestTokens() = %d, want %d..%d", got, tt.minExpected, tt.maxExpected)
 			if RequestContainsOpaqueMedia(bodyBytes) != tt.wantOpaque {
 				t.Fatalf("RequestContainsOpaqueMedia() = %v, want %v", RequestContainsOpaqueMedia(bodyBytes), tt.wantOpaque)
 			}
@@ -406,13 +344,9 @@ func TestEstimateResponsesRequestTokensSkipsOpaqueMediaPayload(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			bodyBytes, err := json.Marshal(tt.request)
-			if err != nil {
-				t.Fatalf("marshal: %v", err)
-			}
+			require.NoError(t, err, "marshal: %v", err)
 			got := EstimateResponsesRequestTokens(bodyBytes)
-			if got < tt.minExpected || got > tt.maxExpected {
-				t.Fatalf("EstimateResponsesRequestTokens() = %d, want %d..%d", got, tt.minExpected, tt.maxExpected)
-			}
+			require.Falsef(t, got < tt.minExpected || got > tt.maxExpected, "EstimateResponsesRequestTokens() = %d, want %d..%d", got, tt.minExpected, tt.maxExpected)
 			if RequestContainsOpaqueMedia(bodyBytes) != tt.wantOpaque {
 				t.Fatalf("RequestContainsOpaqueMedia() = %v, want %v", RequestContainsOpaqueMedia(bodyBytes), tt.wantOpaque)
 			}

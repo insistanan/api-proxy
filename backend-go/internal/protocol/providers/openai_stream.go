@@ -13,90 +13,46 @@ import (
 	"insistanan/api-proxy/internal/protocol/types"
 )
 
-// HandleStreamResponseCtx 处理流式响应（支持客户端断连中止）。
-// 协议转换逻辑在 chat_stream.go 的 chatToClaudeStreamState；本函数只负责
-// streamPump 脚手架（事件/错误双通道、断连中止、SSE scanner）与状态机驱动。
 func (p *OpenAIProvider) HandleStreamResponseCtx(ctx context.Context, body io.ReadCloser) (<-chan string, <-chan error, error) {
-	pump := newStreamPump(ctx)
-	eventChan, errChan := pump.eventChan, pump.errChan
-
-	go func() {
-		defer close(eventChan)
-		defer close(errChan)
-		defer codec.BindStreamBody(ctx, body)()
-
-		send := pump.send
-		fail := pump.fail
-
+	return startStream(ctx, body, func(pump *streamPump, scanner *codec.SSEEventReader) {
 		state := newChatToClaudeStreamState()
 		state.hideReasoning = p.hideReasoning
 		state.parseEmbeddedReasoning = p.parseEmbeddedReasoning
 		state.reasoningScope = p.reasoningScope
-		scanner := pump.newScanner(body)
-
-		for scanner.Scan() {
-			line, err := scanner.DataLine()
-			if err != nil {
-				fail(err)
-				return
-			}
+		if !pump.read(scanner, func(_ codec.SSEEvent, line string) streamStep {
 			events := state.ProcessLine(line)
-			// 先登记总量再发事件，消费端处理 message_delta 时已能读到同一轮的值。
 			p.store(state.streamUsage.InputTotalTokens)
-			for _, event := range events {
-				if !send(event) {
-					return
-				}
+			if !pump.sendAll(events) {
+				return streamDone
 			}
-			// [DONE] 已完成收尾，立即关闭上游；不能等 EOF 再发一次终止事件。
 			if state.messageStopEmitted {
 				p.rememberStreamReasoning(state)
-				return
+				return streamDone
 			}
 			if state.Failed() || state.doneSeen {
-				break
+				return streamFinish
 			}
-		}
-		if state.Failed() {
-			// 上游错误事件：经 errChan 交给消费端统一写 error 事件并补协议终止序列，
-			// 生产端不再伪造 message_stop。
-			fail(state.streamError)
+			return streamNext
+		}) {
 			return
 		}
-		if !pump.finishRead(state.Completed(), scanner.Err()) {
+		if state.Failed() {
+			pump.fail(state.streamError)
 			return
 		}
-		for _, event := range state.Finish() {
-			if !send(event) {
-				return
-			}
+		if !pump.finishRead(state.Completed(), scanner.Err()) || !pump.sendAll(state.Finish()) {
+			return
 		}
 		if state.Failed() {
-			fail(state.streamError)
+			pump.fail(state.streamError)
 		} else {
 			p.rememberStreamReasoning(state)
 		}
-	}()
-
-	return eventChan, errChan, nil
+	})
 }
 
-// ToolCallAccumulator 缓存 Chat 上游工具调用，定稿后统一校验并交付。
-type ToolCallAccumulator struct {
-	ID         string
-	Name       string
-	Arguments  string
-	BlockIndex int
-}
-
-func buildOpenAIMessageDeltaEvent(stopReason string, usage types.Usage, hasUsage bool) string {
-	// Cache fields are emitted for both the admin stream collector and the Anthropic client.
-	// The client adds cache_read/cache_creation back when sizing the context window. That
-	// addition is only correct because
-	// normalizeOpenAIUsage has already reduced input_tokens to the uncached remainder --
-	// the two must stay in lockstep: re-introducing total-style input_tokens here would
-	// restore the double-count. Which client is on the other end is not knowable here, so do
-	// not re-introduce a vendor name in this comment.
+// Chat 与 Responses 进入这里前已将输入用量扣成未缓存余量。
+func claudeDeltaWithOpenAIUsage(stopReason string, usage types.Usage, hasUsage bool) string {
 	usageMap := map[string]interface{}{
 		"output_tokens": usage.OutputTokens,
 	}
@@ -123,11 +79,7 @@ func buildOpenAIMessageDeltaEvent(stopReason string, usage types.Usage, hasUsage
 			usageMap["cache_ttl"] = usage.CacheTTL
 		}
 	}
-	return sse.Event{Name: "message_delta", Payload: sse.ClaudeMessageDelta{
-		Type:  "message_delta",
-		Delta: sse.ClaudeStopDelta{StopReason: stopReason},
-		Usage: usageMap,
-	}}.Encode()
+	return sse.ClaudeFinish(stopReason, usageMap)
 }
 
 func shouldFlushOpenAITextDelta(buffer string, latest string) bool {
@@ -158,28 +110,14 @@ func processToolUsePart(id, name string, input interface{}, index int) []string 
 	if err != nil {
 		panic(fmt.Sprintf("tool_use input 序列化失败: %v", err))
 	}
-	return []string{
-		sse.Event{Name: "content_block_start", Payload: sse.ClaudeContentBlockStart{
-			Type: "content_block_start", Index: index,
-			ContentBlock: sse.ClaudeToolUseBlock{Type: "tool_use", ID: id, Name: name, Input: map[string]interface{}{}},
-		}}.Encode(),
-		sse.Event{Name: "content_block_delta", Payload: sse.ClaudeContentBlockDelta{
-			Type: "content_block_delta", Index: index,
-			Delta: sse.ClaudeInputJSONDelta{Type: "input_json_delta", PartialJSON: string(inputJSON)},
-		}}.Encode(),
-		sse.Event{Name: "content_block_stop", Payload: sse.ClaudeContentBlockStop{
-			Type: "content_block_stop", Index: index,
-		}}.Encode(),
-	}
+	return claudeToolEvents(index, id, name, string(inputJSON))
 }
-
-// 辅助函数
 
 func (p *OpenAIProvider) rememberStreamReasoning(state *chatToClaudeStreamState) {
 	if state.reasoningDeltaBuffer.Len() == 0 {
 		return
 	}
 	p.cacheLease.Store(func() {
-		storeReasoningForAssistantMessage(types.OpenAIMessage{Role: "assistant", Content: state.assistantTextBuffer.String(), ToolCalls: snapshotChatAssistantToolCalls(state.assistantToolCalls)}, state.reasoningDeltaBuffer.String(), p.reasoningScope)
+		storeReasoningForAssistantMessage(types.OpenAIMessage{Role: "assistant", Content: state.assistantTextBuffer.String(), ToolCalls: state.assistantToolCalls}, state.reasoningDeltaBuffer.String(), p.reasoningScope)
 	})
 }

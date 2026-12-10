@@ -27,17 +27,7 @@ export interface ThinkingProbe {
   expected: string
 }
 export type ProbeChallenge = VisionProbe | ToolsProbe | ThinkingProbe
-export interface ProbeVerdict {
-  status: 'passed' | 'failed' | 'unverified'
-  detail: string
-}
 export type { TestTelemetry } from '@/types/model-test'
-export interface ProbeEvidence {
-  text: string
-  thinking: string
-  reasoningTokens: number | null
-  calls: Array<{ name: string; arguments: string }>
-}
 
 function randomNumber(min: number, range: number) {
   const value = new Uint32Array(1)
@@ -163,35 +153,4 @@ export function applyProbeRequest(api: ApiTab, body: Record<string, unknown>, pr
     if (api === 'responses') body.reasoning = { effort: 'high', summary: 'auto' }
     if (api === 'gemini') body.generationConfig = { thinkingConfig: { includeThoughts: true } }
   }
-}
-
-function matchesTool(probe: ToolsProbe, call: ProbeEvidence['calls'][number]) {
-  if (call.name !== probe.tool.name) return false
-  let args: unknown
-  try {
-    args = JSON.parse(call.arguments)
-  } catch {
-    return false
-  }
-  if (!args || typeof args !== 'object' || Array.isArray(args)) return false
-  const values = args as Record<string, unknown>
-  const expected = Object.entries(probe.expected)
-  return Object.keys(values).length === expected.length && expected.every(([key, value]) => values[key] === value)
-}
-
-export function evaluateProbe(probe: ProbeChallenge, evidence: ProbeEvidence): ProbeVerdict {
-  if (probe.kind === 'tools') {
-    if (!evidence.calls.length) return { status: 'failed', detail: '没有收到结构化工具调用；文本中提到工具不算通过。' }
-    const valid = evidence.calls.length === 1 && evidence.calls.every(call => matchesTool(probe, call))
-    return valid
-      ? { status: 'passed', detail: '工具名与随机参数均正确，结构化调用可用。' }
-      : { status: 'failed', detail: '工具名、调用数量或 JSON 参数不符合要求。' }
-  }
-  if (evidence.calls.length) return { status: 'failed', detail: '模型返回了工具调用，未按要求作答。' }
-  if (evidence.text.trim() !== probe.expected) return { status: 'failed', detail: `答案未匹配；预期 ${probe.expected}。` }
-  if (probe.kind === 'vision') return { status: 'passed', detail: '正确比较了本次随机生成的圆点数量。' }
-  if (evidence.thinking.trim() || (evidence.reasoningTokens ?? 0) > 0) {
-    return { status: 'passed', detail: '计算正确，并收到思考内容或上游报告的思考 token 用量。' }
-  }
-  return { status: 'unverified', detail: '计算正确，但未收到思考内容或思考用量，暂无法验证思考能力。' }
 }

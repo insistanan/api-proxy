@@ -27,8 +27,6 @@ type responseOutputEntry struct {
 func NewResponsesOutputCollector() *ResponsesOutputCollector {
 	return &ResponsesOutputCollector{aliases: make(map[string]*responseOutputEntry)}
 }
-func (c *ResponsesOutputCollector) Err() error      { return c.err }
-func (c *ResponsesOutputCollector) Completed() bool { return c.terminal }
 func (c *ResponsesOutputCollector) Consume(data map[string]interface{}) error {
 	if c.err != nil {
 		return c.err

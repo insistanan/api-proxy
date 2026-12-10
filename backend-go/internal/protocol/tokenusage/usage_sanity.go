@@ -78,28 +78,6 @@ type AnthropicUsageCorrection struct {
 	ClearCache  bool
 }
 
-// SanityCheckedAnthropicUsage 校验完整的 Anthropic 输入 usage 元组。
-// 正常情况下保留上游缓存字段，只重建 uncached input_tokens；只有缓存量本身已经
-// 与请求规模数量级冲突时，才清除客户端副本中的缓存字段，并用估算总量作为 input。
-func SanityCheckedAnthropicUsage(
-	estimatedTotal int,
-	upstreamInput int,
-	cacheRead int,
-	cacheCreation int,
-	cacheCreation5m int,
-	cacheCreation1h int,
-) (AnthropicUsageCorrection, bool) {
-	return SanityCheckedAnthropicUsageForRequest(
-		nil,
-		estimatedTotal,
-		upstreamInput,
-		cacheRead,
-		cacheCreation,
-		cacheCreation5m,
-		cacheCreation1h,
-	)
-}
-
 // SanityCheckedAnthropicUsageForRequest 与 SanityCheckedAnthropicUsage 相同，
 // 但请求含不透明媒体时禁止用本地估算覆盖上游 usage。
 func SanityCheckedAnthropicUsageForRequest(

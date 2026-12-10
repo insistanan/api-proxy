@@ -11,6 +11,8 @@ import (
 
 	"insistanan/api-proxy/internal/infra/upstreamcontrol"
 	"insistanan/api-proxy/internal/storage/atomicfile"
+
+	"github.com/stretchr/testify/require"
 )
 
 // waitForConfig 等待配置文件达到期望状态（重载是异步防抖的）。
@@ -31,32 +33,20 @@ func TestConfigBackupsKeepEachSnapshot(t *testing.T) {
 	dir := t.TempDir()
 	manager := &ConfigManager{configFile: filepath.Join(dir, "config.json")}
 	for _, content := range []string{`{"name":"first"}`, `{"name":"second"}`} {
-		if err := os.WriteFile(manager.configFile, []byte(content), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if err := manager.backupConfig(); err != nil {
-			t.Fatalf("备份失败: %v", err)
-		}
+		require.NoError(t, os.WriteFile(manager.configFile, []byte(content), 0o600))
+		require.NoError(t, manager.backupConfig(), "备份失败")
 	}
 	backupDir := filepath.Join(dir, "backups")
 	entries, err := os.ReadDir(backupDir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(entries) != 2 {
-		t.Fatalf("连续备份不能覆盖前一份: %d", len(entries))
-	}
+	require.NoError(t, err)
+	require.False(t, len(entries) != 2, "连续备份不能覆盖前一份: %d", len(entries))
 	contents := make(map[string]bool)
 	for _, entry := range entries {
 		data, err := os.ReadFile(filepath.Join(backupDir, entry.Name()))
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		contents[string(data)] = true
 	}
-	if !contents[`{"name":"first"}`] || !contents[`{"name":"second"}`] {
-		t.Fatal("两次备份都应保留各自的完整配置")
-	}
+	require.False(t, !contents[`{"name":"first"}`] || !contents[`{"name":"second"}`], "两次备份都应保留各自的完整配置")
 }
 
 // 清理仅操作配置备份，不能把用户文件或子目录计入删除范围。
@@ -64,22 +54,14 @@ func TestBackupCleanupKeepsUnrelatedEntries(t *testing.T) {
 	dir := t.TempDir()
 	for index := 0; index < maxBackups+2; index++ {
 		name := "config-2026-11-" + strconv.Itoa(10+index) + ".json"
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(`{}`), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(`{}`), 0o600))
 	}
 	unrelated := filepath.Join(dir, "aaa-user-notes.txt")
-	if err := os.WriteFile(unrelated, []byte("keep"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, os.WriteFile(unrelated, []byte("keep"), 0o600))
 	nested := filepath.Join(dir, "config-other.json")
-	if err := os.Mkdir(nested, 0o700); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, os.Mkdir(nested, 0o700))
 	manager := &ConfigManager{}
-	if err := manager.cleanupOldBackups(dir); err != nil {
-		t.Fatalf("清理备份失败: %v", err)
-	}
+	require.NoError(t, manager.cleanupOldBackups(dir), "清理备份失败")
 	for _, path := range []string{unrelated, nested, filepath.Join(dir, "config-2026-11-12.json")} {
 		if _, err := os.Stat(path); err != nil {
 			t.Fatalf("非备份内容及保留范围内的备份不能删除: %s: %v", path, err)
@@ -90,9 +72,7 @@ func TestBackupCleanupKeepsUnrelatedEntries(t *testing.T) {
 			t.Fatalf("应删除最旧的两个备份: %s: %v", name, err)
 		}
 	}
-	if err := manager.cleanupOldBackups(filepath.Join(dir, "missing")); err == nil {
-		t.Fatal("备份目录读取失败必须显式返回错误")
-	}
+	require.Error(t, manager.cleanupOldBackups(filepath.Join(dir, "missing")), "备份目录读取失败必须显式返回错误")
 }
 
 // 连续原子替换后，watcher 仍应持续工作并加载有效版本。
@@ -101,9 +81,7 @@ func TestWatcherSurvivesAtomicReplacements(t *testing.T) {
 	configFile := filepath.Join(dir, "config.json")
 
 	cm, err := NewConfigManager(configFile)
-	if err != nil {
-		t.Fatalf("创建配置管理器失败: %v", err)
-	}
+	require.NoError(t, err, "创建配置管理器失败: %v", err)
 	t.Cleanup(func() { _ = cm.Close() })
 
 	if _, err := cm.AddChannel("messages", UpstreamConfig{UpstreamIdentity: UpstreamIdentity{Name: "ch-0", BaseURL: "https://a.example.com", APIKeys: []string{"k0"}}}); err != nil {
@@ -117,12 +95,8 @@ func TestWatcherSurvivesAtomicReplacements(t *testing.T) {
 		cfg.Upstream = append(cfg.Upstream, UpstreamConfig{UpstreamIdentity: UpstreamIdentity{ID: name, Name: name, BaseURL: "https://b.example.com", APIKeys: []string{"k1"}}, UpstreamScheduling: UpstreamScheduling{Status: ChannelStatusActive, MaxConcurrency: upstreamcontrol.DefaultConcurrency}})
 		data, _ := json.MarshalIndent(cfg, "", "  ")
 		tmp := filepath.Join(dir, ".external-write.tmp")
-		if err := os.WriteFile(tmp, data, 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Rename(tmp, configFile); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, os.WriteFile(tmp, data, 0o600))
+		require.NoError(t, os.Rename(tmp, configFile))
 	}
 
 	externalWrite("ch-1")
@@ -144,9 +118,7 @@ func TestWatcherSurvivesBriefDeleteAndRecreate(t *testing.T) {
 	configFile := filepath.Join(dir, "config.json")
 
 	cm, err := NewConfigManager(configFile)
-	if err != nil {
-		t.Fatalf("创建配置管理器失败: %v", err)
-	}
+	require.NoError(t, err, "创建配置管理器失败: %v", err)
 	t.Cleanup(func() { _ = cm.Close() })
 
 	if _, err := cm.AddChannel("messages", UpstreamConfig{UpstreamIdentity: UpstreamIdentity{Name: "ch-0", BaseURL: "https://a.example.com", APIKeys: []string{"k0"}}}); err != nil {
@@ -154,9 +126,7 @@ func TestWatcherSurvivesBriefDeleteAndRecreate(t *testing.T) {
 	}
 
 	// 删除文件：当前快照必须保留（不得触发创建默认配置覆盖用户数据）。
-	if err := os.Remove(configFile); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, os.Remove(configFile))
 	time.Sleep(300 * time.Millisecond)
 	if got := cm.GetConfig(); len(got.Upstream) != 1 {
 		t.Fatalf("文件缺失期间快照被破坏: %+v", got.Upstream)
@@ -166,9 +136,7 @@ func TestWatcherSurvivesBriefDeleteAndRecreate(t *testing.T) {
 	cfg := cm.GetConfig()
 	cfg.Upstream = append(cfg.Upstream, UpstreamConfig{UpstreamIdentity: UpstreamIdentity{ID: "ch-restored", Name: "ch-restored", BaseURL: "https://r.example.com", APIKeys: []string{"k1"}}, UpstreamScheduling: UpstreamScheduling{Status: ChannelStatusActive, MaxConcurrency: upstreamcontrol.DefaultConcurrency}})
 	data, _ := json.MarshalIndent(cfg, "", "  ")
-	if err := os.WriteFile(configFile, data, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, os.WriteFile(configFile, data, 0o600))
 	waitForConfig(t, cm, func(c Config) bool { return len(c.Upstream) == 2 }, "删建恢复后重载")
 }
 
@@ -178,9 +146,7 @@ func TestInvalidJSONKeepsLastValidSnapshot(t *testing.T) {
 	configFile := filepath.Join(dir, "config.json")
 
 	cm, err := NewConfigManager(configFile)
-	if err != nil {
-		t.Fatalf("创建配置管理器失败: %v", err)
-	}
+	require.NoError(t, err, "创建配置管理器失败: %v", err)
 	t.Cleanup(func() { _ = cm.Close() })
 
 	if _, err := cm.AddChannel("messages", UpstreamConfig{UpstreamIdentity: UpstreamIdentity{Name: "ch-0", BaseURL: "https://a.example.com", APIKeys: []string{"k0"}}}); err != nil {
@@ -188,9 +154,7 @@ func TestInvalidJSONKeepsLastValidSnapshot(t *testing.T) {
 	}
 
 	// 外部写入无效 JSON（截断的配置）。
-	if err := os.WriteFile(configFile, []byte(`{"upstream": [ {"name": "bro`), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, os.WriteFile(configFile, []byte(`{"upstream": [ {"name": "bro`), 0o600))
 	time.Sleep(300 * time.Millisecond)
 
 	if got := cm.GetConfig(); len(got.Upstream) != 1 || got.Upstream[0].Name != "ch-0" {
@@ -198,19 +162,13 @@ func TestInvalidJSONKeepsLastValidSnapshot(t *testing.T) {
 	}
 	// 不自动生成默认文件覆盖（文件保持无效内容，等待用户修复）。
 	raw, err := os.ReadFile(configFile)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(raw) == "" || string(raw) == "null" {
-		t.Fatal("无效内容被默认配置覆盖")
-	}
+	require.NoError(t, err)
+	require.False(t, string(raw) == "" || string(raw) == "null", "无效内容被默认配置覆盖")
 
 	// 恢复有效内容后重载正常。
 	cfg := cm.GetConfig()
 	data, _ := json.MarshalIndent(cfg, "", "  ")
-	if err := os.WriteFile(configFile, data, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, os.WriteFile(configFile, data, 0o600))
 	waitForConfig(t, cm, func(c Config) bool { return len(c.Upstream) == 1 }, "恢复有效文件后重载")
 }
 
@@ -220,9 +178,7 @@ func TestSelfCommitDoesNotTriggerReloadLoop(t *testing.T) {
 	configFile := filepath.Join(dir, "config.json")
 
 	cm, err := NewConfigManager(configFile)
-	if err != nil {
-		t.Fatalf("创建配置管理器失败: %v", err)
-	}
+	require.NoError(t, err, "创建配置管理器失败: %v", err)
 	t.Cleanup(func() { _ = cm.Close() })
 
 	if _, err := cm.AddChannel("messages", UpstreamConfig{UpstreamIdentity: UpstreamIdentity{Name: "ch-0", BaseURL: "https://a.example.com", APIKeys: []string{"k0"}}}); err != nil {
@@ -230,31 +186,21 @@ func TestSelfCommitDoesNotTriggerReloadLoop(t *testing.T) {
 	}
 
 	first, err := os.ReadFile(configFile)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 
 	// 等待远超防抖窗口 + 重载窗口：若存在"保存→重载→再保存"循环，
 	// 磁盘内容会持续被改写（备份目录也会持续膨胀）。
 	time.Sleep(600 * time.Millisecond)
 
 	second, err := os.ReadFile(configFile)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(first) != string(second) {
-		t.Fatal("自身提交后磁盘内容被再次改写（存在循环保存）")
-	}
+	require.NoError(t, err)
+	require.False(t, string(first) != string(second), "自身提交后磁盘内容被再次改写（存在循环保存）")
 
 	// 备份数量有界（maxBackups=10）。
 	backupDir := filepath.Join(dir, "backups")
 	entries, err := os.ReadDir(backupDir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(entries) > maxBackups {
-		t.Fatalf("备份数量超界: %d", len(entries))
-	}
+	require.NoError(t, err)
+	require.False(t, len(entries) > maxBackups, "备份数量超界: %d", len(entries))
 }
 
 // 提交点前的写入失败不得发布候选：用同名目录占位配置文件使原子替换失败，内存快照保持原样。
@@ -263,9 +209,7 @@ func TestFailedCommitKeepsSnapshotConsistent(t *testing.T) {
 	blocked := filepath.Join(dir, "blocked")
 
 	cm, err := NewConfigManager(filepath.Join(blocked, "config.json"))
-	if err != nil {
-		t.Fatalf("创建配置管理器失败: %v", err)
-	}
+	require.NoError(t, err, "创建配置管理器失败: %v", err)
 	t.Cleanup(func() { _ = cm.Close() })
 
 	if _, err := cm.AddChannel("messages", UpstreamConfig{UpstreamIdentity: UpstreamIdentity{Name: "ch-0", BaseURL: "https://a.example.com", APIKeys: []string{"k0"}}}); err != nil {
@@ -274,30 +218,20 @@ func TestFailedCommitKeepsSnapshotConsistent(t *testing.T) {
 
 	// 占位：删除配置文件并以同名目录占位，使原子替换必然失败
 	// （rename 到目录报错）→ 提交点前失败。
-	if err := os.Remove(filepath.Join(blocked, "config.json")); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Mkdir(filepath.Join(blocked, "config.json"), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, os.Remove(filepath.Join(blocked, "config.json")))
+	require.NoError(t, os.Mkdir(filepath.Join(blocked, "config.json"), 0o700))
 
 	before := cm.GetConfig()
 	_, err = cm.AddChannel("messages", UpstreamConfig{UpstreamIdentity: UpstreamIdentity{Name: "ch-fail", BaseURL: "https://f.example.com", APIKeys: []string{"kf"}}})
-	if err == nil {
-		t.Fatal("提交应失败（备份目录被占位文件阻塞）")
-	}
+	require.Error(t, err, "提交应失败（备份目录被占位文件阻塞）")
 	if atomicfile.IsCommitted(err) {
 		// 备份失败发生在提交点之前：必须是未提交错误。
 		t.Fatalf("提交点前失败不得标记已提交: %v", err)
 	}
 
 	after := cm.GetConfig()
-	if len(after.Upstream) != len(before.Upstream) {
-		t.Fatalf("失败提交污染内存快照: before=%d after=%d", len(before.Upstream), len(after.Upstream))
-	}
+	require.False(t, len(after.Upstream) != len(before.Upstream), "失败提交污染内存快照: before=%d after=%d", len(before.Upstream), len(after.Upstream))
 	for _, up := range after.Upstream {
-		if up.Name == "ch-fail" {
-			t.Fatal("失败渠道出现在内存快照中")
-		}
+		require.False(t, up.Name == "ch-fail", "失败渠道出现在内存快照中")
 	}
 }

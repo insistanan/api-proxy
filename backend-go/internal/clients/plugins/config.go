@@ -4,12 +4,12 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"github.com/pelletier/go-toml/v2"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
 
-	"github.com/pelletier/go-toml/v2"
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 	"insistanan/api-proxy/internal/clients/agentpaths"
@@ -121,14 +121,6 @@ func jsonObject(raw []byte) (gjson.Result, error) {
 		return gjson.Result{}, fmt.Errorf("配置必须是有效 JSON 对象")
 	}
 	return gjson.ParseBytes(raw), nil
-}
-
-func jsonPath(keys ...string) string {
-	escaped := make([]string, len(keys))
-	for index, key := range keys {
-		escaped[index] = strings.NewReplacer("\\", "\\\\", ".", "\\.", ":", "\\:", "*", "\\*", "?", "\\?").Replace(key)
-	}
-	return strings.Join(escaped, ".")
 }
 
 func setJSON(raw []byte, path string, value any) ([]byte, error) {

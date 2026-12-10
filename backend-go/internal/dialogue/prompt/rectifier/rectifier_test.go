@@ -4,6 +4,9 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestShouldRectifyThinkingBudget(t *testing.T) {
@@ -42,9 +45,7 @@ func TestShouldRectifyThinkingBudget(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			got := ShouldRectifyThinkingBudget([]byte(tc.body))
-			if got != tc.expected {
-				t.Errorf("ShouldRectifyThinkingBudget() = %v, want %v", got, tc.expected)
-			}
+			assert.False(t, got != tc.expected, "ShouldRectifyThinkingBudget() = %v, want %v", got, tc.expected)
 		})
 	}
 }
@@ -53,23 +54,13 @@ func TestRectifyThinkingBudget(t *testing.T) {
 	t.Run("normal rectification", func(t *testing.T) {
 		input := `{"model":"claude-3-7-sonnet-20250219","thinking":{"type":"enabled","budget_tokens":500},"max_tokens":1000}`
 		rectified, applied, stats, err := RectifyThinkingBudget([]byte(input))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !applied {
-			t.Fatalf("expected applied = true")
-		}
-		if stats.PreviousBudgetTokens != 500 || stats.NewBudgetTokens != DefaultThinkingBudgetTokens {
-			t.Errorf("unexpected budget tokens stats: %+v", stats)
-		}
-		if stats.NewMaxTokens != DefaultMaxTokensForBudget {
-			t.Errorf("unexpected max tokens stats: %+v", stats)
-		}
+		require.NoError(t, err)
+		require.True(t, applied, "expected applied = true")
+		assert.False(t, stats.PreviousBudgetTokens != 500 || stats.NewBudgetTokens != DefaultThinkingBudgetTokens, "unexpected budget tokens stats: %+v", stats)
+		assert.False(t, stats.NewMaxTokens != DefaultMaxTokensForBudget, "unexpected max tokens stats: %+v", stats)
 
 		var payload map[string]interface{}
-		if err := json.Unmarshal(rectified, &payload); err != nil {
-			t.Fatalf("unmarshal rectified failed: %v", err)
-		}
+		require.NoError(t, json.Unmarshal(rectified, &payload), "unmarshal rectified failed")
 		thinking := payload["thinking"].(map[string]interface{})
 		if thinking["budget_tokens"].(float64) != DefaultThinkingBudgetTokens {
 			t.Errorf("budget_tokens = %v, want %v", thinking["budget_tokens"], DefaultThinkingBudgetTokens)
@@ -82,16 +73,10 @@ func TestRectifyThinkingBudget(t *testing.T) {
 	t.Run("invalid budget_tokens still rectifies", func(t *testing.T) {
 		input := `{"thinking":{"type":"enabled","budget_tokens":500.5},"max_tokens":1000}`
 		rectified, applied, stats, err := RectifyThinkingBudget([]byte(input))
-		if err != nil || !applied {
-			t.Fatalf("非法 budget_tokens 应继续整流：applied=%v, err=%v", applied, err)
-		}
-		if stats.PreviousBudgetTokens != 0 || stats.PreviousMaxTokens != 1000 {
-			t.Errorf("unexpected stats: %+v", stats)
-		}
+		require.False(t, err != nil || !applied, "非法 budget_tokens 应继续整流：applied=%v, err=%v", applied, err)
+		assert.False(t, stats.PreviousBudgetTokens != 0 || stats.PreviousMaxTokens != 1000, "unexpected stats: %+v", stats)
 		var payload map[string]interface{}
-		if err := json.Unmarshal(rectified, &payload); err != nil {
-			t.Fatalf("unmarshal rectified failed: %v", err)
-		}
+		require.NoError(t, json.Unmarshal(rectified, &payload), "unmarshal rectified failed")
 		if got := payload["thinking"].(map[string]interface{})["budget_tokens"]; got != float64(DefaultThinkingBudgetTokens) {
 			t.Errorf("budget_tokens = %v, want %v", got, DefaultThinkingBudgetTokens)
 		}
@@ -100,9 +85,7 @@ func TestRectifyThinkingBudget(t *testing.T) {
 	t.Run("adaptive thinking skips rectification", func(t *testing.T) {
 		input := `{"model":"claude-3-7-sonnet-20250219","thinking":{"type":"adaptive"},"max_tokens":4000}`
 		_, applied, _, err := RectifyThinkingBudget([]byte(input))
-		if applied || err != nil {
-			t.Fatalf("adaptive thinking 应跳过整流：applied=%v, err=%v", applied, err)
-		}
+		require.False(t, applied || err != nil, "adaptive thinking 应跳过整流：applied=%v, err=%v", applied, err)
 	})
 
 	for _, input := range []string{
@@ -112,9 +95,7 @@ func TestRectifyThinkingBudget(t *testing.T) {
 	} {
 		t.Run(input, func(t *testing.T) {
 			rectified, applied, _, err := RectifyThinkingBudget([]byte(input))
-			if err == nil || applied || string(rectified) != input {
-				t.Fatalf("非法 max_tokens 应报错并保留原请求：applied=%v, body=%s, err=%v", applied, rectified, err)
-			}
+			require.False(t, err == nil || applied || string(rectified) != input, "非法 max_tokens 应报错并保留原请求：applied=%v, body=%s, err=%v", applied, rectified, err)
 		})
 	}
 }
@@ -170,9 +151,7 @@ func TestShouldRectifyThinkingSignature(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			got := ShouldRectifyThinkingSignature([]byte(tc.body))
-			if got != tc.expected {
-				t.Errorf("ShouldRectifyThinkingSignature() = %v, want %v", got, tc.expected)
-			}
+			assert.False(t, got != tc.expected, "ShouldRectifyThinkingSignature() = %v, want %v", got, tc.expected)
 		})
 	}
 }
@@ -194,25 +173,13 @@ func TestRectifyThinkingSignature(t *testing.T) {
 		}`
 
 		rectified, applied, stats := RectifyThinkingSignature([]byte(input))
-		if !applied {
-			t.Fatalf("expected applied = true")
-		}
-		if stats.RemovedThinkingBlocks != 1 {
-			t.Errorf("RemovedThinkingBlocks = %d, want 1", stats.RemovedThinkingBlocks)
-		}
-		if stats.RemovedRedactedThinkingBlocks != 1 {
-			t.Errorf("RemovedRedactedThinkingBlocks = %d, want 1", stats.RemovedRedactedThinkingBlocks)
-		}
-		if stats.RemovedSignatureFields != 1 {
-			t.Errorf("RemovedSignatureFields = %d, want 1", stats.RemovedSignatureFields)
-		}
+		require.True(t, applied, "expected applied = true")
+		assert.False(t, stats.RemovedThinkingBlocks != 1, "RemovedThinkingBlocks = %d, want 1", stats.RemovedThinkingBlocks)
+		assert.False(t, stats.RemovedRedactedThinkingBlocks != 1, "RemovedRedactedThinkingBlocks = %d, want 1", stats.RemovedRedactedThinkingBlocks)
+		assert.False(t, stats.RemovedSignatureFields != 1, "RemovedSignatureFields = %d, want 1", stats.RemovedSignatureFields)
 
-		if strings.Contains(string(rectified), "stray_sig") {
-			t.Errorf("expected stray_sig to be removed")
-		}
-		if strings.Contains(string(rectified), "some thinking text") {
-			t.Errorf("expected thinking block to be removed")
-		}
+		assert.False(t, strings.Contains(string(rectified), "stray_sig"), "expected stray_sig to be removed")
+		assert.False(t, strings.Contains(string(rectified), "some thinking text"), "expected thinking block to be removed")
 	})
 
 	t.Run("removes top level thinking if tool_use turn lacks thinking block", func(t *testing.T) {
@@ -230,14 +197,8 @@ func TestRectifyThinkingSignature(t *testing.T) {
 		}`
 
 		rectified, applied, stats := RectifyThinkingSignature([]byte(input))
-		if !applied {
-			t.Fatalf("expected applied = true")
-		}
-		if !stats.RemovedTopLevelThinking {
-			t.Errorf("expected RemovedTopLevelThinking = true")
-		}
-		if strings.Contains(string(rectified), `"thinking"`) {
-			t.Errorf("expected top level thinking to be removed")
-		}
+		require.True(t, applied, "expected applied = true")
+		assert.False(t, !stats.RemovedTopLevelThinking, "expected RemovedTopLevelThinking = true")
+		assert.False(t, strings.Contains(string(rectified), `"thinking"`), "expected top level thinking to be removed")
 	})
 }

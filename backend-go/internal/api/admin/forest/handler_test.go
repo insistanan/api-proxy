@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	domain "insistanan/api-proxy/internal/management/forest"
 	"insistanan/api-proxy/internal/protocol/tokenusage"
 )
@@ -28,19 +30,13 @@ func (emptyUsage) PreviousGrowthUsage(context.Context, int64) (int64, error)  { 
 
 func TestForestRoutes_SceneConditionalReadsValidationAndMissingObjects(t *testing.T) {
 	store, err := domain.Open(filepath.Join(t.TempDir(), "forest.db"), emptyUsage{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	t.Cleanup(func() {
-		if err := store.Close(); err != nil {
-			t.Error(err)
-		}
+		assert.NoError(t, store.Close())
 	})
 	now := time.Now()
 	timer, err := store.ChangeTimer(context.Background(), domain.TimerCommand{Action: "focus", Minutes: 50}, now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	if _, err := store.ChangeTimer(context.Background(), domain.TimerCommand{Revision: timer.Revision, Action: "finish-focus"}, now.Add(50*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
@@ -58,12 +54,8 @@ func TestForestRoutes_SceneConditionalReadsValidationAndMissingObjects(t *testin
 		t.Fatalf("scene: %d %s", rec.Code, rec.Body.String())
 	}
 	var scene domain.Scene
-	if err := json.Unmarshal(rec.Body.Bytes(), &scene); err != nil {
-		t.Fatal(err)
-	}
-	if len(scene.Trees) != 1 {
-		t.Fatal("计时树未进入场景")
-	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &scene))
+	require.False(t, len(scene.Trees) != 1, "计时树未进入场景")
 	for _, test := range []struct {
 		method, path, body string
 		status             int
@@ -89,18 +81,12 @@ func TestForestRoutes_SceneConditionalReadsValidationAndMissingObjects(t *testin
 	if rec.Code != 200 {
 		t.Fatal(rec.Body.String())
 	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &timer); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &timer))
 	rec = request("POST", "/auto-break", `{"revision":`+strconv.FormatInt(timer.Revision, 10)+`,"action":"disable"}`)
 	if rec.Code != 200 {
 		t.Fatal(rec.Body.String())
 	}
 	var updated domain.Timer
-	if err := json.Unmarshal(rec.Body.Bytes(), &updated); err != nil {
-		t.Fatal(err)
-	}
-	if updated.Auto.Enabled || updated.Revision != timer.Revision+1 {
-		t.Fatal("auto-break 响应未更新计时修订")
-	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &updated))
+	require.False(t, updated.Auto.Enabled || updated.Revision != timer.Revision+1, "auto-break 响应未更新计时修订")
 }

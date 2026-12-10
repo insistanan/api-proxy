@@ -39,7 +39,6 @@ export function provideSkillsPage(): SkillsPage {
   onUnmounted(() => {
     channels.dispose()
     translation.dispose()
-    discovery.dispose()
   })
 
   return { channels, catalog, translation, discovery, batch, refresh }

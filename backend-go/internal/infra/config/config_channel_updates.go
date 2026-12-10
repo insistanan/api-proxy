@@ -7,6 +7,19 @@ import (
 	"time"
 )
 
+// A nil patch field preserves the previous value; explicit zero values still apply.
+func assignWhenSet[T any](destination, value *T) {
+	if value != nil {
+		*destination = *value
+	}
+}
+
+func assignTrimmedWhenSet(destination, value *string) {
+	if value != nil {
+		*destination = strings.TrimSpace(*value)
+	}
+}
+
 // applyCommonUpdates 应用通用的 UpstreamUpdate 字段到上游配置。
 // 按阶段拆分：先集中校验，再依次应用基础字段、运维字段和推理选项，
 // 各阶段保持与原顺序一致，校验失败时由调用方整体回滚候选快照。
@@ -59,9 +72,7 @@ func validateChannelUpdates(updates UpstreamUpdate) error {
 // applyChannelBasicUpdates 应用身份、地址、模型映射与代理等基础字段。
 // 返回 API Keys 变更是否要求重置指标。
 func applyChannelBasicUpdates(upstream *UpstreamConfig, index int, updates UpstreamUpdate, label string) (bool, error) {
-	if updates.MaxBranchConcurrency != nil {
-		upstream.MaxBranchConcurrency = *updates.MaxBranchConcurrency
-	}
+	assignWhenSet(&upstream.MaxBranchConcurrency, updates.MaxBranchConcurrency)
 	if updates.CacheKeepalive != nil {
 		upstream.CacheKeepalive = *updates.CacheKeepalive
 		if !upstream.CacheKeepalive.Enabled {
@@ -74,30 +85,18 @@ func applyChannelBasicUpdates(upstream *UpstreamConfig, index int, updates Upstr
 		}
 		upstream.CacheKeepalivePaused = *updates.CacheKeepalivePaused
 	}
-	if updates.MaxConcurrency != nil {
-		upstream.MaxConcurrency = *updates.MaxConcurrency
-	}
-	if updates.ClientIdentityMode != nil {
-		upstream.ClientIdentityMode = strings.TrimSpace(*updates.ClientIdentityMode)
-	}
-	if updates.StreamMode != nil {
-		upstream.StreamMode = strings.TrimSpace(*updates.StreamMode)
-	}
-	if updates.Name != nil {
-		upstream.Name = *updates.Name
-	}
-	if updates.PoolID != nil {
-		upstream.PoolID = strings.TrimSpace(*updates.PoolID)
-	}
+	assignWhenSet(&upstream.MaxConcurrency, updates.MaxConcurrency)
+	assignTrimmedWhenSet(&upstream.ClientIdentityMode, updates.ClientIdentityMode)
+	assignTrimmedWhenSet(&upstream.StreamMode, updates.StreamMode)
+	assignWhenSet(&upstream.Name, updates.Name)
+	assignTrimmedWhenSet(&upstream.PoolID, updates.PoolID)
 	if updates.BaseURL != nil {
 		upstream.BaseURL = *updates.BaseURL
 		if updates.BaseURLs == nil {
 			upstream.BaseURLs = nil
 		}
 	}
-	if updates.UseFullURL != nil {
-		upstream.UseFullURL = *updates.UseFullURL
-	}
+	assignWhenSet(&upstream.UseFullURL, updates.UseFullURL)
 	if updates.BaseURLs != nil {
 		upstream.BaseURLs = deduplicateBaseURLs(updates.BaseURLs, upstream.UseFullURL)
 	}
@@ -107,12 +106,8 @@ func applyChannelBasicUpdates(upstream *UpstreamConfig, index int, updates Upstr
 	if updates.DisabledAPIKeys != nil {
 		upstream.DisabledAPIKeys = updates.DisabledAPIKeys
 	}
-	if updates.ServiceType != nil {
-		upstream.ServiceType = *updates.ServiceType
-	}
-	if updates.ResponsesModel != nil {
-		upstream.ResponsesModel = strings.TrimSpace(*updates.ResponsesModel)
-	}
+	assignWhenSet(&upstream.ServiceType, updates.ServiceType)
+	assignTrimmedWhenSet(&upstream.ResponsesModel, updates.ResponsesModel)
 	if updates.ExtraParams != nil {
 		normalized, err := normalizeExtraParams(updates.ExtraParams)
 		if err != nil {
@@ -127,27 +122,13 @@ func applyChannelBasicUpdates(upstream *UpstreamConfig, index int, updates Upstr
 		}
 		upstream.ImagesExtraParams = normalized
 	}
-	if updates.ImagesForceNonStream != nil {
-		upstream.ImagesForceNonStream = *updates.ImagesForceNonStream
-	}
-	if updates.ImagesOutputFormat != nil {
-		upstream.ImagesOutputFormat = strings.TrimSpace(*updates.ImagesOutputFormat)
-	}
-	if updates.ImagesFrameCount != nil {
-		upstream.ImagesFrameCount = *updates.ImagesFrameCount
-	}
-	if updates.ImagesFrameDurationMS != nil {
-		upstream.ImagesFrameDurationMS = *updates.ImagesFrameDurationMS
-	}
-	if updates.EmbeddingsDimensions != nil {
-		upstream.EmbeddingsDimensions = *updates.EmbeddingsDimensions
-	}
-	if updates.Description != nil {
-		upstream.Description = *updates.Description
-	}
-	if updates.Website != nil {
-		upstream.Website = *updates.Website
-	}
+	assignWhenSet(&upstream.ImagesForceNonStream, updates.ImagesForceNonStream)
+	assignTrimmedWhenSet(&upstream.ImagesOutputFormat, updates.ImagesOutputFormat)
+	assignWhenSet(&upstream.ImagesFrameCount, updates.ImagesFrameCount)
+	assignWhenSet(&upstream.ImagesFrameDurationMS, updates.ImagesFrameDurationMS)
+	assignWhenSet(&upstream.EmbeddingsDimensions, updates.EmbeddingsDimensions)
+	assignWhenSet(&upstream.Description, updates.Description)
+	assignWhenSet(&upstream.Website, updates.Website)
 	shouldResetMetrics := false
 	if updates.APIKeys != nil {
 		shouldResetMetrics = applyAPIKeysUpdate(upstream, index, updates.APIKeys, label)
@@ -164,18 +145,10 @@ func applyChannelBasicUpdates(upstream *UpstreamConfig, index int, updates Upstr
 	if updates.ModelMapping != nil || updates.ModelMappingChannels != nil {
 		upstream.ModelMappingChannels = normalizeModelMappingChannels(updates.ModelMappingChannels, upstream.ModelMapping)
 	}
-	if updates.DefaultModel != nil {
-		upstream.DefaultModel = strings.TrimSpace(*updates.DefaultModel)
-	}
-	if updates.InsecureSkipVerify != nil {
-		upstream.InsecureSkipVerify = *updates.InsecureSkipVerify
-	}
-	if updates.ProxyMode != nil {
-		upstream.ProxyMode = *updates.ProxyMode
-	}
-	if updates.ProxyURL != nil {
-		upstream.ProxyURL = *updates.ProxyURL
-	}
+	assignTrimmedWhenSet(&upstream.DefaultModel, updates.DefaultModel)
+	assignWhenSet(&upstream.InsecureSkipVerify, updates.InsecureSkipVerify)
+	assignWhenSet(&upstream.ProxyMode, updates.ProxyMode)
+	assignWhenSet(&upstream.ProxyURL, updates.ProxyURL)
 	normalizeUpstreamProxyConfig(upstream)
 	if err := validateUpstreamProxyConfig(upstream); err != nil {
 		return false, err
@@ -187,9 +160,7 @@ func applyChannelBasicUpdates(upstream *UpstreamConfig, index int, updates Upstr
 // 返回状态变更是否要求重置指标；状态非法时返回错误。
 func applyChannelOpsUpdates(upstream *UpstreamConfig, updates UpstreamUpdate) (bool, error) {
 	shouldResetMetrics := false
-	if updates.Priority != nil {
-		upstream.Priority = *updates.Priority
-	}
+	assignWhenSet(&upstream.Priority, updates.Priority)
 	if updates.Status != nil {
 		if err := setUpstreamStatus(upstream, *updates.Status, time.Now()); err != nil {
 			return false, err
@@ -202,12 +173,8 @@ func applyChannelOpsUpdates(upstream *UpstreamConfig, updates UpstreamUpdate) (b
 	if updates.PromotionUntil != nil {
 		upstream.PromotionUntil = updates.PromotionUntil
 	}
-	if updates.PromotionCount != nil {
-		upstream.PromotionCount = *updates.PromotionCount
-	}
-	if updates.LowQuality != nil {
-		upstream.LowQuality = *updates.LowQuality
-	}
+	assignWhenSet(&upstream.PromotionCount, updates.PromotionCount)
+	assignWhenSet(&upstream.LowQuality, updates.LowQuality)
 	if updates.VisionCapable != nil {
 		upstream.VisionCapable = *updates.VisionCapable
 		if *updates.VisionCapable {
@@ -216,9 +183,7 @@ func applyChannelOpsUpdates(upstream *UpstreamConfig, updates UpstreamUpdate) (b
 			upstream.VisionLayerModel = ""
 		}
 	}
-	if updates.ExcludeFromConversation != nil {
-		upstream.ExcludeFromConversation = *updates.ExcludeFromConversation
-	}
+	assignWhenSet(&upstream.ExcludeFromConversation, updates.ExcludeFromConversation)
 	if updates.VisionLayerEnabled != nil {
 		upstream.VisionLayerEnabled = *updates.VisionLayerEnabled
 		if *updates.VisionLayerEnabled {
@@ -228,15 +193,9 @@ func applyChannelOpsUpdates(upstream *UpstreamConfig, updates UpstreamUpdate) (b
 			upstream.VisionLayerModel = ""
 		}
 	}
-	if updates.VisionLayerChannelID != nil {
-		upstream.VisionLayerChannelID = strings.TrimSpace(*updates.VisionLayerChannelID)
-	}
-	if updates.VisionLayerModel != nil {
-		upstream.VisionLayerModel = strings.TrimSpace(*updates.VisionLayerModel)
-	}
-	if updates.Temporary != nil {
-		upstream.Temporary = *updates.Temporary
-	}
+	assignTrimmedWhenSet(&upstream.VisionLayerChannelID, updates.VisionLayerChannelID)
+	assignTrimmedWhenSet(&upstream.VisionLayerModel, updates.VisionLayerModel)
+	assignWhenSet(&upstream.Temporary, updates.Temporary)
 	if updates.TemporaryUntil != nil {
 		upstream.TemporaryUntil = updates.TemporaryUntil
 	}
@@ -249,39 +208,19 @@ func applyChannelOpsUpdates(upstream *UpstreamConfig, updates UpstreamUpdate) (b
 
 // applyChannelReasoningUpdates 应用推理输出相关选项并整体校验。
 func applyChannelReasoningUpdates(upstream *UpstreamConfig, updates UpstreamUpdate) error {
-	if updates.InjectDummyThoughtSignature != nil {
-		upstream.InjectDummyThoughtSignature = *updates.InjectDummyThoughtSignature
-	}
-	if updates.StripThoughtSignature != nil {
-		upstream.StripThoughtSignature = *updates.StripThoughtSignature
-	}
-	if updates.IncludeHistoryThinking != nil {
-		upstream.IncludeHistoryThinking = *updates.IncludeHistoryThinking
-	}
-	if updates.DisablePromptCacheInjection != nil {
-		upstream.DisablePromptCacheInjection = *updates.DisablePromptCacheInjection
-	}
-	if updates.DisablePromptCacheKey != nil {
-		upstream.DisablePromptCacheKey = *updates.DisablePromptCacheKey
-	}
-	if updates.RequireReasoningContent != nil {
-		upstream.RequireReasoningContent = *updates.RequireReasoningContent
-	}
-	if updates.ReasoningOutputMode != nil {
-		upstream.ReasoningOutputMode = *updates.ReasoningOutputMode
-	}
-	if updates.ReasoningEffort != nil {
-		upstream.ReasoningEffort = *updates.ReasoningEffort
-	}
-	if updates.ParseEmbeddedReasoning != nil {
-		upstream.ParseEmbeddedReasoning = *updates.ParseEmbeddedReasoning
-	}
+	assignWhenSet(&upstream.InjectDummyThoughtSignature, updates.InjectDummyThoughtSignature)
+	assignWhenSet(&upstream.StripThoughtSignature, updates.StripThoughtSignature)
+	assignWhenSet(&upstream.IncludeHistoryThinking, updates.IncludeHistoryThinking)
+	assignWhenSet(&upstream.DisablePromptCacheInjection, updates.DisablePromptCacheInjection)
+	assignWhenSet(&upstream.DisablePromptCacheKey, updates.DisablePromptCacheKey)
+	assignWhenSet(&upstream.RequireReasoningContent, updates.RequireReasoningContent)
+	assignWhenSet(&upstream.ReasoningOutputMode, updates.ReasoningOutputMode)
+	assignWhenSet(&upstream.ReasoningEffort, updates.ReasoningEffort)
+	assignWhenSet(&upstream.ParseEmbeddedReasoning, updates.ParseEmbeddedReasoning)
 	if err := ValidateReasoningOptions(upstream); err != nil {
 		return err
 	}
-	if updates.EnablePreviousResponseID != nil {
-		upstream.EnablePreviousResponseID = *updates.EnablePreviousResponseID
-	}
+	assignWhenSet(&upstream.EnablePreviousResponseID, updates.EnablePreviousResponseID)
 	return nil
 }
 

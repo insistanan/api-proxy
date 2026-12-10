@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	lmfpd "github.com/Ikaleio/lm-detector/sdk/go"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
 	"insistanan/api-proxy/internal/infra/config"
@@ -207,9 +208,7 @@ func TestRetryOnlyRequestsFailedSampleAndScoresWithSavedReplies(t *testing.T) {
 		actualPrompt = gjson.GetBytes(body, "messages.0.content").String()
 		w.Header().Set("Content-Type", "application/json")
 		_, err = fmt.Fprintf(w, `{"model":"reported","choices":[{"message":{"content":%q},"finish_reason":"stop"}]}`, strings.Repeat("247,83,319,", 110))
-		if err != nil {
-			t.Errorf("写入采样回答失败：%v", err)
-		}
+		assert.False(t, err != nil, "写入采样回答失败：%v", err)
 	}))
 	defer server.Close()
 	service, id := newFixtureService(t, config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{ServiceType: "openai", BaseURL: server.URL, APIKeys: []string{"key"}, ProxyMode: "direct"}})

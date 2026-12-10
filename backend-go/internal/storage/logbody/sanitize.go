@@ -23,11 +23,6 @@ func omittedImagePlaceholder(mediaType string, payload string) string {
 	return fmt.Sprintf("[omitted image; media_type=%s; bytes=%d]", mediaType, len(payload))
 }
 
-// OmittedBody 为超大日志正文生成明确的省略说明；非正数表示原始长度未知。
-func OmittedBody(originalBytes int) string {
-	return OmittedBodyWithLimit(originalBytes, MaxBodyBytes)
-}
-
 // OmittedBodyWithLimit 保留实际采集上限，避免自定义小上限仍显示为 1 MiB。
 func OmittedBodyWithLimit(originalBytes, limit int) string {
 	if originalBytes <= 0 {

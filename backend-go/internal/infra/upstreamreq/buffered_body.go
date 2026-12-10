@@ -40,3 +40,11 @@ func ReadBufferedBody(req *http.Request) ([]byte, error) {
 	SetBufferedBody(req, body)
 	return body, nil
 }
+
+// SetReplayableBody keeps the original send and later retries on the same final payload.
+func SetReplayableBody(req *http.Request, body []byte) {
+	req.Body = io.NopCloser(bytes.NewReader(body))
+	req.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(body)), nil }
+	req.ContentLength = int64(len(body))
+	req.Header.Del("Content-Length")
+}

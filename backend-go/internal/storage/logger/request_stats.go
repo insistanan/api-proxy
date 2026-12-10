@@ -3,6 +3,7 @@ package logger
 import (
 	"context"
 	"fmt"
+	"insistanan/api-proxy/internal/storage/sqlitedb"
 	"strings"
 	"time"
 )
@@ -212,15 +213,14 @@ func (s *Store) queryRequestStatsPoints(ctx context.Context, filter requestStats
 	if err != nil {
 		return nil, fmt.Errorf("查询请求趋势失败: %w", err)
 	}
-	defer rows.Close()
 	points := make([]RequestStatsPoint, (filter.To-filter.From)/intervalMs+1)
-	for rows.Next() {
+	if err := sqlitedb.VisitRows(rows, func(row sqlitedb.Scanner) error {
 		var bucket int64
 		var point RequestStatsPoint
-		if err := rows.Scan(&bucket, &point.RequestCount, &point.SuccessCount, &point.InputTokens, &point.OutputTokens,
+		if err := row.Scan(&bucket, &point.RequestCount, &point.SuccessCount, &point.InputTokens, &point.OutputTokens,
 			&point.CacheCreationTokens, &point.CacheReadTokens, &point.RetriedCount,
 			&point.AvgDurationMs, &point.AvgFirstTokenMs); err != nil {
-			return nil, err
+			return err
 		}
 		point.FailureCount = point.RequestCount - point.SuccessCount
 		point.SuccessRate = float64(point.SuccessCount) / float64(point.RequestCount) * 100
@@ -228,8 +228,8 @@ func (s *Store) queryRequestStatsPoints(ctx context.Context, filter requestStats
 			point.CacheHitRate = float64(point.CacheReadTokens) / float64(point.InputTokens) * 100
 		}
 		points[(bucket-filter.From)/intervalMs] = point
-	}
-	if err := rows.Err(); err != nil {
+		return nil
+	}); err != nil {
 		return nil, err
 	}
 	for i := range points {
@@ -262,21 +262,17 @@ func (s *Store) queryRequestStatsDimensions(ctx context.Context, filter requestS
 	if err != nil {
 		return nil, fmt.Errorf("查询统计维度失败: %w", err)
 	}
-	defer rows.Close()
-	items := make([]RequestStatsDimension, 0)
-	for rows.Next() {
-		var item RequestStatsDimension
-		if err := rows.Scan(&item.Name, &item.RequestCount, &item.SuccessCount, &item.InputTokens, &item.OutputTokens, &item.AvgDurationMs); err != nil {
-			return nil, err
+	return sqlitedb.CollectRows(rows, make([]RequestStatsDimension, 0), func(row sqlitedb.Scanner, item *RequestStatsDimension) error {
+		if err := row.Scan(&item.Name, &item.RequestCount, &item.SuccessCount, &item.InputTokens, &item.OutputTokens, &item.AvgDurationMs); err != nil {
+			return err
 		}
 		item.FailureCount = item.RequestCount - item.SuccessCount
 		item.TotalTokens = item.InputTokens + item.OutputTokens
 		if item.RequestCount > 0 {
 			item.SuccessRate = float64(item.SuccessCount) / float64(item.RequestCount) * 100
 		}
-		items = append(items, item)
-	}
-	return items, rows.Err()
+		return nil
+	})
 }
 
 func (s *Store) queryRequestStatsFacets(ctx context.Context, filter RequestStatsFilter) (RequestStatsFacets, error) {
@@ -291,21 +287,18 @@ func (s *Store) queryRequestStatsFacets(ctx context.Context, filter RequestStats
 		if err != nil {
 			return facets, fmt.Errorf("读取统计筛选项失败: %w", err)
 		}
-		for rows.Next() {
+		if err := sqlitedb.VisitRows(rows, func(row sqlitedb.Scanner) error {
 			var value string
-			if err := rows.Scan(&value); err != nil {
-				rows.Close()
-				return facets, err
+			if err := row.Scan(&value); err != nil {
+				return err
 			}
 			if strings.TrimSpace(value) != "" {
 				*item.target = append(*item.target, value)
 			}
-		}
-		if err := rows.Err(); err != nil {
-			rows.Close()
+			return nil
+		}); err != nil {
 			return facets, err
 		}
-		rows.Close()
 	}
 	return facets, nil
 }

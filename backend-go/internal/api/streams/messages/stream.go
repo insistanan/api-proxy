@@ -163,16 +163,6 @@ func seedSynthesizerFromRequest(ctx *Context, requestBody []byte) {
 	}
 }
 
-// SetupStreamHeaders 设置流式响应头
-func SetupStreamHeaders(c *gin.Context, resp *http.Response) {
-	upstreamreq.ForwardResponseHeaders(resp.Header, c.Writer)
-	c.Header("Content-Type", "text/event-stream")
-	c.Header("Cache-Control", "no-cache")
-	c.Header("Connection", "keep-alive")
-	c.Header("X-Accel-Buffering", "no")
-	c.Status(200)
-}
-
 // HandleStreamResponse 处理流式响应（Messages API）
 func HandleStreamResponse(
 	c *gin.Context,
@@ -205,21 +195,12 @@ func HandleStreamResponse(
 			resp.Header.Get("Content-Type"), snippet)
 	}
 
-	// 检查流式响应是否含有 Content-Encoding。由于已强制设置 Accept-Encoding: identity，
-	// 正常情况下上游不应压缩 SSE；若上游违规压缩，尝试包装流式解码 Reader 以防分块解析失败。
-	if encoding := codec.GetContentEncoding(resp.Header); encoding != "" {
-		log.Printf("[Messages-Stream] 警告: 上游流式响应包含 Content-Encoding: %s，尝试流式解压", encoding)
-		wrappedBody, wrapped, wrapErr := codec.WrapStreamReaderIfNeeded(resp)
-		if wrapErr != nil {
-			if err := c.Request.Context().Err(); err != nil {
-				return nil, err
-			}
-			return nil, fmt.Errorf("包装 Messages 流式解压 Reader 失败 (%s): %w", encoding, wrapErr)
-		} else if wrapped {
-			resp.Body = wrappedBody
-			defer wrappedBody.Close()
-			upstreamreq.StripEntityHeadersForRebuiltBody(resp.Header)
-		}
+	wrappedBody, err := common.DecodeUpstreamStream(c, resp, "Messages")
+	if err != nil {
+		return nil, err
+	}
+	if wrappedBody != nil {
+		defer common.CloseUpstreamStream(wrappedBody, "Messages")
 	}
 
 	// 使用带 ctx 的流式方法：客户端断连时 ctx 取消，
@@ -230,60 +211,16 @@ func HandleStreamResponse(
 		return nil, err
 	}
 
-	// Prime 阶段：在向客户端提交（Commit）响应头前，先预读第一个事件。
-	// 若首包到达前上游报错、流异常中断或返回错误信封事件，保持 c.Writer.Written() 为 false，
-	// 返回 error 让上层 proxycore 触发 Key/渠道级 Failover。
-	var firstEvent string
-	var primed bool
-	var pendingUpstreamErr error
-
-	for !primed && (eventChan != nil || errChan != nil) {
-		select {
-		case <-c.Request.Context().Done():
-			return nil, c.Request.Context().Err()
-		case <-pipeline.AttachedStreamVetoDone(common.SafetyContext(c)):
-			return nil, pipeline.HandleAttachedStreamVeto(common.SafetyContext(c))
-
-		case err, ok := <-errChan:
-			if vetoErr := pipeline.AttachedStreamVetoError(common.SafetyContext(c)); vetoErr != nil {
-				return nil, vetoErr
-			}
-			if !ok {
-				errChan = nil
-				continue
-			}
-			if err != nil {
-				pendingUpstreamErr = errors.Join(pendingUpstreamErr, err)
-			}
-
-		case event, ok := <-eventChan:
-			if err := pipeline.AttachedStreamVetoError(common.SafetyContext(c)); err != nil {
-				return nil, err
-			}
-			if !ok {
-				eventChan = nil
-				continue
-			}
-			if err := streamEventError(event); err != nil {
-				return nil, err
-			}
-			if isStreamControlEvent(event) {
-				continue
-			}
-			firstEvent = event
-			primed = true
-		}
-	}
-
-	if !primed {
-		if pendingUpstreamErr != nil {
-			return nil, pendingUpstreamErr
-		}
-		return nil, fmt.Errorf("upstream stream closed without sending any events: %w", io.ErrUnexpectedEOF)
+	events := upstreamMessageEvents{data: eventChan, failures: errChan}
+	firstEvent, err := events.firstContentEvent(c)
+	if err != nil {
+		return nil, err
 	}
 
 	// Commit 阶段：成功收到有效首包后，正式向客户端写入响应头与状态码
-	SetupStreamHeaders(c, resp)
+	upstreamreq.ForwardResponseHeaders(resp.Header, c.Writer)
+	common.SetSSEHeaders(c)
+	c.Status(http.StatusOK)
 
 	w := c.Writer
 	var flusher http.Flusher = w
@@ -305,7 +242,7 @@ func HandleStreamResponse(
 		return ctx.upstreamUsageSnapshot(), ctx.failStream(c, w, flusher, envCfg, err)
 	}
 
-	usage, processErr := processStreamEvents(c, w, flusher, eventChan, errChan, ctx, envCfg, startTime, requestBody, pendingUpstreamErr)
+	usage, processErr := processStreamEvents(c, w, flusher, &events, ctx, envCfg, startTime, requestBody)
 	if processErr == nil {
 		processErr = ctx.cacheClaudeReasoning(c.Request.Context())
 	}
@@ -325,69 +262,101 @@ func ProcessStreamEvents(
 	startTime time.Time,
 	requestBody []byte,
 ) (*types.Usage, error) {
-	return processStreamEvents(c, w, flusher, eventChan, errChan, ctx, envCfg, startTime, requestBody, nil)
+	return processStreamEvents(c, w, flusher, &upstreamMessageEvents{data: eventChan, failures: errChan}, ctx, envCfg, startTime, requestBody)
+}
+
+type upstreamMessageEvents struct {
+	data       <-chan string
+	failures   <-chan error
+	pendingErr error
+}
+
+// 等收完事件和错误两个通道再报告上游错误，否则已排队的正文可能丢失。
+func (s *upstreamMessageEvents) next(c *gin.Context, terminalDelivered bool) (string, bool, error) {
+	requestCtx := c.Request.Context()
+	cancelled := requestCtx.Done()
+	if terminalDelivered {
+		cancelled = nil
+	}
+	safety := common.SafetyContext(c)
+	for s.data != nil || s.failures != nil {
+		select {
+		case <-cancelled:
+			return "", false, requestCtx.Err()
+		case <-pipeline.AttachedStreamVetoDone(safety):
+			return "", false, pipeline.NewStreamVetoError()
+		case event, ok := <-s.data:
+			if err := pipeline.AttachedStreamVetoError(safety); err != nil {
+				return "", false, err
+			}
+			if ok {
+				return event, true, nil
+			}
+			s.data = nil
+		case failure, ok := <-s.failures:
+			if err := pipeline.AttachedStreamVetoError(safety); err != nil {
+				return "", false, err
+			}
+			if !ok {
+				s.failures = nil
+			} else if failure != nil {
+				s.pendingErr = errors.Join(s.pendingErr, failure)
+			}
+		}
+	}
+	return "", false, nil
+}
+
+// 不提交响应头就读到错误时，上层仍然可以切换候选渠道。
+func (s *upstreamMessageEvents) firstContentEvent(c *gin.Context) (string, error) {
+	for {
+		event, ok, err := s.next(c, false)
+		if err != nil {
+			return "", err
+		}
+		if !ok {
+			if s.pendingErr != nil {
+				return "", s.pendingErr
+			}
+			return "", fmt.Errorf("upstream stream closed without sending any events: %w", io.ErrUnexpectedEOF)
+		}
+		if err := streamEventError(event); err != nil {
+			return "", err
+		}
+		if !isStreamControlEvent(event) {
+			return event, nil
+		}
+	}
 }
 
 func processStreamEvents(
 	c *gin.Context, w gin.ResponseWriter, flusher http.Flusher,
-	eventChan <-chan string, errChan <-chan error,
+	events *upstreamMessageEvents,
 	ctx *Context, envCfg *config.EnvConfig, startTime time.Time,
-	requestBody []byte, pendingUpstreamErr error,
+	requestBody []byte,
 ) (*types.Usage, error) {
 	ctx.bindCompaction(requestBody)
-	// 事件和错误由两个通道交付。必须等两者都关闭后才能认定成功，
-	// 否则 eventChan 的关闭信号可能抢在已缓冲的错误之前被选中。
-	for eventChan != nil || errChan != nil {
-		cancelled := c.Request.Context().Done()
-		if ctx.TerminalDelivered {
-			cancelled = nil
+	for {
+		event, ok, err := events.next(c, ctx.TerminalDelivered)
+		if err != nil {
+			if err == c.Request.Context().Err() {
+				ctx.ClientGone = true
+				if envCfg.ShouldLog("info") {
+					log.Printf("[Messages-Stream] 客户端上下文已取消: %v", err)
+				}
+			}
+			logPartialResponse(c, ctx, envCfg)
+			return ctx.upstreamUsageSnapshot(), err
 		}
-		select {
-		case <-cancelled:
-			ctx.ClientGone = true
-			if envCfg.ShouldLog("info") {
-				log.Printf("[Messages-Stream] 客户端上下文已取消: %v", c.Request.Context().Err())
-			}
-			logPartialResponse(c, ctx, envCfg)
-			return ctx.upstreamUsageSnapshot(), c.Request.Context().Err()
-
-		case <-pipeline.AttachedStreamVetoDone(common.SafetyContext(c)):
-			// 危险命令 AI 闸门的事后否决：用户在否决窗口内加黑名单，
-			// 终止当前流，错误 SSE 和终止序列由协议上层统一写出。
-			logPartialResponse(c, ctx, envCfg)
-			return ctx.upstreamUsageSnapshot(), pipeline.HandleAttachedStreamVeto(common.SafetyContext(c))
-
-		case event, ok := <-eventChan:
-			if err := pipeline.AttachedStreamVetoError(common.SafetyContext(c)); err != nil {
-				logPartialResponse(c, ctx, envCfg)
-				return ctx.upstreamUsageSnapshot(), err
-			}
-			if !ok {
-				eventChan = nil
-				continue
-			}
-			if err := ProcessStreamEvent(c, w, flusher, event, ctx, envCfg, requestBody); err != nil {
-				return ctx.upstreamUsageSnapshot(), ctx.failStream(c, w, flusher, envCfg, err)
-			}
-
-		case err, ok := <-errChan:
-			if vetoErr := pipeline.AttachedStreamVetoError(common.SafetyContext(c)); vetoErr != nil {
-				logPartialResponse(c, ctx, envCfg)
-				return ctx.upstreamUsageSnapshot(), vetoErr
-			}
-			if !ok {
-				errChan = nil
-				continue
-			}
-			if err != nil {
-				// Provider 先排入的事件必须先交付，避免错误通道抢先导致正文或工具块丢失。
-				pendingUpstreamErr = errors.Join(pendingUpstreamErr, err)
-			}
-
+		if !ok {
+			break
+		}
+		if err := ProcessStreamEvent(c, w, flusher, event, ctx, envCfg, requestBody); err != nil {
+			return ctx.upstreamUsageSnapshot(), ctx.failStream(c, w, flusher, envCfg, err)
 		}
 	}
-	if pendingUpstreamErr != nil {
-		return ctx.upstreamUsageSnapshot(), ctx.failStream(c, w, flusher, envCfg, pendingUpstreamErr)
+	if events.pendingErr != nil {
+		return ctx.upstreamUsageSnapshot(), ctx.failStream(c, w, flusher, envCfg, events.pendingErr)
 	}
 	remaining, err := pipeline.DrainAttachedStreamRestoration(common.SafetyContext(c))
 	if err != nil {
@@ -470,7 +439,7 @@ func ProcessStreamEvent(
 		if !ctx.HasUsage {
 			ctx.HasUsage = true
 			ctx.NeedTokenPatch = (needPatch || ctx.LowQuality) && !preserveCompactionUsage
-			if envCfg.Current().EnableResponseLogs && envCfg.ShouldLog("debug") && needPatch && !IsMessageDeltaEvent(event) {
+			if envCfg.Current().EnableResponseLogs && envCfg.ShouldLog("debug") && needPatch && !hasMessageEventType(event, "message_delta") {
 				log.Printf("[Messages-Stream-Token] 检测到虚假值, 延迟到流结束修补")
 			}
 		}
@@ -528,7 +497,7 @@ func ProcessStreamEvent(
 		eventHasUsage = HasEventWithUsage(event)
 	}
 	if ctx.NeedTokenPatch && eventHasUsage && !preserveCompactionUsage {
-		if IsMessageDeltaEvent(event) || IsMessageStopEvent(event) {
+		if hasMessageEventType(event, "message_delta", "message_stop") {
 			inputTokens := ctx.CollectedUsage.InputTokens
 			// Never EstimateRequestTokens(full requestBody) into client usage.
 			outputTokens := ctx.CollectedUsage.OutputTokens

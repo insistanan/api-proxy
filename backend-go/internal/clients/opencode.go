@@ -1,21 +1,18 @@
 package clients
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
-	"insistanan/api-proxy/internal/clients/filetxn"
 	"insistanan/api-proxy/internal/protocol/codec"
 )
 
@@ -29,7 +26,6 @@ const (
 )
 
 var openCodeConfigMu sync.Mutex
-var errOpenCodeRevisionConflict = filetxn.ErrConflict
 
 type OpenCodeConfigResponse struct {
 	Path        string                 `json:"path"`
@@ -56,21 +52,9 @@ type OpenCodeProviderView struct {
 	Models        []OpenCodeModelView    `json:"models"`
 }
 
-type OpenCodeModelView struct {
-	Key                    string                         `json:"key"`
-	APIModelID             string                         `json:"apiModelId"`
-	Name                   string                         `json:"name"`
-	ContextLimit           int                            `json:"contextLimit"`
-	InputLimit             int                            `json:"inputLimit"`
-	OutputLimit            int                            `json:"outputLimit"`
-	DefaultReasoningEffort string                         `json:"defaultReasoningEffort"`
-	Options                map[string]interface{}         `json:"options"`
-	Variants               map[string]OpenCodeVariantView `json:"variants"`
-}
-
-type OpenCodeVariantView struct {
-	ReasoningEffort string `json:"reasoningEffort"`
-}
+// 读写共享模型字段；响应只包含模型选项，不包含提供商凭据。
+type OpenCodeModelView = SaveOpenCodeModel
+type OpenCodeVariantView = SaveOpenCodeVariant
 
 type SaveOpenCodeConfigRequest struct {
 	Providers []SaveOpenCodeProvider `json:"providers" binding:"required"`
@@ -112,20 +96,20 @@ func GetOpenCodeConfig() (OpenCodeConfigResponse, error) {
 	defer openCodeConfigMu.Unlock()
 
 	path := resolveOpenCodeConfigPath()
-	root, raw, exists, err := readOpenCodeConfig(path)
+	root, raw, err := readOpenCodeConfig(path)
 	if err != nil {
 		return OpenCodeConfigResponse{}, fmt.Errorf("读取 OpenCode 配置失败: %w", err)
 	}
 	format := openCodeConfigFormat(root)
 	return OpenCodeConfigResponse{
 		Path:        path,
-		Exists:      exists,
+		Exists:      raw != nil,
 		JSONC:       isJSONC(raw),
 		Format:      format,
 		WriteFormat: openCodeTargetFormat(format),
 		Model:       codec.StringValue(root["model"]),
 		SmallModel:  codec.StringValue(root["small_model"]),
-		Providers:   openCodeProviderViews(openCodeProvidersNode(root, format), format),
+		Providers:   openCodeProviderViews(root, format),
 		Revision:    sha256HexOrEmpty(raw),
 	}, nil
 }
@@ -141,11 +125,23 @@ func openCodeConfigFormat(root map[string]interface{}) string {
 	return openCodeFormatV2
 }
 
-func openCodeProvidersNode(root map[string]interface{}, format string) map[string]interface{} {
+type openCodeFields struct {
+	providers, sdk, options string
+	v2                      bool
+}
+
+func openCodeProviderFields(format string) openCodeFields {
 	if format == openCodeFormatV1 {
-		return objectValue(root["provider"])
+		return openCodeFields{providers: "provider", sdk: "npm", options: "options"}
 	}
-	return objectValue(root["providers"])
+	return openCodeFields{providers: "providers", sdk: "package", options: "settings", v2: true}
+}
+
+func (f openCodeFields) headers(provider, options map[string]interface{}) map[string]interface{} {
+	if f.v2 {
+		return provider
+	}
+	return options
 }
 
 // openCodeVersionCacheTTL 本地版本探测缓存；配置页加载/保存会各自读取格式，
@@ -241,7 +237,8 @@ func validateOpenCodeRequest(req SaveOpenCodeConfigRequest) error {
 }
 
 func isOpenCodeProtocol(protocol string) bool {
-	return protocol == "chat" || protocol == "responses" || protocol == "messages" || protocol == "gemini" || protocol == "custom"
+	_, known := openCodeSDKs[protocol]
+	return known || protocol == "custom"
 }
 
 func resolveOpenCodeConfigPath() string {
@@ -269,38 +266,24 @@ func absolutePath(path string) string {
 	return abs
 }
 
-func readOpenCodeConfig(path string) (map[string]interface{}, []byte, bool, error) {
-	raw, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return map[string]interface{}{}, nil, false, nil
-	}
-	if err != nil {
-		return nil, nil, false, err
-	}
-	cleaned, err := normalizeJSONC(raw)
-	if err != nil {
-		return nil, raw, true, err
-	}
-	var root map[string]interface{}
-	if err := json.Unmarshal(cleaned, &root); err != nil {
-		return nil, raw, true, fmt.Errorf("JSON/JSONC 格式无效: %w", err)
-	}
-	if err := validateOpenCodeShape(root); err != nil {
-		return nil, raw, true, err
-	}
-	return root, raw, true, nil
+func readOpenCodeConfig(path string) (map[string]any, []byte, error) {
+	return readClientJSONC(path, "OpenCode 根节点必须是对象", validateOpenCodeShape)
 }
 
-func mergeOpenCodeProviders(existing map[string]interface{}, providers []SaveOpenCodeProvider) map[string]interface{} {
+func mergeOpenCodeProviders(existing map[string]interface{}, providers []SaveOpenCodeProvider, fields openCodeFields) map[string]interface{} {
 	result := make(map[string]interface{}, len(providers))
+	mergeModel := mergeOpenCodeModel
+	if fields.v2 {
+		mergeModel = mergeOpenCodeV2Model
+	}
 	for _, provider := range providers {
-		oldProvider := objectValue(existing[provider.ID])
-		oldProvider["npm"] = npmForOpenCodeProtocol(provider.Protocol, provider.NPM)
-		setOptionalString(oldProvider, "name", provider.Name)
+		old := objectValue(existing[provider.ID])
+		old[fields.sdk] = fields.packageForProtocol(provider.Protocol, provider.NPM)
+		setOptionalString(old, "name", provider.Name)
 
-		options := objectValue(oldProvider["options"])
+		options := objectValue(old[fields.options])
 		for key := range options {
-			if key != "baseURL" && key != "apiKey" && key != "headers" {
+			if key != "baseURL" && key != "apiKey" && (fields.v2 || key != "headers") {
 				delete(options, key)
 			}
 		}
@@ -308,51 +291,40 @@ func mergeOpenCodeProviders(existing map[string]interface{}, providers []SaveOpe
 			options[key] = value
 		}
 		setOptionalString(options, "baseURL", provider.BaseURL)
-		setOptionalObject(options, "headers", provider.Headers)
 		switch provider.APIKeyAction {
 		case "replace":
 			setOptionalString(options, "apiKey", provider.APIKey)
 		case "remove":
 			delete(options, "apiKey")
 		}
-		setOptionalObject(oldProvider, "options", options)
+		setOptionalObject(fields.headers(old, options), "headers", provider.Headers)
+		setOptionalObject(old, fields.options, options)
 
-		oldModels := objectValue(oldProvider["models"])
+		oldModels := objectValue(old["models"])
 		models := make(map[string]interface{}, len(provider.Models))
 		for _, model := range provider.Models {
-			models[model.Key] = mergeOpenCodeModel(objectValue(oldModels[model.Key]), model)
+			models[model.Key] = mergeModel(objectValue(oldModels[model.Key]), model)
 		}
-		setOptionalObject(oldProvider, "models", models)
-		result[provider.ID] = oldProvider
+		setOptionalObject(old, "models", models)
+		result[provider.ID] = old
 	}
 	return result
 }
 
 // mergeOpenCodeModel 只替换编辑器拥有的字段，保留模型及思考变体中的扩展字段。
 func mergeOpenCodeModel(existing map[string]interface{}, model SaveOpenCodeModel) map[string]interface{} {
-	limits := copyObject(objectValue(existing["limit"]))
 	oldVariants := objectValue(existing["variants"])
 	variants := make(map[string]interface{}, len(model.Variants))
 
 	applyOpenCodeImageDefaults(existing)
 	setOptionalString(existing, "id", model.APIModelID)
 	setOptionalString(existing, "name", model.Name)
-	for key, value := range map[string]int{
-		"context": model.ContextLimit,
-		"input":   model.InputLimit,
-		"output":  model.OutputLimit,
-	} {
-		delete(limits, key)
-		if value > 0 {
-			limits[key] = value
-		}
-	}
 	for name, variant := range model.Variants {
 		value := copyObject(objectValue(oldVariants[name]))
 		setOptionalString(value, "reasoningEffort", variant.ReasoningEffort)
 		setOptionalObject(variants, name, value)
 	}
-	setOptionalObject(existing, "limit", limits)
+	setOpenCodeModelLimits(existing, model)
 	options := copyObject(model.Options)
 	delete(options, "reasoningEffort")
 	setOptionalString(options, "reasoningEffort", model.DefaultReasoningEffort)
@@ -361,49 +333,9 @@ func mergeOpenCodeModel(existing map[string]interface{}, model SaveOpenCodeModel
 	return existing
 }
 
-// mergeOpenCodeV2Providers 写入 V2 原生 providers：运行时包在 package，
-// 连接参数在 settings，请求头在 headers。
-func mergeOpenCodeV2Providers(existing map[string]interface{}, providers []SaveOpenCodeProvider) map[string]interface{} {
-	result := make(map[string]interface{}, len(providers))
-	for _, provider := range providers {
-		oldProvider := objectValue(existing[provider.ID])
-		oldProvider["package"] = packageForOpenCodeProtocol(provider.Protocol, provider.NPM)
-		setOptionalString(oldProvider, "name", provider.Name)
-
-		settings := objectValue(oldProvider["settings"])
-		for key := range settings {
-			if key != "baseURL" && key != "apiKey" {
-				delete(settings, key)
-			}
-		}
-		for key, value := range provider.Options {
-			settings[key] = value
-		}
-		setOptionalString(settings, "baseURL", provider.BaseURL)
-		switch provider.APIKeyAction {
-		case "replace":
-			setOptionalString(settings, "apiKey", provider.APIKey)
-		case "remove":
-			delete(settings, "apiKey")
-		}
-		setOptionalObject(oldProvider, "settings", settings)
-		setOptionalObject(oldProvider, "headers", provider.Headers)
-
-		oldModels := objectValue(oldProvider["models"])
-		models := make(map[string]interface{}, len(provider.Models))
-		for _, model := range provider.Models {
-			models[model.Key] = mergeOpenCodeV2Model(objectValue(oldModels[model.Key]), model)
-		}
-		setOptionalObject(oldProvider, "models", models)
-		result[provider.ID] = oldProvider
-	}
-	return result
-}
-
 // mergeOpenCodeV2Model 写入 V2 原生模型字段，并把 V1 的 options/id/variants
 // 结构就地迁移为本代字段，避免同一模型混用两代嵌套格式。
 func mergeOpenCodeV2Model(existing map[string]interface{}, model SaveOpenCodeModel) map[string]interface{} {
-	limits := copyObject(objectValue(existing["limit"]))
 	settings := objectValue(existing["settings"])
 	if len(settings) == 0 {
 		settings = copyObject(objectValue(existing["options"]))
@@ -429,16 +361,6 @@ func mergeOpenCodeV2Model(existing map[string]interface{}, model SaveOpenCodeMod
 	delete(existing, "id")
 	delete(existing, "options")
 
-	for key, value := range map[string]int{
-		"context": model.ContextLimit,
-		"input":   model.InputLimit,
-		"output":  model.OutputLimit,
-	} {
-		delete(limits, key)
-		if value > 0 {
-			limits[key] = value
-		}
-	}
 	capabilities := copyObject(objectValue(existing["capabilities"]))
 	capabilities["input"] = stringListInterface(inputs)
 	if len(outputs) > 0 {
@@ -455,8 +377,23 @@ func mergeOpenCodeV2Model(existing map[string]interface{}, model SaveOpenCodeMod
 		delete(existing, "variants")
 	}
 	setOptionalObject(existing, "settings", settings)
-	setOptionalObject(existing, "limit", limits)
+	setOpenCodeModelLimits(existing, model)
 	return existing
+}
+
+func setOpenCodeModelLimits(existing map[string]interface{}, model SaveOpenCodeModel) {
+	limits := copyObject(objectValue(existing["limit"]))
+	for key, value := range map[string]int{
+		"context": model.ContextLimit,
+		"input":   model.InputLimit,
+		"output":  model.OutputLimit,
+	} {
+		delete(limits, key)
+		if value > 0 {
+			limits[key] = value
+		}
+	}
+	setOptionalObject(existing, "limit", limits)
 }
 
 // openCodeCapabilityValues 读取编辑器提交的识图开关（仍沿用 V1 字段名），
@@ -530,57 +467,32 @@ func applyOpenCodeImageDefaults(model map[string]interface{}) {
 	}
 }
 
-func npmForOpenCodeProtocol(protocol, configuredNPM string) string {
-	switch protocol {
-	case "messages":
-		return "@ai-sdk/anthropic"
-	case "responses":
-		return "@ai-sdk/openai"
-	case "gemini":
-		return "@ai-sdk/google"
-	case "custom":
-		// V2 的 aisdk: 前缀在 V1 中不存在，降级写入时去掉。
-		return strings.TrimPrefix(strings.TrimSpace(configuredNPM), "aisdk:")
-	default:
-		return "@ai-sdk/openai-compatible"
-	}
+var openCodeSDKs = map[string]string{
+	"chat":      "@ai-sdk/openai-compatible",
+	"messages":  "@ai-sdk/anthropic",
+	"responses": "@ai-sdk/openai",
+	"gemini":    "@ai-sdk/google",
 }
 
-func protocolForNPM(npm string) string {
-	switch npm {
-	case "@ai-sdk/anthropic":
-		return "messages"
-	case "@ai-sdk/openai":
-		return "responses"
-	case "@ai-sdk/google":
-		return "gemini"
-	default:
-		if npm == "" || npm == "@ai-sdk/openai-compatible" {
-			return "chat"
+func (f openCodeFields) packageForProtocol(protocol, configured string) string {
+	configured = strings.TrimSpace(configured)
+	if f.v2 && strings.HasPrefix(configured, "@opencode/") {
+		return configured
+	}
+	if protocol == "custom" {
+		if f.v2 {
+			return normalizeOpenCodePackage(configured)
 		}
-		return "custom"
+		return strings.TrimPrefix(configured, "aisdk:")
 	}
-}
-
-// packageForOpenCodeProtocol 返回 V2 的运行时包名。AI SDK 包统一加 aisdk: 前缀；
-// 自定义值已是 aisdk:/npm: 或 OpenCode 原生包时原样保留。
-func packageForOpenCodeProtocol(protocol, configured string) string {
-	// OpenCode 原生包保持原样，避免把内置适配器改写成 AI SDK 包。
-	if native := strings.TrimSpace(configured); strings.HasPrefix(native, "@opencode/") {
-		return native
+	sdk := openCodeSDKs[protocol]
+	if sdk == "" {
+		sdk = openCodeSDKs["chat"]
 	}
-	switch protocol {
-	case "messages":
-		return "aisdk:@ai-sdk/anthropic"
-	case "responses":
-		return "aisdk:@ai-sdk/openai"
-	case "gemini":
-		return "aisdk:@ai-sdk/google"
-	case "custom":
-		return normalizeOpenCodePackage(configured)
-	default:
-		return "aisdk:@ai-sdk/openai-compatible"
+	if f.v2 {
+		return "aisdk:" + sdk
 	}
+	return sdk
 }
 
 func normalizeOpenCodePackage(pkg string) string {
@@ -591,62 +503,47 @@ func normalizeOpenCodePackage(pkg string) string {
 	return "aisdk:" + pkg
 }
 
-func protocolForOpenCodePackage(pkg string) string {
-	name := strings.TrimSpace(pkg)
-	name = strings.TrimPrefix(name, "aisdk:")
-	name = strings.TrimPrefix(name, "@opencode/ai/providers/")
-	switch name {
-	case "@ai-sdk/anthropic", "anthropic":
-		return "messages"
-	case "@ai-sdk/openai", "openai":
-		return "responses"
-	case "@ai-sdk/google", "google", "gemini":
-		return "gemini"
-	case "", "@ai-sdk/openai-compatible", "openai-compatible":
-		return "chat"
-	default:
-		return "custom"
+func (f openCodeFields) protocolForPackage(name string) string {
+	if f.v2 {
+		name = strings.TrimPrefix(strings.TrimSpace(name), "aisdk:")
+		name = strings.TrimPrefix(name, "@opencode/ai/providers/")
+		if name == "gemini" {
+			return "gemini"
+		}
 	}
+	if name == "" {
+		return "chat"
+	}
+	for protocol, pkg := range openCodeSDKs {
+		if name == pkg || (f.v2 && name == strings.TrimPrefix(pkg, "@ai-sdk/")) {
+			return protocol
+		}
+	}
+	return "custom"
 }
 
-func openCodeProviderViews(providers map[string]interface{}, format string) []OpenCodeProviderView {
+func openCodeProviderViews(root map[string]interface{}, format string) []OpenCodeProviderView {
+	fields := openCodeProviderFields(format)
+	providers := objectValue(root[fields.providers])
 	result := make([]OpenCodeProviderView, 0, len(providers))
 	for id, rawProvider := range providers {
 		provider := objectValue(rawProvider)
-		view := OpenCodeProviderView{
-			ID:      id,
-			Name:    codec.StringValue(provider["name"]),
-			Headers: stringMapValue(provider["headers"]),
-			Models:  openCodeModelViews(objectValue(provider["models"]), format),
-		}
-		if format == openCodeFormatV1 {
-			options := objectValue(provider["options"])
-			apiKey := codec.StringValue(options["apiKey"])
-			viewOptions := copyObject(options)
-			delete(viewOptions, "apiKey")
-			delete(viewOptions, "baseURL")
+		options := objectValue(provider[fields.options])
+		apiKey := codec.StringValue(options["apiKey"])
+		sdk := codec.StringValue(provider[fields.sdk])
+		viewOptions := copyObject(options)
+		delete(viewOptions, "apiKey")
+		delete(viewOptions, "baseURL")
+		if !fields.v2 {
 			delete(viewOptions, "headers")
-			view.Protocol = protocolForNPM(codec.StringValue(provider["npm"]))
-			view.NPM = codec.StringValue(provider["npm"])
-			view.BaseURL = codec.StringValue(options["baseURL"])
-			view.APIKeyMasked = maskOpenCodeSecret(apiKey)
-			view.APIKeyPresent = apiKey != ""
-			view.Headers = stringMapValue(options["headers"])
-			view.Options = viewOptions
-		} else {
-			settings := objectValue(provider["settings"])
-			apiKey := codec.StringValue(settings["apiKey"])
-			viewOptions := copyObject(settings)
-			delete(viewOptions, "apiKey")
-			delete(viewOptions, "baseURL")
-			view.Protocol = protocolForOpenCodePackage(codec.StringValue(provider["package"]))
-			view.NPM = codec.StringValue(provider["package"])
-			view.BaseURL = codec.StringValue(settings["baseURL"])
-			view.APIKeyMasked = maskOpenCodeSecret(apiKey)
-			view.APIKeyPresent = apiKey != ""
-			view.Options = viewOptions
 		}
-		result = append(result, view)
+		result = append(result, OpenCodeProviderView{
+			ID: id, Name: codec.StringValue(provider["name"]), Protocol: fields.protocolForPackage(sdk), NPM: sdk,
+			Headers: stringMapValue(fields.headers(provider, options)["headers"]),
+			BaseURL: codec.StringValue(options["baseURL"]), APIKeyMasked: maskOpenCodeSecret(apiKey),
+			APIKeyPresent: apiKey != "", Options: viewOptions,
+			Models: openCodeModelViews(objectValue(provider["models"]), format),
+		})
 	}
 	return result
 }
@@ -741,7 +638,7 @@ func openCodeV2ModelOptions(model map[string]interface{}) map[string]interface{}
 		return options
 	}
 	options["modalities"] = map[string]interface{}{"input": inputs, "output": outputs}
-	options["attachment"] = containsString(inputs, "image")
+	options["attachment"] = slices.Contains(inputs, "image")
 	return options
 }
 
@@ -757,126 +654,6 @@ func stringListValue(value interface{}) []string {
 		}
 	}
 	return result
-}
-
-func containsString(values []string, target string) bool {
-	for _, value := range values {
-		if value == target {
-			return true
-		}
-	}
-	return false
-}
-
-func writeOpenCodeConfig(path string, previous, data []byte) error {
-	return filetxn.Replace(path, previous, data, filepath.Dir(path), 0600)
-}
-
-func normalizeJSONC(raw []byte) ([]byte, error) {
-	withoutComments := make([]byte, 0, len(raw))
-	inString := false
-	escaped := false
-	for index := 0; index < len(raw); index++ {
-		current := raw[index]
-		if inString {
-			withoutComments = append(withoutComments, current)
-			if escaped {
-				escaped = false
-			} else if current == '\\' {
-				escaped = true
-			} else if current == '"' {
-				inString = false
-			}
-			continue
-		}
-		if current == '"' {
-			inString = true
-			withoutComments = append(withoutComments, current)
-			continue
-		}
-		if current == '/' && index+1 < len(raw) && raw[index+1] == '/' {
-			index += 2
-			for index < len(raw) && raw[index] != '\n' && raw[index] != '\r' {
-				index++
-			}
-			if index < len(raw) {
-				withoutComments = append(withoutComments, raw[index])
-			}
-			continue
-		}
-		if current == '/' && index+1 < len(raw) && raw[index+1] == '*' {
-			index += 2
-			for index+1 < len(raw) && !(raw[index] == '*' && raw[index+1] == '/') {
-				index++
-			}
-			if index+1 >= len(raw) {
-				return nil, errors.New("JSONC 块注释没有结束")
-			}
-			index++
-			continue
-		}
-		withoutComments = append(withoutComments, current)
-	}
-
-	var output bytes.Buffer
-	inString = false
-	escaped = false
-	for index := 0; index < len(withoutComments); index++ {
-		current := withoutComments[index]
-		if inString {
-			output.WriteByte(current)
-			if escaped {
-				escaped = false
-			} else if current == '\\' {
-				escaped = true
-			} else if current == '"' {
-				inString = false
-			}
-			continue
-		}
-		if current == '"' {
-			inString = true
-			output.WriteByte(current)
-			continue
-		}
-		if current == ',' {
-			next := index + 1
-			for next < len(withoutComments) && (withoutComments[next] == ' ' || withoutComments[next] == '\t' || withoutComments[next] == '\n' || withoutComments[next] == '\r') {
-				next++
-			}
-			if next < len(withoutComments) && (withoutComments[next] == '}' || withoutComments[next] == ']') {
-				continue
-			}
-		}
-		output.WriteByte(current)
-	}
-	return output.Bytes(), nil
-}
-
-func isJSONC(raw []byte) bool {
-	inString := false
-	escaped := false
-	for index := 0; index+1 < len(raw); index++ {
-		current := raw[index]
-		if inString {
-			if escaped {
-				escaped = false
-			} else if current == '\\' {
-				escaped = true
-			} else if current == '"' {
-				inString = false
-			}
-			continue
-		}
-		if current == '"' {
-			inString = true
-			continue
-		}
-		if current == '/' && (raw[index+1] == '/' || raw[index+1] == '*') {
-			return true
-		}
-	}
-	return false
 }
 
 func maskOpenCodeSecret(secret string) string {

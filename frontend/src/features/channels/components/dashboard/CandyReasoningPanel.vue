@@ -58,7 +58,7 @@
         </UiAlert>
         <p v-else-if="!attempts.length && !running" class="text-sm text-muted-foreground">尚未开始。每次会发送当前题目，并本地验算答案，不把正确答案发给模型。</p>
         <div v-else-if="running && !currentText" class="flex items-center justify-center gap-3 py-6 text-sm text-muted-foreground">
-          <UiSpinner indeterminate size="20" />等待模型回答…
+          <UiSpinner size="20" />等待模型回答…
         </div>
         <template v-else-if="currentText && (running || runError)">
           <p v-if="runError" class="mb-2 text-xs text-muted-foreground">以下为未通过完整校验的草稿：</p>

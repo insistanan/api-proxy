@@ -2,6 +2,7 @@ package insights
 
 import (
 	"errors"
+	"insistanan/api-proxy/internal/api/common"
 	"net/http"
 	"strconv"
 	"time"
@@ -13,17 +14,10 @@ import (
 )
 
 func registerChat(group *gin.RouterGroup, manager *config.ConfigManager, store *insights.Store, service *insights.Service) {
-	ready := func(c *gin.Context) {
-		c.Header("Cache-Control", "no-store")
-	}
-	routes := group.Group("/insights/chat", ready)
+	routes := group.Group("/insights/chat", common.NoStore)
 	routes.GET("/route-options", func(c *gin.Context) {
 		options, err := (&llmgate.Caller{CfgManager: manager}).TextChannelOptions(c.Request.Context())
-		if err != nil {
-			writeInsightsError(c, err)
-			return
-		}
-		c.JSON(http.StatusOK, gin.H{"options": options})
+		common.WriteJSON(c, http.StatusOK, gin.H{"options": options}, err, writeInsightsError)
 	})
 	routes.GET("/messages", func(c *gin.Context) {
 		q := insights.MessageQuery{Limit: 50}
@@ -63,16 +57,11 @@ func registerChat(group *gin.RouterGroup, manager *config.ConfigManager, store *
 	})
 	routes.GET("/members", func(c *gin.Context) {
 		members, err := store.Members(c.Request.Context())
-		if err != nil {
-			writeInsightsError(c, err)
-			return
-		}
-		c.JSON(http.StatusOK, gin.H{"members": members})
+		common.WriteJSON(c, http.StatusOK, gin.H{"members": members}, err, writeInsightsError)
 	})
 	routes.PUT("/members/:key", func(c *gin.Context) {
 		var edit insights.MemberEdit
-		if err := c.ShouldBindJSON(&edit); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "成员资料无效"})
+		if !common.BindJSON(c, &edit, "成员资料无效") {
 			return
 		}
 		if edit.Routing != nil {
@@ -118,11 +107,7 @@ func registerChat(group *gin.RouterGroup, manager *config.ConfigManager, store *
 	})
 	routes.GET("/jobs", func(c *gin.Context) {
 		jobs, err := store.Jobs(c.Request.Context())
-		if err != nil {
-			writeInsightsError(c, err)
-			return
-		}
-		c.JSON(http.StatusOK, gin.H{"jobs": jobs})
+		common.WriteJSON(c, http.StatusOK, gin.H{"jobs": jobs}, err, writeInsightsError)
 	})
 	routes.POST("/jobs/:id/retry", func(c *gin.Context) {
 		if err := service.RetryJob(c.Request.Context(), c.Param("id")); err != nil {

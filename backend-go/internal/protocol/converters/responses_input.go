@@ -4,43 +4,36 @@ package converters
 import (
 	"encoding/json"
 	"fmt"
-	"insistanan/api-proxy/internal/protocol/codec"
-	"insistanan/api-proxy/internal/protocol/visionmedia"
-	"strings"
 	"time"
 
+	"insistanan/api-proxy/internal/protocol/codec"
+	"insistanan/api-proxy/internal/protocol/contract"
+	respitems "insistanan/api-proxy/internal/protocol/items"
 	"insistanan/api-proxy/internal/protocol/types"
+	"insistanan/api-proxy/internal/protocol/visionmedia"
 )
 
-func collapseSystemMessagesToHead(messages []map[string]interface{}) []map[string]interface{} {
-	if len(messages) <= 1 {
-		return messages
+func mergeResponsesConversionHistory(history, current []types.ResponsesItem, target string) ([]types.ResponsesItem, error) {
+	// 去重依赖原始 item 身份，必须在转换成目标协议之前完成。
+	if len(history) > 0 {
+		current = respitems.MergeResponsesItemsDedup(history, current)
 	}
+	if respitems.ResponsesItemsContainCompaction(current) {
+		return nil, contract.Unsupported("Responses compaction item 只能由 Responses 原生上游处理，无法转换为 %s", target)
+	}
+	return current, nil
+}
 
-	systemTexts := make([]string, 0)
-	nonSystem := make([]map[string]interface{}, 0, len(messages))
-	for _, msg := range messages {
-		if msg == nil {
-			continue
-		}
-		role, _ := msg["role"].(string)
-		content, _ := msg["content"].(string)
-		if role == "system" && strings.TrimSpace(content) != "" {
-			systemTexts = append(systemTexts, content)
-			continue
-		}
-		nonSystem = append(nonSystem, msg)
+func responsesMessagesAndSystem(sess *types.Session, input any, instructions, target string) ([]types.ResponsesItem, string, error) {
+	items, err := parseResponsesInput(input)
+	if err != nil {
+		return nil, "", err
 	}
-
-	if len(systemTexts) == 0 {
-		return nonSystem
+	items, err = mergeResponsesConversionHistory(sessionResponseItems(sess), items, target)
+	if err != nil {
+		return nil, "", err
 	}
-
-	merged := map[string]interface{}{
-		"role":    "system",
-		"content": strings.Join(systemTexts, "\n\n"),
-	}
-	return append([]map[string]interface{}{merged}, nonSystem...)
+	return extractResponsesSystem(items, instructions)
 }
 
 // parseResponsesInput 解析 input 字段（可能是 string 或 []ResponsesItem）
@@ -181,48 +174,6 @@ func buildClaudeMessageContent(content interface{}) []map[string]interface{} {
 	}
 
 	return claudeBlocks
-}
-
-func buildOpenAIMessageContent(content interface{}) interface{} {
-	if text, ok := content.(string); ok && text != "" {
-		return text
-	}
-
-	blocks := visionmedia.NormalizeContentBlocks(content)
-	if len(blocks) == 0 {
-		return nil
-	}
-
-	textParts := []string{}
-	openAIBlocks := []map[string]interface{}{}
-	hasVisionContent := false
-
-	for _, block := range blocks {
-		if text, ok := visionmedia.ExtractTextFromBlock(block); ok {
-			textParts = append(textParts, text)
-			openAIBlocks = append(openAIBlocks, map[string]interface{}{
-				"type": "text",
-				"text": text,
-			})
-			continue
-		}
-
-		if imageBlock, ok := visionmedia.ToOpenAIImageContentBlock(block); ok {
-			hasVisionContent = true
-			openAIBlocks = append(openAIBlocks, imageBlock)
-		}
-	}
-
-	if len(openAIBlocks) == 0 {
-		return nil
-	}
-	if hasVisionContent {
-		return openAIBlocks
-	}
-	if len(textParts) > 0 {
-		return strings.Join(textParts, "\n")
-	}
-	return nil
 }
 
 // JSONToMap 将 JSON 字节转为 map

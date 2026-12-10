@@ -64,6 +64,9 @@ func ConvertResponsesRequestToUpstream(serviceType string, model string, bodyByt
 		sess = nil
 	}
 	if serviceType != ResponsesUpstreamResponses && req != nil {
+		// 校验得到的 item 供后续转换复用；调用方仍持有原始请求。
+		parsed := *req
+		req = &parsed
 		if err := validateResponsesConversion(req, sess, bodyBytes, serviceType); err != nil {
 			return nil, err
 		}
@@ -333,18 +336,15 @@ func convertResponsesRequestToOpenAIChat(model string, bodyBytes []byte, stream 
 		return nil, &types.UnsupportedProtocolError{Err: fmt.Errorf("Responses compaction item 只能由 Responses 原生上游处理，无法转换为 OpenAI Chat")}
 	}
 
-	// 原始 reasoning_text 会关联到 assistant.reasoning_content；摘要不冒充原文。
-	includeHistoryThinking := upstream != nil && upstream.IncludeHistoryThinking
 	conversionBody := bodyBytes
-	var mergedItems []types.ResponsesItem
-	if sess != nil && req != nil && len(sess.Messages) > 0 {
+	if history := sessionResponseItems(sess); req != nil && len(history) > 0 {
 		currentItems, err := parseResponsesInput(req.Input)
 		if err != nil {
 			return nil, fmt.Errorf("解析 Responses input 失败: %w", err)
 		}
-		mergedItems = respitems.MergeResponsesItemsDedup(sess.Messages, currentItems)
-		if respitems.ResponsesItemsContainCompaction(mergedItems) {
-			return nil, &types.UnsupportedProtocolError{Err: fmt.Errorf("Responses compaction item 只能由 Responses 原生上游处理，无法转换为 OpenAI Chat")}
+		mergedItems, err := mergeResponsesConversionHistory(history, currentItems, "OpenAI Chat")
+		if err != nil {
+			return nil, err
 		}
 		conversionBody, err = sjson.SetBytes(bodyBytes, "input", mergedItems)
 		if err != nil {
@@ -355,55 +355,19 @@ func convertResponsesRequestToOpenAIChat(model string, bodyBytes []byte, stream 
 			return nil, err
 		}
 	}
-	base := ConvertResponsesToOpenAIChatRequestWithOptions(model, conversionBody, stream, includeHistoryThinking)
-
-	var chatReq map[string]interface{}
-	if err := json.Unmarshal(base, &chatReq); err != nil {
-		return nil, fmt.Errorf("解析 OpenAI Chat 转换结果失败: %w", err)
+	chatReq, err := buildResponsesChatRequest(model, gjson.ParseBytes(conversionBody), stream)
+	if err != nil {
+		return nil, err
 	}
-
-	if _, ok := chatReq["messages"].([]interface{}); !ok {
-		return nil, fmt.Errorf("OpenAI Chat 转换结果缺少 messages")
-	}
+	messages := chatReq["messages"].([]map[string]any)
 	if upstream != nil && upstream.RequireReasoningContent {
-		for index, raw := range chatReq["messages"].([]interface{}) {
-			message, ok := raw.(map[string]interface{})
-			if !ok {
-				return nil, fmt.Errorf("Chat 历史消息 %d 不是对象", index+1)
-			}
-			if message["role"] == "assistant" {
-				reasoning, _ := message["reasoning_content"].(string)
-				if reasoning == "" {
-					return nil, &types.ReasoningHistoryError{Message: fmt.Sprintf("assistant 历史消息 %d 缺少原始 reasoning_content，Responses 摘要或加密推理不能替代原文；请回传原始推理或开启新会话", index+1)}
-				}
+		for index, message := range messages {
+			if message["role"] == "assistant" && message["reasoning_content"] == nil {
+				return nil, &types.ReasoningHistoryError{Message: fmt.Sprintf("assistant 历史消息 %d 缺少原始 reasoning_content，Responses 摘要或加密推理不能替代原文；请回传原始推理或开启新会话", index+1)}
 			}
 		}
 	}
 
-	// session input 已在 Responses item 层合并；这里补齐历史中动态声明的工具，
-	// 避免工具转换因协议字段缺失而静默退化。
-	if len(mergedItems) > 0 && req != nil {
-		if toolDefinitions, err := collectResponsesToolDefinitions(req.Tools, mergedItems); err != nil {
-			return nil, fmt.Errorf("构建 OpenAI Chat tools 失败: %w", err)
-		} else if chatTools, err := responsesToolDefinitionsToOpenAIChatTools(toolDefinitions); err != nil {
-			return nil, fmt.Errorf("转换 OpenAI Chat tools 失败: %w", err)
-		} else if len(chatTools) > 0 {
-			chatReq["tools"] = chatTools
-			if toolChoice, err := responsesToolChoiceToOpenAIChat(req.ToolChoice); err != nil {
-				return nil, fmt.Errorf("转换 OpenAI Chat tool_choice 失败: %w", err)
-			} else if toolChoice != nil {
-				chatReq["tool_choice"] = toolChoice
-			}
-			if req.ParallelToolCalls != nil {
-				chatReq["parallel_tool_calls"] = *req.ParallelToolCalls
-			}
-		}
-	}
-
-	if _, hasTools := chatReq["tools"]; !hasTools {
-		delete(chatReq, "tool_choice")
-		delete(chatReq, "parallel_tool_calls")
-	}
 	if format, err := parseResponsesTextFormat(gjson.GetBytes(bodyBytes, "text").Value()); err != nil {
 		return nil, err
 	} else if format != nil {
@@ -439,17 +403,11 @@ func buildResponsesChatPromptCacheKey(model string, chatReq map[string]interface
 		baseURL = strings.TrimRight(upstream.GetEffectiveBaseURL(), "/#")
 	}
 	instructions := ""
-	if messages, ok := chatReq["messages"].([]interface{}); ok {
-		for _, raw := range messages {
-			msg, ok := raw.(map[string]interface{})
-			if !ok {
-				continue
-			}
-			if msg["role"] == "system" {
-				if text, ok := msg["content"].(string); ok {
-					instructions = text
-					break
-				}
+	for _, message := range chatReq["messages"].([]map[string]any) {
+		if message["role"] == "system" {
+			if text, ok := message["content"].(string); ok {
+				instructions = text
+				break
 			}
 		}
 	}

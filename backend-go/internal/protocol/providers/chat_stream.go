@@ -15,7 +15,8 @@ package providers
 import (
 	"encoding/json"
 	"fmt"
-	"sort"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -31,14 +32,10 @@ import (
 // 单 goroutine 顺序使用，不加锁。
 type chatToClaudeStreamState struct {
 	// 块索引分配
-	nextBlockIndex int
+	blocks claudeStreamBlocks
 
 	// 文本块状态
-	textBlockStarted       bool
-	textBlockIndex         int
 	textDeltaBuffer        strings.Builder
-	thinkingBlockStarted   bool
-	thinkingBlockIndex     int
 	hideReasoning          bool
 	parseEmbeddedReasoning bool
 	reasoningScope         string
@@ -52,9 +49,9 @@ type chatToClaudeStreamState struct {
 	embeddedReasoning    embeddedReasoningParser
 
 	// 工具调用聚合：上游 index → 累加器
-	toolCallAccumulator map[int]*ToolCallAccumulator
+	toolCallAccumulator map[int]*contract.ToolCallBuffer
 	// 供缓存快照的完整工具调用（index 有序导出）
-	assistantToolCalls map[int]types.OpenAIToolCall
+	assistantToolCalls []types.OpenAIToolCall
 
 	// message_start / 收尾状态
 	messageStartEmitted bool
@@ -71,9 +68,7 @@ type chatToClaudeStreamState struct {
 
 func newChatToClaudeStreamState() *chatToClaudeStreamState {
 	return &chatToClaudeStreamState{
-		textBlockIndex:      -1,
-		toolCallAccumulator: make(map[int]*ToolCallAccumulator),
-		assistantToolCalls:  make(map[int]types.OpenAIToolCall),
+		toolCallAccumulator: make(map[int]*contract.ToolCallBuffer),
 	}
 }
 
@@ -160,7 +155,7 @@ func (s *chatToClaudeStreamState) ProcessLine(line string) []string {
 		out = append(out, s.closeThinkingBlock()...)
 		out = append(out, s.closeTextBlock()...)
 		for _, tc := range toolCalls {
-			if _, ok := s.accumulateToolCall(tc); !ok {
+			if !s.accumulateToolCall(tc) {
 				return nil
 			}
 		}
@@ -245,43 +240,27 @@ func (s *chatToClaudeStreamState) finishEmbedded() ([]reasoningTextPart, bool) {
 	return tail, true
 }
 
-// accumulateToolCall 按上游 index 聚合单个工具调用增量；元素不是对象时返回 ok=false。
-func (s *chatToClaudeStreamState) accumulateToolCall(tc interface{}) (*ToolCallAccumulator, bool) {
-	toolCall, ok := tc.(map[string]interface{})
+func (s *chatToClaudeStreamState) accumulateToolCall(raw any) bool {
+	tool, ok := raw.(map[string]any)
 	if !ok {
-		s.streamFailed = true
-		s.streamError = fmt.Errorf("上游 Chat 工具增量必须是对象")
-		return nil, false
+		s.streamFailed, s.streamError = true, fmt.Errorf("上游 Chat 工具增量必须是对象")
+		return false
 	}
-	index := 0
-	if idx, ok := toolCall["index"].(float64); ok {
-		index = int(idx)
+	rawIndex, _ := tool["index"].(float64)
+	index := int(rawIndex)
+	call := s.toolCallAccumulator[index]
+	if call == nil {
+		call = &contract.ToolCallBuffer{}
+		s.toolCallAccumulator[index] = call
 	}
-	acc, exists := s.toolCallAccumulator[index]
-	if !exists {
-		acc = &ToolCallAccumulator{BlockIndex: -1}
-		s.toolCallAccumulator[index] = acc
+	if id, ok := tool["id"].(string); ok {
+		call.CallID = id
 	}
-	if id, ok := toolCall["id"].(string); ok {
-		acc.ID = id
-	}
-	if function, ok := toolCall["function"].(map[string]interface{}); ok {
-		if name, ok := function["name"].(string); ok {
-			acc.Name += name
-		}
-		if args, ok := function["arguments"].(string); ok {
-			acc.Arguments += args
-		}
-	}
-	s.assistantToolCalls[index] = types.OpenAIToolCall{
-		ID:   acc.ID,
-		Type: "function",
-		Function: types.OpenAIToolCallFunction{
-			Name:      acc.Name,
-			Arguments: acc.Arguments,
-		},
-	}
-	return acc, true
+	function, _ := tool["function"].(map[string]any)
+	name, _ := function["name"].(string)
+	arguments, _ := function["arguments"].(string)
+	call.AppendChatFragments(name, arguments)
+	return true
 }
 
 // Finish 流结束（[DONE] 或 scanner EOF）时的统一收尾，只执行一次。
@@ -303,7 +282,7 @@ func (s *chatToClaudeStreamState) Finish() []string {
 	// 正常结束却只有推理内容，客户端得不到回答。保留长度截断语义，
 	// 也不误伤只调用工具的有效回合；错误交给消费端输出并记录失败。
 	if s.reasoningDeltaBuffer.Len() > 0 && strings.TrimSpace(s.assistantTextBuffer.String()) == "" &&
-		len(s.assistantToolCalls) == 0 && (s.pendingStopReason == "" || s.pendingStopReason == "end_turn") {
+		len(s.assistantToolCalls) == 0 && len(s.toolCallAccumulator) == 0 && (s.pendingStopReason == "" || s.pendingStopReason == "end_turn") {
 		s.streamFailed = true
 		s.streamError = NewUpstreamStreamFailedError(false, "上游模型仅返回思考内容，没有回复正文或工具调用；请重试或更换模型")
 		return nil
@@ -326,7 +305,7 @@ func (s *chatToClaudeStreamState) Finish() []string {
 			out = append(out, delta)
 		}
 	}
-	out = append(out, sse.Event{Name: "message_stop", Payload: sse.ClaudeMessageStop{Type: "message_stop"}}.Encode())
+	out = append(out, sse.ClaudeStop())
 	return out
 }
 
@@ -343,12 +322,7 @@ func (s *chatToClaudeStreamState) acceptContentParts(parts []reasoningTextPart) 
 		}
 		out = append(out, s.closeThinkingBlock()...)
 		s.assistantTextBuffer.WriteString(part.text)
-		if !s.textBlockStarted {
-			s.textBlockIndex = s.nextBlockIndex
-			s.nextBlockIndex++
-			s.textBlockStarted = true
-			out = append(out, s.emitTextBlockStart())
-		}
+		out = s.blocks.text.start(out, &s.blocks, sse.ClaudeTextStart)
 		s.textDeltaBuffer.WriteString(part.text)
 		if shouldFlushOpenAITextDelta(s.textDeltaBuffer.String(), part.text) {
 			out = append(out, s.flushTextDelta()...)
@@ -363,27 +337,12 @@ func (s *chatToClaudeStreamState) acceptReasoning(text string) []string {
 		return nil
 	}
 	out := s.closeTextBlock()
-	if !s.thinkingBlockStarted {
-		s.thinkingBlockIndex = s.nextBlockIndex
-		s.nextBlockIndex++
-		s.thinkingBlockStarted = true
-		out = append(out, sse.Event{Name: "content_block_start", Payload: sse.ClaudeContentBlockStart{
-			Type: "content_block_start", Index: s.thinkingBlockIndex,
-			ContentBlock: sse.ClaudeThinkingBlock{Type: "thinking"},
-		}}.Encode())
-	}
-	return append(out, sse.Event{Name: "content_block_delta", Payload: sse.ClaudeContentBlockDelta{
-		Type: "content_block_delta", Index: s.thinkingBlockIndex,
-		Delta: sse.ClaudeThinkingDelta{Type: "thinking_delta", Thinking: text},
-	}}.Encode())
+	out = s.blocks.reasoning.start(out, &s.blocks, sse.ClaudeThinkingStart)
+	return append(out, sse.ClaudeThinking(s.blocks.reasoning.index, text))
 }
 
 func (s *chatToClaudeStreamState) closeThinkingBlock() []string {
-	if !s.thinkingBlockStarted {
-		return nil
-	}
-	s.thinkingBlockStarted = false
-	return []string{emitChatContentBlockStop(s.thinkingBlockIndex)}
+	return s.blocks.reasoning.stop(nil)
 }
 
 // Failed 报告本次流是否以错误告终（上游 error 事件）。
@@ -408,146 +367,51 @@ func chatStopReasonFromFinish(finishReason string) string {
 
 func (s *chatToClaudeStreamState) emitMessageStart() string {
 	s.messageStartEmitted = true
-	return sse.Event{Name: "message_start", Payload: sse.ClaudeMessageStart{
-		Type: "message_start",
-		Message: sse.ClaudeMessage{
-			ID:      fmt.Sprintf("msg_%s", uuid.New().String()),
-			Type:    "message",
-			Role:    "assistant",
-			Content: []interface{}{},
-			Model:   s.streamModel,
-			Usage:   map[string]interface{}{"input_tokens": 0, "output_tokens": 1},
-		},
-	}}.Encode()
-}
-
-func (s *chatToClaudeStreamState) emitTextBlockStart() string {
-	return sse.Event{Name: "content_block_start", Payload: sse.ClaudeContentBlockStart{
-		Type: "content_block_start", Index: s.textBlockIndex,
-		ContentBlock: sse.ClaudeTextBlock{Type: "text"},
-	}}.Encode()
-}
-
-func (s *chatToClaudeStreamState) emitTextDelta(text string) string {
-	if text == "" {
-		return ""
-	}
-	return sse.Event{Name: "content_block_delta", Payload: sse.ClaudeContentBlockDelta{
-		Type: "content_block_delta", Index: s.textBlockIndex,
-		Delta: sse.ClaudeTextDelta{Type: "text_delta", Text: text},
-	}}.Encode()
+	return sse.ClaudeStart(fmt.Sprintf("msg_%s", uuid.New().String()), s.streamModel, map[string]interface{}{"input_tokens": 0, "output_tokens": 1})
 }
 
 func (s *chatToClaudeStreamState) flushTextDelta() []string {
-	if !s.textBlockStarted || s.textDeltaBuffer.Len() == 0 {
+	if !s.blocks.text.active || s.textDeltaBuffer.Len() == 0 {
 		return nil
 	}
-	event := s.emitTextDelta(s.textDeltaBuffer.String())
+	event := sse.ClaudeText(s.blocks.text.index, s.textDeltaBuffer.String())
 	s.textDeltaBuffer.Reset()
-	if event == "" {
-		return nil
-	}
 	return []string{event}
 }
 
 func (s *chatToClaudeStreamState) closeTextBlock() []string {
-	if !s.textBlockStarted {
-		return nil
-	}
-	out := s.flushTextDelta()
-	out = append(out, emitChatContentBlockStop(s.textBlockIndex))
-	s.textBlockStarted = false
-	s.textBlockIndex = -1
-	return out
-}
-
-// emitChatToolCallStart 发送工具调用 content_block_start（要求 acc 已分配块索引）。
-func emitChatToolCallStart(acc *ToolCallAccumulator) string {
-	return sse.Event{Name: "content_block_start", Payload: sse.ClaudeContentBlockStart{
-		Type: "content_block_start", Index: acc.BlockIndex,
-		ContentBlock: sse.ClaudeToolUseBlock{Type: "tool_use", ID: acc.ID, Name: acc.Name, Input: map[string]interface{}{}},
-	}}.Encode()
-}
-
-func emitChatToolArgumentDelta(acc *ToolCallAccumulator, partialJSON string) string {
-	if partialJSON == "" {
-		return ""
-	}
-	return sse.Event{Name: "content_block_delta", Payload: sse.ClaudeContentBlockDelta{
-		Type: "content_block_delta", Index: acc.BlockIndex,
-		Delta: sse.ClaudeInputJSONDelta{Type: "input_json_delta", PartialJSON: partialJSON},
-	}}.Encode()
-}
-
-func emitChatContentBlockStop(index int) string {
-	return sse.Event{Name: "content_block_stop", Payload: sse.ClaudeContentBlockStop{
-		Type: "content_block_stop", Index: index,
-	}}.Encode()
-}
-
-// closeToolCall 只在整批调用通过校验后交付，名称与原始参数各发送一次。
-func (s *chatToClaudeStreamState) closeToolCall(index int) []string {
-	acc := s.toolCallAccumulator[index]
-	acc.BlockIndex = s.nextBlockIndex
-	s.nextBlockIndex++
-	delete(s.toolCallAccumulator, index)
-	return []string{
-		emitChatToolCallStart(acc),
-		emitChatToolArgumentDelta(acc, acc.Arguments),
-		emitChatContentBlockStop(acc.BlockIndex),
-	}
+	return s.blocks.text.stop(s.flushTextDelta())
 }
 
 func (s *chatToClaudeStreamState) closeAllToolCalls() []string {
 	if len(s.toolCallAccumulator) == 0 {
 		return nil
 	}
-	indexes := make([]int, 0, len(s.toolCallAccumulator))
-	for index := range s.toolCallAccumulator {
-		indexes = append(indexes, index)
-	}
-	sort.Ints(indexes)
-	// 同批全部校验后才发任何工具，避免其它调用无效时客户端已执行了部分工具。
-	for _, index := range indexes {
-		acc := s.toolCallAccumulator[index]
-		if err := validateChatStreamToolCall(index, acc); err != nil {
-			s.streamFailed = true
-			s.streamError = err
+	indices := slices.Sorted(maps.Keys(s.toolCallAccumulator))
+	// 同批全部校验后才交付，避免部分工具已被客户端执行。
+	for _, index := range indices {
+		call := s.toolCallAccumulator[index]
+		if strings.TrimSpace(call.CallID) == "" || strings.TrimSpace(call.Name) == "" {
+			s.streamFailed, s.streamError = true, fmt.Errorf("上游 Chat 工具 %d 缺少调用 ID 或名称", index)
+			return nil
+		}
+		arguments := call.Arguments.String()
+		if !gjson.Valid(arguments) || !gjson.Parse(arguments).IsObject() {
+			s.streamFailed, s.streamError = true, fmt.Errorf("上游 Chat 工具 %d 的参数不是有效 JSON 对象", index)
 			return nil
 		}
 	}
 	var out []string
-	for _, index := range indexes {
-		out = append(out, s.closeToolCall(index)...)
+	for _, index := range indices {
+		call := s.toolCallAccumulator[index]
+		arguments := call.Arguments.String()
+		s.assistantToolCalls = append(s.assistantToolCalls, types.OpenAIToolCall{
+			ID: call.CallID, Type: "function", Function: types.OpenAIToolCallFunction{Name: call.Name, Arguments: arguments},
+		})
+		out = append(out, claudeToolEvents(s.blocks.takeIndex(), call.CallID, call.Name, arguments)...)
 	}
+	clear(s.toolCallAccumulator)
 	return out
-}
-
-func validateChatStreamToolCall(index int, acc *ToolCallAccumulator) error {
-	if strings.TrimSpace(acc.ID) == "" || strings.TrimSpace(acc.Name) == "" {
-		return fmt.Errorf("上游 Chat 工具 %d 缺少调用 ID 或名称", index)
-	}
-	// 只校验不反序列化再编码，避免大整数精度损失和定稿路径的额外对象分配。
-	if !gjson.Valid(acc.Arguments) || !gjson.Parse(acc.Arguments).IsObject() {
-		return fmt.Errorf("上游 Chat 工具 %d 的参数不是有效 JSON 对象", index)
-	}
-	return nil
-}
-
-func snapshotChatAssistantToolCalls(calls map[int]types.OpenAIToolCall) []types.OpenAIToolCall {
-	if len(calls) == 0 {
-		return nil
-	}
-	indexes := make([]int, 0, len(calls))
-	for index := range calls {
-		indexes = append(indexes, index)
-	}
-	sort.Ints(indexes)
-	toolCalls := make([]types.OpenAIToolCall, 0, len(indexes))
-	for _, index := range indexes {
-		toolCalls = append(toolCalls, calls[index])
-	}
-	return toolCalls
 }
 
 func (s *chatToClaudeStreamState) emitMessageDelta() string {
@@ -558,5 +422,5 @@ func (s *chatToClaudeStreamState) emitMessageDelta() string {
 		s.pendingStopReason = "end_turn"
 	}
 	s.messageDeltaEmitted = true
-	return buildOpenAIMessageDeltaEvent(s.pendingStopReason, s.streamUsage, s.hasStreamUsage)
+	return claudeDeltaWithOpenAIUsage(s.pendingStopReason, s.streamUsage, s.hasStreamUsage)
 }

@@ -2,15 +2,15 @@ package clients
 
 import (
 	"fmt"
+	"gopkg.in/yaml.v3"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
 
-	"gopkg.in/yaml.v3"
-
 	"insistanan/api-proxy/internal/clients/filetxn"
+	"insistanan/api-proxy/internal/protocol/codec"
 )
 
 var dshSettingsMu sync.Mutex
@@ -110,14 +110,7 @@ func readDSHSettingsFile(path string) (map[string]interface{}, []byte, bool, err
 func extractDSHProviders(root map[string]interface{}) map[string]DSHProvider {
 	providers := make(map[string]DSHProvider)
 
-	piAI, ok := root["llm-pi-ai"].(map[string]interface{})
-	if !ok {
-		return providers
-	}
-	provMap, ok := piAI["providers"].(map[string]interface{})
-	if !ok {
-		return providers
-	}
+	provMap := objectValue(objectValue(root["llm-pi-ai"])["providers"])
 	for k, v := range provMap {
 		pm, ok := v.(map[string]interface{})
 		if !ok {
@@ -129,18 +122,11 @@ func extractDSHProviders(root map[string]interface{}) map[string]DSHProvider {
 }
 
 func mapToDSHProvider(m map[string]interface{}) DSHProvider {
-	p := DSHProvider{}
-	if v, ok := m["apiKeyEnv"].(string); ok {
-		p.APIKeyEnv = strings.TrimSpace(v)
-	}
-	if v, ok := m["api"].(string); ok {
-		p.API = v
-	}
-	if v, ok := m["baseURL"].(string); ok {
-		p.BaseURL = v
-	}
-	if v, ok := m["displayName"].(string); ok {
-		p.DisplayName = v
+	p := DSHProvider{
+		APIKeyEnv:   strings.TrimSpace(codec.StringValue(m["apiKeyEnv"])),
+		API:         codec.StringValue(m["api"]),
+		BaseURL:     codec.StringValue(m["baseURL"]),
+		DisplayName: codec.StringValue(m["displayName"]),
 	}
 	if models, ok := m["models"].([]interface{}); ok {
 		for _, mi := range models {
@@ -155,12 +141,10 @@ func mapToDSHProvider(m map[string]interface{}) DSHProvider {
 }
 
 func mapToDSHModel(m map[string]interface{}) DSHModel {
-	model := DSHModel{}
-	if v, ok := m["id"].(string); ok {
-		model.ID = v
-	}
-	if v, ok := m["name"].(string); ok {
-		model.Name = v
+	model := DSHModel{
+		ID:               codec.StringValue(m["id"]),
+		Name:             codec.StringValue(m["name"]),
+		ReasoningEfforts: m["reasoningEfforts"],
 	}
 	if v, ok := m["input"].([]interface{}); ok {
 		for _, item := range v {
@@ -168,10 +152,6 @@ func mapToDSHModel(m map[string]interface{}) DSHModel {
 				model.Input = append(model.Input, s)
 			}
 		}
-	}
-	// reasoningEfforts 可以是 map 或 bool，原样保留
-	if v, ok := m["reasoningEfforts"]; ok {
-		model.ReasoningEfforts = v
 	}
 	if v, ok := m["contextWindow"]; ok {
 		if n := toInt(v); n > 0 {
@@ -192,12 +172,9 @@ func extractDSHDefaultModel(root map[string]interface{}) *DSHDefaultModel {
 	if !ok {
 		return nil
 	}
-	result := &DSHDefaultModel{}
-	if v, ok := dm["provider"].(string); ok {
-		result.Provider = v
-	}
-	if v, ok := dm["model"].(string); ok {
-		result.Model = v
+	result := &DSHDefaultModel{
+		Provider: codec.StringValue(dm["provider"]),
+		Model:    codec.StringValue(dm["model"]),
 	}
 	if result.Provider == "" && result.Model == "" {
 		return nil
@@ -207,14 +184,7 @@ func extractDSHDefaultModel(root map[string]interface{}) *DSHDefaultModel {
 
 // extractDSHTheme 提取 ui-theme.preference。
 func extractDSHTheme(root map[string]interface{}) string {
-	theme, ok := root["ui-theme"].(map[string]interface{})
-	if !ok {
-		return ""
-	}
-	if v, ok := theme["preference"].(string); ok {
-		return v
-	}
-	return ""
+	return codec.StringValue(objectValue(root["ui-theme"])["preference"])
 }
 
 // orderedDSHProviderKeys 统一 provider 列表顺序：requested 里实际存在的 key 优先
@@ -288,19 +258,6 @@ func GetDSHSettings() (DSHSettingsResponse, error) {
 		DefaultModel:    extractDSHDefaultModel(root),
 		Theme:           extractDSHTheme(root),
 	}, nil
-}
-
-// extractDSHProviderKeysOrdered 用 yaml.Node 按文件顺序提取 provider key。
-func extractDSHProviderKeysOrdered(path string) []string {
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return nil
-	}
-	keys, err := parseDSHProviderKeysOrdered(raw)
-	if err != nil {
-		return nil
-	}
-	return keys
 }
 
 func parseDSHProviderKeysOrdered(raw []byte) ([]string, error) {
@@ -397,9 +354,9 @@ func marshalDSHYAML(root map[string]interface{}, providerKeys []string, provider
 	if err := node.Encode(root); err != nil {
 		return nil, fmt.Errorf("序列化 DSH 配置失败: %w", err)
 	}
-	reorderYAMLMapping(&node, orderedRootKeys(root))
+	reorderYAMLMapping(&node, []string{"ui-onboarding", "llm-pi-ai", "llm-deepseek", "agent-default-model", "ui-theme"})
 	if piAI := nodeValue(&node, "llm-pi-ai"); piAI != nil {
-		reorderYAMLMapping(piAI, orderedPiAIKeys(objectValue(root["llm-pi-ai"])))
+		reorderYAMLMapping(piAI, []string{"apiKeyEnv", "api", "baseURL", "displayName", "models", "providers"})
 		if entries := nodeValue(piAI, "providers"); entries != nil {
 			reorderYAMLMapping(entries, orderedDSHProviderKeys(providerKeys, providers))
 		}
@@ -436,98 +393,6 @@ func reorderYAMLMapping(node *yaml.Node, keys []string) {
 		}
 	}
 	node.Content = ordered
-}
-
-// orderedRootKeys 返回 root map 的 key 顺序，优先使用文件原始顺序。
-func orderedRootKeys(root map[string]interface{}) []string {
-	// 固定的 key 优先顺序
-	preferred := []string{
-		"ui-onboarding", "llm-pi-ai", "llm-deepseek",
-		"agent-default-model", "ui-theme",
-	}
-	seen := make(map[string]bool)
-	keys := []string{}
-	for _, k := range preferred {
-		if _, ok := root[k]; ok {
-			keys = append(keys, k)
-			seen[k] = true
-		}
-	}
-	// 添加其他未列出的 key
-	for k := range root {
-		if !seen[k] {
-			keys = append(keys, k)
-		}
-	}
-	return keys
-}
-
-// orderedPiAIKeys 返回 llm-pi-ai map 的 key 顺序。
-func orderedPiAIKeys(piAI map[string]interface{}) []string {
-	preferred := []string{"apiKeyEnv", "api", "baseURL", "displayName", "models", "providers"}
-	seen := make(map[string]bool)
-	keys := []string{}
-	for _, k := range preferred {
-		if _, ok := piAI[k]; ok {
-			keys = append(keys, k)
-			seen[k] = true
-		}
-	}
-	for k := range piAI {
-		if !seen[k] {
-			keys = append(keys, k)
-		}
-	}
-	return keys
-}
-
-func dshProviderToMap(p DSHProvider) map[string]interface{} {
-	m := make(map[string]interface{})
-	if reference := strings.TrimSpace(p.APIKeyEnv); reference != "" {
-		m["apiKeyEnv"] = reference
-	}
-	if p.API != "" {
-		m["api"] = p.API
-	}
-	if p.BaseURL != "" {
-		m["baseURL"] = p.BaseURL
-	}
-	if p.DisplayName != "" {
-		m["displayName"] = p.DisplayName
-	}
-	if len(p.Models) > 0 {
-		models := make([]interface{}, len(p.Models))
-		for i, model := range p.Models {
-			models[i] = dshModelToMap(model)
-		}
-		m["models"] = models
-	}
-	return m
-}
-
-func dshModelToMap(m DSHModel) map[string]interface{} {
-	result := make(map[string]interface{})
-	result["id"] = m.ID
-	if m.Name != "" {
-		result["name"] = m.Name
-	}
-	if len(m.Input) > 0 {
-		inputs := make([]interface{}, len(m.Input))
-		for i, v := range m.Input {
-			inputs[i] = v
-		}
-		result["input"] = inputs
-	}
-	if m.ReasoningEfforts != nil {
-		result["reasoningEfforts"] = m.ReasoningEfforts
-	}
-	if m.ContextWindow != nil {
-		result["contextWindow"] = *m.ContextWindow
-	}
-	if m.MaxTokens != nil {
-		result["maxTokens"] = *m.MaxTokens
-	}
-	return result
 }
 
 func toInt(v interface{}) int {

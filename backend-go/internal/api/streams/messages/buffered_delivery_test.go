@@ -27,7 +27,7 @@ func TestBufferedStreamDeliversQueuedTextBeforeUpstreamError(t *testing.T) {
 	close(events)
 	upstreamErr := errors.New("upstream disconnected")
 	// 错误在开始消费前已到达，确定覆盖先收到错误的顺序。
-	_, err := processStreamEvents(c, c.Writer, c.Writer, events, nil, ctx, env, time.Now(), nil, upstreamErr)
+	_, err := processStreamEvents(c, c.Writer, c.Writer, &upstreamMessageEvents{data: events, pendingErr: upstreamErr}, ctx, env, time.Now(), nil)
 	require.ErrorIs(t, err, upstreamErr)
 	output := recorder.Body.String()
 	require.Contains(t, output, "queued text")

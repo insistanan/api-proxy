@@ -168,7 +168,7 @@ describe('日志状态与会话缓存', () => {
       await store.loadConversations()
       resolve({ conversations: [], total: 0 })
       await pending
-      expect(fetch).toHaveBeenLastCalledWith(expect.objectContaining({ q: '搜索_100%', status: 'failed', from: store.fromFilter, to: store.toFilter }))
+      expect(fetch).toHaveBeenLastCalledWith(expect.objectContaining({ q: '搜索_100%', status: 'failed', from: store.fromFilter, to: store.toFilter }), expect.any(AbortSignal))
       expect(store.conversations[0]?.latest.requestId).toBe('new')
       expect(store.totalConversations).toBe(1)
     }
@@ -217,7 +217,7 @@ describe('日志状态与会话缓存', () => {
       const fetch = vi.spyOn(observabilityApi, 'getLogConversationRequests').mockImplementation(params => Promise.resolve({ logs: [summary(params.anchor || 'latest', params.anchor ? 1 : 300)] }))
       const store = freshStore()
       await store.locateRequest('old')
-      expect(fetch).toHaveBeenLastCalledWith(expect.objectContaining({ key: 'responses:one', anchor: 'old' }))
+      expect(fetch).toHaveBeenLastCalledWith(expect.objectContaining({ key: 'responses:one', anchor: 'old' }), expect.any(AbortSignal))
       expect(store.requests[0]!.requestId).toBe('old')
       expect(store.anchored).toBe(true)
     }

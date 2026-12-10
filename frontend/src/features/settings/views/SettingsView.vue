@@ -9,7 +9,7 @@
 
     <div class="settings-layout" :inert="saving || reloadRequired" :aria-busy="saving || undefined">
       <nav class="settings-nav" aria-label="设置分类">
-        <UiList v-model:selected="selectedSections" nav mandatory density="compact" bg-color="transparent">
+        <UiList v-model:selected="selectedSections" nav>
           <UiListItem v-for="section in settingsSections" :key="section.key" :value="section.key" :prepend-icon="section.icon" :title="section.label" :aria-current="activeSection === section.key ? 'page' : undefined">
             <template #append><span v-if="!loading && dirtySections[section.key]" class="settings-dirty-dot" aria-label="有未保存的修改"></span></template>
           </UiListItem>
@@ -26,7 +26,7 @@
           <p>下载网关当前生效的 config.json，包含所有协议的渠道、分组，以及网络、请求与日志、内容安全、客户端伪装、通用提示词和 Skills 目录设置。页面上未保存的修改不会导出。</p>
           <p class="mt-2 text-sm text-muted-foreground">导出时会移除已退役的意图匹配、语义检测、旧压缩配置和临时调度状态。此文件不包含外观偏好、模型建议、MCP / Skills 内容、客户端配置、启动环境变量或数据库；完整迁移需另行备份。</p>
           <p class="mt-2 text-sm text-muted-foreground">将下载的 <code>config.json</code> 替换到程序运行目录下的 <code>.config/config.json</code> 即可。文件包含渠道密钥，请妥善保管。</p>
-          <UiAlert v-if="exportNotice" :type="exportNotice.type" variant="tonal" density="compact" class="mt-5">
+          <UiAlert v-if="exportNotice" :type="exportNotice.type" class="mt-5">
             {{ exportNotice.message }}
           </UiAlert>
           <div class="settings-actions">
@@ -34,7 +34,7 @@
           </div>
         </section>
         <template v-else>
-        <UiAlert v-if="loadError" type="error" variant="tonal" density="compact" class="mb-5">
+        <UiAlert v-if="loadError" type="error" class="mb-5">
           {{ loadError }}
         </UiAlert>
 
@@ -49,13 +49,7 @@
           </div>
 
           <UiForm ref="formRef" @submit.prevent="saveNetworkSettings">
-            <div class="setting-row">
-              <div class="setting-copy">
-                <div class="text-base font-medium">全局上游代理</div>
-                <div class="text-sm text-muted-foreground mt-1">用于网关访问上游服务；单个渠道可选择继承、直连或独立代理。</div>
-              </div>
-              <UiSwitch v-model="proxyEnabled" color="primary" inset hide-details aria-label="启用全局上游代理" />
-            </div>
+            <SettingRow v-model="proxyEnabled" title="全局上游代理" description="用于网关访问上游服务；单个渠道可选择继承、直连或独立代理。" description-class="mt-1" switch-label="启用全局上游代理" />
 
             <Transition name="ui-expand">
               <div v-if="proxyEnabled" class="proxy-editor">
@@ -64,7 +58,6 @@
                   label="代理地址"
                   placeholder="http://127.0.0.1:7897"
                   prepend-inner-icon="mdi-web"
-                  variant="outlined"
                   density="comfortable"
                   autocomplete="off"
                   spellcheck="false"
@@ -73,15 +66,11 @@
               </div>
             </Transition>
 
-            <UiAlert v-if="notice" :type="notice.type" variant="tonal" density="compact" class="mt-5">
+            <UiAlert v-if="notice" :type="notice.type" class="mt-5">
               {{ notice.message }}
             </UiAlert>
 
-            <div class="settings-actions">
-              <UiButton type="submit" color="primary" prepend-icon="mdi-content-save" :loading="saving" :disabled="!networkDirty">
-                保存网络设置
-              </UiButton>
-            </div>
+            <SettingsSaveAction type="submit" :loading="saving" :disabled="!networkDirty">保存网络设置</SettingsSaveAction>
           </UiForm>
         </section>
 
@@ -110,9 +99,10 @@
 </template>
 
 <script setup lang="ts">
+import SettingsSaveAction from '@/features/settings/components/SettingsSaveAction.vue'
+import SettingRow from '@/features/settings/components/SettingRow.vue'
 import DraftGuard from '@/shared/components/overlay/DraftGuard.vue'
 import UiButton from '@/shared/ui/button/Button.vue'
-import UiSwitch from '@/shared/ui/check/Switch.vue'
 import UiAlert from '@/shared/ui/feedback/Alert.vue'
 import UiInput from '@/shared/ui/field/Input.vue'
 import UiForm from '@/shared/ui/form/Form.vue'
@@ -139,7 +129,7 @@ import ContentSafetySettingsSection from '@/features/settings/components/Content
 import { defaultContentSafety, normalizeContentSafety, validateContentSafetyForSave } from '@/features/settings/utils/contentSafetyForm'
 import ThemePanel from '@/shared/theme/components/ThemePanel.vue'
 import type { SettingsSection, SettingsNotice as Notice } from '@/features/settings/composables/types'
-import { reportSettingsSaveError, requireSavedSection } from '@/features/settings/composables/reportSettingsSaveError'
+import { settingsSaver, updateSettingsSection } from '@/features/settings/composables/reportSettingsSaveError'
 import { downloadBlob } from '@/shared/utils/download'
 
 const formRef = ref()
@@ -261,35 +251,21 @@ const loadSettings = async () => {
   }
 }
 
-const saveNetworkSettings = async () => {
-  if (saving.value || loading.value || reloadRequired.value) return
-  saving.value = true
-  notice.value = null
-  try {
-    if (proxyEnabled.value) {
-      const { valid } = await formRef.value.validate()
-      if (!valid) return
-    }
-    const settings = await settingsApi.updateSettings({
-      network: {
-        // 提交规范化值：开关关闭时同步清空地址，避免后端残留旧代理地址强制生效
-        upstreamProxyUrl: normalizedProxyUrl.value,
-        upstreamProxyEnabled: proxyEnabled.value
-      }
-    })
-    const saved = requireSavedSection(settings.network, '网络')
-    applyNetwork(saved.upstreamProxyUrl.trim(), saved.upstreamProxyEnabled)
-    notice.value = { type: 'success', message: '网络设置已保存' }
-  } catch (error) {
-    notice.value = reportSettingsSaveError(error, reloadRequired)
-  } finally {
-    saving.value = false
+const saveNetworkSettings = settingsSaver(saving, reloadRequired, notice)(async () => {
+  if (proxyEnabled.value) {
+    const { valid } = await formRef.value.validate()
+    if (!valid) return
   }
-}
+  const saved = await updateSettingsSection('network', {
+    // 提交规范化值：开关关闭时同步清空地址，避免后端残留旧代理地址强制生效
+    upstreamProxyUrl: normalizedProxyUrl.value,
+    upstreamProxyEnabled: proxyEnabled.value
+  }, '网络')
+  applyNetwork(saved.upstreamProxyUrl.trim(), saved.upstreamProxyEnabled)
+  notice.value = { type: 'success', message: '网络设置已保存' }
+}, () => loading.value)
 
-const saveContentSafetySettings = async () => {
-  if (saving.value || loading.value || reloadRequired.value) return
-  notice.value = null
+const saveContentSafetySettings = settingsSaver(saving, reloadRequired, notice)(async () => {
   const settingsToSave = normalizeContentSafety(contentSafety.value)
   settingsToSave.dangerousCmd.aiGate.model = settingsToSave.dangerousCmd.aiGate.model?.trim() ?? ''
   if (settingsToSave.enabled) settingsToSave.sensitiveWord.enabled = false
@@ -298,22 +274,13 @@ const saveContentSafetySettings = async () => {
     notice.value = { type: 'error', message: validationError }
     return
   }
-
-  saving.value = true
-  try {
-    const settings = await settingsApi.updateSettings({ contentSafety: settingsToSave })
-    const saved = requireSavedSection(settings.contentSafety, '内容安全')
-    applyContentSafety(saved)
-    window.dispatchEvent(new CustomEvent('gate-config-changed', {
-      detail: { enabled: Boolean(saved.enabled && saved.dangerousCmd?.enabled && saved.dangerousCmd?.aiGate?.enabled) }
-    }))
-    notice.value = { type: 'success', message: '内容安全设置已保存' }
-  } catch (error) {
-    notice.value = reportSettingsSaveError(error, reloadRequired)
-  } finally {
-    saving.value = false
-  }
-}
+  const saved = await updateSettingsSection('contentSafety', settingsToSave, '内容安全')
+  applyContentSafety(saved)
+  window.dispatchEvent(new CustomEvent('gate-config-changed', {
+    detail: { enabled: Boolean(saved.enabled && saved.dangerousCmd?.enabled && saved.dangerousCmd?.aiGate?.enabled) }
+  }))
+  notice.value = { type: 'success', message: '内容安全设置已保存' }
+}, () => loading.value)
 
 onMounted(() => {
   loadSettings()

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"insistanan/api-proxy/internal/storage/sqlitedb"
 	"strings"
 )
 
@@ -31,20 +32,16 @@ func (s *Store) QueryExtractRequests(ctx context.Context, after int64, requestID
 	if err != nil {
 		return nil, fmt.Errorf("读取待抽取日志索引失败: %w", err)
 	}
-	defer rows.Close()
-	result := []ExtractLogRequest{}
-	for rows.Next() {
-		var item ExtractLogRequest
+	return sqlitedb.CollectRows(rows, []ExtractLogRequest{}, func(row sqlitedb.Scanner, item *ExtractLogRequest) error {
 		var summary string
-		if err := rows.Scan(&item.Key, &item.StartedAt, &summary, &item.Title); err != nil {
-			return nil, err
+		if err := row.Scan(&item.Key, &item.StartedAt, &summary, &item.Title); err != nil {
+			return err
 		}
 		if err := json.Unmarshal([]byte(summary), &item.Summary); err != nil {
-			return nil, fmt.Errorf("解析抽取日志摘要失败: %w", err)
+			return fmt.Errorf("解析抽取日志摘要失败: %w", err)
 		}
-		result = append(result, item)
-	}
-	return result, rows.Err()
+		return nil
+	})
 }
 
 // QueryExtractInput 只加载客户端原文；超限时使用已结构化的末尾消息，不读取工具与上游请求正文。
@@ -123,23 +120,15 @@ type ExtractModelObservation struct {
 }
 
 func (s *Store) QueryExtractModels(ctx context.Context, requestID string) ([]ExtractModelObservation, error) {
-	rows, err := s.readDB.QueryContext(ctx, `SELECT a.kind, a.channel_id, a.model, a.outcome,
+	return sqlitedb.QueryList(ctx, s.readDB, func(row sqlitedb.Scanner, item *ExtractModelObservation) error {
+		var outcome string
+		if err := row.Scan(&item.Kind, &item.ChannelID, &item.ResolvedModel, &outcome, &item.RequestedModel, &item.ChannelName); err != nil {
+			return err
+		}
+		item.Success = outcome == "success"
+		return nil
+	}, `SELECT a.kind, a.channel_id, a.model, a.outcome,
 		COALESCE(json_extract(r.payload_json, '$.model'), ''), COALESCE(json_extract(r.payload_json, '$.channelName'), '')
 		FROM request_logs r JOIN availability_samples a ON a.request_log_id=r.id
 		WHERE r.request_id=? AND a.outcome<>'ignored' ORDER BY r.id`, requestID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	observations := []ExtractModelObservation{}
-	for rows.Next() {
-		var item ExtractModelObservation
-		var outcome string
-		if err := rows.Scan(&item.Kind, &item.ChannelID, &item.ResolvedModel, &outcome, &item.RequestedModel, &item.ChannelName); err != nil {
-			return nil, err
-		}
-		item.Success = outcome == "success"
-		observations = append(observations, item)
-	}
-	return observations, rows.Err()
 }

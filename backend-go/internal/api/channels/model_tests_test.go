@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/management/modelcatalog"
 )
@@ -18,28 +20,18 @@ func TestSaveModelTest_ValidatesRouteAndPersists(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
 	cfg, err := config.NewConfigManager(filepath.Join(dir, "config.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	t.Cleanup(func() { cfg.Close() })
 	_, err = cfg.AddChannel("messages", config.UpstreamConfig{
 		UpstreamIdentity: config.UpstreamIdentity{Name: "test", BaseURL: "https://example.com", APIKeys: []string{"test-only"}},
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	channels, _, err := cfg.GetChannelConfig("messages")
-	if err != nil || len(channels) == 0 {
-		t.Fatalf("创建测试渠道失败: %v", err)
-	}
+	require.False(t, err != nil || len(channels) == 0, "创建测试渠道失败: %v", err)
 	store, err := modelcatalog.OpenTestStore(ctx, filepath.Join(dir, "tests.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	t.Cleanup(func() {
-		if err := store.Close(); err != nil {
-			t.Error(err)
-		}
+		assert.NoError(t, store.Close())
 	})
 	router := gin.New()
 	router.POST("/model-tests", SaveModelTest(store, cfg))
@@ -49,9 +41,7 @@ func TestSaveModelTest_ValidatesRouteAndPersists(t *testing.T) {
 	}{{"chat", 400}, {"messages", 200}} {
 		record := modelcatalog.TestRecord{Protocol: tc.protocol, ChannelID: channels[0].ID, Model: "tested-model", Kind: "vision", Status: "passed"}
 		data, err := json.Marshal(record)
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		response := httptest.NewRecorder()
 		router.ServeHTTP(response, httptest.NewRequest("POST", "/model-tests", strings.NewReader(string(data))))
 		if response.Code != tc.status {
@@ -59,9 +49,7 @@ func TestSaveModelTest_ValidatesRouteAndPersists(t *testing.T) {
 		}
 	}
 	records, err := store.List(ctx, "messages")
-	if err != nil || len(records) != 1 || records[0].Model != "tested-model" {
-		t.Fatalf("管理接口未保存测试: %+v, %v", records, err)
-	}
+	require.False(t, err != nil || len(records) != 1 || records[0].Model != "tested-model", "管理接口未保存测试: %+v, %v", records, err)
 }
 
 func TestModelRowsWithTests_KeepTestOnlyModelsWithoutInflatingAvailability(t *testing.T) {
@@ -74,12 +62,8 @@ func TestModelRowsWithTests_KeepTestOnlyModelsWithoutInflatingAvailability(t *te
 	upstreams[0].ID = "a"
 	upstreams[1].ID = "b"
 	rows := modelRowsWithTests(upstreams, nil, nil, records, time.Now())
-	if len(rows) != 2 {
-		t.Fatalf("测试模型应保留，已删除渠道应过滤: %+v", rows)
-	}
+	require.False(t, len(rows) != 2, "测试模型应保留，已删除渠道应过滤: %+v", rows)
 	for _, row := range rows {
-		if row.Eligible() != 0 || row.State != "unknown" || len(row.Tests) != 1 || row.Tests[0].ChannelID != row.ChannelID {
-			t.Fatalf("测试不能串渠或冒充观测样本: %+v", row)
-		}
+		require.False(t, row.Eligible() != 0 || row.State != "unknown" || len(row.Tests) != 1 || row.Tests[0].ChannelID != row.ChannelID, "测试不能串渠或冒充观测样本: %+v", row)
 	}
 }

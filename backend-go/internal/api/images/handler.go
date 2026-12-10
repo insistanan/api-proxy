@@ -62,7 +62,7 @@ func Handler(
 			if up.ServiceType == "responses" {
 				return handleImagesResponsesSuccess(c, resp, envCfg, endpoint, requestMeta.Stream)
 			}
-			_, _, outputNonStream := imagesOutputOverrides(up)
+			outputNonStream := imagesOutputOverrides(up).forceNonStream
 			return handleImagesSuccess(c, resp, envCfg, startTime, endpoint, requestMeta.Stream, up.ImagesForceNonStream || outputNonStream)
 		},
 	}
@@ -94,7 +94,7 @@ func buildImagesUpstreamRequest(c *gin.Context, upstream *config.UpstreamConfig,
 		}
 		return nil, &proxycore.RequestValidationError{Err: err}
 	}
-	_, _, outputNonStream := imagesOutputOverrides(upstream)
+	outputNonStream := imagesOutputOverrides(upstream).forceNonStream
 	if (upstream.ImagesForceNonStream || outputNonStream) && extractImagesRequestMetadata(c.GetHeader("Content-Type"), originalBody).Stream {
 		if err := validateImagesStreamFormat(contentType, bodyBytes); err != nil {
 			return nil, err

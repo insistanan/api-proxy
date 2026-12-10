@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"insistanan/api-proxy/internal/infra/config"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestCall_KeyFailuresAreScopedToCurrentURL(t *testing.T) {
@@ -34,12 +36,8 @@ func TestCall_KeyFailuresAreScopedToCurrentURL(t *testing.T) {
 	manager.MarkKeyAsFailed(&upstream, "first-key", "test")
 	caller := &Caller{EnvConfig: config.DefaultEnvConfig(), CfgManager: manager, ChannelScheduler: sch}
 	result, err := caller.Call(context.Background(), "multi-url", Prompt{Messages: []PromptMessage{{Role: "user", Content: "hello"}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if result.Text != "ok" {
-		t.Fatalf("备用地址未完成请求: %+v", result)
-	}
+	require.NoError(t, err)
+	require.False(t, result.Text != "ok", "备用地址未完成请求: %+v", result)
 	if got := <-keys; got != "Bearer first-key" {
 		t.Fatalf("备用 URL 错用了主 URL 的 Key 失败记录: %q", got)
 	}

@@ -1,14 +1,13 @@
 <template>
   <div class="status-badge" :class="statusClass">
-    <UiTooltip location="top" content-class="status-tooltip" :open-on-focus="false">
-      <template #activator="{ props: tooltipProps }">
-        <span v-if="interactive" class="inline-flex" v-bind="tooltipProps" @click.stop>
+    <UiTooltip location="top" content-class="status-tooltip">
+      <template #activator>
+        <span v-if="interactive" class="inline-flex" @click.stop>
           <UiMenu :max-width="230">
-            <template #activator="{ props: menuProps }">
+            <template #activator>
               <button
                 type="button"
                 class="badge-content is-interactive"
-                v-bind="menuProps"
                 :aria-label="`${statusLabel}，点击切换渠道状态`"
               >
                 <UiIcon :size="iconSize" class="status-icon">{{ statusIcon }}</UiIcon>
@@ -17,30 +16,18 @@
               </button>
             </template>
 
-            <UiList density="compact" class="w-48 max-w-full">
+            <UiList class="w-48 max-w-full">
               <div class="border-b border-border px-3 py-1.5 text-[11px] font-medium text-muted-foreground">
                 切换渠道状态
               </div>
-              <UiListItem v-if="canResume" @click="emit('action', 'resume')">
-                <template #prepend><UiIcon size="small" color="success">mdi-play-circle</UiIcon></template>
-                <span class="block">恢复活跃（重置熔断）</span>
-              </UiListItem>
-              <UiListItem v-else @click="emit('action', 'suspend')">
-                <template #prepend><UiIcon size="small" color="warning">mdi-pause-circle</UiIcon></template>
-                <span class="block">暂停调度</span>
-              </UiListItem>
-              <UiListItem @click="emit('action', 'disable')">
-                <template #prepend><UiIcon size="small">mdi-stop-circle</UiIcon></template>
-                <span class="block">禁用（移至备用池）</span>
-              </UiListItem>
-              <UiListItem @click="emit('action', 'deprecate')">
-                <template #prepend><UiIcon size="small">mdi-archive-clock-outline</UiIcon></template>
-                <span class="block">弃用（移至弃用池）</span>
-              </UiListItem>
+              <ChannelActionItem v-if="canResume" icon="mdi-play-circle" icon-color="success" label="恢复活跃（重置熔断）" @click="emit('action', 'resume')" />
+              <ChannelActionItem v-else icon="mdi-pause-circle" icon-color="warning" label="暂停调度" @click="emit('action', 'suspend')" />
+              <ChannelActionItem icon="mdi-stop-circle" label="禁用（移至备用池）" @click="emit('action', 'disable')" />
+              <ChannelActionItem icon="mdi-archive-clock-outline" label="弃用（移至弃用池）" @click="emit('action', 'deprecate')" />
             </UiList>
           </UiMenu>
         </span>
-        <div v-else class="badge-content" v-bind="tooltipProps" :aria-label="statusLabel">
+        <div v-else class="badge-content" :aria-label="statusLabel">
           <UiIcon :size="iconSize" class="status-icon">{{ statusIcon }}</UiIcon>
           <span v-if="showLabel" class="status-label">{{ statusLabel }}</span>
         </div>
@@ -72,7 +59,7 @@
 <script setup lang="ts">
 import UiIcon from '@/shared/ui/icon/Icon.vue'
 import UiList from '@/shared/ui/navigation/List.vue'
-import UiListItem from '@/shared/ui/navigation/ListItem.vue'
+import ChannelActionItem from '@/features/channels/components/dashboard/ChannelActionItem.vue'
 import UiMenu from '@/shared/ui/overlay/Menu.vue'
 import UiTooltip from '@/shared/ui/overlay/Tooltip.vue'
 import { computed } from 'vue'

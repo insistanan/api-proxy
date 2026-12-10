@@ -8,7 +8,6 @@ import (
 	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/tokenusage"
-	"log"
 	"net/http"
 	"strings"
 	"time"
@@ -25,10 +24,7 @@ import (
 )
 
 const chatToolSearchProxyName = "tool_search"
-const chatWebSearchProxyName = "web_search"
 
-// Handler Chat Completions API 代理处理器。
-// Chat 是独立一等公民：只走 Chat 渠道池，不默认进行 Anthropic/Gemini 协议转换。
 // Handler Chat Completions API 代理处理器。
 // Chat 是独立一等公民：只走 Chat 渠道池，不默认进行 Anthropic/Gemini 协议转换。
 // 使用通用 RunProxyRequest 骨架，通过 ProtocolSpec 注入协议特有逻辑。
@@ -219,17 +215,9 @@ func handleSuccess(c *gin.Context, resp *http.Response, envCfg *config.EnvConfig
 		return handleStreamSuccess(c, resp, envCfg, startTime)
 	}
 
-	bodyBytes, err := common.ReadDecodedUpstreamBody(resp, envCfg.Current().MaxRequestBodySize)
+	bodyBytes, err := common.ReadProxyJSON(c, resp, envCfg, startTime, "Chat")
 	if err != nil {
-		log.Printf("[Chat-Response] 错误: 解码上游响应体失败: %v", err)
-		c.JSON(http.StatusBadGateway, gin.H{"error": "Failed to decode upstream response"})
 		return nil, err
-	}
-
-	if envCfg.Current().EnableResponseLogs {
-		responseTime := time.Since(startTime).Milliseconds()
-		log.Printf("[Chat-Timing] Chat 响应完成: %dms, 状态: %d", responseTime, resp.StatusCode)
-		proxycore.LogResponseDetails(resp, bodyBytes, envCfg, "Chat")
 	}
 
 	usage := extractChatUsage(bodyBytes)
@@ -247,7 +235,5 @@ func handleSuccess(c *gin.Context, resp *http.Response, envCfg *config.EnvConfig
 		return nil, err
 	}
 
-	upstreamreq.ForwardResponseHeaders(resp.Header, c.Writer)
-	common.MarkRequestLogFirstToken(c)
-	return usage, common.WriteJSONResponse(c, resp.StatusCode, bodyBytes)
+	return usage, common.WriteUpstreamJSON(c, resp, resp.StatusCode, bodyBytes)
 }

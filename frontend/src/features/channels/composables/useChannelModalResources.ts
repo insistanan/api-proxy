@@ -1,5 +1,6 @@
 // 渠道弹窗的候选资源：渠道分组与图片理解渠道的加载、去重合并，以及过期请求失效。
-import { computed, onUnmounted, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
+import { useLatestLoad } from '@/shared/composables/useLatestLoad'
 import type { Channel, ChannelPool } from '@/types'
 import { channelApiByType, channelsApi } from '@/features/channels/services/channels'
 
@@ -54,62 +55,52 @@ export function useChannelModalResources({ props, form, protocolLabel }: UseChan
   })
 
   // 每次切换协议或关闭弹窗都使旧请求失效，避免迟到响应覆盖当前候选。
-  let resourceRevision = 0
+  const visionReads = useLatestLoad(visionChannelsLoading)
+  const poolReads = useLatestLoad(poolsLoading)
   watch([() => props.show, () => props.channelType], () => {
-    resourceRevision++
+    visionReads.invalidate(false)
+    poolReads.invalidate(false)
   }, { flush: 'sync' })
 
-  const loadVisionChannels = async () => {
-    const revision = resourceRevision
+  const loadVisionChannels = () => {
     const kind = props.channelType
-    visionChannelsLoading.value = true
     visionChannelsError.value = ''
-    try {
-      const [owned, shared] = await Promise.all([
-        channelApiByType(kind).getChannels(),
-        channelsApi.getVisionChannels()
-      ])
-      if (revision !== resourceRevision) return
-      // 合并本协议渠道（用于同分组选择）与跨协议公用池；按协议 + ID 去重。
-      const merged = new Map<string, Channel>()
-      for (const channel of owned.channels || []) {
-        if (!channel.id) continue
-        merged.set(`${kind}:${channel.id}`, { ...channel, kind })
+    return visionReads.run(
+      () => Promise.all([channelApiByType(kind).getChannels(), channelsApi.getVisionChannels()]),
+      ([owned, shared]) => {
+        // 按协议与 ID 去重，跨协议候选只来自公用池。
+        const merged = new Map<string, Channel>()
+        for (const channel of owned.channels || []) {
+          if (channel.id) merged.set(`${kind}:${channel.id}`, { ...channel, kind })
+        }
+        for (const channel of shared.channels || []) {
+          if (channel.id) merged.set(`${channel.kind}:${channel.id}`, channel)
+        }
+        visionChannels.value = Array.from(merged.values())
+      },
+      error => {
+        visionChannels.value = []
+        visionChannelsError.value = `加载图片理解渠道失败：${error instanceof Error ? error.message : String(error)}`
       }
-      for (const channel of shared.channels || []) {
-        if (!channel.id) continue
-        merged.set(`${channel.kind}:${channel.id}`, channel)
-      }
-      visionChannels.value = Array.from(merged.values())
-    } catch (error) {
-      if (revision !== resourceRevision) return
-      visionChannels.value = []
-      visionChannelsError.value = `加载图片理解渠道失败：${error instanceof Error ? error.message : String(error)}`
-    } finally {
-      if (revision === resourceRevision) visionChannelsLoading.value = false
-    }
+    )
   }
 
-  const loadPools = async () => {
-    const revision = resourceRevision
-    const kind = props.channelType
-    poolsLoading.value = true
+  const loadPools = () => {
     poolLoadError.value = ''
-    try {
-      const response = await channelsApi.getChannelPools(kind)
-      if (revision !== resourceRevision) return
-      if (!Array.isArray(response.pools)) throw new Error('渠道分组响应格式无效')
-      pools.value = response.pools
-      if (!poolOptions.value.some(pool => pool.value === form.poolId)) {
-        poolLoadError.value = '所选分组不存在或不可用，请重新选择分组'
+    return poolReads.run(
+      () => channelsApi.getChannelPools(props.channelType),
+      ({ pools: loaded }) => {
+        if (!Array.isArray(loaded)) throw new Error('渠道分组响应格式无效')
+        pools.value = loaded
+        if (!poolOptions.value.some(pool => pool.value === form.poolId)) {
+          poolLoadError.value = '所选分组不存在或不可用，请重新选择分组'
+        }
+      },
+      error => {
+        pools.value = []
+        poolLoadError.value = error instanceof Error ? error.message : '加载分组失败'
       }
-    } catch (error) {
-      if (revision !== resourceRevision) return
-      pools.value = []
-      poolLoadError.value = error instanceof Error ? error.message : '加载分组失败'
-    } finally {
-      if (revision === resourceRevision) poolsLoading.value = false
-    }
+    )
   }
 
   watch(() => form.poolId, poolId => {
@@ -123,10 +114,6 @@ export function useChannelModalResources({ props, form, protocolLabel }: UseChan
     visionChannelsError.value = ''
     visionChannelsLoading.value = false
   }
-
-  onUnmounted(() => {
-    resourceRevision++
-  })
 
   return {
     visionChannelsError,

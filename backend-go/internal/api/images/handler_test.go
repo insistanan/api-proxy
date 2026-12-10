@@ -23,48 +23,30 @@ func buildImagesForm(t *testing.T) ([]byte, string) {
 	t.Helper()
 	var buffer bytes.Buffer
 	writer := multipart.NewWriter(&buffer)
-	if err := writer.WriteField("model", "gpt-image-1"); err != nil {
-		t.Fatalf("写入 model 字段失败: %v", err)
-	}
-	if err := writer.WriteField("prompt", "  给猫加一顶帽子  "); err != nil {
-		t.Fatalf("写入 prompt 字段失败: %v", err)
-	}
-	if err := writer.WriteField("stream", "true"); err != nil {
-		t.Fatalf("写入 stream 字段失败: %v", err)
-	}
+	require.NoError(t, writer.WriteField("model", "gpt-image-1"), "写入 model 字段失败")
+	require.NoError(t, writer.WriteField("prompt", "  给猫加一顶帽子  "), "写入 prompt 字段失败")
+	require.NoError(t, writer.WriteField("stream", "true"), "写入 stream 字段失败")
 	filePart, err := writer.CreateFormFile("image", "cat.png")
-	if err != nil {
-		t.Fatalf("创建文件部件失败: %v", err)
-	}
+	require.NoError(t, err, "创建文件部件失败: %v", err)
 	if _, err := filePart.Write([]byte{0x89, 0x50, 0x4E, 0x47, 0x0D}); err != nil {
 		t.Fatalf("写入文件内容失败: %v", err)
 	}
-	if err := writer.Close(); err != nil {
-		t.Fatalf("关闭表单失败: %v", err)
-	}
+	require.NoError(t, writer.Close(), "关闭表单失败")
 	return buffer.Bytes(), writer.FormDataContentType()
 }
 
 func TestExtractImagesPromptsCoversJSONAndMultipart(t *testing.T) {
 	jsonPrompts := extractImagesPrompts("application/json", []byte(`{"prompt":"画一只猫","model":"gpt-image-1"}`))
-	if len(jsonPrompts) != 1 || jsonPrompts[0] != "画一只猫" {
-		t.Fatalf("JSON 载荷提示词提取错误: %+v", jsonPrompts)
-	}
+	require.False(t, len(jsonPrompts) != 1 || jsonPrompts[0] != "画一只猫", "JSON 载荷提示词提取错误: %+v", jsonPrompts)
 
 	body, contentType := buildImagesForm(t)
 	formPrompts := extractImagesPrompts(contentType, body)
-	if len(formPrompts) != 1 || formPrompts[0] != "给猫加一顶帽子" {
-		t.Fatalf("multipart 载荷提示词提取错误: %+v", formPrompts)
-	}
+	require.False(t, len(formPrompts) != 1 || formPrompts[0] != "给猫加一顶帽子", "multipart 载荷提示词提取错误: %+v", formPrompts)
 
 	var empty bytes.Buffer
 	writer := multipart.NewWriter(&empty)
-	if err := writer.WriteField("model", "gpt-image-1"); err != nil {
-		t.Fatalf("写入 model 字段失败: %v", err)
-	}
-	if err := writer.Close(); err != nil {
-		t.Fatalf("关闭表单失败: %v", err)
-	}
+	require.NoError(t, writer.WriteField("model", "gpt-image-1"), "写入 model 字段失败")
+	require.NoError(t, writer.Close(), "关闭表单失败")
 	if prompts := extractImagesPrompts(writer.FormDataContentType(), empty.Bytes()); len(prompts) != 0 {
 		t.Fatalf("无 prompt 字段时应返回空: %+v", prompts)
 	}

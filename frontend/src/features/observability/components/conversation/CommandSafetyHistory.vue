@@ -5,9 +5,9 @@
       <span class="flex-1" ></span>
       <UiButton size="small" variant="text" :loading="loading" @click="loadPage(page)">刷新</UiButton>
     </div>
-    <UiAlert v-if="error" type="error" variant="tonal" density="compact" class="mb-2">{{ error }}</UiAlert>
+    <UiAlert v-if="error" type="error" class="mb-2">{{ error }}</UiAlert>
     <EmptyState v-if="!loading && !error && entries.length === 0" variant="inline" icon="mdi-shield-check" title="该对话暂无危险命令检测记录" description="出现危险命令时，检测与判定结果会记录在这里。" />
-    <UiAccordion variant="accordion">
+    <UiAccordion>
       <UiAccordionItem v-for="entry in entries" :key="entry.id">
         <summary class="cursor-pointer px-4 py-3 font-medium">
           <div class="flex flex-wrap items-center gap-2">
@@ -58,8 +58,6 @@
       :model-value="page"
       :length="Math.ceil(total / pageSize)"
       :disabled="loading"
-      :total-visible="5"
-      density="compact"
       aria-label="命令安全记录分页"
       @update:model-value="loadPage"
     />

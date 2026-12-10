@@ -1,4 +1,7 @@
+import { runWithBusy } from '@/shared/composables/runWithBusy'
 import { ref, watch, onScopeDispose, type Ref } from 'vue'
+import { apiErrorText } from '@/shared/services/http'
+import { useAuthStore } from '@/shared/stores/auth'
 import { fetchHealth } from '@/shared/services/health'
 import { useToast } from '@/shared/composables/useToast'
 import type { ApiTab } from '@/types'
@@ -52,6 +55,37 @@ export function fetchProxyPort(): Promise<number> {
 export async function fetchProxyBaseUrl(): Promise<string> {
   const port = await fetchProxyPort()
   return `http://localhost:${port}`
+}
+
+export function useProxyConnection(
+  apply: (url: string, key: string | null) => void,
+  responsesEndpoint = false
+) {
+  const connecting = ref(false)
+  const defaultBaseUrl = ref('')
+  const { showToast } = useToast()
+  const resolve = async () => {
+    const base = await fetchProxyBaseUrl()
+    return responsesEndpoint ? `${base}/v1` : base
+  }
+
+  function preview() {
+    void resolve().then(url => { defaultBaseUrl.value = url })
+      .catch(error => showToast(apiErrorText(error), 'warning'))
+  }
+
+  async function connect() {
+    return runWithBusy(connecting, async () => {
+      const url = await resolve()
+      if (responsesEndpoint) defaultBaseUrl.value = url
+      apply(url, useAuthStore().apiKey)
+      showToast(`${responsesEndpoint ? '已填入本代理地址' : '已连接本代理'}：${url}`, 'success')
+    }, (error) => {
+      showToast(error instanceof Error ? error.message : '获取本代理地址失败', 'error')
+    })
+  }
+
+  return { connecting, defaultBaseUrl, preview, connect }
 }
 
 /**

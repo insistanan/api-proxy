@@ -85,6 +85,8 @@ import UiTextarea from '@/shared/ui/field/Textarea.vue'
 import UiAlert from '@/shared/ui/feedback/Alert.vue'
 import UiButton from '@/shared/ui/button/Button.vue'
 import { apiRequest } from '@/shared/services/http'
+import { useAutoRefresh } from '@/shared/composables/useAutoRefresh'
+import { useCacheKeepaliveStatus } from '@/features/channels/composables/useCacheKeepaliveStatus'
 import { formatDateTime } from '@/shared/utils/datetime'
 import { formatTokenCount } from '@/shared/utils/format'
 import type { CacheKeepaliveStatus } from '@/types/channel'
@@ -101,16 +103,14 @@ const protocolHint = computed(() => {
   }
 })
 const validationError = computed(() => validateCacheKeepalive(draft.value))
-const sessions = ref<CacheKeepaliveStatus[]>([])
-const paused = ref(false)
-const capacityRejections = ref(0)
-const loading = ref(false)
-const loadError = ref('')
+const status = useCacheKeepaliveStatus()
+const { loading, error: loadError } = status
+const sessions = computed(() => status.result.value?.sessions ?? [])
+const paused = computed(() => status.result.value?.paused ?? false)
+const capacityRejections = computed(() => status.result.value?.capacityRejections ?? 0)
 const stopError = ref('')
 const stopping = ref(false)
-let controller: AbortController | undefined
 let stopController: AbortController | undefined
-let refreshTimer: ReturnType<typeof setInterval> | undefined
 const modeNames = { prefix: '缓存断点', implicit: '隐式缓存', explicit: '缓存资源续期' }
 
 function totalTokens(session: CacheKeepaliveStatus) {
@@ -119,30 +119,11 @@ function totalTokens(session: CacheKeepaliveStatus) {
 }
 
 async function refresh() {
-  controller?.abort()
-  loading.value = false
-  loadError.value = ''
   if (!props.channelId || !draft.value.enabled) {
-    sessions.value = []
-    capacityRejections.value = 0
+    status.reset()
     return
   }
-  const current = new AbortController()
-  controller = current
-  loading.value = true
-  loadError.value = ''
-  try {
-    const result = await apiRequest<{ paused: boolean; sessions: CacheKeepaliveStatus[]; capacityRejections: number }>(`/channels/${encodeURIComponent(props.channelId)}/cache-keepalive`, { signal: current.signal })
-    if (!current.signal.aborted) {
-      sessions.value = result.sessions
-      paused.value = result.paused
-      capacityRejections.value = result.capacityRejections
-    }
-  } catch (error) {
-    if (!current.signal.aborted) loadError.value = error instanceof Error ? error.message : '读取保活状态失败'
-  } finally {
-    if (!current.signal.aborted) loading.value = false
-  }
+  await status.load(props.channelId)
 }
 
 async function stopSession(sessionId = '') {
@@ -167,19 +148,10 @@ watch([() => props.channelId, () => draft.value.enabled], () => {
   stopController?.abort()
   stopping.value = false
   stopError.value = ''
-  sessions.value = []
-  paused.value = false
-  capacityRejections.value = 0
+  status.reset()
   void refresh()
 }, { immediate: true })
-onMounted(() => {
-  refreshTimer = setInterval(() => {
-    if (document.visibilityState === 'visible' && !loading.value && !stopping.value) void refresh()
-  }, 10000)
-})
-onUnmounted(() => {
-  controller?.abort()
-  stopController?.abort()
-  if (refreshTimer) clearInterval(refreshTimer)
-})
+const autoRefresh = useAutoRefresh(refresh, computed(() => loading.value || stopping.value), 10000)
+onMounted(autoRefresh.start)
+onUnmounted(() => stopController?.abort())
 </script>

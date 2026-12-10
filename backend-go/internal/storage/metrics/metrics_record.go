@@ -9,102 +9,24 @@ import (
 	"insistanan/api-proxy/internal/protocol/types"
 )
 
-// RecordSuccess 记录成功请求（新方法，使用 baseURL + apiKey + channelIndex）
+// RecordSuccess 记录没有预先登记连接的成功请求。
 func (m *MetricsManager) RecordSuccess(baseURL, apiKey string, channelIndex int) {
 	m.RecordSuccessWithUsage(baseURL, apiKey, channelIndex, nil)
 }
 
-// RecordSuccessWithUsage 记录成功请求（带 Usage 数据）
 func (m *MetricsManager) RecordSuccessWithUsage(baseURL, apiKey string, channelIndex int, usage *types.Usage) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
-	m.recordSuccessWithUsageLocked(baseURL, apiKey, channelIndex, usage, time.Now())
+	m.recordDirectResult(baseURL, apiKey, channelIndex, true, usage)
 }
 
-func (m *MetricsManager) recordSuccessWithUsageLocked(baseURL, apiKey string, channelIndex int, usage *types.Usage, now time.Time) {
-	metrics := m.getOrCreateKey(baseURL, apiKey, channelIndex)
-	metrics.RequestCount++
-	metrics.SuccessCount++
-	metrics.ConsecutiveFailures = 0
-
-	metrics.LastSuccessAt = &now
-
-	// 成功后清除熔断标记
-	if metrics.CircuitBrokenAt != nil {
-		metrics.CircuitBrokenAt = nil
-		log.Printf("[Metrics-Circuit] Key [%s] (%s) 因请求成功退出熔断状态", metrics.KeyMask, upstreamreq.RedactURL(metrics.BaseURL))
-	}
-
-	// 更新滑动窗口
-	m.appendToWindowKey(metrics, true)
-
-	inputTokens, outputTokens, cacheCreationTokens, cacheReadTokens, inputTotalTokens := usageTokens(metrics, usage)
-
-	// 记录带时间戳的请求
-	m.appendToHistoryKeyWithUsage(metrics, now, true, inputTokens, outputTokens, cacheCreationTokens, cacheReadTokens, inputTotalTokens)
-
-	// 写入持久化存储（异步，不阻塞）
-	if m.store != nil {
-		m.store.AddRecord(PersistentRecord{
-			MetricsKey:          metrics.MetricsKey,
-			BaseURL:             baseURL,
-			KeyMask:             metrics.KeyMask,
-			Timestamp:           now,
-			Success:             true,
-			InputTokens:         inputTokens,
-			InputTotalTokens:    inputTotalTokens,
-			OutputTokens:        outputTokens,
-			CacheCreationTokens: cacheCreationTokens,
-			CacheReadTokens:     cacheReadTokens,
-			APIType:             m.apiType,
-		})
-	}
-}
-
-// RecordFailure 记录失败请求（新方法，使用 baseURL + apiKey + channelIndex）
 func (m *MetricsManager) RecordFailure(baseURL, apiKey string, channelIndex int) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
-	m.recordFailureLocked(baseURL, apiKey, channelIndex, time.Now())
+	m.recordDirectResult(baseURL, apiKey, channelIndex, false, nil)
 }
 
-func (m *MetricsManager) recordFailureLocked(baseURL, apiKey string, channelIndex int, now time.Time) {
+func (m *MetricsManager) recordDirectResult(baseURL, apiKey string, channelIndex int, success bool, usage *types.Usage) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	metrics := m.getOrCreateKey(baseURL, apiKey, channelIndex)
-	metrics.RequestCount++
-	metrics.FailureCount++
-	metrics.ConsecutiveFailures++
-
-	metrics.LastFailureAt = &now
-
-	// 更新滑动窗口
-	m.appendToWindowKey(metrics, false)
-
-	// 检查是否刚进入熔断状态
-	if metrics.CircuitBrokenAt == nil && m.isKeyCircuitBroken(metrics) {
-		metrics.CircuitBrokenAt = &now
-		log.Printf("[Metrics-Circuit] Key [%s] (%s) 进入熔断状态（失败率: %.1f%%）", metrics.KeyMask, upstreamreq.RedactURL(metrics.BaseURL), m.calculateKeyFailureRateInternal(metrics)*100)
-	}
-
-	// 记录带时间戳的请求
-	m.appendToHistoryKey(metrics, now, false)
-
-	// 写入持久化存储（异步，不阻塞）
-	if m.store != nil {
-		m.store.AddRecord(PersistentRecord{
-			MetricsKey:          metrics.MetricsKey,
-			BaseURL:             baseURL,
-			KeyMask:             metrics.KeyMask,
-			Timestamp:           now,
-			Success:             false,
-			InputTokens:         0,
-			OutputTokens:        0,
-			CacheCreationTokens: 0,
-			CacheReadTokens:     0,
-			APIType:             m.apiType,
-		})
-	}
+	m.recordResultLocked(metrics, baseURL, -1, success, usage)
 }
 
 // RecordRequestConnected 记录“开始发起上游请求（TCP 建连阶段）”的请求（用于更实时的活跃度统计）。
@@ -141,131 +63,94 @@ func (m *MetricsManager) RecordRequestConnectedAt(baseURL, apiKey string, channe
 	return requestID
 }
 
-// RecordRequestFinalizeSuccess 回写成功结果与 token（requestID 来自 RecordRequestConnected）。
+// RecordRequestFinalizeSuccess 回写 RecordRequestConnected 登记的请求结果。
 func (m *MetricsManager) RecordRequestFinalizeSuccess(baseURL, apiKey string, channelIndex int, requestID uint64, usage *types.Usage) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
-	metricsKey := generateMetricsKey(baseURL, apiKey, channelIndex)
-	metrics, exists := m.keyMetrics[metricsKey]
-	if !exists {
-		m.recordSuccessWithUsageLocked(baseURL, apiKey, channelIndex, usage, time.Now())
-		return
-	}
-
-	idx, ok := metrics.pendingHistoryIdx[requestID]
-	if !ok || idx < 0 || idx >= len(metrics.requestHistory) {
-		m.recordSuccessWithUsageLocked(baseURL, apiKey, channelIndex, usage, time.Now())
-		return
-	}
-	delete(metrics.pendingHistoryIdx, requestID)
-
-	// 正常路径：在此统一增加 RequestCount
-	metrics.RequestCount++
-	metrics.SuccessCount++
-	metrics.ConsecutiveFailures = 0
-
-	now := time.Now()
-	metrics.LastSuccessAt = &now
-
-	// 成功后清除熔断标记
-	if metrics.CircuitBrokenAt != nil {
-		metrics.CircuitBrokenAt = nil
-		log.Printf("[Metrics-Circuit] Key [%s] (%s) 因请求成功退出熔断状态", metrics.KeyMask, upstreamreq.RedactURL(metrics.BaseURL))
-	}
-
-	// 更新滑动窗口
-	m.appendToWindowKey(metrics, true)
-
-	inputTokens, outputTokens, cacheCreationTokens, cacheReadTokens, inputTotalTokens := usageTokens(metrics, usage)
-
-	// 回写历史记录（时间戳保持为“请求开始（TCP 建连阶段）”时刻）
-	record := &metrics.requestHistory[idx]
-	record.Success = true
-	record.InputTokens = inputTokens
-	record.InputTotalTokens = inputTotalTokens
-	record.OutputTokens = outputTokens
-	record.CacheCreationInputTokens = cacheCreationTokens
-	record.CacheReadInputTokens = cacheReadTokens
-
-	// 写入持久化存储（异步，不阻塞）
-	if m.store != nil {
-		m.store.AddRecord(PersistentRecord{
-			MetricsKey:          metrics.MetricsKey,
-			BaseURL:             baseURL,
-			KeyMask:             metrics.KeyMask,
-			Timestamp:           record.Timestamp,
-			Model:               record.Model,
-			Success:             true,
-			InputTokens:         inputTokens,
-			InputTotalTokens:    inputTotalTokens,
-			OutputTokens:        outputTokens,
-			CacheCreationTokens: cacheCreationTokens,
-			CacheReadTokens:     cacheReadTokens,
-			APIType:             m.apiType,
-		})
-	}
+	m.finalizeResult(baseURL, apiKey, channelIndex, requestID, true, usage)
 }
 
-// RecordRequestFinalizeFailure 回写失败结果（requestID 来自 RecordRequestConnected）。
 func (m *MetricsManager) RecordRequestFinalizeFailure(baseURL, apiKey string, channelIndex int, requestID uint64) {
+	m.finalizeResult(baseURL, apiKey, channelIndex, requestID, false, nil)
+}
+
+func (m *MetricsManager) finalizeResult(baseURL, apiKey string, channelIndex int, requestID uint64, success bool, usage *types.Usage) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	metrics := m.getOrCreateKey(baseURL, apiKey, channelIndex)
+	m.recordResultLocked(metrics, baseURL, takePendingRequest(metrics, requestID), success, usage)
+}
 
-	metricsKey := generateMetricsKey(baseURL, apiKey, channelIndex)
-	metrics, exists := m.keyMetrics[metricsKey]
-	if !exists {
-		m.recordFailureLocked(baseURL, apiKey, channelIndex, time.Now())
-		return
+func takePendingRequest(metrics *KeyMetrics, requestID uint64) int {
+	if metrics != nil {
+		if idx, ok := metrics.pendingHistoryIdx[requestID]; ok && idx >= 0 && idx < len(metrics.requestHistory) {
+			delete(metrics.pendingHistoryIdx, requestID)
+			return idx
+		}
 	}
+	return -1
+}
 
-	idx, ok := metrics.pendingHistoryIdx[requestID]
-	if !ok || idx < 0 || idx >= len(metrics.requestHistory) {
-		m.recordFailureLocked(baseURL, apiKey, channelIndex, time.Now())
-		return
-	}
-	delete(metrics.pendingHistoryIdx, requestID)
-
-	// 正常路径：在此统一增加 RequestCount
-	metrics.RequestCount++
-	metrics.FailureCount++
-	metrics.ConsecutiveFailures++
-
+func (m *MetricsManager) recordResultLocked(metrics *KeyMetrics, baseURL string, idx int, success bool, usage *types.Usage) {
 	now := time.Now()
-	metrics.LastFailureAt = &now
-
-	// 更新滑动窗口
-	m.appendToWindowKey(metrics, false)
-
-	// 检查是否刚进入熔断状态
-	if metrics.CircuitBrokenAt == nil && m.isKeyCircuitBroken(metrics) {
+	metrics.RequestCount++
+	if success {
+		metrics.SuccessCount++
+		metrics.ConsecutiveFailures = 0
+		metrics.LastSuccessAt = &now
+		if metrics.CircuitBrokenAt != nil {
+			metrics.CircuitBrokenAt = nil
+			log.Printf("[Metrics-Circuit] Key [%s] (%s) 因请求成功退出熔断状态", metrics.KeyMask, upstreamreq.RedactURL(metrics.BaseURL))
+		}
+	} else {
+		metrics.FailureCount++
+		metrics.ConsecutiveFailures++
+		metrics.LastFailureAt = &now
+	}
+	m.appendToWindowKey(metrics, success)
+	if !success && metrics.CircuitBrokenAt == nil && m.isKeyCircuitBroken(metrics) {
 		metrics.CircuitBrokenAt = &now
 		log.Printf("[Metrics-Circuit] Key [%s] (%s) 进入熔断状态（失败率: %.1f%%）", metrics.KeyMask, upstreamreq.RedactURL(metrics.BaseURL), m.calculateKeyFailureRateInternal(metrics)*100)
 	}
 
-	// 回写历史记录（时间戳保持为“请求开始（TCP 建连阶段）”时刻）
-	record := &metrics.requestHistory[idx]
-	record.Success = false
-	record.InputTokens = 0
-	record.OutputTokens = 0
-	record.CacheCreationInputTokens = 0
-	record.CacheReadInputTokens = 0
-
-	// 写入持久化存储（异步，不阻塞）
-	if m.store != nil {
-		m.store.AddRecord(PersistentRecord{
-			MetricsKey:          metrics.MetricsKey,
-			BaseURL:             baseURL,
-			KeyMask:             metrics.KeyMask,
-			Timestamp:           record.Timestamp,
-			Success:             false,
-			InputTokens:         0,
-			OutputTokens:        0,
-			CacheCreationTokens: 0,
-			CacheReadTokens:     0,
-			APIType:             m.apiType,
-		})
+	record := RequestRecord{Timestamp: now, Success: success}
+	if idx >= 0 {
+		pending := metrics.requestHistory[idx]
+		record.Timestamp, record.Model = pending.Timestamp, pending.Model
 	}
+	if success {
+		record.InputTokens, record.OutputTokens, record.CacheCreationInputTokens, record.CacheReadInputTokens, record.InputTotalTokens = usageTokens(metrics, usage)
+	}
+	if idx >= 0 {
+		metrics.requestHistory[idx] = record
+	} else {
+		metrics.requestHistory = append(metrics.requestHistory, record)
+		m.cleanupHistoryLocked(metrics)
+	}
+	m.persistResult(baseURL, metrics, record)
+}
+
+func (m *MetricsManager) persistResult(baseURL string, metrics *KeyMetrics, record RequestRecord) {
+	if m.store == nil {
+		return
+	}
+	// 历史曲线保留失败请求的模型，持久化的失败记录历来不写模型。
+	model := ""
+	if record.Success {
+		model = record.Model
+	}
+	m.store.AddRecord(PersistentRecord{
+		MetricsKey:          metrics.MetricsKey,
+		BaseURL:             baseURL,
+		KeyMask:             metrics.KeyMask,
+		Timestamp:           record.Timestamp,
+		Model:               model,
+		Success:             record.Success,
+		InputTokens:         record.InputTokens,
+		InputTotalTokens:    record.InputTotalTokens,
+		OutputTokens:        record.OutputTokens,
+		CacheCreationTokens: record.CacheCreationInputTokens,
+		CacheReadTokens:     record.CacheReadInputTokens,
+		APIType:             m.apiType,
+	})
 }
 
 // RecordRequestFinalizeNeutral 结束不代表上游质量的请求，不计入成功率或熔断。
@@ -282,17 +167,11 @@ func (m *MetricsManager) recordRequestFinalizeNeutral(baseURL, apiKey string, ch
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	metricsKey := generateMetricsKey(baseURL, apiKey, channelIndex)
-	metrics, exists := m.keyMetrics[metricsKey]
-	if !exists {
+	metrics := m.keyMetrics[generateMetricsKey(baseURL, apiKey, channelIndex)]
+	idx := takePendingRequest(metrics, requestID)
+	if idx < 0 {
 		return
 	}
-
-	idx, ok := metrics.pendingHistoryIdx[requestID]
-	if !ok || idx < 0 || idx >= len(metrics.requestHistory) {
-		return
-	}
-	delete(metrics.pendingHistoryIdx, requestID)
 	if countRequest {
 		metrics.RequestCount++
 	}
@@ -365,90 +244,40 @@ func (m *MetricsManager) appendToWindowKey(metrics *KeyMetrics, success bool) {
 	}
 }
 
-// appendToHistoryKey 向 Key 历史记录添加请求（保留24小时）
-func (m *MetricsManager) appendToHistoryKey(metrics *KeyMetrics, timestamp time.Time, success bool) {
-	m.appendToHistoryKeyWithUsage(metrics, timestamp, success, 0, 0, 0, 0, 0)
-}
-
-// cleanupHistoryLocked 清理超过 24 小时的历史记录，并同步修正 pendingHistoryIdx 索引。
-// 注意：调用方需要持有写锁。
+// cleanupHistoryLocked 按时间和数量保留历史，并按同一个偏移修正待处理索引。
 func (m *MetricsManager) cleanupHistoryLocked(metrics *KeyMetrics) {
 	if metrics == nil || len(metrics.requestHistory) == 0 {
 		return
 	}
-
-	// 1. 时间维度清理：移除超过 24 小时的记录
 	cutoff := time.Now().Add(-24 * time.Hour)
-
-	newStart := -1
-	for i, record := range metrics.requestHistory {
-		if record.Timestamp.After(cutoff) {
-			newStart = i
-			break
-		}
+	history := metrics.requestHistory
+	first := 0
+	for first < len(history) && !history[first].Timestamp.After(cutoff) {
+		first++
 	}
-
-	if newStart > 0 {
-		metrics.requestHistory = metrics.requestHistory[newStart:]
-		// 索引平移：老数据被切走后，pending 索引需要整体减去 newStart
-		if metrics.pendingHistoryIdx != nil && len(metrics.pendingHistoryIdx) > 0 {
+	switch {
+	case first == len(history):
+		metrics.requestHistory = history[:0]
+		clear(metrics.pendingHistoryIdx)
+	default:
+		first = max(first, len(history)-maxRequestHistoryPerKey)
+		if first > 0 {
+			metrics.requestHistory = history[first:]
 			for id, idx := range metrics.pendingHistoryIdx {
-				if idx < newStart {
+				if idx < first {
 					delete(metrics.pendingHistoryIdx, id)
-					continue
+				} else {
+					metrics.pendingHistoryIdx[id] = idx - first
 				}
-				metrics.pendingHistoryIdx[id] = idx - newStart
-			}
-		}
-	} else if newStart == -1 {
-		// 所有记录都过期，清空切片
-		metrics.requestHistory = metrics.requestHistory[:0]
-		if metrics.pendingHistoryIdx != nil {
-			for id := range metrics.pendingHistoryIdx {
-				delete(metrics.pendingHistoryIdx, id)
 			}
 		}
 	}
-
-	// 2. 数量维度截断：防止高频调用导致内存无限增长
-	if len(metrics.requestHistory) > maxRequestHistoryPerKey {
-		overflow := len(metrics.requestHistory) - maxRequestHistoryPerKey
-		metrics.requestHistory = metrics.requestHistory[overflow:]
-		// pending 索引平移
-		if metrics.pendingHistoryIdx != nil && len(metrics.pendingHistoryIdx) > 0 {
-			for id, idx := range metrics.pendingHistoryIdx {
-				if idx < overflow {
-					delete(metrics.pendingHistoryIdx, id)
-					continue
-				}
-				metrics.pendingHistoryIdx[id] = idx - overflow
-			}
-		}
-	}
-
-	// 3. 收缩底层大数组：截断只前移切片起点，峰值容量的数组不会被 append 复用释放。
-	// 仅在容量远大于长度时重建，避免每次清理都产生分配。
+	// 截断只前移起点；容量远超历史长度时再复制，释放原数组。
 	if cap(metrics.requestHistory) > maxRequestHistoryPerKey/2 && cap(metrics.requestHistory) > 4*len(metrics.requestHistory) {
 		shrunken := make([]RequestRecord, len(metrics.requestHistory))
 		copy(shrunken, metrics.requestHistory)
 		metrics.requestHistory = shrunken
 	}
-}
-
-// appendToHistoryKeyWithUsage 向 Key 历史记录添加请求（带 Usage 数据）
-func (m *MetricsManager) appendToHistoryKeyWithUsage(metrics *KeyMetrics, timestamp time.Time, success bool, inputTokens, outputTokens, cacheCreationTokens, cacheReadTokens, inputTotalTokens int64) {
-	metrics.requestHistory = append(metrics.requestHistory, RequestRecord{
-		Timestamp:                timestamp,
-		Success:                  success,
-		InputTokens:              inputTokens,
-		InputTotalTokens:         inputTotalTokens,
-		OutputTokens:             outputTokens,
-		CacheCreationInputTokens: cacheCreationTokens,
-		CacheReadInputTokens:     cacheReadTokens,
-	})
-
-	// 清理超过 24 小时的记录
-	m.cleanupHistoryLocked(metrics)
 }
 
 // usageTokens 按与请求日志、用量账本相同的口径提取指标 token；数据异常带 Key 上下文记录。

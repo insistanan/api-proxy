@@ -15,10 +15,7 @@ import { toneClass } from '@/shared/ui/variants'
 defineProps<{
   modelValue?: boolean
   color?: string
-  timeout?: number
   position?: number
-  location?: string
-  variant?: string
   stacked?: boolean
 }>()
 </script>

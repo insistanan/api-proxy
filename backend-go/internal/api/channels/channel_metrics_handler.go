@@ -330,21 +330,3 @@ func GetChannelDashboard(cfgManager *config.ConfigManager, sch *scheduler.Channe
 		c.JSON(200, dashboard)
 	}
 }
-
-// GetGeminiChannelMetricsHistory 获取 Gemini 渠道指标历史数据（用于时间序列图表）
-// 已收敛：与 GetChannelMetricsHistoryByKind 完全同构，直接委托 Gemini 渠道类型。
-func GetGeminiChannelMetricsHistory(metricsManager *metrics.MetricsManager, cfgManager *config.ConfigManager) gin.HandlerFunc {
-	return GetChannelMetricsHistoryByKind(metricsManager, cfgManager, scheduler.ChannelKindGemini)
-}
-
-// GetGeminiChannelKeyMetricsHistory 获取 Gemini 渠道下各 Key 的历史数据（用于 Key 趋势图表）
-// GET /api/gemini/channels/:id/keys/metrics/history?duration=6h
-func GetGeminiChannelKeyMetricsHistory(metricsManager *metrics.MetricsManager, cfgManager *config.ConfigManager) gin.HandlerFunc {
-	return GetChannelKeyMetricsHistoryByKind(metricsManager, cfgManager, scheduler.ChannelKindGemini)
-}
-
-// GetGeminiChannelMetrics 获取 Gemini 渠道指标
-// 已收敛：与 GetChannelMetricsWithKind 完全同构，直接委托 Gemini 渠道类型。
-func GetGeminiChannelMetrics(metricsManager *metrics.MetricsManager, cfgManager *config.ConfigManager) gin.HandlerFunc {
-	return GetChannelMetricsWithKind(metricsManager, cfgManager, scheduler.ChannelKindGemini)
-}

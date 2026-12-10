@@ -92,10 +92,6 @@ func (v *Vault) restoreJSONBody(body []byte, business bool) ([]byte, error) {
 	return bytes.TrimSuffix(output.Bytes(), []byte("\n")), nil
 }
 
-func restoreJSONStrings(value interface{}, vault *Vault) interface{} {
-	return restoreJSONValue(value, vault, false)
-}
-
 func restoreJSONValue(value interface{}, vault *Vault, business bool) interface{} {
 	switch typed := value.(type) {
 	case map[string]interface{}:
@@ -497,26 +493,6 @@ func (v *Vault) Restore(text string) string {
 	}
 	restorer := NewStreamRestorer(v)
 	return restorer.Feed(text) + restorer.Flush()
-}
-
-// PreloadPersistent 检查完整占位符的会话授权；历史映射由 NewScopedVault 一次加载。
-func (v *Vault) PreloadPersistent(text string) error {
-	if v == nil {
-		return nil
-	}
-	for _, placeholder := range reservedPlaceholderPattern.FindAllString(text, -1) {
-		if len(placeholder) > maxPlaceholderBytes {
-			v.mu.Lock()
-			v.err = fmt.Errorf("请求中的占位符超过 %d 字节上限", maxPlaceholderBytes)
-			v.mu.Unlock()
-			return v.Err()
-		}
-		v.lookupPlaceholder(placeholder)
-		if err := v.Err(); err != nil {
-			return err
-		}
-	}
-	return v.Err()
 }
 
 func (v *Vault) lookupPlaceholder(placeholder string) (string, bool) {

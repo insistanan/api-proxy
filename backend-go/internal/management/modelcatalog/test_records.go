@@ -96,18 +96,14 @@ func (s *TestStore) List(ctx context.Context, protocol string) ([]TestRecord, er
 	if err != nil {
 		return nil, fmt.Errorf("查询快捷测试记录: %w", err)
 	}
-	defer rows.Close()
-	records := []TestRecord{}
-	for rows.Next() {
-		var data string
-		if err := rows.Scan(&data); err != nil {
-			return nil, err
+	return sqlitedb.CollectRows(rows, []TestRecord{}, func(row sqlitedb.Scanner, record *TestRecord) error {
+		var data []byte
+		if err := row.Scan(&data); err != nil {
+			return err
 		}
-		var record TestRecord
-		if err := json.Unmarshal([]byte(data), &record); err != nil {
-			return nil, fmt.Errorf("读取快捷测试记录: %w", err)
+		if err := json.Unmarshal(data, record); err != nil {
+			return fmt.Errorf("读取快捷测试记录: %w", err)
 		}
-		records = append(records, record)
-	}
-	return records, rows.Err()
+		return nil
+	})
 }

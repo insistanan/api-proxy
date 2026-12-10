@@ -25,14 +25,14 @@ func ResponseToolsForRequest(c *gin.Context) *converters.ResponseToolContext {
 
 // ConvertToProviderRequest 只在 HTTP 边界读取入站请求并消费转换结果。
 // Provider 在同一轮请求中复用，保留普通响应与流式回程所需的转换状态。
-func ConvertToProviderRequest(c *gin.Context, provider providers.Provider, upstream *config.UpstreamConfig, apiKey string) (*http.Request, []byte, error) {
+func ConvertToProviderRequest(c *gin.Context, provider providers.RequestBuilder, upstream *config.UpstreamConfig, apiKey string) (*http.Request, error) {
 	state := RequestState(c)
 	state.PreviousIDDropped = false
 	state.HistoryBoundary = false
 	state.ResponseTools = nil
 	body, err := upstreamreq.ReadBufferedBody(c.Request)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	core := ProxyContext(c)
 	outcome, err := providers.BuildUpstreamRequest(provider, providers.RequestInput{
@@ -54,7 +54,7 @@ func ConvertToProviderRequest(c *gin.Context, provider providers.Provider, upstr
 		state.ResponseTools = outcome.ResponseTools
 	}
 	if err != nil {
-		return nil, body, err
+		return nil, err
 	}
-	return outcome.Request, outcome.OriginalBody, nil
+	return outcome.Request, nil
 }

@@ -16,7 +16,7 @@ func TestDecisions_PreservesClientFields(t *testing.T) {
 		`{"channel_index":0,"purpose":"quick_test","user_id":"u","session_id":"s","thread_id":"t","client":"example"}`,
 	} {
 		body := []byte(`{"model":"m","state":{"number":9007199254740993},"questions":{},"adapter_field":{"enabled":true},"metadata":` + metadata + `}`)
-		forwarded, err := applyModelMapping(body, &config.UpstreamConfig{})
+		forwarded, err := nativeJSON.RewriteBody(body, &config.UpstreamConfig{})
 		require.NoError(t, err)
 		var payload map[string]json.RawMessage
 		require.NoError(t, json.Unmarshal(forwarded, &payload))
@@ -32,18 +32,12 @@ func TestDecisions_PreservesClientFields(t *testing.T) {
 
 func TestQuickTest_RemovesRoutingMetadataBeforeForwarding(t *testing.T) {
 	body := []byte(`{"model":"decision-model","state":{"text":"test"},"questions":{},"metadata":{"channel_index":7,"purpose":"quick_test"}}`)
-	forwarded, err := applyModelMapping(body, &config.UpstreamConfig{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	forwarded, err := nativeJSON.RewriteBody(body, &config.UpstreamConfig{})
+	require.NoError(t, err)
 	var payload map[string]interface{}
-	if err := json.Unmarshal(forwarded, &payload); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, json.Unmarshal(forwarded, &payload))
 	if _, exists := payload["metadata"]; exists {
 		t.Fatal("网关 metadata 泄漏至上游")
 	}
-	if payload["model"] != "decision-model" || payload["state"].(map[string]interface{})["text"] != "test" {
-		t.Fatal("决策内容发生变化")
-	}
+	require.False(t, payload["model"] != "decision-model" || payload["state"].(map[string]interface{})["text"] != "test", "决策内容发生变化")
 }

@@ -59,6 +59,13 @@ type toolSpec struct {
 	installUnix string
 }
 
+func (spec toolSpec) fetchLatest(ctx context.Context, get func(context.Context, string) ([]byte, int, error)) (string, string) {
+	if spec.latestVersion != nil {
+		return spec.latestVersion(ctx, get)
+	}
+	return FetchNpmLatestVersionUsing(ctx, spec.npmPackage, get)
+}
+
 // unixNpmInstall 构造 npm 全局安装命令。
 func unixNpmInstall(pkg string) string {
 	return fmt.Sprintf("npm i -g %s@latest", pkg)
@@ -288,12 +295,6 @@ func probeLocalToolVersion(ctx context.Context, tool string) (string, string) {
 		return "", fmt.Sprintf("无法从 %s --version 输出中解析版本号", tool)
 	}
 	return version, ""
-}
-
-// FetchNpmLatestVersion 查询 npm registry dist-tags 端点的 latest。
-// 导出供后台自动同步伪装版本等模块调用。
-func FetchNpmLatestVersion(ctx context.Context, pkg string) (string, string) {
-	return fetchNpmLatestVersion(ctx, pkg)
 }
 
 // fetchNpmLatestVersion 查询 npm registry dist-tags 端点的 latest。

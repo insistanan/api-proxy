@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
 	"insistanan/api-proxy/internal/protocol/types"
 )
@@ -14,42 +15,28 @@ const patchUsageTestBody = `{"model":"claude-test","messages":[{"role":"user","c
 func TestPatchClaudeUsageInjectsWhenMissing(t *testing.T) {
 	resp := &types.ClaudeResponse{}
 	rewrite := patchClaudeUsage(resp, []byte(patchUsageTestBody), false, false)
-	if !rewrite.injectUsage || rewrite.patchInput || rewrite.patchOutput || rewrite.clearCache {
-		t.Fatalf("缺失 usage 应只标记 injectUsage，得到 %+v", rewrite)
-	}
-	if resp.Usage == nil || resp.Usage.InputTokens <= 0 {
-		t.Fatalf("缺失 usage 应写入本地估算，得到 %+v", resp.Usage)
-	}
+	require.False(t, !rewrite.injectUsage || rewrite.patchInput || rewrite.patchOutput || rewrite.clearCache, "缺失 usage 应只标记 injectUsage，得到 %+v", rewrite)
+	require.False(t, resp.Usage == nil || resp.Usage.InputTokens <= 0, "缺失 usage 应写入本地估算，得到 %+v", resp.Usage)
 }
 
 func TestPatchClaudeUsagePatchesFakeValues(t *testing.T) {
 	resp := &types.ClaudeResponse{Usage: &types.Usage{InputTokens: 1, OutputTokens: 0}}
 	rewrite := patchClaudeUsage(resp, []byte(patchUsageTestBody), false, false)
-	if rewrite.injectUsage || !rewrite.patchInput || !rewrite.patchOutput {
-		t.Fatalf("虚假值应标记 patchInput 与 patchOutput，得到 %+v", rewrite)
-	}
-	if resp.Usage.InputTokens <= 1 {
-		t.Fatalf("input_tokens 应被估算值替换，得到 %d", resp.Usage.InputTokens)
-	}
+	require.False(t, rewrite.injectUsage || !rewrite.patchInput || !rewrite.patchOutput, "虚假值应标记 patchInput 与 patchOutput，得到 %+v", rewrite)
+	require.False(t, resp.Usage.InputTokens <= 1, "input_tokens 应被估算值替换，得到 %d", resp.Usage.InputTokens)
 }
 
 func TestPatchClaudeUsageKeepsInputWhenCacheTokensPresent(t *testing.T) {
 	resp := &types.ClaudeResponse{Usage: &types.Usage{InputTokens: 0, OutputTokens: 50, CacheReadInputTokens: 1000}}
 	rewrite := patchClaudeUsage(resp, []byte(patchUsageTestBody), false, false)
-	if rewrite.changed() {
-		t.Fatalf("有缓存 token 且 output 正常时不应改写，得到 %+v", rewrite)
-	}
-	if resp.Usage.InputTokens != 0 || resp.Usage.OutputTokens != 50 {
-		t.Fatalf("usage 不应被修改，得到 %+v", resp.Usage)
-	}
+	require.False(t, rewrite.changed(), "有缓存 token 且 output 正常时不应改写，得到 %+v", rewrite)
+	require.False(t, resp.Usage.InputTokens != 0 || resp.Usage.OutputTokens != 50, "usage 不应被修改，得到 %+v", resp.Usage)
 }
 
 func TestPatchClaudeUsageNormalValuesUntouched(t *testing.T) {
 	resp := &types.ClaudeResponse{Usage: &types.Usage{InputTokens: 120, OutputTokens: 30}}
 	rewrite := patchClaudeUsage(resp, []byte(patchUsageTestBody), false, false)
-	if rewrite.changed() || resp.Usage.InputTokens != 120 || resp.Usage.OutputTokens != 30 {
-		t.Fatalf("正常 usage 不应改写，得到 rewrite=%+v usage=%+v", rewrite, resp.Usage)
-	}
+	require.Falsef(t, rewrite.changed() || resp.Usage.InputTokens != 120 || resp.Usage.OutputTokens != 30, "正常 usage 不应改写，得到 rewrite=%+v usage=%+v", rewrite, resp.Usage)
 }
 
 func TestPatchClaudeUsagePreservesCompaction(t *testing.T) {

@@ -1,3 +1,4 @@
+import { runWithBusy } from '@/shared/composables/runWithBusy'
 // 技能详情与逐条翻译：草稿状态机、渠道/模型联动、译文保存与全局备注。
 import { computed, reactive, ref } from 'vue'
 import type { ManagedSkill } from '@/types'
@@ -291,18 +292,15 @@ export function createSkillTranslation(channels: TranslationCatalog, catalog: Sk
   const saveSkillNote = async () => {
     const skill = catalog.selectedSkill.value
     if (!skill) return
-    savingNote.value = true
-    try {
+    return runWithBusy(savingNote, async () => {
       const result = await skillsApi.updateSkillNote(skill.name, skill.note || '')
       catalog.skills.value.forEach(item => {
         if (item.name === skill.name) item.note = result.note
       })
       showToast(result.note ? '全局备注已保存' : '全局备注已清空', 'success')
-    } catch (noteError) {
+    }, (noteError) => {
       showToast(noteError instanceof Error ? noteError.message : '保存备注失败', 'error')
-    } finally {
-      savingNote.value = false
-    }
+    })
   }
 
   const performTranslation = (skill: ManagedSkill): Promise<void> =>

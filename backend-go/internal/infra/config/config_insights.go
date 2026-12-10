@@ -110,9 +110,8 @@ func (cm *ConfigManager) UpdateInsightsSettings(settings InsightsSettings) error
 	if err := ValidateInsightsSettings(settings); err != nil {
 		return proxyConfigErrorf("对话复盘配置无效: %v", err)
 	}
-	cm.mu.Lock()
-	defer cm.mu.Unlock()
-	candidate := cloneConfig(cm.config)
-	candidate.Insights = settings
-	return cm.saveConfigLocked(candidate)
+	return cm.mutateConfig(func(candidate *Config) error {
+		candidate.Insights = settings
+		return nil
+	})
 }

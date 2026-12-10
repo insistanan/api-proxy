@@ -1,6 +1,7 @@
 package main
 
 import (
+	"github.com/stretchr/testify/require"
 	"math"
 	"runtime/debug"
 	"testing"
@@ -45,9 +46,7 @@ func TestTuneRuntimeMemory(t *testing.T) {
 
 			err := tuneRuntimeMemory()
 			if tt.wantErr {
-				if err == nil {
-					t.Fatalf("期望解析失败，实际应用了 %q / %q", tt.memoryLimitEnv, tt.gcPercentEnv)
-				}
+				require.Falsef(t, err == nil, "期望解析失败，实际应用了 %q / %q", tt.memoryLimitEnv, tt.gcPercentEnv)
 				if got := debug.SetMemoryLimit(-1); got != baselineMemoryLimit {
 					t.Fatalf("解析失败时内存上限被改为 %d，期望保持 %d", got, baselineMemoryLimit)
 				}
@@ -56,9 +55,7 @@ func TestTuneRuntimeMemory(t *testing.T) {
 				}
 				return
 			}
-			if err != nil {
-				t.Fatalf("解析失败: %v", err)
-			}
+			require.False(t, err != nil, "解析失败: %v", err)
 			if got := debug.SetMemoryLimit(-1); got != tt.wantMemoryLimit {
 				t.Fatalf("内存上限为 %d，期望 %d", got, tt.wantMemoryLimit)
 			}

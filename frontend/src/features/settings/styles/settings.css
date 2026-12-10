@@ -21,24 +21,12 @@
   @apply flex flex-wrap items-start justify-between gap-3 mb-6;
 }
 
-.setting-row {
-  @apply flex items-center justify-between gap-6 min-h-18 py-4 border-b border-border/70;
-}
-
-.setting-copy {
-  @apply min-w-0;
-}
-
 .proxy-editor {
   @apply pt-4;
 }
 
 .safety-group + .safety-group {
   @apply mt-7;
-}
-
-.safety-master-row {
-  @apply [border-bottom:0];
 }
 
 .mode-setting-row {
@@ -66,10 +54,6 @@
 /* 危险命令 AI 闸门子面板：与规则勾选区分层（边框 + 浅底），亮暗主题都用主题 token */
 .ai-gate-panel {
   @apply [margin:10px_16px_12px] [padding:12px_16px] [border:1px_solid_var(--border)] rounded-badge [background:color-mix(in_srgb,_var(--surface-variant)_24%,_transparent)];
-}
-
-.ai-gate-head-row {
-  @apply [border-bottom:0];
 }
 
 .ai-gate-options {
@@ -147,10 +131,6 @@
 
   .settings-nav :deep(.ui-list) {
     @apply flex w-max gap-1 space-y-0;
-  }
-
-  .setting-row {
-    @apply items-start gap-5;
   }
 
   .mode-setting-row {

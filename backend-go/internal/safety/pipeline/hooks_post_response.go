@@ -83,7 +83,7 @@ func (h *contentSafetyPostResponseHook) Run(ctx context.Context, metadata HookCo
 					continue
 				}
 				matches := snapshot.credential.FindField(segment.Field, segment.Text)
-				matches = filterAllowlistedCredentialMatches(matches, segment.Text, snapshot.settings.Allowlist)
+				matches = filterAllowlistedMatches(matches, segment.Text, snapshot.settings.Allowlist, false)
 				if len(matches) == 0 {
 					continue
 				}
@@ -92,7 +92,7 @@ func (h *contentSafetyPostResponseHook) Run(ctx context.Context, metadata HookCo
 				// mask 在此等价于"放行 + 留痕"，与流式 scanAttachedStreamCredentials 一致）。
 				if snapshot.settings.SensitiveData.Mode != config.ContentSafetyModeBlock {
 					if err := recordSafetyMatches(ctx, metadata, h.recorder, sensitive.BlockTypeCredential,
-						snapshot.settings.SensitiveData.Mode, segment, segment.Text, credentialHits(matches)); err != nil {
+						snapshot.settings.SensitiveData.Mode, segment, segment.Text, matches); err != nil {
 						return result, err
 					}
 					continue

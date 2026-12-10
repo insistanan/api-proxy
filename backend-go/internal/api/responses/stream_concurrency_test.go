@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/assert"
 	"insistanan/api-proxy/internal/infra/httpclient"
 	"insistanan/api-proxy/internal/protocol/converters"
 )
@@ -75,9 +76,7 @@ func TestResponsesStreamLifecycle_ConcurrentHTTPStreams(t *testing.T) {
 					c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil).WithContext(ctx)
 					_, err = runResponsesLifecycleResponse(t, c, converters.ResponsesUpstreamResponses, resp)
 					if mode == "truncate" {
-						if !errors.Is(err, io.ErrUnexpectedEOF) {
-							t.Errorf("截断未按 EOF 报错: %v", err)
-						}
+						assert.False(t, !errors.Is(err, io.ErrUnexpectedEOF), "截断未按 EOF 报错: %v", err)
 					} else if err != nil {
 						t.Errorf("完整流在并发下失败: %v", err)
 					}

@@ -1,14 +1,26 @@
+import { runWithBusy } from '@/shared/composables/runWithBusy'
 import { ApiError, apiErrorText } from '@/shared/services/http'
+import { settingsApi } from '@/api/settings'
+import type { AppSettings } from '@/types'
 import type { Ref } from 'vue'
 import type { SettingsNotice } from '@/features/settings/composables/types'
 
-// 保存请求已成功，返回值却缺少对应设置。按已提交处理，避免重复写入。
-export function requireSavedSection<T>(value: T | null | undefined, label: string): T {
-  if (!value) throw new ApiError(`服务端未返回${label}设置`, 200, undefined, 'INVALID_RESPONSE', true)
-  return value
+export async function updateSettingsSection<K extends keyof AppSettings>(key: K, value: NonNullable<AppSettings[K]>, label: string) {
+  const saved = (await settingsApi.updateSettings({ [key]: value }))[key]
+  // 已通过提交点，缺少返回值时必须先重读，避免用户重复写入。
+  if (!saved) throw new ApiError(`服务端未返回${label}设置`, 200, undefined, 'INVALID_RESPONSE', true)
+  return saved
 }
 
-export function reportSettingsSaveError(error: unknown, reloadRequired: Ref<boolean>): SettingsNotice {
-  if (error instanceof ApiError && error.committed) reloadRequired.value = true
-  return { type: reloadRequired.value ? 'warning' : 'error', message: apiErrorText(error) }
+export function settingsSaver(saving: Ref<boolean>, reloadRequired: Ref<boolean>, notice: Ref<SettingsNotice>) {
+  return (submit: () => Promise<void>, blocked?: () => boolean) => async () => {
+    if (saving.value || reloadRequired.value || blocked?.()) return
+    notice.value = null
+    return runWithBusy(saving, async () => {
+      await submit()
+    }, (error) => {
+      if (error instanceof ApiError && error.committed) reloadRequired.value = true
+      notice.value = { type: reloadRequired.value ? 'warning' : 'error', message: apiErrorText(error) }
+    })
+  }
 }

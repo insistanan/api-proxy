@@ -1,7 +1,6 @@
 package clients
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -24,11 +23,6 @@ func clientMCPAdapters() []mcpsync.Adapter {
 		mcpsync.NewPiAdapter(resolvePiMCPPath),
 		mcpsync.NewDSHAdapter(resolveDSHMCPPath),
 	}
-}
-
-// DiscoverClientMCP 只读取原生配置，不写入统一列表或客户端文件。
-func DiscoverClientMCP() ([]mcpsync.AgentStatus, []mcpsync.DetectedServer) {
-	return mcpsync.Discover(clientMCPAdapters()...)
 }
 
 // resolveClaudeCodeMCPPath 返回 Claude Code 用户级配置 .claude.json 的路径。
@@ -74,18 +68,6 @@ func resolveDSHMCPPath() (string, error) {
 	return filepath.Join(home, ".dsh", "cordis.patch.yml"), nil
 }
 
-// decodeOpenCodeMCPConfig 解析 OpenCode 的 JSON/JSONC 配置，去注释规则与 opencode.go 一致。
 func decodeOpenCodeMCPConfig(raw []byte) (map[string]any, error) {
-	cleaned, err := normalizeJSONC(raw)
-	if err != nil {
-		return nil, err
-	}
-	var root map[string]any
-	if err := json.Unmarshal(cleaned, &root); err != nil {
-		return nil, fmt.Errorf("JSON/JSONC 格式无效: %w", err)
-	}
-	if root == nil {
-		return nil, fmt.Errorf("顶层必须是 JSON 对象")
-	}
-	return root, nil
+	return decodeClientJSONC(raw, "顶层必须是 JSON 对象")
 }

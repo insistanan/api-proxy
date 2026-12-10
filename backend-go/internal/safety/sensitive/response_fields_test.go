@@ -4,22 +4,20 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestPlaceholderValidation_SharedBoundary(t *testing.T) {
 	vault := NewVault()
 	const original = "local-secret-value"
 	placeholder, err := vault.Mask(original, []RedactionMatch{{Type: "SECRET", Original: original, Start: 0, End: len(original)}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	legacy := "MASKED_SECRET_BBBBBBBBBBBBB_PRESERVE_EXACTLY"
 	vault.mu.Lock()
 	err = vault.addMappingLocked("legacy-secret", legacy)
 	vault.mu.Unlock()
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	tests := []struct {
 		name, text string
 		reject     bool
@@ -47,9 +45,7 @@ func TestPlaceholderValidation_SharedBoundary(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			body, err := json.Marshal(map[string]any{"command": tc.text})
-			if err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, err)
 			for name, validate := range map[string]func() error{
 				"request": func() error { return vault.ValidateRequestPlaceholders(tc.text) },
 				"text":    func() error { return vault.ValidateToolText(tc.text) },
@@ -61,17 +57,11 @@ func TestPlaceholderValidation_SharedBoundary(t *testing.T) {
 			}
 			if !tc.reject {
 				restored, err := vault.RestoreToolJSON(body)
-				if err != nil {
-					t.Fatal(err)
-				}
+				require.NoError(t, err)
 				var got map[string]string
-				if err := json.Unmarshal(restored, &got); err != nil {
-					t.Fatal(err)
-				}
+				require.NoError(t, json.Unmarshal(restored, &got))
 				want := strings.ReplaceAll(strings.ReplaceAll(tc.text, placeholder, original), legacy, "legacy-secret")
-				if got["command"] != want {
-					t.Fatalf("restored=%q, want=%q", got["command"], want)
-				}
+				require.False(t, got["command"] != want, "restored=%q, want=%q", got["command"], want)
 			}
 		})
 	}
@@ -83,18 +73,14 @@ func TestToolJSONValidation_KeysAndEscapedValues(t *testing.T) {
 		`{"MASKED_":"literal","MASKED_SECRET_REDACTED":"ordinary"}`,
 		`{"nested":"{\"command\":\"MASKED_FOO_BAR\"}"}`,
 	} {
-		if err := vault.ValidateToolJSON([]byte(body)); err != nil {
-			t.Fatalf("普通源码字面量被拒绝: %v", err)
-		}
+		require.NoError(t, vault.ValidateToolJSON([]byte(body)), "普通源码字面量被拒绝")
 	}
 	for _, body := range []string{
 		`{"MASKED_SECRET_AAAAAAAAAAAAA_END":"value"}`,
 		`{"command":"\u004dASKED_SECRET_AAAAAAAAAAAAA_END"}`,
 		`{"nested":"{\"command\":\"MASKED_SECRET_AAAAAAAAAAAA_EN\"}"}`,
 	} {
-		if err := vault.ValidateToolJSON([]byte(body)); err == nil {
-			t.Fatalf("未授权/损坏占位符被放行: %s", body)
-		}
+		require.Errorf(t, vault.ValidateToolJSON([]byte(body)), "未授权/损坏占位符被放行: %s", body)
 	}
 }
 
@@ -109,16 +95,10 @@ func TestSignedToolRestore_PlaceholderBoundary(t *testing.T) {
 	} {
 		t.Run(tc.text, func(t *testing.T) {
 			body, err := json.Marshal(map[string]any{"thoughtSignature": "signed", "functionCall": map[string]any{"name": "shell", "args": map[string]string{"command": tc.text}}})
-			if err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, err)
 			restored, err := NewVault().RestoreJSON(body)
-			if (err != nil) != tc.reject {
-				t.Fatalf("reject=%v, err=%v", tc.reject, err)
-			}
-			if !tc.reject && string(restored) != string(body) {
-				t.Fatalf("签名载荷被改写: %s", restored)
-			}
+			require.False(t, (err != nil) != tc.reject, "reject=%v, err=%v", tc.reject, err)
+			require.False(t, !tc.reject && string(restored) != string(body), "签名载荷被改写: %s", restored)
 		})
 	}
 }

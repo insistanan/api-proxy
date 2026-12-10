@@ -98,7 +98,7 @@
         </details>
       </template>
     </InsightsSettingsDialog>
-    <ConfirmDialog :model-value="pending !== null" :title="pending?.title" :message="pending?.message ?? ''" :confirm-text="pending?.confirmText" :confirm-color="pending?.confirmColor" @update:model-value="cancelConfirm" @confirm="acceptConfirm" />
+    <ConfirmDialog v-bind="confirmDialog" />
   </div>
 </template>
 <script setup lang="ts">
@@ -130,7 +130,7 @@ const jobLabels: Record<string, string> = { summary: '会话日记', persona: '�
 
 const store = useGroupchatStore()
 const auth = useAuthStore()
-const { pending, askConfirm, acceptConfirm, cancelConfirm } = useConfirm()
+const { askConfirm, dialog: confirmDialog } = useConfirm()
 const { showToast } = useToast()
 const settingsOpen = ref(false)
 const membersOpen = ref(false)

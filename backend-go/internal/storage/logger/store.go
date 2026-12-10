@@ -13,6 +13,8 @@ import (
 	"time"
 
 	_ "modernc.org/sqlite"
+
+	"insistanan/api-proxy/internal/storage/sqlitedb"
 )
 
 type writeKind int
@@ -259,14 +261,7 @@ func migrateBodyStorage(db *sql.DB) error {
 		{"encoding", "TEXT NOT NULL DEFAULT ''"},
 	}
 	for _, column := range columns {
-		var exists int
-		if err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('traffic_bodies') WHERE name = ?`, column.name).Scan(&exists); err != nil {
-			return fmt.Errorf("读取日志正文表结构失败: %w", err)
-		}
-		if exists > 0 {
-			continue
-		}
-		if _, err := db.Exec(`ALTER TABLE traffic_bodies ADD COLUMN ` + column.name + ` ` + column.declaration); err != nil {
+		if _, err := sqlitedb.EnsureColumn(context.Background(), db, "traffic_bodies", column.name, column.declaration); err != nil {
 			return fmt.Errorf("升级日志正文表列 %s 失败: %w", column.name, err)
 		}
 	}

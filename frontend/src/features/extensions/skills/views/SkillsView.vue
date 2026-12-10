@@ -1,7 +1,7 @@
 <template>
   <div class="skills-page">
-    <div v-if="!embedded" class="skills-header-sticky">
-      <PageHeader title="Skills" description="发现、安装并管理各客户端使用的技能。">
+    <div :class="!embedded && 'skills-header-sticky'">
+      <PageHeader :compact="embedded" title="Skills" description="发现、安装并管理各客户端使用的技能。">
         <UiButton variant="outlined" size="small" prepend-icon="mdi-refresh" :loading="loading" @click="refresh">刷新</UiButton>
         <UiButton
           variant="tonal"
@@ -20,10 +20,10 @@
           >本地安装</UiButton
         >
         <UiMenu>
-          <template #activator="{ props: menuProps }">
-            <UiButton v-bind="menuProps" variant="outlined" size="small" prepend-icon="mdi-dots-vertical">更多操作</UiButton>
+          <template #activator>
+            <UiButton variant="outlined" size="small" prepend-icon="mdi-dots-vertical">更多操作</UiButton>
           </template>
-          <UiList density="compact" class="w-52">
+          <UiList class="w-52">
             <UiListItem :disabled="loading || batchRunning || translationInProgress" @click="updatesDialog = true">
               <template #prepend><UiIcon size="small">mdi-cloud-download-outline</UiIcon></template>
               <span>检查更新</span>
@@ -49,56 +49,6 @@
         </UiMenu>
       </PageHeader>
     </div>
-    <div v-else class="mb-3 flex flex-wrap items-center justify-between gap-2">
-      <p class="m-0 text-xs text-muted-foreground">发现、安装并管理各客户端使用的技能。</p>
-      <div class="flex flex-wrap items-center gap-2">
-        <UiButton variant="outlined" size="small" prepend-icon="mdi-refresh" :loading="loading" @click="refresh">刷新</UiButton>
-        <UiButton
-          variant="tonal"
-          size="small"
-          prepend-icon="mdi-magnify"
-          :disabled="batchRunning || translationInProgress"
-          @click="openDiscover"
-          >发现 Skill</UiButton
-        >
-        <UiButton
-          color="primary"
-          size="small"
-          prepend-icon="mdi-plus"
-          :disabled="batchRunning || translationInProgress"
-          @click="openImport"
-          >本地安装</UiButton
-        >
-        <UiMenu>
-          <template #activator="{ props: menuProps }">
-            <UiButton v-bind="menuProps" variant="outlined" size="small" prepend-icon="mdi-dots-vertical">更多操作</UiButton>
-          </template>
-          <UiList density="compact" class="w-52">
-            <UiListItem :disabled="loading || batchRunning || translationInProgress" @click="updatesDialog = true">
-              <template #prepend><UiIcon size="small">mdi-cloud-download-outline</UiIcon></template>
-              <span>检查更新</span>
-            </UiListItem>
-            <UiListItem :disabled="syncing" @click="syncManifest">
-              <template #prepend><UiIcon size="small">mdi-sync</UiIcon></template>
-              <span>{{ syncing ? '同步中…' : '同步到 Agent' }}</span>
-            </UiListItem>
-            <UiListItem :disabled="consolidating || batchRunning || translationInProgress" @click="consolidateInstalledSkills">
-              <template #prepend><UiIcon size="small">mdi-archive-outline</UiIcon></template>
-              <span>{{ consolidating ? '收集中…' : '立即收集本机 Skills' }}</span>
-            </UiListItem>
-            <hr class="my-1 border-0 border-t border-border" />
-            <UiListItem @click="displayLanguage = displayLanguage === 'zh' ? 'en' : 'zh'">
-              <template #prepend><UiIcon size="small">mdi-swap-horizontal</UiIcon></template>
-              <span>{{ displayLanguage === 'zh' ? '切换为英文显示' : '切换为中文显示' }}</span>
-            </UiListItem>
-            <UiListItem :disabled="loading || translationInProgress || batchRunning || batchStarting || !batchTargets.length" @click="openBatchTranslation()">
-              <template #prepend><UiIcon size="small">mdi-translate</UiIcon></template>
-              <span>批量翻译项目技能</span>
-            </UiListItem>
-          </UiList>
-        </UiMenu>
-      </div>
-    </div>
 
     <div v-if="batchRunning || batchResult" class="mb-4 flex items-center gap-3 text-sm text-muted-foreground">
       <span role="status">{{ batchRunning ? batchProgress : batchResultLabel }}</span>
@@ -109,7 +59,7 @@
     </div>
 
     <UiAlert v-if="batchStatusError" type="warning" class="mb-4">读取翻译任务状态失败。{{ batchStatusError }}</UiAlert>
-    <UiAlert v-if="error" type="error" variant="tonal" class="mb-5" closable @click:close="error = ''">{{
+    <UiAlert v-if="error" type="error" class="mb-5" closable @click:close="error = ''">{{
       error
     }}</UiAlert>
 

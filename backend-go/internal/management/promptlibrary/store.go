@@ -15,47 +15,24 @@ import (
 type Store struct{ db *sql.DB }
 
 func Open(ctx context.Context, path string) (*Store, error) {
-	db, err := sqlitedb.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	if err := initialize(ctx, db); err != nil {
-		return nil, errors.Join(err, db.Close())
-	}
-	return &Store{db: db}, nil
+	return sqlitedb.OpenInitialized(path, func(db *sql.DB) (*Store, error) {
+		return &Store{db: db}, initialize(ctx, db)
+	})
 }
 
 func initialize(ctx context.Context, db *sql.DB) error {
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer sqlitedb.Rollback(tx, "PromptLibrary")
-	var version int
-	if err := tx.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version); err != nil {
-		return err
-	}
-	if version == 1 {
-		return tx.Commit()
-	}
-	if version != 0 {
-		return fmt.Errorf("不支持的提示词库版本: %d", version)
-	}
-	if _, err := tx.ExecContext(ctx, `CREATE TABLE prompts (
+	return sqlitedb.InitializeV1(ctx, db, "PromptLibrary", "提示词库", func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `CREATE TABLE prompts (
 		id TEXT PRIMARY KEY, title TEXT NOT NULL, content TEXT NOT NULL,
 		tags TEXT NOT NULL, pinned INTEGER NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
-	); CREATE INDEX prompts_order ON prompts(pinned DESC, updated_at DESC, id);
-	PRAGMA user_version = 1;`); err != nil {
+	); CREATE INDEX prompts_order ON prompts(pinned DESC, updated_at DESC, id);`)
 		return err
-	}
-	return tx.Commit()
+	})
 }
 
 func (s *Store) Close() error { return s.db.Close() }
 
-type scanner interface{ Scan(...any) error }
-
-func scanEntry(row scanner) (Entry, error) {
+func scanEntry(row sqlitedb.Scanner) (Entry, error) {
 	var entry Entry
 	var tags string
 	if err := row.Scan(&entry.ID, &entry.Title, &entry.Content, &tags, &entry.Pinned, &entry.CreatedAt, &entry.UpdatedAt); err != nil {
@@ -70,20 +47,7 @@ func scanEntry(row scanner) (Entry, error) {
 const columns = "id, title, content, tags, pinned, created_at, updated_at"
 
 func (s *Store) List(ctx context.Context) ([]Entry, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+columns+` FROM prompts ORDER BY pinned DESC, updated_at DESC, id`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	entries := []Entry{}
-	for rows.Next() {
-		entry, err := scanEntry(rows)
-		if err != nil {
-			return nil, err
-		}
-		entries = append(entries, entry)
-	}
-	return entries, rows.Err()
+	return sqlitedb.QueryValues(ctx, s.db, scanEntry, `SELECT `+columns+` FROM prompts ORDER BY pinned DESC, updated_at DESC, id`)
 }
 
 func insert(ctx context.Context, tx *sql.Tx, input Input) (Entry, error) {
@@ -102,16 +66,13 @@ func (s *Store) Create(ctx context.Context, input Input) (Entry, error) {
 	if err != nil {
 		return Entry{}, err
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return Entry{}, err
-	}
-	defer sqlitedb.Rollback(tx, "PromptLibrary")
-	entry, err := insert(ctx, tx, input)
-	if err != nil {
-		return Entry{}, err
-	}
-	return entry, tx.Commit()
+	return sqlitedb.TxResult(ctx, s.db, nil, "PromptLibrary", func(tx *sql.Tx) (Entry, error) {
+		entry, err := insert(ctx, tx, input)
+		if err != nil {
+			return Entry{}, err
+		}
+		return entry, nil
+	})
 }
 
 // 修订校验和写入处于同一事务，快速连续保存也会递增毫秒修订号。
@@ -120,24 +81,21 @@ func (s *Store) Update(ctx context.Context, id string, revision int64, input Inp
 	if err != nil {
 		return Entry{}, err
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return Entry{}, err
-	}
-	defer sqlitedb.Rollback(tx, "PromptLibrary")
-	old, err := current(ctx, tx, id, revision)
-	if err != nil {
-		return Entry{}, err
-	}
-	tags, err := json.Marshal(input.Tags)
-	if err != nil {
-		return Entry{}, err
-	}
-	entry := Entry{Input: input, ID: id, CreatedAt: old.CreatedAt, UpdatedAt: max(time.Now().UnixMilli(), old.UpdatedAt+1)}
-	if _, err := tx.ExecContext(ctx, `UPDATE prompts SET title=?, content=?, tags=?, pinned=?, updated_at=? WHERE id=?`, input.Title, input.Content, string(tags), input.Pinned, entry.UpdatedAt, id); err != nil {
-		return Entry{}, err
-	}
-	return entry, tx.Commit()
+	return sqlitedb.TxResult(ctx, s.db, nil, "PromptLibrary", func(tx *sql.Tx) (Entry, error) {
+		old, err := current(ctx, tx, id, revision)
+		if err != nil {
+			return Entry{}, err
+		}
+		tags, err := json.Marshal(input.Tags)
+		if err != nil {
+			return Entry{}, err
+		}
+		entry := Entry{Input: input, ID: id, CreatedAt: old.CreatedAt, UpdatedAt: max(time.Now().UnixMilli(), old.UpdatedAt+1)}
+		if _, err := tx.ExecContext(ctx, `UPDATE prompts SET title=?, content=?, tags=?, pinned=?, updated_at=? WHERE id=?`, input.Title, input.Content, string(tags), input.Pinned, entry.UpdatedAt, id); err != nil {
+			return Entry{}, err
+		}
+		return entry, nil
+	})
 }
 
 func current(ctx context.Context, tx *sql.Tx, id string, revision int64) (Entry, error) {
@@ -155,16 +113,13 @@ func current(ctx context.Context, tx *sql.Tx, id string, revision int64) (Entry,
 }
 
 func (s *Store) Delete(ctx context.Context, id string, revision int64) error {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer sqlitedb.Rollback(tx, "PromptLibrary")
-	if _, err := current(ctx, tx, id, revision); err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM prompts WHERE id=?`, id); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return sqlitedb.WithWriteTx(ctx, s.db, "PromptLibrary", func(tx *sql.Tx) error {
+		if _, err := current(ctx, tx, id, revision); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM prompts WHERE id=?`, id); err != nil {
+			return err
+		}
+		return nil
+	})
 }

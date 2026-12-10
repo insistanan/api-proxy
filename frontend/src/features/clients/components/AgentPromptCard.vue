@@ -1,5 +1,5 @@
 <template>
-  <UiCard elevation="0" class="settings-card agent-config-panel agent-prompt-card">
+  <UiCard class="settings-card agent-config-panel agent-prompt-card">
     <div class="agent-config-panel-header">
       <div>
         <div class="agent-config-panel-title flex items-center gap-2">
@@ -29,7 +29,7 @@
     </div>
     <hr class="border-0 border-t border-border" />
     <div class="p-4 p-5">
-      <UiAlert v-if="loadError" type="error" variant="tonal" density="compact" class="mb-4">{{ loadError }}</UiAlert>
+      <UiAlert v-if="loadError" type="error" class="mb-4">{{ loadError }}</UiAlert>
 
       <div class="prompt-file-path mb-4">
         <code>{{ info?.path || '路径不可用' }}</code>
@@ -42,12 +42,9 @@
         <UiTextarea
           v-model="draft"
           :disabled="busy"
-          variant="outlined"
-          density="comfortable"
           auto-grow
           rows="10"
           max-rows="24"
-          hide-details
           class="prompt-editor mb-3"
           spellcheck="false"
         />
@@ -85,10 +82,6 @@
               item-title="title"
               item-value="value"
               label="通用提示词版本"
-              variant="outlined"
-              density="comfortable"
-              max-width="320px"
-              hide-details
               class="prompt-version-select"
             />
             <UiButton
@@ -112,16 +105,7 @@
       </template>
     </div>
   </UiCard>
-  <ConfirmDialog
-    :model-value="pendingConfirm !== null"
-    :message="pendingConfirm?.message ?? ''"
-    :title="pendingConfirm?.title"
-    :confirm-text="pendingConfirm?.confirmText"
-    :cancel-text="pendingConfirm?.cancelText"
-    :confirm-color="pendingConfirm?.confirmColor"
-    @update:model-value="cancelConfirm"
-    @confirm="acceptConfirm"
-  />
+  <ConfirmDialog v-bind="confirmDialog" />
 </template>
 
 <script setup lang="ts">
@@ -157,7 +141,7 @@ const emit = defineEmits<{ 'draft-state': [state: { dirty: boolean; busy: boolea
 
 const loading = ref(false)
 const saving = ref(false)
-const { pending: pendingConfirm, askConfirm, acceptConfirm, cancelConfirm } = useConfirm()
+const { askConfirm, dialog: confirmDialog } = useConfirm()
 const info = ref<AgentPromptFile | null>(null)
 const loadError = ref('')
 const saveError = ref('')

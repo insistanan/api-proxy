@@ -1,11 +1,46 @@
 package insights
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"strings"
 )
+
+// callJSON 保留模型调用的结果元数据，只有成功响应才执行严格解析。
+func (s *Service) callJSON(ctx context.Context, request TextRequest, input, target any) (TextResult, error) {
+	data, err := json.Marshal(input)
+	if err != nil {
+		return TextResult{}, err
+	}
+	request.Input = s.redact(string(data))
+	result, err := s.text(ctx, request)
+	if err == nil {
+		err = ParseOutput(s.redact(result.Text), target)
+	}
+	return result, err
+}
+
+func batchByBudget[T any](items []T, budget int, itemCost func(T) (int, error)) ([][]T, error) {
+	batches := [][]T{}
+	start, tokens := 0, 0
+	for i, item := range items {
+		cost, err := itemCost(item)
+		if err != nil {
+			return nil, err
+		}
+		if tokens > 0 && tokens+cost > budget {
+			batches = append(batches, items[start:i])
+			start, tokens = i, 0
+		}
+		tokens += cost
+	}
+	if start < len(items) {
+		batches = append(batches, items[start:])
+	}
+	return batches, nil
+}
 
 // ParseOutput 只接受完整 JSON 对象，不修补模型输出，不忽略未知字段。
 func ParseOutput(text string, target any) error {

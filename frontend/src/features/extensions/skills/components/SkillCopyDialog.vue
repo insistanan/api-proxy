@@ -1,5 +1,8 @@
 <template>
-  <AppDialog v-model="copyDialog" title="复制 Skill 到其他 Agent" size="md" :busy="copying">
+  <AppDialog
+v-model="copyDialog" title="复制 Skill 到其他 Agent" size="md" :busy="copying"
+    :confirm="{ text: '复制', disabled: copyTargets.length === 0 }" @confirm="copySelected"
+  >
     <div class="text-sm mb-4">
       来源：<strong>{{ selectedSkill?.name }}</strong
       >（{{ selectedSkill ? sourceName(selectedSkill.agent) : '' }}）
@@ -10,26 +13,17 @@
       item-title="agent"
       item-value="key"
       label="复制目标"
-      variant="outlined"
       multiple
-      chips
       :disabled="copying"
     />
-    <UiAlert type="warning" density="compact" variant="tonal"
+    <UiAlert type="warning"
       >将复制 SKILL.md 以及 references、scripts 等附属文件。同名 Skill
       会覆盖目标用户目录；内置和插件来源不可作为复制源或目标。</UiAlert
     >
-    <template #actions>
-      <UiButton variant="text" :disabled="copying" @click="copyDialog = false">取消</UiButton>
-      <UiButton color="primary" :disabled="copyTargets.length === 0" :loading="copying" @click="copySelected"
-        >复制</UiButton
-      >
-    </template>
   </AppDialog>
 </template>
 
 <script setup lang="ts">
-import UiButton from '@/shared/ui/button/Button.vue'
 import UiAlert from '@/shared/ui/feedback/Alert.vue'
 import UiSelect from '@/shared/ui/select/Select.vue'
 import AppDialog from '@/shared/components/overlay/AppDialog.vue'

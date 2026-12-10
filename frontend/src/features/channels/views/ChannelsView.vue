@@ -3,15 +3,17 @@
   <div class="channels-view">
     <PageHeader :title="`${navigation?.label} 渠道`" :description="navigation?.description">
       <ChannelTableDrawer :channel-type="channelType" :channels="channels">
-        <template #activator="{ props: activatorProps }">
-          <UiButton v-bind="activatorProps" variant="tonal" prepend-icon="mdi-format-list-bulleted">模型列表</UiButton>
+        <template #activator>
+          <UiButton variant="tonal" prepend-icon="mdi-format-list-bulleted">模型列表</UiButton>
         </template>
       </ChannelTableDrawer>
-      <UiTooltip text="刷新" location="bottom">
-        <template #activator="{ props: tooltipProps }">
-          <UiButton v-bind="tooltipProps" icon="mdi-refresh" variant="text" aria-label="刷新" @click="refreshChannels" />
-        </template>
-      </UiTooltip>
+      <TooltipButton
+        text="刷新"
+        location="bottom"
+        icon="mdi-refresh"
+        aria-label="刷新"
+        @click="refreshChannels"
+      />
       <UiButton color="info" variant="tonal" prepend-icon="mdi-speedometer" :loading="channelStore.isPingingAll" @click="pingAllChannels">
         测试延迟
       </UiButton>
@@ -40,9 +42,8 @@
       <div class="overview-modes">
         <template v-for="mode in modes" :key="mode.key">
           <UiMenu v-if="mode.options" :max-width="220">
-            <template #activator="{ props: menuProps }">
+            <template #activator>
               <UiButton
-                v-bind="menuProps"
                 :variant="mode.enabled ? 'tonal' : 'outlined'"
                 :color="mode.enabled ? mode.color : undefined"
                 :loading="mode.loading"
@@ -57,7 +58,7 @@
                 <span class="mode-state">{{ mode.unknown ? '未知' : mode.stateText }}</span>
               </UiButton>
             </template>
-            <UiList density="compact">
+            <UiList>
               <UiListItem v-for="option in (mode.options ?? [])" :key="option.value" @click="mode.select?.(option.value)">
                 <template #prepend>
                   <UiIcon size="small" :color="option.active ? 'success' : undefined">
@@ -69,9 +70,8 @@
             </UiList>
           </UiMenu>
           <UiTooltip v-else location="bottom" content-class="status-tooltip">
-            <template #activator="{ props: tooltipProps }">
+            <template #activator>
               <UiButton
-                v-bind="tooltipProps"
                 :variant="mode.enabled ? 'tonal' : 'outlined'"
                 :color="mode.enabled ? mode.color : undefined"
                 :loading="mode.loading"
@@ -131,24 +131,20 @@
       </EmptyState>
     </UiCard>
 
-    <ConfirmDialog
-      :model-value="pendingConfirm !== null"
-      :message="pendingConfirm?.message ?? ''"
-      :title="pendingConfirm?.title"
-      :confirm-text="pendingConfirm?.confirmText"
-      @update:model-value="cancelConfirm"
-      @confirm="acceptConfirm"
-    />
+    <ConfirmDialog v-bind="confirmDialog" />
   </div>
 </template>
 
 <script setup lang="ts">
+import { runWithBusy } from '@/shared/composables/runWithBusy'
+
 import UiButton from '@/shared/ui/button/Button.vue'
 import UiCard from '@/shared/ui/card/Card.vue'
 import UiIcon from '@/shared/ui/icon/Icon.vue'
 import UiList from '@/shared/ui/navigation/List.vue'
 import UiListItem from '@/shared/ui/navigation/ListItem.vue'
 import UiMenu from '@/shared/ui/overlay/Menu.vue'
+import TooltipButton from '@/shared/ui/button/TooltipButton.vue'
 import UiTooltip from '@/shared/ui/overlay/Tooltip.vue'
 // 渠道页：概览、路由开关、流量统计与渠道编排。
 // 渠道数据由 channelStore 持有；本页负责进入时加载、停留期间自动刷新、离开时停止。
@@ -182,7 +178,7 @@ const channelStore = useChannelStore()
 const dialogStore = useDialogStore()
 const preferencesStore = usePreferencesStore()
 const { showToast } = useToast()
-const { pending: pendingConfirm, askConfirm, acceptConfirm, cancelConfirm } = useConfirm()
+const { pending: pendingConfirm, askConfirm, dialog: confirmDialog, cancelConfirm } = useConfirm()
 const preparingDelete = ref(false)
 const orchestration = ref<InstanceType<typeof ChannelOrchestration>>()
 
@@ -260,8 +256,7 @@ const handleDeleteChannel = async (channelId: number, kind?: ApiTab) => {
   if (preparingDelete.value || pendingConfirm.value || channelStore.isDeletingChannel || channelStore.isSavingChannel) return
   const targetKind = kind ?? channelType.value
   const sourceKind = channelType.value
-  preparingDelete.value = true
-  try {
+  return runWithBusy(preparingDelete, async () => {
     const impact = await channelsApi.getChannelDeletionImpact(targetKind, channelId)
     if (sourceKind !== channelType.value) return
     const expectedId = impact.channelId
@@ -275,11 +270,9 @@ const handleDeleteChannel = async (channelId: number, kind?: ApiTab) => {
         await refreshChannels()
       }
     })
-  } catch (error) {
+  }, (error) => {
     handleAuthError(error)
-  } finally {
-    preparingDelete.value = false
-  }
+  })
 }
 
 const routing = useRoutingModes(showToast)

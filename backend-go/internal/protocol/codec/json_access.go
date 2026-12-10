@@ -71,12 +71,3 @@ func StringField(object map[string]interface{}, key string) (string, bool) {
 	}
 	return AsString(object[key])
 }
-
-// BoolField 读取对象的布尔字段；字段缺失或类型不符时返回 false。
-func BoolField(object map[string]interface{}, key string) (bool, bool) {
-	if object == nil {
-		return false, false
-	}
-	value, ok := object[key].(bool)
-	return value, ok
-}

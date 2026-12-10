@@ -28,14 +28,7 @@ func (s *Service) Toggle(req ToggleRequest) (SaveResult, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	raw, err := s.store.ReadRaw()
-	if err != nil {
-		return SaveResult{}, err
-	}
-	if Revision(raw) != req.Revision {
-		return SaveResult{}, ErrRevisionConflict
-	}
-	file, err := decodeStoreFile(raw)
+	file, err := s.readRevision(req.Revision)
 	if err != nil {
 		return SaveResult{}, err
 	}
@@ -64,11 +57,7 @@ func (s *Service) Toggle(req ToggleRequest) (SaveResult, error) {
 	if Revision(current) != req.AgentRevision {
 		return SaveResult{}, fmt.Errorf("%w: 目标应用配置已变化", ErrRevisionConflict)
 	}
-	root, field, err := configObject(adapter, current)
-	if err != nil {
-		return SaveResult{}, fmt.Errorf("%w: %w", ErrAgentPrepare, err)
-	}
-	entries, err := configEntries(root, field)
+	entries, err := codec.entries(current)
 	if err != nil {
 		return SaveResult{}, fmt.Errorf("%w: %w", ErrAgentPrepare, err)
 	}
@@ -88,7 +77,7 @@ func (s *Service) Toggle(req ToggleRequest) (SaveResult, error) {
 			if saved.Agent != req.Agent || saved.Name != name {
 				continue
 			}
-			entry, err = decodeEntrySnapshot(adapter, saved)
+			entry, err = codec.Decode(saved.Name, saved.Config)
 			if err != nil {
 				return SaveResult{}, fmt.Errorf("%w: %w", ErrAgentPrepare, err)
 			}
@@ -113,14 +102,14 @@ func (s *Service) Toggle(req ToggleRequest) (SaveResult, error) {
 		nextEntry = maps.Clone(entry)
 		codec.Enable(nextEntry)
 	} else {
-		snapshot, err := encodeEntry(adapter, name, entry)
+		snapshot, err := codec.Encode(name, entry)
 		if err != nil {
 			return SaveResult{}, err
 		}
 		file.Disabled = slices.DeleteFunc(file.Disabled, func(saved DisabledEntry) bool { return saved.Agent == req.Agent && saved.Name == name })
 		file.Disabled = append(file.Disabled, DisabledEntry{Agent: req.Agent, Name: name, Config: snapshot})
 	}
-	next, changed, err := replaceEntry(adapter, current, name, nextEntry)
+	next, changed, err := codec.Replace(current, name, nextEntry)
 	if err != nil {
 		return SaveResult{}, fmt.Errorf("%w: %w", ErrAgentPrepare, err)
 	}
@@ -152,12 +141,7 @@ func (s *Service) Toggle(req ToggleRequest) (SaveResult, error) {
 		return SaveResult{}, err
 	}
 	result := AgentResult{Key: req.Agent, Name: adapter.Name(), Path: path, OK: true}
-	if changed {
-		if err := writeAgentFile(path, current, next); err != nil {
-			result.OK, result.Error = false, err.Error()
-			result.Committed = filetxn.Committed(err)
-		}
-	}
+	result = writeAgentResult(result, current, next, changed, "")
 	if result.OK {
 		confirmOwnership(&file, req.Agent, name)
 		newRaw, err = s.store.writeFile(&file)

@@ -4,6 +4,8 @@ import (
 	"testing"
 
 	"insistanan/api-proxy/internal/protocol/types"
+
+	"github.com/stretchr/testify/require"
 )
 
 // 转换到 Messages 后 input_tokens 只剩未缓存余量，上游报告的总量须随用量交给日志、指标与账本。
@@ -27,13 +29,9 @@ func TestConvertToClaudeResponseKeepsUpstreamInputTotal(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			resp, err := tt.provider.ConvertToClaudeResponse(&types.ProviderResponse{Body: []byte(tt.body)})
-			if err != nil {
-				t.Fatalf("ConvertToClaudeResponse: %v", err)
-			}
+			require.NoError(t, err, "ConvertToClaudeResponse: %v", err)
 			u := resp.Usage
-			if u.InputTokens != 400 || u.CacheReadInputTokens != 600 || u.InputTotalTokens != 1000 {
-				t.Fatalf("usage = %+v, want input=400 cacheRead=600 inputTotal=1000", u)
-			}
+			require.False(t, u.InputTokens != 400 || u.CacheReadInputTokens != 600 || u.InputTotalTokens != 1000, "usage = %+v, want input=400 cacheRead=600 inputTotal=1000", u)
 		})
 	}
 }
@@ -41,7 +39,5 @@ func TestConvertToClaudeResponseKeepsUpstreamInputTotal(t *testing.T) {
 func TestNormalizeOpenAIUsageUnattributedCache(t *testing.T) {
 	// cached 超过 prompt：缓存无法归属，三处落盘按原始输入记。
 	usage := normalizeOpenAIUsage(nil, &openAIUsageDetails{PromptTokens: 100, PromptTokenDetails: openAITokenDetails{CachedTokens: 300}})
-	if usage.InputTotalTokens != 100 || usage.UnattributedCacheInput == nil || *usage.UnattributedCacheInput != 100 {
-		t.Fatalf("usage = %+v", usage)
-	}
+	require.False(t, usage.InputTotalTokens != 100 || usage.UnattributedCacheInput == nil || *usage.UnattributedCacheInput != 100, "usage = %+v", usage)
 }

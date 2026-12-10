@@ -1,6 +1,7 @@
 package conversations
 
 import (
+	"insistanan/api-proxy/internal/api/common"
 	"net/http"
 	"strconv"
 	"strings"
@@ -102,8 +103,7 @@ func SetConversationName(registry *conversation.Registry) gin.HandlerFunc {
 			return
 		}
 		var req conversationNameRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"})
+		if !common.BindJSON(c, &req, "invalid request body") {
 			return
 		}
 		item, err := registry.SetName(c.Request.Context(), c.Param("id"), req.Name)
@@ -180,8 +180,7 @@ func SetConversationRouteOverride(registry *conversation.Registry, cfgManager *c
 		}
 
 		var req routeOverrideRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"})
+		if !common.BindJSON(c, &req, "invalid request body") {
 			return
 		}
 		item, err := registry.Lookup(c.Request.Context(), c.Param("id"))
@@ -238,23 +237,26 @@ func ClearConversationRouteOverride(registry *conversation.Registry) gin.Handler
 
 func GetConversationRouteOptions(cfgManager *config.ConfigManager) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		c.JSON(http.StatusOK, gin.H{
-			"kinds": []routeOptionGroup{
-				buildRouteOptionGroup(cfgManager, scheduler.ChannelKindMessages, "Claude"),
-				buildRouteOptionGroup(cfgManager, scheduler.ChannelKindResponses, "Codex"),
-				buildRouteOptionGroup(cfgManager, scheduler.ChannelKindGemini, "Gemini"),
-				buildRouteOptionGroup(cfgManager, scheduler.ChannelKindChat, "Chat"),
-				buildRouteOptionGroup(cfgManager, scheduler.ChannelKindImages, "Images"),
-				buildRouteOptionGroup(cfgManager, scheduler.ChannelKindEmbeddings, "Embeddings"),
-				buildRouteOptionGroup(cfgManager, scheduler.ChannelKindDecisions, "Decisions"),
-			},
-		})
+		cfg := cfgManager.GetConfig()
+		kinds := config.ChannelKinds()
+		groups := make([]routeOptionGroup, 0, len(kinds))
+		labels := map[string]string{
+			"messages": "Claude", "responses": "Codex", "gemini": "Gemini", "chat": "Chat",
+			"images": "Images", "embeddings": "Embeddings", "decisions": "Decisions",
+		}
+		for _, kind := range kinds {
+			upstreams, _, err := cfg.ChannelGroup(kind)
+			if err != nil {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+				return
+			}
+			groups = append(groups, buildRouteOptionGroup(upstreams, kind, labels[kind]))
+		}
+		c.JSON(http.StatusOK, gin.H{"kinds": groups})
 	}
 }
 
-func buildRouteOptionGroup(cfgManager *config.ConfigManager, kind scheduler.ChannelKind, label string) routeOptionGroup {
-	cfg := cfgManager.GetConfig()
-	upstreams := getConfigUpstreams(cfg, kind)
+func buildRouteOptionGroup(upstreams []config.UpstreamConfig, kind, label string) routeOptionGroup {
 	channels := make([]routeOptionChannel, 0, len(upstreams))
 	for index, upstream := range upstreams {
 		if config.GetChannelStatus(&upstream) == config.ChannelStatusDeleted || upstream.ExcludeFromConversation {
@@ -262,7 +264,7 @@ func buildRouteOptionGroup(cfgManager *config.ConfigManager, kind scheduler.Chan
 		}
 		channels = append(channels, routeOptionChannel{
 			ChannelID:    upstream.ID,
-			Kind:         string(kind),
+			Kind:         kind,
 			ChannelIndex: index,
 			ChannelName:  upstream.Name,
 			ServiceType:  upstream.ServiceType,
@@ -272,7 +274,7 @@ func buildRouteOptionGroup(cfgManager *config.ConfigManager, kind scheduler.Chan
 		})
 	}
 	return routeOptionGroup{
-		Kind:     string(kind),
+		Kind:     kind,
 		Label:    label,
 		Channels: channels,
 	}
@@ -280,8 +282,8 @@ func buildRouteOptionGroup(cfgManager *config.ConfigManager, kind scheduler.Chan
 
 func lookupChannelName(cfgManager *config.ConfigManager, kind scheduler.ChannelKind, channelIndex int, model string, channelID string) (string, bool) {
 	cfg := cfgManager.GetConfig()
-	upstreams := getConfigUpstreams(cfg, kind)
-	if channelIndex < 0 || channelIndex >= len(upstreams) {
+	upstreams, pools, err := cfg.ChannelGroup(string(kind))
+	if err != nil || channelIndex < 0 || channelIndex >= len(upstreams) {
 		return "", false
 	}
 	upstream := &upstreams[channelIndex]
@@ -291,7 +293,7 @@ func lookupChannelName(cfgManager *config.ConfigManager, kind scheduler.ChannelK
 	if upstream.ExcludeFromConversation || config.GetChannelStatus(upstream) == config.ChannelStatusDeleted {
 		return "", false
 	}
-	poolRoute, err := config.SelectChannelPoolRoute(getConfigPools(cfg, kind), model)
+	poolRoute, err := config.SelectChannelPoolRoute(pools, model)
 	if err != nil {
 		return "", false
 	}
@@ -305,48 +307,6 @@ func lookupChannelName(cfgManager *config.ConfigManager, kind scheduler.ChannelK
 		}
 	}
 	return "", false
-}
-
-func getConfigUpstreams(cfg config.Config, kind scheduler.ChannelKind) []config.UpstreamConfig {
-	switch kind {
-	case scheduler.ChannelKindMessages:
-		return cfg.Upstream
-	case scheduler.ChannelKindResponses:
-		return cfg.ResponsesUpstream
-	case scheduler.ChannelKindGemini:
-		return cfg.GeminiUpstream
-	case scheduler.ChannelKindChat:
-		return cfg.ChatUpstream
-	case scheduler.ChannelKindImages:
-		return cfg.ImagesUpstream
-	case scheduler.ChannelKindEmbeddings:
-		return cfg.EmbeddingsUpstream
-	case scheduler.ChannelKindDecisions:
-		return cfg.DecisionsUpstream
-	default:
-		return nil
-	}
-}
-
-func getConfigPools(cfg config.Config, kind scheduler.ChannelKind) []config.ChannelPool {
-	switch kind {
-	case scheduler.ChannelKindMessages:
-		return cfg.MessagePools
-	case scheduler.ChannelKindResponses:
-		return cfg.ResponsesPools
-	case scheduler.ChannelKindGemini:
-		return cfg.GeminiPools
-	case scheduler.ChannelKindChat:
-		return cfg.ChatPools
-	case scheduler.ChannelKindImages:
-		return cfg.ImagesPools
-	case scheduler.ChannelKindEmbeddings:
-		return cfg.EmbeddingsPools
-	case scheduler.ChannelKindDecisions:
-		return cfg.DecisionsPools
-	default:
-		return nil
-	}
 }
 
 func isValidConversationKind(kind string) bool {

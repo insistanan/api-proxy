@@ -14,10 +14,6 @@ import (
 
 // ClaudeResponse 将 Claude 响应转换为 Gemini 格式
 func ClaudeResponse(claudeResp map[string]interface{}) (*types.GeminiResponse, error) {
-	geminiResp := &types.GeminiResponse{
-		Candidates: []types.GeminiCandidate{},
-	}
-
 	// 1. 转换 content -> candidates[0].content.parts
 	content, ok := claudeResp["content"].([]interface{})
 	if !ok {
@@ -71,31 +67,11 @@ func ClaudeResponse(claudeResp map[string]interface{}) (*types.GeminiResponse, e
 		return nil, err
 	}
 
-	candidate := types.GeminiCandidate{
-		Content: &types.GeminiContent{
-			Parts: parts,
-			Role:  "model",
-		},
-		FinishReason: finishReason,
-		Index:        0,
-	}
-	geminiResp.Candidates = append(geminiResp.Candidates, candidate)
-
-	// 3. 转换 usage -> usageMetadata
-	geminiResp.UsageMetadata, err = responseUsage(claudeResp["usage"])
-	if err != nil {
-		return nil, err
-	}
-
-	return geminiResp, nil
+	return buildResponse(parts, finishReason, claudeResp["usage"])
 }
 
 // ChatResponse 将 OpenAI 响应转换为 Gemini 格式
 func ChatResponse(openaiResp map[string]interface{}) (*types.GeminiResponse, error) {
-	geminiResp := &types.GeminiResponse{
-		Candidates: []types.GeminiCandidate{},
-	}
-
 	// 1. 转换 choices[0].message -> candidates[0].content
 	choices, ok := openaiResp["choices"].([]interface{})
 	if !ok || len(choices) != 1 {
@@ -113,75 +89,57 @@ func ChatResponse(openaiResp map[string]interface{}) (*types.GeminiResponse, err
 		return nil, err
 	}
 
-	// 处理 message
-	if _, ok := choice["message"].(map[string]interface{}); !ok {
+	message, ok := choice["message"].(map[string]interface{})
+	if !ok {
 		return nil, fmt.Errorf("Chat choice 缺少 message 对象")
 	}
-	if message, ok := choice["message"].(map[string]interface{}); ok {
-		messageJSON, err := json.Marshal(message)
-		if err != nil {
-			return nil, err
-		}
-		thought, err := chatReasoning(gjson.ParseBytes(messageJSON))
-		if err != nil {
-			return nil, err
-		}
-		if thought != "" {
-			parts = append(parts, types.GeminiPart{Text: thought, Thought: true})
-		}
-		// 文本内容
-		if content, ok := message["content"].(string); ok && content != "" {
-			parts = append(parts, types.GeminiPart{
-				Text: content,
-			})
-		}
-
-		// 工具调用
-		if toolCalls, ok := message["tool_calls"].([]interface{}); ok {
-			for _, tc := range toolCalls {
-				toolCall, ok := tc.(map[string]interface{})
-				if !ok {
-					continue
-				}
-				function, ok := toolCall["function"].(map[string]interface{})
-				if !ok {
-					continue
-				}
-				name, _ := function["name"].(string)
-				argsStr, _ := function["arguments"].(string)
-				args, err := contract.Arguments(argsStr, name)
-				if err != nil {
-					return nil, err
-				}
-
-				// Chat 工具调用没有 Gemini 签名，转换时只保留工具内容。
-				parts = append(parts, types.GeminiPart{
-					FunctionCall: &types.GeminiFunctionCall{
-						ID: stringMapValue(toolCall, "id"), Name: name,
-						Args: args,
-					},
-				})
-			}
-		}
-	}
-
-	candidate := types.GeminiCandidate{
-		Content: &types.GeminiContent{
-			Parts: parts,
-			Role:  "model",
-		},
-		FinishReason: finishReason,
-		Index:        0,
-	}
-	geminiResp.Candidates = append(geminiResp.Candidates, candidate)
-
-	// 2. 转换 usage -> usageMetadata
-	geminiResp.UsageMetadata, err = responseUsage(openaiResp["usage"])
+	messageJSON, err := json.Marshal(message)
 	if err != nil {
 		return nil, err
 	}
+	thought, err := chatReasoning(gjson.ParseBytes(messageJSON))
+	if err != nil {
+		return nil, err
+	}
+	if thought != "" {
+		parts = append(parts, types.GeminiPart{Text: thought, Thought: true})
+	}
+	if content, ok := message["content"].(string); ok && content != "" {
+		parts = append(parts, types.GeminiPart{Text: content})
+	}
 
-	return geminiResp, nil
+	toolCalls, _ := message["tool_calls"].([]interface{})
+	for _, tc := range toolCalls {
+		toolCall, _ := tc.(map[string]interface{})
+		function, ok := toolCall["function"].(map[string]interface{})
+		if !ok {
+			continue
+		}
+		name := stringMapValue(function, "name")
+		args, err := contract.Arguments(stringMapValue(function, "arguments"), name)
+		if err != nil {
+			return nil, err
+		}
+		// Chat 工具调用没有 Gemini 签名，转换时只保留工具内容。
+		parts = append(parts, types.GeminiPart{
+			FunctionCall: &types.GeminiFunctionCall{ID: stringMapValue(toolCall, "id"), Name: name, Args: args},
+		})
+	}
+	return buildResponse(parts, finishReason, openaiResp["usage"])
+}
+
+func buildResponse(parts []types.GeminiPart, finishReason string, rawUsage any) (*types.GeminiResponse, error) {
+	usage, err := responseUsage(rawUsage)
+	if err != nil {
+		return nil, err
+	}
+	return &types.GeminiResponse{
+		Candidates: []types.GeminiCandidate{{
+			Content:      &types.GeminiContent{Parts: parts, Role: "model"},
+			FinishReason: finishReason,
+		}},
+		UsageMetadata: usage,
+	}, nil
 }
 
 // ============== 辅助函数 ==============
@@ -197,13 +155,7 @@ func FinishReason(protocol, reason string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	switch completion.Reason {
-	case "max_output_tokens":
-		return "MAX_TOKENS", nil
-	case "content_filter":
-		return "SAFETY", nil
-	}
-	return "STOP", nil
+	return geminiFinishFromCompletion(completion), nil
 }
 
 // 用量解析使用公共协议规则，转换层只负责 Gemini 的字段表示。

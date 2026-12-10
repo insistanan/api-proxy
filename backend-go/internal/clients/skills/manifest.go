@@ -126,29 +126,6 @@ func normalizeAgentList(agents []string) []string {
 	return result
 }
 
-// RecordSkillTargets 在安装、导入、归集或复制后更新 manifest 中的托管记录。
-// mergeExisting 为 true 时保留已有启用 Agent 并合并新目标中的受管 Agent。
-func RecordSkillTargets(projectDir, skillName string, targets []string, mergeExisting bool) error {
-	if !ValidName(skillName) {
-		return errors.New("Skill 名称必须为小写字母、数字和连字符")
-	}
-	manifest, err := ReadManifest(projectDir)
-	if err != nil {
-		return err
-	}
-	nextAgents := make([]string, 0, len(targets))
-	if mergeExisting {
-		nextAgents = append(nextAgents, manifest.Skills[skillName]...)
-	}
-	for _, target := range targets {
-		if IsManagedAgentKey(target) {
-			nextAgents = append(nextAgents, target)
-		}
-	}
-	manifest.Skills[skillName] = normalizeAgentList(nextAgents)
-	return WriteManifest(projectDir, manifest)
-}
-
 func collectSkillFileHashes(root string, skipBackups bool) (map[string][32]byte, error) {
 	hashes := make(map[string][32]byte)
 	err := filepath.WalkDir(root, func(current string, entry fs.DirEntry, walkErr error) error {

@@ -9,6 +9,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestBlockedStoreRecordListAndFilters(t *testing.T) {
@@ -22,38 +25,24 @@ func TestBlockedStoreRecordListAndFilters(t *testing.T) {
 	}
 	for index := range entries {
 		stored, err := store.Record(ctx, entries[index])
-		if err != nil {
-			t.Fatalf("写入第 %d 条记录失败: %v", index, err)
-		}
-		if stored.ID <= 0 || stored.CreatedAt.IsZero() {
-			t.Fatalf("持久化结果不完整: %+v", stored)
-		}
+		require.NoError(t, err, "写入第 %d 条记录失败: %v", index, err)
+		require.False(t, stored.ID <= 0 || stored.CreatedAt.IsZero(), "持久化结果不完整: %+v", stored)
 		entries[index] = stored
 	}
 
 	page, err := store.List(ctx, BlockedLogListOptions{Page: 1, PageSize: 2})
-	if err != nil {
-		t.Fatalf("分页查询失败: %v", err)
-	}
-	if page.Total != 3 || len(page.Logs) != 2 || page.Logs[0].RequestID != "req-3" || page.Logs[1].RequestID != "req-2" {
-		t.Fatalf("分页或排序错误: %+v", page)
-	}
+	require.NoError(t, err, "分页查询失败: %v", err)
+	require.False(t, page.Total != 3 || len(page.Logs) != 2 || page.Logs[0].RequestID != "req-3" || page.Logs[1].RequestID != "req-2", "分页或排序错误: %+v", page)
 
 	page, err = store.List(ctx, BlockedLogListOptions{
 		APIType: "messages", BlockType: BlockTypeSensitiveWord,
 		From: base.Add(-time.Second), To: base.Add(time.Second), Page: 1, PageSize: 20,
 	})
-	if err != nil {
-		t.Fatalf("筛选查询失败: %v", err)
-	}
-	if page.Total != 1 || len(page.Logs) != 1 || page.Logs[0].RequestID != "req-1" {
-		t.Fatalf("筛选结果错误: %+v", page)
-	}
+	require.NoError(t, err, "筛选查询失败: %v", err)
+	require.False(t, page.Total != 1 || len(page.Logs) != 1 || page.Logs[0].RequestID != "req-1", "筛选结果错误: %+v", page)
 
 	entry, found, err := store.Get(ctx, entries[1].ID)
-	if err != nil || !found || entry.RequestID != "req-2" {
-		t.Fatalf("单条查询错误: %+v %v %v", entry, found, err)
-	}
+	require.False(t, err != nil || !found || entry.RequestID != "req-2", "单条查询错误: %+v %v %v", entry, found, err)
 }
 
 func TestBlockedStoreRecordBatch_RollsBackAndRetainsRequestOwnership(t *testing.T) {
@@ -66,38 +55,24 @@ func TestBlockedStoreRecordBatch_RollsBackAndRetainsRequestOwnership(t *testing.
 	if _, err := store.db.Exec(`CREATE TRIGGER fail_test_batch BEFORE INSERT ON blocked_logs WHEN NEW.request_id = 'second' BEGIN SELECT RAISE(ABORT, 'test failure'); END`); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.RecordBatch(ctx, entries); err == nil {
-		t.Fatal("批内写入失败必须返回错误")
-	}
+	require.Error(t, store.RecordBatch(ctx, entries), "批内写入失败必须返回错误")
 	page, err := store.List(ctx, BlockedLogListOptions{})
-	if err != nil || page.Total != 0 {
-		t.Fatalf("失败批次留下部分记录: %+v %v", page, err)
-	}
+	require.False(t, err != nil || page.Total != 0, "失败批次留下部分记录: %+v %v", page, err)
 	if _, err := store.db.Exec(`DROP TRIGGER fail_test_batch`); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.RecordBatch(ctx, entries); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, store.RecordBatch(ctx, entries))
 	page, err = store.List(ctx, BlockedLogListOptions{})
-	if err != nil || page.Total != 2 {
-		t.Fatalf("批量审计记录不完整: %+v %v", page, err)
-	}
+	require.False(t, err != nil || page.Total != 2, "批量审计记录不完整: %+v %v", page, err)
 	seen := make(map[string]bool)
 	for _, entry := range page.Logs {
 		seen[entry.RequestID] = true
-		if strings.Contains(entry.PromptSnippet, "K8p!rQ7vZ2") {
-			t.Fatal("批量写入绕过了凭据隐藏")
-		}
+		require.False(t, strings.Contains(entry.PromptSnippet, "K8p!rQ7vZ2"), "批量写入绕过了凭据隐藏")
 	}
-	if !seen["first"] || !seen["second"] {
-		t.Fatal("请求归属丢失")
-	}
+	require.False(t, !seen["first"] || !seen["second"], "请求归属丢失")
 	cancelled, cancel := context.WithCancel(ctx)
 	cancel()
-	if err := store.RecordBatch(cancelled, entries); err == nil {
-		t.Fatal("已取消批次不能写入")
-	}
+	require.Error(t, store.RecordBatch(cancelled, entries), "已取消批次不能写入")
 }
 
 func TestBlockedStoreAssignsAndListsConversationGroups(t *testing.T) {
@@ -114,49 +89,27 @@ func TestBlockedStoreAssignsAndListsConversationGroups(t *testing.T) {
 			t.Fatalf("写入分组测试记录失败: %v", err)
 		}
 	}
-	if err := store.AssignConversation(ctx, "req-1", "conv-1"); err != nil {
-		t.Fatalf("关联会话失败: %v", err)
-	}
+	require.NoError(t, store.AssignConversation(ctx, "req-1", "conv-1"), "关联会话失败")
 	page, err := store.ListGrouped(ctx, BlockedLogListOptions{Page: 1, PageSize: 2})
-	if err != nil {
-		t.Fatalf("按会话分页失败: %v", err)
-	}
-	if page.Total != 4 || page.TotalGroups != 3 || len(page.Groups) != 2 {
-		t.Fatalf("会话分页统计错误: %+v", page)
-	}
+	require.NoError(t, err, "按会话分页失败: %v", err)
+	require.False(t, page.Total != 4 || page.TotalGroups != 3 || len(page.Groups) != 2, "会话分页统计错误: %+v", page)
 	// 列表只返回组摘要，不携带全量明细。
-	if page.Groups[0].ConversationID != "" || page.Groups[0].Count != 1 || page.Groups[0].LatestLog == nil {
-		t.Fatalf("无身份旧记录不应与其他记录合并: %+v", page.Groups[0])
-	}
+	require.False(t, page.Groups[0].ConversationID != "" || page.Groups[0].Count != 1 || page.Groups[0].LatestLog == nil, "无身份旧记录不应与其他记录合并: %+v", page.Groups[0])
 	if got := page.Groups[0].LatestLog.BlockType; got != BlockTypeDangerousCmd {
 		t.Fatalf("组代表记录错误: %q", got)
 	}
-	if page.Groups[1].ConversationID != "conv-2" || page.Groups[1].Count != 1 || page.Groups[1].LatestLog == nil {
-		t.Fatalf("第二组错误: %+v", page.Groups[1])
-	}
+	require.False(t, page.Groups[1].ConversationID != "conv-2" || page.Groups[1].Count != 1 || page.Groups[1].LatestLog == nil, "第二组错误: %+v", page.Groups[1])
 	page, err = store.ListGrouped(ctx, BlockedLogListOptions{Page: 2, PageSize: 2})
-	if err != nil || len(page.Groups) != 1 || page.Groups[0].ConversationID != "conv-1" || page.Groups[0].Count != 2 {
-		t.Fatalf("同一会话未完整归组: %+v %v", page, err)
-	}
-	if page.Groups[0].LatestLog == nil || page.Groups[0].LatestLog.RequestID != "req-1" {
-		t.Fatalf("conv-1 代表记录错误: %+v", page.Groups[0].LatestLog)
-	}
+	require.False(t, err != nil || len(page.Groups) != 1 || page.Groups[0].ConversationID != "conv-1" || page.Groups[0].Count != 2, "同一会话未完整归组: %+v %v", page, err)
+	require.False(t, page.Groups[0].LatestLog == nil || page.Groups[0].LatestLog.RequestID != "req-1", "conv-1 代表记录错误: %+v", page.Groups[0].LatestLog)
 
 	// 组内明细分页：conv-1 组共 2 条，每页 1 条。
 	entries, err := store.ListGroupEntries(ctx, BlockedLogListOptions{Page: 1, PageSize: 1}, "conversation:conv-1")
-	if err != nil {
-		t.Fatalf("查询组内明细失败: %v", err)
-	}
-	if entries.Total != 2 || len(entries.Logs) != 1 || entries.Logs[0].RequestID != "req-1" {
-		t.Fatalf("组内明细第一页错误: %+v", entries)
-	}
+	require.NoError(t, err, "查询组内明细失败: %v", err)
+	require.False(t, entries.Total != 2 || len(entries.Logs) != 1 || entries.Logs[0].RequestID != "req-1", "组内明细第一页错误: %+v", entries)
 	entries, err = store.ListGroupEntries(ctx, BlockedLogListOptions{Page: 2, PageSize: 1}, "conversation:conv-1")
-	if err != nil {
-		t.Fatalf("查询组内明细第二页失败: %v", err)
-	}
-	if entries.Total != 2 || len(entries.Logs) != 1 || entries.Logs[0].RequestID != "req-1" {
-		t.Fatalf("组内明细第二页错误: %+v", entries)
-	}
+	require.NoError(t, err, "查询组内明细第二页失败: %v", err)
+	require.False(t, entries.Total != 2 || len(entries.Logs) != 1 || entries.Logs[0].RequestID != "req-1", "组内明细第二页错误: %+v", entries)
 
 	// 无效组标识应报错；record: 前缀合法。
 	if _, err := store.ListGroupEntries(ctx, BlockedLogListOptions{}, "invalid-key"); !errors.Is(err, ErrInvalidBlockedLogGroupKey) {
@@ -171,9 +124,7 @@ func TestBlockedStoreAssignsAndListsConversationGroups(t *testing.T) {
 func TestBlockedStoreMigratesConversationColumn(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "legacy-blocked.db")
 	db, err := sql.Open("sqlite", path)
-	if err != nil {
-		t.Fatalf("创建旧版数据库失败: %v", err)
-	}
+	require.NoError(t, err, "创建旧版数据库失败: %v", err)
 	if _, err := db.Exec(`CREATE TABLE blocked_logs (
 		id INTEGER PRIMARY KEY AUTOINCREMENT, timestamp TEXT NOT NULL, api_type TEXT NOT NULL,
 		block_type TEXT NOT NULL, rule_name TEXT NOT NULL DEFAULT '', prompt_snippet TEXT NOT NULL DEFAULT '',
@@ -182,35 +133,25 @@ func TestBlockedStoreMigratesConversationColumn(t *testing.T) {
 		_ = db.Close()
 		t.Fatalf("创建旧版表失败: %v", err)
 	}
-	if err := db.Close(); err != nil {
-		t.Fatalf("关闭旧版数据库失败: %v", err)
-	}
+	require.NoError(t, db.Close(), "关闭旧版数据库失败")
 	store, err := NewBlockedStore(path)
-	if err != nil {
-		t.Fatalf("迁移旧版数据库失败: %v", err)
-	}
+	require.NoError(t, err, "迁移旧版数据库失败: %v", err)
 	defer store.Close()
 	stored, err := store.Record(context.Background(), BlockedLog{
 		APIType: "messages", BlockType: BlockTypeSensitiveWord, ConversationID: "conv-migrated",
 	})
-	if err != nil || stored.ConversationID != "conv-migrated" {
-		t.Fatalf("迁移后写入会话 ID 失败: %+v %v", stored, err)
-	}
+	require.False(t, err != nil || stored.ConversationID != "conv-migrated", "迁移后写入会话 ID 失败: %+v %v", stored, err)
 }
 
 func TestBlockedStoreTruncationValidationAndLifecycle(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "blocked.db")
 	store, err := NewBlockedStore(path)
-	if err != nil {
-		t.Fatalf("创建存储失败: %v", err)
-	}
+	require.NoError(t, err, "创建存储失败: %v", err)
 	ctx := context.Background()
 	stored, err := store.Record(ctx, BlockedLog{
 		APIType: " MESSAGES ", BlockType: " SENSITIVE_WORD ", PromptSnippet: strings.Repeat("敏", 600),
 	})
-	if err != nil {
-		t.Fatalf("写入长摘要失败: %v", err)
-	}
+	require.NoError(t, err, "写入长摘要失败: %v", err)
 	if len([]rune(stored.PromptSnippet)) != maxPromptSnippetRunes || !strings.HasSuffix(stored.PromptSnippet, "...") {
 		t.Fatalf("摘要截断错误: %d %q", len([]rune(stored.PromptSnippet)), stored.PromptSnippet)
 	}
@@ -220,61 +161,43 @@ func TestBlockedStoreTruncationValidationAndLifecycle(t *testing.T) {
 	if _, err := store.List(ctx, BlockedLogListOptions{Page: 1, PageSize: 101}); err == nil {
 		t.Fatal("超大分页应返回错误")
 	}
-	if err := store.Close(); err != nil {
-		t.Fatalf("关闭存储失败: %v", err)
-	}
+	require.NoError(t, store.Close(), "关闭存储失败")
 	if _, err := store.Record(ctx, BlockedLog{APIType: "messages", BlockType: BlockTypeSensitiveWord}); !errors.Is(err, ErrBlockedStoreClosed) {
 		t.Fatalf("关闭后写入错误不正确: %v", err)
 	}
 
 	reopened, err := NewBlockedStore(path)
-	if err != nil {
-		t.Fatalf("重新打开存储失败: %v", err)
-	}
+	require.NoError(t, err, "重新打开存储失败: %v", err)
 	defer reopened.Close()
 	page, err := reopened.List(ctx, BlockedLogListOptions{})
-	if err != nil || page.Total != 1 {
-		t.Fatalf("重开后数据未持久化: %+v %v", page, err)
-	}
+	require.False(t, err != nil || page.Total != 1, "重开后数据未持久化: %+v %v", page, err)
 }
 
 func TestBlockedStoreDeleteAndClear(t *testing.T) {
 	store := openTestBlockedStore(t)
 	ctx := context.Background()
 	first, err := store.Record(ctx, BlockedLog{APIType: "chat", BlockType: BlockTypeSensitiveWord})
-	if err != nil {
-		t.Fatalf("写入记录失败: %v", err)
-	}
+	require.NoError(t, err, "写入记录失败: %v", err)
 	if _, err := store.Record(ctx, BlockedLog{APIType: "gemini", BlockType: BlockTypeDangerousCmd}); err != nil {
 		t.Fatalf("写入记录失败: %v", err)
 	}
 	deleted, err := store.Delete(ctx, first.ID)
-	if err != nil || !deleted {
-		t.Fatalf("删除记录失败: %v %v", deleted, err)
-	}
+	require.False(t, err != nil || !deleted, "删除记录失败: %v %v", deleted, err)
 	if deleted, err := store.Delete(ctx, first.ID); err != nil || deleted {
 		t.Fatalf("重复删除结果错误: %v %v", deleted, err)
 	}
 	count, err := store.Clear(ctx)
-	if err != nil || count != 1 {
-		t.Fatalf("清空记录失败: %d %v", count, err)
-	}
+	require.False(t, err != nil || count != 1, "清空记录失败: %d %v", count, err)
 	page, err := store.List(ctx, BlockedLogListOptions{})
-	if err != nil || page.Total != 0 || len(page.Logs) != 0 {
-		t.Fatalf("清空后仍有记录: %+v %v", page, err)
-	}
+	require.False(t, err != nil || page.Total != 0 || len(page.Logs) != 0, "清空后仍有记录: %+v %v", page, err)
 }
 
 func openTestBlockedStore(t *testing.T) *BlockedStore {
 	t.Helper()
 	store, err := NewBlockedStore(filepath.Join(t.TempDir(), "blocked.db"))
-	if err != nil {
-		t.Fatalf("创建测试存储失败: %v", err)
-	}
+	require.NoError(t, err, "创建测试存储失败: %v", err)
 	t.Cleanup(func() {
-		if err := store.Close(); err != nil {
-			t.Errorf("关闭测试存储失败: %v", err)
-		}
+		assert.NoError(t, store.Close(), "关闭测试存储失败")
 	})
 	return store
 }
@@ -293,42 +216,26 @@ func TestBlockedLogCommandFieldCategoryAndConversationFilters(t *testing.T) {
 	}
 	for index := range entries {
 		stored, err := store.Record(ctx, entries[index])
-		if err != nil {
-			t.Fatalf("写入第 %d 条记录失败: %v", index, err)
-		}
-		if stored.Command != entries[index].Command {
-			t.Fatalf("命令字段应原样持久化，期望 %q 实际 %q", entries[index].Command, stored.Command)
-		}
+		require.NoError(t, err, "写入第 %d 条记录失败: %v", index, err)
+		require.False(t, stored.Command != entries[index].Command, "命令字段应原样持久化，期望 %q 实际 %q", entries[index].Command, stored.Command)
 	}
 
 	// 类别筛选：命中全部三种危险命令事件。
 	page, err := store.List(ctx, BlockedLogListOptions{Category: BlockCategoryDangerousCmd, Page: 1, PageSize: 20})
-	if err != nil {
-		t.Fatalf("类别筛选失败: %v", err)
-	}
-	if page.Total != 3 {
-		t.Fatalf("危险命令类别应命中 3 条，实际 %d", page.Total)
-	}
+	require.NoError(t, err, "类别筛选失败: %v", err)
+	require.False(t, page.Total != 3, "危险命令类别应命中 3 条，实际 %d", page.Total)
 	for _, entry := range page.Logs {
-		if entry.BlockType == BlockTypeCredential {
-			t.Fatalf("凭据记录不应出现在危险命令类别中: %+v", entry)
-		}
+		require.False(t, entry.BlockType == BlockTypeCredential, "凭据记录不应出现在危险命令类别中: %+v", entry)
 	}
 
 	// 会话范围筛选：仅 conv-1（3 条，含 1 条凭据）。
 	page, err = store.List(ctx, BlockedLogListOptions{Conversations: []string{"conv-1"}, Page: 1, PageSize: 20})
-	if err != nil {
-		t.Fatalf("会话筛选失败: %v", err)
-	}
-	if page.Total != 3 {
-		t.Fatalf("conv-1 应命中 3 条，实际 %d", page.Total)
-	}
+	require.NoError(t, err, "会话筛选失败: %v", err)
+	require.False(t, page.Total != 3, "conv-1 应命中 3 条，实际 %d", page.Total)
 
 	// 显式空集：匹配不到任何记录。
 	page, err = store.List(ctx, BlockedLogListOptions{Conversations: []string{}, Page: 1, PageSize: 20})
-	if err != nil {
-		t.Fatalf("空会话集筛选失败: %v", err)
-	}
+	require.NoError(t, err, "空会话集筛选失败: %v", err)
 	if page.Total != 0 || len(page.Logs) != 0 {
 		t.Fatalf("空会话集应返回空结果，实际 total=%d logs=%d", page.Total, len(page.Logs))
 	}
@@ -346,9 +253,7 @@ func TestBlockedLogCommandFieldCategoryAndConversationFilters(t *testing.T) {
 func TestBlockedStorePersistsCommandAIReview(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "blocked.db")
 	store, err := NewBlockedStore(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	review := CommandAIReview{
 		RequestID: "review-1", Model: "review-model", ChannelName: "review-channel",
 		Verdict: "block", Reason: strings.Repeat("完整判断理由。", 100), DurationMs: 123, Reused: true,
@@ -361,24 +266,14 @@ func TestBlockedStorePersistsCommandAIReview(t *testing.T) {
 		store.Close()
 		t.Fatal(err)
 	}
-	if err := store.Close(); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, store.Close())
 	store, err = NewBlockedStore(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
 	entry, found, err := store.Get(context.Background(), stored.ID)
-	if err != nil || !found || entry.AIReview == nil || *entry.AIReview != review {
-		t.Fatalf("重新打开数据库后复核信息应完整保留: %+v found=%v err=%v", entry, found, err)
-	}
+	require.False(t, err != nil || !found || entry.AIReview == nil || *entry.AIReview != review, "重新打开数据库后复核信息应完整保留: %+v found=%v err=%v", entry, found, err)
 	page, err := store.ListGroupEntries(context.Background(), BlockedLogListOptions{}, "conversation:conversation-1")
-	if err != nil || len(page.Logs) != 1 || page.Logs[0].AIReview == nil || *page.Logs[0].AIReview != review {
-		t.Fatalf("对话详情应取得完整复核记录: %+v err=%v", page, err)
-	}
+	require.False(t, err != nil || len(page.Logs) != 1 || page.Logs[0].AIReview == nil || *page.Logs[0].AIReview != review, "对话详情应取得完整复核记录: %+v err=%v", page, err)
 	groups, err := store.ListGrouped(context.Background(), BlockedLogListOptions{})
-	if err != nil || len(groups.Groups) != 1 || groups.Groups[0].LatestLog == nil || groups.Groups[0].LatestLog.AIReview == nil {
-		t.Fatalf("分组代表记录应携带复核信息: %+v err=%v", groups, err)
-	}
+	require.False(t, err != nil || len(groups.Groups) != 1 || groups.Groups[0].LatestLog == nil || groups.Groups[0].LatestLog.AIReview == nil, "分组代表记录应携带复核信息: %+v err=%v", groups, err)
 }

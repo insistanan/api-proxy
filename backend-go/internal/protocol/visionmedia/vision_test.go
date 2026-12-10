@@ -74,12 +74,8 @@ func TestExtractImageFingerprints(t *testing.T) {
 	wantImage := "sha256:" + hex.EncodeToString(helloSum[:])
 	wantURL := "url-sha256:" + hex.EncodeToString(urlSum[:])
 
-	if len(fingerprints) != 2 {
-		t.Fatalf("fingerprint count = %d, want 2: %#v", len(fingerprints), fingerprints)
-	}
-	if fingerprints[0] != wantImage || fingerprints[1] != wantURL {
-		t.Fatalf("fingerprints = %#v, want [%q %q]", fingerprints, wantImage, wantURL)
-	}
+	require.False(t, len(fingerprints) != 2, "fingerprint count = %d, want 2: %#v", len(fingerprints), fingerprints)
+	require.False(t, fingerprints[0] != wantImage || fingerprints[1] != wantURL, "fingerprints = %#v, want [%q %q]", fingerprints, wantImage, wantURL)
 }
 
 func TestImageFingerprinter_PreservesIdentityAcrossProtocolsAndChanges(t *testing.T) {
@@ -90,9 +86,7 @@ func TestImageFingerprinter_PreservesIdentityAcrossProtocolsAndChanges(t *testin
 		map[string]any{"inlineData": map[string]any{"mimeType": "image/png", "data": "aGVsbG8="}},
 	}
 	before, err := json.Marshal(blocks)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	helloSum := sha256.Sum256([]byte("hello"))
 	want := "sha256:" + hex.EncodeToString(helloSum[:])
 	for _, block := range blocks {
@@ -101,16 +95,10 @@ func TestImageFingerprinter_PreservesIdentityAcrossProtocolsAndChanges(t *testin
 		}
 	}
 	got := fingerprints.FromValue(blocks)
-	if len(got) != 1 || got[0] != want {
-		t.Fatalf("同一图片未正确去重: %v", got)
-	}
+	require.False(t, len(got) != 1 || got[0] != want, "同一图片未正确去重: %v", got)
 	after, err := json.Marshal(blocks)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(before) != string(after) {
-		t.Fatal("计算指纹不能改写图片内容")
-	}
+	require.NoError(t, err)
+	require.False(t, string(before) != string(after), "计算指纹不能改写图片内容")
 	// 相同字符串分别作为 URL 和内嵌载荷时，指纹域不能串用。
 	urlSum := sha256.Sum256([]byte("aGVsbG8="))
 	urlBlock := map[string]any{"type": "input_image", "image_url": "aGVsbG8="}
@@ -208,15 +196,9 @@ func TestParseImageDataURL(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			mime, data, ok := ParseImageDataURL(tc.url)
-			if ok != tc.wantParse {
-				t.Fatalf("ok = %v, want %v", ok, tc.wantParse)
-			}
-			if mime != tc.wantMIME {
-				t.Fatalf("mediaType = %q, want %q", mime, tc.wantMIME)
-			}
-			if data != tc.wantData {
-				t.Fatalf("data = %q, want %q", data, tc.wantData)
-			}
+			require.False(t, ok != tc.wantParse, "ok = %v, want %v", ok, tc.wantParse)
+			require.False(t, mime != tc.wantMIME, "mediaType = %q, want %q", mime, tc.wantMIME)
+			require.False(t, data != tc.wantData, "data = %q, want %q", data, tc.wantData)
 		})
 	}
 }

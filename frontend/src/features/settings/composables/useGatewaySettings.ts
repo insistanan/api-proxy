@@ -1,10 +1,9 @@
 import { apiErrorText } from '@/shared/services/http'
 import { ref, type Ref } from 'vue'
 import { useDraftSnapshot } from '@/shared/composables/useDraftSnapshot'
-import { settingsApi } from '@/api/settings'
 import type { GatewaySettings } from '@/types'
 import type { SettingsNotice as Notice } from '@/features/settings/composables/types'
-import { reportSettingsSaveError, requireSavedSection } from '@/features/settings/composables/reportSettingsSaveError'
+import { settingsSaver, updateSettingsSection } from '@/features/settings/composables/reportSettingsSaveError'
 import { useLogsStore } from '@/features/observability'
 
 export function useGatewaySettings(saving: Ref<boolean>, reloadRequired: Ref<boolean>) {
@@ -56,31 +55,21 @@ export function useGatewaySettings(saving: Ref<boolean>, reloadRequired: Ref<boo
     markSaved()
   }
 
-  const saveGatewaySettings = async () => {
-    if (saving.value || reloadRequired.value) return
+  const saveGatewaySettings = settingsSaver(saving, reloadRequired, gatewayNotice)(async () => {
     const current = gateway.value
     if (!current) {
       gatewayNotice.value = { type: 'error', message: '请求与日志设置尚未加载' }
       return
     }
-    saving.value = true
-    gatewayNotice.value = null
-    try {
-      const { valid } = await gatewayFormRef.value.validate()
-      if (!valid) {
-        gatewayNotice.value = { type: 'error', message: '请展开日志保留与容量或高级部署设置，检查标记的字段。' }
-        return
-      }
-      const settings = await settingsApi.updateSettings({ gateway: { ...current } })
-      applySaved(requireSavedSection(settings.gateway, '请求与日志'))
-      gatewayNotice.value = { type: 'success', message: '设置已保存' }
-      void logs.loadStorageStatus().catch(error => { gatewayNotice.value = { type: 'warning', message: '设置已保存，但日志状态刷新失败：' + apiErrorText(error) } })
-    } catch (error) {
-      gatewayNotice.value = reportSettingsSaveError(error, reloadRequired)
-    } finally {
-      saving.value = false
+    const { valid } = await gatewayFormRef.value.validate()
+    if (!valid) {
+      gatewayNotice.value = { type: 'error', message: '请展开日志保留与容量或高级部署设置，检查标记的字段。' }
+      return
     }
-  }
+    applySaved(await updateSettingsSection('gateway', { ...current }, '请求与日志'))
+    gatewayNotice.value = { type: 'success', message: '设置已保存' }
+    void logs.loadStorageStatus().catch(error => { gatewayNotice.value = { type: 'warning', message: '设置已保存，但日志状态刷新失败：' + apiErrorText(error) } })
+  })
 
   return {
     applySaved,

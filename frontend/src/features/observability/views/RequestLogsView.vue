@@ -9,7 +9,7 @@
         </template>
       </PageHeader>
       <div class="logs-toolbar">
-        <UiTabs v-model="activeTab" color="primary" density="compact" class="logs-tabs">
+        <UiTabs v-model="activeTab" class="logs-tabs">
           <UiButton role="tab" variant="text" value="request">模型调用</UiButton>
           <UiButton role="tab" variant="text" value="stats">统计概览</UiButton>
           <UiButton role="tab" variant="text" value="system">会话轨迹</UiButton>
@@ -32,10 +32,10 @@
           class="log-search-field"
           @keyup.enter="resetAndLoad"
         />
-        <UiSelect v-model="datePreset" :items="datePresetItems" label="时间范围" density="compact" variant="outlined" hide-details class="date-preset-select" />
-        <UiSelect v-model="dimensions.type" :items="typeItems" label="入口类型" density="compact" hide-details class="type-filter-select" />
-        <UiSelect v-model="dimensions.status" :items="logStatusItems" label="状态" density="compact" hide-details class="type-filter-select" />
-        <UiSelect v-model="sortField" :items="sortItems" label="排序字段" density="compact" hide-details class="type-filter-select" />
+        <UiSelect v-model="datePreset" :items="datePresetItems" label="时间范围" class="date-preset-select" />
+        <UiSelect v-model="dimensions.type" :items="typeItems" label="入口类型" class="type-filter-select" />
+        <UiSelect v-model="dimensions.status" :items="logStatusItems" label="状态" class="type-filter-select" />
+        <UiSelect v-model="sortField" :items="sortItems" label="排序字段" class="type-filter-select" />
         <UiButton variant="outlined" size="small" class="sort-order-button" @click="sortOrder = sortOrder === 'desc' ? 'asc' : 'desc'">
           {{ sortOrder === 'desc' ? '降序' : '升序' }}
         </UiButton>
@@ -51,30 +51,30 @@
           <UiInput v-model="dimensions.errorType" label="错误类型" density="compact" hide-details clearable />
           <UiInput v-model="dimensions.upstream" label="上游地址" density="compact" hide-details clearable />
           <UiInput v-model="dimensions.keyMask" label="密钥掩码" density="compact" hide-details clearable />
-          <UiSelect v-model="retriedFilter" :items="booleanFilterItems" label="是否重试" density="compact" hide-details />
-          <UiSelect v-model="streamFilter" :items="booleanFilterItems" label="是否流式" density="compact" hide-details />
+          <UiSelect v-model="retriedFilter" :items="booleanFilterItems" label="是否重试" />
+          <UiSelect v-model="streamFilter" :items="booleanFilterItems" label="是否流式" />
           <UiInput v-if="datePreset === 'custom'" v-model="fromTime" type="datetime-local" label="开始时间" density="compact" hide-details />
           <UiInput v-if="datePreset === 'custom'" v-model="toTime" type="datetime-local" label="结束时间" density="compact" hide-details />
           <UiButton variant="text" color="primary" prepend-icon="mdi-filter-remove-outline" @click="clearFilters">清除全部筛选</UiButton>
         </div>
       </details>
 
-      <UiAlert v-if="purgeNotice" type="success" variant="tonal" density="compact" class="mb-4" closable @click:close="purgeNotice = ''">
+      <UiAlert v-if="purgeNotice" type="success" class="mb-4" closable @click:close="purgeNotice = ''">
         {{ purgeNotice }}
       </UiAlert>
-      <UiAlert v-if="logsStore.compactionError" type="warning" variant="tonal" class="mb-4">
+      <UiAlert v-if="logsStore.compactionError" type="warning" class="mb-4">
         日志已删除，空间回收未完成：{{ logsStore.compactionError }}
         <UiButton variant="text" :loading="purging" @click="logsStore.retryCompaction">仅重试压缩</UiButton>
       </UiAlert>
 
-      <UiAlert v-if="error" type="error" variant="tonal" density="compact" class="mb-4">
+      <UiAlert v-if="error" type="error" class="mb-4">
         {{ error }}
         <span v-if="requestLogs.length">；下方保留上次成功加载的结果。</span>
       </UiAlert>
 
-      <UiCard variant="flat" class="logs-table-card" :aria-busy="loading">
+      <UiCard class="logs-table-card" :aria-busy="loading">
         <UiProgress :active="loading" :indeterminate="loading" color="primary" height="2" />
-        <UiTable density="compact" class="request-logs-table" fixed-header>
+        <UiTable class="request-logs-table">
           <thead>
             <tr>
               <th>时间</th>
@@ -93,7 +93,7 @@
           <tbody>
             <tr v-if="loading && requestLogs.length === 0">
               <td colspan="11" class="text-center text-muted-foreground py-8">
-                <UiSpinner indeterminate size="24" width="2" color="primary" />
+                <UiSpinner size="24" width="2" color="primary" />
               </td>
             </tr>
             <tr v-else-if="!loading && requestLogs.length === 0">
@@ -149,32 +149,20 @@
                 <span v-else class="text-muted-foreground">--</span>
               </td>
               <td class="action-cell">
-                <UiTooltip text="查看流量详情">
-                  <template #activator="{ props: tooltipProps }">
-                    <UiButton
-                      v-bind="tooltipProps"
-                      icon="mdi-text-box-search-outline"
-                      size="small"
-                      variant="text"
-                      aria-label="查看流量详情"
-                      :disabled="!log.requestId"
-                      @click="openCallDetail(log.requestId)"
-                    />
-                  </template>
-                </UiTooltip>
-                <UiTooltip text="查看详情日志">
-                  <template #activator="{ props: tooltipProps }">
-                    <UiButton
-                      v-bind="tooltipProps"
-                      icon="mdi-file-find-outline"
-                      size="small"
-                      variant="text"
-                      aria-label="查看详情日志"
-                      :disabled="!log.requestId"
-                      @click="openSystemLog(log.requestId)"
-                    />
-                  </template>
-                </UiTooltip>
+                <TooltipButton
+                  text="查看流量详情"
+                  icon="mdi-text-box-search-outline"
+                  aria-label="查看流量详情"
+                  :disabled="!log.requestId"
+                  @click="openCallDetail(log.requestId)"
+                />
+                <TooltipButton
+                  text="查看详情日志"
+                  icon="mdi-file-find-outline"
+                  aria-label="查看详情日志"
+                  :disabled="!log.requestId"
+                  @click="openSystemLog(log.requestId)"
+                />
               </td>
             </tr>
           </tbody>
@@ -182,8 +170,8 @@
         <div class="logs-table-footer">
           <span class="text-xs tabular-nums text-muted-foreground">共 {{ totalLogs.toLocaleString() }} 条 · 第 {{ page }} / {{ totalPages }} 页</span>
           <div class="flex flex-wrap items-center gap-3">
-            <UiSelect v-model="pageSize" :items="[25, 50, 100]" label="每页" density="compact" hide-details class="page-size-select" />
-            <UiPagination v-model="page" :length="totalPages" :total-visible="5" density="compact" size="small" />
+            <UiSelect v-model="pageSize" :items="[25, 50, 100]" label="每页" class="page-size-select" />
+            <UiPagination v-model="page" :length="totalPages" />
           </div>
         </div>
       </UiCard>
@@ -208,8 +196,8 @@
     <RuntimeLogsPanel v-if="activeTab === 'runtime'" />
     <ReviewPanel v-if="activeTab === 'review'" class="min-h-0 flex-1 overflow-y-auto" />
 
-    <AppDialog v-model="purgeDialog" title="清理日志" description="清理 logs.db 全部日志（运行日志、请求正文、请求记录），不可恢复，清理后自动收缩数据库文件。" size="sm" :busy="purging">
-      <UiToggleGroup v-model="purgeScope" mandatory density="compact" variant="outlined" divided class="mb-3">
+    <AppDialog v-model="purgeDialog" title="清理日志" description="清理 logs.db 全部日志（运行日志、请求正文、请求记录），不可恢复，清理后自动收缩数据库文件。" size="sm" :busy="purging" :confirm="{ text: purgeScope === 'all' ? '确认清理全部' : '确认清理该日', color: 'error', variant: 'flat', icon: 'mdi-delete', loading: purging, disabled: purgeScope === 'day' && !purgeDate }" @confirm="confirmPurge">
+      <UiToggleGroup v-model="purgeScope" class="mb-3">
         <UiButton value="day" size="small">按天清理</UiButton>
         <UiButton value="all" size="small">清理全部</UiButton>
       </UiToggleGroup>
@@ -220,32 +208,21 @@
         item-title="title"
         item-value="date"
         label="选择要清理的日期"
-        density="compact"
-        hide-details
         :loading="purgeDatesLoading"
         no-data-text="数据库中暂无可清理的日志"
       />
-      <UiAlert v-if="purgeError" type="error" variant="tonal" density="compact" class="mt-3">
+      <UiAlert v-if="purgeError" type="error" class="mt-3">
         {{ purgeError }}
       </UiAlert>
-      <template #actions>
-        <UiButton variant="text" :disabled="purging" @click="purgeDialog = false">取消</UiButton>
-        <UiButton
-          color="error"
-          variant="flat"
-          prepend-icon="mdi-delete"
-          :loading="purging"
-          :disabled="purgeScope === 'day' && !purgeDate"
-          @click="confirmPurge"
-        >
-          {{ purgeScope === 'all' ? '确认清理全部' : '确认清理该日' }}
-        </UiButton>
-      </template>
+
     </AppDialog>
   </div>
 </template>
 
 <script setup lang="ts">
+import { runWithBusy } from '@/shared/composables/runWithBusy'
+
+import { useLatestLoad } from '@/shared/composables/useLatestLoad'
 import UiButton from '@/shared/ui/button/Button.vue'
 import UiToggleGroup from '@/shared/ui/button/ToggleGroup.vue'
 import UiCard from '@/shared/ui/card/Card.vue'
@@ -258,7 +235,7 @@ import UiSpinner from '@/shared/ui/feedback/Spinner.vue'
 import UiInput from '@/shared/ui/field/Input.vue'
 import UiIcon from '@/shared/ui/icon/Icon.vue'
 import UiTabs from '@/shared/ui/navigation/Tabs.vue'
-import UiTooltip from '@/shared/ui/overlay/Tooltip.vue'
+import TooltipButton from '@/shared/ui/button/TooltipButton.vue'
 import UiSelect from '@/shared/ui/select/Select.vue'
 import { computed, onMounted, onBeforeUnmount, reactive, ref, shallowRef, toRefs, watch } from 'vue'
 import PageHeader from '@/shared/components/layout/PageHeader.vue'
@@ -439,39 +416,30 @@ const resolveDateRange = (): DateRange | null => {
   return customRangeRFC()
 }
 
-let logRequestSequence = 0
+const logReads = useLatestLoad(loading)
 const loadLogs = async () => {
-  const sequence = ++logRequestSequence
   const range = resolveDateRange()
   if (!range) {
-    loading.value = false
+    logReads.invalidate()
     return
   }
-  loading.value = true
   error.value = ''
-  try {
-    const response = await observabilityApi.getRequestLogs({
-      ...dimensionQuery(dimensions),
-      limit: 50,
-      page: page.value,
-      pageSize: pageSize.value,
-      from: range.from,
-      to: range.to,
-      q: searchText.value.trim(),
-      retried: retriedFilter.value ? retriedFilter.value === 'true' : undefined,
-      stream: streamFilter.value ? streamFilter.value === 'true' : undefined,
-      sort: sortField.value,
-      order: sortOrder.value
-    })
-    if (sequence === logRequestSequence) {
-      requestLogs.value = response.logs || []
-      totalLogs.value = response.total ?? response.logs?.length ?? 0
-    }
-  } catch (err) {
-    if (sequence === logRequestSequence) error.value = err instanceof Error ? err.message : '加载请求日志失败'
-  } finally {
-    if (sequence === logRequestSequence) loading.value = false
-  }
+  return logReads.run(() => observabilityApi.getRequestLogs({
+    ...dimensionQuery(dimensions),
+    limit: 50,
+    page: page.value,
+    pageSize: pageSize.value,
+    from: range.from,
+    to: range.to,
+    q: searchText.value.trim(),
+    retried: retriedFilter.value ? retriedFilter.value === 'true' : undefined,
+    stream: streamFilter.value ? streamFilter.value === 'true' : undefined,
+    sort: sortField.value,
+    order: sortOrder.value
+  }), response => {
+    requestLogs.value = response.logs || []
+    totalLogs.value = response.total ?? response.logs?.length ?? 0
+  }, cause => { error.value = cause instanceof Error ? cause.message : '加载请求日志失败' })
 }
 
 function isBufferedSpeedSample(log: RequestLogEntry): boolean {
@@ -539,18 +507,15 @@ const purgeDateItems = computed(() =>
 const openPurgeDialog = async () => {
   purgeDialog.value = true
   purgeError.value = ''
-  purgeDatesLoading.value = true
-  try {
+  return runWithBusy(purgeDatesLoading, async () => {
     const response = await observabilityApi.getLogDates()
     purgeDates.value = response.dates || []
     if (!purgeDate.value && purgeDates.value.length > 0) {
       purgeDate.value = purgeDates.value[0].date
     }
-  } catch (err) {
+  }, (err) => {
     purgeError.value = err instanceof Error ? err.message : '加载可清理日期失败'
-  } finally {
-    purgeDatesLoading.value = false
-  }
+  })
 }
 
 const confirmPurge = async () => {
@@ -653,7 +618,6 @@ watch([page, pageSize], () => scheduleLoad(false))
 watch(activeTab, tab => { if (tab === 'request') scheduleLoad() })
 onMounted(() => { if (activeTab.value === 'request') void loadLogs() })
 onBeforeUnmount(() => {
-  logRequestSequence++
   if (filterTimer !== undefined) clearTimeout(filterTimer)
 })
 </script>

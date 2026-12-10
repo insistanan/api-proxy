@@ -1,6 +1,6 @@
 <template>
   <div class="table-frame">
-    <UiTable density="compact" class="blocked-logs-table">
+    <UiTable class="blocked-logs-table">
       <thead>
         <tr>
           <th class="expand-column"><span class="sr-only">展开状态</span></th>
@@ -16,7 +16,7 @@
       <tbody>
         <tr v-if="loading">
           <td colspan="8" class="text-center text-muted-foreground py-10">
-            <UiSpinner indeterminate size="24" width="2" color="primary" />
+            <UiSpinner size="24" width="2" color="primary" />
           </td>
         </tr>
         <tr v-else-if="groups.length === 0">
@@ -93,12 +93,10 @@
             >
               <td class="detail-marker"><span aria-hidden="true"></span></td>
               <td colspan="7" class="detail-state-cell">
-                <UiSpinner v-if="groupDetail(group.key)?.loading" indeterminate size="18" width="2" />
+                <UiSpinner v-if="groupDetail(group.key)?.loading" size="18" width="2" />
                 <UiAlert
                   v-else-if="groupDetail(group.key)?.error"
                   type="error"
-                  variant="text"
-                  density="compact"
                   class="mb-0"
                 >
                   {{ groupDetail(group.key)?.error }}
@@ -169,80 +167,50 @@
                   >
                     {{ decisionFor(entry) === 'allow' ? '已加白' : '已加黑' }}
                   </UiBadge>
-                  <UiTooltip v-if="isDangerousCmdType(entry.blockType) && entry.conversationId && entry.commandHash" text="放行本会话的同命令及执行上下文">
-                    <template #activator="{ props }">
-                      <UiButton
-                        v-bind="props"
-                        icon="mdi-check-circle-outline"
-                        color="success"
-                        variant="text"
-                        size="small"
-                        class="table-action"
-                        :aria-label="`移入白名单 ${entry.id}`"
-                        :disabled="updatingDecision"
-                        @click.stop="emit('apply-decision', entry, 'allow')"
-                      />
-                    </template>
-                  </UiTooltip>
-                  <UiTooltip v-if="isDangerousCmdType(entry.blockType) && entry.conversationId && entry.commandHash" text="拦截本会话的同命令及执行上下文">
-                    <template #activator="{ props }">
-                      <UiButton
-                        v-bind="props"
-                        icon="mdi-block-helper"
-                        color="error"
-                        variant="text"
-                        size="small"
-                        class="table-action"
-                        :aria-label="`移入黑名单 ${entry.id}`"
-                        :disabled="updatingDecision"
-                        @click.stop="emit('apply-decision', entry, 'block')"
-                      />
-                    </template>
-                  </UiTooltip>
-                  <UiTooltip
+                  <TooltipButton
+                    v-if="isDangerousCmdType(entry.blockType) && entry.conversationId && entry.commandHash"
+                    text="放行本会话的同命令及执行上下文"
+                    icon="mdi-check-circle-outline"
+                    color="success"
+                    class="table-action"
+                    :aria-label="`移入白名单 ${entry.id}`"
+                    :disabled="updatingDecision"
+                    @click.stop="emit('apply-decision', entry, 'allow')"
+                  />
+                  <TooltipButton
+                    v-if="isDangerousCmdType(entry.blockType) && entry.conversationId && entry.commandHash"
+                    text="拦截本会话的同命令及执行上下文"
+                    icon="mdi-block-helper"
+                    color="error"
+                    class="table-action"
+                    :aria-label="`移入黑名单 ${entry.id}`"
+                    :disabled="updatingDecision"
+                    @click.stop="emit('apply-decision', entry, 'block')"
+                  />
+                  <TooltipButton
                     v-if="entry.conversationId && decisionFor(entry)"
                     text="解除名单（恢复 AI 审查）"
-                  >
-                    <template #activator="{ props }">
-                      <UiButton
-                        v-bind="props"
-                        icon="mdi-playlist-remove"
-                        variant="text"
-                        size="small"
-                        class="table-action"
-                        :aria-label="`解除名单 ${entry.id}`"
-                        :disabled="updatingDecision"
-                        @click.stop="emit('remove-decision', entry)"
-                      />
-                    </template>
-                  </UiTooltip>
-                  <UiTooltip text="查看详情">
-                    <template #activator="{ props }">
-                      <UiButton
-                        v-bind="props"
-                        icon="mdi-open-in-new"
-                        variant="text"
-                        size="small"
-                        class="table-action"
-                        :aria-label="`查看记录 ${entry.id}`"
-                        @click.stop="emit('open-detail', entry.id)"
-                      />
-                    </template>
-                  </UiTooltip>
-                  <UiTooltip text="删除记录">
-                    <template #activator="{ props }">
-                      <UiButton
-                        v-bind="props"
-                        icon="mdi-delete"
-                        color="error"
-                        variant="text"
-                        size="small"
-                        class="table-action"
-                        :aria-label="`删除记录 ${entry.id}`"
-                        @click.stop="emit('open-delete', entry)"
-                      />
-                    </template>
-                  </UiTooltip>
+                    icon="mdi-playlist-remove"
+                    class="table-action"
+                    :aria-label="`解除名单 ${entry.id}`"
+                    :disabled="updatingDecision"
+                    @click.stop="emit('remove-decision', entry)"
+                  />
+                  <TooltipButton
+                    text="查看详情"
+                    icon="mdi-open-in-new"
+                    class="table-action"
+                    :aria-label="`查看记录 ${entry.id}`"
+                    @click.stop="emit('open-detail', entry.id)"
+                  />
+                  <TooltipButton
+                    text="删除记录"
+                    icon="mdi-delete"
+                    color="error"
+                    class="table-action"
+                    :aria-label="`删除记录 ${entry.id}`"
+                    @click.stop="emit('open-delete', entry)"
+                  />
                 </td>
               </tr>
               <tr v-if="hasMoreEntries(group.key)" class="detail-row detail-more-row">
@@ -274,7 +242,7 @@ import UiAlert from '@/shared/ui/feedback/Alert.vue'
 import UiBadge from '@/shared/ui/feedback/Badge.vue'
 import UiSpinner from '@/shared/ui/feedback/Spinner.vue'
 import UiIcon from '@/shared/ui/icon/Icon.vue'
-import UiTooltip from '@/shared/ui/overlay/Tooltip.vue'
+import TooltipButton from '@/shared/ui/button/TooltipButton.vue'
 import EmptyState from '@/shared/components/feedback/EmptyState.vue'
 import type { BlockedLogEntry, BlockedLogGroup } from '@/types'
 import {

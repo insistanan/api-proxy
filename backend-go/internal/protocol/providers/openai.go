@@ -1,15 +1,12 @@
 package providers
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"insistanan/api-proxy/internal/infra/conversion"
 	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"insistanan/api-proxy/internal/protocol/converters"
 	"insistanan/api-proxy/internal/protocol/types"
-	"io"
-	"net/http"
 )
 
 // OpenAIProvider OpenAI 提供商
@@ -121,48 +118,5 @@ func (p *OpenAIProvider) buildRequest(input RequestInput, upstream *conversion.C
 	// 构建URL（"#"后缀与版本前缀约定见 upstreamreq.BuildUpstreamURL）
 	url := upstreamreq.BuildUpstreamURL(upstream.GetEffectiveBaseURL(), "/v1", "/chat/completions", upstream.UseFullURL)
 
-	req, err := http.NewRequestWithContext(input.Ctx, http.MethodPost, url, bytes.NewReader(reqBodyBytes))
-	if err != nil {
-		return nil, fmt.Errorf("创建OpenAI请求失败: %w", err)
-	}
-
-	// 使用统一的头部处理逻辑（透明代理）
-	// 保留客户端的大部分 headers，只移除/替换必要的认证和代理相关 headers
-	req.Header = upstreamreq.PrepareUpstreamHeadersFromHeader(input.Header, req.URL.Host)
-
-	// 删除开发测试注入的客户端请求头，避免上游严格验证报错。
-	req.Header.Del("X-Codex-Window-Id")
-	req.Header.Del("X-Codex-Installation-Id")
-	req.Header.Del("X-Request-Id")
-	req.Header.Del("X-Codex-Turn-Metadata")
-	req.Header.Del("X-Claude-Code-Session-Id")
-	req.Header.Del("X-Stainless-Lang")
-	req.Header.Del("X-Stainless-Runtime")
-	req.Header.Del("X-Stainless-Runtime-Version")
-	req.Header.Del("X-Stainless-Os")
-	req.Header.Del("X-Stainless-Arch")
-	req.Header.Del("X-Stainless-Package-Version")
-	req.Header.Del("X-Stainless-Retry-Count")
-	req.Header.Del("X-Stainless-Timeout")
-	req.Header.Del("X-App")
-
-	compatibility, identity := upstream.ResolveClientIdentity()
-	upstreamreq.PrepareTargetIdentity(req.Header, "openai", compatibility, identity)
-	if compatibility {
-		upstreamreq.SeedDisguiseSession(req.Header, input.ConversationID, identity)
-		reqBodyBytes = upstreamreq.ApplyDisguisedIdentity(
-			req.Header,
-			reqBodyBytes,
-			identity,
-			upstreamreq.BodyFormatChat,
-			claudeReq.Stream,
-		)
-		req.Body = io.NopCloser(bytes.NewReader(reqBodyBytes))
-		req.ContentLength = int64(len(reqBodyBytes))
-		req.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(reqBodyBytes)), nil }
-		req.Header.Del("Content-Length")
-	}
-	upstreamreq.SetAuthenticationHeader(req.Header, apiKey)
-
-	return &RequestOutcome{Request: req, OriginalBody: originalBodyBytes}, nil
+	return buildMessagesConversionRequest(input, upstream, url, "openai", reqBodyBytes, apiKey, claudeReq.Stream)
 }

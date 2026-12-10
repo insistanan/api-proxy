@@ -7,6 +7,7 @@ import (
 	"strconv"
 
 	"github.com/gin-gonic/gin"
+	"insistanan/api-proxy/internal/api/common"
 	"insistanan/api-proxy/internal/insights"
 )
 
@@ -31,10 +32,7 @@ func sessionKey(c *gin.Context) (string, bool) {
 	return string(data), true
 }
 func registerReviews(group *gin.RouterGroup, store *insights.Store, service *insights.Service) {
-	ready := func(c *gin.Context) {
-		c.Header("Cache-Control", "no-store")
-	}
-	routes := group.Group("/insights", ready)
+	routes := group.Group("/insights", common.NoStore)
 	routes.GET("/sessions", func(c *gin.Context) {
 		limit := 30
 		if raw := c.Query("limit"); raw != "" {
@@ -46,11 +44,7 @@ func registerReviews(group *gin.RouterGroup, store *insights.Store, service *ins
 			limit = parsed
 		}
 		page, err := store.Sessions(c.Request.Context(), insights.SessionQuery{Cursor: c.Query("cursor"), Search: c.Query("search"), Filter: c.Query("filter"), Limit: limit})
-		if err != nil {
-			writeInsightsError(c, err)
-			return
-		}
-		c.JSON(http.StatusOK, page)
+		common.WriteJSON(c, http.StatusOK, page, err, writeInsightsError)
 	})
 	routes.HEAD("/sessions/:key", func(c *gin.Context) {
 		key, ok := sessionKey(c)
@@ -74,11 +68,7 @@ func registerReviews(group *gin.RouterGroup, store *insights.Store, service *ins
 			return
 		}
 		detail, err := store.Session(c.Request.Context(), key, c.Query("filtered") == "1")
-		if err != nil {
-			writeInsightsError(c, err)
-			return
-		}
-		c.JSON(http.StatusOK, detail)
+		common.WriteJSON(c, http.StatusOK, detail, err, writeInsightsError)
 	})
 	routes.GET("/sessions/:key/report", func(c *gin.Context) {
 		key, ok := sessionKey(c)
@@ -86,11 +76,7 @@ func registerReviews(group *gin.RouterGroup, store *insights.Store, service *ins
 			return
 		}
 		report, err := store.Report(c.Request.Context(), key)
-		if err != nil {
-			writeInsightsError(c, err)
-			return
-		}
-		c.JSON(http.StatusOK, report)
+		common.WriteJSON(c, http.StatusOK, report, err, writeInsightsError)
 	})
 	routes.POST("/reviews", func(c *gin.Context) {
 		var input struct {
@@ -102,19 +88,11 @@ func registerReviews(group *gin.RouterGroup, store *insights.Store, service *ins
 			return
 		}
 		task, err := service.QueueReview(c.Request.Context(), input.SessionKey, input.Model)
-		if err != nil {
-			writeInsightsError(c, err)
-			return
-		}
-		c.JSON(http.StatusAccepted, task)
+		common.WriteJSON(c, http.StatusAccepted, task, err, writeInsightsError)
 	})
 	routes.GET("/reviews", func(c *gin.Context) {
 		tasks, err := store.ReviewTasks(c.Request.Context())
-		if err != nil {
-			writeInsightsError(c, err)
-			return
-		}
-		c.JSON(http.StatusOK, gin.H{"tasks": tasks})
+		common.WriteJSON(c, http.StatusOK, gin.H{"tasks": tasks}, err, writeInsightsError)
 	})
 	routes.DELETE("/reviews/:taskId", func(c *gin.Context) {
 		if err := service.CancelReview(c.Request.Context(), c.Param("taskId")); err != nil {
@@ -123,14 +101,7 @@ func registerReviews(group *gin.RouterGroup, store *insights.Store, service *ins
 		}
 		c.Status(http.StatusNoContent)
 	})
-	routes.GET("/profile", func(c *gin.Context) {
-		profile, err := store.Profile(c.Request.Context())
-		if err != nil {
-			writeInsightsError(c, err)
-			return
-		}
-		c.JSON(http.StatusOK, profile)
-	})
+	routes.GET("/profile", common.JSONQuery(store.Profile, writeInsightsError))
 	routes.POST("/profile", func(c *gin.Context) {
 		if err := service.QueueProfile(c.Request.Context()); err != nil {
 			writeInsightsError(c, err)

@@ -1,8 +1,11 @@
 package providers
 
 import (
+	"bytes"
 	"context"
+	"fmt"
 	"insistanan/api-proxy/internal/infra/conversion"
+	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"insistanan/api-proxy/internal/protocol/converters"
 	"insistanan/api-proxy/internal/protocol/types"
 	"net/http"
@@ -37,8 +40,6 @@ type RequestInput struct {
 type RequestOutcome struct {
 	// Request 构造后的上游 http.Request（Header / Body / URL 已就绪）。
 	Request *http.Request
-	// OriginalBody 入站原始请求体（日志用，与 RequestInput.Body 相同）。
-	OriginalBody []byte
 	// ResponseTools 保存本次候选包含历史恢复结果的工具身份，供普通和流式回程共用。
 	ResponseTools *converters.ResponseToolContext
 
@@ -55,7 +56,7 @@ type RequestOutcome struct {
 
 // BuildUpstreamRequest 以显式输入构造上游请求。
 // 调用方负责关闭失败时返回的 Request.Body（如有）。
-func BuildUpstreamRequest(provider Provider, input RequestInput, source conversion.ConversionSource, apiKey string) (*RequestOutcome, error) {
+func BuildUpstreamRequest(provider RequestBuilder, input RequestInput, source conversion.ConversionSource, apiKey string) (*RequestOutcome, error) {
 	if provider == nil {
 		return nil, errNilProvider
 	}
@@ -73,3 +74,39 @@ type buildRequestError struct {
 }
 
 func (e *buildRequestError) Error() string { return e.message }
+
+func buildMessagesConversionRequest(input RequestInput, upstream *conversion.ConversionOptions, targetURL, protocol string, body []byte, apiKey string, stream bool) (*RequestOutcome, error) {
+	req, err := http.NewRequestWithContext(input.Ctx, http.MethodPost, targetURL, bytes.NewReader(body))
+	if err != nil {
+		return nil, fmt.Errorf("创建%s请求失败: %w", map[string]string{"openai": "OpenAI", "gemini": "Gemini", "responses": "Responses"}[protocol], err)
+	}
+	req.Header = upstreamreq.PrepareUpstreamHeadersFromHeader(input.Header, req.URL.Host)
+	if protocol != "responses" {
+		// Chat 与 Gemini 转换不转发 Messages 客户端或调试注入的身份字段。
+		for _, name := range [...]string{
+			"X-Codex-Window-Id", "X-Codex-Installation-Id", "X-Request-Id", "X-Codex-Turn-Metadata",
+			"X-Claude-Code-Session-Id", "X-Stainless-Lang", "X-Stainless-Runtime", "X-Stainless-Runtime-Version",
+			"X-Stainless-Os", "X-Stainless-Arch", "X-Stainless-Package-Version", "X-Stainless-Retry-Count",
+			"X-Stainless-Timeout", "X-App",
+		} {
+			req.Header.Del(name)
+		}
+	}
+
+	compatibility, identity := upstream.ResolveClientIdentity()
+	upstreamreq.PrepareTargetIdentity(req.Header, protocol, compatibility, identity)
+	if compatibility {
+		upstreamreq.SeedDisguiseSession(req.Header, input.ConversationID, identity)
+		body = upstreamreq.ApplyDisguisedIdentity(req.Header, body, identity, upstreamreq.BodyFormatForServiceType(protocol), stream)
+		upstreamreq.SetReplayableBody(req, body)
+	}
+	if protocol == "gemini" {
+		upstreamreq.SetGeminiAuthenticationHeader(req.Header, apiKey)
+	} else {
+		upstreamreq.SetAuthenticationHeader(req.Header, apiKey)
+		if protocol == "responses" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+	}
+	return &RequestOutcome{Request: req}, nil
+}

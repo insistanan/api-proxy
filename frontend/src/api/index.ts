@@ -9,7 +9,7 @@ import { mcpApi } from '@/api/mcp'
 
 export { ApiError } from '@/shared/services/http'
 export { fetchHealth, type HealthResponse } from '@/shared/services/health'
-export { channelApiByType, fetchUpstreamModels, testChannel, testChannelWithModel, API_TABS, API_TAB_LABELS, type ChannelApi, type TestChannelContext } from '@/api/channels'
+export { channelApiByType, fetchUpstreamModels, API_TABS, API_TAB_LABELS, type ChannelApi } from '@/api/channels'
 export * from '@/types'
 
 export const api = {

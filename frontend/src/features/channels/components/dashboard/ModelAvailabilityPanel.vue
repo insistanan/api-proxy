@@ -2,9 +2,9 @@
   <div class="availability-panel">
     <div class="availability-toolbar">
       <UiInput v-model="keyword" label="搜索模型或渠道" prepend-inner-icon="mdi-magnify" hide-details density="compact" clearable class="availability-search" />
-      <UiSelect v-model="poolFilter" :items="poolOptions" label="分组" hide-details density="compact" />
-      <UiSelect v-model="channelFilter" :items="channelOptions" label="渠道" hide-details density="compact" />
-      <UiSelect v-model="stateFilter" :items="stateOptions" label="观测状态" hide-details density="compact" />
+      <UiSelect v-model="poolFilter" :items="poolOptions" label="分组" />
+      <UiSelect v-model="channelFilter" :items="channelOptions" label="渠道" />
+      <UiSelect v-model="stateFilter" :items="stateOptions" label="观测状态" />
     </div>
 
     <div class="availability-meta">
@@ -14,8 +14,8 @@
       </span>
       <div class="availability-actions">
         <UiMenu :close-on-content-click="false" max-width="360">
-          <template #activator="{ props: menuProps }">
-            <UiButton v-bind="menuProps" variant="outlined" size="small" prepend-icon="mdi-information">统计口径</UiButton>
+          <template #activator>
+            <UiButton variant="outlined" size="small" prepend-icon="mdi-information">统计口径</UiButton>
           </template>
           <UiCard class="p-4 text-sm availability-help">
             <p>每行对应一个渠道下的实际模型，包含配置、真实请求与快捷测试中出现的模型。</p>
@@ -29,10 +29,10 @@
         <UiButton variant="tonal" size="small" prepend-icon="mdi-refresh" :loading="loading" @click="refresh">刷新</UiButton>
       </div>
     </div>
-    <UiAlert v-if="error" type="error" variant="tonal" density="compact" class="mx-6 mb-3" role="alert">{{ error }}</UiAlert>
+    <UiAlert v-if="error" type="error" class="mx-6 mb-3" role="alert">{{ error }}</UiAlert>
 
     <UiProgress :active="loading" indeterminate color="primary" aria-label="加载可用性观测" />
-    <UiTable fixed-header class="availability-table" density="compact">
+    <UiTable class="availability-table">
       <thead>
         <tr><th scope="col">实际模型</th><th scope="col">渠道 / 分组</th><th scope="col">状态</th><th scope="col">近 1 小时成功率</th><th scope="col">快捷测试</th><th scope="col">24 小时趋势</th><th scope="col">最近请求</th><th scope="col">明细</th></tr>
       </thead>
@@ -46,8 +46,8 @@
             </td>
             <td>
               <UiTooltip :text="stateMeta[row.state].tip" location="top">
-                <template #activator="{ props: tipProps }">
-                  <span v-bind="tipProps" class="inline-flex">
+                <template #activator>
+                  <span class="inline-flex">
                     <UiBadge :color="stateMeta[row.state].color" size="small" variant="tonal">{{ stateMeta[row.state].label }}</UiBadge>
                   </span>
                 </template>
@@ -61,8 +61,8 @@
             <td>
               <div class="availability-trend" aria-label="每小时请求成功率，灰色表示没有有效样本">
                 <UiTooltip v-for="bucket in row.buckets" :key="bucket.from" :text="bucketText(bucket)" location="top">
-                  <template #activator="{ props: tooltipProps }">
-                    <span v-bind="tooltipProps" tabindex="0" :aria-label="bucketText(bucket)" :class="bucketTone(bucket)"></span>
+                  <template #activator>
+                    <span tabindex="0" :aria-label="bucketText(bucket)" :class="bucketTone(bucket)"></span>
                   </template>
                 </UiTooltip>
               </div>
@@ -104,7 +104,7 @@
     </UiTable>
     <footer class="availability-footer">
       <span class="text-xs text-muted-foreground">共 {{ snapshot?.rows.length ?? 0 }} 条模型记录<span v-if="filteredRows.length !== snapshot?.rows.length && snapshot"> · 筛选后 {{ filteredRows.length }} 条</span></span>
-      <UiPagination v-if="pageCount > 1" v-model="page" :length="pageCount" :total-visible="3" density="comfortable" />
+      <UiPagination v-if="pageCount > 1" v-model="page" :length="pageCount" />
     </footer>
   </div>
 </template>

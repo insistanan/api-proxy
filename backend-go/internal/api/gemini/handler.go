@@ -17,7 +17,6 @@ import (
 	"insistanan/api-proxy/internal/infra/middleware"
 	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"insistanan/api-proxy/internal/orchestration/scheduler"
-	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/contract"
 	"insistanan/api-proxy/internal/protocol/converters"
 	"insistanan/api-proxy/internal/protocol/converters/togemini"
@@ -78,9 +77,8 @@ func Handler(
 		},
 		HandleSuccess: func(core *proxycore.ProxyContext, resp *http.Response, up *config.UpstreamConfig, apiKey string, body []byte, startTime time.Time) (*types.Usage, error) {
 			c := common.HTTPContext(core)
-			geminiReq := common.RequestState(c).GeminiRequest
-			model, action := parseModelAction(c.Param("modelAction"))
-			return handleSuccess(c, resp, up.ServiceType, envCfg, startTime, geminiReq, model, action == actionStreamGenerateContent)
+			_, action := parseModelAction(c.Param("modelAction"))
+			return handleSuccess(c, resp, up.ServiceType, envCfg, startTime, action == actionStreamGenerateContent)
 		},
 		HandleAllFailed: func(core *proxycore.ProxyContext, failure *proxycore.FailoverError, _ error) {
 			c := common.HTTPContext(core)
@@ -172,46 +170,6 @@ func parseModelAction(param string) (model string, action string) {
 	return param, ""
 }
 
-// handleMultiChannel 处理多渠道 Gemini 请求
-func ensureThoughtSignatures(geminiReq *types.GeminiRequest) {
-	for i := range geminiReq.Contents {
-		for j := range geminiReq.Contents[i].Parts {
-			part := &geminiReq.Contents[i].Parts[j]
-			if part.FunctionCall != nil && part.FunctionCall.ThoughtSignature == "" {
-				if part.ThoughtSignature != "" {
-					part.FunctionCall.ThoughtSignature = part.ThoughtSignature
-				} else {
-					part.FunctionCall.ThoughtSignature = types.DummyThoughtSignature
-				}
-			}
-		}
-	}
-}
-
-// stripThoughtSignature 移除所有 part 与 functionCall 的思考签名字段。
-// 用于兼容旧版 Gemini API（不支持该字段）
-func stripThoughtSignature(geminiReq *types.GeminiRequest) {
-	for i := range geminiReq.Contents {
-		for j := range geminiReq.Contents[i].Parts {
-			part := &geminiReq.Contents[i].Parts[j]
-			part.ThoughtSignature = ""
-			if part.FunctionCall != nil {
-				// 使用特殊标记表示需要完全移除字段
-				part.FunctionCall.ThoughtSignature = types.StripThoughtSignatureMarker
-			}
-		}
-	}
-}
-
-// cloneGeminiRequest 深拷贝 GeminiRequest（通过 JSON 序列化/反序列化）
-func cloneGeminiRequest(req *types.GeminiRequest) *types.GeminiRequest {
-	clone := &types.GeminiRequest{}
-	if err := json.Unmarshal(codec.MustMarshal(req), clone); err != nil {
-		panic(fmt.Sprintf("cloneGeminiRequest: 反序列化失败: %v", err))
-	}
-	return clone
-}
-
 // buildProviderRequest 构建上游请求。
 // action 必须是 ParseRequest 已放行的对话方法（generateContent / streamGenerateContent），
 // 直接用于上游 URL，不再由流式标记反推，避免再次出现「静默改写方法」的问题。
@@ -224,6 +182,8 @@ func buildPreparedProviderRequest(c *gin.Context, upstream *config.UpstreamConfi
 	model, action := parseModelAction(c.Param("modelAction"))
 	return buildProviderRequest(c, upstream, upstream.GetEffectiveBaseURL(), apiKey, &request, model, action)
 }
+
+var convertedEndpoints = map[string]string{"claude": "/messages", "openai": "/chat/completions", "responses": "/responses"}
 
 func buildProviderRequest(
 	c *gin.Context,
@@ -256,47 +216,18 @@ func buildProviderRequest(
 
 	isStream := action == actionStreamGenerateContent
 
-	switch upstream.ServiceType {
-	case "claude":
-		// Claude 上游：需要转换
-		claudeReq, err := converters.GeminiToClaudeRequestWithSource(geminiReq, mappedModel, upstream)
+	if endpoint := convertedEndpoints[upstream.ServiceType]; endpoint != "" {
+		payload, err := converters.ConvertGeminiRequestToUpstream(geminiReq, mappedModel, upstream.ServiceType, upstream)
 		if err != nil {
 			return nil, err
 		}
-		claudeReq["stream"] = isStream
-		requestBody, err = json.Marshal(claudeReq)
+		payload["stream"] = isStream
+		requestBody, err = json.Marshal(payload)
 		if err != nil {
 			return nil, err
 		}
-		url = upstreamreq.BuildUpstreamURL(baseURL, "/v1", "/messages", upstream.UseFullURL)
-
-	case "openai":
-		// OpenAI 上游：需要转换
-		openaiReq, err := converters.GeminiToOpenAIRequest(geminiReq, mappedModel)
-		if err != nil {
-			return nil, err
-		}
-		openaiReq["stream"] = isStream
-		requestBody, err = json.Marshal(openaiReq)
-		if err != nil {
-			return nil, err
-		}
-		url = upstreamreq.BuildUpstreamURL(baseURL, "/v1", "/chat/completions", upstream.UseFullURL)
-
-	case "responses":
-		// OpenAI Responses 上游：需要转换
-		responsesReq, err := converters.GeminiToResponsesRequest(geminiReq, mappedModel)
-		if err != nil {
-			return nil, err
-		}
-		responsesReq["stream"] = isStream
-		requestBody, err = json.Marshal(responsesReq)
-		if err != nil {
-			return nil, err
-		}
-		url = upstreamreq.BuildUpstreamURL(baseURL, "/v1", "/responses", upstream.UseFullURL)
-
-	default:
+		url = upstreamreq.BuildUpstreamURL(baseURL, "/v1", endpoint, upstream.UseFullURL)
+	} else {
 		requestBody, err = togemini.NativeRequest(geminiReq, upstream.StripThoughtSignature, upstream.InjectDummyThoughtSignature)
 		if err != nil {
 			return nil, err
@@ -332,8 +263,6 @@ func buildProviderRequest(
 
 	// 设置认证头
 	switch upstream.ServiceType {
-	case "gemini":
-		upstreamreq.SetGeminiAuthenticationHeader(req.Header, apiKey)
 	case "claude":
 		upstreamreq.SetAuthenticationHeader(req.Header, apiKey)
 		req.Header.Set("anthropic-version", "2023-06-01")
@@ -353,41 +282,26 @@ func handleSuccess(
 	upstreamType string,
 	envCfg *config.EnvConfig,
 	startTime time.Time,
-	geminiReq *types.GeminiRequest,
-	model string,
 	isStream bool,
 ) (*types.Usage, error) {
 	envCfg = common.RequestLogEnv(c, envCfg)
 	defer resp.Body.Close()
 
 	if isStream {
-		return handleStreamSuccess(c, resp, upstreamType, envCfg, startTime, model)
+		return handleStreamSuccess(c, resp, upstreamType, envCfg, startTime)
 	}
 
 	// 非流式响应处理
-	bodyBytes, err := common.ReadDecodedUpstreamBody(resp, envCfg.Current().MaxRequestBodySize)
+	bodyBytes, err := common.ReadProxyJSON(c, resp, envCfg, startTime, "Gemini")
 	if err != nil {
-		log.Printf("[Gemini-Response] 错误: 解码上游响应体失败: %v", err)
-		c.JSON(http.StatusBadGateway, types.GeminiError{
-			Error: types.GeminiErrorDetail{
-				Code:    502,
-				Message: "Failed to decode upstream response",
-				Status:  "UNAVAILABLE",
-			},
-		})
 		return nil, err
 	}
 
-	if envCfg.Current().EnableResponseLogs {
-		responseTime := time.Since(startTime).Milliseconds()
-		log.Printf("[Gemini-Timing] 响应完成: %dms, 状态: %d", responseTime, resp.StatusCode)
-	}
 	writeResponse := func(body []byte) error {
 		checkedBody, err := pipeline.RunAttachedPostResponseHooks(c.Request.Context(), common.SafetyContext(c), body, resp)
 		if err != nil {
 			return err
 		}
-		common.MarkRequestLogFirstToken(c)
 		return common.WriteJSONResponse(c, resp.StatusCode, checkedBody)
 	}
 
@@ -413,39 +327,29 @@ func handleSuccess(
 			return nil, fmt.Errorf("转换 %s 响应失败: %w", upstreamType, err)
 		}
 
-	case "claude":
-		// 转换 Claude 响应为 Gemini 格式
-		var claudeResp map[string]interface{}
+	case "claude", "openai":
+		var payload map[string]interface{}
 		decoder := json.NewDecoder(bytes.NewReader(bodyBytes))
-		decoder.UseNumber()
-		if err := decoder.Decode(&claudeResp); err != nil {
+		if upstreamType == "claude" {
+			decoder.UseNumber()
+		}
+		if err := decoder.Decode(&payload); err != nil {
 			return nil, fmt.Errorf("转换 %s 响应失败: %w", upstreamType, err)
 		}
-		geminiResp, err = togemini.ClaudeResponse(claudeResp)
-		if err != nil {
-			return nil, fmt.Errorf("转换 %s 响应失败: %w", upstreamType, err)
-		}
-
-	case "openai":
-		// 转换 OpenAI 响应为 Gemini 格式
-		var openaiResp map[string]interface{}
-		if err := json.Unmarshal(bodyBytes, &openaiResp); err != nil {
-			return nil, fmt.Errorf("转换 %s 响应失败: %w", upstreamType, err)
-		}
-		geminiResp, err = togemini.ChatResponse(openaiResp)
-		if err != nil {
-			return nil, fmt.Errorf("转换 %s 响应失败: %w", upstreamType, err)
+		if upstreamType == "claude" {
+			geminiResp, err = togemini.ClaudeResponse(payload)
+		} else {
+			geminiResp, err = togemini.ChatResponse(payload)
 		}
 
 	case "responses":
-		// 转换 OpenAI Responses 响应为 Gemini 格式
 		geminiResp, err = togemini.ResponsesResponse(bodyBytes)
-		if err != nil {
-			return nil, fmt.Errorf("转换 %s 响应失败: %w", upstreamType, err)
-		}
 
 	default:
 		return nil, fmt.Errorf("不支持的 Gemini 上游协议: %q", upstreamType)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("转换 %s 响应失败: %w", upstreamType, err)
 	}
 
 	if geminiResp == nil {
@@ -467,33 +371,5 @@ func handleSuccess(
 		return tokenusage.ExtractJSONUsage(bodyBytes), nil
 	}
 
-	// 提取 usage 统计
-	var usage *types.Usage
-	if geminiResp.UsageMetadata != nil {
-		// promptTokenCount 含 cachedContentTokenCount，无条件扣除。
-		// 两种来源都成立，不需要分支：
-		//   原生 Gemini 上游：promptTokenCount 本就含缓存，扣掉即得新增输入；
-		//   协议转换（如 claude 上游经 ClaudeResponseToGemini）：转换器先把 cacheRead
-		//   加回 PromptTokenCount 并填 CachedContentTokenCount，这里再减回来，净结果一致。
-		// 扣减口径收敛在 tokenusage.UncachedInputTokens。
-		actualInputTokens := tokenusage.UncachedInputTokens(geminiResp.UsageMetadata.PromptTokenCount, geminiResp.UsageMetadata.CachedContentTokenCount)
-		// candidatesTokenCount 不含 thoughtsTokenCount，两者相加才是完整输出。指标必须按
-		// 完整输出记，否则 Gemini 渠道的用量统计比其它渠道系统性偏低、跨渠道不可比
-		// （合并口径收敛在 tokenusage.GeminiOutputTokens，官方证据见 types.ClaudeOutputTokensDetails）。
-		// 注意这里只改指标口径：透传给客户端的 Gemini 原生响应体保持原生语义不动，
-		// 原生客户端按 candidatesTokenCount + thoughtsTokenCount 自行求和。
-		thoughtsTokens := geminiResp.UsageMetadata.ThoughtsTokenCount
-		usage = &types.Usage{
-			UnattributedCacheInput: tokenusage.UnattributedCacheInput(geminiResp.UsageMetadata.PromptTokenCount, geminiResp.UsageMetadata.CachedContentTokenCount),
-			InputTotalTokens:       geminiResp.UsageMetadata.PromptTokenCount,
-			InputTokens:            actualInputTokens,
-			OutputTokens:           tokenusage.GeminiOutputTokens(geminiResp.UsageMetadata.CandidatesTokenCount, thoughtsTokens),
-			CacheReadInputTokens:   geminiResp.UsageMetadata.CachedContentTokenCount,
-		}
-		if thoughtsTokens > 0 {
-			usage.OutputTokensDetails = &types.ClaudeOutputTokensDetails{ThinkingTokens: thoughtsTokens}
-		}
-	}
-
-	return usage, nil
+	return tokenusage.GeminiUsageFromMetadata(geminiResp.UsageMetadata), nil
 }

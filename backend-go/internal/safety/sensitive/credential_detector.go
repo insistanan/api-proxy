@@ -33,11 +33,7 @@ type credentialCandidate struct {
 	end   int
 }
 
-type credentialCandidateWithRule struct {
-	credentialCandidate
-	ruleIndex int
-	ruleName  string
-}
+func (c credentialCandidate) extent() (int, int) { return c.start, c.end }
 
 var (
 	knownAPIKeyPattern          = regexp.MustCompile(`(?i)(?:\bsk-ant-[A-Za-z0-9_-]{16,}|\bsk-(?:proj-|svcacct-)?[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{24,}|xai-[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{30,}|A(?:KI|SI)A[0-9A-Z]{16}|eyJ[A-Za-z0-9_-]{12,}\.[A-Za-z0-9_-]{12,}\.[A-Za-z0-9_-]{12,})`)
@@ -156,15 +152,7 @@ func NewCredentialDetector(settings config.CredentialConfig) (*CredentialDetecto
 	if !settings.Enabled {
 		return detector, nil
 	}
-	selected := make(map[string]struct{}, len(settings.EnabledRules))
-	for _, rule := range settings.EnabledRules {
-		selected[rule] = struct{}{}
-	}
-	for _, rule := range allCredentialRules() {
-		if _, ok := selected[rule.name]; ok {
-			detector.rules = append(detector.rules, rule)
-		}
-	}
+	detector.rules = selectDetectorRules(allCredentialRules(), settings.EnabledRules, func(rule credentialRule) string { return rule.name })
 	return detector, nil
 }
 
@@ -172,8 +160,8 @@ func (d *CredentialDetector) FindAll(text string) []CredentialMatch {
 	if d == nil || !d.enabled || len(d.rules) == 0 || text == "" {
 		return nil
 	}
-	candidates := make([]credentialCandidateWithRule, 0)
-	for ruleIndex, rule := range d.rules {
+	candidates := make([]detectorHit[credentialCandidate], 0)
+	for _, rule := range d.rules {
 		if rule.gate != nil && !rule.gate(text) {
 			continue
 		}
@@ -184,26 +172,15 @@ func (d *CredentialDetector) FindAll(text string) []CredentialMatch {
 			if isCredentialPlaceholder(text[candidate.start:candidate.end]) {
 				continue
 			}
-			candidates = append(candidates, credentialCandidateWithRule{
-				credentialCandidate: candidate,
-				ruleIndex:           ruleIndex,
-				ruleName:            rule.name,
-			})
+			candidates = append(candidates, detectorHit[credentialCandidate]{candidate, rule.name})
 		}
 	}
-	sort.SliceStable(candidates, func(i, j int) bool {
-		if candidates[i].start != candidates[j].start {
-			return candidates[i].start < candidates[j].start
-		}
-		if candidates[i].end != candidates[j].end {
-			return candidates[i].end > candidates[j].end
-		}
-		return candidates[i].ruleIndex < candidates[j].ruleIndex
-	})
+	sortDetectorHits(candidates)
 
 	matches := make([]CredentialMatch, 0, len(candidates))
 	lastEnd := -1
-	for _, candidate := range candidates {
+	for _, hit := range candidates {
+		candidate := hit.value
 		if candidate.start < lastEnd {
 			// 部分重叠也必须覆盖到末尾，不能因为前一规则先命中就漏掉剩余秘密。
 			if candidate.end > lastEnd {
@@ -215,9 +192,9 @@ func (d *CredentialDetector) FindAll(text string) []CredentialMatch {
 			continue
 		}
 		matches = append(matches, CredentialMatch{
-			Rule:        candidate.ruleName,
+			Rule:        hit.rule,
 			Original:    text[candidate.start:candidate.end],
-			Replacement: "[MASKED_CREDENTIAL:" + candidate.ruleName + "]",
+			Replacement: "[MASKED_CREDENTIAL:" + hit.rule + "]",
 			Start:       candidate.start,
 			End:         candidate.end,
 		})
@@ -244,44 +221,19 @@ func IsCredentialFieldName(field string) bool {
 }
 
 func (d *CredentialDetector) Mask(text string) (string, []CredentialMatch) {
-	matches := d.FindAll(text)
-	if len(matches) == 0 {
-		return text, nil
-	}
-	var builder strings.Builder
-	builder.Grow(len(text))
-	last := 0
-	for _, match := range matches {
-		builder.WriteString(text[last:match.Start])
-		builder.WriteString(match.Replacement)
-		last = match.End
-	}
-	builder.WriteString(text[last:])
-	return builder.String(), matches
+	return maskDetectorHits(text, d.FindAll(text), func(match CredentialMatch) (int, int, string) {
+		return match.Start, match.End, match.Replacement
+	})
 }
 
 func validateCredentialRules(rules []string) error {
-	allowed := map[string]struct{}{
-		config.CredentialRuleAPIKey:           {},
-		config.CredentialRuleNamedSecret:      {},
-		config.CredentialRulePrivateKey:       {},
-		config.CredentialRuleConnectionString: {},
-		config.CredentialRuleHighEntropy:      {},
-	}
-	seen := make(map[string]struct{}, len(rules))
-	for _, rule := range rules {
-		if strings.TrimSpace(rule) == "" {
-			return fmt.Errorf("凭据规则名不能为空")
-		}
-		if _, ok := allowed[rule]; !ok {
-			return fmt.Errorf("不支持的凭据规则 %q", rule)
-		}
-		if _, ok := seen[rule]; ok {
-			return fmt.Errorf("凭据规则 %q 重复", rule)
-		}
-		seen[rule] = struct{}{}
-	}
-	return nil
+	return validateDetectorRules("凭据", rules, []string{
+		config.CredentialRuleAPIKey,
+		config.CredentialRuleNamedSecret,
+		config.CredentialRulePrivateKey,
+		config.CredentialRuleConnectionString,
+		config.CredentialRuleHighEntropy,
+	})
 }
 
 func allCredentialRules() []credentialRule {

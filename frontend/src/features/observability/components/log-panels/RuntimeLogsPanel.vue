@@ -4,7 +4,7 @@
       <UiInput v-model="search" label="搜索运行日志标签或正文" maxlength="200" prepend-inner-icon="mdi-magnify" hide-details density="compact" clearable />
       <UiButton variant="tonal" :loading="loading" @click="load(false)">刷新到最新</UiButton>
     </div>
-    <UiAlert v-if="error" type="error" variant="tonal" density="compact">{{ error }}</UiAlert>
+    <UiAlert v-if="error" type="error">{{ error }}</UiAlert>
     <div class="runtime-lines" :aria-busy="loading">
       <EmptyState v-if="!entries.length" variant="inline" :icon="loading ? 'mdi-progress-clock' : 'mdi-magnify-close'" :title="loading ? '正在读取日志…' : '暂无匹配的运行日志'" :description="loading ? undefined : '清空搜索词或换一个标签再试。'" />
       <div v-for="entry in entries" :key="entry.id" class="runtime-line">
@@ -21,35 +21,31 @@
 import UiButton from '@/shared/ui/button/Button.vue'
 import UiAlert from '@/shared/ui/feedback/Alert.vue'
 import UiInput from '@/shared/ui/field/Input.vue'
-import { onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { onMounted, ref, shallowRef, watch } from 'vue'
 import { observabilityApi } from '@/api/observability'
 import type { RuntimeLogEntry } from '@/types/logs'
 import { formatDateTime } from '@/shared/utils/datetime'
 import EmptyState from '@/shared/components/feedback/EmptyState.vue'
+import { useLatestLoad } from '@/shared/composables/useLatestLoad'
 
 const search = ref('')
 const entries = shallowRef<RuntimeLogEntry[]>([])
 const nextCursor = ref('')
 const loading = ref(false)
 const error = ref('')
-let revision = 0
-async function load(more = false) {
-  const current = ++revision
-  loading.value = true
+const logReads = useLatestLoad(loading)
+function load(more = false) {
   error.value = ''
-  try {
-    const page = await observabilityApi.getRuntimeLogs({ q: (search.value || '').trim(), before: more ? nextCursor.value : undefined })
-    if (current !== revision) return
+  return logReads.run(signal => observabilityApi.getRuntimeLogs({ q: (search.value || '').trim(), before: more ? nextCursor.value : undefined }, signal), page => {
     const merged = new Map((more ? entries.value : []).map(entry => [entry.id, entry]))
     page.logs.forEach(entry => merged.set(entry.id, entry))
     const ordered = Array.from(merged.values()).sort((a, b) => b.unixMilli - a.unixMilli || b.id - a.id)
     entries.value = more ? ordered.slice(-200) : ordered.slice(0, 200)
     nextCursor.value = page.nextCursor || ''
-  } catch (failure) { if (current === revision) error.value = failure instanceof Error ? failure.message : '读取运行日志失败' }
-  finally { if (current === revision) loading.value = false }
+  }, failure => { error.value = failure instanceof Error ? failure.message : '读取运行日志失败' })
 }
 watch(search, (_value, _previous, onCleanup) => {
-  revision++
+  logReads.invalidate(false)
   entries.value = []
   nextCursor.value = ''
   error.value = ''
@@ -58,7 +54,6 @@ watch(search, (_value, _previous, onCleanup) => {
   onCleanup(() => clearTimeout(timer))
 })
 onMounted(() => { void load() })
-onBeforeUnmount(() => { revision++ })
 </script>
 
 <style scoped>

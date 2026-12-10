@@ -3,7 +3,7 @@
     <!-- Header -->
     <div class="chart-header flex items-center justify-between mb-3 flex-wrap gap-2">
       <div class="flex items-center gap-2">
-        <UiToggleGroup v-model="selectedDuration" mandatory density="compact" variant="outlined" divided :disabled="isLoading" color="primary">
+        <UiToggleGroup v-model="selectedDuration" :disabled="isLoading">
           <UiButton value="1h" size="small">1h</UiButton>
           <UiButton value="6h" size="small">6h</UiButton>
           <UiButton value="24h" size="small">24h</UiButton>
@@ -13,7 +13,7 @@
           <UiIcon>mdi-refresh</UiIcon>
         </UiButton>
       </div>
-      <UiToggleGroup v-model="selectedView" mandatory density="compact" variant="outlined" divided :disabled="isLoading" color="primary">
+      <UiToggleGroup v-model="selectedView" :disabled="isLoading">
         <UiButton value="traffic" size="small">
           <UiIcon start size="14">mdi-chart-line</UiIcon>流量
         </UiButton>
@@ -28,7 +28,7 @@
 
     <!-- Loading -->
     <div v-if="isLoading" class="flex justify-center items-center" style="height: 240px">
-      <UiSpinner indeterminate size="28" color="primary" width="3" />
+      <UiSpinner size="28" color="primary" width="3" />
     </div>
 
     <!-- Empty -->

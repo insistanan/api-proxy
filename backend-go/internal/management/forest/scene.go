@@ -30,45 +30,43 @@ type Scene struct {
 }
 
 func (s *Store) Scene(ctx context.Context, since *int64) (*Scene, error) {
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return nil, err
-	}
-	defer sqlitedb.Rollback(tx, "Forest")
-	scene := &Scene{}
-	var count int64
-	var seed string
-	if err := tx.QueryRowContext(ctx, `SELECT revision,terrain_seed,(SELECT COUNT(*) FROM trees) FROM forest_meta WHERE id=1`).Scan(&scene.Revision, &seed, &count); err != nil {
-		return nil, err
-	}
-	if since != nil && *since == scene.Revision {
-		return nil, tx.Commit()
-	}
-	density := forestDensity(count)
-	scene.Bounds = Bounds{ForestRadius: forestRadius(count), MinTreeSpacing: density.Spacing, LayoutTier: density.Tier, TreeHeight: density.Height}
-	scene.Trees, err = queryList(ctx, tx, scanTree, `SELECT `+treeColumns+` FROM trees ORDER BY id`)
-	if err != nil {
-		return nil, err
-	}
-	scene.Companions, err = queryList(ctx, tx, func(row scanner, c *Companion) error { return row.Scan(&c.ID, &c.Type, &c.TreeID, &c.Round, &c.At) }, `SELECT c.event_key,c.type,c.tree_id,c.round,e.at_ms FROM companions c JOIN forest_events e ON e.key=c.event_key WHERE c.type!='aphids' OR NOT EXISTS(SELECT 1 FROM companions next WHERE next.type='ladybug' AND next.round=c.round) ORDER BY e.rowid`)
-	if err != nil {
-		return nil, err
-	}
-	trail, err := ornamentOwned(ctx, tx, "trail")
-	if err != nil {
-		return nil, err
-	}
-	tower, err := ornamentOwned(ctx, tx, "watchtower")
-	if err != nil {
-		return nil, err
-	}
-	stele, err := ornamentOwned(ctx, tx, "stele")
-	if err != nil {
-		return nil, err
-	}
-	scene.Terrain, scene.Exclusions, err = terrainFor(ctx, tx, seed, count, trail, tower, stele)
-	if err != nil {
-		return nil, err
-	}
-	return scene, tx.Commit()
+	return sqlitedb.ReadSnapshot(ctx, s.db, "Forest", (*Scene)(nil), func(tx *sql.Tx) (*Scene, error) {
+		scene := &Scene{}
+		var count int64
+		var seed string
+		if err := tx.QueryRowContext(ctx, `SELECT revision,terrain_seed,(SELECT COUNT(*) FROM trees) FROM forest_meta WHERE id=1`).Scan(&scene.Revision, &seed, &count); err != nil {
+			return nil, err
+		}
+		if since != nil && *since == scene.Revision {
+			return nil, nil
+		}
+		density := forestDensity(count)
+		scene.Bounds = Bounds{ForestRadius: forestRadius(count), MinTreeSpacing: density.Spacing, LayoutTier: density.Tier, TreeHeight: density.Height}
+		trees, err := sqlitedb.QueryList(ctx, tx, scanTree, `SELECT `+treeColumns+` FROM trees ORDER BY id`)
+		if err != nil {
+			return nil, err
+		}
+		scene.Trees = trees
+		scene.Companions, err = sqlitedb.QueryList(ctx, tx, func(row scanner, c *Companion) error { return row.Scan(&c.ID, &c.Type, &c.TreeID, &c.Round, &c.At) }, `SELECT c.event_key,c.type,c.tree_id,c.round,e.at_ms FROM companions c JOIN forest_events e ON e.key=c.event_key WHERE c.type!='aphids' OR NOT EXISTS(SELECT 1 FROM companions next WHERE next.type='ladybug' AND next.round=c.round) ORDER BY e.rowid`)
+		if err != nil {
+			return nil, err
+		}
+		trail, err := ornamentOwned(ctx, tx, "trail")
+		if err != nil {
+			return nil, err
+		}
+		tower, err := ornamentOwned(ctx, tx, "watchtower")
+		if err != nil {
+			return nil, err
+		}
+		stele, err := ornamentOwned(ctx, tx, "stele")
+		if err != nil {
+			return nil, err
+		}
+		scene.Terrain, scene.Exclusions, err = terrainFor(ctx, tx, seed, count, trail, tower, stele)
+		if err != nil {
+			return nil, err
+		}
+		return scene, nil
+	})
 }

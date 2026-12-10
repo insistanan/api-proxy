@@ -2,6 +2,7 @@ package channels
 
 import (
 	"errors"
+	"insistanan/api-proxy/internal/api/common"
 	"net/http"
 	"slices"
 
@@ -18,8 +19,7 @@ func RegisterQuickTestRoutes(group *gin.RouterGroup, cfg *config.ConfigManager, 
 		}
 		var plan modelcatalog.QuickTestPlan
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 8<<20)
-		if err := c.ShouldBindJSON(&plan); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "测试参数无效"})
+		if !common.BindJSON(c, &plan, "测试参数无效") {
 			return
 		}
 		upstreams, _, err := cfg.GetChannelConfig(plan.Protocol)

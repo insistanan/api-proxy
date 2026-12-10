@@ -2,6 +2,7 @@ package insights
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"strconv"
@@ -101,18 +102,15 @@ func (s *Service) runChatJobs(ctx context.Context) error {
 }
 
 func (s *Service) enableChat(ctx context.Context) error {
-	tx, err := s.store.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer sqlitedb.Rollback(tx, "Insights")
-	now := time.Now()
-	for key, value := range map[string]string{"chat_enabled": "1", "chat_active_until": fmt.Sprint(now.Add(2 * time.Hour).UnixMilli()), "chat_active_rounds": "0", "chat_next_round_at": "0", "chat_materials_since": fmt.Sprint(now.UnixMilli())} {
-		if err := writeMeta(ctx, tx, key, value); err != nil {
-			return err
+	if err := sqlitedb.WithWriteTx(ctx, s.store.db, "Insights", func(tx *sql.Tx) error {
+		now := time.Now()
+		for key, value := range map[string]string{"chat_enabled": "1", "chat_active_until": fmt.Sprint(now.Add(2 * time.Hour).UnixMilli()), "chat_active_rounds": "0", "chat_next_round_at": "0", "chat_materials_since": fmt.Sprint(now.UnixMilli())} {
+			if err := writeMeta(ctx, tx, key, value); err != nil {
+				return err
+			}
 		}
-	}
-	if err := tx.Commit(); err != nil {
+		return nil
+	}); err != nil {
 		return err
 	}
 	s.Wake()
@@ -184,34 +182,31 @@ func (s *Service) finishRound(ctx context.Context, round ChatRound, state chatSc
 		status = "interrupted"
 	}
 	ctx = context.WithoutCancel(ctx)
-	tx, err := s.store.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer sqlitedb.Rollback(tx, "Insights")
-	now := time.Now()
-	if _, err := tx.ExecContext(ctx, `UPDATE chat_rounds SET status=?,error=?,finished_at=? WHERE round_id=? AND status='running'`, status, message, now.UnixMilli(), round.ID); err != nil {
-		return err
-	}
-	values := map[string]string{"chat_next_round_at": fmt.Sprint(nextRoundAt(now, s.settings().GroupChat.IntervalMinutes, active, s.random()))}
-	// 没有任何成员发言成功时，新日记仍算未聊过，活跃期轮次也不消耗。
-	if success > 0 {
-		values["chat_summary_at"], values["chat_last_opener"] = fmt.Sprint(newest), opener
-		if active {
-			values["chat_active_rounds"] = fmt.Sprint(state.ActiveRounds + 1)
-		}
-	}
-	if round.Trigger == "welcome" && status != "pending" {
-		queue, err := readMeta(ctx, tx, "chat_welcome_member")
-		if err != nil {
+	return sqlitedb.WithWriteTx(ctx, s.store.db, "Insights", func(tx *sql.Tx) error {
+		now := time.Now()
+		if _, err := tx.ExecContext(ctx, `UPDATE chat_rounds SET status=?,error=?,finished_at=? WHERE round_id=? AND status='running'`, status, message, now.UnixMilli(), round.ID); err != nil {
 			return err
 		}
-		values["chat_welcome_member"] = dequeueWelcome(queue, state.Welcome)
-	}
-	for key, value := range values {
-		if err := writeMeta(ctx, tx, key, value); err != nil {
-			return err
+		values := map[string]string{"chat_next_round_at": fmt.Sprint(nextRoundAt(now, s.settings().GroupChat.IntervalMinutes, active, s.random()))}
+		// 没有任何成员发言成功时，新日记仍算未聊过，活跃期轮次也不消耗。
+		if success > 0 {
+			values["chat_summary_at"], values["chat_last_opener"] = fmt.Sprint(newest), opener
+			if active {
+				values["chat_active_rounds"] = fmt.Sprint(state.ActiveRounds + 1)
+			}
 		}
-	}
-	return tx.Commit()
+		if round.Trigger == "welcome" && status != "pending" {
+			queue, err := readMeta(ctx, tx, "chat_welcome_member")
+			if err != nil {
+				return err
+			}
+			values["chat_welcome_member"] = dequeueWelcome(queue, state.Welcome)
+		}
+		for key, value := range values {
+			if err := writeMeta(ctx, tx, key, value); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }

@@ -27,6 +27,15 @@ func getIntFromMap(m map[string]interface{}, key string) (int, bool) {
 	}
 }
 
+func usageInt(usage map[string]any, fields ...string) int {
+	for _, field := range fields {
+		if n, ok := getIntFromMap(usage, field); ok {
+			return n
+		}
+	}
+	return 0
+}
+
 // parseResponsesUsage 解析 Responses API 的 usage 字段
 // 完整支持 OpenAI Responses API 的详细 usage 结构
 func parseResponsesUsage(usageRaw interface{}) types.ResponsesUsage {
@@ -37,21 +46,8 @@ func parseResponsesUsage(usageRaw interface{}) types.ResponsesUsage {
 		return usage
 	}
 
-	// 解析基础字段（兼容两种命名风格）
-	// OpenAI Responses API: input_tokens / output_tokens
-	// OpenAI Chat API: prompt_tokens / completion_tokens
-	if v, ok := getIntFromMap(usageMap, "input_tokens"); ok {
-		usage.InputTokens = v
-	} else if v, ok := getIntFromMap(usageMap, "prompt_tokens"); ok {
-		usage.InputTokens = v
-	}
-
-	if v, ok := getIntFromMap(usageMap, "output_tokens"); ok {
-		usage.OutputTokens = v
-	} else if v, ok := getIntFromMap(usageMap, "completion_tokens"); ok {
-		usage.OutputTokens = v
-	}
-
+	usage.InputTokens = usageInt(usageMap, "input_tokens", "prompt_tokens")
+	usage.OutputTokens = usageInt(usageMap, "output_tokens", "completion_tokens")
 	if v, ok := getIntFromMap(usageMap, "total_tokens"); ok {
 		usage.TotalTokens = v
 	} else {
@@ -86,12 +82,8 @@ func parseResponsesUsage(usageRaw interface{}) types.ResponsesUsage {
 		outputDetailsRaw = usageMap["completion_tokens_details"]
 	}
 	if detailsMap, ok := outputDetailsRaw.(map[string]interface{}); ok {
-		usage.OutputTokensDetails = &types.OutputTokensDetails{}
-		if v, ok := getIntFromMap(detailsMap, "reasoning_tokens"); ok {
-			usage.OutputTokensDetails.ReasoningTokens = v
-		} else if v, ok := getIntFromMap(detailsMap, "thinking_tokens"); ok {
-			// 兼容只给 Anthropic 字段名的上游：同为 output_tokens 内的思考明细。
-			usage.OutputTokensDetails.ReasoningTokens = v
+		usage.OutputTokensDetails = &types.OutputTokensDetails{
+			ReasoningTokens: usageInt(detailsMap, "reasoning_tokens", "thinking_tokens"),
 		}
 	}
 
@@ -109,53 +101,16 @@ func parseClaudeUsage(usageRaw interface{}) types.ResponsesUsage {
 		return usage
 	}
 
-	// 基础字段
-	if v, ok := getIntFromMap(usageMap, "input_tokens"); ok {
-		usage.InputTokens = v
-	}
-	if v, ok := getIntFromMap(usageMap, "output_tokens"); ok {
-		usage.OutputTokens = v
-	}
+	usage.InputTokens = usageInt(usageMap, "input_tokens")
+	usage.OutputTokens = usageInt(usageMap, "output_tokens")
 	usage.TotalTokens = usage.InputTokens + usage.OutputTokens
-
-	// Claude 缓存创建统计（区分 TTL）
-	var cacheCreation, cacheCreation5m, cacheCreation1h int
-
-	// 总缓存创建量
-	if v, ok := getIntFromMap(usageMap, "cache_creation_input_tokens"); ok {
-		cacheCreation = v
-		usage.CacheCreationInputTokens = cacheCreation
-	}
-
-	// 5分钟 TTL 缓存创建
-	if v, ok := getIntFromMap(usageMap, "cache_creation_5m_input_tokens"); ok {
-		cacheCreation5m = v
-		usage.CacheCreation5mInputTokens = cacheCreation5m
-	}
-
-	// 1小时 TTL 缓存创建
-	if v, ok := getIntFromMap(usageMap, "cache_creation_1h_input_tokens"); ok {
-		cacheCreation1h = v
-		usage.CacheCreation1hInputTokens = cacheCreation1h
-	}
-
-	// 缓存读取
-	var cacheRead int
-	if v, ok := getIntFromMap(usageMap, "cache_read_input_tokens"); ok {
-		cacheRead = v
-		usage.CacheReadInputTokens = cacheRead
-	}
-
-	// 设置缓存 TTL 标识
-	usage.CacheTTL = tokenusage.ClaudeCacheTTL(cacheCreation5m, cacheCreation1h)
-
-	// 同时设置 InputTokensDetails（兼容 OpenAI 格式）
-	// CachedTokens = cache_read（仅缓存读取，不包含缓存创建）
-	// 注意：cache_creation 是新创建的缓存，不是"已缓存的 token"
-	if cacheRead > 0 {
-		usage.InputTokensDetails = &types.InputTokensDetails{
-			CachedTokens: cacheRead,
-		}
+	usage.CacheCreationInputTokens = usageInt(usageMap, "cache_creation_input_tokens")
+	usage.CacheCreation5mInputTokens = usageInt(usageMap, "cache_creation_5m_input_tokens")
+	usage.CacheCreation1hInputTokens = usageInt(usageMap, "cache_creation_1h_input_tokens")
+	usage.CacheReadInputTokens = usageInt(usageMap, "cache_read_input_tokens")
+	usage.CacheTTL = tokenusage.ClaudeCacheTTL(usage.CacheCreation5mInputTokens, usage.CacheCreation1hInputTokens)
+	if usage.CacheReadInputTokens > 0 {
+		usage.InputTokensDetails = &types.InputTokensDetails{CachedTokens: usage.CacheReadInputTokens}
 	}
 
 	// 思考明细：Anthropic 的 thinking 已计入 output_tokens，明细放在
@@ -180,21 +135,10 @@ func parseGeminiUsage(usageRaw interface{}) types.ResponsesUsage {
 		return usage
 	}
 
-	var promptTokens, cachedTokens, outputTokens, thoughtsTokens int
-
-	// Gemini 字段名
-	if v, ok := getIntFromMap(usageMap, "promptTokenCount"); ok {
-		promptTokens = v
-	}
-	if v, ok := getIntFromMap(usageMap, "cachedContentTokenCount"); ok {
-		cachedTokens = v
-	}
-	if v, ok := getIntFromMap(usageMap, "candidatesTokenCount"); ok {
-		outputTokens = v
-	}
-	if v, ok := getIntFromMap(usageMap, "thoughtsTokenCount"); ok {
-		thoughtsTokens = v
-	}
+	promptTokens := usageInt(usageMap, "promptTokenCount")
+	cachedTokens := usageInt(usageMap, "cachedContentTokenCount")
+	outputTokens := usageInt(usageMap, "candidatesTokenCount")
+	thoughtsTokens := usageInt(usageMap, "thoughtsTokenCount")
 
 	// 关键处理：Gemini 的 promptTokenCount 已包含 cachedContentTokenCount，
 	// 扣减口径（含异常回包钳制）收敛在 tokenusage.UncachedInputTokens。
@@ -233,12 +177,10 @@ func ExtractUsageMetrics(usageRaw interface{}) types.ResponsesUsage {
 		return types.ResponsesUsage{}
 	}
 
-	// 1. 检测 Claude 格式：有 cache_creation_input_tokens 或 cache_read_input_tokens
-	if _, hasCacheCreation := usageMap["cache_creation_input_tokens"]; hasCacheCreation {
-		return parseClaudeUsage(usageRaw)
-	}
-	if _, hasCacheRead := usageMap["cache_read_input_tokens"]; hasCacheRead {
-		return parseClaudeUsage(usageRaw)
+	for _, field := range []string{"cache_creation_input_tokens", "cache_read_input_tokens"} {
+		if _, present := usageMap[field]; present {
+			return parseClaudeUsage(usageMap)
+		}
 	}
 
 	// 2. 检测 Gemini 格式：有 promptTokenCount

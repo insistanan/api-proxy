@@ -4,7 +4,6 @@ package responses
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"insistanan/api-proxy/internal/api/common"
 	"io"
@@ -16,7 +15,6 @@ import (
 	"github.com/tidwall/sjson"
 	"insistanan/api-proxy/internal/dialogue/session"
 	"insistanan/api-proxy/internal/infra/config"
-	"insistanan/api-proxy/internal/infra/upstreamcontrol"
 	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"insistanan/api-proxy/internal/orchestration/scheduler"
 	"insistanan/api-proxy/internal/protocol/codec"
@@ -29,15 +27,6 @@ import (
 	"insistanan/api-proxy/internal/safety/pipeline"
 )
 
-// compactError 封装 compact 请求错误
-type compactError struct {
-	status          int
-	body            []byte
-	shouldFailover  bool
-	responseWritten bool
-	localAdmission  bool // 本地排队或配置删除，不标记 Key/渠道失败
-}
-
 // CompactHandler Responses API compact 端点处理器
 // POST /v1/responses/compact - 压缩对话上下文，用于长期代理工作流
 func CompactHandler(
@@ -48,139 +37,6 @@ func CompactHandler(
 	contentSafetyPipelines ...*pipeline.Pipeline,
 ) gin.HandlerFunc {
 	return responsesHandler(envCfg, cfgManager, sessionManager, channelScheduler, true, contentSafetyPipelines...)
-}
-
-// handleSingleChannelCompact 固定主会话渠道，原生压缩不做跨渠道故障转移。
-func handleSingleChannelCompact(
-	c *gin.Context,
-	envCfg *config.EnvConfig,
-	cfgManager *config.ConfigManager,
-	sessionManager *session.SessionManager,
-	channelScheduler *scheduler.ChannelScheduler,
-	bodyBytes []byte,
-	conversationID string,
-	model string,
-) {
-	upstream, _, err := common.ResolveCompactionSource(c, cfgManager, channelScheduler, scheduler.ChannelKindResponses, bodyBytes, model, conversationID)
-	if err != nil {
-		c.JSON(http.StatusServiceUnavailable, gin.H{"error": err.Error()})
-		return
-	}
-	selection, err := channelScheduler.SelectMappedChannel(scheduler.ChannelKindResponses, upstream.ID)
-	if err != nil {
-		c.JSON(http.StatusServiceUnavailable, gin.H{"error": err.Error(), "code": "COMPACTION_SOURCE_UNAVAILABLE"})
-		return
-	}
-	defer selection.Permit.Release()
-	upstream, channelIndex := selection.Upstream, selection.ChannelIndex
-	result := compactAttempt(c, upstream, channelIndex, selection.Permit, cfgManager, sessionManager,
-		channelScheduler, bodyBytes, conversationID, envCfg).TryWithModelMappingFailover()
-	result.RecordPermitHealth(selection.Permit)
-	if !result.Handled {
-		common.HandleAllKeysFailed(c, cfgManager.GetFuzzyModeEnabledForProtocol("responses"), result.FailoverError, result.LastError, "Responses")
-	}
-}
-
-// handleMultiChannelCompact 复用普通请求的选渠许可和健康记账外壳。
-func handleMultiChannelCompact(
-	c *gin.Context,
-	envCfg *config.EnvConfig,
-	cfgManager *config.ConfigManager,
-	sessionManager *session.SessionManager,
-	channelScheduler *scheduler.ChannelScheduler,
-	bodyBytes []byte,
-	conversationID string,
-	model string,
-) {
-	proxycore.HandleMultiChannelFailover(common.ProxyContext(c), envCfg, channelScheduler, scheduler.ChannelKindResponses,
-		"Responses", conversationID, model, cfgManager.GetFuzzyModeEnabledForProtocol("responses"),
-		func(selection *scheduler.SelectionResult) proxycore.UpstreamAttemptResult {
-			result := compactAttempt(c, selection.Upstream, selection.ChannelIndex, selection.Permit,
-				cfgManager, sessionManager, channelScheduler, bodyBytes, conversationID, envCfg).
-				TryWithModelMappingFailover()
-			result.Attempted = true
-			return result
-		},
-		nil,
-		func(core *proxycore.ProxyContext, failoverErr *proxycore.FailoverError, lastError error) {
-			common.HandleAllChannelsFailed(c, cfgManager.GetFuzzyModeEnabledForProtocol("responses"), failoverErr, lastError, "Responses")
-		})
-}
-
-func compactRequestModel(body []byte) string {
-	var payload struct {
-		Model string `json:"model"`
-	}
-	if json.Unmarshal(body, &payload) != nil {
-		return ""
-	}
-	return strings.TrimSpace(payload.Model)
-}
-
-// compactAttempt 仅注入 compact 专属载荷和成功事务；模型、目标渠道、URL、Key、
-// 准入保持普通 Responses 的唯一编排，目标渠道不会再次解析其映射。
-func compactAttempt(
-	c *gin.Context,
-	upstream *config.UpstreamConfig,
-	channelIndex int,
-	permit *scheduler.ChannelPermit,
-	cfgManager *config.ConfigManager,
-	sessionManager *session.SessionManager,
-	channelScheduler *scheduler.ChannelScheduler,
-	bodyBytes []byte,
-	conversationID string,
-	envCfg *config.EnvConfig,
-) proxycore.UpstreamAttempt {
-	urls := channelScheduler.GetSortedURLsForChannel(scheduler.ChannelKindResponses, channelIndex, upstream.GetAllBaseURLs())
-	if preferred, ok := channelScheduler.GetPreferredBaseURL(conversationID); ok {
-		urls = scheduler.PreferBaseURLInResults(urls, preferred)
-	}
-	return proxycore.UpstreamAttempt{
-		Context:            common.ProxyContext(c),
-		EnvConfig:          envCfg,
-		ConfigManager:      cfgManager,
-		ChannelScheduler:   channelScheduler,
-		Kind:               scheduler.ChannelKindResponses,
-		APIType:            "Responses",
-		MetricsManager:     channelScheduler.MetricsManager(scheduler.ChannelKindResponses),
-		Upstream:           upstream,
-		RequestedModel:     compactRequestModel(bodyBytes),
-		AllowModelFailover: cfgManager.GetFuzzyModeEnabledForProtocol("responses"),
-		Permit:             permit,
-		SkipVisionLayer:    true,
-		URLResults:         urls,
-		RequestBody:        bodyBytes,
-		NextAPIKey:         cfgManager.GetNextResponsesAPIKey,
-		LogContext: proxycore.AttemptLogContext{
-			ChannelIndex:    channelIndex,
-			Model:           compactRequestModel(bodyBytes),
-			LogStore:        channelScheduler.GetChannelLogStore(scheduler.ChannelKindResponses),
-			RequestLogStore: common.ProxyContext(c).Services.RequestLogs,
-		},
-		BuildRequest: func(core *proxycore.ProxyContext, candidate *config.UpstreamConfig, apiKey string) (*http.Request, error) {
-			c = common.HTTPContext(core)
-			return buildCompactRequest(c, candidate, apiKey, bodyBytes, cfgManager, sessionManager, conversationID)
-		},
-		MarkURLFailure: func(baseURL string) {
-			channelScheduler.MarkURLFailure(scheduler.ChannelKindResponses, channelIndex, baseURL)
-		},
-		MarkURLSuccess: func(baseURL string) {
-			channelScheduler.MarkURLSuccess(scheduler.ChannelKindResponses, channelIndex, baseURL)
-		},
-		HandleSuccess: func(core *proxycore.ProxyContext, resp *http.Response, candidate *config.UpstreamConfig, apiKey string) (*types.Usage, error) {
-			c = common.HTTPContext(core)
-			return finishCompactResponse(c, resp, bodyBytes, sessionManager, channelScheduler, conversationID)
-		},
-	}
-}
-
-func writeCompactResponseBody(c *gin.Context, status int, body []byte) {
-	restored, err := pipeline.RestoreAttachedResponseBody(common.SafetyContext(c), body)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "敏感信息还原失败", "code": "CONTENT_SAFETY_HOOK_ERROR"})
-		return
-	}
-	c.Data(status, "application/json", restored)
 }
 
 // buildCompactRequest 只修改本次目标模型和必要缓存字段，保留原生扩展字段。
@@ -247,67 +103,13 @@ func buildCompactRequest(c *gin.Context, upstream *config.UpstreamConfig, apiKey
 			upstreamreq.BodyFormatResponses,
 			false,
 		)
-		req.Body = io.NopCloser(bytes.NewReader(bodyBytes))
-		req.ContentLength = int64(len(bodyBytes))
-		req.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(bodyBytes)), nil }
-		req.Header.Del("Content-Length")
+		upstreamreq.SetReplayableBody(req, bodyBytes)
 	}
 	req.Header.Del("authorization")
 	req.Header.Del("x-api-key")
 	upstreamreq.SetAuthenticationHeader(req.Header, apiKey)
 	req.Header.Set("Content-Type", "application/json")
 	return req, nil
-}
-
-// tryCompactWithKey 保留单候选接缝供针对性验证，生产入口通过 compactAttempt 编排。
-func tryCompactWithKey(c *gin.Context, upstream *config.UpstreamConfig, apiKey string,
-	bodyBytes []byte, envCfg *config.EnvConfig, cfgManager *config.ConfigManager,
-	sessionManager *session.SessionManager, channelScheduler *scheduler.ChannelScheduler,
-	conversationID string) (bool, *compactError) {
-	req, err := buildCompactRequest(c, upstream, apiKey, bodyBytes, cfgManager, sessionManager, conversationID)
-	if err != nil {
-		status := http.StatusInternalServerError
-		var requestErr *proxycore.RequestValidationError
-		var clientErr interface{ ClientRequestError() bool }
-		if errors.As(err, &requestErr) || types.IsUnsupportedProtocol(err) ||
-			(errors.As(err, &clientErr) && clientErr.ClientRequestError()) {
-			status = http.StatusBadRequest
-		}
-		return false, &compactError{status: status, body: codec.MustMarshal(gin.H{"error": err.Error()})}
-	}
-	if err := pipeline.RunAttachedPreRequestHooks(c.Request.Context(), common.SafetyContext(c), req, upstream.Name, "responses"); err != nil {
-		_ = req.Body.Close()
-		writeCompactContentSafetyError(c, err)
-		return false, &compactError{responseWritten: true}
-	}
-	proxyURL, err := cfgManager.ResolveUpstreamProxyURL(upstream)
-	if err != nil {
-		_ = req.Body.Close()
-		return false, &compactError{status: http.StatusInternalServerError, body: []byte(`{"error":"上游代理配置无效"}`)}
-	}
-	req = req.WithContext(cfgManager.UpstreamRequestContext(req.Context(), upstream, apiKey))
-	resp, err := proxycore.SendRequest(req, upstream, envCfg, false, "Responses", proxyURL, nil, 0)
-	if err != nil {
-		if c.Request.Context().Err() != nil {
-			return false, &compactError{responseWritten: true}
-		}
-		return false, &compactError{status: http.StatusBadGateway, body: codec.MustMarshal(gin.H{"error": err.Error()}),
-			shouldFailover: !upstreamcontrol.IsLocalError(err), localAdmission: upstreamcontrol.IsLocalError(err)}
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		respBody, err := io.ReadAll(resp.Body)
-		if err != nil {
-			return false, &compactError{status: http.StatusBadGateway, body: []byte(`{"error":"读取上游响应失败"}`), shouldFailover: true}
-		}
-		respBody = codec.DecompressGzipIfNeeded(resp, respBody)
-		shouldFailover, _ := proxycore.ShouldRetryWithNextKey(resp.StatusCode, respBody, cfgManager.GetFuzzyModeEnabledForProtocol("responses"), "Responses")
-		return false, &compactError{status: resp.StatusCode, body: respBody, shouldFailover: shouldFailover}
-	}
-	if _, err := finishCompactResponse(c, resp, bodyBytes, sessionManager, channelScheduler, conversationID); err != nil {
-		return false, &compactError{responseWritten: c.Writer.Written(), status: http.StatusInternalServerError, body: []byte(`{"error":"compact 响应处理失败"}`)}
-	}
-	return true, nil
 }
 
 // finishCompactResponse 在成功回程后原子替换完整 compact output 与映射。
@@ -404,16 +206,6 @@ func parseCompactOutput(responseBody []byte) (string, []types.ResponsesItem, err
 		return "", nil, err
 	}
 	return responseID, items, nil
-}
-
-func writeCompactContentSafetyError(c *gin.Context, err error) {
-	if writeErr := common.WriteAttachedContentSafetyError(c, err); writeErr == nil {
-		return
-	}
-	c.JSON(http.StatusInternalServerError, gin.H{
-		"error": "内容安全检查失败",
-		"code":  "CONTENT_SAFETY_HOOK_ERROR",
-	})
 }
 
 // buildCompactURL 与普通 Responses 共用完整地址、# 和版本前缀规则。

@@ -48,107 +48,102 @@ func readMessagesWithLimit(ctx context.Context, item Session, inputLimit int64) 
 		return nil, nil, err
 	}
 	notices := []string{}
-	active := map[string]bool{}
 	latest := map[string]int{}
-	if item.Agent == "pi" {
-		parents := map[string]string{}
-		leaf := ""
-		for index, record := range records {
-			id := record.Get("id").String()
-			if id == "" || record.Get("type").String() == "session" {
-				continue
-			}
-			parents[id] = record.Get("parentId").String()
-			leaf = id
-			latest[id] = index
-		}
-		for leaf != "" {
-			if active[leaf] {
-				notices = append(notices, "会话分支存在循环，仅展示可解析部分")
-				break
-			}
-			parent, exists := parents[leaf]
-			if !exists {
-				notices = append(notices, "活动分支缺少父记录，仅展示可解析部分")
-				break
-			}
-			active[leaf] = true
-			leaf = parent
-		}
-	}
-	messages := []Message{}
-	seen := map[string]bool{}
-	model := ""
-	for recordIndex, record := range records {
-		if item.Agent == "pi" && !active[record.Get("id").String()] {
+	leaf := ""
+	for index, record := range records {
+		id := record.Get("id").String()
+		if id == "" || record.Get("type").String() == "session" {
 			continue
 		}
-		if item.Agent == "pi" && latest[record.Get("id").String()] != recordIndex {
-			continue
+		latest[id] = index
+		leaf = id
+	}
+	active := make([]bool, len(records))
+	for leaf != "" {
+		index, exists := latest[leaf]
+		if !exists {
+			notices = append(notices, "活动分支缺少父记录，仅展示可解析部分")
+			break
 		}
-		if item.Agent == "codex" && record.Get("type").String() == "turn_context" {
-			model = record.Get("payload.model").String()
+		if active[index] {
+			notices = append(notices, "会话分支存在循环，仅展示可解析部分")
+			break
 		}
-		if item.Agent == "pi" && record.Get("type").String() == "model_change" {
-			model = record.Get("modelId").String()
-		}
-		for _, message := range parseRecord(item.Agent, record) {
-			if message.Role == "assistant" && message.Model == "" {
-				message.Model = model
+		active[index] = true
+		leaf = records[index].Get("parentId").String()
+	}
+	collector := newMessageCollector(item.Agent, 0)
+	for index, record := range records {
+		if active[index] {
+			// pi 已限制输入总量；只有线性历史额外限制保留正文。
+			if err := collector.add(record); err != nil {
+				return nil, nil, err
 			}
-			if len(message.Blocks) == 0 {
-				continue
-			}
-			if message.ID != "" && seen[message.ID] {
-				continue
-			}
-			if message.ID == "" {
-				message.ID = fmt.Sprintf("message-%d", len(messages))
-			}
-			seen[message.ID] = true
-			messages = append(messages, message)
 		}
 	}
-	return messages, notices, nil
+	return collector.messages, notices, nil
 }
 
 // 线性历史逐行解析后即释放原始 JSON，避免原始记录、图片和解析结果同时驻留。
 // 输入总量与保留正文分别限额；大文件中的加密思考不会挤占可读会话预算。
 func readLinearMessages(ctx context.Context, item Session, inputLimit int64) ([]Message, []string, error) {
-	messages := []Message{}
-	seen := map[string]bool{}
-	model, size, records := "", 0, 0
+	collector := newMessageCollector(item.Agent, maxSourceBytes)
+	records := 0
 	err := readJSONL(ctx, item.Source, inputLimit, true, func(record gjson.Result) error {
 		records++
 		if records > 200000 {
 			return fmt.Errorf("会话记录超过 200000 条，请在原生客户端处理")
 		}
-		if item.Agent == "codex" && record.Get("type").String() == "turn_context" {
-			model = record.Get("payload.model").String()
+		return collector.add(record)
+	})
+	return collector.messages, nil, err
+}
+
+type messageCollector struct {
+	agent, model string
+	messages     []Message
+	seen         map[string]bool
+	size, limit  int
+}
+
+func newMessageCollector(agent string, limit int) messageCollector {
+	return messageCollector{agent: agent, messages: []Message{}, seen: map[string]bool{}, limit: limit}
+}
+
+func (c *messageCollector) add(record gjson.Result) error {
+	switch record.Get("type").String() {
+	case "turn_context":
+		if c.agent == "codex" {
+			c.model = record.Get("payload.model").String()
 		}
-		for _, message := range parseRecord(item.Agent, record) {
-			if len(message.Blocks) == 0 || (message.ID != "" && seen[message.ID]) {
-				continue
-			}
-			if message.Role == "assistant" && message.Model == "" {
-				message.Model = model
-			}
-			if message.ID == "" {
-				message.ID = fmt.Sprintf("message-%d", len(messages))
-			}
-			size += 256 + len(message.ID) + len(message.Model)
+	case "model_change":
+		if c.agent == "pi" {
+			c.model = record.Get("modelId").String()
+		}
+	}
+	for _, message := range parseRecord(c.agent, record) {
+		if len(message.Blocks) == 0 || (message.ID != "" && c.seen[message.ID]) {
+			continue
+		}
+		if message.Role == "assistant" && message.Model == "" {
+			message.Model = c.model
+		}
+		if message.ID == "" {
+			message.ID = fmt.Sprintf("message-%d", len(c.messages))
+		}
+		if c.limit > 0 {
+			c.size += 256 + len(message.ID) + len(message.Model)
 			for _, block := range message.Blocks {
-				size += 128 + len(block.Text) + len(block.Name) + len(block.CallID)
+				c.size += 128 + len(block.Text) + len(block.Name) + len(block.CallID)
 			}
-			if size > maxSourceBytes {
+			if c.size > c.limit {
 				return ErrSessionTooLarge
 			}
-			seen[message.ID] = true
-			messages = append(messages, message)
 		}
-		return nil
-	})
-	return messages, nil, err
+		c.seen[message.ID] = true
+		c.messages = append(c.messages, message)
+	}
+	return nil
 }
 
 func parseRecord(agent string, record gjson.Result) []Message {

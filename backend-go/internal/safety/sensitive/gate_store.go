@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"sync"
 	"time"
 
 	"insistanan/api-proxy/internal/storage/sqlitedb"
@@ -67,31 +66,20 @@ var (
 )
 
 // GateStore 持久化闸门状态。
-type GateStore struct {
-	db        *sql.DB
-	mu        sync.RWMutex
-	closed    bool
-	closeOnce sync.Once
-	ownsDB    bool
-}
+type GateStore struct{ auditDB }
 
 // NewGateStore 打开独立连接；装配层通过 WithDB 入口与拦截记录共享连接。
 func NewGateStore(path string) (*GateStore, error) {
-	db, err := sqlitedb.Open(path)
-	if err != nil {
-		return nil, err
+	store, err := sqlitedb.OpenInitialized(path, NewGateStoreWithDB)
+	if err == nil {
+		store.ownsDB = true
 	}
-	store, err := NewGateStoreWithDB(db)
-	if err != nil {
-		return nil, errors.Join(err, db.Close())
-	}
-	store.ownsDB = true
-	return store, nil
+	return store, err
 }
 
 // NewGateStoreWithDB 借用共享连接，Close 不关闭底层数据库。
 func NewGateStoreWithDB(db *sql.DB) (*GateStore, error) {
-	store := &GateStore{db: db}
+	store := &GateStore{auditDB: auditDB{db: db}}
 	if err := store.initSchema(); err != nil {
 		return nil, err
 	}
@@ -117,13 +105,12 @@ func (s *GateStore) initSchema() error {
 	)`); err != nil {
 		return fmt.Errorf("初始化闸门待确认表失败: %w", err)
 	}
-	if err := ensureSQLiteColumn(s.db, "gate_pending", "command_hash", "TEXT NOT NULL DEFAULT ''"); err != nil {
-		return fmt.Errorf("迁移待确认命令身份失败: %w", err)
-	}
-	for _, column := range []string{"tool_name", "execution_context"} {
-		if err := ensureSQLiteColumn(s.db, "gate_pending", column, "TEXT NOT NULL DEFAULT ''"); err != nil {
-			return fmt.Errorf("迁移命令执行上下文字段失败: %w", err)
-		}
+	if err := s.ensureTextFields("gate_pending",
+		auditTextField{"command_hash", "迁移待确认命令身份失败"},
+		auditTextField{"tool_name", "迁移命令执行上下文字段失败"},
+		auditTextField{"execution_context", "迁移命令执行上下文字段失败"},
+	); err != nil {
+		return err
 	}
 	if _, err := s.db.Exec(`CREATE TABLE IF NOT EXISTS gate_decisions (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -136,20 +123,14 @@ func (s *GateStore) initSchema() error {
 	)`); err != nil {
 		return fmt.Errorf("初始化闸门名单表失败: %w", err)
 	}
-	statements := []string{
+	return s.initStatements("初始化闸门存储索引失败",
 		`CREATE INDEX IF NOT EXISTS idx_gate_pending_status ON gate_pending(status, expires_at)`,
 		`CREATE INDEX IF NOT EXISTS idx_gate_decisions_conversation ON gate_decisions(conversation_id, id DESC)`,
 		`CREATE INDEX IF NOT EXISTS idx_gate_decisions_command ON gate_decisions(conversation_id, command_hash, id DESC)`,
 		`CREATE TRIGGER IF NOT EXISTS gate_pending_capacity AFTER INSERT ON gate_pending BEGIN
 			DELETE FROM gate_pending WHERE id <= NEW.id - 10000 AND (status <> 'waiting' OR expires_at <= NEW.created_at);
 		END`,
-	}
-	for _, statement := range statements {
-		if _, err := s.db.Exec(statement); err != nil {
-			return fmt.Errorf("初始化闸门存储索引失败: %w", err)
-		}
-	}
-	return nil
+	)
 }
 
 // ExpireStalePending 把所有遗留的 waiting 记录标记为 expired。
@@ -215,8 +196,7 @@ func (s *GateStore) ListWaiting(ctx context.Context) ([]GatePending, error) {
 	if err != nil {
 		return nil, fmt.Errorf("查询闸门待确认记录失败: %w", err)
 	}
-	defer rows.Close()
-	return scanGatePendings(rows)
+	return sqlitedb.CollectValues(rows, []GatePending{}, scanGatePending)
 }
 
 // ResolvePending 原子地把一条 waiting 记录迁移到目标状态。
@@ -294,16 +274,12 @@ func resolveCommandPendings(ctx context.Context, tx *sql.Tx, entry GateDecision)
 	if err != nil {
 		return nil, fmt.Errorf("同步正在等待的命令决定失败: %w", err)
 	}
-	defer rows.Close()
-	var ids []int64
-	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
-			return nil, fmt.Errorf("读取受影响的命令确认记录失败: %w", err)
+	return sqlitedb.CollectRows(rows, []int64(nil), func(row sqlitedb.Scanner, id *int64) error {
+		if err := row.Scan(id); err != nil {
+			return fmt.Errorf("读取受影响的命令确认记录失败: %w", err)
 		}
-		ids = append(ids, id)
-	}
-	return ids, rows.Err()
+		return nil
+	})
 }
 
 func writeGateDecision(ctx context.Context, tx *sql.Tx, entry GateDecision) (GateDecision, error) {
@@ -430,27 +406,6 @@ func (s *GateStore) LatestDecisionForCommand(ctx context.Context, conversationID
 	return entry, err == nil, err
 }
 
-// LatestDecisionForConversation 返回会话的最新名单决定；没有决定时 ok=false。
-func (s *GateStore) LatestDecisionForConversation(ctx context.Context, conversationID string) (GateDecision, bool, error) {
-	if err := s.ensureOpen(); err != nil {
-		return GateDecision{}, false, err
-	}
-	conversationID = strings.TrimSpace(conversationID)
-	if conversationID == "" {
-		return GateDecision{}, false, nil
-	}
-	row := s.db.QueryRowContext(ctx, `SELECT id, conversation_id, decision, rule, command_snippet, command_hash, created_at
-		FROM gate_decisions WHERE conversation_id = ? ORDER BY id DESC LIMIT 1`, conversationID)
-	entry, err := scanGateDecision(row)
-	if errors.Is(err, sql.ErrNoRows) {
-		return GateDecision{}, false, nil
-	}
-	if err != nil {
-		return GateDecision{}, false, err
-	}
-	return entry, true, nil
-}
-
 // ListDecisions 按会话与命令身份返回最新决定，最多 10000 条有效授权。
 func (s *GateStore) ListDecisions(ctx context.Context) ([]GateDecision, error) {
 	if err := s.ensureOpen(); err != nil {
@@ -465,19 +420,11 @@ func (s *GateStore) ListDecisions(ctx context.Context) ([]GateDecision, error) {
 	if err != nil {
 		return nil, fmt.Errorf("查询闸门名单失败: %w", err)
 	}
-	defer rows.Close()
-	decisions := make([]GateDecision, 0)
-	for rows.Next() {
-		entry, err := scanGateDecision(rows)
-		if err != nil {
-			return nil, err
-		}
-		decisions = append(decisions, entry)
-	}
+	decisions, err := sqlitedb.CollectValues(rows, []GateDecision{}, scanGateDecision)
 	if len(decisions) > 10000 {
 		return nil, fmt.Errorf("历史命令名单超过 10000 条，请先清理旧授权")
 	}
-	return decisions, rows.Err()
+	return decisions, err
 }
 
 // Purge 清理已结束的确认历史，不自动撤销仍生效的人工命令决定。
@@ -531,25 +478,11 @@ func (s *GateStore) Close() error {
 	if s == nil {
 		return nil
 	}
-	var closeErr error
-	s.closeOnce.Do(func() {
-		s.mu.Lock()
-		s.closed = true
-		if s.ownsDB {
-			closeErr = s.db.Close()
-		}
-		s.mu.Unlock()
-	})
-	return closeErr
+	return s.close()
 }
 
 func (s *GateStore) ensureOpen() error {
-	if s == nil || s.db == nil {
-		return ErrGateStoreClosed
-	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	if s.closed {
+	if s == nil || !s.isOpen() {
 		return ErrGateStoreClosed
 	}
 	return nil
@@ -564,19 +497,7 @@ func validGatePendingStatus(status string) bool {
 	}
 }
 
-func scanGatePendings(rows *sql.Rows) ([]GatePending, error) {
-	entries := make([]GatePending, 0)
-	for rows.Next() {
-		entry, err := scanGatePending(rows)
-		if err != nil {
-			return nil, err
-		}
-		entries = append(entries, entry)
-	}
-	return entries, rows.Err()
-}
-
-func scanGatePending(scanner interface{ Scan(...any) error }) (GatePending, error) {
+func scanGatePending(scanner sqlitedb.Scanner) (GatePending, error) {
 	var entry GatePending
 	var createdAt, expiresAt string
 	if err := scanner.Scan(&entry.ID, &createdAt, &entry.ConversationID, &entry.RequestID, &entry.APIType,
@@ -594,7 +515,7 @@ func scanGatePending(scanner interface{ Scan(...any) error }) (GatePending, erro
 	return entry, nil
 }
 
-func scanGateDecision(scanner interface{ Scan(...any) error }) (GateDecision, error) {
+func scanGateDecision(scanner sqlitedb.Scanner) (GateDecision, error) {
 	var entry GateDecision
 	var createdAt string
 	if err := scanner.Scan(&entry.ID, &entry.ConversationID, &entry.Decision, &entry.Rule,

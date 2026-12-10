@@ -4,6 +4,9 @@ import (
 	"context"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // collectGeminiResponsesEvents 逐行喂入 Gemini SSE，返回累积产出的 Responses 事件。
@@ -16,15 +19,11 @@ func collectGeminiResponsesEvents(t *testing.T, lines []string) []string {
 			context.Background(), "gemini-2.5-pro",
 			[]byte(`{"model":"gemini-2.5-pro"}`), []byte(line), &state,
 		)
-		if err != nil {
-			t.Fatalf("第 %d 行转换失败: %v", i, err)
-		}
+		require.NoError(t, err, "第 %d 行转换失败: %v", i, err)
 		all = append(all, events...)
 	}
 	final, err := FinishUpstreamStreamToResponses(ResponsesUpstreamGemini, []byte(`{"model":"gemini-2.5-pro"}`), &state)
-	if err != nil {
-		t.Fatalf("流尾定稿失败: %v", err)
-	}
+	require.NoError(t, err, "流尾定稿失败: %v", err)
 	all = append(all, final...)
 	return all
 }
@@ -62,9 +61,7 @@ func TestConvertGeminiStreamToResponses_CumulativeUsageDoesNotCompleteEarly(t *t
 			lastDeltaAt = i
 		}
 	}
-	if completedAt < lastDeltaAt {
-		t.Fatalf("response.completed(%d) 早于最后一个文本增量(%d)，内容被甩到定稿之后", completedAt, lastDeltaAt)
-	}
+	require.False(t, completedAt < lastDeltaAt, "response.completed(%d) 早于最后一个文本增量(%d)，内容被甩到定稿之后", completedAt, lastDeltaAt)
 
 	// usage 取末次累积值，不是首个 chunk 的 3。
 	if !strings.Contains(events[completedAt], `"output_tokens":9`) {
@@ -86,9 +83,7 @@ func TestConvertGeminiStreamToResponses_CachedPromptSubtractedFromInput(t *testi
 			completed = ev
 		}
 	}
-	if completed == "" {
-		t.Fatal("未产出 response.completed")
-	}
+	require.False(t, completed == "", "未产出 response.completed")
 
 	for _, want := range []string{
 		`"input_tokens":100`,
@@ -100,9 +95,7 @@ func TestConvertGeminiStreamToResponses_CachedPromptSubtractedFromInput(t *testi
 		`"reasoning_tokens":7`,
 		`"total_tokens":127`,
 	} {
-		if !strings.Contains(completed, want) {
-			t.Errorf("response.completed 缺少 %s，实际: %s", want, completed)
-		}
+		assert.False(t, !strings.Contains(completed, want), "response.completed 缺少 %s，实际: %s", want, completed)
 	}
 }
 
@@ -124,9 +117,7 @@ func TestConvertClaudeStreamToResponses_ThinkingTokensExposedAsReasoning(t *test
 	var events []string
 	for i, line := range lines {
 		out, err := ConvertClaudeStreamToResponses(context.Background(), "claude-sonnet-4", []byte(`{"model":"claude-sonnet-4","input":"问题"}`), []byte(line), &state)
-		if err != nil {
-			t.Fatalf("第 %d 行转换失败: %v", i, err)
-		}
+		require.NoError(t, err, "第 %d 行转换失败: %v", i, err)
 		events = append(events, out...)
 	}
 
@@ -136,13 +127,9 @@ func TestConvertClaudeStreamToResponses_ThinkingTokensExposedAsReasoning(t *test
 			completed = ev
 		}
 	}
-	if completed == "" {
-		t.Fatal("未产出 response.completed")
-	}
+	require.False(t, completed == "", "未产出 response.completed")
 	for _, want := range []string{`"output_tokens":50`, `"reasoning_tokens":40`} {
-		if !strings.Contains(completed, want) {
-			t.Errorf("response.completed 缺少 %s，实际: %s", want, completed)
-		}
+		assert.False(t, !strings.Contains(completed, want), "response.completed 缺少 %s，实际: %s", want, completed)
 	}
 }
 
@@ -157,9 +144,7 @@ func TestConvertGeminiStreamToResponses_TrailingUsageChunkKeepsSingleCompleted(t
 		t.Fatalf("response.completed 应恰好出现 1 次（completed 幂等），实际 %d 次", got)
 	}
 	completed := events[len(events)-1]
-	if !strings.Contains(completed, `"input_tokens":42`) || !strings.Contains(completed, `"output_tokens":8`) {
-		t.Fatalf("完成事件必须携带尾包 usage: %s", completed)
-	}
+	require.False(t, !strings.Contains(completed, `"input_tokens":42`) || !strings.Contains(completed, `"output_tokens":8`), "完成事件必须携带尾包 usage: %s", completed)
 }
 
 func TestResponsesConverterFinalizationRequiresSignalAndIsIdempotent(t *testing.T) {
@@ -172,29 +157,17 @@ func TestResponsesConverterFinalizationRequiresSignalAndIsIdempotent(t *testing.
 				terminal = `data: {"choices":[{"finish_reason":"stop"}]}`
 			}
 			_, err := ConvertUpstreamStreamLineToResponses(context.Background(), upstream, "m", nil, []byte(prefix), &state)
-			if err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, err)
 			before, err := FinishUpstreamStreamToResponses(upstream, nil, &state)
-			if err != nil || len(before) != 0 {
-				t.Fatalf("没有定稿信号不能补完成事件: %v, %v", before, err)
-			}
+			require.False(t, err != nil || len(before) != 0, "没有定稿信号不能补完成事件: %v, %v", before, err)
 			_, err = ConvertUpstreamStreamLineToResponses(context.Background(), upstream, "m", nil, []byte(terminal), &state)
-			if err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, err)
 			final, err := FinishUpstreamStreamToResponses(upstream, nil, &state)
-			if err != nil || countResponsesEvents(final, "response.completed") != 1 {
-				t.Fatalf("应恰好定稿一次: %v, %v", final, err)
-			}
+			require.False(t, err != nil || countResponsesEvents(final, "response.completed") != 1, "应恰好定稿一次: %v, %v", final, err)
 			again, err := FinishUpstreamStreamToResponses(upstream, nil, &state)
-			if err != nil || len(again) != 0 {
-				t.Fatalf("重复收尾不能补第二个完成事件: %v, %v", again, err)
-			}
+			require.False(t, err != nil || len(again) != 0, "重复收尾不能补第二个完成事件: %v, %v", again, err)
 			extra, err := ConvertUpstreamStreamLineToResponses(context.Background(), upstream, "m", nil, []byte(prefix), &state)
-			if err != nil || len(extra) != 0 {
-				t.Fatalf("定稿后不能重开内容: %v, %v", extra, err)
-			}
+			require.False(t, err != nil || len(extra) != 0, "定稿后不能重开内容: %v, %v", extra, err)
 		})
 	}
 }

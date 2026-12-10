@@ -2,6 +2,7 @@ package promptlibrary
 
 import (
 	"errors"
+	"insistanan/api-proxy/internal/api/common"
 	"log"
 	"net/http"
 	"strconv"
@@ -10,33 +11,46 @@ import (
 	domain "insistanan/api-proxy/internal/management/promptlibrary"
 )
 
-type API struct{ store *domain.Store }
+type promptEdit struct {
+	domain.Input
+	UpdatedAt int64 `json:"updatedAt"`
+}
+
+type promptImport struct {
+	Prompts []domain.Input `json:"prompts"`
+}
 
 func Register(group *gin.RouterGroup, store *domain.Store) {
-	a := &API{store: store}
-	routes := group.Group("/prompt-library")
-	routes.Use(func(c *gin.Context) {
-		c.Header("Cache-Control", "no-store")
-		if a.store == nil {
+	routes := group.Group("/prompt-library", common.NoStore, func(c *gin.Context) {
+		if store == nil {
 			c.AbortWithStatusJSON(503, gin.H{"error": "提示词库不可用"})
 			return
 		}
 		c.Next()
 	})
-	routes.GET("", a.list)
-	routes.POST("", a.create)
-	routes.PUT("/:id", a.update)
-	routes.DELETE("/:id", a.delete)
-	routes.POST("/import", a.importEntries)
+	routes.GET("", common.JSONQuery(store.List, respondError))
+	routes.POST("", common.JSONBody(201, bind, func(c *gin.Context, req domain.Input) (domain.Entry, error) {
+		return store.Create(c.Request.Context(), req)
+	}, respondError))
+	routes.PUT("/:id", common.JSONBody(200, bind, func(c *gin.Context, req promptEdit) (domain.Entry, error) {
+		return store.Update(c.Request.Context(), c.Param("id"), req.UpdatedAt, req.Input)
+	}, respondError))
+	routes.DELETE("/:id", func(c *gin.Context) {
+		revision, err := strconv.ParseInt(c.Query("updatedAt"), 10, 64)
+		if err != nil || revision <= 0 {
+			c.JSON(400, gin.H{"error": "删除提示词须提供有效的 updatedAt 查询参数"})
+			return
+		}
+		common.WriteJSON(c, 204, nil, store.Delete(c.Request.Context(), c.Param("id"), revision), respondError)
+	})
+	routes.POST("/import", common.JSONBody(200, bind, func(c *gin.Context, req promptImport) (domain.ImportResult, error) {
+		return store.Import(c.Request.Context(), req.Prompts)
+	}, respondError))
 }
 
 func bind(c *gin.Context, target any) bool {
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 16*1024*1024)
-	if err := c.ShouldBindJSON(target); err != nil {
-		c.JSON(400, gin.H{"error": "提示词请求格式无效或超过 16 MiB"})
-		return false
-	}
-	return true
+	return common.BindJSON(c, target, "提示词请求格式无效或超过 16 MiB")
 }
 
 func respondError(c *gin.Context, err error) {
@@ -54,70 +68,4 @@ func respondError(c *gin.Context, err error) {
 		return
 	}
 	c.JSON(status, gin.H{"error": err.Error()})
-}
-
-func (a *API) list(c *gin.Context) {
-	entries, err := a.store.List(c.Request.Context())
-	if err != nil {
-		respondError(c, err)
-		return
-	}
-	c.JSON(200, entries)
-}
-
-func (a *API) create(c *gin.Context) {
-	var req domain.Input
-	if !bind(c, &req) {
-		return
-	}
-	entry, err := a.store.Create(c.Request.Context(), req)
-	if err != nil {
-		respondError(c, err)
-		return
-	}
-	c.JSON(201, entry)
-}
-
-func (a *API) update(c *gin.Context) {
-	var req struct {
-		domain.Input
-		UpdatedAt int64 `json:"updatedAt"`
-	}
-	if !bind(c, &req) {
-		return
-	}
-	entry, err := a.store.Update(c.Request.Context(), c.Param("id"), req.UpdatedAt, req.Input)
-	if err != nil {
-		respondError(c, err)
-		return
-	}
-	c.JSON(200, entry)
-}
-
-func (a *API) delete(c *gin.Context) {
-	revision, err := strconv.ParseInt(c.Query("updatedAt"), 10, 64)
-	if err != nil || revision <= 0 {
-		c.JSON(400, gin.H{"error": "删除提示词须提供有效的 updatedAt 查询参数"})
-		return
-	}
-	if err := a.store.Delete(c.Request.Context(), c.Param("id"), revision); err != nil {
-		respondError(c, err)
-		return
-	}
-	c.Status(204)
-}
-
-func (a *API) importEntries(c *gin.Context) {
-	var req struct {
-		Prompts []domain.Input `json:"prompts"`
-	}
-	if !bind(c, &req) {
-		return
-	}
-	result, err := a.store.Import(c.Request.Context(), req.Prompts)
-	if err != nil {
-		respondError(c, err)
-		return
-	}
-	c.JSON(200, result)
 }

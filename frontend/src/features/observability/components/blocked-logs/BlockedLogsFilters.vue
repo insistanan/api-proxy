@@ -1,13 +1,11 @@
 <template>
   <section class="filters panel-surface" aria-label="拦截记录筛选">
-    <UiSelect v-model="apiType" :items="apiTypeItems" label="API 类型" density="compact" hide-details />
-    <UiSelect v-model="blockType" :items="blockTypeItems" label="拦截类型" density="compact" hide-details />
+    <UiSelect v-model="apiType" :items="apiTypeItems" label="API 类型" />
+    <UiSelect v-model="blockType" :items="blockTypeItems" label="拦截类型" />
     <UiSelect
       v-model="category"
       :items="categoryItems"
       label="类别"
-      density="compact"
-      hide-details
       :disabled="Boolean(blockType)"
     />
     <UiInput v-model="fromTime" type="datetime-local" label="开始时间" density="compact" hide-details />
@@ -16,9 +14,6 @@
       <UiSwitch
         v-model="activeOnly"
         label="仅活跃会话"
-        density="compact"
-        hide-details
-        color="primary"
         class="filter-switch"
       />
       <UiButton

@@ -3,6 +3,7 @@ package tokenusage
 import (
 	"testing"
 
+	"github.com/stretchr/testify/require"
 	"insistanan/api-proxy/internal/protocol/types"
 )
 
@@ -87,12 +88,8 @@ func TestAttemptNumbers(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			got, err := AttemptNumbers(tt.usage)
-			if (err != nil) != tt.wantErr {
-				t.Fatalf("AttemptNumbers err = %v, wantErr %v", err, tt.wantErr)
-			}
-			if got != tt.want {
-				t.Fatalf("AttemptNumbers = %+v, want %+v", got, tt.want)
-			}
+			require.False(t, (err != nil) != tt.wantErr, "AttemptNumbers err = %v, wantErr %v", err, tt.wantErr)
+			require.False(t, got != tt.want, "AttemptNumbers = %+v, want %+v", got, tt.want)
 		})
 	}
 }

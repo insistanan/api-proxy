@@ -94,93 +94,52 @@ func (r *Registry) ObserveRequestWithError(ctx context.Context, obs Observation)
 }
 
 func (r *Registry) MarkAttempt(recordID string, kind string, channelIndex int, channelName string, requestedModel string, resolvedModel string, stream bool) {
-	if strings.TrimSpace(recordID) == "" {
-		return
-	}
-	now := time.Now()
-
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	r.mu.Lock()
-	defer r.mu.Unlock()
-
-	rec := r.records[recordID]
-	if rec == nil || r.stopped {
-		return
-	}
-	rec.APIKind = firstNonEmpty(kind, rec.APIKind)
-	rec.LastModel = firstNonEmpty(requestedModel, rec.LastModel)
-	rec.LastResolvedModel = firstNonEmpty(resolvedModel, rec.LastResolvedModel)
-	rec.Stream = stream
-	rec.IsSending = rec.ActiveRequests > 0
-	rec.LastSeenAt = now
-	rec.LastResolved = &ChannelRef{
-		Kind:         kind,
-		ChannelIndex: channelIndex,
-		ChannelName:  channelName,
-		UpdatedAt:    now,
-	}
-	//nolint:errcheck // persistLocked 内部已记录日志并标记 dirty 由后台重试
-	_ = r.persistLocked(ctx, rec)
+	r.mark(recordID, kind, false, func(rec *Record, now time.Time) bool {
+		rec.LastModel = firstNonEmpty(requestedModel, rec.LastModel)
+		rec.LastResolvedModel = firstNonEmpty(resolvedModel, rec.LastResolvedModel)
+		rec.Stream = stream
+		rec.IsSending = rec.ActiveRequests > 0
+		rec.LastResolved = &ChannelRef{Kind: kind, ChannelIndex: channelIndex, ChannelName: channelName, UpdatedAt: now}
+		return true
+	})
 }
 
 func (r *Registry) MarkSuccess(recordID string, target DeliveryTarget) {
-	if strings.TrimSpace(recordID) == "" {
-		return
-	}
-	now := time.Now()
-
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	r.mu.Lock()
-	defer r.mu.Unlock()
-
-	rec := r.records[recordID]
-	// 并行交付可以逆序完成日志与许可收尾；旧结果不能覆盖较新的交付来源。
-	if rec == nil || r.stopped || target.DeliveredAt.Before(rec.LastDelivered.DeliveredAt) {
-		return
-	}
-	rec.APIKind = firstNonEmpty(target.Kind, rec.APIKind)
-	rec.LastSeenAt = now
-	rec.LastCompletedAt = now
-	rec.LastError = ""
-	rec.LastDelivered = target
-	rec.LastResolvedModel = target.Model
-	rec.LastResolved = &ChannelRef{
-		Kind:         target.Kind,
-		ChannelIndex: target.ChannelIndex,
-		ChannelName:  target.ChannelName,
-		UpdatedAt:    now,
-	}
-	//nolint:errcheck // persistLocked 内部已记录日志并标记 dirty 由后台重试
-	_ = r.persistLocked(ctx, rec)
+	r.mark(recordID, target.Kind, false, func(rec *Record, now time.Time) bool {
+		// 并行交付可能逆序完成收尾，旧结果不能覆盖较新的交付来源。
+		if target.DeliveredAt.Before(rec.LastDelivered.DeliveredAt) {
+			return false
+		}
+		rec.LastCompletedAt = now
+		rec.LastError = ""
+		rec.LastDelivered = target
+		rec.LastResolvedModel = target.Model
+		rec.LastResolved = &ChannelRef{Kind: target.Kind, ChannelIndex: target.ChannelIndex, ChannelName: target.ChannelName, UpdatedAt: now}
+		return true
+	})
 }
 
 func (r *Registry) MarkFailure(recordID string, kind string, errorMessage string) {
-	if strings.TrimSpace(recordID) == "" {
-		return
-	}
-	now := time.Now()
-
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	r.mu.Lock()
-	defer r.mu.Unlock()
-
-	rec := r.records[recordID]
-	if rec == nil || r.stopped {
-		return
-	}
-	rec.APIKind = firstNonEmpty(kind, rec.APIKind)
-	rec.LastSeenAt = now
-	rec.LastCompletedAt = now
-	rec.ErrorCount++
-	rec.LastError = truncate(errorMessage, 500)
-	//nolint:errcheck // persistLocked 内部已记录日志并标记 dirty 由后台重试
-	_ = r.persistLocked(ctx, rec)
+	r.mark(recordID, kind, false, func(rec *Record, now time.Time) bool {
+		rec.LastCompletedAt = now
+		rec.ErrorCount++
+		rec.LastError = truncate(errorMessage, 500)
+		return true
+	})
 }
 
 func (r *Registry) MarkComplete(recordID string, kind string) {
+	r.mark(recordID, kind, true, func(rec *Record, now time.Time) bool {
+		if rec.ActiveRequests > 0 {
+			rec.ActiveRequests--
+		}
+		rec.IsSending = rec.ActiveRequests > 0
+		rec.LastCompletedAt = now
+		return true
+	})
+}
+
+func (r *Registry) mark(recordID, kind string, trim bool, update func(*Record, time.Time) bool) {
 	if strings.TrimSpace(recordID) == "" {
 		return
 	}
@@ -190,19 +149,16 @@ func (r *Registry) MarkComplete(recordID string, kind string) {
 	defer cancel()
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	defer r.trimCacheLocked()
+	if trim {
+		defer r.trimCacheLocked()
+	}
 
 	rec := r.records[recordID]
-	if rec == nil || r.stopped {
+	if rec == nil || r.stopped || !update(rec, now) {
 		return
 	}
 	rec.APIKind = firstNonEmpty(kind, rec.APIKind)
-	if rec.ActiveRequests > 0 {
-		rec.ActiveRequests--
-	}
-	rec.IsSending = rec.ActiveRequests > 0
 	rec.LastSeenAt = now
-	rec.LastCompletedAt = now
 	//nolint:errcheck // persistLocked 内部已记录日志并标记 dirty 由后台重试
 	_ = r.persistLocked(ctx, rec)
 }

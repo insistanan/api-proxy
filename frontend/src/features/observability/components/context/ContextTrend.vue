@@ -7,7 +7,7 @@
         <slot name="heading-actions"></slot>
       </div>
     </div>
-    <UiAlert v-if="error" type="error" variant="tonal" density="compact">{{ error }} <UiButton size="small" variant="text" @click="load">重试</UiButton></UiAlert>
+    <UiAlert v-if="error" type="error">{{ error }} <UiButton size="small" variant="text" @click="load">重试</UiButton></UiAlert>
     <p v-else-if="!overview">{{ loading ? '正在读取会话摘要…' : '暂无趋势数据' }}</p>
     <p v-else-if="overview.calls === 0">暂无会话日志，记录可能尚未生成或已清理。</p>
     <template v-if="overview && overview.calls > 0">
@@ -35,7 +35,7 @@
             <div class="trend-chart-heading"><strong>上下文变化</strong><span>{{ overview.bucketSize > 1 ? `按轮次 · 每组最多 ${overview.bucketSize} 轮 · 组内峰值` : '按轮次 · 每轮一次网关调用' }}</span></div>
             <apexchart type="bar" :height="fullscreen ? 320 : 190" :options="chartOptions" :series="series" @data-point-selection="selectPoint" />
             <div class="trend-selection">
-              <UiSelect v-model="selectedPointIndex" :items="pointItems" label="选择趋势点" density="compact" hide-details clearable />
+              <UiSelect v-model="selectedPointIndex" :items="pointItems" label="选择趋势点" clearable />
               <UiButton size="small" variant="tonal" color="primary" :disabled="!selectedPoint?.requestId" @click="selectedPoint?.requestId && emit('locate', selectedPoint.requestId)">定位调用</UiButton>
             </div>
             <p v-if="selectedDelta != null" class="trend-delta" :class="selectedDelta > 0 ? 'delta-up' : selectedDelta < 0 ? 'delta-down' : ''">
@@ -47,7 +47,7 @@
           <summary>查看上下文估算数据</summary>
           <p class="trend-description">{{ overview.bucketSize > 1 ? `每组最多 ${overview.bucketSize} 次调用，显示组内上下文估算峰值` : '按调用顺序展示已保存输入的上下文估算' }}。尾部摘要、缺失数据与服务端历史引用不参与比较。</p>
           <div class="trend-data__scroll" :class="{ 'trend-data__scroll--fullscreen': fullscreen }">
-            <UiTable density="compact">
+            <UiTable>
               <thead><tr><th>轮次</th><th>开始时间</th><th>调用 / 有快照</th><th>峰值估算</th><th>请求</th></tr></thead>
               <tbody><tr v-for="({ point, rounds }, index) in trendPoints" :key="index"><td>{{ rounds }}</td><td>{{ formatDateTime(point.firstAt) }}</td><td>{{ point.calls }} / {{ point.knownCalls }}</td><td>{{ point.peak ? estimatedLabel(point.peak.estimatedTokens) : '--' }}</td><td><UiButton size="x-small" variant="text" color="primary" :disabled="!point.requestId" @click="point.requestId && emit('locate', point.requestId)">{{ point.requestId?.slice(0, 8) || '--' }}</UiButton></td></tr></tbody>
             </UiTable>

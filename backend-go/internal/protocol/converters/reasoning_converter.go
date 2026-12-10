@@ -13,11 +13,6 @@ type ReasoningConfig struct {
 	BudgetTokens int    // >= 1024，或 0 表示未指定/自适应
 }
 
-// IsEnabled 判断是否启用了思考
-func (rc ReasoningConfig) IsEnabled() bool {
-	return rc.Effort != "" && rc.Effort != "none"
-}
-
 // ExtractReasoningFromClaude 区分缺省、关闭、自适应和非法设置，不修补错误输入。
 func ExtractReasoningFromClaude(req *types.ClaudeRequest) (ReasoningConfig, error) {
 	if req == nil {
@@ -137,27 +132,6 @@ func ApplyReasoningToResponses(config ReasoningConfig, responsesPayload map[stri
 	responsesPayload["reasoning"] = map[string]interface{}{
 		"effort": config.Effort,
 	}
-}
-
-// ApplyReasoningToGemini 将统一思考配置应用到 Gemini generationConfig 字典
-func ApplyReasoningToGemini(config ReasoningConfig, generationConfig map[string]interface{}) {
-	if generationConfig == nil || config.Effort == "" {
-		return
-	}
-	thinkingConfig := map[string]interface{}{}
-	switch config.Effort {
-	case "none":
-		thinkingConfig["thinkingBudget"] = 0
-	case "auto":
-		thinkingConfig["thinkingBudget"] = -1
-	default:
-		if config.BudgetTokens > 0 {
-			thinkingConfig["thinkingBudget"] = config.BudgetTokens
-		} else {
-			thinkingConfig["thinkingLevel"] = config.Effort
-		}
-	}
-	generationConfig["thinkingConfig"] = thinkingConfig
 }
 
 func numericBudgetTokens(v interface{}) (int, bool) {

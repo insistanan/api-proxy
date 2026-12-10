@@ -1,6 +1,7 @@
 package logs
 
 import (
+	"insistanan/api-proxy/internal/api/common"
 	"net/http"
 	"slices"
 	"strconv"
@@ -176,8 +177,7 @@ func PurgeLogs(store *logger.Store) gin.HandlerFunc {
 			return
 		}
 		var req purgeLogRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"})
+		if !common.BindJSON(c, &req, "invalid request body") {
 			return
 		}
 		options := logger.PurgeOptions{}

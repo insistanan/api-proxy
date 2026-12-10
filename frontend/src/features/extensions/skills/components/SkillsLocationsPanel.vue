@@ -31,18 +31,15 @@
             </UiBadge>
           </button>
           <p v-if="location.error" class="text-xs text-destructive">{{ location.error }}</p>
-          <UiTooltip text="复制目录路径" location="top" theme="dark"
-            ><template #activator="{ props }"
-              ><UiButton
-                v-bind="props"
-                class="location-path-button"
-                icon="mdi-folder-marker-outline"
-                variant="text"
-                size="x-small"
-                :disabled="!location.path"
-                :aria-label="`复制 ${sourceName(location.agent)} 目录路径`"
-                @click="copySkillPath(location.path)" /></template
-          ></UiTooltip>
+          <TooltipButton
+            text="复制目录路径"
+            class="location-path-button"
+            icon="mdi-folder-marker-outline"
+            size="x-small"
+            :disabled="!location.path"
+            :aria-label="`复制 ${sourceName(location.agent)} 目录路径`"
+            @click="copySkillPath(location.path)"
+          />
         </div>
       </div>
     </div>
@@ -55,7 +52,7 @@ import DisclosureSection from '@/shared/components/layout/DisclosureSection.vue'
 import UiBadge from '@/shared/ui/feedback/Badge.vue'
 import UiButton from '@/shared/ui/button/Button.vue'
 import UiIcon from '@/shared/ui/icon/Icon.vue'
-import UiTooltip from '@/shared/ui/overlay/Tooltip.vue'
+import TooltipButton from '@/shared/ui/button/TooltipButton.vue'
 import { sourceName } from '@/features/extensions/skills/composables/skillsCatalog'
 import { useSkillsPage } from '@/features/extensions/skills/composables/skillsPage'
 

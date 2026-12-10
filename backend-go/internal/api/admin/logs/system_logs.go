@@ -113,11 +113,7 @@ func GetLogCalls(store *logger.Store) gin.HandlerFunc {
 			return
 		}
 		page, err := store.ListLogCalls(c.Request.Context(), opts)
-		if err != nil {
-			writeLogPageError(c, err)
-			return
-		}
-		c.JSON(http.StatusOK, page)
+		writeLogPage(c, page, err)
 	}
 }
 
@@ -129,11 +125,7 @@ func GetLogCallAttempts(store *logger.Store) gin.HandlerFunc {
 			return
 		}
 		page, err := store.GetLogCallAttempts(c.Request.Context(), requestID)
-		if err != nil {
-			writeLogPageError(c, err)
-			return
-		}
-		c.JSON(http.StatusOK, page)
+		writeLogPage(c, page, err)
 	}
 }
 
@@ -162,11 +154,7 @@ func GetLogContextOverview(store *logger.Store) gin.HandlerFunc {
 			return
 		}
 		overview, err := store.GetContextOverview(c.Request.Context(), key)
-		if err != nil {
-			writeLogPageError(c, err)
-			return
-		}
-		c.JSON(http.StatusOK, overview)
+		writeLogPage(c, overview, err)
 	}
 }
 
@@ -181,22 +169,14 @@ func GetRuntimeLogs(store *logger.Store) gin.HandlerFunc {
 			return
 		}
 		page, err := store.ListRuntimeLogs(c.Request.Context(), logger.RuntimeLogOptions{Search: search, Before: c.Query("before"), Limit: limit})
-		if err != nil {
-			writeLogPageError(c, err)
-			return
-		}
-		c.JSON(http.StatusOK, page)
+		writeLogPage(c, page, err)
 	}
 }
 
 func GetLogStorageStatus(store *logger.Store) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		status, err := store.GetStorageStatus(c.Request.Context())
-		if err != nil {
-			writeLogPageError(c, err)
-			return
-		}
-		c.JSON(http.StatusOK, status)
+		writeLogPage(c, status, err)
 	}
 }
 
@@ -246,4 +226,12 @@ func GetSystemLog(store *logger.Store) gin.HandlerFunc {
 		}
 		c.JSON(http.StatusOK, detail)
 	}
+}
+
+func writeLogPage(c *gin.Context, result any, err error) {
+	if err != nil {
+		writeLogPageError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, result)
 }

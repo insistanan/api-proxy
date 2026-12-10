@@ -46,20 +46,11 @@ func (s *Store) member(ctx context.Context, key string) (Member, error) {
 	return m, err
 }
 func (s *Store) Members(ctx context.Context) ([]Member, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+memberColumns+` FROM members m WHERE m.persona<>'' ORDER BY m.joined_at,m.member_key`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	members := []Member{}
-	for rows.Next() {
-		m, err := scanMember(rows)
-		if err != nil {
-			return nil, err
-		}
-		members = append(members, m)
-	}
-	return members, rows.Err()
+	return sqlitedb.QueryList(ctx, s.db, func(row sqlitedb.Scanner, m *Member) error {
+		var err error
+		*m, err = scanMember(row)
+		return err
+	}, `SELECT `+memberColumns+` FROM members m WHERE m.persona<>'' ORDER BY m.joined_at,m.member_key`)
 }
 
 type MemberEdit struct {
@@ -151,31 +142,25 @@ func (s *Service) syncMembers(ctx context.Context) error {
 	}
 	all := []representative{}
 	seen := map[string]bool{}
-	for rows.Next() {
+	if err := sqlitedb.VisitRows(rows, func(row sqlitedb.Scanner) error {
 		var r representative
-		if err := rows.Scan(&r.key, &r.model, &r.count); err != nil {
-			rows.Close()
+		if err := row.Scan(&r.key, &r.model, &r.count); err != nil {
 			return err
 		}
 		family, err := IdentifyModelFamily(r.model)
 		if err != nil {
-			rows.Close()
 			return err
 		}
 		if family.Key != r.key {
-			continue
+			return nil
 		}
 		if !seen[r.key] {
 			seen[r.key] = true
 			r.family = family
 			all = append(all, r)
 		}
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return err
-	}
-	if err := rows.Close(); err != nil {
+		return nil
+	}); err != nil {
 		return err
 	}
 	for _, r := range all {
@@ -217,32 +202,29 @@ func (s *Service) generateAvatar(ctx context.Context, job Job) error {
 		return err
 	}
 	writeCtx := context.WithoutCancel(ctx)
-	tx, err := s.store.db.BeginTx(writeCtx, nil)
-	if err != nil {
-		return err
-	}
-	defer sqlitedb.Rollback(tx, "Insights")
-	var oldMedia string
-	if err := tx.QueryRowContext(writeCtx, `SELECT avatar_media_id FROM members WHERE member_key=?`, member.Key).Scan(&oldMedia); err != nil {
-		if err == sql.ErrNoRows {
-			return ErrNotFound
-		}
-		return err
-	}
-	id, err := newID("media-")
-	if err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(writeCtx, `INSERT INTO media(media_id,mime,bytes,data,created_at) VALUES(?,?,?,?,?)`, id, image.MIME, len(image.Data), image.Data, time.Now().UnixMilli()); err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(writeCtx, `UPDATE members SET avatar_media_id=? WHERE member_key=?`, id, member.Key); err != nil {
-		return err
-	}
-	if oldMedia != "" {
-		if _, err := tx.ExecContext(writeCtx, `DELETE FROM media WHERE media_id=?`, oldMedia); err != nil {
+	return sqlitedb.WithWriteTx(writeCtx, s.store.db, "Insights", func(tx *sql.Tx) error {
+		var oldMedia string
+		if err := tx.QueryRowContext(writeCtx, `SELECT avatar_media_id FROM members WHERE member_key=?`, member.Key).Scan(&oldMedia); err != nil {
+			if err == sql.ErrNoRows {
+				return ErrNotFound
+			}
 			return err
 		}
-	}
-	return tx.Commit()
+		id, err := newID("media-")
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(writeCtx, `INSERT INTO media(media_id,mime,bytes,data,created_at) VALUES(?,?,?,?,?)`, id, image.MIME, len(image.Data), image.Data, time.Now().UnixMilli()); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(writeCtx, `UPDATE members SET avatar_media_id=? WHERE member_key=?`, id, member.Key); err != nil {
+			return err
+		}
+		if oldMedia != "" {
+			if _, err := tx.ExecContext(writeCtx, `DELETE FROM media WHERE media_id=?`, oldMedia); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }

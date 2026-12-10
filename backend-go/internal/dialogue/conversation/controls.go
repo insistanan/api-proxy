@@ -62,62 +62,24 @@ func (r *Registry) SetRouteOverride(ctx context.Context, recordID string, kind s
 		return nil, fmt.Errorf("固定渠道缺少稳定 ID，请重新选择渠道")
 	}
 	now := time.Now()
-
-	if err := r.mu.LockContext(ctx); err != nil {
-		return nil, err
-	}
-	defer r.mu.Unlock()
-	defer r.trimCacheLocked()
-
-	rec, err := r.loadRecordLocked(ctx, recordID)
-	if err != nil {
-		return nil, err
-	}
-	if rec == nil {
-		return nil, fmt.Errorf("conversation not found")
-	}
-
-	rec = cloneRecord(rec)
-	rec.RouteOverride = &RouteOverride{
-		ChannelID:    channelID,
-		Kind:         strings.TrimSpace(kind),
-		ChannelIndex: channelIndex,
-		ChannelName:  strings.TrimSpace(channelName),
-		UpdatedAt:    now,
-	}
-	rec.LastSeenAt = now
-
-	if err := r.persistLocked(ctx, rec); err != nil {
-		return nil, err
-	}
-	r.records[rec.ID] = rec
-	return cloneRecord(rec), nil
+	return r.editRecord(ctx, recordID, func(rec *Record) {
+		rec.RouteOverride = &RouteOverride{
+			ChannelID:    channelID,
+			Kind:         strings.TrimSpace(kind),
+			ChannelIndex: channelIndex,
+			ChannelName:  strings.TrimSpace(channelName),
+			UpdatedAt:    now,
+		}
+		rec.LastSeenAt = now
+	})
 }
 
 func (r *Registry) ClearRouteOverride(ctx context.Context, recordID string) (*Record, error) {
 	now := time.Now()
-
-	if err := r.mu.LockContext(ctx); err != nil {
-		return nil, err
-	}
-	defer r.mu.Unlock()
-	defer r.trimCacheLocked()
-
-	rec, err := r.loadRecordLocked(ctx, recordID)
-	if err != nil {
-		return nil, err
-	}
-	if rec == nil {
-		return nil, fmt.Errorf("conversation not found")
-	}
-	rec = cloneRecord(rec)
-	rec.RouteOverride = nil
-	rec.LastSeenAt = now
-	if err := r.persistLocked(ctx, rec); err != nil {
-		return nil, err
-	}
-	r.records[rec.ID] = rec
-	return cloneRecord(rec), nil
+	return r.editRecord(ctx, recordID, func(rec *Record) {
+		rec.RouteOverride = nil
+		rec.LastSeenAt = now
+	})
 }
 
 func (r *Registry) SetName(ctx context.Context, recordID string, name string) (*Record, error) {
@@ -125,6 +87,13 @@ func (r *Registry) SetName(ctx context.Context, recordID string, name string) (*
 	if name == "" {
 		return nil, fmt.Errorf("conversation name is required")
 	}
+	return r.editRecord(ctx, recordID, func(rec *Record) {
+		rec.Name = name
+		rec.LastSeenAt = time.Now()
+	})
+}
+
+func (r *Registry) editRecord(ctx context.Context, recordID string, edit func(*Record)) (*Record, error) {
 	if err := r.mu.LockContext(ctx); err != nil {
 		return nil, err
 	}
@@ -138,8 +107,7 @@ func (r *Registry) SetName(ctx context.Context, recordID string, name string) (*
 		return nil, fmt.Errorf("conversation not found")
 	}
 	rec = cloneRecord(rec)
-	rec.Name = name
-	rec.LastSeenAt = time.Now()
+	edit(rec)
 	if err := r.persistLocked(ctx, rec); err != nil {
 		return nil, err
 	}

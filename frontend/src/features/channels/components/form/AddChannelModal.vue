@@ -1,6 +1,6 @@
 <template>
   <UiDialog :model-value="show" max-width="900" custom-title :persistent="saving" @update:model-value="$emit('update:show', $event)">
-    <UiCard rounded="lg" class="dialog-card-shell">
+    <UiCard class="dialog-card-shell">
       <div class="ui-card-title px-4 pt-4 text-base font-semibold flex items-center gap-3 dialog-card-header">
         <div    class="inline-flex size-10 shrink-0 items-center justify-center rounded-control bg-primary/12 text-primary dialog-header-avatar">
           <UiIcon size="20">{{ isEditing ? 'mdi-pencil' : 'mdi-plus' }}</UiIcon>
@@ -49,12 +49,10 @@
               :model-value="channelType"
               label="目标协议"
               :items="protocolOptions"
-              variant="outlined"
-              density="comfortable"
               class="mb-4"
               @update:model-value="selectTargetProtocol"
             />
-            <UiAlert v-if="isCopying && channelType !== (copySourceType ?? channelType)" type="info" variant="tonal" class="mb-4">
+            <UiAlert v-if="isCopying && channelType !== (copySourceType ?? channelType)" type="info" class="mb-4">
               请确认供应商支持所选上游服务类型和模型。跨协议复制已重新初始化专属策略，并移除转发到原协议其他渠道的模型映射。
             </UiAlert>
           </template>

@@ -3,9 +3,7 @@ package messages
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
-	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/contract"
 	"insistanan/api-proxy/internal/protocol/tokenusage"
@@ -65,7 +63,7 @@ func Handler(
 			// 必须复用同一个实例；重新 GetProvider 会丢失这些字段，导致链
 			// 无法登记，后续请求只能重复发送完整历史。
 			common.RequestState(c).Provider = provider
-			req, _, err := common.ConvertToProviderRequest(c, provider, up, apiKey)
+			req, err := common.ConvertToProviderRequest(c, provider, up, apiKey)
 			return req, err
 		},
 		HandleSuccess: func(core *proxycore.ProxyContext, resp *http.Response, up *config.UpstreamConfig, apiKey string, body []byte, startTime time.Time) (*types.Usage, error) {
@@ -106,22 +104,9 @@ func handleNormalResponse(
 	envCfg = common.RequestLogEnv(c, envCfg)
 	defer resp.Body.Close()
 
-	bodyBytes, err := common.ReadDecodedUpstreamBody(resp, envCfg.Current().MaxRequestBodySize)
+	bodyBytes, err := common.ReadProxyJSON(c, resp, envCfg, startTime, "Messages")
 	if err != nil {
-		if errors.Is(err, codec.ErrDecompressedBodyTooLarge) {
-			log.Printf("[Messages-Response] 错误: 解压响应体超过大小限制: %v", err)
-			c.JSON(http.StatusBadGateway, gin.H{"error": "Decompressed response body too large"})
-			return nil, err
-		}
-		log.Printf("[Messages-Response] 错误: 解码上游响应体失败: %v", err)
-		c.JSON(http.StatusBadGateway, gin.H{"error": "Failed to decode upstream response"})
 		return nil, err
-	}
-
-	if envCfg.Current().EnableResponseLogs {
-		responseTime := time.Since(startTime).Milliseconds()
-		log.Printf("[Messages-Timing] 响应完成: %dms, 状态: %d", responseTime, resp.StatusCode)
-		proxycore.LogResponseDetails(resp, bodyBytes, envCfg, "Messages")
 	}
 
 	providerResp := &types.ProviderResponse{
@@ -238,9 +223,7 @@ func handleNormalResponse(
 		return nil, err
 	}
 
-	upstreamreq.ForwardResponseHeaders(resp.Header, c.Writer)
-	common.MarkRequestLogFirstToken(c)
-	writeErr := common.WriteJSONResponse(c, http.StatusOK, clientBody)
+	writeErr := common.WriteUpstreamJSON(c, resp, http.StatusOK, clientBody)
 	close(responded) // 响应已写出，解除断连监听 goroutine 的等待条件
 	if writeErr != nil {
 		return metricsUsage, writeErr

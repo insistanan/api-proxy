@@ -2,7 +2,6 @@
 package config
 
 import (
-	"fmt"
 	"log"
 	"slices"
 	"strings"
@@ -38,29 +37,6 @@ func applyAPIKeysUpdate(upstream *UpstreamConfig, index int, newAPIKeys []string
 	shouldResetMetrics := len(upstream.APIKeys) == 1 && len(newAPIKeys) == 1 && upstream.APIKeys[0] != newAPIKeys[0]
 	upstream.APIKeys = utils.DedupeStrings(newAPIKeys)
 	return shouldResetMetrics
-}
-
-// removeFromSlice 将渠道替换为删除占位，保留索引稳定性。
-// 渠道索引被会话路由、日志和 URL 健康缓存引用，物理删除会使这些状态错绑到后续渠道。
-func removeFromSlice(upstreams []UpstreamConfig, index int, label string) ([]UpstreamConfig, *UpstreamConfig, error) {
-	if index < 0 || index >= len(upstreams) {
-		return upstreams, nil, fmt.Errorf("%w: %s 上游索引 %d", ErrChannelNotFound, label, index)
-	}
-	if GetChannelStatus(&upstreams[index]) == ChannelStatusDeleted {
-		return upstreams, nil, fmt.Errorf("%w: %s 上游索引 %d（已删除）", ErrChannelNotFound, label, index)
-	}
-	removed := upstreams[index]
-	for ownerIndex := range upstreams {
-		if ownerIndex == index || !upstreams[ownerIndex].VisionLayerEnabled {
-			continue
-		}
-		if removed.ID != "" && strings.TrimSpace(upstreams[ownerIndex].VisionLayerChannelID) == removed.ID {
-			disableVisionLayer(&upstreams[ownerIndex])
-		}
-	}
-	upstreams[index] = UpstreamConfig{UpstreamIdentity: UpstreamIdentity{ID: removed.ID, Name: removed.Name}, UpstreamScheduling: UpstreamScheduling{Priority: removed.Priority, Status: ChannelStatusDeleted}}
-	moveChannelToStatusPoolTail(upstreams, index)
-	return upstreams, &removed, nil
 }
 
 // addAPIKeyOp 向指定渠道添加 API 密钥（渠道已在配置候选中校验）

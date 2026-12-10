@@ -6,7 +6,7 @@
         <UiButton icon="mdi-close" variant="text" size="small" aria-label="关闭 JSON 查看器" @click="close" />
       </header>
       <div class="drawer-toolbar">
-        <UiToggleGroup v-model="mode" mandatory divided density="compact" variant="outlined" aria-label="JSON 展示方式"><UiButton value="tree" size="small">结构树</UiButton><UiButton value="raw" size="small">格式化原文</UiButton></UiToggleGroup>
+        <UiToggleGroup v-model="mode" aria-label="JSON 展示方式"><UiButton value="tree" size="small">结构树</UiButton><UiButton value="raw" size="small">格式化原文</UiButton></UiToggleGroup>
         <UiButton size="small" variant="text" prepend-icon="mdi-content-copy" :disabled="!!prepared.error" @click="copyDocument">复制 JSON / 原文</UiButton>
         <UiButton v-if="focusNode" size="small" variant="text" @click="resetRoot">返回根节点</UiButton>
       </div>
@@ -18,7 +18,7 @@
       </div>
       <UiAlert v-if="parseResult.notice" type="warning" class="drawer-notice">{{ parseResult.notice }}</UiAlert>
       <template v-if="parseResult.valid && mode === 'tree'">
-        <div class="drawer-search"><UiInput v-model="searchInput" label="搜索键名或值" prepend-inner-icon="mdi-magnify" density="compact" variant="outlined" hide-details clearable /></div>
+        <div class="drawer-search"><UiInput v-model="searchInput" label="搜索键名或值" prepend-inner-icon="mdi-magnify" density="compact" hide-details clearable /></div>
         <div class="drawer-toolbar">
           <UiButton size="small" variant="text" prepend-icon="mdi-unfold-more-horizontal" @click="setExpansion(true)">全部展开</UiButton>
           <UiButton size="small" variant="text" prepend-icon="mdi-chevron-up" @click="setExpansion(false)">全部折叠</UiButton>

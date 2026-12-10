@@ -153,3 +153,57 @@ func responseToolDefinitionKey(tool map[string]interface{}) string {
 	}
 	return typ + ":" + strings.TrimSpace(spec.Name)
 }
+
+// 三种目标协议使用同一套函数名与参数 schema，只有外层请求格式不同。
+func mapResponsesTools[T any](tools []map[string]any, target string, build func(map[string]any) T) ([]T, error) {
+	if len(tools) == 0 {
+		return nil, nil
+	}
+	out := make([]T, 0, len(tools))
+	for index, tool := range tools {
+		spec := normalizeResponsesToolDefinition(tool)
+		switch spec.ToolType {
+		case "", "function", "custom":
+			if spec.Name == "" {
+				return nil, fmt.Errorf("%s tool 第 %d 项缺少 function.name", target, index)
+			}
+			out = append(out, build(spec.Function))
+		case "namespace":
+			namespace, _ := tool["name"].(string)
+			if strings.TrimSpace(namespace) == "" {
+				return nil, fmt.Errorf("%s namespace tool 第 %d 项缺少 name", target, index)
+			}
+			children, err := namespaceChildren(tool)
+			if err != nil {
+				return nil, fmt.Errorf("%s namespace tool 第 %d 项 children 非法: %w", target, index, err)
+			}
+			for _, child := range children {
+				spec := normalizeResponsesToolDefinition(child)
+				if spec.Name != "" && (spec.ToolType == "" || spec.ToolType == "function" || spec.ToolType == "custom") {
+					spec.Function["name"] = flattenNamespaceToolName(namespace, spec.Name)
+					out = append(out, build(spec.Function))
+				}
+			}
+		case "tool_search":
+			out = append(out, build(map[string]any{"name": openAIChatToolSearchName, "description": toolSearchDescription, "parameters": toolSearchSchema()}))
+		case "web_search", "web_search_preview":
+			return nil, contract.Unsupported("%s 转换不支持内置 web_search 的服务器执行与回程，请使用原生 Responses 渠道", target)
+		default:
+			return nil, contract.Unsupported("%s 不支持第 %d 个 Responses tool type %q", target, index, spec.ToolType)
+		}
+	}
+	return out, nil
+}
+
+const toolSearchDescription = "Search and load Codex tools, plugins, connectors, and MCP namespaces for the current task."
+
+func toolSearchSchema() map[string]any {
+	return map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"query": map[string]any{"type": "string", "description": "Search query for tools or connectors to load."},
+			"limit": map[string]any{"type": "integer", "description": "Maximum number of tool groups to return."},
+		},
+		"required": []string{"query"},
+	}
+}

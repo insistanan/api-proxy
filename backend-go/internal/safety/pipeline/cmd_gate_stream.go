@@ -55,15 +55,6 @@ func AttachedStreamVetoError(c requestContextGetter) error {
 	}
 }
 
-// TriggerAttachedStreamVeto 触发当前请求的事后否决（CmdGate 的 onVeto 回调使用）。
-func TriggerAttachedStreamVeto(c requestContextGetter) {
-	attached, err := attachedPipelineFromContext(c)
-	if err != nil || attached == nil {
-		return
-	}
-	attached.vetoGuard.Trigger()
-}
-
 // AttachedStreamVetoDone 返回当前请求的否决信号通道。
 // 供各协议流式转发循环的 select 分支监听；无绑定管道时返回 nil channel。
 func AttachedStreamVetoDone(c requestContextGetter) <-chan struct{} {
@@ -82,11 +73,6 @@ func NewStreamVetoError() *ContentSafetyError {
 		RuleName:  "stream_veto",
 		Snippet:   "mode=ai_gate source=assistant\nAI 判定放行的命令被用户否决",
 	}
-}
-
-// HandleAttachedStreamVeto 返回内容安全错误，由协议上层唯一一次写出错误和终止序列。
-func HandleAttachedStreamVeto(_ requestContextGetter) error {
-	return NewStreamVetoError()
 }
 
 // gateReviewDangerousCommand 是危险命令命中的统一审查入口。

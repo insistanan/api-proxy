@@ -1,166 +1,36 @@
 package clients
 
 import (
+	"context"
+
 	"github.com/gin-gonic/gin"
 	"insistanan/api-proxy/internal/clients"
 )
 
-type PiAgentAPI struct{ service *clients.PiAgentAPI }
-
-func NewPiAgentAPI(service *clients.PiAgentAPI) *PiAgentAPI { return &PiAgentAPI{service: service} }
-
-func (api *PiAgentAPI) Status() gin.HandlerFunc {
-	return func(c *gin.Context) {
-		result, err := api.service.Status()
-		if err != nil {
-			respondClientOperationError(c, err)
-			return
-		}
-		c.JSON(200, result)
-	}
+func RegisterPiAgentRoutes(api *gin.RouterGroup, service *clients.PiAgentAPI) {
+	group := api.Group("/settings/pi-agent")
+	group.GET("", readClientData(service.Status, respondClientOperationError))
+	group.GET("/providers", readClientData(service.ListProviders, respondClientOperationError))
+	group.POST("/providers", contextOperation("请求体无效", service.CreateProvider))
+	group.GET("/providers/:id", readOperation(func(c *gin.Context) (any, error) {
+		return service.GetProvider(c.Param("id"))
+	}))
+	group.PUT("/providers/:id", piAgentProviderOperation(service.UpdateProvider))
+	group.DELETE("/providers/:id", piAgentProviderOperation(service.DeleteProvider))
+	group.POST("/validate", bodyOperation(
+		gin.H{"valid": false, "errors": []string{"请求体无效"}},
+		func(_ *gin.Context, req clients.ValidatePiAgentProviderRequest) (any, error) {
+			return service.ValidateProvider(req)
+		},
+	))
+	group.POST("/providers/:id/discover-models", piAgentProviderOperation(service.DiscoverModels))
+	group.POST("/providers/:id/test", piAgentProviderOperation(service.TestProvider))
+	group.GET("/model-settings", readClientData(service.GetModelSettings, respondClientOperationError))
+	group.PATCH("/model-settings", contextOperation("请求体无效", service.UpdateModelSettings))
 }
 
-func (api *PiAgentAPI) ListProviders() gin.HandlerFunc {
-	return func(c *gin.Context) {
-		result, err := api.service.ListProviders()
-		if err != nil {
-			respondClientOperationError(c, err)
-			return
-		}
-		c.JSON(200, result)
-	}
-}
-
-func (api *PiAgentAPI) GetProvider() gin.HandlerFunc {
-	return func(c *gin.Context) {
-		result, err := api.service.GetProvider(c.Param("id"))
-		if err != nil {
-			respondClientOperationError(c, err)
-			return
-		}
-		c.JSON(200, result)
-	}
-}
-
-func (api *PiAgentAPI) CreateProvider() gin.HandlerFunc {
-	return func(c *gin.Context) {
-		var req clients.CreatePiAgentProviderRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(400, gin.H{"error": "请求体无效"})
-			return
-		}
-		result, err := api.service.CreateProvider(c.Request.Context(), req)
-		if err != nil {
-			respondClientOperationError(c, err)
-			return
-		}
-		c.JSON(200, result)
-	}
-}
-
-func (api *PiAgentAPI) UpdateProvider() gin.HandlerFunc {
-	return func(c *gin.Context) {
-		var req clients.UpdatePiAgentProviderRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(400, gin.H{"error": "请求体无效"})
-			return
-		}
-		result, err := api.service.UpdateProvider(c.Request.Context(), c.Param("id"), req)
-		if err != nil {
-			respondClientOperationError(c, err)
-			return
-		}
-		c.JSON(200, result)
-	}
-}
-
-func (api *PiAgentAPI) DeleteProvider() gin.HandlerFunc {
-	return func(c *gin.Context) {
-		var req clients.DeletePiAgentProviderRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(400, gin.H{"error": "请求体无效"})
-			return
-		}
-		result, err := api.service.DeleteProvider(c.Request.Context(), c.Param("id"), req)
-		if err != nil {
-			respondClientOperationError(c, err)
-			return
-		}
-		c.JSON(200, result)
-	}
-}
-
-func (api *PiAgentAPI) ValidateProvider() gin.HandlerFunc {
-	return func(c *gin.Context) {
-		var req clients.ValidatePiAgentProviderRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(400, gin.H{"valid": false, "errors": []string{"请求体无效"}})
-			return
-		}
-		result, err := api.service.ValidateProvider(req)
-		if err != nil {
-			respondClientOperationError(c, err)
-			return
-		}
-		c.JSON(200, result)
-	}
-}
-
-func (api *PiAgentAPI) DiscoverModels() gin.HandlerFunc {
-	return func(c *gin.Context) {
-		var req clients.PiAgentProbeRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(400, gin.H{"error": "请求体无效"})
-			return
-		}
-		result, err := api.service.DiscoverModels(c.Request.Context(), c.Param("id"), req)
-		if err != nil {
-			respondClientOperationError(c, err)
-			return
-		}
-		c.JSON(200, result)
-	}
-}
-
-func (api *PiAgentAPI) TestProvider() gin.HandlerFunc {
-	return func(c *gin.Context) {
-		var req clients.PiAgentProbeRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(400, gin.H{"error": "请求体无效"})
-			return
-		}
-		result, err := api.service.TestProvider(c.Request.Context(), c.Param("id"), req)
-		if err != nil {
-			respondClientOperationError(c, err)
-			return
-		}
-		c.JSON(200, result)
-	}
-}
-
-func (api *PiAgentAPI) GetModelSettings() gin.HandlerFunc {
-	return func(c *gin.Context) {
-		result, err := api.service.GetModelSettings()
-		if err != nil {
-			respondClientOperationError(c, err)
-			return
-		}
-		c.JSON(200, result)
-	}
-}
-
-func (api *PiAgentAPI) UpdateModelSettings() gin.HandlerFunc {
-	return func(c *gin.Context) {
-		var req clients.UpdatePiAgentModelSettingsRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(400, gin.H{"error": "请求体无效"})
-			return
-		}
-		result, err := api.service.UpdateModelSettings(c.Request.Context(), req)
-		if err != nil {
-			respondClientOperationError(c, err)
-			return
-		}
-		c.JSON(200, result)
-	}
+func piAgentProviderOperation[T any](run func(context.Context, string, T) (any, error)) gin.HandlerFunc {
+	return bodyOperation(gin.H{"error": "请求体无效"}, func(c *gin.Context, req T) (any, error) {
+		return run(c.Request.Context(), c.Param("id"), req)
+	})
 }

@@ -4,7 +4,7 @@
       <div class="grid grid-cols-12 gap-4 pt-3">
         <!-- 图片理解能力与图片理解层 -->
         <div class="min-w-0 col-span-12">
-          <UiCard variant="outlined" rounded="lg">
+          <UiCard>
             <div class="ui-card-title px-4 pt-4 text-base font-semibold flex items-center gap-2 p-4 pb-2">
               <UiIcon color="primary">mdi-image-search-outline</UiIcon>
               <span class="text-base font-bold">图片理解</span>
@@ -15,7 +15,7 @@
                   <div class="text-base font-medium">本渠道支持图片理解</div>
                   <div class="text-sm text-muted-foreground mt-1">图片直接发送给当前模型，也可供其他渠道调用。</div>
                 </div>
-                <UiSwitch v-model="form.visionCapable" aria-label="本渠道支持图片理解" inset color="primary" hide-details />
+                <UiSwitch v-model="form.visionCapable" aria-label="本渠道支持图片理解" />
               </div>
 
               <hr class="border-0 border-t border-border my-4" />
@@ -25,7 +25,7 @@
                   <div class="text-base font-medium">指定图片理解渠道</div>
                   <div class="text-sm text-muted-foreground mt-1">默认使用公共池；指定后优先使用该渠道，再按公共池和当前分组回退。</div>
                 </div>
-                <UiSwitch v-model="form.visionLayerEnabled" aria-label="指定图片理解渠道" inset color="secondary" hide-details />
+                <UiSwitch v-model="form.visionLayerEnabled" aria-label="指定图片理解渠道" />
               </div>
 
               <UiSelect
@@ -38,8 +38,6 @@
                 :disabled="visionChannelOptions.length === 0"
                 placeholder="选择一个支持图片理解的渠道"
                 prepend-inner-icon="mdi-image-search-outline"
-                variant="outlined"
-                density="comfortable"
                 :error-messages="visionLayerChannelError"
               />
 
@@ -50,7 +48,6 @@
                 label="图片理解模型（可选）"
                 placeholder="留空则原样透传用户请求的模型名"
                 prepend-inner-icon="mdi-image-search-outline"
-                variant="outlined"
                 density="comfortable"
               />
             </div>
@@ -59,7 +56,7 @@
 
         <!-- 对话与缓存兼容性 -->
         <div class="min-w-0 col-span-12">
-          <UiCard variant="outlined" rounded="lg">
+          <UiCard>
             <div class="ui-card-title px-4 pt-4 text-base font-semibold flex items-center gap-2 p-4 pb-2">
               <UiIcon color="primary">mdi-chat-outline</UiIcon>
               <span class="text-base font-bold">对话与缓存</span>
@@ -72,7 +69,7 @@
                     退出常规对话调度；同时开启图片理解时加入公用图片理解池。
                   </div>
                 </div>
-                <UiSwitch v-model="form.excludeFromConversation" aria-label="不参与对话调度" inset color="primary" hide-details />
+                <UiSwitch v-model="form.excludeFromConversation" aria-label="不参与对话调度" />
               </div>
 
               <template v-if="form.serviceType === 'openai' || form.serviceType === 'responses'">
@@ -82,7 +79,7 @@
                     <div class="text-base font-medium">不支持缓存键</div>
                     <div class="text-sm text-muted-foreground mt-1">移除 prompt_cache_key，用于拒绝此参数的上游。</div>
                   </div>
-                  <UiSwitch v-model="form.disablePromptCacheKey" aria-label="上游不支持缓存键" inset color="secondary" hide-details />
+                  <UiSwitch v-model="form.disablePromptCacheKey" aria-label="上游不支持缓存键" />
                 </div>
               </template>
               <template v-if="channelType === 'messages' && form.serviceType === 'openai'">
@@ -96,16 +93,12 @@
                   label="隐藏思考"
                   :hint="form.reasoningOutputMode === 'hide' ? '隐藏后客户端无法保存思考；缓存失效时，严格上游可能无法续接历史。' : undefined"
                   :persistent-hint="form.reasoningOutputMode === 'hide'"
-                  inset
-                  color="secondary"
                 />
                 <UiSwitch
                   v-model="form.parseEmbeddedReasoning"
                   label="解析正文中的思考标签"
                   hint="仅用于上游通过 <think> 或 <thinking> 标签返回思考的情况。"
                   persistent-hint
-                  inset
-                  color="secondary"
                 />
               </template>
             </div>

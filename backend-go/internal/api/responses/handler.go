@@ -15,7 +15,6 @@ import (
 	"insistanan/api-proxy/internal/api/common"
 	"insistanan/api-proxy/internal/dialogue/session"
 	"insistanan/api-proxy/internal/infra/config"
-	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"insistanan/api-proxy/internal/orchestration/scheduler"
 	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/converters"
@@ -85,7 +84,7 @@ func responsesHandler(
 			if err := beginResponsesTurn(c, sessionManager, body, common.ProxyContext(c).State.ConversationID); err != nil {
 				return nil, err
 			}
-			req, _, err := common.ConvertToProviderRequest(c, provider, up, apiKey)
+			req, err := common.ConvertToProviderRequest(c, provider, up, apiKey)
 			return req, err
 		},
 		RequestTimeoutOverride: func(body []byte) time.Duration {
@@ -164,22 +163,9 @@ func handleSuccess(
 	}
 
 	// 非流式响应处理
-	bodyBytes, err := common.ReadDecodedUpstreamBody(resp, envCfg.Current().MaxRequestBodySize)
+	bodyBytes, err := common.ReadProxyJSON(c, resp, envCfg, startTime, "Responses")
 	if err != nil {
-		if errors.Is(err, codec.ErrDecompressedBodyTooLarge) {
-			log.Printf("[Responses-Response] 错误: 解压响应体超过大小限制: %v", err)
-			c.JSON(http.StatusBadGateway, gin.H{"error": "Decompressed response body too large"})
-			return nil, err
-		}
-		log.Printf("[Responses-Response] 错误: 解码上游响应体失败: %v", err)
-		c.JSON(http.StatusBadGateway, gin.H{"error": "Failed to decode upstream response"})
 		return nil, err
-	}
-
-	if envCfg.Current().EnableResponseLogs {
-		responseTime := time.Since(startTime).Milliseconds()
-		log.Printf("[Responses-Timing] Responses 响应完成: %dms, 状态: %d", responseTime, resp.StatusCode)
-		proxycore.LogResponseDetails(resp, bodyBytes, envCfg, "Responses")
 	}
 
 	responsesResp, err := converters.ConvertUpstreamResponseToResponses(upstreamType, originalRequestJSON, bodyBytes, "", common.ResponseToolsForRequest(c))
@@ -226,19 +212,10 @@ func handleSuccess(
 			sessionTokens = responsesResp.Usage.InputTokens + responsesResp.Usage.OutputTokens
 		}
 	}
-	// 透传分支剥离累积式缓存统计（同 stream.go 的 stripAccumulatedCacheFromCompletedEvent）：
-	// grok-4.6 等 OpenAI 兼容上游的 cached_tokens 是跨请求累积命中量，原样下发会让
-	// Cursor 误判上下文一直满、反复触发压缩。Claude 原生缓存与携带 previous_response_id 的
-	// 链式增量请求不受影响（函数内按字段语义判断保留）
+	// 累积式缓存量会干扰客户端压缩判断，计费仍用上方快照。
 	if upstreamType == converters.ResponsesUpstreamResponses {
 		stripAccumulatedCacheFromResponse(responsesResp, usageRequestJSON)
-		// 剥离缓存字段后 input_tokens 成了客户端判断上下文占用的唯一依据，
-		// 校正上游对长上下文的错报值，否则 Cursor 会误判上下文为空、永不触发压缩。
-		// 携带 previous_response_id 的链式请求跳过校正，避免增量估算篡改服务端历史上下文。
-		clientUsage := responsesResp.Usage
-		correctUnderreportedInputTokensInResponse(responsesResp, &clientUsage, usageRequestJSON, envCfg)
-		responsesResp.Usage = clientUsage
-		normalizeContextDetailsInputTokensInResponse(responsesResp, &responsesResp.Usage, envCfg.Current().EnableResponseLogs)
+		responsesResp.Usage = correctedResponseUsage(responsesResp, usageRequestJSON, envCfg)
 	}
 	responseBody, err := codec.MarshalJSONNoEscape(responsesResp)
 	if err != nil {
@@ -273,18 +250,11 @@ func handleSuccess(
 		clearResponsesPreviousIDs(responsesResp)
 	}
 
-	upstreamreq.ForwardResponseHeaders(resp.Header, c.Writer)
-	common.MarkRequestLogFirstToken(c)
 	body, err := json.Marshal(responsesResp)
 	if err != nil {
 		return &metricsUsage, fmt.Errorf("编码 Responses 响应失败: %w", err)
 	}
-	if err := common.WriteJSONResponse(c, http.StatusOK, body); err != nil {
-		return &metricsUsage, err
-	}
-
-	// 返回 usage 数据用于指标记录（上游原值快照，不受下发侧校正影响）
-	return &metricsUsage, nil
+	return &metricsUsage, common.WriteUpstreamJSON(c, resp, http.StatusOK, body)
 }
 
 func clearResponsesPreviousIDs(resp *types.ResponsesResponse) {

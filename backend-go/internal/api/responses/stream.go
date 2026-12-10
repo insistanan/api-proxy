@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"iter"
 	"log"
 	"net/http"
 	"strings"
@@ -62,9 +63,7 @@ type responsesStreamRun struct {
 	streamStarted  bool
 	converterState any
 
-	wrappedBody     io.ReadCloser
-	stopVeto        func()
-	stopBodyBinding func()
+	closeUpstream func()
 
 	sessionCollector *responsesStreamSessionCollector
 	collectedUsage   responsesStreamUsage
@@ -100,7 +99,7 @@ func handleStreamSuccess(in responsesStreamInput) (usage *types.Usage, resultErr
 	if err != nil {
 		return nil, err
 	}
-	defer run.close()
+	defer run.closeUpstream()
 	return run.run()
 }
 
@@ -123,13 +122,11 @@ func newResponsesStreamRun(in responsesStreamInput) (*responsesStreamRun, error)
 	if in.UpstreamType == converters.ResponsesUpstreamResponses {
 		run.idleControl = httpclient.StreamIdleControlOf(in.Resp)
 	}
-	run.stopVeto = pipeline.BindAttachedStreamVeto(common.SafetyContext(in.GinCtx), in.Resp.Body)
-	run.stopBodyBinding = codec.BindStreamBody(in.GinCtx.Request.Context(), in.Resp.Body)
-	if err := run.wrapCompressedBody(); err != nil {
-		run.close()
+	closeUpstream, err := common.OpenUpstreamStream(in.GinCtx, in.Resp, "Responses")
+	if err != nil {
 		return nil, err
 	}
-
+	run.closeUpstream = closeUpstream
 	run.reader = bufio.NewReaderSize(in.Resp.Body, 64*1024)
 	run.sessionCollector = newResponsesStreamSessionCollector()
 	// Chat 与 Gemini 转换后的事件只剩未缓存余量，总量与无法归属的缓存要从上游原始行读取。
@@ -140,49 +137,11 @@ func newResponsesStreamRun(in responsesStreamInput) (*responsesStreamRun, error)
 	return run, nil
 }
 
-// wrapCompressedBody 为违规压缩的 SSE 流包装解码 Reader。
-// 已强制设置 Accept-Encoding: identity，正常情况下上游不应压缩。
-func (r *responsesStreamRun) wrapCompressedBody() error {
-	encoding := codec.GetContentEncoding(r.in.Resp.Header)
-	if encoding == "" {
-		return nil
-	}
-	log.Printf("[Responses-Stream] 警告: 上游流式响应包含 Content-Encoding: %s，尝试流式解压", encoding)
-	wrappedBody, wrapped, wrapErr := codec.WrapStreamReaderIfNeeded(r.in.Resp)
-	if wrapErr != nil {
-		if err := r.in.GinCtx.Request.Context().Err(); err != nil {
-			return err
-		}
-		return fmt.Errorf("包装 Responses 流式解压 Reader 失败 (%s): %w", encoding, wrapErr)
-	}
-	if wrapped {
-		r.in.Resp.Body = wrappedBody
-		r.wrappedBody = wrappedBody
-		upstreamreq.StripEntityHeadersForRebuiltBody(r.in.Resp.Header)
-	}
-	return nil
-}
-
-// close 按注册的反序释放包装体、正文绑定与流式否决。
-func (r *responsesStreamRun) close() {
-	if r.wrappedBody != nil {
-		if err := r.wrappedBody.Close(); err != nil {
-			log.Printf("[Responses-Stream] 警告: 关闭流式解压 Reader 失败: %v", err)
-		}
-	}
-	if r.stopBodyBinding != nil {
-		r.stopBodyBinding()
-	}
-	if r.stopVeto != nil {
-		r.stopVeto()
-	}
-}
-
 func (r *responsesStreamRun) run() (usage *types.Usage, resultErr error) {
 	defer r.attachUsageFallback(&usage, &resultErr)
 
 	for {
-		if err := r.checkVeto(); err != nil {
+		if err := pipeline.AttachedStreamVetoError(common.SafetyContext(r.in.GinCtx)); err != nil {
 			return nil, err
 		}
 
@@ -259,15 +218,6 @@ func (r *responsesStreamRun) readLine() (rawLine []byte, upstreamEvent codec.SSE
 		finalizing = true
 	}
 	return rawLine, upstreamEvent, finalizing, readErr, nil, false
-}
-
-func (r *responsesStreamRun) checkVeto() error {
-	select {
-	case <-pipeline.AttachedStreamVetoDone(common.SafetyContext(r.in.GinCtx)):
-		return pipeline.HandleAttachedStreamVeto(common.SafetyContext(r.in.GinCtx))
-	default:
-		return nil
-	}
 }
 
 func (r *responsesStreamRun) collectReportedUsage(rawLine []byte) {
@@ -456,10 +406,7 @@ func (r *responsesStreamRun) startStream() {
 		return
 	}
 	upstreamreq.ForwardResponseHeaders(r.in.Resp.Header, r.in.GinCtx.Writer)
-	r.in.GinCtx.Header("Content-Type", "text/event-stream")
-	r.in.GinCtx.Header("Cache-Control", "no-cache")
-	r.in.GinCtx.Header("Connection", "keep-alive")
-	r.in.GinCtx.Header("X-Accel-Buffering", "no")
+	common.SetSSEHeaders(r.in.GinCtx)
 	r.in.GinCtx.Status(r.in.Resp.StatusCode)
 	r.streamStarted = true
 }
@@ -645,20 +592,29 @@ func (r *responsesStreamRun) recordStreamLog(content, label string, truncated bo
 	logger.RecordStreamSynth(r.in.GinCtx.Request.Context(), "Responses", content, truncated)
 }
 
+// 保留原始行号，缺少工具索引的旧上游仍按原行定位参数片段。
+func responsesDataLines(event string) iter.Seq2[int, string] {
+	return func(yield func(int, string) bool) {
+		index := 0
+		for line := range strings.SplitSeq(event, "\n") {
+			if payload, ok := codec.SSEDataJSON(line); ok && !yield(index, payload) {
+				return
+			}
+			index++
+		}
+	}
+}
+
 // hasResponsesContent 判断 SSE 事件是否包含实际 output。兼容只在
 // response.completed 中返回完整 output、没有逐段 delta 的上游。
 func hasResponsesContent(event string) bool {
-	for _, line := range strings.Split(event, "\n") {
-		jsonStr, isData := codec.SSEDataJSON(line)
-		if !isData {
-			continue
-		}
+	for _, jsonStr := range responsesDataLines(event) {
 		var data map[string]interface{}
 		if err := json.Unmarshal([]byte(jsonStr), &data); err != nil {
 			continue
 		}
 		eventType, _ := data["type"].(string)
-		if eventType == "response.completed" || eventType == "response.incomplete" {
+		if isResponsesTerminalType(eventType) {
 			if response, ok := data["response"].(map[string]interface{}); ok {
 				if output, ok := response["output"].([]interface{}); ok && len(output) > 0 {
 					return true
@@ -697,11 +653,7 @@ type responsesStreamEventInfo struct {
 // 改写前的错误、用量和类型共享解码结果；即使事件失败，也保留其中已报告的用量。
 func inspectResponsesStreamEvent(event string, enableLog bool) (info responsesStreamEventInfo, firstErr error) {
 	typed := false
-	for line := range strings.SplitSeq(event, "\n") {
-		payload, isData := codec.SSEDataJSON(line)
-		if !isData {
-			continue
-		}
+	for _, payload := range responsesDataLines(event) {
 		var data map[string]interface{}
 		if err := json.Unmarshal([]byte(payload), &data); err != nil {
 			if firstErr == nil {
@@ -782,11 +734,7 @@ type responsesStreamToolArgumentFragment struct {
 func extractResponsesStreamSafetyFragments(event string) (string, []responsesStreamToolArgumentFragment, error) {
 	var text strings.Builder
 	toolArguments := make([]responsesStreamToolArgumentFragment, 0)
-	for lineIndex, line := range strings.Split(event, "\n") {
-		jsonStr, isData := codec.SSEDataJSON(line)
-		if !isData {
-			continue
-		}
+	for lineIndex, jsonStr := range responsesDataLines(event) {
 		var data map[string]interface{}
 		if err := json.Unmarshal([]byte(jsonStr), &data); err != nil {
 			continue
@@ -818,63 +766,49 @@ func extractResponsesStreamSafetyFragments(event string) (string, []responsesStr
 				rawInput: eventType == "response.custom_tool_call_input.done",
 			})
 		case "response.output_item.added", "response.output_item.done":
-			item, _ := data["item"].(map[string]interface{})
-			itemType, _ := item["type"].(string)
-			if itemType != "function_call" && itemType != "custom_tool_call" && itemType != "tool_search_call" {
-				continue
+			item, _ := codec.MapField(data, "item")
+			if err := appendResponsesToolItem(&toolArguments, item, responsesStreamToolArgumentKey(data, lineIndex), eventType == "response.output_item.done"); err != nil {
+				return "", nil, err
 			}
-			name, _ := item["name"].(string)
-			arguments, _ := item["arguments"].(string)
-			if itemType == "tool_search_call" {
-				if name == "" {
-					name = "tool_search"
-				}
-				var err error
-				arguments, err = responsesToolSearchArguments(item)
-				if err != nil {
+		case "response.completed", "response.incomplete":
+			response, _ := codec.MapField(data, "response")
+			outputs, _ := codec.SliceField(response, "output")
+			for index, rawItem := range outputs {
+				item, _ := codec.AsMap(rawItem)
+				key := fmt.Sprintf("responses.tool.%d", index)
+				if err := appendResponsesToolItem(&toolArguments, item, key, true); err != nil {
 					return "", nil, err
 				}
-			}
-			if itemType == "custom_tool_call" {
-				arguments, _ = item["input"].(string)
-			}
-			toolArguments = append(toolArguments, responsesStreamToolArgumentFragment{
-				key: responsesStreamToolArgumentKey(data, lineIndex), name: name, fragment: arguments,
-				snapshot: eventType == "response.output_item.done" || arguments != "",
-				rawInput: itemType == "custom_tool_call",
-			})
-		case "response.completed", "response.incomplete":
-			response, _ := data["response"].(map[string]interface{})
-			outputs, _ := response["output"].([]interface{})
-			for index, rawItem := range outputs {
-				item, _ := rawItem.(map[string]interface{})
-				itemType, _ := item["type"].(string)
-				if itemType != "function_call" && itemType != "custom_tool_call" && itemType != "tool_search_call" {
-					continue
-				}
-				name, _ := item["name"].(string)
-				arguments, _ := item["arguments"].(string)
-				if itemType == "tool_search_call" {
-					if name == "" {
-						name = "tool_search"
-					}
-					var err error
-					arguments, err = responsesToolSearchArguments(item)
-					if err != nil {
-						return "", nil, err
-					}
-				}
-				if itemType == "custom_tool_call" {
-					arguments, _ = item["input"].(string)
-				}
-				toolArguments = append(toolArguments, responsesStreamToolArgumentFragment{
-					key: fmt.Sprintf("responses.tool.%d", index), name: name, fragment: arguments, snapshot: true,
-					rawInput: itemType == "custom_tool_call",
-				})
 			}
 		}
 	}
 	return text.String(), toolArguments, nil
+}
+
+func appendResponsesToolItem(out *[]responsesStreamToolArgumentFragment, item map[string]any, key string, snapshot bool) error {
+	fragment := responsesStreamToolArgumentFragment{key: key}
+	fragment.name, _ = codec.StringField(item, "name")
+	switch item["type"] {
+	case "function_call":
+		fragment.fragment, _ = codec.StringField(item, "arguments")
+	case "custom_tool_call":
+		fragment.fragment, _ = codec.StringField(item, "input")
+		fragment.rawInput = true
+	case "tool_search_call":
+		if fragment.name == "" {
+			fragment.name = "tool_search"
+		}
+		var err error
+		fragment.fragment, err = responsesToolSearchArguments(item)
+		if err != nil {
+			return err
+		}
+	default:
+		return nil
+	}
+	fragment.snapshot = snapshot || fragment.fragment != ""
+	*out = append(*out, fragment)
+	return nil
 }
 
 func responsesToolSearchArguments(item map[string]interface{}) (string, error) {
@@ -911,11 +845,7 @@ func isResponsesTerminalType(kind string) bool {
 }
 
 func responsesEventType(event string) string {
-	for line := range strings.SplitSeq(event, "\n") {
-		payload, isData := codec.SSEDataJSON(line)
-		if !isData {
-			continue
-		}
+	for _, payload := range responsesDataLines(event) {
 		var data struct {
 			Type string `json:"type"`
 		}
@@ -926,33 +856,17 @@ func responsesEventType(event string) string {
 	return ""
 }
 
-func extractResponsesCompletedID(event string) string {
-	return extractResponsesStreamResponseIDForTypes(event, map[string]bool{"response.completed": true})
-}
-
 func extractResponsesStreamResponseID(event string) string {
-	return extractResponsesStreamResponseIDForTypes(event, map[string]bool{
-		"response.created":     true,
-		"response.in_progress": true,
-		"response.incomplete":  true,
-		"response.completed":   true,
-	})
-}
-
-func extractResponsesStreamResponseIDForTypes(event string, allowedTypes map[string]bool) string {
-	for _, line := range strings.Split(event, "\n") {
-		jsonStr, isData := codec.SSEDataJSON(line)
-		if !isData {
-			continue
-		}
+	for _, jsonStr := range responsesDataLines(event) {
 
 		var data map[string]interface{}
 		if err := json.Unmarshal([]byte(jsonStr), &data); err != nil {
 			continue
 		}
 
-		eventType, _ := data["type"].(string)
-		if !allowedTypes[eventType] {
+		switch data["type"] {
+		case "response.created", "response.in_progress", "response.incomplete", "response.completed":
+		default:
 			continue
 		}
 
@@ -982,18 +896,12 @@ func clearResponsesPreviousIDsFromCompletedEvent(event string) string {
 		if data["type"] != "response.completed" {
 			return "", false
 		}
+		response, _ := codec.MapField(data, "response")
 		changed := false
-		for _, key := range []string{"previous_id", "previous_response_id"} {
-			if _, exists := data[key]; exists {
-				delete(data, key)
-				changed = true
-			}
-		}
-		response, ok := data["response"].(map[string]interface{})
-		if ok {
-			for _, key := range []string{"previous_id", "previous_response_id"} {
-				if _, exists := response[key]; exists {
-					delete(response, key)
+		for _, target := range [...]map[string]any{data, response} {
+			for _, key := range [...]string{"previous_id", "previous_response_id"} {
+				if _, exists := target[key]; exists {
+					delete(target, key)
 					changed = true
 				}
 			}

@@ -7,30 +7,26 @@ import (
 	"log"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 )
 
 func mustObserve(t *testing.T, r *Registry, observation Observation) *Record {
 	t.Helper()
 	record, err := r.ObserveRequestWithError(context.Background(), observation)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	return record
 }
 func mustResolve(t *testing.T, r *Registry, kind string, identity Identity) string {
 	t.Helper()
 	id, err := r.ResolveExistingRecordIDWithError(context.Background(), kind, identity)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	return id
 }
 func mustList(t *testing.T, r *Registry) []*Record {
 	t.Helper()
 	records, err := r.ListRecords()
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	return records
 }
 

@@ -604,161 +604,125 @@ func (cm *ConfigManager) cleanupExpiredFailures() {
 	}
 }
 
-// ============== Fuzzy 模式相关方法 ==============
+// 未按入口配置时保留旧全局开关。
+type protocolFlag bool
 
-// GetFuzzyModeEnabled 获取 Fuzzy 模式状态
-func (cm *ConfigManager) GetFuzzyModeEnabled() bool {
-	snapshot := cm.readSnapshot()
-	return snapshot.config.FuzzyModeEnabled
+const (
+	fuzzyModeFlag      protocolFlag = false
+	circuitBreakerFlag protocolFlag = true
+)
+
+func (f protocolFlag) fields(cfg *Config) (*bool, *map[string]bool) {
+	if f == circuitBreakerFlag {
+		return &cfg.CircuitBreakerEnabled, &cfg.CircuitBreakerByProtocol
+	}
+	return &cfg.FuzzyModeEnabled, &cfg.FuzzyModeByProtocol
 }
 
-// GetFuzzyModeEnabledForProtocol 按入口协议读取开关；旧配置沿用原全局状态。
+func protocolFlagEnabled(global bool, overrides map[string]bool, protocol string) bool {
+	if enabled, ok := overrides[protocol]; ok {
+		return enabled
+	}
+	return global
+}
+
 func (cm *ConfigManager) GetFuzzyModeEnabledForProtocol(protocol string) bool {
-	snapshot := cm.readSnapshot()
-	return snapshot.config.fuzzyModeForProtocol(protocol)
+	cfg := &cm.readSnapshot().config
+	return protocolFlagEnabled(cfg.FuzzyModeEnabled, cfg.FuzzyModeByProtocol, protocol)
 }
 
-func (cfg *Config) fuzzyModeForProtocol(protocol string) bool {
-	if enabled, ok := cfg.FuzzyModeByProtocol[protocol]; ok {
-		return enabled
-	}
-	return cfg.FuzzyModeEnabled
-}
-
-// FuzzyModeSnapshot 从同一发布版本读取全局及各协议的有效值，返回的映射归调用方。
-func (cm *ConfigManager) FuzzyModeSnapshot() (bool, map[string]bool) {
-	snapshot := cm.readSnapshot()
-
-	sets := snapshot.config.channelSets()
-	modes := make(map[string]bool, len(sets))
-	for _, set := range sets {
-		modes[set.kind] = snapshot.config.fuzzyModeForProtocol(set.kind)
-	}
-	return snapshot.config.FuzzyModeEnabled, modes
-}
-
-func validateFuzzyModeProtocols(candidate *Config) error {
-	for protocol := range candidate.FuzzyModeByProtocol {
-		if _, err := candidate.channelSetFor(protocol); err != nil {
-			return fmt.Errorf("故障转移配置无效: %w", err)
-		}
-	}
-	return nil
-}
-
-// SetFuzzyModeForProtocol 仅更新指定入口的开关，保存失败不污染其他协议的快照。
-func (cm *ConfigManager) SetFuzzyModeForProtocol(protocol string, enabled bool) error {
-	cm.mu.Lock()
-	defer cm.mu.Unlock()
-	candidate := cloneConfig(cm.config)
-	if _, err := candidate.channelSetFor(protocol); err != nil {
-		return err
-	}
-	if candidate.FuzzyModeByProtocol == nil {
-		candidate.FuzzyModeByProtocol = make(map[string]bool)
-	}
-	candidate.FuzzyModeByProtocol[protocol] = enabled
-	return cm.saveConfigLocked(candidate)
-}
-
-// SetFuzzyModeEnabled 保留旧管理接口的全局设置语义，同时清除协议覆盖值。
-func (cm *ConfigManager) SetFuzzyModeEnabled(enabled bool) error {
-	cm.mu.Lock()
-	defer cm.mu.Unlock()
-
-	candidate := cloneConfig(cm.config)
-	candidate.FuzzyModeEnabled = enabled
-	candidate.FuzzyModeByProtocol = nil
-	if err := cm.saveConfigLocked(candidate); err != nil {
-		return err
-	}
-
-	status := "关闭"
-	if enabled {
-		status = "启用"
-	}
-	log.Printf("[Config-FuzzyMode] Fuzzy 模式已%s", status)
-	return nil
-}
-
-// ============== 熔断总开关相关方法 ==============
-//
-// 开关只影响"是否依据健康度剔除渠道/Key"，失败统计与展示照常记录。
-// 与 Fuzzy 模式一样按入口协议独立保存，未单独配置时回落到全局值。
-
-// CircuitBreakerSnapshot 从同一发布版本读取全局及各协议的有效开关。
-func (cm *ConfigManager) CircuitBreakerSnapshot() (bool, map[string]bool) {
-	snapshot := cm.readSnapshot()
-
-	sets := snapshot.config.channelSets()
-	modes := make(map[string]bool, len(sets))
-	for _, set := range sets {
-		modes[set.kind] = snapshot.config.circuitBreakerForProtocol(set.kind)
-	}
-	return snapshot.config.CircuitBreakerEnabled, modes
-}
-
-// GetCircuitBreakerEnabledForProtocol 读取指定入口协议的熔断开关。
 func (cm *ConfigManager) GetCircuitBreakerEnabledForProtocol(protocol string) bool {
-	snapshot := cm.readSnapshot()
-	return snapshot.config.circuitBreakerForProtocol(protocol)
+	cfg := &cm.readSnapshot().config
+	return protocolFlagEnabled(cfg.CircuitBreakerEnabled, cfg.CircuitBreakerByProtocol, protocol)
 }
 
-func (cfg *Config) circuitBreakerForProtocol(protocol string) bool {
-	if enabled, ok := cfg.CircuitBreakerByProtocol[protocol]; ok {
-		return enabled
+func (cm *ConfigManager) FuzzyModeSnapshot() (bool, map[string]bool) {
+	return cm.protocolFlagSnapshot(fuzzyModeFlag)
+}
+
+func (cm *ConfigManager) CircuitBreakerSnapshot() (bool, map[string]bool) {
+	return cm.protocolFlagSnapshot(circuitBreakerFlag)
+}
+
+func (cm *ConfigManager) protocolFlagSnapshot(flag protocolFlag) (bool, map[string]bool) {
+	cfg := &cm.readSnapshot().config
+	global, overrides := flag.fields(cfg)
+	sets := cfg.channelSets()
+	modes := make(map[string]bool, len(sets))
+	for _, set := range sets {
+		modes[set.kind] = protocolFlagEnabled(*global, *overrides, set.kind)
 	}
-	return cfg.CircuitBreakerEnabled
+	return *global, modes
 }
 
-func validateCircuitBreakerProtocols(candidate *Config) error {
-	for protocol := range candidate.CircuitBreakerByProtocol {
-		if _, err := candidate.channelSetFor(protocol); err != nil {
-			return fmt.Errorf("熔断开关配置无效: %w", err)
+func validateProtocolFlags(candidate *Config) error {
+	for _, spec := range [...]struct {
+		overrides map[string]bool
+		message   string
+	}{
+		{candidate.FuzzyModeByProtocol, "故障转移配置无效"},
+		{candidate.CircuitBreakerByProtocol, "熔断开关配置无效"},
+	} {
+		for protocol := range spec.overrides {
+			if _, err := candidate.channelSetFor(protocol); err != nil {
+				return fmt.Errorf("%s: %w", spec.message, err)
+			}
 		}
 	}
 	return nil
 }
 
-// SetCircuitBreakerForProtocol 仅更新指定入口的熔断开关。
-func (cm *ConfigManager) SetCircuitBreakerForProtocol(protocol string, enabled bool) error {
-	cm.mu.Lock()
-	defer cm.mu.Unlock()
-	candidate := cloneConfig(cm.config)
-	if _, err := candidate.channelSetFor(protocol); err != nil {
-		return err
-	}
-	if candidate.CircuitBreakerByProtocol == nil {
-		candidate.CircuitBreakerByProtocol = make(map[string]bool)
-	}
-	candidate.CircuitBreakerByProtocol[protocol] = enabled
-	if err := cm.saveConfigLocked(candidate); err != nil {
-		return err
-	}
-	status := "已禁用"
-	if enabled {
-		status = "已启用"
-	}
-	log.Printf("[Config-Circuit] %s 渠道熔断机制%s", protocol, status)
-	return nil
+func (cm *ConfigManager) SetFuzzyModeForProtocol(protocol string, enabled bool) error {
+	return cm.setProtocolFlag(fuzzyModeFlag, &protocol, enabled)
 }
 
-// SetCircuitBreakerEnabled 保留全局设置语义，同时清除协议覆盖值。
+func (cm *ConfigManager) SetFuzzyModeEnabled(enabled bool) error {
+	return cm.setProtocolFlag(fuzzyModeFlag, nil, enabled)
+}
+
+func (cm *ConfigManager) SetCircuitBreakerForProtocol(protocol string, enabled bool) error {
+	return cm.setProtocolFlag(circuitBreakerFlag, &protocol, enabled)
+}
+
 func (cm *ConfigManager) SetCircuitBreakerEnabled(enabled bool) error {
+	return cm.setProtocolFlag(circuitBreakerFlag, nil, enabled)
+}
+
+func (cm *ConfigManager) setProtocolFlag(flag protocolFlag, protocol *string, enabled bool) error {
 	cm.mu.Lock()
 	defer cm.mu.Unlock()
-
 	candidate := cloneConfig(cm.config)
-	candidate.CircuitBreakerEnabled = enabled
-	candidate.CircuitBreakerByProtocol = nil
+	global, overrides := flag.fields(&candidate)
+	if protocol == nil {
+		*global, *overrides = enabled, nil
+	} else {
+		if _, err := candidate.channelSetFor(*protocol); err != nil {
+			return err
+		}
+		if *overrides == nil {
+			*overrides = make(map[string]bool)
+		}
+		(*overrides)[*protocol] = enabled
+	}
 	if err := cm.saveConfigLocked(candidate); err != nil {
 		return err
 	}
+
 	status := "关闭"
 	if enabled {
 		status = "启用"
 	}
-	log.Printf("[Config-Circuit] 熔断机制已%s", status)
+	switch {
+	case flag == fuzzyModeFlag && protocol == nil:
+		log.Printf("[Config-FuzzyMode] Fuzzy 模式已%s", status)
+	case flag == circuitBreakerFlag && protocol == nil:
+		log.Printf("[Config-Circuit] 熔断机制已%s", status)
+	case flag == circuitBreakerFlag:
+		if !enabled {
+			status = "禁用"
+		}
+		log.Printf("[Config-Circuit] %s 渠道熔断机制已%s", *protocol, status)
+	}
 	return nil
 }
 

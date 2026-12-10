@@ -4,31 +4,21 @@ import (
 	"encoding/json"
 	"slices"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestContentSafetyMasterSwitch_DefaultAndSerialization(t *testing.T) {
 	settings := DefaultContentSafetyConfig()
-	if settings.Enabled {
-		t.Fatal("内容安全总开关应默认关闭")
-	}
-	if err := json.Unmarshal([]byte(`{"sensitiveInfo":{"enabled":true}}`), &settings); err != nil {
-		t.Fatal(err)
-	}
-	if settings.Enabled {
-		t.Fatal("缺少总开关字段不能根据子规则推断为开启")
-	}
+	require.False(t, settings.Enabled, "内容安全总开关应默认关闭")
+	require.NoError(t, json.Unmarshal([]byte(`{"sensitiveInfo":{"enabled":true}}`), &settings))
+	require.False(t, settings.Enabled, "缺少总开关字段不能根据子规则推断为开启")
 	settings.Enabled = true
 	body, err := json.Marshal(settings)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	var restored ContentSafetyConfig
-	if err := json.Unmarshal(body, &restored); err != nil {
-		t.Fatal(err)
-	}
-	if !restored.Enabled || !restored.SensitiveInfo.Enabled {
-		t.Fatal("序列化必须保留总开关及子规则的独立状态")
-	}
+	require.NoError(t, json.Unmarshal(body, &restored))
+	require.False(t, !restored.Enabled || !restored.SensitiveInfo.Enabled, "序列化必须保留总开关及子规则的独立状态")
 }
 
 func TestValidateContentSafetyRejectsUnknownSensitiveDataMode(t *testing.T) {
@@ -36,9 +26,7 @@ func TestValidateContentSafetyRejectsUnknownSensitiveDataMode(t *testing.T) {
 		settings := DefaultContentSafetyConfig()
 		settings.Enabled = true
 		settings.SensitiveData.Mode = mode
-		if err := ValidateContentSafetyConfig(settings); err == nil {
-			t.Fatalf("无效敏感数据处置模式 %q 应显式报错", mode)
-		}
+		require.Errorf(t, ValidateContentSafetyConfig(settings), "无效敏感数据处置模式 %q 应显式报错", mode)
 	}
 }
 
@@ -51,16 +39,10 @@ func TestMigrateContentSafetyLegacyAPIKeyRule(t *testing.T) {
 			},
 		}
 		raw := []byte(`{"sensitiveWord":{"enabled":false},"sensitiveInfo":{"enabled":true,"enabledRules":["api_key","email"]},"dangerousCmd":{"enabled":false,"enabledRules":[]}}`)
-		if !migrateContentSafetyConfig(&settings, raw) {
-			t.Fatal("旧版 API Key 规则应触发配置迁移")
-		}
-		if !settings.Credential.Enabled || settings.SensitiveData.Mode != ContentSafetyModeMask ||
-			len(settings.Credential.EnabledRules) != 1 || settings.Credential.EnabledRules[0] != CredentialRuleAPIKey {
-			t.Fatalf("凭据迁移结果错误: %+v", settings.Credential)
-		}
-		if len(settings.SensitiveInfo.EnabledRules) != 1 || settings.SensitiveInfo.EnabledRules[0] != SensitiveInfoRuleEmail {
-			t.Fatalf("个人信息规则迁移结果错误: %+v", settings.SensitiveInfo)
-		}
+		require.True(t, migrateContentSafetyConfig(&settings, raw), "旧版 API Key 规则应触发配置迁移")
+		require.False(t, !settings.Credential.Enabled || settings.SensitiveData.Mode != ContentSafetyModeMask ||
+			len(settings.Credential.EnabledRules) != 1 || settings.Credential.EnabledRules[0] != CredentialRuleAPIKey, "凭据迁移结果错误: %+v", settings.Credential)
+		require.Falsef(t, len(settings.SensitiveInfo.EnabledRules) != 1 || settings.SensitiveInfo.EnabledRules[0] != SensitiveInfoRuleEmail, "个人信息规则迁移结果错误: %+v", settings.SensitiveInfo)
 	})
 
 	t.Run("api key only rule keeps credential group enabled", func(t *testing.T) {
@@ -71,16 +53,10 @@ func TestMigrateContentSafetyLegacyAPIKeyRule(t *testing.T) {
 			},
 		}
 		raw := []byte(`{"sensitiveWord":{"enabled":false},"sensitiveInfo":{"enabled":true,"enabledRules":["api_key"]},"dangerousCmd":{"enabled":false,"enabledRules":[]}}`)
-		if !migrateContentSafetyConfig(&settings, raw) {
-			t.Fatal("旧版仅 API Key 规则应触发配置迁移")
-		}
-		if settings.SensitiveInfo.Enabled || len(settings.SensitiveInfo.EnabledRules) != 0 {
-			t.Fatalf("旧版 API Key 不应继续留在个人信息配置: %+v", settings.SensitiveInfo)
-		}
-		if !settings.Credential.Enabled || settings.SensitiveData.Mode != ContentSafetyModeMask ||
-			len(settings.Credential.EnabledRules) != 1 || settings.Credential.EnabledRules[0] != CredentialRuleAPIKey {
-			t.Fatalf("旧版仅 API Key 规则迁移后不应被意外关闭: %+v", settings.Credential)
-		}
+		require.True(t, migrateContentSafetyConfig(&settings, raw), "旧版仅 API Key 规则应触发配置迁移")
+		require.False(t, settings.SensitiveInfo.Enabled || len(settings.SensitiveInfo.EnabledRules) != 0, "旧版 API Key 不应继续留在个人信息配置: %+v", settings.SensitiveInfo)
+		require.False(t, !settings.Credential.Enabled || settings.SensitiveData.Mode != ContentSafetyModeMask ||
+			len(settings.Credential.EnabledRules) != 1 || settings.Credential.EnabledRules[0] != CredentialRuleAPIKey, "旧版仅 API Key 规则迁移后不应被意外关闭: %+v", settings.Credential)
 	})
 }
 
@@ -99,9 +75,7 @@ func TestValidateContentSafetyRejectsEnabledGroupWithoutRules(t *testing.T) {
 			settings := DefaultContentSafetyConfig()
 			settings.Enabled = true
 			test.mutate(&settings)
-			if err := ValidateContentSafetyConfig(settings); err == nil {
-				t.Fatal("启用但未选择规则应返回错误")
-			}
+			require.Error(t, ValidateContentSafetyConfig(settings), "启用但未选择规则应返回错误")
 		})
 	}
 }
@@ -111,15 +85,9 @@ func TestNormalizeModelMappingOrder(t *testing.T) {
 	mapping := map[string][]string{"*": {"a"}, "codex": {"b"}, "sonnet": {"c"}}
 	got := normalizeModelMappingOrder([]string{" sonnet ", "gone", "sonnet", "codex"}, mapping)
 	want := []string{"sonnet", "codex", "*"}
-	if !slices.Equal(got, want) {
-		t.Fatalf("顺序归一化结果错误: got %v, want %v", got, want)
-	}
-	if normalizeModelMappingOrder(nil, mapping) != nil {
-		t.Fatal("未传顺序时应返回 nil，走遗留匹配语义")
-	}
-	if normalizeModelMappingOrder([]string{"codex"}, nil) != nil {
-		t.Fatal("映射为空时应返回 nil")
-	}
+	require.True(t, slices.Equal(got, want), "顺序归一化结果错误: got %v, want %v", got, want)
+	require.False(t, normalizeModelMappingOrder(nil, mapping) != nil, "未传顺序时应返回 nil，走遗留匹配语义")
+	require.False(t, normalizeModelMappingOrder([]string{"codex"}, nil) != nil, "映射为空时应返回 nil")
 }
 
 // 模型名只按原样参与精确、模糊与通配匹配，不做方括号后缀剥离。
@@ -237,9 +205,7 @@ func TestLegacyModelMappingOnlyMigratesUnversionedFiles(t *testing.T) {
 	cm := newTransactionTestManager(t, "messages")
 	legacy := []byte(`{"upstream":[{"baseUrl":"https://api.example.com","apiKeys":["test-key"],"serviceType":"openai","modelMapping":{"opus":"gpt-4o","sonnet":["gpt-4o","gpt-4o-mini"]}}]}`)
 	candidate, migrated, err := cm.prepareCandidate(legacy)
-	if err != nil || !migrated || candidate.SchemaVersion != currentConfigSchema {
-		t.Fatalf("旧文件迁移失败: migrated=%v err=%v", migrated, err)
-	}
+	require.False(t, err != nil || !migrated || candidate.SchemaVersion != currentConfigSchema, "旧文件迁移失败: migrated=%v err=%v", migrated, err)
 	assertStringSlice(t, candidate.Upstream[0].ModelMapping["opus"], []string{"gpt-4o"})
 	assertStringSlice(t, candidate.Upstream[0].ModelMapping["sonnet"], []string{"gpt-4o", "gpt-4o-mini"})
 	current := append([]byte(`{"schemaVersion":1,`), legacy[1:]...)
@@ -247,13 +213,9 @@ func TestLegacyModelMappingOnlyMigratesUnversionedFiles(t *testing.T) {
 		t.Fatal("当前版本不能重新进入旧格式迁移")
 	}
 	var upstream UpstreamConfig
-	if err := json.Unmarshal([]byte(`{"modelMapping":{"opus":"gpt-4o"}}`), &upstream); err == nil {
-		t.Fatal("新增渠道不能接受旧模型映射")
-	}
+	require.Error(t, json.Unmarshal([]byte(`{"modelMapping":{"opus":"gpt-4o"}}`), &upstream), "新增渠道不能接受旧模型映射")
 	var update UpstreamUpdate
-	if err := json.Unmarshal([]byte(`{"modelMapping":{"opus":"gpt-4o"}}`), &update); err == nil {
-		t.Fatal("编辑渠道不能接受旧模型映射")
-	}
+	require.Error(t, json.Unmarshal([]byte(`{"modelMapping":{"opus":"gpt-4o"}}`), &update), "编辑渠道不能接受旧模型映射")
 }
 func TestExplicitActivationRequestsFailureStateReset(t *testing.T) {
 	for _, tc := range []struct {
@@ -271,16 +233,10 @@ func TestExplicitActivationRequestsFailureStateReset(t *testing.T) {
 			for _, status := range []string{ChannelStatusActive, ChannelStatusSuspended} {
 				upstream := UpstreamConfig{UpstreamIdentity: UpstreamIdentity{APIKeys: []string{"fixture-key"}}, UpstreamScheduling: UpstreamScheduling{Status: status}}
 				var update UpstreamUpdate
-				if err := json.Unmarshal([]byte(tc.input), &update); err != nil {
-					t.Fatal(err)
-				}
+				require.NoError(t, json.Unmarshal([]byte(tc.input), &update))
 				reset, err := applyCommonUpdates(&upstream, 0, update, "test")
-				if err != nil {
-					t.Fatal(err)
-				}
-				if reset != tc.reset {
-					t.Fatalf("原状态=%s，更新=%s，重置=%v，期望=%v", status, tc.input, reset, tc.reset)
-				}
+				require.NoError(t, err)
+				require.Falsef(t, reset != tc.reset, "原状态=%s，更新=%s，重置=%v，期望=%v", status, tc.input, reset, tc.reset)
 			}
 		})
 	}
@@ -288,12 +244,8 @@ func TestExplicitActivationRequestsFailureStateReset(t *testing.T) {
 
 func assertStringSlice(t *testing.T, got []string, want []string) {
 	t.Helper()
-	if len(got) != len(want) {
-		t.Fatalf("len(got) = %d, want %d; got=%v", len(got), len(want), got)
-	}
+	require.False(t, len(got) != len(want), "len(got) = %d, want %d; got=%v", len(got), len(want), got)
 	for i := range want {
-		if got[i] != want[i] {
-			t.Fatalf("got[%d] = %q, want %q; got=%v", i, got[i], want[i], got)
-		}
+		require.False(t, got[i] != want[i], "got[%d] = %q, want %q; got=%v", i, got[i], want[i], got)
 	}
 }

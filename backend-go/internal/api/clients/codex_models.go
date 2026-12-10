@@ -2,6 +2,7 @@ package clients
 
 import (
 	"errors"
+	"insistanan/api-proxy/internal/api/common"
 
 	"github.com/gin-gonic/gin"
 	"insistanan/api-proxy/internal/clients"
@@ -11,8 +12,7 @@ import (
 func SaveCodexModelCatalog() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		var req clients.SaveCodexModelCatalogRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(400, gin.H{"error": "Codex 模型目录请求无效"})
+		if !common.BindJSON(c, &req, "Codex 模型目录请求无效") {
 			return
 		}
 		result, err := clients.SaveCodexModelCatalog(c.Request.Context(), req)

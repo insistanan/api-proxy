@@ -152,7 +152,6 @@ const props = withDefaults(
     /** 单选时输入即更新值，无需另选“添加”；配合 searchable 使用。 */
     editable?: boolean
     multiple?: boolean
-    chips?: boolean
     inlineChips?: boolean
     closableChips?: boolean
     clearable?: boolean
@@ -166,12 +165,7 @@ const props = withDefaults(
     errorMessages?: string | string[]
     prependInnerIcon?: string
     hint?: string
-    persistentHint?: boolean
-    hideDetails?: boolean | string
-    variant?: string
-    density?: string
     noDataText?: string
-    maxWidth?: string | number
   }>(),
   { items: () => [], itemTitle: 'title', itemValue: 'value', menu: undefined }
 )

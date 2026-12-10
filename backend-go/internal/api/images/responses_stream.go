@@ -58,13 +58,13 @@ func convertResponsesImageStream(c *gin.Context, reader io.Reader, headers http.
 		return nil
 	}
 	for {
-		name, raw, readErr := readResponsesImageEvent(readContext, buffered, maximumBytes)
+		frame, readErr := codec.ReadBoundedSSEData(readContext, buffered, maximumBytes, collectResponsesImageEvent)
 		if cause := context.Cause(readContext); cause != nil {
 			return nil, writer.failure(fmt.Errorf("读取 Responses 图片流中止: %w", cause))
 		}
-		raw = strings.TrimSpace(raw)
+		raw := strings.TrimSpace(frame.Data)
 		if raw != "" && raw != codec.SSEDoneMarker {
-			event, err := parseResponsesImageEvent(raw, name)
+			event, err := parseResponsesImageEvent(raw, frame.Name)
 			if err != nil {
 				return nil, writer.failure(errors.Join(err, readErr))
 			}
@@ -148,5 +148,16 @@ func convertResponsesImageStream(c *gin.Context, reader io.Reader, headers http.
 		if readErr != nil {
 			return nil, writer.failure(fmt.Errorf("读取 Responses 图片流失败: %w", readErr))
 		}
+	}
+}
+
+// 文本、推理及生命周期 delta 不参与 Images 返回值；没有 event 字段时按 JSON type 判定。
+func collectResponsesImageEvent(name string) bool {
+	switch name {
+	case "", "response.image_generation_call.partial_image", "response.output_item.done",
+		"response.completed", "response.failed", "response.incomplete", "error":
+		return true
+	default:
+		return false
 	}
 }

@@ -175,10 +175,7 @@ func (cm *ConfigManager) prepareCandidate(data []byte) (Config, bool, error) {
 	if candidate.SchemaVersion < 0 || candidate.SchemaVersion > currentConfigSchema {
 		return Config{}, false, proxyConfigErrorf("不支持的配置 schemaVersion: %d", candidate.SchemaVersion)
 	}
-	if err := validateFuzzyModeProtocols(&candidate); err != nil {
-		return Config{}, false, err
-	}
-	if err := validateCircuitBreakerProtocols(&candidate); err != nil {
+	if err := validateProtocolFlags(&candidate); err != nil {
 		return Config{}, false, err
 	}
 	if err := materializeFreeChannels(&candidate); err != nil {

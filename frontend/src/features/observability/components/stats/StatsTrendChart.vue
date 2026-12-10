@@ -5,18 +5,18 @@
         <h3>{{ currentMode.label }}</h3>
         <p>{{ formatStatNumber(activeBuckets) }} 个活跃时段 · 尝试峰值 {{ formatStatNumber(peakRequests) }} 次 · Token 峰值 {{ formatStatNumber(peakTokens) }}</p>
       </div>
-      <UiToggleGroup :model-value="mode" mandatory density="compact" variant="outlined" divided color="primary" aria-label="趋势指标" @update:model-value="emit('update:mode', $event)">
+      <UiToggleGroup :model-value="mode" aria-label="趋势指标" @update:model-value="emit('update:mode', $event)">
         <UiButton v-for="item in modes" :key="item.value" :value="item.value" size="small">{{ item.shortLabel }}</UiButton>
       </UiToggleGroup>
     </div>
     <div class="trend-controls">
-      <UiToggleGroup v-model="view" mandatory density="compact" variant="outlined" divided color="primary" aria-label="趋势视图">
+      <UiToggleGroup v-model="view" aria-label="趋势视图">
         <UiButton value="chart" size="small">趋势图</UiButton>
         <UiButton value="table" size="small">数据明细 · {{ points.length }}</UiButton>
       </UiToggleGroup>
       <template v-if="view === 'table'">
-        <UiSwitch v-model="hideEmpty" label="隐藏空时段" density="compact" hide-details />
-        <UiSelect v-model="pageSize" :items="pageSizeItems" label="每页" density="compact" hide-details class="trend-page-size" />
+        <UiSwitch v-model="hideEmpty" label="隐藏空时段" />
+        <UiSelect v-model="pageSize" :items="pageSizeItems" label="每页" class="trend-page-size" />
       </template>
     </div>
     <UiProgress :active="loading" :indeterminate="loading" color="primary" height="2" />
@@ -29,7 +29,7 @@
       </div>
       <div v-else class="trend-data">
         <div class="trend-data__scroll">
-          <UiTable density="compact">
+          <UiTable>
             <thead><tr><th>时段起点</th><th>尝试</th><th>成功</th><th>成功率</th><th>失败/中止</th><th>重试</th><th>输入总量（含缓存）</th><th>输出 Token</th><th>缓存读取</th><th>缓存创建</th><th>平均耗时</th><th>平均首字</th></tr></thead>
             <tbody>
               <tr v-for="{ point, index } in tableRows" :key="point.timestamp">

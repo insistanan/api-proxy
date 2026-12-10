@@ -13,5 +13,5 @@
 </template>
 <script setup lang="ts">
 import { colorClass } from '@/shared/ui/variants'
-defineProps<{ indeterminate?: boolean; color?: string; size?: string | number; width?: string | number }>()
+defineProps<{ color?: string; size?: string | number; width?: string | number }>()
 </script>

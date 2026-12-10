@@ -3,11 +3,12 @@ package converters
 import (
 	"encoding/json"
 	"fmt"
-	"insistanan/api-proxy/internal/protocol/visionmedia"
 	"strings"
 
 	"github.com/tidwall/gjson"
+	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/types"
+	"insistanan/api-proxy/internal/protocol/visionmedia"
 )
 
 // ValidateResponsesToOpenAIChatRequest 对 raw JSON 快路径做协议兼容校验。
@@ -21,7 +22,7 @@ func ValidateResponsesToOpenAIChatRequest(inputRawJSON []byte) (validationErr er
 		return fmt.Errorf("Responses -> OpenAI Chat 请求不是合法 JSON")
 	}
 	root := gjson.ParseBytes(inputRawJSON)
-	if !gjsonResultIsObject(root) {
+	if !root.IsObject() {
 		return fmt.Errorf("Responses -> OpenAI Chat 请求必须是对象")
 	}
 
@@ -32,13 +33,13 @@ func ValidateResponsesToOpenAIChatRequest(inputRawJSON []byte) (validationErr er
 	}
 
 	if toolChoice := root.Get("tool_choice"); toolChoice.Exists() {
-		if err := validateOpenAIChatToolChoice(toolChoice); err != nil {
+		if _, err := chatToolChoice(toolChoice); err != nil {
 			return err
 		}
 	}
 
 	if reasoning := root.Get("reasoning"); reasoning.Exists() {
-		if !gjsonResultIsObject(reasoning) {
+		if !reasoning.IsObject() {
 			return fmt.Errorf("Responses -> OpenAI Chat 的 reasoning 必须是对象")
 		}
 		if effort := reasoning.Get("effort"); effort.Exists() {
@@ -101,7 +102,7 @@ func validateResponsesToolsArray(tools gjson.Result, label string) error {
 
 	var err error
 	tools.ForEach(func(key, tool gjson.Result) bool {
-		if !gjsonResultIsObject(tool) {
+		if !tool.IsObject() {
 			err = fmt.Errorf("%s 第 %d 项必须是对象", label, key.Int())
 			return false
 		}
@@ -172,267 +173,142 @@ func validateResponsesCallArguments(args gjson.Result, index int64, itemType str
 	return nil
 }
 
-// ConvertResponsesToOpenAIChatRequest 将 OpenAI Responses 请求格式转换为 OpenAI Chat Completions 格式
-// 转换内容包括:
-// 1. model 和 stream 配置
-// 2. instructions → system message
-// 3. input 数组 → messages 数组
-// 4. tools 定义转换
-// 5. function_call 和 function_call_output 处理
-// 6. 生成参数映射 (max_tokens, reasoning 等)
-//
-// 参数:
-//   - modelName: 要使用的模型名称
-//   - inputRawJSON: Responses 格式的原始 JSON 请求
-//   - stream: 是否为流式请求
-//
-// 返回:
-//   - []byte: Chat Completions 格式的请求 JSON
-func ConvertResponsesToOpenAIChatRequest(modelName string, inputRawJSON []byte, stream bool) []byte {
-	return ConvertResponsesToOpenAIChatRequestWithOptions(modelName, inputRawJSON, stream, false)
-}
-
-// ConvertResponsesToOpenAIChatRequestWithOptions converts Responses JSON to Chat Completions.
-// reasoning_text 原文总是映射为 reasoning_content；历史摘要不再转成正文。
-func ConvertResponsesToOpenAIChatRequestWithOptions(modelName string, inputRawJSON []byte, stream bool, includeHistoryThinking bool) []byte {
-	// 基础 Chat Completions 模板
-	out := `{"model":"","messages":[],"stream":false}`
-
-	root := gjson.ParseBytes(inputRawJSON)
-
-	// 设置 model
-	out = mustSet(out, "model", modelName)
-
-	// 设置 stream
-	out = mustSet(out, "stream", stream)
-
-	// 如果是流式请求，添加 stream_options 以获取 usage 信息
-	if stream {
-		out = mustSet(out, "stream_options.include_usage", true)
+func buildResponsesChatRequest(model string, root gjson.Result, stream bool) (map[string]any, error) {
+	messages := make([]map[string]any, 0)
+	if instructions := root.Get("instructions").String(); instructions != "" {
+		messages = append(messages, chatMessage("system", instructions))
 	}
-
+	input := root.Get("input")
+	switch {
+	case input.IsArray():
+		var err error
+		messages, err = appendResponsesChatMessages(messages, input)
+		if err != nil {
+			return nil, err
+		}
+	case input.Type == gjson.String:
+		messages = append(messages, chatMessage("user", input.String()))
+	}
+	out := map[string]any{"model": model, "messages": messages, "stream": stream}
+	if stream {
+		out["stream_options"] = map[string]bool{"include_usage": true}
+	}
 	for _, key := range []string{"prompt_cache_key", "prompt_cache_retention"} {
 		if value := root.Get(key); value.Exists() {
-			out = mustSet(out, key, value.Value())
+			out[key] = value.Value()
 		}
 	}
-	// 映射生成参数
-	budgetField := ChatOutputTokenLimitField(modelName)
-	if maxTokens := root.Get("max_output_tokens"); maxTokens.Exists() {
-		out = mustSet(out, budgetField, maxTokens.Int())
-	} else if maxTokens := root.Get("max_tokens"); maxTokens.Exists() {
-		out = mustSet(out, budgetField, maxTokens.Int())
+	budget := root.Get("max_output_tokens")
+	if !budget.Exists() {
+		budget = root.Get("max_tokens")
 	}
-
-	if temperature := root.Get("temperature"); temperature.Exists() {
-		out = mustSet(out, "temperature", temperature.Float())
+	if budget.Exists() {
+		out[ChatOutputTokenLimitField(model)] = budget.Int()
 	}
-
-	if topP := root.Get("top_p"); topP.Exists() {
-		out = mustSet(out, "top_p", topP.Float())
-	}
-
-	// 频率/存在惩罚直传（Responses 与 Chat 同名同语义）。
-	if v := root.Get("frequency_penalty"); v.Exists() && v.Float() != 0 {
-		out = mustSet(out, "frequency_penalty", v.Float())
-	}
-	if v := root.Get("presence_penalty"); v.Exists() && v.Float() != 0 {
-		out = mustSet(out, "presence_penalty", v.Float())
-	}
-
-	// stop：Responses 的 stop（string 或数组）直传 Chat stop。
-	if stop := root.Get("stop"); stop.Exists() {
-		if stop.Type == gjson.String {
-			if stop.String() != "" {
-				out = mustSet(out, "stop", []string{stop.String()})
-			}
-		} else if stop.IsArray() && len(stop.Array()) > 0 {
-			stops := make([]string, 0, len(stop.Array()))
-			for _, item := range stop.Array() {
-				stops = append(stops, item.String())
-			}
-			out = mustSet(out, "stop", stops)
+	for _, key := range []string{"temperature", "top_p", "frequency_penalty", "presence_penalty"} {
+		if value := root.Get(key); value.Exists() && (key == "temperature" || key == "top_p" || value.Float() != 0) {
+			out[key] = value.Float()
 		}
 	}
-
+	stop := root.Get("stop")
+	if stop.Type == gjson.String && stop.String() != "" {
+		out["stop"] = []string{stop.String()}
+	} else if values := stop.Array(); stop.IsArray() && len(values) > 0 {
+		stops := make([]string, 0, len(values))
+		for _, value := range values {
+			stops = append(stops, value.String())
+		}
+		out["stop"] = stops
+	}
 	if user := root.Get("user"); user.Exists() {
-		out = mustSet(out, "user", user.String())
+		out["user"] = user.String()
 	}
-
-	// 转换 instructions → system message
-	if instructions := root.Get("instructions"); instructions.Exists() && instructions.String() != "" {
-		systemMessage := `{"role":"system","content":""}`
-		systemMessage = mustSet(systemMessage, "content", instructions.String())
-		out = mustSetRaw(out, "messages.-1", systemMessage)
-	}
-
-	// 转换 input 数组 → messages
-	if input := root.Get("input"); input.Exists() {
-		if input.IsArray() {
-			out = convertInputArrayToMessagesWithOptions(input, out, includeHistoryThinking)
-		} else if input.Type == gjson.String {
-			// 简单字符串输入
-			msg := `{"role":"user","content":""}`
-			msg = mustSet(msg, "content", input.String())
-			out = mustSetRaw(out, "messages.-1", msg)
-		}
-	}
-
-	// 转换 tools（包含 input 里的 tool_search_output 动态已加载工具）
-	toolsConverted := false
-	var request map[string]interface{}
-	if err := json.Unmarshal(inputRawJSON, &request); err == nil {
-		if toolDefinitions, err := collectResponsesToolDefinitions(request["tools"], request["input"]); err == nil && len(toolDefinitions) > 0 {
-			if chatTools, err := responsesToolDefinitionsToOpenAIChatTools(toolDefinitions); err == nil && len(chatTools) > 0 {
-				out = mustSet(out, "tools", chatTools)
-				toolsConverted = true
-			}
-		}
-	} else if tools := root.Get("tools"); tools.Exists() && tools.IsArray() {
-		out, toolsConverted = convertToolsToOpenAIFormat(tools, out)
-	}
-
-	// 转换 reasoning.effort → reasoning_effort
-	if reasoningEffort := root.Get("reasoning.effort"); reasoningEffort.Exists() {
-		// 调用方已通过 ValidateResponsesToOpenAIChatRequest 校验该值。
-		effort, err := NormalizeReasoningEffortForConstrainedUpstream(reasoningEffort.String())
+	if raw := root.Get("reasoning.effort"); raw.Exists() {
+		effort, err := NormalizeReasoningEffortForConstrainedUpstream(raw.String())
 		if err != nil {
-			panic(fmt.Sprintf("reasoning.effort 未经校验: %v", err))
+			return nil, err
 		}
-		switch effort {
-		case "none":
-			out = mustSet(out, "reasoning_effort", "none")
-		case "auto":
-			// Chat Completions 没有 auto 值；省略字段即使用上游默认值。
-		case "minimal":
-			out = mustSet(out, "reasoning_effort", "minimal")
-		case "low":
-			out = mustSet(out, "reasoning_effort", "low")
-		case "medium":
-			out = mustSet(out, "reasoning_effort", "medium")
-		case "high":
-			out = mustSet(out, "reasoning_effort", "high")
-		case "xhigh":
-			out = mustSet(out, "reasoning_effort", "xhigh")
-		case "max":
-			out = mustSet(out, "reasoning_effort", "max")
+		// Chat 用省略字段表示自动。
+		if effort != "" && effort != "auto" {
+			out["reasoning_effort"] = effort
 		}
 	}
 
-	// 转换 tool_choice
-	if toolsConverted {
-		if parallelToolCalls := root.Get("parallel_tool_calls"); parallelToolCalls.Exists() {
-			out = mustSet(out, "parallel_tool_calls", parallelToolCalls.Bool())
+	definitions, err := collectResponsesToolDefinitions(root.Get("tools").Value(), input.Value())
+	if err != nil {
+		return nil, fmt.Errorf("构建 OpenAI Chat tools 失败: %w", err)
+	}
+	tools, err := mapResponsesTools(definitions, "OpenAI Chat", openAIChatTool)
+	if err != nil {
+		return nil, fmt.Errorf("转换 OpenAI Chat tools 失败: %w", err)
+	}
+	if len(tools) == 0 {
+		return out, nil
+	}
+	out["tools"] = tools
+	if parallel := root.Get("parallel_tool_calls"); parallel.Exists() {
+		out["parallel_tool_calls"] = parallel.Bool()
+	}
+	if raw := root.Get("tool_choice"); raw.Exists() {
+		choice, err := chatToolChoice(raw)
+		if err != nil {
+			return nil, err
 		}
-		if toolChoice := root.Get("tool_choice"); toolChoice.Exists() {
-			if normalized, ok := normalizeResponsesToolChoiceForChat(toolChoice); ok {
-				out = mustSet(out, "tool_choice", normalized)
+		out["tool_choice"] = choice
+	}
+	return out, nil
+}
+
+func chatToolChoice(choice gjson.Result) (any, error) {
+	if choice.Type == gjson.String {
+		switch value := choice.String(); value {
+		case "auto", "none", "required":
+			return value, nil
+		default:
+			return nil, fmt.Errorf("OpenAI Chat 不支持 tool_choice=%q", value)
+		}
+	}
+	if !choice.IsObject() {
+		return nil, fmt.Errorf("Responses -> OpenAI Chat 的 tool_choice 必须是字符串或对象")
+	}
+	typ := choice.Get("type")
+	if typ.Exists() && typ.Type != gjson.String {
+		return nil, fmt.Errorf("OpenAI Chat tool_choice.type 必须是字符串")
+	}
+	switch typ.String() {
+	case "tool_search":
+		return openAIChatTool(map[string]any{"name": openAIChatToolSearchName}), nil
+	case "web_search", "web_search_preview":
+		return nil, &types.UnsupportedProtocolError{Err: fmt.Errorf("OpenAI Chat 转换不支持 Responses 内置 web_search tool_choice，请使用原生 Responses 渠道")}
+	case "", "function", "custom":
+	default:
+		return nil, &types.UnsupportedProtocolError{Err: fmt.Errorf("OpenAI Chat 不支持 tool_choice.type=%q", typ.String())}
+	}
+	name := ""
+	for _, field := range []string{"name", "function.name"} {
+		if value := choice.Get(field); value.Exists() {
+			if value.Type != gjson.String {
+				return nil, fmt.Errorf("OpenAI Chat tool_choice.%s 必须是字符串", field)
+			}
+			if value.String() != "" {
+				name = value.String()
 			}
 		}
 	}
-
-	out = pruneOpenAIChatToolControlFields(out)
-
-	return []byte(out)
-}
-
-func validateOpenAIChatToolChoice(toolChoice gjson.Result) error {
-	if toolChoice.Type == gjson.String {
-		switch toolChoice.String() {
-		case "auto", "none", "required":
-			return nil
-		default:
-			return fmt.Errorf("OpenAI Chat 不支持 tool_choice=%q", toolChoice.String())
-		}
-	}
-	if !gjsonResultIsObject(toolChoice) {
-		return fmt.Errorf("Responses -> OpenAI Chat 的 tool_choice 必须是字符串或对象")
-	}
-	if choiceType := toolChoice.Get("type"); choiceType.Exists() && choiceType.Type != gjson.String {
-		return fmt.Errorf("OpenAI Chat tool_choice.type 必须是字符串")
-	}
-	choiceType := toolChoice.Get("type").String()
-	if choiceType == "" {
-		choiceType = "function"
-	}
-	if choiceType != "function" && choiceType != "custom" && choiceType != "tool_search" && choiceType != "web_search" && choiceType != "web_search_preview" {
-		return &types.UnsupportedProtocolError{Err: fmt.Errorf("OpenAI Chat 不支持 tool_choice.type=%q", choiceType)}
-	}
-	if choiceType == "web_search" || choiceType == "web_search_preview" {
-		return &types.UnsupportedProtocolError{Err: fmt.Errorf("OpenAI Chat 转换不支持 Responses 内置 web_search tool_choice，请使用原生 Responses 渠道")}
-	}
-	if choiceType == "tool_search" {
-		return nil
-	}
-	for _, field := range []string{"name", "function.name"} {
-		if name := toolChoice.Get(field); name.Exists() && name.Type != gjson.String {
-			return fmt.Errorf("OpenAI Chat tool_choice.%s 必须是字符串", field)
-		}
-	}
-	name := toolChoice.Get("name").String()
-	if nested := toolChoice.Get("function.name"); nested.Exists() && nested.String() != "" {
-		name = nested.String()
-	}
 	if name == "" {
-		return fmt.Errorf("OpenAI Chat tool_choice 对象缺少 function.name 或 name")
+		return nil, fmt.Errorf("OpenAI Chat tool_choice 对象缺少 function.name 或 name")
 	}
-	return nil
-}
-
-func gjsonResultIsObject(result gjson.Result) bool {
-	return result.Type == gjson.JSON && strings.HasPrefix(strings.TrimSpace(result.Raw), "{")
-}
-
-func normalizeResponsesToolChoiceForChat(toolChoice gjson.Result) (interface{}, bool) {
-	if toolChoice.Type == gjson.String {
-		return toolChoice.String(), true
-	}
-	if !gjsonResultIsObject(toolChoice) {
-		return nil, false
-	}
-	choiceType := toolChoice.Get("type").String()
-	if choiceType == "tool_search" {
-		return map[string]interface{}{
-			"type": "function",
-			"function": map[string]interface{}{
-				"name": openAIChatToolSearchName,
-			},
-		}, true
-	}
-	if choiceType == "web_search" || choiceType == "web_search_preview" {
-		// 生产入口会先移除内置搜索约束；底层也不能把服务器搜索变成客户端函数。
-		return nil, false
-	}
-	name := toolChoice.Get("function.name").String()
-	if name == "" {
-		name = toolChoice.Get("name").String()
-	}
-	if name == "" {
-		return nil, false
-	}
-	if namespace := strings.TrimSpace(toolChoice.Get("namespace").String()); namespace != "" {
+	if namespace := choice.Get("namespace").String(); strings.TrimSpace(namespace) != "" {
 		name = flattenNamespaceToolName(namespace, name)
 	}
-	return map[string]interface{}{
-		"type": "function",
-		"function": map[string]interface{}{
-			"name": name,
-		},
-	}, true
+	return openAIChatTool(map[string]any{"name": name}), nil
 }
 
-// convertInputArrayToMessages 将 input 数组转换为 messages 数组
-func convertInputArrayToMessages(input gjson.Result, out string) string {
-	return convertInputArrayToMessagesWithOptions(input, out, false)
-}
-
-// convertInputArrayToMessagesWithOptions converts Responses input items.
-// 原始 reasoning_text 关联到同一 assistant 回合；summary 只用于展示，不冒充原文。
-// includeHistoryThinking 的旧正文回灌选项不再用于 Chat 推理历史。
-func convertInputArrayToMessagesWithOptions(input gjson.Result, out string, _ bool) string {
+// 原始 reasoning_text 关联到同一 assistant 回合，摘要不能替代原文。
+func appendResponsesChatMessages(messages []map[string]any, input gjson.Result) ([]map[string]any, error) {
 	var assistant map[string]interface{}
 	var pendingReasoning strings.Builder
-	pendingToolCalls := make([]interface{}, 0)
+	var pendingToolCalls []types.OpenAIToolCall
 	flushAssistant := func() {
 		if assistant == nil && pendingReasoning.Len() == 0 && len(pendingToolCalls) == 0 {
 			return
@@ -446,7 +322,7 @@ func convertInputArrayToMessagesWithOptions(input gjson.Result, out string, _ bo
 		if len(pendingToolCalls) > 0 {
 			assistant["tool_calls"] = pendingToolCalls
 		}
-		out = mustSet(out, "messages.-1", assistant)
+		messages = append(messages, assistant)
 		assistant = nil
 		pendingReasoning.Reset()
 		pendingToolCalls = nil
@@ -456,16 +332,16 @@ func convertInputArrayToMessagesWithOptions(input gjson.Result, out string, _ bo
 	var toolImages []map[string]interface{}
 	flushToolImages := func() {
 		if len(toolImages) > 0 {
-			out = mustSet(out, "messages.-1", map[string]interface{}{"role": "user", "content": toolImages})
+			messages = append(messages, chatMessage("user", toolImages))
 			toolImages = nil
 		}
 	}
 
-	input.ForEach(func(_, item gjson.Result) bool {
+	for _, item := range input.Array() {
 		itemType := item.Get("type").String()
 		if itemType == "additional_tools" {
 			// 声明不打断 assistant/tool 批次，实际工具由独立的 tools 收集器处理。
-			return true
+			continue
 		}
 		if itemType != "function_call_output" && itemType != "custom_tool_call_output" && itemType != "tool_search_output" {
 			flushToolImages()
@@ -482,11 +358,10 @@ func convertInputArrayToMessagesWithOptions(input gjson.Result, out string, _ bo
 				if assistant != nil {
 					flushAssistant()
 				}
-				converted := convertMessageItem(item, `{"messages":[]}`)
-				assistant, _ = gjson.Get(converted, "messages.0").Value().(map[string]interface{})
+				assistant = convertMessageItem(item)
 			} else {
 				flushAssistant()
-				out = convertMessageItem(item, out)
+				messages = append(messages, convertMessageItem(item))
 			}
 
 		case "function_call", "custom_tool_call", "tool_search_call":
@@ -494,8 +369,11 @@ func convertInputArrayToMessagesWithOptions(input gjson.Result, out string, _ bo
 
 		case "function_call_output", "custom_tool_call_output", "tool_search_output":
 			flushAssistant()
-			var images []map[string]interface{}
-			out, images = convertFunctionCallOutputItem(item, out)
+			message, images, err := convertFunctionCallOutputItem(item)
+			if err != nil {
+				return nil, err
+			}
+			messages = append(messages, message)
 			toolImages = append(toolImages, images...)
 		case "reasoning":
 			if assistant != nil || len(pendingToolCalls) > 0 {
@@ -506,12 +384,11 @@ func convertInputArrayToMessagesWithOptions(input gjson.Result, out string, _ bo
 			flushAssistant()
 		}
 
-		return true
-	})
+	}
 
 	flushAssistant()
 	flushToolImages()
-	return out
+	return messages, nil
 }
 
 func extractOriginalResponsesReasoning(item gjson.Result) string {
@@ -525,28 +402,21 @@ func extractOriginalResponsesReasoning(item gjson.Result) string {
 	return original.String()
 }
 
-// convertMessageItem 转换 message 类型的 item
-func convertMessageItem(item gjson.Result, out string) string {
-	role := normalizeResponsesMessageRole(item.Get("role").String())
+func chatMessage(role string, content any) map[string]any {
+	return map[string]any{"role": role, "content": content}
+}
 
-	message := `{"role":"","content":""}`
-	message = mustSet(message, "role", role)
-
+func convertMessageItem(item gjson.Result) map[string]any {
 	content := item.Get("content")
-	if content.Exists() {
-		if content.IsArray() {
-			messageContent := convertResponsesContentArrayToOpenAIContent(content)
-			if messageContent != nil {
-				message = mustSet(message, "content", messageContent)
-			}
-		} else if content.Type == gjson.String {
-			// content 是字符串
-			message = mustSet(message, "content", content.String())
+	var value any = ""
+	if content.Type == gjson.String {
+		value = content.String()
+	} else if content.IsArray() {
+		if blocks := convertResponsesContentArrayToOpenAIContent(content); blocks != nil {
+			value = blocks
 		}
 	}
-
-	out = mustSetRaw(out, "messages.-1", message)
-	return out
+	return chatMessage(normalizeResponsesMessageRole(item.Get("role").String()), value)
 }
 
 func convertResponsesContentArrayToOpenAIContent(content gjson.Result) interface{} {
@@ -580,108 +450,61 @@ func convertResponsesContentArrayToOpenAIContent(content gjson.Result) interface
 	return strings.Join(texts, "")
 }
 
-// convertFunctionCallItem 转换 function_call 类型的 item
-func convertFunctionCallItem(item gjson.Result) interface{} {
-	toolCall := `{"id":"","type":"function","function":{"name":"","arguments":"{}"}}`
-
-	if callID := item.Get("call_id"); callID.Exists() {
-		toolCall = mustSet(toolCall, "id", callID.String())
-	}
-
+func convertFunctionCallItem(item gjson.Result) types.OpenAIToolCall {
 	name := item.Get("name").String()
-	itemType := item.Get("type").String()
-	if itemType == "tool_search_call" {
+	arguments := stringifyResponsesArguments(item.Get("arguments"))
+	switch item.Get("type").String() {
+	case "tool_search_call":
 		name = openAIChatToolSearchName
-	}
-	if itemType == "function_call" {
-		if namespace := strings.TrimSpace(item.Get("namespace").String()); namespace != "" {
+	case "function_call":
+		if namespace := item.Get("namespace").String(); strings.TrimSpace(namespace) != "" {
 			name = flattenNamespaceToolName(namespace, name)
 		}
+	case "custom_tool_call":
+		arguments = string(codec.MustMarshal(map[string]string{"input": item.Get("input").String()}))
 	}
-	if strings.TrimSpace(name) != "" {
-		toolCall = mustSet(toolCall, "function.name", name)
+	if strings.TrimSpace(name) == "" {
+		name = ""
 	}
-
-	if itemType == "custom_tool_call" {
-		toolCall = mustSet(toolCall, "function.arguments", buildCustomToolCallArguments(item))
-	} else if arguments := stringifyResponsesArguments(item.Get("arguments")); arguments != "" {
-		toolCall = mustSet(toolCall, "function.arguments", arguments)
+	return types.OpenAIToolCall{
+		ID: item.Get("call_id").String(), Type: "function",
+		Function: types.OpenAIToolCallFunction{Name: name, Arguments: arguments},
 	}
-
-	return gjson.Parse(toolCall).Value()
 }
 
 func stringifyResponsesArguments(arguments gjson.Result) string {
-	if !arguments.Exists() {
-		return "{}"
-	}
+	value := arguments.Raw
 	if arguments.Type == gjson.String {
-		text := strings.TrimSpace(arguments.String())
-		if text == "" {
-			return "{}"
-		}
-		return text
+		value = arguments.String()
 	}
-	if raw := strings.TrimSpace(arguments.Raw); raw != "" {
-		return raw
+	if value = strings.TrimSpace(value); value != "" {
+		return value
 	}
 	return "{}"
 }
 
-func buildCustomToolCallArguments(item gjson.Result) string {
-	input := item.Get("input").String()
-	payload, err := json.Marshal(map[string]string{"input": input})
-	if err != nil {
-		return `{"input":""}`
-	}
-	return string(payload)
-}
-
-func extractCustomToolCallInput(content gjson.Result) string {
-	if !content.Exists() {
-		return ""
-	}
-	if content.Type == gjson.String {
-		return content.String()
-	}
-	if content.IsArray() {
-		lines := make([]string, 0, len(content.Array()))
-		content.ForEach(func(_, block gjson.Result) bool {
-			if text := strings.TrimSpace(block.Get("text").String()); text != "" {
-				lines = append(lines, text)
-			}
-			return true
-		})
-		return strings.Join(lines, "\n")
-	}
-	return strings.TrimSpace(content.String())
-}
-
-// convertFunctionCallOutputItem 转换 function_call_output 类型的 item
-// Chat 的 tool 消息只能放文本：带图片的输出把文本留在 tool 消息里，图片作为返回值交给调用方，
-// 由调用方放进这一批 tool 消息之后的 user 消息。图片已在请求校验阶段验证过，这里转换失败属于编码缺陷。
-func convertFunctionCallOutputItem(item gjson.Result, out string) (string, []map[string]interface{}) {
-	// function_call_output → tool message
-	toolMessage := `{"role":"tool","tool_call_id":"","content":""}`
-
-	if callID := item.Get("call_id"); callID.Exists() {
-		toolMessage = mustSet(toolMessage, "tool_call_id", callID.String())
-	}
-
+// Chat 的 tool 消息只能放文本；图片留给整批 tool 消息之后的 user 消息。
+func convertFunctionCallOutputItem(item gjson.Result) (map[string]any, []map[string]any, error) {
+	callID := item.Get("call_id").String()
 	text := stringifyResponsesToolOutputResult(item)
-	var images []map[string]interface{}
+	var images []map[string]any
 	if content := responsesToolOutputContent(item); content.IsArray() {
-		if _, hasImage := responsesToolOutputBlocks(content.Value()); hasImage {
+		if value := content.Value(); responsesToolOutputHasImage(value) {
 			var err error
-			if text, images, err = SplitToolResultForChat(item.Get("call_id").String(), content.Value(), false); err != nil {
-				panic(fmt.Sprintf("Responses 工具输出图片转换失败（应已在校验阶段拒绝）: %v", err))
+			text, images, err = SplitToolResultForChat(callID, value, false)
+			if err != nil {
+				return nil, nil, err
 			}
 		}
 	}
-	toolMessage = mustSet(toolMessage, "content", text)
+	message := chatMessage("tool", text)
+	message["tool_call_id"] = callID
+	return message, images, nil
+}
 
-	out = mustSetRaw(out, "messages.-1", toolMessage)
-	return out, images
+func responsesToolOutputHasImage(content any) bool {
+	_, hasImage := responsesToolOutputBlocks(content)
+	return hasImage
 }
 
 func responsesToolOutputContent(item gjson.Result) gjson.Result {
@@ -712,44 +535,4 @@ func stringifyResponsesToolOutputResult(item gjson.Result) string {
 		return tools.Raw
 	}
 	return ""
-}
-
-// convertToolsToOpenAIFormat 将 Responses tools 转换为 OpenAI Chat Completions tools 格式
-func convertToolsToOpenAIFormat(tools gjson.Result, out string) (string, bool) {
-	var chatCompletionsTools []interface{}
-
-	tools.ForEach(func(key, tool gjson.Result) bool {
-		var toolMap map[string]interface{}
-		if err := json.Unmarshal([]byte(tool.Raw), &toolMap); err != nil {
-			return true
-		}
-		chatTools, err := buildOpenAIChatToolsFromResponsesTool(toolMap, int(key.Int()))
-		if err != nil {
-			return true
-		}
-		for _, chatTool := range chatTools {
-			chatCompletionsTools = append(chatCompletionsTools, chatTool)
-		}
-
-		return true
-	})
-
-	if len(chatCompletionsTools) > 0 {
-		out = mustSet(out, "tools", chatCompletionsTools)
-		return out, true
-	}
-
-	return out, false
-}
-
-func pruneOpenAIChatToolControlFields(out string) string {
-	root := gjson.Parse(out)
-	tools := root.Get("tools")
-	hasTools := tools.Exists() && tools.IsArray() && len(tools.Array()) > 0
-	if hasTools {
-		return out
-	}
-
-	out = mustDelete(out, "tool_choice")
-	return mustDelete(out, "parallel_tool_calls")
 }

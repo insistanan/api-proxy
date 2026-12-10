@@ -151,7 +151,7 @@ func TestGeminiShadowStore_CloseWaitsForIO(t *testing.T) {
 	require.ErrorContains(t, err, "已关闭")
 	store.mu.Lock()
 	require.Nil(t, store.idleTimer)
-	require.Empty(t, store.sessions)
+	require.Empty(t, store.entries)
 	store.mu.Unlock()
 }
 

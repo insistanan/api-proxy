@@ -159,27 +159,24 @@ func (s *Store) HasSession(ctx context.Context, key string) (bool, error) {
 }
 
 func (s *Store) Session(ctx context.Context, key string, filtered bool) (SessionDetail, error) {
-	var detail SessionDetail
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return detail, err
-	}
-	defer sqlitedb.Rollback(tx, "Insights")
-	detail.Session, err = scanSession(tx.QueryRowContext(ctx, `SELECT `+sessionColumns+` FROM sessions s WHERE s.session_key=? AND s.subagent=0`, key))
-	if err == sql.ErrNoRows {
-		return detail, ErrNotFound
-	}
-	if err != nil {
-		return detail, err
-	}
-	detail.Turns, err = loadTurns(ctx, tx, key)
-	if err != nil {
-		return detail, err
-	}
-	if !filtered {
-		for i := range detail.Turns {
-			detail.Turns[i].Filtered = nil
+	return sqlitedb.TxResult(ctx, s.db, nil, "Insights", func(tx *sql.Tx) (SessionDetail, error) {
+		session, err := scanSession(tx.QueryRowContext(ctx, `SELECT `+sessionColumns+` FROM sessions s WHERE s.session_key=? AND s.subagent=0`, key))
+		detail := SessionDetail{Session: session}
+		if err == sql.ErrNoRows {
+			return detail, ErrNotFound
 		}
-	}
-	return detail, tx.Commit()
+		if err != nil {
+			return detail, err
+		}
+		detail.Turns, err = loadTurns(ctx, tx, key)
+		if err != nil {
+			return detail, err
+		}
+		if !filtered {
+			for i := range detail.Turns {
+				detail.Turns[i].Filtered = nil
+			}
+		}
+		return detail, nil
+	})
 }

@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"strings"
 
-	"insistanan/api-proxy/internal/protocol/items"
 	"insistanan/api-proxy/internal/protocol/types"
 )
 
@@ -12,23 +11,7 @@ import (
 // includeHistoryThinking materializes type=reasoning as assistant text; default false skips it.
 // When session history exists and client input already replays the same prefix, avoid double-append.
 func ResponsesToClaudeMessagesWithOptions(sess *types.Session, newInput interface{}, instructions string, includeHistoryThinking bool) ([]types.ClaudeMessage, string, error) {
-	newItems, err := parseResponsesInput(newInput)
-	if err != nil {
-		return nil, "", err
-	}
-
-	// 在 Responses item 层统一合并，再转换为目标协议。不能先转换成 Claude
-	// message 再去重，因为转换会丢失 item id/call_id/encrypted_content 等
-	// 能证明“这是历史重放”的身份信息。
-	mergedItems := newItems
-	if sess != nil && len(sess.Messages) > 0 {
-		mergedItems = respitems.MergeResponsesItemsDedup(sess.Messages, newItems)
-	}
-	if respitems.ResponsesItemsContainCompaction(mergedItems) {
-		return nil, "", &types.UnsupportedProtocolError{Err: fmt.Errorf("Responses compaction item 只能由 Responses 原生上游处理，无法转换为 Claude Messages")}
-	}
-
-	mergedItems, instructions, err = extractResponsesSystem(mergedItems, instructions)
+	mergedItems, instructions, err := responsesMessagesAndSystem(sess, newInput, instructions, "Claude Messages")
 	if err != nil {
 		return nil, "", err
 	}
@@ -51,39 +34,20 @@ func responsesItemToClaudeMessageWithOptions(item types.ResponsesItem, includeHi
 	case "additional_tools":
 		// 工具声明已合并到请求 tools，不应伪造成 developer 聊天消息。
 		return nil, nil
-	case "message":
-		role := normalizeResponsesMessageRole(item.Role)
-
+	case "message", "text":
 		contentBlocks := buildClaudeMessageContent(item.Content)
 		if len(contentBlocks) == 0 {
+			if item.Type == "text" {
+				return nil, fmt.Errorf("text 类型的 content 不能为空")
+			}
 			return nil, nil
 		}
-
 		return &types.ClaudeMessage{
-			Role:    role,
+			Role:    normalizeResponsesMessageRole(item.Role),
 			Content: contentBlocks,
 		}, nil
 
-	case "text":
-		contentBlocks := buildClaudeMessageContent(item.Content)
-		if len(contentBlocks) == 0 {
-			return nil, fmt.Errorf("text 类型的 content 不能为空")
-		}
-
-		role := normalizeResponsesMessageRole(item.Role)
-
-		return &types.ClaudeMessage{
-			Role:    role,
-			Content: contentBlocks,
-		}, nil
-
-	case "tool_call":
-		return responsesItemToClaudeToolMessage(item)
-
-	case "tool_result":
-		return responsesItemToClaudeToolMessage(item)
-
-	case "function_call", "function_call_output", "custom_tool_call", "custom_tool_call_output", "tool_search_call", "tool_search_output":
+	case "tool_call", "tool_result", "function_call", "function_call_output", "custom_tool_call", "custom_tool_call_output", "tool_search_call", "tool_search_output":
 		return responsesItemToClaudeToolMessage(item)
 
 	case "reasoning":

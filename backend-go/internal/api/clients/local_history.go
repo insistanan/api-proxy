@@ -1,66 +1,29 @@
 package clients
 
 import (
+	"context"
 	"strconv"
 
 	"github.com/gin-gonic/gin"
+	"insistanan/api-proxy/internal/api/common"
 	"insistanan/api-proxy/internal/clients/history"
 )
 
 // RegisterLocalHistory 与网关对话接口分开，浏览器只能提交扫描得到的会话键。
 func RegisterLocalHistory(group *gin.RouterGroup, service *history.Service) {
-	group.POST("/local-sessions/:key/delete-preview", func(c *gin.Context) {
-		c.Header("Cache-Control", "no-store")
-		result, err := service.PreviewDelete(c.Request.Context(), c.Param("key"))
-		if err != nil {
-			c.JSON(409, gin.H{"error": err.Error()})
-			return
-		}
-		c.JSON(200, result)
-	})
-	group.DELETE("/local-sessions/:key", func(c *gin.Context) {
-		c.Header("Cache-Control", "no-store")
-		var request struct {
-			Token string `json:"token"`
-		}
-		if err := c.ShouldBindJSON(&request); err != nil || request.Token == "" {
-			c.JSON(400, gin.H{"error": "删除确认参数无效"})
-			return
-		}
-		result, err := service.Delete(c.Request.Context(), c.Param("key"), request.Token)
-		if err != nil {
-			c.JSON(409, gin.H{"error": err.Error(), "backup": result.Backup, "committed": result.Committed})
-			return
-		}
-		c.JSON(200, result)
-	})
-	group.POST("/local-sessions/restore", func(c *gin.Context) {
-		c.Header("Cache-Control", "no-store")
-		var request struct {
-			Token string `json:"token"`
-		}
-		if err := c.ShouldBindJSON(&request); err != nil || request.Token == "" {
-			c.JSON(400, gin.H{"error": "恢复参数无效"})
-			return
-		}
-		result, err := service.UndoDelete(c.Request.Context(), request.Token)
-		if err != nil {
-			c.JSON(409, gin.H{"error": err.Error(), "backup": result.Backup, "committed": result.Committed})
-			return
-		}
-		c.JSON(200, result)
-	})
-	group.GET("/local-sessions/:key/search", func(c *gin.Context) {
-		c.Header("Cache-Control", "no-store")
+	routes := group.Group("/local-sessions", common.NoStore)
+	routes.POST("/:key/delete-preview", common.JSONHandler(200, func(c *gin.Context) (history.DeletePreview, error) {
+		return service.PreviewDelete(c.Request.Context(), c.Param("key"))
+	}, historyConflict))
+	routes.DELETE("/:key", historyDeleteToken("删除确认参数无效", service.Delete))
+	routes.POST("/restore", historyDeleteToken("恢复参数无效", func(ctx context.Context, _, token string) (history.DeleteResult, error) {
+		return service.UndoDelete(ctx, token)
+	}))
+	routes.GET("/:key/search", func(c *gin.Context) {
 		matches, truncated, revision, err := service.Search(c.Request.Context(), c.Param("key"), c.Query("q"))
-		if err != nil {
-			c.JSON(400, gin.H{"error": err.Error()})
-			return
-		}
-		c.JSON(200, gin.H{"matches": matches, "truncated": truncated, "revision": revision})
+		common.WriteJSON(c, 200, gin.H{"matches": matches, "truncated": truncated, "revision": revision}, err, historyBadRequest)
 	})
-	group.GET("/local-sessions", func(c *gin.Context) {
-		c.Header("Cache-Control", "no-store")
+	routes.GET("", func(c *gin.Context) {
 		offset, offsetErr := strconv.Atoi(c.DefaultQuery("offset", "0"))
 		limit, limitErr := strconv.Atoi(c.DefaultQuery("limit", "50"))
 		if offsetErr != nil || limitErr != nil {
@@ -68,14 +31,9 @@ func RegisterLocalHistory(group *gin.RouterGroup, service *history.Service) {
 			return
 		}
 		result, err := service.Query(c.Request.Context(), c.Query("agent"), c.Query("q"), c.Query("project"), offset, limit, c.Query("refresh") == "true")
-		if err != nil {
-			c.JSON(400, gin.H{"error": err.Error()})
-			return
-		}
-		c.JSON(200, result)
+		common.WriteJSON(c, 200, result, err, historyBadRequest)
 	})
-	group.GET("/local-sessions/:key/messages", func(c *gin.Context) {
-		c.Header("Cache-Control", "no-store")
+	routes.GET("/:key/messages", func(c *gin.Context) {
 		offset, err := strconv.Atoi(c.DefaultQuery("offset", "-1"))
 		if err != nil || offset < -1 {
 			c.JSON(400, gin.H{"error": "消息偏移无效"})
@@ -87,14 +45,9 @@ func RegisterLocalHistory(group *gin.RouterGroup, service *history.Service) {
 			return
 		}
 		result, err := service.Page(c.Request.Context(), c.Param("key"), c.Query("revision"), offset, limit)
-		if err != nil {
-			c.JSON(409, gin.H{"error": err.Error()})
-			return
-		}
-		c.JSON(200, result)
+		common.WriteJSON(c, 200, result, err, historyConflict)
 	})
-	group.GET("/local-sessions/:key/content", func(c *gin.Context) {
-		c.Header("Cache-Control", "no-store")
+	routes.GET("/:key/content", func(c *gin.Context) {
 		values := make([]int, 4)
 		for index, name := range []string{"message", "block", "offset", "limit"} {
 			fallback := "0"
@@ -113,10 +66,32 @@ func RegisterLocalHistory(group *gin.RouterGroup, service *history.Service) {
 			return
 		}
 		text, total, err := service.Content(c.Request.Context(), c.Param("key"), c.Query("revision"), values[0], values[1], values[2], values[3])
-		if err != nil {
-			c.JSON(409, gin.H{"error": err.Error()})
+		common.WriteJSON(c, 200, gin.H{"text": text, "total": total}, err, historyConflict)
+	})
+}
+
+func historyBadRequest(c *gin.Context, err error) {
+	c.JSON(400, gin.H{"error": err.Error()})
+}
+
+func historyConflict(c *gin.Context, err error) {
+	c.JSON(409, gin.H{"error": err.Error()})
+}
+
+func historyDeleteToken(invalid string, change func(context.Context, string, string) (history.DeleteResult, error)) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		var request struct {
+			Token string `json:"token"`
+		}
+		if err := c.ShouldBindJSON(&request); err != nil || request.Token == "" {
+			c.JSON(400, gin.H{"error": invalid})
 			return
 		}
-		c.JSON(200, gin.H{"text": text, "total": total})
-	})
+		result, err := change(c.Request.Context(), c.Param("key"), request.Token)
+		if err != nil {
+			c.JSON(409, gin.H{"error": err.Error(), "backup": result.Backup, "committed": result.Committed})
+			return
+		}
+		c.JSON(200, result)
+	}
 }

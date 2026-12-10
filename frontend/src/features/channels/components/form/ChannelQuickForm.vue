@@ -4,7 +4,6 @@
     v-model="quickInput"
     label="输入内容"
     placeholder="每行输入一个 API Key、Base URL 或渠道名称&#10;&#10;示例:&#10;name: 备用 OpenAI 渠道&#10;sk-xxx-your-api-key&#10;https://api.example.com/v1"
-    variant="outlined"
     rows="6"
     no-resize
     autofocus
@@ -26,7 +25,6 @@
       label="渠道名称 (可选)"
       placeholder="不填则从输入内容识别或自动生成"
       prepend-inner-icon="mdi-tag"
-      variant="outlined"
       density="comfortable"
     />
 
@@ -36,8 +34,6 @@
       label="上游服务类型"
       :items="serviceTypeOptions"
       prepend-inner-icon="mdi-cog"
-      variant="outlined"
-      density="comfortable"
     />
 
     <UiSelect
@@ -47,8 +43,6 @@
       :items="poolOptions"
       :loading="poolsLoading"
       :error-messages="poolLoadError"
-      variant="outlined"
-      density="comfortable"
     />
 
     <UiSelect
@@ -57,31 +51,13 @@
       label="客户端身份"
       :items="clientIdentityModeItems"
       :hint="clientIdentityHint"
-      variant="outlined"
-      density="comfortable"
     />
   </div>
 
   <!-- 检测状态提示 -->
-  <ImagesChannelProtocolFields
-    v-if="channelType === 'images'"
-    v-model:service-type="form.serviceType"
-    v-model:responses-model="form.responsesModel"
-    :model-options="targetModelOptions"
-    :models-loading="fetchingModels"
-    :models-error="fetchModelsError"
-    class="mt-4"
-    @fetch-models="handleFetchModels('')"
-  />
-  <ImagesOutputFields
-    v-if="channelType === 'images'"
-    v-model:output-format="form.imagesOutputFormat"
-    v-model:frame-count="form.imagesFrameCount"
-    v-model:frame-duration-ms="form.imagesFrameDurationMs"
-    :service-type="form.serviceType"
-    class="mt-4"
-  />
-  <UiCard variant="outlined" class="mt-4 detection-status-card" rounded="lg">
+  <ImagesChannelProtocolFields v-if="channelType === 'images'" :editor="editor" class="mt-4" />
+  <ImagesOutputFields v-if="channelType === 'images'" :editor="editor" class="mt-4" />
+  <UiCard class="mt-4 detection-status-card">
     <div class="p-4 p-4">
       <div class="flex flex-col gap-3">
         <!-- Base URL 检测 -->
@@ -95,10 +71,6 @@
               <UiSwitch
                 v-model="autoCompleteUrl"
                 label="自动补全请求地址"
-                color="primary"
-                density="compact"
-                inset
-                hide-details
                 class="grow-0"
               />
             </div>
@@ -208,10 +180,6 @@ const {
   poolOptions,
   poolsLoading,
   poolLoadError,
-  targetModelOptions,
-  fetchingModels,
-  fetchModelsError,
-  handleFetchModels,
   imagesProtocolLabel,
   channelType
 } = props.editor

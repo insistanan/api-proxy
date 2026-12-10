@@ -31,7 +31,7 @@
     <PromptShareDialog v-if="shareOpen" v-model="shareOpen" :prompts="sharing" />
     <PromptImportDialog v-if="importOpen" v-model="importOpen" />
     <DraftGuard :dirty="false" :busy="busy" guard-updates />
-    <ConfirmDialog :model-value="pending !== null" :message="pending?.message ?? ''" :confirm-text="pending?.confirmText" @update:model-value="cancelConfirm" @confirm="acceptConfirm" />
+    <ConfirmDialog v-bind="confirmDialog" />
   </section>
 </template>
 <script setup lang="ts">
@@ -56,7 +56,7 @@ import PromptImportDialog from '@/features/extensions/prompts/components/PromptI
 import type { PromptSnippet, SharedPrompt } from '@/types/prompt-library'
 
 const { store, search, tag, loading, error, busy, selection, tags, filtered, selected, load, togglePin, remove, selectVisible } = usePromptLibrary()
-const { pending, askConfirm, acceptConfirm, cancelConfirm } = useConfirm()
+const { askConfirm, dialog: confirmDialog } = useConfirm()
 const { showToast } = useToast()
 const page = ref(1)
 const pageCount = computed(() => Math.max(1, Math.ceil(filtered.value.length / 24)))

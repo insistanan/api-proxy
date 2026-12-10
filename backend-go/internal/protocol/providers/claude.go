@@ -1,7 +1,6 @@
 package providers
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -118,17 +117,13 @@ func (p *ClaudeProvider) buildRequest(input RequestInput, upstream *conversion.C
 	}
 
 	// 首次发送与重试必须读取同一份最终载荷，不能捕获仍在改写的 bodyBytes。
-	requestBody := bodyBytes
-	if len(requestBody) > 0 {
-		req.Body = io.NopCloser(bytes.NewReader(requestBody))
-		req.GetBody = func() (io.ReadCloser, error) {
-			return io.NopCloser(bytes.NewReader(requestBody)), nil
-		}
+	if len(bodyBytes) > 0 {
+		upstreamreq.SetReplayableBody(req, bodyBytes)
+	} else {
+		req.Header.Del("Content-Length")
 	}
-	req.ContentLength = int64(len(requestBody))
-	req.Header.Del("Content-Length")
 
-	return &RequestOutcome{Request: req, OriginalBody: bodyBytes}, nil
+	return &RequestOutcome{Request: req}, nil
 }
 
 // ConvertToClaudeResponse 转换为 Claude 响应（直接透传）
@@ -140,25 +135,10 @@ func (p *ClaudeProvider) ConvertToClaudeResponse(providerResp *types.ProviderRes
 	return &claudeResp, nil
 }
 
-// HandleStreamResponseCtx 处理流式响应（直接透传，支持客户端断连中止）
-// 发送事件和读取正文都绑定 ctx，消费方退出后不会阻塞在 channel 或上游读取中。
+// HandleStreamResponseCtx 透传完整事件并验证 Claude 终态。
 func (p *ClaudeProvider) HandleStreamResponseCtx(ctx context.Context, body io.ReadCloser) (<-chan string, <-chan error, error) {
-	pump := newStreamPump(ctx)
-	eventChan, errChan := pump.eventChan, pump.errChan
-
-	go func() {
-		defer close(eventChan)
-		defer close(errChan)
-		defer codec.BindStreamBody(ctx, body)()
-
-		scanner := pump.newScanner(body)
-		for scanner.Scan() {
-			event := scanner.Event()
-			line, err := scanner.DataLine()
-			if err != nil {
-				pump.fail(err)
-				return
-			}
+	return startStream(ctx, body, func(pump *streamPump, scanner *codec.SSEEventReader) {
+		if pump.read(scanner, func(event codec.SSEEvent, line string) streamStep {
 			payload, _ := codec.SSEDataJSON(line)
 			var data struct {
 				Type  string          `json:"type"`
@@ -167,25 +147,20 @@ func (p *ClaudeProvider) HandleStreamResponseCtx(ctx context.Context, body io.Re
 			if payload != "" {
 				if err := json.Unmarshal([]byte(payload), &data); err != nil {
 					pump.fail(err)
-					return
+					return streamDone
 				}
 			}
 			if event.Name == "error" || data.Type == "error" || (len(data.Error) > 0 && string(data.Error) != "null") {
 				pump.fail(NewUpstreamStreamFailedError(proxycoreIsModelCapacity(payload), payload))
-				return
+				return streamDone
 			}
-			// 下游安全与用量钩子共享单载荷事件；未知 JSON 字段保持原样。
-			output, err := event.Normalized()
-			if err != nil {
-				pump.fail(err)
-				return
+			// 下游安全与用量钩子共享一个已校验的载荷；未知字段保持原样。
+			if !pump.send(event.WithDataLine(line)) || data.Type == "message_stop" {
+				return streamDone
 			}
-			if !pump.send(output) || data.Type == "message_stop" {
-				return
-			}
+			return streamNext
+		}) {
+			pump.finishRead(false, scanner.Err())
 		}
-		pump.finishRead(false, scanner.Err())
-	}()
-
-	return eventChan, errChan, nil
+	})
 }

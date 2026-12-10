@@ -1,8 +1,8 @@
 <template>
-  <AppDialog :model-value="modelValue" title="复盘与群聊设置" :busy="busy" @update:model-value="close">
+  <AppDialog :model-value="modelValue" title="复盘与群聊设置" :busy="busy" :confirm="{ text: '保存设置', color: '', loading: busy, disabled: !draft || !dirty }" @update:model-value="close" @confirm="requestSave">
     <p v-if="error" role="alert" class="mb-4 text-destructive">{{ error }}</p>
     <fieldset v-if="draft" :disabled="busy" class="space-y-6">
-      <UiSelect v-model="draft.fallbackProtocol" :items="protocols" :disabled="busy" label="无来源任务的入口协议" hint="优先沿用会话或模型历史的入口。仅在来源缺失或并列时使用此选择；留空会报错。" persistent-hint />
+      <UiSelect v-model="draft.fallbackProtocol" :items="protocols" :disabled="busy" label="无来源任务的入口协议" hint="优先沿用会话或模型历史的入口。仅在来源缺失或并列时使用此选择；留空会报错。" />
       <section class="space-y-3">
         <h3 class="font-semibold">对话复盘</h3>
         <label class="flex items-center gap-2"><input v-model="draft.review.autoEnabled" type="checkbox" class="size-4 accent-primary" /> 自动复盘已结束的会话</label>
@@ -29,12 +29,9 @@
         <UiButton color="error" variant="outlined" :disabled="confirmation !== clearText" @click="requestClear">{{ clearText }}</UiButton>
       </section>
     </fieldset>
-    <template #actions>
-      <UiButton variant="text" :disabled="busy" @click="close(false)">取消</UiButton>
-      <UiButton :disabled="!draft || !dirty" :loading="busy" @click="requestSave">保存设置</UiButton>
-    </template>
+
   </AppDialog>
-  <ConfirmDialog :model-value="pending !== null" :title="pending?.title" :message="pending?.message ?? ''" :confirm-text="pending?.confirmText" :confirm-color="pending?.confirmColor" @update:model-value="cancelConfirm" @confirm="acceptConfirm" />
+  <ConfirmDialog v-bind="confirmDialog" />
   <DraftGuard :dirty="modelValue && dirty" :busy="busy" />
 </template>
 <script setup lang="ts">
@@ -67,7 +64,7 @@ const confirmation = ref('')
 const busy = ref(false)
 const clearText = computed(() => props.scope === 'chat' ? '清空群聊' : '清空素材')
 const { dirty, markSaved } = useDraftSnapshot(() => draft.value)
-const { pending, askConfirm, acceptConfirm, cancelConfirm } = useConfirm()
+const { askConfirm, dialog: confirmDialog, cancelConfirm } = useConfirm()
 const { showToast } = useToast()
 let controller: AbortController | undefined
 

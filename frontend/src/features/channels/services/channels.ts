@@ -1,5 +1,5 @@
 // 渠道与指标 API：复用统一 HTTP 基础层，保留端点与返回契约。
-import { apiRequest } from '@/shared/services/http'
+import { apiRequest, apiJSON, apiEndpoint, apiJSONEndpoint } from '@/shared/services/http'
 import type {
   ChannelDeletionImpact,
   ChannelDashboardResponse,
@@ -58,34 +58,30 @@ export const channelsApi = {
     const p = `/${type}`
     return {
       getChannels: () => apiRequest(`${p}/channels`),
-      addChannel: channel => apiRequest(`${p}/channels`, { method: 'POST', body: JSON.stringify(channel) }),
+      addChannel: channel => apiJSON(`${p}/channels`, 'POST', channel),
       updateChannel: (id, channel, expectedChannelId) =>
-        apiRequest(`${p}/channels/${id}`, { method: 'PUT', body: JSON.stringify({ ...channel, expectedChannelId }) }),
+        apiJSON(`${p}/channels/${id}`, 'PUT', { ...channel, expectedChannelId }),
       deleteChannel: (id, expectedId) => apiRequest(`${p}/channels/${id}`, { method: 'DELETE', headers: channelIdentity(expectedId) }),
       addKey: (channelId, apiKey, expectedId) =>
-        apiRequest(`${p}/channels/${channelId}/keys`, { method: 'POST', headers: channelIdentity(expectedId), body: JSON.stringify({ apiKey }) }),
+        apiJSON(`${p}/channels/${channelId}/keys`, 'POST', { apiKey }, { headers: channelIdentity(expectedId) }),
       removeKey: (channelId, apiKey, expectedId) =>
-        apiRequest(`${p}/channels/${channelId}/keys`, { method: 'DELETE', headers: channelIdentity(expectedId), body: JSON.stringify({ apiKey }) }),
+        apiJSON(`${p}/channels/${channelId}/keys`, 'DELETE', { apiKey }, { headers: channelIdentity(expectedId) }),
       moveKeyToTop: (channelId, apiKey, expectedId) =>
-        apiRequest(`${p}/channels/${channelId}/keys/top`, { method: 'POST', headers: channelIdentity(expectedId), body: JSON.stringify({ apiKey }) }),
+        apiJSON(`${p}/channels/${channelId}/keys/top`, 'POST', { apiKey }, { headers: channelIdentity(expectedId) }),
       moveKeyToBottom: (channelId, apiKey, expectedId) =>
-        apiRequest(`${p}/channels/${channelId}/keys/bottom`, { method: 'POST', headers: channelIdentity(expectedId), body: JSON.stringify({ apiKey }) }),
-      reorder: order => apiRequest(`${p}/channels/reorder`, { method: 'POST', body: JSON.stringify({ order }) }),
+        apiJSON(`${p}/channels/${channelId}/keys/bottom`, 'POST', { apiKey }, { headers: channelIdentity(expectedId) }),
+      reorder: order => apiJSON(`${p}/channels/reorder`, 'POST', { order }),
       setStatus: (channelId, status, expectedId) =>
-        apiRequest(`${p}/channels/${channelId}/status`, { method: 'PATCH', headers: channelIdentity(expectedId), body: JSON.stringify({ status }) }),
+        apiJSON(`${p}/channels/${channelId}/status`, 'PATCH', { status }, { headers: channelIdentity(expectedId) }),
       setPromotion: (channelId, durationSeconds, count, expectedId) => {
         const duration = normalizePromotionValue(durationSeconds)
         const normalizedCount = normalizePromotionValue(count)
-        return apiRequest(`${p}/channels/${channelId}/promotion`, {
-          method: 'POST',
-          headers: channelIdentity(expectedId),
-          body: JSON.stringify({ duration, count: normalizedCount })
-        })
+        return apiJSON(`${p}/channels/${channelId}/promotion`, 'POST', { duration, count: normalizedCount }, { headers: channelIdentity(expectedId) })
       },
       pingChannel: id => apiRequest(`${p}/ping/${id}`),
       pingAllChannels: () => apiRequest(`${p}/ping`),
       updateLoadBalance: strategy =>
-        apiRequest(`${p}/loadbalance`, { method: 'PUT', body: JSON.stringify({ strategy }) }),
+        apiJSON(`${p}/loadbalance`, 'PUT', { strategy }),
       resumeChannel: (channelId, expectedId) => apiRequest(`${p}/channels/${channelId}/resume`, { method: 'POST', headers: channelIdentity(expectedId) }),
       getChannelMetrics: () => apiRequest(`${p}/channels/metrics`),
       getChannelMetricsHistory: (duration = '24h') =>
@@ -108,15 +104,13 @@ export const channelsApi = {
   },
 
   // 四个会话协议共享的公用纯图片理解池，渠道自带所属协议。
-  async getVisionChannels(): Promise<VisionChannelsResponse> {
-    return apiRequest('/vision-channels')
-  },
+  getVisionChannels: apiEndpoint<VisionChannelsResponse>('/vision-channels'),
 
   async createChannelPool(
     type: ApiTab,
     pool: Pick<ChannelPool, 'name' | 'modelMatcher'>
   ): Promise<{ pool: ChannelPool }> {
-    return apiRequest(`/${type}/pools`, { method: 'POST', body: JSON.stringify(pool) })
+    return apiJSON(`/${type}/pools`, 'POST', pool)
   },
 
   async updateChannelPool(
@@ -124,7 +118,7 @@ export const channelsApi = {
     id: string,
     pool: Partial<Pick<ChannelPool, 'name' | 'modelMatcher'>>
   ): Promise<void> {
-    await apiRequest(`/${type}/pools/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(pool) })
+    await apiJSON(`/${type}/pools/${encodeURIComponent(id)}`, 'PUT', pool)
   },
 
   async deleteChannelPool(type: ApiTab, id: string): Promise<void> {
@@ -135,7 +129,7 @@ export const channelsApi = {
     type: ApiTab,
     pools: Array<{ poolId: string; channelIds: string[] }>
   ): Promise<void> {
-    await apiRequest(`/${type}/pools/layout`, { method: 'PUT', body: JSON.stringify({ pools }) })
+    await apiJSON(`/${type}/pools/layout`, 'PUT', { pools })
   },
 
   // ============== 多渠道调度 API ==============
@@ -157,9 +151,7 @@ export const channelsApi = {
   },
 
   // 获取渠道指标
-  async getChannelMetrics(): Promise<ChannelMetrics[]> {
-    return apiRequest('/messages/channels/metrics')
-  },
+  getChannelMetrics: apiEndpoint<ChannelMetrics[]>('/messages/channels/metrics'),
 
   // 获取调度器统计信息
   async getSchedulerStats(type?: ApiTab): Promise<{
@@ -183,12 +175,7 @@ export const channelsApi = {
     return apiRequest(`/${type}/channels/${channelId}/logs`)
   },
 
-  async discoverUpstreamModels(request: UpstreamModelsRequest): Promise<ModelsResponse> {
-    return apiRequest('/upstream/models', {
-      method: 'POST',
-      body: JSON.stringify(request)
-    })
-  },
+  discoverUpstreamModels: apiJSONEndpoint<UpstreamModelsRequest, ModelsResponse>('/upstream/models', 'POST'),
 
   // ============== 历史指标 API ==============
 

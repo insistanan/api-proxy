@@ -2,27 +2,27 @@ package codec
 
 import (
 	"encoding/json"
-	"sort"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 )
 
 // StreamSynthesizer 流式响应内容合成器
 type StreamSynthesizer struct {
-	serviceType         string
-	synthesizedContent  strings.Builder
-	toolCallAccumulator map[int]*ToolCall
-	parseFailed         bool
-	maxBytes            int
-	consumed            int
-	truncated           bool
+	serviceType        string
+	synthesizedContent strings.Builder
+	toolCalls          map[int]*synthToolCall
+	parseFailed        bool
+	maxBytes           int
+	consumed           int
+	truncated          bool
 
 	// responses专用累积器
 	responsesText map[int]*strings.Builder
 }
 
-// ToolCall 工具调用累积器
-type ToolCall struct {
+type synthToolCall struct {
 	ID        string
 	Name      string
 	Arguments strings.Builder
@@ -31,62 +31,48 @@ type ToolCall struct {
 // NewStreamSynthesizer 创建新的流合成器
 func NewStreamSynthesizer(serviceType string, maxBytes int) *StreamSynthesizer {
 	return &StreamSynthesizer{
-		maxBytes:            maxBytes,
-		serviceType:         serviceType,
-		toolCallAccumulator: make(map[int]*ToolCall),
-		responsesText:       make(map[int]*strings.Builder),
+		maxBytes:      maxBytes,
+		serviceType:   serviceType,
+		toolCalls:     make(map[int]*synthToolCall),
+		responsesText: make(map[int]*strings.Builder),
 	}
 }
 
-// ProcessLine 处理SSE流的一行
-func (s *StreamSynthesizer) ProcessLine(line string) {
-	if s.truncated {
-		return
-	}
-	if len(line) > s.maxBytes-s.consumed {
+func (s *StreamSynthesizer) consume(bytes int) bool {
+	if s.truncated || bytes > s.maxBytes-s.consumed {
 		s.truncated = true
+		return false
+	}
+	s.consumed += bytes
+	return true
+}
+
+func (s *StreamSynthesizer) ProcessLine(line string) {
+	if !s.consume(len(line)) {
 		return
 	}
-	s.consumed += len(line)
-	// 上游行可能带缩进或回车，先归一再判 data 前缀；判定与载荷清理走 ParseSSEDataLine 单一出处
-	jsonStr, ok := SSEDataJSON(strings.TrimSpace(line))
+	raw, ok := SSEDataJSON(strings.TrimSpace(line))
 	if !ok {
 		return
 	}
-
-	// 解析JSON - 不再因失败而停止处理
-	var data map[string]interface{}
-	if err := json.Unmarshal([]byte(jsonStr), &data); err != nil {
-		// 记录解析失败但继续处理后续行，而不是完全停止
+	var data map[string]any
+	if err := json.Unmarshal([]byte(raw), &data); err != nil {
 		if !s.parseFailed {
-			s.parseFailed = true
 			s.synthesizedContent.WriteString("\n[解析警告: 部分JSON解析失败，将显示原始文本内容]")
 		}
+		s.parseFailed = true
 		return
 	}
-
-	// 如果之前解析失败，但现在成功了，重置失败标记
-	if s.parseFailed {
-		s.parseFailed = false
-	}
-
+	s.parseFailed = false
 	s.dispatchParsed(data)
 }
 
-// ProcessEventData 复用调用方已解析的 SSE JSON 对象，避免每个事件重复反序列化。
-func (s *StreamSynthesizer) ProcessEventData(rawBytes int, data map[string]interface{}) {
-	if s.truncated || data == nil {
-		return
-	}
-	if rawBytes > s.maxBytes-s.consumed {
-		s.truncated = true
-		return
-	}
-	s.consumed += rawBytes
-	if s.parseFailed {
+// ProcessEventData 复用调用方已解析的 SSE JSON 对象。
+func (s *StreamSynthesizer) ProcessEventData(rawBytes int, data map[string]any) {
+	if data != nil && s.consume(rawBytes) {
 		s.parseFailed = false
+		s.dispatchParsed(data)
 	}
-	s.dispatchParsed(data)
 }
 
 func (s *StreamSynthesizer) dispatchParsed(data map[string]interface{}) {
@@ -103,467 +89,259 @@ func (s *StreamSynthesizer) dispatchParsed(data map[string]interface{}) {
 	}
 }
 
-// processResponses 处理OpenAI Responses流
-func (s *StreamSynthesizer) processResponses(data map[string]interface{}) {
-	typeStr, _ := data["type"].(string)
+func synthIndex(data map[string]any, key string) int {
+	index, _ := data[key].(float64)
+	return int(index)
+}
 
-	// 辅助方法：获取对应 output_index 的 builder
-	getBuilder := func(index int) *strings.Builder {
-		if s.responsesText[index] == nil {
-			s.responsesText[index] = &strings.Builder{}
-		}
-		return s.responsesText[index]
+func (s *StreamSynthesizer) tool(index int) *synthToolCall {
+	if s.toolCalls[index] == nil {
+		s.toolCalls[index] = &synthToolCall{}
 	}
+	return s.toolCalls[index]
+}
 
-	// 获取 output_index
-	getIndex := func() int {
-		if idx, ok := data["output_index"].(float64); ok {
-			return int(idx)
-		}
-		return 0
+func (s *StreamSynthesizer) responseText(index int) *strings.Builder {
+	if s.responsesText[index] == nil {
+		s.responsesText[index] = &strings.Builder{}
 	}
+	return s.responsesText[index]
+}
 
-	switch typeStr {
+func (s *StreamSynthesizer) processResponses(data map[string]any) {
+	index := synthIndex(data, "output_index")
+	switch data["type"] {
 	case "response.output_text.delta":
-		if delta, ok := data["delta"].(string); ok {
-			builder := getBuilder(getIndex())
-			builder.WriteString(delta)
+		if text, ok := StringField(data, "delta"); ok {
+			s.responseText(index).WriteString(text)
 		}
 	case "response.output_text.done":
-		builder := getBuilder(getIndex())
-		if text, ok := data["text"].(string); ok && text != "" {
-			builder.Reset()
-			builder.WriteString(text)
+		out := s.responseText(index)
+		if text, _ := StringField(data, "text"); text != "" {
+			out.Reset()
+			out.WriteString(text)
 		}
 	case "response.completed":
-		// 兜底：从最终响应提取文本
-		if respObj, ok := data["response"].(map[string]interface{}); ok {
-			if outputArr, ok := respObj["output"].([]interface{}); ok {
-				for i, item := range outputArr {
-					itemMap, ok := item.(map[string]interface{})
-					if !ok {
-						continue
-					}
-					if itemMap["type"] != "message" {
-						continue
-					}
-					contentArr, ok := itemMap["content"].([]interface{})
-					if !ok {
-						continue
-					}
-					for _, c := range contentArr {
-						cm, ok := c.(map[string]interface{})
-						if !ok {
-							continue
-						}
-						if cm["type"] != "output_text" {
-							continue
-						}
-						if text, ok := cm["text"].(string); ok && text != "" {
-							builder := getBuilder(i)
-							builder.Reset()
-							builder.WriteString(text)
-							break
-						}
-					}
+		response, _ := MapField(data, "response")
+		output, _ := SliceField(response, "output")
+		for index, raw := range output {
+			item, _ := AsMap(raw)
+			if item["type"] != "message" {
+				continue
+			}
+			parts, _ := SliceField(item, "content")
+			for _, rawPart := range parts {
+				part, _ := AsMap(rawPart)
+				if text, _ := StringField(part, "text"); part["type"] == "output_text" && text != "" {
+					out := s.responseText(index)
+					out.Reset()
+					out.WriteString(text)
+					break
 				}
 			}
 		}
 	case "response.output_item.added":
-		// 记录函数调用元数据（用于后续拼接日志）
-		if item, ok := data["item"].(map[string]interface{}); ok {
-			if itemType, _ := item["type"].(string); itemType == "function_call" {
-				index := getIndex()
-				if s.toolCallAccumulator[index] == nil {
-					s.toolCallAccumulator[index] = &ToolCall{}
-				}
-				acc := s.toolCallAccumulator[index]
-				if id, ok := item["id"].(string); ok && id != "" {
-					acc.ID = id
-				}
-				if name, ok := item["name"].(string); ok && name != "" {
-					acc.Name = name
-				}
-			}
+		item, _ := MapField(data, "item")
+		if item["type"] == "function_call" {
+			call := s.tool(index)
+			assignNonempty(&call.ID, item, "id")
+			assignNonempty(&call.Name, item, "name")
 		}
 	case "response.function_call_arguments.delta":
-		index := getIndex()
-		if s.toolCallAccumulator[index] == nil {
-			s.toolCallAccumulator[index] = &ToolCall{}
-		}
-		acc := s.toolCallAccumulator[index]
-		if id, ok := data["item_id"].(string); ok && id != "" {
-			acc.ID = id
-		}
-		if delta, ok := data["delta"].(string); ok {
-			acc.Arguments.WriteString(delta)
-		}
+		call := s.tool(index)
+		assignNonempty(&call.ID, data, "item_id")
+		delta, _ := StringField(data, "delta")
+		call.Arguments.WriteString(delta)
 	case "response.function_call_arguments.done":
-		index := getIndex()
-		if s.toolCallAccumulator[index] == nil {
-			s.toolCallAccumulator[index] = &ToolCall{}
+		call := s.tool(index)
+		assignNonempty(&call.ID, data, "item_id")
+		if args, _ := StringField(data, "arguments"); args != "" {
+			call.Arguments.Reset()
+			call.Arguments.WriteString(args)
 		}
-		acc := s.toolCallAccumulator[index]
-		if id, ok := data["item_id"].(string); ok && id != "" {
-			acc.ID = id
-		}
-		if args, ok := data["arguments"].(string); ok && args != "" {
-			acc.Arguments.Reset()
-			acc.Arguments.WriteString(args)
-		}
-		if name, ok := data["name"].(string); ok && name != "" {
-			acc.Name = name
-		}
-		if item, ok := data["item"].(map[string]interface{}); ok {
-			if name, ok := item["name"].(string); ok && name != "" {
-				acc.Name = name
-			}
+		assignNonempty(&call.Name, data, "name")
+		item, _ := MapField(data, "item")
+		assignNonempty(&call.Name, item, "name")
+	}
+}
+
+func assignNonempty(dst *string, fields map[string]any, key string) {
+	if value, _ := StringField(fields, key); value != "" {
+		*dst = value
+	}
+}
+
+func assignString(dst *string, fields map[string]any, key string) {
+	if value, ok := StringField(fields, key); ok {
+		*dst = value
+	}
+}
+
+func firstSynthObject(data map[string]any, key string) map[string]any {
+	items, _ := SliceField(data, key)
+	if len(items) == 0 {
+		return nil
+	}
+	item, _ := AsMap(items[0])
+	return item
+}
+
+func (s *StreamSynthesizer) appendField(data map[string]any, key string) {
+	text, _ := StringField(data, key)
+	s.synthesizedContent.WriteString(text)
+}
+
+func (s *StreamSynthesizer) processGemini(data map[string]any) {
+	content, _ := MapField(firstSynthObject(data, "candidates"), "content")
+	parts, _ := SliceField(content, "parts")
+	for _, raw := range parts {
+		part, _ := AsMap(raw)
+		s.appendField(part, "text")
+		if call, ok := MapField(part, "functionCall"); ok {
+			name, _ := StringField(call, "name")
+			writeSynthTool(&s.synthesizedContent, name, string(MustMarshal(call["args"])))
 		}
 	}
 }
 
-// processGemini 处理Gemini格式
-func (s *StreamSynthesizer) processGemini(data map[string]interface{}) {
-	candidates, ok := data["candidates"].([]interface{})
-	if !ok || len(candidates) == 0 {
-		return
-	}
-
-	candidate, ok := candidates[0].(map[string]interface{})
-	if !ok {
-		return
-	}
-
-	content, ok := candidate["content"].(map[string]interface{})
-	if !ok {
-		return
-	}
-
-	parts, ok := content["parts"].([]interface{})
-	if !ok {
-		return
-	}
-
-	for _, part := range parts {
-		partMap, ok := part.(map[string]interface{})
+func (s *StreamSynthesizer) processOpenAI(data map[string]any) {
+	delta, _ := MapField(firstSynthObject(data, "choices"), "delta")
+	s.appendField(delta, "content")
+	calls, _ := SliceField(delta, "tool_calls")
+	for _, raw := range calls {
+		call, ok := AsMap(raw)
 		if !ok {
 			continue
 		}
-
-		// 文本内容
-		if text, ok := partMap["text"].(string); ok {
-			s.synthesizedContent.WriteString(text)
-		}
-
-		// 函数调用
-		if functionCall, ok := partMap["functionCall"].(map[string]interface{}); ok {
-			name, _ := functionCall["name"].(string)
-			args := functionCall["args"]
-			argsJSON := MustMarshal(args)
-			s.synthesizedContent.WriteString("\nTool Call: ")
-			s.synthesizedContent.WriteString(name)
-			s.synthesizedContent.WriteString("(")
-			s.synthesizedContent.Write(argsJSON)
-			s.synthesizedContent.WriteString(")")
-		}
+		acc := s.tool(synthIndex(call, "index"))
+		assignString(&acc.ID, call, "id")
+		function, _ := MapField(call, "function")
+		assignString(&acc.Name, function, "name")
+		args, _ := StringField(function, "arguments")
+		acc.Arguments.WriteString(args)
 	}
 }
 
-// processOpenAI 处理OpenAI格式
-func (s *StreamSynthesizer) processOpenAI(data map[string]interface{}) {
-	choices, ok := data["choices"].([]interface{})
-	if !ok || len(choices) == 0 {
-		return
-	}
-
-	choice, ok := choices[0].(map[string]interface{})
-	if !ok {
-		return
-	}
-
-	delta, ok := choice["delta"].(map[string]interface{})
-	if !ok {
-		return
-	}
-
-	// 文本内容
-	if content, ok := delta["content"].(string); ok {
-		s.synthesizedContent.WriteString(content)
-	}
-
-	// 工具调用
-	if toolCalls, ok := delta["tool_calls"].([]interface{}); ok {
-		for _, tc := range toolCalls {
-			toolCallMap, ok := tc.(map[string]interface{})
-			if !ok {
-				continue
-			}
-
-			index := 0
-			if idx, ok := toolCallMap["index"].(float64); ok {
-				index = int(idx)
-			}
-
-			if s.toolCallAccumulator[index] == nil {
-				s.toolCallAccumulator[index] = &ToolCall{}
-			}
-
-			accumulated := s.toolCallAccumulator[index]
-
-			if id, ok := toolCallMap["id"].(string); ok {
-				accumulated.ID = id
-			}
-
-			if function, ok := toolCallMap["function"].(map[string]interface{}); ok {
-				if name, ok := function["name"].(string); ok {
-					accumulated.Name = name
-				}
-				if args, ok := function["arguments"].(string); ok {
-					accumulated.Arguments.WriteString(args)
-				}
-			}
-		}
-	}
-}
-
-// processClaude 处理Claude格式
-func (s *StreamSynthesizer) processClaude(data map[string]interface{}) {
-	eventType, _ := data["type"].(string)
-
-	switch eventType {
+func (s *StreamSynthesizer) processClaude(data map[string]any) {
+	switch data["type"] {
 	case "message_start":
-		// 从 message_start 中提取初始内容（如果有）
-		if msg, ok := data["message"].(map[string]interface{}); ok {
-			if content, ok := msg["content"].([]interface{}); ok {
-				for _, c := range content {
-					if cm, ok := c.(map[string]interface{}); ok {
-						if text, ok := cm["text"].(string); ok {
-							s.synthesizedContent.WriteString(text)
-						}
-					}
-				}
-			}
+		message, _ := MapField(data, "message")
+		content, _ := SliceField(message, "content")
+		for _, raw := range content {
+			part, _ := AsMap(raw)
+			s.appendField(part, "text")
 		}
-
 	case "content_block_start":
-		contentBlock, ok := data["content_block"].(map[string]interface{})
-		if !ok {
-			return
-		}
-
-		blockIndex := 0
-		if idx, ok := data["index"].(float64); ok {
-			blockIndex = int(idx)
-		}
-
-		blockType, _ := contentBlock["type"].(string)
-
-		switch blockType {
+		block, _ := MapField(data, "content_block")
+		switch block["type"] {
 		case "tool_use":
-			if s.toolCallAccumulator[blockIndex] == nil {
-				s.toolCallAccumulator[blockIndex] = &ToolCall{}
-			}
-			accumulated := s.toolCallAccumulator[blockIndex]
-			if id, ok := contentBlock["id"].(string); ok {
-				accumulated.ID = id
-			}
-			if name, ok := contentBlock["name"].(string); ok {
-				accumulated.Name = name
-			}
+			call := s.tool(synthIndex(data, "index"))
+			assignString(&call.ID, block, "id")
+			assignString(&call.Name, block, "name")
 		case "text":
-			// text 类型的 content_block_start 可能包含初始文本
-			if text, ok := contentBlock["text"].(string); ok && text != "" {
-				s.synthesizedContent.WriteString(text)
-			}
+			s.appendField(block, "text")
 		}
-
 	case "content_block_delta":
-		delta, ok := data["delta"].(map[string]interface{})
-		if !ok {
-			return
-		}
-
-		deltaType, _ := delta["type"].(string)
-
-		switch deltaType {
+		delta, _ := MapField(data, "delta")
+		switch delta["type"] {
 		case "text_delta":
-			if text, ok := delta["text"].(string); ok {
-				s.synthesizedContent.WriteString(text)
-			}
+			s.appendField(delta, "text")
 		case "input_json_delta":
-			if partialJSON, ok := delta["partial_json"].(string); ok {
-				blockIndex := 0
-				if idx, ok := data["index"].(float64); ok {
-					blockIndex = int(idx)
-				}
-
-				if s.toolCallAccumulator[blockIndex] == nil {
-					s.toolCallAccumulator[blockIndex] = &ToolCall{}
-				}
-
-				accumulated := s.toolCallAccumulator[blockIndex]
-				accumulated.Arguments.WriteString(partialJSON)
+			if args, ok := StringField(delta, "partial_json"); ok {
+				s.tool(synthIndex(data, "index")).Arguments.WriteString(args)
 			}
-		case "thinking_delta":
-			// thinking 内容不记录到合成内容中（可选：如需记录可取消注释）
-			// if thinking, ok := delta["thinking"].(string); ok {
-			// 	s.synthesizedContent.WriteString(thinking)
-			// }
 		}
-
 	case "message_delta":
-		// message_delta 通常包含 stop_reason 和 usage，不包含文本内容
-		// 但某些情况下可能有额外数据，这里做兜底处理
-		if delta, ok := data["delta"].(map[string]interface{}); ok {
-			if text, ok := delta["text"].(string); ok {
-				s.synthesizedContent.WriteString(text)
-			}
-		}
+		delta, _ := MapField(data, "delta")
+		s.appendField(delta, "text")
 	}
 }
 
-// GetSynthesizedContent 获取合成的内容
+func writeSynthTool(out *strings.Builder, name, args string) {
+	out.WriteString("\nTool Call: ")
+	out.WriteString(name)
+	out.WriteByte('(')
+	out.WriteString(args)
+	out.WriteByte(')')
+}
+
 func (s *StreamSynthesizer) GetSynthesizedContent() string {
-	// 不再完全失败，即使有解析错误也返回部分结果
-	var result string
-
+	content := s.synthesizedContent.String()
 	if s.serviceType == "responses" && len(s.responsesText) > 0 {
-		var builder strings.Builder
-		keys := make([]int, 0, len(s.responsesText))
-		for k := range s.responsesText {
-			keys = append(keys, k)
-		}
-		sort.Ints(keys)
-
-		for i, k := range keys {
-			text := s.responsesText[k].String()
-			if text == "" {
-				continue
+		var text strings.Builder
+		for _, index := range slices.Sorted(maps.Keys(s.responsesText)) {
+			if value := s.responsesText[index].String(); value != "" {
+				if text.Len() != 0 {
+					text.WriteByte('\n')
+				}
+				text.WriteString(value)
 			}
-			if i > 0 && builder.Len() > 0 {
-				builder.WriteString("\n")
-			}
-			builder.WriteString(text)
 		}
-		result = builder.String()
-	} else {
-		result = s.synthesizedContent.String()
+		content = text.String()
+	}
+	if len(s.toolCalls) == 0 && !s.truncated {
+		return content
 	}
 
-	// 添加工具调用信息
-	if len(s.toolCallAccumulator) > 0 {
-		// 修复分裂的工具调用：检测并合并元数据和参数分离的情况
-		s.mergeSplitToolCalls()
-
-		// 按 index 排序输出，避免 map 遍历顺序不稳定
-		indices := make([]int, 0, len(s.toolCallAccumulator))
-		for idx := range s.toolCallAccumulator {
-			indices = append(indices, idx)
+	var out strings.Builder
+	out.WriteString(content)
+	indices := slices.Sorted(maps.Keys(s.toolCalls))
+	s.mergeSplitToolCalls(indices)
+	for _, index := range indices {
+		if tool := s.toolCalls[index]; tool != nil {
+			writeAccumulatedTool(&out, index, tool)
 		}
-		sort.Ints(indices)
-
-		var toolCallsBuilder strings.Builder
-		for _, index := range indices {
-			tool := s.toolCallAccumulator[index]
-			args := tool.Arguments.String()
-			if args == "" {
-				args = "{}"
-			}
-
-			name := tool.Name
-			if name == "" {
-				name = "unknown_function"
-			}
-
-			id := tool.ID
-			if id == "" {
-				id = "tool_" + strconv.Itoa(index)
-			}
-
-			toolCallsBuilder.WriteString("\nTool Call: ")
-			toolCallsBuilder.WriteString(name)
-			toolCallsBuilder.WriteString("(")
-
-			// 尝试格式化JSON
-			var parsedArgs interface{}
-			if err := json.Unmarshal([]byte(args), &parsedArgs); err == nil {
-				prettyArgs := MustMarshal(parsedArgs)
-				toolCallsBuilder.Write(prettyArgs)
-			} else {
-				toolCallsBuilder.WriteString(args)
-			}
-
-			toolCallsBuilder.WriteString(") [ID: ")
-			toolCallsBuilder.WriteString(id)
-			toolCallsBuilder.WriteString("]")
-		}
-
-		result += toolCallsBuilder.String()
 	}
-
 	if s.truncated {
-		result += "\n[日志已截断]"
+		out.WriteString("\n[日志已截断]")
 	}
-	return result
+	return out.String()
 }
 
-// mergeSplitToolCalls 修复分裂的工具调用
-// 问题场景：上游返回的工具调用被意外分成两个 content_block：
-// - 第一个 block 有 name 和 id，但参数为空 "{}"
-// - 第二个 block 没有 name（显示为 unknown_function），但有完整参数
-// 此方法检测并合并这种情况
-func (s *StreamSynthesizer) mergeSplitToolCalls() {
-	if len(s.toolCallAccumulator) < 2 {
-		return
+func writeAccumulatedTool(out *strings.Builder, index int, tool *synthToolCall) {
+	id, name, args := tool.ID, tool.Name, tool.Arguments.String()
+	if id == "" {
+		id = "tool_" + strconv.Itoa(index)
 	}
-
-	// 收集所有索引并排序
-	indices := make([]int, 0, len(s.toolCallAccumulator))
-	for idx := range s.toolCallAccumulator {
-		indices = append(indices, idx)
+	if name == "" {
+		name = "unknown_function"
 	}
-	sort.Ints(indices)
+	if args == "" {
+		args = "{}"
+	}
+	var parsed any
+	if err := json.Unmarshal([]byte(args), &parsed); err == nil {
+		args = string(MustMarshal(parsed))
+	}
+	writeSynthTool(out, name, args)
+	out.WriteString(" [ID: ")
+	out.WriteString(id)
+	out.WriteByte(']')
+}
 
-	// 检测分裂模式：有 name 但参数为空/"{}" 的 block，后面紧跟无 name 但有参数的 block
-	toDelete := make(map[int]bool)
-
-	for i := 0; i < len(indices)-1; i++ {
-		currIdx := indices[i]
-		nextIdx := indices[i+1]
-
-		// 约束：只合并连续的 index（防止误合并不相关的调用）
-		if nextIdx != currIdx+1 {
+// 有些上游把工具名称与参数放入相邻块。仅合并身份一致、前块有名称
+// 但无参数、后块只有参数的一对块。
+func (s *StreamSynthesizer) mergeSplitToolCalls(indices []int) {
+	for i := 1; i < len(indices); i++ {
+		current, next := indices[i-1], indices[i]
+		if next != current+1 {
 			continue
 		}
-
-		curr := s.toolCallAccumulator[currIdx]
-		next := s.toolCallAccumulator[nextIdx]
-
-		// 检测分裂条件：
-		// 1. 当前 block 有 name 和 id，但参数为空或只有 "{}"
-		// 2. 下一个 block 没有 name，但有实际参数
-		// 3. 如果 next 有 ID，必须与 curr 相同（或 curr 无 ID）
-		currArgsEmpty := curr.Arguments.Len() == 0 || curr.Arguments.String() == "{}"
-		nextHasNoName := next.Name == ""
-		nextHasArgs := next.Arguments.Len() > 0 && next.Arguments.String() != "{}"
-		idMatch := next.ID == "" || curr.ID == "" || next.ID == curr.ID
-
-		if curr.Name != "" && currArgsEmpty && nextHasNoName && nextHasArgs && idMatch {
-			// 合并：将 next 的参数移到 curr，补全缺失字段
-			curr.Arguments.Reset()
-			curr.Arguments.WriteString(next.Arguments.String())
-			if curr.ID == "" && next.ID != "" {
-				curr.ID = next.ID
-			}
-			toDelete[nextIdx] = true
-			// 跳过下一个，因为已经处理了
-			i++
+		left, right := s.toolCalls[current], s.toolCalls[next]
+		a, b := left.Arguments.String(), right.Arguments.String()
+		if left.Name == "" || (a != "" && a != "{}") || right.Name != "" || b == "" || b == "{}" {
+			continue
 		}
-	}
-
-	// 删除已合并的 block
-	for idx := range toDelete {
-		delete(s.toolCallAccumulator, idx)
+		if left.ID != "" && right.ID != "" && left.ID != right.ID {
+			continue
+		}
+		left.Arguments.Reset()
+		left.Arguments.WriteString(b)
+		if left.ID == "" {
+			left.ID = right.ID
+		}
+		delete(s.toolCalls, next)
+		i++
 	}
 }
 
@@ -573,8 +351,3 @@ func (s *StreamSynthesizer) IsParseFailed() bool {
 }
 
 func (s *StreamSynthesizer) Truncated() bool { return s.truncated }
-
-// HasToolCalls 检查是否有工具调用被处理
-func (s *StreamSynthesizer) HasToolCalls() bool {
-	return len(s.toolCallAccumulator) > 0
-}

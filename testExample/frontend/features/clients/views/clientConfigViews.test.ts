@@ -110,7 +110,7 @@ describe('OpenCode 配置提交阶段', () => {
     vi.spyOn(clientConfigApi, 'getOpenCodeConfig').mockResolvedValue(openConfig())
     const write = vi.spyOn(clientConfigApi, 'saveOpenCodeConfig')
     const state = await setupView(OpenCodeView)
-    await run(state, 'loadConfig')
+    await run(state.editor as State, 'load')
     const provider = value<OpenCodeConfig['providers']>(state, 'providers')[0]
     const addModel = state.addModel as (provider: unknown) => void
     addModel(provider)
@@ -119,7 +119,7 @@ describe('OpenCode 配置提交阶段', () => {
     await run(state, 'saveConfig')
     expect(write).not.toHaveBeenCalled()
     expect(provider.models[0].contextLimit).toBe(limit)
-    expect(value<boolean>(state, 'draftDirty')).toBe(true)
+    expect(value<boolean>(state.editor as State, 'dirty')).toBe(true)
     const { toasts } = useToast()
     expect(toasts.value[toasts.value.length - 1].message).toContain('必须是非负整数')
   })
@@ -132,7 +132,7 @@ describe('OpenCode 配置提交阶段', () => {
   ])('一键连接 %s 填入 SDK 所需的版本路径', async (protocol, root, expectedUrl, npm) => {
     vi.spyOn(clientConfigApi, 'getOpenCodeConfig').mockResolvedValue(openConfig())
     const state = await setupView(OpenCodeView)
-    await run(state, 'loadConfig')
+    await run(state.editor as State, 'load')
     const applyProtocol = state.applyProtocol as (type: ApiTab, url: string) => void
     applyProtocol(protocol as ApiTab, root)
     expect(value<OpenCodeConfig['providers']>(state, 'providers')[0]).toMatchObject({ protocol, npm, baseUrl: expectedUrl })
@@ -143,7 +143,7 @@ describe('OpenCode 配置提交阶段', () => {
     let resolve!: (result: { success: boolean; path: string; revision: string }) => void
     const write = vi.spyOn(clientConfigApi, 'saveOpenCodeConfig').mockReturnValue(new Promise(res => { resolve = res }))
     const state = await setupView(OpenCodeView)
-    await run(state, 'loadConfig')
+    await run(state.editor as State, 'load')
     const pending = run(state, 'saveConfig')
     await run(state, 'saveConfig')
     expect(write).toHaveBeenCalledTimes(1)
@@ -160,7 +160,7 @@ describe('OpenCode 配置提交阶段', () => {
     const read = vi.spyOn(clientConfigApi, 'getOpenCodeConfig').mockResolvedValue(openConfig())
     const write = vi.spyOn(clientConfigApi, 'saveOpenCodeConfig').mockResolvedValue({ success: true, path: '/test/opencode.json', revision: 'r2' })
     const state = await setupView(OpenCodeView)
-    await run(state, 'loadConfig')
+    await run(state.editor as State, 'load')
     read.mockRejectedValue(new Error('断连'))
     const { toasts } = useToast()
     toasts.value = []
@@ -172,7 +172,7 @@ describe('OpenCode 配置提交阶段', () => {
     await run(state, 'saveConfig')
     expect(write).toHaveBeenCalledTimes(1)
     read.mockResolvedValue(openConfig('r2'))
-    await run(state, 'loadConfig')
+    await run(state.editor as State, 'load')
     expect(value<boolean>(state, 'reloadRequired')).toBe(false)
   })
 })

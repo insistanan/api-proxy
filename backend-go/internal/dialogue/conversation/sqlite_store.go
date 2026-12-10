@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -18,16 +17,11 @@ type SQLiteStore struct {
 }
 
 func NewSQLiteStore(path string) (*SQLiteStore, error) {
-	db, err := sqlitedb.Open(path)
-	if err != nil {
-		return nil, err
+	store, err := sqlitedb.OpenInitialized(path, newSQLiteStore)
+	if err == nil {
+		store.ownsDB = true
 	}
-	store, err := newSQLiteStore(db)
-	if err != nil {
-		return nil, errors.Join(err, db.Close())
-	}
-	store.ownsDB = true
-	return store, nil
+	return store, err
 }
 
 // newSQLiteStore 借用连接，初始化失败及正常关闭均不释放调用方资源。
@@ -130,12 +124,8 @@ func (s *SQLiteStore) Upsert(ctx context.Context, rec *Record) error {
 	if err != nil {
 		return err
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer sqlitedb.Rollback(tx, "Conversation")
-	_, err = tx.ExecContext(ctx, `INSERT INTO conversations (id, identity_key, api_kind, name, last_model, last_resolved_model, first_prompt, prompts_json, stream,
+	return sqlitedb.WithWriteTx(ctx, s.db, "Conversation", func(tx *sql.Tx) error {
+		_, err = tx.ExecContext(ctx, `INSERT INTO conversations (id, identity_key, api_kind, name, last_model, last_resolved_model, first_prompt, prompts_json, stream,
 		first_seen_at, last_seen_at, last_request_at, last_completed_at, request_count, error_count, last_error, route_override_json, last_resolved_json, image_fingerprints_json)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET name=excluded.name, last_model=excluded.last_model, last_resolved_model=excluded.last_resolved_model,
@@ -143,16 +133,17 @@ func (s *SQLiteStore) Upsert(ctx context.Context, rec *Record) error {
 		last_request_at=excluded.last_request_at, last_completed_at=excluded.last_completed_at, request_count=excluded.request_count,
 		error_count=excluded.error_count, last_error=excluded.last_error, route_override_json=excluded.route_override_json,
 		last_resolved_json=excluded.last_resolved_json, image_fingerprints_json=excluded.image_fingerprints_json`,
-		rec.ID, rec.identityKey, rec.APIKind, rec.Name, rec.LastModel, rec.LastResolvedModel, rec.FirstPrompt, string(prompts), boolToInt(rec.Stream),
-		rec.FirstSeenAt.Unix(), rec.LastSeenAt.Unix(), rec.LastRequestAt.Unix(), rec.LastCompletedAt.Unix(), rec.RequestCount, rec.ErrorCount,
-		rec.LastError, route, resolved, string(fingerprints))
-	if err != nil {
-		return err
-	}
-	if err := upsertLineage(ctx, tx, rec.ID, rec.lineage); err != nil {
-		return err
-	}
-	return tx.Commit()
+			rec.ID, rec.identityKey, rec.APIKind, rec.Name, rec.LastModel, rec.LastResolvedModel, rec.FirstPrompt, string(prompts), boolToInt(rec.Stream),
+			rec.FirstSeenAt.Unix(), rec.LastSeenAt.Unix(), rec.LastRequestAt.Unix(), rec.LastCompletedAt.Unix(), rec.RequestCount, rec.ErrorCount,
+			rec.LastError, route, resolved, string(fingerprints))
+		if err != nil {
+			return err
+		}
+		if err := upsertLineage(ctx, tx, rec.ID, rec.lineage); err != nil {
+			return err
+		}
+		return nil
+	})
 }
 
 type sqlExecer interface {

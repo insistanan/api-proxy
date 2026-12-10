@@ -2,6 +2,8 @@ package metrics
 
 import (
 	"testing"
+
+	"github.com/stretchr/testify/require"
 )
 
 // 默认参数放宽后，Key 级熔断不应再因少量抖动就判定不健康。
@@ -29,32 +31,18 @@ func TestMetricsCircuitGateDisablesSuspension(t *testing.T) {
 	for range 30 {
 		m.RecordFailure(baseURL, key, 0)
 	}
-	if m.IsChannelHealthyWithKeys(baseURL, []string{key}, 0) {
-		t.Fatal("启用熔断且失败率 100% 时应判定不健康")
-	}
-	if !m.ShouldSuspendKey(baseURL, key, 0) {
-		t.Fatal("启用熔断时应停用该 Key")
-	}
+	require.False(t, m.IsChannelHealthyWithKeys(baseURL, []string{key}, 0), "启用熔断且失败率 100% 时应判定不健康")
+	require.True(t, m.ShouldSuspendKey(baseURL, key, 0), "启用熔断时应停用该 Key")
 
 	enabled = false
-	if !m.IsChannelHealthyWithKeys(baseURL, []string{key}, 0) {
-		t.Fatal("关闭熔断后渠道应始终健康")
-	}
-	if m.ShouldSuspendKey(baseURL, key, 0) {
-		t.Fatal("关闭熔断后不应停用 Key")
-	}
+	require.True(t, m.IsChannelHealthyWithKeys(baseURL, []string{key}, 0), "关闭熔断后渠道应始终健康")
+	require.False(t, m.ShouldSuspendKey(baseURL, key, 0), "关闭熔断后不应停用 Key")
 	// 统计仍然记录，关闭开关不清空计数。
 	resp := m.ToResponseMultiURL(0, []string{baseURL}, []string{key}, 0)
-	if resp.RequestCount != 30 || resp.FailureCount != 30 {
-		t.Fatalf("关闭熔断不应影响失败统计: %+v", resp)
-	}
+	require.False(t, resp.RequestCount != 30 || resp.FailureCount != 30, "关闭熔断不应影响失败统计: %+v", resp)
 	// 关闭熔断时不应再对外暴露“已熔断”标记。
-	if resp.CircuitBrokenAt != nil {
-		t.Fatalf("关闭熔断后不应暴露熔断时间: %+v", resp.CircuitBrokenAt)
-	}
+	require.False(t, resp.CircuitBrokenAt != nil, "关闭熔断后不应暴露熔断时间: %+v", resp.CircuitBrokenAt)
 	for _, km := range resp.KeyMetrics {
-		if km.CircuitBroken {
-			t.Fatalf("关闭熔断后 Key 不应标记为熔断: %+v", km)
-		}
+		require.False(t, km.CircuitBroken, "关闭熔断后 Key 不应标记为熔断: %+v", km)
 	}
 }

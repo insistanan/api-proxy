@@ -242,20 +242,6 @@ func ResolveUpstreamModel(model string, upstream *UpstreamConfig) string {
 	return redirectModel(model, upstream)
 }
 
-// ResolveUpstreamModelList 解析上游模型列表（支持多个备选）
-func ResolveUpstreamModelList(model string, upstream *UpstreamConfig) []string {
-	model = strings.TrimSpace(model)
-
-	if upstream == nil {
-		return []string{model}
-	}
-	if strings.TrimSpace(upstream.DefaultModel) != "" {
-		return []string{strings.TrimSpace(upstream.DefaultModel)}
-	}
-
-	return redirectModelList(model, upstream)
-}
-
 // ============== 渠道状态与优先级辅助函数 ==============
 
 // GetChannelStatus 获取渠道状态（带默认值处理）
@@ -393,18 +379,7 @@ func reorderProblemChannelsStable(upstreams []UpstreamConfig) bool {
 		}
 		return left < right
 	})
-	changed := false
-	poolPriorities := make(map[string]int)
-	for _, index := range ordered {
-		scope := upstreamPriorityScope(&upstreams[index])
-		poolPriorities[scope]++
-		wanted := poolPriorities[scope]
-		if upstreams[index].Priority != wanted {
-			changed = true
-			upstreams[index].Priority = wanted
-		}
-	}
-	return changed
+	return assignChannelPriorities(upstreams, ordered)
 }
 
 func insertClonedUpstream(upstreams []UpstreamConfig, index int, now time.Time) ([]UpstreamConfig, error) {

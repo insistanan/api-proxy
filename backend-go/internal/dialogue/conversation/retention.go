@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"insistanan/api-proxy/internal/storage/sqlitedb"
 	"time"
 )
@@ -33,16 +32,8 @@ func (s *SQLiteStore) purgeExpired(ctx context.Context, cutoff time.Time, active
 	if history != nil {
 		return history.PruneWithRecords(ctx, s.db, operation)
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	ids, err := sqlitedb.TxResult(ctx, s.db, nil, "Conversation", operation)
 	if err != nil {
-		return nil, err
-	}
-	defer sqlitedb.Rollback(tx, "Conversation")
-	ids, err := operation(tx)
-	if err != nil {
-		return nil, err
-	}
-	if err = tx.Commit(); err != nil {
 		return nil, err
 	}
 	return ids, nil
@@ -60,16 +51,8 @@ func (s *SQLiteStore) deleteExpiredRecords(ctx context.Context, tx *sql.Tx, cuto
 	if err != nil {
 		return nil, err
 	}
-	ids := []string{}
-	for rows.Next() {
-		var id string
-		if err = rows.Scan(&id); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		ids = append(ids, id)
-	}
-	if err = errors.Join(rows.Err(), rows.Close()); err != nil {
+	ids, err := sqlitedb.CollectColumn(rows, []string{})
+	if err != nil {
 		return nil, err
 	}
 	encoded, err := json.Marshal(ids)

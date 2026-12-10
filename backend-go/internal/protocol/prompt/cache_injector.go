@@ -28,51 +28,6 @@ func makeCacheControl() map[string]string {
 	return map[string]string{"type": "ephemeral"}
 }
 
-// CountExistingBreakpoints 计算请求体中已有的 cache_control 断点总数。
-func CountExistingBreakpoints(payload map[string]interface{}) int {
-	count := 0
-	if tools, ok := codec.SliceField(payload, "tools"); ok {
-		count += countCacheControlBlocks(tools)
-	}
-	if system, ok := codec.SliceField(payload, "system"); ok {
-		count += countCacheControlBlocks(system)
-	}
-	if messages, ok := codec.SliceField(payload, "messages"); ok {
-		count += countMessageBreakpoints(messages)
-	}
-	return count
-}
-
-func countCacheControlBlocks(blocks []interface{}) int {
-	count := 0
-	for _, rawBlock := range blocks {
-		block, ok := codec.AsMap(rawBlock)
-		if !ok {
-			continue
-		}
-		if _, has := block["cache_control"]; has {
-			count++
-		}
-	}
-	return count
-}
-
-func countMessageBreakpoints(messages []interface{}) int {
-	count := 0
-	for _, rawMessage := range messages {
-		message, ok := codec.AsMap(rawMessage)
-		if !ok {
-			continue
-		}
-		blocks, ok := codec.SliceField(message, "content")
-		if !ok {
-			continue
-		}
-		count += countCacheControlBlocks(blocks)
-	}
-	return count
-}
-
 // InjectPromptCacheBreakpoints 在请求体关键位置智能注入 cache_control: {"type": "ephemeral"} 断点：
 // 1. tools 末尾（稳定工具集定义）
 // 2. system 末尾（稳定系统提示词）
@@ -178,37 +133,23 @@ func lastTopLevelField(root gjson.Result, target string) gjson.Result {
 
 func countExistingBreakpointsGJSON(toolsVal, systemVal, messagesVal gjson.Result) int {
 	count := 0
-	if toolsVal.IsArray() {
-		toolsVal.ForEach(func(_, block gjson.Result) bool {
-			if block.IsObject() && block.Get("cache_control").Exists() {
-				count++
-			}
-			return true
-		})
-	}
-	if systemVal.IsArray() {
-		systemVal.ForEach(func(_, block gjson.Result) bool {
-			if block.IsObject() && block.Get("cache_control").Exists() {
-				count++
-			}
-			return true
-		})
-	}
-	if messagesVal.IsArray() {
-		messagesVal.ForEach(func(_, msg gjson.Result) bool {
-			if !msg.IsObject() {
-				return true
-			}
-			content := msg.Get("content")
-			if !content.IsArray() {
-				return true
-			}
-			content.ForEach(func(_, block gjson.Result) bool {
+	countBlocks := func(blocks gjson.Result) {
+		if blocks.IsArray() {
+			blocks.ForEach(func(_, block gjson.Result) bool {
 				if block.IsObject() && block.Get("cache_control").Exists() {
 					count++
 				}
 				return true
 			})
+		}
+	}
+	countBlocks(toolsVal)
+	countBlocks(systemVal)
+	if messagesVal.IsArray() {
+		messagesVal.ForEach(func(_, msg gjson.Result) bool {
+			if msg.IsObject() {
+				countBlocks(msg.Get("content"))
+			}
 			return true
 		})
 	}
@@ -254,22 +195,7 @@ func injectSystemBreakpointRaw(systemVal gjson.Result) ([]byte, bool) {
 		}
 		return encoded, true
 	}
-	if !systemVal.IsArray() {
-		return nil, false
-	}
-	elems := systemVal.Array()
-	if len(elems) == 0 {
-		return nil, false
-	}
-	last := elems[len(elems)-1]
-	if !last.IsObject() || last.Get("cache_control").Exists() {
-		return nil, false
-	}
-	updated, err := sjson.SetRawBytes([]byte(last.Raw), "cache_control", ephemeralCacheControlRaw)
-	if err != nil {
-		return nil, false
-	}
-	return rebuildArrayRaw(elems, map[int][]byte{len(elems) - 1: updated}), true
+	return injectToolsBreakpointRaw(systemVal)
 }
 
 func injectMessageBreakpointRaw(msg gjson.Result) ([]byte, bool) {

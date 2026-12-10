@@ -1,5 +1,5 @@
 <template>
-  <AppDialog :model-value="modelValue" :title="entry ? '编辑提示词' : '新建提示词'" size="lg" :busy="saving" @update:model-value="close">
+  <AppDialog :model-value="modelValue" :title="entry ? '编辑提示词' : '新建提示词'" size="lg" :busy="saving" :confirm="{ text: '保存提示词', loading: saving, disabled: !dirty || !draft.title.trim() || [...draft.title.trim()].length > 200 || !draft.content.trim() }" @update:model-value="close" @confirm="save">
     <div class="space-y-4">
       <UiAlert v-if="error" type="error">{{ error }}</UiAlert>
       <UiInput v-model="draft.title" label="标题" placeholder="例如：Go 代码审查" :hint="`${[...draft.title.trim()].length} / 200 字符`" :error-messages="[...draft.title.trim()].length > 200 ? '标题最多 200 个字符' : undefined" />
@@ -7,13 +7,10 @@
       <UiTextarea v-model="draft.content" label="提示词正文" :rows="14" spellcheck="false" />
       <label class="flex min-h-11 items-center gap-2 text-sm"><input v-model="draft.pinned" type="checkbox" class="size-4 accent-primary" />置顶这条提示词</label>
     </div>
-    <template #actions>
-      <UiButton variant="text" :disabled="saving" @click="close(false)">取消</UiButton>
-      <UiButton color="primary" :loading="saving" :disabled="!dirty || !draft.title.trim() || [...draft.title.trim()].length > 200 || !draft.content.trim()" @click="save">保存提示词</UiButton>
-    </template>
+
   </AppDialog>
   <DraftGuard :dirty="modelValue && dirty" :busy="saving" guard-updates />
-  <ConfirmDialog :model-value="pending !== null" :message="pending?.message ?? ''" :confirm-text="pending?.confirmText" @update:model-value="cancelConfirm" @confirm="acceptConfirm" />
+  <ConfirmDialog v-bind="confirmDialog" />
 </template>
 <script setup lang="ts">
 import { ref, watch } from 'vue'
@@ -22,7 +19,6 @@ import ConfirmDialog from '@/shared/components/overlay/ConfirmDialog.vue'
 import DraftGuard from '@/shared/components/overlay/DraftGuard.vue'
 import UiInput from '@/shared/ui/field/Input.vue'
 import UiTextarea from '@/shared/ui/field/Textarea.vue'
-import UiButton from '@/shared/ui/button/Button.vue'
 import UiAlert from '@/shared/ui/feedback/Alert.vue'
 import { useConfirm } from '@/shared/composables/useConfirm'
 import { useDraftSnapshot } from '@/shared/composables/useDraftSnapshot'
@@ -37,7 +33,7 @@ const emit = defineEmits<{ 'update:modelValue': [value: boolean]; saved: [entry:
 const draft = ref<PromptSnippetInput>({ title: '', content: '', tags: [], pinned: false })
 const tagsText = ref(''), saving = ref(false), error = ref('')
 const { dirty, markSaved } = useDraftSnapshot(() => [draft.value, tagsText.value])
-const { pending, askConfirm, acceptConfirm, cancelConfirm } = useConfirm()
+const { askConfirm, dialog: confirmDialog } = useConfirm()
 const { showToast } = useToast()
 watch(() => props.modelValue, open => {
   if (!open) return

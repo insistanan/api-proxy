@@ -1,51 +1,40 @@
 <template>
-  <UiCard elevation="0" class="skills-list-card">
+  <UiCard class="skills-list-card">
     <div v-if="selectedCount > 0" class="batch-bar">
       <span class="text-sm text-muted-foreground" role="status">已选 {{ selectedCount }} 个 Skill</span>
       <div class="flex items-center gap-1">
         <UiButton size="small" variant="tonal" prepend-icon="mdi-account-group-outline" @click="openBatchGroup"
           >设置分组</UiButton
         >
-        <UiTooltip text="复制到其他 Agent" location="top" theme="dark"
-          ><template #activator="{ props }"
-            ><UiButton
-              v-bind="props"
-              size="small"
-              variant="text"
-              icon="mdi-content-copy"
-              :disabled="batchRunning || translationInProgress"
-              :aria-label="`复制 ${selectedCount} 个 Skill 到其他 Agent`"
-              @click="openBatchCopy" /></template
-        ></UiTooltip>
-        <UiTooltip text="批量翻译选中技能" location="top" theme="dark"
-          ><template #activator="{ props }"
-            ><UiButton
-              v-bind="props"
-              size="small"
-              variant="text"
-              icon="mdi-translate"
-              color="primary"
-              :disabled="batchRunning || batchStarting || translationInProgress"
-              :aria-label="`批量翻译 ${selectedCount} 个选中的 Skill`"
-              @click="translateSelected" /></template
-        ></UiTooltip>
+        <TooltipButton
+          text="复制到其他 Agent"
+          icon="mdi-content-copy"
+          :disabled="batchRunning || translationInProgress"
+          :aria-label="`复制 ${selectedCount} 个 Skill 到其他 Agent`"
+          @click="openBatchCopy"
+        />
+        <TooltipButton
+          text="批量翻译选中技能"
+          icon="mdi-translate"
+          color="primary"
+          :disabled="batchRunning || batchStarting || translationInProgress"
+          :aria-label="`批量翻译 ${selectedCount} 个选中的 Skill`"
+          @click="translateSelected"
+        />
         <span class="mx-1 h-4 w-px bg-border/80" aria-hidden="true"></span>
-        <UiTooltip text="删除选中技能的全部副本" location="top" theme="dark"
-          ><template #activator="{ props }"
-            ><UiButton
-              v-bind="props"
-              size="small"
-              variant="tonal"
-              icon="mdi-delete"
-              color="error"
-              :disabled="batchRunning || translationInProgress"
-              :aria-label="`删除 ${selectedCount} 个选中的 Skill`"
-              @click="openBatchDelete" /></template
-        ></UiTooltip>
+        <TooltipButton
+          text="删除选中技能的全部副本"
+          variant="tonal"
+          icon="mdi-delete"
+          color="error"
+          :disabled="batchRunning || translationInProgress"
+          :aria-label="`删除 ${selectedCount} 个选中的 Skill`"
+          @click="openBatchDelete"
+        />
         <UiButton size="small" variant="outlined" @click="clearSelection">取消选择</UiButton>
       </div>
     </div>
-    <UiTable fixed-header density="comfortable" class="skills-table">
+    <UiTable class="skills-table">
       <colgroup>
         <col class="select-column" />
         <col class="skill-column" />
@@ -90,14 +79,13 @@
           </td>
           <td>
             <div class="flex items-center flex-wrap gap-1">
-              <UiTooltip :text="skill.note || ''" :disabled="!skill.note" location="top" theme="dark"
-                ><template #activator="{ props }"
-                  ><button v-bind="props" type="button" class="skill-name-button font-medium" @click="openSkill(skill)">
+              <UiTooltip :text="skill.note || ''" :disabled="!skill.note" location="top"
+                ><template #activator
+                  ><button type="button" class="skill-name-button font-medium" @click="openSkill(skill)">
                     {{ displaySkillName(skill)
-                    }}<UiTooltip v-if="skill.hasTranslation" text="已翻译" location="top" theme="dark"
-                      ><template #activator="{ props: tipProps }"
+                    }}<UiTooltip v-if="skill.hasTranslation" text="已翻译" location="top"
+                      ><template #activator
                         ><UiIcon
-                          v-bind="tipProps"
                           icon="mdi-translate"
                           size="x-small"
                           color="primary"
@@ -162,38 +150,26 @@
             <span v-else class="text-xs text-muted-foreground">—</span>
           </td>
           <td>
-            <UiTooltip text="复制路径" location="top" theme="dark"
-              ><template #activator="{ props }"
-                ><UiButton
-                  v-bind="props"
-                  icon="mdi-folder-marker-outline"
-                  variant="text"
-                  size="small"
-                  :aria-label="`复制 ${skill.name} 的路径`"
-                  @click="copySkillPath(skill.path)" /></template
-            ></UiTooltip>
+            <TooltipButton
+              text="复制路径"
+              icon="mdi-folder-marker-outline"
+              :aria-label="`复制 ${skill.name} 的路径`"
+              @click="copySkillPath(skill.path)"
+            />
           </td>
           <td class="text-right whitespace-nowrap">
-            <UiTooltip text="查看与翻译" location="top" theme="dark"
-              ><template #activator="{ props }"
-                ><UiButton
-                  v-bind="props"
-                  icon="mdi-text-box-search-outline"
-                  variant="text"
-                  size="small"
-                  :disabled="loading"
-                  @click="openSkill(skill)" /></template
-            ></UiTooltip>
-            <UiTooltip text="一键翻译名称和内容" location="top" theme="dark"
-              ><template #activator="{ props }"
-                ><UiButton
-                  v-bind="props"
-                  icon="mdi-translate"
-                  color="primary"
-                  variant="text"
-                  size="small"
-                  :loading="translationStates[skillStateKey(skill)]?.translating"
-                  :disabled="
+            <TooltipButton
+              text="查看与翻译"
+              icon="mdi-text-box-search-outline"
+              :disabled="loading"
+              @click="openSkill(skill)"
+            />
+            <TooltipButton
+              text="一键翻译名称和内容"
+              icon="mdi-translate"
+              color="primary"
+              :loading="translationStates[skillStateKey(skill)]?.translating"
+              :disabled="
                     loading ||
                     !skill.valid ||
                     skill.hasTranslation ||
@@ -201,30 +177,22 @@
                     batchStarting ||
                     batchRunning
                   "
-                  :aria-label="`一键翻译 ${skill.name} 的名称和内容`"
-                  @click="translateSkillFromList(skill)" /></template
-            ></UiTooltip>
-            <UiTooltip :text="skill.readOnly ? '只读来源不可复制' : '复制到其他 Agent'" location="top" theme="dark"
-              ><template #activator="{ props }"
-                ><UiButton
-                  v-bind="props"
-                  icon="mdi-content-copy"
-                  :disabled="skill.readOnly || batchRunning || translationInProgress"
-                  variant="text"
-                  size="small"
-                  @click="openCopy(skill)" /></template
-            ></UiTooltip>
-            <UiTooltip :text="skill.readOnly ? '只读来源不可删除' : '删除'" location="top" theme="dark"
-              ><template #activator="{ props }"
-                ><UiButton
-                  v-bind="props"
-                  icon="mdi-delete"
-                  :disabled="skill.readOnly || batchRunning || translationInProgress"
-                  color="error"
-                  variant="text"
-                  size="small"
-                  @click="confirmDelete(skill)" /></template
-            ></UiTooltip>
+              :aria-label="`一键翻译 ${skill.name} 的名称和内容`"
+              @click="translateSkillFromList(skill)"
+            />
+            <TooltipButton
+              :text="skill.readOnly ? '只读来源不可复制' : '复制到其他 Agent'"
+              icon="mdi-content-copy"
+              :disabled="skill.readOnly || batchRunning || translationInProgress"
+              @click="openCopy(skill)"
+            />
+            <TooltipButton
+              :text="skill.readOnly ? '只读来源不可删除' : '删除'"
+              icon="mdi-delete"
+              :disabled="skill.readOnly || batchRunning || translationInProgress"
+              color="error"
+              @click="confirmDelete(skill)"
+            />
           </td>
         </tr>
       </tbody>
@@ -237,8 +205,6 @@
         v-if="skillsPageCount > 1"
         v-model="skillsPage"
         :length="skillsPageCount"
-        :total-visible="3"
-        density="compact"
         aria-label="技能列表分页"
       />
     </div>
@@ -253,6 +219,7 @@ import UiPagination from '@/shared/ui/data/Pagination.vue'
 import UiTable from '@/shared/ui/data/Table.vue'
 import UiBadge from '@/shared/ui/feedback/Badge.vue'
 import UiIcon from '@/shared/ui/icon/Icon.vue'
+import TooltipButton from '@/shared/ui/button/TooltipButton.vue'
 import UiTooltip from '@/shared/ui/overlay/Tooltip.vue'
 import { batchRunning, batchStarting, translationInProgress } from '@/features/extensions/skills/composables/translationBatch'
 import { sourceName } from '@/features/extensions/skills/composables/skillsCatalog'

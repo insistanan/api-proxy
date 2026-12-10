@@ -24,7 +24,7 @@
         <span>{{ loading ? '正在读取各协议渠道…' : `${filteredResults.length} 个匹配渠道` }}</span>
         <UiButton size="x-small" variant="text" prepend-icon="mdi-refresh" :loading="loading" @click="loadChannels">刷新</UiButton>
       </div>
-      <UiAlert v-if="loadErrors.length" type="warning" variant="tonal">
+      <UiAlert v-if="loadErrors.length" type="warning">
         <p v-for="failure in loadErrors" :key="failure.protocol" class="text-xs leading-6">{{ failure.protocol }}：{{ failure.message }}</p>
       </UiAlert>
       <UiAlert v-if="navigationError" type="error">{{ navigationError }}</UiAlert>

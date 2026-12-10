@@ -5,6 +5,9 @@ import (
 	"mime/multipart"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestMultipartBoundary(t *testing.T) {
@@ -24,10 +27,8 @@ func TestMultipartBoundary(t *testing.T) {
 	}
 	for _, test := range tests {
 		got, ok := MultipartBoundary(test.contentType)
-		if got != test.want || ok != test.wantOK {
-			t.Errorf("%s: MultipartBoundary(%q) = (%q, %v)，期望 (%q, %v)",
-				test.name, test.contentType, got, ok, test.want, test.wantOK)
-		}
+		assert.Falsef(t, got != test.want || ok != test.wantOK, "%s: MultipartBoundary(%q) = (%q, %v)，期望 (%q, %v)",
+			test.name, test.contentType, got, ok, test.want, test.wantOK)
 	}
 }
 
@@ -36,55 +37,33 @@ func buildTestForm(t *testing.T) ([]byte, string) {
 	t.Helper()
 	var buffer bytes.Buffer
 	writer := multipart.NewWriter(&buffer)
-	if err := writer.WriteField("model", "gpt-image-1"); err != nil {
-		t.Fatalf("写入 model 字段失败: %v", err)
-	}
-	if err := writer.WriteField("prompt", "一只在屋顶的猫"); err != nil {
-		t.Fatalf("写入 prompt 字段失败: %v", err)
-	}
-	if err := writer.WriteField("prompt", "第二段提示"); err != nil {
-		t.Fatalf("写入重复 prompt 字段失败: %v", err)
-	}
+	require.NoError(t, writer.WriteField("model", "gpt-image-1"), "写入 model 字段失败")
+	require.NoError(t, writer.WriteField("prompt", "一只在屋顶的猫"), "写入 prompt 字段失败")
+	require.NoError(t, writer.WriteField("prompt", "第二段提示"), "写入重复 prompt 字段失败")
 	filePart, err := writer.CreateFormFile("image", "cat.png")
-	if err != nil {
-		t.Fatalf("创建文件部件失败: %v", err)
-	}
+	require.NoError(t, err, "创建文件部件失败: %v", err)
 	if _, err := filePart.Write([]byte{0x89, 0x50, 0x4E, 0x47, 0x00, 0xFF}); err != nil {
 		t.Fatalf("写入文件内容失败: %v", err)
 	}
-	if err := writer.Close(); err != nil {
-		t.Fatalf("关闭表单失败: %v", err)
-	}
+	require.NoError(t, writer.Close(), "关闭表单失败")
 	return buffer.Bytes(), writer.FormDataContentType()
 }
 
 func TestParseMultipartPartsPreservesOrderFileNameAndContent(t *testing.T) {
 	body, contentType := buildTestForm(t)
 	boundary, ok := MultipartBoundary(contentType)
-	if !ok {
-		t.Fatalf("测试表单 Content-Type 无 boundary: %s", contentType)
-	}
+	require.True(t, ok, "测试表单 Content-Type 无 boundary: %s", contentType)
 
 	parts, err := ParseMultipartParts(body, boundary)
-	if err != nil {
-		t.Fatalf("解析表单失败: %v", err)
-	}
-	if len(parts) != 4 {
-		t.Fatalf("部件数量 = %d，期望 4", len(parts))
-	}
+	require.NoError(t, err, "解析表单失败: %v", err)
+	require.False(t, len(parts) != 4, "部件数量 = %d，期望 4", len(parts))
 	wantNames := []string{"model", "prompt", "prompt", "image"}
 	for index, want := range wantNames {
-		if parts[index].FormName != want {
-			t.Errorf("第 %d 个部件字段名 = %q，期望 %q", index, parts[index].FormName, want)
-		}
+		assert.False(t, parts[index].FormName != want, "第 %d 个部件字段名 = %q，期望 %q", index, parts[index].FormName, want)
 	}
-	if parts[3].FileName != "cat.png" {
-		t.Errorf("文件部件 FileName = %q，期望 cat.png", parts[3].FileName)
-	}
+	assert.False(t, parts[3].FileName != "cat.png", "文件部件 FileName = %q，期望 cat.png", parts[3].FileName)
 	for index := 0; index < 3; index++ {
-		if parts[index].FileName != "" {
-			t.Errorf("第 %d 个部件不应被识别为文件部件: %q", index, parts[index].FileName)
-		}
+		assert.False(t, parts[index].FileName != "", "第 %d 个部件不应被识别为文件部件: %q", index, parts[index].FileName)
 	}
 	if string(parts[1].Content) != "一只在屋顶的猫" || string(parts[2].Content) != "第二段提示" {
 		t.Errorf("重复字段内容错误: %q / %q", parts[1].Content, parts[2].Content)
@@ -98,40 +77,24 @@ func TestEncodeMultipartPartsRoundTripsWithNewBoundary(t *testing.T) {
 	body, contentType := buildTestForm(t)
 	boundary, _ := MultipartBoundary(contentType)
 	parts, err := ParseMultipartParts(body, boundary)
-	if err != nil {
-		t.Fatalf("解析表单失败: %v", err)
-	}
+	require.NoError(t, err, "解析表单失败: %v", err)
 
 	parts[0].Content = []byte("dall-e-3")
 	encoded, encodedContentType, err := EncodeMultipartParts(parts)
-	if err != nil {
-		t.Fatalf("重新编码表单失败: %v", err)
-	}
+	require.NoError(t, err, "重新编码表单失败: %v", err)
 
 	newBoundary, ok := MultipartBoundary(encodedContentType)
-	if !ok {
-		t.Fatalf("重新编码后的 Content-Type 无 boundary: %s", encodedContentType)
-	}
-	if newBoundary == boundary {
-		t.Fatal("重新编码应生成新 boundary，否则调用方无法察觉必须同步请求头")
-	}
-	if bytes.Contains(encoded, []byte(boundary)) {
-		t.Fatal("重新编码后的表单仍含旧 boundary")
-	}
+	require.True(t, ok, "重新编码后的 Content-Type 无 boundary: %s", encodedContentType)
+	require.False(t, newBoundary == boundary, "重新编码应生成新 boundary，否则调用方无法察觉必须同步请求头")
+	require.False(t, bytes.Contains(encoded, []byte(boundary)), "重新编码后的表单仍含旧 boundary")
 
 	reparsed, err := ParseMultipartParts(encoded, newBoundary)
-	if err != nil {
-		t.Fatalf("解析重新编码后的表单失败: %v", err)
-	}
-	if len(reparsed) != len(parts) {
-		t.Fatalf("往返后部件数量 = %d，期望 %d", len(reparsed), len(parts))
-	}
+	require.NoError(t, err, "解析重新编码后的表单失败: %v", err)
+	require.False(t, len(reparsed) != len(parts), "往返后部件数量 = %d，期望 %d", len(reparsed), len(parts))
 	for index := range parts {
-		if reparsed[index].FormName != parts[index].FormName ||
+		assert.False(t, reparsed[index].FormName != parts[index].FormName ||
 			reparsed[index].FileName != parts[index].FileName ||
-			!bytes.Equal(reparsed[index].Content, parts[index].Content) {
-			t.Errorf("第 %d 个部件往返不一致: %+v vs %+v", index, reparsed[index], parts[index])
-		}
+			!bytes.Equal(reparsed[index].Content, parts[index].Content), "第 %d 个部件往返不一致: %+v vs %+v", index, reparsed[index], parts[index])
 	}
 	if string(reparsed[0].Content) != "dall-e-3" {
 		t.Errorf("model 字段改写未生效: %q", reparsed[0].Content)
@@ -143,12 +106,8 @@ func TestReadMultipartTextFieldsSkipsFilesAndKeepsFirstOccurrence(t *testing.T) 
 	boundary, _ := MultipartBoundary(contentType)
 
 	values, err := ReadMultipartTextFields(body, boundary, []string{"prompt", "image", "size"})
-	if err != nil {
-		t.Fatalf("读取表单字段失败: %v", err)
-	}
-	if values["prompt"] != "一只在屋顶的猫" {
-		t.Errorf("prompt 应取首个同名字段，实际 = %q", values["prompt"])
-	}
+	require.NoError(t, err, "读取表单字段失败: %v", err)
+	assert.False(t, values["prompt"] != "一只在屋顶的猫", "prompt 应取首个同名字段，实际 = %q", values["prompt"])
 	if _, exists := values["image"]; exists {
 		t.Error("文件部件不应被读入")
 	}

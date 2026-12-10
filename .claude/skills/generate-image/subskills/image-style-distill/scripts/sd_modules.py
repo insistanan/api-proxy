@@ -12,11 +12,13 @@
 """
 import math
 import re
+from functools import partial
 
 from PIL import Image
 
 import sd_draw as D
 from sd_draw import Rect, capsule, draw_lines, fit_paragraph, font, tracked, wrap
+from board_draw import board_footer, draw_chips, module_title as shared_module_title, panel
 
 AMBER = (255, 205, 112)
 AMBER_FILL = (255, 205, 112, 30)
@@ -39,33 +41,7 @@ FOOTER_RULES = "三条铁律：锚定段逐字复用，不缩写不改写 · 同
 
 # ---------------------------------------------------------------- 通用
 
-def panel(b, rect):
-    b.pen.rect((rect.x, rect.y, rect.x1, rect.y1), radius=22, fill=D.PANEL_FILL, outline=D.PANEL_LINE, width=1)
-
-
-def module_title(b, inner, num, title, suffix=""):
-    """编号方块 + 标题 + 说明 + 延伸到右侧的细线。返回内容区起始 y。"""
-    chip = 40
-    b.pen.rect((inner.x, inner.y, inner.x + chip, inner.y + chip), radius=10,
-               fill=D.SAGE_FILL, outline=D.SAGE_LINE, width=1)
-    b.td.text((inner.x + chip / 2, inner.y + chip / 2 + 0.36 * 21), num,
-              font=font("mono", 21, 600), fill=D.SAGE_TEXT, anchor="ms")
-    tx = inner.x + chip + 16
-    size = 38
-    face = font("sans", size, 600)
-    while size > 28 and face.getlength(title) > inner.w - chip - 40:
-        size -= 2
-        face = font("sans", size, 600)
-    b.td.text((tx, inner.y + chip / 2 + 0.36 * size), title, font=face, fill=D.TEXT, anchor="ls")
-    end = tx + face.getlength(title)
-    if suffix:
-        sface = font("sans", 23, 400)
-        if end + 16 + sface.getlength(suffix) < inner.x1 - 80:
-            b.td.text((end + 16, inner.y + chip / 2 + 0.36 * 23), suffix, font=sface, fill=D.TEXT_3, anchor="ls")
-            end += 16 + sface.getlength(suffix)
-    if end + 24 < inner.x1:
-        b.pen.line([(end + 24, inner.y + chip / 2), (inner.x1, inner.y + chip / 2)], D.PANEL_LINE, 1)
-    return inner.y + chip + 24
+module_title = partial(shared_module_title, chip=40)
 
 
 def _label(td, x, y, text, color=D.SAGE_TEXT, size=23):
@@ -96,16 +72,11 @@ def draw_header(b, data, info):
               font=font("sans", 25, 500), fill=D.TEXT_3, anchor="ls")
 
     right = D.W - D.M
-    cx = right
-    for text in reversed(info["chips"]):       # 从右往左画，排在前面的标签落在最左
-        cx -= font("sans", 24, 500).getlength(text) + 40
-        capsule(b.pen, b.td, cx, y + 20, text, size=24, pad=20,
-                fill=(255, 255, 255, 10), outline=(255, 255, 255, 48), color=D.TEXT_2)
-        cx -= 12
+    meta_w = draw_chips(b, right, y + 20, reversed(info["chips"]), 24)
     b.td.text((right, y + 82), "  ·  ".join(info["facts"]), font=font("sans", 23), fill=D.TEXT_3, anchor="rs")
 
     title = data["style"]["name_cn"]
-    max_w = D.W - 2 * D.M - (right - cx) - 80
+    max_w = D.W - 2 * D.M - meta_w - 80
     size = 112
     face = font("serif", size, 900)
     while size > 56 and face.getlength(title) > max_w:
@@ -122,12 +93,8 @@ def draw_header(b, data, info):
 
 
 def draw_footer(b, info):
-    y = D.H - 100
-    b.pen.line([(D.M, y), (D.W - D.M, y)], D.PANEL_LINE, 1)
-    by = y + 34
-    b.td.text((D.M, by), info["left"], font=font("sans", 21), fill=D.TEXT_3, anchor="ls")
-    b.td.text((D.W / 2, by), FOOTER_RULES, font=font("sans", 21), fill=D.TEXT_3, anchor="ms")
-    b.td.text((D.W - D.M, by), "IMAGE STYLE DISTILL  " + info["date"], font=font("mono", 21), fill=D.TEXT_3, anchor="rs")
+    board_footer(b, D.W, D.M, D.H - 100, info["left"], FOOTER_RULES,
+                 "IMAGE STYLE DISTILL  " + info["date"])
 
 
 def draw_band_label(b, rect, text, right):

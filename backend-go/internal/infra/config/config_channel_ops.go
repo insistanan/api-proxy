@@ -141,18 +141,7 @@ func normalizeUpstreamPriorities(upstreams []UpstreamConfig) bool {
 		return left < right
 	})
 
-	changed := false
-	poolPriorities := make(map[string]int)
-	for _, index := range order {
-		scope := upstreamPriorityScope(&upstreams[index])
-		poolPriorities[scope]++
-		wanted := poolPriorities[scope]
-		if upstreams[index].Priority != wanted {
-			upstreams[index].Priority = wanted
-			changed = true
-		}
-	}
-	return changed
+	return assignChannelPriorities(upstreams, order)
 }
 
 func ensureUpstreamIDs(upstreams []UpstreamConfig) bool {

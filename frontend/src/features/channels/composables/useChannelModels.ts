@@ -1,5 +1,6 @@
 // 渠道编辑器的模型探测与候选缓存；只操作传入的草稿，不提交渠道配置。
-import { computed, ref, watch, type Ref } from 'vue'
+import { computed, onScopeDispose, ref, watch, type Ref } from 'vue'
+import { useLatestLoad } from '@/shared/composables/useLatestLoad'
 import { fetchUpstreamModels, channelApiByType } from '@/features/channels/services/channels'
 import { ApiError } from '@/shared/services/http'
 import { imagesProtocolLabel } from '@/features/channels/utils/imagesChannelProtocol'
@@ -112,11 +113,13 @@ export function useChannelModels(
 
   const keyModelsStatus = ref<Map<string, KeyModelsStatus>>(new Map())
   let requestRevision = 0
-  let modelRequestRevision = 0
+  const mappingReads = useLatestLoad()
+  const modelReads = useLatestLoad(fetchingModels)
+  onScopeDispose(() => { requestRevision++ })
   const modelConnection = computed(() => resolveModelConnection(props, form, isQuickMode.value, quick))
   const clearLocalModels = () => {
     targetModelOptions.value = []
-    fetchingModels.value = false
+    modelReads.invalidate()
     fetchModelsError.value = ''
     keyModelsStatus.value.clear()
   }
@@ -126,36 +129,33 @@ export function useChannelModels(
   }
 
   // 连接信息变更后不能复用旧上游的候选，也不能让迟到响应写回新草稿。
-  watch(modelConnection, () => {
-    modelRequestRevision++
-    clearLocalModels()
-  }, { flush: 'sync' })
+  watch(modelConnection, clearLocalModels, { flush: 'sync' })
   watch([() => props.show, () => props.channelType], () => {
     requestRevision++
     targetChannelOptions.value = []
     mappingTargetChannelsError.value = ''
-    modelRequestRevision++
+    mappingReads.invalidate()
     clearModelCandidates()
   }, { flush: 'sync' })
 
   // 加载模型映射的目标渠道候选（同协议、可用，排除本渠道）
-  const loadMappingTargetChannels = async () => {
-    const revision = requestRevision
+  const loadMappingTargetChannels = () => {
     const kind = props.channelType
     mappingTargetChannelsError.value = ''
-    try {
-      const response = await channelApiByType(kind).listMappingTargets(props.channel?.id)
-      if (revision !== requestRevision) return
-      if (!Array.isArray(response.channels)) throw new Error('模型映射目标渠道响应格式无效')
-      targetChannelOptions.value = response.channels.map(channel => ({
-        title: `${channel.name}（${kind === 'images' ? imagesProtocolLabel(channel.serviceType) : channel.serviceType}）`,
-        value: channel.id
-      }))
-    } catch (error) {
-      if (revision !== requestRevision) return
-      mappingTargetChannelsError.value = `加载模型映射目标渠道失败：${error instanceof Error ? error.message : String(error)}`
-      targetChannelOptions.value = []
-    }
+    return mappingReads.run(
+      () => channelApiByType(kind).listMappingTargets(props.channel?.id),
+      ({ channels }) => {
+        if (!Array.isArray(channels)) throw new Error('模型映射目标渠道响应格式无效')
+        targetChannelOptions.value = channels.map(channel => ({
+          title: `${channel.name}（${kind === 'images' ? imagesProtocolLabel(channel.serviceType) : channel.serviceType}）`,
+          value: channel.id
+        }))
+      },
+      error => {
+        targetChannelOptions.value = []
+        mappingTargetChannelsError.value = `加载模型映射目标渠道失败：${error instanceof Error ? error.message : String(error)}`
+      }
+    )
   }
 
   // 获取指定目标渠道的模型列表（使用目标渠道自身的密钥，服务端完成探测）。成功后按渠道缓存，失败不缓存以便重试。
@@ -180,9 +180,8 @@ export function useChannelModels(
     }
   }
 
-  const fetchTargetModels = async () => {
+  const fetchTargetModels = () => {
     if (fetchingModels.value) return
-    const revision = modelRequestRevision
     const { baseUrl, apiKeys, serviceType, ...requestOptions } = modelConnection.value
     if (!baseUrl) {
       fetchModelsError.value = '请先填写 Base URL'
@@ -199,26 +198,22 @@ export function useChannelModels(
     const uncheckedKeys = keysToCheck.filter(key => !keyModelsStatus.value.get(key)?.success)
     if (uncheckedKeys.length === 0) return
 
-    fetchingModels.value = true
     fetchModelsError.value = ''
-
-    try {
-      const isCurrent = () => revision === modelRequestRevision
-      const modelIds = await probeKeyModels(uncheckedKeys, baseUrl, serviceType, requestOptions, keyModelsStatus.value, isCurrent)
-      if (revision !== modelRequestRevision) return
-      for (const option of targetModelOptions.value) modelIds.add(option.value)
-      targetModelOptions.value = sortedModelOptions([...modelIds])
-
-      const statuses = keysToCheck.map(key => keyModelsStatus.value.get(key))
-      if (statuses.every(status => status && !status.success)) {
-        const firstError = statuses.find(status => status?.error)?.error
-        fetchModelsError.value = firstError
-          ? `无法获取模型列表: ${firstError}`
-          : '所有 API Key 都无法获取模型列表,请检查 API 密钥列表中的错误信息'
-      }
-    } finally {
-      if (revision === modelRequestRevision) fetchingModels.value = false
-    }
+    return modelReads.run(
+      signal => probeKeyModels(uncheckedKeys, baseUrl, serviceType, requestOptions, keyModelsStatus.value, () => !signal.aborted),
+      modelIds => {
+        for (const option of targetModelOptions.value) modelIds.add(option.value)
+        targetModelOptions.value = sortedModelOptions([...modelIds])
+        const statuses = keysToCheck.map(key => keyModelsStatus.value.get(key))
+        if (statuses.every(status => status && !status.success)) {
+          const firstError = statuses.find(status => status?.error)?.error
+          fetchModelsError.value = firstError
+            ? `无法获取模型列表: ${firstError}`
+            : '所有 API Key 都无法获取模型列表,请检查 API 密钥列表中的错误信息'
+        }
+      },
+      error => { fetchModelsError.value = error instanceof Error ? error.message : String(error) }
+    )
   }
 
   const handleFetchModels = (channelId: string) => {

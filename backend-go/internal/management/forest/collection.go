@@ -63,17 +63,16 @@ func readAchievements(ctx context.Context, tx *sql.Tx) ([]Achievement, error) {
 	if err != nil {
 		return nil, err
 	}
-	for rows.Next() {
+	if err := sqlitedb.VisitRows(rows, func(row sqlitedb.Scanner) error {
 		var kind string
 		var n int64
-		if err := rows.Scan(&kind, &n); err != nil {
-			rows.Close()
-			return nil, err
+		if err := row.Scan(&kind, &n); err != nil {
+			return err
 		}
 		counts[kind] = n
 		counts[""] += n
-	}
-	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return nil
+	}); err != nil {
 		return nil, err
 	}
 	items := append([]Achievement{}, achievements...)
@@ -82,16 +81,15 @@ func readAchievements(ctx context.Context, tx *sql.Tx) ([]Achievement, error) {
 	if err != nil {
 		return nil, err
 	}
-	for evRows.Next() {
+	if err := sqlitedb.VisitRows(evRows, func(row sqlitedb.Scanner) error {
 		var key string
 		var at, treeID int64
-		if err := evRows.Scan(&key, &at, &treeID); err != nil {
-			evRows.Close()
-			return nil, err
+		if err := row.Scan(&key, &at, &treeID); err != nil {
+			return err
 		}
 		unlocked[key] = [2]int64{at, treeID}
-	}
-	if err := errors.Join(evRows.Err(), evRows.Close()); err != nil {
+		return nil
+	}); err != nil {
 		return nil, err
 	}
 	for i := range items {
@@ -159,72 +157,66 @@ type EventFeed struct {
 
 func (s *Store) Events(ctx context.Context, after int64) (EventFeed, error) {
 	result := EventFeed{Events: []Event{}, Cursor: after}
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return result, err
-	}
-	defer sqlitedb.Rollback(tx, "Forest")
-	if err := tx.QueryRowContext(ctx, `SELECT value FROM forest_identity WHERE id=1`).Scan(&result.Instance); err != nil {
-		return result, err
-	}
-	rows, err := tx.QueryContext(ctx, `SELECT `+eventColumns+` FROM forest_events WHERE rowid>? AND quiet=0 ORDER BY rowid LIMIT 65`, after)
-	if err != nil {
-		return result, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		if len(result.Events) == 64 {
-			result.More = true
-			break
-		}
-		var e Event
-		if err := scanEvent(rows, &e); err != nil {
+	return sqlitedb.ReadSnapshot(ctx, s.db, "Forest", result, func(tx *sql.Tx) (EventFeed, error) {
+		if err := tx.QueryRowContext(ctx, `SELECT value FROM forest_identity WHERE id=1`).Scan(&result.Instance); err != nil {
 			return result, err
 		}
-		result.Events = append(result.Events, e)
-		result.Cursor = e.Sequence
-	}
-	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
-		return result, err
-	}
-	if !result.More {
-		if err := tx.QueryRowContext(ctx, `SELECT max(?,COALESCE(MAX(rowid),0)) FROM forest_events`, result.Cursor).Scan(&result.Cursor); err != nil {
+		rows, err := tx.QueryContext(ctx, `SELECT `+eventColumns+` FROM forest_events WHERE rowid>? AND quiet=0 ORDER BY rowid LIMIT 65`, after)
+		if err != nil {
 			return result, err
 		}
-	}
-	return result, tx.Commit()
+		defer rows.Close()
+		for rows.Next() {
+			if len(result.Events) == 64 {
+				result.More = true
+				break
+			}
+			var e Event
+			if err := scanEvent(rows, &e); err != nil {
+				return result, err
+			}
+			result.Events = append(result.Events, e)
+			result.Cursor = e.Sequence
+		}
+		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+			return result, err
+		}
+		if !result.More {
+			if err := tx.QueryRowContext(ctx, `SELECT max(?,COALESCE(MAX(rowid),0)) FROM forest_events`, result.Cursor).Scan(&result.Cursor); err != nil {
+				return result, err
+			}
+		}
+		return result, nil
+	})
 }
 
 func (s *Store) Event(ctx context.Context, id string) (Event, error) {
 	var e Event
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return e, err
-	}
-	defer sqlitedb.Rollback(tx, "Forest")
-	err = scanEvent(tx.QueryRowContext(ctx, `SELECT `+eventColumns+` FROM forest_events WHERE key=?`, id), &e)
-	if errors.Is(err, sql.ErrNoRows) {
-		return e, ErrNotFound
-	}
-	if err != nil {
-		return e, err
-	}
-	rows, err := tx.QueryContext(ctx, `SELECT tree_id,before_state,after_state FROM event_affected_trees WHERE event_key=? ORDER BY tree_id`, id)
-	if err != nil {
-		return e, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var tree AffectedTree
-		if err := rows.Scan(&tree.TreeID, &tree.Before, &tree.After); err != nil {
+	return sqlitedb.ReadSnapshot(ctx, s.db, "Forest", e, func(tx *sql.Tx) (Event, error) {
+		err := scanEvent(tx.QueryRowContext(ctx, `SELECT `+eventColumns+` FROM forest_events WHERE key=?`, id), &e)
+		if errors.Is(err, sql.ErrNoRows) {
+			return e, ErrNotFound
+		}
+		if err != nil {
 			return e, err
 		}
-		e.Affected = append(e.Affected, tree)
-	}
-	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
-		return e, err
-	}
-	return e, tx.Commit()
+		rows, err := tx.QueryContext(ctx, `SELECT tree_id,before_state,after_state FROM event_affected_trees WHERE event_key=? ORDER BY tree_id`, id)
+		if err != nil {
+			return e, err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var tree AffectedTree
+			if err := rows.Scan(&tree.TreeID, &tree.Before, &tree.After); err != nil {
+				return e, err
+			}
+			e.Affected = append(e.Affected, tree)
+		}
+		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+			return e, err
+		}
+		return e, nil
+	})
 }
 
 func (s *Store) Tree(ctx context.Context, id int64) (Tree, error) {

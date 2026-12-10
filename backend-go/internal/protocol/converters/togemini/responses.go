@@ -10,14 +10,8 @@ import (
 	"insistanan/api-proxy/internal/protocol/types"
 )
 
-type responsesStreamCall struct {
-	id        string
-	name      string
-	arguments strings.Builder
-}
-
 type responsesStreamState struct {
-	calls          map[string]*responsesStreamCall
+	calls          map[string]*contract.ToolCallBuffer
 	emittedCalls   map[string]bool
 	emittedText    bool
 	emittedThought bool
@@ -26,7 +20,7 @@ type responsesStreamState struct {
 
 func newResponsesStreamState() *responsesStreamState {
 	return &responsesStreamState{
-		calls:        make(map[string]*responsesStreamCall),
+		calls:        make(map[string]*contract.ToolCallBuffer),
 		emittedCalls: make(map[string]bool),
 	}
 }
@@ -62,20 +56,7 @@ func ResponsesResponse(body []byte) (*types.GeminiResponse, error) {
 		finishReason = "SAFETY"
 	}
 
-	geminiResp := &types.GeminiResponse{
-		Candidates: []types.GeminiCandidate{{
-			Content:      &types.GeminiContent{Parts: parts, Role: "model"},
-			FinishReason: finishReason,
-			Index:        0,
-		}},
-	}
-	if usage := root.Get("usage"); usage.Exists() && usage.Type != gjson.Null {
-		geminiResp.UsageMetadata, err = responseUsage(usage.Value())
-		if err != nil {
-			return nil, err
-		}
-	}
-	return geminiResp, nil
+	return buildResponse(parts, finishReason, root.Get("usage").Value())
 }
 
 func responsesOutputItemParts(item gjson.Result) ([]types.GeminiPart, bool, error) {
@@ -101,7 +82,7 @@ func responsesOutputItemParts(item gjson.Result) ([]types.GeminiPart, bool, erro
 			}
 		}
 	case "function_call", "custom_tool_call":
-		call, err := responsesItemToFunctionCall(item)
+		call, err := responsesItemToFunctionCall(item, nil)
 		if err != nil {
 			return nil, false, err
 		}
@@ -110,24 +91,44 @@ func responsesOutputItemParts(item gjson.Result) ([]types.GeminiPart, bool, erro
 	return parts, refused, nil
 }
 
-func responsesItemToFunctionCall(item gjson.Result) (*types.GeminiFunctionCall, error) {
+func responsesItemToFunctionCall(item gjson.Result, stored *contract.ToolCallBuffer) (*types.GeminiFunctionCall, error) {
 	name := item.Get("name").String()
 	callID := item.Get("call_id").String()
-	if callID == "" {
-		rawID := item.Get("id").String()
-		callID = strings.TrimPrefix(strings.TrimPrefix(rawID, "fc_"), "ctc_")
+	custom := item.Get("type").String() == "custom_tool_call"
+	field := "arguments"
+	if custom {
+		field = "input"
 	}
-	var args map[string]interface{}
-	var err error
-	if item.Get("type").String() == "custom_tool_call" {
-		args = map[string]interface{}{"input": item.Get("input").String()}
-	} else {
-		args, err = contract.Arguments(item.Get("arguments").String(), callID)
-		if err != nil {
-			return nil, err
+	arguments := item.Get(field).String()
+	if stored != nil {
+		if name == "" {
+			name = stored.Name
+		}
+		if name == "" {
+			return nil, fmt.Errorf("上游 Responses 工具调用缺少名称")
+		}
+		if callID == "" {
+			callID = stored.CallID
+		}
+		if arguments == "" {
+			arguments = stored.Arguments.String()
 		}
 	}
+	if callID == "" {
+		callID = responsesIDFromItem(item)
+	}
+	if custom {
+		return &types.GeminiFunctionCall{ID: callID, Name: name, Args: map[string]interface{}{"input": arguments}}, nil
+	}
+	args, err := contract.Arguments(arguments, callID)
+	if err != nil {
+		return nil, err
+	}
 	return &types.GeminiFunctionCall{ID: callID, Name: name, Args: args}, nil
+}
+
+func responsesIDFromItem(item gjson.Result) string {
+	return strings.TrimPrefix(strings.TrimPrefix(item.Get("id").String(), "fc_"), "ctc_")
 }
 
 func extractResponsesReasoning(item gjson.Result) string {
@@ -213,19 +214,16 @@ func (s *Stream) feedResponses(root gjson.Result, payload []byte) ([]types.Gemin
 		if itemType := item.Get("type").String(); itemType == "function_call" || itemType == "custom_tool_call" {
 			key := responsesCallKey(item, root)
 			call := s.ensureResponsesCall(key)
-			if id := item.Get("call_id").String(); id != "" {
-				call.id = id
-			} else if id := item.Get("id").String(); id != "" && call.id == "" {
-				call.id = strings.TrimPrefix(strings.TrimPrefix(id, "fc_"), "ctc_")
+			id := item.Get("call_id").String()
+			if id == "" && call.CallID == "" {
+				id = responsesIDFromItem(item)
 			}
-			if name := item.Get("name").String(); name != "" {
-				call.name = name
-			}
+			call.SetIdentity(id, item.Get("name").String())
 		}
 	case "response.function_call_arguments.delta", "response.custom_tool_call_input.delta":
 		key := responsesCallKey(root.Get("item"), root)
 		call := s.ensureResponsesCall(key)
-		call.arguments.WriteString(root.Get("delta").String())
+		call.Arguments.WriteString(root.Get("delta").String())
 	case "response.output_item.done":
 		item := root.Get("item")
 		itemType := item.Get("type").String()
@@ -292,54 +290,20 @@ func (s *Stream) feedResponses(root gjson.Result, payload []byte) ([]types.Gemin
 	return chunks, nil
 }
 
-func (s *Stream) ensureResponsesCall(key string) *responsesStreamCall {
+func (s *Stream) ensureResponsesCall(key string) *contract.ToolCallBuffer {
 	call := s.responses.calls[key]
 	if call == nil {
-		call = &responsesStreamCall{}
+		call = &contract.ToolCallBuffer{}
 		s.responses.calls[key] = call
 	}
 	return call
 }
 
 func (s *Stream) finishResponsesCall(key string, item gjson.Result) (*types.GeminiFunctionCall, error) {
-	stored := s.responses.calls[key]
+	stored := s.ensureResponsesCall(key)
 	delete(s.responses.calls, key)
 	s.responses.emittedCalls[key] = true
-
-	callID := item.Get("call_id").String()
-	if callID == "" && stored != nil {
-		callID = stored.id
-	}
-	if callID == "" {
-		rawID := item.Get("id").String()
-		callID = strings.TrimPrefix(strings.TrimPrefix(rawID, "fc_"), "ctc_")
-	}
-	name := item.Get("name").String()
-	if name == "" && stored != nil {
-		name = stored.name
-	}
-	if name == "" {
-		return nil, fmt.Errorf("上游 Responses 工具调用缺少名称")
-	}
-	var args map[string]interface{}
-	var err error
-	if item.Get("type").String() == "custom_tool_call" {
-		rawInput := item.Get("input").String()
-		if rawInput == "" && stored != nil {
-			rawInput = stored.arguments.String()
-		}
-		args = map[string]interface{}{"input": rawInput}
-	} else {
-		rawArgs := item.Get("arguments").String()
-		if rawArgs == "" && stored != nil {
-			rawArgs = stored.arguments.String()
-		}
-		args, err = contract.Arguments(rawArgs, callID)
-		if err != nil {
-			return nil, err
-		}
-	}
-	return &types.GeminiFunctionCall{ID: callID, Name: name, Args: args}, nil
+	return responsesItemToFunctionCall(item, stored)
 }
 
 func responsesCallKey(item, root gjson.Result) string {

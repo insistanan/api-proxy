@@ -1,13 +1,47 @@
 package common
 
 import (
+	"errors"
 	"fmt"
+	"log"
 	"net/http"
+	"time"
 
+	"github.com/gin-gonic/gin"
+	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"insistanan/api-proxy/internal/infra/utils"
 	"insistanan/api-proxy/internal/protocol/codec"
+	"insistanan/api-proxy/internal/protocol/types"
+	"insistanan/api-proxy/internal/proxycore"
 )
+
+// ReadProxyJSON shares the non-streaming body budget and logging while preserving each client's error envelope.
+func ReadProxyJSON(c *gin.Context, resp *http.Response, env *config.EnvConfig, start time.Time, protocol string) ([]byte, error) {
+	body, err := ReadDecodedUpstreamBody(resp, env.Current().MaxRequestBodySize)
+	if err != nil {
+		message, reason := "Failed to decode upstream response", "解码上游响应体失败"
+		if protocol != "Chat" && protocol != "Gemini" && errors.Is(err, codec.ErrDecompressedBodyTooLarge) {
+			message, reason = "Decompressed response body too large", "解压响应体超过大小限制"
+		}
+		log.Printf("[%s-Response] 错误: %s: %v", protocol, reason, err)
+		if protocol == "Gemini" {
+			c.JSON(http.StatusBadGateway, types.GeminiError{Error: types.GeminiErrorDetail{
+				Code: http.StatusBadGateway, Message: message, Status: "UNAVAILABLE",
+			}})
+		} else {
+			c.JSON(http.StatusBadGateway, gin.H{"error": message})
+		}
+		return nil, err
+	}
+	if env.Current().EnableResponseLogs {
+		log.Printf("[%s-Timing] 响应完成: %dms, 状态: %d", protocol, time.Since(start).Milliseconds(), resp.StatusCode)
+		if protocol != "Gemini" {
+			proxycore.LogResponseDetails(resp, body, env, protocol)
+		}
+	}
+	return body, nil
+}
 
 // ReadDecodedUpstreamBody 读取非流式上游正文，并在存在受支持的 Content-Encoding 时解压。
 // 解压成功后移除会与明文正文失真的实体头；读取失败、超限和其他解码失败原样返回，

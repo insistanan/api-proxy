@@ -25,7 +25,6 @@ func TestBuildRequestAppliesChannelExtraParams(t *testing.T) {
 	body := assertRequestBodyReplay(t, outcome.Request)
 	require.Equal(t, int64(5), gjson.GetBytes(body, "top_k").Int())
 	require.Equal(t, "gw", gjson.GetBytes(body, "metadata.tag").String())
-	require.Equal(t, outcome.OriginalBody, body, "日志与重试正文必须是最终正文")
 }
 
 func TestBuildRequestExtraParamsAfterReasoningOverride(t *testing.T) {

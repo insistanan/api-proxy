@@ -161,16 +161,9 @@ func backfillIndexPages(db *sql.DB, readError, query string, args ...any) error 
 }
 
 func readBackfillIDs(rows *sql.Rows) ([]string, error) {
-	defer rows.Close()
-	ids := make([]string, 0, 256)
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		ids = append(ids, id)
-	}
-	return ids, rows.Err()
+	return sqlitedb.CollectRows(rows, make([]string, 0, 256), func(row sqlitedb.Scanner, id *string) error {
+		return row.Scan(id)
+	})
 }
 
 func backfillRequestIndex(db *sql.DB, ids []string) error {
@@ -258,22 +251,11 @@ func deleteIndexedLogRows(ctx context.Context, tx *sql.Tx, table, predicate stri
 	if err != nil {
 		return nil, fmt.Errorf("读取清理涉及的日志请求失败: %w", err)
 	}
-	ids := make([]string, 0)
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		if id != "" {
-			ids = append(ids, id)
-		}
-	}
-	err = rows.Err()
-	rows.Close()
+	ids, err := sqlitedb.CollectColumn[string](rows, nil)
 	if err != nil {
 		return nil, err
 	}
+	ids = slices.DeleteFunc(ids, func(id string) bool { return id == "" })
 	result, err := tx.ExecContext(ctx, `DELETE FROM `+table+` WHERE `+predicate, args...)
 	if err != nil {
 		return nil, err
@@ -287,17 +269,11 @@ func deleteIndexedLogRows(ctx context.Context, tx *sql.Tx, table, predicate stri
 }
 
 func (s *Store) deleteExpiredIndexedLogs(ctx context.Context, table string, cutoff int64, batch int) (sql.Result, error) {
-	tx, err := s.db.BeginTx(ctx, nil)
+	result, err := sqlitedb.TxResult(ctx, s.db, nil, "Logger", func(tx *sql.Tx) (sql.Result, error) {
+		predicate := `id IN (SELECT id FROM ` + table + ` WHERE unix_milli < ? ORDER BY unix_milli, id LIMIT ?)`
+		return deleteIndexedLogRows(ctx, tx, table, predicate, cutoff, batch)
+	})
 	if err != nil {
-		return nil, err
-	}
-	defer sqlitedb.Rollback(tx, "Logger")
-	predicate := `id IN (SELECT id FROM ` + table + ` WHERE unix_milli < ? ORDER BY unix_milli, id LIMIT ?)`
-	result, err := deleteIndexedLogRows(ctx, tx, table, predicate, cutoff, batch)
-	if err != nil {
-		return nil, err
-	}
-	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
 	return result, nil
@@ -334,20 +310,15 @@ func (s *Store) listIndexedSummaries(ctx context.Context, opts SystemLogListOpti
 	if err != nil {
 		return nil, fmt.Errorf("读取系统日志摘要索引失败: %w", err)
 	}
-	defer rows.Close()
-	summaries := make([]SystemLogSummary, 0, limit)
-	for rows.Next() {
+	return sqlitedb.CollectRows(rows, make([]SystemLogSummary, 0, limit), func(row sqlitedb.Scanner, summary *SystemLogSummary) error {
 		var body, bootID string
-		if err := rows.Scan(&body, &bootID); err != nil {
-			return nil, err
+		if err := row.Scan(&body, &bootID); err != nil {
+			return err
 		}
-		summary, err := s.decodeIndexedSummary(body, bootID)
-		if err != nil {
-			return nil, err
-		}
-		summaries = append(summaries, summary)
-	}
-	return summaries, rows.Err()
+		var err error
+		*summary, err = s.decodeIndexedSummary(body, bootID)
+		return err
+	})
 }
 
 func requestIndexPredicate(opts LogConversationListOptions, bootID string) (string, []any) {
@@ -389,16 +360,36 @@ func requestIndexPredicate(opts LogConversationListOptions, bootID string) (stri
 	return query, args
 }
 
+func logPageLimit(limit, fallback int) int {
+	if limit <= 0 {
+		return fallback
+	}
+	return min(limit, 100)
+}
+
+func startedLogPage(query string, args []any, before string, anchor logCursor, limit int) (string, []any, error) {
+	cursor, compare := anchor, "<="
+	if before != "" {
+		var err error
+		cursor, err = decodeLogCursor(before)
+		if err != nil {
+			return "", nil, err
+		}
+		compare = "<"
+	}
+	if cursor.Key != "" {
+		query += ` AND (started_at < ? OR (started_at = ? AND request_id ` + compare + ` ?))`
+		args = append(args, cursor.Time, cursor.Time, cursor.Key)
+	}
+	return query + ` ORDER BY started_at DESC, request_id DESC LIMIT ?`, append(args, limit+1), nil
+}
+
 func (s *Store) ListLogConversations(ctx context.Context, opts LogConversationListOptions) (LogConversationsPage, error) {
 	page := LogConversationsPage{Conversations: []LogConversationSummary{}}
 	if s == nil || !s.requestIndex {
 		return page, fmt.Errorf("日志会话索引不可用")
 	}
-	limit := opts.Limit
-	if limit <= 0 {
-		limit = 50
-	}
-	limit = min(limit, 100)
+	limit := logPageLimit(opts.Limit, 50)
 	filter, args := requestIndexPredicate(opts, s.bootID)
 	query := `WITH matched AS (SELECT DISTINCT group_key FROM log_request_index WHERE 1 = 1` + filter
 	query += `), grouped AS (
@@ -428,20 +419,20 @@ func (s *Store) ListLogConversations(ctx context.Context, opts LogConversationLi
 	if err != nil {
 		return page, fmt.Errorf("查询日志会话列表失败: %w", err)
 	}
-	defer rows.Close()
-	for rows.Next() {
+	err = sqlitedb.VisitRows(rows, func(row sqlitedb.Scanner) error {
 		var entry LogConversationSummary
 		var body, bootID string
-		if err := rows.Scan(&entry.Key, &entry.RequestCount, &body, &bootID, &entry.Title, &page.Total); err != nil {
-			return page, err
+		if err := row.Scan(&entry.Key, &entry.RequestCount, &body, &bootID, &entry.Title, &page.Total); err != nil {
+			return err
 		}
+		var err error
 		entry.Latest, err = s.decodeIndexedSummary(body, bootID)
-		if err != nil {
-			return page, err
+		if err == nil {
+			page.Conversations = append(page.Conversations, entry)
 		}
-		page.Conversations = append(page.Conversations, entry)
-	}
-	if err := rows.Err(); err != nil {
+		return err
+	})
+	if err != nil {
 		return page, err
 	}
 	if len(page.Conversations) == 0 && opts.Cursor != "" {
@@ -465,11 +456,7 @@ func (s *Store) ListLogConversationRequests(ctx context.Context, opts LogConvers
 	if strings.TrimSpace(opts.Key) == "" || (opts.Before != "" && opts.Anchor != "") {
 		return page, ErrInvalidLogCursor
 	}
-	limit := opts.Limit
-	if limit <= 0 {
-		limit = 20
-	}
-	limit = min(limit, 100)
+	limit := logPageLimit(opts.Limit, 20)
 	tx, err := s.readDB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return page, fmt.Errorf("开始日志会话轮次查询失败: %w", err)
@@ -477,50 +464,39 @@ func (s *Store) ListLogConversationRequests(ctx context.Context, opts LogConvers
 	defer sqlitedb.Rollback(tx, "Logger")
 	query := `SELECT summary_json, boot_id, started_at, request_id FROM log_request_index WHERE group_key = ?`
 	args := []any{opts.Key}
-	if opts.Before != "" {
-		cursor, err := decodeLogCursor(opts.Before)
-		if err != nil {
-			return page, err
-		}
-		query += ` AND (started_at < ? OR (started_at = ? AND request_id < ?))`
-		args = append(args, cursor.Time, cursor.Time, cursor.Key)
-	} else if opts.Anchor != "" {
-		var stamp int64
-		err := tx.QueryRowContext(ctx, `SELECT started_at FROM log_request_index WHERE group_key = ? AND request_id = ?`, opts.Key, opts.Anchor).Scan(&stamp)
+	anchor := logCursor{Key: opts.Anchor}
+	if anchor.Key != "" {
+		err := tx.QueryRowContext(ctx, `SELECT started_at FROM log_request_index WHERE group_key = ? AND request_id = ?`, opts.Key, anchor.Key).Scan(&anchor.Time)
 		if errors.Is(err, sql.ErrNoRows) {
 			return page, ErrLogGroupNotFound
 		}
 		if err != nil {
 			return page, fmt.Errorf("定位会话请求失败: %w", err)
 		}
-		query += ` AND (started_at < ? OR (started_at = ? AND request_id <= ?))`
-		args = append(args, stamp, stamp, opts.Anchor)
 	}
-	query += ` ORDER BY started_at DESC, request_id DESC LIMIT ?`
-	args = append(args, limit+1)
+	query, args, err = startedLogPage(query, args, opts.Before, anchor, limit)
+	if err != nil {
+		return page, err
+	}
 	rows, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {
 		return page, fmt.Errorf("查询日志会话轮次失败: %w", err)
 	}
-	defer rows.Close()
 	cursors := make([]logCursor, 0, limit+1)
-	for rows.Next() {
-		var body, bootID, id string
-		var stamp int64
-		if err := rows.Scan(&body, &bootID, &stamp, &id); err != nil {
-			return page, err
+	err = sqlitedb.VisitRows(rows, func(row sqlitedb.Scanner) error {
+		var cursor logCursor
+		var body, bootID string
+		if err := row.Scan(&body, &bootID, &cursor.Time, &cursor.Key); err != nil {
+			return err
 		}
 		summary, err := s.decodeIndexedSummary(body, bootID)
-		if err != nil {
-			return page, err
+		if err == nil {
+			page.Logs = append(page.Logs, summary)
+			cursors = append(cursors, cursor)
 		}
-		page.Logs = append(page.Logs, summary)
-		cursors = append(cursors, logCursor{Time: stamp, Key: id})
-	}
-	if err := rows.Err(); err != nil {
-		return page, err
-	}
-	if err := rows.Close(); err != nil {
+		return err
+	})
+	if err != nil {
 		return page, err
 	}
 	var older int64

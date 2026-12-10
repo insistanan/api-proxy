@@ -54,6 +54,7 @@ type ToolUse struct {
 
 // ResponsesResponse Responses API 响应
 type ResponsesResponse struct {
+	IncompleteDetails  map[string]interface{} `json:"incomplete_details,omitempty"`
 	ID                 string                 `json:"id"`
 	Object             string                 `json:"object,omitempty"`
 	Model              string                 `json:"model"`
@@ -66,24 +67,11 @@ type ResponsesResponse struct {
 	CreatedAt          int64                  `json:"created_at,omitempty"`
 	Extra              map[string]interface{} `json:"-"`
 	UsagePresent       bool                   `json:"-"`
-	IncompleteDetails  map[string]interface{} `json:"incomplete_details,omitempty"`
 }
 
 func (r ResponsesResponse) MarshalJSON() ([]byte, error) {
 	if len(r.Extra) == 0 {
-		return json.Marshal(responsesResponseWire{
-			ID:                 r.ID,
-			Object:             r.Object,
-			Model:              r.Model,
-			Output:             r.Output,
-			Status:             r.Status,
-			PreviousID:         r.PreviousID,
-			PreviousResponseID: r.PreviousResponseID,
-			Usage:              r.Usage,
-			Created:            r.Created,
-			CreatedAt:          r.CreatedAt,
-			IncompleteDetails:  r.IncompleteDetails,
-		})
+		return json.Marshal(responsesResponseWire(r))
 	}
 
 	out := make(map[string]interface{}, len(r.Extra)+8)
@@ -127,19 +115,7 @@ func (r ResponsesResponse) MarshalJSON() ([]byte, error) {
 	return json.Marshal(out)
 }
 
-type responsesResponseWire struct {
-	IncompleteDetails  map[string]interface{} `json:"incomplete_details,omitempty"`
-	ID                 string                 `json:"id"`
-	Object             string                 `json:"object,omitempty"`
-	Model              string                 `json:"model"`
-	Output             []ResponsesItem        `json:"output"`
-	Status             string                 `json:"status"`
-	PreviousID         string                 `json:"previous_id,omitempty"`
-	PreviousResponseID string                 `json:"previous_response_id,omitempty"`
-	Usage              ResponsesUsage         `json:"usage"`
-	Created            int64                  `json:"created,omitempty"`
-	CreatedAt          int64                  `json:"created_at,omitempty"`
-}
+type responsesResponseWire ResponsesResponse
 
 // UnmarshalJSON 每次整体替换响应，避免复用对象时留下安全处理前的扩展字段。
 func (r *ResponsesResponse) UnmarshalJSON(data []byte) error {
@@ -167,9 +143,8 @@ func (r *ResponsesResponse) UnmarshalJSON(data []byte) error {
 		}
 		extra[key] = decoded
 	}
-	*r = ResponsesResponse{ID: wire.ID, Object: wire.Object, Model: wire.Model, Output: wire.Output, Status: wire.Status,
-		PreviousID: wire.PreviousID, PreviousResponseID: wire.PreviousResponseID, Usage: wire.Usage,
-		Created: wire.Created, CreatedAt: wire.CreatedAt, IncompleteDetails: wire.IncompleteDetails, Extra: extra, UsagePresent: usagePresent}
+	*r = ResponsesResponse(wire)
+	r.Extra, r.UsagePresent = extra, usagePresent
 	return nil
 }
 
@@ -217,22 +192,4 @@ type InputTokensDetails struct {
 // OutputTokensDetails 输出 Token 详细统计
 type OutputTokensDetails struct {
 	ReasoningTokens int `json:"reasoning_tokens"`
-}
-
-// ResponsesStreamEvent Responses API 流式事件
-type ResponsesStreamEvent struct {
-	ID         string          `json:"id,omitempty"`
-	Model      string          `json:"model,omitempty"`
-	Output     []ResponsesItem `json:"output,omitempty"`
-	Status     string          `json:"status,omitempty"`
-	PreviousID string          `json:"previous_id,omitempty"`
-	Usage      *ResponsesUsage `json:"usage,omitempty"`
-	Type       string          `json:"type,omitempty"` // delta, done
-	Delta      *ResponsesDelta `json:"delta,omitempty"`
-}
-
-// ResponsesDelta 流式增量数据
-type ResponsesDelta struct {
-	Type    string      `json:"type,omitempty"`
-	Content interface{} `json:"content,omitempty"`
 }

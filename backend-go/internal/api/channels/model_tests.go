@@ -2,6 +2,7 @@ package channels
 
 import (
 	"errors"
+	"insistanan/api-proxy/internal/api/common"
 	"net/http"
 	"slices"
 	"time"
@@ -19,8 +20,7 @@ func SaveModelTest(store *modelcatalog.TestStore, cfg *config.ConfigManager) gin
 			return
 		}
 		var record modelcatalog.TestRecord
-		if err := c.ShouldBindJSON(&record); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "快捷测试记录格式无效"})
+		if !common.BindJSON(c, &record, "快捷测试记录格式无效") {
 			return
 		}
 		upstreams, _, err := cfg.GetChannelConfig(record.Protocol)

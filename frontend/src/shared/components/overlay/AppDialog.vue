@@ -21,9 +21,23 @@
       </header>
       <hr class="border-0 border-t border-border" />
       <div class="app-dialog__body"><slot></slot></div>
-      <template v-if="$slots.actions">
+      <template v-if="$slots.actions || confirm">
         <hr class="border-0 border-t border-border" />
-        <footer class="app-dialog__actions"><slot name="actions"></slot></footer>
+        <footer class="app-dialog__actions">
+          <slot name="actions">
+            <template v-if="confirm">
+              <UiButton variant="text" :disabled="busy" @click="cancelAction ? cancelAction() : toggle(false)">{{ cancelText }}</UiButton>
+              <UiButton
+                :color="confirm.color ?? 'primary'"
+                :disabled="confirm.disabled"
+                :loading="confirm.loading ?? busy"
+                :prepend-icon="confirm.icon"
+                :variant="confirm.variant"
+                @click="emit('confirm')"
+              >{{ confirm.text }}</UiButton>
+            </template>
+          </slot>
+        </footer>
       </template>
     </UiCard>
   </UiDialog>
@@ -43,12 +57,16 @@ const props = withDefaults(defineProps<{
   size?: 'sm' | 'md' | 'lg' | 'xl'
   busy?: boolean
   fullscreen?: boolean
+  confirm?: { text: string; disabled?: boolean; loading?: boolean; color?: string; icon?: string; variant?: string }
+  cancelText?: string
+  cancelAction?: () => unknown
 }>(), {
   size: 'md',
-  busy: false
+  busy: false,
+  cancelText: '取消'
 })
 
-const emit = defineEmits<{ 'update:modelValue': [value: boolean]; 'update:fullscreen': [value: boolean] }>()
+const emit = defineEmits<{ 'update:modelValue': [value: boolean]; 'update:fullscreen': [value: boolean]; confirm: [] }>()
 
 const widths = { sm: 440, md: 640, lg: 900, xl: 1200 } as const
 

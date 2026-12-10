@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"insistanan/api-proxy/internal/storage/logbody"
+	"insistanan/api-proxy/internal/storage/sqlitedb"
 	"time"
 )
 
@@ -25,16 +26,9 @@ func (s *Store) QueryAppLogs(ctx context.Context, opts QueryOptions) ([]AppLog, 
 	if err != nil {
 		return nil, fmt.Errorf("查询 app_logs 失败: %w", err)
 	}
-	defer rows.Close()
-	entries := make([]AppLog, 0)
-	for rows.Next() {
-		var entry AppLog
-		if err := rows.Scan(&entry.ID, &entry.UnixMilli, &entry.Timestamp, &entry.Tag, &entry.Message); err != nil {
-			return nil, err
-		}
-		entries = append(entries, entry)
-	}
-	return entries, rows.Err()
+	return sqlitedb.CollectRows(rows, make([]AppLog, 0), func(row sqlitedb.Scanner, entry *AppLog) error {
+		return row.Scan(&entry.ID, &entry.UnixMilli, &entry.Timestamp, &entry.Tag, &entry.Message)
+	})
 }
 
 func (s *Store) QueryTrafficLogs(ctx context.Context, opts QueryOptions) ([]TrafficLog, error) {
@@ -56,16 +50,11 @@ func (s *Store) QueryTrafficLogs(ctx context.Context, opts QueryOptions) ([]Traf
 	if err != nil {
 		return nil, fmt.Errorf("查询 traffic_logs 失败: %w", err)
 	}
-	defer rows.Close()
-	entries := make([]TrafficLog, 0)
-	for rows.Next() {
-		entry, err := s.scanTrafficRow(rows)
-		if err != nil {
-			return nil, err
-		}
-		entries = append(entries, entry)
-	}
-	return entries, rows.Err()
+	return sqlitedb.CollectRows(rows, []TrafficLog{}, func(row sqlitedb.Scanner, entry *TrafficLog) error {
+		var err error
+		*entry, err = s.scanTrafficRow(row)
+		return err
+	})
 }
 
 func (s *Store) QueryRequestLogs(ctx context.Context, opts QueryOptions) ([]json.RawMessage, error) {
@@ -107,21 +96,19 @@ func (s *Store) queryRequestLogs(ctx context.Context, opts QueryOptions, maxByte
 	if err != nil {
 		return nil, fmt.Errorf("查询 request_logs 失败: %w", err)
 	}
-	defer rows.Close()
-	entries := make([]json.RawMessage, 0)
 	bytes := 0
-	for rows.Next() {
+	return sqlitedb.CollectRows(rows, []json.RawMessage{}, func(row sqlitedb.Scanner, entry *json.RawMessage) error {
 		var payload []byte
-		if err := rows.Scan(&payload); err != nil {
-			return nil, err
+		if err := row.Scan(&payload); err != nil {
+			return err
 		}
 		bytes += len(payload)
 		if maxBytes > 0 && bytes > maxBytes {
-			return nil, ErrLogDetailTooLarge
+			return ErrLogDetailTooLarge
 		}
-		entries = append(entries, json.RawMessage(payload))
-	}
-	return entries, rows.Err()
+		*entry = payload
+		return nil
+	})
 }
 
 func normalizeAppLog(entry AppLog) AppLog {

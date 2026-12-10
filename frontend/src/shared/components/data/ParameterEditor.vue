@@ -13,7 +13,7 @@
             :aria-labelledby="`${id}-${index}-name`"
             aria-label="参数名"
             placeholder="选择或输入参数名"
-            searchable editable hide-details
+            searchable editable
             @update:model-value="updateRow(index, 'key', $event)"
           >
             <template #item="{ item }">
@@ -37,7 +37,7 @@
             :aria-labelledby="`${id}-${index}-value`"
             aria-label="参数值"
             placeholder="选择推荐值或直接输入"
-            searchable editable hide-details
+            searchable editable
             @update:model-value="updateRow(index, 'value', $event)"
           >
             <template #no-data>直接输入参数值</template>

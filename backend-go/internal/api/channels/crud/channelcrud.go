@@ -3,6 +3,7 @@ package channelcrud
 
 import (
 	"errors"
+	"insistanan/api-proxy/internal/api/common"
 	"net/http"
 	"strconv"
 	"strings"
@@ -88,8 +89,7 @@ func (h *Handlers) GetUpstreams(c *gin.Context) {
 // AddUpstream 添加上游
 func (h *Handlers) AddUpstream(c *gin.Context) {
 	var upstream config.UpstreamConfig
-	if err := c.ShouldBindJSON(&upstream); err != nil {
-		c.JSON(400, gin.H{"error": "Invalid request body"})
+	if !common.BindJSON(c, &upstream, "Invalid request body") {
 		return
 	}
 
@@ -116,8 +116,7 @@ func (h *Handlers) UpdateUpstream(c *gin.Context) {
 	}
 
 	var updates config.UpstreamUpdate
-	if err := c.ShouldBindJSON(&updates); err != nil {
-		c.JSON(400, gin.H{"error": "Invalid request body"})
+	if !common.BindJSON(c, &updates, "Invalid request body") {
 		return
 	}
 
@@ -195,8 +194,7 @@ func (h *Handlers) changeChannelKey(c *gin.Context, change func(string, int, str
 	var req struct {
 		APIKey string `json:"apiKey" binding:"required"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": invalidBody})
+	if !common.BindJSON(c, &req, invalidBody) {
 		return
 	}
 	if err := change(string(h.kind), id, req.APIKey, c.GetHeader("X-Channel-ID")); err != nil {
@@ -211,8 +209,7 @@ func (h *Handlers) UpdateLoadBalance(c *gin.Context) {
 	var req struct {
 		Strategy string `json:"strategy"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(400, gin.H{"error": "Invalid request body"})
+	if !common.BindJSON(c, &req, "Invalid request body") {
 		return
 	}
 
@@ -229,8 +226,7 @@ func (h *Handlers) ReorderChannels(c *gin.Context) {
 	var req struct {
 		Order []int `json:"order"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(400, gin.H{"error": "Invalid request body"})
+	if !common.BindJSON(c, &req, "Invalid request body") {
 		return
 	}
 
@@ -254,8 +250,7 @@ func (h *Handlers) SetChannelStatus(c *gin.Context) {
 	var req struct {
 		Status string `json:"status" binding:"required"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(400, gin.H{"error": "Invalid request body"})
+	if !common.BindJSON(c, &req, "Invalid request body") {
 		return
 	}
 
@@ -286,8 +281,7 @@ func (h *Handlers) SetChannelPromotion(c *gin.Context) {
 		Duration *int `json:"duration"` // 促销期时长（秒），0 表示不设时间限制
 		Count    *int `json:"count"`    // 促销请求次数，0 表示不设次数限制
 	}
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(400, gin.H{"error": "无效的请求参数"})
+	if !common.BindJSON(c, &req, "无效的请求参数") {
 		return
 	}
 	if req.Duration == nil && req.Count == nil {

@@ -5,6 +5,9 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestIsUnsupportedImageError(t *testing.T) {
@@ -55,9 +58,7 @@ func TestIsUnsupportedImageError(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			got := IsUnsupportedImageError(tc.status, []byte(tc.body))
-			if got != tc.expected {
-				t.Errorf("IsUnsupportedImageError() = %v, want %v", got, tc.expected)
-			}
+			assert.False(t, got != tc.expected, "IsUnsupportedImageError() = %v, want %v", got, tc.expected)
 		})
 	}
 }
@@ -90,23 +91,13 @@ func TestSanitizeImagesWithMarker(t *testing.T) {
 		}`
 
 		sanitized, modified, count := SanitizeImagesWithMarker([]byte(input))
-		if !modified {
-			t.Fatalf("expected modified = true")
-		}
-		if count != 2 {
-			t.Fatalf("expected replaced count = 2, got %d", count)
-		}
-		if strings.Contains(string(sanitized), `"type":"image"`) {
-			t.Errorf("sanitized body still contains image blocks")
-		}
-		if strings.Contains(string(sanitized), `"base64"`) {
-			t.Errorf("sanitized body still contains base64 image data")
-		}
+		require.True(t, modified, "expected modified = true")
+		require.False(t, count != 2, "expected replaced count = 2, got %d", count)
+		assert.False(t, strings.Contains(string(sanitized), `"type":"image"`), "sanitized body still contains image blocks")
+		assert.False(t, strings.Contains(string(sanitized), `"base64"`), "sanitized body still contains base64 image data")
 
 		var payload map[string]interface{}
-		if err := json.Unmarshal(sanitized, &payload); err != nil {
-			t.Fatalf("unmarshal sanitized payload failed: %v", err)
-		}
+		require.NoError(t, json.Unmarshal(sanitized, &payload), "unmarshal sanitized payload failed")
 	})
 
 	t.Run("sanitizes responses input images", func(t *testing.T) {
@@ -119,18 +110,10 @@ func TestSanitizeImagesWithMarker(t *testing.T) {
 		}`
 
 		sanitized, modified, count := SanitizeImagesWithMarker([]byte(input))
-		if !modified {
-			t.Fatalf("expected modified = true")
-		}
-		if count != 1 {
-			t.Fatalf("expected replaced count = 1, got %d", count)
-		}
-		if strings.Contains(string(sanitized), "input_image") {
-			t.Errorf("sanitized body still contains input_image")
-		}
-		if !strings.Contains(string(sanitized), UnsupportedImageMarker) {
-			t.Errorf("sanitized body missing marker")
-		}
+		require.True(t, modified, "expected modified = true")
+		require.False(t, count != 1, "expected replaced count = 1, got %d", count)
+		assert.False(t, strings.Contains(string(sanitized), "input_image"), "sanitized body still contains input_image")
+		assert.False(t, !strings.Contains(string(sanitized), UnsupportedImageMarker), "sanitized body missing marker")
 	})
 
 	t.Run("sanitizes gemini contents inlineData images", func(t *testing.T) {
@@ -146,14 +129,8 @@ func TestSanitizeImagesWithMarker(t *testing.T) {
 		}`
 
 		sanitized, modified, count := SanitizeImagesWithMarker([]byte(input))
-		if !modified {
-			t.Fatalf("expected modified = true")
-		}
-		if count != 1 {
-			t.Fatalf("expected count = 1, got %d", count)
-		}
-		if strings.Contains(string(sanitized), "inlineData") {
-			t.Errorf("sanitized body still contains inlineData")
-		}
+		require.True(t, modified, "expected modified = true")
+		require.False(t, count != 1, "expected count = 1, got %d", count)
+		assert.False(t, strings.Contains(string(sanitized), "inlineData"), "sanitized body still contains inlineData")
 	})
 }

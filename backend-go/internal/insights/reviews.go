@@ -71,50 +71,47 @@ func (s *Store) EnqueueReview(ctx context.Context, key, model, trigger string) (
 	if err != nil {
 		return task, err
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return task, err
-	}
-	defer sqlitedb.Rollback(tx, "Insights")
-	var top string
-	var turns int
-	err = tx.QueryRowContext(ctx, `SELECT top_model, user_turns FROM sessions WHERE session_key=? AND subagent=0`, key).Scan(&top, &turns)
-	if err == sql.ErrNoRows {
-		return task, ErrNotFound
-	}
-	if err != nil {
-		return task, err
-	}
-	if turns == 0 {
-		return task, fmt.Errorf("%w: 会话没有可复盘的主人输入", ErrInvalidInput)
-	}
-	var analysed bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM review_reports WHERE session_key=?)`, key).Scan(&analysed); err != nil {
-		return task, err
-	}
-	if analysed {
-		return task, fmt.Errorf("%w: 该会话已完成分析，不再重复分析", ErrConflict)
-	}
-	if strings.TrimSpace(model) == "" {
-		model = top
-	}
-	if model == "" {
-		return task, fmt.Errorf("%w: 请指定复盘模型", ErrInvalidInput)
-	}
-	var exists bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM review_tasks WHERE session_key=? AND (status IN ('pending','running') OR (?='auto' AND trigger='auto')))`, key, trigger).Scan(&exists); err != nil {
-		return task, err
-	}
-	if exists {
-		return task, ErrConflict
-	}
-	now := time.Now().UnixMilli()
-	task = ReviewTask{ID: id, SessionKey: key, Model: model, Trigger: trigger, Status: "pending", CreatedAt: now, UpdatedAt: now}
-	_, err = tx.ExecContext(ctx, `INSERT INTO review_tasks(task_id, session_key, trigger, model, status, created_at, updated_at) VALUES (?,?,?,?,?,?,?)`, id, key, trigger, model, task.Status, now, now)
-	if err != nil {
-		return task, err
-	}
-	return task, tx.Commit()
+	return sqlitedb.TxResult(ctx, s.db, nil, "Insights", func(tx *sql.Tx) (ReviewTask, error) {
+		var top string
+		var turns int
+		err = tx.QueryRowContext(ctx, `SELECT top_model, user_turns FROM sessions WHERE session_key=? AND subagent=0`, key).Scan(&top, &turns)
+		if err == sql.ErrNoRows {
+			return task, ErrNotFound
+		}
+		if err != nil {
+			return task, err
+		}
+		if turns == 0 {
+			return task, fmt.Errorf("%w: 会话没有可复盘的主人输入", ErrInvalidInput)
+		}
+		var analysed bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM review_reports WHERE session_key=?)`, key).Scan(&analysed); err != nil {
+			return task, err
+		}
+		if analysed {
+			return task, fmt.Errorf("%w: 该会话已完成分析，不再重复分析", ErrConflict)
+		}
+		if strings.TrimSpace(model) == "" {
+			model = top
+		}
+		if model == "" {
+			return task, fmt.Errorf("%w: 请指定复盘模型", ErrInvalidInput)
+		}
+		var exists bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM review_tasks WHERE session_key=? AND (status IN ('pending','running') OR (?='auto' AND trigger='auto')))`, key, trigger).Scan(&exists); err != nil {
+			return task, err
+		}
+		if exists {
+			return task, ErrConflict
+		}
+		now := time.Now().UnixMilli()
+		task = ReviewTask{ID: id, SessionKey: key, Model: model, Trigger: trigger, Status: "pending", CreatedAt: now, UpdatedAt: now}
+		_, err = tx.ExecContext(ctx, `INSERT INTO review_tasks(task_id, session_key, trigger, model, status, created_at, updated_at) VALUES (?,?,?,?,?,?,?)`, id, key, trigger, model, task.Status, now, now)
+		if err != nil {
+			return task, err
+		}
+		return task, nil
+	})
 }
 
 const reviewTaskColumns = `task_id, session_key, trigger, model, status, done, total, error, cancel_requested, created_at, updated_at`
@@ -126,20 +123,11 @@ func scanReviewTask(row interface{ Scan(...any) error }) (ReviewTask, error) {
 }
 
 func (s *Store) ReviewTasks(ctx context.Context) ([]ReviewTask, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+reviewTaskColumns+` FROM review_tasks ORDER BY CASE WHEN status IN ('pending','running') THEN 0 ELSE 1 END, created_at DESC, task_id LIMIT 100`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	tasks := []ReviewTask{}
-	for rows.Next() {
-		task, err := scanReviewTask(rows)
-		if err != nil {
-			return nil, err
-		}
-		tasks = append(tasks, task)
-	}
-	return tasks, rows.Err()
+	return sqlitedb.QueryList(ctx, s.db, func(row sqlitedb.Scanner, task *ReviewTask) error {
+		var err error
+		*task, err = scanReviewTask(row)
+		return err
+	}, `SELECT `+reviewTaskColumns+` FROM review_tasks ORDER BY CASE WHEN status IN ('pending','running') THEN 0 ELSE 1 END, created_at DESC, task_id LIMIT 100`)
 }
 
 func (s *Store) claimReview(ctx context.Context) (ReviewTask, error) {
@@ -147,36 +135,33 @@ func (s *Store) claimReview(ctx context.Context) (ReviewTask, error) {
 	if _, err := s.db.ExecContext(ctx, `UPDATE review_tasks SET status='cancelled',error='会话已完成分析，跳过重复任务',updated_at=? WHERE status='pending' AND EXISTS(SELECT 1 FROM review_reports WHERE session_key=review_tasks.session_key)`, time.Now().UnixMilli()); err != nil {
 		return task, err
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return task, err
-	}
-	defer sqlitedb.Rollback(tx, "Insights")
-	task, err = scanReviewTask(tx.QueryRowContext(ctx, `SELECT `+reviewTaskColumns+` FROM review_tasks WHERE status='pending' AND NOT EXISTS(SELECT 1 FROM review_reports r WHERE r.session_key=review_tasks.session_key) AND (trigger='manual' OR EXISTS(SELECT 1 FROM sessions s WHERE s.session_key=review_tasks.session_key AND s.ended_at>0 AND s.last_at<=?)) ORDER BY created_at, task_id LIMIT 1`, time.Now().Add(-3*time.Hour).UnixMilli()))
-	if err == sql.ErrNoRows {
-		return task, ErrNotFound
-	}
-	if err != nil {
-		return task, err
-	}
-	if task.Trigger == "auto" {
-		if err := tx.QueryRowContext(ctx, `SELECT top_model FROM sessions WHERE session_key=?`, task.SessionKey).Scan(&task.Model); err != nil {
+	return sqlitedb.TxResult(ctx, s.db, nil, "Insights", func(tx *sql.Tx) (ReviewTask, error) {
+		task, err := scanReviewTask(tx.QueryRowContext(ctx, `SELECT `+reviewTaskColumns+` FROM review_tasks WHERE status='pending' AND NOT EXISTS(SELECT 1 FROM review_reports r WHERE r.session_key=review_tasks.session_key) AND (trigger='manual' OR EXISTS(SELECT 1 FROM sessions s WHERE s.session_key=review_tasks.session_key AND s.ended_at>0 AND s.last_at<=?)) ORDER BY created_at, task_id LIMIT 1`, time.Now().Add(-3*time.Hour).UnixMilli()))
+		if err == sql.ErrNoRows {
+			return task, ErrNotFound
+		}
+		if err != nil {
 			return task, err
 		}
-	}
-	result, err := tx.ExecContext(ctx, `UPDATE review_tasks SET status='running', model=?, updated_at=? WHERE task_id=? AND status='pending' AND NOT EXISTS(SELECT 1 FROM review_tasks WHERE status='running')`, task.Model, time.Now().UnixMilli(), task.ID)
-	if err != nil {
-		return task, err
-	}
-	count, err := result.RowsAffected()
-	if err != nil {
-		return task, err
-	}
-	if count != 1 {
-		return task, ErrConflict
-	}
-	task.Status = "running"
-	return task, tx.Commit()
+		if task.Trigger == "auto" {
+			if err := tx.QueryRowContext(ctx, `SELECT top_model FROM sessions WHERE session_key=?`, task.SessionKey).Scan(&task.Model); err != nil {
+				return task, err
+			}
+		}
+		result, err := tx.ExecContext(ctx, `UPDATE review_tasks SET status='running', model=?, updated_at=? WHERE task_id=? AND status='pending' AND NOT EXISTS(SELECT 1 FROM review_tasks WHERE status='running')`, task.Model, time.Now().UnixMilli(), task.ID)
+		if err != nil {
+			return task, err
+		}
+		count, err := result.RowsAffected()
+		if err != nil {
+			return task, err
+		}
+		if count != 1 {
+			return task, ErrConflict
+		}
+		task.Status = "running"
+		return task, nil
+	})
 }
 
 func (s *Store) Report(ctx context.Context, key string) (ReviewReport, error) {
@@ -201,29 +186,26 @@ func (s *Store) saveReport(ctx context.Context, task ReviewTask, report ReviewRe
 	if err != nil {
 		return err
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer sqlitedb.Rollback(tx, "Insights")
-	result, err := tx.ExecContext(ctx, `UPDATE review_tasks SET status='completed', done=total, error='', updated_at=? WHERE task_id=? AND status='running' AND cancel_requested=0 AND EXISTS(SELECT 1 FROM sessions WHERE session_key=? AND subagent=0)`, report.CreatedAt, task.ID, task.SessionKey)
-	if err != nil {
-		return err
-	}
-	count, err := result.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if count != 1 {
-		return ErrConflict
-	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO review_reports(session_key,task_id,model,channel_name,turns_covered,report_json,created_at,source_revision)
+	return sqlitedb.WithWriteTx(ctx, s.db, "Insights", func(tx *sql.Tx) error {
+		result, err := tx.ExecContext(ctx, `UPDATE review_tasks SET status='completed', done=total, error='', updated_at=? WHERE task_id=? AND status='running' AND cancel_requested=0 AND EXISTS(SELECT 1 FROM sessions WHERE session_key=? AND subagent=0)`, report.CreatedAt, task.ID, task.SessionKey)
+		if err != nil {
+			return err
+		}
+		count, err := result.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if count != 1 {
+			return ErrConflict
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO review_reports(session_key,task_id,model,channel_name,turns_covered,report_json,created_at,source_revision)
 		VALUES(?,?,?,?,?,?,?,(SELECT local_revision FROM sessions WHERE session_key=?))
 		ON CONFLICT(session_key) DO UPDATE SET task_id=excluded.task_id,model=excluded.model,channel_name=excluded.channel_name,turns_covered=excluded.turns_covered,report_json=excluded.report_json,created_at=excluded.created_at,source_revision=excluded.source_revision`, task.SessionKey, task.ID, report.Model, report.ChannelName, report.TurnsCovered, string(data), report.CreatedAt, task.SessionKey)
-	if err != nil {
-		return err
-	}
-	return tx.Commit()
+		if err != nil {
+			return err
+		}
+		return nil
+	})
 }
 
 func validateReview(content ReviewContent, turns []Turn) error {

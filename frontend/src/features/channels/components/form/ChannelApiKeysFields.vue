@@ -1,5 +1,5 @@
 <template>
-<UiCard variant="outlined" rounded="lg" :color="form.apiKeys.length === 0 ? 'error' : undefined">
+<UiCard>
   <div class="ui-card-title px-4 pt-4 text-base font-semibold flex items-center justify-between flex-wrap gap-2 p-4 pb-2">
     <div class="flex items-center flex-wrap gap-2">
       <UiIcon :color="form.apiKeys.length > 0 ? 'primary' : 'error'">mdi-key</UiIcon>
@@ -54,11 +54,9 @@
                   v-else-if="keyModelsStatus.get(key)?.error"
                   :text="keyModelsStatus.get(key)?.error"
                   location="top"
-                  max-width="300"
                 >
-                  <template #activator="{ props: tooltipProps }">
+                  <template #activator>
                     <UiBadge
-                      v-bind="tooltipProps"
                       size="x-small"
                       color="error"
                       variant="tonal"
@@ -80,91 +78,41 @@
                 :model-value="!form.disabledApiKeys.includes(key)"
                 :label="form.disabledApiKeys.includes(key) ? '已禁用' : '已启用'"
                 :aria-label="`启用密钥 ${index + 1}`"
-                hide-details
                 @update:model-value="setKeyEnabled(key, Boolean($event))"
               />
-              <!-- 置顶/置底：仅首尾密钥显示 -->
-              <UiTooltip
-                v-if="index === form.apiKeys.length - 1 && form.apiKeys.length > 1"
-                text="置顶"
-                location="top"
+              <TooltipButton
+                v-if="form.apiKeys.length > 1 && (index === 0 || index === form.apiKeys.length - 1)"
+                :text="index === 0 ? '置底' : '置顶'"
+                :icon="index === 0 ? 'mdi-arrow-down-bold' : 'mdi-arrow-up-bold'"
+                :aria-label="index === 0 ? '将密钥移到末位' : '将密钥移到首位'"
+                icon-size="small"
+                color="warning"
+                rounded="md"
                 :open-delay="150"
                 content-class="key-tooltip"
-              >
-                <template #activator="{ props: tooltipProps }">
-                  <UiButton
-                    v-bind="tooltipProps"
-                    size="small"
-                    color="warning"
-                    icon
-                    variant="text"
-                    rounded="md"
-                    aria-label="将密钥移到首位"
-                    @click="moveApiKeyToTop(index)"
-                  >
-                    <UiIcon size="small">mdi-arrow-up-bold</UiIcon>
-                  </UiButton>
-                </template>
-              </UiTooltip>
-              <UiTooltip
-                v-if="index === 0 && form.apiKeys.length > 1"
-                text="置底"
-                location="top"
-                :open-delay="150"
-                content-class="key-tooltip"
-              >
-                <template #activator="{ props: tooltipProps }">
-                  <UiButton
-                    v-bind="tooltipProps"
-                    size="small"
-                    color="warning"
-                    icon
-                    variant="text"
-                    rounded="md"
-                    aria-label="将密钥移到末位"
-                    @click="moveApiKeyToBottom(index)"
-                  >
-                    <UiIcon size="small">mdi-arrow-down-bold</UiIcon>
-                  </UiButton>
-                </template>
-              </UiTooltip>
-              <UiTooltip
+                @click="index === 0 ? moveApiKeyToBottom(index) : moveApiKeyToTop(index)"
+              />
+              <TooltipButton
                 :text="copiedKeyIndex === index ? '已复制!' : '复制密钥'"
-                location="top"
+                :icon="copiedKeyIndex === index ? 'mdi-check' : 'mdi-content-copy'"
+                :color="copiedKeyIndex === index ? 'success' : 'primary'"
+                icon-size="small"
+                aria-label="复制密钥"
                 :open-delay="150"
                 content-class="key-tooltip"
-              >
-                <template #activator="{ props: tooltipProps }">
-                  <UiButton
-                    v-bind="tooltipProps"
-                    size="small"
-                    :color="copiedKeyIndex === index ? 'success' : 'primary'"
-                    icon
-                    variant="text"
-                    aria-label="复制密钥"
-                    @click="copyApiKey(key, index)"
-                  >
-                    <UiIcon size="small">{{
-                      copiedKeyIndex === index ? 'mdi-check' : 'mdi-content-copy'
-                    }}</UiIcon>
-                  </UiButton>
-                </template>
-              </UiTooltip>
-              <UiTooltip text="删除密钥" location="top" :open-delay="150" content-class="key-tooltip">
-                <template #activator="{ props: tooltipProps }">
-                  <UiButton
-                    v-bind="tooltipProps"
-                    size="small"
-                    color="error"
-                    icon
-                    variant="text"
-                    aria-label="删除密钥"
-                    @click="removeApiKey(index)"
-                  >
-                    <UiIcon size="small" color="error">mdi-close</UiIcon>
-                  </UiButton>
-                </template>
-              </UiTooltip>
+                @click="copyApiKey(key, index)"
+              />
+              <TooltipButton
+                text="删除密钥"
+                icon="mdi-close"
+                icon-size="small"
+                icon-color="error"
+                color="error"
+                aria-label="删除密钥"
+                :open-delay="150"
+                content-class="key-tooltip"
+                @click="removeApiKey(index)"
+              />
             </div>
         </div>
       </div>
@@ -177,7 +125,6 @@
         label="添加新的API密钥"
         placeholder="输入完整的API密钥"
         prepend-inner-icon="mdi-plus"
-        variant="outlined"
         density="compact"
         type="password"
         hide-details
@@ -203,6 +150,7 @@
 
 <script setup lang="ts">
 import UiSwitch from '@/shared/ui/check/Switch.vue'
+import TooltipButton from '@/shared/ui/button/TooltipButton.vue'
 import UiButton from '@/shared/ui/button/Button.vue'
 import UiCard from '@/shared/ui/card/Card.vue'
 import UiBadge from '@/shared/ui/feedback/Badge.vue'

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"insistanan/api-proxy/internal/storage/sqlitedb"
 	"math"
 )
 
@@ -73,7 +74,7 @@ func terrainFor(ctx context.Context, tx *sql.Tx, seed string, count int64, trail
 	if !errors.Is(err, sql.ErrNoRows) {
 		return Terrain{}, nil, err
 	}
-	pins, err := queryList(ctx, tx, func(row scanner, p *Point) error { return row.Scan(&p.X, &p.Y) }, `SELECT x,y FROM trees JOIN tree_positions ON tree_id=trees.id ORDER BY trees.id`)
+	pins, err := sqlitedb.QueryList(ctx, tx, func(row scanner, p *Point) error { return row.Scan(&p.X, &p.Y) }, `SELECT x,y FROM trees JOIN tree_positions ON tree_id=trees.id ORDER BY trees.id`)
 	if err != nil {
 		return Terrain{}, nil, err
 	}

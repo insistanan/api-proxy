@@ -1,8 +1,8 @@
 <template>
   <div class="channel-metrics" :style="statusColors" @click.stop>
-    <UiTooltip v-if="metrics" location="top" :open-delay="200" :open-on-focus="false">
-      <template #activator="{ props: tooltipProps }">
-        <div v-bind="tooltipProps" class="metrics-visual">
+    <UiTooltip v-if="metrics" location="top" :open-delay="200">
+      <template #activator>
+        <div class="metrics-visual">
           <div class="metric-row" :class="successLevel">
             <span class="metric-label">成功</span>
             <span class="metric-track" aria-hidden="true"><span class="metric-fill" :style="{ width: `${Math.min(100, Math.max(0, recent?.successRate ?? 0))}%` }"></span></span>

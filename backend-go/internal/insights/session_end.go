@@ -2,6 +2,7 @@ package insights
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"time"
@@ -24,16 +25,10 @@ func (e *Extractor) finishIdleSessions(ctx context.Context, now time.Time) error
 	if err != nil {
 		return fmt.Errorf("读取待结束会话失败: %w", err)
 	}
-	defer rows.Close()
-	pending := []idleSession{}
-	for rows.Next() {
-		var session idleSession
-		if err := rows.Scan(&session.key, &session.lastAt, &session.lastRequestID, &session.turnNumber, &session.reply, &session.localKey); err != nil {
-			return err
-		}
-		pending = append(pending, session)
-	}
-	if err := rows.Err(); err != nil {
+	pending, err := sqlitedb.CollectRows(rows, []idleSession{}, func(row sqlitedb.Scanner, session *idleSession) error {
+		return row.Scan(&session.key, &session.lastAt, &session.lastRequestID, &session.turnNumber, &session.reply, &session.localKey)
+	})
+	if err != nil {
 		return err
 	}
 	// 释放唯一连接后才能读取回复或开启写事务。
@@ -59,25 +54,22 @@ func (e *Extractor) finishIdleSessions(ctx context.Context, now time.Time) error
 }
 
 func (s *Store) finishSession(ctx context.Context, session idleSession, endedAt int64) error {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer sqlitedb.Rollback(tx, "Insights")
-	result, err := tx.ExecContext(ctx, `UPDATE sessions SET ended_at=? WHERE session_key=? AND last_at=? AND last_request_id=? AND ended_at=0`,
-		endedAt, session.key, session.lastAt, session.lastRequestID)
-	if err != nil {
-		return fmt.Errorf("标记会话结束失败: %w", err)
-	}
-	count, err := result.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if count > 0 && session.reply != "" && session.turnNumber > 0 {
-		if _, err := tx.ExecContext(ctx, `UPDATE turns SET assistant_text=? WHERE session_key=? AND turn_no=? AND assistant_text=''`,
-			limitReply(session.reply), session.key, session.turnNumber); err != nil {
-			return fmt.Errorf("保存会话末轮回复失败: %w", err)
+	return sqlitedb.WithWriteTx(ctx, s.db, "Insights", func(tx *sql.Tx) error {
+		result, err := tx.ExecContext(ctx, `UPDATE sessions SET ended_at=? WHERE session_key=? AND last_at=? AND last_request_id=? AND ended_at=0`,
+			endedAt, session.key, session.lastAt, session.lastRequestID)
+		if err != nil {
+			return fmt.Errorf("标记会话结束失败: %w", err)
 		}
-	}
-	return tx.Commit()
+		count, err := result.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if count > 0 && session.reply != "" && session.turnNumber > 0 {
+			if _, err := tx.ExecContext(ctx, `UPDATE turns SET assistant_text=? WHERE session_key=? AND turn_no=? AND assistant_text=''`,
+				limitReply(session.reply), session.key, session.turnNumber); err != nil {
+				return fmt.Errorf("保存会话末轮回复失败: %w", err)
+			}
+		}
+		return nil
+	})
 }

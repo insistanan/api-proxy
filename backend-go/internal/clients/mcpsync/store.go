@@ -108,21 +108,8 @@ func decodeStoreFile(raw []byte) (storeFile, error) {
 	return file, nil
 }
 
-// write 以原子方式替换列表文件，返回写入的原始字节。
+// writeFile 以原子方式替换列表文件，返回写入的原始字节。
 // 替换后的收尾错误保留已提交语义，调用方必须刷新核对。
-func (s *Store) write(servers []Server) ([]byte, error) {
-	raw, err := s.ReadRaw()
-	if err != nil {
-		return nil, err
-	}
-	file, err := decodeStoreFile(raw)
-	if err != nil {
-		return nil, err
-	}
-	file.Servers = servers
-	return s.writeFile(&file)
-}
-
 func (s *Store) writeFile(file *storeFile) ([]byte, error) {
 	path, err := s.Path()
 	if err != nil {

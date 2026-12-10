@@ -10,7 +10,7 @@
         <h3 class="text-sm font-semibold">明暗模式</h3>
         <p class="mt-0.5 text-xs text-muted-foreground">独立于配色方案生效，支持实时切换或跟随系统。</p>
       </div>
-      <UiToggleGroup :model-value="theme.settings.mode" mandatory aria-label="明暗模式" @update:model-value="v => v && theme.update({ mode: v as ThemeMode })">
+      <UiToggleGroup :model-value="theme.settings.mode" aria-label="明暗模式" @update:model-value="v => v && theme.update({ mode: v as ThemeMode })">
         <UiButton value="light" size="small" prepend-icon="mdi-white-balance-sunny">亮色</UiButton>
         <UiButton value="dark" size="small" prepend-icon="mdi-weather-night">暗色</UiButton>
         <UiButton value="system" size="small">跟随系统</UiButton>
@@ -117,7 +117,7 @@
 
         <div class="space-y-2">
           <span class="block text-xs font-medium text-muted-foreground">圆角风格</span>
-          <UiToggleGroup :model-value="theme.settings.radius" mandatory aria-label="圆角风格" @update:model-value="v => v && theme.update({ radius: v as ThemeRadius })">
+          <UiToggleGroup :model-value="theme.settings.radius" aria-label="圆角风格" @update:model-value="v => v && theme.update({ radius: v as ThemeRadius })">
             <UiButton v-for="(name, key) in THEME_OPTIONS.radius" :key="key" :value="key" size="x-small">{{ name }}</UiButton>
           </UiToggleGroup>
         </div>
@@ -129,7 +129,7 @@
           <span class="text-xs font-medium text-muted-foreground">表面通透度</span>
           <span class="text-[11px] text-muted-foreground">全主题联动卡片、分组、按钮、输入框、顶栏与弹层，并内置可读性下限</span>
         </div>
-        <UiToggleGroup :model-value="theme.settings.opacity" mandatory aria-label="表面通透度" @update:model-value="v => v != null && theme.update({ opacity: Number(v) as ThemeOpacity })">
+        <UiToggleGroup :model-value="theme.settings.opacity" aria-label="表面通透度" @update:model-value="v => v != null && theme.update({ opacity: Number(v) as ThemeOpacity })">
           <UiButton v-for="(name, key) in THEME_OPTIONS.opacity" :key="key" :value="Number(key)" size="x-small">{{ name }}</UiButton>
         </UiToggleGroup>
       </div>

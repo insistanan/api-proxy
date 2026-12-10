@@ -25,15 +25,8 @@ import (
 // 默认由客户端保存并回传原文。缓存仅辅助恢复丢失的历史，并严格限定会话、
 // 渠道和模型来源；没有会话标识时禁止使用全局文本匹配。
 type reasoningContentCache struct {
-	mu         sync.Mutex
-	entries    map[string]string
-	lastAccess map[string]time.Time
-	order      []string // 插入/访问顺序，用于容量与空闲淘汰
-	max        int
-	maxBytes   int
-	idleTTL    time.Duration
-	usedBytes  int
-	idleTimer  *time.Timer
+	mu sync.Mutex
+	idleCache[string, string]
 }
 
 // reasoningCache 全局缓存实例。GetProvider 每次返回新的 OpenAIProvider 实例，
@@ -67,17 +60,7 @@ func newReasoningContentCache(max int, idleTTL ...time.Duration) *reasoningConte
 	if max <= 0 {
 		max = 512
 	}
-	ttl := time.Duration(0)
-	if len(idleTTL) > 0 {
-		ttl = idleTTL[0]
-	}
-	return &reasoningContentCache{
-		entries:    make(map[string]string),
-		lastAccess: make(map[string]time.Time),
-		max:        max,
-		maxBytes:   maxReasoningCacheBytes,
-		idleTTL:    ttl,
-	}
+	return &reasoningContentCache{idleCache: newIdleCache[string, string](max, maxReasoningCacheBytes, idleTTL)}
 }
 
 func (c *reasoningContentCache) put(key, value string) {
@@ -87,45 +70,24 @@ func (c *reasoningContentCache) put(key, value string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	now := time.Now()
-	c.evictExpiredLocked(now)
+	c.evictExpired(&c.mu, now)
 	if old, exists := c.entries[key]; exists {
-		c.usedBytes -= len(key) + len(old)
-		if old != value {
+		if old.value != value {
 			// 同一范围重复正文也可能对应不同推理，标记歧义后不再猜测。
 			value = ""
-			if old != "" {
+			if old.value != "" {
 				log.Printf("[Reasoning-Cache] 消息关联存在歧义，已禁用该缓存键")
 			}
 		}
-	} else {
-		if len(key)+len(value) > c.maxBytes {
-			log.Printf("[Reasoning-Cache] 单条推理超过缓存容量，未登记")
-			return
-		}
+	} else if len(key)+len(value) > c.maxBytes {
+		log.Printf("[Reasoning-Cache] 单条推理超过缓存容量，未登记")
+		return
 	}
-	c.entries[key] = value
-	c.usedBytes += len(key) + len(value)
-	c.touchLocked(key, now)
-	evicted := 0
-	for len(c.order) > c.max || c.usedBytes > c.maxBytes {
-		oldest := c.order[0]
-		c.order = c.order[1:]
-		if old, exists := c.entries[oldest]; exists {
-			c.usedBytes -= len(oldest) + len(old)
-			delete(c.entries, oldest)
-			delete(c.lastAccess, oldest)
-			evicted++
-		}
-	}
-	c.rescheduleIdleTimerLocked()
-	if evicted > 0 {
+	c.remember(key, value, len(key)+len(value), now)
+	if evicted := c.prune(); evicted > 0 {
 		log.Printf("[Reasoning-Cache] 容量淘汰 %d 项", evicted)
 	}
-}
-
-func (c *reasoningContentCache) get(key string) string {
-	value, _ := c.lookup(key)
-	return value
+	c.schedule(&c.mu)
 }
 
 // lookup 区分未命中和已标记歧义；歧义键不能再通过工具 ID 猜测恢复。
@@ -136,13 +98,13 @@ func (c *reasoningContentCache) lookup(key string) (string, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	now := time.Now()
-	c.evictExpiredLocked(now)
-	value, exists := c.entries[key]
+	c.evictExpired(&c.mu, now)
+	entry, exists := c.entries[key]
 	if exists {
-		c.touchLocked(key, now)
-		c.rescheduleIdleTimerLocked()
+		c.remember(key, entry.value, entry.size, now)
+		c.schedule(&c.mu)
 	}
-	return value, exists
+	return entry.value, exists
 }
 
 // reset 仅供测试清理全局状态。
@@ -152,72 +114,8 @@ func (c *reasoningContentCache) reset() {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.entries = make(map[string]string)
-	c.lastAccess = make(map[string]time.Time)
-	c.order = nil
-	c.usedBytes = 0
-	c.stopIdleTimerLocked()
-}
-
-func (c *reasoningContentCache) touchLocked(key string, now time.Time) {
-	for i, existing := range c.order {
-		if existing == key {
-			c.order = append(c.order[:i], c.order[i+1:]...)
-			break
-		}
-	}
-	c.order = append(c.order, key)
-	if c.lastAccess == nil {
-		c.lastAccess = make(map[string]time.Time)
-	}
-	c.lastAccess[key] = now
-}
-
-func (c *reasoningContentCache) evictExpiredLocked(now time.Time) {
-	if c.idleTTL <= 0 || len(c.order) == 0 {
-		return
-	}
-	cutoff := now.Add(-c.idleTTL)
-	for len(c.order) > 0 {
-		oldest := c.order[0]
-		if accessed, ok := c.lastAccess[oldest]; ok && accessed.After(cutoff) {
-			break
-		}
-		c.order = c.order[1:]
-		if old, exists := c.entries[oldest]; exists {
-			c.usedBytes -= len(oldest) + len(old)
-			delete(c.entries, oldest)
-		}
-		delete(c.lastAccess, oldest)
-	}
-	c.rescheduleIdleTimerLocked()
-}
-
-func (c *reasoningContentCache) stopIdleTimerLocked() {
-	if c.idleTimer != nil {
-		c.idleTimer.Stop()
-		c.idleTimer = nil
-	}
-}
-
-func (c *reasoningContentCache) rescheduleIdleTimerLocked() {
-	if c.idleTTL <= 0 || len(c.order) == 0 {
-		c.stopIdleTimerLocked()
-		return
-	}
-	wait := c.idleTTL
-	if accessed, ok := c.lastAccess[c.order[0]]; ok {
-		wait = time.Until(accessed.Add(c.idleTTL))
-		if wait < time.Millisecond {
-			wait = time.Millisecond
-		}
-	}
-	c.stopIdleTimerLocked()
-	c.idleTimer = time.AfterFunc(wait, func() {
-		c.mu.Lock()
-		defer c.mu.Unlock()
-		c.evictExpiredLocked(time.Now())
-	})
+	c.dropMatching(func(string) bool { return true })
+	c.stop()
 }
 
 // reasoningFingerprint 生成缓存键的指纹。
@@ -225,24 +123,6 @@ func (c *reasoningContentCache) rescheduleIdleTimerLocked() {
 func reasoningFingerprint(text string) string {
 	sum := sha256.Sum256([]byte(text))
 	return hex.EncodeToString(sum[:])[:24]
-}
-
-// storeReasoning 保存一条 assistant 文本与其 reasoning_content 的映射。
-// reasoning 为空或文本为空时不保存（无法作为回传键）。
-func storeReasoning(text, reasoning string, scopes ...string) {
-	if strings.TrimSpace(text) == "" || reasoning == "" {
-		return
-	}
-	storeReasoningForAssistantMessage(types.OpenAIMessage{Role: "assistant", Content: text}, reasoning, scopes...)
-}
-
-// lookupReasoning 查询指定 assistant 文本对应的 reasoning_content。
-// 仅用于客户端回传历史时缺失明文 thinking 的兜底补回。
-func lookupReasoning(text string, scopes ...string) string {
-	if strings.TrimSpace(text) == "" {
-		return ""
-	}
-	return lookupReasoningForAssistantMessage(types.OpenAIMessage{Role: "assistant", Content: text}, scopes...)
 }
 
 // reasoningToolCallIdentity 是用于关联同一条 assistant 工具调用消息的稳定表示。

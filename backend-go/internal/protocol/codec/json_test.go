@@ -5,18 +5,16 @@ import (
 	"math"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestMustMarshal(t *testing.T) {
 	t.Run("valid values", func(t *testing.T) {
 		got := string(MustMarshal(map[string]string{"b": "2", "a": "1"}))
-		if got != `{"a":"1","b":"2"}` {
-			t.Fatalf("MustMarshal = %s, want %s", got, `{"a":"1","b":"2"}`)
-		}
+		require.False(t, got != `{"a":"1","b":"2"}`, "MustMarshal = %s, want %s", got, `{"a":"1","b":"2"}`)
 		gotSlice := string(MustMarshal([]string{"hello", "世界"}))
-		if gotSlice != `["hello","世界"]` {
-			t.Fatalf("MustMarshal slice = %s", gotSlice)
-		}
+		require.False(t, gotSlice != `["hello","世界"]`, "MustMarshal slice = %s", gotSlice)
 	})
 
 	t.Run("panics on unserializable input", func(t *testing.T) {
@@ -32,13 +30,9 @@ func TestMustMarshal(t *testing.T) {
 			t.Run(tc.name, func(t *testing.T) {
 				defer func() {
 					r := recover()
-					if r == nil {
-						t.Fatalf("expected panic for %s", tc.name)
-					}
+					require.Falsef(t, r == nil, "expected panic for %s", tc.name)
 					msg, ok := r.(string)
-					if !ok || !strings.HasPrefix(msg, "codec.MustMarshal: ") {
-						t.Fatalf("unexpected panic value: %#v", r)
-					}
+					require.False(t, !ok || !strings.HasPrefix(msg, "codec.MustMarshal: "), "unexpected panic value: %#v", r)
 				}()
 				_ = MustMarshal(tc.val)
 			})
@@ -49,19 +43,13 @@ func TestMustMarshal(t *testing.T) {
 func TestMustMarshalIndent(t *testing.T) {
 	got := string(MustMarshalIndent(map[string]int{"a": 1}, "", "  "))
 	want := "{\n  \"a\": 1\n}"
-	if got != want {
-		t.Fatalf("MustMarshalIndent = %q, want %q", got, want)
-	}
+	require.False(t, got != want, "MustMarshalIndent = %q, want %q", got, want)
 
 	defer func() {
 		r := recover()
-		if r == nil {
-			t.Fatal("expected panic for unserializable input")
-		}
+		require.False(t, r == nil, "expected panic for unserializable input")
 		msg, ok := r.(string)
-		if !ok || !strings.HasPrefix(msg, "codec.MustMarshalIndent: ") {
-			t.Fatalf("unexpected panic value: %#v", r)
-		}
+		require.False(t, !ok || !strings.HasPrefix(msg, "codec.MustMarshalIndent: "), "unexpected panic value: %#v", r)
 	}()
 	_ = MustMarshalIndent(make(chan int), "", "  ")
 }
@@ -94,17 +82,13 @@ func TestFormatJSONForLog_StableMapKeyOrder(t *testing.T) {
 	}
 
 	want := FormatJSONForLog(payload, 200)
-	if !strings.Contains(want, `"input": {"a_arg": "a", "m_arg": "m", "z_arg": "z"}`) {
-		t.Fatalf("input map keys not sorted deterministically:\n%s", want)
-	}
+	require.True(t, strings.Contains(want, `"input": {"a_arg": "a", "m_arg": "m", "z_arg": "z"}`), "input map keys not sorted deterministically:\n%s", want)
 
 	topA := strings.Index(want, `"a_field":`)
 	topB := strings.Index(want, `"b_nested":`)
 	topM := strings.Index(want, `"m_field":`)
 	topZ := strings.Index(want, `"z_field":`)
-	if topA <= 0 || topA >= topB || topB >= topM || topM >= topZ {
-		t.Fatalf("top-level map keys not sorted deterministically:\n%s", want)
-	}
+	require.False(t, topA <= 0 || topA >= topB || topB >= topM || topM >= topZ, "top-level map keys not sorted deterministically:\n%s", want)
 
 	oneLine := map[string]interface{}{
 		"type":    "tool_use",
@@ -118,9 +102,7 @@ func TestFormatJSONForLog_StableMapKeyOrder(t *testing.T) {
 	idxA := strings.Index(wantOneLine, `"a_extra": "first"`)
 	idxM := strings.Index(wantOneLine, `"m_extra": "mid"`)
 	idxZ := strings.Index(wantOneLine, `"z_extra": "last"`)
-	if idxA <= 0 || idxA >= idxM || idxM >= idxZ {
-		t.Fatalf("one-line map extra keys not sorted deterministically:\n%s", wantOneLine)
-	}
+	require.False(t, idxA <= 0 || idxA >= idxM || idxM >= idxZ, "one-line map extra keys not sorted deterministically:\n%s", wantOneLine)
 
 	// 重复执行多次，验证不受 Go map 随机迭代影响。
 	for i := 0; i < 50; i++ {

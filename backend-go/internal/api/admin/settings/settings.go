@@ -47,8 +47,7 @@ func GetSettings(cfgManager *config.ConfigManager) gin.HandlerFunc {
 func UpdateSettings(cfgManager *config.ConfigManager, skillsAPI *clients.SkillsAPI) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		var patch config.SettingsPatch
-		if err := c.ShouldBindJSON(&patch); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "无效的设置参数"})
+		if !common.BindJSON(c, &patch, "无效的设置参数") {
 			return
 		}
 
@@ -106,93 +105,54 @@ func UpdateSettings(cfgManager *config.ConfigManager, skillsAPI *clients.SkillsA
 	}
 }
 
-// GetFuzzyMode 获取 Fuzzy 模式状态
-func GetFuzzyMode(cfgManager *config.ConfigManager) gin.HandlerFunc {
+func GetFuzzyMode(cfg *config.ConfigManager) gin.HandlerFunc {
+	return getProtocolToggle("fuzzyMode", cfg.FuzzyModeSnapshot)
+}
+
+func GetCircuitBreaker(cfg *config.ConfigManager) gin.HandlerFunc {
+	return getProtocolToggle("circuitBreaker", cfg.CircuitBreakerSnapshot)
+}
+
+func getProtocolToggle(name string, snapshot func() (bool, map[string]bool)) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		enabled, modes := cfgManager.FuzzyModeSnapshot()
-		c.JSON(200, gin.H{
-			"fuzzyModeEnabled":    enabled,
-			"fuzzyModeByProtocol": modes,
-		})
+		enabled, overrides := snapshot()
+		c.JSON(http.StatusOK, gin.H{name + "Enabled": enabled, name + "ByProtocol": overrides})
 	}
 }
 
-// SetFuzzyMode 设置 Fuzzy 模式状态
-func SetFuzzyMode(cfgManager *config.ConfigManager) gin.HandlerFunc {
+func SetFuzzyMode(cfg *config.ConfigManager) gin.HandlerFunc {
+	return setProtocolToggle("fuzzyMode", "保存自动故障转移设置失败", cfg.SetFuzzyModeEnabled, cfg.SetFuzzyModeForProtocol)
+}
+
+func SetCircuitBreaker(cfg *config.ConfigManager) gin.HandlerFunc {
+	return setProtocolToggle("circuitBreaker", "保存熔断机制设置失败", cfg.SetCircuitBreakerEnabled, cfg.SetCircuitBreakerForProtocol)
+}
+
+func setProtocolToggle(name, message string, setGlobal func(bool) error, setProtocol func(string, bool) error) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		var req struct {
 			Enabled  *bool   `json:"enabled"`
 			Protocol *string `json:"protocol"`
 		}
 		if err := c.ShouldBindJSON(&req); err != nil || req.Enabled == nil {
-			c.JSON(400, gin.H{"error": "必须提供 enabled 布尔值"})
+			c.JSON(http.StatusBadRequest, gin.H{"error": "必须提供 enabled 布尔值"})
 			return
 		}
-
 		var err error
 		switch {
 		case req.Protocol == nil:
-			err = cfgManager.SetFuzzyModeEnabled(*req.Enabled)
+			err = setGlobal(*req.Enabled)
 		case slices.Contains(config.ChannelKinds(), *req.Protocol):
-			err = cfgManager.SetFuzzyModeForProtocol(*req.Protocol, *req.Enabled)
+			err = setProtocol(*req.Protocol, *req.Enabled)
 		default:
-			c.JSON(400, gin.H{"error": "不支持的渠道协议"})
+			c.JSON(http.StatusBadRequest, gin.H{"error": "不支持的渠道协议"})
 			return
 		}
 		if err != nil {
-			common.WriteSaveError(c, "保存自动故障转移设置失败", err)
+			common.WriteSaveError(c, message, err)
 			return
 		}
-
-		c.JSON(200, gin.H{
-			"success":          true,
-			"fuzzyModeEnabled": *req.Enabled,
-		})
-	}
-}
-
-// GetCircuitBreaker 获取渠道级与 Key 级熔断机制开关状态。
-func GetCircuitBreaker(cfgManager *config.ConfigManager) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		enabled, modes := cfgManager.CircuitBreakerSnapshot()
-		c.JSON(200, gin.H{
-			"circuitBreakerEnabled":    enabled,
-			"circuitBreakerByProtocol": modes,
-		})
-	}
-}
-
-// SetCircuitBreaker 按协议切换熔断机制，保存后立即生效（读取方直接读配置快照）。
-func SetCircuitBreaker(cfgManager *config.ConfigManager) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		var req struct {
-			Enabled  *bool   `json:"enabled"`
-			Protocol *string `json:"protocol"`
-		}
-		if err := c.ShouldBindJSON(&req); err != nil || req.Enabled == nil {
-			c.JSON(400, gin.H{"error": "必须提供 enabled 布尔值"})
-			return
-		}
-
-		var err error
-		switch {
-		case req.Protocol == nil:
-			err = cfgManager.SetCircuitBreakerEnabled(*req.Enabled)
-		case slices.Contains(config.ChannelKinds(), *req.Protocol):
-			err = cfgManager.SetCircuitBreakerForProtocol(*req.Protocol, *req.Enabled)
-		default:
-			c.JSON(400, gin.H{"error": "不支持的渠道协议"})
-			return
-		}
-		if err != nil {
-			common.WriteSaveError(c, "保存熔断机制设置失败", err)
-			return
-		}
-
-		c.JSON(200, gin.H{
-			"success":               true,
-			"circuitBreakerEnabled": *req.Enabled,
-		})
+		c.JSON(http.StatusOK, gin.H{"success": true, name + "Enabled": *req.Enabled})
 	}
 }
 
@@ -245,8 +205,7 @@ func SetClientDisguise(cfgManager *config.ConfigManager) gin.HandlerFunc {
 			Enabled  *bool  `json:"enabled"`
 		}
 
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "无效的请求参数"})
+		if !common.BindJSON(c, &req, "无效的请求参数") {
 			return
 		}
 

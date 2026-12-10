@@ -3,6 +3,8 @@ package utils
 import (
 	"testing"
 	"unicode/utf8"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestTruncateRunes_Limits(t *testing.T) {
@@ -25,15 +27,9 @@ func TestTruncateRunes_Limits(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			got := TruncateRunes(tt.input, tt.limit)
-			if got != tt.want {
-				t.Fatalf("TruncateRunes(%q, %d) = %q，期望 %q", tt.input, tt.limit, got, tt.want)
-			}
-			if tt.limit > 0 && utf8.RuneCountInString(got) > tt.limit {
-				t.Fatalf("结果 %q 超过上限 %d", got, tt.limit)
-			}
-			if !utf8.ValidString(got) {
-				t.Fatalf("结果 %q 不是合法 UTF-8", got)
-			}
+			require.Falsef(t, got != tt.want, "TruncateRunes(%q, %d) = %q，期望 %q", tt.input, tt.limit, got, tt.want)
+			require.False(t, tt.limit > 0 && utf8.RuneCountInString(got) > tt.limit, "结果 %q 超过上限 %d", got, tt.limit)
+			require.True(t, utf8.ValidString(got), "结果 %q 不是合法 UTF-8", got)
 		})
 	}
 }
@@ -54,9 +50,7 @@ func TestTruncateRunes_MultibyteBoundaries(t *testing.T) {
 			runes := []rune(sample.input)
 			for limit := 1; limit <= len(runes)+2; limit++ {
 				got := TruncateRunes(sample.input, limit)
-				if !utf8.ValidString(got) {
-					t.Fatalf("limit=%d 时结果 %q 不是合法 UTF-8", limit, got)
-				}
+				require.True(t, utf8.ValidString(got), "limit=%d 时结果 %q 不是合法 UTF-8", limit, got)
 				if gotRunes := utf8.RuneCountInString(got); gotRunes > limit {
 					t.Fatalf("limit=%d 时结果字符数 %d 超限: %q", limit, gotRunes, got)
 				}
@@ -69,9 +63,7 @@ func TestTruncateRunes_MultibyteBoundaries(t *testing.T) {
 				default:
 					want = string(runes[:limit-len(truncateEllipsis)]) + truncateEllipsis
 				}
-				if got != want {
-					t.Fatalf("TruncateRunes(%q, %d) = %q，期望 %q", sample.input, limit, got, want)
-				}
+				require.Falsef(t, got != want, "TruncateRunes(%q, %d) = %q，期望 %q", sample.input, limit, got, want)
 			}
 		})
 	}

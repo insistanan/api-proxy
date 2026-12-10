@@ -1,13 +1,13 @@
 package providers
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"insistanan/api-proxy/internal/infra/conversion"
 	"io"
 
 	"github.com/tidwall/gjson"
+	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"insistanan/api-proxy/internal/protocol/converters"
 )
 
@@ -22,7 +22,6 @@ func buildWithChannelReasoning(input RequestInput, source conversion.ConversionS
 	if !overrideReasoning && len(upstream.ExtraParams) == 0 {
 		return build(input, upstream, apiKey)
 	}
-	originalInput := input.Body
 	var err error
 	if overrideReasoning {
 		if err := conversion.ValidateConversionReasoning(upstream); err != nil {
@@ -67,17 +66,8 @@ func buildWithChannelReasoning(input RequestInput, source conversion.ConversionS
 	if err := outcome.Request.Body.Close(); err != nil {
 		return outcome, fmt.Errorf("关闭原上游请求体失败: %w", err)
 	}
-	// Claude 原生构建器把最终正文作为重试/日志正文返回，保持该既有契约。
-	if bytes.Equal(outcome.OriginalBody, body) {
-		outcome.OriginalBody = controlled
-	} else if bytes.Equal(outcome.OriginalBody, input.Body) {
-		outcome.OriginalBody = originalInput
-	}
-	outcome.Request.Body = io.NopCloser(bytes.NewReader(controlled))
-	outcome.Request.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(controlled)), nil }
-	outcome.Request.ContentLength = int64(len(controlled))
+	upstreamreq.SetReplayableBody(outcome.Request, controlled)
 	outcome.Request.TransferEncoding = nil
-	outcome.Request.Header.Del("Content-Length")
 	outcome.Request.Header.Set("Content-Type", "application/json")
 	return outcome, nil
 }

@@ -1,6 +1,8 @@
 package metrics
 
 import (
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"math"
 	"testing"
 	"time"
@@ -60,35 +62,25 @@ func TestGetRecentActivityMultiURL_SegmentBoundaries(t *testing.T) {
 	result := m.GetRecentActivityMultiURL(1, []string{baseURL}, []string{apiKey})
 
 	// 验证 channelIndex
-	if result.ChannelIndex != 1 {
-		t.Errorf("expected channelIndex 1, got %d", result.ChannelIndex)
-	}
+	assert.False(t, result.ChannelIndex != 1, "expected channelIndex 1, got %d", result.ChannelIndex)
 
 	// 验证 segment 数量（150 段，每段 6 秒）
-	if len(result.Segments) != 150 {
-		t.Errorf("expected 150 segments, got %d", len(result.Segments))
-	}
+	assert.False(t, len(result.Segments) != 150, "expected 150 segments, got %d", len(result.Segments))
 
 	// 验证总请求数（应该是 3，排除 16 分钟前的）
 	var totalRequests int64
 	for _, seg := range result.Segments {
 		totalRequests += seg.RequestCount
 	}
-	if totalRequests != 3 {
-		t.Errorf("expected 3 total requests, got %d", totalRequests)
-	}
+	assert.False(t, totalRequests != 3, "expected 3 total requests, got %d", totalRequests)
 
 	// 验证 RPM 计算（15 分钟平均）
 	expectedRPM := 3.0 / 15.0
-	if !floatEquals(result.RPM, expectedRPM, 0.0001) {
-		t.Errorf("expected RPM %.4f, got %.4f", expectedRPM, result.RPM)
-	}
+	assert.Falsef(t, !floatEquals(result.RPM, expectedRPM, 0.0001), "expected RPM %.4f, got %.4f", expectedRPM, result.RPM)
 
 	// 验证 TPM 只计算 OutputTokens（50 + 100 + 25 = 175）
 	expectedTPM := 175.0 / 15.0
-	if !floatEquals(result.TPM, expectedTPM, 0.0001) {
-		t.Errorf("expected TPM %.4f, got %.4f", expectedTPM, result.TPM)
-	}
+	assert.Falsef(t, !floatEquals(result.TPM, expectedTPM, 0.0001), "expected TPM %.4f, got %.4f", expectedTPM, result.TPM)
 }
 
 func TestGetRecentActivityMultiURL_FailureCount(t *testing.T) {
@@ -121,19 +113,11 @@ func TestGetRecentActivityMultiURL_FailureCount(t *testing.T) {
 		}
 	}
 
-	if foundSeg == nil {
-		t.Fatal("expected to find a segment with data")
-	}
+	require.False(t, foundSeg == nil, "expected to find a segment with data")
 
-	if foundSeg.RequestCount != 3 {
-		t.Errorf("expected 3 requests, got %d", foundSeg.RequestCount)
-	}
-	if foundSeg.SuccessCount != 2 {
-		t.Errorf("expected 2 successes, got %d", foundSeg.SuccessCount)
-	}
-	if foundSeg.FailureCount != 1 {
-		t.Errorf("expected 1 failure, got %d", foundSeg.FailureCount)
-	}
+	assert.False(t, foundSeg.RequestCount != 3, "expected 3 requests, got %d", foundSeg.RequestCount)
+	assert.False(t, foundSeg.SuccessCount != 2, "expected 2 successes, got %d", foundSeg.SuccessCount)
+	assert.False(t, foundSeg.FailureCount != 1, "expected 1 failure, got %d", foundSeg.FailureCount)
 }
 
 func TestGetRecentActivityMultiURL_MultipleURLsAndKeys(t *testing.T) {
@@ -189,22 +173,14 @@ func TestGetRecentActivityMultiURL_MultipleURLsAndKeys(t *testing.T) {
 		totalRequests += seg.RequestCount
 		totalFailures += seg.FailureCount
 	}
-	if totalRequests != 4 {
-		t.Errorf("expected 4 total requests from 2 URLs × 2 Keys, got %d", totalRequests)
-	}
-	if totalFailures != 1 {
-		t.Errorf("expected 1 failure, got %d", totalFailures)
-	}
+	assert.False(t, totalRequests != 4, "expected 4 total requests from 2 URLs × 2 Keys, got %d", totalRequests)
+	assert.False(t, totalFailures != 1, "expected 1 failure, got %d", totalFailures)
 
 	// TPM 应该是 (100 + 200 + 150 + 250) / 15
 	expectedTPM := 700.0 / 15.0
-	if !floatEquals(result.TPM, expectedTPM, 0.0001) {
-		t.Errorf("expected TPM %.4f, got %.4f", expectedTPM, result.TPM)
-	}
+	assert.Falsef(t, !floatEquals(result.TPM, expectedTPM, 0.0001), "expected TPM %.4f, got %.4f", expectedTPM, result.TPM)
 
 	// RPM 应该是 4 / 15
 	expectedRPM := 4.0 / 15.0
-	if !floatEquals(result.RPM, expectedRPM, 0.0001) {
-		t.Errorf("expected RPM %.4f, got %.4f", expectedRPM, result.RPM)
-	}
+	assert.Falsef(t, !floatEquals(result.RPM, expectedRPM, 0.0001), "expected RPM %.4f, got %.4f", expectedRPM, result.RPM)
 }

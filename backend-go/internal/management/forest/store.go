@@ -148,146 +148,143 @@ func (s *Store) advanceBatch(ctx context.Context, now time.Time) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return false, err
-	}
-	defer sqlitedb.Rollback(tx, "Forest")
-	g, err := readGrowth(ctx, tx)
-	if err != nil {
-		return false, err
-	}
-	auto, err := readAutoBreak(ctx, tx)
-	if err != nil {
-		return false, err
-	}
-	originalAuto := auto
-	timer, err := readTimer(ctx, tx, now)
-	if err != nil {
-		return false, err
-	}
-	var replayUntil int64
-	if err := tx.QueryRowContext(ctx, `SELECT replay_until FROM forest_meta WHERE id=1`).Scan(&replayUntil); err != nil {
-		return false, err
-	}
-	activity, err := readActivityTracker(ctx, tx, replayUntil)
-	if err != nil {
-		return false, err
-	}
-	budget := 128
-	plantedAny := false
-	refreshBaseline := func(at time.Time) error {
-		ms := at.UnixMilli()
-		if ms-g.baselineAt < (7*24*time.Hour).Milliseconds() && (g.baseline != 0 || ms-g.baselineAt < (24*time.Hour).Milliseconds()) {
-			return nil
-		}
-		value, available, err := s.usage.GrowthBaseline(ctx, at)
+	return sqlitedb.TxResult(ctx, s.db, nil, "Forest", func(tx *sql.Tx) (bool, error) {
+		g, err := readGrowth(ctx, tx)
 		if err != nil {
-			return err
+			return false, err
 		}
-		if available {
-			g.baseline, g.baselineAt = value, ms
+		auto, err := readAutoBreak(ctx, tx)
+		if err != nil {
+			return false, err
 		}
-		return nil
-	}
-	settle := func() error {
-		if !g.pending() {
-			return nil
+		originalAuto := auto
+		timer, err := readTimer(ctx, tx, now)
+		if err != nil {
+			return false, err
 		}
-		if g.creditAt <= 0 || g.creditDay == "" {
-			return fmt.Errorf("成长积压缺少对应事实时间")
+		var replayUntil int64
+		if err := tx.QueryRowContext(ctx, `SELECT replay_until FROM forest_meta WHERE id=1`).Scan(&replayUntil); err != nil {
+			return false, err
 		}
-		at := time.UnixMilli(g.creditAt)
-		var today int64
-		if err := tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT tokens FROM growth_days WHERE day=?),0)`, g.creditDay).Scan(&today); err != nil {
-			return err
+		activity, err := readActivityTracker(ctx, tx, replayUntil)
+		if err != nil {
+			return false, err
 		}
-		for budget > 0 && g.progress >= g.goal {
-			g.progress -= g.goal
-			g.level++
-			budget--
-			g.goal = levelGoal(g.level, g.baseline)
-			if err := reward(ctx, tx, fmt.Sprintf("level:%d", g.level), 3); err != nil {
+		budget := 128
+		plantedAny := false
+		refreshBaseline := func(at time.Time) error {
+			ms := at.UnixMilli()
+			if ms-g.baselineAt < (7*24*time.Hour).Milliseconds() && (g.baseline != 0 || ms-g.baselineAt < (24*time.Hour).Milliseconds()) {
+				return nil
+			}
+			value, available, err := s.usage.GrowthBaseline(ctx, at)
+			if err != nil {
 				return err
 			}
-			if title := levelTitles[g.level]; title != "" {
-				if err := event(ctx, tx, fmt.Sprintf("level:%d", g.level), g.creditDay, at, 0, title, "新的树种会在接下来的生长中出现，口袋里也多了 3 点成就。"); err != nil {
+			if available {
+				g.baseline, g.baselineAt = value, ms
+			}
+			return nil
+		}
+		settle := func() error {
+			if !g.pending() {
+				return nil
+			}
+			if g.creditAt <= 0 || g.creditDay == "" {
+				return fmt.Errorf("成长积压缺少对应事实时间")
+			}
+			at := time.UnixMilli(g.creditAt)
+			var today int64
+			if err := tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT tokens FROM growth_days WHERE day=?),0)`, g.creditDay).Scan(&today); err != nil {
+				return err
+			}
+			for budget > 0 && g.progress >= g.goal {
+				g.progress -= g.goal
+				g.level++
+				budget--
+				g.goal = levelGoal(g.level, g.baseline)
+				if err := reward(ctx, tx, fmt.Sprintf("level:%d", g.level), 3); err != nil {
 					return err
 				}
+				if title := levelTitles[g.level]; title != "" {
+					if err := event(ctx, tx, fmt.Sprintf("level:%d", g.level), g.creditDay, at, 0, title, "新的树种会在接下来的生长中出现，口袋里也多了 3 点成就。"); err != nil {
+						return err
+					}
+				}
 			}
-		}
-		for budget > 0 && g.seed >= g.seedGoal {
-			g.seed -= g.seedGoal
-			today += g.seedGoal
-			budget--
-			g.seedGoal = max(250000, today/12, g.baseline/12)
-			if err := plant(ctx, tx, "usage", g.creditDay, at, g.level); err != nil {
-				return err
+			for budget > 0 && g.seed >= g.seedGoal {
+				g.seed -= g.seedGoal
+				today += g.seedGoal
+				budget--
+				g.seedGoal = max(250000, today/12, g.baseline/12)
+				if err := plant(ctx, tx, "usage", g.creditDay, at, g.level); err != nil {
+					return err
+				}
+				plantedAny = true
 			}
-			plantedAny = true
+			_, err := tx.ExecContext(ctx, `INSERT INTO growth_days VALUES(?,?) ON CONFLICT(day) DO UPDATE SET tokens=excluded.tokens`, g.creditDay, today)
+			return err
 		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO growth_days VALUES(?,?) ON CONFLICT(day) DO UPDATE SET tokens=excluded.tokens`, g.creditDay, today)
-		return err
-	}
-	if err := settle(); err != nil {
-		return false, err
-	}
-	consumed := 0
-	for _, credit := range credits {
-		if credit.Cursor <= g.cursor {
-			consumed++
-			continue
-		}
-		if g.pending() || budget == 0 {
-			break
-		}
-		if credit.Tokens < 0 || credit.At <= 0 {
-			return false, fmt.Errorf("用量 %d 的数量或发生时间无效", credit.Cursor)
-		}
-		at := time.UnixMilli(credit.At)
-		day := s.usage.GrowthDate(at)
-		if day == "" {
-			return false, fmt.Errorf("用量 %d 无法确定账本日期", credit.Cursor)
-		}
-		if err := refreshBaseline(at); err != nil {
-			return false, err
-		}
-		if err := activity.record(ctx, tx, s.usage, credit, at); err != nil {
-			return false, err
-		}
-		auto.credit(credit, timer.Mode != "" || timer.WaitStarted != 0, replayUntil)
-		g.cursor, g.creditAt, g.creditDay = credit.Cursor, credit.At, day
-		g.tokens += credit.Tokens
-		g.seed += credit.Tokens
-		g.progress += credit.Tokens
 		if err := settle(); err != nil {
 			return false, err
 		}
-		consumed++
-	}
-	if len(credits) == 0 && !g.pending() {
-		if err := refreshBaseline(now); err != nil {
+		consumed := 0
+		for _, credit := range credits {
+			if credit.Cursor <= g.cursor {
+				consumed++
+				continue
+			}
+			if g.pending() || budget == 0 {
+				break
+			}
+			if credit.Tokens < 0 || credit.At <= 0 {
+				return false, fmt.Errorf("用量 %d 的数量或发生时间无效", credit.Cursor)
+			}
+			at := time.UnixMilli(credit.At)
+			day := s.usage.GrowthDate(at)
+			if day == "" {
+				return false, fmt.Errorf("用量 %d 无法确定账本日期", credit.Cursor)
+			}
+			if err := refreshBaseline(at); err != nil {
+				return false, err
+			}
+			if err := activity.record(ctx, tx, s.usage, credit, at); err != nil {
+				return false, err
+			}
+			auto.credit(credit, timer.Mode != "" || timer.WaitStarted != 0, replayUntil)
+			g.cursor, g.creditAt, g.creditDay = credit.Cursor, credit.At, day
+			g.tokens += credit.Tokens
+			g.seed += credit.Tokens
+			g.progress += credit.Tokens
+			if err := settle(); err != nil {
+				return false, err
+			}
+			consumed++
+		}
+		if len(credits) == 0 && !g.pending() {
+			if err := refreshBaseline(now); err != nil {
+				return false, err
+			}
+		}
+		if err := activity.save(ctx, tx); err != nil {
 			return false, err
 		}
-	}
-	if err := activity.save(ctx, tx); err != nil {
-		return false, err
-	}
-	if auto != originalAuto {
-		if err := auto.save(ctx, tx); err != nil {
+		if auto != originalAuto {
+			if err := auto.save(ctx, tx); err != nil {
+				return false, err
+			}
+		}
+		if err := g.save(ctx, tx); err != nil {
 			return false, err
 		}
-	}
-	if err := g.save(ctx, tx); err != nil {
-		return false, err
-	}
-	if plantedAny {
-		if err := settleAchievements(ctx, tx); err != nil {
-			return false, err
+		if plantedAny {
+			if err := settleAchievements(ctx, tx); err != nil {
+				return false, err
+			}
 		}
-	}
-	more := consumed < len(credits) || len(credits) >= tokenusage.GrowthCreditBatchSize || g.pending()
-	return more, tx.Commit()
+		more := consumed < len(credits) || len(credits) >= tokenusage.GrowthCreditBatchSize || g.pending()
+		return more, nil
+	})
 }
 
 var levelTitles = map[int64]string{5: "风里多了松针的香气", 15: "白桦在林间舒展", 30: "花期悄悄到了"}
@@ -338,7 +335,7 @@ func event(ctx context.Context, tx *sql.Tx, key, day string, now time.Time, tree
 }
 
 func nearbyPoints(ctx context.Context, tx *sql.Tx, p Point, except int64) ([]Point, error) {
-	return queryList(ctx, tx, func(row scanner, p *Point) error { return row.Scan(&p.X, &p.Y) }, `SELECT x,y FROM trees WHERE cell_x BETWEEN ? AND ? AND cell_y BETWEEN ? AND ? AND id!=?`, cell(p.X)-1, cell(p.X)+1, cell(p.Y)-1, cell(p.Y)+1, except)
+	return sqlitedb.QueryList(ctx, tx, func(row scanner, p *Point) error { return row.Scan(&p.X, &p.Y) }, `SELECT x,y FROM trees WHERE cell_x BETWEEN ? AND ? AND cell_y BETWEEN ? AND ? AND id!=?`, cell(p.X)-1, cell(p.X)+1, cell(p.Y)-1, cell(p.Y)+1, except)
 }
 func plant(ctx context.Context, tx *sql.Tx, kind, day string, now time.Time, level int64) error {
 	var last int64

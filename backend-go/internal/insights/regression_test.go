@@ -178,9 +178,7 @@ func TestSummary_FailedSessionsDoNotStarveOlderCandidates(t *testing.T) {
 	}
 	require.NoError(t, service.scheduleSummaries(ctx, false))
 	var pending int
-	if err := store.db.QueryRow(`SELECT count(*) FROM jobs WHERE kind='summary' AND status='pending'`).Scan(&pending); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, store.db.QueryRow(`SELECT count(*) FROM jobs WHERE kind='summary' AND status='pending'`).Scan(&pending))
 	require.Equal(t, 5, pending)
 }
 

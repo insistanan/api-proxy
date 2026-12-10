@@ -3,7 +3,6 @@ package session
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"insistanan/api-proxy/internal/storage/sqlitedb"
 )
@@ -47,16 +46,8 @@ func (sm *SessionManager) PruneWithRecords(ctx context.Context, db *sql.DB, remo
 	if err != nil {
 		return nil, err
 	}
-	sessions := []string{}
-	for rows.Next() {
-		var id string
-		if err = rows.Scan(&id); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		sessions = append(sessions, id)
-	}
-	if err = errors.Join(rows.Err(), rows.Close()); err != nil {
+	sessions, err := sqlitedb.CollectColumn(rows, []string{})
+	if err != nil {
 		return nil, err
 	}
 	if sessions, err = deleteSessionIDs(ctx, tx, sessions); err != nil {

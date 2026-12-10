@@ -394,7 +394,7 @@ func FormatJSONForLog(data interface{}, maxTextLength int) string {
 	truncated := TruncateJSONIntelligently(simplified, maxTextLength)
 
 	// 使用自定义格式化来实现content数组的紧凑显示
-	result := formatJSONWithCompactArrays(truncated, "", 0)
+	result := formatJSONWithCompactArrays(truncated, "")
 
 	return RedactSensitivePlaceholdersForLog(result)
 }
@@ -413,258 +413,135 @@ func formatJSONField(key, encodedValue string) string {
 	return string(MustMarshal(key)) + ": " + encodedValue
 }
 
-// formatMapAsOneLine 将map格式化为单行JSON
-func formatMapAsOneLine(m map[string]interface{}) string {
-	if len(m) == 0 {
-		return "{}"
-	}
-
-	var inline [8]string
-	pairs := inline[:0]
-	// 按照特定顺序输出字段（type优先，然后其他字段）
-	if typeVal, ok := m["type"]; ok {
-		typeJSON := MustMarshal(typeVal)
-		pairs = append(pairs, `"type": `+string(typeJSON))
-	}
-
-	// 其他字段按字母顺序
-	for _, k := range sortedKeys(m) {
-		if k == "type" {
-			continue // 已经处理过
-		}
-		v := m[k]
-		// 对于input字段，使用紧凑的单行显示
-		if k == "input" {
-			if inputMap, ok := v.(map[string]interface{}); ok {
-				pairs = append(pairs, formatJSONField(k, formatInputMapCompact(inputMap)))
-				continue
+func formatMapAsOneLine(m map[string]any) string {
+	return formatInlineObject(m, "type", func(key string, value any) string {
+		if key == "input" {
+			if input, ok := value.(map[string]any); ok {
+				return formatInlineObject(input, "", marshalLogField)
 			}
 		}
-
-		// 对于长字符串字段（如 encrypted_content, arguments, output），进行截断
-		if str, ok := v.(string); ok {
-			truncated := str
-			switch k {
+		if text, ok := value.(string); ok {
+			switch key {
 			case "encrypted_content":
-				truncated = utils.TruncateRunes(str, 100)
+				value = utils.TruncateRunes(text, 100)
 			case "arguments", "output", "text":
-				truncated = utils.TruncateRunes(str, 200)
+				value = utils.TruncateRunes(text, 200)
 			}
-			v = truncated
 		}
-		pairs = append(pairs, formatJSONField(k, string(MustMarshal(v))))
-	}
-
-	return "{" + strings.Join(pairs, ", ") + "}"
+		return string(MustMarshal(value))
+	})
 }
 
-// formatInputMapCompact 将input map紧凑格式化为单行
-func formatInputMapCompact(m map[string]interface{}) string {
-	if len(m) == 0 {
-		return "{}"
-	}
+func marshalLogField(_ string, value any) string { return string(MustMarshal(value)) }
 
+func formatInlineObject(m map[string]any, first string, encode func(string, any) string) string {
 	var inline [8]string
 	pairs := inline[:0]
-	for _, k := range sortedKeys(m) {
-		pairs = append(pairs, formatJSONField(k, string(MustMarshal(m[k]))))
+	if first != "" {
+		if value, ok := m[first]; ok {
+			pairs = append(pairs, formatJSONField(first, encode(first, value)))
+		}
 	}
-
+	for _, key := range sortedKeys(m) {
+		if first == "" || key != first {
+			pairs = append(pairs, formatJSONField(key, encode(key, m[key])))
+		}
+	}
 	return "{" + strings.Join(pairs, ", ") + "}"
 }
 
-// formatMessageAsOneLine 将message对象（包含role和content/parts）格式化为紧凑的一行
-// 支持Claude格式：{role: "user", content: [...]}
-// 支持Gemini格式：{role: "user", parts: [...]}
-func formatMessageAsOneLine(m map[string]interface{}) string {
-	var parts []string
-
-	// 先输出role
+// formatMessageAsOneLine 只保留日志中需要单行展示的消息字段。
+func formatMessageAsOneLine(m map[string]any) string {
+	var fields []string
 	if role, ok := m["role"]; ok {
-		roleJSON := MustMarshal(role)
-		parts = append(parts, `"role": `+string(roleJSON))
+		fields = append(fields, formatJSONField("role", string(MustMarshal(role))))
 	}
-
-	// 处理content字段（Claude格式）
-	if content, ok := m["content"]; ok {
-		// 如果content是字符串，直接输出
-		if contentStr, isString := content.(string); isString {
-			contentJSON := MustMarshal(contentStr)
-			parts = append(parts, `"content": `+string(contentJSON))
-		} else if contentArray, isArray := content.([]interface{}); isArray {
-			// content数组已经是紧凑格式，直接格式化
-			contentItems := make([]string, len(contentArray))
-			for i, item := range contentArray {
-				if itemMap, ok := item.(map[string]interface{}); ok {
-					contentItems[i] = formatMapAsOneLine(itemMap)
+	for _, key := range []string{"content", "parts"} {
+		switch value := m[key].(type) {
+		case string:
+			if key == "content" {
+				fields = append(fields, formatJSONField(key, string(MustMarshal(value))))
+			}
+		case []any:
+			items := make([]string, len(value))
+			for i, block := range value {
+				if object, ok := block.(map[string]any); ok {
+					items[i] = formatMapAsOneLine(object)
 				} else {
-					itemJSON := MustMarshal(item)
-					contentItems[i] = string(itemJSON)
+					items[i] = string(MustMarshal(block))
 				}
 			}
-			parts = append(parts, `"content": [`+strings.Join(contentItems, ", ")+`]`)
+			fields = append(fields, formatJSONField(key, "["+strings.Join(items, ", ")+"]"))
 		}
 	}
-
-	// 处理parts字段（Gemini格式）
-	if partsField, ok := m["parts"]; ok {
-		if partsArray, isArray := partsField.([]interface{}); isArray {
-			partsItems := make([]string, len(partsArray))
-			for i, item := range partsArray {
-				if itemMap, ok := item.(map[string]interface{}); ok {
-					partsItems[i] = formatMapAsOneLine(itemMap)
-				} else {
-					itemJSON := MustMarshal(item)
-					partsItems[i] = string(itemJSON)
-				}
-			}
-			parts = append(parts, `"parts": [`+strings.Join(partsItems, ", ")+`]`)
-		}
-	}
-
-	return "{" + strings.Join(parts, ", ") + "}"
+	return "{" + strings.Join(fields, ", ") + "}"
 }
 
-// joinCompactItems 把已单行化的数组项按缩进逐行拼接。
-func joinCompactItems(items []string, indent string) string {
+func formatLogArray(values []any, indent string) string {
+	if len(values) == 0 {
+		return "[]"
+	}
+	first, _ := values[0].(map[string]any)
+	kind, _ := first["type"].(string)
+	_, compactContent := compactContentRules[kind]
+	_, compactInput := first["role"]
+	_, inline := values[0].(string)
+	childIndent := indent + "  "
+	if compactContent || compactInput {
+		childIndent = ""
+	}
+	items := make([]string, len(values))
+	for i, value := range values {
+		object, isObject := value.(map[string]any)
+		itemType, _ := object["type"].(string)
+		_, hasRole := object["role"]
+		switch {
+		case isObject && compactContent:
+			items[i] = formatMapAsOneLine(object)
+		case compactInput && hasRole:
+			items[i] = formatMessageAsOneLine(object)
+		case compactInput && compactContentRules[itemType].codexInput:
+			items[i] = formatMapAsOneLine(object)
+		default:
+			items[i] = formatJSONWithCompactArrays(value, childIndent)
+		}
+		if inline {
+			_, inline = value.(string)
+		}
+	}
+	if inline {
+		return "[" + strings.Join(items, ", ") + "]"
+	}
 	return "[\n" + indent + "  " + strings.Join(items, ",\n"+indent+"  ") + "\n" + indent + "]"
 }
 
-// formatJSONWithCompactArrays 自定义JSON格式化,对content数组使用紧凑单行显示
-func formatJSONWithCompactArrays(data interface{}, indent string, depth int) string {
-	switch v := data.(type) {
-	case nil:
-		return "null"
-
-	case bool:
-		if v {
-			return "true"
-		}
-		return "false"
-
-	case float64:
-		bytes := MustMarshal(v)
-		return string(bytes)
-
-	case string:
-		bytes := MustMarshal(v)
-		return string(bytes)
-
-	case []interface{}:
-		if len(v) == 0 {
-			return "[]"
-		}
-
-		// 按首元素判断数组类型：content 项 / Codex 特殊项优先，其次是带 role 的 input 数组。
-		isCompactContent, isInputArray, isToolsArray := false, false, false
-		if firstItem, ok := v[0].(map[string]interface{}); ok {
-			typeVal, _ := firstItem["type"].(string)
-			_, hasRole := firstItem["role"]
-			_, isCompactContent = compactContentRules[typeVal]
-			isInputArray = hasRole
-		} else if _, ok := v[0].(string); ok {
-			// 元素全是字符串时视为已简化为工具名的 tools 数组
-			isToolsArray = true
-			for _, item := range v {
-				if _, ok := item.(string); !ok {
-					isToolsArray = false
-					break
-				}
-			}
-		}
-
-		if isCompactContent {
-			items := make([]string, len(v))
-			for i, item := range v {
-				if itemMap, ok := item.(map[string]interface{}); ok {
-					items[i] = formatMapAsOneLine(itemMap)
-				} else {
-					items[i] = formatJSONWithCompactArrays(item, "", depth+1)
-				}
-			}
-			return joinCompactItems(items, indent)
-		}
-
-		if isInputArray {
-			items := make([]string, len(v))
-			for i, item := range v {
-				itemMap, _ := item.(map[string]interface{})
-				_, hasRole := itemMap["role"]
-				typeVal, _ := itemMap["type"].(string)
-				switch {
-				case hasRole:
-					items[i] = formatMessageAsOneLine(itemMap)
-				case compactContentRules[typeVal].codexInput:
-					items[i] = formatMapAsOneLine(itemMap)
-				default:
-					items[i] = formatJSONWithCompactArrays(item, "", depth+1)
-				}
-			}
-			return joinCompactItems(items, indent)
-		}
-
-		if isToolsArray {
-			// tools数组使用紧凑的单行显示
-			items := make([]string, len(v))
-			for i, item := range v {
-				itemJSON := MustMarshal(item)
-				items[i] = string(itemJSON)
-			}
-			// 始终使用单行显示所有工具
-			return "[" + strings.Join(items, ", ") + "]"
-		}
-
-		// 普通数组的多行显示
-		items := make([]string, len(v))
-		for i, item := range v {
-			items[i] = indent + "  " + formatJSONWithCompactArrays(item, indent+"  ", depth+1)
-		}
-		return "[\n" + strings.Join(items, ",\n") + "\n" + indent + "]"
-
-	case map[string]interface{}:
-		if len(v) == 0 {
+func formatJSONWithCompactArrays(data any, indent string) string {
+	switch value := data.(type) {
+	case []any:
+		return formatLogArray(value, indent)
+	case map[string]any:
+		if len(value) == 0 {
 			return "{}"
 		}
-
-		// 检查是否是message对象（包含role和content字段）
-		if _, hasRole := v["role"]; hasRole {
-			if _, hasContent := v["content"]; hasContent {
-				// 这是一个message对象，使用紧凑的单行显示
-				return formatMessageAsOneLine(v)
+		if _, hasRole := value["role"]; hasRole {
+			if _, hasContent := value["content"]; hasContent {
+				return formatMessageAsOneLine(value)
 			}
 		}
-
-		// content 项和 Codex 特殊项使用紧凑的单行显示
-		typeVal, _ := v["type"].(string)
-		if _, ok := compactContentRules[typeVal]; ok {
-			return formatMapAsOneLine(v)
+		kind, _ := value["type"].(string)
+		if _, compact := compactContentRules[kind]; compact {
+			return formatMapAsOneLine(value)
 		}
-
-		// 对于普通map,使用多行显示
-		keys := sortedKeys(v)
+		childIndent := indent + "  "
+		keys := sortedKeys(value)
 		items := make([]string, len(keys))
-		for i, k := range keys {
-			value := formatJSONWithCompactArrays(v[k], indent+"  ", depth+1)
-			items[i] = indent + "  " + string(MustMarshal(k)) + ": " + value
+		for i, key := range keys {
+			items[i] = childIndent + formatJSONField(key, formatJSONWithCompactArrays(value[key], childIndent))
 		}
 		return "{\n" + strings.Join(items, ",\n") + "\n" + indent + "}"
-
 	default:
-		bytes := MustMarshal(v)
-		return string(bytes)
+		return string(MustMarshal(value))
 	}
-}
-
-// FormatJSONBytesForLog 格式化JSON字节数组用于日志输出
-func FormatJSONBytesForLog(jsonData []byte, maxTextLength int) string {
-	jsonData = []byte(RedactSensitivePlaceholdersForLog(string(jsonData)))
-	var data interface{}
-	if err := json.Unmarshal(jsonData, &data); err != nil {
-		// 如果不是有效JSON,按字符串处理
-		return utils.TruncateRunes(string(jsonData), 500)
-	}
-
-	return FormatJSONForLog(data, maxTextLength)
 }
 
 // MaskSensitiveHeaders 脱敏敏感请求头
@@ -707,11 +584,6 @@ func MaskAPIKey(key string) string {
 	}
 
 	return key[:8] + "***" + key[length-5:]
-}
-
-// FormatJSONBytesRaw 原始输出JSON字节数组（不缩进、不截断、不重排序）
-func FormatJSONBytesRaw(jsonData []byte) string {
-	return RedactSensitivePlaceholdersForLog(string(jsonData))
 }
 
 // RedactSensitivePlaceholdersForLog 去掉请求级占位符中的随机映射 ID，日志只保留类型。

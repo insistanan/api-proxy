@@ -1,8 +1,6 @@
 package providers
 
 import (
-	"bytes"
-	"context"
 	"encoding/json"
 	"fmt"
 	"github.com/tidwall/gjson"
@@ -12,7 +10,6 @@ import (
 	"insistanan/api-proxy/internal/protocol/converters"
 	"insistanan/api-proxy/internal/protocol/items"
 	"insistanan/api-proxy/internal/protocol/types"
-	"io"
 	"net/http"
 	"strings"
 )
@@ -25,7 +22,7 @@ type ResponsesProvider struct {
 // BuildRequest 以显式输入构造 Responses 上游请求（不依赖 Gin）。
 // 转换产物经 RequestOutcome 返回（错误路径同样返回部分产物供调用方消费）。
 func (p *ResponsesProvider) buildRequest(input RequestInput, upstream *conversion.ConversionOptions, apiKey string) (*RequestOutcome, error) {
-	outcome := &RequestOutcome{OriginalBody: input.Body}
+	outcome := &RequestOutcome{}
 
 	// 根据 Responses 上游协议转换请求体
 	var converted responsesUpstreamBody
@@ -64,10 +61,7 @@ func (p *ResponsesProvider) buildRequest(input RequestInput, upstream *conversio
 		)
 	}
 	// 伪装会改写正文；首次发送、Content-Length 和失败重试必须使用同一份最终载荷。
-	req.Body = io.NopCloser(bytes.NewReader(reqBody))
-	req.ContentLength = int64(len(reqBody))
-	req.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(reqBody)), nil }
-	req.Header.Del("Content-Length")
+	upstreamreq.SetReplayableBody(req, reqBody)
 
 	// 根据 ServiceType 设置对应的认证头（会覆盖客户端的认证头）
 	switch upstream.ServiceType {
@@ -242,24 +236,4 @@ func (p *ResponsesProvider) buildTargetURLWithModel(upstream *conversion.Convers
 
 	// "#"后缀与版本前缀约定见 upstreamreq.BuildUpstreamURL
 	return upstreamreq.BuildUpstreamURL(upstream.GetEffectiveBaseURL(), "/v1", endpoint, upstream.UseFullURL)
-}
-
-// ConvertToClaudeResponse 将上游响应转换为 Responses 格式（实际上不再需要 Claude 格式）
-func (p *ResponsesProvider) ConvertToClaudeResponse(providerResp *types.ProviderResponse) (*types.ClaudeResponse, error) {
-	// 这个方法在 ResponsesHandler 中不会被调用，这里提供兼容性实现
-	return nil, fmt.Errorf("ResponsesProvider 不支持 ConvertToClaudeResponse")
-}
-
-// ConvertToResponsesResponse 将上游响应转换为 Responses 格式
-func (p *ResponsesProvider) ConvertToResponsesResponse(
-	providerResp *types.ProviderResponse,
-	upstreamType string,
-	sessionID string,
-) (*types.ResponsesResponse, error) {
-	return converters.ConvertUpstreamResponseToResponses(upstreamType, nil, providerResp.Body, sessionID)
-}
-
-// HandleStreamResponseCtx 处理流式响应（暂不实现）
-func (p *ResponsesProvider) HandleStreamResponseCtx(ctx context.Context, body io.ReadCloser) (<-chan string, <-chan error, error) {
-	return nil, nil, fmt.Errorf("Responses Provider 暂不支持流式响应")
 }

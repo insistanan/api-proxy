@@ -7,8 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"insistanan/api-proxy/internal/storage/sqlitedb"
-	"maps"
-	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -80,33 +78,22 @@ func (s *Store) ListSystemLogSummaries(ctx context.Context, opts SystemLogListOp
 	}
 	apiType := strings.ToLower(strings.TrimSpace(opts.APIType))
 
-	query := `SELECT request_id, MAX(unix_milli) AS last_unix, MAX(id) AS last_id
-		FROM traffic_logs
+	query := `SELECT request_id FROM traffic_logs
 		WHERE request_id != ''`
 	args := make([]any, 0, 2)
 	if apiType != "" {
 		query += ` AND LOWER(api_type) = ?`
 		args = append(args, apiType)
 	}
-	query += ` GROUP BY request_id ORDER BY last_unix DESC, last_id DESC LIMIT ?`
+	query += ` GROUP BY request_id ORDER BY MAX(unix_milli) DESC, MAX(id) DESC LIMIT ?`
 	args = append(args, limit)
 
 	rows, err := s.readDB.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("查询系统日志列表失败: %w", err)
 	}
-	defer rows.Close()
-
-	requestIDs := make([]string, 0, limit)
-	for rows.Next() {
-		var requestID string
-		var lastUnix, lastID int64
-		if err := rows.Scan(&requestID, &lastUnix, &lastID); err != nil {
-			return nil, err
-		}
-		requestIDs = append(requestIDs, requestID)
-	}
-	if err := rows.Err(); err != nil {
+	requestIDs, err := sqlitedb.CollectColumn(rows, make([]string, 0, limit))
+	if err != nil {
 		return nil, err
 	}
 	if len(requestIDs) == 0 {
@@ -152,22 +139,25 @@ func (s *Store) queryTrafficByRequestID(ctx context.Context, requestID string, b
 	if err != nil {
 		return nil, fmt.Errorf("查询系统日志详情失败: %w", err)
 	}
-	defer rows.Close()
+	return s.collectTrafficRows(rows, bounded, true)
+}
 
-	entries := make([]TrafficLog, 0)
-	bytes := 0
-	for rows.Next() {
-		entry, err := s.scanTrafficRow(rows)
-		if err != nil {
-			return nil, err
+func (s *Store) collectTrafficRows(rows *sql.Rows, bounded, includeURL bool) ([]TrafficLog, error) {
+	count, bytes := 0, 0
+	return sqlitedb.CollectValues(rows, []TrafficLog{}, func(row sqlitedb.Scanner) (TrafficLog, error) {
+		entry, err := s.scanTrafficRow(row)
+		if err == nil && bounded {
+			count++
+			bytes += len(entry.Body) + len(entry.HeadersJSON) + 512
+			if includeURL {
+				bytes += len(entry.URL)
+			}
+			if count > maxDetailTrafficRows || bytes > maxDetailTrafficBytes {
+				err = ErrLogDetailTooLarge
+			}
 		}
-		bytes += len(entry.Body) + len(entry.HeadersJSON) + len(entry.URL) + 512
-		if bounded && (len(entries) >= maxDetailTrafficRows || bytes > maxDetailTrafficBytes) {
-			return nil, ErrLogDetailTooLarge
-		}
-		entries = append(entries, entry)
-	}
-	return entries, rows.Err()
+		return entry, err
+	})
 }
 
 // GetSystemLogDetail 返回一次请求的完整详情；超出 Web 预算时明确报错，避免半份正文参与比较。
@@ -255,11 +245,7 @@ func (s *Store) loadTrafficRowMeta(ctx context.Context, requestIDs []string) (ma
 	return loadTrafficRowMetaFrom(ctx, s.readDB, requestIDs)
 }
 
-type logQuerier interface {
-	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
-}
-
-func loadTrafficRowMetaFrom(ctx context.Context, db logQuerier, requestIDs []string) (map[string][]trafficRowMeta, error) {
+func loadTrafficRowMetaFrom(ctx context.Context, db sqlitedb.ListReader, requestIDs []string) (map[string][]trafficRowMeta, error) {
 	placeholders, args := sqlInPlaceholders(requestIDs)
 	query := `SELECT id, request_id, unix_milli, timestamp, phase, api_type, status_code, stream, truncated,
 		CASE WHEN phase IN ('request_start', 'request_end') THEN body ELSE '' END
@@ -269,35 +255,33 @@ func loadTrafficRowMetaFrom(ctx context.Context, db logQuerier, requestIDs []str
 	if err != nil {
 		return nil, fmt.Errorf("查询系统日志摘要失败: %w", err)
 	}
-	defer rows.Close()
-
 	result := make(map[string][]trafficRowMeta, len(requestIDs))
-	for rows.Next() {
+	err = sqlitedb.VisitRows(rows, func(scan sqlitedb.Scanner) error {
 		var row trafficRowMeta
 		var streamValue, truncatedValue int
 		var lifecycleBody string
-		if err := rows.Scan(
+		if err := scan.Scan(
 			&row.ID, &row.RequestID, &row.UnixMilli, &row.Timestamp, &row.Phase, &row.APIType,
 			&row.StatusCode, &streamValue, &truncatedValue, &lifecycleBody,
 		); err != nil {
-			return nil, err
+			return err
 		}
-		row.Stream = streamValue != 0
-		row.Truncated = truncatedValue != 0
-		row.Lifecycle, err = parseTrafficLifecycle(row.Phase, lifecycleBody)
-		if err != nil {
-			return nil, err
+		row.Stream, row.Truncated = streamValue != 0, truncatedValue != 0
+		lifecycle, err := parseTrafficLifecycle(row.Phase, lifecycleBody)
+		if err == nil {
+			row.Lifecycle = lifecycle
+			result[row.RequestID] = append(result[row.RequestID], row)
 		}
-		result[row.RequestID] = append(result[row.RequestID], row)
-	}
-	return result, rows.Err()
+		return err
+	})
+	return result, err
 }
 
 func (s *Store) loadRequestLogMeta(ctx context.Context, requestIDs []string) (map[string]*requestLogMeta, error) {
 	return loadRequestLogMetaFrom(ctx, s.readDB, requestIDs)
 }
 
-func loadRequestLogMetaFrom(ctx context.Context, db logQuerier, requestIDs []string) (map[string]*requestLogMeta, error) {
+func loadRequestLogMetaFrom(ctx context.Context, db sqlitedb.ListReader, requestIDs []string) (map[string]*requestLogMeta, error) {
 	placeholders, args := sqlInPlaceholders(requestIDs)
 	// 旧尝试只参与最早时间统计；通过现有 request_id/time/id 索引取最新一条正文。
 	// 不把故障转移的整条尝试链读回 Go 后再丢弃。
@@ -313,26 +297,24 @@ func loadRequestLogMetaFrom(ctx context.Context, db logQuerier, requestIDs []str
 	if err != nil {
 		return nil, fmt.Errorf("查询系统日志元数据失败: %w", err)
 	}
-	defer rows.Close()
-
 	result := make(map[string]*requestLogMeta, len(requestIDs))
-	for rows.Next() {
+	err = sqlitedb.VisitRows(rows, func(row sqlitedb.Scanner) error {
 		var requestID string
 		var payload []byte
 		var id, stamp, firstAt int64
 		var timestamp, apiType string
-		if err := rows.Scan(&id, &requestID, &stamp, &timestamp, &apiType, &payload, &firstAt); err != nil {
-			return nil, err
+		if err := row.Scan(&id, &requestID, &stamp, &timestamp, &apiType, &payload, &firstAt); err != nil {
+			return err
 		}
-		result[requestID], err = parseRequestLogMeta(json.RawMessage(payload))
-		if err != nil {
-			return nil, err
+		meta, err := parseRequestLogMeta(json.RawMessage(payload))
+		if err == nil {
+			meta.LogID, meta.UnixMilli, meta.FirstAt = id, stamp, firstAt
+			meta.Timestamp, meta.APIType = timestamp, apiType
+			result[requestID] = meta
 		}
-		meta := result[requestID]
-		meta.LogID, meta.UnixMilli, meta.FirstAt = id, stamp, firstAt
-		meta.Timestamp, meta.APIType = timestamp, apiType
-	}
-	return result, rows.Err()
+		return err
+	})
+	return result, err
 }
 
 func parseRequestLogMeta(payload json.RawMessage) (*requestLogMeta, error) {
@@ -525,42 +507,32 @@ func (s *Store) ListAvailableDates(ctx context.Context) ([]AvailableDate, error)
 	if s == nil {
 		return nil, nil
 	}
-	counts := make(map[string]*AvailableDate)
+	counts := make(map[string]int64)
 	for _, table := range dayTables {
 		rows, err := s.readDB.QueryContext(ctx,
 			`SELECT strftime('%Y-%m-%d', datetime(unix_milli / 1000, 'unixepoch', 'localtime')) AS day, COUNT(*) FROM `+table+` GROUP BY day`)
 		if err != nil {
 			return nil, fmt.Errorf("统计日志日期失败: %w", err)
 		}
-		for rows.Next() {
+		if err := sqlitedb.VisitRows(rows, func(row sqlitedb.Scanner) error {
 			var day sql.NullString
 			var count int64
-			if err := rows.Scan(&day, &count); err != nil {
-				rows.Close()
-				return nil, err
+			if err := row.Scan(&day, &count); err != nil {
+				return err
 			}
-			if !day.Valid || day.String == "" {
-				continue
+			if day.Valid && day.String != "" {
+				counts[day.String] += count
 			}
-			entry, exists := counts[day.String]
-			if !exists {
-				entry = &AvailableDate{Date: day.String}
-				counts[day.String] = entry
-			}
-			entry.Count += count
-		}
-		if err := rows.Err(); err != nil {
-			rows.Close()
+			return nil
+		}); err != nil {
 			return nil, err
 		}
-		rows.Close()
 	}
-	dates := slices.Collect(maps.Values(counts))
-	sort.Slice(dates, func(i, j int) bool { return dates[i].Date > dates[j].Date })
-	result := make([]AvailableDate, 0, len(dates))
-	for _, entry := range dates {
-		result = append(result, *entry)
+	result := make([]AvailableDate, 0, len(counts))
+	for date, count := range counts {
+		result = append(result, AvailableDate{Date: date, Count: count})
 	}
+	sort.Slice(result, func(i, j int) bool { return result[i].Date > result[j].Date })
 	return result, nil
 }
 

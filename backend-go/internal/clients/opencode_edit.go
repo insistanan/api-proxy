@@ -1,7 +1,6 @@
 package clients
 
 import (
-	"encoding/json"
 	"fmt"
 
 	"insistanan/api-proxy/internal/clients/filetxn"
@@ -15,7 +14,7 @@ func saveOpenCodeConfiguration(req SaveOpenCodeConfigRequest) (string, string, e
 	defer openCodeConfigMu.Unlock()
 
 	path := resolveOpenCodeConfigPath()
-	root, raw, _, err := readOpenCodeConfig(path)
+	root, raw, err := readOpenCodeConfig(path)
 	if err != nil {
 		return path, "", fmt.Errorf("读取 OpenCode 配置失败: %w", err)
 	}
@@ -26,19 +25,15 @@ func saveOpenCodeConfiguration(req SaveOpenCodeConfigRequest) (string, string, e
 		root["$schema"] = openCodeSchemaURL
 	}
 	// 写入格式跟随已安装的 OpenCode 主版本；跨代保存时迁移并移除旧字段。
-	if openCodeTargetFormat(openCodeConfigFormat(root)) == openCodeFormatV1 {
-		root["provider"] = mergeOpenCodeProviders(objectValue(root["provider"]), req.Providers)
-		delete(root, "providers")
-	} else {
-		root["providers"] = mergeOpenCodeV2Providers(objectValue(root["providers"]), req.Providers)
-		delete(root, "provider")
+	fields := openCodeProviderFields(openCodeTargetFormat(openCodeConfigFormat(root)))
+	root[fields.providers] = mergeOpenCodeProviders(objectValue(root[fields.providers]), req.Providers, fields)
+	for _, field := range []string{"provider", "providers"} {
+		if field != fields.providers {
+			delete(root, field)
+		}
 	}
-	data, err := json.MarshalIndent(root, "", "  ")
+	data, err := writeClientJSON(path, "OpenCode", raw, root)
 	if err != nil {
-		return path, "", fmt.Errorf("序列化 OpenCode 配置失败: %w", err)
-	}
-	data = append(data, '\n')
-	if err := writeOpenCodeConfig(path, raw, data); err != nil {
 		return path, "", err
 	}
 	return path, sha256HexOrEmpty(data), nil

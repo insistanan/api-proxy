@@ -1,7 +1,7 @@
 <template>
   <section class="space-y-4">
     <DraftGuard :dirty="dirty || moving" :busy="saving" guard-updates />
-    <ConfirmDialog :model-value="pending !== null" :message="pending?.message ?? ''" :confirm-text="pending?.confirmText" @update:model-value="cancelConfirm" @confirm="acceptConfirm" />
+    <ConfirmDialog v-bind="confirmDialog" />
     <UiAlert v-if="loadError" type="error">{{ loadError }} <UiButton variant="text" @click="refresh()">重试</UiButton></UiAlert>
     <UiAlert v-if="operationError && (!selected || moving)" type="error">{{ operationError }}</UiAlert>
     <template v-if="world">
@@ -59,7 +59,7 @@ const props = defineProps<{ timeZone: string; targetTree: number }>()
 const emit = defineEmits<{ collection: []; shop: [] }>()
 const forest = useForest(), route = useRoute(), router = useRouter()
 const { world, scene, timer } = storeToRefs(forest)
-const { pending, askConfirm, acceptConfirm, cancelConfirm } = useConfirm()
+const { askConfirm, dialog: confirmDialog } = useConfirm()
 const map = ref<InstanceType<typeof ForestCanvas>>()
 const selectedId = ref(0), directoryOpen = ref(false), timerOpen = ref(route.query.timer === '1'), moving = ref(false), placing = ref<ForestPoint>()
 const draft = ref({ name: '', style: 0, accessory: '' })

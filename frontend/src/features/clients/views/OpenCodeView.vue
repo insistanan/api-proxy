@@ -1,23 +1,6 @@
 <template>
-  <div class="agent-config-page opencode-page">
-    <UiAlert v-if="reloadRequired" type="warning" class="mb-4">{{ clientSettingsReloadNotice }}</UiAlert>
-    <DraftGuard :dirty="draftDirty || promptState.dirty" :busy="loading || editorBusy || promptState.busy" />
-    <AgentConfigHeader title="OpenCode 配置">
-      <template #default>
-        <UiButton variant="text" prepend-icon="mdi-refresh" :loading="loading" :disabled="editorBusy" @click="loadConfig">刷新</UiButton>
-        <UiButton color="primary" prepend-icon="mdi-content-save" :loading="saving" :disabled="loading || editorBusy || reloadRequired || !config" @click="saveConfig">保存配置</UiButton>
-      </template>
-    </AgentConfigHeader>
-
-    <UiAlert v-if="loadError" type="error" variant="tonal" class="mb-5" closable @click:close="loadError = ''">
-      {{ loadError }}
-    </UiAlert>
-
-    <ToolInstallBanner tool="opencode" class="mb-5" />
-
-    <UiProgress v-if="loading" indeterminate color="primary" class="mb-5" />
-
-    <fieldset v-else :disabled="editorBusy || reloadRequired" :inert="editorBusy || reloadRequired" class="agent-config-editor">
+  <AgentConfigPage title="OpenCode 配置" tool="opencode" prompt-agent="opencode" class="opencode-page" :editor="editor" @save="saveConfig">
+    <fieldset :disabled="editorBusy || reloadRequired" :inert="editorBusy || reloadRequired" class="agent-config-editor">
       <AgentConfigLocation
         :label="config?.exists ? '当前配置文件' : '首次保存将创建配置文件'"
         :path="config?.path"
@@ -26,246 +9,133 @@
         <UiBadge v-if="config?.jsonc" size="x-small" label>JSONC 将在保存后规范化为 JSON</UiBadge>
       </AgentConfigLocation>
 
-      <div class="grid grid-cols-12 gap-4 agent-provider-layout">
-        <div class="min-w-0 col-span-12 lg:col-span-4"  >
-          <UiCard class="provider-list-card" elevation="0">
-            <div class="agent-config-panel-header">
-              <div class="agent-config-panel-title">提供商</div>
-              <UiButton icon="mdi-plus" size="small" variant="text" title="添加提供商" aria-label="添加提供商" @click="addProvider" />
+      <AgentProviderLayout :selected="selectedProviderId" :providers="providerList" :editing="!!selectedProvider" @select="selectedProviderId = $event" @add="addProvider">
+        <AgentProviderCard v-if="selectedProvider" :title="selectedProvider.name || '新提供商'" @remove="removeProvider(selectedProvider.id)">
+          <ProxyProtocolPicker v-model="quickPickType" />
+
+          <div class="grid grid-cols-12 gap-4">
+            <UiInput v-model.trim="selectedProvider.id" class="min-w-0 col-span-12 sm:col-span-6" label="提供商标识" density="comfortable" :disabled="providerIdInUse" @update:model-value="selectedProviderId = $event" />
+            <UiInput v-model.trim="selectedProvider.name" class="min-w-0 col-span-12 sm:col-span-6" label="显示名称" density="comfortable" placeholder="例如 DeepSeek" />
+            <UiSelect v-model="selectedProvider.protocol" class="min-w-0 col-span-12 sm:col-span-6" label="协议" :items="protocols" item-title="title" item-value="value" @update:model-value="applyProtocolNpm(selectedProvider)" />
+            <div v-if="selectedProvider.protocol === 'custom'" class="min-w-0 col-span-12 sm:col-span-6"  >
+              <UiInput v-model.trim="selectedProvider.npm" label="AI SDK 包" density="comfortable" placeholder="例如 @ai-sdk/provider" />
             </div>
-            <hr class="border-0 border-t border-border" />
-            <UiList v-if="providers.length" density="comfortable" nav class="py-2">
-              <UiListItem
-                v-for="provider in providers"
-                :key="provider.id"
-                :active="selectedProviderId === provider.id"
-                :title="provider.name || provider.id"
-                :subtitle="provider.id"
-                rounded="sm"
-                @click="selectedProviderId = provider.id"
-              >
-                <template #prepend>
-                  <UiIcon size="20">mdi-server-network</UiIcon>
-                </template>
-                <template #append>
-                  <UiBadge size="x-small" :color="protocolColor(provider.protocol)" label>{{ protocolLabel(provider.protocol) }}</UiBadge>
-                </template>
-              </UiListItem>
-            </UiList>
-            <EmptyState v-else variant="inline" icon="mdi-server-network" title="尚未配置提供商">
-              <UiButton size="small" color="primary" variant="tonal" prepend-icon="mdi-plus" @click="addProvider">添加提供商</UiButton>
-            </EmptyState>
-          </UiCard>
-        </div>
-
-        <div class="min-w-0 col-span-12 lg:col-span-8"  >
-          <UiCard v-if="selectedProvider" elevation="0" class="provider-editor-card">
-            <div class="agent-config-panel-header">
-              <div>
-                <div class="agent-config-panel-title">{{ selectedProvider.name || '新提供商' }}</div>
-                <!-- 写入格式跟随已安装的 OpenCode 主版本：V2 写 providers/package/settings，V1 写 provider/options -->
-              </div>
-              <div class="agent-config-panel-actions">
-                <UiButton color="error" variant="text" size="small" prepend-icon="mdi-delete" @click="removeProvider(selectedProvider.id)">删除</UiButton>
-              </div>
+            <div :class="(selectedProvider.protocol === 'custom' ? 12 : 6) === 6 ? 'col-span-6' : 'col-span-12'" class="min-w-0" >
+              <UiInput v-model.trim="selectedProvider.baseUrl" label="Base URL" density="comfortable" placeholder="例如 http://127.0.0.1:8080/v1" />
             </div>
-            <hr class="border-0 border-t border-border" />
+            <AgentCredentialInput
+v-model="selectedProvider.apiKey"
+              class="min-w-0 col-span-12" :present="selectedProvider.apiKeyPresent" :masked="selectedProvider.apiKeyMasked"
+              placeholder="可直接填写，也可使用 {env:VARIABLE}"
+              clearable @update:model-value="onAPIKeyInput(selectedProvider)" @clear="clearAPIKey(selectedProvider)"
+            />
+          </div>
 
-            <div class="p-4 p-5">
-              <ProxyProtocolPicker v-model="quickPickType" />
+          <UiAccordion class="mt-2">
+            <UiAccordionItem title="请求头与高级提供商选项">
+              <div class="px-4 pb-4">
+                <div class="grid grid-cols-12 gap-4">
+                  <div class="min-w-0 col-span-12 md:col-span-6"  >
+                    <JsonPreviewTrigger :data="selectedProvider.headersText" title="OpenCode 请求头"><UiTextarea v-model="selectedProvider.headersText" label="请求头 JSON" rows="5" auto-grow placeholder="{&#10;  &quot;X-Custom-Header&quot;: &quot;value&quot;&#10;}" /></JsonPreviewTrigger>
+                  </div>
+                  <div class="min-w-0 col-span-12 md:col-span-6"  >
+                    <JsonPreviewTrigger :data="selectedProvider.optionsText" title="OpenCode 提供商选项"><UiTextarea v-model="selectedProvider.optionsText" label="高级 provider options JSON" rows="5" auto-grow placeholder="{&#10;  &quot;timeout&quot;: 600000&#10;}" /></JsonPreviewTrigger>
+                  </div>
+                </div>
+              </div>
+            </UiAccordionItem>
+          </UiAccordion>
 
+          <AgentProviderModels
+            :can-import="Boolean(quickPickType)"
+            :models="selectedProvider.models"
+            :model-id="model => model.key"
+            :model-key="model => model.localId"
+            empty-title="添加至少一个模型后，它才会出现在 OpenCode 的模型列表。"
+            @add="addModel(selectedProvider)"
+            @remove="model => selectedProvider && removeModel(selectedProvider, model.localId)"
+            @import="importProxyModelsToProvider"
+          >
+            <template #default="{ model }">
               <div class="grid grid-cols-12 gap-4">
-                <div class="min-w-0 col-span-12 sm:col-span-6"  >
-                  <UiInput v-model.trim="selectedProvider.id" label="提供商标识" variant="outlined" density="comfortable" :disabled="providerIdInUse" @update:model-value="selectedProviderId = $event" />
-                </div>
-                <div class="min-w-0 col-span-12 sm:col-span-6"  >
-                  <UiInput v-model.trim="selectedProvider.name" label="显示名称" variant="outlined" density="comfortable" placeholder="例如 DeepSeek" />
-                </div>
-                <div class="min-w-0 col-span-12 sm:col-span-6"  >
-                  <UiSelect v-model="selectedProvider.protocol" label="协议" variant="outlined" density="comfortable" :items="protocols" item-title="title" item-value="value" @update:model-value="applyProtocolNpm(selectedProvider)" />
-                </div>
-                <div v-if="selectedProvider.protocol === 'custom'" class="min-w-0 col-span-12 sm:col-span-6"  >
-                  <UiInput v-model.trim="selectedProvider.npm" label="AI SDK 包" variant="outlined" density="comfortable" placeholder="例如 @ai-sdk/provider" />
-                </div>
-                <div :class="(selectedProvider.protocol === 'custom' ? 12 : 6) === 6 ? 'col-span-6' : 'col-span-12'" class="min-w-0" >
-                  <UiInput v-model.trim="selectedProvider.baseUrl" label="Base URL" variant="outlined" density="comfortable" placeholder="例如 http://127.0.0.1:8080/v1" />
-                </div>
-                <div class="min-w-0 col-span-12" >
-                  <UiInput
-                    v-model="selectedProvider.apiKey"
-                    label="API Key"
-                    type="password"
-                    variant="outlined"
-                    density="comfortable"
-                    :placeholder="selectedProvider.apiKeyPresent ? `当前：${selectedProvider.apiKeyMasked}（留空则保留）` : '可直接填写，也可使用 {env:VARIABLE}'"
-                    @update:model-value="onAPIKeyInput(selectedProvider)"
-                  >
-                    <template #append-inner>
-                      <UiButton v-if="selectedProvider.apiKeyPresent" icon="mdi-delete" size="x-small" variant="text" title="清除已保存密钥" @click="clearAPIKey(selectedProvider)" />
-                    </template>
-                  </UiInput>
+                <UiInput v-model.trim="model.key" class="min-w-0 col-span-12 sm:col-span-6" label="模型标识" density="comfortable" placeholder="例如 deepseek-v4-pro" />
+                <UiInput v-model.trim="model.name" class="min-w-0 col-span-12 sm:col-span-6" label="显示名称" density="comfortable" placeholder="例如 DeepSeek V4 Pro" />
+                <UiInput v-model.trim="model.apiModelId" class="min-w-0 col-span-12" label="上游模型 ID（可选）" density="comfortable" placeholder="留空时使用模型标识；用于上游名称与 OpenCode 名称不同的情况" />
+                <UiInput v-model.number="model.contextLimit" class="min-w-0 col-span-12 sm:col-span-4" label="上下文长度" type="number" min="0" density="comfortable" />
+                <UiInput v-model.number="model.inputLimit" class="min-w-0 col-span-12 sm:col-span-4" label="最大输入 Token" type="number" min="0" density="comfortable" />
+                <UiInput v-model.number="model.outputLimit" class="min-w-0 col-span-12 sm:col-span-4" label="最大输出 Token" type="number" min="0" density="comfortable" />
+                <div  class="min-w-0 col-span-12 flex items-center">
+                  <UiSwitch v-model="model.supportsImage" label="支持图片输入（识图）" />
+                  <!-- V1 写入 options.attachment/modalities，V2 写入 capabilities.input/output；本项目有图片理解层兜底 -->
                 </div>
               </div>
 
-              <UiAccordion variant="accordion" class="mt-2">
-                <UiAccordionItem title="请求头与高级提供商选项">
-                  <div class="px-4 pb-4">
-                    <div class="grid grid-cols-12 gap-4">
-                      <div class="min-w-0 col-span-12 md:col-span-6"  >
-                        <JsonPreviewTrigger :data="selectedProvider.headersText" title="OpenCode 请求头"><UiTextarea v-model="selectedProvider.headersText" label="请求头 JSON" variant="outlined" density="comfortable" rows="5" auto-grow placeholder="{&#10;  &quot;X-Custom-Header&quot;: &quot;value&quot;&#10;}" /></JsonPreviewTrigger>
-                      </div>
-                      <div class="min-w-0 col-span-12 md:col-span-6"  >
-                        <JsonPreviewTrigger :data="selectedProvider.optionsText" title="OpenCode 提供商选项"><UiTextarea v-model="selectedProvider.optionsText" label="高级 provider options JSON" variant="outlined" density="comfortable" rows="5" auto-grow placeholder="{&#10;  &quot;timeout&quot;: 600000&#10;}" /></JsonPreviewTrigger>
-                      </div>
-                    </div>
+              <!-- 思考等级：V2 写 variants 数组与模型 settings.reasoningEffort，读取时兼容 V1 的 variants 对象 -->
+              <div class="variants-section mt-4">
+                <div class="flex items-center justify-between mb-2">
+                  <div>
+                    <div class="text-sm font-medium font-bold">思考等级 Variants</div>
+                    <!-- 开启后可在 OpenCode TUI 中按 Ctrl+T 切换思考等级 -->
                   </div>
-                </UiAccordionItem>
-              </UiAccordion>
-
-              <div class="flex items-center justify-between mt-7 mb-3">
-                <div>
-                  <div class="text-base font-medium font-bold">模型</div>
+                  <UiSwitch v-model="model.variantsEnabled" />
                 </div>
-                <div class="flex gap-2">
-                  <UiButton size="small" color="secondary" variant="tonal" prepend-icon="mdi-download" :disabled="!quickPickType" @click="importProxyModelsToProvider">导入本代理模型</UiButton>
-                  <UiButton size="small" color="primary" variant="tonal" prepend-icon="mdi-plus" @click="addModel(selectedProvider)">添加模型</UiButton>
+                <div class="flex flex-wrap items-center gap-3 mb-3">
+                  <UiSelect v-model="model.defaultReasoningEffort" label="默认思考等级" :items="defaultReasoningEfforts" item-title="title" item-value="value" style="max-width: 240px;" />
+                  <span class="text-xs text-muted-foreground">V2 写入 variants 数组与 settings.reasoningEffort；保存格式跟随已安装的 OpenCode 主版本</span>
                 </div>
+                <Transition name="ui-expand">
+                  <div v-show="model.variantsEnabled" class="variants-list pl-1">
+                    <div v-for="(variant, vi) in model.variants" :key="vi" class="variant-row flex items-center gap-2 mb-2">
+                      <UiCheckbox v-model="variant.enabled" density="compact" hide-details class="grow-0" />
+                      <UiInput v-model.trim="variant.name" label="变体名称" density="compact" hide-details style="max-width: 160px;" placeholder="high" />
+                      <UiSelect v-model="variant.reasoningEffort" label="reasoningEffort" :items="reasoningEfforts" item-title="title" item-value="value" style="max-width: 200px;" />
+                      <UiButton icon="mdi-delete" size="x-small" variant="text" @click="model.variants.splice(vi, 1)" />
+                    </div>
+                    <UiButton size="small" variant="tonal" prepend-icon="mdi-plus" @click="model.variants.push({ name: '', reasoningEffort: 'medium', enabled: true })">添加变体</UiButton>
+                  </div>
+                </Transition>
               </div>
 
-              <EmptyState v-if="selectedProvider.models.length === 0" variant="inline" icon="mdi-format-list-bulleted" title="添加至少一个模型后，它才会出现在 OpenCode 的模型列表。" />
-              <UiAccordion v-else variant="accordion" class="model-panels">
-                <UiAccordionItem v-for="model in selectedProvider.models" :key="model.localId">
-                  <template #title>
-                    <div class="flex items-center gap-2 overflow-hidden">
-                      <span class="font-medium truncate">{{ model.name || model.key || '新模型' }}</span>
-                      <span v-if="model.key" class="text-xs text-muted-foreground truncate">{{ model.key }}</span>
-                    </div>
-                  </template>
-                  <div class="px-4 pb-4">
-                    <div class="grid grid-cols-12 gap-4">
-                      <div class="min-w-0 col-span-12 sm:col-span-6"  >
-                        <UiInput v-model.trim="model.key" label="模型标识" variant="outlined" density="comfortable" placeholder="例如 deepseek-v4-pro" />
-                      </div>
-                      <div class="min-w-0 col-span-12 sm:col-span-6"  >
-                        <UiInput v-model.trim="model.name" label="显示名称" variant="outlined" density="comfortable" placeholder="例如 DeepSeek V4 Pro" />
-                      </div>
-                      <div class="min-w-0 col-span-12" >
-                        <UiInput v-model.trim="model.apiModelId" label="上游模型 ID（可选）" variant="outlined" density="comfortable" placeholder="留空时使用模型标识；用于上游名称与 OpenCode 名称不同的情况" />
-                      </div>
-                      <div class="min-w-0 col-span-12 sm:col-span-4"  >
-                        <UiInput v-model.number="model.contextLimit" label="上下文长度" type="number" min="0" variant="outlined" density="comfortable" />
-                      </div>
-                      <div class="min-w-0 col-span-12 sm:col-span-4"  >
-                        <UiInput v-model.number="model.inputLimit" label="最大输入 Token" type="number" min="0" variant="outlined" density="comfortable" />
-                      </div>
-                      <div class="min-w-0 col-span-12 sm:col-span-4"  >
-                        <UiInput v-model.number="model.outputLimit" label="最大输出 Token" type="number" min="0" variant="outlined" density="comfortable" />
-                      </div>
-                      <div  class="min-w-0 col-span-12 flex items-center">
-                        <UiSwitch v-model="model.supportsImage" label="支持图片输入（识图）" color="primary" density="compact" hide-details />
-                        <!-- V1 写入 options.attachment/modalities，V2 写入 capabilities.input/output；本项目有图片理解层兜底 -->
-                      </div>
-                    </div>
-
-                    <!-- 思考等级：V2 写 variants 数组与模型 settings.reasoningEffort，读取时兼容 V1 的 variants 对象 -->
-                    <div class="variants-section mt-4">
-                      <div class="flex items-center justify-between mb-2">
-                        <div>
-                          <div class="text-sm font-medium font-bold">思考等级 Variants</div>
-                          <!-- 开启后可在 OpenCode TUI 中按 Ctrl+T 切换思考等级 -->
-                        </div>
-                        <UiSwitch v-model="model.variantsEnabled" color="primary" density="compact" hide-details />
-                      </div>
-                      <div class="flex flex-wrap items-center gap-3 mb-3">
-                        <UiSelect v-model="model.defaultReasoningEffort" label="默认思考等级" variant="outlined" density="compact" hide-details :items="defaultReasoningEfforts" item-title="title" item-value="value" style="max-width: 240px;" />
-                        <span class="text-xs text-muted-foreground">V2 写入 variants 数组与 settings.reasoningEffort；保存格式跟随已安装的 OpenCode 主版本</span>
-                      </div>
-                      <Transition name="ui-expand">
-                        <div v-show="model.variantsEnabled" class="variants-list pl-1">
-                          <div v-for="(variant, vi) in model.variants" :key="vi" class="variant-row flex items-center gap-2 mb-2">
-                            <UiCheckbox v-model="variant.enabled" density="compact" hide-details class="grow-0" />
-                            <UiInput v-model.trim="variant.name" label="变体名称" variant="outlined" density="compact" hide-details style="max-width: 160px;" placeholder="high" />
-                            <UiSelect v-model="variant.reasoningEffort" label="reasoningEffort" variant="outlined" density="compact" hide-details :items="reasoningEfforts" item-title="title" item-value="value" style="max-width: 200px;" />
-                            <UiButton icon="mdi-delete" size="x-small" variant="text" @click="model.variants.splice(vi, 1)" />
-                          </div>
-                          <UiButton size="small" variant="tonal" prepend-icon="mdi-plus" @click="model.variants.push({ name: '', reasoningEffort: 'medium', enabled: true })">添加变体</UiButton>
-                        </div>
-                      </Transition>
-                    </div>
-
-                    <div  class="min-w-0 col-span-12 p-0 mt-4">
-                      <JsonPreviewTrigger :data="model.optionsText" title="OpenCode 模型选项"><UiTextarea v-model="model.optionsText" label="模型高级 options JSON" variant="outlined" density="comfortable" rows="3" auto-grow placeholder='{ "key": "value" }' /></JsonPreviewTrigger>
-                    </div>
-
-                    <div class="flex justify-end mt-2">
-                      <UiButton size="small" color="error" variant="text" prepend-icon="mdi-delete" @click="removeModel(selectedProvider, model.localId)">删除模型</UiButton>
-                    </div>
-                  </div>
-                </UiAccordionItem>
-              </UiAccordion>
-            </div>
-          </UiCard>
-
-          <UiCard v-else elevation="0" class="empty-editor flex items-center justify-center text-center p-8">
-            <div>
-              <UiIcon size="44" color="primary" class="mb-3">mdi-cog</UiIcon>
-              <div class="text-base font-medium font-bold">选择或添加一个提供商</div>
-              <!-- 在这里配置 OpenCode 使用的协议、密钥和模型。 -->
-            </div>
-          </UiCard>
-        </div>
-      </div>
+              <div  class="min-w-0 col-span-12 p-0 mt-4">
+                <JsonPreviewTrigger :data="model.optionsText" title="OpenCode 模型选项"><UiTextarea v-model="model.optionsText" label="模型高级 options JSON" rows="3" auto-grow placeholder='{ "key": "value" }' /></JsonPreviewTrigger>
+              </div>
+            </template>
+          </AgentProviderModels>
+        </AgentProviderCard>
+      </AgentProviderLayout>
 
     </fieldset>
-
-    <AgentPromptCard agent="opencode" class="mt-5" @draft-state="promptState = $event" />
-    <ClientDirtySaveBar :dirty="draftDirty" :saving="saving" :disabled="editorBusy || !config" @save="saveConfig" @discard="loadConfig()" />
-  </div>
-  <ConfirmDialog
-    :model-value="pendingConfirm !== null"
-    :message="pendingConfirm?.message ?? ''"
-    :title="pendingConfirm?.title"
-    :confirm-text="pendingConfirm?.confirmText"
-    :cancel-text="pendingConfirm?.cancelText"
-    :confirm-color="pendingConfirm?.confirmColor"
-    @update:model-value="cancelConfirm"
-    @confirm="acceptConfirm"
-  />
+    <template #dialogs>
+      <ConfirmDialog v-bind="confirmDialog" />
+    </template>
+  </AgentConfigPage>
 </template>
 
 <script setup lang="ts">
-import DraftGuard from '@/shared/components/overlay/DraftGuard.vue'
-import ClientDirtySaveBar from '@/features/clients/components/ClientDirtySaveBar.vue'
-import { useDraftSnapshot } from '@/shared/composables/useDraftSnapshot'
+import AgentCredentialInput from '@/features/clients/components/AgentCredentialInput.vue'
+import AgentConfigPage from '@/features/clients/components/AgentConfigPage.vue'
+import AgentProviderModels from '@/features/clients/components/AgentProviderModels.vue'
+import AgentProviderCard from '@/features/clients/components/AgentProviderCard.vue'
+import AgentProviderLayout from '@/features/clients/components/AgentProviderLayout.vue'
+import { useClientConfig } from '@/features/clients/composables/useClientConfig'
 import UiButton from '@/shared/ui/button/Button.vue'
-import UiCard from '@/shared/ui/card/Card.vue'
 import UiCheckbox from '@/shared/ui/check/Checkbox.vue'
 import UiSwitch from '@/shared/ui/check/Switch.vue'
 import UiAccordion from '@/shared/ui/disclosure/Accordion.vue'
 import UiAccordionItem from '@/shared/ui/disclosure/AccordionItem.vue'
-import UiAlert from '@/shared/ui/feedback/Alert.vue'
 import UiBadge from '@/shared/ui/feedback/Badge.vue'
-import UiProgress from '@/shared/ui/feedback/Progress.vue'
 import UiInput from '@/shared/ui/field/Input.vue'
 import UiTextarea from '@/shared/ui/field/Textarea.vue'
-import UiIcon from '@/shared/ui/icon/Icon.vue'
-import UiList from '@/shared/ui/navigation/List.vue'
-import UiListItem from '@/shared/ui/navigation/ListItem.vue'
 import UiSelect from '@/shared/ui/select/Select.vue'
 import JsonPreviewTrigger from '@/shared/components/data/JsonPreviewTrigger.vue'
-import { computed, onMounted, ref } from 'vue'
-import AgentConfigHeader from '@/features/clients/components/AgentConfigHeader.vue'
+import { computed, ref } from 'vue'
 import AgentConfigLocation from '@/features/clients/components/AgentConfigLocation.vue'
-import AgentPromptCard from '@/features/clients/components/AgentPromptCard.vue'
-import ToolInstallBanner from '@/features/clients/components/ToolInstallBanner.vue'
 import ConfirmDialog from '@/shared/components/overlay/ConfirmDialog.vue'
-import EmptyState from '@/shared/components/feedback/EmptyState.vue'
 import type { OpenCodeConfig, OpenCodeProtocol, OpenCodeProvider, OpenCodeVariant, SaveOpenCodeProvider, ApiTab } from '@/types'
 import { clientConfigApi } from '@/api/clients'
 import ProxyProtocolPicker from '@/features/clients/components/ProxyProtocolPicker.vue'
 import { useProxyProtocolPick } from '@/features/clients/composables/useProxyProtocolPick'
 import { useProxyModelImport } from '@/features/clients/composables/useProxyModelImport'
-import { useClientSettingsSave, clientSettingsReloadNotice } from '@/features/clients/composables/useClientSettingsSave'
 import { buildOpenCodeModel } from '@/features/clients/utils/proxyModelImport'
 import { optionalModelLimit } from '@/features/clients/utils/modelLimit'
 import { PROTOCOL_DEFAULTS } from '@/features/clients/utils/protocolDefaults'
@@ -275,7 +145,7 @@ import { parseJSONObject } from '@/shared/utils/parseJSONObject'
 import { useConfirm } from '@/shared/composables/useConfirm'
 
 const { showToast } = useToast()
-const { pending: pendingConfirm, askConfirm, acceptConfirm, cancelConfirm } = useConfirm()
+const { askConfirm, dialog: confirmDialog } = useConfirm()
 
 interface EditableVariant {
   name: string
@@ -339,16 +209,10 @@ const defaultReasoningEfforts = [
 // 思考等级从低到高的标准排序，用于加载后端配置时保证 variants 显示顺序一致
 const reasoningEffortOrder = reasoningEfforts.map(effort => effort.value)
 
-const promptState = ref({ dirty: false, busy: false })
-const loading = ref(false)
-const saving = ref(false)
 const { importing, importModels } = useProxyModelImport(
   message => showToast(message, 'success'),
   (error, fallback) => showToast(error instanceof Error ? error.message : fallback, 'error')
 )
-const editorBusy = computed(() => saving.value || importing.value || protocolLoading.value)
-const loadError = ref('')
-const config = ref<OpenCodeConfig | null>(null)
 // 写入格式由后端按已安装的 OpenCode 主版本决定；文件代际与写入代际不同时提示迁移。
 const formatName = (format: OpenCodeConfig['format']) => format === 'v2' ? 'V2' : 'V1'
 const formatBadge = computed(() => {
@@ -361,8 +225,9 @@ const formatBadge = computed(() => {
 })
 const providers = ref<EditableProvider[]>([])
 const selectedProviderId = ref('')
-const { dirty: draftDirty, markSaved } = useDraftSnapshot(() => providers.value)
-const { reloadRequired, reportSaveError, confirmReloaded, requireReload } = useClientSettingsSave(markSaved, showToast)
+const providerList = computed(() => providers.value.map(({ id, name, protocol }) => ({
+  key: id, id, title: name || id, badge: { color: protocolColor(protocol), text: protocolLabel(protocol) }
+})))
 
 // 渠道协议 -> OpenCode 协议映射
 const protocolForChannelType: Record<ApiTab, OpenCodeProtocol> = {
@@ -377,7 +242,7 @@ const protocolForChannelType: Record<ApiTab, OpenCodeProtocol> = {
 
 const applyProtocol = (type: ApiTab, baseUrl: string) => {
   const provider = selectedProvider.value
-  if (!provider || editorBusy.value || loading.value || reloadRequired.value) return
+  if (!provider || editorBusy.value || reloadRequired.value) return
 
   // AI SDK 在 baseURL 后直接追加资源路径，需在这里补齐对应协议的版本前缀。
   const root = baseUrl.replace(/\/+$/, '').replace(/\/v1(?:beta)?$/, '')
@@ -443,29 +308,20 @@ const toEditableProvider = (provider: OpenCodeProvider): EditableProvider => ({
   })
 })
 
-const loadConfig = async () => {
-  if (loading.value || editorBusy.value) return
-  loading.value = true
-  loadError.value = ''
-  try {
-    const loaded = await clientConfigApi.getOpenCodeConfig()
-    applyLoadedConfig(loaded)
-  } catch (error) {
-    loadError.value = error instanceof Error ? error.message : '加载 OpenCode 配置失败'
-  } finally {
-    loading.value = false
+const editor = useClientConfig({
+  read: clientConfigApi.getOpenCodeConfig,
+  draft: () => providers.value,
+  otherBusy: () => importing.value || protocolLoading.value,
+  loadError: '加载 OpenCode 配置失败',
+  reloadWarning: error => `配置已保存，但刷新失败: ${error instanceof Error ? error.message : '未知错误'}。请刷新查看实际状态，请勿重复提交`,
+  apply(loaded) {
+    const selectedId = selectedProviderId.value
+    providers.value = loaded.providers.map(toEditableProvider)
+    selectedProviderId.value = providers.value.some(provider => provider.id === selectedId)
+      ? selectedId : providers.value[0]?.id ?? ''
   }
-}
-
-const applyLoadedConfig = (loaded: OpenCodeConfig) => {
-  const selectedId = selectedProviderId.value
-  config.value = loaded
-  providers.value = loaded.providers.map(toEditableProvider)
-  selectedProviderId.value = providers.value.some(provider => provider.id === selectedId)
-    ? selectedId : providers.value[0]?.id ?? ''
-  markSaved()
-  confirmReloaded()
-}
+})
+const { settings: config, busy: editorBusy, reloadRequired, save } = editor
 
 const addProvider = () => {
   let index = providers.value.length + 1
@@ -521,7 +377,7 @@ const addModel = (provider: EditableProvider) => {
 const importProxyModelsToProvider = () => {
   const provider = selectedProvider.value
   const type = quickPickType.value
-  if (!provider || !type || editorBusy.value || loading.value || reloadRequired.value) return
+  if (!provider || !type || editorBusy.value || reloadRequired.value) return
   return importModels(type, buildOpenCodeModel, models => {
     provider.models = models.map(model => newModelDraft(model, true))
   })
@@ -602,29 +458,12 @@ const prepareProvider = (provider: EditableProvider): SaveOpenCodeProvider => {
   }
 }
 
-const saveConfig = async () => {
-  if (editorBusy.value || loading.value || reloadRequired.value || !config.value) return
-  saving.value = true
-  try {
-    const payload = { providers: providers.value.map(prepareProvider), revision: config.value.revision }
-    const response = await clientConfigApi.saveOpenCodeConfig(payload)
-    config.value.revision = response.revision
-    markSaved()
-    showToast(`已保存到 ${response.path}`, 'success')
-    try {
-      applyLoadedConfig(await clientConfigApi.getOpenCodeConfig())
-    } catch (error) {
-      requireReload()
-      showToast(`配置已保存，但刷新失败: ${error instanceof Error ? error.message : '未知错误'}。请刷新查看实际状态，请勿重复提交`, 'warning')
-    }
-  } catch (error) {
-    reportSaveError(error)
-  } finally {
-    saving.value = false
-  }
-}
-
-onMounted(loadConfig)
+const saveConfig = () => save(async current => {
+  const payload = { providers: providers.value.map(prepareProvider), revision: current.revision }
+  const response = await clientConfigApi.saveOpenCodeConfig(payload)
+  current.revision = response.revision
+  return `已保存到 ${response.path}`
+})
 </script>
 
 <style scoped>

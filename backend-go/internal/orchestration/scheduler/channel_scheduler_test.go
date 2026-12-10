@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"insistanan/api-proxy/internal/dialogue/conversation"
 	"insistanan/api-proxy/internal/dialogue/session"
@@ -153,9 +154,7 @@ func createTestConfigManager(t *testing.T, cfg config.Config) (*config.ConfigMan
 
 	// 创建临时目录
 	tmpDir, err := os.MkdirTemp("", "scheduler-test-*")
-	if err != nil {
-		t.Fatalf("创建临时目录失败: %v", err)
-	}
+	require.NoError(t, err, "创建临时目录失败: %v", err)
 
 	// 创建临时配置文件
 	configFile := filepath.Join(tmpDir, "config.json")
@@ -228,14 +227,10 @@ func TestSelectChannel_DisabledConnectionsNeverBecomeCandidates(t *testing.T) {
 			defer cleanup()
 			channels := s.getActiveChannels(ChannelKindMessages)
 			for _, ch := range channels {
-				if ch.Name == "disabled" && canSelectChannel(ch, nil) {
-					t.Fatal("禁用项仍可参与正常选择或恢复探测")
-				}
+				require.False(t, ch.Name == "disabled" && canSelectChannel(ch, nil), "禁用项仍可参与正常选择或恢复探测")
 			}
 			selected := s.selectPriorityChannel(channels, nil, ChannelKindMessages, s.MetricsManager(ChannelKindMessages))
-			if selected == nil || selected.Upstream.Name != "enabled" {
-				t.Fatal("没有跳过全禁用渠道")
-			}
+			require.False(t, selected == nil || selected.Upstream.Name != "enabled", "没有跳过全禁用渠道")
 		})
 	}
 }
@@ -257,19 +252,13 @@ func TestChannelSelectionKeepsCandidateSnapshot(t *testing.T) {
 	selectFrom := func(channels []ChannelInfo) *config.UpstreamConfig {
 		t.Helper()
 		result := s.selectPriorityChannel(channels, nil, ChannelKindMessages, s.MetricsManager(ChannelKindMessages))
-		if result == nil || result.Upstream == nil {
-			t.Fatal("预期选中渠道")
-		}
+		require.False(t, result == nil || result.Upstream == nil, "预期选中渠道")
 		return result.Upstream
 	}
 	previous := selectFrom(candidates)
-	if previous.Name != "before" || previous.BaseURL != "https://before.example.com" || previous.APIKeys[0] != "before-key" {
-		t.Fatalf("同轮选渠混入新配置: %+v", previous)
-	}
+	require.False(t, previous.Name != "before" || previous.BaseURL != "https://before.example.com" || previous.APIKeys[0] != "before-key", "同轮选渠混入新配置: %+v", previous)
 	current := selectFrom(s.getActiveChannels(ChannelKindMessages))
-	if current.Name != name || current.BaseURL != baseURL || current.APIKeys[0] != keys[0] {
-		t.Fatalf("新一轮未读取最新配置: %+v", current)
-	}
+	require.False(t, current.Name != name || current.BaseURL != baseURL || current.APIKeys[0] != keys[0], "新一轮未读取最新配置: %+v", current)
 	current.APIKeys[0] = "local-change"
 	if next := selectFrom(s.getActiveChannels(ChannelKindMessages)); next.APIKeys[0] != keys[0] {
 		t.Fatal("候选快照修改污染了配置")
@@ -299,27 +288,17 @@ func TestUnhealthyPromotedChannelIsSkipped(t *testing.T) {
 
 	// 验证促销渠道确实不健康
 	isHealthy := metricsManager.IsChannelHealthyWithKeys("https://promoted.example.com", []string{"sk-promoted-key"}, 1)
-	if isHealthy {
-		t.Fatal("促销渠道应该被标记为不健康")
-	}
+	require.False(t, isHealthy, "促销渠道应该被标记为不健康")
 
 	// 不健康的促销渠道不能抢占健康的普通渠道。
 	result, err := scheduler.SelectChannel(context.Background(), "test-user", make(map[int]bool), ChannelKindMessages, "")
-	if err != nil {
-		t.Fatalf("选择渠道失败: %v", err)
-	}
+	require.NoError(t, err, "选择渠道失败: %v", err)
 
-	if result.ChannelIndex != 0 {
-		t.Errorf("期望按配置顺序选择渠道 (index=0)，实际选择了 index=%d", result.ChannelIndex)
-	}
+	assert.False(t, result.ChannelIndex != 0, "期望按配置顺序选择渠道 (index=0)，实际选择了 index=%d", result.ChannelIndex)
 
-	if result.Reason != "priority_order" {
-		t.Errorf("期望选择原因为 priority_order，实际为 %s", result.Reason)
-	}
+	assert.False(t, result.Reason != "priority_order", "期望选择原因为 priority_order，实际为 %s", result.Reason)
 
-	if result.Upstream.Name != "normal-channel" {
-		t.Errorf("期望选择 normal-channel，实际选择了 %s", result.Upstream.Name)
-	}
+	assert.False(t, result.Upstream.Name != "normal-channel", "期望选择 normal-channel，实际选择了 %s", result.Upstream.Name)
 }
 
 // 健康促销临时优先于配置顺序与 Trace 亲和。
@@ -339,14 +318,10 @@ func TestSelectChannel_HealthyPromotionPrecedesConfigOrderAndAffinity(t *testing
 	scheduler.SetTraceAffinityForKind(ChannelKindMessages, conversationID, 0)
 
 	result, err := scheduler.SelectChannel(context.Background(), conversationID, map[int]bool{}, ChannelKindMessages, "")
-	if err != nil {
-		t.Fatalf("SelectChannel() error = %v", err)
-	}
+	require.NoError(t, err, "SelectChannel() error = %v", err)
 	defer scheduler.ReleaseChannelReservation(result.Kind, result.ChannelIndex)
 
-	if result.ChannelIndex != 1 || result.Reason != "promotion" {
-		t.Fatalf("健康促销应临时优先，got index=%d reason=%s", result.ChannelIndex, result.Reason)
-	}
+	require.Falsef(t, result.ChannelIndex != 1 || result.Reason != "promotion", "健康促销应临时优先，got index=%d reason=%s", result.ChannelIndex, result.Reason)
 }
 
 func TestSelectChannel_ConversationOverridePrecedesPromotion(t *testing.T) {
@@ -367,23 +342,17 @@ func TestSelectChannel_ConversationOverridePrecedesPromotion(t *testing.T) {
 		APIKind:        string(ChannelKindMessages),
 		ConversationID: "override-before-promotion",
 	})
-	if observeErr != nil {
-		t.Fatal(observeErr)
-	}
+	require.NoError(t, observeErr)
 	if _, err := registry.SetRouteOverride(context.Background(), record.ID, string(ChannelKindMessages), 0, "override-channel", "override-channel"); err != nil {
 		t.Fatalf("SetRouteOverride(context.Background(), ) error = %v", err)
 	}
 	scheduler.SetConversationRegistry(registry)
 
 	result, err := scheduler.SelectChannel(context.Background(), record.ID, map[int]bool{}, ChannelKindMessages, "")
-	if err != nil {
-		t.Fatalf("SelectChannel() error = %v", err)
-	}
+	require.NoError(t, err, "SelectChannel() error = %v", err)
 	defer scheduler.ReleaseChannelReservation(result.Kind, result.ChannelIndex)
 
-	if result.ChannelIndex != 0 || result.Reason != "conversation_route_override" {
-		t.Fatalf("对话路由覆盖应优先于促销，got index=%d reason=%s", result.ChannelIndex, result.Reason)
-	}
+	require.Falsef(t, result.ChannelIndex != 0 || result.Reason != "conversation_route_override", "对话路由覆盖应优先于促销，got index=%d reason=%s", result.ChannelIndex, result.Reason)
 }
 
 // TestSelectChannel_ConfigOrderPrecedesTraceAffinity 锁定 864841f 后的调度契约：
@@ -403,14 +372,10 @@ func TestSelectChannel_ConfigOrderPrecedesTraceAffinity(t *testing.T) {
 	scheduler.SetTraceAffinityForKind(ChannelKindMessages, conversationID, 1)
 
 	result, err := scheduler.SelectChannel(context.Background(), conversationID, map[int]bool{}, ChannelKindMessages, "")
-	if err != nil {
-		t.Fatalf("SelectChannel() error = %v", err)
-	}
+	require.NoError(t, err, "SelectChannel() error = %v", err)
 	defer scheduler.ReleaseChannelReservation(result.Kind, result.ChannelIndex)
 
-	if result.ChannelIndex != 0 || result.Reason != "priority_order" {
-		t.Fatalf("配置顺序应优先于 Trace 亲和，got index=%d reason=%s", result.ChannelIndex, result.Reason)
-	}
+	require.Falsef(t, result.ChannelIndex != 0 || result.Reason != "priority_order", "配置顺序应优先于 Trace 亲和，got index=%d reason=%s", result.ChannelIndex, result.Reason)
 }
 
 func TestSchedulerScopesChannelCountAndSelectionToModelPool(t *testing.T) {
@@ -437,13 +402,9 @@ func TestSchedulerScopesChannelCountAndSelectionToModelPool(t *testing.T) {
 	}
 
 	selected, err := scheduler.SelectChannel(context.Background(), "pool-user", map[int]bool{}, ChannelKindMessages, "claude-sonnet-4")
-	if err != nil {
-		t.Fatalf("SelectChannel() error = %v", err)
-	}
+	require.NoError(t, err, "SelectChannel() error = %v", err)
 	defer scheduler.ReleaseChannelReservation(selected.Kind, selected.ChannelIndex)
-	if selected.Upstream.PoolID != "sonnet" || selected.Upstream.ExcludeFromConversation {
-		t.Fatalf("selected upstream = %#v", selected.Upstream)
-	}
+	require.False(t, selected.Upstream.PoolID != "sonnet" || selected.Upstream.ExcludeFromConversation, "selected upstream = %#v", selected.Upstream)
 }
 
 func TestMatchedGroupPrecedesFallbackGroupAndFallsBackAfterFailure(t *testing.T) {
@@ -466,22 +427,14 @@ func TestMatchedGroupPrecedesFallbackGroupAndFallsBackAfterFailure(t *testing.T)
 	}
 
 	first, err := scheduler.SelectChannel(context.Background(), "pool-user", map[int]bool{}, ChannelKindMessages, "deepseek-chat")
-	if err != nil {
-		t.Fatalf("首次选择渠道失败: %v", err)
-	}
-	if first.ChannelIndex != 1 || first.Reason != "promotion" {
-		t.Fatalf("首次应选择命中分组渠道，got index=%d reason=%s", first.ChannelIndex, first.Reason)
-	}
+	require.NoError(t, err, "首次选择渠道失败: %v", err)
+	require.Falsef(t, first.ChannelIndex != 1 || first.Reason != "promotion", "首次应选择命中分组渠道，got index=%d reason=%s", first.ChannelIndex, first.Reason)
 	scheduler.ReleaseChannelReservation(first.Kind, first.ChannelIndex)
 
 	second, err := scheduler.SelectChannel(context.Background(), "pool-user", map[int]bool{first.ChannelIndex: true}, ChannelKindMessages, "deepseek-chat")
-	if err != nil {
-		t.Fatalf("命中分组渠道失败后的兜底选择失败: %v", err)
-	}
+	require.NoError(t, err, "命中分组渠道失败后的兜底选择失败: %v", err)
 	defer scheduler.ReleaseChannelReservation(second.Kind, second.ChannelIndex)
-	if second.ChannelIndex != 0 || second.Reason != "promotion" {
-		t.Fatalf("命中分组失败后应进入兜底分组，got index=%d reason=%s", second.ChannelIndex, second.Reason)
-	}
+	require.Falsef(t, second.ChannelIndex != 0 || second.Reason != "promotion", "命中分组失败后应进入兜底分组，got index=%d reason=%s", second.ChannelIndex, second.Reason)
 }
 
 func TestSchedulerUsesFallbackGroupWhenMatchedGroupHasNoActiveChannel(t *testing.T) {
@@ -499,13 +452,9 @@ func TestSchedulerUsesFallbackGroupWhenMatchedGroupHasNoActiveChannel(t *testing
 	defer cleanup()
 
 	selected, err := scheduler.SelectChannel(context.Background(), "pool-user", map[int]bool{}, ChannelKindMessages, "claude-sonnet-4")
-	if err != nil {
-		t.Fatalf("SelectChannel() error = %v", err)
-	}
+	require.NoError(t, err, "SelectChannel() error = %v", err)
 	defer scheduler.ReleaseChannelReservation(selected.Kind, selected.ChannelIndex)
-	if selected.ChannelIndex != 0 || selected.Upstream.PoolID != config.DefaultChannelPoolID {
-		t.Fatalf("selected upstream = %#v", selected.Upstream)
-	}
+	require.Falsef(t, selected.ChannelIndex != 0 || selected.Upstream.PoolID != config.DefaultChannelPoolID, "selected upstream = %#v", selected.Upstream)
 }
 
 // TestUnhealthyChannelSkipped 测试不健康的渠道被跳过
@@ -528,17 +477,11 @@ func TestUnhealthyChannelSkipped(t *testing.T) {
 
 	// 选择渠道 - 应该跳过不健康的渠道，选择健康的渠道
 	result, err := scheduler.SelectChannel(context.Background(), "test-user", make(map[int]bool), ChannelKindMessages, "")
-	if err != nil {
-		t.Fatalf("选择渠道失败: %v", err)
-	}
+	require.NoError(t, err, "选择渠道失败: %v", err)
 
-	if result.ChannelIndex != 1 {
-		t.Errorf("期望选择健康渠道 (index=1)，实际选择了 index=%d", result.ChannelIndex)
-	}
+	assert.False(t, result.ChannelIndex != 1, "期望选择健康渠道 (index=1)，实际选择了 index=%d", result.ChannelIndex)
 
-	if result.Upstream.Name != "healthy-channel" {
-		t.Errorf("期望选择 healthy-channel，实际选择了 %s", result.Upstream.Name)
-	}
+	assert.False(t, result.Upstream.Name != "healthy-channel", "期望选择 healthy-channel，实际选择了 %s", result.Upstream.Name)
 }
 
 // TestSelectChannel_DuplicatePrioritiesNormalizeToFailoverOrder
@@ -557,42 +500,26 @@ func TestSelectChannel_DuplicatePrioritiesNormalizeToFailoverOrder(t *testing.T)
 
 	// 使用不同 conversationID，避免 Trace 亲和把后续请求钉死在同一渠道
 	first, err := scheduler.SelectChannel(context.Background(), "user-1", make(map[int]bool), ChannelKindMessages, "")
-	if err != nil {
-		t.Fatalf("第一次选渠失败: %v", err)
-	}
-	if first.Permit == nil || scheduler.GetChannelInFlight(ChannelKindMessages, first.ChannelIndex) != 1 {
-		t.Fatal("期望第一次选渠占用 in-flight 预留")
-	}
+	require.NoError(t, err, "第一次选渠失败: %v", err)
+	require.False(t, first.Permit == nil || scheduler.GetChannelInFlight(ChannelKindMessages, first.ChannelIndex) != 1, "期望第一次选渠占用 in-flight 预留")
 
 	second, err := scheduler.SelectChannel(context.Background(), "user-2", make(map[int]bool), ChannelKindMessages, "")
-	if err != nil {
-		t.Fatalf("第二次选渠失败: %v", err)
-	}
-	if second.ChannelIndex != first.ChannelIndex {
-		t.Fatalf("严格优先级下应保持首选渠道，first=%d second=%d (reasons: %s, %s)",
-			first.ChannelIndex, second.ChannelIndex, first.Reason, second.Reason)
-	}
+	require.NoError(t, err, "第二次选渠失败: %v", err)
+	require.Falsef(t, second.ChannelIndex != first.ChannelIndex, "严格优先级下应保持首选渠道，first=%d second=%d (reasons: %s, %s)",
+		first.ChannelIndex, second.ChannelIndex, first.Reason, second.Reason)
 
 	failedChannels := map[int]bool{first.ChannelIndex: true}
 	third, err := scheduler.SelectChannel(context.Background(), "user-3", failedChannels, ChannelKindMessages, "")
-	if err != nil {
-		t.Fatalf("第三次选渠失败: %v", err)
-	}
-	if third.ChannelIndex == first.ChannelIndex {
-		t.Fatalf("首选渠道失败后未切换，first=%d third=%d", first.ChannelIndex, third.ChannelIndex)
-	}
+	require.NoError(t, err, "第三次选渠失败: %v", err)
+	require.False(t, third.ChannelIndex == first.ChannelIndex, "首选渠道失败后未切换，first=%d third=%d", first.ChannelIndex, third.ChannelIndex)
 
 	scheduler.ReleaseChannelReservation(second.Kind, second.ChannelIndex)
 	scheduler.ReleaseChannelReservation(third.Kind, third.ChannelIndex)
 	scheduler.ReleaseChannelReservation(first.Kind, first.ChannelIndex)
 	fourth, err := scheduler.SelectChannel(context.Background(), "user-4", make(map[int]bool), ChannelKindMessages, "")
-	if err != nil {
-		t.Fatalf("第四次选渠失败: %v", err)
-	}
-	if fourth.ChannelIndex != first.ChannelIndex {
-		t.Fatalf("恢复后期望回到首选 index=%d，实际 index=%d (reason=%s)",
-			first.ChannelIndex, fourth.ChannelIndex, fourth.Reason)
-	}
+	require.NoError(t, err, "第四次选渠失败: %v", err)
+	require.Falsef(t, fourth.ChannelIndex != first.ChannelIndex, "恢复后期望回到首选 index=%d，实际 index=%d (reason=%s)",
+		first.ChannelIndex, fourth.ChannelIndex, fourth.Reason)
 }
 
 // TestSelectChannel_ProtocolIsolation
@@ -613,34 +540,20 @@ func TestSelectChannel_ProtocolIsolation(t *testing.T) {
 	defer cleanup()
 
 	msg1, err := scheduler.SelectChannel(context.Background(), "msg-user-1", make(map[int]bool), ChannelKindMessages, "")
-	if err != nil {
-		t.Fatalf("messages 选渠失败: %v", err)
-	}
+	require.NoError(t, err, "messages 选渠失败: %v", err)
 	msg2, err := scheduler.SelectChannel(context.Background(), "msg-user-2", make(map[int]bool), ChannelKindMessages, "")
-	if err != nil {
-		t.Fatalf("messages 第二次选渠失败: %v", err)
-	}
-	if msg1.ChannelIndex != msg2.ChannelIndex {
-		t.Fatalf("messages 严格优先级应保持首选渠道: %d != %d", msg1.ChannelIndex, msg2.ChannelIndex)
-	}
+	require.NoError(t, err, "messages 第二次选渠失败: %v", err)
+	require.False(t, msg1.ChannelIndex != msg2.ChannelIndex, "messages 严格优先级应保持首选渠道: %d != %d", msg1.ChannelIndex, msg2.ChannelIndex)
 
 	// responses 协议有独立渠道列表与 in-flight 计数，首次选择不应被 messages 占用影响
 	resp1, err := scheduler.SelectChannel(context.Background(), "resp-user-1", make(map[int]bool), ChannelKindResponses, "")
-	if err != nil {
-		t.Fatalf("responses 选渠失败: %v", err)
-	}
-	if resp1.ChannelIndex != 0 && resp1.ChannelIndex != 1 {
-		t.Fatalf("responses 选渠 index 非法: %d", resp1.ChannelIndex)
-	}
+	require.NoError(t, err, "responses 选渠失败: %v", err)
+	require.False(t, resp1.ChannelIndex != 0 && resp1.ChannelIndex != 1, "responses 选渠 index 非法: %d", resp1.ChannelIndex)
 
 	// responses 也独立遵循自身严格优先级顺序
 	resp2, err := scheduler.SelectChannel(context.Background(), "resp-user-2", make(map[int]bool), ChannelKindResponses, "")
-	if err != nil {
-		t.Fatalf("responses 第二次选渠失败: %v", err)
-	}
-	if resp1.ChannelIndex != resp2.ChannelIndex {
-		t.Fatalf("responses 严格优先级应保持首选渠道: %d != %d", resp1.ChannelIndex, resp2.ChannelIndex)
-	}
+	require.NoError(t, err, "responses 第二次选渠失败: %v", err)
+	require.False(t, resp1.ChannelIndex != resp2.ChannelIndex, "responses 严格优先级应保持首选渠道: %d != %d", resp1.ChannelIndex, resp2.ChannelIndex)
 	scheduler.ReleaseChannelReservation(msg1.Kind, msg1.ChannelIndex)
 	scheduler.ReleaseChannelReservation(msg2.Kind, msg2.ChannelIndex)
 	scheduler.ReleaseChannelReservation(resp1.Kind, resp1.ChannelIndex)
@@ -669,17 +582,11 @@ func TestSelectChannel_ProfilesDoNotReorderChannels(t *testing.T) {
 	fast.HealthScore, fast.AvgTTFB, fast.ActiveRequests = 100, 100, 0
 
 	first, err := scheduler.SelectChannel(context.Background(), "profile-user-1", make(map[int]bool), ChannelKindMessages, "claude-sonnet-4")
-	if err != nil {
-		t.Fatalf("第一次选渠失败: %v", err)
-	}
+	require.NoError(t, err, "第一次选渠失败: %v", err)
 	second, err := scheduler.SelectChannel(context.Background(), "profile-user-2", make(map[int]bool), ChannelKindMessages, "claude-sonnet-4")
-	if err != nil {
-		t.Fatalf("第二次选渠失败: %v", err)
-	}
-	if first.ChannelIndex != 0 || second.ChannelIndex != 0 {
-		t.Fatalf("性能画像改变了配置优先级: first=%d second=%d (reasons: %s, %s)",
-			first.ChannelIndex, second.ChannelIndex, first.Reason, second.Reason)
-	}
+	require.NoError(t, err, "第二次选渠失败: %v", err)
+	require.Falsef(t, first.ChannelIndex != 0 || second.ChannelIndex != 0, "性能画像改变了配置优先级: first=%d second=%d (reasons: %s, %s)",
+		first.ChannelIndex, second.ChannelIndex, first.Reason, second.Reason)
 	scheduler.ReleaseChannelReservation(first.Kind, first.ChannelIndex)
 	scheduler.ReleaseChannelReservation(second.Kind, second.ChannelIndex)
 }

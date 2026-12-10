@@ -8,6 +8,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"insistanan/api-proxy/internal/storage/sqlitedb"
 )
 
 const (
@@ -42,22 +44,20 @@ func (s *SQLiteStore) loadRecords(ctx context.Context, where string, args ...any
 	if err != nil {
 		return nil, fmt.Errorf("读取持久化对话失败: %w", err)
 	}
-	defer rows.Close()
-	records := make([]*Record, 0)
-	for rows.Next() {
+	return sqlitedb.CollectRows(rows, []*Record{}, func(row sqlitedb.Scanner, target **Record) error {
 		var lineage lineageState
-		scan := &lineageScanner{row: rows, lineage: &lineage}
+		scan := &lineageScanner{row: row, lineage: &lineage}
 		rec, err := scanRecord(scan)
 		if err != nil {
-			return nil, fmt.Errorf("解析持久化对话失败: %w", err)
+			return fmt.Errorf("解析持久化对话失败: %w", err)
 		}
 		lineage.UpdatedAt = unixTime(scan.updated)
 		rec.lineage = lineage
 		rec.ClientFamily, rec.IdentitySource, rec.ParentConversationID = lineage.ClientFamily, lineage.IdentitySource, lineage.ParentConversationID
 		normalizeRecordPrompts(rec)
-		records = append(records, rec)
-	}
-	return records, rows.Err()
+		*target = rec
+		return nil
+	})
 }
 
 func observationKeys(obs Observation) []string {

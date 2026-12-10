@@ -49,21 +49,6 @@ func (p *PiAgentAPI) Status() (any, error) {
 
 // ============== Provider CRUD ==============
 
-type piAgentModelResponse struct {
-	ID               string                 `json:"id"`
-	Name             string                 `json:"name,omitempty"`
-	API              string                 `json:"api,omitempty"`
-	BaseURL          string                 `json:"baseUrl,omitempty"`
-	Reasoning        *bool                  `json:"reasoning,omitempty"`
-	ThinkingLevelMap map[string]*string     `json:"thinkingLevelMap,omitempty"`
-	Input            []string               `json:"input,omitempty"`
-	ContextWindow    *int64                 `json:"contextWindow,omitempty"`
-	MaxTokens        *int64                 `json:"maxTokens,omitempty"`
-	Cost             *piagent.ModelCost     `json:"cost,omitempty"`
-	Headers          map[string]string      `json:"headers,omitempty"`
-	Compat           map[string]interface{} `json:"compat,omitempty"`
-}
-
 type piAgentProviderResponse struct {
 	ID             string                     `json:"id"`
 	Name           string                     `json:"name,omitempty"`
@@ -72,7 +57,7 @@ type piAgentProviderResponse struct {
 	AuthHeader     *bool                      `json:"authHeader,omitempty"`
 	Headers        map[string]string          `json:"headers,omitempty"`
 	Compat         map[string]interface{}     `json:"compat,omitempty"`
-	Models         []piAgentModelResponse     `json:"models,omitempty"`
+	Models         []piagent.ModelConfig      `json:"models,omitempty"`
 	ModelOverrides map[string]json.RawMessage `json:"modelOverrides,omitempty"`
 	HasOAuth       bool                       `json:"hasOAuth"`
 	APIKeyMasked   string                     `json:"apiKeyMasked"`
@@ -146,95 +131,67 @@ type DeletePiAgentProviderRequest struct {
 	Revision string `json:"revision"`
 }
 
-// CreatePiAgentProvider 新增 provider。provider 对象中的 apiKey 和 apiKey 字段都会写入 models.json。
 func (p *PiAgentAPI) CreateProvider(ctx context.Context, req CreatePiAgentProviderRequest) (any, error) {
 	id := piagent.NormalizeID(req.ID)
 	if err := piagent.ValidateProvider(id, req.Provider); err != nil {
 		return nil, operationFailure("invalid", err.Error(), "")
 	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	store := p.store
-	release, err := store.LockAndCheck(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer release()
-
-	providers, _, raw, _, err := store.ReadProviders()
-	if err != nil {
-		return nil, err
-	}
-	if req.Revision != "" && piagent.SHA256Hex(raw) != req.Revision {
-		return nil, piagent.ErrRevisionMismatch
-	}
-	if _, exists := providers[id]; exists {
-		return nil, operationFailure("conflict", fmt.Sprintf("provider 已存在: %s", id), "provider_exists")
-	}
-	providers[id] = req.Provider
-	result, err := store.SaveProviders(providers, req.Revision)
-	if err != nil {
-		return nil, err
-	}
-	return map[string]any{"success": true, "revision": result.Revision}, nil
+	return p.mutateProviders(ctx, func(providers map[string]piagent.ProviderConfig, raw []byte) (piagent.WriteResult, error) {
+		if req.Revision != "" && piagent.SHA256Hex(raw) != req.Revision {
+			return piagent.WriteResult{}, piagent.ErrRevisionMismatch
+		}
+		if _, exists := providers[id]; exists {
+			return piagent.WriteResult{}, operationFailure("conflict", fmt.Sprintf("provider 已存在: %s", id), "provider_exists")
+		}
+		providers[id] = req.Provider
+		return p.store.SaveProviders(providers, req.Revision)
+	})
 }
 
-// UpdatePiAgentProvider 更新单个 provider。provider.APIKey 写入 models.json。
 func (p *PiAgentAPI) UpdateProvider(ctx context.Context, id string, req UpdatePiAgentProviderRequest) (any, error) {
 	if err := piagent.ValidateProvider(id, req.Provider); err != nil {
 		return nil, operationFailure("invalid", err.Error(), "")
 	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	store := p.store
-	release, err := store.LockAndCheck(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer release()
-
-	providers, _, _, _, err := store.ReadProviders()
-	if err != nil {
-		return nil, err
-	}
-	if _, exists := providers[id]; !exists {
-		return nil, operationFailure("missing", "provider 不存在", "")
-	}
-	providers[id] = piagent.MergeProviderUpdate(providers[id], req.Provider)
-	result, err := store.SaveProviders(providers, req.Revision)
-	if err != nil {
-		return nil, err
-	}
-	return map[string]any{"success": true, "revision": result.Revision}, nil
+	return p.mutateProviders(ctx, func(providers map[string]piagent.ProviderConfig, _ []byte) (piagent.WriteResult, error) {
+		current, exists := providers[id]
+		if !exists {
+			return piagent.WriteResult{}, operationFailure("missing", "provider 不存在", "")
+		}
+		providers[id] = piagent.MergeProviderUpdate(current, req.Provider)
+		return p.store.SaveProviders(providers, req.Revision)
+	})
 }
 
-// DeletePiAgentProvider 删除 provider。被 settings.json 默认模型引用的 provider 返回明确冲突。
 func (p *PiAgentAPI) DeleteProvider(ctx context.Context, id string, req DeletePiAgentProviderRequest) (any, error) {
+	return p.mutateProviders(ctx, func(providers map[string]piagent.ProviderConfig, _ []byte) (piagent.WriteResult, error) {
+		if _, exists := providers[id]; !exists {
+			return piagent.WriteResult{}, operationFailure("missing", "provider 不存在", "")
+		}
+		reason, err := p.defaultProviderConflict(id)
+		if err != nil {
+			return piagent.WriteResult{}, err
+		}
+		if reason != "" {
+			return piagent.WriteResult{}, operationFailure("conflict", reason, "provider_in_use")
+		}
+		return p.store.DeleteProvider(id, req.Revision)
+	})
+}
+
+func (p *PiAgentAPI) mutateProviders(ctx context.Context, mutate func(map[string]piagent.ProviderConfig, []byte) (piagent.WriteResult, error)) (any, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	store := p.store
-	release, err := store.LockAndCheck(ctx)
+	release, err := p.store.LockAndCheck(ctx)
 	if err != nil {
 		return nil, err
 	}
 	defer release()
 
-	providers, _, _, _, err := store.ReadProviders()
+	providers, _, raw, _, err := p.store.ReadProviders()
 	if err != nil {
 		return nil, err
 	}
-	if _, exists := providers[id]; !exists {
-		return nil, operationFailure("missing", "provider 不存在", "")
-	}
-	// 删除被默认模型引用的 provider 时返回明确冲突
-	reason, conflictErr := p.defaultProviderConflict(id)
-	if conflictErr != nil {
-		return nil, conflictErr
-	}
-	if reason != "" {
-		return nil, operationFailure("conflict", reason, "provider_in_use")
-	}
-	result, err := store.DeleteProvider(id, req.Revision)
+	result, err := mutate(providers, raw)
 	if err != nil {
 		return nil, err
 	}
@@ -623,22 +580,11 @@ func sha256HexOrEmpty(raw []byte) string {
 }
 
 func piAgentProviderResponseView(id string, provider piagent.ProviderConfig, credential piagent.CredentialView) piAgentProviderResponse {
-	models := make([]piAgentModelResponse, 0, len(provider.Models))
+	models := make([]piagent.ModelConfig, 0, len(provider.Models))
 	for _, model := range provider.Models {
-		models = append(models, piAgentModelResponse{
-			ID:               model.ID,
-			Name:             model.Name,
-			API:              model.API,
-			BaseURL:          model.BaseURL,
-			Reasoning:        model.Reasoning,
-			ThinkingLevelMap: model.ThinkingLevelMap,
-			Input:            model.Input,
-			ContextWindow:    model.ContextWindow,
-			MaxTokens:        model.MaxTokens,
-			Cost:             model.Cost,
-			Headers:          model.Headers,
-			Compat:           model.Compat,
-		})
+		// 未知模型字段仅供原文件往返保留，管理响应保持显式公开字段的边界。
+		model.Extra = nil
+		models = append(models, model)
 	}
 	// 凭据状态：auth.json 优先，fallback 到 models.json 的 provider.apiKey
 	keyMasked := credential.KeyMasked

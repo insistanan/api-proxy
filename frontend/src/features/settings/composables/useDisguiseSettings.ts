@@ -9,7 +9,7 @@ import {
 } from '@/types'
 import type { ClientDisguiseIdentity, ClientDisguiseProtocol, ClientDisguiseStatus, DisguiseSettings } from '@/types'
 import type { SettingsNotice as Notice, SettingsSection } from '@/features/settings/composables/types'
-import { reportSettingsSaveError, requireSavedSection } from '@/features/settings/composables/reportSettingsSaveError'
+import { settingsSaver, updateSettingsSection } from '@/features/settings/composables/reportSettingsSaveError'
 import { formatDateTimeOr } from '@/shared/utils/datetime'
 import { useDraftSnapshot } from '@/shared/composables/useDraftSnapshot'
 
@@ -161,23 +161,13 @@ export function useDisguiseSettings(saving: Ref<boolean>, reloadRequired: Ref<bo
     markSaved()
   }
 
-  const saveDisguiseSettings = async () => {
-    if (saving.value || reloadRequired.value) return
-    disguiseNotice.value = null
-    saving.value = true
-    try {
-      const { valid } = await disguiseFormRef.value.validate()
-      if (!valid) return
-      const settings = await settingsApi.updateSettings({ disguise: disguiseDraft.value })
-      applySaved(requireSavedSection(settings.disguise, '伪装'))
-      disguiseNotice.value = { type: 'success', message: '客户端伪装设置已保存' }
-      await loadDisguiseStatus()
-    } catch (error) {
-      disguiseNotice.value = reportSettingsSaveError(error, reloadRequired)
-    } finally {
-      saving.value = false
-    }
-  }
+  const saveDisguiseSettings = settingsSaver(saving, reloadRequired, disguiseNotice)(async () => {
+    const { valid } = await disguiseFormRef.value.validate()
+    if (!valid) return
+    applySaved(await updateSettingsSection('disguise', disguiseDraft.value, '伪装'))
+    disguiseNotice.value = { type: 'success', message: '客户端伪装设置已保存' }
+    await loadDisguiseStatus()
+  })
 
   return {
     applySaved,

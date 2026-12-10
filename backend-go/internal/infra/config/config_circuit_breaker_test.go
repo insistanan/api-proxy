@@ -34,9 +34,7 @@ func TestCircuitBreakerPerProtocolIsolation(t *testing.T) {
 	require.True(t, cm.GetCircuitBreakerEnabledForProtocol("responses"))
 	require.True(t, cm.GetFuzzyModeEnabledForProtocol("chat"), "关闭熔断不应影响故障转移")
 
-	if err := cm.SetCircuitBreakerForProtocol("no-such-protocol", false); err == nil {
-		t.Fatal("未知协议应被拒绝")
-	}
+	require.Error(t, cm.SetCircuitBreakerForProtocol("no-such-protocol", false), "未知协议应被拒绝")
 
 	raw, err := json.Marshal(cm.GetConfig())
 	require.NoError(t, err)

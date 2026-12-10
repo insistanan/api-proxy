@@ -1,7 +1,6 @@
 package providers
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"github.com/google/uuid"
@@ -10,8 +9,6 @@ import (
 	"insistanan/api-proxy/internal/protocol/converters"
 	"insistanan/api-proxy/internal/protocol/types"
 	"insistanan/api-proxy/internal/protocol/visionmedia"
-	"io"
-	"net/http"
 	"strings"
 )
 
@@ -70,51 +67,7 @@ func (p *GeminiProvider) buildRequest(input RequestInput, upstream *conversion.C
 	model := upstream.ResolveModel(claudeReq.Model)
 	url := buildGeminiGenerateContentURL(upstream.GetEffectiveBaseURL(), model, claudeReq.Stream, upstream.UseFullURL)
 
-	req, err := http.NewRequestWithContext(input.Ctx, http.MethodPost, url, bytes.NewReader(reqBodyBytes))
-	if err != nil {
-		return nil, fmt.Errorf("创建Gemini请求失败: %w", err)
-	}
-
-	// 使用统一的头部处理逻辑（透明代理）
-	// 保留客户端的大部分 headers，只移除/替换必要的认证和代理相关 headers
-	req.Header = upstreamreq.PrepareUpstreamHeadersFromHeader(input.Header, req.URL.Host)
-
-	// 删除开发测试注入的客户端请求头，避免上游严格验证报错。
-	req.Header.Del("X-Codex-Window-Id")
-	req.Header.Del("X-Codex-Installation-Id")
-	req.Header.Del("X-Request-Id")
-	req.Header.Del("X-Codex-Turn-Metadata")
-	req.Header.Del("X-Claude-Code-Session-Id")
-	req.Header.Del("X-Stainless-Lang")
-	req.Header.Del("X-Stainless-Runtime")
-	req.Header.Del("X-Stainless-Runtime-Version")
-	req.Header.Del("X-Stainless-Os")
-	req.Header.Del("X-Stainless-Arch")
-	req.Header.Del("X-Stainless-Package-Version")
-	req.Header.Del("X-Stainless-Retry-Count")
-	req.Header.Del("X-Stainless-Timeout")
-	req.Header.Del("X-App")
-
-	compatibility, identity := upstream.ResolveClientIdentity()
-	upstreamreq.PrepareTargetIdentity(req.Header, "gemini", compatibility, identity)
-	if compatibility {
-		upstreamreq.SeedDisguiseSession(req.Header, input.ConversationID, identity)
-		reqBodyBytes = upstreamreq.ApplyDisguisedIdentity(
-			req.Header,
-			reqBodyBytes,
-			identity,
-			upstreamreq.BodyFormatGemini,
-			claudeReq.Stream,
-		)
-		req.Body = io.NopCloser(bytes.NewReader(reqBodyBytes))
-		req.ContentLength = int64(len(reqBodyBytes))
-		req.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(reqBodyBytes)), nil }
-		req.Header.Del("Content-Length")
-	}
-
-	upstreamreq.SetGeminiAuthenticationHeader(req.Header, apiKey)
-
-	return &RequestOutcome{Request: req, OriginalBody: originalBodyBytes}, nil
+	return buildMessagesConversionRequest(input, upstream, url, "gemini", reqBodyBytes, apiKey, claudeReq.Stream)
 }
 
 func buildGeminiGenerateContentURL(baseURL string, model string, stream bool, useFullURL ...bool) string {
@@ -480,20 +433,6 @@ func normalizeGeminiFunctionResponse(content interface{}) map[string]interface{}
 	if content == nil {
 		return map[string]interface{}{"content": ""}
 	}
-	if _, isString := content.(string); !isString {
-		if blocks, ok := content.([]map[string]interface{}); ok && len(blocks) > 0 {
-			texts := make([]string, 0, len(blocks))
-			for _, block := range blocks {
-				if text, ok := visionmedia.ExtractTextFromBlock(block); ok {
-					texts = append(texts, text)
-				}
-			}
-			if len(texts) > 0 {
-				return map[string]interface{}{"content": strings.Join(texts, "\n")}
-			}
-			return map[string]interface{}{"content": content}
-		}
-	}
 	if blocks := visionmedia.NormalizeContentBlocks(content); len(blocks) > 0 {
 		texts := make([]string, 0, len(blocks))
 		for _, block := range blocks {
@@ -512,49 +451,51 @@ func mapClaudeToolChoiceToGemini(toolChoice interface{}) (map[string]interface{}
 	if toolChoice == nil {
 		return nil, nil
 	}
-	switch v := toolChoice.(type) {
+	var choiceType, name, invalidLabel string
+	switch value := toolChoice.(type) {
 	case string:
-		switch v {
-		case "", "auto":
-			return map[string]interface{}{"functionCallingConfig": map[string]interface{}{"mode": "AUTO"}}, nil
-		case "none":
-			return map[string]interface{}{"functionCallingConfig": map[string]interface{}{"mode": "NONE"}}, nil
-		case "any":
-			return map[string]interface{}{"functionCallingConfig": map[string]interface{}{"mode": "ANY"}}, nil
-		default:
-			return nil, fmt.Errorf("Claude -> Gemini 不支持的 tool_choice 字符串: %s", v)
-		}
+		choiceType, invalidLabel = value, "字符串"
 	case map[string]interface{}:
-		choiceType, _ := v["type"].(string)
-		switch choiceType {
-		case "", "auto":
-			return map[string]interface{}{"functionCallingConfig": map[string]interface{}{"mode": "AUTO"}}, nil
-		case "none":
-			return map[string]interface{}{"functionCallingConfig": map[string]interface{}{"mode": "NONE"}}, nil
-		case "any":
-			return map[string]interface{}{"functionCallingConfig": map[string]interface{}{"mode": "ANY"}}, nil
-		case "tool":
-			name, _ := v["name"].(string)
+		choiceType, _ = value["type"].(string)
+		invalidLabel = ".type"
+		if choiceType == "tool" {
+			name, _ = value["name"].(string)
 			if name == "" {
-				if tool, ok := v["tool"].(map[string]interface{}); ok {
+				if tool, ok := value["tool"].(map[string]interface{}); ok {
 					name, _ = tool["name"].(string)
 				}
 			}
 			if name == "" {
 				return nil, fmt.Errorf("Claude -> Gemini tool_choice.type=tool 缺少 name")
 			}
-			return map[string]interface{}{
-				"functionCallingConfig": map[string]interface{}{
-					"mode":                 "ANY",
-					"allowedFunctionNames": []string{name},
-				},
-			}, nil
-		default:
-			return nil, fmt.Errorf("Claude -> Gemini 不支持的 tool_choice.type: %s", choiceType)
 		}
 	default:
 		return nil, fmt.Errorf("Claude -> Gemini 不支持的 tool_choice 类型: %T", toolChoice)
 	}
+	mode := ""
+	switch choiceType {
+	case "", "auto":
+		mode = "AUTO"
+	case "none":
+		mode = "NONE"
+	case "any":
+		mode = "ANY"
+	case "tool":
+		if name != "" {
+			mode = "ANY"
+		}
+	}
+	if mode == "" {
+		if invalidLabel == "字符串" {
+			return nil, fmt.Errorf("Claude -> Gemini 不支持的 tool_choice 字符串: %s", choiceType)
+		}
+		return nil, fmt.Errorf("Claude -> Gemini 不支持的 tool_choice.type: %s", choiceType)
+	}
+	configuration := map[string]interface{}{"mode": mode}
+	if name != "" {
+		configuration["allowedFunctionNames"] = []string{name}
+	}
+	return map[string]interface{}{"functionCallingConfig": configuration}, nil
 }
 
 func shouldSendGeminiFunctionID(id string) bool {

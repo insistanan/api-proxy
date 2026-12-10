@@ -17,29 +17,22 @@ import (
 )
 
 type responsesToClaudeStreamState struct {
-	responseID          string
-	upstreamResponseID  string
-	messageStarted      bool
-	nextBlockIndex      int
-	textBlockIndex      int
-	textBlockOpen       bool
-	stopReason          string
-	model               string
-	toolCalls           map[string]*responsesStreamToolCall
-	toolCallOrder       []string
-	emittedToolCalls    map[string]bool
-	reasoning           strings.Builder
-	reasoningDeltaSeen  bool
-	reasoningBlockIndex int
-	reasoningBlockOpen  bool
-	reasoningEmittedLen int
-	assistantText       strings.Builder
-	deliveredParts      map[responsesPartKey]*strings.Builder
-	itemIndexes         map[string]int
-	indexItems          map[int]string
-	completedOutput     []types.ResponsesItem
-	completed           bool
-	messageStopped      bool
+	responseID         string
+	upstreamResponseID string
+	messageStarted     bool
+	blocks             claudeStreamBlocks
+	stopReason         string
+	model              string
+	toolCalls          map[string]*contract.ToolCallBuffer
+	toolCallOrder      []string
+	emittedToolCalls   map[string]bool
+	assistantText      strings.Builder
+	deliveredParts     map[responsesPartKey]*strings.Builder
+	itemIndexes        map[string]int
+	indexItems         map[int]string
+	completedOutput    []types.ResponsesItem
+	completed          bool
+	messageStopped     bool
 	// Upstream Responses usage fields captured from response.completed / usage events.
 	// Without these, request logs always show cacheReadTokens=0 for Claude entry.
 	inputTokens              int
@@ -47,7 +40,6 @@ type responsesToClaudeStreamState struct {
 	outputTokens             int
 	cacheReadInputTokens     int
 	cacheCreationInputTokens int
-	hasUsage                 bool
 
 	// 上游失败状态（response.failed / 顶层 error 事件）：
 	// failed 阻止 finish() 伪造成功终止；capacityError 标记 model at capacity
@@ -57,16 +49,10 @@ type responsesToClaudeStreamState struct {
 	failedMessage string
 }
 
-type responsesStreamToolCall struct {
-	CallID    string
-	Name      string
-	Arguments strings.Builder
-}
-
 func newResponsesToClaudeStreamState() *responsesToClaudeStreamState {
 	return &responsesToClaudeStreamState{
 		responseID:       fmt.Sprintf("msg_%s", uuid.New().String()),
-		toolCalls:        make(map[string]*responsesStreamToolCall),
+		toolCalls:        make(map[string]*contract.ToolCallBuffer),
 		emittedToolCalls: make(map[string]bool),
 		deliveredParts:   make(map[responsesPartKey]*strings.Builder),
 		itemIndexes:      make(map[string]int),
@@ -133,27 +119,26 @@ func (s *responsesToClaudeStreamState) processLine(line string) []string {
 	case strings.Contains(eventType, "output_text.delta"):
 		out = append(out, s.deliverPart(s.eventPartKey(root, "text"), root.Get("delta").String(), false, false)...)
 	case strings.Contains(eventType, "reasoning") && strings.Contains(eventType, "delta"):
-		if delta := root.Get("delta").String(); delta != "" {
-			s.reasoningDeltaSeen = true
-			out = append(out, s.deliverPart(s.eventPartKey(root, "reasoning"), delta, true, false)...)
-		}
+		out = append(out, s.deliverPart(s.eventPartKey(root, "reasoning"), root.Get("delta").String(), true, false)...)
 	case strings.Contains(eventType, "reasoning") && strings.Contains(eventType, "done"):
 		if value := root.Get("text"); value.Exists() {
 			out = append(out, s.deliverPart(s.eventPartKey(root, "reasoning"), value.String(), true, true)...)
 		}
 		out = append(out, s.closeReasoningBlock()...)
 	case strings.Contains(eventType, "function_call_arguments.delta") || strings.Contains(eventType, "custom_tool_call_input.delta"):
-		s.captureToolArgumentDelta(root)
-	case strings.Contains(eventType, "response.output_item.added"):
-		s.captureToolCall(root)
-	case strings.Contains(eventType, "response.output_item.done"):
-		s.captureToolCall(root)
-		itemType := root.Get("item.type").String()
-		if itemType == "function_call" || itemType == "custom_tool_call" {
-			out = append(out, s.emitToolUse(root)...)
+		call := s.toolCall(responsesToolCallKey(root, root.Get("item")))
+		call.SetIdentity(root.Get("call_id").String(), root.Get("name").String())
+		call.Arguments.WriteString(root.Get("delta").String())
+	case strings.Contains(eventType, "response.output_item.added"), strings.Contains(eventType, "response.output_item.done"),
+		strings.Contains(eventType, "function_call_arguments.done"):
+		item := root.Get("item")
+		if kind := item.Get("type").String(); kind == "function_call" || kind == "custom_tool_call" || kind == "" {
+			key := responsesToolCallKey(root, item)
+			call := s.captureToolCall(root, item, key)
+			if kind != "" && strings.Contains(eventType, "response.output_item.done") {
+				out = append(out, s.emitToolUse(root, item, key, call)...)
+			}
 		}
-	case strings.Contains(eventType, "function_call_arguments.done"):
-		s.captureToolCall(root)
 	case eventType == "response.completed" || eventType == "response.incomplete":
 		completion, err := contract.ResponsesCompletion(strings.TrimPrefix(eventType, "response."), root.Get("response.incomplete_details.reason").String())
 		if err != nil {
@@ -168,8 +153,6 @@ func (s *responsesToClaudeStreamState) processLine(line string) []string {
 		if s.stopReason != "refusal" {
 			s.stopReason = completion.ClaudeStopReason(len(s.emittedToolCalls) > 0)
 		}
-		// Final usage is usually on response.completed; re-capture then emit message_delta with real tokens.
-		s.captureResponsesUsage(root)
 		out = append(out, s.closeReasoningBlock()...)
 		out = append(out, s.closeTextBlock()...)
 		out = append(out, s.emitMessageDelta()...)
@@ -195,7 +178,7 @@ func (s *responsesToClaudeStreamState) finish() []string {
 			s.stopReason = "end_turn"
 			out = append(out, s.emitMessageDelta()...)
 		}
-		out = append(out, sse.Event{Name: "message_stop", Payload: sse.ClaudeMessageStop{Type: "message_stop"}}.Encode())
+		out = append(out, sse.ClaudeStop())
 	}
 	return out
 }

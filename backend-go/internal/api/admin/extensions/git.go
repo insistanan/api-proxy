@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"insistanan/api-proxy/internal/api/common"
 	"io"
 	"io/fs"
 	"net/http"
@@ -90,346 +91,320 @@ func (api *ExtensionsGitAPI) Status() gin.HandlerFunc {
 	}
 }
 
-// Init 在项目 Skills 目录初始化独立的 Git 仓库，并按需配置 origin 远程地址。
-func (api *ExtensionsGitAPI) Init() gin.HandlerFunc {
-	return func(c *gin.Context) {
-		requestedURL, ok := readGitRepoURL(c)
-		if !ok || !requireGit(c) {
-			return
-		}
+type gitAction string
 
-		var status ExtensionsGitStatus
-		var completed []string
-		err := adminshared.WithSkillsLock(api.skillsAPI, func() error {
-			settings := api.cfgManager.GetSettings().Extensions
-			repoURL := requestedURL
-			if repoURL == "" {
-				repoURL = settings.SkillsRepoURL
-			}
-			if err := config.ValidateGitRepoURL(repoURL); err != nil {
-				return err
-			}
-			skillsDir, err := config.ResolveSkillsDir(settings.SkillsDir)
-			if err != nil {
-				return err
-			}
-			if err := os.MkdirAll(skillsDir, 0700); err != nil {
-				return fmt.Errorf("创建 Skills 目录失败: %w", err)
-			}
-			ctx, cancel := context.WithTimeout(c.Request.Context(), gitCommandTimeout)
-			defer cancel()
+const (
+	gitInit  gitAction = "init"
+	gitClone gitAction = "clone"
+	gitPull  gitAction = "pull"
+	gitPush  gitAction = "push"
+)
 
-			repo, err := isStandaloneGitRepo(ctx, skillsDir)
-			if err != nil {
-				return err
-			}
-			if !repo {
-				if _, err := runGit(ctx, skillsDir, "init"); err != nil {
-					return fmt.Errorf("初始化 Git 仓库失败: %w", err)
-				}
-				completed = append(completed, "repository_created")
-			}
-			if repoURL != "" {
-				if err := ensureOriginRemote(ctx, skillsDir, repoURL); err != nil {
-					return err
-				}
-			}
-			if err := ensureGitignore(skillsDir); err != nil {
-				return err
-			}
-			completed = append(completed, "init")
-			status, err = api.inspectStatusFor(ctx, settings)
-			return err
-		})
-		if err != nil {
-			httpCode := http.StatusInternalServerError
-			if config.IsConfigError(err) {
-				httpCode = http.StatusBadRequest
-			}
-			if errors.Is(err, errOriginRemoteMismatch) {
-				httpCode = http.StatusConflict
-			}
-			writeGitOperationError(c, httpCode, err, completed)
-			return
-		}
-		c.JSON(http.StatusOK, extensionsGitSyncResponse{Status: status, Message: "Git 仓库已就绪"})
-	}
+type gitMutation struct {
+	repoURL, message string
+	httpCode         int
+	completed        []string
 }
 
-// Clone 将远程仓库克隆到空的项目 Skills 目录，并按启用清单分发 Skills。
-func (api *ExtensionsGitAPI) Clone() gin.HandlerFunc {
-	return func(c *gin.Context) {
-		requestedURL, ok := readGitRepoURL(c)
-		if !ok || !requireGit(c) {
-			return
-		}
+type gitChange func(context.Context, string, *gitMutation) error
 
-		httpCode := http.StatusInternalServerError
-		var status ExtensionsGitStatus
-		var completed []string
-		err := adminshared.WithSkillsLock(api.skillsAPI, func() error {
-			settings := api.cfgManager.GetSettings().Extensions
-			repoURL := requestedURL
-			if repoURL == "" {
-				repoURL = settings.SkillsRepoURL
+// mutateRepository keeps each command and its status read under the Skills lock.
+func (api *ExtensionsGitAPI) mutateRepository(c *gin.Context, action gitAction, requestedURL, message string, change gitChange) {
+	if !requireGit(c) {
+		return
+	}
+	op := gitMutation{message: message, httpCode: http.StatusInternalServerError}
+	var status ExtensionsGitStatus
+	err := adminshared.WithSkillsLock(api.skillsAPI, func() error {
+		settings := api.cfgManager.GetSettings().Extensions
+		op.repoURL = settings.SkillsRepoURL
+		if action == gitInit || action == gitClone {
+			if requestedURL != "" {
+				op.repoURL = requestedURL
 			}
-			if repoURL == "" {
-				httpCode = http.StatusBadRequest
+			if action == gitClone && op.repoURL == "" {
+				op.httpCode = http.StatusBadRequest
 				return errors.New("请先配置 Git 仓库地址")
 			}
-			if err := config.ValidateGitRepoURL(repoURL); err != nil {
-				httpCode = http.StatusBadRequest
+			if err := config.ValidateGitRepoURL(op.repoURL); err != nil {
+				if action == gitClone {
+					op.httpCode = http.StatusBadRequest
+				}
 				return err
 			}
-			skillsDir, err := config.ResolveSkillsDir(settings.SkillsDir)
-			if err != nil {
-				httpCode = http.StatusBadRequest
-				return err
-			}
-			if info, statErr := os.Stat(skillsDir); statErr == nil {
-				if !info.IsDir() {
-					httpCode = http.StatusBadRequest
-					return errors.New("当前 Skills 路径不是目录")
-				}
-				entries, readErr := os.ReadDir(skillsDir)
-				if readErr != nil {
-					return fmt.Errorf("检查 Skills 目录失败: %w", readErr)
-				}
-				if len(entries) > 0 {
-					httpCode = http.StatusBadRequest
-					return errors.New("当前 Skills 目录非空，请先切换到一个空目录或清空后再克隆")
-				}
-			} else if !errors.Is(statErr, fs.ErrNotExist) {
-				return fmt.Errorf("检查 Skills 目录失败: %w", statErr)
-			}
-
-			if err := os.MkdirAll(filepath.Dir(skillsDir), 0700); err != nil {
-				return fmt.Errorf("创建父目录失败: %w", err)
-			}
-			ctx, cancel := context.WithTimeout(c.Request.Context(), gitCommandTimeout)
-			defer cancel()
-			// 明确指定目标根目录，等价于在空目录内 clone 到 .，不追加远程仓库名。
-			if _, err := runGit(ctx, filepath.Dir(skillsDir), "clone", "--", repoURL, skillsDir); err != nil {
-				return fmt.Errorf("克隆远程仓库失败: %w", err)
-			}
-			completed = append(completed, "clone")
-			status, err = api.inspectStatusFor(ctx, settings)
-			return err
-		})
-		if err != nil {
-			writeGitOperationError(c, httpCode, err, completed)
-			return
 		}
+		dir, err := config.ResolveSkillsDir(settings.SkillsDir)
+		if err != nil {
+			if action != gitInit {
+				op.httpCode = http.StatusBadRequest
+			}
+			return err
+		}
+		if err := prepareGitDirectory(dir, action, &op); err != nil {
+			return err
+		}
+		ctx, cancel := context.WithTimeout(c.Request.Context(), gitCommandTimeout)
+		defer cancel()
+		if action == gitPull || action == gitPush {
+			if code, err := checkSyncRepository(ctx, dir, op.repoURL); err != nil {
+				op.httpCode = code
+				return err
+			}
+		}
+		if err := change(ctx, dir, &op); err != nil {
+			return err
+		}
+		op.completed = append(op.completed, string(action))
+		status, err = api.inspectStatusFor(ctx, settings)
+		return err
+	})
+	if err != nil {
+		if action == gitInit {
+			if config.IsConfigError(err) {
+				op.httpCode = http.StatusBadRequest
+			}
+			if errors.Is(err, errOriginRemoteMismatch) {
+				op.httpCode = http.StatusConflict
+			}
+		}
+		writeGitOperationError(c, op.httpCode, err, op.completed)
+		return
+	}
+	if action == gitClone || action == gitPull {
+		c.JSON(http.StatusOK, api.syncAgentsAfterUpdate(status, op.message))
+		return
+	}
+	c.JSON(http.StatusOK, extensionsGitSyncResponse{Status: status, Message: op.message})
+}
 
-		c.JSON(http.StatusOK, api.syncAgentsAfterUpdate(status, "克隆完成，Agent 同步结果见详情"))
+func prepareGitDirectory(dir string, action gitAction, op *gitMutation) error {
+	switch action {
+	case gitInit:
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			return fmt.Errorf("创建 Skills 目录失败: %w", err)
+		}
+	case gitClone:
+		if info, err := os.Stat(dir); err == nil {
+			if !info.IsDir() {
+				op.httpCode = http.StatusBadRequest
+				return errors.New("当前 Skills 路径不是目录")
+			}
+			entries, err := os.ReadDir(dir)
+			if err != nil {
+				return fmt.Errorf("检查 Skills 目录失败: %w", err)
+			}
+			if len(entries) > 0 {
+				op.httpCode = http.StatusBadRequest
+				return errors.New("当前 Skills 目录非空，请先切换到一个空目录或清空后再克隆")
+			}
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("检查 Skills 目录失败: %w", err)
+		}
+		if err := os.MkdirAll(filepath.Dir(dir), 0700); err != nil {
+			return fmt.Errorf("创建父目录失败: %w", err)
+		}
+	}
+	return nil
+}
+
+func (api *ExtensionsGitAPI) Init() gin.HandlerFunc {
+	return api.repositoryURLAction(gitInit, "Git 仓库已就绪", initSkillsRepository)
+}
+
+func (api *ExtensionsGitAPI) Clone() gin.HandlerFunc {
+	return api.repositoryURLAction(gitClone, "克隆完成，Agent 同步结果见详情", cloneSkillsRepository)
+}
+
+func (api *ExtensionsGitAPI) repositoryURLAction(action gitAction, message string, change gitChange) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if repoURL, ok := readGitRepoURL(c); ok {
+			api.mutateRepository(c, action, repoURL, message, change)
+		}
 	}
 }
 
-// Pull 从远程仓库快进拉取最新 Skills，并立即同步到各 Agent。
+func initSkillsRepository(ctx context.Context, skillsDir string, op *gitMutation) error {
+	repo, err := isStandaloneGitRepo(ctx, skillsDir)
+	if err != nil {
+		return err
+	}
+	if !repo {
+		if _, err := runGit(ctx, skillsDir, "init"); err != nil {
+			return fmt.Errorf("初始化 Git 仓库失败: %w", err)
+		}
+		op.completed = append(op.completed, "repository_created")
+	}
+	if op.repoURL != "" {
+		if err := ensureOriginRemote(ctx, skillsDir, op.repoURL); err != nil {
+			return err
+		}
+	}
+	if err := ensureGitignore(skillsDir); err != nil {
+		return err
+	}
+	return nil
+}
+
+func cloneSkillsRepository(ctx context.Context, skillsDir string, op *gitMutation) error {
+	// 克隆到选定目录本身，不追加远程仓库名。
+	if _, err := runGit(ctx, filepath.Dir(skillsDir), "clone", "--", op.repoURL, skillsDir); err != nil {
+		return fmt.Errorf("克隆远程仓库失败: %w", err)
+	}
+	return nil
+}
+
 func (api *ExtensionsGitAPI) Pull() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if !requireGit(c) {
-			return
-		}
-		httpCode := http.StatusInternalServerError
-		var status ExtensionsGitStatus
-		var completed []string
-		err := adminshared.WithSkillsLock(api.skillsAPI, func() error {
-			settings := api.cfgManager.GetSettings().Extensions
-			skillsDir, err := config.ResolveSkillsDir(settings.SkillsDir)
-			if err != nil {
-				httpCode = http.StatusBadRequest
-				return err
-			}
-			ctx, cancel := context.WithTimeout(c.Request.Context(), gitCommandTimeout)
-			defer cancel()
-
-			if code, err := checkSyncRepository(ctx, skillsDir, settings.SkillsRepoURL); err != nil {
-				httpCode = code
-				return err
-			}
-			porcelain, err := runGit(ctx, skillsDir, "status", "--porcelain=v1")
-			if err != nil {
-				return fmt.Errorf("检查 Git 状态失败: %w", err)
-			}
-			if strings.TrimSpace(porcelain) != "" {
-				httpCode = http.StatusConflict
-				return errors.New("Skills 目录存在未提交的本地变更，请先在本地提交；若远程也有更新，合并历史后再推送")
-			}
-			ignoredMCP, err := runGit(ctx, skillsDir, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--", repositoryMCPFile)
-			if err != nil {
-				return fmt.Errorf("检查本地 MCP 文件状态失败: %w", err)
-			}
-			if strings.Contains("\x00"+ignoredMCP, "\x00"+repositoryMCPFile+"\x00") {
-				httpCode = http.StatusConflict
-				return errors.New("本地有被旧 Git 忽略规则排除的 mcp.json，请先纳入版本记录，避免拉取覆盖")
-			}
-			if _, err := runGit(ctx, skillsDir, "pull", "--ff-only"); err != nil {
-				return fmt.Errorf("Git 快进拉取失败，请检查上游分支；若历史已分叉，在仓库目录手动合并并解决冲突后再推送: %w", err)
-			}
-			completed = append(completed, "pull")
-			status, err = api.inspectStatusFor(ctx, settings)
-			return err
-		})
-		if err != nil {
-			writeGitOperationError(c, httpCode, err, completed)
-			return
-		}
-
-		c.JSON(http.StatusOK, api.syncAgentsAfterUpdate(status, "已拉取更新，Agent 同步结果见详情"))
+		api.mutateRepository(c, gitPull, "", "已拉取更新，Agent 同步结果见详情", pullSkillsRepository)
 	}
 }
 
-// Push 自动提交项目 Skills 目录的变更并推送到远程仓库。
+func pullSkillsRepository(ctx context.Context, skillsDir string, op *gitMutation) error {
+	porcelain, err := runGit(ctx, skillsDir, "status", "--porcelain=v1")
+	if err != nil {
+		return fmt.Errorf("检查 Git 状态失败: %w", err)
+	}
+	if strings.TrimSpace(porcelain) != "" {
+		op.httpCode = http.StatusConflict
+		return errors.New("Skills 目录存在未提交的本地变更，请先在本地提交；若远程也有更新，合并历史后再推送")
+	}
+	ignoredMCP, err := runGit(ctx, skillsDir, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--", repositoryMCPFile)
+	if err != nil {
+		return fmt.Errorf("检查本地 MCP 文件状态失败: %w", err)
+	}
+	if strings.Contains("\x00"+ignoredMCP, "\x00"+repositoryMCPFile+"\x00") {
+		op.httpCode = http.StatusConflict
+		return errors.New("本地有被旧 Git 忽略规则排除的 mcp.json，请先纳入版本记录，避免拉取覆盖")
+	}
+	if _, err := runGit(ctx, skillsDir, "pull", "--ff-only"); err != nil {
+		return fmt.Errorf("Git 快进拉取失败，请检查上游分支；若历史已分叉，在仓库目录手动合并并解决冲突后再推送: %w", err)
+	}
+	return nil
+}
+
 func (api *ExtensionsGitAPI) Push() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		var req struct {
 			Message        string `json:"message"`
 			ExportRevision string `json:"exportRevision"`
 		}
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "Git 推送请求无效"})
+		if !common.BindJSON(c, &req, "Git 推送请求无效") {
 			return
 		}
 		commitMsg := strings.TrimSpace(req.Message)
 		if commitMsg == "" {
 			commitMsg = "chore: sync shareable skills"
 		}
-		if !requireGit(c) {
-			return
-		}
-
-		httpCode := http.StatusInternalServerError
-		var status ExtensionsGitStatus
-		var completed []string
-		message := "已推送到远程仓库"
-
-		err := adminshared.WithSkillsLock(api.skillsAPI, func() error {
-			settings := api.cfgManager.GetSettings().Extensions
-			skillsDir, err := config.ResolveSkillsDir(settings.SkillsDir)
-			if err != nil {
-				httpCode = http.StatusBadRequest
-				return err
-			}
-			ctx, cancel := context.WithTimeout(c.Request.Context(), gitCommandTimeout)
-			defer cancel()
-
-			if code, err := checkSyncRepository(ctx, skillsDir, settings.SkillsRepoURL); err != nil {
-				httpCode = code
-				return err
-			}
-			if _, err := runGit(ctx, skillsDir, "remote", "get-url", "origin"); err != nil {
-				httpCode = http.StatusBadRequest
-				return errors.New("未配置 Git 远程仓库地址，请先在设置中填写仓库地址")
-			}
-			unmerged, err := runGit(ctx, skillsDir, "diff", "--name-only", "--diff-filter=U")
-			if err != nil {
-				return fmt.Errorf("检查 Git 合并冲突失败: %w", err)
-			}
-			if strings.TrimSpace(unmerged) != "" {
-				httpCode = http.StatusConflict
-				return errors.New("仓库仍有未解决的合并冲突，请编辑冲突文件、移除冲突标记并逐个暂存，完成合并提交后再推送")
-			}
-			// 推送前获取真实远程状态，避免旧引用把远程领先误判为“无需推送”。
-			// 在自动暂存、提交之前拒绝远程领先，保留用户的工作区与提交边界。
-			if _, err := runGit(ctx, skillsDir, "fetch", "origin"); err != nil {
-				return fmt.Errorf("获取远程仓库状态失败: %w", err)
-			}
-			branch, err := currentGitBranch(ctx, skillsDir)
-			if err != nil {
-				return err
-			}
-			remoteRef := "refs/remotes/origin/" + branch
-			remoteBranch, err := runGit(ctx, skillsDir, "for-each-ref", "--format=%(refname)", remoteRef)
-			if err != nil {
-				return fmt.Errorf("检查远程分支失败: %w", err)
-			}
-			if strings.TrimSpace(remoteBranch) == remoteRef {
-				if _, err := runGit(ctx, skillsDir, "rev-parse", "--verify", "HEAD"); err != nil {
-					httpCode = http.StatusConflict
-					return errors.New("远程分支已有提交，本地尚无提交；请从远程克隆到空目录后导入本地 Skills")
-				}
-				behind, err := runGit(ctx, skillsDir, "rev-list", "--count", "HEAD.."+remoteRef)
-				if err != nil {
-					return fmt.Errorf("检查远程领先提交失败: %w", err)
-				}
-				if strings.TrimSpace(behind) != "0" {
-					httpCode = http.StatusConflict
-					return errors.New("远程分支有本地未包含的提交，本次未自动提交或推送。若本地无修改且历史未分叉，请先拉取；否则先本地提交，再手动合并远程分支、解决冲突后推送")
-				}
-			}
-
-			plan, err := prepareExport(ctx, skillsDir)
-			if err != nil {
-				return err
-			}
-			if req.ExportRevision == "" || plan.Revision != req.ExportRevision {
-				httpCode = http.StatusConflict
-				return errors.New("导出文件范围或内容已变化，请刷新预览后推送")
-			}
-			if err := validateExportHistory(ctx, skillsDir); err != nil {
-				return err
-			}
-			if err := stageExport(ctx, skillsDir, plan); err != nil {
-				return err
-			}
-			completed = append(completed, "stage")
-			currentPlan, err := prepareExport(ctx, skillsDir)
-			if err != nil {
-				return err
-			}
-			if currentPlan.Revision != plan.Revision {
-				httpCode = http.StatusConflict
-				return errors.New("暂存期间导出内容发生变化，请刷新预览后推送")
-			}
-			hasStaged, err := hasStagedChanges(ctx, skillsDir)
-			if err != nil {
-				return err
-			}
-			if hasStaged {
-				commitArgs, err := gitCommitArgsWithFallbackAuthor(ctx, skillsDir, commitMsg)
-				if err != nil {
-					return err
-				}
-				if _, err := runGit(ctx, skillsDir, commitArgs...); err != nil {
-					return fmt.Errorf("提交变更失败: %w", err)
-				}
-				completed = append(completed, "commit")
-			}
-			if _, err := runGit(ctx, skillsDir, "rev-parse", "--verify", "HEAD"); err != nil {
-				httpCode = http.StatusBadRequest
-				return errors.New("当前 Skills 目录为空，没有可推送的提交")
-			}
-
-			if err := validateExportHistory(ctx, skillsDir); err != nil {
-				return err
-			}
-			shouldPush := true
-			if strings.TrimSpace(remoteBranch) == remoteRef {
-				ahead, err := runGit(ctx, skillsDir, "rev-list", "--count", remoteRef+"..HEAD")
-				if err != nil {
-					return fmt.Errorf("检查待推送提交失败: %w", err)
-				}
-				shouldPush = strings.TrimSpace(ahead) != "0"
-			}
-			if shouldPush {
-				// 固定推送已检查的当前分支，避免 push.default / followTags 扩大导出范围。
-				if _, err := runGit(ctx, skillsDir, "push", "--no-follow-tags", "-u", "origin", "HEAD:refs/heads/"+branch); err != nil {
-					return fmt.Errorf("推送到远程仓库失败，本地提交已保留；请核对远程状态后重试: %w", err)
-				}
-			} else {
-				message = "已是最新，无需推送"
-			}
-			completed = append(completed, "push")
-			status, err = api.inspectStatusFor(ctx, settings)
-			return err
+		api.mutateRepository(c, gitPush, "", "已推送到远程仓库", func(ctx context.Context, dir string, op *gitMutation) error {
+			return pushSkillsRepository(ctx, dir, op, commitMsg, req.ExportRevision)
 		})
-		if err != nil {
-			writeGitOperationError(c, httpCode, err, completed)
-			return
-		}
-		c.JSON(http.StatusOK, extensionsGitSyncResponse{Status: status, Message: message})
 	}
+}
+
+func pushSkillsRepository(ctx context.Context, skillsDir string, op *gitMutation, commitMsg, exportRevision string) error {
+	if _, err := runGit(ctx, skillsDir, "remote", "get-url", "origin"); err != nil {
+		op.httpCode = http.StatusBadRequest
+		return errors.New("未配置 Git 远程仓库地址，请先在设置中填写仓库地址")
+	}
+	unmerged, err := runGit(ctx, skillsDir, "diff", "--name-only", "--diff-filter=U")
+	if err != nil {
+		return fmt.Errorf("检查 Git 合并冲突失败: %w", err)
+	}
+	if strings.TrimSpace(unmerged) != "" {
+		op.httpCode = http.StatusConflict
+		return errors.New("仓库仍有未解决的合并冲突，请编辑冲突文件、移除冲突标记并逐个暂存，完成合并提交后再推送")
+	}
+	// 推送前获取真实远程状态，避免旧引用把远程领先误判为“无需推送”。
+	// 在自动暂存、提交之前拒绝远程领先，保留用户的工作区与提交边界。
+	if _, err := runGit(ctx, skillsDir, "fetch", "origin"); err != nil {
+		return fmt.Errorf("获取远程仓库状态失败: %w", err)
+	}
+	branch, err := currentGitBranch(ctx, skillsDir)
+	if err != nil {
+		return err
+	}
+	remoteRef := "refs/remotes/origin/" + branch
+	remoteBranch, err := runGit(ctx, skillsDir, "for-each-ref", "--format=%(refname)", remoteRef)
+	if err != nil {
+		return fmt.Errorf("检查远程分支失败: %w", err)
+	}
+	if strings.TrimSpace(remoteBranch) == remoteRef {
+		if _, err := runGit(ctx, skillsDir, "rev-parse", "--verify", "HEAD"); err != nil {
+			op.httpCode = http.StatusConflict
+			return errors.New("远程分支已有提交，本地尚无提交；请从远程克隆到空目录后导入本地 Skills")
+		}
+		behind, err := runGit(ctx, skillsDir, "rev-list", "--count", "HEAD.."+remoteRef)
+		if err != nil {
+			return fmt.Errorf("检查远程领先提交失败: %w", err)
+		}
+		if strings.TrimSpace(behind) != "0" {
+			op.httpCode = http.StatusConflict
+			return errors.New("远程分支有本地未包含的提交，本次未自动提交或推送。若本地无修改且历史未分叉，请先拉取；否则先本地提交，再手动合并远程分支、解决冲突后推送")
+		}
+	}
+
+	plan, err := prepareExport(ctx, skillsDir)
+	if err != nil {
+		return err
+	}
+	if exportRevision == "" || plan.Revision != exportRevision {
+		op.httpCode = http.StatusConflict
+		return errors.New("导出文件范围或内容已变化，请刷新预览后推送")
+	}
+	if err := validateExportHistory(ctx, skillsDir); err != nil {
+		return err
+	}
+	if err := stageExport(ctx, skillsDir, plan); err != nil {
+		return err
+	}
+	op.completed = append(op.completed, "stage")
+	currentPlan, err := prepareExport(ctx, skillsDir)
+	if err != nil {
+		return err
+	}
+	if currentPlan.Revision != plan.Revision {
+		op.httpCode = http.StatusConflict
+		return errors.New("暂存期间导出内容发生变化，请刷新预览后推送")
+	}
+	hasStaged, err := hasStagedChanges(ctx, skillsDir)
+	if err != nil {
+		return err
+	}
+	if hasStaged {
+		commitArgs, err := gitCommitArgsWithFallbackAuthor(ctx, skillsDir, commitMsg)
+		if err != nil {
+			return err
+		}
+		if _, err := runGit(ctx, skillsDir, commitArgs...); err != nil {
+			return fmt.Errorf("提交变更失败: %w", err)
+		}
+		op.completed = append(op.completed, "commit")
+	}
+	if _, err := runGit(ctx, skillsDir, "rev-parse", "--verify", "HEAD"); err != nil {
+		op.httpCode = http.StatusBadRequest
+		return errors.New("当前 Skills 目录为空，没有可推送的提交")
+	}
+
+	if err := validateExportHistory(ctx, skillsDir); err != nil {
+		return err
+	}
+	shouldPush := true
+	if strings.TrimSpace(remoteBranch) == remoteRef {
+		ahead, err := runGit(ctx, skillsDir, "rev-list", "--count", remoteRef+"..HEAD")
+		if err != nil {
+			return fmt.Errorf("检查待推送提交失败: %w", err)
+		}
+		shouldPush = strings.TrimSpace(ahead) != "0"
+	}
+	if shouldPush {
+		// 固定推送已检查的当前分支，避免 push.default / followTags 扩大导出范围。
+		if _, err := runGit(ctx, skillsDir, "push", "--no-follow-tags", "-u", "origin", "HEAD:refs/heads/"+branch); err != nil {
+			return fmt.Errorf("推送到远程仓库失败，本地提交已保留；请核对远程状态后重试: %w", err)
+		}
+	} else {
+		op.message = "已是最新，无需推送"
+	}
+	return nil
 }
 
 func readGitRepoURL(c *gin.Context) (string, bool) {

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"insistanan/api-proxy/internal/storage/sqlitedb"
 	"log"
 
 	"insistanan/api-proxy/internal/protocol/types"
@@ -281,16 +282,8 @@ func detachChildren(ctx context.Context, tx *sql.Tx, parentIDs, exclude []string
 	if err != nil {
 		return nil, err
 	}
-	var children []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		children = append(children, id)
-	}
-	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+	children, err := sqlitedb.CollectColumn(rows, []string(nil))
+	if err != nil {
 		return nil, err
 	}
 	var broken []string

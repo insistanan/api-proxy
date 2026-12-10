@@ -1,6 +1,7 @@
 package sensitive
 
 import (
+	"github.com/stretchr/testify/require"
 	"math/rand"
 	"reflect"
 	"regexp"
@@ -114,8 +115,6 @@ func TestNamedSecretFallsBackToRegexOnCaseFoldSpecials(t *testing.T) {
 	for _, text := range []string{"pa\u017f\u017fword=abcdefgh", "\u212aey=1 token=abcdefgh", "ſecret=abcdefgh"} {
 		got := findNamedSecretCandidates(text)
 		want := namedSecretCandidatesFromIndices(text, namedSecretPattern.FindAllStringSubmatchIndex(text, -1))
-		if !reflect.DeepEqual(got, want) {
-			t.Fatalf("%q: 回退结果 %v 与正则 %v 不一致", text, got, want)
-		}
+		require.False(t, !reflect.DeepEqual(got, want), "%q: 回退结果 %v 与正则 %v 不一致", text, got, want)
 	}
 }

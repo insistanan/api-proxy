@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 )
 
 var gateTokens = []string{
@@ -113,9 +115,7 @@ func forEachRepositoryText(t *testing.T, visit func(text string)) {
 func TestCredentialGatesRejectOrdinaryText(t *testing.T) {
 	prose := "The night is bright and right. Asia is large; the highest peak is in the high north. Key idea: keep it simple."
 	for _, rule := range allCredentialRules() {
-		if rule.gate != nil && rule.gate(prose) {
-			t.Fatalf("规则 %s 的 gate 不应放行普通英文: %q", rule.name, prose)
-		}
+		require.Falsef(t, rule.gate != nil && rule.gate(prose), "规则 %s 的 gate 不应放行普通英文: %q", rule.name, prose)
 	}
 }
 
@@ -133,15 +133,9 @@ func TestCredentialGatesPassRealisticSecrets(t *testing.T) {
 				continue
 			}
 			matched = true
-			if rule.gate != nil && !rule.gate(text) {
-				t.Fatalf("规则 %s 的 gate 不应拦截真实秘密: %q", name, text)
-			}
-			if len(rule.find(text)) == 0 {
-				t.Fatalf("规则 %s 应命中: %q", name, text)
-			}
+			require.False(t, rule.gate != nil && !rule.gate(text), "规则 %s 的 gate 不应拦截真实秘密: %q", name, text)
+			require.False(t, len(rule.find(text)) == 0, "规则 %s 应命中: %q", name, text)
 		}
-		if !matched {
-			t.Fatalf("未找到规则 %s", name)
-		}
+		require.True(t, matched, "未找到规则 %s", name)
 	}
 }

@@ -82,51 +82,27 @@ func (m *safetyDetectionMemo) storeLocked(key [32]byte, stored []sensitive.Redac
 	}
 }
 
-func (s *contentSafetySnapshot) credentialMatches(field, text string) []sensitive.CredentialMatch {
+func (s *contentSafetySnapshot) credentialMatches(field, text string) []sensitive.RedactionMatch {
 	if !s.settings.Credential.Enabled {
 		return nil
 	}
-	matches := s.memo.find('c', field, text, func() []sensitive.RedactionMatch {
-		return credentialRedactionMatches(s.credential.FindField(field, text))
+	return s.memo.find('c', field, text, func() []sensitive.RedactionMatch {
+		return redactionMatches(s.credential.FindField(field, text))
 	})
-	if len(matches) == 0 {
-		return nil
-	}
-	result := make([]sensitive.CredentialMatch, 0, len(matches))
-	for _, m := range matches {
-		result = append(result, sensitive.CredentialMatch{Rule: m.Rule, Original: m.Original, Start: m.Start, End: m.End})
-	}
-	return result
 }
 
-func (s *contentSafetySnapshot) infoMatches(field, text string) []sensitive.InfoMatch {
+func (s *contentSafetySnapshot) infoMatches(field, text string) []sensitive.RedactionMatch {
 	if !s.settings.SensitiveInfo.Enabled {
 		return nil
 	}
 	// 身份证规则拒绝未来出生日期，跨 UTC 日期后必须重新检测。
-	matches := s.memo.findVersion('i', field, text, time.Now().UTC().Unix()/86400, func() []sensitive.RedactionMatch {
-		return infoRedactionMatches(s.info.FindField(field, text))
+	return s.memo.findVersion('i', field, text, time.Now().UTC().Unix()/86400, func() []sensitive.RedactionMatch {
+		return redactionMatches(s.info.FindField(field, text))
 	})
-	if len(matches) == 0 {
-		return nil
-	}
-	result := make([]sensitive.InfoMatch, 0, len(matches))
-	for _, m := range matches {
-		result = append(result, sensitive.InfoMatch{Rule: m.Rule, Original: m.Original, Start: m.Start, End: m.End})
-	}
-	return result
 }
 
-func (s *contentSafetySnapshot) customMatches(text string) []sensitive.CustomMatch {
-	matches := s.memo.find('r', "", text, func() []sensitive.RedactionMatch {
-		return customRedactionMatches(s.custom.FindAll(text))
+func (s *contentSafetySnapshot) customMatches(text string) []sensitive.RedactionMatch {
+	return s.memo.find('r', "", text, func() []sensitive.RedactionMatch {
+		return redactionMatches(s.custom.FindAll(text))
 	})
-	if len(matches) == 0 {
-		return nil
-	}
-	result := make([]sensitive.CustomMatch, 0, len(matches))
-	for _, m := range matches {
-		result = append(result, sensitive.CustomMatch{Rule: m.Rule, Type: m.Type, Original: m.Original, Start: m.Start, End: m.End})
-	}
-	return result
 }

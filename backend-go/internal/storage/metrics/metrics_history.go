@@ -21,16 +21,12 @@ type HistoryDataPoint struct {
 
 // KeyHistoryDataPoint Key 级别历史数据点（包含 Token 和 Cache 数据）
 type KeyHistoryDataPoint struct {
-	Timestamp                time.Time `json:"timestamp"`
-	RequestCount             int64     `json:"requestCount"`
-	SuccessCount             int64     `json:"successCount"`
-	FailureCount             int64     `json:"failureCount"`
-	SuccessRate              float64   `json:"successRate"`
-	InputTokens              int64     `json:"inputTokens"`
-	OutputTokens             int64     `json:"outputTokens"`
-	CacheCreationInputTokens int64     `json:"cacheCreationTokens"`
-	CacheReadInputTokens     int64     `json:"cacheReadTokens"`
-	Model                    string    `json:"model"`
+	HistoryDataPoint
+	InputTokens              int64  `json:"inputTokens"`
+	OutputTokens             int64  `json:"outputTokens"`
+	CacheCreationInputTokens int64  `json:"cacheCreationTokens"`
+	CacheReadInputTokens     int64  `json:"cacheReadTokens"`
+	Model                    string `json:"model"`
 	// TotalInputTokens 是桶内逐条归一后的输入总量，供 CacheHitRate 与前端跨桶加权使用；
 	// InputTokens 仍是上游原值，两种上游混在一个桶里时不能再拿它当分母。
 	TotalInputTokens int64   `json:"totalInputTokens"`
@@ -65,6 +61,20 @@ func (w historyWindow) index(stamp time.Time, includeStart bool) int {
 	return int(offset)
 }
 
+func (p *HistoryDataPoint) record(success bool) {
+	p.RequestCount++
+	if success {
+		p.SuccessCount++
+	} else {
+		p.FailureCount++
+	}
+}
+
+func (p *HistoryDataPoint) finish(stamp time.Time) {
+	p.Timestamp = stamp
+	p.SuccessRate = historyPercent(p.SuccessCount, p.RequestCount)
+}
+
 func historyPercent(part, total int64) float64 {
 	if total <= 0 {
 		return 0
@@ -82,31 +92,15 @@ func (m *MetricsManager) GetHistoricalStatsMultiURL(baseURLs []string, activeKey
 
 	window := newHistoryWindow(duration, interval)
 	points := make([]HistoryDataPoint, window.count)
-	for _, baseURL := range baseURLs {
-		for _, apiKey := range activeKeys {
-			key, ok := m.keyMetrics[generateMetricsKey(baseURL, apiKey, channelIndex)]
-			if !ok {
-				continue
-			}
-			for _, record := range key.requestHistory {
-				index := window.index(record.Timestamp, true)
-				if index < 0 {
-					continue
-				}
-				point := &points[index]
-				point.RequestCount++
-				if record.Success {
-					point.SuccessCount++
-				} else {
-					point.FailureCount++
-				}
+	for _, key := range m.existingKeyMetrics(baseURLs, activeKeys, channelIndex) {
+		for _, record := range key.requestHistory {
+			if index := window.index(record.Timestamp, true); index >= 0 {
+				points[index].record(record.Success)
 			}
 		}
 	}
 	for i := range points {
-		point := &points[i]
-		point.Timestamp = window.start.Add(time.Duration(i) * interval)
-		point.SuccessRate = historyPercent(point.SuccessCount, point.RequestCount)
+		points[i].finish(window.start.Add(time.Duration(i) * interval))
 	}
 	return points
 }
@@ -125,11 +119,7 @@ func (m *MetricsManager) GetKeyHistoricalStatsMultiURL(baseURLs []string, apiKey
 		models     []string
 		cacheInput int64
 	}, window.count)
-	for _, baseURL := range baseURLs {
-		key, ok := m.keyMetrics[generateMetricsKey(baseURL, apiKey, channelIndex)]
-		if !ok {
-			continue
-		}
+	for _, key := range m.existingKeyMetrics(baseURLs, []string{apiKey}, channelIndex) {
 		for _, record := range key.requestHistory {
 			index := window.index(record.Timestamp, false)
 			if index < 0 {
@@ -137,8 +127,7 @@ func (m *MetricsManager) GetKeyHistoricalStatsMultiURL(baseURLs []string, apiKey
 			}
 			bucket := &buckets[index]
 			bucket.usage.addRecord(record)
-			bucket.cacheInput += tokenusage.ObservedInputTokens(
-				record.InputTotalTokens, record.InputTokens, record.CacheReadInputTokens, record.CacheCreationInputTokens)
+			bucket.cacheInput += observedCacheInput(record)
 			if record.Model != "" {
 				bucket.models = append(bucket.models, record.Model)
 			}
@@ -147,23 +136,16 @@ func (m *MetricsManager) GetKeyHistoricalStatsMultiURL(baseURLs []string, apiKey
 	points := make([]KeyHistoryDataPoint, window.count)
 	for i, bucket := range buckets {
 		b := bucket.usage
-		cacheHitRate := float64(0)
-		if bucket.cacheInput > 0 {
-			cacheHitRate = float64(b.CacheReadTokens) / float64(bucket.cacheInput) * 100
-		}
+		b.finish(window.start.Add(time.Duration(i+1) * interval))
 		points[i] = KeyHistoryDataPoint{
-			Timestamp:                window.start.Add(time.Duration(i+1) * interval),
-			RequestCount:             b.RequestCount,
-			SuccessCount:             b.SuccessCount,
-			FailureCount:             b.FailureCount,
-			SuccessRate:              historyPercent(b.SuccessCount, b.RequestCount),
+			HistoryDataPoint:         b.HistoryDataPoint,
 			InputTokens:              b.InputTokens,
 			OutputTokens:             b.OutputTokens,
 			CacheCreationInputTokens: b.CacheCreationTokens,
 			CacheReadInputTokens:     b.CacheReadTokens,
 			Model:                    strings.Join(utils.DedupeStrings(bucket.models), ", "),
 			TotalInputTokens:         bucket.cacheInput,
-			CacheHitRate:             cacheHitRate,
+			CacheHitRate:             historyPercent(b.CacheReadTokens, bucket.cacheInput),
 		}
 	}
 	return points
@@ -173,15 +155,11 @@ func (m *MetricsManager) GetKeyHistoricalStatsMultiURL(baseURLs []string, apiKey
 
 // GlobalHistoryDataPoint 全局历史数据点（含 Token 数据）。
 type GlobalHistoryDataPoint struct {
-	Timestamp           time.Time `json:"timestamp"`
-	RequestCount        int64     `json:"requestCount"`
-	SuccessCount        int64     `json:"successCount"`
-	FailureCount        int64     `json:"failureCount"`
-	SuccessRate         float64   `json:"successRate"`
-	InputTokens         int64     `json:"inputTokens"`
-	OutputTokens        int64     `json:"outputTokens"`
-	CacheCreationTokens int64     `json:"cacheCreationTokens"`
-	CacheReadTokens     int64     `json:"cacheReadTokens"`
+	HistoryDataPoint
+	InputTokens         int64 `json:"inputTokens"`
+	OutputTokens        int64 `json:"outputTokens"`
+	CacheCreationTokens int64 `json:"cacheCreationTokens"`
+	CacheReadTokens     int64 `json:"cacheReadTokens"`
 }
 
 // GlobalStatsSummary 全局统计汇总。
@@ -203,13 +181,13 @@ type GlobalStatsHistoryResponse struct {
 	Summary    GlobalStatsSummary       `json:"summary"`
 }
 
+func observedCacheInput(record RequestRecord) int64 {
+	return tokenusage.ObservedInputTokens(
+		record.InputTotalTokens, record.InputTokens, record.CacheReadInputTokens, record.CacheCreationInputTokens)
+}
+
 func (p *GlobalHistoryDataPoint) addRecord(record RequestRecord) {
-	p.RequestCount++
-	if record.Success {
-		p.SuccessCount++
-	} else {
-		p.FailureCount++
-	}
+	p.record(record.Success)
 	p.InputTokens += record.InputTokens
 	p.OutputTokens += record.OutputTokens
 	p.CacheCreationTokens += record.CacheCreationInputTokens
@@ -236,8 +214,7 @@ func (m *MetricsManager) GetGlobalHistoricalStatsWithTokens(duration, interval t
 	}
 	for i := range points {
 		point := &points[i]
-		point.Timestamp = window.start.Add(time.Duration(i+1) * interval)
-		point.SuccessRate = historyPercent(point.SuccessCount, point.RequestCount)
+		point.finish(window.start.Add(time.Duration(i+1) * interval))
 		summary.TotalRequests += point.RequestCount
 		summary.TotalSuccess += point.SuccessCount
 		summary.TotalFailure += point.FailureCount
@@ -305,38 +282,32 @@ func (m *MetricsManager) recentActivity(channelIndex int, baseURLs []string, act
 	end := time.Unix((time.Now().Unix()/segmentSeconds+1)*segmentSeconds, 0)
 	window := historyWindow{start: end.Add(-duration), end: end, interval: segmentDuration, count: numSegments}
 	var totalRequests, totalOutputTokens int64
-	for _, baseURL := range baseURLs {
-		for _, apiKey := range activeKeys {
-			key, ok := m.keyMetrics[generateMetricsKey(baseURL, apiKey, channelIndex)]
-			if !ok {
+	for _, key := range m.existingKeyMetrics(baseURLs, activeKeys, channelIndex) {
+		// 记录按时间升序存储；倒序扫描到窗口起点即可提前结束，
+		// 避免 24h 历史在每次活跃度轮询中被完整遍历。
+		for i := len(key.requestHistory) - 1; i >= 0; i-- {
+			record := key.requestHistory[i]
+			if record.Timestamp.Before(window.start) {
+				break
+			}
+			index := window.index(record.Timestamp, true)
+			if index < 0 {
 				continue
 			}
-			// 记录按时间升序存储；倒序扫描到窗口起点即可提前结束，
-			// 避免 24h 历史在每次活跃度轮询中被完整遍历。
-			for i := len(key.requestHistory) - 1; i >= 0; i-- {
-				record := key.requestHistory[i]
-				if record.Timestamp.Before(window.start) {
-					break
-				}
-				index := window.index(record.Timestamp, true)
-				if index < 0 {
-					continue
-				}
-				if activity == nil {
-					activity = &ChannelRecentActivity{ChannelIndex: channelIndex, Segments: make([]ActivitySegment, numSegments)}
-				}
-				segment := &activity.Segments[index]
-				segment.RequestCount++
-				if record.Success {
-					segment.SuccessCount++
-				} else {
-					segment.FailureCount++
-				}
-				segment.InputTokens += record.InputTokens
-				segment.OutputTokens += record.OutputTokens
-				totalRequests++
-				totalOutputTokens += record.OutputTokens
+			if activity == nil {
+				activity = &ChannelRecentActivity{ChannelIndex: channelIndex, Segments: make([]ActivitySegment, numSegments)}
 			}
+			segment := &activity.Segments[index]
+			segment.RequestCount++
+			if record.Success {
+				segment.SuccessCount++
+			} else {
+				segment.FailureCount++
+			}
+			segment.InputTokens += record.InputTokens
+			segment.OutputTokens += record.OutputTokens
+			totalRequests++
+			totalOutputTokens += record.OutputTokens
 		}
 	}
 	if activity == nil {

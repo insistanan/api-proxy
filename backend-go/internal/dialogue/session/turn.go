@@ -3,7 +3,6 @@ package session
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"sync"
 
@@ -125,15 +124,7 @@ func (sm *SessionManager) deleteWith(ctx context.Context, id string, db *sql.DB,
 		if err != nil {
 			return err
 		}
-		for rows.Next() {
-			var sessionID string
-			if err = rows.Scan(&sessionID); err != nil {
-				rows.Close()
-				return err
-			}
-			ids = append(ids, sessionID)
-		}
-		if err = errors.Join(rows.Err(), rows.Close()); err != nil {
+		if ids, err = sqlitedb.CollectColumn(rows, ids); err != nil {
 			return err
 		}
 		if ids, err = deleteSessionIDs(ctx, tx, ids); err != nil {

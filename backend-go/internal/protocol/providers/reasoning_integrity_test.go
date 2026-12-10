@@ -11,6 +11,8 @@ import (
 
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/protocol/types"
+
+	"github.com/stretchr/testify/require"
 )
 
 var reasoningTestScope = ReasoningCacheScope("reasoning-test", &config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{BaseURL: "https://api.example.com", ServiceType: "openai"}}, "reasoning-model")
@@ -23,10 +25,6 @@ func newReasoningContext(method, url string, body []byte, ctx context.Context) R
 	return RequestInput{Ctx: req.Context(), Method: req.Method, Path: req.URL.Path, Header: req.Header, Body: body, ConversationID: "reasoning-test"}
 }
 
-func newReasoningTestProvider() *OpenAIProvider {
-	return &OpenAIProvider{hideReasoning: true, reasoningScope: reasoningTestScope}
-}
-
 func TestOpenAIReasoning_PreservesIndependentContent(t *testing.T) {
 	for _, content := range []string{"你好", "你好，我需要分析", "你好，我需要分析\n答案", "<think>这是代码示例</think>"} {
 		t.Run(content, func(t *testing.T) {
@@ -36,19 +34,11 @@ func TestOpenAIReasoning_PreservesIndependentContent(t *testing.T) {
 					"finish_reason": "stop",
 				}},
 			})
-			if err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, err)
 			response, err := (&OpenAIProvider{}).ConvertToClaudeResponse(&types.ProviderResponse{Body: body})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if len(response.Content) != 2 || response.Content[0].Thinking != "你好，我需要分析" || response.Content[1].Text != content {
-				t.Fatalf("思考与正文应独立保留：%+v", response.Content)
-			}
-			if response.Content[0].Signature != "" {
-				t.Fatal("不能伪造 Claude 签名")
-			}
+			require.NoError(t, err)
+			require.Falsef(t, len(response.Content) != 2 || response.Content[0].Thinking != "你好，我需要分析" || response.Content[1].Text != content, "思考与正文应独立保留：%+v", response.Content)
+			require.False(t, response.Content[0].Signature != "", "不能伪造 Claude 签名")
 		})
 	}
 }
@@ -60,9 +50,7 @@ func TestEmbeddedReasoning_EveryChunkBoundary(t *testing.T) {
 			parser := embeddedReasoningParser{}
 			parts := append(parser.feed(text[:split]), parser.feed(text[split:])...)
 			tail, err := parser.finish()
-			if err != nil {
-				t.Fatalf("tag=%s split=%d: %v", tag, split, err)
-			}
+			require.NoError(t, err, "tag=%s split=%d: %v", tag, split, err)
 			var visible, reasoning strings.Builder
 			for _, part := range append(parts, tail...) {
 				if part.thinking {
@@ -92,9 +80,7 @@ func TestOpenAIReasoning_StreamModesAndSplitTags(t *testing.T) {
 				body, err := json.Marshal(map[string]interface{}{
 					"model": "reasoning-model", "choices": []interface{}{map[string]interface{}{"delta": map[string]string{"content": content}}},
 				})
-				if err != nil {
-					t.Fatal(err)
-				}
+				require.NoError(t, err)
 				for _, event := range state.ProcessLine("data: " + string(body)) {
 					events.WriteString(event)
 				}
@@ -106,15 +92,9 @@ func TestOpenAIReasoning_StreamModesAndSplitTags(t *testing.T) {
 				events.WriteString(event)
 			}
 			got := events.String()
-			if state.Failed() || !strings.Contains(got, `"text":"答案"`) || strings.Count(got, "event: message_stop") != 1 {
-				t.Fatalf("流式收尾或正文错误：%v\n%s", state.streamError, got)
-			}
-			if strings.Contains(got, `"type":"thinking_delta"`) == mode.hide || strings.Contains(got, "<thi") {
-				t.Fatalf("思考输出模式错误：%s", got)
-			}
-			if !mode.hide && !strings.Contains(got, `"thinking":"思考"`) {
-				t.Fatalf("思考原文丢失：%s", got)
-			}
+			require.Falsef(t, state.Failed() || !strings.Contains(got, `"text":"答案"`) || strings.Count(got, "event: message_stop") != 1, "流式收尾或正文错误：%v\n%s", state.streamError, got)
+			require.False(t, strings.Contains(got, `"type":"thinking_delta"`) == mode.hide || strings.Contains(got, "<thi"), "思考输出模式错误：%s", got)
+			require.False(t, !mode.hide && !strings.Contains(got, `"thinking":"思考"`), "思考原文丢失：%s", got)
 		})
 	}
 }
@@ -127,28 +107,20 @@ func TestEmbeddedReasoning_UnclosedIsExplicitError(t *testing.T) {
 	state.parseEmbeddedReasoning = true
 	state.ProcessLine(`data: {"model":"test","choices":[{"delta":{"content":"<think>未闭合"}}]}`)
 	state.ProcessLine("data: [DONE]")
-	if !state.Failed() || state.messageStopEmitted {
-		t.Fatal("流式未闭合标签不能伪造成功收尾")
-	}
+	require.False(t, !state.Failed() || state.messageStopEmitted, "流式未闭合标签不能伪造成功收尾")
 }
 
 func TestOpenAIReasoning_DedicatedFieldTakesPrecedence(t *testing.T) {
 	response, err := (&OpenAIProvider{parseEmbeddedReasoning: true}).ConvertToClaudeResponse(&types.ProviderResponse{Body: []byte(`{
 		"choices":[{"message":{"role":"assistant","reasoning_content":"原始思考","content":"<think>重复思考</think>答案"},"finish_reason":"stop"}]
 	}`)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(response.Content) != 2 || response.Content[0].Thinking != "原始思考" || response.Content[1].Text != "答案" {
-		t.Fatalf("独立推理字段不能与嵌入副本拼接：%+v", response.Content)
-	}
+	require.NoError(t, err)
+	require.Falsef(t, len(response.Content) != 2 || response.Content[0].Thinking != "原始思考" || response.Content[1].Text != "答案", "独立推理字段不能与嵌入副本拼接：%+v", response.Content)
 	state := newChatToClaudeStreamState()
 	state.parseEmbeddedReasoning = true
 	state.ProcessLine(`data: {"model":"test","choices":[{"delta":{"reasoning_content":"原始思考"}}]}`)
 	state.ProcessLine(`data: {"model":"test","choices":[{"delta":{"content":"<think>重复思考</think>答案"}}]}`)
-	if state.hasEmbeddedReasoning || !state.hasDedicatedReasoning || state.Failed() {
-		t.Fatal("流式不能把独立推理与嵌入副本混为一份原文")
-	}
+	require.False(t, state.hasEmbeddedReasoning || !state.hasDedicatedReasoning || state.Failed(), "流式不能把独立推理与嵌入副本混为一份原文")
 }
 
 func TestEmbeddedReasoning_TailPrecedesToolCall(t *testing.T) {
@@ -171,9 +143,7 @@ func TestEmbeddedReasoning_TailPrecedesToolCall(t *testing.T) {
 				Type string `json:"type"`
 			} `json:"content_block"`
 		}
-		if err := json.Unmarshal([]byte(strings.TrimPrefix(line, "data: ")), &event); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, json.Unmarshal([]byte(strings.TrimPrefix(line, "data: ")), &event))
 		if event.Delta.Type == "text_delta" && strings.HasSuffix(event.Delta.Text, "<thi") {
 			textIndex = index
 		}
@@ -181,9 +151,7 @@ func TestEmbeddedReasoning_TailPrecedesToolCall(t *testing.T) {
 			toolIndex = index
 		}
 	}
-	if state.Failed() || textIndex < 0 || toolIndex < 0 || textIndex > toolIndex {
-		t.Fatalf("正文尾部必须在工具调用前下发：%v\n%s", state.streamError, joined)
-	}
+	require.Falsef(t, state.Failed() || textIndex < 0 || toolIndex < 0 || textIndex > toolIndex, "正文尾部必须在工具调用前下发：%v\n%s", state.streamError, joined)
 }
 
 func TestReasoningCache_IsolatesConversationAndSource(t *testing.T) {
@@ -218,14 +186,10 @@ func TestOpenAIReasoning_ConfigurationAndExplicitRoundTrip(t *testing.T) {
 	up := &config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{BaseURL: "https://api.example.com", ServiceType: "openai"}, UpstreamReasoning: config.UpstreamReasoning{ReasoningOutputMode: "hide", ParseEmbeddedReasoning: true}}
 	provider := &OpenAIProvider{}
 	c := newReasoningContext(http.MethodPost, "/v1/messages", []byte(`{"model":"reasoning-model","messages":[]}`), nil)
-	req, _, err := buildReasoningTestRequest(provider, c, up)
-	if err != nil {
-		t.Fatal(err)
-	}
+	req, err := buildReasoningTestRequest(provider, c, up)
+	require.NoError(t, err)
 	defer req.Body.Close()
-	if !provider.hideReasoning || !provider.parseEmbeddedReasoning || provider.reasoningScope == "" {
-		t.Fatal("请求构造必须保存输出选项和会话来源")
-	}
+	require.False(t, !provider.hideReasoning || !provider.parseEmbeddedReasoning || provider.reasoningScope == "", "请求构造必须保存输出选项和会话来源")
 	up.ReasoningOutputMode = "unknown"
 	if _, err := provider.BuildRequest(RequestInput{Ctx: context.Background(), Body: []byte(`{}`)}, up, "fixture"); err == nil {
 		t.Fatal("未知模式必须报错")
@@ -237,18 +201,12 @@ func TestOpenAIReasoning_ConfigurationAndExplicitRoundTrip(t *testing.T) {
 			{"type":"thinking","thinking":"  完整原文\n"},{"type":"text","text":"答案"}
 		]}]
 	}`), nil)
-	req, _, err = buildReasoningTestRequest(provider, c, up)
-	if err != nil {
-		t.Fatal(err)
-	}
+	req, err = buildReasoningTestRequest(provider, c, up)
+	require.NoError(t, err)
 	defer req.Body.Close()
 	var payload types.OpenAIRequest
-	if err := json.NewDecoder(req.Body).Decode(&payload); err != nil {
-		t.Fatal(err)
-	}
-	if payload.Messages[0].ReasoningContent != "  完整原文\n" {
-		t.Fatalf("不能修剪原始推理：%q", payload.Messages[0].ReasoningContent)
-	}
+	require.NoError(t, json.NewDecoder(req.Body).Decode(&payload))
+	require.False(t, payload.Messages[0].ReasoningContent != "  完整原文\n", "不能修剪原始推理：%q", payload.Messages[0].ReasoningContent)
 }
 
 func TestReasoningCache_AmbiguousToolIDCannotUseAnotherID(t *testing.T) {
@@ -279,10 +237,10 @@ func TestReasoningCache_OversizedConflictInvalidatesOldValue(t *testing.T) {
 	}
 }
 
-func buildReasoningTestRequest(provider Provider, input RequestInput, up *config.UpstreamConfig) (*http.Request, []byte, error) {
+func buildReasoningTestRequest(provider Provider, input RequestInput, up *config.UpstreamConfig) (*http.Request, error) {
 	outcome, err := provider.BuildRequest(input, up, "fixture")
 	if err != nil {
-		return nil, input.Body, err
+		return nil, err
 	}
-	return outcome.Request, outcome.OriginalBody, nil
+	return outcome.Request, nil
 }

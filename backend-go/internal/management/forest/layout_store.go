@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"insistanan/api-proxy/internal/storage/sqlitedb"
 )
 
 type positionedTree struct {
@@ -14,7 +15,7 @@ type positionedTree struct {
 }
 
 func layoutTrees(ctx context.Context, tx *sql.Tx) ([]positionedTree, error) {
-	return queryList(ctx, tx, func(row scanner, t *positionedTree) error {
+	return sqlitedb.QueryList(ctx, tx, func(row scanner, t *positionedTree) error {
 		return row.Scan(&t.ID, &t.Kind, &t.X, &t.Y, &t.Manual)
 	}, `SELECT id,kind,x,y,EXISTS(SELECT 1 FROM tree_positions WHERE tree_id=trees.id) FROM trees ORDER BY id`)
 }

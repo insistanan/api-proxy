@@ -1,4 +1,4 @@
-import { apiRequest } from '@/shared/services/http'
+import { apiRequest, apiJSON } from '@/shared/services/http'
 
 export const FREE_POOL_ID = 'builtin-free'
 
@@ -13,11 +13,7 @@ export interface FreeChannelsConfig {
 
 export const freeChannelsApi = {
   get: () => apiRequest<FreeChannelsConfig>('/free-channels'),
-  setBranchConcurrency: (maxBranchConcurrency: number) => apiRequest<FreeChannelsConfig>('/free-channels/kilo', {
-    method: 'PUT', body: JSON.stringify({ maxBranchConcurrency })
-  }),
-  setEnabled: (enabled: boolean) => apiRequest<FreeChannelsConfig>('/free-channels/kilo', {
-    method: 'PUT', body: JSON.stringify({ enabled })
-  }),
+  setBranchConcurrency: (maxBranchConcurrency: number) => apiJSON<FreeChannelsConfig>('/free-channels/kilo', 'PUT', { maxBranchConcurrency }),
+  setEnabled: (enabled: boolean) => apiJSON<FreeChannelsConfig>('/free-channels/kilo', 'PUT', { enabled }),
   syncModels: () => apiRequest<FreeChannelsConfig>('/free-channels/kilo/models/sync', { method: 'POST' })
 }

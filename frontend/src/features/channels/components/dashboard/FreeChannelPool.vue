@@ -23,7 +23,6 @@
           <UiButton size="small" :variant="showGuide ? 'flat' : 'outlined'" color="primary" prepend-icon="mdi-refresh" :disabled="loading || !free.config" :loading="free.busy" @click="syncModels">刷新模型列表</UiButton>
           <UiSwitch
             :model-value="free.config?.kilo.enabled ?? false" label="启用"
-            color="primary" hide-details density="compact" inset
             :disabled="!free.config || free.busy || loading" :loading="free.busy || loading"
             @update:model-value="setEnabled"
           />
@@ -41,7 +40,7 @@
         <UiButton class="mt-3" size="small" variant="outlined" @click="dismissGuide">知道了</UiButton>
       </section>
       <div v-if="!collapsed" class="free-pool-body">
-        <UiAlert v-if="error" type="error" variant="tonal" density="compact" class="mt-3" role="alert">
+        <UiAlert v-if="error" type="error" class="mt-3" role="alert">
           {{ error }}
           <template #append><UiButton size="small" variant="outlined" :loading="loading" :disabled="free.busy" @click="load">刷新配置</UiButton></template>
         </UiAlert>

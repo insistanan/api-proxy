@@ -1,32 +1,23 @@
 <template>
   <div class="mcp-page">
     <DraftGuard :dirty="dirty || (dialogOpen && formDirty)" :busy="saving || loading" guard-updates />
-    <div v-if="!embedded" class="mcp-header-sticky">
-      <PageHeader title="MCP" description="集中管理工具服务器，按客户端启用与分发。开关自动保存，内容编辑后需点击保存。">
+    <div :class="!embedded && 'mcp-header-sticky'">
+      <PageHeader :compact="embedded" title="MCP" description="集中管理工具服务器，按客户端启用与分发。开关自动保存，内容编辑后需点击保存。">
           <UiBadge v-if="dirty" color="warning" size="small" label>有未保存的修改</UiBadge>
           <UiButton variant="outlined" size="small" prepend-icon="mdi-refresh" :loading="loading" :disabled="saving" @click="reloadList">刷新</UiButton>
           <UiButton variant="tonal" size="small" prepend-icon="mdi-plus" :disabled="!editable" @click="openCreate">新增 MCP</UiButton>
           <UiButton color="primary" size="small" prepend-icon="mdi-content-save" :disabled="!editable || (!dirty && !needsSync)" :loading="saving" @click="saveList">{{ dirty ? '保存' : needsSync ? '重新分发' : '保存' }}</UiButton>
       </PageHeader>
     </div>
-    <div v-else class="mb-3 flex flex-wrap items-center justify-between gap-2">
-      <p class="m-0 text-xs text-muted-foreground">集中管理工具服务器，按客户端启用与分发。开关自动保存，内容编辑后需点击保存。</p>
-      <div class="flex flex-wrap items-center gap-2">
-        <UiBadge v-if="dirty" color="warning" size="small" label>有未保存的修改</UiBadge>
-        <UiButton variant="outlined" size="small" prepend-icon="mdi-refresh" :loading="loading" :disabled="saving" @click="reloadList">刷新</UiButton>
-        <UiButton variant="tonal" size="small" prepend-icon="mdi-plus" :disabled="!editable" @click="openCreate">新增 MCP</UiButton>
-        <UiButton color="primary" size="small" prepend-icon="mdi-content-save" :disabled="!editable || (!dirty && !needsSync)" :loading="saving" @click="saveList">{{ dirty ? '保存' : needsSync ? '重新分发' : '保存' }}</UiButton>
-      </div>
-    </div>
 
-    <UiAlert v-if="loadError" type="error" variant="tonal" class="mb-5" closable @click:close="loadError = ''">{{ loadError }}</UiAlert>
-    <UiAlert v-if="saveError" type="error" variant="tonal" class="mb-5" closable @click:close="saveError = ''">{{ saveError }}</UiAlert>
-    <UiAlert v-if="toggleNotice" type="success" variant="tonal" density="compact" class="mb-5" closable @click:close="toggleNotice = ''">{{ toggleNotice }}</UiAlert>
-    <UiAlert v-if="saveResults" :type="saveResultsAllOk ? 'success' : 'warning'" variant="tonal" class="mb-5" closable @click:close="saveResults = null">
+    <UiAlert v-if="loadError" type="error" class="mb-5" closable @click:close="loadError = ''">{{ loadError }}</UiAlert>
+    <UiAlert v-if="saveError" type="error" class="mb-5" closable @click:close="saveError = ''">{{ saveError }}</UiAlert>
+    <UiAlert v-if="toggleNotice" type="success" class="mb-5" closable @click:close="toggleNotice = ''">{{ toggleNotice }}</UiAlert>
+    <UiAlert v-if="saveResults" :type="saveResultsAllOk ? 'success' : 'warning'" class="mb-5" closable @click:close="saveResults = null">
       <div class="font-medium mb-1">{{ saveResultsAllOk ? '列表已保存，各智能体配置已更新' : '列表已保存，但以下智能体配置文件未更新' }}</div>
       <div v-for="result in saveResults" :key="result.key" class="flex flex-wrap items-center gap-1 text-sm">
         {{ result.name }}：{{ result.ok ? '已写入' : `${result.committed ? '已写入但收尾失败' : '未更新'}（${result.error || '后端未返回错误原因'}）` }}
-        <UiTooltip v-if="result.path" :text="`复制 ${result.name} 配置路径`" location="top" theme="dark"><template #activator="{ props }"><UiButton v-bind="props" icon="mdi-folder-marker-outline" variant="text" size="x-small" :aria-label="`复制 ${result.name} 配置路径`" @click="copyText(result.path, '配置路径已复制')" /></template></UiTooltip>
+        <TooltipButton v-if="result.path" :text="`复制 ${result.name} 配置路径`" icon="mdi-folder-marker-outline" size="x-small" :aria-label="`复制 ${result.name} 配置路径`" @click="copyText(result.path, '配置路径已复制')" />
       </div>
     </UiAlert>
 
@@ -36,7 +27,7 @@
           <div class="flex items-center flex-wrap gap-2">
             <span class="font-medium">{{ status.name }}</span>
             <UiBadge size="x-small" label :color="status.error ? 'error' : status.exists ? 'success' : undefined">{{ agentStatusLabel(status) }}</UiBadge>
-            <UiTooltip :text="status.path ? `复制 ${status.name} 配置路径` : '未解析到配置路径'" location="top" theme="dark"><template #activator="{ props }"><UiButton v-bind="props" icon="mdi-folder-marker-outline" variant="text" size="x-small" :disabled="!status.path" :aria-label="`复制 ${status.name} 配置路径`" @click="copyText(status.path, '配置路径已复制')" /></template></UiTooltip>
+            <TooltipButton :text="status.path ? `复制 ${status.name} 配置路径` : '未解析到配置路径'" icon="mdi-folder-marker-outline" size="x-small" :disabled="!status.path" :aria-label="`复制 ${status.name} 配置路径`" @click="copyText(status.path, '配置路径已复制')" />
           </div>
           <div v-if="status.error" class="text-xs text-destructive mt-1">{{ status.error }}</div>
         </div>
@@ -52,8 +43,8 @@
 
     <UiProgress v-if="loading" indeterminate color="primary" class="mb-4" />
 
-    <UiCard elevation="0" class="mcp-list-card">
-      <UiTable density="comfortable">
+    <UiCard class="mcp-list-card">
+      <UiTable>
         <thead>
           <tr>
             <th class="server-column">名称 / 命令或地址</th>
@@ -66,45 +57,28 @@
           </tr>
         </thead>
         <tbody>
-          <tr v-if="!loading && filteredManaged.length === 0 && filteredDiscovered.length === 0">
+          <tr v-if="!loading && !tableRows.length">
             <td :colspan="AGENT_OPTIONS.length + 2" class="text-center text-muted-foreground py-10">{{ !loaded ? '列表未加载，请刷新重试' : search ? '没有匹配的 MCP' : '未发现 MCP，可点击“新增 MCP”添加' }}</td>
           </tr>
-          <tr v-for="{ server, index } in filteredManaged" :key="`managed:${index}`">
-            <td class="server-cell">
-              <div class="flex items-center flex-wrap gap-2 mb-1">
-                <span class="font-bold">{{ server.name }}</span>
-                <UiBadge size="x-small" variant="outlined">{{ server.transport }}</UiBadge>
-                <UiBadge v-if="!server.agents.length" size="x-small" variant="outlined">未启用</UiBadge>
-                <UiBadge v-if="hasDrift(server)" size="x-small" color="warning" variant="tonal">应用配置有差异</UiBadge>
-              </div>
-              <code class="mcp-target" :title="targetText(server)">{{ targetText(server) }}</code>
-              <div v-if="server.agentConfigs" class="text-xs text-muted-foreground mt-1" :title="variantDetails(server)">按应用保留启动方式（悬停查看）</div>
-            </td>
-            <td v-for="agent in AGENT_OPTIONS" :key="agent.key" class="text-center">
-              <UiButton
-                v-bind="toggleButtonProps(server, agent)"
-                variant="text"
-                @click="setAgentEnabled(index, agent.key, !actualEnabled(server, agent.key))"
-              />
-            </td>
-            <td class="text-right whitespace-nowrap">
-              <UiTooltip text="编辑" location="top" theme="dark"><template #activator="{ props }"><UiButton v-bind="props" icon="mdi-pencil" variant="text" size="small" :aria-label="`编辑 ${server.name}`" :disabled="!editable" @click="openEdit(index)" /></template></UiTooltip>
-              <UiTooltip text="删除" location="top" theme="dark"><template #activator="{ props }"><UiButton v-bind="props" icon="mdi-delete" color="error" variant="text" size="small" :aria-label="`删除 ${server.name}`" :disabled="!editable" @click="confirmDelete(index)" /></template></UiTooltip>
-            </td>
-          </tr>
-          <tr v-for="row in filteredDiscovered" :key="row.key" class="discovered-row">
+          <tr v-for="row in tableRows" :key="row.key" :class="{ 'discovered-row': row.discovery }">
             <td class="server-cell">
               <div class="flex items-center flex-wrap gap-2 mb-1">
                 <span class="font-bold">{{ row.name }}</span>
                 <UiBadge v-if="row.server" size="x-small" variant="outlined">{{ row.server.transport }}</UiBadge>
-                <UiBadge size="x-small" color="info" variant="tonal">从应用发现</UiBadge>
-                <UiBadge v-if="row.conflict" size="x-small" color="warning" variant="tonal">同名配置不同</UiBadge>
+                <template v-if="row.discovery">
+                  <UiBadge size="x-small" color="info" variant="tonal">从应用发现</UiBadge>
+                  <UiBadge v-if="row.discovery.conflict" size="x-small" color="warning" variant="tonal">同名配置不同</UiBadge>
+                </template>
+                <template v-else>
+                  <UiBadge v-if="!row.server.agents.length" size="x-small" variant="outlined">未启用</UiBadge>
+                  <UiBadge v-if="hasDrift(row.server)" size="x-small" color="warning" variant="tonal">应用配置有差异</UiBadge>
+                </template>
               </div>
-              <code v-if="row.server" class="mcp-target" :title="targetText(row.server)">{{ targetText(row.server) }}</code>
-              <div class="text-xs text-muted-foreground mt-1">来源：{{ sourceLabels(row.sources) }}</div>
-              <div v-if="row.server && row.sources.length > 1" class="text-xs text-muted-foreground mt-1" :title="variantDetails(row.server)">按应用保留启动方式（悬停查看）</div>
-              <div v-if="row.error" class="text-xs text-destructive mt-1">{{ row.error }}</div>
-              <div v-if="row.warning" class="text-xs text-warning mt-1">{{ row.warning }}</div>
+              <code v-if="row.server" class="mcp-target" :title="row.target">{{ row.target }}</code>
+              <div v-if="row.discovery" class="text-xs text-muted-foreground mt-1">来源：{{ sourceLabels(row.discovery.sources) }}</div>
+              <div v-if="row.variants !== undefined" class="text-xs text-muted-foreground mt-1" :title="row.variants">按应用保留启动方式（悬停查看）</div>
+              <div v-if="row.discovery?.error" class="text-xs text-destructive mt-1">{{ row.discovery.error }}</div>
+              <div v-if="row.discovery?.warning" class="text-xs text-warning mt-1">{{ row.discovery.warning }}</div>
             </td>
             <td v-for="agent in AGENT_OPTIONS" :key="agent.key" class="text-center">
               <UiButton
@@ -113,30 +87,33 @@
                 variant="text"
                 @click="toggleServer(row.server, agent.key, !actualEnabled(row.server, agent.key))"
               />
-              <span v-else class="text-xs text-muted-foreground">{{ row.sources.includes(agent.key) ? '无法识别' : '—' }}</span>
+              <span v-else class="text-xs text-muted-foreground">{{ row.discovery?.sources.includes(agent.key) ? '无法识别' : '—' }}</span>
             </td>
             <td class="text-right whitespace-nowrap">
-              <UiTooltip text="编辑" location="top" theme="dark"><template #activator="{ props }"><UiButton v-bind="props" icon="mdi-pencil" variant="text" size="small" :aria-label="`编辑 ${row.name}`" :disabled="!editable || !row.server" @click="openDetectedEdit(row)" /></template></UiTooltip>
-              <UiTooltip text="删除" location="top" theme="dark"><template #activator="{ props }"><UiButton v-bind="props" icon="mdi-delete" color="error" variant="text" size="small" :aria-label="`删除 ${row.name}`" :disabled="!editable || !row.server" @click="confirmDetectedDelete(row)" /></template></UiTooltip>
+              <TooltipButton text="编辑" icon="mdi-pencil" :aria-label="`编辑 ${row.name}`" :disabled="!editable || !row.server" @click="openEdit(row)" />
+              <TooltipButton text="删除" icon="mdi-delete" color="error" :aria-label="`删除 ${row.name}`" :disabled="!editable || !row.server" @click="confirmDelete(row)" />
             </td>
           </tr>
         </tbody>
       </UiTable>
     </UiCard>
 
-    <AppDialog v-model="dialogOpen" :title="editingIndex === null && !editingSource ? '新增 MCP' : '编辑 MCP'" description="支持粘贴启动命令自动识别，或分项填写连接信息。" size="lg">
-      <UiAlert v-if="formError" type="error" variant="tonal" density="compact" class="mb-4">{{ formError }}</UiAlert>
-      <UiAlert v-if="importHint" type="info" variant="tonal" density="compact" class="mb-4">{{ importHint }}</UiAlert>
-      <UiToggleGroup :model-value="inputMode" mandatory divided color="primary" density="comfortable" class="mb-4" @update:model-value="setInputMode">
+    <AppDialog
+v-model="dialogOpen" :title="editingIndex === null && !editingSource ? '新增 MCP' : '编辑 MCP'" description="支持粘贴启动命令自动识别，或分项填写连接信息。" size="lg"
+      :confirm="{ text: '应用到列表' }" @confirm="submitForm"
+    >
+      <UiAlert v-if="formError" type="error" class="mb-4">{{ formError }}</UiAlert>
+      <UiAlert v-if="importHint" type="info" class="mb-4">{{ importHint }}</UiAlert>
+      <UiToggleGroup :model-value="inputMode" class="mb-4" @update:model-value="setInputMode">
         <UiButton value="command">粘贴命令</UiButton>
         <UiButton value="fields">分项填写</UiButton>
       </UiToggleGroup>
       <div class="grid grid-cols-12 gap-4">
-        <div class="min-w-0 col-span-12 md:col-span-6"  ><UiInput v-model="form.name" label="名称" hint="仅允许字母、数字、下划线和连字符，1–64 个字符" persistent-hint /></div>
-        <div class="min-w-0 col-span-12 md:col-span-6"  ><UiSelect :model-value="form.transport" :items="TRANSPORT_OPTIONS" label="传输方式" @update:model-value="onTransportChange" /></div>
+        <UiInput v-model="form.name" class="min-w-0 col-span-12 md:col-span-6" label="名称" hint="仅允许字母、数字、下划线和连字符，1–64 个字符" persistent-hint />
+        <UiSelect class="min-w-0 col-span-12 md:col-span-6" :model-value="form.transport" :items="TRANSPORT_OPTIONS" label="传输方式" @update:model-value="onTransportChange" />
       </div>
       <template v-if="inputMode === 'command' && form.transport === 'stdio'">
-        <UiTextarea :model-value="commandText" label="MCP 启动命令" placeholder="npx -y @playwright/mcp@latest --extension" hint="粘贴完整命令，自动识别命令、参数和名称；支持带引号的路径与参数。" persistent-hint rows="3" :error-messages="commandParseError" @update:model-value="applyCommandText" />
+        <UiTextarea :model-value="commandText" label="MCP 启动命令" placeholder="npx -y @playwright/mcp@latest --extension" hint="粘贴完整命令，自动识别命令、参数和名称；支持带引号的路径与参数。" rows="3" :error-messages="commandParseError" @update:model-value="applyCommandText" />
         <div v-if="form.command && !commandParseError" class="command-preview mt-3 mb-4 text-sm">
           <div>命令：<code>{{ form.command }}</code></div>
           <JsonPreviewTrigger :data="form.argsText" title="MCP 参数">参数：<code>{{ form.argsText }}</code></JsonPreviewTrigger>
@@ -145,21 +122,17 @@
       </template>
       <template v-else-if="form.transport === 'stdio'">
         <UiInput v-model="form.command" label="命令" placeholder="例如 npx" />
-        <JsonPreviewTrigger :data="form.argsText" title="MCP 参数"><UiTextarea v-model="form.argsText" label="参数" hint="支持 JSON 字符串数组，或每行一个参数（忽略空行）" persistent-hint rows="3" no-resize /></JsonPreviewTrigger>
-        <JsonPreviewTrigger :data="form.envText" title="MCP 环境变量"><UiTextarea v-model="form.envText" label="环境变量" hint="支持 JSON 对象，或每行一个 KEY=VALUE" persistent-hint rows="3" no-resize /></JsonPreviewTrigger>
+        <JsonPreviewTrigger :data="form.argsText" title="MCP 参数"><UiTextarea v-model="form.argsText" label="参数" hint="支持 JSON 字符串数组，或每行一个参数（忽略空行）" rows="3" no-resize /></JsonPreviewTrigger>
+        <JsonPreviewTrigger :data="form.envText" title="MCP 环境变量"><UiTextarea v-model="form.envText" label="环境变量" hint="支持 JSON 对象，或每行一个 KEY=VALUE" rows="3" no-resize /></JsonPreviewTrigger>
       </template>
       <template v-else>
         <UiInput v-model="form.url" label="URL" placeholder="https://example.com/mcp" />
-        <JsonPreviewTrigger :data="form.headersText" title="MCP 请求头"><UiTextarea v-model="form.headersText" label="请求头" hint="支持 JSON 对象，或每行一个 KEY=VALUE" persistent-hint rows="3" no-resize /></JsonPreviewTrigger>
+        <JsonPreviewTrigger :data="form.headersText" title="MCP 请求头"><UiTextarea v-model="form.headersText" label="请求头" hint="支持 JSON 对象，或每行一个 KEY=VALUE" rows="3" no-resize /></JsonPreviewTrigger>
       </template>
       <div class="text-sm font-medium mt-2 mb-1">分发到</div>
       <div class="flex flex-wrap gap-4">
         <UiCheckbox v-for="agent in AGENT_OPTIONS" :key="agent.key" v-model="form.agents" :value="agent.key" :label="agent.label" density="compact" hide-details />
       </div>
-      <template #actions>
-        <UiButton variant="text" @click="dialogOpen = false">取消</UiButton>
-        <UiButton color="primary" @click="submitForm">应用到列表</UiButton>
-      </template>
     </AppDialog>
 
     <ConfirmDialog
@@ -169,16 +142,7 @@
       confirm-text="删除"
       @confirm="deleteServer"
     />
-    <ConfirmDialog
-      :model-value="pendingConfirm !== null"
-      :message="pendingConfirm?.message ?? ''"
-      :title="pendingConfirm?.title"
-      :confirm-text="pendingConfirm?.confirmText"
-      :cancel-text="pendingConfirm?.cancelText"
-      :confirm-color="pendingConfirm?.confirmColor"
-      @update:model-value="cancelConfirm"
-      @confirm="acceptConfirm"
-    />
+    <ConfirmDialog v-bind="confirmDialog" />
   </div>
 </template>
 
@@ -196,7 +160,7 @@ import UiBadge from '@/shared/ui/feedback/Badge.vue'
 import UiProgress from '@/shared/ui/feedback/Progress.vue'
 import UiInput from '@/shared/ui/field/Input.vue'
 import UiTextarea from '@/shared/ui/field/Textarea.vue'
-import UiTooltip from '@/shared/ui/overlay/Tooltip.vue'
+import TooltipButton from '@/shared/ui/button/TooltipButton.vue'
 import UiSelect from '@/shared/ui/select/Select.vue'
 import JsonPreviewTrigger from '@/shared/components/data/JsonPreviewTrigger.vue'
 import PageHeader from '@/shared/components/layout/PageHeader.vue'
@@ -216,7 +180,7 @@ import { formatMcpCommand, parseMcpCommand } from '@/features/extensions/mcp/uti
 import type { AgentResult, AgentStatus, DetectedMcpServer, McpAdoption, McpAgentKey, McpServer, McpTransport } from '@/types'
 
 // 智能体顺序与展示名固定。保存时 agents 按此顺序输出，使草稿与服务端快照可直接比较。
-const { pending: pendingConfirm, askConfirm, acceptConfirm, cancelConfirm } = useConfirm()
+const { askConfirm, dialog: confirmDialog, cancelConfirm } = useConfirm()
 const { copyText } = useClipboard()
 const auth = useAuthStore()
 let active: AbortController | undefined
@@ -283,9 +247,28 @@ const matchesSearch = (name: string, server?: McpServer) => {
   return !query || `${name} ${server ? `${targetText(server)} ${variantDetails(server)}` : ''}`.toLocaleLowerCase().includes(query)
 }
 // 保留原数组下标；搜索后编辑或勾选不能误操作其它行。
-const filteredManaged = computed(() => servers.value.map((server, index) => ({ server, index }))
-  .filter(({ server }) => matchesSearch(server.name, server)))
-const filteredDiscovered = computed(() => discoveredRows.value.filter(row => matchesSearch(row.name, row.server)))
+type McpTableRow = { key: string; name: string; target?: string; variants?: string } & (
+  | { server: McpServer; index: number; discovery?: undefined }
+  | { server?: McpServer; discovery: DiscoveredRow }
+)
+
+const tableRows = computed<McpTableRow[]>(() => {
+  const rows: McpTableRow[] = []
+  for (const [index, server] of servers.value.entries()) {
+    if (matchesSearch(server.name, server)) rows.push({
+      key: `managed:${index}`, server, index, name: server.name, target: targetText(server),
+      variants: server.agentConfigs ? variantDetails(server) : undefined
+    })
+  }
+  for (const discovery of discoveredRows.value) {
+    const { key, name, server, sources } = discovery
+    if (matchesSearch(name, server)) rows.push({
+      key, name, server, discovery, target: server && targetText(server),
+      variants: server && sources.length > 1 ? variantDetails(server) : undefined
+    })
+  }
+  return rows
+})
 const sourceLabels = (sources: McpAgentKey[]) => AGENT_OPTIONS.filter(agent => sources.includes(agent.key)).map(agent => agent.label).join('、')
 const draftCount = (agent: McpAgentKey) => servers.value.filter(server => server.agents.includes(agent)).length
 const activeLabel = (agent: McpAgentKey) => {
@@ -439,28 +422,6 @@ const stageChanges = (server: McpServer, replacement: string, sources?: McpAgent
     }
   }
   pendingChanges.value = changes
-}
-
-const openDetectedEdit = (row: DiscoveredRow) => {
-  if (!editable.value || !row.server) return
-  editingIndex.value = null
-  editingSource.value = row
-  Object.assign(form, formFromServer(row.server))
-  inputMode.value = 'fields'
-  formError.value = ''
-  importHint.value = `来源：${sourceLabels(row.sources)}。修改后点击页面“保存”更新应用配置。`
-  if (servers.value.some(server => server.name === row.name)) {
-    form.name = `${row.name.slice(0, 42)}-${row.sources[0]}`
-    importHint.value += '统一列表中已有不同的同名配置，已建议新名称。'
-  }
-  dialogOpen.value = true
-}
-
-const confirmDetectedDelete = (row: DiscoveredRow) => {
-  if (!editable.value || !row.server) return
-  deletingIndex.value = null
-  deletingSource.value = row
-  deleteDialog.value = true
 }
 
 const applyCommandText = (text: string) => {
@@ -620,8 +581,6 @@ const saveList = async () => {
   }
 }
 
-const setAgentEnabled = (index: number, key: McpAgentKey, enabled: boolean) => toggleServer(servers.value[index], key, enabled)
-
 const openCreate = () => {
   importHint.value = ''
   editingSource.value = null
@@ -635,15 +594,25 @@ const openCreate = () => {
   dialogOpen.value = true
 }
 
-const openEdit = (index: number) => {
-  editingSource.value = null
-  importHint.value = servers.value[index].agentConfigs
-    ? '已保留各应用原有启动方式。修改命令、参数或连接信息后，将按新配置统一分发。'
-    : ''
-  editingIndex.value = index
-  Object.assign(form, formFromServer(servers.value[index]))
+const openEdit = (row: McpTableRow) => {
+  const { server, discovery } = row
+  if (!editable.value || !server) return
+  editingSource.value = discovery ?? null
+  editingIndex.value = discovery ? null : row.index
+  Object.assign(form, formFromServer(server))
   inputMode.value = 'fields'
   formError.value = ''
+  if (discovery) {
+    importHint.value = `来源：${sourceLabels(discovery.sources)}。修改后点击页面“保存”更新应用配置。`
+    if (servers.value.some(server => server.name === row.name)) {
+      form.name = `${row.name.slice(0, 42)}-${discovery.sources[0]}`
+      importHint.value += '统一列表中已有不同的同名配置，已建议新名称。'
+    }
+  } else {
+    importHint.value = server.agentConfigs
+      ? '已保留各应用原有启动方式。修改命令、参数或连接信息后，将按新配置统一分发。'
+      : ''
+  }
   dialogOpen.value = true
 }
 
@@ -688,9 +657,10 @@ const submitForm = () => {
   }
 }
 
-const confirmDelete = (index: number) => {
-  deletingSource.value = null
-  deletingIndex.value = index
+const confirmDelete = (row: McpTableRow) => {
+  if (!editable.value || !row.server) return
+  deletingSource.value = row.discovery ?? null
+  deletingIndex.value = row.discovery ? null : row.index
   deleteDialog.value = true
 }
 

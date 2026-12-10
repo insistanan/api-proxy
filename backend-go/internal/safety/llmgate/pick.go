@@ -11,6 +11,7 @@ package llmgate
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -57,31 +58,26 @@ func (c *Caller) channelOptions(ctx context.Context, textOnly bool) ([]ChannelOp
 		return nil, fmt.Errorf("审批调用器未初始化")
 	}
 	cfg := c.CfgManager.GetConfig()
-	groups := []struct {
-		kind      scheduler.ChannelKind
-		upstreams []config.UpstreamConfig
-	}{
-		{scheduler.ChannelKindMessages, cfg.Upstream},
-		{scheduler.ChannelKindResponses, cfg.ResponsesUpstream},
-		{scheduler.ChannelKindChat, cfg.ChatUpstream},
-		{scheduler.ChannelKindGemini, cfg.GeminiUpstream},
-		{scheduler.ChannelKindDecisions, cfg.DecisionsUpstream},
+	kinds := preferredKinds
+	if !textOnly {
+		kinds = append(slices.Clone(kinds), scheduler.ChannelKindDecisions)
 	}
 	options := make([]ChannelOption, 0)
 	shared := make(map[string]bool)
-	for _, group := range groups {
-		if textOnly && group.kind == scheduler.ChannelKindDecisions {
-			continue
+	for _, kind := range kinds {
+		upstreams, pools, err := cfg.ChannelGroup(string(kind))
+		if err != nil {
+			return nil, err
 		}
-		for index := range group.upstreams {
+		for index := range upstreams {
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
-			upstream := &group.upstreams[index]
+			upstream := &upstreams[index]
 			if strings.TrimSpace(upstream.ID) == "" {
 				continue
 			}
-			selected, err := checkChannelAvailable(c.ChannelScheduler, group.kind, upstream, index)
+			selected, err := checkChannelAvailable(c.ChannelScheduler, kind, upstream, index)
 			if err != nil || selected == nil {
 				continue // 停用、无密钥或暂不可用的渠道不作为审批候选。
 			}
@@ -105,13 +101,13 @@ func (c *Caller) channelOptions(ctx context.Context, textOnly bool) ([]ChannelOp
 				}
 			}
 			poolName := upstream.PoolID
-			for _, pool := range c.CfgManager.GetChannelPools(string(group.kind)) {
+			for _, pool := range pools {
 				if pool.ID == upstream.PoolID {
 					poolName = pool.Name
 					break
 				}
 			}
-			options = append(options, ChannelOption{Kind: string(group.kind), Status: config.GetChannelStatus(upstream), Builtin: upstream.BuiltinProvider != "", SharedKey: sharedKey, ID: upstream.ID, Name: upstream.Name, PoolID: upstream.PoolID, PoolName: poolName, DefaultModel: defaultModel, Models: modelIDs})
+			options = append(options, ChannelOption{Kind: string(kind), Status: config.GetChannelStatus(upstream), Builtin: upstream.BuiltinProvider != "", SharedKey: sharedKey, ID: upstream.ID, Name: upstream.Name, PoolID: upstream.PoolID, PoolName: poolName, DefaultModel: defaultModel, Models: modelIDs})
 		}
 	}
 	return options, nil
@@ -374,21 +370,13 @@ func pickByID(cfgManager *config.ConfigManager, channelScheduler *scheduler.Chan
 // 解析不出模型的渠道，按配置顺序取第一个可用渠道；本 kind 无可用渠道时
 // 返回 (nil, nil)，由调用方继续尝试下一个 kind。
 func firstAvailableChannel(cfgManager *config.ConfigManager, channelScheduler *scheduler.ChannelScheduler, kind scheduler.ChannelKind, channelID, model string, failedChannels map[int]bool) (*SelectedChannel, error) {
-	cfg := cfgManager.GetConfig()
-	var upstreams []config.UpstreamConfig
-	switch kind {
-	case scheduler.ChannelKindMessages:
-		upstreams = cfg.Upstream
-	case scheduler.ChannelKindResponses:
-		upstreams = cfg.ResponsesUpstream
-	case scheduler.ChannelKindChat:
-		upstreams = cfg.ChatUpstream
-	case scheduler.ChannelKindGemini:
-		upstreams = cfg.GeminiUpstream
-	case scheduler.ChannelKindDecisions:
-		upstreams = cfg.DecisionsUpstream
-	default:
+	if kind != scheduler.ChannelKindDecisions && !slices.Contains(preferredKinds, kind) {
 		return nil, fmt.Errorf("内部调用不支持渠道类型 %s", kind)
+	}
+	cfg := cfgManager.GetConfig()
+	upstreams, _, err := cfg.ChannelGroup(string(kind))
+	if err != nil {
+		return nil, err
 	}
 	for index := range upstreams {
 		upstream := &upstreams[index]

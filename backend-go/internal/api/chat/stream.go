@@ -21,51 +21,28 @@ import (
 func handleStreamSuccess(c *gin.Context, resp *http.Response, envCfg *config.EnvConfig, startTime time.Time) (usage *types.Usage, resultErr error) {
 	defer func() { resultErr = common.ReportStreamFailure(c, "chat", resultErr) }()
 	envCfg = common.RequestLogEnv(c, envCfg)
-	stopVeto := pipeline.BindAttachedStreamVeto(common.SafetyContext(c), resp.Body)
-	defer stopVeto()
-	defer codec.BindStreamBody(c.Request.Context(), resp.Body)()
 	if envCfg.Current().EnableResponseLogs {
 		responseTime := time.Since(startTime).Milliseconds()
 		log.Printf("[Chat-Stream] Chat 流式响应开始: %dms, 状态: %d", responseTime, resp.StatusCode)
 	}
 
 	upstreamreq.ForwardResponseHeaders(resp.Header, c.Writer)
-	c.Header("Content-Type", "text/event-stream")
-	c.Header("Cache-Control", "no-cache")
-	c.Header("Connection", "keep-alive")
-	c.Header("X-Accel-Buffering", "no")
+	common.SetSSEHeaders(c)
 	c.Status(resp.StatusCode)
 
-	// 检查流式响应是否含有 Content-Encoding。由于已强制设置 Accept-Encoding: identity，
-	// 正常情况下上游不应压缩 SSE；若上游违规压缩，尝试包装流式解码 Reader 以防分块解析失败。
-	if encoding := codec.GetContentEncoding(resp.Header); encoding != "" {
-		log.Printf("[Chat-Stream] 警告: 上游流式响应包含 Content-Encoding: %s，尝试流式解压", encoding)
-		wrappedBody, wrapped, wrapErr := codec.WrapStreamReaderIfNeeded(resp)
-		if wrapErr != nil {
-			if err := c.Request.Context().Err(); err != nil {
-				return nil, err
-			}
-			return nil, fmt.Errorf("包装 Chat 流式解压 Reader 失败 (%s): %w", encoding, wrapErr)
-		} else if wrapped {
-			resp.Body = wrappedBody
-			defer wrappedBody.Close()
-			upstreamreq.StripEntityHeadersForRebuiltBody(resp.Header)
-		}
+	closeUpstream, err := common.OpenUpstreamStream(c, resp, "Chat")
+	if err != nil {
+		return nil, err
 	}
+	defer closeUpstream()
 
-	flusher, _ := c.Writer.(http.Flusher)
 	reader := codec.NewSSEEventReader(c.Request.Context(), resp.Body)
+	safety := common.SafetyContext(c)
 	var streamUsage *types.Usage
 	completion := chatStreamCompletion{choices: make(map[int]bool)}
 
 	for reader.Scan() {
-		// 危险命令 AI 闸门的事后否决：非阻塞检查，用户在否决窗口内加黑名单即终止当前流。
-		select {
-		case <-pipeline.AttachedStreamVetoDone(common.SafetyContext(c)):
-			return streamUsage, pipeline.HandleAttachedStreamVeto(common.SafetyContext(c))
-		default:
-		}
-		if err := pipeline.AttachedStreamVetoError(common.SafetyContext(c)); err != nil {
+		if err := pipeline.AttachedStreamVetoError(safety); err != nil {
 			return streamUsage, err
 		}
 		event := reader.Event()
@@ -81,51 +58,23 @@ func handleStreamSuccess(c *gin.Context, resp *http.Response, envCfg *config.Env
 		}
 		texts, toolArguments := extractChatStreamSafetyFragments(line)
 		for _, text := range texts {
-			if err := pipeline.FeedAttachedStreamTextForKey(common.SafetyContext(c), text.key, text.fragment); err != nil {
+			if err := pipeline.FeedAttachedStreamTextForKey(safety, text.key, text.fragment); err != nil {
 				return streamUsage, err
 			}
 		}
 		for _, toolArgument := range toolArguments {
-			if err := pipeline.FeedAttachedStreamToolArgumentsForKey(common.SafetyContext(c), toolArgument.key, toolArgument.fragment, toolArgument.name); err != nil {
+			if err := pipeline.FeedAttachedStreamToolArgumentsForKey(safety, toolArgument.key, toolArgument.fragment, toolArgument.name); err != nil {
 				return streamUsage, err
 			}
 		}
-		wire, err := pipeline.RestoreAttachedSSEEvent(common.SafetyContext(c), event.WithDataLine(line))
-		if err != nil {
-			return streamUsage, err
-		}
-		if wire == "" {
-			continue
-		}
-		if line != "" {
-			common.MarkRequestLogFirstToken(c)
-		}
-		if err := common.WriteStream(c.Writer, flusher, []byte(wire)); err != nil {
+		if err := common.DeliverRestoredSSE(c, event.WithDataLine(line), "", line != ""); err != nil {
 			return streamUsage, err
 		}
 		if completion.done {
 			break
 		}
 	}
-	if err := pipeline.AttachedStreamVetoError(common.SafetyContext(c)); err != nil {
-		return streamUsage, err
-	}
-	if err := codec.CheckStreamCompletion(c.Request.Context(), completion.completed(), reader.Err()); err != nil {
-		return streamUsage, err
-	}
-	remaining, err := pipeline.DrainAttachedStreamRestoration(common.SafetyContext(c))
-	if err != nil {
-		return streamUsage, err
-	}
-	for _, event := range remaining {
-		if err := common.WriteStream(c.Writer, flusher, []byte(event)); err != nil {
-			return streamUsage, err
-		}
-	}
-	if err := pipeline.FlushAttachedStreamHooks(common.SafetyContext(c)); err != nil {
-		return streamUsage, err
-	}
-	return streamUsage, nil
+	return streamUsage, common.FinishUpstreamSSE(c, completion.completed(), reader.Err())
 }
 
 // chatStreamCompletion 跟踪透传 Chat 流的各个 choice，保留定稿后的 usage 尾包。

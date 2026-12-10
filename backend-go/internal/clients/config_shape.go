@@ -43,104 +43,130 @@ func validateOpenCodeShape(root map[string]interface{}) error {
 			return fmt.Errorf("配置.model 必须是字符串或对象")
 		}
 	}
-	providers, err := configObjectField(root, "provider", "provider")
-	if err != nil {
-		return err
-	}
-	for name := range providers {
-		path := "provider." + name
-		provider, err := configObjectField(providers, name, path)
-		if err != nil {
+	for _, format := range []string{openCodeFormatV1, openCodeFormatV2} {
+		if err := validateOpenCodeProviders(root, openCodeProviderFields(format)); err != nil {
 			return err
-		}
-		if err := configStringFields(provider, path, "name", "npm"); err != nil {
-			return err
-		}
-		options, err := configObjectField(provider, "options", path+".options")
-		if err != nil {
-			return err
-		}
-		if err := configStringFields(options, path+".options", "baseURL", "apiKey"); err != nil {
-			return err
-		}
-		headers, err := configObjectField(options, "headers", path+".options.headers")
-		if err != nil {
-			return err
-		}
-		for key := range headers {
-			if err := configStringFields(headers, path+".options.headers", key); err != nil {
-				return err
-			}
-		}
-		models, err := configObjectField(provider, "models", path+".models")
-		if err != nil {
-			return err
-		}
-		for key := range models {
-			modelPath := path + ".models." + key
-			model, err := configObjectField(models, key, modelPath)
-			if err != nil {
-				return err
-			}
-			if err := validateOpenCodeModelShape(model, modelPath); err != nil {
-				return err
-			}
-		}
-	}
-	v2Providers, err := configObjectField(root, "providers", "providers")
-	if err != nil {
-		return err
-	}
-	for name := range v2Providers {
-		path := "providers." + name
-		provider, err := configObjectField(v2Providers, name, path)
-		if err != nil {
-			return err
-		}
-		if err := configStringFields(provider, path, "name", "package"); err != nil {
-			return err
-		}
-		settings, err := configObjectField(provider, "settings", path+".settings")
-		if err != nil {
-			return err
-		}
-		if err := configStringFields(settings, path+".settings", "baseURL", "apiKey"); err != nil {
-			return err
-		}
-		headers, err := configObjectField(provider, "headers", path+".headers")
-		if err != nil {
-			return err
-		}
-		for key := range headers {
-			if err := configStringFields(headers, path+".headers", key); err != nil {
-				return err
-			}
-		}
-		models, err := configObjectField(provider, "models", path+".models")
-		if err != nil {
-			return err
-		}
-		for key := range models {
-			modelPath := path + ".models." + key
-			model, err := configObjectField(models, key, modelPath)
-			if err != nil {
-				return err
-			}
-			if err := validateOpenCodeV2ModelShape(model, modelPath); err != nil {
-				return err
-			}
 		}
 	}
 	return nil
 }
 
-func validateOpenCodeModelShape(model map[string]interface{}, path string) error {
-	if err := configStringFields(model, path, "id", "name"); err != nil {
+// configObjectValues 统一对象集合的路径与类型检查，字段规则仍由格式本身决定。
+func configObjectValues(root map[string]interface{}, key, path string, visit func(map[string]interface{}, string) error) error {
+	objects, err := configObjectField(root, key, path)
+	if err != nil {
 		return err
 	}
-	if _, err := configObjectField(model, "options", path+".options"); err != nil {
+	return configVisitObjects(objects, path, visit)
+}
+
+func configVisitObjects(objects map[string]interface{}, path string, visit func(map[string]interface{}, string) error) error {
+	for name := range objects {
+		itemPath := path + "." + name
+		item, err := configObjectField(objects, name, itemPath)
+		if err != nil {
+			return err
+		}
+		if err := visit(item, itemPath); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func configArrayObjects(value interface{}, path string, visit func(map[string]interface{}, string) error) error {
+	items, ok := value.([]interface{})
+	if !ok {
+		return fmt.Errorf("%s 必须是数组", path)
+	}
+	for index, value := range items {
+		itemPath := fmt.Sprintf("%s[%d]", path, index)
+		item, ok := value.(map[string]interface{})
+		if !ok {
+			return fmt.Errorf("%s 必须是对象", itemPath)
+		}
+		if err := visit(item, itemPath); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateOpenCodeProviders(root map[string]interface{}, fields openCodeFields) error {
+	return configObjectValues(root, fields.providers, fields.providers, func(provider map[string]interface{}, path string) error {
+		if err := configStringFields(provider, path, "name", fields.sdk); err != nil {
+			return err
+		}
+		optionsPath := path + "." + fields.options
+		options, err := configObjectField(provider, fields.options, optionsPath)
+		if err != nil {
+			return err
+		}
+		if err := configStringFields(options, optionsPath, "baseURL", "apiKey"); err != nil {
+			return err
+		}
+		headersPath := optionsPath + ".headers"
+		if fields.v2 {
+			headersPath = path + ".headers"
+		}
+		headers, err := configObjectField(fields.headers(provider, options), "headers", headersPath)
+		if err != nil {
+			return err
+		}
+		for key := range headers {
+			if err := configStringFields(headers, headersPath, key); err != nil {
+				return err
+			}
+		}
+		return configObjectValues(provider, "models", path+".models", func(model map[string]interface{}, path string) error {
+			return validateOpenCodeModelShape(model, path, fields)
+		})
+	})
+}
+
+func validateOpenCodeModelShape(model map[string]interface{}, path string, fields openCodeFields) error {
+	stringsToCheck := []string{"id", "name"}
+	if fields.v2 {
+		stringsToCheck = append([]string{"modelID"}, stringsToCheck...)
+	}
+	if err := configStringFields(model, path, stringsToCheck...); err != nil {
 		return err
 	}
+	if _, err := configObjectField(model, fields.options, path+"."+fields.options); err != nil {
+		return err
+	}
+	if err := validateOpenCodeModelLimits(model, path); err != nil {
+		return err
+	}
+	if fields.v2 {
+		if err := validateOpenCodeCapabilities(model, path); err != nil {
+			return err
+		}
+		if variants, ok := model["variants"].([]interface{}); ok {
+			return configArrayObjects(variants, path+".variants", func(variant map[string]interface{}, path string) error {
+				if err := configStringFields(variant, path, "id"); err != nil {
+					return err
+				}
+				_, err := configObjectField(variant, "settings", path+".settings")
+				return err
+			})
+		}
+		if value, exists := model["variants"]; exists {
+			variants, ok := value.(map[string]interface{})
+			if !ok {
+				return fmt.Errorf("%s.variants 必须是数组或对象", path)
+			}
+			return configVisitObjects(variants, path+".variants", validateOpenCodeVariantShape)
+		}
+	}
+	return configObjectValues(model, "variants", path+".variants", validateOpenCodeVariantShape)
+}
+
+func validateOpenCodeVariantShape(variant map[string]interface{}, path string) error {
+	return configStringFields(variant, path, "reasoningEffort")
+}
+
+func validateOpenCodeModelLimits(model map[string]interface{}, path string) error {
 	limits, err := configObjectField(model, "limit", path+".limit")
 	if err != nil {
 		return err
@@ -155,44 +181,10 @@ func validateOpenCodeModelShape(model map[string]interface{}, path string) error
 			return fmt.Errorf("%s.limit.%s 必须是非负整数", path, field)
 		}
 	}
-	variants, err := configObjectField(model, "variants", path+".variants")
-	if err != nil {
-		return err
-	}
-	for name := range variants {
-		variantPath := path + ".variants." + name
-		variant, err := configObjectField(variants, name, variantPath)
-		if err != nil {
-			return err
-		}
-		if err := configStringFields(variant, variantPath, "reasoningEffort"); err != nil {
-			return err
-		}
-	}
 	return nil
 }
 
-func validateOpenCodeV2ModelShape(model map[string]interface{}, path string) error {
-	if err := configStringFields(model, path, "modelID", "id", "name"); err != nil {
-		return err
-	}
-	if _, err := configObjectField(model, "settings", path+".settings"); err != nil {
-		return err
-	}
-	limits, err := configObjectField(model, "limit", path+".limit")
-	if err != nil {
-		return err
-	}
-	for _, field := range []string{"context", "input", "output"} {
-		value, exists := limits[field]
-		if !exists {
-			continue
-		}
-		number, ok := value.(float64)
-		if !ok || number < 0 || math.Trunc(number) != number {
-			return fmt.Errorf("%s.limit.%s 必须是非负整数", path, field)
-		}
-	}
+func validateOpenCodeCapabilities(model map[string]interface{}, path string) error {
 	capabilities, err := configObjectField(model, "capabilities", path+".capabilities")
 	if err != nil {
 		return err
@@ -207,40 +199,6 @@ func validateOpenCodeV2ModelShape(model map[string]interface{}, path string) err
 			return err
 		}
 	}
-	value, exists := model["variants"]
-	if !exists {
-		return nil
-	}
-	switch variants := value.(type) {
-	case []interface{}:
-		for index, item := range variants {
-			variantPath := fmt.Sprintf("%s.variants[%d]", path, index)
-			variant, ok := item.(map[string]interface{})
-			if !ok {
-				return fmt.Errorf("%s 必须是对象", variantPath)
-			}
-			if err := configStringFields(variant, variantPath, "id"); err != nil {
-				return err
-			}
-			if _, err := configObjectField(variant, "settings", variantPath+".settings"); err != nil {
-				return err
-			}
-		}
-	case map[string]interface{}:
-		// 兼容仍在使用 V1 名称对象的配置。
-		for name := range variants {
-			variantPath := path + ".variants." + name
-			variant, err := configObjectField(variants, name, variantPath)
-			if err != nil {
-				return err
-			}
-			if err := configStringFields(variant, variantPath, "reasoningEffort"); err != nil {
-				return err
-			}
-		}
-	default:
-		return fmt.Errorf("%s.variants 必须是数组或对象", path)
-	}
 	return nil
 }
 
@@ -252,6 +210,10 @@ func validateStringArray(value interface{}, path string) error {
 	if !ok {
 		return fmt.Errorf("%s 必须是字符串数组", path)
 	}
+	return configStringArrayItems(items, path)
+}
+
+func configStringArrayItems(items []interface{}, path string) error {
 	for _, item := range items {
 		if _, ok := item.(string); !ok {
 			return fmt.Errorf("%s 必须是字符串数组", path)
@@ -269,32 +231,16 @@ func validateDSHShape(root map[string]interface{}) error {
 	if err != nil {
 		return err
 	}
-	for name := range providers {
-		provider, err := configObjectField(providers, name, "providers."+name)
-		if err != nil {
+	if err := configVisitObjects(providers, "providers", func(provider map[string]interface{}, path string) error {
+		if err := configStringFields(provider, path, "apiKeyEnv", "api", "baseURL", "displayName"); err != nil {
 			return err
 		}
-		if err := configStringFields(provider, "providers."+name, "apiKeyEnv", "api", "baseURL", "displayName"); err != nil {
-			return err
+		if value, exists := provider["models"]; exists {
+			return configArrayObjects(value, path+".models", validateDSHModelShape)
 		}
-		value, exists := provider["models"]
-		if !exists {
-			continue
-		}
-		models, ok := value.([]interface{})
-		if !ok {
-			return fmt.Errorf("providers.%s.models 必须是数组", name)
-		}
-		for index, value := range models {
-			path := fmt.Sprintf("providers.%s.models[%d]", name, index)
-			model, ok := value.(map[string]interface{})
-			if !ok {
-				return fmt.Errorf("%s 必须是对象", path)
-			}
-			if err := validateDSHModelShape(model, path); err != nil {
-				return err
-			}
-		}
+		return nil
+	}); err != nil {
+		return err
 	}
 	for key, fields := range map[string][]string{"agent-default-model": {"provider", "model"}, "ui-theme": {"preference"}} {
 		object, err := configObjectField(root, key, key)
@@ -330,10 +276,5 @@ func validateDSHModelShape(model map[string]interface{}, path string) error {
 	if !ok {
 		return fmt.Errorf("%s.input 必须是字符串数组", path)
 	}
-	for _, item := range items {
-		if _, ok := item.(string); !ok {
-			return fmt.Errorf("%s.input 必须是字符串数组", path)
-		}
-	}
-	return nil
+	return configStringArrayItems(items, path+".input")
 }

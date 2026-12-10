@@ -163,15 +163,14 @@ func TestGeminiThinkingHistory_DroppedAcrossProtocols(t *testing.T) {
 	before, err := json.Marshal(input)
 	require.NoError(t, err)
 	for _, tc := range []struct {
-		name    string
-		convert func(*types.GeminiRequest, string) (map[string]interface{}, error)
+		name, target string
 	}{
-		{"Claude", GeminiToClaudeRequest},
-		{"Chat", GeminiToOpenAIRequest},
-		{"Responses", GeminiToResponsesRequest},
+		{"Claude", "claude"},
+		{"Chat", "openai"},
+		{"Responses", "responses"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			converted, err := tc.convert(input, "model")
+			converted, err := ConvertGeminiRequestToUpstream(input, "model", tc.target, nil)
 			require.NoError(t, err)
 			actual, err := json.Marshal(converted)
 			require.NoError(t, err)
@@ -204,7 +203,7 @@ func TestGeminiToResponsesRequestAndResponse(t *testing.T) {
 		ToolConfig:       &types.GeminiToolConfig{FunctionCallingConfig: &types.GeminiFunctionCallingConfig{Mode: "ANY", AllowedFunctionNames: []string{"get_weather"}}},
 		GenerationConfig: &types.GeminiGenerationConfig{MaxOutputTokens: 1024, Temperature: &temp, ThinkingConfig: &types.GeminiThinkingConfig{ThinkingLevel: "high"}},
 	}
-	converted, err := GeminiToResponsesRequest(req, "gpt-5")
+	converted, err := ConvertGeminiRequestToUpstream(req, "gpt-5", "responses", nil)
 	require.NoError(t, err)
 	require.Equal(t, "gpt-5", converted["model"])
 	require.Equal(t, "系统提示", converted["instructions"])

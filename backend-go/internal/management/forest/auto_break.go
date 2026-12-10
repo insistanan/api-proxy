@@ -69,45 +69,42 @@ type AutoBreakCommand struct {
 }
 
 func (s *Store) ChangeAutoBreak(ctx context.Context, cmd AutoBreakCommand, now time.Time) (Timer, error) {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return Timer{}, err
-	}
-	defer sqlitedb.Rollback(tx, "Forest")
-	t, err := readTimer(ctx, tx, now)
-	if err != nil {
-		return t, err
-	}
-	if t.Revision != cmd.Revision {
-		return t, ErrConflict
-	}
-	a, err := readAutoBreak(ctx, tx)
-	if err != nil {
-		return t, err
-	}
-	switch cmd.Action {
-	case "snooze":
-		a.snoozeUntil = now.UnixMilli() + activityGap
-		a.pendingSince = 0
-	case "enable":
-		a.enabled = true
-		a.pendingSince = 0
-		if now.UnixMilli()-a.lastActivity > activityGap {
-			a.reset()
+	return sqlitedb.TxResult(ctx, s.db, nil, "Forest", func(tx *sql.Tx) (Timer, error) {
+		t, err := readTimer(ctx, tx, now)
+		if err != nil {
+			return t, err
 		}
-	case "disable":
-		a.enabled = false
-		a.pendingSince = 0
-	default:
-		return t, ErrInvalid
-	}
-	if err := a.save(ctx, tx); err != nil {
-		return t, err
-	}
-	t.Revision++
-	t.Auto = a.view(now.UnixMilli())
-	if _, err := tx.ExecContext(ctx, `UPDATE timer SET revision=? WHERE id=1`, t.Revision); err != nil {
-		return t, err
-	}
-	return t, tx.Commit()
+		if t.Revision != cmd.Revision {
+			return t, ErrConflict
+		}
+		a, err := readAutoBreak(ctx, tx)
+		if err != nil {
+			return t, err
+		}
+		switch cmd.Action {
+		case "snooze":
+			a.snoozeUntil = now.UnixMilli() + activityGap
+			a.pendingSince = 0
+		case "enable":
+			a.enabled = true
+			a.pendingSince = 0
+			if now.UnixMilli()-a.lastActivity > activityGap {
+				a.reset()
+			}
+		case "disable":
+			a.enabled = false
+			a.pendingSince = 0
+		default:
+			return t, ErrInvalid
+		}
+		if err := a.save(ctx, tx); err != nil {
+			return t, err
+		}
+		t.Revision++
+		t.Auto = a.view(now.UnixMilli())
+		if _, err := tx.ExecContext(ctx, `UPDATE timer SET revision=? WHERE id=1`, t.Revision); err != nil {
+			return t, err
+		}
+		return t, nil
+	})
 }

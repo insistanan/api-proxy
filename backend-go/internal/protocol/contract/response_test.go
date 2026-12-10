@@ -3,17 +3,15 @@ package contract
 import (
 	"encoding/json"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestArgumentsPreserveLargeIntegers(t *testing.T) {
 	arguments, err := Arguments(`{"value":9007199254740993}`, "call")
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	encoded, err := json.Marshal(arguments)
-	if err != nil || string(encoded) != `{"value":9007199254740993}` {
-		t.Fatalf("工具参数未保留: %s, %v", encoded, err)
-	}
+	require.False(t, err != nil || string(encoded) != `{"value":9007199254740993}`, "工具参数未保留: %s, %v", encoded, err)
 }
 
 func TestCompleteResponseRequiresExplicitFinish(t *testing.T) {
@@ -30,9 +28,7 @@ func TestCompleteResponseRequiresExplicitFinish(t *testing.T) {
 		{"gemini", `{"candidates":[{"finishReason":"unknown"}]}`},
 	} {
 		t.Run(tc.protocol+"/"+tc.body, func(t *testing.T) {
-			if err := ValidateResponse(tc.protocol, []byte(tc.body)); err == nil {
-				t.Fatal("缺少有效结构或终态的普通响应不能成功")
-			}
+			require.Error(t, ValidateResponse(tc.protocol, []byte(tc.body)), "缺少有效结构或终态的普通响应不能成功")
 		})
 	}
 }

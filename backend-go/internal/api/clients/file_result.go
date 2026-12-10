@@ -1,7 +1,9 @@
 package clients
 
 import (
+	"context"
 	"errors"
+	"insistanan/api-proxy/internal/api/common"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -55,5 +57,30 @@ func respondClientReadError(c *gin.Context, err error) {
 		respondClientFileError(c, err)
 		return
 	}
+
+	respondClientInternalError(c, err)
+}
+
+func respondClientInternalError(c *gin.Context, err error) {
 	c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+}
+
+func readClientData[T any](read func() (T, error), onError func(*gin.Context, error)) gin.HandlerFunc {
+	return common.JSONQuery(func(context.Context) (T, error) { return read() }, onError)
+}
+
+func saveSettings[T any](invalidRequest string, save func(T) (gin.H, error)) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		var req T
+		if !common.BindJSON(c, &req, invalidRequest) {
+			return
+		}
+		result, err := save(req)
+		if err != nil {
+			respondClientFileError(c, err)
+			return
+		}
+		result["success"] = true
+		c.JSON(http.StatusOK, result)
+	}
 }

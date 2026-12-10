@@ -106,11 +106,6 @@ func ResponsesItemsPrefixMatchRaw(history []types.ResponsesItem, raw []json.RawM
 	return ResponsesItemsPrefixMatch(history, current)
 }
 
-func ResponsesItemsPrefixOverlap(history, current []types.ResponsesItem) int {
-	end, _ := ResponsesItemsPrefixMatch(history, current)
-	return end
-}
-
 func isResponsesReasoningItem(item types.ResponsesItem) bool { return item.Type == "reasoning" }
 
 func IsResponsesCompactionType(typ string) bool {
@@ -228,23 +223,6 @@ func ResponsesRawItemsContainCompaction(items []json.RawMessage) bool {
 		}
 	}
 	return false
-}
-
-func responsesItemsEqual(left, right []types.ResponsesItem) bool {
-	if len(left) != len(right) {
-		return false
-	}
-	for index := range left {
-		if !responsesItemEqual(left[index], right[index]) {
-			return false
-		}
-	}
-	return true
-}
-
-func responsesItemRawEqual(left types.ResponsesItem, raw json.RawMessage) bool {
-	var right types.ResponsesItem
-	return json.Unmarshal(raw, &right) == nil && responsesItemEqual(left, right)
 }
 
 func responsesItemEqual(left, right types.ResponsesItem) bool {

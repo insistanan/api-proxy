@@ -5,8 +5,9 @@
     :description="remotePreview?.source"
     size="lg"
     :busy="remoteInstalling"
+    :confirm="{ text: '安装', disabled: !remotePreview }" @confirm="installRemote"
   >
-    <UiAlert v-if="remoteError" type="error" variant="tonal" class="mb-4">{{ remoteError }}</UiAlert>
+    <UiAlert v-if="remoteError" type="error" class="mb-4">{{ remoteError }}</UiAlert>
     <div v-if="remotePreview" class="text-sm mb-4">{{ remotePreview.description }}</div>
     <div v-if="remotePreview" class="flex flex-wrap gap-2 mb-4">
       <UiBadge size="small" label>{{ remotePreview.files.length }} 个文件</UiBadge>
@@ -34,9 +35,7 @@
       item-title="agent"
       item-value="key"
       label="同时安装到（可选）"
-      variant="outlined"
       multiple
-      chips
       :disabled="remoteInstalling"
     />
     <UiSelect
@@ -45,14 +44,13 @@
       item-title="title"
       item-value="value"
       label="分组（可选，可输入新建）"
-      variant="outlined"
       searchable
       creatable
       clearable
       class="mt-4"
       :disabled="remoteInstalling"
     />
-    <UiAlert type="warning" density="compact" variant="tonal" class="mb-4"
+    <UiAlert type="warning" class="mb-4"
       >安装到项目 Skills 目录，并更新已勾选的客户端副本。安装会整目录替换同名 Skill；预览过期后需重新预览。远程脚本仅保存为文件。</UiAlert
     >
     <div v-if="remotePreview" class="file-list">
@@ -62,16 +60,6 @@
         ><span class="text-muted-foreground">{{ formatBytes(file.size) }}</span>
       </div>
     </div>
-    <template #actions>
-      <UiButton variant="text" :disabled="remoteInstalling" @click="remotePreviewDialog = false">取消</UiButton>
-      <UiButton
-        color="primary"
-        :disabled="!remotePreview"
-        :loading="remoteInstalling"
-        @click="installRemote"
-        >安装</UiButton
-      >
-    </template>
   </AppDialog>
 </template>
 

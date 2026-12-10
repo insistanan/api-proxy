@@ -1,35 +1,29 @@
 <template>
   <div>
     <UiSelect
-      :model-value="serviceType"
+      v-model="form.serviceType"
       label="上游 API 协议 *"
       :items="imagesProtocolOptions"
       :rules="[validateProtocol]"
-      :error-messages="serviceType && !isImagesServiceType(serviceType) ? '该图片协议不受支持，请重新选择' : ''"
+      :error-messages="form.serviceType && !isImagesServiceType(form.serviceType) ? '该图片协议不受支持，请重新选择' : ''"
       prepend-inner-icon="mdi-cog"
-      variant="outlined"
-      density="comfortable"
-      @update:model-value="$emit('update:serviceType', $event)"
     />
     <UiSelect
-      v-if="serviceType === 'responses'"
+      v-if="form.serviceType === 'responses'"
+      v-model="form.responsesModel"
       searchable
       creatable
-      :model-value="responsesModel"
       label="Responses 主模型（上游对话模型）*"
       placeholder="点击查询上游模型，也可手动输入"
-      :items="modelOptions"
+      :items="targetModelOptions"
       item-title="title"
       item-value="value"
       :return-object="false"
-      :loading="modelsLoading"
-      :error-messages="modelsError"
+      :loading="fetchingModels"
+      :error-messages="fetchModelsError"
       :rules="[validateResponsesModel]"
-      variant="outlined"
-      density="comfortable"
       class="mt-4"
-      @focus="$emit('fetch-models')"
-      @update:model-value="$emit('update:responsesModel', $event)"
+      @focus="handleFetchModels('')"
     />
   </div>
 </template>
@@ -37,21 +31,11 @@
 <script setup lang="ts">
 import UiSelect from '@/shared/ui/select/Select.vue'
 // 快速添加与详细编辑共用协议表单，避免默认值、必填校验和提示文案漂移。
-import type { ChannelFormState } from '@/features/channels/composables/useChannelEditor'
+import type { useChannelModal } from '@/features/channels/composables/useChannelModal'
 import { imagesProtocolOptions, isImagesServiceType } from '@/features/channels/utils/imagesChannelProtocol'
 
-defineProps<{
-  serviceType: ChannelFormState['serviceType']
-  responsesModel: string
-  modelOptions: Array<{ title: string; value: string }>
-  modelsLoading: boolean
-  modelsError: string
-}>()
-defineEmits<{
-  'update:serviceType': [value: ChannelFormState['serviceType']]
-  'update:responsesModel': [value: string]
-  'fetch-models': []
-}>()
+const { editor } = defineProps<{ editor: ReturnType<typeof useChannelModal> }>()
+const { form, targetModelOptions, fetchingModels, fetchModelsError, handleFetchModels } = editor
 
 const validateProtocol = (value: unknown) => (
   typeof value === 'string' && isImagesServiceType(value)

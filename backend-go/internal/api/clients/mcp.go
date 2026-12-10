@@ -3,10 +3,10 @@ package clients
 import (
 	"errors"
 	"fmt"
+	"insistanan/api-proxy/internal/api/common"
 
 	"github.com/gin-gonic/gin"
 
-	"insistanan/api-proxy/internal/clients"
 	"insistanan/api-proxy/internal/clients/filetxn"
 	"insistanan/api-proxy/internal/clients/mcpsync"
 )
@@ -50,24 +50,7 @@ func (api *MCPAPI) Toggle() gin.HandlerFunc {
 			return
 		}
 		result, err := api.service.Toggle(mcpsync.ToggleRequest{Revision: *req.Revision, AgentRevision: *req.AgentRevision, Agent: req.Agent, Server: req.Server, Enabled: *req.Enabled})
-		if err != nil {
-			if filetxn.Committed(err) || errors.Is(err, filetxn.ErrConflict) {
-				respondClientFileError(c, err)
-				return
-			}
-			switch {
-			case errors.Is(err, mcpsync.ErrInvalidServers):
-				c.JSON(400, gin.H{"error": err.Error()})
-			case errors.Is(err, mcpsync.ErrRevisionConflict):
-				c.JSON(409, gin.H{"error": err.Error(), "code": "revision_conflict"})
-			case errors.Is(err, mcpsync.ErrAgentConflict):
-				c.JSON(409, gin.H{"error": err.Error(), "code": "agent_config_conflict"})
-			default:
-				c.JSON(500, gin.H{"error": err.Error()})
-			}
-			return
-		}
-		c.JSON(200, gin.H{"success": true, "revision": result.Revision, "agents": result.Agents})
+		writeMCPResult(c, result, err, false)
 	}
 }
 
@@ -91,8 +74,7 @@ func (api *MCPAPI) Save() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		c.Header("Cache-Control", "no-store")
 		var req saveMCPRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(400, gin.H{"error": "MCP 配置请求无效"})
+		if !common.BindJSON(c, &req, "MCP 配置请求无效") {
 			return
 		}
 		if req.Revision == nil {
@@ -101,34 +83,25 @@ func (api *MCPAPI) Save() gin.HandlerFunc {
 		}
 
 		result, err := api.service.Save(*req.Revision, req.Servers, req.Adoptions...)
-		if err != nil {
-			if filetxn.Committed(err) || errors.Is(err, filetxn.ErrConflict) {
-				respondClientFileError(c, err)
-				return
-			}
-			switch {
-			case errors.Is(err, mcpsync.ErrInvalidServers):
-				c.JSON(400, gin.H{"error": err.Error()})
-			case errors.Is(err, mcpsync.ErrRevisionConflict):
-				c.JSON(409, gin.H{"error": err.Error(), "code": "revision_conflict"})
-			case errors.Is(err, mcpsync.ErrAgentConflict):
-				c.JSON(409, gin.H{"error": err.Error(), "code": "agent_config_conflict"})
-			case errors.Is(err, mcpsync.ErrAgentPrepare):
-				c.JSON(500, gin.H{"error": err.Error(), "code": "agent_config_invalid"})
-			default:
-				c.JSON(500, gin.H{"error": err.Error()})
-			}
-			return
-		}
-		c.JSON(200, gin.H{"success": true, "revision": result.Revision, "agents": result.Agents})
+		writeMCPResult(c, result, err, true)
 	}
 }
 
-// ListClientMCP 只发现各客户端原生配置中的 MCP。
-func ListClientMCP() gin.HandlerFunc {
-	return func(c *gin.Context) {
-		agents, detected := clients.DiscoverClientMCP()
-		c.Header("Cache-Control", "no-store")
-		c.JSON(200, gin.H{"agents": agents, "detected": detected})
+func writeMCPResult(c *gin.Context, result mcpsync.SaveResult, err error, distributed bool) {
+	switch {
+	case err == nil:
+		c.JSON(200, gin.H{"success": true, "revision": result.Revision, "agents": result.Agents})
+	case filetxn.Committed(err), errors.Is(err, filetxn.ErrConflict):
+		respondClientFileError(c, err)
+	case errors.Is(err, mcpsync.ErrInvalidServers):
+		c.JSON(400, gin.H{"error": err.Error()})
+	case errors.Is(err, mcpsync.ErrRevisionConflict):
+		c.JSON(409, gin.H{"error": err.Error(), "code": "revision_conflict"})
+	case errors.Is(err, mcpsync.ErrAgentConflict):
+		c.JSON(409, gin.H{"error": err.Error(), "code": "agent_config_conflict"})
+	case distributed && errors.Is(err, mcpsync.ErrAgentPrepare):
+		c.JSON(500, gin.H{"error": err.Error(), "code": "agent_config_invalid"})
+	default:
+		c.JSON(500, gin.H{"error": err.Error()})
 	}
 }

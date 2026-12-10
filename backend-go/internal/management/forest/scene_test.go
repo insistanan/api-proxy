@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestScene_CompletePersistentAndRevisionAware(t *testing.T) {
@@ -14,42 +16,28 @@ func TestScene_CompletePersistentAndRevisionAware(t *testing.T) {
 	store := openTestForest(t, filepath.Join(t.TempDir(), "forest.db"), testUsage{})
 	seedEcology(t, store, 300, now)
 	scene, err := store.Scene(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	if len(scene.Trees) != 300 || len(scene.Companions) < 20 || scene.Bounds.MinTreeSpacing != 34 {
 		t.Fatalf("场景被分页截断: trees=%d companions=%d", len(scene.Trees), len(scene.Companions))
 	}
 	foundStorm, foundStones := false, false
 	for _, c := range scene.Companions {
-		if c.Round < 3 && c.Type == "aphids" {
-			t.Fatal("瓢虫到达后仍输出蚜虫")
-		}
+		require.False(t, c.Round < 3 && c.Type == "aphids", "瓢虫到达后仍输出蚜虫")
 		if c.ID == "storm:0" {
 			foundStorm = true
-			if c.TreeID != 40 {
-				t.Fatal("风暴伴生物挂点被受影响树改写")
-			}
+			require.False(t, c.TreeID != 40, "风暴伴生物挂点被受影响树改写")
 		}
 		if c.ID == "stones:0" {
 			foundStones = true
 		}
 	}
-	if !foundStorm || !foundStones {
-		t.Fatal("风暴与踏石不能互相覆盖")
-	}
+	require.False(t, !foundStorm || !foundStones, "风暴与踏石不能互相覆盖")
 	unchanged, err := store.Scene(ctx, &scene.Revision)
-	if err != nil || unchanged != nil {
-		t.Fatalf("未变场景应返回空: %v", err)
-	}
+	require.False(t, err != nil || unchanged != nil, "未变场景应返回空: %v", err)
 	name := "林间第一棵"
-	if err := store.EditTree(ctx, 1, TreeEdit{Name: &name}, now); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, store.EditTree(ctx, 1, TreeEdit{Name: &name}, now))
 	updated, err := store.Scene(ctx, &scene.Revision)
-	if err != nil || updated == nil || updated.Revision <= scene.Revision || updated.Trees[0].Name != name {
-		t.Fatalf("编辑后未更新场景: %v", err)
-	}
+	require.False(t, err != nil || updated == nil || updated.Revision <= scene.Revision || updated.Trees[0].Name != name, "编辑后未更新场景: %v", err)
 	for _, test := range []struct{ x, y float64 }{{10000, 0}, {scene.Trees[1].X, scene.Trees[1].Y}, {scene.Terrain.Pond.X, scene.Terrain.Pond.Y}} {
 		if err := store.EditTree(ctx, 1, TreeEdit{X: &test.x, Y: &test.y}, now); !errors.Is(err, ErrInvalid) {
 			t.Fatalf("非法位置未拒绝: %+v %v", test, err)
@@ -66,24 +54,14 @@ func TestScene_CompletePersistentAndRevisionAware(t *testing.T) {
 	}
 	for _, id := range []string{"trail", "watchtower", "stele"} {
 		prior, err := store.Scene(ctx, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := store.Redeem(ctx, id, now); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
+		require.NoError(t, store.Redeem(ctx, id, now))
 		next, err := store.Scene(ctx, &prior.Revision)
-		if err != nil || next == nil || next.Revision <= prior.Revision {
-			t.Fatalf("兑换地标未更新场景: %s %v", id, err)
-		}
+		require.False(t, err != nil || next == nil || next.Revision <= prior.Revision, "兑换地标未更新场景: %s %v", id, err)
 	}
 	final, err := store.Scene(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(final.Terrain.Landmarks) != 2 || len(final.Terrain.Trail) == 0 {
-		t.Fatal("景观拥有状态未接入场景")
-	}
+	require.NoError(t, err)
+	require.False(t, len(final.Terrain.Landmarks) != 2 || len(final.Terrain.Trail) == 0, "景观拥有状态未接入场景")
 }
 
 func TestEcology_RoundThresholdsAndCompanionLifecycle(t *testing.T) {
@@ -95,12 +73,8 @@ func TestEcology_RoundThresholdsAndCompanionLifecycle(t *testing.T) {
 		seedEcology(t, store, 1, now)
 		if kind, ok := thresholds[(n-1)%96+1]; ok {
 			var count int
-			if err := store.db.QueryRow(`SELECT COUNT(*) FROM forest_events WHERE key=?`, kind+":"+string(rune('0'+(n-1)/96))).Scan(&count); err != nil {
-				t.Fatal(err)
-			}
-			if count != 1 {
-				t.Fatalf("第 %d 棵未触发 %s", n, kind)
-			}
+			require.NoError(t, store.db.QueryRow(`SELECT COUNT(*) FROM forest_events WHERE key=?`, kind+":"+string(rune('0'+(n-1)/96))).Scan(&count))
+			require.False(t, count != 1, "第 %d 棵未触发 %s", n, kind)
 		}
 		if n == 4 {
 			if _, err := store.Event(ctx, "aphids:0"); !errors.Is(err, ErrNotFound) {
@@ -109,12 +83,8 @@ func TestEcology_RoundThresholdsAndCompanionLifecycle(t *testing.T) {
 		}
 		if n == 5 {
 			scene, err := store.Scene(ctx, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if len(scene.Companions) != 1 || scene.Companions[0].Type != "aphids" {
-				t.Fatal("虫害伴生物缺失")
-			}
+			require.NoError(t, err)
+			require.False(t, len(scene.Companions) != 1 || scene.Companions[0].Type != "aphids", "虫害伴生物缺失")
 		}
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"insistanan/api-proxy/internal/infra/upstreamcontrol"
+	"insistanan/api-proxy/internal/storage/sqlitedb"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -103,15 +104,13 @@ func (s *Service) generateProfile(ctx context.Context, previous Profile) error {
 	}
 	categories := map[string]*category{}
 	strengths := []string{}
-	for rows.Next() {
+	if err := sqlitedb.VisitRows(rows, func(row sqlitedb.Scanner) error {
 		var raw string
-		if err := rows.Scan(&raw); err != nil {
-			rows.Close()
+		if err := row.Scan(&raw); err != nil {
 			return err
 		}
 		var report ReviewContent
 		if err := json.Unmarshal([]byte(raw), &report); err != nil {
-			rows.Close()
 			return err
 		}
 		strengths = append(strengths, report.Strengths...)
@@ -125,11 +124,9 @@ func (s *Service) generateProfile(ctx context.Context, previous Profile) error {
 				entry.Examples = append(entry.Examples, item)
 			}
 		}
-	}
-	err = rows.Err()
-	closeErr := rows.Close()
-	if err != nil || closeErr != nil {
-		return errors.Join(err, closeErr)
+		return nil
+	}); err != nil {
+		return err
 	}
 	input, err := json.Marshal(map[string]any{"categories": categories, "strengths": strengths, "previous": previous.Content})
 	if err != nil {

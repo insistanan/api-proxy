@@ -9,11 +9,6 @@ import (
 // 上游渠道地址约定：BaseURL 以 "#" 结尾表示"地址已完整，跳过自动版本前缀"。
 var versionSuffixPattern = regexp.MustCompile(`/v\d+[a-z]*$`)
 
-// HasVersionSuffix 判断（已规整的）baseURL 是否以版本号段结尾。
-func HasVersionSuffix(baseURL string) bool {
-	return versionSuffixPattern.MatchString(baseURL)
-}
-
 // BuildUpstreamURL 按上游渠道地址约定拼接完整 URL，是"#"后缀与版本前缀
 // 规则的唯一出处：
 //

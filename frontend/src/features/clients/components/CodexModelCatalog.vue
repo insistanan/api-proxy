@@ -1,5 +1,5 @@
 <template>
-  <UiCard elevation="0" class="settings-card agent-config-panel">
+  <UiCard class="settings-card agent-config-panel">
     <div class="agent-config-panel-header">
       <div>
         <div class="agent-config-panel-title">模型目录</div>
@@ -8,10 +8,10 @@
     </div>
     <hr class="border-0 border-t border-border" />
     <div class="p-4 p-5">
-      <UiAlert v-if="settings?.modelsError" type="warning" variant="tonal" density="compact" class="mb-4">
+      <UiAlert v-if="settings?.modelsError" type="warning" class="mb-4">
         models.json 解析失败：{{ settings.modelsError }}
       </UiAlert>
-      <UiAlert v-else-if="settings?.builtinError" type="warning" variant="tonal" density="compact" class="mb-4">
+      <UiAlert v-else-if="settings?.builtinError" type="warning" class="mb-4">
         内置模型清单获取失败：{{ settings.builtinError }}
       </UiAlert>
 
@@ -21,28 +21,22 @@
           默认模型
         </div>
         <div class="grid grid-cols-12 gap-4">
-          <div class="min-w-0 col-span-12 sm:col-span-5"  >
-            <UiSelect
-              v-model="defaultModel"
-              :items="modelOptions"
-              item-title="title"
-              item-value="value"
-              label="model"
-              variant="outlined"
-              density="comfortable"
-              :disabled="!selectableModels.length"
-            />
-          </div>
-          <div class="min-w-0 col-span-12 sm:col-span-4"  >
-            <UiSelect
-              v-model="defaultEffort"
-              :items="effortOptions"
-              label="推理强度"
-              variant="outlined"
-              density="comfortable"
-              :disabled="!defaultModel"
-            />
-          </div>
+          <UiSelect
+v-model="defaultModel"
+            class="min-w-0 col-span-12 sm:col-span-5"
+            :items="modelOptions"
+            item-title="title"
+            item-value="value"
+            label="model"
+            :disabled="!selectableModels.length"
+          />
+          <UiSelect
+v-model="defaultEffort"
+            class="min-w-0 col-span-12 sm:col-span-4"
+            :items="effortOptions"
+            label="推理强度"
+            :disabled="!defaultModel"
+          />
           <div   class="min-w-0 col-span-12 sm:col-span-3 flex items-center">
             <UiButton
               color="primary"
@@ -58,7 +52,7 @@
         </div>
       </section>
 
-      <UiTable v-if="models.length" density="comfortable">
+      <UiTable v-if="models.length">
         <thead>
           <tr>
             <th>模型</th>
@@ -107,73 +101,51 @@
           </tr>
         </tbody>
       </UiTable>
-      <UiAlert v-else type="info" variant="tonal" density="compact">尚未登记自定义模型。</UiAlert>
+      <UiAlert v-else type="info">尚未登记自定义模型。</UiAlert>
 
-      <AppDialog v-model="form.visible" :title="form.editing ? `编辑模型：${form.slug}` : '新增模型'" size="lg">
+      <AppDialog v-model="form.visible" :title="form.editing ? `编辑模型：${form.slug}` : '新增模型'" size="lg" :confirm="{ text: form.editing ? '保存修改' : '新增模型', icon: 'mdi-content-save', loading: savingModel, disabled: !formValid }" :cancel-action="closeForm" @confirm="saveModel">
         <div class="grid grid-cols-12 gap-4">
           <div class="min-w-0 col-span-12 sm:col-span-6"  >
             <UiInput
               v-if="!form.editing"
               v-model.trim="form.slug"
               label="Slug"
-              variant="outlined"
               density="comfortable"
               placeholder="例如 my-deepseek"
             />
-            <UiInput v-else v-model="form.slug" label="Slug" variant="outlined" density="comfortable" disabled />
+            <UiInput v-else v-model="form.slug" label="Slug" density="comfortable" disabled />
           </div>
-          <div class="min-w-0 col-span-12 sm:col-span-6"  >
-            <UiInput v-model.trim="form.displayName" label="显示名称" variant="outlined" density="comfortable" placeholder="留空则使用 slug" />
-          </div>
-          <div class="min-w-0 col-span-12 sm:col-span-6"  >
-            <UiInput v-model.trim="form.description" label="描述" variant="outlined" density="comfortable" />
-          </div>
+          <UiInput v-model.trim="form.displayName" class="min-w-0 col-span-12 sm:col-span-6" label="显示名称" density="comfortable" placeholder="留空则使用 slug" />
+          <UiInput v-model.trim="form.description" class="min-w-0 col-span-12 sm:col-span-6" label="描述" density="comfortable" />
           <div class="min-w-0 col-span-12 sm:col-span-4"  >
-            <UiSwitch v-model="form.supportsImage" color="primary" label="图片输入" />
+            <UiSwitch v-model="form.supportsImage" label="图片输入" />
           </div>
-          <div class="min-w-0 col-span-12 sm:col-span-4"  >
-            <UiInput
-              v-model.number="form.contextWindow"
-              type="number"
-              label="上下文窗口"
-              variant="outlined"
-              density="comfortable"
-              min="1"
-            />
-          </div>
-          <div class="min-w-0 col-span-12 sm:col-span-4"  >
-            <UiSelect
-              v-model="form.defaultReasoningLevel"
-              :items="formReasoningLevels"
-              label="默认推理档位"
-              variant="outlined"
-              density="comfortable"
-              :disabled="!formReasoningLevels.length"
-            />
-          </div>
+          <UiInput
+v-model.number="form.contextWindow"
+            class="min-w-0 col-span-12 sm:col-span-4"
+            type="number"
+            label="上下文窗口"
+            density="comfortable"
+            min="1"
+          />
+          <UiSelect
+v-model="form.defaultReasoningLevel"
+            class="min-w-0 col-span-12 sm:col-span-4"
+            :items="formReasoningLevels"
+            label="默认推理档位"
+            :disabled="!formReasoningLevels.length"
+          />
         </div>
-        <template #actions>
-          <UiButton variant="text" @click="closeForm">取消</UiButton>
-          <UiButton color="primary" prepend-icon="mdi-content-save" :loading="savingModel" :disabled="!formValid" @click="saveModel">
-            {{ form.editing ? '保存修改' : '新增模型' }}
-          </UiButton>
-        </template>
+
       </AppDialog>
     </div>
   </UiCard>
-  <ConfirmDialog
-    :model-value="pendingConfirm !== null"
-    :message="pendingConfirm?.message ?? ''"
-    :title="pendingConfirm?.title"
-    :confirm-text="pendingConfirm?.confirmText"
-    :cancel-text="pendingConfirm?.cancelText"
-    :confirm-color="pendingConfirm?.confirmColor"
-    @update:model-value="cancelConfirm"
-    @confirm="acceptConfirm"
-  />
+  <ConfirmDialog v-bind="confirmDialog" />
 </template>
 
 <script setup lang="ts">
+import { runWithBusy } from '@/shared/composables/runWithBusy'
+
 import UiButton from '@/shared/ui/button/Button.vue'
 import UiCard from '@/shared/ui/card/Card.vue'
 import UiSwitch from '@/shared/ui/check/Switch.vue'
@@ -200,7 +172,7 @@ import AppDialog from '@/shared/components/overlay/AppDialog.vue'
 import { useConfirm } from '@/shared/composables/useConfirm'
 
 const { showToast } = useToast()
-const { pending: pendingConfirm, askConfirm, acceptConfirm, cancelConfirm } = useConfirm()
+const { askConfirm, dialog: confirmDialog } = useConfirm()
 
 const props = defineProps<{ settings: CodexSettings | null }>()
 const emit = defineEmits<{ saved: [] }>()
@@ -317,8 +289,7 @@ const closeForm = () => {
 }
 
 const saveModel = async () => {
-  savingModel.value = true
-  try {
+  return runWithBusy(savingModel, async () => {
     const payload: SaveCodexModelCatalog = {
       revision: form.revision,
       action: 'upsert',
@@ -333,17 +304,14 @@ const saveModel = async () => {
     showToast(`已保存到 ${response.modelsPath}`, 'success')
     closeForm()
     emit('saved')
-  } catch (saveError) {
+  }, (saveError) => {
     showToast(saveError instanceof Error ? saveError.message : '保存模型失败', 'error')
-  } finally {
-    savingModel.value = false
-  }
+  })
 }
 
 const saveDefault = async () => {
   if (!defaultModel.value) return
-  savingDefault.value = true
-  try {
+  return runWithBusy(savingDefault, async () => {
     const payload: SaveCodexModelCatalog = {
       action: 'setDefault',
       slug: defaultModel.value,
@@ -357,11 +325,9 @@ const saveDefault = async () => {
     const response = await clientConfigApi.saveCodexModelCatalog(payload)
     showToast(`已写入 ${response.configPath}`, 'success')
     emit('saved')
-  } catch (saveError) {
+  }, (saveError) => {
     showToast(saveError instanceof Error ? saveError.message : '写入默认模型失败', 'error')
-  } finally {
-    savingDefault.value = false
-  }
+  })
 }
 
 const deleteModel = (model: CodexCatalogModel) => {

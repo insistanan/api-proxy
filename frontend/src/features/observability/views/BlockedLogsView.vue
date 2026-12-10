@@ -27,7 +27,7 @@
       @reset="resetFilters"
     />
 
-    <UiAlert v-if="error" type="error" variant="tonal" density="compact" closable @click:close="error = ''">
+    <UiAlert v-if="error" type="error" closable @click:close="error = ''">
       {{ error }}
     </UiAlert>
 
@@ -58,15 +58,11 @@
               v-model="pageSize"
               :items="pageSizeItems"
               label="每页"
-              density="compact"
-              hide-details
               class="page-size-select"
             />
             <UiPagination
               v-model="page"
               :length="pageCount"
-              :total-visible="5"
-              density="compact"
               aria-label="拦截记录会话分页"
             />
           </div>
@@ -97,6 +93,7 @@
 </template>
 
 <script setup lang="ts">
+import { useLatestLoad } from '@/shared/composables/useLatestLoad'
 import UiButton from '@/shared/ui/button/Button.vue'
 import UiPagination from '@/shared/ui/data/Pagination.vue'
 import UiAlert from '@/shared/ui/feedback/Alert.vue'
@@ -171,15 +168,13 @@ const selectedLog = ref<BlockedLogEntry | null>(null)
 const deleteDialog = ref(false)
 const deletingLog = ref<BlockedLogEntry | null>(null)
 const clearDialog = ref(false)
-let listRevision = 0
-let detailRevision = 0
+const listReads = useLatestLoad(loading)
+const detailReads = useLatestLoad(detailLoading)
 let disposed = false
-watch(detailDialog, open => { if (!open) { detailRevision++; detailLoading.value = false } }, { flush: 'sync' })
+watch(detailDialog, open => { if (!open) detailReads.invalidate() }, { flush: 'sync' })
 let filterTimer: ReturnType<typeof setTimeout> | undefined
 onUnmounted(() => {
   disposed = true
-  listRevision++
-  detailRevision++
   if (filterTimer !== undefined) clearTimeout(filterTimer)
 })
 
@@ -191,22 +186,18 @@ const hasFilters = computed(() =>
 const asRFC3339 = (value: string) => (value ? new Date(value).toISOString() : '')
 
 const loadLogs = async () => {
-  const revision = ++listRevision
-  loading.value = true
   error.value = ''
-  try {
-    const response = await observabilityApi.getBlockedLogs({
-      apiType: apiType.value,
-      blockType: blockType.value,
-      category: category.value,
-      activeOnly: activeOnly.value,
-      from: asRFC3339(fromTime.value),
-      to: asRFC3339(toTime.value),
-      page: page.value,
-      pageSize: pageSize.value,
-      groupBy: 'conversation'
-    })
-    if (disposed || revision !== listRevision) return
+  return listReads.run(() => observabilityApi.getBlockedLogs({
+    apiType: apiType.value,
+    blockType: blockType.value,
+    category: category.value,
+    activeOnly: activeOnly.value,
+    from: asRFC3339(fromTime.value),
+    to: asRFC3339(toTime.value),
+    page: page.value,
+    pageSize: pageSize.value,
+    groupBy: 'conversation'
+  }), response => {
     groups.value = response.groups || []
     expandedRepeats.value = new Set()
     total.value = response.total || 0
@@ -226,15 +217,12 @@ const loadLogs = async () => {
     if (page.value > pageCount.value) {
       page.value = pageCount.value
     }
-  } catch (err) {
-    if (disposed || revision !== listRevision) return
-    error.value = err instanceof Error ? err.message : '加载拦截记录失败'
+  }, cause => {
+    error.value = cause instanceof Error ? cause.message : '加载拦截记录失败'
     groups.value = []
     total.value = 0
     totalGroups.value = 0
-  } finally {
-    if (revision === listRevision) loading.value = false
-  }
+  })
 }
 
 const applyFilters = () => {
@@ -257,21 +245,14 @@ const resetFilters = () => {
 }
 
 const openDetail = async (id: number) => {
-  const revision = ++detailRevision
   detailDialog.value = true
-  detailLoading.value = true
   selectedLog.value = null
-  try {
-    const detail = await observabilityApi.getBlockedLog(id)
-    if (disposed || revision !== detailRevision) return
+  return detailReads.run(() => observabilityApi.getBlockedLog(id), detail => {
     selectedLog.value = detail
-  } catch (err) {
-    if (disposed || revision !== detailRevision) return
+  }, cause => {
     detailDialog.value = false
-    error.value = err instanceof Error ? err.message : '加载拦截详情失败'
-  } finally {
-    if (revision === detailRevision) detailLoading.value = false
-  }
+    error.value = cause instanceof Error ? cause.message : '加载拦截详情失败'
+  })
 }
 
 const openDelete = (entry: BlockedLogEntry) => {
@@ -285,8 +266,8 @@ const confirmDelete = async () => {
   error.value = ''
   try {
     await observabilityApi.deleteBlockedLog(deletingLog.value.id)
-    listRevision++
-    detailRevision++
+    listReads.invalidate(false)
+    detailReads.invalidate(false)
     detailDialog.value = false
     deleteDialog.value = false
     deletingLog.value = null
@@ -303,8 +284,8 @@ const confirmClear = async () => {
   error.value = ''
   try {
     await observabilityApi.clearBlockedLogs()
-    listRevision++
-    detailRevision++
+    listReads.invalidate(false)
+    detailReads.invalidate(false)
     detailDialog.value = false
     clearDialog.value = false
     if (page.value === 1) await loadLogs()
