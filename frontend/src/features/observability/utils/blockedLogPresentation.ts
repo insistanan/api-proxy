@@ -97,15 +97,6 @@ export const isDangerousCmdType = (value: BlockedLogType) =>
 
 export const commandDecisionKey = (conversationId: string, commandHash: string) => `${conversationId}\0${commandHash}`
 
-// 命令名单按会话与完整命令身份匹配，旧记录没有身份时不能据展示片段授权。
-export const conversationDecision = (
-  decisions: Map<string, 'allow' | 'block'>,
-  entry: BlockedLogEntry
-): 'allow' | 'block' | undefined =>
-  entry.conversationId && entry.commandHash
-    ? decisions.get(commandDecisionKey(entry.conversationId, entry.commandHash))
-    : undefined
-
 export interface BlockedLogGroupDetailState {
   logs: BlockedLogEntry[]
   loading: boolean

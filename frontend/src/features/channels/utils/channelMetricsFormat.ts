@@ -5,14 +5,6 @@ import type { Channel, TimeWindowStats } from '@/types'
 import { formatTokenCount } from '@/shared/utils/format'
 import { cacheHitRate } from '@/shared/utils/tokens'
 
-/** 缓存命中率等级（用于着色）。 */
-export function getCacheRateLevel(rate?: number): string {
-  if (rate === undefined || rate === null || !Number.isFinite(rate)) return 'unknown'
-  if (rate >= 50) return 'high'
-  if (rate >= 20) return 'medium'
-  return 'low'
-}
-
 /** 成功率等级（用于着色）。 */
 export function getRateLevel(rate?: number): string {
   if (rate === undefined || rate === null) return 'unknown'
