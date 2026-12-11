@@ -105,15 +105,11 @@ func encodeConfigObject(known any, extra map[string]json.RawMessage) ([]byte, er
 	if err != nil {
 		return nil, err
 	}
-	return mergeJSONObjects(data, extra)
-}
-
-func mergeJSONObjects(known []byte, extra map[string]json.RawMessage) ([]byte, error) {
 	if len(extra) == 0 {
-		return known, nil
+		return data, nil
 	}
 	fields := make(map[string]json.RawMessage)
-	if err := json.Unmarshal(known, &fields); err != nil {
+	if err := json.Unmarshal(data, &fields); err != nil {
 		return nil, err
 	}
 	for key, value := range extra {
@@ -122,24 +118,6 @@ func mergeJSONObjects(known []byte, extra map[string]json.RawMessage) ([]byte, e
 		}
 	}
 	return json.Marshal(fields)
-}
-
-// decodeProvider 从原始 JSON 解码 provider，并保留未知字段。
-func decodeProvider(raw json.RawMessage) (ProviderConfig, error) {
-	var provider ProviderConfig
-	if err := json.Unmarshal(raw, &provider); err != nil {
-		return ProviderConfig{}, err
-	}
-	return provider, nil
-}
-
-// encodeProvider 将 provider 编码为原始 JSON。只写非零字段，避免空数组误落盘。
-func encodeProvider(provider ProviderConfig) (json.RawMessage, error) {
-	data, err := json.Marshal(provider)
-	if err != nil {
-		return nil, err
-	}
-	return data, nil
 }
 
 // IsValidAPIProtocol 校验 pi-agent 支持的 API 协议名。

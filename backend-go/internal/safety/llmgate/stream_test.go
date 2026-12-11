@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"insistanan/api-proxy/internal/protocol/types"
 )
 
 func TestCollectStream_TextTimingUsageAndCompletion(t *testing.T) {
@@ -23,7 +24,7 @@ func TestCollectStream_TextTimingUsageAndCompletion(t *testing.T) {
 			response := &http.Response{Body: io.NopCloser(strings.NewReader(tc.body))}
 			result, err := collectStream(context.Background(), response, tc.protocol, trace, time.Now().Add(-time.Second))
 			require.NoError(t, err)
-			require.Equal(t, "hello", extractText(result))
+			require.Equal(t, "hello", types.ClaudeResponseText(result))
 			require.GreaterOrEqual(t, trace.firstTokenMs, int64(1000))
 			require.Equal(t, 2, result.Usage.OutputTokens)
 			require.Equal(t, 5, result.Usage.CacheReadInputTokens)

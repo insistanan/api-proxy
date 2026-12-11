@@ -19,58 +19,37 @@ const (
 
 // NewMetricsManager 创建指标管理器
 func NewMetricsManager() *MetricsManager {
-	m := &MetricsManager{
-		keyMetrics:          make(map[string]*KeyMetrics),
-		windowSize:          defaultWindowSize,
-		failureThreshold:    defaultFailureThreshold,
-		circuitRecoveryTime: defaultCircuitRecovery,
-		stopCh:              make(chan struct{}),
-		doneCh:              make(chan struct{}),
-	}
-	// 启动后台熔断恢复任务
-	go m.cleanupCircuitBreakers()
-	return m
+	return NewMetricsManagerWithConfig(defaultWindowSize, defaultFailureThreshold)
 }
 
 // NewMetricsManagerWithConfig 创建带配置的指标管理器
 func NewMetricsManagerWithConfig(windowSize int, failureThreshold float64) *MetricsManager {
-	if windowSize < 3 {
-		windowSize = 3 // 最小 3
-	}
-	if failureThreshold <= 0 || failureThreshold > 1 {
-		failureThreshold = defaultFailureThreshold
-	}
-	m := &MetricsManager{
-		keyMetrics:          make(map[string]*KeyMetrics),
-		windowSize:          windowSize,
-		failureThreshold:    failureThreshold,
-		circuitRecoveryTime: defaultCircuitRecovery,
-		stopCh:              make(chan struct{}),
-		doneCh:              make(chan struct{}),
-	}
-	// 启动后台熔断恢复任务
+	m := newMetricsManager(windowSize, failureThreshold)
 	go m.cleanupCircuitBreakers()
 	return m
 }
 
-// NewMetricsManagerWithPersistence 创建带持久化的指标管理器
-func NewMetricsManagerWithPersistence(windowSize int, failureThreshold float64, store PersistenceStore, apiType string) *MetricsManager {
+func newMetricsManager(windowSize int, failureThreshold float64) *MetricsManager {
 	if windowSize < 3 {
 		windowSize = 3
 	}
 	if failureThreshold <= 0 || failureThreshold > 1 {
 		failureThreshold = defaultFailureThreshold
 	}
-	m := &MetricsManager{
+	return &MetricsManager{
 		keyMetrics:          make(map[string]*KeyMetrics),
 		windowSize:          windowSize,
 		failureThreshold:    failureThreshold,
 		circuitRecoveryTime: defaultCircuitRecovery,
 		stopCh:              make(chan struct{}),
 		doneCh:              make(chan struct{}),
-		store:               store,
-		apiType:             apiType,
 	}
+}
+
+// NewMetricsManagerWithPersistence 创建带持久化的指标管理器
+func NewMetricsManagerWithPersistence(windowSize int, failureThreshold float64, store PersistenceStore, apiType string) *MetricsManager {
+	m := newMetricsManager(windowSize, failureThreshold)
+	m.store, m.apiType = store, apiType
 
 	// 从持久化存储加载历史数据
 	if store != nil {
@@ -200,13 +179,5 @@ func (m *MetricsManager) getOrCreateKey(baseURL, apiKey string, channelIndex int
 	if metrics, exists := m.keyMetrics[metricsKey]; exists {
 		return metrics
 	}
-	metrics := &KeyMetrics{
-		MetricsKey:        metricsKey,
-		BaseURL:           baseURL,
-		KeyMask:           codec.MaskAPIKey(apiKey),
-		recentResults:     make([]bool, 0, m.windowSize),
-		pendingHistoryIdx: make(map[uint64]int),
-	}
-	m.keyMetrics[metricsKey] = metrics
-	return metrics
+	return m.getOrCreateKeyLocked(baseURL, metricsKey, codec.MaskAPIKey(apiKey))
 }

@@ -109,7 +109,7 @@ func buildImagesUpstreamRequest(c *gin.Context, upstream *config.UpstreamConfig,
 	}
 	common.RequestState(c).NativeImageCount = count
 
-	url := buildOpenAIEndpointURL(upstream.GetEffectiveBaseURL(), endpoint, upstream.UseFullURL)
+	url := upstreamreq.BuildUpstreamURL(upstream.GetEffectiveBaseURL(), "/v1", endpoint, upstream.UseFullURL)
 	req, err := http.NewRequestWithContext(c.Request.Context(), http.MethodPost, url, bytes.NewReader(bodyBytes))
 	if err != nil {
 		return nil, &config.ConfigError{Message: fmt.Sprintf("创建 Images 请求失败: %s", err)}
@@ -121,10 +121,6 @@ func buildImagesUpstreamRequest(c *gin.Context, upstream *config.UpstreamConfig,
 	}
 	upstreamreq.SetAuthenticationHeader(req.Header, apiKey)
 	return req, nil
-}
-
-func buildOpenAIEndpointURL(baseURL string, endpoint string, useFullURL ...bool) string {
-	return upstreamreq.BuildUpstreamURL(baseURL, "/v1", endpoint, useFullURL...)
 }
 
 func handleImagesSuccess(c *gin.Context, resp *http.Response, envCfg *config.EnvConfig, startTime time.Time, endpoint string, requestedStream, forceNonStream bool) (*types.Usage, error) {

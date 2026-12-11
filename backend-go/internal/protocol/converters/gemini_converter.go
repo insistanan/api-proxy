@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"insistanan/api-proxy/internal/infra/conversion"
+	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/contract"
 	"insistanan/api-proxy/internal/protocol/types"
 )
@@ -144,7 +145,7 @@ func convertGeminiTools(tools []types.GeminiTool, target string) []map[string]in
 		for _, fn := range tool.FunctionDeclarations {
 			schema := fn.JSONSchema()
 			if schema == nil {
-				schema = emptyOpenAIChatToolParameters()
+				schema = codec.EmptyToolParameters()
 			}
 			entry := map[string]interface{}{"name": fn.Name}
 			if fn.Description != "" || target == "openai" {

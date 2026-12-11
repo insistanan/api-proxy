@@ -13,13 +13,15 @@ export function rowsFromImagesExtraParams(params?: Record<string, string> | null
   }))
 }
 
-export function compileImagesExtraParams(rows: ImagesExtraParamRow[]): { params: Record<string, string>; error: string } {
+export function compileImagesExtraParams(
+  rows: ImagesExtraParamRow[],
+  validateKey = validateImagesExtraParamKey
+): { params: Record<string, string>; error: string } {
   const params: Record<string, string> = {}
   for (const row of rows) {
     const key = row.key.trim()
-    if (!key) return { params: {}, error: '自定义参数名不能为空' }
-    if (key.includes('\n') || key.includes('\r')) return { params: {}, error: '自定义参数名不能包含换行' }
-    if (key === 'model' || key === 'stream') return { params: {}, error: `自定义参数不能使用保留字段 ${key}` }
+    const keyError = validateKey(key)
+    if (keyError) return { params: {}, error: keyError }
     if (Object.prototype.hasOwnProperty.call(params, key)) {
       return { params: {}, error: `自定义参数名重复: ${key}` }
     }
@@ -29,6 +31,13 @@ export function compileImagesExtraParams(rows: ImagesExtraParamRow[]): { params:
     params[key] = value
   }
   return { params, error: '' }
+}
+
+function validateImagesExtraParamKey(key: string): string {
+  if (!key) return '自定义参数名不能为空'
+  if (/[\r\n]/.test(key)) return '自定义参数名不能包含换行'
+  if (key === 'model' || key === 'stream') return `自定义参数不能使用保留字段 ${key}`
+  return ''
 }
 
 export function validateImagesExtraParamValue(key: string, value: string): string {

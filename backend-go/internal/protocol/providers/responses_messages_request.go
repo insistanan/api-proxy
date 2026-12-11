@@ -96,10 +96,14 @@ func shouldSendOpenAIPromptCacheRetention(upstream *conversion.ConversionOptions
 }
 
 func buildClaudeResponsesPromptCacheKey(claudeReq *types.ClaudeRequest, upstream *conversion.ConversionOptions, model string) (string, error) {
+	return buildClaudePromptCacheKey(claudeReq, upstream, model, "claude-messages-to-openai-responses-v2", "claude-resp-")
+}
+
+func buildClaudePromptCacheKey(claudeReq *types.ClaudeRequest, upstream *conversion.ConversionOptions, model, protocol, prefix string) (string, error) {
 	// 仅用稳定前缀字段做 cache key：system/tools/model/channel/baseURL。
 	// system 文本与 tools schema 先做归一化，去掉 cache_control 等不影响语义的字段，避免 key 抖动。
 	stableParts := map[string]interface{}{
-		"protocol": "claude-messages-to-openai-responses-v2",
+		"protocol": protocol,
 		"model":    model,
 		"channel":  strings.TrimSpace(upstream.Name),
 		"baseURL":  strings.TrimRight(upstream.GetEffectiveBaseURL(), "/#"),
@@ -111,7 +115,7 @@ func buildClaudeResponsesPromptCacheKey(claudeReq *types.ClaudeRequest, upstream
 		return "", fmt.Errorf("生成 prompt_cache_key 失败: %w", err)
 	}
 	sum := sha256.Sum256([]byte(canonical))
-	return "claude-resp-" + hex.EncodeToString(sum[:])[:24], nil
+	return prefix + hex.EncodeToString(sum[:])[:24], nil
 }
 
 // normalizeToolsForPromptCacheKey 生成用于 cache key 的稳定 tools 视图（忽略 cache_control 等）。

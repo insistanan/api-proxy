@@ -314,20 +314,7 @@ func probeOpenAIModels(ctx context.Context, baseURL, apiKey string, provider pia
 	if err != nil {
 		return nil, "", err
 	}
-	endpoint, err := validateOutboundURL(modelURL)
-	if err != nil {
-		return nil, "", err
-	}
-	client := piAgentHTTPClient()
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
-	if err != nil {
-		return nil, "", err
-	}
-	if err := applyPiProbeIdentity(request, provider, apiKey); err != nil {
-		return nil, "", err
-	}
-	request.Header.Set("Accept", "application/json")
-	response, err := client.Do(request)
+	response, err := sendPiProbe(ctx, modelURL, apiKey, provider, true)
 	if err != nil {
 		return nil, "", err
 	}
@@ -372,19 +359,7 @@ func probeOpenAIModels(ctx context.Context, baseURL, apiKey string, provider pia
 
 // probeConnectivity 对 baseUrl 发起受限的 HTTP GET 连通性探测。
 func probeConnectivity(ctx context.Context, baseURL, apiKey string, provider piagent.ProviderConfig) (int, error) {
-	endpoint, err := validateOutboundURL(baseURL)
-	if err != nil {
-		return 0, err
-	}
-	client := piAgentHTTPClient()
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
-	if err != nil {
-		return 0, err
-	}
-	if err := applyPiProbeIdentity(request, provider, apiKey); err != nil {
-		return 0, err
-	}
-	response, err := client.Do(request)
+	response, err := sendPiProbe(ctx, baseURL, apiKey, provider, false)
 	if err != nil {
 		return 0, err
 	}
@@ -393,6 +368,25 @@ func probeConnectivity(ctx context.Context, baseURL, apiKey string, provider pia
 		return 0, err
 	}
 	return response.StatusCode, nil
+}
+
+// 探测共用地址校验、凭据解析和受限客户端；正文读取限制由各用途决定。
+func sendPiProbe(ctx context.Context, target, apiKey string, provider piagent.ProviderConfig, acceptJSON bool) (*http.Response, error) {
+	endpoint, err := validateOutboundURL(target)
+	if err != nil {
+		return nil, err
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil, err
+	}
+	if err := applyPiProbeIdentity(request, provider, apiKey); err != nil {
+		return nil, err
+	}
+	if acceptJSON {
+		request.Header.Set("Accept", "application/json")
+	}
+	return piAgentHTTPClient().Do(request)
 }
 
 // validateOutboundURL 校验出站地址仅允许 HTTP(S)，并拒绝云元数据地址（SSRF 防护）。

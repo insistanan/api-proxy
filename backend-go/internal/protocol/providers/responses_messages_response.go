@@ -109,17 +109,9 @@ func responsesResponseToClaude(resp *types.ResponsesResponse) (*types.ClaudeResp
 	if cacheReadTokens == 0 && resp.Usage.InputTokensDetails != nil {
 		cacheReadTokens = resp.Usage.InputTokensDetails.CachedTokens
 	}
-	claudeResp.Usage = &types.Usage{
-		InputTokens:                resp.Usage.InputTokens,
-		InputTotalTokens:           resp.Usage.InputTotalTokens,
-		UnattributedCacheInput:     resp.Usage.UnattributedCacheInput,
-		OutputTokens:               resp.Usage.OutputTokens,
-		CacheCreationInputTokens:   resp.Usage.CacheCreationInputTokens,
-		CacheCreation5mInputTokens: resp.Usage.CacheCreation5mInputTokens,
-		CacheCreation1hInputTokens: resp.Usage.CacheCreation1hInputTokens,
-		CacheReadInputTokens:       cacheReadTokens,
-		CacheTTL:                   resp.Usage.CacheTTL,
-	}
+	usage := resp.Usage.MetricsUsage()
+	usage.CacheReadInputTokens = cacheReadTokens
+	claudeResp.Usage = &usage
 	return claudeResp, nil
 }
 

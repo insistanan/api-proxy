@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -299,11 +300,8 @@ func (s *Service) scanSessionRoot(ctx context.Context, agent, sessionRoot string
 		return nil, state
 	}
 	state.Exists = true
-	type scannedFile struct {
-		path string
-		info fs.FileInfo
-	}
-	files := []scannedFile{}
+	paths := []string{}
+	infoByPath := map[string]fs.FileInfo{}
 	walkErr := filepath.WalkDir(sessionRoot, func(path string, entry fs.DirEntry, walkErr error) error {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -331,23 +329,16 @@ func (s *Service) scanSessionRoot(ctx context.Context, agent, sessionRoot string
 				state.addError(path + ": " + infoErr.Error())
 				return nil
 			}
-			files = append(files, scannedFile{path: path, info: fileInfo})
+			paths = append(paths, path)
+			infoByPath[path] = fileInfo
 		}
-		if len(files) > 50000 {
+		if len(paths) > 50000 {
 			return fmt.Errorf("会话文件超过 50000，扫描未完成，请缩小数据目录")
 		}
 		return nil
 	})
 	if walkErr != nil {
 		state.addError(walkErr.Error())
-	}
-	infoByPath := make(map[string]fs.FileInfo, len(files))
-	paths := make([]string, len(files))
-	for i, file := range files {
-		paths[i] = file.path
-		if file.info != nil {
-			infoByPath[file.path] = file.info
-		}
 	}
 	paths = latestSessionFiles(agent, paths)
 	// 有界并发读取摘要，避免大量 JSONL 在冷缓存下逐个等待磁盘。
@@ -403,10 +394,7 @@ func latestSessionFiles(agent string, files []string) []string {
 				latest[dir] = path
 			}
 		}
-		files = nil
-		for _, path := range latest {
-			files = append(files, path)
-		}
+		files = slices.Collect(maps.Values(latest))
 	case "codex":
 		// 压缩和未压缩的同一 rollout 只展示一次，优先使用无需解压的文件。
 		byBase := map[string]string{}
@@ -416,10 +404,7 @@ func latestSessionFiles(agent string, files []string) []string {
 				byBase[base] = path
 			}
 		}
-		files = nil
-		for _, path := range byBase {
-			files = append(files, path)
-		}
+		files = slices.Collect(maps.Values(byBase))
 	}
 	return files
 }

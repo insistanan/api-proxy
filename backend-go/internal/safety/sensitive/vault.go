@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"io"
 	"regexp"
-	"sort"
 	"strings"
 	"sync"
 )
@@ -305,13 +304,7 @@ func (v *Vault) Mask(text string, matches []RedactionMatch) (string, error) {
 	if len(matches) == 0 {
 		return text, nil
 	}
-	matches = append([]RedactionMatch(nil), matches...)
-	sort.SliceStable(matches, func(i, j int) bool {
-		if matches[i].Start != matches[j].Start {
-			return matches[i].Start < matches[j].Start
-		}
-		return matches[i].End > matches[j].End
-	})
+	matches = sortedRedactionMatches(matches)
 
 	// 先校验完整区间，再批量加载本段需要的历史映射；非法输入不能触发持久写入。
 	last := 0
@@ -330,9 +323,14 @@ func (v *Vault) Mask(text string, matches []RedactionMatch) (string, error) {
 	if err := v.preloadOriginals(matches); err != nil {
 		return "", err
 	}
+	return v.maskSorted(text, matches)
+}
+
+// maskSorted applies ranges already ordered, validated, and preloaded by its caller.
+func (v *Vault) maskSorted(text string, matches []RedactionMatch) (string, error) {
 	var builder strings.Builder
 	builder.Grow(len(text))
-	last = 0
+	last := 0
 	for _, match := range matches {
 		if err := v.ctx.Err(); err != nil {
 			return "", err

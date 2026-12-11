@@ -70,48 +70,40 @@ func (h *contentSafetyPostResponseHook) Run(ctx context.Context, metadata HookCo
 		}
 		if root, ok := value.(map[string]interface{}); ok {
 			for _, segment := range extractResponseToolArgumentSegments(metadata.APIType, root) {
-				if isWhitelistedSegment(&contentSafetySnapshot{settings: snapshot.settings}, &segment) {
-					if err := recordWhitelistAllowed(ctx, metadata, h.recorder, segment); err != nil {
-						return result, err
-					}
-					continue
-				}
-				if allowlistSkipsWholeSegment(snapshot.settings.Allowlist, segment.Text) {
-					if err := recordAllowlistAllowed(ctx, metadata, h.recorder, segment); err != nil {
-						return result, err
-					}
-					continue
-				}
-				matches := snapshot.credential.FindField(segment.Field, segment.Text)
-				matches = filterAllowlistedMatches(matches, segment.Text, snapshot.settings.Allowlist, false)
-				if len(matches) == 0 {
-					continue
-				}
-				// 处置模式统一读全局 sensitiveData.mode（与请求方向 / 流式同口径）。
-				// block 才拦截；mask / audit 放行并写审计事件（响应方向段不可改写，
-				// mask 在此等价于"放行 + 留痕"，与流式 scanAttachedStreamCredentials 一致）。
-				if snapshot.settings.SensitiveData.Mode != config.ContentSafetyModeBlock {
-					if err := recordSafetyMatches(ctx, metadata, h.recorder, sensitive.BlockTypeCredential,
-						snapshot.settings.SensitiveData.Mode, segment, segment.Text, matches); err != nil {
-						return result, err
-					}
-					continue
-				}
-				first := matches[0]
-				return result, &ContentSafetyError{
-					BlockType: sensitive.BlockTypeCredential,
-					RuleName:  first.Rule,
-					Snippet: safetyHitSnippet("block", segment, segment.Text, safetyHit{
-						rule:   first.Rule,
-						start:  first.Start,
-						end:    first.End,
-						reveal: "[凭据已隐藏:" + first.Rule + "]",
-					}),
+				if err := scanResponseCredentials(ctx, metadata, h.recorder, snapshot.settings, snapshot.credential, segment); err != nil {
+					return result, err
 				}
 			}
 		}
 	}
 	return result, nil
+}
+
+// 响应凭据段不可改写：mask/audit 放行并留痕，block 返回命中，由交付方统一记录拦截。
+func scanResponseCredentials(ctx context.Context, metadata HookContext, recorder BlockedLogRecorder, settings config.ContentSafetyConfig, detector *sensitive.CredentialDetector, segment SafetySegment) error {
+	if isWhitelistedSegment(&contentSafetySnapshot{settings: settings}, &segment) {
+		return recordWhitelistAllowed(ctx, metadata, recorder, segment)
+	}
+	if allowlistSkipsWholeSegment(settings.Allowlist, segment.Text) {
+		return recordAllowlistAllowed(ctx, metadata, recorder, segment)
+	}
+	matches := detector.FindField(segment.Field, segment.Text)
+	matches = filterAllowlistedMatches(matches, segment.Text, settings.Allowlist, false)
+	if len(matches) == 0 {
+		return nil
+	}
+	if settings.SensitiveData.Mode != config.ContentSafetyModeBlock {
+		return recordSafetyMatches(ctx, metadata, recorder, sensitive.BlockTypeCredential,
+			settings.SensitiveData.Mode, segment, segment.Text, matches)
+	}
+	first := matches[0]
+	return &ContentSafetyError{
+		BlockType: sensitive.BlockTypeCredential,
+		RuleName:  first.Rule,
+		Snippet: safetyHitSnippet("block", segment, segment.Text, safetyHit{
+			rule: first.Rule, start: first.Start, end: first.End, reveal: "[凭据已隐藏:" + first.Rule + "]",
+		}),
+	}
 }
 
 // reviewDangerousMatch 对非流式响应中的危险命令命中做闸门审查。
@@ -126,6 +118,10 @@ func (h *contentSafetyPostResponseHook) reviewDangerousMatch(ctx context.Context
 	if verdict.Allow {
 		return nil
 	}
+	return commandGateRejection(match, sensitive.CommandIdentity(match), verdict)
+}
+
+func commandGateRejection(match sensitive.CommandMatch, commandHash string, verdict GateVerdict) *ContentSafetyError {
 	blockType := verdict.BlockType
 	if blockType == "" {
 		blockType = sensitive.BlockTypeDangerousCmdAI
@@ -135,7 +131,7 @@ func (h *contentSafetyPostResponseHook) reviewDangerousMatch(ctx context.Context
 		RuleName:    match.Rule,
 		Snippet:     fmt.Sprintf("mode=ai_gate source=assistant context=%s\n%s\n裁决: %s", match.Context, match.Command, verdict.Reason),
 		Command:     match.Command,
-		CommandHash: sensitive.CommandIdentity(match),
+		CommandHash: commandHash,
 		AIReview:    verdict.AIReview,
 		audited:     verdict.audited,
 	}

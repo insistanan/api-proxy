@@ -393,45 +393,14 @@ func buildSystemLogSummary(requestID string, rows []trafficRowMeta, meta *reques
 		}
 	}
 	if started != nil {
-		summary.CompactionKind, summary.CompactionEvidence = started.CompactionKind, started.CompactionEvidence
-		summary.PromptPreview = started.PromptPreview
-		summary.ClientFamily = started.ClientFamily
-		summary.IdentitySource = started.IdentitySource
-		summary.AgentID = started.AgentID
-		summary.ParentAgentID = started.ParentAgentID
-		summary.Context = started.Context
-		if started.ConversationID != "" {
-			summary.ConversationID = started.ConversationID
-		}
-		summary.RequestHash = started.RequestHash
-		summary.Client = started.Client
-		summary.StartedAt = started.StartedAt
-		if summary.Model == "" {
-			summary.Model = started.Model
-		}
+		applyLifecycleSummary(&summary, started, false)
 		summary.Status = "processing"
 		if meta != nil && meta.Retried {
 			summary.Status = "retrying"
 		}
 	}
 	if ended != nil {
-		summary.CompactionKind, summary.CompactionEvidence = ended.CompactionKind, ended.CompactionEvidence
-		summary.PromptPreview = ended.PromptPreview
-		summary.ClientFamily = ended.ClientFamily
-		summary.IdentitySource = ended.IdentitySource
-		if summary.AgentID == "" {
-			summary.AgentID = ended.AgentID
-		}
-		if summary.ParentAgentID == "" {
-			summary.ParentAgentID = ended.ParentAgentID
-		}
-		summary.Context = ended.Context
-		if summary.ConversationID == "" {
-			summary.ConversationID = ended.ConversationID
-		}
-		summary.RequestHash = ended.RequestHash
-		summary.Client = ended.Client
-		summary.StartedAt = ended.StartedAt
+		applyLifecycleSummary(&summary, ended, true)
 		summary.EndedAt = ended.EndedAt
 		summary.DurationMs = ended.DurationMs
 		summary.ClientStatusCode = ended.ClientStatusCode
@@ -439,9 +408,6 @@ func buildSystemLogSummary(requestID string, rows []trafficRowMeta, meta *reques
 		summary.StatusCode = ended.StatusCode
 		summary.ErrorType = ended.ErrorType
 		summary.ErrorMessage = ended.ErrorMessage
-		if summary.Model == "" {
-			summary.Model = ended.Model
-		}
 	}
 	summary.APIType = strings.ToLower(summary.APIType)
 	if summary.StartedAt == 0 && len(rows) > 0 {
@@ -451,6 +417,36 @@ func buildSystemLogSummary(requestID string, rows []trafficRowMeta, meta *reques
 		summary.StartedAt = meta.FirstAt
 	}
 	return summary
+}
+
+func applyLifecycleSummary(summary *SystemLogSummary, state *RequestLifecycle, ending bool) {
+	summary.CompactionKind, summary.CompactionEvidence = state.CompactionKind, state.CompactionEvidence
+	summary.PromptPreview = state.PromptPreview
+	summary.ClientFamily = state.ClientFamily
+	summary.IdentitySource = state.IdentitySource
+	summary.Context = state.Context
+	summary.RequestHash = state.RequestHash
+	summary.Client = state.Client
+	summary.StartedAt = state.StartedAt
+	if summary.Model == "" {
+		summary.Model = state.Model
+	}
+	if ending {
+		if summary.AgentID == "" {
+			summary.AgentID = state.AgentID
+		}
+		if summary.ParentAgentID == "" {
+			summary.ParentAgentID = state.ParentAgentID
+		}
+		if summary.ConversationID == "" {
+			summary.ConversationID = state.ConversationID
+		}
+		return
+	}
+	summary.AgentID, summary.ParentAgentID = state.AgentID, state.ParentAgentID
+	if state.ConversationID != "" {
+		summary.ConversationID = state.ConversationID
+	}
 }
 
 func parseTrafficLifecycle(phase, body string) (*RequestLifecycle, error) {

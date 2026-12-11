@@ -205,15 +205,9 @@ func (s *Store) expireTrafficBodies(cutoff int64) (bool, int64, error) {
 		id   int64
 		hash string
 	}
-	var bodies []bodyRow
-	for rows.Next() {
-		var body bodyRow
-		if err = rows.Scan(&body.id, &body.hash); err != nil {
-			break
-		}
-		bodies = append(bodies, body)
-	}
-	err = errors.Join(err, rows.Err(), rows.Close())
+	bodies, err := sqlitedb.CollectRows(rows, []bodyRow(nil), func(row sqlitedb.Scanner, body *bodyRow) error {
+		return row.Scan(&body.id, &body.hash)
+	})
 	if err != nil {
 		return s.bodyCleanupFailure(ctx, batch, err)
 	}

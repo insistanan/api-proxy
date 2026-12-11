@@ -144,11 +144,7 @@ func (c *Caller) Call(ctx context.Context, channelID string, prompt Prompt) (res
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	timeout := c.TimeoutSecs
-	if timeout <= 0 {
-		timeout = DefaultTimeoutSecs
-	}
-	callCtx, cancel := context.WithTimeout(upstreamcontrol.WithScope(ctx), time.Duration(timeout)*time.Second)
+	callCtx, cancel := context.WithTimeout(upstreamcontrol.WithScope(ctx), c.timeoutDuration())
 	defer cancel()
 	kinds, err := protocolKinds(prompt.Protocol)
 	if err != nil {
@@ -514,58 +510,49 @@ func (c *Caller) sendRequest(
 	request = request.WithContext(logger.ContextWithAttemptID(logger.ContextWithRequestID(request.Context(), trace.RequestID), attemptID))
 	request = request.WithContext(httpclient.WithSendObserver(request.Context(), func() { trace.sent = true }))
 	response, requestErr := httpclient.SendForUpstream(request, timeout, c.CfgManager, upstream, apiKey)
-	if requestErr != nil {
-		if upstreamcontrol.IsLocalError(requestErr) {
-			c.recordFinalizeNeutral(baseURL, apiKey, selection, metricsRequestID)
-			c.recordAttempt(selection, upstream, trace, attemptID, model, baseURL, apiKey, "failed", http.StatusServiceUnavailable, false, attemptStart, "local_admission", requestErr.Error(), retried, nil)
-			return nil, requestErr
+	if requestErr != nil && upstreamcontrol.IsLocalError(requestErr) {
+		c.recordFinalizeNeutral(baseURL, apiKey, selection, metricsRequestID)
+		c.recordAttempt(selection, upstream, trace, attemptID, model, baseURL, apiKey, "failed", http.StatusServiceUnavailable, false, attemptStart, "local_admission", requestErr.Error(), retried, nil)
+		return nil, requestErr
+	}
+	var streamed *types.ClaudeResponse
+	var body []byte
+	statusCode, errorType := 0, "network"
+	if requestErr == nil {
+		defer response.Body.Close()
+		statusCode, errorType = response.StatusCode, "read_response"
+		if statusCode >= 200 && statusCode < 300 && strings.Contains(response.Header.Get("Content-Type"), "text/event-stream") {
+			trace.stream = true
+			streamed, requestErr = collectStream(request.Context(), response, upstream.ServiceType, trace, attemptStart)
+			if requestErr == nil {
+				body, requestErr = codec.MarshalJSONNoEscape(streamed)
+			}
+		} else {
+			body, requestErr = readBoundedResponse(response)
 		}
+		_ = response.Body.Close()
+		if requestErr == nil && c.EnvConfig != nil && c.EnvConfig.Current().EnableResponseLogs && trace.APIType != "cmd_gate" {
+			logger.RecordTraffic(logger.TrafficLog{
+				RequestID:   trace.RequestID,
+				AttemptID:   attemptID,
+				Phase:       logger.PhaseUpstreamResponse,
+				APIType:     trace.APIType,
+				StatusCode:  statusCode,
+				HeadersJSON: logger.MaskedHeaderJSON(response.Header),
+				Body:        string(body),
+			})
+		}
+	}
+	if requestErr != nil {
 		if request.Context().Err() != nil {
 			c.recordFinalizeNeutral(baseURL, apiKey, selection, metricsRequestID)
-			c.recordAttempt(selection, upstream, trace, attemptID, model, baseURL, apiKey, "cancelled", 0, false, attemptStart, "cancelled", request.Context().Err().Error(), retried, nil)
+			c.recordAttempt(selection, upstream, trace, attemptID, model, baseURL, apiKey, "cancelled", statusCode, false, attemptStart, "cancelled", request.Context().Err().Error(), retried, nil)
 			return nil, request.Context().Err()
 		}
 		c.recordFinalizeFailure(baseURL, apiKey, selection, metricsRequestID)
 		c.ChannelScheduler.MarkURLFailure(selection.Kind, selection.ChannelIndex, baseURL)
 		err := &gateAttemptError{Err: requestErr, message: redactCallText(requestErr.Error(), apiKey)}
-		c.recordAttempt(selection, upstream, trace, attemptID, model, baseURL, apiKey, "failed", 0, false, attemptStart, "network", requestErr.Error(), retried, nil)
-		return nil, err
-	}
-	defer response.Body.Close()
-	var streamed *types.ClaudeResponse
-	var body []byte
-	var readErr error
-	if response.StatusCode >= 200 && response.StatusCode < 300 && strings.Contains(response.Header.Get("Content-Type"), "text/event-stream") {
-		trace.stream = true
-		streamed, readErr = collectStream(request.Context(), response, upstream.ServiceType, trace, attemptStart)
-		if readErr == nil {
-			body, readErr = codec.MarshalJSONNoEscape(streamed)
-		}
-	} else {
-		body, readErr = readBoundedResponse(response)
-	}
-	_ = response.Body.Close()
-	if readErr == nil && c.EnvConfig != nil && c.EnvConfig.Current().EnableResponseLogs && trace.APIType != "cmd_gate" {
-		logger.RecordTraffic(logger.TrafficLog{
-			RequestID:   trace.RequestID,
-			AttemptID:   attemptID,
-			Phase:       logger.PhaseUpstreamResponse,
-			APIType:     trace.APIType,
-			StatusCode:  response.StatusCode,
-			HeadersJSON: logger.MaskedHeaderJSON(response.Header),
-			Body:        string(body),
-		})
-	}
-	if readErr != nil {
-		if request.Context().Err() != nil {
-			c.recordFinalizeNeutral(baseURL, apiKey, selection, metricsRequestID)
-			c.recordAttempt(selection, upstream, trace, attemptID, model, baseURL, apiKey, "cancelled", response.StatusCode, false, attemptStart, "cancelled", request.Context().Err().Error(), retried, nil)
-			return nil, request.Context().Err()
-		}
-		c.recordFinalizeFailure(baseURL, apiKey, selection, metricsRequestID)
-		c.ChannelScheduler.MarkURLFailure(selection.Kind, selection.ChannelIndex, baseURL)
-		err := &gateAttemptError{Err: readErr, message: redactCallText(readErr.Error(), apiKey)}
-		c.recordAttempt(selection, upstream, trace, attemptID, model, baseURL, apiKey, "failed", response.StatusCode, false, attemptStart, "read_response", readErr.Error(), retried, nil)
+		c.recordAttempt(selection, upstream, trace, attemptID, model, baseURL, apiKey, "failed", statusCode, false, attemptStart, errorType, requestErr.Error(), retried, nil)
 		return nil, err
 	}
 	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
@@ -601,7 +588,7 @@ func (c *Caller) sendRequest(
 		c.recordAttempt(selection, upstream, trace, attemptID, model, baseURL, apiKey, "failed", response.StatusCode, false, attemptStart, "response_processing", err.Error(), retried, nil)
 		return nil, &gateAttemptError{Err: err, message: redactCallText(err.Error(), apiKey)}
 	}
-	result := extractText(claudeResponse)
+	result := types.ClaudeResponseText(claudeResponse)
 	if result == "" {
 		c.recordFinalizeFailure(baseURL, apiKey, selection, metricsRequestID)
 		err := fmt.Errorf("内部调用渠道 %q 未返回文字结果", upstream.Name)
@@ -715,21 +702,6 @@ func buildClaudeRequestBody(model string, prompt Prompt) ([]byte, error) {
 	}
 	request["messages"] = messages
 	return codec.MarshalJSONNoEscape(request)
-}
-
-// extractText 从 Claude 响应中拼接全部 text 块（与 visionlayer.extractResponseText 同口径，
-// 独立实现避免跨包导出）。
-func extractText(response *types.ClaudeResponse) string {
-	if response == nil {
-		return ""
-	}
-	parts := make([]string, 0, len(response.Content))
-	for _, block := range response.Content {
-		if strings.EqualFold(block.Type, "text") && strings.TrimSpace(block.Text) != "" {
-			parts = append(parts, strings.TrimSpace(block.Text))
-		}
-	}
-	return strings.Join(parts, "\n")
 }
 
 func (c *Caller) recordAttempt(

@@ -123,11 +123,7 @@ func scanReviewTask(row interface{ Scan(...any) error }) (ReviewTask, error) {
 }
 
 func (s *Store) ReviewTasks(ctx context.Context) ([]ReviewTask, error) {
-	return sqlitedb.QueryList(ctx, s.db, func(row sqlitedb.Scanner, task *ReviewTask) error {
-		var err error
-		*task, err = scanReviewTask(row)
-		return err
-	}, `SELECT `+reviewTaskColumns+` FROM review_tasks ORDER BY CASE WHEN status IN ('pending','running') THEN 0 ELSE 1 END, created_at DESC, task_id LIMIT 100`)
+	return sqlitedb.QueryValues(ctx, s.db, scanReviewTask, `SELECT `+reviewTaskColumns+` FROM review_tasks ORDER BY CASE WHEN status IN ('pending','running') THEN 0 ELSE 1 END, created_at DESC, task_id LIMIT 100`)
 }
 
 func (s *Store) claimReview(ctx context.Context) (ReviewTask, error) {

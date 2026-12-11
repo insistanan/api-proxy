@@ -1,6 +1,6 @@
 // Messages / Responses / Gemini / Chat 渠道的通用自定义上游参数。键是最终上游请求体里的点号路径，
 // 校验规则与后端 conversion.NormalizeExtraParams 保持一致，值类型规则复用 Images 的实现。
-import { validateImagesExtraParamValue, type ImagesExtraParamRow } from '@/features/channels/utils/imagesExtraParams'
+import { compileImagesExtraParams, type ImagesExtraParamRow } from '@/features/channels/utils/imagesExtraParams'
 
 const reservedRoots = new Set([
   'model', 'stream', 'stream_options', 'messages', 'input', 'contents',
@@ -8,19 +8,9 @@ const reservedRoots = new Set([
 ])
 
 export function compileChannelExtraParams(rows: ImagesExtraParamRow[]): { params: Record<string, string>; error: string } {
-  const params: Record<string, string> = {}
-  for (const row of rows) {
-    const key = row.key.trim()
-    const keyError = validateKey(key)
-    if (keyError) return { params: {}, error: keyError }
-    if (Object.prototype.hasOwnProperty.call(params, key)) {
-      return { params: {}, error: `自定义参数名重复: ${key}` }
-    }
-    const value = row.value.trim()
-    const valueError = validateImagesExtraParamValue(key, value)
-    if (valueError) return { params: {}, error: valueError }
-    params[key] = value
-  }
+  const compiled = compileImagesExtraParams(rows, validateKey)
+  if (compiled.error) return compiled
+  const { params } = compiled
   const keys = Object.keys(params).sort()
   for (const [index, key] of keys.entries()) {
     const nested = keys.slice(index + 1).find(other => other.startsWith(`${key}.`))

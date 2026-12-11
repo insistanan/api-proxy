@@ -6,6 +6,17 @@ import (
 	"strings"
 )
 
+func sortedRedactionMatches(matches []RedactionMatch) []RedactionMatch {
+	matches = append([]RedactionMatch(nil), matches...)
+	sort.SliceStable(matches, func(i, j int) bool {
+		if matches[i].Start != matches[j].Start {
+			return matches[i].Start < matches[j].Start
+		}
+		return matches[i].End > matches[j].End
+	})
+	return matches
+}
+
 // MaskOverlapping 保留每个检测原值的映射，再合并重叠或相接区间。
 // 所有检测器必须使用同一份原文，不能传入已被其他检测器替换后的偏移。
 func (v *Vault) MaskOverlapping(text string, matches []RedactionMatch) (string, error) {
@@ -18,13 +29,7 @@ func (v *Vault) MaskOverlapping(text string, matches []RedactionMatch) (string, 
 	if len(matches) == 0 {
 		return text, nil
 	}
-	matches = append([]RedactionMatch(nil), matches...)
-	sort.SliceStable(matches, func(i, j int) bool {
-		if matches[i].Start != matches[j].Start {
-			return matches[i].Start < matches[j].Start
-		}
-		return matches[i].End > matches[j].End
-	})
+	matches = sortedRedactionMatches(matches)
 	var protected [][]int
 	if strings.Contains(text, "MASKED_") {
 		protected = reservedPlaceholderPattern.FindAllStringIndex(text, -1)
@@ -85,5 +90,14 @@ func (v *Vault) MaskOverlapping(text string, matches []RedactionMatch) (string, 
 		match := &resolved[index]
 		match.Original = text[match.Start:match.End]
 	}
-	return v.Mask(text, resolved)
+	if err := v.ctx.Err(); err != nil {
+		return "", err
+	}
+	if err := v.Err(); err != nil {
+		return "", err
+	}
+	if err := v.preloadOriginals(resolved); err != nil {
+		return "", err
+	}
+	return v.maskSorted(text, resolved)
 }

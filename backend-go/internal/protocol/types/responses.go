@@ -184,6 +184,17 @@ type ResponsesUsage struct {
 	CacheTTL                   string `json:"cache_ttl,omitempty"` // "5m" | "1h" | "mixed"
 }
 
+// MetricsUsage 复制 Responses 的计费用量，不携带客户端补全或输出明细。
+func (u ResponsesUsage) MetricsUsage() Usage {
+	return Usage{
+		InputTokens: u.InputTokens, OutputTokens: u.OutputTokens,
+		InputTotalTokens: u.InputTotalTokens, UnattributedCacheInput: u.UnattributedCacheInput,
+		CacheCreationInputTokens: u.CacheCreationInputTokens, CacheReadInputTokens: u.CacheReadInputTokens,
+		CacheCreation5mInputTokens: u.CacheCreation5mInputTokens, CacheCreation1hInputTokens: u.CacheCreation1hInputTokens,
+		CacheTTL: u.CacheTTL,
+	}
+}
+
 // InputTokensDetails 输入 Token 详细统计
 type InputTokensDetails struct {
 	CachedTokens int `json:"cached_tokens"`

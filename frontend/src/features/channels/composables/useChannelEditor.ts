@@ -47,10 +47,38 @@ function normalizeClientIdentityMode(mode: string | undefined, serviceType: stri
   return 'inherit'
 }
 
+// 协议专属字段集中初始化，新建与跨协议复制使用同一份默认值。
+function defaultProtocolForm(channelType: string) {
+  return {
+    cacheKeepalive: defaultCacheKeepalive(),
+    visionCapable: channelType === 'responses' || channelType === 'gemini',
+    excludeFromConversation: false,
+    visionLayerEnabled: false,
+    visionLayerChannelId: '',
+    visionLayerModel: '',
+    injectDummyThoughtSignature: false,
+    stripThoughtSignature: false,
+    disablePromptCacheKey: false,
+    reasoningOutputMode: 'preserve' as 'preserve' | 'hide',
+    reasoningEffort: 'inherit' as NonNullable<Channel['reasoningEffort']>,
+    streamMode: 'inherit' as NonNullable<Channel['streamMode']>,
+    parseEmbeddedReasoning: false,
+    defaultModel: '',
+    responsesModel: '',
+    imagesExtraParams: [] as ImagesExtraParamRow[],
+    extraParams: [] as ImagesExtraParamRow[],
+    imagesForceNonStream: false,
+    imagesOutputFormat: '' as ImagesOutputFormat,
+    imagesFrameCount: imagesGIFDefaults.frameCount as number | string | null,
+    imagesFrameDurationMs: imagesGIFDefaults.frameDurationMs as number | string | null,
+    embeddingsDimensions: EMBEDDINGS_DIMENSIONS_DEFAULT as number | string | null
+  }
+}
+
 /** 新渠道的默认草稿。Responses 和 Gemini 默认支持原生图片理解。 */
 export function defaultChannelForm(channelType: string) {
   return {
-    cacheKeepalive: defaultCacheKeepalive(),
+    ...defaultProtocolForm(channelType),
     maxConcurrency: 5 as number | string | null,
     maxBranchConcurrency: DEFAULT_BRANCH_CONCURRENCY as number | string | null,
     clientIdentityMode: 'inherit' as 'inherit' | 'api' | 'claude-code' | 'codex' | 'antigravity' | 'opencode',
@@ -67,35 +95,14 @@ export function defaultChannelForm(channelType: string) {
     proxyMode: 'direct' as 'inherit' | 'direct' | 'custom',
     proxyUrl: '',
     lowQuality: false,
-    visionCapable: channelType === 'responses' || channelType === 'gemini',
     poolId: 'default',
-    excludeFromConversation: false,
-    visionLayerEnabled: false,
-    visionLayerChannelId: '',
-    visionLayerModel: '',
     temporary: false,
-    injectDummyThoughtSignature: false,
-    stripThoughtSignature: false,
-    disablePromptCacheKey: false,
-    reasoningOutputMode: 'preserve' as 'preserve' | 'hide',
-    reasoningEffort: 'inherit' as NonNullable<Channel['reasoningEffort']>,
-    streamMode: 'inherit' as NonNullable<Channel['streamMode']>,
-    parseEmbeddedReasoning: false,
     description: '',
     apiKeys: [] as string[],
     apiKeyNames: {} as Record<string, string>,
     modelMapping: {} as Record<string, string[]>,
     modelMappingOrder: [] as string[],
-    modelMappingChannels: {} as Record<string, Record<string, string>>,
-    defaultModel: '',
-    responsesModel: '',
-    imagesExtraParams: [] as ImagesExtraParamRow[],
-    extraParams: [] as ImagesExtraParamRow[],
-    imagesForceNonStream: false,
-    imagesOutputFormat: '' as ImagesOutputFormat,
-    imagesFrameCount: imagesGIFDefaults.frameCount as number | string | null,
-    imagesFrameDurationMs: imagesGIFDefaults.frameDurationMs as number | string | null,
-    embeddingsDimensions: EMBEDDINGS_DIMENSIONS_DEFAULT as number | string | null
+    modelMappingChannels: {} as Record<string, Record<string, string>>
   }
 }
 
@@ -344,36 +351,11 @@ export function useChannelEditor(channelType: MaybeRefOrGetter<string>) {
     form.poolId = 'default'
     if (sourceType === toValue(channelType)) return
 
-    const defaults = defaultChannelForm(toValue(channelType))
     // 跨协议不能把原先转给其他渠道的模型悄悄改成由当前供应商处理。
     form.modelMapping = Object.fromEntries(Object.entries(form.modelMapping)
       .map(([source, targets]) => [source, targets.filter(target => !channel.modelMappingChannels?.[source]?.[target])] as const)
       .filter(([, targets]) => targets.length > 0))
-    Object.assign(form, {
-      cacheKeepalive: defaults.cacheKeepalive,
-      visionCapable: defaults.visionCapable,
-      excludeFromConversation: defaults.excludeFromConversation,
-      visionLayerEnabled: defaults.visionLayerEnabled,
-      visionLayerChannelId: defaults.visionLayerChannelId,
-      visionLayerModel: defaults.visionLayerModel,
-      injectDummyThoughtSignature: defaults.injectDummyThoughtSignature,
-      stripThoughtSignature: defaults.stripThoughtSignature,
-      disablePromptCacheKey: defaults.disablePromptCacheKey,
-      reasoningOutputMode: defaults.reasoningOutputMode,
-      reasoningEffort: defaults.reasoningEffort,
-      streamMode: defaults.streamMode,
-      parseEmbeddedReasoning: defaults.parseEmbeddedReasoning,
-      defaultModel: defaults.defaultModel,
-      responsesModel: defaults.responsesModel,
-      imagesExtraParams: defaults.imagesExtraParams,
-      extraParams: defaults.extraParams,
-      imagesForceNonStream: defaults.imagesForceNonStream,
-      imagesOutputFormat: defaults.imagesOutputFormat,
-      imagesFrameCount: defaults.imagesFrameCount,
-      imagesFrameDurationMs: defaults.imagesFrameDurationMs,
-      embeddingsDimensions: defaults.embeddingsDimensions,
-      modelMappingChannels: {}
-    })
+    Object.assign(form, defaultProtocolForm(toValue(channelType)), { modelMappingChannels: {} })
     // 对话入口之间保留模型名；其他入口使用不同类型的模型，必须重新配置。
     if (!isConversationProtocol(sourceType) || !isConversationProtocol(toValue(channelType))) {
       form.modelMapping = {}

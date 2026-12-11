@@ -36,6 +36,49 @@ func TestConvertToClaudeResponseKeepsUpstreamInputTotal(t *testing.T) {
 	}
 }
 
+func TestGeminiUsage_PartialChunksAndExplicitZero(t *testing.T) {
+	state := newGeminiToClaudeStreamState()
+	for _, tc := range []struct {
+		body                         string
+		input, total, output, cached int
+	}{
+		{`{"promptTokenCount":100,"cachedContentTokenCount":40,"thoughtsTokenCount":7}`, 60, 100, 7, 40},
+		{`{"candidatesTokenCount":20}`, 60, 100, 27, 40},
+		{`{"cachedContentTokenCount":50}`, 60, 100, 7, 50},
+		{`{"promptTokenCount":120,"candidatesTokenCount":30}`, 70, 120, 37, 50},
+		{`{"thoughtsTokenCount":0,"candidatesTokenCount":0,"promptTokenCount":0,"cachedContentTokenCount":0}`, 0, 0, 0, 0},
+	} {
+		state.ProcessChunk(`{"usageMetadata":` + tc.body + `}`)
+		usage := state.buildMessageDeltaUsage()
+		require.Equal(t, tc.input, usage["input_tokens"])
+		require.Equal(t, tc.output, usage["output_tokens"])
+		require.Equal(t, tc.total, state.usageInputTotal)
+		if tc.cached > 0 {
+			require.Equal(t, tc.cached, usage["cache_read_input_tokens"])
+		} else {
+			require.NotContains(t, usage, "cache_read_input_tokens")
+			require.NotContains(t, usage, "output_tokens_details")
+		}
+	}
+}
+
+func TestGeminiUsage_NonStreamKeepsMissingAndZeroFields(t *testing.T) {
+	for _, tc := range []struct {
+		meta string
+		want *types.Usage
+	}{
+		{"", nil},
+		{`,"usageMetadata":{}`, &types.Usage{}},
+		{`,"usageMetadata":{"cachedContentTokenCount":40,"thoughtsTokenCount":7}`, &types.Usage{CacheReadInputTokens: 40, OutputTokens: 7, OutputTokensDetails: &types.ClaudeOutputTokensDetails{ThinkingTokens: 7}}},
+		{`,"usageMetadata":{"promptTokenCount":100,"cachedContentTokenCount":40,"candidatesTokenCount":20,"thoughtsTokenCount":7}`, &types.Usage{InputTokens: 60, InputTotalTokens: 100, CacheReadInputTokens: 40, OutputTokens: 27, OutputTokensDetails: &types.ClaudeOutputTokensDetails{ThinkingTokens: 7}}},
+	} {
+		body := `{"candidates":[{"content":{"parts":[{"text":"hi"}]},"finishReason":"STOP"}]` + tc.meta + `}`
+		response, err := (&GeminiProvider{}).ConvertToClaudeResponse(&types.ProviderResponse{Body: []byte(body)})
+		require.NoError(t, err)
+		require.Equal(t, tc.want, response.Usage)
+	}
+}
+
 func TestNormalizeOpenAIUsageUnattributedCache(t *testing.T) {
 	// cached 超过 prompt：缓存无法归属，三处落盘按原始输入记。
 	usage := normalizeOpenAIUsage(nil, &openAIUsageDetails{PromptTokens: 100, PromptTokenDetails: openAITokenDetails{CachedTokens: 300}})

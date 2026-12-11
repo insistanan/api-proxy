@@ -16,11 +16,7 @@ func SaveCodexModelCatalog() gin.HandlerFunc {
 			return
 		}
 		result, err := clients.SaveCodexModelCatalog(c.Request.Context(), req)
-		if err != nil {
-			respondCodexModelError(c, err)
-			return
-		}
-		c.JSON(200, result)
+		common.WriteJSON(c, 200, result, err, respondCodexModelError)
 	}
 }
 

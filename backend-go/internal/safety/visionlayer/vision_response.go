@@ -76,7 +76,7 @@ func processVisionResponse(provider providers.Provider, response *http.Response,
 			return result
 		}
 	}
-	rawResult := extractResponseText(claudeResponse)
+	rawResult := types.ClaudeResponseText(claudeResponse)
 	if rawResult == "" {
 		result.err = fmt.Errorf("图片理解响应未返回文字结果")
 		result.errorType = "empty_response"

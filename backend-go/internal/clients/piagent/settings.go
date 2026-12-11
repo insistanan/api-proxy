@@ -3,7 +3,6 @@ package piagent
 import (
 	"encoding/json"
 	"fmt"
-	"path/filepath"
 	"strings"
 )
 
@@ -17,7 +16,7 @@ type ModelSettingsView struct {
 
 // ReadModelSettings 读取 settings.json 中的默认模型字段。
 func (s *Store) ReadModelSettings() (ModelSettingsView, map[string]json.RawMessage, []byte, bool, error) {
-	path, err := s.settingsPath()
+	path, err := s.configPath(FileSettings)
 	if err != nil {
 		return ModelSettingsView{}, nil, nil, false, err
 	}
@@ -25,21 +24,16 @@ func (s *Store) ReadModelSettings() (ModelSettingsView, map[string]json.RawMessa
 	if err != nil {
 		return ModelSettingsView{}, nil, raw, exists, err
 	}
-	if err := validateModelSettingsFields(root); err != nil {
+	view, err := decodeModelSettings(root)
+	if err != nil {
 		return ModelSettingsView{}, nil, raw, exists, err
-	}
-	view := ModelSettingsView{
-		DefaultProvider:      stringField(root, "defaultProvider"),
-		DefaultModel:         stringField(root, "defaultModel"),
-		DefaultThinkingLevel: stringField(root, "defaultThinkingLevel"),
-		EnabledModels:        stringSliceField(root, "enabledModels"),
 	}
 	return view, root, raw, exists, nil
 }
 
 // UpdateModelSettings 字段级合并默认模型设置，保留 theme / shellPath / packages 等未知字段。
 func (s *Store) UpdateModelSettings(update ModelSettingsView, revision string) (WriteResult, error) {
-	path, err := s.settingsPath()
+	path, err := s.configPath(FileSettings)
 	if err != nil {
 		return WriteResult{}, err
 	}
@@ -47,7 +41,7 @@ func (s *Store) UpdateModelSettings(update ModelSettingsView, revision string) (
 	if err != nil {
 		return WriteResult{}, err
 	}
-	if err := validateModelSettingsFields(root); err != nil {
+	if _, err := decodeModelSettings(root); err != nil {
 		return WriteResult{}, err
 	}
 	if exists && revision == "" {
@@ -79,60 +73,29 @@ func (s *Store) UpdateModelSettings(update ModelSettingsView, revision string) (
 	return WriteFileAtomic(path, data, false, s.BackupDir, raw)
 }
 
-func (s *Store) settingsPath() (string, error) {
-	dir, err := ResolveConfigDir()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(dir, string(FileSettings)), nil
-}
-
-func validateModelSettingsFields(root map[string]json.RawMessage) error {
-	for _, key := range []string{"defaultProvider", "defaultModel", "defaultThinkingLevel", "enabledModels"} {
-		raw, exists := root[key]
+func decodeModelSettings(root map[string]json.RawMessage) (ModelSettingsView, error) {
+	var view ModelSettingsView
+	for _, field := range []struct {
+		key   string
+		value any
+	}{
+		{"defaultProvider", &view.DefaultProvider},
+		{"defaultModel", &view.DefaultModel},
+		{"defaultThinkingLevel", &view.DefaultThinkingLevel},
+		{"enabledModels", &view.EnabledModels},
+	} {
+		raw, exists := root[field.key]
 		if !exists {
 			continue
 		}
 		if strings.TrimSpace(string(raw)) == "null" {
-			return fmt.Errorf("%s 不能是 null", key)
+			return ModelSettingsView{}, fmt.Errorf("%s 不能是 null", field.key)
 		}
-		var err error
-		if key == "enabledModels" {
-			var value []string
-			err = json.Unmarshal(raw, &value)
-		} else {
-			var value string
-			err = json.Unmarshal(raw, &value)
-		}
-		if err != nil {
-			return fmt.Errorf("%s 类型无效: %w", key, err)
+		if err := json.Unmarshal(raw, field.value); err != nil {
+			return ModelSettingsView{}, fmt.Errorf("%s 类型无效: %w", field.key, err)
 		}
 	}
-	return nil
-}
-
-func stringField(root map[string]json.RawMessage, key string) string {
-	raw, exists := root[key]
-	if !exists {
-		return ""
-	}
-	var value string
-	if err := json.Unmarshal(raw, &value); err != nil {
-		return ""
-	}
-	return value
-}
-
-func stringSliceField(root map[string]json.RawMessage, key string) []string {
-	raw, exists := root[key]
-	if !exists {
-		return nil
-	}
-	var values []string
-	if err := json.Unmarshal(raw, &values); err != nil {
-		return nil
-	}
-	return values
+	return view, nil
 }
 
 func setStringField(root map[string]json.RawMessage, key, value string) {

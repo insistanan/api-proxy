@@ -250,14 +250,13 @@ func extractResponsesUsageFromMap(usage map[string]interface{}) responsesStreamU
 	cache5m := number(tokenusage.FieldCacheCreation5m)
 	cache1h := number(tokenusage.FieldCacheCreation1h)
 	data := responsesStreamUsage{
-		InputTokens:                int(number(tokenusage.FieldInputTokens)),
-		OutputTokens:               int(number(tokenusage.FieldOutputTokens)),
-		TotalTokens:                int(number("total_tokens")),
-		CacheCreationInputTokens:   int(creation),
-		CacheReadInputTokens:       int(read),
-		CacheCreation5mInputTokens: int(cache5m),
-		CacheCreation1hInputTokens: int(cache1h),
-		HasClaudeCache:             creation > 0 || read > 0 || cache5m > 0 || cache1h > 0,
+		ResponsesUsage: types.ResponsesUsage{
+			InputTokens: int(number(tokenusage.FieldInputTokens)), OutputTokens: int(number(tokenusage.FieldOutputTokens)),
+			TotalTokens:              int(number("total_tokens")),
+			CacheCreationInputTokens: int(creation), CacheReadInputTokens: int(read),
+			CacheCreation5mInputTokens: int(cache5m), CacheCreation1hInputTokens: int(cache1h),
+		},
+		HasClaudeCache: creation > 0 || read > 0 || cache5m > 0 || cache1h > 0,
 	}
 
 	// 检查 input_tokens_details.cached_tokens (OpenAI 格式，不设置 HasClaudeCache)

@@ -53,12 +53,7 @@ type geminiToClaudeStreamState struct {
 	toolUseParts        []types.ClaudeContent
 
 	// 上游真实 usage（抓取点在 candidates 守卫之前）
-	usageInput        int
-	usageInputTotal   int // 扣减前的 promptTokenCount，只供观测，不下发客户端
-	usageOutput       int
-	usageThoughts     int
-	usageCacheRead    int
-	usageSeen         bool
+	geminiUsageState
 	pendingStopReason string
 	messageStopped    bool
 	streamError       error
@@ -70,10 +65,16 @@ func newGeminiToClaudeStreamState() *geminiToClaudeStreamState {
 	}
 }
 
+// 普通响应和流式分片共用计数；流式缺失字段保留前值，显式零值覆盖前值。
+type geminiUsageState struct {
+	usageInput, usageInputTotal, usageOutput, usageThoughts, usageCacheRead int
+	usageSeen                                                               bool
+}
+
 // captureUsage last-wins 覆盖，不能改成"首个非空生效"：thinking 模型的早期
 // chunk 会给出只含 promptTokenCount/thoughtsTokenCount 的 usageMetadata（没有
 // candidatesTokenCount），first-wins 会把 output_tokens 永久锁在 0。
-func (s *geminiToClaudeStreamState) captureUsage(chunk map[string]interface{}) {
+func (s *geminiUsageState) captureUsage(chunk map[string]interface{}) {
 	meta, ok := chunk["usageMetadata"].(map[string]interface{})
 	if !ok {
 		return

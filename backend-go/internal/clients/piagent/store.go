@@ -53,7 +53,7 @@ func (s *Store) LockAndCheck(ctx context.Context) (release func(), err error) {
 
 // ReadProviders 读取 models.json 中的 provider map。
 func (s *Store) ReadProviders() (map[string]ProviderConfig, map[string]json.RawMessage, []byte, bool, error) {
-	path, err := s.modelsPath()
+	path, err := s.configPath(FileModels)
 	if err != nil {
 		return nil, nil, nil, false, err
 	}
@@ -67,8 +67,8 @@ func (s *Store) ReadProviders() (map[string]ProviderConfig, map[string]json.RawM
 		return nil, nil, raw, exists, fmt.Errorf("providers 字段必须是 JSON 对象: %w", err)
 	}
 	for id, rawProvider := range rawProviders {
-		provider, err := decodeProvider(rawProvider)
-		if err != nil {
+		var provider ProviderConfig
+		if err := json.Unmarshal(rawProvider, &provider); err != nil {
 			return nil, nil, raw, exists, fmt.Errorf("provider %s 解析失败: %w", id, err)
 		}
 		providers[id] = provider
@@ -79,7 +79,7 @@ func (s *Store) ReadProviders() (map[string]ProviderConfig, map[string]json.RawM
 // SaveProviders 整体替换 provider map，返回新 revision。
 // revision 参数用于并发冲突检测：非空且与磁盘不符时返回 ErrRevisionMismatch。
 func (s *Store) SaveProviders(providers map[string]ProviderConfig, revision string) (WriteResult, error) {
-	path, err := s.modelsPath()
+	path, err := s.configPath(FileModels)
 	if err != nil {
 		return WriteResult{}, err
 	}
@@ -96,7 +96,7 @@ func (s *Store) SaveProviders(providers map[string]ProviderConfig, revision stri
 
 	rawProviders := make(map[string]json.RawMessage, len(providers))
 	for id, provider := range providers {
-		encoded, err := encodeProvider(provider)
+		encoded, err := json.Marshal(provider)
 		if err != nil {
 			return WriteResult{}, fmt.Errorf("provider %s 序列化失败: %w", id, err)
 		}
@@ -135,12 +135,12 @@ func (s *Store) DeleteProvider(id string, revision string) (WriteResult, error) 
 	return s.SaveProviders(providers, revision)
 }
 
-func (s *Store) modelsPath() (string, error) {
+func (s *Store) configPath(file FileKind) (string, error) {
 	dir, err := ResolveConfigDir()
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(dir, string(FileModels)), nil
+	return filepath.Join(dir, string(file)), nil
 }
 
 func objectRawValue(raw json.RawMessage) (map[string]json.RawMessage, error) {

@@ -694,33 +694,15 @@ func inspectResponsesStreamEvent(event string, enableLog bool) (info responsesSt
 }
 
 func (u responsesStreamUsage) snapshot(estimated bool) *types.Usage {
-	return &types.Usage{
-		Estimated:                  estimated,
-		UnattributedCacheInput:     u.UnattributedCacheInput,
-		InputTotalTokens:           u.InputTotalTokens,
-		InputTokens:                u.InputTokens,
-		OutputTokens:               u.OutputTokens,
-		CacheCreationInputTokens:   u.CacheCreationInputTokens,
-		CacheReadInputTokens:       u.CacheReadInputTokens,
-		CacheCreation5mInputTokens: u.CacheCreation5mInputTokens,
-		CacheCreation1hInputTokens: u.CacheCreation1hInputTokens,
-		CacheTTL:                   u.CacheTTL,
-	}
+	usage := u.MetricsUsage()
+	usage.Estimated = estimated
+	return &usage
 }
 
-// responsesStreamUsage 流式响应 usage 收集结构
+// responsesStreamUsage 在协议用量外保留缓存来源，供客户端补全判断使用。
 type responsesStreamUsage struct {
-	InputTokens                int
-	InputTotalTokens           int
-	OutputTokens               int
-	TotalTokens                int // 用于检测 total_tokens 是否需要补全
-	CacheCreationInputTokens   int
-	CacheReadInputTokens       int
-	UnattributedCacheInput     *int
-	CacheCreation5mInputTokens int
-	CacheCreation1hInputTokens int
-	CacheTTL                   string
-	HasClaudeCache             bool // 是否检测到 Claude 原生缓存字段（区别于 OpenAI cached_tokens）
+	types.ResponsesUsage
+	HasClaudeCache bool
 }
 
 type responsesStreamToolArgumentFragment struct {

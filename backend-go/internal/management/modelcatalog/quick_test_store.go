@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+
+	"insistanan/api-proxy/internal/storage/sqlitedb"
 )
 
 type QuickTestInput struct {
@@ -64,24 +66,19 @@ func (s *TestStore) initializeQuickTests(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	var interrupted []QuickTestTask
-	for rows.Next() {
-		var task QuickTestTask
+	interrupted, err := sqlitedb.CollectRows(rows, []QuickTestTask(nil), func(row sqlitedb.Scanner, task *QuickTestTask) error {
 		var data string
-		if err := rows.Scan(&data); err != nil {
-			return errors.Join(err, rows.Close())
+		if err := row.Scan(&data); err != nil {
+			return err
 		}
-		if err := json.Unmarshal([]byte(data), &task); err != nil {
-			return errors.Join(err, rows.Close())
-		}
-		task.Status, task.Error = "interrupted", "服务重启，任务已中断；已完成结果保留，不自动重发请求。"
-		stopQuickTestResults(&task)
-		interrupted = append(interrupted, task)
-	}
-	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return json.Unmarshal([]byte(data), task)
+	})
+	if err != nil {
 		return err
 	}
 	for _, task := range interrupted {
+		task.Status, task.Error = "interrupted", "服务重启，任务已中断；已完成结果保留，不自动重发请求。"
+		stopQuickTestResults(&task)
 		if err := s.saveQuickTest(ctx, task); err != nil {
 			return err
 		}

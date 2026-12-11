@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 
+	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/types"
 )
 
@@ -206,29 +207,10 @@ type normalizedResponsesToolDefinition struct {
 	Function    map[string]interface{}
 }
 
-func copyToolField(dst, src map[string]interface{}, key string) {
-	if value, ok := src[key]; ok {
-		dst[key] = value
-	}
-}
-
 func normalizeResponsesToolDefinition(tool map[string]interface{}) normalizedResponsesToolDefinition {
-	spec := normalizedResponsesToolDefinition{
-		Function: map[string]interface{}{},
-	}
+	spec := normalizedResponsesToolDefinition{Function: codec.FunctionToolDefinition(tool)}
 	spec.ToolType, _ = tool["type"].(string)
 	spec.ToolType = strings.TrimSpace(spec.ToolType)
-
-	if nested, ok := tool["function"].(map[string]interface{}); ok {
-		for k, v := range nested {
-			spec.Function[k] = v
-		}
-	} else {
-		copyToolField(spec.Function, tool, "name")
-		copyToolField(spec.Function, tool, "description")
-		copyToolField(spec.Function, tool, "parameters")
-		copyToolField(spec.Function, tool, "strict")
-	}
 
 	if spec.ToolType == "custom" {
 		spec.Function = map[string]interface{}{
@@ -236,10 +218,6 @@ func normalizeResponsesToolDefinition(tool map[string]interface{}) normalizedRes
 			"description": customResponsesToolDescription(tool),
 			"parameters":  customResponsesToolParameters(tool),
 		}
-	}
-
-	if _, ok := spec.Function["parameters"]; !ok || spec.Function["parameters"] == nil {
-		spec.Function["parameters"] = emptyOpenAIChatToolParameters()
 	}
 
 	spec.Name, _ = spec.Function["name"].(string)

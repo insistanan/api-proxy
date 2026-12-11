@@ -336,10 +336,7 @@ func mergeOpenCodeModel(existing map[string]interface{}, model SaveOpenCodeModel
 // mergeOpenCodeV2Model 写入 V2 原生模型字段，并把 V1 的 options/id/variants
 // 结构就地迁移为本代字段，避免同一模型混用两代嵌套格式。
 func mergeOpenCodeV2Model(existing map[string]interface{}, model SaveOpenCodeModel) map[string]interface{} {
-	settings := objectValue(existing["settings"])
-	if len(settings) == 0 {
-		settings = copyObject(objectValue(existing["options"]))
-	}
+	settings := copyObject(openCodeModelSettings(existing, openCodeFormatV2))
 	inputs, outputs := openCodeCapabilityValues(model.Options)
 	for _, key := range []string{"attachment", "modalities", "reasoningEffort"} {
 		delete(settings, key)
@@ -413,21 +410,7 @@ func openCodeCapabilityValues(options map[string]interface{}) ([]string, []strin
 }
 
 func mergeOpenCodeV2Variants(raw interface{}, variants map[string]SaveOpenCodeVariant) []interface{} {
-	existing := map[string]map[string]interface{}{}
-	switch value := raw.(type) {
-	case []interface{}:
-		for _, item := range value {
-			entry := objectValue(item)
-			id := codec.StringValue(entry["id"])
-			if id != "" {
-				existing[id] = entry
-			}
-		}
-	case map[string]interface{}:
-		for id, item := range value {
-			existing[id] = objectValue(item)
-		}
-	}
+	existing := openCodeVariantEntries(raw)
 	names := make([]string, 0, len(variants))
 	for name := range variants {
 		names = append(names, name)
@@ -553,84 +536,76 @@ func openCodeModelViews(models map[string]interface{}, format string) []OpenCode
 	for key, rawModel := range models {
 		model := objectValue(rawModel)
 		limits := objectValue(model["limit"])
-		view := OpenCodeModelView{
-			Key:                    key,
-			APIModelID:             codec.StringValue(model["id"]),
-			Name:                   codec.StringValue(model["name"]),
-			ContextLimit:           intValue(limits["context"]),
-			InputLimit:             intValue(limits["input"]),
-			OutputLimit:            intValue(limits["output"]),
-			DefaultReasoningEffort: codec.StringValue(objectValue(model["options"])["reasoningEffort"]),
-			Options:                copyObject(objectValue(model["options"])),
-			Variants:               openCodeVariantViews(objectValue(model["variants"])),
-		}
-		// 默认思考等级由独立控件维护，不再混在高级 options 中。
-		delete(view.Options, "reasoningEffort")
+		options := openCodeModelSettings(model, format)
+		apiModelID := codec.StringValue(model["id"])
 		if format == openCodeFormatV2 {
-			view.APIModelID = codec.StringValue(model["modelID"])
-			if view.APIModelID == "" {
-				// 兼容尚未转换完成的 V1 字段。
-				view.APIModelID = codec.StringValue(model["id"])
+			if id := codec.StringValue(model["modelID"]); id != "" {
+				apiModelID = id
 			}
-			settings := objectValue(model["settings"])
-			if len(settings) == 0 {
-				settings = objectValue(model["options"])
-			}
-			view.DefaultReasoningEffort = codec.StringValue(settings["reasoningEffort"])
-			if view.DefaultReasoningEffort == "" {
-				// 兼容同一模型条目中残留的 V1 options 字段。
-				view.DefaultReasoningEffort = codec.StringValue(objectValue(model["options"])["reasoningEffort"])
-			}
-			view.Options = openCodeV2ModelOptions(model)
-			view.Variants = openCodeV2VariantViews(model["variants"])
 		}
-		result = append(result, view)
+		reasoningEffort := codec.StringValue(options["reasoningEffort"])
+		if format == openCodeFormatV2 && reasoningEffort == "" {
+			reasoningEffort = codec.StringValue(objectValue(model["options"])["reasoningEffort"])
+		}
+		viewOptions := copyObject(options)
+		delete(viewOptions, "reasoningEffort")
+		if format == openCodeFormatV2 {
+			viewOptions = openCodeV2ModelOptions(model, viewOptions)
+		}
+		viewVariants := openCodeVariantViewsForFormat(model["variants"], format == openCodeFormatV2)
+		result = append(result, OpenCodeModelView{
+			Key: key, APIModelID: apiModelID, Name: codec.StringValue(model["name"]),
+			ContextLimit: intValue(limits["context"]), InputLimit: intValue(limits["input"]), OutputLimit: intValue(limits["output"]),
+			DefaultReasoningEffort: reasoningEffort, Options: viewOptions, Variants: viewVariants,
+		})
 	}
 	return result
 }
 
-func openCodeVariantViews(variants map[string]interface{}) map[string]OpenCodeVariantView {
-	result := make(map[string]OpenCodeVariantView, len(variants))
-	for name, rawVariant := range variants {
-		variant := objectValue(rawVariant)
-		result[name] = OpenCodeVariantView{
-			ReasoningEffort: codec.StringValue(variant["reasoningEffort"]),
-		}
+func openCodeVariantViewsForFormat(raw interface{}, v2 bool) map[string]OpenCodeVariantView {
+	if !v2 {
+		raw = objectValue(raw)
 	}
-	return result
-}
-
-// openCodeV2VariantViews 把 V2 的变体数组合并回前端使用的名称映射；
-// 同时容忍尚未转换完成的 V1 名称对象。
-func openCodeV2VariantViews(raw interface{}) map[string]OpenCodeVariantView {
 	result := map[string]OpenCodeVariantView{}
+	_, array := raw.([]interface{})
+	for name, variant := range openCodeVariantEntries(raw) {
+		if v2 && array {
+			variant = objectValue(variant["settings"])
+		}
+		result[name] = OpenCodeVariantView{ReasoningEffort: codec.StringValue(variant["reasoningEffort"])}
+	}
+	return result
+}
+
+// openCodeVariantEntries 保留扩展字段，供两代配置的变体读写共用。
+func openCodeVariantEntries(raw interface{}) map[string]map[string]interface{} {
+	result := map[string]map[string]interface{}{}
 	switch variants := raw.(type) {
 	case []interface{}:
-		for _, rawVariant := range variants {
-			variant := objectValue(rawVariant)
-			name := codec.StringValue(variant["id"])
-			if name == "" {
-				continue
+		for _, item := range variants {
+			entry := objectValue(item)
+			if id := codec.StringValue(entry["id"]); id != "" {
+				result[id] = entry
 			}
-			settings := objectValue(variant["settings"])
-			result[name] = OpenCodeVariantView{ReasoningEffort: codec.StringValue(settings["reasoningEffort"])}
 		}
 	case map[string]interface{}:
-		return openCodeVariantViews(variants)
+		for name, item := range variants {
+			result[name] = objectValue(item)
+		}
 	}
 	return result
 }
 
-// openCodeV2ModelOptions 把 V2 capabilities 映射为前端使用的 V1 识图开关字段，
-// 让同一个编辑器同时适配两代配置。前端只读取这些字段，不把它们当作高级选项保存。
-func openCodeV2ModelOptions(model map[string]interface{}) map[string]interface{} {
-	settings := objectValue(model["settings"])
-	if len(settings) == 0 {
-		// 兼容仍在 providers 下使用 V1 options 的模型条目。
-		settings = objectValue(model["options"])
+func openCodeModelSettings(model map[string]interface{}, format string) map[string]interface{} {
+	settings := objectValue(model[openCodeProviderFields(format).options])
+	if format == openCodeFormatV2 && len(settings) == 0 {
+		return objectValue(model["options"])
 	}
-	options := copyObject(settings)
-	delete(options, "reasoningEffort")
+	return settings
+}
+
+// openCodeV2ModelOptions 仅投影识图能力；选项与默认思考等级由调用方统一读取。
+func openCodeV2ModelOptions(model, options map[string]interface{}) map[string]interface{} {
 	capabilities := objectValue(model["capabilities"])
 	inputs := stringListValue(capabilities["input"])
 	outputs := stringListValue(capabilities["output"])

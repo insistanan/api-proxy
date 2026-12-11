@@ -176,17 +176,7 @@ func handleSuccess(
 
 	// 先把用于指标的 usage 固化成上游原值快照——后续客户端补全/剥离/校正不应影响
 	// 计费、熔断和性能画像使用的上游统计。
-	metricsUsage := types.Usage{
-		InputTokens:                responsesResp.Usage.InputTokens,
-		InputTotalTokens:           responsesResp.Usage.InputTotalTokens,
-		UnattributedCacheInput:     responsesResp.Usage.UnattributedCacheInput,
-		OutputTokens:               responsesResp.Usage.OutputTokens,
-		CacheCreationInputTokens:   responsesResp.Usage.CacheCreationInputTokens,
-		CacheReadInputTokens:       responsesResp.Usage.CacheReadInputTokens,
-		CacheCreation5mInputTokens: responsesResp.Usage.CacheCreation5mInputTokens,
-		CacheCreation1hInputTokens: responsesResp.Usage.CacheCreation1hInputTokens,
-		CacheTTL:                   responsesResp.Usage.CacheTTL,
-	}
+	metricsUsage := responsesResp.Usage.MetricsUsage()
 	// Chat 转换后的 usage JSON 不带总量（json:"-" 字段不落事件），从上游原始回包补回。
 	if metricsUsage.CacheReadInputTokens > 0 && metricsUsage.InputTotalTokens == 0 {
 		if reported := reportedUpstreamUsage(upstreamType, bodyBytes); reported != nil {

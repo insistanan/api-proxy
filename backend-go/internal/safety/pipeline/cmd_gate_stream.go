@@ -2,7 +2,6 @@ package pipeline
 
 import (
 	"context"
-	"fmt"
 	"insistanan/api-proxy/internal/safety/sensitive"
 	"io"
 )
@@ -117,17 +116,5 @@ func gateReviewDangerousCommand(ctx context.Context, c requestContextGetter, att
 		attached.allowedCommands[commandHash] = struct{}{}
 		return nil
 	}
-	blockType := verdict.BlockType
-	if blockType == "" {
-		blockType = sensitive.BlockTypeDangerousCmdAI
-	}
-	return &ContentSafetyError{
-		BlockType:   blockType,
-		RuleName:    match.Rule,
-		Snippet:     fmt.Sprintf("mode=ai_gate source=assistant context=%s\n%s\n裁决: %s", match.Context, match.Command, verdict.Reason),
-		Command:     match.Command,
-		CommandHash: commandHash,
-		AIReview:    verdict.AIReview,
-		audited:     verdict.audited,
-	}
+	return commandGateRejection(match, commandHash, verdict)
 }

@@ -180,26 +180,7 @@ func extractSystemTextGJSON(system gjson.Result) string {
 }
 
 func extractTextFromMessageGJSON(msg gjson.Result) string {
-	content := msg.Get("content")
-	if !content.Exists() {
-		return ""
-	}
-	if content.Type == gjson.String {
-		return content.Str
-	}
-	if content.IsArray() {
-		var sb strings.Builder
-		content.ForEach(func(_, block gjson.Result) bool {
-			if block.IsObject() {
-				if text := block.Get("text"); text.Type == gjson.String {
-					sb.WriteString(text.Str)
-				}
-			}
-			return true
-		})
-		return sb.String()
-	}
-	return ""
+	return extractSystemTextGJSON(msg.Get("content"))
 }
 
 // MergeToolResults 将单条 user 消息内的 [tool_result, text] 混合形态吸收合并为纯 tool_result 块，

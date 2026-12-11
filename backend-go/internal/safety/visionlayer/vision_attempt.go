@@ -311,7 +311,7 @@ func recordVisionAttempt(
 		Model:               model,
 		InputTokens:         int(tokens.Input),
 		InputTotalTokens:    tokens.InputTotal,
-		OutputTokens:        usageOutputTokens(usage),
+		OutputTokens:        tokenusage.OutputTokens(usage),
 		CacheCreationTokens: int(tokens.CacheCreation),
 		CacheReadTokens:     int(tokens.CacheRead),
 		ChannelIndex:        selection.ChannelIndex,
@@ -323,16 +323,6 @@ func recordVisionAttempt(
 		Retried:             retried,
 		Stream:              false,
 	})
-}
-
-func usageOutputTokens(usage *types.Usage) int {
-	if usage == nil {
-		return 0
-	}
-	if usage.OutputTokens > 0 {
-		return usage.OutputTokens
-	}
-	return usage.CompletionTokens
 }
 
 func truncateErrorBody(body []byte) string {

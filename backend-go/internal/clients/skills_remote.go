@@ -371,30 +371,13 @@ func remoteSkillArchiveURL(owner, repository, commit string) string {
 // downloadRemoteSkillArchive 下载 GitHub 仓库归档并只提取 Skill 需要的文件。
 // 网络错误、5xx 与 429 会重试；4xx 直接失败。
 func downloadRemoteSkillArchive(ctx context.Context, endpoint string, wanted map[string]string) (map[string][]byte, error) {
-	var lastErr error
-	for attempt := 1; attempt <= remoteSkillDownloadAttempts; attempt++ {
-		files, err := downloadRemoteSkillArchiveOnce(ctx, endpoint, wanted)
-		if err == nil {
-			return files, nil
-		}
-		lastErr = err
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		if !retryableRemoteSkillError(err) {
-			return nil, err
-		}
-		if attempt == remoteSkillDownloadAttempts {
-			break
-		}
-		delay := remoteSkillRetryBaseDelay * time.Duration(1<<(attempt-1))
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-time.After(delay):
-		}
-	}
-	return nil, fmt.Errorf("下载 GitHub 归档失败（已重试 %d 次）: %w", remoteSkillDownloadAttempts, lastErr)
+	var files map[string][]byte
+	err := retryRemoteSkillRequest(ctx, remoteSkillDownloadAttempts, retryableRemoteSkillError, "下载 GitHub 归档失败（已重试 %d 次）: %w", func() error {
+		var err error
+		files, err = downloadRemoteSkillArchiveOnce(ctx, endpoint, wanted)
+		return err
+	})
+	return files, err
 }
 
 func downloadRemoteSkillArchiveOnce(ctx context.Context, endpoint string, wanted map[string]string) (map[string][]byte, error) {
@@ -676,19 +659,23 @@ func fetchJSON(ctx context.Context, endpoint string, maxBytes int64, target inte
 
 // fetchJSONWithRetry 发起 JSON GET 请求；网络错误、超时、429 与 5xx 按指数退避重试。
 func fetchJSONWithRetry(ctx context.Context, endpoint string, maxBytes int64, target interface{}, timeout time.Duration, attempts int) error {
-	if attempts < 1 {
-		attempts = 1
-	}
+	return retryRemoteSkillRequest(ctx, attempts, retryableJSONRequestError, "请求失败（已尝试 %d 次）: %w", func() error {
+		return fetchJSONOnce(ctx, endpoint, maxBytes, target, timeout)
+	})
+}
+
+func retryRemoteSkillRequest(ctx context.Context, attempts int, retryable func(error) bool, exhausted string, request func() error) error {
+	attempts = max(attempts, 1)
 	var lastErr error
 	for attempt := 1; attempt <= attempts; attempt++ {
-		lastErr = fetchJSONOnce(ctx, endpoint, maxBytes, target, timeout)
+		lastErr = request()
 		if lastErr == nil {
 			return nil
 		}
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if !retryableJSONRequestError(lastErr) || attempt == attempts {
+		if !retryable(lastErr) || attempt == attempts {
 			break
 		}
 		delay := remoteSkillRetryBaseDelay * time.Duration(1<<(attempt-1))
@@ -698,8 +685,8 @@ func fetchJSONWithRetry(ctx context.Context, endpoint string, maxBytes int64, ta
 		case <-time.After(delay):
 		}
 	}
-	if attempts > 1 && retryableJSONRequestError(lastErr) {
-		return fmt.Errorf("请求失败（已尝试 %d 次）: %w", attempts, lastErr)
+	if attempts > 1 && retryable(lastErr) {
+		return fmt.Errorf(exhausted, attempts, lastErr)
 	}
 	return lastErr
 }

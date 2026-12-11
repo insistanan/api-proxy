@@ -122,7 +122,7 @@ func recordAttemptLog(
 			Model:                 logCtx.Model,
 			InputTokens:           int(tokens.Input),
 			InputTotalTokens:      tokens.InputTotal,
-			OutputTokens:          usageOutputTokens(usage),
+			OutputTokens:          tokenusage.OutputTokens(usage),
 			CacheCreationTokens:   int(tokens.CacheCreation),
 			CacheReadTokens:       int(tokens.CacheRead),
 			CacheCreation5mTokens: usageCacheCreation5mTokens(usage),
@@ -153,13 +153,13 @@ func recordAttemptLog(
 			UpstreamSent:          sent,
 			ResponseHeadersMs:     responseHeadersMs,
 			UpstreamStatusCode:    upstreamStatusCode,
-			TPS:                   calculateRequestTPS(usageOutputTokens(usage), durationMs, firstTokenMs, isStream),
+			TPS:                   calculateRequestTPS(tokenusage.OutputTokens(usage), durationMs, firstTokenMs, isStream),
 			Model:                 logCtx.Model,
 			ResolvedModel:         resolvedModel,
 			Transform:             transform,
 			InputTokens:           int(tokens.Input),
 			InputTotalTokens:      tokens.InputTotal,
-			OutputTokens:          usageOutputTokens(usage),
+			OutputTokens:          tokenusage.OutputTokens(usage),
 			CacheCreationTokens:   int(tokens.CacheCreation),
 			CacheReadTokens:       int(tokens.CacheRead),
 			CacheCreation5mTokens: usageCacheCreation5mTokens(usage),
@@ -214,16 +214,6 @@ func calculateRequestTPS(outputTokens int, durationMs int64, firstTokenMs int64,
 		return 0
 	}
 	return math.Round(tps*100) / 100
-}
-
-func usageOutputTokens(usage *types.Usage) int {
-	if usage == nil {
-		return 0
-	}
-	if usage.OutputTokens > 0 {
-		return usage.OutputTokens
-	}
-	return usage.CompletionTokens
 }
 
 func usageCacheCreation5mTokens(usage *types.Usage) int {

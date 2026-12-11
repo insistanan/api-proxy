@@ -145,30 +145,19 @@ func matchModelMapping(model string, upstream *UpstreamConfig) (string, []string
 		return model, mapped
 	}
 
-	// 2. 模糊匹配：按源模型长度从长到短排序，确保最长匹配优先
-	// 例如：同时配置 "codex" 和 "gpt-5.1-codex" 时，"gpt-5.1-codex" 应该先匹配
-	type mapping struct {
-		source string
-		target []string
-	}
-	mappings := make([]mapping, 0, len(upstream.ModelMapping))
-	for source, target := range upstream.ModelMapping {
-		mappings = append(mappings, mapping{source, target})
-	}
-	// 按源模型长度降序排序；长度相同按字典序稳定处理，避免 Go map 遍历导致请求间结果漂移。
-	sort.Slice(mappings, func(i, j int) bool {
-		if len(mappings[i].source) != len(mappings[j].source) {
-			return len(mappings[i].source) > len(mappings[j].source)
+	// 只需最优匹配，无需排序整个表；同长度按字典序决定，避免 map 遍历顺序影响结果。
+	var bestSource string
+	var bestTargets []string
+	for source, targets := range upstream.ModelMapping {
+		if len(targets) == 0 || (!strings.Contains(model, source) && !strings.Contains(source, model)) {
+			continue
 		}
-		return mappings[i].source < mappings[j].source
-	})
-
-	for _, m := range mappings {
-		if strings.Contains(model, m.source) || strings.Contains(m.source, model) {
-			if len(m.target) > 0 {
-				return m.source, m.target
-			}
+		if bestTargets == nil || len(source) > len(bestSource) || (len(source) == len(bestSource) && source < bestSource) {
+			bestSource, bestTargets = source, targets
 		}
+	}
+	if bestTargets != nil {
+		return bestSource, bestTargets
 	}
 
 	return "", []string{model}
@@ -337,16 +326,6 @@ func setUpstreamStatus(upstream *UpstreamConfig, status string, now time.Time) e
 		return proxyConfigErrorf("渠道尚未配置 API 密钥，无法启用")
 	}
 	upstream.Status = normalized
-	if normalized == ChannelStatusDeprecated {
-		upstream.Temporary = false
-		upstream.TemporaryUntil = nil
-		if upstream.DeprecatedAt == nil {
-			deprecatedAt := now
-			upstream.DeprecatedAt = &deprecatedAt
-		}
-	} else {
-		upstream.DeprecatedAt = nil
-	}
 	if normalized == ChannelStatusSuspended || normalized == ChannelStatusDeprecated || normalized == ChannelStatusDeleted {
 		upstream.PromotionUntil = nil
 		upstream.PromotionCount = 0
@@ -461,19 +440,9 @@ func (u *UpstreamConfig) Clone() *UpstreamConfig {
 	cloned.DisabledAPIKeys = slices.Clone(u.DisabledAPIKeys)
 	cloned.APIKeyNames = maps.Clone(u.APIKeyNames)
 
-	// 深拷贝切片字段
-	if u.BaseURLs != nil {
-		cloned.BaseURLs = make([]string, len(u.BaseURLs))
-		copy(cloned.BaseURLs, u.BaseURLs)
-	}
-	if u.APIKeys != nil {
-		cloned.APIKeys = make([]string, len(u.APIKeys))
-		copy(cloned.APIKeys, u.APIKeys)
-	}
-	if u.HistoricalAPIKeys != nil {
-		cloned.HistoricalAPIKeys = make([]string, len(u.HistoricalAPIKeys))
-		copy(cloned.HistoricalAPIKeys, u.HistoricalAPIKeys)
-	}
+	cloned.BaseURLs = slices.Clone(u.BaseURLs)
+	cloned.APIKeys = slices.Clone(u.APIKeys)
+	cloned.HistoricalAPIKeys = slices.Clone(u.HistoricalAPIKeys)
 	if u.ModelMapping != nil {
 		cloned.ModelMapping = make(map[string][]string, len(u.ModelMapping))
 		for k, v := range u.ModelMapping {
@@ -481,22 +450,15 @@ func (u *UpstreamConfig) Clone() *UpstreamConfig {
 			copy(cloned.ModelMapping[k], v)
 		}
 	}
-	if u.ModelMappingOrder != nil {
-		cloned.ModelMappingOrder = make([]string, len(u.ModelMappingOrder))
-		copy(cloned.ModelMappingOrder, u.ModelMappingOrder)
-	}
+	cloned.ModelMappingOrder = slices.Clone(u.ModelMappingOrder)
 	if u.ModelMappingChannels != nil {
 		cloned.ModelMappingChannels = make(map[string]map[string]string, len(u.ModelMappingChannels))
 		for source, targets := range u.ModelMappingChannels {
 			cloned.ModelMappingChannels[source] = maps.Clone(targets)
 		}
 	}
-	if u.ImagesExtraParams != nil {
-		cloned.ImagesExtraParams = maps.Clone(u.ImagesExtraParams)
-	}
-	if u.ExtraParams != nil {
-		cloned.ExtraParams = maps.Clone(u.ExtraParams)
-	}
+	cloned.ImagesExtraParams = maps.Clone(u.ImagesExtraParams)
+	cloned.ExtraParams = maps.Clone(u.ExtraParams)
 	if u.PromotionUntil != nil {
 		t := *u.PromotionUntil
 		cloned.PromotionUntil = &t

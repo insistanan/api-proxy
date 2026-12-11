@@ -3,9 +3,9 @@ package logger
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"insistanan/api-proxy/internal/storage/logbody"
+	"insistanan/api-proxy/internal/storage/sqlitedb"
 	"strings"
 
 	"github.com/tidwall/gjson"
@@ -133,30 +133,16 @@ func (s *Store) toolLinks(ctx context.Context, summary SystemLogSummary) (*ToolL
 	if err != nil {
 		return nil, fmt.Errorf("查询工具关联入口失败: %w", err)
 	}
-	ids := make([]string, 0, maxToolObservations)
-	limited := false
-	for seedRows.Next() {
-		var id string
-		if err := seedRows.Scan(&id); err != nil {
-			seedRows.Close()
-			return nil, fmt.Errorf("读取工具关联入口失败: %w", err)
-		}
-		if len(ids) == maxToolObservations {
-			limited = true
-			break
-		}
-		ids = append(ids, id)
-	}
-	seedErr := seedRows.Err()
-	closeErr := seedRows.Close()
-	if seedErr != nil || closeErr != nil {
-		return nil, fmt.Errorf("读取工具关联入口失败: %w", errors.Join(seedErr, closeErr))
+	ids, err := sqlitedb.CollectColumn(seedRows, make([]string, 0, maxToolObservations+1))
+	if err != nil {
+		return nil, fmt.Errorf("读取工具关联入口失败: %w", err)
 	}
 	if len(ids) == 0 {
 		return nil, nil
 	}
 	// 单条正文提取也有上限；达到边界时保守提示关联可能不完整。
-	limited = limited || len(ids) >= maxToolObservations
+	limited := len(ids) >= maxToolObservations
+	ids = ids[:min(len(ids), maxToolObservations)]
 	args := []any{logGroupKey(summary)}
 	marks := make([]string, 0, len(ids))
 	for _, id := range ids {

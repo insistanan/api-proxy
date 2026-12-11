@@ -3,7 +3,7 @@ package metrics
 import (
 	"log"
 	"math"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -13,48 +13,11 @@ import (
 
 // PerformanceProfile 渠道性能画像（模型级别）
 type PerformanceProfile struct {
-	mu       sync.RWMutex
-	Identity ProfileIdentity
-	lastUsed time.Time
-
-	// 基础标识
-	BaseURL          string
-	credentialDigest string
-	Model            string // 模型名（已规范化，去除后缀）
-	ChannelIdx       int
-
-	// 实时负载
-	ActiveRequests int64 `json:"activeRequests"` // 当前活跃请求数
-
-	// TPS 指标
-	RecentTPS     float64   `json:"recentTps"`     // 最近1分钟TPS
-	Peak1MinTPS   float64   `json:"peak1MinTps"`   // 1分钟峰值TPS
-	Peak5MinTPS   float64   `json:"peak5MinTps"`   // 5分钟峰值TPS
-	LastTPSUpdate time.Time `json:"lastTpsUpdate"` // 上次TPS更新时间
-
-	// 延迟指标（毫秒）
-	AvgTTFB         float64 `json:"avgTtfb"`         // 平均首字节时间
-	AvgResponseTime float64 `json:"avgResponseTime"` // 平均总响应时间
-	P50Latency      float64 `json:"p50Latency"`      // P50 延迟
-	P95Latency      float64 `json:"p95Latency"`      // P95 延迟
-	P99Latency      float64 `json:"p99Latency"`      // P99 延迟
-
-	// Token 生成速度（tokens/秒）
-	AvgTokenSpeed float64 `json:"avgTokenSpeed"` // 平均 token 生成速度
-	MinTokenSpeed float64 `json:"minTokenSpeed"` // 最小速度
-	MaxTokenSpeed float64 `json:"maxTokenSpeed"` // 最大速度
-
-	// 可靠性指标
-	SuccessRate        float64 `json:"successRate"`        // 成功率 0-100
-	RecentSuccessRate  float64 `json:"recentSuccessRate"`  // 最近100次成功率
-	AvgErrorRecoveryMs float64 `json:"avgErrorRecoveryMs"` // 平均故障恢复时间
-
-	// 动态评分（综合健康度）
-	HealthScore     float64   `json:"healthScore"`     // 0-100，越高越好
-	LastScoreUpdate time.Time `json:"lastScoreUpdate"` // 上次评分更新时间
-
-	// 性能等级（自动分级）
-	PerformanceTier string `json:"performanceTier"` // S/A/B/C/D
+	mu sync.RWMutex
+	PerformanceSnapshotView
+	lastUsed           time.Time
+	credentialDigest   string
+	AvgErrorRecoveryMs float64 `json:"avgErrorRecoveryMs"`
 
 	// 原始采样数据（用于计算百分位）
 	ttfbSamples         []float64   // TTFB 采样（保留最近1000个）
@@ -73,24 +36,24 @@ type PerformanceSnapshotView struct {
 	Identity          ProfileIdentity
 	Model             string
 	ChannelIdx        int
-	ActiveRequests    int64
-	RecentTPS         float64
-	Peak1MinTPS       float64
-	Peak5MinTPS       float64
-	LastTPSUpdate     time.Time
-	AvgTTFB           float64
-	AvgResponseTime   float64
-	P50Latency        float64
-	P95Latency        float64
-	P99Latency        float64
-	AvgTokenSpeed     float64
-	MinTokenSpeed     float64
-	MaxTokenSpeed     float64
-	SuccessRate       float64
-	RecentSuccessRate float64
-	HealthScore       float64
-	LastScoreUpdate   time.Time
-	PerformanceTier   string
+	ActiveRequests    int64     `json:"activeRequests"`
+	RecentTPS         float64   `json:"recentTps"`
+	Peak1MinTPS       float64   `json:"peak1MinTps"`
+	Peak5MinTPS       float64   `json:"peak5MinTps"`
+	LastTPSUpdate     time.Time `json:"lastTpsUpdate"`
+	AvgTTFB           float64   `json:"avgTtfb"`
+	AvgResponseTime   float64   `json:"avgResponseTime"`
+	P50Latency        float64   `json:"p50Latency"`
+	P95Latency        float64   `json:"p95Latency"`
+	P99Latency        float64   `json:"p99Latency"`
+	AvgTokenSpeed     float64   `json:"avgTokenSpeed"`
+	MinTokenSpeed     float64   `json:"minTokenSpeed"`
+	MaxTokenSpeed     float64   `json:"maxTokenSpeed"`
+	SuccessRate       float64   `json:"successRate"`
+	RecentSuccessRate float64   `json:"recentSuccessRate"`
+	HealthScore       float64   `json:"healthScore"`
+	LastScoreUpdate   time.Time `json:"lastScoreUpdate"`
+	PerformanceTier   string    `json:"performanceTier"`
 }
 
 // PerformanceSnapshot 性能快照（用于请求追踪）
@@ -184,22 +147,18 @@ func (pm *ProfileManager) getOrCreateLocked(baseURL string, apiKeys []string, mo
 	normalizedModel := normalizeModel(model)
 
 	profile := &PerformanceProfile{
+		PerformanceSnapshotView: PerformanceSnapshotView{
+			BaseURL: baseURL, Model: normalizedModel, Identity: identity, ChannelIdx: identity.Index,
+			HealthScore: 80, PerformanceTier: "A", SuccessRate: 100, RecentSuccessRate: 100,
+		},
 		lastUsed:            time.Now(),
-		BaseURL:             baseURL,
 		credentialDigest:    ProfileCredentials(apiKeys),
-		Model:               normalizedModel,
-		Identity:            identity,
-		ChannelIdx:          identity.Index,
 		sampleWindowSize:    1000,
-		HealthScore:         80.0, // 初始80分（新模型给中等分数）
-		PerformanceTier:     "A",
 		ttfbSamples:         make([]float64, 0, 1000),
 		responseTimeSamples: make([]float64, 0, 1000),
 		tokenSpeedSamples:   make([]float64, 0, 1000),
 		tpsTimestamps:       make([]time.Time, 0, 100),
 		recentResults:       make([]bool, 0, 100),
-		SuccessRate:         100.0,
-		RecentSuccessRate:   100.0,
 	}
 
 	pm.profiles[key] = profile
@@ -249,30 +208,7 @@ func (p *PerformanceProfile) Snapshot() PerformanceSnapshotView {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 
-	return PerformanceSnapshotView{
-		BaseURL:           p.BaseURL,
-		Identity:          p.Identity,
-		Model:             p.Model,
-		ChannelIdx:        p.ChannelIdx,
-		ActiveRequests:    p.ActiveRequests,
-		RecentTPS:         p.RecentTPS,
-		Peak1MinTPS:       p.Peak1MinTPS,
-		Peak5MinTPS:       p.Peak5MinTPS,
-		LastTPSUpdate:     p.LastTPSUpdate,
-		AvgTTFB:           p.AvgTTFB,
-		AvgResponseTime:   p.AvgResponseTime,
-		P50Latency:        p.P50Latency,
-		P95Latency:        p.P95Latency,
-		P99Latency:        p.P99Latency,
-		AvgTokenSpeed:     p.AvgTokenSpeed,
-		MinTokenSpeed:     p.MinTokenSpeed,
-		MaxTokenSpeed:     p.MaxTokenSpeed,
-		SuccessRate:       p.SuccessRate,
-		RecentSuccessRate: p.RecentSuccessRate,
-		HealthScore:       p.HealthScore,
-		LastScoreUpdate:   p.LastScoreUpdate,
-		PerformanceTier:   p.PerformanceTier,
-	}
+	return p.PerformanceSnapshotView
 }
 
 // StartRequest 开始追踪请求
@@ -421,36 +357,21 @@ func (pm *ProfileManager) updateProfileWithSnapshot(profile *PerformanceProfile,
 	if outcome == RequestOutcomeSuccess {
 		// TTFB
 		if snapshot.TTFBMs > 0 {
-			profile.ttfbSamples = append(profile.ttfbSamples, snapshot.TTFBMs)
-			if len(profile.ttfbSamples) > profile.sampleWindowSize {
-				profile.ttfbSamples = profile.ttfbSamples[1:]
-			}
+			profile.ttfbSamples = appendProfileSample(profile.ttfbSamples, snapshot.TTFBMs, profile.sampleWindowSize)
 			profile.AvgTTFB = calculateAverage(profile.ttfbSamples)
 		}
 
-		// 响应时间
 		if snapshot.TotalDurationMs > 0 {
-			profile.responseTimeSamples = append(profile.responseTimeSamples, snapshot.TotalDurationMs)
-			if len(profile.responseTimeSamples) > profile.sampleWindowSize {
-				profile.responseTimeSamples = profile.responseTimeSamples[1:]
-			}
+			profile.responseTimeSamples = appendProfileSample(profile.responseTimeSamples, snapshot.TotalDurationMs, profile.sampleWindowSize)
 			profile.AvgResponseTime = calculateAverage(profile.responseTimeSamples)
-
-			// 计算百分位
-			profile.P50Latency = calculatePercentile(profile.responseTimeSamples, 0.50)
-			profile.P95Latency = calculatePercentile(profile.responseTimeSamples, 0.95)
-			profile.P99Latency = calculatePercentile(profile.responseTimeSamples, 0.99)
+			profile.P50Latency, profile.P95Latency, profile.P99Latency = latencyPercentiles(profile.responseTimeSamples)
 		}
 
-		// Token 生成速度
 		if snapshot.TokenSpeed > 0 {
-			profile.tokenSpeedSamples = append(profile.tokenSpeedSamples, snapshot.TokenSpeed)
-			if len(profile.tokenSpeedSamples) > profile.sampleWindowSize {
-				profile.tokenSpeedSamples = profile.tokenSpeedSamples[1:]
-			}
+			profile.tokenSpeedSamples = appendProfileSample(profile.tokenSpeedSamples, snapshot.TokenSpeed, profile.sampleWindowSize)
 			profile.AvgTokenSpeed = calculateAverage(profile.tokenSpeedSamples)
-			profile.MinTokenSpeed = calculateMin(profile.tokenSpeedSamples)
-			profile.MaxTokenSpeed = calculateMax(profile.tokenSpeedSamples)
+			profile.MinTokenSpeed = slices.Min(profile.tokenSpeedSamples)
+			profile.MaxTokenSpeed = slices.Max(profile.tokenSpeedSamples)
 		}
 	}
 }
@@ -493,84 +414,12 @@ func (pm *ProfileManager) calculateHealthScore(profile *PerformanceProfile) {
 
 	now := time.Now()
 
-	// 评分组成（权重可调）:
-	// 1. 成功率 (40%)
-	// 2. 响应速度 (30%): TTFB + P95延迟
-	// 3. Token生成速度 (15%)
-	// 4. TPS能力 (15%)
-
-	var score float64 = 0
-
-	// 1. 成功率评分 (0-40分)
-	successScore := profile.RecentSuccessRate * 0.4
-	score += successScore
-
-	// 2. 响应速度评分 (0-30分)，无样本时给中性分，避免冷启动过早降权
-	// TTFB: <500ms=15分, 500-1000ms=10-15分, 1000-2000ms=5-10分, >2000ms=0-5分
-	ttfbScore := 10.0
-	if profile.AvgTTFB > 0 {
-		switch {
-		case profile.AvgTTFB < 500:
-			ttfbScore = 15.0
-		case profile.AvgTTFB < 1000:
-			ttfbScore = 15.0 - (profile.AvgTTFB-500)/500*5
-		case profile.AvgTTFB < 2000:
-			ttfbScore = 10.0 - (profile.AvgTTFB-1000)/1000*5
-		default:
-			ttfbScore = math.Max(0, 5.0-(profile.AvgTTFB-2000)/1000)
-		}
-	}
-
-	// P95延迟: <2000ms=15分, 2000-5000ms=10-15分, 5000-10000ms=5-10分, >10000ms=0-5分
-	p95Score := 10.0
-	if profile.P95Latency > 0 {
-		switch {
-		case profile.P95Latency < 2000:
-			p95Score = 15.0
-		case profile.P95Latency < 5000:
-			p95Score = 15.0 - (profile.P95Latency-2000)/3000*5
-		case profile.P95Latency < 10000:
-			p95Score = 10.0 - (profile.P95Latency-5000)/5000*5
-		default:
-			p95Score = math.Max(0, 5.0-(profile.P95Latency-10000)/5000)
-		}
-	}
-
-	score += ttfbScore + p95Score
-
-	// 3. Token生成速度评分 (0-15分)
-	// >50 tokens/s=15分, 30-50=10-15分, 10-30=5-10分, <10=0-5分
-	tokenSpeedScore := 8.0
-	if profile.AvgTokenSpeed > 0 {
-		switch {
-		case profile.AvgTokenSpeed >= 50:
-			tokenSpeedScore = 15.0
-		case profile.AvgTokenSpeed >= 30:
-			tokenSpeedScore = 10.0 + (profile.AvgTokenSpeed-30)/20*5
-		case profile.AvgTokenSpeed >= 10:
-			tokenSpeedScore = 5.0 + (profile.AvgTokenSpeed-10)/20*5
-		default:
-			tokenSpeedScore = profile.AvgTokenSpeed / 10 * 5
-		}
-	}
-	score += tokenSpeedScore
-
-	// 4. TPS能力评分 (0-15分)
-	// >10 TPS=15分, 5-10=10-15分, 1-5=5-10分, <1=0-5分
-	tpsScore := 8.0
-	if profile.RecentTPS > 0 {
-		switch {
-		case profile.RecentTPS >= 10:
-			tpsScore = 15.0
-		case profile.RecentTPS >= 5:
-			tpsScore = 10.0 + (profile.RecentTPS-5)/5*5
-		case profile.RecentTPS >= 1:
-			tpsScore = 5.0 + (profile.RecentTPS-1)/4*5
-		default:
-			tpsScore = profile.RecentTPS * 5
-		}
-	}
-	score += tpsScore
+	// 成功率 40%，延迟 30%，生成速度与吞吐量各 15%；无样本时给中性分。
+	// 保持延迟子项先相加的顺序，避免改变浮点舍入。
+	score := profile.RecentSuccessRate*0.4 +
+		(latencyScore(profile.AvgTTFB, 500, 1000, 2000) + latencyScore(profile.P95Latency, 2000, 5000, 10000)) +
+		throughputScore(profile.AvgTokenSpeed, 10, 30, 50) +
+		throughputScore(profile.RecentTPS, 1, 5, 10)
 
 	// 惩罚因子：活跃请求过多时降分
 	if profile.ActiveRequests > 20 {
@@ -585,12 +434,37 @@ func (pm *ProfileManager) calculateHealthScore(profile *PerformanceProfile) {
 	profile.LastScoreUpdate = now
 
 	// 自动分级
-	profile.PerformanceTier = pm.calculateTier(score)
+	profile.PerformanceTier = calculateTierFromScore(score)
 }
 
-// calculateTier 根据评分计算性能等级
-func (pm *ProfileManager) calculateTier(score float64) string {
-	return calculateTierFromScore(score)
+func latencyScore(value, low, middle, high float64) float64 {
+	switch {
+	case !(value > 0):
+		return 10
+	case value < low:
+		return 15
+	case value < middle:
+		return 15 - (value-low)/(middle-low)*5
+	case value < high:
+		return 10 - (value-middle)/(high-middle)*5
+	default:
+		return math.Max(0, 5-(value-high)/(high-middle))
+	}
+}
+
+func throughputScore(value, low, middle, high float64) float64 {
+	switch {
+	case !(value > 0):
+		return 8
+	case value >= high:
+		return 15
+	case value >= middle:
+		return 10 + (value-middle)/(high-middle)*5
+	case value >= low:
+		return 5 + (value-low)/(middle-low)*5
+	default:
+		return value / low * 5
+	}
 }
 
 func calculateTierFromScore(score float64) string {
@@ -627,43 +501,22 @@ func calculateAverage(samples []float64) float64 {
 	return sum / float64(len(samples))
 }
 
-func calculateMin(samples []float64) float64 {
-	if len(samples) == 0 {
-		return 0
+func appendProfileSample(samples []float64, value float64, maximum int) []float64 {
+	samples = append(samples, value)
+	if len(samples) > maximum {
+		samples = samples[1:]
 	}
-	min := samples[0]
-	for _, v := range samples {
-		if v < min {
-			min = v
-		}
-	}
-	return min
+	return samples
 }
 
-func calculateMax(samples []float64) float64 {
+// latencyPercentiles 共用一份排序副本，不改变按请求时间排列的采样窗口。
+func latencyPercentiles(samples []float64) (p50, p95, p99 float64) {
 	if len(samples) == 0 {
-		return 0
+		return 0, 0, 0
 	}
-	max := samples[0]
-	for _, v := range samples {
-		if v > max {
-			max = v
-		}
-	}
-	return max
-}
-
-func calculatePercentile(samples []float64, percentile float64) float64 {
-	if len(samples) == 0 {
-		return 0
-	}
-	sorted := make([]float64, len(samples))
-	copy(sorted, samples)
-	sort.Float64s(sorted)
-
-	idx := int(float64(len(sorted)) * percentile)
-	if idx >= len(sorted) {
-		idx = len(sorted) - 1
-	}
-	return sorted[idx]
+	sorted := slices.Clone(samples)
+	slices.Sort(sorted)
+	return sorted[int(float64(len(sorted))*0.50)],
+		sorted[int(float64(len(sorted))*0.95)],
+		sorted[int(float64(len(sorted))*0.99)]
 }

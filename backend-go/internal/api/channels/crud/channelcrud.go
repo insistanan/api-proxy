@@ -128,12 +128,7 @@ func (h *Handlers) UpdateUpstream(c *gin.Context) {
 	if shouldResetMetrics && (err == nil || config.IsCommittedError(err)) {
 		h.resetMetrics(id)
 	}
-	if err != nil {
-		respondConfigError(c, err)
-		return
-	}
-
-	c.JSON(200, gin.H{"message": "上游已更新"})
+	common.WriteJSON(c, 200, gin.H{"message": "上游已更新"}, err, respondConfigError)
 }
 
 // DeleteUpstream 删除上游
@@ -149,12 +144,7 @@ func (h *Handlers) DeleteUpstream(c *gin.Context) {
 		h.sch.DeleteChannelMetrics(removed, id, h.kind)
 		h.sch.GetTraceAffinityManager().RemoveByChannelForKind(string(h.kind), id)
 	}
-	if err != nil {
-		respondConfigError(c, err)
-		return
-	}
-
-	c.JSON(200, gin.H{"message": "上游已删除", "removed": removed})
+	common.WriteJSON(c, 200, gin.H{"message": "上游已删除", "removed": removed}, err, respondConfigError)
 }
 
 // AddApiKey 添加 API 密钥。
@@ -197,11 +187,8 @@ func (h *Handlers) changeChannelKey(c *gin.Context, change func(string, int, str
 	if !common.BindJSON(c, &req, invalidBody) {
 		return
 	}
-	if err := change(string(h.kind), id, req.APIKey, c.GetHeader("X-Channel-ID")); err != nil {
-		respondConfigError(c, err)
-		return
-	}
-	c.JSON(http.StatusOK, response)
+	err := change(string(h.kind), id, req.APIKey, c.GetHeader("X-Channel-ID"))
+	common.WriteJSON(c, http.StatusOK, response, err, respondConfigError)
 }
 
 // UpdateLoadBalance 更新负载均衡策略
@@ -213,12 +200,8 @@ func (h *Handlers) UpdateLoadBalance(c *gin.Context) {
 		return
 	}
 
-	if err := h.cfg.SetLoadBalanceFor(string(h.kind), req.Strategy); err != nil {
-		respondConfigError(c, err)
-		return
-	}
-
-	c.JSON(200, gin.H{"message": "负载均衡策略已更新", "strategy": req.Strategy})
+	err := h.cfg.SetLoadBalanceFor(string(h.kind), req.Strategy)
+	common.WriteJSON(c, 200, gin.H{"message": "负载均衡策略已更新", "strategy": req.Strategy}, err, respondConfigError)
 }
 
 // ReorderChannels 重新排序渠道
@@ -259,12 +242,7 @@ func (h *Handlers) SetChannelStatus(c *gin.Context) {
 		strings.EqualFold(strings.TrimSpace(req.Status), config.ChannelStatusActive) {
 		h.resetMetrics(id)
 	}
-	if err != nil {
-		respondConfigError(c, err)
-		return
-	}
-
-	c.JSON(200, gin.H{"success": true, "message": "渠道状态已更新", "status": req.Status})
+	common.WriteJSON(c, 200, gin.H{"success": true, "message": "渠道状态已更新", "status": req.Status}, err, respondConfigError)
 }
 
 // SetChannelPromotion 设置渠道促销期

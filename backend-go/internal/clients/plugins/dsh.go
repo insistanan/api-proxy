@@ -386,17 +386,7 @@ func (s *Service) executeDSH(ctx context.Context, action Action) (Outcome, error
 				if err != nil {
 					return err
 				}
-				bundles := []string{}
-				for _, bundle := range manifest.Get("dsh.profile.bundles").Array() {
-					if bundle.String() != entry.Name {
-						bundles = append(bundles, bundle.String())
-					}
-				}
-				next, err := setJSON(current, "dsh.profile.bundles", bundles)
-				if err != nil {
-					return err
-				}
-				return filetxn.Commit(filetxn.Change{Path: path, Previous: current, Next: next})
+				return writeDSHBundleSelection(path, current, manifest, entry.Name, false)
 			})
 			if err != nil {
 				return Outcome{Committed: true}, fmt.Errorf("版本已安装，但保留停用选择失败: %w", err)
@@ -443,24 +433,28 @@ func (s *Service) executeDSH(ctx context.Context, action Action) (Outcome, error
 		if err := filetxn.CheckRevision(action.Revision, raw); err != nil {
 			return err
 		}
-		bundles := []string{}
-		for _, bundle := range manifest.Get("dsh.profile.bundles").Array() {
-			if bundle.String() != action.ID {
-				bundles = append(bundles, bundle.String())
-			}
-		}
-		if action.Enabled {
-			bundles = append(bundles, action.ID)
-		}
-		next, err := setJSON(raw, "dsh.profile.bundles", bundles)
-		if err != nil {
-			return err
-		}
-		err = filetxn.Commit(filetxn.Change{Path: path, Previous: raw, Next: next})
+		err = writeDSHBundleSelection(path, raw, manifest, action.ID, action.Enabled)
 		committed = err == nil || filetxn.Committed(err)
 		return err
 	})
 	return Outcome{Message: "组合包加载选择已保存；HMR 可能立即应用，否则重启 profile 后生效。实际加载状态请在 DSH 核对。", Committed: committed}, err
+}
+
+func writeDSHBundleSelection(path string, raw []byte, manifest gjson.Result, name string, enabled bool) error {
+	bundles := []string{}
+	for _, bundle := range manifest.Get("dsh.profile.bundles").Array() {
+		if bundle.String() != name {
+			bundles = append(bundles, bundle.String())
+		}
+	}
+	if enabled {
+		bundles = append(bundles, name)
+	}
+	next, err := setJSON(raw, "dsh.profile.bundles", bundles)
+	if err != nil {
+		return err
+	}
+	return filetxn.Commit(filetxn.Change{Path: path, Previous: raw, Next: next})
 }
 
 func dshPatch(raw []byte) (*yaml.Node, error) {

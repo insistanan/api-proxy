@@ -43,11 +43,11 @@ func (s *responsesStreamState) startClaudeBlock(index int, block gjson.Result) [
 	switch blockType {
 	case "text":
 		out := s.startTextBlock(index)
-		return append(out, s.emitIndexedTextDelta(index, block.Get("text").String())...)
+		return append(out, s.emitIndexedDelta(index, block.Get("text").String(), false)...)
 	case "thinking":
 		out := s.startReasoningBlock(index)
 		s.captureReasoningSignature(index, block.Get("signature").String())
-		return append(out, s.emitIndexedReasoningDelta(index, block.Get("thinking").String())...)
+		return append(out, s.emitIndexedDelta(index, block.Get("thinking").String(), true)...)
 	case "tool_use":
 		callID := block.Get("id").String()
 		name := block.Get("name").String()
@@ -63,9 +63,9 @@ func (s *responsesStreamState) deltaClaudeBlock(index int, delta gjson.Result) [
 	deltaType := delta.Get("type").String()
 	switch deltaType {
 	case "text_delta":
-		return s.emitIndexedTextDelta(index, delta.Get("text").String())
+		return s.emitIndexedDelta(index, delta.Get("text").String(), false)
 	case "thinking_delta":
-		return s.emitIndexedReasoningDelta(index, delta.Get("thinking").String())
+		return s.emitIndexedDelta(index, delta.Get("thinking").String(), true)
 	case "signature_delta":
 		return s.captureReasoningSignature(index, delta.Get("signature").String())
 	case "input_json_delta":
@@ -119,39 +119,32 @@ func (s *responsesStreamState) geminiBlock(kind string) (int, []sse.Event) {
 }
 func (s *responsesStreamState) emitTextDelta(text string) []sse.Event {
 	index, out := s.geminiBlock("text")
-	return append(out, s.emitIndexedTextDelta(index, text)...)
+	return append(out, s.emitIndexedDelta(index, text, false)...)
 }
 func (s *responsesStreamState) emitReasoningDelta(text string) []sse.Event {
 	index, out := s.geminiBlock("reasoning")
-	return append(out, s.emitIndexedReasoningDelta(index, text)...)
+	return append(out, s.emitIndexedDelta(index, text, true)...)
 }
 
-func (s *responsesStreamState) emitIndexedTextDelta(index int, text string) []sse.Event {
+func (s *responsesStreamState) emitIndexedDelta(index int, text string, reasoning bool) []sse.Event {
 	if text == "" {
 		return nil
 	}
-	if _, ok := s.Blocks[index]; !ok {
-		out := s.startTextBlock(index)
-		out = append(out, s.emitIndexedTextDelta(index, text)...)
-		return out
+	block, ok := s.Blocks[index]
+	if !ok {
+		var out []sse.Event
+		if reasoning {
+			out = s.startReasoningBlock(index)
+		} else {
+			out = s.startTextBlock(index)
+		}
+		return append(out, s.emitIndexedDelta(index, text, reasoning)...)
 	}
-	block := s.Blocks[index]
 	block.Text.WriteString(text)
+	if reasoning {
+		return []sse.Event{s.events.reasoningDelta(index, block.ItemID, text)}
+	}
 	return []sse.Event{s.events.textDelta(index, block.ItemID, text)}
-}
-
-func (s *responsesStreamState) emitIndexedReasoningDelta(index int, text string) []sse.Event {
-	if text == "" {
-		return nil
-	}
-	if _, ok := s.Blocks[index]; !ok {
-		out := s.startReasoningBlock(index)
-		out = append(out, s.emitIndexedReasoningDelta(index, text)...)
-		return out
-	}
-	block := s.Blocks[index]
-	block.Text.WriteString(text)
-	return []sse.Event{s.events.reasoningDelta(index, block.ItemID, text)}
 }
 
 func (s *responsesStreamState) captureReasoningSignature(index int, signature string) []sse.Event {

@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/safety/sensitive"
 	"strings"
 )
@@ -316,31 +315,12 @@ func scanAttachedStreamCredentials(c requestContextGetter, attached *attachedHoo
 	}
 	metadata := attached.currentMetadata()
 	settings := attached.streamSettings
-	snapshot := &contentSafetySnapshot{settings: settings}
-	if isWhitelistedSegment(snapshot, &segment) {
-		return recordWhitelistAllowed(attachedRequestContext(c), metadata, attached.pipeline.blockedLogRecorder, segment)
+	settings.SensitiveData.Mode = attached.streamMaskMode
+	err := scanResponseCredentials(attachedRequestContext(c), metadata, attached.pipeline.blockedLogRecorder, settings, attached.streamCredential, segment)
+	if ContentSafetyErrorFrom(err) != nil {
+		return attached.recordContentSafetyError(attachedRequestContext(c), metadata, err)
 	}
-	if allowlistSkipsWholeSegment(settings.Allowlist, segment.Text) {
-		return recordAllowlistAllowed(attachedRequestContext(c), metadata, attached.pipeline.blockedLogRecorder, segment)
-	}
-	matches := attached.streamCredential.FindField(segment.Field, segment.Text)
-	matches = filterAllowlistedMatches(matches, segment.Text, settings.Allowlist, false)
-	if len(matches) == 0 {
-		return nil
-	}
-	if attached.streamMaskMode == config.ContentSafetyModeBlock {
-		first := matches[0]
-		safetyErr := &ContentSafetyError{
-			BlockType: sensitive.BlockTypeCredential,
-			RuleName:  first.Rule,
-			Snippet: safetyHitSnippet("block", segment, segment.Text, safetyHit{
-				rule: first.Rule, start: first.Start, end: first.End, reveal: "[凭据已隐藏:" + first.Rule + "]",
-			}),
-		}
-		return attached.recordContentSafetyError(attachedRequestContext(c), metadata, safetyErr)
-	}
-	return recordSafetyMatches(attachedRequestContext(c), metadata, attached.pipeline.blockedLogRecorder,
-		sensitive.BlockTypeCredential, attached.streamMaskMode, segment, segment.Text, matches)
+	return err
 }
 
 // FlushAttachedStreamHooks 必须在协议终止事件写出前调用。
@@ -418,7 +398,7 @@ func ContentSafetyJSON(c requestContextGetter, err error) (any, error) {
 	if lookupErr != nil {
 		return nil, lookupErr
 	}
-	return contentSafetyJSONPayload(apiType, metadata, safetyErr)
+	return contentSafetyErrorPayload(apiType, metadata, safetyErr.Error(), safetyErr.Code(), false)
 }
 
 // ContentSafetySSE 返回完整错误与终态事件，保持各协议的终止约定。
@@ -436,14 +416,14 @@ func ContentSafetySSE(c requestContextGetter, err error, hookError bool) ([]byte
 		}
 		metadata := attached.currentMetadata()
 		apiType, code, message = metadata.APIType, "CONTENT_SAFETY_HOOK_ERROR", "内容安全检查失败"
-		payload, eventName, payloadErr = contentSafetyHookStreamPayload(apiType, metadata)
+		payload, eventName, payloadErr = contentSafetyStreamErrorPayload(apiType, metadata, message, code, true)
 	} else {
 		protocol, metadata, safetyErr, lookupErr := attachedSafetyError(c, err)
 		if lookupErr != nil {
 			return nil, lookupErr
 		}
 		apiType, code, message = protocol, safetyErr.Code(), safetyErr.Error()
-		payload, eventName, payloadErr = contentSafetyStreamPayload(apiType, metadata, safetyErr)
+		payload, eventName, payloadErr = contentSafetyStreamErrorPayload(apiType, metadata, safetyErr.Error(), safetyErr.Code(), false)
 	}
 	if payloadErr != nil {
 		return nil, payloadErr
@@ -515,14 +495,16 @@ func attachedSafetyError(c requestContextGetter, err error) (string, HookContext
 	return metadata.APIType, metadata, safetyErr, nil
 }
 
-func contentSafetyJSONPayload(apiType string, metadata HookContext, safetyErr *ContentSafetyError) (any, error) {
-	message := safetyErr.Error()
-	code := safetyErr.Code()
+func contentSafetyErrorPayload(apiType string, metadata HookContext, message, code string, hookError bool) (any, error) {
+	errorType, status, statusName := "content_safety_error", 403, "PERMISSION_DENIED"
+	if hookError {
+		errorType, status, statusName = "api_error", 500, "INTERNAL"
+	}
 	switch apiType {
 	case "messages":
 		payload := map[string]any{
 			"type":  "error",
-			"error": map[string]any{"type": "content_safety_error", "message": message, "code": code},
+			"error": map[string]any{"type": errorType, "message": message, "code": code},
 		}
 		if metadata.RequestID != "" {
 			payload["request_id"] = metadata.RequestID
@@ -530,91 +512,37 @@ func contentSafetyJSONPayload(apiType string, metadata HookContext, safetyErr *C
 		return payload, nil
 	case "responses", "chat", "images":
 		return map[string]any{
-			"error": map[string]any{"message": message, "type": "content_safety_error", "param": nil, "code": code},
+			"error": map[string]any{"message": message, "type": errorType, "param": nil, "code": code},
 		}, nil
-	case "gemini":
-		return geminiContentSafetyPayload(message, code), nil
-	default:
-		return nil, fmt.Errorf("不支持的内容安全错误协议 %q", apiType)
-	}
-}
-
-func contentSafetyStreamPayload(apiType string, metadata HookContext, safetyErr *ContentSafetyError) (any, string, error) {
-	message := safetyErr.Error()
-	code := safetyErr.Code()
-	switch apiType {
-	case "messages":
-		payload := map[string]any{
-			"type":  "error",
-			"error": map[string]any{"type": "content_safety_error", "message": message, "code": code},
-		}
-		if metadata.RequestID != "" {
-			payload["request_id"] = metadata.RequestID
-		}
-		return payload, "error", nil
-	case "responses":
-		return map[string]any{"type": "error", "code": code, "message": message, "param": nil}, "error", nil
-	case "chat":
-		return map[string]any{
-			"error": map[string]any{"message": message, "type": "content_safety_error", "param": nil, "code": code},
-		}, "", nil
-	case "gemini":
-		return geminiContentSafetyPayload(message, code), "", nil
-	case "images":
-		return map[string]any{
-			"error": map[string]any{"message": message, "type": "content_safety_error", "param": nil, "code": code},
-		}, "", nil
-	default:
-		return nil, "", fmt.Errorf("不支持的内容安全流错误协议 %q", apiType)
-	}
-}
-
-func contentSafetyHookStreamPayload(apiType string, metadata HookContext) (any, string, error) {
-	const message = "内容安全检查失败"
-	const code = "CONTENT_SAFETY_HOOK_ERROR"
-	switch apiType {
-	case "messages":
-		payload := map[string]any{
-			"type":  "error",
-			"error": map[string]any{"type": "api_error", "message": message, "code": code},
-		}
-		if metadata.RequestID != "" {
-			payload["request_id"] = metadata.RequestID
-		}
-		return payload, "error", nil
-	case "responses":
-		return map[string]any{"type": "error", "code": code, "message": message, "param": nil}, "error", nil
-	case "chat", "images":
-		return map[string]any{
-			"error": map[string]any{"message": message, "type": "api_error", "param": nil, "code": code},
-		}, "", nil
 	case "gemini":
 		return map[string]any{
 			"error": map[string]any{
-				"code": 500, "message": message, "status": "INTERNAL",
+				"code": status, "message": message, "status": statusName,
 				"details": []any{map[string]any{
 					"@type":  "type.googleapis.com/google.rpc.ErrorInfo",
 					"reason": code,
 					"domain": "api-proxy",
 				}},
 			},
-		}, "", nil
+		}, nil
 	default:
-		return nil, "", fmt.Errorf("不支持的内容安全错误协议 %q", apiType)
+		return nil, fmt.Errorf("不支持的内容安全错误协议 %q", apiType)
 	}
 }
 
-func geminiContentSafetyPayload(message, code string) map[string]any {
-	return map[string]any{
-		"error": map[string]any{
-			"code": 403, "message": message, "status": "PERMISSION_DENIED",
-			"details": []any{map[string]any{
-				"@type":  "type.googleapis.com/google.rpc.ErrorInfo",
-				"reason": code,
-				"domain": "api-proxy",
-			}},
-		},
+func contentSafetyStreamErrorPayload(apiType string, metadata HookContext, message, code string, hookError bool) (any, string, error) {
+	if apiType == "responses" {
+		return map[string]any{"type": "error", "code": code, "message": message, "param": nil}, "error", nil
 	}
+	payload, err := contentSafetyErrorPayload(apiType, metadata, message, code, hookError)
+	if err != nil && !hookError {
+		return nil, "", fmt.Errorf("不支持的内容安全流错误协议 %q", apiType)
+	}
+	event := ""
+	if apiType == "messages" {
+		event = "error"
+	}
+	return payload, event, err
 }
 
 func attachedPipelineFromContext(c requestContextGetter) (*attachedHookPipeline, error) {

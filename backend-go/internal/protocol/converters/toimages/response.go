@@ -79,15 +79,20 @@ func ConvertResponse(response ResponsesResponse) (Response, error) {
 }
 
 func ResponseError(raw json.RawMessage) error {
+	return ResponseErrorFor(raw, "Responses 图片")
+}
+
+// ResponseErrorFor decodes the shared Images/Responses error envelope with its source label.
+func ResponseErrorFor(raw json.RawMessage, source string) error {
 	var details struct {
 		Message string `json:"message"`
 		Code    string `json:"code"`
 	}
 	if err := json.Unmarshal(raw, &details); err != nil {
-		return fmt.Errorf("Responses 图片接口返回无效的错误信息: %w", err)
+		return fmt.Errorf("%s接口返回无效的错误信息: %w", source, err)
 	}
 	if details.Message == "" {
-		return fmt.Errorf("Responses 图片接口返回错误，错误码为 %s", details.Code)
+		return fmt.Errorf("%s接口返回错误，错误码为 %s", source, details.Code)
 	}
-	return fmt.Errorf("Responses 图片接口失败: %s", details.Message)
+	return fmt.Errorf("%s接口失败: %s", source, details.Message)
 }

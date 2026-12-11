@@ -141,6 +141,25 @@ func TestFormatJSONForLog_TruncatesLongFields(t *testing.T) {
 	}
 }
 
+func TestCompactGeminiPart_UsesSharedFunctionFieldRules(t *testing.T) {
+	got := compactGeminiPart(map[string]interface{}{
+		"text": strings.Repeat("t", 205),
+		"functionCall": map[string]interface{}{
+			"name": "lookup", "args": map[string]interface{}{"query": strings.Repeat("q", 205)}, "extension": true,
+		},
+		"functionResponse": map[string]interface{}{
+			"name": "lookup", "response": map[string]interface{}{"result": strings.Repeat("r", 205)}, "extension": true,
+		},
+		"thought": true, "unknown": "discarded",
+	})
+	require.Equal(t, map[string]interface{}{
+		"text":             strings.Repeat("t", 197) + "...",
+		"functionCall":     map[string]interface{}{"name": "lookup", "args": map[string]interface{}{"query": strings.Repeat("q", 197) + "..."}},
+		"functionResponse": map[string]interface{}{"name": "lookup", "response": map[string]interface{}{"result": strings.Repeat("r", 197) + "..."}},
+		"thought":          true,
+	}, got)
+}
+
 func BenchmarkFormatJSONForLog_MixedItems(b *testing.B) {
 	var payload any
 	err := json.Unmarshal([]byte(`{"input":[

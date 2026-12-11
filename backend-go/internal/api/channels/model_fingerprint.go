@@ -27,28 +27,16 @@ func RegisterModelFingerprintRoutes(group *gin.RouterGroup, cfg *config.ConfigMa
 			return
 		}
 		task, err := jobs.Start(target)
-		if err != nil {
-			respondFingerprintError(c, err)
-			return
-		}
-		c.JSON(http.StatusAccepted, task)
+		common.WriteJSON(c, http.StatusAccepted, task, err, respondFingerprintError)
 	})
 	group.GET("/channels/:id/fingerprint", func(c *gin.Context) {
 		c.Header("Cache-Control", "no-store")
 		task, err := jobs.Latest(c.Param("id"))
-		if err != nil {
-			respondFingerprintError(c, err)
-			return
-		}
-		c.JSON(http.StatusOK, task)
+		common.WriteJSON(c, http.StatusOK, task, err, respondFingerprintError)
 	})
 	group.POST("/channels/:id/fingerprint/:taskId/retry", func(c *gin.Context) {
 		task, err := jobs.RetryFailed(c.Param("id"), c.Param("taskId"))
-		if err != nil {
-			respondFingerprintError(c, err)
-			return
-		}
-		c.JSON(http.StatusAccepted, task)
+		common.WriteJSON(c, http.StatusAccepted, task, err, respondFingerprintError)
 	})
 	group.POST("/channels/:id/fingerprint/:taskId/samples/:sampleIndex/retry", func(c *gin.Context) {
 		index, err := strconv.Atoi(c.Param("sampleIndex"))
@@ -57,19 +45,11 @@ func RegisterModelFingerprintRoutes(group *gin.RouterGroup, cfg *config.ConfigMa
 			return
 		}
 		task, err := jobs.Retry(c.Param("id"), c.Param("taskId"), index)
-		if err != nil {
-			respondFingerprintError(c, err)
-			return
-		}
-		c.JSON(http.StatusAccepted, task)
+		common.WriteJSON(c, http.StatusAccepted, task, err, respondFingerprintError)
 	})
 	group.DELETE("/channels/:id/fingerprint/:taskId", func(c *gin.Context) {
 		task, err := jobs.Cancel(c.Param("id"), c.Param("taskId"))
-		if err != nil {
-			respondFingerprintError(c, err)
-			return
-		}
-		c.JSON(http.StatusOK, task)
+		common.WriteJSON(c, http.StatusOK, task, err, respondFingerprintError)
 	})
 	return jobs.Close
 }

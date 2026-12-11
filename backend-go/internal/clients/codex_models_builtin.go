@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -94,14 +93,7 @@ var fetchCodexBuiltinCatalog = func(ctx context.Context) (*codexBuiltinCatalog, 
 	}
 	defer os.RemoveAll(home)
 
-	// Windows 上 npm 全局安装的 codex 是 .cmd 脚本，CreateProcess 无法直接执行，需经 cmd /c。
-	args := []string{"debug", "models"}
-	var cmd *exec.Cmd
-	if ext := strings.ToLower(filepath.Ext(executable)); ext == ".cmd" || ext == ".bat" {
-		cmd = exec.CommandContext(ctx, "cmd", append([]string{"/c", executable}, args...)...)
-	} else {
-		cmd = exec.CommandContext(ctx, executable, args...)
-	}
+	cmd := localToolCommand(ctx, executable, "debug", "models")
 	cmd.Env = append(os.Environ(), "CODEX_HOME="+home)
 	stdout, err := cmd.Output()
 	if err != nil {

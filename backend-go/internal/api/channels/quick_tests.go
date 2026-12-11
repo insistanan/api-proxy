@@ -30,11 +30,7 @@ func RegisterQuickTestRoutes(group *gin.RouterGroup, cfg *config.ConfigManager, 
 			return
 		}
 		task, err := jobs.Start(plan)
-		if err != nil {
-			quickTestError(c, err)
-			return
-		}
-		c.JSON(http.StatusAccepted, task)
+		common.WriteJSON(c, http.StatusAccepted, task, err, quickTestError)
 	})
 	group.GET("/quick-tests", func(c *gin.Context) {
 		if jobs == nil {
@@ -43,11 +39,7 @@ func RegisterQuickTestRoutes(group *gin.RouterGroup, cfg *config.ConfigManager, 
 		}
 		c.Header("Cache-Control", "no-store")
 		task, err := jobs.Latest(c.Request.Context(), c.Query("protocol"), c.Query("channelId"), c.Query("mode"))
-		if err != nil {
-			quickTestError(c, err)
-			return
-		}
-		c.JSON(http.StatusOK, gin.H{"task": task})
+		common.WriteJSON(c, http.StatusOK, gin.H{"task": task}, err, quickTestError)
 	})
 	group.POST("/quick-tests/:id/stop", func(c *gin.Context) {
 		if jobs == nil {
@@ -55,11 +47,7 @@ func RegisterQuickTestRoutes(group *gin.RouterGroup, cfg *config.ConfigManager, 
 			return
 		}
 		task, err := jobs.Cancel(c.Request.Context(), c.Query("protocol"), c.Query("channelId"), c.Query("mode"), c.Param("id"))
-		if err != nil {
-			quickTestError(c, err)
-			return
-		}
-		c.JSON(http.StatusOK, task)
+		common.WriteJSON(c, http.StatusOK, task, err, quickTestError)
 	})
 }
 

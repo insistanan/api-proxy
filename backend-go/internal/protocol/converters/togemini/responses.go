@@ -174,15 +174,11 @@ func (s *Stream) feedResponses(root gjson.Result, payload []byte) ([]types.Gemin
 	var chunks []types.GeminiStreamChunk
 	var parts []types.GeminiPart
 
-	if usage := root.Get("response.usage"); usage.Exists() && usage.Type != gjson.Null {
-		metadata, err := s.updateUsage(usage)
-		if err != nil {
-			return nil, err
-		}
-		if metadata != nil {
-			chunks = append(chunks, types.GeminiStreamChunk{UsageMetadata: metadata})
-		}
-	} else if usage := root.Get("usage"); usage.Exists() && usage.Type != gjson.Null {
+	usage := root.Get("response.usage")
+	if !usage.Exists() || usage.Type == gjson.Null {
+		usage = root.Get("usage")
+	}
+	if usage.Exists() && usage.Type != gjson.Null {
 		metadata, err := s.updateUsage(usage)
 		if err != nil {
 			return nil, err
@@ -193,13 +189,8 @@ func (s *Stream) feedResponses(root gjson.Result, payload []byte) ([]types.Gemin
 	}
 
 	switch eventType {
-	case "response.output_text.delta":
-		if text := root.Get("delta").String(); text != "" {
-			s.responses.emittedText = true
-			parts = append(parts, types.GeminiPart{Text: text})
-		}
-	case "response.refusal.delta":
-		s.responses.refused = true
+	case "response.output_text.delta", "response.refusal.delta":
+		s.responses.refused = s.responses.refused || eventType == "response.refusal.delta"
 		if text := root.Get("delta").String(); text != "" {
 			s.responses.emittedText = true
 			parts = append(parts, types.GeminiPart{Text: text})
@@ -224,27 +215,21 @@ func (s *Stream) feedResponses(root gjson.Result, payload []byte) ([]types.Gemin
 		key := responsesCallKey(root.Get("item"), root)
 		call := s.ensureResponsesCall(key)
 		call.Arguments.WriteString(root.Get("delta").String())
-	case "response.output_item.done":
-		item := root.Get("item")
-		itemType := item.Get("type").String()
-		if itemType == "function_call" || itemType == "custom_tool_call" {
-			key := responsesCallKey(item, root)
-			if !s.responses.emittedCalls[key] {
-				call, err := s.finishResponsesCall(key, item)
-				if err != nil {
-					return nil, err
-				}
-				parts = append(parts, types.GeminiPart{FunctionCall: call})
+	case "response.output_item.done", "response.completed", "response.incomplete":
+		terminal := eventType != "response.output_item.done"
+		items := root.Get("response.output").Array()
+		stopReason := s.stopReason
+		if terminal {
+			completion, err := contract.ResponsesCompletion(strings.TrimPrefix(eventType, "response."), root.Get("response.incomplete_details.reason").String())
+			if err != nil {
+				return nil, err
 			}
+			stopReason = geminiFinishFromCompletion(completion)
+		} else {
+			items = []gjson.Result{root.Get("item")}
 		}
-	case "response.completed", "response.incomplete":
-		status := strings.TrimPrefix(eventType, "response.")
-		completion, err := contract.ResponsesCompletion(status, root.Get("response.incomplete_details.reason").String())
-		if err != nil {
-			return nil, err
-		}
-		// 某些上游仅在 response.completed 的 output 中返回最终文本或工具调用，补充未发出的部分。
-		for _, item := range root.Get("response.output").Array() {
+		// 工具结束事件与响应终态共用去重；仅在终态补充未增量发送的正文与思考。
+		for _, item := range items {
 			itemType := item.Get("type").String()
 			switch itemType {
 			case "function_call", "custom_tool_call":
@@ -256,32 +241,25 @@ func (s *Stream) feedResponses(root gjson.Result, payload []byte) ([]types.Gemin
 					}
 					parts = append(parts, types.GeminiPart{FunctionCall: call})
 				}
-			case "message":
-				if !s.responses.emittedText {
-					itemParts, itemRefused, err := responsesOutputItemParts(item)
-					if err != nil {
-						return nil, err
-					}
-					if itemRefused {
-						s.responses.refused = true
-					}
-					parts = append(parts, itemParts...)
+			case "message", "reasoning":
+				if !terminal || itemType == "message" && s.responses.emittedText || itemType == "reasoning" && s.responses.emittedThought {
+					continue
 				}
-			case "reasoning":
-				if !s.responses.emittedThought {
-					itemParts, _, err := responsesOutputItemParts(item)
-					if err != nil {
-						return nil, err
-					}
-					parts = append(parts, itemParts...)
+				itemParts, itemRefused, err := responsesOutputItemParts(item)
+				if err != nil {
+					return nil, err
 				}
+				s.responses.refused = s.responses.refused || itemRefused
+				parts = append(parts, itemParts...)
 			}
 		}
-		s.stopReason = geminiFinishFromCompletion(completion)
-		if s.responses.refused {
-			s.stopReason = "SAFETY"
+		if terminal {
+			s.stopReason = stopReason
+			if s.responses.refused {
+				s.stopReason = "SAFETY"
+			}
+			s.terminated = true
 		}
-		s.terminated = true
 	}
 
 	if len(parts) > 0 {

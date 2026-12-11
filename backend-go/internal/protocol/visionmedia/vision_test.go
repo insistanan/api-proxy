@@ -121,6 +121,66 @@ func TestImageFingerprinter_PreservesIdentityAcrossProtocolsAndChanges(t *testin
 	}
 }
 
+func TestImageFingerprints_MultipleRepresentationsKeepLookupAndScanSemantics(t *testing.T) {
+	hello := sha256.Sum256([]byte("hello"))
+	world := sha256.Sum256([]byte("world"))
+	remote := sha256.Sum256([]byte("https://example.test/image.png"))
+	worldID := "sha256:" + hex.EncodeToString(world[:])
+	remoteID := "url-sha256:" + hex.EncodeToString(remote[:])
+	for _, tc := range []struct {
+		name, inline, first string
+		all                 []string
+	}{
+		{"有效首项", "aGVsbG8=", "sha256:" + hex.EncodeToString(hello[:]), []string{"sha256:" + hex.EncodeToString(hello[:]), worldID, remoteID}},
+		{"空首项", "", "", []string{worldID, remoteID}},
+		{"损坏首项", "invalid!", "", []string{worldID, remoteID}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			block := map[string]any{
+				"inlineData": map[string]any{"data": tc.inline},
+				"type":       "image", "source": map[string]any{"type": "base64", "data": "d29ybGQ="},
+				"fileData": map[string]any{"mimeType": "image/png", "fileUri": "https://example.test/image.png"},
+			}
+			var cache ImageFingerprinter
+			require.Equal(t, tc.first, ImageFingerprintForBlock(block))
+			require.Equal(t, tc.first, cache.ForBlock(block))
+			require.Equal(t, tc.all, ExtractImageFingerprintsFromValue(block))
+			require.Equal(t, tc.all, cache.FromValue(block))
+		})
+	}
+}
+
+func BenchmarkImageFingerprints(b *testing.B) {
+	block := map[string]any{"type": "image", "source": map[string]any{"type": "base64", "data": strings.Repeat("QUFB", 1024)}}
+	for _, cached := range []bool{false, true} {
+		for _, tree := range []bool{false, true} {
+			name := "block"
+			if tree {
+				name = "tree"
+			}
+			if cached {
+				name += "_cached"
+			}
+			b.Run(name, func(b *testing.B) {
+				var cache *ImageFingerprinter
+				if cached {
+					cache = &ImageFingerprinter{}
+				}
+				b.ReportAllocs()
+				for b.Loop() {
+					if tree {
+						if len(cache.FromValue(block)) != 1 {
+							b.Fatal("图片指纹缺失")
+						}
+					} else if cache.ForBlock(block) == "" {
+						b.Fatal("图片指纹缺失")
+					}
+				}
+			})
+		}
+	}
+}
+
 func TestImageConversion_PreservesPayloadReferencePriorityAndMediaType(t *testing.T) {
 	for _, tc := range []struct {
 		name, raw, uri, mime, data string

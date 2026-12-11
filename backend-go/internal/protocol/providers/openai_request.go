@@ -2,8 +2,6 @@
 package providers
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"insistanan/api-proxy/internal/infra/conversion"
 	"insistanan/api-proxy/internal/protocol/codec"
@@ -271,69 +269,32 @@ func looksLikeKimiOrMoonshot(value string) bool {
 
 // convertToolChoice 转换 tool_choice
 func (p *OpenAIProvider) convertToolChoice(toolChoice interface{}) interface{} {
-	if toolChoice == nil {
+	var kind, name string
+	switch value := toolChoice.(type) {
+	case string:
+		kind = value
+	case map[string]interface{}:
+		kind, _ = value["type"].(string)
+		name, _ = value["name"].(string)
+	default:
 		return nil
 	}
-
-	// 字符串格式：Claude "auto"/"any" → OpenAI "auto"/"required"
-	if str, ok := toolChoice.(string); ok {
-		switch str {
-		case "any":
-			return "required"
-		case "auto":
-			return "auto"
-		case "none":
-			return "none"
-		default:
-			return "auto"
+	switch kind {
+	case "any":
+		return "required"
+	case "none":
+		return "none"
+	case "tool":
+		if name != "" {
+			return map[string]interface{}{"type": "function", "function": map[string]string{"name": name}}
 		}
 	}
-
-	// 对象格式：Claude {type: "auto"/"any"/"tool", name: "..."} → OpenAI 对应格式
-	if obj, ok := toolChoice.(map[string]interface{}); ok {
-		tcType, _ := obj["type"].(string)
-		switch tcType {
-		case "auto":
-			return "auto"
-		case "any":
-			return "required"
-		case "none":
-			return "none"
-		case "tool":
-			name, _ := obj["name"].(string)
-			if name != "" {
-				return map[string]interface{}{
-					"type": "function",
-					"function": map[string]string{
-						"name": name,
-					},
-				}
-			}
-			return "auto"
-		default:
-			return "auto"
-		}
-	}
-
-	return nil
+	return "auto"
 }
 
 // buildClaudeChatPromptCacheKey builds a stable prompt_cache_key for Messages->Chat.
 func buildClaudeChatPromptCacheKey(claudeReq *types.ClaudeRequest, upstream *conversion.ConversionOptions, model string) (string, error) {
-	stableParts := map[string]interface{}{
-		"protocol": "claude-messages-to-openai-chat-v1",
-		"model":    model,
-		"channel":  strings.TrimSpace(upstream.Name),
-		"baseURL":  strings.TrimRight(upstream.GetEffectiveBaseURL(), "/#"),
-		"system":   extractSystemText(claudeReq.System),
-		"tools":    normalizeToolsForPromptCacheKey(claudeReq.Tools),
-	}
-	canonical, err := codec.CanonicalJSON(stableParts)
-	if err != nil {
-		return "", fmt.Errorf("生成 prompt_cache_key 失败: %w", err)
-	}
-	sum := sha256.Sum256([]byte(canonical))
-	return "claude-chat-" + hex.EncodeToString(sum[:])[:24], nil
+	return buildClaudePromptCacheKey(claudeReq, upstream, model, "claude-messages-to-openai-chat-v1", "claude-chat-")
 }
 
 func extractSystemText(system interface{}) string {

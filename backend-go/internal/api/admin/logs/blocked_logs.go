@@ -82,12 +82,12 @@ func parseBlockedLogListOptions(c *gin.Context, registry *conversation.Registry)
 		return sensitive.BlockedLogListOptions{}, false
 	}
 	apiType := strings.ToLower(strings.TrimSpace(c.Query("apiType")))
-	if apiType != "" && !validBlockedLogAPIType(apiType) {
+	if apiType != "" && !sensitive.ValidBlockedLogAPIType(apiType) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "无效的 API 类型"})
 		return sensitive.BlockedLogListOptions{}, false
 	}
 	blockType := strings.ToLower(strings.TrimSpace(c.Query("blockType")))
-	if blockType != "" && !validBlockedLogType(blockType) {
+	if blockType != "" && !sensitive.ValidBlockType(blockType) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "无效的拦截类型"})
 		return sensitive.BlockedLogListOptions{}, false
 	}
@@ -209,19 +209,4 @@ func parseBlockedLogID(c *gin.Context) (int64, bool) {
 		return 0, false
 	}
 	return id, true
-}
-
-func validBlockedLogAPIType(value string) bool {
-	switch value {
-	case "messages", "responses", "chat", "gemini":
-		return true
-	default:
-		return false
-	}
-}
-
-// validBlockedLogType 校验筛选用的拦截类型。必须与 sensitive 包
-// validBlockType（写入侧枚举）保持一致的全集，否则前端筛选器会 400。
-func validBlockedLogType(value string) bool {
-	return sensitive.ValidBlockType(value)
 }

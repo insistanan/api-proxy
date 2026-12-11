@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"github.com/gin-gonic/gin"
+	"insistanan/api-proxy/internal/api/common"
 	"insistanan/api-proxy/internal/clients"
 	"insistanan/api-proxy/internal/clients/filetxn"
 	"insistanan/api-proxy/internal/clients/piagent"
@@ -54,19 +55,8 @@ func respondClientOperationError(c *gin.Context, err error) {
 	}
 }
 
-func writeOperation(c *gin.Context, result any, err error) {
-	if err != nil {
-		respondClientOperationError(c, err)
-		return
-	}
-	c.JSON(200, result)
-}
-
 func readOperation(run func(*gin.Context) (any, error)) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		result, err := run(c)
-		writeOperation(c, result, err)
-	}
+	return common.JSONHandler(200, run, respondClientOperationError)
 }
 
 func bodyOperation[T any](invalid gin.H, run func(*gin.Context, T) (any, error)) gin.HandlerFunc {
@@ -77,7 +67,7 @@ func bodyOperation[T any](invalid gin.H, run func(*gin.Context, T) (any, error))
 			return
 		}
 		result, err := run(c, req)
-		writeOperation(c, result, err)
+		common.WriteJSON(c, 200, result, err, respondClientOperationError)
 	}
 }
 

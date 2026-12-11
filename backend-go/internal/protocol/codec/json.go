@@ -152,7 +152,7 @@ func truncString(limit int) func(interface{}) (interface{}, bool) {
 }
 
 func truncInput(limit int) func(interface{}) (interface{}, bool) {
-	return func(raw interface{}) (interface{}, bool) { return truncateInputValues(raw, limit), true }
+	return func(raw interface{}) (interface{}, bool) { return TruncateJSONIntelligently(raw, limit), true }
 }
 
 // imageSourceType 只保留 image.source 的 type，丢弃 base64 数据。
@@ -185,25 +185,30 @@ var compactContentRules = func() map[string]compactContentRule {
 	}
 }()
 
+func compactFields(object map[string]interface{}, rules []compactFieldRule) map[string]interface{} {
+	result := make(map[string]interface{})
+	for _, rule := range rules {
+		if raw, present := object[rule.key]; present {
+			if value, keep := rule.pick(raw); keep {
+				result[rule.key] = value
+			}
+		}
+	}
+	return result
+}
+
 // compactContentArray 紧凑显示content数组
 // 只保留type和text/id/name等关键字段的简短摘要
 func compactContentArray(contents []interface{}) []interface{} {
 	result := make([]interface{}, len(contents))
 	for i, item := range contents {
 		if contentMap, ok := item.(map[string]interface{}); ok {
-			compact := make(map[string]interface{})
-
+			var compact map[string]interface{}
 			if contentType, ok := contentMap["type"].(string); ok {
+				compact = compactFields(contentMap, compactContentRules[contentType].fields)
 				compact["type"] = contentType
-				for _, rule := range compactContentRules[contentType].fields {
-					raw, present := contentMap[rule.key]
-					if !present {
-						continue
-					}
-					if value, keep := rule.pick(raw); keep {
-						compact[rule.key] = value
-					}
-				}
+			} else {
+				compact = make(map[string]interface{})
 			}
 			result[i] = compact
 		} else {
@@ -257,30 +262,14 @@ func compactGeminiPart(partMap map[string]interface{}) map[string]interface{} {
 		compact["text"] = utils.TruncateRunes(text, 200)
 	}
 
-	// 处理functionCall字段
-	if fc, ok := partMap["functionCall"].(map[string]interface{}); ok {
-		compactFC := make(map[string]interface{})
-		if name, ok := fc["name"].(string); ok {
-			compactFC["name"] = name
+	for _, field := range []struct{ key, payload string }{
+		{"functionCall", "args"}, {"functionResponse", "response"},
+	} {
+		if function, ok := partMap[field.key].(map[string]interface{}); ok {
+			compact[field.key] = compactFields(function, []compactFieldRule{
+				{"name", keepString}, {field.payload, truncInput(200)},
+			})
 		}
-		// args字段紧凑显示
-		if args, ok := fc["args"]; ok {
-			compactFC["args"] = truncateInputValues(args, 200)
-		}
-		compact["functionCall"] = compactFC
-	}
-
-	// 处理functionResponse字段
-	if fr, ok := partMap["functionResponse"].(map[string]interface{}); ok {
-		compactFR := make(map[string]interface{})
-		if name, ok := fr["name"].(string); ok {
-			compactFR["name"] = name
-		}
-		// response字段紧凑显示
-		if response, ok := fr["response"]; ok {
-			compactFR["response"] = truncateInputValues(response, 200)
-		}
-		compact["functionResponse"] = compactFR
 	}
 
 	// 处理inlineData字段（图片等）
@@ -311,32 +300,6 @@ func compactGeminiPart(partMap map[string]interface{}) map[string]interface{} {
 	}
 
 	return compact
-}
-
-// truncateInputValues 递归截断input对象中的长字符串值
-// 保留JSON结构,只截断字符串值到指定长度
-func truncateInputValues(data interface{}, maxLength int) interface{} {
-	switch v := data.(type) {
-	case string:
-		return utils.TruncateRunes(v, maxLength)
-
-	case map[string]interface{}:
-		result := make(map[string]interface{}, len(v))
-		for key, value := range v {
-			result[key] = truncateInputValues(value, maxLength)
-		}
-		return result
-
-	case []interface{}:
-		result := make([]interface{}, len(v))
-		for i, item := range v {
-			result[i] = truncateInputValues(item, maxLength)
-		}
-		return result
-
-	default:
-		return v
-	}
 }
 
 // extractToolNames 从tools数组中提取所有工具名称

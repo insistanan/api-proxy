@@ -113,11 +113,7 @@ func RemoveGateDecisions(gate *pipeline.CmdGate) gin.HandlerFunc {
 			commandHashes = append(commandHashes, hash)
 		}
 		removed, err := gate.RemoveDecisions(conversationID, commandHashes...)
-		if err != nil {
-			respondGateError(c, err)
-			return
-		}
-		c.JSON(http.StatusOK, gin.H{"removed": removed})
+		common.WriteJSON(c, http.StatusOK, gin.H{"removed": removed}, err, respondGateError)
 	}
 }
 
@@ -143,11 +139,7 @@ func AddGateDecision(gate *pipeline.CmdGate) gin.HandlerFunc {
 			return
 		}
 		decision, err := gate.AddDecision(req.ConversationID, req.Decision, req.Rule, req.Command, req.CommandHash)
-		if err != nil {
-			respondGateError(c, err)
-			return
-		}
-		c.JSON(http.StatusOK, gin.H{"decision": decision})
+		common.WriteJSON(c, http.StatusOK, gin.H{"decision": decision}, err, respondGateError)
 	}
 }
 

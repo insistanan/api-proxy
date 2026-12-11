@@ -123,14 +123,9 @@ func ReadMultipartTextFields(body []byte, boundary string, names []string) (map[
 		}
 		name := part.FormName()
 		_, want := wanted[name]
-		if !want || part.FileName() != "" {
-			// 不需要的字段与文件部件都不读内容，交由 NextPart 跳过。
-			if closeErr := part.Close(); closeErr != nil {
-				return nil, fmt.Errorf("关闭 multipart 部件 %q 失败: %w", name, closeErr)
-			}
-			continue
-		}
-		if _, exists := values[name]; exists {
+		_, exists := values[name]
+		if !want || part.FileName() != "" || exists {
+			// 文件、未选字段和已读取的同名字段只排空，不复制内容。
 			if closeErr := part.Close(); closeErr != nil {
 				return nil, fmt.Errorf("关闭 multipart 部件 %q 失败: %w", name, closeErr)
 			}

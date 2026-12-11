@@ -87,7 +87,7 @@ func buildCompactRequest(c *gin.Context, upstream *config.UpstreamConfig, apiKey
 			}
 		}
 	}
-	req, err := http.NewRequestWithContext(c.Request.Context(), http.MethodPost, buildCompactURL(upstream), bytes.NewReader(bodyBytes))
+	req, err := http.NewRequestWithContext(c.Request.Context(), http.MethodPost, upstreamreq.BuildUpstreamURL(upstream.GetEffectiveBaseURL(), "/v1", "/responses/compact", upstream.UseFullURL), bytes.NewReader(bodyBytes))
 	if err != nil {
 		return nil, &config.ConfigError{Message: fmt.Sprintf("创建 compact 请求失败: %s", err)}
 	}
@@ -206,9 +206,4 @@ func parseCompactOutput(responseBody []byte) (string, []types.ResponsesItem, err
 		return "", nil, err
 	}
 	return responseID, items, nil
-}
-
-// buildCompactURL 与普通 Responses 共用完整地址、# 和版本前缀规则。
-func buildCompactURL(upstream *config.UpstreamConfig) string {
-	return upstreamreq.BuildUpstreamURL(upstream.GetEffectiveBaseURL(), "/v1", "/responses/compact", upstream.UseFullURL)
 }

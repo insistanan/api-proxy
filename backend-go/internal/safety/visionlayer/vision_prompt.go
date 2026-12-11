@@ -63,7 +63,7 @@ func parseVisionBatchResponse(raw string, images []visionImage) (map[string]stri
 	if result, parsed, err := parseVisionJSONResult(raw, images); parsed {
 		return result, err
 	}
-	if result, parsed, err := parseVisionNamedSections(raw, images); parsed {
+	if result, parsed, err := parseVisionSections(raw, images, true); parsed {
 		return result, err
 	}
 	if len(images) == 1 {
@@ -74,7 +74,7 @@ func parseVisionBatchResponse(raw string, images []visionImage) (map[string]stri
 		}
 		return map[string]string{images[0].id: description}, nil
 	}
-	if result, parsed, err := parseVisionNumberedSections(raw, images); parsed {
+	if result, parsed, err := parseVisionSections(raw, images, false); parsed {
 		return result, err
 	}
 	imageIDs := make([]string, 0, len(images))
@@ -144,15 +144,23 @@ func validateVisionBatchItems(items []visionBatchItem, images []visionImage) (ma
 	return result, nil
 }
 
-func parseVisionNamedSections(raw string, images []visionImage) (map[string]string, bool, error) {
-	expected := make(map[string]struct{}, len(images))
-	for _, image := range images {
-		expected[image.id] = struct{}{}
+// 显式 image_N 标题按 ID 匹配；普通数字标题必须从 1 连续递增。
+func parseVisionSections(raw string, images []visionImage, named bool) (map[string]string, bool, error) {
+	var expected map[string]struct{}
+	if named {
+		expected = make(map[string]struct{}, len(images))
+		for _, image := range images {
+			expected[image.id] = struct{}{}
+		}
 	}
 	result := make(map[string]string, len(images))
 	currentID := ""
+	currentOrdinal := 0
 	currentLines := make([]string, 0, 4)
-	foundHeader := false
+	pattern := visionNumberSectionPattern
+	if named {
+		pattern = visionNamedSectionPattern
+	}
 	flush := func() error {
 		if currentID == "" {
 			return nil
@@ -161,7 +169,7 @@ func parseVisionNamedSections(raw string, images []visionImage) (map[string]stri
 		if description == "" {
 			return fmt.Errorf("图片编号 %s 的描述为空", currentID)
 		}
-		if _, duplicated := result[currentID]; duplicated {
+		if _, duplicated := result[currentID]; named && duplicated {
 			return fmt.Errorf("图片编号 %s 重复返回", currentID)
 		}
 		result[currentID] = description
@@ -169,21 +177,34 @@ func parseVisionNamedSections(raw string, images []visionImage) (map[string]stri
 	}
 
 	for _, line := range strings.Split(cleanVisionTextEnvelope(raw), "\n") {
-		matches := visionNamedSectionPattern.FindStringSubmatch(line)
+		matches := pattern.FindStringSubmatch(line)
 		if len(matches) == 3 {
 			ordinal, err := strconv.Atoi(matches[1])
 			if err != nil {
-				return nil, true, fmt.Errorf("图片编号无效: %s", matches[1])
+				if named {
+					return nil, true, fmt.Errorf("图片编号无效: %s", matches[1])
+				}
+				return nil, true, fmt.Errorf("图片分段编号无效 %q: %w", matches[1], err)
 			}
-			id := fmt.Sprintf("image_%d", ordinal)
-			if _, ok := expected[id]; !ok {
-				return nil, true, fmt.Errorf("包含未知图片编号 %q", id)
+			var id string
+			if named {
+				id = fmt.Sprintf("image_%d", ordinal)
+				if _, ok := expected[id]; !ok {
+					return nil, true, fmt.Errorf("包含未知图片编号 %q", id)
+				}
+			} else {
+				if ordinal < 1 || ordinal > len(images) {
+					return nil, true, fmt.Errorf("图片分段编号 %d 超出本批范围 1 到 %d", ordinal, len(images))
+				}
+				if ordinal != currentOrdinal+1 {
+					return nil, true, fmt.Errorf("图片分段编号为 %d，期望 %d，不得重复或跳号", ordinal, currentOrdinal+1)
+				}
+				id = images[ordinal-1].id
 			}
 			if err := flush(); err != nil {
 				return nil, true, err
 			}
-			foundHeader = true
-			currentID = id
+			currentID, currentOrdinal = id, ordinal
 			currentLines = currentLines[:0]
 			if inline := strings.TrimSpace(matches[2]); inline != "" {
 				currentLines = append(currentLines, inline)
@@ -194,69 +215,18 @@ func parseVisionNamedSections(raw string, images []visionImage) (map[string]stri
 			currentLines = append(currentLines, line)
 		}
 	}
-	if !foundHeader {
+	if currentID == "" {
 		return nil, false, nil
 	}
 	if err := flush(); err != nil {
 		return nil, true, err
 	}
-	if len(result) != len(expected) {
-		return nil, true, fmt.Errorf("编号分段数量为 %d，期望 %d", len(result), len(expected))
+	count, want := currentOrdinal, len(images)
+	if named {
+		count, want = len(result), len(expected)
 	}
-	return result, true, nil
-}
-
-func parseVisionNumberedSections(raw string, images []visionImage) (map[string]string, bool, error) {
-	result := make(map[string]string, len(images))
-	currentOrdinal := 0
-	currentLines := make([]string, 0, 4)
-	flush := func() error {
-		if currentOrdinal == 0 {
-			return nil
-		}
-		description := strings.TrimSpace(strings.Join(currentLines, "\n"))
-		if description == "" {
-			return fmt.Errorf("图片编号 %s 的描述为空", images[currentOrdinal-1].id)
-		}
-		result[images[currentOrdinal-1].id] = description
-		return nil
-	}
-
-	for _, line := range strings.Split(cleanVisionTextEnvelope(raw), "\n") {
-		matches := visionNumberSectionPattern.FindStringSubmatch(line)
-		if len(matches) == 3 {
-			ordinal, err := strconv.Atoi(matches[1])
-			if err != nil {
-				return nil, true, fmt.Errorf("图片分段编号无效 %q: %w", matches[1], err)
-			}
-			if ordinal < 1 || ordinal > len(images) {
-				return nil, true, fmt.Errorf("图片分段编号 %d 超出本批范围 1 到 %d", ordinal, len(images))
-			}
-			if ordinal != currentOrdinal+1 {
-				return nil, true, fmt.Errorf("图片分段编号为 %d，期望 %d，不得重复或跳号", ordinal, currentOrdinal+1)
-			}
-			if err := flush(); err != nil {
-				return nil, true, err
-			}
-			currentOrdinal = ordinal
-			currentLines = currentLines[:0]
-			if inline := strings.TrimSpace(matches[2]); inline != "" {
-				currentLines = append(currentLines, inline)
-			}
-			continue
-		}
-		if currentOrdinal > 0 {
-			currentLines = append(currentLines, line)
-		}
-	}
-	if currentOrdinal == 0 {
-		return nil, false, nil
-	}
-	if err := flush(); err != nil {
-		return nil, true, err
-	}
-	if currentOrdinal != len(images) {
-		return nil, true, fmt.Errorf("编号分段数量为 %d，期望 %d", currentOrdinal, len(images))
+	if count != want {
+		return nil, true, fmt.Errorf("编号分段数量为 %d，期望 %d", count, want)
 	}
 	return result, true, nil
 }

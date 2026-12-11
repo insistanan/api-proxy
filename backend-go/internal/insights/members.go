@@ -46,11 +46,7 @@ func (s *Store) member(ctx context.Context, key string) (Member, error) {
 	return m, err
 }
 func (s *Store) Members(ctx context.Context) ([]Member, error) {
-	return sqlitedb.QueryList(ctx, s.db, func(row sqlitedb.Scanner, m *Member) error {
-		var err error
-		*m, err = scanMember(row)
-		return err
-	}, `SELECT `+memberColumns+` FROM members m WHERE m.persona<>'' ORDER BY m.joined_at,m.member_key`)
+	return sqlitedb.QueryValues(ctx, s.db, scanMember, `SELECT `+memberColumns+` FROM members m WHERE m.persona<>'' ORDER BY m.joined_at,m.member_key`)
 }
 
 type MemberEdit struct {

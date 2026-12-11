@@ -2,7 +2,6 @@ package piagent
 
 import (
 	"encoding/json"
-	"path/filepath"
 )
 
 // CredentialView 是 auth.json 中单个凭据的脱敏视图。
@@ -21,7 +20,7 @@ var credentialFieldOrder = []string{"key", "accessToken", "refreshToken", "clien
 
 // ReadCredentials 读取 auth.json 并返回脱敏后的凭据视图。
 func (s *Store) ReadCredentials() ([]CredentialView, map[string]json.RawMessage, []byte, bool, error) {
-	path, err := s.authPath()
+	path, err := s.configPath(FileAuth)
 	if err != nil {
 		return nil, nil, nil, false, err
 	}
@@ -44,7 +43,7 @@ func (s *Store) ReadCredentials() ([]CredentialView, map[string]json.RawMessage,
 
 // ReadRawAuth 读取 auth.json 原始根对象，供探测请求获取真实密钥（不落盘）。
 func (s *Store) ReadRawAuth() (map[string]json.RawMessage, []byte, bool, error) {
-	path, err := s.authPath()
+	path, err := s.configPath(FileAuth)
 	if err != nil {
 		return nil, nil, false, err
 	}
@@ -111,12 +110,4 @@ func hasOAuthFields(cred map[string]interface{}) bool {
 		}
 	}
 	return false
-}
-
-func (s *Store) authPath() (string, error) {
-	dir, err := ResolveConfigDir()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(dir, string(FileAuth)), nil
 }

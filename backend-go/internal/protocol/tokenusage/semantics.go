@@ -110,6 +110,17 @@ func AttemptNumbers(u *types.Usage) (AttemptTokens, error) {
 	return t, nil
 }
 
+// OutputTokens 读取统一 Usage 的输出量，兼容只填写旧 completion_tokens 的上游。
+func OutputTokens(usage *types.Usage) int {
+	if usage == nil {
+		return 0
+	}
+	if usage.OutputTokens > 0 {
+		return usage.OutputTokens
+	}
+	return usage.CompletionTokens
+}
+
 // GeminiOutputTokens 返回 Gemini 语义下的完整输出。
 // candidatesTokenCount 不含 thoughtsTokenCount，两者相加才是完整输出；不加会把
 // thinking 模型的输出系统性低报（reasoning 重的场景缺口可达 86%）。Responses 与

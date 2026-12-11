@@ -2,10 +2,8 @@
 package clients
 
 import (
-	"bytes"
 	"context"
 	"fmt"
-	"regexp"
 	"slices"
 	"strings"
 
@@ -133,71 +131,7 @@ func mergeCodexRootKey(raw []byte, key string, value *string) ([]byte, error) {
 	if !slices.Contains(codexRootKeys, key) {
 		return nil, fmt.Errorf("不支持的 config.toml 根级字段: %s", key)
 	}
-	lineEnding := "\n"
-	if bytes.Contains(raw, []byte("\r\n")) {
-		lineEnding = "\r\n"
-	}
-	text := strings.ReplaceAll(string(raw), "\r\n", "\n")
-	lines := strings.Split(text, "\n")
-	code := tomlCodeLines(lines)
-
-	firstTable := len(lines)
-	for index, line := range lines {
-		if !code[index] {
-			continue
-		}
-		if isTOMLTableHeader(line) {
-			firstTable = index
-			break
-		}
-	}
-
-	keyPattern := regexp.MustCompile(`^(\s*)(?:` + regexp.QuoteMeta(key) + `|"` + regexp.QuoteMeta(key) + `"|'` + regexp.QuoteMeta(key) + `')\s*=`)
-	keyIndex := -1
-	indent := ""
-	for index := 0; index < firstTable; index++ {
-		if !code[index] {
-			continue
-		}
-		if match := keyPattern.FindStringSubmatch(lines[index]); match != nil {
-			keyIndex = index
-			indent = match[1]
-			break
-		}
-	}
-
-	switch {
-	case keyIndex >= 0 && value == nil:
-		lines = append(lines[:keyIndex], lines[keyIndex+1:]...)
-	case keyIndex >= 0:
-		lines[keyIndex] = indent + key + " = " + quoteTOMLString(*value)
-	case value != nil:
-		insertAt := firstTable
-		for insertAt > 0 {
-			previous := strings.TrimSpace(lines[insertAt-1])
-			if previous == "" || strings.HasPrefix(previous, "#") {
-				insertAt--
-				continue
-			}
-			break
-		}
-		keyLine := key + " = " + quoteTOMLString(*value)
-		lines = append(lines[:insertAt], append([]string{keyLine}, lines[insertAt:]...)...)
-	}
-
-	updated := strings.Join(lines, "\n")
-	if lineEnding == "\r\n" {
-		updated = strings.ReplaceAll(updated, "\n", "\r\n")
-	}
-	result := []byte(updated)
-	var validation map[string]interface{}
-	if err := toml.Unmarshal(result, &validation); err != nil {
-		return nil, fmt.Errorf("更新后的 config.toml 无效: %w", err)
-	}
-	if err := verifyCodexEdit(raw, result, []string{key}, value); err != nil {
-		return nil, err
-	}
-	return result, nil
+	return editCodexString(raw, []string{key}, value)
 }
 
 // quoteTOMLString 生成 TOML 字符串字面量：优先使用单引号字面量字符串（无需转义），

@@ -23,7 +23,7 @@ func recordAttemptUsage(c *ProxyContext, observation *availabilityObservation, a
 	}
 	fact := tokenusage.Fact{AttemptID: attemptID, At: at, Protocol: observation.kind, Model: observation.model,
 		Source: tokenusage.SourceUpstream}
-	output := int64(usageOutputTokens(usage))
+	output := int64(tokenusage.OutputTokens(usage))
 	switch {
 	case usage == nil && rateLimitRejected(observation):
 		// 明确的限流拒绝不属于执行后缺失用量的尝试。

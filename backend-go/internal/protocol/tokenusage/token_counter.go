@@ -3,6 +3,7 @@ package tokenusage
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -50,57 +51,55 @@ func EstimateTokens(text string) int {
 // EstimateRequestTokens 从请求体估算输入 token。
 // 只统计文本和工具定义；图片/PDF/文件走定额，不把 base64 当成长文本。
 func EstimateRequestTokens(bodyBytes []byte) int {
-	tokens, _ := analyzeMessagesRequest(bodyBytes)
+	tokens, _ := analyzeRequest(bodyBytes, false)
 	return tokens
 }
 
 // EstimateResponsesRequestTokens 从 Responses API 请求体估算输入 token。
 // 支持 instructions、input (string 或 []item) 格式；媒体块同样走定额。
 func EstimateResponsesRequestTokens(bodyBytes []byte) int {
-	tokens, _ := analyzeResponsesRequest(bodyBytes)
+	tokens, _ := analyzeRequest(bodyBytes, true)
 	return tokens
 }
 
 // RequestContainsOpaqueMedia 判断请求是否含图片、PDF、文件等不透明媒体。
 // 这类内容的真实 token 只能由上游计量，本地估算不得覆盖客户端 usage。
 func RequestContainsOpaqueMedia(bodyBytes []byte) bool {
-	if _, opaque := analyzeMessagesRequest(bodyBytes); opaque {
+	if _, opaque := analyzeRequest(bodyBytes, false); opaque {
 		return true
 	}
-	_, opaque := analyzeResponsesRequest(bodyBytes)
+	_, opaque := analyzeRequest(bodyBytes, true)
 	return opaque
 }
 
-func analyzeMessagesRequest(bodyBytes []byte) (int, bool) {
+func analyzeRequest(bodyBytes []byte, responses bool) (int, bool) {
 	if len(bodyBytes) == 0 {
 		return 0, false
 	}
-
 	var req map[string]interface{}
 	if err := json.Unmarshal(bodyBytes, &req); err != nil {
-		tokens, opaque := estimateString(string(bodyBytes))
-		return tokens, opaque
+		return estimateString(string(bodyBytes))
 	}
 
-	total := 0
-	opaque := false
-
-	if system, ok := req["system"]; ok {
-		tokens, hasMedia := estimateValue(system)
-		total += tokens
-		opaque = opaque || hasMedia
+	var total, tokens int
+	var opaque, hasMedia bool
+	if responses {
+		instructions, _ := req["instructions"].(string)
+		total, opaque = estimateString(instructions)
+		tokens, hasMedia = estimateResponsesInputTokens(req["input"])
+	} else {
+		total, opaque = estimateValue(req["system"])
+		tokens, hasMedia = estimateMessagesTokens(req["messages"])
 	}
-
-	if messages, ok := req["messages"]; ok {
-		tokens, hasMedia := estimateMessagesTokens(messages)
-		total += tokens
-		opaque = opaque || hasMedia
-	}
-
+	total += tokens
+	opaque = opaque || hasMedia
 	if tools, ok := req["tools"].([]interface{}); ok {
-		total += len(tools) * 150
+		cost := len(tools) * 150
+		if responses {
+			cost = max(cost, estimateJSONTokens(tools))
+		}
+		total += cost
 	}
-
 	return total, opaque
 }
 
@@ -264,44 +263,6 @@ func estimateGeminiToolsTokens(tools []interface{}) (int, error) {
 	return estimated, nil
 }
 
-func analyzeResponsesRequest(bodyBytes []byte) (int, bool) {
-	if len(bodyBytes) == 0 {
-		return 0, false
-	}
-
-	var req map[string]interface{}
-	if err := json.Unmarshal(bodyBytes, &req); err != nil {
-		tokens, opaque := estimateString(string(bodyBytes))
-		return tokens, opaque
-	}
-
-	total := 0
-	opaque := false
-
-	if instructions, ok := req["instructions"].(string); ok {
-		tokens, hasMedia := estimateString(instructions)
-		total += tokens
-		opaque = opaque || hasMedia
-	}
-
-	if input := req["input"]; input != nil {
-		tokens, hasMedia := estimateResponsesInputTokens(input)
-		total += tokens
-		opaque = opaque || hasMedia
-	}
-
-	if tools, ok := req["tools"].([]interface{}); ok {
-		estimatedTools := estimateJSONTokens(tools)
-		minimumTools := len(tools) * 150
-		if estimatedTools < minimumTools {
-			estimatedTools = minimumTools
-		}
-		total += estimatedTools
-	}
-
-	return total, opaque
-}
-
 func estimateJSONTokens(value interface{}) int {
 	if value == nil {
 		return 0
@@ -314,22 +275,9 @@ func estimateJSONTokens(value interface{}) int {
 }
 
 func estimateMessagesTokens(messages interface{}) (int, bool) {
-	if messages == nil {
-		return 0, false
-	}
-
-	arr, ok := messages.([]interface{})
-	if !ok {
-		return estimateValue(messages)
-	}
-
-	total := 0
-	opaque := false
-	for _, item := range arr {
-		total += 4
-		tokens, hasMedia := estimateValue(item)
-		total += tokens
-		opaque = opaque || hasMedia
+	total, opaque := estimateValue(messages)
+	if arr, ok := messages.([]interface{}); ok {
+		total += 4 * len(arr)
 	}
 	return total, opaque
 }
@@ -363,12 +311,7 @@ func EstimateResponseTokens(content interface{}) int {
 		return total
 	}
 
-	// 其他情况序列化后估算
-	data, err := json.Marshal(content)
-	if err != nil {
-		return 0
-	}
-	return EstimateTokens(string(data))
+	return estimateJSONTokens(content)
 }
 
 // isCJK 判断是否为中日韩字符
@@ -418,21 +361,19 @@ func estimateResponsesInputItemTokens(item map[string]interface{}) (int, bool) {
 	switch itemType {
 	case "", "message", "text":
 		return estimateValue(item["content"])
-	case "function_call":
-		return estimateResponsesCallFields(item["name"], item["arguments"])
+	case "function_call", "tool_search_call":
+		return estimateValues(item["name"], item["arguments"])
 	case "custom_tool_call":
 		value, exists := item["input"]
 		if !exists || value == nil {
 			value = item["content"]
 		}
-		return estimateResponsesCallFields(item["name"], value)
+		return estimateValues(item["name"], value)
 	case "tool_call":
 		if toolUse, ok := item["tool_use"].(map[string]interface{}); ok {
-			return estimateResponsesCallFields(toolUse["name"], toolUse["input"])
+			return estimateValues(toolUse["name"], toolUse["input"])
 		}
-		return estimateResponsesCallFields(item["name"], item["arguments"])
-	case "tool_search_call":
-		return estimateResponsesCallFields(item["name"], item["arguments"])
+		return estimateValues(item["name"], item["arguments"])
 	case "function_call_output", "custom_tool_call_output", "tool_result":
 		return estimateResponsesOutputFieldTokens(item)
 	case "tool_search_output":
@@ -442,20 +383,20 @@ func estimateResponsesInputItemTokens(item map[string]interface{}) (int, bool) {
 	case "reasoning":
 		// summary 与 encrypted/content 是不同字段：summary 是可读摘要，
 		// encrypted_content 是上游要求回传的 opaque 上下文，不能因为不可读而丢弃。
-		summaryTokens, summaryOpaque := estimateValue(item["summary"])
-		contentTokens, contentOpaque := estimateValue(item["content"])
-		encryptedTokens, encryptedOpaque := estimateValue(item["encrypted_content"])
-		return summaryTokens + contentTokens + encryptedTokens,
-			summaryOpaque || contentOpaque || encryptedOpaque
+		return estimateValues(item["summary"], item["content"], item["encrypted_content"])
 	default:
 		return estimateObject(item)
 	}
 }
 
-func estimateResponsesCallFields(name, arguments interface{}) (int, bool) {
-	total, opaque := estimateValue(name)
-	tokens, hasMedia := estimateValue(arguments)
-	return total + tokens, opaque || hasMedia
+func estimateValues(values ...interface{}) (int, bool) {
+	total, opaque := 0, false
+	for _, value := range values {
+		tokens, hasMedia := estimateValue(value)
+		total += tokens
+		opaque = opaque || hasMedia
+	}
+	return total, opaque
 }
 
 func estimateResponsesOutputFieldTokens(item map[string]interface{}) (int, bool) {
@@ -465,12 +406,6 @@ func estimateResponsesOutputFieldTokens(item map[string]interface{}) (int, bool)
 	return estimateValue(item["content"])
 }
 
-// estimateContentTokens 估算 content 字段的 token
-func estimateContentTokens(content interface{}) int {
-	tokens, _ := estimateValue(content)
-	return tokens
-}
-
 func estimateValue(content interface{}) (int, bool) {
 	switch v := content.(type) {
 	case nil:
@@ -478,14 +413,7 @@ func estimateValue(content interface{}) (int, bool) {
 	case string:
 		return estimateString(v)
 	case []interface{}:
-		total := 0
-		opaque := false
-		for _, item := range v {
-			tokens, hasMedia := estimateValue(item)
-			total += tokens
-			opaque = opaque || hasMedia
-		}
-		return total, opaque
+		return estimateValues(v...)
 	case map[string]interface{}:
 		return estimateObject(v)
 	default:
@@ -587,15 +515,10 @@ func estimateMediaSideText(obj map[string]interface{}) int {
 }
 
 func estimateObjectIgnoring(obj map[string]interface{}, skipKeys ...string) (int, bool) {
-	skip := make(map[string]struct{}, len(skipKeys))
-	for _, key := range skipKeys {
-		skip[key] = struct{}{}
-	}
-
 	total := 0
 	opaque := false
 	for key, value := range obj {
-		if _, exists := skip[key]; exists {
+		if slices.Contains(skipKeys, key) {
 			continue
 		}
 		if isBinaryPayloadKey(key) {
@@ -657,11 +580,7 @@ func isDataURL(s string) bool {
 }
 
 func dataURLQuota(s string) int {
-	mime := dataURLMediaType(s)
-	if strings.HasPrefix(mime, "image/") || strings.HasPrefix(mime, "audio/") || strings.HasPrefix(mime, "video/") {
-		return estimatedImageTokens
-	}
-	return estimatedFileTokens
+	return quotaForMIME(dataURLMediaType(s))
 }
 
 func dataURLMediaType(s string) string {

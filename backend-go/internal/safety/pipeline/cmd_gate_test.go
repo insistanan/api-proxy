@@ -32,7 +32,6 @@ type gateTestHarness struct {
 	aiVerdict     atomic.Value // string：AI 上游下一次返回的 verdict
 	aiUnavailable atomic.Bool  // true 时 AI 上游返回 500
 	aiCalls       atomic.Int32 // AI 上游累计被调用的次数（去重断言用）
-	pendingID     atomic.Int64
 }
 
 type gateTestRecorder struct {

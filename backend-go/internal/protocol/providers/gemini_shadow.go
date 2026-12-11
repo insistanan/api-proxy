@@ -202,9 +202,6 @@ func cloneMapStringInterface(in map[string]interface{}) map[string]interface{} {
 	if in == nil {
 		return nil
 	}
-	if cloned, ok := cloneInterface(in).(map[string]interface{}); ok {
-		return cloned
-	}
 	out := make(map[string]interface{}, len(in))
 	for k, v := range in {
 		out[k] = cloneInterface(v)

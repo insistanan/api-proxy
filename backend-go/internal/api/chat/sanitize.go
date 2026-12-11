@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/contract"
 	"insistanan/api-proxy/internal/protocol/types"
 )
@@ -129,24 +130,11 @@ func sanitizeOpenAIChatTool(tool map[string]interface{}, index int) (map[string]
 	toolType = strings.TrimSpace(toolType)
 	switch toolType {
 	case "", "function":
-		function := map[string]interface{}{}
-		if nested, ok := tool["function"].(map[string]interface{}); ok {
-			for k, v := range nested {
-				function[k] = v
-			}
-		} else {
-			copyToolField(function, tool, "name")
-			copyToolField(function, tool, "description")
-			copyToolField(function, tool, "parameters")
-			copyToolField(function, tool, "strict")
-		}
+		function := codec.FunctionToolDefinition(tool)
 		name, _ := function["name"].(string)
 		name = strings.TrimSpace(name)
 		if name == "" {
 			return nil, fmt.Errorf("Chat tool 第 %d 项缺少 function.name", index)
-		}
-		if _, ok := function["parameters"]; !ok || function["parameters"] == nil {
-			function["parameters"] = emptyOpenAIChatToolParameters()
 		}
 		return map[string]interface{}{
 			"type":     "function",
@@ -214,12 +202,6 @@ func sanitizeOpenAIChatToolChoice(raw interface{}) (interface{}, bool, error) {
 	}
 }
 
-func copyToolField(dst, src map[string]interface{}, key string) {
-	if value, ok := src[key]; ok {
-		dst[key] = value
-	}
-}
-
 func extractNamedToolChoice(raw map[string]interface{}) string {
 	name, _ := raw["name"].(string)
 	if strings.TrimSpace(name) != "" {
@@ -236,11 +218,4 @@ func extractNamedToolChoice(raw map[string]interface{}) string {
 		}
 	}
 	return ""
-}
-
-func emptyOpenAIChatToolParameters() map[string]interface{} {
-	return map[string]interface{}{
-		"type":       "object",
-		"properties": map[string]interface{}{},
-	}
 }

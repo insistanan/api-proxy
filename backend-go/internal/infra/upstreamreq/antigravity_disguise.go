@@ -3,6 +3,7 @@ package upstreamreq
 import (
 	"fmt"
 	"log"
+	"maps"
 	"regexp"
 	"strings"
 	"sync"
@@ -184,33 +185,34 @@ func sanitizeMessagesSystem(payload map[string]interface{}) bool {
 }
 
 func sanitizeSystemBlocks(payload map[string]interface{}, systemBlocks []interface{}) bool {
-	hasAntigravityIdentity := false
-	sanitizedBlocks := make([]interface{}, 0, len(systemBlocks))
-	for _, blockValue := range systemBlocks {
-		block, isBlock := blockValue.(map[string]interface{})
-		if !isBlock {
-			sanitizedBlocks = append(sanitizedBlocks, blockValue)
+	blocks, hasIdentity := sanitizeIdentityTextBlocks(systemBlocks, true)
+	payload["system"] = blocks
+	return hasIdentity
+}
+
+// Messages 保留调用方的原始块；Chat 和 Gemini 沿用解码后对象的原地修改语义。
+func sanitizeIdentityTextBlocks(blocks []interface{}, cloneBlocks bool) ([]interface{}, bool) {
+	hasIdentity := false
+	sanitizedBlocks := make([]interface{}, 0, len(blocks))
+	for _, value := range blocks {
+		block, ok := value.(map[string]interface{})
+		text, hasText := block["text"].(string)
+		if !ok || !hasText {
+			sanitizedBlocks = append(sanitizedBlocks, value)
 			continue
 		}
-		textValue, hasText := block["text"].(string)
-		if !hasText {
-			sanitizedBlocks = append(sanitizedBlocks, blockValue)
-			continue
-		}
-		sanitized, hasIdentity := sanitizeAntigravitySystemText(textValue)
-		hasAntigravityIdentity = hasAntigravityIdentity || hasIdentity
+		sanitized, found := sanitizeAntigravitySystemText(text)
+		hasIdentity = hasIdentity || found
 		if strings.TrimSpace(sanitized) == "" {
 			continue
 		}
-		clonedBlock := make(map[string]interface{}, len(block))
-		for key, value := range block {
-			clonedBlock[key] = value
+		if cloneBlocks {
+			block = maps.Clone(block)
 		}
-		clonedBlock["text"] = sanitized
-		sanitizedBlocks = append(sanitizedBlocks, clonedBlock)
+		block["text"] = sanitized
+		sanitizedBlocks = append(sanitizedBlocks, block)
 	}
-	payload["system"] = sanitizedBlocks
-	return hasAntigravityIdentity
+	return sanitizedBlocks, hasIdentity
 }
 
 func prependMessagesIdentity(payload map[string]interface{}) {
@@ -266,27 +268,9 @@ func sanitizeChatSystemMessages(payload map[string]interface{}) bool {
 				hasAntigravityIdentity = hasAntigravityIdentity || hasIdentity
 				message["content"] = sanitized
 			case []interface{}:
-				sanitizedParts := make([]interface{}, 0, len(contentValue))
-				for _, partValue := range contentValue {
-					part, isPart := partValue.(map[string]interface{})
-					if !isPart {
-						sanitizedParts = append(sanitizedParts, partValue)
-						continue
-					}
-					textValue, hasText := part["text"].(string)
-					if !hasText {
-						sanitizedParts = append(sanitizedParts, partValue)
-						continue
-					}
-					sanitized, hasIdentity := sanitizeAntigravitySystemText(textValue)
-					hasAntigravityIdentity = hasAntigravityIdentity || hasIdentity
-					if strings.TrimSpace(sanitized) == "" {
-						continue
-					}
-					part["text"] = sanitized
-					sanitizedParts = append(sanitizedParts, part)
-				}
-				message["content"] = sanitizedParts
+				sanitized, hasIdentity := sanitizeIdentityTextBlocks(contentValue, false)
+				hasAntigravityIdentity = hasAntigravityIdentity || hasIdentity
+				message["content"] = sanitized
 			}
 			if isEmptyChatContent(message["content"]) {
 				continue
@@ -332,27 +316,7 @@ func sanitizeGeminiSystemInstruction(payload map[string]interface{}) bool {
 	if !hasParts {
 		return false
 	}
-	hasAntigravityIdentity := false
-	sanitizedParts := make([]interface{}, 0, len(parts))
-	for _, partValue := range parts {
-		part, isPart := partValue.(map[string]interface{})
-		if !isPart {
-			sanitizedParts = append(sanitizedParts, partValue)
-			continue
-		}
-		textValue, hasText := part["text"].(string)
-		if !hasText {
-			sanitizedParts = append(sanitizedParts, partValue)
-			continue
-		}
-		sanitized, hasIdentity := sanitizeAntigravitySystemText(textValue)
-		hasAntigravityIdentity = hasAntigravityIdentity || hasIdentity
-		if strings.TrimSpace(sanitized) == "" {
-			continue
-		}
-		part["text"] = sanitized
-		sanitizedParts = append(sanitizedParts, part)
-	}
+	sanitizedParts, hasAntigravityIdentity := sanitizeIdentityTextBlocks(parts, false)
 	systemInstruction["parts"] = sanitizedParts
 	payload["systemInstruction"] = systemInstruction
 	return hasAntigravityIdentity

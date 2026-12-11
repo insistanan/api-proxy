@@ -74,7 +74,7 @@ func TestFinalizeResponsesUsageKeepsCollectionSeparate(t *testing.T) {
 			if multiline {
 				event = strings.Replace(event, `,"response":`, ",\ndata: \"response\":", 1)
 			}
-			collected := responsesStreamUsage{InputTokens: 100}
+			collected := responsesStreamUsage{ResponsesUsage: types.ResponsesUsage{InputTokens: 100}}
 			out := finalizeResponsesCompletedUsage(event, request, 7, &collected, true, true, true, envCfg)
 			data := extractCompletedPayload(t, out)
 			response := data["response"].(map[string]interface{})

@@ -7,7 +7,6 @@ import (
 
 	"github.com/tidwall/gjson"
 	"insistanan/api-proxy/internal/protocol/contract"
-	"insistanan/api-proxy/internal/protocol/tokenusage"
 	"insistanan/api-proxy/internal/protocol/types"
 )
 
@@ -104,39 +103,16 @@ func (p *GeminiProvider) ConvertToClaudeResponse(providerResp *types.ProviderRes
 		}
 	}
 
-	// 使用统计
-	if usageMetadata, ok := geminiResp["usageMetadata"].(map[string]interface{}); ok {
-		usage := &types.Usage{}
-		cachedTokens := 0
-
-		if cachedContentTokens, ok := usageMetadata["cachedContentTokenCount"].(float64); ok {
-			cachedTokens = int(cachedContentTokens)
-			usage.CacheReadInputTokens = cachedTokens
+	var usage geminiUsageState
+	usage.captureUsage(geminiResp)
+	if usage.usageSeen {
+		claudeResp.Usage = &types.Usage{
+			InputTokens: usage.usageInput, InputTotalTokens: usage.usageInputTotal,
+			OutputTokens: usage.usageOutput, CacheReadInputTokens: usage.usageCacheRead,
 		}
-
-		if promptTokens, ok := usageMetadata["promptTokenCount"].(float64); ok {
-			// promptTokenCount 含 cachedContentTokenCount，扣减口径收敛在
-			// tokenusage.UncachedInputTokens。
-			usage.InputTokens = tokenusage.UncachedInputTokens(int(promptTokens), cachedTokens)
-			usage.InputTotalTokens = int(promptTokens)
+		if usage.usageThoughts > 0 {
+			claudeResp.Usage.OutputTokensDetails = &types.ClaudeOutputTokensDetails{ThinkingTokens: usage.usageThoughts}
 		}
-		thoughtsTokens := 0
-		if v, ok := usageMetadata["thoughtsTokenCount"].(float64); ok {
-			thoughtsTokens = int(v)
-		}
-		// candidatesTokenCount 不含 thoughtsTokenCount，而 Anthropic 的 output_tokens
-		// 含 thinking，合并口径收敛在 tokenusage.GeminiOutputTokens（官方证据见
-		// types.ClaudeOutputTokensDetails）。
-		if candidatesTokens, ok := usageMetadata["candidatesTokenCount"].(float64); ok {
-			usage.OutputTokens = tokenusage.GeminiOutputTokens(int(candidatesTokens), thoughtsTokens)
-		} else if thoughtsTokens > 0 {
-			// 上游只报了 thoughts、没报 candidates。输出确实已经产生，不能记 0。
-			usage.OutputTokens = thoughtsTokens
-		}
-		if thoughtsTokens > 0 {
-			usage.OutputTokensDetails = &types.ClaudeOutputTokensDetails{ThinkingTokens: thoughtsTokens}
-		}
-		claudeResp.Usage = usage
 	}
 
 	return claudeResp, nil

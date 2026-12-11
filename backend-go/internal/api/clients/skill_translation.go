@@ -24,11 +24,7 @@ func (api *SkillTranslationAPI) Status(c *gin.Context) {
 
 func (api *SkillTranslationAPI) Cancel(c *gin.Context) {
 	task, err := api.service.CancelSkillTranslation(c.Param("taskId"))
-	if err != nil {
-		respondSkillTranslationError(c, err)
-		return
-	}
-	c.JSON(202, gin.H{"task": task})
+	common.WriteJSON(c, 202, gin.H{"task": task}, err, respondSkillTranslationError)
 }
 
 func (api *SkillTranslationAPI) Start(c *gin.Context) {
@@ -37,11 +33,7 @@ func (api *SkillTranslationAPI) Start(c *gin.Context) {
 		return
 	}
 	task, err := api.service.StartSkillTranslation(req, api.translate, api.redactError)
-	if err != nil {
-		respondSkillTranslationError(c, err)
-		return
-	}
-	c.JSON(202, gin.H{"task": task})
+	common.WriteJSON(c, 202, gin.H{"task": task}, err, respondSkillTranslationError)
 }
 
 func respondSkillTranslationError(c *gin.Context, err error) {

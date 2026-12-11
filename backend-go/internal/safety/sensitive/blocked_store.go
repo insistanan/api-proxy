@@ -573,7 +573,7 @@ func normalizeBlockedLog(entry BlockedLog) (BlockedLog, error) {
 	entry.Model = strings.TrimSpace(entry.Model)
 	entry.RequestID = strings.TrimSpace(entry.RequestID)
 	entry.ConversationID = strings.TrimSpace(entry.ConversationID)
-	if !validBlockedLogAPIType(entry.APIType) {
+	if !ValidBlockedLogAPIType(entry.APIType) {
 		return BlockedLog{}, fmt.Errorf("不支持的 API 类型 %q", entry.APIType)
 	}
 	if !validBlockType(entry.BlockType) {
@@ -594,7 +594,7 @@ func normalizeBlockedLogListOptions(options BlockedLogListOptions) (BlockedLogLi
 	options.APIType = strings.ToLower(strings.TrimSpace(options.APIType))
 	options.BlockType = strings.ToLower(strings.TrimSpace(options.BlockType))
 	options.Category = strings.ToLower(strings.TrimSpace(options.Category))
-	if options.APIType != "" && !validBlockedLogAPIType(options.APIType) {
+	if options.APIType != "" && !ValidBlockedLogAPIType(options.APIType) {
 		return BlockedLogListOptions{}, fmt.Errorf("不支持的 API 类型 %q", options.APIType)
 	}
 	if options.BlockType != "" && !validBlockType(options.BlockType) {
@@ -750,7 +750,8 @@ func (s *BlockedStore) Purge(ctx context.Context) error {
 	return nil
 }
 
-func validBlockedLogAPIType(value string) bool {
+// ValidBlockedLogAPIType 校验拦截记录支持的来源协议。
+func ValidBlockedLogAPIType(value string) bool {
 	switch value {
 	case "messages", "responses", "chat", "gemini":
 		return true

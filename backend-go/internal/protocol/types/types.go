@@ -52,58 +52,33 @@ type ClaudeRequest struct {
 	TopK                *int                   `json:"top_k,omitempty"`
 	StopSequences       []string               `json:"stop_sequences,omitempty"`
 	Stream              bool                   `json:"stream,omitempty"`
-	Tools               []ClaudeTool           `json:"tools,omitempty"`
+	Tools               ClaudeTools            `json:"tools,omitempty"`
 	ToolChoice          interface{}            `json:"tool_choice,omitempty"`   // string 或 object
 	Thinking            interface{}            `json:"thinking,omitempty"`      // {type: "enabled"/"adaptive", budget_tokens: N}
 	OutputConfig        map[string]interface{} `json:"output_config,omitempty"` // Claude Code effort 等扩展配置
 	Metadata            map[string]interface{} `json:"metadata,omitempty"`      // Claude Code CLI 等客户端发送的元数据
 }
 
-// UnmarshalJSON 兼容 Claude Code 的 tools 字符串数组，同时保留标准 Anthropic 工具对象。
+// UnmarshalJSON 完整解码后再替换，避免错误请求留下部分更新的字段。
 func (r *ClaudeRequest) UnmarshalJSON(data []byte) error {
-	type claudeRequestWire struct {
-		Model               string                 `json:"model"`
-		Messages            []ClaudeMessage        `json:"messages"`
-		System              interface{}            `json:"system,omitempty"`
-		MaxTokens           int                    `json:"max_tokens,omitempty"`
-		MaxCompletionTokens int                    `json:"max_completion_tokens,omitempty"`
-		Temperature         *float64               `json:"temperature,omitempty"`
-		TopP                *float64               `json:"top_p,omitempty"`
-		TopK                *int                   `json:"top_k,omitempty"`
-		StopSequences       []string               `json:"stop_sequences,omitempty"`
-		Stream              bool                   `json:"stream,omitempty"`
-		Tools               json.RawMessage        `json:"tools,omitempty"`
-		ToolChoice          interface{}            `json:"tool_choice,omitempty"`
-		Thinking            interface{}            `json:"thinking,omitempty"`
-		OutputConfig        map[string]interface{} `json:"output_config,omitempty"`
-		Metadata            map[string]interface{} `json:"metadata,omitempty"`
-	}
-
-	var wire claudeRequestWire
-	if err := json.Unmarshal(data, &wire); err != nil {
+	type plain ClaudeRequest
+	var decoded plain
+	if err := json.Unmarshal(data, &decoded); err != nil {
 		return err
 	}
+	*r = ClaudeRequest(decoded)
+	return nil
+}
 
-	tools, err := decodeClaudeTools(wire.Tools)
+// ClaudeTools 兼容 Claude Code 的工具名称数组与标准 Anthropic 工具对象。
+type ClaudeTools []ClaudeTool
+
+func (t *ClaudeTools) UnmarshalJSON(data []byte) error {
+	tools, err := decodeClaudeTools(data)
 	if err != nil {
 		return err
 	}
-
-	r.Model = wire.Model
-	r.Messages = wire.Messages
-	r.System = wire.System
-	r.MaxTokens = wire.MaxTokens
-	r.MaxCompletionTokens = wire.MaxCompletionTokens
-	r.Temperature = wire.Temperature
-	r.TopP = wire.TopP
-	r.TopK = wire.TopK
-	r.StopSequences = wire.StopSequences
-	r.Stream = wire.Stream
-	r.Tools = tools
-	r.ToolChoice = wire.ToolChoice
-	r.Thinking = wire.Thinking
-	r.OutputConfig = wire.OutputConfig
-	r.Metadata = wire.Metadata
+	*t = tools
 	return nil
 }
 
@@ -134,13 +109,7 @@ func decodeClaudeTools(raw json.RawMessage) ([]ClaudeTool, error) {
 			if name == "" {
 				continue
 			}
-			tools = append(tools, ClaudeTool{
-				Name: name,
-				InputSchema: map[string]interface{}{
-					"type":       "object",
-					"properties": map[string]interface{}{},
-				},
-			})
+			tools = append(tools, ClaudeTool{Name: name})
 		case '{':
 			var tool ClaudeTool
 			if err := json.Unmarshal(item, &tool); err != nil {
@@ -149,13 +118,16 @@ func decodeClaudeTools(raw json.RawMessage) ([]ClaudeTool, error) {
 			if tool.Name == "" {
 				continue
 			}
-			if tool.InputSchema == nil {
-				tool.InputSchema = map[string]interface{}{
-					"type":       "object",
-					"properties": map[string]interface{}{},
-				}
-			}
 			tools = append(tools, tool)
+		default:
+			continue
+		}
+		tool := &tools[len(tools)-1]
+		if tool.InputSchema == nil {
+			tool.InputSchema = map[string]interface{}{
+				"type":       "object",
+				"properties": map[string]interface{}{},
+			}
 		}
 	}
 

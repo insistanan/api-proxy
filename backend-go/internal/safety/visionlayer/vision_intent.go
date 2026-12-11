@@ -4,8 +4,6 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
-
-	"insistanan/api-proxy/internal/protocol/types"
 )
 
 func extractUserText(value interface{}) string {
@@ -94,17 +92,4 @@ func collectText(value interface{}, parts *[]string) {
 			*parts = append(*parts, current)
 		}
 	}
-}
-
-func extractResponseText(response *types.ClaudeResponse) string {
-	if response == nil {
-		return ""
-	}
-	parts := make([]string, 0, len(response.Content))
-	for _, block := range response.Content {
-		if strings.EqualFold(block.Type, "text") && strings.TrimSpace(block.Text) != "" {
-			parts = append(parts, strings.TrimSpace(block.Text))
-		}
-	}
-	return strings.Join(parts, "\n")
 }

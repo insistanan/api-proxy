@@ -228,37 +228,34 @@ const formatTooltipValue = (val: number, mode: ViewMode): string => {
 const escapeHtml = (str: string): string =>
   str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;')
 
+const tooltipKeyStats = (timestamp: number) => {
+  const interval = getAggregationInterval(selectedDuration.value)
+  const bucket = alignToBucket(timestamp, interval)
+  return (historyData.value?.keys ?? []).flatMap((key, index) => {
+    const points = key.dataPoints?.filter(point => alignToBucket(new Date(point.timestamp).getTime(), interval) === bucket) ?? []
+    if (!points.length) return []
+    const stats = points.reduce((sum, point) => {
+      sum.success += point.successCount; sum.failure += point.failureCount; sum.total += point.requestCount
+      sum.tokens[0] += trendMetrics.tokens[0].value(point); sum.tokens[1] += point.outputTokens
+      sum.cache[0] += point.cacheReadTokens; sum.cache[1] += point.cacheCreationTokens
+      return sum
+    }, { success: 0, failure: 0, total: 0, tokens: [0, 0] as [number, number], cache: [0, 0] as [number, number] })
+    return [{
+      ...stats, keyMask: escapeHtml(key.keyMask), color: keyColors.value[index % keyColors.value.length],
+      model: escapeHtml([...new Set(points.flatMap(point => point.model?.split(', ') ?? []))].filter(Boolean).join(', ')),
+      cacheHitRate: stats.tokens[0] > 0 ? stats.cache[0] / stats.tokens[0] * 100 : undefined
+    }]
+  })
+}
+
 const buildTrafficTooltip = ({ seriesIndex, dataPointIndex, w }: any): string => {
   if (!historyData.value?.keys) return ''
   const timestamp = w.globals.seriesX[seriesIndex][dataPointIndex]
   const timeStr = formatShortDateTime(timestamp)
-  const interval = getAggregationInterval(selectedDuration.value)
-  const alignedTimestamp = alignToBucket(timestamp, interval)
-
-  const keyStats: { keyMask: string; success: number; failure: number; total: number; color: string; model: string }[] = []
-  let grandTotal = 0; let grandFailure = 0
-
-  historyData.value.keys.forEach((keyData, keyIndex) => {
-    const matchingPoints = keyData.dataPoints?.filter(p => {
-      const dpTimestamp = new Date(p.timestamp).getTime()
-      return alignToBucket(dpTimestamp, interval) === alignedTimestamp
-    }) || []
-    if (matchingPoints.length > 0) {
-      const aggregated = matchingPoints.reduce((acc, dp) => {
-        acc.success += dp.successCount; acc.failure += dp.failureCount
-        acc.total += dp.requestCount
-        if (dp.model) acc.models.push(dp.model)
-        return acc
-      }, { success: 0, failure: 0, total: 0, models: [] as string[] })
-      const uniqueModels = Array.from(new Set(aggregated.models.flatMap(m => m.split(', '))).values()).filter(m => !!m)
-      const modelStr = escapeHtml(uniqueModels.join(', '))
-      if (aggregated.total > 0) {
-        keyStats.push({ keyMask: escapeHtml(keyData.keyMask), success: aggregated.success, failure: aggregated.failure, total: aggregated.total, color: keyColors.value[keyIndex % keyColors.value.length], model: modelStr })
-        grandTotal += aggregated.total; grandFailure += aggregated.failure
-      }
-    }
-  })
+  const keyStats = tooltipKeyStats(timestamp).filter(stat => stat.total > 0)
   if (keyStats.length === 0) return ''
+  const grandTotal = keyStats.reduce((total, stat) => total + stat.total, 0)
+  const grandFailure = keyStats.reduce((total, stat) => total + stat.failure, 0)
 
   const grandFailureRate = grandTotal > 0 ? (grandFailure / grandTotal * 100).toFixed(1) : '0'
   const hasFailure = grandFailure > 0
@@ -293,42 +290,10 @@ const buildDualTooltip = ({ seriesIndex, dataPointIndex, w }: any): string => {
   const timeStr = formatShortDateTime(timestamp)
   const mode = selectedView.value
   const [first, second] = mode === 'tokens' ? trendMetrics.tokens : trendMetrics.cache
-  const interval = getAggregationInterval(selectedDuration.value)
-  const alignedTimestamp = alignToBucket(timestamp, interval)
-
-  const keyStats: { keyMask: string; color: string; model: string; val1: number; val2: number; cacheHitRate?: number }[] = []
-
-  historyData.value.keys.forEach((keyData, keyIndex) => {
-    const matchingPoints = keyData.dataPoints?.filter(p => {
-      const dpTimestamp = new Date(p.timestamp).getTime()
-      return alignToBucket(dpTimestamp, interval) === alignedTimestamp
-    }) || []
-    if (matchingPoints.length > 0) {
-      const aggregated = matchingPoints.reduce((acc, dp) => {
-        acc.val1 += first.value(dp)
-        acc.val2 += second.value(dp)
-        if (dp.model) acc.models.push(dp.model)
-        return acc
-      }, { val1: 0, val2: 0, models: [] as string[] })
-      const uniqueModels = Array.from(new Set(aggregated.models.flatMap(m => m.split(', '))).values()).filter(m => !!m)
-      const modelStr = escapeHtml(uniqueModels.join(', '))
-      let cacheHit: number | undefined
-      if (mode === 'cache') {
-        // 后端已按单点口径逐条归一，直接累加 totalInputTokens；不能用原始 inputTokens，
-        // 否则同桶内的总量式与未缓存式请求会被混在一起算错。旧后端没有该字段时才按单点回退。
-        let inputTotal = 0
-        let readTotal = 0
-        matchingPoints.forEach(p => {
-          inputTotal += p.totalInputTokens ?? totalInputTokens(p.inputTokens, p.cacheReadTokens, p.cacheCreationTokens)
-          readTotal += p.cacheReadTokens
-        })
-        cacheHit = inputTotal > 0 ? (readTotal / inputTotal) * 100 : undefined
-      }
-      if (aggregated.val1 > 0 || aggregated.val2 > 0) {
-        keyStats.push({ keyMask: escapeHtml(keyData.keyMask), color: keyColors.value[keyIndex % keyColors.value.length], model: modelStr, val1: aggregated.val1, val2: aggregated.val2, cacheHitRate: cacheHit })
-      }
-    }
-  })
+  const keyStats = tooltipKeyStats(timestamp).map(stat => {
+    const [val1, val2] = mode === 'tokens' ? stat.tokens : stat.cache
+    return { ...stat, val1, val2, cacheHitRate: mode === 'cache' ? stat.cacheHitRate : undefined }
+  }).filter(stat => stat.val1 > 0 || stat.val2 > 0)
   if (keyStats.length === 0) return ''
 
   let html = `<div style="padding: 10px 14px; font-size: 12px; min-width: 240px;">`

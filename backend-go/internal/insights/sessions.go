@@ -123,15 +123,13 @@ func (s *Store) Sessions(ctx context.Context, query SessionQuery) (SessionPage, 
 	if err != nil {
 		return page, err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		item, err := scanSession(rows)
-		if err != nil {
-			return page, err
+	if err := sqlitedb.VisitRows(rows, func(row sqlitedb.Scanner) error {
+		item, err := scanSession(row)
+		if err == nil {
+			page.Sessions = append(page.Sessions, item)
 		}
-		page.Sessions = append(page.Sessions, item)
-	}
-	if err := rows.Err(); err != nil {
+		return err
+	}); err != nil {
 		return page, err
 	}
 	if len(page.Sessions) > query.Limit {

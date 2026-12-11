@@ -143,7 +143,7 @@ func writeImagesJSONAsCompletedStream(c *gin.Context, resp *http.Response, envCf
 		return nil, fmt.Errorf("解析 Images 图片用量失败: %w", err)
 	}
 	if len(response.Error) > 0 && string(response.Error) != "null" {
-		return usage, nativeImagesJSONError(response.Error)
+		return usage, toimages.ResponseErrorFor(response.Error, "Images ")
 	}
 	if len(response.Data) == 0 {
 		return usage, fmt.Errorf("Images 接口未返回任何图片数据")
@@ -198,18 +198,4 @@ func quotedImagesBase64JSON(raw json.RawMessage) (string, error) {
 		return "", fmt.Errorf("Images 响应缺少图片数据")
 	}
 	return quoted, nil
-}
-
-func nativeImagesJSONError(raw json.RawMessage) error {
-	var details struct {
-		Message string `json:"message"`
-		Code    string `json:"code"`
-	}
-	if err := json.Unmarshal(raw, &details); err != nil {
-		return fmt.Errorf("Images 接口返回无效的错误信息: %w", err)
-	}
-	if details.Message == "" {
-		return fmt.Errorf("Images 接口返回错误，错误码为 %s", details.Code)
-	}
-	return fmt.Errorf("Images 接口失败: %s", details.Message)
 }

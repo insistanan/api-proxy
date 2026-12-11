@@ -263,6 +263,14 @@ func getToolVersionResult(_ context.Context, tool string, spec toolSpec, force b
 	return result
 }
 
+// Windows 的 npm 命令脚本需要经 cmd /c 执行。
+func localToolCommand(ctx context.Context, executable string, args ...string) *exec.Cmd {
+	if ext := strings.ToLower(filepath.Ext(executable)); ext == ".cmd" || ext == ".bat" {
+		return exec.CommandContext(ctx, "cmd", append([]string{"/c", executable}, args...)...)
+	}
+	return exec.CommandContext(ctx, executable, args...)
+}
+
 // probeLocalToolVersion 运行 `{tool} --version` 并提取版本号。
 // 返回 ("", "") 表示未安装。
 // 包级变量 toolVersionProbeLocal 指向本函数，测试中可替换。
@@ -277,16 +285,7 @@ func probeLocalToolVersion(ctx context.Context, tool string) (string, string) {
 		}
 		return "", fmt.Sprintf("查找 %s 可执行文件失败: %v", tool, err)
 	}
-	args := []string{"--version"}
-	var cmd *exec.Cmd
-	if ext := strings.ToLower(filepath.Ext(executable)); ext == ".cmd" || ext == ".bat" {
-		// Windows 上 npm 全局安装的 CLI 是 .cmd/.bat 脚本，CreateProcess 无法直接
-		// 执行，需经 cmd /c（同 codex_models.go 的做法）。
-		cmd = exec.CommandContext(ctx, "cmd", append([]string{"/c", executable}, args...)...)
-	} else {
-		cmd = exec.CommandContext(ctx, executable, args...)
-	}
-	output, err := cmd.Output()
+	output, err := localToolCommand(ctx, executable, "--version").Output()
 	if err != nil {
 		return "", fmt.Sprintf("执行 %s --version 失败: %v", tool, err)
 	}

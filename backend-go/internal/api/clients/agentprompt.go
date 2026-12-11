@@ -12,11 +12,7 @@ import (
 func GetAgentPrompt() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		result, err := clients.GetAgentPrompt(c.Param("agent"))
-		if err != nil {
-			respondAgentPromptError(c, err)
-			return
-		}
-		c.JSON(200, result)
+		common.WriteJSON(c, 200, result, err, respondAgentPromptError)
 	}
 }
 
@@ -32,11 +28,7 @@ func SaveAgentPrompt() gin.HandlerFunc {
 			return
 		}
 		result, err := clients.SaveAgentPrompt(agent, req)
-		if err != nil {
-			respondAgentPromptError(c, err)
-			return
-		}
-		c.JSON(200, result)
+		common.WriteJSON(c, 200, result, err, respondAgentPromptError)
 	}
 }
 

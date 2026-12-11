@@ -68,13 +68,6 @@ func customResponsesToolDescription(tool map[string]interface{}) string {
 	return description + "\n\nOriginal tool definition:\n" + metadataText
 }
 
-func emptyOpenAIChatToolParameters() map[string]interface{} {
-	return map[string]interface{}{
-		"type":       "object",
-		"properties": map[string]interface{}{},
-	}
-}
-
 func normalizeMapSlice(raw interface{}) ([]map[string]interface{}, error) {
 	switch v := raw.(type) {
 	case []map[string]interface{}:

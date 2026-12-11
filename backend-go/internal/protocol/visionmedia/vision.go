@@ -85,15 +85,14 @@ func ExtractImageFingerprintsFromValue(payload any) []string {
 func extractImageFingerprintsFromValue(payload any, fingerprints *ImageFingerprinter) []string {
 	seen := make(map[string]struct{})
 	result := make([]string, 0)
-	add := func(fingerprint string) {
-		if fingerprint == "" {
-			return
+	add := func(fingerprint string) bool {
+		if fingerprint != "" {
+			if _, ok := seen[fingerprint]; !ok {
+				seen[fingerprint] = struct{}{}
+				result = append(result, fingerprint)
+			}
 		}
-		if _, ok := seen[fingerprint]; ok {
-			return
-		}
-		seen[fingerprint] = struct{}{}
-		result = append(result, fingerprint)
+		return true
 	}
 
 	var visit func(interface{})
@@ -104,41 +103,7 @@ func extractImageFingerprintsFromValue(payload any, fingerprints *ImageFingerpri
 				visit(item)
 			}
 		case map[string]interface{}:
-			if inlineData, ok := v["inlineData"].(map[string]interface{}); ok {
-				if data, ok := inlineData["data"].(string); ok {
-					add(fingerprints.fingerprint(data, true))
-				}
-			}
-
-			typeValue, _ := v["type"].(string)
-			typeValue = strings.ToLower(strings.TrimSpace(typeValue))
-			if typeValue == "image" {
-				if source, ok := v["source"].(map[string]interface{}); ok {
-					sourceType, _ := source["type"].(string)
-					switch strings.ToLower(strings.TrimSpace(sourceType)) {
-					case "base64":
-						if data, ok := source["data"].(string); ok {
-							add(fingerprints.fingerprint(data, true))
-						}
-					case "url":
-						if url, ok := source["url"].(string); ok {
-							add(fingerprints.reference(url))
-						}
-					}
-				}
-			}
-			if typeValue == "image_url" || typeValue == "input_image" {
-				if reference, mediaType, data, ok := extractImageParts(v, typeValue); ok {
-					add(fingerprints.parts(reference, mediaType, data))
-				}
-			}
-			if fileData, ok := v["fileData"].(map[string]interface{}); ok {
-				mimeType, _ := fileData["mimeType"].(string)
-				fileURI, _ := fileData["fileUri"].(string)
-				if strings.HasPrefix(strings.ToLower(strings.TrimSpace(mimeType)), "image/") {
-					add(fingerprints.reference(fileURI))
-				}
-			}
+			visitBlockImageFingerprints(v, fingerprints, add)
 
 			for _, item := range v {
 				visit(item)
@@ -156,12 +121,19 @@ func ImageFingerprintForBlock(block map[string]interface{}) string {
 }
 
 func imageFingerprintForBlock(block map[string]interface{}, fingerprints *ImageFingerprinter) string {
-	if block == nil {
-		return ""
-	}
+	var result string
+	visitBlockImageFingerprints(block, fingerprints, func(fingerprint string) bool {
+		result = fingerprint
+		return false
+	})
+	return result
+}
+
+// 单块取首个表示（包括空指纹），整树扫描则收集块中的全部表示。
+func visitBlockImageFingerprints(block map[string]interface{}, fingerprints *ImageFingerprinter, yield func(string) bool) {
 	if inlineData, ok := block["inlineData"].(map[string]interface{}); ok {
-		if data, ok := inlineData["data"].(string); ok {
-			return fingerprints.fingerprint(data, true)
+		if data, ok := inlineData["data"].(string); ok && !yield(fingerprints.fingerprint(data, true)) {
+			return
 		}
 	}
 
@@ -172,29 +144,28 @@ func imageFingerprintForBlock(block map[string]interface{}, fingerprints *ImageF
 			sourceType, _ := source["type"].(string)
 			switch strings.ToLower(strings.TrimSpace(sourceType)) {
 			case "base64":
-				if data, ok := source["data"].(string); ok {
-					return fingerprints.fingerprint(data, true)
+				if data, ok := source["data"].(string); ok && !yield(fingerprints.fingerprint(data, true)) {
+					return
 				}
 			case "url":
-				if url, ok := source["url"].(string); ok {
-					return fingerprints.reference(url)
+				if url, ok := source["url"].(string); ok && !yield(fingerprints.reference(url)) {
+					return
 				}
 			}
 		}
 	}
 	if typeValue == "image_url" || typeValue == "input_image" {
-		if reference, mediaType, data, ok := extractImageParts(block, typeValue); ok {
-			return fingerprints.parts(reference, mediaType, data)
+		if reference, mediaType, data, ok := extractImageParts(block, typeValue); ok && !yield(fingerprints.parts(reference, mediaType, data)) {
+			return
 		}
 	}
 	if fileData, ok := block["fileData"].(map[string]interface{}); ok {
 		mimeType, _ := fileData["mimeType"].(string)
 		fileURI, _ := fileData["fileUri"].(string)
 		if strings.HasPrefix(strings.ToLower(strings.TrimSpace(mimeType)), "image/") {
-			return fingerprints.reference(fileURI)
+			yield(fingerprints.reference(fileURI))
 		}
 	}
-	return ""
 }
 
 func base64Fingerprint(value string) string {
@@ -517,7 +488,7 @@ func extractImageParts(block map[string]interface{}, typeVal string) (reference,
 				return url, "", "", ok && url != ""
 			}
 		}
-	case "image_url":
+	case "image_url", "input_image":
 		if nested, ok := block["image_url"].(map[string]interface{}); ok {
 			if url, ok := nested["url"].(string); ok && url != "" {
 				return url, "", "", true
@@ -529,20 +500,10 @@ func extractImageParts(block map[string]interface{}, typeVal string) (reference,
 		if url, ok := block["url"].(string); ok && url != "" {
 			return url, "", "", true
 		}
-	case "input_image":
-		if nested, ok := block["image_url"].(map[string]interface{}); ok {
-			if url, ok := nested["url"].(string); ok && url != "" {
-				return url, "", "", true
+		if typeVal == "input_image" {
+			if mediaType, data, ok := extractBase64Payload(block); ok {
+				return "", mediaType, data, true
 			}
-		}
-		if url, ok := block["image_url"].(string); ok && url != "" {
-			return url, "", "", true
-		}
-		if url, ok := block["url"].(string); ok && url != "" {
-			return url, "", "", true
-		}
-		if mediaType, data, ok := extractBase64Payload(block); ok {
-			return "", mediaType, data, true
 		}
 	}
 

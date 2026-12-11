@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -25,9 +24,8 @@ import (
 const codexAPIKeyField = "OPENAI_API_KEY"
 
 var (
-	codexSettingsMu  sync.Mutex
-	codexProviderID  = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
-	codexBaseURLLine = regexp.MustCompile(`^(\s*)(?:base_url|"base_url"|'base_url')\s*=.*$`)
+	codexSettingsMu sync.Mutex
+	codexProviderID = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 )
 
 type CodexSettingsResponse struct {
@@ -281,84 +279,11 @@ func mergeCodexAPIKey(raw []byte, req SaveCodexSettingsRequest) ([]byte, error) 
 }
 
 func mergeCodexProviderBaseURL(raw []byte, provider, baseURL string) ([]byte, error) {
-	lineEnding := "\n"
-	if bytes.Contains(raw, []byte("\r\n")) {
-		lineEnding = "\r\n"
-	}
-	text := strings.ReplaceAll(string(raw), "\r\n", "\n")
-	lines := strings.Split(text, "\n")
-	code := tomlCodeLines(lines)
-	sectionStart := -1
-	sectionEnd := len(lines)
-	for index, line := range lines {
-		if !code[index] {
-			continue
-		}
-		if id, ok := parseCodexProviderHeader(line); ok && id == provider {
-			sectionStart = index
-			continue
-		}
-		if sectionStart >= 0 && isTOMLTableHeader(line) {
-			sectionEnd = index
-			break
-		}
-	}
-
-	if sectionStart < 0 {
-		if baseURL == "" {
-			return nil, fmt.Errorf("provider %q 不存在，Base URL 不能为空", provider)
-		}
-		for len(lines) > 0 && lines[len(lines)-1] == "" {
-			lines = lines[:len(lines)-1]
-		}
-		if len(lines) > 0 {
-			lines = append(lines, "")
-		}
-		providerKey := strconv.Quote(provider)
-		if codexProviderID.MatchString(provider) {
-			providerKey = provider
-		}
-		lines = append(lines, "[model_providers."+providerKey+"]", "base_url = "+strconv.Quote(baseURL), "")
-	} else {
-		baseURLIndex := -1
-		indent := ""
-		for index := sectionStart + 1; index < sectionEnd; index++ {
-			if !code[index] {
-				continue
-			}
-			if match := codexBaseURLLine.FindStringSubmatch(lines[index]); match != nil {
-				baseURLIndex = index
-				indent = match[1]
-				break
-			}
-		}
-		if baseURLIndex >= 0 && baseURL == "" {
-			lines = append(lines[:baseURLIndex], lines[baseURLIndex+1:]...)
-		} else if baseURLIndex >= 0 {
-			lines[baseURLIndex] = indent + "base_url = " + strconv.Quote(baseURL)
-		} else if baseURL != "" {
-			insertAt := sectionStart + 1
-			lines = append(lines[:insertAt], append([]string{"base_url = " + strconv.Quote(baseURL)}, lines[insertAt:]...)...)
-		}
-	}
-
-	updated := strings.Join(lines, "\n")
-	if lineEnding == "\r\n" {
-		updated = strings.ReplaceAll(updated, "\n", "\r\n")
-	}
-	result := []byte(updated)
-	var validation map[string]interface{}
-	if err := toml.Unmarshal(result, &validation); err != nil {
-		return nil, fmt.Errorf("更新后的 config.toml 无效: %w", err)
-	}
 	var value *string
 	if baseURL != "" {
 		value = &baseURL
 	}
-	if err := verifyCodexEdit(raw, result, []string{"model_providers", provider, "base_url"}, value); err != nil {
-		return nil, err
-	}
-	return result, nil
+	return editCodexString(raw, []string{"model_providers", provider, "base_url"}, value)
 }
 
 func parseCodexProviderHeader(line string) (string, bool) {

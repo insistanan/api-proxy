@@ -17,22 +17,8 @@ func WebAuthMiddleware(envCfg *config.EnvConfig, cfgManager *config.ConfigManage
 	return func(c *gin.Context) {
 		path := c.Request.URL.Path
 
-		// 公开端点直接放行（健康检查固定为 /health）
-		if path == "/health" {
-			c.Next()
-			return
-		}
-
-		// 静态资源按已注册的资源路径放行：嵌入前端的 /assets/ 与入口
-		// index.html、favicon 等固定文件。不做扩展名白名单——扩展名
-		// 不是权限依据（provider ID 等动态路由参数可以合法带 .js 后缀）。
-		if isFrontendStaticResource(path) {
-			c.Next()
-			return
-		}
-
-		// API 代理端点后续处理
-		if strings.HasPrefix(path, "/v1/") || strings.HasPrefix(path, "/v1beta/") {
+		// 公开端点、已注册静态资源和代理入口不受 Web UI 开关影响。
+		if path == "/health" || isFrontendStaticResource(path) || strings.HasPrefix(path, "/v1/") || strings.HasPrefix(path, "/v1beta/") {
 			c.Next()
 			return
 		}
@@ -44,12 +30,6 @@ func WebAuthMiddleware(envCfg *config.EnvConfig, cfgManager *config.ConfigManage
 				"message": "此服务器运行在纯API模式下，请通过API端点访问服务",
 			})
 			c.Abort()
-			return
-		}
-
-		// SPA 页面路由直接交给前端处理，但需要排除 /api* 和 /admin* 路径
-		if path == "/" || path == "/index.html" || (!strings.Contains(path, ".") && !strings.HasPrefix(path, "/api") && !strings.HasPrefix(path, "/admin")) {
-			c.Next()
 			return
 		}
 

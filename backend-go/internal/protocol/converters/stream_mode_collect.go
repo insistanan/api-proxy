@@ -459,33 +459,26 @@ func (s *nativeStreamCollector) result() (map[string]any, error) {
 	if s.root == nil {
 		return nil, fmt.Errorf("上游没有可汇总的响应")
 	}
-	if s.protocol == "claude" {
-		var indices []int
-		for index := range s.blocks {
-			indices = append(indices, index)
-		}
-		sort.Ints(indices)
-		content := make([]any, 0, len(indices))
-		for _, index := range indices {
-			content = append(content, s.blocks[index])
-		}
-		s.root["content"] = content
+	field, entries := "", s.choices
+	switch s.protocol {
+	case "claude":
+		field, entries = "content", s.blocks
+	case "openai":
+		field = "choices"
+	case "gemini":
+		field = "candidates"
 	}
-	if s.protocol == "openai" || s.protocol == "gemini" {
-		var indices []int
-		for index := range s.choices {
+	if field != "" {
+		indices := make([]int, 0, len(entries))
+		for index := range entries {
 			indices = append(indices, index)
 		}
 		sort.Ints(indices)
-		choices := make([]any, 0, len(indices))
+		ordered := make([]any, 0, len(indices))
 		for _, index := range indices {
-			choices = append(choices, s.choices[index])
+			ordered = append(ordered, entries[index])
 		}
-		field := "choices"
-		if s.protocol == "gemini" {
-			field = "candidates"
-		}
-		s.root[field] = choices
+		s.root[field] = ordered
 	}
 	return s.root, nil
 }

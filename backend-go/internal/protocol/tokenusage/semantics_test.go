@@ -7,6 +7,22 @@ import (
 	"insistanan/api-proxy/internal/protocol/types"
 )
 
+func TestOutputTokens(t *testing.T) {
+	for _, test := range []struct {
+		name  string
+		usage *types.Usage
+		want  int
+	}{
+		{name: "nil", want: 0},
+		{name: "output_tokens", usage: &types.Usage{OutputTokens: 12, CompletionTokens: 9}, want: 12},
+		{name: "completion_tokens fallback", usage: &types.Usage{CompletionTokens: 9}, want: 9},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			require.Equal(t, test.want, OutputTokens(test.usage))
+		})
+	}
+}
+
 func TestTotalInputTokens(t *testing.T) {
 	tests := []struct {
 		name                            string
