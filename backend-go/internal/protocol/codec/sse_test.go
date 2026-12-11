@@ -1,8 +1,27 @@
 package codec
 
-import "github.com/stretchr/testify/require"
+import (
+	"strings"
+	"testing"
 
-import "testing"
+	"github.com/stretchr/testify/require"
+)
+
+func BenchmarkRewriteSSEDataLines(b *testing.B) {
+	const event = "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"hello 世界\"}}\n\n"
+	for _, changed := range []bool{false, true} {
+		name := "unchanged"
+		if changed {
+			name = "changed"
+		}
+		b.Run(name, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				RewriteSSEDataLines(event, func(payload string) (string, bool) { return payload, changed })
+			}
+		})
+	}
+}
 
 // TestParseSSEDataLine 固定 SSE data 行判定的行为契约：
 // 收敛前散落各处的严格 "data: " 与宽松 "data:" 两派判定规则在此统一锁定。
@@ -102,6 +121,17 @@ func TestRewriteSSEDataLinesRewrites(t *testing.T) {
 		// 首行前缀被规范化，次行保留上游原始写法
 		want := "data: {\"a\":9}\ndata: {\"b\":2}\n\n"
 		require.False(t, got != want, "got  %q\nwant %q", got, want)
+	})
+
+	t.Run("延迟改写保留前缀及行分隔符", func(t *testing.T) {
+		for _, suffix := range []string{"", "\n", "\r\n\r\n"} {
+			event := ": keep\r\ndata:first\r\nid: 2\r\ndata:second\r\ndata:third" + suffix
+			got, changed := RewriteSSEDataLines(event, func(payload string) (string, bool) {
+				return payload + "!", payload != "first"
+			})
+			require.True(t, changed)
+			require.Equal(t, ": keep\r\ndata:first\r\nid: 2\r\ndata: second!\ndata: third!"+strings.TrimPrefix(suffix, "\r"), got)
+		}
 	})
 
 	t.Run("回调对 DONE 载荷同样被调用", func(t *testing.T) {

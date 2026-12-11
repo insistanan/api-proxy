@@ -36,6 +36,7 @@ func (e SSEEvent) DataLine() (string, error) {
 // WithDataLine 用已校验的规范 data 行重建完整事件。
 func (e SSEEvent) WithDataLine(data string) string {
 	var result strings.Builder
+	result.Grow(len(e.Raw) + 2)
 	written := false
 	if data == "" {
 		data = sseDataPrefix
@@ -65,7 +66,7 @@ type SSEEventReader struct {
 }
 
 func NewSSEEventReader(ctx context.Context, reader io.Reader) *SSEEventReader {
-	return &SSEEventReader{ctx: ctx, reader: bufio.NewReaderSize(reader, 64*1024)}
+	return &SSEEventReader{ctx: ctx, reader: bufio.NewReader(reader)}
 }
 
 // Reset 开始读取新输入并复用缓冲区。

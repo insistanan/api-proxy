@@ -420,9 +420,8 @@ func convertMessageItem(item gjson.Result) map[string]any {
 }
 
 func convertResponsesContentArrayToOpenAIContent(content gjson.Result) interface{} {
-	blocks := make([]map[string]interface{}, 0)
-	texts := make([]string, 0)
-	hasImage := false
+	var blocks []map[string]interface{}
+	var texts []string
 
 	content.ForEach(func(_, contentItem gjson.Result) bool {
 		var block map[string]interface{}
@@ -430,22 +429,30 @@ func convertResponsesContentArrayToOpenAIContent(content gjson.Result) interface
 			return true
 		}
 		if text, ok := visionmedia.ExtractTextFromBlock(block); ok {
-			texts = append(texts, text)
-			blocks = append(blocks, map[string]interface{}{"type": "text", "text": text})
+			if blocks != nil {
+				blocks = append(blocks, map[string]interface{}{"type": "text", "text": text})
+			} else {
+				texts = append(texts, text)
+			}
 			return true
 		}
 		if imageBlock, ok := visionmedia.ToOpenAIImageContentBlock(block); ok {
-			hasImage = true
+			if blocks == nil {
+				blocks = make([]map[string]interface{}, 0, len(texts)+1)
+				for _, text := range texts {
+					blocks = append(blocks, map[string]interface{}{"type": "text", "text": text})
+				}
+			}
 			blocks = append(blocks, imageBlock)
 		}
 		return true
 	})
 
-	if len(blocks) == 0 {
-		return nil
-	}
-	if hasImage {
+	if blocks != nil {
 		return blocks
+	}
+	if len(texts) == 0 {
+		return nil
 	}
 	return strings.Join(texts, "")
 }

@@ -50,7 +50,7 @@ func parseResponsesInput(input interface{}) ([]types.ResponsesItem, error) {
 
 	case []interface{}:
 		// 数组输入
-		items := []types.ResponsesItem{}
+		items := make([]types.ResponsesItem, 0, len(v))
 		for index, item := range v {
 			itemMap, ok := item.(map[string]interface{})
 			if !ok {

@@ -73,25 +73,24 @@ func ParseSSEDataLineBytes(line []byte) ([]byte, bool) {
 // 第二个返回值指示是否有任意一行被改写，供调用方决定是否回退到原事件。
 func RewriteSSEDataLines(event string, rewrite func(payload string) (string, bool)) (string, bool) {
 	var result strings.Builder
-	result.Grow(len(event))
-	first, anyChanged := true, false
-
+	offset, copied := 0, 0
 	for line := range strings.SplitSeq(event, "\n") {
-		if !first {
-			result.WriteByte('\n')
-		}
-		first = false
-
 		if payload, isData := ParseSSEDataLine(line); isData {
 			if rewritten, changed := rewrite(payload); changed {
+				if copied == 0 {
+					result.Grow(len(event))
+				}
+				result.WriteString(event[copied:offset])
 				result.WriteString(SSEDataLinePrefix)
 				result.WriteString(rewritten)
-				anyChanged = true
-				continue
+				copied = offset + len(line)
 			}
 		}
-		result.WriteString(line)
+		offset += len(line) + 1
 	}
-
-	return result.String(), anyChanged
+	if copied == 0 {
+		return event, false
+	}
+	result.WriteString(event[copied:])
+	return result.String(), true
 }

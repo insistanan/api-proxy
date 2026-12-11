@@ -35,6 +35,13 @@ func (e *IncrementalEstimator) WriteString(text string) (int, error) {
 		e.pending = e.pending[size:]
 	}
 	for len(text) > 0 {
+		if text[0] < utf8.RuneSelf {
+			if text[0] != ' ' && (text[0] < '\t' || text[0] > '\r') {
+				e.other++
+			}
+			text = text[1:]
+			continue
+		}
 		if !utf8.FullRuneInString(text) {
 			e.pending = text
 			break

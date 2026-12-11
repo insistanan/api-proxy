@@ -11,6 +11,19 @@ import (
 	"insistanan/api-proxy/internal/safety/sensitive"
 )
 
+func TestRestoreAttachedSSEEventInvalidBinding(t *testing.T) {
+	c := &RequestBinding{Ctx: t.Context()}
+	c.Set(contentSafetyPipelineKey, &attachedHookPipeline{})
+	for _, tc := range []struct{ event, want string }{
+		{": heartbeat\n\n", ": heartbeat\n\n"},
+		{"event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n", ""},
+	} {
+		got, err := RestoreAttachedSSEEvent(c, tc.event)
+		require.Error(t, err)
+		require.Equal(t, tc.want, got)
+	}
+}
+
 func TestToolDelivery_LargeOutputWaitsForReviewAndPreservesOrder(t *testing.T) {
 	for _, limit := range []string{"bytes", "events"} {
 		t.Run(limit, func(t *testing.T) {

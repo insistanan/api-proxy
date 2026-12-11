@@ -82,7 +82,7 @@ func (ctx *Context) closeDeliveredBlocks(w gin.ResponseWriter, flusher http.Flus
 
 // ParseSSEEventData 解析单个 SSE 事件的第一段 JSON data。
 func ParseSSEEventData(event string) (map[string]interface{}, bool) {
-	for _, line := range strings.Split(event, "\n") {
+	for line := range strings.SplitSeq(event, "\n") {
 		jsonStr, isData := codec.ParseSSEDataLine(line)
 		if !isData {
 			continue
@@ -174,7 +174,10 @@ func parsedEventDataLines(event string) iter.Seq[map[string]any] {
 
 // IsStreamErrorEvent 判断 SSE 事件是否为上游错误事件。
 func IsStreamErrorEvent(event string) bool {
-	for _, line := range strings.Split(event, "\n") {
+	if !strings.Contains(event, "error") && !strings.Contains(event, `\u`) {
+		return false
+	}
+	for line := range strings.SplitSeq(event, "\n") {
 		if name, ok := strings.CutPrefix(line, "event:"); ok && strings.TrimSpace(name) == "error" {
 			return true
 		}

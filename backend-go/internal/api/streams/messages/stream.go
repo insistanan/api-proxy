@@ -429,9 +429,9 @@ func ProcessStreamEvent(
 	var hasUsage, needInputPatch, needOutputPatch bool
 	var usageData CollectedUsageData
 	if hasEventData {
-		hasUsage, needInputPatch, needOutputPatch, usageData = CheckEventUsageStatusFromData(eventData, envCfg.Current().EnableResponseLogs && envCfg.ShouldLog("debug"))
+		hasUsage, needInputPatch, needOutputPatch, usageData = CheckEventUsageStatusFromData(eventData, envCfg.ShouldLog("debug") && envCfg.Current().EnableResponseLogs)
 	} else {
-		hasUsage, needInputPatch, needOutputPatch, usageData = CheckEventUsageStatus(event, envCfg.Current().EnableResponseLogs && envCfg.ShouldLog("debug"))
+		hasUsage, needInputPatch, needOutputPatch, usageData = CheckEventUsageStatus(event, envCfg.ShouldLog("debug") && envCfg.Current().EnableResponseLogs)
 	}
 	preserveCompactionUsage := ctx.preserveUsage || len(usageData.Iterations) > 0 || len(ctx.UpstreamUsage.Iterations) > 0
 	needPatch := (needInputPatch || needOutputPatch) && !preserveCompactionUsage
@@ -439,7 +439,7 @@ func ProcessStreamEvent(
 		if !ctx.HasUsage {
 			ctx.HasUsage = true
 			ctx.NeedTokenPatch = (needPatch || ctx.LowQuality) && !preserveCompactionUsage
-			if envCfg.Current().EnableResponseLogs && envCfg.ShouldLog("debug") && needPatch && !hasMessageEventType(event, "message_delta") {
+			if envCfg.ShouldLog("debug") && envCfg.Current().EnableResponseLogs && needPatch && !hasMessageEventType(event, "message_delta") {
 				log.Printf("[Messages-Stream-Token] 检测到虚假值, 延迟到流结束修补")
 			}
 		}
@@ -489,7 +489,7 @@ func ProcessStreamEvent(
 
 	// 处理 message_start 事件：补全空 id 和检查 model 一致性（可选）
 	if IsMessageStartEvent(event) && ctx.RequestModel != "" {
-		eventToSend = PatchMessageStartEvent(eventToSend, ctx.RequestModel, envCfg.RewriteResponseModel, envCfg.Current().EnableResponseLogs && envCfg.ShouldLog("debug"))
+		eventToSend = PatchMessageStartEvent(eventToSend, ctx.RequestModel, envCfg.RewriteResponseModel, envCfg.ShouldLog("debug") && envCfg.Current().EnableResponseLogs)
 	}
 
 	eventHasUsage := hasUsage
@@ -512,10 +512,10 @@ func ProcessStreamEvent(
 
 			// 只修补输入、输出量，不推断缓存命中。
 			if hasEventData {
-				PatchTokensInEventData(eventData, inputTokens, outputTokens, envCfg.Current().EnableResponseLogs && envCfg.ShouldLog("debug"))
+				PatchTokensInEventData(eventData, inputTokens, outputTokens, envCfg.ShouldLog("debug") && envCfg.Current().EnableResponseLogs)
 				eventToSend = ReplaceSSEData(eventToSend, eventData)
 			} else {
-				eventToSend = PatchTokensInEvent(eventToSend, inputTokens, outputTokens, envCfg.Current().EnableResponseLogs && envCfg.ShouldLog("debug"))
+				eventToSend = PatchTokensInEvent(eventToSend, inputTokens, outputTokens, envCfg.ShouldLog("debug") && envCfg.Current().EnableResponseLogs)
 			}
 			ctx.NeedTokenPatch = false
 		}
@@ -612,9 +612,11 @@ func streamSafetyFragments(data map[string]interface{}) (string, []streamToolArg
 	if data == nil {
 		return "", nil
 	}
-	key := "messages.content_block.default"
-	if index, exists := data["index"]; exists {
-		key = "messages.content_block." + strings.TrimSpace(fmt.Sprint(index))
+	key := func() string {
+		if index, exists := data["index"]; exists {
+			return "messages.content_block." + strings.TrimSpace(fmt.Sprint(index))
+		}
+		return "messages.content_block.default"
 	}
 	var text string
 	var toolArguments []streamToolArgumentFragment
@@ -625,7 +627,7 @@ func streamSafetyFragments(data map[string]interface{}) (string, []streamToolArg
 		}
 		if block["type"] == "tool_use" {
 			name, _ := block["name"].(string)
-			fragment := streamToolArgumentFragment{key: key, name: name}
+			fragment := streamToolArgumentFragment{key: key(), name: name}
 			if input, ok := block["input"].(map[string]interface{}); ok && len(input) > 0 {
 				fragment.fragment = string(codec.MustMarshal(input)) // 来自 JSON 解码器，仅包含 JSON 值。
 				fragment.snapshot = true
@@ -642,7 +644,7 @@ func streamSafetyFragments(data map[string]interface{}) (string, []streamToolArg
 			text += deltaText
 		}
 		if fragment, _ := delta["partial_json"].(string); fragment != "" {
-			toolArguments = append(toolArguments, streamToolArgumentFragment{key: key, fragment: fragment})
+			toolArguments = append(toolArguments, streamToolArgumentFragment{key: key(), fragment: fragment})
 		}
 	}
 	return text, toolArguments

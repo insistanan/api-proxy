@@ -30,13 +30,22 @@ type streamRestoreTemplate struct {
 // 请求级精确还原。待审核工具及必要后续事件按原顺序暂存，审核完成后才交付。
 // 不同 JSON 字段路径使用独立增量状态，避免正文与并行工具参数串接。
 func RestoreAttachedSSEEvent(c requestContextGetter, event string) (string, error) {
+	attached, err := attachedPipelineFromContext(c)
+	if err != nil {
+		if finishErr := finishAttachedStreamSafetyEvent(c, streamSafetyBoundaryForEvent(event)); finishErr != nil {
+			return "", finishErr
+		}
+		return event, wrapContentSafetyHookError(err)
+	}
+	if attached == nil {
+		return event, nil
+	}
 	boundary := streamSafetyBoundaryForEvent(event)
 	if err := finishAttachedStreamSafetyEvent(c, boundary); err != nil {
 		return "", err
 	}
-	attached, err := attachedPipelineFromContext(c)
-	if err != nil || attached == nil || event == "" {
-		return event, wrapContentSafetyHookError(err)
+	if event == "" {
+		return event, nil
 	}
 	attached.streamMu.Lock()
 	if len(attached.toolArgs) == 0 && len(attached.toolDelivery) == 0 {

@@ -1,13 +1,13 @@
 package upstreamreq
 
-import (
-	"regexp"
-	"strings"
-)
+import "strings"
 
-// versionSuffixPattern 匹配以版本号结尾的 baseURL（/v1, /v2, /v1beta, /v2alpha 等）。
-// 上游渠道地址约定：BaseURL 以 "#" 结尾表示"地址已完整，跳过自动版本前缀"。
-var versionSuffixPattern = regexp.MustCompile(`/v\d+[a-z]*$`)
+func hasVersionSuffix(baseURL string) bool {
+	slash := strings.LastIndexByte(baseURL, '/')
+	version, ok := strings.CutPrefix(baseURL[slash+1:], "v")
+	rest := strings.TrimLeft(version, "0123456789")
+	return slash >= 0 && ok && len(rest) < len(version) && strings.TrimLeft(rest, "abcdefghijklmnopqrstuvwxyz") == ""
+}
 
 // BuildUpstreamURL 按上游渠道地址约定拼接完整 URL，是"#"后缀与版本前缀
 // 规则的唯一出处：
@@ -31,7 +31,7 @@ func BuildUpstreamURL(baseURL, defaultVersionPrefix, endpoint string, useFullURL
 
 	endpoint = "/" + strings.TrimLeft(endpoint, "/")
 
-	if skipVersionPrefix || versionSuffixPattern.MatchString(baseURL) {
+	if skipVersionPrefix || hasVersionSuffix(baseURL) {
 		return baseURL + endpoint
 	}
 	return baseURL + defaultVersionPrefix + endpoint
