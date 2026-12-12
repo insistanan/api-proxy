@@ -9,11 +9,13 @@ import (
 	"insistanan/api-proxy/internal/clients/plugins"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/management/forest"
+	"insistanan/api-proxy/internal/management/memo"
 	"insistanan/api-proxy/internal/management/modelsuggestions"
 	"insistanan/api-proxy/internal/management/promptlibrary"
 	"insistanan/api-proxy/internal/safety/llmgate"
 	"insistanan/api-proxy/internal/storage/usageledger"
 	"log"
+	"path/filepath"
 	"time"
 )
 
@@ -28,7 +30,11 @@ func (a *app) initUsageJournal() {
 	} else {
 		a.usageLedger = ledger
 		a.registerCleanup("用量账本", ledger.Close)
-		forestStore, forestErr := forest.Open(".config/forest.db", ledger)
+		forestStore, forestErr := forest.Open(".config/forest.db", ledger,
+			func() time.Duration {
+				return time.Duration(a.cfgManager.GetScheduleSettings().ForestSyncSeconds) * time.Second
+			},
+		)
 		if forestErr != nil {
 			log.Printf("[Forest-Open] 个人森林不可用: %v", forestErr)
 		} else {
@@ -58,6 +64,21 @@ func (a *app) initPromptLibrary(path string) {
 	a.registerCleanup("提示词库", store.Close)
 }
 
+func (a *app) initMemo() {
+	root, err := config.WorkspaceRoot()
+	if err != nil {
+		log.Printf("[Memo-Open] 解析备忘录附件目录失败: %v", err)
+		return
+	}
+	store, err := memo.Open(context.Background(), ".config/memo.db", filepath.Join(root, "Memo"))
+	if err != nil {
+		log.Printf("[Memo-Open] 备忘录不可用: %v", err)
+		return
+	}
+	a.memoStore = store
+	a.registerCleanup("备忘录", store.Close)
+}
+
 func (a *app) initClients(gateCaller *llmgate.Caller) error {
 	var err error
 	a.localHistory = history.New()
@@ -81,7 +102,7 @@ func (a *app) initClients(gateCaller *llmgate.Caller) error {
 	} else if report.Synced > 0 || report.Removed > 0 || len(report.Errors) > 0 {
 		logInitf(a.envCfg, "[Skills-Sync] 启动同步完成: synced=%d removed=%d skipped=%d errors=%d", report.Synced, report.Removed, report.Skipped, len(report.Errors))
 	}
-	a.registerWorker("Skills 定期补齐与收集", a.skillsAPI.StartMaintenance())
+	a.registerWorker("Skills 定期补齐与收集", a.skillsAPI.StartMaintenance(a.cfgManager.GetScheduleSettings))
 	a.extensionsGitAPI = adminextensions.NewExtensionsGitAPI(a.cfgManager, a.skillsAPI)
 	return nil
 }

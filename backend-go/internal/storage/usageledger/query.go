@@ -225,15 +225,10 @@ FROM usage_buckets WHERE day = ? AND source = 'upstream' GROUP BY model ORDER BY
 			if err != nil {
 				return detail, err
 			}
-			defer rows.Close()
-			for rows.Next() {
-				var model Model
-				if err := rows.Scan(&model.Name, &model.Tokens); err != nil {
-					return detail, err
-				}
-				detail.Models = append(detail.Models, model)
-			}
-			if err := rows.Err(); err != nil {
+			detail.Models, err = sqlitedb.CollectRows(rows, detail.Models, func(row sqlitedb.Scanner, model *Model) error {
+				return row.Scan(&model.Name, &model.Tokens)
+			})
+			if err != nil {
 				return detail, err
 			}
 		}

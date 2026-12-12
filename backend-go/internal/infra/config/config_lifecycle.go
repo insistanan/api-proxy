@@ -35,18 +35,24 @@ func (cm *ConfigManager) TidyProblemChannels(kind string) error {
 
 func (cm *ConfigManager) startChannelLifecycleWorker() {
 	defer cm.workers.Done()
-	ticker := time.NewTicker(channelLifecycleTick)
+	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()
 
+	lastLifecycle := time.Now()
 	lastDeprecatedCleanup := time.Now()
 	for {
 		select {
 		case <-ticker.C:
 			now := time.Now()
-			cleanupDeprecated := now.Sub(lastDeprecatedCleanup) >= deprecatedCleanupInterval
+			schedule := cm.GetScheduleSettings()
+			if now.Sub(lastLifecycle) < time.Duration(schedule.ChannelLifecycleMinutes)*time.Minute {
+				continue
+			}
+			cleanupDeprecated := now.Sub(lastDeprecatedCleanup) >= time.Duration(schedule.DeprecatedCleanupHours)*time.Hour
 			if err := cm.runChannelLifecycle(now, cleanupDeprecated); err != nil {
 				log.Printf("[Config-Lifecycle] 警告: 渠道生命周期维护失败: %v", err)
 			}
+			lastLifecycle = now
 			if cleanupDeprecated {
 				lastDeprecatedCleanup = now
 			}

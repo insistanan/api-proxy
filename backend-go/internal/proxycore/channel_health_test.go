@@ -176,6 +176,10 @@ func newHealthAttemptEnv(t *testing.T) *healthAttemptEnv {
 func newHealthAttempt(env *healthAttemptEnv, serverURL string, keys []string) UpstreamAttempt {
 	upstream := &config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{BaseURL: serverURL, APIKeys: keys}}
 	registerHealthUpstream(env.t, env.cfgManager, upstream)
+	return newTestUpstreamAttempt(env, upstream)
+}
+
+func newTestUpstreamAttempt(env *healthAttemptEnv, upstream *config.UpstreamConfig) UpstreamAttempt {
 	return UpstreamAttempt{
 		Context:          newAttemptTestContext(context.Background()),
 		EnvConfig:        &config.EnvConfig{LogLevel: "error"},

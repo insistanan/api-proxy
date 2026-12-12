@@ -20,13 +20,11 @@ const routes = [
   page('request-logs', () => import('@/features/observability/views/RequestLogsView.vue'), '/logs'),
   page('groupchat', () => import('@/features/insights/groupchat/views/GroupchatView.vue')),
   page('blocked-logs', () => import('@/features/observability/views/BlockedLogsView.vue')),
-  page('skills', () => import('@/app/pages/ExtensionsWorkspace.vue')),
-  {
-    path: '/mcp',
-    name: 'mcp',
-    redirect: { path: '/skills', query: { tab: 'mcp' } },
-    meta: { requiresAuth: true }
-  },
+  page('skills', () => import('@/features/extensions/skills/views/SkillsView.vue')),
+  page('mcp', () => import('@/features/extensions/mcp/views/McpView.vue')),
+  page('plugins', () => import('@/features/extensions/plugins/views/PluginsView.vue')),
+  page('prompts', () => import('@/features/extensions/prompts/views/PromptsView.vue')),
+  page('memo', () => import('@/features/memo/views/MemoView.vue')),
   page('opencode', () => import('@/features/clients/views/OpenCodeView.vue')),
   page('claude-code', () => import('@/features/clients/views/ClaudeCodeView.vue')),
   page('gpt', () => import('@/features/clients/views/GptView.vue')),
@@ -50,6 +48,13 @@ const router = createRouter({
 })
 
 router.beforeEach((to, from) => {
+  const legacyTab = to.query.tab
+  const legacyTabRoutes: Record<string, string> = { skills: '/skills', mcp: '/mcp', plugins: '/plugins', prompts: '/prompts' }
+  if (to.path === '/skills' && typeof legacyTab === 'string' && legacyTabRoutes[legacyTab]) {
+    const query = { ...to.query }
+    delete query.tab
+    return { path: legacyTabRoutes[legacyTab], query, hash: to.hash, replace: true }
+  }
   if (from.matched.length > 0) {
     const fromKey = scrollKeyForRoute(from)
     const toKey = scrollKeyForRoute(to)

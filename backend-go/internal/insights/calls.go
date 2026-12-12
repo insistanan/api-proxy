@@ -2,7 +2,9 @@ package insights
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"insistanan/api-proxy/internal/storage/sqlitedb"
 	"strings"
 	"time"
 )
@@ -30,14 +32,11 @@ type ImageResult struct {
 	MIME string
 }
 
-func textKind(kind string) bool {
-	switch kind {
-	case "messages", "responses", "chat", "gemini":
-		return true
-	default:
-		return false
-	}
-}
+var textKinds = map[string]struct{}{"messages": {}, "responses": {}, "chat": {}, "gemini": {}}
+
+var ErrTextProtocolUnavailable = errors.New("没有可用的模型来源入口协议")
+
+func textKind(kind string) bool { _, ok := textKinds[kind]; return ok }
 
 // TextKind 优先沿用会话入口；无会话的成员任务按实际模型的历史主要入口选池。
 // 只记录本机历史时没有可靠的入口信息，不能按客户端名或模型家族猜测。
@@ -64,22 +63,18 @@ func (s *Store) TextKind(ctx context.Context, request TextRequest, fallback stri
 	if err != nil {
 		return "", fmt.Errorf("读取模型历史入口失败: %w", err)
 	}
-	defer rows.Close()
-	var kinds []string
-	var weights []int
-	for rows.Next() {
-		var kind string
-		var weight int
-		if err := rows.Scan(&kind, &weight); err != nil {
-			return "", err
-		}
-		kinds, weights = append(kinds, kind), append(weights, weight)
+	type candidate struct {
+		kind   string
+		weight int
 	}
-	if err := rows.Err(); err != nil {
+	candidates, err := sqlitedb.CollectRows(rows, []candidate{}, func(row sqlitedb.Scanner, item *candidate) error {
+		return row.Scan(&item.kind, &item.weight)
+	})
+	if err != nil {
 		return "", err
 	}
-	if len(kinds) > 0 && (len(kinds) == 1 || weights[0] > weights[1]) {
-		return kinds[0], nil
+	if len(candidates) > 0 && (len(candidates) == 1 || candidates[0].weight > candidates[1].weight) {
+		return candidates[0].kind, nil
 	}
 	return fallbackTextKind(request.Model, fallback)
 }
@@ -91,5 +86,5 @@ func fallbackTextKind(model, fallback string) (string, error) {
 		}
 		return fallback, nil
 	}
-	return "", fmt.Errorf("模型 %q 没有唯一的来源入口协议，请在复盘与群聊设置中指定无来源任务的入口协议", model)
+	return "", fmt.Errorf("%w: 模型 %q 没有唯一的来源入口协议，请在复盘与群聊设置中指定无来源任务的入口协议", ErrTextProtocolUnavailable, model)
 }

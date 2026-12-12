@@ -54,28 +54,45 @@ type taskRun struct {
 
 // Jobs 的生命周期由进程管理，HTTP 断开只停止查看，不取消检测。
 type Jobs struct {
-	mu           sync.Mutex
-	workers      sync.WaitGroup
-	dir          string
-	tasks        map[string]*taskRun
-	closed       bool
-	closeErr     error
-	retentionErr error
-	run          func(context.Context, *Target, func(Event))
-	retry        func(context.Context, *Target, Task, []int, func(Event))
-	restore      func(*Target) (*Target, error)
-	writeTask    func(Task) error
-	diskMu       [64]sync.Mutex
-	stop         chan struct{}
-	done         chan struct{}
-	stopOnce     sync.Once
-	pruneWake    chan struct{}
+	mu                sync.Mutex
+	workers           sync.WaitGroup
+	dir               string
+	tasks             map[string]*taskRun
+	closed            bool
+	closeErr          error
+	retentionErr      error
+	run               func(context.Context, *Target, func(Event))
+	retry             func(context.Context, *Target, Task, []int, func(Event))
+	restore           func(*Target) (*Target, error)
+	writeTask         func(Task) error
+	diskMu            [64]sync.Mutex
+	stop              chan struct{}
+	done              chan struct{}
+	stopOnce          sync.Once
+	pruneWake         chan struct{}
+	retentionInterval func() time.Duration
 }
 
-func NewJobs(service *Service, dir string) *Jobs {
+func NewJobs(service *Service, dir string, sinks ...func(Task) error) *Jobs {
 	j := &Jobs{dir: dir, tasks: make(map[string]*taskRun), run: service.Run, retry: service.RetrySamples, restore: service.restoreTarget,
 		stop: make(chan struct{}), done: make(chan struct{}), pruneWake: make(chan struct{}, 1)}
-	j.writeTask = j.writeTaskFile
+	j.retentionInterval = func() time.Duration { return time.Hour }
+	if service.cfg != nil {
+		j.retentionInterval = func() time.Duration {
+			return time.Duration(service.cfg.GetScheduleSettings().FingerprintCleanupHours) * time.Hour
+		}
+	}
+	j.writeTask = func(task Task) error {
+		if err := j.writeTaskFile(task); err != nil {
+			return err
+		}
+		for _, sink := range sinks {
+			if err := sink(task); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
 	go j.retentionLoop()
 	j.wakeRetention()
 	return j

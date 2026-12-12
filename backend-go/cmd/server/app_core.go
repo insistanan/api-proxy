@@ -49,6 +49,9 @@ func (a *app) initConfigAndLogs() error {
 			settings := a.cfgManager.GetGatewaySettings()
 			return logger.StoragePolicy{RuntimeDays: settings.LogRetentionDays, CallDays: settings.LogRetentionDays, BodyDays: settings.LogRetentionDays, BudgetMB: settings.LogBudgetMB}
 		},
+		CleanupInterval: func() time.Duration {
+			return time.Duration(a.cfgManager.GetScheduleSettings().LogCleanupMinutes) * time.Minute
+		},
 	})
 	if err != nil {
 		return fmt.Errorf("初始化日志系统失败: %w", err)
@@ -96,6 +99,9 @@ func (a *app) initStores() error {
 		7*24*time.Hour, // 与对话记录一致，保留 7 天
 		0,              // 不按消息数删除整段会话
 		0,              // 不按 Token 数删除整段会话
+		func() time.Duration {
+			return time.Duration(a.cfgManager.GetScheduleSettings().SessionCleanupMinutes) * time.Minute
+		},
 	)
 	if err != nil {
 		return fmt.Errorf("初始化 Responses 会话持久化存储失败: %w", err)
@@ -113,7 +119,11 @@ func (a *app) initStores() error {
 	logInitf(a.envCfg, "[Session-Init] 持久化会话管理器已初始化 (保留: 7天, 上限: 5000)")
 
 	// 对话存储先于调度组件创建，关闭时必须等依赖它的生产者退出。
-	a.conversationRegistry, err = conversation.NewPersistentRegistryWithDB(conversationDB)
+	a.conversationRegistry, err = conversation.NewPersistentRegistryWithDB(conversationDB,
+		func() time.Duration {
+			return time.Duration(a.cfgManager.GetScheduleSettings().ConversationCleanupMinutes) * time.Minute
+		},
+	)
 	if err != nil {
 		return fmt.Errorf("初始化对话持久化存储失败: %w", err)
 	}
@@ -139,6 +149,9 @@ func (a *app) initStores() error {
 		RetentionDays: a.envCfg.MetricsRetentionDays,
 		RetentionDaysProvider: func() int {
 			return a.cfgManager.GetGatewaySettings().MetricsRetentionDays
+		},
+		CleanupInterval: func() time.Duration {
+			return time.Duration(a.cfgManager.GetScheduleSettings().MetricsCleanupHours) * time.Hour
 		},
 	})
 	if err != nil {
@@ -176,7 +189,11 @@ func (a *app) initScheduling() error {
 		// apiType 必须无条件传入：空串会被当成 messages 口径，
 		// 影响 Token 统计的缓存口径归属。
 		manager := metrics.NewMetricsManagerWithPersistence(
-			a.envCfg.MetricsWindowSize, a.envCfg.MetricsFailureThreshold, a.metricsStore, string(kind))
+			a.envCfg.MetricsWindowSize, a.envCfg.MetricsFailureThreshold, a.metricsStore, string(kind),
+			func() time.Duration {
+				return time.Duration(a.cfgManager.GetScheduleSettings().MetricsCleanupHours) * time.Hour
+			},
+		)
 		// Key 级滑动窗口熔断同样受管理台“熔断机制”开关控制，按入口协议读取。
 		protocol := string(kind)
 		manager.SetCircuitEnabledProvider(func() bool {
@@ -215,7 +232,11 @@ func (a *app) initScheduling() error {
 
 	// 性能画像与渠道性能报告（/api/performance/report）：仅用于观测展示，
 	// 不参与生产选渠——默认遵循配置顺序，健康促销在分组内临时优先。
-	a.profileManager = metrics.NewProfileManager()
+	a.profileManager = metrics.NewProfileManager(
+		func() time.Duration {
+			return time.Duration(a.cfgManager.GetScheduleSettings().PerformanceScoreSeconds) * time.Second
+		},
+	)
 	a.channelScheduler.SetProfileManager(a.profileManager)
 	if err := a.channelScheduler.InitializeProfiles(); err != nil {
 		return err
@@ -231,12 +252,20 @@ func (a *app) initSafety(gateCaller *llmgate.Caller) error {
 	// 只有 mask 模式会向请求注入映射库：占位符密钥从主密钥派生，
 	// 映射以 AES-256-GCM 加密保存。block 模式不写入脱敏映射，拦截记录仍正常保存。
 	var err error
-	a.mappingStore, err = sensitive.NewMappingStore(".config/redaction-mappings.db", ".config/master-key")
+	a.mappingStore, err = sensitive.NewMappingStore(".config/redaction-mappings.db", ".config/master-key",
+		func() time.Duration {
+			return time.Duration(a.cfgManager.GetScheduleSettings().SensitiveMappingCleanupHours) * time.Hour
+		},
+	)
 	if err != nil {
 		return fmt.Errorf("初始化可逆脱敏持久映射库失败: %w", err)
 	}
 	a.registerCleanup("持久映射存储", a.mappingStore.Close)
 	a.contentSafetyPipeline = pipeline.NewContentSafetyPipelineWithMappingStore(a.cfgManager, a.blockedStore, a.cmdGate, a.mappingStore)
-	a.registerWorker("安全历史清理", sensitive.StartHistoryRetention(a.blockedStore, a.gateStore))
+	a.registerWorker("安全历史清理", sensitive.StartHistoryRetention(a.blockedStore, a.gateStore,
+		func() time.Duration {
+			return time.Duration(a.cfgManager.GetScheduleSettings().SafetyHistoryCleanupMinutes) * time.Minute
+		},
+	))
 	return nil
 }

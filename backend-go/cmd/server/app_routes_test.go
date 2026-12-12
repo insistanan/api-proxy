@@ -78,6 +78,7 @@ func TestClientRoutes_PreserveAdminBoundaryAndResponseContract(t *testing.T) {
 		{http.MethodPut, "/settings/dsh"},
 		{http.MethodGet, "/settings/agent-prompt/:agent"},
 		{http.MethodPut, "/settings/agent-prompt/:agent"},
+		{http.MethodPost, "/settings/agent-prompts/apply-all"},
 		{http.MethodGet, "/mcp"},
 		{http.MethodPut, "/mcp"},
 		{http.MethodPost, "/mcp/toggle"},

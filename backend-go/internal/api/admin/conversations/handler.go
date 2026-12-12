@@ -44,35 +44,31 @@ type routeOptionGroup struct {
 
 func ListConversations(registry *conversation.Registry) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if registry == nil {
-			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "conversation registry is not initialized"})
+		if !requireRegistry(c, registry) {
 			return
 		}
 
-		{
-			page, err := strconv.Atoi(c.DefaultQuery("page", "1"))
-			if err != nil || page < 1 {
-				c.JSON(http.StatusBadRequest, gin.H{"error": "页码必须为正整数"})
-				return
-			}
-			size, err := strconv.Atoi(c.DefaultQuery("pageSize", "25"))
-			if err != nil || size < 1 || size > 100 {
-				c.JSON(http.StatusBadRequest, gin.H{"error": "每页条数必须在 1–100 之间"})
-				return
-			}
-			status, order := c.DefaultQuery("status", "all"), c.DefaultQuery("order", "created")
-			if status != "all" && status != "active" && status != "idle" || order != "created" && order != "status" {
-				c.JSON(http.StatusBadRequest, gin.H{"error": "无效的状态或排序参数"})
-				return
-			}
-			result, err := registry.QueryPage(c.Request.Context(), conversation.ListOptions{Query: c.Query("q"), Kind: c.Query("kind"), Status: status, Order: order, Page: page, PageSize: size})
-			if err != nil {
-				c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-				return
-			}
-			c.JSON(http.StatusOK, result)
+		page, err := strconv.Atoi(c.DefaultQuery("page", "1"))
+		if err != nil || page < 1 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "页码必须为正整数"})
 			return
 		}
+		size, err := strconv.Atoi(c.DefaultQuery("pageSize", "25"))
+		if err != nil || size < 1 || size > 100 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "每页条数必须在 1–100 之间"})
+			return
+		}
+		status, order := c.DefaultQuery("status", "all"), c.DefaultQuery("order", "created")
+		if status != "all" && status != "active" && status != "idle" || order != "created" && order != "status" {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "无效的状态或排序参数"})
+			return
+		}
+		result, err := registry.QueryPage(c.Request.Context(), conversation.ListOptions{Query: c.Query("q"), Kind: c.Query("kind"), Status: status, Order: order, Page: page, PageSize: size})
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			return
+		}
+		c.JSON(http.StatusOK, result)
 	}
 }
 
@@ -83,13 +79,8 @@ func GetConversation(registry *conversation.Registry) gin.HandlerFunc {
 			return
 		}
 
-		item, err := registry.Lookup(c.Request.Context(), c.Param("id"))
-		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-			return
-		}
-		if item == nil {
-			c.JSON(http.StatusNotFound, gin.H{"error": "conversation not found"})
+		item, ok := lookupConversation(c, registry, c.Param("id"))
+		if !ok {
 			return
 		}
 		c.JSON(http.StatusOK, item)
@@ -98,8 +89,7 @@ func GetConversation(registry *conversation.Registry) gin.HandlerFunc {
 
 func SetConversationName(registry *conversation.Registry) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if registry == nil {
-			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "conversation registry is not initialized"})
+		if !requireRegistry(c, registry) {
 			return
 		}
 		var req conversationNameRequest
@@ -117,18 +107,11 @@ func SetConversationName(registry *conversation.Registry) gin.HandlerFunc {
 
 func DeleteConversation(registry *conversation.Registry, sessionManager *session.SessionManager, keepalive ...*cachekeepalive.Manager) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if registry == nil {
-			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "conversation registry is not initialized"})
+		if !requireRegistry(c, registry) {
 			return
 		}
 		conversationID := c.Param("id")
-		item, err := registry.Lookup(c.Request.Context(), conversationID)
-		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-			return
-		}
-		if item == nil {
-			c.JSON(http.StatusNotFound, gin.H{"error": "conversation not found"})
+		if _, ok := lookupConversation(c, registry, conversationID); !ok {
 			return
 		}
 		if sessionManager == nil {
@@ -151,8 +134,7 @@ func DeleteConversation(registry *conversation.Registry, sessionManager *session
 // DeleteAllConversations 删除全部对话、图片理解结果和 Responses 会话链。
 func DeleteAllConversations(registry *conversation.Registry, sessionManager *session.SessionManager, keepalive ...*cachekeepalive.Manager) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if registry == nil {
-			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "conversation registry is not initialized"})
+		if !requireRegistry(c, registry) {
 			return
 		}
 		if sessionManager == nil {
@@ -174,8 +156,7 @@ func DeleteAllConversations(registry *conversation.Registry, sessionManager *ses
 
 func SetConversationRouteOverride(registry *conversation.Registry, cfgManager *config.ConfigManager) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if registry == nil {
-			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "conversation registry is not initialized"})
+		if !requireRegistry(c, registry) {
 			return
 		}
 
@@ -183,13 +164,8 @@ func SetConversationRouteOverride(registry *conversation.Registry, cfgManager *c
 		if !common.BindJSON(c, &req, "invalid request body") {
 			return
 		}
-		item, err := registry.Lookup(c.Request.Context(), c.Param("id"))
-		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-			return
-		}
-		if item == nil {
-			c.JSON(http.StatusNotFound, gin.H{"error": "conversation not found"})
+		item, ok := lookupConversation(c, registry, c.Param("id"))
+		if !ok {
 			return
 		}
 		req.Kind = strings.TrimSpace(strings.ToLower(req.Kind))
@@ -210,7 +186,7 @@ func SetConversationRouteOverride(registry *conversation.Registry, cfgManager *c
 			return
 		}
 
-		item, err = registry.SetRouteOverride(c.Request.Context(), c.Param("id"), req.Kind, req.ChannelIndex, channelName, req.ChannelID)
+		item, err := registry.SetRouteOverride(c.Request.Context(), c.Param("id"), req.Kind, req.ChannelIndex, channelName, req.ChannelID)
 		if err != nil {
 			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
 			return
@@ -219,10 +195,30 @@ func SetConversationRouteOverride(registry *conversation.Registry, cfgManager *c
 	}
 }
 
+func requireRegistry(c *gin.Context, registry *conversation.Registry) bool {
+	if registry != nil {
+		return true
+	}
+	c.JSON(http.StatusServiceUnavailable, gin.H{"error": "conversation registry is not initialized"})
+	return false
+}
+
+func lookupConversation(c *gin.Context, registry *conversation.Registry, id string) (*conversation.Record, bool) {
+	item, err := registry.Lookup(c.Request.Context(), id)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return nil, false
+	}
+	if item == nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "conversation not found"})
+		return nil, false
+	}
+	return item, true
+}
+
 func ClearConversationRouteOverride(registry *conversation.Registry) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if registry == nil {
-			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "conversation registry is not initialized"})
+		if !requireRegistry(c, registry) {
 			return
 		}
 

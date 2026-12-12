@@ -57,6 +57,9 @@ func (cm *ConfigManager) saveConfigRevisionLocked(config Config, expectedDigest 
 	config = cloneConfig(config)
 	if config.SchemaVersion == 0 {
 		// 兼容由旧版结构体创建的候选；磁盘配置的缺省值在加载入口处理。
+		if config.Settings.Schedules.Fingerprint.Protocols == nil && config.Settings.Schedules.Fingerprint.IntervalMinutes == 0 {
+			config.Settings.Schedules = DefaultScheduleSettings()
+		}
 		if config.Insights == (InsightsSettings{}) {
 			config.Insights = DefaultInsightsSettings()
 		}

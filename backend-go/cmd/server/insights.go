@@ -24,6 +24,7 @@ func (a *app) initInsightsService(caller *llmgate.Caller) error {
 	if err != nil {
 		return fmt.Errorf("初始化对话复盘与群聊失败: %w", err)
 	}
+	service.SetScheduleSettings(a.cfgManager.GetScheduleSettings)
 	a.insightsService = service
 	a.registerWorker("对话复盘与群聊", service.Close)
 	return nil
@@ -32,7 +33,7 @@ func (a *app) initInsightsService(caller *llmgate.Caller) error {
 func (a *app) startInsightsExtractor() error {
 	extractor, err := insights.StartExtractor(a.insightsStore, insightsLogSource{logs: a.logStore, history: a.localHistory}, func() bool {
 		return a.cfgManager.GetGatewaySettings().EnableRequestLogs
-	})
+	}, a.cfgManager.GetScheduleSettings)
 	if err != nil {
 		return fmt.Errorf("启动对话素材抽取器失败: %w", err)
 	}

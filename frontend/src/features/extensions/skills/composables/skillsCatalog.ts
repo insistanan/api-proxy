@@ -73,11 +73,12 @@ interface SkillsViewSources {
   query: Ref<string>
   agentFilter: Ref<string>
   groupFilter: Ref<string>
+  aiSelectedIds: Ref<string[] | null>
 }
 
 // 列表派生视图：筛选项、搜索、分页与 Agent 开关状态。须在 setup 中同步调用。
 function createSkillsView(sources: SkillsViewSources) {
-  const { locations, skills, manifest, managedAgents, selectedSkill, displayLanguage, query, agentFilter, groupFilter } = sources
+  const { locations, skills, manifest, managedAgents, selectedSkill, displayLanguage, query, agentFilter, groupFilter, aiSelectedIds } = sources
   const agentOptions = computed(() => [
     { title: '全部来源', value: '' },
     ...locations.value.map(location => ({ title: sourceName(location.agent), value: location.key }))
@@ -110,6 +111,7 @@ function createSkillsView(sources: SkillsViewSources) {
     const keyword = normalizeSearch(query.value)
     return skills.value.filter(
       skill =>
+        (aiSelectedIds.value === null || aiSelectedIds.value.includes(`${skill.locationKey}:${skill.name}`)) &&
         (!agentFilter.value || skill.locationKey === agentFilter.value) &&
         (!groupFilter.value || skill.group === groupFilter.value) &&
         (!keyword || searchText.value.get(skill)?.includes(keyword))
@@ -122,7 +124,10 @@ function createSkillsView(sources: SkillsViewSources) {
   const visibleSkills = computed(() =>
     filteredSkills.value.slice((skillsPage.value - 1) * skillsPageSize, skillsPage.value * skillsPageSize)
   )
-  watch([query, agentFilter, groupFilter], () => {
+  watch(aiSelectedIds, ids => {
+    if (ids !== null) { query.value = ''; agentFilter.value = ''; groupFilter.value = '' }
+  })
+  watch([query, agentFilter, groupFilter, aiSelectedIds], () => {
     skillsPage.value = 1
   })
   watch(skillsPageCount, count => {
@@ -369,13 +374,14 @@ export function createSkillsCatalog() {
   const query = ref('')
   const agentFilter = ref('project')
   const groupFilter = ref('')
+  const aiSelectedIds = ref<string[] | null>(null)
   const locations = ref<SkillLocation[]>([])
   const skills = ref<ManagedSkill[]>([])
   const manifest = ref<Record<string, string[]>>({})
   const managedAgents = ref<string[]>([])
   const selectedSkill = ref<ManagedSkill | null>(null)
   const displayLanguage = ref<SkillLanguage>('zh')
-  const view = createSkillsView({ locations, skills, manifest, managedAgents, selectedSkill, displayLanguage, query, agentFilter, groupFilter })
+  const view = createSkillsView({ locations, skills, manifest, managedAgents, selectedSkill, displayLanguage, query, agentFilter, groupFilter, aiSelectedIds })
   const { isAgentEnabled } = view
 
   const reads = useLatestLoad(loading)
@@ -441,7 +447,7 @@ export function createSkillsCatalog() {
 
   return {
     loading, syncing, consolidating, togglingKey, error, query, agentFilter, groupFilter, locations, skills,
-    selectedSkill, displayLanguage,
+    selectedSkill, displayLanguage, aiSelectedIds,
     ...view,
     loadSkills, toggleSkillAgent, syncManifest, consolidateInstalledSkills, filterByAgent, filterByGroup,
     ...batch,

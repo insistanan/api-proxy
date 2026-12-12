@@ -56,8 +56,8 @@ v-model="provider.apiKey"
           <UiSelect v-model="model.reasoning" class="min-w-0 col-span-12 sm:col-span-6" label="思考能力" :items="reasoningOptions" item-title="title" item-value="value" />
           <div class="min-w-0 col-span-12 sm:col-span-6 flex items-center">
             <span class="text-sm font-medium font-bold mr-3">输入能力</span>
-            <UiCheckbox v-model="model.inputTextEnabled" label="文本" density="compact" hide-details />
-            <UiCheckbox v-model="model.inputImage" label="图片（识图）" density="compact" hide-details />
+            <UiCheckbox v-model="model.input" value="text" label="文本" density="compact" hide-details />
+            <UiCheckbox v-model="model.input" value="image" label="图片（识图）" density="compact" hide-details />
           </div>
         </div>
 
@@ -69,8 +69,8 @@ v-model="provider.apiKey"
         <div v-if="model.reasoning === true" class="grid grid-cols-12 gap-4">
           <div v-for="tl in thinkingLevelsList" :key="tl.key" class="min-w-0 col-span-6 sm:col-span-4 md:col-span-3">
             <div class="flex items-center gap-1">
-              <UiCheckbox v-model="model.tlEnabled[tl.key]" :label="tl.label" density="compact" hide-details class="tl-checkbox" />
-              <UiInput v-model="model.tlValue[tl.key]" :disabled="!model.tlEnabled[tl.key]" density="compact" :placeholder="tl.key" hide-details style="max-width: 100px;" />
+              <UiCheckbox v-model="model.thinkingLevels[tl.key].enabled" :label="tl.label" density="compact" hide-details class="tl-checkbox" />
+              <UiInput v-model="model.thinkingLevels[tl.key].value" :disabled="!model.thinkingLevels[tl.key].enabled" density="compact" :placeholder="tl.key" hide-details style="max-width: 100px;" />
             </div>
           </div>
         </div>
@@ -85,10 +85,10 @@ v-model="provider.apiKey"
               </div>
 
               <div class="grid grid-cols-12 gap-4 mt-2">
-                <UiInput v-model.number="model.costInput" class="min-w-0 col-span-6 sm:col-span-3" label="费用-输入" type="number" min="0" step="0.01" density="comfortable" />
-                <UiInput v-model.number="model.costOutput" class="min-w-0 col-span-6 sm:col-span-3" label="费用-输出" type="number" min="0" step="0.01" density="comfortable" />
-                <UiInput v-model.number="model.costCacheRead" class="min-w-0 col-span-6 sm:col-span-3" label="费用-缓存读取" type="number" min="0" step="0.01" density="comfortable" />
-                <UiInput v-model.number="model.costCacheWrite" class="min-w-0 col-span-6 sm:col-span-3" label="费用-缓存写入" type="number" min="0" step="0.01" density="comfortable" />
+                <UiInput v-model.number="model.cost.input" class="min-w-0 col-span-6 sm:col-span-3" label="费用-输入" type="number" min="0" step="0.01" density="comfortable" />
+                <UiInput v-model.number="model.cost.output" class="min-w-0 col-span-6 sm:col-span-3" label="费用-输出" type="number" min="0" step="0.01" density="comfortable" />
+                <UiInput v-model.number="model.cost.cacheRead" class="min-w-0 col-span-6 sm:col-span-3" label="费用-缓存读取" type="number" min="0" step="0.01" density="comfortable" />
+                <UiInput v-model.number="model.cost.cacheWrite" class="min-w-0 col-span-6 sm:col-span-3" label="费用-缓存写入" type="number" min="0" step="0.01" density="comfortable" />
               </div>
 
               <div class="grid grid-cols-12 gap-4 mt-2">

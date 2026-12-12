@@ -172,7 +172,7 @@ func (j *QuickTestJobs) execute(ctx context.Context, run *quickTestRun) {
 		result.Kind = input.Kind
 		run.task.Results[index] = result
 		_, saveErr := j.store.Save(context.Background(), TestRecord{Protocol: run.task.Plan.Protocol, ChannelID: run.task.Plan.ChannelID,
-			Model: run.task.Plan.Model, Effort: input.Effort, Kind: input.Kind, Status: result.Status, Telemetry: result.Telemetry})
+			Model: run.task.Plan.Model, Effort: input.Effort, Kind: input.Kind, Status: result.Status, Telemetry: result.Telemetry, Detail: result.Detail})
 		if saveErr != nil {
 			run.task.Status, run.task.Error = "failed", saveErr.Error()
 			run.cancel()

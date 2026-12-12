@@ -118,10 +118,10 @@ import PiAgentProviderEditor from '@/features/clients/components/PiAgentProvider
 import ConfirmDialog from '@/shared/components/overlay/ConfirmDialog.vue'
 import EmptyState from '@/shared/components/feedback/EmptyState.vue'
 import { type ApiError, apiErrorText } from '@/shared/services/http'
-import type { PiAgentProvider, PiAgentStatus, ApiTab, PiAgentModel } from '@/types'
+import type { PiAgentProvider, PiAgentStatus, ApiTab, PiAgentModel, PiAgentModelSettings } from '@/types'
 import { clientConfigApi } from '@/api/clients'
 
-import type { EditableModel, EditableProvider, ModelSettingsDraft } from '@/features/clients/utils/piAgentDraft'
+import type { EditableModel, EditableProvider } from '@/features/clients/utils/piAgentDraft'
 import { useProxyProtocolPick } from '@/features/clients/composables/useProxyProtocolPick'
 import { useProxyModelImport } from '@/features/clients/composables/useProxyModelImport'
 import { buildPiAgentModel } from '@/features/clients/utils/proxyModelImport'
@@ -181,7 +181,7 @@ const providerToDelete = ref<{
 } | null>(null)
 const testing = ref(false)
 const discovering = ref(false)
-const modelSettings = ref<ModelSettingsDraft>({ defaultProvider: '', defaultModel: '', defaultThinkingLevel: '', enabledModels: [] })
+const modelSettings = ref<PiAgentModelSettings>({ defaultProvider: '', defaultModel: '', defaultThinkingLevel: '', enabledModels: [] })
 const { dirty: settingsDirty, markSaved: markSettingsSaved } = useDraftSnapshot(() => modelSettings.value)
 const settingsRevision = ref('')
 const savingSettings = ref(false)
@@ -240,17 +240,6 @@ const applyProtocol = (type: ApiTab, baseUrl: string) => {
 const { selectedType: quickPickType, defaultBaseUrl, loading: protocolLoading } = useProxyProtocolPick(selectedProviderId, applyProtocol)
 
 const toEditableModel = (m: PiAgentModel): EditableModel => {
-  const tlMap = m.thinkingLevelMap ?? {}
-  const tlEnabled: Record<string, boolean> = {}
-  const tlValue: Record<string, string> = {}
-  for (const { key } of thinkingLevelsList) {
-    // pi 语义：缺省 = 默认支持；null = 不支持（隐藏）；字符串 = 上游实际取值
-    const val = tlMap[key]
-    tlEnabled[key] = val !== null
-    tlValue[key] = typeof val === 'string' ? val : ''
-  }
-  const cost = m.cost
-  const input = m.input ?? []
   return {
     localId: localID(),
     id: s(m.id),
@@ -260,13 +249,12 @@ const toEditableModel = (m: PiAgentModel): EditableModel => {
     reasoning: m.reasoning ?? null,
     contextWindow: m.contextWindow ?? null,
     maxTokens: m.maxTokens ?? null,
-    costInput: cost?.input ?? null,
-    costOutput: cost?.output ?? null,
-    costCacheRead: cost?.cacheRead ?? null,
-    costCacheWrite: cost?.cacheWrite ?? null,
-    tlEnabled, tlValue,
-    inputTextEnabled: input.includes('text'),
-    inputImage: input.includes('image'),
+    cost: { input: m.cost?.input ?? null, output: m.cost?.output ?? null, cacheRead: m.cost?.cacheRead ?? null, cacheWrite: m.cost?.cacheWrite ?? null },
+    thinkingLevels: Object.fromEntries(thinkingLevelsList.map(({ key }) => {
+      const value = m.thinkingLevelMap?.[key]
+      return [key, { enabled: value !== null, value: typeof value === 'string' ? value : '' }]
+    })),
+    input: ['text', 'image'].filter(kind => m.input?.includes(kind)),
     headersText: toJSON(m.headers),
     compatText: toJSON(m.compat)
   }
@@ -283,41 +271,35 @@ const toEditableProvider = (p: PiAgentProvider): EditableProvider => {
     api: s(p.api),
     baseUrl: s(p.baseUrl),
     apiKey: '',
-    authHeader: (p.authHeader as boolean | null) ?? null,
+    authHeader: p.authHeader ?? null,
     headersText: toJSON(p.headers),
     compatText: toJSON(p.compat),
     modelOverridesText: toJSON(p.modelOverrides),
     models,
-    hasOAuth: (p.hasOAuth as boolean) ?? false,
+    hasOAuth: p.hasOAuth ?? false,
     apiKeyMasked: s(p.apiKeyMasked),
-    apiKeyPresent: (p.apiKeyPresent as boolean) ?? false
+    apiKeyPresent: p.apiKeyPresent ?? false
   }
 }
 
 // 编辑模型 → 后端模型对象
 const toModelObj = (m: EditableModel): Record<string, unknown> => {
-  const obj: Record<string, unknown> = {}
-  obj.id = m.id
+  const obj: Record<string, unknown> = { id: m.id }
   if (m.name) obj.name = m.name
   if (m.api) obj.api = m.api
   if (m.baseUrl) obj.baseUrl = m.baseUrl
   if (m.reasoning !== null) obj.reasoning = m.reasoning
   if (m.contextWindow !== null) obj.contextWindow = m.contextWindow
   if (m.maxTokens !== null) obj.maxTokens = m.maxTokens
-  const cost = { input: m.costInput, output: m.costOutput, cacheRead: m.costCacheRead, cacheWrite: m.costCacheWrite }
-  if (Object.values(cost).some(v => v !== null && v !== 0)) obj.cost = cost
+  if (Object.values(m.cost).some(v => v !== null && v !== 0)) obj.cost = m.cost
   // 仅 reasoning=true 时写映射：勾选 = 支持（留空取等级名），未勾选 = null（pi 中隐藏该等级）
   if (m.reasoning === true) {
-    const tlMap: Record<string, string | null> = {}
-    for (const { key } of thinkingLevelsList) {
-      tlMap[key] = m.tlEnabled[key] ? (m.tlValue[key].trim() || key) : null
-    }
-    obj.thinkingLevelMap = tlMap
+    obj.thinkingLevelMap = Object.fromEntries(thinkingLevelsList.map(({ key }) => {
+      const { enabled, value } = m.thinkingLevels[key]
+      return [key, enabled ? (value.trim() || key) : null]
+    }))
   }
-  const input: string[] = []
-  if (m.inputTextEnabled) input.push('text')
-  if (m.inputImage) input.push('image')
-  if (input.length) obj.input = input
+  if (m.input.length) obj.input = m.input
   const h = parseJSONObject(m.headersText, 'headers'); if (Object.keys(h).length) obj.headers = h
   const c = parseJSONObject(m.compatText, 'compat'); if (Object.keys(c).length) obj.compat = c
   return obj

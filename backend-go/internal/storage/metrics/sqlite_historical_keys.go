@@ -59,16 +59,15 @@ func (s *SQLiteStore) LoadHistoricalKeys(apiType string) (map[string][]string, e
 	if err != nil {
 		return nil, fmt.Errorf("读取历史 Key 失败: %w", err)
 	}
-	defer rows.Close()
-
-	for rows.Next() {
+	err = sqlitedb.VisitRows(rows, func(row sqlitedb.Scanner) error {
 		var channelID, apiKey string
-		if err := rows.Scan(&channelID, &apiKey); err != nil {
-			return nil, fmt.Errorf("解析历史 Key 失败: %w", err)
+		if err := row.Scan(&channelID, &apiKey); err != nil {
+			return fmt.Errorf("解析历史 Key 失败: %w", err)
 		}
 		result[channelID] = append(result[channelID], apiKey)
-	}
-	if err := rows.Err(); err != nil {
+		return nil
+	})
+	if err != nil {
 		return nil, fmt.Errorf("遍历历史 Key 失败: %w", err)
 	}
 	return result, nil

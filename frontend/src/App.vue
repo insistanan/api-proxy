@@ -75,12 +75,11 @@
       </UiCard>
     </UiDialog>
 
-    <!-- 桌面端优先平铺全部入口，中屏下移到第二行，窄屏切换为分组抽屉。 -->
-    <AppHeader :extended="isAuthenticated && navigationBelow && !mobileNavigation" @height-change="headerHeight = $event">
+    <AppHeader @height-change="headerHeight = $event">
       <AppBrand />
 
-      <AppNavigation v-if="isAuthenticated && (mobileNavigation || !navigationBelow)" :compact="mobileNavigation" />
-      <span v-if="!isAuthenticated || navigationBelow || mobileNavigation" class="flex-1" ></span>
+      <AppNavigation v-if="isAuthenticated" />
+      <span v-else class="flex-1" ></span>
 
       <div class="header-tools">
         <VersionBadge class="header-version" />
@@ -106,9 +105,6 @@
         </div>
       </div>
 
-      <template v-if="isAuthenticated && navigationBelow && !mobileNavigation" #extension>
-        <AppNavigation />
-      </template>
     </AppHeader>
 
     <main id="main-content" class="relative min-w-0" tabindex="-1">
@@ -151,7 +147,7 @@ import UiDialog from '@/shared/ui/overlay/Dialog.vue'
 import UiOverlay from '@/shared/ui/overlay/Overlay.vue'
 import UiTooltip from '@/shared/ui/overlay/Tooltip.vue'
 // 应用壳：认证、顶栏导航、主题与全局反馈。业务页面的内容与数据刷新由各自的视图负责。
-import { onMounted, onUnmounted, ref, watch } from 'vue'
+import { onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import AppHeader from '@/app/layout/AppHeader.vue'
 import AppBrand from '@/app/layout/AppBrand.vue'
@@ -174,18 +170,9 @@ const route = useRoute()
 const authStore = useAuthStore()
 const { toasts, showToast } = useToast()
 
-// 宽屏 17 项平铺一行，中屏下移第二行，移动端切分组抽屉避免横向滚动。
-const navigationQuery = window.matchMedia('(width < 1520px)')
-const mobileNavigationQuery = window.matchMedia('(width < 768px)')
-const navigationBelow = ref(navigationQuery.matches)
-const mobileNavigation = ref(mobileNavigationQuery.matches)
 const headerHeight = ref(56)
 // 浮层传送到 body 后仍使用实际顶栏高度，避免气泡遮住账户按钮。
 watch(headerHeight, height => document.documentElement.style.setProperty('--app-header-height', `${height}px`), { immediate: true })
-const updateNavigation = () => {
-  navigationBelow.value = navigationQuery.matches
-  mobileNavigation.value = mobileNavigationQuery.matches
-}
 
 // 认证流程由 useAuthFlow 编排（R5，方案 8.1），状态本体在 authStore。
 const { isAuthenticated, showAuthDialog, setupRequired, accessKeyRequired, loginKeyRequired, newLoginKey, confirmLoginKey, autoAuthenticate, handleAuthSubmit, handleLogout } = useAuthFlow(showToast)
@@ -195,9 +182,6 @@ const submitAuth = () => {
 }
 
 onMounted(() => {
-  navigationQuery.addEventListener('change', updateNavigation)
-  mobileNavigationQuery.addEventListener('change', updateNavigation)
-
   // 有保存的密钥时先显示验证遮罩，避免登录框闪现；没有则直接显示登录框。
   const hasSavedKey = !!authStore.apiKey
   authStore.setAutoAuthenticating(hasSavedKey)
@@ -205,8 +189,4 @@ onMounted(() => {
   void autoAuthenticate()
 })
 
-onUnmounted(() => {
-  navigationQuery.removeEventListener('change', updateNavigation)
-  mobileNavigationQuery.removeEventListener('change', updateNavigation)
-})
 </script>

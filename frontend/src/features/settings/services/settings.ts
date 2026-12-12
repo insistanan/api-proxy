@@ -1,6 +1,7 @@
 // 网关设置 API：复用统一 HTTP 基础层，保留端点与返回契约。
 import { apiRequest, apiStreamRequest, apiEndpoint, apiJSON, apiJSONEndpoint } from '@/shared/services/http'
 import type {
+  AgentPromptApplyAllResult,
   ApiTab,
   AppSettings,
   ClientDisguiseIdentity,
@@ -8,7 +9,10 @@ import type {
   ClientDisguiseStatus,
   ExtensionsGitStatus,
   ExtensionsGitSyncResponse,
-  ModelSuggestion
+  ModelSuggestion,
+  AIChannelOption,
+  ScheduleConfig,
+  FingerprintScheduleStatus
 } from '@/types'
 
 function readModelSuggestions(entries: ModelSuggestion[]): ModelSuggestion[] {
@@ -33,7 +37,16 @@ export const settingsApi = {
   // 获取网关设置
   getSettings: apiEndpoint<AppSettings>('/settings'),
 
+  getAIChannels: apiEndpoint<AIChannelOption[]>('/ai/channels'),
+
   updateSettings: apiJSONEndpoint<Partial<AppSettings>, AppSettings>('/settings', 'PUT'),
+
+  getSchedules: apiEndpoint<ScheduleConfig>('/settings/schedules'),
+  updateSchedules: apiJSONEndpoint<ScheduleConfig, ScheduleConfig>('/settings/schedules', 'PUT'),
+  getFingerprintScheduleStatus: apiEndpoint<FingerprintScheduleStatus>('/settings/schedules/fingerprint-status'),
+
+  /** 把一份提示词内容写入全部智能体的全局提示词文件，逐项返回结果 */
+  applyPromptToAllAgents: apiJSONEndpoint<{ content: string }, AgentPromptApplyAllResult>('/settings/agent-prompts/apply-all', 'POST'),
 
   async getModelSuggestions(signal?: AbortSignal): Promise<ModelSuggestion[]> {
     return readModelSuggestions(await apiRequest<ModelSuggestion[]>('/settings/model-suggestions', { signal }))

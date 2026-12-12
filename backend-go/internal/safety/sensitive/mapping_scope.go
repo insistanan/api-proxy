@@ -84,12 +84,11 @@ func (s *MappingStore) loadScope(ctx context.Context, scope string, v *Vault) er
 	if err != nil {
 		return fmt.Errorf("加载脱敏会话失败: %w", err)
 	}
-	defer rows.Close()
 	expires := now.Add(scopeCacheTTL)
-	for rows.Next() {
+	if err := sqlitedb.VisitRows(rows, func(row sqlitedb.Scanner) error {
 		var placeholder, accessed string
 		var encrypted []byte
-		if err := rows.Scan(&placeholder, &encrypted, &accessed); err != nil {
+		if err := row.Scan(&placeholder, &encrypted, &accessed); err != nil {
 			return fmt.Errorf("读取脱敏会话失败: %w", err)
 		}
 		accessedAt, err := time.Parse(mappingTimeLayout, accessed)
@@ -111,12 +110,9 @@ func (s *MappingStore) loadScope(ctx context.Context, scope string, v *Vault) er
 			return err
 		}
 		v.scopeKnown[placeholder] = struct{}{}
-	}
-	if err := rows.Err(); err != nil {
+		return nil
+	}); err != nil {
 		return fmt.Errorf("遍历脱敏会话失败: %w", err)
-	}
-	if err := rows.Close(); err != nil {
-		return fmt.Errorf("结束脱敏会话读取失败: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("结束脱敏会话快照失败: %w", err)

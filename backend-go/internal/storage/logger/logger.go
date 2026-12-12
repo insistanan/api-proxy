@@ -7,15 +7,17 @@ import (
 	"os"
 	"strings"
 	"sync/atomic"
+	"time"
 )
 
 var defaultStore atomic.Pointer[Store]
 
 // Config 日志系统配置。正文与运行日志统一保存在 sqlite 中。
 type Config struct {
-	DBPath         string
-	Console        bool
-	PolicyProvider func() StoragePolicy
+	DBPath          string
+	Console         bool
+	PolicyProvider  func() StoragePolicy
+	CleanupInterval func() time.Duration
 }
 
 func DefaultConfig() *Config {
@@ -38,7 +40,7 @@ func Setup(cfg *Config) (*Store, error) {
 	if dbPath == "" {
 		dbPath = DefaultDBPath
 	}
-	store, err := openWithPolicy(dbPath, cfg.PolicyProvider)
+	store, err := openWithPolicy(dbPath, cfg.PolicyProvider, cfg.CleanupInterval)
 	if err != nil {
 		return nil, err
 	}

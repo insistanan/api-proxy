@@ -14,7 +14,9 @@ import (
 	"insistanan/api-proxy/internal/infra/httpclient"
 	"insistanan/api-proxy/internal/insights"
 	"insistanan/api-proxy/internal/management/forest"
+	"insistanan/api-proxy/internal/management/memo"
 	"insistanan/api-proxy/internal/management/modelcatalog"
+	"insistanan/api-proxy/internal/management/modelfingerprint"
 	"insistanan/api-proxy/internal/management/modelsuggestions"
 	"insistanan/api-proxy/internal/management/promptlibrary"
 	"insistanan/api-proxy/internal/orchestration/cachekeepalive"
@@ -43,7 +45,11 @@ type app struct {
 	modelSuggestions      *modelsuggestions.Store
 	modelTests            *modelcatalog.TestStore
 	quickTests            *modelcatalog.QuickTestJobs
+	fingerprintService    *modelfingerprint.Service
+	fingerprintJobs       *modelfingerprint.Jobs
+	fingerprintSchedule   *fingerprintScheduleWorker
 	promptLibrary         *promptlibrary.Store
+	memoStore             *memo.Store
 	insightsStore         *insights.Store
 	insightsExtractor     *insights.Extractor
 	insightsService       *insights.Service
@@ -52,6 +58,7 @@ type app struct {
 	mappingStore          *sensitive.MappingStore
 	cmdGate               *pipeline.CmdGate
 	contentSafetyPipeline *pipeline.Pipeline
+	aiCaller              *llmgate.Caller
 	sessionManager        *session.SessionManager
 	geminiShadows         *providers.GeminiShadowStore
 	conversationRegistry  *conversation.Registry
@@ -100,6 +107,8 @@ func newApp() (_ *app, err error) {
 	_ = a.initTimed("模型建议", func() error { a.initModelSuggestions(); return nil })
 	//nolint:errcheck // 同上
 	_ = a.initTimed("提示词库", func() error { a.initPromptLibrary(".config/prompt-library.db"); return nil })
+	//nolint:errcheck // 备忘录初始化失败仅禁用管理功能。
+	_ = a.initTimed("备忘录", func() error { a.initMemo(); return nil })
 	if err := a.initTimed("洞察存储", func() error {
 		return a.initInsightsStore(context.Background(), ".config/insights.db")
 	}); err != nil {
@@ -117,6 +126,8 @@ func newApp() (_ *app, err error) {
 		ChannelScheduler: a.channelScheduler,
 		RequestLogStore:  a.requestLogStore,
 	}
+	gateCaller.RankModels = newGlobalAIModelRanker(a.logStore, a.cfgManager, a.channelScheduler)
+	a.aiCaller = gateCaller
 	if err := a.initTimed("内容安全", func() error { return a.initSafety(gateCaller) }); err != nil {
 		return nil, err
 	}
@@ -138,6 +149,7 @@ func newApp() (_ *app, err error) {
 	}
 	a.engine = a.setupHTTP()
 	a.insightsService.Start()
+	a.startFingerprintSchedule()
 	a.logStartupMemSummary()
 
 	return a, nil

@@ -200,17 +200,16 @@ func (m *MetricsManager) cleanupCircuitBreakers() {
 	defer close(m.doneCh)
 	ticker := time.NewTicker(1 * time.Minute)
 	defer ticker.Stop()
-
-	// 每小时清理一次过期 Key
-	cleanupTicker := time.NewTicker(1 * time.Hour)
-	defer cleanupTicker.Stop()
+	lastCleanup := time.Now()
 
 	for {
 		select {
-		case <-ticker.C:
+		case now := <-ticker.C:
 			m.recoverExpiredCircuitBreakers()
-		case <-cleanupTicker.C:
-			m.cleanupStaleKeys()
+			if now.Sub(lastCleanup) >= m.cleanupIntervalProvider() {
+				m.cleanupStaleKeys()
+				lastCleanup = now
+			}
 		case <-m.stopCh:
 			return
 		}

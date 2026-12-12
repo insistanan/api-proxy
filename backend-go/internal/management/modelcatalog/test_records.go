@@ -24,16 +24,20 @@ type TestTelemetry struct {
 	ReasoningTokens *int64   `json:"reasoningTokens"`
 }
 
-// TestRecord 只保存测试结论与计时，不保存提示词、模型正文或凭据。
+// TestRecord 只保存测试结论、计时与必要的候选摘要，不保存提示词、模型正文或凭据。
 type TestRecord struct {
-	Protocol  string         `json:"protocol"`
-	ChannelID string         `json:"channelId"`
-	Model     string         `json:"model"`
-	Effort    string         `json:"effort"`
-	Kind      string         `json:"kind"`
-	Status    string         `json:"status"`
-	Telemetry *TestTelemetry `json:"telemetry,omitempty"`
-	TestedAt  int64          `json:"testedAt"`
+	Protocol  string          `json:"protocol"`
+	ChannelID string          `json:"channelId"`
+	Model     string          `json:"model"`
+	Effort    string          `json:"effort"`
+	Kind      string          `json:"kind"`
+	Status    string          `json:"status"`
+	Telemetry *TestTelemetry  `json:"telemetry,omitempty"`
+	TestedAt  int64           `json:"testedAt"`
+	Analysis  json.RawMessage `json:"analysis,omitempty"`
+	Detail    string          `json:"detail,omitempty"`
+	TaskID    string          `json:"taskId,omitempty"`
+	Source    string          `json:"source,omitempty"`
 }
 
 type TestStore struct{ db *sql.DB }
@@ -78,8 +82,8 @@ func (s *TestStore) Save(ctx context.Context, record TestRecord) (TestRecord, er
 func validateTestRecord(r TestRecord) error {
 	if !slices.Contains(config.ChannelKinds(), r.Protocol) || r.ChannelID == "" || r.Model == "" || len(r.Model) > 512 || strings.ContainsAny(r.Model, "\r\n\x00") ||
 		!slices.Contains([]string{"", "none", "low", "high", "xhigh", "max"}, r.Effort) ||
-		!slices.Contains([]string{"vision", "tools", "thinking", "message", "speed", "reasoning", "images", "embeddings", "decisions"}, r.Kind) ||
-		!slices.Contains([]string{"passed", "failed", "unverified", "error", "cancelled"}, r.Status) {
+		!slices.Contains([]string{"vision", "tools", "thinking", "message", "speed", "reasoning", "images", "embeddings", "decisions", "fingerprint"}, r.Kind) ||
+		!slices.Contains([]string{"passed", "failed", "unverified", "error", "cancelled", "running"}, r.Status) {
 		return ErrInvalidTestRecord
 	}
 	if t := r.Telemetry; t != nil {

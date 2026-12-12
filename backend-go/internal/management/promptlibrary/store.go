@@ -21,13 +21,21 @@ func Open(ctx context.Context, path string) (*Store, error) {
 }
 
 func initialize(ctx context.Context, db *sql.DB) error {
-	return sqlitedb.InitializeV1(ctx, db, "PromptLibrary", "提示词库", func(tx *sql.Tx) error {
+	err := sqlitedb.InitializeV1(ctx, db, "PromptLibrary", "提示词库", func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `CREATE TABLE prompts (
 		id TEXT PRIMARY KEY, title TEXT NOT NULL, content TEXT NOT NULL,
 		tags TEXT NOT NULL, pinned INTEGER NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
 	); CREATE INDEX prompts_order ON prompts(pinned DESC, updated_at DESC, id);`)
 		return err
 	})
+	if err != nil {
+		return err
+	}
+	// 独立表也需要在已有的 v1 提示词库上创建。
+	_, err = db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS prompt_chains (
+		id TEXT PRIMARY KEY, graph TEXT NOT NULL, updated_at INTEGER NOT NULL
+	)`)
+	return err
 }
 
 func (s *Store) Close() error { return s.db.Close() }

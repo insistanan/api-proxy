@@ -21,10 +21,8 @@ const (
 	ChannelStatusDeprecated = "deprecated"
 	ChannelStatusDeleted    = "deleted"
 
-	temporaryChannelTTL       = 24 * time.Hour
-	deprecatedChannelTTL      = 72 * time.Hour
-	channelLifecycleTick      = time.Hour
-	deprecatedCleanupInterval = 12 * time.Hour
+	temporaryChannelTTL  = 24 * time.Hour
+	deprecatedChannelTTL = 72 * time.Hour
 )
 
 // deduplicateBaseURLs 去重 BaseURLs；完整请求地址按原文比较，保留末尾路径差异。

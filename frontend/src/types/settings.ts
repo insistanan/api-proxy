@@ -12,6 +12,7 @@ export interface AppSettings {
     upstreamProxyUrl: string
     upstreamProxyEnabled: boolean
   }
+  ai: GlobalAISettings
   contentSafety: ContentSafetySettings
   disguise: DisguiseSettings
   gateway: GatewaySettings
@@ -19,6 +20,78 @@ export interface AppSettings {
   prompts: PromptSettings
   /** 项目 Skills 目录与 Git 同步设置 */
   extensions?: ExtensionsSettings
+}
+
+export interface GlobalAISettings {
+  enabled: boolean
+  protocol: 'messages' | 'responses' | 'chat' | 'gemini'
+  channelId: string
+  model: string
+  retryOnFailure: boolean
+}
+
+export interface AIChannelOption {
+  kind: string
+  id: string
+  name: string
+  defaultModel: string
+  models: string[]
+  poolId: string
+  poolName: string
+}
+
+export interface ScheduleSettings {
+  fingerprint: { enabled: boolean; intervalMinutes: number; topN: number; protocols: Array<'messages' | 'responses' | 'gemini' | 'chat'> }
+  extractionMinutes: number
+  insightsPollSeconds: number
+  reviewIdleMinutes: number
+  chatActiveMinutes: number
+  chatJitterPercent: number
+  chatActiveWindowMinutes: number
+  chatActiveRounds: number
+  chatAwaySpeech: boolean
+  disguiseSyncMinutes: number
+  skillsRepairMinutes: number
+  skillsCollectMinutes: number
+  channelLifecycleMinutes: number
+  deprecatedCleanupHours: number
+  conversationCleanupMinutes: number
+  sessionCleanupMinutes: number
+  safetyHistoryCleanupMinutes: number
+  sensitiveMappingCleanupHours: number
+  metricsCleanupHours: number
+  logCleanupMinutes: number
+  fingerprintCleanupHours: number
+  performanceScoreSeconds: number
+  forestSyncSeconds: number
+}
+
+export interface CacheKeepaliveSchedule {
+  protocol: 'messages' | 'responses' | 'chat' | 'gemini'
+  channelId: string
+  channelName: string
+  enabled: boolean
+  paused: boolean
+  intervalSeconds: number
+  maxAttempts: number
+  maxIdleMinutes: number
+}
+
+export interface ScheduleConfig extends ScheduleSettings {
+  chatEnabled: boolean
+  chatTimedSpeech: boolean
+  chatIntervalMinutes: number
+  reviewAutoEnabled: boolean
+  disguiseAutoUpdate: boolean
+  cacheKeepalives: CacheKeepaliveSchedule[]
+}
+
+export interface FingerprintScheduleStatus {
+  running: boolean
+  lastRunAt: number
+  nextRunAt: number
+  lastError: string
+  checked: number
 }
 
 /** 项目 Skills 目录与 Git 仓库 */

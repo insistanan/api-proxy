@@ -17,9 +17,10 @@ export const skillsApi = {
 
   async getSkillContent(
     locationKey: string,
-    name: string
+    name: string,
+    signal?: AbortSignal
   ): Promise<{ content: string; path: string; language: SkillLanguage }> {
-    return apiJSON('/skills/content', 'POST', { locationKey, name })
+    return apiJSON('/skills/content', 'POST', { locationKey, name }, { signal })
   },
 
   async getLatestSkillBackup(locationKey: string, name: string): Promise<SkillBackup> {

@@ -52,29 +52,30 @@ type queuedWrite struct {
 
 // Store 是 logs.db 的唯一写入口。服务进程持有一份；CLI 只读打开。
 type Store struct {
-	db             *sql.DB
-	readDB         *sql.DB
-	dbPath         string
-	bootID         string
-	mu             sync.Mutex
-	queue          chan queuedWrite
-	done           chan struct{}
-	compactRequest chan struct{}
-	closeOnce      sync.Once
-	wg             sync.WaitGroup
-	readOnly       bool
-	bodyRefs       bool
-	bodyParts      bool
-	autoVacuum     int
-	requestIndex   bool
-	toolIndex      bool
-	bodyStates     bool
-	policyProvider func() StoragePolicy
-	statusMu       sync.Mutex
-	maintenance    MaintenanceStatus
-	budgetPaused   bool
-	budgetEvents   []BudgetEvent
-	closeErr       error
+	db              *sql.DB
+	readDB          *sql.DB
+	dbPath          string
+	bootID          string
+	mu              sync.Mutex
+	queue           chan queuedWrite
+	done            chan struct{}
+	compactRequest  chan struct{}
+	closeOnce       sync.Once
+	wg              sync.WaitGroup
+	readOnly        bool
+	bodyRefs        bool
+	bodyParts       bool
+	autoVacuum      int
+	requestIndex    bool
+	toolIndex       bool
+	bodyStates      bool
+	policyProvider  func() StoragePolicy
+	cleanupInterval func() time.Duration
+	statusMu        sync.Mutex
+	maintenance     MaintenanceStatus
+	budgetPaused    bool
+	budgetEvents    []BudgetEvent
+	closeErr        error
 
 	queueMu        sync.Mutex
 	queueBytes     int
@@ -282,7 +283,11 @@ func Open(path string) (*Store, error) {
 	return openWithPolicy(path, nil)
 }
 
-func openWithPolicy(path string, provider func() StoragePolicy) (*Store, error) {
+func openWithPolicy(path string, provider func() StoragePolicy, cleanupInterval ...func() time.Duration) (*Store, error) {
+	interval := func() time.Duration { return time.Minute }
+	if len(cleanupInterval) > 0 && cleanupInterval[0] != nil {
+		interval = cleanupInterval[0]
+	}
 	if provider != nil {
 		if err := validateStoragePolicy(provider()); err != nil {
 			return nil, err
@@ -322,21 +327,22 @@ func openWithPolicy(path string, provider func() StoragePolicy) (*Store, error) 
 		return nil, err
 	}
 	store := &Store{
-		db:             db,
-		readDB:         readDB,
-		dbPath:         path,
-		bootID:         NewRequestID(),
-		bodyRefs:       true,
-		bodyParts:      true,
-		requestIndex:   true,
-		toolIndex:      true,
-		bodyStates:     true,
-		policyProvider: provider,
-		queue:          make(chan queuedWrite, writeQueueSize),
-		done:           make(chan struct{}),
-		compactRequest: make(chan struct{}, 1),
-		spaceReady:     make(chan struct{}),
-		flushWaiters:   make(map[chan error]struct{}),
+		db:              db,
+		readDB:          readDB,
+		dbPath:          path,
+		bootID:          NewRequestID(),
+		bodyRefs:        true,
+		bodyParts:       true,
+		requestIndex:    true,
+		toolIndex:       true,
+		bodyStates:      true,
+		policyProvider:  provider,
+		cleanupInterval: interval,
+		queue:           make(chan queuedWrite, writeQueueSize),
+		done:            make(chan struct{}),
+		compactRequest:  make(chan struct{}, 1),
+		spaceReady:      make(chan struct{}),
+		flushWaiters:    make(map[chan error]struct{}),
 	}
 	if err := db.QueryRow(`PRAGMA auto_vacuum`).Scan(&store.autoVacuum); err != nil {
 		_ = readDB.Close()

@@ -24,9 +24,10 @@ import UiCard from '@/shared/ui/card/Card.vue'
 import UiInput from '@/shared/ui/field/Input.vue'
 import UiSelect from '@/shared/ui/select/Select.vue'
 import { computed } from 'vue'
-import type { EditableProvider, ModelSettingsDraft } from '@/features/clients/utils/piAgentDraft'
+import type { EditableProvider } from '@/features/clients/utils/piAgentDraft'
+import type { PiAgentModelSettings } from '@/types'
 
-const modelSettings = defineModel<ModelSettingsDraft>({ required: true })
+const modelSettings = defineModel<PiAgentModelSettings>({ required: true })
 const props = defineProps<{ providers: EditableProvider[]; thinkingLevelsSettings: Array<{ title: string; value: string }>; saving: boolean }>()
 const emit = defineEmits<{ save: [] }>()
 

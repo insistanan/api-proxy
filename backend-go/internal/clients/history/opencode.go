@@ -230,30 +230,25 @@ func readOpenCode(ctx context.Context, item Session) ([]Message, error) {
 		id, role, raw string
 		time          int64
 	}
-	records := []record{}
 	bytesRead := 0
-	for rows.Next() {
-		var entry record
-		if err := rows.Scan(&entry.id, &entry.role, &entry.time, &entry.raw); err != nil {
-			rows.Close()
-			return nil, err
+	recordCount := 0
+	records, err := sqlitedb.CollectRows(rows, []record{}, func(row sqlitedb.Scanner, entry *record) error {
+		if err := row.Scan(&entry.id, &entry.role, &entry.time, &entry.raw); err != nil {
+			return err
 		}
 		bytesRead += len(entry.raw)
 		if bytesRead > maxSourceBytes {
-			rows.Close()
-			return nil, ErrSessionTooLarge
+			return ErrSessionTooLarge
 		}
-		if len(records) >= 200000 {
-			rows.Close()
-			return nil, fmt.Errorf("OpenCode 会话超过读取上限")
+		if recordCount >= 200000 {
+			return fmt.Errorf("OpenCode 会话超过读取上限")
 		}
-		records = append(records, entry)
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
+		recordCount++
+		return nil
+	})
+	if err != nil {
 		return nil, err
 	}
-	rows.Close()
 	parts := map[string][]gjson.Result{}
 	exists, err := hasTable(ctx, tx, partTable)
 	if err != nil {
@@ -268,35 +263,30 @@ func readOpenCode(ctx context.Context, item Session) ([]Message, error) {
 		if err != nil {
 			return nil, err
 		}
-		for partRows.Next() {
+		err = sqlitedb.VisitRows(partRows, func(row sqlitedb.Scanner) error {
 			var id, kind, raw string
-			if err := partRows.Scan(&id, &kind, &raw); err != nil {
-				partRows.Close()
-				return nil, err
+			if err := row.Scan(&id, &kind, &raw); err != nil {
+				return err
 			}
 			bytesRead += len(raw)
 			if bytesRead > maxSourceBytes {
-				partRows.Close()
-				return nil, ErrSessionTooLarge
+				return ErrSessionTooLarge
 			}
 			if !gjson.Valid(raw) {
-				partRows.Close()
-				return nil, fmt.Errorf("OpenCode 内容块不是有效 JSON")
+				return fmt.Errorf("OpenCode 内容块不是有效 JSON")
 			}
 			if kind != "" && !gjson.Get(raw, "type").Exists() {
 				raw, err = sjson.Set(raw, "type", kind)
 				if err != nil {
-					partRows.Close()
-					return nil, err
+					return err
 				}
 			}
 			parts[id] = append(parts[id], gjson.Parse(raw))
-		}
-		if err := partRows.Err(); err != nil {
-			partRows.Close()
+			return nil
+		})
+		if err != nil {
 			return nil, err
 		}
-		partRows.Close()
 	}
 	messages := []Message{}
 	for _, record := range records {

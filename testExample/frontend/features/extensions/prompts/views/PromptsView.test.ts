@@ -26,7 +26,11 @@ async function mount() {
   await settle()
   return { host, store: usePromptLibraryStore(pinia) }
 }
-function button(host: HTMLElement, text: string) { return [...host.querySelectorAll('button')].find(item => item.textContent?.trim() === text)! }
+function button(host: HTMLElement, text: string) {
+  const found = [...host.querySelectorAll('button')].find(item => item.textContent?.trim() === text || item.getAttribute('aria-label')?.startsWith(text))
+  if (!found) throw new Error(`未找到按钮「${text}」：${[...host.querySelectorAll('button')].map(item => `${item.textContent?.trim()} [${item.getAttribute('aria-label')}]`).join('; ')}`)
+  return found
+}
 
 describe('提示词库列表操作', () => {
   it('空列表禁用导出，选中当前结果后分享所选并可清空选择', async () => {
@@ -41,7 +45,7 @@ describe('提示词库列表操作', () => {
     expect(host.querySelector('[data-share]')?.textContent).toContain('分享 2 条')
     button(host, '清空选择').click(); await nextTick()
     expect(host.querySelectorAll('article input:checked')).toHaveLength(0)
-    expect(button(host, '分享所选')).toBeUndefined()
+    expect([...host.querySelectorAll('button')].find(item => item.getAttribute('aria-label')?.startsWith('分享所选'))).toBeUndefined()
   })
   it('置顶成功后更新列表；删除必须先确认，再提交修订并移除条目', async () => {
     const original = entry(1)
@@ -59,6 +63,26 @@ describe('提示词库列表操作', () => {
     expect(remove).toHaveBeenCalledWith(expect.objectContaining({ id: '1', updatedAt: 2 }))
     expect(host.querySelector('article')).toBeNull()
     expect(button(host, '导出全部').disabled).toBe(true)
+  })
+  it('多选后可统一替换标签并批量删除', async () => {
+    const entries = [entry(1), entry(2)]
+    vi.spyOn(promptsApi, 'list').mockResolvedValue(entries)
+    const update = vi.spyOn(promptsApi, 'update').mockImplementation(async value => ({ ...value, updatedAt: value.updatedAt + 1 }))
+    const remove = vi.spyOn(promptsApi, 'remove').mockResolvedValue(null)
+    const { host } = await mount()
+    button(host, '全选当前结果').click(); await settle()
+    button(host, '修改标签').click(); await settle()
+    const input = document.body.querySelector<HTMLInputElement>('input[aria-label="标签（用中文或英文逗号分隔）"]')!
+    input.value = '新标签，Go'; input.dispatchEvent(new Event('input', { bubbles: true })); await nextTick()
+    button(document.body, '更新标签').click(); await settle()
+    expect(update).toHaveBeenCalledTimes(2)
+    expect(host.querySelectorAll('article input:checked')).toHaveLength(0)
+    button(host, '全选当前结果').click(); await settle()
+    button(host, '删除所选').click(); await nextTick()
+    expect(host.querySelector('[data-confirm]')?.textContent).toContain('2 条')
+    host.querySelector<HTMLButtonElement>('[data-confirm-delete]')!.click(); await settle()
+    expect(remove).toHaveBeenCalledTimes(2)
+    expect(host.querySelectorAll('article')).toHaveLength(0)
   })
   it('超过 200 条的全部导出和选中分享均提示分批且不打开空弹窗', async () => {
     vi.spyOn(promptsApi, 'list').mockResolvedValue(Array.from({ length: 201 }, (_, i) => entry(i)))

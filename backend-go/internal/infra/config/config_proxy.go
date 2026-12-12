@@ -128,6 +128,10 @@ func (cm *ConfigManager) GetSettings() SettingsConfig {
 	return cloneSettingsConfig(snapshot.config.Settings)
 }
 
+func (cm *ConfigManager) GetGlobalAISettings() GlobalAISettings {
+	return NormalizeGlobalAISettings(cm.readSnapshot().config.Settings.AI)
+}
+
 // GetContentSafetyConfig 只复制安全策略，避免请求检查复制无关的提示词设置。
 func (cm *ConfigManager) GetContentSafetyConfig() ContentSafetyConfig {
 	snapshot := cm.readSnapshot()
@@ -168,11 +172,13 @@ func normalizeDisguiseSettings(disguise DisguiseSettings) DisguiseSettings {
 // SettingsPatch 仅替换已提交分类；Gateway 保留分类内的部分更新语义。
 type SettingsPatch struct {
 	Network       *NetworkSettings     `json:"network"`
+	AI            *GlobalAISettings    `json:"ai"`
 	ContentSafety *ContentSafetyConfig `json:"contentSafety"`
 	Disguise      *DisguiseSettings    `json:"disguise"`
 	Gateway       *json.RawMessage     `json:"gateway"`
 	Prompts       *PromptSettings      `json:"prompts"`
 	Extensions    *ExtensionsSettings  `json:"extensions"`
+	Schedules     *ScheduleSettings    `json:"schedules"`
 
 	// 目录迁移先于配置提交，提交时必须仍对应同一份扩展设置。
 	ExpectedExtensions *ExtensionsSettings `json:"-"`
@@ -184,38 +190,44 @@ func (p *SettingsPatch) UnmarshalJSON(data []byte) error {
 }
 
 func (cm *ConfigManager) PatchSettings(patch SettingsPatch) error {
-	cm.mu.Lock()
-	defer cm.mu.Unlock()
-	if patch.ExpectedExtensions != nil && *patch.ExpectedExtensions != cm.config.Settings.Extensions {
-		return fmt.Errorf("扩展设置已变化，请刷新后重试: %w", ErrConfigConflict)
-	}
-	if patch.Network == nil && patch.ContentSafety == nil && patch.Disguise == nil && patch.Gateway == nil && patch.Prompts == nil && patch.Extensions == nil {
-		return proxyConfigErrorf("至少需要提交一个设置分类")
-	}
-	candidate := cloneConfig(cm.config)
-	settings := &candidate.Settings
-	if patch.Network != nil {
-		settings.Network = *patch.Network
-		settings.Network.UpstreamProxyURL = strings.TrimSpace(settings.Network.UpstreamProxyURL)
-	}
-	if patch.ContentSafety != nil {
-		settings.ContentSafety = *patch.ContentSafety
-	}
-	if patch.Disguise != nil {
-		settings.Disguise = normalizeDisguiseSettings(*patch.Disguise)
-	}
-	if patch.Gateway != nil {
-		if err := decodeStrictConfigJSON(*patch.Gateway, &settings.Gateway); err != nil {
-			return proxyConfigErrorf("无效的请求与日志设置: %v", err)
+	return cm.mutateConfig(func(candidate *Config) error {
+		if patch.ExpectedExtensions != nil && *patch.ExpectedExtensions != candidate.Settings.Extensions {
+			return fmt.Errorf("扩展设置已变化，请刷新后重试: %w", ErrConfigConflict)
 		}
-	}
-	if patch.Prompts != nil {
-		settings.Prompts = NormalizePromptSettings(*patch.Prompts, settings.Prompts)
-	}
-	if patch.Extensions != nil {
-		settings.Extensions = NormalizeExtensionsSettings(*patch.Extensions)
-	}
-	return cm.saveConfigLocked(candidate)
+		if patch.Network == nil && patch.AI == nil && patch.ContentSafety == nil && patch.Disguise == nil && patch.Gateway == nil && patch.Prompts == nil && patch.Extensions == nil && patch.Schedules == nil {
+			return proxyConfigErrorf("至少需要提交一个设置分类")
+		}
+		settings := &candidate.Settings
+		if patch.Network != nil {
+			settings.Network = *patch.Network
+			settings.Network.UpstreamProxyURL = strings.TrimSpace(settings.Network.UpstreamProxyURL)
+		}
+		if patch.AI != nil {
+			settings.AI = NormalizeGlobalAISettings(*patch.AI)
+		}
+		if patch.ContentSafety != nil {
+			settings.ContentSafety = *patch.ContentSafety
+		}
+		if patch.Disguise != nil {
+			settings.Disguise = normalizeDisguiseSettings(*patch.Disguise)
+		}
+		if patch.Gateway != nil {
+			if err := decodeStrictConfigJSON(*patch.Gateway, &settings.Gateway); err != nil {
+				return proxyConfigErrorf("无效的请求与日志设置: %v", err)
+			}
+		}
+		if patch.Prompts != nil {
+			settings.Prompts = NormalizePromptSettings(*patch.Prompts, settings.Prompts)
+		}
+		if patch.Extensions != nil {
+			settings.Extensions = NormalizeExtensionsSettings(*patch.Extensions)
+		}
+		if patch.Schedules != nil {
+			settings.Schedules = *patch.Schedules
+			settings.Schedules.Fingerprint.Protocols = slices.Clone(patch.Schedules.Fingerprint.Protocols)
+		}
+		return nil
+	})
 }
 
 // UpdateNetworkSettings 全量设置网络分组。
@@ -545,6 +557,7 @@ func NormalizePromptSettings(prompts, previous PromptSettings) PromptSettings {
 }
 
 func cloneSettingsConfig(settings SettingsConfig) SettingsConfig {
+	settings.Schedules.Fingerprint.Protocols = slices.Clone(settings.Schedules.Fingerprint.Protocols)
 	settings.ContentSafety = cloneContentSafetyConfig(settings.ContentSafety)
 	// 提示词条目含大段文本，按值拷贝 slice 会被共享修改污染，必须逐条复制。
 	settings.Prompts.Entries = slices.Clone(settings.Prompts.Entries)

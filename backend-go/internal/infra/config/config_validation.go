@@ -157,6 +157,12 @@ func validateChannelProtocol(kind string, upstream *UpstreamConfig) error {
 }
 
 func validateSettings(settings SettingsConfig) error {
+	if err := ValidateGlobalAISettings(settings.AI); err != nil {
+		return err
+	}
+	if err := ValidateScheduleSettings(settings.Schedules); err != nil {
+		return err
+	}
 	if err := ValidateGatewaySettings(settings.Gateway); err != nil {
 		return err
 	}

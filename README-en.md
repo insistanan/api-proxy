@@ -14,11 +14,14 @@ It suits individuals managing multiple AI coding clients and upstream providers.
 - **Channel routing & resilience**: route by group with failover, circuit breakers, concurrency limits, and session affinity; supports URL latency testing and ordering, plus optional key names. See [Channels and protocols](docs/渠道与协议.md).
 - **Content safety & command review**: block or reversibly redact sensitive content, and optionally gate dangerous commands with AI and human review.
 - **Observability & usage journal**: store runtime, request, and interception logs in SQLite for the admin UI or `api-proxy logs`; enable the usage journal for a yearly heatmap, daily receipts, and a continuous forest.
+- **Quick tests & schedules**: show vision, reasoning, speed, and fingerprint candidate rankings in the model list; configure automatic fingerprint protocols, top-N count, and interval, alongside group chat, review, extraction, client maintenance, channel lifecycle, cache keepalive, performance scoring, and expired-data cleanup schedules.
 - **Client & extension management**: configure Claude Code, Codex (GPT page), OpenCode, pi-agent, DSH, and Antigravity CLI, with version checks and client disguises; manage MCP, Skills, supported native plugins, and local sessions within the [documented support scope](docs/运维说明.md#客户端与拓展).
-- **Prompt library**: save, search, tag, and copy reusable prompts; share individual prompts or lists as codes or JSON files, then preview and import with deduplication.
+- **Global AI assistance**: choose the default protocol, channel, and model for internal features, retrying within the same protocol using availability-ranked candidates after a channel failure; Skills, MCP, prompts, and memos can be filtered by AI across content, tags, categories, and groups with a selection rationale.
+- **Prompt library and chains**: save, search, tag, and copy prompts; share individual prompts or lists as codes or JSON files, then preview and import with deduplication. Plan branches and merges with draggable nodes and directional links, and save multiple reusable templates.
+- **Memos & to-dos**: save freeform text and attachments, organize to-dos by four statuses, search cards, and preview images; cards live in SQLite and attachment files in `Memo/`.
 - **Conversation review & group chat**: aggregate local history and gateway logs to generate reviews and prompting profiles; enable “While You're Away” for models to chat using session summaries, with per-member protocol, group, channel, and model selection.
 
-> Note: Content safety, automatic reviews, and group chat are off by default (automatic reviews and group chat make model calls when enabled). Safety checks do not cover every endpoint; see [Content safety](docs/内容安全.md#防护边界与局限). Unsupported cross-protocol features return an explicit error, and model fingerprinting results are for reference only.
+> Note: Content safety, automatic reviews, and group chat are off by default. Scheduled fingerprint checks run every two hours by default and send real upstream requests that may incur charges. Safety checks do not cover every endpoint; see [Content safety](docs/内容安全.md#防护边界与局限). Unsupported cross-protocol features return an explicit error, and model fingerprinting results are for reference only.
 
 ## Quick Start
 

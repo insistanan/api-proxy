@@ -39,6 +39,17 @@
       </UiButton>
       <UiButton
         size="small"
+        variant="tonal"
+        color="primary"
+        prepend-icon="mdi-robot"
+        :loading="applyToAllBusy"
+        :disabled="!selectedPromptEntry || applyToAllBusy"
+        @click="askApplyToAllAgents"
+      >
+        应用到所有 Agent
+      </UiButton>
+      <UiButton
+        size="small"
         variant="text"
         color="error"
         prepend-icon="mdi-delete"
@@ -48,6 +59,10 @@
         删除版本
       </UiButton>
     </div>
+
+    <p class="text-xs text-muted-foreground -mt-2 mb-5">
+      「应用到所有 Agent」会把当前选中版本的正文写入 Claude Code、Codex、OpenCode、pi、DSH、Antigravity 的全局提示词文件。
+    </p>
 
     <template v-if="selectedPromptEntry">
       <div class="grid grid-cols-12 gap-4">
@@ -121,6 +136,8 @@ const {
   formatPromptTime,
   addPromptVersion,
   setActivePromptVersion,
+  applyToAllAgents,
+  applyToAllBusy,
   savePromptSettings,
   saving
 } = props.editor
@@ -133,6 +150,21 @@ const askRemovePromptVersion = () => {
     message: `删除版本「${entry.version || '（未命名）'}」？删除后不可恢复。`,
     confirmText: '删除',
     action: () => props.editor.removePromptVersion()
+  })
+}
+
+// 批量写入会覆盖全部 Agent 的提示词文件，先明确列出目标再执行。
+const askApplyToAllAgents = () => {
+  const entry = selectedPromptEntry.value
+  if (!entry) return
+  if (!entry.content.trim()) {
+    void applyToAllAgents()
+    return
+  }
+  askConfirm({
+    message: `将版本「${entry.version || '（未命名）'}」的当前内容写入 Claude Code、Codex、OpenCode、pi、DSH、Antigravity 的全局提示词文件？原文件会自动保存 .bak 备份。`,
+    confirmText: '全部写入',
+    action: () => applyToAllAgents()
   })
 }
 </script>

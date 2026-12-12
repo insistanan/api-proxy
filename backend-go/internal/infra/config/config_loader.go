@@ -109,6 +109,8 @@ func (cm *ConfigManager) createDefaultConfig() error {
 		CircuitBreakerEnabled: true,
 		Insights:              DefaultInsightsSettings(),
 		Settings: SettingsConfig{
+			Schedules:     DefaultScheduleSettings(),
+			AI:            DefaultGlobalAISettings(),
 			ContentSafety: DefaultContentSafetyConfig(),
 			Disguise:      DisguiseSettings{AutoUpdateFromRegistry: true},
 		},

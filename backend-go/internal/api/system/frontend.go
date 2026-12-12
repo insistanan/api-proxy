@@ -4,6 +4,7 @@ import (
 	"embed"
 	"io/fs"
 	"net/http"
+	"path"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -34,7 +35,7 @@ func ServeFrontend(r *gin.Engine, frontendFS embed.FS) {
 	r.StaticFS("/assets", http.FS(distFS))
 
 	// 根路径返回 index.html
-	r.GET("/", func(c *gin.Context) {
+	serveIndex := func(c *gin.Context) {
 		setFrontendEntryNoCache(c)
 		indexContent, err := fs.ReadFile(distFS, "index.html")
 		if err != nil {
@@ -42,7 +43,8 @@ func ServeFrontend(r *gin.Engine, frontendFS embed.FS) {
 			return
 		}
 		c.Data(200, "text/html; charset=utf-8", indexContent)
-	})
+	}
+	r.GET("/", serveIndex)
 
 	// NoRoute 处理器 - 智能SPA支持
 	r.NoRoute(func(c *gin.Context) {
@@ -76,13 +78,7 @@ func ServeFrontend(r *gin.Engine, frontendFS embed.FS) {
 		}
 
 		// 文件不存在，返回 index.html (SPA 路由支持)
-		setFrontendEntryNoCache(c)
-		indexContent, err := fs.ReadFile(distFS, "index.html")
-		if err != nil {
-			c.Data(503, "text/html; charset=utf-8", []byte(getErrorPage()))
-			return
-		}
-		c.Data(200, "text/html; charset=utf-8", indexContent)
+		serveIndex(c)
 	})
 }
 
@@ -111,52 +107,32 @@ func isAPIPath(path string) bool {
 }
 
 // getContentType 根据文件扩展名返回 Content-Type
-func getContentType(path string) string {
-	if len(path) == 0 {
+func getContentType(filePath string) string {
+	if filePath == "" {
 		return "text/html; charset=utf-8"
 	}
-
-	// 从路径末尾查找扩展名
-	ext := ""
-	for i := len(path) - 1; i >= 0 && path[i] != '/'; i-- {
-		if path[i] == '.' {
-			ext = path[i:]
-			break
-		}
+	if contentType := frontendContentTypes[path.Ext(filePath)]; contentType != "" {
+		return contentType
 	}
+	return "application/octet-stream"
+}
 
-	switch ext {
-	case ".html":
-		return "text/html; charset=utf-8"
-	case ".css":
-		return "text/css; charset=utf-8"
-	case ".js":
-		return "application/javascript; charset=utf-8"
-	case ".json":
-		return "application/json; charset=utf-8"
-	case ".png":
-		return "image/png"
-	case ".jpg", ".jpeg":
-		return "image/jpeg"
-	case ".gif":
-		return "image/gif"
-	case ".webp":
-		return "image/webp"
-	case ".svg":
-		return "image/svg+xml"
-	case ".ico":
-		return "image/x-icon"
-	case ".woff":
-		return "font/woff"
-	case ".woff2":
-		return "font/woff2"
-	case ".ttf":
-		return "font/ttf"
-	case ".eot":
-		return "application/vnd.ms-fontobject"
-	default:
-		return "application/octet-stream"
-	}
+var frontendContentTypes = map[string]string{
+	".html":  "text/html; charset=utf-8",
+	".css":   "text/css; charset=utf-8",
+	".js":    "application/javascript; charset=utf-8",
+	".json":  "application/json; charset=utf-8",
+	".png":   "image/png",
+	".jpg":   "image/jpeg",
+	".jpeg":  "image/jpeg",
+	".gif":   "image/gif",
+	".webp":  "image/webp",
+	".svg":   "image/svg+xml",
+	".ico":   "image/x-icon",
+	".woff":  "font/woff",
+	".woff2": "font/woff2",
+	".ttf":   "font/ttf",
+	".eot":   "application/vnd.ms-fontobject",
 }
 
 // getErrorPage 获取错误页面

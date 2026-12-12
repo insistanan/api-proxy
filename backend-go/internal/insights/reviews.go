@@ -94,9 +94,6 @@ func (s *Store) EnqueueReview(ctx context.Context, key, model, trigger string) (
 		if strings.TrimSpace(model) == "" {
 			model = top
 		}
-		if model == "" {
-			return task, fmt.Errorf("%w: 请指定复盘模型", ErrInvalidInput)
-		}
 		var exists bool
 		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM review_tasks WHERE session_key=? AND (status IN ('pending','running') OR (?='auto' AND trigger='auto')))`, key, trigger).Scan(&exists); err != nil {
 			return task, err

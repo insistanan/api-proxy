@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"insistanan/api-proxy/internal/infra/config"
-	"insistanan/api-proxy/internal/orchestration/scheduler"
 	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/types"
 	"insistanan/api-proxy/internal/storage/metrics"
@@ -184,54 +183,22 @@ func TestUpstreamAttemptReadBodyErrorFailsOverToNextKey(t *testing.T) {
 	}))
 	defer server.Close()
 
-	cfgManager, err := config.NewConfigManager(filepath.Join(t.TempDir(), "config.json"))
-	require.NoError(t, err, "创建配置管理器失败: %v", err)
-	t.Cleanup(func() { _ = cfgManager.Close() })
-
-	metricsManager := metrics.NewMetricsManager()
-	t.Cleanup(metricsManager.Stop)
-
-	channelScheduler := scheduler.NewChannelScheduler(cfgManager, map[scheduler.ChannelKind]*metrics.MetricsManager{scheduler.ChannelKindMessages: metricsManager}, nil, nil)
-	t.Cleanup(channelScheduler.Stop)
+	env := newHealthAttemptEnv(t)
 
 	upstream := &config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{BaseURL: server.URL, APIKeys: []string{"key-a", "key-b"}}}
 	var successKeys []string
 
-	result := runConfiguredAttempt(t, UpstreamAttempt{
-		Context:          newAttemptTestContext(context.Background()),
-		EnvConfig:        &config.EnvConfig{LogLevel: "error"},
-		ConfigManager:    cfgManager,
-		ChannelScheduler: channelScheduler,
-		Kind:             scheduler.ChannelKindMessages,
-		MetricsManager:   metricsManager,
-		Upstream:         upstream,
-		RequestedModel:   "requested-model",
-		URLResults:       BuildDefaultURLResults(upstream.GetAllBaseURLs()),
-		NextAPIKey: func(up *config.UpstreamConfig, failedKeys map[string]bool) (string, error) {
-			for _, key := range up.APIKeys {
-				if !failedKeys[key] {
-					return key, nil
-				}
-			}
-			return "", errors.New("没有可用密钥")
-		},
-		BuildRequest: func(_ *ProxyContext, up *config.UpstreamConfig, apiKey string) (*http.Request, error) {
-			req, err := http.NewRequest(http.MethodPost, server.URL, nil)
-			if err != nil {
-				return nil, err
-			}
-			req.Header.Set("x-api-key", apiKey)
-			return req, nil
-		},
-		HandleSuccess: func(_ *ProxyContext, resp *http.Response, _ *config.UpstreamConfig, apiKey string) (*types.Usage, error) {
-			defer resp.Body.Close()
-			if _, err := io.ReadAll(resp.Body); err != nil {
-				return nil, err
-			}
-			successKeys = append(successKeys, apiKey)
-			return &types.Usage{}, nil
-		},
-	})
+	attempt := newTestUpstreamAttempt(env, upstream)
+	attempt.RequestedModel = "requested-model"
+	attempt.HandleSuccess = func(_ *ProxyContext, resp *http.Response, _ *config.UpstreamConfig, apiKey string) (*types.Usage, error) {
+		defer resp.Body.Close()
+		if _, err := io.ReadAll(resp.Body); err != nil {
+			return nil, err
+		}
+		successKeys = append(successKeys, apiKey)
+		return &types.Usage{}, nil
+	}
+	result := runConfiguredAttempt(t, attempt)
 
 	require.True(t, result.Handled, "Handled = false, want true（第二个 key 应成功）")
 	require.False(t, result.SuccessKey != "key-b", "SuccessKey = %q, want key-b（读取失败应换 key 而非用截断 body 分类）", result.SuccessKey)
@@ -249,51 +216,19 @@ func TestUpstreamAttempt2xxErrorEnvelopeFailsOverToNextKey(t *testing.T) {
 	}))
 	defer server.Close()
 
-	cfgManager, err := config.NewConfigManager(filepath.Join(t.TempDir(), "config.json"))
-	require.NoError(t, err, "创建配置管理器失败: %v", err)
-	t.Cleanup(func() { _ = cfgManager.Close() })
-
-	metricsManager := metrics.NewMetricsManager()
-	t.Cleanup(metricsManager.Stop)
-
-	channelScheduler := scheduler.NewChannelScheduler(cfgManager, map[scheduler.ChannelKind]*metrics.MetricsManager{scheduler.ChannelKindMessages: metricsManager}, nil, nil)
-	t.Cleanup(channelScheduler.Stop)
+	env := newHealthAttemptEnv(t)
 
 	upstream := &config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{BaseURL: server.URL, APIKeys: []string{"key-a", "key-b"}}}
 	handleSuccessCalls := 0
 
-	result := runConfiguredAttempt(t, UpstreamAttempt{
-		Context:          newAttemptTestContext(context.Background()),
-		EnvConfig:        &config.EnvConfig{LogLevel: "error"},
-		ConfigManager:    cfgManager,
-		ChannelScheduler: channelScheduler,
-		Kind:             scheduler.ChannelKindMessages,
-		MetricsManager:   metricsManager,
-		Upstream:         upstream,
-		RequestedModel:   "requested-model",
-		URLResults:       BuildDefaultURLResults(upstream.GetAllBaseURLs()),
-		NextAPIKey: func(up *config.UpstreamConfig, failedKeys map[string]bool) (string, error) {
-			for _, key := range up.APIKeys {
-				if !failedKeys[key] {
-					return key, nil
-				}
-			}
-			return "", errors.New("没有可用密钥")
-		},
-		BuildRequest: func(_ *ProxyContext, up *config.UpstreamConfig, apiKey string) (*http.Request, error) {
-			req, err := http.NewRequest(http.MethodPost, server.URL, nil)
-			if err != nil {
-				return nil, err
-			}
-			req.Header.Set("x-api-key", apiKey)
-			return req, nil
-		},
-		HandleSuccess: func(_ *ProxyContext, resp *http.Response, _ *config.UpstreamConfig, apiKey string) (*types.Usage, error) {
-			handleSuccessCalls++
-			defer resp.Body.Close()
-			return &types.Usage{}, nil
-		},
-	})
+	attempt := newTestUpstreamAttempt(env, upstream)
+	attempt.RequestedModel = "requested-model"
+	attempt.HandleSuccess = func(_ *ProxyContext, resp *http.Response, _ *config.UpstreamConfig, apiKey string) (*types.Usage, error) {
+		handleSuccessCalls++
+		defer resp.Body.Close()
+		return &types.Usage{}, nil
+	}
+	result := runConfiguredAttempt(t, attempt)
 
 	// 全部 Key 都被信封判失败：Handled=false（可 failover 到其他渠道），且
 	// HandleSuccess 从未被调用（错误没有被当成功消费）。
@@ -361,13 +296,7 @@ func testUpstreamAttemptRepair(t *testing.T, model, initialBody, rejection, succ
 	}))
 	defer server.Close()
 
-	cfgManager, err := config.NewConfigManager(filepath.Join(t.TempDir(), "config.json"))
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = cfgManager.Close() })
-	metricsManager := metrics.NewMetricsManager()
-	t.Cleanup(metricsManager.Stop)
-	channelScheduler := scheduler.NewChannelScheduler(cfgManager, map[scheduler.ChannelKind]*metrics.MetricsManager{scheduler.ChannelKindMessages: metricsManager}, nil, nil)
-	t.Cleanup(channelScheduler.Stop)
+	env := newHealthAttemptEnv(t)
 
 	upstream := &config.UpstreamConfig{
 		UpstreamIdentity: config.UpstreamIdentity{BaseURL: server.URL, APIKeys: []string{"key-a"}},
@@ -376,32 +305,24 @@ func testUpstreamAttemptRepair(t *testing.T, model, initialBody, rejection, succ
 	if vision {
 		upstream.ServiceType = "claude"
 	}
-	result := runConfiguredAttempt(t, UpstreamAttempt{
-		Context:          newAttemptTestContext(context.Background()),
-		EnvConfig:        &config.EnvConfig{LogLevel: "error"},
-		ConfigManager:    cfgManager,
-		ChannelScheduler: channelScheduler,
-		Kind:             scheduler.ChannelKindMessages,
-		MetricsManager:   metricsManager,
-		Upstream:         upstream,
-		RequestedModel:   model,
-		RequestBody:      []byte(initialBody),
-		URLResults:       BuildDefaultURLResults(upstream.GetAllBaseURLs()),
-		NextAPIKey: func(up *config.UpstreamConfig, _ map[string]bool) (string, error) {
-			return up.APIKeys[0], nil
-		},
-		BuildRequest: func(c *ProxyContext, _ *config.UpstreamConfig, _ string) (*http.Request, error) {
-			body, err := io.ReadAll(c.Request.Body)
-			if err != nil {
-				return nil, err
-			}
-			return http.NewRequest(http.MethodPost, server.URL, bytes.NewReader(body))
-		},
-		HandleSuccess: func(_ *ProxyContext, resp *http.Response, _ *config.UpstreamConfig, _ string) (*types.Usage, error) {
-			defer resp.Body.Close()
-			return &types.Usage{}, nil
-		},
-	})
+	attempt := newTestUpstreamAttempt(env, upstream)
+	attempt.RequestedModel = model
+	attempt.RequestBody = []byte(initialBody)
+	attempt.NextAPIKey = func(up *config.UpstreamConfig, _ map[string]bool) (string, error) {
+		return up.APIKeys[0], nil
+	}
+	attempt.BuildRequest = func(c *ProxyContext, _ *config.UpstreamConfig, _ string) (*http.Request, error) {
+		body, err := io.ReadAll(c.Request.Body)
+		if err != nil {
+			return nil, err
+		}
+		return http.NewRequest(http.MethodPost, server.URL, bytes.NewReader(body))
+	}
+	attempt.HandleSuccess = func(_ *ProxyContext, resp *http.Response, _ *config.UpstreamConfig, _ string) (*types.Usage, error) {
+		defer resp.Body.Close()
+		return &types.Usage{}, nil
+	}
+	result := runConfiguredAttempt(t, attempt)
 	require.True(t, result.Handled, "整流就地重试失败: %v", result.LastError)
 	require.Equal(t, "key-a", result.SuccessKey)
 	require.Equal(t, 2, requestCount)
@@ -419,15 +340,7 @@ func TestUpstreamAttemptBreaksURLOnTransportError(t *testing.T) {
 	}))
 	defer goodServer.Close()
 
-	cfgManager, err := config.NewConfigManager(filepath.Join(t.TempDir(), "config.json"))
-	require.NoError(t, err, "创建配置管理器失败: %v", err)
-	t.Cleanup(func() { _ = cfgManager.Close() })
-
-	metricsManager := metrics.NewMetricsManager()
-	t.Cleanup(metricsManager.Stop)
-
-	channelScheduler := scheduler.NewChannelScheduler(cfgManager, map[scheduler.ChannelKind]*metrics.MetricsManager{scheduler.ChannelKindMessages: metricsManager}, nil, nil)
-	t.Cleanup(channelScheduler.Stop)
+	env := newHealthAttemptEnv(t)
 
 	upstream := &config.UpstreamConfig{
 		UpstreamIdentity: config.UpstreamIdentity{
@@ -438,34 +351,26 @@ func TestUpstreamAttemptBreaksURLOnTransportError(t *testing.T) {
 	}
 
 	attemptsByURL := make(map[string]int)
-	result := runConfiguredAttempt(t, UpstreamAttempt{
-		Context:          newAttemptTestContext(context.Background()),
-		EnvConfig:        &config.EnvConfig{LogLevel: "error"},
-		ConfigManager:    cfgManager,
-		ChannelScheduler: channelScheduler,
-		Kind:             scheduler.ChannelKindMessages,
-		MetricsManager:   metricsManager,
-		Upstream:         upstream,
-		RequestedModel:   "claude-3-7-sonnet-20250219",
-		RequestBody:      []byte(`{"model":"claude-3-7-sonnet-20250219","messages":[{"role":"user","content":"hi"}]}`),
-		URLResults:       BuildDefaultURLResults(upstream.GetAllBaseURLs()),
-		NextAPIKey: func(up *config.UpstreamConfig, failedKeys map[string]bool) (string, error) {
-			attemptsByURL[up.BaseURL]++
-			for _, k := range up.APIKeys {
-				if !failedKeys[k] {
-					return k, nil
-				}
+	attempt := newTestUpstreamAttempt(env, upstream)
+	attempt.RequestedModel = "claude-3-7-sonnet-20250219"
+	attempt.RequestBody = []byte(`{"model":"claude-3-7-sonnet-20250219","messages":[{"role":"user","content":"hi"}]}`)
+	attempt.NextAPIKey = func(up *config.UpstreamConfig, failedKeys map[string]bool) (string, error) {
+		attemptsByURL[up.BaseURL]++
+		for _, k := range up.APIKeys {
+			if !failedKeys[k] {
+				return k, nil
 			}
-			return "", errors.New("no key available")
-		},
-		BuildRequest: func(c *ProxyContext, up *config.UpstreamConfig, apiKey string) (*http.Request, error) {
-			return http.NewRequest(http.MethodPost, up.BaseURL, strings.NewReader(`{}`))
-		},
-		HandleSuccess: func(_ *ProxyContext, resp *http.Response, _ *config.UpstreamConfig, apiKey string) (*types.Usage, error) {
-			defer resp.Body.Close()
-			return &types.Usage{}, nil
-		},
-	})
+		}
+		return "", errors.New("no key available")
+	}
+	attempt.BuildRequest = func(c *ProxyContext, up *config.UpstreamConfig, apiKey string) (*http.Request, error) {
+		return http.NewRequest(http.MethodPost, up.BaseURL, strings.NewReader(`{}`))
+	}
+	attempt.HandleSuccess = func(_ *ProxyContext, resp *http.Response, _ *config.UpstreamConfig, apiKey string) (*types.Usage, error) {
+		defer resp.Body.Close()
+		return &types.Usage{}, nil
+	}
+	result := runConfiguredAttempt(t, attempt)
 
 	require.Falsef(t, !result.Handled || result.SuccessKey != "key-1", "期望在第二个 BaseURL 使用 key-1 成功，实际: Handled=%v SuccessKey=%q LastError=%v", result.Handled, result.SuccessKey, result.LastError)
 	require.False(t, attemptsByURL[closedURL] != 1, "传输层错误应立即跳过 BaseURL 剩余 Key，期望 1 次尝试，实际: %d", attemptsByURL[closedURL])

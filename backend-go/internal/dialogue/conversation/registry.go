@@ -104,6 +104,7 @@ type Registry struct {
 	identityIndex    map[string]string
 	frontierIndex    map[string]map[string]struct{}
 	maxIdle          time.Duration
+	cleanupInterval  func() time.Duration
 	stopCh           chan struct{}
 	doneCh           chan struct{}
 	stopOnce         sync.Once
@@ -116,8 +117,8 @@ type Registry struct {
 	history          HistoryPruner
 }
 
-func NewRegistry() *Registry {
-	return newRegistry(nil)
+func NewRegistry(cleanupInterval ...func() time.Duration) *Registry {
+	return newRegistry(nil, cleanupInterval...)
 }
 
 func NewPersistentRegistry(dbPath string) (*Registry, error) {
@@ -132,12 +133,17 @@ func NewPersistentRegistry(dbPath string) (*Registry, error) {
 	return registry, nil
 }
 
-func newRegistry(store *SQLiteStore) *Registry {
+func newRegistry(store *SQLiteStore, cleanupInterval ...func() time.Duration) *Registry {
+	interval := func() time.Duration { return defaultCleanupInterval }
+	if len(cleanupInterval) > 0 && cleanupInterval[0] != nil {
+		interval = cleanupInterval[0]
+	}
 	r := &Registry{
 		records:          make(map[string]*Record),
 		identityIndex:    make(map[string]string),
 		frontierIndex:    make(map[string]map[string]struct{}),
 		maxIdle:          defaultMaxIdle,
+		cleanupInterval:  interval,
 		stopCh:           make(chan struct{}),
 		doneCh:           make(chan struct{}),
 		store:            store,

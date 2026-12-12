@@ -4,18 +4,14 @@ import (
 	"errors"
 	"insistanan/api-proxy/internal/api/common"
 	"net/http"
-	"path/filepath"
 	"strconv"
 
 	"github.com/gin-gonic/gin"
-	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/management/modelfingerprint"
 )
 
-// RegisterModelFingerprintRoutes 注册后台检测及查询、停止接口，返回进程停机清理函数。
-func RegisterModelFingerprintRoutes(group *gin.RouterGroup, cfg *config.ConfigManager) func() error {
-	service := modelfingerprint.New(cfg)
-	jobs := modelfingerprint.NewJobs(service, filepath.Join(modelfingerprint.DataDirectory, "tasks"))
+// RegisterModelFingerprintRoutes 注册后台检测及查询、停止接口。
+func RegisterModelFingerprintRoutes(group *gin.RouterGroup, service *modelfingerprint.Service, jobs *modelfingerprint.Jobs) {
 	group.POST("/channels/:id/fingerprint", func(c *gin.Context) {
 		var input modelfingerprint.Request
 		if !common.BindJSON(c, &input, "请提供有效的模型和采样目标") {
@@ -51,7 +47,6 @@ func RegisterModelFingerprintRoutes(group *gin.RouterGroup, cfg *config.ConfigMa
 		task, err := jobs.Cancel(c.Param("id"), c.Param("taskId"))
 		common.WriteJSON(c, http.StatusOK, task, err, respondFingerprintError)
 	})
-	return jobs.Close
 }
 
 func respondFingerprintError(c *gin.Context, err error) {

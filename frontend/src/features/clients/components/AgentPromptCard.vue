@@ -117,8 +117,8 @@ import UiTextarea from '@/shared/ui/field/Textarea.vue'
 import UiIcon from '@/shared/ui/icon/Icon.vue'
 import UiSelect from '@/shared/ui/select/Select.vue'
 // 智能体客户端配置页"全局提示词"卡片：
-// 读取并展示各智能体（Claude Code / Codex / OpenCode / pi / DSH）的全局提示词文件
-// （如 Claude Code 的 ~/.claude/CLAUDE.md、其余各家约定的 AGENTS.md），
+// 读取并展示各智能体的全局提示词文件
+// （如 Claude Code 的 CLAUDE.md、Antigravity 的 GEMINI.md、其余客户端约定的 AGENTS.md），
 // 支持就地编辑保存（写入失败如只读 / 权限不足时显式展示错误详情），
 // 以及把设置页维护的通用提示词版本一键写入该文件。
 // 状态自管（同 ToolInstallBanner 的先例），不进 store——数据只服务于本卡片。

@@ -76,9 +76,17 @@ func (s *Store) cleanupLoop() {
 	defer timer.Stop()
 	// 一轮清理可能跨多批，删到追平后再汇总输出一次删除行数，避免每批刷一条日志。
 	var roundDeleted int64
+	var lastCleanup time.Time
 	for {
 		select {
 		case <-timer.C:
+			if !lastCleanup.IsZero() && time.Since(lastCleanup) < s.cleanupInterval() {
+				if err := s.refreshBudget(s.storagePolicy()); err != nil {
+					s.reportCleanupError(err)
+				}
+				timer.Reset(time.Minute)
+				continue
+			}
 			more, deleted, err := s.cleanupExpired()
 			roundDeleted += deleted
 			delay := time.Minute
@@ -88,6 +96,7 @@ func (s *Store) cleanupLoop() {
 			} else if more {
 				delay = 100 * time.Millisecond
 			} else {
+				lastCleanup = time.Now()
 				if roundDeleted > 0 {
 					if err := s.checkpointAfterCleanup(); err != nil {
 						s.reportCleanupError(err)

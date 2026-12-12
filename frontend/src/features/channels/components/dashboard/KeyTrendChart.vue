@@ -114,12 +114,6 @@ const AGGREGATION_INTERVALS: Record<ChartDuration, number> = {
   '1h': 60000, '6h': 300000, '24h': 900000, 'today': 300000
 }
 
-const getAggregationInterval = (duration: ChartDuration): number => {
-  const interval = AGGREGATION_INTERVALS[duration]
-  if (interval === undefined) return 60000
-  return interval
-}
-
 const alignToBucket = (timestamp: number, interval: number): number =>
   Math.floor(timestamp / interval) * interval
 
@@ -133,7 +127,7 @@ const hasData = computed(() => {
 // 失败率色带
 const timePointFailureRates = computed(() => {
   if (!historyData.value?.keys?.length) return []
-  const interval = getAggregationInterval(selectedDuration.value)
+  const interval = AGGREGATION_INTERVALS[selectedDuration.value]
   const timeMap = new Map<number, { totalRequests: number; totalFailures: number }>()
   historyData.value.keys.forEach(keyData => {
     keyData.dataPoints?.forEach(dp => {
@@ -163,7 +157,7 @@ const failureAnnotations = computed(() => {
   if (selectedView.value !== 'traffic') return []
   const rates = timePointFailureRates.value
   if (rates.length === 0) return []
-  const DEFAULT_INTERVAL = getAggregationInterval(selectedDuration.value)
+  const DEFAULT_INTERVAL = AGGREGATION_INTERVALS[selectedDuration.value]
   const MAX_INTERVAL = DEFAULT_INTERVAL * 2
   const annotations: any[] = []
   rates.forEach((point, index) => {
@@ -189,36 +183,20 @@ const failureAnnotations = computed(() => {
 const getChartColors = (): string[] => {
   const keyCount = historyData.value?.keys?.length || 0
   if (keyCount === 0) return keyColors.value
-  if (selectedView.value === 'traffic') {
-    return historyData.value!.keys.map((_, i) => keyColors.value[i % keyColors.value.length])
-  }
-  const colors: string[] = []
-  for (let i = 0; i < keyCount; i++) {
-    const color = keyColors.value[i % keyColors.value.length]
-    colors.push(color); colors.push(color)
-  }
-  return colors
+  return historyData.value!.keys.flatMap((_, i) =>
+    trendMetrics[selectedView.value].map(() => keyColors.value[i % keyColors.value.length])
+  )
 }
 
 const getDashArray = (): number | number[] => {
-  if (selectedView.value === 'traffic') return 0
   const keyCount = historyData.value?.keys?.length || 0
-  const dashArray: number[] = []
-  for (let i = 0; i < keyCount; i++) { dashArray.push(0); dashArray.push(5) }
-  return dashArray.length > 0 ? dashArray : 0
+  if (selectedView.value === 'traffic' || keyCount === 0) return 0
+  return Array.from({ length: keyCount * 2 }, (_, i) => i % 2 * 5)
 }
 
-const formatAxisValue = (val: number, mode: ViewMode): string => {
+const formatChartValue = (val: number, mode: ViewMode, tooltip = false): string => {
   switch (mode) {
-    case 'traffic': return Math.round(val).toString()
-    case 'tokens': case 'cache': return formatTokenCount(Math.abs(val))
-    default: return val.toString()
-  }
-}
-
-const formatTooltipValue = (val: number, mode: ViewMode): string => {
-  switch (mode) {
-    case 'traffic': return `${Math.round(val)} 请求`
+    case 'traffic': return `${Math.round(val)}${tooltip ? ' 请求' : ''}`
     case 'tokens': case 'cache': return formatTokenCount(Math.abs(val))
     default: return val.toString()
   }
@@ -229,7 +207,7 @@ const escapeHtml = (str: string): string =>
   str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;')
 
 const tooltipKeyStats = (timestamp: number) => {
-  const interval = getAggregationInterval(selectedDuration.value)
+  const interval = AGGREGATION_INTERVALS[selectedDuration.value]
   const bucket = alignToBucket(timestamp, interval)
   return (historyData.value?.keys ?? []).flatMap((key, index) => {
     const points = key.dataPoints?.filter(point => alignToBucket(new Date(point.timestamp).getTime(), interval) === bucket) ?? []
@@ -322,7 +300,7 @@ const chartOptions = computed<ApexOptions>(() => {
   const mode = selectedView.value
   const tc = chartColors.value
   const valueAxis = () => ({
-    labels: { formatter: (val: number) => formatAxisValue(val, mode), style: { fontSize: '11px', colors: tc.text } },
+    labels: { formatter: (val: number) => formatChartValue(val, mode), style: { fontSize: '11px', colors: tc.text } },
     min: 0, axisBorder: { show: false }, axisTicks: { show: false }
   })
 
@@ -395,7 +373,7 @@ const chartOptions = computed<ApexOptions>(() => {
     tooltip: {
       theme: chartColors.value.isDark ? 'dark' : 'light',
       x: { format: 'MM-dd HH:mm' },
-      y: { formatter: (val: number) => formatTooltipValue(val, mode) },
+      y: { formatter: (val: number) => formatChartValue(val, mode, true) },
       custom: mode === 'traffic' ? buildTrafficTooltip : buildDualTooltip,
       style: { fontSize: '12px', fontFamily: 'inherit' }
     },

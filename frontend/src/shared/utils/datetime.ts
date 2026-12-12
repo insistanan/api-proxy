@@ -16,9 +16,9 @@ export function formatShortDateTime(value: DateInput): string {
   return new Date(value).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
 }
 
-/** 仅时分，例如 15:30。 */
-export function formatClockTime(value: DateInput, timeZone?: string): string {
-  return new Date(value).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone })
+/** 24 小时时钟，默认时分，可选显示秒。 */
+export function formatClockTime(value: DateInput, timeZone?: string, showSeconds = false): string {
+  return new Date(value).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', second: showSeconds ? '2-digit' : undefined, hourCycle: 'h23', timeZone })
 }
 
 /** 空值（含 0）返回 fallback，无法解析时返回原值便于排查，否则按 format 格式化。 */

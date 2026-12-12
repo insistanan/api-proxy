@@ -1,24 +1,24 @@
 <template>
-  <article class="flex min-w-0 flex-col gap-3 rounded-panel border border-border bg-card p-4">
+  <article class="flex min-w-0 flex-col gap-3 rounded-panel border border-border bg-card p-4 transition-colors" :class="selected ? 'border-primary/60 bg-primary/5' : 'hover:border-primary/30'">
     <div class="flex items-start gap-3">
-      <input :checked="selected" type="checkbox" :aria-label="`选择 ${entry.title}`" class="mt-1 size-4 shrink-0 accent-primary" @change="$emit('select', ($event.target as HTMLInputElement).checked)" />
+      <input :checked="selected" :disabled="busy" type="checkbox" :aria-label="`选择 ${entry.title}`" class="mt-1 size-4 shrink-0 accent-primary" @change="$emit('select', ($event.target as HTMLInputElement).checked)" />
       <h2 class="min-w-0 flex-1 break-words text-base font-semibold">{{ entry.title }}</h2>
       <span v-if="entry.pinned" class="shrink-0 text-xs text-primary">已置顶</span>
     </div>
     <div v-if="entry.tags.length" class="flex flex-wrap gap-1.5"><span v-for="tag in entry.tags" :key="tag" class="break-all rounded-control bg-muted px-2 py-1 text-xs text-muted-foreground">{{ tag }}</span></div>
-    <p class="line-clamp-5 whitespace-pre-wrap break-words text-sm leading-relaxed text-muted-foreground">{{ entry.content }}</p>
-    <p class="mt-auto text-xs text-muted-foreground">更新于 {{ formatDateTimeOr(entry.updatedAt, '未知') }}</p>
-    <div class="flex flex-wrap items-center gap-2 border-t border-border pt-3">
-      <UiButton color="primary" size="small" prepend-icon="mdi-content-copy" @click="copyText(entry.content, '提示词正文已复制')">复制内容</UiButton>
-      <UiButton size="small" variant="tonal" @click="$emit('share')">分享</UiButton>
-      <UiButton size="small" variant="text" :disabled="busy" @click="$emit('edit')">查看 / 编辑</UiButton>
-      <UiButton size="small" variant="text" :disabled="busy" @click="$emit('pin')">{{ entry.pinned ? '取消置顶' : '置顶' }}</UiButton>
-      <UiButton size="small" variant="text" color="error" :disabled="busy" @click="$emit('remove')">删除</UiButton>
+    <p class="line-clamp-6 whitespace-pre-wrap break-words text-sm leading-relaxed text-muted-foreground">{{ entry.content }}</p>
+    <p class="text-xs text-muted-foreground">更新于 {{ formatDateTimeOr(entry.updatedAt, '未知') }}</p>
+    <div class="flex flex-wrap items-center gap-1 border-t border-border pt-3">
+      <TooltipButton text="复制内容" icon="mdi-content-copy" color="primary" :aria-label="`复制 ${entry.title} 的内容`" @click="copyText(entry.content, '提示词正文已复制')" />
+      <TooltipButton text="分享" icon="mdi-share-variant" :aria-label="`分享 ${entry.title}`" @click="$emit('share')" />
+      <TooltipButton text="查看 / 编辑" icon="mdi-pencil" :disabled="busy" :aria-label="`查看或编辑 ${entry.title}`" @click="$emit('edit')" />
+      <TooltipButton :text="entry.pinned ? '取消置顶' : '置顶'" :icon="entry.pinned ? 'mdi-pin' : 'mdi-pin-outline'" :color="entry.pinned ? 'primary' : undefined" :disabled="busy" :aria-label="entry.pinned ? `取消置顶 ${entry.title}` : `置顶 ${entry.title}`" @click="$emit('pin')" />
+      <TooltipButton text="删除" icon="mdi-delete" color="error" :disabled="busy" :aria-label="`删除 ${entry.title}`" @click="$emit('remove')" />
     </div>
   </article>
 </template>
 <script setup lang="ts">
-import UiButton from '@/shared/ui/button/Button.vue'
+import TooltipButton from '@/shared/ui/button/TooltipButton.vue'
 import { useClipboard } from '@/shared/composables/useClipboard'
 import { formatDateTimeOr } from '@/shared/utils/datetime'
 import type { PromptSnippet } from '@/types/prompt-library'

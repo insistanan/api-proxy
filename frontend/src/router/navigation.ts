@@ -1,14 +1,20 @@
 // 顶部导航与页面说明共用一份配置，路由组件仍由 router/index.ts 懒加载。
-// 所有入口平铺在顶栏，一次点击即可到达；分组只用于视觉归类，不产生二级菜单。
 export interface NavigationItem {
   label: string
   to: string
   description: string
 }
 
-export const navigationGroups: Array<{ key: string; label: string; items: NavigationItem[] }> = [
+export interface NavigationGroup {
+  key: string
+  label: string
+  defaultTo: string
+  items: NavigationItem[]
+}
+
+export const navigationGroups: NavigationGroup[] = [
   {
-    key: 'channels', label: '渠道协议',
+    key: 'channels', label: '渠道协议', defaultTo: '/channels/messages',
     items: [
       { label: 'Messages', to: '/channels/messages', description: '管理 Claude Messages 入口的渠道与模型分组。' },
       { label: 'Responses', to: '/channels/responses', description: '管理 OpenAI Responses 入口的渠道与模型分组。' },
@@ -20,7 +26,7 @@ export const navigationGroups: Array<{ key: string; label: string; items: Naviga
     ]
   },
   {
-    key: 'activity', label: '运行观测',
+    key: 'activity', label: '运行观测', defaultTo: '/logs',
     items: [
       { label: '用量', to: '/usage-journal', description: '查看每日用量、用量日历与森林成长。' },
       { label: '对话', to: '/conversations', description: '查看网关对话，以及五种客户端保存的本机会话。' },
@@ -29,7 +35,7 @@ export const navigationGroups: Array<{ key: string; label: string; items: Naviga
     ]
   },
   {
-    key: 'clients', label: '客户端配置',
+    key: 'clients', label: '客户端配置', defaultTo: '/gpt',
     items: [
       { label: 'Claude Code', to: '/claude-code', description: '连接代理，配置模型与 Claude Code 客户端选项。' },
       { label: 'GPT', to: '/gpt', description: '连接代理，管理 Codex 的模型与客户端配置。' },
@@ -40,9 +46,13 @@ export const navigationGroups: Array<{ key: string; label: string; items: Naviga
     ]
   },
   {
-    key: 'extensions', label: '工具与扩展',
+    key: 'extensions', label: '工具与扩展', defaultTo: '/skills',
     items: [
-      { label: '拓展', to: '/skills', description: '统一管理 Skills、MCP、客户端插件与常用提示词。' },
+      { label: 'SKILLS', to: '/skills', description: '发现、安装并管理各客户端使用的技能。' },
+      { label: 'MCP', to: '/mcp', description: '管理工具服务器，并按客户端启用与分发。' },
+      { label: '插件', to: '/plugins', description: '查看已安装插件、浏览推荐及管理市场源。' },
+      { label: '提示词', to: '/prompts', description: '保存、整理、分享和导入常用提示词。' },
+      { label: '备忘录', to: '/memo', description: '记录文本和附件，按状态整理待办事项。' },
       { label: '主人不在家', to: '/groupchat', description: '查看模型群聊，管理成员与发言设置。' }
     ]
   }

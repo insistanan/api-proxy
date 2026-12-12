@@ -245,6 +245,10 @@ func (g *CmdGate) latestDecision(ctx context.Context, conversationID, commandHas
 
 // askModel 记录实际调用的身份、渠道和结论，供对话与日志相互追溯。
 func (g *CmdGate) askModel(ctx context.Context, metadata HookContext, match sensitive.CommandMatch, settings config.DangerousCmdAIGateConfig) (review sensitive.CommandAIReview, err error) {
+	return g.askModelWithAI(ctx, metadata, match, settings, g.cfgManager.GetGlobalAISettings())
+}
+
+func (g *CmdGate) askModelWithAI(ctx context.Context, metadata HookContext, match sensitive.CommandMatch, settings config.DangerousCmdAIGateConfig, global config.GlobalAISettings) (review sensitive.CommandAIReview, err error) {
 	startedAt := time.Now()
 	review.RequestID = "cmd-gate-" + logger.NewRequestID()
 	defer func() {
@@ -281,7 +285,12 @@ func (g *CmdGate) askModel(ctx context.Context, metadata HookContext, match sens
 		ConversationID:  metadata.ConversationID,
 		APIType:         "cmd_gate",
 	}
-	result, err := g.caller.Call(ctx, settings.ChannelID, prompt)
+	var result *llmgate.CallResult
+	if settings.ChannelID == "" && settings.Model == "" && prompt.Decision == nil && global.Enabled {
+		result, err = g.caller.CallGlobal(ctx, global, prompt)
+	} else {
+		result, err = g.caller.Call(ctx, settings.ChannelID, prompt)
+	}
 	if err != nil {
 		return review, err
 	}
@@ -541,9 +550,13 @@ func (g *CmdGate) AddDecision(conversationID, decision, rule, command string, co
 
 // reviewWithCache 合并同会话同命令的首次 AI 调用，同时限制实际模型并发。
 func (g *CmdGate) reviewWithCache(ctx context.Context, metadata HookContext, match sensitive.CommandMatch) (sensitive.CommandAIReview, error) {
-	commandSettings := g.cfgManager.GetContentSafetyConfig().DangerousCmd
+	snapshot := g.cfgManager.GetSettings()
+	commandSettings := snapshot.ContentSafety.DangerousCmd
 	settings := commandSettings.AIGate
-	policy, err := json.Marshal(commandSettings)
+	policy, err := json.Marshal(struct {
+		Command config.DangerousCmdConfig
+		AI      config.GlobalAISettings
+	}{commandSettings, snapshot.AI})
 	if err != nil {
 		return sensitive.CommandAIReview{}, fmt.Errorf("序列化命令审核配置失败: %w", err)
 	}
@@ -595,7 +608,7 @@ func (g *CmdGate) reviewWithCache(ctx context.Context, metadata HookContext, mat
 	go func() {
 		defer finish()
 		defer cancel()
-		review, callErr := g.askModel(callCtx, metadata, match, settings)
+		review, callErr := g.askModelWithAI(callCtx, metadata, match, settings, snapshot.AI)
 		<-g.reviewSlots
 		g.aiReviewMu.Lock()
 		flight.review, flight.err = review, callErr

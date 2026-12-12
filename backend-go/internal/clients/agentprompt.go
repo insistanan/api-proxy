@@ -1,5 +1,5 @@
 // agentprompt.go 智能体客户端全局提示词文件读写：
-// 为各客户端配置页（Claude Code / GPT(Codex) / OpenCode / pi / DSH）提供
+// 为各客户端配置页提供
 // "读取 + 编辑保存"各自全局提示词文件的统一入口。
 //
 // 设计要点：
@@ -29,11 +29,7 @@ const agentPromptContentMaxBytes = 1 << 20
 
 // agentPromptSpec 描述一个智能体客户端的全局提示词文件。
 type agentPromptSpec struct {
-	// displayName 展示名（卡片标题）。
 	displayName string
-	// fileName 提示词文件名（各客户端约定不同：CLAUDE.md / AGENTS.md）。
-	fileName string
-	// resolvePath 解析提示词文件绝对路径；失败返回错误（不静默回退临时目录）。
 	resolvePath func() (string, error)
 }
 
@@ -41,60 +37,55 @@ type agentPromptSpec struct {
 var agentPromptSpecs = map[string]agentPromptSpec{
 	"claude-code": {
 		displayName: "Claude Code",
-		fileName:    "CLAUDE.md",
 		resolvePath: resolveClaudeCodePromptPath,
 	},
 	"codex": {
 		displayName: "Codex",
-		fileName:    "AGENTS.md",
 		resolvePath: resolveCodexPromptPath,
 	},
 	"opencode": {
 		displayName: "OpenCode",
-		fileName:    "AGENTS.md",
 		resolvePath: resolveOpenCodePromptPath,
 	},
 	"pi": {
 		displayName: "pi",
-		fileName:    "AGENTS.md",
 		resolvePath: resolvePiPromptPath,
 	},
 	"dsh": {
 		displayName: "DSH",
-		fileName:    "AGENTS.md",
 		resolvePath: resolveDSHPromptPath,
+	},
+	"antigravity": {
+		displayName: "Antigravity CLI",
+		resolvePath: resolveAntigravityPromptPath,
 	},
 }
 
-// resolveClaudeCodePromptPath 解析 Claude Code 全局提示词：
-// CLAUDE_CONFIG_DIR 指定时取该目录，否则 ~/.claude/CLAUDE.md。
+func resolveAntigravityPromptPath() (string, error) {
+	return resolvePromptPath("", filepath.Join(".gemini", "GEMINI.md"))
+}
+
 func resolveClaudeCodePromptPath() (string, error) {
-	if configDir := strings.TrimSpace(os.Getenv("CLAUDE_CONFIG_DIR")); configDir != "" {
-		return absolutePath(filepath.Join(configDir, "CLAUDE.md")), nil
+	return resolvePromptPath("CLAUDE_CONFIG_DIR", filepath.Join(".claude", "CLAUDE.md"))
+}
+
+func resolveCodexPromptPath() (string, error) {
+	return resolvePromptPath("CODEX_HOME", filepath.Join(".codex", "AGENTS.md"))
+}
+
+func resolvePromptPath(env, fallback string) (string, error) {
+	if configured := strings.TrimSpace(os.Getenv(env)); env != "" && configured != "" {
+		abs, err := filepath.Abs(configured)
+		if err != nil {
+			return "", fmt.Errorf("解析 %s 失败: %w", env, err)
+		}
+		return filepath.Join(abs, filepath.Base(fallback)), nil
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", fmt.Errorf("无法解析用户主目录: %w", err)
 	}
-	return filepath.Join(home, ".claude", "CLAUDE.md"), nil
-}
-
-// resolveCodexPromptPath 解析 Codex 全局提示词：CODEX_HOME 指定时取该目录，
-// 否则 ~/.codex/AGENTS.md。
-func resolveCodexPromptPath() (string, error) {
-	configDir := strings.TrimSpace(os.Getenv("CODEX_HOME"))
-	if configDir == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return "", fmt.Errorf("无法解析用户主目录: %w", err)
-		}
-		configDir = filepath.Join(home, ".codex")
-	}
-	abs, err := filepath.Abs(configDir)
-	if err != nil {
-		return "", fmt.Errorf("解析 CODEX_HOME 失败: %w", err)
-	}
-	return filepath.Join(abs, "AGENTS.md"), nil
+	return filepath.Join(home, fallback), nil
 }
 
 // resolveOpenCodePromptPath 解析 OpenCode 全局提示词：
@@ -131,18 +122,7 @@ func resolvePiPromptPath() (string, error) {
 // resolveDSHPromptPath 解析 DSH 全局提示词：DSH_HOME 指定时取该目录，
 // 否则 ~/.dsh/AGENTS.md（与 resolveDSHHome 同一约定）。
 func resolveDSHPromptPath() (string, error) {
-	if home := strings.TrimSpace(os.Getenv("DSH_HOME")); home != "" {
-		abs, err := filepath.Abs(home)
-		if err != nil {
-			return "", fmt.Errorf("解析 DSH_HOME 失败: %w", err)
-		}
-		return filepath.Join(abs, "AGENTS.md"), nil
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", fmt.Errorf("无法解析用户主目录: %w", err)
-	}
-	return filepath.Join(home, ".dsh", "AGENTS.md"), nil
+	return resolvePromptPath("DSH_HOME", filepath.Join(".dsh", "AGENTS.md"))
 }
 
 // AgentPromptFileResponse GET 的响应体。
@@ -253,47 +233,135 @@ func SaveAgentPrompt(agent string, req SaveAgentPromptRequest) (AgentPromptSaveR
 	return AgentPromptSaveResult{Success: true, Path: path, SizeBytes: len(data)}, nil
 }
 
-// checkAgentPromptWritable 探测提示词文件是否可写。
-// 保存经 atomicfile（同目录临时文件 → rename 替换），因此目录必须可建临时文件；
-// 文件已存在时还需文件本身可写（Windows 只读属性会让 rename 替换失败）。
-// 探测失败一律按不可写处理，由调用方决定如何向用户表达。
-func checkAgentPromptWritable(path string) bool {
-	dir := filepath.Dir(path)
-	info, err := os.Stat(dir)
-	if err != nil || !info.IsDir() {
-		return false
+// agentPromptApplyOrder 批量写入的固定顺序，保证结果顺序稳定。
+var agentPromptApplyOrder = []string{"claude-code", "codex", "opencode", "pi", "dsh", "antigravity"}
+
+// AgentPromptApplyResult 单个智能体的批量写入结果。
+type AgentPromptApplyResult struct {
+	Agent       string `json:"agent"`
+	DisplayName string `json:"displayName"`
+	Path        string `json:"path"`
+	Success     bool   `json:"success"`
+	Error       string `json:"error,omitempty"`
+}
+
+// AgentPromptApplyAllResult 批量写入的汇总结果。
+type AgentPromptApplyAllResult struct {
+	Success bool                     `json:"success"`
+	Results []AgentPromptApplyResult `json:"results"`
+}
+
+// ApplyAgentPromptToAll 将同一份提示词写入全部受支持智能体的全局提示词文件。
+// 单个智能体失败不阻断其余目标，结果逐项返回；内容超限时整体拒绝。
+// 不传 version 是因为设置页可能带着未保存的编辑内容，此处只关心要写入的正文。
+func ApplyAgentPromptToAll(content string) (AgentPromptApplyAllResult, error) {
+	if len(content) > agentPromptContentMaxBytes {
+		return AgentPromptApplyAllResult{}, invalidClientInput(fmt.Errorf("提示词内容不能超过 %d 字节", agentPromptContentMaxBytes))
 	}
-	probe, err := os.CreateTemp(dir, ".agent-prompt-writable-test-*")
+	result := AgentPromptApplyAllResult{Success: true}
+	data := []byte(content)
+	for _, agent := range agentPromptApplyOrder {
+		spec := agentPromptSpecs[agent]
+		item := AgentPromptApplyResult{Agent: agent, DisplayName: spec.displayName}
+		path, err := spec.resolvePath()
+		if err != nil {
+			item.Error = fmt.Sprintf("解析提示词文件路径失败: %v", err)
+		} else {
+			item.Path = path
+			item.Error = writeAgentPrompt(path, data)
+		}
+		item.Success = item.Error == ""
+		if !item.Success {
+			result.Success = false
+		}
+		result.Results = append(result.Results, item)
+	}
+	return result, nil
+}
+
+// writeAgentPrompt 备份并原子替换单个提示词文件，返回可读错误（成功为空串）。
+func writeAgentPrompt(path string, data []byte) string {
+	if !checkAgentPromptWritable(path) {
+		return fmt.Sprintf("文件不可写（可能只读或无写入权限）: %s；%s", path, probeAgentPromptWriteError(path))
+	}
+	previous, err := filetxn.Read(path)
 	if err != nil {
-		return false
+		return fmt.Sprintf("读取原提示词失败: %v", err)
 	}
-	probe.Close()
-	os.Remove(probe.Name())
+	if err := filetxn.Replace(path, previous, data, filepath.Dir(path), 0600); err != nil {
+		return fmt.Sprintf("保存提示词失败: %v", err)
+	}
+	return ""
+}
+
+// checkAgentPromptWritable 探测提示词文件是否可写。
+// 文件已存在时要求文件本身可写（Windows 只读属性会让替换失败）；
+// 文件不存在时保存经 atomicfile 自动创建目录并写临时文件，
+// 因此沿父目录向上找到最近存在的目录，探测能否创建临时文件即可。
+// 目录缺失本身不算不可写，首次保存会自动创建。
+func checkAgentPromptWritable(path string) bool {
 	if file, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0600); err == nil {
 		file.Close()
 		return true
-	} else {
-		// 文件存在但打不开（只读 / 权限不足）→ 不可写；不存在 → 首次创建，目录可写即可
-		return os.IsNotExist(err)
+	} else if !os.IsNotExist(err) {
+		return false
+	}
+	dir := filepath.Dir(path)
+	for {
+		info, err := os.Stat(dir)
+		if err == nil {
+			if !info.IsDir() {
+				return false
+			}
+			probe, err := os.CreateTemp(dir, ".agent-prompt-writable-test-*")
+			if err != nil {
+				return false
+			}
+			name := probe.Name()
+			probe.Close()
+			return os.Remove(name) == nil
+		}
+		if !os.IsNotExist(err) {
+			return false
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return false
+		}
+		dir = parent
 	}
 }
 
 // probeAgentPromptWriteError 生成不可写原因的可读描述，用于错误详情展示。
 func probeAgentPromptWriteError(path string) string {
-	dir := filepath.Dir(path)
-	if info, err := os.Stat(dir); err != nil {
-		return fmt.Sprintf("目录不存在或不可访问: %s（%v）", dir, err)
-	} else if !info.IsDir() {
-		return fmt.Sprintf("路径不是目录: %s", dir)
-	}
 	if _, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0600); err != nil && !os.IsNotExist(err) {
 		return fmt.Sprintf("打开文件 %s 失败: %v", path, err)
 	}
-	if probe, err := os.CreateTemp(dir, ".agent-prompt-writable-test-*"); err != nil {
-		return fmt.Sprintf("目录 %s 无法创建临时文件: %v", dir, err)
-	} else {
-		probe.Close()
-		os.Remove(probe.Name())
+	dir := filepath.Dir(path)
+	for {
+		info, err := os.Stat(dir)
+		if err == nil {
+			if !info.IsDir() {
+				return fmt.Sprintf("路径不是目录: %s", dir)
+			}
+			probe, err := os.CreateTemp(dir, ".agent-prompt-writable-test-*")
+			if err != nil {
+				return fmt.Sprintf("目录 %s 无法创建临时文件: %v", dir, err)
+			}
+			name := probe.Name()
+			probe.Close()
+			if err := os.Remove(name); err != nil {
+				return fmt.Sprintf("目录 %s 无法删除临时文件: %v", dir, err)
+			}
+			return "未知原因，请检查文件属性与运行用户权限"
+		}
+		if !os.IsNotExist(err) {
+			return fmt.Sprintf("目录不存在或不可访问: %s（%v）", dir, err)
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return fmt.Sprintf("路径没有可访问的根目录: %s", path)
+		}
+		dir = parent
 	}
-	return "未知原因，请检查文件属性与运行用户权限"
 }

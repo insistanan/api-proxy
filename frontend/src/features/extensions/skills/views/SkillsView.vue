@@ -66,6 +66,7 @@
     <SkillUpdatesDialog v-model="updatesDialog" @updated="loadSkills" />
     <SkillsLocationsPanel />
     <SkillsFilterBar />
+    <AISearchPanel v-model:selected-ids="aiSelectedIds" scope="Skills" :items="aiItems" :searcher="aiApi.search" :prepare="prepareAIItems" class="mb-4" />
 
     <UiProgress v-if="loading" indeterminate color="primary" class="mb-4" />
 
@@ -101,7 +102,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import UiButton from '@/shared/ui/button/Button.vue'
 import UiAlert from '@/shared/ui/feedback/Alert.vue'
 import UiProgress from '@/shared/ui/feedback/Progress.vue'
@@ -110,6 +111,10 @@ import UiList from '@/shared/ui/navigation/List.vue'
 import UiListItem from '@/shared/ui/navigation/ListItem.vue'
 import UiMenu from '@/shared/ui/overlay/Menu.vue'
 import PageHeader from '@/shared/components/layout/PageHeader.vue'
+import AISearchPanel from '@/shared/components/ai/AISearchPanel.vue'
+import { aiApi } from '@/api/ai'
+import { skillsApi } from '@/api/skills'
+import type { AISearchItem } from '@/types/ai'
 
 defineProps<{ embedded?: boolean }>()
 import ConfirmDialog from '@/shared/components/overlay/ConfirmDialog.vue'
@@ -145,6 +150,7 @@ const {
   syncing,
   consolidating,
   displayLanguage,
+  aiSelectedIds,
   loadSkills,
   syncManifest,
   consolidateInstalledSkills,
@@ -161,6 +167,38 @@ const {
 const { openDiscover } = discovery
 const { openBatchTranslation, batchTargets, batchResultDialog } = batch
 const updatesDialog = ref(false)
+const aiItems = computed(() => catalog.skills.value.map(skill => ({
+  id: `${skill.locationKey}:${skill.name}`,
+  title: skill.displayName || skill.name,
+  content: [skill.description, skill.translatedDescription, skill.note].filter(Boolean).join('\n'),
+  tags: [skill.agent, skill.sourceType, skill.repository].filter((value): value is string => !!value),
+  group: skill.group,
+  category: skill.agent
+})))
+
+async function prepareAIItems(items: AISearchItem[], signal: AbortSignal): Promise<AISearchItem[]> {
+  const skills = new Map(catalog.skills.value.map(skill => [`${skill.locationKey}:${skill.name}`, skill]))
+  const result = [...items]
+  let index = 0
+  async function worker() {
+    while (index < items.length) {
+      signal.throwIfAborted()
+      const current = index++
+      const item = items[current]!
+      const skill = skills.get(item.id)
+      if (!skill) throw new Error(`Skill「${item.title}」已变化，请刷新后搜索`)
+      try {
+        const document = await skillsApi.getSkillContent(skill.locationKey, skill.name, signal)
+        result[current] = { ...item, content: `${item.content}\n${document.content}` }
+      } catch (cause) {
+        signal.throwIfAborted()
+        throw new Error(`读取 Skill「${item.title}」失败：${cause instanceof Error ? cause.message : String(cause)}`)
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(4, items.length) }, worker))
+  return result
+}
 </script>
 
 <style scoped>

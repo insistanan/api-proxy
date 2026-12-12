@@ -42,6 +42,7 @@ type SessionManager struct {
 	maxLoadedBytes    int
 	cacheIdleTTL      time.Duration // 缓存空闲超过该时长且无租约时退出内存，SQLite 历史保留；<= 0 表示不按空闲淘汰
 	budgetProvider    func() int    // 实时读取持久化设置；nil 时沿用 maxLoadedBytes
+	cleanupInterval   func() time.Duration
 	loadedBytes       int
 	sessionBytes      map[string]int
 	store             *sqliteStore
@@ -50,28 +51,32 @@ type SessionManager struct {
 	stopOnce          sync.Once
 }
 
-func NewPersistentSessionManager(path string, maxAge time.Duration, maxMessages int, maxTokens int) (*SessionManager, error) {
+func NewPersistentSessionManager(path string, maxAge time.Duration, maxMessages int, maxTokens int, cleanupInterval ...func() time.Duration) (*SessionManager, error) {
 	store, err := newSQLiteStore(path)
 	if err != nil {
 		return nil, err
 	}
-	sm := newSessionManager(maxAge, maxMessages, maxTokens, store)
+	sm := newSessionManager(maxAge, maxMessages, maxTokens, store, cleanupInterval...)
 	go sm.cleanupLoop()
 	return sm, nil
 }
 
 // NewPersistentSessionManagerWithDB 借用共享连接；Stop 只停止会话后台任务。
-func NewPersistentSessionManagerWithDB(db *sql.DB, maxAge time.Duration, maxMessages int, maxTokens int) (*SessionManager, error) {
+func NewPersistentSessionManagerWithDB(db *sql.DB, maxAge time.Duration, maxMessages int, maxTokens int, cleanupInterval ...func() time.Duration) (*SessionManager, error) {
 	store, err := newSQLiteStoreWithDB(db)
 	if err != nil {
 		return nil, err
 	}
-	sm := newSessionManager(maxAge, maxMessages, maxTokens, store)
+	sm := newSessionManager(maxAge, maxMessages, maxTokens, store, cleanupInterval...)
 	go sm.cleanupLoop()
 	return sm, nil
 }
 
-func newSessionManager(maxAge time.Duration, maxMessages int, maxTokens int, store *sqliteStore) *SessionManager {
+func newSessionManager(maxAge time.Duration, maxMessages int, maxTokens int, store *sqliteStore, cleanupInterval ...func() time.Duration) *SessionManager {
+	interval := func() time.Duration { return 5 * time.Minute }
+	if len(cleanupInterval) > 0 && cleanupInterval[0] != nil {
+		interval = cleanupInterval[0]
+	}
 	return &SessionManager{
 		sessions:          make(map[string]*Session),
 		active:            make(map[string]int),
@@ -86,6 +91,7 @@ func newSessionManager(maxAge time.Duration, maxMessages int, maxTokens int, sto
 		cacheIdleTTL:      10 * time.Minute,
 		sessionBytes:      make(map[string]int),
 		store:             store,
+		cleanupInterval:   interval,
 		stopCh:            make(chan struct{}),
 		doneCh:            make(chan struct{}),
 	}
@@ -420,12 +426,17 @@ func (sm *SessionManager) commitSnapshot(ctx context.Context, current *Session, 
 
 func (sm *SessionManager) cleanupLoop() {
 	defer close(sm.doneCh)
-	ticker := time.NewTicker(5 * time.Minute)
+	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()
+	lastCleanup := time.Now()
 	for {
 		select {
-		case <-ticker.C:
+		case now := <-ticker.C:
+			if now.Sub(lastCleanup) < sm.cleanupInterval() {
+				continue
+			}
 			sm.cleanup()
+			lastCleanup = now
 		case <-sm.stopCh:
 			return
 		}

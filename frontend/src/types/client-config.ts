@@ -11,7 +11,24 @@ export interface AntigravitySettings {
 // ============== 全局提示词（客户端配置页"全局提示词"卡片） ==============
 
 /** 支持全局提示词管理的智能体标识（与后端 agentPromptSpecs 白名单对应） */
-export type AgentPromptAgent = 'claude-code' | 'codex' | 'opencode' | 'pi' | 'dsh'
+export type AgentPromptAgent = 'claude-code' | 'codex' | 'opencode' | 'pi' | 'dsh' | 'antigravity'
+
+/** POST /api/settings/agent-prompts/apply-all 的单个智能体结果 */
+export interface AgentPromptApplyResult {
+  agent: AgentPromptAgent
+  displayName: string
+  path: string
+  success: boolean
+  /** 失败原因（成功时不返回） */
+  error?: string
+}
+
+/** POST /api/settings/agent-prompts/apply-all 的响应 */
+export interface AgentPromptApplyAllResult {
+  /** 全部智能体都写入成功时为 true */
+  success: boolean
+  results: AgentPromptApplyResult[]
+}
 
 /** GET /api/settings/agent-prompt/:agent 的响应 */
 export interface AgentPromptFile {

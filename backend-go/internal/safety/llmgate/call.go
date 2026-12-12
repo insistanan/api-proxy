@@ -51,6 +51,122 @@ type Caller struct {
 	RequestLogStore *metrics.RequestLogStore
 	// TimeoutSecs 单次 Call 的整体超时；0 取 DefaultTimeoutSecs。
 	TimeoutSecs int
+	// RankModels 由装配层按协议及已记录成功率返回可用的渠道模型顺序。
+	RankModels func(context.Context, string) ([]RankedModel, error)
+}
+
+type RankedModel struct {
+	ChannelID string
+	Model     string
+}
+
+var ErrNoAvailableChannel = errors.New("没有可用的内部调用渠道")
+
+func IsModelUnavailable(err error) bool {
+	var attempt *gateAttemptError
+	return errors.Is(err, ErrNoAvailableChannel) ||
+		(errors.As(err, &attempt) && upstreamreq.ClassifyResponseError(attempt.Body) == upstreamreq.ErrorModelUnsupported)
+}
+
+func canRetryGlobal(err error) bool {
+	if upstreamcontrol.IsLocalError(err) {
+		return false
+	}
+	var attempt *gateAttemptError
+	if !errors.As(err, &attempt) {
+		return true
+	}
+	switch upstreamreq.ClassifyResponseError(attempt.Body) {
+	case upstreamreq.ErrorRequestRejected:
+		return false
+	case upstreamreq.ErrorModelUnsupported, upstreamreq.ErrorCredential:
+		return true
+	default:
+		return isRetryable(err)
+	}
+}
+
+// CallGlobal 优先使用配置渠道，失败后按同协议的成功率排名切换渠道模型。
+func (c *Caller) CallGlobal(ctx context.Context, settings config.GlobalAISettings, prompt Prompt) (*CallResult, error) {
+	if c == nil || c.CfgManager == nil {
+		return nil, fmt.Errorf("内部调用器未初始化")
+	}
+	if !settings.Enabled {
+		return nil, fmt.Errorf("全局 AI 未启用")
+	}
+	if err := config.ValidateGlobalAISettings(settings); err != nil {
+		return nil, err
+	}
+	kind, err := globalAIKind(settings.Protocol)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, c.timeoutDuration())
+	defer cancel()
+	prompt.Protocol = "chat"
+	prompt.ChannelKind = kind
+	prompt.PoolID = ""
+	prompt.Model = settings.Model
+	prompt.ModelMode = ModelMapped
+	prompt.AllowUnlistedModel = false
+	prompt.SingleChannel = true
+	result, callErr := c.Call(ctx, settings.ChannelID, prompt)
+	if callErr == nil {
+		return result, nil
+	}
+	if !settings.RetryOnFailure || ctx.Err() != nil || !canRetryGlobal(callErr) {
+		return nil, callErr
+	}
+	if c.RankModels == nil {
+		return nil, errors.Join(callErr, fmt.Errorf("全局 AI 成功率查询未初始化"))
+	}
+	ranked, err := c.RankModels(ctx, settings.Protocol)
+	if err != nil {
+		return nil, errors.Join(callErr, fmt.Errorf("读取全局 AI 渠道成功率失败: %w", err))
+	}
+	failed := map[string]bool{settings.ChannelID: true}
+	attempts := 1
+	for _, candidate := range ranked {
+		if attempts >= maxChannelAttempts {
+			break
+		}
+		if failed[candidate.ChannelID] {
+			continue
+		}
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		failed[candidate.ChannelID] = true
+		attempts++
+		retryPrompt := prompt
+		retryPrompt.Model = candidate.Model
+		retryPrompt.ModelMode = ModelResolved
+		retryPrompt.AllowUnlistedModel = true
+		result, err = c.Call(ctx, candidate.ChannelID, retryPrompt)
+		if err == nil {
+			return result, nil
+		}
+		callErr = errors.Join(callErr, err)
+		if !canRetryGlobal(err) {
+			break
+		}
+	}
+	return nil, callErr
+}
+
+func globalAIKind(protocol string) (scheduler.ChannelKind, error) {
+	switch protocol {
+	case "messages":
+		return scheduler.ChannelKindMessages, nil
+	case "responses":
+		return scheduler.ChannelKindResponses, nil
+	case "chat":
+		return scheduler.ChannelKindChat, nil
+	case "gemini":
+		return scheduler.ChannelKindGemini, nil
+	default:
+		return "", fmt.Errorf("全局 AI 协议无效: %q", protocol)
+	}
 }
 
 // CallResult 是一次内部调用的结果。
@@ -129,7 +245,7 @@ func (c *Caller) Call(ctx context.Context, channelID string, prompt Prompt) (res
 			}
 		}
 	}()
-	if c.EnvConfig != nil && c.EnvConfig.Current().EnableRequestLogs && trace.APIType != "cmd_gate" {
+	if c.EnvConfig != nil && c.EnvConfig.Current().EnableRequestLogs && trace.APIType != "cmd_gate" && trace.APIType != "ai_search" {
 		body, bodyErr := buildClaudeRequestBody(prompt.Model, prompt)
 		if bodyErr != nil {
 			return nil, bodyErr
@@ -164,7 +280,7 @@ func (c *Caller) Call(ctx context.Context, channelID string, prompt Prompt) (res
 	if channelID != "" {
 		selection, err := pickChannelForScope(callCtx, c.CfgManager, c.ChannelScheduler, channelID, prompt.Model, nil, kinds, prompt.PoolID)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("%w: %w", ErrNoAvailableChannel, err)
 		}
 		return c.callOnChannel(callCtx, selection, prompt, trace)
 	}
@@ -198,7 +314,7 @@ func (c *Caller) Call(ctx context.Context, channelID string, prompt Prompt) (res
 			if lastErr != nil {
 				return nil, fmt.Errorf("%w（换渠道重试后仍失败）", lastErr)
 			}
-			return nil, err
+			return nil, fmt.Errorf("%w: %w", ErrNoAvailableChannel, err)
 		}
 		result, callErr := c.callOnChannel(callCtx, selection, prompt, trace)
 		if callErr == nil {
@@ -486,7 +602,7 @@ func (c *Caller) sendRequest(
 	trace.firstTokenMs = 0
 	trace.stream = false
 	timeout := c.timeoutDuration()
-	if c.EnvConfig != nil && c.EnvConfig.Current().EnableRequestLogs && trace.APIType != "cmd_gate" {
+	if c.EnvConfig != nil && c.EnvConfig.Current().EnableRequestLogs && trace.APIType != "cmd_gate" && trace.APIType != "ai_search" {
 		body, readErr := io.ReadAll(request.Body)
 		_ = request.Body.Close()
 		if readErr != nil {
@@ -531,7 +647,7 @@ func (c *Caller) sendRequest(
 			body, requestErr = readBoundedResponse(response)
 		}
 		_ = response.Body.Close()
-		if requestErr == nil && c.EnvConfig != nil && c.EnvConfig.Current().EnableResponseLogs && trace.APIType != "cmd_gate" {
+		if requestErr == nil && c.EnvConfig != nil && c.EnvConfig.Current().EnableResponseLogs && trace.APIType != "cmd_gate" && trace.APIType != "ai_search" {
 			logger.RecordTraffic(logger.TrafficLog{
 				RequestID:   trace.RequestID,
 				AttemptID:   attemptID,

@@ -47,16 +47,16 @@ func (s *Store) GetContextOverview(ctx context.Context, key string) (ContextOver
 	if err != nil {
 		return result, fmt.Errorf("查询上下文趋势失败: %w", err)
 	}
-	for round := int64(1); rows.Next(); round++ {
+	var round int64
+	err = sqlitedb.VisitRows(rows, func(row sqlitedb.Scanner) error {
+		round++
 		var body, bootID string
-		if err := rows.Scan(&body, &bootID); err != nil {
-			rows.Close()
-			return result, err
+		if err := row.Scan(&body, &bootID); err != nil {
+			return err
 		}
 		summary, err := s.decodeIndexedSummary(body, bootID)
 		if err != nil {
-			rows.Close()
-			return result, err
+			return err
 		}
 		if len(result.Points) == 0 || result.Points[len(result.Points)-1].Calls >= result.BucketSize {
 			result.Points = append(result.Points, ContextTrendPoint{FirstAt: summary.StartedAt})
@@ -73,9 +73,8 @@ func (s *Store) GetContextOverview(ctx context.Context, key string) (ContextOver
 				point.PeakRound = round
 			}
 		}
-	}
-	err = rows.Err()
-	rows.Close()
+		return nil
+	})
 	if err != nil {
 		return result, err
 	}

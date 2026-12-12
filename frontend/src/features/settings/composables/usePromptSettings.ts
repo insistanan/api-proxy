@@ -4,6 +4,8 @@ import type { PromptEntry } from '@/types'
 import type { SettingsNotice as Notice } from '@/features/settings/composables/types'
 import { settingsSaver, updateSettingsSection } from '@/features/settings/composables/reportSettingsSaveError'
 import { formatDateTimeOr } from '@/shared/utils/datetime'
+import { settingsApi } from '@/api/settings'
+import { apiErrorText } from '@/shared/services/http'
 
 export function usePromptSettings(saving: Ref<boolean>, reloadRequired: Ref<boolean>) {
   const promptEntries = ref<PromptEntry[]>([])
@@ -11,6 +13,7 @@ export function usePromptSettings(saving: Ref<boolean>, reloadRequired: Ref<bool
   // 选中条目按对象引用而非版本号定位：重命名版本号时编辑器不会失焦丢失
   const selectedPromptEntry = ref<PromptEntry | null>(null)
   const promptNotice = ref<Notice>(null)
+  const applyingAll = ref(false)
   const { dirty: promptsDirty, markSaved } = useDraftSnapshot(() => [promptEntries.value, promptActiveVersion.value])
 
   const promptEntryTitle = (entry: PromptEntry): string => entry.version + (entry.note ? ` · ${entry.note}` : '')
@@ -57,6 +60,32 @@ export function usePromptSettings(saving: Ref<boolean>, reloadRequired: Ref<bool
     markSaved()
   }
 
+  // 把编辑器里当前版本的正文写入全部 Agent；未保存的编辑也会一并下发。
+  const applyToAllAgents = async () => {
+    const entry = selectedPromptEntry.value
+    if (applyingAll.value || !entry) return
+    if (!entry.content.trim()) {
+      promptNotice.value = { type: 'error', message: '提示词内容为空，不能应用到所有 Agent' }
+      return
+    }
+    promptNotice.value = null
+    applyingAll.value = true
+    try {
+      const result = await settingsApi.applyPromptToAllAgents({ content: entry.content })
+      const failed = result.results.filter(item => !item.success)
+      if (failed.length === 0) {
+        promptNotice.value = { type: 'success', message: `已写入全部 ${result.results.length} 个 Agent 的全局提示词文件（原文件已自动备份）` }
+      } else {
+        const detail = failed.map(item => `${item.displayName}：${item.error || '写入失败'}`).join('；')
+        promptNotice.value = { type: 'warning', message: `已写入 ${result.results.length - failed.length}/${result.results.length} 个 Agent；失败：${detail}` }
+      }
+    } catch (error) {
+      promptNotice.value = { type: 'error', message: '应用到所有 Agent 失败：' + apiErrorText(error) }
+    } finally {
+      applyingAll.value = false
+    }
+  }
+
   const savePromptSettings = settingsSaver(saving, reloadRequired, promptNotice)(async () => {
     const validationError = validatePromptsForSave()
     if (validationError) {
@@ -80,6 +109,8 @@ export function usePromptSettings(saving: Ref<boolean>, reloadRequired: Ref<bool
     addPromptVersion,
     removePromptVersion,
     setActivePromptVersion,
+    applyToAllAgents,
+    applyToAllBusy: applyingAll,
     savePromptSettings,
     saving
   }

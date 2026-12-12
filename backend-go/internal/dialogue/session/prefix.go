@@ -128,20 +128,19 @@ func loadOwnItems(ctx context.Context, q sessionQuerier, sessionID string, start
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	items := []string{}
-	for rows.Next() {
+	if err := sqlitedb.VisitRows(rows, func(row sqlitedb.Scanner) error {
 		var seq int
 		var text string
-		if err := rows.Scan(&seq, &text); err != nil {
-			return nil, err
+		if err := row.Scan(&seq, &text); err != nil {
+			return err
 		}
 		if seq != start+len(items) {
-			return nil, corruptHistory("会话 %s 的历史条目序号不连续: 期望 %d，实际 %d", sessionID, start+len(items), seq)
+			return corruptHistory("会话 %s 的历史条目序号不连续: 期望 %d，实际 %d", sessionID, start+len(items), seq)
 		}
 		items = append(items, text)
-	}
-	if err := rows.Err(); err != nil {
+		return nil
+	}); err != nil {
 		return nil, err
 	}
 	return items, nil

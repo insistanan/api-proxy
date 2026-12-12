@@ -34,6 +34,7 @@ type SQLiteStore struct {
 	flushInterval         time.Duration // 定时刷新间隔
 	retentionDays         int           // 数据保留天数
 	retentionDaysProvider func() int    // 可选热更新来源，构造后不修改函数本身
+	cleanupInterval       func() time.Duration
 
 	// 控制
 	stopCh    chan struct{}
@@ -51,6 +52,7 @@ type SQLiteStoreConfig struct {
 	DBPath                string // 数据库文件路径
 	RetentionDays         int    // 数据保留天数（3-30）
 	RetentionDaysProvider func() int
+	CleanupInterval       func() time.Duration
 }
 
 // 硬编码的内部配置
@@ -69,6 +71,10 @@ func NewSQLiteStore(cfg *SQLiteStoreConfig) (*SQLiteStore, error) {
 			DBPath:        ".config/metrics.db",
 			RetentionDays: 7,
 		}
+	}
+	cleanupInterval := cfg.CleanupInterval
+	if cleanupInterval == nil {
+		cleanupInterval = func() time.Duration { return time.Hour }
 	}
 
 	// 验证保留天数范围
@@ -111,6 +117,7 @@ func NewSQLiteStore(cfg *SQLiteStoreConfig) (*SQLiteStore, error) {
 		flushInterval:         defaultFlushInterval,
 		retentionDays:         cfg.RetentionDays,
 		retentionDaysProvider: cfg.RetentionDaysProvider,
+		cleanupInterval:       cleanupInterval,
 		stopCh:                make(chan struct{}),
 		flushWake:             make(chan struct{}, 1),
 	}
@@ -440,13 +447,18 @@ func (s *SQLiteStore) cleanupLoop() {
 	// 启动时先清理一次
 	s.doCleanup()
 
-	ticker := time.NewTicker(1 * time.Hour)
+	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()
+	lastCleanup := time.Now()
 
 	for {
 		select {
-		case <-ticker.C:
+		case now := <-ticker.C:
+			if now.Sub(lastCleanup) < s.cleanupInterval() {
+				continue
+			}
 			s.doCleanup()
+			lastCleanup = now
 		case <-s.stopCh:
 			return
 		}

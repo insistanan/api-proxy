@@ -10,6 +10,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"insistanan/api-proxy/internal/storage/sqlitedb"
 	"log"
 	"os"
 	"path/filepath"
@@ -50,6 +51,7 @@ type MappingStore struct {
 	mu               sync.RWMutex
 	closed           bool
 	closeOnce        sync.Once
+	purgeInterval    func() time.Duration
 	encKey           [32]byte
 	macKey           [32]byte
 	purgeStop        chan struct{}
@@ -62,7 +64,7 @@ type MappingStore struct {
 // NewMappingStore 打开（或创建）映射库并加载/生成主密钥。
 // masterKeyPath 指向 32 字节主密钥文件；文件不存在时生成随机密钥并写入（0600）。
 // masterKeyPath 为空表示"仅进程内"（不落盘）——返回 nil store，调用方按无持久化处理。
-func NewMappingStore(dbPath, masterKeyPath string) (*MappingStore, error) {
+func NewMappingStore(dbPath, masterKeyPath string, purgeInterval ...func() time.Duration) (*MappingStore, error) {
 	dbPath = strings.TrimSpace(dbPath)
 	masterKeyPath = strings.TrimSpace(masterKeyPath)
 	if dbPath == "" || masterKeyPath == "" {
@@ -87,11 +89,16 @@ func NewMappingStore(dbPath, masterKeyPath string) (*MappingStore, error) {
 	}
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
+	interval := func() time.Duration { return mappingPurgeEvery }
+	if len(purgeInterval) > 0 && purgeInterval[0] != nil {
+		interval = purgeInterval[0]
+	}
 	store := &MappingStore{
 		db:            db,
 		masterKeyPath: masterKeyPath,
 		encKey:        encKey,
 		macKey:        macKey,
+		purgeInterval: interval,
 		purgeStop:     make(chan struct{}),
 		purgeDone:     make(chan struct{}),
 	}
@@ -100,7 +107,7 @@ func NewMappingStore(dbPath, masterKeyPath string) (*MappingStore, error) {
 		_ = db.Close()
 		return nil, err
 	}
-	// 启动即清理一次过期/超额行，之后每日一次。
+	// 启动即清理一次过期/超额行，之后按配置周期维护。
 	if err := store.Purge(); err != nil {
 		_ = db.Close()
 		return nil, err
@@ -191,18 +198,20 @@ func (s *MappingStore) initSchema() error {
 
 func (s *MappingStore) purgeLoop() {
 	defer close(s.purgeDone)
-	ticker := time.NewTicker(mappingPurgeEvery)
-	defer ticker.Stop()
 	cacheTicker := time.NewTicker(time.Minute)
 	defer cacheTicker.Stop()
+	lastPurge := time.Now()
 	for {
 		select {
 		case now := <-cacheTicker.C:
 			s.scopeCache.purge(now)
-		case <-ticker.C:
+			if now.Sub(lastPurge) < s.purgeInterval() {
+				continue
+			}
 			if err := s.Purge(); err != nil {
 				log.Printf("[SensitiveData-Purge] 清理持久映射失败: %v", err)
 			}
+			lastPurge = now
 		case <-s.purgeStop:
 			return
 		}
@@ -269,11 +278,10 @@ func (s *MappingStore) lookupOriginalBatch(ctx context.Context, originals []stri
 	if err != nil {
 		return fmt.Errorf("批量查询持久映射失败: %w", err)
 	}
-	defer rows.Close()
-	for rows.Next() {
+	if err := sqlitedb.VisitRows(rows, func(row sqlitedb.Scanner) error {
 		var digest []byte
 		var placeholder string
-		if err := rows.Scan(&digest, &placeholder); err != nil {
+		if err := row.Scan(&digest, &placeholder); err != nil {
 			return fmt.Errorf("读取持久映射批次失败: %w", err)
 		}
 		original, ok := byHMAC[string(digest)]
@@ -281,12 +289,9 @@ func (s *MappingStore) lookupOriginalBatch(ctx context.Context, originals []stri
 			return fmt.Errorf("持久映射批次返回未知原文索引")
 		}
 		stored[original] = placeholder
-	}
-	if err := rows.Err(); err != nil {
+		return nil
+	}); err != nil {
 		return fmt.Errorf("读取持久映射批次失败: %w", err)
-	}
-	if err := rows.Close(); err != nil {
-		return fmt.Errorf("关闭持久映射批次失败: %w", err)
 	}
 	return nil
 }

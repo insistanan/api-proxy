@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/infra/upstreamcontrol"
 	"insistanan/api-proxy/internal/storage/sqlitedb"
 )
@@ -26,11 +27,10 @@ func (s *Store) chatSchedule(ctx context.Context) (chatSchedule, error) {
 	if err != nil {
 		return state, err
 	}
-	defer rows.Close()
-	for rows.Next() {
+	err = sqlitedb.VisitRows(rows, func(row sqlitedb.Scanner) error {
 		var key, value string
-		if err := rows.Scan(&key, &value); err != nil {
-			return state, err
+		if err := row.Scan(&key, &value); err != nil {
+			return err
 		}
 		switch key {
 		case "chat_enabled":
@@ -42,7 +42,7 @@ func (s *Store) chatSchedule(ctx context.Context) (chatSchedule, error) {
 		case "chat_next_round_at", "chat_active_until", "chat_active_rounds", "chat_summary_at":
 			n, err := strconv.ParseInt(value, 10, 64)
 			if err != nil || n < 0 {
-				return state, fmt.Errorf("群聊调度状态 %s 无效", key)
+				return fmt.Errorf("群聊调度状态 %s 无效", key)
 			}
 			switch key {
 			case "chat_next_round_at":
@@ -55,14 +55,19 @@ func (s *Store) chatSchedule(ctx context.Context) (chatSchedule, error) {
 				state.SummaryAt = n
 			}
 		}
-	}
-	return state, rows.Err()
+		return nil
+	})
+	return state, err
 }
 func nextRoundAt(now time.Time, minutes int, active bool, random float64) int64 {
+	return scheduledRoundAt(now, minutes, active, random, config.DefaultScheduleSettings())
+}
+func scheduledRoundAt(now time.Time, minutes int, active bool, random float64, schedule config.ScheduleSettings) int64 {
 	if active {
-		minutes = 10
+		minutes = schedule.ChatActiveMinutes
 	}
-	return now.Add(time.Duration(float64(time.Duration(minutes)*time.Minute) * (0.7 + 0.6*random))).UnixMilli()
+	jitter := float64(schedule.ChatJitterPercent) / 100
+	return now.Add(time.Duration(float64(time.Duration(minutes)*time.Minute) * (1 - jitter + 2*jitter*random))).UnixMilli()
 }
 
 // runChatJobs 负责群聊开关切换、成员同步和摘要、人设、头像三类后台任务。
@@ -104,7 +109,7 @@ func (s *Service) runChatJobs(ctx context.Context) error {
 func (s *Service) enableChat(ctx context.Context) error {
 	if err := sqlitedb.WithWriteTx(ctx, s.store.db, "Insights", func(tx *sql.Tx) error {
 		now := time.Now()
-		for key, value := range map[string]string{"chat_enabled": "1", "chat_active_until": fmt.Sprint(now.Add(2 * time.Hour).UnixMilli()), "chat_active_rounds": "0", "chat_next_round_at": "0", "chat_materials_since": fmt.Sprint(now.UnixMilli())} {
+		for key, value := range map[string]string{"chat_enabled": "1", "chat_active_until": fmt.Sprint(now.Add(time.Duration(s.schedule().ChatActiveWindowMinutes) * time.Minute).UnixMilli()), "chat_active_rounds": "0", "chat_next_round_at": "0", "chat_materials_since": fmt.Sprint(now.UnixMilli())} {
 			if err := writeMeta(ctx, tx, key, value); err != nil {
 				return err
 			}
@@ -128,12 +133,12 @@ func (s *Service) runChatSpeech(ctx context.Context) error {
 		return nil
 	}
 	now := time.Now()
-	active := state.ActiveUntil > now.UnixMilli() && state.ActiveRounds < 6
+	active := state.ActiveUntil > now.UnixMilli() && state.ActiveRounds < s.schedule().ChatActiveRounds
 	var newest int64
 	if err := s.store.db.QueryRowContext(ctx, `SELECT COALESCE(max(updated_at),0) FROM summaries WHERE status='completed'`).Scan(&newest); err != nil {
 		return err
 	}
-	if state.Welcome != "" || (settings.TimedSpeech && state.NextAt <= now.UnixMilli() && (active || newest > state.SummaryAt)) {
+	if state.Welcome != "" || (settings.TimedSpeech && state.NextAt <= now.UnixMilli() && (active || newest > state.SummaryAt || s.schedule().ChatAwaySpeech)) {
 		trigger := "timed"
 		if state.Welcome != "" {
 			trigger = "welcome"
@@ -187,7 +192,7 @@ func (s *Service) finishRound(ctx context.Context, round ChatRound, state chatSc
 		if _, err := tx.ExecContext(ctx, `UPDATE chat_rounds SET status=?,error=?,finished_at=? WHERE round_id=? AND status='running'`, status, message, now.UnixMilli(), round.ID); err != nil {
 			return err
 		}
-		values := map[string]string{"chat_next_round_at": fmt.Sprint(nextRoundAt(now, s.settings().GroupChat.IntervalMinutes, active, s.random()))}
+		values := map[string]string{"chat_next_round_at": fmt.Sprint(scheduledRoundAt(now, s.settings().GroupChat.IntervalMinutes, active, s.random(), s.schedule()))}
 		// 没有任何成员发言成功时，新日记仍算未聊过，活跃期轮次也不消耗。
 		if success > 0 {
 			values["chat_summary_at"], values["chat_last_opener"] = fmt.Sprint(newest), opener

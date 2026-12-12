@@ -77,7 +77,8 @@ func (s *DisguiseSyncer) RequestSync() bool {
 
 func (s *DisguiseSyncer) run() {
 	defer close(s.done)
-	ticker := time.NewTicker(6 * time.Hour)
+	ticker := time.NewTicker(time.Minute)
+	lastSync := time.Now()
 	defer ticker.Stop()
 	// 配置管理器初次发布时已经应用本地版本，并排入首个变更事件。
 	for {
@@ -89,7 +90,10 @@ func (s *DisguiseSyncer) run() {
 		case <-s.cfgManager.DisguiseChanges():
 			s.syncOnce(false, true)
 		case <-ticker.C:
-			s.syncOnce(false, false)
+			if time.Since(lastSync) >= time.Duration(s.cfgManager.GetScheduleSettings().DisguiseSyncMinutes)*time.Minute {
+				s.syncOnce(false, false)
+				lastSync = time.Now()
+			}
 		}
 	}
 }

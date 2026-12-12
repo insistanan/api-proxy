@@ -55,14 +55,26 @@ v-model="defaultEffort"
       <UiTable v-if="models.length">
         <thead>
           <tr>
-            <th>模型</th>
+            <th>
+              <button
+                type="button"
+                class="flex w-full cursor-pointer items-center gap-1 text-left font-medium text-muted-foreground select-none"
+                :aria-expanded="modelsExpanded"
+                :title="modelsExpanded ? '折叠模型列表' : '展开模型列表'"
+                @click="modelsExpanded = !modelsExpanded"
+              >
+                <UiIcon size="14">{{ modelsExpanded ? 'mdi-chevron-down' : 'mdi-chevron-right' }}</UiIcon>
+                模型
+                <span class="font-normal">（{{ models.length }}）</span>
+              </button>
+            </th>
             <th>输入</th>
             <th>上下文窗口</th>
             <th>推理档位</th>
             <th class="text-right">操作</th>
           </tr>
         </thead>
-        <tbody>
+        <tbody v-if="modelsExpanded">
           <tr v-for="model in models" :key="model.slug">
             <td>
               <div class="flex items-center gap-2">
@@ -184,6 +196,8 @@ const defaultEffort = ref('')
 const savingDefault = ref(false)
 const deletingSlug = ref('')
 const savingModel = ref(false)
+// 模型列表默认折叠，点击“模型”表头展开/收起。
+const modelsExpanded = ref(false)
 
 // 新增模型时后端骨架固定支持的推理档位（与后端 codexDefaultReasoningLevels 一致）。
 const CREATE_REASONING_LEVELS = ['low', 'high', 'max']

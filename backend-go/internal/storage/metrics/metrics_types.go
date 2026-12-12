@@ -75,7 +75,8 @@ type MetricsManager struct {
 
 	// circuitEnabledProvider 按入口协议读取熔断总开关；nil 视为启用。
 	// 关闭时只停止"依据失败率剔除 Key/渠道"，失败统计照常记录。
-	circuitEnabledProvider func() bool
+	circuitEnabledProvider  func() bool
+	cleanupIntervalProvider func() time.Duration
 
 	// 持久化存储（可选）
 	store   PersistenceStore

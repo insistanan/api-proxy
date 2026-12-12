@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"insistanan/api-proxy/internal/infra/config"
 	"log"
 	"sync"
 	"time"
@@ -35,30 +36,50 @@ type Extractor struct {
 	mu      sync.Mutex
 	status  ExtractionStatus
 	cancel  context.CancelFunc
+	wake    chan struct{}
 	done    chan struct{}
 }
 
 // StartExtractor 在服务装配后启动；停机取消读取并等待当前事务退出再关库。
-func StartExtractor(store *Store, source ExtractSource, enabled func() bool) (*Extractor, error) {
+func StartExtractor(store *Store, source ExtractSource, enabled func() bool, schedules ...func() config.ScheduleSettings) (*Extractor, error) {
 	if store == nil || source == nil || enabled == nil {
 		return nil, fmt.Errorf("抽取器缺少存储、日志来源或请求日志设置")
 	}
+	schedule := config.DefaultScheduleSettings
+	if len(schedules) > 0 {
+		schedule = schedules[0]
+	}
 	ctx, cancel := context.WithCancel(context.Background())
-	e := &Extractor{store: store, source: source, enabled: enabled, cancel: cancel, done: make(chan struct{})}
+	e := &Extractor{store: store, source: source, enabled: enabled, cancel: cancel, wake: make(chan struct{}, 1), done: make(chan struct{})}
 	go func() {
 		defer close(e.done)
-		ticker := time.NewTicker(2 * time.Minute)
-		defer ticker.Stop()
+		timer := time.NewTimer(time.Hour)
+		defer timer.Stop()
 		for {
 			e.run(ctx, time.Now())
+			timer.Reset(time.Duration(schedule().ExtractionMinutes) * time.Minute)
 			select {
 			case <-ctx.Done():
 				return
-			case <-ticker.C:
+			case <-timer.C:
+			case <-e.wake:
+				if !timer.Stop() {
+					select {
+					case <-timer.C:
+					default:
+					}
+				}
 			}
 		}
 	}()
 	return e, nil
+}
+
+func (e *Extractor) Wake() {
+	select {
+	case e.wake <- struct{}{}:
+	default:
+	}
 }
 
 func (e *Extractor) Close() error {

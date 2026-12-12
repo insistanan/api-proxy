@@ -8,18 +8,20 @@ import (
 
 func (r *Registry) cleanupLoop() {
 	defer close(r.doneCh)
-	ticker := time.NewTicker(defaultCleanupInterval)
-	defer ticker.Stop()
 	retry := time.NewTicker(5 * time.Second)
 	defer retry.Stop()
+	lastCleanup := time.Now()
 
 	for {
 		select {
-		case <-ticker.C:
-			if err := r.cleanup(); err != nil {
-				log.Printf("[Conversation-Cleanup] 清理失败: %v", err)
-			}
 		case <-retry.C:
+			now := time.Now()
+			if now.Sub(lastCleanup) >= r.cleanupInterval() {
+				if err := r.cleanup(); err != nil {
+					log.Printf("[Conversation-Cleanup] 清理失败: %v", err)
+				}
+				lastCleanup = now
+			}
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			r.mu.Lock()
 			//nolint:errcheck // retryDirtyLocked 内部已逐条记录日志并保留 dirty 状态待下次重试

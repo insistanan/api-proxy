@@ -13,9 +13,9 @@ export function registerMenuCloser(close: () => void): () => void {
   }
 }
 
-export function closeAllMenus(): void {
+export function closeAllMenus(except?: () => void): void {
   for (const close of Array.from(menuClosers)) {
-    close()
+    if (close !== except) close()
   }
 }
 

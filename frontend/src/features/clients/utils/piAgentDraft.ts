@@ -1,47 +1,23 @@
-// pi-agent 配置页的编辑草稿类型；由视图与拆分子组件共享。
+import type { PiAgentModel, PiAgentModelCost, PiAgentProvider } from '@/types'
 
-export interface EditableModel {
+export interface EditableModel extends Required<Pick<PiAgentModel,
+  'id' | 'name' | 'api' | 'baseUrl' | 'reasoning' | 'contextWindow' | 'maxTokens' | 'input'
+>> {
   localId: string
-  id: string
-  name: string
-  api: string
-  baseUrl: string
-  reasoning: boolean | null
-  contextWindow: number | null
-  maxTokens: number | null
-  costInput: number | null
-  costOutput: number | null
-  costCacheRead: number | null
-  costCacheWrite: number | null
-  tlEnabled: Record<string, boolean>
-  tlValue: Record<string, string>
-  inputTextEnabled: boolean
-  inputImage: boolean
+  cost: { [K in keyof PiAgentModelCost]: number | null }
+  thinkingLevels: Record<string, { enabled: boolean; value: string }>
   headersText: string
   compatText: string
 }
 
-export interface EditableProvider {
+export interface EditableProvider extends Required<Pick<PiAgentProvider,
+  'id' | 'name' | 'api' | 'baseUrl' | 'authHeader' | 'hasOAuth' | 'apiKeyMasked' | 'apiKeyPresent'
+>> {
   localId: string
   persisted: boolean
-  id: string
-  name: string
-  api: string
-  baseUrl: string
   apiKey: string
-  authHeader: boolean | null
   headersText: string
   compatText: string
   modelOverridesText: string
   models: EditableModel[]
-  hasOAuth: boolean
-  apiKeyMasked: string
-  apiKeyPresent: boolean
-}
-
-export interface ModelSettingsDraft {
-  defaultProvider: string
-  defaultModel: string
-  defaultThinkingLevel: string
-  enabledModels: string[]
 }

@@ -4,6 +4,7 @@ import (
 	"github.com/gin-gonic/gin"
 	adminforest "insistanan/api-proxy/internal/api/admin/forest"
 	admininsights "insistanan/api-proxy/internal/api/admin/insights"
+	adminmemo "insistanan/api-proxy/internal/api/admin/memo"
 	adminprompts "insistanan/api-proxy/internal/api/admin/promptlibrary"
 	adminusage "insistanan/api-proxy/internal/api/admin/usage"
 	apiclients "insistanan/api-proxy/internal/api/clients"
@@ -21,6 +22,7 @@ func (a *app) setupClientAPI(apiGroup *gin.RouterGroup) {
 	apiclients.RegisterSettings(apiGroup)
 	apiGroup.GET("/settings/agent-prompt/:agent", apiclients.GetAgentPrompt())
 	apiGroup.PUT("/settings/agent-prompt/:agent", apiclients.SaveAgentPrompt())
+	apiGroup.POST("/settings/agent-prompts/apply-all", apiclients.ApplyAgentPromptToAll())
 	// MCP 仅在显式保存或开关时分发，沿用独立的服务和存储。
 	mcpAPI := apiclients.NewMCPAPI(a.mcpService)
 	apiGroup.GET("/mcp", mcpAPI.List())
@@ -41,6 +43,7 @@ func (a *app) setupExperienceAPI(apiGroup *gin.RouterGroup) {
 
 func (a *app) setupExtensionsGitAPI(apiGroup *gin.RouterGroup) {
 	adminprompts.Register(apiGroup, a.promptLibrary)
+	adminmemo.Register(apiGroup, a.memoStore)
 	// 项目 Skills 目录 Git 同步
 	apiGroup.GET("/extensions/git/status", a.extensionsGitAPI.Status())
 	apiGroup.POST("/extensions/git/init", a.extensionsGitAPI.Init())

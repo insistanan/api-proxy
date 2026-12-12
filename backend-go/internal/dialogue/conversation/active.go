@@ -3,6 +3,7 @@ package conversation
 import (
 	"context"
 	"fmt"
+	"insistanan/api-proxy/internal/storage/sqlitedb"
 	"sort"
 	"time"
 )
@@ -19,15 +20,14 @@ func (r *Registry) ActiveIDs(ctx context.Context, since time.Time) ([]string, er
 		if err != nil {
 			return nil, fmt.Errorf("查询活跃会话失败: %w", err)
 		}
-		defer rows.Close()
-		for rows.Next() {
+		if err := sqlitedb.VisitRows(rows, func(row sqlitedb.Scanner) error {
 			var id string
-			if err := rows.Scan(&id); err != nil {
-				return nil, err
+			if err := row.Scan(&id); err != nil {
+				return err
 			}
 			ids[id] = struct{}{}
-		}
-		if err := rows.Err(); err != nil {
+			return nil
+		}); err != nil {
 			return nil, err
 		}
 	}

@@ -204,18 +204,10 @@ func (s *Store) Event(ctx context.Context, id string) (Event, error) {
 		if err != nil {
 			return e, err
 		}
-		defer rows.Close()
-		for rows.Next() {
-			var tree AffectedTree
-			if err := rows.Scan(&tree.TreeID, &tree.Before, &tree.After); err != nil {
-				return e, err
-			}
-			e.Affected = append(e.Affected, tree)
-		}
-		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
-			return e, err
-		}
-		return e, nil
+		e.Affected, err = sqlitedb.CollectRows(rows, e.Affected, func(row sqlitedb.Scanner, tree *AffectedTree) error {
+			return row.Scan(&tree.TreeID, &tree.Before, &tree.After)
+		})
+		return e, err
 	})
 }
 

@@ -87,6 +87,7 @@
                   @update:model-value="resetGateTarget"
                 />
                 <ChannelPicker v-model="contentSafety.dangerousCmd.aiGate.channelId" v-model:selected-model="contentSafety.dangerousCmd.aiGate.model" :options="eligibleGateChannels" :loading="gateChannelsLoading" :error="gateChannelsError" show-model allow-auto label="判断渠道" model-label="审批模型" class="ai-gate-channel-picker" @valid="gateSelectionValid = $event" />
+                <p v-if="!isDecisionGate" class="text-xs text-muted-foreground">渠道和模型均留空时，优先使用已启用的全局 AI 配置。</p>
                 <UiInput
                   v-model.number="contentSafety.dangerousCmd.aiGate.waitSeconds"
                   type="number"

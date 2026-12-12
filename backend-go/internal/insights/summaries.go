@@ -321,7 +321,7 @@ func (s *Service) generatePersona(ctx context.Context, job Job) error {
 		if err != nil {
 			return err
 		}
-		for key, value := range map[string]string{"chat_active_until": fmt.Sprint(now + (2 * time.Hour).Milliseconds()), "chat_active_rounds": "0", "chat_welcome_member": enqueueWelcome(queue, member.Key), "chat_next_round_at": "0"} {
+		for key, value := range map[string]string{"chat_active_until": fmt.Sprint(now + (time.Duration(s.schedule().ChatActiveWindowMinutes) * time.Minute).Milliseconds()), "chat_active_rounds": "0", "chat_welcome_member": enqueueWelcome(queue, member.Key), "chat_next_round_at": "0"} {
 			if err := writeMeta(ctx, tx, key, value); err != nil {
 				return err
 			}

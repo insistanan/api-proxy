@@ -22,6 +22,9 @@ func (cfg *Config) blockingChannelDependents(ids map[string]struct{}) []VisionLa
 			}
 		}
 	}
+	if cfg.Settings.AI.Enabled {
+		add(cfg.Settings.AI.ChannelID, cfg.Settings.AI.Protocol, "全局 AI", "默认渠道", -1)
+	}
 	safety := cfg.Settings.ContentSafety
 	if safety.Enabled && safety.DangerousCmd.Enabled {
 		cmd := safety.DangerousCmd
@@ -33,6 +36,23 @@ func (cfg *Config) blockingChannelDependents(ids map[string]struct{}) []VisionLa
 }
 
 func validateSafetyChannelReferences(cfg *Config) error {
+	global := cfg.Settings.AI
+	if global.Enabled && strings.TrimSpace(global.ChannelID) != "" {
+		set, err := cfg.channelSetFor(global.Protocol)
+		if err != nil {
+			return err
+		}
+		found := false
+		for _, channel := range *set.upstreams {
+			if channel.ID == global.ChannelID && IsChannelSchedulable(&channel) && len(channel.APIKeys) > 0 {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return proxyConfigErrorf("全局 AI 引用的渠道 %q 不存在或不可用，请先解除引用", global.ChannelID)
+		}
+	}
 	safety := cfg.Settings.ContentSafety
 	if !safety.Enabled || !safety.DangerousCmd.Enabled {
 		return nil

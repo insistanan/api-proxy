@@ -108,7 +108,7 @@ async function authorizedFetch<T>(
   const generation = authStore.generation
   const apiKey = authStore.apiKey
   const headers = new Headers(options.headers)
-  if (!headers.has('Content-Type')) headers.set('Content-Type', 'application/json')
+  if (!headers.has('Content-Type') && !(options.body instanceof FormData)) headers.set('Content-Type', 'application/json')
   const signals = [options.signal, authStore.requestSignal, timeout === undefined ? undefined : AbortSignal.timeout(timeout)]
     .filter((signal): signal is AbortSignal => !!signal)
   const signal = AbortSignal.any(signals)

@@ -110,7 +110,9 @@ func (u *UpstreamUpdate) UnmarshalJSON(data []byte) error {
 
 // SettingsConfig 集中承载可由管理界面维护的全局设置，便于后续扩展其他设置分类。
 type SettingsConfig struct {
+	Schedules     ScheduleSettings    `json:"schedules"`
 	Network       NetworkSettings     `json:"network"`
+	AI            GlobalAISettings    `json:"ai"`
 	ContentSafety ContentSafetyConfig `json:"contentSafety"`
 	// Disguise 客户端伪装版本与自动同步设置。
 	Disguise DisguiseSettings `json:"disguise"`
@@ -122,6 +124,46 @@ type SettingsConfig struct {
 	Prompts PromptSettings `json:"prompts"`
 	// Extensions 保存项目 Skills 目录与 Git 同步设置。
 	Extensions ExtensionsSettings `json:"extensions"`
+}
+
+// GlobalAISettings 是网关内部功能共用的大模型入口。
+// RetryOnFailure 开启后，在同协议池按成功率选择其他渠道模型。
+type GlobalAISettings struct {
+	Enabled        bool   `json:"enabled"`
+	Protocol       string `json:"protocol"`
+	ChannelID      string `json:"channelId"`
+	Model          string `json:"model"`
+	RetryOnFailure bool   `json:"retryOnFailure"`
+}
+
+func DefaultGlobalAISettings() GlobalAISettings {
+	return GlobalAISettings{Enabled: false, Protocol: "chat", RetryOnFailure: true}
+}
+
+func NormalizeGlobalAISettings(settings GlobalAISettings) GlobalAISettings {
+	settings.Protocol = strings.TrimSpace(settings.Protocol)
+	settings.ChannelID = strings.TrimSpace(settings.ChannelID)
+	settings.Model = strings.TrimSpace(settings.Model)
+	if settings.Protocol == "" {
+		settings.Protocol = "chat"
+	}
+	return settings
+}
+
+func ValidateGlobalAISettings(settings GlobalAISettings) error {
+	settings = NormalizeGlobalAISettings(settings)
+	switch settings.Protocol {
+	case "messages", "responses", "chat", "gemini":
+	default:
+		return fmt.Errorf("全局 AI 协议无效: %q", settings.Protocol)
+	}
+	if len(settings.ChannelID) > 256 || len(settings.Model) > 256 || strings.ContainsAny(settings.ChannelID+settings.Model, "\r\n\x00") {
+		return fmt.Errorf("全局 AI 渠道或模型不能超过 256 字节或包含控制字符")
+	}
+	if settings.Enabled && settings.ChannelID == "" {
+		return fmt.Errorf("启用全局 AI 时必须选择默认渠道")
+	}
+	return nil
 }
 
 // promptEntryLimits / promptContentMaxBytes 通用提示词的规模上限。
@@ -689,13 +731,12 @@ func (cm *ConfigManager) SetCircuitBreakerEnabled(enabled bool) error {
 }
 
 func (cm *ConfigManager) setProtocolFlag(flag protocolFlag, protocol *string, enabled bool) error {
-	cm.mu.Lock()
-	defer cm.mu.Unlock()
-	candidate := cloneConfig(cm.config)
-	global, overrides := flag.fields(&candidate)
-	if protocol == nil {
-		*global, *overrides = enabled, nil
-	} else {
+	if err := cm.mutateConfig(func(candidate *Config) error {
+		global, overrides := flag.fields(candidate)
+		if protocol == nil {
+			*global, *overrides = enabled, nil
+			return nil
+		}
 		if _, err := candidate.channelSetFor(*protocol); err != nil {
 			return err
 		}
@@ -703,8 +744,8 @@ func (cm *ConfigManager) setProtocolFlag(flag protocolFlag, protocol *string, en
 			*overrides = make(map[string]bool)
 		}
 		(*overrides)[*protocol] = enabled
-	}
-	if err := cm.saveConfigLocked(candidate); err != nil {
+		return nil
+	}); err != nil {
 		return err
 	}
 
@@ -749,15 +790,13 @@ func (cm *ConfigManager) SetClientDisguiseIdentity(protocol, identity string) er
 		return fmt.Errorf("Gemini 入口固定伪装为 Antigravity CLI，不能设置为 %s", identity)
 	}
 
-	cm.mu.Lock()
-	defer cm.mu.Unlock()
-
-	candidate := cloneConfig(cm.config)
-	if candidate.ClientDisguiseByProtocol == nil {
-		candidate.ClientDisguiseByProtocol = make(map[string]string, len(ClientDisguiseProtocols))
-	}
-	candidate.ClientDisguiseByProtocol[protocol] = identity
-	if err := cm.saveConfigLocked(candidate); err != nil {
+	if err := cm.mutateConfig(func(candidate *Config) error {
+		if candidate.ClientDisguiseByProtocol == nil {
+			candidate.ClientDisguiseByProtocol = make(map[string]string, len(ClientDisguiseProtocols))
+		}
+		candidate.ClientDisguiseByProtocol[protocol] = identity
+		return nil
+	}); err != nil {
 		return err
 	}
 

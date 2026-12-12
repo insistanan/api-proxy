@@ -107,17 +107,16 @@ func (r *Registry) prepareObservationLocked(ctx context.Context, obs Observation
 	if err != nil {
 		return fmt.Errorf("读取对话别名失败: %w", err)
 	}
-	defer rows.Close()
-	for rows.Next() {
+	return sqlitedb.VisitRows(rows, func(row sqlitedb.Scanner) error {
 		var alias, id string
-		if err := rows.Scan(&alias, &id); err != nil {
+		if err := row.Scan(&alias, &id); err != nil {
 			return err
 		}
 		if r.records[id] != nil {
 			r.identityIndex[alias] = id
 		}
-	}
-	return rows.Err()
+		return nil
+	})
 }
 
 func (r *Registry) cacheRecordLocked(rec *Record) {
@@ -207,21 +206,21 @@ func (r *Registry) trimCacheLocked() {
 }
 
 // 保持独立构造入口与共享连接入口的生命周期一致。
-func NewPersistentRegistryWithDB(db *sql.DB) (*Registry, error) {
+func NewPersistentRegistryWithDB(db *sql.DB, cleanupInterval ...func() time.Duration) (*Registry, error) {
 	store, err := newSQLiteStore(db)
 	if err != nil {
 		return nil, err
 	}
-	return newPersistentRegistry(store)
+	return newPersistentRegistry(store, cleanupInterval...)
 }
 
-func newPersistentRegistry(store *SQLiteStore) (*Registry, error) {
+func newPersistentRegistry(store *SQLiteStore, cleanupInterval ...func() time.Duration) (*Registry, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if _, err := store.purgeExpired(ctx, time.Now().Add(-defaultMaxIdle), nil, nil); err != nil {
 		return nil, fmt.Errorf("清理过期对话失败: %w", err)
 	}
-	return newRegistry(store), nil
+	return newRegistry(store, cleanupInterval...), nil
 }
 
 func matchRecordQuery(rec *Record, query string) bool {

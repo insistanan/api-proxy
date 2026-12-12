@@ -18,7 +18,7 @@ import (
 	"time"
 )
 
-// CLI 工具版本检测：为客户端配置页（GPT / Claude Code / OpenCode / pi / DSH）提供
+// CLI 工具版本检测：为客户端配置页提供
 // "当前版本 + 官方最新版本 + 安装命令"展示数据。
 //
 // 设计要点（参考 cc-switch 的实现并按本项目情况裁剪）：

@@ -6,6 +6,7 @@ import { settingsApi } from '@/api/settings'
 import { clientConfigApi } from '@/api/clients'
 import { skillsApi } from '@/api/skills'
 import { mcpApi } from '@/api/mcp'
+import { aiApi } from '@/api/ai'
 
 export { ApiError } from '@/shared/services/http'
 export { fetchHealth, type HealthResponse } from '@/shared/services/health'
@@ -19,7 +20,8 @@ export const api = {
   ...settingsApi,
   ...clientConfigApi,
   ...skillsApi,
-  ...mcpApi
+  ...mcpApi,
+  ...aiApi
 }
 
 export default api

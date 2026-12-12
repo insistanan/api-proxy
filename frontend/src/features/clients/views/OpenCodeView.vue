@@ -131,7 +131,7 @@ import JsonPreviewTrigger from '@/shared/components/data/JsonPreviewTrigger.vue'
 import { computed, ref } from 'vue'
 import AgentConfigLocation from '@/features/clients/components/AgentConfigLocation.vue'
 import ConfirmDialog from '@/shared/components/overlay/ConfirmDialog.vue'
-import type { OpenCodeConfig, OpenCodeProtocol, OpenCodeProvider, OpenCodeVariant, SaveOpenCodeProvider, ApiTab } from '@/types'
+import type { OpenCodeConfig, OpenCodeProtocol, OpenCodeProvider, OpenCodeModel, OpenCodeVariant, SaveOpenCodeProvider, ApiTab } from '@/types'
 import { clientConfigApi } from '@/api/clients'
 import ProxyProtocolPicker from '@/features/clients/components/ProxyProtocolPicker.vue'
 import { useProxyProtocolPick } from '@/features/clients/composables/useProxyProtocolPick'
@@ -147,37 +147,22 @@ import { useConfirm } from '@/shared/composables/useConfirm'
 const { showToast } = useToast()
 const { askConfirm, dialog: confirmDialog } = useConfirm()
 
-interface EditableVariant {
+interface EditableVariant extends OpenCodeVariant {
   name: string
-  reasoningEffort: string
   enabled: boolean
 }
 
-interface EditableModel {
+interface EditableModel extends Omit<OpenCodeModel, 'options' | 'variants'> {
   localId: string
-  key: string
-  apiModelId: string
-  name: string
-  contextLimit: number
-  inputLimit: number
-  outputLimit: number
-  defaultReasoningEffort: string
   variantsEnabled: boolean
   variants: EditableVariant[]
   supportsImage: boolean
   optionsText: string
 }
 
-interface EditableProvider {
-  id: string
-  name: string
-  protocol: OpenCodeProtocol
-  npm: string
-  baseUrl: string
-  apiKeyMasked: string
-  apiKeyPresent: boolean
+interface EditableProvider extends Omit<OpenCodeProvider, 'headers' | 'options' | 'models'> {
   apiKey: string
-  apiKeyAction: 'keep' | 'replace' | 'remove'
+  apiKeyAction: SaveOpenCodeProvider['apiKeyAction']
   headersText: string
   optionsText: string
   models: EditableModel[]

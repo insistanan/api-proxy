@@ -1,5 +1,5 @@
 <template>
-  <AgentConfigPage title="Antigravity CLI 配置" tool="antigravity" class="antigravity-page" :editor="editor" :save-blocked="!settings?.writable || !dirty" @save="saveSettings">
+  <AgentConfigPage title="Antigravity CLI 配置" tool="antigravity" prompt-agent="antigravity" class="antigravity-page" :editor="editor" :save-blocked="!settings?.writable || !dirty" @save="saveSettings">
     <template v-if="settings">
       <AgentConfigLocation :label="settings.exists ? '当前配置文件' : '首次保存将创建配置文件'" :path="settings.path">
         <UiBadge :color="settings.writable ? 'success' : 'error'" size="x-small">{{ settings.writable ? '可写' : '不可写' }}</UiBadge>
@@ -22,10 +22,10 @@
         </div>
       </UiCard>
       <UiCard class="agent-config-panel" :inert="busy || reloadRequired || !settings.writable">
-        <div class="agent-config-panel-header"><div class="agent-config-panel-title">CLI 设置</div></div>
+        <div class="agent-config-panel-header"><div class="agent-config-panel-title">模型设置</div></div>
         <div class="p-5 space-y-3">
-          <p class="text-sm text-muted-foreground">编辑官方 settings.json；保留不需要调整的字段。保存前会检查文件是否被外部修改，并备份原文件。</p>
-          <UiTextarea v-model="settingsText" label="settings.json" rows="16" spellcheck="false" />
+          <p class="text-sm text-muted-foreground">设置 Antigravity CLI 默认模型名称；留空时使用 CLI 自身默认模型。</p>
+          <UiInput v-model.trim="model" label="默认模型" placeholder="例如 Gemini 4 Pro (High)" />
           <a href="https://antigravity.google/docs/settings/?tab=cli" target="_blank" rel="noopener noreferrer" class="text-sm text-primary underline">查看官方设置说明</a>
         </div>
       </UiCard>
@@ -47,12 +47,12 @@ import UiButton from '@/shared/ui/button/Button.vue'
 import UiCard from '@/shared/ui/card/Card.vue'
 import UiBadge from '@/shared/ui/feedback/Badge.vue'
 import UiInput from '@/shared/ui/field/Input.vue'
-import UiTextarea from '@/shared/ui/field/Textarea.vue'
 import UiSelect from '@/shared/ui/select/Select.vue'
 import AgentConfigLocation from '@/features/clients/components/AgentConfigLocation.vue'
 import { fetchProxyBaseUrl } from '@/features/clients/composables/useProxyProtocolPick'
 
 const settingsText = ref('')
+const model = ref('')
 const baseUrl = ref('')
 const apiKey = ref('')
 const shell = ref('PowerShell')
@@ -68,18 +68,24 @@ function parseSettings(): Record<string, unknown> {
 
 const editor = useClientConfig({
   read: clientConfigApi.getAntigravitySettings,
-  draft: () => settingsText.value,
+  draft: () => [settingsText.value, model.value],
   otherBusy: () => connecting.value,
   loadError: '读取 Antigravity 配置失败',
   apply(loaded) {
-    settingsText.value = JSON.stringify(loaded.settings, null, 2)
+    const current = loaded.settings
+    model.value = typeof current.model === 'string' ? current.model : ''
+    settingsText.value = JSON.stringify(current, null, 2)
   }
 })
 const { settings, busy, dirty, reloadRequired, save } = editor
 
 async function saveSettings() {
+  const draft = parseSettings()
+  if (model.value) draft.model = model.value
+  else delete draft.model
+  settingsText.value = JSON.stringify(draft, null, 2)
   const refreshed = await save(async ({ revision }) => {
-    await clientConfigApi.saveAntigravitySettings({ revision, settings: parseSettings() })
+    await clientConfigApi.saveAntigravitySettings({ revision, settings: draft })
   })
   if (refreshed) showToast('Antigravity 配置已保存', 'success')
 }
@@ -90,6 +96,7 @@ async function connectToProxy() {
     const draft = parseSettings()
     const url = await fetchProxyBaseUrl()
     draft.modelProvider = 'gemini'
+    if (model.value) draft.model = model.value
     settingsText.value = JSON.stringify(draft, null, 2)
     baseUrl.value = url.replace(/\/$/, '')
     apiKey.value = useAuthStore().apiKey || ''

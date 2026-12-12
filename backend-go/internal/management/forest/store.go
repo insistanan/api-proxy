@@ -31,21 +31,26 @@ var ErrConflict = errors.New("状态已变化，请刷新后重试")
 var ErrNotFound = errors.New("森林记录不存在")
 
 type Store struct {
-	db          *sql.DB
-	usage       UsageSource
-	cancel      context.CancelFunc
-	done        chan struct{}
-	syncIssue   atomic.Bool
-	syncPending atomic.Bool
+	db           *sql.DB
+	usage        UsageSource
+	cancel       context.CancelFunc
+	done         chan struct{}
+	syncIssue    atomic.Bool
+	syncPending  atomic.Bool
+	syncInterval func() time.Duration
 }
 
-func Open(path string, usage UsageSource) (*Store, error) {
+func Open(path string, usage UsageSource, syncInterval ...func() time.Duration) (*Store, error) {
 	db, err := openDatabase(context.Background(), path, usage)
 	if err != nil {
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	s := &Store{db: db, usage: usage, cancel: cancel, done: make(chan struct{})}
+	interval := func() time.Duration { return 2 * time.Second }
+	if len(syncInterval) > 0 && syncInterval[0] != nil {
+		interval = syncInterval[0]
+	}
+	s := &Store{db: db, usage: usage, cancel: cancel, done: make(chan struct{}), syncInterval: interval}
 	s.syncPending.Store(true)
 	go s.consume(ctx)
 	return s, nil
@@ -63,7 +68,7 @@ func (s *Store) consume(ctx context.Context) {
 			if err := s.runTick(ctx, now); err != nil {
 				log.Printf("[Forest-Growth] 成长结算中断，将从已提交位置重试: %v", err)
 			}
-			delay := 2 * time.Second
+			delay := s.syncInterval()
 			if s.syncPending.Load() && !s.syncIssue.Load() {
 				delay = 10 * time.Millisecond
 			}

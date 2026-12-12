@@ -43,16 +43,21 @@ func (j *Jobs) makeRoomLocked() {
 
 func (j *Jobs) retentionLoop() {
 	defer close(j.done)
-	ticker := time.NewTicker(time.Hour)
+	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()
+	lastCleanup := time.Now()
 	for {
 		select {
 		case <-j.stop:
 			return
-		case <-ticker.C:
+		case now := <-ticker.C:
+			if now.Sub(lastCleanup) < j.retentionInterval() {
+				continue
+			}
 		case <-j.pruneWake:
 		}
 		err := j.pruneFiles()
+		lastCleanup = time.Now()
 		j.mu.Lock()
 		previous := j.retentionErr
 		j.retentionErr = err

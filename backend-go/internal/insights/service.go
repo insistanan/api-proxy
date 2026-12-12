@@ -19,6 +19,7 @@ type Service struct {
 	text         TextCaller
 	image        ImageCaller
 	selectModel  ModelSelector
+	schedule     func() config.ScheduleSettings
 	settings     func() config.InsightsSettings
 	redact       func(string) string
 	random       func() float64
@@ -63,8 +64,10 @@ func NewService(store *Store, text TextCaller, image ImageCaller, selector Model
 		}
 		return result, callErr
 	}
-	return &Service{store: store, text: countedText, image: image, selectModel: selector, settings: settings, redact: redact, random: rand.Float64, wakes: [3]chan struct{}{make(chan struct{}, 1), make(chan struct{}, 1), make(chan struct{}, 1)}}, nil
+	return &Service{schedule: config.DefaultScheduleSettings, store: store, text: countedText, image: image, selectModel: selector, settings: settings, redact: redact, random: rand.Float64, wakes: [3]chan struct{}{make(chan struct{}, 1), make(chan struct{}, 1), make(chan struct{}, 1)}}, nil
 }
+
+func (s *Service) SetScheduleSettings(settings func() config.ScheduleSettings) { s.schedule = settings }
 
 // Start 启动三条互不阻塞的后台循环：复盘与画像、群聊素材任务、群聊发言。
 func (s *Service) Start() {
@@ -120,16 +123,23 @@ func (s *Service) wake(index int) {
 
 func (s *Service) loop(ctx context.Context, wake <-chan struct{}, name string, run func(context.Context) error) {
 	defer s.wg.Done()
-	ticker := time.NewTicker(time.Minute)
-	defer ticker.Stop()
+	timer := time.NewTimer(time.Hour)
+	defer timer.Stop()
 	for ctx.Err() == nil {
 		if err := run(ctx); err != nil && ctx.Err() == nil {
 			log.Printf("[Insights] %s处理失败: %v", name, err)
 		}
+		if !timer.Stop() {
+			select {
+			case <-timer.C:
+			default:
+			}
+		}
+		timer.Reset(time.Duration(s.schedule().InsightsPollSeconds) * time.Second)
 		select {
 		case <-ctx.Done():
 			return
-		case <-ticker.C:
+		case <-timer.C:
 		case <-wake:
 		}
 	}
@@ -221,7 +231,7 @@ func (s *Service) scheduleReviews(ctx context.Context) error {
 	}
 	rows, err := s.store.db.QueryContext(ctx, `SELECT session_key FROM sessions s WHERE subagent=0 AND ended_at>0 AND last_at<=? AND user_turns>=5
 		AND NOT EXISTS(SELECT 1 FROM review_reports r WHERE r.session_key=s.session_key)
-		AND NOT EXISTS(SELECT 1 FROM review_tasks t WHERE t.session_key=s.session_key AND (t.trigger='auto' OR t.status IN ('pending','running'))) ORDER BY last_at LIMIT 200`, time.Now().Add(-3*time.Hour).UnixMilli())
+		AND NOT EXISTS(SELECT 1 FROM review_tasks t WHERE t.session_key=s.session_key AND (t.trigger='auto' OR t.status IN ('pending','running'))) ORDER BY last_at LIMIT 200`, time.Now().Add(-time.Duration(s.schedule().ReviewIdleMinutes)*time.Minute).UnixMilli())
 	if err != nil {
 		return err
 	}

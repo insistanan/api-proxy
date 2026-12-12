@@ -6,7 +6,7 @@ import tsPlugin from '@typescript-eslint/eslint-plugin'
 import prettierConfig from 'eslint-config-prettier'
 
 const featureModules = [
-  'channels', 'clients', 'settings', 'observability', 'usage-journal', 'insights',
+  'channels', 'clients', 'settings', 'observability', 'usage-journal', 'insights', 'memo',
   'extensions', 'extensions/mcp', 'extensions/skills', 'extensions/plugins', 'extensions/prompts'
 ]
 
@@ -76,9 +76,11 @@ export default [
         Blob: 'readonly',
         File: 'readonly',
         Event: 'readonly',
+        FocusEvent: 'readonly',
         BeforeUnloadEvent: 'readonly',
         ReadableStream: 'readonly',
         KeyboardEvent: 'readonly',
+        ClipboardEvent: 'readonly',
         MouseEvent: 'readonly',
         // DOM API（按 lint 实际使用补全，R6 环境声明修正）
         HTMLElement: 'readonly',

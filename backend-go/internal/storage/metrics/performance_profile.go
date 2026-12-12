@@ -82,19 +82,23 @@ type ProfileManager struct {
 	stopCh          chan struct{}
 	doneCh          chan struct{}
 	stopOnce        sync.Once
-	updateInterval  time.Duration // 评分更新间隔（默认30秒）
+	updateInterval  func() time.Duration
 	validIdentity   func(ProfileIdentity, string, string) bool
 	droppedProfiles uint64
 }
 
 // NewProfileManager 创建性能画像管理器
-func NewProfileManager() *ProfileManager {
+func NewProfileManager(updateInterval ...func() time.Duration) *ProfileManager {
+	interval := func() time.Duration { return 30 * time.Second }
+	if len(updateInterval) > 0 && updateInterval[0] != nil {
+		interval = updateInterval[0]
+	}
 	pm := &ProfileManager{
 		profiles:        make(map[string]*PerformanceProfile),
 		activeSnapshots: make(map[uint64]*PerformanceSnapshot),
 		stopCh:          make(chan struct{}),
 		doneCh:          make(chan struct{}),
-		updateInterval:  30 * time.Second,
+		updateInterval:  interval,
 	}
 
 	// 启动后台评分更新任务
@@ -379,15 +383,19 @@ func (pm *ProfileManager) updateProfileWithSnapshot(profile *PerformanceProfile,
 // backgroundScoreUpdater 后台定期更新健康评分
 func (pm *ProfileManager) backgroundScoreUpdater() {
 	defer close(pm.doneCh)
-	ticker := time.NewTicker(pm.updateInterval)
+	ticker := time.NewTicker(5 * time.Second)
 	defer ticker.Stop()
+	lastUpdate := time.Now()
 
 	for {
 		select {
 		case <-pm.stopCh:
 			return
-		case <-ticker.C:
-			pm.updateAllScores()
+		case now := <-ticker.C:
+			if now.Sub(lastUpdate) >= pm.updateInterval() {
+				pm.updateAllScores()
+				lastUpdate = now
+			}
 		}
 	}
 }

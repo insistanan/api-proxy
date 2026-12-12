@@ -45,15 +45,20 @@ type ChannelOption struct {
 // ChannelOptions 独立列出审批候选，避免受助手所选模型或助手配置影响。
 // 没有默认模型的渠道仍可列出，由审批页显式指定模型；探测许可立即中性释放。
 func (c *Caller) ChannelOptions(ctx context.Context) ([]ChannelOption, error) {
-	return c.channelOptions(ctx, false)
+	return c.channelOptions(ctx, false, true)
 }
 
 // TextChannelOptions 保留四种文本入口各自的身份，供协议、分组联动选择。
 func (c *Caller) TextChannelOptions(ctx context.Context) ([]ChannelOption, error) {
-	return c.channelOptions(ctx, true)
+	return c.channelOptions(ctx, true, true)
 }
 
-func (c *Caller) channelOptions(ctx context.Context, textOnly bool) ([]ChannelOption, error) {
+// ConfiguredTextChannelOptions 返回设置页可选择的已配置文本渠道，不因当前健康度样本不足而隐藏渠道。
+func (c *Caller) ConfiguredTextChannelOptions(ctx context.Context) ([]ChannelOption, error) {
+	return c.channelOptions(ctx, true, false)
+}
+
+func (c *Caller) channelOptions(ctx context.Context, textOnly bool, requireAvailable bool) ([]ChannelOption, error) {
 	if c == nil || c.CfgManager == nil {
 		return nil, fmt.Errorf("审批调用器未初始化")
 	}
@@ -77,12 +82,17 @@ func (c *Caller) channelOptions(ctx context.Context, textOnly bool) ([]ChannelOp
 			if strings.TrimSpace(upstream.ID) == "" {
 				continue
 			}
-			selected, err := checkChannelAvailable(c.ChannelScheduler, kind, upstream, index)
-			if err != nil || selected == nil {
-				continue // 停用、无密钥或暂不可用的渠道不作为审批候选。
+			if config.GetChannelStatus(upstream) != config.ChannelStatusActive || !upstream.HasEnabledConnections() {
+				continue
 			}
-			if selected.Permit != nil {
-				selected.Permit.Release()
+			if requireAvailable {
+				selected, err := checkChannelAvailable(c.ChannelScheduler, kind, upstream, index)
+				if err != nil || selected == nil {
+					continue
+				}
+				if selected.Permit != nil {
+					selected.Permit.Release()
+				}
 			}
 			sharedKey := ""
 			if upstream.BuiltinProvider == "kilo" {

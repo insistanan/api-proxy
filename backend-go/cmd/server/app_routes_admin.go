@@ -2,6 +2,7 @@ package main
 
 import (
 	"github.com/gin-gonic/gin"
+	adminai "insistanan/api-proxy/internal/api/admin/ai"
 	adminconversations "insistanan/api-proxy/internal/api/admin/conversations"
 	adminlogs "insistanan/api-proxy/internal/api/admin/logs"
 	admingate "insistanan/api-proxy/internal/api/admin/security"
@@ -14,6 +15,8 @@ import (
 
 // setupAdminAPI 注册 Web 管理界面 API 路由（/api 组）。
 func (a *app) setupAdminAPI(apiGroup *gin.RouterGroup) {
+	apiGroup.POST("/ai/search", adminai.Search(a.aiCaller))
+	apiGroup.GET("/ai/channels", adminai.Channels(a.aiCaller))
 	a.setupClientAPI(apiGroup)
 	a.setupExperienceAPI(apiGroup)
 	apiGroup.GET("/free-channels", channels.GetFreeChannels(a.cfgManager))
@@ -84,6 +87,9 @@ func (a *app) setupAdminAPI(apiGroup *gin.RouterGroup) {
 	apiGroup.GET("/settings/export", adminsettings.ExportConfig(a.cfgManager))
 	apiGroup.GET("/settings/model-suggestions", adminsettings.GetModelSuggestions(a.modelSuggestions))
 	apiGroup.PUT("/settings/model-suggestions", adminsettings.SaveModelSuggestions(a.modelSuggestions))
+	apiGroup.GET("/settings/schedules", adminsettings.GetSchedules(a.cfgManager))
+	apiGroup.PUT("/settings/schedules", adminsettings.UpdateSchedules(a.cfgManager, a.wakeSchedules))
+	apiGroup.GET("/settings/schedules/fingerprint-status", a.getFingerprintScheduleStatus)
 	apiGroup.GET("/settings", adminsettings.GetSettings(a.cfgManager))
 	apiGroup.PUT("/settings", adminsettings.UpdateSettings(a.cfgManager, a.skillsAPI))
 	apiGroup.POST("/upstream/models", channels.DiscoverUpstreamModels(a.cfgManager))
@@ -99,7 +105,8 @@ func (a *app) setupAdminAPI(apiGroup *gin.RouterGroup) {
 func (a *app) setupChannelAdminAPI(apiGroup *gin.RouterGroup) {
 	apiGroup.GET("/channels/:id/cache-keepalive", channels.GetCacheKeepalive(a.cfgManager, a.cacheKeepalive))
 	apiGroup.POST("/channels/:id/cache-keepalive/stop", channels.StopCacheKeepalive(a.cfgManager, a.cacheKeepalive))
-	a.registerWorker("指纹检测任务", channels.RegisterModelFingerprintRoutes(apiGroup, a.cfgManager))
+	a.initFingerprintJobs()
+	channels.RegisterModelFingerprintRoutes(apiGroup, a.fingerprintService, a.fingerprintJobs)
 	channelDeps := channels.ChannelRouteDeps{
 		Cfg:       a.cfgManager,
 		Scheduler: a.channelScheduler,

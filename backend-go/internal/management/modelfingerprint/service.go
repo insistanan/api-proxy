@@ -24,6 +24,8 @@ type Request struct {
 // Target 持有整轮不变的配置快照；凭据只在后端使用。
 type Target struct {
 	ChannelID     string `json:"channelId"`
+	EntryProtocol string `json:"entryProtocol,omitempty"`
+	Source        string `json:"source,omitempty"`
 	ChannelName   string `json:"channelName"`
 	Protocol      string `json:"protocol"`
 	Model         string `json:"model"`
@@ -133,7 +135,7 @@ func (s *Service) Prepare(channelID string, input Request) (*Target, error) {
 	u.ModelMapping = nil
 	u.ModelMappingChannels = nil
 	u.DefaultModel = ""
-	target := &Target{ChannelID: u.ID, ChannelName: u.Name, Protocol: u.ServiceType,
+	target := &Target{EntryProtocol: located.Kind, ChannelID: u.ID, ChannelName: u.Name, Protocol: u.ServiceType,
 		Model: model, URLIndex: input.URLIndex, KeyIndex: input.KeyIndex, Compatibility: compatibility,
 		IdentityKind: clientIdentityKindOf(u.ClientIdentityMode),
 		Effort:       effort, upstream: u, apiKey: key, proxyURL: proxyURL}
@@ -161,6 +163,7 @@ func (s *Service) restoreTarget(previous *Target) (*Target, error) {
 	if previous.ConfigDigest == "" || target.ConfigDigest != previous.ConfigDigest {
 		return nil, fmt.Errorf("%w: 无法确认原采样配置未变，请重新开始整轮检测", ErrConflict)
 	}
+	target.EntryProtocol, target.Source = previous.EntryProtocol, previous.Source
 	return target, nil
 }
 

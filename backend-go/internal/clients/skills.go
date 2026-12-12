@@ -344,22 +344,33 @@ func (s *SkillsAPI) Archive(req SkillReferenceRequest) (any, error) {
 }
 
 // StartMaintenance 按独立频率补齐客户端目录、收集本机 Skill，退出时等待正在执行的文件操作。
-func (s *SkillsAPI) StartMaintenance() func() error {
+func (s *SkillsAPI) StartMaintenance(schedules ...func() config.ScheduleSettings) func() error {
+	schedule := config.DefaultScheduleSettings
+	if len(schedules) > 0 {
+		schedule = schedules[0]
+	}
 	stop, done := make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(done)
-		repair := time.NewTicker(5 * time.Minute)
-		collect := time.NewTicker(3 * time.Hour)
-		defer repair.Stop()
-		defer collect.Stop()
+		tick := time.NewTicker(time.Minute)
+		defer tick.Stop()
+		lastRepair, lastCollect := time.Now(), time.Now()
 		for {
 			var collectDue bool
 			select {
 			case <-stop:
 				return
-			case <-repair.C:
-			case <-collect.C:
-				collectDue = true
+			case <-tick.C:
+				settings := schedule()
+				collectDue = time.Since(lastCollect) >= time.Duration(settings.SkillsCollectMinutes)*time.Minute
+				if !collectDue && time.Since(lastRepair) < time.Duration(settings.SkillsRepairMinutes)*time.Minute {
+					continue
+				}
+				if collectDue {
+					lastCollect = time.Now()
+				} else {
+					lastRepair = time.Now()
+				}
 			}
 			err := s.WithLock(func() error {
 				select {

@@ -1,13 +1,14 @@
 package promptlibrary
 
 import (
+	"context"
 	"errors"
-	"insistanan/api-proxy/internal/api/common"
 	"log"
 	"net/http"
 	"strconv"
 
 	"github.com/gin-gonic/gin"
+	"insistanan/api-proxy/internal/api/common"
 	domain "insistanan/api-proxy/internal/management/promptlibrary"
 )
 
@@ -29,23 +30,36 @@ func Register(group *gin.RouterGroup, store *domain.Store) {
 		c.Next()
 	})
 	routes.GET("", common.JSONQuery(store.List, respondError))
+	chains := routes.Group("/chains")
+	chains.GET("", common.JSONQuery(store.ListChains, respondError))
+	chains.POST("", common.JSONBody(201, bind, func(c *gin.Context, req domain.ChainInput) (domain.Chain, error) {
+		return store.SaveChain(c.Request.Context(), "", 0, req)
+	}, respondError))
+	chains.PUT("/:id", common.JSONBody(200, bind, func(c *gin.Context, req domain.Chain) (domain.Chain, error) {
+		return store.SaveChain(c.Request.Context(), c.Param("id"), req.UpdatedAt, req.ChainInput)
+	}, respondError))
+	chains.DELETE("/:id", deleteWithRevision(store.DeleteChain))
 	routes.POST("", common.JSONBody(201, bind, func(c *gin.Context, req domain.Input) (domain.Entry, error) {
 		return store.Create(c.Request.Context(), req)
 	}, respondError))
 	routes.PUT("/:id", common.JSONBody(200, bind, func(c *gin.Context, req promptEdit) (domain.Entry, error) {
 		return store.Update(c.Request.Context(), c.Param("id"), req.UpdatedAt, req.Input)
 	}, respondError))
-	routes.DELETE("/:id", func(c *gin.Context) {
+	routes.DELETE("/:id", deleteWithRevision(store.Delete))
+	routes.POST("/import", common.JSONBody(200, bind, func(c *gin.Context, req promptImport) (domain.ImportResult, error) {
+		return store.Import(c.Request.Context(), req.Prompts)
+	}, respondError))
+}
+
+func deleteWithRevision(remove func(context.Context, string, int64) error) gin.HandlerFunc {
+	return func(c *gin.Context) {
 		revision, err := strconv.ParseInt(c.Query("updatedAt"), 10, 64)
 		if err != nil || revision <= 0 {
 			c.JSON(400, gin.H{"error": "删除提示词须提供有效的 updatedAt 查询参数"})
 			return
 		}
-		common.WriteJSON(c, 204, nil, store.Delete(c.Request.Context(), c.Param("id"), revision), respondError)
-	})
-	routes.POST("/import", common.JSONBody(200, bind, func(c *gin.Context, req promptImport) (domain.ImportResult, error) {
-		return store.Import(c.Request.Context(), req.Prompts)
-	}, respondError))
+		common.WriteJSON(c, 204, nil, remove(c.Request.Context(), c.Param("id"), revision), respondError)
+	}
 }
 
 func bind(c *gin.Context, target any) bool {

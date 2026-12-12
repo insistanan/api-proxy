@@ -40,6 +40,7 @@
       <span class="flex-1" ></span>
       <span class="text-xs text-muted-foreground">开关自动保存 · 内容编辑后保存</span>
     </div>
+    <AISearchPanel v-model:selected-ids="aiSelectedIds" scope="MCP" :items="aiItems" :searcher="aiApi.search" class="mb-4" />
 
     <UiProgress v-if="loading" indeterminate color="primary" class="mb-4" />
 
@@ -164,6 +165,8 @@ import TooltipButton from '@/shared/ui/button/TooltipButton.vue'
 import UiSelect from '@/shared/ui/select/Select.vue'
 import JsonPreviewTrigger from '@/shared/components/data/JsonPreviewTrigger.vue'
 import PageHeader from '@/shared/components/layout/PageHeader.vue'
+import AISearchPanel from '@/shared/components/ai/AISearchPanel.vue'
+import { aiApi } from '@/api/ai'
 import DisclosureSection from '@/shared/components/layout/DisclosureSection.vue'
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import ConfirmDialog from '@/shared/components/overlay/ConfirmDialog.vue'
@@ -207,6 +210,7 @@ const revision = ref('')
 const baseline = ref<McpServer[]>([])
 // 草稿列表：增删改只作用于此，点击保存后才通过 PUT 整份提交。
 const servers = ref<McpServer[]>([])
+const aiSelectedIds = ref<string[] | null>(null)
 const agentStatuses = ref<AgentStatus[]>([])
 const saveResults = ref<AgentResult[] | null>(null)
 const dialogOpen = ref(false)
@@ -252,23 +256,40 @@ type McpTableRow = { key: string; name: string; target?: string; variants?: stri
   | { server?: McpServer; discovery: DiscoveredRow }
 )
 
-const tableRows = computed<McpTableRow[]>(() => {
+const allTableRows = computed<McpTableRow[]>(() => {
   const rows: McpTableRow[] = []
   for (const [index, server] of servers.value.entries()) {
-    if (matchesSearch(server.name, server)) rows.push({
+    rows.push({
       key: `managed:${index}`, server, index, name: server.name, target: targetText(server),
       variants: server.agentConfigs ? variantDetails(server) : undefined
     })
   }
   for (const discovery of discoveredRows.value) {
     const { key, name, server, sources } = discovery
-    if (matchesSearch(name, server)) rows.push({
+    rows.push({
       key, name, server, discovery, target: server && targetText(server),
       variants: server && sources.length > 1 ? variantDetails(server) : undefined
     })
   }
   return rows
 })
+function searchTarget(server?: McpServer) {
+  if (!server) return ''
+  if (server.url && URL.canParse(server.url)) return new URL(server.url).hostname
+  const command = server.command?.split(/[\\/]/).pop() ?? ''
+  const packageName = server.args?.find(arg => /^(@[\w.-]+\/)?[\w.-]*mcp[\w.-]*(@[\w.-]+)?$/i.test(arg) && !arg.startsWith('-'))
+  return [command, packageName].filter(Boolean).join(' ')
+}
+const aiItems = computed(() => allTableRows.value.map((row, index) => ({
+  id: String(index),
+  title: row.name,
+  content: searchTarget(row.server),
+  group: row.discovery ? '从应用发现' : '已管理',
+  tags: row.discovery?.sources ?? row.server?.agents ?? [],
+  category: row.server?.transport ?? '从应用发现'
+})))
+const tableRows = computed(() => allTableRows.value.filter((row, index) => matchesSearch(row.name, row.server) && (aiSelectedIds.value === null || aiSelectedIds.value.includes(String(index)))))
+watch(aiSelectedIds, ids => { if (ids !== null) search.value = '' })
 const sourceLabels = (sources: McpAgentKey[]) => AGENT_OPTIONS.filter(agent => sources.includes(agent.key)).map(agent => agent.label).join('、')
 const draftCount = (agent: McpAgentKey) => servers.value.filter(server => server.agents.includes(agent)).length
 const activeLabel = (agent: McpAgentKey) => {

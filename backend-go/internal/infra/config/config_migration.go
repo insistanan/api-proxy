@@ -253,6 +253,8 @@ func applyConfigDefaultsTo(candidate *Config, rawJSON []byte) (bool, error) {
 		ResponsesUpstream     []map[string]json.RawMessage `json:"responsesUpstream"`
 		GeminiUpstream        []map[string]json.RawMessage `json:"geminiUpstream"`
 		Settings              struct {
+			AI            json.RawMessage            `json:"ai"`
+			Schedules     json.RawMessage            `json:"schedules"`
 			ContentSafety json.RawMessage            `json:"contentSafety"`
 			Network       map[string]json.RawMessage `json:"network"`
 		} `json:"settings"`
@@ -264,6 +266,12 @@ func applyConfigDefaultsTo(candidate *Config, rawJSON []byte) (bool, error) {
 		candidate.FuzzyModeEnabled = true
 		needSave = true
 	}
+	if len(fields.Settings.AI) == 0 {
+		candidate.Settings.AI = DefaultGlobalAISettings()
+		needSave = true
+	} else {
+		candidate.Settings.AI = NormalizeGlobalAISettings(candidate.Settings.AI)
+	}
 	if len(fields.CircuitBreakerEnabled) == 0 {
 		candidate.CircuitBreakerEnabled = true
 		needSave = true
@@ -273,6 +281,11 @@ func applyConfigDefaultsTo(candidate *Config, rawJSON []byte) (bool, error) {
 		return false, err
 	}
 	needSave = needSave || insightsChanged
+	schedulesChanged, err := applyScheduleDefaults(candidate, fields.Settings.Schedules)
+	if err != nil {
+		return false, err
+	}
+	needSave = needSave || schedulesChanged
 	for _, group := range []struct {
 		upstreams []UpstreamConfig
 		fields    []map[string]json.RawMessage

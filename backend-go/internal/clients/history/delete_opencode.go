@@ -273,30 +273,26 @@ func checkOpenCodeReferences(ctx context.Context, tx *sql.Tx, names []string, ta
 		if err != nil {
 			return err
 		}
-		for rows.Next() {
+		err = sqlitedb.VisitRows(rows, func(row sqlitedb.Scanner) error {
 			var id, seq int
 			var parent, from, onUpdate, onDelete, match string
 			var to sql.NullString
-			if err := rows.Scan(&id, &seq, &parent, &from, &to, &onUpdate, &onDelete, &match); err != nil {
-				rows.Close()
+			if err := row.Scan(&id, &seq, &parent, &from, &to, &onUpdate, &onDelete, &match); err != nil {
 				return err
 			}
 			parentTable, parentSelected := selected[parent]
 			childTable, childSelected := selected[name]
 			if parentSelected && !childSelected {
-				rows.Close()
 				return fmt.Errorf("OpenCode 表 %s 含未核实的会话依赖，拒绝自动删除", name)
 			}
 			// CASCADE 之外的动作可能修改保留记录，不能仅靠行备份恢复。
 			if parentSelected && (strings.EqualFold(onDelete, "SET NULL") || strings.EqualFold(onDelete, "SET DEFAULT")) {
-				rows.Close()
 				return fmt.Errorf("OpenCode 表 %s 存在会修改其他记录的删除关系，请使用原生客户端", name)
 			}
 			if !parentSelected {
-				continue
+				return nil
 			}
 			if seq > 0 || !to.Valid || to.String == "" {
-				rows.Close()
 				return fmt.Errorf("OpenCode 表 %s 存在未核实的复合或隐式外键，请使用原生客户端", name)
 			}
 			// 先收集待检查语句，关闭 PRAGMA 游标后再查询，兼容单连接驱动。
@@ -305,12 +301,11 @@ func checkOpenCodeReferences(ctx context.Context, tx *sql.Tx, names []string, ta
 				" AND NOT COALESCE((" + childTable.where + "),0)"
 			args := append(append([]any{}, parentTable.args...), childTable.args...)
 			checks = append(checks, referenceCheck{table: name, query: query, args: args})
-		}
-		if err := rows.Err(); err != nil {
-			rows.Close()
+			return nil
+		})
+		if err != nil {
 			return err
 		}
-		rows.Close()
 	}
 	for _, check := range checks {
 		var count int

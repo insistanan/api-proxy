@@ -16,6 +16,7 @@
 | `features/settings/` | 网关、伪装、提示词与内容安全设置 |
 | `features/clients/` | 六类客户端配置与本机会话阅读器（`history`） |
 | `features/extensions/` | MCP、Skills、Plugins 与提示词库（`prompts/`）的视图、状态与分享工具，统一入口在 `app/pages` |
+| `features/memo/` | 备忘录文本卡片、待办状态分区与附件管理 |
 | `shared/` | 跨业务复用组件（`ui/`、`components/`）、`theme/`、composables、HTTP/认证 Store 与工具 |
 | `types/` | 前后端契约类型（不依赖业务服务） |
 | `styles/` | Tailwind 入口、基础样式、字体与语义主题令牌 |

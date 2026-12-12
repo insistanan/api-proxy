@@ -1,4 +1,5 @@
 import {
+  mdiThemeLightDark,
   mdiAccount,
   mdiVolumeHigh,
   mdiVolumeOff,
@@ -168,7 +169,10 @@ import {
   mdiSourceBranch,
   mdiSync,
   mdiCloudDownloadOutline,
-  mdiCloudUploadOutline
+  mdiCloudUploadOutline,
+  mdiShareVariant,
+  mdiTagMultiple,
+  mdiSelectAll
 } from '@mdi/js'
 
 // 图标名称到 SVG path 的映射 (使用 kebab-case)
@@ -319,6 +323,7 @@ export const iconMap: Record<string, string> = {
   'eye-dropper': mdiEyedropper,
 
   // 主题切换
+  'theme-light-dark': mdiThemeLightDark,
   'weather-night': mdiWeatherNight,
   'white-balance-sunny': mdiWhiteBalanceSunny,
 
@@ -387,5 +392,8 @@ export const iconMap: Record<string, string> = {
   'source-branch': mdiSourceBranch,
   sync: mdiSync,
   'cloud-download-outline': mdiCloudDownloadOutline,
-  'cloud-upload-outline': mdiCloudUploadOutline
+  'cloud-upload-outline': mdiCloudUploadOutline,
+  'share-variant': mdiShareVariant,
+  'tag-multiple': mdiTagMultiple,
+  'select-all': mdiSelectAll
 }

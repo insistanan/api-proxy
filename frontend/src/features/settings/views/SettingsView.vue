@@ -76,11 +76,15 @@
 
         <GatewaySettingsSection v-else-if="activeSection === 'gateway'" :editor="gatewayEditor" />
 
+        <GlobalAISettingsSection v-else-if="activeSection === 'ai'" :editor="globalAIEditor" :saving="saving" />
+
         <DisguiseSettingsSection v-else-if="activeSection === 'disguise'" :editor="disguiseEditor" />
 
         <PromptSettingsSection v-else-if="activeSection === 'prompts'" :editor="promptsEditor" />
 
         <ModelSuggestionsSection v-else-if="activeSection === 'model-suggestions'" :editor="modelSuggestionsEditor" />
+
+        <SchedulesSettingsSection v-else-if="activeSection === 'schedules'" :editor="scheduleEditor" :saving="saving" />
 
         <ExtensionsSettingsSection v-else-if="activeSection === 'extensions'" :editor="extensionsEditor" />
 
@@ -117,12 +121,16 @@ import { settingsApi } from '@/api/settings'
 
 import GatewaySettingsSection from '@/features/settings/components/GatewaySettingsSection.vue'
 import { useGatewaySettings } from '@/features/settings/composables/useGatewaySettings'
+import GlobalAISettingsSection from '@/features/settings/components/GlobalAISettingsSection.vue'
+import { useGlobalAISettings } from '@/features/settings/composables/useGlobalAISettings'
 import DisguiseSettingsSection from '@/features/settings/components/DisguiseSettingsSection.vue'
 import { useDisguiseSettings } from '@/features/settings/composables/useDisguiseSettings'
 import PromptSettingsSection from '@/features/settings/components/PromptSettingsSection.vue'
 import { usePromptSettings } from '@/features/settings/composables/usePromptSettings'
 import ModelSuggestionsSection from '@/features/settings/components/ModelSuggestionsSection.vue'
 import { useModelSuggestions } from '@/features/settings/composables/useModelSuggestions'
+import SchedulesSettingsSection from '@/features/settings/components/SchedulesSettingsSection.vue'
+import { useScheduleSettings } from '@/features/settings/composables/useScheduleSettings'
 import ExtensionsSettingsSection from '@/features/settings/components/ExtensionsSettingsSection.vue'
 import { useExtensionsSettings } from '@/features/settings/composables/useExtensionsSettings'
 import ContentSafetySettingsSection from '@/features/settings/components/ContentSafetySettingsSection.vue'
@@ -137,10 +145,12 @@ const settingsSections: Array<{ key: SettingsSection; label: string; icon: strin
   { key: 'appearance', label: '外观', icon: 'mdi-eye-dropper' },
   { key: 'network', label: '网络连接', icon: 'mdi-web' },
   { key: 'gateway', label: '请求与日志', icon: 'mdi-text' },
+  { key: 'ai', label: '全局 AI', icon: 'mdi-robot-outline' },
   { key: 'content-safety', label: '内容安全', icon: 'mdi-shield-alert' },
   { key: 'disguise', label: '客户端伪装', icon: 'mdi-incognito' },
   { key: 'prompts', label: '通用提示词', icon: 'mdi-text' },
   { key: 'model-suggestions', label: '模型建议', icon: 'mdi-format-list-bulleted' },
+  { key: 'schedules', label: '定时任务', icon: 'mdi-calendar-clock' },
   { key: 'extensions', label: 'Skills', icon: 'mdi-puzzle-outline' },
   { key: 'export', label: '导出配置', icon: 'mdi-download' }
 ]
@@ -162,13 +172,16 @@ const loadError = ref('')
 
 // 各分区共用保存标记，草稿在独立编辑器中持有；切换分类不丢失未保存内容。
 const gatewayEditor = useGatewaySettings(saving, reloadRequired)
+const globalAIEditor = useGlobalAISettings(saving, reloadRequired)
 const disguiseEditor = useDisguiseSettings(saving, reloadRequired, activeSection)
 const promptsEditor = usePromptSettings(saving, reloadRequired)
 const modelSuggestionsEditor = useModelSuggestions(saving)
+const scheduleEditor = useScheduleSettings(saving, reloadRequired)
 const extensionsEditor = useExtensionsSettings(saving, reloadRequired, activeSection)
 
 watch(activeSection, section => {
   if (section === 'model-suggestions') void modelSuggestionsEditor.load()
+  if (section === 'schedules') void scheduleEditor.load()
 }, { immediate: true })
 
 const proxyEnabled = ref(false)
@@ -209,7 +222,9 @@ const dirtySections = computed<Record<SettingsSection, boolean>>(() => ({
   disguise: disguiseEditor.disguiseDirty.value,
   prompts: promptsEditor.promptsDirty.value,
   'model-suggestions': modelSuggestionsEditor.dirty.value,
-  extensions: extensionsEditor.extensionsDirty.value
+  schedules: scheduleEditor.dirty.value,
+  extensions: extensionsEditor.extensionsDirty.value,
+  ai: globalAIEditor.dirty.value
 }))
 
 function applyNetwork(url: string, enabled: boolean) {
@@ -234,6 +249,7 @@ const loadSettings = async () => {
     if (!settings.gateway) throw new Error('服务端未返回请求与日志设置，请确认后端版本')
     gatewayEditor.applySaved(settings.gateway)
     applyNetwork(settings.network?.upstreamProxyUrl?.trim() || '', settings.network?.upstreamProxyEnabled ?? false)
+    globalAIEditor.applySaved(settings.ai)
     applyContentSafety(settings.contentSafety)
     if (!settings.disguise) throw new Error('服务端未返回伪装设置，请确认后端版本')
     disguiseEditor.applySaved(settings.disguise)
