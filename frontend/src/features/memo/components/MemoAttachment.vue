@@ -27,48 +27,40 @@ import { memoApi } from '@/api/memo'
 import { apiErrorText } from '@/shared/services/http'
 import { formatBytes } from '@/shared/utils/format'
 import { useToast } from '@/shared/composables/useToast'
+import { useLatestLoad } from '@/shared/composables/useLatestLoad'
+import { downloadBlob } from '@/shared/utils/download'
 import { useAuthStore } from '@/shared/stores/auth'
 import type { MemoAttachment } from '@/types/memo'
 
 const props = defineProps<{ entryId: string; attachment: MemoAttachment }>()
 const image = computed(() => props.attachment.mediaType.startsWith('image/'))
 const imageUrl = ref(''), error = ref(''), busy = ref(false), previewOpen = ref(false)
-const controller = new AbortController()
+const operations = useLatestLoad(busy)
 const { showToast } = useToast()
 const auth = useAuthStore()
 function revoke() { if (imageUrl.value) URL.revokeObjectURL(imageUrl.value); imageUrl.value = ''; previewOpen.value = false }
-watch(() => auth.generation, () => { controller.abort(); revoke(); error.value = '' }, { flush: 'sync' })
-async function blob() {
-  const response = await memoApi.attachment(props.entryId, props.attachment.id, controller.signal)
+watch(() => auth.generation, () => { operations.invalidate(); revoke(); error.value = '' }, { flush: 'sync' })
+async function blob(signal: AbortSignal) {
+  const response = await memoApi.attachment(props.entryId, props.attachment.id, signal)
   const result = await response.blob()
-  controller.signal.throwIfAborted()
+  signal.throwIfAborted()
   return result
 }
+function run<T>(action: (signal: AbortSignal) => Promise<T>, apply: (result: T) => void) {
+  if (busy.value) return
+  error.value = ''
+  return operations.run(action, apply, cause => { error.value = apiErrorText(cause) })
+}
 async function loadImage() {
-  if (!image.value || busy.value) return
-  busy.value = true; error.value = ''
-  try { const result = await blob(); revoke(); imageUrl.value = URL.createObjectURL(result) }
-  catch (cause) { if (!controller.signal.aborted) error.value = apiErrorText(cause) }
-  finally { busy.value = false }
+  if (!image.value) return
+  return run(blob, result => { revoke(); imageUrl.value = URL.createObjectURL(result) })
 }
 async function open() {
-  if (busy.value) return
-  busy.value = true; error.value = ''
-  try { await memoApi.open(props.entryId, props.attachment.id, controller.signal); showToast('已交给运行程序的电脑上的默认应用打开', 'success') }
-  catch (cause) { if (!controller.signal.aborted) error.value = apiErrorText(cause) }
-  finally { busy.value = false }
+  return run(signal => memoApi.open(props.entryId, props.attachment.id, signal), () => { showToast('已交给运行程序的电脑上的默认应用打开', 'success') })
 }
 async function download() {
-  if (busy.value) return
-  busy.value = true; error.value = ''
-  try {
-    const result = await blob()
-    const url = URL.createObjectURL(result), link = document.createElement('a')
-    link.href = url; link.download = props.attachment.name; link.click()
-    setTimeout(() => URL.revokeObjectURL(url), 1000)
-  } catch (cause) { if (!controller.signal.aborted) error.value = apiErrorText(cause) }
-  finally { busy.value = false }
+  return run(blob, result => { downloadBlob(props.attachment.name, result) })
 }
 onMounted(loadImage)
-onScopeDispose(() => { controller.abort(); revoke() })
+onScopeDispose(revoke)
 </script>

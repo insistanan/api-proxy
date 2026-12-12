@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"insistanan/api-proxy/internal/clients/filetxn"
+	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/storage/atomicfile"
 )
 
@@ -45,13 +46,10 @@ func SaveTranslationBackup(projectDir string, ref Item, original []byte, input B
 	}
 	createdAt := time.Now()
 	backupDir := filepath.Join(backupRoot, createdAt.Format("20060102-150405.000000000"))
-	metadata, err := json.MarshalIndent(BackupMetadata{
+	metadata := codec.MustMarshalIndent(BackupMetadata{
 		Name: ref.Name, SourcePath: ContentPath(ref), SourceSHA256: ContentSHA256(original), Agent: ref.Agent,
 		Model: strings.TrimSpace(input.Model), ChannelName: strings.TrimSpace(input.ChannelName), CreatedAt: createdAt.Format(time.RFC3339),
 	}, "", "  ")
-	if err != nil {
-		return "", fmt.Errorf("序列化备份元数据失败: %w", err)
-	}
 	if err := os.MkdirAll(backupRoot, 0700); err != nil {
 		return "", fmt.Errorf("创建备份目录失败: %w", err)
 	}
@@ -170,10 +168,7 @@ func WriteGlobalMetadata(projectDir, name string, metadata GlobalMetadata) error
 	if err != nil {
 		return err
 	}
-	content, err := json.MarshalIndent(metadata, "", "  ")
-	if err != nil {
-		return err
-	}
+	content := codec.MustMarshalIndent(metadata, "", "  ")
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return err
 	}

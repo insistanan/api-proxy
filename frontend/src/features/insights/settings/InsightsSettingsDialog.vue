@@ -35,7 +35,8 @@
   <DraftGuard guard-updates :dirty="modelValue && dirty" :busy="busy" />
 </template>
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
+import { useLatestLoad } from '@/shared/composables/useLatestLoad'
 import { useAuthStore } from '@/shared/stores/auth'
 import AppDialog from '@/shared/components/overlay/AppDialog.vue'
 import ConfirmDialog from '@/shared/components/overlay/ConfirmDialog.vue'
@@ -66,11 +67,10 @@ const clearText = computed(() => props.scope === 'chat' ? '清空群聊' : '清�
 const { dirty, markSaved } = useDraftSnapshot(() => draft.value)
 const { askConfirm, dialog: confirmDialog, cancelConfirm } = useConfirm()
 const { showToast } = useToast()
-let controller: AbortController | undefined
+const reads = useLatestLoad()
 
 watch(() => [props.modelValue, auth.generation] as const, async ([open]) => {
-  controller?.abort()
-  controller = new AbortController()
+  reads.invalidate()
   draft.value = undefined
   baseline.value = undefined
   status.value = undefined
@@ -78,19 +78,13 @@ watch(() => [props.modelValue, auth.generation] as const, async ([open]) => {
   confirmation.value = ''
   cancelConfirm()
   if (!open || !auth.isAuthenticated) return
-  const signal = controller.signal
-  try {
-    const [settings, usage] = await Promise.all([insightsSettings.get(signal), insightsSettings.status(signal)])
-    signal.throwIfAborted()
+  return reads.run(signal => Promise.all([insightsSettings.get(signal), insightsSettings.status(signal)]), ([settings, usage]) => {
     draft.value = window.structuredClone(settings)
     baseline.value = settings
     status.value = usage
     markSaved()
-  } catch (err) {
-    if (!signal.aborted) error.value = apiErrorText(err)
-  }
+  }, err => { error.value = apiErrorText(err) })
 }, { immediate: true })
-onBeforeUnmount(() => controller?.abort())
 
 function close(open: boolean) {
   if (open || !dirty.value) {

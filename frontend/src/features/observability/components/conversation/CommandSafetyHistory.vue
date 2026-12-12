@@ -71,7 +71,9 @@ import UiAccordion from '@/shared/ui/disclosure/Accordion.vue'
 import UiAccordionItem from '@/shared/ui/disclosure/AccordionItem.vue'
 import UiAlert from '@/shared/ui/feedback/Alert.vue'
 import UiBadge from '@/shared/ui/feedback/Badge.vue'
-import { onMounted, onUnmounted, ref, watch } from 'vue'
+import { onMounted, ref, watch } from 'vue'
+import { useLatestLoad } from '@/shared/composables/useLatestLoad'
+import { useAutoRefresh } from '@/shared/composables/useAutoRefresh'
 import type { BlockedLogEntry, CommandAIReview } from '@/types'
 import { observabilityApi } from '@/api/observability'
 import { formatDateTime } from '@/shared/utils/datetime'
@@ -85,8 +87,7 @@ const total = ref(0)
 const entries = ref<BlockedLogEntry[]>([])
 const loading = ref(false)
 const error = ref('')
-let sequence = 0
-let refreshTimer: ReturnType<typeof setInterval> | undefined
+const reads = useLatestLoad(loading)
 
 const reviewVerdictLabel = (verdict: CommandAIReview['verdict']) => ({
   allow: 'AI 判定安全',
@@ -95,17 +96,13 @@ const reviewVerdictLabel = (verdict: CommandAIReview['verdict']) => ({
 })[verdict]
 
 const loadPage = async (nextPage: number) => {
-  const currentSequence = ++sequence
-  loading.value = true
   error.value = ''
-  try {
-    const response = await observabilityApi.getBlockedLogGroupEntries({
+  return reads.run(signal => observabilityApi.getBlockedLogGroupEntries({
       groupKey: `conversation:${props.conversationId}`,
       category: 'dangerous_cmd',
       page: nextPage,
       pageSize
-    })
-    if (currentSequence !== sequence) return
+    }, signal), async response => {
     const lastPage = Math.max(1, Math.ceil(response.total / pageSize))
     if (nextPage > lastPage) {
       await loadPage(lastPage)
@@ -114,12 +111,9 @@ const loadPage = async (nextPage: number) => {
     entries.value = response.logs
     total.value = response.total
     page.value = response.page
-  } catch (cause) {
-    if (currentSequence !== sequence) return
+  }, cause => {
     error.value = cause instanceof Error ? cause.message : '读取命令安全记录失败'
-  } finally {
-    if (currentSequence === sequence) loading.value = false
-  }
+  })
 }
 
 watch(() => props.conversationId, () => {
@@ -129,16 +123,8 @@ watch(() => props.conversationId, () => {
   void loadPage(1)
 }, { immediate: true })
 
-onMounted(() => {
-  refreshTimer = setInterval(() => {
-    if (!loading.value && !document.hidden) void loadPage(page.value)
-  }, 5000)
-})
-
-onUnmounted(() => {
-  sequence++
-  clearInterval(refreshTimer)
-})
+const refresh = useAutoRefresh(() => loadPage(page.value), loading, 5000)
+onMounted(refresh.start)
 </script>
 
 <style scoped>

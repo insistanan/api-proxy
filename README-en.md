@@ -14,7 +14,7 @@ It suits individuals managing multiple AI coding clients and upstream providers.
 - **Channel routing & resilience**: route by group with failover, circuit breakers, concurrency limits, and session affinity. Sort URLs by latency and name keys. See [Channels and protocols](docs/渠道与协议.md).
 - **Content safety & command review**: block or reversibly redact sensitive content, and optionally gate dangerous commands with AI and human review.
 - **Observability & usage journal**: store runtime, request, and interception logs in SQLite for the admin UI or `api-proxy logs`; enable the usage journal for a yearly heatmap, daily receipts, and a continuous forest.
-- **Quick tests & schedules**: show vision, reasoning, speed, and fingerprint candidate rankings in the model list; configure automatic fingerprint protocols, top-N count, and interval, alongside group chat, review, extraction, client maintenance, channel lifecycle, cache keepalive, performance scoring, and expired-data cleanup schedules.
+- **Quick tests & schedules**: show vision, reasoning, speed, and fingerprint candidate rankings in the model list; test search and page reading on search channels directly; configure automatic fingerprint protocols, top-N count, and interval, alongside group chat, review, extraction, client maintenance, channel lifecycle, cache keepalive, performance scoring, and expired-data cleanup schedules.
 - **Client & extension management**: configure Claude Code, Codex (GPT page), OpenCode, pi-agent, DSH, and Antigravity CLI, with version checks and client disguises; manage MCP, Skills, supported native plugins, and local sessions within the [documented support scope](docs/运维说明.md#客户端与拓展).
 - **Global AI assistance**: choose the default protocol, channel, and model for internal features, retrying within the same protocol using availability-ranked candidates after a channel failure; Skills, MCP, prompts, and memos can be filtered by AI across content, tags, categories, and groups with a selection rationale.
 - **Prompt library and chains**: save, search, tag, and copy prompts; share individual prompts or lists as codes or JSON files, then preview and import with deduplication. Plan branches and merges with draggable nodes and directional links, and save multiple reusable templates.
@@ -51,7 +51,7 @@ Download the binary for your OS and architecture from [Releases](https://github.
 
 ### Build from Source
 
-Requires Go, Node.js, npm, and make (see [Tech stack](docs/技术栈.md); for Windows PowerShell without `make`, see [Development guide](docs/开发说明.md#本地开发与构建)). From the repository root:
+Requires Go, Node.js, npm, and make (see [Tech stack](docs/技术栈.md); for Windows PowerShell without `make`, see [Development guide](docs/开发说明.md#windows无-make手动构建)). From the repository root:
 
 ```bash
 npm --prefix frontend ci
@@ -113,7 +113,7 @@ Detailed documentation under `docs/` is in Simplified Chinese and describes its 
 | [Content safety](docs/内容安全.md) | Redaction, command review, and coverage limits |
 | [Rules and invariants](docs/规范与不变量.md) | Coding rules, test tiers, and performance baselines |
 | [Tech stack](docs/技术栈.md) | Toolchain and core dependencies |
-| [AGENTS.md](AGENTS.md) | Repository map and project rules |
+| [AGENTS.md](AGENTS.md) | Repository collaboration guidelines |
 | [CHANGELOG.md](CHANGELOG.md) | Version history |
 
 Install `generate-image` and `web-research` from Skills → Official skills. Your agent runs them. Other applications can call the Search API directly without installing a skill or enabling Global AI. Export Skills and MCP separately or together; MCP exports include the saved credentials. See [Setup and migration](docs/运维说明.md#官方技能与拓展迁移).

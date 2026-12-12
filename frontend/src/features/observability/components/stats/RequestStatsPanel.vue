@@ -75,7 +75,9 @@ import UiProgress from '@/shared/ui/feedback/Progress.vue'
 import UiSpinner from '@/shared/ui/feedback/Spinner.vue'
 import UiInput from '@/shared/ui/field/Input.vue'
 import UiSelect from '@/shared/ui/select/Select.vue'
-import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, toRefs, watch } from 'vue'
+import { computed, onMounted, reactive, ref, shallowRef, toRefs, watch } from 'vue'
+import { useLatestLoad } from '@/shared/composables/useLatestLoad'
+import { useDebouncedAction } from '@/shared/composables/useDebouncedAction'
 import type { LogAPIType, RequestStatsDrill, RequestStatsParams, RequestStatsResponse, StatsDuration } from '@/types'
 import { observabilityApi } from '@/api/observability'
 import type { RequestStatsDimensionSort } from '@/types/metrics'
@@ -142,10 +144,8 @@ const fromTime = ref(toDateTimeLocal(Date.now() - 3600000))
 const toTime = ref(toDateTimeLocal(Date.now()))
 const appliedDuration = ref<StatsDuration>(props.defaultDuration)
 const appliedRange = shallowRef<{ from: string; to: string } | null>(null)
-let revision = 0
-let inFlight = 0
-let statsController: AbortController | undefined
-let queryTimer: ReturnType<typeof setTimeout> | undefined
+const statsReads = useLatestLoad(loading)
+const queries = useDebouncedAction(() => loadStats(), 200)
 
 function readPreferences() {
   if (typeof window === 'undefined') return
@@ -177,37 +177,25 @@ function queryParams(filters: RequestStatsDrill): RequestStatsParams {
 }
 
 async function loadStats(silent = false) {
-  if (silent && (inFlight > 0 || queryTimer !== undefined)) return
-  clearTimeout(queryTimer)
-  queryTimer = undefined
-  statsController?.abort()
-  const controller = new AbortController()
-  statsController = controller
-  inFlight++
-  const current = ++revision
-  if (!silent) loading.value = true
+  if (silent && (statsReads.inFlight() || queries.pending())) return
+  queries.cancel()
   errorMessage.value = ''
-  try {
+  return statsReads.run(async signal => {
     const filters = dimensionQuery(dimensions)
-    const result = await observabilityApi.getRequestStats(queryParams(filters), controller.signal)
-    if (current === revision) {
-      loaded.value = { result, filters }
-      lastUpdated.value = Date.now()
-    }
-  } catch (error) {
-    if (current === revision) errorMessage.value = error instanceof Error ? error.message : '读取调用统计失败'
-  } finally {
-    inFlight--
-    if (current === revision) loading.value = false
-  }
+    const result = await observabilityApi.getRequestStats(queryParams(filters), signal)
+    return { result, filters }
+  }, snapshot => {
+    loaded.value = snapshot
+    lastUpdated.value = Date.now()
+  }, error => {
+    errorMessage.value = error instanceof Error ? error.message : '读取调用统计失败'
+  }, silent)
 }
 function scheduleLoad() {
   // 筛选连动只查询最终状态，并立即禁止旧请求回填。
-  clearTimeout(queryTimer)
-  revision++
-  statsController?.abort()
+  statsReads.invalidate(false)
   loading.value = true
-  queryTimer = setTimeout(() => { void loadStats() }, 200)
+  queries.schedule()
 }
 function applyCustomRange() {
   const from = new Date(fromTime.value)
@@ -284,17 +272,13 @@ watch(() => props.apiType, value => {
   scheduleLoad()
 })
 watch(() => auth.generation, () => {
-  revision++
-  statsController?.abort()
-  clearTimeout(queryTimer)
-  queryTimer = undefined
+  statsReads.invalidate()
+  queries.cancel()
   loaded.value = null
-  loading.value = false
   errorMessage.value = ''
   autoRefreshSeconds.value = 0
 }, { flush: 'sync' })
 onMounted(() => { void loadStats() })
-onBeforeUnmount(() => { revision++; clearTimeout(queryTimer); statsController?.abort() })
 
 async function refreshData(silent = false) { await loadStats(silent) }
 function startAutoRefresh() { if (!autoRefreshSeconds.value) autoRefreshSeconds.value = 15 }

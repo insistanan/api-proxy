@@ -73,9 +73,7 @@ func (s *Store) ListSystemLogSummaries(ctx context.Context, opts SystemLogListOp
 	if limit <= 0 {
 		limit = defaultSystemLogLimit
 	}
-	if limit > maxSystemLogLimit {
-		limit = maxSystemLogLimit
-	}
+	limit = min(limit, maxSystemLogLimit)
 	apiType := strings.ToLower(strings.TrimSpace(opts.APIType))
 
 	query := `SELECT request_id FROM traffic_logs
@@ -334,6 +332,7 @@ func buildSystemLogSummary(requestID string, rows []trafficRowMeta, meta *reques
 		Phases:    make([]string, 0, 4),
 	}
 	seenPhase := make(map[string]struct{}, 4)
+	fallbackAPIType := ""
 	var started, ended *RequestLifecycle
 	for _, row := range rows {
 		if row.Phase == PhaseRequestStart {
@@ -350,26 +349,20 @@ func buildSystemLogSummary(requestID string, rows []trafficRowMeta, meta *reques
 			summary.UnixMilli = row.UnixMilli
 			summary.Timestamp = row.Timestamp
 		}
+		if fallbackAPIType == "" {
+			fallbackAPIType = row.APIType
+		}
 		if summary.APIType == "" && row.Phase == PhaseClientRequest && row.APIType != "" {
 			summary.APIType = row.APIType
 		}
 		if row.Phase == PhaseUpstreamResponse || row.Phase == PhaseUpstreamHeaders {
 			summary.StatusCode = row.StatusCode
 		}
-		if row.Stream {
-			summary.Stream = true
-		}
-		if row.Truncated {
-			summary.Truncated = true
-		}
+		summary.Stream = summary.Stream || row.Stream
+		summary.Truncated = summary.Truncated || row.Truncated
 	}
 	if summary.APIType == "" {
-		for _, row := range rows {
-			if row.APIType != "" {
-				summary.APIType = row.APIType
-				break
-			}
-		}
+		summary.APIType = fallbackAPIType
 	}
 	for _, phase := range requiredSystemLogPhases {
 		if _, exists := seenPhase[phase]; !exists {

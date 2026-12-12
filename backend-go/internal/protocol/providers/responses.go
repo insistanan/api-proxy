@@ -10,7 +10,6 @@ import (
 	"insistanan/api-proxy/internal/protocol/converters"
 	"insistanan/api-proxy/internal/protocol/items"
 	"insistanan/api-proxy/internal/protocol/types"
-	"net/http"
 	"strings"
 )
 
@@ -25,59 +24,13 @@ func (p *ResponsesProvider) buildRequest(input RequestInput, upstream *conversio
 	outcome := &RequestOutcome{}
 
 	// 根据 Responses 上游协议转换请求体
-	var converted responsesUpstreamBody
-	var err error
-	if upstream.ServiceType == converters.ResponsesUpstreamResponses {
-		converted, err = p.buildNativeResponsesBody(input, upstream, apiKey, outcome)
-	} else {
-		converted, err = p.buildConvertedResponsesBody(input, upstream, outcome)
-	}
+	converted, err := p.buildResponsesBody(input, upstream, apiKey, outcome)
 	if err != nil {
 		return outcome, err
 	}
-	reqBody, targetModel, isStream := converted.body, converted.model, converted.stream
-
-	// 构建 HTTP 请求
-	targetURL := p.buildTargetURLWithModel(upstream, targetModel, isStream)
-	req, err := http.NewRequestWithContext(input.Ctx, http.MethodPost, targetURL, nil)
-	if err != nil {
-		return outcome, err
-	}
-
-	// 设置请求头（透明代理）
-	// 使用统一的头部处理逻辑，保留客户端的大部分 headers
-	req.Header = upstreamreq.PrepareUpstreamHeadersFromHeader(input.Header, req.URL.Host)
-
-	compatibility, identity := upstream.ResolveClientIdentity()
-	upstreamreq.PrepareTargetIdentity(req.Header, upstream.ServiceType, compatibility, identity)
-	if compatibility {
-		upstreamreq.SeedDisguiseSession(req.Header, input.ConversationID, identity)
-		reqBody = upstreamreq.ApplyDisguisedIdentity(
-			req.Header,
-			reqBody,
-			identity,
-			upstreamreq.BodyFormatForServiceType(upstream.ServiceType),
-			isStream,
-		)
-	}
-	// 伪装会改写正文；首次发送、Content-Length 和失败重试必须使用同一份最终载荷。
-	upstreamreq.SetReplayableBody(req, reqBody)
-
-	// 根据 ServiceType 设置对应的认证头（会覆盖客户端的认证头）
-	switch upstream.ServiceType {
-	case "gemini":
-		// 只有 Gemini 使用特殊的认证头
-		upstreamreq.SetGeminiAuthenticationHeader(req.Header, apiKey)
-	default:
-		// claude, responses, openai 等都使用 Authorization: Bearer
-		upstreamreq.SetAuthenticationHeader(req.Header, apiKey)
-	}
-
-	// 确保 Content-Type 正确
-	req.Header.Set("Content-Type", "application/json")
-
-	outcome.Request = req
-	return outcome, nil
+	targetURL := p.buildTargetURLWithModel(upstream, converted.model, converted.stream)
+	outcome.Request, err = buildConversionRequest(input, upstream, targetURL, upstream.ServiceType, converted.body, apiKey, converted.stream, false)
+	return outcome, err
 }
 
 // responsesUpstreamBody 是转换后发往上游的请求体及其路由信息。
@@ -87,112 +40,96 @@ type responsesUpstreamBody struct {
 	stream bool
 }
 
-// buildNativeResponsesBody 处理上游同为 Responses 协议的透传转换。
-func (p *ResponsesProvider) buildNativeResponsesBody(input RequestInput, upstream *conversion.ConversionOptions, apiKey string, outcome *RequestOutcome) (responsesUpstreamBody, error) {
-	bodyBytes := input.Body
-	responsesReq, err := types.ParseResponsesRequestEnvelope(bodyBytes)
-	if err != nil {
-		return responsesUpstreamBody{}, &types.InvalidRequestError{Err: fmt.Errorf("解析 Responses 请求失败: %w", err)}
-	}
-	model := upstream.ResolveModel(responsesReq.Model)
-	isStream := converters.ResponsesRequestStream(bodyBytes)
-	historyBoundary := responsesRequestStartsNewHistoryBoundary(&responsesReq)
-	effectiveRequest := responsesReq
-	effectiveBody := bodyBytes
-	if historyBoundary {
-		outcome.HistoryBoundary = true
-		outcome.PreviousIDDropped = true
-		effectiveRequest.PreviousResponseID = ""
-		effectiveBody, err = removeResponsesPreviousResponseID(bodyBytes)
-		if err != nil {
-			return responsesUpstreamBody{}, err
-		}
-	}
-	sess := input.ResponseSession
-	if sess == nil && p.SessionManager != nil && strings.TrimSpace(effectiveRequest.PreviousResponseID) != "" {
-		sess, err = p.SessionManager.GetOrCreateSessionForConversation(input.Ctx, effectiveRequest.PreviousResponseID, input.ConversationID)
-		if err != nil {
-			return responsesUpstreamBody{}, fmt.Errorf("获取 Responses 透传会话失败: %w", err)
-		}
-	}
-	owner := upstream.RequestIdentity(apiKey).Fingerprint()
-	restoredBody, restored, restoreErr := restoreNativeResponseHistory(input.Ctx, p.SessionManager, sess, &effectiveRequest, effectiveBody, owner)
-	if restoreErr != nil {
-		return responsesUpstreamBody{}, restoreErr
-	}
-	if restored {
-		effectiveBody = restoredBody
-		outcome.PreviousIDDropped = true
-		// 仅切换服务端链，本地历史继续合并；不能用客户端后缀替换完整会话。
-		sess = nil
-	}
-	reqBody, err := converters.ConvertResponsesRequestToUpstream(upstream.ServiceType, model, effectiveBody, isStream, sess, &effectiveRequest, upstream)
-	if err != nil {
-		return responsesUpstreamBody{}, err
-	}
-	if !restored &&
-		strings.TrimSpace(responsesReq.PreviousResponseID) != "" &&
-		gjson.GetBytes(reqBody, "previous_response_id").String() == "" {
-		outcome.PreviousIDDropped = true
-		outcome.HistoryBoundary = true
-	}
-	return responsesUpstreamBody{body: reqBody, model: model, stream: isStream}, nil
+func decodeResponsesRequest(body []byte) (types.ResponsesRequest, error) {
+	var req types.ResponsesRequest
+	err := json.Unmarshal(body, &req)
+	return req, err
 }
 
-// buildConvertedResponsesBody 借助本地会话把 Responses 请求转换为其他上游协议。
-func (p *ResponsesProvider) buildConvertedResponsesBody(input RequestInput, upstream *conversion.ConversionOptions, outcome *RequestOutcome) (responsesUpstreamBody, error) {
-	bodyBytes := input.Body
-	var responsesReq types.ResponsesRequest
-	if err := json.Unmarshal(bodyBytes, &responsesReq); err != nil {
+// buildResponsesBody 共用历史根改写与转换，原生路径仍只解析 envelope。
+func (p *ResponsesProvider) buildResponsesBody(input RequestInput, upstream *conversion.ConversionOptions, apiKey string, outcome *RequestOutcome) (responsesUpstreamBody, error) {
+	native := upstream.ServiceType == converters.ResponsesUpstreamResponses
+	decode := types.ParseResponsesRequestEnvelope
+	if !native {
+		decode = decodeResponsesRequest
+	}
+	req, err := decode(input.Body)
+	if err != nil {
 		return responsesUpstreamBody{}, &types.InvalidRequestError{Err: fmt.Errorf("解析 Responses 请求失败: %w", err)}
 	}
-
-	var err error
-	historyBoundary := responsesRequestStartsNewHistoryBoundary(&responsesReq)
-	effectiveRequest := responsesReq
-	effectiveBody := bodyBytes
+	model, stream := "", req.Stream
+	if native {
+		model = upstream.ResolveModel(req.Model)
+		stream = converters.ResponsesRequestStream(input.Body)
+	}
+	previousID := req.PreviousResponseID
+	body := input.Body
+	historyBoundary := responsesRequestStartsNewHistoryBoundary(&req)
 	if historyBoundary {
 		outcome.HistoryBoundary = true
 		outcome.PreviousIDDropped = true
-		effectiveRequest.PreviousResponseID = ""
-		effectiveBody, err = removeResponsesPreviousResponseID(bodyBytes)
+		req.PreviousResponseID = ""
+		body, err = removeResponsesPreviousResponseID(body)
 		if err != nil {
 			return responsesUpstreamBody{}, err
 		}
 	}
-	// 获取或创建会话
 	sess := input.ResponseSession
-	if p.SessionManager == nil {
-		return responsesUpstreamBody{}, fmt.Errorf("Responses 会话管理器未初始化")
-	}
-	if sess == nil {
-		sess, err = p.SessionManager.GetOrCreateSessionForConversation(input.Ctx, effectiveRequest.PreviousResponseID, input.ConversationID)
-		if err != nil {
-			return responsesUpstreamBody{}, fmt.Errorf("获取会话失败: %w", err)
+	restored := false
+	if native {
+		if sess == nil && p.SessionManager != nil && strings.TrimSpace(req.PreviousResponseID) != "" {
+			sess, err = p.SessionManager.GetOrCreateSessionForConversation(input.Ctx, req.PreviousResponseID, input.ConversationID)
+			if err != nil {
+				return responsesUpstreamBody{}, fmt.Errorf("获取 Responses 透传会话失败: %w", err)
+			}
 		}
+		owner := upstream.RequestIdentity(apiKey).Fingerprint()
+		body, restored, err = restoreNativeResponseHistory(input.Ctx, p.SessionManager, sess, &req, body, owner)
+		if err != nil {
+			return responsesUpstreamBody{}, err
+		}
+		if restored {
+			outcome.PreviousIDDropped = true
+			// 换上游只切断服务端链，恢复后的完整本地历史已在 body 中。
+			sess = nil
+		}
+	} else {
+		if p.SessionManager == nil {
+			return responsesUpstreamBody{}, fmt.Errorf("Responses 会话管理器未初始化")
+		}
+		if sess == nil {
+			sess, err = p.SessionManager.GetOrCreateSessionForConversation(input.Ctx, req.PreviousResponseID, input.ConversationID)
+			if err != nil {
+				return responsesUpstreamBody{}, fmt.Errorf("获取会话失败: %w", err)
+			}
+		}
+		if historyBoundary {
+			// 旧快照仍用于响应持久化，但不能追加到客户端给出的新历史根。
+			sess = nil
+		}
+		if err := validateResponseHistoryBoundary(sess, req.PreviousResponseID); err != nil {
+			return responsesUpstreamBody{}, err
+		}
+		req.Model = upstream.ResolveModel(req.Model)
+		model = req.Model
 	}
-	if historyBoundary {
-		// 当前 input 已经是客户端提供的新历史根；旧 session 只用于
-		// 响应完成后替换本地状态，不能参与本次上游请求转换。
-		sess = nil
-	}
-
-	if err := validateResponseHistoryBoundary(sess, effectiveRequest.PreviousResponseID); err != nil {
-		return responsesUpstreamBody{}, err
-	}
-
-	// 模型重定向
-	effectiveRequest.Model = upstream.ResolveModel(effectiveRequest.Model)
-
-	reqBody, err := converters.ConvertResponsesRequestToUpstream(upstream.ServiceType, effectiveRequest.Model, effectiveBody, effectiveRequest.Stream, sess, &effectiveRequest, upstream)
+	body, err = converters.ConvertResponsesRequestToUpstream(upstream.ServiceType, model, body, stream, sess, &req, upstream)
 	if err != nil {
 		return responsesUpstreamBody{}, err
 	}
-	outcome.ResponseTools, err = converters.NewResponseToolContext(&effectiveRequest, sess)
-	if err != nil {
-		return responsesUpstreamBody{}, err
+	if native {
+		if !restored && strings.TrimSpace(previousID) != "" && gjson.GetBytes(body, "previous_response_id").String() == "" {
+			outcome.PreviousIDDropped = true
+			outcome.HistoryBoundary = true
+		}
+	} else {
+		outcome.ResponseTools, err = converters.NewResponseToolContext(&req, sess)
+		if err != nil {
+			return responsesUpstreamBody{}, err
+		}
+		model = req.Model
 	}
-	return responsesUpstreamBody{body: reqBody, model: effectiveRequest.Model, stream: responsesReq.Stream}, nil
+	return responsesUpstreamBody{body: body, model: model, stream: stream}, nil
 }
 
 func responsesRequestStartsNewHistoryBoundary(req *types.ResponsesRequest) bool {

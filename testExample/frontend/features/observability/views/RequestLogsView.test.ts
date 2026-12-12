@@ -68,7 +68,7 @@ describe('模型调用逐次尝试', () => {
     const fetch = vi.spyOn(observabilityApi, 'getRequestLogs').mockResolvedValue({ logs: [attempt], limit: 50 })
     const state = await setupView()
     await (state.loadLogs as () => Promise<void>)()
-    expect(fetch).toHaveBeenCalledWith(expect.objectContaining({ limit: 50 }))
+    expect(fetch).toHaveBeenCalledWith(expect.objectContaining({ limit: 50 }), expect.any(AbortSignal))
     expect((state.requestLogs as Ref<RequestLogEntry[]>).value).toEqual([attempt])
     ;(state.openCallDetail as (id: string) => void)('request')
     expect((state.callDetailOpen as Ref<boolean>).value).toBe(true)
@@ -89,12 +89,12 @@ describe('模型调用逐次尝试', () => {
     try {
       ;(state.applyStatsDrill as (value: RequestStatsDrill) => void)(drill)
       await load()
-      expect(fetch).toHaveBeenLastCalledWith(expect.objectContaining(drill))
+      expect(fetch).toHaveBeenLastCalledWith(expect.objectContaining(drill), expect.any(AbortSignal))
       ;(state.clearFilters as () => void)()
       await load()
       expect(fetch).toHaveBeenLastCalledWith(expect.objectContaining({
         type: '', channel: '', model: '', status: '', errorType: '', upstream: '', keyMask: '', from: '', to: ''
-      }))
+      }), expect.any(AbortSignal))
     } finally {
       vi.clearAllTimers()
       vi.useRealTimers()

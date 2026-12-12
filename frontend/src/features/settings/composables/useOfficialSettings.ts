@@ -1,6 +1,7 @@
 import { ref, type Ref } from 'vue'
 import { apiErrorText } from '@/shared/services/http'
 import { useDraftSnapshot } from '@/shared/composables/useDraftSnapshot'
+import { runWithBusy } from '@/shared/composables/runWithBusy'
 import { officialSettingsApi as api } from '@/api/officialSettings'
 import type { AvailableSource, LocalConnection, OfficialId, OfficialSettings } from '@/types/officialSettings'
 import { settingsSaver } from '@/features/settings/composables/reportSettingsSaveError'
@@ -24,22 +25,19 @@ export function useOfficialSettings(id: OfficialId, saving: Ref<boolean>, reload
 
   async function load() {
     if (loading.value || (dirty.value && !reloadRequired.value)) return
-    loading.value = true
     notice.value = null
-    try {
+    return runWithBusy(loading, async () => {
       const [defaults, data] = await Promise.all([api.defaults(), api.get(id)])
       local.value = defaults
       sources.value = undefined
       models.value = []
       apply(data)
       if (id === 'web-research' && data.local && data.hasKey) await check()
-    } catch (cause) {
+    }, cause => {
       notice.value = { type: 'error', message: apiErrorText(cause) }
       draft.value = undefined
       markSaved()
-    } finally {
-      loading.value = false
-    }
+    })
   }
 
   function changeConnection(useLocal: boolean, url = '') {

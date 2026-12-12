@@ -46,6 +46,11 @@ func validateQuickTest(plan QuickTestPlan) error {
 		!slices.Contains([]string{"message", "capabilities", "reasoning"}, plan.Mode) || len(plan.Inputs) < 1 || len(plan.Inputs) > 3 {
 		return ErrInvalidTestRecord
 	}
+	if plan.Mode != "capabilities" && len(plan.Inputs) != 1 {
+		return ErrInvalidTestRecord
+	}
+	dialogue := slices.Contains([]string{"messages", "responses", "chat", "gemini"}, plan.Protocol)
+	seen := map[string]bool{}
 	for _, input := range plan.Inputs {
 		if !slices.Contains([]string{"message", "speed", "vision", "tools", "thinking", "reasoning", "images", "embeddings", "decisions"}, input.Kind) ||
 			!slices.Contains([]string{"", "none", "low", "high", "xhigh", "max"}, input.Effort) || len(input.Body) > 2<<20 {
@@ -55,13 +60,6 @@ func validateQuickTest(plan QuickTestPlan) error {
 		if err := json.Unmarshal(input.Body, &body); err != nil || body == nil {
 			return ErrInvalidTestRecord
 		}
-	}
-	if plan.Mode != "capabilities" && len(plan.Inputs) != 1 {
-		return ErrInvalidTestRecord
-	}
-	seen := map[string]bool{}
-	for _, input := range plan.Inputs {
-		dialogue := slices.Contains([]string{"messages", "responses", "chat", "gemini"}, plan.Protocol)
 		if seen[input.Kind] {
 			return ErrInvalidTestRecord
 		}

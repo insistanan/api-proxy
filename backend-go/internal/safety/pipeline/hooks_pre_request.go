@@ -757,12 +757,7 @@ func (h *contentSafetyPreRequestHook) currentSnapshot(requestSettings *config.Co
 	if h.cfgManager == nil {
 		return nil, fmt.Errorf("内容安全 Hook 未绑定配置管理器")
 	}
-	var settings config.ContentSafetyConfig
-	if requestSettings != nil {
-		settings = *requestSettings
-	} else {
-		settings = h.cfgManager.GetContentSafetyConfig()
-	}
+	settings := contentSafetySettings(h.cfgManager, requestSettings)
 	if !settings.Enabled {
 		return &contentSafetySnapshot{settings: settings}, nil
 	}
@@ -796,6 +791,13 @@ func (h *contentSafetyPreRequestHook) currentSnapshot(requestSettings *config.Co
 	next := &contentSafetySnapshot{settings: settings, allow: buildAllowlistIndex(settings), words: words, info: info, credential: credential, custom: custom}
 	h.snapshot.Store(next)
 	return next, nil
+}
+
+func contentSafetySettings(manager *config.ConfigManager, requestSettings *config.ContentSafetyConfig) config.ContentSafetyConfig {
+	if requestSettings != nil {
+		return *requestSettings
+	}
+	return manager.GetContentSafetyConfig()
 }
 
 func isJSONContentType(contentType string, body []byte) bool {

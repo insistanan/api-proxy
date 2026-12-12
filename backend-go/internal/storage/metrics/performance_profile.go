@@ -348,12 +348,7 @@ func (pm *ProfileManager) updateProfileWithSnapshot(profile *PerformanceProfile,
 		if len(profile.recentResults) > 100 {
 			profile.recentResults = profile.recentResults[1:]
 		}
-		recentSuccessCount := 0
-		for _, r := range profile.recentResults {
-			if r {
-				recentSuccessCount++
-			}
-		}
+		recentSuccessCount := len(profile.recentResults) - countFailures(profile.recentResults)
 		profile.RecentSuccessRate = float64(recentSuccessCount) / float64(len(profile.recentResults)) * 100
 	}
 

@@ -163,7 +163,13 @@ func SearchWeb(ctx context.Context, cm *config.ConfigManager, logs *metrics.Requ
 	}
 	start := time.Now()
 	sent := false
-	entry := metrics.RequestLogEntry{RequestID: id, AttemptID: id + "-1", StartedAt: start.UnixMilli(), APIType: "search", Entry: q.Operation, Status: "success", StatusCode: 200, ChannelName: c.Name, SearchChannelID: c.ID, ChannelIndex: -1, UpstreamSent: &sent}
+	entry := metrics.RequestLogEntry{
+		AttemptLog: metrics.AttemptLog{
+			RequestID: id, AttemptID: id + "-1", APIType: "search",
+			Status: "success", StatusCode: 200, ChannelName: c.Name, ChannelIndex: -1,
+		},
+		StartedAt: start.UnixMilli(), Entry: q.Operation, SearchChannelID: c.ID, UpstreamSent: &sent,
+	}
 	defer func() {
 		entry.DurationMs = time.Since(start).Milliseconds()
 		entry.Success = failure == nil

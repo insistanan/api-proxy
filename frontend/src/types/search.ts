@@ -27,6 +27,30 @@ export interface SearchDefaults {
   timeoutSeconds: number
 }
 
+export interface SearchHit {
+  title: string
+  url: string
+  snippet?: string
+  publishedAt?: string
+  score?: number
+}
+
+export interface SearchDocument {
+  title?: string
+  url: string
+  content: string
+  format: string
+  truncated: boolean
+  publishedAt?: string
+}
+
+export interface SearchTestResult {
+  requestId: string
+  durationMs: number
+  results?: SearchHit[]
+  document?: SearchDocument
+}
+
 export interface SearchConfig extends SearchDefaults {
   revision: string
   channels: SearchChannel[]

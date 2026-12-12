@@ -80,18 +80,14 @@ func IsUnsupportedImageError(statusCode int, responseBodyBytes []byte) bool {
 // SanitizeImagesWithMarker 扫描请求体并将各类图片块替换为文本占位符 [Unsupported Image]。
 // 支持 Anthropic messages、Responses input、Gemini contents 与 OpenAI image_url 格式。
 func SanitizeImagesWithMarker(requestBodyBytes []byte) ([]byte, bool, int) {
-	if len(requestBodyBytes) == 0 {
-		return requestBodyBytes, false, 0
-	}
-
 	payload, ok := codec.DecodeJSONObject(requestBodyBytes)
 	if !ok {
 		return requestBodyBytes, false, 0
 	}
 
-	totalReplaced := sanitizeMessageImages(payload) +
-		sanitizeResponsesInputImages(payload) +
-		sanitizeGeminiContentImages(payload)
+	totalReplaced := sanitizeObjects(payload, "messages", sanitizeMessage) +
+		sanitizeObjects(payload, "input", sanitizeInputImage) +
+		sanitizeObjects(payload, "contents", sanitizeGeminiParts)
 	if totalReplaced == 0 {
 		return requestBodyBytes, false, 0
 	}
@@ -103,135 +99,55 @@ func SanitizeImagesWithMarker(requestBodyBytes []byte) ([]byte, bool, int) {
 	return modifiedBytes, true, totalReplaced
 }
 
-// sanitizeMessageImages 处理 Anthropic 与 OpenAI messages 中的图片块。
-func sanitizeMessageImages(payload map[string]interface{}) int {
-	messages, ok := codec.SliceField(payload, "messages")
-	if !ok {
-		return 0
-	}
+// 协议数组允许混合文本和对象，只改写命中的对象。
+func sanitizeObjects(parent map[string]any, field string, visit func(map[string]any) int) int {
+	items, _ := codec.SliceField(parent, field)
 	replaced := 0
-	for _, rawMessage := range messages {
-		message, ok := codec.AsMap(rawMessage)
-		if !ok {
-			continue
-		}
-		replaced += sanitizeContent(message)
-	}
-	return replaced
-}
-
-// sanitizeResponsesInputImages 处理 Responses input items 中的顶层图片。
-func sanitizeResponsesInputImages(payload map[string]interface{}) int {
-	items, ok := codec.SliceField(payload, "input")
-	if !ok {
-		return 0
-	}
-	replaced := 0
-	for _, rawItem := range items {
-		item, ok := codec.AsMap(rawItem)
-		if !ok {
-			continue
-		}
-		if replaceImageItem(item) {
-			replaced++
+	for _, raw := range items {
+		if item, ok := codec.AsMap(raw); ok {
+			replaced += visit(item)
 		}
 	}
 	return replaced
 }
 
-func replaceImageItem(item map[string]interface{}) bool {
-	itemType, _ := codec.StringField(item, "type")
-	if itemType != "input_image" && itemType != "image" {
-		return false
+func sanitizeMessage(message map[string]any) int {
+	return sanitizeObjects(message, "content", func(block map[string]any) int {
+		if block["type"] == "tool_result" {
+			return sanitizeObjects(block, "content", sanitizeMessageImage)
+		}
+		return sanitizeMessageImage(block)
+	})
+}
+
+func sanitizeMessageImage(block map[string]any) int {
+	if block["type"] != "image" && block["type"] != "image_url" {
+		return 0
 	}
-	item["type"] = "input_text"
+	return replaceImage(block, "text")
+}
+
+func sanitizeInputImage(item map[string]any) int {
+	if item["type"] != "input_image" && item["type"] != "image" {
+		return 0
+	}
+	return replaceImage(item, "input_text")
+}
+
+func replaceImage(item map[string]any, textType string) int {
+	item["type"] = textType
 	item["text"] = UnsupportedImageMarker
 	delete(item, "image_url")
 	delete(item, "source")
-	return true
+	return 1
 }
 
-// sanitizeGeminiContentImages 处理 Gemini contents[].parts[] 中的图片。
-func sanitizeGeminiContentImages(payload map[string]interface{}) int {
-	contents, ok := codec.SliceField(payload, "contents")
-	if !ok {
-		return 0
-	}
+func sanitizeGeminiParts(content map[string]any) int {
+	parts, _ := codec.SliceField(content, "parts")
 	replaced := 0
-	for _, rawContent := range contents {
-		content, ok := codec.AsMap(rawContent)
-		if !ok {
-			continue
-		}
-		parts, ok := codec.SliceField(content, "parts")
-		if !ok {
-			continue
-		}
-		for i, rawPart := range parts {
-			part, ok := codec.AsMap(rawPart)
-			if !ok {
-				continue
-			}
-			if isGeminiImagePart(part) {
-				parts[i] = map[string]interface{}{"text": UnsupportedImageMarker}
-				replaced++
-			}
-		}
-	}
-	return replaced
-}
-
-func sanitizeContent(message map[string]interface{}) int {
-	blocks, ok := codec.SliceField(message, "content")
-	if !ok || len(blocks) == 0 {
-		return 0
-	}
-
-	replaced := 0
-	for _, rawBlock := range blocks {
-		block, ok := codec.AsMap(rawBlock)
-		if !ok {
-			continue
-		}
-		if replaceImageBlock(block) {
-			replaced++
-			continue
-		}
-		replaced += sanitizeToolResultImages(block)
-	}
-	return replaced
-}
-
-// replaceImageBlock 把单个 image / image_url 块改写为文本占位符。
-func replaceImageBlock(block map[string]interface{}) bool {
-	blockType, _ := codec.StringField(block, "type")
-	if blockType != "image" && blockType != "image_url" {
-		return false
-	}
-	block["type"] = "text"
-	block["text"] = UnsupportedImageMarker
-	delete(block, "source")
-	delete(block, "image_url")
-	return true
-}
-
-// sanitizeToolResultImages 处理嵌套在 tool_result 中的图片。
-func sanitizeToolResultImages(block map[string]interface{}) int {
-	blockType, _ := codec.StringField(block, "type")
-	if blockType != "tool_result" {
-		return 0
-	}
-	nestedBlocks, ok := codec.SliceField(block, "content")
-	if !ok {
-		return 0
-	}
-	replaced := 0
-	for _, rawNested := range nestedBlocks {
-		nested, ok := codec.AsMap(rawNested)
-		if !ok {
-			continue
-		}
-		if replaceImageBlock(nested) {
+	for i, raw := range parts {
+		if part, ok := codec.AsMap(raw); ok && isGeminiImagePart(part) {
+			parts[i] = map[string]any{"text": UnsupportedImageMarker}
 			replaced++
 		}
 	}

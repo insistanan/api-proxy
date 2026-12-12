@@ -138,18 +138,12 @@ type ToolVersionResult struct {
 	DetectedAt int64 `json:"detectedAt"`
 }
 
-// toolVersionState 单个工具的锁与缓存。
-// current / latest 分别是"以 current 探测为准"和"以 latest 探测为准"的完整快照；
-// 锁同时承担合并并发请求的职责——探测在锁内执行，排队者拿锁后复查缓存即可
-// 拿到结果。两端探测独立过期，避免一端失败作废另一端的有效结果。
+// toolVersionState 持锁发布完整结果，两端探测按各自时间独立过期。
 type toolVersionState struct {
 	mu        sync.Mutex
-	current   ToolVersionResult
-	latest    ToolVersionResult
+	result    ToolVersionResult
 	currentAt time.Time
 	latestAt  time.Time
-	hasCur    bool
-	hasLat    bool
 }
 
 var (
@@ -215,24 +209,19 @@ func getToolVersionResult(_ context.Context, tool string, spec toolSpec, force b
 
 	now := time.Now()
 	currentTTL, latestTTL := toolVersionCacheTTL, toolVersionCacheTTL
-	if state.current.CurrentError != "" {
+	if state.result.CurrentError != "" {
 		currentTTL = toolVersionFailureCacheTTL
 	}
-	if state.latest.LatestError != "" {
+	if state.result.LatestError != "" {
 		latestTTL = toolVersionFailureCacheTTL
 	}
-	curValid := !force && state.hasCur && now.Sub(state.currentAt) < currentTTL
-	latValid := !force && state.hasLat && now.Sub(state.latestAt) < latestTTL
+	curValid := !force && !state.currentAt.IsZero() && now.Sub(state.currentAt) < currentTTL
+	latValid := !force && !state.latestAt.IsZero() && now.Sub(state.latestAt) < latestTTL
 	if curValid && latValid {
-		return state.current
+		return state.result
 	}
 
-	// 从仍有效的一端起步，保留其探测结果，只刷新失效端。
-	// 单端有效时另一端必然在此刷新，写回后该快照即包含两端的最新结果。
-	result := state.current
-	if !curValid && latValid {
-		result = state.latest
-	}
+	result := state.result
 	result.Tool = tool
 	result.DisplayName = spec.displayName
 	result.InstallCmd = installCommandFor(spec)
@@ -244,7 +233,6 @@ func getToolVersionResult(_ context.Context, tool string, spec toolSpec, force b
 		}
 		result.Current, result.CurrentError = toolVersionProbeLocal(context.Background(), command)
 		state.currentAt = time.Now()
-		state.hasCur = true
 	}
 	if !latValid {
 		if spec.latestVersion != nil {
@@ -255,11 +243,9 @@ func getToolVersionResult(_ context.Context, tool string, spec toolSpec, force b
 			result.Latest, result.LatestError = fetchNpmLatestVersion(context.Background(), spec.npmPackage)
 		}
 		state.latestAt = time.Now()
-		state.hasLat = true
 	}
 	result.DetectedAt = time.Now().UnixMilli()
-	state.current = result
-	state.latest = result
+	state.result = result
 	return result
 }
 

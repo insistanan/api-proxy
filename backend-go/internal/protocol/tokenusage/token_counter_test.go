@@ -175,181 +175,45 @@ func TestEstimateGeminiRequestTokensSkipsOpaqueMediaPayload(t *testing.T) {
 	}
 }
 
-func TestEstimateRequestTokensSkipsOpaqueMediaPayload(t *testing.T) {
-	pdfData := strings.Repeat("A", 1024*1024)
-	imageData := strings.Repeat("B", 200000)
-	prompt := "请阅读这个 PDF"
+type opaqueMediaCase struct {
+	name, request            string
+	minExpected, maxExpected int
+	wantOpaque               bool
+}
 
-	tests := []struct {
-		name        string
-		request     map[string]interface{}
-		maxExpected int
-		minExpected int
-		wantOpaque  bool
-	}{
-		{
-			name: "messages_pdf_document",
-			request: map[string]interface{}{
-				"model": "claude-opus-4-6",
-				"messages": []interface{}{
-					map[string]interface{}{
-						"role": "user",
-						"content": []interface{}{
-							map[string]interface{}{"type": "text", "text": prompt},
-							map[string]interface{}{
-								"type": "document",
-								"source": map[string]interface{}{
-									"type":       "base64",
-									"media_type": "application/pdf",
-									"data":       pdfData,
-								},
-							},
-						},
-					},
-				},
-			},
-			minExpected: estimatedFileTokens,
-			maxExpected: estimatedFileTokens + 200,
-			wantOpaque:  true,
-		},
-		{
-			name: "messages_image_block",
-			request: map[string]interface{}{
-				"model": "claude-opus-4-6",
-				"messages": []interface{}{
-					map[string]interface{}{
-						"role": "user",
-						"content": []interface{}{
-							map[string]interface{}{"type": "text", "text": prompt},
-							map[string]interface{}{
-								"type": "image",
-								"source": map[string]interface{}{
-									"type":       "base64",
-									"media_type": "image/png",
-									"data":       imageData,
-								},
-							},
-						},
-					},
-				},
-			},
-			minExpected: estimatedImageTokens,
-			maxExpected: estimatedImageTokens + 200,
-			wantOpaque:  true,
-		},
-		{
-			name: "document_text_source_still_counts_text",
-			request: map[string]interface{}{
-				"model": "claude-opus-4-6",
-				"messages": []interface{}{
-					map[string]interface{}{
-						"role": "user",
-						"content": []interface{}{
-							map[string]interface{}{
-								"type": "document",
-								"source": map[string]interface{}{
-									"type": "text",
-									"data": strings.Repeat("hello world ", 100),
-								},
-							},
-						},
-					},
-				},
-			},
-			minExpected: 200,
-			maxExpected: 800,
-			wantOpaque:  false,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			bodyBytes, err := json.Marshal(tt.request)
-			require.NoError(t, err, "marshal: %v", err)
-			got := EstimateRequestTokens(bodyBytes)
-			require.Falsef(t, got < tt.minExpected || got > tt.maxExpected, "EstimateRequestTokens() = %d, want %d..%d", got, tt.minExpected, tt.maxExpected)
-			if RequestContainsOpaqueMedia(bodyBytes) != tt.wantOpaque {
-				t.Fatalf("RequestContainsOpaqueMedia() = %v, want %v", RequestContainsOpaqueMedia(bodyBytes), tt.wantOpaque)
-			}
+func checkOpaqueMediaTokens(t *testing.T, estimate func([]byte) int, cases []opaqueMediaCase) {
+	t.Helper()
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			body := []byte(tc.request)
+			got := estimate(body)
+			require.Falsef(t, got < tc.minExpected || got > tc.maxExpected, "token estimate = %d, want %d..%d", got, tc.minExpected, tc.maxExpected)
+			require.Equal(t, tc.wantOpaque, RequestContainsOpaqueMedia(body))
 		})
 	}
 }
 
+func TestEstimateRequestTokensSkipsOpaqueMediaPayload(t *testing.T) {
+	pdfData := strings.Repeat("A", 1024*1024)
+	imageData := strings.Repeat("B", 200000)
+	checkOpaqueMediaTokens(t, EstimateRequestTokens, []opaqueMediaCase{
+		{"messages_pdf_document", `{"model":"claude-opus-4-6","messages":[{"role":"user","content":[{"type":"text","text":"请阅读这个 PDF"},{"type":"document","source":{"type":"base64","media_type":"application/pdf","data":"` + pdfData + `"}}]}]}`,
+			estimatedFileTokens, estimatedFileTokens + 200, true},
+		{"messages_image_block", `{"model":"claude-opus-4-6","messages":[{"role":"user","content":[{"type":"text","text":"请阅读这个 PDF"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"` + imageData + `"}}]}]}`,
+			estimatedImageTokens, estimatedImageTokens + 200, true},
+		{"document_text_source_still_counts_text", `{"model":"claude-opus-4-6","messages":[{"role":"user","content":[{"type":"document","source":{"type":"text","data":"` + strings.Repeat("hello world ", 100) + `"}}]}]}`,
+			200, 800, false},
+	})
+}
+
 func TestEstimateResponsesRequestTokensSkipsOpaqueMediaPayload(t *testing.T) {
 	pdfData := strings.Repeat("A", 1024*1024)
-	prompt := "summarize this file"
-
-	tests := []struct {
-		name        string
-		request     map[string]interface{}
-		maxExpected int
-		minExpected int
-		wantOpaque  bool
-	}{
-		{
-			name: "responses_input_file",
-			request: map[string]interface{}{
-				"model": "gpt-5.4",
-				"input": []interface{}{
-					map[string]interface{}{
-						"type": "message",
-						"role": "user",
-						"content": []interface{}{
-							map[string]interface{}{"type": "input_text", "text": prompt},
-							map[string]interface{}{
-								"type":      "input_file",
-								"filename":  "notes.pdf",
-								"file_data": "data:application/pdf;base64," + pdfData,
-							},
-						},
-					},
-				},
-			},
-			minExpected: estimatedFileTokens,
-			maxExpected: estimatedFileTokens + 200,
-			wantOpaque:  true,
-		},
-		{
-			name: "responses_unknown_item_with_file_data",
-			request: map[string]interface{}{
-				"model": "gpt-5.4",
-				"input": []interface{}{
-					map[string]interface{}{
-						"type":      "document",
-						"file_data": pdfData,
-					},
-				},
-			},
-			minExpected: estimatedFileTokens,
-			maxExpected: estimatedFileTokens + 50,
-			wantOpaque:  true,
-		},
-		{
-			name: "responses_custom_tool_call_output_still_counts_text",
-			request: map[string]interface{}{
-				"model": "gpt-5.6-luna",
-				"input": []interface{}{
-					map[string]interface{}{
-						"type":   "custom_tool_call_output",
-						"output": strings.Repeat("tool result ", 3000),
-					},
-				},
-			},
-			minExpected: 8000,
-			maxExpected: 20000,
-			wantOpaque:  false,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			bodyBytes, err := json.Marshal(tt.request)
-			require.NoError(t, err, "marshal: %v", err)
-			got := EstimateResponsesRequestTokens(bodyBytes)
-			require.Falsef(t, got < tt.minExpected || got > tt.maxExpected, "EstimateResponsesRequestTokens() = %d, want %d..%d", got, tt.minExpected, tt.maxExpected)
-			if RequestContainsOpaqueMedia(bodyBytes) != tt.wantOpaque {
-				t.Fatalf("RequestContainsOpaqueMedia() = %v, want %v", RequestContainsOpaqueMedia(bodyBytes), tt.wantOpaque)
-			}
-		})
-	}
+	checkOpaqueMediaTokens(t, EstimateResponsesRequestTokens, []opaqueMediaCase{
+		{"responses_input_file", `{"model":"gpt-5.4","input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"summarize this file"},{"type":"input_file","filename":"notes.pdf","file_data":"data:application/pdf;base64,` + pdfData + `"}]}]}`,
+			estimatedFileTokens, estimatedFileTokens + 200, true},
+		{"responses_unknown_item_with_file_data", `{"model":"gpt-5.4","input":[{"type":"document","file_data":"` + pdfData + `"}]}`,
+			estimatedFileTokens, estimatedFileTokens + 50, true},
+		{"responses_custom_tool_call_output_still_counts_text", `{"model":"gpt-5.6-luna","input":[{"type":"custom_tool_call_output","output":"` + strings.Repeat("tool result ", 3000) + `"}]}`,
+			8000, 20000, false},
+	})
 }

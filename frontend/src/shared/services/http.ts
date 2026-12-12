@@ -88,9 +88,14 @@ function responseErrorMessage(body: unknown): string | undefined {
   return undefined
 }
 
+/** 正文消费与认证检查在同一请求内完成。 */
+export function apiReadResponse<T>(url: string, read: (response: Response) => T | Promise<T>, options: RequestInit = {}): Promise<T> {
+  return authorizedFetch(`${API_BASE}${url}`, options, read)
+}
+
 /** 管理接口的原始响应入口，流式请求也复用相同的鉴权和错误处理。 */
 export function apiStreamRequest(url: string, options: RequestInit = {}): Promise<Response> {
-  return authorizedFetch(`${API_BASE}${url}`, options, response => response)
+  return apiReadResponse(url, response => response, options)
 }
 
 /** 控制台模型调用走管理入口，浏览器只持有登录密码。 */
@@ -163,7 +168,7 @@ async function authorizedFetch<T>(
 }
 
 export function apiDownload(url: string, value: unknown): Promise<Blob> {
-  return authorizedFetch(`${API_BASE}${url}`, { method: 'POST', body: JSON.stringify(value) }, response => response.blob())
+  return apiReadResponse(url, response => response.blob(), { method: 'POST', body: JSON.stringify(value) })
 }
 
 export function apiRequest<T = unknown>(url: string, options: RequestInit = {}): Promise<T> {

@@ -9,7 +9,8 @@
   </section>
 </template>
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { onMounted, ref, watch } from 'vue'
+import { useLatestLoad } from '@/shared/composables/useLatestLoad'
 import type { MemberRouting } from '@/types/insights'
 import type { ChannelSelectionOption } from '@/types/channel-selection'
 import ChannelPicker from '@/shared/components/domain/ChannelPicker.vue'
@@ -25,24 +26,13 @@ const auth = useAuthStore()
 const options = ref<ChannelSelectionOption[]>([])
 const loading = ref(true)
 const error = ref('')
-let controller: AbortController | undefined
-async function load() {
-  controller?.abort()
-  const request = new AbortController()
-  controller = request
-  const generation = auth.generation
-  loading.value = true
+const reads = useLatestLoad(loading)
+function load() {
   error.value = ''
-  try {
-    const result = await groupchat.routeOptions(request.signal)
-    if (!request.signal.aborted && generation === auth.generation) options.value = result.options
-  } catch (err) {
-    if (!request.signal.aborted && generation === auth.generation) error.value = apiErrorText(err)
-  } finally {
-    if (controller === request) loading.value = false
-  }
+  return reads.run(signal => groupchat.routeOptions(signal), result => {
+    options.value = result.options
+  }, err => { error.value = apiErrorText(err) })
 }
-watch(() => auth.generation, () => { controller?.abort(); options.value = []; error.value = '' })
+watch(() => auth.generation, () => { reads.invalidate(); options.value = []; error.value = '' }, { flush: 'sync' })
 onMounted(load)
-onBeforeUnmount(() => controller?.abort())
 </script>

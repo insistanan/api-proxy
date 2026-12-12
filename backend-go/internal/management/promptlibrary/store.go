@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"time"
 
+	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/storage/sqlitedb"
 )
 
@@ -61,11 +62,8 @@ func (s *Store) List(ctx context.Context) ([]Entry, error) {
 func insert(ctx context.Context, tx *sql.Tx, input Input) (Entry, error) {
 	now := time.Now().UnixMilli()
 	entry := Entry{Input: input, ID: rand.Text(), CreatedAt: now, UpdatedAt: now}
-	tags, err := json.Marshal(input.Tags)
-	if err != nil {
-		return Entry{}, err
-	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO prompts (`+columns+`) VALUES (?, ?, ?, ?, ?, ?, ?)`, entry.ID, entry.Title, entry.Content, string(tags), entry.Pinned, now, now)
+	tags := codec.MustMarshal(input.Tags)
+	_, err := tx.ExecContext(ctx, `INSERT INTO prompts (`+columns+`) VALUES (?, ?, ?, ?, ?, ?, ?)`, entry.ID, entry.Title, entry.Content, string(tags), entry.Pinned, now, now)
 	return entry, err
 }
 
@@ -94,10 +92,7 @@ func (s *Store) Update(ctx context.Context, id string, revision int64, input Inp
 		if err != nil {
 			return Entry{}, err
 		}
-		tags, err := json.Marshal(input.Tags)
-		if err != nil {
-			return Entry{}, err
-		}
+		tags := codec.MustMarshal(input.Tags)
 		entry := Entry{Input: input, ID: id, CreatedAt: old.CreatedAt, UpdatedAt: max(time.Now().UnixMilli(), old.UpdatedAt+1)}
 		if _, err := tx.ExecContext(ctx, `UPDATE prompts SET title=?, content=?, tags=?, pinned=?, updated_at=? WHERE id=?`, input.Title, input.Content, string(tags), input.Pinned, entry.UpdatedAt, id); err != nil {
 			return Entry{}, err
@@ -125,9 +120,7 @@ func (s *Store) Delete(ctx context.Context, id string, revision int64) error {
 		if _, err := current(ctx, tx, id, revision); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM prompts WHERE id=?`, id); err != nil {
-			return err
-		}
-		return nil
+		_, err := tx.ExecContext(ctx, `DELETE FROM prompts WHERE id=?`, id)
+		return err
 	})
 }

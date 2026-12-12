@@ -76,15 +76,18 @@ func (s *Store) ReadProviders() (map[string]ProviderConfig, map[string]json.RawM
 	return providers, root, raw, exists, nil
 }
 
-// SaveProviders 整体替换 provider map，返回新 revision。
-// revision 参数用于并发冲突检测：非空且与磁盘不符时返回 ErrRevisionMismatch。
-func (s *Store) SaveProviders(providers map[string]ProviderConfig, revision string) (WriteResult, error) {
+// MutateProviders 在同一文件快照上修改 provider map，保留根级扩展字段。
+// mutate 先判断操作错误，随后核对修订；WriteFileAtomic 在提交前再次检查磁盘内容。
+func (s *Store) MutateProviders(revision string, mutate func(map[string]ProviderConfig, []byte) error) (WriteResult, error) {
 	path, err := s.configPath(FileModels)
 	if err != nil {
 		return WriteResult{}, err
 	}
-	_, root, raw, exists, err := s.ReadProviders()
+	providers, root, raw, exists, err := s.ReadProviders()
 	if err != nil {
+		return WriteResult{}, err
+	}
+	if err := mutate(providers, raw); err != nil {
 		return WriteResult{}, err
 	}
 	if exists && revision == "" {
@@ -117,22 +120,6 @@ func (s *Store) SaveProviders(providers map[string]ProviderConfig, revision stri
 		return WriteResult{}, err
 	}
 	return WriteFileAtomic(path, data, true, s.BackupDir, raw)
-}
-
-// DeleteProvider 删除单个 provider。
-func (s *Store) DeleteProvider(id string, revision string) (WriteResult, error) {
-	providers, _, raw, _, err := s.ReadProviders()
-	if err != nil {
-		return WriteResult{}, err
-	}
-	if revision != "" && SHA256Hex(raw) != revision {
-		return WriteResult{}, ErrRevisionMismatch
-	}
-	if _, exists := providers[id]; !exists {
-		return WriteResult{}, fmt.Errorf("provider 不存在: %s", id)
-	}
-	delete(providers, id)
-	return s.SaveProviders(providers, revision)
 }
 
 func (s *Store) configPath(file FileKind) (string, error) {

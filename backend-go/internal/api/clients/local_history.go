@@ -21,7 +21,7 @@ func RegisterLocalHistory(group *gin.RouterGroup, service *history.Service) {
 	}))
 	routes.GET("/:key/search", func(c *gin.Context) {
 		matches, truncated, revision, err := service.Search(c.Request.Context(), c.Param("key"), c.Query("q"))
-		common.WriteJSON(c, 200, gin.H{"matches": matches, "truncated": truncated, "revision": revision}, err, historyBadRequest)
+		common.WriteJSON(c, 200, gin.H{"matches": matches, "truncated": truncated, "revision": revision}, err, clientBadRequest)
 	})
 	routes.GET("", func(c *gin.Context) {
 		offset, offsetErr := strconv.Atoi(c.DefaultQuery("offset", "0"))
@@ -31,7 +31,7 @@ func RegisterLocalHistory(group *gin.RouterGroup, service *history.Service) {
 			return
 		}
 		result, err := service.Query(c.Request.Context(), c.Query("agent"), c.Query("q"), c.Query("project"), offset, limit, c.Query("refresh") == "true")
-		common.WriteJSON(c, 200, result, err, historyBadRequest)
+		common.WriteJSON(c, 200, result, err, clientBadRequest)
 	})
 	routes.GET("/:key/messages", func(c *gin.Context) {
 		offset, err := strconv.Atoi(c.DefaultQuery("offset", "-1"))
@@ -68,10 +68,6 @@ func RegisterLocalHistory(group *gin.RouterGroup, service *history.Service) {
 		text, total, err := service.Content(c.Request.Context(), c.Param("key"), c.Query("revision"), values[0], values[1], values[2], values[3])
 		common.WriteJSON(c, 200, gin.H{"text": text, "total": total}, err, historyConflict)
 	})
-}
-
-func historyBadRequest(c *gin.Context, err error) {
-	c.JSON(400, gin.H{"error": err.Error()})
 }
 
 func historyConflict(c *gin.Context, err error) {

@@ -155,15 +155,8 @@ func (s *Store) reserveChatCall(ctx context.Context, roundID string, limit int, 
 			return ErrConflict
 		}
 		result, err := tx.ExecContext(ctx, `INSERT INTO daily_usage(day,chat_calls) VALUES(?,1) ON CONFLICT(day) DO UPDATE SET chat_calls=chat_calls+1 WHERE chat_calls<?`, now.Format("2006-01-02"), limit)
-		if err != nil {
+		if err := requireAffectedRow(result, err, ErrDailyLimit); err != nil {
 			return err
-		}
-		count, err := result.RowsAffected()
-		if err != nil {
-			return err
-		}
-		if count == 0 {
-			return ErrDailyLimit
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE chat_rounds SET calls=calls+1 WHERE round_id=?`, roundID); err != nil {
 			return err

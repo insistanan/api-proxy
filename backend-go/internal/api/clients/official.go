@@ -41,16 +41,7 @@ func RefreshOfficial(env *config.EnvConfig, cfg *config.ConfigManager) {
 
 func RegisterOfficial(api *gin.RouterGroup, service *clients.SkillsAPI, env *config.EnvConfig, cfg *config.ConfigManager) {
 	g := api.Group("/skills", func(c *gin.Context) { c.Header("Cache-Control", "no-store") })
-	g.POST("/official/:id/check", readOperation(func(c *gin.Context) (any, error) {
-		var input official.Edit
-		if err := c.ShouldBindJSON(&input); err != nil {
-			return nil, errors.New("技能设置格式不正确")
-		}
-		local, err := localDefaults(env, cfg)
-		if err != nil {
-			return nil, err
-		}
-		id := c.Param("id")
+	g.POST("/official/:id/check", officialEditOperation(env, cfg, func(c *gin.Context, id string, local official.Local, input official.Edit) (any, error) {
 		p, _, err := official.Resolve(id, local, input)
 		if err != nil {
 			return nil, err
@@ -72,16 +63,7 @@ func RegisterOfficial(api *gin.RouterGroup, service *clients.SkillsAPI, env *con
 		}
 		return official.View(c.Param("id"), local)
 	}))
-	g.PUT("/official/:id/settings", readOperation(func(c *gin.Context) (any, error) {
-		var input official.Edit
-		if err := c.ShouldBindJSON(&input); err != nil {
-			return nil, errors.New("技能设置格式不正确")
-		}
-		local, err := localDefaults(env, cfg)
-		if err != nil {
-			return nil, err
-		}
-		id := c.Param("id")
+	g.PUT("/official/:id/settings", officialEditOperation(env, cfg, func(_ *gin.Context, id string, local official.Local, input official.Edit) (any, error) {
 		if err := official.Save(id, local, input); err != nil {
 			return nil, err
 		}
@@ -103,4 +85,18 @@ func RegisterOfficial(api *gin.RouterGroup, service *clients.SkillsAPI, env *con
 		}
 		return service.InstallOfficial(req)
 	}))
+}
+
+func officialEditOperation(env *config.EnvConfig, cfg *config.ConfigManager, run func(*gin.Context, string, official.Local, official.Edit) (any, error)) gin.HandlerFunc {
+	return readOperation(func(c *gin.Context) (any, error) {
+		var input official.Edit
+		if err := c.ShouldBindJSON(&input); err != nil {
+			return nil, errors.New("技能设置格式不正确")
+		}
+		local, err := localDefaults(env, cfg)
+		if err != nil {
+			return nil, err
+		}
+		return run(c, c.Param("id"), local, input)
+	})
 }

@@ -170,7 +170,7 @@ const setupForm = async (saving = false) => {
   const setup = (AddChannelModal as unknown as { setup: (props: object, context: SetupContext) => State }).setup
   await renderToString(createSSRApp({
     setup(_props, context) {
-      state = setup({ show: false, saving, channelType: 'images', channel: null }, { ...context, emit })
+      state = setup({ show: false, saving, channelType: 'images', channel: null }, { ...context, emit }).editor as State
       return () => null
     }
   }))

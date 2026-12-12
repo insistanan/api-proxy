@@ -71,11 +71,7 @@ func (s *Service) executePi(ctx context.Context, action Action) (Outcome, error)
 		if !entry.Installable || entry.Target == "" {
 			return Outcome{}, fmt.Errorf("请先刷新发现列表并选择明确版本")
 		}
-		output, err := run(ctx, "pi", "install", entry.Target)
-		if err != nil {
-			return Outcome{Committed: true}, err
-		}
-		return Outcome{Message: "安装完成，新会话中生效。" + shortOutput(output), Committed: true}, err
+		return runAction(ctx, "pi", "安装完成，新会话中生效。", "install", entry.Target)
 	}
 	path, raw, err := configuration("pi", "settings.json")
 	if err != nil {
@@ -102,94 +98,75 @@ func (s *Service) executePi(ctx context.Context, action Action) (Outcome, error)
 	if strings.HasPrefix(action.ID, "-") {
 		return Outcome{}, fmt.Errorf("包来源不能以选项符号开头")
 	}
-	if action.Operation == "remove" && !strings.HasPrefix(action.ID, "npm:") && !strings.HasPrefix(action.ID, "git:") {
-		var entries []any
-		if err := json.Unmarshal([]byte(settings.Get("packages").Raw), &entries); err != nil {
-			return Outcome{}, err
-		}
-		entries = append(entries[:position], entries[position+1:]...)
-		next, err := setJSON(raw, "packages", entries)
-		if err != nil {
-			return Outcome{}, err
-		}
-		err = filetxn.Commit(filetxn.Change{Path: path, Previous: raw, Next: next})
-		return Outcome{Message: "本地来源已从用户级配置移除，原目录保留", Committed: err == nil || filetxn.Committed(err)}, err
-	}
-	if action.Operation == "remove" || action.Operation == "update" {
+	if action.Operation == "update" || action.Operation == "remove" && (strings.HasPrefix(action.ID, "npm:") || strings.HasPrefix(action.ID, "git:")) {
 		verb := "remove"
 		if action.Operation == "update" {
 			verb = "update"
 		}
-		output, err := run(ctx, "pi", verb, action.ID)
-		if err != nil {
-			return Outcome{Committed: true}, err
-		}
-		return Outcome{Message: "操作完成。" + shortOutput(output), Committed: true}, err
+		return runAction(ctx, "pi", "操作完成。", verb, action.ID)
 	}
-	if action.Operation != "toggle" {
+	if action.Operation != "remove" && action.Operation != "toggle" {
 		return Outcome{}, fmt.Errorf("未知操作")
 	}
 	var entries []any
 	if err := json.Unmarshal([]byte(settings.Get("packages").Raw), &entries); err != nil {
 		return Outcome{}, err
 	}
-	pkg := packages[position]
-	if action.Enabled == !piDisabled(pkg) {
-		return Outcome{Message: "选择未变化"}, nil
-	}
-	object := map[string]any{}
-	if pkg.IsObject() {
-		if err := json.Unmarshal([]byte(pkg.Raw), &object); err != nil {
-			return Outcome{}, err
-		}
+	message := "本地来源已从用户级配置移除，原目录保留"
+	if action.Operation == "remove" {
+		entries = append(entries[:position], entries[position+1:]...)
 	} else {
-		object["source"] = pkg.String()
-	}
-	if action.Enabled {
-		if !pkg.Get("apiProxyFilters").Exists() {
-			return Outcome{}, fmt.Errorf("此包由原生过滤设置停用，没有本页面保存的原过滤；请先在 pi 确定需加载的资源")
+		pkg := packages[position]
+		if action.Enabled == !piDisabled(pkg) {
+			return Outcome{Message: "选择未变化"}, nil
 		}
-		for _, name := range piResources {
-			delete(object, name)
+		object := map[string]any{}
+		if pkg.IsObject() {
+			if err := json.Unmarshal([]byte(pkg.Raw), &object); err != nil {
+				return Outcome{}, err
+			}
+		} else {
+			object["source"] = pkg.String()
 		}
-		if saved, exists := object["apiProxyFilters"]; exists {
-			filters, ok := saved.(map[string]any)
+		if action.Enabled {
+			if !pkg.Get("apiProxyFilters").Exists() {
+				return Outcome{}, fmt.Errorf("此包由原生过滤设置停用，没有本页面保存的原过滤；请先在 pi 确定需加载的资源")
+			}
+			filters, ok := object["apiProxyFilters"].(map[string]any)
 			if !ok {
 				return Outcome{}, fmt.Errorf("保存的资源过滤格式无效")
 			}
 			for _, name := range piResources {
+				delete(object, name)
 				if value, exists := filters[name]; exists {
 					object[name] = value
 				}
 			}
 			delete(object, "apiProxyFilters")
-		}
-	} else {
-		filters := map[string]any{}
-		for _, name := range piResources {
-			if value, exists := object[name]; exists {
-				filters[name] = value
+		} else {
+			filters := map[string]any{}
+			for _, name := range piResources {
+				if value, exists := object[name]; exists {
+					filters[name] = value
+				}
+				object[name] = []any{}
 			}
-			object[name] = []any{}
+			object["apiProxyFilters"] = filters
 		}
-		object["apiProxyFilters"] = filters
+		entries[position] = object
+		message = "资源加载选择已保存，新会话中生效"
 	}
-	entries[position] = object
 	next, err := setJSON(raw, "packages", entries)
 	if err != nil {
 		return Outcome{}, err
 	}
 	err = filetxn.Commit(filetxn.Change{Path: path, Previous: raw, Next: next})
-	return Outcome{Message: "资源加载选择已保存，新会话中生效", Committed: err == nil || filetxn.Committed(err)}, err
+	return Outcome{Message: message, Committed: err == nil || filetxn.Committed(err)}, err
 }
 
 func piPackageName(source string) (string, string) {
-	value := strings.TrimPrefix(source, "npm:")
 	if !strings.HasPrefix(source, "npm:") {
 		return source, ""
 	}
-	if index := strings.LastIndex(value, "@"); index > 0 {
-		return value[:index], value[index+1:]
-	}
-	return value, ""
+	return splitNPMVersion(strings.TrimPrefix(source, "npm:"))
 }

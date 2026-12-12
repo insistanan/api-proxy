@@ -111,12 +111,14 @@ import { runWithBusy } from '@/shared/composables/runWithBusy'
 
 const props = defineProps<{ embedded?: boolean; hideSearch?: boolean; externalSearch?: string }>()
 import { useLatestLoad } from '@/shared/composables/useLatestLoad'
+import { useDebouncedAction } from '@/shared/composables/useDebouncedAction'
+import { useAutoRefresh } from '@/shared/composables/useAutoRefresh'
 import UiAlert from '@/shared/ui/feedback/Alert.vue'
 import UiBadge from '@/shared/ui/feedback/Badge.vue'
 import UiInput from '@/shared/ui/field/Input.vue'
 import UiSelect from '@/shared/ui/select/Select.vue'
 import PageHeader from '@/shared/components/layout/PageHeader.vue'
-import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, shallowRef, toRef, watch } from 'vue'
 import ConversationToolbar from '@/features/observability/components/conversation/ConversationToolbar.vue'
 import ConversationTable from '@/features/observability/components/conversation/ConversationTable.vue'
 import ConversationDetailDialog from '@/features/observability/components/conversation/ConversationDetailDialog.vue'
@@ -138,6 +140,9 @@ type RouteSelectItem = {
   title: string
   value: string
   channel: ConversationRouteOptionChannel
+}
+function emptyRouteOptions() {
+  return Object.fromEntries<RouteSelectItem[]>(API_TABS.map(kind => [kind, []])) as Record<ConversationKind, RouteSelectItem[]>
 }
 
 const loading = ref(false)
@@ -166,15 +171,8 @@ const deleteDialog = ref(false)
 const deletingConversation = ref<ConversationEntry | null>(null)
 const deleteAllDialog = ref(false)
 const deleteAllConfirmation = ref('')
-const routeOptions = ref<Record<ConversationKind, RouteSelectItem[]>>(
-  API_TABS.reduce(
-    (acc, kind) => { acc[kind] = []; return acc },
-    {} as Record<ConversationKind, RouteSelectItem[]>,
-  ),
-)
+const routeOptions = ref(emptyRouteOptions())
 let clockTimer: ReturnType<typeof setInterval> | null = null
-let refreshTimer: ReturnType<typeof setInterval> | null = null
-let searchTimer: ReturnType<typeof setTimeout> | null = null
 let disposed = false
 const conversationReads = useLatestLoad(loading)
 
@@ -303,15 +301,7 @@ const loadRouteOptions = async () => {
   routeOptionsError.value = ''
   try {
     const res = await observabilityApi.getConversationRouteOptions()
-    const next: Record<ConversationKind, RouteSelectItem[]> = {
-      messages: [],
-      responses: [],
-      gemini: [],
-      chat: [],
-      images: [],
-      embeddings: [],
-      decisions: []
-    }
+    const next = emptyRouteOptions()
     for (const group of res.kinds) {
       next[group.kind] = group.channels.map(ch => ({
         title: formatRouteOptionTitle(ch),
@@ -327,10 +317,10 @@ const loadRouteOptions = async () => {
 
 const loadConversations = async (silent = false) => {
   if (disposed || (silent && (document.hidden || conversationReads.inFlight()))) return
-  return conversationReads.run(() => observabilityApi.getConversations({
+  return conversationReads.run(signal => observabilityApi.getConversations({
     page: page.value, pageSize: pageSize.value, q: searchText.value.trim(),
     kind: kindFilter.value ?? undefined, status: statusFilter.value, order: orderMode.value
-  }), res => {
+  }, signal), res => {
     loadError.value = ''
     conversations.value = res.conversations
     totalConversations.value = res.total ?? res.conversations.length
@@ -345,6 +335,7 @@ const loadConversations = async (silent = false) => {
     }
   }, cause => { loadError.value = cause instanceof Error ? cause.message : '加载对话失败' }, silent)
 }
+const { start: startRefresh } = useAutoRefresh(() => loadConversations(true), toRef(conversationReads.inFlight), 3000)
 
 const openRouteDialog = (item: ConversationEntry) => {
   editingConversation.value = item
@@ -444,14 +435,14 @@ watch([kindFilter, statusFilter, orderMode], () => {
   if (page.value !== 1) page.value = 1
   else void loadConversations()
 })
+const { schedule: scheduleSearch } = useDebouncedAction(() => {
+  if (page.value !== 1) page.value = 1
+  else void loadConversations()
+}, 300)
 watch(searchText, () => {
-  if (searchTimer) clearTimeout(searchTimer)
   // 立即使旧请求失效，防抖期间不能把旧筛选结果当成新结果。
   conversationReads.invalidate(false)
-  searchTimer = setTimeout(() => {
-    if (page.value !== 1) page.value = 1
-    else void loadConversations()
-  }, 300)
+  scheduleSearch()
 })
 
 onMounted(async () => {
@@ -460,21 +451,14 @@ onMounted(async () => {
   clockTimer = setInterval(() => {
     if (!document.hidden) now.value = Date.now()
   }, 1000)
-  refreshTimer = setInterval(() => {
-    void loadConversations(true)
-  }, 3000)
+  startRefresh()
 })
 
 onUnmounted(() => {
-  if (searchTimer) clearTimeout(searchTimer)
   disposed = true
   if (clockTimer) {
     clearInterval(clockTimer)
     clockTimer = null
-  }
-  if (refreshTimer) {
-    clearInterval(refreshTimer)
-    refreshTimer = null
   }
 })
 </script>

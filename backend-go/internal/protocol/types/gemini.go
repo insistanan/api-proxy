@@ -98,11 +98,8 @@ func (p GeminiPart) MarshalJSON() ([]byte, error) {
 		ThoughtSignature: p.ThoughtSignature,
 	}
 
-	if p.FunctionCall != nil {
-		sig := p.FunctionCall.ThoughtSignature
-		if sig != "" {
-			out.ThoughtSignature = sig
-		}
+	if p.FunctionCall != nil && p.FunctionCall.ThoughtSignature != "" {
+		out.ThoughtSignature = p.FunctionCall.ThoughtSignature
 	}
 	if out.ThoughtSignature == StripThoughtSignatureMarker {
 		out.ThoughtSignature = ""

@@ -5,34 +5,7 @@ import tsParser from '@typescript-eslint/parser'
 import tsPlugin from '@typescript-eslint/eslint-plugin'
 import prettierConfig from 'eslint-config-prettier'
 
-const featureModules = [
-  'channels', 'clients', 'settings', 'observability', 'usage-journal', 'insights', 'memo',
-  'extensions', 'extensions/mcp', 'extensions/skills', 'extensions/plugins', 'extensions/prompts'
-]
-
-// 父模块（如 extensions）只管自己的直属文件，子模块按各自规则检查。
-const childModules = feature => featureModules.filter(other => other.startsWith(`${feature}/`))
-const internalImportPattern = feature => {
-  const children = childModules(feature).map(child => child.slice(feature.length + 1))
-  return children.length ? `^@/features/${feature}/(?!(${children.join('|')})(/|$))` : `^@/features/${feature}/`
-}
-
-// 业务模块之间的静态导入使用公开出口；测试位于 testExample，可直接访问被测实现。
-const featureImportRules = featureModules.map(feature => ({
-  files: [`src/features/${feature}/**/*.{ts,vue}`],
-  ignores: childModules(feature).map(child => `src/features/${child}/**`),
-  rules: {
-    'no-restricted-imports': ['error', {
-      patterns: featureModules.filter(other => other !== feature).map(other => ({
-        regex: internalImportPattern(other),
-        message: '跨业务模块请使用该模块的公开出口，不直接引用内部文件。'
-      }))
-    }]
-  }
-}))
-
 export default [
-  ...featureImportRules,
   // 基础 JavaScript 推荐规则
   js.configs.recommended,
 
@@ -191,7 +164,11 @@ export default [
         extraFileExtensions: ['.vue']
       }
     },
+    plugins: {
+      '@typescript-eslint': tsPlugin
+    },
     rules: {
+      '@typescript-eslint/no-unused-vars': ['warn', { argsIgnorePattern: '^_', varsIgnorePattern: '^_' }],
       // Vue 3 特定规则
       'vue/multi-word-component-names': 'off', // 允许单词组件名
       'vue/no-v-html': 'warn', // 警告使用 v-html

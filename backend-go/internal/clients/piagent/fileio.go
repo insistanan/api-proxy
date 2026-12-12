@@ -158,8 +158,8 @@ func WriteFileAtomic(path string, data []byte, sensitive bool, backupDir string,
 		return WriteResult{}, err
 	}
 	var backupPath string
-	if exists && len(previous) > 0 {
-		backupPath, err = writeBackup(path, previous, sensitive, backupDir)
+	if exists && len(previous) > 0 && backupDir != "" {
+		backupPath, err = filetxn.Backup(backupDir, filepath.Base(path), previous)
 		if err != nil {
 			return WriteResult{}, err
 		}
@@ -169,26 +169,11 @@ func WriteFileAtomic(path string, data []byte, sensitive bool, backupDir string,
 	if sensitive {
 		mode = 0600
 	}
-	if err := filetxn.Replace(path, previous, data, "", mode); err != nil {
-		return WriteResult{Path: path, Revision: SHA256Hex(data), Backup: backupPath}, err
-	}
-
 	return WriteResult{
 		Path:     path,
 		Revision: SHA256Hex(data),
 		Backup:   backupPath,
-	}, nil
-}
-
-// writeBackup 将文件旧内容写入备份目录。sensitive 文件使用 0600 权限。
-func writeBackup(path string, content []byte, sensitive bool, backupDir string) (string, error) {
-	if backupDir == "" {
-		return "", nil
-	}
-	if err := os.MkdirAll(backupDir, 0700); err != nil {
-		return "", fmt.Errorf("创建备份目录失败: %w", err)
-	}
-	return filetxn.Backup(backupDir, filepath.Base(path), content)
+	}, filetxn.Replace(path, previous, data, "", mode)
 }
 
 // MarshalIndent 以两空格缩进序列化 JSON，并保证以换行结尾。

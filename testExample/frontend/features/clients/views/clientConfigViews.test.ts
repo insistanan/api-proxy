@@ -11,7 +11,8 @@ import OpenCodeView from '@/features/clients/views/OpenCodeView.vue'
 import PiAgentView from '@/features/clients/views/PiAgentView.vue'
 
 vi.mock('@/shared/stores/auth', () => ({ useAuthStore: () => ({ apiKey: null, clearAuth: vi.fn() }) }))
-vi.mock('@/features/clients/composables/useProxyProtocolPick', () => ({
+vi.mock('@/features/clients/composables/useProxyProtocolPick', async importOriginal => ({
+  ...await importOriginal<typeof import('@/features/clients/composables/useProxyProtocolPick')>(),
   defaultQuickPickTypeOptions: [],
   useProxyProtocolPick: () => ({ selectedType: ref(null), defaultBaseUrl: ref(''), loading: ref(false) })
 }))

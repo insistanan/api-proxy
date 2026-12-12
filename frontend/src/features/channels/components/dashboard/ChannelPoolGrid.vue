@@ -138,8 +138,8 @@
                 :can-arrange="canArrange && !!element.id"
                 :open-move="() => openMove(pool, element)"
                 :pool="pool"
-                :move_to_top="() => moveChannel(pool, index, 0)"
-                :move_to_bottom="() => moveChannel(pool, index, pool.channels.length - 1)"
+                :move_to_top="() => moveWithinPool(pool, index, 0)"
+                :move_to_bottom="() => moveWithinPool(pool, index, pool.channels.length - 1)"
               >
                 <div class="pool-channel-row" @click="emit('edit', element)">
                   <span class="drag-handle"><UiIcon size="small">mdi-drag-vertical</UiIcon></span>
@@ -381,6 +381,9 @@ const togglePool = (id: string) => {
   collapsedPools.value = collapsed
 }
 let layoutSaveTimer: ReturnType<typeof setTimeout> | null = null
+let layoutRevision = 0
+let submittedLayoutRevision = 0
+let disposed = false
 const moveOpen = ref(false)
 const moving = ref<Channel>()
 const destination = ref('')
@@ -411,11 +414,9 @@ async function confirmMove() {
   const source = sourcePool.value
   const target = targetPool.value
   if (!moveAllowed.value || !source || !target) return
-  const index = source.channels.findIndex(item => item.id === moving.value?.id)
-  const [item] = source.channels.splice(index, 1)
-  const to = beforeId.value ? target.channels.findIndex(channel => channel.id === beforeId.value) : target.channels.length
-  target.channels.splice(to, 0, item)
-  if (await saveLayout()) {
+  const kind = props.channelType
+  moveChannel(source, source.channels.findIndex(item => item.id === moving.value?.id), target, beforeId.value)
+  if (await saveLayout() && kind === props.channelType) {
     moveOpen.value = false
     collapsedPools.value.delete(target.id)
   }
@@ -435,10 +436,15 @@ const poolReads = useLatestLoad(loading)
 let poolLoad: Promise<void> | undefined
 const loadPools = () => (poolLoad = poolReads.run(
   async () => {
-    if (refreshOrder.value) await channelStore.refreshChannels(props.channelType)
-    await channelStore.refreshChannelPools(props.channelType)
+    const kind = props.channelType
+    if (refreshOrder.value) await channelStore.refreshChannels(kind)
+    await channelStore.refreshChannelPools(kind)
   },
-  () => { poolError.value = ''; refreshOrder.value = false },
+  () => {
+    poolError.value = ''
+    refreshOrder.value = false
+    if (layoutRevision !== submittedLayoutRevision) scheduleLayoutSave()
+  },
   error => { poolError.value = `加载渠道分组失败：${errorMessage(error)}` }
 ))
 
@@ -465,10 +471,16 @@ onMounted(() => {
   window.addEventListener('keydown', focusSearchOnSlash)
 })
 onBeforeUnmount(() => {
+  disposed = true
   if (layoutSaveTimer) clearTimeout(layoutSaveTimer)
   window.removeEventListener('keydown', focusSearchOnSlash)
 })
 watch(() => props.channelType, () => {
+  if (layoutSaveTimer) clearTimeout(layoutSaveTimer)
+  layoutSaveTimer = null
+  submittedLayoutRevision = ++layoutRevision
+  poolError.value = ''
+  refreshOrder.value = false
   deletePoolDialog.value = false
   channelQuery.value = ''
   statusFilter.value = 'all'
@@ -478,7 +490,7 @@ watch(() => props.channelType, () => {
 const isActiveOrSuspended = (channel: Channel) => ['active', 'suspended'].includes(channel.status || 'active')
 
 const syncPoolViews = () => {
-  if (layoutSaving.value || layoutSaveTimer) return
+  if (layoutSaving.value || layoutSaveTimer || layoutRevision !== submittedLayoutRevision) return
   const members = new Map<string, Channel[]>()
   for (const channel of props.channels) {
     if (channel.excludeFromConversation || !isActiveOrSuspended(channel)) continue
@@ -581,6 +593,11 @@ const matcherOptions = computed(() => {
 
 const saveLayout = async () => {
   if (layoutSaving.value) return false
+  if (layoutSaveTimer) clearTimeout(layoutSaveTimer)
+  layoutSaveTimer = null
+  const revision = layoutRevision
+  submittedLayoutRevision = revision
+  const kind = props.channelType
   layoutSaving.value = true
   let committed = false
   try {
@@ -591,7 +608,7 @@ const saveLayout = async () => {
         return channel.id
       })
     }))
-    await channelsApi.saveChannelPoolLayout(props.channelType, layout)
+    await channelsApi.saveChannelPoolLayout(kind, layout)
     committed = true
     emit('success', '分组故障转移顺序已保存')
   } catch (error) {
@@ -601,29 +618,41 @@ const saveLayout = async () => {
       : `保存分组布局失败：${errorMessage(error)}`)
   }
   try {
-    if (committed) await channelStore.refreshChannels(props.channelType)
+    if (committed) await channelStore.refreshChannels(kind)
   } catch (error) {
-    refreshOrder.value = true
-    poolError.value = `顺序已写入，读取失败：${errorMessage(error)}`
+    if (kind === props.channelType) {
+      refreshOrder.value = true
+      poolError.value = `顺序已写入，读取失败：${errorMessage(error)}`
+    }
   } finally {
     layoutSaving.value = false
-    if (!committed || !poolError.value) syncPoolViews()
+    if (kind === props.channelType && revision !== layoutRevision) {
+      if (!poolError.value) scheduleLayoutSave()
+    } else if (!committed || !poolError.value) syncPoolViews()
   }
   return committed
 }
 
 const scheduleLayoutSave = () => {
+  if (disposed) return
+  layoutRevision++
   if (layoutSaveTimer) clearTimeout(layoutSaveTimer)
   layoutSaveTimer = setTimeout(() => {
     layoutSaveTimer = null
-    void saveLayout()
+    if (!layoutSaving.value) void saveLayout()
   }, 0)
 }
 
-const moveChannel = (pool: PoolView, from: number, to: number) => {
+const moveChannel = (source: PoolView, from: number, target: PoolView, before: string) => {
+  const [channel] = source.channels.splice(from, 1)
+  const to = before ? target.channels.findIndex(item => item.id === before) : target.channels.length
+  target.channels.splice(to, 0, channel)
+}
+
+const moveWithinPool = (pool: PoolView, from: number, to: number) => {
   if (!canArrange.value || from === to) return
-  const [channel] = pool.channels.splice(from, 1)
-  pool.channels.splice(to, 0, channel)
+  const before = from < to ? pool.channels[to + 1]?.id : pool.channels[to]?.id
+  moveChannel(pool, from, pool, before ?? '')
   scheduleLayoutSave()
 }
 

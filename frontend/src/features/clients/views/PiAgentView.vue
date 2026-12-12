@@ -118,7 +118,7 @@ import UiButton from '@/shared/ui/button/Button.vue'
 import UiAlert from '@/shared/ui/feedback/Alert.vue'
 import UiBadge from '@/shared/ui/feedback/Badge.vue'
 import UiProgress from '@/shared/ui/feedback/Progress.vue'
-import { computed, onMounted, ref, type Ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import AgentConfigHeader from '@/features/clients/components/AgentConfigHeader.vue'
 import AgentConfigLocation from '@/features/clients/components/AgentConfigLocation.vue'
 import AgentPromptCard from '@/features/clients/components/AgentPromptCard.vue'
@@ -132,10 +132,11 @@ import type { PiAgentProvider, PiAgentStatus, ApiTab, PiAgentModel, PiAgentModel
 import { clientConfigApi } from '@/api/clients'
 
 import type { EditableModel, EditableProvider } from '@/features/clients/utils/piAgentDraft'
-import { useProxyProtocolPick } from '@/features/clients/composables/useProxyProtocolPick'
+import { useDirectChannelFill, useProxyProtocolPick } from '@/features/clients/composables/useProxyProtocolPick'
 import { useProxyModelImport } from '@/features/clients/composables/useProxyModelImport'
-import { formatDirectChannelBaseUrl, type DirectChannelSelection } from '@/features/clients/utils/directChannel'
+import type { ClientSaveResult } from '@/features/clients/composables/useClientConfig'
 import { buildPiAgentModel } from '@/features/clients/utils/proxyModelImport'
+import { piProtocols } from '@/features/clients/utils/clientProtocols'
 import { parseJSONObject } from '@/shared/utils/parseJSONObject'
 
 const { askConfirm, dialog: confirmDialog } = useConfirm()
@@ -161,17 +162,6 @@ const thinkingLevelsSettings = [
   { title: '关闭', value: 'off' },
   ...thinkingLevelsList.map(({ key, label }) => ({ title: label, value: key }))
 ]
-
-// 渠道类型 -> pi-agent 协议映射
-const protocolForChannelType: Record<ApiTab, string> = {
-  messages: 'anthropic-messages',
-  responses: 'openai-responses',
-  gemini: 'google-generative-ai',
-  chat: 'openai-completions',
-  images: 'openai-completions',
-  embeddings: 'openai-completions',
-  decisions: 'openai-completions'
-}
 
 const providers = ref<EditableProvider[]>([])
 const providerList = computed(() => providers.value.map(provider => ({
@@ -207,15 +197,6 @@ const editorBusy = computed(() => savingProvider.value || savingSettings.value |
 const actionBlocked = computed(() => editorBusy.value || loading.value || deleteProviderDialog.value || disabled.value || status.value?.writable === false)
 const notify = (message: string, type: 'success' | 'error' | 'warning' = 'success') => {
   notice.value = { visible: true, type, message }
-}
-
-async function runAction<T>(
-  busy: Ref<boolean>,
-  fallback: string,
-  action: () => Promise<T>,
-  onError: (error: unknown) => void = error => { handleApiError(error, fallback) }
-) {
-  return runWithBusy(busy, action, onError)
 }
 
 const selectedProvider = computed({
@@ -279,7 +260,7 @@ async function saveChanges() {
   const saveProvider = selectedDirty.value
   const saveDefault = settingsDirty.value
   if (saveProvider) {
-    if (!await saveSelectedProvider()) {
+    if ((await saveSelectedProvider()) !== 'saved') {
       if (saveDefault) notice.value.message += '。默认模型未执行。'
       return
     }
@@ -308,21 +289,19 @@ const applyProtocol = (type: ApiTab, baseUrl: string) => {
   const provider = selectedProvider.value
   if (!provider || editorBusy.value || loading.value) return
   const proxyBaseUrl = baseUrl.replace(/\/$/, '')
-  provider.api = protocolForChannelType[type]
+  provider.api = piProtocols.apiFor(type)
   // OpenAI 协议的 SDK 需要显式指定 /v1。
   provider.baseUrl = provider.api.startsWith('openai-') ? `${proxyBaseUrl}/v1` : proxyBaseUrl
 }
 
 const { selectedType: quickPickType, defaultBaseUrl, loading: protocolLoading } = useProxyProtocolPick(selectedProviderId, applyProtocol)
 
-const applyDirectChannel = ({ protocol, channel, baseUrl, apiKey }: DirectChannelSelection) => {
-  const provider = selectedProvider.value
-  if (!provider || editorBusy.value || loading.value) return
-  provider.api = protocolForChannelType[protocol]
-  provider.baseUrl = formatDirectChannelBaseUrl(baseUrl, 'pi', protocol, channel.useFullUrl)
+const applyDirectChannel = useDirectChannelFill('pi', () => !selectedProvider.value || editorBusy.value || loading.value, ({ protocol, baseUrl, apiKey }) => {
+  const provider = selectedProvider.value!
+  provider.api = piProtocols.apiFor(protocol)
+  provider.baseUrl = baseUrl
   provider.apiKey = apiKey
-  notify(`已填入渠道「${channel.name}」的地址与密钥，保存后生效`)
-}
+}, notify)
 
 const toEditableModel = (m: PiAgentModel): EditableModel => {
   return {
@@ -444,11 +423,11 @@ const removeModel = (index: number) => {
   selectedProvider.value.models.splice(index, 1)
 }
 
-const saveSelectedProvider = () => {
+const saveSelectedProvider = async (): Promise<ClientSaveResult> => {
   const provider = selectedProvider.value
-  if (!provider || actionBlocked.value || reloadRequired.value) return
+  if (!provider || actionBlocked.value || reloadRequired.value) return 'blocked'
   let written = false
-  return runAction(savingProvider, '保存供应商失败', async () => {
+  const result = await runWithBusy(savingProvider, async () => {
     if (!provider.id.trim()) throw new Error('供应商标识不能为空')
     const providerObj = toProviderObj(provider)
     const existing = providers.value.find(p => p.id === provider.id && p.localId !== provider.localId)
@@ -470,7 +449,7 @@ const saveSelectedProvider = () => {
     const updated = { ...toEditableProvider(saved), localId: provider.localId }
     providers.value = providers.value.map(p => p.localId === provider.localId ? updated : p)
     providerBaselines.value[provider.localId] = JSON.stringify(updated)
-    return true
+    return 'saved' as const
   }, error => {
     if (written || (error as ApiError)?.committed) reloadRequired.value = true
     if (written) notify(`供应商已保存，但刷新失败: ${error instanceof Error ? error.message : '未知错误'}。请勿重复创建`, 'warning')
@@ -479,6 +458,7 @@ const saveSelectedProvider = () => {
       notice.value.message = providerLabel(provider) + ' · ' + notice.value.message
     }
   })
+  return result ?? (written || reloadRequired.value ? 'committed' : 'failed')
 }
 
 const removeProvider = (localId: string) => {
@@ -495,7 +475,7 @@ const removeProvider = (localId: string) => {
 const confirmDeleteProvider = () => {
   const provider = providerToDelete.value
   if (!provider || deletingProvider.value) return
-  return runAction(deletingProvider, '删除供应商失败', async () => {
+  return runWithBusy(deletingProvider, async () => {
     if (provider.persisted) {
       const result = await clientConfigApi.deletePiAgentProvider(provider.id, provider.revision)
       providersRevision.value = result.revision
@@ -527,20 +507,20 @@ function probeInput(provider: EditableProvider) {
 const testProvider = () => {
   const provider = selectedProvider.value
   if (!provider || actionBlocked.value) return
-  return runAction(testing, '连通性测试失败', async () => {
+  return runWithBusy(testing, async () => {
     const result = await clientConfigApi.testPiAgentProvider(provider.id, probeInput(provider))
     if (result.success) {
       notify(`连通性测试通过（${result.latencyMs}ms，HTTP ${result.statusCode}）`)
     } else {
       notify(result.error || '连通性测试失败', 'error')
     }
-  })
+  }, error => { handleApiError(error, '连通性测试失败') })
 }
 
 const discoverModels = () => {
   const provider = selectedProvider.value
   if (!provider || actionBlocked.value) return
-  return runAction(discovering, '模型发现失败', async () => {
+  return runWithBusy(discovering, async () => {
     const result = await clientConfigApi.discoverPiAgentModels(provider.id, probeInput(provider))
     if (result.success && result.models?.length) {
       const existing = new Set(provider.models.map(m => m.id).filter(Boolean))
@@ -553,7 +533,7 @@ const discoverModels = () => {
     } else {
       notify(result.error || '未发现任何模型', 'error')
     }
-  })
+  }, error => { handleApiError(error, '模型发现失败') })
 }
 
 function confirmModelBaseline() {
@@ -561,9 +541,9 @@ function confirmModelBaseline() {
   markSettingsSaved()
 }
 
-const saveModelSettings = () => {
-  if (actionBlocked.value || reloadRequired.value) return
-  return runAction(savingSettings, '保存默认模型设置失败', async () => {
+const saveModelSettings = async (): Promise<ClientSaveResult> => {
+  if (actionBlocked.value || reloadRequired.value) return 'blocked'
+  const result = await runWithBusy(savingSettings, async () => {
     const result = await clientConfigApi.updatePiAgentModelSettings({
       revision: settingsRevision.value,
       settings: {
@@ -576,11 +556,13 @@ const saveModelSettings = () => {
     settingsRevision.value = result.revision
     confirmModelBaseline()
     notify('默认模型设置已保存')
+    return 'saved' as const
   }, error => {
     if ((error as ApiError)?.committed) reloadRequired.value = true
     handleApiError(error, '保存默认模型失败')
     notice.value.message = '默认模型 · ' + notice.value.message
   })
+  return result ?? (reloadRequired.value ? 'committed' : 'failed')
 }
 
 // ---- 通用 ----
@@ -621,7 +603,7 @@ const applyModelSettings = (result: Awaited<ReturnType<typeof clientConfigApi.ge
 const loadAll = () => {
   if (editorBusy.value || loading.value || deleteProviderDialog.value) return
   loadError.value = ''
-  return runAction(loading, '加载 pi-agent 配置失败', async () => {
+  return runWithBusy(loading, async () => {
     status.value = await clientConfigApi.getPiAgentStatus()
     disabled.value = false
     const [loadedProviders, loadedSettings] = await Promise.all([clientConfigApi.getPiAgentProviders(), clientConfigApi.getPiAgentModelSettings()])

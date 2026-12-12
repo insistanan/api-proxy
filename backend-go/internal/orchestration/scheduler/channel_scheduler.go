@@ -1,8 +1,6 @@
 package scheduler
 
 import (
-	"errors"
-	"fmt"
 	"maps"
 	"sync"
 
@@ -33,6 +31,8 @@ type ChannelScheduler struct {
 	// 缺少分支标识的请求无法判断是否同属一个分支，逐个请求计数。
 	activeConversations map[channelIdentity]map[channelConversation]int
 	unidentifiedSeq     uint64
+	// branchQueues 保存新分支的等待队列和近期发过请求的已识别分支。
+	branchQueues map[channelIdentity]*branchQueue
 
 	// stopOnce 保证聚合停止只执行一次，下属组件也支持并发停止并等待任务退出。
 	stopOnce sync.Once
@@ -56,67 +56,8 @@ type ChannelActivity struct {
 	Branches      int
 	// UnidentifiedConversations 表示仍有请求未提供稳定分支标识的会话数。
 	UnidentifiedConversations int
-}
-
-var ErrBranchCapacity = errors.New("渠道分支并发额度已满")
-
-// AdmitChannelConversation 将容量检查与登记放在同一把锁内；已有分支可继续处理。
-func (s *ChannelScheduler) AdmitChannelConversation(kind ChannelKind, channelID, conversationID, branchKey string, limit int) (func(), error) {
-	if limit < 1 {
-		return nil, fmt.Errorf("渠道分支并发上限必须是正整数")
-	}
-	return s.trackChannelConversation(kind, channelID, conversationID, branchKey, limit)
-}
-
-// TrackChannelConversation 登记一次渠道处理，返回该处理结束时的释放函数。
-func (s *ChannelScheduler) TrackChannelConversation(kind ChannelKind, channelID, conversationID, branchKey string) func() {
-	release, err := s.trackChannelConversation(kind, channelID, conversationID, branchKey, 0)
-	if err != nil {
-		panic("TrackChannelConversation with limit=0 failed: " + err.Error())
-	}
-	return release
-}
-
-func (s *ChannelScheduler) trackChannelConversation(kind ChannelKind, channelID, conversationID, branchKey string, limit int) (func(), error) {
-	if s == nil || channelID == "" || conversationID == "" {
-		return func() {}, nil
-	}
-	key := channelIdentity{kind: kind, id: channelID}
-	activity := channelConversation{conversationID: conversationID, branchKey: branchKey}
-	s.mu.Lock()
-	if branchKey == "" {
-		s.unidentifiedSeq++
-		activity.unidentifiedSeq = s.unidentifiedSeq
-	}
-	if s.activeConversations == nil {
-		s.activeConversations = make(map[channelIdentity]map[channelConversation]int)
-	}
-	conversations := s.activeConversations[key]
-	if conversations == nil {
-		conversations = make(map[channelConversation]int)
-		s.activeConversations[key] = conversations
-	}
-	// 每个登记项对应一个分支或一个无标识请求，登记项数量即分支占用数。
-	if limit > 0 && conversations[activity] == 0 && len(conversations) >= limit {
-		current := len(conversations)
-		s.mu.Unlock()
-		return nil, fmt.Errorf("%w（当前 %d，上限 %d）", ErrBranchCapacity, current, limit)
-	}
-	conversations[activity]++
-	s.mu.Unlock()
-
-	return sync.OnceFunc(func() {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		if conversations[activity] == 1 {
-			delete(conversations, activity)
-		} else {
-			conversations[activity]--
-		}
-		if len(conversations) == 0 {
-			delete(s.activeConversations, key)
-		}
-	}), nil
+	// Queued 是等待分支名额的新分支请求数。
+	Queued int
 }
 
 // ActiveChannelActivity 在同一个快照中统计独立会话与分支，避免并发释放导致口径不一致。
@@ -126,7 +67,12 @@ func (s *ChannelScheduler) ActiveChannelActivity(kind ChannelKind, channelID str
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return channelActivity(s.activeConversations[channelIdentity{kind: kind, id: channelID}])
+	key := channelIdentity{kind: kind, id: channelID}
+	activity := channelActivity(s.activeConversations[key])
+	if queue := s.branchQueues[key]; queue != nil {
+		activity.Queued = len(queue.waiters)
+	}
+	return activity
 }
 
 func channelActivity(active map[channelConversation]int) ChannelActivity {

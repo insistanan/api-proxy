@@ -1,5 +1,6 @@
-import { computed, onScopeDispose, ref, watch, type Ref } from 'vue'
-import { channelsApi } from '@/api/channels'
+import { computed, ref, watch, type Ref } from 'vue'
+import { channelsApi } from '@/features/channels'
+import { useLatestLoad } from '@/shared/composables/useLatestLoad'
 import type { ConversationProtocol } from '@/features/channels'
 import { apiErrorText } from '@/shared/services/http'
 import {
@@ -20,8 +21,7 @@ export function useDirectChannelPick(
   const selectedChannelId = ref<string | null>(null)
   const selectedBaseUrl = ref('')
   const selectedApiKey = ref('')
-  let requestRevision = 0
-  let disposed = false
+  const reads = useLatestLoad(loading)
 
   const selectedChannel = computed(
     () => channels.value.find(item => item.id === selectedChannelId.value) ?? null
@@ -33,31 +33,25 @@ export function useDirectChannelPick(
     selectedApiKey.value = ''
   }
 
-  async function loadChannels() {
+  function loadChannels() {
+    reads.invalidate()
     const currentProtocol = protocol.value
-    const current = ++requestRevision
+    loadError.value = ''
     if (!enabled.value || !currentProtocol) {
       channels.value = []
-      loading.value = false
-      loadError.value = ''
       return
     }
-    loading.value = true
-    loadError.value = ''
-    try {
-      const dashboard = await channelsApi.getChannelDashboard(currentProtocol)
-      if (disposed || requestRevision !== current) return
-      channels.value = filterDirectChannels(dashboard, currentProtocol)
-      if (selectedChannelId.value && !channels.value.some(item => item.id === selectedChannelId.value)) {
-        clearSelection()
+    return reads.run(
+      signal => channelsApi.getChannelDashboard(currentProtocol, signal),
+      dashboard => {
+        channels.value = filterDirectChannels(dashboard, currentProtocol)
+        if (selectedChannelId.value && !selectedChannel.value) clearSelection()
+      },
+      error => {
+        channels.value = []
+        loadError.value = apiErrorText(error)
       }
-    } catch (error) {
-      if (disposed || requestRevision !== current) return
-      channels.value = []
-      loadError.value = apiErrorText(error)
-    } finally {
-      if (requestRevision === current) loading.value = false
-    }
+    )
   }
 
   function emitCurrentSelection() {
@@ -74,7 +68,7 @@ export function useDirectChannelPick(
 
   function selectChannel(channelId: string | null) {
     selectedChannelId.value = channelId
-    const channel = channels.value.find(item => item.id === channelId) ?? null
+    const channel = selectedChannel.value
     if (!channel) {
       selectedBaseUrl.value = ''
       selectedApiKey.value = ''
@@ -97,9 +91,11 @@ export function useDirectChannelPick(
 
   watch(resetKey, () => {
     clearSelection()
+    void loadChannels()
   }, { flush: 'sync' })
 
   watch([protocol, enabled], ([nextProtocol, nextEnabled], [prevProtocol]) => {
+    reads.invalidate()
     if (nextProtocol !== prevProtocol) clearSelection()
     if (nextEnabled && nextProtocol) {
       void loadChannels()
@@ -107,12 +103,7 @@ export function useDirectChannelPick(
       channels.value = []
       loadError.value = ''
     }
-  }, { immediate: true })
-
-  onScopeDispose(() => {
-    disposed = true
-    requestRevision++
-  })
+  }, { immediate: true, flush: 'sync' })
 
   return {
     channels,

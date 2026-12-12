@@ -377,31 +377,29 @@ func (s *BlockedStore) ListGrouped(ctx context.Context, options BlockedLogListOp
 	if err != nil {
 		return BlockedLogGroupPage{}, fmt.Errorf("查询拦截记录会话失败: %w", err)
 	}
-	type groupSummary struct {
-		key        string
-		latest     time.Time
-		latestID   int64
-		count      int64
-		apiTypes   []string
-		blockTypes []string
+	page := BlockedLogGroupPage{
+		Groups: make([]BlockedLogGroup, 0, options.PageSize), Total: total, TotalGroups: totalGroups,
+		Page: options.Page, PageSize: options.PageSize,
 	}
-	summaries := make([]groupSummary, 0, options.PageSize)
+	latestIDs := make([]int64, 0, options.PageSize)
 	for rows.Next() {
-		var summary groupSummary
+		var group BlockedLogGroup
+		var latestID int64
 		var latest string
 		var apiTypes, blockTypes string
-		if err := rows.Scan(&summary.key, &latest, &summary.latestID, &summary.count, &apiTypes, &blockTypes); err != nil {
+		if err := rows.Scan(&group.Key, &latest, &latestID, &group.Count, &apiTypes, &blockTypes); err != nil {
 			_ = rows.Close()
 			return BlockedLogGroupPage{}, fmt.Errorf("读取拦截记录会话失败: %w", err)
 		}
-		summary.latest, err = time.Parse(blockedLogTimeLayout, latest)
+		group.LatestTimestamp, err = time.Parse(blockedLogTimeLayout, latest)
 		if err != nil {
 			_ = rows.Close()
 			return BlockedLogGroupPage{}, fmt.Errorf("解析拦截记录会话时间失败: %w", err)
 		}
-		summary.apiTypes = splitGroupConcatValues(apiTypes)
-		summary.blockTypes = splitGroupConcatValues(blockTypes)
-		summaries = append(summaries, summary)
+		group.APITypes = splitGroupConcatValues(apiTypes)
+		group.BlockTypes = splitGroupConcatValues(blockTypes)
+		page.Groups = append(page.Groups, group)
+		latestIDs = append(latestIDs, latestID)
 	}
 	if err := rows.Err(); err != nil {
 		_ = rows.Close()
@@ -410,32 +408,19 @@ func (s *BlockedStore) ListGrouped(ctx context.Context, options BlockedLogListOp
 	if err := rows.Close(); err != nil {
 		return BlockedLogGroupPage{}, fmt.Errorf("关闭拦截记录会话结果失败: %w", err)
 	}
-	page := BlockedLogGroupPage{
-		Groups: make([]BlockedLogGroup, 0, len(summaries)), Total: total, TotalGroups: totalGroups,
-		Page: options.Page, PageSize: options.PageSize,
-	}
-	if len(summaries) == 0 {
+	if len(page.Groups) == 0 {
 		return page, nil
 	}
 
-	latestIDs := make([]int64, len(summaries))
-	for index, summary := range summaries {
-		latestIDs[index] = summary.latestID
-	}
 	latestLogs, err := s.blockedLogsByIDs(ctx, latestIDs)
 	if err != nil {
 		return BlockedLogGroupPage{}, err
 	}
-	for _, summary := range summaries {
-		group := BlockedLogGroup{
-			Key: summary.key, LatestTimestamp: summary.latest, Count: summary.count,
-			APITypes: summary.apiTypes, BlockTypes: summary.blockTypes,
+	for index, id := range latestIDs {
+		if latest, ok := latestLogs[id]; ok {
+			page.Groups[index].ConversationID = latest.ConversationID
+			page.Groups[index].LatestLog = &latest
 		}
-		if latest, ok := latestLogs[summary.latestID]; ok {
-			group.ConversationID = latest.ConversationID
-			group.LatestLog = &latest
-		}
-		page.Groups = append(page.Groups, group)
 	}
 	return page, nil
 }

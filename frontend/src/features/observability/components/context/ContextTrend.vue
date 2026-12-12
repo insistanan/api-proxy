@@ -65,7 +65,8 @@ import UiTable from '@/shared/ui/data/Table.vue'
 import UiAlert from '@/shared/ui/feedback/Alert.vue'
 import UiBadge from '@/shared/ui/feedback/Badge.vue'
 import UiSelect from '@/shared/ui/select/Select.vue'
-import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import { computed, ref, shallowRef, watch } from 'vue'
+import { useLatestLoad } from '@/shared/composables/useLatestLoad'
 import type { ApexOptions } from 'apexcharts'
 import { ApiError } from '@/shared/services/http'
 import { observabilityApi } from '@/api/observability'
@@ -84,7 +85,7 @@ const loading = ref(false)
 const error = ref('')
 const selectedPointIndex = ref<number | null>(null)
 const chartColors = useChartColors()
-let revision = 0
+const reads = useLatestLoad(loading)
 let loadedKey = ''
 const peakPoint = computed(() => overview.value?.points.reduce<ContextTrendPoint | undefined>((highest, point) => point.peak && (!highest?.peak || point.peak.estimatedTokens > highest.peak.estimatedTokens) ? point : highest, undefined))
 const selectedPoint = computed(() => typeof selectedPointIndex.value === 'number' ? overview.value?.points[selectedPointIndex.value] : undefined)
@@ -139,22 +140,16 @@ function selectPoint(_event: unknown, _seriesIndex: number, config: { dataPointI
   if (typeof config.dataPointIndex === 'number') selectedPointIndex.value = config.dataPointIndex
 }
 async function load() {
-  const version = ++revision
   if (loadedKey !== props.groupKey) { overview.value = null; loadedKey = props.groupKey; selectedPointIndex.value = null }
-  loading.value = true
   error.value = ''
-  try {
-    const result = await observabilityApi.getLogContextOverview(props.groupKey)
-    if (version === revision) overview.value = result
-  } catch (failure) {
-    if (version !== revision) return
+  return reads.run(signal => observabilityApi.getLogContextOverview(props.groupKey, signal), result => {
+    overview.value = result
+  }, failure => {
     if (failure instanceof ApiError && failure.status === 404) overview.value = { calls: 0, knownCalls: 0, bucketSize: 1, points: [] }
     else error.value = failure instanceof Error ? failure.message : '读取上下文趋势失败'
-  }
-  finally { if (version === revision) loading.value = false }
+  })
 }
 watch(() => [props.groupKey, props.version], () => { void load() }, { immediate: true })
-onBeforeUnmount(() => { revision++ })
 </script>
 
 <style scoped>

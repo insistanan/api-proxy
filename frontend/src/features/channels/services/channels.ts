@@ -2,13 +2,8 @@
 import { apiRequest, apiJSON, apiEndpoint, apiJSONEndpoint } from '@/shared/services/http'
 import type {
   ChannelDeletionImpact,
-  ChannelDashboardResponse,
-  ChannelKeyMetricsHistoryResponse,
   ChannelLogsResponse,
-  ChannelMetrics,
   ChannelPool,
-  GlobalStatsHistoryResponse,
-  MetricsHistoryResponse,
   ModelsResponse,
   UpstreamModelsRequest,
   VisionChannelsResponse
@@ -89,7 +84,7 @@ export const channelsApi = {
       getChannelKeyMetricsHistory: (channelId, duration = '6h') =>
         apiRequest(`${p}/channels/${channelId}/keys/metrics/history?duration=${duration}`),
       getGlobalStats: (duration = '24h') => apiRequest(`${p}/global/stats/history?duration=${duration}`),
-      getChannelDashboard: () => apiRequest(`${p}/channels/dashboard`),
+      getChannelDashboard: signal => apiRequest(`${p}/channels/dashboard`, { signal }),
       listMappingTargets: excludeId => {
         const query = excludeId ? `?excludeId=${encodeURIComponent(excludeId)}` : ''
         return apiRequest(`${p}/mapping-targets${query}`)
@@ -151,7 +146,7 @@ export const channelsApi = {
   },
 
   // 获取渠道指标
-  getChannelMetrics: apiEndpoint<ChannelMetrics[]>('/messages/channels/metrics'),
+  getChannelMetrics: (): ReturnType<ChannelApi['getChannelMetrics']> => channelsApi.channelApi('messages').getChannelMetrics(),
 
   // 获取调度器统计信息
   async getSchedulerStats(type?: ApiTab): Promise<{
@@ -167,12 +162,11 @@ export const channelsApi = {
   },
 
   // 获取渠道仪表盘数据（合并 channels + metrics + stats）
-  async getChannelDashboard(type: ApiTab = 'messages'): Promise<ChannelDashboardResponse> {
-    return apiRequest(`/${type}/channels/dashboard`)
-  },
+  getChannelDashboard: (type: ApiTab = 'messages', signal?: AbortSignal): ReturnType<ChannelApi['getChannelDashboard']> =>
+    channelsApi.channelApi(type).getChannelDashboard(signal),
 
-  async getChannelLogs(type: ApiTab, channelId: number): Promise<ChannelLogsResponse> {
-    return apiRequest(`/${type}/channels/${channelId}/logs`)
+  async getChannelLogs(type: ApiTab, channelId: number, signal?: AbortSignal): Promise<ChannelLogsResponse> {
+    return apiRequest(`/${type}/channels/${channelId}/logs`, { signal })
   },
 
   discoverUpstreamModels: apiJSONEndpoint<UpstreamModelsRequest, ModelsResponse>('/upstream/models', 'POST'),
@@ -180,29 +174,25 @@ export const channelsApi = {
   // ============== 历史指标 API ==============
 
   // 获取 Messages 渠道历史指标（用于时间序列图表）
-  async getChannelMetricsHistory(duration: '1h' | '6h' | '24h' = '24h'): Promise<MetricsHistoryResponse[]> {
-    return apiRequest(`/messages/channels/metrics/history?duration=${duration}`)
-  },
+  getChannelMetricsHistory: (duration: '1h' | '6h' | '24h' = '24h'): ReturnType<ChannelApi['getChannelMetricsHistory']> =>
+    channelsApi.channelApi('messages').getChannelMetricsHistory(duration),
 
   // ============== Key 级别历史指标 API ==============
 
   // 获取 Messages 渠道 Key 级别历史指标（用于 Key 趋势图表）
-  async getChannelKeyMetricsHistory(
+  getChannelKeyMetricsHistory: (
     channelId: number,
     duration: '1h' | '6h' | '24h' | 'today' = '6h'
-  ): Promise<ChannelKeyMetricsHistoryResponse> {
-    return apiRequest(`/messages/channels/${channelId}/keys/metrics/history?duration=${duration}`)
-  },
+  ): ReturnType<ChannelApi['getChannelKeyMetricsHistory']> =>
+    channelsApi.channelApi('messages').getChannelKeyMetricsHistory(channelId, duration),
 
   // ============== 全局统计 API ==============
 
   // 获取 Messages 全局统计历史
-  async getMessagesGlobalStats(duration: '1h' | '6h' | '24h' | 'today' = '24h'): Promise<GlobalStatsHistoryResponse> {
-    return apiRequest(`/messages/global/stats/history?duration=${duration}`)
-  },
+  getMessagesGlobalStats: (duration: '1h' | '6h' | '24h' | 'today' = '24h'): ReturnType<ChannelApi['getGlobalStats']> =>
+    channelsApi.channelApi('messages').getGlobalStats(duration),
 
   // 获取 Images 全局统计历史
-  async getImagesGlobalStats(duration: '1h' | '6h' | '24h' | 'today' = '24h'): Promise<GlobalStatsHistoryResponse> {
-    return apiRequest(`/images/global/stats/history?duration=${duration}`)
-  },
+  getImagesGlobalStats: (duration: '1h' | '6h' | '24h' | 'today' = '24h'): ReturnType<ChannelApi['getGlobalStats']> =>
+    channelsApi.channelApi('images').getGlobalStats(duration),
 }

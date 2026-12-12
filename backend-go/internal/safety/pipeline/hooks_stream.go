@@ -112,18 +112,11 @@ func FeedAttachedStreamToolInput(c requestContextGetter, key, input string, snap
 }
 
 func feedAttachedStreamToolArguments(c requestContextGetter, key, fragment string, snapshot, rawInput bool, toolNames ...string) error {
-	if err := AttachedStreamVetoError(c); err != nil {
+	attached, err := lockAttachedStreamScanner(c)
+	if err != nil || attached == nil {
 		return err
 	}
-	attached, err := attachedPipelineFromContext(c)
-	if err != nil || attached == nil {
-		return wrapContentSafetyHookError(err)
-	}
-	attached.streamMu.Lock()
 	defer attached.streamMu.Unlock()
-	if err := ensureAttachedStreamScanner(attached); err != nil {
-		return wrapContentSafetyHookError(err)
-	}
 	if !attached.streamSettings.Enabled {
 		return nil
 	}
@@ -345,18 +338,11 @@ func scanAttachedStreamCredentials(c requestContextGetter, attached *attachedHoo
 
 // FlushAttachedStreamHooks 必须在协议终止事件写出前调用。
 func FlushAttachedStreamHooks(c requestContextGetter) error {
-	if err := AttachedStreamVetoError(c); err != nil {
+	attached, err := lockAttachedStreamScanner(c)
+	if err != nil || attached == nil {
 		return err
 	}
-	attached, err := attachedPipelineFromContext(c)
-	if err != nil || attached == nil {
-		return wrapContentSafetyHookError(err)
-	}
-	attached.streamMu.Lock()
 	defer attached.streamMu.Unlock()
-	if err := ensureAttachedStreamScanner(attached); err != nil {
-		return wrapContentSafetyHookError(err)
-	}
 	for key, state := range attached.toolArgs {
 		if !state.scanned {
 			if err := attached.scanStreamToolArguments(c, key); err != nil {
@@ -378,24 +364,17 @@ func FinishAttachedStreamSafetyEvent(c requestContextGetter, event string) error
 }
 
 func finishAttachedStreamSafetyEvent(c requestContextGetter, boundary streamSafetyBoundary) error {
-	if err := AttachedStreamVetoError(c); err != nil {
-		return err
-	}
 	if boundary.terminal {
 		return FlushAttachedStreamHooks(c)
 	}
 	if len(boundary.branches) == 0 && len(boundary.stoppedTools) == 0 {
-		return nil
+		return AttachedStreamVetoError(c)
 	}
-	attached, err := attachedPipelineFromContext(c)
+	attached, err := lockAttachedStreamScanner(c)
 	if err != nil || attached == nil {
-		return wrapContentSafetyHookError(err)
+		return err
 	}
-	attached.streamMu.Lock()
 	defer attached.streamMu.Unlock()
-	if err := ensureAttachedStreamScanner(attached); err != nil {
-		return wrapContentSafetyHookError(err)
-	}
 	for _, key := range boundary.branches {
 		if err := attached.finishStreamBranch(c, key); err != nil {
 			return err
@@ -580,6 +559,23 @@ func attachedPipelineFromContext(c requestContextGetter) (*attachedHookPipeline,
 	attached, ok := value.(*attachedHookPipeline)
 	if !ok || attached == nil || attached.pipeline == nil {
 		return nil, fmt.Errorf("内容安全管道绑定数据无效")
+	}
+	return attached, nil
+}
+
+// 成功返回已持有 streamMu，调用方负责释放；初始化失败时在此释放。
+func lockAttachedStreamScanner(c requestContextGetter) (*attachedHookPipeline, error) {
+	if err := AttachedStreamVetoError(c); err != nil {
+		return nil, err
+	}
+	attached, err := attachedPipelineFromContext(c)
+	if err != nil || attached == nil {
+		return nil, wrapContentSafetyHookError(err)
+	}
+	attached.streamMu.Lock()
+	if err := ensureAttachedStreamScanner(attached); err != nil {
+		attached.streamMu.Unlock()
+		return nil, wrapContentSafetyHookError(err)
 	}
 	return attached, nil
 }

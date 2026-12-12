@@ -27,17 +27,7 @@ export function useQuickChannelDraft() {
       const cleanHost = hostname.replace(/^www\./, '')
       const parts = cleanHost.split('.')
 
-      // 处理特殊情况
-      if (parts.length <= 1) {
-        // localhost 等单段域名
-        return cleanHost
-      } else if (parts.length === 2) {
-        // example.com → example
-        return parts[0]
-      } else {
-        // api.openai.com → openai (取倒数第二段)
-        return parts[parts.length - 2]
-      }
+      return parts.length === 1 ? cleanHost : parts[parts.length - 2]
     } catch {
       return 'channel'
     }
@@ -47,17 +37,9 @@ export function useQuickChannelDraft() {
   const randomSuffix = ref(generateRandomString(6))
 
   const generatedChannelName = computed(() => {
-    const manualName = quickChannelName.value.trim()
-    if (manualName) {
-      return manualName
-    }
-    if (detectedChannelName.value) {
-      return detectedChannelName.value
-    }
-    if (!detectedBaseUrl.value) {
-      return `channel-${randomSuffix.value}`
-    }
-    const domain = extractDomain(detectedBaseUrl.value)
+    const name = quickChannelName.value.trim() || detectedChannelName.value
+    if (name) return name
+    const domain = detectedBaseUrl.value ? extractDomain(detectedBaseUrl.value) : 'channel'
     return `${domain}-${randomSuffix.value}`
   })
 

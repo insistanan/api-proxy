@@ -46,12 +46,14 @@
         </div>
         <div class="flex items-center gap-2">
           <UiSwitch :label="channel.enabled ? '已启用' : '已停用'" :model-value="channel.enabled" :aria-label="'启用 ' + channel.name" :disabled="saving || reloadRequired" @update:model-value="replace({ ...channel, enabled: $event })" />
+          <UiButton v-if="channel.provider !== 'custom'" icon="mdi-test-tube" variant="text" :title="channel.enabled ? '快捷测试' : '启用后可测试'" :aria-label="'测试 ' + channel.name" :disabled="!channel.enabled" @click="testing = channel" />
           <UiButton icon="mdi-pencil" variant="text" title="编辑" :aria-label="'编辑 ' + channel.name" :disabled="saving || reloadRequired" @click="edit(channel)" />
           <UiButton icon="mdi-delete" color="error" variant="text" title="删除" :aria-label="'删除 ' + channel.name" :disabled="saving || reloadRequired" @click="remove(channel)" />
         </div>
       </article>
     </div>
     <ConfirmDialog v-bind="dialog" />
+    <SearchTestDialog :channel="testing" @close="testing = null" />
   </div>
 </template>
 
@@ -74,6 +76,7 @@ import UiToggleGroup from '@/shared/ui/button/ToggleGroup.vue'
 import EmptyState from '@/shared/components/feedback/EmptyState.vue'
 import UiSwitch from '@/shared/ui/check/Switch.vue'
 import SearchChannelForm from '@/features/channels/components/SearchChannelForm.vue'
+import SearchTestDialog from '@/features/channels/components/SearchTestDialog.vue'
 import { newSearchChannel, operationTitles, searchProviders } from '@/features/channels/utils/searchProviders'
 
 const config = shallowRef<SearchConfig>()
@@ -88,6 +91,7 @@ const filtered = computed(() => {
   )
 })
 const draft = ref<SearchChannel>()
+const testing = ref<SearchChannel | null>(null)
 const editing = computed(() => channels.value.some(item => item.id === draft.value?.id))
 const { dirty, markSaved } = useDraftSnapshot(() => draft.value)
 const { askConfirm, dialog } = useConfirm()

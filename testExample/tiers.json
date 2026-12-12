@@ -1,5 +1,5 @@
 {
-  "说明": "测试分层清单，由 scripts/affected-tests.mjs 读取。guard 为核心护栏，每次门禁必跑；fullTriggers 命中时该侧升级全量；fanInThreshold 表示改动包被多少个测试包依赖时升级为 Go 全量。",
+  "说明": "测试分层清单，由 scripts/affected-tests.mjs 读取。guard 为核心护栏，增量门禁随受影响测试一起运行，纯文档改动除外；fullTriggers 命中时该侧升级全量；fanInThreshold 表示改动包被多少个测试包依赖时升级为 Go 全量。",
   "guard": {
     "go": [
       "./internal/protocol/contract",
@@ -38,6 +38,7 @@
     ],
     "frontend": [
       "frontend/package.json",
+      "frontend/package-lock.json",
       "frontend/bun.lock",
       "frontend/tsconfig.json",
       "frontend/vite.config.ts",

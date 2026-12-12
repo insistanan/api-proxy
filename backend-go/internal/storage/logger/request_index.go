@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/storage/sqlitedb"
 	"slices"
 	"strings"
@@ -59,12 +60,8 @@ type logCursor struct {
 	Key  string `json:"key"`
 }
 
-func encodeLogCursor(stamp int64, key string) (string, error) {
-	body, err := json.Marshal(logCursor{Time: stamp, Key: key})
-	if err != nil {
-		return "", fmt.Errorf("编码日志分页游标失败: %w", err)
-	}
-	return base64.RawURLEncoding.EncodeToString(body), nil
+func encodeLogCursor(stamp int64, key string) string {
+	return base64.RawURLEncoding.EncodeToString(codec.MustMarshal(logCursor{Time: stamp, Key: key}))
 }
 
 func decodeLogCursor(raw string) (logCursor, error) {
@@ -149,7 +146,7 @@ func backfillIndexPages(db *sql.DB, readError, query string, args ...any) error 
 		if err != nil {
 			return fmt.Errorf("%s: %w", readError, err)
 		}
-		ids, err := readBackfillIDs(rows)
+		ids, err := sqlitedb.CollectColumn(rows, make([]string, 0, 256))
 		if err != nil || len(ids) == 0 {
 			return err
 		}
@@ -158,12 +155,6 @@ func backfillIndexPages(db *sql.DB, readError, query string, args ...any) error 
 		}
 		lastKey = ids[len(ids)-1]
 	}
-}
-
-func readBackfillIDs(rows *sql.Rows) ([]string, error) {
-	return sqlitedb.CollectRows(rows, make([]string, 0, 256), func(row sqlitedb.Scanner, id *string) error {
-		return row.Scan(id)
-	})
 }
 
 func backfillRequestIndex(db *sql.DB, ids []string) error {
@@ -226,11 +217,8 @@ func refreshRequestIndex(ctx context.Context, tx *sql.Tx, ids []string) error {
 				bootID = row.Lifecycle.BootID
 			}
 		}
-		body, err := json.Marshal(summary)
-		if err != nil {
-			return fmt.Errorf("编码日志摘要失败: %w", err)
-		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO log_request_index
+		body := codec.MustMarshal(summary)
+		_, err := tx.ExecContext(ctx, `INSERT INTO log_request_index
 			(request_id, group_key, api_type, last_unix, last_id, started_at, summary_json, boot_id)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(request_id) DO UPDATE SET
 			group_key = excluded.group_key, api_type = excluded.api_type, last_unix = excluded.last_unix,
@@ -443,9 +431,9 @@ func (s *Store) ListLogConversations(ctx context.Context, opts LogConversationLi
 	if len(page.Conversations) > limit {
 		page.Conversations = page.Conversations[:limit]
 		last := page.Conversations[len(page.Conversations)-1]
-		page.NextCursor, err = encodeLogCursor(last.Latest.UnixMilli, last.Key)
+		page.NextCursor = encodeLogCursor(last.Latest.UnixMilli, last.Key)
 	}
-	return page, err
+	return page, nil
 }
 
 func (s *Store) ListLogConversationRequests(ctx context.Context, opts LogConversationRequestOptions) (LogConversationRequestsPage, error) {
@@ -503,10 +491,7 @@ func (s *Store) ListLogConversationRequests(ctx context.Context, opts LogConvers
 	if len(page.Logs) > limit {
 		page.Logs = page.Logs[:limit]
 		last := cursors[limit-1]
-		page.NextCursor, err = encodeLogCursor(last.Time, last.Key)
-		if err != nil {
-			return page, err
-		}
+		page.NextCursor = encodeLogCursor(last.Time, last.Key)
 		// 同一读快照内按索引计数，旧页和定位页也从整段会话的第一轮编号。
 		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM log_request_index WHERE group_key = ? AND (started_at, request_id) < (?, ?)`, opts.Key, last.Time, last.Key).Scan(&older); err != nil {
 			return page, fmt.Errorf("读取日志会话轮次编号失败: %w", err)

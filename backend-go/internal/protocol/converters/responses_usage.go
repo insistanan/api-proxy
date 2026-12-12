@@ -9,11 +9,7 @@ import (
 // getIntFromMap 从 map 中安全提取整数值
 // 支持 float64（JSON 反序列化）和 int/int64（内部构造）两种类型
 func getIntFromMap(m map[string]interface{}, key string) (int, bool) {
-	v, exists := m[key]
-	if !exists {
-		return 0, false
-	}
-	switch val := v.(type) {
+	switch val := m[key].(type) {
 	case float64:
 		return int(val), true
 	case int:
@@ -62,9 +58,7 @@ func parseResponsesUsage(usageRaw interface{}) types.ResponsesUsage {
 	if detailsMap, ok := inputDetailsRaw.(map[string]interface{}); ok {
 		usage.InputTokensDetails = &types.InputTokensDetails{}
 		if v, ok := getIntFromMap(detailsMap, "cached_tokens"); ok {
-			if v < 0 {
-				v = 0
-			}
+			v = max(v, 0)
 			usage.InputTokensDetails.CachedTokens = v
 			usage.CacheReadInputTokens = v
 			// OpenAI 的 cached_tokens 是 input_tokens 的子集，扣减口径（含异常回包钳制）
@@ -135,37 +129,40 @@ func parseGeminiUsage(usageRaw interface{}) types.ResponsesUsage {
 		return usage
 	}
 
-	promptTokens := usageInt(usageMap, "promptTokenCount")
-	cachedTokens := usageInt(usageMap, "cachedContentTokenCount")
-	outputTokens := usageInt(usageMap, "candidatesTokenCount")
-	thoughtsTokens := usageInt(usageMap, "thoughtsTokenCount")
+	updateGeminiResponsesUsage(&usage, types.GeminiUsageMetadata{
+		PromptTokenCount:        usageInt(usageMap, "promptTokenCount"),
+		CachedContentTokenCount: usageInt(usageMap, "cachedContentTokenCount"),
+		CandidatesTokenCount:    usageInt(usageMap, "candidatesTokenCount"),
+		ThoughtsTokenCount:      usageInt(usageMap, "thoughtsTokenCount"),
+	})
+	return usage
+}
 
+func updateGeminiResponsesUsage(usage *types.ResponsesUsage, metadata types.GeminiUsageMetadata) {
 	// 关键处理：Gemini 的 promptTokenCount 已包含 cachedContentTokenCount，
 	// 扣减口径（含异常回包钳制）收敛在 tokenusage.UncachedInputTokens。
-	usage.InputTokens = tokenusage.UncachedInputTokens(promptTokens, cachedTokens)
+	usage.InputTokens = tokenusage.UncachedInputTokens(metadata.PromptTokenCount, metadata.CachedContentTokenCount)
 	// candidatesTokenCount 不含 thoughtsTokenCount，合并口径收敛在
 	// tokenusage.GeminiOutputTokens；Responses 语义下 output_tokens 含 reasoning。
-	usage.OutputTokens = tokenusage.GeminiOutputTokens(outputTokens, thoughtsTokens)
+	usage.OutputTokens = tokenusage.GeminiOutputTokens(metadata.CandidatesTokenCount, metadata.ThoughtsTokenCount)
 	usage.TotalTokens = usage.InputTokens + usage.OutputTokens
 
-	// 缓存读取统计。Gemini 的 promptTokenCount 已含缓存，总量随缓存明细一起保留。
-	if cachedTokens > 0 {
-		usage.InputTotalTokens = promptTokens
-		usage.UnattributedCacheInput = tokenusage.UnattributedCacheInput(promptTokens, cachedTokens)
-		usage.CacheReadInputTokens = cachedTokens
+	// 流式零值尾包仍保留先前的缓存和推理明细；普通响应从零值用量开始。
+	if metadata.CachedContentTokenCount > 0 {
+		usage.InputTotalTokens = metadata.PromptTokenCount
+		usage.UnattributedCacheInput = tokenusage.UnattributedCacheInput(metadata.PromptTokenCount, metadata.CachedContentTokenCount)
+		usage.CacheReadInputTokens = metadata.CachedContentTokenCount
 		usage.InputTokensDetails = &types.InputTokensDetails{
-			CachedTokens: cachedTokens,
+			CachedTokens: metadata.CachedContentTokenCount,
 		}
 	}
 
 	// 推理明细。已计入 output_tokens，这里只作拆分展示。
-	if thoughtsTokens > 0 {
+	if metadata.ThoughtsTokenCount > 0 {
 		usage.OutputTokensDetails = &types.OutputTokensDetails{
-			ReasoningTokens: thoughtsTokens,
+			ReasoningTokens: metadata.ThoughtsTokenCount,
 		}
 	}
-
-	return usage
 }
 
 // ExtractUsageMetrics 多格式 Token 提取统一入口

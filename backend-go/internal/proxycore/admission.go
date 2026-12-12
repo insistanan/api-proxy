@@ -23,7 +23,7 @@ func skipLocalAdmissionCandidate(err error, state *upstreamFailoverState, retryS
 }
 
 func localAdmissionResult(c *ProxyContext, err error, allowFailover bool) UpstreamAttemptResult {
-	result := newUpstreamAttemptResult(false, "", 0, nil, nil, err).withHealth(channelHealthNeutral)
+	result := UpstreamAttemptResult{LastError: err, Health: channelHealthNeutral}
 	if !allowFailover {
 		code := "local_capacity_error"
 		if errors.Is(err, scheduler.ErrBranchCapacity) {

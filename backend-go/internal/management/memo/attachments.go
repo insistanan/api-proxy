@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -33,7 +34,7 @@ func attachmentPath(id string, attachment Attachment) string {
 	return filepath.Join(id, "attachments", attachment.ID+strings.ToLower(filepath.Ext(attachment.Name)))
 }
 
-func (s *Store) writeUpload(ctx context.Context, id string, upload Upload) (Attachment, string, error) {
+func (s *Store) writeUpload(ctx context.Context, id string, upload Upload) (result Attachment, _ string, resultErr error) {
 	name := filepath.Base(strings.ReplaceAll(upload.Name, "\\", "/"))
 	mediaType, ok := fileTypes[strings.ToLower(filepath.Ext(name))]
 	if !ok || len(name) > 240 || strings.ContainsAny(name, "\x00\r\n") {
@@ -48,18 +49,23 @@ func (s *Store) writeUpload(ctx context.Context, id string, upload Upload) (Atta
 	if err != nil {
 		return Attachment{}, "", err
 	}
-	defer source.Close()
+	defer func() {
+		resultErr = errors.Join(resultErr, source.Close())
+		if resultErr != nil {
+			result = Attachment{}
+		}
+	}()
 	target, err := s.root.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
 		return Attachment{}, "", err
 	}
+	defer func() { resultErr = errors.Join(resultErr, target.Close()) }()
 	hash := sha256.New()
 	writer := io.MultiWriter(target, hash)
 	buffer := make([]byte, 64<<10)
 	var first []byte
 	for {
 		if err := ctx.Err(); err != nil {
-			target.Close()
 			return Attachment{}, path, err
 		}
 		n, readErr := source.Read(buffer)
@@ -69,11 +75,9 @@ func (s *Store) writeUpload(ctx context.Context, id string, upload Upload) (Atta
 			}
 			attachment.Size += int64(n)
 			if attachment.Size > MaxFileSize {
-				target.Close()
 				return Attachment{}, path, fmt.Errorf("%w：单个附件不能超过 100 MiB", ErrInvalid)
 			}
 			if _, err := writer.Write(buffer[:n]); err != nil {
-				target.Close()
 				return Attachment{}, path, err
 			}
 		}
@@ -81,19 +85,13 @@ func (s *Store) writeUpload(ctx context.Context, id string, upload Upload) (Atta
 			break
 		}
 		if readErr != nil {
-			target.Close()
 			return Attachment{}, path, readErr
 		}
 	}
 	if strings.HasPrefix(mediaType, "image/") && http.DetectContentType(first) != mediaType {
-		target.Close()
 		return Attachment{}, path, fmt.Errorf("%w：图片内容与扩展名不匹配", ErrInvalid)
 	}
 	if err := target.Sync(); err != nil {
-		target.Close()
-		return Attachment{}, path, err
-	}
-	if err := target.Close(); err != nil {
 		return Attachment{}, path, err
 	}
 	attachment.SHA256 = hex.EncodeToString(hash.Sum(nil))
@@ -104,26 +102,25 @@ func (s *Store) Attachment(ctx context.Context, id, attachmentID string) (*os.Fi
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	entry, err := scanEntry(s.db.QueryRowContext(ctx, `SELECT `+columns+` FROM memos WHERE id=?`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		err = ErrNotFound
+	}
 	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, Attachment{}, ErrNotFound
-		}
 		return nil, Attachment{}, err
 	}
-	for _, attachment := range entry.Attachments {
-		if attachment.ID != attachmentID {
-			continue
-		}
-		if !validID(id) || !validID(attachment.ID) {
-			return nil, Attachment{}, fmt.Errorf("附件索引无效")
-		}
-		file, err := s.root.Open(attachmentPath(id, attachment))
-		if errors.Is(err, os.ErrNotExist) {
-			return nil, Attachment{}, ErrNotFound
-		}
-		return file, attachment, err
+	index := slices.IndexFunc(entry.Attachments, func(a Attachment) bool { return a.ID == attachmentID })
+	if index < 0 {
+		return nil, Attachment{}, ErrNotFound
 	}
-	return nil, Attachment{}, ErrNotFound
+	attachment := entry.Attachments[index]
+	if !validID(id) || !validID(attachment.ID) {
+		return nil, Attachment{}, fmt.Errorf("附件索引无效")
+	}
+	file, err := s.root.Open(attachmentPath(id, attachment))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, Attachment{}, ErrNotFound
+	}
+	return file, attachment, err
 }
 
 func (s *Store) OpenAttachment(ctx context.Context, id, attachmentID string) error {

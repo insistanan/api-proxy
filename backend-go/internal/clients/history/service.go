@@ -117,15 +117,20 @@ func (s *Service) listLocked(ctx context.Context, agent string) (Listing, error)
 	if err != nil {
 		return result, err
 	}
+	snapshots := make(map[string]Listing, len(agents))
 	for _, current := range agents {
 		if err := ctx.Err(); err != nil {
 			return result, err
 		}
 		items, sources := s.scan(ctx, current)
+		sortSessions(items)
+		snapshots[current] = Listing{Sessions: append([]Session{}, items...), Sources: append([]SourceStatus{}, sources...)}
 		result.Sessions = append(result.Sessions, items...)
 		result.Sources = append(result.Sources, sources...)
 	}
-	sortSessions(result.Sessions)
+	if len(agents) > 1 {
+		sortSessions(result.Sessions)
+	}
 	if err := ctx.Err(); err != nil {
 		return result, err
 	}
@@ -141,22 +146,8 @@ func (s *Service) listLocked(ctx context.Context, agent string) (Listing, error)
 	}
 	s.mu.Unlock()
 	if ctx.Err() == nil {
-		snapshots := make(map[string]*Listing, len(agents))
 		for _, current := range agents {
-			snapshots[current] = &Listing{Sessions: []Session{}, Sources: []SourceStatus{}}
-		}
-		for _, item := range result.Sessions {
-			if snapshot := snapshots[item.Agent]; snapshot != nil {
-				snapshot.Sessions = append(snapshot.Sessions, item)
-			}
-		}
-		for _, source := range result.Sources {
-			if snapshot := snapshots[source.Agent]; snapshot != nil {
-				snapshot.Sources = append(snapshot.Sources, source)
-			}
-		}
-		for _, current := range agents {
-			s.snapshots[current] = *snapshots[current]
+			s.snapshots[current] = snapshots[current]
 			s.scannedAt[current] = time.Now()
 		}
 	}

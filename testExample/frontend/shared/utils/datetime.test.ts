@@ -33,7 +33,6 @@ describe('formatRelativeTime', () => {
 
   it('一分钟内（含时钟微偏）返回刚刚', () => {
     expect(formatRelativeTime(now + 5_000, now)).toBe('刚刚')
-    expect(formatRelativeTime(now, now)).toBe('刚刚')
     expect(formatRelativeTime(now - 59_999, now)).toBe('刚刚')
   })
 

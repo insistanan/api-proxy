@@ -13,6 +13,8 @@ import (
 	"os"
 	"slices"
 	"sort"
+
+	"insistanan/api-proxy/internal/protocol/codec"
 )
 
 // codexReasoningLevel 与 codexDefaultReasoningLevels 是自定义模型的固定推理档位骨架
@@ -168,14 +170,8 @@ func upsertCodexModelCatalog(modelsPath string, input codexModelUpsertInput, bui
 	if err := catalog.upsertModel(input, builtin); err != nil {
 		return codexCatalogWriteResult{}, err
 	}
-	if _, err := catalog.syncBuiltinEntries(builtin); err != nil {
-		return codexCatalogWriteResult{}, err
-	}
-	encoded, err := catalog.encode()
-	if err != nil {
-		return codexCatalogWriteResult{}, fmt.Errorf("编码 models.json 失败: %w", err)
-	}
-	return codexCatalogWriteResult{previous: catalog.raw, data: encoded}, nil
+	catalog.syncBuiltinEntries(builtin)
+	return catalog.writeResult()
 }
 
 // syncCodexModelCatalog 只刷新内置条目；目录不存在或为空时不做任何写入
@@ -188,18 +184,11 @@ func syncCodexModelCatalog(modelsPath string, builtin *codexBuiltinCatalog) (cod
 	if !catalog.exists || len(catalog.entries) == 0 {
 		return codexCatalogWriteResult{}, false, nil
 	}
-	changed, err := catalog.syncBuiltinEntries(builtin)
-	if err != nil {
-		return codexCatalogWriteResult{}, false, err
-	}
-	if !changed {
+	if !catalog.syncBuiltinEntries(builtin) {
 		return codexCatalogWriteResult{}, false, nil
 	}
-	encoded, err := catalog.encode()
-	if err != nil {
-		return codexCatalogWriteResult{}, false, fmt.Errorf("编码 models.json 失败: %w", err)
-	}
-	return codexCatalogWriteResult{previous: catalog.raw, data: encoded}, true, nil
+	result, err := catalog.writeResult()
+	return result, err == nil, err
 }
 
 // resetCodexBuiltinModel 把已定制的内置条目恢复为当前官方版本，之后重新跟随内置清单同步。
@@ -209,17 +198,11 @@ func resetCodexBuiltinModel(modelsPath, slug string, builtin *codexBuiltinCatalo
 		return codexCatalogWriteResult{}, err
 	}
 	// 先同步建立记录，避免首次同步把其余条目误判为已定制。
-	if _, err := catalog.syncBuiltinEntries(builtin); err != nil {
-		return codexCatalogWriteResult{}, err
-	}
+	catalog.syncBuiltinEntries(builtin)
 	if err := catalog.resetBuiltinModel(slug, builtin); err != nil {
 		return codexCatalogWriteResult{}, err
 	}
-	encoded, err := catalog.encode()
-	if err != nil {
-		return codexCatalogWriteResult{}, fmt.Errorf("编码 models.json 失败: %w", err)
-	}
-	return codexCatalogWriteResult{previous: catalog.raw, data: encoded}, nil
+	return catalog.writeResult()
 }
 
 func (catalog *codexModelCatalog) resetBuiltinModel(slug string, builtin *codexBuiltinCatalog) error {
@@ -238,7 +221,8 @@ func (catalog *codexModelCatalog) resetBuiltinModel(slug string, builtin *codexB
 		catalog.entries[index] = latest
 		state, _ := catalog.builtinSyncEntries()
 		state[slug] = codexEntryDigest(latest)
-		return catalog.setBuiltinSyncEntries(state)
+		catalog.setBuiltinSyncEntries(state)
+		return nil
 	}
 	return newCodexInputError("模型 %s 不存在", slug)
 }
@@ -253,12 +237,8 @@ func deleteCodexModelCatalog(modelsPath, slug string) (codexCatalogWriteResult, 
 	if err := catalog.deleteModel(slug); err != nil {
 		return codexCatalogWriteResult{}, false, err
 	}
-	empty := len(catalog.entries) == 0
-	encoded, err := catalog.encode()
-	if err != nil {
-		return codexCatalogWriteResult{}, false, fmt.Errorf("编码 models.json 失败: %w", err)
-	}
-	return codexCatalogWriteResult{previous: catalog.raw, data: encoded}, empty, nil
+	result, err := catalog.writeResult()
+	return result, err == nil && len(catalog.entries) == 0, err
 }
 
 // codexModelCatalog 是 models.json 的内存表示：
@@ -346,19 +326,21 @@ type codexBuiltinSyncDoc struct {
 // 直接替换成最新条目；用户改过的条目保留并清除其同步记录，自定义条目不动。
 // model_catalog_json 对 Codex 是整体替换语义：设置后未写入的内置模型将不可见，
 // 因此每次写入都保证内置清单完整。
-func (catalog *codexModelCatalog) syncBuiltinEntries(builtin *codexBuiltinCatalog) (bool, error) {
+func (catalog *codexModelCatalog) syncBuiltinEntries(builtin *codexBuiltinCatalog) bool {
 	if builtin == nil {
-		return false, nil
+		return false
 	}
 	state, synced := catalog.builtinSyncEntries()
 	firstSync := !synced
 	next := make(map[string]string, len(builtin.index))
 	changed := false
+	existing := make(map[string]struct{}, len(catalog.entries))
 	for index, entry := range catalog.entries {
 		meta, err := codexCatalogEntryMeta(entry)
 		if err != nil {
 			continue
 		}
+		existing[meta.Slug] = struct{}{}
 		latest, ok := builtin.index[meta.Slug]
 		if !ok {
 			continue
@@ -371,12 +353,6 @@ func (catalog *codexModelCatalog) syncBuiltinEntries(builtin *codexBuiltinCatalo
 			changed = true
 		}
 		next[meta.Slug] = codexEntryDigest(latest)
-	}
-	existing := make(map[string]struct{}, len(catalog.entries))
-	for _, entry := range catalog.entries {
-		if meta, err := codexCatalogEntryMeta(entry); err == nil {
-			existing[meta.Slug] = struct{}{}
-		}
 	}
 	for _, entry := range builtin.entries {
 		meta, err := codexCatalogEntryMeta(entry)
@@ -391,12 +367,10 @@ func (catalog *codexModelCatalog) syncBuiltinEntries(builtin *codexBuiltinCatalo
 		changed = true
 	}
 	if firstSync || !maps.Equal(state, next) {
-		if err := catalog.setBuiltinSyncEntries(next); err != nil {
-			return false, err
-		}
+		catalog.setBuiltinSyncEntries(next)
 		changed = true
 	}
-	return changed, nil
+	return changed
 }
 
 // builtinPendingUpdates 统计下次同步会更新或补齐的内置条目数（自定义条目不计）。
@@ -458,11 +432,7 @@ func codexEntryDigest(raw json.RawMessage) string {
 	if err := decoder.Decode(&value); err != nil {
 		return ""
 	}
-	normalized, err := json.Marshal(value)
-	if err != nil {
-		return ""
-	}
-	sum := sha256.Sum256(normalized)
+	sum := sha256.Sum256(codec.MustMarshal(value))
 	return hex.EncodeToString(sum[:])
 }
 
@@ -480,19 +450,14 @@ func (catalog *codexModelCatalog) builtinSyncEntries() (map[string]string, bool)
 	return doc.Entries, true
 }
 
-func (catalog *codexModelCatalog) setBuiltinSyncEntries(entries map[string]string) error {
+func (catalog *codexModelCatalog) setBuiltinSyncEntries(entries map[string]string) {
 	if catalog.doc == nil {
 		catalog.doc = map[string]json.RawMessage{}
 	}
 	if entries == nil {
 		entries = map[string]string{}
 	}
-	encoded, err := json.Marshal(codexBuiltinSyncDoc{Entries: entries})
-	if err != nil {
-		return fmt.Errorf("编码内置同步状态失败: %w", err)
-	}
-	catalog.doc[codexBuiltinSyncField] = encoded
-	return nil
+	catalog.doc[codexBuiltinSyncField] = codec.MustMarshal(codexBuiltinSyncDoc{Entries: entries})
 }
 
 // upsertModel 按 slug 新增或更新条目：
@@ -558,16 +523,12 @@ func (catalog *codexModelCatalog) updateModel(index int, meta codexModelEntryMet
 	if displayName == "" {
 		displayName = input.Slug
 	}
-	maxContextWindow := meta.MaxContextWindow
-	if maxContextWindow < input.ContextWindow {
-		maxContextWindow = input.ContextWindow
-	}
 	overrides := map[string]any{
 		"display_name":                   displayName,
 		"input_modalities":               codexInputModalities(input.SupportsImage),
 		"supports_image_detail_original": input.SupportsImage,
 		"context_window":                 input.ContextWindow,
-		"max_context_window":             maxContextWindow,
+		"max_context_window":             max(meta.MaxContextWindow, input.ContextWindow),
 	}
 	if input.Description != "" {
 		overrides["description"] = input.Description
@@ -576,11 +537,7 @@ func (catalog *codexModelCatalog) updateModel(index int, meta codexModelEntryMet
 		overrides["default_reasoning_level"] = input.DefaultReasoningLevel
 	}
 	for key, value := range overrides {
-		encoded, err := json.Marshal(value)
-		if err != nil {
-			return fmt.Errorf("编码模型字段 %s 失败: %w", key, err)
-		}
-		fields[key] = encoded
+		fields[key] = codec.MustMarshal(value)
 	}
 	updated, err := json.Marshal(fields)
 	if err != nil {
@@ -600,12 +557,20 @@ func (catalog *codexModelCatalog) deleteModel(slug string) error {
 			catalog.entries = append(catalog.entries[:index], catalog.entries[index+1:]...)
 			if state, synced := catalog.builtinSyncEntries(); synced {
 				delete(state, slug)
-				return catalog.setBuiltinSyncEntries(state)
+				catalog.setBuiltinSyncEntries(state)
 			}
 			return nil
 		}
 	}
 	return newCodexInputError("模型 %s 不存在", slug)
+}
+
+func (catalog *codexModelCatalog) writeResult() (codexCatalogWriteResult, error) {
+	encoded, err := catalog.encode()
+	if err != nil {
+		return codexCatalogWriteResult{}, fmt.Errorf("编码 models.json 失败: %w", err)
+	}
+	return codexCatalogWriteResult{previous: catalog.raw, data: encoded}, nil
 }
 
 func (catalog *codexModelCatalog) encode() ([]byte, error) {

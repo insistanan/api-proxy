@@ -12,7 +12,6 @@ import (
 	"insistanan/api-proxy/internal/orchestration/scheduler"
 	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/tokenusage"
-	"insistanan/api-proxy/internal/protocol/types"
 	"insistanan/api-proxy/internal/storage/metrics"
 	"math"
 	"strings"
@@ -72,19 +71,14 @@ func recordConversationAttempt(registry *conversation.Registry, kind scheduler.C
 	)
 }
 
-func recordAttemptLog(
-	c *ProxyContext,
-	logCtx AttemptLogContext,
-	upstream *config.UpstreamConfig,
-	apiType, requestID, baseURL, apiKey, attemptID, status string,
-	statusCode int,
-	success bool,
+func (a UpstreamAttempt) recordAttemptLog(
+	requestID, baseURL, apiKey, attemptID string,
 	start, finishedAt time.Time,
-	errorType, errorMessage string,
-	retried, isStream bool,
-	usage *types.Usage,
+	result attemptResult,
 	tokens tokenusage.AttemptTokens,
 ) {
+	c, logCtx, upstream := a.Context, a.LogContext, a.Upstream
+	success := result.status == attemptCompleted
 	channelName := ""
 	resolvedModel := logCtx.Model
 	if upstream != nil {
@@ -106,74 +100,60 @@ func recordAttemptLog(
 		sent, responseHeadersMs = &value, observation.responseHeadersMs
 		upstreamStatusCode = observation.upstreamStatusCode
 	}
-	sample := availabilitySample(c, success, statusCode, errorType, errorMessage)
-	errorMessage = truncateLogMessage(errorMessage, 500)
+	sample := availabilitySample(c, success, result.statusCode, result.errorType, result.errorMessage)
+	errorMessage := truncateLogMessage(result.errorMessage, 500)
+	keyMask := codec.MaskAPIKey(apiKey)
+	output := tokenusage.OutputTokens(result.usage)
+	var cache5m, cache1h int
+	var ttl string
+	if usage := result.usage; usage != nil {
+		cache5m, cache1h = usage.CacheCreation5mInputTokens, usage.CacheCreation1hInputTokens
+		ttl = usage.CacheTTL
+	}
 
+	attempt := metrics.AttemptLog{
+		RequestID:             requestID,
+		AttemptID:             attemptID,
+		Timestamp:             timestamp,
+		Status:                string(result.status),
+		StatusCode:            result.statusCode,
+		Success:               success,
+		DurationMs:            durationMs,
+		APIType:               a.APIType,
+		Model:                 logCtx.Model,
+		InputTokens:           int(tokens.Input),
+		InputTotalTokens:      tokens.InputTotal,
+		OutputTokens:          output,
+		CacheCreationTokens:   int(tokens.CacheCreation),
+		CacheReadTokens:       int(tokens.CacheRead),
+		CacheCreation5mTokens: cache5m,
+		CacheCreation1hTokens: cache1h,
+		ChannelIndex:          logCtx.ChannelIndex,
+		ChannelName:           channelName,
+		ErrorType:             result.errorType,
+		ErrorMessage:          errorMessage,
+		Retried:               result.retried,
+		Stream:                a.IsStream,
+	}
 	if logCtx.LogStore != nil {
-		logCtx.LogStore.Record(&metrics.ChannelLog{
-			RequestID:             requestID,
-			AttemptID:             attemptID,
-			Timestamp:             timestamp,
-			Status:                status,
-			StatusCode:            statusCode,
-			Success:               success,
-			DurationMs:            durationMs,
-			APIType:               apiType,
-			Model:                 logCtx.Model,
-			InputTokens:           int(tokens.Input),
-			InputTotalTokens:      tokens.InputTotal,
-			OutputTokens:          tokenusage.OutputTokens(usage),
-			CacheCreationTokens:   int(tokens.CacheCreation),
-			CacheReadTokens:       int(tokens.CacheRead),
-			CacheCreation5mTokens: usageCacheCreation5mTokens(usage),
-			CacheCreation1hTokens: usageCacheCreation1hTokens(usage),
-			ChannelIndex:          logCtx.ChannelIndex,
-			ChannelName:           channelName,
-			BaseURL:               baseURL,
-			KeyMask:               codec.MaskAPIKey(apiKey),
-			ErrorType:             errorType,
-			ErrorMessage:          errorMessage,
-			Retried:               retried,
-			Stream:                isStream,
-		})
+		logCtx.LogStore.Record(&metrics.ChannelLog{AttemptLog: attempt, BaseURL: baseURL, KeyMask: keyMask})
 	}
 	if logCtx.RequestLogStore != nil {
 		logCtx.RequestLogStore.Record(metrics.RequestLogEntry{
-			Availability:          sample,
-			RequestID:             requestID,
-			AttemptID:             attemptID,
-			Timestamp:             timestamp,
-			APIType:               apiType,
-			Status:                status,
-			StatusCode:            statusCode,
-			Success:               success,
-			DurationMs:            durationMs,
-			FirstTokenMs:          firstTokenMs,
-			StartedAt:             start.UnixMilli(),
-			UpstreamSent:          sent,
-			ResponseHeadersMs:     responseHeadersMs,
-			UpstreamStatusCode:    upstreamStatusCode,
-			TPS:                   calculateRequestTPS(tokenusage.OutputTokens(usage), durationMs, firstTokenMs, isStream),
-			Model:                 logCtx.Model,
-			ResolvedModel:         resolvedModel,
-			Transform:             transform,
-			InputTokens:           int(tokens.Input),
-			InputTotalTokens:      tokens.InputTotal,
-			OutputTokens:          tokenusage.OutputTokens(usage),
-			CacheCreationTokens:   int(tokens.CacheCreation),
-			CacheReadTokens:       int(tokens.CacheRead),
-			CacheCreation5mTokens: usageCacheCreation5mTokens(usage),
-			CacheCreation1hTokens: usageCacheCreation1hTokens(usage),
-			CacheTTL:              usageCacheTTL(usage),
-			ChannelIndex:          logCtx.ChannelIndex,
-			ChannelName:           channelName,
-			BaseURL:               baseURL,
-			KeyMask:               codec.MaskAPIKey(apiKey),
-			ErrorType:             errorType,
-			ErrorMessage:          errorMessage,
-			Retried:               retried,
-			Stream:                isStream,
-			ConversationID:        logCtx.ConversationID,
+			AttemptLog:         attempt,
+			Availability:       sample,
+			FirstTokenMs:       firstTokenMs,
+			StartedAt:          start.UnixMilli(),
+			UpstreamSent:       sent,
+			ResponseHeadersMs:  responseHeadersMs,
+			UpstreamStatusCode: upstreamStatusCode,
+			TPS:                calculateRequestTPS(output, durationMs, firstTokenMs, a.IsStream),
+			ResolvedModel:      resolvedModel,
+			Transform:          transform,
+			CacheTTL:           ttl,
+			BaseURL:            baseURL,
+			KeyMask:            keyMask,
+			ConversationID:     logCtx.ConversationID,
 		})
 	}
 }
@@ -214,25 +194,4 @@ func calculateRequestTPS(outputTokens int, durationMs int64, firstTokenMs int64,
 		return 0
 	}
 	return math.Round(tps*100) / 100
-}
-
-func usageCacheCreation5mTokens(usage *types.Usage) int {
-	if usage == nil {
-		return 0
-	}
-	return usage.CacheCreation5mInputTokens
-}
-
-func usageCacheCreation1hTokens(usage *types.Usage) int {
-	if usage == nil {
-		return 0
-	}
-	return usage.CacheCreation1hInputTokens
-}
-
-func usageCacheTTL(usage *types.Usage) string {
-	if usage == nil {
-		return ""
-	}
-	return usage.CacheTTL
 }

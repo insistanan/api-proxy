@@ -28,7 +28,7 @@ import sd_layout  # noqa: E402
 import sd_modules as M  # noqa: E402
 from sd_draw import QC  # noqa: E402
 from board_previews import save_board  # noqa: E402
-from board_validation import DataError, box as _box, items as _items, number as _num, text as _shared_text  # noqa: E402
+from board_validation import DataError, box as _box, items as _items, number as _num, object as _object, objects as _objects, text as _shared_text  # noqa: E402
 
 for _s in (sys.stdout, sys.stderr):
     try:
@@ -68,10 +68,8 @@ def _anchor(v, where):
     if isinstance(v, str):
         return [{"tags": [], "text": s.strip()} for s in re.split(r"(?<=[。！？.!?])\s*", v) if s.strip()]
     out = []
-    for i, s in enumerate(_items(v, where)):
+    for i, s in enumerate(_objects(v, where)):
         w = "%s[%d]" % (where, i)
-        if not isinstance(s, dict):
-            raise DataError("%s 应为对象" % w)
         out.append({"tags": _tags(s.get("tag"), w + ".tag"), "text": _text(s.get("text"), w + ".text")})
     return out
 
@@ -79,10 +77,8 @@ def _anchor(v, where):
 def _object_list(v, where, fields):
     """[{字段…}] 列表的通用校验：fields 为 (键, 是否必填)；未列出的键原样保留（如 box、hexes）。"""
     out = []
-    for i, item in enumerate(_items(v, where)):
+    for i, item in enumerate(_objects(v, where)):
         w = "%s[%d]" % (where, i)
-        if not isinstance(item, dict):
-            raise DataError("%s 应为对象" % w)
         out.append(dict(item, **{key: _text(item.get(key), "%s.%s" % (w, key), req) for key, req in fields}))
     return out
 
@@ -91,15 +87,11 @@ def normalize(data):
     """补默认值并校验结构，返回渲染用的数据。"""
     if not isinstance(data, dict):
         raise DataError("distill.json 顶层应为 JSON 对象")
-    style = data.get("style") or {}
-    prov = data.get("provenance") or {}
-    verdict = data.get("verdict") or {}
-    neg = data.get("negative") or {}
-    sf = data.get("scene_formula") or {}
-    for name, obj in (("style", style), ("provenance", prov), ("verdict", verdict),
-                      ("negative", neg), ("scene_formula", sf)):
-        if not isinstance(obj, dict):
-            raise DataError("%s 应为对象" % name)
+    style = _object(data.get("style"), "style")
+    prov = _object(data.get("provenance"), "provenance")
+    verdict = _object(data.get("verdict"), "verdict")
+    neg = _object(data.get("negative"), "negative")
+    sf = _object(data.get("scene_formula"), "scene_formula")
     out = {"fingerprint": _text(data.get("fingerprint"), "fingerprint", False) or "fingerprint.json"}
 
     out["style"] = {
@@ -171,19 +163,17 @@ def normalize(data):
         "intro": _text(sf.get("intro"), "scene_formula.intro"),
         "light_types": _str_list(sf.get("light_types"), "scene_formula.light_types"),
         "recipes": [], "example": {}}
-    for i, rc in enumerate(_items(sf.get("recipes"), "scene_formula.recipes")):
+    for i, rc in enumerate(_objects(sf.get("recipes"), "scene_formula.recipes")):
         w = "scene_formula.recipes[%d]" % i
-        if not isinstance(rc, dict):
-            raise DataError("%s 应为对象" % w)
         out["scene_formula"]["recipes"].append({
             "name": _text(rc.get("name"), w + ".name"), "use": _text(rc.get("use"), w + ".use", False),
             "ratio": _text(rc.get("ratio"), w + ".ratio", False), "lines": _str_list(rc.get("lines"), w + ".lines")})
-    ex = sf.get("example") if isinstance(sf.get("example"), dict) else {}
+    ex = _object(sf.get("example"), "scene_formula.example")
     out["scene_formula"]["example"] = {"title": _text(ex.get("title"), "scene_formula.example.title", False),
                                        "text": _text(ex.get("text"), "scene_formula.example.text", False)}
     out["translations"] = _object_list(data.get("translations"), "translations", (("topic", True), ("scene", True)))
     out["rules"] = _object_list(data.get("rules"), "rules", (("label", True), ("text", True)))
-    captions = data.get("captions") if isinstance(data.get("captions"), dict) else {}
+    captions = _object(data.get("captions"), "captions")
     out["captions"] = {str(k): _text(v, "captions", False) for k, v in captions.items()}
     return out
 

@@ -298,31 +298,33 @@ func buildClaudeChatPromptCacheKey(claudeReq *types.ClaudeRequest, upstream *con
 }
 
 func extractSystemText(system interface{}) string {
-	if str, ok := system.(string); ok {
-		return str
-	}
+	return extractTextContent(system, "\n")
+}
 
-	// 可能是数组
-	arr, ok := system.([]interface{})
+func extractTextContent(content interface{}, separator string) string {
+	if text, ok := content.(string); ok {
+		return text
+	}
+	blocks, ok := content.([]interface{})
 	if !ok {
 		return ""
 	}
-
-	parts := []string{}
-	for _, item := range arr {
-		obj, ok := item.(map[string]interface{})
-		if !ok {
+	var text strings.Builder
+	hasText := false
+	for _, item := range blocks {
+		block, ok := item.(map[string]interface{})
+		if !ok || block["type"] != "text" {
 			continue
 		}
-
-		if obj["type"] == "text" {
-			if text, ok := obj["text"].(string); ok {
-				parts = append(parts, text)
+		if value, ok := block["text"].(string); ok {
+			if hasText {
+				text.WriteString(separator)
 			}
+			text.WriteString(value)
+			hasText = true
 		}
 	}
-
-	return strings.Join(parts, "\n")
+	return text.String()
 }
 
 // normalizeRole 把 Claude 消息角色转成 OpenAI Chat 角色，只做小写化。
@@ -342,23 +344,5 @@ func normalizeRole(role string) string {
 // extractOpenAIMessageText 提取 OpenAI 响应消息中的纯文本（用于 reasoning 缓存键）。
 // Content 可能是 string，也可能是部分 OpenAI 兼容网关返回的内容块数组。
 func extractOpenAIMessageText(msg types.OpenAIMessage) string {
-	switch v := msg.Content.(type) {
-	case string:
-		return v
-	case []interface{}:
-		var b strings.Builder
-		for _, item := range v {
-			obj, ok := item.(map[string]interface{})
-			if !ok {
-				continue
-			}
-			if t, _ := obj["type"].(string); t == "text" {
-				if text, ok := obj["text"].(string); ok {
-					b.WriteString(text)
-				}
-			}
-		}
-		return b.String()
-	}
-	return ""
+	return extractTextContent(msg.Content, "")
 }

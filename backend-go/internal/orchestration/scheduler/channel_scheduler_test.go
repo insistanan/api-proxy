@@ -110,29 +110,61 @@ func TestActiveChannelActivityCountsEachUnidentifiedRequest(t *testing.T) {
 	require.Empty(t, s.activeConversations)
 }
 
-func TestAdmitChannelConversationLimitsUnidentifiedRequestsAndKeepsKnownBranches(t *testing.T) {
+func TestAdmitChannelConversationQueuesNewBranchesAndPassesKnownBranches(t *testing.T) {
 	s := &ChannelScheduler{}
-	releases := make([]func(), 0, 3)
-	for range 3 {
-		release, err := s.AdmitChannelConversation(ChannelKindMessages, "channel-a", "conversation-1", "", 3)
-		require.NoError(t, err)
-		releases = append(releases, release)
+	admit := func(ctx context.Context, branch string) (func(), error) {
+		return s.AdmitChannelConversation(ctx, ChannelKindMessages, "channel-a", "conversation-1", branch, 2)
 	}
-	_, err := s.AdmitChannelConversation(ChannelKindMessages, "channel-a", "conversation-1", "", 3)
-	require.ErrorIs(t, err, ErrBranchCapacity)
-	releases[0]()
-	main, err := s.AdmitChannelConversation(ChannelKindMessages, "channel-a", "conversation-1", "main", 3)
+	type admitted struct {
+		release func()
+		err     error
+	}
+	wait := func(ctx context.Context, branch string) <-chan admitted {
+		result := make(chan admitted, 1)
+		go func() {
+			release, err := admit(ctx, branch)
+			result <- admitted{release, err}
+		}()
+		return result
+	}
+	activity := func() ChannelActivity { return s.ActiveChannelActivity(ChannelKindMessages, "channel-a") }
+
+	main, err := admit(context.Background(), "main")
 	require.NoError(t, err)
-	// 已登记的分支再次请求不额外占用额度。
-	mainRetry, err := s.AdmitChannelConversation(ChannelKindMessages, "channel-a", "conversation-1", "main", 3)
+	side, err := admit(context.Background(), "side")
 	require.NoError(t, err)
-	_, err = s.AdmitChannelConversation(ChannelKindMessages, "channel-a", "conversation-1", "side", 3)
+
+	first := wait(context.Background(), "new-1")
+	require.Eventually(t, func() bool { return activity().Queued == 1 }, time.Second, time.Millisecond)
+	cancelCtx, cancel := context.WithCancel(context.Background())
+	second := wait(cancelCtx, "")
+	require.Eventually(t, func() bool { return activity().Queued == 2 }, time.Second, time.Millisecond)
+	// 队列长度同上限，排满后才返回容量错误，供故障转移换渠道。
+	_, err = admit(context.Background(), "new-3")
 	require.ErrorIs(t, err, ErrBranchCapacity)
-	require.Equal(t, 3, s.ActiveChannelActivity(ChannelKindMessages, "channel-a").Branches)
+	require.NotErrorIs(t, err, ErrBranchQueueTimeout)
+
+	// 在途分支的并行请求不排队。
+	mainRetry, err := admit(context.Background(), "main")
+	require.NoError(t, err)
 	main()
 	mainRetry()
-	releases[1]()
-	releases[2]()
+	got := <-first
+	require.NoError(t, got.err)
+	require.Equal(t, ChannelActivity{Conversations: 1, Branches: 2, Queued: 1}, activity())
+
+	// 近期发过请求的分支回来时直接放行，可暂时超过上限。
+	mainAgain, err := admit(context.Background(), "main")
+	require.NoError(t, err)
+	require.Equal(t, 3, activity().Branches)
+
+	cancel()
+	require.ErrorIs(t, (<-second).err, context.Canceled)
+	require.Zero(t, activity().Queued)
+
+	mainAgain()
+	side()
+	got.release()
 	require.Empty(t, s.activeConversations)
 }
 

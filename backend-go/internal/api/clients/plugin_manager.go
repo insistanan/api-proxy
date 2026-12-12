@@ -39,11 +39,7 @@ func RegisterPlugins(group *gin.RouterGroup, manager *clients.PluginManager) {
 				return
 			}
 			listing, err := service.ListRuntime(c.Request.Context())
-			if err != nil {
-				c.JSON(400, gin.H{"error": err.Error()})
-				return
-			}
-			c.JSON(200, listing)
+			common.WriteJSON(c, 200, listing, err, clientBadRequest)
 			return
 		}
 		offset, err := strconv.Atoi(c.DefaultQuery("offset", "0"))
@@ -52,11 +48,7 @@ func RegisterPlugins(group *gin.RouterGroup, manager *clients.PluginManager) {
 			return
 		}
 		listing, err := service.List(c.Request.Context(), c.Query("agent"), c.Query("profile"), c.Query("discover") == "true", c.Query("q"), offset)
-		if err != nil {
-			c.JSON(400, gin.H{"error": err.Error()})
-			return
-		}
-		c.JSON(200, listing)
+		common.WriteJSON(c, 200, listing, err, clientBadRequest)
 	})
 	group.POST("/plugins/actions", func(c *gin.Context) {
 		var action plugins.Action
@@ -84,11 +76,7 @@ func RegisterPlugins(group *gin.RouterGroup, manager *clients.PluginManager) {
 			return
 		}
 		status, err := service.ConnectRuntime(c.Request.Context(), "", request.Address, request.Token)
-		if err != nil {
-			c.JSON(400, gin.H{"error": err.Error()})
-			return
-		}
-		c.JSON(200, status)
+		common.WriteJSON(c, 200, status, err, clientBadRequest)
 	})
 	group.DELETE("/plugins/runtime", func(c *gin.Context) {
 		c.Header("Cache-Control", "no-store")
@@ -101,11 +89,7 @@ func RegisterPlugins(group *gin.RouterGroup, manager *clients.PluginManager) {
 	group.GET("/plugins/runtime/versions", func(c *gin.Context) {
 		c.Header("Cache-Control", "no-store")
 		result, err := service.RuntimeVersions(c.Request.Context(), c.Query("name"), c.Query("id"))
-		if err != nil {
-			c.JSON(400, gin.H{"error": err.Error()})
-			return
-		}
-		c.JSON(200, result)
+		common.WriteJSON(c, 200, result, err, clientBadRequest)
 	})
 	group.GET("/plugins/tasks", func(c *gin.Context) {
 		c.Header("Cache-Control", "no-store")

@@ -52,8 +52,8 @@
           {{ saveError }}
         </div>
         <div class="flex gap-2">
-          <UiButton color="primary" prepend-icon="mdi-content-save" :loading="saving" :disabled="loading || applying" @click="save">保存提示词</UiButton>
-          <UiButton variant="text" :disabled="saving" @click="cancelEdit">取消</UiButton>
+          <UiButton color="primary" prepend-icon="mdi-content-save" :loading="activeWrite === 'edit'" :disabled="loading || activeWrite === 'version'" @click="save">保存提示词</UiButton>
+          <UiButton variant="text" :disabled="activeWrite === 'edit'" @click="cancelEdit">取消</UiButton>
         </div>
       </template>
 
@@ -88,7 +88,7 @@
               color="primary"
               variant="tonal"
               prepend-icon="mdi-download"
-              :loading="applying"
+              :loading="activeWrite === 'version'"
               :disabled="busy || !!loadError || !info?.writable || !selectedVersion || !!info?.readError"
               @click="applyPromptVersion"
             >
@@ -123,6 +123,7 @@ import UiSelect from '@/shared/ui/select/Select.vue'
 // 以及把设置页维护的通用提示词版本一键写入该文件。
 // 状态自管（同 ToolInstallBanner 的先例），不进 store——数据只服务于本卡片。
 import { computed, onMounted, ref, watch } from 'vue'
+import { useLatestLoad } from '@/shared/composables/useLatestLoad'
 
 import { ApiError, apiErrorText } from '@/shared/services/http'
 import type { AgentPromptAgent, AgentPromptFile, PromptEntry } from '@/types'
@@ -140,7 +141,7 @@ const props = defineProps<{
 const emit = defineEmits<{ 'draft-state': [state: { dirty: boolean; busy: boolean }] }>()
 
 const loading = ref(false)
-const saving = ref(false)
+const activeWrite = ref<'edit' | 'version'>()
 const { askConfirm, dialog: confirmDialog } = useConfirm()
 const info = ref<AgentPromptFile | null>(null)
 const loadError = ref('')
@@ -156,10 +157,11 @@ const editRevision = ref('')
 const promptEntries = ref<PromptEntry[]>([])
 const activeVersion = ref('')
 const selectedVersion = ref('')
-const applying = ref(false)
 const applyError = ref('')
 const versionsError = ref('')
-const busy = computed(() => loading.value || saving.value || applying.value)
+const busy = computed(() => loading.value || activeWrite.value !== undefined)
+const promptReads = useLatestLoad(loading)
+const versionReads = useLatestLoad()
 watch(() => ({ dirty: editing.value && draft.value !== originalDraft.value, busy: busy.value }), state => emit('draft-state', state), { immediate: true })
 
 const statusChip = computed(() => {
@@ -194,37 +196,27 @@ const formatTime = (millis: number): string => formatDateTimeOr(millis, '未知'
 
 const load = async (afterWrite = false) => {
   if (loading.value || (!afterWrite && (busy.value || editing.value))) return
-  loading.value = true
   loadError.value = ''
-  try {
-    info.value = await clientConfigApi.getAgentPrompt(props.agent)
-    if (editing.value && !info.value.writable) {
-      // 文件在编辑期间变为不可写：退出编辑避免白写
-      editing.value = false
-    }
-  } catch (error) {
+  return promptReads.run(signal => clientConfigApi.getAgentPrompt(props.agent, signal), loaded => {
+    info.value = loaded
+  }, error => {
     loadError.value = (afterWrite ? '提示词已写入，但刷新失败，请刷新核对：' : '') + apiErrorText(error)
-  } finally {
-    loading.value = false
-  }
+  })
 }
 
 // 通用提示词版本库懒加载：与提示词文件并行拉取，失败不阻断卡片（一键写入区就地提示）
-const loadPromptVersions = async () => {
-  try {
-    const settings = await settingsApi.getSettings()
-    versionsError.value = ''
-    const prompts = settings.prompts
-    promptEntries.value = prompts?.entries ?? []
-    // 默认选中当前生效版本；未指定生效版本时退化为第一个版本
-    activeVersion.value = prompts?.activeVersion || ''
-    selectedVersion.value = activeVersion.value || promptEntries.value[0]?.version || ''
-  } catch (error) {
-    versionsError.value = '读取通用提示词版本失败：' + apiErrorText(error)
-    promptEntries.value = []
-    activeVersion.value = ''
-  }
-}
+const loadPromptVersions = () => versionReads.run(() => settingsApi.getSettings(), settings => {
+  versionsError.value = ''
+  const prompts = settings.prompts
+  promptEntries.value = prompts?.entries ?? []
+  // 默认选中当前生效版本；未指定生效版本时退化为第一个版本
+  activeVersion.value = prompts?.activeVersion || ''
+  selectedVersion.value = activeVersion.value || promptEntries.value[0]?.version || ''
+}, error => {
+  versionsError.value = '读取通用提示词版本失败：' + apiErrorText(error)
+  promptEntries.value = []
+  activeVersion.value = ''
+})
 
 const startEdit = () => {
   // 未加载完成或不可写时不进入编辑，避免把未知内容当作空草稿保存覆盖原文件
@@ -246,55 +238,48 @@ const cancelEdit = () => {
   else askConfirm({ message: `放弃对 ${info.value?.path} 的修改？`, confirmText: '放弃修改', action: discard })
 }
 
-const save = async () => {
-  if (busy.value || !editing.value) return
-  saving.value = true
-  saveError.value = ''
+async function writePrompt(content: string, revision: string, activity: 'edit' | 'version') {
+  if (busy.value) return
+  activeWrite.value = activity
+  const errorState = activity === 'edit' ? saveError : applyError
+  errorState.value = ''
   try {
-    await clientConfigApi.saveAgentPrompt(props.agent, draft.value, editRevision.value)
+    await clientConfigApi.saveAgentPrompt(props.agent, content, revision)
     editing.value = false
     await load(true)
   } catch (error) {
-    saveError.value = apiErrorText(error)
+    errorState.value = apiErrorText(error)
     if (error instanceof ApiError && error.committed) {
       editing.value = false
-      loadError.value = '提示词已写入，请刷新核对。' + saveError.value
+      loadError.value = '提示词已写入，请刷新核对。' + errorState.value
     }
   } finally {
-    saving.value = false
+    activeWrite.value = undefined
   }
+}
+const save = () => {
+  if (editing.value) return writePrompt(draft.value, editRevision.value, 'edit')
 }
 
 const applyPromptVersion = () => {
   if (busy.value || editing.value || loadError.value || !info.value?.writable || info.value.readError) return
   const entry = promptEntries.value.find(item => item.version === selectedVersion.value)
   if (!entry) return
+  const content = entry.content, revision = info.value.revision
   if (info.value?.exists && info.value.content) {
     askConfirm({
       message: `将用通用提示词「${entry.version}」整体替换 ${info.value.path}，原内容会自动保存 .bak 备份。继续？`,
       confirmText: '替换',
-      action: () => writePromptEntry(entry)
+      action: () => writePromptEntry(content, revision)
     })
     return
   }
-  void writePromptEntry(entry)
+  void writePromptEntry(content, revision)
 }
 
-const writePromptEntry = async (entry: PromptEntry) => {
-  if (busy.value || editing.value || loadError.value || !info.value?.writable || info.value.readError) return
-  applying.value = true
-  applyError.value = ''
-  try {
-    await clientConfigApi.saveAgentPrompt(props.agent, entry.content, info.value?.revision ?? '')
-    await load(true)
-  } catch (error) {
-    applyError.value = apiErrorText(error)
-    if (error instanceof ApiError && error.committed) {
-      loadError.value = '提示词已写入，请刷新核对。' + applyError.value
-    }
-  } finally {
-    applying.value = false
-  }
+const writePromptEntry = (content: string, revision: string) => {
+  if (editing.value || loadError.value || !info.value?.writable || info.value.readError) return
+  return writePrompt(content, revision, 'version')
 }
 
 onMounted(() => {

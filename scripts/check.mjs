@@ -1,4 +1,4 @@
-// 执行门禁：先检查行尾和嵌套 dist，再校验目录在 AGENTS.md 中的登记，
+// 执行门禁：先检查行尾和嵌套 dist，再校验目录登记和文档引用，
 // 然后并行运行 lint、架构边界与测试。Git 暂存区隔离构建默认只在 CI 或 --full 时执行，
 // 避免本地每次验证都重复做一次完整前端与 Go 构建。
 // 测试分两层：默认（日常与 PR）跑核心护栏 + 增量测试，并跳过 testing.Short() 标记的慢测试；
@@ -9,6 +9,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
+import { checkDocumentContracts } from "./doc-contracts.mjs";
 
 const isWin = process.platform === "win32";
 // 只用 GitHub Actions 的专属标记判断 CI：部分本地终端也会设置通用 CI=true，
@@ -127,55 +128,60 @@ runValidated(
   (out) => null,
 );
 
-// 文档-代码一致性门禁：合并六项正反向目录登记校验为一步，按文档去重读取并一次汇总完整报告。
-// 文档中目录名可能带尾部斜杠（如 `docs/`），两种写法都视为已登记。
-function docHasEntry(docText, name) {
-  return docText.includes("`" + name + "`") || docText.includes("`" + name + "/`");
-}
+// 登记范围与架构分层分开。前者限制新目录，后者检查包之间的导入。
+const directoryRegistry = {
+  ".": ".githooks .github backend-go docs forest-assets frontend scripts testExample",
+  "backend-go/cmd": "server stream_verify",
+  "backend-go/internal": "api clients dialogue infra insights management orchestration protocol proxycore safety storage",
+  "backend-go/internal/api": "admin channels chat clients common decisions embeddings gemini images messages modelapi responses search streams system",
+  "backend-go/internal/clients": "agentpaths extensions filetxn history mcpsync officialskills piagent plugins skills",
+};
 
 // 已物理删除的 internal 顶层模块。文档再出现这些名字会误导人和 AI。
 const REMOVED_INTERNAL_MODULES = ["eval", "handlers", "admin"];
 const INTERNAL_MODULE_DOCS = ["backend-go/AGENTS.md", "docs/架构说明.md", "docs/技术栈.md"];
 
 function checkDirectoryAndDocRegistries() {
-  const gateName = "目录与文档登记校验（6 项）";
-  console.log(`\n==> ${gateName}`);
-
-  const docCache = new Map();
-  const readDoc = (docPath) => {
-    if (!docCache.has(docPath)) docCache.set(docPath, fs.readFileSync(docPath, "utf8"));
-    return docCache.get(docPath);
-  };
-  const listSubdirs = (baseDir) =>
-    fs.readdirSync(baseDir, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name);
-
+  const gateName = "目录登记与文档引用";
+  const tracked = spawnSync("git", ["ls-files", "--cached", "-z"], { encoding: "utf8" });
+  if (tracked.error || tracked.status !== 0) fail(gateName, tracked.error?.message ?? tracked.stderr);
+  const paths = tracked.stdout.split("\0").filter(Boolean);
+  const roots = new Set();
   const problems = [];
-  const internalModules = listSubdirs("backend-go/internal");
+  for (const file of paths) {
+    if (file.includes("/")) roots.add(file.split("/")[0]);
+    if (/(^|\/)\.(?:config|ccb_config)\//i.test(file) || /^testExample\/(?:temptest|scratch)\//i.test(file)) {
+      problems.push(`禁止跟踪运行数据或一次性测试：${file}`);
+    }
+  }
+  const subdirs = dir => fs.readdirSync(dir, { withFileTypes: true }).filter(e => e.isDirectory()).map(e => e.name);
+  for (const [dir, names] of Object.entries(directoryRegistry)) {
+    const registered = new Set(names.split(" "));
+    const actual = dir === "." ? roots : new Set(subdirs(dir));
+    for (const name of actual) {
+      if (!registered.has(name)) problems.push(`请在 scripts/check.mjs 的 directoryRegistry 登记 ${dir}/${name}`);
+    }
+    for (const name of registered) {
+      if (!actual.has(name)) problems.push(`请清理失效的目录登记 ${dir}/${name}`);
+    }
+  }
 
-  const forwardChecks = [
-    { label: "backend-go/internal", entries: internalModules, docPath: "backend-go/AGENTS.md", prefix: "" },
-    { label: "backend-go/internal/api", entries: listSubdirs("backend-go/internal/api"), docPath: "backend-go/AGENTS.md", prefix: "api/" },
-    { label: "backend-go/internal/clients", entries: listSubdirs("backend-go/internal/clients"), docPath: "backend-go/AGENTS.md", prefix: "clients/" },
-    { label: "backend-go/cmd", entries: listSubdirs("backend-go/cmd"), docPath: "backend-go/AGENTS.md", prefix: "cmd/" },
-  ];
-
-  for (const { label, entries, docPath, prefix } of forwardChecks) {
-    const docText = readDoc(docPath);
-    const missing = entries.map((name) => prefix + name).filter((name) => !docHasEntry(docText, name));
-    if (missing.length) {
-      problems.push(`[${label}] 以下目录未在 ${docPath} 登记：\n  ${missing.join("\n  ")}`);
+  for (const dir of [".", "backend-go", "frontend"]) {
+    const alias = path.join(dir, "CLAUDE.md");
+    if (fs.readFileSync(alias, "utf8").trim() !== "@AGENTS.md" || !fs.existsSync(path.join(dir, "AGENTS.md"))) {
+      problems.push(`${alias} 应只引用同目录的 @AGENTS.md`);
     }
   }
 
   // 后端 internal 模块文档反向校验
-  const actualInternal = new Set(internalModules);
+  const actualInternal = new Set(directoryRegistry["backend-go/internal"].split(" "));
   for (const docPath of INTERNAL_MODULE_DOCS) {
-    const text = readDoc(docPath);
+    const text = fs.readFileSync(docPath, "utf8");
     for (const name of REMOVED_INTERNAL_MODULES) {
       // 兼容三种写法：表格/行内代码的 `eval/`、全路径 internal/eval、
       // 以及 docs/架构说明.md 目录树里不带反引号的 `├── eval/`。
       const bareEntry = new RegExp("(^|[\\s`|│├└─-])" + name + "(/|\\s*模块)", "m");
-      if (docHasEntry(text, name) || text.includes("internal/" + name) || bareEntry.test(text)) {
+      if (text.includes("`" + name + "`") || text.includes("internal/" + name) || bareEntry.test(text)) {
         problems.push(`[反向校验] ${docPath} 仍登记已删除模块 ${name}/`);
       }
     }
@@ -194,26 +200,16 @@ function checkDirectoryAndDocRegistries() {
     }
   }
 
-  // 仓库根目录存在不入仓的工具与产物目录，只校验 git 跟踪的目录，
-  // 新目录必须先在根 AGENTS.md 仓库结构表中登记才算入仓。
-  const tracked = spawnSync("git", ["ls-tree", "--name-only", "HEAD"], { encoding: "utf8", cwd: "." });
-  if (tracked.error || tracked.status !== 0) {
-    problems.push(`[仓库根目录] git ls-tree 失败：${tracked.error?.message ?? tracked.stderr}`);
-  } else {
-    const rootDocText = readDoc("AGENTS.md");
-    const missingRoot = tracked.stdout
-      .split("\n")
-      .filter((line) => line.length > 0 && fs.existsSync(line) && fs.statSync(line).isDirectory() && !docHasEntry(rootDocText, line));
-    if (missingRoot.length) {
-      problems.push(`[仓库根目录] 以下目录未在 AGENTS.md 登记：\n  ${missingRoot.join("\n  ")}`);
-    }
-  }
-
   if (problems.length) fail(gateName, problems.join("\n"));
   console.log("[check] OK");
 }
 
 checkDirectoryAndDocRegistries();
+try {
+  checkDocumentContracts();
+} catch (error) {
+  fail("协议、双语文档与依赖锁契约", error.message);
+}
 
 runValidated(
   "后端 gofmt 校验",
@@ -283,7 +279,8 @@ const frontendLane = () =>
 const laneResults = await Promise.allSettled([
   backendLane(),
   frontendLane(),
-  runTask("架构边界检查", process.execPath, ["scripts/arch-check.mjs"], ".")
+  runTask("文档与锁契约回归", process.execPath, ["--test", "testExample/doc-contracts.test.mjs"], "."),
+  runTask("架构边界检查", process.execPath, ["scripts/arch-check.mjs", ...(fullGate ? ["--frontend-only"] : [])], ".")
 ]);
 const laneErrors = laneResults
   .filter((result) => result.status === "rejected")

@@ -70,7 +70,6 @@ interface SkillsViewSources {
   skills: Ref<ManagedSkill[]>
   manifest: Ref<Record<string, string[]>>
   managedAgents: Ref<string[]>
-  selectedSkill: Ref<ManagedSkill | null>
   displayLanguage: Ref<SkillLanguage>
   query: Ref<string>
   agentFilter: Ref<string>
@@ -80,7 +79,7 @@ interface SkillsViewSources {
 
 // 列表派生视图：筛选项、搜索、分页与 Agent 开关状态。须在 setup 中同步调用。
 function createSkillsView(sources: SkillsViewSources) {
-  const { locations, skills, manifest, managedAgents, selectedSkill, displayLanguage, query, agentFilter, groupFilter, aiSelectedIds } = sources
+  const { locations, skills, manifest, managedAgents, displayLanguage, query, agentFilter, groupFilter, aiSelectedIds } = sources
   const agentOptions = computed(() => [
     { title: '全部来源', value: '' },
     ...locations.value.map(location => ({ title: sourceName(location.agent), value: location.key }))
@@ -98,9 +97,6 @@ function createSkillsView(sources: SkillsViewSources) {
       .map(location => ({ ...location, agent: sourceName(location.agent) }))
   )
   const extraInstallLocations = computed(() => writableLocations.value.filter(location => location.key !== 'project'))
-  const copyTargetLocations = computed(() =>
-    writableLocations.value.filter(location => location.key !== selectedSkill.value?.locationKey)
-  )
   const normalizeSearch = (value: string) => value.normalize('NFKC').toLowerCase().trim()
   const searchText = computed(() => new Map(skills.value.map(skill => [
     skill,
@@ -164,7 +160,7 @@ function createSkillsView(sources: SkillsViewSources) {
   const displaySkillDescription = (skill: ManagedSkill) => skillDescriptionInLanguage(skill, displayLanguage.value)
 
   return {
-    agentOptions, groupOptions, writableLocations, extraInstallLocations, copyTargetLocations, filteredSkills,
+    agentOptions, groupOptions, writableLocations, extraInstallLocations, filteredSkills,
     skillsPage, skillsPageSize, skillsPageCount, visibleSkills, managedAgentItems, isAgentEnabled, isAgentCopyMissing,
     displaySkillName, displaySkillDescription
   }
@@ -176,7 +172,7 @@ interface SkillBatchDeps {
   write: SkillWriter
 }
 
-// 批量选择、分组、删除与复制；选择按 Skill 名聚合。
+// 选择按 Skill 名聚合，分组由同名副本共享。
 function createSkillBatchOps({ skills, visibleSkills, write }: SkillBatchDeps) {
   // 选择按 Skill 名聚合：同名 Skill 的分组是项目级共享元数据，跨目录副本视为同一条。
   const selectedNames = ref<Set<string>>(new Set())
@@ -224,110 +220,134 @@ function createSkillBatchOps({ skills, visibleSkills, write }: SkillBatchDeps) {
     }, { failure: '保存分组失败', dialog: groupDialog, after: clearSelection })
   }
 
-  const batchDeleteDialog = ref(false)
-  const batchDeleting = ref(false)
-  const openBatchDelete = () => {
-    if (selectedCount.value === 0) return
-    batchDeleteDialog.value = true
+  return {
+    selectedNames, selectedCount, isNameSelected, toggleSelectName, allVisibleSelected, toggleSelectAllVisible, clearSelection,
+    groupDialog, groupInput, groupSaving, openBatchGroup, applyBatchGroup
   }
-  const deleteBatchSkills = () => {
-    const names = [...selectedNames.value]
-    if (names.length === 0) return
-    return write(batchDeleting, async () => {
-      const failures: string[] = []
-      for (const name of names) {
-        const copies = skills.value.filter(skill => skill.name === name)
-        // Agent 目录副本先删，项目副本最后删，保证 manifest 收敛
-        const ordered = [...copies.filter(copy => copy.locationKey !== 'project'), ...copies.filter(copy => copy.locationKey === 'project')]
-        for (const copy of ordered) {
-          if (copy.readOnly) continue
-          try {
-            await skillsApi.deleteSkill(copy.locationKey, name)
-          } catch (deleteError) {
-            failures.push(`${name} / ${sourceName(copy.agent)}: ${deleteError instanceof Error ? deleteError.message : String(deleteError)}`)
-          }
-        }
-      }
-      return failures.length
-        ? { message: `批量删除存在失败：${failures.join('；')}`, type: 'error' }
-        : `已删除 ${names.length} 个 Skill 的全部副本`
-    }, { dialog: batchDeleteDialog, after: clearSelection })
-  }
+}
 
-  const batchCopyDialog = ref(false)
-  const batchCopyTargets = ref<string[]>([])
-  const batchCopying = ref(false)
-  const openBatchCopy = () => {
-    if (selectedCount.value === 0) return
-    batchCopyTargets.value = []
-    batchCopyDialog.value = true
-  }
+interface SkillTransferDeps {
+  skills: Ref<ManagedSkill[]>
+  selectedSkill: Ref<ManagedSkill | null>
+  selectedNames: Ref<Set<string>>
+  clearSelection: () => void
+  writableLocations: { value: SkillLocation[] }
+  write: SkillWriter
+}
+
+function createSkillTransferOps({ skills, selectedSkill, selectedNames, clearSelection, writableLocations, write }: SkillTransferDeps) {
+  // null 表示按名称处理选中项；单项操作固定弹窗打开时的副本。
+  const copySource = ref<ManagedSkill | null>(null)
+  const deleteSource = ref<ManagedSkill | null>(null)
+  const copyDialog = ref(false)
+  const copyTargets = ref<string[]>([])
+  const copying = ref(false)
+  const deleteDialog = ref(false)
+  const deleting = ref(false)
+  const copyTargetLocations = computed(() =>
+    writableLocations.value.filter(location => location.key !== copySource.value?.locationKey)
+  )
   const batchSourceFor = (name: string) => {
     const writable = skills.value.filter(skill => skill.name === name && !skill.readOnly)
     return writable.find(skill => skill.locationKey === 'project') ?? writable[0]
   }
-  const applyBatchCopy = () => {
-    if (batchCopyTargets.value.length === 0 || selectedCount.value === 0) return
-    return write(batchCopying, async () => {
+  const openCopy = (skill: ManagedSkill | null = null) => {
+    if (skill?.readOnly || (!skill && selectedNames.value.size === 0)) return
+    if (skill) selectedSkill.value = skill
+    copySource.value = skill
+    copyTargets.value = []
+    copyDialog.value = true
+  }
+  const openSelectedCopy = () => {
+    if (selectedSkill.value) openCopy(selectedSkill.value)
+  }
+  const openBatchCopy = () => openCopy()
+  const copySkills = () => {
+    const single = copySource.value
+    const names = single ? [single.name] : [...selectedNames.value]
+    const targetKeys = [...copyTargets.value]
+    if (names.length === 0 || targetKeys.length === 0) return
+    return write(copying, async () => {
       const failures: string[] = []
       let copied = 0
       let destinations = 0
-      for (const name of [...selectedNames.value]) {
-        const source = batchSourceFor(name)
+      for (const name of names) {
+        const source = single ?? batchSourceFor(name)
         if (!source) {
           failures.push(`${name}: 没有可写的来源副本`)
           continue
         }
-        const targets = batchCopyTargets.value.filter(key => key !== source.locationKey)
+        const targets = single ? targetKeys : targetKeys.filter(key => key !== source.locationKey)
         if (targets.length === 0) {
           failures.push(`${name}: 复制目标与来源目录相同`)
           continue
         }
         try {
           const result = await skillsApi.copySkill(source.locationKey, name, targets)
+          if (single) return `已复制 ${result.name} 到 ${result.targets.length} 个 Agent`
           destinations += result.targets.length
           copied++
         } catch (copyError) {
+          if (single) throw copyError
           failures.push(`${name} → ${targets.join('、')} · ${copyError instanceof Error ? copyError.message : String(copyError)}`)
         }
       }
       return failures.length
         ? { message: `批量复制存在失败（成功 ${copied}）：${failures.join('；')}`, type: 'error' }
         : `已复制 ${copied} 个 Skill，共 ${destinations} 份`
-    }, { dialog: batchCopyDialog, after: clearSelection })
+    }, { failure: single ? '复制 Skill 失败' : undefined, dialog: copyDialog, after: single ? undefined : clearSelection })
+  }
+  const confirmDelete = (skill: ManagedSkill | null = null) => {
+    if (!skill && selectedNames.value.size === 0) return
+    if (skill) selectedSkill.value = skill
+    deleteSource.value = skill
+    deleteDialog.value = true
+  }
+  const openBatchDelete = () => confirmDelete()
+  const deleteSkills = () => {
+    const single = deleteSource.value
+    const names = single ? [single.name] : [...selectedNames.value]
+    if (names.length === 0) return
+    return write(deleting, async () => {
+      const failures: string[] = []
+      for (const name of names) {
+        const copies = single ? [single] : skills.value.filter(skill => skill.name === name)
+        // Agent 目录副本先删，项目副本最后删，保证 manifest 收敛。
+        const ordered = [...copies.filter(copy => copy.locationKey !== 'project'), ...copies.filter(copy => copy.locationKey === 'project')]
+        for (const copy of ordered) {
+          if (!single && copy.readOnly) continue
+          try {
+            await skillsApi.deleteSkill(copy.locationKey, name)
+          } catch (deleteError) {
+            if (single) throw deleteError
+            failures.push(`${name} / ${sourceName(copy.agent)}: ${deleteError instanceof Error ? deleteError.message : String(deleteError)}`)
+          }
+        }
+      }
+      if (single) return 'Skill 已删除'
+      return failures.length
+        ? { message: `批量删除存在失败：${failures.join('；')}`, type: 'error' }
+        : `已删除 ${names.length} 个 Skill 的全部副本`
+    }, { failure: single ? '删除失败' : undefined, dialog: deleteDialog, after: single ? undefined : clearSelection })
   }
 
   return {
-    selectedNames, selectedCount, isNameSelected, toggleSelectName, allVisibleSelected, toggleSelectAllVisible, clearSelection,
-    groupDialog, groupInput, groupSaving, openBatchGroup, applyBatchGroup,
-    batchDeleteDialog, batchDeleting, openBatchDelete, deleteBatchSkills,
-    batchCopyDialog, batchCopyTargets, batchCopying, openBatchCopy, batchSourceFor, applyBatchCopy
+    copySource, copyDialog, copyTargets, copyTargetLocations, copying, batchSourceFor,
+    openCopy, openSelectedCopy, openBatchCopy, copySkills,
+    deleteSource, deleteDialog, deleting, confirmDelete, openBatchDelete, deleteSkills
   }
 }
 
-interface SkillItemDeps {
-  selectedSkill: Ref<ManagedSkill | null>
-  write: SkillWriter
-}
-
-// 单个 Skill 的导入、复制与删除对话框。
-function createSkillItemOps({ selectedSkill, write }: SkillItemDeps) {
+function createSkillImport(write: SkillWriter) {
   const importDialog = ref(false)
   const importFile = ref<File | null>(null)
   const importTargets = ref<string[]>([])
   const importing = ref(false)
-  const copyDialog = ref(false)
-  const copyTargets = ref<string[]>([])
-  const copying = ref(false)
-  const deleteDialog = ref(false)
-  const deleting = ref(false)
-
   const openImport = () => {
     importFile.value = null
     importTargets.value = []
     importDialog.value = true
   }
-
   const importSelected = () => {
     const file = importFile.value
     if (!file) return
@@ -336,42 +356,8 @@ function createSkillItemOps({ selectedSkill, write }: SkillItemDeps) {
       return `已安装 ${result.name}`
     }, { failure: '导入 Skill 失败', dialog: importDialog })
   }
-
-  const openCopy = (skill: ManagedSkill) => {
-    if (skill.readOnly) return
-    selectedSkill.value = skill
-    copyTargets.value = []
-    copyDialog.value = true
-  }
-  const openSelectedCopy = () => {
-    if (selectedSkill.value) openCopy(selectedSkill.value)
-  }
-
-  const copySelected = () => {
-    const skill = selectedSkill.value
-    if (!skill || copyTargets.value.length === 0) return
-    return write(copying, async () => {
-      const result = await skillsApi.copySkill(skill.locationKey, skill.name, copyTargets.value)
-      return `已复制 ${result.name} 到 ${result.targets.length} 个 Agent`
-    }, { failure: '复制 Skill 失败', dialog: copyDialog })
-  }
-
-  const confirmDelete = (skill: ManagedSkill) => {
-    selectedSkill.value = skill
-    deleteDialog.value = true
-  }
-  const deleteSelected = () => {
-    const skill = selectedSkill.value
-    if (!skill) return
-    return write(deleting, async () => {
-      await skillsApi.deleteSkill(skill.locationKey, skill.name)
-      return 'Skill 已删除'
-    }, { failure: '删除失败', dialog: deleteDialog })
-  }
-
   return {
-    importDialog, importFile, importTargets, importing, copyDialog, copyTargets, copying, deleteDialog, deleting,
-    openImport, importSelected, openCopy, openSelectedCopy, copySelected, confirmDelete, deleteSelected
+    importDialog, importFile, importTargets, importing, openImport, importSelected
   }
 }
 
@@ -395,7 +381,7 @@ export function createSkillsCatalog() {
   const managedAgents = ref<string[]>([])
   const selectedSkill = ref<ManagedSkill | null>(null)
   const displayLanguage = ref<SkillLanguage>('zh')
-  const view = createSkillsView({ locations, skills, manifest, managedAgents, selectedSkill, displayLanguage, query, agentFilter, groupFilter, aiSelectedIds })
+  const view = createSkillsView({ locations, skills, manifest, managedAgents, displayLanguage, query, agentFilter, groupFilter, aiSelectedIds })
   const { isAgentEnabled } = view
 
   const reads = useLatestLoad(loading)
@@ -460,7 +446,8 @@ export function createSkillsCatalog() {
   }
 
   const batch = createSkillBatchOps({ skills, visibleSkills: view.visibleSkills, write })
-  const items = createSkillItemOps({ selectedSkill, write })
+  const transfer = createSkillTransferOps({ skills, selectedSkill, selectedNames: batch.selectedNames,
+    clearSelection: batch.clearSelection, writableLocations: view.writableLocations, write })
 
   const copySkillPath = (path: string) => {
     void copyText(path, '路径已复制')
@@ -472,7 +459,8 @@ export function createSkillsCatalog() {
     ...view,
     loadSkills, toggleSkillAgent, syncManifest, consolidateInstalledSkills, filterByAgent, filterByGroup,
     ...batch,
-    ...items,
+    ...transfer,
+    ...createSkillImport(write),
     copySkillPath
   }
 }

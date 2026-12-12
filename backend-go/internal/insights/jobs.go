@@ -68,15 +68,8 @@ func (s *Service) RetryJob(ctx context.Context, id string) error {
 		return fmt.Errorf("%w: 请先启用群聊", ErrInvalidInput)
 	}
 	result, err := s.store.db.ExecContext(ctx, `UPDATE jobs SET status='pending',error='' WHERE job_id=? AND kind IN ('summary','persona','avatar') AND status IN ('failed','interrupted')`, id)
-	if err != nil {
+	if err := requireAffectedRow(result, err, ErrNotFound); err != nil {
 		return err
-	}
-	count, err := result.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if count == 0 {
-		return ErrNotFound
 	}
 	s.wake(wakeChatJobs)
 	return nil

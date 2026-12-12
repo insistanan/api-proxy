@@ -4,7 +4,7 @@
 
 - 标 **\*** 的必填，其余可省略。
 - "上板"表示会画在蒸馏板上；"进档案"表示只写进 `styles/<slug>.md`。
-- 完整填好的例子见仓库的 `examples/01-retro-british-watercolor/distill.example.json`。
+- 下方各字段包含格式示例；分析内容、参考图路径和实测数字按本次 `fingerprint.json` 填写。
 
 ## 顶层结构
 

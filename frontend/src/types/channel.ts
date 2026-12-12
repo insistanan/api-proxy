@@ -3,7 +3,8 @@
 import type { ChannelRecentActivity } from '@/types/metrics'
 
 /** 渠道入口协议，与后端 scheduler.ChannelKind 及管理路由前缀对齐。 */
-export type ApiTab = 'messages' | 'responses' | 'gemini' | 'chat' | 'images' | 'embeddings' | 'decisions'
+export const API_TABS = ['messages', 'responses', 'gemini', 'chat', 'images', 'embeddings', 'decisions'] as const
+export type ApiTab = (typeof API_TABS)[number]
 
 /** 实际上游协议；Chat 入口使用 openai 上游。 */
 export type UpstreamProtocol = 'openai' | 'gemini' | 'claude' | 'responses'

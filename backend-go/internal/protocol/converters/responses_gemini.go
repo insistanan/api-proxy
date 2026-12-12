@@ -37,15 +37,13 @@ func ConvertResponsesToGeminiRequest(model string, sess *types.Session, req *typ
 	if err != nil {
 		return nil, err
 	}
-	if tools, err := responsesToolsToGeminiTools(definitions); err != nil {
+	geminiReq.Tools, err = responsesToolsToGeminiTools(definitions)
+	if err != nil {
 		return nil, err
-	} else if len(tools) > 0 {
-		geminiReq.Tools = tools
 	}
-	if toolConfig, err := responsesToolChoiceToGemini(req.ToolChoice); err != nil {
+	geminiReq.ToolConfig, err = responsesToolChoiceToGemini(req.ToolChoice)
+	if err != nil {
 		return nil, err
-	} else if toolConfig != nil {
-		geminiReq.ToolConfig = toolConfig
 	}
 	if len(geminiReq.Tools) == 0 {
 		geminiReq.ToolConfig = nil
@@ -66,10 +64,9 @@ func ConvertResponsesToGeminiRequest(model string, sess *types.Session, req *typ
 			genCfg.StopSequences = stops
 		}
 	}
-	if cfg, err := ResponsesReasoningToGeminiThinking(model, req.Reasoning); err != nil {
+	genCfg.ThinkingConfig, err = ResponsesReasoningToGeminiThinking(model, req.Reasoning)
+	if err != nil {
 		return nil, err
-	} else if cfg != nil {
-		genCfg.ThinkingConfig = cfg
 	}
 	format, err := parseResponsesTextFormat(req.Text)
 	if err != nil {
@@ -165,15 +162,7 @@ func ConvertGeminiResponseToResponses(originalRequestJSON []byte, upstreamRespon
 	}
 	applyResponseCompletion(resp, completion)
 	if geminiResp.UsageMetadata != nil {
-		// thoughtsTokenCount 必须一起传进去：parseGeminiUsage 负责把它计入 output_tokens
-		// 并单列 output_tokens_details.reasoning_tokens，此处不再重复赋值，避免两处口径分叉。
-		resp.Usage = parseGeminiUsage(map[string]interface{}{
-			"promptTokenCount":        geminiResp.UsageMetadata.PromptTokenCount,
-			"candidatesTokenCount":    geminiResp.UsageMetadata.CandidatesTokenCount,
-			"thoughtsTokenCount":      geminiResp.UsageMetadata.ThoughtsTokenCount,
-			"totalTokenCount":         geminiResp.UsageMetadata.TotalTokenCount,
-			"cachedContentTokenCount": geminiResp.UsageMetadata.CachedContentTokenCount,
-		})
+		updateGeminiResponsesUsage(&resp.Usage, *geminiResp.UsageMetadata)
 	}
 
 	return resp, nil
@@ -207,28 +196,18 @@ func responsesToolChoiceToGemini(raw interface{}) (_ *types.GeminiToolConfig, er
 	cfg := &types.GeminiFunctionCallingConfig{}
 	switch v := raw.(type) {
 	case string:
-		switch v {
-		case "auto":
-			cfg.Mode = "AUTO"
-		case "required":
-			cfg.Mode = "ANY"
-		case "none":
-			cfg.Mode = "NONE"
-		default:
+		_, mode, valid := responsesToolChoiceModes(v)
+		if !valid {
 			return nil, fmt.Errorf("不支持的 Responses tool_choice: %s", v)
 		}
+		cfg.Mode = mode
 	case map[string]interface{}:
 		typ, _ := v["type"].(string)
 		switch typ {
 		case "", "function", "custom", "tool_search":
-		case "auto":
-			cfg.Mode = "AUTO"
-			return &types.GeminiToolConfig{FunctionCallingConfig: cfg}, nil
-		case "required":
-			cfg.Mode = "ANY"
-			return &types.GeminiToolConfig{FunctionCallingConfig: cfg}, nil
-		case "none":
-			cfg.Mode = "NONE"
+		case "auto", "required", "none":
+			_, mode, _ := responsesToolChoiceModes(typ)
+			cfg.Mode = mode
 			return &types.GeminiToolConfig{FunctionCallingConfig: cfg}, nil
 		default:
 			return nil, &types.UnsupportedProtocolError{Err: fmt.Errorf("Gemini 上游暂不支持 tool_choice type %q", typ)}

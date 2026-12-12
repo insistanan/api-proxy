@@ -20,7 +20,6 @@ type compatibilityRetryResult struct {
 }
 
 type attemptObservation struct {
-	ResolvedModel    string
 	ProfileRequestID uint64
 	RequestID        uint64
 }
@@ -80,9 +79,6 @@ func (s *upstreamFailoverState) markNeutralTermination() {
 }
 
 func newUpstreamCapabilityState(upstream *config.UpstreamConfig) upstreamCapabilityState {
-	if upstream == nil {
-		return upstreamCapabilityState{}
-	}
 	return upstreamCapabilityState{
 		disablePromptCacheKey:   upstream.DisablePromptCacheKey,
 		requireReasoningContent: upstream.RequireReasoningContent,
@@ -98,7 +94,6 @@ func (a UpstreamAttempt) startAttemptObservation(baseURL, apiKey string) attempt
 	}
 	requestID := a.MetricsManager.RecordRequestConnected(baseURL, apiKey, a.LogContext.ChannelIndex, a.LogContext.Model)
 	return attemptObservation{
-		ResolvedModel:    resolvedModel,
 		ProfileRequestID: profileRequestID,
 		RequestID:        requestID,
 	}
@@ -124,14 +119,15 @@ func (a UpstreamAttempt) startAttemptLifecycle(baseURL, apiKey string) attemptLi
 
 func (l attemptLifecycle) finalizeNeutral() {
 	l.metrics.RecordRequestFinalizeNeutral(l.baseURL, l.apiKey, l.channelIndex, l.observation.RequestID)
-	l.activity.RecordRequestEnd(l.baseURL, l.apiKey, l.channelIndex, l.kind)
-	if pm := l.profiles; pm != nil {
-		pm.EndRequestNeutral(l.observation.ProfileRequestID)
-	}
+	l.endNeutralProfile()
 }
 
 func (l attemptLifecycle) finalizeClientCancelled() {
 	l.metrics.RecordRequestFinalizeClientCancel(l.baseURL, l.apiKey, l.channelIndex, l.observation.RequestID)
+	l.endNeutralProfile()
+}
+
+func (l attemptLifecycle) endNeutralProfile() {
 	l.activity.RecordRequestEnd(l.baseURL, l.apiKey, l.channelIndex, l.kind)
 	if pm := l.profiles; pm != nil {
 		pm.EndRequestNeutral(l.observation.ProfileRequestID)

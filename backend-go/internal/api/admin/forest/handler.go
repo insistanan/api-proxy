@@ -95,11 +95,7 @@ func forestTreeEdit[I any](write func(context.Context, int64, I, time.Time) erro
 
 func bind(c *gin.Context, input any) bool {
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 4096)
-	if err := c.ShouldBindJSON(input); err != nil {
-		respondError(c, domain.ErrInvalid)
-		return false
-	}
-	return true
+	return common.BindJSON(c, input, domain.ErrInvalid.Error())
 }
 
 func withID(handle func(*gin.Context, int64)) gin.HandlerFunc {

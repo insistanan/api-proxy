@@ -120,17 +120,12 @@ func topDomain(pkg string) string {
 	return pkg
 }
 
-// knownArchViolations 登记重构过渡期的存量架构违规基线。
-// 铁律：只减不增！新增违规或残留已修复的过期条目均会导致测试失败。
-var knownArchViolations = map[string]struct{}{}
-
 // TestArchitectureBoundaries 使用 Go AST 扫描全仓 internal/ 源码，强制约束：
 // 1. L0 -> L4 单向无环分层依赖；
 // 2. 非 L4 接入层禁止导入 gin；
 // 3. SQLite 驱动仅限 storage/* 与 clients/history；
 // 4. 核心代理域与外围生态域零交叉依赖，外围生态域之间零交叉依赖；
-// 5. L2 / L3 子域隔离与无环方向；
-// 6. 存量基线只减不增（已消除的旧条目必须同步移除）。
+// 5. L2 / L3 子域隔离与无环方向。
 func TestArchitectureBoundaries(t *testing.T) {
 	found := make(map[string]struct{})
 	fset := token.NewFileSet()
@@ -236,25 +231,12 @@ func TestArchitectureBoundaries(t *testing.T) {
 	})
 	require.NoError(t, err, "扫描 internal 目录失败: %v", err)
 
-	var unexpected []string
+	violations := make([]string, 0, len(found))
 	for v := range found {
-		if _, ok := knownArchViolations[v]; !ok {
-			unexpected = append(unexpected, v)
-		}
+		violations = append(violations, v)
 	}
-	sort.Strings(unexpected)
-	for _, v := range unexpected {
-		t.Errorf("新增架构边界违规（严禁加入白名单，请修复依赖方向）: %s", v)
-	}
-
-	var stale []string
-	for v := range knownArchViolations {
-		if _, ok := found[v]; !ok {
-			stale = append(stale, v)
-		}
-	}
-	sort.Strings(stale)
-	for _, v := range stale {
-		t.Errorf("架构白名单存在已修复的过期条目，请从 arch_test.go 中删除: %s", v)
+	sort.Strings(violations)
+	for _, v := range violations {
+		t.Errorf("架构边界违规，请修复依赖方向: %s", v)
 	}
 }

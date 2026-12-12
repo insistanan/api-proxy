@@ -26,7 +26,7 @@ func testManager(t *testing.T) (*config.ConfigManager, *gin.Engine) {
 	})
 	r := gin.New()
 	Register(r.Group(""), &config.EnvConfig{ProxyAccessKey: "proxy-test"}, cm, nil)
-	RegisterAdmin(r.Group("/api"), cm)
+	RegisterAdmin(r.Group("/api"), cm, nil)
 	return cm, r
 }
 

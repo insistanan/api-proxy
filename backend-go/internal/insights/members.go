@@ -77,17 +77,7 @@ func (s *Service) UpdateMember(ctx context.Context, key string, edit MemberEdit)
 	// 只在人设内容实际变化时推进时间，避免路由修改与人设任务冲突。
 	result, err := s.store.db.ExecContext(ctx, `UPDATE members SET nickname=?,persona=?,persona_locked=?,
 		persona_updated_at=CASE WHEN persona<>? THEN ? ELSE persona_updated_at END`+routingSQL+` WHERE member_key=? AND persona<>''`, args...)
-	if err != nil {
-		return err
-	}
-	count, err := result.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if count == 0 {
-		return ErrNotFound
-	}
-	return nil
+	return requireAffectedRow(result, err, ErrNotFound)
 }
 func (s *Service) QueueAvatar(ctx context.Context, key string) error {
 	if !s.settings().GroupChat.Enabled {
@@ -106,15 +96,8 @@ func (s *Service) QueueAvatar(ctx context.Context, key string) error {
 	}
 	result, err := s.store.db.ExecContext(ctx, `INSERT INTO jobs(job_id,kind,target,status) SELECT ?,'avatar',?,'pending'
 		WHERE EXISTS(SELECT 1 FROM members WHERE member_key=? AND persona<>'') AND NOT EXISTS(SELECT 1 FROM jobs WHERE kind='avatar' AND target=? AND status IN ('pending','running'))`, id, key, key, key)
-	if err != nil {
+	if err := requireAffectedRow(result, err, ErrConflict); err != nil {
 		return err
-	}
-	count, err := result.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if count == 0 {
-		return ErrConflict
 	}
 	s.wake(wakeChatJobs)
 	return nil

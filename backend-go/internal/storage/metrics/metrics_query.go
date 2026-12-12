@@ -179,11 +179,7 @@ func (m *MetricsManager) ToResponseMultiURL(channelIndex int, baseURLs []string,
 		resp.ActiveRequests += metrics.ActiveRequests
 		resp.ConsecutiveFailures = max(resp.ConsecutiveFailures, metrics.ConsecutiveFailures)
 		totalRecent += len(metrics.recentResults)
-		for _, success := range metrics.recentResults {
-			if !success {
-				failedRecent++
-			}
-		}
+		failedRecent += countFailures(metrics.recentResults)
 		latestSuccess = latestTime(latestSuccess, metrics.LastSuccessAt)
 		latestFailure = latestTime(latestFailure, metrics.LastFailureAt)
 		latestCircuitBroken = latestTime(latestCircuitBroken, metrics.CircuitBrokenAt)

@@ -35,20 +35,16 @@ describe('本代理模型目录', () => {
   })
 })
 
-it('故障转移设置只发送指定协议的开关', async () => {
+it.each([
+  ['setFuzzyMode', 'responses', 'fuzzy-mode'],
+  ['setCircuitBreaker', 'chat', 'circuit-breaker']
+] as const)('%s 只发送指定协议的开关', async (method, protocol, path) => {
   const fetch = vi.fn().mockResolvedValue(new Response('{}', { status: 200 }))
   vi.stubGlobal('fetch', fetch)
-  await api.setFuzzyMode('responses', false)
-  expect(fetch.mock.calls[0][0]).toBe('/api/settings/fuzzy-mode')
-  expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({ protocol: 'responses', enabled: false })
-})
-
-it('熔断机制设置只发送指定协议的开关', async () => {
-  const fetch = vi.fn().mockResolvedValue(new Response('{}', { status: 200 }))
-  vi.stubGlobal('fetch', fetch)
-  await api.setCircuitBreaker('chat', false)
-  expect(fetch.mock.calls[0][0]).toBe('/api/settings/circuit-breaker')
-  expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({ protocol: 'chat', enabled: false })
+  await api[method](protocol, false)
+  expect(fetch.mock.calls[0][0]).toBe(`/api/settings/${path}`)
+  expect(fetch.mock.calls[0][1].method).toBe('PUT')
+  expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({ protocol, enabled: false })
 })
 
 describe('促销输入校验', () => {

@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { ref, watch } from 'vue'
 import { useAuthStore } from '@/shared/stores/auth'
 import { ApiError, apiErrorText } from '@/shared/services/http'
+import { useLatestLoad } from '@/shared/composables/useLatestLoad'
 import { insightsReview } from '@/features/insights/review/service'
 import { insightsSettings } from '@/features/insights/settings/service'
 import type { InsightSession, SessionDetail, ReviewReport, ReviewTask, InsightProfile, InsightsStatus } from '@/types/insights'
@@ -38,9 +39,9 @@ export const useInsightsReviewStore = defineStore('insights-review', () => {
   const pollError = ref('')
   const statusError = ref('')
   const detailError = ref('')
-  let listController: AbortController | undefined
-  let detailController: AbortController | undefined
-  let statusController: AbortController | undefined
+  const listReads = useLatestLoad(loading)
+  const detailReads = useLatestLoad(detailLoading)
+  const statusReads = useLatestLoad()
   let pollController: AbortController | undefined
   let pollAgain = false
 
@@ -51,13 +52,10 @@ export const useInsightsReviewStore = defineStore('insights-review', () => {
   }
 
   function reset() {
-    listController?.abort()
-    detailController?.abort()
-    statusController?.abort()
+    listReads.invalidate()
+    detailReads.invalidate()
+    statusReads.invalidate()
     pause()
-    listController = undefined
-    detailController = undefined
-    statusController = undefined
     sessions.value = []
     tasks.value = []
     detail.value = undefined
@@ -70,49 +68,27 @@ export const useInsightsReviewStore = defineStore('insights-review', () => {
     pollError.value = ''
     statusError.value = ''
     detailError.value = ''
-    loading.value = false
-    detailLoading.value = false
   }
   watch(() => auth.generation, reset, { flush: 'sync' })
 
-  async function load(more = false) {
-    listController?.abort()
-    const current = listController = new AbortController()
-    loading.value = true
+  function load(more = false) {
     error.value = ''
-    try {
-      const page = await insightsReview.sessions({ search: search.value, filter: filter.value, cursor: more ? cursor.value : '' }, current.signal)
-      current.signal.throwIfAborted()
+    return listReads.run(signal => insightsReview.sessions({ search: search.value, filter: filter.value, cursor: more ? cursor.value : '' }, signal), page => {
       sessions.value = more ? [...sessions.value, ...page.sessions] : page.sessions
       cursor.value = page.nextCursor
-    } catch (err) {
-      if (!current.signal.aborted) error.value = apiErrorText(err)
-    } finally {
-      if (current === listController) loading.value = false
-    }
+    }, err => { error.value = apiErrorText(err) })
   }
 
   async function loadStatus() {
     if (!auth.isAuthenticated) return
-    statusController?.abort()
-    const current = statusController = new AbortController()
-    const generation = auth.generation
     statusError.value = ''
-    try {
-      const next = await insightsSettings.status(current.signal)
-      current.signal.throwIfAborted()
-      if (generation !== auth.generation) return
+    return statusReads.run(signal => insightsSettings.status(signal), next => {
       extraction.value = next.extraction
-    } catch (err) {
-      if (!current.signal.aborted && generation === auth.generation) statusError.value = apiErrorText(err)
-    } finally {
-      if (current === statusController) statusController = undefined
-    }
+    }, err => { statusError.value = apiErrorText(err) })
   }
 
   async function select(key: string, filtered = false) {
-    detailController?.abort()
-    const current = detailController = new AbortController()
+    detailReads.invalidate(false)
     const sameSession = key !== '' && key === selectedKey.value && detail.value?.session.key === key
     selectedKey.value = key
     if (!sameSession) {
@@ -122,24 +98,18 @@ export const useInsightsReviewStore = defineStore('insights-review', () => {
     }
     detailError.value = ''
     if (!key) return
-    try {
-      const loaded = await insightsReview.session(key, filtered, current.signal)
-      current.signal.throwIfAborted()
+    return detailReads.run(signal => insightsReview.session(key, filtered, signal), async (loaded, signal) => {
       detail.value = loaded
       if (!sameSession) {
         try {
-          const next = await insightsReview.report(key, current.signal)
-          current.signal.throwIfAborted()
+          const next = await insightsReview.report(key, signal)
+          signal.throwIfAborted()
           report.value = next
         } catch (err) {
           if (!(err instanceof ApiError && err.status === 404)) throw err
         }
       }
-    } catch (err) {
-      if (!current.signal.aborted) detailError.value = apiErrorText(err)
-    } finally {
-      if (current === detailController) detailLoading.value = false
-    }
+    }, err => { detailError.value = apiErrorText(err) }, true)
   }
 
   async function poll(force = false) {

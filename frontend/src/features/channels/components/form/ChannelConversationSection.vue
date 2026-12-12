@@ -118,7 +118,6 @@ import UiSelect from '@/shared/ui/select/Select.vue'
 import { computed } from 'vue'
 import DisclosureSection from '@/shared/components/layout/DisclosureSection.vue'
 import type { useChannelModal } from '@/features/channels/composables/useChannelModal'
-import { isConversationProtocol } from '@/features/channels/services/channel-api'
 
 const props = defineProps<{ editor: ReturnType<typeof useChannelModal> }>()
 const {
@@ -129,11 +128,6 @@ const {
   visionChannelOptions,
   visionLayerChannelError
 } = props.editor
-
-// 图片理解与对话缓存只属于对话类入口协议，Embeddings / Decisions 为纯透传。
-const supportsConversationFeatures = computed(() =>
-  isConversationProtocol(channelType.value)
-)
 
 const compatibilitySummary = computed(() => {
   const items = [form.excludeFromConversation ? '不参与对话调度' : '参与对话调度']

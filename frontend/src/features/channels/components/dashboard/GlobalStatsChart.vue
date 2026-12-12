@@ -16,7 +16,7 @@ import { RequestStatsPanel } from '@/features/observability'
 import type { ApiTab } from '@/features/channels/services/channel-api'
 import type { RequestStatsDrill } from '@/types/metrics'
 
-const props = withDefaults(defineProps<{ apiType: ApiTab; compact?: boolean }>(), { compact: false })
+withDefaults(defineProps<{ apiType: ApiTab; compact?: boolean }>(), { compact: false })
 const router = useRouter()
 const panel = ref<{
   refreshData: (silent?: boolean) => Promise<void>

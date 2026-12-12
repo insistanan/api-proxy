@@ -112,14 +112,7 @@ func (s *Service) State() (State, error) {
 				if saved.Agent != adapter.Key() {
 					continue
 				}
-				present := false
-				for _, entry := range detected {
-					if entry.Agent == saved.Agent && entry.Name == saved.Name {
-						present = true
-						break
-					}
-				}
-				if present {
+				if slices.ContainsFunc(detected, func(entry DetectedServer) bool { return entry.Agent == saved.Agent && entry.Name == saved.Name }) {
 					continue
 				}
 				entry, err := decodeEntrySnapshot(adapter, saved)
@@ -234,14 +227,11 @@ func (s *Service) Save(revision string, servers []Server, adoptions ...Adoption)
 		for name := range adopted {
 			managed[name] = struct{}{}
 		}
-		for name := range desired {
-			managed[name] = struct{}{}
-		}
 		entries, err := adapter.Read(current)
 		if err != nil {
 			return SaveResult{}, fmt.Errorf("%w: %s: %w", ErrAgentPrepare, adapter.Name(), err)
 		}
-		if err := checkOwnership(file, adapter, path, current, managed, desired, adopted); err != nil {
+		if err := checkOwnership(file, adapter, path, current, entries, managed, desired, adopted); err != nil {
 			return SaveResult{}, err
 		}
 		base, err = restoreDisabledEntries(adapter, base, file.Disabled, entries, desired)

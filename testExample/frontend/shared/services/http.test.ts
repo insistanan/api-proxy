@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { useAuthStore } from '@/shared/stores/auth'
-import { apiRequest, proxyStreamRequest, ApiError } from '@/shared/services/http'
+import { apiRequest, apiReadResponse, proxyStreamRequest, ApiError } from '@/shared/services/http'
 
 beforeEach(() => {
   setActivePinia(createPinia())
@@ -68,6 +68,25 @@ describe('认证生命周期', () => {
     await vi.waitFor(() => expect(response.text).toHaveBeenCalled())
     auth.clearAuth()
     finish('{"secret":"old-session"}')
+    await rejected
+  })
+
+  it('认证切换后丢弃忽略取消的下载正文', async () => {
+    let finish!: (value: Blob) => void
+    let started!: () => void
+    const reading = new Promise<void>(resolve => { started = resolve })
+    const response = new Response('{}')
+    vi.spyOn(response, 'blob').mockImplementation(() => {
+      started()
+      return new Promise(resolve => { finish = resolve })
+    })
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response))
+    const auth = useAuthStore()
+    const pending = apiReadResponse('/download', response => response.blob())
+    const rejected = expect(pending).rejects.toMatchObject({ name: 'AbortError' })
+    await reading
+    auth.clearAuth()
+    finish(new Blob(['old-session']))
     await rejected
   })
 })

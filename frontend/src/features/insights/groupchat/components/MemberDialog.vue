@@ -28,7 +28,7 @@
   <DraftGuard guard-updates :dirty="!!member && dirty" :busy="busy" />
 </template>
 <script setup lang="ts">
-import { onBeforeUnmount, reactive, ref, watch } from 'vue'
+import { reactive, ref, watch } from 'vue'
 import type { ChatMember } from '@/types/insights'
 import { useAuthStore } from '@/shared/stores/auth'
 import AppDialog from '@/shared/components/overlay/AppDialog.vue'
@@ -41,6 +41,7 @@ import MemberAvatar from '@/features/insights/groupchat/components/MemberAvatar.
 import MemberRoutingFields from '@/features/insights/groupchat/components/MemberRoutingFields.vue'
 import { groupchat } from '@/features/insights/groupchat/services/chat'
 import { useDraftSnapshot } from '@/shared/composables/useDraftSnapshot'
+import { useLatestLoad } from '@/shared/composables/useLatestLoad'
 import { useConfirm } from '@/shared/composables/useConfirm'
 import { useToast } from '@/shared/composables/useToast'
 import { apiErrorText } from '@/shared/services/http'
@@ -49,58 +50,44 @@ const props = defineProps<{ member?: ChatMember; enabled: boolean }>()
 const emit = defineEmits<{ close: []; changed: [] }>()
 const auth = useAuthStore()
 const busy = ref(false)
+const writes = useLatestLoad(busy)
 const error = ref('')
 const emptyRouting = () => ({ protocol: '', poolId: '', channelId: '', model: '' })
 const draft = reactive({ nickname: '', persona: '', locked: false, routing: emptyRouting() })
 const routingValid = ref(false)
-let saveRequest: AbortController | undefined
-onBeforeUnmount(() => saveRequest?.abort())
 const { dirty, markSaved } = useDraftSnapshot(() => draft)
 const { askConfirm, dialog: confirmDialog, cancelConfirm } = useConfirm()
 const { showToast } = useToast()
 watch(() => props.member?.key, () => {
-  saveRequest?.abort()
+  writes.invalidate()
+  cancelConfirm()
   Object.assign(draft, { nickname: props.member?.nickname || '', persona: props.member?.persona || '', locked: props.member?.personaLocked || false, routing: { ...emptyRouting(), ...props.member?.routing } })
   error.value = ''
   markSaved()
-}, { immediate: true })
+}, { immediate: true, flush: 'sync' })
 watch(() => auth.generation, () => {
-  saveRequest?.abort()
+  writes.invalidate()
   Object.assign(draft, { nickname: '', persona: '', locked: false, routing: emptyRouting() })
   markSaved()
   error.value = ''
   cancelConfirm()
   emit('close')
-})
+}, { flush: 'sync' })
 function close(open: boolean) {
   if (open) return
   if (!dirty.value) emit('close')
   else askConfirm({ message: '资料尚未保存，放弃修改并关闭吗？', confirmText: '放弃修改', action: () => emit('close') })
 }
-async function run(action: () => Promise<void>) {
-  const generation = auth.generation
-  busy.value = true
+function run(action: (signal: AbortSignal) => Promise<void>, onSuccess: () => void) {
   error.value = ''
-  try {
-    await action()
-    if (generation === auth.generation) emit('changed')
-  } catch (err) {
-    if (generation === auth.generation) error.value = apiErrorText(err)
-  } finally {
-    busy.value = false
-  }
+  return writes.run(action, () => { onSuccess(); emit('changed') }, err => { error.value = apiErrorText(err) })
 }
 function save() {
   if (busy.value) return
   const key = props.member?.key
   if (!key) return
   if (!routingValid.value) return
-  const request = new AbortController()
-  saveRequest = request
-  const generation = auth.generation
-  return run(async () => {
-    await groupchat.edit(key, { ...draft, routing: { ...draft.routing } }, request.signal)
-    if (request.signal.aborted || generation !== auth.generation || props.member?.key !== key) return
+  return run(signal => groupchat.edit(key, { ...draft, routing: { ...draft.routing } }, signal), () => {
     markSaved()
     showToast('成员资料已保存', 'success')
   })
@@ -111,10 +98,7 @@ function avatar() {
   askConfirm({
     message: '将根据当前已保存的人设调用模型生成头像，产生文本与生图用量。继续吗？',
     confirmText: '生成头像',
-    action: () => run(async () => {
-      await groupchat.avatar(key)
-      showToast('头像任务已排队', 'success')
-    })
+    action: () => run(signal => groupchat.avatar(key, signal), () => { showToast('头像任务已排队', 'success') })
   })
 }
 </script>

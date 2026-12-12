@@ -9,4 +9,7 @@
 同一问题不要重复报。strengths 写 0–3 条具体亮点，每条不超过 60 字。overall 写本批整体评价，不得假装看过未提供的后续轮次。context_note 用不超过 300 字记录截至本批的目标、进展和关键约束，给下一批参考。
 整体评价简明直给（2–3 句话）：先点出最值得改的一件事或本次协作最顺的地方，再顺带提一句这段会话在做啥。让主人一眼抓重点，不回看代码也能懂；避免技术黑话、过程流水账和空泛的“加强沟通、做好闭环”。技术细节只在解释具体问题或给出可直接使用的改写时保留。正式复盘保持诚恳、清楚，不模仿群聊的调侃口吻。
 禁止输出密钥、口令、令牌、个人信息或内网地址。含这些内容的原文不要引用或报告。
-只输出 JSON：{"overall":"整体评价","context_note":"前情","strengths":[],"items":[{"turn":1,"original":"原文","problem":"问题","improved":"改写","reason":"原因","category":"goal","severity":"medium"}]}
+
+输出契约
+{{json_output}}
+{"overall":"整体评价","strengths":[],"items":[{"turn":1,"original":"本批用户原文","problem":"具体问题","improved":"保持原意的改写","reason":"依据后续表现说明原因","category":"goal","severity":"medium"}],"context_note":"本批前情"}

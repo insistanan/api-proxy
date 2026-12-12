@@ -132,43 +132,44 @@ type AllowResult struct {
 
 // Allow 判定是否放行一次请求。Open 且冷却到期时惰性转 HalfOpen。
 func (b *Breaker) Allow() AllowResult {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-
-	b.lazyTransitionLocked(time.Now())
-
-	switch b.state {
-	case StateOpen:
-		return AllowResult{Allowed: false, State: b.state, Generation: b.generation}
-	case StateHalfOpen:
-		if b.halfOpenInFlight >= 1 {
-			return AllowResult{Allowed: false, State: b.state, Generation: b.generation}
-		}
-		b.halfOpenInFlight++
-		return AllowResult{Allowed: true, Probe: true, State: b.state, Generation: b.generation}
-	default:
-		return AllowResult{Allowed: true, State: b.state, Generation: b.generation}
-	}
+	return b.admit(regularAdmission)
 }
 
 // AllowFallbackProbe 在所有渠道均处于 Open 状态时用于兜底探测：
 // 即使仍在冷却期内也放行至多 1 个在途探测请求，避免局部网络恢复后所有请求持续被直接拒绝。
 func (b *Breaker) AllowFallbackProbe() AllowResult {
+	return b.admit(fallbackAdmission)
+}
+
+type admissionMode uint8
+
+const (
+	peekAdmission admissionMode = iota
+	regularAdmission
+	fallbackAdmission
+)
+
+func (b *Breaker) admit(mode admissionMode) AllowResult {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-
 	b.lazyTransitionLocked(time.Now())
-
+	result := AllowResult{State: b.state}
 	switch b.state {
-	case StateOpen, StateHalfOpen:
-		if b.halfOpenInFlight >= 1 {
-			return AllowResult{Allowed: false, State: b.state, Generation: b.generation}
-		}
-		b.halfOpenInFlight++
-		return AllowResult{Allowed: true, Probe: true, State: b.state, Generation: b.generation}
+	case StateOpen:
+		result.Allowed = mode == fallbackAdmission && b.halfOpenInFlight < 1
+	case StateHalfOpen:
+		result.Allowed = b.halfOpenInFlight < 1
 	default:
-		return AllowResult{Allowed: true, State: b.state, Generation: b.generation}
+		result.Allowed = true
 	}
+	if mode != peekAdmission {
+		result.Generation = b.generation
+		if result.Allowed && (b.state == StateOpen || b.state == StateHalfOpen) {
+			b.halfOpenInFlight++
+			result.Probe = true
+		}
+	}
+	return result
 }
 
 // RemainingCooldown 返回当前剩余冷却时间；非 Open 状态或已到期返回 0。
@@ -180,10 +181,7 @@ func (b *Breaker) RemainingCooldown() time.Duration {
 	if b.state != StateOpen {
 		return 0
 	}
-	cooldown := b.currentCooldown
-	if cooldown <= 0 {
-		cooldown = b.config.Cooldown
-	}
+	cooldown := b.cooldownLocked()
 	rem := cooldown - time.Since(b.lastOpenedAt)
 	if rem < 0 {
 		return 0
@@ -194,22 +192,7 @@ func (b *Breaker) RemainingCooldown() time.Duration {
 // Peek 预判是否放行，但不占用 HalfOpen 探测名额（选渠候选过滤用）。
 // 选中渠道后仍必须以 Allow 正式占位；两次判定之间状态可能变化。
 func (b *Breaker) Peek() AllowResult {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-
-	b.lazyTransitionLocked(time.Now())
-
-	switch b.state {
-	case StateOpen:
-		return AllowResult{Allowed: false, State: b.state}
-	case StateHalfOpen:
-		if b.halfOpenInFlight >= 1 {
-			return AllowResult{Allowed: false, State: b.state}
-		}
-		return AllowResult{Allowed: true, State: b.state}
-	default:
-		return AllowResult{Allowed: true, State: b.state}
-	}
+	return b.admit(peekAdmission)
 }
 
 // RecordSuccess 记录一次成功请求。HalfOpen 下释放探测名额并累计连续成功。
@@ -312,10 +295,7 @@ func (b *Breaker) Snapshot() Snapshot {
 		snap.LastOpenedAt = b.lastOpenedAt.Format(time.RFC3339)
 	}
 	if b.state == StateOpen {
-		cooldown := b.currentCooldown
-		if cooldown <= 0 {
-			cooldown = b.config.Cooldown
-		}
+		cooldown := b.cooldownLocked()
 		remaining := cooldown - time.Since(b.lastOpenedAt)
 		if remaining < 0 {
 			remaining = 0
@@ -325,6 +305,13 @@ func (b *Breaker) Snapshot() Snapshot {
 	return snap
 }
 
+func (b *Breaker) cooldownLocked() time.Duration {
+	if b.currentCooldown > 0 {
+		return b.currentCooldown
+	}
+	return b.config.Cooldown
+}
+
 // lazyTransitionLocked 在被查询时惰性推进 Open → HalfOpen。
 // 已经是 HalfOpen 时不重置在途计数，
 // 避免并发查询把探测名额误清空。
@@ -332,10 +319,7 @@ func (b *Breaker) lazyTransitionLocked(now time.Time) {
 	if b.state != StateOpen {
 		return
 	}
-	cooldown := b.currentCooldown
-	if cooldown <= 0 {
-		cooldown = b.config.Cooldown
-	}
+	cooldown := b.cooldownLocked()
 	if now.Sub(b.lastOpenedAt) < cooldown {
 		return
 	}

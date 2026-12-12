@@ -80,13 +80,7 @@ func (i *ResponsesItem) UnmarshalJSON(data []byte) error {
 		}
 	}
 	// 只解释已知工具的字段，未知原生工具的 input/output/arguments 原样留在 Extra。
-	contentKey := ""
-	if i.Type == "custom_tool_call" {
-		contentKey = "input"
-	}
-	if responsesItemUsesOutputField(i.Type) {
-		contentKey = "output"
-	}
+	contentKey := responsesItemToolContentField(i.Type)
 	if value, ok := raw[contentKey]; ok {
 		if err := json.Unmarshal(value, &i.Content); err != nil {
 			return err
@@ -152,8 +146,13 @@ func (i ResponsesItem) MarshalJSON() ([]byte, error) {
 	if i.Role != "" {
 		out["role"] = i.Role
 	}
-	if i.Content != nil && i.Type != "custom_tool_call" && !responsesItemUsesOutputField(i.Type) {
-		out["content"] = i.Content
+	contentField := responsesItemToolContentField(i.Type)
+	if i.Content != nil {
+		key := contentField
+		if key == "" {
+			key = "content"
+		}
+		out[key] = i.Content
 	}
 	if i.Summary != nil {
 		out["summary"] = i.Summary
@@ -186,25 +185,16 @@ func (i ResponsesItem) MarshalJSON() ([]byte, error) {
 		out["action"] = i.Action
 	}
 
-	switch i.Type {
-	case "custom_tool_call":
-		if i.Content != nil {
-			out["input"] = i.Content
-		}
-	case "function_call_output", "custom_tool_call_output", "tool_search_output", "tool_result":
-		if i.Content != nil {
-			out["output"] = i.Content
-		}
-	case "tool_search_call":
-		if i.Arguments != "" {
-			var parsed map[string]interface{}
-			if err := json.Unmarshal([]byte(i.Arguments), &parsed); err != nil || parsed == nil {
-				return nil, fmt.Errorf("Responses tool_search_call arguments 必须是 JSON 对象")
+	if contentField == "" {
+		if i.Type == "tool_search_call" {
+			if i.Arguments != "" {
+				var parsed map[string]interface{}
+				if err := json.Unmarshal([]byte(i.Arguments), &parsed); err != nil || parsed == nil {
+					return nil, fmt.Errorf("Responses tool_search_call arguments 必须是 JSON 对象")
+				}
+				out["arguments"] = json.RawMessage(i.Arguments)
 			}
-			out["arguments"] = json.RawMessage(i.Arguments)
-		}
-	default:
-		if i.Arguments != "" {
+		} else if i.Arguments != "" {
 			out["arguments"] = i.Arguments
 		}
 	}
@@ -212,11 +202,13 @@ func (i ResponsesItem) MarshalJSON() ([]byte, error) {
 	return json.Marshal(out)
 }
 
-func responsesItemUsesOutputField(itemType string) bool {
+func responsesItemToolContentField(itemType string) string {
 	switch itemType {
+	case "custom_tool_call":
+		return "input"
 	case "function_call_output", "custom_tool_call_output", "tool_search_output", "tool_result":
-		return true
+		return "output"
 	default:
-		return false
+		return ""
 	}
 }

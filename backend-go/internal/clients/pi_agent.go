@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -136,15 +137,15 @@ func (p *PiAgentAPI) CreateProvider(ctx context.Context, req CreatePiAgentProvid
 	if err := piagent.ValidateProvider(id, req.Provider); err != nil {
 		return nil, operationFailure("invalid", err.Error(), "")
 	}
-	return p.mutateProviders(ctx, func(providers map[string]piagent.ProviderConfig, raw []byte) (piagent.WriteResult, error) {
+	return p.mutateProviders(ctx, req.Revision, func(providers map[string]piagent.ProviderConfig, raw []byte) error {
 		if req.Revision != "" && piagent.SHA256Hex(raw) != req.Revision {
-			return piagent.WriteResult{}, piagent.ErrRevisionMismatch
+			return piagent.ErrRevisionMismatch
 		}
 		if _, exists := providers[id]; exists {
-			return piagent.WriteResult{}, operationFailure("conflict", fmt.Sprintf("provider 已存在: %s", id), "provider_exists")
+			return operationFailure("conflict", fmt.Sprintf("provider 已存在: %s", id), "provider_exists")
 		}
 		providers[id] = req.Provider
-		return p.store.SaveProviders(providers, req.Revision)
+		return nil
 	})
 }
 
@@ -152,33 +153,34 @@ func (p *PiAgentAPI) UpdateProvider(ctx context.Context, id string, req UpdatePi
 	if err := piagent.ValidateProvider(id, req.Provider); err != nil {
 		return nil, operationFailure("invalid", err.Error(), "")
 	}
-	return p.mutateProviders(ctx, func(providers map[string]piagent.ProviderConfig, _ []byte) (piagent.WriteResult, error) {
+	return p.mutateProviders(ctx, req.Revision, func(providers map[string]piagent.ProviderConfig, _ []byte) error {
 		current, exists := providers[id]
 		if !exists {
-			return piagent.WriteResult{}, operationFailure("missing", "provider 不存在", "")
+			return operationFailure("missing", "provider 不存在", "")
 		}
 		providers[id] = piagent.MergeProviderUpdate(current, req.Provider)
-		return p.store.SaveProviders(providers, req.Revision)
+		return nil
 	})
 }
 
 func (p *PiAgentAPI) DeleteProvider(ctx context.Context, id string, req DeletePiAgentProviderRequest) (any, error) {
-	return p.mutateProviders(ctx, func(providers map[string]piagent.ProviderConfig, _ []byte) (piagent.WriteResult, error) {
+	return p.mutateProviders(ctx, req.Revision, func(providers map[string]piagent.ProviderConfig, _ []byte) error {
 		if _, exists := providers[id]; !exists {
-			return piagent.WriteResult{}, operationFailure("missing", "provider 不存在", "")
+			return operationFailure("missing", "provider 不存在", "")
 		}
 		reason, err := p.defaultProviderConflict(id)
 		if err != nil {
-			return piagent.WriteResult{}, err
+			return err
 		}
 		if reason != "" {
-			return piagent.WriteResult{}, operationFailure("conflict", reason, "provider_in_use")
+			return operationFailure("conflict", reason, "provider_in_use")
 		}
-		return p.store.DeleteProvider(id, req.Revision)
+		delete(providers, id)
+		return nil
 	})
 }
 
-func (p *PiAgentAPI) mutateProviders(ctx context.Context, mutate func(map[string]piagent.ProviderConfig, []byte) (piagent.WriteResult, error)) (any, error) {
+func (p *PiAgentAPI) mutateProviders(ctx context.Context, revision string, mutate func(map[string]piagent.ProviderConfig, []byte) error) (any, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	release, err := p.store.LockAndCheck(ctx)
@@ -187,11 +189,7 @@ func (p *PiAgentAPI) mutateProviders(ctx context.Context, mutate func(map[string
 	}
 	defer release()
 
-	providers, _, raw, _, err := p.store.ReadProviders()
-	if err != nil {
-		return nil, err
-	}
-	result, err := mutate(providers, raw)
+	result, err := p.store.MutateProviders(revision, mutate)
 	if err != nil {
 		return nil, err
 	}
@@ -248,13 +246,6 @@ func (p *PiAgentAPI) readProbeTarget(id string, req PiAgentProbeRequest) (PiAgen
 	return req, &provider, nil
 }
 
-func (p *PiAgentAPI) probeAPIKey(id, supplied string) (string, error) {
-	if supplied != "" {
-		return supplied, nil
-	}
-	return p.apiKeyFor(id)
-}
-
 // DiscoverModels 从 provider 的 baseUrl 探测可用模型候选，不自动保存。
 func (p *PiAgentAPI) DiscoverModels(ctx context.Context, id string, req PiAgentProbeRequest) (any, error) {
 	req, provider, err := p.readProbeTarget(id, req)
@@ -268,7 +259,7 @@ func (p *PiAgentAPI) DiscoverModels(ctx context.Context, id string, req PiAgentP
 	if protocol != "" && protocol != "openai-completions" && protocol != "openai-responses" {
 		return nil, operationFailure("invalid", "当前仅支持 OpenAI 兼容协议的模型发现", "")
 	}
-	apiKey, err := p.probeAPIKey(id, req.APIKey)
+	apiKey, err := p.probeAPIKey(id, req.APIKey, provider.APIKey)
 	if err != nil {
 		return nil, err
 	}
@@ -286,7 +277,7 @@ func (p *PiAgentAPI) TestProvider(ctx context.Context, id string, req PiAgentPro
 	if err != nil {
 		return nil, err
 	}
-	apiKey, err := p.probeAPIKey(id, req.APIKey)
+	apiKey, err := p.probeAPIKey(id, req.APIKey, provider.APIKey)
 	if err != nil {
 		return nil, err
 	}
@@ -338,19 +329,15 @@ func probeOpenAIModels(ctx context.Context, baseURL, apiKey string, provider pia
 		return nil, "", fmt.Errorf("响应不是 OpenAI /models 格式: %w", err)
 	}
 	models := make([]string, 0, len(payload.Data))
-	seen := make(map[string]struct{}, len(payload.Data))
 	for _, entry := range payload.Data {
 		id := strings.TrimSpace(entry.ID)
 		if id == "" {
 			continue
 		}
-		if _, exists := seen[id]; exists {
-			continue
-		}
-		seen[id] = struct{}{}
 		models = append(models, id)
 	}
 	sort.Strings(models)
+	models = slices.Compact(models)
 	if len(models) == 0 {
 		return nil, "", errors.New("上游未返回任何模型")
 	}
@@ -527,7 +514,10 @@ func applyPiProbeIdentity(request *http.Request, provider piagent.ProviderConfig
 	return nil
 }
 
-func (p *PiAgentAPI) apiKeyFor(providerID string) (string, error) {
+func (p *PiAgentAPI) probeAPIKey(providerID, supplied, configured string) (string, error) {
+	if supplied != "" {
+		return supplied, nil
+	}
 	root, _, _, err := p.store.ReadRawAuth()
 	if err != nil {
 		return "", fmt.Errorf("读取探测凭据失败: %w", err)
@@ -545,11 +535,7 @@ func (p *PiAgentAPI) apiKeyFor(providerID string) (string, error) {
 		}
 		return piProbeValue(credential.Key)
 	}
-	providers, _, _, _, err := p.store.ReadProviders()
-	if err != nil {
-		return "", err
-	}
-	return piProbeValue(providers[providerID].APIKey)
+	return piProbeValue(configured)
 }
 
 // piAgentCredentialInfo 读取 auth.json 的脱敏凭据状态，key 为 provider ID。

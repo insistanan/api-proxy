@@ -82,23 +82,16 @@
     <SkillDetailDialog />
     <SkillCopyDialog />
     <SkillGroupDialog />
-    <SkillBatchCopyDialog />
 
     <ConfirmDialog
       v-model="deleteDialog"
-      title="删除 Skill"
-      :message="`确认删除「${selectedSkill?.name || ''}」吗？将移除 ${selectedSkill?.path || ''} 下的整个 Skill 目录。`"
-      confirm-text="删除"
+      :title="deleteSource ? '删除 Skill' : '批量删除 Skill'"
+      :message="deleteSource
+        ? `确认删除「${deleteSource.name}」吗？将移除 ${deleteSource.path} 下的整个 Skill 目录。`
+        : `确认删除选中的 ${selectedCount} 个 Skill 吗？将移除其在各 Agent 目录与项目目录中的全部副本（只读来源除外）。`"
+      :confirm-text="deleteSource ? '删除' : '全部删除'"
       :loading="deleting"
-      @confirm="deleteSelected"
-    />
-    <ConfirmDialog
-      v-model="batchDeleteDialog"
-      title="批量删除 Skill"
-      :message="`确认删除选中的 ${selectedCount} 个 Skill 吗？将移除其在各 Agent 目录与项目目录中的全部副本（只读来源除外）。`"
-      confirm-text="全部删除"
-      :loading="batchDeleting"
-      @confirm="deleteBatchSkills"
+      @confirm="deleteSkills"
     />
   </div>
 </template>
@@ -134,7 +127,6 @@ import SkillBatchResultDialog from '@/features/extensions/skills/components/Skil
 import SkillDetailDialog from '@/features/extensions/skills/components/SkillDetailDialog.vue'
 import SkillCopyDialog from '@/features/extensions/skills/components/SkillCopyDialog.vue'
 import SkillGroupDialog from '@/features/extensions/skills/components/SkillGroupDialog.vue'
-import SkillBatchCopyDialog from '@/features/extensions/skills/components/SkillBatchCopyDialog.vue'
 import {
   batchProgress,
   batchResult,
@@ -160,13 +152,10 @@ const {
   consolidateInstalledSkills,
   openImport,
   deleteDialog,
-  selectedSkill,
+  deleteSource,
   deleting,
-  deleteSelected,
-  batchDeleteDialog,
-  batchDeleting,
   selectedCount,
-  deleteBatchSkills
+  deleteSkills
 } = catalog
 const { openDiscover } = discovery
 const { openBatchTranslation, batchTargets, batchResultDialog } = batch

@@ -11,8 +11,8 @@
           color="primary"
           variant="tonal"
           prepend-icon="mdi-sync"
-          :loading="syncingBuiltin"
-          :disabled="catalogBusy && !syncingBuiltin"
+          :loading="activeWrite?.type === 'syncBuiltin'"
+          :disabled="catalogBusy && activeWrite?.type !== 'syncBuiltin'"
           @click="syncBuiltin"
         >
           同步内置（{{ settings.builtinUpdateCount }}）
@@ -59,8 +59,8 @@
             <UiButton
               color="primary"
               prepend-icon="mdi-content-save"
-              :loading="savingDefault"
-              :disabled="!defaultModel || !defaultDirty || (catalogBusy && !savingDefault)"
+              :loading="activeWrite?.type === 'setDefault'"
+              :disabled="!defaultModel || !defaultDirty || (catalogBusy && activeWrite?.type !== 'setDefault')"
               block
               @click="saveDefault"
             >
@@ -151,7 +151,7 @@
                   size="small"
                   variant="text"
                   title="设为默认模型"
-                  :loading="rowBusySlug === model.slug && rowBusyAction === 'setDefault'"
+                  :loading="rowBusy(model, 'setDefault')"
                   :disabled="catalogBusy"
                   @click="setDefaultTo(model)"
                 />
@@ -161,7 +161,7 @@
                   size="small"
                   variant="text"
                   title="恢复官方版本"
-                  :loading="rowBusySlug === model.slug && rowBusyAction === 'resetBuiltin'"
+                  :loading="rowBusy(model, 'resetBuiltin')"
                   :disabled="catalogBusy"
                   @click="resetBuiltin(model)"
                 />
@@ -173,7 +173,7 @@
                   variant="text"
                   color="error"
                   title="删除"
-                  :loading="rowBusySlug === model.slug && rowBusyAction === 'delete'"
+                  :loading="rowBusy(model, 'delete')"
                   :disabled="catalogBusy"
                   @click="deleteModel(model)"
                 />
@@ -187,7 +187,7 @@
       </template>
       <UiAlert v-else type="info">尚未登记自定义模型。</UiAlert>
 
-      <AppDialog v-model="form.visible" :title="form.editing ? `编辑模型：${form.slug}` : '新增模型'" size="lg" :confirm="{ text: form.editing ? '保存修改' : '新增模型', icon: 'mdi-content-save', loading: savingModel, disabled: !formValid }" :cancel-action="requestCloseForm" @confirm="saveModel">
+      <AppDialog v-model="form.visible" :title="form.editing ? `编辑模型：${form.slug}` : '新增模型'" size="lg" :confirm="{ text: form.editing ? '保存修改' : '新增模型', icon: 'mdi-content-save', loading: activeWrite?.type === 'upsert', disabled: !formValid }" :cancel-action="requestCloseForm" @confirm="saveModel">
         <UiAlert v-if="editingBuiltin && !editingBuiltin.builtinModified" type="info" class="mb-4">
           这是 Codex 内置模型。保存修改后将保留你的设置，不再随 Codex 官方更新；之后可在列表中恢复官方版本。
         </UiAlert>
@@ -245,8 +245,6 @@
 </template>
 
 <script setup lang="ts">
-import { runWithBusy } from '@/shared/composables/runWithBusy'
-
 import UiButton from '@/shared/ui/button/Button.vue'
 import UiCard from '@/shared/ui/card/Card.vue'
 import UiSwitch from '@/shared/ui/check/Switch.vue'
@@ -287,12 +285,10 @@ const models = computed(() => props.settings?.catalogModels ?? [])
 const defaultModel = ref('')
 const defaultEffort = ref('')
 const savedDefault = reactive({ model: '', effort: '' })
-const savingDefault = ref(false)
-const savingModel = ref(false)
-const syncingBuiltin = ref(false)
-const rowBusySlug = ref('')
-const rowBusyAction = ref<SaveCodexModelCatalog['action'] | ''>('')
-const writing = computed(() => savingDefault.value || savingModel.value || syncingBuiltin.value || rowBusySlug.value !== '')
+type CatalogRowAction = 'setDefault' | 'resetBuiltin' | 'delete'
+type CatalogWrite = { type: 'upsert' | 'setDefault' | 'syncBuiltin' } | { type: 'row'; action: CatalogRowAction; slug: string }
+const activeWrite = ref<CatalogWrite>()
+const writing = computed(() => activeWrite.value !== undefined)
 
 watch(writing, value => emit('busy', value), { flush: 'sync' })
 const catalogBusy = computed(() => writing.value || props.blocked)
@@ -318,19 +314,21 @@ const KIND_FILTERS = [
 // 新增模型时后端骨架固定支持的推理档位（与后端 codexDefaultReasoningLevels 一致）。
 const CREATE_REASONING_LEVELS = ['low', 'high', 'max']
 // 新增表单默认值。
-const CREATE_DEFAULTS = { supportsImage: true, contextWindow: 200000, defaultReasoningLevel: 'high' }
+const CREATE_DEFAULTS = {
+  slug: '',
+  displayName: '',
+  description: '',
+  supportsImage: true,
+  contextWindow: 200000,
+  defaultReasoningLevel: 'high'
+}
 const CONTEXT_PRESETS = [128000, 200000, 272000, 400000, 500000, 1000000]
 
 const form = reactive({
   revision: '',
   visible: false,
   editing: false,
-  slug: '',
-  displayName: '',
-  description: '',
-  supportsImage: CREATE_DEFAULTS.supportsImage,
-  contextWindow: CREATE_DEFAULTS.contextWindow,
-  defaultReasoningLevel: CREATE_DEFAULTS.defaultReasoningLevel
+  ...CREATE_DEFAULTS
 })
 
 const slugPattern = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
@@ -421,31 +419,23 @@ const canSetDefault = (model: CodexCatalogModel) =>
   props.settings?.model !== model.slug && selectableModels.value.some(item => item.slug === model.slug)
 
 const { dirty: formDirty, markSaved: rememberModel } = useDraftSnapshot(() => form)
-const openCreateForm = () => {
-  form.revision = props.settings?.catalogRevision ?? ''
-  form.visible = true
-  form.editing = false
-  form.slug = ''
-  form.displayName = ''
-  form.description = ''
-  form.supportsImage = CREATE_DEFAULTS.supportsImage
-  form.contextWindow = CREATE_DEFAULTS.contextWindow
-  form.defaultReasoningLevel = CREATE_DEFAULTS.defaultReasoningLevel
+function openModelForm(model?: CodexCatalogModel) {
+  const draft = model ?? CREATE_DEFAULTS
+  Object.assign(form, {
+    revision: props.settings?.catalogRevision ?? '',
+    visible: true,
+    editing: model !== undefined,
+    slug: draft.slug,
+    displayName: draft.displayName,
+    description: draft.description,
+    supportsImage: draft.supportsImage,
+    contextWindow: draft.contextWindow,
+    defaultReasoningLevel: draft.defaultReasoningLevel
+  })
   rememberModel()
 }
-
-const openEditForm = (model: CodexCatalogModel) => {
-  form.revision = props.settings?.catalogRevision ?? ''
-  form.visible = true
-  form.editing = true
-  form.slug = model.slug
-  form.displayName = model.displayName
-  form.description = model.description
-  form.supportsImage = model.supportsImage
-  form.contextWindow = model.contextWindow
-  form.defaultReasoningLevel = model.defaultReasoningLevel
-  rememberModel()
-}
+const openCreateForm = () => openModelForm()
+const openEditForm = (model: CodexCatalogModel) => openModelForm(model)
 
 const closeForm = () => {
   form.visible = false
@@ -461,29 +451,39 @@ function requestCloseForm() {
   })
 }
 
-const saveModel = async () => {
-  if (catalogBusy.value) return
-  return runWithBusy(savingModel, async () => {
-    const payload: SaveCodexModelCatalog = {
-      revision: form.revision,
-      action: 'upsert',
-      slug: form.slug,
-      displayName: form.displayName,
-      description: form.description,
-      supportsImage: form.supportsImage,
-      contextWindow: form.contextWindow,
-      defaultReasoningLevel: form.defaultReasoningLevel
-    }
-    await clientConfigApi.saveCodexModelCatalog(payload)
-    showToast(form.editing ? `已保存 ${form.slug}` : `已新增 ${form.slug}`, 'success')
-    closeForm()
-    emit('saved')
-  }, (saveError) => {
-    reportWriteError(saveError, '保存模型失败')
-  })
+const writeErrors: Record<SaveCodexModelCatalog['action'], string> = {
+  upsert: '保存模型失败',
+  setDefault: '写入默认模型失败',
+  resetBuiltin: '恢复官方版本失败',
+  syncBuiltin: '同步内置模型失败',
+  delete: '删除模型失败'
 }
+async function writeCatalog(operation: CatalogWrite, payload: SaveCodexModelCatalog, message: string, afterWrite?: () => void) {
+  if (catalogBusy.value) return
+  activeWrite.value = operation
+  try {
+    await clientConfigApi.saveCodexModelCatalog(payload)
+    showToast(message, 'success')
+    afterWrite?.()
+    emit('saved')
+  } catch (error) {
+    reportWriteError(error, writeErrors[payload.action])
+  } finally {
+    activeWrite.value = undefined
+  }
+}
+const saveModel = () => writeCatalog({ type: 'upsert' }, {
+  revision: form.revision,
+  action: 'upsert',
+  slug: form.slug,
+  displayName: form.displayName,
+  description: form.description,
+  supportsImage: form.supportsImage,
+  contextWindow: form.contextWindow,
+  defaultReasoningLevel: form.defaultReasoningLevel
+}, form.editing ? `已保存 ${form.slug}` : `已新增 ${form.slug}`, closeForm)
 
-const writeDefault = async (slug: string, effort: string) => {
+const writeDefault = (slug: string, effort: string, operation: CatalogWrite = { type: 'setDefault' }) => {
   const payload: SaveCodexModelCatalog = {
     action: 'setDefault',
     slug,
@@ -494,37 +494,21 @@ const writeDefault = async (slug: string, effort: string) => {
   } else if (props.settings?.modelReasoningEffort) {
     payload.clearReasoningEffort = true
   }
-  await clientConfigApi.saveCodexModelCatalog(payload)
-  showToast(`默认模型已设为 ${slug}`, 'success')
-  emit('saved')
+  return writeCatalog(operation, payload, `默认模型已设为 ${slug}`)
 }
 
-const saveDefault = async () => {
-  if (!defaultModel.value) return
-  if (catalogBusy.value) return
-  return runWithBusy(savingDefault, () => writeDefault(defaultModel.value, defaultEffort.value), (saveError) => {
-    reportWriteError(saveError, '写入默认模型失败')
-  })
+const saveDefault = () => {
+  if (defaultModel.value) return writeDefault(defaultModel.value, defaultEffort.value)
 }
 
-// 行内操作统一记录正在处理的条目，按钮各自显示 loading。
-const runRowAction = async (model: CodexCatalogModel, action: SaveCodexModelCatalog['action'], task: () => Promise<void>, failure: string) => {
-  if (catalogBusy.value) return
-  rowBusySlug.value = model.slug
-  rowBusyAction.value = action
-  try {
-    await task()
-  } catch (actionError) {
-    reportWriteError(actionError, failure)
-  } finally {
-    rowBusySlug.value = ''
-    rowBusyAction.value = ''
-  }
+function rowBusy(model: CodexCatalogModel, action: CatalogRowAction) {
+  const current = activeWrite.value
+  return current?.type === 'row' && current.slug === model.slug && current.action === action
 }
 
 const setDefaultTo = (model: CodexCatalogModel) => {
   const effort = model.reasoningLevels.includes(savedDefault.effort) ? savedDefault.effort : ''
-  return runRowAction(model, 'setDefault', () => writeDefault(model.slug, effort), '写入默认模型失败')
+  return writeDefault(model.slug, effort, { type: 'row', slug: model.slug, action: 'setDefault' })
 }
 
 const resetBuiltin = (model: CodexCatalogModel) => {
@@ -532,40 +516,26 @@ const resetBuiltin = (model: CodexCatalogModel) => {
   askConfirm({
     message: `把“${model.slug}”恢复为 Codex 官方版本？你对它的修改会被覆盖，之后随官方更新。`,
     confirmText: '恢复',
-    action: () => runRowAction(model, 'resetBuiltin', async () => {
-      await clientConfigApi.saveCodexModelCatalog({ action: 'resetBuiltin', slug: model.slug, revision })
-      showToast(`${model.slug} 已恢复官方版本`, 'success')
-      emit('saved')
-    }, '恢复官方版本失败')
+    action: () => writeCatalog({ type: 'row', slug: model.slug, action: 'resetBuiltin' },
+      { action: 'resetBuiltin', slug: model.slug, revision }, `${model.slug} 已恢复官方版本`)
   })
 }
 
-const syncBuiltin = () => {
-  if (catalogBusy.value) return
-  return runWithBusy(syncingBuiltin, async () => {
-    await clientConfigApi.saveCodexModelCatalog({
-      revision: props.settings?.catalogRevision ?? '',
-      action: 'syncBuiltin',
-      slug: ''
-    })
-    showToast('已同步内置模型清单', 'success')
-    emit('saved')
-  }, (syncError) => {
-    reportWriteError(syncError, '同步内置模型失败')
-  })
-}
+const syncBuiltin = () => writeCatalog({ type: 'syncBuiltin' }, {
+  revision: props.settings?.catalogRevision ?? '',
+  action: 'syncBuiltin',
+  slug: ''
+}, '已同步内置模型清单')
 
 const deleteModel = (model: CodexCatalogModel) => {
   const revision = props.settings?.catalogRevision ?? ''
   askConfirm({
     message: `删除模型“${model.slug}”？若目录删空将自动回退 config.toml 的模型目录配置。`,
     confirmText: '删除',
-    action: () => runRowAction(model, 'delete', async () => {
-      await clientConfigApi.saveCodexModelCatalog({ action: 'delete', slug: model.slug, revision })
-      showToast(`已删除 ${model.slug}`, 'success')
-      if (form.visible && form.editing && form.slug === model.slug) closeForm()
-      emit('saved')
-    }, '删除模型失败')
+    action: () => writeCatalog({ type: 'row', slug: model.slug, action: 'delete' },
+      { action: 'delete', slug: model.slug, revision }, `已删除 ${model.slug}`, () => {
+        if (form.visible && form.editing && form.slug === model.slug) closeForm()
+      })
   })
 }
 

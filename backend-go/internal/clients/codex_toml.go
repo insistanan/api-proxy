@@ -150,23 +150,20 @@ func editCodexString(raw []byte, path []string, value *string) ([]byte, error) {
 	if err := toml.Unmarshal(result, &validation); err != nil {
 		return nil, fmt.Errorf("更新后的 config.toml 无效: %w", err)
 	}
-	if err := verifyCodexEdit(raw, result, path, value); err != nil {
+	if err := verifyCodexEdit(raw, validation, path, value); err != nil {
 		return nil, err
 	}
 	return result, nil
 }
 
 // verifyCodexEdit 比较完整语义树，保证文本补丁只改变指定字段。
-func verifyCodexEdit(previous, next []byte, path []string, value *string) error {
-	var expected, actual map[string]interface{}
+func verifyCodexEdit(previous []byte, actual map[string]interface{}, path []string, value *string) error {
+	var expected map[string]interface{}
 	if err := toml.Unmarshal(previous, &expected); err != nil {
 		return err
 	}
 	if expected == nil {
 		expected = make(map[string]interface{})
-	}
-	if err := toml.Unmarshal(next, &actual); err != nil {
-		return err
 	}
 	if actual == nil {
 		actual = make(map[string]interface{})

@@ -45,12 +45,7 @@ func (p *OpenAIProvider) ConvertToClaudeResponse(providerResp *types.ProviderRes
 		return nil, err
 	}
 
-	claudeResp := &types.ClaudeResponse{
-		ID:      generateID(),
-		Type:    "message",
-		Role:    "assistant",
-		Content: []types.ClaudeContent{},
-	}
+	claudeResp := newClaudeResponse()
 
 	if len(openaiResp.Choices) > 0 {
 		choice := openaiResp.Choices[0]
@@ -143,6 +138,15 @@ func (p *OpenAIProvider) ConvertToClaudeResponse(providerResp *types.ProviderRes
 
 func generateID() string {
 	return fmt.Sprintf("msg_%d", time.Now().UnixNano())
+}
+
+func newClaudeResponse() *types.ClaudeResponse {
+	return &types.ClaudeResponse{
+		ID:      generateID(),
+		Type:    "message",
+		Role:    "assistant",
+		Content: []types.ClaudeContent{},
+	}
 }
 
 // extractOpenAIReasoningContent 兼容部分 Chat 网关使用的非标准推理字段。

@@ -11,7 +11,6 @@ import (
 	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/contract"
 	"insistanan/api-proxy/internal/protocol/sse"
-	"insistanan/api-proxy/internal/protocol/tokenusage"
 	"insistanan/api-proxy/internal/protocol/types"
 )
 
@@ -47,14 +46,7 @@ type responsesStreamBlock struct {
 }
 
 func ConvertClaudeStreamToResponses(_ context.Context, model string, originalRequestJSON []byte, line []byte, state *any, toolContexts ...*ResponseToolContext) ([]string, error) {
-	st := ensureResponsesStreamState(state, model)
-	if st.Tools == nil {
-		st.Tools = responseTools(originalRequestJSON, toolContexts...)
-	}
-	if st.Completed {
-		return nil, nil
-	}
-	data, isData := codec.SSEDataJSON(strings.TrimSpace(string(line)))
+	st, data, isData := prepareResponsesStreamLine(state, model, originalRequestJSON, line, toolContexts...)
 	if !isData {
 		return nil, nil
 	}
@@ -111,14 +103,7 @@ func ConvertClaudeStreamToResponses(_ context.Context, model string, originalReq
 }
 
 func ConvertGeminiStreamToResponses(_ context.Context, model string, originalRequestJSON []byte, line []byte, state *any, toolContexts ...*ResponseToolContext) ([]string, error) {
-	st := ensureResponsesStreamState(state, model)
-	if st.Tools == nil {
-		st.Tools = responseTools(originalRequestJSON, toolContexts...)
-	}
-	if st.Completed {
-		return nil, nil
-	}
-	data, isData := codec.SSEDataJSON(strings.TrimSpace(string(line)))
+	st, data, isData := prepareResponsesStreamLine(state, model, originalRequestJSON, line, toolContexts...)
 	if !isData {
 		return nil, nil
 	}
@@ -134,22 +119,7 @@ func ConvertGeminiStreamToResponses(_ context.Context, model string, originalReq
 	// promptTokenCount/thoughtsTokenCount 的 usageMetadata（没有 candidatesTokenCount），
 	// first-wins 会把 output_tokens 永久锁在 0。
 	if chunk.UsageMetadata != nil {
-		// Gemini 扣减与 thoughts 合并口径收敛在 tokenusage（与非流式 parseGeminiUsage
-		// 同一出处）。promptTokenCount 含缓存，总量随缓存明细一起保留。
-		cached := chunk.UsageMetadata.CachedContentTokenCount
-		st.Usage.InputTokens = tokenusage.UncachedInputTokens(chunk.UsageMetadata.PromptTokenCount, cached)
-		st.Usage.OutputTokens = tokenusage.GeminiOutputTokens(chunk.UsageMetadata.CandidatesTokenCount, chunk.UsageMetadata.ThoughtsTokenCount)
-		st.Usage.TotalTokens = st.Usage.InputTokens + st.Usage.OutputTokens
-		if cached > 0 {
-			st.Usage.InputTotalTokens = chunk.UsageMetadata.PromptTokenCount
-			st.Usage.UnattributedCacheInput = tokenusage.UnattributedCacheInput(chunk.UsageMetadata.PromptTokenCount, cached)
-			st.Usage.CacheReadInputTokens = cached
-			st.Usage.InputTokensDetails = &types.InputTokensDetails{CachedTokens: cached}
-		}
-		// 已计入 output_tokens，这里只作拆分展示。
-		if chunk.UsageMetadata.ThoughtsTokenCount > 0 {
-			st.Usage.OutputTokensDetails = &types.OutputTokensDetails{ReasoningTokens: chunk.UsageMetadata.ThoughtsTokenCount}
-		}
+		updateGeminiResponsesUsage(&st.Usage, *chunk.UsageMetadata)
 	}
 	if len(chunk.Candidates) > 1 {
 		return nil, fmt.Errorf("Gemini → Responses 不支持多个候选")
@@ -198,9 +168,17 @@ func ConvertGeminiStreamToResponses(_ context.Context, model string, originalReq
 	return sse.EncodeAll(out), nil
 }
 
-func ensureResponsesStreamState(state *any, model string) *responsesStreamState {
+func prepareResponsesStreamLine(state *any, model string, original []byte, line []byte, contexts ...*ResponseToolContext) (*responsesStreamState, string, bool) {
 	if *state == nil {
 		*state = &responsesStreamState{Model: model, Blocks: map[int]*responsesStreamBlock{}, Output: map[int]interface{}{}, Completion: contract.Completion{Status: "completed"}}
 	}
-	return (*state).(*responsesStreamState)
+	st := (*state).(*responsesStreamState)
+	if st.Tools == nil {
+		st.Tools = responseTools(original, contexts...)
+	}
+	if st.Completed {
+		return st, "", false
+	}
+	data, isData := codec.SSEDataJSON(strings.TrimSpace(string(line)))
+	return st, data, isData
 }

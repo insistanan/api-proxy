@@ -142,12 +142,7 @@ func (h *contentSafetyPostResponseHook) currentSnapshot(requestSettings *config.
 	if h.cfgManager == nil {
 		return nil, fmt.Errorf("响应安全 Hook 未绑定配置管理器")
 	}
-	var settings config.ContentSafetyConfig
-	if requestSettings != nil {
-		settings = *requestSettings
-	} else {
-		settings = h.cfgManager.GetContentSafetyConfig()
-	}
+	settings := contentSafetySettings(h.cfgManager, requestSettings)
 	if !settings.Enabled {
 		return &dangerousCmdSnapshot{settings: settings}, nil
 	}

@@ -63,6 +63,10 @@ export function useChannelModalSubmit(deps: UseChannelModalSubmitDeps) {
   }
 
   const saveDraft = (quick = false) => {
+    const showError = (message: string) => {
+      if (!quick) return revealFormError(message)
+      submitError.value = message
+    }
     const images = props.channelType === 'images' ? compileImagesExtraParams(form.imagesExtraParams) : undefined
     const extra = isConversationProtocol(props.channelType) ? compileChannelExtraParams(form.extraParams) : undefined
     if (!quick) {
@@ -70,11 +74,7 @@ export function useChannelModalSubmit(deps: UseChannelModalSubmitDeps) {
       if (extra) extraParamsError.value = extra.error
     }
     const error = images?.error || extra?.error
-    if (error) {
-      if (!quick) return revealFormError(error)
-      submitError.value = error
-      return
-    }
+    if (error) return showError(error)
     try {
       const payload = buildPayload(!quick && isEditing.value, images?.params, extra?.params)
       if (quick) {
@@ -85,8 +85,7 @@ export function useChannelModalSubmit(deps: UseChannelModalSubmitDeps) {
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : '渠道配置无法保存，请检查参数'
-      if (!quick) return revealFormError(message)
-      submitError.value = message
+      return showError(message)
     }
   }
 

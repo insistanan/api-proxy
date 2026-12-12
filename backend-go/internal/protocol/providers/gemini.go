@@ -403,48 +403,32 @@ func (p *GeminiProvider) convertMessage(msg types.ClaudeMessage, toolNameByID ma
 // geminiFunctionResponse 构造 functionResponse.response；is_error 以 error 标记保留失败语义。
 // 结果中的图片放入 functionResponse.parts（Gemini 3 起的多模态工具结果），response 只保留文本。
 func geminiFunctionResponse(block map[string]interface{}) (map[string]interface{}, []map[string]interface{}) {
+	content := block["content"]
 	var media []map[string]interface{}
-	texts := []string{}
-	if _, isString := block["content"].(string); !isString {
-		for _, item := range visionmedia.NormalizeContentBlocks(block["content"]) {
-			switch item["type"] {
-			case "image", "input_image", "image_url":
-				if part, ok := claudeBlockToGeminiInlineData(item); ok {
-					media = append(media, part)
-				}
-			default:
-				if text, ok := visionmedia.ExtractTextFromBlock(item); ok {
-					texts = append(texts, text)
-				}
+	var texts []string
+	for _, item := range visionmedia.NormalizeContentBlocks(content) {
+		switch item["type"] {
+		case "image", "input_image", "image_url":
+			if part, ok := claudeBlockToGeminiInlineData(item); ok {
+				media = append(media, part)
+			}
+		default:
+			if text, ok := visionmedia.ExtractTextFromBlock(item); ok {
+				texts = append(texts, text)
 			}
 		}
 	}
-	response := normalizeGeminiFunctionResponse(block["content"])
-	if len(media) > 0 {
-		response = map[string]interface{}{"content": strings.Join(texts, "\n")}
+	if content == nil {
+		content = ""
 	}
+	if len(texts) > 0 || len(media) > 0 {
+		content = strings.Join(texts, "\n")
+	}
+	response := map[string]interface{}{"content": content}
 	if isError, _ := block["is_error"].(bool); isError {
 		response["error"] = true
 	}
 	return response, media
-}
-
-func normalizeGeminiFunctionResponse(content interface{}) map[string]interface{} {
-	if content == nil {
-		return map[string]interface{}{"content": ""}
-	}
-	if blocks := visionmedia.NormalizeContentBlocks(content); len(blocks) > 0 {
-		texts := make([]string, 0, len(blocks))
-		for _, block := range blocks {
-			if text, ok := visionmedia.ExtractTextFromBlock(block); ok {
-				texts = append(texts, text)
-			}
-		}
-		if len(texts) > 0 {
-			return map[string]interface{}{"content": strings.Join(texts, "\n")}
-		}
-	}
-	return map[string]interface{}{"content": content}
 }
 
 func mapClaudeToolChoiceToGemini(toolChoice interface{}) (map[string]interface{}, error) {

@@ -16,7 +16,6 @@ import (
 	"insistanan/api-proxy/internal/protocol/types"
 	"insistanan/api-proxy/internal/safety/pipeline"
 	"insistanan/api-proxy/internal/safety/visionlayer"
-	"insistanan/api-proxy/internal/storage/logger"
 	"io"
 	"log"
 	"net/http"
@@ -37,24 +36,30 @@ type allKeysRunner struct {
 	release        func()
 }
 
-// candidateOutcome 表示单次候选尝试之后的走向。
+type candidateAction uint8
+
+const (
+	candidateContinue candidateAction = iota
+	candidateNextKey
+	candidateNextURL
+	candidateComplete
+)
+
 type candidateOutcome struct {
-	result   UpstreamAttemptResult
-	done     bool
-	retry    bool
-	breakURL bool
+	action candidateAction
+	result UpstreamAttemptResult
 }
 
 func candidateDone(result UpstreamAttemptResult) candidateOutcome {
-	return candidateOutcome{result: result, done: true}
+	return candidateOutcome{action: candidateComplete, result: result}
 }
 
 func candidateRetry() candidateOutcome {
-	return candidateOutcome{retry: true}
+	return candidateOutcome{action: candidateNextKey}
 }
 
 func candidateBreakURL() candidateOutcome {
-	return candidateOutcome{breakURL: true}
+	return candidateOutcome{action: candidateNextURL}
 }
 
 func (a UpstreamAttempt) tryWithAllKeys() UpstreamAttemptResult {
@@ -70,7 +75,7 @@ func (a UpstreamAttempt) tryWithAllKeys() UpstreamAttemptResult {
 		}
 		if urlIdx < len(runner.URLResults)-1 {
 			if !sleepWithContextJitter(runner.Context.Request.Context(), 150*time.Millisecond, 200*time.Millisecond) {
-				return newUpstreamAttemptResult(true, "", 0, nil, nil, runner.Context.Request.Context().Err()).withHealth(channelHealthNeutral)
+				return handledNeutral(runner.Context.Request.Context().Err())
 			}
 		}
 	}
@@ -81,17 +86,14 @@ func (a UpstreamAttempt) tryWithAllKeys() UpstreamAttemptResult {
 // 返回的 ok=false 表示已有最终结果，调用方直接返回。
 func newAllKeysRunner(a UpstreamAttempt) (*allKeysRunner, UpstreamAttemptResult, bool) {
 
-	if a.Upstream != nil && (len(a.Upstream.GetAllBaseURLs()) == 0 || len(a.Upstream.GetEnabledAPIKeys()) == 0 || len(a.URLResults) == 0) {
-		return nil, newUpstreamAttemptResult(false, "", 0, nil, nil, fmt.Errorf("渠道没有启用的 URL 或 API 密钥")).withHealth(channelHealthNeutral), false
-	}
 	preflight, valid, err := a.prepareAllKeys()
 	if err != nil {
 		// 本地配置错误（如代理解析失败）：中性结束，显式返回内部错误。
-		return nil, newUpstreamAttemptResult(false, "", 0, nil, nil, err).withHealth(channelHealthNeutral), false
+		return nil, UpstreamAttemptResult{LastError: err, Health: channelHealthNeutral}, false
 	}
 	if !valid {
 		// 没有可尝试的候选（无 Key / 缺回调等）：不产生渠道健康结论。
-		return nil, newUpstreamAttemptResult(false, "", 0, nil, nil, nil), false
+		return nil, UpstreamAttemptResult{}, false
 	}
 
 	runner := &allKeysRunner{
@@ -104,21 +106,26 @@ func newAllKeysRunner(a UpstreamAttempt) (*allKeysRunner, UpstreamAttemptResult,
 	runner.requestLogID = BindRequestLogID(a.Context)
 
 	if err := a.Context.Request.Context().Err(); err != nil {
-		return nil, newUpstreamAttemptResult(true, "", 0, nil, nil, err).withHealth(channelHealthNeutral), false
+		return nil, handledNeutral(err), false
 	}
 
 	limit := a.Upstream.BranchConcurrencyLimit()
 	if latest, ok := a.ConfigManager.FindChannelByID(a.Upstream.ID); ok {
 		limit = latest.Upstream.BranchConcurrencyLimit()
 	}
-	// 先原子占用分支额度，再做转换和视觉层等准备；重试共用同一份额度。
-	release, err := a.ChannelScheduler.AdmitChannelConversation(a.Kind, a.Upstream.ID, a.LogContext.ConversationID, a.Context.State.BranchKey, limit)
+	// 先占用分支额度，再做转换和视觉层等准备；重试共用同一份额度。新分支满额时在此排队。
+	admitStart := time.Now()
+	release, err := a.ChannelScheduler.AdmitChannelConversation(a.Context.Request.Context(), a.Kind, a.Upstream.ID, a.LogContext.ConversationID, a.Context.State.BranchKey, limit)
 	if err != nil {
+		if cancelErr := a.Context.Request.Context().Err(); cancelErr != nil {
+			return nil, handledNeutral(cancelErr), false
+		}
 		a.beginAvailabilityObservation(a.Upstream, "")
-		a.Context.Request = a.Context.Request.WithContext(logger.ContextWithAttemptID(a.Context.Request.Context(), nextAttemptLogID("attempt")))
-		finishAttempt(a.Context, a.LogContext, a.Upstream, a.APIType, runner.requestLogID, runner.URLResults[0].URL, "", "failed",
-			http.StatusServiceUnavailable, false, time.Now(), "channel_branch_capacity", err.Error(), true, a.IsStream, nil)
-		return nil, localAdmissionResult(a.Context, err, true), false
+		// 只有排队已满才换候选渠道；已等满超时的请求直接返回，不到下一个渠道重新排队。
+		failover := !errors.Is(err, scheduler.ErrBranchQueueTimeout)
+		a.finish(runner.URLResults[0].URL, "", runner.requestLogID, admitStart,
+			attemptResult{status: attemptFailed, statusCode: http.StatusServiceUnavailable, errorType: "channel_branch_capacity", errorMessage: err.Error(), retried: failover})
+		return nil, localAdmissionResult(a.Context, err, failover), false
 	}
 	runner.release = release
 
@@ -138,7 +145,7 @@ func (r *allKeysRunner) runURL(urlIdx int, urlResult urlhealth.Candidate) (Upstr
 
 	for attempt := 0; attempt < retryState.MaxRetries(); attempt++ {
 		if err := r.Context.Request.Context().Err(); err != nil {
-			return newUpstreamAttemptResult(true, "", 0, nil, nil, err).withHealth(channelHealthNeutral), true
+			return handledNeutral(err), true
 		}
 		RestoreRequestBody(r.Context, r.RequestBody)
 		ResetRequestLogFirstToken(r.Context)
@@ -168,15 +175,15 @@ func (r *allKeysRunner) runURL(urlIdx int, urlResult urlhealth.Candidate) (Upstr
 		}
 
 		outcome := r.tryCandidate(currentBaseURL, urlResult.OriginalIdx, apiKey, attemptStart, retryState)
-		if outcome.done {
+		if outcome.action == candidateComplete {
 			return outcome.result, true
 		}
-		if outcome.breakURL {
+		if outcome.action == candidateNextURL {
 			break
 		}
 		if attempt+1 < retryState.MaxRetries() {
 			if !sleepWithContextJitter(r.Context.Request.Context(), 100*time.Millisecond, 150*time.Millisecond) {
-				return newUpstreamAttemptResult(true, "", 0, nil, nil, r.Context.Request.Context().Err()).withHealth(channelHealthNeutral), true
+				return handledNeutral(r.Context.Request.Context().Err()), true
 			}
 		}
 	}
@@ -191,13 +198,6 @@ func (r *allKeysRunner) runURL(urlIdx int, urlResult urlhealth.Candidate) (Upstr
 func (r *allKeysRunner) tryCandidate(currentBaseURL string, originalIdx int, apiKey string, attemptStart time.Time, retryState *candidateRetryState) candidateOutcome {
 	// 使用深拷贝避免并发修改问题
 	upstreamCopy := r.prepareCandidateUpstream(currentBaseURL, r.capabilities)
-	req, prepareStage, err := r.buildPreparedAttemptRequest(upstreamCopy, apiKey)
-	if outcome, handled := r.handlePrepareFailure(req, prepareStage, err, currentBaseURL, apiKey, attemptStart, retryState); handled {
-		return outcome
-	}
-
-	// 请求准备成功后再启动请求画像。
-	lifecycle := r.startAttemptLifecycle(currentBaseURL, apiKey)
 	step := candidateAttempt{
 		attempt:          r.UpstreamAttempt,
 		baseURL:          currentBaseURL,
@@ -206,10 +206,17 @@ func (r *allKeysRunner) tryCandidate(currentBaseURL string, originalIdx int, api
 		startedAt:        attemptStart,
 		requestLogID:     r.requestLogID,
 		upstream:         upstreamCopy,
-		lifecycle:        &lifecycle,
 		failover:         &r.failover,
 		retries:          retryState,
 	}
+
+	req, stage, err := r.buildPreparedAttemptRequest(upstreamCopy, apiKey)
+	if err != nil {
+		defer closeRequestBody(r.APIType, req)
+		return r.handlePrepareFailure(step, stage, err)
+	}
+	lifecycle := r.startAttemptLifecycle(currentBaseURL, apiKey)
+	step.lifecycle = &lifecycle
 
 	req = AttachRequestLogID(r.Context, req)
 	req = req.WithContext(r.ConfigManager.UpstreamRequestContext(req.Context(), upstreamCopy, apiKey))
@@ -217,7 +224,7 @@ func (r *allKeysRunner) tryCandidate(currentBaseURL string, originalIdx int, api
 	resp, err := SendRequest(req, upstreamCopy, r.EnvConfig, r.IsStream, r.APIType, r.proxyURL, r.Permit, r.RequestTimeoutOverride)
 	r.observeAvailabilityResponse(resp)
 	if err != nil {
-		return r.handleSendError(err, upstreamCopy, lifecycle, currentBaseURL, apiKey, attemptStart, retryState)
+		return r.handleSendError(step, err)
 	}
 
 	// 收到响应头，性能画像记录首字节时间
@@ -226,56 +233,43 @@ func (r *allKeysRunner) tryCandidate(currentBaseURL string, originalIdx int, api
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		nextResp, outcome, deliver := r.handleErrorResponse(step, resp, attemptStart)
-		if !deliver {
+		nextResp, outcome := r.handleErrorResponse(step, resp)
+		if outcome.action != candidateContinue {
 			return outcome
 		}
 		resp = nextResp
 	}
-	return r.deliverSuccess(step, resp, attemptStart)
+	return r.deliverSuccess(step, resp)
 }
 
 // handlePrepareFailure 处理候选请求准备阶段的失败。
-// handled=false 表示没有错误，可以继续发送。
-func (r *allKeysRunner) handlePrepareFailure(req *http.Request, prepareStage string, err error, currentBaseURL, apiKey string, attemptStart time.Time, retryState *candidateRetryState) (candidateOutcome, bool) {
-	if err == nil {
-		return candidateOutcome{}, false
-	}
-	defer closeRequestBody(r.APIType, req)
-
+func (r *allKeysRunner) handlePrepareFailure(step candidateAttempt, prepareStage string, err error) candidateOutcome {
 	if r.Context.Request.Context().Err() != nil {
-		return candidateDone(newUpstreamAttemptResult(true, "", 0, nil, nil, r.Context.Request.Context().Err()).withHealth(channelHealthNeutral)), true
+		return candidateDone(handledNeutral(r.Context.Request.Context().Err()))
 	}
 	if upstreamcontrol.IsLocalError(err) {
-		finishAttempt(r.Context, r.LogContext, r.Upstream, r.APIType, r.requestLogID, currentBaseURL, apiKey, "failed",
-			http.StatusServiceUnavailable, false, attemptStart, "local_admission", err.Error(), true, r.IsStream, nil)
-		if skipLocalAdmissionCandidate(err, &r.failover, retryState, apiKey) {
-			return candidateRetry(), true
-		}
-		return candidateDone(localAdmissionResult(r.Context, err, false)), true
+		return step.localFailure(err)
 	}
 	if prepareStage == "build_request" {
-		return r.handleBuildRequestFailure(err, currentBaseURL, apiKey, attemptStart, retryState)
+		return r.handleBuildRequestFailure(step, err)
 	}
 
 	if prepareStage == "content_safety" {
 		status := handleContentSafetyPreparationError(r.Context, r.APIType, err)
-		attemptStatus := "failed"
+		statusResult := attemptFailed
 		if status == http.StatusForbidden {
-			attemptStatus = "blocked"
+			statusResult = attemptBlocked
 		}
-		finishAttempt(r.Context, r.LogContext, r.Upstream, r.APIType, r.requestLogID, currentBaseURL, apiKey, attemptStatus,
-			status, false, attemptStart, prepareStage, err.Error(), false, r.IsStream, nil)
+		step.finish(attemptResult{status: statusResult, statusCode: status, errorType: prepareStage, errorMessage: err.Error()})
 		// 内容安全准备失败：本地检查系统问题，中性结束。
-		return candidateDone(newUpstreamAttemptResult(true, "", 0, nil, nil, err).withHealth(channelHealthNeutral)), true
+		return candidateDone(handledNeutral(err))
 	}
 
 	if prepareStage == "image_compress" {
-		finishAttempt(r.Context, r.LogContext, r.Upstream, r.APIType, r.requestLogID, currentBaseURL, apiKey, "failed",
-			http.StatusInternalServerError, false, attemptStart, prepareStage, err.Error(), false, r.IsStream, nil)
+		step.finish(attemptResult{status: attemptFailed, statusCode: http.StatusInternalServerError, errorType: prepareStage, errorMessage: err.Error()})
 		r.Context.JSON(http.StatusInternalServerError, map[string]any{"error": err.Error(), "code": "IMAGE_COMPRESS_ERROR"})
 		// 本地改写失败与渠道无关，中性结束。
-		return candidateDone(newUpstreamAttemptResult(true, "", 0, nil, nil, err).withHealth(channelHealthNeutral)), true
+		return candidateDone(handledNeutral(err))
 	}
 
 	status, code := visionlayer.ErrorResponse(err)
@@ -283,24 +277,30 @@ func (r *allKeysRunner) handlePrepareFailure(req *http.Request, prepareStage str
 		"error": err.Error(),
 		"code":  code,
 	}
-	finishAttempt(r.Context, r.LogContext, r.Upstream, r.APIType, r.requestLogID, currentBaseURL, apiKey, "failed",
-		status, false, attemptStart, "vision_layer", err.Error(), true, r.IsStream, nil)
+	step.finish(attemptResult{status: attemptFailed, statusCode: status, errorType: "vision_layer", errorMessage: err.Error(), retried: true})
 	if r.ConfigManager.GetFuzzyModeEnabledForProtocol(string(r.Kind)) && r.ChannelScheduler.GetActiveChannelCountForModel(r.Kind, r.LogContext.Model) > 1 {
 		body := codec.MustMarshal(payload)
 		// 视觉层本地失败：中性结束，交给外层换渠道。
-		return candidateDone(newUpstreamAttemptResult(false, "", 0, &FailoverError{Status: status, Body: body}, nil, err).withHealth(channelHealthNeutral)), true
+		return candidateDone(UpstreamAttemptResult{
+			FailoverError: &FailoverError{Status: status, Body: body},
+			LastError:     err,
+			Health:        channelHealthNeutral,
+		})
 	}
 	r.Context.JSON(status, payload)
-	return candidateDone(newUpstreamAttemptResult(true, "", 0, nil, nil, err).withHealth(channelHealthNeutral)), true
+	return candidateDone(handledNeutral(err))
 }
 
-func (r *allKeysRunner) handleBuildRequestFailure(err error, currentBaseURL, apiKey string, attemptStart time.Time, retryState *candidateRetryState) (candidateOutcome, bool) {
+func (r *allKeysRunner) handleBuildRequestFailure(step candidateAttempt, err error) candidateOutcome {
 	if types.IsUnsupportedProtocol(err) {
 		body := codec.MustMarshal(map[string]any{"error": map[string]any{"message": err.Error(), "type": "unsupported_protocol", "code": "unsupported_protocol"}})
-		finishAttempt(r.Context, r.LogContext, r.Upstream, r.APIType, r.requestLogID, currentBaseURL, apiKey, "failed",
-			http.StatusBadRequest, false, attemptStart, "unsupported_protocol", err.Error(), true, r.IsStream, nil)
+		step.finish(attemptResult{status: attemptFailed, statusCode: http.StatusBadRequest, errorType: "unsupported_protocol", errorMessage: err.Error(), retried: true})
 		// 更换 Key 或 URL 不能补齐协议能力；交给模型层的其他目标渠道。
-		return candidateDone(newUpstreamAttemptResult(false, "", 0, &FailoverError{Status: http.StatusBadRequest, Body: body}, nil, err).withHealth(channelHealthNeutral)), true
+		return candidateDone(UpstreamAttemptResult{
+			FailoverError: &FailoverError{Status: http.StatusBadRequest, Body: body},
+			LastError:     err,
+			Health:        channelHealthNeutral,
+		})
 	}
 
 	var requestErr *RequestValidationError
@@ -312,82 +312,80 @@ func (r *allKeysRunner) handleBuildRequestFailure(err error, currentBaseURL, api
 		if configErr != nil || optionsErr != nil {
 			status, errorType = http.StatusInternalServerError, "configuration_error"
 		}
-		finishAttempt(r.Context, r.LogContext, r.Upstream, r.APIType, r.requestLogID, currentBaseURL, apiKey, "failed",
-			status, false, attemptStart, errorType, err.Error(), false, r.IsStream, nil)
+		step.finish(attemptResult{status: attemptFailed, statusCode: status, errorType: errorType, errorMessage: err.Error()})
 		r.Context.JSON(status, map[string]any{"error": map[string]any{"message": err.Error(), "type": errorType, "code": errorType}})
-		return candidateDone(newUpstreamAttemptResult(true, "", 0, nil, nil, err).withHealth(channelHealthNeutral)), true
+		return candidateDone(handledNeutral(err))
 	}
 
 	r.failover.lastError = err
-	retryState.MarkKeyFailed(apiKey)
-	r.ChannelScheduler.RecordFailure(currentBaseURL, apiKey, r.LogContext.ChannelIndex, r.Kind)
-	finishAttempt(r.Context, r.LogContext, r.Upstream, r.APIType, r.requestLogID, currentBaseURL, apiKey, "failed",
-		0, false, attemptStart, "build_request", err.Error(), true, r.IsStream, nil)
-	return candidateRetry(), true
+	step.retries.MarkKeyFailed(step.apiKey)
+	r.ChannelScheduler.RecordFailure(step.baseURL, step.apiKey, r.LogContext.ChannelIndex, r.Kind)
+	step.finish(attemptResult{status: attemptFailed, errorType: "build_request", errorMessage: err.Error(), retried: true})
+	return candidateRetry()
 }
 
-func (r *allKeysRunner) handleSendError(err error, upstreamCopy *config.UpstreamConfig, lifecycle attemptLifecycle, currentBaseURL, apiKey string, attemptStart time.Time, retryState *candidateRetryState) candidateOutcome {
+func (r *allKeysRunner) handleSendError(step candidateAttempt, err error) candidateOutcome {
 	if upstreamcontrol.IsLocalError(err) {
-		lifecycle.finalizeNeutral()
-		finishAttempt(r.Context, r.LogContext, r.Upstream, r.APIType, r.requestLogID, currentBaseURL, apiKey, "failed",
-			http.StatusServiceUnavailable, false, attemptStart, "local_admission", err.Error(), true, r.IsStream, nil)
-		if skipLocalAdmissionCandidate(err, &r.failover, retryState, apiKey) {
-			return candidateRetry()
-		}
-		return candidateDone(localAdmissionResult(r.Context, err, false))
+		step.lifecycle.finalizeNeutral()
+		return step.localFailure(err)
 	}
 
 	r.failover.lastError = err
 	// 区分客户端取消和真实渠道故障（统一口径）
 	if isClientSideError(err) {
 		// 客户端取消：不计入失败，不触发 failover
-		lifecycle.finalizeClientCancelled()
-		finishAttempt(r.Context, r.LogContext, r.Upstream, r.APIType, r.requestLogID, currentBaseURL, apiKey, "cancelled",
-			0, false, attemptStart, "client_cancelled", err.Error(), false, r.IsStream, nil)
+		step.lifecycle.finalizeClientCancelled()
+		step.finish(attemptResult{status: attemptCancelled, errorType: "client_cancelled", errorMessage: err.Error()})
 		log.Printf("[%s-Cancel] 请求已取消（SendRequest 阶段）", r.APIType)
 		// 客户端明确取消：中性结束，立即停止。
-		return candidateDone(newUpstreamAttemptResult(true, "", 0, nil, nil, err).withHealth(channelHealthNeutral))
+		return candidateDone(handledNeutral(err))
 	}
 
 	if isTransportError(err) {
 		// BaseURL/网络传输层错误（DNS、连接拒绝、TLS 握手、超时等）：
 		// 换同 URL 下的其他 Key 无法恢复，直接跳过该 BaseURL 剩余 Key，且不污染单个 Key 指标。
-		lifecycle.finalizeTransportFailure()
+		step.recordAddressFailure()
 		r.failover.lastFailoverError = upstreamNetworkFailure(err)
-		if r.MarkURLFailure != nil {
-			r.MarkURLFailure(currentBaseURL)
-		}
-		finishAttempt(r.Context, r.LogContext, r.Upstream, r.APIType, r.requestLogID, currentBaseURL, apiKey, "failed",
-			r.failover.lastFailoverError.Status, false, attemptStart, "network", err.Error(), true, r.IsStream, nil)
+		step.finish(attemptResult{status: attemptFailed, statusCode: r.failover.lastFailoverError.Status, errorType: "network", errorMessage: err.Error(), retried: true})
 		log.Printf("[%s-BaseURL] 警告: 传输层错误，跳过当前 BaseURL 剩余 Key: %v", r.APIType, err)
 		return candidateBreakURL()
 	}
 
 	// 真实渠道故障：计入失败，继续 failover
-	retryState.MarkKeyFailed(apiKey)
-	r.ConfigManager.MarkKeyAsFailed(upstreamCopy, apiKey, r.APIType)
-	lifecycle.finalizeFailed()
+	step.retries.MarkKeyFailed(step.apiKey)
+	r.ConfigManager.MarkKeyAsFailed(step.upstream, step.apiKey, r.APIType)
+	step.lifecycle.finalizeFailed()
 	if r.MarkURLFailure != nil {
-		r.MarkURLFailure(currentBaseURL)
+		r.MarkURLFailure(step.baseURL)
 	}
-	finishAttempt(r.Context, r.LogContext, r.Upstream, r.APIType, r.requestLogID, currentBaseURL, apiKey, "failed",
-		0, false, attemptStart, "network", err.Error(), true, r.IsStream, nil)
+	step.finish(attemptResult{status: attemptFailed, errorType: "network", errorMessage: err.Error(), retried: true})
 	log.Printf("[%s-Key] 警告: API密钥失败: %v", r.APIType, err)
 	return candidateRetry()
 }
 
+func (step candidateAttempt) localFailure(err error) candidateOutcome {
+	step.finish(attemptResult{status: attemptFailed, statusCode: http.StatusServiceUnavailable, errorType: "local_admission", errorMessage: err.Error(), retried: true})
+	if skipLocalAdmissionCandidate(err, step.failover, step.retries, step.apiKey) {
+		return candidateRetry()
+	}
+	return candidateDone(localAdmissionResult(step.attempt.Context, err, false))
+}
+
+func (step candidateAttempt) cancelResponse(status int, err error) candidateOutcome {
+	step.lifecycle.finalizeClientCancelled()
+	step.finish(attemptResult{status: attemptCancelled, statusCode: status, errorType: "client_cancelled", errorMessage: err.Error()})
+	return candidateDone(handledNeutral(err))
+}
+
 // handleErrorResponse 处理非 2xx 响应。
-// deliver=true 时返回的 resp 可能是兼容重试成功后的新响应，继续交给成功交付。
-func (r *allKeysRunner) handleErrorResponse(step candidateAttempt, resp *http.Response, attemptStart time.Time) (*http.Response, candidateOutcome, bool) {
+// candidateContinue 时返回可交付的响应，可能来自兼容重试。
+func (r *allKeysRunner) handleErrorResponse(step candidateAttempt, resp *http.Response) (*http.Response, candidateOutcome) {
 	currentBaseURL := step.baseURL
 	apiKey := step.apiKey
 
 	respBodyBytes, readErr := readUpstreamErrorBody(resp)
 	if cancelErr := r.Context.Request.Context().Err(); cancelErr != nil {
-		step.lifecycle.finalizeClientCancelled()
-		finishAttempt(r.Context, r.LogContext, r.Upstream, r.APIType, r.requestLogID, currentBaseURL, apiKey, "cancelled",
-			resp.StatusCode, false, attemptStart, "client_cancelled", cancelErr.Error(), false, r.IsStream, nil)
-		return nil, candidateDone(newUpstreamAttemptResult(true, "", 0, nil, nil, cancelErr).withHealth(channelHealthNeutral)), false
+		return nil, step.cancelResponse(resp.StatusCode, cancelErr)
 	}
 	if readErr != nil {
 		// 非 2xx 已明确拒绝请求，保留请求内轮换，但不冷却 Key 或交付截断正文。
@@ -395,18 +393,17 @@ func (r *allKeysRunner) handleErrorResponse(step candidateAttempt, resp *http.Re
 		r.failover.lastFailoverError = upstreamNetworkFailure(readErr)
 		step.retries.MarkKeyFailed(apiKey)
 		step.recordAddressFailure()
-		finishAttempt(r.Context, r.LogContext, r.Upstream, r.APIType, r.requestLogID, currentBaseURL, apiKey, "failed",
-			r.failover.lastFailoverError.Status, false, attemptStart, "read_body", readErr.Error(), true, r.IsStream, nil)
+		step.finish(attemptResult{status: attemptFailed, statusCode: r.failover.lastFailoverError.Status, errorType: "read_body", errorMessage: readErr.Error(), retried: true})
 		log.Printf("[%s-BaseURL] 警告: 读取上游错误响应体失败 (状态: %d): %v", r.APIType, resp.StatusCode, readErr)
-		return nil, candidateRetry(), false
+		return nil, candidateRetry()
 	}
 	r.rememberAvailabilityFailure(resp, respBodyBytes)
 
-	if handled, outcome := r.handleModelCapacity(step, resp, respBodyBytes, attemptStart); handled {
-		return nil, outcome, false
+	if outcome := r.handleModelCapacity(step, resp, respBodyBytes); outcome.action != candidateContinue {
+		return nil, outcome
 	}
-	if handled, outcome := r.handleRateLimited(step, resp, respBodyBytes, attemptStart); handled {
-		return nil, outcome, false
+	if outcome := r.handleRateLimited(step, resp, respBodyBytes); outcome.action != candidateContinue {
+		return nil, outcome
 	}
 
 	var aborted *UpstreamAttemptResult
@@ -415,12 +412,12 @@ func (r *allKeysRunner) handleErrorResponse(step candidateAttempt, resp *http.Re
 	if aborted != nil {
 		if aborted.Health == channelHealthFailure {
 			// 兼容重试已写入独立的请求日志，这里只收尾原候选。
-			return nil, step.failAddress(aborted.LastError), false
+			return nil, step.failAddress(aborted.LastError)
 		}
 		if skipLocalAdmissionCandidate(aborted.LastError, &r.failover, step.retries, apiKey) {
-			return nil, candidateRetry(), false
+			return nil, candidateRetry()
 		}
-		return nil, candidateDone(*aborted), false
+		return nil, candidateDone(*aborted)
 	}
 
 	if !retrySucceeded {
@@ -433,11 +430,10 @@ func (r *allKeysRunner) handleErrorResponse(step candidateAttempt, resp *http.Re
 
 			r.failover.lastError = fmt.Errorf("上游内容审核拒绝请求")
 			r.failover.lastFailoverError = &FailoverError{Status: resp.StatusCode, Body: respBodyBytes}
-			finishAttempt(r.Context, r.LogContext, r.Upstream, r.APIType, r.requestLogID, currentBaseURL, apiKey, "failed",
-				resp.StatusCode, false, attemptStart, decision.errorType, string(respBodyBytes), true, r.IsStream, nil)
+			step.finish(attemptResult{status: attemptFailed, statusCode: resp.StatusCode, errorType: decision.errorType, errorMessage: string(respBodyBytes), retried: true})
 			log.Printf("[%s-ContentPolicy] 渠道 %s 拒绝请求，跳过当前渠道", r.APIType, r.Upstream.Name)
 			// 内容审核拒绝：中性结束；重试决定由外层按协议的审核转移规则处理。
-			return nil, candidateDone(newUpstreamAttemptResult(false, "", 0, r.failover.lastFailoverError, nil, r.failover.lastError).withHealth(channelHealthNeutral)), false
+			return nil, candidateDone(UpstreamAttemptResult{FailoverError: r.failover.lastFailoverError, LastError: r.failover.lastError, Health: channelHealthNeutral})
 
 		case upstreamFailureTryNextKey:
 			r.failover.lastError = fmt.Errorf("上游错误: %d", resp.StatusCode)
@@ -457,33 +453,31 @@ func (r *allKeysRunner) handleErrorResponse(step candidateAttempt, resp *http.Re
 			if decision.quotaRelated {
 				r.failover.deprioritizeCandidates[apiKey] = true
 			}
-			finishAttempt(r.Context, r.LogContext, r.Upstream, r.APIType, r.requestLogID, currentBaseURL, apiKey, "failed",
-				resp.StatusCode, false, attemptStart, decision.errorType, string(respBodyBytes), true, r.IsStream, nil)
-			return nil, candidateRetry(), false
+			step.finish(attemptResult{status: attemptFailed, statusCode: resp.StatusCode, errorType: decision.errorType, errorMessage: string(respBodyBytes), retried: true})
+			return nil, candidateRetry()
 
 		case upstreamFailureRespond:
 			// 非 failover 错误，记录失败指标后返回（请求已处理）。
 			// 注意：lifecycle 记的是 Key 级指标；渠道级健康结果为中性
 			// （请求参数/尺寸等错误与渠道健康无关）。
 			step.lifecycle.finalizeFailed()
-			finishAttempt(r.Context, r.LogContext, r.Upstream, r.APIType, r.requestLogID, currentBaseURL, apiKey, "failed",
-				resp.StatusCode, false, attemptStart, decision.errorType, string(respBodyBytes), false, r.IsStream, nil)
+			step.finish(attemptResult{status: attemptFailed, statusCode: resp.StatusCode, errorType: decision.errorType, errorMessage: string(respBodyBytes)})
 			restoredBody, restoreErr := pipeline.RestoreAttachedResponseBody(r.Context, respBodyBytes)
 			if restoreErr != nil {
 				r.Context.JSON(http.StatusInternalServerError, map[string]any{"error": "敏感信息还原失败", "code": "CONTENT_SAFETY_HOOK_ERROR"})
-				return nil, candidateDone(newUpstreamAttemptResult(true, "", 0, nil, nil, restoreErr).withHealth(channelHealthNeutral)), false
+				return nil, candidateDone(handledNeutral(restoreErr))
 			}
 			r.Context.Data(resp.StatusCode, "application/json", restoredBody)
-			return nil, candidateDone(newUpstreamAttemptResult(true, "", 0, nil, nil, nil).withHealth(channelHealthNeutral)), false
+			return nil, candidateDone(handledNeutral(nil))
 		}
 	}
-	return resp, candidateOutcome{}, true
+	return resp, candidateOutcome{}
 }
 
 // handleModelCapacity 识别“模型暂时满载”并按中性结束处理。
-func (r *allKeysRunner) handleModelCapacity(step candidateAttempt, resp *http.Response, body []byte, attemptStart time.Time) (bool, candidateOutcome) {
+func (r *allKeysRunner) handleModelCapacity(step candidateAttempt, resp *http.Response, body []byte) candidateOutcome {
 	if !IsUpstreamModelCapacityError(body) {
-		return false, candidateOutcome{}
+		return candidateOutcome{}
 	}
 	step.lifecycle.finalizeNeutral()
 
@@ -493,43 +487,41 @@ func (r *allKeysRunner) handleModelCapacity(step candidateAttempt, resp *http.Re
 	r.failover.markNeutralTermination()
 	candidate := step.baseURL + "\x00" + step.apiKey
 	canRetry := step.retries.CanRetryCandidate(candidate, r.Context.Request.Context())
-	finishAttempt(r.Context, r.LogContext, r.Upstream, r.APIType, r.requestLogID, step.baseURL, step.apiKey, "failed",
-		resp.StatusCode, false, attemptStart, availability.ModelCapacity, string(body), canRetry, r.IsStream, nil)
+	step.finish(attemptResult{status: attemptFailed, statusCode: resp.StatusCode, errorType: availability.ModelCapacity, errorMessage: string(body), retried: canRetry})
 	if canRetry {
 		retryCount := step.retries.RecordCandidateRetry(candidate)
 		log.Printf("[%s-Capacity] 模型暂时满载，使用同一 BaseURL 和 Key 重试 (%d/%d)", r.APIType, retryCount, defaultMaxSameCandidateRetries)
-		return true, candidateRetry()
+		return candidateRetry()
 	}
 	step.retries.MarkKeyFailed(step.apiKey)
-	return true, candidateRetry()
+	return candidateRetry()
 }
 
 // handleRateLimited 处理可重试的 429。
 // 429 的组合冷却已由发送出口按 Retry-After 登记；重试重新进入 FIFO。
-func (r *allKeysRunner) handleRateLimited(step candidateAttempt, resp *http.Response, body []byte, attemptStart time.Time) (bool, candidateOutcome) {
+func (r *allKeysRunner) handleRateLimited(step candidateAttempt, resp *http.Response, body []byte) candidateOutcome {
 	if resp.StatusCode != http.StatusTooManyRequests || upstreamreq.IsNonRetryableUpstreamErrorBody(body) {
-		return false, candidateOutcome{}
+		return candidateOutcome{}
 	}
-	finishAttempt(r.Context, r.LogContext, r.Upstream, r.APIType, r.requestLogID, step.baseURL, step.apiKey, "failed",
-		resp.StatusCode, false, attemptStart, "upstream", string(body), true, r.IsStream, nil)
+	step.finish(attemptResult{status: attemptFailed, statusCode: resp.StatusCode, errorType: "upstream", errorMessage: string(body), retried: true})
 	candidate := step.baseURL + "\x00" + step.apiKey
 	if step.retries.CanRetryCandidate(candidate, r.Context.Request.Context()) {
 		retryCount := step.retries.RecordCandidateRetry(candidate)
 		log.Printf("[%s-RateLimit] 渠道 %s 收到 429，释放名额后按 Retry-After 重新排队 (%d/1)", r.APIType, r.Upstream.Name, retryCount)
 		step.lifecycle.finalizeNeutral()
 		RestoreRequestBody(r.Context, r.RequestBody)
-		return true, candidateRetry()
+		return candidateRetry()
 	}
 	step.lifecycle.finalizeNeutral()
 	r.failover.lastError = fmt.Errorf("上游限流冷却中")
 	r.failover.lastFailoverError = &FailoverError{Status: resp.StatusCode, Body: body}
 	r.failover.markNeutralTermination()
 	step.retries.MarkKeyFailed(step.apiKey)
-	return true, candidateRetry()
+	return candidateRetry()
 }
 
 // deliverSuccess 处理已确认可交付的响应：quota 降级、2xx 错误信封嗅探和交付。
-func (r *allKeysRunner) deliverSuccess(step candidateAttempt, resp *http.Response, attemptStart time.Time) candidateOutcome {
+func (r *allKeysRunner) deliverSuccess(step candidateAttempt, resp *http.Response) candidateOutcome {
 	// 成功响应：处理 quota key 降级
 	if r.DeprioritizeKey != nil {
 		for key := range r.failover.deprioritizeCandidates {
@@ -555,13 +547,9 @@ func (r *allKeysRunner) deliverSuccess(step candidateAttempt, resp *http.Respons
 			// body 不会被 HandleSuccess 接手，必须显式关闭，否则连接不归还连接池。
 			r.closeBody(resp)
 			if cancelErr := r.Context.Request.Context().Err(); cancelErr != nil {
-				step.lifecycle.finalizeClientCancelled()
-				finishAttempt(r.Context, r.LogContext, r.Upstream, r.APIType, r.requestLogID, step.baseURL, step.apiKey, "cancelled",
-					resp.StatusCode, false, attemptStart, "client_cancelled", cancelErr.Error(), false, r.IsStream, nil)
-				return candidateDone(newUpstreamAttemptResult(true, "", 0, nil, nil, cancelErr).withHealth(channelHealthNeutral))
+				return step.cancelResponse(resp.StatusCode, cancelErr)
 			}
-			finishAttempt(r.Context, r.LogContext, r.Upstream, r.APIType, r.requestLogID, step.baseURL, step.apiKey, "failed",
-				upstreamNetworkFailure(readErr).Status, false, attemptStart, "read_body", readErr.Error(), true, r.IsStream, nil)
+			step.finish(attemptResult{status: attemptFailed, statusCode: upstreamNetworkFailure(readErr).Status, errorType: "read_body", errorMessage: readErr.Error(), retried: true})
 			log.Printf("[%s-BaseURL] 警告: 读取上游响应体失败 (状态: %d): %v", r.APIType, resp.StatusCode, readErr)
 			return step.failAddress(readErr)
 		}
@@ -575,8 +563,7 @@ func (r *allKeysRunner) deliverSuccess(step candidateAttempt, resp *http.Respons
 			if r.MarkURLFailure != nil && upstreamreq.IsEndpointFailure(resp.StatusCode, sniff) {
 				r.MarkURLFailure(step.baseURL)
 			}
-			finishAttempt(r.Context, r.LogContext, r.Upstream, r.APIType, r.requestLogID, step.baseURL, step.apiKey, "failed",
-				http.StatusBadGateway, false, attemptStart, "error_envelope", string(sniff), true, r.IsStream, nil)
+			step.finish(attemptResult{status: attemptFailed, statusCode: http.StatusBadGateway, errorType: "error_envelope", errorMessage: string(sniff), retried: true})
 			log.Printf("[%s-Envelope] 渠道 %s 返回 2xx 错误信封，尝试下一个密钥", r.APIType, r.Upstream.Name)
 			return candidateRetry()
 		}
@@ -602,7 +589,7 @@ func (r *allKeysRunner) finishCandidates() UpstreamAttemptResult {
 	if r.failover.neutralTermination {
 		health = channelHealthNeutral
 	}
-	return newUpstreamAttemptResult(false, "", 0, r.failover.lastFailoverError, nil, r.failover.lastError).withHealth(health)
+	return UpstreamAttemptResult{FailoverError: r.failover.lastFailoverError, LastError: r.failover.lastError, Health: health}
 }
 
 func (r *allKeysRunner) closeBody(resp *http.Response) {

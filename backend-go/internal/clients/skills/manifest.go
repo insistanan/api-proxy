@@ -10,9 +10,9 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"sort"
 
 	"insistanan/api-proxy/internal/clients/filetxn"
+	"insistanan/api-proxy/internal/protocol/codec"
 )
 
 const (
@@ -89,10 +89,7 @@ func WriteManifest(projectDir string, manifest Manifest) error {
 		return err
 	}
 	normalized := normalizeManifest(manifest)
-	data, err := json.MarshalIndent(normalized, "", "  ")
-	if err != nil {
-		return fmt.Errorf("序列化 Skill 启用清单失败: %w", err)
-	}
+	data := codec.MustMarshalIndent(normalized, "", "  ")
 	data = append(data, '\n')
 	if err := filetxn.Replace(path, manifest.raw, data, "", 0600); err != nil {
 		return fmt.Errorf("保存 Skill 启用清单失败: %w", err)
@@ -113,17 +110,9 @@ func normalizeManifest(manifest Manifest) Manifest {
 }
 
 func normalizeAgentList(agents []string) []string {
-	seen := make(map[string]struct{}, len(agents))
-	result := make([]string, 0, len(agents))
-	for _, agent := range agents {
-		if _, ok := seen[agent]; ok {
-			continue
-		}
-		seen[agent] = struct{}{}
-		result = append(result, agent)
-	}
-	sort.Strings(result)
-	return result
+	result := append([]string{}, agents...)
+	slices.Sort(result)
+	return slices.Compact(result)
 }
 
 func collectSkillFileHashes(root string, skipBackups bool) (map[string][32]byte, error) {

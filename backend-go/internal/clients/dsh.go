@@ -112,11 +112,7 @@ func extractDSHProviders(root map[string]interface{}) map[string]DSHProvider {
 
 	provMap := objectValue(objectValue(root["llm-pi-ai"])["providers"])
 	for k, v := range provMap {
-		pm, ok := v.(map[string]interface{})
-		if !ok {
-			continue
-		}
-		providers[k] = mapToDSHProvider(pm)
+		providers[k] = mapToDSHProvider(v.(map[string]interface{}))
 	}
 	return providers
 }
@@ -130,11 +126,7 @@ func mapToDSHProvider(m map[string]interface{}) DSHProvider {
 	}
 	if models, ok := m["models"].([]interface{}); ok {
 		for _, mi := range models {
-			mm, ok := mi.(map[string]interface{})
-			if !ok {
-				continue
-			}
-			p.Models = append(p.Models, mapToDSHModel(mm))
+			p.Models = append(p.Models, mapToDSHModel(mi.(map[string]interface{})))
 		}
 	}
 	return p
@@ -148,20 +140,14 @@ func mapToDSHModel(m map[string]interface{}) DSHModel {
 	}
 	if v, ok := m["input"].([]interface{}); ok {
 		for _, item := range v {
-			if s, ok := item.(string); ok {
-				model.Input = append(model.Input, s)
-			}
+			model.Input = append(model.Input, item.(string))
 		}
 	}
-	if v, ok := m["contextWindow"]; ok {
-		if n := toInt(v); n > 0 {
-			model.ContextWindow = &n
-		}
+	if n, ok := m["contextWindow"].(int); ok {
+		model.ContextWindow = &n
 	}
-	if v, ok := m["maxTokens"]; ok {
-		if n := toInt(v); n > 0 {
-			model.MaxTokens = &n
-		}
+	if n, ok := m["maxTokens"].(int); ok {
+		model.MaxTokens = &n
 	}
 	return model
 }
@@ -241,10 +227,7 @@ func GetDSHSettings() (DSHSettingsResponse, error) {
 	if err != nil {
 		return DSHSettingsResponse{}, err
 	}
-	credentials, err := dshCredentialStatuses(credentialDocument, providers, checkDSHWritable(credentialsPath))
-	if err != nil {
-		return DSHSettingsResponse{}, err
-	}
+	credentials := dshCredentialStatuses(credentialDocument, providers, checkDSHWritable(credentialsPath))
 	return DSHSettingsResponse{
 		Revision:        filetxn.RevisionSet(settingsRaw, credentialsRaw),
 		DSHHome:         resolveDSHHome(),
@@ -393,17 +376,4 @@ func reorderYAMLMapping(node *yaml.Node, keys []string) {
 		}
 	}
 	node.Content = ordered
-}
-
-func toInt(v interface{}) int {
-	switch n := v.(type) {
-	case int:
-		return n
-	case int64:
-		return int(n)
-	case float64:
-		return int(n)
-	default:
-		return 0
-	}
 }

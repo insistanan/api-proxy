@@ -10,6 +10,7 @@ import (
 	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/contract"
 	"insistanan/api-proxy/internal/protocol/sse"
+	"insistanan/api-proxy/internal/protocol/tokenusage"
 	"insistanan/api-proxy/internal/protocol/types"
 )
 
@@ -286,11 +287,7 @@ func (s *responsesToClaudeStreamState) captureResponsesUsage(root gjson.Result) 
 	// input_tokens 才是含缓存的总量，必须减；上游给了 Anthropic 名就说明它已经拆好了，
 	// 再减一次是双减。客户端按契约求和 input_tokens + cache_read 才回到真实占用。
 	if reportedInput > 0 && cacheReadSubset > 0 && cacheReadAnthropic == 0 {
-		s.inputTokens = reportedInput - int(cacheReadSubset)
-		if s.inputTokens < 0 {
-			// 上游异常回包（cached > input）。钳制到 0，不让负数流进客户端与指标。
-			s.inputTokens = 0
-		}
+		s.inputTokens = tokenusage.UncachedInputTokens(reportedInput, int(cacheReadSubset))
 		// 扣减前的原始 input 就是上游报告的输入总量，单独保留给日志、指标与账本。
 		s.inputTotalTokens = reportedInput
 	}

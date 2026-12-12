@@ -70,9 +70,9 @@ func (s *Store) ListLogCalls(ctx context.Context, opts LogConversationListOption
 	if len(page.Calls) > limit {
 		page.Calls = page.Calls[:limit]
 		last := page.Calls[len(page.Calls)-1].Summary
-		page.NextCursor, err = encodeLogCursor(last.StartedAt, last.RequestID)
+		page.NextCursor = encodeLogCursor(last.StartedAt, last.RequestID)
 	}
-	return page, err
+	return page, nil
 }
 
 // GetLogCallAttempts 只查询单次调用的指标，独立于正文详情和会话工具关联。

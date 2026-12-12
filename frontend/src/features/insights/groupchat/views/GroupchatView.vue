@@ -121,6 +121,7 @@ import { useAuthStore } from '@/shared/stores/auth'
 import { useConfirm } from '@/shared/composables/useConfirm'
 import { useToast } from '@/shared/composables/useToast'
 import { useVisiblePolling } from '@/shared/composables/useVisiblePolling'
+import { runWithBusy } from '@/shared/composables/runWithBusy'
 import { apiErrorText } from '@/shared/services/http'
 import type { ChatMessage } from '@/types/insights'
 
@@ -185,17 +186,14 @@ function openMember(key: string) {
 }
 async function act(run: () => Promise<unknown>) {
   if (acting.value) return
-  acting.value = true
   actionError.value = ''
   const generation = auth.generation
-  try {
+  return runWithBusy(acting, async () => {
     await run()
     if (generation === auth.generation) await store.refresh()
-  } catch (err) {
+  }, err => {
     if (generation === auth.generation) actionError.value = apiErrorText(err)
-  } finally {
-    acting.value = false
-  }
+  })
 }
 const talk = () => act(() => groupchat.round())
 const retry = (id: string) => act(() => groupchat.retry(id))
@@ -215,18 +213,15 @@ function requestClear() {
   })
 }
 async function clearChat() {
-  clearing.value = true
   actionError.value = ''
   const generation = auth.generation
-  try {
+  return runWithBusy(clearing, async () => {
     await insightsSettings.clear('chat', '清空群聊')
     if (generation !== auth.generation) return
     cleared()
     showToast('群聊记录已清理', 'success')
-  } catch (err) {
+  }, err => {
     if (generation === auth.generation) actionError.value = apiErrorText(err)
-  } finally {
-    clearing.value = false
-  }
+  })
 }
 </script>

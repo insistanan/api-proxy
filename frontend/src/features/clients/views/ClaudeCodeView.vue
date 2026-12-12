@@ -83,7 +83,6 @@ import AgentConfigPage from '@/features/clients/components/AgentConfigPage.vue'
 import ConnectionQuickFill from '@/features/clients/components/ConnectionQuickFill.vue'
 import { useClientConfig } from '@/features/clients/composables/useClientConfig'
 import { useCredentialDraft } from '@/features/clients/composables/useCredentialDraft'
-import { formatDirectChannelBaseUrl, type DirectChannelSelection } from '@/features/clients/utils/directChannel'
 import UiButton from '@/shared/ui/button/Button.vue'
 import UiCard from '@/shared/ui/card/Card.vue'
 import UiCheckbox from '@/shared/ui/check/Checkbox.vue'
@@ -97,7 +96,7 @@ import AgentConfigLocation from '@/features/clients/components/AgentConfigLocati
 import type { ClaudeCodeModelDefault } from '@/types'
 import { clientConfigApi } from '@/api/clients'
 import { buildClaudeCodeModelDefaults } from '@/features/clients/utils/proxyModelImport'
-import { useProxyConnection } from '@/features/clients/composables/useProxyProtocolPick'
+import { useDirectChannelFill, useProxyConnection } from '@/features/clients/composables/useProxyProtocolPick'
 import { fetchProxyModelIds } from '@/features/clients/services/client-config'
 import { useToast } from '@/shared/composables/useToast'
 
@@ -140,12 +139,10 @@ const connectToProxy = () => {
   if (!editorBusy.value && !reloadRequired.value) return connect()
 }
 
-const applyDirectChannel = ({ channel, baseUrl: rawUrl, apiKey }: DirectChannelSelection) => {
-  if (editorBusy.value || reloadRequired.value) return
-  baseUrl.value = formatDirectChannelBaseUrl(rawUrl, 'claude-code', 'messages', channel.useFullUrl)
+const applyDirectChannel = useDirectChannelFill('claude-code', () => editorBusy.value || reloadRequired.value, ({ baseUrl: rawUrl, apiKey }) => {
+  baseUrl.value = rawUrl
   updateCredential(apiKey)
-  showToast(`已填入渠道「${channel.name}」的地址与密钥，保存后生效`, 'success')
-}
+})
 
 // 从本代理 messages 分组导入 modelDefaults（按 family 归类，导入即替换对应 family）
 const importModelDefaultsFromProxy = async () => {

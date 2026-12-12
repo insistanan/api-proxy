@@ -78,7 +78,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import UiSwitch from '@/shared/ui/check/Switch.vue'
 import UiInput from '@/shared/ui/field/Input.vue'
 import UiTextarea from '@/shared/ui/field/Textarea.vue'
@@ -86,6 +86,7 @@ import UiAlert from '@/shared/ui/feedback/Alert.vue'
 import UiButton from '@/shared/ui/button/Button.vue'
 import { apiRequest } from '@/shared/services/http'
 import { useAutoRefresh } from '@/shared/composables/useAutoRefresh'
+import { useLatestLoad } from '@/shared/composables/useLatestLoad'
 import { useCacheKeepaliveStatus } from '@/features/channels/composables/useCacheKeepaliveStatus'
 import { formatDateTime } from '@/shared/utils/datetime'
 import { formatTokenCount } from '@/shared/utils/format'
@@ -110,7 +111,7 @@ const paused = computed(() => status.result.value?.paused ?? false)
 const capacityRejections = computed(() => status.result.value?.capacityRejections ?? 0)
 const stopError = ref('')
 const stopping = ref(false)
-let stopController: AbortController | undefined
+const stops = useLatestLoad(stopping)
 const modeNames = { prefix: '缓存断点', implicit: '隐式缓存', explicit: '缓存资源续期' }
 
 function totalTokens(session: CacheKeepaliveStatus) {
@@ -127,31 +128,24 @@ async function refresh() {
 }
 
 async function stopSession(sessionId = '') {
-  if (!props.channelId || stopping.value) return
-  const current = new AbortController()
-  stopController = current
-  stopping.value = true
+  const { channelId } = props
+  if (!channelId || stopping.value) return
   stopError.value = ''
-  try {
-    await apiRequest(`/channels/${encodeURIComponent(props.channelId)}/cache-keepalive/stop`, {
-      method: 'POST', signal: current.signal, body: JSON.stringify({ sessionId })
-    })
-    if (!current.signal.aborted) await refresh()
-  } catch (error) {
-    if (!current.signal.aborted) stopError.value = error instanceof Error ? error.message : '停止保活失败'
-  } finally {
-    if (!current.signal.aborted) stopping.value = false
-  }
+  await stops.run(
+    signal => apiRequest(`/channels/${encodeURIComponent(channelId)}/cache-keepalive/stop`, {
+      method: 'POST', signal, body: JSON.stringify({ sessionId })
+    }),
+    refresh,
+    error => { stopError.value = error instanceof Error ? error.message : '停止保活失败' }
+  )
 }
 
 watch([() => props.channelId, () => draft.value.enabled], () => {
-  stopController?.abort()
-  stopping.value = false
+  stops.invalidate()
   stopError.value = ''
   status.reset()
   void refresh()
 }, { immediate: true })
 const autoRefresh = useAutoRefresh(refresh, computed(() => loading.value || stopping.value), 10000)
 onMounted(autoRefresh.start)
-onUnmounted(() => stopController?.abort())
 </script>

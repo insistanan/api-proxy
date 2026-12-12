@@ -226,13 +226,17 @@ func (m *MetricsManager) calculateKeyFailureRateInternal(metrics *KeyMetrics) fl
 	if len(metrics.recentResults) == 0 {
 		return 0
 	}
+	return float64(countFailures(metrics.recentResults)) / float64(len(metrics.recentResults))
+}
+
+func countFailures(results []bool) int {
 	failures := 0
-	for _, success := range metrics.recentResults {
+	for _, success := range results {
 		if !success {
 			failures++
 		}
 	}
-	return float64(failures) / float64(len(metrics.recentResults))
+	return failures
 }
 
 // appendToWindowKey 向 Key 滑动窗口添加记录

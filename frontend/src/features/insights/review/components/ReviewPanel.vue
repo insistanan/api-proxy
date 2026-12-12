@@ -98,6 +98,7 @@ import { useAuthStore } from '@/shared/stores/auth'
 import { useConfirm } from '@/shared/composables/useConfirm'
 import { useToast } from '@/shared/composables/useToast'
 import { useVisiblePolling } from '@/shared/composables/useVisiblePolling'
+import { runWithBusy } from '@/shared/composables/runWithBusy'
 import { apiErrorText } from '@/shared/services/http'
 import { formatShortDateTime } from '@/shared/utils/datetime'
 
@@ -161,17 +162,14 @@ async function jump(turn: number) {
 }
 async function act(run: () => Promise<unknown>) {
   if (acting.value) return
-  acting.value = true
   actionError.value = ''
   const generation = auth.generation
-  try {
+  return runWithBusy(acting, async () => {
     await run()
     if (generation === auth.generation) await store.poll(true)
-  } catch (err) {
+  }, err => {
     if (generation === auth.generation) actionError.value = apiErrorText(err)
-  } finally {
-    acting.value = false
-  }
+  })
 }
 function queue() {
   if (!selected.value || activeTask.value || store.detail?.session.key !== selected.value) return
@@ -198,18 +196,15 @@ function requestClear() {
   })
 }
 async function clearReview() {
-  clearing.value = true
   actionError.value = ''
   const generation = auth.generation
-  try {
+  return runWithBusy(clearing, async () => {
     await insightsSettings.clear('materials', '清空素材')
     if (generation !== auth.generation) return
     cleared()
     showToast('复盘记录已清理', 'success')
-  } catch (err) {
+  }, err => {
     if (generation === auth.generation) actionError.value = apiErrorText(err)
-  } finally {
-    clearing.value = false
-  }
+  })
 }
 </script>

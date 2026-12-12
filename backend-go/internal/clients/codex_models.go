@@ -94,27 +94,40 @@ func SaveCodexModelCatalog(ctx context.Context, req SaveCodexModelCatalogRequest
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	switch req.Action {
-	case "upsert":
+	case "upsert", "resetBuiltin", "syncBuiltin":
 		builtin, err := loadCodexBuiltinCatalog(ctx, true)
 		if err != nil {
 			return response, fmt.Errorf("获取 Codex 内置模型清单失败: %w", err)
 		}
-		updated, err := upsertCodexModelCatalog(modelsPath, codexModelUpsertInput{
-			Slug:                  strings.TrimSpace(req.Slug),
-			DisplayName:           strings.TrimSpace(req.DisplayName),
-			Description:           strings.TrimSpace(req.Description),
-			SupportsImage:         req.SupportsImage,
-			ContextWindow:         req.ContextWindow,
-			DefaultReasoningLevel: strings.TrimSpace(req.DefaultReasoningLevel),
-		}, builtin)
+		var updated codexCatalogWriteResult
+		changed, operation := true, "更新"
+		switch req.Action {
+		case "upsert":
+			operation = "保存"
+			updated, err = upsertCodexModelCatalog(modelsPath, codexModelUpsertInput{
+				Slug:                  strings.TrimSpace(req.Slug),
+				DisplayName:           strings.TrimSpace(req.DisplayName),
+				Description:           strings.TrimSpace(req.Description),
+				SupportsImage:         req.SupportsImage,
+				ContextWindow:         req.ContextWindow,
+				DefaultReasoningLevel: strings.TrimSpace(req.DefaultReasoningLevel),
+			}, builtin)
+		case "resetBuiltin":
+			updated, err = resetCodexBuiltinModel(modelsPath, strings.TrimSpace(req.Slug), builtin)
+		case "syncBuiltin":
+			updated, changed, err = syncCodexModelCatalog(modelsPath, builtin)
+		}
 		if err != nil {
 			return response, err
+		}
+		if !changed {
+			break
 		}
 		if filetxn.Revision(updated.previous) != filetxn.Revision(modelsRaw) {
 			return response, clientFileError(filetxn.ErrConflict)
 		}
 		if err := writeCodexFile(modelsPath, updated.previous, updated.data); err != nil {
-			return response, clientFileError(fmt.Errorf("保存 models.json 失败: %w", err))
+			return response, clientFileError(fmt.Errorf("%s models.json 失败: %w", operation, err))
 		}
 	case "delete":
 		updated, empty, err := deleteCodexModelCatalog(modelsPath, strings.TrimSpace(req.Slug))
@@ -138,39 +151,6 @@ func SaveCodexModelCatalog(ctx context.Context, req SaveCodexModelCatalogRequest
 	case "setDefault":
 		if err := setCodexDefaultModel(ctx, configPath, modelsPath, strings.TrimSpace(req.Slug), req.ReasoningEffort, req.ClearReasoningEffort, req.Revision); err != nil {
 			return response, err
-		}
-	case "resetBuiltin":
-		builtin, err := loadCodexBuiltinCatalog(ctx, true)
-		if err != nil {
-			return response, fmt.Errorf("获取 Codex 内置模型清单失败: %w", err)
-		}
-		updated, err := resetCodexBuiltinModel(modelsPath, strings.TrimSpace(req.Slug), builtin)
-		if err != nil {
-			return response, err
-		}
-		if filetxn.Revision(updated.previous) != filetxn.Revision(modelsRaw) {
-			return response, clientFileError(filetxn.ErrConflict)
-		}
-		if err := writeCodexFile(modelsPath, updated.previous, updated.data); err != nil {
-			return response, clientFileError(fmt.Errorf("更新 models.json 失败: %w", err))
-		}
-	case "syncBuiltin":
-		builtin, err := loadCodexBuiltinCatalog(ctx, true)
-		if err != nil {
-			return response, fmt.Errorf("获取 Codex 内置模型清单失败: %w", err)
-		}
-		updated, changed, err := syncCodexModelCatalog(modelsPath, builtin)
-		if err != nil {
-			return response, err
-		}
-		if !changed {
-			break
-		}
-		if filetxn.Revision(updated.previous) != filetxn.Revision(modelsRaw) {
-			return response, clientFileError(filetxn.ErrConflict)
-		}
-		if err := writeCodexFile(modelsPath, updated.previous, updated.data); err != nil {
-			return response, clientFileError(fmt.Errorf("更新 models.json 失败: %w", err))
 		}
 	}
 	response.Success = true

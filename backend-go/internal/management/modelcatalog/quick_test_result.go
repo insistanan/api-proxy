@@ -44,10 +44,7 @@ func (w *QuickTestWriter) Finish() (QuickTestResult, error) {
 	if result.Text == "" && len(result.Calls) == 0 {
 		return result, fmt.Errorf("模型没有返回任何文本或工具调用")
 	}
-	result.Telemetry.TotalMs = float64(now.Sub(w.started).Microseconds()) / 1000
 	if !w.firstText.IsZero() {
-		ttft := float64(w.firstText.Sub(w.started).Microseconds()) / 1000
-		result.Telemetry.TTFTMs = &ttft
 		generation := now.Sub(w.firstText).Seconds()
 		usage := result.Telemetry
 		if usage.OutputTokens != nil && (result.Thinking == "" || usage.ReasoningTokens != nil || w.protocol == "gemini") {

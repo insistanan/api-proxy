@@ -10,14 +10,11 @@ import (
 )
 
 func SaveCodexModelCatalog() gin.HandlerFunc {
-	return func(c *gin.Context) {
-		var req clients.SaveCodexModelCatalogRequest
-		if !common.BindJSON(c, &req, "Codex 模型目录请求无效") {
-			return
-		}
-		result, err := clients.SaveCodexModelCatalog(c.Request.Context(), req)
-		common.WriteJSON(c, 200, result, err, respondCodexModelError)
-	}
+	return common.JSONBody(200, func(c *gin.Context, req any) bool {
+		return common.BindJSON(c, req, "Codex 模型目录请求无效")
+	}, func(c *gin.Context, req clients.SaveCodexModelCatalogRequest) (clients.CodexModelCatalogResponse, error) {
+		return clients.SaveCodexModelCatalog(c.Request.Context(), req)
+	}, respondCodexModelError)
 }
 
 func respondCodexModelError(c *gin.Context, err error) {

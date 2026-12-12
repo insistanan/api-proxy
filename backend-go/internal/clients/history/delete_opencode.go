@@ -330,11 +330,11 @@ func tablePhase(name string) int {
 	}
 }
 
-func deleteOpenCode(ctx context.Context, item Session, revision string, receipt *deleteReceipt) error {
-	if err := agentpaths.Within(item.root, item.Source); err != nil {
+func withOpenCodeWriteTx(ctx context.Context, root, path string, apply func(*sql.Tx) error) error {
+	if err := agentpaths.Within(root, path); err != nil {
 		return err
 	}
-	db, err := openHistoryWriteDB(ctx, item.Source)
+	db, err := openHistoryWriteDB(ctx, path)
 	if err != nil {
 		return err
 	}
@@ -347,115 +347,108 @@ func deleteOpenCode(ctx context.Context, item Session, revision string, receipt 
 	if _, err := tx.ExecContext(ctx, "PRAGMA defer_foreign_keys=ON"); err != nil {
 		return err
 	}
-	tables, err := snapshotSessionRows(ctx, tx, item)
-	if err != nil {
-		return err
-	}
-	current, err := snapshotRevision(tables)
-	if err != nil {
-		return err
-	}
-	if current != revision {
-		return fmt.Errorf("OpenCode 会话已变化，请停止原生会话并重新预览")
-	}
-	receipt.Tables = tables
-	if err := writeReceipt(receipt); err != nil {
-		return fmt.Errorf("写入恢复备份失败: %w", err)
-	}
-	// 先删内容，再删消息和会话；事务内延迟核对外键。
-	for _, phase := range []int{0, 1, 2} {
-		for _, table := range tables {
-			if tablePhase(table.Name) != phase {
-				continue
-			}
-			if _, err := tx.ExecContext(ctx, "DELETE FROM "+sqlName(table.Name)+" WHERE "+table.where, table.args...); err != nil {
-				return fmt.Errorf("删除 %s 失败，事务将回滚: %w", table.Name, err)
+	return apply(tx)
+}
+
+func deleteOpenCode(ctx context.Context, item Session, revision string, receipt *deleteReceipt) error {
+	return withOpenCodeWriteTx(ctx, item.root, item.Source, func(tx *sql.Tx) error {
+		tables, err := snapshotSessionRows(ctx, tx, item)
+		if err != nil {
+			return err
+		}
+		current, err := snapshotRevision(tables)
+		if err != nil {
+			return err
+		}
+		if current != revision {
+			return fmt.Errorf("OpenCode 会话已变化，请停止原生会话并重新预览")
+		}
+		receipt.Tables = tables
+		if err := writeReceipt(receipt); err != nil {
+			return fmt.Errorf("写入恢复备份失败: %w", err)
+		}
+		// 先删内容，再删消息和会话；事务内延迟核对外键。
+		for _, phase := range []int{0, 1, 2} {
+			for _, table := range tables {
+				if tablePhase(table.Name) != phase {
+					continue
+				}
+				if _, err := tx.ExecContext(ctx, "DELETE FROM "+sqlName(table.Name)+" WHERE "+table.where, table.args...); err != nil {
+					return fmt.Errorf("删除 %s 失败，事务将回滚: %w", table.Name, err)
+				}
 			}
 		}
-	}
-	// 提交结果异常时不能假定尚未生效，交由调用方明确提示核对。
-	receipt.committed = true
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("OpenCode 删除事务提交失败: %w", err)
-	}
-	return nil
+		// 提交结果异常时不能假定尚未生效，交由调用方明确提示核对。
+		receipt.committed = true
+		if err := tx.Commit(); err != nil {
+			return fmt.Errorf("OpenCode 删除事务提交失败: %w", err)
+		}
+		return nil
+	})
 }
 
 func restoreOpenCode(ctx context.Context, receipt *deleteReceipt) error {
-	if err := agentpaths.Within(receipt.root, receipt.Database); err != nil {
-		return err
-	}
-	db, err := openHistoryWriteDB(ctx, receipt.Database)
-	if err != nil {
-		return err
-	}
-	defer db.Close()
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer sqlitedb.Rollback(tx, "History")
-	if _, err := tx.ExecContext(ctx, "PRAGMA defer_foreign_keys=ON"); err != nil {
-		return err
-	}
-	var triggers int
-	if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_master WHERE type='trigger'").Scan(&triggers); err != nil {
-		return err
-	}
-	if triggers > 0 {
-		return fmt.Errorf("OpenCode 数据库出现触发器，拒绝自动恢复，请依据备份人工核对")
-	}
-	// 普通 INSERT 遇到冲突即回滚，绝不替换或合并原生端重新生成的记录。
-	for _, table := range receipt.Tables {
-		if tablePhase(table.Name) != 2 {
-			continue
-		}
-		var count int
-		if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM "+sqlName(table.Name)+" WHERE id=?", receipt.SessionID).Scan(&count); err != nil {
+	return withOpenCodeWriteTx(ctx, receipt.root, receipt.Database, func(tx *sql.Tx) error {
+		var err error
+		var triggers int
+		if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_master WHERE type='trigger'").Scan(&triggers); err != nil {
 			return err
 		}
-		if count > 0 {
-			return fmt.Errorf("原生会话已重新出现，拒绝覆盖")
+		if triggers > 0 {
+			return fmt.Errorf("OpenCode 数据库出现触发器，拒绝自动恢复，请依据备份人工核对")
 		}
-	}
-	for _, phase := range []int{2, 1, 0} {
+		// 普通 INSERT 遇到冲突即回滚，绝不替换或合并原生端重新生成的记录。
 		for _, table := range receipt.Tables {
-			if tablePhase(table.Name) != phase {
+			if tablePhase(table.Name) != 2 {
 				continue
 			}
-			columns := make([]string, len(table.Columns))
-			placeholders := make([]string, len(columns))
-			for index, column := range table.Columns {
-				columns[index], placeholders[index] = sqlName(column), "?"
+			var count int
+			if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM "+sqlName(table.Name)+" WHERE id=?", receipt.SessionID).Scan(&count); err != nil {
+				return err
 			}
-			query := "INSERT INTO " + sqlName(table.Name) + " (" + strings.Join(columns, ",") + ") VALUES (" + strings.Join(placeholders, ",") + ")"
-			for _, row := range table.Rows {
-				values := make([]any, len(row))
-				for index, value := range row {
-					switch value.Kind {
-					case "null":
-						values[index] = nil
-					case "text":
-						values[index] = value.Value
-					case "int":
-						values[index], err = strconv.ParseInt(value.Value, 10, 64)
-					case "real":
-						values[index], err = strconv.ParseFloat(value.Value, 64)
-					case "blob":
-						values[index], err = base64.StdEncoding.DecodeString(value.Value)
-					default:
-						return fmt.Errorf("备份值类型无效")
-					}
-					if err != nil {
-						return err
-					}
+			if count > 0 {
+				return fmt.Errorf("原生会话已重新出现，拒绝覆盖")
+			}
+		}
+		for _, phase := range []int{2, 1, 0} {
+			for _, table := range receipt.Tables {
+				if tablePhase(table.Name) != phase {
+					continue
 				}
-				if _, err := tx.ExecContext(ctx, query, values...); err != nil {
-					return fmt.Errorf("恢复 %s 失败，事务将回滚: %w", table.Name, err)
+				columns := make([]string, len(table.Columns))
+				placeholders := make([]string, len(columns))
+				for index, column := range table.Columns {
+					columns[index], placeholders[index] = sqlName(column), "?"
+				}
+				query := "INSERT INTO " + sqlName(table.Name) + " (" + strings.Join(columns, ",") + ") VALUES (" + strings.Join(placeholders, ",") + ")"
+				for _, row := range table.Rows {
+					values := make([]any, len(row))
+					for index, value := range row {
+						switch value.Kind {
+						case "null":
+							values[index] = nil
+						case "text":
+							values[index] = value.Value
+						case "int":
+							values[index], err = strconv.ParseInt(value.Value, 10, 64)
+						case "real":
+							values[index], err = strconv.ParseFloat(value.Value, 64)
+						case "blob":
+							values[index], err = base64.StdEncoding.DecodeString(value.Value)
+						default:
+							return fmt.Errorf("备份值类型无效")
+						}
+						if err != nil {
+							return err
+						}
+					}
+					if _, err := tx.ExecContext(ctx, query, values...); err != nil {
+						return fmt.Errorf("恢复 %s 失败，事务将回滚: %w", table.Name, err)
+					}
 				}
 			}
 		}
-	}
-	receipt.committed = true
-	return tx.Commit()
+		receipt.committed = true
+		return tx.Commit()
+	})
 }

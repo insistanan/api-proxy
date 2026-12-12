@@ -104,22 +104,8 @@ type UpstreamAttemptResult struct {
 	AbortFailover bool
 }
 
-func newUpstreamAttemptResult(
-	handled bool,
-	successKey string,
-	successBaseURLIdx int,
-	failoverErr *FailoverError,
-	usage *types.Usage,
-	lastError error,
-) UpstreamAttemptResult {
-	return UpstreamAttemptResult{
-		Handled:           handled,
-		SuccessKey:        successKey,
-		SuccessBaseURLIdx: successBaseURLIdx,
-		FailoverError:     failoverErr,
-		Usage:             usage,
-		LastError:         lastError,
-	}
+func handledNeutral(err error) UpstreamAttemptResult {
+	return UpstreamAttemptResult{Handled: true, Health: channelHealthNeutral, LastError: err}
 }
 
 // withHealth 返回带渠道健康结果的副本。

@@ -10,9 +10,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
+	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/storage/sqlitedb"
 )
 
@@ -141,21 +143,15 @@ func keepAttachments(old Entry, ids []string) ([]Attachment, error) {
 	kept := make([]Attachment, 0, len(ids))
 	seen := make(map[string]bool, len(ids))
 	for _, id := range ids {
-		found := false
-		for _, attachment := range old.Attachments {
-			if attachment.ID != id {
-				continue
-			}
-			if seen[id] {
-				return nil, fmt.Errorf("%w：附件重复", ErrInvalid)
-			}
-			seen[id], found = true, true
-			kept = append(kept, attachment)
-			break
-		}
-		if !found {
+		index := slices.IndexFunc(old.Attachments, func(a Attachment) bool { return a.ID == id })
+		if index < 0 {
 			return nil, fmt.Errorf("%w：附件不属于当前卡片", ErrInvalid)
 		}
+		if seen[id] {
+			return nil, fmt.Errorf("%w：附件重复", ErrInvalid)
+		}
+		seen[id] = true
+		kept = append(kept, old.Attachments[index])
 	}
 	return kept, nil
 }
@@ -171,11 +167,7 @@ func (s *Store) Save(ctx context.Context, id string, edit Edit, uploads []Upload
 		id = newID()
 	}
 	var written []string
-	committed := false
 	defer func() {
-		if committed {
-			return
-		}
 		for _, path := range written {
 			resultErr = errors.Join(resultErr, s.root.Remove(path))
 		}
@@ -215,10 +207,7 @@ func (s *Store) Save(ctx context.Context, id string, edit Edit, uploads []Upload
 		if creating {
 			entry.CreatedAt = now
 		}
-		data, err := json.Marshal(kept)
-		if err != nil {
-			return Entry{}, err
-		}
+		data := codec.MustMarshal(kept)
 		_, err = tx.ExecContext(ctx, `INSERT INTO memos (`+columns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET title=excluded.title, category=excluded.category, content=excluded.content,
 		status=excluded.status, attachments=excluded.attachments, updated_at=excluded.updated_at, revision=excluded.revision`,
@@ -228,6 +217,6 @@ func (s *Store) Save(ctx context.Context, id string, edit Edit, uploads []Upload
 	if err != nil {
 		return Entry{}, err
 	}
-	committed = true
+	written = nil
 	return entry, nil
 }

@@ -66,7 +66,9 @@ func TestRequestQueries_FilterInternalCalls(t *testing.T) {
 	}
 	for _, kind := range append([]string{"responses"}, kinds...) {
 		requests.Record(metrics.RequestLogEntry{
-			RequestID: kind, AttemptID: kind + "-1", APIType: kind, Status: "completed", Success: true,
+			AttemptLog: metrics.AttemptLog{
+				RequestID: kind, AttemptID: kind + "-1", APIType: kind, Status: "completed", Success: true,
+			},
 		})
 	}
 	require.NoError(t, store.Flush())

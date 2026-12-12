@@ -9,29 +9,24 @@ async function render(value: Telemetry) {
   const app = createApp({ render: () => h(TestTelemetry, { value }) })
   app.mount(root)
   await nextTick()
-  const text = root.textContent ?? ''
+  const values = Array.from(root.querySelectorAll('dd'), cell => cell.textContent)
   app.unmount()
-  return text
+  return values
 }
 
 describe('性能指标展示', () => {
   it('四项指标齐全并格式化', async () => {
-    const text = await render({ ttftMs: 1234, totalMs: 5678, outputTokens: 42, tokensPerSecond: 12.34, reasoningTokens: 0 })
-    expect(text).toContain('首字延迟')
-    expect(text).toContain('1.23s')
-    expect(text).toContain('吐字速度')
-    expect(text).toContain('12.3 tok/s')
-    expect(text).toContain('总耗时')
-    expect(text).toContain('5.68s')
-    expect(text).toContain('输出')
-    expect(text).toContain('42 tokens')
+    const values = await render({ ttftMs: 1234, totalMs: 5678, outputTokens: 42, tokensPerSecond: 12.34, reasoningTokens: 0 })
+    expect(values).toEqual(['1.23s', '12.3 tok/s', '5.68s', '42 tokens'])
   })
 
   it('缺少首字与用量时仍显示四项并标注占位', async () => {
-    const text = await render({ ttftMs: null, totalMs: 900, outputTokens: null, tokensPerSecond: null, reasoningTokens: null })
-    expect(text).toContain('首字延迟—')
-    expect(text).toContain('吐字速度不可用')
-    expect(text).toContain('输出不可用')
-    expect(text).toContain('总耗时0.90s')
+    const values = await render({ ttftMs: null, totalMs: 900, outputTokens: null, tokensPerSecond: null, reasoningTokens: null })
+    expect(values).toEqual(['—', '不可用', '0.90s', '不可用'])
+  })
+
+  it('零值保留数值与各自单位', async () => {
+    const values = await render({ ttftMs: 0, totalMs: 0, outputTokens: 0, tokensPerSecond: 0, reasoningTokens: 0 })
+    expect(values).toEqual(['0.00s', '0.0 tok/s', '0.00s', '0 tokens'])
   })
 })

@@ -20,12 +20,7 @@ func (p *GeminiProvider) ConvertToClaudeResponse(providerResp *types.ProviderRes
 		return nil, err
 	}
 
-	claudeResp := &types.ClaudeResponse{
-		ID:      generateID(),
-		Type:    "message",
-		Role:    "assistant",
-		Content: []types.ClaudeContent{},
-	}
+	claudeResp := newClaudeResponse()
 
 	// 完整响应已通过公共契约校验，候选结构不再用空成功响应兜底。
 	candidates := geminiResp["candidates"].([]interface{})
@@ -94,13 +89,8 @@ func (p *GeminiProvider) ConvertToClaudeResponse(providerResp *types.ProviderRes
 	claudeResp.Content = append(claudeResp.Content, toolUseParts...)
 
 	// 只有正常结束才能改为工具交付；工具内容不能掩盖截断或审核拒绝。
-	if claudeResp.StopReason == "end_turn" {
-		for _, block := range claudeResp.Content {
-			if block.Type == "tool_use" {
-				claudeResp.StopReason = "tool_use"
-				break
-			}
-		}
+	if claudeResp.StopReason == "end_turn" && len(toolUseParts) > 0 {
+		claudeResp.StopReason = "tool_use"
 	}
 
 	var usage geminiUsageState

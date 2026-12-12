@@ -29,9 +29,7 @@ func setCodexDefaultModel(ctx context.Context, configPath, modelsPath, slug, rea
 	switch {
 	case findErr == nil:
 		if builtinErr == nil {
-			if catalogChanged, err = catalog.syncBuiltinEntries(builtin); err != nil {
-				return err
-			}
+			catalogChanged = catalog.syncBuiltinEntries(builtin)
 		}
 	case builtinErr != nil:
 		return findErr
@@ -42,9 +40,7 @@ func setCodexDefaultModel(ctx context.Context, configPath, modelsPath, slug, rea
 			return findErr
 		}
 	default:
-		if catalogChanged, err = catalog.syncBuiltinEntries(builtin); err != nil {
-			return err
-		}
+		catalogChanged = catalog.syncBuiltinEntries(builtin)
 		if meta, findErr = catalog.findModel(slug); findErr != nil {
 			return findErr
 		}
@@ -92,10 +88,7 @@ func setCodexDefaultModel(ctx context.Context, configPath, modelsPath, slug, rea
 		changes = append(changes, filetxn.Change{Path: modelsPath, Previous: catalog.raw, Next: encoded})
 	}
 	changes = append(changes, filetxn.Change{Path: configPath, Previous: configRaw, Next: updatedConfig})
-	if err := filetxn.Commit(changes...); err != nil {
-		return err
-	}
-	return nil
+	return filetxn.Commit(changes...)
 }
 
 // cleanupCodexConfigAfterModelDelete 在删除条目后回退 config.toml：

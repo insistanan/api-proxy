@@ -271,8 +271,7 @@ import {
   getLatencyColor,
   isLatencyValid,
   isInPromotion,
-  formatPromotionRemaining,
-  getWebsiteUrl
+  formatPromotionRemaining
 } from '@/features/channels/utils/channelMetricsFormat'
 import ChannelStatusBadge from '@/features/channels/components/dashboard/ChannelStatusBadge.vue'
 import ChannelWebsiteLink from '@/features/channels/components/dashboard/ChannelWebsiteLink.vue'
@@ -371,11 +370,6 @@ const logsViewer = useChannelLogs(props)
 const { openLogsDialog } = logsViewer
 
 const promotionEditor = useChannelPromotion(props, emit)
-// 促销草稿在此解构到组件作用域，特性测试通过 setup 状态观察同一份编辑状态。
-const {
-  openPromotionDialog, confirmPromotion, promotionDuration, promotionCount,
-  promotionError, promotionChannel, showPromotionDialog
-} = promotionEditor
 
 // 用于触发响应式更新的时间戳
 const currentTime = ref(Date.now())
@@ -558,7 +552,7 @@ const runMenuAction = (channel: Channel, action: ChannelMenuAction) => {
     case 'quickTest': return handleQuickTest(channel)
     case 'ping': return emit('ping', channel.index, kind)
     case 'logs': return openLogsDialog(channel)
-    case 'promotion': return openPromotionDialog(channel)
+    case 'promotion': return promotionEditor.openPromotionDialog(channel)
     case 'resume': return resumeChannel(channel, kind)
     case 'suspend': return setChannelStatus(channel, 'suspended', kind)
     case 'disable': return setChannelStatus(channel, 'disabled', kind)

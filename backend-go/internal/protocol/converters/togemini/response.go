@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/tidwall/gjson"
+	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/contract"
 	"insistanan/api-proxy/internal/protocol/tokenusage"
 	"insistanan/api-proxy/internal/protocol/types"
@@ -47,7 +48,7 @@ func ClaudeResponse(claudeResp map[string]interface{}) (*types.GeminiResponse, e
 			}
 
 			functionCall := &types.GeminiFunctionCall{
-				ID: stringMapValue(contentBlock, "id"), Name: name,
+				ID: codec.StringValue(contentBlock["id"]), Name: name,
 				Args: args,
 			}
 
@@ -115,14 +116,14 @@ func ChatResponse(openaiResp map[string]interface{}) (*types.GeminiResponse, err
 		if !ok {
 			continue
 		}
-		name := stringMapValue(function, "name")
-		args, err := contract.Arguments(stringMapValue(function, "arguments"), name)
+		name := codec.StringValue(function["name"])
+		args, err := contract.Arguments(codec.StringValue(function["arguments"]), name)
 		if err != nil {
 			return nil, err
 		}
 		// Chat 工具调用没有 Gemini 签名，转换时只保留工具内容。
 		parts = append(parts, types.GeminiPart{
-			FunctionCall: &types.GeminiFunctionCall{ID: stringMapValue(toolCall, "id"), Name: name, Args: args},
+			FunctionCall: &types.GeminiFunctionCall{ID: codec.StringValue(toolCall["id"]), Name: name, Args: args},
 		})
 	}
 	return buildResponse(parts, finishReason, openaiResp["usage"])
@@ -143,11 +144,6 @@ func buildResponse(parts []types.GeminiPart, finishReason string, rawUsage any) 
 }
 
 // ============== 辅助函数 ==============
-
-func stringMapValue(value map[string]interface{}, key string) string {
-	result, _ := value[key].(string)
-	return result
-}
 
 // FinishReason 与 Responses 终态共用源协议判定，未知原因显式报错。
 func FinishReason(protocol, reason string) (string, error) {

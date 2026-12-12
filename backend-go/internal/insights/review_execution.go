@@ -151,10 +151,7 @@ func (s *Service) executeReview(ctx context.Context, task ReviewTask) error {
 			ContextNote string       `json:"context_note"`
 			Turns       []promptTurn `json:"turns"`
 		}{note, promptTurns(batch)}
-		var parsed struct {
-			ReviewContent
-			ContextNote string `json:"context_note"`
-		}
+		var parsed reviewBatchOutput
 		output, err = s.callJSON(ctx, TextRequest{Model: task.Model, System: system, APIType: "insights_review", SessionKey: task.SessionKey, ReasoningEffort: "high", TimeoutSecs: 600, MaxTokens: 8192}, input, &parsed)
 		if err != nil {
 			return err

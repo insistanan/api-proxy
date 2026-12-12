@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"insistanan/api-proxy/internal/api/common"
 	"insistanan/api-proxy/internal/management/aisearch"
 	"insistanan/api-proxy/internal/safety/llmgate"
 	"insistanan/api-proxy/internal/safety/sensitive"
@@ -19,11 +20,7 @@ func Channels(caller *llmgate.Caller) gin.HandlerFunc {
 			return
 		}
 		options, err := caller.ConfiguredTextChannelOptions(c.Request.Context())
-		if err != nil {
-			c.JSON(http.StatusBadGateway, gin.H{"error": err.Error()})
-			return
-		}
-		c.JSON(http.StatusOK, options)
+		common.WriteJSON(c, http.StatusOK, options, err, respondError)
 	}
 }
 
@@ -41,8 +38,7 @@ func Search(caller *llmgate.Caller) gin.HandlerFunc {
 		}
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 8<<20)
 		var req aisearch.Request
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "无效的 AI 搜索参数，请求不能超过 8 MiB"})
+		if !common.BindJSON(c, &req, "无效的 AI 搜索参数，请求不能超过 8 MiB") {
 			return
 		}
 		if err := aisearch.Validate(req); err != nil {
@@ -84,10 +80,10 @@ func Search(caller *llmgate.Caller) gin.HandlerFunc {
 			}
 			return result.Text, nil
 		})
-		if err != nil {
-			c.JSON(http.StatusBadGateway, gin.H{"error": err.Error()})
-			return
-		}
-		c.JSON(http.StatusOK, response)
+		common.WriteJSON(c, http.StatusOK, response, err, respondError)
 	}
+}
+
+func respondError(c *gin.Context, err error) {
+	c.JSON(http.StatusBadGateway, gin.H{"error": err.Error()})
 }

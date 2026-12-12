@@ -15,9 +15,7 @@ import type {
   PingResult
 } from '@/types'
 
-/** 渠道 API 类型，与 @/types 的 ApiTab 保持一致。 */
-export const API_TABS = ['messages', 'responses', 'gemini', 'chat', 'images', 'embeddings', 'decisions'] as const satisfies readonly ApiTab[]
-export type { ApiTab } from '@/types'
+export { API_TABS, type ApiTab } from '@/types/channel'
 
 /** 各渠道协议的展示名，供跨协议渠道列表标注来源。 */
 export const API_TAB_LABELS: Record<ApiTab, string> = {
@@ -61,7 +59,7 @@ export interface ChannelApi {
     duration?: '1h' | '6h' | '24h' | 'today'
   ): Promise<ChannelKeyMetricsHistoryResponse>
   getGlobalStats(duration?: '1h' | '6h' | '24h' | 'today'): Promise<GlobalStatsHistoryResponse>
-  getChannelDashboard(): Promise<ChannelDashboardResponse>
+  getChannelDashboard(signal?: AbortSignal): Promise<ChannelDashboardResponse>
   listMappingTargets(excludeId?: string): Promise<MappingTargetChannelsResponse>
   listMappingTargetModels(channelId: string): Promise<ModelsResponse>
 }

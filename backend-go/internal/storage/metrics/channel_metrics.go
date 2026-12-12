@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"insistanan/api-proxy/internal/protocol/codec"
 	"log"
+	"slices"
 	"time"
 )
 
@@ -128,22 +129,14 @@ func (m *MetricsManager) loadFromStore() error {
 		// 避免持久化中的高流量 Key 一启动就占满内存历史。
 		m.cleanupHistoryLocked(metrics)
 		metrics.recentResults = make([]bool, 0, m.windowSize)
-		// 从历史记录中筛选最近 15 分钟内的记录
-		var recentRecords []bool
-		for _, record := range metrics.requestHistory {
+		// 从末尾收集窗口大小的近期结果，再恢复原记录顺序。
+		for i := len(metrics.requestHistory) - 1; i >= 0 && len(metrics.recentResults) < m.windowSize; i-- {
+			record := metrics.requestHistory[i]
 			if record.Timestamp.After(windowCutoff) {
-				recentRecords = append(recentRecords, record.Success)
+				metrics.recentResults = append(metrics.recentResults, record.Success)
 			}
 		}
-		// 取最近 windowSize 条
-		n := len(recentRecords)
-		start := 0
-		if n > m.windowSize {
-			start = n - m.windowSize
-		}
-		for i := start; i < n; i++ {
-			metrics.recentResults = append(metrics.recentResults, recentRecords[i])
-		}
+		slices.Reverse(metrics.recentResults)
 	}
 
 	return nil

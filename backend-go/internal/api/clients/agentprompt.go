@@ -10,10 +10,9 @@ import (
 )
 
 func GetAgentPrompt() gin.HandlerFunc {
-	return func(c *gin.Context) {
-		result, err := clients.GetAgentPrompt(c.Param("agent"))
-		common.WriteJSON(c, 200, result, err, respondAgentPromptError)
-	}
+	return common.JSONHandler(200, func(c *gin.Context) (clients.AgentPromptFileResponse, error) {
+		return clients.GetAgentPrompt(c.Param("agent"))
+	}, respondAgentPromptError)
 }
 
 func SaveAgentPrompt() gin.HandlerFunc {

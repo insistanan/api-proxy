@@ -55,14 +55,14 @@ export const observabilityApi = {
     return apiRequest(`/log-call-attempts?${new URLSearchParams({ requestId })}`)
   },
 
-  async getRequestLogs(params: RequestLogQueryParams = {}): Promise<RequestLogsResponse> {
+  async getRequestLogs(params: RequestLogQueryParams = {}, signal?: AbortSignal): Promise<RequestLogsResponse> {
     const search = logSearch(params, [
       'type', 'from', 'to', 'q', 'channel', 'model', 'status', 'errorType', 'upstream', 'keyMask', 'requestId',
       'sort', 'order', 'limit', 'page', 'pageSize'
     ])
     if (params.retried !== undefined) search.set('retried', String(params.retried))
     if (params.stream !== undefined) search.set('stream', String(params.stream))
-    return apiRequest(`/request-logs${querySuffix(search)}`)
+    return apiRequest(`/request-logs${querySuffix(search)}`, { signal })
   },
 
   async getRequestStats(params: RequestStatsParams = {}, signal?: AbortSignal): Promise<RequestStatsResponse> {
@@ -92,8 +92,8 @@ export const observabilityApi = {
     return apiRequest(`/log-conversation-requests?${search}`, { signal })
   },
 
-  async getLogContextOverview(key: string): Promise<ContextOverview> {
-    return apiRequest(`/log-context-overview?${new URLSearchParams({ key })}`)
+  async getLogContextOverview(key: string, signal?: AbortSignal): Promise<ContextOverview> {
+    return apiRequest(`/log-context-overview?${new URLSearchParams({ key })}`, { signal })
   },
 
   async getRuntimeLogs(params: { q?: string; before?: string } = {}, signal?: AbortSignal): Promise<RuntimeLogsResponse> {
@@ -101,20 +101,20 @@ export const observabilityApi = {
     return apiRequest(`/runtime-logs?${search}`, { signal })
   },
 
-  async getBlockedLogs(params: BlockedLogFilters = {}): Promise<BlockedLogsResponse> {
+  async getBlockedLogs(params: BlockedLogFilters = {}, signal?: AbortSignal): Promise<BlockedLogsResponse> {
     const search = logSearch(params, [...blockedLogFields, 'pageSize', 'groupBy', 'groupKey'])
-    return apiRequest(`/blocked-logs${querySuffix(search)}`)
+    return apiRequest(`/blocked-logs${querySuffix(search)}`, { signal })
   },
 
-  async getBlockedLogGroupEntries(params: BlockedLogFilters): Promise<BlockedLogGroupEntriesResponse> {
+  async getBlockedLogGroupEntries(params: BlockedLogFilters, signal?: AbortSignal): Promise<BlockedLogGroupEntriesResponse> {
     const search = logSearch(params, blockedLogFields)
     search.set('pageSize', String(params.pageSize ?? 50))
     search.set('groupKey', params.groupKey ?? '')
-    return apiRequest(`/blocked-logs?${search}`)
+    return apiRequest(`/blocked-logs?${search}`, { signal })
   },
 
-  async getBlockedLog(id: number): Promise<BlockedLogEntry> {
-    return apiRequest(`/blocked-logs/${id}`)
+  async getBlockedLog(id: number, signal?: AbortSignal): Promise<BlockedLogEntry> {
+    return apiRequest(`/blocked-logs/${id}`, { signal })
   },
 
   async deleteBlockedLog(id: number): Promise<void> {
@@ -127,10 +127,10 @@ export const observabilityApi = {
 
   purgeLogs: apiJSONEndpoint<{ scope: 'all' | 'day' | 'compact'; date?: string; }, { success: boolean; purged: PurgeLogsResult; }>('/logs/purge', 'POST'),
 
-  async getConversations(params?: { q?: string; kind?: ConversationKind; page?: number; pageSize?: number; status?: 'all' | 'active' | 'idle'; order?: 'created' | 'status' }): Promise<ConversationsResponse> {
-    if (!params) return apiRequest('/conversations')
+  async getConversations(params?: { q?: string; kind?: ConversationKind; page?: number; pageSize?: number; status?: 'all' | 'active' | 'idle'; order?: 'created' | 'status' }, signal?: AbortSignal): Promise<ConversationsResponse> {
+    if (!params) return apiRequest('/conversations', { signal })
     const search = logSearch(params, ['q', 'kind', 'page', 'pageSize', 'status', 'order'])
-    return apiRequest(`/conversations${querySuffix(search)}`)
+    return apiRequest(`/conversations${querySuffix(search)}`, { signal })
   },
 
   async getConversation(id: string): Promise<ConversationEntry> {

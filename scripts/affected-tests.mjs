@@ -64,7 +64,11 @@ function changedFiles(base) {
   return [...files].sort();
 }
 
-const isDoc = (file) => /^docs\//.test(file) || /\.md$/i.test(file) || file === "LICENSE" || /^\.screenshots\//.test(file);
+// Go 包下的 Markdown 可能是 go:embed 输入，交给 planGo 定位所属包。
+function isDoc(file) {
+  if (file.startsWith("backend-go/internal/")) return false;
+  return file.startsWith("docs/") || /\.md$/i.test(file) || file === "LICENSE" || file.startsWith(".screenshots/");
+}
 
 // go list 的 -json 输出是连续的多个对象，顶层对象以行首的 } 结束。
 function goPackages() {
@@ -173,8 +177,8 @@ function frontendCommand(plan, options) {
   const vitest = path.join(frontendRoot, "node_modules", "vitest", "vitest.mjs");
   if (plan.mode === "full") return [vitest, "run"];
   const guard = options.guard ? tiers.guard.frontend.map((file) => path.join(testRoot, file)) : [];
-  const files = [...plan.files.map((file) => path.join(repoRoot, file)), ...guard];
-  return files.length ? [vitest, "related", "--run", "--passWithNoTests", ...files] : null;
+  const files = new Set([...plan.files.map((file) => path.join(repoRoot, file)), ...guard]);
+  return files.size ? [vitest, "related", "--run", ...files] : null;
 }
 
 function report(label, plan, command, cmdName, options) {

@@ -12,7 +12,7 @@ export async function updateSettingsSection<K extends keyof AppSettings>(key: K,
   return saved
 }
 
-export function settingsSaver(saving: Ref<boolean>, reloadRequired: Ref<boolean>, notice: Ref<SettingsNotice>) {
+export function settingsSaver(saving: Ref<boolean>, reloadRequired: Ref<boolean>, notice: Ref<SettingsNotice>, options: { committedType?: 'warning' | 'error'; unknownErrorText?: string } = {}) {
   return (submit: () => Promise<void>, blocked?: () => boolean) => async () => {
     if (saving.value || reloadRequired.value || blocked?.()) return
     notice.value = null
@@ -20,7 +20,7 @@ export function settingsSaver(saving: Ref<boolean>, reloadRequired: Ref<boolean>
       await submit()
     }, (error) => {
       if (error instanceof ApiError && error.committed) reloadRequired.value = true
-      notice.value = { type: reloadRequired.value ? 'warning' : 'error', message: apiErrorText(error) }
+      notice.value = { type: reloadRequired.value ? options.committedType ?? 'warning' : 'error', message: error instanceof Error ? apiErrorText(error) : options.unknownErrorText ?? apiErrorText(error) }
     })
   }
 }

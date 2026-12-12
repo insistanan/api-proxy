@@ -15,9 +15,6 @@ type CredentialView struct {
 	HasEnvValues bool              `json:"hasEnvValues"`
 }
 
-// credentialFieldOrder 决定读取凭据时检查的字段顺序。
-var credentialFieldOrder = []string{"key", "accessToken", "refreshToken", "clientSecret", "token"}
-
 // ReadCredentials 读取 auth.json 并返回脱敏后的凭据视图。
 func (s *Store) ReadCredentials() ([]CredentialView, map[string]json.RawMessage, []byte, bool, error) {
 	path, err := s.configPath(FileAuth)
@@ -57,17 +54,10 @@ func credentialView(id string, cred map[string]interface{}) CredentialView {
 		Type:      credentialType(cred),
 		EnvMasked: make(map[string]string),
 	}
-	apiKey := ""
-	for _, field := range credentialFieldOrder {
-		if value, ok := cred[field].(string); ok && value != "" {
-			if field == "key" {
-				apiKey = value
-			}
-			if field == "accessToken" || field == "refreshToken" {
-				view.HasOAuth = true
-			}
-		}
-	}
+	apiKey, _ := cred["key"].(string)
+	accessToken, _ := cred["accessToken"].(string)
+	refreshToken, _ := cred["refreshToken"].(string)
+	view.HasOAuth = accessToken != "" || refreshToken != ""
 	if apiKey != "" {
 		view.KeyMasked = MaskSecret(apiKey)
 		view.KeyPresent = true
@@ -98,15 +88,8 @@ func credentialType(cred map[string]interface{}) string {
 
 func hasOAuthFields(cred map[string]interface{}) bool {
 	for _, field := range []string{"accessToken", "refreshToken", "oauth", "clientSecret"} {
-		if value, ok := cred[field]; ok {
-			switch value.(type) {
-			case string:
-				if value != "" {
-					return true
-				}
-			default:
-				return true
-			}
+		if value, ok := cred[field]; ok && value != "" {
+			return true
 		}
 	}
 	return false

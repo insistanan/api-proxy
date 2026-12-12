@@ -1,7 +1,7 @@
 import { computed, ref, type Ref } from 'vue'
 import { settingsApi } from '@/api/settings'
 import type { FingerprintScheduleStatus, ScheduleConfig } from '@/types/settings'
-import { ApiError } from '@/shared/services/http'
+import { settingsSaver } from '@/features/settings/composables/reportSettingsSaveError'
 import type { SettingsNotice as Notice } from '@/features/settings/composables/types'
 import { useDraftSnapshot } from '@/shared/composables/useDraftSnapshot'
 
@@ -39,27 +39,17 @@ export function useScheduleSettings(saving: Ref<boolean>, reloadRequired: Ref<bo
     error.value = ''
   }
 
-  async function save() {
-    if (!value.value || saving.value || reloadRequired.value || !dirty.value) return
-    saving.value = true
-    notice.value = null
+  const save = settingsSaver(saving, reloadRequired, notice, { committedType: 'error', unknownErrorText: '保存定时配置失败' })(async () => {
+    value.value = await settingsApi.updateSchedules(value.value!)
+    markSaved()
+    notice.value = { type: 'success', message: '定时配置已保存' }
     try {
-      value.value = await settingsApi.updateSchedules(value.value)
-      markSaved()
-      notice.value = { type: 'success', message: '定时配置已保存' }
-      try {
-        await refreshStatus()
-      } catch (cause) {
-        error.value = cause instanceof Error ? cause.message : '读取检测状态失败'
-        notice.value = { type: 'warning', message: '定时配置已保存，但刷新检测状态失败。' }
-      }
+      await refreshStatus()
     } catch (cause) {
-      if (cause instanceof ApiError && cause.committed) reloadRequired.value = true
-      notice.value = { type: 'error', message: cause instanceof Error ? cause.message : '保存定时配置失败' }
-    } finally {
-      saving.value = false
+      error.value = cause instanceof Error ? cause.message : '读取检测状态失败'
+      notice.value = { type: 'warning', message: '定时配置已保存，但刷新检测状态失败。' }
     }
-  }
+  }, () => !value.value || !dirty.value)
 
   return { value, status, loading, loaded, notice, error, dirty: computed(() => dirty.value), load, refreshStatus, save }
 }

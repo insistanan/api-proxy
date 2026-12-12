@@ -65,22 +65,22 @@ func respondClientInternalError(c *gin.Context, err error) {
 	c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 }
 
+func clientBadRequest(c *gin.Context, err error) {
+	c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+}
+
 func readClientData[T any](read func() (T, error), onError func(*gin.Context, error)) gin.HandlerFunc {
 	return common.JSONQuery(func(context.Context) (T, error) { return read() }, onError)
 }
 
 func saveSettings[T any](invalidRequest string, save func(T) (gin.H, error)) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		var req T
-		if !common.BindJSON(c, &req, invalidRequest) {
-			return
-		}
+	return common.JSONBody(http.StatusOK, func(c *gin.Context, req any) bool {
+		return common.BindJSON(c, req, invalidRequest)
+	}, func(_ *gin.Context, req T) (gin.H, error) {
 		result, err := save(req)
-		if err != nil {
-			respondClientFileError(c, err)
-			return
+		if err == nil {
+			result["success"] = true
 		}
-		result["success"] = true
-		c.JSON(http.StatusOK, result)
-	}
+		return result, err
+	}, respondClientFileError)
 }

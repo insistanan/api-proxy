@@ -124,6 +124,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { Channel } from '@/types'
 import type { FingerprintSample, FingerprintTask } from '@/types/model-fingerprint'
 import { getModelFingerprint, startModelFingerprint, stopModelFingerprint, retryModelFingerprintSample, retryFailedModelFingerprint } from '@/features/channels/services/model-fingerprint'
+import { useLatestLoad } from '@/shared/composables/useLatestLoad'
 import { formatDateTime } from '@/shared/utils/datetime'
 import UiButton from '@/shared/ui/button/Button.vue'
 import UiSelect from '@/shared/ui/select/Select.vue'
@@ -135,6 +136,7 @@ const emit = defineEmits<{ busy: [value: boolean]; background: []; target: [targ
 const task = ref<FingerprintTask | null>(null)
 const running = computed(() => task.value?.status === 'loading' || task.value?.status === 'running')
 const pending = ref(true)
+const taskRequests = useLatestLoad(pending)
 const busy = computed(() => running.value || pending.value)
 const requestError = ref('')
 const error = computed(() => requestError.value || (['failed', 'interrupted'].includes(task.value?.status || '') ? task.value?.error : ''))
@@ -178,7 +180,6 @@ const status = computed(() => {
 })
 const urlIndex = ref(0)
 const keyIndex = ref(0)
-let controller: AbortController | null = null
 let pollTimer: ReturnType<typeof setTimeout> | undefined
 let disposed = false
 
@@ -226,7 +227,7 @@ const analysisReason = computed(() => {
 
 function stopViewing() {
   clearTimeout(pollTimer)
-  controller?.abort()
+  taskRequests.invalidate(false)
 }
 
 function applyTask(value: FingerprintTask | null, restoreTarget = false) {
@@ -239,78 +240,40 @@ function applyTask(value: FingerprintTask | null, restoreTarget = false) {
   if (running.value && !disposed) pollTimer = setTimeout(() => { void refresh(false) }, 2000)
 }
 
-async function refresh(restoreTarget = true) {
-  if (!props.channel.id) return
-  stopViewing()
-  const active = new AbortController()
-  controller = active
-  pending.value = true
+function requestTask(action: (signal: AbortSignal) => Promise<FingerprintTask | null>, failureMessage: string, restoreTarget = false) {
+  clearTimeout(pollTimer)
   requestError.value = ''
-  try {
-    const value = await getModelFingerprint(props.channel.id, active.signal)
-    if (!active.signal.aborted) applyTask(value, restoreTarget)
-  } catch (cause) {
-    if (!active.signal.aborted) requestError.value = cause instanceof Error ? cause.message : '读取检测任务失败'
-  } finally {
-    if (controller === active) pending.value = false
-  }
+  return taskRequests.run(action, value => applyTask(value, restoreTarget), cause => {
+    requestError.value = cause instanceof Error ? cause.message : failureMessage
+  })
+}
+
+async function refresh(restoreTarget = true) {
+  const channelId = props.channel.id
+  if (!channelId) return
+  return requestTask(signal => getModelFingerprint(channelId, signal), '读取检测任务失败', restoreTarget)
 }
 
 async function start() {
-  if (!canStart.value || busy.value || !props.channel.id) return
-  stopViewing()
-  const active = new AbortController()
-  controller = active
-  pending.value = true
-  requestError.value = ''
-  try {
-    const value = await startModelFingerprint(props.channel.id, {
-      model: props.model!.trim(), urlIndex: urlIndex.value, keyIndex: keyIndex.value, effort: props.effort
-    }, active.signal)
-    if (!active.signal.aborted) applyTask(value)
-  } catch (cause) {
-    if (!active.signal.aborted) {
-      requestError.value = cause instanceof Error ? cause.message : '开始检测失败'
-    }
-  } finally {
-    if (controller === active) pending.value = false
-  }
+  const channelId = props.channel.id
+  if (!canStart.value || busy.value || !channelId) return
+  return requestTask(signal => startModelFingerprint(channelId, {
+    model: props.model!.trim(), urlIndex: urlIndex.value, keyIndex: keyIndex.value, effort: props.effort
+  }, signal), '开始检测失败')
 }
 
 async function cancel() {
-  if (!props.channel.id || !task.value || pending.value) return
-  stopViewing()
-  const active = new AbortController()
-  controller = active
-  pending.value = true
-  requestError.value = ''
-  try {
-    const value = await stopModelFingerprint(props.channel.id, task.value.id, active.signal)
-    if (!active.signal.aborted) applyTask(value)
-  } catch (cause) {
-    if (!active.signal.aborted) requestError.value = cause instanceof Error ? cause.message : '停止检测失败'
-  } finally {
-    if (controller === active) pending.value = false
-  }
+  const channelId = props.channel.id, current = task.value
+  if (!channelId || !current || pending.value) return
+  return requestTask(signal => stopModelFingerprint(channelId, current.id, signal), '停止检测失败')
 }
 
 async function retry(index?: number) {
-  if (!props.channel.id || !task.value || busy.value || targetChanged.value) return
-  stopViewing()
-  const active = new AbortController()
-  controller = active
-  pending.value = true
-  requestError.value = ''
-  try {
-    const value = index === undefined
-      ? await retryFailedModelFingerprint(props.channel.id, task.value.id, active.signal)
-      : await retryModelFingerprintSample(props.channel.id, task.value.id, index, active.signal)
-    if (!active.signal.aborted) applyTask(value, true)
-  } catch (cause) {
-    if (!active.signal.aborted) requestError.value = cause instanceof Error ? cause.message : '重试样本失败'
-  } finally {
-    if (controller === active) pending.value = false
-  }
+  const channelId = props.channel.id, current = task.value
+  if (!channelId || !current || busy.value || targetChanged.value) return
+  return requestTask(signal => index === undefined
+    ? retryFailedModelFingerprint(channelId, current.id, signal)
+    : retryModelFingerprintSample(channelId, current.id, index, signal), '重试样本失败', true)
 }
 
 watch(busy, value => { if (!disposed) emit('busy', value) }, { immediate: true })

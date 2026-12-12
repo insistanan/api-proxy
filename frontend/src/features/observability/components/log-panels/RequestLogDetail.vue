@@ -88,7 +88,8 @@ import UiBadge from '@/shared/ui/feedback/Badge.vue'
 import UiTabs from '@/shared/ui/navigation/Tabs.vue'
 import UiSelect from '@/shared/ui/select/Select.vue'
 // 完整详情按需加载，共用日志 store 缓存；一次只挂载一个阶段的正文。
-import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import { computed, ref, shallowRef, watch } from 'vue'
+import { useLatestLoad } from '@/shared/composables/useLatestLoad'
 import { useLogSession } from '@/features/observability/composables/useLogSession'
 import { getLogAttempts, latestStreamOutput, logStatus, requestInputLog } from '@/features/observability/utils/logConversation'
 import type { RequestLogEntry, SystemLogDetail } from '@/types/logs'
@@ -111,7 +112,7 @@ const selectedAttempt = ref(0)
 const selectedCallAttemptId = ref('')
 const headersOpen = ref(false)
 const synthOpen = ref(false)
-let revision = 0
+const reads = useLatestLoad(loading)
 const attempts = computed(() => getLogAttempts(detail.value?.trafficLogs || []))
 const attemptItems = computed(() => attempts.value.map((attempt, index) => ({ title: attempt.label, value: index })))
 const currentAttempt = computed(() => attempts.value[selectedAttempt.value])
@@ -136,17 +137,12 @@ const synth = computed(() => latestStreamOutput(detail.value?.trafficLogs || [],
 const parentRequestId = computed(() => detail.value?.requestLogs?.find(log => log.parentRequestId)?.parentRequestId || '')
 
 async function load(force = false) {
-  const version = ++revision
-  loading.value = true
   error.value = ''
-  try {
-    const result = await logs.loadDetail(props.requestId, undefined, force)
-    if (version !== revision) return
+  return reads.run(() => logs.loadDetail(props.requestId, undefined, force), result => {
     detail.value = result
     selectedAttempt.value = Math.max(0, attempts.value.length - 1)
     selectedCallAttemptId.value = result.requestLogs?.[result.requestLogs.length - 1]?.attemptId || ''
-  } catch (failure) { if (version === revision) error.value = failure instanceof Error ? failure.message : '加载请求详情失败' }
-  finally { if (version === revision) loading.value = false }
+  }, failure => { error.value = failure instanceof Error ? failure.message : '加载请求详情失败' })
 }
 async function copyId() {
   if (!await copyText(props.requestId, '请求 ID 已复制')) error.value = '复制请求 ID 失败'
@@ -183,7 +179,6 @@ watch(() => [logs.storage?.maintenance.expiredBodies, logs.storage?.maintenance.
     void load(true)
   }
 })
-onBeforeUnmount(() => { revision++ })
 </script>
 
 <style scoped>

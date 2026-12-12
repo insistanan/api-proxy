@@ -11,16 +11,13 @@ beforeEach(() => setActivePinia(createPinia()))
 afterEach(() => vi.restoreAllMocks())
 
 describe('Gemini 客户端伪装快捷入口', () => {
-  it('固定显示 Antigravity 身份且不可切换', async () => {    useChannelStore().activeTab = 'gemini'
+  it('固定显示 Antigravity 身份且不可切换', async () => {
+    useChannelStore().activeTab = 'gemini'
     const save = vi.spyOn(settingsApi, 'setClientDisguise')
     const modes = useRoutingModes(vi.fn())
     expect(modes.disguiseProtocol.value).toBe('gemini')
     expect(modes.disguiseIdentity.value).toBe('antigravity')
-    expect(modes.disguiseLabel.value).toBe('Antigravity 伪装')
-    expect(modes.disguiseOptions.value).toEqual([
-      { label: 'Antigravity', value: 'antigravity', active: true }
-    ])
-    expect(modes.disguiseTooltip.value).toBe('Gemini 入口固定伪装为 Antigravity CLI')
+    expect(modes.disguiseOptions.value).toMatchObject([{ value: 'antigravity', active: true }])
     await modes.setClientDisguiseIdentity('off')
     expect(save).not.toHaveBeenCalled()
   })

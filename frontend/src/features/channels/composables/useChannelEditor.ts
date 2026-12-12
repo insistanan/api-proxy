@@ -48,7 +48,7 @@ function normalizeClientIdentityMode(mode: string | undefined, serviceType: stri
 }
 
 // 协议专属字段集中初始化，新建与跨协议复制使用同一份默认值。
-function defaultProtocolForm(channelType: string) {
+function defaultProtocolForm(channelType: ApiTab) {
   return {
     cacheKeepalive: defaultCacheKeepalive(),
     visionCapable: isConversationProtocol(channelType),
@@ -76,7 +76,7 @@ function defaultProtocolForm(channelType: string) {
 }
 
 /** 新渠道的默认草稿。所有对话协议默认支持原生图片理解。 */
-export function defaultChannelForm(channelType: string) {
+export function defaultChannelForm(channelType: ApiTab) {
   return {
     ...defaultProtocolForm(channelType),
     maxConcurrency: 5 as number | string | null,
@@ -122,20 +122,13 @@ export function cloneModelMapping(mapping?: Record<string, string[]>): Record<st
 
 /** 按已清理的映射同步源键顺序：保留顺序里仍存在的键，映射中新增的键追加到末尾。 */
 export function syncModelMappingOrder(order: string[] | undefined, mapping: Record<string, string[]>): string[] {
-  const known = new Set(Object.keys(mapping))
+  const remaining = new Set(Object.keys(mapping))
   const synced: string[] = []
   for (const rawSource of order || []) {
     const source = rawSource.trim()
-    if (known.has(source) && !synced.includes(source)) {
-      synced.push(source)
-    }
+    if (remaining.delete(source)) synced.push(source)
   }
-  for (const source of Object.keys(mapping)) {
-    if (!synced.includes(source)) {
-      synced.push(source)
-    }
-  }
-  return synced
+  return [...synced, ...remaining]
 }
 
 /**
@@ -195,7 +188,7 @@ export function buildImagesOutputSettings(form: ChannelFormState) {
 
 export function buildChannelPayload(
   form: ChannelFormState,
-  channelType: string,
+  channelType: ApiTab,
   isEditing: boolean,
   imagesExtraParams?: Record<string, string>,
   extraParams?: Record<string, string>
@@ -203,17 +196,14 @@ export function buildChannelPayload(
   if (!isPositiveInteger(form.maxBranchConcurrency)) throw new Error('渠道分支并发上限必须是大于零的整数')
   const isImages = channelType === 'images'
   const isChat = channelType === 'chat'
-  // 只有对话类入口会注入伪装身份，其余协议固定继承全局设置。
-  const supportsClientIdentity = supportsChannelClientIdentity(channelType)
-  // Embeddings / Decisions 是纯透传协议，不参与图片理解与对话调度。
-  const supportsConversationFeatures = !isImages && channelType !== 'embeddings' && channelType !== 'decisions'
+  const supportsConversationFeatures = isConversationProtocol(channelType)
   const urls = deduplicateBaseUrls(form)
   const mapping = isChat ? {} : cloneModelMapping(form.modelMapping)
   const channel: Omit<Channel, 'id' | 'index' | 'latency'> = {
     cacheKeepalive: buildCacheKeepalive(form.cacheKeepalive, supportsCacheKeepalive(channelType, form.serviceType)),
     maxConcurrency: Number(form.maxConcurrency),
     maxBranchConcurrency: Number(form.maxBranchConcurrency),
-    clientIdentityMode: supportsClientIdentity ? form.clientIdentityMode : 'inherit',
+    clientIdentityMode: supportsConversationFeatures ? form.clientIdentityMode : 'inherit',
     name: form.name.trim(),
     serviceType: form.serviceType as Channel['serviceType'],
     responsesModel: isImages && form.serviceType === 'responses' ? form.responsesModel.trim() : '',
@@ -268,7 +258,7 @@ function isPersistableStatus(value: string | undefined): value is ChannelStatus 
 }
 
 /** 渠道编辑器：草域草稿 + 载入编辑目标。 */
-export function useChannelEditor(channelType: MaybeRefOrGetter<string>) {
+export function useChannelEditor(channelType: MaybeRefOrGetter<ApiTab>) {
   const form = reactive<ChannelFormState>(defaultChannelForm(toValue(channelType)))
 
   /** 重置为默认草稿（取消/新建）。 */
@@ -289,7 +279,7 @@ export function useChannelEditor(channelType: MaybeRefOrGetter<string>) {
     form.serviceType = normalizeUpstreamProtocol(channel.serviceType)
     // 只对支持伪装的入口协议保留配置，避免误显示与回写。
     // 旧版 compatibility（按协议强制伪装）无损映射为新值，保存后不再产生旧值。
-    form.clientIdentityMode = supportsChannelClientIdentity(currentChannelType)
+    form.clientIdentityMode = supportsConversationFeatures
       ? normalizeClientIdentityMode(channel.clientIdentityMode, channel.serviceType)
       : 'inherit'
     // 前端 Channel.status 含运行时衍生值（''/error/healthy 等，来自 dashboard 合并）；

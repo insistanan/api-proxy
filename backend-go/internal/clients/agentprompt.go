@@ -213,10 +213,10 @@ func SaveAgentPrompt(agent string, req SaveAgentPromptRequest) (AgentPromptSaveR
 	if err != nil {
 		return AgentPromptSaveResult{}, fmt.Errorf("解析 %s 提示词文件路径失败: %w", spec.displayName, err)
 	}
-	if !checkAgentPromptWritable(path) {
+	if issue := probeAgentPromptWriteError(path); issue != "" {
 		return AgentPromptSaveResult{}, &AgentPromptWriteError{
 			Message: fmt.Sprintf("%s 提示词文件不可写（可能只读或无写入权限）: %s", spec.displayName, path),
-			Detail:  probeAgentPromptWriteError(path),
+			Detail:  issue,
 		}
 	}
 	previous, err := filetxn.Read(path)
@@ -281,8 +281,8 @@ func ApplyAgentPromptToAll(content string) (AgentPromptApplyAllResult, error) {
 
 // writeAgentPrompt 备份并原子替换单个提示词文件，返回可读错误（成功为空串）。
 func writeAgentPrompt(path string, data []byte) string {
-	if !checkAgentPromptWritable(path) {
-		return fmt.Sprintf("文件不可写（可能只读或无写入权限）: %s；%s", path, probeAgentPromptWriteError(path))
+	if issue := probeAgentPromptWriteError(path); issue != "" {
+		return fmt.Sprintf("文件不可写（可能只读或无写入权限）: %s；%s", path, issue)
 	}
 	previous, err := filetxn.Read(path)
 	if err != nil {
@@ -300,41 +300,17 @@ func writeAgentPrompt(path string, data []byte) string {
 // 因此沿父目录向上找到最近存在的目录，探测能否创建临时文件即可。
 // 目录缺失本身不算不可写，首次保存会自动创建。
 func checkAgentPromptWritable(path string) bool {
-	if file, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0600); err == nil {
-		file.Close()
-		return true
-	} else if !os.IsNotExist(err) {
-		return false
-	}
-	dir := filepath.Dir(path)
-	for {
-		info, err := os.Stat(dir)
-		if err == nil {
-			if !info.IsDir() {
-				return false
-			}
-			probe, err := os.CreateTemp(dir, ".agent-prompt-writable-test-*")
-			if err != nil {
-				return false
-			}
-			name := probe.Name()
-			probe.Close()
-			return os.Remove(name) == nil
-		}
-		if !os.IsNotExist(err) {
-			return false
-		}
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			return false
-		}
-		dir = parent
-	}
+	return probeAgentPromptWriteError(path) == ""
 }
 
-// probeAgentPromptWriteError 生成不可写原因的可读描述，用于错误详情展示。
+// probeAgentPromptWriteError 返回不可写原因，可写时返回空字符串。
 func probeAgentPromptWriteError(path string) string {
-	if _, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0600); err != nil && !os.IsNotExist(err) {
+	if file, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0600); err == nil {
+		if err := file.Close(); err != nil {
+			return fmt.Sprintf("关闭文件 %s 失败: %v", path, err)
+		}
+		return ""
+	} else if !os.IsNotExist(err) {
 		return fmt.Sprintf("打开文件 %s 失败: %v", path, err)
 	}
 	dir := filepath.Dir(path)
@@ -349,11 +325,14 @@ func probeAgentPromptWriteError(path string) string {
 				return fmt.Sprintf("目录 %s 无法创建临时文件: %v", dir, err)
 			}
 			name := probe.Name()
-			probe.Close()
+			closeErr := probe.Close()
 			if err := os.Remove(name); err != nil {
 				return fmt.Sprintf("目录 %s 无法删除临时文件: %v", dir, err)
 			}
-			return "未知原因，请检查文件属性与运行用户权限"
+			if closeErr != nil {
+				return fmt.Sprintf("目录 %s 无法关闭临时文件: %v", dir, closeErr)
+			}
+			return ""
 		}
 		if !os.IsNotExist(err) {
 			return fmt.Sprintf("目录不存在或不可访问: %s（%v）", dir, err)

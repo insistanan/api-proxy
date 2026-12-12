@@ -13,7 +13,6 @@
   </div>
 
   <div class="pt-2">
-    <div v-if="copyNotice" class="text-xs text-muted-foreground mb-3" role="status">{{ copyNotice }}</div>
     <!-- 现有密钥列表 -->
     <div v-if="form.apiKeys.length" class="mb-4">
       <div>
@@ -160,7 +159,7 @@ import type { useChannelModal } from '@/features/channels/composables/useChannel
 
 const props = defineProps<{ editor: ReturnType<typeof useChannelModal> }>()
 const {
-  form, copyNotice, duplicateKeyIndex, keyModelsStatus, maskApiKey,
+  form, duplicateKeyIndex, keyModelsStatus, maskApiKey,
   moveApiKeyToTop, moveApiKeyToBottom, copiedKeyIndex, copyApiKey,
   removeApiKey, newApiKey, apiKeyError, addApiKey, handleApiKeyInput
 } = props.editor

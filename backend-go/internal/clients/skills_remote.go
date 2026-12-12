@@ -317,14 +317,9 @@ func loadRemoteSkillAt(ctx context.Context, owner, repository, commit, skillFile
 		return nil, err
 	}
 
-	var totalSize int64
 	fileInfo := make([]remoteSkillFileInfo, 0, len(files))
 	containsScripts := false
 	for relative, content := range files {
-		totalSize += int64(len(content))
-		if totalSize > maxRemoteSkillTotalBytes {
-			return nil, fmt.Errorf("远程 Skill 总大小超过 %d MB", maxRemoteSkillTotalBytes/(1<<20))
-		}
 		fileInfo = append(fileInfo, remoteSkillFileInfo{Path: relative, Size: int64(len(content))})
 		lower := strings.ToLower(relative)
 		if strings.HasPrefix(lower, "scripts/") || strings.Contains(lower, "/scripts/") {

@@ -45,9 +45,7 @@ func ResponsesResponse(body []byte) (*types.GeminiResponse, error) {
 		if err != nil {
 			return nil, err
 		}
-		if itemRefused {
-			refused = true
-		}
+		refused = refused || itemRefused
 		parts = append(parts, itemParts...)
 	}
 

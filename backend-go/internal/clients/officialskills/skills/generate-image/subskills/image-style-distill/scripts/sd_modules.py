@@ -19,6 +19,7 @@ from PIL import Image
 import sd_draw as D
 from sd_draw import Rect, capsule, draw_lines, fit_paragraph, font, tracked, wrap
 from board_draw import board_footer, draw_chips, module_title as shared_module_title, panel
+from board_validation import MANDATORY_TAGS
 
 AMBER = (255, 205, 112)
 AMBER_FILL = (255, 205, 112, 30)
@@ -28,7 +29,6 @@ KEY_CN = {"low": "低调", "mid": "中间调", "high": "高调"}
 KEY_FULL = {"low": "低调主导", "mid": "中间调", "high": "高调主导"}
 KEY_EN = {"low": "LOW-KEY", "mid": "MID-KEY", "high": "HIGH-KEY"}
 KEY_COLOR = {"low": AMBER, "mid": D.SAGE_TEXT, "high": (237, 234, 227, 255)}
-MANDATORY_TAGS = ("明度基调", "线条定量", "色块层数", "负向形态", "签名禁令")
 CIRCLED = "①②③④⑤⑥⑦⑧⑨⑩"
 IRON_NUMS = "①②③"
 IRON_RULES = (

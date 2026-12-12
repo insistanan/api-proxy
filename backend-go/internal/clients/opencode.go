@@ -349,11 +349,11 @@ func mergeOpenCodeV2Model(existing map[string]interface{}, model SaveOpenCodeMod
 	delete(existing, "options")
 
 	capabilities := copyObject(objectValue(existing["capabilities"]))
-	capabilities["input"] = stringListInterface(inputs)
+	capabilities["input"] = inputs
 	if len(outputs) > 0 {
-		capabilities["output"] = stringListInterface(outputs)
+		capabilities["output"] = outputs
 	} else if _, configured := capabilities["output"]; !configured {
-		capabilities["output"] = stringListInterface([]string{"text"})
+		capabilities["output"] = []string{"text"}
 	}
 	existing["capabilities"] = capabilities
 
@@ -415,14 +415,6 @@ func mergeOpenCodeV2Variants(raw interface{}, variants map[string]SaveOpenCodeVa
 		setOptionalObject(entry, "settings", settings)
 		delete(entry, "reasoningEffort")
 		result = append(result, entry)
-	}
-	return result
-}
-
-func stringListInterface(values []string) []interface{} {
-	result := make([]interface{}, 0, len(values))
-	for _, value := range values {
-		result = append(result, value)
 	}
 	return result
 }

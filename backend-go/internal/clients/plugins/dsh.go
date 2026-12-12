@@ -6,10 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -59,6 +59,14 @@ func readDSHManifest(profile string) (string, []byte, gjson.Result, error) {
 		return "", nil, manifest, fmt.Errorf("DSH bundles 必须为字符串数组")
 	}
 	return path, raw, manifest, nil
+}
+
+func readCheckedDSHManifest(profile, revision string) (string, []byte, gjson.Result, error) {
+	path, raw, manifest, err := readDSHManifest(profile)
+	if err == nil {
+		err = filetxn.CheckRevision(revision, raw)
+	}
+	return path, raw, manifest, err
 }
 
 func dshProfiles() ([]string, error) {
@@ -267,8 +275,7 @@ func parseDSHIndexEntry(address, profile, name string, rawDescription json.RawMe
 	case "npm":
 		entry.Target = name + "@" + version.Version
 		if version.Source.Registry != "" {
-			parsed, err := url.Parse(version.Source.Registry)
-			if err != nil || parsed.Scheme != "https" || parsed.User != nil || parsed.Host == "" {
+			if _, err := httpsSource(version.Source.Registry); err != nil {
 				return Entry{}, fmt.Errorf("DSH npm registry 必须为 HTTPS")
 			}
 			entry.Target += "\n" + version.Source.Registry
@@ -321,18 +328,11 @@ func (s *Service) executeDSH(ctx context.Context, action Action) (Outcome, error
 		return Outcome{}, fmt.Errorf("desktop profile 需要 Desktop 自带命令载体")
 	}
 	if action.Operation == "repair" {
-		_, raw, _, err := readDSHManifest(action.Profile)
+		_, _, _, err := readCheckedDSHManifest(action.Profile, action.Revision)
 		if err != nil {
 			return Outcome{}, err
 		}
-		if err := filetxn.CheckRevision(action.Revision, raw); err != nil {
-			return Outcome{}, err
-		}
-		output, err := run(ctx, "dsh", "plugin", "--profile", action.Profile, "install")
-		if err != nil {
-			return Outcome{Committed: true}, err
-		}
-		return Outcome{Message: "原生依赖重装已完成，请核对 profile 后再启动 DSH。" + shortOutput(output), Committed: true}, nil
+		return runAction(ctx, "dsh", "原生依赖重装已完成，请核对 profile 后再启动 DSH。", "plugin", "--profile", action.Profile, "install")
 	}
 	if action.Operation == "install" {
 		entry, err := s.catalogEntry("dsh", action.Profile, action.ID)
@@ -342,24 +342,17 @@ func (s *Service) executeDSH(ctx context.Context, action Action) (Outcome, error
 		if !entry.Installable || entry.Target == "" {
 			return Outcome{}, fmt.Errorf("请先在当前 profile 的发现列表选择可安装版本")
 		}
-		_, raw, _, err := readDSHManifest(action.Profile)
+		_, _, _, err = readCheckedDSHManifest(action.Profile, action.Revision)
 		if err != nil {
-			return Outcome{}, err
-		}
-		if err := filetxn.CheckRevision(action.Revision, raw); err != nil {
 			return Outcome{}, err
 		}
 		before, err := s.listDSH(ctx, action.Profile, false)
 		if err != nil {
 			return Outcome{}, err
 		}
-		knownMarket := false
-		for _, market := range before.Markets {
-			if market.Source == entry.Marketplace {
-				knownMarket = true
-			}
-		}
-		if !knownMarket {
+		if !slices.ContainsFunc(before.Markets, func(market Market) bool {
+			return market.Source == entry.Marketplace
+		}) {
 			return Outcome{}, fmt.Errorf("插件来源已移除，请刷新发现列表")
 		}
 		wasDisabled := false
@@ -376,9 +369,9 @@ func (s *Service) executeDSH(ctx context.Context, action Action) (Outcome, error
 		if registry != "" {
 			args = append(args, "--registry="+registry)
 		}
-		output, err := run(ctx, "dsh", args...)
+		outcome, err := runAction(ctx, "dsh", "安装命令已完成，请刷新核对组合包选择及加载状态。", args...)
 		if err != nil {
-			return Outcome{Committed: true}, err
+			return outcome, err
 		}
 		if wasDisabled {
 			err = withDSHLock(action.Profile, func() error {
@@ -392,7 +385,7 @@ func (s *Service) executeDSH(ctx context.Context, action Action) (Outcome, error
 				return Outcome{Committed: true}, fmt.Errorf("版本已安装，但保留停用选择失败: %w", err)
 			}
 		}
-		return Outcome{Message: "安装命令已完成，请刷新核对组合包选择及加载状态。" + shortOutput(output), Committed: true}, err
+		return outcome, nil
 	}
 	listing, err := s.listDSH(ctx, action.Profile, false)
 	if err != nil {
@@ -415,22 +408,15 @@ func (s *Service) executeDSH(ctx context.Context, action Action) (Outcome, error
 		if !selected.Removable {
 			return Outcome{}, fmt.Errorf("此组合包受原生环境保护，不支持移除")
 		}
-		output, err := run(ctx, "dsh", "plugin", "--profile", action.Profile, "remove", action.ID)
-		if err != nil {
-			return Outcome{Committed: true}, err
-		}
-		return Outcome{Message: "移除命令已完成，请刷新核对。" + shortOutput(output), Committed: true}, err
+		return runAction(ctx, "dsh", "移除命令已完成，请刷新核对。", "plugin", "--profile", action.Profile, "remove", action.ID)
 	}
 	if action.Operation != "toggle" || !selected.Manageable {
 		return Outcome{}, fmt.Errorf("此操作不受支持: %s", selected.Reason)
 	}
 	var committed bool
 	err = withDSHLock(action.Profile, func() error {
-		path, raw, manifest, err := readDSHManifest(action.Profile)
+		path, raw, manifest, err := readCheckedDSHManifest(action.Profile, action.Revision)
 		if err != nil {
-			return err
-		}
-		if err := filetxn.CheckRevision(action.Revision, raw); err != nil {
 			return err
 		}
 		err = writeDSHBundleSelection(path, raw, manifest, action.ID, action.Enabled)
@@ -527,17 +513,13 @@ func (s *Service) dshMarket(profile, operation, source, revision string) (Outcom
 	if profile == "desktop" {
 		return Outcome{}, fmt.Errorf("desktop profile 由 Desktop 管理")
 	}
-	parsed, err := url.Parse(source)
-	if err != nil || parsed.Scheme != "https" || parsed.Host == "" || parsed.User != nil {
+	if _, err := httpsSource(source); err != nil {
 		return Outcome{}, fmt.Errorf("索引源必须为 HTTPS URL")
 	}
 	var committed bool
-	err = withDSHLock(profile, func() error {
-		manifestPath, manifestRaw, _, err := readDSHManifest(profile)
+	err := withDSHLock(profile, func() error {
+		manifestPath, _, _, err := readCheckedDSHManifest(profile, revision)
 		if err != nil {
-			return err
-		}
-		if err := filetxn.CheckRevision(revision, manifestRaw); err != nil {
 			return err
 		}
 		path := filepath.Join(filepath.Dir(manifestPath), "cordis.patch.yml")

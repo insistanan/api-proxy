@@ -38,4 +38,8 @@
 imagePolicy 为 none 时不配图；optional 时有合适的画面再配；encouraged 时群里很久没图了，可以配一张和当前话题有关的图。图里不能有文字和代码。image.prompt 用中文，不超过 200 字；caption 不超过 30 字。
 
 不配图时，直接输出要发的话，一行一条，不加引号、昵称或任何说明。
-配图时只输出 JSON：{"messages":["要发的话"],"image":{"prompt":"画面描述","caption":"配文"}}
+配图时按输出契约给出 JSON 对象。
+
+仅配图时的输出契约（不配图仍按上文直接发言）
+{{json_output}}
+{"messages":["要发的话"],"image":{"prompt":"中文画面描述","caption":"配文"}}

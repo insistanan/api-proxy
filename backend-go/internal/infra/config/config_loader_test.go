@@ -28,6 +28,16 @@ func waitForConfig(t *testing.T, cm *ConfigManager, check func(Config) bool, des
 	t.Fatalf("等待配置生效超时: %s", desc)
 }
 
+func newWatcherTestManager(t *testing.T, configFile string) *ConfigManager {
+	t.Helper()
+	cm, err := NewConfigManager(configFile)
+	require.NoError(t, err, "创建配置管理器失败")
+	t.Cleanup(func() { require.NoError(t, cm.Close(), "关闭配置管理器失败") })
+	_, err = cm.AddChannel("messages", UpstreamConfig{UpstreamIdentity: UpstreamIdentity{Name: "ch-0", BaseURL: "https://a.example.com", APIKeys: []string{"k0"}}})
+	require.NoError(t, err, "添加渠道失败")
+	return cm
+}
+
 // 连续备份必须分别保留完整内容，不能因时间戳相同而覆盖。
 func TestConfigBackupsKeepEachSnapshot(t *testing.T) {
 	dir := t.TempDir()
@@ -79,21 +89,15 @@ func TestBackupCleanupKeepsUnrelatedEntries(t *testing.T) {
 func TestWatcherSurvivesAtomicReplacements(t *testing.T) {
 	dir := t.TempDir()
 	configFile := filepath.Join(dir, "config.json")
-
-	cm, err := NewConfigManager(configFile)
-	require.NoError(t, err, "创建配置管理器失败: %v", err)
-	t.Cleanup(func() { _ = cm.Close() })
-
-	if _, err := cm.AddChannel("messages", UpstreamConfig{UpstreamIdentity: UpstreamIdentity{Name: "ch-0", BaseURL: "https://a.example.com", APIKeys: []string{"k0"}}}); err != nil {
-		t.Fatalf("添加渠道失败: %v", err)
-	}
+	cm := newWatcherTestManager(t, configFile)
 
 	// 外部原子替换（写临时文件 + rename，模拟编辑器或其他进程的原子保存）。
 	externalWrite := func(name string) {
 		t.Helper()
 		cfg := cm.GetConfig()
 		cfg.Upstream = append(cfg.Upstream, UpstreamConfig{UpstreamIdentity: UpstreamIdentity{ID: name, Name: name, BaseURL: "https://b.example.com", APIKeys: []string{"k1"}}, UpstreamScheduling: UpstreamScheduling{Status: ChannelStatusActive, MaxConcurrency: upstreamcontrol.DefaultConcurrency}})
-		data, _ := json.MarshalIndent(cfg, "", "  ")
+		data, err := json.MarshalIndent(cfg, "", "  ")
+		require.NoError(t, err)
 		tmp := filepath.Join(dir, ".external-write.tmp")
 		require.NoError(t, os.WriteFile(tmp, data, 0o600))
 		require.NoError(t, os.Rename(tmp, configFile))
@@ -116,14 +120,7 @@ func TestWatcherSurvivesAtomicReplacements(t *testing.T) {
 func TestWatcherSurvivesBriefDeleteAndRecreate(t *testing.T) {
 	dir := t.TempDir()
 	configFile := filepath.Join(dir, "config.json")
-
-	cm, err := NewConfigManager(configFile)
-	require.NoError(t, err, "创建配置管理器失败: %v", err)
-	t.Cleanup(func() { _ = cm.Close() })
-
-	if _, err := cm.AddChannel("messages", UpstreamConfig{UpstreamIdentity: UpstreamIdentity{Name: "ch-0", BaseURL: "https://a.example.com", APIKeys: []string{"k0"}}}); err != nil {
-		t.Fatalf("添加渠道失败: %v", err)
-	}
+	cm := newWatcherTestManager(t, configFile)
 
 	// 删除文件：当前快照必须保留（不得触发创建默认配置覆盖用户数据）。
 	require.NoError(t, os.Remove(configFile))
@@ -135,7 +132,8 @@ func TestWatcherSurvivesBriefDeleteAndRecreate(t *testing.T) {
 	// 恢复（带新增渠道）：重载生效。
 	cfg := cm.GetConfig()
 	cfg.Upstream = append(cfg.Upstream, UpstreamConfig{UpstreamIdentity: UpstreamIdentity{ID: "ch-restored", Name: "ch-restored", BaseURL: "https://r.example.com", APIKeys: []string{"k1"}}, UpstreamScheduling: UpstreamScheduling{Status: ChannelStatusActive, MaxConcurrency: upstreamcontrol.DefaultConcurrency}})
-	data, _ := json.MarshalIndent(cfg, "", "  ")
+	data, err := json.MarshalIndent(cfg, "", "  ")
+	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(configFile, data, 0o600))
 	waitForConfig(t, cm, func(c Config) bool { return len(c.Upstream) == 2 }, "删建恢复后重载")
 }
@@ -144,14 +142,7 @@ func TestWatcherSurvivesBriefDeleteAndRecreate(t *testing.T) {
 func TestInvalidJSONKeepsLastValidSnapshot(t *testing.T) {
 	dir := t.TempDir()
 	configFile := filepath.Join(dir, "config.json")
-
-	cm, err := NewConfigManager(configFile)
-	require.NoError(t, err, "创建配置管理器失败: %v", err)
-	t.Cleanup(func() { _ = cm.Close() })
-
-	if _, err := cm.AddChannel("messages", UpstreamConfig{UpstreamIdentity: UpstreamIdentity{Name: "ch-0", BaseURL: "https://a.example.com", APIKeys: []string{"k0"}}}); err != nil {
-		t.Fatalf("添加渠道失败: %v", err)
-	}
+	cm := newWatcherTestManager(t, configFile)
 
 	// 外部写入无效 JSON（截断的配置）。
 	require.NoError(t, os.WriteFile(configFile, []byte(`{"upstream": [ {"name": "bro`), 0o600))
@@ -167,25 +158,23 @@ func TestInvalidJSONKeepsLastValidSnapshot(t *testing.T) {
 
 	// 恢复有效内容后重载正常。
 	cfg := cm.GetConfig()
-	data, _ := json.MarshalIndent(cfg, "", "  ")
+	cfg.Upstream[0].Name = "ch-recovered"
+	data, err := json.MarshalIndent(cfg, "", "  ")
+	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(configFile, data, 0o600))
-	waitForConfig(t, cm, func(c Config) bool { return len(c.Upstream) == 1 }, "恢复有效文件后重载")
+	waitForConfig(t, cm, func(c Config) bool { return len(c.Upstream) == 1 && c.Upstream[0].Name == "ch-recovered" }, "恢复有效文件后重载")
 }
 
 // 自身提交不能被 watcher 重载后再次保存，否则形成无限循环。
 func TestSelfCommitDoesNotTriggerReloadLoop(t *testing.T) {
 	dir := t.TempDir()
 	configFile := filepath.Join(dir, "config.json")
-
-	cm, err := NewConfigManager(configFile)
-	require.NoError(t, err, "创建配置管理器失败: %v", err)
-	t.Cleanup(func() { _ = cm.Close() })
-
-	if _, err := cm.AddChannel("messages", UpstreamConfig{UpstreamIdentity: UpstreamIdentity{Name: "ch-0", BaseURL: "https://a.example.com", APIKeys: []string{"k0"}}}); err != nil {
-		t.Fatalf("添加渠道失败: %v", err)
-	}
+	newWatcherTestManager(t, configFile)
 
 	first, err := os.ReadFile(configFile)
+	require.NoError(t, err)
+	backupDir := filepath.Join(dir, "backups")
+	firstBackups, err := os.ReadDir(backupDir)
 	require.NoError(t, err)
 
 	// 等待远超防抖窗口 + 重载窗口：若存在"保存→重载→再保存"循环，
@@ -197,9 +186,9 @@ func TestSelfCommitDoesNotTriggerReloadLoop(t *testing.T) {
 	require.False(t, string(first) != string(second), "自身提交后磁盘内容被再次改写（存在循环保存）")
 
 	// 备份数量有界（maxBackups=10）。
-	backupDir := filepath.Join(dir, "backups")
 	entries, err := os.ReadDir(backupDir)
 	require.NoError(t, err)
+	require.Len(t, entries, len(firstBackups), "自身提交后不应继续创建备份")
 	require.False(t, len(entries) > maxBackups, "备份数量超界: %d", len(entries))
 }
 
@@ -207,14 +196,7 @@ func TestSelfCommitDoesNotTriggerReloadLoop(t *testing.T) {
 func TestFailedCommitKeepsSnapshotConsistent(t *testing.T) {
 	dir := t.TempDir()
 	blocked := filepath.Join(dir, "blocked")
-
-	cm, err := NewConfigManager(filepath.Join(blocked, "config.json"))
-	require.NoError(t, err, "创建配置管理器失败: %v", err)
-	t.Cleanup(func() { _ = cm.Close() })
-
-	if _, err := cm.AddChannel("messages", UpstreamConfig{UpstreamIdentity: UpstreamIdentity{Name: "ch-0", BaseURL: "https://a.example.com", APIKeys: []string{"k0"}}}); err != nil {
-		t.Fatalf("添加渠道失败: %v", err)
-	}
+	cm := newWatcherTestManager(t, filepath.Join(blocked, "config.json"))
 
 	// 占位：删除配置文件并以同名目录占位，使原子替换必然失败
 	// （rename 到目录报错）→ 提交点前失败。
@@ -222,8 +204,8 @@ func TestFailedCommitKeepsSnapshotConsistent(t *testing.T) {
 	require.NoError(t, os.Mkdir(filepath.Join(blocked, "config.json"), 0o700))
 
 	before := cm.GetConfig()
-	_, err = cm.AddChannel("messages", UpstreamConfig{UpstreamIdentity: UpstreamIdentity{Name: "ch-fail", BaseURL: "https://f.example.com", APIKeys: []string{"kf"}}})
-	require.Error(t, err, "提交应失败（备份目录被占位文件阻塞）")
+	_, err := cm.AddChannel("messages", UpstreamConfig{UpstreamIdentity: UpstreamIdentity{Name: "ch-fail", BaseURL: "https://f.example.com", APIKeys: []string{"kf"}}})
+	require.Error(t, err, "配置文件被同名目录占位时提交应失败")
 	if atomicfile.IsCommitted(err) {
 		// 备份失败发生在提交点之前：必须是未提交错误。
 		t.Fatalf("提交点前失败不得标记已提交: %v", err)

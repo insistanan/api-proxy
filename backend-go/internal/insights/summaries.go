@@ -299,15 +299,8 @@ func (s *Service) generatePersona(ctx context.Context, job Job) error {
 	now := time.Now().UnixMilli()
 	resultSQL, err := tx.ExecContext(ctx, `UPDATE members SET persona=?,persona_summary_count=?,persona_updated_at=?,joined_at=CASE WHEN joined_at=0 THEN ? ELSE joined_at END
 		WHERE member_key=? AND persona_locked=0 AND persona_updated_at=?`, persona, member.SummaryCount, now, now, member.Key, member.PersonaUpdatedAt)
-	if err != nil {
+	if err := requireAffectedRow(resultSQL, err, ErrConflict); err != nil {
 		return err
-	}
-	count, err := resultSQL.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if count == 0 {
-		return ErrConflict
 	}
 	if member.JoinedAt == 0 {
 		name := member.Nickname

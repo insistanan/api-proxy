@@ -8,6 +8,7 @@ import (
 	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"insistanan/api-proxy/internal/protocol/converters"
 	"insistanan/api-proxy/internal/protocol/types"
+	"io"
 	"net/http"
 )
 
@@ -76,12 +77,24 @@ type buildRequestError struct {
 func (e *buildRequestError) Error() string { return e.message }
 
 func buildMessagesConversionRequest(input RequestInput, upstream *conversion.ConversionOptions, targetURL, protocol string, body []byte, apiKey string, stream bool) (*RequestOutcome, error) {
-	req, err := http.NewRequestWithContext(input.Ctx, http.MethodPost, targetURL, bytes.NewReader(body))
+	req, err := buildConversionRequest(input, upstream, targetURL, protocol, body, apiKey, stream, true)
 	if err != nil {
 		return nil, fmt.Errorf("创建%s请求失败: %w", map[string]string{"openai": "OpenAI", "gemini": "Gemini", "responses": "Responses"}[protocol], err)
 	}
+	return &RequestOutcome{Request: req}, nil
+}
+
+func buildConversionRequest(input RequestInput, upstream *conversion.ConversionOptions, targetURL, protocol string, body []byte, apiKey string, stream, fromMessages bool) (*http.Request, error) {
+	var reader io.Reader
+	if fromMessages {
+		reader = bytes.NewReader(body)
+	}
+	req, err := http.NewRequestWithContext(input.Ctx, http.MethodPost, targetURL, reader)
+	if err != nil {
+		return nil, err
+	}
 	req.Header = upstreamreq.PrepareUpstreamHeadersFromHeader(input.Header, req.URL.Host)
-	if protocol != "responses" {
+	if fromMessages && protocol != "responses" {
 		// Chat 与 Gemini 转换不转发 Messages 客户端或调试注入的身份字段。
 		for _, name := range [...]string{
 			"X-Codex-Window-Id", "X-Codex-Installation-Id", "X-Request-Id", "X-Codex-Turn-Metadata",
@@ -98,15 +111,17 @@ func buildMessagesConversionRequest(input RequestInput, upstream *conversion.Con
 	if compatibility {
 		upstreamreq.SeedDisguiseSession(req.Header, input.ConversationID, identity)
 		body = upstreamreq.ApplyDisguisedIdentity(req.Header, body, identity, upstreamreq.BodyFormatForServiceType(protocol), stream)
+	}
+	if compatibility || !fromMessages {
 		upstreamreq.SetReplayableBody(req, body)
 	}
 	if protocol == "gemini" {
 		upstreamreq.SetGeminiAuthenticationHeader(req.Header, apiKey)
 	} else {
 		upstreamreq.SetAuthenticationHeader(req.Header, apiKey)
-		if protocol == "responses" {
-			req.Header.Set("Content-Type", "application/json")
-		}
 	}
-	return &RequestOutcome{Request: req}, nil
+	if !fromMessages || protocol == "responses" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	return req, nil
 }

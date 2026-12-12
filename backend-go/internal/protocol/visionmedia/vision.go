@@ -383,70 +383,40 @@ func ToOpenAIImageContentBlock(block map[string]interface{}) (map[string]interfa
 
 // ToClaudeImageContentBlock 将通用图片块转换为 Claude image block。
 func ToClaudeImageContentBlock(block map[string]interface{}) (map[string]interface{}, bool) {
-	if block == nil {
+	typ, _ := block["type"].(string)
+	uri, mediaType, data, ok := extractImageParts(block, typ)
+	if !ok {
 		return nil, false
 	}
-
-	typeVal, _ := block["type"].(string)
-	switch typeVal {
-	case "image":
-		if source, ok := block["source"].(map[string]interface{}); ok {
-			sourceType, _ := source["type"].(string)
-			switch sourceType {
-			case "base64":
-				data, dataOK := source["data"].(string)
-				mediaType, _ := source["media_type"].(string)
-				if dataOK && data != "" {
-					if mediaType == "" {
-						mediaType = DefaultImageMediaType
-					}
-					return map[string]interface{}{
-						"type": "image",
-						"source": map[string]interface{}{
-							"type":       "base64",
-							"media_type": mediaType,
-							"data":       data,
-						},
-					}, true
-				}
-			case "url":
-				url, urlOK := source["url"].(string)
-				if urlOK && url != "" {
-					return map[string]interface{}{
-						"type": "image",
-						"source": map[string]interface{}{
-							"type": "url",
-							"url":  url,
-						},
-					}, true
-				}
+	if typ != "image" {
+		if data != "" && strings.ContainsAny(mediaType, ",;") {
+			// 非标准媒体类型保留原先经 data URL 解析的规则。
+			uri, _ = extractImageURL(block, typ)
+			data = ""
+		}
+		if data == "" {
+			if mime, payload, parsed := ParseImageDataURL(uri); parsed {
+				mediaType, data = mime, payload
 			}
 		}
 	}
-
-	url, ok := extractImageURL(block, typeVal)
-	if ok && url != "" {
-		if mediaType, data, parsed := ParseImageDataURL(url); parsed {
-			return map[string]interface{}{
-				"type": "image",
-				"source": map[string]interface{}{
-					"type":       "base64",
-					"media_type": mediaType,
-					"data":       data,
-				},
-			}, true
+	var source map[string]interface{}
+	if data != "" {
+		source = map[string]interface{}{
+			"type":       "base64",
+			"media_type": mediaType,
+			"data":       data,
 		}
-
-		return map[string]interface{}{
-			"type": "image",
-			"source": map[string]interface{}{
-				"type": "url",
-				"url":  url,
-			},
-		}, true
+	} else {
+		source = map[string]interface{}{
+			"type": "url",
+			"url":  uri,
+		}
 	}
-
-	return nil, false
+	return map[string]interface{}{
+		"type":   "image",
+		"source": source,
+	}, true
 }
 
 func isVisionContentType(typeVal string) bool {

@@ -170,15 +170,8 @@ func (s *Service) CancelReview(ctx context.Context, id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	result, err := s.store.db.ExecContext(ctx, `UPDATE review_tasks SET status=CASE WHEN status='pending' THEN 'cancelled' ELSE status END,cancel_requested=CASE WHEN status='running' THEN 1 ELSE 0 END,updated_at=? WHERE task_id=? AND status IN ('pending','running')`, time.Now().UnixMilli(), id)
-	if err != nil {
+	if err := requireAffectedRow(result, err, ErrNotFound); err != nil {
 		return err
-	}
-	count, err := result.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if count == 0 {
-		return ErrNotFound
 	}
 	if s.activeID == id && s.activeCancel != nil {
 		s.activeCancel()

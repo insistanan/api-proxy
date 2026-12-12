@@ -4,151 +4,68 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"insistanan/api-proxy/internal/protocol/converters/togemini"
 	"insistanan/api-proxy/internal/protocol/types"
 )
 
-// TestClaudeResponseToGemini_WithThoughtSignature 测试 Claude 响应转换时 thought_signature 的处理
 func TestClaudeResponseToGemini_WithThoughtSignature(t *testing.T) {
-	t.Run("不把 Claude signature 当作 Gemini 签名", func(t *testing.T) {
-		// 测试场景 1: Claude 响应包含 signature
-		claudeResp := map[string]interface{}{
-			"stop_reason": "tool_use",
-			"content": []interface{}{
-				map[string]interface{}{
-					"type":      "tool_use",
-					"name":      "test_function",
-					"input":     map[string]interface{}{"arg": "value"},
-					"signature": "original_signature_from_claude",
-				},
-			},
-		}
-
-		geminiResp, err := togemini.ClaudeResponse(claudeResp)
-		assert.NoError(t, err)
-		assert.NotNil(t, geminiResp)
-		assert.Len(t, geminiResp.Candidates, 1)
-		assert.NotNil(t, geminiResp.Candidates[0].Content)
-		assert.Len(t, geminiResp.Candidates[0].Content.Parts, 1)
-		assert.NotNil(t, geminiResp.Candidates[0].Content.Parts[0].FunctionCall)
-		assert.Empty(t, geminiResp.Candidates[0].Content.Parts[0].FunctionCall.ThoughtSignature)
-		assert.Equal(t, "test_function", geminiResp.Candidates[0].Content.Parts[0].FunctionCall.Name)
-		assert.Equal(t, map[string]interface{}{"arg": "value"}, geminiResp.Candidates[0].Content.Parts[0].FunctionCall.Args)
-	})
-
-	t.Run("缺少签名时不生成占位签名", func(t *testing.T) {
-		// 测试场景 2: Claude 响应不包含 signature
-		claudeResp := map[string]interface{}{
-			"stop_reason": "tool_use",
-			"content": []interface{}{
-				map[string]interface{}{
-					"type":  "tool_use",
-					"name":  "test_function",
-					"input": map[string]interface{}{"arg": "value"},
-				},
-			},
-		}
-
-		geminiResp, err := togemini.ClaudeResponse(claudeResp)
-		assert.NoError(t, err)
-		assert.NotNil(t, geminiResp)
-		assert.Len(t, geminiResp.Candidates, 1)
-		assert.NotNil(t, geminiResp.Candidates[0].Content)
-		assert.Len(t, geminiResp.Candidates[0].Content.Parts, 1)
-		assert.NotNil(t, geminiResp.Candidates[0].Content.Parts[0].FunctionCall)
-		assert.Empty(t, geminiResp.Candidates[0].Content.Parts[0].FunctionCall.ThoughtSignature)
-	})
-
-	t.Run("空签名不转换为占位签名", func(t *testing.T) {
-		// 测试场景 3: Claude 响应包含空 signature
-		claudeResp := map[string]interface{}{
-			"stop_reason": "tool_use",
-			"content": []interface{}{
-				map[string]interface{}{
-					"type":      "tool_use",
-					"name":      "test_function",
-					"input":     map[string]interface{}{"arg": "value"},
-					"signature": "",
-				},
-			},
-		}
-
-		geminiResp, err := togemini.ClaudeResponse(claudeResp)
-		assert.NoError(t, err)
-		assert.Empty(t, geminiResp.Candidates[0].Content.Parts[0].FunctionCall.ThoughtSignature)
-	})
+	for _, tc := range []struct {
+		name, signature string
+		present         bool
+	}{
+		{"不把 Claude signature 当作 Gemini 签名", "original_signature_from_claude", true},
+		{"缺少签名时不生成占位签名", "", false},
+		{"空签名不转换为占位签名", "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tool := map[string]interface{}{"type": "tool_use", "name": "test_function", "input": map[string]interface{}{"arg": "value"}}
+			if tc.present {
+				tool["signature"] = tc.signature
+			}
+			response, err := togemini.ClaudeResponse(map[string]interface{}{"stop_reason": "tool_use", "content": []interface{}{tool}})
+			require.NoError(t, err)
+			require.NotNil(t, response)
+			require.Len(t, response.Candidates, 1)
+			require.NotNil(t, response.Candidates[0].Content)
+			require.Len(t, response.Candidates[0].Content.Parts, 1)
+			call := response.Candidates[0].Content.Parts[0].FunctionCall
+			require.NotNil(t, call)
+			require.Empty(t, call.ThoughtSignature)
+			require.Equal(t, "test_function", call.Name)
+			require.Equal(t, map[string]interface{}{"arg": "value"}, call.Args)
+		})
+	}
 }
 
-// TestOpenAIResponseToGemini_WithThoughtSignature 测试 OpenAI 响应转换时 thought_signature 的处理
 func TestOpenAIResponseToGemini_WithThoughtSignature(t *testing.T) {
-	t.Run("Chat 转 Gemini 不生成签名", func(t *testing.T) {
-		openaiResp := map[string]interface{}{
-			"choices": []interface{}{
-				map[string]interface{}{
-					"finish_reason": "tool_calls",
-					"message": map[string]interface{}{
-						"tool_calls": []interface{}{
-							map[string]interface{}{
-								"function": map[string]interface{}{
-									"name":      "test_function",
-									"arguments": `{"arg":"value"}`,
-								},
-							},
-						},
-					},
-				},
-			},
-		}
-
-		geminiResp, err := togemini.ChatResponse(openaiResp)
-		assert.NoError(t, err)
-		assert.NotNil(t, geminiResp)
-		assert.Len(t, geminiResp.Candidates, 1)
-		assert.NotNil(t, geminiResp.Candidates[0].Content)
-		assert.Len(t, geminiResp.Candidates[0].Content.Parts, 1)
-		assert.NotNil(t, geminiResp.Candidates[0].Content.Parts[0].FunctionCall)
-		assert.Empty(t, geminiResp.Candidates[0].Content.Parts[0].FunctionCall.ThoughtSignature)
-	})
-
-	t.Run("多个工具调用保持顺序且均不生成签名", func(t *testing.T) {
-		openaiResp := map[string]interface{}{
-			"choices": []interface{}{
-				map[string]interface{}{
-					"finish_reason": "tool_calls",
-					"message": map[string]interface{}{
-						"tool_calls": []interface{}{
-							map[string]interface{}{
-								"function": map[string]interface{}{
-									"name":      "function1",
-									"arguments": `{"arg1":"value1"}`,
-								},
-							},
-							map[string]interface{}{
-								"function": map[string]interface{}{
-									"name":      "function2",
-									"arguments": `{"arg2":"value2"}`,
-								},
-							},
-						},
-					},
-				},
-			},
-		}
-
-		geminiResp, err := togemini.ChatResponse(openaiResp)
-		assert.NoError(t, err)
-		assert.Len(t, geminiResp.Candidates[0].Content.Parts, 2)
-
-		// 不生成签名，也不丢失工具名称。
-		for _, part := range geminiResp.Candidates[0].Content.Parts {
-			assert.NotNil(t, part.FunctionCall)
-			assert.Empty(t, part.FunctionCall.ThoughtSignature)
-		}
-		assert.Equal(t, "function1", geminiResp.Candidates[0].Content.Parts[0].FunctionCall.Name)
-		assert.Equal(t, "function2", geminiResp.Candidates[0].Content.Parts[1].FunctionCall.Name)
-	})
+	for _, tc := range []struct {
+		name  string
+		calls [][2]string
+	}{
+		{"Chat 转 Gemini 不生成签名", [][2]string{{"test_function", `{"arg":"value"}`}}},
+		{"多个工具调用保持顺序且均不生成签名", [][2]string{{"function1", `{"arg1":"value1"}`}, {"function2", `{"arg2":"value2"}`}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := make([]interface{}, len(tc.calls))
+			for i, call := range tc.calls {
+				calls[i] = map[string]interface{}{"function": map[string]interface{}{"name": call[0], "arguments": call[1]}}
+			}
+			response, err := togemini.ChatResponse(map[string]interface{}{"choices": []interface{}{map[string]interface{}{
+				"finish_reason": "tool_calls", "message": map[string]interface{}{"tool_calls": calls},
+			}}})
+			require.NoError(t, err)
+			require.NotNil(t, response)
+			require.Len(t, response.Candidates, 1)
+			require.NotNil(t, response.Candidates[0].Content)
+			require.Len(t, response.Candidates[0].Content.Parts, len(tc.calls))
+			for i, part := range response.Candidates[0].Content.Parts {
+				require.NotNil(t, part.FunctionCall)
+				require.Empty(t, part.FunctionCall.ThoughtSignature)
+				require.Equal(t, tc.calls[i][0], part.FunctionCall.Name)
+			}
+		})
+	}
 }
 
 func TestGeminiThinkingHistory_DroppedAcrossProtocols(t *testing.T) {

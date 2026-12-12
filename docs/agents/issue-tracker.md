@@ -2,14 +2,7 @@
 
 Issue 和规格统一放在 `insistanan/api-proxy` 的 GitHub Issues。使用 `gh`；首次写入前用 `gh repo view --json nameWithOwner` 核对仓库，写入命令显式指定 `--repo insistanan/api-proxy`。
 
-## 常用操作
-
-- 发布：`gh issue create --title "..." --body-file <file>`。
-- 读取：`gh issue view <n> --json number,title,body,labels,comments`。
-- 列表：`gh issue list --state open --json number,title,body,labels,comments`，按需加 `--label` 或调整 `--state`。
-- 评论：`gh issue comment <n> --body-file <file>`。
-- 标签：`gh issue edit <n> --add-label "..."` 或 `--remove-label "..."`。
-- 关闭：先单独发评论说明原因，再用 `gh issue close <n>` 关闭。已关闭的议题只补评论。
+获得写入授权后再发布、评论、认领或关闭；命令参数按 `gh help` 查阅。关闭前单独评论说明原因，已关闭的议题只补评论。
 
 ## 子议题与阻塞关系
 

@@ -105,13 +105,13 @@ func parseResponsesInput(input interface{}) ([]types.ResponsesItem, error) {
 				Namespace:        namespace,
 				Execution:        execution,
 				EncryptedContent: itemMap["encrypted_content"],
-				Signature:        stringValueFromMap(itemMap, "signature"),
+				Signature:        codec.StringValue(itemMap["signature"]),
 				Action:           itemMap["action"],
 			}
 			if rawToolUse, ok := itemMap["tool_use"].(map[string]interface{}); ok {
 				parsed.ToolUse = &types.ToolUse{
-					ID:    stringValueFromMap(rawToolUse, "id"),
-					Name:  stringValueFromMap(rawToolUse, "name"),
+					ID:    codec.StringValue(rawToolUse["id"]),
+					Name:  codec.StringValue(rawToolUse["name"]),
 					Input: rawToolUse["input"],
 				}
 			}
@@ -126,11 +126,6 @@ func parseResponsesInput(input interface{}) ([]types.ResponsesItem, error) {
 	default:
 		return nil, fmt.Errorf("不支持的 input 类型: %T", input)
 	}
-}
-
-func stringValueFromMap(values map[string]interface{}, key string) string {
-	value, _ := values[key].(string)
-	return value
 }
 
 // generateResponseID 生成响应ID

@@ -2,12 +2,12 @@
 package proxycore
 
 import (
-	"encoding/json"
 	"errors"
 	"insistanan/api-proxy/internal/dialogue/prompt/rectifier"
 	"insistanan/api-proxy/internal/infra/upstreamcontrol"
 	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"insistanan/api-proxy/internal/orchestration/scheduler"
+	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/converters"
 	"insistanan/api-proxy/internal/protocol/types"
 	"insistanan/api-proxy/internal/safety/mediasanitizer"
@@ -31,9 +31,9 @@ func (step candidateAttempt) retryCompatibility(
 	requestBody := a.RequestBody
 	apiKey := step.apiKey
 	upstreamCopy := step.upstream
+	a.Upstream = upstreamCopy
 
 	retrySucceeded := false
-	finishRetryContentSafety := step.finishRetryPreparation
 	// 修改后的请求体只用于本次兼容重试，切换地址或渠道时要恢复原请求。
 	retry := func(body []byte, restoreAfter bool, logs compatRetryLogs) *UpstreamAttemptResult {
 		RestoreRequestBody(c, body)
@@ -43,13 +43,12 @@ func (step candidateAttempt) retryCompatibility(
 		retryResult := a.retrySameCandidateRequest(upstreamCopy, apiKey, proxyURL)
 		if cancelErr := c.Request.Context().Err(); retryResult.Err != nil && cancelErr != nil {
 			step.lifecycle.finalizeClientCancelled()
-			finishAttempt(c, a.LogContext, upstreamCopy, apiType, step.requestLogID, step.baseURL, apiKey,
-				"cancelled", 0, false, step.startedAt, "client_cancelled", cancelErr.Error(), false, a.IsStream, nil)
-			abort := newUpstreamAttemptResult(true, "", 0, nil, nil, cancelErr).withHealth(channelHealthNeutral)
+			step.finish(attemptResult{status: attemptCancelled, errorType: "client_cancelled", errorMessage: cancelErr.Error()})
+			abort := handledNeutral(cancelErr)
 			return &abort
 		}
 		var aborted *UpstreamAttemptResult
-		resp, respBodyBytes, retrySucceeded, aborted = applyCompatibilityRetryResult(retryResult, resp, respBodyBytes, retrySucceeded, apiType, logs, finishRetryContentSafety)
+		resp, respBodyBytes, retrySucceeded, aborted = applyCompatibilityRetryResult(retryResult, resp, respBodyBytes, retrySucceeded, apiType, logs, step.finishRetryPreparation)
 		return aborted
 	}
 
@@ -64,10 +63,8 @@ func (step candidateAttempt) retryCompatibility(
 		}
 
 		if aborted := retry(requestBody, false, compatRetryLogs{
-			component:     "ChannelCapability",
-			buildAction:   "重建无 prompt_cache_key 请求失败",
-			sendAction:    "无 prompt_cache_key 重试失败",
-			prepareAction: "准备无 prompt_cache_key 请求失败",
+			component: "ChannelCapability",
+			operation: "无 prompt_cache_key",
 		}); aborted != nil {
 			return resp, respBodyBytes, retrySucceeded, aborted
 		}
@@ -87,10 +84,8 @@ func (step candidateAttempt) retryCompatibility(
 		}
 
 		if aborted := retry(requestBody, false, compatRetryLogs{
-			component:     "ChannelCapability",
-			buildAction:   "重建 reasoning_content 兼容请求失败",
-			sendAction:    "reasoning_content 兼容重试失败",
-			prepareAction: "准备 reasoning_content 兼容请求失败",
+			component: "ChannelCapability",
+			operation: "reasoning_content 兼容",
 		}); aborted != nil {
 			return resp, respBodyBytes, retrySucceeded, aborted
 		}
@@ -106,9 +101,7 @@ func (step candidateAttempt) retryCompatibility(
 			log.Printf("[%s-ContentPolicy] 使用等价 JSON Unicode 转义在同一渠道重试一次", apiType)
 			if aborted := retry(escapedBody, true, compatRetryLogs{
 				component:     "ContentPolicy",
-				buildAction:   "重建转义请求失败",
-				sendAction:    "转义请求重试失败",
-				prepareAction: "准备转义请求失败",
+				operation:     "转义",
 				successAction: "等价 JSON 转义重试成功",
 			}); aborted != nil {
 				return resp, respBodyBytes, retrySucceeded, aborted
@@ -125,9 +118,7 @@ func (step candidateAttempt) retryCompatibility(
 				apiType, stats.RemovedThinkingBlocks, stats.RemovedRedactedThinkingBlocks, stats.RemovedSignatureFields, stats.RemovedTopLevelThinking)
 			if aborted := retry(rectifiedBody, true, compatRetryLogs{
 				component:     "Rectifier",
-				buildAction:   "重建签名整流请求失败",
-				sendAction:    "签名整流重试失败",
-				prepareAction: "准备签名整流请求失败",
+				operation:     "签名整流",
 				successAction: "Thinking 签名整流重试成功",
 			}); aborted != nil {
 				return resp, respBodyBytes, retrySucceeded, aborted
@@ -146,9 +137,7 @@ func (step candidateAttempt) retryCompatibility(
 				apiType, stats.PreviousBudgetTokens, stats.NewBudgetTokens, stats.PreviousMaxTokens, stats.NewMaxTokens)
 			if aborted := retry(rectifiedBody, true, compatRetryLogs{
 				component:     "Rectifier",
-				buildAction:   "重建 Budget 整流请求失败",
-				sendAction:    "Budget 整流重试失败",
-				prepareAction: "准备 Budget 整流请求失败",
+				operation:     "Budget 整流",
 				successAction: "Thinking Budget 整流重试成功",
 			}); aborted != nil {
 				return resp, respBodyBytes, retrySucceeded, aborted
@@ -165,9 +154,7 @@ func (step candidateAttempt) retryCompatibility(
 			log.Printf("[%s-MediaSanitizer] 捕获模型模态拒绝错误，已将 %d 处图片降级为纯文本占位符并在同一渠道重试", apiType, count)
 			if aborted := retry(sanitizedBody, true, compatRetryLogs{
 				component:     "MediaSanitizer",
-				buildAction:   "重建图片降级请求失败",
-				sendAction:    "图片降级重试失败",
-				prepareAction: "准备图片降级请求失败",
+				operation:     "图片降级",
 				successAction: "图片降级重试成功",
 			}); aborted != nil {
 				return resp, respBodyBytes, retrySucceeded, aborted
@@ -181,9 +168,7 @@ func (step candidateAttempt) retryCompatibility(
 // compatRetryLogs 描述同候选兼容性重试各失败阶段的日志文案，
 type compatRetryLogs struct {
 	component     string // 日志组件名，如 "ChannelCapability"
-	buildAction   string // build_request 阶段失败文案
-	sendAction    string // send_request 阶段失败文案
-	prepareAction string // 其余准备阶段失败文案
+	operation     string // 同候选重试操作
 	successAction string // 重试成功文案；为空则不打成功日志
 }
 
@@ -206,45 +191,38 @@ func applyCompatibilityRetryResult(
 	if retryResult.Err != nil {
 		if types.IsUnsupportedProtocol(retryResult.Err) {
 			finishRetryContentSafety(retryResult.Err)
-			body, marshalErr := json.Marshal(map[string]any{"error": map[string]any{"message": retryResult.Err.Error(), "type": "unsupported_protocol"}})
-			if marshalErr != nil {
-				body = nil
+			body := codec.MustMarshal(map[string]any{"error": map[string]any{"message": retryResult.Err.Error(), "type": "unsupported_protocol"}})
+			abort := UpstreamAttemptResult{
+				FailoverError: &FailoverError{Status: http.StatusBadRequest, Body: body},
+				LastError:     retryResult.Err,
+				Health:        channelHealthNeutral,
 			}
-			abort := newUpstreamAttemptResult(false, "", 0, &FailoverError{Status: http.StatusBadRequest, Body: body}, nil, retryResult.Err).withHealth(channelHealthNeutral)
 			return resp, respBodyBytes, retrySucceeded, &abort
 		}
 		var clientErr interface{ ClientRequestError() bool }
-		if errors.As(retryResult.Err, &clientErr) && clientErr.ClientRequestError() {
+		clientRequest := errors.As(retryResult.Err, &clientErr) && clientErr.ClientRequestError()
+		local := upstreamcontrol.IsLocalError(retryResult.Err)
+		if clientRequest || local || isClientSideError(retryResult.Err) {
 			finishRetryContentSafety(retryResult.Err)
-			abort := newUpstreamAttemptResult(true, "", 0, nil, nil, retryResult.Err).withHealth(channelHealthNeutral)
-			return resp, respBodyBytes, retrySucceeded, &abort
-		}
-		if upstreamcontrol.IsLocalError(retryResult.Err) {
-			finishRetryContentSafety(retryResult.Err)
-			abort := newUpstreamAttemptResult(false, "", 0, nil, nil, retryResult.Err).withHealth(channelHealthNeutral)
-			return resp, respBodyBytes, retrySucceeded, &abort
-		}
-		if isClientSideError(retryResult.Err) {
-			finishRetryContentSafety(retryResult.Err)
-			abort := newUpstreamAttemptResult(true, "", 0, nil, nil, retryResult.Err).withHealth(channelHealthNeutral)
+			abort := UpstreamAttemptResult{Handled: clientRequest || !local, LastError: retryResult.Err, Health: channelHealthNeutral}
 			return resp, respBodyBytes, retrySucceeded, &abort
 		}
 		if retryResult.PreparationStage == "content_safety" {
 			finishRetryContentSafety(retryResult.Err)
-			abort := newUpstreamAttemptResult(true, "", 0, nil, nil, retryResult.Err)
+			abort := UpstreamAttemptResult{Handled: true, LastError: retryResult.Err}
 			return resp, respBodyBytes, retrySucceeded, &abort
 		}
 		if retryResult.PreparationStage == "read_body" || (retryResult.PreparationStage == "send_request" && isTransportError(retryResult.Err)) {
-			abort := newUpstreamAttemptResult(false, "", 0, nil, nil, retryResult.Err).withHealth(channelHealthFailure)
+			abort := UpstreamAttemptResult{LastError: retryResult.Err, Health: channelHealthFailure}
 			return nil, nil, false, &abort
 		}
 		switch retryResult.PreparationStage {
 		case "build_request":
-			log.Printf("[%s-%s] %s: %v", apiType, logs.component, logs.buildAction, retryResult.Err)
+			log.Printf("[%s-%s] 重建%s请求失败: %v", apiType, logs.component, logs.operation, retryResult.Err)
 		case "send_request":
-			log.Printf("[%s-%s] %s: %v", apiType, logs.component, logs.sendAction, retryResult.Err)
+			log.Printf("[%s-%s] %s重试失败: %v", apiType, logs.component, logs.operation, retryResult.Err)
 		default:
-			log.Printf("[%s-%s] %s: %v", apiType, logs.component, logs.prepareAction, retryResult.Err)
+			log.Printf("[%s-%s] 准备%s请求失败: %v", apiType, logs.component, logs.operation, retryResult.Err)
 		}
 		return resp, respBodyBytes, retrySucceeded, nil
 	}

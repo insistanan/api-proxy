@@ -77,8 +77,8 @@ export const clientConfigApi = {
   // ============== 智能体全局提示词 API（客户端配置页"全局提示词"卡片） ==============
 
   /** 读取指定智能体的全局提示词文件（文件不存在返回 exists=false，不算错误） */
-  async getAgentPrompt(agent: AgentPromptAgent): Promise<AgentPromptFile> {
-    return apiRequest(`/settings/agent-prompt/${encodeURIComponent(agent)}`)
+  async getAgentPrompt(agent: AgentPromptAgent, signal?: AbortSignal): Promise<AgentPromptFile> {
+    return apiRequest(`/settings/agent-prompt/${encodeURIComponent(agent)}`, { signal })
   },
 
   /** 整体替换指定智能体的全局提示词文件；后端会先备份原文件再原子写入 */

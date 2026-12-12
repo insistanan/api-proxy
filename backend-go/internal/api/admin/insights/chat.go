@@ -70,18 +70,10 @@ func registerChat(group *gin.RouterGroup, manager *config.ConfigManager, store *
 				return
 			}
 		}
-		if err := service.UpdateMember(c.Request.Context(), c.Param("key"), edit); err != nil {
-			writeInsightsError(c, err)
-			return
-		}
-		c.Status(http.StatusNoContent)
+		common.WriteJSON(c, http.StatusNoContent, nil, service.UpdateMember(c.Request.Context(), c.Param("key"), edit), writeInsightsError)
 	})
 	routes.POST("/members/:key/avatar", func(c *gin.Context) {
-		if err := service.QueueAvatar(c.Request.Context(), c.Param("key")); err != nil {
-			writeInsightsError(c, err)
-			return
-		}
-		c.JSON(http.StatusAccepted, gin.H{"status": "pending"})
+		common.WriteJSON(c, http.StatusAccepted, gin.H{"status": "pending"}, service.QueueAvatar(c.Request.Context(), c.Param("key")), writeInsightsError)
 	})
 	routes.GET("/media/:id", func(c *gin.Context) {
 		image, err := store.Media(c.Request.Context(), c.Param("id"))
@@ -110,10 +102,6 @@ func registerChat(group *gin.RouterGroup, manager *config.ConfigManager, store *
 		common.WriteJSON(c, http.StatusOK, gin.H{"jobs": jobs}, err, writeInsightsError)
 	})
 	routes.POST("/jobs/:id/retry", func(c *gin.Context) {
-		if err := service.RetryJob(c.Request.Context(), c.Param("id")); err != nil {
-			writeInsightsError(c, err)
-			return
-		}
-		c.JSON(http.StatusAccepted, gin.H{"status": "pending"})
+		common.WriteJSON(c, http.StatusAccepted, gin.H{"status": "pending"}, service.RetryJob(c.Request.Context(), c.Param("id")), writeInsightsError)
 	})
 }

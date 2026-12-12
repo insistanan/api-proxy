@@ -1,5 +1,14 @@
 import { computed, ref } from 'vue'
 
+export function clearProviderAPIKey(provider: { apiKey?: string; apiKeyMasked?: string; apiKeyPresent?: boolean; apiKeyAction?: 'keep' | 'replace' | 'remove' }) {
+  Object.assign(provider, {
+    apiKey: '',
+    apiKeyMasked: '',
+    apiKeyPresent: false,
+    apiKeyAction: 'remove'
+  })
+}
+
 export function useCredentialDraft(showReplacement = false) {
   const value = ref('')
   const masked = ref('')

@@ -28,7 +28,7 @@ import pv_layout  # noqa: E402
 import pv_modules as M  # noqa: E402
 from pv_draw import QC  # noqa: E402
 from board_previews import save_board  # noqa: E402
-from board_validation import DataError, box as _box, items as _items, number as _num, text as _text  # noqa: E402
+from board_validation import DataError, box as _box, items as _items, number as _num, object as _object, objects as _objects, point as _pt, text as _text  # noqa: E402
 
 for _s in (sys.stdout, sys.stderr):
     try:
@@ -37,12 +37,6 @@ for _s in (sys.stdout, sys.stderr):
         pass
 
 GUIDE_TYPES = ("thirds", "golden", "diagonal", "line", "curve", "rect", "circle", "focus", "point", "axis")
-
-
-def _pt(v, where):
-    if not (isinstance(v, (list, tuple)) and len(v) == 2):
-        raise DataError("%s 应为 [x, y] 两个百分数，实际是 %r" % (where, v))
-    return [_num(v[0], where + "[0]"), _num(v[1], where + "[1]")]
 
 
 def normalize(data):
@@ -57,10 +51,8 @@ def normalize(data):
         raise DataError("缺少 image（prep.py 生成的 source.png 路径）")
 
     out["annotations"] = []
-    for i, a in enumerate(_items(data.get("annotations"), "annotations")):
+    for i, a in enumerate(_objects(data.get("annotations"), "annotations")):
         w = "annotations[%d]" % i
-        if not isinstance(a, dict):
-            raise DataError("%s 应为对象" % w)
         out["annotations"].append({
             "title": _text(a.get("title"), w + ".title"), "text": _text(a.get("text"), w + ".text", False),
             "point": _pt(a.get("point"), w + ".point"), "label": _pt(a.get("label"), w + ".label"),
@@ -71,12 +63,12 @@ def normalize(data):
 
     out["keywords"] = [{"tag": _text(k.get("tag"), "keywords[%d].tag" % i),
                         "text": _text(k.get("text"), "keywords[%d].text" % i, False)}
-                       for i, k in enumerate(_items(data.get("keywords"), "keywords"))]
+                       for i, k in enumerate(_objects(data.get("keywords"), "keywords"))]
 
-    comp = data.get("composition") or {}
+    comp = _object(data.get("composition"), "composition")
     out["composition"] = {
         "line_detail": comp.get("line_detail", "medium"),
-        "guides": _items(comp.get("guides"), "composition.guides"),
+        "guides": _objects(comp.get("guides"), "composition.guides"),
         "notes_composition": _text(comp.get("notes_composition"), "composition.notes_composition", False),
         "notes_camera": _text(comp.get("notes_camera"), "composition.notes_camera", False)}
     if out["composition"]["line_detail"] not in ("low", "medium", "high"):
@@ -96,20 +88,20 @@ def normalize(data):
                 _pt(p, "%s.points[%d]" % (w, j))
 
     out["details"] = []
-    for i, d in enumerate(_items(data.get("details"), "details")):
+    for i, d in enumerate(_objects(data.get("details"), "details")):
         w = "details[%d]" % i
         out["details"].append({"title": _text(d.get("title"), w + ".title"), "note": _text(d.get("note"), w + ".note", False),
                                "box": _box(d.get("box"), w + ".box")})
 
-    light = data.get("light") or {}
+    light = _object(data.get("light"), "light")
     out["light"] = {"diagram": None, "items": [
         {"tag": _text(it.get("tag"), "light.items[%d].tag" % i), "text": _text(it.get("text"), "light.items[%d].text" % i, False)}
-        for i, it in enumerate(_items(light.get("items"), "light.items"))]}
-    diag = light.get("diagram")
-    if isinstance(diag, dict) and diag.get("from") is not None and diag.get("to") is not None:
-        out["light"]["diagram"] = {"from": _pt(diag["from"], "light.diagram.from"), "to": _pt(diag["to"], "light.diagram.to")}
+        for i, it in enumerate(_objects(light.get("items"), "light.items"))]}
+    diag = _object(light.get("diagram"), "light.diagram")
+    if diag:
+        out["light"]["diagram"] = {"from": _pt(diag.get("from"), "light.diagram.from"), "to": _pt(diag.get("to"), "light.diagram.to")}
 
-    prompts = data.get("prompts") or {}
+    prompts = _object(data.get("prompts"), "prompts")
     out["prompts"] = {"zh": _text(prompts.get("zh"), "prompts.zh", False), "en": _text(prompts.get("en"), "prompts.en", False)}
     out["_palette"] = _items(data.get("palette"), "palette")
     return out

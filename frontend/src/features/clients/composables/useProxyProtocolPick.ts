@@ -4,6 +4,23 @@ import { apiErrorText } from '@/shared/services/http'
 import { fetchHealth } from '@/shared/services/health'
 import { useToast } from '@/shared/composables/useToast'
 import type { ApiTab } from '@/types'
+import { formatDirectChannelBaseUrl, type DirectChannelSelection, type DirectChannelTarget } from '@/features/clients/utils/directChannel'
+
+export function useDirectChannelFill(
+  target: DirectChannelTarget,
+  blocked: () => boolean,
+  apply: (selection: DirectChannelSelection) => void,
+  onSuccess?: (message: string) => void
+) {
+  const { showToast } = useToast()
+  const reportSuccess = onSuccess ?? ((message: string) => showToast(message, 'success'))
+  return (selection: DirectChannelSelection) => {
+    if (blocked()) return
+    const { protocol, channel, baseUrl } = selection
+    apply({ ...selection, baseUrl: formatDirectChannelBaseUrl(baseUrl, target, protocol, channel.useFullUrl) })
+    reportSuccess(`已填入渠道「${channel.name}」的地址与密钥，保存后生效`)
+  }
+}
 
 /**
  * 为客户端配置页提供「连接本代理」的共用逻辑。

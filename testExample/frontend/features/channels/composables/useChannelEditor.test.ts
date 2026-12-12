@@ -56,7 +56,7 @@ describe('渠道编辑器草稿与提交', () => {
     expect(editor.form.disabledApiKeys).toEqual([])
   })
 
-  it.each(['messages', 'responses', 'chat', 'gemini'])('%s 保存和载入上游响应方式，旧渠道跟随请求', protocol => {
+  it.each(['messages', 'responses', 'chat', 'gemini'] as const)('%s 保存和载入上游响应方式，旧渠道跟随请求', protocol => {
     const editor = useChannelEditor(protocol)
     expect(editor.form.streamMode).toBe('inherit')
     editor.loadChannelData({ ...source, streamMode: 'non_stream' })
@@ -73,14 +73,14 @@ describe('渠道编辑器草稿与提交', () => {
     expect(editor.form.streamMode).toBe('inherit')
   })
 
-  it.each(['images', 'embeddings', 'decisions'])('%s 不携带对话流式模式', protocol => {
+  it.each(['images', 'embeddings', 'decisions'] as const)('%s 不携带对话流式模式', protocol => {
     const editor = useChannelEditor(protocol)
     editor.loadChannelData({ ...source, streamMode: 'stream' })
     expect(editor.form.streamMode).toBe('inherit')
     expect(editor.buildPayload(true)).not.toHaveProperty('streamMode')
   })
 
-  it.each(['responses', 'gemini'])('%s 新渠道默认支持原生图片，编辑保留显式关闭', protocol => {
+  it.each(['responses', 'gemini'] as const)('%s 新渠道默认支持原生图片，编辑保留显式关闭', protocol => {
     expect(defaultChannelForm(protocol).visionCapable).toBe(true)
     const editor = useChannelEditor(protocol)
     editor.loadChannelData({ ...source, visionCapable: false })

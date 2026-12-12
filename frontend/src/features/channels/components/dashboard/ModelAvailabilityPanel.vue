@@ -123,7 +123,8 @@ import UiInput from '@/shared/ui/field/Input.vue'
 import UiMenu from '@/shared/ui/overlay/Menu.vue'
 import UiTooltip from '@/shared/ui/overlay/Tooltip.vue'
 import UiSelect from '@/shared/ui/select/Select.vue'
-import { computed, onUnmounted, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
+import { useLatestLoad } from '@/shared/composables/useLatestLoad'
 import type { ApiTab } from '@/features/channels/services/channel-api'
 import type { Channel } from '@/types/channel'
 import ModelTestResults from '@/features/channels/components/dashboard/ModelTestResults.vue'
@@ -149,7 +150,7 @@ const channelFilter = ref('')
 const poolFilter = ref('')
 const expanded = ref('')
 const page = ref(1)
-let controller: AbortController | undefined
+const reads = useLatestLoad(loading)
 
 const stateMeta: Record<AvailabilityState, { label: string; color: string; tip: string }> = {
   unknown: { label: '未知', color: 'secondary', tip: '未调用、近 1 小时无有效结果或样本数不足' },
@@ -237,26 +238,23 @@ function reasonLabel(reason: string) {
   }
   return labels[reason] ?? '尚无有效结果'
 }
-async function refresh() {
-  controller?.abort()
-  const current = new AbortController()
-  controller = current
+function refresh() {
   const type = props.channelType
-  loading.value = true
   error.value = ''
-  const results = await Promise.allSettled([
-    getModelAvailability(type, current.signal),
-    channelStore.refreshChannelPools(type)
-  ])
-  if (current.signal.aborted || type !== props.channelType) return
-  const [models] = results
-  if (models.status === 'fulfilled') store.replace(type, models.value)
-  error.value = results.flatMap((result, index) => {
-    if (result.status === 'fulfilled') return []
-    const message = result.reason instanceof Error ? result.reason.message : String(result.reason)
-    return [`${index === 0 ? '模型观测' : '分组'}加载失败：${message}`]
-  }).join('；')
-  if (controller === current) loading.value = false
+  return reads.run(
+    signal => Promise.allSettled([getModelAvailability(type, signal), channelStore.refreshChannelPools(type)]),
+    results => {
+      if (type !== props.channelType) return
+      const [models] = results
+      if (models.status === 'fulfilled') store.replace(type, models.value)
+      error.value = results.flatMap((result, index) => {
+        if (result.status === 'fulfilled') return []
+        const message = result.reason instanceof Error ? result.reason.message : String(result.reason)
+        return [`${index === 0 ? '模型观测' : '分组'}加载失败：${message}`]
+      }).join('；')
+    },
+    cause => { error.value = cause instanceof Error ? cause.message : String(cause) }
+  )
 }
 
 watch([keyword, stateFilter, channelFilter, poolFilter], () => { page.value = 1; expanded.value = '' })
@@ -269,7 +267,6 @@ watch(() => props.channelType, () => {
   poolFilter.value = ''
   void refresh()
 }, { immediate: true })
-onUnmounted(() => controller?.abort())
 </script>
 
 <style scoped>

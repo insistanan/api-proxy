@@ -1,4 +1,5 @@
 import { computed, ref, watch } from 'vue'
+import { useLatestLoad } from '@/shared/composables/useLatestLoad'
 import type { Channel, ChannelStatus, ModelSuggestion } from '@/types'
 import { settingsApi } from '@/api/settings'
 import { API_TAB_LABELS, type ApiTab } from '@/features/channels/services/channel-api'
@@ -19,12 +20,12 @@ const protocolOptions = {
   responses: { services: [{ title: 'Responses (原生接口)', value: 'responses' }, chat, messages, gemini], quickDefault: 'responses' },
   gemini: { services: [gemini, chat, messages, responses], quickDefault: 'gemini' },
   chat: { services: [chat], quickDefault: 'openai' },
-  images: { services: conversationServices, quickDefault: 'openai' },
+  images: { services: [{ title: 'Images (原生接口)', value: 'openai' }, responses], quickDefault: 'openai' },
   embeddings: { services: openAICompatible, quickDefault: 'openai' },
   decisions: { services: openAICompatible, quickDefault: 'openai' }
 } satisfies Record<ApiTab, { services: Option[]; quickDefault: Channel['serviceType'] }>
 
-export const channelEditorOptions = (kind: ApiTab) => protocolOptions[kind] ?? protocolOptions.messages
+export const channelEditorOptions = (kind: ApiTab) => protocolOptions[kind]
 
 export function useChannelModalOptions(props: ChannelModalProps) {
   const suggestions = ref<ModelSuggestion[]>([])
@@ -48,19 +49,18 @@ export function useChannelModalOptions(props: ChannelModalProps) {
 
   const protocolLabel = (kind: ApiTab) => API_TAB_LABELS[kind]
 
-  watch(() => props.show, async (show, _, onCleanup) => {
+  const suggestionReads = useLatestLoad()
+  watch(() => props.show, show => {
+    suggestionReads.invalidate()
     suggestions.value = []
     modelSuggestionsError.value = ''
     if (!show) return
 
-    const controller = new AbortController()
-    onCleanup(() => controller.abort())
-    try {
-      const entries = await settingsApi.getModelSuggestions(controller.signal)
-      if (!controller.signal.aborted) suggestions.value = entries
-    } catch (error) {
-      if (!controller.signal.aborted) modelSuggestionsError.value = apiErrorText(error)
-    }
+    return suggestionReads.run(
+      signal => settingsApi.getModelSuggestions(signal),
+      entries => { suggestions.value = entries },
+      error => { modelSuggestionsError.value = apiErrorText(error) }
+    )
   }, { immediate: true })
 
   return {

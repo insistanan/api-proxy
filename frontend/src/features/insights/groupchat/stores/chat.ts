@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { ref, watch } from 'vue'
 import { useAuthStore } from '@/shared/stores/auth'
 import { apiErrorText } from '@/shared/services/http'
+import { useLatestLoad } from '@/shared/composables/useLatestLoad'
 import { groupchat } from '@/features/insights/groupchat/services/chat'
 import { insightsSettings } from '@/features/insights/settings/service'
 import type { ChatMember, ChatMessage, InsightJob, InsightsSettings, InsightsStatus } from '@/types/insights'
@@ -28,15 +29,14 @@ export const useGroupchatStore = defineStore('groupchat', () => {
   const hasMore = ref(true)
   const error = ref('')
   let controller: AbortController | undefined
-  let historyController: AbortController | undefined
+  const historyReads = useLatestLoad(moreLoading)
   let pollCount = 0
   let pendingFullRefresh = false
 
   function reset() {
     controller?.abort()
-    historyController?.abort()
+    historyReads.invalidate()
     controller = undefined
-    historyController = undefined
     pendingFullRefresh = false
     messages.value = []
     members.value = []
@@ -46,7 +46,6 @@ export const useGroupchatStore = defineStore('groupchat', () => {
     error.value = ''
     hasMore.value = true
     loading.value = false
-    moreLoading.value = false
     pollCount = 0
   }
   watch(() => auth.generation, reset, { flush: 'sync' })
@@ -118,18 +117,10 @@ export const useGroupchatStore = defineStore('groupchat', () => {
 
   async function earlier() {
     if (moreLoading.value || !hasMore.value) return
-    const current = historyController = new AbortController()
-    moreLoading.value = true
-    try {
-      const page = await groupchat.messages({ before: String(messages.value[0]?.id || 0) }, current.signal)
-      current.signal.throwIfAborted()
+    return historyReads.run(signal => groupchat.messages({ before: String(messages.value[0]?.id || 0) }, signal), page => {
       messages.value = mergeChatMessages(messages.value, page.messages)
       hasMore.value = page.messages.length === PAGE_SIZE
-    } catch (err) {
-      if (!current.signal.aborted) error.value = apiErrorText(err)
-    } finally {
-      if (historyController === current) moreLoading.value = false
-    }
+    }, err => { error.value = apiErrorText(err) })
   }
 
   function pause() {

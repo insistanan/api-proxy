@@ -30,7 +30,7 @@ func saveDSHConfiguration(req SaveDSHSettingsRequest) (string, string, error) {
 	if req.Revision != filetxn.RevisionSet(previous, credentialsRaw) {
 		return path, credentialsPath, filetxn.ErrConflict
 	}
-	prepared, cleaned, err := prepareDSHCredentials(credentialsPath, &req)
+	prepared, cleaned, err := prepareDSHCredentials(credentialsRaw, &req)
 	if err != nil {
 		return path, credentialsPath, err
 	}
@@ -118,10 +118,9 @@ func mergeDSHProviders(previous map[string]interface{}, next map[string]DSHProvi
 		oldModels := make(map[string]map[string]interface{})
 		if rows, ok := old["models"].([]interface{}); ok {
 			for _, row := range rows {
-				if model, ok := row.(map[string]interface{}); ok {
-					if id, ok := model["id"].(string); ok {
-						oldModels[id] = model
-					}
+				model := row.(map[string]interface{})
+				if id, ok := model["id"].(string); ok {
+					oldModels[id] = model
 				}
 			}
 		}
@@ -160,18 +159,15 @@ func setDSHField(object map[string]any, key string, value any, set bool) {
 
 // prepareDSHCredentials 使用新引用发布替换值，旧 settings 在提交前仍读到原凭据。
 // 删除只清理本次显式解除且不再被任何 provider 引用的值。
-func prepareDSHCredentials(path string, req *SaveDSHSettingsRequest) (prepared, cleaned []byte, err error) {
+func prepareDSHCredentials(raw []byte, req *SaveDSHSettingsRequest) (prepared, cleaned []byte, err error) {
 	if len(req.CredentialUpdates) == 0 {
 		return nil, nil, nil
 	}
-	document, _, err := readDSHCredentialsDocument(path)
+	document, _, err := parseDSHCredentialsDocument(raw)
 	if err != nil {
 		return nil, nil, err
 	}
-	refs, err := dshCredentialsRefs(document)
-	if err != nil {
-		return nil, nil, err
-	}
+	refs := nodeValue(mappingNode(document), "refs")
 	remove := make(map[string]bool)
 	changed := false
 	for name, update := range req.CredentialUpdates {

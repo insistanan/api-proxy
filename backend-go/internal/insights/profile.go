@@ -41,15 +41,8 @@ func (s *Service) QueueProfile(ctx context.Context) error {
 		return fmt.Errorf("%w: 还没有复盘报告", ErrInvalidInput)
 	}
 	result, err := s.store.db.ExecContext(ctx, `INSERT INTO profile(singleton,status) VALUES(1,'pending') ON CONFLICT(singleton) DO UPDATE SET status='pending',error='' WHERE profile.status NOT IN ('pending','running')`)
-	if err != nil {
+	if err := requireAffectedRow(result, err, ErrConflict); err != nil {
 		return err
-	}
-	count, err := result.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if count == 0 {
-		return ErrConflict
 	}
 	s.wake(wakeReview)
 	return nil

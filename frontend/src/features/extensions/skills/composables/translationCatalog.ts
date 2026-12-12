@@ -3,6 +3,7 @@ import { computed, ref } from 'vue'
 import { channelApiByType, fetchUpstreamModels } from '@/features/channels'
 import type { ApiTab, AvailabilityCounts, Channel, ModelAvailabilityRow, SkillLanguage } from '@/types'
 import { CONVERSATION_PROTOCOLS, getModelAvailability } from '@/features/channels'
+import { useLatestLoad } from '@/shared/composables/useLatestLoad'
 
 export type TranslationApiTab = Extract<ApiTab, 'messages' | 'responses' | 'gemini' | 'chat'>
 type TranslationChannel = { protocol: TranslationApiTab; channel: Channel; key: string }
@@ -122,7 +123,7 @@ export function createTranslationCatalog() {
   const modelAvailabilityLoading = ref(false)
   const modelAvailabilityError = ref('')
   const translationChannelError = ref('')
-  let modelAvailabilityController: AbortController | null = null
+  const availabilityReads = useLatestLoad(modelAvailabilityLoading)
   const translationModelRequestIds = new WeakMap<TranslationState, number>()
 
   const rankedAvailabilityRows = computed(() => rankAvailabilityRows(translationChannels.value, modelAvailabilityRows.value))
@@ -174,29 +175,22 @@ export function createTranslationCatalog() {
   }
 
   const loadTranslationAvailability = async () => {
-    modelAvailabilityController?.abort()
-    const controller = new AbortController()
-    modelAvailabilityController = controller
-    modelAvailabilityLoading.value = true
     modelAvailabilityError.value = ''
-    try {
-      const results = await Promise.allSettled(
-        TRANSLATION_PROTOCOLS.map(protocol => getModelAvailability(protocol, controller.signal))
-      )
-      if (modelAvailabilityController !== controller) return
-      modelAvailabilityRows.value = results.flatMap((result, index) =>
-        result.status === 'fulfilled'
-          ? result.value.rows.map(row => ({ protocol: TRANSLATION_PROTOCOLS[index], row }))
-          : []
-      )
-      modelAvailabilityError.value = protocolErrors(results, '统计读取失败')
-    } catch (availabilityError) {
-      if (controller.signal.aborted || modelAvailabilityController !== controller) return
-      modelAvailabilityRows.value = []
-      modelAvailabilityError.value = availabilityError instanceof Error ? availabilityError.message : '读取模型可用率失败'
-    } finally {
-      if (modelAvailabilityController === controller) modelAvailabilityLoading.value = false
-    }
+    await availabilityReads.run(
+      signal => Promise.allSettled(TRANSLATION_PROTOCOLS.map(protocol => getModelAvailability(protocol, signal))),
+      results => {
+        modelAvailabilityRows.value = results.flatMap((result, index) =>
+          result.status === 'fulfilled'
+            ? result.value.rows.map(row => ({ protocol: TRANSLATION_PROTOCOLS[index], row }))
+            : []
+        )
+        modelAvailabilityError.value = protocolErrors(results, '统计读取失败')
+      },
+      availabilityError => {
+        modelAvailabilityRows.value = []
+        modelAvailabilityError.value = availabilityError instanceof Error ? availabilityError.message : '读取模型可用率失败'
+      }
+    )
   }
 
   const loadTranslationModels = async (channelKey: string | null, state: TranslationState) => {
@@ -255,9 +249,7 @@ export function createTranslationCatalog() {
     }
   }
 
-  const dispose = () => {
-    modelAvailabilityController?.abort()
-  }
+  const dispose = () => availabilityReads.invalidate(false)
 
   return {
     translationChannels,

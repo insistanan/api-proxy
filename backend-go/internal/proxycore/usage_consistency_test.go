@@ -10,6 +10,7 @@ import (
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/protocol/tokenusage"
 	"insistanan/api-proxy/internal/protocol/types"
+	"insistanan/api-proxy/internal/storage/logger"
 	"insistanan/api-proxy/internal/storage/metrics"
 	"insistanan/api-proxy/internal/storage/usageledger"
 )
@@ -43,8 +44,8 @@ func TestAttemptInputTotalMatchesLedgerAndRequestLog(t *testing.T) {
 				upstream: &config.UpstreamConfig{},
 			}
 
-			finishAttempt(c, AttemptLogContext{LogStore: channelLogs, RequestLogStore: requestLogs}, nil, "Messages", "req-usage",
-				"https://example.invalid", "key", "completed", 200, true, start, "", "", false, false, tc.usage)
+			a := UpstreamAttempt{Context: c, LogContext: AttemptLogContext{LogStore: channelLogs, RequestLogStore: requestLogs}, APIType: "Messages"}
+			a.finish("https://example.invalid", "key", "req-usage", start, attemptResult{status: attemptCompleted, statusCode: 200, usage: tc.usage})
 
 			require.NoError(t, logStore.Flush())
 			entries, err := requestLogs.List(metrics.RequestLogListOptions{Limit: 10})
@@ -72,4 +73,23 @@ func TestAttemptInputTotalMatchesLedgerAndRequestLog(t *testing.T) {
 			require.Equal(t, int64(entries[0].InputTotalTokens), detail.Upstream.InputTotal)
 		})
 	}
+}
+
+func TestAttemptIdentity_ObservationSurvivesContextReplacement(t *testing.T) {
+	c := newAttemptTestContext(context.Background())
+	var facts []tokenusage.Fact
+	c.Request = c.Request.WithContext(tokenusage.WithRecorder(c.Request.Context(), func(fact tokenusage.Fact) {
+		facts = append(facts, fact)
+	}))
+	c.State.availability = &availabilityObservation{attemptID: "observed-attempt", startedAt: time.Now(), sent: true,
+		upstreamStatusCode: 200, kind: "messages", model: "model", upstream: &config.UpstreamConfig{}}
+	c.Request = c.Request.WithContext(logger.ContextWithAttemptID(c.Request.Context(), "later-context"))
+	a := UpstreamAttempt{Context: c}
+	result := attemptResult{status: attemptCompleted, statusCode: 200, usage: &types.Usage{InputTokens: 1, OutputTokens: 2}}
+	a.finish("", "", "", time.Now(), result)
+	a.finish("", "", "", time.Now(), result)
+	require.Len(t, facts, 1)
+	require.Equal(t, "observed-attempt", facts[0].AttemptID)
+	require.Equal(t, "observed-attempt", logger.AttemptIDFromContext(c.Request.Context()))
+	require.Equal(t, int64(1), facts[0].InputTotal)
 }

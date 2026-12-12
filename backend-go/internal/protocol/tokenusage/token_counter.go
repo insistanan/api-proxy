@@ -30,22 +30,11 @@ func EstimateTokens(text string) int {
 		return 0
 	}
 
-	cjkCount := 0
-	otherCount := 0
-
+	var estimator IncrementalEstimator
 	for _, r := range text {
-		if isCJK(r) {
-			cjkCount++
-		} else if !unicode.IsSpace(r) {
-			otherCount++
-		}
+		estimator.add(r)
 	}
-
-	// CJK: ~1.5 字符/token, 其他: ~3.5 字符/token
-	cjkTokens := float64(cjkCount) / 1.5
-	otherTokens := float64(otherCount) / 3.5
-
-	return int(cjkTokens + otherTokens + 0.5) // 四舍五入
+	return estimator.Tokens()
 }
 
 // EstimateRequestTokens 从请求体估算输入 token。

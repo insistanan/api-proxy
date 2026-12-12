@@ -16,11 +16,7 @@ func (m *MetricsManager) SyncToProfile(pm *ProfileManager, baseURL string, apiKe
 		totalReq += km.RequestCount
 		totalSuccess += km.SuccessCount
 		totalRecent += len(km.recentResults)
-		for _, success := range km.recentResults {
-			if success {
-				recentSuccessCount++
-			}
-		}
+		recentSuccessCount += len(km.recentResults) - countFailures(km.recentResults)
 	}
 
 	profile.mu.Lock()

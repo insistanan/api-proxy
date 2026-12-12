@@ -8,7 +8,6 @@ import (
 	"insistanan/api-proxy/internal/orchestration/scheduler"
 	"insistanan/api-proxy/internal/safety/pipeline"
 	"insistanan/api-proxy/internal/safety/visionlayer"
-	"insistanan/api-proxy/internal/storage/logger"
 	"log"
 	"net/http"
 	"time"
@@ -19,16 +18,16 @@ type upstreamAttemptPreflight struct {
 }
 
 func (a UpstreamAttempt) prepareAllKeys() (upstreamAttemptPreflight, bool, error) {
-	if a.Upstream == nil || len(a.Upstream.APIKeys) == 0 {
+	if a.Upstream == nil {
 		return upstreamAttemptPreflight{}, false, nil
+	}
+	if len(a.Upstream.GetAllBaseURLs()) == 0 || len(a.Upstream.GetEnabledAPIKeys()) == 0 || len(a.URLResults) == 0 {
+		return upstreamAttemptPreflight{}, false, fmt.Errorf("渠道没有启用的 URL 或 API 密钥")
 	}
 	if a.MetricsManager == nil {
 		return upstreamAttemptPreflight{}, false, nil
 	}
 	if a.NextAPIKey == nil || a.BuildRequest == nil || a.HandleSuccess == nil {
-		return upstreamAttemptPreflight{}, false, nil
-	}
-	if len(a.URLResults) == 0 {
 		return upstreamAttemptPreflight{}, false, nil
 	}
 
@@ -44,16 +43,12 @@ func (a UpstreamAttempt) buildPreparedAttemptRequest(
 	apiKey string,
 ) (*http.Request, string, error) {
 	a.beginAvailabilityObservation(upstreamCopy, apiKey)
-	// 本地候选校验也属于本次尝试，不能复用上一条已结束观测的身份。
-	a.Context.Request = a.Context.Request.WithContext(logger.ContextWithAttemptID(a.Context.Request.Context(), nextAttemptLogID("attempt")))
 	if err := a.Context.Request.Context().Err(); err != nil {
 		return nil, "client_cancelled", err
 	}
 	req, err := a.BuildRequest(a.Context, upstreamCopy, apiKey)
 	if err != nil {
-		if req != nil && req.Body != nil {
-			_ = req.Body.Close()
-		}
+		closeRequestBody(a.APIType, req)
 		return nil, "build_request", err
 	}
 	// 最终上游请求必须继承入站取消和共享预算，避免构建器意外使用 Background。
@@ -114,6 +109,7 @@ func (a UpstreamAttempt) retrySameCandidateRequest(
 	apiKey string,
 	proxyURL string,
 ) compatibilityRetryResult {
+	a.Upstream = upstreamCopy
 	req, preparationStage, err := a.buildPreparedAttemptRequest(upstreamCopy, apiKey)
 	if err != nil {
 		if preparationStage != "build_request" && req != nil && req.Body != nil {
@@ -141,8 +137,8 @@ func (a UpstreamAttempt) retrySameCandidateRequest(
 		} else if isTransportError(err) {
 			status = upstreamNetworkFailure(err).Status
 		}
-		finishAttempt(a.Context, a.LogContext, upstreamCopy, a.APIType, BindRequestLogID(a.Context), upstreamCopy.BaseURL, apiKey,
-			"failed", status, false, time.Now(), errorType, err.Error(), true, a.IsStream, nil)
+		a.finish(upstreamCopy.BaseURL, apiKey, BindRequestLogID(a.Context), time.Now(),
+			attemptResult{status: attemptFailed, statusCode: status, errorType: errorType, errorMessage: err.Error(), retried: true})
 		return compatibilityRetryResult{PreparationStage: "send_request", Err: err}
 	}
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
@@ -154,8 +150,8 @@ func (a UpstreamAttempt) retrySameCandidateRequest(
 		if cancelErr := a.Context.Request.Context().Err(); cancelErr != nil {
 			return compatibilityRetryResult{PreparationStage: "read_body", Err: cancelErr}
 		}
-		finishAttempt(a.Context, a.LogContext, upstreamCopy, a.APIType, BindRequestLogID(a.Context), upstreamCopy.BaseURL, apiKey,
-			"failed", upstreamNetworkFailure(readErr).Status, false, time.Now(), "read_body", readErr.Error(), true, a.IsStream, nil)
+		a.finish(upstreamCopy.BaseURL, apiKey, BindRequestLogID(a.Context), time.Now(),
+			attemptResult{status: attemptFailed, statusCode: upstreamNetworkFailure(readErr).Status, errorType: "read_body", errorMessage: readErr.Error(), retried: true})
 		// 读取中断：响应不完整，按网络故障处理，不返回截断 body。
 		return compatibilityRetryResult{PreparationStage: "read_body", Err: fmt.Errorf("读取重试响应体失败: %w", readErr)}
 	}

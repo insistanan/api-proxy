@@ -130,9 +130,6 @@ func normalizeModelMappingOrder(order []string, mapping map[string][]string) []s
 			normalized = append(normalized, source)
 		}
 	}
-	if len(normalized) == 0 {
-		return nil
-	}
 	return normalized
 }
 
@@ -188,9 +185,6 @@ func validateAllModelMappingChannels(upstreams []UpstreamConfig) error {
 // 同协议由数组归属保证（只在同一 kind 的切片内查找）。单跳不需要在此校验：运行时目标渠道
 // 以替换后的单一映射执行，自身的 ModelMappingChannels 不参与解析，结构上不可能递归。
 func validateModelMappingChannels(upstreams []UpstreamConfig, ownerIndex int) error {
-	if ownerIndex < 0 || ownerIndex >= len(upstreams) {
-		return fmt.Errorf("映射目标渠道所属渠道索引无效: %d", ownerIndex)
-	}
 	owner := &upstreams[ownerIndex]
 	for source, targets := range owner.ModelMappingChannels {
 		for target, targetID := range targets {

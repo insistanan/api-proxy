@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"insistanan/api-proxy/internal/infra/config"
@@ -31,11 +32,23 @@ func TestRunProxyRequest_BranchCapacityRespectsFailoverSwitch(t *testing.T) {
 					}
 					primary, primaryIndex, err := env.cfgManager.GetCurrentUpstreamWithIndexForModelForKind(string(kind), "test-model")
 					require.NoError(t, err)
-					for i := 0; i < primary.BranchConcurrencyLimit(); i++ {
-						release, err := env.channelScheduler.AdmitChannelConversation(kind, primary.ID, fmt.Sprintf("busy-%d", i), "branch", primary.BranchConcurrencyLimit())
+					limit := primary.BranchConcurrencyLimit()
+					for i := 0; i < limit; i++ {
+						release, err := env.channelScheduler.AdmitChannelConversation(context.Background(), kind, primary.ID, fmt.Sprintf("busy-%d", i), "branch", limit)
 						require.NoError(t, err)
 						defer release()
 					}
+					// 排满等待队列，新请求才会得到容量错误。
+					queueCtx, stopQueue := context.WithCancel(context.Background())
+					defer stopQueue()
+					for i := 0; i < limit; i++ {
+						go func() {
+							if release, err := env.channelScheduler.AdmitChannelConversation(queueCtx, kind, primary.ID, fmt.Sprintf("queued-%d", i), "branch", limit); err == nil {
+								release()
+							}
+						}()
+					}
+					require.Eventually(t, func() bool { return env.channelScheduler.ActiveChannelActivity(kind, primary.ID).Queued == limit }, time.Second, time.Millisecond)
 					recorder := &specRecorder{}
 					spec := recorder.newSpec()
 					spec.Kind = kind

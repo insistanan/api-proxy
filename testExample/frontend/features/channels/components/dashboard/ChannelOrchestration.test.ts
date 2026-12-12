@@ -28,8 +28,9 @@ const setupPromotion = async (dashboardMetrics: ChannelMetrics[] = []) => {
       return () => null
     }
   }))
-  ;(state.openPromotionDialog as (_channel: Channel) => void)(suspended)
-  return { state, emit }
+  const promotion = state.promotionEditor as State
+  ;(promotion.openPromotionDialog as (_channel: Channel) => void)(suspended)
+  return { state: { ...state, ...promotion }, emit }
 }
 
 const resume = vi.fn()

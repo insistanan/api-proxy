@@ -1,5 +1,6 @@
 import { onScopeDispose, ref, shallowRef } from 'vue'
 import { apiRequest } from '@/shared/services/http'
+import { useLatestLoad } from '@/shared/composables/useLatestLoad'
 import type { CacheKeepaliveStatus } from '@/types/channel'
 
 interface KeepaliveStatus {
@@ -12,13 +13,8 @@ export function useCacheKeepaliveStatus() {
   const result = shallowRef<KeepaliveStatus>()
   const loading = ref(false)
   const error = ref('')
-  let request: AbortController | undefined
-
-  function cancel() {
-    request?.abort()
-    request = undefined
-    loading.value = false
-  }
+  const reads = useLatestLoad(loading)
+  const cancel = reads.invalidate
 
   function reset() {
     cancel()
@@ -27,30 +23,20 @@ export function useCacheKeepaliveStatus() {
   }
 
   async function load(channelId: string, timeoutMs?: number) {
-    cancel()
-    const current = request = new AbortController()
-    loading.value = true
     error.value = ''
-    let timedOut = false
-    const timeout = timeoutMs === undefined ? undefined : setTimeout(() => {
-      timedOut = true
-      current.abort()
-    }, timeoutMs)
-    try {
-      const status = await apiRequest<KeepaliveStatus>('/channels/' + encodeURIComponent(channelId) + '/cache-keepalive', { signal: current.signal })
-      if (request !== current) return false
-      result.value = status
-    } catch (cause) {
-      if (request !== current) return false
-      error.value = timedOut ? '读取保活状态超时' : cause instanceof Error ? cause.message : '读取保活状态失败'
-    } finally {
-      clearTimeout(timeout)
-      if (request === current) {
-        request = undefined
-        loading.value = false
+    const timeout = timeoutMs === undefined ? undefined : AbortSignal.timeout(timeoutMs)
+    let completed = false
+    await reads.run(
+      signal => apiRequest<KeepaliveStatus>('/channels/' + encodeURIComponent(channelId) + '/cache-keepalive', {
+        signal: timeout ? AbortSignal.any([signal, timeout]) : signal
+      }),
+      status => { result.value = status; completed = true },
+      cause => {
+        completed = true
+        error.value = timeout?.aborted ? '读取保活状态超时' : cause instanceof Error ? cause.message : '读取保活状态失败'
       }
-    }
-    return true
+    )
+    return completed
   }
 
   onScopeDispose(cancel)

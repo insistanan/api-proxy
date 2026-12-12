@@ -4,6 +4,22 @@ import { join, resolve } from 'node:path'
 import { readFile, mkdir, writeFile, unlink, rename } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 
+const HELP = `Usage: node search.mjs providers|search|read [options]
+  providers                   查看能力、研究编号、首选渠道和预算
+  search --query <text>       搜索；可用 --limit、--language、--domains、--from、--to
+  read --url <url>            读取；可用 --format、--maxChars
+  --run <id>                  同一研究串行复用同一编号；省略时创建新编号
+  --channel <id>              选择支持当前操作的允许渠道
+  --project <directory>       启用保存资料时必填
+配置：~/.api-proxy/official/web-research.json；预算计数存于同目录 runs/。
+请求前扣除调用次数；请求失败也消耗次数。达到时间或次数预算时停止。
+保存失败会返回 request_completed 和已取得的 data；不要把保存失败当作没有资料。
+`
+if (process.argv.length === 3 && process.argv[2] === '--help') {
+  process.stdout.write(HELP)
+  process.exit(0)
+}
+
 const folder = join(homedir(), '.api-proxy', 'official')
 const options = Object.fromEntries(['query','url','channel','limit','language','domains','from','to','project','run','format','maxChars']
   .map(name => [name, { type: 'string' }]))
@@ -77,14 +93,19 @@ async function main() {
   const result = { run, usage, data }
   if (cfg.saveSources) {
     const dir = resolve(args.project, 'temp', 'research', run)
-    await mkdir(dir, { recursive: true })
-    result.path = join(dir, op + '-' + usage[op] + '.json')
-    await writeFile(result.path, JSON.stringify({ body, data }, null, 2), { flag: 'wx' })
+    const path = join(dir, op + '-' + usage[op] + '.json')
+    try {
+      await mkdir(dir, { recursive: true })
+      await writeFile(path, JSON.stringify({ body, data }, null, 2), { flag: 'wx' })
+    } catch (err) {
+      throw Object.assign(new Error('研究结果已返回，但保存资料失败: ' + err.message), { result: { ...result, save_failed: true, save_path: path } })
+    }
+    result.path = path
   }
   return result
 }
 
 main().then(data => console.log(JSON.stringify(data))).catch(err => {
-  console.error(JSON.stringify({ error: err.message }))
+  console.error(JSON.stringify({ error: err.message, ...(err.result ? { request_completed: true, ...err.result } : {}) }))
   process.exitCode = 1
 })

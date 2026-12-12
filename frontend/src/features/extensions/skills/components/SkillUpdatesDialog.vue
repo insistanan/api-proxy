@@ -77,6 +77,7 @@ import UiButton from '@/shared/ui/button/Button.vue'
 import UiAlert from '@/shared/ui/feedback/Alert.vue'
 import UiBadge from '@/shared/ui/feedback/Badge.vue'
 import { useSkillsPage } from '@/features/extensions/skills/composables/skillsPage'
+import { useLatestLoad } from '@/shared/composables/useLatestLoad'
 
 const open = defineModel<boolean>({ default: false })
 const emit = defineEmits<{ updated: [] }>()
@@ -90,6 +91,7 @@ const error = ref('')
 const checking = ref(false)
 const applying = ref(false)
 const activeName = ref('')
+const reads = useLatestLoad(checking)
 let active: AbortController | undefined
 
 const statusLabels: Record<SkillUpdate['status'], string> = {
@@ -106,26 +108,17 @@ const agentsFor = (name: string) => catalog.managedAgentItems.value
 
 async function check() {
   if (checking.value || applying.value) return
-  const request = new AbortController()
-  active = request
-  checking.value = true
   rows.value = []
   selected.value = []
   outcomes.value.clear()
   error.value = ''
-  try {
-    const response = await skillsApi.checkSkillUpdates(request.signal)
-    if (!request.signal.aborted) {
+  await reads.run(
+    signal => skillsApi.checkSkillUpdates(signal),
+    response => {
       rows.value = response.updates.sort((left, right) => Number(left.status === 'current') - Number(right.status === 'current'))
-    }
-  } catch (err) {
-    if (!request.signal.aborted) error.value = apiErrorText(err)
-  } finally {
-    if (active === request) {
-      active = undefined
-      checking.value = false
-    }
-  }
+    },
+    err => { error.value = apiErrorText(err) }
+  )
 }
 
 async function applySelected() {
@@ -172,16 +165,12 @@ async function applySelected() {
 
 watch(open, value => {
   if (value) void check()
-  else if (checking.value) {
-    active?.abort()
-    active = undefined
-    checking.value = false
-  }
+  else if (checking.value) reads.invalidate()
 })
 watch(() => auth.generation, () => {
+  reads.invalidate()
   active?.abort()
   active = undefined
-  checking.value = false
   applying.value = false
   rows.value = []
   selected.value = []

@@ -53,7 +53,7 @@ func GetAntigravitySettings() (AntigravitySettingsResponse, error) {
 	}
 	result := AntigravitySettingsResponse{
 		Path: path, Revision: filetxn.Revision(raw), Exists: raw != nil,
-		Writable: antigravitySettingsWritable(path), Settings: json.RawMessage(`{}`),
+		Writable: checkAgentPromptWritable(path), Settings: json.RawMessage(`{}`),
 	}
 	if raw != nil {
 		if err := validateAntigravitySettings(raw); err != nil {
@@ -62,35 +62,6 @@ func GetAntigravitySettings() (AntigravitySettingsResponse, error) {
 		result.Settings = raw
 	}
 	return result, nil
-}
-
-// 首次安装前目录可能不存在；检查最近的现有父目录，不在读取时创建配置目录。
-func antigravitySettingsWritable(path string) bool {
-	dir := filepath.Dir(path)
-	for {
-		info, err := os.Stat(dir)
-		if err == nil {
-			if !info.IsDir() {
-				return false
-			}
-			if dir == filepath.Dir(path) {
-				return checkAgentPromptWritable(path)
-			}
-			probe, err := os.CreateTemp(dir, ".antigravity-writable-test-*")
-			if err != nil {
-				return false
-			}
-			if err := probe.Close(); err != nil {
-				_ = os.Remove(probe.Name())
-				return false
-			}
-			return os.Remove(probe.Name()) == nil
-		}
-		if !os.IsNotExist(err) || filepath.Dir(dir) == dir {
-			return false
-		}
-		dir = filepath.Dir(dir)
-	}
 }
 
 func SaveAntigravitySettings(req SaveAntigravitySettingsRequest) (string, error) {

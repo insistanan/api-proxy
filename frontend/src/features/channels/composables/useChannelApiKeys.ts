@@ -6,24 +6,15 @@ import type { ChannelFormState } from '@/features/channels/composables/useChanne
 export function useChannelApiKeys(form: ChannelFormState) {
   const { copyText } = useClipboard()
 
-  // 原始密钥映射 (掩码密钥 -> 原始密钥)
-  const originalKeyMap = ref<Map<string, string>>(new Map())
-
   // 新API密钥输入
   const newApiKey = ref('')
 
   // 密钥重复检测状态
   const apiKeyError = ref('')
-  const copyNotice = ref('')
   const duplicateKeyIndex = ref(-1)
 
   // 复制功能相关状态
   const copiedKeyIndex = ref<number | null>(null)
-
-  // 检查密钥是否重复，返回重复密钥的索引，如果没有重复返回-1
-  const findDuplicateKeyIndex = (newKey: string): number => {
-    return form.apiKeys.findIndex(existingKey => existingKey === newKey)
-  }
 
   const addApiKey = () => {
     const key = newApiKey.value.trim()
@@ -34,7 +25,7 @@ export function useChannelApiKeys(form: ChannelFormState) {
     duplicateKeyIndex.value = -1
 
     // 检查是否与现有密钥重复
-    const duplicateIndex = findDuplicateKeyIndex(key)
+    const duplicateIndex = form.apiKeys.indexOf(key)
     if (duplicateIndex !== -1) {
       apiKeyError.value = '该密钥已存在'
       duplicateKeyIndex.value = duplicateIndex
@@ -69,28 +60,19 @@ export function useChannelApiKeys(form: ChannelFormState) {
     }
   }
 
-  // 将指定密钥移到最上方
-  const moveApiKeyToTop = (index: number) => {
-    if (index <= 0 || index >= form.apiKeys.length) return
-    const [key] = form.apiKeys.splice(index, 1)
-    form.apiKeys.unshift(key)
+  const moveApiKey = (from: number, to: number) => {
+    if (from < 0 || from >= form.apiKeys.length || from === to) return
+    const [key] = form.apiKeys.splice(from, 1)
+    form.apiKeys.splice(to, 0, key)
     duplicateKeyIndex.value = -1
     copiedKeyIndex.value = null
   }
-
-  // 将指定密钥移到最下方
-  const moveApiKeyToBottom = (index: number) => {
-    if (index < 0 || index >= form.apiKeys.length - 1) return
-    const [key] = form.apiKeys.splice(index, 1)
-    form.apiKeys.push(key)
-    duplicateKeyIndex.value = -1
-    copiedKeyIndex.value = null
-  }
+  const moveApiKeyToTop = (index: number) => moveApiKey(index, 0)
+  const moveApiKeyToBottom = (index: number) => moveApiKey(index, form.apiKeys.length - 1)
 
   let copyResetTimer: ReturnType<typeof setTimeout> | undefined
   // 复制失败保留明确反馈，不把未成功的复制显示为成功。
   const copyApiKey = async (key: string, index: number) => {
-    copyNotice.value = ''
     if (!await copyText(key)) {
       apiKeyError.value = '复制密钥失败，请检查浏览器剪贴板权限'
       return
@@ -111,7 +93,6 @@ export function useChannelApiKeys(form: ChannelFormState) {
   // 打开弹窗时清理密钥错误与复制反馈。
   const resetKeyFeedback = () => {
     apiKeyError.value = ''
-    copyNotice.value = ''
     copiedKeyIndex.value = null
     if (copyResetTimer) clearTimeout(copyResetTimer)
     duplicateKeyIndex.value = -1
@@ -123,10 +104,8 @@ export function useChannelApiKeys(form: ChannelFormState) {
   }
 
   return {
-    originalKeyMap,
     newApiKey,
     apiKeyError,
-    copyNotice,
     duplicateKeyIndex,
     copiedKeyIndex,
     addApiKey,

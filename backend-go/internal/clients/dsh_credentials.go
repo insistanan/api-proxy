@@ -10,7 +10,6 @@ import (
 	"bytes"
 	"fmt"
 	"gopkg.in/yaml.v3"
-	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -114,20 +113,9 @@ func newDSHCredentialsDocument() *yaml.Node {
 	return document
 }
 
-// readDSHCredentialsDocument 读取并规范化 DSH credentials 文档。
+// parseDSHCredentialsDocument 规范化 DSH credentials 文档。
 // 官方当前格式为 version: 1 + refs/records；同时兼容官方曾经使用的
 // “无 version 的扁平 refs”格式，首次写入时升级为 versioned 文档。
-func readDSHCredentialsDocument(path string) (*yaml.Node, bool, error) {
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return newDSHCredentialsDocument(), false, nil
-		}
-		return nil, false, fmt.Errorf("读取 DSH 凭据文件失败: %w", err)
-	}
-	return parseDSHCredentialsDocument(raw)
-}
-
 func parseDSHCredentialsDocument(raw []byte) (*yaml.Node, bool, error) {
 	if raw == nil {
 		return newDSHCredentialsDocument(), false, nil
@@ -256,37 +244,14 @@ func appendDSHCredentialVersion(root *yaml.Node) {
 	)
 }
 
-func dshCredentialsRefs(document *yaml.Node) (*yaml.Node, error) {
-	root := mappingNode(document)
-	if root == nil {
-		return nil, fmt.Errorf("DSH 凭据文件根节点无效")
-	}
-	refs := nodeValue(root, "refs")
-	if refs == nil {
-		refs = &yaml.Node{Kind: yaml.MappingNode}
-		root.Content = append(root.Content,
-			&yaml.Node{Kind: yaml.ScalarNode, Value: "refs"},
-			refs,
-		)
-	}
-	if refs.Kind != yaml.MappingNode {
-		return nil, fmt.Errorf("DSH 凭据文件的 refs 必须是 YAML 对象")
-	}
-	return refs, nil
-}
-
-func dshCredentialValue(refs *yaml.Node, reference string) (string, bool, error) {
+func dshCredentialValue(refs *yaml.Node, reference string) (string, bool) {
 	for index := 0; index+1 < len(refs.Content); index += 2 {
 		if refs.Content[index].Value != reference {
 			continue
 		}
-		value := refs.Content[index+1]
-		if value.Kind != yaml.ScalarNode {
-			return "", true, fmt.Errorf("DSH 凭据引用 %s 的值必须是标量", reference)
-		}
-		return value.Value, true, nil
+		return refs.Content[index+1].Value, true
 	}
-	return "", false, nil
+	return "", false
 }
 
 func setDSHCredentialValue(refs *yaml.Node, reference, value string) {
@@ -333,20 +298,15 @@ func marshalDSHCredentialsDocument(document *yaml.Node) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-func dshCredentialStatuses(document *yaml.Node, providers map[string]DSHProvider, writable bool) (map[string]DSHCredentialStatus, error) {
+// document 来自 parseDSHCredentialsDocument，refs 的结构和标量值已校验。
+func dshCredentialStatuses(document *yaml.Node, providers map[string]DSHProvider, writable bool) map[string]DSHCredentialStatus {
 	statuses := make(map[string]DSHCredentialStatus, len(providers))
-	refs, err := dshCredentialsRefs(document)
-	if err != nil {
-		return nil, err
-	}
+	refs := nodeValue(mappingNode(document), "refs")
 	for route, provider := range providers {
 		reference := strings.TrimSpace(provider.APIKeyEnv)
 		status := DSHCredentialStatus{Reference: reference, Writable: writable}
 		if reference != "" {
-			value, exists, valueErr := dshCredentialValue(refs, reference)
-			if valueErr != nil {
-				return nil, valueErr
-			}
+			value, exists := dshCredentialValue(refs, reference)
 			if exists && strings.TrimSpace(value) != "" {
 				status.APIKeyPresent = true
 				status.APIKeyMasked = codec.MaskAPIKey(value)
@@ -354,5 +314,5 @@ func dshCredentialStatuses(document *yaml.Node, providers map[string]DSHProvider
 		}
 		statuses[route] = status
 	}
-	return statuses, nil
+	return statuses
 }

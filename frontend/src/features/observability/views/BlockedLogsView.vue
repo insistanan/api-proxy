@@ -94,6 +94,7 @@
 
 <script setup lang="ts">
 import { useLatestLoad } from '@/shared/composables/useLatestLoad'
+import { runWithBusy } from '@/shared/composables/runWithBusy'
 import UiButton from '@/shared/ui/button/Button.vue'
 import UiPagination from '@/shared/ui/data/Pagination.vue'
 import UiAlert from '@/shared/ui/feedback/Alert.vue'
@@ -105,6 +106,7 @@ import BlockedLogsFilters from '@/features/observability/components/blocked-logs
 import BlockedLogsTable from '@/features/observability/components/blocked-logs/BlockedLogsTable.vue'
 import BlockedLogDetailDialog from '@/features/observability/components/blocked-logs/BlockedLogDetailDialog.vue'
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { useDebouncedAction } from '@/shared/composables/useDebouncedAction'
 import {
   commandDecisionKey,
   groupRepeatedBlockedLogs,
@@ -170,13 +172,7 @@ const deletingLog = ref<BlockedLogEntry | null>(null)
 const clearDialog = ref(false)
 const listReads = useLatestLoad(loading)
 const detailReads = useLatestLoad(detailLoading)
-let disposed = false
 watch(detailDialog, open => { if (!open) detailReads.invalidate() }, { flush: 'sync' })
-let filterTimer: ReturnType<typeof setTimeout> | undefined
-onUnmounted(() => {
-  disposed = true
-  if (filterTimer !== undefined) clearTimeout(filterTimer)
-})
 
 const pageCount = computed(() => Math.max(1, Math.ceil(totalGroups.value / pageSize.value)))
 const hasFilters = computed(() =>
@@ -187,7 +183,7 @@ const asRFC3339 = (value: string) => (value ? new Date(value).toISOString() : ''
 
 const loadLogs = async () => {
   error.value = ''
-  return listReads.run(() => observabilityApi.getBlockedLogs({
+  return listReads.run(signal => observabilityApi.getBlockedLogs({
     apiType: apiType.value,
     blockType: blockType.value,
     category: category.value,
@@ -197,7 +193,7 @@ const loadLogs = async () => {
     page: page.value,
     pageSize: pageSize.value,
     groupBy: 'conversation'
-  }), response => {
+  }, signal), response => {
     groups.value = response.groups || []
     expandedRepeats.value = new Set()
     total.value = response.total || 0
@@ -247,7 +243,7 @@ const resetFilters = () => {
 const openDetail = async (id: number) => {
   detailDialog.value = true
   selectedLog.value = null
-  return detailReads.run(() => observabilityApi.getBlockedLog(id), detail => {
+  return detailReads.run(signal => observabilityApi.getBlockedLog(id, signal), detail => {
     selectedLog.value = detail
   }, cause => {
     detailDialog.value = false
@@ -261,28 +257,25 @@ const openDelete = (entry: BlockedLogEntry) => {
 }
 
 const confirmDelete = async () => {
-  if (!deletingLog.value) return
-  deleting.value = true
+  const target = deletingLog.value
+  if (!target) return
   error.value = ''
-  try {
-    await observabilityApi.deleteBlockedLog(deletingLog.value.id)
+  return runWithBusy(deleting, async () => {
+    await observabilityApi.deleteBlockedLog(target.id)
     listReads.invalidate(false)
     detailReads.invalidate(false)
     detailDialog.value = false
     deleteDialog.value = false
     deletingLog.value = null
     await loadLogs()
-  } catch (err) {
+  }, err => {
     error.value = err instanceof Error ? err.message : '删除拦截记录失败'
-  } finally {
-    deleting.value = false
-  }
+  })
 }
 
 const confirmClear = async () => {
-  deleting.value = true
   error.value = ''
-  try {
+  return runWithBusy(deleting, async () => {
     await observabilityApi.clearBlockedLogs()
     listReads.invalidate(false)
     detailReads.invalidate(false)
@@ -290,11 +283,9 @@ const confirmClear = async () => {
     clearDialog.value = false
     if (page.value === 1) await loadLogs()
     else page.value = 1
-  } catch (err) {
+  }, err => {
     error.value = err instanceof Error ? err.message : '清空拦截记录失败'
-  } finally {
-    deleting.value = false
-  }
+  })
 }
 
 const isExpanded = (key: string) => expandedGroups.value.has(key)
@@ -369,46 +360,36 @@ const loadDecisions = async () => {
 }
 
 const applyGateDecision = async (entry: BlockedLogEntry, decision: 'allow' | 'block') => {
-  if (updatingDecision.value || !entry.conversationId || !entry.commandHash) return
-  updatingDecision.value = true
+  const { conversationId, commandHash } = entry
+  if (updatingDecision.value || !conversationId || !commandHash) return
   error.value = ''
-  try {
+  return runWithBusy(updatingDecision, async () => {
     await securityGateApi.addGateDecision({
-      conversationId: entry.conversationId,
+      conversationId,
       decision,
       rule: entry.ruleName,
       command: entry.command,
-      commandHash: entry.commandHash
+      commandHash
     })
     await loadDecisions()
-  } catch (err) {
+  }, err => {
     error.value = err instanceof Error ? err.message : '写入会话名单失败'
-  } finally {
-    updatingDecision.value = false
-  }
+  })
 }
 
 const removeGateDecision = async (entry: BlockedLogEntry) => {
-  if (updatingDecision.value || !entry.conversationId || !entry.commandHash) return
-  updatingDecision.value = true
+  const { conversationId, commandHash } = entry
+  if (updatingDecision.value || !conversationId || !commandHash) return
   error.value = ''
-  try {
-    await securityGateApi.removeGateDecisions(entry.conversationId, entry.commandHash)
+  return runWithBusy(updatingDecision, async () => {
+    await securityGateApi.removeGateDecisions(conversationId, commandHash)
     await loadDecisions()
-  } catch (err) {
+  }, err => {
     error.value = err instanceof Error ? err.message : '解除会话名单失败'
-  } finally {
-    updatingDecision.value = false
-  }
+  })
 }
 
-const scheduleApplyFilters = () => {
-  if (filterTimer !== undefined) clearTimeout(filterTimer)
-  filterTimer = setTimeout(() => {
-    filterTimer = undefined
-    applyFilters()
-  }, 160)
-}
+const { schedule: scheduleApplyFilters } = useDebouncedAction(applyFilters, 160)
 
 watch([apiType, blockType, category, activeOnly, fromTime, toTime], scheduleApplyFilters)
 watch(page, loadLogs)

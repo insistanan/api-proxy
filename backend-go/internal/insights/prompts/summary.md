@@ -18,4 +18,7 @@
 roasts 和 praises 宁缺毋滥，没有就给空数组 []。每条含 quote、turn、why：quote 必须是该轮 userText 的连续原话，turn 为对应轮次号，不能改写原话；why 用第一人称写感受，不超过 60 字。已被后文澄清的误会要修正。
 
 不泄露密钥、口令、内网地址或个人信息，含这些内容的引用直接跳过。不编造主人原话、线下生活或额外事故。
-只输出 JSON：{"goal":"","progress":"","stuck":"","roasts":[{"quote":"","turn":1,"why":""}],"praises":[],"mood":"","outcome":"ongoing"}
+
+输出契约
+{{json_output}}
+{"goal":"协作目的","progress":"实际进展","stuck":"","roasts":[{"quote":"对应轮次的用户原文","turn":1,"why":"有依据的感受"}],"praises":[],"mood":"当时感受","outcome":"ongoing"}

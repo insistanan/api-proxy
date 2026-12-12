@@ -186,37 +186,14 @@ func TestResponsesStreamContentIdleTimeoutOnlyDuringText(t *testing.T) {
 		{"推理摘要后沉默不收紧", `{"type":"response.reasoning_summary_text.delta","delta":"想"}`, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				w.Header().Set("Content-Type", "text/event-stream")
-				_, _ = fmt.Fprintf(w, "data: %s\n\n", tc.first)
-				w.(http.Flusher).Flush()
-				if tc.stall {
-					<-r.Context().Done()
-					return
-				}
-				select {
-				case <-time.After(600 * time.Millisecond):
-				case <-r.Context().Done():
-					return
-				}
-				_, _ = fmt.Fprint(w, "data: {\"type\":\"response.output_text.delta\",\"delta\":\"ok\"}\n\n"+
-					"data: {\"type\":\"response.completed\",\"response\":{\"id\":\"r1\",\"output\":[],\"usage\":{\"input_tokens\":1,\"output_tokens\":1}}}\n\n")
-			}))
-			defer server.Close()
-
-			upstreamReq, err := http.NewRequest(http.MethodPost, server.URL, nil)
-			require.NoError(t, err)
-			resp, err := httpclient.Send(upstreamReq, httpclient.SendOptions{
-				IsStream: true, ResponseHeaderTimeout: 5 * time.Second,
-				StreamIdleTimeout: time.Minute, StreamContentIdleTimeout: 200 * time.Millisecond, StreamLabel: "Responses",
-			})
-			require.NoError(t, err)
-			defer resp.Body.Close()
+			tail := "data: {\"type\":\"response.output_text.delta\",\"delta\":\"ok\"}\n\n" +
+				"data: {\"type\":\"response.completed\",\"response\":{\"id\":\"r1\",\"output\":[],\"usage\":{\"input_tokens\":1,\"output_tokens\":1}}}\n\n"
+			resp := idleTimeoutResponse(t, "data: "+tc.first+"\n\n", tail, tc.stall)
 
 			c, _ := gin.CreateTestContext(httptest.NewRecorder())
 			c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
 			started := time.Now()
-			_, err = runResponsesLifecycleResponse(t, c, converters.ResponsesUpstreamResponses, resp)
+			_, err := runResponsesLifecycleResponse(t, c, converters.ResponsesUpstreamResponses, resp)
 			if tc.stall {
 				require.ErrorIs(t, err, httpclient.ErrStreamIdleTimeout)
 				require.Less(t, time.Since(started), 5*time.Second)
@@ -242,32 +219,12 @@ func TestResponsesConvertedStreamKeepsBaseIdleTimeoutAfterText(t *testing.T) {
 		},
 	} {
 		t.Run(tc.upstream, func(t *testing.T) {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				w.Header().Set("Content-Type", "text/event-stream")
-				_, _ = fmt.Fprintf(w, "data: %s\n\n", tc.text)
-				w.(http.Flusher).Flush()
-				select {
-				case <-time.After(600 * time.Millisecond):
-				case <-r.Context().Done():
-					return
-				}
-				_, _ = fmt.Fprintf(w, "data: %s\n\n", tc.tool)
-			}))
-			defer server.Close()
-
-			upstreamReq, err := http.NewRequest(http.MethodPost, server.URL, nil)
-			require.NoError(t, err)
-			resp, err := httpclient.Send(upstreamReq, httpclient.SendOptions{
-				IsStream: true, ResponseHeaderTimeout: 5 * time.Second,
-				StreamIdleTimeout: time.Minute, StreamContentIdleTimeout: 200 * time.Millisecond, StreamLabel: "Responses",
-			})
-			require.NoError(t, err)
-			defer resp.Body.Close()
+			resp := idleTimeoutResponse(t, "data: "+tc.text+"\n\n", "data: "+tc.tool+"\n\n", false)
 
 			recorder := httptest.NewRecorder()
 			c, _ := gin.CreateTestContext(recorder)
 			c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
-			_, err = runResponsesLifecycleResponse(t, c, tc.upstream, resp)
+			_, err := runResponsesLifecycleResponse(t, c, tc.upstream, resp)
 			require.NoError(t, err)
 			require.Contains(t, recorder.Body.String(), `"type":"function_call"`)
 		})
@@ -479,3 +436,32 @@ func TestHandleSuccess_ReadFailureUsesDecodeEnvelope(t *testing.T) {
 type failingBody struct{ err error }
 
 func (b failingBody) Read([]byte) (int, error) { return 0, b.err }
+
+func idleTimeoutResponse(t *testing.T, first, tail string, stall bool) *http.Response {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = fmt.Fprint(w, first)
+		w.(http.Flusher).Flush()
+		if stall {
+			<-r.Context().Done()
+			return
+		}
+		select {
+		case <-time.After(600 * time.Millisecond):
+		case <-r.Context().Done():
+			return
+		}
+		_, _ = fmt.Fprint(w, tail)
+	}))
+	t.Cleanup(server.Close)
+	request, err := http.NewRequest(http.MethodPost, server.URL, nil)
+	require.NoError(t, err)
+	response, err := httpclient.Send(request, httpclient.SendOptions{
+		IsStream: true, ResponseHeaderTimeout: 5 * time.Second,
+		StreamIdleTimeout: time.Minute, StreamContentIdleTimeout: 200 * time.Millisecond, StreamLabel: "Responses",
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { response.Body.Close() })
+	return response
+}

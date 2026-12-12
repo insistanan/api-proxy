@@ -3,6 +3,8 @@ package piagent
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 )
 
@@ -122,23 +124,13 @@ func encodeConfigObject(known any, extra map[string]json.RawMessage) ([]byte, er
 
 // IsValidAPIProtocol 校验 pi-agent 支持的 API 协议名。
 func IsValidAPIProtocol(api string) bool {
-	switch api {
-	case "anthropic-messages", "openai-completions", "openai-responses", "google-generative-ai":
-		return true
-	default:
-		return false
-	}
+	return slices.Contains([]string{"anthropic-messages", "openai-completions", "openai-responses", "google-generative-ai"}, api)
 }
 
 // IsValidThinkingLevel 校验 pi-agent 支持的思考等级。
 // 完整档位：off / minimal / low / medium / high / xhigh / max。
 func IsValidThinkingLevel(level string) bool {
-	switch level {
-	case "off", "minimal", "low", "medium", "high", "xhigh", "max":
-		return true
-	default:
-		return false
-	}
+	return slices.Contains([]string{"off", "minimal", "low", "medium", "high", "xhigh", "max"}, level)
 }
 
 // NormalizeID 规范 provider ID：去空格、去首尾斜杠。
@@ -169,12 +161,8 @@ func mergeRawFields(existing, updated map[string]json.RawMessage) map[string]jso
 		return nil
 	}
 	merged := make(map[string]json.RawMessage, len(existing)+len(updated))
-	for key, value := range existing {
-		merged[key] = value
-	}
-	for key, value := range updated {
-		merged[key] = value
-	}
+	maps.Copy(merged, existing)
+	maps.Copy(merged, updated)
 	return merged
 }
 

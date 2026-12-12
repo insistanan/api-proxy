@@ -54,16 +54,12 @@ func managedEntries(file storeFile, agent AgentKey, desired map[string]Server) m
 	return managed
 }
 
-func checkOwnership(file storeFile, adapter Adapter, path string, current []byte, managed map[string]struct{}, desired map[string]Server, adopted map[string]Server) error {
+func checkOwnership(file storeFile, adapter Adapter, path string, current []byte, entries []DetectedServer, managed map[string]struct{}, desired map[string]Server, adopted map[string]Server) error {
 	identity, err := filetxn.Identity(path)
 	if err != nil {
 		return err
 	}
 	fingerprints, err := entryFingerprints(adapter, current)
-	if err != nil {
-		return err
-	}
-	entries, err := adapter.Read(current)
 	if err != nil {
 		return err
 	}

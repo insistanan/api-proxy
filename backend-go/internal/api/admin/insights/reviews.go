@@ -95,18 +95,10 @@ func registerReviews(group *gin.RouterGroup, store *insights.Store, service *ins
 		common.WriteJSON(c, http.StatusOK, gin.H{"tasks": tasks}, err, writeInsightsError)
 	})
 	routes.DELETE("/reviews/:taskId", func(c *gin.Context) {
-		if err := service.CancelReview(c.Request.Context(), c.Param("taskId")); err != nil {
-			writeInsightsError(c, err)
-			return
-		}
-		c.Status(http.StatusNoContent)
+		common.WriteJSON(c, http.StatusNoContent, nil, service.CancelReview(c.Request.Context(), c.Param("taskId")), writeInsightsError)
 	})
 	routes.GET("/profile", common.JSONQuery(store.Profile, writeInsightsError))
 	routes.POST("/profile", func(c *gin.Context) {
-		if err := service.QueueProfile(c.Request.Context()); err != nil {
-			writeInsightsError(c, err)
-			return
-		}
-		c.JSON(http.StatusAccepted, gin.H{"status": "pending"})
+		common.WriteJSON(c, http.StatusAccepted, gin.H{"status": "pending"}, service.QueueProfile(c.Request.Context()), writeInsightsError)
 	})
 }

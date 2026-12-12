@@ -105,11 +105,7 @@ func collectResponseToolContextFromTools(context map[string]responseToolSpec, ra
 			if namespace == "" {
 				continue
 			}
-			rawChildren := tool["tools"]
-			if rawChildren == nil {
-				rawChildren = tool["children"]
-			}
-			children, err := normalizeMapSlice(rawChildren)
+			children, err := namespaceChildren(tool)
 			if err != nil {
 				continue
 			}
@@ -163,39 +159,28 @@ func collectResponseToolContextFromToolSearchOutputs(context map[string]response
 // 2. []ContentBlock - 提取 input_text/output_text 类型的 text 字段
 // 3. []interface{} - 动态解析为 ContentBlock
 func extractTextFromContent(content interface{}) string {
-	// 1. 如果是 string，直接返回
-	if str, ok := content.(string); ok {
-		return str
-	}
-
-	// 2. 如果是 []ContentBlock（已解析类型）
-	if blocks, ok := content.([]types.ContentBlock); ok {
-		texts := []string{}
-		for _, block := range blocks {
+	var texts []string
+	switch value := content.(type) {
+	case string:
+		return value
+	case []types.ContentBlock:
+		for _, block := range value {
 			if block.Type == "input_text" || block.Type == "output_text" {
 				texts = append(texts, block.Text)
 			}
 		}
-		return strings.Join(texts, "\n")
-	}
-
-	// 3. 如果是 []interface{}（未解析类型）
-	if arr, ok := content.([]interface{}); ok {
-		texts := []string{}
-		for _, c := range arr {
-			if block, ok := c.(map[string]interface{}); ok {
-				blockType, _ := block["type"].(string)
-				if blockType == "input_text" || blockType == "output_text" {
-					if text, ok := block["text"].(string); ok {
-						texts = append(texts, text)
-					}
-				}
+	case []interface{}:
+		for _, item := range value {
+			block, ok := item.(map[string]interface{})
+			if !ok || (block["type"] != "input_text" && block["type"] != "output_text") {
+				continue
+			}
+			if text, ok := block["text"].(string); ok {
+				texts = append(texts, text)
 			}
 		}
-		return strings.Join(texts, "\n")
 	}
-
-	return ""
+	return strings.Join(texts, "\n")
 }
 
 type normalizedResponsesToolDefinition struct {
@@ -248,4 +233,17 @@ func extractNamedToolChoice(raw map[string]interface{}) string {
 
 func isResponsesToolOutputType(itemType string) bool {
 	return itemType == "function_call_output" || itemType == "custom_tool_call_output" || itemType == "tool_search_output"
+}
+
+func responsesToolChoiceModes(choice string) (claude, gemini string, valid bool) {
+	switch choice {
+	case "auto":
+		return "auto", "AUTO", true
+	case "required":
+		return "any", "ANY", true
+	case "none":
+		return "none", "NONE", true
+	default:
+		return "", "", false
+	}
 }

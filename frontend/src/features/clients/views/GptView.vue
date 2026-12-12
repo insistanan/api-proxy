@@ -80,12 +80,10 @@ import AgentConfigPage from '@/features/clients/components/AgentConfigPage.vue'
 import ConnectionQuickFill from '@/features/clients/components/ConnectionQuickFill.vue'
 import { useClientConfig } from '@/features/clients/composables/useClientConfig'
 import { useCredentialDraft } from '@/features/clients/composables/useCredentialDraft'
-import { formatDirectChannelBaseUrl, type DirectChannelSelection } from '@/features/clients/utils/directChannel'
 import UiCard from '@/shared/ui/card/Card.vue'
 import UiAlert from '@/shared/ui/feedback/Alert.vue'
 import UiInput from '@/shared/ui/field/Input.vue'
 import UiSelect from '@/shared/ui/select/Select.vue'
-import { useToast } from '@/shared/composables/useToast'
 // Codex CLI 配置页：
 // - 代理连接：只修改所选 [model_providers.<provider>] 的 base_url，不切换根级 model_provider；
 //   Base URL 留空保存会删除该字段；一键连接会填充本代理 Responses 地址（Codex 固定走 Responses 协议）
@@ -94,10 +92,9 @@ import { useToast } from '@/shared/composables/useToast'
 import { computed, ref, watch } from 'vue'
 import AgentConfigLocation from '@/features/clients/components/AgentConfigLocation.vue'
 import CodexModelCatalog from '@/features/clients/components/CodexModelCatalog.vue'
-import { useProxyConnection } from '@/features/clients/composables/useProxyProtocolPick'
+import { useDirectChannelFill, useProxyConnection } from '@/features/clients/composables/useProxyProtocolPick'
 import { clientConfigApi } from '@/api/clients'
 
-const { showToast } = useToast()
 const catalogBusy = ref(false)
 // 连接草稿只使用回填时的修订号，目录刷新不能替它接受外部文件修改。
 let connectionRevision: string
@@ -142,12 +139,10 @@ const connectToProxy = () => {
   if (!editorBusy.value && !reloadRequired.value) return connect()
 }
 
-const applyDirectChannel = ({ channel, baseUrl: rawUrl, apiKey: key }: DirectChannelSelection) => {
-  if (editorBusy.value || reloadRequired.value) return
-  baseUrl.value = formatDirectChannelBaseUrl(rawUrl, 'codex', 'responses', channel.useFullUrl)
+const applyDirectChannel = useDirectChannelFill('codex', () => editorBusy.value || reloadRequired.value, ({ baseUrl: rawUrl, apiKey: key }) => {
+  baseUrl.value = rawUrl
   updateAPIKey(key)
-  showToast(`已填入渠道「${channel.name}」的地址与密钥，保存后生效`, 'success')
-}
+})
 
 const saveSettings = () => save(async () => {
   const providerID = provider.value.trim()

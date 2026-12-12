@@ -51,16 +51,10 @@ func (s *Store) Scene(ctx context.Context, since *int64) (*Scene, error) {
 		if err != nil {
 			return nil, err
 		}
-		trail, err := ornamentOwned(ctx, tx, "trail")
-		if err != nil {
-			return nil, err
-		}
-		tower, err := ornamentOwned(ctx, tx, "watchtower")
-		if err != nil {
-			return nil, err
-		}
-		stele, err := ornamentOwned(ctx, tx, "stele")
-		if err != nil {
+		var trail, tower, stele bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM rewards WHERE key=?),
+			EXISTS(SELECT 1 FROM rewards WHERE key=?), EXISTS(SELECT 1 FROM rewards WHERE key=?)`,
+			"ornament:trail", "ornament:watchtower", "ornament:stele").Scan(&trail, &tower, &stele); err != nil {
 			return nil, err
 		}
 		scene.Terrain, scene.Exclusions, err = terrainFor(ctx, tx, seed, count, trail, tower, stele)

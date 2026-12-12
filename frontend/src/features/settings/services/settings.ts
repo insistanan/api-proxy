@@ -1,5 +1,5 @@
 // 网关设置 API：复用统一 HTTP 基础层，保留端点与返回契约。
-import { apiRequest, apiStreamRequest, apiEndpoint, apiJSON, apiJSONEndpoint } from '@/shared/services/http'
+import { apiRequest, apiReadResponse, apiEndpoint, apiJSON, apiJSONEndpoint } from '@/shared/services/http'
 import type {
   AgentPromptApplyAllResult,
   ApiTab,
@@ -24,13 +24,12 @@ function readModelSuggestions(entries: ModelSuggestion[]): ModelSuggestion[] {
 }
 
 export const settingsApi = {
-  async exportConfig(): Promise<Blob> {
-    const response = await apiStreamRequest('/settings/export', { cache: 'no-store', signal: AbortSignal.timeout(30_000) })
+  exportConfig: () => apiReadResponse('/settings/export', response => {
     if (response.headers.get('Content-Type')?.split(';')[0] !== 'application/json') {
       throw new Error('服务器未返回配置文件')
     }
     return response.blob()
-  },
+  }, { cache: 'no-store', signal: AbortSignal.timeout(30_000) }),
 
   // 获取网关设置
   getSettings: apiEndpoint<AppSettings>('/settings'),

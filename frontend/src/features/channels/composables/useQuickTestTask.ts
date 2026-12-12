@@ -1,5 +1,6 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useAuthStore } from '@/shared/stores/auth'
+import { useLatestLoad } from '@/shared/composables/useLatestLoad'
 import { latestQuickTest, startQuickTest, stopQuickTest } from '@/features/channels/services/quick-tests'
 import type { ApiTab } from '@/types/channel'
 import type { QuickTestInput, QuickTestPlan, QuickTestTask } from '@/types/quick-test'
@@ -11,30 +12,23 @@ export function useQuickTestTask(channelId: () => string | undefined, protocol: 
   const error = ref('')
   const running = computed(() => task.value?.status === 'running')
   const busy = computed(() => pending.value || running.value)
-  let controller: AbortController | undefined
+  const requests = useLatestLoad(pending)
   let timer: ReturnType<typeof setTimeout> | undefined
   let disposed = false
 
-  function stopViewing() { clearTimeout(timer); controller?.abort() }
+  function stopViewing() { clearTimeout(timer); requests.invalidate(false) }
   function apply(value: QuickTestTask | null) {
     task.value = value
     if (value?.status === 'running' && enabled() && !disposed) timer = setTimeout(() => { void refresh() }, 1000)
   }
-  async function request(action: (signal: AbortSignal) => Promise<QuickTestTask | null>) {
-    stopViewing()
-    const request = new AbortController()
-    controller = request
+  function request(action: (signal: AbortSignal) => Promise<QuickTestTask | null>) {
+    clearTimeout(timer)
     const generation = auth.generation
-    pending.value = true
     error.value = ''
-    try {
-      const result = await action(request.signal)
-      if (!request.signal.aborted && generation === auth.generation) apply(result)
-    } catch (cause) {
-      if (!request.signal.aborted && generation === auth.generation) error.value = cause instanceof Error ? cause.message : String(cause)
-    } finally {
-      if (controller === request) pending.value = false
-    }
+    return requests.run(action,
+      result => { if (generation === auth.generation) apply(result) },
+      cause => { if (generation === auth.generation) error.value = cause instanceof Error ? cause.message : String(cause) }
+    )
   }
   async function refresh() {
     const id = channelId()

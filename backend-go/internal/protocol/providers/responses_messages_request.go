@@ -142,13 +142,9 @@ func claudeMessagesToResponsesInput(messages []types.ClaudeMessage, includeHisto
 	for _, msg := range messages {
 		switch msg.Role {
 		case "system":
-			items = append(items, map[string]interface{}{
-				"type": "message",
-				"role": "developer",
-				"content": []interface{}{map[string]interface{}{
-					"type": "input_text", "text": extractSystemText(msg.Content),
-				}},
-			})
+			items = append(items, responsesInputMessage("developer", []interface{}{
+				map[string]interface{}{"type": "input_text", "text": extractSystemText(msg.Content)},
+			}))
 		case "assistant":
 			items = append(items, claudeAssistantMessageToResponsesItems(msg, includeHistoryThinking)...)
 		case "tool":
@@ -160,15 +156,21 @@ func claudeMessagesToResponsesInput(messages []types.ClaudeMessage, includeHisto
 	return items
 }
 
+func responsesInputMessage(role string, content []interface{}) map[string]interface{} {
+	return map[string]interface{}{
+		"type":    "message",
+		"role":    role,
+		"content": content,
+	}
+}
+
 func claudeUserMessageToResponsesItems(msg types.ClaudeMessage) []interface{} {
 	blocks := visionmedia.NormalizeContentBlocks(msg.Content)
 	if len(blocks) == 0 {
 		if text, ok := msg.Content.(string); ok && text != "" {
-			return []interface{}{map[string]interface{}{
-				"type":    "message",
-				"role":    "user",
-				"content": []interface{}{map[string]interface{}{"type": "input_text", "text": text}},
-			}}
+			return []interface{}{responsesInputMessage("user", []interface{}{
+				map[string]interface{}{"type": "input_text", "text": text},
+			})}
 		}
 		return nil
 	}
@@ -179,11 +181,7 @@ func claudeUserMessageToResponsesItems(msg types.ClaudeMessage) []interface{} {
 		blockType, _ := block["type"].(string)
 		if blockType == "tool_result" {
 			if len(textBlocks) > 0 {
-				items = append(items, map[string]interface{}{
-					"type":    "message",
-					"role":    "user",
-					"content": textBlocks,
-				})
+				items = append(items, responsesInputMessage("user", textBlocks))
 				textBlocks = nil
 			}
 			content := block["content"]
@@ -199,11 +197,7 @@ func claudeUserMessageToResponsesItems(msg types.ClaudeMessage) []interface{} {
 		}
 	}
 	if len(textBlocks) > 0 {
-		items = append(items, map[string]interface{}{
-			"type":    "message",
-			"role":    "user",
-			"content": textBlocks,
-		})
+		items = append(items, responsesInputMessage("user", textBlocks))
 	}
 	return items
 }
@@ -212,11 +206,9 @@ func claudeAssistantMessageToResponsesItems(msg types.ClaudeMessage, includeHist
 	blocks := visionmedia.NormalizeContentBlocks(msg.Content)
 	if len(blocks) == 0 {
 		if text, ok := msg.Content.(string); ok && text != "" {
-			return []interface{}{map[string]interface{}{
-				"type":    "message",
-				"role":    "assistant",
-				"content": []interface{}{map[string]interface{}{"type": "output_text", "text": text}},
-			}}
+			return []interface{}{responsesInputMessage("assistant", []interface{}{
+				map[string]interface{}{"type": "output_text", "text": text},
+			})}
 		}
 		return nil
 	}
@@ -261,11 +253,7 @@ func claudeAssistantMessageToResponsesItems(msg types.ClaudeMessage, includeHist
 		}
 	}
 	if len(textBlocks) > 0 {
-		items = append([]interface{}{map[string]interface{}{
-			"type":    "message",
-			"role":    "assistant",
-			"content": textBlocks,
-		}}, items...)
+		items = append([]interface{}{responsesInputMessage("assistant", textBlocks)}, items...)
 	}
 	return items
 }

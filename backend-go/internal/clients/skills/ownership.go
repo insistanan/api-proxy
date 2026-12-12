@@ -10,6 +10,7 @@ import (
 	"slices"
 
 	"insistanan/api-proxy/internal/clients/filetxn"
+	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/storage/atomicfile"
 )
 
@@ -80,10 +81,7 @@ func readOwnership(projectDir string) (*ownershipState, error) {
 }
 
 func (state *ownershipState) write() error {
-	raw, err := json.MarshalIndent(state, "", "  ")
-	if err != nil {
-		return err
-	}
+	raw := codec.MustMarshalIndent(state, "", "  ")
 	raw = append(raw, '\n')
 	if err := filetxn.Replace(state.path, state.raw, raw, "", 0600); err != nil {
 		return err
@@ -112,11 +110,7 @@ func directorySnapshot(path string) (string, map[string][32]byte, error) {
 	if err != nil {
 		return "", nil, err
 	}
-	raw, err := json.Marshal(hashes)
-	if err != nil {
-		return "", nil, err
-	}
-	return ContentSHA256(raw), hashes, nil
+	return ContentSHA256(codec.MustMarshal(hashes)), hashes, nil
 }
 
 // prepareMode 区分对已存在 Skill 目录的处理语义。

@@ -1,4 +1,5 @@
 import { runWithBusy } from '@/shared/composables/runWithBusy'
+import { useLatestLoad } from '@/shared/composables/useLatestLoad'
 import { computed, onMounted, onScopeDispose, ref, watch } from 'vue'
 import { promptsApi } from '@/api/prompts'
 import { usePromptLibraryStore } from '@/features/extensions/prompts/stores/promptLibrary'
@@ -13,9 +14,9 @@ export function usePromptLibrary() {
   const search = ref(''), tag = ref(''), loading = ref(false), error = ref(''), busy = ref(false)
   const selection = ref<string[]>([])
   const batchError = ref(''), auth = useAuthStore()
+  const reads = useLatestLoad(loading)
   let disposed = false
-  watch(() => auth.generation, () => { selection.value = []; batchError.value = '' }, { flush: 'sync' })
-  let controller = new AbortController()
+  watch(() => auth.generation, () => { reads.invalidate(); selection.value = []; batchError.value = '' }, { flush: 'sync' })
   const tags = computed(() => [...new Set(store.entries.flatMap(entry => entry.tags))].sort((a, b) => a.localeCompare(b)))
   const filtered = computed(() => {
     const query = search.value.trim().toLocaleLowerCase()
@@ -24,19 +25,12 @@ export function usePromptLibrary() {
   })
   const selected = computed(() => store.entries.filter(entry => selection.value.includes(entry.id)))
   async function load() {
-    controller.abort()
-    const request = new AbortController()
-    controller = request
-    loading.value = true; error.value = ''
-    try {
-      await store.load(request.signal)
-      if (!request.signal.aborted) {
-        selection.value = selection.value.filter(id => store.entries.some(entry => entry.id === id))
-        batchError.value = ''
-      }
-    }
-    catch (cause) { if (!request.signal.aborted) error.value = apiErrorText(cause) }
-    finally { if (controller === request) loading.value = false }
+    error.value = ''
+    return reads.run(promptsApi.list, entries => {
+      store.entries = entries
+      selection.value = selection.value.filter(id => entries.some(entry => entry.id === id))
+      batchError.value = ''
+    }, cause => { error.value = apiErrorText(cause) })
   }
   async function togglePin(entry: PromptSnippet) {
     if (busy.value) return
@@ -90,6 +84,6 @@ export function usePromptLibrary() {
     selection.value = [...new Set([...selection.value, ...filtered.value.map(entry => entry.id)])]
   }
   onMounted(load)
-  onScopeDispose(() => { disposed = true; controller.abort() })
+  onScopeDispose(() => { disposed = true })
   return { store, search, tag, loading, error, batchError, busy, selection, tags, filtered, selected, load, togglePin, remove, removeMany, updateTags, selectVisible }
 }

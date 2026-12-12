@@ -8,7 +8,8 @@ import (
 
 const defaultChannelLogLimit = 200
 
-type ChannelLog struct {
+// AttemptLog 保存同一次尝试在渠道和请求日志中共享的字段。
+type AttemptLog struct {
 	RequestID             string `json:"requestId"`
 	AttemptID             string `json:"attemptId"`
 	Timestamp             string `json:"timestamp"`
@@ -27,12 +28,16 @@ type ChannelLog struct {
 	CacheCreation1hTokens int    `json:"cacheCreation1hTokens,omitempty"`
 	ChannelIndex          int    `json:"channelIndex"`
 	ChannelName           string `json:"channelName,omitempty"`
-	BaseURL               string `json:"baseUrl"`
-	KeyMask               string `json:"keyMask"`
 	ErrorType             string `json:"errorType,omitempty"`
 	ErrorMessage          string `json:"errorMessage,omitempty"`
 	Retried               bool   `json:"retried"`
 	Stream                bool   `json:"stream"`
+}
+
+type ChannelLog struct {
+	AttemptLog
+	BaseURL string `json:"baseUrl"`
+	KeyMask string `json:"keyMask"`
 }
 
 type ChannelLogStore struct {

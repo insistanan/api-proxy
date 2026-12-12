@@ -10,6 +10,26 @@ const CONFIG_PATH = join(homedir(), ".api-proxy", "official", "generate-image.js
 const TIMEOUT_MS = 10 * 60 * 1000;
 const MAX_DOWNLOAD_REDIRECTS = 5;
 
+const HELP = `Usage: node generate.mjs --prompt <text> --project <directory> [options]
+  --image <path>             参考图，可重复；--mask <path> 须配参考图，GIF 不支持
+  --model <name>             覆盖连接设置中的模型
+  --size <WxH|auto>          指定尺寸；或使用 --tier 1K|2K|4K 与 --ratio <ratio>
+  --ratio <ratio>            1:1、3:2、2:3、16:9、9:16、4:3、3:4、21:9
+  --quality <value>          auto、low、medium、high；未配置时默认 auto
+  --n <1-10>                 未配置时默认 1；SVG 与 Responses 渠道仅支持 1
+  --output-format <value>    png、jpeg、webp、gif、svg；省略跟随渠道
+  --output-compression <n>   JPEG/WebP 压缩率 0–100
+  --frame-count <2-16>       GIF 帧数；--frame-duration-ms <n> 单帧至少 20 ms
+  --background <value>      auto（默认）、transparent、opaque
+  --moderation <value>      auto（默认）或 low
+  --input-fidelity <value>  改图使用 high 或 low
+  --download-proxy <url>     覆盖下载代理；空字符串直连，HTTP(S) 代理需 Node.js 24.5+
+  --name <text>              文件词干；默认从提示词提取
+配置：~/.api-proxy/official/generate-image.json；命令参数覆盖配置。
+未配置尺寸时默认 1K 1:1；显式 GIF 且未指定尺寸时为 512x512。
+输出 JSON：ok、images、warnings；失败保留已保存图片，已生成结果不应自动重试。
+`;
+
 function fail(message, extra = {}) {
   process.stdout.write(JSON.stringify({ ok: false, error: message, ...extra }) + "\n");
   process.exit(1);
@@ -105,8 +125,9 @@ async function uniqueName(dir, stem, ext) {
   for (let n = 2; ; n += 1) {
     try {
       await stat(join(dir, name));
-    } catch {
-      return name;
+    } catch (error) {
+      if (error.code === "ENOENT") return name;
+      throw error;
     }
     name = `${stem}-${stamp}-${n}.${ext}`;
   }
@@ -539,7 +560,12 @@ function applyCommonParams(target, params, { isEdit = false } = {}) {
   if (isEdit) set("input_fidelity", params.input_fidelity);
 }
 
-const args = parseArgs(process.argv.slice(2));
+const argv = process.argv.slice(2);
+if (argv.length === 1 && argv[0] === "--help") {
+  process.stdout.write(HELP);
+  process.exit(0);
+}
+const args = parseArgs(argv);
 const prompt = String(args.prompt ?? "").trim();
 const project = String(args.project ?? "").trim();
 if (!prompt) fail("缺少 --prompt");
@@ -603,12 +629,12 @@ try {
     if (buffer.length === 0) throw new Error(`第 ${index + 1} 张图片解码后为空`);
     const format = detectFormat(buffer);
     if (!format) throw new Error(`第 ${index + 1} 张图片格式无法识别`);
+    const gifInfo = format === "gif" ? inspectGif(buffer) : null;
     stage = "save";
     const name = await uniqueName(outDir, fileStem(args.name || prompt), extensionOf(format));
     const outPath = join(outDir, name);
     await writeFile(outPath, buffer, { flag: "wx" });
     // 上游可能忽略请求的 output_format，用真实字节判定，不信任响应标签。
-    const gifInfo = format === "gif" ? inspectGif(buffer) : null;
     images.push({
       path: outPath,
       url: fileUrl(outPath),
@@ -634,6 +660,7 @@ try {
 
 if (items.length !== params.n) {
   fail(`请求 ${params.n} 张图片，网关实际返回 ${items.length} 张；已保存全部返回图片`, {
+    generation_completed: true,
     requested_count: params.n,
     returned_count: items.length,
     images,

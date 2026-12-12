@@ -7,17 +7,25 @@ import (
 	"time"
 )
 
-func (r *Registry) Lookup(ctx context.Context, recordID string) (*Record, error) {
+func (r *Registry) withRecord(ctx context.Context, recordID string, visit func(*Record) error) error {
 	if err := r.mu.LockContext(ctx); err != nil {
-		return nil, err
+		return err
 	}
 	defer r.mu.Unlock()
 	defer r.trimCacheLocked()
 	rec, err := r.loadRecordLocked(ctx, recordID)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	return cloneRecord(rec), nil
+	return visit(rec)
+}
+
+func (r *Registry) Lookup(ctx context.Context, recordID string) (result *Record, err error) {
+	err = r.withRecord(ctx, recordID, func(rec *Record) error {
+		result = cloneRecord(rec)
+		return nil
+	})
+	return result, err
 }
 
 // ResolveExistingRecordIDWithError 根据明确身份查找已有会话记录，但不会创建新记录或更新请求状态。
@@ -93,41 +101,30 @@ func (r *Registry) SetName(ctx context.Context, recordID string, name string) (*
 	})
 }
 
-func (r *Registry) editRecord(ctx context.Context, recordID string, edit func(*Record)) (*Record, error) {
-	if err := r.mu.LockContext(ctx); err != nil {
-		return nil, err
-	}
-	defer r.mu.Unlock()
-	defer r.trimCacheLocked()
-	rec, err := r.loadRecordLocked(ctx, recordID)
-	if err != nil {
-		return nil, err
-	}
-	if rec == nil {
-		return nil, fmt.Errorf("conversation not found")
-	}
-	rec = cloneRecord(rec)
-	edit(rec)
-	if err := r.persistLocked(ctx, rec); err != nil {
-		return nil, err
-	}
-	r.records[rec.ID] = rec
-	return cloneRecord(rec), nil
+func (r *Registry) editRecord(ctx context.Context, recordID string, edit func(*Record)) (result *Record, err error) {
+	err = r.withRecord(ctx, recordID, func(rec *Record) error {
+		if rec == nil {
+			return fmt.Errorf("conversation not found")
+		}
+		rec = cloneRecord(rec)
+		edit(rec)
+		if err := r.persistLocked(ctx, rec); err != nil {
+			return err
+		}
+		r.records[rec.ID] = rec
+		result = cloneRecord(rec)
+		return nil
+	})
+	return result, err
 }
 
-func (r *Registry) LookupRouteOverride(ctx context.Context, recordID string) (*RouteOverride, error) {
-	if err := r.mu.LockContext(ctx); err != nil {
-		return nil, err
-	}
-	defer r.mu.Unlock()
-	defer r.trimCacheLocked()
-	rec, err := r.loadRecordLocked(ctx, recordID)
-	if err != nil {
-		return nil, err
-	}
-	if rec == nil || rec.RouteOverride == nil {
-		return nil, nil
-	}
-	result := *rec.RouteOverride
-	return &result, nil
+func (r *Registry) LookupRouteOverride(ctx context.Context, recordID string) (result *RouteOverride, err error) {
+	err = r.withRecord(ctx, recordID, func(rec *Record) error {
+		if rec != nil && rec.RouteOverride != nil {
+			copy := *rec.RouteOverride
+			result = &copy
+		}
+		return nil
+	})
+	return result, err
 }

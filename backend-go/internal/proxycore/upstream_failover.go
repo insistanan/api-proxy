@@ -25,7 +25,7 @@ func (a UpstreamAttempt) TryWithModelMappingFailover() UpstreamAttemptResult {
 	preparedCompaction, err := a.prepareCompactionAttempt()
 	if err != nil {
 		a.Context.JSON(http.StatusConflict, map[string]any{"error": err.Error(), "code": "COMPACTION_INCOMPATIBLE"})
-		return newUpstreamAttemptResult(true, "", 0, nil, nil, err).withHealth(channelHealthNeutral).withAbortFailover()
+		return handledNeutral(err).withAbortFailover()
 	}
 	a = preparedCompaction
 	if a.Context != nil && a.Context.Request != nil {
@@ -35,7 +35,7 @@ func (a UpstreamAttempt) TryWithModelMappingFailover() UpstreamAttemptResult {
 		prepared, err := a.prepareFreeModels()
 		if err != nil {
 			a.Context.JSON(http.StatusServiceUnavailable, map[string]any{"error": err.Error(), "code": "FREE_MODELS_UNAVAILABLE"})
-			return newUpstreamAttemptResult(true, "", 0, nil, nil, err).withHealth(channelHealthNeutral)
+			return handledNeutral(err)
 		}
 		a = prepared
 	}
@@ -95,7 +95,7 @@ func (a UpstreamAttempt) tryWithModelMappingFailover() UpstreamAttemptResult {
 		case <-a.Context.Request.Context().Done():
 			log.Printf("[%s-Cancel] 客户端已取消，停止模型 failover", a.APIType)
 			// 客户端明确取消：中性结束，立即停止。
-			return newUpstreamAttemptResult(true, "", 0, nil, nil, context.Canceled).withHealth(channelHealthNeutral)
+			return handledNeutral(context.Canceled)
 		default:
 		}
 
@@ -135,7 +135,7 @@ func (a UpstreamAttempt) tryWithModelMappingFailover() UpstreamAttemptResult {
 					a.APIType, a.RequestedModel, targetModel, err)
 				if !a.ConfigManager.GetFuzzyModeEnabledForProtocol(string(a.Kind)) {
 					// 非 Fuzzy：目标渠道不可用直接报错，不转入正常调度的下一渠道
-					return newUpstreamAttemptResult(false, "", 0, nil, nil, err).
+					return UpstreamAttemptResult{LastError: err}.
 						withHealth(mappingSourceHealth(localFailure, mappedRouted)).
 						withAbortFailover()
 				}
@@ -172,11 +172,10 @@ func (a UpstreamAttempt) tryWithModelMappingFailover() UpstreamAttemptResult {
 	// 所有候选都失败
 	log.Printf("[%s-ModelMapping] 所有 %d 个备选模型都失败", a.APIType, len(targetModels))
 	if !localFailure && len(unsupportedTargets) > 0 {
-		return newUpstreamAttemptResult(false, "", 0, lastFailoverError, nil, lastErr).
-			withHealth(channelHealthNeutral)
+		return UpstreamAttemptResult{FailoverError: lastFailoverError, LastError: lastErr, Health: channelHealthNeutral}
 	}
 	// 可重试故障耗尽全部候选：源渠道的健康结论按参与方式决定。
-	return newUpstreamAttemptResult(false, "", 0, lastFailoverError, nil, lastErr).
+	return UpstreamAttemptResult{FailoverError: lastFailoverError, LastError: lastErr}.
 		withHealth(mappingSourceHealth(localFailure, mappedRouted))
 }
 

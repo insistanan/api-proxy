@@ -33,7 +33,7 @@ describe('渠道载荷中的 extraParams', () => {
   it('对话协议携带参数，空对象用于清除，其他协议不携带', () => {
     expect(buildChannelPayload(defaultChannelForm('chat'), 'chat', true, undefined, { seed: '7' })).toMatchObject({ extraParams: { seed: '7' } })
     expect(buildChannelPayload(defaultChannelForm('gemini'), 'gemini', true)).toMatchObject({ extraParams: {} })
-    for (const type of ['images', 'embeddings', 'decisions']) {
+    for (const type of ['images', 'embeddings', 'decisions'] as const) {
       expect(buildChannelPayload(defaultChannelForm(type), type, true, undefined, { seed: '7' })).not.toHaveProperty('extraParams')
     }
   })

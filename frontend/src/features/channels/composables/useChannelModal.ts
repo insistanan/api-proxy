@@ -10,7 +10,6 @@ import { useChannelModels } from '@/features/channels/composables/useChannelMode
 import { useChannelModalOptions } from '@/features/channels/composables/useChannelModalOptions'
 import { splitChannelBaseUrls, useChannelFormValidation } from '@/features/channels/composables/useChannelFormValidation'
 import { useChannelApiKeys } from '@/features/channels/composables/useChannelApiKeys'
-import { useChannelImagesForm } from '@/features/channels/composables/useChannelImagesForm'
 import { useChannelExtraParamsForm } from '@/features/channels/composables/useChannelExtraParamsForm'
 import { useChannelModalResources } from '@/features/channels/composables/useChannelModalResources'
 import { useChannelQuickMode } from '@/features/channels/composables/useChannelQuickMode'
@@ -87,11 +86,10 @@ export function useChannelModal(props: ChannelModalProps, emit: ChannelModalEmit
   const { poolsLoading, poolLoadError } = resources
   const { rules, isFormValid, isImagesProtocolValid } = useChannelFormValidation({ props, form, poolsLoading, poolLoadError })
   const keys = useChannelApiKeys(form)
-  const images = useChannelImagesForm(form)
   const extras = useChannelExtraParamsForm(form)
   const { handleSubmit, saveQuickDraft } = useChannelModalSubmit({
     props, formRef, form, emit, isEditing, isFormValid, apiKeyError: keys.apiKeyError, submitError, detailedSections,
-    imagesOutputError: images.imagesOutputError, imagesExtraParamsError: images.imagesExtraParamsError,
+    imagesOutputError: extras.imagesOutputError, imagesExtraParamsError: extras.imagesExtraParamsError,
     extraParamsError: extras.extraParamsError, buildPayload
   })
   const quick = useChannelQuickMode({
@@ -105,7 +103,6 @@ export function useChannelModal(props: ChannelModalProps, emit: ChannelModalEmit
     submitError.value = ''
     Object.assign(detailedSections, closedSections)
     quickValuesBeforeReturn.value = null
-    keys.originalKeyMap.value.clear()
     models.clearModelCandidates()
   }
 
@@ -182,8 +179,8 @@ export function useChannelModal(props: ChannelModalProps, emit: ChannelModalEmit
       return
     }
     keys.resetKeyFeedback()
-    images.imagesExtraParamsError.value = ''
-    images.imagesOutputError.value = ''
+    extras.imagesExtraParamsError.value = ''
+    extras.imagesOutputError.value = ''
     extras.extraParamsError.value = ''
     if (props.channel) {
       isQuickMode.value = false
@@ -214,7 +211,7 @@ export function useChannelModal(props: ChannelModalProps, emit: ChannelModalEmit
   }
 
   return {
-    ...options, ...resources, ...keys, ...images, ...extras, ...quick, ...models,
+    ...options, ...resources, ...keys, ...extras, ...quick, ...models,
     formRef, form, detailedSections, submitError, draftPreset, rules, isEditing,
     baseUrlsText, handleSubmit, handleCancel, handleProxyModeChange, imagesProtocolLabel,
     channel: computed(() => props.channel),

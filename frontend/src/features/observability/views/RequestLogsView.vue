@@ -238,7 +238,8 @@ import UiIcon from '@/shared/ui/icon/Icon.vue'
 import UiTabs from '@/shared/ui/navigation/Tabs.vue'
 import TooltipButton from '@/shared/ui/button/TooltipButton.vue'
 import UiSelect from '@/shared/ui/select/Select.vue'
-import { computed, onMounted, onBeforeUnmount, reactive, ref, shallowRef, toRefs, watch } from 'vue'
+import { computed, onMounted, reactive, ref, shallowRef, toRefs, watch } from 'vue'
+import { useDebouncedAction } from '@/shared/composables/useDebouncedAction'
 import PageHeader from '@/shared/components/layout/PageHeader.vue'
 import AppDialog from '@/shared/components/overlay/AppDialog.vue'
 import EmptyState from '@/shared/components/feedback/EmptyState.vue'
@@ -445,7 +446,7 @@ const loadLogs = async () => {
     return
   }
   error.value = ''
-  return logReads.run(() => observabilityApi.getRequestLogs({
+  return logReads.run(signal => observabilityApi.getRequestLogs({
     ...dimensionQuery(dimensions),
     limit: 50,
     page: page.value,
@@ -457,7 +458,7 @@ const loadLogs = async () => {
     stream: streamFilter.value ? streamFilter.value === 'true' : undefined,
     sort: sortField.value,
     order: sortOrder.value
-  }), response => {
+  }, signal), response => {
     requestLogs.value = response.logs || []
     totalLogs.value = response.total ?? response.logs?.length ?? 0
   }, cause => { error.value = cause instanceof Error ? cause.message : '加载请求日志失败' })
@@ -628,18 +629,15 @@ const formatCacheHitRate = (log: RequestLogEntry) => {
   return rate === undefined ? '--' : `${rate.toFixed(1)}%`
 }
 
-let filterTimer: ReturnType<typeof setTimeout> | undefined
+const filterLoad = useDebouncedAction(() => {
+  if (activeTab.value === 'request') void loadLogs()
+}, 180)
 function scheduleLoad(resetPage = true) {
   if (resetPage) page.value = 1
-  if (filterTimer !== undefined) clearTimeout(filterTimer)
-  filterTimer = setTimeout(() => {
-    filterTimer = undefined
-    if (activeTab.value === 'request') void loadLogs()
-  }, 180)
+  filterLoad.schedule()
 }
 function resetAndLoad() {
-  if (filterTimer !== undefined) clearTimeout(filterTimer)
-  filterTimer = undefined
+  filterLoad.cancel()
   page.value = 1
   void loadLogs()
 }
@@ -651,9 +649,6 @@ watch([fromTime, toTime], () => { if (datePreset.value === 'custom') scheduleLoa
 watch([page, pageSize], () => scheduleLoad(false))
 watch(activeTab, tab => { if (tab === 'request') scheduleLoad(false) })
 onMounted(() => { if (activeTab.value === 'request') void loadLogs() })
-onBeforeUnmount(() => {
-  if (filterTimer !== undefined) clearTimeout(filterTimer)
-})
 </script>
 
 <style scoped>

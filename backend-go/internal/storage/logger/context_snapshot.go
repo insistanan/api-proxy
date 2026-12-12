@@ -133,13 +133,7 @@ func AnalyzeContext(entry TrafficLog) *ContextSnapshot {
 			snapshot.Notice = "无法解析上下文内容块：" + err.Error()
 			return
 		}
-		encoded, err := json.Marshal(decoded)
-		if err != nil {
-			snapshot.Completeness = "unavailable"
-			snapshot.Notice = "无法编码上下文内容块：" + err.Error()
-			return
-		}
-		canonical := string(encoded)
+		canonical := string(codec.MustMarshal(decoded))
 		fingerprint := canonical
 		if len(owners) > 0 {
 			// 正文相同但角色或工具结果归属变化，也属于上下文变化。

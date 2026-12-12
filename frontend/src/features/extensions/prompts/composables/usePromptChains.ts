@@ -1,10 +1,11 @@
-import { computed, onMounted, onScopeDispose, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import type { Edge } from '@xyflow/vue'
 import { promptChainsApi } from '@/api/prompts'
 import { usePromptChainsStore } from '@/features/extensions/prompts/stores/promptChains'
 import { card, emptyCard, link, toChain, type CardNode } from '@/features/extensions/prompts/utils/promptChain'
 import { useConfirm } from '@/shared/composables/useConfirm'
 import { useDraftSnapshot } from '@/shared/composables/useDraftSnapshot'
+import { useLatestLoad } from '@/shared/composables/useLatestLoad'
 import { useToast } from '@/shared/composables/useToast'
 import { apiErrorText } from '@/shared/services/http'
 import { useAuthStore } from '@/shared/stores/auth'
@@ -16,11 +17,11 @@ export function usePromptChains() {
   const { askConfirm, cancelConfirm, dialog } = useConfirm()
   const { showToast } = useToast()
   const loading = ref(true), busy = ref(false), error = ref(''), loadError = ref('')
+  const reads = useLatestLoad(loading), writes = useLatestLoad(busy)
   const current = ref<PromptChain>()
   const name = ref(''), nodes = ref<CardNode[]>([]), edges = ref<Edge[]>([])
   const draft = computed(() => toChain(name.value, nodes.value, edges.value))
   const { dirty, markSaved } = useDraftSnapshot(() => draft.value)
-  const controller = new AbortController()
   const canvasKey = ref(0)
   const copyName = ref<string | null>(null)
 
@@ -42,31 +43,17 @@ export function usePromptChains() {
   }
 
   async function load() {
-    loading.value = true
     loadError.value = ''
-    try {
-      const entries = await promptChainsApi.list(controller.signal)
-      if (controller.signal.aborted) return
+    return reads.run(promptChainsApi.list, entries => {
       store.entries = entries
       open(entries[0])
-    } catch (cause) {
-      if (!controller.signal.aborted) loadError.value = apiErrorText(cause)
-    } finally {
-      loading.value = false
-    }
+    }, cause => { loadError.value = apiErrorText(cause) })
   }
 
-  async function write(action: () => Promise<void>) {
+  function write<T>(action: () => Promise<T>, apply: (result: T) => void) {
     if (busy.value) return
-    busy.value = true
     error.value = ''
-    try {
-      await action()
-    } catch (cause) {
-      if (!controller.signal.aborted) error.value = apiErrorText(cause)
-    } finally {
-      busy.value = false
-    }
+    return writes.run(action, apply, cause => { error.value = apiErrorText(cause) })
   }
 
   function save() {
@@ -77,11 +64,9 @@ export function usePromptChains() {
       return
     }
     const original = copyName.value === null ? current.value : undefined
-    return write(async () => {
-      const saved = original
-        ? await promptChainsApi.update({ ...original, ...input })
-        : await promptChainsApi.create(input)
-      if (controller.signal.aborted) return
+    return write(() => original
+      ? promptChainsApi.update({ ...original, ...input })
+      : promptChainsApi.create(input), saved => {
       store.upsert(saved)
       current.value = saved
       name.value = saved.name
@@ -97,9 +82,7 @@ export function usePromptChains() {
     askConfirm({
       message: `删除模板「${entry.name}」及其全部节点和连线？${dirty.value ? '未保存的修改也会丢失。' : ''}此操作不可恢复。`,
       confirmText: '删除模板',
-      action: () => write(async () => {
-        await promptChainsApi.remove(entry)
-        if (controller.signal.aborted) return
+      action: () => write(() => promptChainsApi.remove(entry), () => {
         store.remove(entry.id)
         open(store.entries[0])
         showToast('模板已删除', 'success')
@@ -119,12 +102,11 @@ export function usePromptChains() {
   }
 
   watch(() => auth.generation, () => {
-    controller.abort()
+    reads.invalidate(); writes.invalidate()
     cancelConfirm()
     open()
   }, { flush: 'sync' })
   onMounted(load)
-  onScopeDispose(() => controller.abort())
 
   return {
     store, loading, busy, error, loadError, current, name, nodes, edges, dirty, dialog, canvasKey,

@@ -85,10 +85,10 @@ async function saveSettings() {
   if (model.value) draft.model = model.value
   else delete draft.model
   settingsText.value = JSON.stringify(draft, null, 2)
-  const refreshed = await save(async ({ revision }) => {
+  const result = await save(async ({ revision }) => {
     await clientConfigApi.saveAntigravitySettings({ revision, settings: draft })
   })
-  if (refreshed) showToast('Antigravity CLI 配置已保存', 'success')
+  if (result === 'saved') showToast('Antigravity CLI 配置已保存', 'success')
 }
 
 async function connectToProxy() {

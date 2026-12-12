@@ -64,6 +64,24 @@ func TestIsUnsupportedImageError(t *testing.T) {
 }
 
 func TestSanitizeImagesWithMarker(t *testing.T) {
+	t.Run("preserves protocol boundaries in mixed arrays", func(t *testing.T) {
+		input := `{
+			"messages":[null,{"content":["text",{"type":"image_url","image_url":"url","id":7},
+				{"type":"tool_result","content":[{"type":"tool_result","content":[{"type":"image"}]}]}]}],
+			"input":[{"type":"image_url"},{"type":"message","content":[{"type":"input_image"}]},{"type":"image"}],
+			"contents":[{"parts":[null,{"fileData":{"mimeType":"audio/mp3"}},{"fileData":{"mimeType":"IMAGE/PNG"}}]}]
+		}`
+		body, changed, count := SanitizeImagesWithMarker([]byte(input))
+		require.True(t, changed)
+		require.Equal(t, 3, count)
+		assert.JSONEq(t, `{
+			"messages":[null,{"content":["text",{"type":"text","text":"[Unsupported Image]","id":7},
+				{"type":"tool_result","content":[{"type":"tool_result","content":[{"type":"image"}]}]}]}],
+			"input":[{"type":"image_url"},{"type":"message","content":[{"type":"input_image"}]},{"type":"input_text","text":"[Unsupported Image]"}],
+			"contents":[{"parts":[null,{"fileData":{"mimeType":"audio/mp3"}},{"text":"[Unsupported Image]"}]}]
+		}`, string(body))
+	})
+
 	t.Run("sanitizes claude message images and tool results", func(t *testing.T) {
 		input := `{
 			"model": "deepseek-chat",

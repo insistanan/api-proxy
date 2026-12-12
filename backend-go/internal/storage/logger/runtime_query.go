@@ -77,7 +77,7 @@ func (s *Store) ListRuntimeLogs(ctx context.Context, opts RuntimeLogOptions) (Ru
 	}
 	if hasMore {
 		last := page.Logs[len(page.Logs)-1]
-		page.NextCursor, err = encodeLogCursor(last.UnixMilli, strconv.FormatInt(last.ID, 10))
+		page.NextCursor = encodeLogCursor(last.UnixMilli, strconv.FormatInt(last.ID, 10))
 	}
-	return page, err
+	return page, nil
 }

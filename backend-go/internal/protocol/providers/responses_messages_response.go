@@ -24,12 +24,7 @@ func responsesResponseToClaude(resp *types.ResponsesResponse) (*types.ClaudeResp
 		return nil, err
 	}
 	refused := false
-	claudeResp := &types.ClaudeResponse{
-		ID:      generateID(),
-		Type:    "message",
-		Role:    "assistant",
-		Content: []types.ClaudeContent{},
-	}
+	claudeResp := newClaudeResponse()
 	var textParts []string
 	thinkingParts := make([]types.ClaudeContent, 0)
 	for _, item := range resp.Output {

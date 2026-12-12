@@ -3,7 +3,7 @@ import { resolve, relative, isAbsolute } from 'path'
 import viteConfig from './vite.config'
 
 // 正式前端测试集中在仓库根目录 testExample/frontend，镜像 src 的目录结构；
-// testExample/scratch/frontend 放临时探索测试，用 --dir 显式运行。
+// testExample/temptest/frontend 放临时探索测试，用 --dir 显式运行。
 const testExampleRoot = resolve(__dirname, '..', 'testExample')
 const testRoot = resolve(testExampleRoot, 'frontend')
 const srcEntry = resolve(__dirname, 'src', 'main.ts')

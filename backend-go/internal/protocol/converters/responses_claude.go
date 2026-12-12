@@ -36,16 +36,11 @@ func ResponsesToolChoiceToClaude(raw interface{}) (_ interface{}, err error) {
 	}
 	switch v := raw.(type) {
 	case string:
-		switch v {
-		case "auto":
-			return map[string]interface{}{"type": "auto"}, nil
-		case "required":
-			return map[string]interface{}{"type": "any"}, nil
-		case "none":
-			return map[string]interface{}{"type": "none"}, nil
-		default:
+		mode, _, valid := responsesToolChoiceModes(v)
+		if !valid {
 			return nil, fmt.Errorf("不支持的 Responses tool_choice: %s", v)
 		}
+		return map[string]interface{}{"type": mode}, nil
 	case map[string]interface{}:
 		typ, _ := v["type"].(string)
 		switch strings.TrimSpace(typ) {

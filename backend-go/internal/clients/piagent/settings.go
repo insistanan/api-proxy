@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+
+	"insistanan/api-proxy/internal/protocol/codec"
 )
 
 // ModelSettingsView 是 settings.json 中可管理的默认模型字段。
@@ -59,11 +61,7 @@ func (s *Store) UpdateModelSettings(update ModelSettingsView, revision string) (
 	if update.EnabledModels == nil {
 		delete(root, "enabledModels")
 	} else {
-		data, err := json.Marshal(update.EnabledModels)
-		if err != nil {
-			return WriteResult{}, err
-		}
-		root["enabledModels"] = json.RawMessage(data)
+		root["enabledModels"] = codec.MustMarshal(update.EnabledModels)
 	}
 
 	data, err := MarshalIndent(root)
@@ -104,9 +102,5 @@ func setStringField(root map[string]json.RawMessage, key, value string) {
 		delete(root, key)
 		return
 	}
-	data, err := json.Marshal(value)
-	if err != nil {
-		return
-	}
-	root[key] = json.RawMessage(data)
+	root[key] = codec.MustMarshal(value)
 }

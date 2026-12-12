@@ -98,6 +98,14 @@ func runJSON(ctx context.Context, agent string, args ...string) (json.RawMessage
 	return json.RawMessage(output), nil
 }
 
+func runAction(ctx context.Context, agent, message string, args ...string) (Outcome, error) {
+	output, err := run(ctx, agent, args...)
+	if err != nil {
+		return Outcome{Committed: true}, err
+	}
+	return Outcome{Message: message + shortOutput(output), Committed: true}, nil
+}
+
 func actionJSON(ctx context.Context, agent string, args ...string) (string, error) {
 	raw, err := runJSON(ctx, agent, args...)
 	if err != nil {

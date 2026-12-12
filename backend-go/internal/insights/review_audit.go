@@ -63,9 +63,7 @@ func (s *Service) auditReviewItems(ctx context.Context, task ReviewTask, items [
 			if err != nil {
 				return nil, err
 			}
-			var decision struct {
-				Keep []int `json:"keep"`
-			}
+			var decision reviewAuditDecision
 			if err := ParseOutput(s.redact(output.Text), &decision); err != nil {
 				return nil, err
 			}

@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -239,9 +240,8 @@ func (s *Service) ConnectRuntime(ctx context.Context, profile, address, token st
 	}
 	s.mu.Lock()
 	delete(s.catalog, "dsh:runtime")
-	delete(s.catalogAt, "dsh:runtime")
-	previous := s.runtimes[profile]
-	s.runtimes[profile] = runtime
+	previous := s.connectedRuntime
+	s.connectedRuntime = runtime
 	s.mu.Unlock()
 	if previous != nil {
 		previous.client.CloseIdleConnections()
@@ -250,10 +250,10 @@ func (s *Service) ConnectRuntime(ctx context.Context, profile, address, token st
 	return status, nil
 }
 
-func (s *Service) runtime(profile string) *dshRuntime {
+func (s *Service) runtime() *dshRuntime {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	runtime := s.runtimes[profile]
+	runtime := s.connectedRuntime
 	if runtime == nil {
 		return nil
 	}
@@ -261,7 +261,7 @@ func (s *Service) runtime(profile string) *dshRuntime {
 	expired := time.Since(runtime.lastUsed) > 30*time.Minute
 	runtime.mu.Unlock()
 	if expired {
-		delete(s.runtimes, profile)
+		s.connectedRuntime = nil
 		runtime.client.CloseIdleConnections()
 		return nil
 	}
@@ -301,14 +301,13 @@ func (s *Service) DisconnectRuntime(id string) error {
 	}
 	defer release()
 	s.mu.Lock()
-	runtime := s.runtimes[""]
+	runtime := s.connectedRuntime
 	if runtime != nil && runtime.id != id {
 		s.mu.Unlock()
 		return fmt.Errorf("运行实例连接已更换，请刷新后再断开")
 	}
-	delete(s.runtimes, "")
+	s.connectedRuntime = nil
 	delete(s.catalog, "dsh:runtime")
-	delete(s.catalogAt, "dsh:runtime")
 	s.mu.Unlock()
 	if runtime != nil {
 		runtime.client.CloseIdleConnections()
@@ -319,9 +318,9 @@ func (s *Service) DisconnectRuntime(id string) error {
 func (s *Service) CloseRuntimes() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for key, runtime := range s.runtimes {
-		runtime.client.CloseIdleConnections()
-		delete(s.runtimes, key)
+	if s.connectedRuntime != nil {
+		s.connectedRuntime.client.CloseIdleConnections()
+		s.connectedRuntime = nil
 	}
 }
 
@@ -525,7 +524,7 @@ func (s *Service) executeDSHRuntime(ctx context.Context, runtime *dshRuntime, ac
 
 func (s *Service) ListRuntime(ctx context.Context) (Listing, error) {
 	listing := emptyListing()
-	runtime := s.runtime("")
+	runtime := s.runtime()
 	if runtime == nil {
 		listing.Runtime = &RuntimeStatus{Entries: []RuntimeEntry{}, Bundles: []RuntimeBundle{}}
 		listing.Notices = append(listing.Notices, "先连接后端机器上运行的 DSH；连接凭据只保存在内存。此实例的 profile 未经核实，与磁盘 profile 独立管理。")
@@ -564,13 +563,8 @@ func (s *Service) ListRuntime(ctx context.Context) (Listing, error) {
 		}
 	}
 	s.mu.Lock()
-	if s.runtimes[""] == runtime {
-		catalog := map[string]Entry{}
-		for _, entry := range listing.Available {
-			catalog[entry.ID] = entry
-		}
-		s.catalog["dsh:runtime"] = catalog
-		s.catalogAt["dsh:runtime"] = time.Now()
+	if s.connectedRuntime == runtime {
+		s.cacheCatalogLocked("dsh:runtime", listing.Available)
 	}
 	s.mu.Unlock()
 	listing.Notices = append(listing.Notices, "此处展示连接实例的原生目录与实时加载状态；profile 未核实。更新使用原生兼容性预判及失败恢复；不自动批准依赖构建。")
@@ -599,7 +593,7 @@ type DSHVersions struct {
 
 func (s *Service) RuntimeVersions(ctx context.Context, name, id string) (DSHVersions, error) {
 	result := DSHVersions{}
-	runtime := s.runtime("")
+	runtime := s.runtime()
 	if runtime == nil {
 		return result, fmt.Errorf("运行实例未连接或已过期")
 	}
@@ -625,7 +619,7 @@ func (s *Service) RuntimeVersions(ctx context.Context, name, id string) (DSHVers
 }
 
 func (s *Service) executeRemoteDSH(ctx context.Context, action Action) (Outcome, error) {
-	runtime := s.runtime("")
+	runtime := s.runtime()
 	if runtime == nil {
 		return Outcome{}, fmt.Errorf("运行实例未连接或已过期，请重新连接")
 	}
@@ -669,13 +663,9 @@ func (s *Service) executeRemoteDSH(ctx context.Context, action Action) (Outcome,
 		if err != nil {
 			return Outcome{}, err
 		}
-		allowed := false
-		for _, version := range versions.Versions {
-			if version.Version == action.Version && version.Bundle && version.Incompatible == nil {
-				allowed = true
-			}
-		}
-		if !allowed {
+		if !slices.ContainsFunc(versions.Versions, func(version DSHVersion) bool {
+			return version.Version == action.Version && version.Bundle && version.Incompatible == nil
+		}) {
 			return Outcome{}, fmt.Errorf("目标版本不在当前原生兼容版本列表中，请重新检查")
 		}
 		entry := Entry{Name: action.ID, Version: action.Version, Target: action.ID + "@" + action.Version}

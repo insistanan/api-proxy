@@ -44,24 +44,11 @@ func (m *MetricsManager) IsChannelHealthyWithKeys(baseURL string, activeKeys []s
 	for _, apiKey := range activeKeys {
 		metricsKey := generateMetricsKey(baseURL, apiKey, channelIndex)
 		metrics, exists := m.keyMetrics[metricsKey]
-		if !exists || len(metrics.recentResults) == 0 {
+		if !exists || len(metrics.recentResults) < minRequests {
 			continue
 		}
 
-		// 单 Key 样本不足，跳过对该 Key 的健康判断
-		if len(metrics.recentResults) < minRequests {
-			continue
-		}
-
-		// 计算该 Key 的失败率
-		failures := 0
-		for _, success := range metrics.recentResults {
-			if !success {
-				failures++
-			}
-		}
-		failureRate := float64(failures) / float64(len(metrics.recentResults))
-		if failureRate >= m.failureThreshold {
+		if m.calculateKeyFailureRateInternal(metrics) >= m.failureThreshold {
 			return false
 		}
 	}
@@ -79,11 +66,8 @@ func (m *MetricsManager) GetChannelRequestCount(baseURL string, activeKeys []str
 	defer m.mu.RUnlock()
 
 	var totalCount int64
-	for _, apiKey := range activeKeys {
-		metricsKey := generateMetricsKey(baseURL, apiKey, channelIndex)
-		if metrics, exists := m.keyMetrics[metricsKey]; exists {
-			totalCount += metrics.RequestCount
-		}
+	for _, metrics := range m.existingKeyMetrics([]string{baseURL}, activeKeys, channelIndex) {
+		totalCount += metrics.RequestCount
 	}
 
 	return totalCount
@@ -97,26 +81,16 @@ func (m *MetricsManager) CalculateChannelFailureRate(baseURL string, activeKeys 
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 
-	var totalResults []bool
-	for _, apiKey := range activeKeys {
-		metricsKey := generateMetricsKey(baseURL, apiKey, channelIndex)
-		if metrics, exists := m.keyMetrics[metricsKey]; exists {
-			totalResults = append(totalResults, metrics.recentResults...)
-		}
+	var total, failures int
+	for _, metrics := range m.existingKeyMetrics([]string{baseURL}, activeKeys, channelIndex) {
+		total += len(metrics.recentResults)
+		failures += countFailures(metrics.recentResults)
 	}
 
-	if len(totalResults) == 0 {
+	if total == 0 {
 		return 0
 	}
-
-	failures := 0
-	for _, success := range totalResults {
-		if !success {
-			failures++
-		}
-	}
-
-	return float64(failures) / float64(len(totalResults))
+	return float64(failures) / float64(total)
 }
 
 // ResetKeyFailureState 重置单个 Key 的熔断/失败状态（保留历史统计与总量计数）。

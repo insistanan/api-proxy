@@ -1,19 +1,19 @@
 // 架构边界检查：前端按解析后的真实路径校验分层方向，并检测静态运行时循环依赖；
 // 后端边界由 backend-go/arch_test.go 守卫，这里一并运行，便于门禁单独调用。
-// 跨业务模块必须走 index.ts 公开出口的规则由 frontend/eslint.config.js 检查，这里不重复。
+// 跨业务出口也按真实路径检查；ESLint 负责语法、未使用绑定与 UI 规则。
 // 用法：node scripts/arch-check.mjs [--frontend-only | --backend-only]
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
 
-const repoRoot = path.resolve(import.meta.dirname, "..");
+const repoRoot = fs.realpathSync(path.resolve(import.meta.dirname, ".."));
 const srcRoot = path.join(repoRoot, "frontend", "src");
 const onlyFrontend = process.argv.includes("--frontend-only");
 const onlyBackend = process.argv.includes("--backend-only");
 
 // 受限层可依赖的层；未列出的 app、router 与入口文件负责装配，不受限制。
-// 依据 frontend/AGENTS.md：types 不依赖业务；shared 不依赖 features、app 或业务 API 门面；
+// types 不依赖业务；shared 不依赖 features、app 或业务 API 门面；
 // api 提供领域入口；业务不依赖聚合兼容入口，跨模块编排放 app。
 const ALLOWED_LAYERS = {
   types: ["types"],
@@ -45,14 +45,24 @@ function resolveImport(from, spec) {
   else if (spec.startsWith(".")) base = path.resolve(path.dirname(from), spec);
   else return null;
   for (const candidate of [base, `${base}.ts`, `${base}.vue`, path.join(base, "index.ts")]) {
-    if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) return candidate;
+    if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) return fs.realpathSync(candidate);
   }
   return { unresolved: spec };
+}
+
+// extensions 下有独立 views 的扩展是业务模块，components 属于父模块内部。
+function featureRoots() {
+  const directories = dir => fs.readdirSync(dir, { withFileTypes: true }).filter(entry => entry.isDirectory()).map(entry => path.join(dir, entry.name));
+  const root = path.join(srcRoot, "features");
+  const extensions = directories(path.join(root, "extensions")).filter(dir => fs.existsSync(path.join(dir, "views")));
+  return [...directories(root), ...extensions].sort((a, b) => b.length - a.length);
 }
 
 function checkFrontend() {
   const problems = [];
   const runtimeGraph = new Map();
+  const roots = featureRoots();
+  const featureOf = file => roots.find(root => file.startsWith(`${root}${path.sep}`));
   for (const file of listSources(srcRoot)) {
     // vitest 只收集 testExample/frontend 下的测试，放在 src 里会被静默跳过。
     if (/\.(test|spec)\.ts$/.test(file)) {
@@ -83,6 +93,11 @@ function checkFrontend() {
       // 按解析后的路径检查，别名、相对路径和显式 index.ts 都不能绕过。
       if (fromLayer !== "api" && rel(target) === "api/index.ts") {
         problems.push(`[API 归属] ${rel(file)} 应引用 api/<领域>；契约类型直接引用 types`);
+      }
+      const fromFeature = featureOf(file);
+      const toFeature = featureOf(target);
+      if (fromFeature && toFeature && fromFeature !== toFeature && target !== path.join(toFeature, "index.ts")) {
+        problems.push(`[业务出口] ${rel(file)} 应通过 ${rel(path.join(toFeature, "index.ts"))} 引用 ${rel(target)}`);
       }
       const toLayer = layerOf(target);
       const allowed = ALLOWED_LAYERS[fromLayer];

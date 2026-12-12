@@ -113,26 +113,24 @@ func (s *Service) Toggle(req ToggleRequest) (SaveResult, error) {
 	if err != nil {
 		return SaveResult{}, fmt.Errorf("%w: %w", ErrAgentPrepare, err)
 	}
-	if !slices.ContainsFunc(file.Servers, func(server Server) bool { return server.Name == name }) {
+	index := slices.IndexFunc(file.Servers, func(server Server) bool { return server.Name == name })
+	if index < 0 {
 		server := req.Server
 		server.Agents = []AgentKey{}
 		file.Servers = append(file.Servers, server)
+		index = len(file.Servers) - 1
 	}
-	for index, server := range file.Servers {
-		if server.Name != name {
-			continue
-		}
-		if file.Servers[index].AgentConfigs == nil {
-			file.Servers[index].AgentConfigs = make(map[AgentKey]Connection)
-		}
-		file.Servers[index].AgentConfigs[req.Agent] = Connection{Transport: req.Server.Transport,
-			Command: req.Server.Command, Args: req.Server.Args, Env: req.Server.Env, URL: req.Server.URL, Headers: req.Server.Headers}
-		agents := slices.DeleteFunc(slices.Clone(server.Agents), func(agent AgentKey) bool { return agent == req.Agent })
-		if req.Enabled {
-			agents = append(agents, req.Agent)
-		}
-		file.Servers[index].Agents = agents
+	server := &file.Servers[index]
+	if server.AgentConfigs == nil {
+		server.AgentConfigs = make(map[AgentKey]Connection)
 	}
+	server.AgentConfigs[req.Agent] = Connection{Transport: req.Server.Transport,
+		Command: req.Server.Command, Args: req.Server.Args, Env: req.Server.Env, URL: req.Server.URL, Headers: req.Server.Headers}
+	agents := slices.DeleteFunc(slices.Clone(server.Agents), func(agent AgentKey) bool { return agent == req.Agent })
+	if req.Enabled {
+		agents = append(agents, req.Agent)
+	}
+	server.Agents = agents
 	if err := trackOwnership(&file, adapter, path, current, next, map[string]struct{}{name: {}}); err != nil {
 		return SaveResult{}, err
 	}

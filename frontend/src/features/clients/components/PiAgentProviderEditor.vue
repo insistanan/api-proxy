@@ -16,7 +16,7 @@
     <div class="grid grid-cols-12 gap-4">
       <UiInput v-model="provider.id" class="min-w-0 col-span-12 sm:col-span-6" label="供应商标识" density="comfortable" :disabled="isExistingProvider" />
       <UiInput v-model="provider.name" class="min-w-0 col-span-12 sm:col-span-6" label="显示名称" density="comfortable" placeholder="例如 Anthropic" />
-      <UiSelect v-model="provider.api" class="min-w-0 col-span-12 sm:col-span-6" label="API 协议" :items="apiProtocols" item-title="title" item-value="value" clearable placeholder="不设置时使用默认协议" />
+      <UiSelect v-model="provider.api" class="min-w-0 col-span-12 sm:col-span-6" label="API 协议" :items="piProtocols.options" item-title="title" item-value="value" clearable placeholder="不设置时使用默认协议" />
       <UiInput v-model="provider.baseUrl" class="min-w-0 col-span-12 sm:col-span-6" label="Base URL" density="comfortable" placeholder="例如 https://api.anthropic.com" />
       <AgentCredentialInput
 v-model="provider.apiKey"
@@ -139,6 +139,7 @@ import ProxyProtocolPicker from '@/features/clients/components/ProxyProtocolPick
 import type { DirectChannelSelection } from '@/features/clients/utils/directChannel'
 import type { ApiTab } from '@/types'
 import type { EditableProvider } from '@/features/clients/utils/piAgentDraft'
+import { piProtocols } from '@/features/clients/utils/clientProtocols'
 
 const provider = defineModel<EditableProvider | null>('provider', { required: true })
 const quickPickType = defineModel<ApiTab | null>('quickPickType', { required: true })
@@ -163,22 +164,10 @@ const emit = defineEmits<{
   'select-channel': [selection: DirectChannelSelection]
 }>()
 
-const piApiToProtocol: Record<string, ConversationProtocol> = {
-  'anthropic-messages': 'messages',
-  'openai-responses': 'responses',
-  'google-generative-ai': 'gemini',
-  'openai-completions': 'chat'
-}
 const currentProtocol = computed<ConversationProtocol | null>(() =>
-  provider.value?.api ? (piApiToProtocol[provider.value.api] ?? null) : null
+  piProtocols.conversationFor(provider.value?.api)
 )
 
-const apiProtocols = [
-  { title: 'Anthropic Messages', value: 'anthropic-messages' },
-  { title: 'OpenAI Completions', value: 'openai-completions' },
-  { title: 'OpenAI Responses', value: 'openai-responses' },
-  { title: 'Google Generative AI', value: 'google-generative-ai' }
-]
 const reasoningOptions = [
   { title: '未设置', value: null },
   { title: '启用思考', value: true },

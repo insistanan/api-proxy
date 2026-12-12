@@ -50,10 +50,8 @@ func (s *Store) QueryTrafficLogs(ctx context.Context, opts QueryOptions) ([]Traf
 	if err != nil {
 		return nil, fmt.Errorf("查询 traffic_logs 失败: %w", err)
 	}
-	return sqlitedb.CollectRows(rows, []TrafficLog{}, func(row sqlitedb.Scanner, entry *TrafficLog) error {
-		var err error
-		*entry, err = s.scanTrafficRow(row)
-		return err
+	return sqlitedb.CollectValues(rows, []TrafficLog{}, func(row sqlitedb.Scanner) (TrafficLog, error) {
+		return s.scanTrafficRow(row)
 	})
 }
 

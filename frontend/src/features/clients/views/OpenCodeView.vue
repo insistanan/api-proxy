@@ -144,18 +144,17 @@ import ConfirmDialog from '@/shared/components/overlay/ConfirmDialog.vue'
 import type { OpenCodeConfig, OpenCodeProtocol, OpenCodeProvider, OpenCodeModel, OpenCodeVariant, SaveOpenCodeProvider, ApiTab } from '@/types'
 import { clientConfigApi } from '@/api/clients'
 import ProxyProtocolPicker from '@/features/clients/components/ProxyProtocolPicker.vue'
-import { useProxyProtocolPick } from '@/features/clients/composables/useProxyProtocolPick'
+import { useDirectChannelFill, useProxyProtocolPick } from '@/features/clients/composables/useProxyProtocolPick'
 import { useProxyModelImport } from '@/features/clients/composables/useProxyModelImport'
+import { clearProviderAPIKey as clearAPIKey } from '@/features/clients/composables/useCredentialDraft'
 import { buildOpenCodeModel } from '@/features/clients/utils/proxyModelImport'
 import { optionalModelLimit } from '@/features/clients/utils/modelLimit'
 import type { ConversationProtocol } from '@/features/channels'
-import { formatDirectChannelBaseUrl, type DirectChannelSelection } from '@/features/clients/utils/directChannel'
 import { PROTOCOL_DEFAULTS } from '@/features/clients/utils/protocolDefaults'
-import { useToast } from '@/shared/composables/useToast'
+import { conversationProtocolFor } from '@/features/clients/utils/clientProtocols'
 import { parseJSONObject } from '@/shared/utils/parseJSONObject'
 import { useConfirm } from '@/shared/composables/useConfirm'
 
-const { showToast } = useToast()
 const { askConfirm, dialog: confirmDialog } = useConfirm()
 
 interface EditableVariant extends OpenCodeVariant {
@@ -205,10 +204,7 @@ const defaultReasoningEfforts = [
 // 思考等级从低到高的标准排序，用于加载后端配置时保证 variants 显示顺序一致
 const reasoningEffortOrder = reasoningEfforts.map(effort => effort.value)
 
-const { importing, importModels } = useProxyModelImport(
-  message => showToast(message, 'success'),
-  (error, fallback) => showToast(error instanceof Error ? error.message : fallback, 'error')
-)
+const { importing, importModels } = useProxyModelImport()
 // 写入格式由后端按已安装的 OpenCode 主版本决定；文件代际与写入代际不同时提示迁移。
 const formatName = (format: OpenCodeConfig['format']) => format === 'v2' ? 'V2' : 'V1'
 const formatBadge = computed(() => {
@@ -225,24 +221,13 @@ const providerList = computed(() => providers.value.map(({ id, name, protocol })
   key: id, id, title: name || id, badge: { color: protocolColor(protocol), text: protocolLabel(protocol) }
 })))
 
-// 渠道协议 -> OpenCode 协议映射
-const protocolForChannelType: Record<ApiTab, OpenCodeProtocol> = {
-  messages: 'messages',
-  responses: 'responses',
-  gemini: 'gemini',
-  chat: 'chat',
-  images: 'chat',
-  embeddings: 'chat',
-  decisions: 'chat'
-}
-
 const applyProtocol = (type: ApiTab, baseUrl: string) => {
   const provider = selectedProvider.value
   if (!provider || editorBusy.value || reloadRequired.value) return
 
   // AI SDK 在 baseURL 后直接追加资源路径，需在这里补齐对应协议的版本前缀。
   const root = baseUrl.replace(/\/+$/, '').replace(/\/v1(?:beta)?$/, '')
-  provider.protocol = protocolForChannelType[type]
+  provider.protocol = conversationProtocolFor(type)
   applyProtocolNpm(provider)
   provider.baseUrl = `${root}/${type === 'gemini' ? 'v1beta' : 'v1'}`
 }
@@ -255,16 +240,14 @@ const currentConversationProtocol = computed<ConversationProtocol | null>(() => 
   return protocol && protocol !== 'custom' ? protocol : null
 })
 
-const applyDirectChannel = ({ protocol, channel, baseUrl, apiKey }: DirectChannelSelection) => {
-  const provider = selectedProvider.value
-  if (!provider || editorBusy.value || reloadRequired.value) return
-  provider.protocol = protocolForChannelType[protocol]
+const applyDirectChannel = useDirectChannelFill('opencode', () => !selectedProvider.value || editorBusy.value || reloadRequired.value, ({ protocol, baseUrl, apiKey }) => {
+  const provider = selectedProvider.value!
+  provider.protocol = conversationProtocolFor(protocol)
   applyProtocolNpm(provider)
-  provider.baseUrl = formatDirectChannelBaseUrl(baseUrl, 'opencode', protocol, channel.useFullUrl)
+  provider.baseUrl = baseUrl
   provider.apiKey = apiKey
   onAPIKeyInput(provider)
-  showToast(`已填入渠道「${channel.name}」的地址与密钥，保存后生效`, 'success')
-}
+})
 const providerIdInUse = computed(() => Boolean(selectedProvider.value && config.value?.providers.some(provider => provider.id === selectedProvider.value?.id)))
 const localID = () => `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
 
@@ -417,13 +400,6 @@ const protocolColor = (protocol: OpenCodeProtocol) => ({ chat: 'info', responses
 const onAPIKeyInput = (provider: EditableProvider) => {
   if (provider.apiKey) provider.apiKeyAction = 'replace'
   else if (provider.apiKeyAction !== 'remove') provider.apiKeyAction = 'keep'
-}
-
-const clearAPIKey = (provider: EditableProvider) => {
-  provider.apiKey = ''
-  provider.apiKeyAction = 'remove'
-  provider.apiKeyPresent = false
-  provider.apiKeyMasked = ''
 }
 
 const prepareProvider = (provider: EditableProvider): SaveOpenCodeProvider => {

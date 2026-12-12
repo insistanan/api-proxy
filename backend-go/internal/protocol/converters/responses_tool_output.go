@@ -14,17 +14,9 @@ func isImageBlockType(typ string) bool {
 
 // responsesToolOutputBlocks 返回 function_call_output 的内容数组；字符串、空值或不含图片时返回 false，沿用原有文本路径。
 func responsesToolOutputBlocks(content interface{}) ([]map[string]interface{}, bool) {
-	if content == nil {
-		return nil, false
-	}
-	if _, isString := content.(string); isString {
-		return nil, false
-	}
 	blocks := visionmedia.NormalizeContentBlocks(content)
-	for _, block := range blocks {
-		if typ, _ := block["type"].(string); isImageBlockType(typ) {
-			return blocks, true
-		}
+	if blocksContainImage(blocks) {
+		return blocks, true
 	}
 	return nil, false
 }

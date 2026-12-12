@@ -165,9 +165,7 @@ const selectTargetProtocol = (value: ApiTab) => {
 const {
   isEditing, isQuickMode, toggleMode,
   isQuickFormValid, handleQuickSubmit, handleSubmit, handleCancel,
-  // 保留入口组件原有的草稿引用，方便现有调用与特性测试观察同一份编辑状态。
-  form, formRef, autoCompleteUrl, quickInput, parseQuickInput,
-  detectedBaseUrl, detectedBaseUrls, detectedApiKeys, imagesExtraParamsError, imagesOutputError
+  form, quickInput, detectedBaseUrls
 } = editor
 
 const { probeResult, fetchModelsError } = editor

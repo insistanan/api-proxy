@@ -56,16 +56,7 @@ description: 一站式生图、改图（含 GIF、SVG）、提示词编写/优�
 
 `SKILL_DIR` 为本技能绝对目录；`--project` 指向用户项目根（相对路径优先按项目根解析）。
 
-| 常用参数 | 用法与默认值 |
-|---|---|
-| `--prompt`、`--project` | 必填：提示词、项目根目录 |
-| `--image`、`--mask` | 改图传本地位图（PNG/JPEG/WebP/GIF），多图重复 `--image`；蒙版须配参考图，GIF 不支持蒙版 |
-| `--size` / `--tier` + `--ratio` | 明确像素用 `--size 2048x2048` 或 `auto`；否则用 `--tier 1K/2K/4K` + `--ratio`（16:9、9:16、3:2、2:3、4:3、3:4、21:9），由脚本换算，二选一 |
-| `--quality` | `auto`（默认）、`low`、`medium`、`high`（「最高」映射 `high`） |
-| `--n` | `1–10`，默认 `1`（SVG 与 Responses 渠道仅支持 1） |
-| `--output-format` | `png`/`jpeg`/`webp`/`gif`/`svg`，省略跟随渠道 |
-| `--background` | `auto`（默认）、`transparent`、`opaque` |
-| `--name` | 短文件词干（≤8 汉字或 16 字母），缺省自动生成 |
+参数、默认值和限制以 `node "<SKILL_DIR>/scripts/generate.mjs" --help` 为准；帮助不读取连接配置、不发请求。明确像素用 `--size`，档位和比例用 `--tier` 与 `--ratio`。改图参考路径按用户提供的文件传入；「最高画质」映射 `--quality high`，不要从笼统的风格形容词推断画质参数。
 
 ```bash
 node "<SKILL_DIR>/scripts/generate.mjs" --prompt "<提示词>" --project "<项目根目录>" --name "<短词干>"

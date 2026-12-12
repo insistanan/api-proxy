@@ -170,14 +170,17 @@ def draw_hero(b, img, rect, anns, crop_boxes, show_locators, qc):
 def draw_tag_list(b, area, items, qc, name, sizes=(25, 24, 23, 22, 21, 20), tag_size=24, tag_ratio=0.40, min_gap=14):
     """左列绿色胶囊标签、右列说明文字；放不下时逐级缩小字号，仍放不下则报告。"""
     n = len(items)
+    if n == 0:
+        return
     tag_face = font("sans", tag_size, 500)
     tag_ws = [tag_face.getlength(it.get("tag", "")) + 32 for it in items]
-    col_w = min(max(tag_ws), area.w * tag_ratio)
+    widest = max(tag_ws)
+    col_w = min(widest, area.w * tag_ratio)
     tx = area.x + col_w + 22
     tw = area.x1 - tx
-    if max(tag_ws) > col_w + 2:
+    if widest > col_w + 2:
         qc.warn("%s：标签「%s」过长，超出标签列宽，会压到说明文字：请压到 6 字以内" %
-                (name, items[tag_ws.index(max(tag_ws))].get("tag")))
+                (name, items[tag_ws.index(widest)].get("tag")))
     picked = None
     for size in sizes:
         face = font("sans", size, 400)

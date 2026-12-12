@@ -122,20 +122,24 @@ func Scan(location Location, projectDir string) ([]Item, error) {
 				}
 			}
 		}
+		var modifiedAt time.Time
 		walkErr := filepath.WalkDir(path, func(current string, entry fs.DirEntry, walkErr error) error {
 			if walkErr != nil || entry.IsDir() {
 				return walkErr
 			}
 			if info, err := entry.Info(); err == nil {
 				item.Size += info.Size()
-				if info.ModTime().After(timeFromString(item.ModifiedAt)) {
-					item.ModifiedAt = info.ModTime().Format(time.RFC3339)
+				if info.ModTime().After(modifiedAt) {
+					modifiedAt = info.ModTime()
 				}
 			} else {
 				return err
 			}
 			return nil
 		})
+		if !modifiedAt.IsZero() {
+			item.ModifiedAt = modifiedAt.Format(time.RFC3339)
+		}
 		if walkErr != nil {
 			issues = append(issues, fmt.Errorf("扫描资源失败: %w", walkErr))
 		}
@@ -178,12 +182,4 @@ func projectBackupDirectories(skillDir string) ([]string, error) {
 	}
 	sort.Slice(directories, func(i, j int) bool { return filepath.Base(directories[i]) > filepath.Base(directories[j]) })
 	return directories, nil
-}
-
-func timeFromString(value string) time.Time {
-	parsed, err := time.Parse(time.RFC3339, value)
-	if err != nil {
-		return time.Time{}
-	}
-	return parsed
 }

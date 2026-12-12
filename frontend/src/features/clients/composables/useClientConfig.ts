@@ -4,6 +4,7 @@ import { useDraftSnapshot } from '@/shared/composables/useDraftSnapshot'
 import { useToast } from '@/shared/composables/useToast'
 
 export const clientSettingsReloadNotice = '配置已写入，请点击刷新核对；刷新成功后才能继续编辑或保存。'
+export type ClientSaveResult = 'blocked' | 'failed' | 'saved' | 'committed'
 
 interface ClientConfigOptions<T> {
   read: () => Promise<T>
@@ -25,22 +26,25 @@ export function useClientConfig<T>(options: ClientConfigOptions<T>) {
   const { dirty, markSaved } = useDraftSnapshot(options.draft)
   const reloadRequired = ref(false)
 
-  async function reload(afterSave: boolean): Promise<boolean> {
-    const reloadWarning = afterSave ? options.reloadWarning : undefined
+  async function reload(mode: 'load' | 'save' | 'refresh'): Promise<boolean> {
+    const reloadWarning = mode === 'save' ? options.reloadWarning : undefined
     if (!reloadWarning) {
       loading.value = true
-      error.value = ''
+      if (mode !== 'refresh') error.value = ''
     }
     try {
       const loaded = await options.read()
       settings.value = loaded
-      options.apply(loaded)
-      markSaved()
+      if (mode !== 'refresh' || !dirty.value) {
+        options.apply(loaded)
+        markSaved()
+      }
       reloadRequired.value = false
       return true
     } catch (cause) {
-      if (afterSave) reloadRequired.value = true
-      if (reloadWarning) showToast(reloadWarning(cause), 'warning')
+      if (mode !== 'load') reloadRequired.value = true
+      if (mode === 'refresh') showToast('已写入，重新读取配置失败。' + apiErrorText(cause), 'warning')
+      else if (reloadWarning) showToast(reloadWarning(cause), 'warning')
       else error.value = cause instanceof Error ? cause.message : options.loadError
       return false
     } finally {
@@ -49,39 +53,23 @@ export function useClientConfig<T>(options: ClientConfigOptions<T>) {
   }
 
   async function load() {
-    if (!busy.value) await reload(false)
+    if (!busy.value) await reload('load')
   }
 
   // 子面板写入后保留未提交的连接草稿，阻止旧修订再次写入。
-  async function refresh(): Promise<boolean> {
-    loading.value = true
-    try {
-      const loaded = await options.read()
-      settings.value = loaded
-      if (!dirty.value) {
-        options.apply(loaded)
-        markSaved()
-      }
-      reloadRequired.value = false
-      return true
-    } catch (cause) {
-      reloadRequired.value = true
-      showToast('已写入，重新读取配置失败。' + apiErrorText(cause), 'warning')
-      return false
-    } finally {
-      loading.value = false
-    }
+  function refresh(): Promise<boolean> {
+    return reload('refresh')
   }
 
-  async function save(write: (current: T) => Promise<string | void>): Promise<boolean> {
+  async function save(write: (current: T) => Promise<string | void>): Promise<ClientSaveResult> {
     const current = settings.value
-    if (busy.value || reloadRequired.value || current === null) return false
+    if (busy.value || reloadRequired.value || current === null) return 'blocked'
     saving.value = true
     try {
       const message = await write(current)
       if (message) showToast(message, 'success')
       markSaved()
-      return await reload(true)
+      return await reload('save') ? 'saved' : 'committed'
     } catch (cause) {
       const committed = cause instanceof ApiError && cause.committed === true
       if (committed) {
@@ -89,8 +77,8 @@ export function useClientConfig<T>(options: ClientConfigOptions<T>) {
         markSaved()
       }
       showToast(apiErrorText(cause), committed ? 'warning' : 'error')
-      if (committed && options.reloadOnCommitted) await reload(true)
-      return false
+      if (committed && options.reloadOnCommitted) await reload('save')
+      return committed ? 'committed' : 'failed'
     } finally {
       saving.value = false
     }

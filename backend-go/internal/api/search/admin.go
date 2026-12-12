@@ -6,11 +6,15 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/infra/conversion"
 	"insistanan/api-proxy/internal/protocol/search"
+	"insistanan/api-proxy/internal/proxycore"
+	"insistanan/api-proxy/internal/storage/metrics"
 )
 
 type settingsForm struct {
@@ -30,7 +34,7 @@ func bind(c *gin.Context, v any) error {
 	return nil
 }
 
-func RegisterAdmin(group *gin.RouterGroup, cm *config.ConfigManager) {
+func RegisterAdmin(group *gin.RouterGroup, cm *config.ConfigManager, logs *metrics.RequestLogStore) {
 	g := group.Group("/search", func(c *gin.Context) { c.Header("Cache-Control", "no-store"); c.Next() })
 	g.GET("/config", func(c *gin.Context) {
 		s := cm.GetSearchSettings()
@@ -61,6 +65,31 @@ func RegisterAdmin(group *gin.RouterGroup, cm *config.ConfigManager) {
 		c.JSON(200, f)
 	})
 	g.POST("/preview", preview)
+	g.POST("/test", test(cm, logs))
+}
+
+// test 对已保存的指定渠道发起一次真实调用，与代理入口共用选渠、准入和日志。
+func test(cm *config.ConfigManager, logs *metrics.RequestLogStore) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		var q search.Query
+		if err := bind(c, &q); err != nil {
+			c.JSON(400, gin.H{"error": err.Error()})
+			return
+		}
+		if q.ChannelID == "" || q.Operation != "search" && q.Operation != "read" {
+			c.JSON(400, gin.H{"error": "请指定渠道和测试操作"})
+			return
+		}
+		id := uuid.NewString()
+		start := time.Now()
+		out, failure := proxycore.SearchWeb(c.Request.Context(), cm, logs, cm.GetSearchSettings(), q, id)
+		if failure != nil {
+			c.JSON(failure.Status, gin.H{"requestId": id, "code": failure.Code, "error": failure.Message})
+			return
+		}
+		out["durationMs"] = time.Since(start).Milliseconds()
+		c.JSON(200, out)
+	}
 }
 
 func preview(c *gin.Context) {

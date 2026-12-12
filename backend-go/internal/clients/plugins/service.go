@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -20,16 +20,20 @@ import (
 )
 
 type Service struct {
-	cfg       *config.ConfigManager
-	mu        sync.Mutex
-	busy      map[string]bool
-	catalog   map[string]map[string]Entry
-	catalogAt map[string]time.Time
-	runtimes  map[string]*dshRuntime
+	cfg              *config.ConfigManager
+	mu               sync.Mutex
+	busy             map[string]bool
+	catalog          map[string]catalogSnapshot
+	connectedRuntime *dshRuntime
+}
+
+type catalogSnapshot struct {
+	entries map[string]Entry
+	at      time.Time
 }
 
 func New(cfg *config.ConfigManager) *Service {
-	return &Service{cfg: cfg, busy: map[string]bool{}, catalog: map[string]map[string]Entry{}, catalogAt: map[string]time.Time{}, runtimes: map[string]*dshRuntime{}}
+	return &Service{cfg: cfg, busy: map[string]bool{}, catalog: map[string]catalogSnapshot{}}
 }
 func emptyListing() Listing {
 	return Listing{Installed: []Entry{}, Available: []Entry{}, Markets: []Market{}, Profiles: []string{}, Notices: []string{}}
@@ -65,41 +69,42 @@ func (s *Service) List(ctx context.Context, agent, profile string, discover bool
 	}
 	if discover {
 		s.mu.Lock()
-		entries := map[string]Entry{}
-		for key, at := range s.catalogAt {
-			if time.Since(at) > 15*time.Minute {
+		for key, snapshot := range s.catalog {
+			if time.Since(snapshot.at) > 15*time.Minute {
 				delete(s.catalog, key)
-				delete(s.catalogAt, key)
 			}
 		}
 		if len(s.catalog) >= 32 {
 			var oldest string
 			var oldestAt time.Time
-			for key, at := range s.catalogAt {
-				if oldest == "" || at.Before(oldestAt) {
+			for key, snapshot := range s.catalog {
+				if oldest == "" || snapshot.at.Before(oldestAt) {
 					oldest = key
-					oldestAt = at
+					oldestAt = snapshot.at
 				}
 			}
 			delete(s.catalog, oldest)
-			delete(s.catalogAt, oldest)
 		}
-		for _, entry := range listing.Available {
-			entries[entry.ID] = entry
-		}
-		s.catalog[agent+":"+listing.Profile] = entries
-		s.catalogAt[agent+":"+listing.Profile] = time.Now()
+		s.cacheCatalogLocked(agent+":"+listing.Profile, listing.Available)
 		s.mu.Unlock()
 	}
 	return listing, nil
 }
 
+func (s *Service) cacheCatalogLocked(key string, available []Entry) {
+	entries := make(map[string]Entry, len(available))
+	for _, entry := range available {
+		entries[entry.ID] = entry
+	}
+	s.catalog[key] = catalogSnapshot{entries: entries, at: time.Now()}
+}
+
 func (s *Service) catalogEntry(agent, profile, id string) (Entry, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	key := agent + ":" + profile
-	entry, exists := s.catalog[key][id]
-	if !exists || time.Since(s.catalogAt[key]) > 15*time.Minute {
+	snapshot := s.catalog[agent+":"+profile]
+	entry, exists := snapshot.entries[id]
+	if !exists || time.Since(snapshot.at) > 15*time.Minute {
 		return Entry{}, fmt.Errorf("发现目录已过期，请先刷新后再选择版本")
 	}
 	return entry, nil
@@ -132,25 +137,17 @@ func (s *Service) Execute(ctx context.Context, action Action) (Outcome, error) {
 	if !nativeID.MatchString(action.ID) || strings.HasPrefix(action.ID, "-") {
 		return Outcome{}, fmt.Errorf("插件标识无效")
 	}
+	listing, err := s.listNative(ctx, action.Agent, action.Operation == "install")
+	if err != nil {
+		return Outcome{}, err
+	}
 	if action.Operation == "install" {
-		listing, err := s.listNative(ctx, action.Agent, true)
-		if err != nil {
-			return Outcome{}, err
-		}
-		found := false
-		for _, entry := range listing.Available {
-			if entry.ID == action.ID && entry.Installable {
-				found = true
-			}
-		}
-		if !found {
+		if !slices.ContainsFunc(listing.Available, func(entry Entry) bool {
+			return entry.ID == action.ID && entry.Installable
+		}) {
 			return Outcome{}, fmt.Errorf("插件不在当前可安装目录中，请刷新发现列表")
 		}
 	} else {
-		listing, err := s.listNative(ctx, action.Agent, false)
-		if err != nil {
-			return Outcome{}, err
-		}
 		if action.Agent == "codex" && action.Revision != listing.Revision {
 			return Outcome{}, filetxn.ErrConflict
 		}
@@ -306,8 +303,7 @@ func shortOutput(text string) string {
 }
 
 func (s *Service) fetch(ctx context.Context, address string, destination any) error {
-	parsed, err := url.Parse(address)
-	if err != nil || parsed.Scheme != "https" || parsed.Host == "" || parsed.User != nil {
+	if _, err := httpsSource(address); err != nil {
 		return fmt.Errorf("市场地址必须为无凭据的 HTTPS URL")
 	}
 	client, err := httpclient.DownloadClient(s.cfg, 25*time.Second)
@@ -505,13 +501,9 @@ func (s *Service) Market(ctx context.Context, agent, profile, operation, source,
 		if err != nil {
 			return Outcome{}, err
 		}
-		allowed := false
-		for _, market := range listing.Markets {
-			if market.Name == source && market.Removable {
-				allowed = true
-			}
-		}
-		if !allowed {
+		if !slices.ContainsFunc(listing.Markets, func(market Market) bool {
+			return market.Name == source && market.Removable
+		}) {
 			return Outcome{}, fmt.Errorf("仅可移除当前用户配置的市场源")
 		}
 		if agent == "codex" && revision != listing.Revision {

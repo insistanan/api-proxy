@@ -155,6 +155,7 @@ import { ExtensionTransfer } from '@/features/extensions'
 defineProps<{ embedded?: boolean }>()
 import DraftGuard from '@/shared/components/overlay/DraftGuard.vue'
 import { useDraftSnapshot } from '@/shared/composables/useDraftSnapshot'
+import { useLatestLoad } from '@/shared/composables/useLatestLoad'
 import UiButton from '@/shared/ui/button/Button.vue'
 import UiToggleGroup from '@/shared/ui/button/ToggleGroup.vue'
 import UiCard from '@/shared/ui/card/Card.vue'
@@ -172,7 +173,7 @@ import PageHeader from '@/shared/components/layout/PageHeader.vue'
 import AISearchPanel from '@/shared/components/ai/AISearchPanel.vue'
 import { aiApi } from '@/api/ai'
 import DisclosureSection from '@/shared/components/layout/DisclosureSection.vue'
-import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import ConfirmDialog from '@/shared/components/overlay/ConfirmDialog.vue'
 import AppDialog from '@/shared/components/overlay/AppDialog.vue'
 import { useConfirm } from '@/shared/composables/useConfirm'
@@ -190,12 +191,6 @@ import type { AgentResult, AgentStatus, DetectedMcpServer, McpAdoption, McpAgent
 const { askConfirm, dialog: confirmDialog, cancelConfirm } = useConfirm()
 const { copyText } = useClipboard()
 const auth = useAuthStore()
-let active: AbortController | undefined
-function beginRequest() {
-  active?.abort()
-  active = new AbortController()
-  return active
-}
 const TRANSPORT_OPTIONS: { title: string; value: McpTransport }[] = [
   { title: 'stdio（本地命令）', value: 'stdio' },
   { title: 'http（远程地址）', value: 'http' }
@@ -205,6 +200,7 @@ const NAME_PATTERN = /^[A-Za-z0-9_-]{1,64}$/
 
 const loading = ref(false)
 const saving = ref(false)
+const listReads = useLatestLoad(loading), writes = useLatestLoad(saving)
 // 只有成功读取到 revision 后才允许编辑与保存；没有可信版本号时提交会绕过冲突检测。
 const loaded = ref(false)
 const loadError = ref('')
@@ -356,10 +352,10 @@ const applyToggleToDrafts = (target: McpServer, agent: McpAgentKey, enabled: boo
 }
 
 // 开关已提交后重新读取状态；读取失败只报告，不当作开关失败。
-const refreshAfterToggle = async (request: AbortController, hadDrafts: boolean, previousNames: Set<string>, ok: boolean) => {
+const refreshAfterToggle = async (signal: AbortSignal, hadDrafts: boolean, previousNames: Set<string>, ok: boolean) => {
   try {
-    const state = await mcpApi.getMcp(request.signal)
-    if (request.signal.aborted) return
+    const state = await mcpApi.getMcp(signal)
+    if (signal.aborted) return
     revision.value = state.revision
     baseline.value = withDetectedConfigs(state.servers, state.detected)
     if (!hadDrafts) servers.value = baseline.value.map(toPayload)
@@ -379,7 +375,7 @@ const refreshAfterToggle = async (request: AbortController, hadDrafts: boolean, 
     }
     if (!ok) loaded.value = false
   } catch (error) {
-    if (request.signal.aborted) return
+    if (signal.aborted) return
     loaded.value = false
     loadError.value = `开关请求已提交，但读取最新状态失败：${apiErrorText(error)}。当前草稿已保留，请刷新后再操作。`
   }
@@ -396,28 +392,26 @@ const toggleServer = async (server: McpServer, agent: McpAgentKey, enabled: bool
   if (!status) return
   const hadDrafts = hasDraftChanges.value
   const previousNames = new Set(baseline.value.map(item => item.name))
-  saving.value = true
-  const request = beginRequest()
   toggling.value = toggleKey(server, agent)
   saveError.value = ''
   toggleNotice.value = ''
-  try {
+  return writes.run(async signal => {
     const target = configForAgent(server, agent)
-    const result = await mcpApi.toggleMcp({ revision: revision.value, agentRevision: status.revision, agent, server: toPayload(target), enabled }, request.signal)
-    if (request.signal.aborted) return
+    const result = await mcpApi.toggleMcp({ revision: revision.value, agentRevision: status.revision, agent, server: toPayload(target), enabled }, signal)
+    return { target, result }
+  }, async ({ target, result }, signal) => {
     revision.value = result.revision
     const outcome = result.agents.find(item => item.key === agent)
     if (!outcome?.ok) saveError.value = `${outcome?.committed ? '目标配置已写入，但收尾失败：' : ''}${outcome?.error || '后端未确认应用配置写入结果'}；请刷新核对后再操作。`
     else toggleNotice.value = `${server.name} 已在 ${status.name} 中${enabled ? '启用' : '禁用'}`
     if (outcome?.ok) applyToggleToDrafts(target, agent, enabled)
-    await refreshAfterToggle(request, hadDrafts, previousNames, !!outcome?.ok)
-  } catch (error) {
-    if (request.signal.aborted) return
+    await refreshAfterToggle(signal, hadDrafts, previousNames, !!outcome?.ok)
+    if (!signal.aborted) toggling.value = ''
+  }, error => {
+    toggling.value = ''
     loaded.value = false
     saveError.value = `${apiErrorText(error)}；请刷新核对后再操作，不要直接重复提交。`
-  } finally {
-    if (active === request) { toggling.value = ''; saving.value = false }
-  }
+  })
 }
 const driftByName = computed(() => {
   const drift = new Map<string, boolean>()
@@ -535,13 +529,9 @@ const agentStatusLabel = (status: AgentStatus) => {
 
 const loadList = async () => {
   if (loading.value || saving.value) return
-  const request = beginRequest()
-  loading.value = true
   loaded.value = false
   loadError.value = ''
-  try {
-    const data = await mcpApi.getMcp(request.signal)
-    if (request.signal.aborted) return
+  return listReads.run(mcpApi.getMcp, data => {
     const normalized = withDetectedConfigs(data.servers, data.detected)
     revision.value = data.revision
     baseline.value = normalized
@@ -551,13 +541,10 @@ const loadList = async () => {
     pendingChanges.value = []
     saveResults.value = null
     loaded.value = true
-  } catch (error) {
-    if (request.signal.aborted) return
+  }, error => {
     loaded.value = false
     loadError.value = apiErrorText(error)
-  } finally {
-    if (active === request) loading.value = false
-  }
+  })
 }
 
 const reloadList = async () => {
@@ -590,14 +577,13 @@ function saveList() {
 
 const commitList = async () => {
   if (!editable.value || (!dirty.value && !needsSync.value)) return
-  saving.value = true
-  const request = beginRequest()
   saveError.value = ''
   saveResults.value = null
-  try {
+  return writes.run(async signal => {
     const payload = servers.value.map(toPayload)
-    const result = await mcpApi.saveMcp(revision.value, payload, pendingChanges.value, request.signal)
-    if (request.signal.aborted) return
+    const result = await mcpApi.saveMcp(revision.value, payload, pendingChanges.value, signal)
+    return { payload, result }
+  }, async ({ payload, result }, signal) => {
     revision.value = result.revision
     baseline.value = payload
     saveResults.value = result.agents
@@ -605,26 +591,23 @@ const commitList = async () => {
     pendingChanges.value = pendingChanges.value.filter(change => !result.agents.find(agent => agent.key === change.agent)?.ok)
     // 仅重新读取状态，不能把读取失败误报为保存失败，也不能触发再次写入。
     try {
-      const state = await mcpApi.getMcp(request.signal)
-      if (request.signal.aborted) return
+      const state = await mcpApi.getMcp(signal)
+      if (signal.aborted) return
       agentStatuses.value = state.agents
       detected.value = state.detected
       if (result.agents.some(agent => !agent.ok)) loaded.value = false
     } catch (error) {
-      if (request.signal.aborted) return
+      if (signal.aborted) return
       loaded.value = false
       loadError.value = `列表已保存，但未能读取应用最新状态：${apiErrorText(error)}。请刷新查看。`
     }
-  } catch (error) {
-    if (request.signal.aborted) return
+  }, error => {
     loaded.value = false
     // 冲突时保留用户草稿，交由用户选择刷新或更名，不自动丢弃编辑内容。
     saveError.value = error instanceof ApiError && error.code === 'revision_conflict'
       ? '列表已被外部修改，当前草稿已保留。请记录修改后刷新，再重新应用。'
       : `${apiErrorText(error)}；当前草稿已保留，请刷新核对，不要直接重复提交。`
-  } finally {
-    if (active === request) saving.value = false
-  }
+  })
 }
 
 const openCreate = () => {
@@ -731,9 +714,8 @@ const deleteServer = () => {
 }
 
 onMounted(loadList)
-onUnmounted(() => active?.abort())
 watch(() => auth.generation, () => {
-  active?.abort(); active = undefined
+  listReads.invalidate(); writes.invalidate()
   loaded.value = false; loading.value = false; saving.value = false; toggling.value = ''
   revision.value = ''; baseline.value = []; servers.value = []; agentStatuses.value = []; detected.value = []
   pendingChanges.value = []; saveResults.value = null; loadError.value = ''; saveError.value = ''; toggleNotice.value = ''

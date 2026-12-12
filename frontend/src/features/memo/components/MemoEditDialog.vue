@@ -53,6 +53,7 @@ import TooltipButton from '@/shared/ui/button/TooltipButton.vue'
 import Icon from '@/shared/ui/icon/Icon.vue'
 import UiAlert from '@/shared/ui/feedback/Alert.vue'
 import { useDraftSnapshot } from '@/shared/composables/useDraftSnapshot'
+import { useLatestLoad } from '@/shared/composables/useLatestLoad'
 import { useConfirm } from '@/shared/composables/useConfirm'
 import { useToast } from '@/shared/composables/useToast'
 import { ApiError, apiErrorText } from '@/shared/services/http'
@@ -69,7 +70,7 @@ const draft = ref<MemoInput>({ kind: props.kind, title: '', category: '', conten
 const kept = ref<Attachment[]>([]), files = ref<{ file: File; preview: string }[]>([])
 const error = ref(''), saving = ref(false), committed = ref(false), fileInput = ref<HTMLInputElement>()
 const dragging = ref(false)
-const controller = new AbortController()
+const writes = useLatestLoad(saving)
 const { dirty, markSaved } = useDraftSnapshot(() => [draft.value, kept.value.map(item => item.id), files.value.map(item => [item.file.name, item.file.size, item.file.lastModified])])
 const { askConfirm, dialog: confirmDialog } = useConfirm()
 const { showToast } = useToast()
@@ -136,16 +137,13 @@ function close(value: boolean) {
 }
 async function save() {
   if (saving.value || !valid.value || committed.value) return
-  saving.value = true; error.value = ''
-  try {
-    const result = await memoApi.save(props.entry?.id, { ...draft.value, category: draft.value.category ?? '', revision: props.entry?.revision ?? '', keepAttachments: kept.value.map(item => item.id) }, files.value.map(item => item.file), controller.signal)
-    if (controller.signal.aborted) return
+  error.value = ''
+  return writes.run(signal => memoApi.save(props.entry?.id, { ...draft.value, category: draft.value.category ?? '', revision: props.entry?.revision ?? '', keepAttachments: kept.value.map(item => item.id) }, files.value.map(item => item.file), signal), result => {
     markSaved(); emit('saved', result); emit('update:modelValue', false); showToast('卡片已保存', 'success')
-  } catch (cause) {
-    if (controller.signal.aborted) return
+  }, cause => {
     error.value = apiErrorText(cause)
     if (cause instanceof ApiError && cause.committed) { committed.value = true; emit('reload') }
-  } finally { saving.value = false }
+  })
 }
-onScopeDispose(() => { controller.abort(); clearFiles() })
+onScopeDispose(clearFiles)
 </script>

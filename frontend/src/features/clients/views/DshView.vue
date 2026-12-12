@@ -71,7 +71,7 @@ v-model.trim="routeIdDraft"
 v-model="selectedProvider.api"
             class="min-w-0 col-span-12 sm:col-span-6"
             label="API 协议"
-            :items="apiProtocols"
+            :items="dshProtocols.options"
             item-title="title"
             item-value="value"
           />
@@ -185,12 +185,13 @@ import ConfirmDialog from '@/shared/components/overlay/ConfirmDialog.vue'
 import type { DSHSettings, DSHProvider, DSHModel, SaveDSHSettings, ApiTab } from '@/types'
 import { clientConfigApi } from '@/api/clients'
 import ProxyProtocolPicker from '@/features/clients/components/ProxyProtocolPicker.vue'
-import { useProxyProtocolPick } from '@/features/clients/composables/useProxyProtocolPick'
+import { useDirectChannelFill, useProxyProtocolPick } from '@/features/clients/composables/useProxyProtocolPick'
 import { useProxyModelImport } from '@/features/clients/composables/useProxyModelImport'
+import { clearProviderAPIKey as clearAPIKey } from '@/features/clients/composables/useCredentialDraft'
 import type { ConversationProtocol } from '@/features/channels'
-import { formatDirectChannelBaseUrl, type DirectChannelSelection } from '@/features/clients/utils/directChannel'
 import { buildDSHModel } from '@/features/clients/utils/proxyModelImport'
 import { optionalModelLimit } from '@/features/clients/utils/modelLimit'
+import { dshProtocols } from '@/features/clients/utils/clientProtocols'
 import { useToast } from '@/shared/composables/useToast'
 import { useConfirm } from '@/shared/composables/useConfirm'
 
@@ -198,24 +199,6 @@ const { showToast } = useToast()
 const { askConfirm, dialog: confirmDialog } = useConfirm()
 
 // ---- 常量 ----
-
-const apiProtocols = [
-  { title: 'Anthropic Messages', value: 'anthropic-messages' },
-  { title: 'OpenAI Completions', value: 'openai-completions' },
-  { title: 'OpenAI Responses', value: 'openai-responses' },
-  { title: 'Gemini Generate Content', value: 'gemini-generate-content' }
-]
-
-// 渠道协议 -> DSH 协议映射
-const protocolForChannelType: Record<ApiTab, string> = {
-  messages: 'anthropic-messages',
-  responses: 'openai-responses',
-  gemini: 'gemini-generate-content',
-  chat: 'openai-completions',
-  images: 'openai-completions',
-  embeddings: 'openai-completions',
-  decisions: 'openai-completions'
-}
 
 const reasoningLevels = [
   { value: 'off', title: 'Off', color: 'grey', description: '关闭思考' },
@@ -226,10 +209,7 @@ const reasoningLevels = [
 
 // ---- 状态 ----
 
-const { importing, importModels } = useProxyModelImport(
-  message => showToast(message, 'success'),
-  (error, fallback) => showToast(error instanceof Error ? error.message : fallback, 'error')
-)
+const { importing, importModels } = useProxyModelImport()
 const providers = ref<Record<string, DSHProvider>>({})
 const providerKeys = ref<string[]>([])
 const selectedProviderKey = ref('')
@@ -238,7 +218,7 @@ const providerList = computed(() => providerKeys.value.map(key => {
   const api = provider?.api
   return {
     key, id: key, title: provider?.displayName || key,
-    badge: api ? { color: protocolColor(api), text: protocolLabel(api) } : undefined
+    badge: api ? { color: dshProtocols.color(api), text: dshProtocols.label(api) } : undefined
   }
 }))
 const defaultModelProvider = ref('')
@@ -281,31 +261,22 @@ const ensureAPIKeyReference = (provider: DSHProvider, routeId = selectedProvider
 const applyProtocol = (type: ApiTab, baseUrl: string) => {
   const provider = selectedProvider.value
   if (!provider || editorBusy.value || reloadRequired.value) return
-  provider.api = protocolForChannelType[type]
+  provider.api = dshProtocols.apiFor(type)
   provider.baseURL = baseUrl
   ensureAPIKeyReference(provider)
 }
 
-const dshApiToProtocol: Record<string, ConversationProtocol> = {
-  'anthropic-messages': 'messages',
-  'openai-responses': 'responses',
-  'gemini-generate-content': 'gemini',
-  'openai-completions': 'chat'
-}
-
 const currentConversationProtocol = computed<ConversationProtocol | null>(() =>
-  selectedProvider.value?.api ? (dshApiToProtocol[selectedProvider.value.api] ?? null) : null
+  dshProtocols.conversationFor(selectedProvider.value?.api)
 )
 
-const applyDirectChannel = ({ protocol, channel, baseUrl, apiKey }: DirectChannelSelection) => {
-  const provider = selectedProvider.value
-  if (!provider || editorBusy.value || reloadRequired.value) return
-  provider.api = protocolForChannelType[protocol]
-  provider.baseURL = formatDirectChannelBaseUrl(baseUrl, 'dsh', protocol, channel.useFullUrl)
+const applyDirectChannel = useDirectChannelFill('dsh', () => !selectedProvider.value || editorBusy.value || reloadRequired.value, ({ protocol, baseUrl, apiKey }) => {
+  const provider = selectedProvider.value!
+  provider.api = dshProtocols.apiFor(protocol)
+  provider.baseURL = baseUrl
   provider.apiKey = apiKey
   onAPIKeyInput(provider)
-  showToast(`已填入渠道「${channel.name}」的地址与密钥，保存后生效`, 'success')
-}
+})
 
 const { selectedType: quickPickType, loading: protocolLoading } = useProxyProtocolPick(selectedProviderKey, applyProtocol)
 
@@ -472,13 +443,6 @@ const onAPIKeyInput = (provider: DSHProvider) => {
   }
 }
 
-const clearAPIKey = (provider: DSHProvider) => {
-  provider.apiKey = ''
-  provider.apiKeyMasked = ''
-  provider.apiKeyPresent = false
-  provider.apiKeyAction = 'remove'
-}
-
 // 从 UI 状态收集模型配置
 const collectModelConfig = (model: DSHModel): DSHModel => ({
   ...model,
@@ -492,6 +456,7 @@ const saveSettings = () => save(async current => {
   // settings.yaml 中 provider 排列与列表一致（后端也按此顺序落盘）。
   const providersPayload: Record<string, DSHProvider> = {}
   const orderedKeys: string[] = []
+  const credentialUpdates: NonNullable<SaveDSHSettings['credentialUpdates']> = {}
   for (const key of providerKeys.value) {
     if (typeof key !== 'string' || !key || key in providersPayload) continue
     const provider = providers.value[key]
@@ -507,15 +472,11 @@ const saveSettings = () => save(async current => {
       models: (provider.models ?? []).map(m => collectModelConfig(m))
     }
     orderedKeys.push(key)
-  }
-
-  const credentialUpdates: NonNullable<SaveDSHSettings['credentialUpdates']> = {}
-  for (const key of orderedKeys) {
-    const provider = providers.value[key]
-    if (!provider || !provider.apiKeyAction || provider.apiKeyAction === 'keep') continue
-    credentialUpdates[key] = {
-      action: provider.apiKeyAction,
-      apiKey: provider.apiKeyAction === 'replace' ? provider.apiKey : undefined
+    if (provider.apiKeyAction && provider.apiKeyAction !== 'keep') {
+      credentialUpdates[key] = {
+        action: provider.apiKeyAction,
+        apiKey: provider.apiKeyAction === 'replace' ? provider.apiKey : undefined
+      }
     }
   }
 
@@ -536,16 +497,6 @@ const saveSettings = () => save(async current => {
     : `DSH 配置已保存到 ${response.path}`
 })
 
-const protocolLabel = (protocol: string) => apiProtocols.find(p => p.value === protocol)?.title ?? protocol
-const protocolColor = (protocol: string) => {
-  const colors: Record<string, string> = {
-    'anthropic-messages': 'success',
-    'openai-completions': 'info',
-    'openai-responses': 'primary',
-    'gemini-generate-content': 'deep-purple'
-  }
-  return colors[protocol] ?? 'default'
-}
 </script>
 
 <style scoped>

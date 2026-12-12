@@ -81,7 +81,7 @@ func parseZip(content []byte, modes ...map[string]fs.FileMode) (map[string][]byt
 	}
 	for _, file := range reader.File {
 		name := filepath.ToSlash(file.Name)
-		if file.FileInfo().IsDir() || strings.HasPrefix(name, "/") || strings.Contains(name, "../") {
+		if file.FileInfo().IsDir() || strings.Contains(name, "../") {
 			continue
 		}
 		if skillPath != "." {
@@ -91,20 +91,13 @@ func parseZip(content []byte, modes ...map[string]fs.FileMode) (map[string][]byt
 			}
 			name = strings.TrimPrefix(name, prefix)
 		}
-		if name == "" {
-			continue
-		}
-		if file.UncompressedSize64 > MaxImportBytes {
-			return nil, "", errors.New("ZIP 内文件不能超过 20 MB")
-		}
 		input, err := file.Open()
 		if err != nil {
 			return nil, "", err
 		}
 		data, readErr := io.ReadAll(io.LimitReader(input, MaxImportBytes+1))
-		closeErr := input.Close()
-		if readErr != nil || closeErr != nil {
-			return nil, "", fmt.Errorf("读取 ZIP 内容失败: %w", errors.Join(readErr, closeErr))
+		if err := errors.Join(readErr, input.Close()); err != nil {
+			return nil, "", fmt.Errorf("读取 ZIP 内容失败: %w", err)
 		}
 		if len(data) > MaxImportBytes || uint64(len(data)) != file.UncompressedSize64 {
 			return nil, "", errors.New("ZIP 文件实际大小与声明不符或超过限制")

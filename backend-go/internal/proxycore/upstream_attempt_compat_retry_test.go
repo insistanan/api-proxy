@@ -122,7 +122,7 @@ func (rs *recordingServer) headerAt(i int) http.Header {
 	return rs.headers[i]
 }
 
-func runAttempt(h *compatRetryHarness, t *testing.T, upstream *config.UpstreamConfig, requestBody []byte, buildRequest func(*ProxyContext, *config.UpstreamConfig, string) (*http.Request, error), handleSuccess func(*ProxyContext, *http.Response, *config.UpstreamConfig, string) (*types.Usage, error)) UpstreamAttemptResult {
+func runAttempt(h *compatRetryHarness, t *testing.T, upstream *config.UpstreamConfig, buildRequest func(*ProxyContext, *config.UpstreamConfig, string) (*http.Request, error), handleSuccess func(*ProxyContext, *http.Response, *config.UpstreamConfig, string) (*types.Usage, error)) UpstreamAttemptResult {
 	t.Helper()
 	return runConfiguredAttempt(t, UpstreamAttempt{
 		Context:          newAttemptTestContext(context.Background()),
@@ -165,7 +165,7 @@ func TestPromptCacheKeyUnsupportedStripsFieldAndRetriesSameKey(t *testing.T) {
 	upstream := &config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{BaseURL: rs.server.URL, APIKeys: []string{"key-a"}, ID: "up-1", Name: "compat-test"}}
 	var successKeys []string
 
-	result := runAttempt(h, t, upstream, []byte(`{}`),
+	result := runAttempt(h, t, upstream,
 		func(_ *ProxyContext, up *config.UpstreamConfig, apiKey string) (*http.Request, error) {
 			req, err := http.NewRequest(http.MethodPost, up.BaseURL, nil)
 			if err != nil {
@@ -191,50 +191,32 @@ func TestPromptCacheKeyUnsupportedStripsFieldAndRetriesSameKey(t *testing.T) {
 // TestModelCapacityErrorRetriesSameCandidateOnce 锚点：模型满载不计入 Key 失败，
 // 使用同一 BaseURL+Key 重试一次；仍满载才放弃该 key。
 func TestModelCapacityErrorRetriesSameCandidateOnce(t *testing.T) {
-	h := newCompatRetryHarness(t)
-	capacityBody := `{"error":{"type":"overloaded_error","message":"selected model is at capacity"}}`
-	rs := newRecordingServer(t, func(seq int, r *http.Request, body string) (int, string) {
-		if seq == 0 {
-			return http.StatusServiceUnavailable, capacityBody
-		}
-		return http.StatusOK, `{"ok":true}`
-	})
-
-	upstream := &config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{BaseURL: rs.server.URL, APIKeys: []string{"key-a"}, Name: "capacity-test"}}
-	var successKeys []string
-
-	result := runAttempt(h, t, upstream, []byte(`{}`),
-		func(_ *ProxyContext, up *config.UpstreamConfig, apiKey string) (*http.Request, error) {
-			return http.NewRequest(http.MethodPost, up.BaseURL, nil)
-		},
-		successRecorder(&successKeys))
-
-	require.Falsef(t, !result.Handled || result.SuccessKey != "key-a", "Handled=%v SuccessKey=%q, want 同候选重试后成功", result.Handled, result.SuccessKey)
-	if n := rs.requestCount(); n != 2 {
-		t.Fatalf("上游请求数 = %d, want 2（满载一次 + 重试成功）", n)
-	}
+	checkSameCandidateRetry(t, http.StatusServiceUnavailable, `{"error":{"type":"overloaded_error","message":"selected model is at capacity"}}`)
 }
 
 func TestRateLimit429RetriesSameCandidateOnce(t *testing.T) {
+	checkSameCandidateRetry(t, http.StatusTooManyRequests, `{"error":{"type":"rate_limit_error","message":"Rate limit exceeded, please slow down"}}`)
+}
+
+func checkSameCandidateRetry(t *testing.T, status int, failure string) {
+	t.Helper()
 	h := newCompatRetryHarness(t)
-	rateLimitBody := `{"error":{"type":"rate_limit_error","message":"Rate limit exceeded, please slow down"}}`
-	rs := newRecordingServer(t, func(seq int, r *http.Request, body string) (int, string) {
+	rs := newRecordingServer(t, func(seq int, _ *http.Request, _ string) (int, string) {
 		if seq == 0 {
-			return http.StatusTooManyRequests, rateLimitBody
+			return status, failure
 		}
 		return http.StatusOK, `{"ok":true}`
 	})
-
-	upstream := &config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{BaseURL: rs.server.URL, APIKeys: []string{"key-a"}, Name: "ratelimit-test"}}
+	upstream := &config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{BaseURL: rs.server.URL, APIKeys: []string{"key-a"}, Name: t.Name()}}
 	var successKeys []string
-
-	result := runAttempt(h, t, upstream, []byte(`{}`),
-		func(_ *ProxyContext, up *config.UpstreamConfig, apiKey string) (*http.Request, error) {
+	result := runAttempt(h, t, upstream,
+		func(_ *ProxyContext, up *config.UpstreamConfig, _ string) (*http.Request, error) {
 			return http.NewRequest(http.MethodPost, up.BaseURL, nil)
-		},
-		successRecorder(&successKeys))
-
-	require.Falsef(t, !result.Handled || result.SuccessKey != "key-a", "Handled=%v SuccessKey=%q, want 同候选在 429 退避后重试成功", result.Handled, result.SuccessKey)
+		}, successRecorder(&successKeys))
+	require.True(t, result.Handled)
+	require.Equal(t, "key-a", result.SuccessKey)
+	require.Equal(t, []string{"key-a"}, successKeys)
+	require.Equal(t, 2, rs.requestCount())
 }
 
 // TestContentPolicyEscapeRetryOnResponsesChannel 锚点：Responses 渠道把请求正文中的

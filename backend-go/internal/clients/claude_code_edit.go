@@ -23,11 +23,7 @@ func saveClaudeCodeConfiguration(req SaveClaudeCodeSettingsRequest) (string, err
 	setOptionalString(env, "ANTHROPIC_BASE_URL", req.BaseURL)
 	mergeClaudeCodeCredential(env, req)
 	mergeClaudeCodeModelDefaults(env, req.ModelDefaults)
-	if len(env) == 0 {
-		delete(root, "env")
-	} else {
-		root["env"] = env
-	}
+	setOptionalObject(root, "env", env)
 	_, err = writeClientJSON(path, "Claude Code", raw, root)
 	return path, err
 }

@@ -127,9 +127,6 @@ func handleNormalResponse(
 	}
 	// 思考缓存限定同一会话、渠道和模型；跨渠道续接依赖客户端回传原文。
 	// 只需要 model，不再整份反序列化请求历史和工具定义。
-	if !gjson.ValidBytes(requestBody) {
-		return nil, fmt.Errorf("解析思考缓存来源失败: 请求体不是有效 JSON")
-	}
 	cacheModel := gjson.GetBytes(requestBody, "model").String()
 	if err := providers.CacheClaudeResponseReasoning(c.Request.Context(), claudeResp, providers.ReasoningCacheScope(
 		common.ProxyContext(c).State.ConversationID, upstream, cacheModel,
