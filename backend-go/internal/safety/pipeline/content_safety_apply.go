@@ -291,7 +291,11 @@ func (p *segmentSafetyPass) applyKnownMask(segments []SafetySegment, originals [
 			continue
 		}
 		if !segment.Mutable || segment.Signed {
-			return &ContentSafetyError{BlockType: sensitive.BlockTypeSensitiveInfo, RuleName: "known_sensitive_immutable"}
+			return &ContentSafetyError{
+				BlockType: sensitive.BlockTypeSensitiveInfo,
+				RuleName:  "known_sensitive_immutable",
+				Snippet:   knownImmutableSnippet(*segment, originals[index], masked),
+			}
 		}
 		segment.Text = masked
 		p.changed = true

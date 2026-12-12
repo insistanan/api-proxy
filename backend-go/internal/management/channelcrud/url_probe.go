@@ -18,7 +18,6 @@ const URLProbeTimeout = 8 * time.Second
 type URLProbeResult struct {
 	LatencyMS  float64 `json:"latencyMs"`
 	StatusCode int     `json:"statusCode"`
-	Protocol   string  `json:"protocol,omitempty"`
 	Reachable  bool    `json:"reachable"`
 	Error      string  `json:"error,omitempty"`
 }
@@ -47,7 +46,7 @@ func ProbeURL(ctx context.Context, cfg *config.ConfigManager, upstream *config.U
 	result := URLProbeResult{LatencyMS: float64(time.Since(start).Microseconds()) / 1000}
 	if err != nil {
 		// 不回传底层错误中的完整 URL、查询参数或代理凭据。
-		result.Error = "连接失败，请检查地址、网络、代理、HTTP 版本或 TLS 设置"
+		result.Error = "连接失败，请检查地址、网络、代理或 TLS 设置"
 		if errors.Is(err, context.DeadlineExceeded) {
 			result.Error = "测速超时（8 秒）"
 		} else if errors.Is(err, context.Canceled) {
@@ -59,7 +58,6 @@ func ProbeURL(ctx context.Context, cfg *config.ConfigManager, upstream *config.U
 		return URLProbeResult{}, fmt.Errorf("关闭测速响应: %w", err)
 	}
 	result.StatusCode = response.StatusCode
-	result.Protocol = response.Proto
 	// 401/404/405 等仍表示已收到 HTTP 响应，不能误判为连接故障。
 	result.Reachable = response.StatusCode < http.StatusInternalServerError
 	if !result.Reachable {

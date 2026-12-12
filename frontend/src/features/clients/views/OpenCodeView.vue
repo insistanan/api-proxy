@@ -12,7 +12,13 @@
       <AgentProviderLayout :selected="selectedProviderId" :providers="providerList" :editing="!!selectedProvider" @select="selectedProviderId = $event" @add="addProvider">
         <AgentProviderCard v-if="selectedProvider" :title="selectedProvider.name || '新提供商'" @remove="removeProvider(selectedProvider.id)">
           <p v-if="fieldError && fieldError.provider === selectedProvider.id" role="alert" class="mb-3 text-sm text-destructive">{{ fieldError.message }}</p>
-          <ProxyProtocolPicker v-model="quickPickType" />
+          <ProxyProtocolPicker
+            v-model="quickPickType"
+            :provider-id="selectedProviderId"
+            :current-protocol="currentConversationProtocol"
+            :disabled="editorBusy || reloadRequired"
+            @select-channel="applyDirectChannel"
+          />
 
           <div class="grid grid-cols-12 gap-4">
             <UiInput v-model.trim="selectedProvider.id" class="min-w-0 col-span-12 sm:col-span-6" label="提供商标识" density="comfortable" :disabled="providerIdInUse" @update:model-value="selectedProviderId = $event" />
@@ -142,6 +148,8 @@ import { useProxyProtocolPick } from '@/features/clients/composables/useProxyPro
 import { useProxyModelImport } from '@/features/clients/composables/useProxyModelImport'
 import { buildOpenCodeModel } from '@/features/clients/utils/proxyModelImport'
 import { optionalModelLimit } from '@/features/clients/utils/modelLimit'
+import type { ConversationProtocol } from '@/features/channels'
+import { formatDirectChannelBaseUrl, type DirectChannelSelection } from '@/features/clients/utils/directChannel'
 import { PROTOCOL_DEFAULTS } from '@/features/clients/utils/protocolDefaults'
 import { useToast } from '@/shared/composables/useToast'
 import { parseJSONObject } from '@/shared/utils/parseJSONObject'
@@ -242,6 +250,21 @@ const applyProtocol = (type: ApiTab, baseUrl: string) => {
 const { selectedType: quickPickType, loading: protocolLoading } = useProxyProtocolPick(selectedProviderId, applyProtocol)
 
 const selectedProvider = computed(() => providers.value.find(provider => provider.id === selectedProviderId.value) ?? null)
+const currentConversationProtocol = computed<ConversationProtocol | null>(() => {
+  const protocol = selectedProvider.value?.protocol
+  return protocol && protocol !== 'custom' ? protocol : null
+})
+
+const applyDirectChannel = ({ protocol, channel, baseUrl, apiKey }: DirectChannelSelection) => {
+  const provider = selectedProvider.value
+  if (!provider || editorBusy.value || reloadRequired.value) return
+  provider.protocol = protocolForChannelType[protocol]
+  applyProtocolNpm(provider)
+  provider.baseUrl = formatDirectChannelBaseUrl(baseUrl, 'opencode', protocol, channel.useFullUrl)
+  provider.apiKey = apiKey
+  onAPIKeyInput(provider)
+  showToast(`已填入渠道「${channel.name}」的地址与密钥，保存后生效`, 'success')
+}
 const providerIdInUse = computed(() => Boolean(selectedProvider.value && config.value?.providers.some(provider => provider.id === selectedProvider.value?.id)))
 const localID = () => `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
 

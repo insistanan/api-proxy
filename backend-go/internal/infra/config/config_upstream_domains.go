@@ -23,7 +23,6 @@ type UpstreamIdentity struct {
 	DisabledAPIKeys    []string `json:"disabledApiKeys,omitempty"`   // 保留密钥，不参与故障转移
 	HistoricalAPIKeys  []string `json:"historicalApiKeys,omitempty"` // 历史 API Key（用于统计聚合，换 Key 后保留旧 Key 的统计数据）
 	InsecureSkipVerify bool     `json:"insecureSkipVerify,omitempty"`
-	HTTPVersion        string   `json:"httpVersion,omitempty"`
 	ProxyMode          string   `json:"proxyMode,omitempty"` // inherit（继承全局）、direct（直连）、custom（独立代理）
 	ProxyURL           string   `json:"proxyUrl,omitempty"`
 	// ClientIdentityMode 渠道显式身份；inherit 表示读取所属入口协议的全局身份。
@@ -131,7 +130,6 @@ type UpstreamUpdateIdentity struct {
 	Description        *string  `json:"description"`
 	Website            *string  `json:"website"`
 	InsecureSkipVerify *bool    `json:"insecureSkipVerify"`
-	HTTPVersion        *string  `json:"httpVersion"`
 	ProxyMode          *string  `json:"proxyMode"`
 	ProxyURL           *string  `json:"proxyUrl"`
 	ClientIdentityMode *string  `json:"clientIdentityMode"`

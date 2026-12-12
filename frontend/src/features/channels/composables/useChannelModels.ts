@@ -89,7 +89,6 @@ function resolveModelConnection(
     channelType: props.channelType,
     clientIdentityMode: form.clientIdentityMode,
     insecureSkipVerify: form.insecureSkipVerify,
-    httpVersion: form.httpVersion,
     proxyMode: form.proxyMode,
     proxyUrl: form.proxyMode === 'custom' ? form.proxyUrl.trim() : ''
   }

@@ -62,7 +62,7 @@
           </div>
 
           <UiForm ref="formRef" @submit.prevent="saveNetworkSettings">
-            <SettingRow v-model="proxyEnabled" title="全局上游代理" description="用于网关访问上游服务；单个渠道可选择继承、直连或独立代理。" description-class="mt-1" switch-label="启用全局上游代理" />
+            <SettingRow v-model="proxyEnabled" title="全局上游代理" description="用于网关访问上游服务；单个渠道可选择继承、直连或独立代理。" description-class="mt-1" switch-label="启用全局上游代理" @update:model-value="notice = null" />
 
             <Transition name="ui-expand">
               <div v-if="proxyEnabled" class="proxy-editor">
@@ -245,7 +245,12 @@ async function downloadConfig() {
     exporting.value = false
   }
 }
-const normalizedProxyUrl = computed(() => (proxyEnabled.value ? proxyUrl.value.trim() : ''))
+const normalizedProxyUrl = computed(() => {
+  const trimmed = proxyUrl.value.trim()
+  if (proxyEnabled.value) return trimmed
+  // 关闭开关时保留有效地址；草稿无效时回退到已保存地址，避免隐藏输入框阻塞保存
+  return trimmed === '' || validateProxyUrl(trimmed) === true ? trimmed : savedProxyUrl.value
+})
 const networkDirty = computed(() =>
   proxyEnabled.value !== savedProxyEnabled.value || normalizedProxyUrl.value !== savedProxyUrl.value
 )
@@ -343,7 +348,7 @@ const saveNetworkSettings = settingsSaver(saving, reloadRequired, notice)(async 
     if (!valid) return
   }
   const saved = await updateSettingsSection('network', {
-    // 提交规范化值：开关关闭时同步清空地址，避免后端残留旧代理地址强制生效
+    // 关闭开关时保留已配置的代理地址，后端依据 upstreamProxyEnabled 决定是否生效
     upstreamProxyUrl: normalizedProxyUrl.value,
     upstreamProxyEnabled: proxyEnabled.value
   }, '网络')

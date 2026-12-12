@@ -4,7 +4,6 @@ import type { ChannelFormState } from '@/features/channels/composables/useChanne
 export interface URLProbeResult {
   latencyMs: number
   statusCode: number
-  protocol?: string
   reachable: boolean
   error?: string
 }
@@ -14,7 +13,7 @@ export function probeURL(baseUrl: string, form: ChannelFormState, signal: AbortS
     method: 'POST', signal,
     body: JSON.stringify({
       baseUrl, proxyMode: form.proxyMode, proxyUrl: form.proxyUrl,
-      insecureSkipVerify: form.insecureSkipVerify, httpVersion: form.httpVersion
+      insecureSkipVerify: form.insecureSkipVerify
     })
   })
 }

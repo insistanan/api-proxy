@@ -122,11 +122,15 @@ func TestKnownSensitiveIdentifier_ImmutableOrSignedStillBlocked(t *testing.T) {
 				t.Fatal(err)
 			}
 			text := "prefix" + original + "_suffix"
-			segments := []SafetySegment{{Source: safetySourceUser, Text: text, Mutable: scenario.mutable, Signed: scenario.signed}}
+			segments := []SafetySegment{{Source: safetySourceUser, Path: "messages[0].content", Text: text, Mutable: scenario.mutable, Signed: scenario.signed}}
 			var prompts []string
 			_, err := applyContentSafetySegments(t.Context(), HookContext{redactionVault: vault}, segments, snapshot, nil, &prompts, false)
 			var safetyErr *ContentSafetyError
 			require.False(t, !errors.As(err, &safetyErr) || safetyErr.RuleName != "known_sensitive_immutable", "不可改写字段必须继续阻断: %v", err)
+			require.Contains(t, safetyErr.Snippet, "source=user path=messages[0].content", "拦截记录必须写明命中位置")
+			// 原值嵌入标识符时按完整标识符生成 SENSITIVE 占位符。
+			require.Contains(t, safetyErr.Snippet, "SENSITIVE", "拦截记录必须写明命中的占位符类型")
+			require.NotContains(t, safetyErr.Snippet, original, "拦截记录不得写入已知原值")
 			require.False(t, segments[0].Text != text || len(prompts) != 0, "阻断时不得提交改写文本或提示词")
 		})
 	}

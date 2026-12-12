@@ -68,7 +68,6 @@ func SendRequest(req *http.Request, upstream *config.UpstreamConfig, envCfg *con
 		ResponseHeaderTimeout:    time.Duration(settings.ResponseHeaderTimeout) * time.Second,
 		ProxyURL:                 proxyURL,
 		InsecureSkipVerify:       upstream.InsecureSkipVerify,
-		HTTPVersion:              upstream.HTTPVersion,
 		StreamIdleTimeout:        streamIdleTimeout,
 		StreamContentIdleTimeout: time.Duration(settings.StreamContentIdleTimeout) * time.Second,
 		StreamLabel:              apiType,

@@ -236,7 +236,6 @@ export function createTranslationCatalog() {
         channelType: entry.protocol,
         clientIdentityMode: channel.clientIdentityMode,
         insecureSkipVerify: channel.insecureSkipVerify,
-        httpVersion: channel.httpVersion,
         proxyMode: channel.proxyMode,
         proxyUrl: channel.proxyMode === 'custom' ? channel.proxyUrl?.trim() : ''
       })

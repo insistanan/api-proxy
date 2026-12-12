@@ -156,6 +156,10 @@ func TestNamedSecretRegression(t *testing.T) {
 		{"类型声明里的 boolean", "token: boolean", nil},
 		{"带引号的 OpenAPI 示例值", `"password": "string"`, nil},
 		{"类型名前缀的真实值仍命中", "password=stringvalue99", []string{"stringvalue99"}},
+		// 值与键名相同是代码里的同名传参（Go 结构体字面量、对象简写展开）。
+		{"Go 字面量同名传参", "detector: detector, credential: credential}", nil},
+		{"同名传参忽略大小写与分隔符", "api_key: apiKey", nil},
+		{"值只是以键名开头的真实密码仍命中", "password=password123", []string{"password123"}},
 
 		{"占位符", "password=your_password_here", nil},
 		{"过短的值", "password=abc", nil},

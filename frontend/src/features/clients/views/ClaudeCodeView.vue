@@ -15,17 +15,15 @@
           </div>
           <hr class="border-0 border-t border-border" />
           <div class="agent-connection p-4">
-            <!-- 连接本代理（固定 messages 协议） -->
-            <section class="agent-config-callout mb-4 channel-quick-pick">
-              <div class="agent-config-callout__title">
-                <UiIcon size="18">mdi-lightning-bolt</UiIcon>
-                连接本代理
-              </div>
-              <div>
-                <UiButton color="primary" variant="tonal" prepend-icon="mdi-link-variant" :loading="connecting" @click="connectToProxy">填入代理地址 {{ defaultBaseUrl }}</UiButton>
-                <!-- Claude Code 固定走 messages 协议，点击后自动填充 Base URL ，模型可一键导入 -->
-              </div>
-            </section>
+            <!-- 连接本代理或直连 messages 协议渠道 -->
+            <ConnectionQuickFill
+              protocol="messages"
+              :default-base-url="defaultBaseUrl"
+              :connecting="connecting"
+              :disabled="editorBusy || reloadRequired"
+              @connect-proxy="connectToProxy"
+              @select-channel="applyDirectChannel"
+            />
 
             <hr class="border-0 border-t border-border my-4" />
             <UiInput v-model.trim="baseUrl" label="Anthropic Base URL" density="comfortable" placeholder="例如 http://127.0.0.1:8080" />
@@ -82,8 +80,10 @@ import { runWithBusy } from '@/shared/composables/runWithBusy'
 
 import AgentCredentialInput from '@/features/clients/components/AgentCredentialInput.vue'
 import AgentConfigPage from '@/features/clients/components/AgentConfigPage.vue'
+import ConnectionQuickFill from '@/features/clients/components/ConnectionQuickFill.vue'
 import { useClientConfig } from '@/features/clients/composables/useClientConfig'
 import { useCredentialDraft } from '@/features/clients/composables/useCredentialDraft'
+import { formatDirectChannelBaseUrl, type DirectChannelSelection } from '@/features/clients/utils/directChannel'
 import UiButton from '@/shared/ui/button/Button.vue'
 import UiCard from '@/shared/ui/card/Card.vue'
 import UiCheckbox from '@/shared/ui/check/Checkbox.vue'
@@ -91,7 +91,6 @@ import UiRadio from '@/shared/ui/check/Radio.vue'
 import UiRadioGroup from '@/shared/ui/check/RadioGroup.vue'
 import UiBadge from '@/shared/ui/feedback/Badge.vue'
 import UiInput from '@/shared/ui/field/Input.vue'
-import UiIcon from '@/shared/ui/icon/Icon.vue'
 import UiTooltip from '@/shared/ui/overlay/Tooltip.vue'
 import { ref } from 'vue'
 import AgentConfigLocation from '@/features/clients/components/AgentConfigLocation.vue'
@@ -139,6 +138,13 @@ const { settings, busy: editorBusy, reloadRequired, save } = editor
 
 const connectToProxy = () => {
   if (!editorBusy.value && !reloadRequired.value) return connect()
+}
+
+const applyDirectChannel = ({ channel, baseUrl: rawUrl, apiKey }: DirectChannelSelection) => {
+  if (editorBusy.value || reloadRequired.value) return
+  baseUrl.value = formatDirectChannelBaseUrl(rawUrl, 'claude-code', 'messages', channel.useFullUrl)
+  updateCredential(apiKey)
+  showToast(`已填入渠道「${channel.name}」的地址与密钥，保存后生效`, 'success')
 }
 
 // 从本代理 messages 分组导入 modelDefaults（按 family 归类，导入即替换对应 family）

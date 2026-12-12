@@ -299,7 +299,7 @@ func (t *Turn) Capture(source Source) {
 	// 不保留包含模型映射和其他密钥的整份渠道配置。
 	source.Upstream = &config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{
 		ID: u.ID, Name: u.Name, BaseURL: u.BaseURL, UseFullURL: u.UseFullURL, ServiceType: u.ServiceType,
-		InsecureSkipVerify: u.InsecureSkipVerify, HTTPVersion: u.HTTPVersion, ProxyMode: u.ProxyMode, ProxyURL: u.ProxyURL,
+		InsecureSkipVerify: u.InsecureSkipVerify, ProxyMode: u.ProxyMode, ProxyURL: u.ProxyURL,
 		ClientIdentityMode: u.ClientIdentityMode,
 	}}
 	if source.Kind != "messages" && source.Kind != "responses" {

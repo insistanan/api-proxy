@@ -147,7 +147,6 @@ func applyChannelBasicUpdates(upstream *UpstreamConfig, index int, updates Upstr
 	}
 	assignTrimmedWhenSet(&upstream.DefaultModel, updates.DefaultModel)
 	assignWhenSet(&upstream.InsecureSkipVerify, updates.InsecureSkipVerify)
-	assignWhenSet(&upstream.HTTPVersion, updates.HTTPVersion)
 	assignWhenSet(&upstream.ProxyMode, updates.ProxyMode)
 	assignWhenSet(&upstream.ProxyURL, updates.ProxyURL)
 	normalizeUpstreamProxyConfig(upstream)

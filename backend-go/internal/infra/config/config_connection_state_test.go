@@ -39,23 +39,12 @@ func TestDisabledConnections_PersistAndExcludeFromFailover(t *testing.T) {
 	require.False(t, decoded.HasEnabledConnections() || decoded.GetEffectiveBaseURL() != "", "全禁用仍选到了地址")
 }
 
-func TestChannelHTTPVersion_PersistsAndRejectsInvalidUpdate(t *testing.T) {
-	cm := newTransactionTestManager(t, "messages")
-	require.Equal(t, "http1", ChannelToDTO(&cm.GetConfig().Upstream[0], 0).HTTPVersion)
-	update := func(version string) error {
-		_, err := cm.UpdateChannel("messages", 0, UpstreamUpdate{UpstreamUpdateIdentity: UpstreamUpdateIdentity{HTTPVersion: &version}})
-		return err
-	}
-	require.NoError(t, update("auto"))
-	require.Error(t, update("unknown"))
-	data, err := os.ReadFile(cm.configFile)
+func TestLegacyHTTPVersion_IgnoredOnLoad(t *testing.T) {
+	var decoded UpstreamConfig
+	require.NoError(t, json.Unmarshal([]byte(`{"baseUrl":"https://example.com","serviceType":"claude","apiKeys":["k1"],"httpVersion":"http2"}`), &decoded))
+	encoded, err := json.Marshal(decoded)
 	require.NoError(t, err)
-	var saved Config
-	require.NoError(t, json.Unmarshal(data, &saved))
-	require.Equal(t, "auto", ChannelToDTO(&saved.Upstream[0], 0).HTTPVersion)
-	require.NoError(t, update("http1"))
-	channel := cm.GetConfig().Upstream[0]
-	require.Equal(t, "http1", ChannelToDTO(&channel, 0).HTTPVersion)
+	require.NotContains(t, string(encoded), "httpVersion")
 }
 
 func TestDisabledConnections_ManagementUpdatePersists(t *testing.T) {

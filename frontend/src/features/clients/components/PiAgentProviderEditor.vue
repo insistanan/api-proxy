@@ -4,7 +4,12 @@
         <TooltipButton text="连通性测试" icon="mdi-test-tube" aria-label="测试供应商连通性" :disabled="!isExistingProvider || discovering" :loading="testing" @click="emit('test')" />
         <TooltipButton text="发现 OpenAI 兼容模型" icon="mdi-magnify" aria-label="发现 OpenAI 兼容模型" :disabled="!isExistingProvider || testing || (Boolean(provider.api) && !['openai-completions', 'openai-responses'].includes(provider.api))" :loading="discovering" @click="emit('discover')" />
     </template>
-    <ProxyProtocolPicker v-model="quickPickType">
+    <ProxyProtocolPicker
+      v-model="quickPickType"
+      :provider-id="provider.localId"
+      :current-protocol="currentProtocol"
+      @select-channel="emit('select-channel', $event)"
+    >
       <span v-if="defaultBaseUrl">本代理地址 {{ defaultBaseUrl }}</span>
     </ProxyProtocolPicker>
 
@@ -129,7 +134,9 @@ import UiTextarea from '@/shared/ui/field/Textarea.vue'
 import TooltipButton from '@/shared/ui/button/TooltipButton.vue'
 import UiSelect from '@/shared/ui/select/Select.vue'
 import JsonPreviewTrigger from '@/shared/components/data/JsonPreviewTrigger.vue'
+import type { ConversationProtocol } from '@/features/channels'
 import ProxyProtocolPicker from '@/features/clients/components/ProxyProtocolPicker.vue'
+import type { DirectChannelSelection } from '@/features/clients/utils/directChannel'
 import type { ApiTab } from '@/types'
 import type { EditableProvider } from '@/features/clients/utils/piAgentDraft'
 
@@ -153,7 +160,18 @@ const emit = defineEmits<{
   'add-model': []
   'remove-model': [index: number]
   'import-models': []
+  'select-channel': [selection: DirectChannelSelection]
 }>()
+
+const piApiToProtocol: Record<string, ConversationProtocol> = {
+  'anthropic-messages': 'messages',
+  'openai-responses': 'responses',
+  'google-generative-ai': 'gemini',
+  'openai-completions': 'chat'
+}
+const currentProtocol = computed<ConversationProtocol | null>(() =>
+  provider.value?.api ? (piApiToProtocol[provider.value.api] ?? null) : null
+)
 
 const apiProtocols = [
   { title: 'Anthropic Messages', value: 'anthropic-messages' },

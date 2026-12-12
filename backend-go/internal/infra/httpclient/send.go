@@ -47,7 +47,6 @@ type SendOptions struct {
 	ProxyURL string
 	// InsecureSkipVerify 跳过上游 TLS 证书验证。
 	InsecureSkipVerify bool
-	HTTPVersion        string
 	// StreamIdleTimeout 流式响应的空闲超时（IsStream 时生效）。
 	StreamIdleTimeout time.Duration
 	// StreamContentIdleTimeout 正文输出阶段的空闲超时，协议层经 StreamIdleControlOf 切换阶段；零表示不分阶段。
@@ -88,7 +87,7 @@ func Send(req *http.Request, opts SendOptions) (response *http.Response, resultE
 
 	client, err := manager.GetClient(ClientOptions{
 		IsStream: opts.IsStream, Timeout: opts.Timeout, ResponseHeaderTimeout: opts.ResponseHeaderTimeout,
-		InsecureSkipVerify: opts.InsecureSkipVerify, ProxyURL: opts.ProxyURL, HTTPVersion: opts.HTTPVersion,
+		InsecureSkipVerify: opts.InsecureSkipVerify, ProxyURL: opts.ProxyURL,
 	})
 	if err != nil {
 		if req.Body != nil {
@@ -179,7 +178,7 @@ func SendForUpstream(req *http.Request, timeout time.Duration, cfgManager *confi
 	ctx := cfgManager.UpstreamRequestContext(upstreamcontrol.WithScope(req.Context()), upstream, apiKey)
 	return Send(req.WithContext(ctx), SendOptions{
 		Timeout: timeout, ResponseHeaderTimeout: time.Duration(cfgManager.GetGatewaySettings().ResponseHeaderTimeout) * time.Second,
-		ProxyURL: proxyURL, InsecureSkipVerify: upstream.InsecureSkipVerify, HTTPVersion: upstream.HTTPVersion,
+		ProxyURL: proxyURL, InsecureSkipVerify: upstream.InsecureSkipVerify,
 	})
 }
 

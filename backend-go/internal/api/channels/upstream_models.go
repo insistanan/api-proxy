@@ -21,7 +21,6 @@ func DiscoverUpstreamModels(cfgManager *config.ConfigManager) gin.HandlerFunc {
 			ChannelType        string   `json:"channelType"`
 			ClientIdentityMode string   `json:"clientIdentityMode"`
 			InsecureSkipVerify bool     `json:"insecureSkipVerify"`
-			HTTPVersion        string   `json:"httpVersion"`
 			ProxyMode          string   `json:"proxyMode"`
 			ProxyURL           string   `json:"proxyUrl"`
 		}
@@ -37,7 +36,7 @@ func DiscoverUpstreamModels(cfgManager *config.ConfigManager) gin.HandlerFunc {
 		upstream := config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{
 			Name: "模型发现", BaseURL: baseURL, BaseURLs: req.BaseURLs, ServiceType: strings.TrimSpace(req.ServiceType),
 			ClientIdentityMode: strings.TrimSpace(req.ClientIdentityMode),
-			InsecureSkipVerify: req.InsecureSkipVerify, HTTPVersion: req.HTTPVersion, ProxyMode: req.ProxyMode, ProxyURL: req.ProxyURL,
+			InsecureSkipVerify: req.InsecureSkipVerify, ProxyMode: req.ProxyMode, ProxyURL: req.ProxyURL,
 		}}
 		cfgManager.BindClientIdentity(&upstream, req.ChannelType)
 		writeDiscoveredModels(c, cfgManager, &upstream, strings.TrimSpace(req.APIKey))

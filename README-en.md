@@ -11,7 +11,7 @@ It suits individuals managing multiple AI coding clients and upstream providers.
 ## Features
 
 - **Unified access & protocol conversion**: supports Claude, OpenAI (Chat / Responses), Gemini, and Images APIs; see [Protocol compatibility](docs/渠道与协议.md#协议兼容边界) for conversion limits. Embeddings and Decisions retain their native protocols, with selected fields rewritten according to channel settings.
-- **Channel routing & resilience**: route by group with failover, circuit breakers, concurrency limits, and session affinity. Choose the HTTP version per channel, sort URLs by latency, and name keys. See [Channels and protocols](docs/渠道与协议.md).
+- **Channel routing & resilience**: route by group with failover, circuit breakers, concurrency limits, and session affinity. Sort URLs by latency and name keys. See [Channels and protocols](docs/渠道与协议.md).
 - **Content safety & command review**: block or reversibly redact sensitive content, and optionally gate dangerous commands with AI and human review.
 - **Observability & usage journal**: store runtime, request, and interception logs in SQLite for the admin UI or `api-proxy logs`; enable the usage journal for a yearly heatmap, daily receipts, and a continuous forest.
 - **Quick tests & schedules**: show vision, reasoning, speed, and fingerprint candidate rankings in the model list; configure automatic fingerprint protocols, top-N count, and interval, alongside group chat, review, extraction, client maintenance, channel lifecycle, cache keepalive, performance scoring, and expired-data cleanup schedules.

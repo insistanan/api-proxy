@@ -49,7 +49,13 @@ v-model="defaultModelModel"
         <p v-if="routeIdDraft !== selectedProviderKey || !settings?.providers?.[selectedProviderKey]" role="status" class="mb-2 text-sm text-warning">
           待保存路由 · {{ routeIdDraft || selectedProviderKey }}
         </p>
-        <ProxyProtocolPicker v-model="quickPickType" />
+        <ProxyProtocolPicker
+          v-model="quickPickType"
+          :provider-id="selectedProviderKey"
+          :current-protocol="currentConversationProtocol"
+          :disabled="editorBusy || reloadRequired"
+          @select-channel="applyDirectChannel"
+        />
 
         <div class="grid grid-cols-12 gap-4">
           <UiInput
@@ -181,6 +187,8 @@ import { clientConfigApi } from '@/api/clients'
 import ProxyProtocolPicker from '@/features/clients/components/ProxyProtocolPicker.vue'
 import { useProxyProtocolPick } from '@/features/clients/composables/useProxyProtocolPick'
 import { useProxyModelImport } from '@/features/clients/composables/useProxyModelImport'
+import type { ConversationProtocol } from '@/features/channels'
+import { formatDirectChannelBaseUrl, type DirectChannelSelection } from '@/features/clients/utils/directChannel'
 import { buildDSHModel } from '@/features/clients/utils/proxyModelImport'
 import { optionalModelLimit } from '@/features/clients/utils/modelLimit'
 import { useToast } from '@/shared/composables/useToast'
@@ -276,6 +284,27 @@ const applyProtocol = (type: ApiTab, baseUrl: string) => {
   provider.api = protocolForChannelType[type]
   provider.baseURL = baseUrl
   ensureAPIKeyReference(provider)
+}
+
+const dshApiToProtocol: Record<string, ConversationProtocol> = {
+  'anthropic-messages': 'messages',
+  'openai-responses': 'responses',
+  'gemini-generate-content': 'gemini',
+  'openai-completions': 'chat'
+}
+
+const currentConversationProtocol = computed<ConversationProtocol | null>(() =>
+  selectedProvider.value?.api ? (dshApiToProtocol[selectedProvider.value.api] ?? null) : null
+)
+
+const applyDirectChannel = ({ protocol, channel, baseUrl, apiKey }: DirectChannelSelection) => {
+  const provider = selectedProvider.value
+  if (!provider || editorBusy.value || reloadRequired.value) return
+  provider.api = protocolForChannelType[protocol]
+  provider.baseURL = formatDirectChannelBaseUrl(baseUrl, 'dsh', protocol, channel.useFullUrl)
+  provider.apiKey = apiKey
+  onAPIKeyInput(provider)
+  showToast(`已填入渠道「${channel.name}」的地址与密钥，保存后生效`, 'success')
 }
 
 const { selectedType: quickPickType, loading: protocolLoading } = useProxyProtocolPick(selectedProviderKey, applyProtocol)

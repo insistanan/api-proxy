@@ -140,15 +140,10 @@ func (s *Service) Prepare(channelID string, input Request) (*Target, error) {
 		IdentityKind: clientIdentityKindOf(u.ClientIdentityMode),
 		Effort:       effort, upstream: u, apiKey: key, proxyURL: proxyURL}
 	// 仅记录目标配置的摘要，重启后核验地址与凭据未变化，不把密钥写入任务文件。
-	version := u.HTTPVersion
-	if version == config.HTTPVersion1 {
-		version = ""
-	}
 	identity, err := json.Marshal(struct {
 		URL, Key, Proxy, Protocol, Model, Effort, IdentityKind string
 		Compatibility, InsecureTLS, FullURL                    bool
-		HTTPVersion                                            string `json:",omitempty"`
-	}{u.BaseURL, key, proxyURL, u.ServiceType, model, effort, target.IdentityKind, compatibility, u.InsecureSkipVerify, u.UseFullURL, version})
+	}{u.BaseURL, key, proxyURL, u.ServiceType, model, effort, target.IdentityKind, compatibility, u.InsecureSkipVerify, u.UseFullURL})
 	if err != nil {
 		return nil, fmt.Errorf("编码采样目标摘要失败：%w", err)
 	}

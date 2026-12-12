@@ -304,7 +304,6 @@ const loadModels = async () => {
       channelType: props.apiType,
       clientIdentityMode: channel.clientIdentityMode,
       insecureSkipVerify: channel.insecureSkipVerify,
-      httpVersion: channel.httpVersion,
       proxyMode: channel.proxyMode,
       proxyUrl: channel.proxyUrl
     })

@@ -19,7 +19,7 @@ export function useURLLatency(form: ChannelFormState, urls: Ref<string[]>, write
   }
   watch(() => JSON.stringify([
     urls.value.map(url => url.trim()).sort(), [...form.disabledBaseUrls].sort(),
-    form.proxyMode, form.proxyUrl, form.insecureSkipVerify, form.httpVersion, form.useFullUrl
+    form.proxyMode, form.proxyUrl, form.insecureSkipVerify, form.useFullUrl
   ]), invalidate, { flush: 'sync' })
   onScopeDispose(invalidate)
 

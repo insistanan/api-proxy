@@ -598,6 +598,29 @@ func (v *Vault) MaskKnown(text string) string {
 	return masked
 }
 
+// AddedPlaceholderTypes 按出现顺序返回 after 相对 before 新增占位符的类型（去重），
+// 审计据此说明命中了哪类已知值，不暴露原文。
+func AddedPlaceholderTypes(before, after string) []string {
+	existing := make(map[string]struct{})
+	for _, token := range reservedPlaceholderPattern.FindAllString(before, -1) {
+		existing[token] = struct{}{}
+	}
+	seen := make(map[string]struct{})
+	var types []string
+	for _, token := range reservedPlaceholderPattern.FindAllString(after, -1) {
+		if _, ok := existing[token]; ok {
+			continue
+		}
+		body := strings.TrimSuffix(strings.TrimSuffix(strings.TrimPrefix(token, "MASKED_"), "_END"), "_PRESERVE_EXACTLY")
+		kind := body[:len(body)-len("_")-13]
+		if _, ok := seen[kind]; !ok {
+			seen[kind] = struct{}{}
+			types = append(types, kind)
+		}
+	}
+	return types
+}
+
 // maskKnownText 跳过已有占位符，占位符本身不可再掩码，否则短原值会破坏类型名或标识。
 // 占位符两侧由 \b 保证是非标识符字符，分段后各段边界仍是真实的标识符边界。
 func maskKnownText(matcher *maskMatcher, text string) (string, error) {

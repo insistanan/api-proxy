@@ -115,7 +115,7 @@ func newSender(cfg *config.ConfigManager, recorders ...func(tokenusage.Fact)) fu
 		}
 		resp, err := httpclient.Send(req, httpclient.SendOptions{IsStream: s.stream, Timeout: requestTimeout,
 			ResponseHeaderTimeout: requestTimeout, StreamIdleTimeout: requestTimeout, StreamLabel: "CacheKeepalive",
-			ProxyURL: proxyURL, InsecureSkipVerify: s.source.Upstream.InsecureSkipVerify, HTTPVersion: s.source.Upstream.HTTPVersion})
+			ProxyURL: proxyURL, InsecureSkipVerify: s.source.Upstream.InsecureSkipVerify})
 		if err != nil {
 			switch {
 			case errors.Is(err, upstreamcontrol.ErrBackgroundBusy):

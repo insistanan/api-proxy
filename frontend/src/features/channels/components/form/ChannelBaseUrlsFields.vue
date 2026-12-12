@@ -13,7 +13,7 @@
     </div>
     <div class="space-y-3 pt-2">
       <p class="text-xs text-muted-foreground">{{ form.useFullUrl ? '按填写的完整地址请求，不再追加版本号或接口路径。' : '支持多个上游地址；网关自动补全对应接口路径。' }} 禁用项保留，保存后不参与请求和探测。</p>
-      <p class="text-xs text-muted-foreground">网关按当前代理和 HTTP 版本测速，耗时包含建连，不携带密钥。地址越靠前优先级越高，测速不代表模型可用。</p>
+      <p class="text-xs text-muted-foreground">网关按当前代理测速，耗时包含建连，不携带密钥。地址越靠前优先级越高，测速不代表模型可用。</p>
       <p v-if="notice" class="text-xs text-muted-foreground" role="status">{{ notice }}</p>
       <div v-for="(url, index) in urls" :key="index" class="space-y-1 rounded-control border border-border p-3">
         <div class="flex flex-wrap items-center gap-2">
@@ -27,7 +27,6 @@
         <div v-if="!form.useFullUrl" class="break-all text-xs text-muted-foreground">请求地址：{{ preview(url) }}</div>
         <p v-if="results[url.trim()]" class="break-all text-xs" :class="results[url.trim()].reachable ? 'text-muted-foreground' : 'text-destructive'" role="status">
           {{ results[url.trim()].reachable ? `${Math.round(results[url.trim()].latencyMs)} ms · HTTP ${results[url.trim()].statusCode}` : results[url.trim()].error }}
-          <span v-if="results[url.trim()].protocol"> · {{ results[url.trim()].protocol }}</span>
         </p>
       </div>
       <div class="flex items-end gap-2">

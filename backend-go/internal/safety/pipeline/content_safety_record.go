@@ -182,6 +182,16 @@ func safetyHitSnippet(mode string, segment SafetySegment, sourceText string, hit
 		mode, segment.Source, segment.Path, safetySnippetWindow(sourceText, hit))
 }
 
+// knownImmutableSnippet 只记录位置与命中类型：原值位于无法改写的片段中，不能写入记录。
+func knownImmutableSnippet(segment SafetySegment, original, masked string) string {
+	location := "不可改写的内容"
+	if segment.Signed {
+		location = "带签名的内容"
+	}
+	return fmt.Sprintf("mode=block source=%s path=%s\n会话中已脱敏的值出现在%s中，无法替换为占位符: %s",
+		segment.Source, segment.Path, location, strings.Join(sensitive.AddedPlaceholderTypes(original, masked), ", "))
+}
+
 // whitelistSnippetWindowRunes 是白名单放行事件展示工具输出段首的字符数。
 const whitelistSnippetWindowRunes = 120
 

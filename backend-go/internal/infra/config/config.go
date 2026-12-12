@@ -53,7 +53,8 @@ func (u *UpstreamConfig) UnmarshalJSON(data []byte) error {
 	alias := upstreamConfigAlias{UpstreamScheduling: UpstreamScheduling{MaxConcurrency: upstreamcontrol.DefaultConcurrency, MaxBranchConcurrency: DefaultBranchConcurrency}}
 	fields := struct {
 		*upstreamConfigAlias
-		Retired json.RawMessage `json:"compaction"`
+		Retired           json.RawMessage `json:"compaction"`
+		LegacyHTTPVersion json.RawMessage `json:"httpVersion"`
 	}{upstreamConfigAlias: &alias}
 	if err := decodeStrictConfigJSON(data, &fields); err != nil {
 		return err

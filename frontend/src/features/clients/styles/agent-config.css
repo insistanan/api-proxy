@@ -71,8 +71,16 @@
   @apply p-4 bg-primary/5 border border-primary/15 rounded-control;
 }
 
+.agent-config-callout__header {
+  @apply flex flex-wrap items-center justify-between gap-2 mb-3;
+}
+
 .agent-config-callout__title {
   @apply flex items-center gap-2 mb-3 text-primary text-sm font-semibold;
+}
+
+.agent-config-callout__header .agent-config-callout__title {
+  @apply mb-0;
 }
 
 .agent-config-page .empty-editor { @apply min-h-48; }
@@ -108,6 +116,8 @@
   }
   .agent-connection .ui-field-root > label { @apply mb-0 break-all text-sm; }
   .agent-connection .ui-field-root > p { grid-column: 2; }
+  .agent-config-page .agent-connection .agent-config-callout .ui-field-root:has(> label) { display: block; }
+  .agent-connection .agent-config-callout .ui-field-root > label { @apply mb-1.5 text-xs; }
 }
 
 @media (max-width: 600px) {

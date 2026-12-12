@@ -55,7 +55,7 @@ func renewGeminiCache(ctx context.Context, cfg *config.ConfigManager, s *snapsho
 		req.Header.Set("Accept", "application/json")
 		resp, err := httpclient.Send(req, httpclient.SendOptions{
 			Timeout: requestTimeout, ResponseHeaderTimeout: requestTimeout,
-			ProxyURL: proxyURL, InsecureSkipVerify: s.source.Upstream.InsecureSkipVerify, HTTPVersion: s.source.Upstream.HTTPVersion,
+			ProxyURL: proxyURL, InsecureSkipVerify: s.source.Upstream.InsecureSkipVerify,
 		})
 		if err != nil {
 			if errors.Is(err, upstreamcontrol.ErrBackgroundBusy) {

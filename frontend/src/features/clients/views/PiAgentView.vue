@@ -73,6 +73,7 @@
           @add-model="addModel"
           @remove-model="removeModel"
           @import-models="importProxyModelsToProvider"
+          @select-channel="applyDirectChannel"
         />
         <template #empty>
           <EmptyState variant="panel" icon="mdi-server-network" title="选择一个供应商或创建新的供应商" description="从左侧选择已有供应商，或点击“添加供应商”新建一个再填写协议、密钥与模型。" />
@@ -133,6 +134,7 @@ import { clientConfigApi } from '@/api/clients'
 import type { EditableModel, EditableProvider } from '@/features/clients/utils/piAgentDraft'
 import { useProxyProtocolPick } from '@/features/clients/composables/useProxyProtocolPick'
 import { useProxyModelImport } from '@/features/clients/composables/useProxyModelImport'
+import { formatDirectChannelBaseUrl, type DirectChannelSelection } from '@/features/clients/utils/directChannel'
 import { buildPiAgentModel } from '@/features/clients/utils/proxyModelImport'
 import { parseJSONObject } from '@/shared/utils/parseJSONObject'
 
@@ -312,6 +314,15 @@ const applyProtocol = (type: ApiTab, baseUrl: string) => {
 }
 
 const { selectedType: quickPickType, defaultBaseUrl, loading: protocolLoading } = useProxyProtocolPick(selectedProviderId, applyProtocol)
+
+const applyDirectChannel = ({ protocol, channel, baseUrl, apiKey }: DirectChannelSelection) => {
+  const provider = selectedProvider.value
+  if (!provider || editorBusy.value || loading.value) return
+  provider.api = protocolForChannelType[protocol]
+  provider.baseUrl = formatDirectChannelBaseUrl(baseUrl, 'pi', protocol, channel.useFullUrl)
+  provider.apiKey = apiKey
+  notify(`已填入渠道「${channel.name}」的地址与密钥，保存后生效`)
+}
 
 const toEditableModel = (m: PiAgentModel): EditableModel => {
   return {

@@ -12,19 +12,18 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestStreamClient_NegotiatesProtocolPerOrigin(t *testing.T) {
+func TestStreamClient_AlwaysUsesHTTP11(t *testing.T) {
 	manager := NewClientManager()
 	defer manager.CloseIdleConnections()
-	client, err := manager.GetClient(ClientOptions{IsStream: true, ResponseHeaderTimeout: 5 * time.Second, InsecureSkipVerify: true, HTTPVersion: "auto"})
+	client, err := manager.GetClient(ClientOptions{IsStream: true, ResponseHeaderTimeout: 5 * time.Second, InsecureSkipVerify: true})
 	require.NoError(t, err)
 	for _, tc := range []struct {
 		name    string
 		tls, h2 bool
-		want    string
 	}{
-		{"http", false, false, "HTTP/1.1"},
-		{"https-h2", true, true, "HTTP/2.0"},
-		{"https-h1", true, false, "HTTP/1.1"},
+		{"http", false, false},
+		{"https-h2-server", true, true},
+		{"https-h1-server", true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -43,43 +42,10 @@ func TestStreamClient_NegotiatesProtocolPerOrigin(t *testing.T) {
 			defer resp.Body.Close()
 			body, err := io.ReadAll(resp.Body)
 			require.NoError(t, err)
-			require.Equal(t, tc.want, resp.Proto)
+			require.Equal(t, "HTTP/1.1", resp.Proto)
 			require.Equal(t, "data: [DONE]\n\n", string(body))
 		})
 	}
-}
-
-func TestStreamClient_HTTPVersionChangeIsolatesConnections(t *testing.T) {
-	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusNoContent)
-	}))
-	server.EnableHTTP2 = true
-	server.StartTLS()
-	defer server.Close()
-	manager := NewClientManager()
-	defer manager.CloseIdleConnections()
-	opts := ClientOptions{IsStream: true, InsecureSkipVerify: true, ResponseHeaderTimeout: 5 * time.Second}
-	for _, tc := range []struct{ version, want string }{
-		{"", "HTTP/1.1"}, {"http1", "HTTP/1.1"}, {"http2", "HTTP/2.0"}, {"auto", "HTTP/2.0"},
-	} {
-		opts.HTTPVersion = tc.version
-		client, err := manager.GetClient(opts)
-		require.NoError(t, err)
-		resp, err := client.Get(server.URL)
-		require.NoError(t, err)
-		require.NoError(t, resp.Body.Close())
-		require.Equal(t, tc.want, resp.Proto)
-	}
-
-	legacy := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
-		t.Error("强制 HTTP/2 时不应通过 HTTP/1.1 发送请求")
-	}))
-	defer legacy.Close()
-	opts.HTTPVersion = "http2"
-	client, err := manager.GetClient(opts)
-	require.NoError(t, err)
-	_, err = client.Get(legacy.URL)
-	require.Error(t, err)
 }
 
 func TestClient_ReturnsRedirectWithoutForwardingCredentialsOrBody(t *testing.T) {

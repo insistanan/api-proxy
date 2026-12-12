@@ -24,7 +24,6 @@ export interface UpstreamModelsRequest {
   channelType?: Channel['kind']
   clientIdentityMode?: Channel['clientIdentityMode']
   insecureSkipVerify?: boolean
-  httpVersion?: Channel['httpVersion']
   proxyMode?: Channel['proxyMode']
   proxyUrl?: string
 }

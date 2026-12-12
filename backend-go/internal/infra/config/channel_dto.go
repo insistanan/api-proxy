@@ -27,7 +27,6 @@ type ChannelDTO struct {
 	Description                 string                       `json:"description"`
 	Website                     string                       `json:"website"`
 	InsecureSkipVerify          bool                         `json:"insecureSkipVerify"`
-	HTTPVersion                 string                       `json:"httpVersion"`
 	ProxyMode                   string                       `json:"proxyMode"`
 	ProxyURL                    string                       `json:"proxyUrl"`
 	ModelMapping                map[string][]string          `json:"modelMapping"`
@@ -78,10 +77,6 @@ func ChannelToDTO(up *UpstreamConfig, index int) ChannelDTO {
 	if reasoningEffort == "" {
 		reasoningEffort = "inherit"
 	}
-	version := up.HTTPVersion
-	if version == "" {
-		version = HTTPVersion1
-	}
 	return ChannelDTO{
 		CacheKeepalive: up.CacheKeepalive, CacheKeepalivePaused: up.CacheKeepalivePaused,
 		MaxConcurrency: up.MaxConcurrency, MaxBranchConcurrency: up.BranchConcurrencyLimit(),
@@ -90,7 +85,7 @@ func ChannelToDTO(up *UpstreamConfig, index int) ChannelDTO {
 		ServiceType: up.ServiceType, BaseURL: up.BaseURL, BaseURLs: up.BaseURLs, UseFullURL: up.UseFullURL,
 		APIKeys: keys, APIKeyNames: up.APIKeyNames, DisabledBaseURLs: up.DisabledBaseURLs,
 		DisabledAPIKeys: up.DisabledAPIKeys, BuiltinProvider: up.BuiltinProvider, Description: up.Description,
-		Website: up.Website, InsecureSkipVerify: up.InsecureSkipVerify, HTTPVersion: version,
+		Website: up.Website, InsecureSkipVerify: up.InsecureSkipVerify,
 		ProxyMode: up.ProxyMode, ProxyURL: up.ProxyURL,
 		ModelMapping: up.ModelMapping, ModelMappingOrder: up.ModelMappingOrder,
 		ModelMappingChannels: up.ModelMappingChannels, DefaultModel: up.DefaultModel, ResponsesModel: up.ResponsesModel,

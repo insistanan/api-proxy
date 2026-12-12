@@ -77,17 +77,9 @@ func newTransport(opts ClientOptions) (http.RoundTripper, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := config.ValidateHTTPVersion(opts.HTTPVersion); err != nil {
-		return nil, err
-	}
-	version := opts.HTTPVersion
-	if version == "" {
-		version = config.HTTPVersion1
-	}
-	// 明文 HTTP 始终使用 HTTP/1.1，不启用 h2c。
+	// 统一使用 HTTP/1.1；Proxy 为空时不读取系统/环境变量代理，走直连。
 	var protocols http.Protocols
-	protocols.SetHTTP1(version != config.HTTPVersion2)
-	protocols.SetHTTP2(version != config.HTTPVersion1)
+	protocols.SetHTTP1(true)
 	transport := &http.Transport{
 		Protocols: &protocols, DialContext: upstreamDial,
 		MaxIdleConns: 100, MaxIdleConnsPerHost: 10, IdleConnTimeout: 90 * time.Second,
@@ -96,33 +88,15 @@ func newTransport(opts ClientOptions) (http.RoundTripper, error) {
 		ExpectContinueTimeout: time.Second,
 		TLSClientConfig:       &tls.Config{InsecureSkipVerify: opts.InsecureSkipVerify},
 	}
-	if opts.HTTPVersion == config.HTTPVersion2 {
-		// 不支持 ALPN 的服务端可在没有选中协议时完成握手，须在发送请求前拒绝降级。
-		transport.TLSClientConfig.VerifyConnection = func(state tls.ConnectionState) error {
-			if state.NegotiatedProtocol != "h2" {
-				return fmt.Errorf("上游未协商到 HTTP/2，请检查渠道的 HTTP 版本设置")
-			}
-			return nil
-		}
-	}
 	if proxy != nil {
 		transport.Proxy = http.ProxyURL(proxy)
 		if proxy.Scheme == "https" {
-			// HTTPS 代理上的 CONNECT 使用 HTTP/1.1。隧道内的上游 TLS 才应用渠道的 ALPN 策略。
 			transport.DialTLSContext = proxyTLSDialer(opts.InsecureSkipVerify, transport.TLSHandshakeTimeout)
 		}
 	}
 	if opts.IsStream {
 		// 流式的响应头预算由 responseHeaderTransport 统一计时，避免两套计时器竞争。
 		transport.ResponseHeaderTimeout = 0
-		// PING 只探测共享连接，不向 SSE 注入数据，也不延长单条流的空闲期限。
-		if protocols.HTTP2() {
-			transport.HTTP2 = &http.HTTP2Config{
-				SendPingTimeout:  30 * time.Second,
-				PingTimeout:      15 * time.Second,
-				WriteByteTimeout: opts.ResponseHeaderTimeout,
-			}
-		}
 		transport.MaxIdleConns = 200
 		transport.MaxIdleConnsPerHost = 20
 		transport.IdleConnTimeout = 120 * time.Second

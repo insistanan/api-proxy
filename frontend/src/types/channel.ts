@@ -95,7 +95,6 @@ export interface Channel {
   description?: string
   website?: string
   insecureSkipVerify?: boolean
-  httpVersion?: 'auto' | 'http1' | 'http2'
   proxyMode?: 'inherit' | 'direct' | 'custom'
   proxyUrl?: string
   modelMapping?: Record<string, string[]> // 模型重定向：源模型 -> 目标模型列表（支持多个备选）

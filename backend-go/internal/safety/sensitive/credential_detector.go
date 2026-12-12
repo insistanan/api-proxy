@@ -365,6 +365,10 @@ func isLikelyNamedSecretValue(name, value string, quoted bool) bool {
 	}
 	normalizedName := strings.ToLower(strings.TrimSpace(name))
 	compactName := secretNameCompactor.Replace(normalizedName)
+	// 值与键名相同（如 Go 字面量 credential: credential）是代码里的同名传参，不是秘密。
+	if secretNameCompactor.Replace(strings.ToLower(trimmed)) == compactName {
+		return false
+	}
 	weakName := compactName == "token" || compactName == "secret" || compactName == "credential"
 	if weakName && isLikelyIdentifierValue(trimmed) {
 		return false

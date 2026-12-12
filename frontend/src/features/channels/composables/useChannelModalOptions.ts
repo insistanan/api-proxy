@@ -42,7 +42,7 @@ export function useChannelModalOptions(props: ChannelModalProps) {
 
   const proxyModeOptions = [
     { title: '继承全局设置', value: 'inherit' },
-    { title: '强制直连', value: 'direct' },
+    { title: '直连', value: 'direct' },
     { title: '使用独立代理', value: 'custom' }
   ]
 
