@@ -16,12 +16,14 @@ func ProbeUpstreamURL(cfg *config.ConfigManager) gin.HandlerFunc {
 			ProxyMode          string `json:"proxyMode"`
 			ProxyURL           string `json:"proxyUrl"`
 			InsecureSkipVerify bool   `json:"insecureSkipVerify"`
+			HTTPVersion        string `json:"httpVersion"`
 		}
 		if !common.BindJSON(c, &req, "请提供有效的测速地址") {
 			return
 		}
 		upstream := &config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{
-			BaseURL: req.BaseURL, ProxyMode: req.ProxyMode, ProxyURL: req.ProxyURL, InsecureSkipVerify: req.InsecureSkipVerify,
+			BaseURL: req.BaseURL, ProxyMode: req.ProxyMode, ProxyURL: req.ProxyURL,
+			InsecureSkipVerify: req.InsecureSkipVerify, HTTPVersion: req.HTTPVersion,
 		}}
 		result, err := channelcrud.ProbeURL(c.Request.Context(), cfg, upstream)
 		if err != nil {

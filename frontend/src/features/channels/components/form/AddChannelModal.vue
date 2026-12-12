@@ -69,12 +69,12 @@
           size="small"
           prepend-icon="mdi-test-tube"
           :loading="editor.fetchingModels.value"
-          :disabled="saving || !editor.form.baseUrl || !editor.form.apiKeys.length"
-          @click="handleProbeConnection"
+          :disabled="saving || editor.fetchingModels.value || !editor.form.baseUrl"
+          @click="editor.fetchTargetModels(true)"
         >
           探测模型
         </UiButton>
-        <span v-if="probeHint" class="text-xs" :class="probeError ? 'text-destructive' : 'text-success'" role="status">{{ probeHint }}</span>
+        <span v-if="!isQuickMode && (fetchModelsError || probeResult)" class="text-xs" :class="fetchModelsError ? 'text-destructive' : 'text-muted-foreground'" role="status">{{ fetchModelsError || probeResult }}</span>
         <span class="flex-1" ></span>
         <UiButton variant="outlined" :disabled="saving" @click="handleCancel"> 取消 </UiButton>
         <UiButton
@@ -115,7 +115,7 @@ import UiDialog from '@/shared/ui/overlay/Dialog.vue'
 import UiSelect from '@/shared/ui/select/Select.vue'
 // 渠道弹窗入口：保持公开事件，编排逻辑与两种表单分别维护。
 import type { Channel } from '@/types'
-import { computed, ref, watch } from 'vue'
+import { computed } from 'vue'
 import { findNavigation } from '@/router/navigation'
 import { API_TABS, API_TAB_LABELS, type ApiTab } from '@/features/channels/services/channel-api'
 import { isPresetProtocol } from '@/features/channels/utils/channelPresets'
@@ -165,27 +165,7 @@ const {
   detectedBaseUrl, detectedBaseUrls, detectedApiKeys, imagesExtraParamsError, imagesOutputError
 } = editor
 
-const probeHint = ref('')
-const probeError = ref(false)
-watch(() => props.show, open => {
-  if (!open) {
-    probeHint.value = ''
-    probeError.value = false
-  }
-})
-async function handleProbeConnection() {
-  probeHint.value = ''
-  probeError.value = false
-  await editor.handleFetchModels('')
-  if (editor.fetchModelsError.value) {
-    probeError.value = true
-    probeHint.value = editor.fetchModelsError.value
-    return
-  }
-  const count = editor.targetModelOptions.value.length
-  probeError.value = false
-  probeHint.value = count > 0 ? `连接正常，获取到 ${count} 个可用模型` : '连接成功，未返回模型列表'
-}
+const { probeResult, fetchModelsError } = editor
 </script>
 
 <style scoped src="@/features/channels/styles/channel-modal.css"></style>

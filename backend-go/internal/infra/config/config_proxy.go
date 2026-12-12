@@ -15,10 +15,23 @@ func proxyConfigErrorf(format string, args ...interface{}) error {
 }
 
 const (
+	HTTPVersionAuto = "auto"
+	HTTPVersion1    = "http1"
+	HTTPVersion2    = "http2"
+
 	ProxyModeInherit = "inherit"
 	ProxyModeDirect  = "direct"
 	ProxyModeCustom  = "custom"
 )
+
+func ValidateHTTPVersion(version string) error {
+	switch version {
+	case "", HTTPVersionAuto, HTTPVersion1, HTTPVersion2:
+		return nil
+	default:
+		return proxyConfigErrorf("不支持的上游 HTTP 版本 %q", version)
+	}
+}
 
 // ValidateProxyURL 验证 HTTP Transport 支持的代理地址。
 func ValidateProxyURL(rawURL string) error {
@@ -64,6 +77,9 @@ func normalizeUpstreamProxyConfig(upstream *UpstreamConfig) {
 		return
 	}
 	upstream.ProxyMode = normalizeProxyMode(upstream.ProxyMode)
+	if upstream.HTTPVersion == HTTPVersionAuto {
+		upstream.HTTPVersion = ""
+	}
 	upstream.ProxyURL = strings.TrimSpace(upstream.ProxyURL)
 	if upstream.ProxyMode != ProxyModeCustom {
 		upstream.ProxyURL = ""
@@ -75,6 +91,9 @@ func validateUpstreamProxyConfig(upstream *UpstreamConfig) error {
 		return proxyConfigErrorf("渠道配置不能为空")
 	}
 	if err := ValidateReasoningOptions(upstream); err != nil {
+		return err
+	}
+	if err := ValidateHTTPVersion(upstream.HTTPVersion); err != nil {
 		return err
 	}
 	switch normalizeProxyMode(upstream.ProxyMode) {

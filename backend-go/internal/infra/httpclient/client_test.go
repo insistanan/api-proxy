@@ -49,6 +49,39 @@ func TestStreamClient_NegotiatesProtocolPerOrigin(t *testing.T) {
 	}
 }
 
+func TestStreamClient_HTTPVersionChangeIsolatesConnections(t *testing.T) {
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	server.EnableHTTP2 = true
+	server.StartTLS()
+	defer server.Close()
+	manager := NewClientManager()
+	defer manager.CloseIdleConnections()
+	opts := ClientOptions{IsStream: true, InsecureSkipVerify: true, ResponseHeaderTimeout: 5 * time.Second}
+	for _, tc := range []struct{ version, want string }{
+		{"", "HTTP/2.0"}, {"http1", "HTTP/1.1"}, {"http2", "HTTP/2.0"}, {"auto", "HTTP/2.0"},
+	} {
+		opts.HTTPVersion = tc.version
+		client, err := manager.GetClient(opts)
+		require.NoError(t, err)
+		resp, err := client.Get(server.URL)
+		require.NoError(t, err)
+		require.NoError(t, resp.Body.Close())
+		require.Equal(t, tc.want, resp.Proto)
+	}
+
+	legacy := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Error("强制 HTTP/2 时不应通过 HTTP/1.1 发送请求")
+	}))
+	defer legacy.Close()
+	opts.HTTPVersion = "http2"
+	client, err := manager.GetClient(opts)
+	require.NoError(t, err)
+	_, err = client.Get(legacy.URL)
+	require.Error(t, err)
+}
+
 func TestClient_ReturnsRedirectWithoutForwardingCredentialsOrBody(t *testing.T) {
 	for _, stream := range []bool{false, true} {
 		for _, status := range []int{301, 302, 303, 307, 308} {

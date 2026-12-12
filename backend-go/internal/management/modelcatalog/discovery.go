@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/infra/httpclient"
@@ -89,8 +91,8 @@ func discoveryCandidateBases(serviceType, baseURL string) []discoveryCandidate {
 	if skipVersionPrefix || !supportsCompatSuffixFallback(serviceType) {
 		return candidates
 	}
-	// 先剥离误粘贴的接口路径（如 .../anthropic/messages），再识别兼容后缀。
-	base := stripAccidentalAPIPath(core)
+	// 内置预设常用完整地址 .../anthropic/v1/messages，兼容后缀在版本段之前。
+	base := strings.TrimSuffix(stripAccidentalAPIPath(core), "/v1")
 	root, ok := stripCompatSuffix(base)
 	if !ok || !strings.Contains(root, "://") {
 		return candidates
@@ -142,6 +144,35 @@ func stripCompatSuffix(baseURL string) (string, bool) {
 	return "", false
 }
 
+// 这些 Messages 入口另有同源的 OpenAI 模型目录。只改路径，不改变请求的主机或端口。
+var vendorModelPaths = map[string]string{
+	"api.ppio.com/anthropic":                     "/openai/v1/models",
+	"api.novita.ai/anthropic":                    "/openai/v1/models",
+	"api.jiekou.ai/anthropic":                    "/openai/v1/models",
+	"api.lkeap.cloud.tencent.com/plan/anthropic": "/plan/v3/models",
+	"dashscope.aliyuncs.com/apps/anthropic":      "/compatible-mode/v1/models",
+	"open.bigmodel.cn/api/anthropic":             "/api/paas/v4/models",
+	"ark.cn-beijing.volces.com/api/compatible":   "/api/v3/models",
+	"api.deepseek.com":                           "/models",
+	"api.deepseek.com/anthropic":                 "/models",
+	"ai-gateway.vercel.sh/claude-code":           "/coding-agent/v1/models",
+}
+
+func preferredModelsURL(base string) string {
+	u, err := url.Parse(base)
+	if err != nil || u.Host == "" || strings.HasSuffix(base, "#") {
+		return ""
+	}
+	path := stripAccidentalAPIPath(strings.TrimRight(u.Path, "/"))
+	path = strings.TrimSuffix(path, "/v1")
+	preferred := vendorModelPaths[strings.ToLower(u.Hostname())+path]
+	if preferred == "" {
+		return ""
+	}
+	u.Path, u.RawPath = preferred, ""
+	return u.String()
+}
+
 // discoveryAttempts 按优先级展开某个 baseURL 的全部候选端点，URL 相同即去重。
 func discoveryAttempts(serviceType, baseURL string) ([]discoveryAttempt, error) {
 	methods := orderedDiscoveryMethods(serviceType)
@@ -150,7 +181,32 @@ func discoveryAttempts(serviceType, baseURL string) ([]discoveryAttempt, error) 
 	}
 	attempts := make([]discoveryAttempt, 0, len(methods)*3)
 	seen := make(map[string]bool)
-	for _, candidate := range discoveryCandidateBases(serviceType, baseURL) {
+	base, query, _ := strings.Cut(strings.TrimSpace(baseURL), "?")
+	if strings.HasSuffix(query, "#") {
+		base += "#"
+		query = strings.TrimSuffix(query, "#")
+	}
+	add := func(method, address, auth string) {
+		if address == "" {
+			return
+		}
+		if query != "" {
+			separator := "?"
+			if strings.Contains(address, "?") {
+				separator = "&"
+			}
+			address += separator + query
+		}
+		if seen[address] {
+			return
+		}
+		seen[address] = true
+		attempts = append(attempts, discoveryAttempt{Method: method, URL: address, AuthStyle: auth})
+	}
+	if supportsCompatSuffixFallback(serviceType) {
+		add("openai-v1", preferredModelsURL(base), "bearer")
+	}
+	for _, candidate := range discoveryCandidateBases(serviceType, base) {
 		// OpenAI 兼容入口必须换成 OpenAI 方法，否则 Anthropic 鉴权与解析都会错。
 		candidateMethods := methods
 		if candidate.OpenAICompatible {
@@ -161,15 +217,7 @@ func discoveryAttempts(serviceType, baseURL string) ([]discoveryAttempt, error) 
 			if err != nil {
 				return nil, err
 			}
-			if reqURL == "" || seen[reqURL] {
-				continue
-			}
-			seen[reqURL] = true
-			attempts = append(attempts, discoveryAttempt{
-				Method:    method,
-				URL:       reqURL,
-				AuthStyle: authStyleForMethod(method),
-			})
+			add(method, reqURL, authStyleForMethod(method))
 		}
 	}
 	return attempts, nil
@@ -217,7 +265,7 @@ func modelsURLFor(method, baseURL string) (string, error) {
 		// {base}/v1/models；与 /models 一起作为候选，由上游实际路径决定。
 		normalized, _ := normalizeBaseURL(baseURL)
 		lower := strings.ToLower(normalized)
-		if versionSuffixPattern.MatchString(normalized) && !strings.HasSuffix(lower, "/v1") {
+		if !strings.HasSuffix(baseURL, "#") && versionSuffixPattern.MatchString(normalized) && !strings.HasSuffix(lower, "/v1") {
 			return normalized + "/v1/models", nil
 		}
 		return buildRootModelsURL(baseURL), nil
@@ -251,24 +299,42 @@ func discoverModelsForKey(
 	}
 	attemptErrors := make([]string, 0, len(baseURLs)*4)
 
-	for _, baseURL := range baseURLs {
+	for i, baseURL := range baseURLs {
 		attempts, err := discoveryAttempts(upstream.ServiceType, baseURL)
 		if err != nil {
 			return nil, "", err
 		}
+		target := upstream.ForBaseURL(baseURL)
+		// 同一地址的候选路径和分页共享预算，给后续地址留出时间。
+		deadline := time.Now().Add(modelsRequestTimeout)
+		if end, ok := ctx.Deadline(); ok {
+			deadline = time.Now().Add(time.Until(end) / time.Duration(len(baseURLs)-i))
+		}
 		for _, attempt := range attempts {
-			models, err := fetchModelsByAttempt(ctx, cfgManager, upstream, apiKey, attempt)
+			attemptCtx, cancel := context.WithDeadline(ctx, deadline)
+			models, err := fetchModelsByAttempt(attemptCtx, cfgManager, &target, apiKey, attempt)
+			cancel()
 			if err != nil {
-				var statusErr *modelsHTTPError
-				// 只有路径不存在/方法不允许才继续试下一个候选：401/429 等
-				// 说明鉴权或限流而非路径猜错，换路径只会重复失败。
-				if !errors.As(err, &statusErr) ||
-					(statusErr.status != http.StatusNotFound && statusErr.status != http.StatusMethodNotAllowed) {
-					return nil, "", upstreamreq.RedactError(err, []string{attempt.URL, baseURL}, apiKey)
-				}
 				redacted := upstreamreq.RedactError(err, []string{attempt.URL, baseURL}, apiKey)
-				attemptErrors = append(attemptErrors, fmt.Sprintf("%s@%s: %v", attempt.Method, upstreamreq.RedactURL(attempt.URL), redacted))
-				continue
+				detail := fmt.Sprintf("%s@%s: %v", attempt.Method, upstreamreq.RedactURL(attempt.URL), redacted)
+				var statusErr *modelsHTTPError
+				var networkErr net.Error
+				switch {
+				case ctx.Err() != nil:
+					return nil, "", ctx.Err()
+				case errors.As(err, &statusErr) && (statusErr.status == 404 || statusErr.status == 405):
+					attemptErrors = append(attemptErrors, detail)
+					continue
+				case statusErr != nil && statusErr.status >= 500, errors.As(err, &networkErr), errors.Is(err, io.ErrUnexpectedEOF):
+					// 连接失败或上游故障只切换已启用地址，不在同一地址反复猜路径。
+					if i+1 == len(baseURLs) {
+						return nil, "", fmt.Errorf("%s: %w", upstreamreq.RedactURL(attempt.URL), redacted)
+					}
+					attemptErrors = append(attemptErrors, detail)
+				default:
+					return nil, "", fmt.Errorf("%s: %w", upstreamreq.RedactURL(attempt.URL), redacted)
+				}
+				break
 			}
 			models = utils.DedupeSortedStrings(models)
 			reportedMethod := attempt.Method
@@ -283,13 +349,13 @@ func discoverModelsForKey(
 	}
 
 	if len(attemptErrors) == 0 {
-		return nil, "", fmt.Errorf("models endpoint returned no models")
+		return nil, "", fmt.Errorf("未找到可用的上游模型目录")
 	}
 	// Keep the error message useful but bounded.
 	if len(attemptErrors) > maxDiscoveryErrorParts {
 		attemptErrors = append(attemptErrors[:maxDiscoveryErrorParts], fmt.Sprintf("...(%d more)", len(attemptErrors)-maxDiscoveryErrorParts))
 	}
-	return nil, "", fmt.Errorf("all discovery methods failed: %s", strings.Join(attemptErrors, "; "))
+	return nil, "", fmt.Errorf("获取上游模型目录失败: %s", strings.Join(attemptErrors, "; "))
 }
 
 func fetchModelsByAttempt(
@@ -342,7 +408,7 @@ func fetchPaginatedModels(
 		}
 		page, err := parse(body)
 		if err != nil {
-			return nil, fmt.Errorf("%s parse: %w", attempt.Method, err)
+			return nil, fmt.Errorf("%s 目录解析失败: %w", attempt.Method, err)
 		}
 		allModels = append(allModels, page.models...)
 		if !page.hasMore {
@@ -488,6 +554,9 @@ func buildAzureModelsURL(baseURL string) string {
 
 func buildGeminiModelsURL(baseURL string) string {
 	baseURL, _ = normalizeBaseURL(baseURL)
+	if i := strings.LastIndex(baseURL, "/models/"); i >= 0 && (strings.HasSuffix(baseURL, ":generateContent") || strings.HasSuffix(baseURL, ":streamGenerateContent")) {
+		baseURL = baseURL[:i]
+	}
 	baseURL = stripGeminiVersionSuffix(baseURL)
 	return baseURL + "/v1beta/models"
 }
@@ -535,6 +604,9 @@ func stripAccidentalAPIPath(baseURL string) string {
 		"/responses",
 		"/embeddings",
 		"/images/generations",
+		"/images/edits",
+		"/decisions",
+		"/models",
 		"/audio/speech",
 		"/audio/transcriptions",
 	}

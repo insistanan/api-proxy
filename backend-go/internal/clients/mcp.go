@@ -46,7 +46,7 @@ func resolveCodexMCPPath() (string, error) {
 
 // resolveOpenCodeMCPPath 复用 OpenCode 配置路径解析。
 func resolveOpenCodeMCPPath() (string, error) {
-	return resolveOpenCodeConfigPath(), nil
+	return resolveOpenCodeConfigPath()
 }
 
 func resolvePiMCPPath() (string, error) {

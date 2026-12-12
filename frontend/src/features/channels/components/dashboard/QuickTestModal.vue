@@ -289,6 +289,7 @@ const loadModels = async () => {
       apiKey: keys[0] || '',
       serviceType: channel.serviceType,
       insecureSkipVerify: channel.insecureSkipVerify,
+      httpVersion: channel.httpVersion,
       proxyMode: channel.proxyMode,
       proxyUrl: channel.proxyUrl
     })

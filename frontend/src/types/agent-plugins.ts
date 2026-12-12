@@ -1,5 +1,5 @@
 import type { LocalAgent } from '@/types/agent-history'
-export type PluginAgent = Exclude<LocalAgent, 'opencode'>
+export type PluginAgent = LocalAgent
 export interface PluginEntry {
   id: string; name: string; version: string; description: string; marketplace: string; scope: string
   distribution?: 'bundled' | 'runtime'

@@ -55,3 +55,29 @@ func Within(root, path string) error {
 	}
 	return nil
 }
+
+// OpenCodeConfig 让插件、MCP 与供应商配置指向同一份用户级文件。
+func OpenCodeConfig() (string, error) {
+	path := strings.TrimSpace(os.Getenv("OPENCODE_CONFIG"))
+	if path == "" {
+		dir := strings.TrimSpace(os.Getenv("OPENCODE_CONFIG_DIR"))
+		if dir == "" {
+			base := strings.TrimSpace(os.Getenv("XDG_CONFIG_HOME"))
+			if base == "" {
+				home, err := os.UserHomeDir()
+				if err != nil {
+					return "", fmt.Errorf("解析 OpenCode 用户目录失败: %w", err)
+				}
+				base = filepath.Join(home, ".config")
+			}
+			dir = filepath.Join(base, "opencode")
+		}
+		path = filepath.Join(dir, "opencode.json")
+		if _, err := os.Stat(path); os.IsNotExist(err) {
+			if _, err := os.Stat(path + "c"); !os.IsNotExist(err) {
+				path += "c"
+			}
+		}
+	}
+	return filepath.Abs(path)
+}

@@ -61,8 +61,12 @@ func (s *SkillsAPI) locationOptions() (skills.LocationOptions, error) {
 		}
 		projectDir = resolved
 	}
+	path, err := resolveOpenCodeConfigPath()
+	if err != nil {
+		return skills.LocationOptions{}, err
+	}
 	return skills.LocationOptions{
-		OpenCodeSkillsDir: openCodeSkillsDir(),
+		OpenCodeSkillsDir: filepath.Join(filepath.Dir(path), "skills"),
 		PiSkillsDir:       piSkillsDir(),
 		ProjectDir:        projectDir,
 	}, nil
@@ -136,12 +140,6 @@ func skillTargetLocations(locations map[string]skills.Location, targets []string
 		result = append(result, location)
 	}
 	return result, nil
-}
-
-// openCodeSkillsDir 由本层解析：OpenCode 配置路径的多级回退规则归 OpenCode 配置页所有，
-// internal/clients/skills 不重复实现该规则，改为按参数接收。
-func openCodeSkillsDir() string {
-	return filepath.Join(filepath.Dir(resolveOpenCodeConfigPath()), "skills")
 }
 
 func piSkillsDir() string {

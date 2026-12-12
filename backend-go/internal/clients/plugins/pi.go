@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/url"
 	"strings"
 
 	"github.com/tidwall/gjson"
@@ -30,10 +29,6 @@ func piDisabled(value gjson.Result) bool {
 }
 
 func (s *Service) listPi(ctx context.Context, discover bool, query string, offset int) (Listing, error) {
-	query = strings.TrimSpace(query)
-	if discover && (len(query) > 256 || offset < 0 || offset > 100000) {
-		return emptyListing(), fmt.Errorf("npm 搜索最多 256 字节，分页偏移需在 0–100000 范围内")
-	}
 	_, raw, err := configuration("pi", "settings.json")
 	if err != nil {
 		return emptyListing(), err
@@ -58,26 +53,8 @@ func (s *Service) listPi(ctx context.Context, discover bool, query string, offse
 		listing.Installed = append(listing.Installed, entry)
 	}
 	if discover {
-		var result struct {
-			Objects []struct {
-				Package struct{ Name, Version, Description string }
-			}
-			Total *int
-		}
-		address := "https://registry.npmjs.org/-/v1/search?text=" + url.QueryEscape(strings.TrimSpace("keywords:pi-package "+query)) + fmt.Sprintf("&size=250&from=%d", offset)
-		if err := s.fetch(ctx, address, &result); err != nil {
+		if err := s.searchNPM(ctx, &listing, "pi-package", query, offset); err != nil {
 			return listing, err
-		}
-		if result.Total == nil || *result.Total < 0 || len(result.Objects) > 250 {
-			return listing, fmt.Errorf("npm 搜索响应缺少有效总数或超出分页上限")
-		}
-		listing.Discovery = &Discovery{Query: query, Offset: offset, Total: *result.Total}
-		for _, object := range result.Objects {
-			pkg := object.Package
-			if !npmName.MatchString(pkg.Name) || !exactVersion.MatchString(pkg.Version) {
-				return listing, fmt.Errorf("npm 目录含无效包名或版本")
-			}
-			listing.Available = append(listing.Available, Entry{ID: "npm:" + pkg.Name + "@" + pkg.Version, Name: pkg.Name, Version: pkg.Version, Description: pkg.Description, Marketplace: "npm", Installable: true, Target: "npm:" + pkg.Name + "@" + pkg.Version})
 		}
 		listing.Markets = append(listing.Markets, Market{Name: "npm pi-package", Source: "https://registry.npmjs.org"})
 	}

@@ -11,7 +11,7 @@
         <p v-else-if="item.installed" class="text-sm">已安装 {{ item.installed }}</p>
       </div>
       <div class="flex gap-2">
-        <UiButton size="small" variant="text" @click="router.push({ path: '/settings', query: { section: item.id } })">设置</UiButton>
+        <UiButton size="small" variant="text" :disabled="busy" @click="showSettings(item.id)">设置</UiButton>
         <UiButton v-if="!item.conflict && (!item.installed || item.update)" size="small" color="primary" :disabled="busy" @click="install(item)">{{ item.update ? '更新' : '安装' }}</UiButton>
       </div>
     </section>
@@ -37,6 +37,13 @@ const open = ref(false)
 const busy = ref(false)
 const items = ref<Item[]>([])
 const error = ref('')
+async function showSettings(id: string) {
+  try {
+    const failure = await router.push({ path: '/settings', query: { section: 'official-skills' }, hash: `#official-${id}-heading` })
+    if (!failure) open.value = false
+  } catch (cause) { error.value = apiErrorText(cause) }
+}
+
 async function show() {
   open.value = true
   error.value = ''

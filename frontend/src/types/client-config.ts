@@ -209,7 +209,7 @@ export interface SaveCodexSettings {
 
 export interface SaveCodexModelCatalog {
   revision: string
-  action: 'upsert' | 'delete' | 'setDefault' | 'syncBuiltin'
+  action: 'upsert' | 'delete' | 'setDefault' | 'syncBuiltin' | 'resetBuiltin'
   slug: string
   displayName?: string
   description?: string

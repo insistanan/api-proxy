@@ -70,7 +70,7 @@ v-model="provider" searchable
       </div>
     </UiCard>
 
-    <CodexModelCatalog :settings="settings" class="mb-5" @saved="loadSettings" />
+    <CodexModelCatalog :settings="settings" class="mb-5" @saved="refreshSettings" />
   </AgentConfigPage>
 </template>
 
@@ -120,7 +120,7 @@ const editor = useClientConfig({
     preview()
   }
 })
-const { settings, busy: editorBusy, reloadRequired, load: loadSettings, save } = editor
+const { settings, busy: editorBusy, reloadRequired, refresh: refreshSettings, save } = editor
 
 const providerOptions = computed(() => (settings.value?.providers ?? []).map(item => ({
   title: item.name ? `${item.id}（${item.name}）` : item.id,
@@ -128,10 +128,9 @@ const providerOptions = computed(() => (settings.value?.providers ?? []).map(ite
   subtitle: item.baseUrl || '未配置 Base URL'
 })))
 
-const selectedProvider = computed(() => settings.value?.providers.find(item => item.id === provider.value))
-
-watch(selectedProvider, selected => {
-  baseUrl.value = selected?.baseUrl ?? ''
+// 只在切换 provider 时带出其 Base URL；模型目录写入后的静默刷新不覆盖正在编辑的地址。
+watch(provider, id => {
+  baseUrl.value = settings.value?.providers.find(item => item.id === id)?.baseUrl ?? ''
 }, { flush: 'sync' })
 
 const connectToProxy = () => {

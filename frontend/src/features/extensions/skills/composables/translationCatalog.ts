@@ -211,7 +211,9 @@ export function createTranslationCatalog() {
       state.modelsError = '未找到所选协议渠道'
       return
     }
-    const apiKey = channel.apiKeys.find(key => key.trim())
+    const apiKey = channel.apiKeys.find(key => key.trim() && !channel.disabledApiKeys?.includes(key))
+    const baseUrls = (channel.baseUrls?.length ? channel.baseUrls : [channel.baseUrl])
+      .filter(url => url.trim() && !channel.disabledBaseUrls?.includes(url))
     const models = new Set(modelTitlesByChannel.value.get(channelKey)?.keys())
     const configuredModel = channel.defaultModel?.trim()
     if (configuredModel) models.add(configuredModel)
@@ -221,16 +223,17 @@ export function createTranslationCatalog() {
       state.model ||= state.modelOptions[0]?.value ?? ''
     }
     applyModelOptions()
-    if (!apiKey) {
-      state.modelsError = '所选渠道未配置 API Key'
+    if (!apiKey || !baseUrls.length) {
+      state.modelsError = !apiKey ? '所选渠道没有启用的 API Key' : '所选渠道没有启用的上游地址'
       return
     }
 
     state.modelsLoading = true
     try {
-      const result = await fetchUpstreamModels(channel.baseUrl, apiKey, channel.serviceType, {
-        baseUrls: channel.baseUrls,
+      const result = await fetchUpstreamModels(baseUrls[0], apiKey, channel.serviceType, {
+        baseUrls,
         insecureSkipVerify: channel.insecureSkipVerify,
+        httpVersion: channel.httpVersion,
         proxyMode: channel.proxyMode,
         proxyUrl: channel.proxyMode === 'custom' ? channel.proxyUrl?.trim() : ''
       })

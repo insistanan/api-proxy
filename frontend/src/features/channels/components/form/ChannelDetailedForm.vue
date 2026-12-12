@@ -233,7 +233,6 @@ v-model="form.maxConcurrency"
       </DisclosureSection>
     </div>
 
-    <!-- 客户端身份与出站代理：只在需要伪装或独立代理时调整。 -->
     <div class="min-w-0 col-span-12">
       <DisclosureSection v-model="detailedSections.identity" title="客户端身份与出站代理" :description="identitySummary" icon="mdi-shield-lock" data-form-section="identity">
         <div class="grid grid-cols-12 gap-4 pt-3">
@@ -246,9 +245,16 @@ v-model="form.maxConcurrency"
             />
           </div>
 
-          <!-- 出站代理策略 -->
           <UiSelect
-v-model="form.proxyMode"
+            v-model="form.httpVersion"
+            class="min-w-0 col-span-12 md:col-span-6"
+            label="上游 HTTP 版本"
+            :items="httpVersionOptions"
+            hint="仅影响 HTTPS 地址。频繁断流时可尝试 HTTP/1.1。"
+          />
+
+          <UiSelect
+            v-model="form.proxyMode"
             class="min-w-0 col-span-12 md:col-span-6"
             label="出站代理"
             :items="proxyModeOptions"
@@ -383,12 +389,18 @@ const connectionSummary = computed(() => {
   const keepalive = form.cacheKeepalive.enabled ? '缓存保活开启' : undefined
   return [`分支上限 ${form.maxBranchConcurrency}`, `请求上限 ${form.maxConcurrency}`, keepalive].filter(Boolean).join(' · ')
 })
+const httpVersionOptions = [
+  { title: '自动协商', value: 'auto' },
+  { title: '仅 HTTP/1.1', value: 'http1' },
+  { title: '仅 HTTP/2', value: 'http2' }
+]
 const identitySummary = computed(() => {
   const proxy = proxyModeOptions.find(option => option.value === form.proxyMode)?.title
+  const version = httpVersionOptions.find(option => option.value === form.httpVersion)?.title
   const identity = supportsClientIdentity.value
     ? clientIdentityModeItems.value.find(option => option.value === form.clientIdentityMode)?.title
     : undefined
-  return [`身份：${identity ?? '不适用'}`, proxy ? `代理：${proxy}` : undefined].filter(Boolean).join(' · ')
+  return [`身份：${identity ?? '不适用'}`, proxy ? `代理：${proxy}` : undefined, version].filter(Boolean).join(' · ')
 })
 </script>
 

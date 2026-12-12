@@ -39,6 +39,24 @@ func TestDisabledConnections_PersistAndExcludeFromFailover(t *testing.T) {
 	require.False(t, decoded.HasEnabledConnections() || decoded.GetEffectiveBaseURL() != "", "全禁用仍选到了地址")
 }
 
+func TestChannelHTTPVersion_PersistsAndRejectsInvalidUpdate(t *testing.T) {
+	cm := newTransactionTestManager(t, "messages")
+	update := func(version string) error {
+		_, err := cm.UpdateChannel("messages", 0, UpstreamUpdate{UpstreamUpdateIdentity: UpstreamUpdateIdentity{HTTPVersion: &version}})
+		return err
+	}
+	require.NoError(t, update("http1"))
+	require.Error(t, update("unknown"))
+	data, err := os.ReadFile(cm.configFile)
+	require.NoError(t, err)
+	var saved Config
+	require.NoError(t, json.Unmarshal(data, &saved))
+	require.Equal(t, "http1", ChannelToDTO(&saved.Upstream[0], 0).HTTPVersion)
+	require.NoError(t, update("auto"))
+	channel := cm.GetConfig().Upstream[0]
+	require.Equal(t, "auto", ChannelToDTO(&channel, 0).HTTPVersion)
+}
+
 func TestDisabledConnections_ManagementUpdatePersists(t *testing.T) {
 	cm := newTransactionTestManager(t, "messages")
 	address := cm.GetConfig().Upstream[0].BaseURL

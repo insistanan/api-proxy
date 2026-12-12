@@ -28,11 +28,13 @@ describe('URL 测速草稿', () => {
   it('批量探测启用项、按延迟排序，保留禁用项位置并不发送 Key', async () => {
     const { form, urls, write, probe } = setup()
     form.proxyMode = 'custom'
+    form.httpVersion = 'http1'
     form.proxyUrl = 'http://localhost:7897'
     request.mockImplementation(async (_path, options) => {
       const body = JSON.parse(options!.body as string)
       expect(body).not.toHaveProperty('apiKeys')
       expect(body.proxyUrl).toBe(form.proxyUrl)
+      expect(body.httpVersion).toBe('http1')
       return body.baseUrl === 'failed'
         ? { reachable: false, statusCode: 503, latencyMs: 1, error: 'HTTP 503' }
         : result(body.baseUrl === 'fast' ? 12 : 300)
@@ -59,7 +61,7 @@ describe('URL 测速草稿', () => {
     expect(write).not.toHaveBeenCalled()
   })
 
-  it.each(['address', 'proxy', 'disable', 'dispose'] as const)('%s 变化取消测速并丢弃迟到结果', async change => {
+  it.each(['address', 'proxy', 'httpVersion', 'disable', 'dispose'] as const)('%s 变化取消测速并丢弃迟到结果', async change => {
     const { form, urls, write, probe, scope } = setup(['old'])
     let resolve!: (value: URLProbeResult) => void
     let signal!: AbortSignal
@@ -70,6 +72,7 @@ describe('URL 测速草稿', () => {
     const measuring = probe.measure()
     if (change === 'address') urls.value = ['new']
     if (change === 'proxy') form.proxyMode = 'inherit'
+    if (change === 'httpVersion') form.httpVersion = 'http2'
     if (change === 'disable') form.disabledBaseUrls.push('old')
     if (change === 'dispose') scope.stop()
     expect(signal.aborted).toBe(true)

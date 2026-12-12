@@ -13,7 +13,10 @@ func saveOpenCodeConfiguration(req SaveOpenCodeConfigRequest) (string, string, e
 	openCodeConfigMu.Lock()
 	defer openCodeConfigMu.Unlock()
 
-	path := resolveOpenCodeConfigPath()
+	path, err := resolveOpenCodeConfigPath()
+	if err != nil {
+		return "", "", err
+	}
 	root, raw, err := readOpenCodeConfig(path)
 	if err != nil {
 		return path, "", fmt.Errorf("读取 OpenCode 配置失败: %w", err)

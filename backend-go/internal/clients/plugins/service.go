@@ -51,6 +51,8 @@ func (s *Service) List(ctx context.Context, agent, profile string, discover bool
 	switch agent {
 	case "claude", "codex":
 		listing, err = s.listNative(ctx, agent, discover)
+	case "opencode":
+		listing, err = s.listOpenCode(ctx, discover, query, offset)
 	case "pi":
 		listing, err = s.listPi(ctx, discover, query, offset)
 	case "dsh":
@@ -117,6 +119,9 @@ func (s *Service) Execute(ctx context.Context, action Action) (Outcome, error) {
 	}
 	if action.Agent == "dsh" {
 		return s.executeDSH(ctx, action)
+	}
+	if action.Agent == "opencode" {
+		return s.executeOpenCode(ctx, action)
 	}
 	if action.Agent == "pi" {
 		return s.executePi(ctx, action)

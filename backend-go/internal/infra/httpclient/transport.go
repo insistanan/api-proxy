@@ -16,10 +16,10 @@ import (
 	"insistanan/api-proxy/internal/infra/config"
 )
 
-// 给短时丢包留出约两分钟的探测窗口。使用出站代理时仅覆盖到代理这一跳。
+// 给短时丢包留出恢复窗口。使用出站代理时 TCP 探测只覆盖到代理这一跳。
 var upstreamDialer = &net.Dialer{
 	Timeout:         30 * time.Second,
-	KeepAliveConfig: net.KeepAliveConfig{Enable: true, Idle: 30 * time.Second, Interval: 15 * time.Second, Count: 6},
+	KeepAliveConfig: net.KeepAliveConfig{Enable: true, Idle: 30 * time.Second, Interval: 10 * time.Second, Count: 3},
 }
 
 type dialFunc func(ctx context.Context, network, address string) (net.Conn, error)
@@ -73,28 +73,52 @@ func (responseHeaderTimeoutError) Is(target error) bool {
 }
 
 func newTransport(opts ClientOptions) (http.RoundTripper, error) {
-	proxy, err := buildProxyFunc(opts.ProxyURL)
+	proxy, err := parseProxyURL(opts.ProxyURL)
 	if err != nil {
 		return nil, err
 	}
-	// 明文 HTTP 用 HTTP/1.1，HTTPS 由 ALPN 协商。显式启用以兼容自定义拨号和 TLS 配置。
+	if err := config.ValidateHTTPVersion(opts.HTTPVersion); err != nil {
+		return nil, err
+	}
+	// 明文 HTTP 始终使用 HTTP/1.1，不启用 h2c。
 	var protocols http.Protocols
-	protocols.SetHTTP1(true)
-	protocols.SetHTTP2(true)
+	protocols.SetHTTP1(opts.HTTPVersion != config.HTTPVersion2)
+	protocols.SetHTTP2(opts.HTTPVersion != config.HTTPVersion1)
 	transport := &http.Transport{
-		Protocols: &protocols,
-		Proxy:     proxy, DialContext: upstreamDial,
+		Protocols: &protocols, DialContext: upstreamDial,
 		MaxIdleConns: 100, MaxIdleConnsPerHost: 10, IdleConnTimeout: 90 * time.Second,
 		// 上行被大请求体占满时握手包会排队，15 秒容易误判。
 		TLSHandshakeTimeout: 30 * time.Second, ResponseHeaderTimeout: opts.ResponseHeaderTimeout,
 		ExpectContinueTimeout: time.Second,
 		TLSClientConfig:       &tls.Config{InsecureSkipVerify: opts.InsecureSkipVerify},
 	}
+	if opts.HTTPVersion == config.HTTPVersion2 {
+		// 不支持 ALPN 的服务端可在没有选中协议时完成握手，须在发送请求前拒绝降级。
+		transport.TLSClientConfig.VerifyConnection = func(state tls.ConnectionState) error {
+			if state.NegotiatedProtocol != "h2" {
+				return fmt.Errorf("上游未协商到 HTTP/2，请检查渠道的 HTTP 版本设置")
+			}
+			return nil
+		}
+	}
+	if proxy != nil {
+		transport.Proxy = http.ProxyURL(proxy)
+		if proxy.Scheme == "https" {
+			// HTTPS 代理上的 CONNECT 使用 HTTP/1.1。隧道内的上游 TLS 才应用渠道的 ALPN 策略。
+			transport.DialTLSContext = proxyTLSDialer(opts.InsecureSkipVerify, transport.TLSHandshakeTimeout)
+		}
+	}
 	if opts.IsStream {
 		// 流式的响应头预算由 responseHeaderTransport 统一计时，避免两套计时器竞争。
 		transport.ResponseHeaderTimeout = 0
-		// HTTP/2 的流控帧也要写入共享连接。限制持续无写入进展的时间，不限制模型思考。
-		transport.HTTP2 = &http.HTTP2Config{WriteByteTimeout: opts.ResponseHeaderTimeout}
+		// PING 只探测共享连接，不向 SSE 注入数据，也不延长单条流的空闲期限。
+		if protocols.HTTP2() {
+			transport.HTTP2 = &http.HTTP2Config{
+				SendPingTimeout:  30 * time.Second,
+				PingTimeout:      15 * time.Second,
+				WriteByteTimeout: opts.ResponseHeaderTimeout,
+			}
+		}
 		transport.MaxIdleConns = 200
 		transport.MaxIdleConnsPerHost = 20
 		transport.IdleConnTimeout = 120 * time.Second
@@ -104,7 +128,37 @@ func newTransport(opts ClientOptions) (http.RoundTripper, error) {
 	return transport, nil
 }
 
-func buildProxyFunc(rawURL string) (func(*http.Request) (*url.URL, error), error) {
+func proxyTLSDialer(insecure bool, timeout time.Duration) dialFunc {
+	return func(ctx context.Context, network, address string) (net.Conn, error) {
+		host, _, err := net.SplitHostPort(address)
+		if err != nil {
+			return nil, err
+		}
+		conn, err := upstreamDial(ctx, network, address)
+		if err != nil {
+			return nil, err
+		}
+		proxy := tls.Client(conn, &tls.Config{ServerName: host, InsecureSkipVerify: insecure, NextProtos: []string{"http/1.1"}})
+		ctx, cancel := context.WithTimeout(ctx, timeout)
+		defer cancel()
+		// 自定义拨号时 net/http 的计时从 DialTLSContext 返回后才开始。
+		trace := httptrace.ContextClientTrace(ctx)
+		if trace != nil && trace.TLSHandshakeStart != nil {
+			trace.TLSHandshakeStart()
+		}
+		err = proxy.HandshakeContext(ctx)
+		if trace != nil && trace.TLSHandshakeDone != nil {
+			trace.TLSHandshakeDone(proxy.ConnectionState(), err)
+		}
+		if err != nil {
+			_ = conn.Close()
+			return nil, fmt.Errorf("出站代理 TLS 握手失败: %w", err)
+		}
+		return proxy, nil
+	}
+}
+
+func parseProxyURL(rawURL string) (*url.URL, error) {
 	if rawURL == "" {
 		return nil, nil
 	}
@@ -116,7 +170,7 @@ func buildProxyFunc(rawURL string) (func(*http.Request) (*url.URL, error), error
 		return nil, fmt.Errorf("解析代理地址失败: %w", err)
 	}
 	parsed.Scheme = strings.ToLower(parsed.Scheme)
-	return http.ProxyURL(parsed), nil
+	return parsed, nil
 }
 
 // responseHeaderTransport 的预算覆盖连接、上传及等待响应头，不包含本地准入排队和流式正文。

@@ -8,12 +8,29 @@
 </template>
 
 <script setup lang="ts">
+import { onMounted, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import OfficialSettingsSection from '@/features/settings/components/OfficialSettingsSection.vue'
 import type { useOfficialSettings } from '@/features/settings/composables/useOfficialSettings'
 import type { OfficialSkill } from '@/features/settings/officialSkills'
 
-defineProps<{
+const props = defineProps<{
   skills: Array<OfficialSkill & { editor: ReturnType<typeof useOfficialSettings> }>
   saving: boolean
 }>()
+
+const route = useRoute()
+let positioned = ''
+function positionSkill() {
+  if (!route.hash || positioned === route.hash || props.skills.some(skill => skill.editor.loading.value)) return
+  const skill = props.skills.find(item => route.hash === `#official-${item.id}-heading`)
+  if (!skill) return
+  const heading = document.getElementById(route.hash.slice(1))
+  if (!heading) return
+  heading.scrollIntoView({ block: 'start' })
+  positioned = route.hash
+}
+onMounted(positionSkill)
+watch(() => route.hash, () => { positioned = ''; positionSkill() }, { flush: 'post' })
+watch(() => props.skills.some(skill => skill.editor.loading.value), positionSkill, { flush: 'post' })
 </script>

@@ -52,6 +52,24 @@ export function useClientConfig<T>(options: ClientConfigOptions<T>) {
     if (!busy.value) await reload(false)
   }
 
+  // 子面板独立写入后静默刷新：不切换 loading（避免整页卸载重建），有未保存草稿时只更新 settings。
+  async function refresh(): Promise<boolean> {
+    try {
+      const loaded = await options.read()
+      settings.value = loaded
+      if (!dirty.value) {
+        options.apply(loaded)
+        markSaved()
+      }
+      reloadRequired.value = false
+      return true
+    } catch (cause) {
+      reloadRequired.value = true
+      showToast(apiErrorText(cause), 'warning')
+      return false
+    }
+  }
+
   async function save(write: (current: T) => Promise<string | void>): Promise<boolean> {
     const current = settings.value
     if (busy.value || reloadRequired.value || current === null) return false
@@ -76,5 +94,5 @@ export function useClientConfig<T>(options: ClientConfigOptions<T>) {
   }
 
   onMounted(load)
-  return { settings, loading, saving, error, busy, dirty, reloadRequired, load, save }
+  return { settings, loading, saving, error, busy, dirty, reloadRequired, load, refresh, save }
 }

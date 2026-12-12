@@ -1,7 +1,7 @@
 <template>
   <section :aria-labelledby="`official-${id}-heading`">
     <div class="section-heading flex flex-wrap items-center justify-between gap-2">
-      <h3 :id="`official-${id}-heading`" class="text-base font-bold">{{ title }}</h3>
+      <h3 :id="`official-${id}-heading`" class="scroll-mt-24 text-base font-bold">{{ title }}</h3>
       <UiButton v-if="image" size="small" variant="outlined" :disabled="!draft || checking" @click="legacyInput?.click()">导入旧版 config.json</UiButton>
       <input ref="legacyInput" class="hidden" type="file" accept=".json" @change="importLegacy" />
     </div>

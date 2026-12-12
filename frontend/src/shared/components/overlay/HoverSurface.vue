@@ -3,7 +3,7 @@
     <PopoverAnchor as-child>
       <div
         ref="anchor" v-bind="$attrs" class="hover-surface" :class="{ 'is-open': isOpen }"
-        @pointerenter="pointerEnter" @pointerleave="scheduleClose"
+        @pointerenter="pointerEnter" @pointerleave="scheduleClose" @pointerdown="pointerDown"
         @focusin="focusEnter" @focusout="focusLeave" @keydown="triggerKeyDown"
       >
         <slot name="trigger" :open="isOpen" :show="show" :close="close" :panel-id="panelId"></slot>
@@ -52,6 +52,7 @@ let opening: ReturnType<typeof setTimeout> | undefined
 let closing: ReturnType<typeof setTimeout> | undefined
 let restoringFocus = false
 let keyboardFocus = false
+let pressing = false
 const unregister = registerMenuCloser(close)
 
 function cancelClose() { clearTimeout(closing); closing = undefined }
@@ -69,6 +70,19 @@ function pointerEnter(event: PointerEvent) {
   cancelClose()
   if (!isOpen.value && opening === undefined) opening = setTimeout(show, props.openDelay)
 }
+// 鼠标按下到抬起之间不展开面板：面板若在此时盖住触发器，抬起会落在面板上，这次点击就丢了。
+function pointerDown(event: PointerEvent) {
+  if (event.pointerType === 'touch' || isOpen.value) return
+  pressing = true
+  clearTimeout(opening); opening = undefined
+  window.addEventListener('pointerup', release, { once: true })
+  window.addEventListener('pointercancel', release, { once: true })
+}
+function release() {
+  pressing = false
+  window.removeEventListener('pointerup', release)
+  window.removeEventListener('pointercancel', release)
+}
 function scheduleClose() {
   clearTimers()
   if (!keyboardFocus) closing = setTimeout(close, props.closeDelay)
@@ -77,7 +91,7 @@ function contains(target: unknown) {
   return target instanceof Element && (anchor.value?.contains(target) || panel.value?.$el.contains(target))
 }
 function focusEnter(event: Event) {
-  if (restoringFocus) return
+  if (restoringFocus || pressing) return
   keyboardFocus = event.target instanceof Element && event.target.matches(':focus-visible')
   show()
 }
@@ -105,7 +119,7 @@ async function triggerKeyDown(event: KeyboardEvent) {
   const index = event.key === 'ArrowUp' ? (items?.length ?? 1) - 1 : 0
   items?.[index]?.focus()
 }
-onBeforeUnmount(() => { clearTimers(); unregister() })
+onBeforeUnmount(() => { clearTimers(); release(); unregister() })
 </script>
 
 <style>

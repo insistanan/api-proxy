@@ -20,6 +20,7 @@ type ClientOptions struct {
 	Timeout               time.Duration
 	ResponseHeaderTimeout time.Duration
 	InsecureSkipVerify    bool
+	HTTPVersion           string
 	ProxyURL              string
 }
 
@@ -28,6 +29,7 @@ type clientKey struct {
 	timeout       time.Duration
 	headerTimeout time.Duration
 	insecure      bool
+	httpVersion   string
 	proxyDigest   [32]byte
 }
 
@@ -66,8 +68,12 @@ func (cm *ClientManager) GetClient(opts ClientOptions) (*http.Client, error) {
 		opts.Timeout = 0 // 流式正文只受请求取消和空闲超时约束。
 	}
 	opts.ProxyURL = strings.TrimSpace(opts.ProxyURL)
+	if opts.HTTPVersion == "" {
+		opts.HTTPVersion = config.HTTPVersionAuto
+	}
 	key := clientKey{
-		stream: opts.IsStream, timeout: opts.Timeout, headerTimeout: opts.ResponseHeaderTimeout,
+		httpVersion: opts.HTTPVersion,
+		stream:      opts.IsStream, timeout: opts.Timeout, headerTimeout: opts.ResponseHeaderTimeout,
 		insecure: opts.InsecureSkipVerify, proxyDigest: sha256.Sum256([]byte(opts.ProxyURL)),
 	}
 
@@ -120,6 +126,6 @@ func (cm *ClientManager) GetStandardClientForUpstream(timeout time.Duration, cfg
 	}
 	return cm.GetClient(ClientOptions{
 		Timeout: timeout, ResponseHeaderTimeout: time.Duration(cfgManager.GetGatewaySettings().ResponseHeaderTimeout) * time.Second,
-		InsecureSkipVerify: upstream.InsecureSkipVerify, ProxyURL: proxyURL,
+		InsecureSkipVerify: upstream.InsecureSkipVerify, ProxyURL: proxyURL, HTTPVersion: upstream.HTTPVersion,
 	})
 }

@@ -19,7 +19,7 @@ import (
 // - 每个条目必须携带 base_instructions 或 model_messages.instructions_template 之一；
 //   自定义条目的指令从动态获取的内置清单复制，不在代码里硬编码大段提示词。
 // - model_catalog_json 是整体替换语义：设置后内置模型全部失效，因此每次写入都保证
-//   内置清单条目完整（已存在的同 slug 条目保持不动）；目录删空时必须回退该配置键。
+//   内置清单条目完整（未定制的内置条目跟随官方更新，已定制的保留）；目录删空时必须回退该配置键。
 
 const (
 	codexModelCatalogFileName = "models.json"
@@ -139,6 +139,21 @@ func SaveCodexModelCatalog(ctx context.Context, req SaveCodexModelCatalogRequest
 		if err := setCodexDefaultModel(ctx, configPath, modelsPath, strings.TrimSpace(req.Slug), req.ReasoningEffort, req.ClearReasoningEffort, req.Revision); err != nil {
 			return response, err
 		}
+	case "resetBuiltin":
+		builtin, err := loadCodexBuiltinCatalog(ctx, true)
+		if err != nil {
+			return response, fmt.Errorf("获取 Codex 内置模型清单失败: %w", err)
+		}
+		updated, err := resetCodexBuiltinModel(modelsPath, strings.TrimSpace(req.Slug), builtin)
+		if err != nil {
+			return response, err
+		}
+		if filetxn.Revision(updated.previous) != filetxn.Revision(modelsRaw) {
+			return response, clientFileError(filetxn.ErrConflict)
+		}
+		if err := writeCodexFile(modelsPath, updated.previous, updated.data); err != nil {
+			return response, clientFileError(fmt.Errorf("更新 models.json 失败: %w", err))
+		}
 	case "syncBuiltin":
 		builtin, err := loadCodexBuiltinCatalog(ctx, true)
 		if err != nil {
@@ -173,9 +188,9 @@ func newCodexInputError(format string, args ...any) error {
 
 func validateCodexModelCatalogRequest(req SaveCodexModelCatalogRequest) error {
 	switch req.Action {
-	case "upsert", "delete", "setDefault", "syncBuiltin":
+	case "upsert", "delete", "setDefault", "syncBuiltin", "resetBuiltin":
 	default:
-		return newCodexInputError("action 仅支持 upsert / delete / setDefault / syncBuiltin")
+		return newCodexInputError("action 仅支持 upsert / delete / setDefault / syncBuiltin / resetBuiltin")
 	}
 	if req.Action == "syncBuiltin" {
 		return nil

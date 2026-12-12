@@ -11,11 +11,12 @@
           variant="tonal"
           prepend-icon="mdi-sync"
           :loading="syncingBuiltin"
+          :disabled="catalogBusy && !syncingBuiltin"
           @click="syncBuiltin"
         >
           同步内置（{{ settings.builtinUpdateCount }}）
         </UiButton>
-        <UiButton color="primary" variant="tonal" prepend-icon="mdi-plus" @click="openCreateForm">新增模型</UiButton>
+        <UiButton color="primary" variant="tonal" prepend-icon="mdi-plus" :disabled="catalogBusy" @click="openCreateForm">新增模型</UiButton>
       </div>
     </div>
     <hr class="border-0 border-t border-border" />
@@ -27,7 +28,7 @@
         内置模型清单获取失败：{{ settings.builtinError }}
       </UiAlert>
       <UiAlert v-if="settings?.builtinUpdateCount" type="info" class="mb-4">
-        当前 Codex 内置清单有 {{ settings.builtinUpdateCount }} 项与模型目录不一致。同步后内置条目以官方版本为准，自定义条目不受影响。
+        当前 Codex 内置清单有 {{ settings.builtinUpdateCount }} 项与模型目录不一致。同步后未定制的内置模型更新为官方版本，已定制和自定义的模型保持不变。
       </UiAlert>
 
       <section class="agent-config-callout mb-4">
@@ -37,7 +38,8 @@
         </div>
         <div class="grid grid-cols-12 gap-4">
           <UiSelect
-v-model="defaultModel"
+            v-model="defaultModel"
+            searchable
             class="min-w-0 col-span-12 sm:col-span-5"
             :items="modelOptions"
             item-title="title"
@@ -46,126 +48,194 @@ v-model="defaultModel"
             :disabled="!selectableModels.length"
           />
           <UiSelect
-v-model="defaultEffort"
+            v-model="defaultEffort"
             class="min-w-0 col-span-12 sm:col-span-4"
             :items="effortOptions"
             label="推理强度"
             :disabled="!defaultModel"
           />
-          <div   class="min-w-0 col-span-12 sm:col-span-3 flex items-center">
+          <div class="min-w-0 col-span-12 sm:col-span-3 flex items-end">
             <UiButton
               color="primary"
               prepend-icon="mdi-content-save"
               :loading="savingDefault"
-              :disabled="!defaultModel"
+              :disabled="!defaultModel || !defaultDirty || (catalogBusy && !savingDefault)"
               block
               @click="saveDefault"
             >
-              写入 config.toml
+              {{ defaultDirty ? '写入 config.toml' : '已是当前默认' }}
             </UiButton>
           </div>
         </div>
       </section>
 
-      <UiTable v-if="models.length">
-        <thead>
-          <tr>
-            <th>
-              <button
-                type="button"
-                class="flex w-full cursor-pointer items-center gap-1 text-left font-medium text-muted-foreground select-none"
-                :aria-expanded="modelsExpanded"
-                :title="modelsExpanded ? '折叠模型列表' : '展开模型列表'"
-                @click="modelsExpanded = !modelsExpanded"
-              >
-                <UiIcon size="14">{{ modelsExpanded ? 'mdi-chevron-down' : 'mdi-chevron-right' }}</UiIcon>
-                模型
-                <span class="font-normal">（{{ models.length }}）</span>
-              </button>
-            </th>
-            <th>输入</th>
-            <th>上下文窗口</th>
-            <th>推理档位</th>
-            <th class="text-right">操作</th>
-          </tr>
-        </thead>
-        <tbody v-if="modelsExpanded">
-          <tr v-for="model in models" :key="model.slug">
-            <td>
-              <div class="flex items-center gap-2">
-                <span class="font-medium">{{ model.slug }}</span>
-                <UiBadge v-if="model.builtin" size="x-small" variant="tonal">
-                  {{ model.builtinModified ? '内置 · 已定制' : '内置' }}
-                </UiBadge>
-                <UiBadge v-if="settings?.model === model.slug" size="x-small" color="primary" variant="tonal">默认</UiBadge>
-              </div>
-              <div v-if="model.displayName || model.description" class="text-xs text-muted-foreground">
-                {{ model.displayName }}<template v-if="model.description"> · {{ model.description }}</template>
-              </div>
-            </td>
-            <td>
-              <div class="flex gap-1">
-                <UiBadge size="x-small" variant="tonal" prepend-icon="mdi-text">文本</UiBadge>
-                <UiBadge v-if="model.supportsImage" size="x-small" variant="tonal" color="primary" prepend-icon="mdi-image">图片</UiBadge>
-              </div>
-            </td>
-            <td class="whitespace-nowrap">{{ formatContextWindow(model.contextWindow) }}</td>
-            <td>
-              <div>{{ model.defaultReasoningLevel }}</div>
-              <div class="text-xs text-muted-foreground">{{ model.reasoningLevels.join(' / ') }}</div>
-            </td>
-            <td class="text-right whitespace-nowrap">
-              <UiButton icon="mdi-pencil" size="small" variant="text" title="编辑" @click="openEditForm(model)" />
-              <UiButton
-                v-if="!model.builtin"
-                icon="mdi-delete"
-                size="small"
-                variant="text"
-                color="error"
-                title="删除"
-                :loading="deletingSlug === model.slug"
-                @click="deleteModel(model)"
-              />
-            </td>
-          </tr>
-        </tbody>
-      </UiTable>
+      <template v-if="models.length">
+        <div class="mb-3 flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            class="flex cursor-pointer items-center gap-1 text-sm font-medium text-muted-foreground select-none hover:text-foreground"
+            :aria-expanded="modelsExpanded"
+            @click="modelsExpanded = !modelsExpanded"
+          >
+            <UiIcon size="16">{{ modelsExpanded ? 'mdi-chevron-down' : 'mdi-chevron-right' }}</UiIcon>
+            模型列表
+            <span class="font-normal">（{{ filteredModels.length === models.length ? models.length : `${filteredModels.length} / ${models.length}` }}）</span>
+          </button>
+          <UiInput
+            v-if="modelsExpanded"
+            :model-value="query"
+            class="min-w-48 flex-1 sm:max-w-80"
+            placeholder="搜索 slug 或名称"
+            prepend-inner-icon="mdi-magnify"
+            density="compact"
+            hide-details
+            clearable
+            @update:model-value="query = $event ?? ''"
+          />
+          <div v-if="modelsExpanded" class="flex gap-1">
+            <UiButton
+              v-for="option in KIND_FILTERS"
+              :key="option.value"
+              size="small"
+              variant="text"
+              :active="kindFilter === option.value"
+              @click="kindFilter = option.value"
+            >
+              {{ option.title }}
+            </UiButton>
+          </div>
+        </div>
+
+        <UiTable v-if="modelsExpanded">
+          <thead>
+            <tr>
+              <th>模型</th>
+              <th>输入</th>
+              <th>上下文窗口</th>
+              <th>推理档位</th>
+              <th class="text-right">操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="model in filteredModels" :key="model.slug">
+              <td>
+                <div class="flex flex-wrap items-center gap-2">
+                  <span class="font-medium">{{ model.slug }}</span>
+                  <UiBadge v-if="model.builtin" size="x-small" variant="tonal" :color="model.builtinModified ? 'warning' : undefined">
+                    {{ model.builtinModified ? '内置 · 已定制' : '内置' }}
+                  </UiBadge>
+                  <UiBadge v-else size="x-small" variant="tonal" color="info">自定义</UiBadge>
+                  <UiBadge v-if="model.visibility && model.visibility !== 'list'" size="x-small" variant="tonal" prepend-icon="mdi-eye-off">不在 /models 列表</UiBadge>
+                  <UiBadge v-if="settings?.model === model.slug" size="x-small" color="primary" variant="tonal">默认</UiBadge>
+                </div>
+                <div v-if="model.displayName || model.description" class="text-xs text-muted-foreground">
+                  {{ model.displayName }}<template v-if="model.description"> · {{ model.description }}</template>
+                </div>
+              </td>
+              <td>
+                <div class="flex gap-1">
+                  <UiBadge size="x-small" variant="tonal" prepend-icon="mdi-text">文本</UiBadge>
+                  <UiBadge v-if="model.supportsImage" size="x-small" variant="tonal" color="primary" prepend-icon="mdi-image">图片</UiBadge>
+                </div>
+              </td>
+              <td class="whitespace-nowrap">{{ formatContextWindow(model.contextWindow) }}</td>
+              <td>
+                <div>{{ model.defaultReasoningLevel }}</div>
+                <div class="text-xs text-muted-foreground">{{ model.reasoningLevels.join(' / ') }}</div>
+              </td>
+              <td class="text-right whitespace-nowrap">
+                <UiButton
+                  v-if="canSetDefault(model)"
+                  icon="mdi-star-outline"
+                  size="small"
+                  variant="text"
+                  title="设为默认模型"
+                  :loading="rowBusySlug === model.slug && rowBusyAction === 'setDefault'"
+                  :disabled="catalogBusy"
+                  @click="setDefaultTo(model)"
+                />
+                <UiButton
+                  v-if="model.builtinModified"
+                  icon="mdi-backup-restore"
+                  size="small"
+                  variant="text"
+                  title="恢复官方版本"
+                  :loading="rowBusySlug === model.slug && rowBusyAction === 'resetBuiltin'"
+                  :disabled="catalogBusy"
+                  @click="resetBuiltin(model)"
+                />
+                <UiButton icon="mdi-pencil" size="small" variant="text" title="编辑" :disabled="catalogBusy" @click="openEditForm(model)" />
+                <UiButton
+                  v-if="!model.builtin"
+                  icon="mdi-delete"
+                  size="small"
+                  variant="text"
+                  color="error"
+                  title="删除"
+                  :loading="rowBusySlug === model.slug && rowBusyAction === 'delete'"
+                  :disabled="catalogBusy"
+                  @click="deleteModel(model)"
+                />
+              </td>
+            </tr>
+            <tr v-if="!filteredModels.length">
+              <td colspan="5" class="py-6 text-center text-sm text-muted-foreground">没有匹配的模型</td>
+            </tr>
+          </tbody>
+        </UiTable>
+      </template>
       <UiAlert v-else type="info">尚未登记自定义模型。</UiAlert>
 
       <AppDialog v-model="form.visible" :title="form.editing ? `编辑模型：${form.slug}` : '新增模型'" size="lg" :confirm="{ text: form.editing ? '保存修改' : '新增模型', icon: 'mdi-content-save', loading: savingModel, disabled: !formValid }" :cancel-action="closeForm" @confirm="saveModel">
+        <UiAlert v-if="editingBuiltin && !editingBuiltin.builtinModified" type="info" class="mb-4">
+          这是 Codex 内置模型。保存修改后将保留你的设置，不再随 Codex 官方更新；之后可在列表中恢复官方版本。
+        </UiAlert>
         <div class="grid grid-cols-12 gap-4">
-          <div class="min-w-0 col-span-12 sm:col-span-6"  >
+          <div class="min-w-0 col-span-12 sm:col-span-6">
             <UiInput
               v-if="!form.editing"
               v-model.trim="form.slug"
               label="Slug"
               density="comfortable"
               placeholder="例如 my-deepseek"
+              :error-messages="slugError"
             />
             <UiInput v-else v-model="form.slug" label="Slug" density="comfortable" disabled />
           </div>
           <UiInput v-model.trim="form.displayName" class="min-w-0 col-span-12 sm:col-span-6" label="显示名称" density="comfortable" placeholder="留空则使用 slug" />
-          <UiInput v-model.trim="form.description" class="min-w-0 col-span-12 sm:col-span-6" label="描述" density="comfortable" />
-          <div class="min-w-0 col-span-12 sm:col-span-4"  >
-            <UiSwitch v-model="form.supportsImage" label="图片输入" />
+          <UiInput v-model.trim="form.description" class="min-w-0 col-span-12" label="描述" density="comfortable" />
+          <div class="min-w-0 col-span-12 sm:col-span-6">
+            <UiInput
+              v-model.number="form.contextWindow"
+              type="number"
+              label="上下文窗口（tokens）"
+              density="comfortable"
+              min="1"
+            />
+            <div class="mt-2 flex flex-wrap gap-1">
+              <UiButton
+                v-for="preset in CONTEXT_PRESETS"
+                :key="preset"
+                size="x-small"
+                variant="outlined"
+                :active="form.contextWindow === preset"
+                @click="form.contextWindow = preset"
+              >
+                {{ formatContextWindow(preset) }}
+              </UiButton>
+            </div>
           </div>
-          <UiInput
-v-model.number="form.contextWindow"
-            class="min-w-0 col-span-12 sm:col-span-4"
-            type="number"
-            label="上下文窗口"
-            density="comfortable"
-            min="1"
-          />
           <UiSelect
-v-model="form.defaultReasoningLevel"
-            class="min-w-0 col-span-12 sm:col-span-4"
+            v-model="form.defaultReasoningLevel"
+            class="min-w-0 col-span-12 sm:col-span-3"
             :items="formReasoningLevels"
             label="默认推理档位"
             :disabled="!formReasoningLevels.length"
           />
+          <div class="min-w-0 col-span-12 sm:col-span-3 flex items-center">
+            <UiSwitch v-model="form.supportsImage" label="图片输入" />
+          </div>
         </div>
-
       </AppDialog>
     </div>
   </UiCard>
@@ -192,6 +262,7 @@ import UiSelect from '@/shared/ui/select/Select.vue'
 // 新增表单默认值（图片=开、上下文=200000、默认档位=high），
 // 其余元数据由后端固定骨架生成（推理档位 low/high/max、priority=99、search_tool=false），
 // 指令模板（model_messages）由后端从内置清单复制，满足 Codex 0.144+ 的硬性校验。
+// 写入成功后父页面静默刷新 settings，本组件不重建，列表展开、筛选与未写入的默认模型选择保持不变。
 import { computed, reactive, ref, watch } from 'vue'
 import type { CodexCatalogModel, CodexSettings, SaveCodexModelCatalog } from '@/types'
 import { clientConfigApi } from '@/api/clients'
@@ -210,17 +281,29 @@ const models = computed(() => props.settings?.catalogModels ?? [])
 
 const defaultModel = ref('')
 const defaultEffort = ref('')
+const savedDefault = reactive({ model: '', effort: '' })
 const savingDefault = ref(false)
-const deletingSlug = ref('')
 const savingModel = ref(false)
 const syncingBuiltin = ref(false)
-// 模型列表默认折叠，点击“模型”表头展开/收起。
+const rowBusySlug = ref('')
+const rowBusyAction = ref<SaveCodexModelCatalog['action'] | ''>('')
+const catalogBusy = computed(() => savingDefault.value || savingModel.value || syncingBuiltin.value || rowBusySlug.value !== '')
+
+// 模型列表默认折叠，点击“模型列表”展开/收起。
 const modelsExpanded = ref(false)
+const query = ref('')
+const kindFilter = ref<'all' | 'builtin' | 'custom'>('all')
+const KIND_FILTERS = [
+  { title: '全部', value: 'all' },
+  { title: '内置', value: 'builtin' },
+  { title: '自定义', value: 'custom' }
+] as const
 
 // 新增模型时后端骨架固定支持的推理档位（与后端 codexDefaultReasoningLevels 一致）。
 const CREATE_REASONING_LEVELS = ['low', 'high', 'max']
 // 新增表单默认值。
 const CREATE_DEFAULTS = { supportsImage: true, contextWindow: 200000, defaultReasoningLevel: 'high' }
+const CONTEXT_PRESETS = [128000, 200000, 272000, 400000, 500000, 1000000]
 
 const form = reactive({
   revision: '',
@@ -235,6 +318,16 @@ const form = reactive({
 })
 
 const slugPattern = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
+
+const filteredModels = computed(() => {
+  const keyword = query.value.trim().toLowerCase()
+  return models.value.filter(model => {
+    if (kindFilter.value === 'builtin' && !model.builtin) return false
+    if (kindFilter.value === 'custom' && model.builtin) return false
+    if (!keyword) return true
+    return model.slug.toLowerCase().includes(keyword) || model.displayName.toLowerCase().includes(keyword)
+  })
+})
 
 // 默认模型下拉数据源：内置（visibility=list）在前，自定义条目去重追加；
 // 内置清单不可用时退回 catalog 全量（含内置复制品），保证下拉可用。
@@ -261,13 +354,26 @@ const effortOptions = computed(() => [
   ...(selectedDefaultModel.value?.reasoningLevels ?? []).map(level => ({ title: level, value: level }))
 ])
 
+const defaultDirty = computed(() => defaultModel.value !== savedDefault.model || defaultEffort.value !== savedDefault.effort)
+
+const editingBuiltin = computed(() => (form.editing ? models.value.find(model => model.slug === form.slug && model.builtin) : undefined))
+
 const formReasoningLevels = computed(() => {
   if (form.editing) return models.value.find(model => model.slug === form.slug)?.reasoningLevels ?? []
   return CREATE_REASONING_LEVELS
 })
 
+const slugError = computed(() => {
+  if (!form.slug) return ''
+  if (!slugPattern.test(form.slug)) return '仅支持字母、数字、点、下划线和连字符，且以字母或数字开头'
+  if (props.settings?.builtinModels.some(model => model.slug === form.slug)) return '该 slug 属于 Codex 内置模型，请换一个'
+  if (models.value.some(model => model.slug === form.slug)) return '该 slug 已存在，请直接编辑'
+  return ''
+})
+
 const formValid = computed(() => {
   if (!slugPattern.test(form.slug)) return false
+  if (!form.editing && slugError.value) return false
   if (!form.contextWindow || form.contextWindow <= 0) return false
   return form.defaultReasoningLevel !== ''
 })
@@ -279,18 +385,22 @@ watch(defaultModel, slug => {
   }
 })
 
+// 只在 config.toml 的默认模型或推理强度变化时回填下拉，避免其它写入覆盖尚未写入的选择。
 watch(
-  () => props.settings,
-  settings => {
-    if (!settings) return
-    defaultModel.value = selectableModels.value.some(model => model.slug === settings.model) ? settings.model : ''
-    const current = selectableModels.value.find(model => model.slug === settings.model)
-    defaultEffort.value = current?.reasoningLevels.includes(settings.modelReasoningEffort)
-      ? settings.modelReasoningEffort
-      : ''
+  () => [props.settings?.model ?? '', props.settings?.modelReasoningEffort ?? ''] as const,
+  ([model, effort]) => {
+    if (!props.settings) return
+    const current = selectableModels.value.find(item => item.slug === model)
+    savedDefault.model = current ? model : ''
+    savedDefault.effort = current?.reasoningLevels.includes(effort) ? effort : ''
+    defaultModel.value = savedDefault.model
+    defaultEffort.value = savedDefault.effort
   },
   { immediate: true }
 )
+
+const canSetDefault = (model: CodexCatalogModel) =>
+  props.settings?.model !== model.slug && selectableModels.value.some(item => item.slug === model.slug)
 
 const openCreateForm = () => {
   form.revision = props.settings?.catalogRevision ?? ''
@@ -321,10 +431,6 @@ const closeForm = () => {
 }
 
 const saveModel = async () => {
-  if (!form.editing && props.settings?.builtinModels.some(model => model.slug === form.slug)) {
-    showToast('该 slug 属于 Codex 内置模型，请换一个 slug 新增自定义模型', 'error')
-    return
-  }
   return runWithBusy(savingModel, async () => {
     const payload: SaveCodexModelCatalog = {
       revision: form.revision,
@@ -336,8 +442,8 @@ const saveModel = async () => {
       contextWindow: form.contextWindow,
       defaultReasoningLevel: form.defaultReasoningLevel
     }
-    const response = await clientConfigApi.saveCodexModelCatalog(payload)
-    showToast(`已保存到 ${response.modelsPath}`, 'success')
+    await clientConfigApi.saveCodexModelCatalog(payload)
+    showToast(form.editing ? `已保存 ${form.slug}` : `已新增 ${form.slug}`, 'success')
     closeForm()
     emit('saved')
   }, (saveError) => {
@@ -345,24 +451,58 @@ const saveModel = async () => {
   })
 }
 
+const writeDefault = async (slug: string, effort: string) => {
+  const payload: SaveCodexModelCatalog = {
+    action: 'setDefault',
+    slug,
+    revision: props.settings?.catalogRevision ?? ''
+  }
+  if (effort) {
+    payload.reasoningEffort = effort
+  } else if (props.settings?.modelReasoningEffort) {
+    payload.clearReasoningEffort = true
+  }
+  await clientConfigApi.saveCodexModelCatalog(payload)
+  showToast(`默认模型已设为 ${slug}`, 'success')
+  emit('saved')
+}
+
 const saveDefault = async () => {
   if (!defaultModel.value) return
-  return runWithBusy(savingDefault, async () => {
-    const payload: SaveCodexModelCatalog = {
-      action: 'setDefault',
-      slug: defaultModel.value,
-      revision: props.settings?.catalogRevision ?? ''
-    }
-    if (defaultEffort.value) {
-      payload.reasoningEffort = defaultEffort.value
-    } else if (props.settings?.modelReasoningEffort) {
-      payload.clearReasoningEffort = true
-    }
-    const response = await clientConfigApi.saveCodexModelCatalog(payload)
-    showToast(`已写入 ${response.configPath}`, 'success')
-    emit('saved')
-  }, (saveError) => {
+  return runWithBusy(savingDefault, () => writeDefault(defaultModel.value, defaultEffort.value), (saveError) => {
     showToast(saveError instanceof Error ? saveError.message : '写入默认模型失败', 'error')
+  })
+}
+
+// 行内操作统一记录正在处理的条目，按钮各自显示 loading。
+const runRowAction = async (model: CodexCatalogModel, action: SaveCodexModelCatalog['action'], task: () => Promise<void>, failure: string) => {
+  rowBusySlug.value = model.slug
+  rowBusyAction.value = action
+  try {
+    await task()
+  } catch (actionError) {
+    showToast(actionError instanceof Error ? actionError.message : failure, 'error')
+  } finally {
+    rowBusySlug.value = ''
+    rowBusyAction.value = ''
+  }
+}
+
+const setDefaultTo = (model: CodexCatalogModel) => {
+  const effort = model.reasoningLevels.includes(savedDefault.effort) ? savedDefault.effort : ''
+  return runRowAction(model, 'setDefault', () => writeDefault(model.slug, effort), '写入默认模型失败')
+}
+
+const resetBuiltin = (model: CodexCatalogModel) => {
+  const revision = props.settings?.catalogRevision ?? ''
+  askConfirm({
+    message: `把“${model.slug}”恢复为 Codex 官方版本？你对它的修改会被覆盖，之后随官方更新。`,
+    confirmText: '恢复',
+    action: () => runRowAction(model, 'resetBuiltin', async () => {
+      await clientConfigApi.saveCodexModelCatalog({ action: 'resetBuiltin', slug: model.slug, revision })
+      showToast(`${model.slug} 已恢复官方版本`, 'success')
+      emit('saved')
+    }, '恢复官方版本失败')
   })
 }
 
@@ -385,26 +525,19 @@ const deleteModel = (model: CodexCatalogModel) => {
   askConfirm({
     message: `删除模型“${model.slug}”？若目录删空将自动回退 config.toml 的模型目录配置。`,
     confirmText: '删除',
-    action: () => removeModel(model, revision)
+    action: () => runRowAction(model, 'delete', async () => {
+      await clientConfigApi.saveCodexModelCatalog({ action: 'delete', slug: model.slug, revision })
+      showToast(`已删除 ${model.slug}`, 'success')
+      if (form.visible && form.editing && form.slug === model.slug) closeForm()
+      emit('saved')
+    }, '删除模型失败')
   })
-}
-
-const removeModel = async (model: CodexCatalogModel, revision: string) => {
-  deletingSlug.value = model.slug
-  try {
-    const response = await clientConfigApi.saveCodexModelCatalog({ action: 'delete', slug: model.slug, revision })
-    showToast(`已从 ${response.modelsPath} 删除`, 'success')
-    if (form.visible && form.editing && form.slug === model.slug) closeForm()
-    emit('saved')
-  } catch (deleteError) {
-    showToast(deleteError instanceof Error ? deleteError.message : '删除模型失败', 'error')
-  } finally {
-    deletingSlug.value = ''
-  }
 }
 
 const formatContextWindow = (value: number) => {
   if (value >= 1048576 && value % 1048576 === 0) return `${value / 1048576}M`
+  if (value >= 1000000 && value % 1000000 === 0) return `${value / 1000000}M`
+  if (value >= 1000 && value % 1000 === 0) return `${value / 1000}K`
   return value.toLocaleString()
 }
 </script>

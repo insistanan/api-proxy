@@ -14,17 +14,26 @@ import (
 func parseModelsFlexible(body []byte) ([]string, error) {
 	body = bytes.TrimPrefix(bytes.TrimSpace(body), []byte("\ufeff"))
 	if len(body) == 0 {
-		return nil, fmt.Errorf("empty models response body")
+		return nil, fmt.Errorf("上游返回了空响应")
 	}
 
 	var raw any
 	if err := json.Unmarshal(body, &raw); err != nil {
-		return nil, fmt.Errorf("invalid JSON models response: %w", err)
+		return nil, fmt.Errorf("上游未返回有效的 JSON 模型目录: %w", err)
 	}
 
-	models := utils.DedupeSortedStrings(appendModelIDs(nil, raw, 0))
+	switch root := raw.(type) {
+	case map[string]any:
+		if root["success"] == false || (root["error"] != nil && root["error"] != false && root["error"] != "") {
+			return nil, fmt.Errorf("上游返回了错误信息，未提供模型目录")
+		}
+	case []any:
+	default:
+		return nil, fmt.Errorf("上游模型目录格式无效")
+	}
+	models := utils.DedupeSortedStrings(appendModelIDs(nil, raw, 0, false))
 	if len(models) == 0 {
-		return nil, fmt.Errorf("no model ids found in response")
+		return nil, fmt.Errorf("上游响应中没有可识别的模型 ID")
 	}
 	return models, nil
 }
@@ -82,40 +91,30 @@ func parseFlexiblePage(body []byte) (modelsPage, error) {
 
 func parseAnthropicPage(body []byte) (modelsPage, error) {
 	var page struct {
-		Data []struct {
-			ID          string `json:"id"`
-			DisplayName string `json:"display_name"`
-		} `json:"data"`
-		HasMore bool   `json:"has_more"`
-		LastID  string `json:"last_id"`
+		Data    []json.RawMessage `json:"data"`
+		HasMore bool              `json:"has_more"`
+		LastID  string            `json:"last_id"`
+		Error   any               `json:"error"`
+		Success *bool             `json:"success"`
 	}
-	if err := json.Unmarshal(body, &page); err != nil {
+	if err := json.Unmarshal(body, &page); err != nil || page.Data == nil {
 		return parseFlexiblePage(body)
 	}
-	models := make([]string, 0, len(page.Data))
-	for _, item := range page.Data {
-		id := strings.TrimSpace(item.ID)
-		if id == "" {
-			id = strings.TrimSpace(item.DisplayName)
-		}
-		if id != "" {
-			models = append(models, id)
-		}
+	result := modelsPage{hasMore: page.HasMore, cursor: page.LastID}
+	if len(page.Data) == 0 && page.Error == nil && (page.Success == nil || *page.Success) {
+		return result, nil
 	}
-	// Anthropic 兼容入口（根 /models 或无分页的网关）可能返回 OpenAI 形状。
-	// 只有标准分页字段解析不出任何模型时才回退，真实空目录仍按空列表返回。
-	if len(models) == 0 && !page.HasMore {
-		if flexible, err := parseFlexiblePage(body); err == nil && len(flexible.models) > 0 {
-			return flexible, nil
-		}
-	}
-	return modelsPage{models: models, hasMore: page.HasMore, cursor: page.LastID}, nil
+	models, err := parseModelsFlexible(body)
+	result.models = models
+	return result, err
 }
 
 func parseGeminiPage(body []byte) (modelsPage, error) {
 	var page struct {
 		Models []struct {
-			Name                       string   `json:"name"`
+			Name                       string
+			Slug                       string
+			ID                         string
 			SupportedGenerationMethods []string `json:"supportedGenerationMethods"`
 		} `json:"models"`
 		NextPageToken string `json:"nextPageToken"`
@@ -128,12 +127,18 @@ func parseGeminiPage(body []byte) (modelsPage, error) {
 		if !supportsGeminiGeneration(item.SupportedGenerationMethods) {
 			continue
 		}
-		id := strings.TrimPrefix(strings.TrimSpace(item.Name), "models/")
+		id := strings.TrimSpace(item.Slug)
+		if id == "" {
+			id = strings.TrimSpace(item.ID)
+		}
+		if id == "" {
+			id = normalizeExtractedModelID(item.Name)
+		}
 		if id != "" {
 			models = append(models, id)
 		}
 	}
-	if len(models) == 0 && page.NextPageToken == "" {
+	if page.Models == nil {
 		// Gemini 地址也可能返回 OpenAI 兼容格式。
 		return parseFlexiblePage(body)
 	}
@@ -141,47 +146,56 @@ func parseGeminiPage(body []byte) (modelsPage, error) {
 }
 
 // 限制遍历深度，并优先使用第一个能解析出模型的列表字段。
-func appendModelIDs(ids []string, value any, depth int) []string {
+func appendModelIDs(ids []string, value any, depth int, catalog bool) []string {
 	if depth > 6 {
 		return ids
 	}
 
 	switch typed := value.(type) {
 	case string:
-		if id := normalizeExtractedModelID(typed); id != "" {
+		if id := normalizeExtractedModelID(typed); depth > 0 && id != "" {
 			return append(ids, id)
 		}
 	case []any:
 		for _, item := range typed {
-			ids = appendModelIDs(ids, item, depth+1)
+			ids = appendModelIDs(ids, item, depth+1, catalog)
 		}
 	case map[string]any:
 		for _, key := range []string{"data", "models", "result", "results", "items", "list", "rows"} {
-			nested, exists := typed[key]
-			if !exists {
+			nested := typed[key]
+			switch nested.(type) {
+			case []any, map[string]any:
+			default:
 				continue
 			}
-			if next := appendModelIDs(ids, nested, depth+1); len(next) > len(ids) {
+			if next := appendModelIDs(ids, nested, depth+1, key == "models"); len(next) > len(ids) {
 				return next
 			}
 		}
-		if id := modelIDFromObject(typed); id != "" {
+		if id := modelIDFromObject(typed, catalog); depth > 0 && id != "" {
 			return append(ids, id)
 		}
-		for _, nested := range typed {
-			ids = appendModelIDs(ids, nested, depth+1)
-		}
+
 	}
 	return ids
 }
 
-func modelIDFromObject(object map[string]any) string {
-	for _, key := range []string{"id", "name", "model", "model_id", "modelId", "model_name", "modelName", "display_name"} {
+func modelIDFromObject(object map[string]any, catalog bool) string {
+	// Codex 目录的 slug 才是请求标识，data[] 仍以 OpenAI id 为准。
+	first, second := "id", "slug"
+	if catalog {
+		first, second = second, first
+	}
+	for _, key := range []string{first, second, "model", "model_id", "modelId", "name", "model_name", "modelName", "display_name"} {
 		text, ok := object[key].(string)
 		if !ok {
 			continue
 		}
-		if id := normalizeExtractedModelID(text); id != "" {
+		if key == "id" || key == "slug" {
+			if id := strings.TrimSpace(text); id != "" {
+				return id
+			}
+		} else if id := normalizeExtractedModelID(text); id != "" {
 			return id
 		}
 	}

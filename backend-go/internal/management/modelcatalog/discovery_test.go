@@ -234,15 +234,15 @@ func TestDiscoveryAttempts_CompatSuffixFallbacks(t *testing.T) {
 		wantURLs    []string
 	}{
 		{
-			name:        "deepseek anthropic subpath",
+			name:        "generic anthropic subpath",
 			service:     "claude",
-			baseURL:     "https://api.deepseek.com/anthropic",
+			baseURL:     "https://gateway.example.com/anthropic",
 			wantMethods: []string{"anthropic", "anthropic-root", "anthropic", "anthropic-root"},
 			wantURLs: []string{
-				"https://api.deepseek.com/anthropic/v1/models?limit=1000",
-				"https://api.deepseek.com/anthropic/models",
-				"https://api.deepseek.com/v1/models?limit=1000",
-				"https://api.deepseek.com/models",
+				"https://gateway.example.com/anthropic/v1/models?limit=1000",
+				"https://gateway.example.com/anthropic/models",
+				"https://gateway.example.com/v1/models?limit=1000",
+				"https://gateway.example.com/models",
 			},
 		},
 		{
@@ -260,14 +260,14 @@ func TestDiscoveryAttempts_CompatSuffixFallbacks(t *testing.T) {
 		{
 			name:        "bailian apps anthropic adds openai compatible",
 			service:     "claude",
-			baseURL:     "https://dashscope.aliyuncs.com/apps/anthropic",
+			baseURL:     "https://gateway.example.com/apps/anthropic",
 			wantMethods: []string{"anthropic", "anthropic-root", "anthropic", "anthropic-root", "openai-v1"},
 			wantURLs: []string{
-				"https://dashscope.aliyuncs.com/apps/anthropic/v1/models?limit=1000",
-				"https://dashscope.aliyuncs.com/apps/anthropic/models",
-				"https://dashscope.aliyuncs.com/v1/models?limit=1000",
-				"https://dashscope.aliyuncs.com/models",
-				"https://dashscope.aliyuncs.com/compatible-mode/v1/models",
+				"https://gateway.example.com/apps/anthropic/v1/models?limit=1000",
+				"https://gateway.example.com/apps/anthropic/models",
+				"https://gateway.example.com/v1/models?limit=1000",
+				"https://gateway.example.com/models",
+				"https://gateway.example.com/compatible-mode/v1/models",
 			},
 		},
 		{
@@ -395,7 +395,7 @@ func TestAnthropicPageFallsBackToOpenAIFormat(t *testing.T) {
 	page, err := parseAnthropicPage([]byte(`{"object":"list","data":[{"id":"glm-4.7"},{"id":"glm-4.5"}]}`))
 	require.NoError(t, err)
 	require.False(t, page.hasMore)
-	require.Equal(t, []string{"glm-4.7", "glm-4.5"}, page.models)
+	require.Equal(t, []string{"glm-4.5", "glm-4.7"}, page.models)
 
 	// 真正的空目录不能被误判成解析失败。
 	empty, err := parseAnthropicPage([]byte(`{"data":[],"has_more":false}`))
@@ -458,4 +458,60 @@ func TestParseAnthropicAndGeminiPages(t *testing.T) {
 	require.NoError(t, gErr, "parseGeminiPage error: %v", gErr)
 	require.False(t, !gemini.hasMore || gemini.cursor != "page-2", "unexpected gemini meta: %+v", gemini)
 	require.Falsef(t, len(gemini.models) != 1 || gemini.models[0] != "gemini-2.5-pro", "gemini models=%v", gemini.models)
+}
+
+func TestDiscoveryVendorPathsAndQueries(t *testing.T) {
+	for _, tt := range []struct{ base, want string }{
+		{"https://dashscope.aliyuncs.com/apps/anthropic/v1/messages", "https://dashscope.aliyuncs.com/compatible-mode/v1/models"},
+		{"https://open.bigmodel.cn/api/anthropic/v1/messages", "https://open.bigmodel.cn/api/paas/v4/models"},
+		{"https://api.ppio.com/anthropic", "https://api.ppio.com/openai/v1/models"},
+		{"https://api.lkeap.cloud.tencent.com/plan/anthropic", "https://api.lkeap.cloud.tencent.com/plan/v3/models"},
+		{"https://api.deepseek.com/anthropic/v1/messages", "https://api.deepseek.com/models"},
+		{"https://ai-gateway.vercel.sh/claude-code", "https://ai-gateway.vercel.sh/coding-agent/v1/models"},
+	} {
+		attempts, err := discoveryAttempts("claude", tt.base)
+		require.NoError(t, err)
+		require.Equal(t, tt.want, attempts[0].URL)
+		require.Equal(t, "bearer", attempts[0].AuthStyle)
+	}
+	attempts, err := discoveryAttempts("claude", "https://api.moonshot.cn/anthropic/v1/messages")
+	require.NoError(t, err)
+	require.Equal(t, "https://api.moonshot.cn/v1/models?limit=1000", attempts[1].URL)
+	attempts, err = discoveryAttempts("gemini", "https://example.test/v1beta/models/gemini-test:generateContent")
+	require.NoError(t, err)
+	require.Equal(t, "https://example.test/v1beta/models?pageSize=100", attempts[0].URL)
+	attempts, err = discoveryAttempts("responses", "https://example.test/api/v1/responses?tenant=test")
+	require.NoError(t, err)
+	require.Equal(t, "https://example.test/api/v1/models?tenant=test", attempts[0].URL)
+}
+
+func TestCatalogIDsAndErrorEnvelopes(t *testing.T) {
+	ids, err := parseModelsFlexible([]byte(`{"models":[{"slug":"glm-test","id":"other","name":"Label","description":"note"},{"slug":"glm-next","display_name":"Label"}]}`))
+	require.NoError(t, err)
+	require.Equal(t, []string{"glm-next", "glm-test"}, ids)
+	for _, body := range []string{`{"error":{"message":"invalid token"}}`, `{"message":"not available"}`, `{"success":false,"data":[]} `, `{"data":[{"description":"not a model"}]}`} {
+		_, err := parseModelsFlexible([]byte(body))
+		require.Error(t, err)
+		_, err = parseAnthropicPage([]byte(body))
+		require.Error(t, err)
+	}
+}
+
+func TestDiscoverySwitchesAddressOnServerFailure(t *testing.T) {
+	cm := newTestConfigManager(t, config.Config{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/down/v1/models":
+			w.WriteHeader(http.StatusBadGateway)
+		case "/up/v1/models":
+			_, _ = w.Write([]byte(`{"data":[{"id":"found"}]}`))
+		default:
+			t.Errorf("意外路径 %s", r.URL.Path)
+		}
+	}))
+	defer server.Close()
+	upstream := &config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{ServiceType: "openai", ProxyMode: "direct", BaseURLs: []string{server.URL + "/down", server.URL + "/up"}}}
+	result, err := DiscoverUpstreamModels(context.Background(), cm, upstream, "fixture-key")
+	require.NoError(t, err)
+	require.Equal(t, []string{"found"}, modelIDs(result.Data))
 }

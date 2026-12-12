@@ -11,7 +11,7 @@ import type { useQuickChannelDraft } from '@/features/channels/composables/useQu
 type ModelOption = { title: string; value: string }
 
 export interface TargetModelCandidates {
-  // 没有结果时允许重试；成功返回空列表也要缓存。
+  // 只缓存有候选项的结果。
   options?: ModelOption[]
   loading: boolean
   error: string
@@ -44,6 +44,7 @@ async function probeKeyModels(
     try {
       const response = await fetchUpstreamModels(baseUrl, apiKey, serviceType, requestOptions)
       if (!isCurrent()) return []
+      if (!response.data.length) throw new Error('上游返回了空模型目录')
       statuses.set(apiKey, { loading: false, success: true, statusCode: 200, modelCount: response.data.length })
       return response.data
     } catch (error) {
@@ -79,13 +80,14 @@ function resolveModelConnection(
 ) {
   const useDetected = isQuickMode && props.channelType === 'images'
   const urls = (useDetected ? quick.detectedBaseUrls.value.length ? quick.detectedBaseUrls.value : [quick.detectedBaseUrl.value] : form.baseUrls.length ? form.baseUrls : [form.baseUrl])
-    .filter(url => url.trim() && !form.disabledBaseUrls.includes(url))
+    .map(url => url.trim()).filter(url => url && !form.disabledBaseUrls.includes(url))
   return {
     baseUrl: urls[0] || '',
     baseUrls: urls,
     apiKeys: (useDetected ? quick.detectedApiKeys.value : form.apiKeys).filter(key => !form.disabledApiKeys.includes(key)),
     serviceType: form.serviceType,
     insecureSkipVerify: form.insecureSkipVerify,
+    httpVersion: form.httpVersion,
     proxyMode: form.proxyMode,
     proxyUrl: form.proxyMode === 'custom' ? form.proxyUrl.trim() : ''
   }
@@ -101,6 +103,7 @@ export function useChannelModels(
   const targetModelOptions = ref<ModelOption[]>([])
   const fetchingModels = ref(false)
   const fetchModelsError = ref('')
+  const probeResult = ref('')
 
   // 空键代表本渠道；其他键使用经过目标渠道验证的稳定 ID。
   const targetChannelOptions = ref<ModelOption[]>([])
@@ -118,6 +121,7 @@ export function useChannelModels(
   onScopeDispose(() => { requestRevision++ })
   const modelConnection = computed(() => resolveModelConnection(props, form, isQuickMode.value, quick))
   const clearLocalModels = () => {
+    probeResult.value = ''
     targetModelOptions.value = []
     modelReads.invalidate()
     fetchModelsError.value = ''
@@ -172,6 +176,7 @@ export function useChannelModels(
       const response = await channelApiByType(props.channelType).listMappingTargetModels(channelId)
       if (revision !== requestRevision) return
       const options = sortedModelOptions(response.data.map(model => model.id))
+      if (!options.length) throw new Error('上游返回了空模型目录')
       setCandidates({ options, loading: false, error: '' })
     } catch (error) {
       if (revision !== requestRevision) return
@@ -180,8 +185,9 @@ export function useChannelModels(
     }
   }
 
-  const fetchTargetModels = () => {
+  const fetchTargetModels = (manual = false) => {
     if (fetchingModels.value) return
+    if (manual) clearLocalModels()
     const { baseUrl, apiKeys, serviceType, ...requestOptions } = modelConnection.value
     if (!baseUrl) {
       fetchModelsError.value = '请先填写 Base URL'
@@ -199,12 +205,17 @@ export function useChannelModels(
     if (uncheckedKeys.length === 0) return
 
     fetchModelsError.value = ''
+    probeResult.value = ''
     return modelReads.run(
       signal => probeKeyModels(uncheckedKeys, baseUrl, serviceType, requestOptions, keyModelsStatus.value, () => !signal.aborted),
       modelIds => {
         for (const option of targetModelOptions.value) modelIds.add(option.value)
         targetModelOptions.value = sortedModelOptions([...modelIds])
         const statuses = keysToCheck.map(key => keyModelsStatus.value.get(key))
+        if (manual && modelIds.size) {
+          const failed = statuses.filter(status => !status?.success).length
+          probeResult.value = `获取到 ${modelIds.size} 个模型` + (failed ? `，${failed} 个密钥探测失败` : '')
+        }
         if (statuses.every(status => status && !status.success)) {
           const firstError = statuses.find(status => status?.error)?.error
           fetchModelsError.value = firstError
@@ -217,10 +228,11 @@ export function useChannelModels(
   }
 
   const handleFetchModels = (channelId: string) => {
-    void (channelId ? fetchChannelTargetModels(channelId) : fetchTargetModels())
+    return channelId ? fetchChannelTargetModels(channelId) : fetchTargetModels()
   }
 
   return {
+    probeResult,
     targetModelOptions,
     fetchingModels,
     fetchModelsError,

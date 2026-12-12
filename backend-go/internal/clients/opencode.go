@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -13,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"insistanan/api-proxy/internal/clients/agentpaths"
 	"insistanan/api-proxy/internal/protocol/codec"
 )
 
@@ -95,7 +95,10 @@ func GetOpenCodeConfig() (OpenCodeConfigResponse, error) {
 	openCodeConfigMu.Lock()
 	defer openCodeConfigMu.Unlock()
 
-	path := resolveOpenCodeConfigPath()
+	path, err := resolveOpenCodeConfigPath()
+	if err != nil {
+		return OpenCodeConfigResponse{}, err
+	}
 	root, raw, err := readOpenCodeConfig(path)
 	if err != nil {
 		return OpenCodeConfigResponse{}, fmt.Errorf("读取 OpenCode 配置失败: %w", err)
@@ -241,21 +244,8 @@ func isOpenCodeProtocol(protocol string) bool {
 	return known || protocol == "custom"
 }
 
-func resolveOpenCodeConfigPath() string {
-	if configuredPath := strings.TrimSpace(os.Getenv("OPENCODE_CONFIG")); configuredPath != "" {
-		return absolutePath(configuredPath)
-	}
-	if configDir := strings.TrimSpace(os.Getenv("OPENCODE_CONFIG_DIR")); configDir != "" {
-		return absolutePath(filepath.Join(configDir, "opencode.json"))
-	}
-	if configHome := strings.TrimSpace(os.Getenv("XDG_CONFIG_HOME")); configHome != "" {
-		return absolutePath(filepath.Join(configHome, "opencode", "opencode.json"))
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return absolutePath(filepath.Join(".config", "opencode", "opencode.json"))
-	}
-	return filepath.Join(home, ".config", "opencode", "opencode.json")
+func resolveOpenCodeConfigPath() (string, error) {
+	return agentpaths.OpenCodeConfig()
 }
 
 func absolutePath(path string) string {

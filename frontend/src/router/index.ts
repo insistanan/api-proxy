@@ -66,6 +66,10 @@ router.beforeEach((to, from) => {
 })
 
 router.afterEach((to, from) => {
+  if (to.path === '/settings' && to.query.section === 'official-skills' && to.hash) {
+    cancelPendingScrollRestore()
+    return
+  }
   const fromKey = from.matched.length > 0 ? scrollKeyForRoute(from) : ''
   const toKey = scrollKeyForRoute(to)
   if (fromKey && fromKey === toKey) return

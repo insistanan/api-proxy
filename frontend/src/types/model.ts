@@ -22,6 +22,7 @@ export interface UpstreamModelsRequest {
   apiKey?: string
   serviceType?: string
   insecureSkipVerify?: boolean
+  httpVersion?: Channel['httpVersion']
   proxyMode?: Channel['proxyMode']
   proxyUrl?: string
 }

@@ -66,6 +66,21 @@ describe('渠道模型候选加载', () => {
     expect(discover).toHaveBeenCalledTimes(3)
   })
 
+  it('手动探测等待返回并刷新成功缓存，修改连接后清空提示', async () => {
+    const { form, state } = setupModels()
+    const discover = vi.spyOn(channelsApi, 'discoverUpstreamModels').mockResolvedValueOnce(models('old')).mockResolvedValueOnce(models('new'))
+    await state.handleFetchModels('')
+    expect(state.targetModelOptions.value[0].value).toBe('old')
+    const pending = state.fetchTargetModels(true)
+    expect(state.probeResult.value).toBe('')
+    await pending
+    expect(discover).toHaveBeenCalledTimes(2)
+    expect(state.targetModelOptions.value[0].value).toBe('new')
+    expect(state.probeResult.value).toContain('1 个模型')
+    form.apiKeys = ['another']
+    expect(state.probeResult.value).toBe('')
+  })
+
   it('全部失败时展示原因，下一次打开允许重试', async () => {
     const { state } = setupModels()
     const discover = vi.spyOn(channelsApi, 'discoverUpstreamModels').mockRejectedValueOnce(new Error('密钥无效')).mockResolvedValue(models('recovered'))

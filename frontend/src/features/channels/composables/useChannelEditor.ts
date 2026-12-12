@@ -92,6 +92,7 @@ export function defaultChannelForm(channelType: string) {
     useFullUrl: false,
     website: '',
     insecureSkipVerify: false,
+    httpVersion: 'auto' as NonNullable<Channel['httpVersion']>,
     proxyMode: 'direct' as 'inherit' | 'direct' | 'custom',
     proxyUrl: '',
     lowQuality: false,
@@ -223,6 +224,7 @@ export function buildChannelPayload(
     useFullUrl: form.useFullUrl,
     website: form.website.trim(), // 空字符串用于清除已有值。
     insecureSkipVerify: form.insecureSkipVerify,
+    httpVersion: form.httpVersion,
     proxyMode: form.proxyMode,
     proxyUrl: form.proxyMode === 'custom' ? form.proxyUrl.trim() : '',
     lowQuality: isImages ? false : form.lowQuality,
@@ -302,6 +304,7 @@ export function useChannelEditor(channelType: MaybeRefOrGetter<string>) {
     form.useFullUrl = !!channel.useFullUrl
     form.website = channel.website || ''
     form.insecureSkipVerify = !!channel.insecureSkipVerify
+    form.httpVersion = channel.httpVersion || 'auto'
     form.proxyMode = channel.proxyMode || 'inherit'
     form.proxyUrl = channel.proxyUrl || ''
     form.lowQuality = currentChannelType !== 'images' && !!channel.lowQuality
