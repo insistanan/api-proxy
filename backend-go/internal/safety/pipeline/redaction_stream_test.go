@@ -313,7 +313,9 @@ func TestStreamTerminalEventUsesProtocolFields(t *testing.T) {
 		{name: "精确结束标记", event: "data:[DONE]\n\n", terminal: true},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
-			if got := streamSafetyBoundaryForEvent(testCase.event).terminal; got != testCase.terminal {
+			parsed, err := parseSafetyEvent(testCase.event, nil)
+			require.NoError(t, err)
+			if got := parsed.boundary.terminal; got != testCase.terminal {
 				t.Fatalf("终止判断=%v，期望=%v", got, testCase.terminal)
 			}
 		})
@@ -346,4 +348,25 @@ func TestRestorationKeepsLogicalChoiceWhenArrayPositionChanges(t *testing.T) {
 	output, err := RestoreAttachedSSEEvent(c, "data: "+string(second)+"\n\n")
 	require.False(t, err != nil || !strings.Contains(output, "original-value"), "候选位置变化后应完整还原: %s, %v", output, err)
 	require.False(t, len(attached.restorePending) != 0, "完整还原后不应遗留旧数组位置的暂存状态")
+}
+
+func TestInspectSSEUsesFinalWireAndPreservesNumbers(t *testing.T) {
+	c := &RequestBinding{Ctx: t.Context()}
+	v := sensitive.NewVault()
+	placeholder := maskTestValue(t, v, "CUSTOM", "fixture-value")
+	event := "event: output\ndata: {\"index\":9007199254740993,\"text\":\"" + placeholder + "!\"}\n\n"
+	c.Set(contentSafetyPipelineKey, &attachedHookPipeline{pipeline: NewPipeline(), vault: v})
+	calls := 0
+	got, err := InspectAttachedSSEEvent(c, event, func(index int, data map[string]any) error {
+		calls++
+		require.Equal(t, 1, index)
+		require.Equal(t, json.Number("9007199254740993"), data["index"])
+		require.Equal(t, placeholder+"!", data["text"])
+		return nil
+	})
+	require.NoError(t, err)
+	require.Equal(t, 1, calls)
+	require.Contains(t, got, "9007199254740993")
+	require.Contains(t, got, "fixture-value!")
+	require.NotContains(t, got, placeholder)
 }

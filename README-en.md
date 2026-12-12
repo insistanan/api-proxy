@@ -94,6 +94,7 @@ Configuration and databases default to `.config/` in the working directory. Conf
 | `POST /v1beta/models/*` | Gemini |
 | `POST /v1/images/{generations,edits,variations}` | Image generation, editing, and variations |
 | `POST /v1/embeddings`, `/v1/decisions` | Embeddings and Decisions (native protocols) |
+| `POST /v1/search`, `POST /v1/search/read` | [Web search, capability discovery and page extraction](docs/渠道与协议.md#联网搜索) |
 | `GET /v1/models`, `/v1/models/*model` | Model catalog and details, with entry-protocol filtering |
 | `GET /v1beta/models`, `/v1beta/models/*model` | Gemini model catalog and details |
 | `/api/*`, `/admin/*` | Admin endpoints (pass `PROXY_LOGIN_KEY` via `x-api-key`; login setup endpoints are exempt) |
@@ -115,7 +116,7 @@ Detailed documentation under `docs/` is in Simplified Chinese and describes its 
 | [AGENTS.md](AGENTS.md) | Repository map and project rules |
 | [CHANGELOG.md](CHANGELOG.md) | Version history |
 
-`.claude/skills/generate-image` is the repository's companion image-generation skill (prompt writing, single-image teardown, and style distillation); enable it locally as needed.
+Install `generate-image` and `web-research` from Skills → Official skills. Your agent runs them. Other applications can call the Search API directly without installing a skill or enabling Global AI. Export Skills and MCP separately or together; MCP exports include the saved credentials. See [Setup and migration](docs/运维说明.md#官方技能与拓展迁移).
 
 ## Acknowledgements
 

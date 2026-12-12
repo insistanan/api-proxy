@@ -456,6 +456,15 @@ func isLikelySecretAssignmentName(name string) bool {
 	}
 	// 统一处理 snake_case、kebab-case、点号和驼峰字段名。
 	compact := secretNameCompactor.Replace(normalized)
+	// 用量字段只取消按名称整段判密，字段值仍走全部内容规则。
+	switch compact {
+	case "maxtokens", "maxoutputtokens", "maxcompletiontokens", "maxinputtokens",
+		"inputtokens", "outputtokens", "totaltokens", "prompttokens", "completiontokens",
+		"cachedtokens", "reasoningtokens", "cachecreationinputtokens", "cachereadinputtokens",
+		"tokencount", "inputtokencount", "outputtokencount", "totaltokencount", "prompttokencount",
+		"tokenlimit", "tokenbudget", "tokenizer":
+		return false
+	}
 	for _, marker := range []string{
 		"password", "passwd", "secret", "token", "credential",
 		"privatekey", "apikey", "accesskey", "accesstoken",

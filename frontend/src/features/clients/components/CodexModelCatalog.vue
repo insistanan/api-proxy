@@ -4,7 +4,19 @@
       <div>
         <div class="agent-config-panel-title">模型目录</div>
       </div>
-      <UiButton color="primary" variant="tonal" prepend-icon="mdi-plus" @click="openCreateForm">新增模型</UiButton>
+      <div class="flex items-center gap-2">
+        <UiButton
+          v-if="settings?.builtinUpdateCount"
+          color="primary"
+          variant="tonal"
+          prepend-icon="mdi-sync"
+          :loading="syncingBuiltin"
+          @click="syncBuiltin"
+        >
+          同步内置（{{ settings.builtinUpdateCount }}）
+        </UiButton>
+        <UiButton color="primary" variant="tonal" prepend-icon="mdi-plus" @click="openCreateForm">新增模型</UiButton>
+      </div>
     </div>
     <hr class="border-0 border-t border-border" />
     <div class="p-4 p-5">
@@ -13,6 +25,9 @@
       </UiAlert>
       <UiAlert v-else-if="settings?.builtinError" type="warning" class="mb-4">
         内置模型清单获取失败：{{ settings.builtinError }}
+      </UiAlert>
+      <UiAlert v-if="settings?.builtinUpdateCount" type="info" class="mb-4">
+        当前 Codex 内置清单有 {{ settings.builtinUpdateCount }} 项与模型目录不一致。同步后内置条目以官方版本为准，自定义条目不受影响。
       </UiAlert>
 
       <section class="agent-config-callout mb-4">
@@ -79,7 +94,9 @@ v-model="defaultEffort"
             <td>
               <div class="flex items-center gap-2">
                 <span class="font-medium">{{ model.slug }}</span>
-                <UiBadge v-if="model.builtin" size="x-small" variant="tonal">内置</UiBadge>
+                <UiBadge v-if="model.builtin" size="x-small" variant="tonal">
+                  {{ model.builtinModified ? '内置 · 已定制' : '内置' }}
+                </UiBadge>
                 <UiBadge v-if="settings?.model === model.slug" size="x-small" color="primary" variant="tonal">默认</UiBadge>
               </div>
               <div v-if="model.displayName || model.description" class="text-xs text-muted-foreground">
@@ -196,6 +213,7 @@ const defaultEffort = ref('')
 const savingDefault = ref(false)
 const deletingSlug = ref('')
 const savingModel = ref(false)
+const syncingBuiltin = ref(false)
 // 模型列表默认折叠，点击“模型”表头展开/收起。
 const modelsExpanded = ref(false)
 
@@ -303,6 +321,10 @@ const closeForm = () => {
 }
 
 const saveModel = async () => {
+  if (!form.editing && props.settings?.builtinModels.some(model => model.slug === form.slug)) {
+    showToast('该 slug 属于 Codex 内置模型，请换一个 slug 新增自定义模型', 'error')
+    return
+  }
   return runWithBusy(savingModel, async () => {
     const payload: SaveCodexModelCatalog = {
       revision: form.revision,
@@ -341,6 +363,20 @@ const saveDefault = async () => {
     emit('saved')
   }, (saveError) => {
     showToast(saveError instanceof Error ? saveError.message : '写入默认模型失败', 'error')
+  })
+}
+
+const syncBuiltin = () => {
+  return runWithBusy(syncingBuiltin, async () => {
+    await clientConfigApi.saveCodexModelCatalog({
+      revision: props.settings?.catalogRevision ?? '',
+      action: 'syncBuiltin',
+      slug: ''
+    })
+    showToast('已同步内置模型清单', 'success')
+    emit('saved')
+  }, (syncError) => {
+    showToast(syncError instanceof Error ? syncError.message : '同步内置模型失败', 'error')
   })
 }
 

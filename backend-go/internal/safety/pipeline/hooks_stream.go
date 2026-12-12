@@ -208,13 +208,17 @@ func streamToolArgumentDigest(arguments string, rawInput bool) ([sha256.Size]byt
 		arguments = "{}"
 	}
 	if decoded, ok := decodeJSONValue([]byte(arguments)); ok {
-		body, err := json.Marshal(decoded)
-		if err != nil {
-			return [sha256.Size]byte{}, fmt.Errorf("序列化工具参数失败: %w", err)
-		}
-		return sha256.Sum256(body), nil
+		return decodedToolDigest(decoded)
 	}
 	return [sha256.Size]byte{}, fmt.Errorf("工具参数不是完整有效的 JSON")
+}
+
+func decodedToolDigest(value any) ([sha256.Size]byte, error) {
+	body, err := json.Marshal(value)
+	if err != nil {
+		return [sha256.Size]byte{}, fmt.Errorf("序列化工具参数失败: %w", err)
+	}
+	return sha256.Sum256(body), nil
 }
 
 // scanStreamToolArguments 只审核完整值，JSON 解码失败时不能退回未解码文本放行。
@@ -229,6 +233,22 @@ func (a *attachedHookPipeline) scanStreamToolArguments(c requestContextGetter, k
 		}
 	}
 	toolArgs := state.body.String()
+	var value any = toolArgs
+	var digest [sha256.Size]byte
+	var digestErr error
+	if state.rawInput {
+		digest = sha256.Sum256([]byte(toolArgs))
+	} else {
+		decoded, ok := decodeJSONValue([]byte(toolArgs))
+		if !ok {
+			return wrapContentSafetyHookError(fmt.Errorf("工具参数不是完整有效的 JSON"))
+		}
+		value = decoded
+		digest, digestErr = decodedToolDigest(decoded)
+		if digestErr != nil {
+			return wrapContentSafetyHookError(digestErr)
+		}
+	}
 	reviewArgs := toolArgs
 	redactionEnabled := reversibleRedactionEnabled(a.streamSettings)
 	if redactionEnabled && a.vault != nil {
@@ -236,7 +256,8 @@ func (a *attachedHookPipeline) scanStreamToolArguments(c requestContextGetter, k
 		if state.rawInput {
 			err = a.vault.ValidateToolText(toolArgs)
 			reviewArgs = a.vault.Restore(toolArgs)
-		} else {
+		} else if strings.Contains(toolArgs, "MASKED_") || strings.ContainsRune(toolArgs, '\\') {
+			// 无标记、无转义时，完整解码值与逐片还原必然相同。
 			var restored []byte
 			restored, err = a.vault.RestoreToolJSON([]byte(toolArgs))
 			if err == nil {
@@ -245,10 +266,12 @@ func (a *attachedHookPipeline) scanStreamToolArguments(c requestContextGetter, k
 				// Unicode 转义标记或嵌套 JSON 导致的错误还原，不能执行坏参数。
 				restorer := sensitive.NewJSONStreamRestorer(a.vault)
 				streamed := restorer.Feed(toolArgs) + restorer.Flush()
-				expected, expectedErr := streamToolArgumentDigest(reviewArgs, false)
-				actual, actualErr := streamToolArgumentDigest(streamed, false)
-				if expectedErr != nil || actualErr != nil || expected != actual {
-					err = fmt.Errorf("工具参数包含无法安全逐片段还原的 JSON 转义，请使用非流式请求")
+				if streamed != reviewArgs {
+					expected, expectedErr := streamToolArgumentDigest(reviewArgs, false)
+					actual, actualErr := streamToolArgumentDigest(streamed, false)
+					if expectedErr != nil || actualErr != nil || expected != actual {
+						err = fmt.Errorf("工具参数包含无法安全逐片段还原的 JSON 转义，请使用非流式请求")
+					}
 				}
 			}
 		}
@@ -273,17 +296,18 @@ func (a *attachedHookPipeline) scanStreamToolArguments(c requestContextGetter, k
 			reviewArgs = string(restored)
 		}
 	}
-	var value any = toolArgs
 	var matches []sensitive.CommandMatch
 	if state.rawInput {
 		matches = attachedStreamDetector(a).FindInRawToolInput(state.name, reviewArgs)
 	} else {
-		decoded, ok := decodeJSONValue([]byte(toolArgs))
-		if !ok {
-			return wrapContentSafetyHookError(fmt.Errorf("工具参数不是完整有效的 JSON"))
+		var reviewValue any = reviewArgs
+		if reviewArgs == toolArgs {
+			switch value.(type) {
+			case map[string]any, []any:
+				reviewValue = value
+			}
 		}
-		value = decoded
-		matches = attachedStreamDetector(a).FindInNamedToolArguments(state.name, reviewArgs)
+		matches = attachedStreamDetector(a).FindInNamedToolArguments(state.name, reviewValue)
 	}
 	for _, match := range matches {
 		if safetyErr := gateReviewDangerousCommand(attachedRequestContext(c), c, a, a.currentMetadata(), match); safetyErr != nil {
@@ -299,10 +323,6 @@ func (a *attachedHookPipeline) scanStreamToolArguments(c requestContextGetter, k
 			}
 		}
 	}
-	digest, err := streamToolArgumentDigest(toolArgs, state.rawInput)
-	if err != nil {
-		return wrapContentSafetyHookError(err)
-	}
 	state.digest = digest
 	state.scanned = true
 	state.body.Reset()
@@ -316,7 +336,7 @@ func scanAttachedStreamCredentials(c requestContextGetter, attached *attachedHoo
 	metadata := attached.currentMetadata()
 	settings := attached.streamSettings
 	settings.SensitiveData.Mode = attached.streamMaskMode
-	err := scanResponseCredentials(attachedRequestContext(c), metadata, attached.pipeline.blockedLogRecorder, settings, attached.streamCredential, segment)
+	err := scanResponseCredentials(attachedRequestContext(c), metadata, attached.pipeline.blockedLogRecorder, settings, attached.streamAllow, attached.streamCredential, segment)
 	if ContentSafetyErrorFrom(err) != nil {
 		return attached.recordContentSafetyError(attachedRequestContext(c), metadata, err)
 	}
@@ -350,7 +370,11 @@ func FlushAttachedStreamHooks(c requestContextGetter) error {
 
 // FinishAttachedStreamSafetyEvent 覆盖先收到工具结束、后收到整流结束的协议。
 func FinishAttachedStreamSafetyEvent(c requestContextGetter, event string) error {
-	return finishAttachedStreamSafetyEvent(c, streamSafetyBoundaryForEvent(event))
+	parsed, err := parseSafetyEvent(event, nil)
+	if err != nil {
+		return err
+	}
+	return finishAttachedStreamSafetyEvent(c, parsed.boundary)
 }
 
 func finishAttachedStreamSafetyEvent(c requestContextGetter, boundary streamSafetyBoundary) error {
@@ -574,6 +598,7 @@ func ensureAttachedStreamScanner(attached *attachedHookPipeline) error {
 		// 流式生命周期内配置热重载不生效（与扫描器同一约定），
 		// 换取消除逐 chunk 的配置深拷贝 + DeepEqual。
 		attached.streamCredential = snapshot.credential
+		attached.streamAllow = snapshot.allow
 		attached.streamMaskMode = snapshot.settings.SensitiveData.Mode
 		attached.streamSettings = snapshot.settings
 		attached.streamDetector = snapshot.detector

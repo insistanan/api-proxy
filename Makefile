@@ -34,17 +34,10 @@ run: embed-frontend
 build: embed-frontend
 	@cd backend-go && $(MAKE) build
 
-# 构建前端后，通过 scripts/copy-frontend.mjs 复制到 backend-go/frontend/dist。
-# 复制脚本根据自身位置解析路径，避免因当前工作目录不同而产生嵌套目录。
-embed-frontend:
-	@echo "$(GREEN)📦 构建前端...$(NC)"
-	@cd frontend && npm run build
-	@echo "$(GREEN)📋 嵌入前端到 Go 后端...$(NC)"
-	@node scripts/copy-frontend.mjs
+embed-frontend: frontend-build
 
 clean:
 	@cd backend-go && $(MAKE) clean
-	@rm -rf frontend/dist
 
 frontend-dev:
 	@cd frontend && npm run dev

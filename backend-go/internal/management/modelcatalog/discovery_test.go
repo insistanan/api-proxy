@@ -22,6 +22,7 @@ func newTestConfigManager(t *testing.T, cfg config.Config) *config.ConfigManager
 	if cfg.Settings.Gateway == (config.GatewaySettings{}) {
 		cfg.Settings.Gateway = config.DefaultGatewaySettings()
 	}
+	cfg.Settings.Schedules = config.DefaultScheduleSettings()
 	path := filepath.Join(t.TempDir(), "config.json")
 	raw, err := json.Marshal(cfg)
 	require.NoError(t, err)

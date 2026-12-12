@@ -3,6 +3,7 @@ package pipeline
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"sort"
 	"strings"
 
@@ -30,9 +31,15 @@ type streamRestoreTemplate struct {
 // 请求级精确还原。待审核工具及必要后续事件按原顺序暂存，审核完成后才交付。
 // 不同 JSON 字段路径使用独立增量状态，避免正文与并行工具参数串接。
 func RestoreAttachedSSEEvent(c requestContextGetter, event string) (string, error) {
+	return InspectAttachedSSEEvent(c, event, nil)
+}
+
+// InspectAttachedSSEEvent 在同一份最终出站数据上提取工具、判定边界和还原。
+// inspect 只读借用当前行，不能修改或保留它。
+func InspectAttachedSSEEvent(c requestContextGetter, event string, inspect func(int, map[string]any) error) (string, error) {
 	attached, err := attachedPipelineFromContext(c)
 	if err != nil {
-		if finishErr := finishAttachedStreamSafetyEvent(c, streamSafetyBoundaryForEvent(event)); finishErr != nil {
+		if finishErr := FinishAttachedStreamSafetyEvent(c, event); finishErr != nil {
 			return "", finishErr
 		}
 		return event, wrapContentSafetyHookError(err)
@@ -40,7 +47,14 @@ func RestoreAttachedSSEEvent(c requestContextGetter, event string) (string, erro
 	if attached == nil {
 		return event, nil
 	}
-	boundary := streamSafetyBoundaryForEvent(event)
+	if err := AttachedStreamVetoError(c); err != nil {
+		return "", err
+	}
+	parsed, err := parseSafetyEvent(event, inspect)
+	if err != nil {
+		return "", err
+	}
+	boundary := parsed.boundary
 	if err := finishAttachedStreamSafetyEvent(c, boundary); err != nil {
 		return "", err
 	}
@@ -50,7 +64,7 @@ func RestoreAttachedSSEEvent(c requestContextGetter, event string) (string, erro
 	attached.streamMu.Lock()
 	if len(attached.toolArgs) == 0 && len(attached.toolDelivery) == 0 {
 		attached.streamMu.Unlock()
-		return restoreAttachedSSEEvent(c, event, boundary)
+		return restoreAttachedSSEEvent(attached, event, parsed)
 	}
 	events := attached.prepareToolDelivery(event)
 	attached.streamMu.Unlock()
@@ -58,11 +72,18 @@ func RestoreAttachedSSEEvent(c requestContextGetter, event string) (string, erro
 		return "", nil
 	}
 	if len(events) == 1 {
-		return restoreAttachedSSEEvent(c, events[0], boundary)
+		return restoreAttachedSSEEvent(attached, events[0], parsed)
 	}
 	var output strings.Builder
-	for _, pending := range events {
-		restored, err := restoreAttachedSSEEvent(c, pending, streamSafetyBoundaryForEvent(pending))
+	for i, pending := range events {
+		current := parsed
+		if i != len(events)-1 {
+			current, err = parseSafetyEvent(pending, nil)
+			if err != nil {
+				return "", err
+			}
+		}
+		restored, err := restoreAttachedSSEEvent(attached, pending, current)
 		if err != nil {
 			return "", err
 		}
@@ -93,11 +114,11 @@ func (a *attachedHookPipeline) prepareToolDelivery(event string) []string {
 	return nil
 }
 
-func restoreAttachedSSEEvent(c requestContextGetter, event string, boundary streamSafetyBoundary) (string, error) {
-	attached, err := attachedPipelineFromContext(c)
-	if err != nil || attached == nil || attached.vault == nil || !attached.vault.CanRestore() || event == "" {
-		return event, wrapContentSafetyHookError(err)
+func restoreAttachedSSEEvent(attached *attachedHookPipeline, event string, parsed safetyEvent) (string, error) {
+	if attached.vault == nil || !attached.vault.CanRestore() || event == "" {
+		return event, nil
 	}
+	boundary := parsed.boundary
 	attached.streamMu.Lock()
 	defer attached.streamMu.Unlock()
 	if err := attached.vault.Err(); err != nil {
@@ -128,13 +149,7 @@ func restoreAttachedSSEEvent(c requestContextGetter, event string, boundary stre
 		if payload == "" || payload == codec.SSEDoneMarker {
 			return payload, false
 		}
-		var value interface{}
-		decoder := json.NewDecoder(strings.NewReader(payload))
-		decoder.UseNumber()
-		if err := decoder.Decode(&value); err != nil {
-			attached.restoreErr = fmt.Errorf("解析待还原 SSE 数据失败: %w", err)
-			return payload, false
-		}
+		value := parsed.values[currentLine]
 		valueChanged := restoreStreamValue(attached, value, value, fmt.Sprintf("line[%d]", currentLine), nil, nil, eventName, false)
 		if !valueChanged {
 			return payload, false
@@ -327,7 +342,11 @@ func DrainAttachedStreamRestoration(c requestContextGetter) ([]string, error) {
 	attached.streamMu.Unlock()
 	result := make([]string, 0, len(pending)+1)
 	for _, event := range pending {
-		restored, err := restoreAttachedSSEEvent(c, event, streamSafetyBoundaryForEvent(event))
+		parsed, err := parseSafetyEvent(event, nil)
+		if err != nil {
+			return nil, err
+		}
+		restored, err := restoreAttachedSSEEvent(attached, event, parsed)
 		if err != nil {
 			return nil, err
 		}
@@ -579,7 +598,7 @@ func isStreamStructuralField(key string) bool {
 }
 
 func sseEventName(event string) string {
-	for _, line := range strings.Split(event, "\n") {
+	for line := range strings.SplitSeq(event, "\n") {
 		if strings.HasPrefix(line, "event:") {
 			return strings.TrimSpace(strings.TrimPrefix(line, "event:"))
 		}
@@ -594,53 +613,79 @@ type streamSafetyBoundary struct {
 }
 
 // 每个 SSE 事件只解析一次结束边界，避免扫描与还原重复解析整段 JSON。
-func streamSafetyBoundaryForEvent(event string) streamSafetyBoundary {
-	var boundary streamSafetyBoundary
-	for _, line := range strings.Split(event, "\n") {
-		payload, isData := codec.ParseSSEDataLine(line)
-		if !isData {
+type safetyEvent struct {
+	boundary streamSafetyBoundary
+	values   []any
+}
+
+func parseSafetyEvent(event string, inspect func(int, map[string]any) error) (safetyEvent, error) {
+	var parsed safetyEvent
+	lineIndex := -1
+	for line := range strings.SplitSeq(event, "\n") {
+		lineIndex++
+		payload, ok := codec.ParseSSEDataLine(line)
+		if !ok {
 			continue
 		}
-		if payload == codec.SSEDoneMarker {
-			boundary.terminal = true
-			continue
-		}
-		var data map[string]any
-		if err := json.Unmarshal([]byte(payload), &data); err != nil {
-			continue
-		}
-		switch data["type"] {
-		case "message_stop", "response.completed", "response.incomplete":
-			boundary.terminal = true
-		case "content_block_stop":
-			boundary.stoppedTools = append(boundary.stoppedTools, "messages.content_block."+strings.TrimSpace(fmt.Sprint(data["index"])))
-		case "response.output_item.done":
-			item, _ := data["item"].(map[string]interface{})
-			if item["type"] == "function_call" || item["type"] == "custom_tool_call" || item["type"] == "tool_search_call" {
-				for _, field := range []string{"output_index", "item_id", "call_id"} {
-					if value, exists := data[field]; exists {
-						boundary.stoppedTools = append(boundary.stoppedTools, "responses.tool."+strings.TrimSpace(fmt.Sprint(value)))
-						break
+		var value any
+		switch payload {
+		case codec.SSEDoneMarker:
+			parsed.boundary.terminal = true
+		case "":
+		default:
+			decoder := json.NewDecoder(strings.NewReader(payload))
+			decoder.UseNumber()
+			if err := decoder.Decode(&value); err != nil {
+				return safetyEvent{}, wrapContentSafetyHookError(fmt.Errorf("解析待检查 SSE 数据失败: %w", err))
+			}
+			if _, err := decoder.Token(); err != io.EOF {
+				return safetyEvent{}, wrapContentSafetyHookError(fmt.Errorf("SSE 数据包含无效尾部"))
+			}
+			if data, ok := value.(map[string]any); ok {
+				if inspect != nil {
+					if err := inspect(lineIndex, data); err != nil {
+						return safetyEvent{}, err
 					}
 				}
+				parsed.boundary.observe(data)
 			}
 		}
-		// 只结束声明 finish 的候选，其他候选可能仍在接收半段参数。
-		for _, field := range []string{"choices", "candidates"} {
-			items, _ := data[field].([]any)
-			finishField := "finish_reason"
-			if field == "candidates" {
-				finishField = "finishReason"
-			}
-			for index, value := range items {
-				item, _ := value.(map[string]any)
-				if reason, ok := item[finishField].(string); ok && reason != "" {
-					boundary.branches = append(boundary.branches, streamBranchKey(field, item["index"], index))
+		parsed.values = append(parsed.values, value)
+	}
+	return parsed, nil
+}
+
+func (boundary *streamSafetyBoundary) observe(data map[string]any) {
+	switch data["type"] {
+	case "message_stop", "response.completed", "response.incomplete":
+		boundary.terminal = true
+	case "content_block_stop":
+		boundary.stoppedTools = append(boundary.stoppedTools, "messages.content_block."+strings.TrimSpace(fmt.Sprint(data["index"])))
+	case "response.output_item.done":
+		item, _ := data["item"].(map[string]interface{})
+		if item["type"] == "function_call" || item["type"] == "custom_tool_call" || item["type"] == "tool_search_call" {
+			for _, field := range []string{"output_index", "item_id", "call_id"} {
+				if value, exists := data[field]; exists {
+					boundary.stoppedTools = append(boundary.stoppedTools, "responses.tool."+strings.TrimSpace(fmt.Sprint(value)))
+					break
 				}
 			}
 		}
 	}
-	return boundary
+	// 只结束声明 finish 的候选，其他候选可能仍在接收半段参数。
+	for _, field := range []string{"choices", "candidates"} {
+		items, _ := data[field].([]any)
+		finishField := "finish_reason"
+		if field == "candidates" {
+			finishField = "finishReason"
+		}
+		for index, value := range items {
+			item, _ := value.(map[string]any)
+			if reason, ok := item[finishField].(string); ok && reason != "" {
+				boundary.branches = append(boundary.branches, streamBranchKey(field, item["index"], index))
+			}
+		}
+	}
 }
 
 func streamBranchKey(field string, index any, fallback int) string {

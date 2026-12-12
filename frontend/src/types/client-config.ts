@@ -169,6 +169,8 @@ export interface CodexCatalogModel {
   priority: number
   visibility: string
   builtin: boolean
+  /** 内置条目是否被用户改过（改过后同步时保留） */
+  builtinModified: boolean
 }
 
 export interface CodexSettings {
@@ -191,6 +193,8 @@ export interface CodexSettings {
   catalogModels: CodexCatalogModel[]
   /** 动态获取的 Codex 内置模型清单（codex debug models） */
   builtinModels: CodexCatalogModel[]
+  /** 与当前 Codex 内置清单不一致、可同步的内置条目数 */
+  builtinUpdateCount: number
   modelsError: string
   builtinError: string
 }
@@ -205,7 +209,7 @@ export interface SaveCodexSettings {
 
 export interface SaveCodexModelCatalog {
   revision: string
-  action: 'upsert' | 'delete' | 'setDefault'
+  action: 'upsert' | 'delete' | 'setDefault' | 'syncBuiltin'
   slug: string
   displayName?: string
   description?: string

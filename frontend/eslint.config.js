@@ -82,6 +82,8 @@ export default [
         KeyboardEvent: 'readonly',
         ClipboardEvent: 'readonly',
         MouseEvent: 'readonly',
+        DragEvent: 'readonly',
+        Node: 'readonly',
         // DOM API（按 lint 实际使用补全，R6 环境声明修正）
         HTMLElement: 'readonly',
         HTMLCanvasElement: 'readonly',

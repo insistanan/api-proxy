@@ -17,7 +17,7 @@ import (
 func probeConfig(t *testing.T) *config.ConfigManager {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "config.json")
-	data, err := json.Marshal(config.Config{Settings: config.SettingsConfig{Gateway: config.DefaultGatewaySettings()}})
+	data, err := json.Marshal(config.Config{Settings: config.SettingsConfig{Gateway: config.DefaultGatewaySettings(), Schedules: config.DefaultScheduleSettings()}})
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(path, data, 0600))
 	manager, err := config.NewConfigManager(path)

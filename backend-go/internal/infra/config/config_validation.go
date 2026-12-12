@@ -20,6 +20,11 @@ func validateConfig(candidate *Config) (err error) {
 	if candidate.CurrentUpstream != 0 || candidate.CurrentResponsesUpstream != 0 {
 		return proxyConfigErrorf("currentUpstream/currentResponsesUpstream 已退役，请使用渠道 status")
 	}
+	if candidate.Search != nil {
+		if err := candidate.Search.Validate(); err != nil {
+			return err
+		}
+	}
 	seenIDs := make(map[string]struct{})
 	for _, set := range candidate.channelSets() {
 		if *set.loadBalance == "" {

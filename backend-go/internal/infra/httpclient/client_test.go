@@ -3,6 +3,7 @@ package httpclient
 import (
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strconv"
 	"strings"
 	"testing"
@@ -10,6 +11,43 @@ import (
 
 	"github.com/stretchr/testify/require"
 )
+
+func TestStreamClient_NegotiatesProtocolPerOrigin(t *testing.T) {
+	manager := NewClientManager()
+	defer manager.CloseIdleConnections()
+	client, err := manager.GetClient(ClientOptions{IsStream: true, ResponseHeaderTimeout: 5 * time.Second, InsecureSkipVerify: true})
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name    string
+		tls, h2 bool
+		want    string
+	}{
+		{"http", false, false, "HTTP/1.1"},
+		{"https-h2", true, true, "HTTP/2.0"},
+		{"https-h1", true, false, "HTTP/1.1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = io.WriteString(w, "data: [DONE]\n\n")
+			}))
+			server.EnableHTTP2 = tc.h2
+			if tc.tls {
+				server.StartTLS()
+			} else {
+				server.Start()
+			}
+			defer server.Close()
+			resp, err := client.Get(server.URL)
+			require.NoError(t, err)
+			defer resp.Body.Close()
+			body, err := io.ReadAll(resp.Body)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, resp.Proto)
+			require.Equal(t, "data: [DONE]\n\n", string(body))
+		})
+	}
+}
 
 func TestClient_ReturnsRedirectWithoutForwardingCredentialsOrBody(t *testing.T) {
 	for _, stream := range []bool{false, true} {

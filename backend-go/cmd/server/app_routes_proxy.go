@@ -11,6 +11,7 @@ import (
 	"insistanan/api-proxy/internal/api/messages"
 	"insistanan/api-proxy/internal/api/modelapi"
 	"insistanan/api-proxy/internal/api/responses"
+	"insistanan/api-proxy/internal/api/search"
 	"insistanan/api-proxy/internal/infra/middleware"
 	"insistanan/api-proxy/internal/protocol/tokenusage"
 	"insistanan/api-proxy/internal/proxycore"
@@ -50,6 +51,7 @@ func (a *app) registerProxyHandlers(proxy *gin.RouterGroup) {
 			c.Next()
 		})
 	}
+	search.Register(proxy, a.envCfg, a.cfgManager, a.requestLogStore)
 	// 代理端点 - Messages API
 	proxy.POST("/v1/messages", messages.Handler(a.envCfg, a.cfgManager, a.channelScheduler, a.contentSafetyPipeline))
 

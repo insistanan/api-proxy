@@ -47,6 +47,7 @@ type CodexSettingsResponse struct {
 	ModelReasoningEffort string              `json:"modelReasoningEffort"`
 	CatalogModels        []CodexModelView    `json:"catalogModels"`
 	BuiltinModels        []CodexModelView    `json:"builtinModels"`
+	BuiltinUpdateCount   int                 `json:"builtinUpdateCount"`
 	ModelsError          string              `json:"modelsError"`
 	BuiltinError         string              `json:"builtinError"`
 }
@@ -99,7 +100,7 @@ func GetCodexSettings(ctx context.Context) (CodexSettingsResponse, error) {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	builtin, builtinErr := loadCodexBuiltinCatalog(ctx, false)
-	catalogModels, modelsExists, modelsError := codexModelCatalogStatus(modelsPath, builtin)
+	catalogModels, modelsExists, builtinUpdateCount, modelsError := codexModelCatalogStatus(modelsPath, builtin)
 	modelsRaw, err := filetxn.Read(modelsPath)
 	if err != nil {
 		return CodexSettingsResponse{}, clientFileError(err)
@@ -139,6 +140,7 @@ func GetCodexSettings(ctx context.Context) (CodexSettingsResponse, error) {
 		ModelReasoningEffort: strings.TrimSpace(config.ModelReasoningEffort),
 		CatalogModels:        catalogModels,
 		BuiltinModels:        builtinModels,
+		BuiltinUpdateCount:   builtinUpdateCount,
 		ModelsError:          modelsError,
 		BuiltinError:         builtinError,
 	}, nil
@@ -168,14 +170,15 @@ func resolveCodexPaths() (string, string, string, error) {
 	return filepath.Join(configDir, "config.toml"), filepath.Join(configDir, "auth.json"), filepath.Join(configDir, codexModelCatalogFileName), nil
 }
 
-// codexModelCatalogStatus 读取模型目录并返回条目视图（builtin 参数用于标记内置复制品）；
-// 解析失败时返回空列表与错误信息，不阻断整个设置页（错误通过 modelsError 字段透出给前端）。
-func codexModelCatalogStatus(modelsPath string, builtin *codexBuiltinCatalog) ([]CodexModelView, bool, string) {
+// codexModelCatalogStatus 读取模型目录并返回条目视图（builtin 参数用于标记内置复制品）
+// 与待同步的内置条目数；解析失败时返回空列表与错误信息，不阻断整个设置页
+// （错误通过 modelsError 字段透出给前端）。
+func codexModelCatalogStatus(modelsPath string, builtin *codexBuiltinCatalog) ([]CodexModelView, bool, int, string) {
 	catalog, err := readCodexModelCatalog(modelsPath)
 	if err != nil {
-		return []CodexModelView{}, false, err.Error()
+		return []CodexModelView{}, false, 0, err.Error()
 	}
-	return catalog.modelViews(builtin), catalog.exists, ""
+	return catalog.modelViews(builtin), catalog.exists, catalog.builtinPendingUpdates(builtin), ""
 }
 
 func readCodexConfig(path string) (codexConfigDocument, []byte, bool, error) {

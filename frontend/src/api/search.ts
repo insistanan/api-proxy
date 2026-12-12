@@ -1,0 +1,21 @@
+import { ApiError, apiJSON, apiRequest } from '@/shared/services/http'
+import type { SearchConfig, SearchOperation } from '@/types/search'
+
+function configResponse(config: SearchConfig, committed: boolean) {
+  if (!config?.revision || !Array.isArray(config.channels)) {
+    throw new ApiError('未收到有效的搜索渠道配置，请重新加载', 200, undefined, 'INVALID_RESPONSE', committed)
+  }
+  return config
+}
+
+export const searchApi = {
+  async getConfig() {
+    return configResponse(await apiRequest<SearchConfig>('/search/config', { cache: 'no-store' }), false)
+  },
+  async saveConfig(config: SearchConfig) {
+    return configResponse(await apiJSON<SearchConfig>('/search/config', 'PUT', config), true)
+  },
+  preview(template: string, operation: SearchOperation, sample: unknown) {
+    return apiJSON('/search/preview', 'POST', { template, operation, sample })
+  }
+}

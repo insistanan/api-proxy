@@ -148,6 +148,30 @@ func TestRetiredSettingsMigrateAtConfigInput(t *testing.T) {
 	require.Equal(t, ClientDisguiseOff, candidate.ClientDisguiseIdentity("messages"), "新版显式选择优先于旧开关")
 }
 
+// 旧版 Skills Git 仓库地址已退役：带该字段的旧配置必须能启动，并在回写时丢弃。
+func TestRetiredSkillsRepoURLIsDropped(t *testing.T) {
+	cm := newTransactionTestManager(t, "messages")
+	raw, err := os.ReadFile(cm.configFile)
+	require.NoError(t, err)
+	var document map[string]any
+	require.NoError(t, json.Unmarshal(raw, &document))
+	document["settings"].(map[string]any)["extensions"] = map[string]any{
+		"skillsDir":     "",
+		"skillsRepoUrl": "https://github.com/insistanan/skills.git",
+	}
+	legacy, err := json.Marshal(document)
+	require.NoError(t, err)
+
+	candidate, changed, err := cm.prepareCandidate(legacy)
+	require.NoError(t, err, "已退役的 skillsRepoUrl 不应阻止配置解码")
+	require.True(t, changed, "退役字段应触发一次回写")
+	require.Equal(t, ExtensionsSettings{}, candidate.Settings.Extensions)
+
+	encoded, err := json.Marshal(candidate)
+	require.NoError(t, err)
+	require.NotContains(t, string(encoded), "skillsRepoUrl")
+}
+
 func TestSettingsPatchPreservesConcurrentCategories(t *testing.T) {
 	cm := newTransactionTestManager(t, "messages")
 	network := NetworkSettings{UpstreamProxyURL: "http://127.0.0.1:8080", UpstreamProxyEnabled: true}

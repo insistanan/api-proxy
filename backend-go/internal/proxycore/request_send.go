@@ -42,7 +42,7 @@ func SendRequest(req *http.Request, upstream *config.UpstreamConfig, envCfg *con
 	}
 	policy := capturePolicy(req.Context(), envCfg)
 	req = req.WithContext(logger.ContextWithCapturePolicy(req.Context(), policy))
-	if upstream.InsecureSkipVerify && policy.Request {
+	if req.URL.Scheme == "https" && upstream.InsecureSkipVerify && policy.Request {
 		log.Printf("[%s-Request-TLS] 警告: 正在跳过对 %s 的TLS证书验证", apiType, upstreamreq.RedactURL(req.URL.String()))
 	}
 
@@ -60,6 +60,8 @@ func SendRequest(req *http.Request, upstream *config.UpstreamConfig, envCfg *con
 		// 全局请求超时不放宽，普通流式请求始终按配置判定上游挂起。
 		streamIdleTimeout = max(streamIdleTimeout, requestTimeoutOverride)
 	}
+	var trace networkTrace
+	req = trace.attach(req)
 	resp, err := httpclient.Send(req, httpclient.SendOptions{
 		IsStream:                 isStream,
 		Timeout:                  requestTimeout,
@@ -70,6 +72,7 @@ func SendRequest(req *http.Request, upstream *config.UpstreamConfig, envCfg *con
 		StreamContentIdleTimeout: time.Duration(settings.StreamContentIdleTimeout) * time.Second,
 		StreamLabel:              apiType,
 	})
+	trace.record(req, resp, apiType, proxyURL != "")
 	if err != nil {
 		logger.RecordTrafficContext(req.Context(), logger.TrafficLog{
 			RequestID: logger.RequestIDFromContext(req.Context()), AttemptID: logger.AttemptIDFromContext(req.Context()),

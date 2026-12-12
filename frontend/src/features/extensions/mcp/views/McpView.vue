@@ -4,6 +4,7 @@
     <div :class="!embedded && 'mcp-header-sticky'">
       <PageHeader :compact="embedded" title="MCP" description="集中管理工具服务器，按客户端启用与分发。开关自动保存，内容编辑后需点击保存。">
           <UiBadge v-if="dirty" color="warning" size="small" label>有未保存的修改</UiBadge>
+          <ExtensionTransfer scope="mcp" :disabled="dirty || saving || loading" @restored="loadList" />
           <UiButton variant="outlined" size="small" prepend-icon="mdi-refresh" :loading="loading" :disabled="saving" @click="reloadList">刷新</UiButton>
           <UiButton variant="tonal" size="small" prepend-icon="mdi-plus" :disabled="!editable" @click="openCreate">新增 MCP</UiButton>
           <UiButton color="primary" size="small" prepend-icon="mdi-content-save" :disabled="!editable || (!dirty && !needsSync)" :loading="saving" @click="saveList">{{ dirty ? '保存' : needsSync ? '重新分发' : '保存' }}</UiButton>
@@ -148,6 +149,7 @@ v-model="dialogOpen" :title="editingIndex === null && !editingSource ? '新增 M
 </template>
 
 <script setup lang="ts">
+import { ExtensionTransfer } from '@/features/extensions'
 defineProps<{ embedded?: boolean }>()
 import DraftGuard from '@/shared/components/overlay/DraftGuard.vue'
 import { useDraftSnapshot } from '@/shared/composables/useDraftSnapshot'

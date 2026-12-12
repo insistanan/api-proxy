@@ -28,7 +28,7 @@ COPY scripts/ ./scripts/
 COPY frontend/ ./frontend/
 COPY backend-go/ ./backend-go/
 
-# Makefile 负责构建前端、调用 copy-frontend.mjs，再编译嵌入资源的 Go 程序。
+# Makefile 负责构建前端至 Go 嵌入目录，再编译嵌入资源的 Go 程序。
 RUN if [ -n "${VERSION}" ]; then VERSION=${VERSION} make build; else make build; fi
 
 # 阶段 3：运行镜像只保留程序、证书和时区数据。

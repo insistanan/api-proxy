@@ -19,15 +19,11 @@ echo "🔖 Git提交: ${GIT_COMMIT}"
 echo ""
 
 # 检查前端构建产物是否存在
-if [ ! -d "../frontend/dist" ]; then
+if [ ! -s "frontend/dist/index.html" ]; then
     echo "❌ 前端构建产物不存在，请先构建前端："
     echo "   cd ../frontend && npm run build"
     exit 1
 fi
-
-# 复制前端资源（统一走 scripts/copy-frontend.mjs，对 cwd 免疫，避免嵌套 dist 历史 bug）
-echo "📦 复制前端资源..."
-node ../scripts/copy-frontend.mjs
 
 # 下载依赖
 echo "📥 下载 Go 依赖..."

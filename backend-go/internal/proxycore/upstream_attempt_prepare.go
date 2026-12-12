@@ -131,14 +131,18 @@ func (a UpstreamAttempt) retrySameCandidateRequest(
 	resp, err := SendRequest(req, upstreamCopy, a.EnvConfig, a.IsStream, a.APIType, proxyURL, a.Permit, a.RequestTimeoutOverride)
 	a.observeAvailabilityResponse(resp)
 	if err != nil {
+		if cancelErr := a.Context.Request.Context().Err(); cancelErr != nil {
+			return compatibilityRetryResult{PreparationStage: "send_request", Err: cancelErr}
+		}
 		errorType := "network"
+		status := 0
 		if upstreamcontrol.IsLocalError(err) {
 			errorType = "local_admission"
-		} else if a.Context.Request.Context().Err() != nil {
-			errorType = "client_cancelled"
+		} else if isTransportError(err) {
+			status = upstreamNetworkFailure(err).Status
 		}
 		finishAttempt(a.Context, a.LogContext, upstreamCopy, a.APIType, BindRequestLogID(a.Context), upstreamCopy.BaseURL, apiKey,
-			"failed", 0, false, time.Now(), errorType, err.Error(), true, a.IsStream, nil)
+			"failed", status, false, time.Now(), errorType, err.Error(), true, a.IsStream, nil)
 		return compatibilityRetryResult{PreparationStage: "send_request", Err: err}
 	}
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
@@ -147,12 +151,11 @@ func (a UpstreamAttempt) retrySameCandidateRequest(
 
 	body, readErr := readUpstreamErrorBody(resp)
 	if readErr != nil {
-		errorType := "read_body"
-		if a.Context.Request.Context().Err() != nil {
-			errorType = "client_cancelled"
+		if cancelErr := a.Context.Request.Context().Err(); cancelErr != nil {
+			return compatibilityRetryResult{PreparationStage: "read_body", Err: cancelErr}
 		}
 		finishAttempt(a.Context, a.LogContext, upstreamCopy, a.APIType, BindRequestLogID(a.Context), upstreamCopy.BaseURL, apiKey,
-			"failed", resp.StatusCode, false, time.Now(), errorType, readErr.Error(), true, a.IsStream, nil)
+			"failed", upstreamNetworkFailure(readErr).Status, false, time.Now(), "read_body", readErr.Error(), true, a.IsStream, nil)
 		// 读取中断：响应不完整，按网络故障处理，不返回截断 body。
 		return compatibilityRetryResult{PreparationStage: "read_body", Err: fmt.Errorf("读取重试响应体失败: %w", readErr)}
 	}

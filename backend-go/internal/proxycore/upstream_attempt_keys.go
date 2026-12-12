@@ -181,9 +181,8 @@ func (r *allKeysRunner) runURL(urlIdx int, urlResult urlhealth.Candidate) (Upstr
 		}
 	}
 
-	// 当前 BaseURL 的所有 Key 都失败，记录并尝试下一个 BaseURL
 	if r.EnvConfig.ShouldLog("info") && urlIdx < len(r.URLResults)-1 {
-		log.Printf("[%s-BaseURL] BaseURL %d/%d 所有 Key 失败，切换到下一个 BaseURL", r.APIType, urlIdx+1, len(r.URLResults))
+		log.Printf("[%s-BaseURL] BaseURL %d/%d 尝试结束，切换到下一个 BaseURL", r.APIType, urlIdx+1, len(r.URLResults))
 	}
 	return UpstreamAttemptResult{}, false
 }
@@ -353,12 +352,13 @@ func (r *allKeysRunner) handleSendError(err error, upstreamCopy *config.Upstream
 	if isTransportError(err) {
 		// BaseURL/网络传输层错误（DNS、连接拒绝、TLS 握手、超时等）：
 		// 换同 URL 下的其他 Key 无法恢复，直接跳过该 BaseURL 剩余 Key，且不污染单个 Key 指标。
-		lifecycle.finalizeFailed()
+		lifecycle.finalizeTransportFailure()
+		r.failover.lastFailoverError = upstreamNetworkFailure(err)
 		if r.MarkURLFailure != nil {
 			r.MarkURLFailure(currentBaseURL)
 		}
 		finishAttempt(r.Context, r.LogContext, r.Upstream, r.APIType, r.requestLogID, currentBaseURL, apiKey, "failed",
-			0, false, attemptStart, "network", err.Error(), true, r.IsStream, nil)
+			r.failover.lastFailoverError.Status, false, attemptStart, "network", err.Error(), true, r.IsStream, nil)
 		log.Printf("[%s-BaseURL] 警告: 传输层错误，跳过当前 BaseURL 剩余 Key: %v", r.APIType, err)
 		return candidateBreakURL()
 	}
@@ -390,18 +390,14 @@ func (r *allKeysRunner) handleErrorResponse(step candidateAttempt, resp *http.Re
 		return nil, candidateDone(newUpstreamAttemptResult(true, "", 0, nil, nil, cancelErr).withHealth(channelHealthNeutral)), false
 	}
 	if readErr != nil {
-		// 响应体读取中断：连接已不可靠，按渠道网络故障处理，
-		// 不把截断 body 用于错误分类或回给客户端。
+		// 非 2xx 已明确拒绝请求，保留请求内轮换，但不冷却 Key 或交付截断正文。
 		r.failover.lastError = fmt.Errorf("读取上游错误响应体失败: %w", readErr)
+		r.failover.lastFailoverError = upstreamNetworkFailure(readErr)
 		step.retries.MarkKeyFailed(apiKey)
-		r.ConfigManager.MarkKeyAsFailed(step.upstream, apiKey, r.APIType)
-		step.lifecycle.finalizeFailed()
-		if r.MarkURLFailure != nil {
-			r.MarkURLFailure(currentBaseURL)
-		}
+		step.recordAddressFailure()
 		finishAttempt(r.Context, r.LogContext, r.Upstream, r.APIType, r.requestLogID, currentBaseURL, apiKey, "failed",
-			http.StatusBadGateway, false, attemptStart, "read_body", readErr.Error(), true, r.IsStream, nil)
-		log.Printf("[%s-Key] 警告: 读取上游错误响应体失败 (状态: %d)，尝试下一个密钥: %v", r.APIType, resp.StatusCode, readErr)
+			r.failover.lastFailoverError.Status, false, attemptStart, "read_body", readErr.Error(), true, r.IsStream, nil)
+		log.Printf("[%s-BaseURL] 警告: 读取上游错误响应体失败 (状态: %d): %v", r.APIType, resp.StatusCode, readErr)
 		return nil, candidateRetry(), false
 	}
 	r.rememberAvailabilityFailure(resp, respBodyBytes)
@@ -417,6 +413,10 @@ func (r *allKeysRunner) handleErrorResponse(step candidateAttempt, resp *http.Re
 	var retrySucceeded bool
 	resp, respBodyBytes, retrySucceeded, aborted = step.retryCompatibility(resp, respBodyBytes, r.proxyURL, &r.capabilities)
 	if aborted != nil {
+		if aborted.Health == channelHealthFailure {
+			// 兼容重试已写入独立的请求日志，这里只收尾原候选。
+			return nil, step.failAddress(aborted.LastError), false
+		}
 		if skipLocalAdmissionCandidate(aborted.LastError, &r.failover, step.retries, apiKey) {
 			return nil, candidateRetry(), false
 		}
@@ -560,18 +560,10 @@ func (r *allKeysRunner) deliverSuccess(step candidateAttempt, resp *http.Respons
 					resp.StatusCode, false, attemptStart, "client_cancelled", cancelErr.Error(), false, r.IsStream, nil)
 				return candidateDone(newUpstreamAttemptResult(true, "", 0, nil, nil, cancelErr).withHealth(channelHealthNeutral))
 			}
-			r.failover.lastError = readErr
-			r.failover.lastFailoverError = &FailoverError{Status: http.StatusBadGateway, Body: []byte(`{"error":"读取上游响应失败"}`)}
-			step.retries.MarkKeyFailed(step.apiKey)
-			r.ConfigManager.MarkKeyAsFailed(step.upstream, step.apiKey, r.APIType)
-			step.lifecycle.finalizeFailed()
-			if r.MarkURLFailure != nil {
-				r.MarkURLFailure(step.baseURL)
-			}
 			finishAttempt(r.Context, r.LogContext, r.Upstream, r.APIType, r.requestLogID, step.baseURL, step.apiKey, "failed",
-				resp.StatusCode, false, attemptStart, "read_body", readErr.Error(), true, r.IsStream, nil)
-			log.Printf("[%s-Key] 警告: 读取上游响应体失败 (状态: %d)，尝试下一个密钥: %v", r.APIType, resp.StatusCode, readErr)
-			return candidateRetry()
+				upstreamNetworkFailure(readErr).Status, false, attemptStart, "read_body", readErr.Error(), true, r.IsStream, nil)
+			log.Printf("[%s-BaseURL] 警告: 读取上游响应体失败 (状态: %d): %v", r.APIType, resp.StatusCode, readErr)
+			return step.failAddress(readErr)
 		}
 		if sniffComplete && upstreamreq.IsUpstreamErrorEnvelope(sniff) {
 			r.closeBody(resp)
@@ -595,11 +587,7 @@ func (r *allKeysRunner) deliverSuccess(step candidateAttempt, resp *http.Respons
 		}
 	}
 
-	result, retry := step.deliverResponse(resp)
-	if retry {
-		return candidateRetry()
-	}
-	return candidateDone(result)
+	return step.deliverResponse(resp)
 }
 
 // finishCandidates 汇总所有 URL/Key 耗尽后的最终结果。

@@ -29,7 +29,7 @@ func newContentSafetySnapshotForTest(t *testing.T, settings config.ContentSafety
 	require.NoError(t, err, "创建个人信息检测器失败: %v", err)
 	credential, err := sensitive.NewCredentialDetector(settings.Credential)
 	require.NoError(t, err, "创建凭据检测器失败: %v", err)
-	return &contentSafetySnapshot{settings: settings, words: words, info: info, credential: credential}
+	return &contentSafetySnapshot{settings: settings, allow: buildAllowlistIndex(settings), words: words, info: info, credential: credential}
 }
 
 // TestSafetySegmentsMaskUserTextAcrossProtocols 锁定跨协议掩码契约：三种上游载荷形状

@@ -24,7 +24,7 @@ func TestGetDashboard_IncludesStripThoughtSignature(t *testing.T) {
 
 	const liveIndex = 1
 	cfg := config.Config{
-		Settings: config.SettingsConfig{Gateway: config.DefaultGatewaySettings()},
+		Settings: config.SettingsConfig{Gateway: config.DefaultGatewaySettings(), Schedules: config.DefaultScheduleSettings()},
 		GeminiUpstream: []config.UpstreamConfig{
 			{UpstreamIdentity: config.UpstreamIdentity{ID: "removed-gemini", Name: "removed-gemini"}, UpstreamScheduling: config.UpstreamScheduling{Status: config.ChannelStatusDeleted, MaxBranchConcurrency: config.DefaultBranchConcurrency}},
 			{UpstreamIdentity: config.UpstreamIdentity{Name: "gemini-test", ServiceType: "gemini", BaseURL: "https://example.com", APIKeys: []string{"test-key"}}, UpstreamScheduling: config.UpstreamScheduling{Status: config.ChannelStatusActive, MaxConcurrency: upstreamcontrol.DefaultConcurrency, MaxBranchConcurrency: config.DefaultBranchConcurrency}, UpstreamReasoning: config.UpstreamReasoning{StripThoughtSignature: true}},

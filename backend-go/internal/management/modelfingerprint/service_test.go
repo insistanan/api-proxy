@@ -49,7 +49,7 @@ func newFixtureService(t *testing.T, upstream config.UpstreamConfig) (*Service, 
 		upstream.ClientIdentityMode = config.ClientIdentityAPI
 	}
 	data, err := json.Marshal(config.Config{
-		Settings: config.SettingsConfig{Gateway: config.DefaultGatewaySettings()},
+		Settings: config.SettingsConfig{Gateway: config.DefaultGatewaySettings(), Schedules: config.DefaultScheduleSettings()},
 		Upstream: []config.UpstreamConfig{upstream}, ClientDisguiseByProtocol: map[string]string{"messages": config.ClientDisguiseClaudeCode, "responses": config.ClientDisguiseCodex},
 	})
 	require.NoError(t, err)

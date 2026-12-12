@@ -22,7 +22,8 @@ export const navigationGroups: NavigationGroup[] = [
       { label: 'Chat', to: '/channels/chat', description: '管理 OpenAI Chat 入口的渠道与模型分组。' },
       { label: 'Images', to: '/channels/images', description: '管理图片生成入口的渠道与输出设置。' },
       { label: 'Embeddings', to: '/channels/embeddings', description: '管理向量嵌入入口的渠道与输出维度。' },
-      { label: 'Decisions', to: '/channels/decisions', description: '管理决策入口的渠道与模型分组。' }
+      { label: 'Decisions', to: '/channels/decisions', description: '管理决策入口的渠道与模型分组。' },
+      { label: 'Search', to: '/channels/search', description: '管理联网搜索和网页正文读取渠道。' }
     ]
   },
   {

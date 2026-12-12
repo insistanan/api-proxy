@@ -7,6 +7,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -14,6 +15,15 @@ import (
 // ErrStreamIdleTimeout 流式响应空闲超时错误。
 // 当上游"TCP 通但流中长时间无数据"时由 idleTimeoutReader 返回，用于检测流中挂起。
 var ErrStreamIdleTimeout = errors.New("stream idle timeout: upstream sent no data for the idle timeout period")
+
+// ErrStreamRead 标记来自上游 Body.Read 的错误，包括不实现 net.Error 的 HTTP/2 流重置。
+var ErrStreamRead = errors.New("上游连接读取失败")
+
+type streamReadError struct{ cause error }
+
+func (e streamReadError) Error() string        { return e.cause.Error() }
+func (e streamReadError) Unwrap() error        { return e.cause }
+func (e streamReadError) Is(target error) bool { return target == ErrStreamRead }
 
 // StreamIdleControl 让协议层按流阶段切换空闲超时。
 // 正文逐字输出时模型不会长时间停顿，沉默超过正文超时即判定上游卡住；
@@ -59,25 +69,7 @@ func (c *StreamIdleControl) set(content bool) {
 	}
 }
 
-// newIdleTimeoutReader 包装 io.ReadCloser，在读操作时检测空闲超时。
-//
-// 背景：流式响应使用无整体超时的客户端（避免误杀思考模型的长静默期），
-// 导致"上游挂起（TCP 通但永不发数据）"时 handler 无限等待。
-// 本 reader 在每次 Read 时 select 空闲超时：底层 Read 阻塞期间若超过
-// idleTimeout 无数据，则关闭底层连接解阻塞，返回 ErrStreamIdleTimeout。
-//
-// 设计要点：
-//   - 计时基准是「最后一次实质进展」，不是本次 Read 的起点，也不是任意字节：
-//     SSE 注释行（行首 ":"）是上游保活，不产出内容，不能重置计时，
-//     否则上游只发 ":" 就能一直续命，直到客户端自己超时；
-//   - 默认值应保守（如 5 分钟），避免思考模型 1-2 分钟无输出被误杀；
-//   - 仅对流式响应启用，普通请求不走此包装；
-//   - 底层数据读入按 len(p) 分配的私有缓冲再 copy 给调用方：超时返回后
-//     stale goroutine 只写自己的缓冲，不会写入调用方已复用的 p（数据竞争）；
-//   - 超时后 reader 进入废弃态，后续 Read 直接返回 ErrStreamIdleTimeout，
-//     不再对已 Close 的底层并发起读（io.Reader 终态错误语义）。
-//     缓冲、结果通道和计时器跨成功读取复用；每次仍用 goroutine 隔离阻塞读取；
-//   - control 处于正文阶段时改用 contentTimeout；control 为 nil 时只按 idleTimeout 判定。
+// 流式正文按最后一次非注释数据计时，协议层可在读取阻塞期间调整期限。
 func newIdleTimeoutReader(inner io.ReadCloser, idleTimeout, contentTimeout time.Duration, control *StreamIdleControl, apiType string) io.ReadCloser {
 	if idleTimeout <= 0 {
 		return inner // 未配置空闲超时，直接透传
@@ -88,6 +80,7 @@ func newIdleTimeoutReader(inner io.ReadCloser, idleTimeout, contentTimeout time.
 		contentTimeout: contentTimeout,
 		control:        control,
 		apiType:        apiType,
+		closed:         make(chan struct{}),
 		lastData:       time.Now(),
 		lastProgress:   time.Now(),
 		atLineStart:    true,
@@ -100,10 +93,12 @@ type idleTimeoutReader struct {
 	contentTimeout time.Duration
 	control        *StreamIdleControl
 	apiType        string
-	// timedOut 标记空闲超时已发生（终态）。只在 Read 的调用方 goroutine
-	// 内读写（io.Reader 不约定并发调用），无需加锁。
-	timedOut bool
-	buffer   []byte
+	closed         chan struct{}
+	closeOnce      sync.Once
+	closeErr       error
+	// 单读者持有计时器和终态错误，Close 可以并发打断读取。
+	terminal error
+	request  chan int
 	done     chan readResult
 	timer    *time.Timer
 	// 只在 Read 调用方更新；失败时保留已收字节和静默时长，不记录正文。
@@ -143,6 +138,31 @@ type readResult struct {
 	err error
 }
 
+// 每条流只有一个读取任务。只有收到下次请求才复用私有缓冲，既不预读，
+// 也不会在超时后向调用方已复用的切片写入迟到数据。
+func (r *idleTimeoutReader) readLoop() {
+	var buf []byte
+	for {
+		select {
+		case <-r.closed:
+			return
+		case size := <-r.request:
+			if cap(buf) < size {
+				buf = make([]byte, size)
+			}
+			n, err := r.inner.Read(buf[:size])
+			select {
+			case r.done <- readResult{buf: buf[:n], err: err}:
+			case <-r.closed:
+				return
+			}
+			if err != nil {
+				return
+			}
+		}
+	}
+}
+
 func (r *idleTimeoutReader) currentTimeout() (time.Duration, bool) {
 	if r.control != nil && r.control.content.Load() {
 		return r.contentTimeout, true
@@ -151,27 +171,22 @@ func (r *idleTimeoutReader) currentTimeout() (time.Duration, bool) {
 }
 
 func (r *idleTimeoutReader) Read(p []byte) (int, error) {
-	if r.timedOut {
-		return 0, ErrStreamIdleTimeout
+	if r.terminal != nil {
+		return 0, r.terminal
 	}
-
-	// 私有缓冲：与调用方的 p 解耦，超时放弃读取后 stale goroutine
-	// 的迟到写入只会落在私有缓冲里，随 GC 回收。
 	if len(p) == 0 {
 		return 0, nil
 	}
-	if cap(r.buffer) < len(p) {
-		r.buffer = make([]byte, len(p))
+	if r.request == nil {
+		r.request = make(chan int)
+		r.done = make(chan readResult)
+		go r.readLoop()
 	}
-	buf := r.buffer[:len(p)]
-	if r.done == nil {
-		r.done = make(chan readResult, 1)
+	select {
+	case <-r.closed:
+		return 0, io.ErrClosedPipe
+	case r.request <- len(p):
 	}
-	done := r.done
-	go func() {
-		n, err := r.inner.Read(buf)
-		done <- readResult{buf: buf[:n], err: err}
-	}()
 
 	timeout, _ := r.currentTimeout()
 	// 首次计时也按最后一次实质进展算，避免前一个 Read 的保活字节白送一整段期限。
@@ -189,22 +204,39 @@ func (r *idleTimeoutReader) Read(p []byte) (int, error) {
 
 	for {
 		select {
-		case res := <-done:
+		case <-r.closed:
+			return 0, io.ErrClosedPipe
+		case res := <-r.done:
 			n := copy(p, res.buf)
+			now := time.Now()
+			previous := r.lastData
 			if n > 0 {
 				r.received += int64(n)
-				r.lastData = time.Now()
+				r.lastData = now
 				// 只有实质进展才重置空闲期限；SSE 注释保活不续命。
 				if r.isProgress(res.buf) {
-					r.lastProgress = time.Now()
+					r.lastProgress = now
 				}
 			}
 			if res.err != nil && !errors.Is(res.err, io.EOF) {
 				// socket 超时与本 reader 主动取消是两种故障；保留原始错误链。
 				timeout, _ := r.currentTimeout()
-				return n, fmt.Errorf("上游连接读取失败（已接收 %d 字节，连续 %s 未收到数据，空闲上限 %s）: %w",
-					r.received, time.Since(r.lastData).Round(time.Millisecond), timeout, res.err)
+				gap := now.Sub(previous).Truncate(time.Millisecond)
+				var detail string
+				switch {
+				case n > 0:
+					detail = fmt.Sprintf("本次读取返回 %d 字节并同时报错", n)
+				case gap == 0 && r.received == 0:
+					detail = "尚未收到响应正文"
+				case gap == 0:
+					detail = "距上次读取数据不足 1 毫秒"
+				default:
+					detail = fmt.Sprintf("连续 %s 未收到数据", gap)
+				}
+				res.err = streamReadError{fmt.Errorf("%s（已接收 %d 字节，%s，空闲上限 %s）: %w",
+					ErrStreamRead, r.received, detail, timeout, res.err)}
 			}
+			r.terminal = res.err
 			return n, res.err
 		case <-changed:
 			// 阶段切换后按最后一次实质进展重算期限，已超出新期限时立即判定。
@@ -219,18 +251,25 @@ func (r *idleTimeoutReader) Read(p []byte) (int, error) {
 				continue
 			}
 			// 空闲超时：关闭底层连接以解阻塞 pending Read，返回超时错误。
+			phase := "流式响应"
 			if content {
-				log.Printf("[%s-Stream-IdleTimeout] 警告: 正文输出中断（距上次实质进展已 %.0f 秒，期间仅收到保活），判定上游卡住，已中止流", r.apiType, timeout.Seconds())
-			} else {
-				log.Printf("[%s-Stream-IdleTimeout] 警告: 流式响应空闲超时（距上次实质进展已 %.0f 秒，期间仅收到保活），判定上游挂起，已中止流", r.apiType, timeout.Seconds())
+				phase = "正文输出"
 			}
-			r.timedOut = true
-			_ = r.inner.Close()
-			return 0, ErrStreamIdleTimeout
+			log.Printf("[%s-Stream-IdleTimeout] %s空闲超时，已接收 %d 字节，距上次实质进展 %s，空闲上限 %s，已中止流",
+				r.apiType, phase, r.received, time.Since(r.lastProgress).Round(time.Millisecond), timeout)
+			r.terminal = ErrStreamIdleTimeout
+			if err := r.Close(); err != nil {
+				r.terminal = errors.Join(r.terminal, err)
+			}
+			return 0, r.terminal
 		}
 	}
 }
 
 func (r *idleTimeoutReader) Close() error {
-	return r.inner.Close()
+	r.closeOnce.Do(func() {
+		close(r.closed)
+		r.closeErr = r.inner.Close()
+	})
+	return r.closeErr
 }

@@ -26,7 +26,7 @@ func newCatalogRouter(t *testing.T) *gin.Engine {
 		return result
 	}
 	cfg := config.Config{
-		Settings:     config.SettingsConfig{Gateway: config.DefaultGatewaySettings()},
+		Settings:     config.SettingsConfig{Gateway: config.DefaultGatewaySettings(), Schedules: config.DefaultScheduleSettings()},
 		MessagePools: pools("alpha", "beta", "shared"), ChatPools: pools("chat-only", "shared"),
 		ResponsesPools: pools("responses-only"), GeminiPools: pools("gemini-a", "gemini-b", "shared"),
 		FreeChannels: &config.FreeChannelsConfig{Kilo: config.KiloFreeConfig{Enabled: true, Models: []string{"vendor/model"}}},

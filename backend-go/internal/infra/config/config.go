@@ -401,7 +401,8 @@ func DefaultContentSafetyConfig() ContentSafetyConfig {
 
 // Config 配置结构
 type Config struct {
-	SchemaVersion int `json:"schemaVersion"`
+	Search        *SearchSettings `json:"search,omitempty"`
+	SchemaVersion int             `json:"schemaVersion"`
 	// HistoricalKeysPending 表示配置已提交，完整历史 Key 快照尚待同步到指标库。
 	// 同步成功即移除此标记及磁盘中的历史 Key，重启期间不能合并旧数据库覆盖它。
 	HistoricalKeysPending bool `json:"historicalKeysPending,omitempty"`
@@ -517,6 +518,10 @@ func (cm *ConfigManager) GetConfig() Config {
 // cloneConfig 隔离读取结果与写入候选；来源须为已发布快照或持锁的事务配置。
 func cloneConfig(current Config) Config {
 	cloned := current
+	if current.Search != nil {
+		search := current.Search.Clone()
+		cloned.Search = &search
+	}
 	cloned.FuzzyModeByProtocol = maps.Clone(current.FuzzyModeByProtocol)
 	cloned.CircuitBreakerByProtocol = maps.Clone(current.CircuitBreakerByProtocol)
 	cloned.ClientDisguiseByProtocol = maps.Clone(current.ClientDisguiseByProtocol)

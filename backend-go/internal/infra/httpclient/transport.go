@@ -16,11 +16,10 @@ import (
 	"insistanan/api-proxy/internal/infra/config"
 )
 
-// keepalive 空闲 15 秒后每 10 秒探测，连续 3 次无应答（约 45 秒）即断开半开连接。
-// 对端内核会应答探测，模型长时间思考不会被误判；配置代理时只覆盖到代理这一跳。
+// 给短时丢包留出约两分钟的探测窗口。使用出站代理时仅覆盖到代理这一跳。
 var upstreamDialer = &net.Dialer{
 	Timeout:         30 * time.Second,
-	KeepAliveConfig: net.KeepAliveConfig{Enable: true, Idle: 15 * time.Second, Interval: 10 * time.Second, Count: 3},
+	KeepAliveConfig: net.KeepAliveConfig{Enable: true, Idle: 30 * time.Second, Interval: 15 * time.Second, Count: 6},
 }
 
 type dialFunc func(ctx context.Context, network, address string) (net.Conn, error)
@@ -52,12 +51,17 @@ var upstreamDial = preferIPv4(upstreamDialer.DialContext)
 // ErrResponseHeaderTimeout 与客户端取消分开，调用方可以识别上游阶段超时。
 var ErrResponseHeaderTimeout error = responseHeaderTimeoutError{}
 
-// sent/total 仅在请求体未传完时非零，用于区分上传停滞与上游迟迟不回响应头。
-type responseHeaderTimeoutError struct{ sent, total int64 }
+type responseHeaderTimeoutError struct {
+	phase       string
+	sent, total int64
+}
 
 func (e responseHeaderTimeoutError) Error() string {
-	if e.total > 0 && e.sent < e.total {
+	if e.phase == "上传请求" && e.total > 0 && e.sent < e.total {
 		return fmt.Sprintf("上游发送至响应头阶段超时（请求体上传停滞于 %d/%d 字节）", e.sent, e.total)
+	}
+	if e.phase != "" {
+		return fmt.Sprintf("上游发送至响应头阶段超时（%s）", e.phase)
 	}
 	return "上游发送至响应头阶段超时"
 }
@@ -73,16 +77,24 @@ func newTransport(opts ClientOptions) (http.RoundTripper, error) {
 	if err != nil {
 		return nil, err
 	}
+	// 明文 HTTP 用 HTTP/1.1，HTTPS 由 ALPN 协商。显式启用以兼容自定义拨号和 TLS 配置。
+	var protocols http.Protocols
+	protocols.SetHTTP1(true)
+	protocols.SetHTTP2(true)
 	transport := &http.Transport{
-		Proxy: proxy, DialContext: upstreamDial,
+		Protocols: &protocols,
+		Proxy:     proxy, DialContext: upstreamDial,
 		MaxIdleConns: 100, MaxIdleConnsPerHost: 10, IdleConnTimeout: 90 * time.Second,
 		// 上行被大请求体占满时握手包会排队，15 秒容易误判。
 		TLSHandshakeTimeout: 30 * time.Second, ResponseHeaderTimeout: opts.ResponseHeaderTimeout,
 		ExpectContinueTimeout: time.Second,
-		// 部分代理的 HTTP/2 响应头超时行为不稳定，沿用 HTTP/1.1 传输约定。
-		TLSClientConfig: &tls.Config{NextProtos: []string{"http/1.1"}, InsecureSkipVerify: opts.InsecureSkipVerify},
+		TLSClientConfig:       &tls.Config{InsecureSkipVerify: opts.InsecureSkipVerify},
 	}
 	if opts.IsStream {
+		// 流式的响应头预算由 responseHeaderTransport 统一计时，避免两套计时器竞争。
+		transport.ResponseHeaderTimeout = 0
+		// HTTP/2 的流控帧也要写入共享连接。限制持续无写入进展的时间，不限制模型思考。
+		transport.HTTP2 = &http.HTTP2Config{WriteByteTimeout: opts.ResponseHeaderTimeout}
 		transport.MaxIdleConns = 200
 		transport.MaxIdleConnsPerHost = 20
 		transport.IdleConnTimeout = 120 * time.Second
@@ -117,14 +129,17 @@ type responseHeaderTransport struct {
 
 func (t *responseHeaderTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	ctx, cancel := context.WithCancelCause(req.Context())
-	budget := &headerBudget{timeout: t.timeout, total: req.ContentLength, lastProgress: time.Now()}
+	budget := &headerBudget{timeout: t.timeout, total: req.ContentLength, lastProgress: time.Now(), phase: "获取连接"}
 	budget.timer = time.AfterFunc(t.timeout, func() { budget.expire(cancel) })
 	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+		GotConn: func(httptrace.GotConnInfo) {
+			budget.advance("上传请求", 0)
+		},
 		WroteRequest: func(info httptrace.WroteRequestInfo) {
 			if info.Err == nil {
 				// Body.Read 只是把正文交给 Transport；最后一段还可能等待网络写入。
 				// 真正写完后再给完整的响应头等待预算。
-				budget.progress(0)
+				budget.advance("等待响应头", 0)
 			}
 		},
 	})
@@ -164,18 +179,20 @@ type headerBudget struct {
 	mu           sync.Mutex
 	timer        *time.Timer
 	timeout      time.Duration
+	phase        string
 	total        int64
 	sent         int64
 	lastProgress time.Time
 	done         bool
 }
 
-func (b *headerBudget) progress(n int) {
+func (b *headerBudget) advance(phase string, n int) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.done {
 		return
 	}
+	b.phase = phase
 	b.sent += int64(n)
 	b.lastProgress = time.Now()
 	b.timer.Reset(b.timeout)
@@ -185,6 +202,7 @@ func (b *headerBudget) restart() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.sent = 0
+	b.phase = "获取连接"
 }
 
 func (b *headerBudget) expire(cancel context.CancelCauseFunc) {
@@ -199,11 +217,7 @@ func (b *headerBudget) expire(cancel context.CancelCauseFunc) {
 		return
 	}
 	b.done = true
-	if b.total > 0 && b.sent < b.total {
-		cancel(responseHeaderTimeoutError{sent: b.sent, total: b.total})
-		return
-	}
-	cancel(ErrResponseHeaderTimeout)
+	cancel(responseHeaderTimeoutError{phase: b.phase, sent: b.sent, total: b.total})
 }
 
 func (b *headerBudget) finish() {
@@ -221,7 +235,7 @@ type progressBody struct {
 func (b *progressBody) Read(p []byte) (int, error) {
 	n, err := b.ReadCloser.Read(p)
 	if n > 0 {
-		b.budget.progress(n)
+		b.budget.advance("上传请求", n)
 	}
 	return n, err
 }

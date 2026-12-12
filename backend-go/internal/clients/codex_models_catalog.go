@@ -3,10 +3,13 @@ package clients
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"slices"
 	"sort"
@@ -149,6 +152,7 @@ type CodexModelView struct {
 	Priority              int      `json:"priority"`
 	Visibility            string   `json:"visibility"`
 	Builtin               bool     `json:"builtin"`
+	BuiltinModified       bool     `json:"builtinModified"`
 }
 
 type codexCatalogWriteResult struct {
@@ -164,12 +168,38 @@ func upsertCodexModelCatalog(modelsPath string, input codexModelUpsertInput, bui
 	if err := catalog.upsertModel(input, builtin); err != nil {
 		return codexCatalogWriteResult{}, err
 	}
-	catalog.ensureBuiltinEntries(builtin)
+	if _, err := catalog.syncBuiltinEntries(builtin); err != nil {
+		return codexCatalogWriteResult{}, err
+	}
 	encoded, err := catalog.encode()
 	if err != nil {
 		return codexCatalogWriteResult{}, fmt.Errorf("编码 models.json 失败: %w", err)
 	}
 	return codexCatalogWriteResult{previous: catalog.raw, data: encoded}, nil
+}
+
+// syncCodexModelCatalog 只刷新内置条目；目录不存在或为空时不做任何写入
+// （此时 Codex 直接使用自带清单，无需快照）。
+func syncCodexModelCatalog(modelsPath string, builtin *codexBuiltinCatalog) (codexCatalogWriteResult, bool, error) {
+	catalog, err := readCodexModelCatalog(modelsPath)
+	if err != nil {
+		return codexCatalogWriteResult{}, false, err
+	}
+	if !catalog.exists || len(catalog.entries) == 0 {
+		return codexCatalogWriteResult{}, false, nil
+	}
+	changed, err := catalog.syncBuiltinEntries(builtin)
+	if err != nil {
+		return codexCatalogWriteResult{}, false, err
+	}
+	if !changed {
+		return codexCatalogWriteResult{}, false, nil
+	}
+	encoded, err := catalog.encode()
+	if err != nil {
+		return codexCatalogWriteResult{}, false, fmt.Errorf("编码 models.json 失败: %w", err)
+	}
+	return codexCatalogWriteResult{previous: catalog.raw, data: encoded}, true, nil
 }
 
 // deleteCodexModelCatalog 删除条目，第二返回值表示删除后目录是否为空
@@ -245,24 +275,61 @@ func (catalog *codexModelCatalog) findModel(slug string) (codexModelEntryMeta, e
 }
 
 func (catalog *codexModelCatalog) modelViews(builtin *codexBuiltinCatalog) []CodexModelView {
+	state := catalog.builtinSyncEntries()
 	views := make([]CodexModelView, 0, len(catalog.entries))
 	for _, entry := range catalog.entries {
 		meta, err := codexCatalogEntryMeta(entry)
 		if err != nil {
 			continue
 		}
-		views = append(views, meta.view(builtin != nil && builtin.has(meta.Slug)))
+		view := meta.view(builtin != nil && builtin.has(meta.Slug))
+		if recorded := state[meta.Slug]; recorded != "" {
+			view.BuiltinModified = recorded != codexEntryDigest(entry)
+		}
+		views = append(views, view)
 	}
 	sort.Slice(views, func(i, j int) bool { return views[i].Slug < views[j].Slug })
 	return views
 }
 
-// ensureBuiltinEntries 补齐缺失的内置条目，返回是否有新增。
+// codexBuiltinSyncField 是 models.json 顶层私有字段，记录上次同步时各内置条目的内容摘要。
+// Codex 读取模型目录时忽略未知字段，该字段只用于判断条目是否被用户改过。
+const codexBuiltinSyncField = "api_proxy_builtin_sync"
+
+type codexBuiltinSyncDoc struct {
+	Entries map[string]string `json:"entries"`
+}
+
+// syncBuiltinEntries 用最新内置清单刷新内置条目并补齐缺失项，返回文件内容是否变化。
+// 条目内容与上次同步记录一致（旧数据没有记录时要求与最新条目完全一致）视为未修改，
+// 直接替换成最新条目；用户改过的条目保留并清除其同步记录，自定义条目不动。
 // model_catalog_json 对 Codex 是整体替换语义：设置后未写入的内置模型将不可见，
-// 因此每次写入都保证内置清单完整；已存在的同 slug 条目保持不动（尊重用户手工修改）。
-func (catalog *codexModelCatalog) ensureBuiltinEntries(builtin *codexBuiltinCatalog) bool {
+// 因此每次写入都保证内置清单完整。
+func (catalog *codexModelCatalog) syncBuiltinEntries(builtin *codexBuiltinCatalog) (bool, error) {
 	if builtin == nil {
-		return false
+		return false, nil
+	}
+	state := catalog.builtinSyncEntries()
+	firstSync := len(state) == 0
+	next := make(map[string]string, len(builtin.index))
+	changed := false
+	for index, entry := range catalog.entries {
+		meta, err := codexCatalogEntryMeta(entry)
+		if err != nil {
+			continue
+		}
+		latest, ok := builtin.index[meta.Slug]
+		if !ok {
+			continue
+		}
+		if !codexBuiltinEntryUnmodified(entry, state[meta.Slug], firstSync) {
+			continue
+		}
+		if !bytes.Equal(bytes.TrimSpace(entry), bytes.TrimSpace(latest)) {
+			catalog.entries[index] = latest
+			changed = true
+		}
+		next[meta.Slug] = codexEntryDigest(latest)
 	}
 	existing := make(map[string]struct{}, len(catalog.entries))
 	for _, entry := range catalog.entries {
@@ -270,7 +337,6 @@ func (catalog *codexModelCatalog) ensureBuiltinEntries(builtin *codexBuiltinCata
 			existing[meta.Slug] = struct{}{}
 		}
 	}
-	changed := false
 	for _, entry := range builtin.entries {
 		meta, err := codexCatalogEntryMeta(entry)
 		if err != nil {
@@ -280,9 +346,111 @@ func (catalog *codexModelCatalog) ensureBuiltinEntries(builtin *codexBuiltinCata
 			continue
 		}
 		catalog.entries = append(catalog.entries, entry)
+		next[meta.Slug] = codexEntryDigest(entry)
 		changed = true
 	}
-	return changed
+	if !maps.Equal(state, next) {
+		if err := catalog.setBuiltinSyncEntries(next); err != nil {
+			return false, err
+		}
+		changed = true
+	}
+	return changed, nil
+}
+
+// builtinPendingUpdates 统计下次同步会更新或补齐的内置条目数（自定义条目不计）。
+func (catalog *codexModelCatalog) builtinPendingUpdates(builtin *codexBuiltinCatalog) int {
+	if builtin == nil || !catalog.exists || len(catalog.entries) == 0 {
+		return 0
+	}
+	state := catalog.builtinSyncEntries()
+	firstSync := len(state) == 0
+	count := 0
+	seen := make(map[string]struct{}, len(catalog.entries))
+	for _, entry := range catalog.entries {
+		meta, err := codexCatalogEntryMeta(entry)
+		if err != nil {
+			continue
+		}
+		seen[meta.Slug] = struct{}{}
+		latest, ok := builtin.index[meta.Slug]
+		if !ok {
+			continue
+		}
+		if !codexBuiltinEntryUnmodified(entry, state[meta.Slug], firstSync) {
+			continue
+		}
+		if !bytes.Equal(bytes.TrimSpace(entry), bytes.TrimSpace(latest)) {
+			count++
+		}
+	}
+	for _, entry := range builtin.entries {
+		if meta, err := codexCatalogEntryMeta(entry); err == nil {
+			if _, ok := seen[meta.Slug]; !ok {
+				count++
+			}
+		}
+	}
+	return count
+}
+
+// codexBuiltinEntryUnmodified 判断内置条目是否仍未被用户修改：
+// 首次同步（没有同步记录）时视为未修改，把旧数据一次性对齐到当前内置清单；
+// 之后比较内容摘要，摘要不一致说明用户改过，保留原条目。
+func codexBuiltinEntryUnmodified(entry json.RawMessage, recordedDigest string, firstSync bool) bool {
+	if firstSync {
+		return true
+	}
+	digest := codexEntryDigest(entry)
+	if digest == "" {
+		return false
+	}
+	return recordedDigest == digest
+}
+
+// codexEntryDigest 对条目做稳定摘要：解析后重新序列化（键排序、去空白），
+// 避免仅因格式差异判定为用户修改。
+func codexEntryDigest(raw json.RawMessage) string {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	var value any
+	if err := decoder.Decode(&value); err != nil {
+		return ""
+	}
+	normalized, err := json.Marshal(value)
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(normalized)
+	return hex.EncodeToString(sum[:])
+}
+
+func (catalog *codexModelCatalog) builtinSyncEntries() map[string]string {
+	raw, ok := catalog.doc[codexBuiltinSyncField]
+	if !ok {
+		return map[string]string{}
+	}
+	var doc codexBuiltinSyncDoc
+	if err := json.Unmarshal(raw, &doc); err != nil || doc.Entries == nil {
+		return map[string]string{}
+	}
+	return doc.Entries
+}
+
+func (catalog *codexModelCatalog) setBuiltinSyncEntries(entries map[string]string) error {
+	if catalog.doc == nil {
+		catalog.doc = map[string]json.RawMessage{}
+	}
+	if len(entries) == 0 {
+		delete(catalog.doc, codexBuiltinSyncField)
+		return nil
+	}
+	encoded, err := json.Marshal(codexBuiltinSyncDoc{Entries: entries})
+	if err != nil {
+		return fmt.Errorf("编码内置同步状态失败: %w", err)
+	}
+	catalog.doc[codexBuiltinSyncField] = encoded
+	return nil
 }
 
 // upsertModel 按 slug 新增或更新条目：
@@ -302,6 +470,11 @@ func (catalog *codexModelCatalog) upsertModel(input codexModelUpsertInput, built
 
 	if builtin == nil {
 		return fmt.Errorf("内置模型清单不可用，无法为新条目复制 model_messages")
+	}
+	// 新增内置同名条目时直接使用官方定义，避免自定义骨架覆盖内置模型。
+	if entry, ok := builtin.index[input.Slug]; ok {
+		catalog.entries = append(catalog.entries, entry)
+		return nil
 	}
 	messages, err := builtin.modelMessages()
 	if err != nil {
@@ -383,6 +556,10 @@ func (catalog *codexModelCatalog) deleteModel(slug string) error {
 		}
 		if meta.Slug == slug {
 			catalog.entries = append(catalog.entries[:index], catalog.entries[index+1:]...)
+			if state := catalog.builtinSyncEntries(); len(state) > 0 {
+				delete(state, slug)
+				return catalog.setBuiltinSyncEntries(state)
+			}
 			return nil
 		}
 	}

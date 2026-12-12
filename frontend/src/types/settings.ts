@@ -18,7 +18,7 @@ export interface AppSettings {
   gateway: GatewaySettings
   /** 通用提示词版本库：可一键写入各智能体客户端的全局提示词文件 */
   prompts: PromptSettings
-  /** 项目 Skills 目录与 Git 同步设置 */
+  /** 项目 Skills 目录 */
   extensions?: ExtensionsSettings
 }
 
@@ -72,6 +72,8 @@ export interface CacheKeepaliveSchedule {
   channelName: string
   enabled: boolean
   paused: boolean
+  /** 仅用于提交删除；服务端读取时不会返回。 */
+  deleted?: boolean
   intervalSeconds: number
   maxAttempts: number
   maxIdleMinutes: number
@@ -94,46 +96,9 @@ export interface FingerprintScheduleStatus {
   checked: number
 }
 
-/** 项目 Skills 目录与 Git 仓库 */
+/** 项目 Skills 目录 */
 export interface ExtensionsSettings {
   skillsDir: string
-  skillsRepoUrl: string
-}
-
-export interface ExtensionsGitStatus {
-  migration?: { source: string; target: string; stage: string; recordPath: string }
-  exportFiles?: string[]
-  exportExcluded?: { path: string; reason: string }[]
-  exportRevision?: string
-  exportError?: string
-  gitAvailable: boolean
-  skillsDir: string
-  repoUrl: string
-  dirExists: boolean
-  isGitRepo: boolean
-  branch?: string
-  remoteUrl?: string
-  dirty: boolean
-  changedFiles?: string[]
-  changeGroups?: Array<{
-    skill?: string
-    files: Array<{ path: string; kind: 'added' | 'modified' | 'deleted' | 'conflict' }>
-  }>
-  ahead: number
-  behind: number
-  hasCommits: boolean
-  error?: string
-}
-
-export interface ExtensionsGitSyncResponse {
-  status: ExtensionsGitStatus
-  message?: string
-  skillsReport?: {
-    synced: number
-    removed: number
-    skipped: number
-    errors?: string[]
-  }
 }
 
 /** 通用提示词版本库 */

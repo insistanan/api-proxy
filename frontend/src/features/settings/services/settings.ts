@@ -7,8 +7,6 @@ import type {
   ClientDisguiseIdentity,
   ClientDisguiseProtocol,
   ClientDisguiseStatus,
-  ExtensionsGitStatus,
-  ExtensionsGitSyncResponse,
   ModelSuggestion,
   AIChannelOption,
   ScheduleConfig,
@@ -83,20 +81,4 @@ export const settingsApi = {
     await apiJSON('/settings/client-disguise', 'PUT', { protocol, identity })
   },
 
-  // 获取项目 Skills 目录 Git 状态
-  getExtensionsGitStatus: apiEndpoint<ExtensionsGitStatus>('/extensions/git/status'),
-
-  async initExtensionsGit(repoUrl?: string): Promise<ExtensionsGitSyncResponse> {
-    return apiJSON('/extensions/git/init', 'POST', { repoUrl: repoUrl ?? '' })
-  },
-
-  async cloneExtensionsGit(repoUrl?: string): Promise<ExtensionsGitSyncResponse> {
-    return apiJSON('/extensions/git/clone', 'POST', { repoUrl: repoUrl ?? '' })
-  },
-
-  pullExtensionsGit: apiEndpoint<ExtensionsGitSyncResponse>('/extensions/git/pull', 'POST'),
-
-  async pushExtensionsGit(message: string, exportRevision: string): Promise<ExtensionsGitSyncResponse> {
-    return apiJSON('/extensions/git/push', 'POST', { message, exportRevision })
-  }
 }

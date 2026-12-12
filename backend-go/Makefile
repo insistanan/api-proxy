@@ -17,7 +17,7 @@ GREEN=\033[0;32m
 YELLOW=\033[0;33m
 NC=\033[0m # No Color
 
-.PHONY: help dev build run clean install-air test check copy-frontend
+.PHONY: help dev build run clean install-air test check
 
 # 默认目标 - 显示帮助
 help:
@@ -30,7 +30,6 @@ help:
 	@echo "$(YELLOW)构建命令:$(NC)"
 	@echo "  make build        - 构建生产版本"
 	@echo "  make run          - 直接运行 (自动复制前端)"
-	@echo "  make copy-frontend- 复制前端资源"
 	@echo "  make clean        - 清理构建文件"
 	@echo ""
 	@echo "$(YELLOW)测试命令:$(NC)"
@@ -63,19 +62,19 @@ dev-with-env:
 	@ENV_MODE=development air
 
 # 构建生产版本
-build: copy-frontend
+build:
 	@echo "$(GREEN)📦 构建生产版本...$(NC)"
 	@CGO_ENABLED=0 go build -ldflags="$(LDFLAGS) -s -w" -o $(BUILD_DIR)/$(BINARY_NAME) $(MAIN_PATH)
 	@echo "$(GREEN)✅ 构建完成: $(BUILD_DIR)/$(BINARY_NAME)$(NC)"
 
 # 构建当前平台版本
-build-local: copy-frontend
+build-local:
 	@echo "$(GREEN)📦 构建本地版本...$(NC)"
 	@go build -o $(BINARY_NAME) $(MAIN_PATH)
 	@echo "$(GREEN)✅ 构建完成: ./$(BINARY_NAME)$(NC)"
 
 # 直接运行 (带版本信息)
-run: copy-frontend
+run:
 	@echo "$(GREEN)▶️  直接运行...$(NC)"
 	@go run -ldflags="$(LDFLAGS)" $(MAIN_PATH)
 
@@ -108,11 +107,6 @@ clean:
 	@rm -f coverage.out coverage.html
 	@rm -f build-errors.log
 	@echo "$(GREEN)✅ 清理完成$(NC)"
-
-# 通过统一脚本复制已有的前端产物；路径由脚本位置确定，不依赖当前工作目录。
-copy-frontend:
-	@echo "$(GREEN)📦 复制前端资源...$(NC)"
-	@node ../scripts/copy-frontend.mjs
 
 # 代码格式化
 fmt:

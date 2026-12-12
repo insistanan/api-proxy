@@ -29,7 +29,9 @@ func setCodexDefaultModel(ctx context.Context, configPath, modelsPath, slug, rea
 	switch {
 	case findErr == nil:
 		if builtinErr == nil {
-			catalogChanged = catalog.ensureBuiltinEntries(builtin)
+			if catalogChanged, err = catalog.syncBuiltinEntries(builtin); err != nil {
+				return err
+			}
 		}
 	case builtinErr != nil:
 		return findErr
@@ -40,7 +42,9 @@ func setCodexDefaultModel(ctx context.Context, configPath, modelsPath, slug, rea
 			return findErr
 		}
 	default:
-		catalogChanged = catalog.ensureBuiltinEntries(builtin)
+		if catalogChanged, err = catalog.syncBuiltinEntries(builtin); err != nil {
+			return err
+		}
 		if meta, findErr = catalog.findModel(slug); findErr != nil {
 			return findErr
 		}

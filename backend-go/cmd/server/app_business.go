@@ -3,7 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
-	adminextensions "insistanan/api-proxy/internal/api/admin/extensions"
+	apiclients "insistanan/api-proxy/internal/api/clients"
 	"insistanan/api-proxy/internal/clients"
 	"insistanan/api-proxy/internal/clients/history"
 	"insistanan/api-proxy/internal/clients/plugins"
@@ -94,6 +94,7 @@ func (a *app) initClients(gateCaller *llmgate.Caller) error {
 		return config.ResolveSkillsDir(a.cfgManager.GetSettings().Extensions.SkillsDir)
 	}
 	a.skillsAPI = clients.NewSkillsAPI(skillsDirFn)
+	apiclients.RefreshOfficial(a.envCfg, a.cfgManager)
 	a.registerWorker("技能翻译任务", a.skillsAPI.CloseSkillTranslations)
 	a.skillTranslator = newSkillTranslator(gateCaller)
 
@@ -103,7 +104,6 @@ func (a *app) initClients(gateCaller *llmgate.Caller) error {
 		logInitf(a.envCfg, "[Skills-Sync] 启动同步完成: synced=%d removed=%d skipped=%d errors=%d", report.Synced, report.Removed, report.Skipped, len(report.Errors))
 	}
 	a.registerWorker("Skills 定期补齐与收集", a.skillsAPI.StartMaintenance(a.cfgManager.GetScheduleSettings))
-	a.extensionsGitAPI = adminextensions.NewExtensionsGitAPI(a.cfgManager, a.skillsAPI)
 	return nil
 }
 

@@ -1,6 +1,6 @@
 <template>
   <AppDialog :model-value="modelValue" :title="entry ? '编辑卡片' : kind === 'text' ? '新建文本卡片' : '新建待办事项'" size="lg" :busy="saving" :confirm="{ text: '保存', loading: saving, disabled: !dirty || !valid || committed }" @update:model-value="close" @confirm="save">
-    <div class="space-y-4">
+    <div class="relative space-y-4" @dragenter="onDragEnter" @dragover="onDragOver" @dragleave="onDragLeave" @drop="onDrop">
       <UiAlert v-if="error" type="error">{{ error }}</UiAlert>
       <template v-if="draft.kind === 'todo'">
         <UiInput v-model="draft.title" label="标题（可选）" placeholder="要做什么？" :maxlength="200" :disabled="saving || committed" />
@@ -27,8 +27,9 @@
       <div class="flex flex-wrap items-center gap-3">
         <UiButton prepend-icon="mdi-paperclip" variant="outlined" :disabled="saving" @click="fileInput?.click()">添加附件</UiButton>
         <input ref="fileInput" type="file" multiple :accept="memoAccept" class="hidden" aria-label="选择附件" :disabled="saving" @change="chooseFiles" />
-        <p class="text-xs text-muted-foreground">图片、Markdown、Word、Excel、PowerPoint、MP3、MP4、HTML · 最多 20 个，单个 100 MiB</p>
+        <p class="text-xs text-muted-foreground">图片、Markdown、Word、Excel、PowerPoint、MP3、MP4、HTML · 最多 20 个，单个 100 MiB · 可直接拖拽</p>
       </div>
+      <div v-if="dragging" class="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-control border-2 border-dashed border-primary bg-background/85 text-sm font-medium text-primary">松开以添加附件</div>
     </div>
   </AppDialog>
   <DraftGuard :dirty="modelValue && dirty && !committed" :busy="saving" guard-updates />
@@ -62,6 +63,7 @@ const emit = defineEmits<{ 'update:modelValue': [value: boolean]; saved: [entry:
 const draft = ref<MemoInput>({ kind: props.kind, title: '', category: '', content: '', status: props.kind === 'todo' ? 'pending' : '' })
 const kept = ref<Attachment[]>([]), files = ref<{ file: File; preview: string }[]>([])
 const error = ref(''), saving = ref(false), committed = ref(false), fileInput = ref<HTMLInputElement>()
+const dragging = ref(false)
 const controller = new AbortController()
 const { dirty, markSaved } = useDraftSnapshot(() => [draft.value, kept.value.map(item => item.id), files.value.map(item => [item.file.name, item.file.size, item.file.lastModified])])
 const { askConfirm, dialog: confirmDialog } = useConfirm()
@@ -72,23 +74,50 @@ watch(() => props.modelValue, open => {
   const entry = props.entry
   draft.value = entry ? { kind: entry.kind, title: entry.title, category: entry.category, content: entry.content, status: entry.status } : { kind: props.kind, title: '', category: '', content: '', status: props.kind === 'todo' ? 'pending' : '' }
   kept.value = entry ? [...entry.attachments] : []
-  clearFiles(); error.value = ''; committed.value = false; markSaved()
+  clearFiles(); error.value = ''; committed.value = false; dragging.value = false; markSaved()
 }, { immediate: true })
 function clearFiles() { for (const item of files.value) if (item.preview) URL.revokeObjectURL(item.preview); files.value = [] }
 function removeFile(index: number) { const [item] = files.value.splice(index, 1); if (item?.preview) URL.revokeObjectURL(item.preview) }
 function addFiles(incoming: File[]) {
-  if (saving.value) return
+  if (!incoming.length || saving.value) return
   error.value = ''
-  if (kept.value.length + files.value.length + incoming.length > 20) { error.value = '每张卡片最多 20 个附件'; return }
+  if (kept.value.length + files.value.length + incoming.length > 20) { showToast('每张卡片最多 20 个附件', 'error'); return }
   const allowed = memoAccept.split(',')
-  for (const file of incoming) {
-    const extension = file.name.slice(file.name.lastIndexOf('.')).toLowerCase()
-    if (!allowed.includes(extension)) { error.value = `不支持的附件类型：${file.name}`; return }
-    if (file.size > 100 * 1024 * 1024) { error.value = `附件超过 100 MiB：${file.name}`; return }
+  const unsupported = incoming.filter(file => !allowed.includes(file.name.slice(file.name.lastIndexOf('.')).toLowerCase()))
+  if (unsupported.length) {
+    const names = unsupported.map(file => file.name)
+    showToast(`不支持的附件类型：${names.slice(0, 3).join('、')}${names.length > 3 ? ` 等 ${names.length} 个文件` : ''}`, 'error')
+    return
   }
+  const oversized = incoming.find(file => file.size > 100 * 1024 * 1024)
+  if (oversized) { showToast(`附件超过 100 MiB：${oversized.name}`, 'error'); return }
   const total = [...files.value.map(item => item.file), ...incoming].reduce((sum, file) => sum + file.size, 0)
-  if (total > 250 * 1024 * 1024) { error.value = '单次添加的附件总大小不能超过 250 MiB'; return }
+  if (total > 250 * 1024 * 1024) { showToast('单次添加的附件总大小不能超过 250 MiB', 'error'); return }
   files.value.push(...incoming.map(file => ({ file, preview: file.type.startsWith('image/') ? URL.createObjectURL(file) : '' })))
+}
+function hasFiles(event: DragEvent) { return Array.from(event.dataTransfer?.types ?? []).includes('Files') }
+function onDragEnter(event: DragEvent) {
+  if (!hasFiles(event) || saving.value) return
+  event.preventDefault()
+  dragging.value = true
+}
+function onDragOver(event: DragEvent) {
+  if (!hasFiles(event)) return
+  event.preventDefault()
+  if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy'
+}
+function onDragLeave(event: DragEvent) {
+  if (!hasFiles(event)) return
+  const current = event.currentTarget as HTMLElement | null
+  if (current && event.relatedTarget instanceof Node && current.contains(event.relatedTarget)) return
+  dragging.value = false
+}
+function onDrop(event: DragEvent) {
+  if (!hasFiles(event)) return
+  event.preventDefault()
+  dragging.value = false
+  if (saving.value) return
+  addFiles(Array.from(event.dataTransfer?.files ?? []))
 }
 function chooseFiles(event: Event) { const input = event.target as HTMLInputElement; addFiles(Array.from(input.files ?? [])); input.value = '' }
 function paste(event: ClipboardEvent) {

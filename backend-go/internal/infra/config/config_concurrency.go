@@ -116,6 +116,21 @@ func (cm *ConfigManager) publishConfigLocked(candidate Config) {
 			}
 		}
 	}
+	if candidate.Search != nil {
+		for _, ch := range candidate.Search.Channels {
+			if !ch.Enabled {
+				continue
+			}
+			id := ch.identity()
+			limit := ch.MaxConcurrent
+			if limit == 0 {
+				limit = upstreamcontrol.DefaultConcurrency
+			}
+			if existing, ok := rules[id]; !ok || limit < existing {
+				rules[id] = limit
+			}
+		}
+	}
 	cm.admission.Reconcile(rules)
 	previousDisguise := cm.config.Settings.Disguise
 	keepaliveEnabled := false
@@ -168,6 +183,15 @@ func (cm *ConfigManager) publishConfigLocked(candidate Config) {
 		default:
 		}
 	}
+}
+
+func (ch SearchChannel) identity() upstreamcontrol.Identity {
+	return upstreamcontrol.NewIdentity(strings.TrimRight(ch.URL, "/"), "search:"+ch.Provider, ch.Key)
+}
+
+func (cm *ConfigManager) AcquireSearch(ctx context.Context, ch SearchChannel) (*upstreamcontrol.Lease, error) {
+	lease, _, err := cm.readSnapshot().admission.Acquire(ctx, ch.identity())
+	return lease, err
 }
 
 // DisguiseChanges 供唯一的伪装同步任务消费合并通知；其他设置不触发此通道。

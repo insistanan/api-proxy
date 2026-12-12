@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"regexp"
 	"strings"
 	"sync"
@@ -176,7 +177,7 @@ type Vault struct {
 	err           error
 	maskReplacer  *maskMatcher
 	scope         string
-	scopeKnown    map[string]struct{}
+	pendingGrants []string
 	scopeSnapshot *scopeMappingSnapshot
 }
 
@@ -186,6 +187,16 @@ func (v *Vault) ReserveText(text string) {
 	if v == nil || !strings.Contains(text, "MASKED_") {
 		return
 	}
+	v.reserveCandidates(text)
+}
+
+func (v *Vault) ReserveBytes(body []byte) {
+	if v != nil && bytes.Contains(body, []byte("MASKED_")) {
+		v.reserveCandidates(string(body))
+	}
+}
+
+func (v *Vault) reserveCandidates(text string) {
 	placeholders := reservedPlaceholderPattern.FindAllString(text, -1)
 	if len(placeholders) == 0 {
 		return
@@ -220,9 +231,9 @@ func (s *MappingStore) NewVault(ctx context.Context, restoreMiss func(context.Co
 // NewScopedVault 仅加载该调用方会话已授权的映射。空范围退为请求内恢复。
 func (s *MappingStore) NewScopedVault(ctx context.Context, scope string, restoreMiss func(context.Context, string) error) *Vault {
 	v := s.NewVault(ctx, restoreMiss)
-	v.scope = scope
 	if scope != "" {
 		v.err = s.loadScope(ctx, scope, v)
+		v.scope = scope
 	}
 	return v
 }
@@ -233,7 +244,6 @@ func newVault(ctx context.Context, state *placeholderKeyState, restoreMiss func(
 		byPlaceholder: make(map[string]string),
 		reserved:      make(map[string]struct{}),
 		missing:       make(map[string]struct{}),
-		scopeKnown:    make(map[string]struct{}),
 		state:         state,
 		ctx:           ctx,
 		restoreMiss:   restoreMiss,
@@ -279,11 +289,16 @@ func (v *Vault) Clear() {
 		return
 	}
 	v.mu.Lock()
-	clear(v.byOriginal)
-	clear(v.byPlaceholder)
+	if v.scopeSnapshot == nil {
+		clear(v.byOriginal)
+		clear(v.byPlaceholder)
+	} else {
+		v.byOriginal = make(map[string]string)
+		v.byPlaceholder = make(map[string]string)
+	}
 	clear(v.reserved)
 	clear(v.missing)
-	clear(v.scopeKnown)
+	v.pendingGrants = nil
 	v.maskReplacer = nil
 	v.scopeSnapshot = nil
 	v.bytes = 0
@@ -320,7 +335,7 @@ func (v *Vault) Mask(text string, matches []RedactionMatch) (string, error) {
 		}
 		last = match.End
 	}
-	if err := v.preloadOriginals(matches); err != nil {
+	if err := v.prepareMappings(matches, text); err != nil {
 		return "", err
 	}
 	return v.maskSorted(text, matches)
@@ -328,6 +343,8 @@ func (v *Vault) Mask(text string, matches []RedactionMatch) (string, error) {
 
 // maskSorted applies ranges already ordered, validated, and preloaded by its caller.
 func (v *Vault) maskSorted(text string, matches []RedactionMatch) (string, error) {
+	v.mu.RLock()
+	defer v.mu.RUnlock()
 	var builder strings.Builder
 	builder.Grow(len(text))
 	last := 0
@@ -335,9 +352,9 @@ func (v *Vault) maskSorted(text string, matches []RedactionMatch) (string, error
 		if err := v.ctx.Err(); err != nil {
 			return "", err
 		}
-		placeholder, err := v.placeholder(match.Type, match.Original, text)
-		if err != nil {
-			return "", err
+		placeholder, ok := v.byOriginal[match.Original]
+		if !ok {
+			return "", fmt.Errorf("脱敏区间缺少原文映射")
 		}
 		builder.WriteString(text[last:match.Start])
 		builder.WriteString(placeholder)
@@ -347,56 +364,87 @@ func (v *Vault) maskSorted(text string, matches []RedactionMatch) (string, error
 	return builder.String(), nil
 }
 
-func (v *Vault) preloadOriginals(matches []RedactionMatch) error {
-	if v.state.store == nil {
-		return nil
-	}
+// prepareMappings 为一批已校验的区间复用或创建映射。批内按原文去重。
+func (v *Vault) prepareMappings(matches []RedactionMatch, source string) error {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	if v.err != nil {
 		return v.err
 	}
-	originals := make([]string, 0, len(matches))
-	seen := make(map[string]struct{}, cap(originals))
+	var originals []string
+	var seen map[string]string
 	for _, match := range matches {
 		if _, known := v.byOriginal[match.Original]; known {
 			continue
 		}
+		if seen == nil {
+			seen = make(map[string]string)
+		}
 		if _, duplicate := seen[match.Original]; duplicate {
 			continue
 		}
-		seen[match.Original] = struct{}{}
+		seen[match.Original] = match.Type
 		originals = append(originals, match.Original)
 	}
 	if len(originals) == 0 {
 		return nil
 	}
-	stored, err := v.state.store.lookupOriginals(v.ctx, originals)
+	store := v.state.store
+	var stored map[string]string
+	var err error
+	if store != nil {
+		stored, err = store.lookupOriginals(v.ctx, originals)
+	}
 	if err != nil {
 		return fmt.Errorf("读取持久脱敏映射失败: %w", err)
 	}
+	var writes []mappingWrite
+	var pending map[string]struct{}
+	if !strings.Contains(source, "MASKED_") {
+		source = ""
+	}
 	for _, original := range originals {
+		if err := v.ctx.Err(); err != nil {
+			return err
+		}
 		if placeholder, found := stored[original]; found {
 			if err := v.addMappingLocked(original, placeholder); err != nil {
 				return err
 			}
+			continue
+		}
+		kind := normalizePlaceholderType(seen[original])
+		placeholder, err := v.newPlaceholderLocked(kind, original, source, pending)
+		if err != nil {
+			return err
+		}
+		if store == nil {
+			if err := v.addMappingLocked(original, placeholder); err != nil {
+				return err
+			}
+			continue
+		}
+		if pending == nil {
+			pending = make(map[string]struct{})
+		}
+		pending[placeholder] = struct{}{}
+		writes = append(writes, mappingWrite{original, kind, placeholder})
+	}
+	if len(writes) == 0 {
+		return nil
+	}
+	if err := store.putMappings(v.ctx, writes); err != nil {
+		return err
+	}
+	for _, item := range writes {
+		if err := v.addMappingLocked(item.original, item.placeholder); err != nil {
+			return err
 		}
 	}
 	return nil
 }
 
-func (v *Vault) placeholder(kind, original, source string) (string, error) {
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	if v.err != nil {
-		return "", v.err
-	}
-	if placeholder, ok := v.byOriginal[original]; ok {
-		return placeholder, nil
-	}
-	// Mask 已批量预载本段的历史映射；走到这里表示需要生成并同步持久化新映射。
-	store := v.state.store
-	kind = normalizePlaceholderType(kind)
+func (v *Vault) newPlaceholderLocked(kind, original, source string, pending map[string]struct{}) (string, error) {
 	key, err := v.state.getKey()
 	if err != nil {
 		return "", err
@@ -417,16 +465,8 @@ func (v *Vault) placeholder(kind, original, source string) (string, error) {
 		if _, exists := v.byPlaceholder[placeholder]; exists {
 			continue
 		}
-		// 持久库写入（写失败返回错误——fail-closed，映射写不进不转发）。
-		if store != nil {
-			stored, err := store.putMapping(v.ctx, original, kind, placeholder)
-			if err != nil {
-				return "", err
-			}
-			placeholder = stored
-		}
-		if err := v.addMappingLocked(original, placeholder); err != nil {
-			return "", err
+		if _, exists := pending[placeholder]; exists {
+			continue
 		}
 		return placeholder, nil
 	}
@@ -457,11 +497,18 @@ func (v *Vault) addMappingLocked(original, placeholder string) error {
 		return nil
 	}
 	original, placeholder = strings.Clone(original), strings.Clone(placeholder)
+	if v.scopeSnapshot != nil {
+		v.byOriginal = maps.Clone(v.byOriginal)
+		v.byPlaceholder = maps.Clone(v.byPlaceholder)
+		v.scopeSnapshot = nil
+	}
+	if v.scope != "" {
+		v.pendingGrants = append(v.pendingGrants, placeholder)
+	}
 	v.byOriginal[original] = placeholder
 	v.byPlaceholder[placeholder] = original
 	v.bytes += len(original) + len(placeholder)
 	v.maskReplacer = nil
-	v.scopeSnapshot = nil
 	return nil
 }
 

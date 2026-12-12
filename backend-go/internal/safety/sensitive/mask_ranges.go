@@ -20,14 +20,35 @@ func sortedRedactionMatches(matches []RedactionMatch) []RedactionMatch {
 // MaskOverlapping 保留每个检测原值的映射，再合并重叠或相接区间。
 // 所有检测器必须使用同一份原文，不能传入已被其他检测器替换后的偏移。
 func (v *Vault) MaskOverlapping(text string, matches []RedactionMatch) (string, error) {
-	if v == nil {
-		return "", fmt.Errorf("敏感信息映射仓未初始化")
+	if len(matches) == 0 {
+		if v == nil {
+			return "", fmt.Errorf("敏感信息映射仓未初始化")
+		}
+		return text, v.ValidateRequestPlaceholders(text)
 	}
-	if err := v.ValidateRequestPlaceholders(text); err != nil {
+	var batch MaskBatch
+	if err := batch.Add(v, text, matches); err != nil {
 		return "", err
 	}
-	if len(matches) == 0 {
-		return text, nil
+	if err := v.prepareMappings(batch.matches, text); err != nil {
+		return "", err
+	}
+	return v.maskSorted(text, batch.resolved)
+}
+
+// MaskBatch 收集请求中已经过区间校验的原值和合并值。只在本轮请求内使用。
+type MaskBatch struct {
+	matches  []RedactionMatch
+	resolved []RedactionMatch
+}
+
+// Add 在登记前校验原有占位符，不能用本批新建映射为输入授权。
+func (b *MaskBatch) Add(v *Vault, text string, matches []RedactionMatch) error {
+	if v == nil {
+		return fmt.Errorf("敏感信息映射仓未初始化")
+	}
+	if err := v.ValidateRequestPlaceholders(text); err != nil {
+		return err
 	}
 	matches = sortedRedactionMatches(matches)
 	var protected [][]int
@@ -37,29 +58,22 @@ func (v *Vault) MaskOverlapping(text string, matches []RedactionMatch) (string, 
 	protectedIndex := 0
 	for _, match := range matches {
 		if err := v.ctx.Err(); err != nil {
-			return "", err
+			return err
 		}
 		if match.Start < 0 || match.End > len(text) || match.Start >= match.End || text[match.Start:match.End] != match.Original {
-			return "", fmt.Errorf("敏感信息规则 %q 返回了无效区间或不一致的原文", match.Rule)
+			return fmt.Errorf("敏感信息规则 %q 返回了无效区间或不一致的原文", match.Rule)
 		}
 		for protectedIndex < len(protected) && protected[protectedIndex][1] <= match.Start {
 			protectedIndex++
 		}
 		if protectedIndex < len(protected) && protected[protectedIndex][0] < match.End {
-			return "", fmt.Errorf("敏感信息规则 %q 的命中覆盖了已有占位符，无法安全建立映射", match.Rule)
+			return fmt.Errorf("敏感信息规则 %q 的命中覆盖了已有占位符，无法安全建立映射", match.Rule)
 		}
-	}
-	if err := v.preloadOriginals(matches); err != nil {
-		return "", err
 	}
 	resolved := make([]RedactionMatch, 0, len(matches))
 	for _, match := range matches {
 		if err := v.ctx.Err(); err != nil {
-			return "", err
-		}
-		// 合并映射不能取代原始命中的映射，否则该敏感值单独出现时将失去已知值保护。
-		if _, err := v.placeholder(match.Type, match.Original, text); err != nil {
-			return "", err
+			return err
 		}
 		last := len(resolved) - 1
 		if last >= 0 && match.End <= resolved[last].End {
@@ -91,13 +105,22 @@ func (v *Vault) MaskOverlapping(text string, matches []RedactionMatch) (string, 
 		match.Original = text[match.Start:match.End]
 	}
 	if err := v.ctx.Err(); err != nil {
-		return "", err
+		return err
 	}
 	if err := v.Err(); err != nil {
-		return "", err
+		return err
 	}
-	if err := v.preloadOriginals(resolved); err != nil {
-		return "", err
+	b.matches = append(b.matches, matches...)
+	b.matches = append(b.matches, resolved...)
+	b.resolved = resolved
+	return nil
+}
+
+// Prepare 仅用于已通过 ReserveText / ReserveBytes 登记全部原文的请求。
+// MaskKnown 随后使用整批映射统一生成最终文本。
+func (b *MaskBatch) Prepare(v *Vault) error {
+	if len(b.matches) == 0 {
+		return nil
 	}
-	return v.maskSorted(text, resolved)
+	return v.prepareMappings(b.matches, "")
 }

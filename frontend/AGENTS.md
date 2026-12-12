@@ -27,4 +27,4 @@
 - **公开出口**：跨 feature 静态导入必须走模块 `index.ts`（由 ESLint 守卫）；新增 feature 时同步更新 `eslint.config.js`。
 - **静态资源**：favicon 与字体放 `frontend/public/`；Vite 打包资源跟随所属 feature，跨模块共用再放 `src/assets/`。
 - **测试位置**：单元测试统一放在仓库根目录 `testExample/frontend/`（镜像 `src` 目录），统一用 `@/` 引用被测源码。
-- **协议入口定义**：七类渠道的 `ApiTab` 在 `types/channel.ts`，`API_TABS` 在 `features/channels/services/channel-api.ts`。
+- **协议入口定义**：七类模型渠道的 `ApiTab` 在 `types/channel.ts`，`API_TABS` 在 `features/channels/services/channel-api.ts`。联网搜索单独使用 `features/channels/views/SearchChannelsView.vue`，不添加虚拟模型。

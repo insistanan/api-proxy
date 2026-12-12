@@ -8,6 +8,7 @@ import (
 	admingate "insistanan/api-proxy/internal/api/admin/security"
 	adminsettings "insistanan/api-proxy/internal/api/admin/settings"
 	"insistanan/api-proxy/internal/api/channels"
+	"insistanan/api-proxy/internal/api/search"
 	"insistanan/api-proxy/internal/api/system"
 	"insistanan/api-proxy/internal/orchestration/scheduler"
 	"insistanan/api-proxy/internal/storage/metrics"
@@ -15,6 +16,7 @@ import (
 
 // setupAdminAPI 注册 Web 管理界面 API 路由（/api 组）。
 func (a *app) setupAdminAPI(apiGroup *gin.RouterGroup) {
+	search.RegisterAdmin(apiGroup, a.cfgManager)
 	apiGroup.POST("/ai/search", adminai.Search(a.aiCaller))
 	apiGroup.GET("/ai/channels", adminai.Channels(a.aiCaller))
 	a.setupClientAPI(apiGroup)
@@ -98,7 +100,7 @@ func (a *app) setupAdminAPI(apiGroup *gin.RouterGroup) {
 	apiGroup.POST("/settings/client-disguise/sync", adminsettings.RefreshClientDisguise(a.disguiseSyncer))
 	apiGroup.PUT("/settings/client-disguise", adminsettings.SetClientDisguise(a.cfgManager))
 
-	a.setupExtensionsGitAPI(apiGroup)
+	a.setupLibraryAPI(apiGroup)
 }
 
 // setupChannelAdminAPI 装配各协议渠道管理路由，沿用调用方路由组的鉴权。

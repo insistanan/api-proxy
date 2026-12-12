@@ -18,25 +18,33 @@ type safetyDetectionMemo struct {
 	hits     int
 }
 
-func (m *safetyDetectionMemo) find(kind byte, field, text string, detect func() []sensitive.RedactionMatch) []sensitive.RedactionMatch {
-	return m.findVersion(kind, field, text, 0, detect)
+type segmentDigest struct {
+	sum   [sha256.Size]byte
+	ready bool
 }
 
-func (m *safetyDetectionMemo) findVersion(kind byte, field, text string, version int64, detect func() []sensitive.RedactionMatch) []sensitive.RedactionMatch {
+func (d *segmentDigest) hash(text string) [sha256.Size]byte {
+	if !d.ready {
+		d.sum = sha256.Sum256([]byte(text))
+		d.ready = true
+	}
+	return d.sum
+}
+
+func (m *safetyDetectionMemo) find(kind byte, field, text string, version int64, digest *segmentDigest, detect func() []sensitive.RedactionMatch) []sensitive.RedactionMatch {
 	if len(text) < 256 {
 		return detect()
 	}
+	sum := digest.hash(text)
 	h := sha256.New()
 	_, _ = h.Write([]byte{kind})
-	var length [8]byte
-	binary.LittleEndian.PutUint64(length[:], uint64(version))
-	_, _ = h.Write(length[:])
-	binary.LittleEndian.PutUint64(length[:], uint64(len(field)))
-	_, _ = h.Write(length[:])
+	var stamp [8]byte
+	binary.LittleEndian.PutUint64(stamp[:], uint64(version))
+	_, _ = h.Write(stamp[:])
+	_, _ = h.Write(sum[:])
 	_, _ = h.Write([]byte(field))
-	_, _ = h.Write([]byte(text))
 	var key [32]byte
-	copy(key[:], h.Sum(nil))
+	copy(key[:], h.Sum(key[:0]))
 	m.mu.Lock()
 	stored, ok := m.current[key]
 	if !ok {
@@ -82,27 +90,27 @@ func (m *safetyDetectionMemo) storeLocked(key [32]byte, stored []sensitive.Redac
 	}
 }
 
-func (s *contentSafetySnapshot) credentialMatches(field, text string) []sensitive.RedactionMatch {
+func (s *contentSafetySnapshot) credentialMatches(field, text string, digest *segmentDigest) []sensitive.RedactionMatch {
 	if !s.settings.Credential.Enabled {
 		return nil
 	}
-	return s.memo.find('c', field, text, func() []sensitive.RedactionMatch {
+	return s.memo.find('c', field, text, 0, digest, func() []sensitive.RedactionMatch {
 		return redactionMatches(s.credential.FindField(field, text))
 	})
 }
 
-func (s *contentSafetySnapshot) infoMatches(field, text string) []sensitive.RedactionMatch {
+func (s *contentSafetySnapshot) infoMatches(field, text string, digest *segmentDigest) []sensitive.RedactionMatch {
 	if !s.settings.SensitiveInfo.Enabled {
 		return nil
 	}
 	// 身份证规则拒绝未来出生日期，跨 UTC 日期后必须重新检测。
-	return s.memo.findVersion('i', field, text, time.Now().UTC().Unix()/86400, func() []sensitive.RedactionMatch {
+	return s.memo.find('i', field, text, time.Now().UTC().Unix()/86400, digest, func() []sensitive.RedactionMatch {
 		return redactionMatches(s.info.FindField(field, text))
 	})
 }
 
-func (s *contentSafetySnapshot) customMatches(text string) []sensitive.RedactionMatch {
-	return s.memo.find('r', "", text, func() []sensitive.RedactionMatch {
+func (s *contentSafetySnapshot) customMatches(text string, digest *segmentDigest) []sensitive.RedactionMatch {
+	return s.memo.find('r', "", text, 0, digest, func() []sensitive.RedactionMatch {
 		return redactionMatches(s.custom.FindAll(text))
 	})
 }

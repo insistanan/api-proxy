@@ -102,6 +102,7 @@ func hasCaseFoldSpecials(text string) bool {
 // hasKnownAPIKeyMarker 是已知前缀型密钥规则的必要条件。逐个前缀要求规则正则
 // 必需的后续字符类与长度，英文散文里的 high / Asia / right 等不再放行。
 func hasKnownAPIKeyMarker(text string) bool {
+	jwtRunEnd := 0
 	if hasCaseFoldSpecials(text) {
 		return true
 	}
@@ -142,9 +143,11 @@ func hasKnownAPIKeyMarker(text string) bool {
 			}
 		case 'e':
 			// eyJ[A-Za-z0-9_-]{12,}\.…：字符类不含 '.'，极大连续段必须以 '.' 结束。
-			if matchFold(text, index, "eyj") {
+			if index >= jwtRunEnd && matchFold(text, index, "eyj") {
+				// 同一连续段内更靠后的标记只会缩短候选，不必重复扫描到段尾。
 				length := runLength(text, index+3, keyClass)
-				if length >= 12 && index+3+length < len(text) && text[index+3+length] == '.' {
+				jwtRunEnd = index + 3 + length
+				if length >= 12 && jwtRunEnd < len(text) && text[jwtRunEnd] == '.' {
 					return true
 				}
 			}

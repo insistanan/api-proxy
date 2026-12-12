@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"insistanan/api-proxy/internal/storage/sqlitedb"
+	"strings"
 	"time"
 )
 
@@ -52,7 +53,7 @@ func (s *MappingStore) loadScope(ctx context.Context, scope string, v *Vault) er
 	}
 	ctx, cancel := context.WithTimeout(ctx, mappingIOTimeout)
 	defer cancel()
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.readDB.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("开始脱敏会话读取失败: %w", err)
 	}
@@ -109,7 +110,6 @@ func (s *MappingStore) loadScope(ctx context.Context, scope string, v *Vault) er
 		if err := v.addMappingLocked(string(original), placeholder); err != nil {
 			return err
 		}
-		v.scopeKnown[placeholder] = struct{}{}
 		return nil
 	}); err != nil {
 		return fmt.Errorf("遍历脱敏会话失败: %w", err)
@@ -138,15 +138,10 @@ func (v *Vault) CommitScope() error {
 	if v.scope == "" || v.state.store == nil {
 		return nil
 	}
-	pending := make([]string, 0)
-	for placeholder := range v.byPlaceholder {
-		if _, known := v.scopeKnown[placeholder]; !known {
-			pending = append(pending, placeholder)
-		}
-	}
-	if len(pending) == 0 {
+	if len(v.pendingGrants) == 0 {
 		return nil
 	}
+	pending := v.pendingGrants
 	s := v.state.store
 	if err := s.ensureOpen(); err != nil {
 		return err
@@ -174,31 +169,38 @@ func (v *Vault) CommitScope() error {
 	if count+len(pending) > mappingMaxRows {
 		return fmt.Errorf("脱敏会话授权超过 %d 条上限", mappingMaxRows)
 	}
-	for _, placeholder := range pending {
+	for len(pending) > 0 {
+		n := min(len(pending), mappingLookupBatch)
+		args := make([]any, 1, n+1)
+		args[0] = scope
+		for _, placeholder := range pending[:n] {
+			args = append(args, placeholder)
+		}
+		clause := " IN (" + strings.Repeat("?,", n-1) + "?)"
 		result, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO redaction_scope_mappings(scope, placeholder)
-			SELECT ?, placeholder FROM redaction_mappings WHERE placeholder = ?`, scope, placeholder)
+			SELECT ?, placeholder FROM redaction_mappings WHERE placeholder`+clause, args...)
 		if err != nil {
 			return fmt.Errorf("保存脱敏会话授权失败: %w", err)
 		}
-		n, err := result.RowsAffected()
+		inserted, err := result.RowsAffected()
 		if err != nil {
 			return fmt.Errorf("确认脱敏会话授权写入失败: %w", err)
 		}
-		if n == 0 {
-			var exists int
-			if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM redaction_scope_mappings WHERE scope = ? AND placeholder = ?`, scope, placeholder).Scan(&exists); err != nil {
+		if inserted != int64(n) {
+			// 并发同会话写入可产生相同授权。区分已授权与原映射已被清理。
+			var granted int
+			if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM redaction_scope_mappings WHERE scope = ? AND placeholder`+clause, args...).Scan(&granted); err != nil {
 				return fmt.Errorf("确认既有脱敏会话授权失败: %w", err)
 			}
-			if exists != 1 {
+			if granted != n {
 				return fmt.Errorf("保存脱敏会话授权失败：映射已被清理")
 			}
 		}
+		pending = pending[n:]
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("提交脱敏会话授权失败: %w", err)
 	}
-	for _, placeholder := range pending {
-		v.scopeKnown[placeholder] = struct{}{}
-	}
+	v.pendingGrants = nil
 	return nil
 }

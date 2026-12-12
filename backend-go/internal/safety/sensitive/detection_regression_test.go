@@ -198,3 +198,17 @@ func TestKnownAPIKeyRegression(t *testing.T) {
 		{"等号后的 sk- 仍命中", "OPENAI=sk-abcdefghijklmnopqrstuvwxyz", []string{"sk-abcdefghijklmnopqrstuvwxyz"}},
 	})
 }
+
+func TestUsageFieldsKeepContentInspection(t *testing.T) {
+	d := newCredentialRuleDetector(t, config.CredentialRuleNamedSecret)
+	for _, field := range []string{"max_tokens", "inputTokens", "total_token_count", "tokenizer"} {
+		require.Empty(t, d.FindField(field, "4096"), field)
+		require.NotEmpty(t, d.FindField(field, "password=fixture-12345"), field)
+	}
+	require.NotEmpty(t, d.FindField("access_token", "fixture-12345"))
+}
+
+func TestPhoneBeforeGroupedNumber(t *testing.T) {
+	d := newInfoRuleDetector(t, config.SensitiveInfoRulePhone, "")
+	require.Equal(t, []string{"13812345678"}, infoOriginals(d, "手机 13812345678 123"))
+}

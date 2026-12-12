@@ -89,6 +89,7 @@ func scanTextFeatures(text string) textFeatures {
 		case (value == ' ' || value == '-') && i > 0 && i+1 < len(text) &&
 			isASCIIDigit(text[i-1]) && isASCIIDigit(text[i+1]):
 			// 数字间的单个空格/横线：银行卡分组分隔，数字块本身中断。
+			features.maxDigitRun = max(features.maxDigitRun, digitRun)
 			digitRun = 0
 		case value == '@':
 			features.hasAt = true

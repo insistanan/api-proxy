@@ -3,7 +3,6 @@ package pipeline
 
 import (
 	"context"
-	"crypto/sha256"
 	"fmt"
 	"strings"
 	"unicode/utf8"
@@ -42,7 +41,7 @@ func (a *attachedHookPipeline) recordRestoreMiss(ctx context.Context, placeholde
 // recordSafetyMatches 写入 mask/audit 模式的内容安全事件。sourceText 是命中
 // 时的原始片段文本（掩码改写之前），hits 携带每个命中规则的原始字节偏移；
 // 凭据命中只落规则名，绝不把明文写入拦截记录。
-func recordSafetyMatches[T detectedMatch](ctx context.Context, metadata HookContext, recorder BlockedLogRecorder, blockType, mode string, segment SafetySegment, sourceText string, matches []T) error {
+func recordSafetyMatches[T detectedMatch](ctx context.Context, metadata HookContext, recorder BlockedLogRecorder, blockType, mode string, segment SafetySegment, sourceText string, matches []T, digest *segmentDigest) error {
 	if len(matches) == 0 || mode == "" || mode == config.ContentSafetyModeBlock {
 		return nil
 	}
@@ -53,7 +52,7 @@ func recordSafetyMatches[T detectedMatch](ctx context.Context, metadata HookCont
 		return nil
 	}
 	seen := make(map[string]struct{}, len(matches))
-	contentHash := sha256.Sum256([]byte(sourceText))
+	contentHash := digest.hash(sourceText)
 	var safeContext string
 	contextPrepared := false
 	for _, match := range matches {
@@ -69,7 +68,7 @@ func recordSafetyMatches[T detectedMatch](ctx context.Context, metadata HookCont
 		// 先去重，再为确实需要落库的事件扫描并隐藏上下文中的凭据。
 		if !contextPrepared {
 			if snapshot := metadata.preRequestSnapshot; snapshot != nil {
-				ranges := snapshot.memo.find('a', "", sourceText, func() []sensitive.RedactionMatch {
+				ranges := snapshot.memo.find('a', "", sourceText, 0, digest, func() []sensitive.RedactionMatch {
 					return sensitive.AuditCredentialRanges(sourceText)
 				})
 				var err error

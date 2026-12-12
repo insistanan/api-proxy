@@ -217,9 +217,7 @@ vite.config.ts.timestamp-*
 .claude/*
 !.claude/skills/
 .claude/skills/*
-!.claude/skills/version-bump/
 !.claude/skills/codex-review/
-!.claude/skills/github-release/
 !.claude/skills/generate-image/
 # 生图本机配置含访问密钥。
 /.claude/skills/generate-image/config.json

@@ -33,6 +33,22 @@ func (e SSEEvent) DataLine() (string, error) {
 	return SSEDataLinePrefix + compact.String(), nil
 }
 
+// DataLineWithReadError 允许没有末尾空行的完整终态，只有解析失败时才合并读错误。
+func (e SSEEvent) DataLineWithReadError(readErr error) (string, error) {
+	line, err := e.DataLine()
+	if err != nil && readErr != nil {
+		return "", truncatedEventError(readErr)
+	}
+	return line, err
+}
+
+func truncatedEventError(readErr error) error {
+	if errors.Is(readErr, io.EOF) {
+		readErr = io.ErrUnexpectedEOF
+	}
+	return fmt.Errorf("上游 SSE 事件未接收完整，JSON 数据被截断: %w", readErr)
+}
+
 // WithDataLine 用已校验的规范 data 行重建完整事件。
 func (e SSEEvent) WithDataLine(data string) string {
 	var result strings.Builder
@@ -85,12 +101,25 @@ func (r *SSEEventReader) Scan() bool {
 
 func (r *SSEEventReader) Event() SSEEvent { return r.event }
 func (r *SSEEventReader) DataLine() (string, error) {
-	line, err := r.event.DataLine()
-	if err != nil {
-		return "", errors.Join(err, r.Err())
-	}
-	return line, nil
+	return r.event.DataLineWithReadError(r.err)
 }
+
+// DataError 供直接解析事件载荷的汇总器使用。
+func (r *SSEEventReader) DataError(err error) error {
+	return r.event.ResolveDataError(err, r.err)
+}
+
+// ResolveDataError 仅在最后一帧未读完且载荷无法解析时报告截断。
+func (e SSEEvent) ResolveDataError(err, readErr error) error {
+	if readErr != nil && e.Data != "" && !json.Valid([]byte(e.Data)) {
+		return truncatedEventError(readErr)
+	}
+	if errors.Is(readErr, io.EOF) {
+		return err
+	}
+	return errors.Join(err, readErr)
+}
+
 func (r *SSEEventReader) Err() error {
 	if errors.Is(r.err, io.EOF) {
 		return nil

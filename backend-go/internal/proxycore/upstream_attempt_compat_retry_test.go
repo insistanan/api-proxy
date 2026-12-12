@@ -15,6 +15,7 @@ import (
 	"insistanan/api-proxy/internal/protocol/types"
 	"insistanan/api-proxy/internal/storage/metrics"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -300,6 +301,58 @@ func TestCompatibilityRetry_MissingReasoningReturnsClientError(t *testing.T) {
 	)
 	require.False(t, !errors.Is(reported, historyErr) || aborted == nil || !aborted.Handled || succeeded, "无法恢复原文应向客户端报错并终止重试：reported=%v aborted=%+v succeeded=%v", reported, aborted, succeeded)
 	require.False(t, aborted.Health != channelHealthNeutral || !errors.Is(aborted.LastError, historyErr), "历史缺失不能记为上游故障：%+v", aborted)
+}
+
+func TestCompatibilityRetry_DisconnectReplacesOriginalRejection(t *testing.T) {
+	env := newHealthAttemptEnv(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.Header.Get("X-Prompt-Cache-Key") != "" {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = io.WriteString(w, `{"error":{"message":"unsupported parameter","param":"prompt_cache_key"}}`)
+			return
+		}
+		w.Header().Set("Content-Length", "100")
+		w.WriteHeader(http.StatusBadGateway)
+		_, _ = io.WriteString(w, `{"error":`)
+	}))
+	defer server.Close()
+	attempt := newHealthAttempt(env, server.URL, []string{"key-a", "key-b"})
+	attempt.RequestBody = []byte("{}")
+	builds := 0
+	attempt.BuildRequest = func(c *ProxyContext, up *config.UpstreamConfig, key string) (*http.Request, error) {
+		builds++
+		req, err := http.NewRequestWithContext(c.Request.Context(), http.MethodPost, up.BaseURL, nil)
+		if err != nil {
+			return nil, err
+		}
+		if !up.DisablePromptCacheKey {
+			req.Header.Set("X-Prompt-Cache-Key", "test")
+		}
+		return req, nil
+	}
+	result := attempt.TryWithModelMappingFailover()
+	require.Equal(t, 2, builds)
+	require.ErrorIs(t, result.LastError, io.ErrUnexpectedEOF)
+	require.NotNil(t, result.FailoverError)
+	require.Equal(t, http.StatusBadGateway, result.FailoverError.Status)
+	require.NotContains(t, string(result.FailoverError.Body), "prompt_cache_key")
+}
+
+func TestTransportFailure_ClientReceivesGatewayError(t *testing.T) {
+	for _, tc := range []struct {
+		err    error
+		status int
+	}{
+		{&net.OpError{Op: "dial", Err: errors.New("private-address")}, http.StatusBadGateway},
+		{&net.OpError{Op: "read", Err: context.DeadlineExceeded}, http.StatusGatewayTimeout},
+	} {
+		recorder := httptest.NewRecorder()
+		c, _ := createProxyTestContext(recorder)
+		HandleAllKeysFailed(c, false, upstreamNetworkFailure(tc.err), tc.err, "Messages")
+		require.Equal(t, tc.status, recorder.Code)
+		require.NotContains(t, recorder.Body.String(), "密钥")
+		require.NotContains(t, recorder.Body.String(), "private-address")
+	}
 }
 
 // TestQuotaFailureDeprioritizesKeyAfterSuccess 锚点：quota 相关失败在本次请求内

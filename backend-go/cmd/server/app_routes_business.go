@@ -15,6 +15,8 @@ import (
 func (a *app) setupClientAPI(apiGroup *gin.RouterGroup) {
 	apiclients.RegisterPiAgentRoutes(apiGroup, a.piAgentAPI)
 	apiclients.RegisterSkillsRoutes(apiGroup, a.skillsAPI)
+	apiclients.RegisterOfficial(apiGroup, a.skillsAPI, a.envCfg, a.cfgManager)
+	apiclients.RegisterTransfer(apiGroup, a.skillsAPI, a.mcpService)
 
 	apiclients.RegisterLocalHistory(apiGroup, a.localHistory)
 	apiclients.RegisterPlugins(apiGroup, a.pluginManager)
@@ -41,13 +43,7 @@ func (a *app) setupExperienceAPI(apiGroup *gin.RouterGroup) {
 	admininsights.Register(apiGroup, a.cfgManager, a.insightsStore, a.insightsExtractor, a.insightsService)
 }
 
-func (a *app) setupExtensionsGitAPI(apiGroup *gin.RouterGroup) {
+func (a *app) setupLibraryAPI(apiGroup *gin.RouterGroup) {
 	adminprompts.Register(apiGroup, a.promptLibrary)
 	adminmemo.Register(apiGroup, a.memoStore)
-	// 项目 Skills 目录 Git 同步
-	apiGroup.GET("/extensions/git/status", a.extensionsGitAPI.Status())
-	apiGroup.POST("/extensions/git/init", a.extensionsGitAPI.Init())
-	apiGroup.POST("/extensions/git/clone", a.extensionsGitAPI.Clone())
-	apiGroup.POST("/extensions/git/pull", a.extensionsGitAPI.Pull())
-	apiGroup.POST("/extensions/git/push", a.extensionsGitAPI.Push())
 }

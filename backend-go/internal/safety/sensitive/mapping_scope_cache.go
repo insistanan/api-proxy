@@ -1,7 +1,6 @@
 package sensitive
 
 import (
-	"maps"
 	"sync"
 	"time"
 )
@@ -12,7 +11,7 @@ const (
 	scopeCacheTTL     = 5 * time.Minute
 )
 
-// 快照只属于一个映射库与一个授权版本；请求复制 map，字符串与替换表只读共享。
+// 快照只属于一个映射库与一个授权版本；请求只读共享，增加映射时才复制。
 type scopeMappingSnapshot struct {
 	byOriginal    map[string]string
 	byPlaceholder map[string]string
@@ -29,12 +28,9 @@ func (s *scopeMappingSnapshot) maskReplacer() *maskMatcher {
 }
 
 func (s *scopeMappingSnapshot) install(v *Vault) {
-	v.byOriginal = maps.Clone(s.byOriginal)
-	v.byPlaceholder = maps.Clone(s.byPlaceholder)
+	v.byOriginal = s.byOriginal
+	v.byPlaceholder = s.byPlaceholder
 	v.bytes = s.bytes
-	for placeholder := range s.byPlaceholder {
-		v.scopeKnown[placeholder] = struct{}{}
-	}
 	v.scopeSnapshot = s
 }
 
@@ -95,7 +91,7 @@ func (c *scopeMappingCache) put(scope string, revision int64, expires time.Time,
 		c.entries = make(map[string]scopeCacheEntry)
 	}
 	snapshot := &scopeMappingSnapshot{
-		byOriginal: maps.Clone(v.byOriginal), byPlaceholder: maps.Clone(v.byPlaceholder),
+		byOriginal: v.byOriginal, byPlaceholder: v.byPlaceholder,
 		bytes: v.bytes, revision: revision, expires: expires,
 	}
 	c.clock++

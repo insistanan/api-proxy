@@ -46,6 +46,7 @@ type CacheKeepaliveSchedule struct {
 	ChannelName     string `json:"channelName"`
 	Enabled         bool   `json:"enabled"`
 	Paused          bool   `json:"paused"`
+	Deleted         bool   `json:"deleted,omitempty"`
 	IntervalSeconds int    `json:"intervalSeconds"`
 	MaxAttempts     int    `json:"maxAttempts"`
 	MaxIdleMinutes  int    `json:"maxIdleMinutes"`
@@ -221,7 +222,8 @@ func (cm *ConfigManager) GetScheduleConfig() ScheduleConfig {
 	for _, set := range c.channelSets() {
 		for _, upstream := range *set.upstreams {
 			keepalive := upstream.CacheKeepalive
-			if upstream.BuiltinProvider != "" || !SupportsCacheKeepalive(set.kind, upstream.ServiceType) || keepalive.IntervalSeconds == 0 {
+			if upstream.BuiltinProvider != "" || GetChannelStatus(&upstream) == ChannelStatusDeleted ||
+				!SupportsCacheKeepalive(set.kind, upstream.ServiceType) || !keepalive.Enabled {
 				continue
 			}
 			keepalives = append(keepalives, CacheKeepaliveSchedule{
@@ -253,11 +255,15 @@ func (cm *ConfigManager) UpdateScheduleConfig(s ScheduleConfig) error {
 				return proxyConfigErrorf("缓存保活渠道重复")
 			}
 			seen[key] = struct{}{}
-			if schedule.IntervalSeconds < 180 || schedule.IntervalSeconds > 3540 {
-				return proxyConfigErrorf("缓存保活间隔必须为 180–3540 秒")
-			}
-			if schedule.MaxAttempts < 0 || schedule.MaxAttempts > 10000 || schedule.MaxIdleMinutes < 0 || schedule.MaxIdleMinutes > 1440 {
-				return proxyConfigErrorf("缓存保活次数须为 0–10000，持续时间须为 0–1440 分钟")
+			// 删除或关闭都表示不再配置自动保活，同时清空暂停标记和旧参数。
+			remove := schedule.Deleted || !schedule.Enabled
+			if !remove {
+				if schedule.IntervalSeconds < 180 || schedule.IntervalSeconds > 3540 {
+					return proxyConfigErrorf("缓存保活间隔必须为 180–3540 秒")
+				}
+				if schedule.MaxAttempts < 0 || schedule.MaxAttempts > 10000 || schedule.MaxIdleMinutes < 0 || schedule.MaxIdleMinutes > 1440 {
+					return proxyConfigErrorf("缓存保活次数须为 0–10000，持续时间须为 0–1440 分钟")
+				}
 			}
 			found := false
 			for _, set := range c.channelSets() {
@@ -272,11 +278,16 @@ func (cm *ConfigManager) UpdateScheduleConfig(s ScheduleConfig) error {
 					if upstream.BuiltinProvider != "" || !SupportsCacheKeepalive(set.kind, upstream.ServiceType) {
 						return proxyConfigErrorf("该渠道不支持缓存保活")
 					}
-					upstream.CacheKeepalive.Enabled = schedule.Enabled
-					upstream.CacheKeepalive.IntervalSeconds = schedule.IntervalSeconds
-					upstream.CacheKeepalive.MaxAttempts = schedule.MaxAttempts
-					upstream.CacheKeepalive.MaxIdleMinutes = schedule.MaxIdleMinutes
-					upstream.CacheKeepalivePaused = schedule.Enabled && schedule.Paused
+					if remove {
+						upstream.CacheKeepalive = CacheKeepaliveConfig{}
+						upstream.CacheKeepalivePaused = false
+					} else {
+						upstream.CacheKeepalive.Enabled = schedule.Enabled
+						upstream.CacheKeepalive.IntervalSeconds = schedule.IntervalSeconds
+						upstream.CacheKeepalive.MaxAttempts = schedule.MaxAttempts
+						upstream.CacheKeepalive.MaxIdleMinutes = schedule.MaxIdleMinutes
+						upstream.CacheKeepalivePaused = schedule.Paused
+					}
 					found = true
 					break
 				}

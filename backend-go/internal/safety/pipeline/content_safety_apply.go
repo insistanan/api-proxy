@@ -24,6 +24,8 @@ type segmentSafetyPass struct {
 	skipped  []bool
 	matches  []sensitive.RedactionMatch
 	changed  bool
+	digest   segmentDigest
+	batch    sensitive.MaskBatch
 }
 
 // applyContentSafetySegments 对提取出的文本片段依次执行敏感词、凭据、
@@ -73,6 +75,9 @@ func applyContentSafetySegments(
 			return pass.changed, err
 		}
 	}
+	if err := pass.batch.Prepare(pass.vault); err != nil {
+		return pass.changed, err
+	}
 	if err := pass.applyKnownMask(segments, originals, redactionEnabled); err != nil {
 		return pass.changed, err
 	}
@@ -120,6 +125,7 @@ func (p *segmentSafetyPass) processSegment(segment *SafetySegment, index int) er
 		return nil
 	}
 
+	p.digest = segmentDigest{}
 	p.matches = p.matches[:0]
 	if err := p.blockSensitiveWords(segment); err != nil {
 		return err
@@ -134,6 +140,13 @@ func (p *segmentSafetyPass) processSegment(segment *SafetySegment, index int) er
 	if err := p.applyCustomMatches(segment); err != nil {
 		return err
 	}
+	if infoChecked && len(p.matches) > 0 {
+		if err := p.batch.Add(p.vault, segment.Text, p.matches); err != nil {
+			return err
+		}
+		p.changed = true
+		return nil
+	}
 	if err := p.maskSegment(segment); err != nil {
 		return err
 	}
@@ -143,11 +156,11 @@ func (p *segmentSafetyPass) processSegment(segment *SafetySegment, index int) er
 // trySkipSegment 判定白名单与放行字面量；命中时登记审计并回写原文。
 func (p *segmentSafetyPass) trySkipSegment(segment *SafetySegment) (bool, error) {
 	switch {
-	case isWhitelistedSegment(p.snapshot, segment):
+	case p.snapshot.allow.allowsTool(segment):
 		if err := recordWhitelistAllowed(p.ctx, p.metadata, p.recorder, *segment); err != nil {
 			return false, err
 		}
-	case allowlistSkipsWholeSegment(p.snapshot.settings.Allowlist, segment.Text):
+	case p.snapshot.allow.allows(segment.Text):
 		if err := recordAllowlistAllowed(p.ctx, p.metadata, p.recorder, *segment); err != nil {
 			return false, err
 		}
@@ -182,13 +195,13 @@ func (p *segmentSafetyPass) blockSensitiveWords(segment *SafetySegment) error {
 
 // 各检测器读取同一份原文，统一经过放行、不可变片段检查、区间收集和审计。
 func (p *segmentSafetyPass) applyCredentialMatches(segment *SafetySegment) error {
-	return p.applyDetection(segment, sensitive.BlockTypeCredential, p.snapshot.credentialMatches(segment.Field, segment.Text))
+	return p.applyDetection(segment, sensitive.BlockTypeCredential, p.snapshot.credentialMatches(segment.Field, segment.Text, &p.digest))
 }
 
 func (p *segmentSafetyPass) applyInfoMatches(segment *SafetySegment) (bool, error) {
 	switch segment.Source {
 	case safetySourceUser, safetySourceSystem, safetySourceAssistant, safetySourceToolResult, safetySourceToolArgument:
-		return true, p.applyDetection(segment, sensitive.BlockTypeSensitiveInfo, p.snapshot.infoMatches(segment.Field, segment.Text))
+		return true, p.applyDetection(segment, sensitive.BlockTypeSensitiveInfo, p.snapshot.infoMatches(segment.Field, segment.Text, &p.digest))
 	default:
 		return false, nil
 	}
@@ -198,12 +211,12 @@ func (p *segmentSafetyPass) applyCustomMatches(segment *SafetySegment) error {
 	if !reversibleRedactionEnabled(p.snapshot.settings) || p.snapshot.custom == nil || !p.snapshot.custom.Enabled() {
 		return nil
 	}
-	return p.applyDetection(segment, sensitive.BlockTypeCustomRule, p.snapshot.customMatches(segment.Text))
+	return p.applyDetection(segment, sensitive.BlockTypeCustomRule, p.snapshot.customMatches(segment.Text, &p.digest))
 }
 
 func (p *segmentSafetyPass) applyDetection(segment *SafetySegment, kind string, matches []sensitive.RedactionMatch) error {
 	custom := kind == sensitive.BlockTypeCustomRule
-	matches = filterAllowlistedMatches(matches, segment.Text, p.snapshot.settings.Allowlist, custom)
+	matches = filterAllowlistedMatches(matches, segment.Text, p.snapshot.allow, custom)
 	if len(matches) == 0 {
 		return nil
 	}
@@ -221,7 +234,7 @@ func (p *segmentSafetyPass) applyDetection(segment *SafetySegment, kind string, 
 	if mode == config.ContentSafetyModeMask {
 		p.matches = append(p.matches, matches...)
 	}
-	return recordSafetyMatches(p.ctx, p.metadata, p.recorder, kind, mode, *segment, segment.Text, matches)
+	return recordSafetyMatches(p.ctx, p.metadata, p.recorder, kind, mode, *segment, segment.Text, matches, &p.digest)
 }
 
 // maskSegment 统一生成映射；各规则的审计仍使用合并前的原文与偏移。
@@ -247,13 +260,13 @@ func (p *segmentSafetyPass) verifyUnclassifiedRemnants(segment *SafetySegment, i
 		return nil
 	}
 	if matches := p.snapshot.credential.FindAll(segment.Text); len(matches) > 0 {
-		matches = filterAllowlistedMatches(matches, segment.Text, p.snapshot.settings.Allowlist, false)
+		matches = filterAllowlistedMatches(matches, segment.Text, p.snapshot.allow, false)
 		if len(matches) > 0 {
 			return fmt.Errorf("凭据脱敏后仍命中规则 %q", matches[0].Rule)
 		}
 	}
 	if matches := p.snapshot.info.FindAll(segment.Text); len(matches) > 0 {
-		matches = filterAllowlistedMatches(matches, segment.Text, p.snapshot.settings.Allowlist, false)
+		matches = filterAllowlistedMatches(matches, segment.Text, p.snapshot.allow, false)
 		if len(matches) > 0 {
 			return fmt.Errorf("敏感信息脱敏后仍命中规则 %q", matches[0].Rule)
 		}
@@ -371,30 +384,4 @@ func detectionHit(match sensitive.RedactionMatch, kind string) safetyHit {
 		reveal = "[自定义规则已脱敏:" + match.Rule + "]"
 	}
 	return safetyHit{rule: match.Rule, start: match.Start, end: match.End, reveal: reveal}
-}
-
-// isWhitelistedSegment 判断片段是否命中白名单：仅 tool_result / tool_argument
-// 来源、且携带的工具名出现在白名单 ToolNames 中时放行。白名单未启用或工具名
-// 为空时一律不放行。
-func isWhitelistedSegment(snapshot *contentSafetySnapshot, segment *SafetySegment) bool {
-	if snapshot == nil || segment == nil {
-		return false
-	}
-	whitelist := snapshot.settings.Whitelist
-	if !whitelist.Enabled || len(whitelist.ToolNames) == 0 {
-		return false
-	}
-	if segment.Source != safetySourceToolResult && segment.Source != safetySourceToolArgument {
-		return false
-	}
-	toolName := strings.TrimSpace(segment.ToolName)
-	if toolName == "" {
-		return false
-	}
-	for _, allowed := range whitelist.ToolNames {
-		if strings.TrimSpace(allowed) == toolName {
-			return true
-		}
-	}
-	return false
 }

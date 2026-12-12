@@ -50,8 +50,6 @@ jobs:
         run: bun install --frozen-lockfile && bun run build
         working-directory: ./frontend
 
-      - name: Copy Frontend to Backend
-        run: node scripts/copy-frontend.mjs
 
       - name: Setup Go
         uses: actions/setup-go@v7
@@ -70,12 +68,13 @@ jobs:
           set -euo pipefail
           build_time=$(date -u '+%Y-%m-%d_%H:%M:%S')
           ldflags="-s -w -X main.Version=${VERSION} -X main.BuildTime=${build_time} -X main.GitCommit=${COMMIT}"
-          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -mod=readonly -ldflags "$ldflags" -o api-proxy-windows-amd64.exe ./cmd/server
-          CGO_ENABLED=0 GOOS=windows GOARCH=arm64 go build -mod=readonly -ldflags "$ldflags" -o api-proxy-windows-arm64.exe ./cmd/server
-          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -mod=readonly -ldflags "$ldflags" -o api-proxy-linux-amd64 ./cmd/server
-          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -mod=readonly -ldflags "$ldflags" -o api-proxy-linux-arm64 ./cmd/server
-          CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 go build -mod=readonly -ldflags "$ldflags" -o api-proxy-darwin-amd64 ./cmd/server
-          CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -mod=readonly -ldflags "$ldflags" -o api-proxy-darwin-arm64 ./cmd/server
+          for os in windows linux darwin; do
+            ext=""
+            if [[ "$os" == windows ]]; then ext=".exe"; fi
+            for arch in amd64 arm64; do
+              CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -mod=readonly -ldflags "$ldflags" -o "api-proxy-$os-$arch$ext" ./cmd/server
+            done
+          done
 
       - name: 保存构建产物
         uses: actions/upload-artifact@v4

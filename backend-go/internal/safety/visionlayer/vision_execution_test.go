@@ -36,6 +36,7 @@ func newVisionExecutionFixture(t *testing.T, upstreams []config.UpstreamConfig) 
 	}
 	cfg := config.Config{Upstream: upstreams, FuzzyModeEnabled: true}
 	cfg.Settings.Gateway = config.DefaultGatewaySettings()
+	cfg.Settings.Schedules = config.DefaultScheduleSettings()
 	data, err := json.Marshal(cfg)
 	require.NoError(t, err)
 	path := filepath.Join(t.TempDir(), "config.json")

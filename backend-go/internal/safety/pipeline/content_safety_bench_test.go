@@ -51,7 +51,7 @@ func benchSnapshot(b *testing.B) *contentSafetySnapshot {
 	if err != nil {
 		b.Fatal(err)
 	}
-	return &contentSafetySnapshot{settings: settings, words: words, info: info, credential: credential}
+	return &contentSafetySnapshot{settings: settings, allow: buildAllowlistIndex(settings), words: words, info: info, credential: credential}
 }
 
 // benchAgentBody 构造多轮 Agent 会话：每轮 user 提问 + assistant 回复 + 一块源码 tool_result。
@@ -145,6 +145,42 @@ func BenchmarkPreRequestSafetyBaselineNoDetect(b *testing.B) {
 			b.Fatal(err)
 		}
 		if _, err := json.Marshal(payload); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func BenchmarkSafetySSE(b *testing.B) {
+	c := &RequestBinding{Ctx: b.Context()}
+	v := sensitive.NewVault()
+	const original = "fixture-value"
+	if _, err := v.Mask(original, []sensitive.RedactionMatch{{Type: "CUSTOM", Original: original, End: len(original)}}); err != nil {
+		b.Fatal(err)
+	}
+	c.Set(contentSafetyPipelineKey, &attachedHookPipeline{pipeline: NewPipeline(), vault: v})
+	const event = "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"output_index\":0,\"delta\":\"hello\"}\n\n"
+	b.SetBytes(int64(len(event)))
+	b.ReportAllocs()
+	for b.Loop() {
+		got, err := RestoreAttachedSSEEvent(c, event)
+		if err != nil || got != event {
+			b.Fatalf("普通文本交付异常: %v", err)
+		}
+	}
+}
+
+func BenchmarkSafetyToolSnapshot(b *testing.B) {
+	settings := benchSafetySettings()
+	body := `{"path":"fixture.txt","content":"` + strings.Repeat("data ", 20480) + `"}`
+	c := &RequestBinding{Ctx: b.Context()}
+	hooks := NewContentSafetyPipeline(&config.ConfigManager{})
+	b.ReportAllocs()
+	b.SetBytes(int64(len(body)))
+	for b.Loop() {
+		c.Set(contentSafetyPipelineKey, &attachedHookPipeline{
+			pipeline: hooks, vault: sensitive.NewVault(), metadata: HookContext{safetySettings: &settings},
+		})
+		if err := FeedAttachedStreamToolArgumentsSnapshot(c, "tool.0", body, "write"); err != nil {
 			b.Fatal(err)
 		}
 	}

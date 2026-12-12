@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/iotest"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -235,6 +236,15 @@ func TestUpstreamAttempt2xxErrorEnvelopeFailsOverToNextKey(t *testing.T) {
 	require.False(t, result.Handled, "2xx 错误信封不应判为 Handled")
 	require.False(t, handleSuccessCalls != 0, "HandleSuccess 被调用 %d 次，错误信封不应交给成功路径", handleSuccessCalls)
 	require.False(t, result.FailoverError == nil, "应携带 FailoverError 供外层继续选渠道")
+}
+
+func TestImagesPrefix_DisconnectAtLimitPreservesReadError(t *testing.T) {
+	data := strings.Repeat("A", maxImagesEnvelopeSniffBytes+1)
+	body := iotest.DataErrReader(io.MultiReader(strings.NewReader(data), iotest.ErrReader(io.ErrUnexpectedEOF)))
+	response := &http.Response{Body: io.NopCloser(body)}
+	_, complete, err := readImagesErrorEnvelopePrefix(response)
+	require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+	require.False(t, complete)
 }
 
 func TestReadImagesErrorEnvelopePrefixRestoresLargeBody(t *testing.T) {

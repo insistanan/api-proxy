@@ -56,18 +56,18 @@ func handleStreamSuccess(c *gin.Context, resp *http.Response, envCfg *config.Env
 		if err := completion.consume(line); err != nil {
 			return streamUsage, err
 		}
-		texts, toolArguments := extractChatStreamSafetyFragments(line)
-		for _, text := range texts {
-			if err := pipeline.FeedAttachedStreamTextForKey(safety, text.key, text.fragment); err != nil {
-				return streamUsage, err
+		wire, err := pipeline.InspectAttachedSSEEvent(safety, event.WithDataLine(line), func(_ int, data map[string]any) error {
+			for _, arg := range chatStreamToolFragments(data) {
+				if err := pipeline.FeedAttachedStreamToolArgumentsForKey(safety, arg.key, arg.fragment, arg.name); err != nil {
+					return err
+				}
 			}
+			return nil
+		})
+		if err != nil {
+			return streamUsage, err
 		}
-		for _, toolArgument := range toolArguments {
-			if err := pipeline.FeedAttachedStreamToolArgumentsForKey(safety, toolArgument.key, toolArgument.fragment, toolArgument.name); err != nil {
-				return streamUsage, err
-			}
-		}
-		if err := common.DeliverRestoredSSE(c, event.WithDataLine(line), "", line != ""); err != nil {
+		if err := common.WriteRestoredSSE(c, wire, "", line != ""); err != nil {
 			return streamUsage, err
 		}
 		if completion.done {
@@ -136,25 +136,13 @@ type chatStreamToolArgumentFragment struct {
 	name     string
 }
 
-func extractChatStreamSafetyFragments(line string) ([]chatStreamToolArgumentFragment, []chatStreamToolArgumentFragment) {
-	payload, ok := codec.SSEDataJSON(strings.TrimSpace(line))
-	if !ok {
-		return nil, nil
-	}
-	var event map[string]interface{}
-	if err := json.Unmarshal([]byte(payload), &event); err != nil {
-		return nil, nil
-	}
+func chatStreamToolFragments(event map[string]any) []chatStreamToolArgumentFragment {
 	choices, _ := event["choices"].([]interface{})
-	texts := make([]chatStreamToolArgumentFragment, 0)
 	toolArguments := make([]chatStreamToolArgumentFragment, 0)
 	for choiceOffset, choice := range choices {
 		choiceMap, _ := choice.(map[string]interface{})
 		choiceKey := streamFragmentKeyPart(choiceMap["index"], choiceOffset)
 		delta, _ := choiceMap["delta"].(map[string]interface{})
-		if content, _ := delta["content"].(string); content != "" {
-			texts = append(texts, chatStreamToolArgumentFragment{key: "chat.choice." + choiceKey + ".", fragment: content})
-		}
 		toolCalls, _ := delta["tool_calls"].([]interface{})
 		for toolOffset, toolCall := range toolCalls {
 			callMap, _ := toolCall.(map[string]interface{})
@@ -182,7 +170,7 @@ func extractChatStreamSafetyFragments(line string) ([]chatStreamToolArgumentFrag
 			}
 		}
 	}
-	return texts, toolArguments
+	return toolArguments
 }
 
 func streamFragmentKeyPart(value interface{}, fallback int) string {

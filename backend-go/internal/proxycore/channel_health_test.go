@@ -253,6 +253,46 @@ func TestUpstreamAttemptHealthFailureWhenCandidatesExhausted(t *testing.T) {
 	require.False(t, result.Health != channelHealthFailure, "Health = %v, want channelHealthFailure（真实故障耗尽候选）", result.Health)
 }
 
+func TestStreamDisconnect_DoesNotPenalizeKeyOrReplayCommittedResponse(t *testing.T) {
+	for _, committed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("committed=%t", committed), func(t *testing.T) {
+			env := newHealthAttemptEnv(t)
+			var calls atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				w.Header().Set("Content-Type", "text/event-stream")
+				w.Header().Set("Content-Length", "1024")
+				_, _ = io.WriteString(w, "data: {}\n\n")
+			}))
+			defer server.Close()
+			attempt := newHealthAttempt(env, server.URL, []string{"key-a", "key-b"})
+			attempt.EnvConfig = config.DefaultEnvConfig()
+			attempt.IsStream = true
+			var failedURLs []string
+			attempt.MarkURLFailure = func(url string) { failedURLs = append(failedURLs, url) }
+			attempt.HandleSuccess = func(c *ProxyContext, resp *http.Response, _ *config.UpstreamConfig, _ string) (*types.Usage, error) {
+				data, err := io.ReadAll(resp.Body)
+				if committed {
+					writeProxyTestData(c, http.StatusOK, "text/event-stream", data)
+				}
+				return nil, err
+			}
+			result := attempt.TryWithModelMappingFailover()
+			require.ErrorIs(t, result.LastError, io.ErrUnexpectedEOF)
+			require.Equal(t, committed, result.Handled)
+			require.Equal(t, channelHealthFailure, result.Health)
+			require.Equal(t, []string{server.URL}, failedURLs)
+			require.Equal(t, int32(1), calls.Load())
+			key, err := env.cfgManager.GetNextAPIKey(attempt.Upstream, nil, "messages")
+			require.NoError(t, err)
+			require.Equal(t, "key-a", key)
+			if m := env.metricsManager.GetKeyMetrics(server.URL, key, 0); m != nil {
+				require.Zero(t, m.FailureCount)
+			}
+		})
+	}
+}
+
 // 场景：不可重试的请求参数错误（413）→ 中性 + 返回该协议错误。
 func TestUpstreamAttemptHealthNeutralOnNonRetryable4xx(t *testing.T) {
 	env := newHealthAttemptEnv(t)

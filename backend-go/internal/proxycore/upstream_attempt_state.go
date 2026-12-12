@@ -140,6 +140,16 @@ func (l attemptLifecycle) finalizeClientCancelled() {
 
 func (l attemptLifecycle) finalizeFailed() {
 	l.metrics.RecordRequestFinalizeFailure(l.baseURL, l.apiKey, l.channelIndex, l.observation.RequestID)
+	l.endFailedProfile()
+}
+
+// 传输故障影响渠道画像和地址健康，但不能触发单个 Key 的熔断。
+func (l attemptLifecycle) finalizeTransportFailure() {
+	l.metrics.RecordRequestFinalizeNeutral(l.baseURL, l.apiKey, l.channelIndex, l.observation.RequestID)
+	l.endFailedProfile()
+}
+
+func (l attemptLifecycle) endFailedProfile() {
 	l.activity.RecordRequestEnd(l.baseURL, l.apiKey, l.channelIndex, l.kind)
 	if pm := l.profiles; pm != nil {
 		pm.EndRequest(l.observation.ProfileRequestID, false, 0)

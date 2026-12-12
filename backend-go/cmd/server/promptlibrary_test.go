@@ -20,7 +20,7 @@ import (
 func promptLibraryRouter(a *app) *gin.Engine {
 	router := gin.New()
 	group := router.Group("/api", middleware.AdminAuthMiddleware(&config.EnvConfig{ProxyLoginKey: "test-admin"}))
-	a.setupExtensionsGitAPI(group)
+	a.setupLibraryAPI(group)
 	return router
 }
 

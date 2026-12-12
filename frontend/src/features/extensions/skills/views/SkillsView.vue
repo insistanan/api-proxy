@@ -2,7 +2,9 @@
   <div class="skills-page">
     <div :class="!embedded && 'skills-header-sticky'">
       <PageHeader :compact="embedded" title="Skills" description="发现、安装并管理各客户端使用的技能。">
-        <UiButton variant="outlined" size="small" prepend-icon="mdi-refresh" :loading="loading" @click="refresh">刷新</UiButton>
+        <OfficialSkills :disabled="batchRunning || translationInProgress" @installed="refresh" />
+        <ExtensionTransfer scope="skills" @restored="loadSkills" />
+          <UiButton variant="outlined" size="small" prepend-icon="mdi-refresh" :loading="loading" @click="refresh">刷新</UiButton>
         <UiButton
           variant="tonal"
           size="small"
@@ -102,6 +104,8 @@
 </template>
 
 <script setup lang="ts">
+import { ExtensionTransfer } from '@/features/extensions'
+import OfficialSkills from '../components/OfficialSkills.vue'
 import { computed, ref } from 'vue'
 import UiButton from '@/shared/ui/button/Button.vue'
 import UiAlert from '@/shared/ui/feedback/Alert.vue'

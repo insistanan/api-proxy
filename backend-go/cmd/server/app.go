@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"github.com/gin-gonic/gin"
-	adminextensions "insistanan/api-proxy/internal/api/admin/extensions"
 	"insistanan/api-proxy/internal/clients"
 	"insistanan/api-proxy/internal/clients/history"
 	"insistanan/api-proxy/internal/clients/mcpsync"
@@ -73,7 +72,6 @@ type app struct {
 	piAgentAPI            *clients.PiAgentAPI
 	skillsAPI             *clients.SkillsAPI
 	skillTranslator       clients.SkillTranslator
-	extensionsGitAPI      *adminextensions.ExtensionsGitAPI
 	disguiseSyncer        *clients.DisguiseSyncer
 	engine                *gin.Engine
 	cleanups              []appCleanup

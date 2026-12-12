@@ -162,6 +162,10 @@ async function authorizedFetch<T>(
   return result
 }
 
+export function apiDownload(url: string, value: unknown): Promise<Blob> {
+  return authorizedFetch(`${API_BASE}${url}`, { method: 'POST', body: JSON.stringify(value) }, response => response.blob())
+}
+
 export function apiRequest<T = unknown>(url: string, options: RequestInit = {}): Promise<T> {
   const reading = !options.method || ['GET', 'HEAD'].includes(options.method.toUpperCase())
   return authorizedFetch(`${API_BASE}${url}`, options, async response => {

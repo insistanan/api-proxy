@@ -47,6 +47,7 @@ var (
 // MappingStore 是加密持久化的占位符↔原文映射库。
 type MappingStore struct {
 	db               *sql.DB
+	readDB           *sql.DB
 	masterKeyPath    string
 	mu               sync.RWMutex
 	closed           bool
@@ -111,6 +112,20 @@ func NewMappingStore(dbPath, masterKeyPath string, purgeInterval ...func() time.
 	if err := store.Purge(); err != nil {
 		_ = db.Close()
 		return nil, err
+	}
+	// WAL 下只读事务无需排队等待写连接。内存库不能跨连接共享。
+	store.readDB = db
+	if dbPath != ":memory:" {
+		reader, err := sql.Open("sqlite", dbPath+"?_pragma=query_only(1)&_pragma=busy_timeout(5000)&_pragma=cache_size(-512)")
+		if err != nil {
+			return nil, errors.Join(fmt.Errorf("打开映射只读连接失败: %w", err), db.Close())
+		}
+		reader.SetMaxOpenConns(4)
+		reader.SetMaxIdleConns(2)
+		if err := reader.Ping(); err != nil {
+			return nil, errors.Join(fmt.Errorf("初始化映射只读连接失败: %w", err), reader.Close(), db.Close())
+		}
+		store.readDB = reader
 	}
 	go store.purgeLoop()
 	return store, nil
@@ -201,10 +216,18 @@ func (s *MappingStore) purgeLoop() {
 	cacheTicker := time.NewTicker(time.Minute)
 	defer cacheTicker.Stop()
 	lastPurge := time.Now()
+	previousRead, previousWrite := s.readDB.Stats(), s.db.Stats()
 	for {
 		select {
 		case now := <-cacheTicker.C:
 			s.scopeCache.purge(now)
+			read, write := s.readDB.Stats(), s.db.Stats()
+			if read.WaitCount > previousRead.WaitCount || write.WaitCount > previousWrite.WaitCount {
+				log.Printf("[SensitiveData-DB] 最近一分钟连接池等待读 %d 次 (%s)，写 %d 次 (%s)",
+					read.WaitCount-previousRead.WaitCount, read.WaitDuration-previousRead.WaitDuration,
+					write.WaitCount-previousWrite.WaitCount, write.WaitDuration-previousWrite.WaitDuration)
+			}
+			previousRead, previousWrite = read, write
 			if now.Sub(lastPurge) < s.purgeInterval() {
 				continue
 			}
@@ -333,31 +356,86 @@ func (s *MappingStore) PutMapping(original, typeTag, placeholder string) error {
 	return err
 }
 
+type mappingWrite struct {
+	original, kind, placeholder string
+}
+
 func (s *MappingStore) putMapping(ctx context.Context, original, typeTag, placeholder string) (string, error) {
 	if s == nil {
 		return placeholder, nil
 	}
-	if err := s.ensureOpen(); err != nil {
+	batch := []mappingWrite{{original, typeTag, placeholder}}
+	if err := s.putMappings(ctx, batch); err != nil {
 		return "", err
 	}
-	if strings.TrimSpace(original) == "" || strings.TrimSpace(placeholder) == "" {
-		return "", fmt.Errorf("持久映射的原文与占位符不能为空")
+	return batch[0].placeholder, nil
+}
+
+// 每批一条原子语句。并发请求可先写入同一原值，必须采用库中最终占位符。
+// RETURNING 顺序不保证与 VALUES 相同，按 HMAC 回填。
+func (s *MappingStore) putMappings(ctx context.Context, batch []mappingWrite) error {
+	if err := s.ensureOpen(); err != nil {
+		return err
 	}
-	ciphertext, err := s.encrypt([]byte(original))
-	if err != nil {
-		return "", fmt.Errorf("加密持久映射失败: %w", err)
+	for len(batch) > 0 {
+		n := min(len(batch), mappingLookupBatch)
+		if err := s.writeMappingBatch(ctx, batch[:n]); err != nil {
+			return err
+		}
+		batch = batch[n:]
 	}
+	return nil
+}
+
+func (s *MappingStore) writeMappingBatch(ctx context.Context, batch []mappingWrite) error {
+	args := make([]any, 0, 6*len(batch))
+	indices := make(map[string]int, len(batch))
 	now := time.Now().UTC().Format(mappingTimeLayout)
+	for i, item := range batch {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if strings.TrimSpace(item.original) == "" || strings.TrimSpace(item.placeholder) == "" {
+			return fmt.Errorf("持久映射的原文与占位符不能为空")
+		}
+		ciphertext, err := s.encrypt([]byte(item.original))
+		if err != nil {
+			return fmt.Errorf("加密持久映射失败: %w", err)
+		}
+		key := s.hmacOriginal(item.original)
+		indices[string(key)] = i
+		args = append(args, item.placeholder, item.kind, key, ciphertext, now, now)
+	}
 	ctx, cancel := context.WithTimeout(ctx, mappingIOTimeout)
 	defer cancel()
-	var storedPlaceholder string
-	if err := s.db.QueryRowContext(ctx, `INSERT INTO redaction_mappings (placeholder, type, original_hmac, original_ct, created_at, last_access)
-		VALUES (?, ?, ?, ?, ?, ?)
-		ON CONFLICT(original_hmac) DO UPDATE SET last_access = excluded.last_access RETURNING placeholder`,
-		placeholder, typeTag, s.hmacOriginal(original), ciphertext, now, now).Scan(&storedPlaceholder); err != nil {
-		return "", fmt.Errorf("写入持久映射失败: %w", err)
+	rows, err := s.db.QueryContext(ctx, `INSERT INTO redaction_mappings
+		(placeholder, type, original_hmac, original_ct, created_at, last_access) VALUES `+
+		strings.Repeat("(?,?,?,?,?,?),", len(batch)-1)+`(?,?,?,?,?,?)
+		ON CONFLICT(original_hmac) DO UPDATE SET last_access = excluded.last_access RETURNING original_hmac, placeholder`, args...)
+	if err != nil {
+		return fmt.Errorf("写入持久映射失败: %w", err)
 	}
-	return storedPlaceholder, nil
+	err = sqlitedb.VisitRows(rows, func(row sqlitedb.Scanner) error {
+		var key []byte
+		var placeholder string
+		if err := row.Scan(&key, &placeholder); err != nil {
+			return err
+		}
+		i, ok := indices[string(key)]
+		if !ok {
+			return fmt.Errorf("映射写入返回未知原文索引")
+		}
+		batch[i].placeholder = placeholder
+		delete(indices, string(key))
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("读取映射写入结果失败: %w", err)
+	}
+	if len(indices) != 0 {
+		return fmt.Errorf("持久映射写入结果不完整")
+	}
+	return nil
 }
 
 // Purge 清理过期（TTL）与超额（LRU）行。
@@ -416,7 +494,10 @@ func (s *MappingStore) Close() error {
 		s.scopeCache.close()
 		s.purgeOnce.Do(func() { close(s.purgeStop) })
 		<-s.purgeDone
-		closeErr = s.db.Close()
+		if s.readDB != s.db {
+			closeErr = s.readDB.Close()
+		}
+		closeErr = errors.Join(closeErr, s.db.Close())
 	})
 	return closeErr
 }

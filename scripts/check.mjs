@@ -2,7 +2,7 @@
 // 然后并行运行 lint、架构边界与测试。Git 暂存区隔离构建默认只在 CI 或 --full 时执行，
 // 避免本地每次验证都重复做一次完整前端与 Go 构建。
 // 测试分两层：默认（日常与 PR）跑核心护栏 + 增量测试，并跳过 testing.Short() 标记的慢测试；
-// --full（main、发版）跑全量回归。--base <ref> 让增量判定额外包含 <ref>...HEAD 的提交差异。
+// --full（本地全量、发版）跑全量回归。--base <ref> 让增量判定额外包含 <ref>...HEAD 的提交差异。
 // 根 Makefile 的 check 目标也调用本脚本，未安装 make 时可直接使用 npm run check。
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -123,14 +123,6 @@ runValidated(
   "工作区换行校验",
   "node",
   ["scripts/eol.mjs", "--check"],
-  ".",
-  (out) => null,
-);
-
-runValidated(
-  "前端产物复制脚本嵌套体检",
-  "node",
-  ["scripts/copy-frontend.mjs", "--check"],
   ".",
   (out) => null,
 );
@@ -301,7 +293,7 @@ if (laneErrors.length) fail("并行检查", laneErrors.join("\n\n"));
 // 只导出暂存区文件，避免工作区中未提交的文件补齐了实际缺失的入口或依赖。
 // node_modules 是唯一复用的本机目录；前端产物在隔离目录重新生成并经统一脚本复制。
 // 这一步重复了完整前端构建与 Go 链接，本地与 main/PR 门禁默认跳过；
-// 打 tag 发布（CI 且未设置 CHECK_SKIP_ISOLATED_BUILD=1）与 --full 时必然执行。
+// CI 工作流显式跳过，由 Release 构建真实产物；本地 --full 执行。
 if (runIsolatedBuild) {
   console.log("\n==> Git 暂存区隔离构建（前端 + cmd/server）");
   const snapshot = fs.mkdtempSync(path.join(os.tmpdir(), "api-proxy-check-"));
@@ -315,7 +307,6 @@ if (runIsolatedBuild) {
     buildStep("git", ["checkout-index", "--all", `--prefix=${snapshot.replaceAll("\\", "/")}/`], process.cwd());
     fs.symlinkSync(path.resolve("frontend/node_modules"), path.join(snapshot, "frontend/node_modules"), isWin ? "junction" : "dir");
     buildStep(isWin ? "npm run build" : "npm", isWin ? [] : ["run", "build"], path.join(snapshot, "frontend"), isWin ? { shell: true } : {});
-    buildStep(process.execPath, ["scripts/copy-frontend.mjs"]);
     buildStep("go", ["build", "-mod=readonly", "-o", path.join(snapshot, isWin ? "api-proxy.exe" : "api-proxy"), "./cmd/server"], path.join(snapshot, "backend-go"), {
       env: { ...process.env, CGO_ENABLED: "0", GOWORK: "off" },
     });
@@ -328,7 +319,7 @@ if (runIsolatedBuild) {
   console.log("[check] OK（只验证暂存区内容；提交前请暂存全部待提交修改）");
 } else {
   console.log("\n==> Git 暂存区隔离构建");
-  console.log("[check] SKIP：本地与 main/PR 门禁默认跳过；打 tag 发布或 `node scripts/check.mjs --full` 会执行");
+  console.log("[check] SKIP：当前门禁未执行隔离构建；发布工作流独立编译，本地使用 --full");
 }
 
 const warningSuffix = localWarnings.length ? `，含 ${localWarnings.length} 项本地警告` : "";

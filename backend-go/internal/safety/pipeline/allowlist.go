@@ -3,6 +3,7 @@ package pipeline
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/safety/sensitive"
@@ -11,22 +12,38 @@ import (
 // 放行字面量（字符串级白名单）与自定义规则命中在 hooks 层的辅助实现。
 // 检测器保持纯粹（sensitive 包不感知策略），过滤与审计都在策略层完成。
 
-// allowlistIndex 是放行字面量的进程内索引；settings 变化时随快照重建。
 type allowlistIndex struct {
 	entries map[string]struct{}
+	tools   map[string]struct{}
 }
 
-func buildAllowlistIndex(settings config.AllowlistConfig) allowlistIndex {
-	index := allowlistIndex{entries: make(map[string]struct{}, len(settings.Entries))}
-	if !settings.Enabled {
-		return index
+func buildAllowlistIndex(settings config.ContentSafetyConfig) allowlistIndex {
+	var index allowlistIndex
+	if settings.Allowlist.Enabled {
+		index.entries = make(map[string]struct{}, len(settings.Allowlist.Entries))
+		for _, entry := range settings.Allowlist.Entries {
+			if entry != "" {
+				index.entries[entry] = struct{}{}
+			}
+		}
 	}
-	for _, entry := range settings.Entries {
-		if entry != "" {
-			index.entries[entry] = struct{}{}
+	if settings.Whitelist.Enabled {
+		index.tools = make(map[string]struct{}, len(settings.Whitelist.ToolNames))
+		for _, name := range settings.Whitelist.ToolNames {
+			if name = strings.TrimSpace(name); name != "" {
+				index.tools[name] = struct{}{}
+			}
 		}
 	}
 	return index
+}
+
+func (a allowlistIndex) allowsTool(segment *SafetySegment) bool {
+	if len(a.tools) == 0 || segment.Source != safetySourceToolResult && segment.Source != safetySourceToolArgument {
+		return false
+	}
+	_, ok := a.tools[strings.TrimSpace(segment.ToolName)]
+	return ok
 }
 
 // allows 判断精确字符串是否被放行。
@@ -38,22 +55,11 @@ func (a allowlistIndex) allows(value string) bool {
 	return ok
 }
 
-// allowlistSkipsWholeSegment 判断 segment 文本是否与某条放行字面量完全相等
-// （整段放行，跳过该 segment 的全部检测）。
-func allowlistSkipsWholeSegment(settings config.AllowlistConfig, text string) bool {
-	if !settings.Enabled || text == "" {
-		return false
-	}
-	index := buildAllowlistIndex(settings)
-	return index.allows(text)
-}
-
 // 自定义规则按检测器给出的原值过滤，内置规则按原文区间过滤；无效区间保留给后续校验。
-func filterAllowlistedMatches[T detectedMatch](matches []T, source string, settings config.AllowlistConfig, useOriginal bool) []T {
-	if !settings.Enabled || len(matches) == 0 {
+func filterAllowlistedMatches[T detectedMatch](matches []T, source string, index allowlistIndex, useOriginal bool) []T {
+	if len(index.entries) == 0 || len(matches) == 0 {
 		return matches
 	}
-	index := buildAllowlistIndex(settings)
 	kept := make([]T, 0, len(matches))
 	for _, match := range matches {
 		span := redactionMatch(match)

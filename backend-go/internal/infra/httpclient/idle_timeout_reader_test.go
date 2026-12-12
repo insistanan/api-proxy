@@ -1,6 +1,7 @@
 package httpclient
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"net"
@@ -73,6 +74,7 @@ func TestPhasedIdleTimeoutReaderSwitchesDeadlineDuringPendingRead(t *testing.T) 
 				defer pipeWriter.Close()
 				control := newStreamIdleControl()
 				reader := newIdleTimeoutReader(pipeReader, time.Hour, time.Minute, control, "Test")
+				defer reader.Close()
 				started := time.Now()
 				results := startIdleRead(reader, started)
 				synctest.Wait()
@@ -188,6 +190,79 @@ func TestStreamReadFailure_ReportsLastDataAndPreservesNetworkCause(t *testing.T)
 		var networkError *net.OpError
 		require.ErrorAs(t, err, &networkError)
 	})
+}
+
+type interruptedRead struct{ cause error }
+
+func (r interruptedRead) Read(p []byte) (int, error) {
+	return copy(p, "partial"), r.cause
+}
+
+func TestStreamReadFailure_ReportsBytesReturnedWithError(t *testing.T) {
+	failure := fmt.Errorf("stream reset")
+	reader := newIdleTimeoutReader(io.NopCloser(interruptedRead{failure}), time.Minute, 0, nil, "Test")
+	defer reader.Close()
+	buffer := make([]byte, 16)
+	n, err := reader.Read(buffer)
+	require.Equal(t, "partial", string(buffer[:n]))
+	require.ErrorIs(t, err, failure)
+	require.ErrorIs(t, err, ErrStreamRead)
+	require.ErrorContains(t, err, "本次读取返回 7 字节并同时报错")
+	require.NotContains(t, err.Error(), "连续 0s")
+	n, next := reader.Read(buffer)
+	require.Zero(t, n)
+	require.ErrorIs(t, next, failure)
+}
+
+func TestIdleReader_CloseInterruptsPendingRead(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		pipe, writer := io.Pipe()
+		defer writer.Close()
+		reader := newIdleTimeoutReader(pipe, time.Minute, 0, nil, "Test")
+		started := time.Now()
+		result := startIdleRead(reader, started)
+		synctest.Wait()
+		require.NoError(t, reader.Close())
+		require.NoError(t, reader.Close())
+		got := <-result
+		require.ErrorIs(t, got.err, io.ErrClosedPipe)
+		require.Zero(t, got.at)
+	})
+}
+
+func TestIdleReader_CommentsAcrossReadsDoNotResetTimeout(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		pipe, writer := io.Pipe()
+		defer writer.Close()
+		reader := newIdleTimeoutReader(pipe, time.Minute, 0, nil, "Test")
+		defer reader.Close()
+		started := time.Now()
+		for _, part := range []string{":", " ping\r", "\n\r\n"} {
+			result := startIdleRead(reader, started)
+			time.Sleep(15 * time.Second)
+			_, err := io.WriteString(writer, part)
+			require.NoError(t, err)
+			require.NoError(t, (<-result).err)
+		}
+		got := <-startIdleRead(reader, started)
+		require.ErrorIs(t, got.err, ErrStreamIdleTimeout)
+		require.Equal(t, time.Minute, got.at)
+	})
+}
+
+func BenchmarkStreamChunkRead(b *testing.B) {
+	chunk := []byte("data: {\"type\":\"content_block_delta\"}\n\n")
+	input := bytes.NewReader(chunk)
+	reader := newIdleTimeoutReader(io.NopCloser(input), time.Minute, 0, nil, "Benchmark")
+	defer reader.Close()
+	buffer := make([]byte, 4096)
+	b.ReportAllocs()
+	for b.Loop() {
+		input.Reset(chunk)
+		if n, err := reader.Read(buffer); err != nil || n != len(chunk) {
+			b.Fatalf("read %d bytes: %v", n, err)
+		}
+	}
 }
 
 func TestSendWithoutContentIdleTimeoutHasNoPhaseControl(t *testing.T) {

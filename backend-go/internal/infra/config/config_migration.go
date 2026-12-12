@@ -100,11 +100,17 @@ func decodeStoredConfig(data []byte, candidate *Config) (bool, error) {
 				MetricsPersistenceEnabled *bool   `json:"metricsPersistenceEnabled"`
 				LogDBPath                 *string `json:"logDBPath"`
 			} `json:"gateway"`
+			// 旧版 Skills 远端仓库地址；Git 同步能力退休后仅保留目录设置。
+			Extensions struct {
+				*ExtensionsSettings
+				SkillsRepoURL json.RawMessage `json:"skillsRepoUrl"`
+			} `json:"extensions"`
 		} `json:"settings"`
 	}
 	stored.Config = candidate
 	stored.Settings.SettingsConfig = &candidate.Settings
 	stored.Settings.Gateway.GatewaySettings = &candidate.Settings.Gateway
+	stored.Settings.Extensions.ExtensionsSettings = &candidate.Settings.Extensions
 	safety := &stored.Settings.ContentSafety
 	safety.ContentSafetyConfig = &candidate.Settings.ContentSafety
 	safety.Credential.CredentialConfig = &candidate.Settings.ContentSafety.Credential
@@ -144,7 +150,8 @@ func decodeStoredConfig(data []byte, candidate *Config) (bool, error) {
 		stored.Settings.Gateway.LogCallRetentionDays != nil ||
 		stored.Settings.Gateway.LogBodyRetentionDays != nil ||
 		stored.Settings.Gateway.MetricsPersistenceEnabled != nil ||
-		stored.Settings.Gateway.LogDBPath != nil, nil
+		stored.Settings.Gateway.LogDBPath != nil ||
+		stored.Settings.Extensions.SkillsRepoURL != nil, nil
 }
 
 // prepareCandidate 在临时候选中完成解码、默认值/旧格式迁移、归一化与
@@ -250,8 +257,10 @@ func applyConfigDefaultsTo(candidate *Config, rawJSON []byte) (bool, error) {
 		FuzzyModeEnabled      json.RawMessage              `json:"fuzzyModeEnabled"`
 		CircuitBreakerEnabled json.RawMessage              `json:"circuitBreakerEnabled"`
 		Insights              json.RawMessage              `json:"insights"`
+		Upstream              []map[string]json.RawMessage `json:"upstream"`
 		ResponsesUpstream     []map[string]json.RawMessage `json:"responsesUpstream"`
 		GeminiUpstream        []map[string]json.RawMessage `json:"geminiUpstream"`
+		ChatUpstream          []map[string]json.RawMessage `json:"chatUpstream"`
 		Settings              struct {
 			AI            json.RawMessage            `json:"ai"`
 			Schedules     json.RawMessage            `json:"schedules"`
@@ -290,8 +299,10 @@ func applyConfigDefaultsTo(candidate *Config, rawJSON []byte) (bool, error) {
 		upstreams []UpstreamConfig
 		fields    []map[string]json.RawMessage
 	}{
+		{candidate.Upstream, fields.Upstream},
 		{candidate.ResponsesUpstream, fields.ResponsesUpstream},
 		{candidate.GeminiUpstream, fields.GeminiUpstream},
+		{candidate.ChatUpstream, fields.ChatUpstream},
 	} {
 		for index := range group.upstreams {
 			if index >= len(group.fields) {

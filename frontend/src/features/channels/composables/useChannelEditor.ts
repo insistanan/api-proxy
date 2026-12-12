@@ -51,7 +51,7 @@ function normalizeClientIdentityMode(mode: string | undefined, serviceType: stri
 function defaultProtocolForm(channelType: string) {
   return {
     cacheKeepalive: defaultCacheKeepalive(),
-    visionCapable: channelType === 'responses' || channelType === 'gemini',
+    visionCapable: isConversationProtocol(channelType),
     excludeFromConversation: false,
     visionLayerEnabled: false,
     visionLayerChannelId: '',
@@ -75,7 +75,7 @@ function defaultProtocolForm(channelType: string) {
   }
 }
 
-/** 新渠道的默认草稿。Responses 和 Gemini 默认支持原生图片理解。 */
+/** 新渠道的默认草稿。所有对话协议默认支持原生图片理解。 */
 export function defaultChannelForm(channelType: string) {
   return {
     ...defaultProtocolForm(channelType),

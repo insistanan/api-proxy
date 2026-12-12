@@ -221,7 +221,7 @@ func newContentSafetyTestRouter(t *testing.T) (*gin.Engine, *config.ConfigManage
 	settings.DangerousCmd.EnabledRules = []string{config.DangerousCmdRuleDestructive}
 	configFile := filepath.Join(t.TempDir(), "config.json")
 	configBytes, err := json.Marshal(config.Config{
-		Settings:    config.SettingsConfig{ContentSafety: settings, Gateway: config.DefaultGatewaySettings()},
+		Settings:    config.SettingsConfig{ContentSafety: settings, Gateway: config.DefaultGatewaySettings(), Schedules: config.DefaultScheduleSettings()},
 		Upstream:    []config.UpstreamConfig{{UpstreamIdentity: config.UpstreamIdentity{Name: "content-safety-e2e", ServiceType: "claude", BaseURL: upstream.URL, APIKeys: []string{"upstream-test-key"}}, UpstreamScheduling: config.UpstreamScheduling{MaxConcurrency: upstreamcontrol.DefaultConcurrency}}},
 		LoadBalance: "failover",
 	})

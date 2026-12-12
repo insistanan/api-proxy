@@ -17,6 +17,7 @@ import (
 	"sync/atomic"
 
 	"insistanan/api-proxy/internal/infra/config"
+	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"insistanan/api-proxy/internal/safety/sensitive"
 )
 
@@ -130,6 +131,7 @@ type attachedHookPipeline struct {
 	//（streamMu 保护）。流式生命周期内配置热重载不再生效——与 stream 扫描器
 	// 同一约定；换来的是凭据扫描不再逐 chunk 取配置快照（深拷贝 + DeepEqual）。
 	streamCredential *sensitive.CredentialDetector
+	streamAllow      allowlistIndex
 	streamMaskMode   string
 	streamSettings   config.ContentSafetyConfig
 	streamDetector   *sensitive.CmdDetector
@@ -311,9 +313,13 @@ func runAttachedPreRequestHooks(ctx context.Context, c requestContextGetter, req
 		originalHeaderLength = append([]string(nil), originalHeaderLength...)
 	}
 	if req.Body != nil {
-		body, err = io.ReadAll(req.Body)
-		if err != nil {
-			return fmt.Errorf("读取上游请求体失败: %w", err)
+		var buffered bool
+		body, buffered = upstreamreq.BufferedBytes(req)
+		if !buffered {
+			body, err = io.ReadAll(req.Body)
+			if err != nil {
+				return fmt.Errorf("读取上游请求体失败: %w", err)
+			}
 		}
 	}
 	// 请求级结果缓存：同一请求体的钩子重复执行（vision 层前后 / 故障转移
@@ -650,6 +656,7 @@ func requestIDFromHeaders(header http.Header) string {
 
 type contentSafetySnapshot struct {
 	settings   config.ContentSafetyConfig
+	allow      allowlistIndex
 	words      *sensitive.WordFilter
 	info       *sensitive.InfoDetector
 	credential *sensitive.CredentialDetector
@@ -687,7 +694,7 @@ func (h *contentSafetyPreRequestHook) Run(ctx context.Context, metadata HookCont
 	}
 	segmentsPreReserved := reversibleRedactionEnabled(snapshot.settings) && metadata.redactionVault != nil
 	if segmentsPreReserved {
-		metadata.redactionVault.ReserveText(string(result.RequestBody))
+		metadata.redactionVault.ReserveBytes(result.RequestBody)
 		if err := metadata.redactionVault.Err(); err != nil {
 			return result, err
 		}
@@ -786,7 +793,7 @@ func (h *contentSafetyPreRequestHook) currentSnapshot(requestSettings *config.Co
 	if err != nil {
 		return nil, fmt.Errorf("初始化自定义规则检测器失败: %w", err)
 	}
-	next := &contentSafetySnapshot{settings: settings, words: words, info: info, credential: credential, custom: custom}
+	next := &contentSafetySnapshot{settings: settings, allow: buildAllowlistIndex(settings), words: words, info: info, credential: credential, custom: custom}
 	h.snapshot.Store(next)
 	return next, nil
 }

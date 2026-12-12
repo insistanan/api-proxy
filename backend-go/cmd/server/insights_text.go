@@ -162,7 +162,7 @@ func newGlobalAIModelRanker(logs *logger.Store, manager *config.ConfigManager, c
 		rows := availability.RankRows(upstreams, availability.BuildRows(upstreams, aggregates, manager.UpstreamCooldowns(), time.Now()))
 		ranked := make([]llmgate.RankedModel, 0, len(rows))
 		for _, row := range rows {
-			if !available[row.ChannelID] || row.Counts.Success == 0 {
+			if !available[row.ChannelID] || row.Success == 0 {
 				continue
 			}
 			ranked = append(ranked, llmgate.RankedModel{ChannelID: row.ChannelID, Model: row.Model})

@@ -34,15 +34,22 @@ func (step candidateAttempt) retryCompatibility(
 
 	retrySucceeded := false
 	finishRetryContentSafety := step.finishRetryPreparation
-	// retry 以 body 在同一候选重试一次并写回最新响应；restoreAfter 控制未中止时是否恢复原请求体。
+	// 修改后的请求体只用于本次兼容重试，切换地址或渠道时要恢复原请求。
 	retry := func(body []byte, restoreAfter bool, logs compatRetryLogs) *UpstreamAttemptResult {
 		RestoreRequestBody(c, body)
+		if restoreAfter {
+			defer RestoreRequestBody(c, requestBody)
+		}
 		retryResult := a.retrySameCandidateRequest(upstreamCopy, apiKey, proxyURL)
+		if cancelErr := c.Request.Context().Err(); retryResult.Err != nil && cancelErr != nil {
+			step.lifecycle.finalizeClientCancelled()
+			finishAttempt(c, a.LogContext, upstreamCopy, apiType, step.requestLogID, step.baseURL, apiKey,
+				"cancelled", 0, false, step.startedAt, "client_cancelled", cancelErr.Error(), false, a.IsStream, nil)
+			abort := newUpstreamAttemptResult(true, "", 0, nil, nil, cancelErr).withHealth(channelHealthNeutral)
+			return &abort
+		}
 		var aborted *UpstreamAttemptResult
 		resp, respBodyBytes, retrySucceeded, aborted = applyCompatibilityRetryResult(retryResult, resp, respBodyBytes, retrySucceeded, apiType, logs, finishRetryContentSafety)
-		if aborted == nil && restoreAfter {
-			RestoreRequestBody(c, requestBody)
-		}
 		return aborted
 	}
 
@@ -183,7 +190,7 @@ type compatRetryLogs struct {
 // applyCompatibilityRetryResult 归一化三种同候选兼容性重试
 // （prompt_cache_key / reasoning_content / 内容审核转义）的结果处理：
 //   - content_safety 阶段失败：写协议错误响应并要求主循环终止本次尝试；
-//   - 其余阶段失败：仅记日志，沿用原响应继续走失败分类；
+//   - 传输中断：按新故障切换地址，不能沿用首次拒绝的状态码；
 //   - 重试成功：回传新响应并标记 retrySucceeded。
 //
 // abort 非 nil 时终止当前尝试；局部准入错误仍可尝试同渠道其他组合。
@@ -226,6 +233,10 @@ func applyCompatibilityRetryResult(
 			finishRetryContentSafety(retryResult.Err)
 			abort := newUpstreamAttemptResult(true, "", 0, nil, nil, retryResult.Err)
 			return resp, respBodyBytes, retrySucceeded, &abort
+		}
+		if retryResult.PreparationStage == "read_body" || (retryResult.PreparationStage == "send_request" && isTransportError(retryResult.Err)) {
+			abort := newUpstreamAttemptResult(false, "", 0, nil, nil, retryResult.Err).withHealth(channelHealthFailure)
+			return nil, nil, false, &abort
 		}
 		switch retryResult.PreparationStage {
 		case "build_request":

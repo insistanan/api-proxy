@@ -84,10 +84,16 @@ func installLocations(opts LocationOptions, selected []Location, name, source st
 	return locations, nil
 }
 
+type installOptions struct{ restoreRevision, officialVersion string }
+
 // prepareManagedInstall 暂存并提交一次托管安装。
 // expected 为空表示显式安装/导入/复制：完整替换已存在的目录（即使尚未托管或被本地修改）；
 // expected 非空表示更新：保留既有保护，要求目标与托管基线一致。
-func prepareManagedInstall(opts LocationOptions, locations []Location, name, source string, files map[string][]byte, modes map[string]fs.FileMode, remote *RemoteSource, expected string) error {
+func prepareManagedInstall(opts LocationOptions, locations []Location, name, source string, files map[string][]byte, modes map[string]fs.FileMode, remote *RemoteSource, expected string, options ...installOptions) error {
+	var opt installOptions
+	if len(options) > 0 {
+		opt = options[0]
+	}
 	if !ValidName(name) {
 		return errors.New("Skill 名称无效")
 	}
@@ -100,7 +106,7 @@ func prepareManagedInstall(opts LocationOptions, locations []Location, name, sou
 		return err
 	}
 	mode := prepareInstall
-	if expected != "" {
+	if expected != "" || opt.officialVersion != "" {
 		mode = prepareSync
 	}
 	staged, err := stageInstallTargets(locations, name, source, files, modes)
@@ -116,7 +122,10 @@ func prepareManagedInstall(opts LocationOptions, locations []Location, name, sou
 	}()
 	for _, item := range staged {
 		location := item.location
-		if location.Key == "project" && expected != "" && expected != item.before {
+		if len(options) != 0 && opt.officialVersion == "" && opt.restoreRevision != item.before {
+			return fmt.Errorf("%w: 项目 Skill %s 在预览后已改变", filetxn.ErrConflict, name)
+		}
+		if location.Key == "project" && mode == prepareSync && expected != item.before {
 			return fmt.Errorf("%w: 项目 Skill %s 已被本地修改", filetxn.ErrConflict, name)
 		}
 		destinations = append(destinations, item.destination)
@@ -138,6 +147,9 @@ func prepareManagedInstall(opts LocationOptions, locations []Location, name, sou
 			return fmt.Errorf("%w: Skill 暂存期间目标发生变化", filetxn.ErrConflict)
 		}
 		if location.Key == "project" {
+			if opt.officialVersion != "" {
+				entry.OfficialVersion = opt.officialVersion
+			}
 			if remote != nil {
 				installed := *remote
 				installed.LocalFiles = localFileVersions(hashes)

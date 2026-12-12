@@ -50,9 +50,12 @@ export function validateCacheKeepalive(draft: CacheKeepaliveDraft): string {
 }
 
 export function buildCacheKeepalive(draft: CacheKeepaliveDraft, supported: boolean): CacheKeepaliveConfig {
+  // 未启用或渠道不支持时视为未配置，避免把界面默认参数写进每个渠道。
+  if (!supported || !draft.enabled) {
+    return { enabled: false, intervalSeconds: 0, maxAttempts: 0, maxIdleMinutes: 0, prompt: '', minCacheHitPercent: 0, maxOutputTokens: 0 }
+  }
   const error = validateCacheKeepalive(draft)
   if (error) throw new Error(error)
-  // 关闭功能也保留用户的有效参数，重新开启时无需重新填写。
   // 未完成的数字输入不能被 Number('') 或 JSON 的 NaN -> null 静默改写。
   for (const field of ['intervalSeconds', 'maxAttempts', 'maxIdleMinutes', 'minCacheHitPercent', 'maxOutputTokens'] as const) {
     const value = draft[field]

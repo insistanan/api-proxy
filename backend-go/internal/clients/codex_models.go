@@ -139,6 +139,24 @@ func SaveCodexModelCatalog(ctx context.Context, req SaveCodexModelCatalogRequest
 		if err := setCodexDefaultModel(ctx, configPath, modelsPath, strings.TrimSpace(req.Slug), req.ReasoningEffort, req.ClearReasoningEffort, req.Revision); err != nil {
 			return response, err
 		}
+	case "syncBuiltin":
+		builtin, err := loadCodexBuiltinCatalog(ctx, true)
+		if err != nil {
+			return response, fmt.Errorf("获取 Codex 内置模型清单失败: %w", err)
+		}
+		updated, changed, err := syncCodexModelCatalog(modelsPath, builtin)
+		if err != nil {
+			return response, err
+		}
+		if !changed {
+			break
+		}
+		if filetxn.Revision(updated.previous) != filetxn.Revision(modelsRaw) {
+			return response, clientFileError(filetxn.ErrConflict)
+		}
+		if err := writeCodexFile(modelsPath, updated.previous, updated.data); err != nil {
+			return response, clientFileError(fmt.Errorf("更新 models.json 失败: %w", err))
+		}
 	}
 	response.Success = true
 	return response, nil
@@ -155,9 +173,12 @@ func newCodexInputError(format string, args ...any) error {
 
 func validateCodexModelCatalogRequest(req SaveCodexModelCatalogRequest) error {
 	switch req.Action {
-	case "upsert", "delete", "setDefault":
+	case "upsert", "delete", "setDefault", "syncBuiltin":
 	default:
-		return newCodexInputError("action 仅支持 upsert / delete / setDefault")
+		return newCodexInputError("action 仅支持 upsert / delete / setDefault / syncBuiltin")
+	}
+	if req.Action == "syncBuiltin" {
+		return nil
 	}
 	slug := strings.TrimSpace(req.Slug)
 	if slug == "" {

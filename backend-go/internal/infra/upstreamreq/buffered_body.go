@@ -21,16 +21,23 @@ func SetBufferedBody(req *http.Request, body []byte) {
 	req.Body = &bufferedBody{Reader: bytes.NewReader(body), data: body}
 }
 
+// BufferedBytes 借用尚未消费的不可变正文，不替换或关闭原 reader。
+func BufferedBytes(req *http.Request) ([]byte, bool) {
+	buffered, ok := req.Body.(*bufferedBody)
+	if !ok {
+		return nil, false
+	}
+	return buffered.data[len(buffered.data)-buffered.Len():], true
+}
+
 // ReadBufferedBody 读取并恢复当前未消费的正文，返回字节只供读取。
 // 只对自身包装的不可变正文复用切片，其他 reader 的错误仍显式返回。
 func ReadBufferedBody(req *http.Request) ([]byte, error) {
 	if req == nil || req.Body == nil {
 		return nil, fmt.Errorf("读取请求体失败: 请求或正文为空")
 	}
-	var body []byte
-	if buffered, ok := req.Body.(*bufferedBody); ok {
-		body = buffered.data[len(buffered.data)-buffered.Len():]
-	} else {
+	body, ok := BufferedBytes(req)
+	if !ok {
 		var err error
 		body, err = io.ReadAll(req.Body)
 		if err != nil {

@@ -2,7 +2,6 @@ package streams
 
 import (
 	"bufio"
-	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -42,7 +41,7 @@ func ForwardEventStream(c *gin.Context, resp *http.Response, protocol string, ob
 		if event.Data != "" || event.Name != "" {
 			completed, err := observe(event)
 			if err != nil {
-				return errors.Join(err, readErr)
+				return event.ResolveDataError(err, readErr)
 			}
 			if event.Data != "" {
 				// 无末尾空行的最终事件需要补分隔符，否则客户端不会分派。

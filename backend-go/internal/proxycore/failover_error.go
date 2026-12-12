@@ -2,15 +2,28 @@ package proxycore
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"insistanan/api-proxy/internal/infra/httpclient"
 	"insistanan/api-proxy/internal/protocol/types"
 	"insistanan/api-proxy/internal/safety/pipeline"
+	"net"
+	"net/http"
 )
 
 // FailoverError 封装故障转移错误信息
 type FailoverError struct {
 	Status int
 	Body   []byte
+}
+
+// 底层地址和系统错误留在请求日志，客户端只接收可操作的故障类型。
+func upstreamNetworkFailure(err error) *FailoverError {
+	var networkErr net.Error
+	if errors.Is(err, httpclient.ErrStreamIdleTimeout) || (errors.As(err, &networkErr) && networkErr.Timeout()) {
+		return &FailoverError{Status: http.StatusGatewayTimeout, Body: []byte("上游响应超时，请稍后重试")}
+	}
+	return &FailoverError{Status: http.StatusBadGateway, Body: []byte("上游连接失败或响应不完整，请稍后重试")}
 }
 
 // mergeFailoverFailure 保留真实候选失败，避免末尾协议不支持覆盖上游错误。

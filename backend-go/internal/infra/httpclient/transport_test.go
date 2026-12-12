@@ -33,6 +33,8 @@ func TestHeaderTimeout_CancelsBlockedSendAndReleasesAdmission(t *testing.T) {
 		response, err := sendWithAdmission(client, request)
 		require.Nil(t, response)
 		require.ErrorIs(t, err, ErrResponseHeaderTimeout)
+		require.ErrorContains(t, err, "获取连接")
+		require.NotContains(t, err.Error(), "上传停滞")
 		var timeout net.Error
 		require.ErrorAs(t, err, &timeout)
 		require.True(t, timeout.Timeout())
@@ -121,6 +123,7 @@ func uploadingTransport(timeout, headerDelay time.Duration) *responseHeaderTrans
 			if err != nil {
 				return nil, err
 			}
+			httptrace.ContextClientTrace(req.Context()).WroteRequest(httptrace.WroteRequestInfo{})
 		case <-req.Context().Done():
 			return nil, req.Context().Err()
 		}
@@ -168,7 +171,7 @@ func TestHeaderTimeout_BudgetRestartsAfterUploadForHeaders(t *testing.T) {
 		request.ContentLength = 2
 		_, err = uploadingTransport(time.Second, 2*time.Second).RoundTrip(request)
 		require.ErrorIs(t, err, ErrResponseHeaderTimeout)
-		require.Equal(t, "上游发送至响应头阶段超时", err.Error())
+		require.ErrorContains(t, err, "等待响应头")
 	})
 }
 
@@ -260,7 +263,7 @@ func TestHeaderTimeout_ExpiredCallbackRechecksRecentProgress(t *testing.T) {
 		budget.timer = time.AfterFunc(time.Hour, func() {})
 		defer budget.finish()
 		time.Sleep(900 * time.Millisecond)
-		budget.progress(1)
+		budget.advance("上传请求", 1)
 		time.Sleep(100 * time.Millisecond)
 		// 旧计时器回调已经排队时，Reset 无法撤回它；回调必须重新检查最近进展。
 		budget.expire(cancel)
@@ -275,7 +278,7 @@ func BenchmarkHeaderBudgetProgress(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		budget.progress(1024)
+		budget.advance("上传请求", 1024)
 	}
 }
 

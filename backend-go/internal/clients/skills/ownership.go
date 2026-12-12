@@ -15,13 +15,14 @@ import (
 
 // 托管关系只存本机，不随可分享的启用清单导出。Before/After 兼容中断在文件替换两侧的恢复。
 type appliedSkill struct {
-	Agent          string        `json:"agent"`
-	Name           string        `json:"name"`
-	Path           string        `json:"path"`
-	Before         string        `json:"before"`
-	After          string        `json:"after"`
-	Remote         *RemoteSource `json:"remote,omitempty"`
-	PreviousRemote *RemoteSource `json:"previousRemote,omitempty"`
+	OfficialVersion string        `json:"officialVersion,omitempty"`
+	Agent           string        `json:"agent"`
+	Name            string        `json:"name"`
+	Path            string        `json:"path"`
+	Before          string        `json:"before"`
+	After           string        `json:"after"`
+	Remote          *RemoteSource `json:"remote,omitempty"`
+	PreviousRemote  *RemoteSource `json:"previousRemote,omitempty"`
 }
 
 type ownershipState struct {

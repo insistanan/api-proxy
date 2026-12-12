@@ -6,7 +6,7 @@ package apiproxy
 
 import "embed"
 
-// FrontendFS 为前端构建产物（由 scripts/copy-frontend.mjs 复制到 frontend/dist）。
+// FrontendFS 为前端构建产物（由 Vite 直接构建至 frontend/dist）。
 //
 //go:embed all:frontend/dist
 var FrontendFS embed.FS

@@ -198,10 +198,9 @@ func (r *responsesStreamRun) readLine() (rawLine []byte, upstreamEvent codec.SSE
 	if readErr == nil {
 		upstreamEvent, readErr = codec.ReadSSEEvent(r.in.GinCtx.Request.Context(), r.reader)
 		var line string
-		line, fatalErr = upstreamEvent.DataLine()
+		line, fatalErr = upstreamEvent.DataLineWithReadError(readErr)
 		if fatalErr != nil {
-			// 读取中断时半截事件必然解析失败，需保留读取错误（如空闲超时）作为真实原因。
-			return nil, upstreamEvent, false, readErr, errors.Join(fatalErr, readErr), false
+			return nil, upstreamEvent, false, readErr, fatalErr, false
 		}
 		if upstreamEvent.Raw != "" {
 			rawLine = []byte(line)
@@ -376,29 +375,27 @@ func (r *responsesStreamRun) prepareEventForClient(event, kind string) (string, 
 			common.RequestState(r.in.GinCtx).PreviousIDDropped) {
 		eventToSend = clearResponsesPreviousIDsFromCompletedEvent(eventToSend)
 	}
-	text, toolArguments, err := extractResponsesStreamSafetyFragments(eventToSend)
-	if err != nil {
-		return "", err
-	}
-	if err := pipeline.FeedAttachedStreamText(common.SafetyContext(r.in.GinCtx), text); err != nil {
-		return "", err
-	}
-	for _, toolArgument := range toolArguments {
-		var err error
-		if toolArgument.rawInput {
-			err = pipeline.FeedAttachedStreamToolInput(common.SafetyContext(r.in.GinCtx), toolArgument.key, toolArgument.fragment, toolArgument.snapshot, toolArgument.name)
-		} else if toolArgument.snapshot {
-			err = pipeline.FeedAttachedStreamToolArgumentsSnapshot(common.SafetyContext(r.in.GinCtx), toolArgument.key, toolArgument.fragment, toolArgument.name)
-		} else {
-			err = pipeline.FeedAttachedStreamToolArgumentsForKey(common.SafetyContext(r.in.GinCtx), toolArgument.key, toolArgument.fragment, toolArgument.name)
-		}
+	safety := common.SafetyContext(r.in.GinCtx)
+	return pipeline.InspectAttachedSSEEvent(safety, eventToSend, func(index int, data map[string]any) error {
+		fragments, err := responsesToolFragments(index, data)
 		if err != nil {
-			return "", err
+			return err
 		}
-	}
-	// 会话持久化保存客户端可见的已还原内容；下一轮即使只携带
-	// previous_response_id，也会重新经过上行脱敏而不会遗留旧占位符。
-	return pipeline.RestoreAttachedSSEEvent(common.SafetyContext(r.in.GinCtx), eventToSend)
+		for _, fragment := range fragments {
+			switch {
+			case fragment.rawInput:
+				err = pipeline.FeedAttachedStreamToolInput(safety, fragment.key, fragment.fragment, fragment.snapshot, fragment.name)
+			case fragment.snapshot:
+				err = pipeline.FeedAttachedStreamToolArgumentsSnapshot(safety, fragment.key, fragment.fragment, fragment.name)
+			default:
+				err = pipeline.FeedAttachedStreamToolArgumentsForKey(safety, fragment.key, fragment.fragment, fragment.name)
+			}
+			if err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 func (r *responsesStreamRun) startStream() {
@@ -713,58 +710,45 @@ type responsesStreamToolArgumentFragment struct {
 	rawInput bool
 }
 
-func extractResponsesStreamSafetyFragments(event string) (string, []responsesStreamToolArgumentFragment, error) {
-	var text strings.Builder
-	toolArguments := make([]responsesStreamToolArgumentFragment, 0)
-	for lineIndex, jsonStr := range responsesDataLines(event) {
-		var data map[string]interface{}
-		if err := json.Unmarshal([]byte(jsonStr), &data); err != nil {
-			continue
-		}
-		eventType, _ := data["type"].(string)
-		delta, _ := data["delta"].(string)
-		switch eventType {
-		case "response.output_text.delta", "response.reasoning_summary_text.delta", "response.output_json.delta", "response.content_part.delta":
-			if delta != "" {
-				text.WriteString(delta)
-			} else if value, _ := data["text"].(string); value != "" {
-				text.WriteString(value)
-			}
-		case "response.function_call_arguments.delta", "response.custom_tool_call_input.delta":
-			if delta != "" {
-				toolArguments = append(toolArguments, responsesStreamToolArgumentFragment{
-					key:      responsesStreamToolArgumentKey(data, lineIndex),
-					fragment: delta,
-					rawInput: eventType == "response.custom_tool_call_input.delta",
-				})
-			}
-		case "response.function_call_arguments.done", "response.custom_tool_call_input.done":
-			arguments, _ := data["arguments"].(string)
-			if eventType == "response.custom_tool_call_input.done" {
-				arguments, _ = data["input"].(string)
-			}
+func responsesToolFragments(lineIndex int, data map[string]any) ([]responsesStreamToolArgumentFragment, error) {
+	var toolArguments []responsesStreamToolArgumentFragment
+	eventType, _ := data["type"].(string)
+	delta, _ := data["delta"].(string)
+	switch eventType {
+	case "response.function_call_arguments.delta", "response.custom_tool_call_input.delta":
+		if delta != "" {
 			toolArguments = append(toolArguments, responsesStreamToolArgumentFragment{
-				key: responsesStreamToolArgumentKey(data, lineIndex), fragment: arguments, snapshot: true,
-				rawInput: eventType == "response.custom_tool_call_input.done",
+				key:      responsesStreamToolArgumentKey(data, lineIndex),
+				fragment: delta,
+				rawInput: eventType == "response.custom_tool_call_input.delta",
 			})
-		case "response.output_item.added", "response.output_item.done":
-			item, _ := codec.MapField(data, "item")
-			if err := appendResponsesToolItem(&toolArguments, item, responsesStreamToolArgumentKey(data, lineIndex), eventType == "response.output_item.done"); err != nil {
-				return "", nil, err
-			}
-		case "response.completed", "response.incomplete":
-			response, _ := codec.MapField(data, "response")
-			outputs, _ := codec.SliceField(response, "output")
-			for index, rawItem := range outputs {
-				item, _ := codec.AsMap(rawItem)
-				key := fmt.Sprintf("responses.tool.%d", index)
-				if err := appendResponsesToolItem(&toolArguments, item, key, true); err != nil {
-					return "", nil, err
-				}
+		}
+	case "response.function_call_arguments.done", "response.custom_tool_call_input.done":
+		arguments, _ := data["arguments"].(string)
+		if eventType == "response.custom_tool_call_input.done" {
+			arguments, _ = data["input"].(string)
+		}
+		toolArguments = append(toolArguments, responsesStreamToolArgumentFragment{
+			key: responsesStreamToolArgumentKey(data, lineIndex), fragment: arguments, snapshot: true,
+			rawInput: eventType == "response.custom_tool_call_input.done",
+		})
+	case "response.output_item.added", "response.output_item.done":
+		item, _ := codec.MapField(data, "item")
+		if err := appendResponsesToolItem(&toolArguments, item, responsesStreamToolArgumentKey(data, lineIndex), eventType == "response.output_item.done"); err != nil {
+			return nil, err
+		}
+	case "response.completed", "response.incomplete":
+		response, _ := codec.MapField(data, "response")
+		outputs, _ := codec.SliceField(response, "output")
+		for index, rawItem := range outputs {
+			item, _ := codec.AsMap(rawItem)
+			key := fmt.Sprintf("responses.tool.%d", index)
+			if err := appendResponsesToolItem(&toolArguments, item, key, true); err != nil {
+				return nil, err
 			}
 		}
 	}
-	return text.String(), toolArguments, nil
+	return toolArguments, nil
 }
 
 func appendResponsesToolItem(out *[]responsesStreamToolArgumentFragment, item map[string]any, key string, snapshot bool) error {

@@ -2,6 +2,7 @@ package sensitive
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -127,4 +128,102 @@ func TestMappingStorePurge(t *testing.T) {
 	require.NoError(t, store.Purge(), "清理失败")
 	count, err := store.RowCount()
 	require.False(t, err != nil || count != 0, "TTL 过期行应被清理: %v %d", err, count)
+}
+
+func TestMappingBatchScopeIsolation(t *testing.T) {
+	store, _ := newMappingTestEnv(t)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	ctx := t.Context()
+	v := store.NewScopedVault(ctx, "scope-a", nil)
+	var batch MaskBatch
+	var originals []string
+	for i := 0; i < mappingLookupBatch+3; i++ {
+		text := fmt.Sprintf("fixture-%04d", i)
+		originals = append(originals, text)
+		require.NoError(t, batch.Add(v, text, []RedactionMatch{{Type: "CUSTOM", Original: text, End: len(text)}}))
+	}
+	require.NoError(t, batch.Prepare(v))
+	require.NoError(t, v.CommitScope())
+	text := strings.Join(originals, " ")
+	masked := v.MaskKnown(text)
+	require.NoError(t, v.Err())
+	require.NotContains(t, masked, "fixture-")
+	cached := store.NewScopedVault(ctx, "scope-a", nil)
+	require.NoError(t, cached.Err())
+	peer := store.NewScopedVault(ctx, "scope-a", nil)
+	require.NoError(t, peer.Err())
+	next := "new-fixture"
+	token, err := cached.Mask(next, []RedactionMatch{{Type: "CUSTOM", Original: next, End: len(next)}})
+	require.NoError(t, err)
+	require.NoError(t, cached.CommitScope())
+	cached.Clear()
+	require.Equal(t, text, peer.Restore(masked))
+	require.Error(t, peer.ValidateRequestPlaceholders(token))
+	fresh := store.NewScopedVault(ctx, "scope-a", nil)
+	require.NoError(t, fresh.Err())
+	require.Equal(t, next, fresh.Restore(token))
+	other := store.NewScopedVault(ctx, "scope-b", nil)
+	require.NoError(t, other.Err())
+	require.Error(t, other.ValidateRequestPlaceholders(masked))
+}
+
+func TestMappingBatchFailureDoesNotPublish(t *testing.T) {
+	store, _ := newMappingTestEnv(t)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	_, err := store.db.Exec(`CREATE TRIGGER reject_fixture BEFORE INSERT ON redaction_mappings
+		WHEN NEW.type = 'REJECT' BEGIN SELECT RAISE(ABORT, 'fixture'); END`)
+	require.NoError(t, err)
+	v := store.NewScopedVault(t.Context(), "scope", nil)
+	_, err = v.Mask("alpha beta", []RedactionMatch{
+		{Type: "CUSTOM", Original: "alpha", End: 5},
+		{Type: "REJECT", Original: "beta", Start: 6, End: 10},
+	})
+	require.Error(t, err)
+	require.True(t, v.Empty())
+	count, err := store.RowCount()
+	require.NoError(t, err)
+	require.Zero(t, count)
+}
+
+func BenchmarkScopedVaultParallel(b *testing.B) {
+	dir := b.TempDir()
+	store, err := NewMappingStore(filepath.Join(dir, "bench.db"), filepath.Join(dir, "key"))
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			b.Error(err)
+		}
+	})
+	ctx := b.Context()
+	const text = "fixture"
+	seed := store.NewScopedVault(ctx, "scope", nil)
+	token, err := seed.Mask(text, []RedactionMatch{{Type: "CUSTOM", Original: text, End: len(text)}})
+	if err != nil {
+		b.Fatal(err)
+	}
+	if err := seed.CommitScope(); err != nil {
+		b.Fatal(err)
+	}
+	before := store.readDB.Stats()
+	b.ReportAllocs()
+	b.ResetTimer()
+	b.RunParallel(func(pb *testing.PB) {
+		for pb.Next() {
+			v := store.NewScopedVault(ctx, "scope", nil)
+			if err := v.Err(); err != nil {
+				b.Error(err)
+				return
+			}
+			if v.Restore(token) != text {
+				b.Error("会话还原失败")
+				return
+			}
+			v.Clear()
+		}
+	})
+	b.StopTimer()
+	after := store.readDB.Stats()
+	b.ReportMetric(float64(after.WaitDuration-before.WaitDuration)/float64(b.N), "wait-ns/op")
 }

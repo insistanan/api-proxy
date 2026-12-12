@@ -3,7 +3,6 @@ package converters
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"sort"
@@ -39,7 +38,7 @@ func ResponseSSEToJSON(ctx context.Context, protocol string, body io.Reader, max
 		}
 		payload, err := streamObject([]byte(event.Data))
 		if err != nil {
-			return nil, errors.Join(err, scanner.Err())
+			return nil, scanner.DataError(err)
 		}
 		if event.Name == "error" || payload["type"] == "error" || payload["error"] != nil || payload["type"] == "response.failed" {
 			return nil, fmt.Errorf("上游流返回错误: %s", event.Data)

@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"insistanan/api-proxy/internal/infra/httpclient"
+	"insistanan/api-proxy/internal/protocol/types"
 )
 
 func TestCandidateRetryStateLifecycle(t *testing.T) {
@@ -44,6 +46,10 @@ func TestRetrySameCandidateErrorChain(t *testing.T) {
 }
 
 func TestIsTransportError(t *testing.T) {
+	notification := &types.DownstreamWriteError{Err: &net.OpError{Op: "write", Err: errors.New("disconnected")}}
+	require.False(t, isTransportError(errors.Join(errors.New("invalid event"), notification)))
+	require.True(t, isTransportError(errors.Join(io.ErrUnexpectedEOF, notification)))
+	require.True(t, isTransportError(httpclient.ErrStreamIdleTimeout))
 	require.False(t, isTransportError(nil), "nil 不应判定为传输错误")
 	require.False(t, isTransportError(context.Canceled), "context.Canceled 属于客户端取消，不应判定为传输错误")
 	require.False(t, isTransportError(&url.Error{Op: "Post", URL: "https://example.com", Err: context.Canceled}), "包装 context.Canceled 的 url.Error 不应判定为传输错误")

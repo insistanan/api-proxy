@@ -1,11 +1,49 @@
 package codec
 
 import (
+	"io"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 )
+
+func TestSSEDataLine_DistinguishesTruncatedAndMalformedEvents(t *testing.T) {
+	reader := NewSSEEventReader(t.Context(), strings.NewReader("data: {\"type\":"))
+	require.True(t, reader.Scan())
+	_, err := reader.DataLine()
+	require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+	require.ErrorContains(t, err, "被截断")
+
+	reader.Reset(strings.NewReader("data: {\"type\":\n\n"))
+	require.True(t, reader.Scan())
+	_, err = reader.DataLine()
+	require.ErrorContains(t, err, "无效 JSON")
+	require.NotErrorIs(t, err, io.ErrUnexpectedEOF)
+
+	reader.Reset(strings.NewReader("data: {\"type\":\"message_stop\"}"))
+	require.True(t, reader.Scan())
+	line, err := reader.DataLine()
+	require.NoError(t, err)
+	require.Contains(t, line, "message_stop")
+}
+
+func BenchmarkSSEEventDataLine(b *testing.B) {
+	const wire = "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"hello\"}}\n\n"
+	input := strings.NewReader(wire)
+	reader := NewSSEEventReader(b.Context(), input)
+	b.ReportAllocs()
+	for b.Loop() {
+		input.Reset(wire)
+		reader.Reset(input)
+		if !reader.Scan() {
+			b.Fatal(reader.Err())
+		}
+		if _, err := reader.DataLine(); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
 
 func BenchmarkRewriteSSEDataLines(b *testing.B) {
 	const event = "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"hello 世界\"}}\n\n"

@@ -32,6 +32,7 @@ const routes = [
   page('dsh', () => import('@/features/clients/views/DshView.vue')),
   page('antigravity', () => import('@/features/clients/views/AntigravityView.vue')),
   page('settings', () => import('@/features/settings/views/SettingsView.vue')),
+  page('search-channels', () => import('@/features/channels/views/SearchChannelsView.vue'), '/channels/search'),
   { ...page('channels', () => import('@/features/channels/views/ChannelsView.vue'), '/channels/:type'), props: true }
 ]
 

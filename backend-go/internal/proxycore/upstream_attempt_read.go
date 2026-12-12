@@ -57,13 +57,13 @@ func readUpstreamErrorBody(resp *http.Response) ([]byte, error) {
 // 让 Images 适配器继续处理大块 base64，而不在共享错误信封检查阶段整包缓存。
 func readImagesErrorEnvelopePrefix(resp *http.Response) ([]byte, bool, error) {
 	prefix, err := io.ReadAll(io.LimitReader(resp.Body, maxImagesEnvelopeSniffBytes+1))
+	// 最后一批数据可能同时带有连接错误，不能被前缀长度判断覆盖。
+	if err != nil {
+		return nil, false, fmt.Errorf("读取 Images 上游错误信封失败: %w", err)
+	}
 	if int64(len(prefix)) > maxImagesEnvelopeSniffBytes {
 		resp.Body = &prefixReadCloser{Reader: io.MultiReader(bytes.NewReader(prefix), resp.Body), Closer: resp.Body}
 		return nil, false, nil
-	}
-	if err != nil {
-		resp.Body = &prefixReadCloser{Reader: io.MultiReader(bytes.NewReader(prefix), resp.Body), Closer: resp.Body}
-		return nil, false, fmt.Errorf("读取 Images 上游错误信封失败: %w", err)
 	}
 	return prefix, true, nil
 }

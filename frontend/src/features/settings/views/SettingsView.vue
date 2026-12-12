@@ -77,6 +77,8 @@
         <GatewaySettingsSection v-else-if="activeSection === 'gateway'" :editor="gatewayEditor" />
 
         <GlobalAISettingsSection v-else-if="activeSection === 'ai'" :editor="globalAIEditor" :saving="saving" />
+        <SearchSettingsSection v-else-if="activeSection === 'search'" :editor="searchEditor" :saving="saving" />
+        <OfficialSkillsSection v-else-if="activeSection === 'official-skills'" :skills="officialEditors" :saving="saving" />
 
         <DisguiseSettingsSection v-else-if="activeSection === 'disguise'" :editor="disguiseEditor" />
 
@@ -123,6 +125,11 @@ import GatewaySettingsSection from '@/features/settings/components/GatewaySettin
 import { useGatewaySettings } from '@/features/settings/composables/useGatewaySettings'
 import GlobalAISettingsSection from '@/features/settings/components/GlobalAISettingsSection.vue'
 import { useGlobalAISettings } from '@/features/settings/composables/useGlobalAISettings'
+import { useSearchSettings } from '@/features/settings/composables/useSearchSettings'
+import SearchSettingsSection from '@/features/settings/components/SearchSettingsSection.vue'
+import OfficialSkillsSection from '@/features/settings/components/OfficialSkillsSection.vue'
+import { useOfficialSettings } from '@/features/settings/composables/useOfficialSettings'
+import { officialSkills } from '@/features/settings/officialSkills'
 import DisguiseSettingsSection from '@/features/settings/components/DisguiseSettingsSection.vue'
 import { useDisguiseSettings } from '@/features/settings/composables/useDisguiseSettings'
 import PromptSettingsSection from '@/features/settings/components/PromptSettingsSection.vue'
@@ -146,6 +153,8 @@ const settingsSections: Array<{ key: SettingsSection; label: string; icon: strin
   { key: 'network', label: '网络连接', icon: 'mdi-web' },
   { key: 'gateway', label: '请求与日志', icon: 'mdi-text' },
   { key: 'ai', label: '全局 AI', icon: 'mdi-robot-outline' },
+  { key: 'search', label: '联网搜索', icon: 'mdi-magnify' },
+  { key: 'official-skills', label: '官方 Skill 设置', icon: 'mdi-robot-happy-outline' },
   { key: 'content-safety', label: '内容安全', icon: 'mdi-shield-alert' },
   { key: 'disguise', label: '客户端伪装', icon: 'mdi-incognito' },
   { key: 'prompts', label: '通用提示词', icon: 'mdi-text' },
@@ -173,14 +182,19 @@ const loadError = ref('')
 // 各分区共用保存标记，草稿在独立编辑器中持有；切换分类不丢失未保存内容。
 const gatewayEditor = useGatewaySettings(saving, reloadRequired)
 const globalAIEditor = useGlobalAISettings(saving, reloadRequired)
+const searchEditor = useSearchSettings(saving, reloadRequired)
+// 官方 Skill 统一在「官方 Skill 设置」下管理，新增技能只改 officialSkills 注册表。
+const officialEditors = officialSkills.map(skill => ({ ...skill, editor: useOfficialSettings(skill.id, saving, reloadRequired) }))
 const disguiseEditor = useDisguiseSettings(saving, reloadRequired, activeSection)
 const promptsEditor = usePromptSettings(saving, reloadRequired)
 const modelSuggestionsEditor = useModelSuggestions(saving)
 const scheduleEditor = useScheduleSettings(saving, reloadRequired)
-const extensionsEditor = useExtensionsSettings(saving, reloadRequired, activeSection)
+const extensionsEditor = useExtensionsSettings(saving, reloadRequired)
 
 watch(activeSection, section => {
   if (section === 'model-suggestions') void modelSuggestionsEditor.load()
+  if (section === 'search') void searchEditor.load()
+  if (section === 'official-skills') for (const { editor } of officialEditors) void editor.load()
   if (section === 'schedules') void scheduleEditor.load()
 }, { immediate: true })
 
@@ -222,6 +236,8 @@ const dirtySections = computed<Record<SettingsSection, boolean>>(() => ({
   disguise: disguiseEditor.disguiseDirty.value,
   prompts: promptsEditor.promptsDirty.value,
   'model-suggestions': modelSuggestionsEditor.dirty.value,
+  search: searchEditor.dirty.value,
+  'official-skills': officialEditors.some(({ editor }) => editor.dirty.value),
   schedules: scheduleEditor.dirty.value,
   extensions: extensionsEditor.extensionsDirty.value,
   ai: globalAIEditor.dirty.value
@@ -255,11 +271,12 @@ const loadSettings = async () => {
     disguiseEditor.applySaved(settings.disguise)
     await disguiseEditor.loadDisguiseStatus()
     promptsEditor.applySaved(settings.prompts?.entries ?? [], settings.prompts?.activeVersion ?? '')
-    extensionsEditor.applySaved(settings.extensions?.skillsDir ?? '', settings.extensions?.skillsRepoUrl ?? '')
-    reloadRequired.value = false
-    if (activeSection.value === 'extensions') {
-      await extensionsEditor.loadGitStatus()
+    extensionsEditor.applySaved(settings.extensions?.skillsDir ?? '')
+    if (reloadRequired.value && activeSection.value === 'search') await searchEditor.load()
+    if (reloadRequired.value && activeSection.value === 'official-skills') {
+      for (const { editor } of officialEditors) await editor.load()
     }
+    reloadRequired.value = false
   } catch (error) {
     loadError.value = error instanceof Error ? error.message : '加载设置失败'
   } finally {

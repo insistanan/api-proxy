@@ -3,6 +3,7 @@ package proxycore
 import (
 	"context"
 	"errors"
+	"insistanan/api-proxy/internal/infra/httpclient"
 	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"insistanan/api-proxy/internal/protocol/types"
 	"io"
@@ -145,6 +146,20 @@ func isClientSideError(err error) bool {
 // 排除客户端主动取消和同候选容量重试错误。这类错误归因于网络或 BaseURL 可达性，而非单个 API Key。
 func isTransportError(err error) bool {
 	if err == nil || isClientSideError(err) || isRetrySameCandidateError(err) {
+		return false
+	}
+	if errors.Is(err, httpclient.ErrStreamRead) || errors.Is(err, httpclient.ErrStreamIdleTimeout) {
+		return true
+	}
+	if types.IsDownstreamWriteError(err) {
+		// 通知客户端失败时，附加的下游 socket 错误不能改变上游错误归因。
+		if joined, ok := err.(interface{ Unwrap() []error }); ok {
+			for _, cause := range joined.Unwrap() {
+				if isTransportError(cause) {
+					return true
+				}
+			}
+		}
 		return false
 	}
 	var netErr net.Error

@@ -105,8 +105,7 @@ func TestResponsesStreamSafety_ToolSearchInputAndTerminalSnapshots(t *testing.T)
 			if eventType != "response.output_item.done" {
 				payload = map[string]any{"type": eventType, "response": map[string]any{"output": []any{item}}}
 			}
-			event := safetyEvent(t, payload)
-			_, fragments, err := extractResponsesStreamSafetyFragments(event)
+			fragments, err := responsesToolFragments(0, payload)
 			require.NoError(t, err)
 			require.Len(t, fragments, 1)
 			require.Equal(t, "tool_search", fragments[0].name)

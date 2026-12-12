@@ -58,18 +58,18 @@
       </section>
 
       <section class="space-y-4 rounded-card border border-border p-4" aria-labelledby="keepalive-schedule-title">
-        <div><h3 id="keepalive-schedule-title" class="font-semibold">缓存保活</h3><p class="mt-1 text-sm text-muted-foreground">集中调整各渠道已配置的保活任务；提示词、缓存命中要求和输出上限仍在渠道设置中维护。</p></div>
-        <p v-if="!form.cacheKeepalives.length" class="text-sm text-muted-foreground">暂无已配置保活间隔的渠道。</p>
-        <div v-for="item in form.cacheKeepalives" :key="`${item.protocol}:${item.channelId}`" class="grid gap-4 border-t border-border pt-4 md:grid-cols-2">
+        <div><h3 id="keepalive-schedule-title" class="font-semibold">缓存保活</h3><p class="mt-1 text-sm text-muted-foreground">这里只列出正在运行或已暂停的保活任务；提示词、缓存命中要求和输出上限仍在渠道设置中维护。</p></div>
+        <p v-if="!keepaliveRows.length" class="text-sm text-muted-foreground">暂无正在运行或已暂停的缓存保活任务。可在渠道设置的“调度与容量”中开启。</p>
+        <div v-for="item in keepaliveRows" :key="`${item.protocol}:${item.channelId}`" class="grid gap-4 border-t border-border pt-4 md:grid-cols-2">
           <div class="min-w-0">
             <p class="font-medium">{{ protocolLabel(item.protocol) }} · {{ item.channelName || item.channelId }}</p>
-            <p class="mt-1 text-sm text-muted-foreground">{{ item.paused ? '当前已暂停' : item.enabled ? '当前启用' : '当前关闭' }}</p>
+            <p class="mt-1 text-sm text-muted-foreground">{{ item.paused ? '当前已暂停' : '当前运行中' }}</p>
+            <UiButton class="mt-3" color="error" variant="tonal" prepend-icon="mdi-delete" :disabled="saving" @click="removeKeepalive(item)">删除</UiButton>
           </div>
           <div class="grid gap-4 sm:grid-cols-2">
             <UiInput v-model.number="item.intervalSeconds" type="number" min="180" max="3540" label="心跳间隔（秒）" />
             <UiInput v-model.number="item.maxAttempts" type="number" min="0" max="10000" label="最大心跳次数（0 表示不限制）" />
             <UiInput v-model.number="item.maxIdleMinutes" type="number" min="0" max="1440" label="最长保活时间（分钟，0 表示不限制）" />
-            <SettingRow v-model="item.enabled" title="缓存保活" description="启用后可能发送真实上游请求并产生费用。" switch-label="启用缓存保活" />
             <SettingRow v-model="item.paused" title="暂停保活" description="暂停期间停止采集与心跳，保留渠道保活配置。" switch-label="暂停缓存保活" />
           </div>
         </div>
@@ -106,6 +106,7 @@
 import { computed, onMounted, onUnmounted } from 'vue'
 import { API_TAB_LABELS } from '@/features/channels'
 import type { useScheduleSettings } from '@/features/settings/composables/useScheduleSettings'
+import type { CacheKeepaliveSchedule } from '@/types/settings'
 import SettingRow from '@/features/settings/components/SettingRow.vue'
 import SettingsSaveAction from '@/features/settings/components/SettingsSaveAction.vue'
 import UiAlert from '@/shared/ui/feedback/Alert.vue'
@@ -117,9 +118,15 @@ import { formatDateTimeOr } from '@/shared/utils/datetime'
 const props = defineProps<{ editor: ReturnType<typeof useScheduleSettings>; saving: boolean }>()
 const editor = props.editor
 const form = computed(() => editor.value.value)
+const keepaliveRows = computed(() => form.value?.cacheKeepalives.filter(item => !item.deleted && (item.enabled || item.paused)) ?? [])
 const protocolOptions = (['messages', 'responses', 'gemini', 'chat'] as const).map(value => ({ value, title: API_TAB_LABELS[value] }))
 const protocolLabel = (value: keyof typeof API_TAB_LABELS) => API_TAB_LABELS[value]
 const formatTime = (value: number) => formatDateTimeOr(value, '尚未运行')
+/** 标记删除后随保存一起提交，服务端会清空该渠道的保活配置。 */
+function removeKeepalive(item: CacheKeepaliveSchedule): void {
+  item.deleted = true
+  item.enabled = false
+}
 let timer: ReturnType<typeof setInterval> | undefined
 onMounted(() => {
   if (!editor.loaded.value) void editor.load()

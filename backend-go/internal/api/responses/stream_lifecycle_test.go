@@ -172,7 +172,8 @@ func TestResponsesStreamTruncatedEventKeepsReadError(t *testing.T) {
 	body := &responsesResetBody{Reader: strings.NewReader("data: {\"type\":\"response.output_text.delta\",\"delta\":\"hel"), err: httpclient.ErrStreamIdleTimeout}
 	_, err := runResponsesLifecycleStream(t, c, converters.ResponsesUpstreamResponses, body)
 	require.ErrorIs(t, err, httpclient.ErrStreamIdleTimeout)
-	require.ErrorContains(t, err, "无效 JSON")
+	require.ErrorContains(t, err, "JSON 数据被截断")
+	require.NotContains(t, err.Error(), "无效 JSON")
 }
 
 // 文本逐字输出中途上游卡住时按正文空闲超时中止；推理摘要之后的沉默仍按基础超时等待。

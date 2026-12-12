@@ -142,6 +142,7 @@ func createTestConfigManager(t *testing.T, cfg config.Config) (*config.ConfigMan
 	if cfg.Settings.Gateway == (config.GatewaySettings{}) {
 		cfg.Settings.Gateway = config.DefaultGatewaySettings()
 	}
+	cfg.Settings.Schedules = config.DefaultScheduleSettings()
 
 	// 结构体测试配置没有经过 JSON 默认值解析，写盘前显式补齐共享并发上限。
 	for _, list := range [][]config.UpstreamConfig{cfg.Upstream, cfg.ResponsesUpstream, cfg.GeminiUpstream, cfg.ChatUpstream, cfg.ImagesUpstream} {

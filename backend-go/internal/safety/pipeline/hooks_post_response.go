@@ -19,6 +19,7 @@ import (
 
 type dangerousCmdSnapshot struct {
 	settings   config.ContentSafetyConfig
+	allow      allowlistIndex
 	detector   *sensitive.CmdDetector
 	credential *sensitive.CredentialDetector
 }
@@ -70,7 +71,7 @@ func (h *contentSafetyPostResponseHook) Run(ctx context.Context, metadata HookCo
 		}
 		if root, ok := value.(map[string]interface{}); ok {
 			for _, segment := range extractResponseToolArgumentSegments(metadata.APIType, root) {
-				if err := scanResponseCredentials(ctx, metadata, h.recorder, snapshot.settings, snapshot.credential, segment); err != nil {
+				if err := scanResponseCredentials(ctx, metadata, h.recorder, snapshot.settings, snapshot.allow, snapshot.credential, segment); err != nil {
 					return result, err
 				}
 			}
@@ -80,21 +81,21 @@ func (h *contentSafetyPostResponseHook) Run(ctx context.Context, metadata HookCo
 }
 
 // 响应凭据段不可改写：mask/audit 放行并留痕，block 返回命中，由交付方统一记录拦截。
-func scanResponseCredentials(ctx context.Context, metadata HookContext, recorder BlockedLogRecorder, settings config.ContentSafetyConfig, detector *sensitive.CredentialDetector, segment SafetySegment) error {
-	if isWhitelistedSegment(&contentSafetySnapshot{settings: settings}, &segment) {
+func scanResponseCredentials(ctx context.Context, metadata HookContext, recorder BlockedLogRecorder, settings config.ContentSafetyConfig, allow allowlistIndex, detector *sensitive.CredentialDetector, segment SafetySegment) error {
+	if allow.allowsTool(&segment) {
 		return recordWhitelistAllowed(ctx, metadata, recorder, segment)
 	}
-	if allowlistSkipsWholeSegment(settings.Allowlist, segment.Text) {
+	if allow.allows(segment.Text) {
 		return recordAllowlistAllowed(ctx, metadata, recorder, segment)
 	}
 	matches := detector.FindField(segment.Field, segment.Text)
-	matches = filterAllowlistedMatches(matches, segment.Text, settings.Allowlist, false)
+	matches = filterAllowlistedMatches(matches, segment.Text, allow, false)
 	if len(matches) == 0 {
 		return nil
 	}
 	if settings.SensitiveData.Mode != config.ContentSafetyModeBlock {
 		return recordSafetyMatches(ctx, metadata, recorder, sensitive.BlockTypeCredential,
-			settings.SensitiveData.Mode, segment, segment.Text, matches)
+			settings.SensitiveData.Mode, segment, segment.Text, matches, &segmentDigest{})
 	}
 	first := matches[0]
 	return &ContentSafetyError{
@@ -168,7 +169,7 @@ func (h *contentSafetyPostResponseHook) currentSnapshot(requestSettings *config.
 	if err != nil {
 		return nil, fmt.Errorf("初始化响应凭据检测器失败: %w", err)
 	}
-	next := &dangerousCmdSnapshot{settings: settings, detector: detector, credential: credential}
+	next := &dangerousCmdSnapshot{settings: settings, allow: buildAllowlistIndex(settings), detector: detector, credential: credential}
 	h.snapshot.Store(next)
 	return next, nil
 }

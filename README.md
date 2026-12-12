@@ -94,6 +94,7 @@ make build
 | `POST /v1beta/models/*` | Gemini |
 | `POST /v1/images/{generations,edits,variations}` | 图片生成、编辑与变换 |
 | `POST /v1/embeddings`、`/v1/decisions` | 向量嵌入与决策（保持原生协议） |
+| `POST /v1/search`, `POST /v1/search/read` | [联网搜索、能力查询与网页正文读取](docs/渠道与协议.md#联网搜索) |
 | `GET /v1/models`、`/v1/models/*model` | 模型目录与详情，支持入口筛选 |
 | `GET /v1beta/models`、`/v1beta/models/*model` | Gemini 模型目录与详情 |
 | `/api/*`、`/admin/*` | 管理接口（通过 `x-api-key` 传 `PROXY_LOGIN_KEY`；登录初始化端点除外） |
@@ -115,7 +116,7 @@ make build
 | [AGENTS.md](AGENTS.md) | 仓库目录导航与协作规则 |
 | [CHANGELOG.md](CHANGELOG.md) | 版本变更记录 |
 
-`.claude/skills/generate-image` 是仓库配套的生图技能（提示词编写、单图拆解与画风蒸馏），按需在本地启用。
+在「Skills → 官方技能」按需安装 `generate-image` 和 `web-research`，由客户端 Agent 执行。其他应用可直接调用搜索 API，无需安装技能或开启全局 AI。支持单独或联合导出 Skills、MCP；MCP 导出包含已保存的真实凭据。参见[配置与迁移](docs/运维说明.md#官方技能与拓展迁移)。
 
 ## 致谢
 

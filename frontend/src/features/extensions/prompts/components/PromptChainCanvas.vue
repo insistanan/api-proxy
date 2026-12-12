@@ -1,11 +1,12 @@
 <template>
   <div ref="panel" class="chain-canvas relative isolate overflow-hidden rounded-card border border-border bg-muted/25" :inert="busy">
     <ContextMenuRoot :modal="false">
-      <ContextMenuTrigger as="div" class="size-full" :disabled="busy"
+      <ContextMenuTrigger
+as="div" class="size-full" :disabled="busy"
         @contextmenu.capture="prepareMenu" @pointerdown.capture="prepareTouchMenu">
         <VueFlow
-          :pro-options="{ hideAttribution: true }"
-          v-model:nodes="nodes" v-model:edges="edges" fit-view
+          v-model:nodes="nodes"
+          v-model:edges="edges" :pro-options="{ hideAttribution: true }" fit-view
           :fit-view-options="fitOptions" :min-zoom="0.15" :max-zoom="2"
           :delete-key-code="null" :connect-on-click="true" :is-valid-connection="canLink"
           :aria-label-config="labels" @connect="connect"
@@ -21,15 +22,17 @@
               <header class="flex items-center gap-1 border-b border-border/80 px-2 py-1.5 text-muted-foreground">
                 <UiIcon icon="mdi-drag-vertical" :size="18" />
                 <span class="pr-1 text-xs font-semibold tabular-nums text-primary">{{ numbers.get(id) }}</span>
-                <input v-model="data.title" aria-label="节点标题" placeholder="标题（可选）" maxlength="200"
+                <input
+v-model="data.title" aria-label="节点标题" placeholder="标题（可选）" maxlength="200"
                   class="nodrag min-w-0 flex-1 bg-transparent text-sm font-semibold text-foreground outline-none placeholder:font-normal placeholder:text-muted-foreground" />
                 <div class="nodrag flex">
                   <TooltipButton icon="mdi-content-copy" text="复制正文" aria-label="复制正文" :disabled="!data.content" @click="copyText(data.content, '正文已复制')" />
                   <TooltipButton icon="mdi-delete" text="删除节点" aria-label="删除节点" @click="emit('remove', id)" />
                 </div>
               </header>
-              <textarea v-model="data.content" aria-label="节点内容" placeholder="提示词或预期产出" rows="5"
-                class="nodrag nowheel nopan block w-full resize-none bg-transparent px-4 py-3 text-sm leading-6 outline-none placeholder:text-muted-foreground" />
+              <textarea
+v-model="data.content" aria-label="节点内容" placeholder="提示词或预期产出" rows="5"
+                class="nodrag nowheel nopan block w-full resize-none bg-transparent px-4 py-3 text-sm leading-6 outline-none placeholder:text-muted-foreground" ></textarea>
               <Handle type="source" :position="Position.Right" title="输出" aria-label="输出" />
             </article>
           </template>

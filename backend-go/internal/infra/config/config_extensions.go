@@ -2,19 +2,17 @@ package config
 
 import (
 	"fmt"
-	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 )
 
-// ExtensionsSettings 管理项目 Skills 目录与 Git 远程仓库地址。
+// ExtensionsSettings 管理项目 Skills 目录。
 // SkillsDir 保存时仅接受绝对路径或空值；空值使用 <workspace>/skills。
 // 加载阶段将旧的相对路径与 ~ 路径转换为绝对路径后回写。
 type ExtensionsSettings struct {
-	SkillsDir     string `json:"skillsDir"`
-	SkillsRepoURL string `json:"skillsRepoUrl"`
+	SkillsDir string `json:"skillsDir"`
 }
 
 // WorkspaceRoot 返回工作区根目录；在 backend-go/ 子目录启动时回退到上一级目录。
@@ -33,11 +31,11 @@ func WorkspaceRoot() (string, error) {
 // NormalizeExtensionsSettings 清理扩展设置首尾空白。
 func NormalizeExtensionsSettings(settings ExtensionsSettings) ExtensionsSettings {
 	settings.SkillsDir = strings.TrimSpace(settings.SkillsDir)
-	settings.SkillsRepoURL = strings.TrimSpace(settings.SkillsRepoURL)
+
 	return settings
 }
 
-// ValidateExtensionsSettings 校验待保存的项目 Skills 绝对路径（允许留空）与 Git 仓库地址。
+// ValidateExtensionsSettings 校验待保存的项目 Skills 绝对路径（允许留空）。
 func ValidateExtensionsSettings(settings ExtensionsSettings) error {
 	settings = NormalizeExtensionsSettings(settings)
 	if strings.ContainsAny(settings.SkillsDir, "\r\n\x00") {
@@ -55,54 +53,7 @@ func ValidateExtensionsSettings(settings ExtensionsSettings) error {
 			return &ConfigError{Message: "Skills 目录不能设为文件系统根目录"}
 		}
 	}
-	if settings.SkillsRepoURL != "" {
-		if err := ValidateGitRepoURL(settings.SkillsRepoURL); err != nil {
-			return err
-		}
-	}
 	return nil
-}
-
-// ValidateGitRepoURL 校验 Git 远程仓库地址，拒绝空白、控制字符与以 "-" 开头的参数注入。
-func ValidateGitRepoURL(raw string) error {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return nil
-	}
-	if strings.ContainsAny(raw, " \t\r\n\x00") {
-		return &ConfigError{Message: "Git 仓库地址不能包含空白或控制字符"}
-	}
-	if strings.HasPrefix(raw, "-") {
-		return &ConfigError{Message: "Git 仓库地址不能以 '-' 开头"}
-	}
-	if strings.Contains(raw, "://") {
-		parsed, err := url.Parse(raw)
-		if err != nil {
-			return &ConfigError{Message: "Git 仓库地址格式无效"}
-		}
-		switch strings.ToLower(parsed.Scheme) {
-		case "https", "http", "ssh", "git":
-			if parsed.Host == "" || strings.Trim(parsed.Path, "/") == "" {
-				return &ConfigError{Message: "Git 仓库地址必须包含主机与仓库路径"}
-			}
-			return nil
-		case "file":
-			if parsed.Path == "" {
-				return &ConfigError{Message: "file:// Git 仓库地址缺少路径"}
-			}
-			return nil
-		default:
-			return &ConfigError{Message: fmt.Sprintf("不支持的 Git 仓库协议 %q", parsed.Scheme)}
-		}
-	}
-	// 支持 SCP 风格 SSH 地址（如 git@github.com:owner/repo.git）
-	if at := strings.IndexByte(raw, '@'); at > 0 {
-		rest := raw[at+1:]
-		if colon := strings.IndexByte(rest, ':'); colon > 0 && colon < len(rest)-1 {
-			return nil
-		}
-	}
-	return &ConfigError{Message: "Git 仓库地址格式无效，请使用 https://、ssh:// 或 git@host:owner/repo.git"}
 }
 
 // ResolveSkillsDir 在运行时将 SkillsDir 解析为干净的绝对路径；空值使用 <workspaceRoot>/skills。

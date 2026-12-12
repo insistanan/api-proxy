@@ -20,7 +20,7 @@
 | `management/` | 管理支撑：`channelcrud`、`modelcatalog`、`modelfingerprint`、`modelsuggestions`、`forest`；`promptlibrary` 负责常用提示词存储与批量导入；`memo` 负责备忘录、待办与磁盘附件；`aisearch` 负责内容分批检索与选择理由 |
 | `insights/` | 本机/网关素材抽取、复盘、画像、群聊循环与提示词 |
 | `orchestration/` | `scheduler`、`circuit`、`cachekeepalive`、`urlhealth` |
-| `protocol/` | `converters`、`providers`、`prompt`、`sse`、`contract`、`schema`、`codec`、`items`、`tokenusage`、`visionmedia`、`types` |
+| `protocol/` | `search`、`converters`、`providers`、`prompt`、`sse`、`contract`、`schema`、`codec`、`items`、`tokenusage`、`visionmedia`、`types` |
 | `safety/` | `sensitive`、`llmgate`、`pipeline`、`bodyfilter`、`mediasanitizer`、`visionlayer`、`imagecompress` |
 | `dialogue/` | `session`、`conversation`、`prompt/rectifier`、`dialogue/internal/syncstate` |
 | `storage/` | `logger`、`logbody`、`metrics`、`sqlitedb`、`atomicfile`、`usageledger` |
@@ -32,7 +32,8 @@
 |---|---|
 | `api/messages`、`api/responses`、`api/chat`、`api/gemini`、`api/images` | 五类编排协议入口 |
 | `api/embeddings`、`api/decisions` | 保持原生协议的转发入口（按渠道配置改写指定字段） |
-| `api/admin/` | 分域管理接口（`ai`、`conversations`、`extensions`、`forest`、`insights`、`logs`、`memo`、`promptlibrary`、`security`、`settings`、`usage`、`shared`） |
+| `api/search` | 联网搜索与正文读取、渠道配置及模板预览；转换位于 `protocol/search` |
+| `api/admin/` | 分域管理接口（`ai`、`conversations`、`forest`、`insights`、`logs`、`memo`、`promptlibrary`、`security`、`settings`、`usage`、`shared`） |
 | `api/channels`、`api/modelapi` | 渠道（含 `api/channels/crud`）与模型目录接口 |
 | `api/clients` | 客户端配置、提示词、MCP、本机会话、插件、Skills 与翻译接口 |
 | `api/system` | 健康检查、前端资源、诊断与代理模型列表 |
@@ -46,6 +47,7 @@
 | `clients/filetxn` | 文件身份、修订校验与原子提交 |
 | `clients/piagent` | pi-agent 配置管理 |
 | `clients/mcpsync` | 统一 MCP 列表、停用快照与多客户端同步 |
+| `clients/officialskills` | 官方技能资源和私有连接设置 |
 | `clients/skills` | Skill 安装、来源追踪与托管所有权 |
 | `clients/extensions` | Skills 目录迁移与恢复 |
 | `clients/agentpaths` | 本机 Agent 目录解析 |

@@ -121,8 +121,15 @@ func VerifyUpstreamSSE(c *gin.Context, completed bool, readErr error) error {
 
 func DeliverRestoredSSE(c *gin.Context, wire, suffix string, markFirstToken bool) error {
 	event, err := pipeline.RestoreAttachedSSEEvent(SafetyContext(c), wire)
-	if err != nil || event == "" {
+	if err != nil {
 		return err
+	}
+	return WriteRestoredSSE(c, event, suffix, markFirstToken)
+}
+
+func WriteRestoredSSE(c *gin.Context, event, suffix string, markFirstToken bool) error {
+	if event == "" {
+		return nil
 	}
 	if markFirstToken {
 		MarkRequestLogFirstToken(c)

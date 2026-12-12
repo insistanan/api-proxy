@@ -42,7 +42,7 @@ export default defineConfig(({ mode }) => {
       }
     },
 	build: {
-	  outDir: 'dist',
+	  outDir: '../backend-go/frontend/dist',
 	  emptyOutDir: true,
 	  // ApexCharts 单独拆包，页面继续按路由懒加载。
 	  chunkSizeWarningLimit: 600,
