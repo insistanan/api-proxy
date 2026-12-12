@@ -7,13 +7,14 @@
         <UiButton size="small" variant="outlined" @click="example(true)">DuckDuckGo（SerpApi）示例</UiButton>
       </div>
     </div>
+    <JsonPreviewTrigger v-if="draft.template" :data="draft.template" title="搜索渠道模板" label="查看完整模板" />
     <UiTextarea v-model="draft.template" class="font-mono" :rows="12" spellcheck="false" label="请求与响应模板（JSON）" />
     <div class="flex flex-wrap items-center gap-2">
-      <UiSelect v-model="operation" class="w-40" label="预览操作" :items="operationItems" item-title="title" item-value="value" />
+      <UiSelect v-model="operation" class="w-40" label="预览能力" :items="operationItems" item-title="title" item-value="value" />
     </div>
     <UiTextarea v-model="sample" label="样例响应（JSON）" :rows="4" spellcheck="false" class="font-mono" />
     <div class="flex flex-wrap items-center gap-2">
-      <UiButton size="small" variant="tonal" prepend-icon="mdi-code-json" :loading="previewing" @click="preview">转换预览</UiButton>
+      <UiButton size="small" variant="tonal" prepend-icon="mdi-code-json" :disabled="!sample.trim() || !draft.template.trim()" :loading="previewing" @click="preview">转换预览</UiButton>
       <JsonPreviewTrigger v-if="result !== undefined" title="转换结果" :data="result" label="查看转换结果" />
     </div>
     <UiAlert v-if="error" type="error">{{ error }}</UiAlert>
@@ -69,6 +70,7 @@ function example(duck: boolean) {
 }
 
 async function preview() {
+  if (previewing.value) return
   const current = version
   error.value = ''
   result.value = undefined

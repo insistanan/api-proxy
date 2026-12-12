@@ -1,7 +1,7 @@
 <template>
   <UiTooltip :text="text" :location="location" :open-delay="openDelay" :content-class="contentClass">
     <template #activator>
-      <UiButton variant="text" size="small" v-bind="$attrs" :icon="iconSize ? true : icon">
+      <UiButton variant="text" size="small" :aria-label="text" v-bind="$attrs" :icon="iconSize ? true : icon">
         <UiIcon v-if="iconSize" :icon="icon" :size="iconSize" :color="iconColor" />
       </UiButton>
     </template>

@@ -1,17 +1,17 @@
 <template>
   <div class="version-anchor">
     <button
-      v-if="versionInfo.currentVersion"
+      ref="trigger" :aria-expanded="bubbleVisible"
       type="button"
       class="version-badge"
       data-header-hit
       :class="{ 'version-clickable': canOpenRelease || versionInfo.status === 'error' || versionInfo.status === 'unavailable', 'version-update': versionInfo.status === 'update-available' }"
       :aria-label="downloadHint"
       :title="downloadHint"
-      @click="downloadLatest"
+      @click="toggleVersion" @keydown.esc="hideBubble"
     >
       <UiIcon v-if="statusIcon" size="14" class="mr-1" :color="statusIcon.color">{{ statusIcon.icon }}</UiIcon>
-      <span>{{ versionInfo.currentVersion }}</span>
+      <span>{{ versionInfo.currentVersion || '版本' }}</span>
       <template v-if="versionInfo.status === 'update-available' && versionInfo.latestVersion">
         <span class="version-latest mx-1">→</span>
         <span class="version-latest">{{ versionInfo.latestVersion }}</span>
@@ -19,13 +19,13 @@
     </button>
 
     <transition name="update-bubble">
-      <div v-if="bubbleVisible && versionInfo.latestVersion" class="update-bubble" role="status">
-        <button type="button" class="update-bubble__close" aria-label="关闭提醒" @click="hideBubble">
+      <div v-if="bubbleVisible && versionInfo.latestVersion" class="update-bubble" role="region" aria-label="版本信息" @focusin="pauseReminder" @pointerenter="pauseReminder" @keydown.esc="dismiss">
+        <button type="button" class="update-bubble__close" aria-label="关闭提醒" @click="dismiss">
           <UiIcon size="14">mdi-close</UiIcon>
         </button>
         <div class="update-bubble__row update-bubble__title">
           <UiIcon size="15" color="warning">mdi-arrow-up-bold-circle-outline</UiIcon>
-          发现新版本
+          {{ versionInfo.hasUpdate ? '发现新版本' : '版本信息' }}
         </div>
         <div class="update-bubble__row update-bubble__versions">
           <span>{{ versionInfo.currentVersion }}</span>
@@ -134,6 +134,17 @@ const BUBBLE_VISIBLE_MS = 5000
 const BUBBLE_REMIND_INTERVAL_MS = 60 * 60 * 1000
 
 const bubbleVisible = ref(false)
+const trigger = ref<HTMLButtonElement>()
+function pauseReminder() { clearTimeout(hideTimer) }
+function toggleVersion() {
+  pauseReminder()
+  if (!canOpenRelease.value) return downloadLatest()
+  bubbleVisible.value = !bubbleVisible.value
+}
+function dismiss() {
+  hideBubble()
+  trigger.value?.focus()
+}
 let hideTimer: ReturnType<typeof setTimeout> | undefined
 let remindTimer: ReturnType<typeof setInterval> | undefined
 let lastShownAt = 0
@@ -175,7 +186,7 @@ onBeforeUnmount(() => {
 .version-clickable:hover { @apply border-primary; }
 .version-update { @apply [border-color:color-mix(in_srgb,_var(--warning)_50%,_transparent)]; }
 .version-latest { @apply text-warning; }
-.update-bubble { @apply menu-surface fixed [top:calc(var(--app-header-height,_56px)_+_12px)] right-4 [z-index:1200] w-55 p-4 rounded-card [border:1px_solid_color-mix(in_srgb,_var(--outline)_30%,_transparent)] shadow-popover; }
+.update-bubble { @apply menu-surface fixed [top:calc(var(--app-header-height,_56px)_+_12px)] right-4 [z-index:1200] max-w-[calc(100vw_-_2rem)] max-h-[calc(100dvh_-_var(--app-header-height)_-_2rem)] overflow-y-auto w-64 p-4 rounded-card [border:1px_solid_color-mix(in_srgb,_var(--outline)_30%,_transparent)] shadow-popover; }
 .update-bubble__close { @apply absolute top-1 right-1 p-1.5 rounded-badge; }
 .update-bubble__close:hover { @apply [background:color-mix(in_srgb,_var(--foreground)_6%,_transparent)]; }
 .update-bubble__row { @apply flex items-center gap-1.5 [font-size:0.8125rem] mb-2.5; }

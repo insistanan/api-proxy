@@ -15,8 +15,8 @@
             <p class="text-sm font-semibold">{{ status }}</p>
             <template v-if="task">
               <p class="mt-1 text-xs text-muted-foreground">{{ analysis ? `${analysis.used_outputs}/3 条有效样本` : `已完成 ${completeCount}/3 条采样` }} · {{ formatDateTime(task.createdAt) }}</p>
-              <p v-if="targetChanged" class="mt-1 text-xs text-muted-foreground [overflow-wrap:anywhere]">
-                上次采样：{{ task.target.model }} · {{ task.target.effort || '默认思考档位' }} · 地址 {{ task.target.urlIndex + 1 }} / 密钥 {{ task.target.keyIndex + 1 }}
+              <p class="mt-1 text-xs text-muted-foreground [overflow-wrap:anywhere]">
+                {{ running ? '正在采样' : '最近采样' }} · {{ task.target.model }} · {{ task.target.effort || '默认思考档位' }} · 地址 {{ task.target.urlIndex + 1 }} / 密钥 {{ task.target.keyIndex + 1 }}
               </p>
             </template>
           </div>

@@ -10,7 +10,7 @@
     @keydown="feedback.keyDown"
     @click="feedback.activate"
   >
-    <div class="flex min-h-14 w-full items-center gap-2 px-3 sm:px-5"><slot></slot></div>
+    <div class="header-row flex min-h-14 w-full items-center gap-2 px-3 sm:px-5"><slot></slot></div>
     <div v-if="extended" class="flex min-h-12 w-full items-center border-t border-border/60 px-2 sm:px-4">
       <slot name="extension"></slot>
     </div>
@@ -92,7 +92,17 @@ onUnmounted(() => sizeObserver?.disconnect())
   .header-shell :deep([data-hover-speed='swift'] .header-hit-label) { animation: header-label-flick 240ms var(--ease-out) 1; }
 }
 @keyframes header-label-flick { 40% { transform: translateY(-1px) skewX(-5deg); } }
-@media (max-width: 420px) { .header-shell :deep(.header-version) { display: none; } }
+@media (max-width: 1000px) {
+  .header-row { flex-wrap: wrap; gap: 0.25rem; padding-block: 4px; }
+  .header-shell :deep(.app-navigation) { order: 3; flex-basis: 100%; padding: 0; }
+  .header-shell :deep(.header-tools) { margin-left: auto; gap: 2px; }
+}
+@media (max-width: 420px) { .header-row:has(#header-return:not(:empty)) :deep(.app-brand) { display: none; } }
+@media (max-width: 560px) {
+  .header-shell :deep(.theme-clock), .header-shell :deep(.version-badge .version-latest) { display: none; }
+  .header-row { padding-inline: 6px; }
+  .header-shell :deep(.header-version) { margin-right: 0; }
+}
 @media (max-width: 640px), (prefers-reduced-transparency: reduce) {
   .header-shell { background: var(--popover); backdrop-filter: none; }
 }

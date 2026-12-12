@@ -1,7 +1,7 @@
 <template>
   <!-- 路由视图根节点必须是单个真实 DOM 元素。 -->
   <div class="channels-view">
-    <PageHeader :title="`${navigation?.label} 渠道`" :description="navigation?.description">
+    <PageHeader :title="`${navigation?.label} 渠道`">
       <ChannelTableDrawer :channel-type="channelType" :channels="channels">
         <template #activator>
           <UiButton variant="tonal" prepend-icon="mdi-format-list-bulleted">模型列表</UiButton>
@@ -21,7 +21,7 @@
     </PageHeader>
 
     <!-- 概览与路由开关合并为一行，把首屏高度留给渠道列表。 -->
-    <section class="channel-overview panel-surface" aria-label="渠道概览">
+    <section class="channel-overview border-y border-border" aria-label="渠道概览">
       <dl class="overview-stats">
         <div class="overview-stat" title="总渠道包含调度池、备用池、弃用池与图片理解渠道">
           <dt>总渠道</dt>
@@ -29,7 +29,7 @@
         </div>
         <div class="overview-stat" :title="`当前参与故障转移调度的活跃渠道 ${activeChannelsDisplay} / ${channelStore.failoverChannelCount}（不含备用、弃用与图片理解专用渠道）`">
           <dt>调度活跃</dt>
-          <dd>{{ activeChannelsDisplay }}<small>/{{ channelStore.failoverChannelCount }}</small></dd>
+          <dd>{{ activeChannelsDisplay }}<small v-if="loaded">/{{ channelStore.failoverChannelCount }}</small></dd>
         </div>
         <div class="overview-stat">
           <dt>服务</dt>
@@ -40,8 +40,10 @@
       </dl>
 
       <div class="overview-modes">
+        <span class="text-xs text-muted-foreground">{{ navigation?.label }} 入口</span>
         <template v-for="mode in modes" :key="mode.key">
-          <UiMenu v-if="mode.options" :max-width="220">
+          <span v-if="mode.key === 'disguise' && channelType === 'gemini'" class="text-sm">{{ mode.tooltip }}</span>
+          <UiMenu v-else-if="mode.options" :max-width="220">
             <template #activator>
               <UiButton
                 :variant="mode.enabled ? 'tonal' : 'outlined'"
@@ -50,7 +52,7 @@
                 :disabled="mode.unknown"
                 :aria-pressed="mode.enabled"
                 :title="mode.tooltip"
-                class="mode-control"
+                size="small" class="mode-control"
                 :class="mode.enabled ? 'is-on' : 'is-off'"
               >
                 <UiIcon start size="18">{{ mode.unknown ? 'mdi-alert-circle-outline' : mode.icon }}</UiIcon>
@@ -77,7 +79,7 @@
                 :loading="mode.loading"
                 :disabled="mode.unknown"
                 :aria-pressed="mode.enabled"
-                class="mode-control"
+                size="small" class="mode-control"
                 :class="mode.enabled ? 'is-on' : 'is-off'"
                 @click="mode.toggle?.()"
               >
@@ -102,8 +104,14 @@
       <GlobalStatsChart :api-type="channelType" />
     </DisclosureSection>
 
+    <div v-if="channelStore.currentRefresh.error" role="alert" class="mb-3 flex flex-wrap items-center gap-2 text-sm text-destructive">
+      {{ loaded ? '渠道刷新失败，显示上次数据' : '渠道读取失败' }} · {{ channelStore.currentRefresh.error }}
+      <UiButton size="small" variant="outlined" @click="refreshChannels">重新读取</UiButton>
+    </div>
+    <p v-else-if="!loaded" role="status" class="py-4 text-sm text-muted-foreground">正在读取渠道…</p>
     <ChannelOrchestration
-      v-if="channels.length || sharedVisionChannels.length"
+      v-if="loaded"
+      :key="channelType"
       ref="orchestration"
       :channels="channels"
       :channel-type="channelType"
@@ -121,7 +129,7 @@
       @success="showToast($event, 'info')"
     />
 
-    <UiCard v-else>
+    <UiCard v-if="loaded && !channels.length && !sharedVisionChannels.length" class="mt-4">
       <EmptyState
         icon="mdi-server-network"
         title="暂无渠道"
@@ -161,7 +169,6 @@ import ChannelOrchestration from '@/features/channels/components/dashboard/Chann
 import ChannelTableDrawer from '@/features/channels/components/dashboard/ChannelTableDrawer.vue'
 import { isConversationProtocol } from '@/features/channels/services/channel-api'
 import { useChannelActions } from '@/features/channels/composables/useChannelActions'
-import { useCountUp } from '@/shared/composables/useCountUp'
 import { useRoutingModes } from '@/features/channels/composables/useRoutingModes'
 import { useToast } from '@/shared/composables/useToast'
 import { findNavigation } from '@/router/navigation'
@@ -189,9 +196,9 @@ const channels = computed(() => channelStore.currentChannelsData.channels)
 // 公用图片理解池跨四个会话协议共享，透传协议页不展示。
 const sharedVisionChannels = computed(() => isConversationProtocol(channelType.value) ? channelStore.visionChannels : [])
 
-// 数据刷新时数字平滑过渡，而非硬跳变。
-const { displayValue: totalChannelsDisplay } = useCountUp(computed(() => channels.value.length))
-const { displayValue: activeChannelsDisplay } = useCountUp(computed(() => channelStore.activeChannelCount))
+const loaded = computed(() => channelStore.currentRefresh.loaded)
+const totalChannelsDisplay = computed(() => loaded.value ? channels.value.length : '—')
+const activeChannelsDisplay = computed(() => loaded.value ? channelStore.activeChannelCount : '—')
 
 const serviceStatus = computed(() => {
   if (channelStore.lastRefreshSuccess === null) return { text: '连接中', tone: 'pending' }
@@ -293,7 +300,7 @@ interface ModeControl {
 const modes = computed<ModeControl[]>(() => [
   ...(routing.disguiseProtocol.value ? [{
     key: 'disguise',
-    label: routing.disguiseLabel.value,
+    label: '客户端伪装',
     enabled: routing.disguiseEnabled.value,
     stateText: routing.disguiseEnabled.value ? clientIdentityLabel(routing.disguiseIdentity.value) : '关',
     unknown: routing.disguiseUnknown.value,
@@ -357,7 +364,7 @@ onUnmounted(() => {
 <style scoped>
 @reference "@/styles/index.css";
 
-.channel-overview { @apply flex items-center justify-between flex-wrap [gap:12px_24px] mb-4 [padding:12px_20px] ; }
+.channel-overview { @apply flex items-center justify-between flex-wrap gap-3 mb-3 py-2 ; }
 .overview-stats { @apply flex items-center flex-wrap [gap:8px_32px] m-0; }
 .overview-stat { @apply flex items-baseline gap-2; }
 .overview-stat dt { @apply text-muted-foreground [font-size:0.8125rem]; }
@@ -377,8 +384,8 @@ onUnmounted(() => {
 .mode-control.is-on .mode-state { @apply bg-current/18; }
 .channels-empty { @apply flex flex-col items-center [padding:56px_24px] text-center; }
 @media (max-width: 600px) {
-  .channel-overview { @apply p-3; }
+  .channel-overview { @apply gap-2; }
   .overview-stats { @apply [gap:8px_20px]; }
-  .overview-modes, .overview-modes .mode-control { @apply w-full; }
+  .overview-modes > span:first-child { @apply w-full; }
 }
 </style>

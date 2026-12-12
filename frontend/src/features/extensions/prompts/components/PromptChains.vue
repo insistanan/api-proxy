@@ -6,7 +6,7 @@
       <TooltipButton icon="mdi-refresh" text="重新加载" aria-label="重新加载" @click="load" />
     </UiAlert>
     <template v-else>
-      <div class="flex flex-wrap items-center gap-2">
+      <div role="group" aria-label="模板操作" class="flex flex-wrap items-center gap-2 border-b border-border pb-3">
         <UiSelect
           v-if="store.entries.length" aria-label="选择模板" class="w-full sm:w-52"
           :model-value="current?.id" :items="options" :disabled="busy" placeholder="选择模板"
@@ -17,7 +17,7 @@
           <UiButton variant="text" prepend-icon="mdi-plus" :disabled="busy" @click="switchTo()">新建</UiButton>
           <TooltipButton v-if="current" text="删除模板" aria-label="删除模板" color="error" icon="mdi-delete" :disabled="busy" @click="remove" />
           <UiButton v-if="current" variant="outlined" prepend-icon="mdi-content-copy" :disabled="busy" @click="startCopy">另存为</UiButton>
-          <UiButton color="primary" prepend-icon="mdi-content-save" :disabled="busy || !dirty" @click="save">保存</UiButton>
+          <UiButton color="primary" prepend-icon="mdi-content-save" :disabled="busy || !dirty" @click="save">保存模板</UiButton>
         </div>
       </div>
       <UiAlert v-if="error && copyName === null" type="error">{{ error }}</UiAlert>
@@ -34,6 +34,7 @@
       @update:model-value="closeCopy" @confirm="save"
     >
       <UiAlert v-if="error" type="error" class="mb-3">{{ error }}</UiAlert>
+      <p class="mb-3 text-sm text-muted-foreground">将当前内容保存到新模板，原模板保持不变。</p>
       <UiInput v-model="copyName" label="新模板名称" maxlength="200" :disabled="busy" />
     </AppDialog>
     <DraftGuard :dirty="dirty" :busy="busy" guard-updates />

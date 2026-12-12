@@ -2,13 +2,13 @@
   <div class="channel-metrics" :style="statusColors" @click.stop>
     <UiTooltip v-if="metrics" location="top" :open-delay="200">
       <template #activator>
-        <div class="metrics-visual">
+        <div class="metrics-visual" tabindex="0">
           <div class="metric-row" :class="successLevel">
             <span class="metric-label">成功</span>
             <span class="metric-track" aria-hidden="true"><span class="metric-fill" :style="{ width: `${Math.min(100, Math.max(0, recent?.successRate ?? 0))}%` }"></span></span>
-            <strong>{{ recent?.successRate === undefined ? '—' : `${recent.successRate.toFixed(0)}%` }}</strong>
+            <strong>{{ !recent?.requestCount || recent.successRate === undefined ? '—' : `${recent.successRate.toFixed(0)}%` }}</strong>
           </div>
-          <div class="metric-row cache-rate">
+          <div v-if="showCache" class="metric-row cache-rate">
             <span class="metric-label">缓存</span>
             <span class="metric-track" aria-hidden="true"><span v-if="cacheRate !== undefined" class="metric-fill" :style="{ width: `${Math.min(100, Math.max(0, cacheRate))}%` }"></span></span>
             <strong>{{ cacheRate === undefined ? '—' : `${cacheRate.toFixed(0)}%` }}</strong>
@@ -21,11 +21,13 @@
           <span>{{ item.label }}:</span>
           <span>{{ formatStats(metrics.timeWindows?.[item.key]) }}</span>
         </div>
+        <template v-if="showCache">
         <div class="text-xs font-bold mt-2 mb-1">缓存统计 (Token)</div>
         <div v-for="item in windows" :key="item.key" class="metrics-tooltip-row">
           <span>{{ item.label }}:</span>
           <span>{{ formatCacheStats(metrics.timeWindows?.[item.key]) }}</span>
         </div>
+        </template>
       </div>
     </UiTooltip>
     <span v-else class="metrics-empty">--</span>
@@ -46,7 +48,7 @@ import {
   shouldShowCacheHitRate
 } from '@/features/channels/utils/channelMetricsFormat'
 
-const props = defineProps<{ metrics?: ChannelMetrics }>()
+const props = withDefaults(defineProps<{ metrics?: ChannelMetrics; showCache?: boolean }>(), { showCache: true })
 const statusColors = {
   '--metric-success': chartColor('success'),
   '--metric-warning': chartColor('warning'),
@@ -62,7 +64,7 @@ const windows = [
 ] as const
 
 const recent = computed(() => props.metrics?.timeWindows?.['15m'])
-const successLevel = computed(() => getRateLevel(recent.value?.successRate))
+const successLevel = computed(() => getRateLevel(recent.value?.requestCount ? recent.value.successRate : undefined))
 const cacheRate = computed(() => shouldShowCacheHitRate(recent.value) ? getCacheHitRate(recent.value) : undefined)
 </script>
 

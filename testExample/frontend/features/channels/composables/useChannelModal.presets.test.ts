@@ -56,6 +56,26 @@ describe('官方渠道快捷接入', () => {
     expect(editor.form.modelMapping).toEqual({ ' alias ': [' model ', 'model'] })
   })
 
+  it('从详细模式返回后预览与提交均使用最新地址、名称和密钥数量', async () => {
+    const { editor, emit } = await setup('responses')
+    editor.parseQuickInput('https://original.example.com\nsk-fixture-0123456789abcdefghij')
+    editor.toggleMode()
+    await nextTick()
+    editor.baseUrlsText.value = 'https://edited.example.com'
+    editor.form.baseUrl = editor.baseUrlsText.value
+    editor.form.baseUrls = []
+    editor.form.name = '新名称'
+    editor.form.apiKeys = ['sk-fixture-1', 'sk-fixture-2']
+    editor.toggleMode()
+    expect(editor.quickPreview.value).toEqual({
+      urls: ['https://edited.example.com'], keyCount: 2, name: '新名称'
+    })
+    editor.handleQuickSubmit()
+    expect(emit).toHaveBeenCalledWith('save', expect.objectContaining({
+      baseUrl: 'https://edited.example.com', apiKeys: ['sk-fixture-1', 'sk-fixture-2'], name: '新名称'
+    }), { isQuickAdd: true })
+  })
+
   it('快速提交沿用详细参数校验，失败时保留草稿', async () => {
     const { editor, emit } = await setup('responses')
     editor.parseQuickInput('https://api.example.com/v1\nsk-fixture-0123456789abcdefghij')

@@ -16,10 +16,12 @@
         <UiTextarea v-model="newNames" label="新模型名" hint="每行一个模型名，加入列表后再选协议。" rows="2" class="min-w-48 flex-1" />
         <UiButton variant="tonal" :disabled="!hasNewNames" @click="addModels">加入列表</UiButton>
       </div>
+      <p v-if="entries.length" class="text-sm text-muted-foreground">候选 {{ entries.length }} · 已启用 {{ entries.filter(item => item.protocols.length).length }} · 未选择协议 {{ entries.filter(item => !item.protocols.length).length }}</p>
       <p v-if="!entries.length" class="text-sm text-muted-foreground">还没有模型建议。</p>
       <ul v-else class="divide-y divide-border border-y border-border">
         <li v-for="entry in entries" :key="entry.name" class="flex flex-wrap items-center gap-x-4 gap-y-2 py-3">
           <span class="min-w-36 flex-1 break-all font-mono text-sm">{{ entry.name }}</span>
+          <span v-for="key in entry.protocols.filter(key => !API_TABS.includes(key))" :key="key" class="text-sm text-warning">协议已失效 · {{ key }}</span>
           <UiSelect
             v-model="entry.protocols"
             :items="protocolOptions"

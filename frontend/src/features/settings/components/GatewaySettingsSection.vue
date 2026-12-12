@@ -15,26 +15,9 @@
       {{ purgeNotice.message }}
     </UiAlert>
     <UiForm v-if="gateway" ref="gatewayFormRef" @submit.prevent="saveGatewaySettings">
-      <UiSelect
-        v-model="gateway.logCaptureMode"
-        :items="[{ title: '受限正文', value: 'bounded' }, { title: '仅元数据', value: 'metadata' }]"
-        label="采集档位"
-        hint="仅元数据保留调用结果，不保存新请求的正文、头部或任务预览。"
-      />
-      <SettingRow v-if="gateway.logCaptureMode === 'bounded'" v-model="gateway.enableRequestLogs" class="mt-4" title="记录请求正文" description="用于排查请求问题；关闭后不再记录新的请求正文。" switch-label="记录请求正文" />
-      <SettingRow v-if="gateway.logCaptureMode === 'bounded'" v-model="gateway.enableResponseLogs" title="记录响应正文" description="用于排查上游响应；关闭后不再记录新的响应正文。" switch-label="记录响应正文" />
-      <UiAccordion class="mt-5">
-        <UiAccordionItem title="日志保留与容量">
-          <div class="px-4 pb-4" >
-            <div class="flex flex-col gap-5">
-              <UiInput v-model.number="gateway.logBodyLimitKB" label="单条正文上限（KiB）" type="number" min="16" max="1024" :rules="[integerRangeRule(16, 1024)]" :disabled="gateway.logCaptureMode === 'metadata'" hint="超过上限的正文只保存省略说明。" persistent-hint />
-              <UiInput v-model.number="gateway.logRetentionDays" label="日志保留天数" type="number" min="1" max="365" :rules="[integerRangeRule(1, 365)]" hint="运行日志、调用摘要与正文统一保留；缩短后，下次自动清理会删除过期记录。" persistent-hint />
-              <UiInput v-model.number="gateway.logBudgetMB" label="日志占用预算（MiB，0 为不限）" type="number" min="0" max="1048576" :rules="[logBudgetRule]" hint="超过预算时，新请求只保存元数据；占用降到预算的 90% 后恢复。" persistent-hint />
-              <UiInput v-model.number="gateway.metricsRetentionDays" label="指标保留天数" type="number" min="3" max="30" :rules="[integerRangeRule(3, 30)]" hint="指标独立清理。缩短后，下次清理会删除更早的指标。" persistent-hint />
-            </div>
-          </div>
-        </UiAccordionItem>
-        <UiAccordionItem title="高级部署设置">
+      <h3 class="mb-3 text-base font-semibold">请求与连接</h3>
+      <UiAccordion class="mb-5">
+        <UiAccordionItem :title="requestDirty ? '超时、请求大小与跨域访问 · 未保存' : '超时、请求大小与跨域访问'">
           <div class="px-4 pb-4" >
             <div class="grid grid-cols-12 gap-4">
               <div v-for="field in gatewayNumberFields" :key="field.key" class="min-w-0 col-span-12 md:col-span-6"  >
@@ -57,6 +40,27 @@
               :rules="[nonEmptyHeaderRule]"
               density="comfortable"
             />
+          </div>
+        </UiAccordionItem>
+      </UiAccordion>
+      <h3 class="mb-3 text-base font-semibold">日志采集</h3>
+      <UiSelect
+        v-model="gateway.logCaptureMode"
+        :items="[{ title: '受限正文', value: 'bounded' }, { title: '仅元数据', value: 'metadata' }]"
+        label="采集档位"
+        hint="仅元数据保留调用结果，不保存新请求的正文、头部或任务预览。"
+      />
+      <SettingRow v-if="gateway.logCaptureMode === 'bounded'" v-model="gateway.enableRequestLogs" class="mt-4" title="记录请求正文" description="用于排查请求问题；关闭后不再记录新的请求正文。" switch-label="记录请求正文" />
+      <SettingRow v-if="gateway.logCaptureMode === 'bounded'" v-model="gateway.enableResponseLogs" title="记录响应正文" description="用于排查上游响应；关闭后不再记录新的响应正文。" switch-label="记录响应正文" />
+      <UiAccordion class="mt-5">
+        <UiAccordionItem :title="storageDirty ? '存储 · 日志保留与容量 · 未保存' : '存储 · 日志保留与容量'">
+          <div class="px-4 pb-4" >
+            <div class="grid gap-4 md:grid-cols-2">
+              <UiInput v-model.number="gateway.logBodyLimitKB" label="单条正文上限（KiB）" type="number" min="16" max="1024" :rules="[integerRangeRule(16, 1024)]" :disabled="gateway.logCaptureMode === 'metadata'" hint="超过上限的正文只保存省略说明。" persistent-hint />
+              <UiInput v-model.number="gateway.logRetentionDays" label="日志保留天数" type="number" min="1" max="365" :rules="[integerRangeRule(1, 365)]" hint="运行日志、调用摘要与正文统一保留；缩短后，下次自动清理会删除过期记录。" persistent-hint />
+              <UiInput v-model.number="gateway.logBudgetMB" label="日志占用预算（MiB，0 为不限）" type="number" min="0" max="1048576" :rules="[logBudgetRule]" hint="超过预算时，新请求只保存元数据；占用降到预算的 90% 后恢复。" persistent-hint />
+              <UiInput v-model.number="gateway.metricsRetentionDays" label="指标保留天数" type="number" min="3" max="30" :rules="[integerRangeRule(3, 30)]" hint="指标独立清理。缩短后，下次清理会删除更早的指标。" persistent-hint />
+            </div>
           </div>
         </UiAccordionItem>
       </UiAccordion>
@@ -93,6 +97,8 @@ const {
   gateway,
   gatewayNotice,
   gatewayDirty,
+  requestDirty,
+  storageDirty,
   gatewayNumberFields,
   integerRangeRule,
   fieldRule,

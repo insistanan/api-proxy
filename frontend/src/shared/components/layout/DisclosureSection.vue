@@ -1,5 +1,5 @@
 <template>
-  <section class="disclosure-section panel-surface overflow-hidden">
+  <section class="disclosure-section border-y border-border overflow-hidden">
     <button
       type="button"
       class="disclosure-section__toggle"
@@ -10,7 +10,7 @@
       <UiIcon v-if="icon" size="20" color="primary">{{ icon }}</UiIcon>
       <span class="disclosure-section__copy">
         <span class="disclosure-section__title">{{ title }}</span>
-        <span v-if="description" class="disclosure-section__description">{{ description }}</span>
+        <span v-if="description && expanded" class="disclosure-section__description">{{ description }}</span>
       </span>
       <span v-if="count !== undefined" class="disclosure-section__count">{{ count }}</span>
       <UiIcon size="20">{{ expanded ? 'mdi-chevron-up' : 'mdi-chevron-down' }}</UiIcon>
@@ -50,13 +50,13 @@ const contentId = useId()
 .disclosure-section__toggle:hover { @apply bg-muted/35; }
 .disclosure-section__toggle[aria-expanded=true] { @apply bg-muted/25; }
 .disclosure-section__copy { @apply flex flex-col [flex:1] min-w-0 gap-1; }
-.disclosure-section__title { @apply [font-size:0.9375rem] [font-weight:650]; }
+.disclosure-section__title { @apply [font-size:1rem] [font-weight:650]; }
 .disclosure-section__description { @apply text-muted-foreground [font-size:0.8125rem] [line-height:1.5]; }
 .disclosure-section__count { @apply [padding:2px_8px] rounded-badge [font-size:0.75rem] tabular-nums [background:color-mix(in_srgb,_var(--primary)_8%,_transparent)] text-primary; }
 /* 折叠用 grid 行过渡，只影响面板内部的布局，不触碰页面其它区域。 */
-.disclosure-section__panel { @apply grid [grid-template-rows:0fr] [transition:grid-template-rows_180ms_var(--ease-out)]; }
+.disclosure-section__panel { @apply grid [grid-template-rows:0fr] [transition:grid-template-rows_var(--motion-quick)_var(--ease-out)]; }
 .disclosure-section__panel.is-expanded { @apply [grid-template-rows:1fr]; }
 .disclosure-section__clip { @apply min-h-0 overflow-hidden; }
-.disclosure-section__content { @apply border-t border-border/70 [padding:16px_20px_20px]; }
+.disclosure-section__content { @apply border-t border-border/70 [padding:12px_16px_16px]; }
 @media (max-width: 600px) { .disclosure-section__toggle { @apply p-3.5; } .disclosure-section__content { @apply p-3.5; } }
 </style>

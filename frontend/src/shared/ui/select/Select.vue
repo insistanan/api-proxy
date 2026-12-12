@@ -6,7 +6,7 @@
     <ComboboxRoot
       :model-value="keys"
       :multiple="multiple"
-      :disabled="disabled"
+      :disabled="disabled || readonly"
       :open="isOpen"
       ignore-filter
       open-on-click
@@ -17,7 +17,7 @@
     >
       <ComboboxAnchor
         class="ui-field field-surface flex min-h-10 items-center gap-2 px-3"
-        :data-disabled="disabled || undefined"
+        :data-disabled="disabled || readonly || undefined"
         :class="message ? 'border-destructive' : 'border-input'"
       >
         <Icon v-if="prependInnerIcon" :icon="prependInnerIcon" :size="16" class="text-muted-foreground" />
@@ -25,7 +25,7 @@
           <template v-if="multiple && inlineChips && Array.isArray(modelValue)">
             <span v-for="(value, index) in modelValue" :key="index" class="inline-flex max-w-full items-center gap-1 rounded-badge bg-primary/10 px-2 py-1 text-xs text-primary">
               <span class="truncate" :title="titleFor(value)">{{ titleFor(value) }}</span>
-              <button v-if="closableChips" type="button" :disabled="disabled" :aria-label="`移除 ${titleFor(value)}`" class="shrink-0" @click.stop="remove(index)">
+              <button v-if="closableChips" type="button" :disabled="disabled || readonly" :aria-label="`移除 ${titleFor(value)}`" class="shrink-0" @click.stop="remove(index)">
                 <Icon icon="mdi-close" :size="12" />
               </button>
             </span>
@@ -33,7 +33,7 @@
           <ComboboxInput
             :id="id"
             :model-value="inputText"
-            :readonly="!searchable"
+            :readonly="readonly || !searchable"
             :placeholder="multiple && inlineChips && hasValue ? undefined : placeholder"
             :aria-label="($attrs['aria-label'] as string) || label"
             :aria-labelledby="($attrs['aria-labelledby'] as string | undefined)"
@@ -50,7 +50,7 @@
         <button
           v-if="clearable && hasValue"
           type="button"
-          :disabled="disabled"
+          :disabled="disabled || readonly"
           aria-label="清空选择"
           @click.stop="clear"
         >
@@ -69,7 +69,7 @@
           }}<button
             v-if="closableChips"
             type="button"
-            :disabled="disabled"
+            :disabled="disabled || readonly"
             :aria-label="`移除 ${titleFor(value)}`"
             @click="remove(index)"
           >
@@ -89,7 +89,7 @@
               v-for="item in filtered"
               :key="item.key"
               :value="item.key"
-              class="flex min-h-9 cursor-pointer items-center gap-2 rounded-control px-3 py-2 text-sm break-words outline-none transition-colors data-highlighted:bg-primary/10 data-highlighted:text-primary data-[state=checked]:bg-primary/5 data-[state=checked]:font-medium"
+              class="flex min-h-9 cursor-pointer items-center gap-2 rounded-control px-3 py-2 text-sm break-words outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring data-highlighted:bg-primary/10 data-highlighted:text-primary data-[state=checked]:bg-primary/5 data-[state=checked]:font-medium"
               ><ComboboxItemIndicator><Icon icon="mdi-check" :size="14" /></ComboboxItemIndicator
               ><span class="min-w-0 flex-1 [overflow-wrap:anywhere]"><slot
                 name="item"
@@ -160,6 +160,7 @@ const props = withDefaults(
     menu?: boolean
     loading?: boolean
     disabled?: boolean
+    readonly?: boolean
     required?: boolean
     rules?: ValidationRule<T>[]
     errorMessages?: string | string[]

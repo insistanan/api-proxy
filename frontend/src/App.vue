@@ -1,7 +1,7 @@
 <template>
   <div class="relative isolate min-h-dvh" :style="{ '--app-header-height': `${headerHeight}px` }">
     <ThemeBackground />
-    <a class="fixed top-2 left-4 z-50 -translate-y-[160%] rounded-control bg-primary px-4 py-3 text-primary-foreground focus:translate-y-0" href="#main-content">跳转到主要内容</a>
+    <a class="fixed top-2 left-4 z-50 -translate-y-[160%] rounded-control bg-primary px-4 py-3 text-primary-foreground focus:translate-y-0" href="#main-content" @click.prevent="skipToContent">跳转到主要内容</a>
 
     <!-- 自动认证加载提示：只在使用已保存密钥验证时显示 -->
     <UiOverlay
@@ -28,7 +28,7 @@
         </div>
 
         <div class="p-0">
-          <UiAlert v-if="authStore.authError" type="error" class="mb-4">
+          <UiAlert v-if="authStore.authError && !errorField" type="error" class="mb-4">
             {{ authStore.authError }}
           </UiAlert>
 
@@ -36,7 +36,7 @@
             {{ accessKeyRequired ? (loginKeyRequired ? '请先填写代理 API 密钥和独立的浏览器密码。配置完成前代理请求不可用。' : '请填写新的代理 API 密钥，并输入已有浏览器密码验证身份。') : '请验证原代理密钥，再设置独立的浏览器密码。已有代理 API 可继续使用。' }}保存后会写入服务器 .env 并立即生效。
             <p class="mt-2">默认端口为 3000。如需修改，请手动编辑服务器 .env 中的 PORT，然后重启服务。</p>
           </UiAlert>
-          <UiForm @submit.prevent="submitAuth">
+          <UiForm :disabled="authStore.authLoading" @input="clearFieldError" @submit.prevent="submitAuth">
             <UiInput
               v-model="authStore.authKeyInput"
               :label="setupRequired ? (accessKeyRequired ? '设置代理 API 密钥 (PROXY_ACCESS_KEY)' : '原代理 API 密钥 (PROXY_ACCESS_KEY)') : '浏览器控制台密码 (PROXY_LOGIN_KEY)'"
@@ -44,14 +44,15 @@
               password-toggle
               :autocomplete="setupRequired && accessKeyRequired ? 'new-password' : 'current-password'"
               prepend-inner-icon="mdi-key"
-              :rules="[v => !!v || '请输入访问密钥']"
+              :error-messages="errorField === 'primary' ? authStore.authError : ''" data-auth-field="primary"
               required
               autofocus
             />
 
             <template v-if="setupRequired">
               <UiInput
-                v-model="newLoginKey"
+                v-model="newLoginKey" data-auth-field="login"
+                :error-messages="errorField === 'login' ? authStore.authError : ''"
                 class="mt-3"
                 :label="loginKeyRequired ? '新浏览器密码 (PROXY_LOGIN_KEY)' : '已有浏览器密码 (PROXY_LOGIN_KEY)'"
                 type="password"
@@ -61,7 +62,7 @@
                 persistent-hint
                 required
               />
-              <UiInput v-if="loginKeyRequired" v-model="confirmLoginKey" class="mt-3" label="确认新浏览器密码" type="password" password-toggle autocomplete="new-password" required />
+              <UiInput v-if="loginKeyRequired" v-model="confirmLoginKey" data-auth-field="confirm" :error-messages="errorField === 'confirm' ? authStore.authError : ''" class="mt-3" label="确认新浏览器密码" type="password" password-toggle autocomplete="new-password" required />
             </template>
             <UiButton type="submit" color="primary" variant="flat" block size="large" class="mt-4" :loading="authStore.authLoading">
               {{ setupRequired ? '保存配置并进入' : '登录控制台' }}
@@ -77,6 +78,7 @@
 
     <AppHeader @height-change="headerHeight = $event">
       <AppBrand />
+      <div id="header-return" class="empty:hidden shrink-0"></div>
 
       <AppNavigation v-if="isAuthenticated" />
       <span v-else class="flex-1" ></span>
@@ -108,10 +110,10 @@
     </AppHeader>
 
     <main id="main-content" class="relative min-w-0" tabindex="-1">
-      <div class="mx-auto w-full max-w-[1680px] px-4 pt-(--app-content-gap) pb-20 [--app-content-gap:20px] md:px-6 md:[--app-content-gap:28px] xl:px-8">
+      <div class="mx-auto w-full max-w-[1680px] px-3 pt-(--app-content-gap) pb-20 [--app-content-gap:12px] md:px-5 md:[--app-content-gap:16px] xl:px-7">
         <!-- 认证后直接挂载目标页面，让懒加载与首屏请求立即开始。 -->
         <router-view v-if="isAuthenticated" v-slot="{ Component }">
-          <div :key="route.path" class="motion-safe:animate-app-page">
+          <div :key="`${authStore.generation}:${route.path}`" class="motion-safe:animate-app-page">
             <component :is="Component" />
           </div>
         </router-view>
@@ -119,7 +121,7 @@
     </main>
 
     <Teleport to="body">
-      <div class="pointer-events-none fixed right-4 z-[200030] flex max-h-[calc(100dvh_-_var(--app-header-height,_56px)_-_24px)] w-[min(420px,calc(100vw_-_2rem))] flex-col gap-2 overflow-y-auto [top:calc(var(--app-header-height,_56px)_+_12px)]">
+      <div class="toast-stack pointer-events-none fixed left-4 z-[200030] flex max-h-[30dvh] w-[min(420px,calc(100vw_-_2rem))] flex-col gap-2 overflow-hidden [top:calc(var(--app-header-height,_56px)_+_12px)]">
         <UiSnackbar v-for="toast in toasts" :key="toast.id" v-model="toast.show" :color="toast.type" stacked>
           <div class="flex items-start"><UiIcon class="mr-3 shrink-0">{{ toastIcons[toast.type] }}</UiIcon><span class="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{{ toast.message }}</span></div>
         </UiSnackbar>
@@ -127,7 +129,7 @@
     </Teleport>
 
     <!-- 危险命令 AI 闸门：全局待确认通知（轮询 + 声音 + 浏览器系统通知） -->
-    <GatePendingNotification v-if="isAuthenticated" />
+    <GatePendingNotification v-if="isAuthenticated" :key="authStore.generation" />
     <ForestReminder v-if="isAuthenticated" />
     <JsonViewerDrawer v-if="isAuthenticated" />
     <AppQuickActions v-if="isAuthenticated" />
@@ -170,12 +172,28 @@ const route = useRoute()
 const authStore = useAuthStore()
 const { toasts, showToast } = useToast()
 
+function skipToContent() {
+  const main = document.getElementById('main-content')
+  main?.focus({ preventScroll: true })
+  main?.scrollIntoView({ block: 'start' })
+}
+
 const headerHeight = ref(56)
 // 浮层传送到 body 后仍使用实际顶栏高度，避免气泡遮住账户按钮。
 watch(headerHeight, height => document.documentElement.style.setProperty('--app-header-height', `${height}px`), { immediate: true })
 
 // 认证流程由 useAuthFlow 编排（R5，方案 8.1），状态本体在 authStore。
-const { isAuthenticated, showAuthDialog, setupRequired, accessKeyRequired, loginKeyRequired, newLoginKey, confirmLoginKey, autoAuthenticate, handleAuthSubmit, handleLogout } = useAuthFlow(showToast)
+const { errorField, isAuthenticated, showAuthDialog, setupRequired, accessKeyRequired, loginKeyRequired, newLoginKey, confirmLoginKey, autoAuthenticate, handleAuthSubmit, handleLogout } = useAuthFlow(showToast)
+
+function clearFieldError() {
+  if (errorField.value) authStore.setAuthError('')
+  errorField.value = undefined
+}
+watch(() => [authStore.authLoading, authStore.authError, errorField.value], () => {
+  if (!authStore.authLoading && authStore.authError && errorField.value) {
+    document.querySelector<HTMLInputElement>(`[data-auth-field="${errorField.value}"]`)?.focus()
+  }
+}, { flush: 'post' })
 
 const submitAuth = () => {
   if (!authStore.authLoading) void handleAuthSubmit()
@@ -185,7 +203,7 @@ onMounted(() => {
   // 有保存的密钥时先显示验证遮罩，避免登录框闪现；没有则直接显示登录框。
   const hasSavedKey = !!authStore.apiKey
   authStore.setAutoAuthenticating(hasSavedKey)
-  authStore.setInitialized(!hasSavedKey)
+  authStore.setInitialized(false)
   void autoAuthenticate()
 })
 

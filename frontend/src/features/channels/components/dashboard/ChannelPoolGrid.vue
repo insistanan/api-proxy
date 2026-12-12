@@ -11,7 +11,7 @@
         <UiInput
           ref="searchInput"
           v-model="channelQuery"
-          placeholder="搜索渠道名称、地址或模型（按 / 聚焦）"
+          aria-label="搜索分组内渠道" placeholder="名称、地址或模型（/）"
           prepend-inner-icon="mdi-magnify"
           density="compact"
           hide-details
@@ -21,11 +21,16 @@
         <UiToggleGroup v-model="statusFilter" aria-label="渠道状态筛选" class="pool-status-filter">
           <UiButton value="all" size="x-small">全部</UiButton>
           <UiButton value="active" size="x-small">活跃</UiButton>
-          <UiButton value="suspended" size="x-small">熔断</UiButton>
+          <UiButton value="suspended" size="x-small">暂停</UiButton>
         </UiToggleGroup>
+        <UiButton v-if="isFiltering" size="small" variant="text" @click="resetFilters">重置筛选</UiButton>
       </div>
       <div class="pool-header-actions">
-        <UiButton size="small" variant="outlined" :disabled="!poolViews.length" @click="toggleAllPools">
+        <UiToggleGroup v-model="viewMode" aria-label="渠道视图">
+          <UiButton value="layout" size="x-small">编排</UiButton>
+          <UiButton value="compare" size="x-small">紧凑比较</UiButton>
+        </UiToggleGroup>
+        <UiButton size="small" variant="outlined" :disabled="!collapsiblePools.length" @click="toggleAllPools">
           {{ allPoolsCollapsed ? '展开全部' : '收起全部' }}
         </UiButton>
         <UiButton size="small" color="primary" variant="tonal" prepend-icon="mdi-plus" @click="openCreateDialog">
@@ -34,18 +39,24 @@
       </div>
     </header>
 
+    <p v-if="isFiltering || comparing" class="mb-2 text-xs text-muted-foreground">
+      顺序按实际调度优先级显示。请在未筛选的编排视图中移动渠道。
+    </p>
+    <div v-if="poolError" role="alert" class="mb-3 flex flex-wrap items-center gap-2 text-sm text-destructive">
+      {{ poolError }}<UiButton size="small" :loading="loading" @click="loadPools">重新读取</UiButton>
+    </div>
     <UiProgress v-if="loading" indeterminate color="primary" class="mb-3" />
     <EmptyState
-      v-else-if="isFiltering && visiblePoolViews.length === 0"
+      v-if="!loading && !poolError && isFiltering && visiblePoolViews.length === 0"
       variant="inline"
       icon="mdi-magnify-close"
       title="没有匹配的渠道"
       description="试试清空关键词或切换状态筛选。"
       class="panel-surface py-8"
     >
-      <UiButton size="small" variant="outlined" @click="channelQuery = ''; statusFilter = 'all'">重置筛选</UiButton>
+      <UiButton size="small" variant="outlined" @click="resetFilters">重置筛选</UiButton>
     </EmptyState>
-    <div v-else class="pool-grid" :class="{ 'is-single': visiblePoolViews.length <= 1 }">
+    <div v-else class="pool-grid" :class="{ 'is-single': comparing || visiblePoolViews.length <= 1 }">
       <div v-for="(column, columnIndex) in poolColumns" :key="columnIndex" class="pool-column">
       <section
         v-for="{ pool, order } in column"
@@ -102,9 +113,9 @@
           :list="pool.channels"
           item-key="id"
           handle=".drag-handle"
-          :disabled="isFiltering"
+          :disabled="!canArrange"
           :group="{ name: `channel-pools-${channelType}`, pull: true, put: true }"
-          :animation="150"
+          :animation="dragDuration"
           :scroll="true"
           :scroll-sensitivity="90"
           :scroll-speed="18"
@@ -122,7 +133,10 @@
               <slot
                 name="channel"
                 :channel="element"
-                :index="index"
+                :index="isFiltering ? priorities.get(element.id) : index"
+                :comparing="comparing"
+                :can-arrange="canArrange && !!element.id"
+                :open-move="() => openMove(pool, element)"
                 :pool="pool"
                 :move_to_top="() => moveChannel(pool, index, 0)"
                 :move_to_bottom="() => moveChannel(pool, index, pool.channels.length - 1)"
@@ -140,7 +154,9 @@
             </div>
           </template>
         </draggable>
-        <EmptyState v-if="!collapsedPools.has(pool.id) && pool.channels.length === 0" variant="inline" icon="mdi-tray-arrow-down" title="暂无渠道" description="可从其他分组拖入" />
+        <EmptyState v-if="!collapsedPools.has(pool.id) && pool.channels.length === 0" variant="inline" icon="mdi-tray-arrow-down" title="分组内暂无渠道" description="可从其他分组移入">
+          <UiButton size="small" variant="tonal" @click="emit('addChannel', pool.id)">添加到 {{ pool.name }}</UiButton>
+        </EmptyState>
         </div>
         </template>
       </section>
@@ -156,7 +172,7 @@
         <UiBadge size="x-small">{{ visionChannels.length }}</UiBadge>
       </div>
       <div class="flex items-center gap-2">
-        <span class="section-inline-label">图片理解渠道</span>
+        <span class="section-inline-label">会话入口共享 · 仅用于图片理解</span>
         <UiButton
           icon="mdi-plus"
           size="x-small"
@@ -169,7 +185,7 @@
       </div>
     </header>
     <div class="vision-channel-list">
-      <div v-for="channel in visionChannels" :id="channel.id ? channelAnchorId(channel.kind ?? channelType, channel.id) : undefined" :key="`${channel.kind ?? channelType}-${channel.index}`" class="vision-channel-row" tabindex="-1" @click="emit('edit', channel)">
+      <div v-for="channel in visionChannels" :id="channel.id ? channelAnchorId(channel.kind ?? channelType, channel.id) : undefined" :key="`${channel.kind ?? channelType}-${channel.id ?? channel.index}`" class="vision-channel-row" tabindex="-1" @click="emit('edit', channel)">
         <UiIcon size="small" color="primary">mdi-image-search-outline</UiIcon>
         <ChannelStatusBadge :status="channel.status || 'active'" />
         <UiButton
@@ -184,7 +200,7 @@
         >
           恢复
         </UiButton>
-        <span class="font-medium truncate">{{ channel.name }}</span>
+        <button type="button" class="font-medium truncate" :title="channel.name" @click.stop="emit('edit', channel)">{{ channel.name }}</button>
         <ChannelWebsiteLink :channel="channel" />
         <UiBadge v-if="channel.kind && channel.kind !== props.channelType" size="x-small" variant="text">
           {{ protocolLabel(channel.kind) }}
@@ -210,7 +226,7 @@
     <div class="vision-channel-list">
       <div v-for="channel in excludedChannels" :id="channel.id ? channelAnchorId(channelType, channel.id) : undefined" :key="channel.index" class="vision-channel-row" tabindex="-1">
         <ChannelStatusBadge :status="channel.status || 'active'" />
-        <span class="font-medium truncate">{{ channel.name }}</span>
+        <button type="button" class="font-medium truncate" :title="channel.name" @click.stop="emit('edit', channel)">{{ channel.name }}</button>
         <UiButton size="x-small" variant="text" @click="emit('edit', channel)">配置</UiButton>
         <UiButton size="x-small" color="error" variant="text" @click="emit('delete', channel.index, channelType)">删除</UiButton>
       </div>
@@ -218,12 +234,12 @@
   </section>
 
   <AppDialog
-v-model="poolDialog" :title="editingPool ? '编辑分组' : '新建分组'" size="sm"
+    v-model="poolDialog" :busy="saving" :title="editingPool ? '编辑分组' : '新建分组'" size="sm" :cancel-action="requestClosePool"
     :confirm="{ text: '保存', loading: saving, disabled: !poolName.trim() || !normalizedPoolMatcher }" @confirm="savePool"
   >
     <UiInput v-model="poolName" label="名称" density="compact" autofocus />
     <UiSelect
-v-model="poolMatcher" searchable
+      v-model="poolMatcher" searchable
       creatable
       label="模型名称包含"
       :items="matcherOptions"
@@ -231,6 +247,19 @@ v-model="poolMatcher" searchable
     />
   </AppDialog>
 
+  <AppDialog
+    v-model="moveOpen" size="sm" :title="`移动 ${moving?.name ?? '渠道'}`"
+    :busy="layoutSaving" :confirm="{ text: '保存调度顺序', disabled: !moveAllowed }" @confirm="confirmMove"
+  >
+    <div class="grid gap-4">
+      <UiSelect v-model="destination" label="目标分组" :items="destinations" @update:model-value="beforeId = ''" />
+      <UiSelect v-model="beforeId" label="插入位置" :items="positions" />
+      <p v-if="!sourcePool || !targetPool" role="alert">渠道或目标分组不可用，请关闭后重新选择。</p>
+    </div>
+  </AppDialog>
+
+  <DraftGuard :dirty="poolDialog && poolDirty" :busy="saving" />
+  <ConfirmDialog v-bind="discardDialog" />
   <ConfirmDialog
     v-model="deletePoolDialog"
     title="删除分组"
@@ -242,6 +271,7 @@ v-model="poolMatcher" searchable
 </template>
 
 <script setup lang="ts">
+import { acceptsPageShortcut } from '@/shared/ui/overlay/context'
 import { runWithBusy } from '@/shared/composables/runWithBusy'
 
 import UiButton from '@/shared/ui/button/Button.vue'
@@ -271,6 +301,8 @@ import FreeChannelPool from '@/features/channels/components/dashboard/FreeChanne
 import AppDialog from '@/shared/components/overlay/AppDialog.vue'
 import EmptyState from '@/shared/components/feedback/EmptyState.vue'
 import ConfirmDialog from '@/shared/components/overlay/ConfirmDialog.vue'
+import DraftGuard from '@/shared/components/overlay/DraftGuard.vue'
+import { useConfirm } from '@/shared/composables/useConfirm'
 
 const props = defineProps<{
   channels: Channel[]
@@ -295,6 +327,7 @@ const freeChannelAnchor = computed(() => {
   const id = props.channels.find(channel => channel.builtinProvider)?.id
   return id ? channelAnchorId(props.channelType, id) : undefined
 })
+const dragDuration = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 0 : 150
 const loading = ref(false)
 const saving = ref(false)
 const layoutSaving = ref(false)
@@ -307,12 +340,34 @@ const deletingPoolImpact = ref<ChannelDeletionImpact | null>(null)
 const preparingDelete = ref(false)
 const poolName = ref('')
 const poolMatcher = ref<string | null>('')
+const { askConfirm, dialog: discardDialog } = useConfirm()
+const poolDirty = computed(() => poolName.value !== (editingPool.value?.name ?? '') ||
+  (poolMatcher.value ?? '') !== (editingPool.value?.modelMatcher ?? ''))
+
+function requestClosePool() {
+  if (!poolDirty.value) {
+    poolDialog.value = false
+    return
+  }
+  askConfirm({
+    message: '分组修改尚未保存，放弃修改并关闭吗？',
+    confirmText: '放弃修改',
+    action: () => { poolDialog.value = false }
+  })
+}
+
 type PoolView = ChannelPool & { channels: Channel[] }
 const poolViews = ref<PoolView[]>([])
 const channelQuery = ref<string | null>('')
 const statusFilter = ref<'all' | 'active' | 'suspended'>('all')
 const searchInput = ref<{ $el?: HTMLElement }>()
 const isFiltering = computed(() => Boolean((channelQuery.value ?? '').trim()) || statusFilter.value !== 'all')
+const viewMode = ref<'layout' | 'compare'>('layout')
+const comparing = computed(() => viewMode.value === 'compare')
+const canArrange = computed(() => !isFiltering.value && !comparing.value && !layoutSaving.value && !loading.value && !poolError.value)
+const priorities = computed(() => new Map(poolViews.value.flatMap(pool =>
+  pool.channels.map((item, index) => [item.id, index] as const)
+)))
 const collapsedPools = ref(new Set<string>())
 const collapsiblePools = computed(() => poolViews.value.filter(pool => pool.id !== FREE_POOL_ID))
 const allPoolsCollapsed = computed(() => collapsiblePools.value.length > 0 && collapsiblePools.value.every(pool => collapsedPools.value.has(pool.id)))
@@ -326,20 +381,69 @@ const togglePool = (id: string) => {
   collapsedPools.value = collapsed
 }
 let layoutSaveTimer: ReturnType<typeof setTimeout> | null = null
-let layoutSavePending = false
+const moveOpen = ref(false)
+const moving = ref<Channel>()
+const destination = ref('')
+const beforeId = ref('')
+const destinations = computed(() => collapsiblePools.value.map(pool => ({ title: pool.name, value: pool.id })))
+const targetPool = computed(() => collapsiblePools.value.find(pool => pool.id === destination.value))
+const sourcePool = computed(() => collapsiblePools.value.find(pool => pool.channels.some(item => item.id === moving.value?.id)))
+const positions = computed(() => [
+  ...(targetPool.value?.channels ?? []).filter(item => item.id && item.id !== moving.value?.id)
+    .map(item => ({ title: `在 ${item.name} 之前`, value: item.id! })),
+  { title: '分组末尾', value: '' }
+])
+const moveAllowed = computed(() => {
+  if (!canArrange.value || !moving.value?.id || !sourcePool.value || !targetPool.value) return false
+  if (!positions.value.some(position => position.value === beforeId.value)) return false
+  const items = sourcePool.value.channels
+  const index = items.findIndex(item => item.id === moving.value?.id)
+  return sourcePool.value !== targetPool.value || (items[index + 1]?.id ?? '') !== beforeId.value
+})
+
+function openMove(pool: PoolView, channel: Channel) {
+  moving.value = channel
+  destination.value = pool.id
+  beforeId.value = ''
+  moveOpen.value = true
+}
+async function confirmMove() {
+  const source = sourcePool.value
+  const target = targetPool.value
+  if (!moveAllowed.value || !source || !target) return
+  const index = source.channels.findIndex(item => item.id === moving.value?.id)
+  const [item] = source.channels.splice(index, 1)
+  const to = beforeId.value ? target.channels.findIndex(channel => channel.id === beforeId.value) : target.channels.length
+  target.channels.splice(to, 0, item)
+  if (await saveLayout()) {
+    moveOpen.value = false
+    collapsedPools.value.delete(target.id)
+  }
+}
 
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error)
 const normalizedPoolMatcher = computed(() => String(poolMatcher.value ?? '').trim())
 
+function resetFilters() {
+  channelQuery.value = ''
+  statusFilter.value = 'all'
+}
+
+const poolError = ref('')
+const refreshOrder = ref(false)
 const poolReads = useLatestLoad(loading)
 let poolLoad: Promise<void> | undefined
 const loadPools = () => (poolLoad = poolReads.run(
-  () => channelStore.refreshChannelPools(props.channelType),
-  () => undefined,
-  error => emit('error', `加载渠道分组失败：${errorMessage(error)}`)
+  async () => {
+    if (refreshOrder.value) await channelStore.refreshChannels(props.channelType)
+    await channelStore.refreshChannelPools(props.channelType)
+  },
+  () => { poolError.value = ''; refreshOrder.value = false },
+  error => { poolError.value = `加载渠道分组失败：${errorMessage(error)}` }
 ))
 
 async function revealChannel(channel: Channel) {
+  resetFilters()
   await poolLoad
   const collapsed = new Set(collapsedPools.value)
   collapsed.delete(channel.poolId || 'default')
@@ -351,8 +455,7 @@ defineExpose({ revealChannel })
 
 const focusSearchOnSlash = (event: KeyboardEvent) => {
   if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey) return
-  const target = event.target as HTMLElement | null
-  if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) return
+  if (!acceptsPageShortcut(event)) return
   event.preventDefault()
   searchInput.value?.$el?.querySelector<HTMLInputElement>('input')?.focus()
 }
@@ -375,6 +478,7 @@ watch(() => props.channelType, () => {
 const isActiveOrSuspended = (channel: Channel) => ['active', 'suspended'].includes(channel.status || 'active')
 
 const syncPoolViews = () => {
+  if (layoutSaving.value || layoutSaveTimer) return
   const members = new Map<string, Channel[]>()
   for (const channel of props.channels) {
     if (channel.excludeFromConversation || !isActiveOrSuspended(channel)) continue
@@ -403,6 +507,7 @@ const matchesChannelFilter = (channel: Channel) => {
   const haystack = [
     channel.name,
     channel.baseUrl,
+    ...(channel.baseUrls ?? []),
     channel.serviceType,
     channel.description,
     ...Object.keys(channel.modelMapping ?? {}),
@@ -430,7 +535,7 @@ const visiblePoolViews = computed(() => {
 
 const poolColumns = computed(() => {
   const items = visiblePoolViews.value
-  if (items.length <= 1) {
+  if (comparing.value || items.length <= 1) {
     return [items.map((pool, order) => ({ pool, order }))]
   }
   const left: Array<{ pool: PoolView; order: number }> = []
@@ -475,13 +580,9 @@ const matcherOptions = computed(() => {
 })
 
 const saveLayout = async () => {
-  if (layoutSaving.value) {
-    layoutSavePending = true
-    return
-  }
+  if (layoutSaving.value) return false
   layoutSaving.value = true
-  let saved = false
-  let failed = false
+  let committed = false
   try {
     const layout = poolViews.value.map(pool => ({
       poolId: pool.id,
@@ -491,33 +592,24 @@ const saveLayout = async () => {
       })
     }))
     await channelsApi.saveChannelPoolLayout(props.channelType, layout)
-    saved = true
+    committed = true
     emit('success', '分组故障转移顺序已保存')
   } catch (error) {
-    failed = true
-    if (!(error instanceof ApiError && error.committed)) syncPoolViews()
-    else {
-      emit('error', `${errorMessage(error)}（布局已写入，请刷新核对，请勿重复拖动提交）`)
-      await loadPools()
-      return
-    }
-    emit('error', `保存分组布局失败：${errorMessage(error)}`)
+    committed = error instanceof ApiError && !!error.committed
+    emit('error', committed
+      ? `${errorMessage(error)}（布局已写入，请刷新核对，请勿重复提交）`
+      : `保存分组布局失败：${errorMessage(error)}`)
+  }
+  try {
+    if (committed) await channelStore.refreshChannels(props.channelType)
+  } catch (error) {
+    refreshOrder.value = true
+    poolError.value = `顺序已写入，读取失败：${errorMessage(error)}`
   } finally {
     layoutSaving.value = false
-    if (failed) {
-      layoutSavePending = false
-      if (layoutSaveTimer) {
-        clearTimeout(layoutSaveTimer)
-        layoutSaveTimer = null
-      }
-      emit('refresh')
-    } else if (layoutSavePending) {
-      layoutSavePending = false
-      scheduleLayoutSave()
-    } else if (saved) {
-      emit('refresh')
-    }
+    if (!committed || !poolError.value) syncPoolViews()
   }
+  return committed
 }
 
 const scheduleLayoutSave = () => {
@@ -529,7 +621,7 @@ const scheduleLayoutSave = () => {
 }
 
 const moveChannel = (pool: PoolView, from: number, to: number) => {
-  if (from === to) return
+  if (!canArrange.value || from === to) return
   const [channel] = pool.channels.splice(from, 1)
   pool.channels.splice(to, 0, channel)
   scheduleLayoutSave()
@@ -625,7 +717,7 @@ const deletePool = async () => {
   @apply flex items-center justify-between gap-3 mb-3;
 }
 .section-heading-mark { @apply flex items-center gap-2 shrink-0; }
-.pool-header-actions { @apply flex items-center gap-2 shrink-0; }
+.pool-header-actions { @apply flex flex-wrap items-center gap-2; }
 .section-inline-label {
   @apply [color:color-mix(in_srgb,_var(--foreground)_48%,_transparent)] [font-size:11px] [letter-spacing:0.04em] [text-transform:uppercase];
 }
@@ -649,7 +741,7 @@ const deletePool = async () => {
 }
 
 .pool-card-header {
-  @apply min-h-10.5 flex items-center justify-between gap-2.5 [padding:4px_9px_4px_12px] [border-bottom:1px_solid_color-mix(in_srgb,_var(--outline)_22%,_transparent)];
+  @apply min-h-10.5 flex flex-wrap items-center justify-between gap-2.5 [padding:4px_9px_4px_12px] [border-bottom:1px_solid_color-mix(in_srgb,_var(--outline)_22%,_transparent)];
   background: color-mix(in srgb, var(--primary) 5.5%, var(--surface-variant));
 }
 .pool-card.is-collapsed .pool-card-header { @apply [border-bottom-color:transparent]; }
@@ -663,6 +755,7 @@ const deletePool = async () => {
 [data-theme-mode='dark'] .pool-card.is-default .pool-card-header {
   background: color-mix(in srgb, var(--primary) 14%, var(--surface));
 }
+.pool-card-toggle { min-width: min(12rem, 100%); }
 .pool-identity { @apply flex items-baseline gap-2 min-w-0; }
 .pool-name {
   @apply shrink-0 [max-width:65%] [font-size:0.875rem] [font-weight:650] [line-height:1.4] [letter-spacing:-0.01em] overflow-hidden text-ellipsis whitespace-nowrap;
@@ -672,7 +765,7 @@ const deletePool = async () => {
 }
 .pool-card.is-default .pool-rule::before { @apply [content:'兜底_/_'] text-primary font-bold; }
 .pool-channel-list {
-  @apply p-2.5 flex flex-col gap-2 min-h-12;
+  @apply p-1 flex flex-col gap-1 min-h-10;
 }
 .pool-drag-item { @apply min-w-0; }
 

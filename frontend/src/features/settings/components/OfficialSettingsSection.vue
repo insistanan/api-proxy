@@ -1,11 +1,11 @@
 <template>
   <section :aria-labelledby="`official-${id}-heading`">
-    <div class="section-heading flex flex-wrap items-center justify-between gap-2">
-      <h3 :id="`official-${id}-heading`" class="scroll-mt-24 text-base font-bold">{{ title }}</h3>
+    <div class="section-heading pt-3 flex flex-wrap items-center justify-between gap-2">
+      <h3 :id="`official-${id}-heading`" tabindex="-1" class="scroll-mt-20 text-base font-bold">{{ title }}<span v-if="dirty" class="ml-2 text-xs text-warning">未保存</span></h3>
       <UiButton v-if="image" size="small" variant="outlined" :disabled="!draft || checking" @click="legacyInput?.click()">导入旧版 config.json</UiButton>
       <input ref="legacyInput" class="hidden" type="file" accept=".json" @change="importLegacy" />
     </div>
-    <UiAlert v-if="notice" class="mb-4" :type="notice.type">{{ notice.message }}</UiAlert>
+    <UiAlert v-if="notice" class="mb-4" :type="notice.type">{{ title }} · {{ notice.message }}</UiAlert>
     <p v-if="loading" role="status">正在读取技能设置…</p>
     <UiForm v-else-if="draft" :disabled="checking || saving" @submit.prevent="save">
       <div class="mb-3 flex flex-wrap items-center justify-between gap-2">

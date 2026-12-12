@@ -4,7 +4,7 @@
     :data-active="isActive || undefined"
     :type="menu ? undefined : 'button'"
     :class="[
-      'ui-list-item flex min-h-9 w-full items-center gap-2.5 rounded-control px-3 py-2 text-left text-sm outline-none transition-colors hover:bg-muted/70 data-highlighted:bg-muted/70',
+      'ui-list-item flex min-h-9 w-full items-center gap-2.5 rounded-control px-3 py-2 text-left text-sm focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring transition-colors hover:bg-muted/70 data-highlighted:bg-muted/70',
       isActive ? 'bg-primary/10 font-medium text-primary hover:bg-primary/12' : colorClass(color)
     ]"
     @click="click"

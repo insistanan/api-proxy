@@ -1,4 +1,5 @@
 // 批量翻译项目技能：弹窗配置、渠道/模型选择与任务启动。
+import { useToast } from '@/shared/composables/useToast'
 import { computed, reactive, ref, toRef, watch } from 'vue'
 import {
   batchResult,
@@ -44,7 +45,10 @@ export function createSkillBatchTranslation(channels: TranslationCatalog, catalo
   const openBatchTranslation = (names?: string[]) => {
     if (translationInProgress.value || batchRunning.value) return
     batchNames.value = names && names.length ? names : null
-    if (!batchTargets.value.length) return
+    if (!batchTargets.value.length) {
+      useToast().showToast('所选技能中没有待翻译的有效项目副本', 'info')
+      return
+    }
     batchStartError.value = ''
     batchChannel.value = channels.defaultChannelKey.value
     batchDialog.value = true
@@ -61,7 +65,7 @@ export function createSkillBatchTranslation(channels: TranslationCatalog, catalo
       return
     batchStartError.value = ''
     try {
-      await startSkillTranslation(selected.channel.id, selected.protocol, model, batchNames.value ?? undefined)
+      await startSkillTranslation(selected.channel.id, selected.protocol, model, batchTargets.value.map(item => item.name))
       batchDialog.value = false
     } catch (error) {
       batchStartError.value = error instanceof Error ? error.message : String(error)

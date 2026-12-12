@@ -1,5 +1,6 @@
 <template>
   <section class="space-y-2" aria-label="成员模型与渠道">
+    <h3 class="text-sm font-semibold">此成员的模型与渠道</h3>
     <ChannelPicker
       v-model="routing.channelId" v-model:selected-protocol="routing.protocol" v-model:selected-pool="routing.poolId" v-model:selected-model="routing.model"
       :options="options" :loading="loading" :disabled="disabled" :error="error" allow-auto allow-scope show-model model-label="指定模型（留空使用历史常用模型）" @valid="emit('valid', $event)" />

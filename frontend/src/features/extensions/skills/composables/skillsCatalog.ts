@@ -1,8 +1,10 @@
+import { useSearchReturn } from '@/shared/composables/useSearchReturn'
 import { runWithBusy } from '@/shared/composables/runWithBusy'
 // 技能目录：列表与位置数据、筛选分页、显示语言切换及列表级操作（同步、导入、开关 Agent、复制、删除）。
 import { computed, ref, watch, type Ref } from 'vue'
 import type { ManagedSkill, SkillLanguage, SkillLocation } from '@/types'
 import { skillsApi } from '@/api/skills'
+import { ApiError } from '@/shared/services/http'
 
 import { useToast, type ToastType } from '@/shared/composables/useToast'
 import { useLatestLoad } from '@/shared/composables/useLatestLoad'
@@ -124,11 +126,20 @@ function createSkillsView(sources: SkillsViewSources) {
   const visibleSkills = computed(() =>
     filteredSkills.value.slice((skillsPage.value - 1) * skillsPageSize, skillsPage.value * skillsPageSize)
   )
-  watch(aiSelectedIds, ids => {
-    if (ids !== null) { query.value = ''; agentFilter.value = ''; groupFilter.value = '' }
-  })
-  watch([query, agentFilter, groupFilter, aiSelectedIds], () => {
+  watch([query, agentFilter, groupFilter], () => { skillsPage.value = 1 }, { flush: 'sync' })
+  useSearchReturn(aiSelectedIds, () => {
+    const previous = [query.value, agentFilter.value, groupFilter.value] as const
+    const previousPage = skillsPage.value
+    query.value = ''
+    agentFilter.value = ''
+    groupFilter.value = ''
     skillsPage.value = 1
+    return () => {
+      query.value = previous[0]
+      agentFilter.value = previous[1]
+      groupFilter.value = previous[2]
+      skillsPage.value = previousPage
+    }
   })
   watch(skillsPageCount, count => {
     skillsPage.value = Math.min(skillsPage.value, count)
@@ -260,6 +271,7 @@ function createSkillBatchOps({ skills, visibleSkills, write }: SkillBatchDeps) {
     return write(batchCopying, async () => {
       const failures: string[] = []
       let copied = 0
+      let destinations = 0
       for (const name of [...selectedNames.value]) {
         const source = batchSourceFor(name)
         if (!source) {
@@ -272,15 +284,16 @@ function createSkillBatchOps({ skills, visibleSkills, write }: SkillBatchDeps) {
           continue
         }
         try {
-          await skillsApi.copySkill(source.locationKey, name, targets)
+          const result = await skillsApi.copySkill(source.locationKey, name, targets)
+          destinations += result.targets.length
           copied++
         } catch (copyError) {
-          failures.push(`${name}: ${copyError instanceof Error ? copyError.message : String(copyError)}`)
+          failures.push(`${name} → ${targets.join('、')} · ${copyError instanceof Error ? copyError.message : String(copyError)}`)
         }
       }
       return failures.length
         ? { message: `批量复制存在失败（成功 ${copied}）：${failures.join('；')}`, type: 'error' }
-        : `已将 ${copied} 个 Skill 复制到 ${batchCopyTargets.value.length} 个 Agent`
+        : `已复制 ${copied} 个 Skill，共 ${destinations} 份`
     }, { dialog: batchCopyDialog, after: clearSelection })
   }
 
@@ -288,7 +301,7 @@ function createSkillBatchOps({ skills, visibleSkills, write }: SkillBatchDeps) {
     selectedNames, selectedCount, isNameSelected, toggleSelectName, allVisibleSelected, toggleSelectAllVisible, clearSelection,
     groupDialog, groupInput, groupSaving, openBatchGroup, applyBatchGroup,
     batchDeleteDialog, batchDeleting, openBatchDelete, deleteBatchSkills,
-    batchCopyDialog, batchCopyTargets, batchCopying, openBatchCopy, applyBatchCopy
+    batchCopyDialog, batchCopyTargets, batchCopying, openBatchCopy, batchSourceFor, applyBatchCopy
   }
 }
 
@@ -370,6 +383,7 @@ export function createSkillsCatalog() {
   const syncing = ref(false)
   const consolidating = ref(false)
   const togglingKey = ref('')
+  const toggleFailure = ref<{ name: string; message: string }>()
   const error = ref('')
   const query = ref('')
   const agentFilter = ref('project')
@@ -401,9 +415,10 @@ export function createSkillsCatalog() {
 
   const toggleSkillAgent = async (skillName: string, agentKey: string) => {
     const lockKey = `${skillName}:${agentKey}`
-    if (togglingKey.value) return
+    if (togglingKey.value || loading.value || error.value) return
     const nextEnabled = !isAgentEnabled(skillName, agentKey)
     togglingKey.value = lockKey
+    toggleFailure.value = undefined
     try {
       const res = await skillsApi.toggleSkillAgent(skillName, agentKey, nextEnabled)
       manifest.value = res.manifest ?? {}
@@ -411,8 +426,14 @@ export function createSkillsCatalog() {
       showToast(`${skillName} 已在 ${label} ${nextEnabled ? '启用并同步' : '禁用并移除'}`, 'success')
       await loadSkills()
     } catch (toggleError) {
-      showToast(toggleError instanceof Error ? toggleError.message : '切换 Skill Agent 状态失败', 'error')
-      await loadSkills()
+      const message = toggleError instanceof Error ? toggleError.message : String(toggleError)
+      toggleFailure.value = { name: skillName, message: `${AGENT_SHORT_LABELS[agentKey] || agentKey} · ${message}` }
+      if (toggleError instanceof ApiError && toggleError.committed) {
+        showToast(`清单已写入，请核对同步结果。\n${message}`, 'warning')
+        await loadSkills()
+      } else {
+        showToast(message, 'error')
+      }
     } finally {
       togglingKey.value = ''
     }
@@ -446,7 +467,7 @@ export function createSkillsCatalog() {
   }
 
   return {
-    loading, syncing, consolidating, togglingKey, error, query, agentFilter, groupFilter, locations, skills,
+    loading, syncing, consolidating, togglingKey, toggleFailure, error, query, agentFilter, groupFilter, locations, skills,
     selectedSkill, displayLanguage, aiSelectedIds,
     ...view,
     loadSkills, toggleSkillAgent, syncManifest, consolidateInstalledSkills, filterByAgent, filterByGroup,

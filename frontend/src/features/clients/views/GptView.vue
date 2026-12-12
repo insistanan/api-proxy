@@ -1,18 +1,20 @@
 <template>
   <AgentConfigPage title="GPT 配置" tool="codex" prompt-agent="codex" class="gpt-page" :editor="editor" refresh-variant="outlined" @save="saveSettings">
-    <AgentConfigLocation
-      :label="settings?.configExists ? 'Codex 配置文件' : '首次保存将创建 Codex 配置文件'"
-      :path="settings?.configPath"
-    />
-    <AgentConfigLocation
-      :label="settings?.authExists ? 'Codex 凭据文件' : '设置 API Key 后将创建凭据文件'"
-      :path="settings?.authPath"
-    />
-    <AgentConfigLocation
-      :label="settings?.modelsExists ? 'Codex 模型目录' : '保存模型后将创建模型目录文件'"
-      :path="settings?.modelsPath"
-      class="mb-5"
-    />
+    <details v-if="settings" class="mb-4" :open="!settings.configExists || !settings.authExists || !settings.modelsExists">
+      <summary class="py-2 text-sm font-medium">Codex 文件位置 · 配置、凭据、模型目录</summary>
+      <AgentConfigLocation
+        :label="settings?.configExists ? 'Codex 配置文件' : '首次保存将创建 Codex 配置文件'"
+        :path="settings?.configPath"
+      />
+      <AgentConfigLocation
+        :label="settings?.authExists ? 'Codex 凭据文件' : '设置 API Key 后将创建凭据文件'"
+        :path="settings?.authPath"
+      />
+      <AgentConfigLocation
+        :label="settings?.modelsExists ? 'Codex 模型目录' : '保存模型后将创建模型目录文件'"
+        :path="settings?.modelsPath"
+      />
+    </details>
 
     <UiCard :inert="editorBusy || reloadRequired" class="settings-card agent-config-panel">
       <div class="agent-config-panel-header">
@@ -21,7 +23,7 @@
         </div>
       </div>
       <hr class="border-0 border-t border-border" />
-      <div class="p-4 p-5">
+      <div class="agent-connection p-4">
         <section class="agent-config-callout mb-4 channel-quick-pick">
           <div class="agent-config-callout__title">
             <UiIcon size="18">mdi-lightning-bolt</UiIcon>
@@ -29,7 +31,7 @@
           </div>
           <div>
             <UiButton color="primary" variant="tonal" prepend-icon="mdi-link-variant" :loading="connecting" @click="connectToProxy">
-              一键连接本代理（{{ defaultBaseUrl || 'http://localhost:.../v1' }}）
+              填入代理地址 {{ defaultBaseUrl }}
             </UiButton>
           </div>
         </section>
@@ -55,6 +57,7 @@ v-model="provider" searchable
           当前 model_provider：<strong>{{ settings.activeProvider }}</strong>
         </UiAlert>
 
+        <p class="mb-2 text-sm text-muted-foreground">仅更新所选提供商的连接地址，不切换当前提供商。清空地址后保存将移除对应字段。</p>
         <UiInput
           v-model.trim="baseUrl"
           label="Base URL"
@@ -63,14 +66,14 @@ v-model="provider" searchable
         />
 
         <AgentCredentialInput
-          v-model="apiKey" :present="apiKeyPresent" :masked="apiKeyMasked"
+          v-model="apiKey" :present="apiKeyPresent" :action="apiKeyAction" :masked="apiKeyMasked"
           label="OPENAI_API_KEY" class="mt-4" placeholder="输入 API Key" clear-label="清除已保存 API Key"
           clearable @update:model-value="updateAPIKey()" @clear="clearAPIKey"
         />
       </div>
     </UiCard>
 
-    <CodexModelCatalog :settings="settings" class="mb-5" @saved="refreshSettings" />
+    <CodexModelCatalog :blocked="editorBusy || reloadRequired" :settings="settings" class="mb-5" @busy="catalogBusy = $event" @saved="refreshSettings" />
   </AgentConfigPage>
 </template>
 
@@ -88,7 +91,7 @@ import UiSelect from '@/shared/ui/select/Select.vue'
 // Codex CLI 配置页：
 // - 代理连接：只修改所选 [model_providers.<provider>] 的 base_url，不切换根级 model_provider；
 //   Base URL 留空保存会删除该字段；一键连接会填充本代理 Responses 地址（Codex 固定走 Responses 协议）
-//   与当前代理访问密钥。
+//   并保留现有凭据。
 // - 模型目录：见 CodexModelCatalog.vue。
 import { computed, ref, watch } from 'vue'
 import AgentConfigLocation from '@/features/clients/components/AgentConfigLocation.vue'
@@ -96,6 +99,9 @@ import CodexModelCatalog from '@/features/clients/components/CodexModelCatalog.v
 import { useProxyConnection } from '@/features/clients/composables/useProxyProtocolPick'
 import { clientConfigApi } from '@/api/clients'
 
+const catalogBusy = ref(false)
+// 连接草稿只使用回填时的修订号，目录刷新不能替它接受外部文件修改。
+let connectionRevision: string
 const provider = ref('')
 const baseUrl = ref('')
 const {
@@ -103,17 +109,17 @@ const {
   load: loadAPIKey, update: updateAPIKey, clear: clearAPIKey
 } = useCredentialDraft(true)
 
-const { connecting, defaultBaseUrl, preview, connect } = useProxyConnection((url, key) => {
+const { connecting, defaultBaseUrl, preview, connect } = useProxyConnection(url => {
   baseUrl.value = url
-  if (key) updateAPIKey(key)
 }, true)
 
 const editor = useClientConfig({
   read: clientConfigApi.getCodexSettings,
   draft: () => [provider.value, baseUrl.value, apiKey.value, apiKeyAction.value],
-  otherBusy: () => connecting.value,
+  otherBusy: () => connecting.value || catalogBusy.value,
   loadError: '加载 GPT 配置失败',
   apply(loaded) {
+    connectionRevision = loaded.revision
     provider.value = loaded.selectedProvider
     baseUrl.value = loaded.providers.find(item => item.id === loaded.selectedProvider)?.baseUrl ?? ''
     loadAPIKey(loaded.apiKeyPresent, loaded.apiKeyMasked)
@@ -137,16 +143,16 @@ const connectToProxy = () => {
   if (!editorBusy.value && !reloadRequired.value) return connect()
 }
 
-const saveSettings = () => save(async current => {
+const saveSettings = () => save(async () => {
   const providerID = provider.value.trim()
   if (!providerID) throw new Error('请选择或输入 Model Provider')
   const response = await clientConfigApi.saveCodexSettings({
-    revision: current.revision,
+    revision: connectionRevision,
     provider: providerID,
     baseUrl: baseUrl.value,
     apiKeyAction: apiKeyAction.value,
     apiKey: apiKey.value
   })
-  return `已保存到 ${response.configPath}`
+  return `GPT 配置已保存到 ${response.configPath}`
 })
 </script>

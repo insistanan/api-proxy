@@ -50,6 +50,7 @@ export function useChannelModalSubmit(deps: UseChannelModalSubmitDeps) {
     const invalidField = formElement.querySelector<HTMLElement>(errorSelector)
     const target = invalidField?.querySelector<HTMLElement>('input:not(:disabled), textarea:not(:disabled), button:not(:disabled)')
       ?? invalidField
+      ?? formElement.querySelector<HTMLElement>('[data-submit-error]')
     target?.focus({ preventScroll: true })
     target?.scrollIntoView({ block: 'center', behavior: 'instant' })
   }
@@ -83,7 +84,9 @@ export function useChannelModalSubmit(deps: UseChannelModalSubmitDeps) {
         emit('save', payload)
       }
     } catch (error) {
-      submitError.value = error instanceof Error ? error.message : '渠道配置无法保存，请检查参数'
+      const message = error instanceof Error ? error.message : '渠道配置无法保存，请检查参数'
+      if (!quick) return revealFormError(message)
+      submitError.value = message
     }
   }
 
@@ -92,7 +95,10 @@ export function useChannelModalSubmit(deps: UseChannelModalSubmitDeps) {
     if (props.saving || !formInstance) return
 
     submitError.value = getCacheKeepaliveError()
-    if (submitError.value) return
+    if (submitError.value) {
+      detailedSections.connection = true
+      return revealFormError(submitError.value)
+    }
     if (!form.apiKeys.length) apiKeyError.value = '请至少添加一个 API 密钥'
     const { valid } = await formInstance.validate()
     if (!valid || !isFormValid.value) {

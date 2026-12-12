@@ -61,7 +61,8 @@
             <p class="mt-2 min-h-10 text-sm leading-5 text-muted-foreground">{{ item.description }}</p>
             <div class="mt-4 flex flex-wrap items-center justify-between gap-2 text-sm">
               <strong class="text-primary">✦ {{ item.price }}</strong>
-              <span class="text-xs text-muted-foreground">{{ resourceText(item.cost) || `Lv. ${item.level}` }}</span>
+              <span class="text-xs text-muted-foreground">Lv. {{ item.level }} {{ resourceText(item.cost) }}</span>
+              <span v-if="!item.owned" class="text-xs">{{ world.level < item.level ? '等级不足' : affordable(item) ? '可兑换' : '材料或成就点不足' }}</span>
             </div>
           </div>
         </button>
@@ -84,6 +85,7 @@
           </div>
           <h3 class="mt-6 text-xl font-semibold">{{ badge.name }}</h3>
           <p class="mt-2 min-h-10 text-sm text-muted-foreground">{{ badge.description }}</p>
+          <p class="mt-2 text-xs text-muted-foreground">奖励 {{ badge.points }} 成就点</p>
           <p v-if="badge.unlockedAt" class="mt-4 text-xs text-primary">{{ date(badge.unlockedAt) }} · 已点亮</p>
           <template v-else>
             <div class="badge-progress">
@@ -142,6 +144,8 @@
                 : '购买后，选一棵喜欢的树为它佩戴。'
           }}
         </p>
+        <p v-if="selectedItem.owned" role="status" class="mt-3 text-center text-sm text-success">已收藏 {{ selectedItem.name }}</p>
+        <p v-else class="mt-3 text-center text-sm">当前 Lv. {{ world.level }} · 可用 {{ formatNumber(world.balance) }} 成就点</p>
         <UiAlert v-if="purchaseError" class="mt-4" type="error">{{ purchaseError }}</UiAlert>
       </template>
       <template #actions>
@@ -152,7 +156,7 @@
               ? `Lv. ${selectedItem.level} 开放`
               : selectedItem && !affordable(selectedItem)
                 ? '材料或成就点不足'
-                : '兑换'
+                : `兑换 · ${selectedItem?.price} 成就点`
           }}
         </UiButton>
       </template>
@@ -197,6 +201,7 @@
 </template>
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { ApiError } from '@/shared/services/http'
 import { useRoute, useRouter } from 'vue-router'
 import { storeToRefs } from 'pinia'
 import UiButton from '@/shared/ui/button/Button.vue'
@@ -243,16 +248,21 @@ function affordable(item: ForestShopItem) {
   const w = world.value
   return !!w && w.level >= item.level && w.balance >= item.price && hasMaterials(w.resources, item.cost)
 }
-watch(selectedItem, () => {
+watch(() => selectedItem.value?.id, () => {
   purchaseError.value = ''
 })
 async function buy() {
-  if (!selectedItem.value || buying.value) return
+  if (!selectedItem.value || buying.value || selectedItem.value.owned || !affordable(selectedItem.value)) return
   buying.value = true
   purchaseError.value = ''
   try {
     const id = selectedItem.value.id
-    await forestApi.redeem(id)
+    try {
+      await forestApi.redeem(id)
+    } catch (cause) {
+      if (!(cause instanceof ApiError && cause.committed)) throw cause
+      purchaseError.value = `已兑换，收尾失败，请核对收藏。${cause.message}`
+    }
     selectedItem.value = { ...selectedItem.value, owned: true }
     if (world.value) {
       world.value = {

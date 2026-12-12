@@ -2,10 +2,10 @@
   <UiDialog v-model="open" max-width="440" :title="title" custom-title :persistent="loading">
     <UiCard class="flex min-h-0 flex-col overflow-hidden">
       <DialogTitle as="h2" class="ui-card-title shrink-0 px-4 pt-4 text-base font-semibold">{{ title }}</DialogTitle>
-      <div class="p-4 confirm-dialog__message">{{ message }}</div>
+      <div class="p-4 confirm-dialog__message [overflow-wrap:anywhere]">{{ message }}</div>
       <div class="flex shrink-0 flex-wrap items-center gap-2 border-t border-border px-4 py-3">
         <span class="flex-1" ></span>
-        <UiButton variant="text" :disabled="loading" @click="open = false">{{ cancelText }}</UiButton>
+        <UiButton variant="text" autofocus :disabled="loading" @click="open = false">{{ cancelText }}</UiButton>
         <UiButton :color="confirmColor" :loading="loading" @click="emit('confirm')">{{ confirmText }}</UiButton>
       </div>
     </UiCard>

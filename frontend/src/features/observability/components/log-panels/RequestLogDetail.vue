@@ -49,6 +49,7 @@
           <span>响应头 {{ formatDuration(currentCallAttempt.responseHeadersMs) }}</span>
           <span>{{ currentCallAttempt.stream ? '流式' : '非流式' }}</span>
           <span>{{ currentCallAttempt.retried ? '重试尝试' : '首次尝试' }}</span>
+          <span v-if="currentCallAttempt.errorType" class="text-destructive">{{ currentCallAttempt.errorType }}</span>
           <code>{{ currentCallAttempt.attemptId }}</code>
         </div>
       </section>
@@ -61,7 +62,7 @@
       <UiSelect v-if="attempts.length > 1" v-model="selectedAttempt" :items="attemptItems" label="上游尝试" class="mb-4" />
       <UiAlert v-if="currentAttempt?.admission" type="info" class="mb-4">{{ currentAttempt.admission.body }}</UiAlert>
       <UiAlert v-if="currentAttempt?.error" type="warning" class="mb-4">{{ currentAttempt.error.body }}</UiAlert>
-      <UiTabs v-model="phase">
+      <UiTabs v-model="phase" aria-label="请求阶段">
         <UiButton role="tab" variant="text" value="client">入口输入</UiButton>
         <UiButton role="tab" variant="text" value="upstream">发送上游</UiButton>
         <UiButton role="tab" variant="text" value="response">上游响应</UiButton>

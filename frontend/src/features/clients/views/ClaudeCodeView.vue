@@ -14,7 +14,7 @@
             <div class="agent-config-panel-title">代理连接</div>
           </div>
           <hr class="border-0 border-t border-border" />
-          <div class="p-4 p-5">
+          <div class="agent-connection p-4">
             <!-- 连接本代理（固定 messages 协议） -->
             <section class="agent-config-callout mb-4 channel-quick-pick">
               <div class="agent-config-callout__title">
@@ -22,19 +22,22 @@
                 连接本代理
               </div>
               <div>
-                <UiButton color="primary" variant="tonal" prepend-icon="mdi-link-variant" :loading="connecting" @click="connectToProxy">一键连接本代理（{{ defaultBaseUrl || 'http://localhost:...' }}）</UiButton>
-                <!-- Claude Code 固定走 messages 协议，点击后自动填充 Base URL 与访问密钥，模型可一键导入 -->
+                <UiButton color="primary" variant="tonal" prepend-icon="mdi-link-variant" :loading="connecting" @click="connectToProxy">填入代理地址 {{ defaultBaseUrl }}</UiButton>
+                <!-- Claude Code 固定走 messages 协议，点击后自动填充 Base URL ，模型可一键导入 -->
               </div>
             </section>
 
             <hr class="border-0 border-t border-border my-4" />
             <UiInput v-model.trim="baseUrl" label="Anthropic Base URL" density="comfortable" placeholder="例如 http://127.0.0.1:8080" />
-            <UiRadioGroup v-model="credentialKind" inline class="mt-2 mb-1">
+            <UiRadioGroup v-model="credentialKind" aria-label="认证方式" inline class="mt-2 mb-1">
               <UiRadio label="认证令牌" value="authToken" />
               <UiRadio label="API Key" value="apiKey" />
             </UiRadioGroup>
+            <p v-if="settings && settings.credentialKind !== credentialKind" class="my-2 text-sm text-warning" role="status">
+              切换认证方式将影响 ANTHROPIC_AUTH_TOKEN 和 ANTHROPIC_API_KEY，请核对下方凭据后保存。
+            </p>
             <AgentCredentialInput
-              v-model="credential" :present="credentialPresent" :masked="credentialMasked"
+              v-model="credential" :present="credentialPresent" :action="credentialAction" :masked="credentialMasked"
               :label="credentialKind === 'authToken' ? 'ANTHROPIC_AUTH_TOKEN' : 'ANTHROPIC_API_KEY'" placeholder="输入密钥"
               clearable @update:model-value="updateCredential()" @clear="clearCredential"
             />
@@ -46,6 +49,7 @@
     <UiCard :inert="editorBusy || reloadRequired" class="settings-card agent-config-panel mt-5">
       <div class="agent-config-panel-header">
         <div>
+          <h2 class="agent-config-panel-title">模型族与上下文</h2>
           <div class="agent-config-panel-subtitle">为空时不会写入对应环境变量，Claude Code 将使用自身默认模型。每个模型族可独立勾选 1M 上下文。</div>
         </div>
         <div class="agent-config-panel-actions">
@@ -53,14 +57,14 @@
         </div>
       </div>
       <hr class="border-0 border-t border-border" />
-      <div class="p-4 p-5">
-        <div v-for="item in modelDefaults" :key="item.family" class="grid grid-cols-12 gap-4 model-default-row">
-          <div   class="min-w-0 col-span-12 sm:col-span-3 flex items-center sm:pt-5">
+      <div class="p-4">
+        <div v-for="item in modelDefaults" :key="item.family" class="grid grid-cols-12 gap-3 py-3 model-default-row" role="group" :aria-label="familyTitle(item.family)">
+          <div   class="min-w-0 col-span-12 md:col-span-3 flex items-center sm:pt-5">
             <UiBadge :color="familyColor(item.family)" label>{{ familyTitle(item.family) }}</UiBadge>
           </div>
-          <UiInput v-model.trim="item.model" class="min-w-0 col-span-12 sm:col-span-5" label="模型标识" density="comfortable" :placeholder="`${familyTitle(item.family)} 默认模型`" />
-          <UiInput v-model.trim="item.name" class="min-w-0 col-span-12 sm:col-span-3" label="显示名称" density="comfortable" placeholder="可选" />
-          <div   class="min-w-0 col-span-12 sm:col-span-1 flex items-center justify-center sm:pt-5">
+          <UiInput v-model.trim="item.model" class="min-w-0 col-span-12 md:col-span-4" label="模型标识" density="comfortable" :placeholder="`${familyTitle(item.family)} 默认模型`" />
+          <UiInput v-model.trim="item.name" class="min-w-0 col-span-12 md:col-span-3" label="显示名称" density="comfortable" placeholder="可选" />
+          <div   class="min-w-0 col-span-12 md:col-span-2 flex items-center sm:pt-5">
             <UiTooltip text="启用 1M 上下文（写入模型标识追加 [1m] 后缀）">
               <template #activator>
                 <UiCheckbox v-model="item.supports1M" label="1M" density="compact" hide-details color="primary" />
@@ -109,9 +113,8 @@ const {
 const modelDefaults = ref<ClaudeCodeModelDefault[]>([])
 
 const importing = ref(false)
-const { connecting, defaultBaseUrl, preview, connect } = useProxyConnection((url, key) => {
+const { connecting, defaultBaseUrl, preview, connect } = useProxyConnection(url => {
   baseUrl.value = url
-  if (key) updateCredential(key)
 })
 
 const familyTitles: Record<string, string> = { fable: 'Fable', opus: 'Opus', sonnet: 'Sonnet', haiku: 'Haiku' }
@@ -170,7 +173,7 @@ const saveSettings = () => save(async current => {
     credential: credential.value,
     modelDefaults: modelDefaults.value
   })
-  return `已保存到 ${response.path}`
+  return `Claude Code 配置已保存到 ${response.path}`
 })
 </script>
 

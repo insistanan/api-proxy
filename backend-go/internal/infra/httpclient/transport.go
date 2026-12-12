@@ -80,10 +80,14 @@ func newTransport(opts ClientOptions) (http.RoundTripper, error) {
 	if err := config.ValidateHTTPVersion(opts.HTTPVersion); err != nil {
 		return nil, err
 	}
+	version := opts.HTTPVersion
+	if version == "" {
+		version = config.HTTPVersion1
+	}
 	// 明文 HTTP 始终使用 HTTP/1.1，不启用 h2c。
 	var protocols http.Protocols
-	protocols.SetHTTP1(opts.HTTPVersion != config.HTTPVersion2)
-	protocols.SetHTTP2(opts.HTTPVersion != config.HTTPVersion1)
+	protocols.SetHTTP1(version != config.HTTPVersion2)
+	protocols.SetHTTP2(version != config.HTTPVersion1)
 	transport := &http.Transport{
 		Protocols: &protocols, DialContext: upstreamDial,
 		MaxIdleConns: 100, MaxIdleConnsPerHost: 10, IdleConnTimeout: 90 * time.Second,

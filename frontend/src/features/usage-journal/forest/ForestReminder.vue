@@ -36,11 +36,13 @@ function hasDamage(event: ForestEvent) {
 }
 
 async function syncNews() {
+  if (!active) return
   const raw = window.localStorage.getItem(cursorKey)
   const saved: { instance: string; cursor: number } = raw ? JSON.parse(raw) : { instance: '', cursor: 0 }
   if (typeof saved.instance !== 'string' || !Number.isSafeInteger(saved.cursor) || saved.cursor < 0)
     throw new Error('森林消息的本地阅读位置无效')
   let feed = await forestApi.events(saved.cursor)
+  if (!active) return
   if (feed.instance !== saved.instance && saved.cursor) feed = await forestApi.events()
   if (!active) return
   if (feed.instance !== saved.instance) {
@@ -70,6 +72,7 @@ async function syncNews() {
   }
   if (notifications.storageError) throw new Error(notifications.storageError)
   if (feed.events.length) await store.load()
+  if (!active) return
   window.localStorage.setItem(cursorKey, JSON.stringify({ instance: feed.instance, cursor: feed.cursor }))
   moreNews = feed.more
   if (feed.events.length) {
@@ -129,13 +132,15 @@ async function poll() {
       await forestApi.visit()
       visitPending = false
     }
+    if (!active) return
     await store.refreshTimer()
+    if (!active) return
     try {
       if (window.navigator.locks) await window.navigator.locks.request('api-proxy-forest-news', syncNews)
       else await syncNews()
-      store.newsError = ''
+      if (active) store.newsError = ''
     } catch (cause) {
-      store.newsError = `林间来信暂未同步。${cause instanceof Error ? cause.message : String(cause)}`
+      if (active) store.newsError = `林间来信暂未同步。${cause instanceof Error ? cause.message : String(cause)}`
     }
     const t = store.timer
     if (!active || !t) return
@@ -146,7 +151,7 @@ async function poll() {
     if (t.waitDue && t.waitDue <= t.serverNow) await notify(`forest-timer:wait:${t.waitDue}`, '到回看 Agent 任务的时间了')
     if (t.auto.pending) await notify(`forest-timer:auto-rest:${t.auto.windowStart}:${t.auto.seq}`, '连续活动已满 50 分钟，给自己一点休息时间吧')
   } catch (cause) {
-    if (!store.syncError)
+    if (active && !store.syncError)
       store.newsError = `森林提醒暂未送达。${cause instanceof Error ? cause.message : String(cause)}`
   } finally {
     inFlight = false
@@ -160,7 +165,7 @@ async function resume() {
     try {
       await journal.loadStatus()
     } catch (cause) {
-      store.newsError = `用量状态读取失败。${cause instanceof Error ? cause.message : String(cause)}`
+      if (active) store.newsError = `用量状态读取失败。${cause instanceof Error ? cause.message : String(cause)}`
       return
     }
   }

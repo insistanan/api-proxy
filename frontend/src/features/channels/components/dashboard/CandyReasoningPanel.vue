@@ -39,6 +39,9 @@
     <section class="rounded-card border border-border" aria-label="评分结果">
       <header class="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-muted/40 px-4 py-3">
         <span class="flex items-center gap-2 text-sm font-medium"><UiIcon icon="mdi-puzzle-outline" :size="17" />作答与评分</span>
+        <span v-if="jobs.task.value" role="status" class="break-all text-xs text-muted-foreground">
+          {{ running ? '运行中' : jobs.task.value.status === 'cancelled' ? '已停止' : '最近任务' }} · {{ jobs.task.value.plan.model }}
+        </span>
         <div class="flex items-center gap-2">
           <UiButton v-if="running" size="small" variant="text" color="warning" @click="stop">停止</UiButton>
           <UiButton v-if="running" size="small" variant="tonal" @click="emit('background')">后台运行</UiButton>

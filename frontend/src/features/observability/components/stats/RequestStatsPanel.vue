@@ -90,6 +90,7 @@ import { useAuthStore } from '@/shared/stores/auth'
 const props = withDefaults(defineProps<{
   apiType?: LogAPIType | ''
   compact?: boolean
+  paused?: boolean
   showTitle?: boolean
   showProtocol?: boolean
   defaultDuration?: Exclude<StatsDuration, 'custom'>
@@ -270,7 +271,7 @@ watch(selectedDuration, value => {
 watch(trendMode, value => savePreference('mode', value))
 watch(autoRefreshSeconds, (seconds, _previous, onCleanup) => {
   if (!seconds) return
-  const timer = window.setInterval(() => { if (!document.hidden && !loading.value) void loadStats(true) }, seconds * 1000)
+  const timer = window.setInterval(() => { if (!props.paused && !document.hidden && !loading.value) void loadStats(true) }, seconds * 1000)
   onCleanup(() => window.clearInterval(timer))
 })
 watch(() => props.apiType, value => {

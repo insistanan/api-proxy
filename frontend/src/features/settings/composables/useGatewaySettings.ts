@@ -1,5 +1,5 @@
 import { apiErrorText } from '@/shared/services/http'
-import { ref, type Ref } from 'vue'
+import { computed, ref, type Ref } from 'vue'
 import { useDraftSnapshot } from '@/shared/composables/useDraftSnapshot'
 import type { GatewaySettings } from '@/types'
 import type { SettingsNotice as Notice } from '@/features/settings/composables/types'
@@ -10,6 +10,7 @@ export function useGatewaySettings(saving: Ref<boolean>, reloadRequired: Ref<boo
   const logs = useLogsStore()
   const gatewayFormRef = ref()
   const gateway = ref<GatewaySettings | null>(null)
+  const baseline = ref<GatewaySettings | null>(null)
   const gatewayNotice = ref<Notice>(null)
   const { dirty: gatewayDirty, markSaved } = useDraftSnapshot(() => gateway.value)
   const gatewayNumberFields: Array<{
@@ -51,9 +52,13 @@ export function useGatewaySettings(saving: Ref<boolean>, reloadRequired: Ref<boo
   const logBudgetRule = (value: unknown) => value !== '' && value !== null && (Number(value) === 0 || integerRangeRule(64, 1048576)(value) === true) || '请输入 0 或 64 至 1048576 之间的整数'
 
   function applySaved(saved: GatewaySettings) {
+    baseline.value = { ...saved }
     gateway.value = saved
     markSaved()
   }
+
+  const changed = (keys: (keyof GatewaySettings)[]) =>
+    computed(() => keys.some(key => gateway.value?.[key] !== baseline.value?.[key]))
 
   const saveGatewaySettings = settingsSaver(saving, reloadRequired, gatewayNotice)(async () => {
     const current = gateway.value
@@ -63,7 +68,7 @@ export function useGatewaySettings(saving: Ref<boolean>, reloadRequired: Ref<boo
     }
     const { valid } = await gatewayFormRef.value.validate()
     if (!valid) {
-      gatewayNotice.value = { type: 'error', message: '请展开日志保留与容量或高级部署设置，检查标记的字段。' }
+      gatewayNotice.value = { type: 'error', message: '请检查请求与连接或日志存储中标记的字段。' }
       return
     }
     applySaved(await updateSettingsSection('gateway', { ...current }, '请求与日志'))
@@ -77,6 +82,8 @@ export function useGatewaySettings(saving: Ref<boolean>, reloadRequired: Ref<boo
     gateway,
     gatewayNotice,
     gatewayDirty,
+    requestDirty: changed([...gatewayNumberFields.map(field => field.key), 'enableCORS', 'corsOrigin']),
+    storageDirty: changed(['logBodyLimitKB', 'logRetentionDays', 'logBudgetMB', 'metricsRetentionDays']),
     gatewayNumberFields,
     integerRangeRule,
     fieldRule,

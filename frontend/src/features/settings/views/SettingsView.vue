@@ -1,15 +1,27 @@
 <template>
   <div class="settings-page">
     <DraftGuard :dirty="!loading && Object.values(dirtySections).some(Boolean)" :busy="saving" />
-    <UiAlert v-if="reloadRequired" type="warning" class="mb-4">变更已写入，请重新加载核对后再编辑。<UiButton :disabled="saving || loading" @click="loadSettings">重新加载</UiButton></UiAlert>
-    <PageHeader title="设置" description="按分类管理全局配置；切换分类会保留当前页面内的未保存修改。" />
+    <ConfirmDialog v-bind="confirmDialog" />
+    <UiAlert v-if="reloadRequired" type="warning" class="mb-4">
+      {{ reloadScope }}已有变更写入，请重新读取核对。{{ loadError }}
+      <UiButton :disabled="saving || loading" @click="requestReload">重新加载</UiButton>
+    </UiAlert>
+    <PageHeader title="设置">
+      <span v-if="!loading && dirtyNames.length" class="text-sm text-warning" role="status">未保存 · {{ dirtyNames.join('、') }}</span>
+    </PageHeader>
     <UiAlert v-if="configReloadError" type="warning" class="mb-4">
       配置文件未能重新加载，网关仍使用上一次有效配置：{{ configReloadError }}
     </UiAlert>
 
     <div class="settings-layout" :inert="saving || reloadRequired" :aria-busy="saving || undefined">
       <nav class="settings-nav" aria-label="设置分类">
-        <UiList v-model:selected="selectedSections" nav>
+        <label class="settings-mobile-nav">
+          <span class="sr-only">设置分类</span>
+          <select class="field-surface w-full min-h-10 px-3 text-sm" :value="activeSection" @change="selectSection">
+            <option v-for="section in settingsSections" :key="section.key" :value="section.key">{{ section.label }}{{ !loading && dirtySections[section.key] ? ' · 未保存' : '' }}</option>
+          </select>
+        </label>
+        <UiList v-model:selected="selectedSections" class="settings-desktop-nav" nav>
           <UiListItem v-for="section in settingsSections" :key="section.key" :value="section.key" :prepend-icon="section.icon" :title="section.label" :aria-current="activeSection === section.key ? 'page' : undefined">
             <template #append><span v-if="!loading && dirtySections[section.key]" class="settings-dirty-dot" aria-label="有未保存的修改"></span></template>
           </UiListItem>
@@ -23,9 +35,10 @@
         </section>
         <section v-else-if="activeSection === 'export'" aria-labelledby="export-title">
           <h2 id="export-title" class="mb-5 text-lg font-semibold">导出配置</h2>
+          <UiAlert type="warning" class="mb-4">文件包含渠道密钥和服务地址。请保存在受信任的位置，不要公开分享。</UiAlert>
           <p>下载网关当前生效的 config.json，包含所有协议的渠道、分组，以及网络、请求与日志、内容安全、客户端伪装、通用提示词和 Skills 目录设置。页面上未保存的修改不会导出。</p>
           <p class="mt-2 text-sm text-muted-foreground">导出时会移除已退役的意图匹配、语义检测、旧压缩配置和临时调度状态。此文件不包含外观偏好、模型建议、MCP / Skills 内容、客户端配置、启动环境变量或数据库；完整迁移需另行备份。</p>
-          <p class="mt-2 text-sm text-muted-foreground">将下载的 <code>config.json</code> 替换到程序运行目录下的 <code>.config/config.json</code> 即可。文件包含渠道密钥，请妥善保管。</p>
+          <p class="mt-2 text-sm text-muted-foreground">将下载的 <code>config.json</code> 替换到程序运行目录下的 <code>.config/config.json</code> 即可。</p>
           <UiAlert v-if="exportNotice" :type="exportNotice.type" class="mt-5">
             {{ exportNotice.message }}
           </UiAlert>
@@ -34,17 +47,17 @@
           </div>
         </section>
         <template v-else>
-        <UiAlert v-if="loadError" type="error" class="mb-5">
+        <UiAlert v-if="loadError && !reloadRequired" type="error" class="mb-5">
           {{ loadError }}
         </UiAlert>
 
         <div v-if="loading" class="min-h-28 animate-pulse rounded-card bg-muted"  ></div>
-        <UiButton v-else-if="loadError" variant="tonal" prepend-icon="mdi-refresh" @click="loadSettings">重新加载设置</UiButton>
+        <UiButton v-else-if="loadError" v-show="!reloadRequired" variant="tonal" prepend-icon="mdi-refresh" @click="requestReload">重新加载设置</UiButton>
 
         <section v-else-if="activeSection === 'network'" aria-labelledby="network-settings-title">
           <div class="section-heading">
             <div>
-              <h2 id="network-settings-title" class="text-lg font-bold">网络</h2>
+              <h2 id="network-settings-title" class="text-lg font-bold">网络连接</h2>
             </div>
           </div>
 
@@ -62,11 +75,14 @@
                   autocomplete="off"
                   spellcheck="false"
                   :rules="[validateProxyUrl]"
+                  :error-messages="notice?.type === 'error' ? notice.message : undefined"
+                  class="font-mono"
+                  @update:model-value="notice = null"
                 />
               </div>
             </Transition>
 
-            <UiAlert v-if="notice" :type="notice.type" class="mt-5">
+            <UiAlert v-if="notice && (!proxyEnabled || notice.type !== 'error')" :type="notice.type" class="mt-5">
               {{ notice.message }}
             </UiAlert>
 
@@ -95,7 +111,7 @@
           v-model="contentSafety"
           :saving="saving"
           :dirty="contentSafetyDirty"
-          :notice="notice"
+          :notice="safetyNotice"
           @save="saveContentSafetySettings"
         />
         </template>
@@ -107,6 +123,8 @@
 <script setup lang="ts">
 import SettingsSaveAction from '@/features/settings/components/SettingsSaveAction.vue'
 import SettingRow from '@/features/settings/components/SettingRow.vue'
+import ConfirmDialog from '@/shared/components/overlay/ConfirmDialog.vue'
+import { useConfirm } from '@/shared/composables/useConfirm'
 import DraftGuard from '@/shared/components/overlay/DraftGuard.vue'
 import UiButton from '@/shared/ui/button/Button.vue'
 import UiAlert from '@/shared/ui/feedback/Alert.vue'
@@ -173,6 +191,10 @@ const selectedSections = computed({
     if (section) void router.push({ query: { ...route.query, section } })
   }
 })
+function selectSection(event: Event) {
+  selectedSections.value = [(event.target as HTMLSelectElement).value as SettingsSection]
+}
+const { askConfirm, dialog: confirmDialog } = useConfirm()
 const loading = ref(false)
 const saving = ref(false)
 const reloadRequired = ref(false)
@@ -203,8 +225,9 @@ const proxyUrl = ref('')
 const savedProxyUrl = ref('')
 const savedProxyEnabled = ref(false)
 const contentSafety = ref<ContentSafetySettings>(defaultContentSafety())
-const savedContentSafety = ref('')
+const savedContentSafety = ref(JSON.stringify(contentSafety.value))
 const notice = ref<Notice>(null)
+const safetyNotice = ref<Notice>(null)
 const exporting = ref(false)
 const exportNotice = ref<Notice>(null)
 
@@ -216,8 +239,8 @@ async function downloadConfig() {
     const blob = await settingsApi.exportConfig()
     downloadBlob('config.json', blob)
     exportNotice.value = { type: 'success', message: '已发起浏览器下载。' }
-  } catch (error) {
-    exportNotice.value = { type: 'error', message: '导出失败：' + (error instanceof Error ? error.message : String(error)) }
+  } catch {
+    exportNotice.value = { type: 'error', message: '配置下载失败，请检查服务连接与浏览器下载权限后重试。' }
   } finally {
     exporting.value = false
   }
@@ -242,6 +265,24 @@ const dirtySections = computed<Record<SettingsSection, boolean>>(() => ({
   extensions: extensionsEditor.extensionsDirty.value,
   ai: globalAIEditor.dirty.value
 }))
+
+const dirtyNames = computed(() => settingsSections.filter(({ key }) => dirtySections.value[key]).map(({ label }) => label))
+const reloadSection = ref<SettingsSection>()
+const reloadScope = computed(() => settingsSections.find(item => item.key === reloadSection.value)?.label)
+watch(reloadRequired, required => {
+  if (required) reloadSection.value = activeSection.value
+}, { flush: 'sync' })
+
+function requestReload() {
+  if (!dirtyNames.value.length) return loadSettings()
+  askConfirm({
+    title: '重新加载设置？',
+    message: `以下分类有修改，请先核对。重新读取会覆盖重新加载的分类草稿。
+${dirtyNames.value.join('、')}`,
+    confirmText: '重新加载',
+    action: loadSettings
+  })
+}
 
 function applyNetwork(url: string, enabled: boolean) {
   savedProxyUrl.value = url
@@ -272,10 +313,22 @@ const loadSettings = async () => {
     await disguiseEditor.loadDisguiseStatus()
     promptsEditor.applySaved(settings.prompts?.entries ?? [], settings.prompts?.activeVersion ?? '')
     extensionsEditor.applySaved(settings.extensions?.skillsDir ?? '')
-    if (reloadRequired.value && activeSection.value === 'search') await searchEditor.load()
-    if (reloadRequired.value && activeSection.value === 'official-skills') {
-      for (const { editor } of officialEditors) await editor.load()
+    if (reloadRequired.value && reloadSection.value === 'search') {
+      await searchEditor.load()
+      if (!searchEditor.draft.value) throw new Error('联网搜索设置重新读取失败，请重新加载。')
     }
+    if (reloadRequired.value && reloadSection.value === 'official-skills') {
+      for (const { editor, title } of officialEditors) {
+        await editor.load()
+        if (!editor.draft.value) throw new Error(`${title}设置重新读取失败，请重新加载。`)
+      }
+    }
+    if (reloadRequired.value && reloadSection.value === 'schedules') {
+      await scheduleEditor.load()
+      if (scheduleEditor.error.value) throw new Error(scheduleEditor.error.value)
+    }
+    notice.value = null
+    safetyNotice.value = null
     reloadRequired.value = false
   } catch (error) {
     loadError.value = error instanceof Error ? error.message : '加载设置失败'
@@ -298,13 +351,13 @@ const saveNetworkSettings = settingsSaver(saving, reloadRequired, notice)(async 
   notice.value = { type: 'success', message: '网络设置已保存' }
 }, () => loading.value)
 
-const saveContentSafetySettings = settingsSaver(saving, reloadRequired, notice)(async () => {
+const saveContentSafetySettings = settingsSaver(saving, reloadRequired, safetyNotice)(async () => {
   const settingsToSave = normalizeContentSafety(contentSafety.value)
   settingsToSave.dangerousCmd.aiGate.model = settingsToSave.dangerousCmd.aiGate.model?.trim() ?? ''
   if (settingsToSave.enabled) settingsToSave.sensitiveWord.enabled = false
   const validationError = validateContentSafetyForSave(settingsToSave)
   if (validationError) {
-    notice.value = { type: 'error', message: validationError }
+    safetyNotice.value = { type: 'error', message: validationError }
     return
   }
   const saved = await updateSettingsSection('contentSafety', settingsToSave, '内容安全')
@@ -312,7 +365,7 @@ const saveContentSafetySettings = settingsSaver(saving, reloadRequired, notice)(
   window.dispatchEvent(new CustomEvent('gate-config-changed', {
     detail: { enabled: Boolean(saved.enabled && saved.dangerousCmd?.enabled && saved.dangerousCmd?.aiGate?.enabled) }
   }))
-  notice.value = { type: 'success', message: '内容安全设置已保存' }
+  safetyNotice.value = { type: 'success', message: '内容安全设置已保存' }
 }, () => loading.value)
 
 onMounted(() => {

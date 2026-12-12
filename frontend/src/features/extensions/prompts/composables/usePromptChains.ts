@@ -95,7 +95,7 @@ export function usePromptChains() {
     const entry = current.value
     if (!entry) return
     askConfirm({
-      message: `删除模板「${entry.name}」及其全部节点和连线？此操作不可恢复。`,
+      message: `删除模板「${entry.name}」及其全部节点和连线？${dirty.value ? '未保存的修改也会丢失。' : ''}此操作不可恢复。`,
       confirmText: '删除模板',
       action: () => write(async () => {
         await promptChainsApi.remove(entry)

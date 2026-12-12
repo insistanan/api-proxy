@@ -30,7 +30,7 @@
           </div>
         </header>
         <div class="relative min-h-0">
-        <div ref="scroller" class="relative max-h-[65vh] min-h-80 flex-1 space-y-5 overflow-y-auto bg-muted/20 p-4 sm:p-6" @scroll.passive="trackPosition">
+        <div ref="scroller" role="region" aria-label="群聊消息" tabindex="0" class="relative max-h-[65vh] min-h-80 flex-1 space-y-5 overflow-y-auto bg-muted/20 p-4 sm:p-6" @scroll.passive="trackPosition">
           <UiButton v-if="store.hasMore && store.messages.length" block variant="text" size="small" :loading="store.moreLoading" @click="earlier">加载更早消息</UiButton>
           <div v-if="!store.messages.length" class="mx-auto max-w-sm py-16 text-center">
             <template v-if="!settingsLoaded">
@@ -64,7 +64,6 @@
         </div>
         </div>
         <footer class="space-y-3 border-t border-border p-4">
-          <input disabled aria-label="群聊仅供阅读" placeholder="仅供阅读，发言交给群成员。" class="w-full rounded-control border border-input bg-muted px-4 py-3 text-sm text-muted-foreground" />
           <div class="flex flex-wrap items-center justify-between gap-3">
             <p class="text-xs text-muted-foreground">{{ talkHint }}</p>
             <UiButton :disabled="!canTalk" :loading="acting" @click="talk">让大家聊几句</UiButton>
@@ -173,18 +172,19 @@ watch(() => auth.generation, () => {
 })
 async function earlier() {
   const element = scroller.value
-  if (!element) return
+  if (!element || store.moreLoading) return
   const height = element.scrollHeight
   const top = element.scrollTop
   await store.earlier()
   await nextTick()
-  element.scrollTop = top + element.scrollHeight - height
+  if (element === scroller.value) element.scrollTop = top + element.scrollHeight - height
 }
 function openMember(key: string) {
   membersOpen.value = false
   selectedMemberKey.value = key
 }
 async function act(run: () => Promise<unknown>) {
+  if (acting.value) return
   acting.value = true
   actionError.value = ''
   const generation = auth.generation

@@ -162,6 +162,7 @@ export function useChannelActivity(recentActivity: Ref<ChannelRecentActivity[]>)
   }
 
   return {
+    getChannelActivity,
     getActivityBars,
     formatRPM,
     formatTPM,

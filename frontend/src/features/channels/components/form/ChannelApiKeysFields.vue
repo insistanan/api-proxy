@@ -1,6 +1,6 @@
 <template>
-<UiCard>
-  <div class="ui-card-title px-4 pt-4 text-base font-semibold flex items-center justify-between flex-wrap gap-2 p-4 pb-2">
+<section class="border-b border-border pb-3">
+  <div class="ui-card-title text-sm font-semibold flex items-center justify-between flex-wrap gap-2 pb-2">
     <div class="flex items-center flex-wrap gap-2">
       <UiIcon :color="form.apiKeys.length > 0 ? 'primary' : 'error'">mdi-key</UiIcon>
       <span class="text-base font-bold">API 密钥 *</span>
@@ -12,7 +12,7 @@
     <span class="text-xs text-muted-foreground">支持多个密钥</span>
   </div>
 
-  <div class="p-4 pt-2">
+  <div class="pt-2">
     <div v-if="copyNotice" class="text-xs text-muted-foreground mb-3" role="status">{{ copyNotice }}</div>
     <!-- 现有密钥列表 -->
     <div v-if="form.apiKeys.length" class="mb-4">
@@ -128,7 +128,7 @@
         density="compact"
         type="password"
         hide-details
-        :error="!!apiKeyError"
+        :error-messages="apiKeyError"
         class="grow"
         @keydown.enter.prevent="addApiKey"
         @input="handleApiKeyInput"
@@ -143,16 +143,14 @@
         添加
       </UiButton>
     </div>
-    <div v-if="apiKeyError" class="mt-1.5 text-xs text-destructive" role="alert">{{ apiKeyError }}</div>
   </div>
-</UiCard>
+</section>
 </template>
 
 <script setup lang="ts">
 import UiSwitch from '@/shared/ui/check/Switch.vue'
 import TooltipButton from '@/shared/ui/button/TooltipButton.vue'
 import UiButton from '@/shared/ui/button/Button.vue'
-import UiCard from '@/shared/ui/card/Card.vue'
 import UiBadge from '@/shared/ui/feedback/Badge.vue'
 import UiInput from '@/shared/ui/field/Input.vue'
 import UiIcon from '@/shared/ui/icon/Icon.vue'

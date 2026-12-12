@@ -14,10 +14,26 @@
         <TooltipButton text="新建提示词" icon="mdi-plus" aria-label="新建提示词" size="default" color="primary" variant="solid" :disabled="busy" @click="edit(null)" />
       </div>
     </div>
-    <div class="grid gap-3 sm:grid-cols-2">
-      <UiInput v-model="search" label="搜索提示词" placeholder="搜索标题、正文或标签" />
-      <UiSelect v-model="tag" label="标签筛选" :items="[{ title: '全部标签', value: '' }, ...tags.map(value => ({ title: value, value }))]" />
-    </div>
+    <ResourceToolbar label="筛选提示词" :filtered="!!(search || tag)" @reset="search = ''; tag = ''">
+      <template #search>
+        <UiInput :model-value="search" label="搜索提示词" density="compact" placeholder="标题、正文或标签" clearable @update:model-value="search = $event ?? ''" />
+      </template>
+      <template #filters>
+        <UiSelect v-model="tag" class="min-w-0 flex-[1_1_10rem]" label="标签筛选" density="compact" :items="[{ title: '全部标签', value: '' }, ...tags.map(value => ({ title: value, value }))]" />
+      </template>
+      <template #batch>
+        <div v-if="!loading && !error && (filtered.length || selected.length)" class="flex flex-wrap items-center gap-2 border-t border-border pt-2 text-sm text-muted-foreground">
+          <span role="status">显示 {{ filtered.length }} 条，跨页已选 {{ selected.length }} 条<span v-if="busy"> · 正在处理…</span></span>
+          <TooltipButton text="全选当前结果" icon="mdi-select-all" aria-label="全选当前结果" :disabled="busy || !filtered.length" @click="selectVisible" />
+          <TooltipButton v-if="selection.length" text="清空选择" icon="mdi-close" aria-label="清空选择" :disabled="busy" @click="selection = []" />
+          <template v-if="selected.length">
+            <TooltipButton text="分享所选" icon="mdi-share-variant" :aria-label="`分享所选 ${selected.length} 条提示词`" :disabled="busy" @click="share(selected)" />
+            <TooltipButton text="修改标签" icon="mdi-tag-multiple" :aria-label="`修改标签（${selected.length} 条）`" :disabled="busy" @click="openBatchTags" />
+            <TooltipButton text="删除所选" icon="mdi-delete" color="error" :aria-label="`删除所选（${selected.length} 条）`" :disabled="busy" @click="askRemoveMany" />
+          </template>
+        </div>
+      </template>
+    </ResourceToolbar>
     <AISearchPanel v-model:selected-ids="aiSelectedIds" scope="提示词" :items="aiItems" :searcher="aiApi.search" />
     <UiAlert v-if="error" type="error">{{ error }} <TooltipButton text="重新加载" icon="mdi-refresh" aria-label="重新加载" :disabled="loading || busy" @click="load" /></UiAlert>
     <UiAlert v-if="batchError && !batchTagsOpen" type="error">
@@ -26,18 +42,8 @@
     </UiAlert>
     <p v-if="loading" role="status" class="py-8 text-center text-sm text-muted-foreground">正在加载提示词…</p>
     <template v-else-if="!error">
-      <div v-if="filtered.length || selected.length" class="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
-        <span role="status">显示 {{ filtered.length }} 条，已选 {{ selected.length }} 条<span v-if="busy"> · 正在处理…</span></span>
-        <TooltipButton text="全选当前结果" icon="mdi-select-all" aria-label="全选当前结果" :disabled="busy || !filtered.length" @click="selectVisible" />
-        <TooltipButton v-if="selection.length" text="清空选择" icon="mdi-close" aria-label="清空选择" :disabled="busy" @click="selection = []" />
-        <template v-if="selected.length">
-          <TooltipButton text="分享所选" icon="mdi-share-variant" :aria-label="`分享所选 ${selected.length} 条提示词`" :disabled="busy" @click="share(selected)" />
-          <TooltipButton text="修改标签" icon="mdi-tag-multiple" :aria-label="`修改标签（${selected.length} 条）`" :disabled="busy" @click="openBatchTags" />
-          <TooltipButton text="删除所选" icon="mdi-delete" color="error" :aria-label="`删除所选（${selected.length} 条）`" :disabled="busy" @click="askRemoveMany" />
-        </template>
-      </div>
       <div v-if="filtered.length" class="grid items-start gap-4 lg:grid-cols-2 2xl:grid-cols-3">
-        <div v-for="(lane, laneIndex) in cardLanes" :key="laneIndex" class="flex min-w-0 flex-col gap-4" :style="{ paddingTop: `${laneIndex * 8}px` }">
+        <div v-for="(lane, laneIndex) in cardLanes" :key="laneIndex" class="flex min-w-0 flex-col gap-4">
           <PromptCard v-for="entry in lane" :key="entry.id" :entry="entry" :selected="selection.includes(entry.id)" :busy="busy" @select="select(entry.id, $event)" @share="share([entry])" @edit="edit(entry)" @pin="togglePin(entry)" @remove="askRemove(entry)" />
         </div>
       </div>
@@ -54,7 +60,9 @@
   </div>
 </template>
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onMounted, onScopeDispose, ref, watch } from 'vue'
+import { useSearchReturn } from '@/shared/composables/useSearchReturn'
+import { computed, nextTick, defineAsyncComponent, onMounted, onScopeDispose, ref, watch } from 'vue'
+import ResourceToolbar from '@/shared/components/layout/ResourceToolbar.vue'
 import UiTabs from '@/shared/ui/navigation/Tabs.vue'
 import UiInput from '@/shared/ui/field/Input.vue'
 import UiSelect from '@/shared/ui/select/Select.vue'
@@ -87,7 +95,6 @@ watch(tab, value => { if (value === 'chains') chainsOpened.value = true })
 const { store, search, tag, loading, error, batchError, busy, selection, tags, filtered: matched, selected, load, togglePin, remove, removeMany, updateTags } = usePromptLibrary()
 const aiSelectedIds = ref<string[] | null>(null)
 const filtered = computed(() => matched.value.filter(entry => aiSelectedIds.value === null || aiSelectedIds.value.includes(entry.id)))
-watch(aiSelectedIds, ids => { if (ids !== null) { search.value = ''; tag.value = ''; page.value = 1 } })
 function selectVisible() { selection.value = [...new Set([...selection.value, ...filtered.value.map(entry => entry.id)])] }
 const { askConfirm, cancelConfirm, dialog: confirmDialog } = useConfirm()
 const { showToast } = useToast()
@@ -101,7 +108,21 @@ onMounted(() => window.addEventListener('resize', updateColumns))
 onScopeDispose(() => window.removeEventListener('resize', updateColumns))
 const cardLanes = computed(() => Array.from({ length: columnCount.value }, (_, column) =>
   pageEntries.value.filter((_, index) => index % columnCount.value === column)))
-watch([search, tag], () => { page.value = 1 })
+watch([search, tag], () => { page.value = 1 }, { flush: 'sync' })
+useSearchReturn(aiSelectedIds, () => {
+  const previous = [search.value, tag.value] as const
+  const previousPage = page.value
+  const previousTop = window.scrollY
+  search.value = ''
+  tag.value = ''
+  page.value = 1
+  return () => {
+    search.value = previous[0]
+    tag.value = previous[1]
+    page.value = previousPage
+    void nextTick(() => window.scrollTo({ top: previousTop, behavior: 'instant' }))
+  }
+})
 watch(pageCount, count => { page.value = Math.min(page.value, count) })
 const editOpen = ref(false), shareOpen = ref(false), importOpen = ref(false), batchTagsOpen = ref(false)
 const editing = ref<PromptSnippet | null>(null), sharing = ref<SharedPrompt[]>([])

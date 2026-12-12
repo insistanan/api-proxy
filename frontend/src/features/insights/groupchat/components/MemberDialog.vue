@@ -21,11 +21,11 @@
     <template #actions>
       <UiButton variant="outlined" :disabled="busy || !enabled" @click="avatar">生成头像</UiButton>
       <UiButton variant="text" :disabled="busy" @click="close(false)">取消</UiButton>
-      <UiButton :disabled="!dirty || !draft.persona.trim() || !routingValid" :loading="busy" @click="save">保存资料</UiButton>
+      <UiButton :disabled="!dirty || !draft.persona.trim() || !routingValid" :loading="busy" @click="save">保存成员资料</UiButton>
     </template>
   </AppDialog>
   <ConfirmDialog v-bind="confirmDialog" />
-  <DraftGuard :dirty="!!member && dirty" :busy="busy" />
+  <DraftGuard guard-updates :dirty="!!member && dirty" :busy="busy" />
 </template>
 <script setup lang="ts">
 import { onBeforeUnmount, reactive, ref, watch } from 'vue'
@@ -91,6 +91,7 @@ async function run(action: () => Promise<void>) {
   }
 }
 function save() {
+  if (busy.value) return
   const key = props.member?.key
   if (!key) return
   if (!routingValid.value) return

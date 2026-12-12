@@ -1,6 +1,7 @@
 <template>
-  <JsonPreviewTrigger class="json-body-pane" :data="body || ''" :title="title" :meta="meta">
-    <div v-if="isLarge && !loaded" class="json-body-toolbar">
+  <JsonPreviewTrigger class="json-body-pane" :disabled="!body" :data="body || ''" :title="title" :meta="meta">
+    <p v-if="!body" class="text-sm text-muted-foreground">没有可查看的正文</p>
+    <div v-else-if="isLarge && !loaded" class="json-body-toolbar">
       <span>正文约 {{ formattedSize }}，载入后再渲染</span>
       <UiButton size="small" variant="tonal" prepend-icon="mdi-chevron-down" @click="loaded = true">
         载入正文
@@ -39,7 +40,7 @@ watch(
 const rawLength = computed(() => props.body?.length || 0)
 const isLarge = computed(() => rawLength.value > LARGE_BODY_CHARS)
 
-const formattedSize = computed(() => formatBytes(rawLength.value))
+const formattedSize = computed(() => formatBytes(new TextEncoder().encode(props.body ?? '').byteLength))
 
 const formatJsonOrText = (raw: string) => {
   const trimmed = raw.trim()

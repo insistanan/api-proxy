@@ -35,7 +35,7 @@ export function useToast() {
     toasts.value.push({ id, message, type, show: true })
     setTimeout(() => {
       toasts.value = toasts.value.filter(toast => toast.id !== id)
-    }, TOAST_DURATION_MS)
+    }, type === 'error' || type === 'warning' ? TOAST_DURATION_MS * 2 : TOAST_DURATION_MS)
   }
 
   const clearToasts = () => { toasts.value = [] }

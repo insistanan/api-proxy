@@ -3,6 +3,7 @@
     <transition-group name="gate-notif" tag="div" class="gate-notif-stack" aria-live="assertive">
       <div v-if="pollError || decisionError || notifications.desktopError" key="gate-error" class="gate-notif" role="status">
         {{ decisionError || pollError || notifications.desktopError }}
+        <UiButton v-if="decisionError" size="small" variant="text" @click="decisionError = ''">关闭提示</UiButton>
       </div>
       <div
         v-for="item in pendingItems"
@@ -27,14 +28,16 @@
         </details>
         <div class="gate-notif__reason">决定仅适用于本会话中相同命令、工具及执行参数。已交付的内容无法撤回。</div>
         <div v-if="item.aiReason" class="gate-notif__reason">AI：{{ item.aiReason }}</div>
-        <div class="gate-notif__actions">
+        <p v-if="verifyingId === item.id" role="status">正在核对处理结果</p>
+        <p v-else-if="!canDecide(item, now)" role="status">审批已到期，请查看审批历史</p>
+        <div v-else class="gate-notif__actions">
           <template v-if="item.aiVerdict === 'block'">
             <UiButton
               size="small"
               variant="flat"
               color="success"
               :loading="decidingId === item.id"
-              :disabled="decidingId !== null"
+              :disabled="decidingId !== null || verifyingId !== null"
               @click="decide(item, 'allow')"
             >
               放行本命令
@@ -44,7 +47,7 @@
               variant="tonal"
               color="error"
               :loading="decidingId === item.id"
-              :disabled="decidingId !== null"
+              :disabled="decidingId !== null || verifyingId !== null"
               @click="decide(item, 'block')"
             >
               拦截
@@ -56,7 +59,7 @@
               variant="flat"
               color="error"
               :loading="decidingId === item.id"
-              :disabled="decidingId !== null"
+              :disabled="decidingId !== null || verifyingId !== null"
               @click="decide(item, 'block')"
             >
               阻止后续同命令
@@ -81,6 +84,7 @@ import UiProgress from '@/shared/ui/feedback/Progress.vue'
 import UiIcon from '@/shared/ui/icon/Icon.vue'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { GatePending } from '@/types'
+import { isPendingActionAvailable } from '@/features/observability/utils/pendingAction'
 import { securityGateApi } from '@/api/security'
 import { useAuthStore } from '@/shared/stores/auth'
 import { useNotificationStore } from '@/shared/stores/notifications'
@@ -136,6 +140,7 @@ const clearPollTimer = () => {
 
 const clearPendingState = () => {
   pendingItems.value = []
+  verifyingId.value = null
   knownIds.clear()
   pollError.value = ''
   syncProgressTimer()
@@ -158,9 +163,20 @@ const poll = async () => {
   let shouldReschedule = true
   try {
     const response = await securityGateApi.getGatePending(controller.signal)
-    if (stopped || revision !== pendingRevision) return
+    if (stopped || revision !== pendingRevision || decidingId.value !== null) return
     if (!Array.isArray(response.pending)) throw new Error('命令审核通知返回格式无效')
     const fresh = response.pending
+    const verifying = verifyingId.value
+    if (verifying !== null) {
+      const item = fresh.find(row => row.id === verifying)
+      decisionError.value = item && isPendingActionAvailable(item, Date.now(), null)
+        ? '命令仍待处理，请核对后再决定'
+        : '此命令已不在有效待办中，请查看审批历史'
+      verifyingId.value = null
+    }
+    if (pendingItems.value.some(previous => !fresh.some(item => item.id === previous.id))) {
+      window.dispatchEvent(new Event('gate-decided'))
+    }
     if (typeof response.enabled === 'boolean') {
       gateEnabled = response.enabled
     }
@@ -171,7 +187,7 @@ const poll = async () => {
     }
     const arrivals = fresh.filter(item => !knownIds.has(item.id))
     for (const item of arrivals) {
-      notifications.addMessage(`${item.aiVerdict === 'allow' ? 'AI 已放行命令，已交付内容无法撤回' : '危险命令待确认'}\n${item.command}${item.aiReason ? `\nAI：${item.aiReason}` : ''}`, item.aiVerdict === 'allow' ? 'warning' : 'error', { level: 'warning', source: '命令审核', key: `gate:${item.id}` })
+      notifications.addMessage(`${item.aiVerdict === 'allow' ? 'AI 已放行命令，已交付内容无法撤回' : '危险命令待确认'}，请查看待办详情`, item.aiVerdict === 'allow' ? 'warning' : 'error', { level: 'warning', source: '命令审核', key: `gate:${item.id}` })
     }
     knownIds.clear()
     for (const item of fresh) knownIds.add(item.id)
@@ -194,7 +210,7 @@ const poll = async () => {
     pollInFlight = false
     if (pollController === controller) pollController = null
     if (shouldReschedule && !stopped && isAuthenticated.value && !document.hidden && gateEnabled !== false) {
-      schedule(pendingItems.value.length > 0 ? POLL_ACTIVE_MS : POLL_IDLE_MS)
+      schedule(revision !== pendingRevision ? 0 : pendingItems.value.length > 0 ? POLL_ACTIVE_MS : POLL_IDLE_MS)
     }
   }
 }
@@ -205,8 +221,13 @@ const schedule = (delay: number) => {
   pollTimer = setTimeout(poll, delay)
 }
 
+const verifyingId = ref<number | null>(null)
+function canDecide(item: GatePending, time: number) {
+  return isPendingActionAvailable(item, time, verifyingId.value)
+}
+
 const decide = async (item: GatePending, decision: 'allow' | 'block') => {
-  if (decidingId.value !== null) return
+  if (decidingId.value !== null || verifyingId.value !== null || !canDecide(item, Date.now()) || !knownIds.has(item.id)) return
   decidingId.value = item.id
   decisionError.value = ''
   pendingRevision++
@@ -217,12 +238,14 @@ const decide = async (item: GatePending, decision: 'allow' | 'block') => {
     await securityGateApi.decideGatePending(item.id, decision, controller.signal)
     if (stopped) return
     const outcome = decision === 'allow' ? '已放行' : item.aiVerdict === 'allow' ? '已禁止后续同命令，已交付内容无法撤回' : '已拦截'
-    notifications.addMessage(`${outcome}：${item.command}`, 'success', { level: 'notice', source: '命令审核', key: `gate-decision:${item.id}:${decision}` })
+    notifications.addMessage(`命令审核 · ${outcome}`, 'success', { level: 'notice', source: '命令审核', key: `gate-decision:${item.id}:${decision}` })
     pendingItems.value = pendingItems.value.filter(pending => pending.id !== item.id)
     knownIds.delete(item.id)
+    window.dispatchEvent(new Event('gate-decided'))
     syncProgressTimer()
   } catch (err) {
     if (!stopped) {
+      verifyingId.value = item.id
       decisionError.value = controller.signal.aborted
         ? '命令决定提交超时，正在刷新确认状态'
         : err instanceof Error

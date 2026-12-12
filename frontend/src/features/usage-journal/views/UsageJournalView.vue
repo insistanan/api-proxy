@@ -30,9 +30,9 @@
       >
         <template v-if="tab === 'overview'">
           <UsageCalendar
-            v-if="days.length"
+            v-if="days.length" ref="calendar"
             :days="days"
-            :selected="detail?.date || status.today"
+            :selected="ticketDate || detail?.date || status.today"
             :first-year="firstYear"
             :current-year="currentYear"
             :busy="loading"
@@ -40,7 +40,8 @@
             @year="changeYear"
             @today="today"
           />
-          <div class="grid gap-4 sm:grid-cols-3">
+          <p v-else-if="!loading && !error" role="status" class="text-sm text-muted-foreground">本年度暂无用量记录。</p>
+          <div v-if="days.length" class="grid gap-4 sm:grid-cols-3">
             <section class="panel-surface p-5">
               <p class="text-xs text-muted-foreground">{{ year === currentYear ? '今日用量' : `${year} 年用量` }}</p>
               <p class="mt-3 text-3xl font-semibold tabular-nums">
@@ -67,7 +68,7 @@
             <button class="panel-surface p-5 text-left" @click="go('forest')">
               <p class="text-xs text-muted-foreground">森林树木</p>
               <p class="mt-3 text-3xl font-semibold tabular-nums">
-                {{ formatNumber(totalTrees) }}
+                {{ world ? formatNumber(totalTrees) : '—' }}
                 <span class="text-sm font-normal text-muted-foreground">棵树</span>
               </p>
               <p class="mt-4 text-xs text-primary">查看森林 →</p>
@@ -96,7 +97,10 @@
     </template>
 
     <AppDialog v-model="ticketOpen" title="每日用量票据" size="md">
-      <UiAlert v-if="ticketError" type="error">{{ ticketError }}</UiAlert>
+      <UiAlert v-if="ticketError" type="error">
+        {{ ticketError }}
+        <UiButton v-if="!ticketReady" variant="text" size="small" @click="openTicket(ticketDate)">重试读取</UiButton>
+      </UiAlert>
       <UiAlert v-if="growthError" type="warning">{{ growthError }}</UiAlert>
       <p v-if="ticketLoading" role="status">正在加载当日用量…</p>
       <article v-else-if="detail && ticketReady" class="ticket space-y-5">
@@ -104,7 +108,8 @@
           <span class="font-mono">{{ detail.date }}</span>
           <span class="text-xs text-muted-foreground">{{ coverageText(detail) }}</span>
         </header>
-        <div class="py-3">
+        <p v-if="detail.coverage === 'unrecorded'" role="status">这一天没有用量记录。</p>
+        <div v-else class="py-3">
           <p class="text-xs tracking-widest text-muted-foreground">当日用量</p>
           <p class="ticket-total mt-3 font-semibold tabular-nums">{{ formatNumber(detail.tokens) }}</p>
           <p class="mt-2 text-sm text-muted-foreground">Token</p>
@@ -249,6 +254,8 @@ const tab = computed<Tab>(() => tabs.find(item => item.id === route.query.tab)?.
 const loading = ref(false),
   error = ref(''),
   forestError = ref('')
+const calendar = ref<InstanceType<typeof UsageCalendar>>()
+const ticketDate = ref('')
 const ticketOpen = ref(false),
   ticketLoading = ref(false),
   ticketError = ref(''),
@@ -314,6 +321,7 @@ async function refresh(targetYear = year.value || undefined, date = detail.value
   error.value = ''
   try {
     await journal.load(targetYear, date)
+    ticketDate.value = ''
   } catch (cause) {
     error.value = message(cause)
   }
@@ -343,8 +351,14 @@ async function enable() {
     loading.value = false
   }
 }
+watch(ticketOpen, async open => {
+  if (open || !ticketDate.value) return
+  await nextTick()
+  calendar.value?.focusCell(ticketDate.value)
+})
 async function openTicket(date: string) {
   if (loading.value || ticketLoading.value) return
+  ticketDate.value = date
   ticketOpen.value = true
   ticketLoading.value = true
   ticketReady.value = false
@@ -389,6 +403,9 @@ async function closeEvent(value: boolean) {
   if (value) return
   try {
     await router.replace({ query: { ...route.query, event: undefined } })
+    if (!status.value?.enabledAt || eventOpen.value) return
+    try { await forest.refreshTimer() }
+    catch (cause) { forestError.value = `计时状态读取失败：${message(cause)}` }
   } catch (cause) {
     eventError.value = message(cause)
   }

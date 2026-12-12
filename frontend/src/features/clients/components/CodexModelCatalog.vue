@@ -3,6 +3,7 @@
     <div class="agent-config-panel-header">
       <div>
         <div class="agent-config-panel-title">模型目录</div>
+        <p class="agent-config-panel-subtitle">模型目录和默认模型单独写入，不随连接配置保存。</p>
       </div>
       <div class="flex items-center gap-2">
         <UiButton
@@ -45,14 +46,14 @@
             item-title="title"
             item-value="value"
             label="model"
-            :disabled="!selectableModels.length"
+            :disabled="catalogBusy || !selectableModels.length"
           />
           <UiSelect
             v-model="defaultEffort"
             class="min-w-0 col-span-12 sm:col-span-4"
             :items="effortOptions"
             label="推理强度"
-            :disabled="!defaultModel"
+            :disabled="catalogBusy || !defaultModel"
           />
           <div class="min-w-0 col-span-12 sm:col-span-3 flex items-end">
             <UiButton
@@ -186,7 +187,7 @@
       </template>
       <UiAlert v-else type="info">尚未登记自定义模型。</UiAlert>
 
-      <AppDialog v-model="form.visible" :title="form.editing ? `编辑模型：${form.slug}` : '新增模型'" size="lg" :confirm="{ text: form.editing ? '保存修改' : '新增模型', icon: 'mdi-content-save', loading: savingModel, disabled: !formValid }" :cancel-action="closeForm" @confirm="saveModel">
+      <AppDialog v-model="form.visible" :title="form.editing ? `编辑模型：${form.slug}` : '新增模型'" size="lg" :confirm="{ text: form.editing ? '保存修改' : '新增模型', icon: 'mdi-content-save', loading: savingModel, disabled: !formValid }" :cancel-action="requestCloseForm" @confirm="saveModel">
         <UiAlert v-if="editingBuiltin && !editingBuiltin.builtinModified" type="info" class="mb-4">
           这是 Codex 内置模型。保存修改后将保留你的设置，不再随 Codex 官方更新；之后可在列表中恢复官方版本。
         </UiAlert>
@@ -239,6 +240,7 @@
       </AppDialog>
     </div>
   </UiCard>
+  <DraftGuard :dirty="(form.visible && formDirty) || defaultDirty" :busy="writing" />
   <ConfirmDialog v-bind="confirmDialog" />
 </template>
 
@@ -266,16 +268,19 @@ import UiSelect from '@/shared/ui/select/Select.vue'
 import { computed, reactive, ref, watch } from 'vue'
 import type { CodexCatalogModel, CodexSettings, SaveCodexModelCatalog } from '@/types'
 import { clientConfigApi } from '@/api/clients'
+import { ApiError, apiErrorText } from '@/shared/services/http'
 import { useToast } from '@/shared/composables/useToast'
 import ConfirmDialog from '@/shared/components/overlay/ConfirmDialog.vue'
 import AppDialog from '@/shared/components/overlay/AppDialog.vue'
 import { useConfirm } from '@/shared/composables/useConfirm'
+import DraftGuard from '@/shared/components/overlay/DraftGuard.vue'
+import { useDraftSnapshot } from '@/shared/composables/useDraftSnapshot'
 
 const { showToast } = useToast()
 const { askConfirm, dialog: confirmDialog } = useConfirm()
 
-const props = defineProps<{ settings: CodexSettings | null }>()
-const emit = defineEmits<{ saved: [] }>()
+const props = defineProps<{ settings: CodexSettings | null; blocked?: boolean }>()
+const emit = defineEmits<{ saved: []; busy: [busy: boolean] }>()
 
 const models = computed(() => props.settings?.catalogModels ?? [])
 
@@ -287,7 +292,18 @@ const savingModel = ref(false)
 const syncingBuiltin = ref(false)
 const rowBusySlug = ref('')
 const rowBusyAction = ref<SaveCodexModelCatalog['action'] | ''>('')
-const catalogBusy = computed(() => savingDefault.value || savingModel.value || syncingBuiltin.value || rowBusySlug.value !== '')
+const writing = computed(() => savingDefault.value || savingModel.value || syncingBuiltin.value || rowBusySlug.value !== '')
+
+watch(writing, value => emit('busy', value), { flush: 'sync' })
+const catalogBusy = computed(() => writing.value || props.blocked)
+function reportWriteError(error: unknown, operation: string) {
+  const committed = error instanceof ApiError && error.committed
+  if (committed) {
+    closeForm()
+    emit('saved')
+  }
+  showToast((committed ? '模型设置已写入，请核对。' : operation + '。') + apiErrorText(error), committed ? 'warning' : 'error')
+}
 
 // 模型列表默认折叠，点击“模型列表”展开/收起。
 const modelsExpanded = ref(false)
@@ -387,12 +403,14 @@ watch(defaultModel, slug => {
 
 // 只在 config.toml 的默认模型或推理强度变化时回填下拉，避免其它写入覆盖尚未写入的选择。
 watch(
-  () => [props.settings?.model ?? '', props.settings?.modelReasoningEffort ?? ''] as const,
+  [() => props.settings?.model ?? '', () => props.settings?.modelReasoningEffort ?? ''],
   ([model, effort]) => {
     if (!props.settings) return
+    const preserveDraft = defaultDirty.value
     const current = selectableModels.value.find(item => item.slug === model)
     savedDefault.model = current ? model : ''
     savedDefault.effort = current?.reasoningLevels.includes(effort) ? effort : ''
+    if (preserveDraft) return
     defaultModel.value = savedDefault.model
     defaultEffort.value = savedDefault.effort
   },
@@ -402,6 +420,7 @@ watch(
 const canSetDefault = (model: CodexCatalogModel) =>
   props.settings?.model !== model.slug && selectableModels.value.some(item => item.slug === model.slug)
 
+const { dirty: formDirty, markSaved: rememberModel } = useDraftSnapshot(() => form)
 const openCreateForm = () => {
   form.revision = props.settings?.catalogRevision ?? ''
   form.visible = true
@@ -412,6 +431,7 @@ const openCreateForm = () => {
   form.supportsImage = CREATE_DEFAULTS.supportsImage
   form.contextWindow = CREATE_DEFAULTS.contextWindow
   form.defaultReasoningLevel = CREATE_DEFAULTS.defaultReasoningLevel
+  rememberModel()
 }
 
 const openEditForm = (model: CodexCatalogModel) => {
@@ -424,13 +444,25 @@ const openEditForm = (model: CodexCatalogModel) => {
   form.supportsImage = model.supportsImage
   form.contextWindow = model.contextWindow
   form.defaultReasoningLevel = model.defaultReasoningLevel
+  rememberModel()
 }
 
 const closeForm = () => {
   form.visible = false
 }
 
+function requestCloseForm() {
+  if (!formDirty.value) return closeForm()
+  askConfirm({
+    title: '放弃模型修改',
+    message: `放弃“${form.slug || '新模型'}”未保存的修改？默认模型选择会保留。`,
+    confirmText: '放弃修改',
+    action: closeForm
+  })
+}
+
 const saveModel = async () => {
+  if (catalogBusy.value) return
   return runWithBusy(savingModel, async () => {
     const payload: SaveCodexModelCatalog = {
       revision: form.revision,
@@ -447,7 +479,7 @@ const saveModel = async () => {
     closeForm()
     emit('saved')
   }, (saveError) => {
-    showToast(saveError instanceof Error ? saveError.message : '保存模型失败', 'error')
+    reportWriteError(saveError, '保存模型失败')
   })
 }
 
@@ -469,19 +501,21 @@ const writeDefault = async (slug: string, effort: string) => {
 
 const saveDefault = async () => {
   if (!defaultModel.value) return
+  if (catalogBusy.value) return
   return runWithBusy(savingDefault, () => writeDefault(defaultModel.value, defaultEffort.value), (saveError) => {
-    showToast(saveError instanceof Error ? saveError.message : '写入默认模型失败', 'error')
+    reportWriteError(saveError, '写入默认模型失败')
   })
 }
 
 // 行内操作统一记录正在处理的条目，按钮各自显示 loading。
 const runRowAction = async (model: CodexCatalogModel, action: SaveCodexModelCatalog['action'], task: () => Promise<void>, failure: string) => {
+  if (catalogBusy.value) return
   rowBusySlug.value = model.slug
   rowBusyAction.value = action
   try {
     await task()
   } catch (actionError) {
-    showToast(actionError instanceof Error ? actionError.message : failure, 'error')
+    reportWriteError(actionError, failure)
   } finally {
     rowBusySlug.value = ''
     rowBusyAction.value = ''
@@ -507,6 +541,7 @@ const resetBuiltin = (model: CodexCatalogModel) => {
 }
 
 const syncBuiltin = () => {
+  if (catalogBusy.value) return
   return runWithBusy(syncingBuiltin, async () => {
     await clientConfigApi.saveCodexModelCatalog({
       revision: props.settings?.catalogRevision ?? '',
@@ -516,7 +551,7 @@ const syncBuiltin = () => {
     showToast('已同步内置模型清单', 'success')
     emit('saved')
   }, (syncError) => {
-    showToast(syncError instanceof Error ? syncError.message : '同步内置模型失败', 'error')
+    reportWriteError(syncError, '同步内置模型失败')
   })
 }
 

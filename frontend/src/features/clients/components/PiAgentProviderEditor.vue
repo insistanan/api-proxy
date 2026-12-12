@@ -5,7 +5,7 @@
         <TooltipButton text="发现 OpenAI 兼容模型" icon="mdi-magnify" aria-label="发现 OpenAI 兼容模型" :disabled="!isExistingProvider || testing || (Boolean(provider.api) && !['openai-completions', 'openai-responses'].includes(provider.api))" :loading="discovering" @click="emit('discover')" />
     </template>
     <ProxyProtocolPicker v-model="quickPickType">
-      选择协议后将自动连接本代理（{{ defaultBaseUrl }}）：协议、Base URL 与密钥自动填充，模型可一键导入
+      <span v-if="defaultBaseUrl">本代理地址 {{ defaultBaseUrl }}</span>
     </ProxyProtocolPicker>
 
     <div class="grid grid-cols-12 gap-4">
@@ -19,7 +19,7 @@ v-model="provider.apiKey"
       />
     </div>
     <UiAccordion class="mt-2">
-      <UiAccordionItem title="高级选项（请求头 / compat / 模型覆盖）">
+      <UiAccordionItem :title="advancedChanged ? '高级选项 · 未保存' : '高级选项（请求头 / compat / 模型覆盖）'">
         <div class="px-4 pb-4">
           <div class="grid grid-cols-12 gap-4">
             <div class="min-w-0 col-span-12 md:col-span-4">
@@ -37,8 +37,10 @@ v-model="provider.apiKey"
     </UiAccordion>
 
     <AgentProviderModels
+      :target="provider.id || provider.name || '新供应商'"
       :can-import="Boolean(quickPickType)"
       :models="provider.models"
+      :baseline="baseline?.models"
       :model-id="model => model.id"
       :model-key="model => model.localId"
       multiple
@@ -77,7 +79,7 @@ v-model="provider.apiKey"
 
         <!-- 高级：上下文窗口 / 费用 / JSON -->
         <UiAccordion class="mt-2">
-          <UiAccordionItem title="高级（上下文窗口 / 费用 / JSON）">
+          <UiAccordionItem :title="advancedModelChanged(model) ? '高级（上下文窗口 / 费用 / JSON）· 未保存' : '高级（上下文窗口 / 费用 / JSON）'">
             <div class="px-4 pb-4">
               <div class="grid grid-cols-12 gap-4">
                 <UiInput v-model.number="model.contextWindow" class="min-w-0 col-span-12 sm:col-span-6" label="上下文窗口" type="number" min="0" density="comfortable" />
@@ -107,7 +109,7 @@ v-model="provider.apiKey"
 
     <template #footer>
       <div class="provider-save-bar">
-        <UiButton color="primary" prepend-icon="mdi-content-save" :loading="savingProvider" @click="emit('save')">保存</UiButton>
+        <UiButton color="primary" prepend-icon="mdi-content-save" :loading="savingProvider" @click="emit('save')">保存当前供应商</UiButton>
       </div>
     </template>
   </AgentProviderCard>
@@ -115,6 +117,7 @@ v-model="provider.apiKey"
 
 <script setup lang="ts">
 import AgentCredentialInput from '@/features/clients/components/AgentCredentialInput.vue'
+import { computed } from 'vue'
 import UiButton from '@/shared/ui/button/Button.vue'
 import AgentProviderCard from '@/features/clients/components/AgentProviderCard.vue'
 import AgentProviderModels from '@/features/clients/components/AgentProviderModels.vue'
@@ -132,7 +135,8 @@ import type { EditableProvider } from '@/features/clients/utils/piAgentDraft'
 
 const provider = defineModel<EditableProvider | null>('provider', { required: true })
 const quickPickType = defineModel<ApiTab | null>('quickPickType', { required: true })
-defineProps<{
+const props = defineProps<{
+  baseline?: EditableProvider
   defaultBaseUrl: string
   isExistingProvider: boolean
   testing: boolean
@@ -162,6 +166,14 @@ const reasoningOptions = [
   { title: '启用思考', value: true },
   { title: '禁用思考', value: false }
 ]
+const advancedChanged = computed(() => (['headersText', 'compatText', 'modelOverridesText'] as const)
+  .some(key => provider.value?.[key] !== (props.baseline?.[key] ?? '')))
+
+function advancedModelChanged(model: EditableProvider['models'][number]) {
+  const original = props.baseline?.models.find(item => item.localId === model.localId)
+  return !original || (['contextWindow', 'maxTokens', 'cost', 'headersText', 'compatText'] as const)
+    .some(key => JSON.stringify(model[key]) !== JSON.stringify(original[key]))
+}
 </script>
 
 <style scoped>

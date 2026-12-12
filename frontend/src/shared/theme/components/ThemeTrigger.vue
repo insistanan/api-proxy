@@ -1,6 +1,6 @@
 <template>
   <HoverSurface align="end" label="外观主题设置" role="dialog" panel-class="theme-popover">
-    <template #trigger="{ open, panelId }">
+    <template #trigger="{ open, show, panelId }">
       <Button
         variant="text"
         size="small"
@@ -8,11 +8,11 @@
         data-header-hit
         data-hover-trigger
         prepend-icon="mdi-theme-light-dark"
-        :aria-label="`外观主题：${themeName}，${modeName}。点击切换明暗模式`"
+        :aria-label="`外观主题：${themeName}，${modeName}。打开外观设置`"
         :aria-expanded="open"
         :aria-controls="panelId"
         aria-haspopup="dialog"
-        @click="theme.update({ mode: theme.isDark ? 'light' : 'dark' })"
+        @click="show"
       >
         <time class="theme-clock" :datetime="clockDateTime">{{ clockText }}</time>
       </Button>

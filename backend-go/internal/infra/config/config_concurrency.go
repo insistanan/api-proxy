@@ -251,6 +251,44 @@ func (cm *ConfigManager) ClientIdentityModeFor(upstream *UpstreamConfig) string 
 	}
 }
 
+// BindClientIdentity 为临时构造的渠道副本补齐入口协议与继承的全局伪装身份，
+// 供模型目录探测等管理请求复用与主链路一致的身份解析规则。
+func (cm *ConfigManager) BindClientIdentity(upstream *UpstreamConfig, channelKind string) {
+	if upstream == nil {
+		return
+	}
+	kind := strings.ToLower(strings.TrimSpace(channelKind))
+	if kind == "" {
+		kind = upstream.channelKind
+	}
+	if kind == "" {
+		kind = defaultDisguiseProtocolForServiceType(upstream.ServiceType)
+	}
+	if kind == "" {
+		return
+	}
+	upstream.channelKind = kind
+	upstream.clientIdentitySupported = supportsClientIdentityKind(kind)
+	if cm != nil && upstream.clientIdentitySupported {
+		upstream.inheritedClientIdentity = cm.readSnapshot().config.ClientDisguiseIdentity(kind)
+	}
+}
+
+func defaultDisguiseProtocolForServiceType(serviceType string) string {
+	switch strings.ToLower(strings.TrimSpace(serviceType)) {
+	case "claude", "anthropic":
+		return "messages"
+	case "responses":
+		return "responses"
+	case "gemini":
+		return "gemini"
+	case "openai", "chat":
+		return "chat"
+	default:
+		return ""
+	}
+}
+
 // 客户端身份模式取值。compatibility 为遗留值，等价「按入口协议选择默认身份」。
 const (
 	ClientIdentityInherit     = "inherit"

@@ -41,8 +41,8 @@ export function useChannelPromotion(props: { channelType: ApiTab }, emit: Promot
     if (!promotionChannel.value || isSavingPromotion.value) return
     const channel = promotionChannel.value
     const tab = promotionChannelType.value
-    const durationMinutes = Number(promotionDuration.value)
-    const count = Number(promotionCount.value)
+    const durationMinutes = promotionDuration.value
+    const count = promotionCount.value
     const ca = channelApiByType(tab)
     let changed = false
     let settingPromotion = false

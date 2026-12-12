@@ -7,8 +7,8 @@
     </div>
 
     <!-- 全局伪装：每个入口协议单选一个客户端身份 -->
-    <SettingRow title="全局伪装身份" description="与渠道页顶部快捷菜单同步。渠道设为「继承全局设置」时，按所属入口协议使用对应行的身份；Gemini 入口固定伪装为 Antigravity CLI。">
-      <div class="grid w-full max-w-xl grid-cols-2 gap-3">
+    <SettingRow title="全局伪装身份" description="选择后立即生效，与渠道页顶部快捷菜单同步。渠道显式选择身份时优先使用渠道设置。渠道设为「继承全局设置」时，按所属入口协议使用对应行的身份；Gemini 入口固定伪装为 Antigravity CLI。">
+      <div class="grid w-full max-w-xl grid-cols-1 sm:grid-cols-2 gap-3">
         <UiSelect
           v-for="protocol in disguiseProtocols"
           :key="protocol"
@@ -27,6 +27,7 @@
     <hr class="border-0 border-t border-border my-4" />
 
     <UiForm ref="disguiseFormRef" @submit.prevent="saveDisguiseSettings">
+      <h3 class="text-base font-semibold">版本与规则 · 保存后生效</h3>
       <SettingRow v-model="disguiseAutoUpdate" title="自动跟随官方最新版本" description="开启后，版本号留空的 Claude Code / Codex / OpenCode 定时跟随 npm，Antigravity 跟随官方 GitHub Releases；填写版本号后固定使用该版本" switch-label="自动跟随官方最新版本" />
 
       <template v-for="field in versionFields" :key="field.version">
@@ -39,7 +40,7 @@
               ({{ field.latestLabel }}: <code>{{ disguiseInfo[field.latest] }}</code>)
             </span>
           </div>
-          <div class="flex items-center gap-3">
+          <div class="flex flex-wrap items-center gap-3">
             <UiInput
               v-model="versions[field.version]"
               :label="field.label"

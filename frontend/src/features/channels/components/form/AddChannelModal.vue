@@ -1,5 +1,5 @@
 <template>
-  <UiDialog :model-value="show" max-width="900" custom-title :persistent="saving" @update:model-value="$emit('update:show', $event)">
+  <UiDialog :model-value="show" max-width="900" custom-title :persistent="saving" @update:model-value="value => { if (!value) requestClose() }">
     <UiCard class="dialog-card-shell">
       <div class="ui-card-title px-4 pt-4 text-base font-semibold flex items-center gap-3 dialog-card-header">
         <div    class="inline-flex size-10 shrink-0 items-center justify-center rounded-control bg-primary/12 text-primary dialog-header-avatar">
@@ -13,7 +13,7 @@
             {{
               draftPreset === 'vision'
                 ? '跨协议共享图片理解池 · 粘贴地址和密钥快速创建'
-                : `${entryLabel} 入口 · ${isQuickMode && !isEditing && !isCopying ? '粘贴地址和密钥，快速创建渠道' : '连接信息、模型映射与渠道策略'}`
+                : `${entryLabel} 入口 · ${isQuickMode && !isEditing && !isCopying ? '快速创建' : '连接信息、模型映射与渠道策略'}`
             }}
           </div>
         </div>
@@ -34,7 +34,7 @@
             title="关闭"
             aria-label="关闭渠道配置"
             :disabled="saving"
-            @click="handleCancel"
+            @click="requestClose()"
           >
             <UiIcon size="18">mdi-close</UiIcon>
           </UiButton>
@@ -76,7 +76,7 @@
         </UiButton>
         <span v-if="!isQuickMode && (fetchModelsError || probeResult)" class="text-xs" :class="fetchModelsError ? 'text-destructive' : 'text-muted-foreground'" role="status">{{ fetchModelsError || probeResult }}</span>
         <span class="flex-1" ></span>
-        <UiButton variant="outlined" :disabled="saving" @click="handleCancel"> 取消 </UiButton>
+        <UiButton variant="outlined" :disabled="saving" @click="requestClose()"> 取消 </UiButton>
         <UiButton
           v-if="!isEditing && !isCopying && isQuickMode"
           color="primary"
@@ -100,9 +100,10 @@
           {{ isEditing ? '更新渠道' : isCopying ? '确认复制' : '创建渠道' }}
         </UiButton>
       </div>
-      <ChannelProviderDrawer v-model="editor.providerDrawerOpen.value" :channel-type="channelType" @select="editor.applyProviderPreset" />
+      <ChannelProviderDrawer v-model="editor.providerDrawerOpen.value" :channel-type="channelType" @select="chooseProvider" />
     </UiCard>
   </UiDialog>
+  <ConfirmDialog v-bind="confirmDialog" />
 </template>
 
 <script setup lang="ts">
@@ -115,10 +116,14 @@ import UiDialog from '@/shared/ui/overlay/Dialog.vue'
 import UiSelect from '@/shared/ui/select/Select.vue'
 // 渠道弹窗入口：保持公开事件，编排逻辑与两种表单分别维护。
 import type { Channel } from '@/types'
-import { computed } from 'vue'
+import { computed, onMounted, onUnmounted, watch } from 'vue'
+import { useRouter } from 'vue-router'
+import { useDraftSnapshot } from '@/shared/composables/useDraftSnapshot'
+import { useConfirm } from '@/shared/composables/useConfirm'
+import ConfirmDialog from '@/shared/components/overlay/ConfirmDialog.vue'
 import { findNavigation } from '@/router/navigation'
 import { API_TABS, API_TAB_LABELS, type ApiTab } from '@/features/channels/services/channel-api'
-import { isPresetProtocol } from '@/features/channels/utils/channelPresets'
+import { isPresetProtocol, type ChannelPreset } from '@/features/channels/utils/channelPresets'
 import { useChannelModal } from '@/features/channels/composables/useChannelModal'
 import type { ChannelDraftPreset } from '@/features/channels/utils/channelDraftPreset'
 import ChannelQuickForm from '@/features/channels/components/form/ChannelQuickForm.vue'
@@ -166,6 +171,47 @@ const {
 } = editor
 
 const { probeResult, fetchModelsError } = editor
+const { askConfirm, dialog: confirmDialog } = useConfirm()
+const { dirty, markSaved } = useDraftSnapshot(() => [props.channelType, form, quickInput.value, editor.quickChannelName.value, editor.baseUrlsText.value, editor.newApiKey.value])
+watch(() => props.show, visible => { if (visible) markSaved() }, { immediate: true, flush: 'post' })
+
+function chooseProvider(preset: ChannelPreset) {
+  const apply = () => editor.applyProviderPreset(preset)
+  if (!form.baseUrl && !detectedBaseUrls.value.length) return apply()
+  askConfirm({
+    title: '更换渠道商', confirmText: '替换地址',
+    message: `使用 ${preset.name} 将替换当前地址、官网与上游协议，保留密钥和分组。请核对密钥是否属于该渠道商。`,
+    action: apply
+  })
+}
+
+function requestClose() {
+  if (props.saving) return
+  if (editor.providerDrawerOpen.value) {
+    editor.providerDrawerOpen.value = false
+    return
+  }
+  if (!dirty.value) return handleCancel()
+  askConfirm({
+    title: '放弃渠道修改', confirmText: '放弃修改',
+    message: '关闭将丢弃本次编辑中各协议的未保存内容。', action: handleCancel
+  })
+}
+
+const router = useRouter()
+function beforeUnload(event: BeforeUnloadEvent) {
+  if (props.show && (dirty.value || props.saving)) event.preventDefault()
+}
+let removeGuard: (() => void) | undefined
+onMounted(() => {
+  window.addEventListener('beforeunload', beforeUnload)
+  // 全局编辑器在 RouterView 外，路由切换时保留草稿并阻止正在进行的写入被打断。
+  removeGuard = router.beforeEach(() => !props.show || !props.saving)
+})
+onUnmounted(() => {
+  window.removeEventListener('beforeunload', beforeUnload)
+  removeGuard?.()
+})
 </script>
 
 <style scoped src="@/features/channels/styles/channel-modal.css"></style>

@@ -7,7 +7,7 @@
       </header>
       <div class="drawer-toolbar">
         <UiToggleGroup v-model="mode" aria-label="JSON 展示方式"><UiButton value="tree" size="small">结构树</UiButton><UiButton value="raw" size="small">格式化原文</UiButton></UiToggleGroup>
-        <UiButton size="small" variant="text" prepend-icon="mdi-content-copy" :disabled="!!prepared.error" @click="copyDocument">复制 JSON / 原文</UiButton>
+        <UiButton size="small" variant="text" prepend-icon="mdi-content-copy" :disabled="!!prepared.error" @click="copyDocument">{{ !parseResult.valid || (mode === 'raw' && formatted.notice) ? '复制完整原文' : focusNode ? '复制当前子树' : '复制完整 JSON' }}</UiButton>
         <UiButton v-if="focusNode" size="small" variant="text" @click="resetRoot">返回根节点</UiButton>
       </div>
       <UiAlert v-if="prepared.error" type="error" class="drawer-notice">{{ prepared.error }}</UiAlert>
@@ -102,7 +102,7 @@ async function copyDocument() {
   catch (error) { showToast(`JSON 无法格式化：${error instanceof Error ? error.message : String(error)}，可切换原文后复制。`, 'error') }
 }
 function onKeydown(event: KeyboardEvent) {
-  if (isOpen.value && event.key === 'Escape') {
+  if (!event.isComposing && !event.defaultPrevented && isOpen.value && event.key === 'Escape') {
     event.preventDefault()
     event.stopImmediatePropagation()
     close()

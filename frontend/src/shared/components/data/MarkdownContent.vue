@@ -1,10 +1,10 @@
 <template>
-  <div class="history-markdown space-y-3 break-words">
+  <div class="history-markdown min-w-0 space-y-3 [overflow-wrap:anywhere]">
     <template v-for="(block, index) in blocks" :key="index">
       <HistoryDiff v-if="block.kind === 'code' && ['diff', 'patch'].includes(block.language ?? '')" :text="block.text" />
       <HistoryCode v-else-if="block.kind === 'code'" :text="block.text" :language="block.language" />
       <hr v-else-if="block.kind === 'rule'" class="border-border" />
-      <div v-else-if="block.kind === 'table'" class="overflow-x-auto rounded-control border border-border">
+      <div v-else-if="block.kind === 'table'" tabindex="0" role="region" aria-label="表格" class="overflow-x-auto rounded-control border border-border">
         <table class="w-full border-collapse text-sm">
           <thead class="bg-muted"><tr><th v-for="(cell, cellIndex) in block.header" :key="cellIndex" class="border-b border-border px-3 py-2 text-left font-medium"><InlineText :text="cell" /></th></tr></thead>
           <tbody><tr v-for="(row, rowIndex) in block.rows" :key="rowIndex"><td v-for="(cell, cellIndex) in row" :key="cellIndex" class="border-b border-border px-3 py-2 align-top"><InlineText :text="cell" /></td></tr></tbody>

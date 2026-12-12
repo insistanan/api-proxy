@@ -5,7 +5,7 @@
       ><TooltipPortal
         ><TooltipContent
           :side="side"
-          :side-offset="6"
+          :side-offset="6" :collision-padding="10"
           :class="
             cn(
               'menu-surface z-[200020] max-w-[min(360px,calc(100vw-32px))] rounded-control border border-border px-3 py-2 text-xs leading-6 break-words text-popover-foreground shadow-popover',

@@ -53,6 +53,7 @@
           />
         </div>
       </div>
+      <JsonPreviewTrigger v-if="row.value && /^[\[{]/.test(row.value.trim())" class="mt-8" :data="row.value" :title="row.key || '参数值'" />
       <Button icon variant="text" color="error" class="mt-8 shrink-0" :aria-label="`删除参数 ${row.key || index + 1}`" @click="emit('remove', index)">
         <Icon icon="mdi-delete" size="small" />
       </Button>
@@ -63,6 +64,7 @@
 
 <script setup lang="ts">
 import { useId } from 'vue'
+import JsonPreviewTrigger from '@/shared/components/data/JsonPreviewTrigger.vue'
 import Button from '@/shared/ui/button/Button.vue'
 import Input from '@/shared/ui/field/Input.vue'
 import Icon from '@/shared/ui/icon/Icon.vue'

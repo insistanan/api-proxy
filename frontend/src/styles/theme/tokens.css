@@ -1,4 +1,12 @@
 :root, .theme-preview {
+  --space-inline: .5rem;
+  --space-section: 1rem;
+  --control-compact: 2rem;
+  --control-height: 2.5rem;
+  --type-body: .875rem;
+  --type-heading: 1.375rem;
+  --focus-width: 2px;
+  --motion-quick: 150ms;
   --font-body: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
   --font-code: 'Fira Code', 'JetBrains Mono', 'SF Mono', 'Cascadia Code', monospace;
   --canvas-neutral: #f2f5f9;

@@ -1,7 +1,7 @@
 <template>
   <div class="json-preview-trigger" :class="{ 'json-preview-trigger--inline': inline }">
     <slot></slot>
-    <button v-if="!disabled" type="button" class="json-preview-trigger__button" aria-label="查看 JSON" title="点击查看 JSON / 原文" @click.stop="open">
+    <button v-if="!disabled" type="button" class="json-preview-trigger__button" :aria-label="`查看${title || label}`" title="点击查看 JSON / 原文" @click.stop="open">
       <UiIcon icon="mdi-code-json" size="16" />
       <span>{{ label }}</span>
     </button>

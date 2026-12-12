@@ -1,5 +1,6 @@
 // 装配 Skills 页各状态管理器，供视图与弹窗组件共享。
-import { inject, onMounted, onUnmounted, provide, type InjectionKey } from 'vue'
+import { inject, nextTick, onMounted, onUnmounted, provide, type InjectionKey } from 'vue'
+import { useAuthStore } from '@/shared/stores/auth'
 import { refreshSkillTranslation } from '@/features/extensions/skills/composables/translationBatch'
 import { createTranslationCatalog, type TranslationCatalog } from '@/features/extensions/skills/composables/translationCatalog'
 import { createSkillsCatalog, type SkillsCatalog } from '@/features/extensions/skills/composables/skillsCatalog'
@@ -17,7 +18,12 @@ export type SkillsPage = {
   discovery: SkillDiscovery
   batch: SkillBatchTranslation
   refresh: () => Promise<void>
+  rememberList: () => void
 }
+
+const returns = new WeakMap<AbortSignal, {
+  query: string; agent: string; group: string; page: number; top: number
+}>()
 
 const skillsPageKey: InjectionKey<SkillsPage> = Symbol('skills-page')
 
@@ -30,18 +36,43 @@ export function provideSkillsPage(): SkillsPage {
   const refresh = async () => {
     await Promise.all([catalog.loadSkills(), channels.loadTranslationChannels(), channels.loadTranslationAvailability()])
   }
-  provide(skillsPageKey, { channels, catalog, translation, discovery, batch, refresh })
+  const session = useAuthStore().requestSignal
+  let active = true
+  const rememberList = () => {
+    returns.set(session, {
+      query: catalog.query.value, agent: catalog.agentFilter.value, group: catalog.groupFilter.value,
+      page: catalog.skillsPage.value, top: document.querySelector('.skills-table')?.scrollTop ?? 0
+    })
+  }
+  provide(skillsPageKey, { channels, catalog, translation, discovery, batch, refresh, rememberList })
 
   onMounted(() => {
-    void refresh()
+    const previous = returns.get(session)
+    returns.delete(session)
+    if (previous) {
+      catalog.query.value = previous.query
+      catalog.agentFilter.value = previous.agent
+      catalog.groupFilter.value = previous.group
+    }
+    void refresh().then(async () => {
+      if (!active || !previous || session.aborted || catalog.error.value) return
+      if (catalog.query.value !== previous.query || catalog.agentFilter.value !== previous.agent ||
+          catalog.groupFilter.value !== previous.group || catalog.skillsPage.value !== 1) return
+      catalog.skillsPage.value = Math.min(previous.page, catalog.skillsPageCount.value)
+      await nextTick()
+      if (!active || session.aborted) return
+      const table = document.querySelector('.skills-table')
+      if (table) table.scrollTop = previous.top
+    })
     void refreshSkillTranslation()
   })
   onUnmounted(() => {
+    active = false
     channels.dispose()
     translation.dispose()
   })
 
-  return { channels, catalog, translation, discovery, batch, refresh }
+  return { channels, catalog, translation, discovery, batch, refresh, rememberList }
 }
 
 export function useSkillsPage(): SkillsPage {

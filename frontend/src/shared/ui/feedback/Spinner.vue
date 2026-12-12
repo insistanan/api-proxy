@@ -1,7 +1,7 @@
 <template>
   <svg
     role="status"
-    aria-label="加载中"
+    :aria-label="($attrs['aria-label'] as string) || '加载中'"
     viewBox="0 0 24 24"
     class="inline-block animate-spin"
     :class="colorClass(color)"

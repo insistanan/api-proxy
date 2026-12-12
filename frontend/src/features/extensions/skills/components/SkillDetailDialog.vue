@@ -1,5 +1,6 @@
 <template>
   <AppDialog v-model="detailDialog" :title="selectedDisplayName" :description="selectedSkill ? sourceName(selectedSkill.agent) : undefined" size="xl">
+    <p v-if="selectedSkill" class="mb-3 break-all font-mono text-xs text-muted-foreground">{{ selectedSkill.path }}</p>
     <UiAlert v-if="detailError" type="error" class="mb-4">{{ detailError }}</UiAlert>
     <UiAlert v-else type="info" class="mb-4">{{ translationRecommendation }}</UiAlert>
     <div class="mb-4 grid grid-cols-1 gap-3 md:grid-cols-3">

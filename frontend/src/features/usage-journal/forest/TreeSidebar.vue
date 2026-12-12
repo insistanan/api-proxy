@@ -1,7 +1,7 @@
 <template>
   <aside class="absolute inset-x-0 bottom-0 z-20 max-h-[52%] overflow-y-auto border-t border-border bg-popover text-popover-foreground p-4 shadow-lg md:inset-y-0 md:left-auto md:right-0 md:max-h-none md:w-[340px] md:border-l md:border-t-0" aria-label="树木详情" @keydown.esc.stop="emit('close')">
     <header class="flex items-center justify-between gap-2">
-      <div><p class="text-xs text-muted-foreground">{{ labels[tree.kind] }} · {{ conditionNames[tree.condition] }}</p><h3 class="mt-1 text-lg font-semibold">{{ treeName(tree) }}</h3></div>
+      <div><p class="text-xs text-muted-foreground">{{ labels[tree.kind] }} · {{ conditionNames[tree.condition] }}</p><h3 class="mt-1 break-all text-lg font-semibold">{{ treeName(tree) }} <span v-if="dirty" class="text-xs font-normal text-warning">未保存</span></h3></div>
       <UiButton variant="text" :disabled="busy" aria-label="关闭树木详情" @click="emit('close')">关闭</UiButton>
     </header>
     <div class="mx-auto h-36 w-48 md:h-44"><ForestPreview :label="treeName(tree)" :kind="tree.kind" :tree-style="draft.style" :variant="tree.variant" :accessory="draft.accessory" :condition="tree.condition" /></div>
@@ -24,7 +24,7 @@
           <p class="mt-2 text-xs text-muted-foreground">点选后在地图预览，保存后生效。</p>
         </div>
         <p v-if="error" role="alert" class="text-sm text-destructive">{{ error }}</p>
-        <div class="flex flex-wrap justify-between gap-2 border-t border-border pt-3"><UiButton variant="text" @click="emit('move')">换个位置</UiButton><UiButton type="submit" :loading="busy" :disabled="!dirty">保存</UiButton></div>
+        <div class="sticky bottom-0 flex flex-wrap justify-between gap-2 border-t border-border bg-popover py-2"><UiButton variant="text" @click="emit('move')">换个位置</UiButton><UiButton type="submit" :loading="busy" :disabled="!dirty">保存</UiButton></div>
       </fieldset>
     </form>
   </aside>

@@ -55,7 +55,7 @@ export function useMemo() {
     await mutate(async signal => {
       const result = await memoApi.save(entry.id, { ...entry, status, keepAttachments: entry.attachments.map(item => item.id) }, [], signal)
       if (signal.aborted) return
-      store.upsert(result); showToast(`已设为${statusFor(status)?.title}`, 'success')
+      store.upsert(result); showToast(`待办已移至「${statusFor(result.status)?.title}」`, 'success')
     })
   }
   onMounted(load)

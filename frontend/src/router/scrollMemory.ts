@@ -5,7 +5,12 @@ const scrollPositions = new Map<string, number>()
 let activeRestoreCleanup: (() => void) | null = null
 
 export function scrollKeyForRoute(route: Pick<RouteLocationNormalized, 'path' | 'query'>): string {
+  if (route.path === '/settings') {
+    const section = route.query?.section
+    return typeof section === 'string' && section !== 'appearance' ? `/settings?section=${section}` : route.path
+  }
   const tab = route.query?.tab
+  if (route.path === '/conversations' && tab === 'gateway') return route.path
   if (typeof tab === 'string' && tab.trim()) {
     return `${route.path}?tab=${tab.trim()}`
   }
@@ -28,6 +33,7 @@ export function clearSavedScrollPosition(key: string): void {
 }
 
 export function clearAllScrollPositions(): void {
+  cancelPendingScrollRestore()
   scrollPositions.clear()
 }
 

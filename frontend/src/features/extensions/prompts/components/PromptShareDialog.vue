@@ -2,6 +2,15 @@
   <AppDialog :model-value="modelValue" title="分享提示词" :description="`已选择 ${prompts.length} 条，保留标题、正文和标签。`" size="lg" @update:model-value="$emit('update:modelValue', $event)">
     <div class="space-y-4">
       <p class="text-sm text-muted-foreground">分享前请确认内容不含密钥或隐私。接收方可在提示词库中粘贴分享码或导入文件。</p>
+      <details class="text-sm">
+        <summary class="text-primary">核对分享内容（{{ prompts.length }} 条）</summary>
+        <div class="max-h-64 divide-y divide-border overflow-auto">
+          <div v-for="(prompt, index) in prompts" :key="index" class="py-2 [overflow-wrap:anywhere]">
+            <strong>{{ prompt.title }}</strong> · {{ prompt.tags.join('、') }}
+            <p class="whitespace-pre-wrap">{{ prompt.content }}</p>
+          </div>
+        </div>
+      </details>
       <UiAlert v-if="error" type="error">{{ error }}</UiAlert>
       <p v-if="generating" role="status" class="text-sm text-muted-foreground">正在生成分享码…</p>
       <UiTextarea v-else-if="code" :model-value="code" label="分享码" :rows="5" readonly spellcheck="false" />

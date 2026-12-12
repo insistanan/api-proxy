@@ -4,10 +4,13 @@
     :label="label"
     type="password"
     density="comfortable"
-    :placeholder="present ? '当前：' + masked + '（留空则保留）' : placeholder"
+    autocomplete="new-password"
+    persistent-hint
+    :hint="value ? '保存时写入新密钥' : action === 'remove' ? '保存时清除已有密钥' : present ? '留空保留已有密钥' : '未填写密钥'"
+    :placeholder="present ? '已有密钥' : placeholder"
   >
     <template v-if="clearable && present" #append-inner>
-      <UiButton icon="mdi-delete" size="x-small" variant="text" :title="clearLabel" :aria-label="clearLabel" @click.stop="emit('clear')" />
+      <UiButton color="error" size="small" variant="text" :title="clearLabel" :aria-label="clearLabel" @click.stop="emit('clear')">清除</UiButton>
     </template>
   </UiInput>
 </template>
@@ -21,6 +24,7 @@ withDefaults(defineProps<{
   label?: string
   present?: boolean
   masked?: string
+  action?: string
   placeholder?: string
   clearable?: boolean
   clearLabel?: string

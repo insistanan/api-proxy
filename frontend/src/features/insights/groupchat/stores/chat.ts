@@ -49,7 +49,7 @@ export const useGroupchatStore = defineStore('groupchat', () => {
     moreLoading.value = false
     pollCount = 0
   }
-  watch(() => auth.generation, reset)
+  watch(() => auth.generation, reset, { flush: 'sync' })
 
   async function load(full: boolean) {
     if (!auth.isAuthenticated) return

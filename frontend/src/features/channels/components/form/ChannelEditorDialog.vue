@@ -22,8 +22,10 @@ import { useChannelActions } from '@/features/channels/composables/useChannelAct
 import { useChannelStore } from '@/features/channels/stores/channel'
 import { useDialogStore } from '@/features/channels/stores/dialog'
 import { useToast } from '@/shared/composables/useToast'
+import { useAuthStore } from '@/shared/stores/auth'
 
 const router = useRouter()
+const auth = useAuthStore()
 const channelStore = useChannelStore()
 const dialogStore = useDialogStore()
 const { showToast } = useToast()
@@ -34,12 +36,16 @@ async function handleSaveChannel(
   options?: { isQuickAdd?: boolean }
 ) {
   const copying = !!dialogStore.copyingChannel
+  const generation = auth.generation
   const targetType = dialogStore.channelType
   await saveChannel(channel, options, handleAuthError)
+  if (generation !== auth.generation || dialogStore.showAddChannelModal) return
   await refreshVisionChannelPool()
+  if (generation !== auth.generation) return
   if (copying && !dialogStore.showAddChannelModal && targetType !== channelStore.activeTab) {
     try {
-      await router.push(`/channels/${targetType}`)
+      const result = await router.push(`/channels/${targetType}`)
+      if (result) showToast(`渠道已创建，未切换到 ${targetType} 入口`, 'warning')
     } catch (error) {
       showToast(`渠道已创建，但切换协议失败：${error instanceof Error ? error.message : '未知错误'}`, 'warning')
     }

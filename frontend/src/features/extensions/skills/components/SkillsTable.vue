@@ -1,39 +1,5 @@
 <template>
   <UiCard class="skills-list-card">
-    <div v-if="selectedCount > 0" class="batch-bar">
-      <span class="text-sm text-muted-foreground" role="status">已选 {{ selectedCount }} 个 Skill</span>
-      <div class="flex items-center gap-1">
-        <UiButton size="small" variant="tonal" prepend-icon="mdi-account-group-outline" @click="openBatchGroup"
-          >设置分组</UiButton
-        >
-        <TooltipButton
-          text="复制到其他 Agent"
-          icon="mdi-content-copy"
-          :disabled="batchRunning || translationInProgress"
-          :aria-label="`复制 ${selectedCount} 个 Skill 到其他 Agent`"
-          @click="openBatchCopy"
-        />
-        <TooltipButton
-          text="批量翻译选中技能"
-          icon="mdi-translate"
-          color="primary"
-          :disabled="batchRunning || batchStarting || translationInProgress"
-          :aria-label="`批量翻译 ${selectedCount} 个选中的 Skill`"
-          @click="translateSelected"
-        />
-        <span class="mx-1 h-4 w-px bg-border/80" aria-hidden="true"></span>
-        <TooltipButton
-          text="删除选中技能的全部副本"
-          variant="tonal"
-          icon="mdi-delete"
-          color="error"
-          :disabled="batchRunning || translationInProgress"
-          :aria-label="`删除 ${selectedCount} 个选中的 Skill`"
-          @click="openBatchDelete"
-        />
-        <UiButton size="small" variant="outlined" @click="clearSelection">取消选择</UiButton>
-      </div>
-    </div>
     <UiTable class="skills-table">
       <colgroup>
         <col class="select-column" />
@@ -128,24 +94,28 @@
             }}</UiBadge>
           </td>
           <td class="agent-toggles-cell">
-            <div v-if="skill.locationKey === 'project'" class="flex flex-wrap gap-1">
-              <UiBadge
-                v-for="agent in managedAgentItems"
-                :key="agent.key"
-                size="x-small"
-                label
-                :color="isAgentCopyMissing(skill.name, agent.key) ? 'warning' : isAgentEnabled(skill.name, agent.key) ? 'primary' : undefined"
-                :variant="isAgentEnabled(skill.name, agent.key) ? 'flat' : 'outlined'"
-                :prepend-icon="isAgentEnabled(skill.name, agent.key) && !isAgentCopyMissing(skill.name, agent.key) ? 'mdi-check' : undefined"
-                :disabled="togglingKey === `${skill.name}:${agent.key}`"
-                class="agent-toggle-chip"
-                :title="isAgentCopyMissing(skill.name, agent.key)
-                  ? `${agent.label}：已勾选，副本缺失，等待补齐；点击可取消勾选`
-                  : isAgentEnabled(skill.name, agent.key) ? `停用 ${agent.label}` : `启用 ${agent.label}，并用项目版本替换同名目录`"
-                @click="toggleSkillAgent(skill.name, agent.key)"
-              >
-                {{ agent.label }}{{ isAgentCopyMissing(skill.name, agent.key) ? ' · 待补齐' : '' }}
-              </UiBadge>
+            <div v-if="skill.locationKey === 'project'">
+              <button
+type="button" class="toggle-targets text-left text-sm text-primary"
+                :aria-expanded="expanded.has(skill.name)" @click="toggleTargets(skill.name)">
+                {{ expanded.has(skill.name) ? '收起' : '展开' }}客户端 · 已启用 {{ managedAgentItems.filter(agent => isAgentEnabled(skill.name, agent.key)).length }}
+              </button>
+              <div class="agent-targets flex-wrap gap-1" :class="{ expanded: expanded.has(skill.name) }">
+                <button
+                  v-for="agent in managedAgentItems"
+                  :key="agent.key"
+                  type="button"
+                  :disabled="!!togglingKey || loading || !!catalog.error.value"
+                  :aria-pressed="isAgentEnabled(skill.name, agent.key)"
+                  class="agent-toggle-chip rounded-control border border-input px-2 text-xs disabled:opacity-60"
+                  :class="isAgentCopyMissing(skill.name, agent.key) ? 'text-warning' : isAgentEnabled(skill.name, agent.key) ? 'bg-primary text-primary-foreground' : 'text-muted-foreground'"
+                  :title="isAgentEnabled(skill.name, agent.key) ? `停用 ${agent.label}` : `启用 ${agent.label}，并用项目版本替换同名目录`"
+                  @click="toggleSkillAgent(skill.name, agent.key)"
+                >
+                  {{ agent.label }}{{ isAgentCopyMissing(skill.name, agent.key) ? ' · 待补齐' : isAgentEnabled(skill.name, agent.key) ? ' ✓' : '' }}
+                </button>
+              </div>
+              <p v-if="toggleFailure?.name === skill.name" role="alert" class="mt-1 break-words text-xs text-destructive">{{ toggleFailure.message }}</p>
             </div>
             <span v-else class="text-xs text-muted-foreground">—</span>
           </td>
@@ -212,7 +182,7 @@
 </template>
 
 <script setup lang="ts">
-import UiButton from '@/shared/ui/button/Button.vue'
+import { ref } from 'vue'
 import UiCard from '@/shared/ui/card/Card.vue'
 import UiCheckbox from '@/shared/ui/check/Checkbox.vue'
 import UiPagination from '@/shared/ui/data/Pagination.vue'
@@ -226,7 +196,13 @@ import { sourceName } from '@/features/extensions/skills/composables/skillsCatal
 import { skillStateKey } from '@/features/extensions/skills/composables/skillTranslation'
 import { useSkillsPage } from '@/features/extensions/skills/composables/skillsPage'
 
-const { catalog, translation, batch } = useSkillsPage()
+const expanded = ref(new Set<string>())
+function toggleTargets(name: string) {
+  if (expanded.value.has(name)) expanded.value.delete(name)
+  else expanded.value.add(name)
+}
+
+const { catalog, translation } = useSkillsPage()
 const {
   loading,
   filteredSkills,
@@ -242,26 +218,19 @@ const {
   isAgentEnabled,
   isAgentCopyMissing,
   togglingKey,
+  toggleFailure,
   toggleSkillAgent,
   displaySkillName,
   displaySkillDescription,
   openCopy,
   confirmDelete,
   copySkillPath,
-  selectedCount,
-  selectedNames,
   isNameSelected,
   toggleSelectName,
   allVisibleSelected,
-  toggleSelectAllVisible,
-  clearSelection,
-  openBatchGroup,
-  openBatchCopy,
-  openBatchDelete
+  toggleSelectAllVisible
 } = catalog
 const { translationStates, openSkill, translateSkillFromList } = translation
-const { openBatchTranslation } = batch
-const translateSelected = () => openBatchTranslation([...selectedNames.value])
 </script>
 
 <style scoped>
@@ -269,9 +238,6 @@ const translateSelected = () => openBatchTranslation([...selectedNames.value])
 
 .skills-list-card {
   @apply overflow-hidden;
-}
-.batch-bar {
-  @apply flex items-center justify-between flex-wrap gap-3 px-4 py-2 [border-bottom:1px_solid_color-mix(in_srgb,_var(--outline)_20%,_transparent)];
 }
 .select-column {
   width: 3%;
@@ -304,13 +270,13 @@ const translateSelected = () => openBatchTranslation([...selectedNames.value])
   width: 21%;
 }
 .status-cell {
-  @apply whitespace-nowrap;
+  @apply whitespace-normal [overflow-wrap:anywhere];
 }
 .skills-pagination {
   @apply flex items-center justify-between flex-wrap gap-3 [padding:12px_16px] [border-top:1px_solid_color-mix(in_srgb,_var(--outline)_20%,_transparent)];
 }
 .skill-name-button {
-  @apply [background:none] border-0 [color:inherit] cursor-pointer [font:inherit] p-0 text-left no-underline;
+  @apply [overflow-wrap:anywhere] [background:none] border-0 [color:inherit] cursor-pointer [font:inherit] p-0 text-left no-underline;
 }
 .skill-name-button:hover {
   @apply text-primary underline;
@@ -344,6 +310,26 @@ const translateSelected = () => openBatchTranslation([...selectedNames.value])
 }
 .source-chip--active {
   @apply [outline:2px_solid_var(--primary)] [outline-offset:1px];
+}
+.agent-targets { display: flex; }
+.toggle-targets { display: none; }
+@media (max-width: 960px) {
+  .skills-table :deep(table), .skills-table :deep(tbody) { display: block; min-width: 0; }
+  .skills-table :deep(colgroup) { display: none; }
+  .skills-table :deep(thead tr) { display: flex; align-items: center; }
+  .skills-table :deep(thead th:nth-child(n+3)) { display: none; }
+  .skills-table :deep(tbody tr) {
+    display: grid;
+    grid-template-columns: 2.75rem minmax(0, 1fr) auto;
+    border-block-start: 1px solid var(--border);
+  }
+  .skills-table :deep(tbody tr td) { min-width: 0; border: 0; padding: .375rem .5rem; }
+  .skills-table :deep(tbody td:nth-child(1)) { grid-row: 1 / span 3; }
+  .skills-table :deep(tbody td:nth-child(2)), .skills-table :deep(td[colspan]) { grid-column: 2 / -1; }
+  .skills-table :deep(tbody td:nth-child(5)) { grid-column: 2 / -1; }
+  .skills-table :deep(tbody td:nth-child(7)) { grid-column: 2 / -1; white-space: normal; }
+  .toggle-targets { display: block; min-height: 2.5rem; }
+  .agent-targets:not(.expanded) { display: none; }
 }
 @media (max-width: 600px) {
   .skill-description {

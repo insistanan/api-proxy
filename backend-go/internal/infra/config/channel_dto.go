@@ -80,7 +80,7 @@ func ChannelToDTO(up *UpstreamConfig, index int) ChannelDTO {
 	}
 	version := up.HTTPVersion
 	if version == "" {
-		version = HTTPVersionAuto
+		version = HTTPVersion1
 	}
 	return ChannelDTO{
 		CacheKeepalive: up.CacheKeepalive, CacheKeepalivePaused: up.CacheKeepalivePaused,

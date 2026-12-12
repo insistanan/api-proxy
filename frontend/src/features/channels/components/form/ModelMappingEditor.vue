@@ -52,9 +52,7 @@
                     <template #item="{ element: target }">
                       <UiBadge
                         size="x-small"
-                        closable
                         :color="isChannelUnavailable(source, target) ? 'warning' : undefined"
-                        @click:close.stop="removeTarget(source, target)"
                       >
                         <UiIcon size="12" class="mapping-target-drag-handle mr-1" title="拖拽调整优先级">
                           mdi-drag-vertical
@@ -63,6 +61,16 @@
                         <span v-if="allowTargetChannel && getTargetChannelId(source, target)" class="text-xs ml-1">
                           @ {{ getTargetChannelLabel(source, target) }}
                         </span>
+                        <button
+                          type="button"
+                          class="mapping-target-remove ml-1 inline-flex items-center"
+                          title="删除该目标"
+                          @mousedown.stop
+                          @touchstart.stop
+                          @click.stop="removeTarget(source, target)"
+                        >
+                          <UiIcon size="12">mdi-close</UiIcon>
+                        </button>
                       </UiBadge>
                     </template>
                   </draggable>

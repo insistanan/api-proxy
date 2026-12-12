@@ -16,7 +16,10 @@
       <summary>按内容块浏览 · {{ snapshot.items.length }} 项{{ snapshot.itemsLimited ? '（仅列出前 256 项）' : '' }}</summary>
       <template v-if="browseOpen">
         <UiSelect v-model="selectedPath" :items="itemChoices" label="选择指令、工具定义或消息内容" class="mb-3" />
-        <JsonBodyPane :body="selectedBody" title="上下文内容块" :meta="selectedPath" wrap />
+        <p v-if="!selectedPath" role="status">请选择内容块</p>
+        <p v-else-if="!body" role="status">此次调用没有保存正文</p>
+        <p v-else-if="selection.error" role="alert" class="text-destructive">{{ selection.error }}</p>
+        <JsonBodyPane v-else :body="selection.body" title="上下文内容块" :meta="selectedPath" wrap />
       </template>
     </details>
   </section>
@@ -34,16 +37,16 @@ const browseOpen = ref(false)
 const selectedPath = ref('')
 const completenessLabel = computed(() => ({ captured: '已保存正文（媒体已省略）', summary: '尾部摘要', unavailable: '不可用' })[props.snapshot.completeness])
 const itemChoices = computed(() => (props.snapshot.items || []).map(item => ({ title: `${contextKind(item.kind).label} · ${item.path} · ${estimatedLabel(item.estimatedTokens)}`, value: item.path })))
-const selectedBody = computed(() => {
-  if (!browseOpen.value || !selectedPath.value) return ''
+const selection = computed(() => {
+  if (!browseOpen.value || !selectedPath.value || !props.body) return {}
   try {
     let value: unknown = JSON.parse(props.body)
     for (const key of selectedPath.value.split('.')) {
-      if (!value || typeof value !== 'object' || !Object.prototype.hasOwnProperty.call(value, key)) return '对应内容未保存在此正文中'
+      if (!value || typeof value !== 'object' || !Object.prototype.hasOwnProperty.call(value, key)) return { error: '对应内容未保存在此正文中' }
       value = (value as Record<string, unknown>)[key]
     }
-    return JSON.stringify(value, null, 2) ?? '对应内容为空'
-  } catch { return '正文不是完整 JSON，无法定位内容块' }
+    return { body: JSON.stringify(value, null, 2) }
+  } catch { return { error: '正文不是完整 JSON，无法定位内容块' } }
 })
 watch(() => props.snapshot, () => { selectedPath.value = props.snapshot.items?.[0]?.path || '' }, { immediate: true })
 </script>

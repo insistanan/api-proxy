@@ -8,7 +8,7 @@
       </div>
     </div>
     <UiAlert v-if="error" type="error">{{ error }} <UiButton size="small" variant="text" @click="load">重试</UiButton></UiAlert>
-    <p v-else-if="!overview">{{ loading ? '正在读取会话摘要…' : '暂无趋势数据' }}</p>
+    <p v-else-if="!overview" role="status">{{ loading ? '正在读取会话摘要…' : '暂无趋势数据' }}</p>
     <p v-else-if="overview.calls === 0">暂无会话日志，记录可能尚未生成或已清理。</p>
     <template v-if="overview && overview.calls > 0">
       <template v-if="overview.knownCalls">
@@ -35,7 +35,7 @@
             <div class="trend-chart-heading"><strong>上下文变化</strong><span>{{ overview.bucketSize > 1 ? `按轮次 · 每组最多 ${overview.bucketSize} 轮 · 组内峰值` : '按轮次 · 每轮一次网关调用' }}</span></div>
             <apexchart type="bar" :height="fullscreen ? 320 : 190" :options="chartOptions" :series="series" @data-point-selection="selectPoint" />
             <div class="trend-selection">
-              <UiSelect v-model="selectedPointIndex" :items="pointItems" label="选择趋势点" clearable />
+              <UiSelect v-model="selectedPointIndex" :items="pointItems" label="选择轮次或时段" clearable />
               <UiButton size="small" variant="tonal" color="primary" :disabled="!selectedPoint?.requestId" @click="selectedPoint?.requestId && emit('locate', selectedPoint.requestId)">定位调用</UiButton>
             </div>
             <p v-if="selectedDelta != null" class="trend-delta" :class="selectedDelta > 0 ? 'delta-up' : selectedDelta < 0 ? 'delta-down' : ''">

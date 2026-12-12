@@ -369,7 +369,7 @@ const loadDecisions = async () => {
 }
 
 const applyGateDecision = async (entry: BlockedLogEntry, decision: 'allow' | 'block') => {
-  if (!entry.conversationId || !entry.commandHash) return
+  if (updatingDecision.value || !entry.conversationId || !entry.commandHash) return
   updatingDecision.value = true
   error.value = ''
   try {
@@ -389,7 +389,7 @@ const applyGateDecision = async (entry: BlockedLogEntry, decision: 'allow' | 'bl
 }
 
 const removeGateDecision = async (entry: BlockedLogEntry) => {
-  if (!entry.conversationId || !entry.commandHash) return
+  if (updatingDecision.value || !entry.conversationId || !entry.commandHash) return
   updatingDecision.value = true
   error.value = ''
   try {
@@ -417,7 +417,13 @@ watch(pageSize, () => {
   else page.value = 1
 })
 
+function refreshDecisions() {
+  void loadLogs()
+  void loadDecisions()
+}
+onUnmounted(() => window.removeEventListener('gate-decided', refreshDecisions))
 onMounted(() => {
+  window.addEventListener('gate-decided', refreshDecisions)
   void loadLogs()
   void loadDecisions()
 })

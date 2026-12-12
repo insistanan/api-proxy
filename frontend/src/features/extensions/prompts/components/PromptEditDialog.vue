@@ -2,10 +2,14 @@
   <AppDialog :model-value="modelValue" :title="entry ? '编辑提示词' : '新建提示词'" size="lg" :busy="saving" :confirm="{ text: '保存提示词', loading: saving, disabled: !dirty || !draft.title.trim() || [...draft.title.trim()].length > 200 || !draft.content.trim() }" @update:model-value="close" @confirm="save">
     <div class="space-y-4">
       <UiAlert v-if="error" type="error">{{ error }}</UiAlert>
-      <UiInput v-model="draft.title" label="标题" placeholder="例如：Go 代码审查" :hint="`${[...draft.title.trim()].length} / 200 字符`" :error-messages="[...draft.title.trim()].length > 200 ? '标题最多 200 个字符' : undefined" />
-      <UiInput v-model="tagsText" label="标签（可选，用中文或英文逗号分隔）" placeholder="代码审查，Go" />
-      <UiTextarea v-model="draft.content" label="提示词正文" :rows="14" spellcheck="false" />
-      <label class="flex min-h-11 items-center gap-2 text-sm"><input v-model="draft.pinned" type="checkbox" class="size-4 accent-primary" />置顶这条提示词</label>
+      <UiInput v-model="draft.title" :disabled="saving" label="标题" placeholder="例如：Go 代码审查" :hint="`${[...draft.title.trim()].length} / 200 字符`" :error-messages="[...draft.title.trim()].length > 200 ? '标题最多 200 个字符' : undefined" />
+      <UiInput v-model="tagsText" :disabled="saving" label="标签（可选，用中文或英文逗号分隔）" placeholder="代码审查，Go" />
+      <UiTextarea v-model="draft.content" :disabled="saving" label="提示词正文" :rows="14" spellcheck="false" />
+      <details v-if="draft.content" class="text-sm">
+        <summary class="text-primary">预览正文</summary>
+        <p class="mt-2 max-h-60 overflow-auto whitespace-pre-wrap [overflow-wrap:anywhere]">{{ draft.content }}</p>
+      </details>
+      <label class="flex min-h-11 items-center gap-2 text-sm"><input v-model="draft.pinned" :disabled="saving" type="checkbox" class="size-4 accent-primary" />置顶这条提示词</label>
     </div>
 
   </AppDialog>

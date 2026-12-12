@@ -10,12 +10,12 @@
       :size="18"
       class="mt-0.5"
     />
-    <div class="ui-alert-content min-w-0 flex-1 break-words">
+    <div class="ui-alert-content min-w-0 flex-1 [overflow-wrap:anywhere]">
       <strong v-if="title" class="block">{{ title }}</strong
       ><slot></slot>
     </div>
     <slot name="append"></slot
-    ><button v-if="closable" type="button" aria-label="关闭提示" @click="emit('click:close')">
+    ><button v-if="closable" type="button" aria-label="关闭提示" class="grid size-8 place-items-center" @click="emit('click:close')">
       <Icon icon="mdi-close" :size="16" />
     </button>
   </div>

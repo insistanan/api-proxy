@@ -8,7 +8,9 @@
       <UiButton variant="tonal" prepend-icon="mdi-refresh" :loading="logs.listLoading" @click="logs.refresh()">刷新</UiButton>
     </div>
     <UiAlert v-if="logs.listError" type="error">{{ logs.listError }}</UiAlert>
-    <UiAlert v-if="locateError" type="error">{{ locateError }}</UiAlert>
+    <UiAlert v-if="locateError" type="error">{{ locateError }}
+      <UiButton v-if="highlightRequestId" variant="text" @click="emit('back')">返回请求日志</UiButton>
+    </UiAlert>
     <div class="system-layout">
       <aside class="system-list" aria-label="日志会话列表">
         <div class="system-list-heading"><strong>历史会话</strong><span>{{ logs.conversations.length }} / {{ logs.totalConversations ?? '—' }}</span></div>

@@ -2,11 +2,12 @@
   <section aria-labelledby="search-settings-title">
     <div class="section-heading flex flex-wrap items-center justify-between gap-2">
       <h2 id="search-settings-title" class="text-lg font-bold">联网搜索</h2>
-      <UiButton variant="outlined" size="small" to="/channels/search" prepend-icon="mdi-cog">管理搜索渠道</UiButton>
+      <UiButton variant="outlined" size="small" to="/channels/search" target="_blank" rel="noopener" prepend-icon="mdi-cog">管理搜索渠道（新标签页）</UiButton>
     </div>
     <UiAlert v-if="notice" :type="notice.type" class="mb-4">{{ notice.message }}</UiAlert>
     <p v-if="loading" role="status">正在读取搜索渠道…</p>
     <UiForm v-else-if="draft" @submit.prevent="save">
+      <p class="mb-3 text-sm text-muted-foreground">搜索与正文读取可分别指定渠道。关闭管理标签页后，在此核对修改。</p>
       <div class="grid gap-4 md:grid-cols-2">
         <UiSelect v-model="draft.defaultSearchId" label="默认搜索渠道" :items="choices('search')" item-title="title" item-value="value" />
         <UiSelect v-model="draft.defaultReadId" label="默认正文读取渠道" :items="choices('read')" item-title="title" item-value="value" />

@@ -1,5 +1,5 @@
 <template>
-  <div class="empty-state" :class="`empty-state--${variant}`">
+  <div role="status" class="empty-state" :class="`empty-state--${variant}`">
     <span v-if="icon" class="empty-state__icon"><UiIcon :size="variant === 'inline' ? 20 : 26">{{ icon }}</UiIcon></span>
     <p class="empty-state__title">{{ title }}</p>
     <p v-if="description" class="empty-state__desc">{{ description }}</p>
@@ -33,5 +33,5 @@ withDefaults(defineProps<{
 .empty-state__title { @apply m-0 text-foreground [font-size:0.9375rem] font-semibold [line-height:1.5]; }
 .empty-state--inline .empty-state__title { @apply [font-size:0.875rem] font-medium; }
 .empty-state__desc { @apply [max-width:42ch] [margin:6px_0_0] [font-size:0.8125rem] [line-height:1.65]; }
-.empty-state__action { @apply mt-4 flex items-center gap-2; }
+.empty-state__action { @apply mt-4 flex flex-wrap justify-center items-center gap-2; }
 </style>

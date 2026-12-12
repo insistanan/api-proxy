@@ -52,8 +52,9 @@ export function useClientConfig<T>(options: ClientConfigOptions<T>) {
     if (!busy.value) await reload(false)
   }
 
-  // 子面板独立写入后静默刷新：不切换 loading（避免整页卸载重建），有未保存草稿时只更新 settings。
+  // 子面板写入后保留未提交的连接草稿，阻止旧修订再次写入。
   async function refresh(): Promise<boolean> {
+    loading.value = true
     try {
       const loaded = await options.read()
       settings.value = loaded
@@ -65,8 +66,10 @@ export function useClientConfig<T>(options: ClientConfigOptions<T>) {
       return true
     } catch (cause) {
       reloadRequired.value = true
-      showToast(apiErrorText(cause), 'warning')
+      showToast('已写入，重新读取配置失败。' + apiErrorText(cause), 'warning')
       return false
+    } finally {
+      loading.value = false
     }
   }
 

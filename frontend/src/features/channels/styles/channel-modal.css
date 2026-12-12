@@ -11,7 +11,7 @@
 
 /* 快速添加模式样式 */
 .quick-channel-fields {
-  @apply grid gap-5 mt-5;
+  @apply grid gap-3 mt-3 md:grid-cols-2;
 }
 
 .quick-input-textarea :deep(textarea) {
@@ -55,7 +55,7 @@
   @apply shrink-0 flex-wrap px-6 py-5 border-b border-border/70 whitespace-normal;
 }
 .dialog-card-header > .grow { @apply min-w-0; }
-.header-actions { @apply ms-auto shrink-0 flex-wrap justify-end; }
+.header-actions { @apply ms-auto max-w-full flex-wrap justify-end; }
 
 .dialog-card-subtitle { @apply mt-1 [line-height:1.5]; }
 

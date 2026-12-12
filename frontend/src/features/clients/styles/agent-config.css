@@ -45,9 +45,7 @@
   @apply overflow-hidden border-border!;
 }
 
-.agent-config-page .provider-list-card {
-  @apply min-h-90;
-}
+.agent-config-page .provider-list-card { @apply min-h-0; }
 
 .agent-config-page .provider-list-card .ui-list-item {
   @apply min-h-13 mx-2 my-1 w-auto;
@@ -58,7 +56,7 @@
 }
 
 .agent-config-panel-header {
-  @apply flex flex-wrap items-center justify-between gap-3 min-h-15 px-5 py-3.5 bg-muted/20;
+  @apply flex flex-wrap items-center justify-between gap-3 min-h-12 px-4 py-2 bg-muted/20;
 }
 
 .agent-config-panel-title {
@@ -77,12 +75,15 @@
   @apply flex items-center gap-2 mb-3 text-primary text-sm font-semibold;
 }
 
-.agent-config-page .empty-editor {
-  @apply min-h-97.5;
-}
+.agent-config-page .empty-editor { @apply min-h-48; }
 
 .agent-config-page .model-panels .ui-accordion-item {
   @apply mb-2 [border-color:color-mix(in_srgb,_var(--outline)_24%,_transparent)]!;
+}
+
+.agent-config-page details:has([aria-invalid=true]) > summary::after {
+  content: "请检查";
+  @apply shrink-0 text-sm text-destructive;
 }
 
 .agent-config-tabs {
@@ -95,9 +96,18 @@
 
 /* 侧栏占用的宽度也计入断点，避免窗口较宽但编辑区仍然拥挤。 */
 @container client-config (max-width: 1000px) {
-  .agent-provider-layout > .grid > div { @apply [flex:0_0_100%] max-w-full; }
-  .agent-config-page .provider-list-card { @apply min-h-0; }
   .provider-list-card .ui-list { @apply max-h-70 overflow-y-auto; }
+}
+
+@container client-config (min-width: 52rem) {
+  .agent-config-page .agent-connection .ui-field-root:has(> label) {
+    display: grid;
+    grid-template-columns: 10rem minmax(0, 40rem);
+    column-gap: 1rem;
+    align-items: center;
+  }
+  .agent-connection .ui-field-root > label { @apply mb-0 break-all text-sm; }
+  .agent-connection .ui-field-root > p { grid-column: 2; }
 }
 
 @media (max-width: 600px) {

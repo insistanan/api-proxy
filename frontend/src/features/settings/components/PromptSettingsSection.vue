@@ -5,12 +5,13 @@
         <h2 id="prompts-settings-title" class="text-lg font-bold">通用提示词</h2>
         <!-- 集中维护带版本号的全局提示词，可一键写入各智能体客户端的提示词文件 -->
       </div>
-      <UiBadge v-if="promptActiveVersion" size="small" color="success" label>
+      <UiBadge v-if="savedActiveVersion" size="small" color="success" label>
         <UiIcon start size="12">mdi-check-circle</UiIcon>
-        生效版本：{{ promptActiveVersion }}
+        生效版本 · {{ savedActiveVersion }}
       </UiBadge>
     </div>
 
+    <p v-if="savedActiveVersion !== promptActiveVersion" class="mb-3 text-sm text-warning">保存后生效 · {{ promptActiveVersion || '不指定版本' }}</p>
     <UiAlert v-if="promptNotice" :type="promptNotice.type" class="mb-5">
       {{ promptNotice.message }}
     </UiAlert>
@@ -21,7 +22,7 @@
         :items="promptEntries"
         :item-title="promptEntryTitle"
         return-object
-        label="版本"
+        label="编辑版本"
         class="prompt-version-select"
       />
       <UiButton size="small" variant="tonal" color="primary" prepend-icon="mdi-plus" @click="addPromptVersion">
@@ -61,7 +62,7 @@
     </div>
 
     <p class="text-xs text-muted-foreground -mt-2 mb-5">
-      「应用到所有 Agent」会把当前选中版本的正文写入 Claude Code、Codex、OpenCode、pi、DSH、Antigravity 的全局提示词文件。
+      保存版本库不会修改客户端文件。「应用到所有 Agent」会把当前正文（含未保存修改）立即写入 Claude Code、Codex、OpenCode、pi、DSH、Antigravity 的全局提示词文件。
     </p>
 
     <template v-if="selectedPromptEntry">
@@ -128,6 +129,7 @@ const props = defineProps<{ editor: ReturnType<typeof usePromptSettings> }>()
 const { askConfirm, dialog: confirmDialog } = useConfirm()
 const {
   promptEntries,
+  savedActiveVersion,
   promptActiveVersion,
   selectedPromptEntry,
   promptNotice,

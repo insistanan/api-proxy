@@ -39,6 +39,16 @@ function setupCalendar(active = [0, 13], reduced = false) {
 }
 
 describe('用量日历小蛇', () => {
+  it('票据切换选中日后同步日期说明、按下状态与键盘入口', async () => {
+    const env = setupCalendar([], true)
+    env.props.selected = '2026-01-14'
+    await nextTick()
+    const selected = env.host.querySelector('[data-date="2026-01-14"]')
+    expect(selected?.getAttribute('aria-pressed')).toBe('true')
+    expect(selected?.getAttribute('tabindex')).toBe('0')
+    expect(env.host.querySelector('[data-date="2026-01-01"]')?.getAttribute('aria-pressed')).toBe('false')
+    expect(env.host.textContent).toContain('已选 2026-01-14')
+  })
   it('吃完后停止调度，不自动清空用量再循环播放', async () => {
     const env = setupCalendar()
     await env.tick(1000)

@@ -202,7 +202,8 @@ export function createTranslationCatalog() {
   const loadTranslationModels = async (channelKey: string | null, state: TranslationState) => {
     const requestId = (translationModelRequestIds.get(state) || 0) + 1
     translationModelRequestIds.set(state, requestId)
-    const channel = channelKey ? translationChannelByKey(channelKey)?.channel : undefined
+    const entry = channelKey ? translationChannelByKey(channelKey) : undefined
+    const channel = entry?.channel
     state.modelOptions = []
     state.modelsError = ''
     state.modelsLoading = false
@@ -232,6 +233,8 @@ export function createTranslationCatalog() {
     try {
       const result = await fetchUpstreamModels(baseUrls[0], apiKey, channel.serviceType, {
         baseUrls,
+        channelType: entry.protocol,
+        clientIdentityMode: channel.clientIdentityMode,
         insecureSkipVerify: channel.insecureSkipVerify,
         httpVersion: channel.httpVersion,
         proxyMode: channel.proxyMode,

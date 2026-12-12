@@ -165,3 +165,12 @@
     --frost-dialog-blur: 0px;
   }
 }
+
+/* 透明度仍作用于外层，阅读区和输入区保留独立底色。 */
+:root, .theme-preview {
+  --reading-surface: color-mix(in srgb, var(--surface) 94%, var(--background));
+}
+:is(.ui-table, .ui-table-scroll, .drawer-content, .markdown-body, [role="alert"], .panel-surface canvas) {
+  background-color: var(--reading-surface);
+}
+.field-surface { background-color: color-mix(in srgb, var(--field-surface) 25%, var(--popover)); }

@@ -9,7 +9,7 @@
     <UiCard class="flex h-full min-h-0 flex-col overflow-hidden rounded-none dialog-card-shell">
       <header class="dialog-card-header flex shrink-0 items-center justify-between gap-4 border-b border-border px-4 py-3 md:pl-6">
         <DialogTitle :id="titleId" as="h2" class="text-lg font-semibold">{{ protocolLabel }} 模型列表</DialogTitle>
-        <UiButton icon="mdi-close" variant="text" aria-label="关闭模型列表" @click="open = false" />
+        <UiButton icon="mdi-close" variant="text" :aria-label="`返回 ${protocolLabel} 渠道`" @click="open = false" />
       </header>
       <ModelAvailabilityPanel v-if="open" :channel-type="channelType" :channels="channels" />
     </UiCard>

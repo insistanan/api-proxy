@@ -24,4 +24,10 @@ describe('scrollMemory', () => {
     saveScrollPosition('/logs', -20)
     expect(getSavedScrollPosition('/logs')).toBe(0)
   })
+
+  it('分开设置分类并将默认页签与无参数入口合并', () => {
+    expect(scrollKeyForRoute({ path: '/settings', query: { section: 'network' } })).toBe('/settings?section=network')
+    expect(scrollKeyForRoute({ path: '/settings', query: { section: 'appearance' } })).toBe('/settings')
+    expect(scrollKeyForRoute({ path: '/conversations', query: { tab: 'gateway' } })).toBe('/conversations')
+  })
 })

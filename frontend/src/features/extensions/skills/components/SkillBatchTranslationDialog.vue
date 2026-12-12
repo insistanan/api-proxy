@@ -1,18 +1,22 @@
 <template>
   <AppDialog
-v-model="batchDialog" :title="batchNames ? `批量翻译选中的 ${batchNames.length} 个技能` : '批量翻译项目技能'" size="md"
+    v-model="batchDialog" :busy="batchStarting" :title="batchNames ? `批量翻译选中的 ${batchNames.length} 个技能` : '批量翻译项目技能'" size="md"
     :confirm="{ text: '后台翻译', disabled: !batchChannel || !batchModel || !batchTargets.length || translationInProgress || batchRunning, loading: batchStarting }" cancel-text="关闭" @confirm="translateAllSkills"
   >
     <p class="mb-4 text-sm text-muted-foreground">
       将在后台翻译 {{ batchTargets.length }} 项尚无译文的项目技能。关闭页面不会中断任务，失败项不会自动重试。
     </p>
+    <details v-if="batchTargets.length" class="mb-3 text-sm">
+      <summary>核对翻译范围（{{ batchTargets.length }} 项）</summary>
+      <p class="max-h-32 overflow-auto break-all">{{ batchTargets.map(item => item.name).join('、') }}</p>
+    </details>
     <UiSelect
       v-model="batchChannel"
       :items="translationChannelOptions"
       item-title="title"
       item-value="value"
       label="翻译协议 / 渠道"
-      :disabled="batchRunning"
+      :disabled="batchRunning || batchStarting"
     />
     <UiSelect
       v-model="batchModel"
@@ -22,7 +26,7 @@ v-model="batchDialog" :title="batchNames ? `批量翻译选中的 ${batchNames.l
       item-title="title"
       item-value="value"
       label="翻译模型"
-      :disabled="batchRunning"
+      :disabled="batchRunning || batchStarting"
       :loading="batchConfigLoading"
       :error-messages="!batchModel ? batchConfigError || undefined : undefined"
     />

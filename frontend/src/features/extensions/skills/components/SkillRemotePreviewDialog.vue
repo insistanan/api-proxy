@@ -4,6 +4,7 @@
     :title="`安装 ${remotePreview?.name || ''}`"
     :description="remotePreview?.source"
     size="lg"
+    cancel-text="返回检索结果"
     :busy="remoteInstalling"
     :confirm="{ text: '安装', disabled: !remotePreview }" @confirm="installRemote"
   >
@@ -50,13 +51,16 @@
       class="mt-4"
       :disabled="remoteInstalling"
     />
+    <p v-if="existing.length" class="my-3 text-sm text-warning">
+      检测到同名副本 · {{ existing.map(item => item.agent).join('、') }}
+    </p>
     <UiAlert type="warning" class="mb-4"
       >安装到项目 Skills 目录，并更新已勾选的客户端副本。安装会整目录替换同名 Skill；预览过期后需重新预览。远程脚本仅保存为文件。</UiAlert
     >
     <div v-if="remotePreview" class="file-list">
       <div class="text-xs text-muted-foreground mb-2">将安装的文件</div>
       <div v-for="file in remotePreview.files" :key="file.path" class="flex justify-between text-sm">
-        <code>{{ file.path }}</code
+        <code class="min-w-0 break-all">{{ file.path }}</code
         ><span class="text-muted-foreground">{{ formatBytes(file.size) }}</span>
       </div>
     </div>
@@ -77,6 +81,7 @@ const { discovery, catalog } = useSkillsPage()
 const { remotePreviewDialog, remotePreview, remoteTargets, remoteGroup, remoteError, remoteInstalling, installRemote } =
   discovery
 const { extraInstallLocations, groupOptions } = catalog
+const existing = computed(() => catalog.skills.value.filter(item => item.name === remotePreview.value?.name))
 // 只列已有分组，「全部分组」是筛选专用项；新建组名通过 creatable 直接输入
 const existingGroupOptions = computed(() => groupOptions.value.filter(option => option.value !== ''))
 </script>

@@ -1,7 +1,7 @@
 <template>
   <section aria-labelledby="official-skills-heading">
     <h2 id="official-skills-heading" class="mb-5 text-lg font-bold">官方 Skill 设置</h2>
-    <div class="space-y-8">
+    <div class="space-y-6 divide-y divide-border">
       <OfficialSettingsSection v-for="skill in skills" :key="skill.id" :editor="skill.editor" :title="skill.title" :saving="saving" />
     </div>
   </section>
@@ -27,6 +27,7 @@ function positionSkill() {
   if (!skill) return
   const heading = document.getElementById(route.hash.slice(1))
   if (!heading) return
+  heading.focus({ preventScroll: true })
   heading.scrollIntoView({ block: 'start' })
   positioned = route.hash
 }

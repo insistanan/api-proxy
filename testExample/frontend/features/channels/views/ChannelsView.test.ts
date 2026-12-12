@@ -8,6 +8,7 @@ import type { Channel } from '@/types'
 import { channelsApi } from '@/api/channels'
 import { useDialogStore } from '@/features/channels/stores/dialog'
 import { useChannelStore } from '@/features/channels/stores/channel'
+import { useToast } from '@/shared/composables/useToast'
 import ChannelsView from '@/features/channels/views/ChannelsView.vue'
 import ChannelEditorDialog from '@/features/channels/components/form/ChannelEditorDialog.vue'
 import type { useConfirm } from '@/shared/composables/useConfirm'
@@ -74,6 +75,22 @@ describe('复制渠道保存', () => {
     expect(push).toHaveBeenCalledExactlyOnceWith('/channels/chat')
     expect(dialog.showAddChannelModal).toBe(false)
     expect(source.poolId).toBe('source-pool')
+  })
+
+  it('复制已写入但导航受阻时提示目标协议，不再次创建', async () => {
+    const { state, store } = await setupView()
+    ;(state.copyChannel as (channel: Channel) => void)(source)
+    const dialog = useDialogStore()
+    dialog.channelType = 'chat'
+    const save = vi.spyOn(store, 'saveChannel').mockResolvedValue({ message: '渠道添加成功' })
+    push.mockResolvedValueOnce(new Error('导航已中止'))
+    const { toasts, clearToasts } = useToast()
+    clearToasts()
+    await saveFromDialog(payload)
+    expect(save).toHaveBeenCalledOnce()
+    expect(dialog.showAddChannelModal).toBe(false)
+    expect(toasts.value.some(item => item.type === 'warning' && item.message.includes('chat'))).toBe(true)
+    clearToasts()
   })
 
   it('保存失败保留复制弹窗与目标协议，不跳转', async () => {

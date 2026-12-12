@@ -9,18 +9,18 @@
         <div><h2 class="font-serif text-2xl font-semibold">我的森林</h2><p class="mt-1 text-sm text-muted-foreground">{{ formatNumber(totalTrees) }} 棵树 · 由用量积累、专注和休息获得</p>
           <button v-if="careTrees.length" class="mt-2 min-h-10 text-sm text-warning underline underline-offset-4" :disabled="saving" @click="nextCare">{{ careCounts.damaged }} 棵待照料 · {{ careCounts.destroyed }} 处待重种 →</button>
         </div>
-        <div class="flex flex-wrap items-center gap-2"><UiButton variant="text" @click="leaveFor(() => emit('collection'))">Lv. {{ world.level }} · 成就</UiButton><UiButton variant="outlined" @click="timerOpen = true">{{ timer?.mode ? '查看计时' : '专注与休息计时' }}</UiButton></div>
+        <div class="flex flex-wrap items-center gap-2"><UiButton variant="text" @click="leaveFor(() => emit('collection'))">Lv. {{ world.level }} · 成就</UiButton><UiButton variant="outlined" @click="timerOpen = true">{{ timer?.mode ? '查看计时' : timer?.waitStarted ? '正在等待 Agent' : '专注与休息计时' }}</UiButton></div>
       </header>
       <p v-if="world.catchingUp" role="status" class="text-xs text-muted-foreground">正在同步森林成长记录…</p>
       <UiAlert v-if="world.syncIssue" type="warning">森林更新暂时遇到问题，请稍后刷新。</UiAlert>
-      <AutoBreakBanner />
+      <AutoBreakBanner v-if="!timerOpen" />
       <div class="panel-surface overflow-hidden">
         <div class="flex flex-wrap items-center justify-between gap-2 border-b border-border p-3"><p class="text-sm text-muted-foreground">点击树木查看详情、修改外观或移动位置</p><div class="flex gap-2"><UiButton size="small" variant="text" @click="directoryOpen = true">树木列表</UiButton><UiButton v-if="world.latest" size="small" variant="text" :disabled="saving" @click="locate(world.latest.id)">定位最新树木</UiButton></div></div>
         <div v-if="equip" class="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted p-3 text-sm" role="status"><span>为「{{ equip.name }}」选一棵树，预览后保存</span><UiButton variant="text" size="small" :disabled="saving" @click="cancelEquip">取消佩戴</UiButton></div>
-        <div v-if="moving" class="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted p-3 text-sm" role="status"><span>{{ placementError || '点击选落点，或拖动这棵树；双指仍可浏览地图。' }}</span><div class="flex gap-2"><UiButton size="small" :disabled="saving || !placing || !!placementError" @click="commitPosition">确认放置</UiButton><UiButton size="small" variant="text" :disabled="saving" @click="cancelMove">取消</UiButton></div></div>
-        <div class="relative h-[min(var(--forest-height),72svh)] min-h-[280px]" :style="{ '--forest-height': `${forestHeight(scene?.trees.length ?? 0)}px` }">
+        <div v-if="moving" class="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted p-3 text-sm" role="status"><span>{{ placementError || '点击地图或用方向键调整落点，确认放置后保存。' }}</span><div class="flex gap-2"><UiButton size="small" :disabled="saving || !placing || !!placementError" :loading="saving" @click="commitPosition">确认放置</UiButton><UiButton size="small" variant="text" :disabled="saving" @click="cancelMove">取消</UiButton></div></div>
+        <div class="relative h-[min(var(--forest-height),72svh)] min-h-[320px]" :style="{ '--forest-height': `${forestHeight(scene?.trees.length ?? 0)}px` }">
           <ForestCanvas v-if="scene" ref="map" :scene="scene" :selected="selectedId" :preview="preview" :moving="moving" :placing="placing" :busy="saving" @select="chooseTree" @place="placing = $event" @commit="commitPosition" @cancel="cancelMove" />
-          <p v-else role="status" class="p-12 text-center text-muted-foreground">正在展开森林…</p>
+          <p v-else-if="!loadError" role="status" class="p-12 text-center text-muted-foreground">正在展开森林…</p>
           <div v-if="scene && !scene.trees.length" class="pointer-events-none absolute inset-x-6 top-24 mx-auto max-w-sm rounded-card bg-popover/95 p-5 text-center"><h3 class="text-lg font-semibold">还没有树木</h3><p class="mt-2 text-sm text-muted-foreground">积累用量，或完成专注与休息计时，即可获得树木。下方可查看生长进度。</p></div>
           <TreeSidebar v-if="selected && !moving" v-model:draft="draft" :tree="selected" :world="world" :dirty="dirty" :busy="saving" :error="operationError" :time-zone="timeZone" @close="chooseTree()" @save="saveTree" @move="startMove" @recover="recover" @shop="leaveFor(() => emit('shop'))" />
         </div>
@@ -29,7 +29,7 @@
       </div>
     </template>
     <AppDialog v-model="timerOpen" title="专注与休息计时"><ForestTimer @changed="refresh()" /></AppDialog>
-    <AppDialog v-model="directoryOpen" title="寻找一棵树"><TreeList v-if="scene" :trees="scene.trees" :accessories="accessories" @select="chooseFromList" /></AppDialog>
+    <AppDialog v-model="directoryOpen" title="寻找一棵树"><TreeList v-if="scene" :trees="scene.trees" :selected="selectedId" :accessories="accessories" @select="chooseFromList" /></AppDialog>
   </section>
 </template>
 <script setup lang="ts">
@@ -108,7 +108,14 @@ function chooseTree(tree?: ForestTree) {
   if (tree?.id === selectedId.value) return
   leaveFor(() => select(tree))
 }
-function chooseFromList(tree: ForestTree) { leaveFor(() => { directoryOpen.value = false; select(tree) }) }
+function chooseFromList(tree: ForestTree) {
+  if (tree.id === selectedId.value) {
+    directoryOpen.value = false
+    map.value?.flyTo(tree)
+    return
+  }
+  leaveFor(() => { directoryOpen.value = false; select(tree) })
+}
 async function locate(id: number) {
   try {
     if (!scene.value?.trees.some(tree => tree.id === id)) await forest.loadScene(true)
@@ -155,7 +162,7 @@ async function mutate(action: () => Promise<unknown>, done?: () => Promise<void>
 }
 async function saveTree() {
   const tree = selected.value
-  if (!tree) return
+  if (!tree || !dirty.value) return
   const saved = await mutate(() => forestApi.treeEdit(tree.id, { ...draft.value, name: draft.value.name.trim() }))
   if (saved) {
     await nextTick()
@@ -167,7 +174,15 @@ function recover() {
   const tree = selected.value
   if (tree) leaveFor(() => { void mutate(() => forestApi.recover(tree), () => { select() }) })
 }
-function startMove() { leaveFor(() => { if (selected.value) { resetDraft(selected.value); moving.value = true; placing.value = { x: selected.value.x, y: selected.value.y } } }) }
+function startMove() {
+  leaveFor(() => {
+    if (!selected.value) return
+    resetDraft(selected.value)
+    moving.value = true
+    placing.value = { x: selected.value.x, y: selected.value.y }
+    void nextTick(() => map.value?.focus())
+  })
+}
 function cancelMove() { if (!saving.value) { moving.value = false; placing.value = undefined } }
 function commitPosition() {
   if (!moving.value || !placing.value || !selected.value || placementError.value) return
@@ -180,7 +195,11 @@ watch(() => props.targetTree, id => { if (id) void locate(id) })
 watch(() => world.value?.revision, () => { if (active) void forest.loadScene().catch(cause => { loadError.value = message(cause) }) })
 watch(() => route.query.timer, value => { if (value === '1') timerOpen.value = true })
 watch(timerOpen, async value => {
-  if (!value && route.query.timer === '1') {
+  if (!value) {
+    try { await forest.refreshTimer() }
+    catch (cause) { if (active) operationError.value = `计时状态读取失败：${message(cause)}` }
+  }
+  if (active && !timerOpen.value && route.query.timer === '1') {
     try { await router.replace({ query: { ...route.query, timer: undefined } }) }
     catch (cause) { operationError.value = message(cause) }
   }

@@ -2,8 +2,8 @@
   <Teleport to="body" :disabled="stacked"
     ><div
       v-if="modelValue"
-      role="status"
-      class="menu-surface pointer-events-auto shrink-0 rounded-control border px-4 py-3 text-sm shadow-popover"
+      :role="color === 'error' ? 'alert' : 'status'" aria-atomic="true"
+      class="menu-surface pointer-events-none shrink-0 rounded-control border px-4 py-3 text-sm shadow-popover"
       :class="[toneClass(color ?? 'info'), stacked ? '' : 'fixed right-4 z-[200030] max-w-[calc(100vw-2rem)]']"
       :style="{ backgroundColor: 'var(--menu-surface)', ...(stacked ? {} : { top: `calc(var(--app-header-height, 56px) + 12px + ${(position ?? 0) * 60}px)` }) }"
     >

@@ -1,7 +1,7 @@
 <template>
   <div class="relative h-full w-full">
     <canvas ref="canvas" width="320" height="240" class="h-full w-full object-contain" role="img" :aria-label="label"></canvas>
-    <p v-if="error" class="absolute inset-x-2 bottom-2 text-center text-xs text-muted-foreground" role="status">{{ error }}</p>
+    <p v-if="error" class="absolute inset-x-2 bottom-2 rounded-control bg-popover p-2 text-center text-xs text-muted-foreground" role="status">{{ error }}</p>
   </div>
 </template>
 <script setup lang="ts">
@@ -18,7 +18,11 @@ let atlas: Atlas | undefined, active = true
 function draw() {
   const el = canvas.value
   const ctx = el?.getContext('2d')
-  if (!atlas || !ctx || !el) return
+  if (!atlas || !el) return
+  if (!ctx) {
+    error.value = '当前浏览器无法绘制预览'
+    return
+  }
   const dpr = Math.min(2, window.devicePixelRatio || 1)
   if (el.width !== 320 * dpr || el.height !== 240 * dpr) {
     el.width = 320 * dpr

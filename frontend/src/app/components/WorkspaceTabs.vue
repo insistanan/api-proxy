@@ -9,13 +9,13 @@
 const props = defineProps<{ id: string; label: string; modelValue: string; items: Array<{ value: string; title: string; count?: number }> }>()
 const emit = defineEmits<{ 'update:modelValue': [value: string] }>()
 function navigate(event: KeyboardEvent) {
-  if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
+  if (event.isComposing || event.defaultPrevented || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
   const index = props.items.findIndex(item => item.value === props.modelValue)
   const target = event.key === 'Home' ? 0 : event.key === 'End' ? props.items.length - 1 : (index + (event.key === 'ArrowRight' ? 1 : -1) + props.items.length) % props.items.length
   const item = props.items[target]
   if (!item) return
   event.preventDefault(); emit('update:modelValue', item.value)
   const container = event.currentTarget as HTMLElement
-  container.querySelectorAll<HTMLElement>('[role="tab"]')[target]?.focus()
+  container.querySelectorAll<HTMLElement>('[role="tab"]')[target]?.focus({ preventScroll: true })
 }
 </script>

@@ -34,10 +34,10 @@
 
     <AppDialog
 v-model="routeDialog" title="设置固定渠道" size="md"
-      :confirm="{ text: '保存', loading: saving }" @confirm="saveRoute"
+      :confirm="{ text: '固定渠道', loading: saving, disabled: selectedChannelId === null || !!routeOptionsError }" @confirm="saveRoute"
     >
       <div class="mb-3 text-sm text-muted-foreground">
-        {{ editingConversation?.id }}
+        {{ editingConversation?.name || editingConversation?.id }} · 仅影响此对话后续请求
       </div>
       <div class="mb-3">
         <UiBadge size="small" variant="tonal">{{ editingConversation?.apiKind }}</UiBadge>
@@ -53,7 +53,7 @@ v-model="routeDialog" title="设置固定渠道" size="md"
 
     <AppDialog
 v-model="nameDialog" title="给对话命名" size="md"
-      :confirm="{ text: '保存', loading: saving }" @confirm="saveName"
+      :confirm="{ text: '保存名称', loading: saving, disabled: !conversationName.trim() }" @confirm="saveName"
     >
       <div class="text-sm text-muted-foreground mb-3">{{ editingNameConversation?.id }}</div>
       <UiInput
@@ -63,7 +63,7 @@ v-model="nameDialog" title="给对话命名" size="md"
         counter="120"
         density="compact"
         autofocus
-        @keyup.enter="saveName"
+        @keydown.enter.prevent="!$event.isComposing && saveName()"
       />
     </AppDialog>
 
@@ -71,7 +71,7 @@ v-model="nameDialog" title="给对话命名" size="md"
       v-model="deleteDialog"
       title="删除对话"
       :message="`确定删除“${deletingConversation?.name || deletingConversation?.firstPrompt || deletingConversation?.id}”吗？此操作会删除该对话的提示词、图片指纹、图片理解结果、固定渠道设置和 Responses 持久化会话链，且无法恢复。`"
-      confirm-text="删除"
+      confirm-text="删除此对话"
       :loading="saving"
       @confirm="deleteConversation"
     />
@@ -87,7 +87,6 @@ v-model="deleteAllDialog" title="清空全部对话" size="md"
         density="compact"
         class="mt-4"
         autofocus
-        @keyup.enter="deleteAllConversations"
       />
     </AppDialog>
 

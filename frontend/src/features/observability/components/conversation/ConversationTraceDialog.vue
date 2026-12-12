@@ -50,7 +50,7 @@ async function refresh() {
 const { start: startAutoRefresh } = useAutoRefresh(async () => {
   // 定位历史时暂停刷新，普通刷新保留已加载的分页。
   await logs.loadRounds()
-}, computed(() => !visible.value || logs.roundsLoading || logs.anchored), 3000)
+}, computed(() => !visible.value || detailOpen.value || logs.roundsLoading || logs.anchored), 3000)
 onMounted(startAutoRefresh)
 async function locate(requestId: string) {
   logs.selectedKey = groupKey.value
@@ -58,6 +58,7 @@ async function locate(requestId: string) {
   highlightRequestId.value = requestId
 }
 function inspect(requestId: string) {
+  if (!detailOpen.value) highlightRequestId.value = requestId
   inspectedRequestId.value = requestId
   detailOpen.value = true
 }

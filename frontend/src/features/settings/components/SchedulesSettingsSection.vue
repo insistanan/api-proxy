@@ -3,7 +3,7 @@
     <div class="section-heading">
       <div>
         <h2 id="schedules-settings-title" class="text-lg font-bold">定时任务</h2>
-        <p class="text-sm text-muted-foreground">集中查看并调整后台任务的运行频率。部分任务按启用状态运行。</p>
+        <p class="text-sm text-muted-foreground">按任务设置检测、维护和清理频率。日志与指标的保留期限在“请求与日志”中设置。</p>
       </div>
     </div>
     <UiAlert v-if="editor.error.value" type="error" class="mb-4">{{ editor.error.value }}</UiAlert>
@@ -11,7 +11,7 @@
     <UiButton v-if="!editor.loaded.value && !editor.loading.value" variant="tonal" @click="editor.load">加载定时配置</UiButton>
     <p v-else-if="editor.loading.value" class="text-sm text-muted-foreground">正在加载定时配置…</p>
     <div v-else-if="form" class="space-y-6">
-      <section class="space-y-4 rounded-card border border-border p-4" aria-labelledby="fingerprint-schedule-title">
+      <section class="space-y-4 border-b border-border pb-5" aria-labelledby="fingerprint-schedule-title">
         <div>
           <h3 id="fingerprint-schedule-title" class="font-semibold">模型指纹检测</h3>
           <p class="mt-1 text-sm text-muted-foreground">按模型列表排名顺序检测所选协议的前 N 个模型；同一渠道的检测依次运行。采样会向上游发送真实请求，可能产生费用。</p>
@@ -29,9 +29,10 @@
         </div>
       </section>
 
-      <section class="space-y-4 rounded-card border border-border p-4" aria-labelledby="insights-schedule-title">
+      <section class="space-y-4 border-b border-border pb-5" aria-labelledby="insights-schedule-title">
         <div><h3 id="insights-schedule-title" class="font-semibold">复盘与群聊</h3><p class="mt-1 text-sm text-muted-foreground">群聊可能发起真实模型调用；只有启用相关功能后才会执行。</p></div>
         <SettingRow v-model="form.chatEnabled" title="群聊功能" description="开启成员同步、摘要整理与群聊发言相关任务。" switch-label="启用群聊功能" />
+        <p v-if="!form.chatEnabled" class="text-sm text-muted-foreground">群聊已关闭，发言频率将在重新启用后生效。</p>
         <SettingRow v-model="form.chatTimedSpeech" title="定时群聊发言" description="按基础间隔调度；新成员加入后进入短时活跃期。" switch-label="启用定时群聊发言" />
         <div class="grid gap-4 sm:grid-cols-2">
           <UiInput v-model.number="form.chatIntervalMinutes" type="number" min="5" max="1440" label="群聊基础间隔（分钟）" />
@@ -46,7 +47,7 @@
         <UiInput v-model.number="form.reviewIdleMinutes" type="number" min="1" max="10080" label="会话结束后自动复盘等待时间（分钟）" />
       </section>
 
-      <section class="space-y-4 rounded-card border border-border p-4" aria-labelledby="maintenance-schedule-title">
+      <section class="space-y-4 border-b border-border pb-5" aria-labelledby="maintenance-schedule-title">
         <div><h3 id="maintenance-schedule-title" class="font-semibold">素材与客户端维护</h3><p class="mt-1 text-sm text-muted-foreground">这些任务按其功能开关或数据来源运行。</p></div>
         <SettingRow v-model="form.disguiseAutoUpdate" title="伪装版本自动同步" description="启用后定时查询上游注册表版本。" switch-label="自动同步伪装版本" />
         <div class="grid gap-4 sm:grid-cols-2">
@@ -57,7 +58,7 @@
         </div>
       </section>
 
-      <section class="space-y-4 rounded-card border border-border p-4" aria-labelledby="keepalive-schedule-title">
+      <section class="space-y-4 border-b border-border pb-5" aria-labelledby="keepalive-schedule-title">
         <div><h3 id="keepalive-schedule-title" class="font-semibold">缓存保活</h3><p class="mt-1 text-sm text-muted-foreground">这里只列出正在运行或已暂停的保活任务；提示词、缓存命中要求和输出上限仍在渠道设置中维护。</p></div>
         <p v-if="!keepaliveRows.length" class="text-sm text-muted-foreground">暂无正在运行或已暂停的缓存保活任务。可在渠道设置的“调度与容量”中开启。</p>
         <div v-for="item in keepaliveRows" :key="`${item.protocol}:${item.channelId}`" class="grid gap-4 border-t border-border pt-4 md:grid-cols-2">
@@ -75,7 +76,7 @@
         </div>
       </section>
 
-      <section class="space-y-4 rounded-card border border-border p-4" aria-labelledby="lifecycle-schedule-title">
+      <section class="space-y-4 border-b border-border pb-5" aria-labelledby="lifecycle-schedule-title">
         <div><h3 id="lifecycle-schedule-title" class="font-semibold">渠道生命周期维护</h3><p class="mt-1 text-sm text-muted-foreground">定期处理临时渠道到期、促销到期和废弃渠道清理。</p></div>
         <div class="grid gap-4 sm:grid-cols-2">
           <UiInput v-model.number="form.channelLifecycleMinutes" type="number" min="1" max="1440" label="生命周期检查间隔（分钟）" />
@@ -83,8 +84,8 @@
         </div>
       </section>
 
-      <section class="space-y-4 rounded-card border border-border p-4" aria-labelledby="data-cleanup-schedule-title">
-        <div><h3 id="data-cleanup-schedule-title" class="font-semibold">数据维护</h3><p class="mt-1 text-sm text-muted-foreground">调整过期数据回收周期；不会改变日志、会话或安全数据的保留期限。</p></div>
+      <section class="space-y-4 border-b border-border pb-5" aria-labelledby="data-cleanup-schedule-title">
+        <div><h3 id="data-cleanup-schedule-title" class="font-semibold">数据清理与状态更新</h3><p class="mt-1 text-sm text-muted-foreground">调整过期数据回收周期；不会改变日志、会话或安全数据的保留期限。</p></div>
         <div class="grid gap-4 sm:grid-cols-2">
           <UiInput v-model.number="form.conversationCleanupMinutes" type="number" min="1" max="1440" label="对话观测清理间隔（分钟）" />
           <UiInput v-model.number="form.sessionCleanupMinutes" type="number" min="1" max="1440" label="Responses 历史清理间隔（分钟）" />

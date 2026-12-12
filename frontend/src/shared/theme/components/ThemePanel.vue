@@ -8,7 +8,7 @@
     <div class="flex flex-wrap items-center justify-between gap-3 rounded-card border border-border/80 bg-(--control-muted-surface) px-3.5 py-2.5">
       <div>
         <h3 class="text-sm font-semibold">明暗模式</h3>
-        <p class="mt-0.5 text-xs text-muted-foreground">独立于配色方案生效，支持实时切换或跟随系统。</p>
+        <p class="mt-0.5 text-xs text-muted-foreground">外观更改立即生效，保存在当前浏览器。</p>
       </div>
       <UiToggleGroup :model-value="theme.settings.mode" aria-label="明暗模式" @update:model-value="v => v && theme.update({ mode: v as ThemeMode })">
         <UiButton value="light" size="small" prepend-icon="mdi-white-balance-sunny">亮色</UiButton>
@@ -21,9 +21,9 @@
     <div>
       <div class="mb-2.5 flex items-center justify-between gap-2">
         <h3 class="text-sm font-semibold">
-          一键主题 <span v-if="theme.preset === 'custom'" class="font-normal text-muted-foreground">· 自定义</span>
+          主题预设 <span class="font-normal text-muted-foreground" role="status">· {{ theme.preset === 'custom' ? '自定义' : THEME_PRESETS.find(item => item.id === theme.preset)?.name }}</span>
         </h3>
-        <span class="text-xs text-muted-foreground">共 {{ THEME_PRESETS.length }} 套精选预设</span>
+        <span class="text-xs text-muted-foreground">{{ THEME_PRESETS.length }} 套</span>
       </div>
       <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3">
         <button

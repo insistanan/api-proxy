@@ -5,11 +5,12 @@
     :description="log ? (log.channelName || '#' + log.channelIndex) + ' · ' + (log.transform || log.resolvedModel || log.model || '未知模型') : ''"
     size="lg"
   >
+    <p v-if="log" class="mb-2 text-sm">{{ log.upstreamSent === false ? '未发送到上游' : log.upstreamStatusCode ? `上游 HTTP ${log.upstreamStatusCode}` : log.upstreamSent ? '已发送到上游' : '未记录上游阶段' }} · {{ log.status }}</p>
     <div class="failure-type">{{ log?.errorType || '未提供错误类型' }}</div>
     <JsonPreviewTrigger :data="log?.errorMessage || ''" title="完整失败原因" :disabled="!log?.errorMessage"><pre class="failure-message" tabindex="0" aria-label="完整失败原因">{{ log?.errorMessage || '此记录未提供详细原因。' }}</pre></JsonPreviewTrigger>
     <UiAlert v-if="copyError" type="error" class="mt-3">{{ copyError }}</UiAlert>
     <template #actions>
-      <UiButton v-if="log?.requestId" variant="text" @click="openRequest">查看请求日志</UiButton>
+      <UiButton v-if="log?.requestId" variant="text" @click="openRequest">定位会话轨迹</UiButton>
       <UiButton variant="tonal" color="primary" :prepend-icon="copied ? 'mdi-check' : 'mdi-content-copy'" :disabled="!log?.errorMessage" @click="copyMessage">
         {{ copied ? '已复制' : '复制完整原因' }}
       </UiButton>

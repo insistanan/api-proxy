@@ -11,6 +11,7 @@ type State = {
   loadList: () => Promise<void>
   toggleServer: (server: McpServer, agent: McpAgentKey, enabled: boolean) => Promise<void>
   saveList: () => Promise<void>
+  confirmDialog: Ref<{ message: string; onConfirm: () => Promise<void> }>
   servers: Ref<McpServer[]>
   baseline: Ref<McpServer[]>
   dirty: Ref<boolean>
@@ -67,6 +68,9 @@ describe('MCP 统一管理', () => {
     await state.loadList()
     state.servers.value.push({ ...server, agents: ['codex'] })
     await state.saveList()
+    expect(save).not.toHaveBeenCalled()
+    expect(state.confirmDialog.value.message).toContain('Codex')
+    await state.confirmDialog.value.onConfirm()
     expect(save).toHaveBeenCalledWith('list-v1', expect.arrayContaining([expect.objectContaining({ name: 'demo', agents: ['codex'] })]), [], expect.any(AbortSignal))
     expect(state.servers.value).toHaveLength(1)
     expect(state.dirty.value).toBe(true)

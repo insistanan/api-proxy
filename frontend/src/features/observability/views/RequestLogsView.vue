@@ -9,7 +9,7 @@
         </template>
       </PageHeader>
       <div class="logs-toolbar">
-        <UiTabs v-model="activeTab" class="logs-tabs">
+        <UiTabs v-model="activeTab" class="logs-tabs" aria-label="日志视图">
           <UiButton role="tab" variant="text" value="request">模型调用</UiButton>
           <UiButton role="tab" variant="text" value="stats">统计概览</UiButton>
           <UiButton role="tab" variant="text" value="system">会话轨迹</UiButton>
@@ -21,16 +21,17 @@
     </div>
 
     <div v-show="activeTab === 'request'" class="request-tab-panel">
+      <UiButton v-if="drilled" variant="text" size="small" class="self-start" @click="activeTab = 'stats'">返回统计概览</UiButton>
       <div class="logs-actions mb-2.5">
         <UiInput
           v-model="searchText"
-          placeholder="搜索请求、会话、渠道、模型或错误"
+          aria-label="搜索请求日志" placeholder="搜索请求、会话、渠道、模型或错误"
           prepend-inner-icon="mdi-magnify"
           density="compact"
           hide-details
           clearable
           class="log-search-field"
-          @keyup.enter="resetAndLoad"
+          @keydown.enter.prevent="!$event.isComposing && resetAndLoad()"
         />
         <UiSelect v-model="datePreset" :items="datePresetItems" label="时间范围" class="date-preset-select" />
         <UiSelect v-model="dimensions.type" :items="typeItems" label="入口类型" class="type-filter-select" />
@@ -39,12 +40,12 @@
         <UiButton variant="outlined" size="small" class="sort-order-button" @click="sortOrder = sortOrder === 'desc' ? 'asc' : 'desc'">
           {{ sortOrder === 'desc' ? '降序' : '升序' }}
         </UiButton>
-        <span class="logs-count text-xs text-muted-foreground" role="status">共 {{ totalLogs.toLocaleString() }} 次</span>
+        <span class="logs-count text-xs text-muted-foreground" role="status">共 {{ loading && !requestLogs.length ? '…' : totalLogs.toLocaleString() }} 次</span>
         <UiButton color="primary" variant="tonal" size="small" prepend-icon="mdi-refresh" :loading="loading" @click="loadLogs">刷新</UiButton>
       </div>
 
       <details class="advanced-filters mb-2.5">
-        <summary>更多筛选与自定义时间</summary>
+        <summary>更多筛选与自定义时间<span v-if="advancedSummary"> · {{ advancedSummary }}</span></summary>
         <div class="advanced-filters__grid">
           <UiInput v-model="dimensions.channel" label="渠道名称（精确）" density="compact" hide-details clearable />
           <UiInput v-model="dimensions.model" label="实际模型（精确）" density="compact" hide-details clearable />
@@ -178,7 +179,7 @@
     </div>
 
     <div v-show="activeTab === 'stats'" class="stats-tab-panel">
-      <RequestStatsPanel v-if="activeTab === 'stats'" show-protocol @drill="applyStatsDrill" />
+      <RequestStatsPanel v-if="statsVisited" :paused="activeTab !== 'stats'" show-protocol @drill="applyStatsDrill" />
     </div>
 
     <RequestFailureDialog v-model="selectedFailure" @locate="openSystemLog" />
@@ -193,10 +194,10 @@
       @select="openSystemLog"
       @back="backToRequestTab"
     />
-    <RuntimeLogsPanel v-if="activeTab === 'runtime'" />
+    <RuntimeLogsPanel v-if="runtimeVisited" v-show="activeTab === 'runtime'" />
     <ReviewPanel v-if="activeTab === 'review'" class="min-h-0 flex-1 overflow-y-auto" />
 
-    <AppDialog v-model="purgeDialog" title="清理日志" description="清理 logs.db 全部日志（运行日志、请求正文、请求记录），不可恢复，清理后自动收缩数据库文件。" size="sm" :busy="purging" :confirm="{ text: purgeScope === 'all' ? '确认清理全部' : '确认清理该日', color: 'error', variant: 'flat', icon: 'mdi-delete', loading: purging, disabled: purgeScope === 'day' && !purgeDate }" @confirm="confirmPurge">
+    <AppDialog v-model="purgeDialog" title="清理日志" :description="`永久删除${purgeScope === 'all' ? '全部日期' : purgeDate || '所选日期'}的运行日志、请求正文与请求记录。删除后不可恢复。`" size="sm" :busy="purging" :confirm="{ text: purgeScope === 'all' ? '确认清理全部' : '确认清理该日', color: 'error', variant: 'flat', icon: 'mdi-delete', loading: purging, disabled: purgeScope === 'day' && !purgeDate }" @confirm="confirmPurge">
       <UiToggleGroup v-model="purgeScope" class="mb-3">
         <UiButton value="day" size="small">按天清理</UiButton>
         <UiButton value="all" size="small">清理全部</UiButton>
@@ -300,6 +301,13 @@ function setCustomRange(range: DateRange) {
 const searchText = ref('')
 const retriedFilter = ref('')
 const streamFilter = ref('')
+const advancedSummary = computed(() => [
+  dimensions.channel && `渠道 ${dimensions.channel}`, dimensions.model && `模型 ${dimensions.model}`,
+  dimensions.upstream && `上游 ${dimensions.upstream}`, dimensions.errorType, dimensions.keyMask,
+  retriedFilter.value && (retriedFilter.value === 'true' ? '已重试' : '未重试'),
+  streamFilter.value && (streamFilter.value === 'true' ? '流式' : '非流式'),
+  datePreset.value === 'custom' && `${fromTime.value || '不限'} 至 ${toTime.value || '不限'}`
+].filter(Boolean).join(' · '))
 const sortField = ref<'timestamp' | 'durationMs' | 'firstTokenMs' | 'inputTokens' | 'outputTokens' | 'totalTokens'>('timestamp')
 const sortOrder = ref<'asc' | 'desc'>('desc')
 const page = ref(1)
@@ -351,7 +359,13 @@ const activeTab = computed({
 
 const systemRequestId = computed(() => String(route.query.id || ''))
 
+const returnFailure = shallowRef<RequestLogEntry | null>(null)
+let returnDetail = false
 const openSystemLog = (requestId: string) => {
+  if (activeTab.value === 'request') {
+    returnFailure.value = selectedFailure.value
+    returnDetail = callDetailOpen.value
+  }
   if (!requestId) return
   highlightRequestId.value = requestId
   router.replace({
@@ -363,10 +377,17 @@ const openSystemLog = (requestId: string) => {
   })
 }
 
-const backToRequestTab = () => {
+const backToRequestTab = () => { activeTab.value = 'request' }
+watch(activeTab, (tab, previous) => {
+  if (previous !== 'system') return
+  if (tab === 'request') {
+    selectedFailure.value = returnFailure.value
+    callDetailOpen.value = returnDetail
+  }
   highlightRequestId.value = ''
-  activeTab.value = 'request'
-}
+  returnFailure.value = null
+  returnDetail = false
+})
 
 const openCallDetail = (requestId: string) => {
   if (!requestId) return
@@ -374,8 +395,8 @@ const openCallDetail = (requestId: string) => {
   callDetailOpen.value = true
 }
 const locateFromDetail = (requestId: string) => {
-  callDetailOpen.value = false
   openSystemLog(requestId)
+  callDetailOpen.value = false
 }
 
 type DateRange = { from: string; to: string }
@@ -485,7 +506,16 @@ function clearFilters() {
   scheduleLoad()
 }
 
+const statsVisited = ref(false)
+const runtimeVisited = ref(false)
+const drilled = ref(false)
+watch(activeTab, tab => {
+  if (tab === 'stats') { statsVisited.value = true; drilled.value = false }
+  if (tab === 'runtime') runtimeVisited.value = true
+}, { immediate: true })
+
 function applyStatsDrill(filters: RequestStatsDrill) {
+  drilled.value = true
   if (filters.from || filters.to) {
     setCustomRange({ from: filters.from || '', to: filters.to || '' })
   } else {
@@ -505,6 +535,7 @@ const purgeDateItems = computed(() =>
 )
 
 const openPurgeDialog = async () => {
+  purgeScope.value = 'day'
   purgeDialog.value = true
   purgeError.value = ''
   return runWithBusy(purgeDatesLoading, async () => {
@@ -530,6 +561,9 @@ const confirmPurge = async () => {
     purgeDate.value = ''
     callDetailOpen.value = false
     await loadLogs()
+    runtimeVisited.value = false
+    statsVisited.value = false
+    drilled.value = false
     purgeNotice.value = `清理完成，共删除 ${total.toLocaleString()} 条日志记录`
   } catch (err) {
     purgeError.value = err instanceof Error ? err.message : '清理日志失败'
@@ -615,7 +649,7 @@ watch(searchText, () => scheduleLoad())
 watch(datePreset, () => { if (datePreset.value !== 'custom') scheduleLoad() })
 watch([fromTime, toTime], () => { if (datePreset.value === 'custom') scheduleLoad() })
 watch([page, pageSize], () => scheduleLoad(false))
-watch(activeTab, tab => { if (tab === 'request') scheduleLoad() })
+watch(activeTab, tab => { if (tab === 'request') scheduleLoad(false) })
 onMounted(() => { if (activeTab.value === 'request') void loadLogs() })
 onBeforeUnmount(() => {
   if (filterTimer !== undefined) clearTimeout(filterTimer)
@@ -671,7 +705,7 @@ onBeforeUnmount(() => {
 .log-search-field { @apply [flex:1_1_240px] min-w-52; }
 .sort-order-button { @apply min-h-9; }
 .advanced-filters { @apply shrink-0 [padding:7px_12px] text-muted-foreground [border:1px_solid_color-mix(in_srgb,_var(--outline)_20%,_transparent)] rounded-control [background:color-mix(in_srgb,_var(--surface-bright)_30%,_transparent)]; }
-.advanced-filters summary { @apply [font-size:12px] cursor-pointer [user-select:none]; }
+.advanced-filters summary { overflow-wrap: anywhere; @apply [font-size:12px] cursor-pointer [user-select:none]; }
 .advanced-filters__grid { @apply grid [grid-template-columns:repeat(auto-fit,_minmax(180px,_1fr))] gap-2.5 items-center pt-2.5; }
 .logs-table-footer { @apply flex items-center justify-between gap-3 flex-wrap border-t border-border bg-muted/15 px-3.5 py-2; }
 .page-size-select { @apply w-22.5 [flex:0_0_90px]; }

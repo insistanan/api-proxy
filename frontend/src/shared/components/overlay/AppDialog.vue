@@ -1,5 +1,5 @@
 <template>
-  <UiDialog :model-value="modelValue" :max-width="widths[size]" :title="title" custom-title :persistent="busy" :fullscreen="fullscreen" @update:model-value="toggle">
+  <UiDialog :model-value="modelValue" :max-width="widths[size]" :title="title" custom-title :persistent="busy || confirm?.loading" :fullscreen="fullscreen" @update:model-value="toggle">
     <UiCard class="app-dialog" :class="{ 'app-dialog--fullscreen': fullscreen }">
       <header class="app-dialog__head">
         <div class="app-dialog__heading">
@@ -14,7 +14,7 @@
             variant="text"
             size="small"
             :aria-label="`关闭${title}`"
-            :disabled="busy"
+            :disabled="busy || confirm?.loading"
             @click="toggle(false)"
           />
         </div>
@@ -26,11 +26,11 @@
         <footer class="app-dialog__actions">
           <slot name="actions">
             <template v-if="confirm">
-              <UiButton variant="text" :disabled="busy" @click="cancelAction ? cancelAction() : toggle(false)">{{ cancelText }}</UiButton>
+              <UiButton variant="text" :disabled="busy || confirm?.loading" @click="toggle(false)">{{ cancelText }}</UiButton>
               <UiButton
                 :color="confirm.color ?? 'primary'"
-                :disabled="confirm.disabled"
-                :loading="confirm.loading ?? busy"
+                :disabled="busy || confirm.disabled"
+                :loading="confirm.loading || busy"
                 :prepend-icon="confirm.icon"
                 :variant="confirm.variant"
                 @click="emit('confirm')"
@@ -71,7 +71,9 @@ const emit = defineEmits<{ 'update:modelValue': [value: boolean]; 'update:fullsc
 const widths = { sm: 440, md: 640, lg: 900, xl: 1200 } as const
 
 function toggle(value: boolean) {
+  if (!value && (props.busy || props.confirm?.loading)) return
   if (!value && props.fullscreen) emit('update:fullscreen', false)
+  else if (!value && props.cancelAction) props.cancelAction()
   else emit('update:modelValue', value)
 }
 </script>
@@ -88,9 +90,9 @@ function toggle(value: boolean) {
 .app-dialog__heading { @apply min-w-0 [flex:1_1_180px]; }
 h2 { @apply m-0 line-clamp-2 text-foreground [font-size:1.0625rem] font-semibold [line-height:1.4] [letter-spacing:-0.01em]; }
 p { @apply [margin:6px_0_0] line-clamp-2 text-muted-foreground [font-size:0.8125rem] [line-height:1.6]; }
-.app-dialog__head-actions { @apply flex flex-wrap items-center justify-end shrink-0 gap-1 [margin-top:-4px]; }
+.app-dialog__head-actions { @apply flex flex-wrap items-center justify-end max-w-full gap-1 [margin-top:-4px]; }
 .app-dialog__body { @apply [flex:1_1_auto] min-h-0 [padding:20px_24px] overflow-y-auto overscroll-contain; }
-.app-dialog__actions { @apply flex shrink-0 flex-wrap items-center justify-end gap-2 bg-muted/20 [padding:14px_24px_max(14px,_env(safe-area-inset-bottom))]; }
+.app-dialog__actions { @apply flex shrink-0 flex-wrap items-center justify-end gap-2 bg-muted/20 max-h-[32dvh] overflow-auto [padding:14px_24px_max(14px,_env(safe-area-inset-bottom))]; }
 @media (max-width: 600px) {
   .app-dialog__head { @apply [padding:16px_8px_14px_16px]; }
   .app-dialog__body { @apply p-4; }

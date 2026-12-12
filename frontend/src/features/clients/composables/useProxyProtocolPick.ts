@@ -1,7 +1,6 @@
 import { runWithBusy } from '@/shared/composables/runWithBusy'
 import { ref, watch, onScopeDispose, type Ref } from 'vue'
 import { apiErrorText } from '@/shared/services/http'
-import { useAuthStore } from '@/shared/stores/auth'
 import { fetchHealth } from '@/shared/services/health'
 import { useToast } from '@/shared/composables/useToast'
 import type { ApiTab } from '@/types'
@@ -58,7 +57,7 @@ export async function fetchProxyBaseUrl(): Promise<string> {
 }
 
 export function useProxyConnection(
-  apply: (url: string, key: string | null) => void,
+  apply: (url: string) => void,
   responsesEndpoint = false
 ) {
   const connecting = ref(false)
@@ -77,9 +76,9 @@ export function useProxyConnection(
   async function connect() {
     return runWithBusy(connecting, async () => {
       const url = await resolve()
-      if (responsesEndpoint) defaultBaseUrl.value = url
-      apply(url, useAuthStore().apiKey)
-      showToast(`${responsesEndpoint ? '已填入本代理地址' : '已连接本代理'}：${url}`, 'success')
+      defaultBaseUrl.value = url
+      apply(url)
+      showToast(`已填入 ${url}，请核对代理 API 密钥后保存`, 'success')
     }, (error) => {
       showToast(error instanceof Error ? error.message : '获取本代理地址失败', 'error')
     })

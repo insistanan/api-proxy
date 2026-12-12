@@ -1,5 +1,5 @@
 <template>
-  <AppDialog :model-value="modelValue" title="导入提示词" description="粘贴分享码、原始 JSON，或选择分享文件。" size="lg" :busy="busy" @update:model-value="$emit('update:modelValue', $event)">
+  <AppDialog :model-value="modelValue" title="导入提示词" description="粘贴分享码、原始 JSON，或选择分享文件。" size="lg" :busy="busy" @update:model-value="close">
     <div class="space-y-4">
       <UiAlert v-if="error" type="error">{{ error }}</UiAlert>
       <template v-if="!preview.length">
@@ -25,16 +25,19 @@
       </template>
     </div>
     <template #actions>
-      <UiButton variant="text" :disabled="busy" @click="$emit('update:modelValue', false)">取消</UiButton>
+      <UiButton variant="text" :disabled="busy" @click="close(false)">取消</UiButton>
       <UiButton v-if="!preview.length" color="primary" :disabled="!source.trim() && !file" :loading="busy" @click="parse">预览导入</UiButton>
       <UiButton v-else color="primary" :disabled="!chosen.length" :loading="busy" @click="submit">导入 {{ chosen.length }} 条</UiButton>
     </template>
   </AppDialog>
-  <DraftGuard :dirty="false" :busy="busy" guard-updates />
+  <ConfirmDialog v-bind="confirmDialog" />
+  <DraftGuard :dirty="dirty" :busy="busy" guard-updates />
 </template>
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import AppDialog from '@/shared/components/overlay/AppDialog.vue'
+import ConfirmDialog from '@/shared/components/overlay/ConfirmDialog.vue'
+import { useConfirm } from '@/shared/composables/useConfirm'
 import DraftGuard from '@/shared/components/overlay/DraftGuard.vue'
 import UiButton from '@/shared/ui/button/Button.vue'
 import UiTextarea from '@/shared/ui/field/Textarea.vue'
@@ -51,6 +54,13 @@ const props = defineProps<{ modelValue: boolean }>()
 const emit = defineEmits<{ 'update:modelValue': [value: boolean] }>()
 const store = usePromptLibraryStore(), { showToast } = useToast()
 const source = ref(''), file = ref<File | null>(null), extraTags = ref(''), error = ref(''), busy = ref(false)
+const { askConfirm, dialog: confirmDialog } = useConfirm()
+const dirty = computed(() => !!(source.value || file.value || extraTags.value))
+function close(open: boolean) {
+  if (open || busy.value) return
+  if (!dirty.value) { emit('update:modelValue', false); return }
+  askConfirm({ message: '放弃本次导入的来源和标签？', confirmText: '放弃导入', action: () => emit('update:modelValue', false) })
+}
 const fileKey = ref(0)
 const preview = ref<ReturnType<typeof importPreview>>([])
 const chosen = computed(() => preview.value.filter(item => item.selected))

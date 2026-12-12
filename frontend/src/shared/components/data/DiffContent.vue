@@ -6,7 +6,7 @@
       <UiButton size="x-small" variant="text" @click="raw = !raw">{{ raw ? '查看改动' : '查看原文' }}</UiButton>
       <UiButton size="x-small" variant="text" @click="copyText(text)">复制已读取内容</UiButton>
     </div>
-    <pre v-if="raw" class="max-h-120 overflow-auto p-3 text-sm">{{ text }}</pre>
+    <pre v-if="raw" tabindex="0" aria-label="差异原文" class="max-h-120 overflow-auto p-3 text-sm">{{ text }}</pre>
     <div v-else class="max-h-120 overflow-auto font-mono text-sm leading-6" role="region" aria-label="记录内代码改动" tabindex="0">
       <div v-for="(line, index) in view.lines" :key="index" class="flex min-w-max" :class="line.kind === 'add' ? 'bg-success/10 text-success' : line.kind === 'remove' ? 'bg-destructive/10 text-destructive' : line.kind === 'header' || line.kind === 'hunk' ? 'bg-muted text-primary' : ''">
         <span class="sticky left-0 w-14 shrink-0 select-none bg-card/95 px-2 text-right text-xs text-muted-foreground" aria-hidden="true">{{ line.old }}</span>

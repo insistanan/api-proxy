@@ -3,26 +3,30 @@
     ><input
       type="checkbox"
       :checked="checked"
-      :disabled="disabled"
+      :aria-invalid="!!message" :aria-describedby="message || hint ? id : undefined"
+      :disabled="readonly || disabled"
       class="size-4 shrink-0 accent-primary"
       @change="change" /><span v-if="label">{{ label }}</span
-    ><slot></slot
-  ></label>
+    ><slot></slot><span v-if="message || hint" :id="id" :role="message ? 'alert' : undefined">{{ message || hint }}</span></label>
 </template>
 <script setup lang="ts" generic="T">
-import { computed } from 'vue'
+import { computed, useId } from 'vue'
 import { useField } from '@/shared/ui/form/context'
 const props = defineProps<{
   modelValue?: T
   value?: unknown
   label?: string
+  readonly?: boolean
+  errorMessages?: string | string[]
   disabled?: boolean
+  hint?: string
   density?: string
   hideDetails?: boolean
   color?: string
 }>()
 const emit = defineEmits<{ 'update:modelValue': [value: T] }>()
-const { disabled } = useField(props)
+const id = useId()
+const { disabled, message } = useField(props)
 const checked = computed(() =>
   Array.isArray(props.modelValue) ? props.modelValue.includes(props.value) : !!props.modelValue
 )

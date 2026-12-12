@@ -92,7 +92,7 @@ export function defaultChannelForm(channelType: string) {
     useFullUrl: false,
     website: '',
     insecureSkipVerify: false,
-    httpVersion: 'auto' as NonNullable<Channel['httpVersion']>,
+    httpVersion: 'http1' as NonNullable<Channel['httpVersion']>,
     proxyMode: 'direct' as 'inherit' | 'direct' | 'custom',
     proxyUrl: '',
     lowQuality: false,
@@ -304,7 +304,7 @@ export function useChannelEditor(channelType: MaybeRefOrGetter<string>) {
     form.useFullUrl = !!channel.useFullUrl
     form.website = channel.website || ''
     form.insecureSkipVerify = !!channel.insecureSkipVerify
-    form.httpVersion = channel.httpVersion || 'auto'
+    form.httpVersion = channel.httpVersion || 'http1'
     form.proxyMode = channel.proxyMode || 'inherit'
     form.proxyUrl = channel.proxyUrl || ''
     form.lowQuality = currentChannelType !== 'images' && !!channel.lowQuality

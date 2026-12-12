@@ -305,6 +305,7 @@ func discoverModelsForKey(
 			return nil, "", err
 		}
 		target := upstream.ForBaseURL(baseURL)
+		cfgManager.BindClientIdentity(&target, "")
 		// 同一地址的候选路径和分页共享预算，给后续地址留出时间。
 		deadline := time.Now().Add(modelsRequestTimeout)
 		if end, ok := ctx.Deadline(); ok {
@@ -438,6 +439,7 @@ func fetchModelsBody(
 	if err := applyModelsAuth(req, apiKey, authStyle); err != nil {
 		return nil, err
 	}
+	applyModelsDisguise(req, upstream)
 
 	client, err := httpclient.GetManager().GetStandardClientForUpstream(modelsRequestTimeout, cfgManager, upstream)
 	if err != nil {
@@ -516,6 +518,28 @@ func applyModelsAuth(req *http.Request, apiKey string, authStyle string) error {
 		return fmt.Errorf("unknown models auth style: %s", authStyle)
 	}
 	return nil
+}
+
+// applyModelsDisguise 按渠道配置或全局默认身份应用客户端伪装头，
+// 未启用伪装时保留默认的 api-proxy UA。
+func applyModelsDisguise(req *http.Request, upstream *config.UpstreamConfig) {
+	if upstream == nil {
+		return
+	}
+	compatibility, identity := upstream.ResolveClientIdentity()
+	if !compatibility {
+		return
+	}
+	switch identity {
+	case upstreamreq.IdentityKindClaude:
+		upstreamreq.ApplyClaudeCodeDisguise(req.Header, false)
+	case upstreamreq.IdentityKindCodex:
+		upstreamreq.ApplyCodexDisguise(req.Header, false)
+	case upstreamreq.IdentityKindAntigravity:
+		upstreamreq.ApplyAntigravityDisguise(req.Header, false)
+	case upstreamreq.IdentityKindOpenCode:
+		upstreamreq.ApplyOpenCodeDisguise(req.Header, false)
+	}
 }
 
 func buildVersionedModelsURL(baseURL string) string {

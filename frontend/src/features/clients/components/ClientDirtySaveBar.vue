@@ -2,12 +2,12 @@
   <Transition name="dirty-bar-slide">
     <div v-if="dirty" class="client-dirty-save-bar" role="region" aria-label="未保存修改操作栏">
       <div class="client-dirty-save-bar__inner">
-        <div class="flex items-center gap-2 text-sm font-medium text-foreground">
+        <div class="flex flex-wrap items-center gap-2 break-all text-sm font-medium text-foreground">
           <UiBadge color="warning" size="x-small" variant="tonal">未保存</UiBadge>
-          <span>当前页面有尚未保存的配置修改</span>
+          <span>{{ target }}</span>
         </div>
         <div class="flex items-center gap-2">
-          <UiButton variant="outlined" size="small" :disabled="saving || disabled" @click="$emit('discard')">
+          <UiButton variant="outlined" size="small" :disabled="saving || discardDisabled" @click="$emit('discard')">
             放弃修改
           </UiButton>
           <UiButton
@@ -32,6 +32,8 @@ import UiBadge from '@/shared/ui/feedback/Badge.vue'
 
 withDefaults(defineProps<{
   dirty: boolean
+  target: string
+  discardDisabled?: boolean
   saving?: boolean
   disabled?: boolean
   saveLabel?: string

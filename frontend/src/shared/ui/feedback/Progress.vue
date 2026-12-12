@@ -3,7 +3,7 @@
     v-if="active !== false"
     role="progressbar"
     :aria-label="($attrs['aria-label'] as string) || '进度'"
-    :aria-valuenow="indeterminate ? undefined : (modelValue ?? 0)"
+    :aria-valuenow="indeterminate || modelValue == null ? undefined : Math.min(100, Math.max(0, modelValue))"
     :aria-valuemin="0"
     :aria-valuemax="100"
     class="overflow-hidden rounded-full bg-muted"
@@ -11,8 +11,8 @@
   >
     <div
       class="h-full transition-[width]"
-      :class="[progressColor(color), indeterminate ? 'w-1/2 animate-pulse' : '']"
-      :style="indeterminate ? undefined : { width: `${Math.min(100, Math.max(0, modelValue ?? 0))}%` }"
+      :class="[progressColor(color), indeterminate || modelValue == null ? 'w-1/2 animate-pulse' : '']"
+      :style="indeterminate || modelValue == null ? undefined : { width: `${Math.min(100, Math.max(0, modelValue ?? 0))}%` }"
     ></div>
   </div>
 </template>

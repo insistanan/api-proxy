@@ -2,7 +2,7 @@
   <section aria-label="森林时钟">
     <p class="text-sm leading-6 text-muted-foreground">记录专注和休息时间，也可设置查看 Agent 任务进度的提醒。</p>
     <p class="mt-2 text-xs leading-5 text-muted-foreground">累计专注 50 分钟获得一棵月光林树木；累计完成并确认休息 10 分钟获得一棵休憩林树木。等待 Agent 的时间单独记录。</p>
-    <AutoBreakBanner class="mt-3" />
+    <AutoBreakBanner class="mt-3" :disabled="busy" @busy="reminderBusy = $event" />
     <p v-if="syncError" role="status" class="mt-2 text-xs text-destructive">{{ syncError }}</p>
     <div v-if="timer" class="mt-3 space-y-3">
       <div class="flex flex-wrap items-baseline justify-between gap-2">
@@ -31,7 +31,7 @@
           <UiButton variant="outlined" size="small" @click="preset(25, 5)">25 / 5</UiButton>
           <UiButton variant="outlined" size="small" @click="preset(50, 10)">50 / 10</UiButton>
         </div>
-        <div class="mt-2 grid grid-cols-3 gap-2">
+        <div class="mt-2 grid gap-2 sm:grid-cols-3">
           <label class="text-xs">专注（分钟）<input v-model.number="focusMinutes" type="number" class="field-surface mt-1 w-full p-1.5" min="1" max="240" /></label>
           <label class="text-xs">休息（分钟）<input v-model.number="restMinutes" type="number" class="field-surface mt-1 w-full p-1.5" min="1" max="240" /></label>
           <label class="text-xs">查看提醒（分钟）<input v-model.number="reviewMinutes" type="number" class="field-surface mt-1 w-full p-1.5" min="0" max="240" /></label>
@@ -60,7 +60,8 @@ const forest = useForest()
 const { timer, receivedAt, syncError } = storeToRefs(forest)
 const emit = defineEmits<{ changed: [] }>()
 const tick = ref(Date.now())
-const busy = ref(false)
+const sending = ref(false), reminderBusy = ref(false)
+const busy = computed(() => sending.value || reminderBusy.value)
 const error = ref('')
 const preferences = useTimerPreferences()
 const preferenceError = computed(() => preferences.error)
@@ -69,7 +70,7 @@ const focusMinutes = computed({ get: () => preferences.value.focus, set: focus =
 const restMinutes = computed({ get: () => preferences.value.rest, set: rest => preferences.update({ rest }) })
 const reviewMinutes = computed({ get: () => preferences.value.review, set: review => preferences.update({ review }) })
 let interval: number
-const now = computed(() => timer.value ? timer.value.serverNow + tick.value - receivedAt.value : tick.value)
+const now = computed(() => timer.value ? timer.value.serverNow + Math.max(0, tick.value - receivedAt.value) : tick.value)
 const remaining = computed(() => timer.value?.mode === 'paused' ? timer.value.left : Math.max(0, (timer.value?.due ?? 0) - now.value))
 const expired = computed(() => remaining.value === 0)
 const state = computed(() => {
@@ -90,7 +91,7 @@ function preset(focus: number, rest: number) { focusMinutes.value = focus; restM
 
 async function send(action: string, minutes = 0) {
   if (busy.value) return
-  busy.value = true
+  sending.value = true
   error.value = ''
   try {
     if (!Number.isInteger(minutes) || minutes < (action === 'focus' || action === 'rest' ? 1 : 0) || minutes > 240) throw new Error('请输入有效的计时分钟数')
@@ -100,7 +101,7 @@ async function send(action: string, minutes = 0) {
     error.value = await formatTimerActionError(cause, () => forest.refreshTimer())
   } finally {
     tick.value = Date.now()
-    busy.value = false
+    sending.value = false
   }
 }
 async function enableDesktop(enabled: boolean) {
@@ -116,10 +117,10 @@ async function enableDesktop(enabled: boolean) {
 }
 async function setAuto(enabled: boolean) {
   if (busy.value) return
-  busy.value = true; error.value = ''
+  sending.value = true; error.value = ''
   try { await forest.autoBreak(enabled ? 'enable' : 'disable') }
   catch (cause) { error.value = await formatTimerActionError(cause, () => forest.refreshTimer()) }
-  finally { busy.value = false }
+  finally { sending.value = false }
 }
 onMounted(() => {
   interval = window.setInterval(() => { tick.value = Date.now() }, 500)

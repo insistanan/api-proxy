@@ -1,5 +1,5 @@
 <template>
-  <AppDialog :model-value="isOpen" title="快捷测试" size="lg" @update:model-value="value => { if (!value) close() }">
+  <AppDialog :model-value="isOpen" :title="`${API_TAB_LABELS[apiType]} 快捷测试`" size="lg" @update:model-value="value => { if (!value) close() }">
     <template #header-actions>
       <span v-if="channel" class="max-w-36 truncate rounded-badge bg-muted px-2.5 py-1 text-xs text-muted-foreground sm:max-w-72" :title="channel.name">
         {{ channel.name }}
@@ -7,7 +7,7 @@
     </template>
 
     <div class="space-y-5">
-      <p class="text-xs text-muted-foreground">测试由后台执行，关闭弹窗或切换页面后仍会继续；重新打开可查看进度与结果。</p>
+      <p class="text-xs text-muted-foreground">关闭后任务继续运行。重新打开可查看最近一次结果，停止仅作用于当前任务。</p>
       <div v-if="availableModes.length > 1" class="grid grid-cols-2 gap-1 rounded-control bg-muted/70 p-1 sm:grid-flow-col sm:auto-cols-fr sm:grid-cols-none" role="group" aria-label="测试方式">
         <button
           v-for="mode in availableModes"
@@ -33,7 +33,7 @@
           item-title="title"
           item-value="value"
           :return-object="false"
-          label="模型"
+          :label="isSpecialTest ? '上游模型' : '模型'"
           placeholder="选择或输入模型名称"
           prepend-inner-icon="mdi-robot-outline"
           :disabled="isSending || fingerprintBusy || reasoningBusy || capabilityBusy"
@@ -106,8 +106,8 @@
         </template>
         <section v-if="responseText || specialResult || responseError || isSending" class="overflow-hidden rounded-card border border-border" aria-label="响应结果">
           <header class="flex items-center justify-between gap-3 border-b border-border bg-muted/40 px-4 py-3">
-            <span class="flex items-center gap-2 text-sm font-medium"><UiIcon icon="mdi-message-reply-text" :size="17" />响应结果</span>
-            <span class="text-xs" :class="responseError ? 'text-destructive' : isSending ? 'text-primary' : 'text-success'" role="status">{{ responseError ? '请求失败' : isSending ? '正在接收…' : '已完成' }}</span>
+            <span class="min-w-0 break-all text-sm font-medium">响应结果 · {{ messageJobs.task.value?.plan.model || selectedModel }}</span>
+            <span class="text-xs" :class="responseError ? 'text-destructive' : isSending ? 'text-primary' : 'text-success'" role="status">{{ responseStatus }}</span>
           </header>
           <TestTelemetry v-if="telemetry" :value="telemetry" class="border-b border-border px-4 py-3" />
           <div class="max-h-80 overflow-y-auto p-4">
@@ -146,7 +146,7 @@ import { prepareQuickTestInput } from '@/features/channels/services/quick-tests'
 import { useQuickTestTask } from '@/features/channels/composables/useQuickTestTask'
 import { channelsApi } from '@/features/channels/services/channels'
 
-import type { ApiTab } from '@/features/channels/services/channel-api'
+import { API_TAB_LABELS, type ApiTab } from '@/features/channels/services/channel-api'
 import AppDialog from '@/shared/components/overlay/AppDialog.vue'
 import ModelFingerprintPanel from '@/features/channels/components/dashboard/ModelFingerprintPanel.vue'
 import CandyReasoningPanel from '@/features/channels/components/dashboard/CandyReasoningPanel.vue'
@@ -208,10 +208,22 @@ const telemetry = ref<Telemetry | null>(null)
 let modelLoadRequestId = 0
 const messageJobs = useQuickTestTask(() => props.channel?.id, () => props.apiType, 'message', () => isOpen.value && testMode.value === 'message')
 const isSending = computed(() => messageJobs.busy.value)
+const responseStatus = computed(() => {
+  const task = messageJobs.task.value
+  if (task?.status === 'cancelled') return '已停止'
+  if (task?.status === 'interrupted') return '已中断'
+  if (responseError.value || task?.status === 'failed') return '请求失败'
+  return isSending.value ? '执行中…' : '已完成'
+})
 let restoredTaskId = ''
 watch([messageJobs.task, messageJobs.error], ([task, error]) => {
   responseError.value = error || task?.error || null
-  if (!task) return
+  if (!task) {
+    specialResult.value = null
+    telemetry.value = null
+    responseText.value = ''
+    return
+  }
   const input = task.plan.inputs[0]
   const view = input?.view as { message: string; decisionQuestion: string; decisionCriteria: string } | undefined
   if (task.id !== restoredTaskId || selectedModel.value !== task.plan.model) {
@@ -228,6 +240,7 @@ watch([messageJobs.task, messageJobs.error], ([task, error]) => {
   responseText.value = result?.text ?? ''
   telemetry.value = result?.status === 'running' ? null : result?.telemetry ?? null
   if (result?.status === 'error' || result?.status === 'cancelled') responseError.value = result.detail
+  specialResult.value = null
   if (result?.raw) {
     try { specialResult.value = parseSpecialTestResult(task.plan.protocol, result.raw, view) }
     catch (cause) { responseError.value = cause instanceof Error ? cause.message : String(cause) }
@@ -288,6 +301,8 @@ const loadModels = async () => {
       baseUrls,
       apiKey: keys[0] || '',
       serviceType: channel.serviceType,
+      channelType: props.apiType,
+      clientIdentityMode: channel.clientIdentityMode,
       insecureSkipVerify: channel.insecureSkipVerify,
       httpVersion: channel.httpVersion,
       proxyMode: channel.proxyMode,

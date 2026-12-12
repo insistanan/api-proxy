@@ -515,3 +515,66 @@ func TestDiscoverySwitchesAddressOnServerFailure(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []string{"found"}, modelIDs(result.Data))
 }
+
+func TestDiscoverUpstreamModels_AppliesChannelAndGlobalClientDisguise(t *testing.T) {
+	cm := newTestConfigManager(t, config.Config{
+		ClientDisguiseByProtocol: map[string]string{
+			"messages":  config.ClientDisguiseClaudeCode,
+			"responses": config.ClientDisguiseCodex,
+		},
+	})
+
+	t.Run("explicit codex disguise", func(t *testing.T) {
+		var gotUA, gotOriginator string
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			gotUA = r.Header.Get("User-Agent")
+			gotOriginator = r.Header.Get("originator")
+			_, _ = w.Write([]byte(`{"data":[{"id":"gpt-5"}]}`))
+		}))
+		defer server.Close()
+
+		upstream := &config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{
+			ServiceType: "responses", BaseURL: server.URL, ProxyMode: "direct", ClientIdentityMode: config.ClientIdentityCodex,
+		}}
+		result, err := DiscoverUpstreamModels(context.Background(), cm, upstream, "fixture-key")
+		require.NoError(t, err)
+		require.Equal(t, []string{"gpt-5"}, modelIDs(result.Data))
+		require.True(t, strings.HasPrefix(gotUA, "codex_cli_rs/"), "unexpected UA: %q", gotUA)
+		require.Equal(t, "codex_cli_rs", gotOriginator)
+	})
+
+	t.Run("inherit global protocol disguise", func(t *testing.T) {
+		var gotUA, gotApp string
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			gotUA = r.Header.Get("User-Agent")
+			gotApp = r.Header.Get("X-App")
+			_, _ = w.Write([]byte(`{"data":[{"id":"claude-sonnet-4"}]}`))
+		}))
+		defer server.Close()
+
+		upstream := &config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{
+			ServiceType: "claude", BaseURL: server.URL, ProxyMode: "direct", ClientIdentityMode: config.ClientIdentityInherit,
+		}}
+		result, err := DiscoverUpstreamModels(context.Background(), cm, upstream, "fixture-key")
+		require.NoError(t, err)
+		require.Equal(t, []string{"claude-sonnet-4"}, modelIDs(result.Data))
+		require.True(t, strings.HasPrefix(gotUA, "claude-cli/"), "unexpected UA: %q", gotUA)
+		require.Equal(t, "cli", gotApp)
+	})
+
+	t.Run("explicit api mode falls back to api-proxy", func(t *testing.T) {
+		var gotUA string
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			gotUA = r.Header.Get("User-Agent")
+			_, _ = w.Write([]byte(`{"data":[{"id":"gpt-5"}]}`))
+		}))
+		defer server.Close()
+
+		upstream := &config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{
+			ServiceType: "responses", BaseURL: server.URL, ProxyMode: "direct", ClientIdentityMode: config.ClientIdentityAPI,
+		}}
+		_, err := DiscoverUpstreamModels(context.Background(), cm, upstream, "fixture-key")
+		require.NoError(t, err)
+		require.Equal(t, "api-proxy", gotUA)
+	})
+}

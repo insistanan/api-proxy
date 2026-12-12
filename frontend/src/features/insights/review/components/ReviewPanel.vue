@@ -11,7 +11,9 @@
       请求日志已关闭，无法收录新会话。请在网关设置中开启请求日志。
     </UiAlert>
     <UiAlert v-if="store.error || store.pollError || store.statusError || actionError" type="error">{{ actionError || store.error || store.pollError || store.statusError }}</UiAlert>
-    <div class="grid items-start gap-4 lg:grid-cols-[280px_minmax(0,1fr)]">
+    <ReviewProfileCard :profile="store.profile" :disabled="acting" @generate="generateProfile" />
+    <MasterDetail label="会话列表" :active="!!selected">
+      <template #list="{ inspect }">
       <aside class="overflow-hidden rounded-panel border border-border bg-card" aria-label="复盘会话列表">
         <p class="border-b border-border px-4 py-3 text-sm font-semibold">会话列表</p>
         <p v-if="!store.sessions.length" class="p-5 text-sm text-muted-foreground">
@@ -25,7 +27,7 @@
             :aria-pressed="session.key === selected"
             class="block w-full border-b border-border p-4 text-left transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-primary"
             :class="session.key === selected ? 'bg-primary/10' : ''"
-            @click="choose(session.key)"
+            @click="choose(session.key); inspect()"
           >
             <span class="line-clamp-2 text-sm font-medium">{{ session.title || '未命名会话' }}</span>
             <span class="mt-2 block text-xs text-muted-foreground">
@@ -38,11 +40,11 @@
         </div>
         <UiButton v-if="store.cursor" block variant="text" :loading="store.loading" @click="store.load(true)">加载更多</UiButton>
       </aside>
-      <main class="min-w-0 space-y-4">
-        <ReviewProfileCard :profile="store.profile" :disabled="acting" @generate="generateProfile" />
+      </template>
+      <section class="min-w-0 space-y-4">
         <UiAlert v-if="store.detailError" type="error">{{ store.detailError }}</UiAlert>
         <p v-if="store.detailLoading" role="status" class="p-6 text-muted-foreground">正在读取会话…</p>
-        <template v-else-if="store.detail">
+        <template v-else-if="store.detail && store.detail.session.key === selected">
           <header class="flex flex-wrap items-start justify-between gap-3 rounded-panel border border-border bg-card p-5">
             <div class="min-w-0 flex-1">
               <h2 class="break-words text-lg font-semibold">{{ store.detail.session.title || '未命名会话' }}</h2>
@@ -60,16 +62,16 @@
             <span v-if="latestTask.error" class="break-all text-destructive">{{ latestTask.error }}</span>
             <UiButton v-if="activeTask && !activeTask.cancelling" size="small" variant="text" :disabled="acting" @click="cancel">取消任务</UiButton>
           </div>
-          <div class="flex gap-2" role="tablist" aria-label="复盘内容">
-            <UiButton role="tab" :aria-selected="mode === 'report'" :variant="mode === 'report' ? 'tonal' : 'text'" @click="mode = 'report'">复盘报告</UiButton>
-            <UiButton role="tab" :aria-selected="mode === 'inputs'" :variant="mode === 'inputs' ? 'tonal' : 'text'" @click="mode = 'inputs'">我的提问</UiButton>
+          <div class="flex gap-2" role="group" aria-label="复盘内容">
+            <UiButton :aria-pressed="mode === 'report'" :variant="mode === 'report' ? 'tonal' : 'text'" @click="mode = 'report'">复盘报告</UiButton>
+            <UiButton :aria-pressed="mode === 'inputs'" :variant="mode === 'inputs' ? 'tonal' : 'text'" @click="mode = 'inputs'">我的提问</UiButton>
           </div>
-          <ReviewReportView v-if="mode === 'report'" :report="store.report" @jump="jump" />
-          <ReviewInputsView v-else :turns="store.detail.turns" :show-filtered="filtered" @update:show-filtered="setFiltered" />
+          <ReviewReportView v-if="mode === 'report'" :key="selected" :report="store.report" @jump="jump" />
+          <ReviewInputsView v-else :key="`inputs-${selected}`" :turns="store.detail.turns" :show-filtered="filtered" @update:show-filtered="setFiltered" />
         </template>
         <p v-else class="rounded-panel border border-dashed border-border p-8 text-center text-muted-foreground">选择一段会话，复盘你的提问方式。</p>
-      </main>
-    </div>
+      </section>
+    </MasterDetail>
     <InsightsSettingsDialog v-model="settingsOpen" scope="materials" @changed="store.loadStatus()" @cleared="cleared" />
     <ConfirmDialog v-bind="confirmDialog" />
   </section>
@@ -77,6 +79,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import MasterDetail from '@/shared/components/layout/MasterDetail.vue'
 import UiButton from '@/shared/ui/button/Button.vue'
 import UiInput from '@/shared/ui/field/Input.vue'
 import UiSelect from '@/shared/ui/select/Select.vue'
@@ -116,7 +119,7 @@ const filtered = ref(false)
 const actionError = ref('')
 const mode = ref<'report' | 'inputs'>('report')
 const clearing = ref(false)
-const { pending, askConfirm, dialog: confirmDialog } = useConfirm()
+const { askConfirm, dialog: confirmDialog } = useConfirm()
 const { showToast } = useToast()
 
 const selected = computed(() => typeof route.query.session === 'string' ? route.query.session : '')
@@ -126,6 +129,7 @@ const latestTask = computed(() => activeTask.value || store.tasks.find(task => t
 const taskLabel = (task: ReviewTask) => task.status === 'running' && task.cancelling ? '取消中' : insightTaskLabels[task.status]
 
 watch(selected, key => {
+  mode.value = 'report'
   filtered.value = false
   actionError.value = ''
   void store.select(key)
@@ -156,6 +160,7 @@ async function jump(turn: number) {
   element?.focus({ preventScroll: true })
 }
 async function act(run: () => Promise<unknown>) {
+  if (acting.value) return
   acting.value = true
   actionError.value = ''
   const generation = auth.generation
@@ -168,7 +173,10 @@ async function act(run: () => Promise<unknown>) {
     acting.value = false
   }
 }
-const queue = () => act(() => insightsReview.queue(selected.value))
+function queue() {
+  if (!selected.value || activeTask.value || store.detail?.session.key !== selected.value) return
+  return act(() => insightsReview.queue(selected.value))
+}
 function cancel() {
   const id = activeTask.value?.id
   if (id) return act(() => insightsReview.cancel(id))

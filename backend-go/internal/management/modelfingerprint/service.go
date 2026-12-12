@@ -141,7 +141,7 @@ func (s *Service) Prepare(channelID string, input Request) (*Target, error) {
 		Effort:       effort, upstream: u, apiKey: key, proxyURL: proxyURL}
 	// 仅记录目标配置的摘要，重启后核验地址与凭据未变化，不把密钥写入任务文件。
 	version := u.HTTPVersion
-	if version == config.HTTPVersionAuto {
+	if version == config.HTTPVersion1 {
 		version = ""
 	}
 	identity, err := json.Marshal(struct {

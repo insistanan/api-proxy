@@ -1,7 +1,7 @@
 <template>
   <section class="filters panel-surface" aria-label="拦截记录筛选">
     <UiSelect v-model="apiType" :items="apiTypeItems" label="API 类型" />
-    <UiSelect v-model="blockType" :items="blockTypeItems" label="拦截类型" />
+    <UiSelect v-model="blockType" :items="blockTypeItems" label="记录类型" />
     <UiSelect
       v-model="category"
       :items="categoryItems"
@@ -71,7 +71,7 @@ const blockTypeItems: Array<{ title: string; value: BlockedLogType | '' }> = [
 
 const categoryItems: Array<{ title: string; value: 'dangerous_cmd' | '' }> = [
   { title: '全部类别', value: '' },
-  { title: '危险命令相关', value: 'dangerous_cmd' }
+  { title: '命令审批历史', value: 'dangerous_cmd' }
 ]
 </script>
 

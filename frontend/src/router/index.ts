@@ -39,11 +39,13 @@ const routes = [
 const router = createRouter({
   history: createWebHistory(),  // 使用 HTML5 History 模式
   routes,
-  scrollBehavior(_to, _from, savedPosition) {
-    if (savedPosition) {
-      cancelPendingScrollRestore()
-      return savedPosition
-    }
+  scrollBehavior(to, from, savedPosition) {
+    if (to !== router.currentRoute.value) return false
+    cancelPendingScrollRestore()
+    if (savedPosition) return savedPosition
+    if (to.path === '/settings' && to.query.section === 'official-skills' && to.hash) return false
+    const key = scrollKeyForRoute(to)
+    if (!from.matched.length || key !== scrollKeyForRoute(from)) scheduleScrollRestore(key)
     return false
   }
 })
@@ -63,17 +65,6 @@ router.beforeEach((to, from) => {
       saveScrollPosition(fromKey)
     }
   }
-})
-
-router.afterEach((to, from) => {
-  if (to.path === '/settings' && to.query.section === 'official-skills' && to.hash) {
-    cancelPendingScrollRestore()
-    return
-  }
-  const fromKey = from.matched.length > 0 ? scrollKeyForRoute(from) : ''
-  const toKey = scrollKeyForRoute(to)
-  if (fromKey && fromKey === toKey) return
-  scheduleScrollRestore(toKey, 0)
 })
 
 export default router

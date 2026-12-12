@@ -31,3 +31,10 @@ export function leaveModal(): void {
 export function hasActiveModal(): boolean {
   return activeModalCount > 0
 }
+
+export function acceptsPageShortcut(event: KeyboardEvent) {
+  if (event.defaultPrevented || event.repeat || event.isComposing || event.keyCode === 229 || hasActiveModal()) return false
+  if (event.composedPath().some(node => node instanceof HTMLElement &&
+    (node.isContentEditable || node.matches('input,textarea,select,[role="textbox"],[role="combobox"],[role="menu"],[role="dialog"]')))) return false
+  return !document.querySelector('[role="menu"][data-state="open"],[role="listbox"],.ui-overlay,.hover-surface-panel[data-state="open"]')
+}

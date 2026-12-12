@@ -1,5 +1,6 @@
 // 快速输入模式编排：粘贴草稿解析、快速/详细模式往返、渠道商预设与快速提交。
 import { computed, ref, watch, type ComputedRef, type Ref } from 'vue'
+import { API_TAB_LABELS } from '@/features/channels/services/channel-api'
 import type { Channel } from '@/types'
 import { isImagesServiceType, validateImagesOutputSettings } from '@/features/channels/utils/imagesChannelProtocol'
 import { supportsChannelClientIdentity, type ChannelFormState } from '@/features/channels/composables/useChannelEditor'
@@ -37,8 +38,17 @@ const CLIENT_IDENTITY_MODE_ITEMS = [
   { title: '伪装为 Antigravity', value: 'antigravity' },
   { title: '伪装为 OpenCode', value: 'opencode' }
 ]
-const CLIENT_IDENTITY_HINT =
-  '继承时使用设置页中该渠道所属入口协议（Messages / Responses / Chat / Gemini）选择的身份；显式选择与入口协议无关。伪装 Antigravity 时会同时清洗其它 Agent 的系统提示词指纹。'
+function useClientIdentityOptions({ props, form }: UseChannelQuickModeDeps) {
+  const supportsClientIdentity = computed(() => supportsChannelClientIdentity(props.channelType))
+  const clientIdentityModeItems = computed(() => [...CLIENT_IDENTITY_MODE_ITEMS])
+  const clientIdentityHint = computed(() => {
+    if (form.clientIdentityMode !== 'inherit') return '仅此渠道使用所选身份，不随入口设置变化。'
+    return props.channelType === 'gemini'
+      ? '继承 Gemini 入口固定的 Antigravity CLI 身份。'
+      : `继承「设置 → 客户端伪装」中的 ${API_TAB_LABELS[props.channelType]} 入口身份。`
+  })
+  return { supportsClientIdentity, clientIdentityModeItems, clientIdentityHint }
+}
 
 export function useChannelQuickMode(deps: UseChannelQuickModeDeps) {
   const { props, form, saveQuickDraft, isEditing, serviceTypeOptions, isImagesProtocolValid, poolsLoading, poolLoadError, baseUrlsText, submitError } = deps
@@ -87,7 +97,7 @@ export function useChannelQuickMode(deps: UseChannelQuickModeDeps) {
       return
     }
 
-    syncQuickDraft(inferredServiceType.value)
+    syncQuickDraft(quickServiceType.value as Channel['serviceType'])
     isQuickMode.value = false
   }
 
@@ -115,10 +125,20 @@ export function useChannelQuickMode(deps: UseChannelQuickModeDeps) {
     return inferredServiceType.value
   })
 
+  const quickPreview = computed(() => {
+    const next = quickTransferValues()
+    const previous = quickValuesBeforeReturn.value
+    return {
+      urls: previous && previous.urls === next.urls ? baseUrlsText.value.split('\n').map(url => url.trim()).filter(Boolean) : detectedBaseUrls.value,
+      keyCount: previous && previous.keys === next.keys ? form.apiKeys.length : detectedApiKeys.value.length,
+      name: previous && previous.name === next.name ? form.name.trim() : next.name
+    }
+  })
+
   // 快速模式表单验证：公用图片理解渠道不依赖常规分组加载，避免分组异常挡住快速创建。
   const isQuickFormValid = computed(() => {
     const poolReady = !!props.draftPreset || (!poolsLoading.value && !poolLoadError.value)
-    return poolReady && detectedBaseUrls.value.length > 0 && detectedApiKeys.value.length > 0 && isImagesProtocolValid.value && (
+    return poolReady && quickPreview.value.urls.length > 0 && quickPreview.value.keyCount > 0 && !!quickPreview.value.name && isImagesProtocolValid.value && (
       props.channelType !== 'images' || !validateImagesOutputSettings(form)
     )
   })
@@ -167,25 +187,12 @@ export function useChannelQuickMode(deps: UseChannelQuickModeDeps) {
     if (!isEditing.value && isQuickMode.value) parseQuickInput()
   })
 
-  const supportsClientIdentity = computed(() => supportsChannelClientIdentity(props.channelType))
-  // 继承身份按入口协议读取设置页配置；显式身份可跨上游协议生效。
-  const clientIdentityModeItems = computed(() => [...CLIENT_IDENTITY_MODE_ITEMS])
-  const clientIdentityHint = computed(() => CLIENT_IDENTITY_HINT)
-
   return {
-    isQuickMode,
-    providerDrawerOpen,
-    quickPresetEndpoint,
-    quickValuesBeforeReturn,
-    quickDraft,
-    quickInput,
-    quickChannelName,
-    detectedBaseUrl,
-    detectedBaseUrls,
-    detectedApiKeys,
-    detectedChannelName,
-    generatedChannelName,
+    isQuickMode, providerDrawerOpen, quickPresetEndpoint, quickValuesBeforeReturn,
+    quickDraft, quickInput, quickChannelName,
+    detectedBaseUrl, detectedBaseUrls, detectedApiKeys, detectedChannelName, generatedChannelName,
     quickServiceType,
+    quickPreview,
     isQuickFormValid,
     getDefaultServiceTypeValue,
     parseQuickInput,
@@ -193,8 +200,6 @@ export function useChannelQuickMode(deps: UseChannelQuickModeDeps) {
     handleQuickSubmit,
     applyProviderPreset,
     autoCompleteUrl,
-    supportsClientIdentity,
-    clientIdentityModeItems,
-    clientIdentityHint
+    ...useClientIdentityOptions(deps)
   }
 }

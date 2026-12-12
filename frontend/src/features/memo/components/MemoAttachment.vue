@@ -1,17 +1,17 @@
 <template>
   <div class="min-w-0 space-y-2">
-    <button v-if="image" type="button" class="block w-full overflow-hidden rounded-control bg-muted/30 text-left focus-visible:ring-2 focus-visible:ring-ring" :disabled="busy" :aria-label="`查看图片 ${attachment.name}`" @click="previewOpen = true">
+    <button v-if="image && !imageUrl" type="button" class="block w-full overflow-hidden rounded-control bg-muted/30 text-left focus-visible:ring-2 focus-visible:ring-ring" :disabled="busy || !imageUrl" :aria-label="`查看图片 ${attachment.name}`" @click="previewOpen = true">
       <img v-if="imageUrl" :src="imageUrl" :alt="attachment.name" loading="lazy" class="max-h-64 w-full object-contain" />
       <span v-else class="flex min-h-24 items-center justify-center gap-2 text-sm text-muted-foreground"><Icon icon="mdi-image" :size="20" />{{ error ? '图片加载失败' : '正在加载图片…' }}</span>
     </button>
     <div class="flex min-w-0 items-center gap-2 rounded-control bg-muted/40 px-3 py-2">
       <Icon :icon="image ? 'mdi-image' : 'mdi-paperclip'" :size="16" class="shrink-0 text-muted-foreground" />
-      <button type="button" class="min-w-0 flex-1 truncate text-left text-sm hover:text-primary" :title="attachment.name" :disabled="busy" @click="image ? previewOpen = true : open()">{{ attachment.name }}</button>
+      <button type="button" class="min-w-0 flex-1 break-all text-left text-sm hover:text-primary" :title="attachment.name" :disabled="busy || (image && !imageUrl)" @click="image ? previewOpen = true : open()">{{ attachment.name }}</button>
       <span class="shrink-0 text-xs text-muted-foreground">{{ formatBytes(attachment.size) }}</span>
       <TooltipButton v-if="!image" text="在运行程序的电脑上打开" icon="mdi-open-in-new" aria-label="在运行程序的电脑上打开附件" :disabled="busy" @click="open" />
       <TooltipButton text="下载附件" icon="mdi-download" :aria-label="`下载 ${attachment.name}`" :disabled="busy" @click="download" />
     </div>
-    <p v-if="error" role="alert" class="break-words text-xs text-destructive">{{ error }} <button v-if="image" type="button" class="underline" @click="loadImage">重试</button></p>
+    <p v-if="error" role="alert" class="break-words text-xs text-destructive">{{ error }} <button v-if="image && !imageUrl" type="button" class="underline" @click="loadImage">重试</button></p>
     <AppDialog v-if="previewOpen" v-model="previewOpen" :title="attachment.name" size="xl">
       <img v-if="imageUrl" :src="imageUrl" :alt="attachment.name" class="mx-auto max-h-[75vh] max-w-full object-contain" />
       <p v-else class="text-sm text-muted-foreground">{{ error || '正在加载图片…' }}</p>

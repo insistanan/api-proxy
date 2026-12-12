@@ -153,9 +153,9 @@ export function useRoutingModes(notify: (message: string, type: ToastType) => vo
       : '当前协议已禁用熔断：无论失败率如何都继续调度，仅保留失败统计'
   })
 
-  // 三种原生客户端对应的协议都提供快捷入口。
+  // 对话入口共享身份选择。
   const disguiseProtocol = computed<ClientDisguiseProtocol | null>(() =>
-    channelStore.activeTab === 'messages' || channelStore.activeTab === 'responses' || channelStore.activeTab === 'gemini' ? channelStore.activeTab : null
+    channelStore.activeTab === 'chat' || channelStore.activeTab === 'messages' || channelStore.activeTab === 'responses' || channelStore.activeTab === 'gemini' ? channelStore.activeTab : null
   )
   const disguiseIdentity = computed<ClientDisguiseIdentity>(() => {
     if (!disguiseProtocol.value) return 'off'

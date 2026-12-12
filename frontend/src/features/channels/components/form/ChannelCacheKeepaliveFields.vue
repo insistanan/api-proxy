@@ -1,5 +1,5 @@
 <template>
-  <div class="rounded-control border border-border p-4">
+  <div class="border-t border-border pt-4" :data-form-error="!!validationError" tabindex="-1">
     <div class="flex items-center justify-between gap-4">
       <div>
         <div class="text-base font-medium">缓存保活</div>

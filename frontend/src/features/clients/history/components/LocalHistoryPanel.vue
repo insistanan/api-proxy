@@ -19,7 +19,7 @@
         </div>
       </details>
       <div v-if="loading && !sessions.length" class="rounded-card border border-border bg-card p-8 text-center text-muted-foreground" role="status">正在读取会话摘要，首次扫描可能需要片刻…</div>
-      <div v-if="!loading && !sessions.length" class="rounded-card border border-border bg-card p-8 text-center text-muted-foreground">没有匹配的本机会话</div>
+      <div v-if="!loading && !error && !sessions.length" class="rounded-card border border-border bg-card p-8 text-center text-muted-foreground">没有匹配的本机会话</div>
       <div v-if="total > 50" class="flex flex-wrap items-center justify-between gap-3 text-sm"><span>第 {{ listPage }} / {{ listPages }} 页 · {{ listOffset + 1 }}–{{ Math.min(listOffset + sessions.length, total) }} / {{ total }}</span><div class="flex gap-2"><UiButton size="small" variant="outlined" :disabled="loading || listPage <= 1" @click="changePage(-1)">上一页</UiButton><UiButton size="small" variant="outlined" :disabled="loading || listPage >= listPages" @click="changePage(1)">下一页</UiButton></div></div>
       <div v-for="group in groups" :key="group.name" class="overflow-hidden rounded-card border border-border">
         <details :open="groupOpen(group.name)" class="group/history" @toggle="rememberGroup(group.name, $event)">
@@ -27,7 +27,7 @@
             <span class="min-w-0 truncate" :title="group.name">{{ group.name }}</span><span class="shrink-0 text-sm text-muted-foreground">本页 {{ group.items.length }} 个<span v-if="grouping === 'project'"> · 项目共 {{ projects[group.project] ?? group.items.length }} 个</span></span>
           </summary>
           <article v-for="session in group.items" :key="session.key" class="flex flex-wrap items-center gap-3 border-t border-border bg-card px-4 py-3 hover:bg-muted/30">
-            <button type="button" class="min-w-40 flex-1 rounded-control text-left focus-visible:outline-2 focus-visible:outline-ring" @click="open(session)"><strong class="block truncate">{{ session.title }}</strong><span class="mt-1 block truncate text-sm text-muted-foreground">{{ session.summary || session.project || session.id }}</span><span class="mt-2 block font-mono text-xs text-muted-foreground">{{ session.id }} · {{ formatShortDateTime(session.updated) }}</span></button>
+            <button type="button" class="min-w-40 flex-1 rounded-control text-left focus-visible:outline-2 focus-visible:outline-ring" :data-session-key="session.key" @click="open(session)"><strong class="block truncate">{{ session.title }}</strong><span class="mt-1 block truncate text-sm text-muted-foreground">{{ session.summary || session.project || session.id }}</span><span class="mt-2 block font-mono text-xs text-muted-foreground">{{ session.id }} · {{ formatShortDateTime(session.updated) }}</span></button>
             <div class="flex shrink-0 flex-wrap items-center gap-1"><UiButton v-if="session.resume" size="small" variant="text" @click="copyText(session.resume, '恢复命令已复制')">复制恢复命令</UiButton><UiButton v-else size="small" variant="text" :title="session.resumeReason" @click="copyText(session.id, '会话 ID 已复制')">复制会话 ID</UiButton><UiButton size="small" variant="text" @click="open(session)">阅读</UiButton><UiButton size="small" variant="text" color="error" :disabled="deleting" @click="removeSession(session)">安全删除</UiButton></div>
           </article>
         </details>
@@ -112,7 +112,13 @@ import { useClipboard } from '@/shared/composables/useClipboard'
 import { useLatestLoad } from '@/shared/composables/useLatestLoad'
 import { useAuthStore } from '@/shared/stores/auth'
 
-const props = defineProps<{ agent: LocalAgent; globalQuery?: string }>()
+export interface LocalHistoryFilters {
+  project: string
+  grouping: string
+  offset: number
+  query?: string
+}
+const props = defineProps<{ agent: LocalAgent; globalQuery?: string; filters?: Map<string, LocalHistoryFilters> }>()
 const emit = defineEmits<{ changed: [] }>()
 const auth = useAuthStore(), { copyText } = useClipboard()
 const { pending, askConfirm, dialog: confirmDialog, cancelConfirm } = useConfirm()
@@ -220,8 +226,12 @@ function loadPage(offset: number, background = false) {
   }, report, background)
 }
 function schedule() { clearTimeout(timer); timer = setTimeout(async () => { if (selected.value && document.visibilityState === 'visible' && auth.isAuthenticated) await loadPage(following.value ? -1 : page.value?.offset ?? -1, true); if (selected.value) schedule() }, 5000) }
-function open(session: LocalSession) { listScroll = window.scrollY; turnQuery.value = ''; turnPage.value = 1; search.value = ''; searchNotice.value = ''; matches.value = []; selected.value = session; page.value = undefined; following.value = true; newMessages.value = 0; changed.value = false; void loadPage(-1); schedule(); window.scrollTo({ top: 0, behavior: 'instant' }) }
-function close(restoreScroll = false) { const hadSelection = Boolean(selected.value); historyReads.invalidate(); searches.invalidate(); clearTimeout(timer); selected.value = undefined; page.value = undefined; matches.value = []; search.value = ''; searchNotice.value = ''; error.value = ''; changed.value = false; if (hadSelection && restoreScroll) void nextTick(() => { if (!selected.value) window.scrollTo({ top: listScroll, behavior: 'instant' }) }) }
+let originKey = ''
+function open(session: LocalSession) { originKey = session.key; listScroll = window.scrollY; turnQuery.value = ''; turnPage.value = 1; search.value = ''; searchNotice.value = ''; matches.value = []; selected.value = session; page.value = undefined; following.value = true; newMessages.value = 0; changed.value = false; void loadPage(-1); schedule(); window.scrollTo({ top: 0, behavior: 'instant' }) }
+function close(restoreScroll = false) { const hadSelection = Boolean(selected.value); historyReads.invalidate(); searches.invalidate(); clearTimeout(timer); selected.value = undefined; page.value = undefined; matches.value = []; search.value = ''; searchNotice.value = ''; error.value = ''; changed.value = false; if (hadSelection && restoreScroll) void nextTick(() => { if (!selected.value) {
+  document.querySelector<HTMLElement>(`[data-session-key="${CSS.escape(originKey)}"]`)?.focus({ preventScroll: true })
+  window.scrollTo({ top: listScroll, behavior: 'instant' })
+} }) }
 function onScroll() { const element = reader.value; if (element && (element.scrollHeight - element.scrollTop - element.clientHeight >= 80 || (page.value?.offset ?? 0) + (page.value?.messages.length ?? 0) < (page.value?.total ?? 0))) following.value = false }
 async function latest() { following.value = true; newMessages.value = 0; await loadPage(-1) }
 async function previous() { following.value = false; await loadPage(Math.max(0, (page.value?.offset ?? 0) - 60)); if (reader.value) reader.value.scrollTop = 0 }
@@ -252,15 +262,47 @@ function find() {
 }
 async function jumpMatch(direction: number) { if (!matches.value.length) return; matchPosition.value = (matchPosition.value + direction + matches.value.length) % matches.value.length; const match = matches.value[matchPosition.value]; if (match) { await jump(match.index); await nextTick(); reader.value?.querySelector<HTMLElement>('[data-history-hit]')?.scrollIntoView({ block: 'center', behavior: 'instant' }) } }
 function clearList() { sessions.value = []; sources.value = []; projects.value = {}; total.value = 0; openedGroups.value = {} }
-watch(() => [props.agent, props.globalQuery] as const, () => { close(); cancelConfirm(); project.value = ''; listOffset.value = 0; clearList(); void loadList() })
-watch(project, () => { listOffset.value = 0; openedGroups.value = {}; void loadList() })
+const sourceFilters = props.filters ?? new Map<string, LocalHistoryFilters>()
+const generation = auth.generation
+function rememberSource(agent: string, query?: string) {
+  if (generation === auth.generation) {
+    sourceFilters.set(agent, { project: project.value, grouping: grouping.value, offset: listOffset.value, query })
+  }
+}
+let restoringSource = false
+function restoreSource() {
+  const saved = sourceFilters.get(props.agent)
+  grouping.value = saved?.grouping ?? 'project'
+  restoringSource = true
+  project.value = saved?.project ?? ''
+  restoringSource = false
+  listOffset.value = saved && saved.query === props.globalQuery ? saved.offset : 0
+  void loadList()
+}
+watch(() => [props.agent, props.globalQuery] as const, (_, [previous, oldQuery]) => {
+  rememberSource(previous, oldQuery)
+  close()
+  cancelConfirm()
+  deleteResult.value = undefined
+  clearList()
+  restoreSource()
+})
+watch(project, () => {
+  if (restoringSource) return
+  listOffset.value = 0
+  openedGroups.value = {}
+  void loadList()
+}, { flush: 'sync' })
 watch(grouping, () => { openedGroups.value = {} })
 watch(turnQuery, () => { turnPage.value = 1 })
 watch(search, () => { searches.invalidate(); matches.value = []; matchPosition.value = -1; searchNotice.value = '' })
 watch(turnPages, value => { turnPage.value = Math.min(turnPage.value, value) })
-watch(() => auth.requestSignal, () => { close(); deletions.invalidate(); deleteResult.value = undefined; cancelConfirm(); clearList() })
+watch(() => auth.requestSignal, () => { sourceFilters.clear(); close(); deletions.invalidate(); deleteResult.value = undefined; cancelConfirm(); clearList() })
 onBeforeRouteLeave(() => !deleting.value)
 onBeforeRouteUpdate(() => !deleting.value)
-onMounted(() => { void loadList() })
-onUnmounted(() => clearTimeout(timer))
+onMounted(restoreSource)
+onUnmounted(() => {
+  clearTimeout(timer)
+  rememberSource(props.agent, props.globalQuery)
+})
 </script>

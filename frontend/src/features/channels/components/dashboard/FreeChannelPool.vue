@@ -21,9 +21,11 @@
         <div class="free-pool-actions">
           <UiButton icon="mdi-content-copy" size="small" variant="text" aria-label="复制免费分组 free" @click="copyModel()" />
           <UiButton size="small" :variant="showGuide ? 'flat' : 'outlined'" color="primary" prepend-icon="mdi-refresh" :disabled="loading || !free.config" :loading="free.busy" @click="syncModels">刷新模型列表</UiButton>
+          <span v-if="!free.config" class="text-xs">{{ loading ? '读取中…' : '启用状态未知' }}</span>
           <UiSwitch
-            :model-value="free.config?.kilo.enabled ?? false" label="启用"
-            :disabled="!free.config || free.busy || loading" :loading="free.busy || loading"
+            v-else
+            :model-value="free.config.kilo.enabled" label="启用"
+            :disabled="free.busy || loading" :loading="free.busy || loading"
             @update:model-value="setEnabled"
           />
         </div>
@@ -39,12 +41,12 @@
         <p class="mt-2 text-xs text-muted-foreground">模型可用性与免费政策由 Kilo 决定。</p>
         <UiButton class="mt-3" size="small" variant="outlined" @click="dismissGuide">知道了</UiButton>
       </section>
-      <div v-if="!collapsed" class="free-pool-body">
+      <div v-if="!collapsed || error" class="free-pool-body">
         <UiAlert v-if="error" type="error" class="mt-3" role="alert">
           {{ error }}
           <template #append><UiButton size="small" variant="outlined" :loading="loading" :disabled="free.busy" @click="load">刷新配置</UiButton></template>
         </UiAlert>
-        <template v-if="free.config">
+        <template v-if="free.config && !collapsed">
           <UiInput v-if="free.config.kilo.models.length > 5" v-model="search" label="搜索免费模型" prepend-inner-icon="mdi-magnify" density="compact" hide-details clearable class="mt-3" />
           <ul class="free-models" aria-label="免费模型调用名称">
             <li v-for="model in visibleModels" :key="model">
@@ -52,7 +54,8 @@
               <UiButton icon="mdi-content-copy" size="x-small" variant="text" :aria-label="`复制 free/${model}`" @click="copyModel(model)" />
             </li>
           </ul>
-          <p v-if="!visibleModels.length" class="text-xs text-muted-foreground py-2">没有匹配的模型。</p>
+          <p v-if="!free.config.kilo.models.length" class="py-2 text-xs">暂无免费模型，请刷新模型列表。</p>
+          <p v-else-if="!visibleModels.length" class="text-xs text-muted-foreground py-2">没有匹配的模型。</p>
         </template>
       </div>
     </div>

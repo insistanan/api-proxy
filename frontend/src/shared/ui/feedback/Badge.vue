@@ -1,7 +1,7 @@
 <template>
   <span
     v-if="modelValue !== false"
-    class="inline-flex shrink-0 items-center gap-1 rounded-badge border border-transparent px-2 py-1 font-medium leading-none"
+    class="inline-flex max-w-full items-center [overflow-wrap:anywhere] gap-1 rounded-badge border border-transparent px-2 py-1 font-medium leading-none"
     :class="[toneClass(color ?? 'secondary', variant === 'flat'), size === 'x-small' ? 'text-[11px]' : 'text-xs']"
   >
     <Icon v-if="prependIcon" :icon="prependIcon" :size="12" />
@@ -9,7 +9,7 @@
     <button
       v-if="closable"
       type="button"
-      aria-label="移除标签"
+      aria-label="移除标签" class="grid size-6 place-items-center rounded-control hover:bg-muted"
       :disabled="disabled"
       @click.stop="close"
     >

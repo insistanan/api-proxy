@@ -1,5 +1,6 @@
 <template>
   <div class="mt-5 grid gap-4 md:grid-cols-2">
+    <h4 class="text-sm font-semibold md:col-span-2">研究偏好与资料来源</h4>
     <UiSelect v-model="draft.mode" label="研究模式" :items="modes" item-title="title" item-value="value" />
     <UiInput v-model="draft.language" label="搜索语言" placeholder="按问题选择" />
     <UiSelect class="md:col-span-2" label="允许使用的渠道" :model-value="draft.channels" :items="available" item-title="title" item-value="value" multiple closable-chips clearable :disabled="!sources" :placeholder="sources ? '全部可用渠道' : '检查连接后选择'" @update:model-value="selectChannels" />

@@ -9,7 +9,7 @@
           <UiButton value="24h" size="small">24h</UiButton>
           <UiButton value="today" size="small">今日</UiButton>
         </UiToggleGroup>
-        <UiButton icon size="small" variant="text" :loading="isLoading" :disabled="isLoading" @click="refreshData()">
+        <UiButton aria-label="刷新密钥趋势" icon size="small" variant="text" :loading="isLoading" :disabled="isLoading" @click="refreshData()">
           <UiIcon>mdi-refresh</UiIcon>
         </UiButton>
       </div>
@@ -20,31 +20,44 @@
         <UiButton value="tokens" size="small">
           <UiIcon start size="14">mdi-chart-areaspline</UiIcon>Token I/O
         </UiButton>
-        <UiButton value="cache" size="small">
+        <UiButton v-if="isConversationProtocol(channelType)" value="cache" size="small">
           <UiIcon start size="14">mdi-database</UiIcon>缓存
         </UiButton>
       </UiToggleGroup>
     </div>
 
-    <!-- Loading -->
-    <div v-if="isLoading" class="flex justify-center items-center" style="height: 240px">
+    <p v-if="loadError" class="mb-2 text-sm text-destructive" role="status">{{ loadError }}{{ historyData ? ' · 保留上次数据' : '' }}</p>
+    <p v-if="isLoading && hasData" class="text-xs text-muted-foreground" role="status">正在刷新，保留上次数据</p>
+    <div v-if="isLoading && !hasData" class="flex justify-center items-center" style="height: 240px">
       <UiSpinner size="28" color="primary" width="3" />
     </div>
 
     <!-- Empty -->
-    <div v-else-if="!hasData" class="flex flex-col justify-center items-center text-muted-foreground" style="height: 240px">
+    <div v-else-if="!loadError && !hasData" class="flex flex-col justify-center items-center text-muted-foreground" style="height: 240px">
       <UiIcon size="44" class="mb-2 text-muted-foreground">mdi-chart-timeline-variant</UiIcon>
       <div class="text-xs">选定时间范围内没有 Key 使用记录</div>
     </div>
 
     <!-- Chart -->
-    <div v-else class="chart-area">
+    <div v-else-if="hasData" class="chart-area">
       <apexchart type="area" height="280" :options="chartOptions" :series="chartSeries" />
+      <details class="mt-2 text-sm" @toggle="showData = ($event.target as HTMLDetailsElement).open">
+        <summary>查看密钥趋势明细</summary>
+        <div v-if="showData" class="max-h-64 overflow-auto" tabindex="0">
+          <UiTable>
+            <thead><tr><th>时段</th><th>密钥与指标</th><th>{{ selectedView === 'traffic' ? '请求次数' : 'Token' }}</th></tr></thead>
+            <tbody v-for="(series, index) in chartSeries" :key="index">
+              <tr v-for="point in series.data" :key="point.x"><td>{{ formatShortDateTime(point.x) }}</td><td>{{ series.name }}</td><td>{{ point.y.toLocaleString() }}</td></tr>
+            </tbody>
+          </UiTable>
+        </div>
+      </details>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
+import UiTable from '@/shared/ui/data/Table.vue'
 import UiButton from '@/shared/ui/button/Button.vue'
 import UiToggleGroup from '@/shared/ui/button/ToggleGroup.vue'
 import UiSpinner from '@/shared/ui/feedback/Spinner.vue'
@@ -54,7 +67,7 @@ import VueApexCharts from 'vue3-apexcharts'
 import type { ApexOptions } from 'apexcharts'
 import { channelApiByType } from '@/features/channels/services/channels'
 import type { ChannelKeyMetricsHistoryResponse, KeyHistoryDataPoint } from '@/types'
-import type { ApiTab } from '@/features/channels/services/channel-api'
+import { isConversationProtocol, type ApiTab } from '@/features/channels/services/channel-api'
 import { useAutoRefresh } from '@/shared/composables/useAutoRefresh'
 import { useChartPreference, type ChartDuration } from '@/shared/composables/useChartPreference'
 import { useToast } from '@/shared/composables/useToast'
@@ -91,10 +104,12 @@ const { showToast } = useToast()
 const { selectedView, selectedDuration, loadPreferences } = useChartPreference<ViewMode>(
   'keyTrendChart',
   () => props.channelType,
-  ['traffic', 'tokens', 'cache'],
+  isConversationProtocol(props.channelType) ? ['traffic', 'tokens', 'cache'] : ['traffic', 'tokens'],
   { view: 'tokens', duration: '1h' },
 )
 
+const showData = ref(false)
+const loadError = ref('')
 const isLoading = ref(false)
 const isRefreshing = ref(false)
 const historyData = shallowRef<ChannelKeyMetricsHistoryResponse | null>(null)
@@ -400,10 +415,11 @@ const refreshData = async (isAutoRefresh = false) => {
     const newData = await channelApiByType(props.channelType).getChannelKeyMetricsHistory(props.channelId, selectedDuration.value)
     if (requestId !== refreshRequestId) return
     // series 的变化由包装组件更新图表，保留一个绘制入口。
+    loadError.value = ''
     historyData.value = newData
   } catch (error) {
     if (requestId !== refreshRequestId) return
-    console.error('Failed to fetch key metrics history:', error)
+    loadError.value = error instanceof Error ? error.message : '获取密钥趋势失败'
     // 2 秒自动刷新失败时不弹 toast、不清空图表，避免断连期间持续刷屏；手动刷新才提示。
     if (!isAutoRefresh) {
       showToast(error instanceof Error ? error.message : '获取 Key 历史数据失败', 'error')

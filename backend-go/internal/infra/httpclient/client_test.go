@@ -15,7 +15,7 @@ import (
 func TestStreamClient_NegotiatesProtocolPerOrigin(t *testing.T) {
 	manager := NewClientManager()
 	defer manager.CloseIdleConnections()
-	client, err := manager.GetClient(ClientOptions{IsStream: true, ResponseHeaderTimeout: 5 * time.Second, InsecureSkipVerify: true})
+	client, err := manager.GetClient(ClientOptions{IsStream: true, ResponseHeaderTimeout: 5 * time.Second, InsecureSkipVerify: true, HTTPVersion: "auto"})
 	require.NoError(t, err)
 	for _, tc := range []struct {
 		name    string
@@ -60,7 +60,7 @@ func TestStreamClient_HTTPVersionChangeIsolatesConnections(t *testing.T) {
 	defer manager.CloseIdleConnections()
 	opts := ClientOptions{IsStream: true, InsecureSkipVerify: true, ResponseHeaderTimeout: 5 * time.Second}
 	for _, tc := range []struct{ version, want string }{
-		{"", "HTTP/2.0"}, {"http1", "HTTP/1.1"}, {"http2", "HTTP/2.0"}, {"auto", "HTTP/2.0"},
+		{"", "HTTP/1.1"}, {"http1", "HTTP/1.1"}, {"http2", "HTTP/2.0"}, {"auto", "HTTP/2.0"},
 	} {
 		opts.HTTPVersion = tc.version
 		client, err := manager.GetClient(opts)

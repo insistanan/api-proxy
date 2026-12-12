@@ -2,7 +2,7 @@
   <div>
     <UiSelect
       v-model="form.serviceType"
-      label="上游 API 协议 *"
+      label="上游 API 协议" required
       :items="imagesProtocolOptions"
       :rules="[validateProtocol]"
       :error-messages="form.serviceType && !isImagesServiceType(form.serviceType) ? '该图片协议不受支持，请重新选择' : ''"
@@ -13,7 +13,7 @@
       v-model="form.responsesModel"
       searchable
       creatable
-      label="Responses 主模型（上游对话模型）*"
+      label="Responses 主模型（上游对话模型）" required
       placeholder="点击查询上游模型，也可手动输入"
       :items="targetModelOptions"
       item-title="title"

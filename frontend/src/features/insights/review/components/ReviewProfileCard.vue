@@ -1,8 +1,8 @@
 <template>
-  <details class="rounded-panel border border-border bg-card p-5" :open="!!profile?.content">
+  <details class="rounded-panel border border-border bg-card p-3">
     <summary class="flex cursor-pointer flex-wrap items-center justify-between gap-2 font-semibold">
       <span>
-        提问画像
+        跨会话提问画像
         <span class="ml-2 text-xs font-normal text-muted-foreground">{{ progress }}</span>
       </span>
       <UiButton size="small" variant="outlined" :disabled="disabled || !available || generating" @click.stop.prevent="emit('generate')">

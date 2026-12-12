@@ -87,6 +87,10 @@ export default [
         // DOM API（按 lint 实际使用补全，R6 环境声明修正）
         HTMLElement: 'readonly',
         HTMLCanvasElement: 'readonly',
+        HTMLFormElement: 'readonly',
+        SVGGElement: 'readonly',
+        CSS: 'readonly',
+        structuredClone: 'readonly',
         HTMLButtonElement: 'readonly',
         atob: 'readonly',
         HTMLDivElement: 'readonly',

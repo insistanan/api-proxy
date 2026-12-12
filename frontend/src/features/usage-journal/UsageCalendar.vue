@@ -15,6 +15,14 @@
         <UiButton size="small" variant="tonal" color="primary" :disabled="busy" @click="emit('today')">今天</UiButton>
       </div>
     </div>
+    <div class="mb-3 flex flex-wrap items-center gap-3 text-sm">
+      <label>查看月份
+        <select class="field-surface ml-2 min-h-9 px-2" :disabled="busy" :value="focusDate.slice(0, 7)" @change="jumpMonth">
+          <option v-for="month in months" :key="month.date" :value="month.date.slice(0, 7)">{{ month.name }}</option>
+        </select>
+      </label>
+      <span v-if="selectedDay" role="status">已选 {{ dayLabel(selectedDay) }}</span>
+    </div>
     <div ref="scroll" class="overflow-x-auto pb-3">
       <svg
         class="calendar-picture"
@@ -31,6 +39,8 @@
           role="button"
           :tabindex="day.date === focusDate ? 0 : -1"
           :aria-label="dayLabel(day)"
+          :aria-pressed="day.date === selected"
+          :aria-disabled="busy"
           :data-date="day.date"
           @focus="focusDate = day.date"
           @click="select(day.date)"
@@ -121,9 +131,10 @@ const activeDays = computed(() => props.days.filter(day => day.tokens > 0).lengt
 const maximum = computed(() => Math.max(1, ...props.days.map(day => day.tokens)))
 const months = computed(() =>
   props.days.flatMap((day, index) =>
-    day.date.endsWith('-01') ? [{ name: `${Number(day.date.slice(5, 7))}月`, x: position(index).x - 7 }] : []
+    day.date.endsWith('-01') ? [{ date: day.date, name: `${Number(day.date.slice(5, 7))}月`, x: position(index).x - 7 }] : []
   )
 )
+const selectedDay = computed(() => props.days.find(day => day.date === props.selected))
 const heat = (day: JournalDay) =>
   day.tokens ? Math.max(1, Math.ceil((Math.log1p(day.tokens) / Math.log1p(maximum.value)) * 4)) : 0
 const dayLabel = (day: JournalDay) => `${day.date} · ${formatNumber(day.tokens)} Token · ${coverageText(day)}`
@@ -223,8 +234,21 @@ function toggle() {
   else if (completed) start()
   else resume()
 }
+function focusCell(date: string) {
+  const cell = scroll.value?.querySelector<SVGGElement>(`[data-date="${date}"]`)
+  cell?.focus({ preventScroll: true })
+  cell?.scrollIntoView({ inline: 'nearest', block: 'nearest' })
+}
+function jumpMonth(event: Event) {
+  const month = (event.target as HTMLSelectElement).value
+  const day = props.days.find(item => item.date.startsWith(month))
+  if (day) focusCell(day.date)
+}
+defineExpose({ focusCell })
+
 function select(date: string) {
   if (props.busy) return
+  focusCell(date)
   pausedByUser = true
   stop()
   emit('select', date)
@@ -246,8 +270,7 @@ function moveFocus(event: KeyboardEvent) {
   const day = props.days[index + distance]
   if (!day) return
   event.preventDefault()
-  const cell = scroll.value?.querySelector<Element & Pick<HTMLElement, 'focus'>>(`[data-date="${day.date}"]`)
-  cell?.focus()
+  focusCell(day.date)
 }
 watch(
   () => [year.value, props.selected],

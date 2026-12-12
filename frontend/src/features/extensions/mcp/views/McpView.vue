@@ -35,9 +35,9 @@
       </div>
     </DisclosureSection>
 
-    <div class="list-toolbar mb-4">
+    <div class="list-toolbar mb-4" role="search" aria-label="筛选 MCP">
       <UiInput v-model="search" class="mcp-search" label="搜索名称、命令或地址" prepend-inner-icon="mdi-magnify" clearable hide-details density="compact" />
-      <span class="text-sm text-muted-foreground" aria-live="polite">{{ servers.length }} 个已管理 · {{ discoveredRows.length }} 个从应用发现</span>
+      <span class="text-sm text-muted-foreground" aria-live="polite">显示 {{ tableRows.length }} 项 · {{ servers.length }} 个已管理 · {{ discoveredRows.length }} 个从应用发现</span>
       <span class="flex-1" ></span>
       <span class="text-xs text-muted-foreground">开关自动保存 · 内容编辑后保存</span>
     </div>
@@ -60,7 +60,7 @@
         </thead>
         <tbody>
           <tr v-if="!loading && !tableRows.length">
-            <td :colspan="AGENT_OPTIONS.length + 2" class="text-center text-muted-foreground py-10">{{ !loaded ? '列表未加载，请刷新重试' : search ? '没有匹配的 MCP' : '未发现 MCP，可点击“新增 MCP”添加' }}</td>
+            <td :colspan="AGENT_OPTIONS.length + 2" class="text-center text-muted-foreground py-10">{{ !loaded ? '列表未加载，请刷新重试' : search || aiSelectedIds !== null ? '没有匹配的 MCP' : '未发现 MCP，可点击“新增 MCP”添加' }}</td>
           </tr>
           <tr v-for="row in tableRows" :key="row.key" :class="{ 'discovered-row': row.discovery }">
             <td class="server-cell">
@@ -78,7 +78,7 @@
               </div>
               <code v-if="row.server" class="mcp-target" :title="row.target">{{ row.target }}</code>
               <div v-if="row.discovery" class="text-xs text-muted-foreground mt-1">来源：{{ sourceLabels(row.discovery.sources) }}</div>
-              <div v-if="row.variants !== undefined" class="text-xs text-muted-foreground mt-1" :title="row.variants">按应用保留启动方式（悬停查看）</div>
+              <div v-if="row.variants !== undefined" class="text-xs text-muted-foreground mt-1"><details><summary>按应用保留启动方式</summary><p class="break-all">{{ row.variants }}</p></details></div>
               <div v-if="row.discovery?.error" class="text-xs text-destructive mt-1">{{ row.discovery.error }}</div>
               <div v-if="row.discovery?.warning" class="text-xs text-warning mt-1">{{ row.discovery.warning }}</div>
             </td>
@@ -90,6 +90,7 @@
                 @click="toggleServer(row.server, agent.key, !actualEnabled(row.server, agent.key))"
               />
               <span v-else class="text-xs text-muted-foreground">{{ row.discovery?.sources.includes(agent.key) ? '无法识别' : '—' }}</span>
+              <p v-if="row.server && toggleBlockReason(row.server, agent.key)" class="mt-1 max-w-44 break-words text-xs text-warning">{{ toggleBlockReason(row.server, agent.key) }}</p>
             </td>
             <td class="text-right whitespace-nowrap">
               <TooltipButton text="编辑" icon="mdi-pencil" :aria-label="`编辑 ${row.name}`" :disabled="!editable || !row.server" @click="openEdit(row)" />
@@ -101,8 +102,8 @@
     </UiCard>
 
     <AppDialog
-v-model="dialogOpen" :title="editingIndex === null && !editingSource ? '新增 MCP' : '编辑 MCP'" description="支持粘贴启动命令自动识别，或分项填写连接信息。" size="lg"
-      :confirm="{ text: '应用到列表' }" @confirm="submitForm"
+      :model-value="dialogOpen" :title="editingIndex === null && !editingSource ? '新增 MCP' : '编辑 MCP'" description="支持粘贴启动命令自动识别，或分项填写连接信息。" size="lg" :confirm="{ text: '应用到列表' }"
+      @update:model-value="closeEditor" @confirm="submitForm"
     >
       <UiAlert v-if="formError" type="error" class="mb-4">{{ formError }}</UiAlert>
       <UiAlert v-if="importHint" type="info" class="mb-4">{{ importHint }}</UiAlert>
@@ -149,6 +150,7 @@ v-model="dialogOpen" :title="editingIndex === null && !editingSource ? '新增 M
 </template>
 
 <script setup lang="ts">
+import { useSearchReturn } from '@/shared/composables/useSearchReturn'
 import { ExtensionTransfer } from '@/features/extensions'
 defineProps<{ embedded?: boolean }>()
 import DraftGuard from '@/shared/components/overlay/DraftGuard.vue'
@@ -291,7 +293,13 @@ const aiItems = computed(() => allTableRows.value.map((row, index) => ({
   category: row.server?.transport ?? '从应用发现'
 })))
 const tableRows = computed(() => allTableRows.value.filter((row, index) => matchesSearch(row.name, row.server) && (aiSelectedIds.value === null || aiSelectedIds.value.includes(String(index)))))
-watch(aiSelectedIds, ids => { if (ids !== null) search.value = '' })
+useSearchReturn(aiSelectedIds, () => {
+  const previous = [search.value] as const
+  search.value = ''
+  return () => {
+    search.value = previous[0]
+  }
+})
 const sourceLabels = (sources: McpAgentKey[]) => AGENT_OPTIONS.filter(agent => sources.includes(agent.key)).map(agent => agent.label).join('、')
 const draftCount = (agent: McpAgentKey) => servers.value.filter(server => server.agents.includes(agent)).length
 const activeLabel = (agent: McpAgentKey) => {
@@ -565,7 +573,22 @@ const reloadList = async () => {
   })
 }
 
-const saveList = async () => {
+function saveList() {
+  if (!editable.value || (!dirty.value && !needsSync.value)) return
+  const targets = new Set(pendingChanges.value.map(change => change.agent))
+  for (const server of [...baseline.value, ...servers.value]) {
+    for (const agent of server.agents) targets.add(agent)
+  }
+  if (!targets.size) return commitList()
+  askConfirm({
+    message: `将按当前列表更新 ${sourceLabels([...targets])} 的 MCP 配置，同名配置会被替换，已移除的条目将停用或删除。`,
+    confirmText: dirty.value ? '保存并分发' : '重新分发',
+    confirmColor: 'primary',
+    action: commitList
+  })
+}
+
+const commitList = async () => {
   if (!editable.value || (!dirty.value && !needsSync.value)) return
   saving.value = true
   const request = beginRequest()
@@ -652,6 +675,12 @@ const onTransportChange = (value: McpTransport) => {
     form.argsText = ''
     form.envText = ''
   }
+}
+
+function closeEditor(open: boolean) {
+  if (open) return
+  if (!formDirty.value) { dialogOpen.value = false; return }
+  askConfirm({ message: '放弃当前 MCP 编辑内容？列表中的其他修改会保留。', confirmText: '放弃编辑', action: () => { dialogOpen.value = false } })
 }
 
 const submitForm = () => {

@@ -45,6 +45,20 @@ beforeEach(() => {
 afterEach(() => { vi.restoreAllMocks() })
 
 describe('pi 配置草稿与提交阶段', () => {
+  it('供应商提交失败时保留默认模型草稿并报告未执行', async () => {
+    vi.spyOn(clientConfigApi, 'getPiAgentProviders').mockResolvedValue(piProviders([{ id: 'a', name: 'A' }]))
+    vi.spyOn(clientConfigApi, 'updatePiAgentProvider').mockRejectedValue(new Error('文件不可写'))
+    const saveDefault = vi.spyOn(clientConfigApi, 'updatePiAgentModelSettings')
+    const state = await setupView(PiAgentView)
+    await run(state, 'loadAll')
+    value<Draft[]>(state, 'providers')[0].name = '未写入'
+    value<{ defaultModel: string }>(state, 'modelSettings').defaultModel = 'pending'
+    await run(state, 'saveChanges')
+    expect(saveDefault).not.toHaveBeenCalled()
+    expect(value<boolean>(state, 'settingsDirty')).toBe(true)
+    expect(value<{ message: string }>(state, 'notice').message).toContain('默认模型未执行')
+  })
+
   it('保存一项只刷新该项，其他供应商草稿不丢失', async () => {
     const list = vi.spyOn(clientConfigApi, 'getPiAgentProviders').mockResolvedValue(piProviders([{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }]))
     const update = vi.spyOn(clientConfigApi, 'updatePiAgentProvider').mockResolvedValue({ success: true, revision: 'r2' })
@@ -73,7 +87,7 @@ describe('pi 配置草稿与提交阶段', () => {
     expect(value<{ message: string }>(state, 'notice').message).toContain('当前编辑已保留')
   })
 
-  it('创建成功后刷新失败，再次保存使用更新入口', async () => {
+  it('创建成功后刷新失败，重新读取前禁止再次写入', async () => {
     const list = vi.spyOn(clientConfigApi, 'getPiAgentProviders').mockResolvedValue(piProviders([]))
     const create = vi.spyOn(clientConfigApi, 'createPiAgentProvider').mockResolvedValue({ success: true, revision: 'r2' })
     const update = vi.spyOn(clientConfigApi, 'updatePiAgentProvider').mockResolvedValue({ success: true, revision: 'r3' })
@@ -88,7 +102,9 @@ describe('pi 配置草稿与提交阶段', () => {
     list.mockResolvedValue(piProviders([{ id: 'new' }], 'r3'))
     await run(state, 'saveSelectedProvider')
     expect(create).toHaveBeenCalledTimes(1)
-    expect(update).toHaveBeenCalledWith('new', expect.objectContaining({ revision: 'r2' }))
+    expect(update).not.toHaveBeenCalled()
+    await run(state, 'loadAll')
+    expect(value<boolean>(state, 'reloadRequired')).toBe(false)
   })
 
   it('一项加载失败不发布另一项的半套配置', async () => {

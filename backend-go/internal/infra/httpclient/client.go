@@ -69,7 +69,7 @@ func (cm *ClientManager) GetClient(opts ClientOptions) (*http.Client, error) {
 	}
 	opts.ProxyURL = strings.TrimSpace(opts.ProxyURL)
 	if opts.HTTPVersion == "" {
-		opts.HTTPVersion = config.HTTPVersionAuto
+		opts.HTTPVersion = config.HTTPVersion1
 	}
 	key := clientKey{
 		httpVersion: opts.HTTPVersion,

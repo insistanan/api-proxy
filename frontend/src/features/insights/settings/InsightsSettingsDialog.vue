@@ -1,5 +1,5 @@
 <template>
-  <AppDialog :model-value="modelValue" title="复盘与群聊设置" :busy="busy" :confirm="{ text: '保存设置', color: '', loading: busy, disabled: !draft || !dirty }" @update:model-value="close" @confirm="requestSave">
+  <AppDialog :model-value="modelValue" title="复盘与群聊设置" :busy="busy" :confirm="{ text: '保存复盘与群聊设置', color: '', loading: busy, disabled: !draft || !dirty }" @update:model-value="close" @confirm="requestSave">
     <p v-if="error" role="alert" class="mb-4 text-destructive">{{ error }}</p>
     <fieldset v-if="draft" :disabled="busy" class="space-y-6">
       <UiSelect v-model="draft.fallbackProtocol" :items="protocols" :disabled="busy" label="无来源任务的入口协议" hint="优先沿用会话或模型历史的入口。仅在来源缺失或并列时使用此选择；留空会报错。" />
@@ -32,7 +32,7 @@
 
   </AppDialog>
   <ConfirmDialog v-bind="confirmDialog" />
-  <DraftGuard :dirty="modelValue && dirty" :busy="busy" />
+  <DraftGuard guard-updates :dirty="modelValue && dirty" :busy="busy" />
 </template>
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
@@ -121,6 +121,7 @@ function requestSave() {
   })
 }
 async function save() {
+  if (busy.value) return
   if (!draft.value) return
   busy.value = true
   error.value = ''

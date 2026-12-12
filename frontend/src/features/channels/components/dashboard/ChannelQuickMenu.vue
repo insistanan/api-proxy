@@ -2,6 +2,7 @@
   <UiMenu :max-width="280">
     <template #activator>
       <UiButton
+        ref="trigger"
         icon
         size="x-small"
         variant="text"
@@ -46,7 +47,7 @@ import UiButton from '@/shared/ui/button/Button.vue'
 import UiIcon from '@/shared/ui/icon/Icon.vue'
 import UiList from '@/shared/ui/navigation/List.vue'
 import ChannelActionItem from '@/features/channels/components/dashboard/ChannelActionItem.vue'
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import UiMenu from '@/shared/ui/overlay/Menu.vue'
 import type { Channel } from '@/types'
 
@@ -56,23 +57,26 @@ const props = withDefaults(defineProps<{
   total?: number
   copied?: boolean
   allowReorder?: boolean
+  allowVision?: boolean
 }>(), {
   position: 0,
   total: 1,
   copied: false,
-  allowReorder: true
+  allowReorder: true,
+  allowVision: true
 })
 
 // 通用操作统一走 action；排序和删除单独发出事件。
 const emit = defineEmits<{
   action: [action: ChannelMenuAction]
+  move: []
   moveTop: []
   moveBottom: []
   delete: []
 }>()
 
 type Item = {
-  id: ChannelMenuAction | 'moveTop' | 'moveBottom' | 'delete'
+  id: ChannelMenuAction | 'move' | 'moveTop' | 'moveBottom' | 'delete'
   icon: string
   label: string
   iconColor?: string
@@ -90,12 +94,13 @@ const sections = computed<{ title: string; actions: Item[] }[]>(() => [
     { id: 'duplicate', icon: 'mdi-content-copy', label: '克隆渠道' },
     props.copied
       ? { id: 'copyConfig', icon: 'mdi-check', iconColor: 'success', label: '已复制配置' }
-      : { id: 'copyConfig', icon: 'mdi-code-json', label: '复制配置 JSON' },
-    props.channel.visionCapable
+      : { id: 'copyConfig', icon: 'mdi-code-json', label: '复制连接信息（含密钥）' },
+    ...props.allowVision ? [props.channel.visionCapable
       ? { id: 'toggleVision', icon: 'mdi-check-circle', iconColor: 'success', label: '取消图片理解' }
-      : { id: 'toggleVision', icon: 'mdi-image-search-outline', label: '设为图片理解' },
+      : { id: 'toggleVision', icon: 'mdi-image-search-outline', label: '设为图片理解' }] satisfies Item[] : [],
     { id: 'promotion', icon: 'mdi-rocket-launch', label: '限时抢优先', disabled: props.position === 0 && props.total <= 1 },
     ...props.allowReorder ? [
+      { id: 'move', icon: 'mdi-swap-horizontal', label: '移动到分组或位置' },
       { id: 'moveTop', icon: 'mdi-arrow-collapse-up', label: '置顶', disabled: props.position <= 0 },
       { id: 'moveBottom', icon: 'mdi-arrow-collapse-down', label: '置底', disabled: props.position >= props.total - 1 }
     ] satisfies Item[] : []
@@ -110,8 +115,12 @@ const sections = computed<{ title: string; actions: Item[] }[]>(() => [
   ] }
 ])
 
+const trigger = ref<{ $el: HTMLElement }>()
 function activate(action: Item['id']) {
-  if (action === 'moveTop') emit('moveTop')
+  const button = trigger.value?.$el
+  if (button) button.focus({ preventScroll: true })
+  if (action === 'move') emit('move')
+  else if (action === 'moveTop') emit('moveTop')
   else if (action === 'moveBottom') emit('moveBottom')
   else if (action === 'delete') emit('delete')
   else emit('action', action)

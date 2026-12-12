@@ -1,7 +1,11 @@
 <template>
   <AppDialog :model-value="modelValue" :title="entry ? '编辑卡片' : kind === 'text' ? '新建文本卡片' : '新建待办事项'" size="lg" :busy="saving" :confirm="{ text: '保存', loading: saving, disabled: !dirty || !valid || committed }" @update:model-value="close" @confirm="save">
     <div class="relative space-y-4" @dragenter="onDragEnter" @dragover="onDragOver" @dragleave="onDragLeave" @drop="onDrop">
-      <UiAlert v-if="error" type="error">{{ error }}</UiAlert>
+      <UiAlert v-if="committed" type="warning">
+        卡片已写入，请返回列表核对。{{ error }}
+        <UiButton size="small" variant="text" @click="close(false)">返回列表</UiButton>
+      </UiAlert>
+      <UiAlert v-else-if="error" type="error">{{ error }}</UiAlert>
       <template v-if="draft.kind === 'todo'">
         <UiInput v-model="draft.title" label="标题（可选）" placeholder="要做什么？" :maxlength="200" :disabled="saving || committed" />
         <div class="grid gap-4 sm:grid-cols-2">
@@ -13,20 +17,21 @@
       </template>
       <UiTextarea v-model="draft.content" :aria-label="draft.kind === 'text' ? '文本内容' : '具体内容'" :label="draft.kind === 'todo' ? '具体内容（必填）' : undefined" :placeholder="draft.kind === 'text' ? '随手记点什么…' : '填写具体内容…'" :rows="10" :disabled="saving || committed" @paste="paste" />
       <div v-if="kept.length || files.length" class="space-y-3">
+        <p class="text-sm text-muted-foreground">附件 {{ kept.length + files.length }} 个{{ !committed ? ' · 保存卡片后生效' : '' }}</p>
         <div v-for="attachment in kept" :key="attachment.id" class="flex items-start gap-2">
           <MemoAttachment v-if="entry" class="min-w-0 flex-1" :entry-id="entry.id" :attachment="attachment" />
-          <TooltipButton text="移除附件" icon="mdi-close" :aria-label="`移除 ${attachment.name}`" :disabled="saving" @click="kept = kept.filter(item => item.id !== attachment.id)" />
+          <TooltipButton text="移除附件" icon="mdi-close" :aria-label="`移除 ${attachment.name}`" :disabled="saving || committed" @click="kept = kept.filter(item => item.id !== attachment.id)" />
         </div>
         <div v-for="(file, index) in files" :key="index" class="flex items-center gap-2 rounded-control bg-muted/40 p-3">
           <img v-if="file.preview" :src="file.preview" :alt="file.file.name" class="size-16 rounded-control object-cover" />
           <Icon v-else icon="mdi-paperclip" :size="20" class="text-muted-foreground" />
           <div class="min-w-0 flex-1"><p class="truncate text-sm">{{ file.file.name }}</p><p class="text-xs text-muted-foreground">{{ formatBytes(file.file.size) }}</p></div>
-          <TooltipButton text="移除附件" icon="mdi-close" :aria-label="`移除 ${file.file.name}`" :disabled="saving" @click="removeFile(index)" />
+          <TooltipButton text="移除附件" icon="mdi-close" :aria-label="`移除 ${file.file.name}`" :disabled="saving || committed" @click="removeFile(index)" />
         </div>
       </div>
       <div class="flex flex-wrap items-center gap-3">
-        <UiButton prepend-icon="mdi-paperclip" variant="outlined" :disabled="saving" @click="fileInput?.click()">添加附件</UiButton>
-        <input ref="fileInput" type="file" multiple :accept="memoAccept" class="hidden" aria-label="选择附件" :disabled="saving" @change="chooseFiles" />
+        <UiButton prepend-icon="mdi-paperclip" variant="outlined" :disabled="saving || committed" @click="fileInput?.click()">添加附件</UiButton>
+        <input ref="fileInput" type="file" multiple :accept="memoAccept" class="hidden" aria-label="选择附件" :disabled="saving || committed" @change="chooseFiles" />
         <p class="text-xs text-muted-foreground">图片、Markdown、Word、Excel、PowerPoint、MP3、MP4、HTML · 最多 20 个，单个 100 MiB · 可直接拖拽</p>
       </div>
       <div v-if="dragging" class="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-control border-2 border-dashed border-primary bg-background/85 text-sm font-medium text-primary">松开以添加附件</div>
@@ -79,7 +84,7 @@ watch(() => props.modelValue, open => {
 function clearFiles() { for (const item of files.value) if (item.preview) URL.revokeObjectURL(item.preview); files.value = [] }
 function removeFile(index: number) { const [item] = files.value.splice(index, 1); if (item?.preview) URL.revokeObjectURL(item.preview) }
 function addFiles(incoming: File[]) {
-  if (!incoming.length || saving.value) return
+  if (!incoming.length || saving.value || committed.value) return
   error.value = ''
   if (kept.value.length + files.value.length + incoming.length > 20) { showToast('每张卡片最多 20 个附件', 'error'); return }
   const allowed = memoAccept.split(',')
@@ -97,7 +102,7 @@ function addFiles(incoming: File[]) {
 }
 function hasFiles(event: DragEvent) { return Array.from(event.dataTransfer?.types ?? []).includes('Files') }
 function onDragEnter(event: DragEvent) {
-  if (!hasFiles(event) || saving.value) return
+  if (!hasFiles(event) || saving.value || committed.value) return
   event.preventDefault()
   dragging.value = true
 }
@@ -116,7 +121,7 @@ function onDrop(event: DragEvent) {
   if (!hasFiles(event)) return
   event.preventDefault()
   dragging.value = false
-  if (saving.value) return
+  if (saving.value || committed.value) return
   addFiles(Array.from(event.dataTransfer?.files ?? []))
 }
 function chooseFiles(event: Event) { const input = event.target as HTMLInputElement; addFiles(Array.from(input.files ?? [])); input.value = '' }

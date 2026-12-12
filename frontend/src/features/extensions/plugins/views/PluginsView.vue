@@ -7,16 +7,18 @@
       <p class="m-0 text-xs text-muted-foreground">查看已安装插件、浏览推荐及管理市场源。</p>
       <UiButton variant="outlined" size="small" prepend-icon="mdi-refresh" :loading="loading" :disabled="starting" @click="refresh">刷新</UiButton>
     </div>
-    <div class="flex flex-wrap items-center gap-3">
+    <div class="flex flex-wrap items-end gap-3 border-b border-border pb-3">
       <UiSelect v-model="agent" :items="agentOptions" label="客户端" class="min-w-44" :disabled="busy" />
       <UiToggleGroup v-if="agent === 'dsh'" v-model="dshMode" :disabled="busy"><UiButton value="profile" :disabled="busy">磁盘 profile</UiButton><UiButton value="runtime" :disabled="busy">运行实例</UiButton></UiToggleGroup>
       <UiSelect v-if="agent === 'dsh' && !runtimeMode" v-model="profile" :items="profileOptions" label="DSH profile" class="min-w-44" :disabled="busy" />
-      <UiToggleGroup v-model="tab">
+    </div>
+    <div class="flex flex-wrap items-center gap-3">
+      <UiToggleGroup v-model="tab" class="max-w-full flex-wrap" aria-label="插件目录">
         <UiButton value="installed">{{ agent === 'opencode' ? '已配置' : '已安装' }}{{ listing ? ' · ' + listing.installed.length : '' }}</UiButton>
         <UiButton value="discover">{{ discoveredCount === null ? '发现' : `发现 · ${discoveredCount}` }}</UiButton>
         <UiButton v-if="hasMarketTab" value="markets">市场源</UiButton>
       </UiToggleGroup>
-      <UiInput v-if="tab !== 'markets'" v-model="query" label="筛选当前插件" density="compact" class="min-w-44 flex-1" />
+      <UiInput v-if="tab !== 'markets'" :model-value="query" clearable label="筛选当前插件" density="compact" class="min-w-44 flex-1" @update:model-value="query = $event ?? ''" />
       <UiButton
         v-if="tab === 'installed' && (bundledCount || bundledOnly)"
         size="small"
@@ -38,6 +40,7 @@
       <UiAlert v-if="listing?.runtime?.error" type="error">{{ listing.runtime.error }}。请核对实例是否仍在运行；重启后断开并重新连接。</UiAlert>
       <UiAlert v-if="listing?.runtime?.unconfirmed" type="error">原生请求 {{ listing.runtime.unconfirmed }} 的最终结果未确认，后续变更已暂停。请在原生端核对并停止、重新启动 DSH，再断开并重新连接。</UiAlert>
     </section>
+    <p class="text-sm font-medium [overflow-wrap:anywhere]" role="status">当前目标 · {{ targetLabel }}</p>
     <section v-if="agent === 'opencode'" class="space-y-3 rounded-card border border-border p-4">
       <form class="flex flex-wrap items-center gap-3" @submit.prevent="addOpenCode">
         <UiInput v-model.trim="packageSpec" label="npm 包名或指定版本" placeholder="oh-my-openagent@latest" density="compact" class="min-w-60 flex-1" :disabled="busy" />
@@ -145,7 +148,7 @@
           <template v-if="tab === 'installed'">
             <UiButton v-if="entry.manageable" size="small" variant="tonal" :disabled="changesBlocked" @click="operate('toggle', entry)">{{ entry.enabled ? '停用' : '启用' }}</UiButton>
             <UiButton v-if="entry.updateable" size="small" variant="text" :disabled="changesBlocked" @click="runtimeMode ? checkVersions(entry) : operate('update', entry)">{{ runtimeMode ? '检查更新' : '更新' }}</UiButton>
-            <UiButton v-if="entry.removable" size="small" variant="text" color="error" :disabled="changesBlocked" @click="operate('remove', entry)">移除</UiButton>
+            <UiButton v-if="entry.removable && entry.distribution !== 'bundled'" size="small" variant="text" color="error" :disabled="changesBlocked" @click="operate('remove', entry)">移除</UiButton>
           </template>
           <UiButton v-else size="small" variant="tonal" :disabled="changesBlocked || !discoverReady || !entry.installable || userInstalled(entry)" @click="operate('install', entry)">{{ userInstalled(entry) ? agent === 'opencode' ? '已配置' : '已安装' : agent === 'opencode' ? '添加' : entry.distribution === 'bundled' ? '客户端管理' : !entry.installable ? '不可安装' : agent === 'dsh' && listing?.installed.some(item => item.name === entry.name) ? '安装此版本' : '安装' }}</UiButton>
         </div>
@@ -192,6 +195,11 @@ const taskWrites = useLatestLoad(starting), runtimeWrites = useLatestLoad(connec
 const report = (cause: unknown) => { error.value = apiErrorText(cause) }
 let taskRequest: AbortController | undefined, timer: ReturnType<typeof setTimeout> | undefined
 const agentOptions = [{ title: 'Claude Code', value: 'claude' }, { title: 'GPT / Codex', value: 'codex' }, { title: 'OpenCode', value: 'opencode' }, { title: 'pi', value: 'pi' }, { title: 'DSH', value: 'dsh' }]
+const targetLabel = computed(() => {
+  if (agent.value !== 'dsh') return agentOptions.find(option => option.value === agent.value)?.title
+  if (runtimeMode.value) return 'DSH 运行实例（profile 未核实）'
+  return profile.value ? `DSH · profile ${profile.value}` : 'DSH · 未选择 profile'
+})
 const profileOptions = computed(() => (listing.value?.profiles ?? []).map(value => ({ title: value, value })))
 const busy = computed(() => starting.value || connecting.value || Boolean(pending.value) || task.value?.state === 'running')
 const changesBlocked = computed(() => busy.value || loading.value || runtimeMode.value && Boolean(listing.value?.runtime?.error || listing.value?.runtime?.unconfirmed))
@@ -310,12 +318,12 @@ function addOpenCode() {
   })
 }
 function operate(operation: 'install' | 'update' | 'remove' | 'toggle', entry: PluginEntry, version = '') {
-  if (changesBlocked.value || operation === 'remove' && !entry.removable || operation === 'update' && !entry.updateable) return
+  if (changesBlocked.value || operation === 'remove' && (!entry.removable || entry.distribution === 'bundled') || operation === 'update' && !entry.updateable) return
   if (operation === 'install' && (!discoverReady.value || !entry.installable || userInstalled(entry))) return
   const targetAgent = agent.value, targetRuntime = runtimeMode.value, targetProfile = targetRuntime ? '' : profile.value, revision = entry.revision ?? listing.value?.revision ?? ''
   const verb = { install: targetAgent === 'opencode' ? '添加' : '安装', update: '更新', remove: '移除', toggle: entry.enabled ? '停用' : '启用' }[operation]
   const targetVersion = version || entry.version
-  const target = targetRuntime ? `连接的 DSH 实例 ${listing.value?.runtime?.address ?? ''}（profile 未核实）` : targetAgent === 'dsh' ? `DSH profile「${targetProfile}」中的所有会话` : '后端运行账户的用户级配置'
+  const target = targetRuntime ? `连接的 DSH 实例 ${listing.value?.runtime?.address ?? ''}（profile 未核实）` : targetAgent === 'dsh' ? `DSH profile「${targetProfile}」中的所有会话` : `${targetLabel.value} 后端运行账户的用户级配置`
   const messages = [`${verb}「${entry.name || entry.id}」${targetVersion ? ` ${targetVersion}` : ''}？作用范围：${target}。`]
   if (entry.marketplace) messages.push(`来源：${entry.marketplace}`)
   if (targetAgent === 'opencode') {

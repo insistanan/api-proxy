@@ -73,7 +73,7 @@ export const useInsightsReviewStore = defineStore('insights-review', () => {
     loading.value = false
     detailLoading.value = false
   }
-  watch(() => auth.generation, reset)
+  watch(() => auth.generation, reset, { flush: 'sync' })
 
   async function load(more = false) {
     listController?.abort()

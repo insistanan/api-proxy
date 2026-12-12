@@ -110,10 +110,10 @@ export function useChannelActions(notify: ToastFn) {
   ): Promise<void> => mutate('isDeletingChannel', tab,
     () => channelStore.deleteChannel(channelId, expectedId, tab), '删除', () => {}, onAuthError)
 
-  const pingChannel = async (channelId: number): Promise<void> => {
+  const pingChannel = async (channelId: number, tab?: ApiTab): Promise<void> => {
     try {
-      await channelStore.pingChannel(channelId)
-      // 不再使用 Toast，延迟结果直接显示在渠道列表中
+      const result = await channelStore.pingChannel(channelId, tab)
+      if (result.success && tab && tab !== channelStore.activeTab) notify(`${tab} 渠道延迟 ${result.latency} ms`, 'info')
     } catch (error) {
       notify(`延迟测试失败: ${error instanceof Error ? error.message : '未知错误'}`, 'error')
     }

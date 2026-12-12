@@ -77,7 +77,7 @@ func normalizeUpstreamProxyConfig(upstream *UpstreamConfig) {
 		return
 	}
 	upstream.ProxyMode = normalizeProxyMode(upstream.ProxyMode)
-	if upstream.HTTPVersion == HTTPVersionAuto {
+	if upstream.HTTPVersion == HTTPVersion1 {
 		upstream.HTTPVersion = ""
 	}
 	upstream.ProxyURL = strings.TrimSpace(upstream.ProxyURL)

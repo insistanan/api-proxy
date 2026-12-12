@@ -2,7 +2,7 @@
   <section class="agent-config-callout mb-5 channel-quick-pick">
     <div class="agent-config-callout__title">
       <UiIcon size="18">mdi-lightning-bolt</UiIcon>
-      连接本代理
+      填入本代理地址
     </div>
     <div>
       <UiSelect
@@ -13,6 +13,7 @@
         item-title="title"
         item-value="value"
       />
+      <p class="mt-1 text-xs text-muted-foreground">选择后填入协议和地址。请核对代理 API 密钥，保存后生效。</p>
       <div v-if="$slots.default" class="text-xs text-muted-foreground mt-1"><slot></slot></div>
     </div>
   </section>

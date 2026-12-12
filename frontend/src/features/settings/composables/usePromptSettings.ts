@@ -9,6 +9,7 @@ import { apiErrorText } from '@/shared/services/http'
 
 export function usePromptSettings(saving: Ref<boolean>, reloadRequired: Ref<boolean>) {
   const promptEntries = ref<PromptEntry[]>([])
+  const savedActiveVersion = ref('')
   const promptActiveVersion = ref('')
   // 选中条目按对象引用而非版本号定位：重命名版本号时编辑器不会失焦丢失
   const selectedPromptEntry = ref<PromptEntry | null>(null)
@@ -56,6 +57,7 @@ export function usePromptSettings(saving: Ref<boolean>, reloadRequired: Ref<bool
   function applySaved(entries: PromptEntry[], activeVersion: string) {
     promptEntries.value = entries
     promptActiveVersion.value = activeVersion
+    savedActiveVersion.value = activeVersion
     selectedPromptEntry.value = promptEntries.value.find(entry => entry.version === activeVersion) ?? promptEntries.value[0] ?? null
     markSaved()
   }
@@ -100,6 +102,7 @@ export function usePromptSettings(saving: Ref<boolean>, reloadRequired: Ref<bool
   return {
     applySaved,
     promptEntries,
+    savedActiveVersion,
     promptActiveVersion,
     selectedPromptEntry,
     promptNotice,

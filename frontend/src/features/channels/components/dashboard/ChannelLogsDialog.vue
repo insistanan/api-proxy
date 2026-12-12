@@ -1,7 +1,7 @@
 <template>
   <AppDialog
     :model-value="showLogsDialog"
-    :title="(logsChannel?.name || '渠道') + ' 请求日志'"
+    :title="`${logsChannel?.name || '渠道'} · ${logsChannel?.kind ?? channelType} 请求日志`"
     :description="channelLogs.length ? `最近 ${channelLogs.length} 次尝试` : undefined"
     size="xl"
     @update:model-value="value => { if (!value) closeLogsDialog() }"
@@ -11,6 +11,7 @@
     </div>
     <UiAlert v-else-if="logsError" type="error">
       {{ logsError }}
+      <UiButton v-if="logsChannel" size="small" variant="text" @click="viewer.openLogsDialog(logsChannel)">重新读取</UiButton>
     </UiAlert>
     <div v-else class="channel-log-content" :style="statusColors">
       <template v-if="channelLogs.length">
@@ -28,6 +29,21 @@
             </UiToggleGroup>
           </div>
           <apexchart type="bar" height="168" :options="logTrendChartOptions" :series="logTrendSeries" />
+          <details class="mt-2 text-sm">
+            <summary>按分钟查看明细</summary>
+            <div class="max-h-64 overflow-auto" tabindex="0">
+              <UiTable>
+                <thead><tr><th>时间</th><th>指标</th><th>{{ trendMode === 'duration' ? '耗时' : trendMode === 'traffic' ? '次数' : 'Token' }}</th></tr></thead>
+                <tbody v-for="series in logTrendSeries" :key="series.name">
+                  <tr v-for="point in series.data" :key="point.x">
+                    <td>{{ formatDateTime(new Date(point.x).toISOString()) }}</td>
+                    <td>{{ series.name }}</td>
+                    <td>{{ point.y === null ? '未记录' : trendMode === 'duration' ? formatDuration(point.y) : formatNumber(point.y) }}</td>
+                  </tr>
+                </tbody>
+              </UiTable>
+            </div>
+          </details>
         </section>
       </template>
 

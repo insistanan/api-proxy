@@ -3,8 +3,8 @@
     <DraftGuard :dirty="providersDirty || settingsDirty || promptState.dirty" :busy="loading || editorBusy || promptState.busy" />
     <AgentConfigHeader title="pi 配置">
       <template #default>
-        <UiButton variant="text" prepend-icon="mdi-refresh" :loading="loading" :disabled="editorBusy || deleteProviderDialog" @click="loadAll">刷新</UiButton>
-        <UiButton color="primary" prepend-icon="mdi-content-save" :loading="savingProvider" :disabled="!selectedProvider || loading || editorBusy || deleteProviderDialog" @click="saveSelectedProvider">保存</UiButton>
+        <UiButton variant="text" prepend-icon="mdi-refresh" :loading="loading" :disabled="editorBusy || deleteProviderDialog" @click="requestReload">刷新</UiButton>
+        <UiButton variant="outlined" prepend-icon="mdi-content-save" :loading="savingProvider || savingSettings" :disabled="!saveScope || actionBlocked || reloadRequired" :title="saveScope" @click="saveChanges">{{ selectedDirty ? settingsDirty ? '保存供应商与默认模型' : '保存当前供应商' : '保存默认模型' }}</UiButton>
       </template>
     </AgentConfigHeader>
 
@@ -20,17 +20,21 @@
       {{ notice.message }}
     </UiAlert>
 
+    <UiAlert v-if="reloadRequired" type="warning" class="mb-3">配置已写入，请刷新核对后再进行修改。</UiAlert>
+    <p v-if="providersDirty || settingsDirty || promptState.dirty" class="mb-3 break-all text-sm text-warning" role="status">
+      未保存 · {{ dirtyLabels.join('、') }}
+    </p>
     <ToolInstallBanner tool="pi" class="mb-4" />
 
     <UiProgress v-if="loading" indeterminate color="primary" class="mb-4" />
 
-    <fieldset v-if="!disabled && !loading" :disabled="editorBusy || deleteProviderDialog" :inert="editorBusy || deleteProviderDialog" class="agent-config-editor">
-      <AgentConfigLocation v-if="status" label="配置目录" :path="status.configDir">
-        <UiBadge v-if="!status.exists" size="x-small" color="warning" label>目录不存在</UiBadge>
-        <UiBadge v-else-if="!status.writable" size="x-small" color="error" label>不可写</UiBadge>
-        <UiBadge v-else size="x-small" color="success" label>可写</UiBadge>
-      </AgentConfigLocation>
+    <AgentConfigLocation v-if="status" label="配置目录" :path="status.configDir">
+      <UiBadge v-if="!status.exists" size="x-small" color="warning" label>目录不存在</UiBadge>
+      <UiBadge v-else-if="!status.writable" size="x-small" color="error" label>不可写</UiBadge>
+      <UiBadge v-else size="x-small" color="success" label>可写</UiBadge>
+    </AgentConfigLocation>
 
+    <fieldset v-if="!disabled && status && loaded" :disabled="actionBlocked || reloadRequired" :inert="actionBlocked || reloadRequired" class="agent-config-editor">
       <!-- 默认模型设置（置顶，方便快速选定启动模型） -->
       <PiAgentModelSettingsCard
         v-model="modelSettings"
@@ -55,6 +59,7 @@
           v-model:provider="selectedProvider"
           v-model:quick-pick-type="quickPickType"
           :default-base-url="defaultBaseUrl"
+          :baseline="selectedBaseline"
           :is-existing-provider="isExistingProvider"
           :testing="testing"
           :discovering="discovering"
@@ -75,6 +80,7 @@
       </AgentProviderLayout>
     </fieldset>
 
+    <ConfirmDialog v-bind="confirmDialog" />
     <ConfirmDialog
       v-model="deleteProviderDialog"
       title="删除供应商"
@@ -86,12 +92,14 @@
 
     <AgentPromptCard agent="pi" class="mt-5" @draft-state="promptState = $event" />
     <ClientDirtySaveBar
-      :dirty="providersDirty || settingsDirty"
+      :target="saveScope"
+      :dirty="!!saveScope"
       :saving="savingProvider || savingSettings"
-      :disabled="loading || editorBusy"
-      :save-label="providersDirty && settingsDirty ? '保存全部修改' : providersDirty ? '保存当前供应商' : '保存默认模型设置'"
-      @save="async () => { if (providersDirty) await saveSelectedProvider(); if (settingsDirty) await saveModelSettings() }"
-      @discard="loadAll()"
+      :disabled="actionBlocked || reloadRequired"
+      :discard-disabled="actionBlocked"
+      save-label="保存修改"
+      @save="saveChanges"
+      @discard="discardSelection"
     />
   </div>
 </template>
@@ -101,6 +109,7 @@ import { runWithBusy } from '@/shared/composables/runWithBusy'
 
 import AgentProviderLayout from '@/features/clients/components/AgentProviderLayout.vue'
 import ClientDirtySaveBar from '@/features/clients/components/ClientDirtySaveBar.vue'
+import { useConfirm } from '@/shared/composables/useConfirm'
 import DraftGuard from '@/shared/components/overlay/DraftGuard.vue'
 
 import { useDraftSnapshot } from '@/shared/composables/useDraftSnapshot'
@@ -125,9 +134,11 @@ import type { EditableModel, EditableProvider } from '@/features/clients/utils/p
 import { useProxyProtocolPick } from '@/features/clients/composables/useProxyProtocolPick'
 import { useProxyModelImport } from '@/features/clients/composables/useProxyModelImport'
 import { buildPiAgentModel } from '@/features/clients/utils/proxyModelImport'
-import { useAuthStore } from '@/shared/stores/auth'
 import { parseJSONObject } from '@/shared/utils/parseJSONObject'
 
+const { askConfirm, dialog: confirmDialog } = useConfirm()
+const loaded = ref(false)
+const reloadRequired = ref(false)
 const promptState = ref({ dirty: false, busy: false })
 const loading = ref(false)
 const disabled = ref(false)
@@ -166,7 +177,8 @@ const providerList = computed(() => providers.value.map(provider => ({
   badge: provider.apiKeyPresent ? { color: 'success', text: '密钥' } : provider.hasOAuth ? { color: 'info', text: 'OAuth' } : undefined
 })))
 const providerBaselines = ref<Record<string, string>>({})
-const providersDirty = computed(() => providers.value.some(provider => providerBaselines.value[provider.localId] !== JSON.stringify(provider)))
+const dirtyProviders = computed(() => providers.value.filter(provider => providerBaselines.value[provider.localId] !== JSON.stringify(provider)))
+const providersDirty = computed(() => !!dirtyProviders.value.length)
 const selectedProviderId = ref('')
 const providersRevision = ref('')
 const savingProvider = ref(false)
@@ -190,15 +202,15 @@ const { importing, importModels } = useProxyModelImport(
   (error, fallback) => handleApiError(error, fallback)
 )
 const editorBusy = computed(() => savingProvider.value || savingSettings.value || deletingProvider.value || testing.value || discovering.value || importing.value || protocolLoading.value)
-const actionBlocked = computed(() => editorBusy.value || loading.value || deleteProviderDialog.value)
+const actionBlocked = computed(() => editorBusy.value || loading.value || deleteProviderDialog.value || disabled.value || status.value?.writable === false)
 const notify = (message: string, type: 'success' | 'error' | 'warning' = 'success') => {
   notice.value = { visible: true, type, message }
 }
 
-async function runAction(
+async function runAction<T>(
   busy: Ref<boolean>,
   fallback: string,
-  action: () => Promise<void>,
+  action: () => Promise<T>,
   onError: (error: unknown) => void = error => { handleApiError(error, fallback) }
 ) {
   return runWithBusy(busy, action, onError)
@@ -212,6 +224,70 @@ const selectedProvider = computed({
     if (index >= 0) providers.value[index] = value
   }
 })
+const selectedDirty = computed(() => !!selectedProvider.value && dirtyProviders.value.includes(selectedProvider.value))
+const selectedBaseline = computed<EditableProvider | undefined>(() => {
+  const saved = providerBaselines.value[selectedProviderId.value]
+  return saved ? JSON.parse(saved) : undefined
+})
+const savedModelSettings = ref<PiAgentModelSettings>()
+const providerLabel = (provider: EditableProvider) => `供应商 ${provider.id || provider.name || '未命名'}`
+const saveScope = computed(() => [
+  selectedDirty.value && selectedProvider.value && providerLabel(selectedProvider.value),
+  settingsDirty.value && '默认模型'
+].filter(Boolean).join('、'))
+const dirtyLabels = computed(() => [
+  ...dirtyProviders.value.map(providerLabel),
+  settingsDirty.value && '默认模型',
+  promptState.value.dirty && '提示词（单独保存）'
+].filter(Boolean))
+
+function discardSelection() {
+  if (reloadRequired.value) return requestReload()
+  askConfirm({
+    title: '放弃选中的修改？',
+    message: `将放弃${saveScope.value}的修改，保留其他供应商和提示词草稿。`,
+    confirmText: '放弃修改',
+    action: () => {
+      if (selectedDirty.value && selectedProvider.value) {
+        if (selectedBaseline.value) selectedProvider.value = structuredClone(selectedBaseline.value)
+        else {
+          providers.value = providers.value.filter(item => item.localId !== selectedProviderId.value)
+          selectedProviderId.value = providers.value[0]?.localId ?? ''
+        }
+      }
+      if (settingsDirty.value && savedModelSettings.value) {
+        modelSettings.value = { ...savedModelSettings.value, enabledModels: [...savedModelSettings.value.enabledModels] }
+      }
+    }
+  })
+}
+
+function requestReload() {
+  if (!providersDirty.value && !settingsDirty.value) return loadAll()
+  askConfirm({
+    title: '重新读取 pi 配置？',
+    message: '将放弃所有供应商和默认模型修改。提示词草稿不受影响。',
+    confirmText: '放弃并重读',
+    action: async () => { await loadAll() }
+  })
+}
+
+async function saveChanges() {
+  if (actionBlocked.value || reloadRequired.value) return
+  const saveProvider = selectedDirty.value
+  const saveDefault = settingsDirty.value
+  if (saveProvider) {
+    if (!await saveSelectedProvider()) {
+      if (saveDefault) notice.value.message += '。默认模型未执行。'
+      return
+    }
+  }
+  if (saveDefault) {
+    const providerResult = saveProvider ? notice.value.message + '。' : ''
+    await saveModelSettings()
+    notice.value.message = providerResult + notice.value.message
+  }
+}
 const isExistingProvider = computed(() => Boolean(selectedProvider.value?.persisted))
 const localID = () => `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
 
@@ -230,11 +306,9 @@ const applyProtocol = (type: ApiTab, baseUrl: string) => {
   const provider = selectedProvider.value
   if (!provider || editorBusy.value || loading.value) return
   const proxyBaseUrl = baseUrl.replace(/\/$/, '')
-  const { apiKey } = useAuthStore()
   provider.api = protocolForChannelType[type]
   // OpenAI 协议的 SDK 需要显式指定 /v1。
   provider.baseUrl = provider.api.startsWith('openai-') ? `${proxyBaseUrl}/v1` : proxyBaseUrl
-  if (apiKey) provider.apiKey = apiKey
 }
 
 const { selectedType: quickPickType, defaultBaseUrl, loading: protocolLoading } = useProxyProtocolPick(selectedProviderId, applyProtocol)
@@ -361,7 +435,7 @@ const removeModel = (index: number) => {
 
 const saveSelectedProvider = () => {
   const provider = selectedProvider.value
-  if (!provider || actionBlocked.value) return
+  if (!provider || actionBlocked.value || reloadRequired.value) return
   let written = false
   return runAction(savingProvider, '保存供应商失败', async () => {
     if (!provider.id.trim()) throw new Error('供应商标识不能为空')
@@ -385,9 +459,14 @@ const saveSelectedProvider = () => {
     const updated = { ...toEditableProvider(saved), localId: provider.localId }
     providers.value = providers.value.map(p => p.localId === provider.localId ? updated : p)
     providerBaselines.value[provider.localId] = JSON.stringify(updated)
+    return true
   }, error => {
+    if (written || (error as ApiError)?.committed) reloadRequired.value = true
     if (written) notify(`供应商已保存，但刷新失败: ${error instanceof Error ? error.message : '未知错误'}。请勿重复创建`, 'warning')
-    else handleApiError(error, '保存供应商失败')
+    else {
+      handleApiError(error, '保存供应商失败')
+      notice.value.message = providerLabel(provider) + ' · ' + notice.value.message
+    }
   })
 }
 
@@ -418,7 +497,10 @@ const confirmDeleteProvider = () => {
   }, error => {
     handleApiError(error, '删除供应商失败')
     const apiError = error as ApiError
-    if (apiError?.code === 'revision_conflict' || apiError?.code === 'revision_required') {
+    if (apiError?.committed) {
+      reloadRequired.value = true
+      deleteProviderDialog.value = false
+    } else if (apiError?.code === 'revision_conflict' || apiError?.code === 'revision_required') {
       // 刷新后需重新确认目标，不能重复提交旧版本的删除请求。
       deleteProviderDialog.value = false
     }
@@ -463,8 +545,13 @@ const discoverModels = () => {
   })
 }
 
+function confirmModelBaseline() {
+  savedModelSettings.value = { ...modelSettings.value, enabledModels: [...modelSettings.value.enabledModels] }
+  markSettingsSaved()
+}
+
 const saveModelSettings = () => {
-  if (actionBlocked.value) return
+  if (actionBlocked.value || reloadRequired.value) return
   return runAction(savingSettings, '保存默认模型设置失败', async () => {
     const result = await clientConfigApi.updatePiAgentModelSettings({
       revision: settingsRevision.value,
@@ -476,8 +563,12 @@ const saveModelSettings = () => {
       }
     })
     settingsRevision.value = result.revision
-    markSettingsSaved()
+    confirmModelBaseline()
     notify('默认模型设置已保存')
+  }, error => {
+    if ((error as ApiError)?.committed) reloadRequired.value = true
+    handleApiError(error, '保存默认模型失败')
+    notice.value.message = '默认模型 · ' + notice.value.message
   })
 }
 
@@ -517,7 +608,7 @@ const applyModelSettings = (result: Awaited<ReturnType<typeof clientConfigApi.ge
 }
 
 const loadAll = () => {
-  if (actionBlocked.value) return
+  if (editorBusy.value || loading.value || deleteProviderDialog.value) return
   loadError.value = ''
   return runAction(loading, '加载 pi-agent 配置失败', async () => {
     status.value = await clientConfigApi.getPiAgentStatus()
@@ -525,7 +616,10 @@ const loadAll = () => {
     const [loadedProviders, loadedSettings] = await Promise.all([clientConfigApi.getPiAgentProviders(), clientConfigApi.getPiAgentModelSettings()])
     applyProviders(loadedProviders)
     applyModelSettings(loadedSettings)
-    markSettingsSaved()
+    confirmModelBaseline()
+    loaded.value = true
+    reloadRequired.value = false
+    notice.value.visible = false
   }, error => {
     loadError.value = handleApiError(error, '加载 pi-agent 配置失败')
   })

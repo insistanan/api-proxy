@@ -165,11 +165,11 @@
                     variant="tonal"
                     class="decision-chip"
                   >
-                    {{ decisionFor(entry) === 'allow' ? '已加白' : '已加黑' }}
+                    {{ decisionFor(entry) === 'allow' ? '后续放行' : '后续拦截' }}
                   </UiBadge>
                   <TooltipButton
                     v-if="isDangerousCmdType(entry.blockType) && entry.conversationId && entry.commandHash"
-                    text="放行本会话的同命令及执行上下文"
+                    text="仅对本会话后续相同命令与执行上下文放行"
                     icon="mdi-check-circle-outline"
                     color="success"
                     class="table-action"
@@ -179,7 +179,7 @@
                   />
                   <TooltipButton
                     v-if="isDangerousCmdType(entry.blockType) && entry.conversationId && entry.commandHash"
-                    text="拦截本会话的同命令及执行上下文"
+                    text="仅对本会话后续相同命令与执行上下文拦截"
                     icon="mdi-block-helper"
                     color="error"
                     class="table-action"

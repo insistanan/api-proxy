@@ -12,6 +12,7 @@
     <p v-if="unlinked" class="my-2 text-sm text-muted-foreground">
       {{ unlinked }} 项未关联上游。旧 Skill、从 Git 恢复的 Skill 和本地导入项不会按名称自动匹配。
     </p>
+    <p v-if="applying" role="status" class="mb-2 text-sm">正在更新 {{ activeName }} · 剩余 {{ selected.length }} 项</p>
     <div v-if="rows.length" class="max-h-[55vh] space-y-2 overflow-auto pr-2">
       <div v-for="row in rows" :key="row.name" class="rounded-md border border-border p-3">
         <div class="flex flex-wrap items-center gap-2">
@@ -88,6 +89,7 @@ const outcomes = ref(new Map<string, string>())
 const error = ref('')
 const checking = ref(false)
 const applying = ref(false)
+const activeName = ref('')
 let active: AbortController | undefined
 
 const statusLabels: Record<SkillUpdate['status'], string> = {
@@ -135,7 +137,13 @@ async function applySelected() {
   try {
     for (const row of rows.value) {
       if (request.signal.aborted) break
-      if (!selected.value.includes(row.name) || !row.latest || !row.revision || outcomes.value.has(row.name)) continue
+      if (!selected.value.includes(row.name) || outcomes.value.has(row.name)) continue
+      if (!row.latest || !row.revision) {
+        outcomes.value.set(row.name, '已跳过，缺少版本信息，请重新检查')
+        selected.value = selected.value.filter(name => name !== row.name)
+        continue
+      }
+      activeName.value = row.name
       try {
         const { report } = await skillsApi.applySkillUpdate(row.name, row.latest, row.revision, request.signal)
         changed = true
@@ -149,7 +157,7 @@ async function applySelected() {
       } catch (err) {
         if (request.signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) break
         if (err instanceof ApiError && err.committed) changed = true
-        outcomes.value.set(row.name, apiErrorText(err))
+        outcomes.value.set(row.name, `${err instanceof ApiError && err.committed ? '已写入，请核对' : '更新失败'} · ${apiErrorText(err)}`)
       }
       selected.value = selected.value.filter(name => name !== row.name)
     }

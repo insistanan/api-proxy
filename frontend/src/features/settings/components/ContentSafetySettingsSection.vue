@@ -20,9 +20,10 @@
               <p v-if="contentSafety.sensitiveData.mode === 'mask'" class="mt-1 text-xs text-muted-foreground">
                 模型接收占位符，客户端正文与工具参数按已授权映射还原。跨轮恢复需要稳定会话标识；签名内容、敏感数字或无法还原的工具参数可能被阻断。
               </p>
+              <p v-else class="mt-1 text-xs text-muted-foreground">检测到受保护的敏感数据时阻断请求，不向上游发送。</p>
             </template>
             <UiToggleGroup
-              v-model="contentSafety.sensitiveData.mode"
+              v-model="contentSafety.sensitiveData.mode" aria-label="敏感数据处置"
               class="mode-toggle"
             >
               <UiButton value="block" prepend-icon="mdi-shield-lock" selected-class="disposal-toggle__block">
@@ -39,6 +40,7 @@
           当前配置保留了旧敏感词检测。启用内容安全并保存本页时将关闭该检测，保留个人信息、凭据和危险命令保护。
         </UiAlert>
 
+        <h3 class="mt-6 text-base font-semibold">检测规则与审批</h3>
         <div v-for="group in ruleGroups" :key="group.key" class="safety-group">
           <SettingRow v-model="contentSafety[group.key].enabled" class="safety-master-row" :title="group.title" :description="group.hint" description-class="mt-1" :switch-label="'启用' + group.title" />
           <div v-if="contentSafety[group.key].enabled" class="option-grid">
@@ -63,7 +65,7 @@
             >
               <span class="text-sm">IP 掩码范围</span>
               <UiToggleGroup
-                v-model="contentSafety.sensitiveInfo.ipMaskScope"
+                v-model="contentSafety.sensitiveInfo.ipMaskScope" aria-label="IP 掩码范围"
                 class="mode-toggle"
               >
                 <UiButton value="public" selected-class="scope-toggle__selected">仅公网地址</UiButton>
@@ -79,6 +81,7 @@
                 </template>
               </SettingRow>
               <div v-if="contentSafety.dangerousCmd.aiGate.enabled" class="ai-gate-options">
+                <UiAlert type="warning" class="w-full">人工审批仅适用于当前待处理的命令。模型已放行的操作无法撤回。</UiAlert>
                 <UiSelect
                   v-model="contentSafety.dangerousCmd.aiGate.protocol"
                   :items="gateProtocolItems"

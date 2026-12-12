@@ -1,6 +1,6 @@
 <template>
-  <UiCard class="settings-card agent-config-panel tool-install-banner mb-4" :class="{ 'is-compact': isCompact }">
-    <div class="agent-config-panel-header" :class="isCompact ? 'py-2.5!' : ''">
+  <UiCard class="agent-config-panel tool-install-banner mb-3" :class="{ 'is-compact': isCompact }">
+    <div class="agent-config-panel-header" :class="isCompact ? 'py-1! min-h-11! bg-transparent!' : ''">
       <div class="min-w-0 flex-1">
         <div class="agent-config-panel-title flex flex-wrap items-center gap-2">
           <span>{{ info?.displayName || '工具' }} 安装与版本</span>
@@ -18,9 +18,10 @@
           <template v-if="!checking && latestFromCacheNote">（1 小时内复用上次检测结果）</template>
         </div>
       </div>
-      <div class="flex shrink-0 items-center gap-1.5">
+      <div class="flex flex-wrap items-center gap-1.5">
         <UiButton
           v-if="isLatest"
+          :aria-expanded="expanded"
           variant="outlined"
           size="small"
           :prepend-icon="expanded ? 'mdi-chevron-up' : 'mdi-chevron-down'"
@@ -55,6 +56,7 @@
               <template #activator>
                 <UiButton
                   icon
+                  aria-label="复制安装命令"
                   size="small"
                   variant="text"
                   :color="copied ? 'success' : undefined"
@@ -167,7 +169,7 @@ const statusBadge = computed(() => {
   return { color: 'success', icon: 'mdi-check-circle', text: '已最新' }
 })
 const isLatest = computed(() => statusBadge.value?.text === '已最新' && !loadError.value)
-const isCompact = computed(() => isLatest.value && !expanded.value)
+const isCompact = computed(() => (isLatest.value || (checking.value && info.value?.current && !info.value.currentError)) && !expanded.value)
 
 const detectedAtText = computed(() => {
   if (!info.value?.detectedAt) return '未知'
@@ -182,6 +184,7 @@ const latestFromCacheNote = computed(() => {
 })
 
 const check = async (force: boolean) => {
+  if (checking.value) return
   checking.value = true
   loadError.value = ''
   try {
@@ -212,6 +215,8 @@ onMounted(() => check(false))
 <style scoped>
 @reference "@/styles/index.css";
 
+.tool-install-banner.is-compact { @apply border-0! bg-transparent! shadow-none!; }
+.tool-install-banner.is-compact .agent-config-panel-header { @apply flex-row items-center px-0! gap-2; }
 .tool-install-banner__version {
   @apply [padding:2px_8px] [font-weight:650];
 }

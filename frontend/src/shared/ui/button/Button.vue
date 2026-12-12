@@ -6,6 +6,7 @@
       cn(
         buttonVariants({ size: normalizedSize }),
         icon ? 'aspect-square px-0' : '',
+        loading && !icon && !prependIcon && 'relative',
         block && 'w-full',
         appearance,
         rounding,
@@ -13,18 +14,21 @@
       )
     "
     :aria-disabled="blocked || undefined"
+    :data-loading-text="loading && !icon && !prependIcon || undefined"
     :style="heightStyle"
     :data-color="color"
     :data-variant="variant || 'solid'"
     :aria-busy="loading || undefined"
     :aria-pressed="group && $attrs.role !== 'tab' ? selected : undefined"
-    :aria-selected="$attrs.role === 'tab' ? selected : undefined"
+    :aria-selected="group && $attrs.role === 'tab' ? selected : undefined"
+    :tabindex="group && $attrs.role === 'tab' ? (selected ? 0 : -1) : undefined"
     @click="click"
   >
-    <Icon v-if="loading" icon="mdi-loading" class="animate-spin" :size="16" />
+    <Icon v-if="loading && (icon || prependIcon)" icon="mdi-loading" class="animate-spin" :size="icon ? 18 : 16" />
     <Icon v-else-if="typeof icon === 'string'" :icon="icon" :size="18" />
     <Icon v-else-if="prependIcon" :icon="prependIcon" :size="16" />
-    <slot></slot>
+    <Icon v-if="loading && !icon && !prependIcon" icon="mdi-loading" class="absolute animate-spin" :size="16" />
+    <slot v-if="!loading || !icon"></slot>
   </component>
 </template>
 <script setup lang="ts">
@@ -74,8 +78,8 @@ const buttonVariants = cva(
   {
     variants: {
       size: {
-        default: 'min-h-10 px-4 py-2 text-sm',
-        small: 'min-h-8 px-3 py-1.5 text-sm',
+        default: 'min-h-(--control-height) px-4 py-2 text-sm',
+        small: 'min-h-(--control-compact) px-3 py-1.5 text-sm',
         'x-small': 'min-h-7 px-2 py-1 text-xs',
         large: 'min-h-12 px-5 py-3 text-base'
       }

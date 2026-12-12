@@ -121,9 +121,8 @@ function createChannelPing(
 ) {
   const isPingingAll = ref(false)
 
-  async function pingChannel(channelId: number) {
+  async function pingChannel(channelId: number, tab: ApiTab = activeTab.value) {
     const generation = currentLifetime()
-    const tab = activeTab.value
     const targetId = channelsDataMap.value[tab].channels.find(c => c.index === channelId)?.id
     const result = await channelApiByType(tab).pingChannel(channelId)
     if (generation !== currentLifetime()) return { success: false }
@@ -134,7 +133,7 @@ function createChannelPing(
       channel.latencyTestTime = Date.now()
     }
 
-    return { success: true }
+    return { success: true, latency: result.latency }
   }
 
   async function pingAllChannels() {
@@ -317,7 +316,9 @@ export const useChannelStore = defineStore('channel', () => {
   const isDeletingChannel = ref(false)
 
   // 最近一次刷新是否成功；null 表示尚未完成首次刷新。
-  const lastRefreshSuccess = ref<boolean | null>(null)
+  const refreshState = ref(perTab(() => ({ loaded: false, error: '' })))
+  const currentRefresh = computed(() => refreshState.value[activeTab.value])
+  const lastRefreshSuccess = computed(() => currentRefresh.value.error ? false : currentRefresh.value.loaded || null)
 
   let lifetime = 0
   const refreshQueue = createRefreshQueue()
@@ -360,9 +361,9 @@ export const useChannelStore = defineStore('channel', () => {
         const dashboard = await channelsApi.getChannelDashboard(tab)
         if (generation !== lifetime) return
         applyDashboardSnapshot(tab, dashboard, channelsDataMap, dashboardCache)
-        lastRefreshSuccess.value = true
+        refreshState.value[tab] = { loaded: true, error: '' }
       } catch (error) {
-        if (generation === lifetime) lastRefreshSuccess.value = false
+        if (generation === lifetime) refreshState.value[tab].error = error instanceof Error ? error.message : String(error)
         throw error
       }
     })
@@ -405,7 +406,7 @@ export const useChannelStore = defineStore('channel', () => {
     dashboardCache.value = perTab(emptyDashboard)
     poolsState.clear()
     locateRequest.value = null
-    lastRefreshSuccess.value = null
+    refreshState.value = perTab(() => ({ loaded: false, error: '' }))
     isPingingAll.value = false
     isSavingChannel.value = false
     isDeletingChannel.value = false
@@ -422,6 +423,7 @@ export const useChannelStore = defineStore('channel', () => {
     isPingingAll,
     isSavingChannel,
     isDeletingChannel,
+    currentRefresh,
     lastRefreshSuccess,
 
     // 计算属性

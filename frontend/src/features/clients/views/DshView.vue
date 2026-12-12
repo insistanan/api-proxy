@@ -1,5 +1,5 @@
 <template>
-  <AgentConfigPage title="DSH 配置" tool="dsh" prompt-agent="dsh" class="dsh-page" :editor="editor" :extra-dirty="routeIdDraft !== selectedProviderKey" @save="saveSettings">
+  <AgentConfigPage title="DSH 配置" tool="dsh" prompt-agent="dsh" class="dsh-page" :editor="editor" :save-blocked="!settings?.writable" :extra-dirty="routeIdDraft !== selectedProviderKey" @save="saveSettings">
     <AgentConfigLocation
       :label="settings?.exists ? '当前配置文件' : '首次保存将创建配置文件'"
       :path="settings?.path"
@@ -12,7 +12,11 @@
     <UiCard :inert="editorBusy || reloadRequired" class="settings-card agent-config-panel mb-5">
       <div class="agent-config-panel-header">
         <div>
-          <div class="agent-config-panel-title">默认模型</div>
+          <h2 class="agent-config-panel-title">默认模型</h2>
+          <p class="agent-config-panel-subtitle">已保存 · {{ settings?.defaultModel ? settings.defaultModel.provider + ' / ' + settings.defaultModel.model : '未指定' }}</p>
+          <p v-if="(settings?.defaultModel?.provider || '') !== defaultModelProvider || (settings?.defaultModel?.model || '') !== defaultModelModel" class="text-sm text-warning" role="status">
+            待保存 · {{ defaultModelProvider && defaultModelModel ? defaultModelProvider + ' / ' + defaultModelModel : '清除默认模型' }}
+          </p>
           <!-- 写入 settings.yaml 的 agent-default-model 字段；DSH 启动时自动选择该模型 -->
         </div>
       </div>
@@ -42,6 +46,9 @@ v-model="defaultModelModel"
 
     <AgentProviderLayout :selected="selectedProviderKey" :providers="providerList" :inert="editorBusy || reloadRequired" :editing="!!selectedProvider" @select="selectedProviderKey = $event" @add="addProvider">
       <AgentProviderCard v-if="selectedProvider" :title="selectedProvider.displayName || selectedProviderKey || '新提供商'" @remove="removeProvider(selectedProviderKey)">
+        <p v-if="routeIdDraft !== selectedProviderKey || !settings?.providers?.[selectedProviderKey]" role="status" class="mb-2 text-sm text-warning">
+          待保存路由 · {{ routeIdDraft || selectedProviderKey }}
+        </p>
         <ProxyProtocolPicker v-model="quickPickType" />
 
         <div class="grid grid-cols-12 gap-4">
@@ -72,15 +79,17 @@ v-model.trim="selectedProvider.apiKeyEnv"
           />
           <AgentCredentialInput
 v-model="selectedProvider.apiKey"
-            class="min-w-0 col-span-12" :present="selectedProvider.apiKeyPresent" :masked="selectedProvider.apiKeyMasked"
-            autocomplete="new-password" placeholder="填写 API Key；点击“连接本代理”会自动带入当前访问密钥"
+            class="min-w-0 col-span-12" :present="selectedProvider.apiKeyPresent" :action="selectedProvider.apiKeyAction" :masked="selectedProvider.apiKeyMasked"
+            autocomplete="new-password" placeholder="填写 API Key"
             clearable @update:model-value="onAPIKeyInput(selectedProvider)" @clear="clearAPIKey(selectedProvider)"
           />
         </div>
 
         <AgentProviderModels
+          :target="selectedProviderKey"
           :can-import="Boolean(quickPickType)"
           :models="selectedProvider.models"
+          :baseline="settings?.providers?.[selectedProviderKey]?.models"
           :model-id="model => model.id"
           empty-title="添加至少一个模型后，它才会出现在 DSH 的模型选择器中。"
           remove-spacing="mt-4"
@@ -174,7 +183,6 @@ import { useProxyProtocolPick } from '@/features/clients/composables/useProxyPro
 import { useProxyModelImport } from '@/features/clients/composables/useProxyModelImport'
 import { buildDSHModel } from '@/features/clients/utils/proxyModelImport'
 import { optionalModelLimit } from '@/features/clients/utils/modelLimit'
-import { useAuthStore } from '@/shared/stores/auth'
 import { useToast } from '@/shared/composables/useToast'
 import { useConfirm } from '@/shared/composables/useConfirm'
 
@@ -265,15 +273,9 @@ const ensureAPIKeyReference = (provider: DSHProvider, routeId = selectedProvider
 const applyProtocol = (type: ApiTab, baseUrl: string) => {
   const provider = selectedProvider.value
   if (!provider || editorBusy.value || reloadRequired.value) return
-  const { apiKey } = useAuthStore()
   provider.api = protocolForChannelType[type]
   provider.baseURL = baseUrl
   ensureAPIKeyReference(provider)
-  if (apiKey) {
-    provider.apiKey = apiKey
-    provider.apiKeyPresent = true
-    provider.apiKeyAction = 'replace'
-  }
 }
 
 const { selectedType: quickPickType, loading: protocolLoading } = useProxyProtocolPick(selectedProviderKey, applyProtocol)
@@ -339,6 +341,7 @@ const editor = useClientConfig({
       const credential = credentials[key]
       return [key, {
         ...provider,
+        models: provider.models ? structuredClone(provider.models) : [],
         apiKey: '',
         apiKeyMasked: credential?.apiKeyMasked ?? '',
         apiKeyPresent: credential?.apiKeyPresent ?? false,
@@ -351,7 +354,7 @@ const editor = useClientConfig({
       : Object.keys(providerMap).sort()
     defaultModelProvider.value = loaded.defaultModel?.provider ?? ''
     defaultModelModel.value = loaded.defaultModel?.model ?? ''
-    selectedProviderKey.value = providerKeys.value[0] ?? ''
+    if (!providerKeys.value.includes(selectedProviderKey.value)) selectedProviderKey.value = providerKeys.value[0] ?? ''
     routeIdDraft.value = selectedProviderKey.value
   }
 })
@@ -455,6 +458,7 @@ const collectModelConfig = (model: DSHModel): DSHModel => ({
   maxTokens: optionalModelLimit(model.maxTokens, '模型 ' + model.id + ' 的最大输出')
 })
 const saveSettings = () => save(async current => {
+  commitRouteId()
   // 收集所有 provider 的模型配置。按 providerKeys 顺序构建，保证写出的
   // settings.yaml 中 provider 排列与列表一致（后端也按此顺序落盘）。
   const providersPayload: Record<string, DSHProvider> = {}
@@ -499,8 +503,8 @@ const saveSettings = () => save(async current => {
     credentialUpdates: hasCredentialUpdates ? credentialUpdates : undefined
   })
   return hasCredentialUpdates
-    ? `配置已保存；凭据已更新到 ${response.credentialsPath}`
-    : `已保存到 ${response.path}`
+    ? `DSH 配置已保存，凭据已更新到 ${response.credentialsPath}`
+    : `DSH 配置已保存到 ${response.path}`
 })
 
 const protocolLabel = (protocol: string) => apiProtocols.find(p => p.value === protocol)?.title ?? protocol

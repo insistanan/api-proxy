@@ -5,9 +5,9 @@
       <UiButton variant="tonal" :loading="loading" @click="load(false)">刷新到最新</UiButton>
     </div>
     <UiAlert v-if="error" type="error">{{ error }}</UiAlert>
-    <div class="runtime-lines" :aria-busy="loading">
-      <EmptyState v-if="!entries.length" variant="inline" :icon="loading ? 'mdi-progress-clock' : 'mdi-magnify-close'" :title="loading ? '正在读取日志…' : '暂无匹配的运行日志'" :description="loading ? undefined : '清空搜索词或换一个标签再试。'" />
-      <div v-for="entry in entries" :key="entry.id" class="runtime-line">
+    <div class="runtime-lines" tabindex="0" role="region" aria-label="运行日志正文" :aria-busy="loading">
+      <EmptyState v-if="!error && !entries.length" variant="inline" :icon="loading ? 'mdi-progress-clock' : 'mdi-magnify-close'" :title="loading ? '正在读取日志…' : '暂无匹配的运行日志'" :description="loading ? undefined : '清空搜索词或换一个标签再试。'" />
+      <div v-for="entry in entries" :key="entry.id" :data-entry="entry.id" class="runtime-line">
         <span class="runtime-time">{{ formatDateTime(entry.timestamp) }}</span>
         <span class="runtime-tag">{{ entry.tag || '未分类' }}</span>
         <pre>{{ entry.message }}</pre>

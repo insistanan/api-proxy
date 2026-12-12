@@ -7,7 +7,7 @@
       :value="modelValue ?? ''"
       :rows="rows ?? 3"
       :disabled="disabled"
-      :required="required"
+      :required="required" :readonly="readonly"
       :aria-invalid="!!message"
       :aria-describedby="message || hint ? `${id}-message` : undefined"
       class="ui-field field-surface w-full px-3 py-2.5 text-sm leading-6 outline-none! placeholder:text-muted-foreground/70 disabled:cursor-not-allowed"
@@ -16,6 +16,7 @@
       @input="input"
       @blur="validate"
     ></textarea>
+    <button v-if="clearable && modelValue && !readonly" type="button" class="text-xs text-primary" :disabled="disabled" @click="emit('update:modelValue', '' as T)">清空内容</button>
     <p
       v-if="message || hint"
       :id="`${id}-message`"
@@ -37,6 +38,8 @@ const props = defineProps<{
   label?: string
   disabled?: boolean
   required?: boolean
+  clearable?: boolean
+  readonly?: boolean
   rules?: ValidationRule<T>[]
   errorMessages?: string | string[]
   hint?: string
@@ -48,7 +51,8 @@ const props = defineProps<{
 const emit = defineEmits<{ 'update:modelValue': [value: T] }>()
 const attrs = useAttrs()
 const nativeAttrs = computed(() => Object.fromEntries(Object.entries(attrs).filter(([key]) => key !== 'class')))
-const id = useId()
+const generatedId = useId()
+const id = computed(() => String(attrs.id ?? generatedId))
 const { disabled, message, validate } = useField(props)
 function input(event: Event) {
   const element = event.target as HTMLTextAreaElement

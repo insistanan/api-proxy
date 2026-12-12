@@ -1,5 +1,5 @@
 <template>
-  <section class="trend-panel" aria-label="调用趋势">
+  <section class="trend-panel" :aria-busy="loading" aria-label="调用趋势">
     <div class="trend-panel__header">
       <div>
         <h3>{{ currentMode.label }}</h3>
@@ -19,6 +19,7 @@
         <UiSelect v-model="pageSize" :items="pageSizeItems" label="每页" class="trend-page-size" />
       </template>
     </div>
+    <p v-if="loading && hasData" role="status" class="text-xs text-muted-foreground">正在刷新，显示上次统计</p>
     <UiProgress :active="loading" :indeterminate="loading" color="primary" height="2" />
     <div v-if="!hasData && !loading" class="trend-empty">
       <EmptyState variant="inline" icon="mdi-chart-timeline-variant" title="当前范围没有调用数据" description="可以扩大时间范围、清除筛选，或检查调用日志保留策略。" />

@@ -12,7 +12,7 @@
     <PopoverPortal>
       <PopoverContent
         ref="panel" as-child :align="align" side="bottom" :side-offset="overlapTrigger ? -anchorHeight : sideOffset"
-        :side-flip="false" :align-flip="false" :collision-padding="12" hide-when-detached
+        :side-flip="false" :collision-padding="12" hide-when-detached
         @pointerenter="cancelClose" @pointerleave="scheduleClose"
         @focusin="focusEnter" @focusout="focusLeave"
         @open-auto-focus.prevent @close-auto-focus.prevent
@@ -92,6 +92,7 @@ function contains(target: unknown) {
 }
 function focusEnter(event: Event) {
   if (restoringFocus || pressing) return
+  if (event.currentTarget === anchor.value && !isOpen.value) return
   keyboardFocus = event.target instanceof Element && event.target.matches(':focus-visible')
   show()
 }
@@ -110,6 +111,7 @@ function escape() {
   restoringFocus = false
 }
 async function triggerKeyDown(event: KeyboardEvent) {
+  if (event.isComposing || event.defaultPrevented) return
   if (event.key === 'Escape') { event.preventDefault(); escape(); return }
   if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp' && !(event.key === 'Tab' && !event.shiftKey && isOpen.value)) return
   event.preventDefault()
@@ -136,7 +138,7 @@ onBeforeUnmount(() => { clearTimers(); release(); unregister() })
   outline: none;
   transform-origin: var(--reka-popover-content-transform-origin);
 }
-.hover-surface-panel[data-state='open'] { animation: hover-surface-in 210ms cubic-bezier(.2, .75, .25, 1); }
+.hover-surface-panel[data-state='open'] { animation: hover-surface-in 160ms cubic-bezier(.2, .75, .25, 1); }
 .hover-surface-panel[data-state='closed'] { animation: hover-surface-out 110ms ease-in; pointer-events: none; }
 @keyframes hover-surface-in { from { opacity: 0; transform: translateY(-3px); } to { opacity: 1; transform: none; } }
 @keyframes hover-surface-out { to { opacity: 0; transform: translateY(-2px); } }

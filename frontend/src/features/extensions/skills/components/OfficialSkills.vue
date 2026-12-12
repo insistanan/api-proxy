@@ -2,7 +2,7 @@
   <UiButton variant="tonal" size="small" prepend-icon="mdi-puzzle-outline" :disabled="disabled" @click="show">官方技能</UiButton>
   <AppDialog v-model="open" title="官方技能" size="md" :busy="busy">
     <UiAlert v-if="error" type="error">{{ error }}</UiAlert>
-    <UiSelect v-model="targets" :items="extraInstallLocations" item-title="agent" item-value="key" multiple label="同时安装到（可选）" />
+    <UiSelect v-model="targets" :disabled="busy" :items="extraInstallLocations" item-title="agent" item-value="key" multiple label="同时安装到（可选）" />
     <section v-for="item in items" :key="item.id" class="flex flex-wrap items-center justify-between gap-3 border-t border-border py-4">
       <div>
         <h3 class="font-semibold">{{ item.name }} · {{ item.version }}</h3>
@@ -11,7 +11,7 @@
         <p v-else-if="item.installed" class="text-sm">已安装 {{ item.installed }}</p>
       </div>
       <div class="flex gap-2">
-        <UiButton size="small" variant="text" :disabled="busy" @click="showSettings(item.id)">设置</UiButton>
+        <UiButton size="small" variant="text" :disabled="busy" @click="showSettings(item.id)">打开设置</UiButton>
         <UiButton v-if="!item.conflict && (!item.installed || item.update)" size="small" color="primary" :disabled="busy" @click="install(item)">{{ item.update ? '更新' : '安装' }}</UiButton>
       </div>
     </section>
@@ -30,7 +30,8 @@ import { useSkillsPage } from '@/features/extensions/skills/composables/skillsPa
 defineProps<{ disabled: boolean }>()
 const emit = defineEmits<{ installed: [] }>()
 type Item = { id: string; name: string; version: string; installed: string; revision: string; update: boolean; conflict: boolean; requirements: string }
-const { extraInstallLocations } = useSkillsPage().catalog
+const { catalog, rememberList } = useSkillsPage()
+const { extraInstallLocations } = catalog
 const router = useRouter()
 const targets = ref<string[]>([])
 const open = ref(false)
@@ -39,6 +40,7 @@ const items = ref<Item[]>([])
 const error = ref('')
 async function showSettings(id: string) {
   try {
+    rememberList()
     const failure = await router.push({ path: '/settings', query: { section: 'official-skills' }, hash: `#official-${id}-heading` })
     if (!failure) open.value = false
   } catch (cause) { error.value = apiErrorText(cause) }
@@ -54,9 +56,11 @@ async function show() {
   finally { busy.value = false }
 }
 async function install({ id, revision }: Item) {
+  if (busy.value) return
   busy.value = true
   try {
     await apiJSON('/skills/official/install', 'POST', { id, revision, targets: targets.value })
+    items.value = []
     emit('installed')
     await show()
   } catch (cause) { error.value = apiErrorText(cause) }

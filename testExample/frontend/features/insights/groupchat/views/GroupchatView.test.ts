@@ -49,7 +49,7 @@ describe('主人不在家页面', () => {
   })
   it('主人输入禁用，达到每日上限时禁止手动发言并解释原因', () => {
     const { host } = mount()
-    expect(host.querySelector('input')?.disabled).toBe(true)
+    expect(host.querySelector('input:not(:disabled), textarea:not(:disabled), [contenteditable="true"]')).toBeNull()
     const talk = [...host.querySelectorAll('button')].find(button => button.textContent?.includes('让大家聊几句'))
     expect(talk?.disabled).toBe(true)
     expect(host.textContent).toContain('今日调用次数已用完')

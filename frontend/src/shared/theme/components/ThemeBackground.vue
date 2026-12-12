@@ -2,7 +2,7 @@
   <div
     v-if="theme.settings.decoration !== 'plain'"
     aria-hidden="true"
-    class="pointer-events-none fixed inset-0 z-0 overflow-hidden"
+    class="pointer-events-none fixed inset-0 z-0 opacity-70 overflow-hidden"
   >
     <div
       v-if="theme.settings.decoration !== 'arabesque'"

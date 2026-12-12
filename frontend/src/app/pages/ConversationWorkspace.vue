@@ -14,7 +14,7 @@
         <UiButton value="local" size="x-small">全部本机会话</UiButton>
       </UiToggleGroup>
       <UiInput
-        v-model="query"
+        v-model="query" :aria-label="searchScope === 'gateway' ? '搜索网关对话' : '搜索全部本机会话'"
         :placeholder="searchScope === 'gateway' ? '搜索网关对话标题、提示词、ID 或模型…' : '跨 5 类本机智能体搜索标题、目录、摘要或会话 ID…'"
         prepend-inner-icon="mdi-magnify"
         density="compact"
@@ -23,20 +23,20 @@
         class="min-w-60 flex-1"
       />
       <UiButton v-if="searchScope === 'local'" type="submit" variant="tonal" size="small" color="primary" :loading="searching">搜索本机</UiButton>
-      <UiButton v-if="query || appliedQuery" variant="outlined" size="small" @click="clearSearch">清除</UiButton>
+      <UiButton v-if="query || (searchScope === 'local' && appliedQuery)" variant="outlined" size="small" @click="clearSearch">清除</UiButton>
       <span v-if="searchScope === 'local' && appliedQuery" class="text-xs text-muted-foreground">
-        匹配 {{ totalMatches }} 个本机会话（角标显示各智能体数量）
+        “{{ appliedQuery }}” · 共 {{ totalMatches }} 个本机会话
       </span>
     </form>
 
-    <UiAlert v-if="error" type="error">{{ error }}</UiAlert>
-    <UiAlert v-for="source in sourceProblems" :key="`${source.agent}:${source.path}`" type="warning">
+    <UiAlert v-if="error && searchScope === 'local'" type="error">{{ error }}</UiAlert>
+    <UiAlert v-for="source in searchScope === 'local' ? sourceProblems : []" :key="`${source.agent}:${source.path}`" type="warning">
       {{ source.agent }}：{{ source.errors.join('；') }}{{ source.errorCount > source.errors.length ? `（共 ${source.errorCount} 项问题）` : '' }}
     </UiAlert>
 
     <div id="conversations-panel" role="tabpanel" :aria-labelledby="`conversations-${tab}-tab`" class="min-w-0">
-      <ConversationsView v-if="tab === 'gateway'" embedded hide-search :external-search="searchScope === 'gateway' ? query : ''" />
-      <LocalHistoryPanel v-else :agent="localAgent" :global-query="appliedQuery" @changed="refreshSearch" />
+      <ConversationsView v-if="tab === 'gateway'" embedded hide-search :external-search="gatewayQuery" />
+      <LocalHistoryPanel v-else :agent="localAgent" :global-query="appliedQuery" :filters="sourceFilters" @changed="refreshSearch" />
     </div>
   </div>
 </template>
@@ -45,7 +45,7 @@ import { computed, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import type { LocalAgent, HistorySource } from '@/types/agent-history'
 import ConversationsView from '@/features/observability/views/ConversationsView.vue'
-import LocalHistoryPanel from '@/features/clients/history/components/LocalHistoryPanel.vue'
+import LocalHistoryPanel, { type LocalHistoryFilters } from '@/features/clients/history/components/LocalHistoryPanel.vue'
 import WorkspaceTabs from '@/app/components/WorkspaceTabs.vue'
 import UiButton from '@/shared/ui/button/Button.vue'
 import UiToggleGroup from '@/shared/ui/button/ToggleGroup.vue'
@@ -70,10 +70,25 @@ const tab = computed({
   set: value => { void router.replace({ query: { ...route.query, tab: value } }) }
 })
 const localAgent = computed(() => tab.value as LocalAgent)
-const searchScope = ref<'gateway' | 'local'>(tab.value === 'gateway' ? 'gateway' : 'local')
+const sourceFilters = new Map<string, LocalHistoryFilters>()
+const searchScope = computed<'gateway' | 'local'>({
+  get: () => tab.value === 'gateway' ? 'gateway' : 'local',
+  set: scope => {
+    if (scope === 'gateway' && tab.value !== 'gateway') tab.value = 'gateway'
+    if (scope === 'local' && tab.value === 'gateway') tab.value = 'claude'
+  }
+})
 
 const auth = useAuthStore()
-const query = ref('')
+const gatewayQuery = ref('')
+const localQuery = ref('')
+const query = computed({
+  get: () => searchScope.value === 'local' ? localQuery.value : gatewayQuery.value,
+  set: (text: string | null) => {
+    if (searchScope.value === 'local') localQuery.value = text ?? ''
+    else gatewayQuery.value = text ?? ''
+  }
+})
 const appliedQuery = ref('')
 const searching = ref(false)
 const error = ref('')
@@ -88,23 +103,10 @@ const countedTabs = computed(() => tabs.map(item => ({
 let request: AbortController | undefined
 let debounce: ReturnType<typeof setTimeout> | undefined
 
-watch(tab, nextTab => {
-  if (nextTab === 'gateway' && searchScope.value === 'local' && !appliedQuery.value) {
-    searchScope.value = 'gateway'
-  } else if (nextTab !== 'gateway' && searchScope.value === 'gateway') {
-    searchScope.value = 'local'
-  }
-})
-
-watch(searchScope, scope => {
-  if (scope === 'gateway') {
-    request?.abort()
-    clearTimeout(debounce)
-    searching.value = false
-    if (tab.value !== 'gateway') tab.value = 'gateway'
-  } else if (query.value.trim()) {
-    void searchLocal(true)
-  }
+watch(tab, () => {
+  request?.abort()
+  clearTimeout(debounce)
+  searching.value = false
 })
 
 function submitUnifiedSearch() {
@@ -116,7 +118,7 @@ function submitUnifiedSearch() {
 async function searchLocal(selectFirst = true) {
   clearTimeout(debounce)
   request?.abort()
-  const text = query.value.trim()
+  const text = localQuery.value.trim()
   if (!text) {
     clearLocalResults()
     return
@@ -153,14 +155,14 @@ function clearLocalResults() {
 
 function clearSearch() {
   query.value = ''
-  clearLocalResults()
+  if (searchScope.value === 'local') clearLocalResults()
 }
 
 function refreshSearch() {
   if (appliedQuery.value) void searchLocal(false)
 }
 
-watch(query, () => {
+watch(localQuery, () => {
   if (searchScope.value !== 'local') return
   request?.abort()
   if (!query.value.trim()) {
@@ -170,6 +172,11 @@ watch(query, () => {
   clearTimeout(debounce)
   debounce = setTimeout(() => { void searchLocal() }, 350)
 })
-watch(() => auth.requestSignal, clearSearch)
+watch(() => auth.requestSignal, () => {
+  sourceFilters.clear()
+  gatewayQuery.value = ''
+  localQuery.value = ''
+  clearLocalResults()
+})
 onUnmounted(() => { clearTimeout(debounce); request?.abort() })
 </script>

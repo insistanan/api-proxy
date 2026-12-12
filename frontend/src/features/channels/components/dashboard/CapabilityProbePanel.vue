@@ -2,6 +2,9 @@
   <div class="space-y-4">
     <p v-if="error" class="text-sm text-destructive" role="alert">{{ error }}</p>
     <p class="text-sm leading-6 text-muted-foreground">每项测试发送一次真实请求，最长等待 90 秒。思考测试默认启用 high，可用上方档位调整；工具测试校验调用格式与参数。</p>
+    <p v-if="jobs.task.value" role="status" class="text-xs text-muted-foreground">
+      {{ running ? '执行中' : '最近任务' }} · {{ jobs.task.value.plan.model }} · 通过 {{ jobs.task.value.results.filter(result => result.status === 'passed').length }} / {{ jobs.task.value.plan.inputs.length }}
+    </p>
     <div class="divide-y divide-border border-y border-border">
       <section v-for="item in items" :key="item.kind" class="py-4">
         <div class="flex items-center gap-3">
@@ -24,7 +27,7 @@
         </div>
       </section>
     </div>
-    <div class="flex items-center justify-between gap-3">
+    <div class="flex flex-wrap items-center justify-between gap-3">
       <p class="text-xs text-muted-foreground">关闭弹窗后继续后台测试，结果自动保存到模型列表。</p>
       <div v-if="running" class="flex items-center gap-2">
         <UiButton variant="outlined" prepend-icon="mdi-stop-circle" @click="stop">停止</UiButton>

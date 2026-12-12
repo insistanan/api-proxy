@@ -5,7 +5,7 @@
         type="button"
         class="inline-flex size-7 shrink-0 items-center justify-center rounded-control focus-visible:outline-2 focus-visible:outline-ring"
         :class="paused ? 'text-muted-foreground/50 hover:bg-muted' : 'text-destructive hover:bg-destructive/10'"
-        aria-label="缓存保活"
+        :aria-label="paused ? '恢复缓存保活' : '暂停缓存保活并清除保活上下文'"
         :aria-pressed="!paused"
         :disabled="saving"
         @click.stop="emit('toggle')"

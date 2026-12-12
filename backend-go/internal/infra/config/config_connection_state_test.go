@@ -41,20 +41,21 @@ func TestDisabledConnections_PersistAndExcludeFromFailover(t *testing.T) {
 
 func TestChannelHTTPVersion_PersistsAndRejectsInvalidUpdate(t *testing.T) {
 	cm := newTransactionTestManager(t, "messages")
+	require.Equal(t, "http1", ChannelToDTO(&cm.GetConfig().Upstream[0], 0).HTTPVersion)
 	update := func(version string) error {
 		_, err := cm.UpdateChannel("messages", 0, UpstreamUpdate{UpstreamUpdateIdentity: UpstreamUpdateIdentity{HTTPVersion: &version}})
 		return err
 	}
-	require.NoError(t, update("http1"))
+	require.NoError(t, update("auto"))
 	require.Error(t, update("unknown"))
 	data, err := os.ReadFile(cm.configFile)
 	require.NoError(t, err)
 	var saved Config
 	require.NoError(t, json.Unmarshal(data, &saved))
-	require.Equal(t, "http1", ChannelToDTO(&saved.Upstream[0], 0).HTTPVersion)
-	require.NoError(t, update("auto"))
+	require.Equal(t, "auto", ChannelToDTO(&saved.Upstream[0], 0).HTTPVersion)
+	require.NoError(t, update("http1"))
 	channel := cm.GetConfig().Upstream[0]
-	require.Equal(t, "auto", ChannelToDTO(&channel, 0).HTTPVersion)
+	require.Equal(t, "http1", ChannelToDTO(&channel, 0).HTTPVersion)
 }
 
 func TestDisabledConnections_ManagementUpdatePersists(t *testing.T) {

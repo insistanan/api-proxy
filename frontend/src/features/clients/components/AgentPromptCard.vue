@@ -20,7 +20,7 @@
           v-if="!editing"
           variant="text"
           prepend-icon="mdi-pencil"
-          :disabled="busy || !info || !info.writable"
+          :disabled="busy || !!loadError || !info || !info.writable || !!info.readError"
           @click="startEdit"
         >
           编辑
@@ -40,7 +40,7 @@
 
       <template v-if="editing">
         <UiTextarea
-          v-model="draft"
+          v-model="draft" :label="`编辑 ${info?.displayName} 提示词`"
           :disabled="busy"
           auto-grow
           rows="10"
@@ -59,20 +59,20 @@
 
       <template v-else>
         <div v-if="info?.readError" class="text-xs text-destructive mb-3">{{ info.readError }}</div>
-        <pre v-else class="prompt-preview">{{ info?.content || '（提示词文件为空或尚未创建）' }}</pre>
+        <pre v-else-if="info && !loadError" class="prompt-preview">{{ info?.content || '（提示词文件为空或尚未创建）' }}</pre>
       </template>
 
-      <template v-if="!editing">
+      <template v-if="!editing && info && !loadError">
         <hr class="border-0 border-t border-border my-5" />
 
         <!-- 一键配置提示词：把设置页维护的通用提示词版本写入该文件 -->
         <div class="flex items-center gap-2 mb-2">
           <UiIcon size="18">mdi-lightning-bolt</UiIcon>
-          <span class="text-sm font-medium font-bold">一键配置提示词</span>
+          <span class="text-sm font-medium font-bold">从通用提示词写入文件</span>
         </div>
-        <UiAlert v-if="versionsError" type="error">{{ versionsError }}</UiAlert>
+        <UiAlert v-if="versionsError" type="error">{{ versionsError }}<UiButton variant="text" @click="loadPromptVersions">重新读取版本</UiButton></UiAlert>
         <div v-else-if="promptEntries.length === 0" class="text-sm text-muted-foreground">
-          尚未维护通用提示词版本，请先前往 <router-link to="/settings">设置 · 通用提示词</router-link> 创建。
+          尚未维护通用提示词版本，请先前往 <router-link to="/settings?section=prompts">设置 · 通用提示词</router-link> 创建。
         </div>
         <template v-else>
           <div class="flex flex-wrap items-center gap-3">
@@ -89,14 +89,14 @@
               variant="tonal"
               prepend-icon="mdi-download"
               :loading="applying"
-              :disabled="busy || !info?.writable || !selectedVersion || !!info?.readError"
+              :disabled="busy || !!loadError || !info?.writable || !selectedVersion || !!info?.readError"
               @click="applyPromptVersion"
             >
               写入该版本
             </UiButton>
           </div>
           <div class="text-xs text-muted-foreground mt-2">
-            写入会整体替换当前提示词文件（原文件自动保存 .bak 备份）{{ activeVersionHint }}
+            写入会整体替换 ${info.value.path}（原文件自动保存 .bak 备份）{{ activeVersionHint }}
           </div>
           <div v-if="applyError" class="text-xs text-destructive mt-2">
             {{ applyError }}
@@ -163,7 +163,7 @@ const busy = computed(() => loading.value || saving.value || applying.value)
 watch(() => ({ dirty: editing.value && draft.value !== originalDraft.value, busy: busy.value }), state => emit('draft-state', state), { immediate: true })
 
 const statusChip = computed(() => {
-  if (!info.value) return null
+  if (!info.value || loadError.value) return null
   if (info.value.readError) return { color: 'error', icon: 'mdi-alert-circle-outline', text: '读取失败' }
   if (!info.value.writable) return { color: 'error', icon: 'mdi-alert-circle-outline', text: '不可写' }
   if (!info.value.exists) return { color: 'warning', icon: 'mdi-plus', text: '未创建' }
@@ -213,6 +213,7 @@ const load = async (afterWrite = false) => {
 const loadPromptVersions = async () => {
   try {
     const settings = await settingsApi.getSettings()
+    versionsError.value = ''
     const prompts = settings.prompts
     promptEntries.value = prompts?.entries ?? []
     // 默认选中当前生效版本；未指定生效版本时退化为第一个版本
@@ -227,7 +228,7 @@ const loadPromptVersions = async () => {
 
 const startEdit = () => {
   // 未加载完成或不可写时不进入编辑，避免把未知内容当作空草稿保存覆盖原文件
-  if (busy.value || !info.value || !info.value.writable) return
+  if (busy.value || loadError.value || !info.value || !info.value.writable || info.value.readError) return
   draft.value = info.value.content
   originalDraft.value = draft.value
   editRevision.value = info.value.revision
@@ -237,8 +238,12 @@ const startEdit = () => {
 
 const cancelEdit = () => {
   if (busy.value) return
-  editing.value = false
-  saveError.value = ''
+  const discard = () => {
+    editing.value = false
+    saveError.value = ''
+  }
+  if (draft.value === originalDraft.value) discard()
+  else askConfirm({ message: `放弃对 ${info.value?.path} 的修改？`, confirmText: '放弃修改', action: discard })
 }
 
 const save = async () => {
@@ -253,7 +258,7 @@ const save = async () => {
     saveError.value = apiErrorText(error)
     if (error instanceof ApiError && error.committed) {
       editing.value = false
-      loadError.value = saveError.value
+      loadError.value = '提示词已写入，请刷新核对。' + saveError.value
     }
   } finally {
     saving.value = false
@@ -261,12 +266,12 @@ const save = async () => {
 }
 
 const applyPromptVersion = () => {
-  if (busy.value || editing.value || !info.value?.writable) return
+  if (busy.value || editing.value || loadError.value || !info.value?.writable || info.value.readError) return
   const entry = promptEntries.value.find(item => item.version === selectedVersion.value)
   if (!entry) return
   if (info.value?.exists && info.value.content) {
     askConfirm({
-      message: `将用通用提示词「${entry.version}」整体替换当前提示词文件，原内容会自动保存 .bak 备份。继续？`,
+      message: `将用通用提示词「${entry.version}」整体替换 ${info.value.path}，原内容会自动保存 .bak 备份。继续？`,
       confirmText: '替换',
       action: () => writePromptEntry(entry)
     })
@@ -276,7 +281,7 @@ const applyPromptVersion = () => {
 }
 
 const writePromptEntry = async (entry: PromptEntry) => {
-  if (busy.value || editing.value || !info.value?.writable) return
+  if (busy.value || editing.value || loadError.value || !info.value?.writable || info.value.readError) return
   applying.value = true
   applyError.value = ''
   try {
@@ -285,8 +290,7 @@ const writePromptEntry = async (entry: PromptEntry) => {
   } catch (error) {
     applyError.value = apiErrorText(error)
     if (error instanceof ApiError && error.committed) {
-      info.value = null
-      loadError.value = applyError.value
+      loadError.value = '提示词已写入，请刷新核对。' + applyError.value
     }
   } finally {
     applying.value = false

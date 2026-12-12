@@ -1,6 +1,6 @@
 // 渠道弹窗编排入口：连接独立草稿、快速输入和模型探测，管理校验、提交与关闭。
 // 职责拆分在同目录的组合式函数中；本文件负责组装切片、协议草稿缓存与弹窗级联动。
-import { ref, reactive, computed, watch, onMounted, onUnmounted, toRaw, type Ref } from 'vue'
+import { ref, reactive, computed, watch, onUnmounted, toRaw } from 'vue'
 import type { Channel } from '@/types'
 import { imagesProtocolLabel, isImagesServiceType } from '@/features/channels/utils/imagesChannelProtocol'
 import { DEFAULT_CUSTOM_PROXY_URL, useChannelEditor } from '@/features/channels/composables/useChannelEditor'
@@ -57,19 +57,6 @@ function useVisionLayerRules(props: ChannelModalProps, form: ReturnType<typeof u
       form.visionLayerChannelId = ''
       form.visionLayerModel = ''
     }
-  })
-}
-
-function useModalKeyboard(props: ChannelModalProps, providerDrawerOpen: Ref<boolean>, cancel: () => void, cleanup: () => void) {
-  const keydown = (event: KeyboardEvent) => {
-    if (event.key !== 'Escape' || !props.show) return
-    if (providerDrawerOpen.value) providerDrawerOpen.value = false
-    else cancel()
-  }
-  onMounted(() => document.addEventListener('keydown', keydown))
-  onUnmounted(() => {
-    document.removeEventListener('keydown', keydown)
-    cleanup()
   })
 }
 
@@ -220,7 +207,7 @@ export function useChannelModal(props: ChannelModalProps, emit: ChannelModalEmit
     emit('update:show', false)
     resetForm()
   }
-  useModalKeyboard(props, providerDrawerOpen, handleCancel, keys.clearCopyTimer)
+  onUnmounted(keys.clearCopyTimer)
 
   const handleProxyModeChange = (mode: string) => {
     if (mode === 'custom' && !form.proxyUrl.trim()) form.proxyUrl = DEFAULT_CUSTOM_PROXY_URL

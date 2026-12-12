@@ -38,15 +38,15 @@
           :bars="getActivityBars(channel.index)"
         />
       </template>
-      <template #channel="{ channel: element, index, pool, move_to_top, move_to_bottom }">
-        <div class="channel-item-wrapper">
+      <template #channel="{ channel: element, index, pool, comparing, canArrange, openMove, move_to_top, move_to_bottom }">
+        <div class="channel-item-wrapper" :class="{ comparing }">
           <div
             class="channel-row"
             :class="{ 'is-suspended': element.status === 'suspended', 'has-live-traffic': (getChannelMetrics(element.index)?.activeConversations ?? 0) > 0 }"
-            @click="toggleChannelChart(element.index)"
+            @click="toggleChannelChart(element)"
           >
             <div class="channel-row-main">
-              <div class="drag-handle" title="拖动调整顺序" @click.stop>
+              <div v-if="canArrange" class="drag-handle" title="拖动调整顺序" @click.stop>
                 <UiIcon size="small">mdi-drag-vertical</UiIcon>
               </div>
               <span class="priority-number" title="故障转移优先级">{{ index + 1 }}</span>
@@ -66,6 +66,9 @@
                   :metrics="getChannelMetrics(element.index)"
                   @action="runMenuAction(element, $event)"
                 />
+                <span v-if="getChannelMetrics(element.index)?.circuitConsecutiveFailures && shouldResumeChannel(element)" class="text-xs text-destructive">
+                  连续失败 {{ getChannelMetrics(element.index)?.circuitConsecutiveFailures }} 次
+                </span>
                 <UiButton
                   v-if="shouldResumeChannel(element)"
                   size="x-small"
@@ -83,15 +86,15 @@
                   {{ formatPromotionRemaining(element.promotionUntil, element.promotionCount) }}
                 </UiBadge>
                 <UiBadge v-if="element.temporary" size="x-small" color="warning" variant="tonal" :title="`临时渠道 · ${formatDateTimeOr(element.temporaryUntil)} 到期`">
-                  临时
+                  临时 · {{ formatDateTimeOr(element.temporaryUntil) }} 到期
                 </UiBadge>
-                <UiIcon v-if="element.visionCapable" size="14" class="channel-vision-icon" title="支持图片理解" aria-label="支持图片理解">
+                <UiIcon v-if="isConversationProtocol(channelType) && element.visionCapable" size="14" class="channel-vision-icon" title="支持图片理解" aria-label="支持图片理解">
                   mdi-image-search-outline
                 </UiIcon>
               </div>
               <div class="channel-actions" @click.stop>
                 <ChannelKeepaliveIndicator
-                  v-if="element.cacheKeepalive?.enabled && element.id"
+                  v-if="isConversationProtocol(channelType) && element.cacheKeepalive?.enabled && element.id"
                   :key="element.id"
                   :channel-id="element.id"
                   :policy="element.cacheKeepalive"
@@ -109,20 +112,24 @@
                   @click="$emit('edit', element)"
                 ><UiIcon start size="12">mdi-key</UiIcon>{{ element.apiKeys?.length || 0 }}</UiButton>
                 <UiButton
-                  :icon="expandedChannelIndex === element.index ? 'mdi-chevron-up' : 'mdi-chevron-down'"
+                  :icon="expandedChannelId === element.id ? 'mdi-chevron-up' : 'mdi-chevron-down'"
                   size="x-small"
                   variant="text"
-                  :color="expandedChannelIndex === element.index ? 'primary' : undefined"
-                  :aria-label="`${expandedChannelIndex === element.index ? '收起' : '展开'} ${element.name} 的密钥趋势`"
-                  :aria-expanded="expandedChannelIndex === element.index"
-                  @click="toggleChannelChart(element.index)"
+                  :color="expandedChannelId === element.id ? 'primary' : undefined"
+                  :aria-label="`${expandedChannelId === element.id ? '收起' : '展开'} ${element.name} 的密钥趋势`"
+                  data-trend-trigger
+                  :aria-expanded="expandedChannelId === element.id"
+                  @click="toggleChannelChart(element)"
                 />
                 <ChannelQuickMenu
                   :channel="element"
                   :position="index"
+                  :allow-vision="isConversationProtocol(channelType)"
+                  :allow-reorder="canArrange"
                   :total="pool.channels.length"
                   :copied="copiedChannelIndex === element.index"
                   @action="runMenuAction(element, $event)"
+                  @move="openMove()"
                   @move-top="move_to_top()"
                   @move-bottom="move_to_bottom()"
                   @delete="handleDeleteChannel(element)"
@@ -133,6 +140,8 @@
             <div class="channel-row-meta" @click.stop>
               <div class="channel-route">
                 <ChannelMappingBlock :channel="element" :channel-type="channelType" :preview-limit="32" @edit="$emit('edit', element)" />
+                <span v-if="channelType === 'embeddings'" class="channel-service">{{ element.embeddingsDimensions ? element.embeddingsDimensions + ' 维' : '沿用请求维度' }}</span>
+                <span v-if="channelType === 'decisions'" class="channel-service">决策透传</span>
                 <span class="channel-service" :title="element.description || undefined">{{ channelServiceLabel(channelType, element.serviceType) }}</span>
               </div>
               <div class="channel-live-status">
@@ -149,17 +158,18 @@
                   @success="emit('success', $event)"
                   @error="emit('error', $event)"
                 />
-                <span v-if="isLatencyValid(element, currentTime)" :class="`text-${getLatencyColor(element.latency!)}`" title="最近探测延迟">{{ element.latency }} ms</span>
+                <span v-if="isLatencyValid(element, currentTime)" :class="latencyClasses[getLatencyColor(element.latency!)]" title="最近探测延迟">{{ element.latency }} ms</span>
+                <span v-else>延迟 —</span>
               </div>
             </div>
 
-            <div v-if="getChannelMetrics(element.index)?.timeWindows?.['15m']?.requestCount || hasActivityData(element.index)" class="channel-telemetry" @click.stop>
-              <ChannelMetricsCell :metrics="getChannelMetrics(element.index)" />
+            <div class="channel-telemetry" @click.stop>
+              <ChannelMetricsCell :show-cache="isConversationProtocol(channelType)" :metrics="getChannelMetrics(element.index)" />
               <div class="channel-throughput" title="最近 15 分钟平均每分钟请求数 / Token 数">
-                <span>{{ formatRPM(element.index) }} <small>RPM</small> · {{ formatTPM(element.index) }} <small>TPM</small></span>
-                <span class="channel-traffic-count">15 分钟 · {{ getChannelMetrics(element.index)?.timeWindows?.['15m']?.requestCount ?? '—' }} 次请求</span>
+                <span v-if="hasActivityData(element.index)">{{ formatRPM(element.index) }} <small>RPM</small> · {{ formatTPM(element.index) }} <small>TPM</small></span>
+                <span class="channel-traffic-count">15 分钟 · {{ requestSummary(element.index) }}</span>
               </div>
-              <div class="channel-activity" role="img" aria-label="最近 15 分钟请求活跃度，绿色表示成功，暖色表示存在失败">
+              <div v-if="!comparing && hasActivityData(element.index)" class="channel-activity" role="img" :aria-label="`${element.name} 最近 15 分钟 · ${requestSummary(element.index)} · 失败 ${getChannelMetrics(element.index)?.timeWindows?.['15m']?.failureCount ?? '—'} 次`">
                 <ChannelActivityChart
                   class="channel-sparkline"
                   :bars="getActivityBars(element.index)"
@@ -170,12 +180,28 @@
 
           <!-- 展开的图表区域 -->
           <Transition name="ui-expand">
-            <div v-if="expandedChannelIndex === element.index" class="channel-chart-wrapper">
+            <div v-if="expandedChannelId === element.id" class="channel-chart-wrapper">
+              <div class="flex items-center justify-between px-3 py-1">
+                <span class="truncate text-sm font-medium">{{ element.name }} · 密钥趋势</span>
+                <UiButton size="small" variant="text" @click="closeTrend(element)">返回渠道</UiButton>
+              </div>
+              <details v-if="getChannelActivity(element.index)?.segments.length" class="mx-3 mb-2 text-xs">
+                <summary>最近 15 分钟请求明细</summary>
+                <div class="max-h-52 overflow-auto">
+                  <table class="w-full text-right tabular-nums">
+                    <thead><tr><th>时间段（从旧到新，每段 6 秒）</th><th>请求</th><th>成功</th><th>失败</th></tr></thead>
+                    <tbody>
+                      <tr v-for="(point, i) in getChannelActivity(element.index)?.segments" :key="i">
+                        <th>{{ i + 1 }}</th><td>{{ point.requestCount }}</td><td>{{ point.successCount }}</td><td>{{ point.failureCount }}</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </details>
               <KeyTrendChart
-                :key="`chart-${channelType}-${element.index}`"
+                :key="`chart-${channelType}-${element.id}-${element.index}`"
                 :channel-id="element.index"
                 :channel-type="channelType"
-                @close="expandedChannelIndex = null"
               />
             </div>
           </Transition>
@@ -209,6 +235,7 @@
     />
   </div>
 
+    <ConfirmDialog v-bind="confirmDialog" />
     <ChannelPromotionDialog :editor="promotionEditor" />
     <ChannelLogsDialog :viewer="logsViewer" :channel-type="channelType" />
 
@@ -227,13 +254,17 @@ import UiBadge from '@/shared/ui/feedback/Badge.vue'
 import UiIcon from '@/shared/ui/icon/Icon.vue'
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { ApiError } from '@/shared/services/http'
+import { isConversationProtocol } from '@/features/channels/services/channel-api'
 import { channelApiByType } from '@/features/channels/services/channels'
 import type { ApiTab, Channel, ChannelMetrics, ChannelStatus, ChannelRecentActivity, VisionChannel } from '@/types'
 import { useChannelActivity } from '@/features/channels/composables/useChannelActivity'
 import { useChannelStore } from '@/features/channels/stores/channel'
+import ConfirmDialog from '@/shared/components/overlay/ConfirmDialog.vue'
+import { useConfirm } from '@/shared/composables/useConfirm'
 import { useClipboard } from '@/shared/composables/useClipboard'
 import { formatDateTimeOr } from '@/shared/utils/datetime'
 import { defineLazyChart } from '@/shared/utils/lazyChart'
+import { channelAnchorId } from '@/features/channels/utils/channelSearch'
 import { channelServiceLabel } from '@/features/channels/utils/imagesChannelProtocol'
 import type { ChannelDraftPreset } from '@/features/channels/utils/channelDraftPreset'
 import {
@@ -277,7 +308,7 @@ const emit = defineEmits<{
   (_e: 'edit', _channel: Channel): void
   (_e: 'duplicate', _channel: Channel): void
   (_e: 'delete', _channelId: number, _kind?: ApiTab): void
-  (_e: 'ping', _channelId: number): void
+  (_e: 'ping', _channelId: number, _kind: ApiTab): void
   (_e: 'refresh'): void
   (_e: 'error', _message: string): void
   (_e: 'success', _message: string): void
@@ -333,6 +364,7 @@ const showQuickTestModal = ref(false)
 const quickTestChannel = ref<Channel | null>(null)
 const quickTestType = ref<ApiTab>(props.channelType)
 
+const { askConfirm, dialog: confirmDialog } = useConfirm()
 const { copyText } = useClipboard()
 
 const logsViewer = useChannelLogs(props)
@@ -350,15 +382,21 @@ const currentTime = ref(Date.now())
 let latencyCheckTimer: ReturnType<typeof setInterval> | null = null
 
 // 活跃度的柱状派生计算收敛在 useChannelActivity（R5，方案 8.1）。
-const { getActivityBars, formatRPM, formatTPM, hasActivityData } =
+const { getChannelActivity, getActivityBars, formatRPM, formatTPM, hasActivityData } =
   useChannelActivity(computed(() => props.dashboardRecentActivity ?? []))
 
 // 图表展开状态
-const expandedChannelIndex = ref<number | null>(null)
+const expandedChannelId = ref<string | null>(null)
 
 // 切换渠道图表展开/收起
-const toggleChannelChart = (channelIndex: number) => {
-  expandedChannelIndex.value = expandedChannelIndex.value === channelIndex ? null : channelIndex
+const toggleChannelChart = (channel: Channel) => {
+  if (channel.id) expandedChannelId.value = expandedChannelId.value === channel.id ? null : channel.id
+}
+
+function closeTrend(channel: Channel) {
+  expandedChannelId.value = null
+  if (channel.id) document.getElementById(channelAnchorId(props.channelType, channel.id))
+    ?.querySelector<HTMLElement>('[data-trend-trigger]')?.focus()
 }
 
 const handleQuickTest = (channel: Channel) => {
@@ -413,7 +451,7 @@ const isMultiChannelMode = computed(() => {
 
 // 切换协议时收起展开的图表
 watch(() => props.channelType, () => {
-  expandedChannelIndex.value = null
+  expandedChannelId.value = null
 })
 
 const metricsByChannel = computed<Map<number, ChannelMetrics>>(previous => new Map(props.dashboardMetrics.map(metric => {
@@ -422,6 +460,12 @@ const metricsByChannel = computed<Map<number, ChannelMetrics>>(previous => new M
   return [metric.channelIndex, oldMetric && JSON.stringify(oldMetric) === JSON.stringify(metric) ? oldMetric : metric] as const
 })))
 const getChannelMetrics = (channelIndex: number): ChannelMetrics | undefined => metricsByChannel.value.get(channelIndex)
+
+const latencyClasses: Record<string, string> = { success: 'text-success', warning: 'text-warning', error: 'text-destructive' }
+function requestSummary(index: number) {
+  const count = getChannelMetrics(index)?.timeWindows?.['15m']?.requestCount
+  return count === undefined ? '暂无指标' : count === 0 ? '无请求' : `${count} 次请求`
+}
 
 const channelConcurrencyTitle = (channelIndex: number): string => {
   const metric = getChannelMetrics(channelIndex)
@@ -505,9 +549,14 @@ const runMenuAction = (channel: Channel, action: ChannelMenuAction) => {
     case 'edit': return emit('edit', channel)
     case 'duplicate': return duplicateChannel(channel)
     case 'toggleVision': return toggleVisionCapability(channel)
-    case 'copyConfig': return copyChannelConfig(channel)
+    case 'copyConfig': return askConfirm({
+      title: '复制渠道连接信息',
+      message: `“${channel.name}”的名称、地址和首个 API 密钥将写入剪贴板，请勿分享给他人。`,
+      confirmText: '复制连接信息',
+      action: () => copyChannelConfig(channel)
+    })
     case 'quickTest': return handleQuickTest(channel)
-    case 'ping': return emit('ping', channel.index)
+    case 'ping': return emit('ping', channel.index, kind)
     case 'logs': return openLogsDialog(channel)
     case 'promotion': return openPromotionDialog(channel)
     case 'resume': return resumeChannel(channel, kind)

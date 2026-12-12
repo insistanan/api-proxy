@@ -10,11 +10,16 @@
 }
 
 .settings-nav {
-  @apply panel-surface sticky [top:calc(var(--app-header-height)_+_24px)] p-2;
+  @apply panel-surface sticky [top:calc(var(--app-header-height)_+_12px)] p-2 overflow-auto [max-height:calc(100dvh_-_var(--app-header-height)_-_24px)];
 }
 
 .settings-content {
   @apply min-w-0 panel-surface p-6;
+}
+
+.settings-content :deep(details:has([aria-invalid=true]) > summary)::after {
+  content: "请检查";
+  @apply shrink-0 text-sm text-destructive;
 }
 
 .section-heading {
@@ -22,7 +27,7 @@
 }
 
 .proxy-editor {
-  @apply pt-4;
+  @apply pt-4 max-w-[40rem];
 }
 
 .safety-group + .safety-group {
@@ -120,6 +125,8 @@
   }
 }
 
+.settings-mobile-nav { display: none; }
+
 @media (max-width: 900px) {
   .settings-layout {
     @apply [grid-template-columns:minmax(0,_1fr)] gap-5;
@@ -129,9 +136,8 @@
     @apply sticky z-20 min-w-0 overflow-x-auto overscroll-x-contain max-w-full p-1.5 [top:var(--app-header-height,_56px)] bg-background;
   }
 
-  .settings-nav :deep(.ui-list) {
-    @apply flex w-max gap-1 space-y-0;
-  }
+  .settings-nav :deep(.settings-desktop-nav) { display: none; }
+  .settings-mobile-nav { display: block; }
 
   .mode-setting-row {
     @apply items-start flex-col;

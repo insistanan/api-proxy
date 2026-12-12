@@ -1,6 +1,6 @@
 <template>
-  <UiCard>
-    <div class="flex flex-wrap items-center justify-between gap-3 p-4 pb-2">
+  <section class="border-b border-border pb-3">
+    <div class="flex flex-wrap items-center justify-between gap-3 pb-2">
       <div class="flex items-center gap-2">
         <UiIcon color="primary">mdi-web</UiIcon>
         <span class="font-bold">{{ form.useFullUrl ? '完整请求地址 *' : '基础 URL *' }}</span>
@@ -11,7 +11,7 @@
         <UiSwitch v-model="autoCompleteUrl" label="自动补全请求地址" />
       </div>
     </div>
-    <div class="space-y-3 p-4 pt-2">
+    <div class="space-y-3 pt-2">
       <p class="text-xs text-muted-foreground">{{ form.useFullUrl ? '按填写的完整地址请求，不再追加版本号或接口路径。' : '支持多个上游地址；网关自动补全对应接口路径。' }} 禁用项保留，保存后不参与请求和探测。</p>
       <p class="text-xs text-muted-foreground">网关按当前代理和 HTTP 版本测速，耗时包含建连，不携带密钥。地址越靠前优先级越高，测速不代表模型可用。</p>
       <p v-if="notice" class="text-xs text-muted-foreground" role="status">{{ notice }}</p>
@@ -37,13 +37,12 @@
       <p v-if="error" class="text-xs text-destructive" role="alert">{{ error }}</p>
       <p v-if="urls.length && urls.every(url => form.disabledBaseUrls.includes(url.trim()))" class="text-xs text-muted-foreground" role="status">所有地址均已禁用，该渠道无法发送请求。</p>
     </div>
-  </UiCard>
+  </section>
 </template>
 
 <script setup lang="ts">
 import { ref, watch } from 'vue'
 import { useClipboard } from '@/shared/composables/useClipboard'
-import UiCard from '@/shared/ui/card/Card.vue'
 import UiInput from '@/shared/ui/field/Input.vue'
 import UiSwitch from '@/shared/ui/check/Switch.vue'
 import UiBadge from '@/shared/ui/feedback/Badge.vue'

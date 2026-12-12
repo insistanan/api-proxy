@@ -13,6 +13,8 @@
         <span v-if="error && snapshot"> · 保留上次快照</span>
       </span>
       <div class="availability-actions">
+        <span v-if="snapshot" role="status" class="text-xs text-muted-foreground">{{ filteredRows.length }} 条</span>
+        <UiButton v-if="keyword || channelFilter || poolFilter || stateFilter !== 'all'" size="small" variant="text" @click="keyword = ''; poolFilter = ''; channelFilter = ''; stateFilter = 'all'">重置筛选</UiButton>
         <UiMenu :close-on-content-click="false" max-width="360">
           <template #activator>
             <UiButton variant="outlined" size="small" prepend-icon="mdi-information">统计口径</UiButton>
@@ -21,7 +23,7 @@
             <p>每行对应一个渠道下的实际模型，包含配置、真实请求与快捷测试中出现的模型。</p>
             <p>快捷测试记录按协议、渠道、模型与思考档位分别保存；同类测试展示最近一次结果。性能仅展示实测值，缺少用量时不估算速度。</p>
             <p>仅统计真实请求中的上游尝试，不主动测试。参数错误、内容拒绝和客户端取消不计入成功率。</p>
-            <p>状态参考最近 1 小时；正常需至少 {{ snapshot?.minSamples ?? 5 }} 个有效样本且成功率 ≥ 95%。未调用或样本不足时显示未知。</p>
+            <p v-if="snapshot">状态参考最近 1 小时，正常需至少 {{ snapshot.minSamples }} 个有效样本且成功率 ≥ 95%。未调用或样本不足时显示未知。</p>
             <p>趋势展示最近 24 个小时桶（含当前小时），灰色为无有效样本。免费池参考这些观测选模型，普通渠道调度不变。</p>
             <p>列表优先展示近 1 小时有有效请求的模型，按成功率降序；其次展示仅有 24 小时历史的模型，无有效样本的排在最后。</p>
           </UiCard>

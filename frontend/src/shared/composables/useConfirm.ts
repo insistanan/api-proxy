@@ -23,7 +23,9 @@ export interface ConfirmRequest {
 export function useConfirm() {
   const pending = ref<ConfirmRequest | null>(null)
 
+  const executing = ref(false)
   const askConfirm = (request: ConfirmRequest) => {
+    if (executing.value) { request.onCancel?.(); return }
     const previous = pending.value
     pending.value = request
     previous?.onCancel?.()
@@ -31,11 +33,18 @@ export function useConfirm() {
 
   const acceptConfirm = async () => {
     const request = pending.value
-    pending.value = null
-    if (request) await request.action()
+    if (!request || executing.value) return
+    executing.value = true
+    try {
+      await request.action()
+    } finally {
+      if (pending.value === request) pending.value = null
+      executing.value = false
+    }
   }
 
   const cancelConfirm = () => {
+    if (executing.value) return
     const request = pending.value
     pending.value = null
     request?.onCancel?.()
@@ -43,9 +52,10 @@ export function useConfirm() {
 
   onScopeDispose(cancelConfirm, true)
   const dialog = computed(() => ({
+    loading: executing.value,
     modelValue: pending.value !== null,
     message: pending.value?.message ?? '',
-    title: pending.value?.title,
+    title: pending.value?.title ?? pending.value?.confirmText,
     confirmText: pending.value?.confirmText,
     cancelText: pending.value?.cancelText,
     confirmColor: pending.value?.confirmColor,

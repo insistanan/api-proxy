@@ -1,4 +1,17 @@
 <template>
+  <div role="group" aria-label="节点操作" class="flex flex-wrap items-end gap-2">
+    <UiSelect
+v-if="nodes.length" class="min-w-0 flex-[1_1_12rem]" label="定位节点" :items="nodeOptions"
+      :model-value="selectedNode?.id" :disabled="busy" @update:model-value="focusNode" />
+    <UiButton size="small" variant="text" :disabled="busy || !selectedNode" @click="editOpen = true">编辑节点</UiButton>
+    <UiButton v-if="selectedEdge" size="small" color="error" :disabled="busy" @click="unlink(selectedEdge.id)">删除连线</UiButton>
+    <UiButton size="small" prepend-icon="mdi-plus" variant="outlined" :disabled="busy" @click="add()">添加节点</UiButton>
+  </div>
+  <AppDialog v-if="selectedNode" v-model="editOpen" title="编辑节点" description="修改保留在当前模板草稿中。">
+    <UiInput v-model="selectedNode.data.title" label="节点标题" maxlength="200" :disabled="busy" />
+    <UiTextarea v-model="selectedNode.data.content" label="节点内容" class="mt-3" :rows="10" :disabled="busy" />
+    <template #actions><UiButton color="primary" @click="editOpen = false">返回画布</UiButton></template>
+  </AppDialog>
   <div ref="panel" class="chain-canvas relative isolate overflow-hidden rounded-card border border-border bg-muted/25" :inert="busy">
     <ContextMenuRoot :modal="false">
       <ContextMenuTrigger
@@ -54,10 +67,6 @@ v-model="data.content" aria-label="节点内容" placeholder="提示词或预期
         </ContextMenuContent>
       </ContextMenuPortal>
     </ContextMenuRoot>
-    <div class="absolute top-3 right-3 z-10 flex gap-2">
-      <UiButton v-if="selectedEdge" size="small" color="error" prepend-icon="mdi-delete" @click="unlink(selectedEdge.id)">删除连线</UiButton>
-      <UiButton size="small" prepend-icon="mdi-plus" variant="outlined" @click="add()">添加节点</UiButton>
-    </div>
   </div>
 </template>
 <script setup lang="ts">
@@ -65,6 +74,10 @@ import { computed, nextTick, ref, shallowRef } from 'vue'
 import { ContextMenuContent, ContextMenuItem, ContextMenuPortal, ContextMenuRoot, ContextMenuTrigger } from 'reka-ui'
 import { Background, Controls, Handle, Position, VueFlow, setupVueFlow, type Connection, type Edge } from '@xyflow/vue'
 import '@xyflow/vue/style.css'
+import AppDialog from '@/shared/components/overlay/AppDialog.vue'
+import UiInput from '@/shared/ui/field/Input.vue'
+import UiSelect from '@/shared/ui/select/Select.vue'
+import UiTextarea from '@/shared/ui/field/Textarea.vue'
 import UiIcon from '@/shared/ui/icon/Icon.vue'
 import UiButton from '@/shared/ui/button/Button.vue'
 import TooltipButton from '@/shared/ui/button/TooltipButton.vue'
@@ -80,6 +93,16 @@ const panel = ref<HTMLDivElement>()
 const { copyText } = useClipboard()
 const { showToast } = useToast()
 const flow = setupVueFlow<CardNode, Edge>()
+const editOpen = ref(false)
+const selectedNode = computed(() => nodes.value.find(node => node.selected))
+const nodeOptions = computed(() => nodes.value.map((node, i) => ({ value: node.id, title: `${i + 1} · ${node.data.title || '未命名节点'}` })))
+const duration = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 160
+function focusNode(id: string) {
+  const selected = nodes.value.find(node => node.id === id)
+  if (!selected) return
+  nodes.value = nodes.value.map(node => ({ ...node, selected: node.id === id }))
+  void flow.setCenter(selected.position.x + 144, selected.position.y + 96, { zoom: 1, duration: duration() })
+}
 const fitOptions = { padding: 0.2, maxZoom: 1 }
 const labels = {
   'controls.ariaLabel': '画布控制',
@@ -165,9 +188,9 @@ async function add(source?: CardNode) {
   await nextTick()
   const zoom = Math.min(1, rect.width / 340)
   if (anchor && rect.width >= 740) {
-    await flow.fitView({ ...fitOptions, nodes: [anchor, node], duration: 220 })
+    await flow.fitView({ ...fitOptions, nodes: [anchor, node], duration: duration() })
   } else {
-    await flow.setCenter(x + 144, y + 96, { zoom, duration: 220 })
+    await flow.setCenter(x + 144, y + 96, { zoom, duration: duration() })
   }
 }
 </script>

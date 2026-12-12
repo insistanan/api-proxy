@@ -15,8 +15,8 @@
           :aria-expanded="!!visibleResults.length"
           :aria-controls="resultsId"
           :aria-activedescendant="visibleResults[activeIndex] ? `${resultsId}-${activeIndex}` : undefined"
-          @keydown.down.prevent="moveSelection(1)"
-          @keydown.up.prevent="moveSelection(-1)"
+          @keydown.down="navigate($event, 1)"
+          @keydown.up="navigate($event, -1)"
           @keydown.enter="handleEnter"
         />
       </div>
@@ -116,6 +116,12 @@ async function loadChannels() {
   loading.value = false
 }
 
+function navigate(event: KeyboardEvent, direction: number) {
+  if (event.isComposing || event.keyCode === 229) return
+  event.preventDefault()
+  void moveSelection(direction)
+}
+
 async function moveSelection(direction: number) {
   const length = visibleResults.value.length
   if (!length) return
@@ -125,7 +131,7 @@ async function moveSelection(direction: number) {
 }
 
 function handleEnter(event: KeyboardEvent) {
-  if (event.isComposing) return
+  if (event.isComposing || event.keyCode === 229 || event.repeat) return
   const result = visibleResults.value[activeIndex.value]
   if (!result) return
   event.preventDefault()

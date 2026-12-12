@@ -11,7 +11,7 @@
       lazy
     >
       <div v-if="pool.channels.length" class="inactive-pool" :class="{ 'deprecated-pool': pool.status === 'deprecated' }">
-        <div v-for="channel in pool.channels" :id="channel.id ? channelAnchorId(channelType, channel.id) : undefined" :key="channel.index" class="inactive-channel-row" tabindex="-1">
+        <div v-for="channel in pool.channels" :id="channel.id ? channelAnchorId(channelType, channel.id) : undefined" :key="channel.id ?? channel.index" class="inactive-channel-row" tabindex="-1">
           <!-- 渠道信息 -->
           <div class="channel-info">
             <div class="channel-info-main">
@@ -25,11 +25,11 @@
               >{{ channel.name }}</span>
               <ChannelWebsiteLink :channel="channel" />
               <span class="text-xs text-muted-foreground/65 ml-2">{{ channelServiceLabel(channelType, channel.serviceType) }}</span>
-              <UiBadge v-if="pool.status === 'disabled' && channel.temporary" size="x-small" color="warning" variant="tonal" class="ml-2">
+              <UiBadge v-if="channel.temporary" size="x-small" color="warning" variant="tonal" class="ml-2">
                 临时 {{ formatDateTimeOr(channel.temporaryUntil) }}
               </UiBadge>
               <UiTooltip
-                v-if="pool.status === 'disabled' && channel.visionCapable"
+                v-if="isConversationProtocol(channelType) && pool.status === 'disabled' && channel.visionCapable"
                 text="支持图片理解"
                 location="top"
                 :open-delay="150"
@@ -89,6 +89,7 @@
                   <ChannelActionItem icon="mdi-pencil" label="编辑" @click="$emit('edit', channel)" />
                   <ChannelActionItem icon="mdi-content-copy" label="复制渠道" @click="emit('duplicate', channel)" />
                   <ChannelActionItem
+                    v-if="isConversationProtocol(channelType)"
                     :icon="channel.visionCapable ? 'mdi-check-circle' : 'mdi-image-search-outline'"
                     :icon-color="channel.visionCapable ? 'success' : 'primary'"
                     :label="channel.visionCapable ? '取消支持图片理解' : '设为支持图片理解'"
@@ -133,7 +134,7 @@ import UiTooltip from '@/shared/ui/overlay/Tooltip.vue'
 import type { Channel, ChannelStatus } from '@/types'
 import { computed, nextTick, reactive, watch } from 'vue'
 import { channelAnchorId } from '@/features/channels/utils/channelSearch'
-import type { ApiTab } from '@/features/channels/services/channel-api'
+import { isConversationProtocol, type ApiTab } from '@/features/channels/services/channel-api'
 import { channelServiceLabel } from '@/features/channels/utils/imagesChannelProtocol'
 import { formatDateTimeOr } from '@/shared/utils/datetime'
 import ChannelMappingBlock from '@/features/channels/components/dashboard/ChannelMappingBlock.vue'

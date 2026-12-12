@@ -1,5 +1,9 @@
 <template>
-  <UiTooltip v-if="preview" location="top" :open-delay="200">
+  <button v-if="channelType === 'chat'" type="button" class="meta-block" :title="defaultModel || '沿用客户端请求模型'" @click.stop="emit('edit')">
+    <span class="meta-block-label">上游模型</span>
+    <span class="meta-block-value">{{ defaultModel || '沿用请求模型' }}</span>
+  </button>
+  <UiTooltip v-else-if="preview" location="top" :open-delay="200">
     <template #activator>
       <button
         type="button"

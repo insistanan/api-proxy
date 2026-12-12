@@ -25,11 +25,13 @@
     <JsonPreviewTrigger :data="result.raw" label="查看完整响应" />
     <AppDialog :model-value="!!previewImage" title="生成图片" size="xl" @update:model-value="value => { if (!value) previewImage = null }">
       <img v-if="previewImage" :src="previewImage.src" :alt="previewImage.prompt || '生成图片'" class="max-h-[80vh] w-full object-contain" />
+      <template #actions><UiButton variant="outlined" @click="previewImage = null">返回测试结果</UiButton></template>
     </AppDialog>
   </div>
 </template>
 
 <script setup lang="ts">
+import UiButton from '@/shared/ui/button/Button.vue'
 import { ref, watch } from 'vue'
 import AppDialog from '@/shared/components/overlay/AppDialog.vue'
 import JsonPreviewTrigger from '@/shared/components/data/JsonPreviewTrigger.vue'

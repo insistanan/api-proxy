@@ -1,14 +1,14 @@
 <template>
 <UiForm ref="formRef" @submit.prevent="handleSubmit">
-  <UiAlert v-if="submitError" type="error" class="mb-4" role="alert">{{ submitError }}</UiAlert>
+  <UiAlert v-if="submitError" data-submit-error tabindex="-1" type="error" class="mb-4" role="alert">{{ submitError }}</UiAlert>
   <UiAlert v-if="mappingTargetChannelsError" type="error" class="mb-4" role="alert">{{ mappingTargetChannelsError }}</UiAlert>
   <div class="grid grid-cols-12 gap-4">
     <div class="min-w-0 col-span-12" >
       <div class="form-section-heading">
         <h3>连接信息</h3>
-        <p>客户端接入地址与凭据；上游服务类型决定网关的对接方式。</p>
+        <p>{{ editor.protocolLabel(channelType) }} 入口 → {{ upstreamLabel }}</p>
       </div>
-    </div>    <!-- 基本信息 -->
+    </div>
     <UiInput
 v-model="form.name"
       class="min-w-0 col-span-12 md:col-span-6"
@@ -25,7 +25,7 @@ v-model="form.name"
       <UiSelect
         v-else
         v-model="form.serviceType"
-        label="上游服务类型 *"
+        label="上游服务类型"
         :items="serviceTypeOptions"
         prepend-inner-icon="mdi-cog"
         :rules="[rules.required]"
@@ -46,7 +46,7 @@ v-model="form.name"
     <div class="min-w-0 col-span-12" >
       <div class="form-section-heading">
         <h3>模型与路由</h3>
-        <p>{{ channelType === 'chat' ? '默认模型可覆盖客户端请求；留空则保留原模型。' : '把客户端模型名映射到上游模型。' }}</p>
+        <p>{{ channelType === 'chat' ? '按客户端模型匹配分组。可指定上游模型，留空则沿用请求模型。' : '把客户端模型名映射到上游模型。' }}</p>
       </div>
     </div>
     <UiAlert v-if="modelSuggestionsError" type="warning" class="col-span-12" role="status">
@@ -100,7 +100,7 @@ v-model="form.name"
     <div v-if="channelType === 'embeddings'" class="min-w-0 col-span-12 md:col-span-6"  >
       <UiInput
         v-model="form.embeddingsDimensions"
-        label="输出维度 *"
+        label="输出维度" required
         type="number"
         min="0"
         step="1"
@@ -117,7 +117,7 @@ v-model="form.name"
         <div class="ui-card-title px-4 pt-4 text-base font-semibold flex items-center justify-between p-4 pb-2">
           <div class="flex items-center gap-2">
             <UiIcon color="primary">mdi-format-list-bulleted</UiIcon>
-            <span class="text-base font-bold">默认模型 (可选)</span>
+            <span class="text-base font-bold">上游模型（可选）</span>
           </div>
           <UiBadge size="small" color="secondary" variant="tonal"> 覆盖请求模型 </UiBadge>
         </div>
@@ -129,8 +129,8 @@ v-model="form.name"
             v-model="form.defaultModel"
             searchable
             creatable
-            label="默认模型"
-            placeholder="选择或输入默认模型名"
+            label="覆盖上游模型"
+            placeholder="沿用客户端请求模型"
             :items="chatModelOptions"
             item-title="title"
             item-value="value"
@@ -234,7 +234,7 @@ v-model="form.maxConcurrency"
     </div>
 
     <div class="min-w-0 col-span-12">
-      <DisclosureSection v-model="detailedSections.identity" title="客户端身份与出站代理" :description="identitySummary" icon="mdi-shield-lock" data-form-section="identity">
+      <DisclosureSection v-model="detailedSections.identity" :title="supportsClientIdentity ? '客户端身份与出站代理' : '出站代理与 HTTP 版本'" :description="identitySummary" icon="mdi-shield-lock" data-form-section="identity">
         <div class="grid grid-cols-12 gap-4 pt-3">
           <div v-if="supportsClientIdentity" class="min-w-0 col-span-12 md:col-span-6">
             <UiSelect
@@ -250,7 +250,7 @@ v-model="form.maxConcurrency"
             class="min-w-0 col-span-12 md:col-span-6"
             label="上游 HTTP 版本"
             :items="httpVersionOptions"
-            hint="仅影响 HTTPS 地址。频繁断流时可尝试 HTTP/1.1。"
+            hint="仅影响 HTTPS 地址，默认仅使用 HTTP/1.1。"
           />
 
           <UiSelect
@@ -341,6 +341,12 @@ const {
   clientIdentityHint
 } = props.editor
 
+const upstreamLabel = computed(() => {
+  if (!form.serviceType) return '请选择上游服务类型'
+  if (channelType.value === 'images') return props.editor.imagesProtocolLabel(form.serviceType)
+  return serviceTypeOptions.value.find(item => item.value === form.serviceType)?.title ?? form.serviceType
+})
+
 const chatModelOptions = computed(() => {
   const discovered = targetModelOptions.value
   const names = new Set(discovered.map(option => option.value))
@@ -390,8 +396,8 @@ const connectionSummary = computed(() => {
   return [`分支上限 ${form.maxBranchConcurrency}`, `请求上限 ${form.maxConcurrency}`, keepalive].filter(Boolean).join(' · ')
 })
 const httpVersionOptions = [
-  { title: '自动协商', value: 'auto' },
   { title: '仅 HTTP/1.1', value: 'http1' },
+  { title: '自动协商', value: 'auto' },
   { title: '仅 HTTP/2', value: 'http2' }
 ]
 const identitySummary = computed(() => {

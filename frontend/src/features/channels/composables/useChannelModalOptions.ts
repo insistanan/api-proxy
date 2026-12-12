@@ -36,7 +36,7 @@ export function useChannelModalOptions(props: ChannelModalProps) {
 
   const channelStatusOptions = [
     { title: '活跃', value: 'active' },
-    { title: '熔断', value: 'suspended' },
+    { title: '暂停', value: 'suspended' },
     { title: '禁用', value: 'disabled' }
   ] satisfies Array<{ title: string; value: ChannelStatus }>
 

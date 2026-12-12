@@ -6,7 +6,7 @@
     <div
       class="ui-field field-surface flex items-center gap-2 px-3"
       :data-disabled="disabled || undefined"
-      :class="[message || error ? 'border-destructive' : 'border-input', density === 'compact' ? 'min-h-8' : density === 'comfortable' ? 'min-h-11' : 'min-h-10', variant === 'filled' ? 'bg-muted' : variant === 'plain' ? 'border-transparent shadow-none' : '']"
+      :class="[message || error ? 'border-destructive' : 'border-input', density === 'compact' ? 'min-h-(--control-compact)' : density === 'comfortable' ? 'min-h-11' : 'min-h-(--control-height)', variant === 'filled' ? 'bg-muted' : variant === 'plain' ? 'border-transparent shadow-none' : '']"
       :aria-busy="loading || undefined"
     >
       <Icon v-if="prependInnerIcon" :icon="prependInnerIcon" :size="16" class="text-muted-foreground" />
@@ -16,7 +16,7 @@
         :type="type === 'password' && passwordToggle && passwordVisible ? 'text' : (type ?? 'text')"
         :value="modelValue ?? ''"
         :disabled="disabled"
-        :required="required"
+        :required="required" :readonly="readonly"
         :aria-invalid="!!message || !!error"
         :aria-describedby="showDetails ? `${id}-message` : undefined"
         class="min-w-0 flex-1 bg-transparent text-sm outline-none! placeholder:text-muted-foreground/70 disabled:cursor-not-allowed"
@@ -26,7 +26,7 @@
         @blur="focused = false; validate()"
       />
       <button
-        v-if="clearable && modelValue !== '' && modelValue != null"
+        v-if="!readonly && clearable && modelValue !== '' && modelValue != null"
         type="button"
         aria-label="清空"
         :disabled="disabled"
@@ -77,6 +77,7 @@ const props = defineProps<{
   passwordToggle?: boolean
   disabled?: boolean
   required?: boolean
+  readonly?: boolean
   rules?: ValidationRule<T>[]
   errorMessages?: string | string[]
   error?: boolean
@@ -95,12 +96,13 @@ const attrs = useAttrs()
 const nativeAttrs = computed(() =>
   Object.fromEntries(Object.entries(attrs).filter(([key]) => !['class', 'style'].includes(key)))
 )
-const id = useId()
+const generatedId = useId()
+const id = computed(() => String(attrs.id ?? generatedId))
 const { disabled, message, validate } = useField(props)
 const focused = ref(false)
 const passwordVisible = ref(false)
 const showHint = computed(() => !!props.hint && (props.persistentHint || focused.value))
-const showDetails = computed(() => props.hideDetails !== true && (!!message.value || showHint.value || !!props.counter))
+const showDetails = computed(() => !!message.value || (props.hideDetails !== true && (showHint.value || !!props.counter)))
 function input(event: Event) {
   let value: string | number = (event.target as HTMLInputElement).value
   if (props.modelModifiers?.trim) value = value.trim()

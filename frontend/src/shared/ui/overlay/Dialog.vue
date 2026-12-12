@@ -57,7 +57,7 @@ const frameClass = computed(() => props.overlay
       'ui-dialog dialog-surface fixed text-popover-foreground outline-none [&>.ui-card]:border-0 [&>.ui-card]:bg-transparent [&>.ui-card]:shadow-none',
       props.fullscreen ? 'ui-dialog--fullscreen inset-0 z-[199991] h-dvh overflow-hidden' : 'z-[200001] overflow-auto border border-border shadow-dialog',
       !props.fullscreen && (props.drawer
-        ? 'ui-dialog--drawer inset-y-0 right-0 h-dvh w-[min(1120px,90vw)]'
+        ? 'ui-dialog--drawer inset-y-0 right-0 h-dvh w-full sm:w-[min(1120px,90vw)]'
         : 'top-1/2 left-1/2 max-h-(--dialog-max-height) w-[calc(100%_-_2rem)] -translate-x-1/2 -translate-y-1/2 rounded-dialog')
     ))
 const frameStyle = computed(() => props.overlay ? { zIndex: props.zIndex ?? 200001 }
@@ -69,7 +69,7 @@ const activeModal = computed(() => Boolean(props.modelValue) && modal.value)
 watch(activeModal, (active, wasActive) => {
   if (active) {
     enterModal()
-    if (!props.overlay && typeof document !== 'undefined') {
+    if (typeof document !== 'undefined') {
       previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
     }
   } else if (wasActive) {
@@ -82,15 +82,20 @@ function updateOpen(open: boolean) {
   if (!props.persistent || open) emit('update:modelValue', open)
 }
 function guard(event: Event) {
-  if (props.persistent) event.preventDefault()
+  if (props.persistent || (event instanceof KeyboardEvent && event.isComposing)) event.preventDefault()
 }
 function guardOpenFocus(event: Event) {
-  if (!modal.value && props.activator) event.preventDefault()
+  if (props.activator && !modal.value) event.preventDefault()
+  else if (!modal.value && document.activeElement instanceof HTMLElement) previousFocus = document.activeElement
 }
 function restoreFocus(event: Event) {
-  if (props.overlay || !previousFocus?.isConnected) return
+  if (!previousFocus?.isConnected) return
+  if (previousFocus.matches(':disabled,[inert]')) {
+    previousFocus = previousFocus.closest<HTMLElement>('[role="dialog"]') ?? document.getElementById('main-content')
+    if (!previousFocus) return
+  }
   event.preventDefault()
-  previousFocus.focus()
+  previousFocus.focus({ preventScroll: true })
   previousFocus = null
 }
 

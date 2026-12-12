@@ -32,5 +32,6 @@ import { RouterLink } from 'vue-router'
 [data-palette='pop'] .brand-wordmark { font-size: 20px; }
 [data-palette='breeze'] .brand-proxy { font-style: normal; font-weight: 650; letter-spacing: -.7px; }
 [data-radius='square'] .brand-slash { font-family: var(--font-code); font-size: 19px; transform: none; }
-@media (max-width: 600px) { .brand-wordmark { display: none; } }
+@media (max-width: 680px) { .brand-wordmark { display: none; } }
+@media (max-width: 400px) { .brand-mark { width: 26px; } }
 </style>

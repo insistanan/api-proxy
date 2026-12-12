@@ -4,7 +4,7 @@
       <PageHeader :compact="embedded" title="Skills" description="发现、安装并管理各客户端使用的技能。">
         <OfficialSkills :disabled="batchRunning || translationInProgress" @installed="refresh" />
         <ExtensionTransfer scope="skills" @restored="loadSkills" />
-          <UiButton variant="outlined" size="small" prepend-icon="mdi-refresh" :loading="loading" @click="refresh">刷新</UiButton>
+        <UiButton variant="outlined" size="small" prepend-icon="mdi-refresh" :loading="loading" @click="refresh">刷新</UiButton>
         <UiButton
           variant="tonal"
           size="small"
@@ -23,7 +23,7 @@
         >
         <UiMenu>
           <template #activator>
-            <UiButton variant="outlined" size="small" prepend-icon="mdi-dots-vertical">更多操作</UiButton>
+          <UiButton variant="outlined" size="small" prepend-icon="mdi-dots-vertical">更多操作</UiButton>
           </template>
           <UiList class="w-52">
             <UiListItem :disabled="loading || batchRunning || translationInProgress" @click="updatesDialog = true">
@@ -66,8 +66,8 @@
     }}</UiAlert>
 
     <SkillUpdatesDialog v-model="updatesDialog" @updated="loadSkills" />
-    <SkillsLocationsPanel />
     <SkillsFilterBar />
+    <SkillsLocationsPanel />
     <AISearchPanel v-model:selected-ids="aiSelectedIds" scope="Skills" :items="aiItems" :searcher="aiApi.search" :prepare="prepareAIItems" class="mb-4" />
 
     <UiProgress v-if="loading" indeterminate color="primary" class="mb-4" />

@@ -7,11 +7,11 @@
       @pointerdown="down" @pointermove="move" @pointerup="up" @pointercancel="cancelPointer" @lostpointercapture="lostPointer"
       @keydown="keydown" @pointerleave="leave"></canvas>
     <p v-if="error" class="absolute inset-x-4 top-20 rounded-control bg-popover p-4 text-sm text-destructive" role="alert">{{ error }}</p>
-    <div class="absolute right-3 top-3 flex max-w-[calc(100%-1.5rem)] items-center gap-1 rounded-control border border-border bg-popover/95 p-1 shadow-sm" :class="selected && !moving ? 'md:right-[352px]' : ''" role="group" aria-label="地图缩放">
+    <div class="absolute right-2 top-2 flex max-w-[calc(100%_-_1rem)] flex-wrap items-center justify-end gap-1 rounded-control border border-border bg-popover/95 p-1 shadow-sm" :class="selected && !moving ? 'md:right-[352px]' : ''" role="group" aria-label="地图缩放">
       <UiButton variant="text" icon class="min-h-11 min-w-11" :disabled="busy || scale <= minimumZoom" aria-label="缩小森林地图" @click="zoom(1 / 1.3)">−</UiButton>
-      <input type="range" class="h-11 w-20 min-w-0 cursor-pointer accent-primary focus-visible:outline-2 focus-visible:outline-ring sm:w-32" :min="0" :max="100" :step=".1" :value="zoomProgress(scale, minimumZoom)" :disabled="busy" aria-label="森林缩放比例" :aria-valuetext="`${Math.round(scale * 100)}%`" @input="slideZoom" />
+      <input type="range" class="h-11 w-14 min-w-0 cursor-pointer accent-primary focus-visible:outline-2 focus-visible:outline-ring sm:w-32" :min="0" :max="100" :step=".1" :value="zoomProgress(scale, minimumZoom)" :disabled="busy" aria-label="森林缩放比例" :aria-valuetext="`${Math.round(scale * 100)}%`" @input="slideZoom" />
       <UiButton variant="text" icon class="min-h-11 min-w-11" :disabled="busy || scale >= maxZoom" aria-label="放大森林地图" @click="zoom(1.3)">＋</UiButton>
-      <output class="min-w-10 text-center text-xs tabular-nums" aria-label="当前缩放比例">{{ Math.round(scale * 100) }}%</output>
+      <output class="hidden min-w-10 text-center min-[400px]:block text-xs tabular-nums" aria-label="当前缩放比例">{{ Math.round(scale * 100) }}%</output>
       <UiButton variant="text" class="min-h-11 px-2" :disabled="busy" @click="home">归林</UiButton>
     </div>
   </div>
@@ -250,5 +250,5 @@ onMounted(async () => {
   catch (cause) { if (!disposed) error.value = cause instanceof Error ? cause.message : String(cause) }
 })
 onUnmounted(() => { disposed = true; cancelAnimationFrame(frame); observer?.disconnect(); media?.removeEventListener('change', motionChanged); dprMedia?.removeEventListener('change', onDprChange) })
-defineExpose({ flyTo, home })
+defineExpose({ flyTo, home, focus: () => canvas.value?.focus({ preventScroll: true }) })
 </script>

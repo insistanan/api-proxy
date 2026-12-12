@@ -8,7 +8,7 @@
             {{ report.model }} · {{ report.channelName }} · 覆盖 {{ report.turnsCovered }} 轮 · {{ formatShortDateTime(report.createdAt) }}
           </span>
         </div>
-        <p class="whitespace-pre-wrap leading-7">{{ report.content.overall }}</p>
+        <p class="max-w-[76ch] whitespace-pre-wrap leading-7 [overflow-wrap:anywhere]">{{ report.content.overall }}</p>
       </article>
       <template v-if="report.content.items.length">
         <article v-for="(item, index) in report.content.items" :key="index" class="space-y-3 rounded-panel border border-border bg-card p-5">

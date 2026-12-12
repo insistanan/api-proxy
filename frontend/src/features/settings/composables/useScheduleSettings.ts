@@ -15,7 +15,7 @@ export function useScheduleSettings(saving: Ref<boolean>, reloadRequired: Ref<bo
   const { dirty, markSaved } = useDraftSnapshot(() => value.value)
 
   async function load() {
-    if (loading.value || dirty.value) return
+    if (loading.value || (dirty.value && !reloadRequired.value)) return
     loading.value = true
     error.value = ''
     try {

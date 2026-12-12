@@ -1,5 +1,5 @@
 <template>
-  <AppDialog v-model="open" title="拦截详情" size="lg">
+  <AppDialog v-model="open" :title="selectedLog && isDangerousCmdType(selectedLog.blockType) ? '命令审批历史' : '内容安全记录'" size="lg">
     <UiBadge v-if="selectedLog" size="small" :color="blockTypeColor(selectedLog.blockType)" variant="tonal" class="mb-3">
       {{ blockTypeLabel(selectedLog.blockType) }}
     </UiBadge>
@@ -39,6 +39,7 @@
         </dd>
       </template>
       <template v-if="isDangerousCmdType(selectedLog.blockType)">
+        <dt>记录状态</dt><dd>历史记录，不能在此重新处理当次请求</dd>
         <dt>命中的命令</dt>
         <dd>
           <pre class="snippet-detail">{{ selectedLog.command || blockedLogSnippetPreview(selectedLog.promptSnippet) || '--' }}</pre>

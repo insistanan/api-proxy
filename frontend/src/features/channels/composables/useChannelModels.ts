@@ -86,6 +86,8 @@ function resolveModelConnection(
     baseUrls: urls,
     apiKeys: (useDetected ? quick.detectedApiKeys.value : form.apiKeys).filter(key => !form.disabledApiKeys.includes(key)),
     serviceType: form.serviceType,
+    channelType: props.channelType,
+    clientIdentityMode: form.clientIdentityMode,
     insecureSkipVerify: form.insecureSkipVerify,
     httpVersion: form.httpVersion,
     proxyMode: form.proxyMode,

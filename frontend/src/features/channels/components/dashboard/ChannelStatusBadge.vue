@@ -37,7 +37,7 @@
         <template v-if="metrics">
           <div class="text-xs" style="line-height: 1.6;">
             <div>请求数: {{ metrics.requestCount }}</div>
-            <div>成功率: {{ metrics.successRate === undefined ? '—' : metrics.successRate.toFixed(1) + '%' }}</div>
+            <div>成功率: {{ !metrics.requestCount || metrics.successRate === undefined ? '—' : metrics.successRate.toFixed(1) + '%' }}</div>
             <div>连续失败: {{ metrics.consecutiveFailures }}</div>
             <div v-if="metrics.circuitState && metrics.circuitState !== 'closed'">
               熔断状态: {{ metrics.circuitState === 'open' ? '熔断中' : '半开探测' }}
@@ -88,7 +88,7 @@ type StatusPresentation = { icon: string; label: string; class: string }
 const STATUS_CONFIG: Record<string, StatusPresentation> = {
   active:     { icon: 'mdi-check-circle', label: '活跃', class: 'status-active' },
   healthy:    { icon: 'mdi-check-circle', label: '健康', class: 'status-active' },
-  suspended:  { icon: 'mdi-pause-circle', label: '熔断', class: 'status-suspended' },
+  suspended:  { icon: 'mdi-pause-circle', label: '暂停', class: 'status-suspended' },
   disabled:   { icon: 'mdi-close-circle', label: '禁用', class: 'status-disabled' },
   deprecated: { icon: 'mdi-archive-clock-outline', label: '弃用', class: 'status-deprecated' },
   error:      { icon: 'mdi-alert-circle', label: '错误', class: 'status-error' },

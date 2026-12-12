@@ -74,7 +74,7 @@ describe('提示词库列表操作', () => {
     button(host, '修改标签').click(); await settle()
     const input = document.body.querySelector<HTMLInputElement>('input[aria-label="标签（用中文或英文逗号分隔）"]')!
     input.value = '新标签，Go'; input.dispatchEvent(new Event('input', { bubbles: true })); await nextTick()
-    button(document.body, '更新标签').click(); await settle()
+    button(document.body, '替换标签').click(); await settle()
     expect(update).toHaveBeenCalledTimes(2)
     expect(host.querySelectorAll('article input:checked')).toHaveLength(0)
     button(host, '全选当前结果').click(); await settle()

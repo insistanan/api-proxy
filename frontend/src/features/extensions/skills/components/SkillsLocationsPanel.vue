@@ -4,7 +4,7 @@
       <div class="locations-heading">
         <div>
           <div class="text-xs text-muted-foreground">
-            {{ locations.filter(location => location.exists).length }} 个目录可用 · 点击卡片筛选来源
+            {{ locations.filter(location => location.exists).length }} 个目录可用 · 选择目录筛选来源
           </div>
         </div>
         <UiButton v-if="agentFilter" variant="text" size="small" prepend-icon="mdi-filter-remove-outline" @click="agentFilter = ''"
@@ -30,7 +30,7 @@
               {{ location.error ? '读取失败' : location.exists ? (location.readOnly ? '只读' : '可安装') : '目录不存在' }}
             </UiBadge>
           </button>
-          <p v-if="location.error" class="text-xs text-destructive">{{ location.error }}</p>
+          <p v-if="location.error" class="px-3 pb-2 break-words text-xs text-destructive">{{ location.error }}</p>
           <TooltipButton
             text="复制目录路径"
             class="location-path-button"
@@ -83,7 +83,7 @@ const sourcesExpanded = ref(false)
   @apply [border-color:var(--primary)] [background:color-mix(in_srgb,_var(--primary)_7%,_transparent)];
 }
 .location-filter {
-  @apply absolute inset-0 flex items-center gap-2 rounded-control pl-3 pr-9 text-left text-xs;
+  @apply relative w-full min-h-12 flex items-center gap-2 rounded-control pl-3 pr-9 text-left text-xs;
 }
 .location-name {
   @apply min-w-0 flex-1 overflow-hidden text-ellipsis whitespace-nowrap font-medium;

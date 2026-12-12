@@ -43,16 +43,16 @@ describe('成员资料路由草稿', () => {
     expect(host.querySelector('[data-route]')?.getAttribute('data-route')).toContain('saved-channel')
     await click('设置成员路由')
     expect(member.routing.channelId).toBe('saved-channel')
-    await click('保存资料'); await nextTick()
+    await click('保存成员资料'); await nextTick()
     expect(edit).toHaveBeenCalledWith('gpt', expect.objectContaining({ routing: { protocol: 'responses', poolId: 'selected-pool', channelId: '', model: 'custom-model' } }), expect.any(AbortSignal))
-    const save = [...host.querySelectorAll('button')].find(button => button.textContent?.includes('保存资料'))!
+    const save = [...host.querySelectorAll('button')].find(button => button.textContent?.includes('保存成员资料'))!
     expect(save.disabled).toBe(true)
   })
   it('切换认证取消未完成保存，迟到结果不回写', async () => {
     let finish!: () => void
     const edit = vi.spyOn(groupchat, 'edit').mockImplementation(() => new Promise<void>(resolve => { finish = resolve }))
     const { auth, click, changed, close } = mount()
-    await nextTick(); await click('设置成员路由'); await click('保存资料')
+    await nextTick(); await click('设置成员路由'); await click('保存成员资料')
     const signal = edit.mock.calls[0]![2]!
     auth.setApiKey('new-session'); await nextTick()
     expect(signal.aborted).toBe(true)

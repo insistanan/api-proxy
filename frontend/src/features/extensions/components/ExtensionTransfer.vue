@@ -1,7 +1,8 @@
 <template>
   <UiButton variant="outlined" size="small" :disabled="disabled" @click="show">{{ scope ? '导入导出' : '拓展备份与恢复' }}</UiButton>
-  <AppDialog v-model="open" title="拓展导入导出" size="lg">
+  <AppDialog v-model="open" :busy="busy" :title="scope === 'skills' ? 'Skills 导入导出' : scope === 'mcp' ? 'MCP 导入导出' : '拓展导入导出'" size="lg">
     <div class="space-y-4">
+      <p v-if="busy" role="status" class="text-sm text-muted-foreground">正在处理{{ mode }}…</p>
       <UiAlert v-if="error" type="error">{{ error }}</UiAlert>
       <div class="flex gap-2">
         <UiButton v-for="tab in tabs" :key="tab" size="small" :disabled="busy" :variant="mode === tab ? 'tonal' : 'text'" @click="mode = tab">{{ tab }}</UiButton>
@@ -20,9 +21,10 @@
           </div>
         </fieldset>
         <UiAlert v-if="selected.mcp.length" type="warning">导出的 MCP 文件包含已保存的真实密钥，请妥善保管。</UiAlert>
-        <UiButton color="primary" :loading="busy" :disabled="!selected.skills.length && !selected.mcp.length" @click="download">下载所选项</UiButton>
+        <UiButton color="primary" :loading="busy" :disabled="!selected.skills.length && !selected.mcp.length" @click="download">下载所选 {{ selected.skills.length + selected.mcp.length }} 项</UiButton>
       </template>
       <template v-else>
+        <p v-if="plan" role="status" class="text-sm">{{ plan.entries.some(item => item.status) ? '导入结果' : '导入预览' }} · {{ plan.entries.length }} 项</p>
         <input type="file" accept=".json,.zip" :disabled="busy" aria-label="选择拓展备份" @change="choose" />
         <template v-if="plan">
           <p class="text-sm text-muted-foreground">勾选同名项目将替换本地内容。导入后请到对应页面确认分发。</p>
@@ -34,7 +36,7 @@
               <span v-else-if="entry.conflict" class="text-sm text-warning">已存在</span>
             </label>
           </div>
-          <UiButton v-if="!plan.entries.some(e => e.status)" color="primary" :loading="busy" :disabled="!apply.length" @click="restore">导入所选项</UiButton>
+          <UiButton v-if="!plan.entries.some(e => e.status)" color="primary" :loading="busy" :disabled="!apply.length" @click="restore">导入所选 {{ apply.length }} 项</UiButton>
         </template>
       </template>
     </div>
@@ -64,12 +66,15 @@ const plan = ref<Plan>()
 const apply = ref<string[]>([])
 let file: File | undefined
 async function run(action: () => Promise<void>) {
+  if (busy.value) return
   busy.value = true
   error.value = ''
   try { await action() } catch (e) { error.value = apiErrorText(e) } finally { busy.value = false }
 }
 function show() {
   open.value = true
+  file = undefined
+  apply.value = []
   mode.value = '导出'
   plan.value = undefined
   selected.value = { skills: [], mcp: [] }
