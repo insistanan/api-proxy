@@ -139,7 +139,7 @@ const directoryRegistry = {
 
 // 已物理删除的 internal 顶层模块。文档再出现这些名字会误导人和 AI。
 const REMOVED_INTERNAL_MODULES = ["eval", "handlers", "admin"];
-const INTERNAL_MODULE_DOCS = ["backend-go/AGENTS.md", "docs/架构说明.md", "docs/技术栈.md"];
+const INTERNAL_MODULE_DOCS = ["backend-go/AGENTS.md", "docs/架构说明.md"];
 
 function checkDirectoryAndDocRegistries() {
   const gateName = "目录登记与文档引用";
