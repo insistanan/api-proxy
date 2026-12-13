@@ -3,10 +3,12 @@ package proxycore
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -16,6 +18,7 @@ import (
 	"insistanan/api-proxy/internal/infra/httpclient"
 	"insistanan/api-proxy/internal/infra/upstreamcontrol"
 	"insistanan/api-proxy/internal/protocol/search"
+	"insistanan/api-proxy/internal/storage/logger"
 	"insistanan/api-proxy/internal/storage/metrics"
 )
 
@@ -64,12 +67,13 @@ func searchRequest(ctx context.Context, c config.SearchChannel, op conversion.Se
 	return req, nil
 }
 
-func searchFailure(ctx context.Context, err error) *SearchFailure {
+func searchFailure(ctx context.Context, err error, stage string) *SearchFailure {
 	if errors.Is(ctx.Err(), context.Canceled) {
 		return &SearchFailure{499, "cancelled", "请求已取消"}
 	}
-	if errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded) {
-		return &SearchFailure{504, "timeout", "搜索服务超时"}
+	var netErr net.Error
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded) || errors.As(err, &netErr) && netErr.Timeout() {
+		return &SearchFailure{504, "timeout", stage + "超时"}
 	}
 	if errors.Is(err, upstreamcontrol.ErrRemoved) {
 		return &SearchFailure{503, "unavailable", "渠道已停用"}
@@ -77,7 +81,25 @@ func searchFailure(ctx context.Context, err error) *SearchFailure {
 	if upstreamcontrol.IsAdmissionError(err) {
 		return &SearchFailure{429, "rate_limit", "搜索渠道繁忙"}
 	}
-	return &SearchFailure{502, "upstream_error", "无法访问搜索服务"}
+	// 底层错误可能包含完整 URL、查询参数或代理凭据。
+	var op *net.OpError
+	var dns *net.DNSError
+	var cert *tls.CertificateVerificationError
+	switch {
+	case errors.As(err, &op) && op.Op == "proxyconnect":
+		return &SearchFailure{502, "upstream_error", "无法连接出站代理，请检查代理地址和端口"}
+	case errors.As(err, &cert):
+		stage += "失败，TLS 证书验证未通过"
+	case errors.As(err, &dns):
+		stage += "失败，无法解析域名"
+	case errors.As(err, &op) && op.Op == "dial":
+		stage += "失败，无法建立网络连接"
+	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
+		stage += "时连接提前关闭"
+	default:
+		stage += "失败，请检查服务地址和网络设置"
+	}
+	return &SearchFailure{502, "upstream_error", stage}
 }
 
 func searchResponse(resp *http.Response, q search.Query, c config.SearchChannel, op conversion.SearchOperation, entry *metrics.RequestLogEntry) (map[string]any, *SearchFailure) {
@@ -95,7 +117,7 @@ func searchResponse(resp *http.Response, q search.Query, c config.SearchChannel,
 	const maxBytes = 8 << 20
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
 	if err != nil {
-		return nil, searchFailure(resp.Request.Context(), err)
+		return nil, searchFailure(resp.Request.Context(), err, "读取搜索服务响应")
 	}
 	if len(data) > maxBytes {
 		return nil, &SearchFailure{502, "response_too_large", "搜索结果超过大小限制"}
@@ -186,21 +208,35 @@ func SearchWeb(ctx context.Context, cm *config.ConfigManager, logs *metrics.Requ
 	defer cancel()
 	lease, err := cm.AcquireSearch(ctx, c)
 	if err != nil {
-		return nil, searchFailure(ctx, err)
+		return nil, searchFailure(ctx, err, "等待搜索渠道")
 	}
 	defer lease.Release()
-	client, err := httpclient.GetManager().GetStandardClientForUpstream(timeout, cm, &config.UpstreamConfig{UpstreamIdentity: config.UpstreamIdentity{ProxyMode: config.ProxyModeInherit}})
+	proxyURL, err := cm.ResolveUpstreamProxyURL(c.Upstream())
+	if err != nil {
+		return nil, &SearchFailure{502, "client_error", "无法解析搜索渠道的代理设置"}
+	}
+	client, err := httpclient.GetManager().GetClient(httpclient.ClientOptions{
+		Timeout: timeout, ProxyURL: proxyURL,
+		ResponseHeaderTimeout: time.Duration(cm.GetGatewaySettings().ResponseHeaderTimeout) * time.Second,
+	})
 	if err != nil {
 		return nil, &SearchFailure{502, "client_error", "无法创建搜索服务连接，请检查代理设置"}
 	}
-	req, err := searchRequest(ctx, c, op)
+	req, err := searchRequest(logger.ContextWithAttemptID(ctx, entry.AttemptID), c, op)
 	if err != nil {
 		return nil, &SearchFailure{400, "invalid_request", "无法构建搜索服务请求"}
 	}
+	var trace networkTrace
+	req = trace.attach(req)
 	sent = true
 	resp, err := client.Do(req)
+	trace.record(req, resp, "Search", proxyURL != "")
 	if err != nil {
-		return nil, searchFailure(ctx, err)
+		stage := "直连搜索服务"
+		if proxyURL != "" {
+			stage = "通过代理访问搜索服务"
+		}
+		return nil, searchFailure(ctx, err, stage)
 	}
 	return searchResponse(resp, q, c, op, &entry)
 }

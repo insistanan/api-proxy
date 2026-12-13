@@ -14,7 +14,7 @@ api-proxy 是一个自托管 LLM API 网关，将多协议代理、上游渠道�
 
 - **统一接入与协议转换**：接入 Claude、OpenAI（Chat / Responses）、Gemini 与图片接口（限制见[协议兼容边界](docs/渠道与协议.md#协议兼容边界)）；Embeddings 与 Decisions 保持原生协议并按渠道改写指定字段。
 - **高可用调度**：按分组选路，支持故障转移、双层熔断、分支与共享上游并发限流、会话绑定、URL 测速排序及 Key 命名，详见[渠道与协议](docs/渠道与协议.md)。
-- **内容安全与命令审核**：支持敏感内容阻断或本地可逆脱敏，并可对危险命令启用 AI + 人工审批。
+- **内容安全与命令审核**：支持敏感内容阻断或本地可逆脱敏，并可对危险命令启用 AI + 人工审批。凭据检测会区分 Token 计数与访问令牌，仍会检查计数字段的内容。拦截记录可查看凭据命中的字段路径、处置结果，以及仍在本地映射中的密钥原文。
 - **可观测、快捷测试与定时任务**：用 SQLite 记录运行、调用与拦截日志（支持管理台与 `api-proxy logs` 查询）；支持模型快捷测试和联网搜索测试，在设置页集中管理定时周期与清理任务。模型列表用图标显示视觉、工具与思考能力，并展示实测吐字速度和指纹排名第一的模型，悬停指纹可查看完整排名。
 
 **客户端与效率工作台**
@@ -102,7 +102,7 @@ make build
 | `POST /v1beta/models/*` | Gemini |
 | `POST /v1/images/{generations,edits,variations}` | 图片生成、编辑与变换 |
 | `POST /v1/embeddings`、`/v1/decisions` | 向量嵌入与决策（保持原生协议） |
-| `POST /v1/search`, `POST /v1/search/read` | [联网搜索、能力查询与网页正文读取](docs/渠道与协议.md#联网搜索) |
+| `POST /v1/search`, `POST /v1/search/read` | [联网搜索、能力查询与网页正文读取](docs/渠道与协议.md#联网搜索)。预设与自定义渠道均支持快捷测试和单独配置出站代理。 |
 | `GET /v1/models`、`/v1/models/*model` | 模型目录与详情，支持入口筛选 |
 | `GET /v1beta/models`、`/v1beta/models/*model` | Gemini 模型目录与详情 |
 | `/api/*`、`/admin/*` | 管理接口（经 `x-api-key` 传 `PROXY_LOGIN_KEY`；初始化端点除外） |

@@ -44,6 +44,7 @@
       @toggle-repeat="toggleRepeat"
       @load-more="loadMoreEntries"
       @open-detail="openDetail"
+      @reveal-secret="openSecret"
       @open-delete="openDelete"
       @apply-decision="applyGateDecision"
       @remove-decision="removeGateDecision"
@@ -71,6 +72,20 @@
     </BlockedLogsTable>
 
     <BlockedLogDetailDialog v-model="detailDialog" :selected-log="selectedLog" :loading="detailLoading" />
+    <AppDialog v-model="secretDialog" title="密钥原文" size="md">
+      <UiProgress v-if="secretLoading" indeterminate color="primary" />
+      <UiAlert v-else-if="secretError" type="error">{{ secretError }}</UiAlert>
+      <ul v-else class="secret-list">
+        <li v-for="item in secretItems" :key="item.placeholder">
+          <code v-if="item.found">{{ item.original }}</code>
+          <span v-else class="text-sm text-muted-foreground">映射已过期或不存在</span>
+        </li>
+      </ul>
+      <p v-if="!secretLoading && !secretError && !secretItems.length" class="text-sm text-muted-foreground">这条记录没有可还原的密钥占位符。</p>
+      <template #actions>
+        <UiButton variant="text" @click="secretDialog = false">关闭</UiButton>
+      </template>
+    </AppDialog>
 
     <ConfirmDialog
       v-model="deleteDialog"
@@ -102,6 +117,8 @@ import UiBadge from '@/shared/ui/feedback/Badge.vue'
 import UiSelect from '@/shared/ui/select/Select.vue'
 import PageHeader from '@/shared/components/layout/PageHeader.vue'
 import ConfirmDialog from '@/shared/components/overlay/ConfirmDialog.vue'
+import AppDialog from '@/shared/components/overlay/AppDialog.vue'
+import UiProgress from '@/shared/ui/feedback/Progress.vue'
 import BlockedLogsFilters from '@/features/observability/components/blocked-logs/BlockedLogsFilters.vue'
 import BlockedLogsTable from '@/features/observability/components/blocked-logs/BlockedLogsTable.vue'
 import BlockedLogDetailDialog from '@/features/observability/components/blocked-logs/BlockedLogDetailDialog.vue'
@@ -113,7 +130,7 @@ import {
   type BlockedLogGroupDetailState,
   type DisplayedBlockedLogEntry
 } from '@/features/observability/utils/blockedLogPresentation'
-import type { BlockedLogEntry, BlockedLogGroup, BlockedLogType, ContentSafetyAPIType } from '@/types'
+import type { BlockedLogEntry, BlockedLogGroup, BlockedLogSecret, BlockedLogType, ContentSafetyAPIType } from '@/types'
 import { observabilityApi } from '@/api/observability'
 import { securityGateApi } from '@/api/security'
 
@@ -142,11 +159,11 @@ const displayedEntries = computed(() => {
   for (const [key, detail] of groupDetails) {
     const rows: DisplayedBlockedLogEntry[] = []
     for (const group of groupRepeatedBlockedLogs(detail.logs)) {
-      const entry = group.entry
-      rows.push({ entry, repeatKey: group.key, repeatCount: group.entries.length, repeated: false })
+      const { entry, snippet } = group
+      rows.push({ entry, snippet, repeatKey: group.key, repeatCount: group.entries.length, repeated: false })
       if (expandedRepeats.value.has(group.key)) {
         for (const duplicate of group.entries.slice(1)) {
-          rows.push({ entry: duplicate, repeatKey: group.key, repeatCount: 0, repeated: true })
+          rows.push({ entry: duplicate, snippet, repeatKey: group.key, repeatCount: 0, repeated: true })
         }
       }
     }
@@ -238,6 +255,25 @@ const resetFilters = () => {
   fromTime.value = ''
   toTime.value = ''
   applyFilters()
+}
+
+const secretDialog = ref(false)
+const secretLoading = ref(false)
+const secretError = ref('')
+const secretItems = ref<BlockedLogSecret[]>([])
+const secretReads = useLatestLoad(secretLoading)
+watch(secretDialog, open => { if (!open) secretReads.invalidate() }, { flush: 'sync' })
+
+const openSecret = (entry: BlockedLogEntry) => {
+  secretDialog.value = true
+  secretItems.value = []
+  secretError.value = ''
+  return secretReads.run(signal => observabilityApi.revealBlockedLogSecrets(entry.id, signal), response => {
+    secretItems.value = response.secrets || []
+    if (!secretItems.value.length) secretError.value = '这条记录没有可还原的密钥占位符'
+  }, cause => {
+    secretError.value = cause instanceof Error ? cause.message : '查看密钥原文失败'
+  })
 }
 
 const openDetail = async (id: number) => {

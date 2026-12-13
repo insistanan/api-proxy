@@ -371,6 +371,16 @@ export interface BlockedLogEntry {
   aiReview?: CommandAIReview
 }
 
+export interface BlockedLogSecret {
+  placeholder: string
+  found: boolean
+  original?: string
+}
+
+export interface BlockedLogSecrets {
+  secrets: BlockedLogSecret[]
+}
+
 export interface CommandAIReview {
   requestId: string
   model?: string

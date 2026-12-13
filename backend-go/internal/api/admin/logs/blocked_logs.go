@@ -3,6 +3,7 @@ package logs
 import (
 	"errors"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -11,6 +12,8 @@ import (
 	"insistanan/api-proxy/internal/dialogue/conversation"
 	"insistanan/api-proxy/internal/safety/sensitive"
 )
+
+var blockedLogPlaceholderPattern = regexp.MustCompile(`MASKED_[A-Z0-9_]+_[A-Z2-7]{13}_(?:END|PRESERVE_EXACTLY)`)
 
 // activeConversationWindow 「活跃会话」筛选的判定窗口：
 // 正在发送中，或最近 30 分钟内有过请求的会话。
@@ -151,6 +154,50 @@ func GetBlockedLog(store *sensitive.BlockedStore) gin.HandlerFunc {
 			return
 		}
 		c.JSON(http.StatusOK, entry)
+	}
+}
+
+// RevealBlockedLogSecrets 按拦截记录中的脱敏占位符还原原文。
+// 拦截记录本身不保存密钥，只能查仍在本地映射库中的占位符。
+func RevealBlockedLogSecrets(store *sensitive.BlockedStore, mappings *sensitive.MappingStore) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id, ok := parseBlockedLogID(c)
+		if !ok {
+			return
+		}
+		if store == nil || mappings == nil {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "密钥还原未初始化"})
+			return
+		}
+		entry, found, err := store.Get(c.Request.Context(), id)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "读取拦截记录失败"})
+			return
+		}
+		if !found {
+			c.JSON(http.StatusNotFound, gin.H{"error": "拦截记录不存在"})
+			return
+		}
+		placeholders := blockedLogPlaceholderPattern.FindAllString(entry.PromptSnippet, -1)
+		seen := make(map[string]struct{}, len(placeholders))
+		secrets := make([]gin.H, 0, len(placeholders))
+		for _, placeholder := range placeholders {
+			if _, exists := seen[placeholder]; exists {
+				continue
+			}
+			seen[placeholder] = struct{}{}
+			lookup, err := mappings.LookupPlaceholder(placeholder)
+			if err != nil {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "读取脱敏映射失败"})
+				return
+			}
+			item := gin.H{"placeholder": placeholder, "found": lookup.Found}
+			if lookup.Found {
+				item["original"] = lookup.Original
+			}
+			secrets = append(secrets, item)
+		}
+		c.JSON(http.StatusOK, gin.H{"secrets": secrets})
 	}
 }
 

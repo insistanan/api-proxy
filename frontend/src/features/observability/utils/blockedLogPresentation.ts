@@ -9,13 +9,36 @@ import { formatDateTimeOr } from '@/shared/utils/datetime'
 export interface BlockedLogSnippet {
   mode: string
   content: string
+  source?: string
+  path?: string
+}
+
+const sourceLabels: Record<string, string> = {
+  user: '用户输入',
+  system: '系统消息',
+  assistant: '助手消息',
+  tool_result: '工具输出',
+  tool_argument: '工具参数'
 }
 
 export const parseBlockedLogSnippet = (snippet = ''): BlockedLogSnippet => {
   const lines = snippet.split(/\r?\n/)
-  const mode = /^mode=(mask|audit|block|allow|ai_gate)(?:\s|$)/.exec(lines[0] || '')?.[1]
-  return { mode: mode || '', content: mode ? lines.slice(1).join('\n') : snippet }
+  const header = lines[0] || ''
+  const mode = /^mode=(mask|audit|block|allow|ai_gate)(?:\s|$)/.exec(header)?.[1]
+  if (!mode) return { mode: '', content: snippet }
+  const location = /^mode=\w+ source=(\w+) path=(.+)$/.exec(header)
+  const source = location?.[1]
+  return {
+    mode,
+    content: lines.slice(1).join('\n'),
+    source: source && (sourceLabels[source] || source),
+    path: location?.[2]
+  }
 }
+
+const placeholderPattern = /MASKED_[A-Z0-9_]+_[A-Z2-7]{13}_(?:END|PRESERVE_EXACTLY)/
+
+export const blockedLogHasHiddenSecret = (snippet?: string) => placeholderPattern.test(snippet || '')
 
 export const blockedLogSnippetPreview = (snippet?: string) =>
   parseBlockedLogSnippet(snippet).content.replace(/\s+/g, ' ').trim()
@@ -106,6 +129,7 @@ export interface BlockedLogGroupDetailState {
 
 export interface DisplayedBlockedLogEntry {
   entry: BlockedLogEntry
+  snippet: BlockedLogSnippet
   repeatKey: string
   repeatCount: number
   repeated: boolean
@@ -128,6 +152,7 @@ export const formatBlockedLogTime = (value?: string) => formatDateTimeOr(value)
 export interface RepeatedBlockedLogGroup {
   key: string
   entry: BlockedLogEntry
+  snippet: BlockedLogSnippet
   entries: BlockedLogEntry[]
 }
 
@@ -136,7 +161,8 @@ export interface RepeatedBlockedLogGroup {
 export const groupRepeatedBlockedLogs = (entries: readonly BlockedLogEntry[]): RepeatedBlockedLogGroup[] => {
   const groups = new Map<string, RepeatedBlockedLogGroup>()
   for (const entry of entries) {
-    const { mode, content } = parseBlockedLogSnippet(entry.promptSnippet)
+    const snippet = parseBlockedLogSnippet(entry.promptSnippet)
+    const { mode, content } = snippet
     const canFold = Boolean(entry.conversationId && content.trim()) &&
       (mode === 'mask' || mode === 'audit') && !entry.command && !entry.aiReview &&
       ['credential', 'sensitive_info', 'custom_rule'].includes(entry.blockType)
@@ -148,7 +174,7 @@ export const groupRepeatedBlockedLogs = (entries: readonly BlockedLogEntry[]): R
       : `record:${entry.id}`
     const group = groups.get(key)
     if (group) group.entries.push(entry)
-    else groups.set(key, { key, entry, entries: [entry] })
+    else groups.set(key, { key, entry, snippet, entries: [entry] })
   }
   return [...groups.values()]
 }

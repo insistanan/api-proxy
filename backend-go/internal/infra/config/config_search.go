@@ -27,6 +27,8 @@ type SearchChannel struct {
 	Provider      string   `json:"provider"`
 	Enabled       bool     `json:"enabled"`
 	URL           string   `json:"url"`
+	ProxyMode     string   `json:"proxyMode,omitempty"`
+	ProxyURL      string   `json:"proxyUrl,omitempty"`
 	Auth          string   `json:"auth"`
 	AuthName      string   `json:"authName"`
 	Key           string   `json:"key"`
@@ -76,6 +78,10 @@ func (s SearchSettings) Validate() error {
 	return nil
 }
 
+func (c SearchChannel) Upstream() *UpstreamConfig {
+	return &UpstreamConfig{UpstreamIdentity: UpstreamIdentity{ProxyMode: c.ProxyMode, ProxyURL: c.ProxyURL}}
+}
+
 func (c SearchChannel) validate() error {
 	u, err := url.Parse(c.URL)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
@@ -83,6 +89,9 @@ func (c SearchChannel) validate() error {
 	}
 	if c.MaxConcurrent < 0 || c.MaxConcurrent > 256 {
 		return fmt.Errorf("并发限制须为 0–256")
+	}
+	if err := validateUpstreamProxyConfig(c.Upstream()); err != nil {
+		return err
 	}
 	switch c.Auth {
 	case "header", "query":

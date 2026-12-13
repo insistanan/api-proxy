@@ -46,7 +46,7 @@
         </div>
         <div class="flex items-center gap-2">
           <UiSwitch :label="channel.enabled ? '已启用' : '已停用'" :model-value="channel.enabled" :aria-label="'启用 ' + channel.name" :disabled="saving || reloadRequired" @update:model-value="replace({ ...channel, enabled: $event })" />
-          <UiButton v-if="channel.provider !== 'custom'" icon="mdi-test-tube" variant="text" :title="channel.enabled ? '快捷测试' : '启用后可测试'" :aria-label="'测试 ' + channel.name" :disabled="!channel.enabled" @click="testing = channel" />
+          <UiButton icon="mdi-test-tube" variant="text" :title="channel.enabled ? '快捷测试' : '启用后可测试'" :aria-label="'测试 ' + channel.name" :disabled="!channel.enabled || saving || reloadRequired" @click="testing = channel" />
           <UiButton icon="mdi-pencil" variant="text" title="编辑" :aria-label="'编辑 ' + channel.name" :disabled="saving || reloadRequired" @click="edit(channel)" />
           <UiButton icon="mdi-delete" color="error" variant="text" title="删除" :aria-label="'删除 ' + channel.name" :disabled="saving || reloadRequired" @click="remove(channel)" />
         </div>

@@ -18,8 +18,15 @@ export const searchApi = {
   preview(template: string, operation: SearchOperation, sample: unknown) {
     return apiJSON('/search/preview', 'POST', { template, operation, sample })
   },
-  test(channelId: string, operation: SearchOperation, input: string, signal: AbortSignal) {
+  async test(channelId: string, operation: SearchOperation, input: string, signal: AbortSignal) {
     const body = operation === 'search' ? { channelId, operation, query: input } : { channelId, operation, url: input }
-    return apiJSON<SearchTestResult>('/search/test', 'POST', body, { signal })
+    const result = await apiJSON<SearchTestResult>('/search/test', 'POST', body, { signal })
+    const valid = result?.mode === 'raw'
+      ? result.raw != null
+      : operation === 'search' ? Array.isArray(result?.results) : typeof result?.document?.content === 'string'
+    if (!valid || !result.requestId || !Number.isFinite(result.durationMs)) {
+      throw new ApiError('未收到有效的搜索测试结果', 200, undefined, 'INVALID_RESPONSE')
+    }
+    return result
   }
 }

@@ -14,7 +14,7 @@ Built for individuals or small trusted setups managing multiple AI coding client
 
 - **Unified access & protocol conversion**: supports Claude, OpenAI (Chat / Responses), Gemini, and Images APIs (limits in [Protocol compatibility](docs/渠道与协议.md#协议兼容边界)); Embeddings and Decisions stay native with selected channel-level field rewrites.
 - **Resilient routing**: route by group with failover, dual-layer circuit breakers, branch and shared-upstream concurrency limits, session affinity, URL latency sorting, and named keys; see [Channels and protocols](docs/渠道与协议.md).
-- **Content safety & command review**: block or reversibly redact sensitive content locally, with optional AI and human approval for dangerous commands.
+- **Content safety & command review**: block or reversibly redact sensitive content locally, with optional AI and human approval for dangerous commands. Credential detection distinguishes token counts from access tokens and still scans the values of count fields. Interception logs show the matching field path, action, and any credential original still stored in the local mapping.
 - **Logs, quick tests & schedules**: store runtime, request, and interception logs in SQLite (query via UI or `api-proxy logs`); run model and search channel tests and configure schedules and cleanup intervals centrally. The model list shows vision, tool use, and reasoning icons alongside measured tokens per second and the top fingerprint match. Hover over the fingerprint to see the full ranking.
 
 **Client & Productivity Workbench**
@@ -102,7 +102,7 @@ Configuration and databases default to `.config/` in the working directory. Adju
 | `POST /v1beta/models/*` | Gemini |
 | `POST /v1/images/{generations,edits,variations}` | Image generation, editing, and variations |
 | `POST /v1/embeddings`, `/v1/decisions` | Embeddings and Decisions (native protocols) |
-| `POST /v1/search`, `POST /v1/search/read` | [Web search, capability discovery and page extraction](docs/渠道与协议.md#联网搜索) |
+| `POST /v1/search`, `POST /v1/search/read` | [Web search, capability discovery and page extraction](docs/渠道与协议.md#联网搜索). Both preset and custom channels support quick tests and individual outbound proxy settings. |
 | `GET /v1/models`, `/v1/models/*model` | Model catalog and details, with entry-protocol filtering |
 | `GET /v1beta/models`, `/v1beta/models/*model` | Gemini model catalog and details |
 | `/api/*`, `/admin/*` | Admin endpoints (pass `PROXY_LOGIN_KEY` via `x-api-key`; setup endpoints exempt) |

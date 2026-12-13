@@ -7,6 +7,8 @@ export interface SearchChannel {
   provider: SearchProvider
   enabled: boolean
   url: string
+  proxyMode?: 'inherit' | 'direct' | 'custom'
+  proxyUrl?: string
   auth: 'bearer' | 'header' | 'query' | 'none'
   authName: string
   key: string
@@ -49,6 +51,9 @@ export interface SearchTestResult {
   durationMs: number
   results?: SearchHit[]
   document?: SearchDocument
+  mode?: 'raw'
+  raw?: unknown
+  truncated?: boolean
 }
 
 export interface SearchConfig extends SearchDefaults {

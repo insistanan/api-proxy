@@ -21,6 +21,22 @@ type InfoMatch struct {
 
 // FindField 让依赖邻近提示词的规则看见 JSON 字段名，返回偏移仍相对值本身；
 // 仅在命中位置落入前向语境窗口时局部拼接字段前缀，避免复制整段正文。
+// IsSensitiveInfoFieldName 识别字段名本身已提供个人信息语境的结构化字段。
+// JSON 数字无法改写为占位符，这类字段需要保留只读检测。
+func IsSensitiveInfoFieldName(field string) bool {
+	normalized := strings.ToLower(strings.TrimSpace(field))
+	if normalized == "" {
+		return false
+	}
+	compact := strings.NewReplacer("_", "", "-", "", ".", "").Replace(normalized)
+	for _, marker := range []string{"phone", "mobile", "telephone", "tel", "email", "mail", "idcard"} {
+		if strings.Contains(compact, marker) {
+			return true
+		}
+	}
+	return false
+}
+
 func (d *InfoDetector) FindField(field, text string) []InfoMatch {
 	if field == "" {
 		return d.findAllWithPrefix("", text)

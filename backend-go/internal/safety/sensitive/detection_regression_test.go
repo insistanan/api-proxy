@@ -205,11 +205,22 @@ func TestKnownAPIKeyRegression(t *testing.T) {
 
 func TestUsageFieldsKeepContentInspection(t *testing.T) {
 	d := newCredentialRuleDetector(t, config.CredentialRuleNamedSecret)
-	for _, field := range []string{"max_tokens", "inputTokens", "total_token_count", "tokenizer"} {
+	for _, field := range []string{
+		"max_tokens", "inputTokens", "total_token_count", "tokenizer", "original_token_count",
+		"cachedPromptTokenCount", "usage.output_tokens_details", "tokens-per-second", "token_budget",
+		"time_to_first_token", "costPerToken", "token_type", "tokenizer_config",
+	} {
 		require.Empty(t, d.FindField(field, "4096"), field)
-		require.NotEmpty(t, d.FindField(field, "password=fixture-12345"), field)
+		hits := d.FindField(field, "password=fixture-12345")
+		require.Len(t, hits, 1, field)
+		require.Equal(t, "fixture-12345", hits[0].Original, field)
 	}
-	require.NotEmpty(t, d.FindField("access_token", "fixture-12345"))
+	for _, field := range []string{
+		"token", "access_token", "refreshToken", "client-token", "auth.token", "tokenValue",
+		"access_tokens", "developerToken", "DEVELOPER_TOKEN", "github_token_2",
+	} {
+		require.NotEmpty(t, d.FindField(field, "fixture-12345"), field)
+	}
 }
 
 func TestPhoneBeforeGroupedNumber(t *testing.T) {

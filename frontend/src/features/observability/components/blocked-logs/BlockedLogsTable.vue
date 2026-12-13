@@ -105,7 +105,7 @@
             </tr>
             <template v-if="isExpanded(group.key) && groupDetail(group.key)">
               <tr
-                v-for="{ entry, repeatKey, repeatCount, repeated } in displayedEntries.get(group.key) || []"
+                v-for="{ entry, snippet, repeatKey, repeatCount, repeated } in displayedEntries.get(group.key) || []"
                 :key="`${group.key}:${entry.id}`"
                 class="detail-row"
                 :class="{ 'repeat-row': repeated }"
@@ -139,12 +139,19 @@
                     {{ blockTypeLabel(entry.blockType) }}
                   </UiBadge>
                   <UiBadge
-                    v-if="parseBlockedLogSnippet(entry.promptSnippet).mode === 'mask'"
+                    v-if="snippet.mode === 'mask'"
                     size="x-small"
                     color="info"
                     variant="tonal"
                     class="ml-1"
                   >已脱敏</UiBadge>
+                  <UiBadge
+                    v-else-if="entry.blockType === 'credential' && snippet.mode === 'block'"
+                    size="x-small"
+                    color="error"
+                    variant="tonal"
+                    class="ml-1"
+                  >已阻断</UiBadge>
                   <div class="text-xs text-muted-foreground mt-1">{{ ruleLabel(entry.ruleName) }}</div>
                 </td>
                 <td class="metadata-cell">
@@ -196,7 +203,23 @@
                     :disabled="updatingDecision"
                     @click.stop="emit('remove-decision', entry)"
                   />
+                  <UiButton
+                    v-if="canRevealSecret(entry)"
+                    variant="tonal"
+                    size="x-small"
+                    color="primary"
+                    :aria-label="`查看密钥原文 ${entry.id}`"
+                    @click.stop="emit('reveal-secret', entry)"
+                  >查看密钥原文</UiButton>
+                  <UiButton
+                    v-if="entry.blockType === 'credential' && snippet.path"
+                    variant="text"
+                    size="x-small"
+                    :aria-label="`查看命中位置 ${entry.id}`"
+                    @click.stop="emit('open-detail', entry.id)"
+                  >查看命中位置</UiButton>
                   <TooltipButton
+                    v-else
                     text="查看详情"
                     icon="mdi-open-in-new"
                     class="table-action"
@@ -250,13 +273,13 @@ import {
   apiTypeLabel,
   blockTypeColor,
   blockTypeLabel,
+  blockedLogHasHiddenSecret,
   blockedLogSnippetPreview,
   commandDecisionKey,
   formatBlockedLogTime,
   groupAriaLabel,
   groupIdentityLabel,
   isDangerousCmdType,
-  parseBlockedLogSnippet,
   ruleLabel,
   type BlockedLogGroupDetailState,
   type DisplayedBlockedLogEntry
@@ -277,10 +300,14 @@ const emit = defineEmits<{
   'toggle-repeat': [key: string]
   'load-more': [key: string]
   'open-detail': [id: number]
+  'reveal-secret': [entry: BlockedLogEntry]
   'open-delete': [entry: BlockedLogEntry]
   'apply-decision': [entry: BlockedLogEntry, decision: 'allow' | 'block']
   'remove-decision': [entry: BlockedLogEntry]
 }>()
+
+const canRevealSecret = (entry: BlockedLogEntry) =>
+  entry.blockType === 'credential' && blockedLogHasHiddenSecret(entry.promptSnippet)
 
 const isExpanded = (key: string) => tableProps.expandedGroups.has(key)
 const groupDetail = (key: string) => tableProps.groupDetails.get(key)

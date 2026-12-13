@@ -49,12 +49,15 @@ func invoke(t *testing.T, r *gin.Engine, ctx context.Context, path, body string,
 func TestSearchGateway(t *testing.T) {
 	cm, r := testManager(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer upstream-test" {
-			t.Error("upstream auth")
+		checkAuth := func(header, want string) {
+			if r.Header.Get(header) != want {
+				t.Errorf("unexpected %s for %s", header, r.URL.Path)
+			}
 		}
 		var reply string
 		switch r.URL.Path {
 		case "/v1/tools/search":
+			checkAuth("Authorization", "Bearer upstream-test")
 			var b map[string]any
 			if err := json.NewDecoder(r.Body).Decode(&b); err != nil {
 				t.Error(err)
@@ -64,15 +67,20 @@ func TestSearchGateway(t *testing.T) {
 			}
 			reply = `{"results":[{"url":"https://example.org","title":"资料","summary":"摘要","rerank_score":2}]}`
 		case "/v1/tools/fetch":
+			checkAuth("Authorization", "Bearer upstream-test")
 			reply = `{"title":"资料","content":"阅读原文"}`
 		case "/extract":
+			checkAuth("Authorization", "Bearer upstream-test")
 			reply = `{"results":[{"raw_content":"阅读原文"}]}`
 		case "/contents":
+			checkAuth("x-api-key", "upstream-test")
 			reply = `{"results":[{"text":"阅读原文"}]}`
 		case "/res/v1/web/search":
+			checkAuth("X-Subscription-Token", "upstream-test")
 			reply = `{"web":{"results":[{"url":"https://example.org","title":"资料","description":"摘要"}]}}`
 		case "/search":
 			if r.Method == "GET" {
+				checkAuth("Authorization", "")
 				if r.URL.Query().Get("q") == "429" {
 					w.WriteHeader(429)
 					return
@@ -88,8 +96,10 @@ func TestSearchGateway(t *testing.T) {
 				}
 				switch {
 				case b["max_results"] != nil:
+					checkAuth("Authorization", "Bearer upstream-test")
 					reply = `{"results":[{"url":"https://example.org","title":"资料","content":"摘要"}]}`
 				case b["numResults"] != nil:
+					checkAuth("x-api-key", "upstream-test")
 					reply = `{"results":[{"url":"https://example.org","title":"资料","highlights":["摘要"]}]}`
 				default:
 					t.Error("unknown provider")
@@ -112,7 +122,16 @@ func TestSearchGateway(t *testing.T) {
 		if id != "brave" && id != "searxng" {
 			caps = append(caps, "read")
 		}
-		s.Channels = append(s.Channels, config.SearchChannel{ID: id, Name: id, Enabled: true, Provider: id, URL: server.URL, Key: "upstream-test", Auth: "bearer", Note: "private-note", Capabilities: caps})
+		channel := config.SearchChannel{ID: id, Name: id, Enabled: true, Provider: id, URL: server.URL, Key: "upstream-test", Auth: "bearer", Note: "private-note", Capabilities: caps}
+		switch id {
+		case "exa":
+			channel.Auth, channel.AuthName = "header", "x-api-key"
+		case "brave":
+			channel.Auth, channel.AuthName = "header", "X-Subscription-Token"
+		case "searxng":
+			channel.Auth, channel.Key = "none", ""
+		}
+		s.Channels = append(s.Channels, channel)
 	}
 	s.DefaultSearchID = "deepseek"
 	s.DefaultReadID = "tavily"
@@ -124,16 +143,20 @@ func TestSearchGateway(t *testing.T) {
 		t.Fatal("private settings exposed")
 	}
 	for _, c := range s.Channels {
-		got := invoke(t, r, t.Context(), "/v1/search", `{"query":"楼板","limit":2,"channelId":"`+c.ID+`"}`, nil, 200)
-		if !strings.Contains(got, `"snippet":"摘要"`) {
-			t.Error(got)
+		for _, path := range []string{"/v1/search", "/api/search/test"} {
+			got := invoke(t, r, t.Context(), path, `{"operation":"search","query":"楼板","limit":2,"channelId":"`+c.ID+`"}`, nil, 200)
+			if !strings.Contains(got, `"snippet":"摘要"`) {
+				t.Error(got)
+			}
 		}
 		if len(c.Capabilities) < 2 {
 			continue
 		}
-		doc := invoke(t, r, t.Context(), "/v1/search/read", `{"url":"https://example.org","maxChars":2,"channelId":"`+c.ID+`"}`, nil, 200)
-		if !strings.Contains(doc, `"content":"阅读"`) || !strings.Contains(doc, `"truncated":true`) {
-			t.Error(doc)
+		for _, path := range []string{"/v1/search/read", "/api/search/test"} {
+			doc := invoke(t, r, t.Context(), path, `{"operation":"read","url":"https://example.org","maxChars":2,"channelId":"`+c.ID+`"}`, nil, 200)
+			if !strings.Contains(doc, `"content":"阅读"`) || !strings.Contains(doc, `"truncated":true`) {
+				t.Error(doc)
+			}
 		}
 	}
 	headers := map[string]string{"X-Search-Protocol": "deepseek", "X-Search-Channel": "deepseek"}
@@ -148,4 +171,82 @@ func TestSearchGateway(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	invoke(t, r, ctx, "/v1/search", `{"query":"Q"}`, nil, 499)
+}
+
+// 本地 HTTP 服务分别模拟目标和不能转发的全局代理。
+func TestSearchQuickTest_ChannelProxy(t *testing.T) {
+	cm, r := testManager(t)
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		panic(http.ErrAbortHandler)
+	}))
+	defer proxy.Close()
+	if err := cm.UpdateNetworkSettings(config.NetworkSettings{UpstreamProxyEnabled: true, UpstreamProxyURL: proxy.URL}); err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var reply string
+		switch r.URL.Path {
+		case "/search":
+			if r.Header.Get("Authorization") != "Bearer test-key" {
+				t.Error("missing Tavily authorization")
+			}
+			reply = `{"results":[]}`
+		case "/contents":
+			if r.Header.Get("x-api-key") != "test-key" {
+				t.Error("missing Exa authorization")
+			}
+			reply = `{"results":[{"text":"正文"}]}`
+		case "/find":
+			if r.URL.Query().Get("q") != "资料" {
+				t.Error("missing query")
+			}
+			reply = `{"data":["资料"],"private":"hidden"}`
+		default:
+			t.Errorf("unexpected request %s", r.URL.Path)
+		}
+		if _, err := w.Write([]byte(reply)); err != nil {
+			t.Error(err)
+		}
+	}))
+	defer server.Close()
+	s := cm.GetSearchSettings()
+	revision := s.Revision()
+	s.Channels = []config.SearchChannel{
+		{ID: "t", Name: "T", Provider: "tavily", URL: server.URL, Enabled: true, Auth: "bearer", Key: "test-key", Capabilities: []string{"search"}, ProxyMode: "direct"},
+		{ID: "e", Name: "E", Provider: "exa", URL: server.URL, Enabled: true, Auth: "header", AuthName: "x-api-key", Key: "test-key", Capabilities: []string{"read"}, ProxyMode: "direct"},
+		{ID: "c", Name: "C", Provider: "custom", URL: server.URL, Enabled: true, Auth: "none", Capabilities: []string{"search"}, ProxyMode: "direct",
+			Template: `{"version":1,"search":{"method":"GET","path":"/find","params":{"q":"{{query}}"},"response":{"mode":"raw","items":"data"}}}`},
+	}
+	if err := cm.UpdateSearchSettings(s, revision); err != nil {
+		t.Fatal(err)
+	}
+	const query = `{"channelId":"t","operation":"search","query":"资料"}`
+	for _, tc := range []struct{ body, want string }{
+		{query, `"results":[]`},
+		{`{"channelId":"e","operation":"read","url":"https://example.org"}`, `"content":"正文"`},
+		{`{"channelId":"c","operation":"search","query":"资料"}`, `"raw":["资料"]`},
+	} {
+		got := invoke(t, r, t.Context(), "/api/search/test", tc.body, nil, 200)
+		if !strings.Contains(got, tc.want) || strings.Contains(got, "hidden") {
+			t.Error(got)
+		}
+	}
+	invoke(t, r, t.Context(), "/v1/search", query, nil, 200)
+	revision = s.Revision()
+	s.Channels[0].ProxyMode = ""
+	if err := cm.UpdateSearchSettings(s, revision); err != nil {
+		t.Fatal(err)
+	}
+	got := invoke(t, r, t.Context(), "/api/search/test", query, nil, 502)
+	if !strings.Contains(got, "通过代理") || !strings.Contains(got, "requestId") || strings.Contains(got, server.URL) {
+		t.Error(got)
+	}
+	revision = s.Revision()
+	s.Channels[0].URL = "http://search.invalid"
+	s.Channels[0].ProxyMode = "custom"
+	s.Channels[0].ProxyURL = server.URL
+	if err := cm.UpdateSearchSettings(s, revision); err != nil {
+		t.Fatal(err)
+	}
+	invoke(t, r, t.Context(), "/api/search/test", query, nil, 200)
 }

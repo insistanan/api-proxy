@@ -40,6 +40,7 @@ func (a *app) setupAdminAPI(apiGroup *gin.RouterGroup) {
 	// 会话注册表由装配层直接注入，管理接口不通过调度器查找依赖。
 	apiGroup.GET("/blocked-logs", adminlogs.GetBlockedLogs(a.blockedStore, a.conversationRegistry))
 	apiGroup.GET("/blocked-logs/:id", adminlogs.GetBlockedLog(a.blockedStore))
+	apiGroup.GET("/blocked-logs/:id/secrets", adminlogs.RevealBlockedLogSecrets(a.blockedStore, a.mappingStore))
 	apiGroup.DELETE("/blocked-logs/:id", adminlogs.DeleteBlockedLog(a.blockedStore))
 	apiGroup.DELETE("/blocked-logs", adminlogs.ClearBlockedLogs(a.blockedStore))
 	apiGroup.GET("/logs/dates", adminlogs.ListLogDates(a.logStore))

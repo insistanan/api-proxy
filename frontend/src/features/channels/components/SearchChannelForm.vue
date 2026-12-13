@@ -8,6 +8,8 @@
       <UiSelect :model-value="draft.auth" label="鉴权方式" :items="authMethods" item-title="title" item-value="value" @update:model-value="changeAuth" />
       <UiInput v-if="draft.auth === 'header' || draft.auth === 'query'" v-model="draft.authName" :label="draft.auth === 'header' ? '请求头名称' : '查询参数名称'" required />
       <UiInput v-if="draft.auth !== 'none'" v-model="draft.key" class="md:col-span-2" type="password" password-toggle autocomplete="new-password" label="服务商 API Key" :required="draft.enabled" />
+      <UiSelect :model-value="draft.proxyMode || 'inherit'" label="出站代理" :items="proxyModeOptions" item-title="title" item-value="value" @update:model-value="changeProxyMode" />
+      <UiInput v-if="draft.proxyMode === 'custom'" v-model.trim="draft.proxyUrl" label="代理地址" type="password" password-toggle autocomplete="new-password" required />
       <UiInput v-model.number="draft.priority" type="number" label="优先级（数值越大越优先）" />
       <UiInput v-model.number="draft.maxConcurrent" type="number" min="0" max="256" label="并发上限（0–256）" />
       <UiInput v-model="tagText" label="专业方向" placeholder="通用，代码，学术" hint="多个方向用逗号分隔" />
@@ -36,6 +38,8 @@ import UiButton from '@/shared/ui/button/Button.vue'
 import UiAlert from '@/shared/ui/feedback/Alert.vue'
 import ConfirmDialog from '@/shared/components/overlay/ConfirmDialog.vue'
 import { useConfirm } from '@/shared/composables/useConfirm'
+import { validateProxyUrl } from '@/shared/utils/proxyUrl'
+import { proxyModeOptions } from '@/features/channels/composables/useChannelModalOptions'
 import SearchTemplateEditor from '@/features/channels/components/SearchTemplateEditor.vue'
 import { operationTitles, providerFields, searchProviders } from '@/features/channels/utils/searchProviders'
 import type { SearchChannel, SearchProvider } from '@/types/search'
@@ -77,12 +81,19 @@ function changeAuth(auth: SearchChannel['auth']) {
   if (auth === 'none') draft.value.key = ''
 }
 
+function changeProxyMode(mode: SearchChannel['proxyMode']) {
+  draft.value.proxyMode = mode
+  if (mode !== 'custom') delete draft.value.proxyUrl
+}
+
 function submit() {
   if (props.saving || props.readonly) return
   const channel = draft.value
+  const proxyValid = channel.proxyMode !== 'custom' || validateProxyUrl(channel.proxyUrl ?? '')
   if (!channel.name.trim() || !channel.url.trim()) message.value = '请填写渠道名称和服务地址'
   else if (!channel.capabilities.length) message.value = '请至少选择一项能力'
   else if (channel.enabled && channel.auth !== 'none' && !channel.key.trim()) message.value = '请填写该服务地址的 API Key'
+  else if (proxyValid !== true) message.value = proxyValid
   else if (!Number.isInteger(channel.priority) || !Number.isInteger(channel.maxConcurrent)) message.value = '优先级和并发上限须为整数'
   else {
     message.value = ''

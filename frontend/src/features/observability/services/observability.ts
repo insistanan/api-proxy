@@ -1,7 +1,7 @@
 // 日志与对话 API：复用统一 HTTP 基础层，保留端点与返回契约。
 import { apiRequest, apiEndpoint, apiJSON, apiJSONEndpoint } from '@/shared/services/http'
 import type {
-  BlockedLogEntry,
+  BlockedLogEntry, BlockedLogSecrets,
   BlockedLogFilters,
   BlockedLogGroupEntriesResponse,
   BlockedLogsResponse,
@@ -115,6 +115,10 @@ export const observabilityApi = {
 
   async getBlockedLog(id: number, signal?: AbortSignal): Promise<BlockedLogEntry> {
     return apiRequest(`/blocked-logs/${id}`, { signal })
+  },
+
+  async revealBlockedLogSecrets(id: number, signal?: AbortSignal): Promise<BlockedLogSecrets> {
+    return apiRequest(`/blocked-logs/${id}/secrets`, { signal })
   },
 
   async deleteBlockedLog(id: number): Promise<void> {

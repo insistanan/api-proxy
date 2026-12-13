@@ -11,6 +11,29 @@
       <dd>{{ apiTypeLabel(selectedLog.apiType) }}</dd>
       <dt>规则</dt>
       <dd>{{ ruleLabel(selectedLog.ruleName) }}</dd>
+      <template v-if="selectedLog.blockType === 'credential'">
+        <template v-if="disposition">
+          <dt>处置结果</dt>
+          <dd>{{ disposition }}</dd>
+        </template>
+        <template v-if="revealedSecrets.length">
+          <dt>密钥原文</dt>
+          <dd>
+            <ul class="secret-list">
+              <li v-for="item in revealedSecrets" :key="item.placeholder">
+                <code v-if="item.found">{{ item.original }}</code>
+                <span v-else class="text-muted-foreground">映射已过期或不存在</span>
+              </li>
+            </ul>
+          </dd>
+        </template>
+        <template v-if="snippet.path">
+          <dt>内容来源</dt>
+          <dd>{{ snippet.source }}</dd>
+          <dt>命中位置</dt>
+          <dd class="break-text"><code>{{ snippet.path }}</code></dd>
+        </template>
+      </template>
       <dt>模型</dt>
       <dd>{{ selectedLog.model || '--' }}</dd>
       <dt>渠道</dt>
@@ -45,24 +68,37 @@
           <pre class="snippet-detail">{{ selectedLog.command || blockedLogSnippetPreview(selectedLog.promptSnippet) || '--' }}</pre>
         </dd>
       </template>
+      <template v-if="revealError">
+        <dt>原文</dt>
+        <dd class="text-error">{{ revealError }}</dd>
+      </template>
       <dt>命中片段</dt>
       <dd>
         <JsonPreviewTrigger :data="selectedLog.promptSnippet || ''" title="拦截记录内容"><pre class="snippet-detail">{{ selectedLog.promptSnippet || '--' }}</pre></JsonPreviewTrigger>
       </dd>
     </dl>
     <template #actions>
+      <UiButton
+        v-if="selectedLog && canReveal"
+        variant="tonal"
+        color="primary"
+        :loading="revealing"
+        @click="reveal"
+      >查看密钥原文</UiButton>
       <UiButton variant="text" @click="open = false">关闭</UiButton>
     </template>
   </AppDialog>
 </template>
 
 <script setup lang="ts">
+import { computed, ref, watch } from 'vue'
 import UiButton from '@/shared/ui/button/Button.vue'
 import UiBadge from '@/shared/ui/feedback/Badge.vue'
 import UiProgress from '@/shared/ui/feedback/Progress.vue'
 import JsonPreviewTrigger from '@/shared/components/data/JsonPreviewTrigger.vue'
 import AppDialog from '@/shared/components/overlay/AppDialog.vue'
-import type { BlockedLogEntry } from '@/types'
+import type { BlockedLogEntry, BlockedLogSecret } from '@/types'
+import { observabilityApi } from '@/api/observability'
 import {
   apiTypeLabel,
   blockTypeColor,
@@ -70,11 +106,41 @@ import {
   blockedLogSnippetPreview,
   formatBlockedLogTime,
   isDangerousCmdType,
+  blockedLogHasHiddenSecret,
+  parseBlockedLogSnippet,
   ruleLabel
 } from '@/features/observability/utils/blockedLogPresentation'
 
 const open = defineModel<boolean>({ required: true })
-defineProps<{ selectedLog: BlockedLogEntry | null; loading: boolean }>()
+const props = defineProps<{ selectedLog: BlockedLogEntry | null; loading: boolean }>()
+const snippet = computed(() => parseBlockedLogSnippet(props.selectedLog?.promptSnippet))
+const dispositionLabels: Record<string, string> = { block: '已阻断', mask: '已脱敏', audit: '仅审计' }
+const disposition = computed(() => dispositionLabels[snippet.value.mode])
+const canReveal = computed(() => props.selectedLog?.blockType === 'credential' && blockedLogHasHiddenSecret(props.selectedLog.promptSnippet))
+const revealedSecrets = ref<BlockedLogSecret[]>([])
+const revealing = ref(false)
+const revealError = ref('')
+
+watch(() => props.selectedLog?.id, () => {
+  revealedSecrets.value = []
+  revealError.value = ''
+})
+
+const reveal = async () => {
+  const id = props.selectedLog?.id
+  if (!id) return
+  revealing.value = true
+  revealError.value = ''
+  try {
+    const response = await observabilityApi.revealBlockedLogSecrets(id)
+    revealedSecrets.value = response.secrets || []
+    if (!revealedSecrets.value.length) revealError.value = '这条记录没有可还原的密钥占位符'
+  } catch (error) {
+    revealError.value = error instanceof Error ? error.message : '查看密钥原文失败'
+  } finally {
+    revealing.value = false
+  }
+}
 </script>
 
 <style scoped src="@/features/observability/styles/blocked-logs.css"></style>

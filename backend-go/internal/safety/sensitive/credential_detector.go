@@ -464,8 +464,8 @@ var nonSecretAssignmentMarkers = [...]string{
 }
 
 var secretAssignmentMarkers = [...]string{
-	"password", "passwd", "secret", "token", "credential",
-	"privatekey", "apikey", "accesskey", "accesstoken",
+	"password", "passwd", "secret", "credential",
+	"privatekey", "apikey", "accesskey",
 	"clientsecret", "awssecretaccesskey", "encryptionkey", "signingkey",
 }
 
@@ -488,17 +488,31 @@ func isLikelySecretAssignmentName(name string) bool {
 	}
 	// 统一处理 snake_case、kebab-case、点号和驼峰字段名。
 	compact := secretNameCompactor.Replace(normalized)
-	// 用量字段只取消按名称整段判密，字段值仍走全部内容规则。
-	switch compact {
-	case "maxtokens", "maxoutputtokens", "maxcompletiontokens", "maxinputtokens",
-		"inputtokens", "outputtokens", "totaltokens", "prompttokens", "completiontokens",
-		"cachedtokens", "reasoningtokens", "cachecreationinputtokens", "cachereadinputtokens",
-		"tokencount", "inputtokencount", "outputtokencount", "totaltokencount", "prompttokencount",
-		"tokenlimit", "tokenbudget", "tokenizer":
-		return false
-	}
 	for _, marker := range secretAssignmentMarkers {
 		if strings.Contains(compact, marker) {
+			return true
+		}
+	}
+	return isTokenCredentialName(compact)
+}
+
+// Token 用量、分词和耗时字段只扫描内容。复数形式也常用于用量，需有鉴权语义。
+func isTokenCredentialName(compact string) bool {
+	if !strings.Contains(compact, "token") {
+		return false
+	}
+	// 保留带序号的凭据（如 GITHUB_TOKEN_2），统计字段按完整指标名识别。
+	name := strings.TrimRight(compact, "0123456789")
+	if strings.HasSuffix(name, "token") {
+		for _, metric := range []string{"timetofirsttoken", "costpertoken", "pricepertoken", "timepertoken", "latencypertoken"} {
+			if strings.HasSuffix(name, metric) {
+				return false
+			}
+		}
+		return true
+	}
+	for _, suffix := range []string{"tokenvalue", "tokenkey", "accesstokens", "refreshtokens", "authtokens", "apitokens", "sessiontokens", "bearertokens"} {
+		if strings.HasSuffix(name, suffix) {
 			return true
 		}
 	}

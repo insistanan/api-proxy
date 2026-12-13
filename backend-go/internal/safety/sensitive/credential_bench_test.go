@@ -54,6 +54,21 @@ func defaultCredentialConfigForBench() config.CredentialConfig {
 	}
 }
 
+func BenchmarkCredentialFindField(b *testing.B) {
+	detector, err := NewCredentialDetector(defaultCredentialConfigForBench())
+	if err != nil {
+		b.Fatal(err)
+	}
+	for _, field := range []string{"original_token_count", "inputTokens", "access_token"} {
+		b.Run(field, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				detector.FindField(field, "4096")
+			}
+		})
+	}
+}
+
 func BenchmarkCredentialFindAll(b *testing.B) {
 	detector, err := NewCredentialDetector(defaultCredentialConfigForBench())
 	if err != nil {

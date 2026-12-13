@@ -201,3 +201,13 @@
     @apply mt-2.5;
   }
 }
+
+.secret-list {
+  margin: 0;
+  padding-left: 1.1rem;
+}
+.secret-list code {
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+

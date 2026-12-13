@@ -155,6 +155,44 @@ func TestExtractSafetySegmentsFindsToolResultsInAllProtocols(t *testing.T) {
 	}
 }
 
+func TestResponsesToolResult_TokenCountAndCredential(t *testing.T) {
+	settings := config.DefaultContentSafetyConfig()
+	settings.Enabled = true
+	settings.SensitiveData.Mode = config.ContentSafetyModeMask
+	settings.Credential.Enabled = true
+	settings.Credential.EnabledRules = []string{config.CredentialRuleNamedSecret}
+	snapshot := newContentSafetySnapshotForTest(t, settings)
+
+	output := map[string]any{"type": "input_text", "text": `{"original_token_count":4096,"access_token":"fixture-12345"}`}
+	item := map[string]any{"type": "function_call_output", "output": []any{output}}
+	segments, err := extractSafetySegments("responses", map[string]any{"input": []any{item}})
+	require.NoError(t, err)
+	_, err = applyContentSafetySegments(t.Context(), HookContext{APIType: "responses"}, segments, snapshot, nil, new([]string), false)
+	require.NoError(t, err)
+
+	var result map[string]any
+	require.NoError(t, json.Unmarshal([]byte(output["text"].(string)), &result))
+	require.Equal(t, float64(4096), result["original_token_count"])
+	require.Contains(t, result["access_token"], "MASKED_SECRET_")
+	require.NotContains(t, output["text"], "fixture-12345")
+
+	// 请求解码使用 json.Number。计数字段不能因为字段名含 token 就被整段阻断。
+	numbered := map[string]any{"type": "input_text", "text": `{"original_token_count":4096}`}
+	numberedItem := map[string]any{"type": "function_call_output", "output": []any{numbered}}
+	root := map[string]any{"input": []any{numberedItem}}
+	body, err := json.Marshal(root)
+	require.NoError(t, err)
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	decoder.UseNumber()
+	require.NoError(t, decoder.Decode(&root))
+	segments, err = extractSafetySegments("responses", root)
+	require.NoError(t, err)
+	_, err = applyContentSafetySegments(t.Context(), HookContext{APIType: "responses"}, segments, snapshot, nil, new([]string), false)
+	require.NoError(t, err)
+	decoded := numberedItem["output"].([]any)[0].(map[string]any)
+	require.Equal(t, `{"original_token_count":4096}`, decoded["text"])
+}
+
 func TestToolResultCredentialIsBlockedWithoutMutatingPayload(t *testing.T) {
 	settings := config.DefaultContentSafetyConfig()
 	settings.Enabled = true

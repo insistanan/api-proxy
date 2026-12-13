@@ -281,13 +281,25 @@ func appendJSONSafetyValue(segments *[]SafetySegment, protocol, source, path, fi
 				typed[itemIndex] = masked
 			})
 		}
+	case json.Number, float64:
+		// JSON 数字不能替换成占位符。非凭据字段直接跳过，避免用量计数被阻断；
+		// 凭据或个人信息字段仍保留只读片段，命中后按既有规则阻断。
+		if !sensitive.IsCredentialFieldName(field) && !sensitive.IsSensitiveInfoFieldName(field) {
+			return
+		}
+		appendSafetySegmentWithTool(segments, protocol, source, path, numericSafetyText(typed), toolName, nil)
+		(*segments)[len(*segments)-1].Field = field
+	}
+}
+
+func numericSafetyText(value interface{}) string {
+	switch typed := value.(type) {
 	case json.Number:
-		// 用字符串占位符替换数字会改变工具 schema；命中时显式阻断。
-		appendSafetySegmentWithTool(segments, protocol, source, path, typed.String(), toolName, nil)
-		(*segments)[len(*segments)-1].Field = field
+		return typed.String()
 	case float64:
-		appendSafetySegmentWithTool(segments, protocol, source, path, strconv.FormatFloat(typed, 'f', -1, 64), toolName, nil)
-		(*segments)[len(*segments)-1].Field = field
+		return strconv.FormatFloat(typed, 'f', -1, 64)
+	default:
+		return fmt.Sprint(typed)
 	}
 }
 

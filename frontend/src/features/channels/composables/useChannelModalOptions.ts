@@ -27,6 +27,12 @@ const protocolOptions = {
 
 export const channelEditorOptions = (kind: ApiTab) => protocolOptions[kind]
 
+export const proxyModeOptions = [
+  { title: '继承全局设置', value: 'inherit' },
+  { title: '直连', value: 'direct' },
+  { title: '使用独立代理', value: 'custom' }
+]
+
 export function useChannelModalOptions(props: ChannelModalProps) {
   const suggestions = ref<ModelSuggestion[]>([])
   const modelSuggestionsError = ref('')
@@ -40,12 +46,6 @@ export function useChannelModalOptions(props: ChannelModalProps) {
     { title: '暂停', value: 'suspended' },
     { title: '禁用', value: 'disabled' }
   ] satisfies Array<{ title: string; value: ChannelStatus }>
-
-  const proxyModeOptions = [
-    { title: '继承全局设置', value: 'inherit' },
-    { title: '直连', value: 'direct' },
-    { title: '使用独立代理', value: 'custom' }
-  ]
 
   const protocolLabel = (kind: ApiTab) => API_TAB_LABELS[kind]
 
