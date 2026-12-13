@@ -1,4 +1,5 @@
 <template>
+  <SearchLibrary v-if="channelType === 'embeddings'" catalog-only class="mb-4" />
   <section class="pool-section">
     <header class="section-header">
       <div class="section-heading-mark">
@@ -274,6 +275,7 @@
 import { acceptsPageShortcut } from '@/shared/ui/overlay/context'
 import { runWithBusy } from '@/shared/composables/runWithBusy'
 
+import SearchLibrary from '@/shared/components/ai/SearchLibrary.vue'
 import UiButton from '@/shared/ui/button/Button.vue'
 import UiToggleGroup from '@/shared/ui/button/ToggleGroup.vue'
 import UiBadge from '@/shared/ui/feedback/Badge.vue'

@@ -20,6 +20,7 @@ import (
 // SkillsAPI 聚合 skills 管理的互斥锁与项目目录解析，由 main.go 构造并注入路由，
 // 替代包级全局状态；互斥锁串行化对多个 agent 技能目录的读写操作。
 type SkillsAPI struct {
+	OnChange     func()
 	mu           sync.Mutex
 	remoteCache  remoteSkillCache
 	translations skillTranslations
@@ -195,49 +196,57 @@ type SkillToggleRequest struct {
 	Enabled *bool  `json:"enabled"`
 }
 
-// ListSkills 仅枚举当前运行用户的已知 Agent Skill 目录，避免把任意路径暴露为文件浏览器。
-func (s *SkillsAPI) List() (any, error) {
-	return s.withLocations(func(opts skills.LocationOptions) (any, error) {
-		locations, err := skills.Locations(opts)
-		if err != nil {
-			return nil, operationFailure("internal", fmt.Sprintf("解析 Skills 目录失败: %v", err), "")
-		}
+type SkillCatalog struct {
+	Locations     []skills.Location   `json:"locations"`
+	Skills        []skills.Item       `json:"skills"`
+	Manifest      map[string][]string `json:"manifest"`
+	ManagedAgents []string            `json:"managedAgents"`
+}
 
-		remote, err := skills.ProjectRemoteInstallations(opts.ProjectDir)
+func (s *SkillsAPI) List() (any, error) { return s.Catalog() }
+
+// Catalog 仅枚举当前运行用户的已知 Agent Skill 目录。
+func (s *SkillsAPI) Catalog() (*SkillCatalog, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	opts, err := s.locationOptions()
+	if err != nil {
+		return nil, operationFailure("internal", err.Error(), "")
+	}
+	locations, err := skills.Locations(opts)
+	if err != nil {
+		return nil, operationFailure("internal", fmt.Sprintf("解析 Skills 目录失败: %v", err), "")
+	}
+
+	remote, err := skills.ProjectRemoteInstallations(opts.ProjectDir)
+	if err != nil {
+		return nil, clientFileError(err)
+	}
+	items := make([]skills.Item, 0)
+	for index, location := range locations {
+		found, err := skills.Scan(location, opts.ProjectDir)
 		if err != nil {
-			return nil, clientFileError(err)
+			locations[index].Error = err.Error()
+			continue
 		}
-		items := make([]skills.Item, 0)
-		for index, location := range locations {
-			found, err := skills.Scan(location, opts.ProjectDir)
-			if err != nil {
-				locations[index].Error = err.Error()
-				continue
+		if location.Key == "project" {
+			for i := range found {
+				found[i].Repository = remote[found[i].Name].Source.Repository
 			}
-			if location.Key == "project" {
-				for i := range found {
-					found[i].Repository = remote[found[i].Name].Source.Repository
-				}
-			}
-			items = append(items, found...)
 		}
-		manifest, err := skills.ReadManifest(opts.ProjectDir)
-		if err != nil {
-			return nil, operationFailure("internal", err.Error(), "")
+		items = append(items, found...)
+	}
+	manifest, err := skills.ReadManifest(opts.ProjectDir)
+	if err != nil {
+		return nil, operationFailure("internal", err.Error(), "")
+	}
+	sort.Slice(items, func(i, j int) bool {
+		if items[i].Agent == items[j].Agent {
+			return items[i].Name < items[j].Name
 		}
-		sort.Slice(items, func(i, j int) bool {
-			if items[i].Agent == items[j].Agent {
-				return items[i].Name < items[j].Name
-			}
-			return items[i].Agent < items[j].Agent
-		})
-		return map[string]any{
-			"locations":     locations,
-			"skills":        items,
-			"manifest":      manifest.Skills,
-			"managedAgents": skills.ManagedAgentKeys,
-		}, nil
+		return items[i].Agent < items[j].Agent
 	})
+	return &SkillCatalog{Locations: locations, Skills: items, Manifest: manifest.Skills, ManagedAgents: skills.ManagedAgentKeys}, nil
 }
 
 func (s *SkillsAPI) GetContent(req SkillReferenceRequest) (any, error) {
@@ -383,6 +392,9 @@ func (s *SkillsAPI) StartMaintenance(schedules ...func() config.ScheduleSettings
 				if collectDue {
 					report, err := skills.CollectMissing(opts)
 					if report.Imported > 0 {
+						if s.OnChange != nil {
+							s.OnChange()
+						}
 						log.Printf("[Skills-Collect] 已收集 %d 个新 Skill", report.Imported)
 					}
 					for _, issue := range report.Errors {
@@ -392,6 +404,9 @@ func (s *SkillsAPI) StartMaintenance(schedules ...func() config.ScheduleSettings
 				}
 				report, err := skills.RepairMissingTargets(opts)
 				if report.Synced > 0 {
+					if s.OnChange != nil {
+						s.OnChange()
+					}
 					log.Printf("[Skills-Sync] 已补齐 %d 个客户端副本", report.Synced)
 				}
 				for _, issue := range report.Errors {

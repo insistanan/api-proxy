@@ -18,14 +18,14 @@ type CollectionReport struct {
 
 // CollectMissing 只发现、归档库中没有的 Skill；发现来源不等同于用户授权启用。
 func CollectMissing(opts LocationOptions) (CollectionReport, error) {
-	locations, err := Locations(opts)
+	locations, err := BaseLocations(opts)
 	if err != nil {
 		return CollectionReport{}, fmt.Errorf("解析 Skills 目录失败: %w", err)
 	}
 	var report CollectionReport
 	seen := make(map[string]bool)
 	for _, location := range locations {
-		if location.Key == "project" {
+		if location.ReadOnly || location.SourceType != "user" {
 			continue
 		}
 		if location.Error != "" {
@@ -112,6 +112,7 @@ func Scan(location Location, projectDir string) ([]Item, error) {
 				item.Issue = "frontmatter 的 name 必须与目录名一致"
 			} else {
 				item.Valid = true
+				item.SearchContent = string(content)
 				item.Language = ContentLanguage(content)
 				item.DisplayName = displayName(content, item.Language)
 				if backup, found, backupErr := LatestBackup(projectDir, item, content); backupErr != nil {

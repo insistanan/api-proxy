@@ -67,7 +67,7 @@ func (a *app) registerProxyHandlers(proxy *gin.RouterGroup) {
 	proxy.POST("/v1/images/variations", images.Handler(a.envCfg, a.cfgManager, a.channelScheduler, "/images/variations", a.contentSafetyPipeline))
 
 	// 代理端点 - Embeddings API (OpenAI-compatible 独立协议)
-	proxy.POST("/v1/embeddings", embeddings.Handler(a.envCfg, a.cfgManager, a.channelScheduler))
+	proxy.POST("/v1/embeddings", embeddings.WithLocal(a.envCfg, a.cfgManager, a.channelScheduler, a.localModels.Embed))
 	// 代理端点 - Decisions API (独立协议)
 	proxy.POST("/v1/decisions", decisions.Handler(a.envCfg, a.cfgManager, a.channelScheduler))
 

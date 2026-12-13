@@ -23,7 +23,7 @@ type BackupInput struct {
 	ChannelName string
 }
 
-// SaveTranslationBackup 在项目目录保存原文和译文，只有项目中没有同名 Skill 目录时才归档完整来源。
+// SaveTranslationBackup 在项目目录保存原文和译文，只读来源的译文单独保存。
 func SaveTranslationBackup(projectDir string, ref Item, original []byte, input BackupInput) (result string, resultErr error) {
 	var archived string
 	defer func() {
@@ -31,11 +31,11 @@ func SaveTranslationBackup(projectDir string, ref Item, original []byte, input B
 			resultErr = &filetxn.CommitError{Files: []string{archived}, Err: resultErr}
 		}
 	}()
-	backupRoot, err := projectBackupRoot(projectDir, ref.Name)
+	backupRoot, err := projectBackupRoot(projectDir, ref)
 	if err != nil {
 		return "", err
 	}
-	if ref.LocationKey != "project" {
+	if !ref.ReadOnly && ref.LocationKey != "project" {
 		added, err := ArchiveIfMissing(projectDir, ref)
 		if added {
 			archived = filepath.Dir(backupRoot)
@@ -175,13 +175,17 @@ func WriteGlobalMetadata(projectDir, name string, metadata GlobalMetadata) error
 	return filetxn.Replace(path, previous, append(content, '\n'), "", 0600)
 }
 
-func projectBackupRoot(projectDir, name string) (string, error) {
+func projectBackupRoot(projectDir string, ref Item) (string, error) {
+	name := ref.Name
 	if !namePattern.MatchString(name) {
 		return "", errors.New("Skill 名称无效")
 	}
 	root, err := resolveProjectDir(projectDir)
 	if err != nil {
 		return "", err
+	}
+	if ref.ReadOnly {
+		root = filepath.Join(root, ".state", "translations")
 	}
 	return filepath.Join(root, name, backupsDirName), nil
 }
@@ -203,13 +207,25 @@ func (b Backup) Presentation() (name, description, language string) {
 }
 
 func LatestBackup(projectDir string, ref Item, original []byte) (Backup, bool, error) {
-	backupRoot, err := projectBackupRoot(projectDir, ref.Name)
+	backupRoot, err := projectBackupRoot(projectDir, ref)
 	if err != nil {
 		return Backup{}, false, err
 	}
 	entries, err := projectBackupDirectories(filepath.Dir(backupRoot))
 	if err != nil {
 		return Backup{}, false, err
+	}
+	if ref.ReadOnly {
+		// 兼容以往保存在项目同名副本下的译文。
+		legacy, err := projectBackupRoot(projectDir, Item{Name: ref.Name})
+		if err != nil {
+			return Backup{}, false, err
+		}
+		older, err := projectBackupDirectories(filepath.Dir(legacy))
+		if err != nil {
+			return Backup{}, false, err
+		}
+		entries = append(entries, older...)
 	}
 	expectedHash := ContentSHA256(original)
 	for _, backupPath := range entries {

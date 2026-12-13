@@ -14,9 +14,10 @@ import (
 // setupClientAPI 装配已迁入 api/clients 的入口，沿用管理路由组的鉴权。
 func (a *app) setupClientAPI(apiGroup *gin.RouterGroup) {
 	apiclients.RegisterPiAgentRoutes(apiGroup, a.piAgentAPI)
-	apiclients.RegisterSkillsRoutes(apiGroup, a.skillsAPI)
-	apiclients.RegisterOfficial(apiGroup, a.skillsAPI, a.envCfg, a.cfgManager)
-	apiclients.RegisterTransfer(apiGroup, a.skillsAPI, a.mcpService)
+	skillGroup := apiGroup.Group("", a.library.AfterWrite("Skills"))
+	apiclients.RegisterSkillsRoutes(skillGroup, a.skillsAPI)
+	apiclients.RegisterOfficial(skillGroup, a.skillsAPI, a.envCfg, a.cfgManager)
+	apiclients.RegisterTransfer(skillGroup, a.skillsAPI, a.mcpService)
 
 	apiclients.RegisterLocalHistory(apiGroup, a.localHistory)
 	apiclients.RegisterPlugins(apiGroup, a.pluginManager)
@@ -44,6 +45,6 @@ func (a *app) setupExperienceAPI(apiGroup *gin.RouterGroup) {
 }
 
 func (a *app) setupLibraryAPI(apiGroup *gin.RouterGroup) {
-	adminprompts.Register(apiGroup, a.promptLibrary)
-	adminmemo.Register(apiGroup, a.memoStore)
+	adminprompts.Register(apiGroup.Group("", a.library.AfterWrite("提示词")), a.promptLibrary)
+	adminmemo.Register(apiGroup.Group("", a.library.AfterWrite("备忘录")), a.memoStore)
 }

@@ -41,7 +41,7 @@
       <span class="flex-1" ></span>
       <span class="text-xs text-muted-foreground">开关自动保存 · 内容编辑后保存</span>
     </div>
-    <AISearchPanel v-model:selected-ids="aiSelectedIds" scope="MCP" :items="aiItems" :searcher="aiApi.search" class="mb-4" />
+    <AISearchPanel v-if="loaded" v-model:selected-ids="aiSelectedIds" scope="MCP" :items="aiItems" :searcher="aiApi.search" class="mb-4" />
 
     <UiProgress v-if="loading" indeterminate color="primary" class="mb-4" />
 
@@ -280,15 +280,19 @@ function searchTarget(server?: McpServer) {
   const packageName = server.args?.find(arg => /^(@[\w.-]+\/)?[\w.-]*mcp[\w.-]*(@[\w.-]+)?$/i.test(arg) && !arg.startsWith('-'))
   return [command, packageName].filter(Boolean).join(' ')
 }
-const aiItems = computed(() => allTableRows.value.map((row, index) => ({
-  id: String(index),
+const aiItems = computed(() => allTableRows.value.map(row => ({
+  id: JSON.stringify([row.discovery ? "discovered" : "managed", row.name]),
   title: row.name,
   content: searchTarget(row.server),
   group: row.discovery ? '从应用发现' : '已管理',
   tags: row.discovery?.sources ?? row.server?.agents ?? [],
   category: row.server?.transport ?? '从应用发现'
 })))
-const tableRows = computed(() => allTableRows.value.filter((row, index) => matchesSearch(row.name, row.server) && (aiSelectedIds.value === null || aiSelectedIds.value.includes(String(index)))))
+const tableRows = computed(() => {
+  const byId = new Map(aiItems.value.map((item, index) => [item.id, allTableRows.value[index]]))
+  const rows = aiSelectedIds.value === null ? allTableRows.value : aiSelectedIds.value.flatMap(id => byId.get(id) ?? [])
+  return rows.filter(row => matchesSearch(row.name, row.server))
+})
 useSearchReturn(aiSelectedIds, () => {
   const previous = [search.value] as const
   search.value = ''

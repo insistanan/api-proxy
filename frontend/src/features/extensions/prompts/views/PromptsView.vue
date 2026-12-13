@@ -14,9 +14,9 @@
         <TooltipButton text="新建提示词" icon="mdi-plus" aria-label="新建提示词" size="default" color="primary" variant="solid" :disabled="busy" @click="edit(null)" />
       </div>
     </div>
-    <ResourceToolbar label="筛选提示词" :filtered="!!(search || tag)" @reset="search = ''; tag = ''">
+    <ResourceToolbar label="筛选提示词" :filtered="!!(search || tag || aiSelectedIds)" @reset="searchSession++; aiSelectedIds = null; search = ''; tag = ''">
       <template #search>
-        <UiInput :model-value="search" label="搜索提示词" density="compact" placeholder="标题、正文或标签" clearable @update:model-value="search = $event ?? ''" />
+      <AISearchPanel :key="searchSession" v-model:selected-ids="aiSelectedIds" class="min-w-0 flex-1" scope="提示词" :items="aiItems" :searcher="aiApi.search" />
       </template>
       <template #filters>
         <UiSelect v-model="tag" class="min-w-0 flex-[1_1_10rem]" label="标签筛选" density="compact" :items="[{ title: '全部标签', value: '' }, ...tags.map(value => ({ title: value, value }))]" />
@@ -34,7 +34,6 @@
         </div>
       </template>
     </ResourceToolbar>
-    <AISearchPanel v-model:selected-ids="aiSelectedIds" scope="提示词" :items="aiItems" :searcher="aiApi.search" />
     <UiAlert v-if="error" type="error">{{ error }} <TooltipButton text="重新加载" icon="mdi-refresh" aria-label="重新加载" :disabled="loading || busy" @click="load" /></UiAlert>
     <UiAlert v-if="batchError && !batchTagsOpen" type="error">
       <p class="whitespace-pre-wrap break-words">{{ batchError }}</p>
@@ -64,7 +63,6 @@ import { useSearchReturn } from '@/shared/composables/useSearchReturn'
 import { computed, nextTick, defineAsyncComponent, onMounted, onScopeDispose, ref, watch } from 'vue'
 import ResourceToolbar from '@/shared/components/layout/ResourceToolbar.vue'
 import UiTabs from '@/shared/ui/navigation/Tabs.vue'
-import UiInput from '@/shared/ui/field/Input.vue'
 import UiSelect from '@/shared/ui/select/Select.vue'
 import UiAlert from '@/shared/ui/feedback/Alert.vue'
 import EmptyState from '@/shared/components/feedback/EmptyState.vue'
@@ -93,8 +91,13 @@ const chainsOpened = ref(false)
 watch(tab, value => { if (value === 'chains') chainsOpened.value = true })
 
 const { store, search, tag, loading, error, batchError, busy, selection, tags, filtered: matched, selected, load, togglePin, remove, removeMany, updateTags } = usePromptLibrary()
+const searchSession = ref(0)
 const aiSelectedIds = ref<string[] | null>(null)
-const filtered = computed(() => matched.value.filter(entry => aiSelectedIds.value === null || aiSelectedIds.value.includes(entry.id)))
+const filtered = computed(() => {
+  if (aiSelectedIds.value === null) return matched.value
+  const byId = new Map(matched.value.map(entry => [entry.id, entry]))
+  return aiSelectedIds.value.flatMap(id => byId.get(id) ?? [])
+})
 function selectVisible() { selection.value = [...new Set([...selection.value, ...filtered.value.map(entry => entry.id)])] }
 const { askConfirm, cancelConfirm, dialog: confirmDialog } = useConfirm()
 const { showToast } = useToast()
@@ -110,15 +113,10 @@ const cardLanes = computed(() => Array.from({ length: columnCount.value }, (_, c
   pageEntries.value.filter((_, index) => index % columnCount.value === column)))
 watch([search, tag], () => { page.value = 1 }, { flush: 'sync' })
 useSearchReturn(aiSelectedIds, () => {
-  const previous = [search.value, tag.value] as const
   const previousPage = page.value
   const previousTop = window.scrollY
-  search.value = ''
-  tag.value = ''
   page.value = 1
   return () => {
-    search.value = previous[0]
-    tag.value = previous[1]
     page.value = previousPage
     void nextTick(() => window.scrollTo({ top: previousTop, behavior: 'instant' }))
   }

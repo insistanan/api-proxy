@@ -1,6 +1,7 @@
 package skills
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -185,6 +186,37 @@ func TestRepairMissingTargets_RecreatesDeletedCopyAndPreservesExistingCopy(t *te
 	claudeContent, err := os.ReadFile(filepath.Join(claude, "demo-skill", "SKILL.md"))
 	require.NoError(t, err)
 	require.Contains(t, string(claudeContent), "本机手改")
+}
+
+func TestCollectSkipsSystemAndPlugins(t *testing.T) {
+	project, home, opts := setupSkillsTestEnv(t)
+	writeTestSkill(t, filepath.Join(home, ".codex", "skills", ".system"), "builtin", "内置")
+	plugins := filepath.Join(home, ".claude", "plugins")
+	root := filepath.Join(plugins, "cache", "test")
+	writeTestSkill(t, filepath.Join(root, "skills"), "plugin", "插件")
+	raw, err := json.Marshal(map[string]any{"plugins": map[string]any{"test": []map[string]string{{"installPath": root}}}})
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(plugins, "installed_plugins.json"), raw, 0600))
+	report, err := CollectMissing(opts)
+	require.NoError(t, err)
+	require.Zero(t, report.Imported)
+	locs, err := Locations(opts)
+	require.NoError(t, err)
+	count := 0
+	for _, loc := range locs {
+		if !loc.ReadOnly {
+			continue
+		}
+		items, err := Scan(loc, project)
+		require.NoError(t, err)
+		for _, item := range items {
+			count++
+			_, err = SaveTranslationBackup(project, item, []byte(item.SearchContent), BackupInput{Translated: "翻译"})
+			require.NoError(t, err)
+			require.NoDirExists(t, filepath.Join(project, item.Name))
+		}
+	}
+	require.Equal(t, 2, count)
 }
 
 func TestCollectMissing_ArchivesNewSkillWithoutEnablingOrOverwriting(t *testing.T) {

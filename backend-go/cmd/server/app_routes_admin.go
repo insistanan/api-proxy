@@ -17,7 +17,7 @@ import (
 // setupAdminAPI 注册 Web 管理界面 API 路由（/api 组）。
 func (a *app) setupAdminAPI(apiGroup *gin.RouterGroup) {
 	search.RegisterAdmin(apiGroup, a.cfgManager, a.requestLogStore)
-	apiGroup.POST("/ai/search", adminai.Search(a.aiCaller))
+	a.library.Register(apiGroup)
 	apiGroup.GET("/ai/channels", adminai.Channels(a.aiCaller))
 	a.setupClientAPI(apiGroup)
 	a.setupExperienceAPI(apiGroup)

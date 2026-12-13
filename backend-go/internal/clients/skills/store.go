@@ -41,6 +41,9 @@ func CopyDir(source, destination string, preserveBackups bool) error {
 
 // ArchiveIfMissing 把外部 Skill 收进项目目录；同名目录存在时不改动任何文件。
 func ArchiveIfMissing(projectDir string, ref Item) (bool, error) {
+	if ref.ReadOnly {
+		return false, errors.New("内置和插件技能不能收集到项目目录")
+	}
 	if !ValidName(ref.Name) {
 		return false, errors.New("Skill 名称无效")
 	}

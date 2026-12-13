@@ -21,34 +21,19 @@
           @click="openImport"
           >本地安装</UiButton
         >
-        <UiMenu>
-          <template #activator>
-          <UiButton variant="outlined" size="small" prepend-icon="mdi-dots-vertical">更多操作</UiButton>
-          </template>
-          <UiList class="w-52">
-            <UiListItem :disabled="loading || batchRunning || translationInProgress" @click="updatesDialog = true">
-              <template #prepend><UiIcon size="small">mdi-cloud-download-outline</UiIcon></template>
-              <span>检查更新</span>
-            </UiListItem>
-            <UiListItem :disabled="syncing" @click="syncManifest">
-              <template #prepend><UiIcon size="small">mdi-sync</UiIcon></template>
-              <span>{{ syncing ? '同步中…' : '同步到 Agent' }}</span>
-            </UiListItem>
-            <UiListItem :disabled="consolidating || batchRunning || translationInProgress" @click="consolidateInstalledSkills">
-              <template #prepend><UiIcon size="small">mdi-archive-outline</UiIcon></template>
-              <span>{{ consolidating ? '收集中…' : '立即收集本机 Skills' }}</span>
-            </UiListItem>
-            <hr class="my-1 border-0 border-t border-border" />
-            <UiListItem @click="displayLanguage = displayLanguage === 'zh' ? 'en' : 'zh'">
-              <template #prepend><UiIcon size="small">mdi-swap-horizontal</UiIcon></template>
-              <span>{{ displayLanguage === 'zh' ? '切换为英文显示' : '切换为中文显示' }}</span>
-            </UiListItem>
-            <UiListItem :disabled="loading || translationInProgress || batchRunning || batchStarting || !batchTargets.length" @click="openBatchTranslation()">
-              <template #prepend><UiIcon size="small">mdi-translate</UiIcon></template>
-              <span>批量翻译项目技能</span>
-            </UiListItem>
-          </UiList>
-        </UiMenu>
+        <UiButton
+          variant="outlined" size="small" prepend-icon="mdi-cloud-download-outline"
+          :disabled="loading || batchRunning || translationInProgress" @click="updatesDialog = true">检查更新</UiButton>
+        <UiButton variant="outlined" size="small" prepend-icon="mdi-sync" :loading="syncing" @click="syncManifest">同步到 Agent</UiButton>
+        <UiButton
+          variant="outlined" size="small" prepend-icon="mdi-archive-outline" :loading="consolidating"
+          :disabled="batchRunning || translationInProgress" @click="consolidateInstalledSkills">立即收集本机 Skills</UiButton>
+        <UiButton variant="outlined" size="small" prepend-icon="mdi-swap-horizontal" @click="displayLanguage = displayLanguage === 'zh' ? 'en' : 'zh'">
+          {{ displayLanguage === 'zh' ? '切换为英文显示' : '切换为中文显示' }}
+        </UiButton>
+        <UiButton
+          variant="outlined" size="small" prepend-icon="mdi-translate"
+          :disabled="loading || translationInProgress || batchRunning || batchStarting || !batchTargets.length" @click="openBatchTranslation()">批量翻译项目技能</UiButton>
       </PageHeader>
     </div>
 
@@ -66,9 +51,10 @@
     }}</UiAlert>
 
     <SkillUpdatesDialog v-model="updatesDialog" @updated="loadSkills" />
-    <SkillsFilterBar />
+    <SkillsFilterBar>
+      <AISearchPanel :key="catalog.searchSession.value" v-model:selected-ids="aiSelectedIds" scope="Skills" :items="aiItems" :searcher="aiApi.search" />
+    </SkillsFilterBar>
     <SkillsLocationsPanel />
-    <AISearchPanel v-model:selected-ids="aiSelectedIds" scope="Skills" :items="aiItems" :searcher="aiApi.search" :prepare="prepareAIItems" class="mb-4" />
 
     <UiProgress v-if="loading" indeterminate color="primary" class="mb-4" />
 
@@ -103,15 +89,9 @@ import { computed, ref } from 'vue'
 import UiButton from '@/shared/ui/button/Button.vue'
 import UiAlert from '@/shared/ui/feedback/Alert.vue'
 import UiProgress from '@/shared/ui/feedback/Progress.vue'
-import UiIcon from '@/shared/ui/icon/Icon.vue'
-import UiList from '@/shared/ui/navigation/List.vue'
-import UiListItem from '@/shared/ui/navigation/ListItem.vue'
-import UiMenu from '@/shared/ui/overlay/Menu.vue'
 import PageHeader from '@/shared/components/layout/PageHeader.vue'
 import AISearchPanel from '@/shared/components/ai/AISearchPanel.vue'
 import { aiApi } from '@/api/ai'
-import { skillsApi } from '@/api/skills'
-import type { AISearchItem } from '@/types/ai'
 
 defineProps<{ embedded?: boolean }>()
 import ConfirmDialog from '@/shared/components/overlay/ConfirmDialog.vue'
@@ -169,29 +149,6 @@ const aiItems = computed(() => catalog.skills.value.map(skill => ({
   category: skill.agent
 })))
 
-async function prepareAIItems(items: AISearchItem[], signal: AbortSignal): Promise<AISearchItem[]> {
-  const skills = new Map(catalog.skills.value.map(skill => [`${skill.locationKey}:${skill.name}`, skill]))
-  const result = [...items]
-  let index = 0
-  async function worker() {
-    while (index < items.length) {
-      signal.throwIfAborted()
-      const current = index++
-      const item = items[current]!
-      const skill = skills.get(item.id)
-      if (!skill) throw new Error(`Skill「${item.title}」已变化，请刷新后搜索`)
-      try {
-        const document = await skillsApi.getSkillContent(skill.locationKey, skill.name, signal)
-        result[current] = { ...item, content: `${item.content}\n${document.content}` }
-      } catch (cause) {
-        signal.throwIfAborted()
-        throw new Error(`读取 Skill「${item.title}」失败：${cause instanceof Error ? cause.message : String(cause)}`)
-      }
-    }
-  }
-  await Promise.all(Array.from({ length: Math.min(4, items.length) }, worker))
-  return result
-}
 </script>
 
 <style scoped>

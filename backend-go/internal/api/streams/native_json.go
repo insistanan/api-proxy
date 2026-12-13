@@ -20,6 +20,7 @@ import (
 
 // NativeJSONSpec 描述保留原生协议的非流式 JSON 代理入口。
 type NativeJSONSpec struct {
+	PreRoute         func(*proxycore.ProxyContext, []byte, string, string, time.Time) bool
 	Kind             scheduler.ChannelKind
 	LogName          string
 	Path             string
@@ -31,6 +32,7 @@ type NativeJSONSpec struct {
 func (s NativeJSONSpec) Handler(env *config.EnvConfig, cfg *config.ConfigManager, sch *scheduler.ChannelScheduler) gin.HandlerFunc {
 	spec := proxycore.ProtocolSpec{
 		Kind:                 s.Kind,
+		PreRoute:             s.PreRoute,
 		LogName:              s.LogName,
 		ParseRequest:         s.parseRequest,
 		BuildUpstreamRequest: s.buildUpstreamRequest,

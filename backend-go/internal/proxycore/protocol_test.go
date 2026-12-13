@@ -382,6 +382,33 @@ func TestRunProxyRequestParseFailureStopsFlow(t *testing.T) {
 	require.False(t, buildCalls != 0 || successCalls != 0, "ParseRequest 失败后不应构建上游请求，build=%d success=%d", buildCalls, successCalls)
 }
 
+func TestLocalEmbeddingsNeverUseRemoteRoute(t *testing.T) {
+	env := newRunProxyTestEnv(t)
+	rec := &specRecorder{}
+	spec := rec.newSpec()
+	spec.Kind = scheduler.ChannelKindEmbeddings
+	spec.LogName = "Embeddings"
+	calls := 0
+	spec.PreRoute = func(c *ProxyContext, _ []byte, _ string, _ string, _ time.Time) bool {
+		calls++
+		c.JSON(200, gin.H{"local": true})
+		return true
+	}
+	for _, tc := range []struct {
+		body   string
+		status int
+	}{
+		{`{"model":"local/example","input":"sample"}`, 200},
+		{`{"model":"local/example","input":"sample","metadata":{"channel_index":0,"purpose":"quick_test"}}`, 400},
+	} {
+		w := performRunProxyRequest(t, env, spec, tc.body, "test-access-key")
+		require.Equal(t, tc.status, w.Code, w.Body.String())
+	}
+	require.Equal(t, 1, calls)
+	_, _, built, _ := rec.snapshot()
+	require.Zero(t, built)
+}
+
 func TestRunProxyRequestPreRouteShortCircuitsDispatch(t *testing.T) {
 	env := newRunProxyTestEnv(t)
 	rec := &specRecorder{}

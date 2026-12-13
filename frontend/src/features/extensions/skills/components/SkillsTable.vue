@@ -83,6 +83,11 @@
               @click="filterByAgent(skill.locationKey)"
               >{{ sourceName(skill.agent) }}</UiBadge
             >
+            <button
+v-if="mergeCopies && (grouped.get(skill.name)?.length ?? 0) > 1" type="button"
+              class="mt-1 block text-xs text-primary hover:underline" @click="mergeCopies = false">
+              查看全部 {{ grouped.get(skill.name)?.length }} 份
+            </button>
             <div v-if="skill.readOnly" class="text-xs text-muted-foreground mt-1">只读来源</div>
             <div v-if="skill.locationKey === 'project'" class="mt-1 break-all text-xs text-muted-foreground">
               {{ skill.repository || '未关联上游' }}
@@ -205,7 +210,7 @@ function toggleTargets(name: string) {
 const { catalog, translation } = useSkillsPage()
 const {
   loading,
-  filteredSkills,
+  filteredSkills, grouped, mergeCopies,
   visibleSkills,
   skillsPage,
   skillsPageSize,

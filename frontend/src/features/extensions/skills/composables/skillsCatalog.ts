@@ -105,16 +105,34 @@ function createSkillsView(sources: SkillsViewSources) {
       skill.agent, skill.path, skill.group
     ].join(' '))
   ])))
-  const filteredSkills = computed(() => {
+  const matches = computed(() => {
     const keyword = normalizeSearch(query.value)
-    return skills.value.filter(
+    const found = skills.value.filter(
       skill =>
         (aiSelectedIds.value === null || aiSelectedIds.value.includes(`${skill.locationKey}:${skill.name}`)) &&
         (!agentFilter.value || skill.locationKey === agentFilter.value) &&
         (!groupFilter.value || skill.group === groupFilter.value) &&
         (!keyword || searchText.value.get(skill)?.includes(keyword))
     )
+    const rank = new Map(aiSelectedIds.value?.map((id, index) => [id, index]))
+    const position = (skill: ManagedSkill) => rank.get(skill.locationKey + ':' + skill.name) ?? Infinity
+    return rank.size ? found.sort((a,b) => position(a) - position(b)) : found
   })
+  const mergeCopies = ref(true)
+  const grouped = computed(() => {
+    const groups = new Map<string, ManagedSkill[]>()
+    for (const skill of matches.value) {
+      const copies = groups.get(skill.name) ?? []
+      if (skill.locationKey === 'project' && aiSelectedIds.value === null) copies.unshift(skill)
+      else copies.push(skill)
+      groups.set(skill.name, copies)
+    }
+    return groups
+  })
+  const filteredSkills = computed(() => mergeCopies.value
+    ? Array.from(grouped.value.values(), copies => copies[0]!)
+    : matches.value)
+  const searchSession = ref(0)
   // 搜索覆盖全部技能，表格只挂载当前页，避免为每条记录同时创建多个浮层和按钮。
   const skillsPage = ref(1)
   const skillsPageSize = 30
@@ -122,18 +140,11 @@ function createSkillsView(sources: SkillsViewSources) {
   const visibleSkills = computed(() =>
     filteredSkills.value.slice((skillsPage.value - 1) * skillsPageSize, skillsPage.value * skillsPageSize)
   )
-  watch([query, agentFilter, groupFilter], () => { skillsPage.value = 1 }, { flush: 'sync' })
+  watch([query, agentFilter, groupFilter, mergeCopies], () => { skillsPage.value = 1 }, { flush: 'sync' })
   useSearchReturn(aiSelectedIds, () => {
-    const previous = [query.value, agentFilter.value, groupFilter.value] as const
     const previousPage = skillsPage.value
-    query.value = ''
-    agentFilter.value = ''
-    groupFilter.value = ''
     skillsPage.value = 1
     return () => {
-      query.value = previous[0]
-      agentFilter.value = previous[1]
-      groupFilter.value = previous[2]
       skillsPage.value = previousPage
     }
   })
@@ -160,7 +171,7 @@ function createSkillsView(sources: SkillsViewSources) {
   const displaySkillDescription = (skill: ManagedSkill) => skillDescriptionInLanguage(skill, displayLanguage.value)
 
   return {
-    agentOptions, groupOptions, writableLocations, extraInstallLocations, filteredSkills,
+    agentOptions, groupOptions, writableLocations, extraInstallLocations, filteredSkills, grouped, mergeCopies, searchSession,
     skillsPage, skillsPageSize, skillsPageCount, visibleSkills, managedAgentItems, isAgentEnabled, isAgentCopyMissing,
     displaySkillName, displaySkillDescription
   }
@@ -372,7 +383,7 @@ export function createSkillsCatalog() {
   const toggleFailure = ref<{ name: string; message: string }>()
   const error = ref('')
   const query = ref('')
-  const agentFilter = ref('project')
+  const agentFilter = ref('')
   const groupFilter = ref('')
   const aiSelectedIds = ref<string[] | null>(null)
   const locations = ref<SkillLocation[]>([])

@@ -2,11 +2,13 @@
 package embeddings
 
 import (
+	"context"
 	"github.com/gin-gonic/gin"
 	"insistanan/api-proxy/internal/api/streams"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/orchestration/scheduler"
 	"insistanan/api-proxy/internal/proxycore"
+	"time"
 )
 
 var nativeJSON = streams.NativeJSONSpec{
@@ -23,6 +25,16 @@ var nativeJSON = streams.NativeJSONSpec{
 			payload["dimensions"] = upstream.EmbeddingsDimensions
 		}
 	},
+}
+
+type Local func(context.Context, string, []string, bool) ([][]float32, int, error)
+
+func WithLocal(env *config.EnvConfig, cfg *config.ConfigManager, sch *scheduler.ChannelScheduler, embed Local) gin.HandlerFunc {
+	spec := nativeJSON
+	spec.PreRoute = func(c *proxycore.ProxyContext, body []byte, model, _ string, _ time.Time) bool {
+		return serveLocal(c, body, model, embed)
+	}
+	return spec.Handler(env, cfg, sch)
 }
 
 // Handler Embeddings API 代理处理器。

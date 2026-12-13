@@ -11,12 +11,16 @@ export interface AISearchResult {
   selectedIds: string[]
   reasons: Record<string, string>
   answer: string
+  semantic?: boolean
+  warning?: string
 }
 
 export interface AISearchRequest {
   scope: string
   query: string
-  items: AISearchItem[]
+  items?: AISearchItem[]
+  mode?: string
+  candidates?: string[]
 }
 
 export type AISearch = (request: AISearchRequest, signal: AbortSignal) => Promise<AISearchResult>

@@ -62,6 +62,7 @@ type Location struct {
 
 // Item 描述一个 Skill 条目。Valid 为 false 时 Issue 说明原因。
 type Item struct {
+	SearchContent         string `json:"-"`
 	LocationKey           string `json:"locationKey"`
 	Agent                 string `json:"agent"`
 	Name                  string `json:"name"`

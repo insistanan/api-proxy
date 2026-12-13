@@ -8,10 +8,9 @@
       </div>
     </div>
     <div class="flex flex-wrap items-end gap-3">
-      <UiInput :model-value="search" class="min-w-56 flex-1" label="搜索卡片" placeholder="内容、标题、分类、状态或附件名称" prepend-inner-icon="mdi-magnify" clearable @update:model-value="search = $event ?? ''" />
+      <AISearchPanel :key="searchSession" v-model:selected-ids="aiSelectedIds" class="min-w-0 flex-1" scope="备忘录" :items="aiItems" :searcher="aiApi.search" />
       <TooltipButton text="刷新备忘录" icon="mdi-refresh" aria-label="刷新备忘录" :disabled="loading || busy" @click="load" />
     </div>
-    <AISearchPanel :key="searchSession" v-model:selected-ids="aiSelectedIds" scope="备忘录" :items="aiItems" :searcher="aiApi.search" />
     <div class="grid gap-5 lg:grid-cols-[180px_minmax(0,1fr)]">
       <nav aria-label="卡片分区" class="flex flex-wrap content-start gap-1.5 lg:flex-col">
         <button v-for="item in mainSections" :key="item.value" type="button" class="flex min-h-10 items-center gap-2 rounded-control px-3 py-2 text-sm transition-colors focus-visible:ring-2 focus-visible:ring-ring" :class="section === item.value ? 'bg-primary/12 font-medium text-primary' : 'text-muted-foreground hover:bg-muted hover:text-foreground'" :aria-pressed="section === item.value" @click="section = item.value">
@@ -51,7 +50,6 @@
 <script setup lang="ts">
 import { useSearchReturn } from '@/shared/composables/useSearchReturn'
 import { computed, ref, watch } from 'vue'
-import UiInput from '@/shared/ui/field/Input.vue'
 import UiButton from '@/shared/ui/button/Button.vue'
 import TooltipButton from '@/shared/ui/button/TooltipButton.vue'
 import Icon from '@/shared/ui/icon/Icon.vue'
@@ -72,7 +70,11 @@ import { aiApi } from '@/api/ai'
 
 const { store, search, section, loading, busy, error, categories, filtered: matched, count, load, remove, changeStatus } = useMemo()
 const aiSelectedIds = ref<string[] | null>(null)
-const filtered = computed(() => matched.value.filter(entry => aiSelectedIds.value === null || aiSelectedIds.value.includes(entry.id)))
+const filtered = computed(() => {
+  if (aiSelectedIds.value === null) return matched.value
+  const byId = new Map(matched.value.map(entry => [entry.id, entry]))
+  return aiSelectedIds.value.flatMap(id => byId.get(id) ?? [])
+})
 const { askConfirm, cancelConfirm, dialog: confirmDialog } = useConfirm()
 const mainSections = [
   { value: 'all', title: '全部卡片', icon: 'mdi-view-grid-outline' },
@@ -84,14 +86,9 @@ const pageCount = computed(() => Math.max(1, Math.ceil(filtered.value.length / 2
 const pageEntries = computed(() => filtered.value.slice((page.value - 1) * 24, page.value * 24))
 watch([search, section], () => { page.value = 1 }, { flush: 'sync' })
 useSearchReturn(aiSelectedIds, () => {
-  const previous = [search.value, section.value] as const
   const previousPage = page.value
-  search.value = ''
-  section.value = 'all'
   page.value = 1
   return () => {
-    search.value = previous[0]
-    section.value = previous[1]
     page.value = previousPage
   }
 })

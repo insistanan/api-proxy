@@ -146,7 +146,7 @@ async function runTranslation({ channels, showToast, skill, state, isDisposed, s
     setController(controller)
     const auth = useAuthStore()
     const generation = auth.generation
-    if (skill.locationKey !== 'project') {
+    if (!skill.readOnly && skill.locationKey !== 'project') {
       await skillsApi.archiveSkill(skill.locationKey, skill.name, controller.signal)
       controller.signal.throwIfAborted()
       if (isDisposed() || generation !== auth.generation || state.translationRequestId !== requestId)

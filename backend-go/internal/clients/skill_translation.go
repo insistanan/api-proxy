@@ -188,6 +188,9 @@ func (s *SkillsAPI) projectTranslationTargets(names []string) (string, []skills.
 
 func (s *SkillsAPI) runSkillTranslation(ctx context.Context, root string, targets []skills.Item, req SkillTranslationRequest, translate SkillTranslator, redactError func(string) string) {
 	jobs := &s.translations
+	if s.OnChange != nil {
+		defer s.OnChange()
+	}
 	defer func() {
 		jobs.mu.Lock()
 		defer jobs.mu.Unlock()

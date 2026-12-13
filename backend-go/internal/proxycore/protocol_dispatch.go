@@ -39,6 +39,16 @@ func dispatchProxyRequest(singleReq singleChannelRequest, requestState *logger.R
 		c.JSON(http.StatusBadRequest, map[string]any{"error": err.Error(), "code": "FREE_CHANNEL_ROUTE"})
 		return
 	}
+	if spec.Kind == scheduler.ChannelKindEmbeddings && strings.HasPrefix(model, "local/") {
+		if hasRequestedChannel {
+			c.JSON(http.StatusBadRequest, map[string]any{"error": "本地模型不支持指定远程渠道"})
+			return
+		}
+		if spec.PreRoute == nil || !spec.PreRoute(c, bodyBytes, model, conversationID, startTime) {
+			c.JSON(http.StatusServiceUnavailable, map[string]any{"error": "本地向量服务不可用"})
+		}
+		return
+	}
 	if compactionRequest(c).Native() {
 		upstream, channelIndex, err := ResolveCompactionSource(c, cfgManager, channelScheduler, spec.Kind, bodyBytes, model, conversationID)
 		if err != nil {

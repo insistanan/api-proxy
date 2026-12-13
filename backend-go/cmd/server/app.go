@@ -3,7 +3,9 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"github.com/gin-gonic/gin"
+	adminai "insistanan/api-proxy/internal/api/admin/ai"
 	"insistanan/api-proxy/internal/clients"
 	"insistanan/api-proxy/internal/clients/history"
 	"insistanan/api-proxy/internal/clients/mcpsync"
@@ -13,6 +15,7 @@ import (
 	"insistanan/api-proxy/internal/infra/httpclient"
 	"insistanan/api-proxy/internal/insights"
 	"insistanan/api-proxy/internal/management/forest"
+	"insistanan/api-proxy/internal/management/localembed"
 	"insistanan/api-proxy/internal/management/memo"
 	"insistanan/api-proxy/internal/management/modelcatalog"
 	"insistanan/api-proxy/internal/management/modelfingerprint"
@@ -35,6 +38,8 @@ import (
 // app 聚合一次进程运行的全部组件。
 // 资源创建后立即登记；停机先停止后台生产者，再逆序释放存储。
 type app struct {
+	library               *adminai.Service
+	localModels           *localembed.Manager
 	envCfg                *config.EnvConfig
 	cfgManager            *config.ConfigManager
 	logStore              *logger.Store
@@ -137,6 +142,9 @@ func newApp() (_ *app, err error) {
 	a.registerWorker("缓存保活", func() error { a.cacheKeepalive.Stop(); return nil })
 	if err := a.initTimed("客户端与拓展", func() error { return a.initClients(gateCaller) }); err != nil {
 		return nil, err
+	}
+	if err := a.initLibrary(); err != nil {
+		return nil, fmt.Errorf("初始化搜索失败：%w", err)
 	}
 	a.initDisguiseSync()
 	if err := a.initTimed("素材抽取", a.startInsightsExtractor); err != nil {
