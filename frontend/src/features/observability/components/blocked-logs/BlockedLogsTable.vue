@@ -208,9 +208,9 @@
                     variant="tonal"
                     size="x-small"
                     color="primary"
-                    :aria-label="`查看密钥原文 ${entry.id}`"
+                    :aria-label="`查看脱敏原文 ${entry.id}`"
                     @click.stop="emit('reveal-secret', entry)"
-                  >查看密钥原文</UiButton>
+                  >查看脱敏原文</UiButton>
                   <UiButton
                     v-if="entry.blockType === 'credential' && snippet.path"
                     variant="text"
@@ -306,8 +306,7 @@ const emit = defineEmits<{
   'remove-decision': [entry: BlockedLogEntry]
 }>()
 
-const canRevealSecret = (entry: BlockedLogEntry) =>
-  entry.blockType === 'credential' && blockedLogHasHiddenSecret(entry.promptSnippet)
+const canRevealSecret = (entry: BlockedLogEntry) => blockedLogHasHiddenSecret(entry.promptSnippet)
 
 const isExpanded = (key: string) => tableProps.expandedGroups.has(key)
 const groupDetail = (key: string) => tableProps.groupDetails.get(key)

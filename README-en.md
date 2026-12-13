@@ -14,7 +14,7 @@ Built for individuals or small trusted setups managing multiple AI coding client
 
 - **Unified access & protocol conversion**: supports Claude, OpenAI (Chat / Responses), Gemini, and Images APIs (limits in [Protocol compatibility](docs/渠道与协议.md#协议兼容边界)); Embeddings and Decisions stay native with selected channel-level field rewrites.
 - **Resilient routing**: route by group with failover, dual-layer circuit breakers, branch and shared-upstream concurrency limits, session affinity, URL latency sorting, and named keys; see [Channels and protocols](docs/渠道与协议.md).
-- **Content safety & command review**: block or reversibly redact sensitive content locally, with optional AI and human approval for dangerous commands. Credential detection distinguishes token counts from access tokens and still scans the values of count fields. Interception logs show the matching field path, action, and any credential original still stored in the local mapping.
+- **Content safety & command review**: block or reversibly redact sensitive content locally, with optional AI and human approval for dangerous commands. Credential detection distinguishes token counts from access tokens and still scans the values of count fields. Interception logs show the matching field path, action, and any redacted original still stored in the local mapping.
 - **Logs, quick tests & schedules**: store runtime, request, and interception logs in SQLite (query via UI or `api-proxy logs`); run model and search channel tests and configure schedules and cleanup intervals centrally. The model list shows vision, tool use, and reasoning icons alongside measured tokens per second and the top fingerprint match. Hover over the fingerprint to see the full ranking.
 
 **Client & Productivity Workbench**

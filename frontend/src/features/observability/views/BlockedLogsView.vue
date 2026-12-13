@@ -72,7 +72,7 @@
     </BlockedLogsTable>
 
     <BlockedLogDetailDialog v-model="detailDialog" :selected-log="selectedLog" :loading="detailLoading" />
-    <AppDialog v-model="secretDialog" title="密钥原文" size="md">
+    <AppDialog v-model="secretDialog" title="脱敏原文" size="md">
       <UiProgress v-if="secretLoading" indeterminate color="primary" />
       <UiAlert v-else-if="secretError" type="error">{{ secretError }}</UiAlert>
       <ul v-else class="secret-list">
@@ -81,7 +81,7 @@
           <span v-else class="text-sm text-muted-foreground">映射已过期或不存在</span>
         </li>
       </ul>
-      <p v-if="!secretLoading && !secretError && !secretItems.length" class="text-sm text-muted-foreground">这条记录没有可还原的密钥占位符。</p>
+      <p v-if="!secretLoading && !secretError && !secretItems.length" class="text-sm text-muted-foreground">这条记录没有可还原的脱敏占位符。</p>
       <template #actions>
         <UiButton variant="text" @click="secretDialog = false">关闭</UiButton>
       </template>
@@ -270,9 +270,9 @@ const openSecret = (entry: BlockedLogEntry) => {
   secretError.value = ''
   return secretReads.run(signal => observabilityApi.revealBlockedLogSecrets(entry.id, signal), response => {
     secretItems.value = response.secrets || []
-    if (!secretItems.value.length) secretError.value = '这条记录没有可还原的密钥占位符'
+    if (!secretItems.value.length) secretError.value = '这条记录没有可还原的脱敏占位符'
   }, cause => {
-    secretError.value = cause instanceof Error ? cause.message : '查看密钥原文失败'
+    secretError.value = cause instanceof Error ? cause.message : '查看脱敏原文失败'
   })
 }
 

@@ -11,13 +11,13 @@
       <dd>{{ apiTypeLabel(selectedLog.apiType) }}</dd>
       <dt>规则</dt>
       <dd>{{ ruleLabel(selectedLog.ruleName) }}</dd>
-      <template v-if="selectedLog.blockType === 'credential'">
+      <template v-if="disposition || revealedSecrets.length || snippet.path">
         <template v-if="disposition">
           <dt>处置结果</dt>
           <dd>{{ disposition }}</dd>
         </template>
         <template v-if="revealedSecrets.length">
-          <dt>密钥原文</dt>
+          <dt>脱敏原文</dt>
           <dd>
             <ul class="secret-list">
               <li v-for="item in revealedSecrets" :key="item.placeholder">
@@ -84,7 +84,7 @@
         color="primary"
         :loading="revealing"
         @click="reveal"
-      >查看密钥原文</UiButton>
+      >查看脱敏原文</UiButton>
       <UiButton variant="text" @click="open = false">关闭</UiButton>
     </template>
   </AppDialog>
@@ -116,7 +116,7 @@ const props = defineProps<{ selectedLog: BlockedLogEntry | null; loading: boolea
 const snippet = computed(() => parseBlockedLogSnippet(props.selectedLog?.promptSnippet))
 const dispositionLabels: Record<string, string> = { block: '已阻断', mask: '已脱敏', audit: '仅审计' }
 const disposition = computed(() => dispositionLabels[snippet.value.mode])
-const canReveal = computed(() => props.selectedLog?.blockType === 'credential' && blockedLogHasHiddenSecret(props.selectedLog.promptSnippet))
+const canReveal = computed(() => blockedLogHasHiddenSecret(props.selectedLog?.promptSnippet))
 const revealedSecrets = ref<BlockedLogSecret[]>([])
 const revealing = ref(false)
 const revealError = ref('')
@@ -134,9 +134,9 @@ const reveal = async () => {
   try {
     const response = await observabilityApi.revealBlockedLogSecrets(id)
     revealedSecrets.value = response.secrets || []
-    if (!revealedSecrets.value.length) revealError.value = '这条记录没有可还原的密钥占位符'
+    if (!revealedSecrets.value.length) revealError.value = '这条记录没有可还原的脱敏占位符'
   } catch (error) {
-    revealError.value = error instanceof Error ? error.message : '查看密钥原文失败'
+    revealError.value = error instanceof Error ? error.message : '查看脱敏原文失败'
   } finally {
     revealing.value = false
   }
