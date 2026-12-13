@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createApp, h, nextTick } from 'vue'
-import { createPinia } from 'pinia'
+import { createPinia, disposePinia, setActivePinia } from 'pinia'
 import { createMemoryHistory, createRouter, RouterView } from 'vue-router'
 import PromptsView from '@/features/extensions/prompts/views/PromptsView.vue'
 import { usePromptLibraryStore } from '@/features/extensions/prompts/stores/promptLibrary'
@@ -10,6 +10,9 @@ import type { PromptSnippet } from '@/types/prompt-library'
 
 const { showToast } = vi.hoisted(() => ({ showToast: vi.fn() }))
 vi.mock('@/shared/composables/useToast', () => ({ useToast: () => ({ showToast }) }))
+// 列表用例保留真实卡片与按钮，只隔离第三方浮层和无关的联网检索。
+vi.mock('@/shared/ui/overlay/Tooltip.vue', () => ({ default: { template: '<slot name="activator" />' } }))
+vi.mock('@/shared/components/ai/AISearchPanel.vue', () => ({ default: { template: '<div />' } }))
 vi.mock('@/features/extensions/prompts/components/PromptShareDialog.vue', () => ({ default: { props: ['prompts'], template: '<div data-share>分享 {{ prompts.length }} 条</div>' } }))
 vi.mock('@/shared/components/overlay/ConfirmDialog.vue', () => ({ default: { props: ['modelValue', 'message'], emits: ['confirm', 'update:modelValue'], template: '<div v-if="modelValue" data-confirm>{{ message }}<button data-confirm-delete @click="$emit(\'confirm\')">确认删除</button></div>' } }))
 const cleanups: (() => void)[] = []
@@ -22,7 +25,7 @@ async function mount() {
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/', component: PromptsView }] })
   await router.push('/'); await router.isReady()
   const app = createApp({ render: () => h(RouterView) }); app.use(pinia); app.use(router); app.mount(host)
-  cleanups.push(() => { app.unmount(); host.remove() })
+  cleanups.push(() => { app.unmount(); disposePinia(pinia); setActivePinia(undefined); host.remove() })
   await settle()
   return { host, store: usePromptLibraryStore(pinia) }
 }

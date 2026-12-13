@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	lmfpd "github.com/Ikaleio/dubias/sdk/go"
 	"insistanan/api-proxy/internal/infra/config"
@@ -72,14 +73,17 @@ type analyzer interface {
 const DataDirectory = ".config/model-fingerprint"
 
 type Service struct {
-	cfg      *config.ConfigManager
-	loadGate chan struct{}
-	detector analyzer
-	load     func(context.Context) (analyzer, error)
+	cfg       *config.ConfigManager
+	loadGate  chan struct{}
+	detector  analyzer
+	refreshAt time.Time
+	load      func(context.Context) (analyzer, time.Time, error)
+	now       func() time.Time
 }
 
 func New(cfg *config.ConfigManager) *Service {
-	return &Service{cfg: cfg, loadGate: make(chan struct{}, 1), load: func(ctx context.Context) (analyzer, error) { return loadReference(ctx, cfg) }}
+	return &Service{cfg: cfg, loadGate: make(chan struct{}, 1), now: time.Now,
+		load: func(ctx context.Context) (analyzer, time.Time, error) { return loadReference(ctx, cfg) }}
 }
 
 func (s *Service) Prepare(channelID string, input Request) (*Target, error) {
@@ -177,12 +181,14 @@ func (s *Service) reference(ctx context.Context) (analyzer, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if s.detector == nil {
-		detector, err := s.load(ctx)
+	// 每轮固定持有一个参考库；刷新只影响后续轮次。
+	if s.detector == nil || !s.now().Before(s.refreshAt) {
+		detector, refreshAt, err := s.load(ctx)
 		if err != nil {
 			return nil, fmt.Errorf("加载指纹参考库失败：%w", err)
 		}
 		s.detector = detector
+		s.refreshAt = refreshAt
 	}
 	return s.detector, nil
 }

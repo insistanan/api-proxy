@@ -60,6 +60,7 @@ func newFixtureService(t *testing.T, upstream config.UpstreamConfig) (*Service, 
 	t.Cleanup(func() { require.NoError(t, cm.Close()) })
 	service := New(cm)
 	service.detector = &referenceFixture{}
+	service.refreshAt = service.now().Add(referenceMaxAge)
 	return service, upstream.ID
 }
 

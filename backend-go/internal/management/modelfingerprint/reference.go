@@ -7,13 +7,20 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"insistanan/api-proxy/internal/infra/config"
-	"insistanan/api-proxy/internal/storage/atomicfile"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	lmfpd "github.com/Ikaleio/dubias/sdk/go"
+	"insistanan/api-proxy/internal/infra/config"
+	"insistanan/api-proxy/internal/storage/atomicfile"
+)
+
+const (
+	referenceMaxAge        = 7 * 24 * time.Hour
+	referenceRetryInterval = time.Hour
 )
 
 type cachedReference struct {
@@ -23,35 +30,71 @@ type cachedReference struct {
 
 func (d *cachedReference) DataSHA256() string { return d.digest }
 
-func loadReference(ctx context.Context, cfg *config.ConfigManager) (analyzer, error) {
-	cachePath, err := filepath.Abs(filepath.Join(DataDirectory, "data.bin"))
-	if err != nil {
-		return nil, fmt.Errorf("解析指纹参考库路径失败：%w", err)
-	}
-	if err := os.MkdirAll(filepath.Dir(cachePath), 0700); err != nil {
-		return nil, fmt.Errorf("创建指纹参考库目录失败：%w", err)
-	}
-	data, err := readReferenceFile(cachePath)
-	downloaded := errors.Is(err, os.ErrNotExist)
-	if downloaded {
-		data, err = downloadReference(ctx, cfg)
-	}
-	if err != nil {
-		return nil, fmt.Errorf("读取指纹参考库失败：%w", err)
-	}
+// decodeAndCache 校验并加载数据；写缓存失败会让整轮检测失败，因为不持久化的刷新会在下次加载时重复下载。
+func decodeAndCache(ctx context.Context, cachePath string, data []byte) (analyzer, error) {
 	detector, digest, err := decodeReference(ctx, data)
 	if err != nil {
 		return nil, err
 	}
-	if downloaded {
-		if err := atomicfile.Write(cachePath, data, atomicfile.Options{Mode: 0600}); err != nil {
-			return nil, fmt.Errorf("保存指纹参考库失败: %w", err)
-		}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err := atomicfile.Write(cachePath, data, atomicfile.Options{Mode: 0600}); err != nil {
+		return nil, fmt.Errorf("保存指纹参考库失败: %w", err)
 	}
 	return &cachedReference{Detector: detector, digest: digest}, nil
 }
 
-// SDK 未开放下载客户端注入，只使用其纯本地加载入口，禁止隐式网络与后台刷新。
+func loadReference(ctx context.Context, cfg *config.ConfigManager) (analyzer, time.Time, error) {
+	cachePath, err := filepath.Abs(filepath.Join(DataDirectory, "data.bin"))
+	if err != nil {
+		return nil, time.Time{}, fmt.Errorf("解析指纹参考库路径失败：%w", err)
+	}
+	return loadReferenceAt(ctx, cachePath, time.Now(), func(ctx context.Context) ([]byte, error) {
+		return downloadReference(ctx, cfg)
+	})
+}
+
+func loadReferenceAt(ctx context.Context, cachePath string, now time.Time, download func(context.Context) ([]byte, error)) (analyzer, time.Time, error) {
+	if err := os.MkdirAll(filepath.Dir(cachePath), 0700); err != nil {
+		return nil, time.Time{}, fmt.Errorf("创建指纹参考库目录失败：%w", err)
+	}
+	info, err := os.Stat(cachePath)
+	missing := errors.Is(err, os.ErrNotExist)
+	if err != nil && !missing {
+		return nil, time.Time{}, fmt.Errorf("读取指纹参考库状态失败：%w", err)
+	}
+	nextRefresh := now.Add(referenceMaxAge)
+	if !missing {
+		nextRefresh = info.ModTime().Add(referenceMaxAge)
+	}
+	if missing || !now.Before(nextRefresh) {
+		data, err := download(ctx)
+		if err := ctx.Err(); err != nil {
+			return nil, time.Time{}, err
+		}
+		if err == nil {
+			detector, err := decodeAndCache(ctx, cachePath, data)
+			return detector, now.Add(referenceMaxAge), err
+		}
+		if missing {
+			return nil, time.Time{}, fmt.Errorf("下载指纹参考库失败：%w", err)
+		}
+		log.Printf("[模型指纹-刷新] 下载参考库失败，继续使用缓存，1 小时后重试：%v", err)
+		nextRefresh = now.Add(referenceRetryInterval)
+	}
+	cached, err := readReferenceFile(cachePath)
+	if err != nil {
+		return nil, time.Time{}, fmt.Errorf("读取指纹参考库失败：%w", err)
+	}
+	detector, digest, err := decodeReference(ctx, cached)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	return &cachedReference{Detector: detector, digest: digest}, nextRefresh, nil
+}
+
+// SDK 未开放下载客户端注入，只使用其纯本地加载入口；除 loadReference 的过期刷新外无后台网络。
 func decodeReference(ctx context.Context, data []byte) (detector *lmfpd.Detector, digest string, err error) {
 	if len(data) < 4 {
 		return nil, "", fmt.Errorf("指纹参考库缓存头不完整")
