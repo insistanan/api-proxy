@@ -252,7 +252,7 @@ function stopPolling() {
 
 function hasLiveActivity() {
   return Object.values(activityMap.value).some(item =>
-    item.running > 0 || (item.segments?.at(-1)?.requestCount ?? 0) > 0
+    item.running > 0 || (item.segments?.[item.segments.length - 1]?.requestCount ?? 0) > 0
   )
 }
 

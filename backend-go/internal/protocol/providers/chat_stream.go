@@ -164,6 +164,11 @@ func (s *chatToClaudeStreamState) ProcessLine(line string) []string {
 	// finish_reason：只关闭块 + 记 stopReason（首个生效），message_delta 延迟到流尾。
 	// 不再因 tool_use 提前结束流——其后可能还有 usage chunk。
 	if fr := firstChoice.Get("finish_reason"); fr.Type == gjson.String && fr.Str != "" && fr.Str != "none" && fr.Str != "null" {
+		completion, err := contract.Finish("openai", fr.Str)
+		if err != nil {
+			s.streamFailed, s.streamError = true, err
+			return nil
+		}
 		tail, ok := s.finishEmbedded()
 		if !ok {
 			return nil
@@ -176,7 +181,7 @@ func (s *chatToClaudeStreamState) ProcessLine(line string) []string {
 			return nil
 		}
 		if s.pendingStopReason == "" {
-			s.pendingStopReason = chatStopReasonFromFinish(fr.Str)
+			s.pendingStopReason = completion.ClaudeStopReason(fr.Str == "tool_calls" || fr.Str == "function_call")
 		}
 	}
 
@@ -268,8 +273,12 @@ func (s *chatToClaudeStreamState) accumulateToolCallGJSON(tool gjson.Result) boo
 		return false
 	}
 	index := 0
-	if idx := tool.Get("index"); idx.Type == gjson.Number {
-		index = int(idx.Float())
+	if idx := tool.Get("index"); idx.Exists() {
+		if idx.Type != gjson.Number || idx.Float() < 0 || idx.Float() != float64(idx.Int()) {
+			s.streamFailed, s.streamError = true, fmt.Errorf("上游 Chat 工具索引必须是非负整数")
+			return false
+		}
+		index = int(idx.Int())
 	}
 	call := s.toolCallAccumulator[index]
 	if call == nil {
@@ -375,18 +384,6 @@ func (s *chatToClaudeStreamState) Failed() bool { return s.streamFailed }
 // Completed 要求有效消息与协议定稿信号，允许兼容上游仅用 [DONE] 收尾。
 func (s *chatToClaudeStreamState) Completed() bool {
 	return s.messageStartEmitted && (s.doneSeen || s.pendingStopReason != "")
-}
-
-// SnapshotAssistantMessage 导出本轮 assistant 消息（供错误路径登记缓存等用途）。
-func chatStopReasonFromFinish(finishReason string) string {
-	switch finishReason {
-	case "tool_calls", "function_call":
-		return "tool_use"
-	case "length":
-		return "max_tokens"
-	default:
-		return "end_turn"
-	}
 }
 
 func (s *chatToClaudeStreamState) emitMessageStart() string {

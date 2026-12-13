@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	lmfpd "github.com/Ikaleio/lm-detector/sdk/go"
+	lmfpd "github.com/Ikaleio/dubias/sdk/go"
 	"github.com/klauspost/compress/zstd"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/infra/httpclient"

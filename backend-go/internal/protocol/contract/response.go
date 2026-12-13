@@ -3,6 +3,7 @@ package contract
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/tidwall/gjson"
 )
@@ -58,6 +59,10 @@ func ValidateResponseResult(protocol string, root gjson.Result) error {
 		}
 		var toolErr error
 		message.Get("tool_calls").ForEach(func(_, call gjson.Result) bool {
+			if strings.TrimSpace(call.Get("id").String()) == "" || strings.TrimSpace(call.Get("function.name").String()) == "" {
+				toolErr = fmt.Errorf("上游 Chat 工具缺少调用 ID 或名称")
+				return false
+			}
 			if err := ValidateArguments(call.Get("function.arguments").String(), call.Get("id").String()); err != nil {
 				toolErr = err
 				return false

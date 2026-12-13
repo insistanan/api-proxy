@@ -30,9 +30,14 @@ const makeSkill = (locationKey: string, name: string, overrides: Partial<Managed
 }
 
 describe('createSkillsCatalog', () => {
-  beforeEach(() => { setActivePinia(createPinia()) })
+  let pinia: ReturnType<typeof createPinia>
+  beforeEach(() => {
+    pinia = createPinia()
+    setActivePinia(pinia)
+  })
   afterEach(() => {
-    disposePinia()
+    disposePinia(pinia)
+    setActivePinia(undefined)
     vi.restoreAllMocks()
   })
 

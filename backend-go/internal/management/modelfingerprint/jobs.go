@@ -13,7 +13,7 @@ import (
 	"sync"
 	"time"
 
-	lmfpd "github.com/Ikaleio/lm-detector/sdk/go"
+	lmfpd "github.com/Ikaleio/dubias/sdk/go"
 	"github.com/google/uuid"
 	"insistanan/api-proxy/internal/storage/atomicfile"
 )
@@ -108,7 +108,7 @@ func detectorSDKVersion() string {
 		return ""
 	}
 	for _, dependency := range info.Deps {
-		if dependency.Path == "github.com/Ikaleio/lm-detector/sdk/go" {
+		if dependency.Path == "github.com/Ikaleio/dubias/sdk/go" {
 			if dependency.Replace != nil {
 				return dependency.Replace.Version
 			}

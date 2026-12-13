@@ -287,10 +287,11 @@ func TestSearchLoggingAndActivity(t *testing.T) {
 	defer server.Close()
 
 	s := cm.GetSearchSettings()
+	revision := s.Revision()
 	s.Channels = []config.SearchChannel{
 		{ID: "tvly", Name: "tvly", Provider: "tavily", URL: server.URL, Enabled: true, Auth: "bearer", Key: "tvly-secret-key-1234", Capabilities: []string{"search"}},
 	}
-	if err := cm.UpdateSearchSettings(s, s.Revision()); err != nil {
+	if err := cm.UpdateSearchSettings(s, revision); err != nil {
 		t.Fatal(err)
 	}
 

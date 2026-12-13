@@ -13,7 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	lmfpd "github.com/Ikaleio/lm-detector/sdk/go"
+	lmfpd "github.com/Ikaleio/dubias/sdk/go"
 )
 
 type cachedReference struct {

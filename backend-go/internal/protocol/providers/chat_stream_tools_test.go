@@ -9,7 +9,73 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
+	"insistanan/api-proxy/internal/protocol/types"
 )
+
+func TestChatStreamFinishReasons(t *testing.T) {
+	for _, tc := range []struct{ finish, stop string }{
+		{"stop", "end_turn"}, {"length", "max_tokens"}, {"content_filter", "refusal"}, {"unknown", ""},
+	} {
+		t.Run(tc.finish, func(t *testing.T) {
+			body := `data: {"choices":[{"delta":{"content":"partial"},"finish_reason":"` + tc.finish + `"}]}` + "\n\ndata: [DONE]\n\n"
+			events, failures := collectChatToolStream(t, body)
+			if tc.stop == "" {
+				require.Len(t, failures, 1)
+				require.NotContains(t, events, "event: message_stop")
+			} else {
+				require.Empty(t, failures)
+				require.Contains(t, events, `"stop_reason":"`+tc.stop+`"`)
+			}
+		})
+	}
+}
+
+func TestChatResponseToolsRequireIdentity(t *testing.T) {
+	for _, call := range []string{
+		`{"function":{"name":"read","arguments":"{}"}}`,
+		`{"id":"c","function":{"arguments":"{}"}}`,
+		`{"id":" ","function":{"name":"read","arguments":"{}"}}`,
+		`{"id":"c","function":{"name":" ","arguments":"{}"}}`,
+	} {
+		_, err := (&OpenAIProvider{}).ConvertToClaudeResponse(&types.ProviderResponse{Body: []byte(
+			`{"choices":[{"message":{"tool_calls":[` + call + `]},"finish_reason":"tool_calls"}]}`,
+		)})
+		require.Error(t, err, call)
+	}
+}
+
+func TestChatStreamTools_InvalidIndexNeverExecutes(t *testing.T) {
+	for _, index := range []string{`-1`, `0.5`, `"0"`, `null`} {
+		body := `data: {"choices":[{"delta":{"tool_calls":[{"index":` + index + `,"id":"c","function":{"name":"read","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}` + "\n\ndata: [DONE]\n\n"
+		events, failures := collectChatToolStream(t, body)
+		require.Len(t, failures, 1, index)
+		require.NotContains(t, events, `"type":"tool_use"`, index)
+	}
+}
+
+func TestChatStreamTools_ContentXMLIsIndependentOfToolCall(t *testing.T) {
+	// 合成数据复现上游先返回结构化调用、再在正文中返回 XML 残片的顺序。
+	text := "<parameter name=\"timeout\">900000</parameter>\n</function>\n</tool_call>"
+	encoded, err := json.Marshal(text)
+	require.NoError(t, err)
+	body := "data: " + `{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c","function":{"name":"shell","arguments":"{\"command\":\"pwd\"}"}}]}}]}` + "\n\n" +
+		`data: {"choices":[{"delta":{"content":` + string(encoded) + `}}]}` + "\n\n" +
+		`data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}` + "\n\ndata: [DONE]\n\n"
+	events, failures := collectChatToolStream(t, body)
+	require.Empty(t, failures)
+	var visible strings.Builder
+	for _, line := range strings.Split(events, "\n") {
+		if strings.HasPrefix(line, "data: ") {
+			payload := gjson.Parse(strings.TrimPrefix(line, "data: "))
+			if payload.Get("delta.type").String() == "text_delta" {
+				visible.WriteString(payload.Get("delta.text").String())
+			}
+		}
+	}
+	require.Equal(t, text, visible.String(), "正文中的 XML 不能被猜成另一次工具调用或静默删除")
+	require.Equal(t, 1, strings.Count(events, `"type":"tool_use"`))
+	require.Contains(t, events, `"stop_reason":"tool_use"`)
+}
 
 func TestChatStreamTools_InvalidCallsNeverComplete(t *testing.T) {
 	for _, tc := range []struct {

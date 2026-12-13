@@ -9,7 +9,7 @@ import (
 	"slices"
 	"strings"
 
-	lmfpd "github.com/Ikaleio/lm-detector/sdk/go"
+	lmfpd "github.com/Ikaleio/dubias/sdk/go"
 	"insistanan/api-proxy/internal/infra/config"
 )
 
