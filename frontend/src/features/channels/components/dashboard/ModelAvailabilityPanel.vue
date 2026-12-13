@@ -21,7 +21,7 @@
           </template>
           <UiCard class="p-4 text-sm availability-help">
             <p>每行对应一个渠道下的实际模型，包含配置、真实请求与快捷测试中出现的模型。</p>
-            <p>快捷测试记录按协议、渠道、模型与思考档位分别保存；同类测试展示最近一次结果。性能仅展示实测值，缺少用量时不估算速度。</p>
+            <p>同一协议、渠道、模型和思考档位下，每项测试保留最近一次结果。闪电表示每秒输出的正文 token 数，优先显示「延迟与速度」的实测值，其次显示其他测试中最近测得的速度。</p>
             <p>仅统计真实请求中的上游尝试，不主动测试。参数错误、内容拒绝和客户端取消不计入成功率。</p>
             <p v-if="snapshot">状态参考最近 1 小时，正常需至少 {{ snapshot.minSamples }} 个有效样本且成功率 ≥ 95%。未调用或样本不足时显示未知。</p>
             <p>趋势展示最近 24 个小时桶（含当前小时），灰色为无有效样本。免费池参考这些观测选模型，普通渠道调度不变。</p>
@@ -59,7 +59,7 @@
               <strong>{{ successRate(row.recent) }}</strong>
               <div class="text-xs text-muted-foreground">{{ eligible(row.recent) }} 次有效请求</div>
             </td>
-            <td class="min-w-72"><ModelTestResults :records="row.tests ?? []" /></td>
+            <td class="min-w-56"><ModelTestResults :records="row.tests ?? []" /></td>
             <td>
               <div class="availability-trend" aria-label="每小时请求成功率，灰色表示没有有效样本">
                 <UiTooltip v-for="bucket in row.buckets" :key="bucket.from" :text="bucketText(bucket)" location="top">
