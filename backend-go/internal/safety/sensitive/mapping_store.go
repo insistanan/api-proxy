@@ -2,7 +2,6 @@ package sensitive
 
 import (
 	"context"
-	"crypto/aes"
 	"crypto/cipher"
 	"crypto/hmac"
 	"crypto/rand"
@@ -53,7 +52,7 @@ type MappingStore struct {
 	closed           bool
 	closeOnce        sync.Once
 	purgeInterval    func() time.Duration
-	encKey           [32]byte
+	aead             cipher.AEAD
 	macKey           [32]byte
 	purgeStop        chan struct{}
 	purgeDone        chan struct{}
@@ -81,7 +80,14 @@ func NewMappingStore(dbPath, masterKeyPath string, purgeInterval ...func() time.
 	if err != nil {
 		return nil, err
 	}
-	encKey, macKey := deriveMappingKeys(masterKey)
+	encKey, macKey, err := deriveMappingKeys(masterKey)
+	if err != nil {
+		return nil, err
+	}
+	aead, err := newMappingAEAD(encKey)
+	if err != nil {
+		return nil, err
+	}
 
 	dsn := dbPath + "?_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=busy_timeout(5000)&_pragma=cache_size(-512)"
 	db, err := sql.Open("sqlite", dsn)
@@ -97,7 +103,7 @@ func NewMappingStore(dbPath, masterKeyPath string, purgeInterval ...func() time.
 	store := &MappingStore{
 		db:            db,
 		masterKeyPath: masterKeyPath,
-		encKey:        encKey,
+		aead:          aead,
 		macKey:        macKey,
 		purgeInterval: interval,
 		purgeStop:     make(chan struct{}),
@@ -148,28 +154,6 @@ func loadOrCreateMasterKey(path string) ([]byte, error) {
 		return nil, fmt.Errorf("写入主密钥文件失败: %w", err)
 	}
 	return key, nil
-}
-
-// deriveMappingKeys 用 HKDF-SHA256 从主密钥派生 enc/mac 两把子钥（RFC 5869，
-// salt 固定、info 区分用途；标准库无直接 HKDF，Expand 语义十行实现，不引依赖）。
-func deriveMappingKeys(masterKey []byte) (encKey, macKey [32]byte) {
-	// Extract: PRK = HMAC(salt, IKM)
-	extractor := hmac.New(sha256.New, []byte(hkdfSaltMappingStore))
-	extractor.Write(masterKey)
-	prk := extractor.Sum(nil)
-	// Expand: T(1) = HMAC(PRK, info || 0x01)，T(2) = HMAC(PRK, T(1) || info || 0x02)
-	encKey = hkdfExpandBlock(prk, []byte("enc"))
-	macKey = hkdfExpandBlock(prk, []byte("mac"))
-	return encKey, macKey
-}
-
-func hkdfExpandBlock(prk, info []byte) [32]byte {
-	mac := hmac.New(sha256.New, prk)
-	mac.Write(info)
-	mac.Write([]byte{0x01})
-	var out [32]byte
-	copy(out[:], mac.Sum(nil))
-	return out
 }
 
 func (s *MappingStore) initSchema() error {
@@ -533,10 +517,10 @@ func (s *MappingStore) PlaceholderKey() ([]byte, error) {
 	if len(key) != 32 {
 		return nil, fmt.Errorf("主密钥文件长度非法")
 	}
-	extractor := hmac.New(sha256.New, []byte(hkdfSaltMappingStore))
-	extractor.Write(key)
-	prk := extractor.Sum(nil)
-	derived := hkdfExpandBlock(prk, []byte("placeholder"))
+	derived, err := deriveMappingKey(key, "placeholder")
+	if err != nil {
+		return nil, err
+	}
 	return derived[:], nil
 }
 
@@ -546,35 +530,17 @@ func (s *MappingStore) hmacOriginal(original string) []byte {
 	return mac.Sum(nil)
 }
 
-// encrypt 以 AES-256-GCM 加密，输出 nonce || ciphertext||tag。
+// encrypt 以 AES-256-GCM 加密，由标准库生成随机 nonce 并输出 nonce || ciphertext || tag。
 func (s *MappingStore) encrypt(plaintext []byte) ([]byte, error) {
-	block, err := aes.NewCipher(s.encKey[:])
-	if err != nil {
-		return nil, err
+	if s.aead == nil {
+		return nil, fmt.Errorf("映射加密器未初始化")
 	}
-	gcm, err := cipher.NewGCM(block)
-	if err != nil {
-		return nil, err
-	}
-	nonce := make([]byte, gcm.NonceSize())
-	if _, err := rand.Read(nonce); err != nil {
-		return nil, err
-	}
-	return gcm.Seal(nonce, nonce, plaintext, nil), nil
+	return s.aead.Seal(nil, nil, plaintext, nil), nil
 }
 
 func (s *MappingStore) decrypt(ciphertext []byte) ([]byte, error) {
-	block, err := aes.NewCipher(s.encKey[:])
-	if err != nil {
-		return nil, err
+	if s.aead == nil {
+		return nil, fmt.Errorf("映射加密器未初始化")
 	}
-	gcm, err := cipher.NewGCM(block)
-	if err != nil {
-		return nil, err
-	}
-	if len(ciphertext) < gcm.NonceSize() {
-		return nil, fmt.Errorf("密文长度非法")
-	}
-	nonce, body := ciphertext[:gcm.NonceSize()], ciphertext[gcm.NonceSize():]
-	return gcm.Open(nil, nonce, body, nil)
+	return s.aead.Open(nil, nil, ciphertext, nil)
 }
