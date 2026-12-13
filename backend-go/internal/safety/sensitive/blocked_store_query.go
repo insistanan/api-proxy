@@ -12,8 +12,10 @@ import (
 	"insistanan/api-proxy/internal/storage/sqlitedb"
 )
 
-const blockedLogSelect = `SELECT id, timestamp, api_type, block_type, rule_name,
-	prompt_snippet, command, channel_name, model, request_id, conversation_id, created_at, ai_review_json, command_hash FROM blocked_logs`
+const blockedLogColumns = `id, timestamp, api_type, block_type, rule_name,
+	prompt_snippet, command, channel_name, model, request_id, conversation_id, created_at, ai_review_json, command_hash, hit_count, mask_ref`
+
+const blockedLogSelect = `SELECT ` + blockedLogColumns + ` FROM blocked_logs`
 
 const blockedLogGroupKeySQL = `CASE
 	WHEN conversation_id <> '' THEN 'conversation:' || conversation_id
@@ -84,12 +86,15 @@ func (s *BlockedStore) ListGrouped(ctx context.Context, options BlockedLogListOp
 	// GROUP_CONCAT 的 DISTINCT 聚合产出组内出现过的类型集合；
 	// api_type 与 block_type 均为受限枚举值，不会包含分隔符逗号。
 	queryArgs := append(append([]any(nil), args...), options.PageSize, (options.Page-1)*options.PageSize)
-	rows, err := s.db.QueryContext(ctx, `SELECT `+blockedLogGroupKeySQL+` AS group_key,
-		MAX(timestamp) AS latest_timestamp, MAX(id) AS latest_id, COUNT(*) AS entry_count,
-		GROUP_CONCAT(DISTINCT api_type) AS api_types, GROUP_CONCAT(DISTINCT block_type) AS block_types
+	rows, err := s.db.QueryContext(ctx, `WITH ranked AS (
+		SELECT `+blockedLogGroupKeySQL+` AS group_key, timestamp, id, hit_count, api_type, block_type,
+			ROW_NUMBER() OVER (PARTITION BY `+blockedLogGroupKeySQL+` ORDER BY timestamp DESC, id DESC) AS position
 		FROM blocked_logs`+where+`
-		GROUP BY group_key
-		ORDER BY latest_timestamp DESC, latest_id DESC LIMIT ? OFFSET ?`, queryArgs...)
+	)
+	SELECT group_key, MAX(timestamp) AS latest, MAX(CASE WHEN position = 1 THEN id END) AS latest_id,
+		COUNT(*), SUM(hit_count), GROUP_CONCAT(DISTINCT api_type), GROUP_CONCAT(DISTINCT block_type)
+		FROM ranked GROUP BY group_key
+		ORDER BY latest DESC, latest_id DESC LIMIT ? OFFSET ?`, queryArgs...)
 	if err != nil {
 		return BlockedLogGroupPage{}, fmt.Errorf("查询拦截记录会话失败: %w", err)
 	}
@@ -103,7 +108,7 @@ func (s *BlockedStore) ListGrouped(ctx context.Context, options BlockedLogListOp
 		var latestID int64
 		var latest string
 		var apiTypes, blockTypes string
-		if err := rows.Scan(&group.Key, &latest, &latestID, &group.Count, &apiTypes, &blockTypes); err != nil {
+		if err := rows.Scan(&group.Key, &latest, &latestID, &group.Count, &group.HitCount, &apiTypes, &blockTypes); err != nil {
 			_ = rows.Close()
 			return BlockedLogGroupPage{}, fmt.Errorf("读取拦截记录会话失败: %w", err)
 		}
@@ -261,9 +266,10 @@ func scanBlockedLog(scanner sqlitedb.Scanner) (BlockedLog, error) {
 	var createdAt string
 	var reviewJSON string
 	if err := scanner.Scan(&entry.ID, &timestamp, &entry.APIType, &entry.BlockType, &entry.RuleName,
-		&entry.PromptSnippet, &entry.Command, &entry.ChannelName, &entry.Model, &entry.RequestID, &entry.ConversationID, &createdAt, &reviewJSON, &entry.CommandHash); err != nil {
+		&entry.PromptSnippet, &entry.Command, &entry.ChannelName, &entry.Model, &entry.RequestID, &entry.ConversationID, &createdAt, &reviewJSON, &entry.CommandHash, &entry.HitCount, &entry.MaskRef); err != nil {
 		return BlockedLog{}, err
 	}
+	entry.CanReveal = entry.MaskRef != ""
 	if reviewJSON != "" {
 		if err := json.Unmarshal([]byte(reviewJSON), &entry.AIReview); err != nil {
 			return BlockedLog{}, fmt.Errorf("解析命令 AI 复核记录失败: %w", err)

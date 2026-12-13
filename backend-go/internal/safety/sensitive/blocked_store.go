@@ -70,6 +70,10 @@ type BlockedLog struct {
 	Model          string           `json:"model,omitempty"`
 	RequestID      string           `json:"requestId,omitempty"`
 	ConversationID string           `json:"conversationId,omitempty"`
+	HitCount       int64            `json:"hitCount"`
+	MaskRef        string           `json:"-"`
+	CanReveal      bool             `json:"canReveal"`
+	ContentDigest  [32]byte         `json:"-"`
 	CreatedAt      time.Time        `json:"createdAt"`
 	AIReview       *CommandAIReview `json:"aiReview,omitempty"`
 }
@@ -116,6 +120,7 @@ type BlockedLogGroup struct {
 	ConversationID  string      `json:"conversationId,omitempty"`
 	LatestTimestamp time.Time   `json:"latestTimestamp"`
 	Count           int64       `json:"count"`
+	HitCount        int64       `json:"hitCount"`
 	APITypes        []string    `json:"apiTypes"`
 	BlockTypes      []string    `json:"blockTypes"`
 	LatestLog       *BlockedLog `json:"latestLog,omitempty"`
@@ -164,6 +169,8 @@ func (s *BlockedStore) initSchema() error {
 			model TEXT NOT NULL DEFAULT '',
 			request_id TEXT NOT NULL DEFAULT '',
 			conversation_id TEXT NOT NULL DEFAULT '',
+			repeat_key TEXT NOT NULL DEFAULT '',
+			hit_count INTEGER NOT NULL DEFAULT 1,
 			created_at TEXT NOT NULL
 		)`); err != nil {
 		return fmt.Errorf("初始化拦截记录表失败: %w", err)
@@ -173,7 +180,15 @@ func (s *BlockedStore) initSchema() error {
 		auditTextField{"command", "迁移拦截记录命令字段失败"},
 		auditTextField{"ai_review_json", "迁移命令 AI 复核记录失败"},
 		auditTextField{"command_hash", "迁移命令授权身份失败"},
+		auditTextField{"mask_ref", "迁移脱敏记录引用失败"},
+		auditTextField{"repeat_key", "迁移拦截记录重复键失败"},
 	); err != nil {
+		return err
+	}
+	if _, err := sqlitedb.EnsureColumn(context.Background(), s.db, "blocked_logs", "hit_count", "INTEGER NOT NULL DEFAULT 1"); err != nil {
+		return fmt.Errorf("迁移拦截记录命中次数失败: %w", err)
+	}
+	if err := s.initBlockedRepeats(); err != nil {
 		return err
 	}
 	return s.initStatements("初始化拦截记录表失败",
@@ -182,9 +197,12 @@ func (s *BlockedStore) initSchema() error {
 		`CREATE INDEX IF NOT EXISTS idx_blocked_logs_api_timestamp ON blocked_logs(api_type, timestamp DESC, id DESC)`,
 		`CREATE INDEX IF NOT EXISTS idx_blocked_logs_conversation_timestamp ON blocked_logs(conversation_id, timestamp DESC, id DESC)`,
 		`CREATE INDEX IF NOT EXISTS idx_blocked_logs_unassigned_request ON blocked_logs(request_id) WHERE conversation_id = ''`,
-		`CREATE TRIGGER IF NOT EXISTS blocked_logs_capacity AFTER INSERT ON blocked_logs BEGIN
-			DELETE FROM blocked_logs WHERE id <= NEW.id - 100000;
-		END`,
+		`DROP TRIGGER IF EXISTS blocked_logs_capacity`,
+		`CREATE TRIGGER IF NOT EXISTS blocked_logs_limit AFTER INSERT ON blocked_logs
+			WHEN NEW.id > 100000 AND (SELECT COUNT(*) FROM blocked_logs) > 100000
+			BEGIN
+				DELETE FROM blocked_logs WHERE id = (SELECT id FROM blocked_logs ORDER BY timestamp, id LIMIT 1);
+			END`,
 	)
 }
 
@@ -195,14 +213,20 @@ func (s *BlockedStore) Record(ctx context.Context, entry BlockedLog) (BlockedLog
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	return recordBlockedLog(ctx, entry, func(ctx context.Context, args ...any) (sql.Result, error) {
-		return s.db.ExecContext(ctx, insertBlockedLogSQL, args...)
+	return recordBlockedLog(ctx, entry, func(ctx context.Context, args ...any) *sql.Row {
+		return s.db.QueryRowContext(ctx, insertBlockedLogSQL, args...)
 	})
 }
 
 const insertBlockedLogSQL = `INSERT INTO blocked_logs (
-	timestamp, api_type, block_type, rule_name, prompt_snippet, command, channel_name, model, request_id, conversation_id, created_at, ai_review_json, command_hash
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+	timestamp, api_type, block_type, rule_name, prompt_snippet, command, channel_name, model, request_id, conversation_id, created_at, ai_review_json, command_hash, repeat_key, mask_ref
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(conversation_id, repeat_key) WHERE conversation_id <> '' AND repeat_key <> '' DO UPDATE SET
+	request_id = CASE WHEN excluded.timestamp >= timestamp THEN excluded.request_id ELSE request_id END,
+	mask_ref = CASE WHEN excluded.timestamp >= timestamp THEN excluded.mask_ref ELSE mask_ref END,
+	timestamp = MAX(timestamp, excluded.timestamp),
+	hit_count = hit_count + 1
+RETURNING ` + blockedLogColumns
 
 // RecordBatch 在一个事务内写入完整批次，失败时不保留该批次的部分记录。
 func (s *BlockedStore) RecordBatch(ctx context.Context, entries []BlockedLog) error {
@@ -228,7 +252,7 @@ func (s *BlockedStore) RecordBatch(ctx context.Context, entries []BlockedLog) er
 	}
 	defer statement.Close()
 	for _, entry := range entries {
-		if _, err := recordBlockedLog(ctx, entry, statement.ExecContext); err != nil {
+		if _, err := recordBlockedLog(ctx, entry, statement.QueryRowContext); err != nil {
 			return err
 		}
 	}
@@ -238,7 +262,7 @@ func (s *BlockedStore) RecordBatch(ctx context.Context, entries []BlockedLog) er
 	return nil
 }
 
-func recordBlockedLog(ctx context.Context, entry BlockedLog, execute func(context.Context, ...any) (sql.Result, error)) (BlockedLog, error) {
+func recordBlockedLog(ctx context.Context, entry BlockedLog, query func(context.Context, ...any) *sql.Row) (BlockedLog, error) {
 	entry, err := normalizeBlockedLog(entry)
 	if err != nil {
 		return BlockedLog{}, err
@@ -257,18 +281,14 @@ func recordBlockedLog(ctx context.Context, entry BlockedLog, execute func(contex
 		}
 		reviewJSON = string(encoded)
 	}
-	result, err := execute(ctx,
+	stored, err := scanBlockedLog(query(ctx,
 		entry.Timestamp.Format(blockedLogTimeLayout), entry.APIType, entry.BlockType, entry.RuleName,
-		entry.PromptSnippet, entry.Command, entry.ChannelName, entry.Model, entry.RequestID, entry.ConversationID, entry.CreatedAt.Format(blockedLogTimeLayout), reviewJSON, entry.CommandHash,
-	)
+		entry.PromptSnippet, entry.Command, entry.ChannelName, entry.Model, entry.RequestID, entry.ConversationID, entry.CreatedAt.Format(blockedLogTimeLayout), reviewJSON, entry.CommandHash, blockedLogRepeatKey(entry), entry.MaskRef,
+	))
 	if err != nil {
-		return BlockedLog{}, fmt.Errorf("写入拦截记录失败: %w", err)
+		return BlockedLog{}, fmt.Errorf("写入或更新拦截记录失败: %w", err)
 	}
-	entry.ID, err = result.LastInsertId()
-	if err != nil {
-		return BlockedLog{}, fmt.Errorf("读取拦截记录 ID 失败: %w", err)
-	}
-	return entry, nil
+	return stored, nil
 }
 
 // AssignConversation 将同一 HTTP 请求已经写入的内容安全事件关联到内部会话。
@@ -288,11 +308,9 @@ func (s *BlockedStore) AssignConversation(ctx context.Context, requestID, conver
 	if len([]rune(requestID)) > 256 || len([]rune(conversationID)) > 256 {
 		return fmt.Errorf("关联拦截记录的请求 ID 或会话 ID 不能超过 256 个字符")
 	}
-	if _, err := s.db.ExecContext(ctx, `UPDATE blocked_logs SET conversation_id = ?
-		WHERE request_id = ? AND conversation_id = ''`, conversationID, requestID); err != nil {
-		return fmt.Errorf("关联拦截记录会话失败: %w", err)
-	}
-	return nil
+	return sqlitedb.WithWriteTx(ctx, s.db, "BlockedLogs", func(tx *sql.Tx) error {
+		return assignBlockedLogs(ctx, tx, requestID, conversationID)
+	})
 }
 
 // Delete 删除指定 ID 的拦截记录。
@@ -330,13 +348,13 @@ func (s *BlockedStore) Clear(ctx context.Context) (int64, error) {
 	return count, nil
 }
 
-// Purge 保留 90 天内、最近 10 万次写入范围中的审计记录。
+// Purge 保留 90 天内、最近命中的 10 万条审计记录。
 func (s *BlockedStore) Purge(ctx context.Context) error {
 	if err := s.ensureOpen(); err != nil {
 		return err
 	}
 	cutoff := time.Now().UTC().Add(-90 * 24 * time.Hour).Format(blockedLogTimeLayout)
-	if _, err := s.db.ExecContext(ctx, `DELETE FROM blocked_logs WHERE timestamp < ? OR id <= (SELECT COALESCE(MAX(id), 0) - 100000 FROM blocked_logs)`, cutoff); err != nil {
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM blocked_logs WHERE timestamp < ?`, cutoff); err != nil {
 		return fmt.Errorf("清理内容安全审计历史失败: %w", err)
 	}
 	return nil

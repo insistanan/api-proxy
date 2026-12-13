@@ -38,9 +38,25 @@ func (a *attachedHookPipeline) recordRestoreMiss(ctx context.Context, placeholde
 	return nil
 }
 
-// recordSafetyMatches 写入 mask/audit 模式的内容安全事件。sourceText 是命中
-// 时的原始片段文本（掩码改写之前），hits 携带每个命中规则的原始字节偏移；
-// 凭据命中只落规则名，绝不把明文写入拦截记录。
+type maskAudit struct {
+	source, path, text, kind string
+	matches                  []sensitive.RedactionMatch
+	digest                   segmentDigest
+}
+
+func (p *segmentSafetyPass) recordMasks() error {
+	for i := range p.maskAudits {
+		a := &p.maskAudits[i]
+		segment := SafetySegment{Source: a.source, Path: a.path}
+		if err := recordSafetyMatches(p.ctx, p.metadata, p.recorder, a.kind, config.ContentSafetyModeMask,
+			segment, a.text, a.matches, &a.digest); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// 同一片段每条规则保留一次命中，审计摘要与映射引用分开处理。
 func recordSafetyMatches[T detectedMatch](ctx context.Context, metadata HookContext, recorder BlockedLogRecorder, blockType, mode string, segment SafetySegment, sourceText string, matches []T, digest *segmentDigest) error {
 	if len(matches) == 0 || mode == "" || mode == config.ContentSafetyModeBlock {
 		return nil
@@ -56,7 +72,8 @@ func recordSafetyMatches[T detectedMatch](ctx context.Context, metadata HookCont
 	var safeContext string
 	contextPrepared := false
 	for _, match := range matches {
-		hit := detectionHit(redactionMatch(match), blockType)
+		detected := redactionMatch(match)
+		hit := detectionHit(detected, blockType)
 		if _, exists := seen[hit.rule]; exists {
 			continue
 		}
@@ -81,10 +98,19 @@ func recordSafetyMatches[T detectedMatch](ctx context.Context, metadata HookCont
 			}
 			contextPrepared = true
 		}
+		var ref string
+		if mode == config.ContentSafetyModeMask && metadata.auditBatch != nil {
+			ref = metadata.redactionVault.AuditPlaceholder(detected.Original)
+			if blockType == sensitive.BlockTypeSensitiveInfo {
+				hit.reveal = "[个人信息已脱敏]"
+			}
+		}
 		if err := recordSafetyEvent(ctx, metadata, recorder, eventKey, sensitive.BlockedLog{
 			APIType:        metadata.APIType,
 			BlockType:      blockType,
 			RuleName:       hit.rule,
+			ContentDigest:  contentHash,
+			MaskRef:        ref,
 			PromptSnippet:  fmt.Sprintf("mode=%s source=%s path=%s\n%s", mode, segment.Source, segment.Path, safetySnippetWindowRedacted(safeContext, hit)),
 			ChannelName:    metadata.ChannelName,
 			Model:          metadata.Model,

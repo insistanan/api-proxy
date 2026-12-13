@@ -277,3 +277,93 @@ func TestBlockedStorePersistsCommandAIReview(t *testing.T) {
 	groups, err := store.ListGrouped(context.Background(), BlockedLogListOptions{})
 	require.False(t, err != nil || len(groups.Groups) != 1 || groups.Groups[0].LatestLog == nil || groups.Groups[0].LatestLog.AIReview == nil, "分组代表记录应携带复核信息: %+v err=%v", groups, err)
 }
+
+func TestBlockedStore_RepeatsBeforePagination(t *testing.T) {
+	store := openTestBlockedStore(t)
+	ctx := t.Context()
+	base := time.Now().UTC()
+	entries := make([]BlockedLog, 132)
+	for i := range entries {
+		entries[i] = BlockedLog{
+			Timestamp: base.Add(time.Duration(i) * time.Second), APIType: "responses",
+			BlockType: BlockTypeSensitiveInfo, RuleName: "email", ConversationID: "test",
+			RequestID: strconv.Itoa(i), PromptSnippet: "mode=mask source=user path=input\nsample-" + strconv.Itoa(i%4),
+		}
+	}
+	require.NoError(t, store.RecordBatch(ctx, entries))
+	page, err := store.ListGrouped(ctx, BlockedLogListOptions{})
+	require.NoError(t, err)
+	require.Len(t, page.Groups, 1)
+	require.EqualValues(t, 4, page.Total)
+	require.EqualValues(t, 132, page.Groups[0].HitCount)
+	ids := map[int64]bool{}
+	for n := 1; n <= 2; n++ {
+		part, err := store.ListGroupEntries(ctx, BlockedLogListOptions{Page: n, PageSize: 2}, page.Groups[0].Key)
+		require.NoError(t, err)
+		require.EqualValues(t, 4, part.Total)
+		require.Len(t, part.Logs, 2)
+		for _, entry := range part.Logs {
+			require.False(t, ids[entry.ID])
+			ids[entry.ID] = true
+			require.EqualValues(t, 33, entry.HitCount)
+		}
+	}
+	late := entries[0]
+	late.RequestID, late.ConversationID = "late", ""
+	late.Timestamp = base.Add(time.Hour)
+	_, err = store.Record(ctx, late)
+	require.NoError(t, err)
+	require.NoError(t, store.AssignConversation(ctx, "late", "test"))
+	require.NoError(t, store.AssignConversation(ctx, "late", "other"))
+	older, err := store.Record(ctx, entries[0])
+	require.NoError(t, err)
+	require.EqualValues(t, 35, older.HitCount)
+	require.Equal(t, "late", older.RequestID)
+	page, err = store.ListGrouped(ctx, BlockedLogListOptions{})
+	require.NoError(t, err)
+	require.EqualValues(t, 4, page.Total)
+	require.Equal(t, older.ID, page.Groups[0].LatestLog.ID)
+	require.Equal(t, late.Timestamp, page.Groups[0].LatestTimestamp)
+}
+
+func TestBlockedStore_MigrateRepeatedHistoryOnce(t *testing.T) {
+	store := openTestBlockedStore(t)
+	ctx := t.Context()
+	_, err := store.db.Exec("DROP INDEX idx_blocked_logs_repeat_key")
+	require.NoError(t, err)
+	stamp := time.Now().UTC().Format(blockedLogTimeLayout)
+	for _, mode := range []string{"mask", "block"} {
+		for i := range 2 {
+			_, err = store.db.Exec(`INSERT INTO blocked_logs(timestamp,created_at,conversation_id,request_id,api_type,block_type,prompt_snippet)
+				VALUES(?,?,'legacy',?,'responses','sensitive_info',?)`, stamp, stamp, strconv.Itoa(i), "mode="+mode+" source=user path=input\nsample")
+			require.NoError(t, err)
+		}
+	}
+	for range 2 {
+		require.NoError(t, store.initSchema())
+		page, err := store.ListGrouped(ctx, BlockedLogListOptions{})
+		require.NoError(t, err)
+		require.EqualValues(t, 3, page.Total)
+		require.EqualValues(t, 4, page.Groups[0].HitCount)
+	}
+}
+
+func TestBlockedStore_RepeatsKeepDistinctEvents(t *testing.T) {
+	store := openTestBlockedStore(t)
+	ctx := t.Context()
+	a := BlockedLog{APIType: "chat", BlockType: BlockTypeCredential, ConversationID: "first",
+		PromptSnippet: "mode=audit source=user path=text\n[hidden]", ContentDigest: [32]byte{1}}
+	b, c, d, e := a, a, a, a
+	b.ContentDigest[0] = 2
+	c.ConversationID = "second"
+	d.BlockType = BlockTypeDangerousCmd
+	e.PromptSnippet = "mode=block source=user path=text\n[hidden]"
+	require.NoError(t, store.RecordBatch(ctx, []BlockedLog{a, a, b, c, d, d, e, e}))
+	page, err := store.List(ctx, BlockedLogListOptions{})
+	require.NoError(t, err)
+	require.EqualValues(t, 7, page.Total)
+	require.Error(t, store.RecordBatch(ctx, []BlockedLog{a, {APIType: "invalid"}}))
+	got, err := store.Record(ctx, a)
+	require.NoError(t, err)
+	require.EqualValues(t, 3, got.HitCount)
+}

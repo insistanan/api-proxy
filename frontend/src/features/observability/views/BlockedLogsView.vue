@@ -35,13 +35,11 @@
       :groups="groups"
       :loading="loading"
       :expanded-groups="expandedGroups"
-      :expanded-repeats="expandedRepeats"
       :displayed-entries="displayedEntries"
       :group-details="groupDetails"
       :conversation-decisions="conversationDecisions"
       :updating-decision="updatingDecision"
       @toggle-group="toggleGroup"
-      @toggle-repeat="toggleRepeat"
       @load-more="loadMoreEntries"
       @open-detail="openDetail"
       @reveal-secret="openSecret"
@@ -52,13 +50,13 @@
       <template #footer>
         <footer class="pagination-bar">
           <div class="text-xs tabular-nums text-muted-foreground">
-            {{ totalGroups }} 个会话 · 共 {{ total }} 条 · 第 {{ page }} / {{ pageCount }} 页
+            {{ totalGroups }} 个会话 · 共 {{ total }} 条记录 · 第 {{ page }} / {{ pageCount }} 页
           </div>
           <div class="pagination-bar__controls">
             <UiSelect
               v-model="pageSize"
               :items="pageSizeItems"
-              label="每页"
+              label="每页会话数"
               class="page-size-select"
             />
             <UiPagination
@@ -90,7 +88,7 @@
     <ConfirmDialog
       v-model="deleteDialog"
       title="删除拦截记录"
-      message="确定删除这条拦截记录吗？"
+      :message="deletingLog && deletingLog.hitCount > 1 ? `确定删除这条记录及其累计的 ${deletingLog.hitCount} 次命中吗？` : '确定删除这条拦截记录吗？'"
       confirm-text="删除"
       :loading="deleting"
       @confirm="confirmDelete"
@@ -126,7 +124,7 @@ import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useDebouncedAction } from '@/shared/composables/useDebouncedAction'
 import {
   commandDecisionKey,
-  groupRepeatedBlockedLogs,
+  parseBlockedLogSnippet,
   type BlockedLogGroupDetailState,
   type DisplayedBlockedLogEntry
 } from '@/features/observability/utils/blockedLogPresentation'
@@ -149,35 +147,17 @@ const total = ref(0)
 const totalGroups = ref(0)
 const groups = ref<BlockedLogGroup[]>([])
 const expandedGroups = ref<Set<string>>(new Set())
-const expandedRepeats = ref<Set<string>>(new Set())
 
 const groupDetails = reactive(new Map<string, BlockedLogGroupDetailState>())
 
-// 仅折叠已加载的相同审计片段；原始分页游标与逐条操作仍使用完整记录。
 const displayedEntries = computed(() => {
   const result = new Map<string, DisplayedBlockedLogEntry[]>()
   for (const [key, detail] of groupDetails) {
-    const rows: DisplayedBlockedLogEntry[] = []
-    for (const group of groupRepeatedBlockedLogs(detail.logs)) {
-      const { entry, snippet } = group
-      rows.push({ entry, snippet, repeatKey: group.key, repeatCount: group.entries.length, repeated: false })
-      if (expandedRepeats.value.has(group.key)) {
-        for (const duplicate of group.entries.slice(1)) {
-          rows.push({ entry: duplicate, snippet, repeatKey: group.key, repeatCount: 0, repeated: true })
-        }
-      }
-    }
-    result.set(key, rows)
+    result.set(key, detail.logs.map(entry => ({ entry, snippet: parseBlockedLogSnippet(entry.promptSnippet) })))
   }
   return result
 })
 
-const toggleRepeat = (key: string) => {
-  const next = new Set(expandedRepeats.value)
-  if (next.has(key)) next.delete(key)
-  else next.add(key)
-  expandedRepeats.value = next
-}
 const loading = ref(false)
 const deleting = ref(false)
 const error = ref('')
@@ -212,21 +192,12 @@ const loadLogs = async () => {
     groupBy: 'conversation'
   }, signal), response => {
     groups.value = response.groups || []
-    expandedRepeats.value = new Set()
     total.value = response.total || 0
     totalGroups.value = response.totalGroups || 0
     const visibleKeys = new Set(groups.value.map(group => group.key))
     expandedGroups.value = new Set([...expandedGroups.value].filter(key => visibleKeys.has(key)))
-    for (const key of [...groupDetails.keys()]) {
-      if (!visibleKeys.has(key)) groupDetails.delete(key)
-    }
-    // 筛选条件变化后组内明细可能不再命中，重置为待加载状态。
-    if (expandedGroups.value.size > 0) {
-      for (const key of expandedGroups.value) {
-        groupDetails.set(key, { logs: [], loading: false, error: '', loadedAll: false })
-        void loadEntriesPage(key, true)
-      }
-    }
+    groupDetails.clear()
+    for (const key of expandedGroups.value) void loadEntriesPage(key)
     if (page.value > pageCount.value) {
       page.value = pageCount.value
     }
@@ -262,7 +233,12 @@ const secretLoading = ref(false)
 const secretError = ref('')
 const secretItems = ref<BlockedLogSecret[]>([])
 const secretReads = useLatestLoad(secretLoading)
-watch(secretDialog, open => { if (!open) secretReads.invalidate() }, { flush: 'sync' })
+watch(secretDialog, open => {
+  if (!open) {
+    secretReads.invalidate()
+    secretItems.value = []
+  }
+}, { flush: 'sync' })
 
 const openSecret = (entry: BlockedLogEntry) => {
   secretDialog.value = true
@@ -326,13 +302,16 @@ const confirmClear = async () => {
 
 const isExpanded = (key: string) => expandedGroups.value.has(key)
 
-const loadEntriesPage = async (key: string, reset: boolean) => {
-  if (!isExpanded(key) || !groupDetails.has(key)) return
+const loadEntriesPage = async (key: string) => {
+  if (!isExpanded(key)) return
+  if (!groupDetails.has(key)) {
+    groupDetails.set(key, { logs: [], loading: false, error: '', total: 0 })
+  }
   const detail = groupDetails.get(key)!
   if (detail.loading) return
   detail.loading = true
   detail.error = ''
-  const nextPage = reset ? 1 : Math.floor(detail.logs.length / entryPageSize) + 1
+  const nextPage = Math.floor(detail.logs.length / entryPageSize) + 1
   try {
     const response = await observabilityApi.getBlockedLogGroupEntries({
       apiType: apiType.value,
@@ -345,9 +324,13 @@ const loadEntriesPage = async (key: string, reset: boolean) => {
       pageSize: entryPageSize,
       groupKey: key
     })
-    if (reset) detail.logs = response.logs || []
-    else detail.logs.push(...(response.logs || []))
-    detail.loadedAll = detail.logs.length >= (response.total || 0)
+    if (!response.logs) throw new Error('会话明细缺失，请刷新重试')
+    const loaded = new Set(detail.logs.map(entry => entry.id))
+    if (response.logs.some(entry => loaded.has(entry.id)) || (!response.logs.length && nextPage > 1)) {
+      throw new Error('会话记录已变化，请刷新列表')
+    }
+    detail.logs.push(...response.logs)
+    detail.total = response.total
   } catch (err) {
     detail.error = err instanceof Error ? err.message : '加载会话明细失败'
   } finally {
@@ -363,16 +346,15 @@ const toggleGroup = (key: string) => {
   } else {
     next.add(key)
     if (!groupDetails.has(key)) {
-      groupDetails.set(key, { logs: [], loading: false, error: '', loadedAll: false })
       shouldLoad = true
     }
   }
   expandedGroups.value = next
-  if (shouldLoad) void loadEntriesPage(key, true)
+  if (shouldLoad) void loadEntriesPage(key)
 }
 
 const loadMoreEntries = (key: string) => {
-  void loadEntriesPage(key, false)
+  void loadEntriesPage(key)
 }
 
 // 命令名单按会话与完整命令身份匹配，旧记录没有身份时不能据展示片段授权。

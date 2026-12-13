@@ -562,3 +562,13 @@ func maskKnownText(matcher *maskMatcher, text string) (string, error) {
 	out.WriteString(piece)
 	return out.String(), nil
 }
+
+// AuditPlaceholder 只返回请求内已建立的持久映射引用，不创建映射或授予恢复权限。
+func (v *Vault) AuditPlaceholder(original string) string {
+	if v == nil || v.state.store == nil {
+		return ""
+	}
+	v.mu.RLock()
+	defer v.mu.RUnlock()
+	return v.byOriginal[original]
+}

@@ -4,7 +4,7 @@
       <thead>
         <tr>
           <th class="expand-column"><span class="sr-only">展开状态</span></th>
-          <th>时间</th>
+          <th>最近命中</th>
           <th>会话 / 请求</th>
           <th>入口</th>
           <th>类型 / 规则</th>
@@ -45,7 +45,7 @@
                 <div class="text-xs text-muted-foreground">
                   {{
                     group.conversationId
-                      ? `${group.count} 条记录`
+                      ? `${group.count} 条记录 · 命中 ${group.hitCount} 次`
                       : group.latestLog?.requestId || '旧记录无请求 ID'
                   }}
                 </div>
@@ -105,28 +105,16 @@
             </tr>
             <template v-if="isExpanded(group.key) && groupDetail(group.key)">
               <tr
-                v-for="{ entry, snippet, repeatKey, repeatCount, repeated } in displayedEntries.get(group.key) || []"
+                v-for="{ entry, snippet } in displayedEntries.get(group.key) || []"
                 :key="`${group.key}:${entry.id}`"
                 class="detail-row"
-                :class="{ 'repeat-row': repeated }"
               >
-                <td class="detail-marker">
-                  <UiButton
-                    v-if="repeatCount > 1"
-                    :icon="expandedRepeats.has(repeatKey) ? 'mdi-chevron-down' : 'mdi-chevron-right'"
-                    variant="text"
-                    size="small"
-                    :aria-expanded="expandedRepeats.has(repeatKey)"
-                    :aria-label="`展开或收起已加载的 ${repeatCount} 条相同脱敏片段`"
-                    @click.stop="emit('toggle-repeat', repeatKey)"
-                  />
-                  <span v-else aria-hidden="true"></span>
-                </td>
+                <td class="detail-marker"><span aria-hidden="true"></span></td>
                 <td class="time-cell">{{ formatTime(entry.timestamp) }}</td>
                 <td class="request-id-cell" :title="entry.requestId || ''">
                   <div>{{ entry.requestId || '--' }}</div>
                   <div class="text-xs text-muted-foreground">
-                    {{ repeatCount > 1 ? `相同片段 · 已加载 ${repeatCount} 条` : '请求 ID' }}
+                    {{ entry.hitCount > 1 ? `最近请求 · 命中 ${entry.hitCount} 次` : '请求 ID' }}
                   </div>
                 </td>
                 <td>
@@ -204,13 +192,14 @@
                     @click.stop="emit('remove-decision', entry)"
                   />
                   <UiButton
-                    v-if="canRevealSecret(entry)"
+                    v-if="entry.canReveal"
                     variant="tonal"
                     size="x-small"
                     color="primary"
                     :aria-label="`查看脱敏原文 ${entry.id}`"
                     @click.stop="emit('reveal-secret', entry)"
                   >查看脱敏原文</UiButton>
+                  <span v-else-if="snippet.mode === 'mask'" class="text-xs text-muted-foreground">原文不可用</span>
                   <UiButton
                     v-if="entry.blockType === 'credential' && snippet.path"
                     variant="text"
@@ -245,8 +234,11 @@
                     :loading="groupDetail(group.key)?.loading"
                     @click.stop="emit('load-more', group.key)"
                   >
-                    加载更多（{{ loadedCount(group.key) }} / {{ group.count }}）
+                    {{ groupDetail(group.key)?.error ? '重试' : '加载更多记录' }}
                   </UiButton>
+                  <span v-if="loadedCount(group.key)" class="ml-3 text-xs text-muted-foreground" aria-live="polite">
+                    已显示 {{ loadedCount(group.key) }} / {{ groupDetail(group.key)?.total }} 条记录
+                  </span>
                 </td>
               </tr>
             </template>
@@ -273,7 +265,6 @@ import {
   apiTypeLabel,
   blockTypeColor,
   blockTypeLabel,
-  blockedLogHasHiddenSecret,
   blockedLogSnippetPreview,
   commandDecisionKey,
   formatBlockedLogTime,
@@ -289,7 +280,6 @@ const tableProps = defineProps<{
   groups: BlockedLogGroup[]
   loading: boolean
   expandedGroups: Set<string>
-  expandedRepeats: Set<string>
   displayedEntries: Map<string, DisplayedBlockedLogEntry[]>
   groupDetails: Map<string, BlockedLogGroupDetailState>
   conversationDecisions: Map<string, 'allow' | 'block'>
@@ -297,7 +287,6 @@ const tableProps = defineProps<{
 }>()
 const emit = defineEmits<{
   'toggle-group': [key: string]
-  'toggle-repeat': [key: string]
   'load-more': [key: string]
   'open-detail': [id: number]
   'reveal-secret': [entry: BlockedLogEntry]
@@ -306,14 +295,12 @@ const emit = defineEmits<{
   'remove-decision': [entry: BlockedLogEntry]
 }>()
 
-const canRevealSecret = (entry: BlockedLogEntry) => blockedLogHasHiddenSecret(entry.promptSnippet)
-
 const isExpanded = (key: string) => tableProps.expandedGroups.has(key)
 const groupDetail = (key: string) => tableProps.groupDetails.get(key)
 const loadedCount = (key: string) => tableProps.groupDetails.get(key)?.logs.length || 0
 const hasMoreEntries = (key: string) => {
   const detail = tableProps.groupDetails.get(key)
-  return Boolean(detail && !detail.loadedAll)
+  return Boolean(detail && (detail.error || detail.logs.length < detail.total))
 }
 const formatTime = (value?: string) => formatBlockedLogTime(value)
 const decisionFor = (entry: BlockedLogEntry) =>

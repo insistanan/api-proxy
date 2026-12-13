@@ -181,3 +181,46 @@ type restoreMissFailureRecorder struct{ err error }
 func (r restoreMissFailureRecorder) Record(context.Context, sensitive.BlockedLog) (sensitive.BlockedLog, error) {
 	return sensitive.BlockedLog{}, r.err
 }
+
+func TestMaskedLog_RepeatedRequestsLinkOnlyMatchedValue(t *testing.T) {
+	dir := t.TempDir()
+	manager, err := config.NewConfigManager(filepath.Join(dir, "config.json"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, manager.Close()) })
+	mappings, err := sensitive.NewMappingStore(filepath.Join(dir, "mappings.db"), filepath.Join(dir, "master-key"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, mappings.Close()) })
+	logs, err := sensitive.NewBlockedStore(filepath.Join(dir, "blocked.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, logs.Close()) })
+	settings := manager.GetSettings()
+	settings.ContentSafety.Enabled = true
+	settings.ContentSafety.SensitiveData.Mode = config.ContentSafetyModeMask
+	settings.ContentSafety.SensitiveInfo.Enabled = true
+	settings.ContentSafety.SensitiveInfo.EnabledRules = []string{config.SensitiveInfoRuleEmail}
+	require.NoError(t, manager.UpdateSettings(settings))
+	pipeline := NewContentSafetyPipelineWithMappingStore(manager, logs, nil, mappings)
+	for _, name := range []string{"alpha", "alpha", "beta"} {
+		c := &RequestBinding{Ctx: t.Context()}
+		AttachHookPipeline(c, pipeline, HookContext{APIType: "responses", ConversationID: "test", RedactionScope: "test"})
+		body := `{"input":"contact ` + name + `@example.org"}`
+		req := httptest.NewRequest("POST", "/", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		require.NoError(t, RunAttachedPreRequestHooks(t.Context(), c, req, "primary", "responses"))
+		ClearAttachedSensitiveData(c)
+	}
+	page, err := logs.ListGroupEntries(t.Context(), sensitive.BlockedLogListOptions{}, "conversation:test")
+	require.NoError(t, err)
+	require.EqualValues(t, 2, page.Total)
+	seen := map[string]int64{}
+	for _, row := range page.Logs {
+		require.True(t, row.CanReveal)
+		require.NotContains(t, row.PromptSnippet, "@example.org")
+		lookup, err := mappings.LookupPlaceholder(row.MaskRef)
+		require.NoError(t, err)
+		require.True(t, lookup.Found)
+		seen[lookup.Original] = row.HitCount
+	}
+	const domain = "@example.org"
+	require.Equal(t, map[string]int64{"alpha" + domain: 2, "beta" + domain: 1}, seen)
+}

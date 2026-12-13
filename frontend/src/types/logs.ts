@@ -353,6 +353,8 @@ export type BlockedLogType =
   | 'restore_miss'
 
 export interface BlockedLogEntry {
+  canReveal: boolean
+  hitCount: number
   id: number
   timestamp: string
   apiType: ContentSafetyAPIType
@@ -392,6 +394,7 @@ export interface CommandAIReview {
 }
 
 export interface BlockedLogGroup {
+  hitCount: number
   key: string
   conversationId?: string
   latestTimestamp: string

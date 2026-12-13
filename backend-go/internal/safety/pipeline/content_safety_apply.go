@@ -15,17 +15,18 @@ import (
 // 逐段处理拆为：放行判定 → 敏感词 → 凭据 → 个人信息 → 自定义规则 →
 // 未分类来源末尾校验，每步一个方法，主循环只做编排。
 type segmentSafetyPass struct {
-	ctx      context.Context
-	metadata HookContext
-	snapshot *contentSafetySnapshot
-	recorder BlockedLogRecorder
-	vault    *sensitive.Vault
-	prompts  *[]string
-	skipped  []bool
-	matches  []sensitive.RedactionMatch
-	changed  bool
-	digest   segmentDigest
-	batch    sensitive.MaskBatch
+	ctx        context.Context
+	metadata   HookContext
+	snapshot   *contentSafetySnapshot
+	recorder   BlockedLogRecorder
+	vault      *sensitive.Vault
+	prompts    *[]string
+	skipped    []bool
+	matches    []sensitive.RedactionMatch
+	changed    bool
+	digest     segmentDigest
+	batch      sensitive.MaskBatch
+	maskAudits []maskAudit
 }
 
 // applyContentSafetySegments 对提取出的文本片段依次执行敏感词、凭据、
@@ -54,6 +55,14 @@ func applyContentSafetySegments(
 		}()
 	}
 	pass := newSegmentSafetyPass(ctx, metadata, segments, snapshot, recorder, prompts)
+	if recorder != nil && redactionEnabled {
+		// 先生成映射，再写入审计批次。后续片段阻断时，仍记录之前的命中。
+		defer func() {
+			if err := pass.recordMasks(); err != nil {
+				resultErr = errors.Join(resultErr, err)
+			}
+		}()
+	}
 
 	var originals []string
 	if redactionEnabled {
@@ -236,6 +245,14 @@ func (p *segmentSafetyPass) applyDetection(segment *SafetySegment, kind string, 
 	}
 	if mode == config.ContentSafetyModeMask {
 		p.matches = append(p.matches, matches...)
+		if p.recorder != nil {
+			p.digest.hash(segment.Text)
+			p.maskAudits = append(p.maskAudits, maskAudit{
+				source: segment.Source, path: segment.Path, text: segment.Text, kind: kind,
+				matches: matches, digest: p.digest,
+			})
+		}
+		return nil
 	}
 	return recordSafetyMatches(p.ctx, p.metadata, p.recorder, kind, mode, *segment, segment.Text, matches, &p.digest)
 }

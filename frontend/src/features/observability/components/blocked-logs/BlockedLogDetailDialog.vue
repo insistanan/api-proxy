@@ -5,7 +5,11 @@
     </UiBadge>
     <UiProgress v-if="loading" indeterminate color="primary" />
     <dl v-else-if="selectedLog" class="detail-grid">
-      <dt>时间</dt>
+      <template v-if="selectedLog.hitCount > 1">
+        <dt>累计命中</dt>
+        <dd>{{ selectedLog.hitCount }} 次</dd>
+      </template>
+      <dt>最近命中</dt>
       <dd>{{ formatBlockedLogTime(selectedLog.timestamp) }}</dd>
       <dt>API 类型</dt>
       <dd>{{ apiTypeLabel(selectedLog.apiType) }}</dd>
@@ -15,6 +19,10 @@
         <template v-if="disposition">
           <dt>处置结果</dt>
           <dd>{{ disposition }}</dd>
+        </template>
+        <template v-if="snippet.mode === 'mask' && !selectedLog.canReveal">
+          <dt>脱敏原文</dt>
+          <dd>此记录未关联原文</dd>
         </template>
         <template v-if="revealedSecrets.length">
           <dt>脱敏原文</dt>
@@ -40,7 +48,7 @@
       <dd>{{ selectedLog.channelName || '--' }}</dd>
       <dt>会话 ID</dt>
       <dd class="break-text">{{ selectedLog.conversationId || '--' }}</dd>
-      <dt>请求 ID</dt>
+      <dt>{{ selectedLog.hitCount > 1 ? '最近请求 ID' : '请求 ID' }}</dt>
       <dd class="break-text">{{ selectedLog.requestId || '--' }}</dd>
       <template v-if="selectedLog.aiReview">
         <dt>AI 复核模型</dt>
@@ -79,7 +87,7 @@
     </dl>
     <template #actions>
       <UiButton
-        v-if="selectedLog && canReveal"
+        v-if="selectedLog?.canReveal"
         variant="tonal"
         color="primary"
         :loading="revealing"
@@ -106,7 +114,6 @@ import {
   blockedLogSnippetPreview,
   formatBlockedLogTime,
   isDangerousCmdType,
-  blockedLogHasHiddenSecret,
   parseBlockedLogSnippet,
   ruleLabel
 } from '@/features/observability/utils/blockedLogPresentation'
@@ -116,12 +123,11 @@ const props = defineProps<{ selectedLog: BlockedLogEntry | null; loading: boolea
 const snippet = computed(() => parseBlockedLogSnippet(props.selectedLog?.promptSnippet))
 const dispositionLabels: Record<string, string> = { block: '已阻断', mask: '已脱敏', audit: '仅审计' }
 const disposition = computed(() => dispositionLabels[snippet.value.mode])
-const canReveal = computed(() => blockedLogHasHiddenSecret(props.selectedLog?.promptSnippet))
 const revealedSecrets = ref<BlockedLogSecret[]>([])
 const revealing = ref(false)
 const revealError = ref('')
 
-watch(() => props.selectedLog?.id, () => {
+watch([open, () => props.selectedLog?.id], () => {
   revealedSecrets.value = []
   revealError.value = ''
 })
@@ -133,7 +139,8 @@ const reveal = async () => {
   revealError.value = ''
   try {
     const response = await observabilityApi.revealBlockedLogSecrets(id)
-    revealedSecrets.value = response.secrets || []
+    if (!open.value || id !== props.selectedLog?.id) return
+    revealedSecrets.value = response.secrets
     if (!revealedSecrets.value.length) revealError.value = '这条记录没有可还原的脱敏占位符'
   } catch (error) {
     revealError.value = error instanceof Error ? error.message : '查看脱敏原文失败'

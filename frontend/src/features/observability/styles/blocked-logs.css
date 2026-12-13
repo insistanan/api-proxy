@@ -68,10 +68,6 @@
   @apply [background:color-mix(in_srgb,_var(--surface-variant)_18%,_transparent)];
 }
 
-.repeat-row .request-id-cell {
-  @apply pl-6;
-}
-
 .detail-state-row .detail-state-cell {
   @apply h-11 pl-2!;
 }
@@ -146,7 +142,7 @@
 }
 
 .page-size-select {
-  @apply w-24;
+  @apply w-36;
 }
 
 .dialog-title {
