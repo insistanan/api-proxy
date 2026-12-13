@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createPinia, disposePinia, setActivePinia } from 'pinia'
 import { effectScope } from 'vue'
 import { skillsApi } from '@/api/skills'
 import { createSkillsCatalog } from '@/features/extensions/skills/composables/skillsCatalog'
@@ -29,7 +30,9 @@ const makeSkill = (locationKey: string, name: string, overrides: Partial<Managed
 }
 
 describe('createSkillsCatalog', () => {
+  beforeEach(() => { setActivePinia(createPinia()) })
   afterEach(() => {
+    disposePinia()
     vi.restoreAllMocks()
   })
 
