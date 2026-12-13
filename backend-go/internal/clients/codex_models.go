@@ -13,7 +13,7 @@ import (
 // Codex 模型目录（models.json）管理：
 // - 预设模板 + 少量可调字段生成模型元数据条目（与 DeepSeek 官方 Codex 接入文档的字段保持一致）
 // - 按 slug upsert / delete，保留用户手工写入的未知字段与条目
-// - setDefault 同步 config.toml 根级 model / model_catalog_json / model_reasoning_effort
+// - setDefault 同步 config.toml 根级 model / model_catalog_json / model_reasoning_effort / service_tier
 //
 // Codex（0.144+）对条目的两条硬性约束，违反将导致 Codex 启动失败：
 // - 每个条目必须携带 base_instructions 或 model_messages.instructions_template 之一；
@@ -27,13 +27,14 @@ const (
 	codexRootKeyModel          = "model"
 	codexRootKeyModelCatalog   = "model_catalog_json"
 	codexRootKeyReasoningLevel = "model_reasoning_effort"
+	codexRootKeyServiceTier    = "service_tier"
 
 	codexMaxContextWindowLimit = 100000000
 )
 
 var (
 	codexSlugPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
-	codexRootKeys    = []string{codexRootKeyModel, codexRootKeyModelCatalog, codexRootKeyReasoningLevel}
+	codexRootKeys    = []string{codexRootKeyModel, codexRootKeyModelCatalog, codexRootKeyReasoningLevel, codexRootKeyServiceTier}
 )
 
 type SaveCodexModelCatalogRequest struct {
@@ -43,10 +44,14 @@ type SaveCodexModelCatalogRequest struct {
 	DisplayName           string `json:"displayName"`
 	Description           string `json:"description"`
 	SupportsImage         bool   `json:"supportsImage"`
+	SupportsFast          bool   `json:"supportsFast"`
+	SupportsPersistent    bool   `json:"supportsPersistent"`
 	ContextWindow         int64  `json:"contextWindow"`
 	DefaultReasoningLevel string `json:"defaultReasoningLevel"`
 	ReasoningEffort       string `json:"reasoningEffort"`
 	ClearReasoningEffort  bool   `json:"clearReasoningEffort"`
+	ServiceTier           string `json:"serviceTier"`
+	ClearServiceTier      bool   `json:"clearServiceTier"`
 }
 
 type codexModelUpsertInput struct {
@@ -54,6 +59,8 @@ type codexModelUpsertInput struct {
 	DisplayName           string
 	Description           string
 	SupportsImage         bool
+	SupportsFast          bool
+	SupportsPersistent    bool
 	ContextWindow         int64
 	DefaultReasoningLevel string
 }
@@ -109,6 +116,8 @@ func SaveCodexModelCatalog(ctx context.Context, req SaveCodexModelCatalogRequest
 				DisplayName:           strings.TrimSpace(req.DisplayName),
 				Description:           strings.TrimSpace(req.Description),
 				SupportsImage:         req.SupportsImage,
+				SupportsFast:          req.SupportsFast,
+				SupportsPersistent:    req.SupportsPersistent,
 				ContextWindow:         req.ContextWindow,
 				DefaultReasoningLevel: strings.TrimSpace(req.DefaultReasoningLevel),
 			}, builtin)
@@ -149,7 +158,7 @@ func SaveCodexModelCatalog(ctx context.Context, req SaveCodexModelCatalogRequest
 			return response, clientFileError(err)
 		}
 	case "setDefault":
-		if err := setCodexDefaultModel(ctx, configPath, modelsPath, strings.TrimSpace(req.Slug), req.ReasoningEffort, req.ClearReasoningEffort, req.Revision); err != nil {
+		if err := setCodexDefaultModel(ctx, configPath, modelsPath, strings.TrimSpace(req.Slug), strings.TrimSpace(req.ReasoningEffort), req.ClearReasoningEffort, strings.TrimSpace(req.ServiceTier), req.ClearServiceTier, req.Revision); err != nil {
 			return response, err
 		}
 	}
@@ -187,8 +196,15 @@ func validateCodexModelCatalogRequest(req SaveCodexModelCatalogRequest) error {
 			return newCodexInputError("上下文窗口必须在 1 ~ %d 之间", codexMaxContextWindowLimit)
 		}
 	}
-	if req.ReasoningEffort != "" && req.ClearReasoningEffort {
+	if strings.TrimSpace(req.ReasoningEffort) != "" && req.ClearReasoningEffort {
 		return newCodexInputError("reasoningEffort 与 clearReasoningEffort 不能同时设置")
+	}
+	serviceTier := strings.TrimSpace(req.ServiceTier)
+	if serviceTier != "" && req.ClearServiceTier {
+		return newCodexInputError("serviceTier 与 clearServiceTier 不能同时设置")
+	}
+	if serviceTier != "" && serviceTier != "fast" && serviceTier != "flex" {
+		return newCodexInputError("serviceTier 仅支持 fast / flex")
 	}
 	return nil
 }

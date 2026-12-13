@@ -62,7 +62,7 @@ import UiAlert from '@/shared/ui/feedback/Alert.vue'
 import { operationTitles, searchProviders } from '@/features/channels/utils/searchProviders'
 
 const props = defineProps<{ channel: SearchChannel | null }>()
-const emit = defineEmits<{ close: [] }>()
+const emit = defineEmits<{ close: []; tested: [] }>()
 
 const { copyText } = useClipboard()
 const operation = ref<SearchOperation>('search')
@@ -124,6 +124,7 @@ async function run() {
     if (controller === current) {
       controller = undefined
       running.value = false
+      emit('tested')
     }
   }
 }

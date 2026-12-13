@@ -12,12 +12,12 @@ import (
 	"insistanan/api-proxy/internal/clients/filetxn"
 )
 
-// setCodexDefaultModel 将 config.toml 根级 model / model_catalog_json / model_reasoning_effort
+// setCodexDefaultModel 将 config.toml 根级 model / model_catalog_json / model_reasoning_effort / service_tier
 // 指向目标模型。状态机：
 //   - 目标在 catalog 中：正常写入；顺带补齐缺失的内置条目（替换语义下不补则内置模型失效）
 //   - 目标是内置模型且 catalog 非空：把内置条目并入 catalog 后写入
 //   - 目标是内置模型且 catalog 为空：只写 model 键并移除 model_catalog_json（Codex 直接用内置清单）
-func setCodexDefaultModel(ctx context.Context, configPath, modelsPath, slug, reasoningEffort string, clearReasoningEffort bool, revision string) error {
+func setCodexDefaultModel(ctx context.Context, configPath, modelsPath, slug, reasoningEffort string, clearReasoningEffort bool, serviceTier string, clearServiceTier bool, revision string) error {
 	catalog, err := readCodexModelCatalog(modelsPath)
 	if err != nil {
 		return err
@@ -30,6 +30,11 @@ func setCodexDefaultModel(ctx context.Context, configPath, modelsPath, slug, rea
 	case findErr == nil:
 		if builtinErr == nil {
 			catalogChanged = catalog.syncBuiltinEntries(builtin)
+			if catalogChanged {
+				if syncedMeta, err := catalog.findModel(slug); err == nil {
+					meta = syncedMeta
+				}
+			}
 		}
 	case builtinErr != nil:
 		return findErr
@@ -45,8 +50,32 @@ func setCodexDefaultModel(ctx context.Context, configPath, modelsPath, slug, rea
 			return findErr
 		}
 	}
+	needFast := codexIsFastTierID(serviceTier) && !meta.supportsFast()
+	needPersistent := reasoningEffort == codexPersistentEffort && !meta.supportsPersistent()
+	if needFast || needPersistent {
+		if len(catalog.entries) == 0 {
+			if builtinErr != nil {
+				return fmt.Errorf("获取 Codex 内置模型清单失败: %w", builtinErr)
+			}
+			catalog.syncBuiltinEntries(builtin)
+			catalogChanged = true
+		}
+		patched, err := catalog.enableModelModes(slug, needFast, needPersistent, builtin)
+		if err != nil {
+			return err
+		}
+		if patched {
+			catalogChanged = true
+			if meta, findErr = catalog.findModel(slug); findErr != nil {
+				return findErr
+			}
+		}
+	}
 	if reasoningEffort != "" && !meta.hasEffort(reasoningEffort) {
 		return newCodexInputError("模型 %s 不支持推理档位 %q", slug, reasoningEffort)
+	}
+	if codexIsFastTierID(serviceTier) && !meta.supportsFast() {
+		return newCodexInputError("模型 %s 未启用 Fast 模式", slug)
 	}
 
 	_, configRaw, _, err := readCodexConfig(configPath)
@@ -76,6 +105,16 @@ func setCodexDefaultModel(ctx context.Context, configPath, modelsPath, slug, rea
 		}
 	} else if clearReasoningEffort {
 		if updatedConfig, err = mergeCodexRootKey(updatedConfig, codexRootKeyReasoningLevel, nil); err != nil {
+			return err
+		}
+	}
+	if serviceTier != "" {
+		tier := serviceTier
+		if updatedConfig, err = mergeCodexRootKey(updatedConfig, codexRootKeyServiceTier, &tier); err != nil {
+			return err
+		}
+	} else if clearServiceTier {
+		if updatedConfig, err = mergeCodexRootKey(updatedConfig, codexRootKeyServiceTier, nil); err != nil {
 			return err
 		}
 	}
@@ -116,6 +155,9 @@ func cleanupCodexConfigAfterModelDelete(configRaw []byte, slug string, catalogEm
 			return nil, err
 		}
 		if updated, err = mergeCodexRootKey(updated, codexRootKeyReasoningLevel, nil); err != nil {
+			return nil, err
+		}
+		if updated, err = mergeCodexRootKey(updated, codexRootKeyServiceTier, nil); err != nil {
 			return nil, err
 		}
 	}

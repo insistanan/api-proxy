@@ -61,7 +61,7 @@ func TestRequestQueries_FilterInternalCalls(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	requests := metrics.NewRequestLogStore(store)
 	kinds := []string{
-		"cmd_gate", "llmgate", "skill_translation",
+		"search", "cmd_gate", "llmgate", "skill_translation",
 		"insights_review", "insights_profile", "insights_summary", "insights_persona", "insights_avatar", "insights_chat",
 	}
 	for _, kind := range append([]string{"responses"}, kinds...) {

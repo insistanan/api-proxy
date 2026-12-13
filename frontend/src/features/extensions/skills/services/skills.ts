@@ -37,7 +37,7 @@ export const skillsApi = {
 
   consolidateSkills: apiEndpoint<{ imported: number; duplicates: number; errors?: string[] }>('/skills/consolidate', 'POST'),
 
-  async archiveSkill(locationKey: string, name: string, signal: AbortSignal): Promise<{ archived: boolean }> {
+  async archiveSkill(locationKey: string, name: string, signal?: AbortSignal): Promise<{ archived: boolean }> {
     return apiRequest('/skills/archive', { method: 'POST', body: JSON.stringify({ locationKey, name }), signal })
   },
 

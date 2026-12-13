@@ -139,12 +139,14 @@ export interface ClaudeCodeSettings {
   credentialKind: 'authToken' | 'apiKey'
   credentialMasked: string
   credentialPresent: boolean
+  fastMode: boolean
+  skipFastModeOrgCheck: boolean
   modelDefaults: ClaudeCodeModelDefault[]
 }
 
 export interface SaveClaudeCodeSettings extends Pick<
   ClaudeCodeSettings,
-  'baseUrl' | 'credentialKind' | 'modelDefaults' | 'revision'
+  'baseUrl' | 'credentialKind' | 'fastMode' | 'skipFastModeOrgCheck' | 'modelDefaults' | 'revision'
 > {
   credentialAction: 'keep' | 'replace' | 'remove'
   credential?: string
@@ -162,6 +164,8 @@ export interface CodexCatalogModel {
   displayName: string
   description: string
   supportsImage: boolean
+  supportsFast: boolean
+  supportsPersistent: boolean
   contextWindow: number
   defaultReasoningLevel: string
   reasoningLevels: string[]
@@ -190,6 +194,7 @@ export interface CodexSettings {
   model: string
   modelCatalogJson: string
   modelReasoningEffort: string
+  serviceTier: string
   catalogModels: CodexCatalogModel[]
   /** 动态获取的 Codex 内置模型清单（codex debug models） */
   builtinModels: CodexCatalogModel[]
@@ -214,12 +219,18 @@ export interface SaveCodexModelCatalog {
   displayName?: string
   description?: string
   supportsImage?: boolean
+  supportsFast?: boolean
+  supportsPersistent?: boolean
   contextWindow?: number
   defaultReasoningLevel?: string
   /** setDefault 可选：写入根级 model_reasoning_effort */
   reasoningEffort?: string
   /** setDefault 可选：删除根级 model_reasoning_effort，与 reasoningEffort 互斥 */
   clearReasoningEffort?: boolean
+  /** setDefault 可选：写入根级 service_tier（如 fast） */
+  serviceTier?: string
+  /** setDefault 可选：删除根级 service_tier，与 serviceTier 互斥 */
+  clearServiceTier?: boolean
 }
 
 // ============== pi-agent 配置管理类型 ==============

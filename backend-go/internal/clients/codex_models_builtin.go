@@ -65,6 +65,37 @@ func (b *codexBuiltinCatalog) modelMessages() (json.RawMessage, error) {
 	return fallback, nil
 }
 
+// persistentMessages 从内置清单中提取 Persistent 模式所需的指令字段
+// （persistent_instructions / persistent_turn_budget），随本地 Codex 版本动态获取，不硬编码。
+func (b *codexBuiltinCatalog) persistentMessages() map[string]json.RawMessage {
+	if b == nil {
+		return nil
+	}
+	var fallback map[string]json.RawMessage
+	for _, entry := range b.entries {
+		var wrapper struct {
+			ModelMessages map[string]json.RawMessage `json:"model_messages"`
+		}
+		if err := json.Unmarshal(entry, &wrapper); err != nil || len(wrapper.ModelMessages) == 0 {
+			continue
+		}
+		extracted := map[string]json.RawMessage{}
+		for _, key := range []string{"persistent_instructions", "persistent_turn_budget"} {
+			raw, ok := wrapper.ModelMessages[key]
+			if ok && len(bytes.TrimSpace(raw)) > 0 && !bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+				extracted[key] = append(json.RawMessage(nil), raw...)
+			}
+		}
+		if len(extracted) == 2 {
+			return extracted
+		}
+		if len(extracted) > 0 && fallback == nil {
+			fallback = extracted
+		}
+	}
+	return fallback
+}
+
 // builtinViews 输出内置清单视图（含 visibility=hide 条目，展示与否由前端决定）。
 func (b *codexBuiltinCatalog) builtinViews() []CodexModelView {
 	views := make([]CodexModelView, 0, len(b.entries))

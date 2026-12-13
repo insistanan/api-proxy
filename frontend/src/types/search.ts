@@ -1,3 +1,6 @@
+import type { TimeWindowStats } from '@/types/channel'
+import type { ActivitySegment } from '@/types/metrics'
+
 export type SearchOperation = 'search' | 'read'
 export type SearchProvider = 'deepseek' | 'exa' | 'tavily' | 'brave' | 'searxng' | 'custom'
 
@@ -59,4 +62,26 @@ export interface SearchTestResult {
 export interface SearchConfig extends SearchDefaults {
   revision: string
   channels: SearchChannel[]
+}
+
+export interface SearchChannelActivity {
+  channelId: string
+  running: number
+  limit: number
+  queued: number
+  cooldownUntil?: number
+  segments?: Pick<ActivitySegment, 'requestCount' | 'successCount' | 'failureCount'>[]
+  rpm?: number
+  timeWindows?: {
+    '15m': TimeWindowStats
+    '1h': TimeWindowStats
+    '6h': TimeWindowStats
+    '24h': TimeWindowStats
+  }
+  avgDurationMs?: number
+  lastUsedAt?: string
+}
+
+export interface SearchActivityResponse {
+  channels: Record<string, SearchChannelActivity>
 }

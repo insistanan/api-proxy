@@ -69,7 +69,7 @@ func GetRequestLogs(store *metrics.RequestLogStore) gin.HandlerFunc {
 func validateLogQuery(c *gin.Context, stats bool) bool {
 	choices := map[string][]string{
 		"type": {
-			"messages", "responses", "gemini", "chat", "images", "embeddings", "decisions",
+			"messages", "responses", "gemini", "chat", "images", "embeddings", "decisions", "search",
 			"cmd_gate", "llmgate", "skill_translation",
 			"insights_review", "insights_profile", "insights_summary", "insights_persona", "insights_avatar", "insights_chat",
 		},

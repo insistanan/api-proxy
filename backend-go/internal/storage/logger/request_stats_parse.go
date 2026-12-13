@@ -144,10 +144,16 @@ func (r *parsedRequestStatRow) modelLabel() string {
 }
 
 func (r *parsedRequestStatRow) statusLabel() string {
-	if r.status != "" {
+	switch r.status {
+	case "success":
+		return "completed"
+	case "error":
+		return "failed"
+	case "":
+		return "unknown"
+	default:
 		return r.status
 	}
-	return "unknown"
 }
 
 func (r *parsedRequestStatRow) isError() bool {

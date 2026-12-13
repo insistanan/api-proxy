@@ -21,7 +21,7 @@
       <p v-for="item in explanations" :key="item.id"><strong>{{ item.title }}：</strong>{{ reasons[item.id] }}</p>
     </div>
     <AppDialog v-model="settings" :cancel-action="closeSettings" title="搜索设置" size="lg">
-      <SearchLibrary v-if="settings" ref="library" />
+      <SearchLibrary v-if="settings" ref="library" embedded />
     </AppDialog>
   </section>
 </template>
@@ -132,7 +132,13 @@ async function search() {
       await run('deep', selectedIds.value ?? [])
     }
   } catch (e) {
-    if (!signal.aborted) error.value = (stage.value.includes('精排') ? '精排失败，保留初步结果。' : '') + (e instanceof Error ? e.message : String(e))
+    if (signal.aborted) return
+    const detail = e instanceof Error ? e.message : String(e)
+    if (stage.value.includes('精排')) {
+      warning.value = [warning.value, `已保留初步结果。${detail}`].filter(Boolean).join(' ')
+    } else {
+      error.value = detail
+    }
   } finally {
     if (controller === request) { loading.value = false; controller = undefined }
   }

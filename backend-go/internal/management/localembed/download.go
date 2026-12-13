@@ -25,6 +25,7 @@ type Model struct {
 	Revision           string `json:"revision"`
 	Size               int64  `json:"size"`
 	Installed          bool   `json:"installed"`
+	Partial            bool   `json:"partial"`
 	weights, tokenizer file
 }
 type file struct {
@@ -39,6 +40,8 @@ var catalog = []Model{
 	{ID: "all-MiniLM-L6-v2", Language: "英文", Description: "轻量英文短句匹配", Dimensions: 384, Revision: "751bff37182d3f1213fa05d7196b954e230abad9", weights: file{22972370, "afdb6f1a0e45b715d0bb9b11772f032c399babd23bfc31fed1c170afc848bdb1"}, tokenizer: file{711661, "da0e79933b9ed51798a3ae27893d3c5fa4a201126cef75586296df9b4d2c62a0"}},
 }
 
+var modelFiles = []string{"ready", "tokenizer.json", "model_quantized.onnx", "tokenizer.json.part", "model_quantized.onnx.part"}
+
 func (m *Manager) Models() ([]Model, error) {
 	out := append([]Model(nil), catalog...)
 	for i, v := range out {
@@ -48,6 +51,16 @@ func (m *Manager) Models() ([]Model, error) {
 			return nil, err
 		}
 		out[i].Installed = string(b) == v.Revision
+		if !out[i].Installed {
+			for _, name := range modelFiles {
+				if _, err := os.Stat(filepath.Join(m.root, v.ID, name)); err == nil {
+					out[i].Partial = true
+					break
+				} else if !os.IsNotExist(err) {
+					return nil, err
+				}
+			}
+		}
 	}
 	return out, nil
 }
@@ -77,6 +90,7 @@ func (m *Manager) Install(ctx context.Context, id string, mirror bool, report Pr
 		return err
 	}
 	var done int64
+	report("下载 "+id, 0, v.weights.size+v.tokenizer.size)
 	for _, asset := range []struct {
 		path string
 		file
@@ -117,6 +131,7 @@ func fetch(ctx context.Context, url, path string, want file, report func(int64))
 		return err
 	}
 	if pos < want.size {
+		report(pos)
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 		if err != nil {
 			return err
@@ -139,6 +154,7 @@ func fetch(ctx context.Context, url, path string, want file, report func(int64))
 		switch res.StatusCode {
 		case 200:
 			pos = 0
+			report(pos)
 			mode |= os.O_TRUNC
 		case 206:
 			if !strings.HasPrefix(res.Header.Get("Content-Range"), fmt.Sprintf("bytes %d-", pos)) {

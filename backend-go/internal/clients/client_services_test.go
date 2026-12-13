@@ -115,3 +115,51 @@ func TestSkillTranslationService_UsesInjectedRedactor(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, original, current)
 }
+
+func TestClaudeCodeSettings_FastModeRoundTrip(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", dir)
+	path := filepath.Join(dir, "settings.json")
+	require.NoError(t, os.WriteFile(path, []byte(`{"custom":"keep","env":{"ANTHROPIC_AUTH_TOKEN":"secret-token"}}`), 0600))
+
+	view, err := clients.GetClaudeCodeSettings()
+	require.NoError(t, err)
+	require.False(t, view.FastMode)
+	require.False(t, view.SkipFastModeOrgCheck)
+
+	_, err = clients.SaveClaudeCodeSettings(clients.SaveClaudeCodeSettingsRequest{
+		Revision:             view.Revision,
+		BaseURL:              "https://proxy.example",
+		CredentialKind:       "authToken",
+		CredentialAction:     "keep",
+		FastMode:             true,
+		SkipFastModeOrgCheck: true,
+	})
+	require.NoError(t, err)
+
+	raw, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.Contains(t, string(raw), `"fastMode": true`)
+	require.Contains(t, string(raw), `"CLAUDE_CODE_SKIP_FAST_MODE_ORG_CHECK": "1"`)
+	require.Contains(t, string(raw), `"custom": "keep"`)
+
+	view, err = clients.GetClaudeCodeSettings()
+	require.NoError(t, err)
+	require.True(t, view.FastMode)
+	require.True(t, view.SkipFastModeOrgCheck)
+
+	_, err = clients.SaveClaudeCodeSettings(clients.SaveClaudeCodeSettingsRequest{
+		Revision:             view.Revision,
+		BaseURL:              "https://proxy.example",
+		CredentialKind:       "authToken",
+		CredentialAction:     "keep",
+		FastMode:             false,
+		SkipFastModeOrgCheck: false,
+	})
+	require.NoError(t, err)
+
+	raw, err = os.ReadFile(path)
+	require.NoError(t, err)
+	require.NotContains(t, string(raw), `"fastMode"`)
+	require.NotContains(t, string(raw), `CLAUDE_CODE_SKIP_FAST_MODE_ORG_CHECK`)
+}

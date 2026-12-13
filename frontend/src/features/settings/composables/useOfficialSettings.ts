@@ -53,6 +53,9 @@ export function useOfficialSettings(id: OfficialId, saving: Ref<boolean>, reload
     current.searchId = ''
     current.readId = ''
     current.model = useLocal && defaults.models.length === 1 ? defaults.models[0] : ''
+    if (id === 'web-research' && useLocal && !current.saveDir?.trim() && defaults.researchDir) {
+      current.saveDir = defaults.researchDir
+    }
     models.value = useLocal ? defaults.models : []
     sources.value = undefined
     notice.value = null

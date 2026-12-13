@@ -32,6 +32,7 @@ type Profile struct {
 	Reads         int      `json:"reads"`
 	Seconds       int      `json:"seconds"`
 	SaveSources   bool     `json:"saveSources"`
+	SaveDir       string   `json:"saveDir"`
 }
 type Edit struct {
 	Profile
@@ -39,8 +40,9 @@ type Edit struct {
 	HasKey   bool   `json:"hasKey"`
 }
 type Local struct {
-	URL, Key string
-	Models   []string
+	URL, Key    string
+	Models      []string
+	ResearchDir string
 }
 
 func profilePath(id string) (string, error) {
@@ -73,6 +75,9 @@ func load(id string, local Local) (Profile, []byte, error) {
 		p.URL, p.Key = local.URL, local.Key
 		if id == "generate-image" && p.Model == "" && len(local.Models) == 1 {
 			p.Model = local.Models[0]
+		}
+		if id == "web-research" && strings.TrimSpace(p.SaveDir) == "" && local.ResearchDir != "" {
+			p.SaveDir = local.ResearchDir
 		}
 	}
 	return p, raw, nil
@@ -120,6 +125,23 @@ func Resolve(id string, local Local, input Edit) (Profile, []byte, error) {
 				return Profile{}, nil, errors.New("首选渠道必须在允许范围内")
 			}
 		}
+		p.SaveDir = strings.TrimSpace(p.SaveDir)
+		if p.SaveDir == "" && p.Local && local.ResearchDir != "" {
+			p.SaveDir = local.ResearchDir
+		}
+		if p.SaveDir != "" {
+			if strings.ContainsAny(p.SaveDir, "\r\n\x00") {
+				return Profile{}, nil, errors.New("资料保存目录路径不能包含控制字符")
+			}
+			if !filepath.IsAbs(p.SaveDir) {
+				return Profile{}, nil, errors.New("资料保存目录请填写绝对路径")
+			}
+			cleaned := filepath.Clean(p.SaveDir)
+			if cleaned == filepath.Dir(cleaned) {
+				return Profile{}, nil, errors.New("资料保存目录不能设为文件系统根目录")
+			}
+			p.SaveDir = cleaned
+		}
 	}
 	return p, raw, nil
 }
@@ -152,7 +174,7 @@ func Refresh(id string, local Local) error {
 	if err := json.Unmarshal(raw, &prev); err != nil {
 		return err
 	}
-	if prev.Key == p.Key && prev.URL == p.URL && prev.Model == p.Model {
+	if prev.Key == p.Key && prev.URL == p.URL && prev.Model == p.Model && prev.SaveDir == p.SaveDir {
 		return nil
 	}
 	return Save(id, local, Edit{Profile: p, Revision: filetxn.Revision(raw)})

@@ -31,3 +31,12 @@ func (cm *ConfigManager) ChannelAdmission(upstream *UpstreamConfig) []UpstreamAd
 	}
 	return result
 }
+
+func (cm *ConfigManager) SearchAdmission(ch SearchChannel) upstreamcontrol.State {
+	controller := cm.readSnapshot().admission
+	if controller == nil {
+		return upstreamcontrol.State{}
+	}
+	state, _ := controller.State(ch.identity())
+	return state
+}

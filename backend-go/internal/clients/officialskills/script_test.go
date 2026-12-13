@@ -31,8 +31,13 @@ func TestOfficialScripts(t *testing.T) {
 		}
 		switch {
 		case body["operation"] == "capabilities":
-			_, _ = w.Write([]byte(`{"maxResults":10,"channels":[{"id":"sample","capabilities":["search","read"]}]}`))
+			_, _ = w.Write([]byte(`{"maxResults":10,"channels":[{"id":"sample","capabilities":["search","read"],"filters":["domains","from","to"]}]}`))
 		case r.URL.Path == "/v1/search" && body["channelId"] == "sample":
+			if body["language"] != nil {
+				w.WriteHeader(400)
+				_, _ = w.Write([]byte(`{"error":{"code":"invalid_request","message":"当前搜索渠道不支持参数 language"}}`))
+				return
+			}
 			_, _ = w.Write([]byte(`{"results":[{"title":"sample","url":"https://example.org"}]}`))
 		case r.URL.Path == "/v1/search/read" && body["channelId"] == "sample":
 			_, _ = w.Write([]byte(`{"document":{"content":"sample"}}`))
@@ -43,12 +48,18 @@ func TestOfficialScripts(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	local := Local{server.URL, "test-only", []string{"demo"}}
+	researchDir := filepath.Join(user, "Research")
+	local := Local{server.URL, "test-only", []string{"demo"}, researchDir}
 	for _, pkg := range Catalog {
 		edit, err := View(pkg.ID, local)
 		require.NoError(t, err)
 		require.Empty(t, edit.Key)
 		edit.Searches = 1
+		if pkg.ID == "web-research" {
+			edit.Language = "zh"
+			edit.SaveSources = true
+			require.Equal(t, researchDir, edit.SaveDir)
+		}
 		require.NoError(t, Save(pkg.ID, local, edit))
 		require.Error(t, Save(pkg.ID, local, edit))
 		files, err := pkg.Files()
@@ -69,6 +80,13 @@ func TestOfficialScripts(t *testing.T) {
 	require.Contains(t, run(web, "providers"), "sample")
 	require.Contains(t, run(web, "search", "--query", "term", "--run", "topic"), "example.org")
 	require.Contains(t, run(web, "read", "--url", "https://example.org", "--run", "topic"), "sample")
+	searchDoc, err := os.ReadFile(filepath.Join(researchDir, "topic", "search-1.md"))
+	require.NoError(t, err)
+	require.Contains(t, string(searchDoc), "# 搜索：term")
+	require.Contains(t, string(searchDoc), "https://example.org")
+	readDoc, err := os.ReadFile(filepath.Join(researchDir, "topic", "read-1.md"))
+	require.NoError(t, err)
+	require.Contains(t, string(readDoc), "sample")
 	img := "generate-image/scripts/generate.mjs"
 	require.Contains(t, run(img, "--prompt", "test", "--project", user), "images")
 	images, err := os.ReadDir(filepath.Join(user, "temp", "images"))
@@ -81,7 +99,7 @@ func TestOfficialConnectionRefresh(t *testing.T) {
 	user := t.TempDir()
 	t.Setenv("USERPROFILE", user)
 	t.Setenv("HOME", user)
-	local := Local{"http://localhost:3100", "first", nil}
+	local := Local{"http://localhost:3100", "first", nil, filepath.Join(user, "Research")}
 	for _, p := range Catalog {
 		require.NoError(t, Refresh(p.ID, local))
 		view, err := View(p.ID, local)

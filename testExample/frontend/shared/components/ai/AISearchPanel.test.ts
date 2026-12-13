@@ -35,7 +35,7 @@ it('无向量时只查全文，精排失败保留候选，清空后恢复完整�
     await nextTick()
     expect(searcher).toHaveBeenCalledTimes(1)
     click('搜索')
-    await vi.waitFor(() => expect(host.textContent).toContain('模型不可用'))
+    await vi.waitFor(() => expect(host.textContent).toContain('已保留初步结果。模型不可用'))
     expect(searcher.mock.calls[searcher.mock.calls.length - 1]?.[0]).toMatchObject({ mode: 'deep', candidates: ['item'] })
     expect(selected.value).toEqual(['item'])
     host.querySelector<HTMLButtonElement>('[aria-label="清空"]')!.click()

@@ -47,6 +47,24 @@
     <UiCard :inert="editorBusy || reloadRequired" class="settings-card agent-config-panel mt-5">
       <div class="agent-config-panel-header">
         <div>
+          <h2 class="agent-config-panel-title">Fast 模式</h2>
+          <div class="agent-config-panel-subtitle">控制全局 fastMode 开关；关闭时不限制会话内使用 /fast 临时开启。</div>
+        </div>
+      </div>
+      <hr class="border-0 border-t border-border" />
+      <div class="p-4 flex flex-wrap items-center gap-x-6 gap-y-2">
+        <UiSwitch v-model="fastMode" label="开启 Fast 模式" hint="写入 fastMode = true" />
+        <UiSwitch
+          v-model="skipFastModeOrgCheck"
+          label="跳过代理组织检查"
+          hint="写入 CLAUDE_CODE_SKIP_FAST_MODE_ORG_CHECK = 1，经代理使用令牌认证时建议开启"
+        />
+      </div>
+    </UiCard>
+
+    <UiCard :inert="editorBusy || reloadRequired" class="settings-card agent-config-panel mt-5">
+      <div class="agent-config-panel-header">
+        <div>
           <h2 class="agent-config-panel-title">模型族与上下文</h2>
           <div class="agent-config-panel-subtitle">为空时不会写入对应环境变量，Claude Code 将使用自身默认模型。每个模型族可独立勾选 1M 上下文。</div>
         </div>
@@ -88,6 +106,7 @@ import UiCard from '@/shared/ui/card/Card.vue'
 import UiCheckbox from '@/shared/ui/check/Checkbox.vue'
 import UiRadio from '@/shared/ui/check/Radio.vue'
 import UiRadioGroup from '@/shared/ui/check/RadioGroup.vue'
+import UiSwitch from '@/shared/ui/check/Switch.vue'
 import UiBadge from '@/shared/ui/feedback/Badge.vue'
 import UiInput from '@/shared/ui/field/Input.vue'
 import UiTooltip from '@/shared/ui/overlay/Tooltip.vue'
@@ -108,6 +127,8 @@ const {
   value: credential, masked: credentialMasked, present: credentialPresent, action: credentialAction,
   load: loadCredential, update: updateCredential, clear: clearCredential
 } = useCredentialDraft()
+const fastMode = ref(false)
+const skipFastModeOrgCheck = ref(false)
 const modelDefaults = ref<ClaudeCodeModelDefault[]>([])
 
 const importing = ref(false)
@@ -122,13 +143,23 @@ const familyColor = (family: string) => familyColors[family] ?? 'default'
 
 const editor = useClientConfig({
   read: clientConfigApi.getClaudeCodeSettings,
-  draft: () => [baseUrl.value, credentialKind.value, credential.value, credentialAction.value, modelDefaults.value],
+  draft: () => [
+    baseUrl.value,
+    credentialKind.value,
+    credential.value,
+    credentialAction.value,
+    fastMode.value,
+    skipFastModeOrgCheck.value,
+    modelDefaults.value
+  ],
   otherBusy: () => connecting.value || importing.value,
   loadError: '加载 Claude Code 配置失败',
   apply(loaded) {
     baseUrl.value = loaded.baseUrl
     credentialKind.value = loaded.credentialKind
     loadCredential(loaded.credentialPresent, loaded.credentialMasked)
+    fastMode.value = loaded.fastMode
+    skipFastModeOrgCheck.value = loaded.skipFastModeOrgCheck
     modelDefaults.value = loaded.modelDefaults.map(item => ({ ...item }))
     preview()
   }
@@ -174,6 +205,8 @@ const saveSettings = () => save(async current => {
     credentialKind: credentialKind.value,
     credentialAction: credentialAction.value,
     credential: credential.value,
+    fastMode: fastMode.value,
+    skipFastModeOrgCheck: skipFastModeOrgCheck.value,
     modelDefaults: modelDefaults.value
   })
   return `Claude Code 配置已保存到 ${response.path}`

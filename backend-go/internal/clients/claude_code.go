@@ -18,15 +18,17 @@ var claudeCodeSettingsMu sync.Mutex
 var claudeCodeModelFamilies = []string{"FABLE", "OPUS", "SONNET", "HAIKU"}
 
 type ClaudeCodeSettingsResponse struct {
-	Revision          string                       `json:"revision"`
-	Path              string                       `json:"path"`
-	Exists            bool                         `json:"exists"`
-	JSONC             bool                         `json:"jsonc"`
-	BaseURL           string                       `json:"baseUrl"`
-	CredentialKind    string                       `json:"credentialKind"`
-	CredentialMasked  string                       `json:"credentialMasked"`
-	CredentialPresent bool                         `json:"credentialPresent"`
-	ModelDefaults     []ClaudeCodeModelDefaultView `json:"modelDefaults"`
+	Revision             string                       `json:"revision"`
+	Path                 string                       `json:"path"`
+	Exists               bool                         `json:"exists"`
+	JSONC                bool                         `json:"jsonc"`
+	BaseURL              string                       `json:"baseUrl"`
+	CredentialKind       string                       `json:"credentialKind"`
+	CredentialMasked     string                       `json:"credentialMasked"`
+	CredentialPresent    bool                         `json:"credentialPresent"`
+	FastMode             bool                         `json:"fastMode"`
+	SkipFastModeOrgCheck bool                         `json:"skipFastModeOrgCheck"`
+	ModelDefaults        []ClaudeCodeModelDefaultView `json:"modelDefaults"`
 }
 
 type ClaudeCodeModelDefaultView struct {
@@ -37,19 +39,26 @@ type ClaudeCodeModelDefaultView struct {
 }
 
 type SaveClaudeCodeSettingsRequest struct {
-	Revision         string                       `json:"revision"`
-	BaseURL          string                       `json:"baseUrl"`
-	CredentialKind   string                       `json:"credentialKind"`
-	CredentialAction string                       `json:"credentialAction"`
-	Credential       string                       `json:"credential"`
-	ModelDefaults    []SaveClaudeCodeModelDefault `json:"modelDefaults"`
+	Revision             string                       `json:"revision"`
+	BaseURL              string                       `json:"baseUrl"`
+	CredentialKind       string                       `json:"credentialKind"`
+	CredentialAction     string                       `json:"credentialAction"`
+	Credential           string                       `json:"credential"`
+	FastMode             bool                         `json:"fastMode"`
+	SkipFastModeOrgCheck bool                         `json:"skipFastModeOrgCheck"`
+	ModelDefaults        []SaveClaudeCodeModelDefault `json:"modelDefaults"`
 }
 
 type SaveClaudeCodeModelDefault = ClaudeCodeModelDefaultView
 
-// claudeCode1MSuffix 是 Claude Code 客户端识别 1M 上下文的模型名后缀。
-// 写入 ANTHROPIC_DEFAULT_{FAMILY}_MODEL 时追加；读取时反向剥离以还原 supports1M 标记。
-const claudeCode1MSuffix = "[1m]"
+const (
+	// claudeCode1MSuffix 是 Claude Code 客户端识别 1M 上下文的模型名后缀。
+	// 写入 ANTHROPIC_DEFAULT_{FAMILY}_MODEL 时追加；读取时反向剥离以还原 supports1M 标记。
+	claudeCode1MSuffix = "[1m]"
+
+	claudeCodeFastModeKey             = "fastMode"
+	claudeCodeSkipFastModeOrgCheckEnv = "CLAUDE_CODE_SKIP_FAST_MODE_ORG_CHECK"
+)
 
 // parseClaudeCode1MSuffix 从模型名中识别 [1m] 后缀，返回去后缀的模型名与是否支持 1M。
 func parseClaudeCode1MSuffix(model string) (string, bool) {
@@ -73,15 +82,17 @@ func GetClaudeCodeSettings() (ClaudeCodeSettingsResponse, error) {
 	env := objectValue(root["env"])
 	credentialKind, credential := claudeCodeCredential(env)
 	return ClaudeCodeSettingsResponse{
-		Revision:          filetxn.Revision(raw),
-		Path:              path,
-		Exists:            raw != nil,
-		JSONC:             isJSONC(raw),
-		BaseURL:           codec.StringValue(env["ANTHROPIC_BASE_URL"]),
-		CredentialKind:    credentialKind,
-		CredentialMasked:  maskOpenCodeSecret(credential),
-		CredentialPresent: credential != "",
-		ModelDefaults:     claudeCodeModelDefaults(env),
+		Revision:             filetxn.Revision(raw),
+		Path:                 path,
+		Exists:               raw != nil,
+		JSONC:                isJSONC(raw),
+		BaseURL:              codec.StringValue(env["ANTHROPIC_BASE_URL"]),
+		CredentialKind:       credentialKind,
+		CredentialMasked:     maskOpenCodeSecret(credential),
+		CredentialPresent:    credential != "",
+		FastMode:             claudeCodeFastMode(root),
+		SkipFastModeOrgCheck: claudeCodeEnvTruthy(env[claudeCodeSkipFastModeOrgCheckEnv]),
+		ModelDefaults:        claudeCodeModelDefaults(env),
 	}, nil
 }
 
@@ -106,6 +117,11 @@ func resolveClaudeCodeSettingsPath() string {
 
 func readClaudeCodeSettings(path string) (map[string]any, []byte, error) {
 	return readClientJSONC(path, "配置根节点必须是 JSON 对象", func(root map[string]any) error {
+		if value, exists := root[claudeCodeFastModeKey]; exists {
+			if _, ok := value.(bool); !ok {
+				return fmt.Errorf("%s 必须是布尔值", claudeCodeFastModeKey)
+			}
+		}
 		if value, exists := root["env"]; exists {
 			env, ok := value.(map[string]any)
 			if !ok {
@@ -119,6 +135,20 @@ func readClaudeCodeSettings(path string) (map[string]any, []byte, error) {
 		}
 		return nil
 	})
+}
+
+func claudeCodeFastMode(root map[string]any) bool {
+	enabled, _ := root[claudeCodeFastModeKey].(bool)
+	return enabled
+}
+
+func claudeCodeEnvTruthy(raw any) bool {
+	switch strings.ToLower(strings.TrimSpace(codec.StringValue(raw))) {
+	case "1", "true":
+		return true
+	default:
+		return false
+	}
 }
 
 func validateClaudeCodeRequest(req SaveClaudeCodeSettingsRequest) error {

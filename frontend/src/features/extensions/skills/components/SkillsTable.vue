@@ -21,7 +21,21 @@
               @update:model-value="toggleSelectAllVisible"
             />
           </th>
-          <th scope="col">Skill</th>
+          <th scope="col">
+            <button
+              type="button"
+              class="skill-lang-header"
+              :title="displayLanguage === 'zh' ? '当前显示中文，点击切换为英文' : '当前显示英文，点击切换为中文'"
+              :aria-label="displayLanguage === 'zh' ? 'Skill，当前中文，点击切换为英文显示' : 'Skill，当前英文，点击切换为中文显示'"
+              @click="displayLanguage = displayLanguage === 'zh' ? 'en' : 'zh'"
+            >
+              <span>Skill</span>
+              <span class="skill-lang-pill">
+                <UiIcon icon="mdi-swap-horizontal" size="x-small" />
+                {{ displayLanguage === 'zh' ? '中' : 'EN' }}
+              </span>
+            </button>
+          </th>
           <th scope="col">来源</th>
           <th scope="col">状态</th>
           <th scope="col">启用 Agent</th>
@@ -33,7 +47,7 @@
         <tr v-if="!loading && filteredSkills.length === 0">
           <td colspan="7" class="text-center text-muted-foreground py-10">未发现符合条件的 Skill</td>
         </tr>
-        <tr v-for="skill in visibleSkills" :key="`${skill.locationKey}:${skill.name}`">
+        <tr v-for="skill in visibleSkills" :key="mergeCopies ? skill.name : `${skill.locationKey}:${skill.name}`">
           <td class="select-cell">
             <UiCheckbox
               :model-value="isNameSelected(skill.name)"
@@ -99,9 +113,9 @@ v-if="mergeCopies && (grouped.get(skill.name)?.length ?? 0) > 1" type="button"
             }}</UiBadge>
           </td>
           <td class="agent-toggles-cell">
-            <div v-if="skill.locationKey === 'project'">
+            <div v-if="canManageAgents(skill)">
               <button
-type="button" class="toggle-targets text-left text-sm text-primary"
+                type="button" class="toggle-targets text-left text-sm text-primary"
                 :aria-expanded="expanded.has(skill.name)" @click="toggleTargets(skill.name)">
                 {{ expanded.has(skill.name) ? '收起' : '展开' }}客户端 · 已启用 {{ managedAgentItems.filter(agent => isAgentEnabled(skill.name, agent.key)).length }}
               </button>
@@ -113,16 +127,22 @@ type="button" class="toggle-targets text-left text-sm text-primary"
                   :disabled="!!togglingKey || loading || !!catalog.error.value"
                   :aria-pressed="isAgentEnabled(skill.name, agent.key)"
                   class="agent-toggle-chip rounded-control border border-input px-2 text-xs disabled:opacity-60"
-                  :class="isAgentCopyMissing(skill.name, agent.key) ? 'text-warning' : isAgentEnabled(skill.name, agent.key) ? 'bg-primary text-primary-foreground' : 'text-muted-foreground'"
-                  :title="isAgentEnabled(skill.name, agent.key) ? `停用 ${agent.label}` : `启用 ${agent.label}，并用项目版本替换同名目录`"
-                  @click="toggleSkillAgent(skill.name, agent.key)"
+                  :class="isAgentCopyMissing(skill.name, agent.key)
+                    ? 'text-warning'
+                    : isAgentEnabled(skill.name, agent.key)
+                      ? 'bg-primary text-primary-foreground border-primary'
+                      : hasUnmanagedAgentCopy(skill.name, agent.key)
+                        ? 'border-dashed border-primary/55 text-foreground'
+                        : 'text-muted-foreground'"
+                  :title="agentToggleTitle(skill, agent)"
+                  @click="toggleSkillAgent(skill, agent.key)"
                 >
                   {{ agent.label }}{{ isAgentCopyMissing(skill.name, agent.key) ? ' · 待补齐' : isAgentEnabled(skill.name, agent.key) ? ' ✓' : '' }}
                 </button>
               </div>
               <p v-if="toggleFailure?.name === skill.name" role="alert" class="mt-1 break-words text-xs text-destructive">{{ toggleFailure.message }}</p>
             </div>
-            <span v-else class="text-xs text-muted-foreground">—</span>
+            <span v-else class="text-xs text-muted-foreground">只读</span>
           </td>
           <td>
             <TooltipButton
@@ -188,6 +208,7 @@ type="button" class="toggle-targets text-left text-sm text-primary"
 
 <script setup lang="ts">
 import { ref } from 'vue'
+import type { ManagedSkill } from '@/types'
 import UiCard from '@/shared/ui/card/Card.vue'
 import UiCheckbox from '@/shared/ui/check/Checkbox.vue'
 import UiPagination from '@/shared/ui/data/Pagination.vue'
@@ -210,6 +231,7 @@ function toggleTargets(name: string) {
 const { catalog, translation } = useSkillsPage()
 const {
   loading,
+  displayLanguage,
   filteredSkills, grouped, mergeCopies,
   visibleSkills,
   skillsPage,
@@ -222,6 +244,9 @@ const {
   managedAgentItems,
   isAgentEnabled,
   isAgentCopyMissing,
+  hasUnmanagedAgentCopy,
+  hasProjectCopy,
+  canManageAgents,
   togglingKey,
   toggleFailure,
   toggleSkillAgent,
@@ -236,6 +261,18 @@ const {
   toggleSelectAllVisible
 } = catalog
 const { translationStates, openSkill, translateSkillFromList } = translation
+
+function agentToggleTitle(skill: ManagedSkill, agent: { key: string; label: string }) {
+  if (isAgentEnabled(skill.name, agent.key)) return `停用 ${agent.label}`
+  if (!hasProjectCopy(skill.name)) {
+    return hasUnmanagedAgentCopy(skill.name, agent.key)
+      ? `归档到项目并将 ${agent.label} 现有副本纳入托管`
+      : `归档到项目并启用 ${agent.label}`
+  }
+  return hasUnmanagedAgentCopy(skill.name, agent.key)
+    ? `${agent.label} 已有本地副本，点击纳入托管并用项目版本同步`
+    : `启用 ${agent.label}，并用项目版本替换同名目录`
+}
 </script>
 
 <style scoped>
@@ -285,6 +322,15 @@ const { translationStates, openSkill, translateSkillFromList } = translation
 }
 .skill-name-button:hover {
   @apply text-primary underline;
+}
+.skill-lang-header {
+  @apply inline-flex items-center gap-1.5 border-0 bg-transparent p-0 text-inherit [font:inherit] cursor-pointer rounded-control transition-colors hover:text-primary;
+}
+.skill-lang-pill {
+  @apply inline-flex items-center gap-0.5 rounded-full border border-border bg-muted/60 px-1.5 py-0.5 text-[11px] font-medium leading-none text-muted-foreground transition-colors;
+}
+.skill-lang-header:hover .skill-lang-pill {
+  @apply border-primary/50 text-primary;
 }
 .skill-description {
   @apply max-w-110 mt-1 line-clamp-2 whitespace-normal leading-5;

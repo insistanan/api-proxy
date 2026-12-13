@@ -1,7 +1,7 @@
 import { useSearchReturn } from '@/shared/composables/useSearchReturn'
 import { runWithBusy } from '@/shared/composables/runWithBusy'
 // 技能目录：列表与位置数据、筛选分页、显示语言切换及列表级操作（同步、导入、开关 Agent、复制、删除）。
-import { computed, ref, watch, type Ref } from 'vue'
+import { computed, ref, shallowRef, watch, type Ref } from 'vue'
 import type { ManagedSkill, SkillLanguage, SkillLocation } from '@/types'
 import { skillsApi } from '@/api/skills'
 import { ApiError } from '@/shared/services/http'
@@ -105,33 +105,69 @@ function createSkillsView(sources: SkillsViewSources) {
       skill.agent, skill.path, skill.group
     ].join(' '))
   ])))
+  const projectSkillByName = computed(() => {
+    const map = new Map<string, ManagedSkill>()
+    for (const skill of skills.value) {
+      if (skill.locationKey === 'project') map.set(skill.name, skill)
+    }
+    return map
+  })
+  const aiRank = computed(() => {
+    if (aiSelectedIds.value === null) return null
+    const exact = new Map<string, number>()
+    const byName = new Map<string, number>()
+    aiSelectedIds.value.forEach((id, index) => {
+      if (!exact.has(id)) exact.set(id, index)
+      const sep = id.indexOf(':')
+      const name = sep >= 0 ? id.slice(sep + 1) : id
+      if (!byName.has(name)) byName.set(name, index)
+    })
+    return { exact, byName }
+  })
+  const compareCopyOrder = (left: ManagedSkill, right: ManagedSkill) => {
+    const byName = left.name.localeCompare(right.name)
+    if (byName !== 0) return byName
+    if (left.locationKey === 'project' && right.locationKey !== 'project') return -1
+    if (right.locationKey === 'project' && left.locationKey !== 'project') return 1
+    return left.agent.localeCompare(right.agent)
+  }
   const matches = computed(() => {
     const keyword = normalizeSearch(query.value)
+    const rank = aiRank.value
     const found = skills.value.filter(
       skill =>
-        (aiSelectedIds.value === null || aiSelectedIds.value.includes(`${skill.locationKey}:${skill.name}`)) &&
+        (rank === null || rank.exact.has(`${skill.locationKey}:${skill.name}`) || rank.byName.has(skill.name)) &&
         (!agentFilter.value || skill.locationKey === agentFilter.value) &&
         (!groupFilter.value || skill.group === groupFilter.value) &&
         (!keyword || searchText.value.get(skill)?.includes(keyword))
     )
-    const rank = new Map(aiSelectedIds.value?.map((id, index) => [id, index]))
-    const position = (skill: ManagedSkill) => rank.get(skill.locationKey + ':' + skill.name) ?? Infinity
-    return rank.size ? found.sort((a,b) => position(a) - position(b)) : found
+    if (rank) {
+      const exactPos = (skill: ManagedSkill) => rank.exact.get(`${skill.locationKey}:${skill.name}`) ?? Infinity
+      const namePos = (skill: ManagedSkill) => rank.byName.get(skill.name) ?? Infinity
+      return found.sort((a, b) => namePos(a) - namePos(b) || exactPos(a) - exactPos(b) || compareCopyOrder(a, b))
+    }
+    return found.sort(compareCopyOrder)
   })
   const mergeCopies = ref(true)
   const grouped = computed(() => {
     const groups = new Map<string, ManagedSkill[]>()
     for (const skill of matches.value) {
       const copies = groups.get(skill.name) ?? []
-      if (skill.locationKey === 'project' && aiSelectedIds.value === null) copies.unshift(skill)
+      if (skill.locationKey === 'project') copies.unshift(skill)
       else copies.push(skill)
       groups.set(skill.name, copies)
     }
     return groups
   })
-  const filteredSkills = computed(() => mergeCopies.value
-    ? Array.from(grouped.value.values(), copies => copies[0]!)
-    : matches.value)
+  const filteredSkills = computed(() => {
+    if (!mergeCopies.value) return matches.value
+    const merged = Array.from(grouped.value.values(), copies => copies[0]!)
+    const rank = aiRank.value
+    if (rank) {
+      return merged.sort((a, b) => (rank.byName.get(a.name) ?? Infinity) - (rank.byName.get(b.name) ?? Infinity) || a.name.localeCompare(b.name))
+    }
+    return merged.sort((a, b) => a.name.localeCompare(b.name))
+  })
   const searchSession = ref(0)
   // 搜索覆盖全部技能，表格只挂载当前页，避免为每条记录同时创建多个浮层和按钮。
   const skillsPage = ref(1)
@@ -167,13 +203,17 @@ function createSkillsView(sources: SkillsViewSources) {
     isAgentEnabled(skillName, agentKey) &&
     !locations.value.find(location => location.key === agentKey)?.error &&
     !listedCopies.value.has(`${agentKey}:${skillName}`)
+  const hasUnmanagedAgentCopy = (skillName: string, agentKey: string) =>
+    !isAgentEnabled(skillName, agentKey) && listedCopies.value.has(`${agentKey}:${skillName}`)
+  const hasProjectCopy = (skillName: string) => projectSkillByName.value.has(skillName)
+  const canManageAgents = (skill: ManagedSkill) => !skill.readOnly || hasProjectCopy(skill.name)
   const displaySkillName = (skill: ManagedSkill) => skillNameInLanguage(skill, displayLanguage.value)
   const displaySkillDescription = (skill: ManagedSkill) => skillDescriptionInLanguage(skill, displayLanguage.value)
 
   return {
     agentOptions, groupOptions, writableLocations, extraInstallLocations, filteredSkills, grouped, mergeCopies, searchSession,
     skillsPage, skillsPageSize, skillsPageCount, visibleSkills, managedAgentItems, isAgentEnabled, isAgentCopyMissing,
-    displaySkillName, displaySkillDescription
+    hasUnmanagedAgentCopy, hasProjectCopy, canManageAgents, displaySkillName, displaySkillDescription
   }
 }
 
@@ -388,19 +428,23 @@ export function createSkillsCatalog() {
   const aiSelectedIds = ref<string[] | null>(null)
   const locations = ref<SkillLocation[]>([])
   const skills = ref<ManagedSkill[]>([])
+  const searchIndexSkills = shallowRef<ManagedSkill[]>([])
   const manifest = ref<Record<string, string[]>>({})
   const managedAgents = ref<string[]>([])
   const selectedSkill = ref<ManagedSkill | null>(null)
   const displayLanguage = ref<SkillLanguage>('zh')
   const view = createSkillsView({ locations, skills, manifest, managedAgents, displayLanguage, query, agentFilter, groupFilter, aiSelectedIds })
-  const { isAgentEnabled } = view
+  const { isAgentEnabled, hasProjectCopy } = view
 
   const reads = useLatestLoad(loading)
-  const loadSkills = () => {
+  const loadSkills = (options: { keepSearch?: boolean } = {}) => {
     error.value = ''
     return reads.run(skillsApi.getSkills, data => {
       locations.value = data.locations
       skills.value = data.skills
+      if (!options.keepSearch || searchIndexSkills.value.length === 0) {
+        searchIndexSkills.value = data.skills
+      }
       manifest.value = data.manifest ?? {}
       managedAgents.value = data.managedAgents ?? []
     }, cause => {
@@ -410,24 +454,36 @@ export function createSkillsCatalog() {
 
   const write = createSkillWriter(loadSkills, showToast)
 
-  const toggleSkillAgent = async (skillName: string, agentKey: string) => {
+  const toggleSkillAgent = async (skill: ManagedSkill, agentKey: string) => {
+    const skillName = skill.name
     const lockKey = `${skillName}:${agentKey}`
     if (togglingKey.value || loading.value || error.value) return
+    const needsArchive = !hasProjectCopy(skillName)
+    if (needsArchive && skill.readOnly) return
     const nextEnabled = !isAgentEnabled(skillName, agentKey)
     togglingKey.value = lockKey
     toggleFailure.value = undefined
+    let archived = false
     try {
+      if (needsArchive) {
+        const archivedRes = await skillsApi.archiveSkill(skill.locationKey, skillName)
+        archived = archivedRes.archived
+      }
       const res = await skillsApi.toggleSkillAgent(skillName, agentKey, nextEnabled)
       manifest.value = res.manifest ?? {}
       const label = AGENT_SHORT_LABELS[agentKey] || agentKey
-      showToast(`${skillName} 已在 ${label} ${nextEnabled ? '启用并同步' : '禁用并移除'}`, 'success')
-      await loadSkills()
+      const prefix = archived ? '已归档到项目并在 ' : '已在 '
+      showToast(`${skillName} ${prefix}${label} ${nextEnabled ? '启用并同步' : '禁用并移除'}`, 'success')
+      await loadSkills({ keepSearch: true })
     } catch (toggleError) {
       const message = toggleError instanceof Error ? toggleError.message : String(toggleError)
       toggleFailure.value = { name: skillName, message: `${AGENT_SHORT_LABELS[agentKey] || agentKey} · ${message}` }
-      if (toggleError instanceof ApiError && toggleError.committed) {
-        showToast(`清单已写入，请核对同步结果。\n${message}`, 'warning')
-        await loadSkills()
+      if (archived || (toggleError instanceof ApiError && toggleError.committed)) {
+        const notice = toggleError instanceof ApiError && toggleError.committed
+          ? `清单已写入，请核对同步结果。\n${message}`
+          : `已归档到项目，但切换 Agent 失败。\n${message}`
+        showToast(notice, 'warning')
+        await loadSkills({ keepSearch: true })
       } else {
         showToast(message, 'error')
       }
@@ -466,7 +522,7 @@ export function createSkillsCatalog() {
 
   return {
     loading, syncing, consolidating, togglingKey, toggleFailure, error, query, agentFilter, groupFilter, locations, skills,
-    selectedSkill, displayLanguage, aiSelectedIds,
+    searchIndexSkills, selectedSkill, displayLanguage, aiSelectedIds,
     ...view,
     loadSkills, toggleSkillAgent, syncManifest, consolidateInstalledSkills, filterByAgent, filterByGroup,
     ...batch,

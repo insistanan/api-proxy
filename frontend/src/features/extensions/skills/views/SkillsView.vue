@@ -3,8 +3,6 @@
     <div :class="!embedded && 'skills-header-sticky'">
       <PageHeader :compact="embedded" title="Skills" description="发现、安装并管理各客户端使用的技能。">
         <OfficialSkills :disabled="batchRunning || translationInProgress" @installed="refresh" />
-        <ExtensionTransfer scope="skills" @restored="loadSkills" />
-        <UiButton variant="outlined" size="small" prepend-icon="mdi-refresh" :loading="loading" @click="refresh">刷新</UiButton>
         <UiButton
           variant="tonal"
           size="small"
@@ -21,19 +19,57 @@
           @click="openImport"
           >本地安装</UiButton
         >
-        <UiButton
-          variant="outlined" size="small" prepend-icon="mdi-cloud-download-outline"
-          :disabled="loading || batchRunning || translationInProgress" @click="updatesDialog = true">检查更新</UiButton>
-        <UiButton variant="outlined" size="small" prepend-icon="mdi-sync" :loading="syncing" @click="syncManifest">同步到 Agent</UiButton>
-        <UiButton
-          variant="outlined" size="small" prepend-icon="mdi-archive-outline" :loading="consolidating"
-          :disabled="batchRunning || translationInProgress" @click="consolidateInstalledSkills">立即收集本机 Skills</UiButton>
-        <UiButton variant="outlined" size="small" prepend-icon="mdi-swap-horizontal" @click="displayLanguage = displayLanguage === 'zh' ? 'en' : 'zh'">
-          {{ displayLanguage === 'zh' ? '切换为英文显示' : '切换为中文显示' }}
-        </UiButton>
-        <UiButton
-          variant="outlined" size="small" prepend-icon="mdi-translate"
-          :disabled="loading || translationInProgress || batchRunning || batchStarting || !batchTargets.length" @click="openBatchTranslation()">批量翻译项目技能</UiButton>
+        <UiButton variant="outlined" size="small" prepend-icon="mdi-refresh" :loading="loading && !togglingKey" @click="refresh">刷新</UiButton>
+        <UiMenu :max-width="240">
+          <template #activator>
+            <UiButton
+              variant="outlined"
+              size="small"
+              prepend-icon="mdi-dots-vertical"
+              :loading="syncing || consolidating"
+              aria-label="更多 Skills 操作"
+              >更多</UiButton
+            >
+          </template>
+          <UiList class="w-52 max-w-full">
+            <UiListItem
+              prepend-icon="mdi-cloud-download-outline"
+              :disabled="loading || batchRunning || translationInProgress"
+              class="data-disabled:pointer-events-none data-disabled:opacity-50"
+              @click="openUpdates"
+              >检查更新</UiListItem
+            >
+            <UiListItem
+              prepend-icon="mdi-sync"
+              :disabled="syncing"
+              class="data-disabled:pointer-events-none data-disabled:opacity-50"
+              @click="syncManifest"
+              >同步到 Agent</UiListItem
+            >
+            <UiListItem
+              prepend-icon="mdi-archive-outline"
+              :disabled="consolidating || batchRunning || translationInProgress"
+              class="data-disabled:pointer-events-none data-disabled:opacity-50"
+              @click="consolidateInstalledSkills"
+              >收集本机 Skills</UiListItem
+            >
+            <UiListItem
+              prepend-icon="mdi-translate"
+              :disabled="loading || translationInProgress || batchRunning || batchStarting || !batchTargets.length"
+              class="data-disabled:pointer-events-none data-disabled:opacity-50"
+              @click="triggerBatchTranslation"
+              >批量翻译项目技能</UiListItem
+            >
+            <hr class="my-1 border-0 border-t border-border" />
+            <UiListItem
+              prepend-icon="mdi-swap-horizontal"
+              :disabled="batchRunning || translationInProgress"
+              class="data-disabled:pointer-events-none data-disabled:opacity-50"
+              @click="openTransfer"
+              >导入导出</UiListItem
+            >
+          </UiList>
+        </UiMenu>
       </PageHeader>
     </div>
 
@@ -50,13 +86,14 @@
       error
     }}</UiAlert>
 
+    <ExtensionTransfer ref="transferDialog" scope="skills" hide-trigger @restored="loadSkills" />
     <SkillUpdatesDialog v-model="updatesDialog" @updated="loadSkills" />
     <SkillsFilterBar>
       <AISearchPanel :key="catalog.searchSession.value" v-model:selected-ids="aiSelectedIds" scope="Skills" :items="aiItems" :searcher="aiApi.search" />
     </SkillsFilterBar>
     <SkillsLocationsPanel />
 
-    <UiProgress v-if="loading" indeterminate color="primary" class="mb-4" />
+    <UiProgress v-if="loading && !togglingKey" indeterminate color="primary" class="mb-4" />
 
     <SkillsTable />
 
@@ -89,6 +126,9 @@ import { computed, ref } from 'vue'
 import UiButton from '@/shared/ui/button/Button.vue'
 import UiAlert from '@/shared/ui/feedback/Alert.vue'
 import UiProgress from '@/shared/ui/feedback/Progress.vue'
+import UiMenu from '@/shared/ui/overlay/Menu.vue'
+import UiList from '@/shared/ui/navigation/List.vue'
+import UiListItem from '@/shared/ui/navigation/ListItem.vue'
 import PageHeader from '@/shared/components/layout/PageHeader.vue'
 import AISearchPanel from '@/shared/components/ai/AISearchPanel.vue'
 import { aiApi } from '@/api/ai'
@@ -122,10 +162,10 @@ import { provideSkillsPage } from '@/features/extensions/skills/composables/skil
 const { catalog, batch, discovery, refresh } = provideSkillsPage()
 const {
   loading,
+  togglingKey,
   error,
   syncing,
   consolidating,
-  displayLanguage,
   aiSelectedIds,
   loadSkills,
   syncManifest,
@@ -140,7 +180,24 @@ const {
 const { openDiscover } = discovery
 const { openBatchTranslation, batchTargets, batchResultDialog } = batch
 const updatesDialog = ref(false)
-const aiItems = computed(() => catalog.skills.value.map(skill => ({
+const transferDialog = ref<InstanceType<typeof ExtensionTransfer>>()
+
+function openUpdates() {
+  if (loading.value || batchRunning.value || translationInProgress.value) return
+  updatesDialog.value = true
+}
+
+function triggerBatchTranslation() {
+  if (loading.value || translationInProgress.value || batchRunning.value || batchStarting.value || !batchTargets.value.length) return
+  openBatchTranslation()
+}
+
+function openTransfer() {
+  if (batchRunning.value || translationInProgress.value) return
+  transferDialog.value?.show()
+}
+
+const aiItems = computed(() => catalog.searchIndexSkills.value.map(skill => ({
   id: `${skill.locationKey}:${skill.name}`,
   title: skill.displayName || skill.name,
   content: [skill.description, skill.translatedDescription, skill.note].filter(Boolean).join('\n'),
@@ -148,7 +205,6 @@ const aiItems = computed(() => catalog.skills.value.map(skill => ({
   group: skill.group,
   category: skill.agent
 })))
-
 </script>
 
 <style scoped>

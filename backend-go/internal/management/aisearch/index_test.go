@@ -118,3 +118,30 @@ func TestChangeDuringBuild(t *testing.T) {
 	_, err = s.Rank(ctx, req, nil, func(context.Context, string, string) (string, error) { return "[]", nil })
 	require.Error(t, err)
 }
+
+func TestRefine_ModelOutput(t *testing.T) {
+	parse := func(answer string) ([]choice, error) {
+		return refine(context.Background(), "提示词", []document{{}, {}}, func(context.Context, string, string) (string, error) {
+			return answer, nil
+		})
+	}
+	const result = `{"selected":[{"id":2,"reason":"更贴合"}]}`
+	for _, answer := range []string{result, "文档匹配结果如下\n" + result, "说明\n```json\n" + result + "\n```\n以上为结果。"} {
+		got, err := parse(answer)
+		require.NoError(t, err)
+		require.Equal(t, []choice{{ID: 2, Reason: "更贴合"}}, got)
+	}
+	got, err := parse(`{"selected":[]}`)
+	require.NoError(t, err)
+	require.Empty(t, got)
+	for _, answer := range []string{
+		"文档原文", result + result, "[" + result + "]", `{"selected":`, `{"selected":null}`,
+		`{"selected":[{"id":3,"reason":"越界"}]}`, `{"selected":[{"id":1,"reason":" "}]}`,
+		`{"selected":[{"id":1,"reason":"匹配"},{"id":1,"reason":"重复"}]}`,
+	} {
+		_, err := parse(answer)
+		require.Error(t, err)
+		require.NotContains(t, err.Error(), "文档原文")
+		require.NotContains(t, err.Error(), "invalid character")
+	}
+}

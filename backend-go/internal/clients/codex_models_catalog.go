@@ -10,6 +10,7 @@ import (
 	"os"
 	"slices"
 	"sort"
+	"strings"
 
 	"insistanan/api-proxy/internal/protocol/codec"
 )
@@ -21,10 +22,38 @@ type codexReasoningLevel struct {
 	Description string `json:"description"`
 }
 
-var codexDefaultReasoningLevels = []codexReasoningLevel{
-	{Effort: "low", Description: "Fast responses with lighter reasoning"},
-	{Effort: "high", Description: "Extra high reasoning depth for complex problems"},
-	{Effort: "max", Description: "Maximum reasoning depth for the hardest problems"},
+type codexServiceTier struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
+}
+
+const (
+	codexPersistentEffort = "persistent"
+	codexFastSpeedTier    = "fast"
+	codexClockToolName    = "clock"
+)
+
+var (
+	codexDefaultReasoningLevels = []codexReasoningLevel{
+		{Effort: "low", Description: "Fast responses with lighter reasoning"},
+		{Effort: "high", Description: "Extra high reasoning depth for complex problems"},
+		{Effort: "max", Description: "Maximum reasoning depth for the hardest problems"},
+	}
+	codexPersistentReasoningLevel = codexReasoningLevel{
+		Effort:      codexPersistentEffort,
+		Description: "Keep working on long-running tasks",
+	}
+	codexFastServiceTier = codexServiceTier{
+		ID:          "priority",
+		Name:        "Fast",
+		Description: "Fast mode",
+	}
+)
+
+func codexIsFastTierID(tier string) bool {
+	normalized := strings.ToLower(strings.TrimSpace(tier))
+	return normalized == "priority" || normalized == "fast"
 }
 
 // codexEntryModelMessages 只解析自定义条目关心的指令字段，其余子结构原样透传。
@@ -84,6 +113,8 @@ type codexCatalogModelEntry struct {
 	Priority                       int                   `json:"priority"`
 	ExperimentalSupportedTools     []string              `json:"experimental_supported_tools"`
 	SupportsSearchTool             bool                  `json:"supports_search_tool"`
+	AdditionalSpeedTiers           []string              `json:"additional_speed_tiers,omitempty"`
+	ServiceTiers                   []codexServiceTier    `json:"service_tiers,omitempty"`
 	DefaultServiceTier             *string               `json:"default_service_tier"`
 	SupportsReasoningSummaries     bool                  `json:"supports_reasoning_summaries"`
 	ModelMessages                  json.RawMessage       `json:"model_messages"`
@@ -104,6 +135,9 @@ type codexModelEntryMeta struct {
 	MaxContextWindow         int64                 `json:"max_context_window"`
 	DefaultReasoningLevel    string                `json:"default_reasoning_level"`
 	SupportedReasoningLevels []codexReasoningLevel `json:"supported_reasoning_levels"`
+	AdditionalSpeedTiers     []string              `json:"additional_speed_tiers"`
+	ServiceTiers             []codexServiceTier    `json:"service_tiers"`
+	DefaultServiceTier       *string               `json:"default_service_tier"`
 	Priority                 int                   `json:"priority"`
 	Visibility               string                `json:"visibility"`
 	SupportsSearchTool       bool                  `json:"supports_search_tool"`
@@ -118,6 +152,24 @@ func (meta codexModelEntryMeta) hasEffort(effort string) bool {
 	return false
 }
 
+func (meta codexModelEntryMeta) supportsFast() bool {
+	for _, tier := range meta.ServiceTiers {
+		if codexIsFastTierID(tier.ID) {
+			return true
+		}
+	}
+	for _, tier := range meta.AdditionalSpeedTiers {
+		if codexIsFastTierID(tier) {
+			return true
+		}
+	}
+	return false
+}
+
+func (meta codexModelEntryMeta) supportsPersistent() bool {
+	return meta.hasEffort(codexPersistentEffort)
+}
+
 func (meta codexModelEntryMeta) view(builtin bool) CodexModelView {
 	levels := make([]string, 0, len(meta.SupportedReasoningLevels))
 	for _, level := range meta.SupportedReasoningLevels {
@@ -128,6 +180,8 @@ func (meta codexModelEntryMeta) view(builtin bool) CodexModelView {
 		DisplayName:           meta.DisplayName,
 		Description:           meta.Description,
 		SupportsImage:         slices.Contains(meta.InputModalities, "image"),
+		SupportsFast:          meta.supportsFast(),
+		SupportsPersistent:    meta.supportsPersistent(),
 		ContextWindow:         meta.ContextWindow,
 		DefaultReasoningLevel: meta.DefaultReasoningLevel,
 		ReasoningLevels:       levels,
@@ -144,6 +198,8 @@ type CodexModelView struct {
 	DisplayName           string   `json:"displayName"`
 	Description           string   `json:"description"`
 	SupportsImage         bool     `json:"supportsImage"`
+	SupportsFast          bool     `json:"supportsFast"`
+	SupportsPersistent    bool     `json:"supportsPersistent"`
 	ContextWindow         int64    `json:"contextWindow"`
 	DefaultReasoningLevel string   `json:"defaultReasoningLevel"`
 	ReasoningLevels       []string `json:"reasoningLevels"`
@@ -239,6 +295,53 @@ func (catalog *codexModelCatalog) findModel(slug string) (codexModelEntryMeta, e
 	return codexModelEntryMeta{}, newCodexInputError("模型 %s 不存在", slug)
 }
 
+// enableModelModes 为目录中指定模型按需补齐 Fast 或 Persistent 能力字段（仅增量开启，不改动其它字段）。
+func (catalog *codexModelCatalog) enableModelModes(slug string, enableFast, enablePersistent bool, builtin *codexBuiltinCatalog) (bool, error) {
+	if !enableFast && !enablePersistent {
+		return false, nil
+	}
+	for index, entry := range catalog.entries {
+		meta, err := codexCatalogEntryMeta(entry)
+		if err != nil {
+			return false, err
+		}
+		if meta.Slug != slug {
+			continue
+		}
+		needFast := enableFast && !meta.supportsFast()
+		needPersistent := enablePersistent && !meta.supportsPersistent()
+		if !needFast && !needPersistent {
+			return false, nil
+		}
+		fields := map[string]json.RawMessage{}
+		if err := json.Unmarshal(entry, &fields); err != nil {
+			return false, newCodexInputError("解析模型 %s 条目失败: %v", slug, err)
+		}
+		if needPersistent {
+			nextLevels, _ := codexReasoningLevelsWithPersistent(meta.SupportedReasoningLevels, true)
+			fields["supported_reasoning_levels"] = codec.MustMarshal(nextLevels)
+			if existingMessages, ok := fields["model_messages"]; ok && len(bytes.TrimSpace(existingMessages)) > 0 && !bytes.Equal(bytes.TrimSpace(existingMessages), []byte("null")) {
+				fields["model_messages"] = mergeCodexPersistentMessages(existingMessages, builtin)
+			}
+			if tools, updated := ensureCodexExperimentalTool(fields["experimental_supported_tools"], codexClockToolName); updated {
+				fields["experimental_supported_tools"] = codec.MustMarshal(tools)
+			}
+		}
+		if needFast {
+			serviceTiers, speedTiers := codexFastTiers(meta.ServiceTiers, meta.AdditionalSpeedTiers, true)
+			fields["service_tiers"] = codec.MustMarshal(serviceTiers)
+			fields["additional_speed_tiers"] = codec.MustMarshal(speedTiers)
+		}
+		encoded, err := json.Marshal(fields)
+		if err != nil {
+			return false, fmt.Errorf("编码模型条目失败: %w", err)
+		}
+		catalog.entries[index] = encoded
+		return true, nil
+	}
+	return false, newCodexInputError("模型 %s 不存在", slug)
+}
+
 func (catalog *codexModelCatalog) modelViews(builtin *codexBuiltinCatalog) []CodexModelView {
 	state, synced := catalog.builtinSyncEntries()
 	views := make([]CodexModelView, 0, len(catalog.entries))
@@ -284,7 +387,13 @@ func (catalog *codexModelCatalog) upsertModel(input codexModelUpsertInput, built
 	if err != nil {
 		return fmt.Errorf("获取指令模板失败: %w", err)
 	}
+	if input.SupportsPersistent {
+		messages = mergeCodexPersistentMessages(messages, builtin)
+	}
 	entry := buildCodexModelEntry(input, messages)
+	if input.DefaultReasoningLevel != "" && !codexReasoningLevelsHas(entry.SupportedReasoningLevels, input.DefaultReasoningLevel) {
+		return newCodexInputError("模型 %s 不支持推理档位 %q", input.Slug, input.DefaultReasoningLevel)
+	}
 	// 统一走 map 序列化，保证多次保存的键序稳定（按字母序）。
 	fields, err := codexEntryFieldMap(entry)
 	if err != nil {
@@ -299,7 +408,8 @@ func (catalog *codexModelCatalog) upsertModel(input codexModelUpsertInput, built
 }
 
 func (catalog *codexModelCatalog) updateModel(index int, meta codexModelEntryMeta, input codexModelUpsertInput, builtin *codexBuiltinCatalog) error {
-	if input.DefaultReasoningLevel != "" && !meta.hasEffort(input.DefaultReasoningLevel) {
+	nextLevels, levelsChanged := codexReasoningLevelsWithPersistent(meta.SupportedReasoningLevels, input.SupportsPersistent)
+	if input.DefaultReasoningLevel != "" && !codexReasoningLevelsHas(nextLevels, input.DefaultReasoningLevel) {
 		return newCodexInputError("模型 %s 不支持推理档位 %q", input.Slug, input.DefaultReasoningLevel)
 	}
 	fields := map[string]json.RawMessage{}
@@ -332,6 +442,25 @@ func (catalog *codexModelCatalog) updateModel(index int, meta codexModelEntryMet
 	}
 	if input.DefaultReasoningLevel != "" {
 		overrides["default_reasoning_level"] = input.DefaultReasoningLevel
+	}
+	if levelsChanged {
+		overrides["supported_reasoning_levels"] = nextLevels
+	}
+	if input.SupportsPersistent {
+		if existingMessages, ok := fields["model_messages"]; ok && len(bytes.TrimSpace(existingMessages)) > 0 && !bytes.Equal(bytes.TrimSpace(existingMessages), []byte("null")) {
+			fields["model_messages"] = mergeCodexPersistentMessages(existingMessages, builtin)
+		}
+		if tools, updated := ensureCodexExperimentalTool(fields["experimental_supported_tools"], codexClockToolName); updated {
+			overrides["experimental_supported_tools"] = tools
+		}
+	}
+	if input.SupportsFast != meta.supportsFast() {
+		serviceTiers, speedTiers := codexFastTiers(meta.ServiceTiers, meta.AdditionalSpeedTiers, input.SupportsFast)
+		overrides["service_tiers"] = serviceTiers
+		overrides["additional_speed_tiers"] = speedTiers
+		if !input.SupportsFast && meta.DefaultServiceTier != nil && codexIsFastTierID(*meta.DefaultServiceTier) {
+			overrides["default_service_tier"] = nil
+		}
 	}
 	for key, value := range overrides {
 		fields[key] = codec.MustMarshal(value)
@@ -421,6 +550,17 @@ func buildCodexModelEntry(input codexModelUpsertInput, messages json.RawMessage)
 	if reasoningLevel == "" {
 		reasoningLevel = "high"
 	}
+	reasoningLevels, _ := codexReasoningLevelsWithPersistent(codexDefaultReasoningLevels, input.SupportsPersistent)
+	tools := []string{}
+	if input.SupportsPersistent {
+		tools = append(tools, codexClockToolName)
+	}
+	var serviceTiers []codexServiceTier
+	var speedTiers []string
+	if input.SupportsFast {
+		serviceTiers = []codexServiceTier{codexFastServiceTier}
+		speedTiers = []string{codexFastSpeedTier}
+	}
 	return codexCatalogModelEntry{
 		Slug:                           input.Slug,
 		PreferWebsockets:               false,
@@ -447,7 +587,7 @@ func buildCodexModelEntry(input codexModelUpsertInput, messages json.RawMessage)
 		DisplayName:                    displayName,
 		Description:                    input.Description,
 		DefaultReasoningLevel:          reasoningLevel,
-		SupportedReasoningLevels:       codexDefaultReasoningLevels,
+		SupportedReasoningLevels:       reasoningLevels,
 		ShellType:                      "shell_command",
 		Visibility:                     "list",
 		MinimalClientVersion:           "0.144.0",
@@ -455,10 +595,116 @@ func buildCodexModelEntry(input codexModelUpsertInput, messages json.RawMessage)
 		AvailabilityNux:                nil,
 		Upgrade:                        nil,
 		Priority:                       99,
-		ExperimentalSupportedTools:     []string{},
+		ExperimentalSupportedTools:     tools,
 		SupportsSearchTool:             false,
+		AdditionalSpeedTiers:           speedTiers,
+		ServiceTiers:                   serviceTiers,
 		DefaultServiceTier:             nil,
 		SupportsReasoningSummaries:     true,
 		ModelMessages:                  messages,
 	}
+}
+
+func codexReasoningLevelsHas(levels []codexReasoningLevel, effort string) bool {
+	for _, level := range levels {
+		if level.Effort == effort {
+			return true
+		}
+	}
+	return false
+}
+
+func codexReasoningLevelsWithPersistent(levels []codexReasoningLevel, enabled bool) ([]codexReasoningLevel, bool) {
+	has := codexReasoningLevelsHas(levels, codexPersistentEffort)
+	if enabled == has {
+		return levels, false
+	}
+	if enabled {
+		next := make([]codexReasoningLevel, 0, len(levels)+1)
+		next = append(next, levels...)
+		next = append(next, codexPersistentReasoningLevel)
+		return next, true
+	}
+	next := make([]codexReasoningLevel, 0, len(levels))
+	for _, level := range levels {
+		if level.Effort != codexPersistentEffort {
+			next = append(next, level)
+		}
+	}
+	return next, true
+}
+
+func codexFastTiers(existingService []codexServiceTier, existingSpeed []string, enabled bool) ([]codexServiceTier, []string) {
+	service := make([]codexServiceTier, 0, len(existingService)+1)
+	hasFastService := false
+	for _, tier := range existingService {
+		if codexIsFastTierID(tier.ID) {
+			if enabled {
+				service = append(service, tier)
+				hasFastService = true
+			}
+			continue
+		}
+		service = append(service, tier)
+	}
+	if enabled && !hasFastService {
+		service = append(service, codexFastServiceTier)
+	}
+
+	speed := make([]string, 0, len(existingSpeed)+1)
+	hasFastSpeed := false
+	for _, tier := range existingSpeed {
+		if codexIsFastTierID(tier) {
+			if enabled {
+				speed = append(speed, tier)
+				hasFastSpeed = true
+			}
+			continue
+		}
+		speed = append(speed, tier)
+	}
+	if enabled && !hasFastSpeed {
+		speed = append(speed, codexFastSpeedTier)
+	}
+	return service, speed
+}
+
+func mergeCodexPersistentMessages(raw json.RawMessage, builtin *codexBuiltinCatalog) json.RawMessage {
+	extra := builtin.persistentMessages()
+	if len(extra) == 0 {
+		return raw
+	}
+	var messages map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &messages); err != nil || messages == nil {
+		return raw
+	}
+	changed := false
+	for key, value := range extra {
+		existing, ok := messages[key]
+		if !ok || len(bytes.TrimSpace(existing)) == 0 || bytes.Equal(bytes.TrimSpace(existing), []byte("null")) {
+			messages[key] = value
+			changed = true
+		}
+	}
+	if !changed {
+		return raw
+	}
+	encoded, err := json.Marshal(messages)
+	if err != nil {
+		return raw
+	}
+	return encoded
+}
+
+func ensureCodexExperimentalTool(raw json.RawMessage, tool string) ([]string, bool) {
+	var tools []string
+	if len(bytes.TrimSpace(raw)) > 0 && !bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+		if err := json.Unmarshal(raw, &tools); err != nil {
+			return nil, false
+		}
+	}
+	if slices.Contains(tools, tool) {
+		return tools, false
+	}
+	return append(tools, tool), true
 }

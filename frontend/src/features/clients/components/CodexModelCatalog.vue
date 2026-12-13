@@ -53,7 +53,8 @@
             class="min-w-0 col-span-12 sm:col-span-4"
             :items="effortOptions"
             label="推理强度"
-            :disabled="catalogBusy || !defaultModel"
+            :hint="defaultPersistentMode ? 'Persistent 模式已接管推理强度' : undefined"
+            :disabled="catalogBusy || !defaultModel || defaultPersistentMode"
           />
           <div class="min-w-0 col-span-12 sm:col-span-3 flex items-end">
             <UiButton
@@ -66,6 +67,20 @@
             >
               {{ defaultDirty ? '写入 config.toml' : '已是当前默认' }}
             </UiButton>
+          </div>
+          <div class="min-w-0 col-span-12 flex flex-wrap items-center gap-x-6 gap-y-2 border-t border-border/60 pt-3">
+            <UiSwitch
+              v-model="defaultFastMode"
+              label="Fast 模式"
+              :hint="defaultFastHint"
+              :disabled="defaultFastDisabled"
+            />
+            <UiSwitch
+              v-model="defaultPersistentMode"
+              label="Persistent 模式"
+              :hint="defaultPersistentHint"
+              :disabled="defaultPersistentDisabled"
+            />
           </div>
         </div>
       </section>
@@ -127,6 +142,8 @@
                   </UiBadge>
                   <UiBadge v-else size="x-small" variant="tonal" color="info">自定义</UiBadge>
                   <UiBadge v-if="model.visibility && model.visibility !== 'list'" size="x-small" variant="tonal" prepend-icon="mdi-eye-off">不在 /models 列表</UiBadge>
+                  <UiBadge v-if="model.supportsFast" size="x-small" variant="tonal" color="warning">Fast</UiBadge>
+                  <UiBadge v-if="model.supportsPersistent" size="x-small" variant="tonal" color="success">Persistent</UiBadge>
                   <UiBadge v-if="settings?.model === model.slug" size="x-small" color="primary" variant="tonal">默认</UiBadge>
                 </div>
                 <div v-if="model.displayName || model.description" class="text-xs text-muted-foreground">
@@ -228,13 +245,15 @@
           </div>
           <UiSelect
             v-model="form.defaultReasoningLevel"
-            class="min-w-0 col-span-12 sm:col-span-3"
+            class="min-w-0 col-span-12 sm:col-span-6"
             :items="formReasoningLevels"
             label="默认推理档位"
             :disabled="!formReasoningLevels.length"
           />
-          <div class="min-w-0 col-span-12 sm:col-span-3 flex items-center">
+          <div class="min-w-0 col-span-12 flex flex-wrap items-center gap-x-6 gap-y-2">
             <UiSwitch v-model="form.supportsImage" label="图片输入" />
+            <UiSwitch v-model="form.supportsFast" label="Fast 模式" hint="开放 /fast 与 service_tier = fast" />
+            <UiSwitch v-model="form.supportsPersistent" label="Persistent 模式" hint="支持长任务持续运行档位" />
           </div>
         </div>
       </AppDialog>
@@ -282,9 +301,17 @@ const emit = defineEmits<{ saved: []; busy: [busy: boolean] }>()
 
 const models = computed(() => props.settings?.catalogModels ?? [])
 
+const PERSISTENT_EFFORT = 'persistent'
+const isFastServiceTier = (tier?: string) => {
+  const normalized = (tier ?? '').trim().toLowerCase()
+  return normalized === 'fast' || normalized === 'priority'
+}
+
 const defaultModel = ref('')
 const defaultEffort = ref('')
-const savedDefault = reactive({ model: '', effort: '' })
+const defaultFastMode = ref(false)
+const defaultPersistentMode = ref(false)
+const savedDefault = reactive({ model: '', effort: '', fastMode: false, persistentMode: false })
 type CatalogRowAction = 'setDefault' | 'resetBuiltin' | 'delete'
 type CatalogWrite = { type: 'upsert' | 'setDefault' | 'syncBuiltin' } | { type: 'row'; action: CatalogRowAction; slug: string }
 const activeWrite = ref<CatalogWrite>()
@@ -311,7 +338,7 @@ const KIND_FILTERS = [
   { title: '自定义', value: 'custom' }
 ] as const
 
-// 新增模型时后端骨架固定支持的推理档位（与后端 codexDefaultReasoningLevels 一致）。
+// 新增模型时后端骨架固定支持的常规推理档位（与后端 codexDefaultReasoningLevels 一致）。
 const CREATE_REASONING_LEVELS = ['low', 'high', 'max']
 // 新增表单默认值。
 const CREATE_DEFAULTS = {
@@ -319,6 +346,8 @@ const CREATE_DEFAULTS = {
   displayName: '',
   description: '',
   supportsImage: true,
+  supportsFast: false,
+  supportsPersistent: false,
   contextWindow: 200000,
   defaultReasoningLevel: 'high'
 }
@@ -343,10 +372,13 @@ const filteredModels = computed(() => {
   })
 })
 
-// 默认模型下拉数据源：内置（visibility=list）在前，自定义条目去重追加；
+// 默认模型下拉数据源：内置（visibility=list）优先取 models.json 中的定制版本，自定义条目去重追加；
 // 内置清单不可用时退回 catalog 全量（含内置复制品），保证下拉可用。
 const selectableModels = computed<CodexCatalogModel[]>(() => {
-  const builtinList = (props.settings?.builtinModels ?? []).filter(model => model.visibility === 'list')
+  const catalogBySlug = new Map(models.value.map(model => [model.slug, model]))
+  const builtinList = (props.settings?.builtinModels ?? [])
+    .filter(model => model.visibility === 'list')
+    .map(model => catalogBySlug.get(model.slug) ?? model)
   const seen = new Set(builtinList.map(model => model.slug))
   const extra = builtinList.length
     ? models.value.filter(model => !model.builtin && !seen.has(model.slug))
@@ -365,16 +397,40 @@ const selectedDefaultModel = computed(() => selectableModels.value.find(model =>
 
 const effortOptions = computed(() => [
   { title: '跟随模型默认', value: '' },
-  ...(selectedDefaultModel.value?.reasoningLevels ?? []).map(level => ({ title: level, value: level }))
+  ...(selectedDefaultModel.value?.reasoningLevels ?? [])
+    .filter(level => level !== PERSISTENT_EFFORT)
+    .map(level => ({ title: level, value: level }))
 ])
 
-const defaultDirty = computed(() => defaultModel.value !== savedDefault.model || defaultEffort.value !== savedDefault.effort)
+const defaultFastSupported = computed(() => !!selectedDefaultModel.value?.supportsFast)
+const defaultPersistentSupported = computed(() => !!selectedDefaultModel.value?.supportsPersistent)
+const defaultFastDisabled = computed(() => catalogBusy.value || !defaultModel.value)
+const defaultPersistentDisabled = computed(() => catalogBusy.value || !defaultModel.value)
+const defaultFastHint = computed(() => {
+  if (!defaultModel.value) return ''
+  if (defaultFastMode.value && !defaultFastSupported.value) return '保存时同步为该模型启用 Fast'
+  return 'service_tier = fast'
+})
+const defaultPersistentHint = computed(() => {
+  if (!defaultModel.value) return ''
+  if (defaultPersistentMode.value && !defaultPersistentSupported.value) return '保存时同步为该模型启用 Persistent'
+  return 'model_reasoning_effort = persistent'
+})
+
+const defaultDirty = computed(() =>
+  defaultModel.value !== savedDefault.model ||
+  defaultFastMode.value !== savedDefault.fastMode ||
+  defaultPersistentMode.value !== savedDefault.persistentMode ||
+  (!defaultPersistentMode.value && defaultEffort.value !== savedDefault.effort)
+)
 
 const editingBuiltin = computed(() => (form.editing ? models.value.find(model => model.slug === form.slug && model.builtin) : undefined))
 
 const formReasoningLevels = computed(() => {
-  if (form.editing) return models.value.find(model => model.slug === form.slug)?.reasoningLevels ?? []
-  return CREATE_REASONING_LEVELS
+  const base = form.editing
+    ? (models.value.find(model => model.slug === form.slug)?.reasoningLevels ?? []).filter(level => level !== PERSISTENT_EFFORT)
+    : CREATE_REASONING_LEVELS
+  return form.supportsPersistent ? [...base, PERSISTENT_EFFORT] : base
 })
 
 const slugError = computed(() => {
@@ -392,25 +448,47 @@ const formValid = computed(() => {
   return form.defaultReasoningLevel !== ''
 })
 
-watch(defaultModel, slug => {
-  const model = selectableModels.value.find(item => item.slug === slug)
-  if (model && !model.reasoningLevels.includes(defaultEffort.value)) {
-    defaultEffort.value = ''
+watch(() => form.supportsPersistent, enabled => {
+  if (!enabled && form.defaultReasoningLevel === PERSISTENT_EFFORT) {
+    form.defaultReasoningLevel = formReasoningLevels.value.includes('high') ? 'high' : (formReasoningLevels.value[0] ?? '')
   }
 })
 
-// 只在 config.toml 的默认模型或推理强度变化时回填下拉，避免其它写入覆盖尚未写入的选择。
+watch(defaultModel, slug => {
+  const model = selectableModels.value.find(item => item.slug === slug)
+  if (!model) return
+  if (defaultEffort.value && !model.reasoningLevels.includes(defaultEffort.value)) {
+    defaultEffort.value = ''
+  }
+  if (!model.supportsFast) {
+    defaultFastMode.value = false
+  }
+  if (!model.supportsPersistent) {
+    defaultPersistentMode.value = false
+  }
+})
+
+// 只在 config.toml 的默认模型、推理强度或服务层级变化时回填下拉，避免其它写入覆盖尚未写入的选择。
 watch(
-  [() => props.settings?.model ?? '', () => props.settings?.modelReasoningEffort ?? ''],
-  ([model, effort]) => {
+  [
+    () => props.settings?.model ?? '',
+    () => props.settings?.modelReasoningEffort ?? '',
+    () => props.settings?.serviceTier ?? '',
+    selectableModels
+  ],
+  ([model, effort, serviceTier]) => {
     if (!props.settings) return
     const preserveDraft = defaultDirty.value
     const current = selectableModels.value.find(item => item.slug === model)
     savedDefault.model = current ? model : ''
-    savedDefault.effort = current?.reasoningLevels.includes(effort) ? effort : ''
+    savedDefault.persistentMode = effort === PERSISTENT_EFFORT
+    savedDefault.effort = effort !== PERSISTENT_EFFORT && current?.reasoningLevels.includes(effort) ? effort : ''
+    savedDefault.fastMode = isFastServiceTier(serviceTier)
     if (preserveDraft) return
     defaultModel.value = savedDefault.model
     defaultEffort.value = savedDefault.effort
+    defaultFastMode.value = savedDefault.fastMode
+    defaultPersistentMode.value = savedDefault.persistentMode
   },
   { immediate: true }
 )
@@ -429,6 +507,8 @@ function openModelForm(model?: CodexCatalogModel) {
     displayName: draft.displayName,
     description: draft.description,
     supportsImage: draft.supportsImage,
+    supportsFast: draft.supportsFast,
+    supportsPersistent: draft.supportsPersistent,
     contextWindow: draft.contextWindow,
     defaultReasoningLevel: draft.defaultReasoningLevel
   })
@@ -479,26 +559,42 @@ const saveModel = () => writeCatalog({ type: 'upsert' }, {
   displayName: form.displayName,
   description: form.description,
   supportsImage: form.supportsImage,
+  supportsFast: form.supportsFast,
+  supportsPersistent: form.supportsPersistent,
   contextWindow: form.contextWindow,
   defaultReasoningLevel: form.defaultReasoningLevel
 }, form.editing ? `已保存 ${form.slug}` : `已新增 ${form.slug}`, closeForm)
 
-const writeDefault = (slug: string, effort: string, operation: CatalogWrite = { type: 'setDefault' }) => {
+const writeDefault = (
+  slug: string,
+  effort: string,
+  fastMode: boolean,
+  persistentMode: boolean,
+  operation: CatalogWrite = { type: 'setDefault' }
+) => {
   const payload: SaveCodexModelCatalog = {
     action: 'setDefault',
     slug,
     revision: props.settings?.catalogRevision ?? ''
   }
-  if (effort) {
-    payload.reasoningEffort = effort
+  const effectiveEffort = persistentMode ? PERSISTENT_EFFORT : effort
+  if (effectiveEffort) {
+    payload.reasoningEffort = effectiveEffort
   } else if (props.settings?.modelReasoningEffort) {
     payload.clearReasoningEffort = true
+  }
+  if (fastMode) {
+    payload.serviceTier = 'fast'
+  } else if (isFastServiceTier(props.settings?.serviceTier)) {
+    payload.clearServiceTier = true
   }
   return writeCatalog(operation, payload, `默认模型已设为 ${slug}`)
 }
 
 const saveDefault = () => {
-  if (defaultModel.value) return writeDefault(defaultModel.value, defaultEffort.value)
+  if (defaultModel.value) {
+    return writeDefault(defaultModel.value, defaultEffort.value, defaultFastMode.value, defaultPersistentMode.value)
+  }
 }
 
 function rowBusy(model: CodexCatalogModel, action: CatalogRowAction) {
@@ -507,8 +603,10 @@ function rowBusy(model: CodexCatalogModel, action: CatalogRowAction) {
 }
 
 const setDefaultTo = (model: CodexCatalogModel) => {
-  const effort = model.reasoningLevels.includes(savedDefault.effort) ? savedDefault.effort : ''
-  return writeDefault(model.slug, effort, { type: 'row', slug: model.slug, action: 'setDefault' })
+  const persistentMode = savedDefault.persistentMode && model.supportsPersistent
+  const effort = !persistentMode && model.reasoningLevels.includes(savedDefault.effort) ? savedDefault.effort : ''
+  const fastMode = savedDefault.fastMode && model.supportsFast
+  return writeDefault(model.slug, effort, fastMode, persistentMode, { type: 'row', slug: model.slug, action: 'setDefault' })
 }
 
 const resetBuiltin = (model: CodexCatalogModel) => {

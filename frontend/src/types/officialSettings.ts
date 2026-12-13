@@ -24,12 +24,14 @@ export interface OfficialSettings {
   reads: number
   seconds: number
   saveSources: boolean
+  saveDir: string
 }
 
 export interface LocalConnection {
   url: string
   hasKey: boolean
   models: string[]
+  researchDir?: string
 }
 
 export interface AvailableSource {

@@ -19,6 +19,8 @@ import (
 // 测试用内置清单种子：模拟 `codex debug models` 的输出条目（含指令模板）。
 const testBuiltinEntrySol = `{"slug":"gpt-5.6-sol","display_name":"GPT-5.6-Sol","context_window":400000,"max_context_window":400000,"default_reasoning_level":"high","supported_reasoning_levels":[{"effort":"low","description":"l"},{"effort":"high","description":"h"},{"effort":"max","description":"m"}],"visibility":"list","priority":1,"supports_search_tool":true,"model_messages":{"instructions_template":"You are Codex."}}`
 
+const testBuiltinEntryAstra = `{"slug":"gpt-6.3-astra","display_name":"GPT-6.3-Astra","context_window":400000,"max_context_window":400000,"default_reasoning_level":"high","supported_reasoning_levels":[{"effort":"low","description":"l"},{"effort":"high","description":"h"},{"effort":"persistent","description":"Keep working"}],"additional_speed_tiers":["fast"],"service_tiers":[{"id":"priority","name":"Fast","description":"Fast mode"}],"experimental_supported_tools":["clock"],"visibility":"list","priority":0,"model_messages":{"instructions_template":"You are Astra.","persistent_instructions":"Keep working until done.","persistent_turn_budget":"Turn budget."}}`
+
 const testBuiltinEntry55 = `{"slug":"gpt-5.5","display_name":"GPT-5.5","context_window":400000,"max_context_window":400000,"default_reasoning_level":"high","supported_reasoning_levels":[{"effort":"low","description":"l"},{"effort":"high","description":"h"}],"visibility":"list","priority":5,"model_messages":{"instructions_template":"You are GPT-5.5."}}`
 
 // testCodexBuiltinCatalog 直接构造内置清单（单测用，不经过 fetch）。
@@ -305,6 +307,111 @@ func TestSaveCodexModelCatalogService(t *testing.T) {
 				require.True(t, errors.As(saveErr, &inputErr), "应返回输入错误，实际为: %v", saveErr)
 			})
 		}
+	})
+
+	t.Run("upsert 与 setDefault 支持 Fast 与 Persistent 模式", func(t *testing.T) {
+		home := t.TempDir()
+		t.Setenv("CODEX_HOME", home)
+		stubCodexBuiltinCatalog(t, testBuiltinEntrySol, testBuiltinEntryAstra)
+
+		require.NoError(t, saveCodexModelForTest(t, map[string]any{
+			"action":             "upsert",
+			"slug":               "grok-4.7",
+			"displayName":        "Grok 4.7",
+			"contextWindow":      200000,
+			"supportsFast":       true,
+			"supportsPersistent": true,
+		}))
+
+		require.NoError(t, saveCodexModelForTest(t, map[string]any{
+			"action":          "setDefault",
+			"slug":            "grok-4.7",
+			"reasoningEffort": "persistent",
+			"serviceTier":     "fast",
+		}))
+
+		view, err := GetCodexSettings(context.Background())
+		require.NoError(t, err)
+		require.Equal(t, "grok-4.7", view.Model)
+		require.Equal(t, "persistent", view.ModelReasoningEffort)
+		require.Equal(t, "fast", view.ServiceTier)
+
+		var custom *CodexModelView
+		for i := range view.CatalogModels {
+			if view.CatalogModels[i].Slug == "grok-4.7" {
+				custom = &view.CatalogModels[i]
+				break
+			}
+		}
+		require.NotNil(t, custom)
+		require.True(t, custom.SupportsFast)
+		require.True(t, custom.SupportsPersistent)
+		require.Contains(t, custom.ReasoningLevels, "persistent")
+
+		rawModels, err := os.ReadFile(filepath.Join(home, "models.json"))
+		require.NoError(t, err)
+		var doc struct {
+			Models []map[string]any `json:"models"`
+		}
+		require.NoError(t, json.Unmarshal(rawModels, &doc))
+		var entry map[string]any
+		for _, item := range doc.Models {
+			if item["slug"] == "grok-4.7" {
+				entry = item
+				break
+			}
+		}
+		require.NotNil(t, entry)
+		messages := entry["model_messages"].(map[string]any)
+		require.Equal(t, "Keep working until done.", messages["persistent_instructions"])
+		require.Equal(t, "Turn budget.", messages["persistent_turn_budget"])
+		require.Contains(t, entry["experimental_supported_tools"], "clock")
+		require.Contains(t, entry["additional_speed_tiers"], "fast")
+
+		// 关闭 Fast 与 Persistent 时应移除对应根键
+		require.NoError(t, saveCodexModelForTest(t, map[string]any{
+			"action":               "setDefault",
+			"slug":                 "grok-4.7",
+			"clearReasoningEffort": true,
+			"clearServiceTier":     true,
+		}))
+		view, err = GetCodexSettings(context.Background())
+		require.NoError(t, err)
+		require.Empty(t, view.ModelReasoningEffort)
+		require.Empty(t, view.ServiceTier)
+	})
+
+	t.Run("setDefault 开启 Fast/Persistent 时自动为尚未开启的自定义模型补齐能力", func(t *testing.T) {
+		home := t.TempDir()
+		t.Setenv("CODEX_HOME", home)
+		stubCodexBuiltinCatalog(t, testBuiltinEntrySol, testBuiltinEntryAstra)
+
+		require.NoError(t, saveCodexModelForTest(t, map[string]any{
+			"action":        "upsert",
+			"slug":          "grok-basic",
+			"contextWindow": 200000,
+		}))
+		require.NoError(t, saveCodexModelForTest(t, map[string]any{
+			"action":          "setDefault",
+			"slug":            "grok-basic",
+			"reasoningEffort": "persistent",
+			"serviceTier":     "fast",
+		}))
+
+		view, err := GetCodexSettings(context.Background())
+		require.NoError(t, err)
+		require.Equal(t, "persistent", view.ModelReasoningEffort)
+		require.Equal(t, "fast", view.ServiceTier)
+		var custom *CodexModelView
+		for i := range view.CatalogModels {
+			if view.CatalogModels[i].Slug == "grok-basic" {
+				custom = &view.CatalogModels[i]
+				break
+			}
+		}
+		require.NotNil(t, custom)
+		require.True(t, custom.SupportsFast)
+		require.True(t, custom.SupportsPersistent)
 	})
 }
 

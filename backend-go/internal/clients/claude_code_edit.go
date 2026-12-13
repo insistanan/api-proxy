@@ -23,7 +23,18 @@ func saveClaudeCodeConfiguration(req SaveClaudeCodeSettingsRequest) (string, err
 	setOptionalString(env, "ANTHROPIC_BASE_URL", req.BaseURL)
 	mergeClaudeCodeCredential(env, req)
 	mergeClaudeCodeModelDefaults(env, req.ModelDefaults)
+	if req.SkipFastModeOrgCheck {
+		env[claudeCodeSkipFastModeOrgCheckEnv] = "1"
+	} else {
+		delete(env, claudeCodeSkipFastModeOrgCheckEnv)
+	}
 	setOptionalObject(root, "env", env)
+	if req.FastMode {
+		root[claudeCodeFastModeKey] = true
+	} else {
+		// 与 Claude Code `/fast` 关闭行为一致：移除 fastMode 键，不阻止会话内临时开启。
+		delete(root, claudeCodeFastModeKey)
+	}
 	_, err = writeClientJSON(path, "Claude Code", raw, root)
 	return path, err
 }

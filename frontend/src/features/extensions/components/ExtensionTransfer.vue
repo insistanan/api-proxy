@@ -1,5 +1,5 @@
 <template>
-  <UiButton variant="outlined" size="small" :disabled="disabled" @click="show">{{ scope ? '导入导出' : '拓展备份与恢复' }}</UiButton>
+  <UiButton v-if="!hideTrigger" variant="outlined" size="small" :disabled="disabled" @click="show">{{ scope ? '导入导出' : '拓展备份与恢复' }}</UiButton>
   <AppDialog v-model="open" :busy="busy" :title="scope === 'skills' ? 'Skills 导入导出' : scope === 'mcp' ? 'MCP 导入导出' : '拓展导入导出'" size="lg">
     <div class="space-y-4">
       <p v-if="busy" role="status" class="text-sm text-muted-foreground">正在处理{{ mode }}…</p>
@@ -52,7 +52,7 @@ import { apiRequest, apiDownload, apiErrorText } from '@/shared/services/http'
 
 type Selection = { skills: string[]; mcp: string[] }
 type Plan = { revision: string; entries: { id: string; conflict: boolean; status?: string; targets?: string[] }[] }
-const props = defineProps<{ scope?: keyof Selection; disabled?: boolean }>()
+const props = defineProps<{ scope?: keyof Selection; disabled?: boolean; hideTrigger?: boolean }>()
 const emit = defineEmits<{ restored: [] }>()
 const kinds = computed<(keyof Selection)[]>(() => props.scope ? [props.scope] : ['skills', 'mcp'])
 const tabs = ['导出', '导入']
@@ -110,4 +110,5 @@ function restore() {
     emit('restored')
   })
 }
+defineExpose({ show })
 </script>

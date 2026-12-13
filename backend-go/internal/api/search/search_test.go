@@ -11,6 +11,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"insistanan/api-proxy/internal/infra/config"
+	"insistanan/api-proxy/internal/storage/logger"
+	"insistanan/api-proxy/internal/storage/metrics"
 )
 
 func testManager(t *testing.T) (*config.ConfigManager, *gin.Engine) {
@@ -249,4 +251,102 @@ func TestSearchQuickTest_ChannelProxy(t *testing.T) {
 		t.Fatal(err)
 	}
 	invoke(t, r, t.Context(), "/api/search/test", query, nil, 200)
+}
+
+func TestSearchLoggingAndActivity(t *testing.T) {
+	dir := t.TempDir()
+	cm, err := config.NewConfigManager(filepath.Join(dir, "config.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := cm.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	logStore, err := logger.Open(filepath.Join(dir, "logs.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := logStore.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	reqLogs := metrics.NewRequestLogStore(logStore)
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		if body["query"] == "fail" {
+			w.WriteHeader(500)
+			return
+		}
+		_, _ = w.Write([]byte(`{"results":[{"url":"https://example.org","title":"标题","content":"摘要"}]}`))
+	}))
+	defer server.Close()
+
+	s := cm.GetSearchSettings()
+	s.Channels = []config.SearchChannel{
+		{ID: "tvly", Name: "tvly", Provider: "tavily", URL: server.URL, Enabled: true, Auth: "bearer", Key: "tvly-secret-key-1234", Capabilities: []string{"search"}},
+	}
+	if err := cm.UpdateSearchSettings(s, s.Revision()); err != nil {
+		t.Fatal(err)
+	}
+
+	r := gin.New()
+	Register(r.Group(""), &config.EnvConfig{ProxyAccessKey: "proxy-test"}, cm, reqLogs)
+	RegisterAdmin(r.Group("/api"), cm, reqLogs)
+
+	invoke(t, r, t.Context(), "/v1/search", `{"channelId":"tvly","query":"ok"}`, nil, 200)
+	invoke(t, r, t.Context(), "/v1/search", `{"channelId":"tvly","query":"fail"}`, nil, 502)
+	canceledCtx, cancel := context.WithCancel(t.Context())
+	cancel()
+	invoke(t, r, canceledCtx, "/v1/search", `{"channelId":"tvly","query":"ok"}`, nil, 499)
+
+	if err := logStore.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	entries, _, err := reqLogs.ListPage(t.Context(), logger.RequestLogPageOptions{APIType: "search", Page: 1, PageSize: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 3 {
+		t.Fatalf("got %d search log entries, want 3", len(entries))
+	}
+	statuses := map[string]int{}
+	for _, entry := range entries {
+		statuses[entry.Status]++
+		if entry.BaseURL != server.URL {
+			t.Errorf("unexpected baseUrl %q", entry.BaseURL)
+		}
+		if entry.KeyMask == "" || strings.Contains(entry.KeyMask, "secret") {
+			t.Errorf("unexpected keyMask %q", entry.KeyMask)
+		}
+	}
+	if statuses["completed"] != 1 || statuses["failed"] != 1 || statuses["cancelled"] != 1 {
+		t.Fatalf("unexpected statuses: %+v", statuses)
+	}
+
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/search/activity", nil))
+	if rec.Code != 200 {
+		t.Fatalf("activity status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var payload struct {
+		Channels map[string]struct {
+			Segments    []logger.SearchActivitySegment          `json:"segments"`
+			TimeWindows map[string]logger.SearchTimeWindowStats `json:"timeWindows"`
+		} `json:"channels"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+		t.Fatal(err)
+	}
+	ch := payload.Channels["tvly"]
+	if len(ch.Segments) != 150 {
+		t.Fatalf("got %d segments, want 150", len(ch.Segments))
+	}
+	if w := ch.TimeWindows["15m"]; w.RequestCount != 3 || w.SuccessCount != 1 || w.FailureCount != 2 {
+		t.Fatalf("unexpected 15m window: %+v", w)
+	}
 }

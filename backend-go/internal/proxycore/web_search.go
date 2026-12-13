@@ -17,6 +17,7 @@ import (
 	"insistanan/api-proxy/internal/infra/conversion"
 	"insistanan/api-proxy/internal/infra/httpclient"
 	"insistanan/api-proxy/internal/infra/upstreamcontrol"
+	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/search"
 	"insistanan/api-proxy/internal/storage/logger"
 	"insistanan/api-proxy/internal/storage/metrics"
@@ -188,15 +189,23 @@ func SearchWeb(ctx context.Context, cm *config.ConfigManager, logs *metrics.Requ
 	entry := metrics.RequestLogEntry{
 		AttemptLog: metrics.AttemptLog{
 			RequestID: id, AttemptID: id + "-1", APIType: "search",
-			Status: "success", StatusCode: 200, ChannelName: c.Name, ChannelIndex: -1,
+			Status: "completed", StatusCode: 200, ChannelName: c.Name, ChannelIndex: -1,
 		},
-		StartedAt: start.UnixMilli(), Entry: q.Operation, SearchChannelID: c.ID, UpstreamSent: &sent,
+		StartedAt: start.UnixMilli(), Entry: q.Operation, SearchChannelID: c.ID,
+		BaseURL: c.URL, UpstreamSent: &sent,
+	}
+	if c.Key != "" {
+		entry.KeyMask = codec.MaskAPIKey(c.Key)
 	}
 	defer func() {
 		entry.DurationMs = time.Since(start).Milliseconds()
 		entry.Success = failure == nil
 		if failure != nil {
-			entry.Status = "error"
+			if failure.Code == "cancelled" {
+				entry.Status = "cancelled"
+			} else {
+				entry.Status = "failed"
+			}
 			entry.StatusCode = failure.Status
 			entry.ErrorType = failure.Code
 			entry.ErrorMessage = failure.Message

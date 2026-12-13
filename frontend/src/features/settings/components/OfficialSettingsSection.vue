@@ -24,7 +24,7 @@
         <UiSelect v-model="draft.format" label="输出格式" :items="formats" item-value="value" item-title="title" />
         <UiInput v-model.number="draft.count" type="number" min="1" max="10" label="图片数量（1–10）" />
       </div>
-      <ResearchPreferences v-else v-model="draft" :sources="sources" />
+      <ResearchPreferences v-else v-model="draft" :sources="sources" :default-save-dir="local?.researchDir" />
       <SettingsSaveAction type="submit" :disabled="!dirty || checking" :loading="saving">保存{{ title }}设置</SettingsSaveAction>
     </UiForm>
     <UiButton v-else variant="outlined" @click="load">重新加载</UiButton>
@@ -44,7 +44,7 @@ import ResearchPreferences from '@/features/settings/components/ResearchPreferen
 import type { useOfficialSettings } from '@/features/settings/composables/useOfficialSettings'
 
 const props = defineProps<{ editor: ReturnType<typeof useOfficialSettings>; title: string; saving: boolean }>()
-const { id, loading, draft, sources, notice, checking, check, models, load, changeConnection, save, dirty } = props.editor
+const { id, loading, draft, local, sources, notice, checking, check, models, load, changeConnection, save, dirty } = props.editor
 const image = id === 'generate-image'
 const legacyInput = ref<HTMLInputElement>()
 const qualities = [{ title: '自动', value: '' }, { title: '低', value: 'low' }, { title: '中', value: 'medium' }, { title: '高', value: 'high' }]

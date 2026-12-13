@@ -38,6 +38,7 @@ type Service struct {
 }
 type Job struct {
 	ID      string `json:"id"`
+	Model   string `json:"model,omitempty"`
 	Stage   string `json:"stage"`
 	Current int64  `json:"current"`
 	Total   int64  `json:"total"`
@@ -133,6 +134,15 @@ func (s *Service) Register(api *gin.RouterGroup) {
 }
 func (s *Service) status(c *gin.Context) {
 	ctx := c.Request.Context()
+	if c.Query("storage") == "1" {
+		bytes, err := s.local.RuntimeBytes(ctx)
+		common.WriteJSON(c, 200, gin.H{"runtimeBytes": bytes}, err, respondError)
+		return
+	}
+	// 先取任务快照，避免安装刚结束却把旧模型清单与已完成状态一起返回，导致前端停止刷新。
+	s.mu.Lock()
+	job, syncError := s.job, s.syncError
+	s.mu.Unlock()
 	models, err := s.local.Models()
 	if err != nil {
 		respondError(c, err)
@@ -162,11 +172,8 @@ func (s *Service) status(c *gin.Context) {
 		}
 		channels = append(channels, gin.H{"id": up.ID, "name": up.Name, "models": config.ConfiguredModelOptions(&up), "dimensions": up.EmbeddingsDimensions})
 	}
-	s.mu.Lock()
-	job := s.job
-	warning = strings.TrimSpace(warning + " " + s.syncError)
-	s.mu.Unlock()
-	c.JSON(200, gin.H{"models": models, "channels": channels, "indexes": indexes, "counts": counts, "settings": prefs, "source": active, "active": key, "warning": warning, "job": job})
+	warning = strings.TrimSpace(warning + " " + syncError)
+	c.JSON(200, gin.H{"models": models, "channels": channels, "indexes": indexes, "counts": counts, "settings": prefs, "source": active, "active": key, "warning": warning, "job": job, "modelRoot": s.local.Root()})
 }
 
 type action struct {
@@ -231,6 +238,14 @@ func (s *Service) action(c *gin.Context) {
 			return
 		}
 		prefs.Revision++
+	case "partial":
+		if err = s.local.RemovePartial(a.ID); err != nil {
+			respondError(c, err)
+			return
+		}
+		s.job = Job{Stage: "已清除未完成文件"}
+		c.JSON(200, s.job)
+		return
 	case "delete", "uninstall":
 		active, e := s.active(prefs)
 		if e != nil {
@@ -261,6 +276,14 @@ func (s *Service) action(c *gin.Context) {
 		s.job = Job{Stage: "已删除"}
 		c.JSON(200, s.job)
 		return
+	case "clean-runtime":
+		if err = s.local.RemoveRuntime(); err != nil {
+			respondError(c, fmt.Errorf("清理推理环境失败：%w", err))
+			return
+		}
+		s.job = Job{Stage: "已清理"}
+		c.JSON(200, s.job)
+		return
 	case "install", "full":
 	default:
 		c.JSON(400, gin.H{"error": "未知操作"})
@@ -274,6 +297,10 @@ func (s *Service) startLocked(a action, prefs aisearch.Settings) {
 	s.pending = nil
 	s.cancel = cancel
 	s.job = Job{ID: rand.Text(), Stage: "准备中", Running: true}
+	if a.Action == "install" {
+		s.job.Model = a.ID
+		s.job.Stage = "准备下载 " + a.ID
+	}
 	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()

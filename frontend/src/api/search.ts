@@ -1,5 +1,5 @@
 import { ApiError, apiJSON, apiRequest } from '@/shared/services/http'
-import type { SearchConfig, SearchOperation, SearchTestResult } from '@/types/search'
+import type { SearchActivityResponse, SearchConfig, SearchOperation, SearchTestResult } from '@/types/search'
 
 function configResponse(config: SearchConfig, committed: boolean) {
   if (!config?.revision || !Array.isArray(config.channels)) {
@@ -14,6 +14,9 @@ export const searchApi = {
   },
   async saveConfig(config: SearchConfig) {
     return configResponse(await apiJSON<SearchConfig>('/search/config', 'PUT', config), true)
+  },
+  getActivity(signal?: AbortSignal) {
+    return apiRequest<SearchActivityResponse>('/search/activity', { cache: 'no-store', signal })
   },
   preview(template: string, operation: SearchOperation, sample: unknown) {
     return apiJSON('/search/preview', 'POST', { template, operation, sample })

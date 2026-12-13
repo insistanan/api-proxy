@@ -13,7 +13,7 @@ export type InternalLogAPIType =
   | 'insights_avatar'
   | 'insights_chat'
 
-export type LogAPIType = ConversationKind | InternalLogAPIType
+export type LogAPIType = ConversationKind | 'search' | InternalLogAPIType
 
 export interface ChannelLogEntry {
   requestId: string
@@ -55,7 +55,7 @@ export interface RequestLogEntry extends ChannelLogEntry {
   responseHeadersMs?: number
   upstreamStatusCode?: number
   apiType: LogAPIType
-  entry?: 'claude' | 'codex' | 'gemini' | 'chat' | 'images' | 'embeddings' | 'decisions' | InternalLogAPIType
+  entry?: 'claude' | 'codex' | 'gemini' | 'chat' | 'images' | 'embeddings' | 'decisions' | 'search' | 'read' | InternalLogAPIType
   firstTokenMs?: number
   resolvedModel?: string
   transform?: string

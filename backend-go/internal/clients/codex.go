@@ -45,6 +45,7 @@ type CodexSettingsResponse struct {
 	Model                string              `json:"model"`
 	ModelCatalogJSON     string              `json:"modelCatalogJson"`
 	ModelReasoningEffort string              `json:"modelReasoningEffort"`
+	ServiceTier          string              `json:"serviceTier"`
 	CatalogModels        []CodexModelView    `json:"catalogModels"`
 	BuiltinModels        []CodexModelView    `json:"builtinModels"`
 	BuiltinUpdateCount   int                 `json:"builtinUpdateCount"`
@@ -71,6 +72,7 @@ type codexConfigDocument struct {
 	ModelProvider        string                         `toml:"model_provider"`
 	ModelCatalogJSON     string                         `toml:"model_catalog_json"`
 	ModelReasoningEffort string                         `toml:"model_reasoning_effort"`
+	ServiceTier          string                         `toml:"service_tier"`
 	ModelProviders       map[string]codexProviderConfig `toml:"model_providers"`
 }
 
@@ -138,6 +140,7 @@ func GetCodexSettings(ctx context.Context) (CodexSettingsResponse, error) {
 		Model:                strings.TrimSpace(config.Model),
 		ModelCatalogJSON:     strings.TrimSpace(config.ModelCatalogJSON),
 		ModelReasoningEffort: strings.TrimSpace(config.ModelReasoningEffort),
+		ServiceTier:          strings.TrimSpace(config.ServiceTier),
 		CatalogModels:        catalogModels,
 		BuiltinModels:        builtinModels,
 		BuiltinUpdateCount:   builtinUpdateCount,

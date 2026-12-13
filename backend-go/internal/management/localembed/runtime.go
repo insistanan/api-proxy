@@ -78,6 +78,77 @@ func (m *Manager) stop() error {
 	return errors.Join(err, wait)
 }
 func (m *Manager) Close() error { m.mu.Lock(); defer m.mu.Unlock(); m.closed = true; return m.stop() }
+
+func (m *Manager) Root() string { return m.root }
+
+// 只处理 prepare 和 bootstrap 使用的共享文件，保留模型和其他目录。
+var runtimePaths = []string{"env", "python", "cache", "uv", "uv.exe", "uv.whl", "uv.whl.part"}
+
+func (m *Manager) RuntimeBytes(ctx context.Context) (int64, error) {
+	var total int64
+	for _, name := range runtimePaths {
+		err := filepath.WalkDir(filepath.Join(m.root, name), func(_ string, d os.DirEntry, err error) error {
+			if os.IsNotExist(err) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if d.Type().IsRegular() {
+				info, err := d.Info()
+				if err != nil {
+					return err
+				}
+				total += info.Size()
+			}
+			return nil
+		})
+		if err != nil {
+			return 0, err
+		}
+	}
+	return total, nil
+}
+
+func (m *Manager) RemoveRuntime() error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	models, err := m.Models()
+	if err != nil {
+		return err
+	}
+	for _, model := range models {
+		if model.Installed {
+			return fmt.Errorf("请先卸载所有本地模型，再清理共享推理环境")
+		}
+	}
+	if err := m.stop(); err != nil {
+		return err
+	}
+	for _, name := range runtimePaths {
+		if err := os.RemoveAll(filepath.Join(m.root, name)); err != nil {
+			return fmt.Errorf("清理未完成，请刷新后核对剩余文件：%w", err)
+		}
+	}
+	return nil
+}
+
+func (m *Manager) RemovePartial(id string) error {
+	models, err := m.Models()
+	if err != nil {
+		return err
+	}
+	for _, model := range models {
+		if model.ID == id && model.Partial {
+			return m.Remove(id)
+		}
+	}
+	return fmt.Errorf("未找到未完成的模型文件，请刷新后重试")
+}
+
 func (m *Manager) Remove(id string) error {
 	if _, err := lookup(id); err != nil {
 		return err
@@ -90,7 +161,7 @@ func (m *Manager) Remove(id string) error {
 		}
 	}
 	dir := filepath.Join(m.root, id)
-	for _, name := range []string{"ready", "tokenizer.json", "model_quantized.onnx", "tokenizer.json.part", "model_quantized.onnx.part"} {
+	for _, name := range modelFiles {
 		if err := os.Remove(filepath.Join(dir, name)); err != nil && !os.IsNotExist(err) {
 			return err
 		}

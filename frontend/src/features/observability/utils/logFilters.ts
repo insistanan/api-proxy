@@ -9,6 +9,7 @@ const protocols: Record<LogAPIType, { title: string; color: string }> = {
   images: { title: 'Images', color: 'warning' },
   embeddings: { title: 'Embeddings', color: 'info' },
   decisions: { title: 'Decisions', color: 'success' },
+  search: { title: 'Search', color: 'info' },
   cmd_gate: { title: '命令 AI 复核', color: 'warning' },
   llmgate: { title: '内部 AI 调用', color: 'secondary' },
   skill_translation: { title: 'Skill 翻译', color: 'info' },

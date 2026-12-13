@@ -39,7 +39,7 @@ type RequestLogPayloadPage struct {
 
 const (
 	requestChannelExpr  = `COALESCE(NULLIF(json_extract(payload_json, '$.channelName'), ''), '#' || COALESCE(CAST(json_extract(payload_json, '$.channelIndex') AS TEXT), '?'))`
-	requestStatusExpr   = `COALESCE(NULLIF(json_extract(payload_json, '$.status'), ''), 'unknown')`
+	requestStatusExpr   = `CASE json_extract(payload_json, '$.status') WHEN 'success' THEN 'completed' WHEN 'error' THEN 'failed' ELSE COALESCE(NULLIF(json_extract(payload_json, '$.status'), ''), 'unknown') END`
 	requestErrorExpr    = `COALESCE(NULLIF(json_extract(payload_json, '$.errorType'), ''), 'unknown_error')`
 	requestErrorWhere   = ` AND (COALESCE(json_extract(payload_json, '$.success'), 0) != 1 OR COALESCE(json_extract(payload_json, '$.errorMessage'), '') != '')`
 	requestUpstreamExpr = `COALESCE(NULLIF(json_extract(payload_json, '$.baseUrl'), ''), '未记录')`

@@ -10,7 +10,16 @@
     <UiInput v-model.number="draft.seconds" label="时间预算（秒）" type="number" min="1" />
     <UiInput v-model.number="draft.searches" label="最多搜索次数" type="number" min="1" />
     <UiInput v-model.number="draft.reads" label="最多读取次数" type="number" min="1" />
-    <UiSwitch v-model="draft.saveSources" label="保存研究资料" />
+    <div class="md:col-span-2 grid gap-3 md:grid-cols-[auto_minmax(0,1fr)] md:items-end">
+      <UiSwitch v-model="draft.saveSources" label="保存研究资料" />
+      <UiInput
+        v-model="draft.saveDir"
+        label="资料保存目录（Markdown）"
+        :placeholder="defaultSaveDir || '填写绝对路径'"
+        :hint="draft.saveSources ? '按研究编号创建子目录并保存为 .md 文件，留空时本机模式使用程序目录下的 Research' : ''"
+        persistent-hint
+      />
+    </div>
   </div>
 </template>
 <script setup lang="ts">
@@ -21,7 +30,7 @@ import UiInput from '@/shared/ui/field/Input.vue'
 import type { AvailableSource, OfficialSettings } from '@/types/officialSettings'
 import type { SearchOperation } from '@/types/search'
 const draft = defineModel<OfficialSettings>({ required: true })
-const props = defineProps<{ sources?: AvailableSource[] }>()
+const props = defineProps<{ sources?: AvailableSource[]; defaultSaveDir?: string }>()
 const modes = [
   { title: '快速查询', value: 'quick' }, { title: '标准', value: 'standard' },
   { title: '深入研究', value: 'deep' }, { title: '领域探索', value: 'explore' }

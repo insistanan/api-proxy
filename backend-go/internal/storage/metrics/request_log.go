@@ -62,6 +62,14 @@ func (s *RequestLogStore) ChannelAvailability(ctx context.Context, kind, channel
 	return s.logStore.QueryChannelAvailability(ctx, kind, channelID, now)
 }
 
+// SearchChannelActivity 汇总各搜索渠道最近 24 小时统计与最近 15 分钟 6 秒分段活跃度。
+func (s *RequestLogStore) SearchChannelActivity(ctx context.Context, now time.Time) (map[string]logger.SearchChannelActivity, error) {
+	if s == nil || s.logStore == nil {
+		return map[string]logger.SearchChannelActivity{}, nil
+	}
+	return s.logStore.QuerySearchChannelActivity(ctx, now)
+}
+
 func (s *RequestLogStore) Record(entry RequestLogEntry) {
 	if s == nil || s.logStore == nil {
 		return
@@ -121,6 +129,14 @@ func decodeRequestLogEntries(payloads []json.RawMessage) []RequestLogEntry {
 		}
 		entry.APIType = normalizeRequestLogAPIType(entry.APIType)
 		entry.Entry = normalizeRequestLogEntry(entry.Entry, entry.APIType)
+		if entry.APIType == "search" {
+			switch entry.Status {
+			case "success":
+				entry.Status = "completed"
+			case "error":
+				entry.Status = "failed"
+			}
+		}
 		entries = append(entries, entry)
 	}
 	return entries

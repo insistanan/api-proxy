@@ -9,6 +9,7 @@ import (
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/management/modelcatalog"
 	"log"
+	"path/filepath"
 )
 
 func localDefaults(env *config.EnvConfig, cfg *config.ConfigManager) (official.Local, error) {
@@ -16,6 +17,9 @@ func localDefaults(env *config.EnvConfig, cfg *config.ConfigManager) (official.L
 	local := official.Local{Key: current.ProxyAccessKey, Models: []string{}}
 	if current.Port > 0 {
 		local.URL = fmt.Sprintf("http://localhost:%d", current.Port)
+	}
+	if root, err := config.WorkspaceRoot(); err == nil && root != "" {
+		local.ResearchDir = filepath.Join(root, "Research")
 	}
 	models, err := modelcatalog.ModelsForKind(cfg, "images")
 	if err != nil {
@@ -54,7 +58,7 @@ func RegisterOfficial(api *gin.RouterGroup, service *clients.SkillsAPI, env *con
 		if err != nil {
 			return nil, err
 		}
-		return gin.H{"url": local.URL, "hasKey": local.Key != "", "models": local.Models}, nil
+		return gin.H{"url": local.URL, "hasKey": local.Key != "", "models": local.Models, "researchDir": local.ResearchDir}, nil
 	}))
 	g.GET("/official/:id/settings", readOperation(func(c *gin.Context) (any, error) {
 		local, err := localDefaults(env, cfg)
