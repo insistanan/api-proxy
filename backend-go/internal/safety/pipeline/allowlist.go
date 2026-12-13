@@ -55,23 +55,18 @@ func (a allowlistIndex) allows(value string) bool {
 	return ok
 }
 
-// 自定义规则按检测器给出的原值过滤，内置规则按原文区间过滤；无效区间保留给后续校验。
-func filterAllowlistedMatches[T detectedMatch](matches []T, source string, index allowlistIndex, useOriginal bool) []T {
+// filterAllowlistedMatches 过滤放行字面量；无效区间保留给后续校验。
+func filterAllowlistedMatches(matches []sensitive.RedactionMatch, source string, index allowlistIndex) []sensitive.RedactionMatch {
 	if len(index.entries) == 0 || len(matches) == 0 {
 		return matches
 	}
-	kept := make([]T, 0, len(matches))
+	kept := make([]sensitive.RedactionMatch, 0, len(matches))
 	for _, match := range matches {
-		span := redactionMatch(match)
-		value := span.Original
-		if !useOriginal {
-			if span.Start < 0 || span.End > len(source) {
-				kept = append(kept, match)
-				continue
-			}
-			value = source[span.Start:span.End]
+		if match.Start < 0 || match.End > len(source) || match.Start > match.End {
+			kept = append(kept, match)
+			continue
 		}
-		if !index.allows(value) {
+		if !index.allows(source[match.Start:match.End]) {
 			kept = append(kept, match)
 		}
 	}

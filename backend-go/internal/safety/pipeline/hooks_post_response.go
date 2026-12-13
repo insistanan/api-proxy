@@ -90,7 +90,7 @@ func scanResponseCredentials(ctx context.Context, metadata HookContext, recorder
 		return recordAllowlistAllowed(ctx, metadata, recorder, segment)
 	}
 	matches := detector.FindField(segment.Field, segment.Text)
-	matches = filterAllowlistedMatches(matches, segment.Text, allow, false)
+	matches = filterAllowlistedMatches(matches, segment.Text, allow)
 	if len(matches) == 0 {
 		return nil
 	}

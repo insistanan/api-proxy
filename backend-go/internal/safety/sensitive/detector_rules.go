@@ -47,20 +47,3 @@ func sortDetectorHits[T interface{ extent() (int, int) }](hits []detectorHit[T])
 		return cmp.Compare(endB, endA)
 	})
 }
-
-func maskDetectorHits[T any](text string, matches []T, parts func(T) (int, int, string)) (string, []T) {
-	if len(matches) == 0 {
-		return text, nil
-	}
-	var builder strings.Builder
-	builder.Grow(len(text))
-	last := 0
-	for _, match := range matches {
-		start, end, replacement := parts(match)
-		builder.WriteString(text[last:start])
-		builder.WriteString(replacement)
-		last = end
-	}
-	builder.WriteString(text[last:])
-	return builder.String(), matches
-}

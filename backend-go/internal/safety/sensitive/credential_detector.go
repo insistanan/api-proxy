@@ -10,16 +10,6 @@ import (
 	"insistanan/api-proxy/internal/infra/config"
 )
 
-// CredentialMatch 描述一次凭据命中。Original 只用于当前请求内完成替换，
-// 调用方不得将其写入日志或错误响应。
-type CredentialMatch struct {
-	Rule        string
-	Original    string
-	Replacement string
-	Start       int
-	End         int
-}
-
 type credentialRule struct {
 	name string
 	find func(string) []credentialCandidate
@@ -156,7 +146,7 @@ func NewCredentialDetector(settings config.CredentialConfig) (*CredentialDetecto
 	return detector, nil
 }
 
-func (d *CredentialDetector) FindAll(text string) []CredentialMatch {
+func (d *CredentialDetector) FindAll(text string) []RedactionMatch {
 	if d == nil || !d.enabled || len(d.rules) == 0 || text == "" {
 		return nil
 	}
@@ -180,7 +170,7 @@ func (d *CredentialDetector) FindAll(text string) []CredentialMatch {
 	}
 	sortDetectorHits(candidates)
 
-	matches := make([]CredentialMatch, 0, len(candidates))
+	matches := make([]RedactionMatch, 0, len(candidates))
 	lastEnd := -1
 	for _, hit := range candidates {
 		candidate := hit.value
@@ -194,12 +184,12 @@ func (d *CredentialDetector) FindAll(text string) []CredentialMatch {
 			}
 			continue
 		}
-		matches = append(matches, CredentialMatch{
-			Rule:        hit.rule,
-			Original:    text[candidate.start:candidate.end],
-			Replacement: "[MASKED_CREDENTIAL:" + hit.rule + "]",
-			Start:       candidate.start,
-			End:         candidate.end,
+		matches = append(matches, RedactionMatch{
+			Type:     credentialPlaceholderType(hit.rule),
+			Rule:     hit.rule,
+			Original: text[candidate.start:candidate.end],
+			Start:    candidate.start,
+			End:      candidate.end,
 		})
 		lastEnd = candidate.end
 	}
@@ -207,26 +197,37 @@ func (d *CredentialDetector) FindAll(text string) []CredentialMatch {
 }
 
 // FindField 保留结构化键的语境；明确的凭据字段整体覆盖，避免引号、空格截断秘密。
-func (d *CredentialDetector) FindField(field, text string) []CredentialMatch {
+func (d *CredentialDetector) FindField(field, text string) []RedactionMatch {
 	if d != nil && d.enabled && text != "" && isLikelySecretAssignmentName(field) && reservedPlaceholderPattern.FindString(text) != text {
 		for _, rule := range d.rules {
 			if rule.name == config.CredentialRuleNamedSecret {
-				return []CredentialMatch{{Rule: rule.name, Original: text, Start: 0, End: len(text)}}
+				return []RedactionMatch{{Type: credentialPlaceholderType(rule.name), Rule: rule.name, Original: text, Start: 0, End: len(text)}}
 			}
 		}
 	}
 	return d.FindAll(text)
 }
 
+func credentialPlaceholderType(rule string) string {
+	switch rule {
+	case config.CredentialRuleConnectionString:
+		return "CONNECTION_STRING"
+	case config.CredentialRulePrivateKey:
+		return "PRIVATE_KEY"
+	case config.CredentialRuleAPIKey:
+		return "API_TOKEN"
+	case config.CredentialRuleNamedSecret:
+		return "SECRET"
+	case config.CredentialRuleHighEntropy:
+		return "TOKEN"
+	default:
+		return "CREDENTIAL"
+	}
+}
+
 // IsCredentialFieldName 识别需要整体保留检测语境的结构化凭据值。
 func IsCredentialFieldName(field string) bool {
 	return isLikelySecretAssignmentName(field)
-}
-
-func (d *CredentialDetector) Mask(text string) (string, []CredentialMatch) {
-	return maskDetectorHits(text, d.FindAll(text), func(match CredentialMatch) (int, int, string) {
-		return match.Start, match.End, match.Replacement
-	})
 }
 
 func validateCredentialRules(rules []string) error {
@@ -245,8 +246,7 @@ func allCredentialRules() []credentialRule {
 			gate: func(text string) bool { return strings.Contains(text, "BEGIN") }},
 		{name: config.CredentialRuleConnectionString, find: findConnectionStringCandidates,
 			gate: hasConnectionString},
-		{name: config.CredentialRuleAPIKey, find: findAPIKeyCandidates,
-			gate: hasKnownAPIKeyMarker},
+		{name: config.CredentialRuleAPIKey, find: findAPIKeyCandidates},
 		{name: config.CredentialRuleNamedSecret, find: findNamedSecretCandidates},
 		{name: config.CredentialRuleHighEntropy, find: findHighEntropyCandidates},
 	}
@@ -259,12 +259,18 @@ func hasColonOrEquals(text string) bool {
 }
 
 func findAPIKeyCandidates(text string) []credentialCandidate {
-	result := regexpCredentialCandidates(knownAPIKeyPattern)(text)
-	for _, index := range bearerTokenPattern.FindAllStringSubmatchIndex(text, -1) {
-		if len(index) < 4 || index[2] < 0 {
-			continue
+	var result []credentialCandidate
+	if hasKnownAPIKeyMarker(text) {
+		result = regexpCredentialCandidates(knownAPIKeyPattern)(text)
+		for _, index := range bearerTokenPattern.FindAllStringSubmatchIndex(text, -1) {
+			if len(index) < 4 || index[2] < 0 {
+				continue
+			}
+			result = append(result, credentialCandidate{start: index[2], end: index[3]})
 		}
-		result = append(result, credentialCandidate{start: index[2], end: index[3]})
+	}
+	if vendorHits := embeddedVendorRules.findCandidates(text); len(vendorHits) > 0 {
+		result = append(result, vendorHits...)
 	}
 	return result
 }

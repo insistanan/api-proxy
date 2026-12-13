@@ -128,16 +128,27 @@ func (v *Vault) ValidateRequestPlaceholders(text string) error {
 	return v.validatePlaceholders(text, true)
 }
 
-func (v *Vault) ValidateToolJSON(body []byte) error {
+func decodeToolJSON(body []byte) (any, error) {
 	decoder := json.NewDecoder(bytes.NewReader(body))
 	decoder.UseNumber()
 	var value any
 	if err := decoder.Decode(&value); err != nil {
-		return fmt.Errorf("待还原工具参数不是有效 JSON: %w", err)
+		return nil, fmt.Errorf("待还原工具参数不是有效 JSON: %w", err)
 	}
 	var extra any
 	if err := decoder.Decode(&extra); err != io.EOF {
-		return fmt.Errorf("待还原工具参数包含多余 JSON 内容")
+		return nil, fmt.Errorf("待还原工具参数包含多余 JSON 内容")
+	}
+	return value, nil
+}
+
+func (v *Vault) ValidateToolJSON(body []byte) error {
+	value, err := decodeToolJSON(body)
+	if err != nil {
+		return err
+	}
+	if !bytes.Contains(body, maskedPrefixBytes) && !bytes.ContainsRune(body, '\\') {
+		return nil
 	}
 	return v.validateToolValue(value)
 }
@@ -145,6 +156,9 @@ func (v *Vault) ValidateToolJSON(body []byte) error {
 func (v *Vault) validateToolValue(value any) error {
 	switch typed := value.(type) {
 	case string:
+		if !strings.Contains(typed, "MASKED_") && !strings.ContainsRune(typed, '\\') {
+			return nil
+		}
 		trimmed := strings.TrimSpace(typed)
 		if (strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[")) && json.Valid([]byte(trimmed)) {
 			return v.ValidateToolJSON([]byte(trimmed))

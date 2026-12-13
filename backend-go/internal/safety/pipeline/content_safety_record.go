@@ -57,7 +57,7 @@ func (p *segmentSafetyPass) recordMasks() error {
 }
 
 // 同一片段每条规则保留一次命中，审计摘要与映射引用分开处理。
-func recordSafetyMatches[T detectedMatch](ctx context.Context, metadata HookContext, recorder BlockedLogRecorder, blockType, mode string, segment SafetySegment, sourceText string, matches []T, digest *segmentDigest) error {
+func recordSafetyMatches(ctx context.Context, metadata HookContext, recorder BlockedLogRecorder, blockType, mode string, segment SafetySegment, sourceText string, matches []sensitive.RedactionMatch, digest *segmentDigest) error {
 	if len(matches) == 0 || mode == "" || mode == config.ContentSafetyModeBlock {
 		return nil
 	}
@@ -71,8 +71,7 @@ func recordSafetyMatches[T detectedMatch](ctx context.Context, metadata HookCont
 	contentHash := digest.hash(sourceText)
 	var safeContext string
 	contextPrepared := false
-	for _, match := range matches {
-		detected := redactionMatch(match)
+	for _, detected := range matches {
 		hit := detectionHit(detected, blockType)
 		if _, exists := seen[hit.rule]; exists {
 			continue

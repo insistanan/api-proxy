@@ -2,6 +2,7 @@ package sensitive
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"insistanan/api-proxy/internal/infra/config"
@@ -200,6 +201,47 @@ func TestKnownAPIKeyRegression(t *testing.T) {
 		{"risk- 开头的长 slug", "risk-assessment-for-production-deployments", nil},
 		{"引号后的 sk- 仍命中", `"sk-abcdefghijklmnopqrstuvwxyz"`, []string{"sk-abcdefghijklmnopqrstuvwxyz"}},
 		{"等号后的 sk- 仍命中", "OPENAI=sk-abcdefghijklmnopqrstuvwxyz", []string{"sk-abcdefghijklmnopqrstuvwxyz"}},
+	})
+}
+
+func TestVendorCredentialRulesRegression(t *testing.T) {
+	// 以下均为运行期拼接的合成测试凭据（避免字面量触发源码秘密扫描），
+	// 仅用于验证规则捕获边界、熵阈值与代码/日志语境防误报。
+	join := func(parts ...string) string {
+		var b strings.Builder
+		for _, p := range parts {
+			b.WriteString(p)
+		}
+		return b.String()
+	}
+	var (
+		gitlabPAT  = join("glpat", "-", "A9xK2mQp7L", "z4Wv8Nr3Ty")
+		slackBot   = join("xoxb", "-", "12345678901", "-", "234567890123", "-", "AbCdEfGhIjKl", "MnOpQrStUvWx")
+		stripeLive = join("sk_live", "_", "51Nx9Qp2Km7W", "z4Lv8Rt3Yb6Hj")
+		npmToken   = join("npm", "_", "A9xK2mQp7Lz4", "Wv8Nr3Ty5Bc6", "Df7Eg8Hi9Jk0")
+		hfToken    = join("hf", "_", "AbCdEfGhIjKl", "MnOpQrStUvWx", "YzAbCdEfGh")
+		aliAK      = join("LTAI", "5t9xK2mQp7", "Lz4Wv8Nr3T")
+		doPAT      = join("dop_v1", "_", "0123456789abcdef", "0123456789abcdef", "0123456789abcdef", "0123456789abcdef")
+		linearKey  = join("lin_api", "_", "A9xK2mQp7Lz4", "Wv8Nr3Ty5Bc6", "Df7Eg8Hi9Jk0", "Lm1N")
+		ageKey     = join("AGE-SECRET-KEY-", "1QPZRY9X8GF2TV", "DW0S3JN54KHCE6", "MUA7LQPZRY9X8G", "F2TVDW0S3JN54KHCE")
+	)
+	runCredentialCases(t, newCredentialRuleDetector(t, config.CredentialRuleAPIKey), []detectionCase{
+		{"GitLab PAT 不吞掉引号与分号", `export GITLAB="` + gitlabPAT + `";`, []string{gitlabPAT}},
+		{"Slack Bot 令牌", "notify via " + slackBot + " in channel", []string{slackBot}},
+		{"Stripe Secret Key", `{"stripe": "` + stripeLive + `"}`, []string{stripeLive}},
+		{"npm Access Token", "//registry.npmjs.org/:_authToken=" + npmToken, []string{npmToken}},
+		{"Hugging Face Token", "HF=" + hfToken, []string{hfToken}},
+		{"Alibaba Cloud AccessKey ID", "ak=" + aliAK, []string{aliAK}},
+		{"DigitalOcean PAT", "token " + doPAT, []string{doPAT}},
+		{"Linear API Key", "LINEAR=" + linearKey, []string{linearKey}},
+		{"Age Secret Key", "key: " + ageKey, []string{ageKey}},
+
+		// 负例：代码、配置、日志、聊天文本不应误报
+		{"代码里的 npm_ 前缀短变量名", "const npm_config_cache = '/tmp/npm';", nil},
+		{"代码里的 hf_ 前缀短函数名", "def hf_download_model(name): return name", nil},
+		{"日志中的普通 URL 与 commit SHA", "deployed sourcegraph commit 0123456789abcdef0123456789abcdef01234567 on cloudflare edge", nil},
+		{"普通聊天与配置文本", "请帮我检查 slack 和 gitlab 的 webhook 配置，版本号 v1.0-rc1，无真实密钥", nil},
+		{"低熵占位值被熵阈值过滤", "glpat-aaaaaaaaaaaaaaaaaaaa", nil},
 	})
 }
 

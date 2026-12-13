@@ -2,22 +2,13 @@ package sensitive
 
 import (
 	"fmt"
-	"net"
+	"net/netip"
 	"regexp"
 	"strings"
 	"time"
 
 	"insistanan/api-proxy/internal/infra/config"
 )
-
-// InfoMatch 描述一次敏感信息命中及其掩码结果。
-type InfoMatch struct {
-	Rule        string `json:"rule"`
-	Original    string `json:"original"`
-	Replacement string `json:"replacement"`
-	Start       int    `json:"start"`
-	End         int    `json:"end"`
-}
 
 // FindField 让依赖邻近提示词的规则看见 JSON 字段名，返回偏移仍相对值本身；
 // 仅在命中位置落入前向语境窗口时局部拼接字段前缀，避免复制整段正文。
@@ -37,7 +28,7 @@ func IsSensitiveInfoFieldName(field string) bool {
 	return false
 }
 
-func (d *InfoDetector) FindField(field, text string) []InfoMatch {
+func (d *InfoDetector) FindField(field, text string) []RedactionMatch {
 	if field == "" {
 		return d.findAllWithPrefix("", text)
 	}
@@ -54,9 +45,8 @@ type infoRule struct {
 }
 
 type infoCandidate struct {
-	start       int
-	end         int
-	replacement string
+	start int
+	end   int
 }
 
 // textFeatures 是一次线性扫描收集的文本结构特征。五类敏感信息规则的命中
@@ -140,10 +130,10 @@ var (
 	versionHintWindow = 32
 )
 
-// extraNonPublicIPNets 是标准库判定方法覆盖不到、public 掩码范围下同样放行的
+// extraNonPublicIPPrefixes 是标准库判定方法覆盖不到、public 掩码范围下同样放行的
 // 保留网段：本网段、运营商级 NAT、IETF 协议分配、文档示例、基准测试、6to4
 // 中继、保留段与 IPv6 专用段。这些地址无个人定位价值，出现在代码与配置里是常态。
-var extraNonPublicIPNets = mustParseCIDRs(
+var extraNonPublicIPPrefixes = mustParsePrefixes(
 	"0.0.0.0/8",       // 本网段（RFC 791）
 	"100.64.0.0/10",   // 运营商级 NAT（RFC 6598）
 	"192.0.0.0/24",    // IETF 协议分配（RFC 6890）
@@ -158,16 +148,12 @@ var extraNonPublicIPNets = mustParseCIDRs(
 	"100::/64",        // 丢弃前缀（RFC 6666）
 )
 
-func mustParseCIDRs(cidrs ...string) []*net.IPNet {
-	nets := make([]*net.IPNet, 0, len(cidrs))
+func mustParsePrefixes(cidrs ...string) []netip.Prefix {
+	prefixes := make([]netip.Prefix, 0, len(cidrs))
 	for _, cidr := range cidrs {
-		_, ipNet, err := net.ParseCIDR(cidr)
-		if err != nil {
-			panic(fmt.Sprintf("解析保留网段 %s 失败: %v", cidr, err))
-		}
-		nets = append(nets, ipNet)
+		prefixes = append(prefixes, netip.MustParsePrefix(cidr))
 	}
-	return nets
+	return prefixes
 }
 
 // InfoDetector 检测并掩码请求方向的敏感信息。
@@ -195,11 +181,11 @@ func NewInfoDetector(settings config.SensitiveInfoConfig) (*InfoDetector, error)
 }
 
 // FindAll 返回按文本位置排序且不重叠的敏感信息命中。
-func (d *InfoDetector) FindAll(text string) []InfoMatch {
+func (d *InfoDetector) FindAll(text string) []RedactionMatch {
 	return d.findAllWithPrefix("", text)
 }
 
-func (d *InfoDetector) findAllWithPrefix(prefix, text string) []InfoMatch {
+func (d *InfoDetector) findAllWithPrefix(prefix, text string) []RedactionMatch {
 	if d == nil || !d.enabled || len(d.rules) == 0 || text == "" {
 		return nil
 	}
@@ -219,30 +205,40 @@ func (d *InfoDetector) findAllWithPrefix(prefix, text string) []InfoMatch {
 	}
 	sortDetectorHits(candidates)
 
-	matches := make([]InfoMatch, 0, len(candidates))
+	matches := make([]RedactionMatch, 0, len(candidates))
 	lastEnd := -1
 	for _, hit := range candidates {
 		candidate := hit.value
 		if candidate.start < lastEnd {
 			continue
 		}
-		matches = append(matches, InfoMatch{
-			Rule:        hit.rule,
-			Original:    text[candidate.start:candidate.end],
-			Replacement: candidate.replacement,
-			Start:       candidate.start,
-			End:         candidate.end,
+		matches = append(matches, RedactionMatch{
+			Type:     infoPlaceholderType(hit.rule),
+			Rule:     hit.rule,
+			Original: text[candidate.start:candidate.end],
+			Start:    candidate.start,
+			End:      candidate.end,
 		})
 		lastEnd = candidate.end
 	}
 	return matches
 }
 
-// Mask 掩码替换请求文本，并返回命中明细。
-func (d *InfoDetector) Mask(text string) (string, []InfoMatch) {
-	return maskDetectorHits(text, d.FindAll(text), func(match InfoMatch) (int, int, string) {
-		return match.Start, match.End, match.Replacement
-	})
+func infoPlaceholderType(rule string) string {
+	switch rule {
+	case config.SensitiveInfoRulePhone:
+		return "PHONE"
+	case config.SensitiveInfoRuleIDCard:
+		return "ID_CARD"
+	case config.SensitiveInfoRuleEmail:
+		return "EMAIL"
+	case config.SensitiveInfoRuleIPAddress:
+		return "PRIVATE_IP"
+	case config.SensitiveInfoRuleBankCard:
+		return "BANK_CARD"
+	default:
+		return "SENSITIVE"
+	}
 }
 
 func (c infoCandidate) extent() (int, int) { return c.start, c.end }
@@ -323,9 +319,7 @@ func findEmailCandidates(text string) []infoCandidate {
 		if end+1 < len(text) && text[end] == ':' && isSCPPathByte(text[end+1]) {
 			continue
 		}
-		candidates = append(candidates, infoCandidate{
-			start: start, end: end, replacement: maskEmail(text[start:end]),
-		})
+		candidates = append(candidates, infoCandidate{start: start, end: end})
 	}
 	return candidates
 }
@@ -345,9 +339,7 @@ func findPhoneCandidates(prefix, text string) []infoCandidate {
 		if !hasNearbyContextWithPrefix(prefix, text, index[0], index[1], phoneContextPattern, 48, 24) {
 			continue
 		}
-		candidates = append(candidates, infoCandidate{
-			start: index[0], end: index[1], replacement: maskPhone(text[index[0]:index[1]]),
-		})
+		candidates = append(candidates, infoCandidate{start: index[0], end: index[1]})
 	}
 	return candidates
 }
@@ -367,9 +359,7 @@ func findBankCardCandidates(prefix, text string) []infoCandidate {
 		if !ok {
 			continue
 		}
-		candidates = append(candidates, infoCandidate{
-			start: start, end: end, replacement: "[MASKED_PII:bank_card]",
-		})
+		candidates = append(candidates, infoCandidate{start: start, end: end})
 		// text[end] 不是数字，循环自增后落在下一个可能的起点。
 		start = end - 1
 	}
@@ -466,11 +456,7 @@ func findIDCardCandidates(text string) []infoCandidate {
 		if !validChineseIDCard(original) {
 			continue
 		}
-		candidates = append(candidates, infoCandidate{
-			start:       index[0],
-			end:         index[1],
-			replacement: "[MASKED_PII:id_card]",
-		})
+		candidates = append(candidates, infoCandidate{start: index[0], end: index[1]})
 	}
 	return candidates
 }
@@ -512,17 +498,17 @@ func findIPCandidates(prefix, text string, ipMaskScope string) []infoCandidate {
 			continue
 		}
 		original := text[index[0]:index[1]]
-		ip := net.ParseIP(original)
-		if ip == nil {
+		addr, err := netip.ParseAddr(original)
+		if err != nil {
 			continue
 		}
-		if !maskAll && isNonPublicIP(ip) {
+		if !maskAll && isNonPublicIP(addr) {
 			continue
 		}
 		if hasVersionNumberHintWithPrefix(prefix, text, index[0]) {
 			continue
 		}
-		candidates = append(candidates, infoCandidate{start: index[0], end: index[1], replacement: "[MASKED_PII:ip_address]"})
+		candidates = append(candidates, infoCandidate{start: index[0], end: index[1]})
 	}
 
 	candidates = append(candidates, findIPv6Candidates(text, maskAll)...)
@@ -565,10 +551,8 @@ func findIPv6Candidates(text string, maskAll bool) []infoCandidate {
 			// 要么含压缩形式 "::"（含嵌入 IPv4 的表示同样满足）。
 			// 这是充要的必要条件，只有满足时才付 net.ParseIP 的分配。
 			if colons == 7 || strings.Contains(original, "::") {
-				if ip := net.ParseIP(original); ip != nil && (maskAll || !isNonPublicIP(ip)) {
-					candidates = append(candidates, infoCandidate{
-						start: segmentStart, end: position, replacement: "[MASKED_PII:ip_address]",
-					})
+				if addr, err := netip.ParseAddr(original); err == nil && (maskAll || !isNonPublicIP(addr)) {
+					candidates = append(candidates, infoCandidate{start: segmentStart, end: position})
 				}
 			}
 		}
@@ -587,19 +571,20 @@ func isIPv6ClassByte(value byte) bool {
 }
 
 // isNonPublicIP 判断地址是否属于私网、回环、链路本地、组播、未指定地址，
-// 或 extraNonPublicIPNets 列出的保留网段。这些地址无法定位到具体个人。
-func isNonPublicIP(ip net.IP) bool {
-	return ip.IsPrivate() ||
-		ip.IsLoopback() ||
-		ip.IsLinkLocalUnicast() ||
-		ip.IsMulticast() ||
-		ip.IsUnspecified() ||
-		containsIPNet(extraNonPublicIPNets, ip)
+// 或 extraNonPublicIPPrefixes 列出的保留网段。这些地址无法定位到具体个人。
+func isNonPublicIP(addr netip.Addr) bool {
+	addr = addr.Unmap()
+	return addr.IsPrivate() ||
+		addr.IsLoopback() ||
+		addr.IsLinkLocalUnicast() ||
+		addr.IsMulticast() ||
+		addr.IsUnspecified() ||
+		containsIPPrefix(extraNonPublicIPPrefixes, addr)
 }
 
-func containsIPNet(nets []*net.IPNet, ip net.IP) bool {
-	for _, ipNet := range nets {
-		if ipNet.Contains(ip) {
+func containsIPPrefix(prefixes []netip.Prefix, addr netip.Addr) bool {
+	for _, prefix := range prefixes {
+		if prefix.Contains(addr) {
 			return true
 		}
 	}
@@ -622,12 +607,4 @@ func hasVersionNumberHintWithPrefix(prefix, text string, matchStart int) bool {
 		prefixStart = 0
 	}
 	return versionHintPattern.MatchString(prefix[prefixStart:] + text[:matchStart])
-}
-
-func maskPhone(value string) string {
-	return "[MASKED_PII:phone]"
-}
-
-func maskEmail(value string) string {
-	return "[MASKED_PII:email]"
 }

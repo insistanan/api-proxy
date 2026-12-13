@@ -228,7 +228,7 @@ func (p *segmentSafetyPass) applyCustomMatches(segment *SafetySegment) error {
 
 func (p *segmentSafetyPass) applyDetection(segment *SafetySegment, kind string, matches []sensitive.RedactionMatch) error {
 	custom := kind == sensitive.BlockTypeCustomRule
-	matches = filterAllowlistedMatches(matches, segment.Text, p.snapshot.allow, custom)
+	matches = filterAllowlistedMatches(matches, segment.Text, p.snapshot.allow)
 	if len(matches) == 0 {
 		return nil
 	}
@@ -280,13 +280,13 @@ func (p *segmentSafetyPass) verifyUnclassifiedRemnants(segment *SafetySegment, i
 		return nil
 	}
 	if matches := p.snapshot.credential.FindAll(segment.Text); len(matches) > 0 {
-		matches = filterAllowlistedMatches(matches, segment.Text, p.snapshot.allow, false)
+		matches = filterAllowlistedMatches(matches, segment.Text, p.snapshot.allow)
 		if len(matches) > 0 {
 			return fmt.Errorf("凭据脱敏后仍命中规则 %q", matches[0].Rule)
 		}
 	}
 	if matches := p.snapshot.info.FindAll(segment.Text); len(matches) > 0 {
-		matches = filterAllowlistedMatches(matches, segment.Text, p.snapshot.allow, false)
+		matches = filterAllowlistedMatches(matches, segment.Text, p.snapshot.allow)
 		if len(matches) > 0 {
 			return fmt.Errorf("敏感信息脱敏后仍命中规则 %q", matches[0].Rule)
 		}
@@ -350,63 +350,6 @@ func (p *segmentSafetyPass) commitChanges(segments []SafetySegment) error {
 		}
 	}
 	return nil
-}
-
-type detectedMatch interface {
-	sensitive.CredentialMatch | sensitive.InfoMatch | sensitive.CustomMatch | sensitive.RedactionMatch
-}
-
-// 检测器保留自己的输出契约；策略层与缓存只使用共同的脱敏区间。
-func redactionMatch[T detectedMatch](match T) sensitive.RedactionMatch {
-	switch m := any(match).(type) {
-	case sensitive.CredentialMatch:
-		return sensitive.RedactionMatch{Type: credentialPlaceholderType(m.Rule), Rule: m.Rule, Original: m.Original, Start: m.Start, End: m.End}
-	case sensitive.InfoMatch:
-		var kind string
-		switch m.Rule {
-		case config.SensitiveInfoRulePhone:
-			kind = "PHONE"
-		case config.SensitiveInfoRuleIDCard:
-			kind = "ID_CARD"
-		case config.SensitiveInfoRuleEmail:
-			kind = "EMAIL"
-		case config.SensitiveInfoRuleIPAddress:
-			kind = "PRIVATE_IP"
-		case config.SensitiveInfoRuleBankCard:
-			kind = "BANK_CARD"
-		}
-		return sensitive.RedactionMatch{Type: kind, Rule: m.Rule, Original: m.Original, Start: m.Start, End: m.End}
-	case sensitive.CustomMatch:
-		return sensitive.RedactionMatch{Type: m.Type, Rule: m.Rule, Original: m.Original, Start: m.Start, End: m.End}
-	case sensitive.RedactionMatch:
-		return m
-	}
-	panic("unreachable detection match type")
-}
-
-func redactionMatches[T detectedMatch](matches []T) []sensitive.RedactionMatch {
-	result := make([]sensitive.RedactionMatch, 0, len(matches))
-	for _, match := range matches {
-		result = append(result, redactionMatch(match))
-	}
-	return result
-}
-
-func credentialPlaceholderType(rule string) string {
-	switch rule {
-	case config.CredentialRuleConnectionString:
-		return "CONNECTION_STRING"
-	case config.CredentialRulePrivateKey:
-		return "PRIVATE_KEY"
-	case config.CredentialRuleAPIKey:
-		return "API_TOKEN"
-	case config.CredentialRuleNamedSecret:
-		return "SECRET"
-	case config.CredentialRuleHighEntropy:
-		return "TOKEN"
-	default:
-		return "CREDENTIAL"
-	}
 }
 
 func detectionHit(match sensitive.RedactionMatch, kind string) safetyHit {

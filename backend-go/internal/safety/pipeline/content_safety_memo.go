@@ -134,7 +134,7 @@ func (s *contentSafetySnapshot) credentialMatches(field, text string, digest *se
 		return nil
 	}
 	return s.memo.find('c', field, text, 0, digest, func() []sensitive.RedactionMatch {
-		return redactionMatches(s.credential.FindField(field, text))
+		return s.credential.FindField(field, text)
 	})
 }
 
@@ -144,12 +144,12 @@ func (s *contentSafetySnapshot) infoMatches(field, text string, digest *segmentD
 	}
 	// 身份证规则拒绝未来出生日期，跨 UTC 日期后必须重新检测。
 	return s.memo.find('i', field, text, time.Now().UTC().Unix()/86400, digest, func() []sensitive.RedactionMatch {
-		return redactionMatches(s.info.FindField(field, text))
+		return s.info.FindField(field, text)
 	})
 }
 
 func (s *contentSafetySnapshot) customMatches(text string, digest *segmentDigest) []sensitive.RedactionMatch {
 	return s.memo.find('r', "", text, 0, digest, func() []sensitive.RedactionMatch {
-		return redactionMatches(s.custom.FindAll(text))
+		return s.custom.FindAll(text)
 	})
 }
