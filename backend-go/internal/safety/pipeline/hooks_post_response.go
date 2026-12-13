@@ -18,6 +18,7 @@ import (
 )
 
 type dangerousCmdSnapshot struct {
+	revision   uint64
 	settings   config.ContentSafetyConfig
 	allow      allowlistIndex
 	detector   *sensitive.CmdDetector
@@ -39,7 +40,7 @@ func (h *contentSafetyPostResponseHook) Run(ctx context.Context, metadata HookCo
 	if h == nil || h.cfgManager == nil {
 		return result, fmt.Errorf("响应安全 Hook 未绑定配置管理器")
 	}
-	snapshot, err := h.currentSnapshot(metadata.safetySettings)
+	snapshot, err := h.currentSnapshot(metadata.safetySettings, metadata.safetyRevision)
 	if err != nil {
 		return result, err
 	}
@@ -138,22 +139,58 @@ func commandGateRejection(match sensitive.CommandMatch, commandHash string, verd
 	}
 }
 
-func (h *contentSafetyPostResponseHook) currentSnapshot(requestSettings *config.ContentSafetyConfig) (*dangerousCmdSnapshot, error) {
+func (h *contentSafetyPostResponseHook) storeDisabledSnapshot(settings config.ContentSafetyConfig, rev uint64) {
+	if rev == 0 {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if cur := h.snapshot.Load(); cur != nil && cur.revision >= rev {
+		return
+	}
+	h.snapshot.Store(&dangerousCmdSnapshot{revision: rev, settings: settings})
+}
+
+func (h *contentSafetyPostResponseHook) currentSnapshot(requestSettings *config.ContentSafetyConfig, requestRevision uint64) (*dangerousCmdSnapshot, error) {
 	if h.cfgManager == nil {
 		return nil, fmt.Errorf("响应安全 Hook 未绑定配置管理器")
 	}
-	settings := contentSafetySettings(h.cfgManager, requestSettings)
+	if requestSettings == nil {
+		if rev := h.cfgManager.ContentSafetyRevision(); rev > 0 {
+			if cur := h.snapshot.Load(); cur != nil && cur.revision == rev {
+				return cur, nil
+			}
+		}
+	} else if requestRevision > 0 {
+		if cur := h.snapshot.Load(); cur != nil && cur.revision == requestRevision {
+			return cur, nil
+		}
+	}
+	var (
+		settings config.ContentSafetyConfig
+		rev      uint64
+	)
+	if requestSettings != nil {
+		settings = *requestSettings
+		rev = requestRevision
+	} else {
+		settings, rev = h.cfgManager.GetContentSafetySnapshot()
+	}
 	if !settings.Enabled {
-		return &dangerousCmdSnapshot{settings: settings}, nil
+		disabled := &dangerousCmdSnapshot{revision: rev, settings: settings}
+		if rev > 0 {
+			h.storeDisabledSnapshot(settings, rev)
+		}
+		return disabled, nil
 	}
 	current := h.snapshot.Load()
-	if current != nil && reflect.DeepEqual(current.settings, settings) {
+	if current != nil && ((rev > 0 && current.revision == rev) || (rev == 0 && reflect.DeepEqual(current.settings, settings))) {
 		return current, nil
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	current = h.snapshot.Load()
-	if current != nil && reflect.DeepEqual(current.settings, settings) {
+	if current != nil && ((rev > 0 && current.revision == rev) || (rev == 0 && reflect.DeepEqual(current.settings, settings))) {
 		return current, nil
 	}
 	detector, err := sensitive.NewCmdDetector(settings.DangerousCmd)
@@ -164,8 +201,10 @@ func (h *contentSafetyPostResponseHook) currentSnapshot(requestSettings *config.
 	if err != nil {
 		return nil, fmt.Errorf("初始化响应凭据检测器失败: %w", err)
 	}
-	next := &dangerousCmdSnapshot{settings: settings, allow: buildAllowlistIndex(settings), detector: detector, credential: credential}
-	h.snapshot.Store(next)
+	next := &dangerousCmdSnapshot{revision: rev, settings: settings, allow: buildAllowlistIndex(settings), detector: detector, credential: credential}
+	if current == nil || rev == 0 || rev >= current.revision {
+		h.snapshot.Store(next)
+	}
 	return next, nil
 }
 
@@ -288,7 +327,9 @@ func sortedMapKeys(value map[string]interface{}) []string {
 	for key := range value {
 		keys = append(keys, key)
 	}
-	sort.Strings(keys)
+	if len(keys) > 1 {
+		sort.Strings(keys)
+	}
 	return keys
 }
 

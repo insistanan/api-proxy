@@ -71,13 +71,18 @@ func (s *responsesToClaudeStreamState) processLine(line string) []string {
 	if !isData {
 		return nil
 	}
-	root := gjson.Parse(data)
-	if !gjson.Valid(data) || !root.IsObject() {
+	if !gjson.Valid(data) {
 		s.failed = true
 		s.failedMessage = "上游 Responses SSE 数据不是有效 JSON 对象"
 		return nil
 	}
-	if err := contract.ResponseContent("responses", []byte(data)); err != nil {
+	root := gjson.Parse(data)
+	if !root.IsObject() {
+		s.failed = true
+		s.failedMessage = "上游 Responses SSE 数据不是有效 JSON 对象"
+		return nil
+	}
+	if err := contract.ResponseContentResult("responses", root); err != nil {
 		s.failed, s.failedMessage = true, err.Error()
 		return nil
 	}
@@ -87,12 +92,13 @@ func (s *responsesToClaudeStreamState) processLine(line string) []string {
 	// response.failed 的错误信封在 response.error 下（与顶层 error 事件不同形态）。
 	// 不处理会让流尾 finish() 伪造 message_stop，客户端把失败当成功终止。
 	// model at capacity 类容量错误转 RetrySameCandidateError 由上层同渠道重试。
+	errNode := root.Get("error")
 	if eventType == "response.failed" || eventType == "error" ||
-		(root.Get("error").Exists() && root.Get("error").Type != gjson.Null) || root.Get("response.status").String() == "failed" {
+		(errNode.Exists() && errNode.Type != gjson.Null) || root.Get("response.status").String() == "failed" {
 		s.failed = true
 		failedPayload := root.Get("response.error").Raw
 		if failedPayload == "" {
-			failedPayload = root.Get("error").Raw
+			failedPayload = errNode.Raw
 		}
 		if failedPayload == "" {
 			failedPayload = data
@@ -105,7 +111,7 @@ func (s *responsesToClaudeStreamState) processLine(line string) []string {
 		return nil
 	}
 
-	s.captureUpstreamResponseID(root)
+	s.captureUpstreamResponseID(root, eventType)
 	s.captureResponsesUsage(root)
 	s.rememberItemIndex(root)
 	if s.failed {

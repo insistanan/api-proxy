@@ -81,7 +81,11 @@ func (r *Registry) prepareObservationLocked(ctx context.Context, obs Observation
 	if rec := r.records[r.identityIndex[key]]; key != "" && rec != nil && !shouldSplitCursorLane(rec, obs) {
 		return nil
 	}
-	keys, err := json.Marshal(observationKeys(obs))
+	obsKeys := observationKeys(obs)
+	if len(obsKeys) == 0 && len(obs.Transcript.PrefixHashes) == 0 {
+		return nil
+	}
+	keys, err := json.Marshal(obsKeys)
 	if err != nil {
 		return err
 	}
@@ -102,6 +106,9 @@ func (r *Registry) prepareObservationLocked(ctx context.Context, obs Observation
 	}
 	for _, rec := range records {
 		r.cacheRecordLocked(rec)
+	}
+	if len(obsKeys) == 0 {
+		return nil
 	}
 	rows, err := r.store.db.QueryContext(ctx, `SELECT alias_key, conversation_id FROM conversation_aliases WHERE alias_key IN (SELECT value FROM json_each(?))`, string(keys))
 	if err != nil {
@@ -175,9 +182,11 @@ func (r *Registry) trimCacheLocked() {
 	if r.store == nil {
 		return
 	}
-	for key, id := range r.identityIndex {
-		if rec := r.records[id]; rec == nil || key != rec.identityKey {
-			delete(r.identityIndex, key)
+	if len(r.identityIndex) > len(r.records) {
+		for key, id := range r.identityIndex {
+			if rec := r.records[id]; rec == nil || key != rec.identityKey {
+				delete(r.identityIndex, key)
+			}
 		}
 	}
 	total := 0

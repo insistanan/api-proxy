@@ -8,13 +8,25 @@ import (
 	"insistanan/api-proxy/internal/protocol/types"
 )
 
-func (s *Stream) feedChat(root gjson.Result, payload []byte) ([]types.GeminiStreamChunk, error) {
+var chatReasoningFields = [...]string{"reasoning_content", "reasoning", "thinking"}
+
+func (s *Stream) feedChat(root gjson.Result) ([]types.GeminiStreamChunk, error) {
 	var chunks []types.GeminiStreamChunk
-	choices := root.Get("choices").Array()
-	if len(choices) > 1 {
+	choices := root.Get("choices")
+	choiceCount := 0
+	var firstChoice gjson.Result
+	choices.ForEach(func(_, choice gjson.Result) bool {
+		choiceCount++
+		if choiceCount == 1 {
+			firstChoice = choice
+			return true
+		}
+		return false
+	})
+	if choiceCount > 1 {
 		return nil, fmt.Errorf("Chat 转 Gemini 不支持多个 choice")
 	}
-	if len(choices) == 1 && choices[0].Get("index").Exists() && choices[0].Get("index").Raw != "0" {
+	if choiceCount == 1 && firstChoice.Get("index").Exists() && firstChoice.Get("index").Raw != "0" {
 		return nil, fmt.Errorf("Chat 转 Gemini 只支持 index 为 0 的 choice")
 	}
 	metadata, err := s.updateUsage(root.Get("usage"))
@@ -28,28 +40,29 @@ func (s *Stream) feedChat(root gjson.Result, payload []byte) ([]types.GeminiStre
 	if s.stopReason != "" {
 		return chunks, nil
 	}
-	parts, err := s.tools.Feed("openai", payload)
+	parts, err := s.tools.feedRoot("openai", root)
 	if err != nil {
 		return nil, err
 	}
-	for _, choice := range choices {
-		if !choice.IsObject() {
+	if choiceCount == 1 {
+		if !firstChoice.IsObject() {
 			return nil, fmt.Errorf("Chat 流式 choice 必须是对象")
 		}
-		if choice.Get("delta").IsObject() {
+		delta := firstChoice.Get("delta")
+		if delta.IsObject() {
 			s.messageSeen = true
 		}
-		thought, err := chatReasoning(choice.Get("delta"))
+		thought, err := chatReasoning(delta)
 		if err != nil {
 			return nil, err
 		}
 		if thought != "" {
 			parts = append(parts, types.GeminiPart{Text: thought, Thought: true})
 		}
-		if content := choice.Get("delta.content").String(); content != "" {
+		if content := delta.Get("content").String(); content != "" {
 			parts = append(parts, types.GeminiPart{Text: content})
 		}
-		if reason := choice.Get("finish_reason"); reason.Exists() && reason.Type != gjson.Null && reason.String() != "" {
+		if reason := firstChoice.Get("finish_reason"); reason.Exists() && reason.Type != gjson.Null && reason.String() != "" {
 			s.stopReason, err = FinishReason("openai", reason.String())
 			if err != nil {
 				return nil, err
@@ -65,7 +78,7 @@ func (s *Stream) feedChat(root gjson.Result, payload []byte) ([]types.GeminiStre
 func chatReasoning(message gjson.Result) (string, error) {
 	var thought string
 	seen := false
-	for _, field := range []string{"reasoning_content", "reasoning", "thinking"} {
+	for _, field := range chatReasoningFields {
 		value := message.Get(field)
 		if !value.Exists() || value.Type == gjson.Null {
 			continue
@@ -74,6 +87,23 @@ func chatReasoning(message gjson.Result) (string, error) {
 			return "", contract.Unsupported("Chat 推理字段无法转换为 Gemini thought")
 		}
 		thought, seen = value.String(), true
+	}
+	return thought, nil
+}
+
+func chatReasoningFromMap(message map[string]interface{}) (string, error) {
+	var thought string
+	seen := false
+	for _, field := range chatReasoningFields {
+		value, exists := message[field]
+		if !exists || value == nil {
+			continue
+		}
+		text, ok := value.(string)
+		if !ok || seen {
+			return "", contract.Unsupported("Chat 推理字段无法转换为 Gemini thought")
+		}
+		thought, seen = text, true
 	}
 	return thought, nil
 }

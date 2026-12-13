@@ -4,47 +4,33 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"sort"
 	"strings"
 
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
+	"insistanan/api-proxy/internal/protocol/codec"
 )
 
-// 渠道只改参数，历史与工具定义保持原始 JSON；多次修改先落在小字段上，最后拼接一次正文。
+// 渠道只改参数，历史与工具定义保持原始 JSON；借助 codec.RawObjectEditor 单次索引顶层字段，
+// 多次修改只落在小字段上，最后拼接一次正文。
 type channelRequestEditor struct {
-	body    []byte
-	root    gjson.Result
-	patches map[string][]byte // nil 表示删除顶层字段
+	editor *codec.RawObjectEditor
 }
 
 func newChannelRequestEditor(body []byte) (*channelRequestEditor, error) {
-	if !gjson.ValidBytes(body) {
+	editor, err := codec.ParseRawObject(body)
+	if err != nil {
 		return nil, fmt.Errorf("渠道参数覆盖需要有效的 JSON 请求对象")
 	}
-	root := gjson.ParseBytes(body)
-	if !root.IsObject() {
-		return nil, fmt.Errorf("渠道参数覆盖需要有效的 JSON 请求对象")
-	}
-	return &channelRequestEditor{body: body, root: root, patches: make(map[string][]byte)}, nil
+	return &channelRequestEditor{editor: editor}, nil
 }
 
 func (e *channelRequestEditor) field(name string) gjson.Result {
-	if raw, changed := e.patches[name]; changed {
-		if raw == nil {
-			return gjson.Result{}
-		}
-		return gjson.ParseBytes(raw)
+	val, ok := e.editor.Get(name)
+	if !ok {
+		return gjson.Result{}
 	}
-	var result gjson.Result
-	e.root.ForEach(func(key, value gjson.Result) bool {
-		if key.String() == name {
-			result = value
-			return false
-		}
-		return true
-	})
-	return result
+	return val
 }
 
 func (e *channelRequestEditor) get(path string) gjson.Result {
@@ -62,7 +48,7 @@ func (e *channelRequestEditor) delete(path string) error {
 		return nil
 	}
 	if !nested {
-		e.patches[name] = nil
+		e.editor.Delete(name)
 		return nil
 	}
 	return e.editField(name, path, nil, true)
@@ -76,7 +62,7 @@ func (e *channelRequestEditor) set(path string, value any) error {
 		if err != nil {
 			return fmt.Errorf("编码渠道参数 %s 失败: %w", path, err)
 		}
-		e.patches[name] = raw
+		e.editor.SetRaw(name, raw)
 		return nil
 	}
 	return e.editField(name, path, value, false)
@@ -88,8 +74,11 @@ func (e *channelRequestEditor) editField(name, path string, value any, remove bo
 		return fmt.Errorf("编码渠道参数名失败: %w", err)
 	}
 	var small bytes.Buffer
-	small.WriteByte('{')
 	current := e.field(name)
+	if current.Exists() {
+		small.Grow(len(key) + len(current.Raw) + 3)
+	}
+	small.WriteByte('{')
 	if current.Exists() {
 		small.Write(key)
 		small.WriteByte(':')
@@ -106,67 +95,23 @@ func (e *channelRequestEditor) editField(name, path string, value any, remove bo
 		return fmt.Errorf("改写渠道参数 %s 失败: %w", path, err)
 	}
 	var raw []byte
-	gjson.ParseBytes(updated).ForEach(func(key, value gjson.Result) bool {
-		if key.String() == name {
-			raw = []byte(value.Raw)
+	found := false
+	gjson.ParseBytes(updated).ForEach(func(k, v gjson.Result) bool {
+		if k.String() == name {
+			raw = []byte(v.Raw)
+			found = true
 			return false
 		}
 		return true
 	})
-	e.patches[name] = raw
+	if !found {
+		e.editor.Delete(name)
+		return nil
+	}
+	e.editor.SetRaw(name, raw)
 	return nil
 }
 
 func (e *channelRequestEditor) bytes() ([]byte, error) {
-	if len(e.patches) == 0 {
-		return e.body, nil
-	}
-	var result bytes.Buffer
-	result.Grow(len(e.body) + 128)
-	result.WriteByte('{')
-	written := false
-	seen := make(map[string]bool, len(e.patches))
-	writeField := func(key string, raw []byte) {
-		if raw == nil {
-			return
-		}
-		if written {
-			result.WriteByte(',')
-		}
-		written = true
-		result.WriteString(key)
-		result.WriteByte(':')
-		result.Write(raw)
-	}
-	e.root.ForEach(func(key, value gjson.Result) bool {
-		if raw, changed := e.patches[key.String()]; changed {
-			seen[key.String()] = true
-			writeField(key.Raw, raw)
-		} else {
-			if written {
-				result.WriteByte(',')
-			}
-			written = true
-			result.WriteString(key.Raw)
-			result.WriteByte(':')
-			result.WriteString(value.Raw)
-		}
-		return true
-	})
-	added := make([]string, 0, len(e.patches))
-	for name, raw := range e.patches {
-		if !seen[name] && raw != nil {
-			added = append(added, name)
-		}
-	}
-	sort.Strings(added)
-	for _, name := range added {
-		key, err := json.Marshal(name)
-		if err != nil {
-			return nil, fmt.Errorf("编码渠道参数名失败: %w", err)
-		}
-		writeField(string(key), e.patches[name])
-	}
-	result.WriteByte('}')
-	return result.Bytes(), nil
+	return e.editor.Bytes(), nil
 }

@@ -39,7 +39,9 @@ CREATE TABLE IF NOT EXISTS usage_buckets (
 );
 CREATE TABLE IF NOT EXISTS usage_gaps (
   start_day TEXT NOT NULL, end_day TEXT NOT NULL, PRIMARY KEY(start_day, end_day)
-);`
+);
+CREATE INDEX IF NOT EXISTS idx_usage_facts_source_seq ON usage_facts(source, seq);
+CREATE INDEX IF NOT EXISTS idx_usage_facts_source_at ON usage_facts(source, at_ms);`
 
 const dayFormat = "2006-01-02"
 const batchSize = 256
@@ -60,7 +62,7 @@ type Store struct {
 	done          chan struct{}
 	closeOnce     sync.Once
 	closeErr      error
-	mu            sync.Mutex
+	mu            sync.RWMutex
 	closed        bool
 	losses        map[string]struct{}
 	pendingLosses bool
@@ -187,22 +189,32 @@ func (s *Store) Record(fact tokenusage.Fact) {
 	if active == nil || fact.At.UnixMilli() < active.start {
 		return
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	// 热路径仅持 RLock，多个并发请求可并行投递至有缓冲 channel。
+	s.mu.RLock()
 	if s.closed {
+		s.mu.RUnlock()
 		return
 	}
 	select {
 	case s.queue <- fact:
-		if len(s.queue) == batchSize {
+		shouldWake := len(s.queue) == batchSize
+		s.mu.RUnlock()
+		if shouldWake {
 			select {
 			case s.wake <- struct{}{}:
 			default:
 			}
 		}
+		return
 	default:
+		s.mu.RUnlock()
+	}
+	// 队列已满：升级写锁记录覆盖缺口。
+	s.mu.Lock()
+	if !s.closed {
 		s.losses[fact.At.In(active.zone).Format(dayFormat)] = struct{}{}
 	}
+	s.mu.Unlock()
 }
 
 func (s *Store) Close() error {
@@ -312,37 +324,85 @@ func usageBucketTime(at time.Time, zone *time.Location) (day string, hourMS int6
 	return local.Format(dayFormat), hour.UnixMilli()
 }
 
+type bucketAgg struct {
+	input      int64
+	output     int64
+	creation   int64
+	cacheRead  int64
+	inputTotal int64
+	attempts   int64
+}
+
 func (s *Store) flush(ctx context.Context, zone *time.Location, batch []tokenusage.Fact, gaps map[string]struct{}, now time.Time, checkpoint, clean bool) error {
 	return sqlitedb.WithWriteTx(ctx, s.db, "UsageLedger", func(tx *sql.Tx) error {
-		for _, fact := range batch {
-			inputTotal := tokenusage.ObservedInputTokens(fact.InputTotal, fact.Input, fact.CacheRead, fact.CacheCreation)
-			result, err := tx.ExecContext(ctx, `INSERT INTO usage_facts(attempt_id, at_ms, protocol, model, source, input, output, creation, cache_read, input_total)
-VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(attempt_id) DO NOTHING`, fact.AttemptID, fact.At.UnixMilli(), fact.Protocol, fact.Model, fact.Source,
-				fact.Input, fact.Output, fact.CacheCreation, fact.CacheRead, inputTotal)
+		if len(batch) > 0 {
+			factStmt, err := tx.PrepareContext(ctx, `INSERT INTO usage_facts(attempt_id, at_ms, protocol, model, source, input, output, creation, cache_read, input_total)
+VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(attempt_id) DO NOTHING`)
 			if err != nil {
 				return err
 			}
-			rows, err := result.RowsAffected()
-			if err != nil {
-				return err
+			defer func() { _ = factStmt.Close() }()
+
+			var buckets map[bucketKey]bucketAgg
+			for _, fact := range batch {
+				inputTotal := tokenusage.ObservedInputTokens(fact.InputTotal, fact.Input, fact.CacheRead, fact.CacheCreation)
+				result, err := factStmt.ExecContext(ctx, fact.AttemptID, fact.At.UnixMilli(), fact.Protocol, fact.Model, fact.Source,
+					fact.Input, fact.Output, fact.CacheCreation, fact.CacheRead, inputTotal)
+				if err != nil {
+					return err
+				}
+				rows, err := result.RowsAffected()
+				if err != nil {
+					return err
+				}
+				if rows == 0 {
+					continue
+				}
+				if buckets == nil {
+					buckets = make(map[bucketKey]bucketAgg, min(len(batch), 32))
+				}
+				day, hour := usageBucketTime(fact.At, zone)
+				key := bucketKey{day: day, hour: hour, model: fact.Model, source: string(fact.Source)}
+				agg := buckets[key]
+				agg.input += fact.Input
+				agg.output += fact.Output
+				agg.creation += fact.CacheCreation
+				agg.cacheRead += fact.CacheRead
+				agg.inputTotal += inputTotal
+				agg.attempts++
+				buckets[key] = agg
 			}
-			if rows == 0 {
-				continue
-			}
-			day, hour := usageBucketTime(fact.At, zone)
-			if _, err := tx.ExecContext(ctx, `INSERT INTO usage_buckets(day, hour_ms, model, source, input, output, creation, cache_read, attempts, updated, input_total)
-VALUES(?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+			if len(buckets) > 0 {
+				bucketStmt, err := tx.PrepareContext(ctx, `INSERT INTO usage_buckets(day, hour_ms, model, source, input, output, creation, cache_read, attempts, updated, input_total)
+VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(day, hour_ms, model, source) DO UPDATE SET input = input + excluded.input, output = output + excluded.output,
 creation = creation + excluded.creation, cache_read = cache_read + excluded.cache_read,
 input_total = input_total + excluded.input_total,
-attempts = attempts + 1, updated = excluded.updated`, day, hour, fact.Model, fact.Source,
-				fact.Input, fact.Output, fact.CacheCreation, fact.CacheRead, now.UnixMilli(), inputTotal); err != nil {
-				return err
+attempts = attempts + excluded.attempts, updated = excluded.updated`)
+				if err != nil {
+					return err
+				}
+				defer func() { _ = bucketStmt.Close() }()
+
+				nowMS := now.UnixMilli()
+				for key, agg := range buckets {
+					if _, err := bucketStmt.ExecContext(ctx, key.day, key.hour, key.model, key.source,
+						agg.input, agg.output, agg.creation, agg.cacheRead, agg.attempts, nowMS, agg.inputTotal); err != nil {
+						return err
+					}
+				}
 			}
 		}
-		for day := range gaps {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO usage_gaps VALUES(?, ?) ON CONFLICT DO NOTHING`, day, day); err != nil {
+		if len(gaps) > 0 {
+			gapStmt, err := tx.PrepareContext(ctx, `INSERT INTO usage_gaps VALUES(?, ?) ON CONFLICT DO NOTHING`)
+			if err != nil {
 				return err
+			}
+			defer func() { _ = gapStmt.Close() }()
+			for day := range gaps {
+				if _, err := gapStmt.ExecContext(ctx, day, day); err != nil {
+					return err
+				}
 			}
 		}
 		if checkpoint {

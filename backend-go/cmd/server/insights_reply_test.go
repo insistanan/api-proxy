@@ -7,7 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"insistanan/api-proxy/internal/protocol/codec"
-	"insistanan/api-proxy/internal/protocol/converters"
+	"insistanan/api-proxy/internal/protocol/streammode"
 	"insistanan/api-proxy/internal/storage/logger"
 )
 
@@ -61,7 +61,7 @@ func TestInsightsLogSource_ReadsUpstreamSSEAcrossEntryProtocols(t *testing.T) {
 		{"gemini", `{"candidates":[{"index":0,"content":{"role":"model","parts":[{"thought":true,"text":"推理"},{"text":"完成"},{"functionCall":{"name":"read","args":{"secret":"工具参数"}}}]},"finishReason":"STOP"}]}`},
 	} {
 		t.Run(test.protocol, func(t *testing.T) {
-			stream, err := converters.ResponseJSONToSSE(test.protocol, []byte(test.body))
+			stream, err := streammode.ResponseJSONToSSE(test.protocol, []byte(test.body))
 			require.NoError(t, err)
 			logs, err := logger.Open(filepath.Join(t.TempDir(), "logs.db"))
 			require.NoError(t, err)

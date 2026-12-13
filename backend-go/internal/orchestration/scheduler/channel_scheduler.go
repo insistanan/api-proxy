@@ -3,6 +3,7 @@ package scheduler
 import (
 	"maps"
 	"sync"
+	"sync/atomic"
 
 	"insistanan/api-proxy/internal/dialogue/conversation"
 	"insistanan/api-proxy/internal/dialogue/session"
@@ -12,6 +13,11 @@ import (
 	"insistanan/api-proxy/internal/storage/metrics"
 )
 
+type inFlightKey struct {
+	kind  ChannelKind
+	index int
+}
+
 // ChannelScheduler 多渠道调度器
 type ChannelScheduler struct {
 	mu                   sync.RWMutex
@@ -20,13 +26,13 @@ type ChannelScheduler struct {
 	channelLogStores     map[ChannelKind]*metrics.ChannelLogStore
 	traceAffinity        *session.TraceAffinityManager
 	baseURLAffinity      *session.BaseURLAffinityManager
-	conversationRegistry *conversation.Registry
-	urlManager           *urlhealth.URLManager   // URL 管理器（非阻塞，动态排序）
-	profileManager       *metrics.ProfileManager // 性能画像管理器
-	circuitManager       *circuit.Manager        // 渠道级三态熔断器（nil 表示未启用）
-	// inFlightByKind 记录选渠后、真正发出上游请求前的在途预留。
-	// 用于许可生命周期和在途观测，不参与渠道排序。
-	inFlightByKind map[ChannelKind]map[int]int64
+	conversationRegistry atomic.Pointer[conversation.Registry]
+	urlManager           *urlhealth.URLManager                  // URL 管理器（非阻塞，动态排序）
+	profileManager       atomic.Pointer[metrics.ProfileManager] // 性能画像管理器
+	circuitManager       atomic.Pointer[circuit.Manager]        // 渠道级三态熔断器（nil 表示未启用）
+	// inFlight 记录选渠后、真正发出上游请求前的在途预留（独立读写锁 + 原子计数，避免争用调度器主锁）。
+	inFlightMu sync.RWMutex
+	inFlight   map[inFlightKey]*atomic.Int64
 	// 按稳定渠道、对话和分支身份引用计数，同一分支的重试或并行请求只计一次；
 	// 缺少分支标识的请求无法判断是否同属一个分支，逐个请求计数。
 	activeConversations map[channelIdentity]map[channelConversation]int
@@ -130,7 +136,7 @@ func NewChannelScheduler(
 		traceAffinity:    traceAffinity,
 		baseURLAffinity:  session.NewBaseURLAffinityManager(),
 		urlManager:       urlMgr,
-		inFlightByKind:   make(map[ChannelKind]map[int]int64),
+		inFlight:         make(map[inFlightKey]*atomic.Int64),
 	}
 }
 
@@ -140,9 +146,7 @@ func (s *ChannelScheduler) SetCircuitManager(manager *circuit.Manager) {
 	if s == nil {
 		return
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.circuitManager = manager
+	s.circuitManager.Store(manager)
 }
 
 // CircuitManager 返回渠道级熔断器管理器（可能为 nil；nil 表示未启用）。
@@ -150,9 +154,7 @@ func (s *ChannelScheduler) CircuitManager() *circuit.Manager {
 	if s == nil {
 		return nil
 	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return s.circuitManager
+	return s.circuitManager.Load()
 }
 
 func (s *ChannelScheduler) getMetricsManager(kind ChannelKind) *metrics.MetricsManager {
@@ -181,8 +183,8 @@ func (s *ChannelScheduler) Stop() {
 		if s.baseURLAffinity != nil {
 			s.baseURLAffinity.Stop()
 		}
-		if s.profileManager != nil {
-			s.profileManager.Stop()
+		if pm := s.profileManager.Load(); pm != nil {
+			pm.Stop()
 		}
 	})
 }
@@ -195,36 +197,28 @@ func (s *ChannelScheduler) SetConversationRegistry(registry *conversation.Regist
 	if s == nil {
 		return
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.conversationRegistry = registry
+	s.conversationRegistry.Store(registry)
 }
 
 func (s *ChannelScheduler) conversationRegistrySnapshot() *conversation.Registry {
 	if s == nil {
 		return nil
 	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return s.conversationRegistry
+	return s.conversationRegistry.Load()
 }
 
 func (s *ChannelScheduler) SetProfileManager(pm *metrics.ProfileManager) {
 	if s == nil {
 		return
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.profileManager = pm
+	s.profileManager.Store(pm)
 }
 
 func (s *ChannelScheduler) GetProfileManager() *metrics.ProfileManager {
 	if s == nil {
 		return nil
 	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return s.profileManager
+	return s.profileManager.Load()
 }
 
 // MetricsManager 按渠道类型返回对应的指标管理器，是外部取用指标管理器的唯一入口。

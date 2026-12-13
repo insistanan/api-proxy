@@ -11,10 +11,11 @@ import (
 
 // InitializeProfiles 在启动装配时校验所有渠道的指标依赖，并同步已有画像。
 func (s *ChannelScheduler) InitializeProfiles() error {
-	if s.configManager == nil || s.profileManager == nil {
+	pm := s.GetProfileManager()
+	if s.configManager == nil || pm == nil {
 		return fmt.Errorf("初始化性能画像缺少配置或画像管理器")
 	}
-	s.profileManager.SetIdentityValidator(func(identity metrics.ProfileIdentity, baseURL, credentials string) bool {
+	pm.SetIdentityValidator(func(identity metrics.ProfileIdentity, baseURL, credentials string) bool {
 		located, ok := s.configManager.FindChannelByID(identity.ID)
 		return ok && located.Kind == identity.Kind && config.GetChannelStatus(&located.Upstream) != config.ChannelStatusDeleted &&
 			slices.Contains(located.Upstream.GetAllBaseURLs(), baseURL) && metrics.ProfileCredentials(located.Upstream.APIKeys) == credentials
@@ -28,7 +29,7 @@ func (s *ChannelScheduler) InitializeProfiles() error {
 		if err != nil {
 			return err
 		}
-		syncUpstreamProfiles(mm, s.profileManager, upstreams, string(kind))
+		syncUpstreamProfiles(mm, pm, upstreams, string(kind))
 	}
 	return nil
 }

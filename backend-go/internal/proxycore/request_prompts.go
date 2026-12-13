@@ -1,11 +1,13 @@
 package proxycore
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"insistanan/api-proxy/internal/protocol/visionmedia"
 	"strings"
 
+	"github.com/tidwall/gjson"
 	"insistanan/api-proxy/internal/dialogue/conversation"
 	"insistanan/api-proxy/internal/protocol/types"
 )
@@ -52,53 +54,91 @@ func ExtractPromptsFromGemini(contents []types.GeminiContent) []string {
 // extractLatestUserPrompt 用于单次调用摘要，跳过工具结果并从最近的用户文本开始查找。
 // 会话标题仍使用原来的首条提示词；这里接收安全管线处理后的 JSON 正文。
 func extractLatestUserPrompt(apiKind string, body []byte) (string, error) {
-	var root map[string]interface{}
-	if err := json.Unmarshal(body, &root); err != nil {
-		return "", fmt.Errorf("解析调用摘要的请求正文失败: %w", err)
+	trimmed := bytes.TrimLeft(body, " \t\r\n")
+	if len(trimmed) == 0 || trimmed[0] != '{' || !gjson.ValidBytes(body) {
+		var root map[string]interface{}
+		if err := json.Unmarshal(body, &root); err != nil {
+			return "", fmt.Errorf("解析调用摘要的请求正文失败: %w", err)
+		}
+		return "", nil
 	}
-	items := conversationItems(apiKind, root)
+	var itemsVal gjson.Result
+	switch apiKind {
+	case "messages", "chat":
+		itemsVal = gjson.GetBytes(body, "messages")
+	case "responses":
+		itemsVal = gjson.GetBytes(body, "input")
+		if itemsVal.Type == gjson.String {
+			if strings.TrimSpace(itemsVal.Str) != "" {
+				if p := normalizePrompt(itemsVal.Str); p != "" {
+					return p, nil
+				}
+			}
+			return "", nil
+		}
+	case "gemini":
+		itemsVal = gjson.GetBytes(body, "contents")
+	default:
+		return "", nil
+	}
+	if !itemsVal.IsArray() {
+		return "", nil
+	}
+	items := itemsVal.Array()
+	contentField := "content"
+	if apiKind == "gemini" {
+		contentField = "parts"
+	}
 	for index := len(items) - 1; index >= 0; index-- {
-		item, ok := items[index].(map[string]interface{})
-		if !ok {
+		item := items[index]
+		if !item.IsObject() {
 			continue
 		}
-		role, _ := item["role"].(string)
-		itemType, _ := item["type"].(string)
+		var role, itemType string
+		if r := item.Get("role"); r.Type == gjson.String {
+			role = r.Str
+		}
+		if t := item.Get("type"); t.Type == gjson.String {
+			itemType = t.Str
+		}
 		implicitUser := role == "" && (apiKind == "gemini" || (apiKind == "responses" && (itemType == "" || itemType == "message")))
 		if !strings.EqualFold(role, "user") && !implicitUser {
 			continue
 		}
-		content := item["content"]
-		if apiKind == "gemini" {
-			content = item["parts"]
-		}
-		prompts := make([]string, 0, 1)
-		switch value := content.(type) {
-		case string:
-			appendPrompt(&prompts, value, 1)
-		case []interface{}:
-			for _, part := range value {
-				block, ok := part.(map[string]interface{})
-				if !ok {
-					continue
-				}
-				blockType, _ := block["type"].(string)
-				if apiKind == "gemini" {
-					if thought, _ := block["thought"].(bool); thought {
-						continue
-					}
-				} else if blockType != "text" && blockType != "input_text" {
-					continue
-				}
-				text, _ := block["text"].(string)
-				appendPrompt(&prompts, text, 1)
-				if len(prompts) > 0 {
-					break
-				}
+		content := item.Get(contentField)
+		if content.Type == gjson.String {
+			if p := normalizePrompt(content.Str); p != "" {
+				return p, nil
 			}
+			continue
 		}
-		if len(prompts) > 0 {
-			return prompts[0], nil
+		if content.IsArray() {
+			var found string
+			content.ForEach(func(_, part gjson.Result) bool {
+				if !part.IsObject() {
+					return true
+				}
+				if apiKind == "gemini" {
+					if th := part.Get("thought"); th.Type == gjson.True {
+						return true
+					}
+				} else {
+					bt := part.Get("type")
+					if bt.Type != gjson.String || (bt.Str != "text" && bt.Str != "input_text") {
+						return true
+					}
+				}
+				if txt := part.Get("text"); txt.Type == gjson.String {
+					if p := normalizePrompt(txt.Str); p != "" {
+						found = p
+						return false
+					}
+				}
+				return true
+			})
+			if found != "" {
+				return found, nil
+			}
 		}
 	}
 	return "", nil

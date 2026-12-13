@@ -5,12 +5,19 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 
 	"github.com/gin-gonic/gin"
 	"insistanan/api-proxy/internal/api/common"
 	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"insistanan/api-proxy/internal/protocol/codec"
 )
+
+var passthroughReaderPool = sync.Pool{
+	New: func() any {
+		return bufio.NewReaderSize(nil, 32*1024)
+	},
+}
 
 // ForwardEventStream 统一透传流的读取、取消、写回和失败通知。
 // observe 由入口提供协议完成判据；只有终止事件实际交付后才能返回成功。
@@ -32,7 +39,12 @@ func ForwardEventStream(c *gin.Context, resp *http.Response, protocol string, ob
 	c.Header("Cache-Control", "no-cache")
 	c.Header("X-Accel-Buffering", "no")
 	c.Status(resp.StatusCode)
-	buffered := bufio.NewReaderSize(reader, 32*1024)
+	buffered := passthroughReaderPool.Get().(*bufio.Reader)
+	buffered.Reset(reader)
+	defer func() {
+		buffered.Reset(nil)
+		passthroughReaderPool.Put(buffered)
+	}()
 	for {
 		event, readErr := codec.ReadSSEEvent(c.Request.Context(), buffered)
 		if err := c.Request.Context().Err(); err != nil {
@@ -50,7 +62,7 @@ func ForwardEventStream(c *gin.Context, resp *http.Response, protocol string, ob
 					wire = strings.TrimRight(wire, "\r\n") + "\n\n"
 				}
 				common.MarkRequestLogFirstToken(c)
-				if err := common.WriteStream(c.Writer, c.Writer, []byte(wire)); err != nil {
+				if err := common.WriteStreamString(c.Writer, c.Writer, wire); err != nil {
 					return err
 				}
 				if completed {

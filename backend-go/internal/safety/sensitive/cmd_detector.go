@@ -105,11 +105,7 @@ func collectToolCommands(toolName string, value any, scan func(string) []Command
 		}
 		value = decoded
 	}
-	encodedContext, err := json.Marshal(value)
-	if err != nil {
-		return []CommandMatch{{Rule: "invalid_tool_arguments", Context: "tool", ToolName: toolName}}
-	}
-	matches := make([]CommandMatch, 0)
+	var matches []CommandMatch
 	var walk func(any, bool)
 	walk = func(current any, commandField bool) {
 		switch typed := current.(type) {
@@ -122,28 +118,45 @@ func collectToolCommands(toolName string, value any, scan func(string) []Command
 				walk(item, commandField)
 			}
 		case map[string]any:
+			if len(typed) == 1 {
+				for key, val := range typed {
+					walk(val, isCommandFieldKey(key))
+				}
+				return
+			}
 			keys := make([]string, 0, len(typed))
 			for key := range typed {
 				keys = append(keys, key)
 			}
 			sort.Strings(keys)
 			for _, key := range keys {
-				isCommand := false
-				switch strings.ToLower(key) {
-				case "command", "commands", "cmd", "script", "shell_command", "shellcommand":
-					isCommand = true
-				}
-				walk(typed[key], isCommand)
+				walk(typed[key], isCommandFieldKey(key))
 			}
 		}
 	}
 	walk(value, true)
+	if len(matches) == 0 {
+		return nil
+	}
+	encodedContext, err := json.Marshal(value)
+	if err != nil {
+		return []CommandMatch{{Rule: "invalid_tool_arguments", Context: "tool", ToolName: toolName}}
+	}
 	executionContext := string(encodedContext)
 	for index := range matches {
 		matches[index].ToolName = toolName
 		matches[index].ExecutionContext = executionContext
 	}
 	return matches
+}
+
+func isCommandFieldKey(key string) bool {
+	switch strings.ToLower(key) {
+	case "command", "commands", "cmd", "script", "shell_command", "shellcommand":
+		return true
+	default:
+		return false
+	}
 }
 
 // FindInRawToolInput 检查自定义工具的原始脚本，不把 shell 的花括号或引号当成 JSON。
@@ -186,7 +199,7 @@ func (d *CmdDetector) Contains(text string) bool {
 }
 
 func (d *CmdDetector) findInSegment(segment, context string, base int) []CommandMatch {
-	matches := make([]CommandMatch, 0)
+	var matches []CommandMatch
 	lower := strings.ToLower(segment)
 	for _, rule := range d.rules {
 		if !rule.mayMatch(lower) {
@@ -203,12 +216,14 @@ func (d *CmdDetector) findInSegment(segment, context string, base int) []Command
 			})
 		}
 	}
-	sort.SliceStable(matches, func(i, j int) bool {
-		if matches[i].Start != matches[j].Start {
-			return matches[i].Start < matches[j].Start
-		}
-		return matches[i].End < matches[j].End
-	})
+	if len(matches) > 1 {
+		sort.SliceStable(matches, func(i, j int) bool {
+			if matches[i].Start != matches[j].Start {
+				return matches[i].Start < matches[j].Start
+			}
+			return matches[i].End < matches[j].End
+		})
+	}
 	return matches
 }
 

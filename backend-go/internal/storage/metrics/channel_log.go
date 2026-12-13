@@ -40,16 +40,21 @@ type ChannelLog struct {
 	KeyMask string `json:"keyMask"`
 }
 
+type channelLogRing struct {
+	items []*ChannelLog
+	head  int // 满容量时下一个覆写槽位
+}
+
 type ChannelLogStore struct {
 	mu    sync.RWMutex
 	limit int
-	logs  map[int][]*ChannelLog
+	logs  map[int]*channelLogRing
 }
 
 func NewChannelLogStore() *ChannelLogStore {
 	return &ChannelLogStore{
 		limit: defaultChannelLogLimit,
-		logs:  make(map[int][]*ChannelLog),
+		logs:  make(map[int]*channelLogRing),
 	}
 }
 
@@ -64,11 +69,20 @@ func (s *ChannelLogStore) Record(logEntry *ChannelLog) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	channelLogs := append([]*ChannelLog{logEntry}, s.logs[logEntry.ChannelIndex]...)
-	if len(channelLogs) > s.limit {
-		channelLogs = channelLogs[:s.limit]
+	ring := s.logs[logEntry.ChannelIndex]
+	if ring == nil {
+		ring = &channelLogRing{}
+		s.logs[logEntry.ChannelIndex] = ring
 	}
-	s.logs[logEntry.ChannelIndex] = channelLogs
+	if len(ring.items) < s.limit {
+		ring.items = append(ring.items, logEntry)
+		return
+	}
+	ring.items[ring.head] = logEntry
+	ring.head++
+	if ring.head >= s.limit {
+		ring.head = 0
+	}
 }
 
 func (s *ChannelLogStore) Get(channelIndex int) []*ChannelLog {
@@ -77,9 +91,32 @@ func (s *ChannelLogStore) Get(channelIndex int) []*ChannelLog {
 	}
 
 	s.mu.RLock()
-	defer s.mu.RUnlock()
+	ring := s.logs[channelIndex]
+	if ring == nil || len(ring.items) == 0 {
+		s.mu.RUnlock()
+		return nil
+	}
+	n := len(ring.items)
+	items := make([]*ChannelLog, n)
+	if n < s.limit || ring.head == 0 {
+		// 最新记录在尾部，逆序拷出以匹配原头部写入顺序。
+		for i := 0; i < n; i++ {
+			items[i] = ring.items[n-1-i]
+		}
+	} else {
+		// ring.head-1 是最新记录，按时间逆序展开。
+		out := 0
+		for i := ring.head - 1; i >= 0; i-- {
+			items[out] = ring.items[i]
+			out++
+		}
+		for i := n - 1; i >= ring.head; i-- {
+			items[out] = ring.items[i]
+			out++
+		}
+	}
+	s.mu.RUnlock()
 
-	items := append([]*ChannelLog(nil), s.logs[channelIndex]...)
 	sort.SliceStable(items, func(i, j int) bool {
 		return items[i].Timestamp > items[j].Timestamp
 	})

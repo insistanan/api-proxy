@@ -79,12 +79,43 @@ func ConvertOpenAIChatToResponses(ctx context.Context, modelName string, origina
 		return sse.EncodeAll(st.generateCompletedEvents(originalRequestRawJSON))
 	}
 
+	if !gjson.ValidBytes(rawJSON) {
+		st.Err = fmt.Errorf("chat SSE 必须是有效 JSON 对象")
+		return nil
+	}
 	root := gjson.ParseBytes(rawJSON)
-	if !gjson.ValidBytes(rawJSON) || !root.IsObject() {
+	if !root.IsObject() {
 		st.Err = fmt.Errorf("chat SSE 必须是有效 JSON 对象")
 		return nil
 	}
 	return sse.EncodeAll(st.applyChatChunk(root, originalRequestRawJSON, toolContexts...))
+}
+
+func convertOpenAIChatDoneToResponses(originalRequestRawJSON []byte, param *any) ([]string, error) {
+	if *param == nil {
+		*param = newChatToResponsesState()
+	}
+	st := (*param).(*chatToResponsesState)
+	if st.Completed || st.Failed || st.Err != nil {
+		return nil, st.Err
+	}
+	out := sse.EncodeAll(st.generateCompletedEvents(originalRequestRawJSON))
+	return out, st.Err
+}
+
+func convertOpenAIChatRootToResponses(originalRequestRawJSON []byte, root gjson.Result, param *any, toolContexts ...*ResponseToolContext) ([]string, error) {
+	if *param == nil {
+		*param = newChatToResponsesState()
+	}
+	st := (*param).(*chatToResponsesState)
+	if st.Completed || st.Failed || st.Err != nil {
+		return nil, st.Err
+	}
+	out := sse.EncodeAll(st.applyChatChunk(root, originalRequestRawJSON, toolContexts...))
+	if st.Err != nil {
+		return nil, st.Err
+	}
+	return out, nil
 }
 
 // applyChatChunk 处理单个 Chat chunk，展开为 Responses 事件序列。
@@ -109,12 +140,22 @@ func (st *chatToResponsesState) applyChatChunk(root gjson.Result, originalReques
 	if !choices.Exists() || !choices.IsArray() {
 		return out
 	}
-	if len(choices.Array()) > 1 {
+	choiceCount := 0
+	var firstChoice gjson.Result
+	choices.ForEach(func(_, choice gjson.Result) bool {
+		choiceCount++
+		if choiceCount == 1 {
+			firstChoice = choice
+			return true
+		}
+		return false
+	})
+	if choiceCount > 1 {
 		st.Err = fmt.Errorf("chat → Responses 不支持多个候选")
 		return nil
 	}
-	for _, choice := range choices.Array() {
-		events := st.applyChoice(choice)
+	if choiceCount == 1 {
+		events := st.applyChoice(firstChoice)
 		if events == nil && st.Err != nil {
 			return nil
 		}

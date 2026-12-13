@@ -57,15 +57,10 @@ func (sm *SessionManager) BeginIndependentTurn(ctx context.Context, conversation
 }
 
 func (sm *SessionManager) beginTurn(ctx context.Context, previous, conversationID string, independent bool) (*Turn, error) {
-	current, err := sm.snapshot(ctx, previous, conversationID, true, independent)
+	current, size, err := sm.snapshot(ctx, previous, conversationID, true, independent)
 	if err != nil {
 		return nil, err
 	}
-	// 记录请求开始时的历史估算，缓存淘汰后仍能观察在途大上下文。
-	size := sessionCacheBytes(current)
-	sm.mu.Lock()
-	sm.activeSnapshotBytes += size
-	sm.mu.Unlock()
 	return &Turn{Snapshot: current, manager: sm, independent: independent, snapshotBytes: size}, nil
 }
 

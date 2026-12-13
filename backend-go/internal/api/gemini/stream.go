@@ -5,9 +5,12 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/tidwall/gjson"
 	"insistanan/api-proxy/internal/api/common"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/infra/utils"
@@ -65,6 +68,7 @@ func streamGeminiToGemini(c *gin.Context, resp *http.Response) (*types.Usage, er
 		expectedCandidates = request.GenerationConfig.CandidateCount
 	}
 	finishedCandidates := make(map[int]bool)
+	hasFinishedCandidate := false
 	completed := false
 
 	for scanner.Scan() {
@@ -76,7 +80,7 @@ func streamGeminiToGemini(c *gin.Context, resp *http.Response) (*types.Usage, er
 			return totalUsage, err
 		}
 		if line == "" {
-			if err := common.WriteStream(c.Writer, c.Writer, []byte(scanner.Event().Raw)); err != nil {
+			if err := common.WriteStreamString(c.Writer, c.Writer, scanner.Event().Raw); err != nil {
 				return totalUsage, err
 			}
 			continue
@@ -88,29 +92,45 @@ func streamGeminiToGemini(c *gin.Context, resp *http.Response) (*types.Usage, er
 		if payload == "" {
 			continue
 		}
-		data, err := parseUpstreamStreamObject(payload)
-		if err != nil {
-			return totalUsage, err
-		}
-		if candidates, ok := data["candidates"].([]any); ok {
-			kept := make([]any, 0, len(candidates))
-			for _, raw := range candidates {
-				candidate, ok := raw.(map[string]any)
-				if !ok {
-					return totalUsage, fmt.Errorf("Gemini candidate 必须是对象")
-				}
-				index, _ := candidate["index"].(float64)
-				if !finishedCandidates[int(index)] {
-					kept = append(kept, raw)
+		// 尚未有 candidate 结束且不含错误关键字时跳过 map[string]any 中间反序列化，直接解码一次到结构化 chunk。
+		useFastSingleParse := !hasFinishedCandidate && !strings.Contains(payload, `\u`)
+		if useFastSingleParse {
+			trimmed := strings.TrimLeft(payload, " \t\r\n")
+			if len(trimmed) == 0 || trimmed[0] != '{' || !gjson.Valid(payload) {
+				useFastSingleParse = false
+			} else if strings.Contains(payload, `"error"`) {
+				if errRes := gjson.Get(payload, "error"); errRes.Exists() && errRes.Type != gjson.Null {
+					useFastSingleParse = false
+				} else if gjson.Get(payload, "type").Str == "error" {
+					useFastSingleParse = false
 				}
 			}
-			if len(kept) != len(candidates) {
-				data["candidates"] = kept
-				encoded, err := json.Marshal(data)
-				if err != nil {
-					return totalUsage, err
+		}
+		if !useFastSingleParse {
+			data, err := parseUpstreamStreamObject(payload)
+			if err != nil {
+				return totalUsage, err
+			}
+			if candidates, ok := data["candidates"].([]any); ok {
+				kept := make([]any, 0, len(candidates))
+				for _, raw := range candidates {
+					candidate, ok := raw.(map[string]any)
+					if !ok {
+						return totalUsage, fmt.Errorf("Gemini candidate 必须是对象")
+					}
+					index, _ := candidate["index"].(float64)
+					if !finishedCandidates[int(index)] {
+						kept = append(kept, raw)
+					}
 				}
-				payload, line = string(encoded), codec.SSEDataLinePrefix+string(encoded)
+				if len(kept) != len(candidates) {
+					data["candidates"] = kept
+					encoded, err := json.Marshal(data)
+					if err != nil {
+						return totalUsage, err
+					}
+					payload, line = string(encoded), codec.SSEDataLinePrefix+string(encoded)
+				}
 			}
 		}
 		var chunk types.GeminiStreamChunk
@@ -125,7 +145,12 @@ func streamGeminiToGemini(c *gin.Context, resp *http.Response) (*types.Usage, er
 		}
 		for _, candidate := range chunk.Candidates {
 			i := candidate.Index
-			finishedCandidates[i] = finishedCandidates[i] || candidate.FinishReason != ""
+			if candidate.FinishReason != "" {
+				finishedCandidates[i] = true
+				hasFinishedCandidate = true
+			} else if _, exists := finishedCandidates[i]; !exists {
+				finishedCandidates[i] = false
+			}
 		}
 		completed = len(finishedCandidates) >= expectedCandidates
 		for _, finished := range finishedCandidates {
@@ -166,15 +191,21 @@ func feedGeminiStreamChunk(c *gin.Context, chunk *types.GeminiStreamChunk) error
 	if chunk == nil {
 		return nil
 	}
+	safety := common.SafetyContext(c)
 	for _, candidate := range chunk.Candidates {
-		candidateIndex := candidate.Index
-		branch := fmt.Sprintf("gemini.candidate.%d.", candidateIndex)
 		if candidate.Content == nil {
 			continue
 		}
+		candidateIndex := candidate.Index
+		branch := "gemini.candidate.0."
+		if candidateIndex != 0 {
+			branch = "gemini.candidate." + strconv.Itoa(candidateIndex) + "."
+		}
 		for _, part := range candidate.Content.Parts {
-			if err := pipeline.FeedAttachedStreamTextForKey(common.SafetyContext(c), branch, part.Text); err != nil {
-				return err
+			if part.Text != "" {
+				if err := pipeline.FeedAttachedStreamTextForKey(safety, branch, part.Text); err != nil {
+					return err
+				}
 			}
 			if part.FunctionCall != nil {
 				arguments, err := json.Marshal(part.FunctionCall.Args)
@@ -185,10 +216,10 @@ func feedGeminiStreamChunk(c *gin.Context, chunk *types.GeminiStreamChunk) error
 				if id == "" {
 					sequence := common.RequestState(c).GeminiToolSequence + 1
 					common.RequestState(c).GeminiToolSequence = sequence
-					id = fmt.Sprintf("part-%d", sequence)
+					id = "part-" + strconv.Itoa(sequence)
 				}
-				key := fmt.Sprintf("gemini.candidate.%d.call.%s", candidateIndex, id)
-				if err := pipeline.FeedAttachedStreamToolArgumentsSnapshot(common.SafetyContext(c), key, string(arguments), part.FunctionCall.Name); err != nil {
+				key := branch + "call." + id
+				if err := pipeline.FeedAttachedStreamToolArgumentsSnapshot(safety, key, string(arguments), part.FunctionCall.Name); err != nil {
 					return err
 				}
 			}

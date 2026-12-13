@@ -5,16 +5,22 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 
 	"insistanan/api-proxy/internal/orchestration/circuit"
 )
 
 // ChannelPermit 持有一次选渠的资源。预留释放和健康记账分别通过
-// 标准库的一次性回调完成；Release 把尚未记账的结果按中性结束。
-// 创建后仅调用方法，不再修改回调；熔断代次由记账回调捕获。
+// 内联 sync.Once 完成；Release 把尚未记账的结果按中性结束。
+// 创建后仅调用方法；熔断代次直接保存在结构体内，避免每次选渠分配多个闭包。
 type ChannelPermit struct {
-	releaseReservation func()
-	finishHealth       func(circuitOutcome)
+	scheduler      *ChannelScheduler
+	kind           ChannelKind
+	index          int
+	generation     uint64
+	hasReservation bool
+	releaseOnce    sync.Once
+	healthOnce     sync.Once
 }
 
 // ChannelHealthOutcome 独立于响应交付和重试决策，供各请求编排报告渠道结论。
@@ -46,9 +52,12 @@ func (p *ChannelPermit) RecordHealthFailure() { p.recordHealth(circuitOutcomeFai
 func (p *ChannelPermit) RecordHealthNeutral() { p.recordHealth(circuitOutcomeNeutral) }
 
 func (p *ChannelPermit) recordHealth(outcome circuitOutcome) {
-	if p != nil && p.finishHealth != nil {
-		p.finishHealth(outcome)
+	if p == nil || p.scheduler == nil {
+		return
 	}
+	p.healthOnce.Do(func() {
+		p.scheduler.recordCircuitResult(p.kind, p.index, p.generation, outcome)
+	})
 }
 
 // Release 释放预留，并中性结束尚未记账的熔断许可；重复调用无副作用。
@@ -59,23 +68,22 @@ func (p *ChannelPermit) Release() {
 
 // ReleaseReservation 在渠道切换前归还预留，健康结果仍可随后记账。
 func (p *ChannelPermit) ReleaseReservation() {
-	if p != nil && p.releaseReservation != nil {
-		p.releaseReservation()
+	if p == nil || !p.hasReservation || p.scheduler == nil {
+		return
 	}
+	p.releaseOnce.Do(func() {
+		p.scheduler.ReleaseChannelReservation(p.kind, p.index)
+	})
 }
 
 func (s *ChannelScheduler) newChannelPermit(kind ChannelKind, index int, allow circuit.AllowResult, reserved bool) *ChannelPermit {
-	permit := &ChannelPermit{}
-	if reserved {
-		permit.releaseReservation = sync.OnceFunc(func() { s.ReleaseChannelReservation(kind, index) })
+	return &ChannelPermit{
+		scheduler:      s,
+		kind:           kind,
+		index:          index,
+		generation:     allow.Generation,
+		hasReservation: reserved,
 	}
-	var once sync.Once
-	permit.finishHealth = func(outcome circuitOutcome) {
-		once.Do(func() {
-			s.recordCircuitResult(kind, index, allow.Generation, outcome)
-		})
-	}
-	return permit
 }
 
 type circuitOutcome uint8
@@ -159,53 +167,65 @@ func (s *ChannelScheduler) reserveAndReturnFallbackProbe(result *SelectionResult
 	return result, nil
 }
 
+func (s *ChannelScheduler) inFlightCounter(kind ChannelKind, channelIndex int, create bool) *atomic.Int64 {
+	key := inFlightKey{kind: kind, index: channelIndex}
+	s.inFlightMu.RLock()
+	counter := s.inFlight[key]
+	s.inFlightMu.RUnlock()
+	if counter != nil || !create {
+		return counter
+	}
+	s.inFlightMu.Lock()
+	if s.inFlight == nil {
+		s.inFlight = make(map[inFlightKey]*atomic.Int64)
+	}
+	counter = s.inFlight[key]
+	if counter == nil {
+		counter = &atomic.Int64{}
+		s.inFlight[key] = counter
+	}
+	s.inFlightMu.Unlock()
+	return counter
+}
+
 // ReserveChannel 增加渠道在途预留（选渠后、请求结束前）
 func (s *ChannelScheduler) ReserveChannel(kind ChannelKind, channelIndex int) {
 	if s == nil || channelIndex < 0 {
 		return
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.inFlightByKind == nil {
-		s.inFlightByKind = make(map[ChannelKind]map[int]int64)
-	}
-	byChannel := s.inFlightByKind[kind]
-	if byChannel == nil {
-		byChannel = make(map[int]int64)
-		s.inFlightByKind[kind] = byChannel
-	}
-	byChannel[channelIndex]++
+	s.inFlightCounter(kind, channelIndex, true).Add(1)
 }
 
 func (s *ChannelScheduler) ReleaseChannelReservation(kind ChannelKind, channelIndex int) {
 	if s == nil || channelIndex < 0 {
 		return
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	byChannel := s.inFlightByKind[kind]
-	if byChannel == nil {
+	counter := s.inFlightCounter(kind, channelIndex, false)
+	if counter == nil {
 		return
 	}
-	if byChannel[channelIndex] <= 1 {
-		delete(byChannel, channelIndex)
-		if len(byChannel) == 0 {
-			delete(s.inFlightByKind, kind)
+	for {
+		cur := counter.Load()
+		if cur <= 0 {
+			return
 		}
-		return
+		if counter.CompareAndSwap(cur, cur-1) {
+			return
+		}
 	}
-	byChannel[channelIndex]--
 }
 
 // GetChannelInFlight 返回选渠预留的在途计数（不含性能画像中的真实 ActiveRequests）
 func (s *ChannelScheduler) GetChannelInFlight(kind ChannelKind, channelIndex int) int64 {
-	if s == nil {
+	if s == nil || channelIndex < 0 {
 		return 0
 	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	if byChannel := s.inFlightByKind[kind]; byChannel != nil {
-		return byChannel[channelIndex]
+	counter := s.inFlightCounter(kind, channelIndex, false)
+	if counter == nil {
+		return 0
+	}
+	if v := counter.Load(); v > 0 {
+		return v
 	}
 	return 0
 }

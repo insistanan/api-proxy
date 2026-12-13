@@ -182,29 +182,68 @@ func PrepareUpstreamHeadersFromHeader(source http.Header, targetHost string) htt
 	} else {
 		headers = make(http.Header)
 	}
+	return PrepareUpstreamHeadersInPlace(headers, targetHost)
+}
+
+// PrepareUpstreamHeadersInPlace 原地清理已是独立副本的上游请求头，避免再次 Clone。
+func PrepareUpstreamHeadersInPlace(headers http.Header, targetHost string) http.Header {
+	if headers == nil {
+		headers = make(http.Header)
+	}
 	// Connection 可以点名额外的逐跳头，必须先解析再删除自身。
-	for _, value := range headers.Values("Connection") {
-		for _, name := range strings.Split(value, ",") {
-			headers.Del(strings.TrimSpace(name))
+	for key, values := range headers {
+		if len(key) == len("Connection") && strings.EqualFold(key, "Connection") {
+			for _, value := range values {
+				for name := range strings.SplitSeq(value, ",") {
+					if trimmed := strings.TrimSpace(name); trimmed != "" {
+						headers.Del(trimmed)
+					}
+				}
+			}
 		}
 	}
-	for _, name := range []string{"Cookie", "Origin", "Referer", "Connection", "Keep-Alive", "Proxy-Authenticate", "Proxy-Authorization", "TE", "Trailer", "Transfer-Encoding", "Upgrade", "X-Proxy-Purpose", "X-Proxy-Test-Effort", "X-Channel-Index", "X-Target-Channel", "Content-Length"} {
-		headers.Del(name)
+	for key := range headers {
+		if isStrippedUpstreamHeader(key) {
+			delete(headers, key)
+		}
 	}
 
 	// 设置正确的Host头部
 	headers.Set("Host", targetHost)
-
-	// 去除代理控制信息、客户端来源及显式压缩协商，让 Go 接管 gzip 解压。
-	for _, name := range []string{
-		"x-proxy-key", "X-Forwarded-Host", "X-Forwarded-Proto",
-		"X-Forwarded-For", "X-Real-IP", "X-Forwarded", "Forwarded",
-		"CF-Connecting-IP", "True-Client-IP", "X-Client-IP", "Accept-Encoding",
-	} {
-		headers.Del(name)
-	}
-
 	return headers
+}
+
+func isStrippedUpstreamHeader(key string) bool {
+	switch len(key) {
+	case 2:
+		return strings.EqualFold(key, "Te")
+	case 6:
+		return strings.EqualFold(key, "Cookie") || strings.EqualFold(key, "Origin")
+	case 7:
+		return strings.EqualFold(key, "Referer") || strings.EqualFold(key, "Trailer") || strings.EqualFold(key, "Upgrade")
+	case 9:
+		return strings.EqualFold(key, "Forwarded") || strings.EqualFold(key, "X-Real-Ip")
+	case 10:
+		return strings.EqualFold(key, "Connection") || strings.EqualFold(key, "Keep-Alive")
+	case 11:
+		return strings.EqualFold(key, "X-Proxy-Key") || strings.EqualFold(key, "X-Forwarded") || strings.EqualFold(key, "X-Client-Ip")
+	case 14:
+		return strings.EqualFold(key, "Content-Length") || strings.EqualFold(key, "True-Client-Ip")
+	case 15:
+		return strings.EqualFold(key, "X-Channel-Index") || strings.EqualFold(key, "X-Proxy-Purpose") ||
+			strings.EqualFold(key, "X-Forwarded-For") || strings.EqualFold(key, "Accept-Encoding")
+	case 16:
+		return strings.EqualFold(key, "X-Target-Channel") || strings.EqualFold(key, "X-Forwarded-Host") ||
+			strings.EqualFold(key, "Cf-Connecting-Ip")
+	case 17:
+		return strings.EqualFold(key, "Transfer-Encoding") || strings.EqualFold(key, "X-Forwarded-Proto")
+	case 18:
+		return strings.EqualFold(key, "Proxy-Authenticate")
+	case 19:
+		return strings.EqualFold(key, "Proxy-Authorization") || strings.EqualFold(key, "X-Proxy-Test-Effort")
+	default:
+		return false
+	}
 }
 
 // SetAuthenticationHeader 设置认证头部（根据密钥格式智能选择）
@@ -263,38 +302,51 @@ func ForwardResponseHeadersEx(upstreamHeaders http.Header, clientWriter http.Res
 	// 而部分图片上游会同时返回 Allow-Origin: * 与 Allow-Credentials: true。
 	// Header.Add 会把两套头叠在一起，浏览器随即拒绝响应并断开连接；
 	// 此时上游通常已经完成生图并扣费。
-	skipHeaders := map[string]bool{
-		"x-admin-auth-verified":                true,
-		"transfer-encoding":                    true,
-		"content-length":                       true,
-		"connection":                           true,
-		"keep-alive":                           true,
-		"proxy-authenticate":                   true,
-		"proxy-authorization":                  true,
-		"te":                                   true,
-		"trailer":                              true,
-		"upgrade":                              true,
-		"access-control-allow-origin":          true,
-		"access-control-allow-credentials":     true,
-		"access-control-allow-headers":         true,
-		"access-control-allow-methods":         true,
-		"access-control-expose-headers":        true,
-		"access-control-max-age":               true,
-		"access-control-allow-private-network": true,
-	}
-	if bodyDecoded {
-		skipHeaders["content-encoding"] = true // 如果已解压则不应转发
-	}
-
-	// 复制所有上游响应头到客户端
+	dst := clientWriter.Header()
 	for key, values := range upstreamHeaders {
-		lowerKey := strings.ToLower(key)
-		if skipHeaders[lowerKey] {
+		if shouldSkipResponseHeader(key, bodyDecoded) {
 			continue
 		}
 		for _, value := range values {
-			clientWriter.Header().Add(key, value)
+			dst.Add(key, value)
 		}
+	}
+}
+
+func shouldSkipResponseHeader(key string, bodyDecoded bool) bool {
+	switch len(key) {
+	case 2:
+		return strings.EqualFold(key, "te")
+	case 7:
+		return strings.EqualFold(key, "trailer") || strings.EqualFold(key, "upgrade")
+	case 10:
+		return strings.EqualFold(key, "connection") || strings.EqualFold(key, "keep-alive")
+	case 14:
+		return strings.EqualFold(key, "content-length")
+	case 16:
+		return bodyDecoded && strings.EqualFold(key, "content-encoding")
+	case 17:
+		return strings.EqualFold(key, "transfer-encoding")
+	case 18:
+		return strings.EqualFold(key, "proxy-authenticate")
+	case 19:
+		return strings.EqualFold(key, "proxy-authorization")
+	case 21:
+		return strings.EqualFold(key, "x-admin-auth-verified")
+	case 22:
+		return strings.EqualFold(key, "access-control-max-age")
+	case 27:
+		return strings.EqualFold(key, "access-control-allow-origin")
+	case 28:
+		return strings.EqualFold(key, "access-control-allow-headers") || strings.EqualFold(key, "access-control-allow-methods")
+	case 29:
+		return strings.EqualFold(key, "access-control-expose-headers")
+	case 32:
+		return strings.EqualFold(key, "access-control-allow-credentials")
+	case 36:
+		return strings.EqualFold(key, "access-control-allow-private-network")
+	default:
+		return false
 	}
 }
 

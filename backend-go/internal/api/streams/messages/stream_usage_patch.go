@@ -110,9 +110,13 @@ func (ctx *Context) sanityCheckMessageStreamInputTokens(event string, requestBod
 			return "", false
 		}
 		upstreamUsage := extractUsageFromMap(usage)
-		correction, need := tokenusage.SanityCheckedAnthropicUsageForRequest(
-			requestBody,
-			tokenusage.EstimateRequestTokens(requestBody),
+		if !ctx.requestTokenAnalysisReady {
+			ctx.requestEstimatedTokens, ctx.requestHasOpaqueMedia = tokenusage.AnalyzeRequestTokens(requestBody)
+			ctx.requestTokenAnalysisReady = true
+		}
+		correction, need := tokenusage.SanityCheckedAnthropicUsageWithOpaque(
+			ctx.requestHasOpaqueMedia,
+			ctx.requestEstimatedTokens,
 			upstreamUsage.InputTokens,
 			upstreamUsage.CacheReadInputTokens,
 			upstreamUsage.CacheCreationInputTokens,

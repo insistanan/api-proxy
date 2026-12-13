@@ -7,6 +7,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"unsafe"
 
 	"github.com/gin-gonic/gin"
 	"insistanan/api-proxy/internal/infra/upstreamreq"
@@ -15,8 +16,7 @@ import (
 	"insistanan/api-proxy/internal/safety/pipeline"
 )
 
-// WriteStream 将写入、短写和可获取的刷新错误标记为下游故障。
-func WriteStream(w io.Writer, flusher http.Flusher, body []byte) error {
+func writeBytesRaw(w io.Writer, body []byte) error {
 	n, err := w.Write(body)
 	if err == nil && n != len(body) {
 		err = io.ErrShortWrite
@@ -24,23 +24,57 @@ func WriteStream(w io.Writer, flusher http.Flusher, body []byte) error {
 	if err != nil {
 		return &types.DownstreamWriteError{Err: err}
 	}
-	if flusher != nil {
-		responseWriter, ok := w.(http.ResponseWriter)
-		if !ok {
-			flusher.Flush()
-			return nil
-		}
-		// Gin 的 Flush 不返回错误，使用其底层 writer 获取传输错误。
-		if ginWriter, ok := responseWriter.(gin.ResponseWriter); ok {
-			if unwrapper, ok := ginWriter.(interface{ Unwrap() http.ResponseWriter }); ok {
-				responseWriter = unwrapper.Unwrap()
-			}
-		}
-		if err := http.NewResponseController(responseWriter).Flush(); err != nil {
-			return &types.DownstreamWriteError{Err: err}
+	return nil
+}
+
+func flushStreamWriter(w io.Writer, flusher http.Flusher) error {
+	if flusher == nil {
+		return nil
+	}
+	responseWriter, ok := w.(http.ResponseWriter)
+	if !ok {
+		flusher.Flush()
+		return nil
+	}
+	// Gin 的 Flush 不返回错误，使用其底层 writer 获取传输错误。
+	if ginWriter, ok := responseWriter.(gin.ResponseWriter); ok {
+		if unwrapper, ok := ginWriter.(interface{ Unwrap() http.ResponseWriter }); ok {
+			responseWriter = unwrapper.Unwrap()
 		}
 	}
+	if fe, ok := responseWriter.(interface{ FlushError() error }); ok {
+		if err := fe.FlushError(); err != nil {
+			return &types.DownstreamWriteError{Err: err}
+		}
+		return nil
+	}
+	if _, hasUnwrap := responseWriter.(interface{ Unwrap() http.ResponseWriter }); !hasUnwrap {
+		if f, ok := responseWriter.(http.Flusher); ok {
+			f.Flush()
+			return nil
+		}
+	}
+	if err := http.NewResponseController(responseWriter).Flush(); err != nil {
+		return &types.DownstreamWriteError{Err: err}
+	}
 	return nil
+}
+
+// WriteStream 将写入、短写和可获取的刷新错误标记为下游故障。
+func WriteStream(w io.Writer, flusher http.Flusher, body []byte) error {
+	if err := writeBytesRaw(w, body); err != nil {
+		return err
+	}
+	return flushStreamWriter(w, flusher)
+}
+
+// WriteStreamString 无拷贝写出字符串到流式下游；io.Writer 契约禁止修改或保留入参切片。
+func WriteStreamString(w io.Writer, flusher http.Flusher, body string) error {
+	var b []byte
+	if len(body) > 0 {
+		b = unsafe.Slice(unsafe.StringData(body), len(body))
+	}
+	return WriteStream(w, flusher, b)
 }
 
 // WriteJSONResponse 保留普通响应交付失败，供编排层记录下游故障。
@@ -134,7 +168,13 @@ func WriteRestoredSSE(c *gin.Context, event, suffix string, markFirstToken bool)
 	if markFirstToken {
 		MarkRequestLogFirstToken(c)
 	}
-	return WriteStream(c.Writer, c.Writer, []byte(event+suffix))
+	if suffix == "" {
+		return WriteStreamString(c.Writer, c.Writer, event)
+	}
+	if err := writeBytesRaw(c.Writer, unsafe.Slice(unsafe.StringData(event), len(event))); err != nil {
+		return err
+	}
+	return WriteStreamString(c.Writer, c.Writer, suffix)
 }
 
 func FinishUpstreamSSE(c *gin.Context, completed bool, readErr error) error {
@@ -151,7 +191,7 @@ func FlushStreamRestoration(c *gin.Context) error {
 		return err
 	}
 	for _, event := range events {
-		if err := WriteStream(c.Writer, c.Writer, []byte(event)); err != nil {
+		if err := WriteStreamString(c.Writer, c.Writer, event); err != nil {
 			return err
 		}
 	}
@@ -193,5 +233,5 @@ func ReportStreamFailure(c *gin.Context, protocol string, err error) error {
 	if eventName != "" {
 		event = "\nevent: " + eventName + "\ndata: " + string(body) + "\n\n"
 	}
-	return errors.Join(err, WriteStream(c.Writer, c.Writer, []byte(event)))
+	return errors.Join(err, WriteStreamString(c.Writer, c.Writer, event))
 }

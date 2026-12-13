@@ -1,9 +1,7 @@
 package proxycore
 
 import (
-	"bytes"
 	"fmt"
-	"io"
 	"log"
 	"mime"
 	"net/http"
@@ -23,7 +21,7 @@ func compressHistoryImages(kind scheduler.ChannelKind, apiType string, req *http
 	if kind == scheduler.ChannelKindImages || req == nil || req.Body == nil || req.Body == http.NoBody {
 		return nil
 	}
-	if contentType := req.Header.Get("Content-Type"); contentType != "" {
+	if contentType := req.Header.Get("Content-Type"); contentType != "" && contentType != "application/json" {
 		mediaType, _, err := mime.ParseMediaType(contentType)
 		if err != nil {
 			return fmt.Errorf("解析最终上游请求媒体类型失败: %w", err)
@@ -47,12 +45,7 @@ func compressHistoryImages(kind scheduler.ChannelKind, apiType string, req *http
 		return nil
 	}
 	log.Printf("[%s-ImageCompress] 压缩 %d/%d 张历史图片，请求体 %d -> %d 字节", apiType, result.Shrunk, result.Images, len(body), len(compressed))
-	upstreamreq.SetBufferedBody(req, compressed)
 	// 重放与保活必须读取实际发送的最终正文。
-	req.GetBody = func() (io.ReadCloser, error) {
-		return io.NopCloser(bytes.NewReader(compressed)), nil
-	}
-	req.ContentLength = int64(len(compressed))
-	req.Header.Del("Content-Length")
+	upstreamreq.SetReplayableBody(req, compressed)
 	return nil
 }

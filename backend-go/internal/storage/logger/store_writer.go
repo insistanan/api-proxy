@@ -3,11 +3,10 @@ package logger
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"insistanan/api-proxy/internal/storage/logbody"
 	"insistanan/api-proxy/internal/storage/sqlitedb"
 	"os"
 	"time"
@@ -78,32 +77,62 @@ func (s *Store) writeLoop() {
 	defer s.wg.Done()
 	defer s.clearDeltaBases()
 	batch := make([]queuedWrite, 0, maxWriteBatchEntries)
+	idleTimer := time.NewTimer(deltaBaseIdleTTL)
+	if !idleTimer.Stop() {
+		select {
+		case <-idleTimer.C:
+		default:
+		}
+	}
+	defer idleTimer.Stop()
+	timerArmed := false
 	for {
 		var first queuedWrite
-		if s.hasDeltaBases() {
-			idleTimer := time.NewTimer(deltaBaseIdleTTL)
-			select {
-			case first = <-s.queue:
-				idleTimer.Stop()
-			case <-idleTimer.C:
-				s.clearDeltaBases()
-				continue
-			case <-s.done:
-				idleTimer.Stop()
-				select {
-				case first = <-s.queue:
-				default:
-					return
+		// 非阻塞快取下一条记录，高吞吐时避免反复重置定时器与获取 deltaBases 锁。
+		select {
+		case first = <-s.queue:
+		default:
+			if s.hasDeltaBases() {
+				if !timerArmed {
+					idleTimer.Reset(deltaBaseIdleTTL)
+					timerArmed = true
 				}
-			}
-		} else {
-			select {
-			case first = <-s.queue:
-			case <-s.done:
 				select {
 				case first = <-s.queue:
-				default:
-					return
+					if !idleTimer.Stop() {
+						select {
+						case <-idleTimer.C:
+						default:
+						}
+					}
+					timerArmed = false
+				case <-idleTimer.C:
+					timerArmed = false
+					s.clearDeltaBases()
+					continue
+				case <-s.done:
+					if !idleTimer.Stop() {
+						select {
+						case <-idleTimer.C:
+						default:
+						}
+					}
+					timerArmed = false
+					select {
+					case first = <-s.queue:
+					default:
+						return
+					}
+				}
+			} else {
+				select {
+				case first = <-s.queue:
+				case <-s.done:
+					select {
+					case first = <-s.queue:
+					default:
+						return
+					}
 				}
 			}
 		}
@@ -282,8 +311,7 @@ func (s *Store) applyLogWriteLocked(ctx context.Context, tx *sql.Tx, statements 
 		storedBody := item.traffic.Body
 		// 小型元数据保持内联；大型正文按内容寻址，轮次间不建立依赖链。
 		if len(storedBody) >= minExternalBodyBytes && item.traffic.Phase != PhaseRequestStart && item.traffic.Phase != PhaseRequestEnd {
-			digest := sha256.Sum256([]byte(storedBody))
-			bodyHash = hex.EncodeToString(digest[:])
+			bodyHash = logbody.HashLogText(storedBody)
 			storedBody = ""
 		}
 		streamValue := 0

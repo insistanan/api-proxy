@@ -61,14 +61,22 @@ type TimeWindowStats struct {
 	CacheHitRate float64 `json:"cacheHitRate"`
 }
 
+// keyLookup 是 (baseURL, apiKey, channelIndex) 的零分配内存查表键。
+type keyLookup struct {
+	baseURL      string
+	apiKey       string
+	channelIndex int
+}
+
 // MetricsManager 指标管理器
 type MetricsManager struct {
 	mu                  sync.RWMutex
-	keyMetrics          map[string]*KeyMetrics // key: hash(baseURL + apiKey + channelIndex)
-	windowSize          int                    // 滑动窗口大小
-	failureThreshold    float64                // 失败率阈值
-	circuitRecoveryTime time.Duration          // 熔断恢复时间
-	stopCh              chan struct{}          // 用于停止清理 goroutine
+	keyMetrics          map[string]*KeyMetrics    // key: hash(baseURL + apiKey + channelIndex)
+	keyByTuple          map[keyLookup]*KeyMetrics // 热路径零分配索引，与 keyMetrics 共享 *KeyMetrics 指针
+	windowSize          int                       // 滑动窗口大小
+	failureThreshold    float64                   // 失败率阈值
+	circuitRecoveryTime time.Duration             // 熔断恢复时间
+	stopCh              chan struct{}             // 用于停止清理 goroutine
 	doneCh              chan struct{}
 	stopOnce            sync.Once
 	nextRequestID       uint64 // 单进程递增请求ID（用于 pendingHistoryIdx）

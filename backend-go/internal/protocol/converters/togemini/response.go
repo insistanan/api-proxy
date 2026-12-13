@@ -94,11 +94,7 @@ func ChatResponse(openaiResp map[string]interface{}) (*types.GeminiResponse, err
 	if !ok {
 		return nil, fmt.Errorf("Chat choice 缺少 message 对象")
 	}
-	messageJSON, err := json.Marshal(message)
-	if err != nil {
-		return nil, err
-	}
-	thought, err := chatReasoning(gjson.ParseBytes(messageJSON))
+	thought, err := chatReasoningFromMap(message)
 	if err != nil {
 		return nil, err
 	}
@@ -133,6 +129,27 @@ func buildResponse(parts []types.GeminiPart, finishReason string, rawUsage any) 
 	usage, err := responseUsage(rawUsage)
 	if err != nil {
 		return nil, err
+	}
+	return &types.GeminiResponse{
+		Candidates: []types.GeminiCandidate{{
+			Content:      &types.GeminiContent{Parts: parts, Role: "model"},
+			FinishReason: finishReason,
+		}},
+		UsageMetadata: usage,
+	}, nil
+}
+
+func buildResponseWithUsageResult(parts []types.GeminiPart, finishReason string, rawUsage gjson.Result) (*types.GeminiResponse, error) {
+	var usage *types.GeminiUsageMetadata
+	if rawUsage.Exists() && rawUsage.Type != gjson.Null {
+		parsed, err := tokenusage.ParseJSONUsage([]byte(rawUsage.Raw))
+		if err != nil {
+			return nil, err
+		}
+		if parsed == nil {
+			return nil, fmt.Errorf("响应 usage 必须是对象")
+		}
+		usage = geminiUsage(parsed)
 	}
 	return &types.GeminiResponse{
 		Candidates: []types.GeminiCandidate{{

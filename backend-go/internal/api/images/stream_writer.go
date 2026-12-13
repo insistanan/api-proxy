@@ -71,8 +71,9 @@ func (writer *imagesStreamWriter) imageEvent(name, quotedBase64 string, metadata
 	if err := common.WriteStream(writer.context.Writer, nil, []byte(fmt.Sprintf("event: %s\ndata: %s,\"b64_json\":", name, encoded[:len(encoded)-1]))); err != nil {
 		return err
 	}
-	buffer := utils.GetChunkBuffer32KB()
-	defer utils.PutChunkBuffer32KB(buffer)
+	bufPtr := utils.GetChunkBufferPtr32KB()
+	defer utils.PutChunkBufferPtr32KB(bufPtr)
+	buffer := bufPtr[:]
 	for len(quotedBase64) > 0 {
 		if err := writer.context.Request.Context().Err(); err != nil {
 			return err

@@ -58,19 +58,23 @@ func (s *Store) Status(now time.Time) Status {
 		return Status{Today: now.Format(dayFormat)}
 	}
 	start := time.UnixMilli(active.start).In(active.zone)
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	return Status{EnabledAt: &start, TimeZone: active.zone.String(), Today: now.In(active.zone).Format(dayFormat),
 		SyncIssue: s.writeFailed || s.pendingLosses || len(s.losses) > 0}
 }
 
 func (s *Store) Calendar(ctx context.Context, year int, now time.Time) ([]Day, error) {
+	from := time.Date(year, 1, 1, 0, 0, 0, 0, time.UTC)
+	to := from.AddDate(1, 0, 0)
+	return s.daysInRange(ctx, from, to, now)
+}
+
+func (s *Store) daysInRange(ctx context.Context, from, to, now time.Time) ([]Day, error) {
 	active := s.active.Load()
 	if active == nil {
 		return []Day{}, nil
 	}
-	from := time.Date(year, 1, 1, 0, 0, 0, 0, time.UTC)
-	to := from.AddDate(1, 0, 0)
 	coverage := active.coverageWindow(now)
 	fromDay, toDay := from.Format(dayFormat), to.Format(dayFormat)
 	query := `SELECT day,
@@ -109,7 +113,8 @@ FROM usage_buckets WHERE day >= ? AND day < ? GROUP BY day`
 		if err != nil {
 			return nil, err
 		}
-		result := make([]Day, 0, 366)
+		dayCount := max(0, int(to.Sub(from)/(24*time.Hour))+1)
+		result := make([]Day, 0, dayCount)
 		for at := from; at.Before(to); at = at.AddDate(0, 0, 1) {
 			key := at.Format(dayFormat)
 			day := values[key]

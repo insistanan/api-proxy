@@ -249,10 +249,11 @@ func buildProviderRequest(
 	if err != nil {
 		return nil, err
 	}
-	req, err := http.NewRequestWithContext(c.Request.Context(), "POST", url, bytes.NewReader(requestBody))
+	req, err := http.NewRequestWithContext(c.Request.Context(), "POST", url, http.NoBody)
 	if err != nil {
 		return nil, err
 	}
+	upstreamreq.SetReplayableBody(req, requestBody)
 
 	// 使用统一的头部处理逻辑（透明代理）
 	// 保留客户端的大部分 headers，只移除/替换必要的认证和代理相关 headers

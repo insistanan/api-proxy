@@ -14,7 +14,7 @@ import (
 	"insistanan/api-proxy/internal/protocol/types"
 )
 
-func (s *responsesToClaudeStreamState) captureUpstreamResponseID(root gjson.Result) {
+func (s *responsesToClaudeStreamState) captureUpstreamResponseID(root gjson.Result, eventType string) {
 	if s.upstreamResponseID != "" {
 		return
 	}
@@ -23,7 +23,7 @@ func (s *responsesToClaudeStreamState) captureUpstreamResponseID(root gjson.Resu
 		return
 	}
 	// response.created 等事件可能把 id 放在顶层
-	if eventType := root.Get("type").String(); strings.HasPrefix(eventType, "response.") {
+	if strings.HasPrefix(eventType, "response.") {
 		if responseID := root.Get("id").String(); responseID != "" && strings.HasPrefix(responseID, "resp_") {
 			s.upstreamResponseID = responseID
 		}
@@ -194,15 +194,11 @@ func (s *responsesToClaudeStreamState) closeReasoningBlock() []string {
 }
 
 func responsesStreamOutputItem(item gjson.Result) (types.ResponsesItem, bool) {
-	if !item.Exists() || !item.IsObject() {
-		return types.ResponsesItem{}, false
-	}
-	payload, err := json.Marshal(item.Value())
-	if err != nil {
+	if !item.Exists() || !item.IsObject() || item.Raw == "" {
 		return types.ResponsesItem{}, false
 	}
 	var parsed types.ResponsesItem
-	if err := json.Unmarshal(payload, &parsed); err != nil || parsed.Type == "" {
+	if err := json.Unmarshal([]byte(item.Raw), &parsed); err != nil || parsed.Type == "" {
 		return types.ResponsesItem{}, false
 	}
 	if parsed.Content == nil {

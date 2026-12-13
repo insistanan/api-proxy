@@ -7,30 +7,32 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tidwall/gjson"
 	"insistanan/api-proxy/internal/protocol/contract"
 	"insistanan/api-proxy/internal/protocol/types"
 )
 
 // ConvertToClaudeResponse 转换为 Claude 响应
 func (p *OpenAIProvider) ConvertToClaudeResponse(providerResp *types.ProviderResponse) (*types.ClaudeResponse, error) {
+	if !gjson.ValidBytes(providerResp.Body) {
+		return nil, fmt.Errorf("上游 openai 响应 不是有效 JSON 对象")
+	}
+	root := gjson.ParseBytes(providerResp.Body)
 	// 少数 OpenAI 兼容网关会接受 Chat Completions 请求却返回 Responses
 	// 结构。先识别这类成功响应，避免图片理解层因没有 choices 而丢失结果。
-	var responseShape struct {
-		Choices json.RawMessage `json:"choices"`
-		Output  json.RawMessage `json:"output"`
-	}
-	if err := json.Unmarshal(providerResp.Body, &responseShape); err != nil {
-		return nil, err
-	}
-	if len(responseShape.Output) > 0 && string(responseShape.Output) != "null" &&
-		(len(responseShape.Choices) == 0 || string(responseShape.Choices) == "null" || string(responseShape.Choices) == "[]") {
-		var responsesResp types.ResponsesResponse
-		if err := json.Unmarshal(providerResp.Body, &responsesResp); err != nil {
-			return nil, err
+	if root.IsObject() {
+		output := root.Get("output")
+		choices := root.Get("choices")
+		if output.Exists() && output.Type != gjson.Null &&
+			(!choices.Exists() || choices.Type == gjson.Null || (choices.IsArray() && !choices.Get("0").Exists())) {
+			var responsesResp types.ResponsesResponse
+			if err := json.Unmarshal(providerResp.Body, &responsesResp); err != nil {
+				return nil, err
+			}
+			return responsesResponseToClaude(&responsesResp)
 		}
-		return responsesResponseToClaude(&responsesResp)
 	}
-	if err := contract.ValidateResponse("openai", providerResp.Body); err != nil {
+	if err := contract.ValidateResponseResult("openai", root); err != nil {
 		return nil, err
 	}
 
@@ -38,12 +40,10 @@ func (p *OpenAIProvider) ConvertToClaudeResponse(providerResp *types.ProviderRes
 	if err := json.Unmarshal(providerResp.Body, &openaiResp); err != nil {
 		return nil, err
 	}
-	populateOpenAIReasoningContent(&openaiResp, providerResp.Body)
-
-	var usageEnvelope openAIUsageEnvelope
-	if err := json.Unmarshal(providerResp.Body, &usageEnvelope); err != nil {
-		return nil, err
+	if len(openaiResp.Choices) > 0 && openaiResp.Choices[0].Message.ReasoningContent == "" {
+		openaiResp.Choices[0].Message.ReasoningContent = extractOpenAIReasoningContentGJSON(root.Get("choices.0.message"))
 	}
+	usageDetails := parseOpenAIUsageDetailsGJSON(root.Get("usage"))
 
 	claudeResp := newClaudeResponse()
 
@@ -118,7 +118,7 @@ func (p *OpenAIProvider) ConvertToClaudeResponse(providerResp *types.ProviderRes
 
 	// 添加使用统计
 	if openaiResp.Usage != nil {
-		normalizedUsage := normalizeOpenAIUsage(openaiResp.Usage, usageEnvelope.Usage)
+		normalizedUsage := normalizeOpenAIUsage(openaiResp.Usage, usageDetails)
 
 		claudeResp.Usage = &types.Usage{
 			InputTotalTokens:           normalizedUsage.InputTotalTokens,
@@ -149,12 +149,23 @@ func newClaudeResponse() *types.ClaudeResponse {
 	}
 }
 
+var openAIReasoningFieldKeys = [...]string{"reasoning_content", "reasoning", "thinking"}
+
 // extractOpenAIReasoningContent 兼容部分 Chat 网关使用的非标准推理字段。
 // 对外仍统一发送 reasoning_content，满足严格渠道的历史消息校验。
 func extractOpenAIReasoningContent(fields map[string]interface{}) string {
-	for _, key := range []string{"reasoning_content", "reasoning", "thinking"} {
+	for _, key := range openAIReasoningFieldKeys {
 		if value, ok := fields[key].(string); ok && value != "" {
 			return value
+		}
+	}
+	return ""
+}
+
+func extractOpenAIReasoningContentGJSON(delta gjson.Result) string {
+	for _, key := range openAIReasoningFieldKeys {
+		if v := delta.Get(key); v.Type == gjson.String && v.Str != "" {
+			return v.Str
 		}
 	}
 	return ""

@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"insistanan/api-proxy/internal/infra/config"
@@ -161,17 +162,18 @@ type responseHeaderTransport struct {
 
 func (t *responseHeaderTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	ctx, cancel := context.WithCancelCause(req.Context())
-	budget := &headerBudget{timeout: t.timeout, total: req.ContentLength, lastProgress: time.Now(), phase: "获取连接"}
+	budget := &headerBudget{timeout: t.timeout, total: req.ContentLength, start: time.Now()}
+	budget.phase.Store(headerPhaseGetConn)
 	budget.timer = time.AfterFunc(t.timeout, func() { budget.expire(cancel) })
 	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
 		GotConn: func(httptrace.GotConnInfo) {
-			budget.advance("上传请求", 0)
+			budget.advance(headerPhaseUpload, 0)
 		},
 		WroteRequest: func(info httptrace.WroteRequestInfo) {
 			if info.Err == nil {
 				// Body.Read 只是把正文交给 Transport；最后一段还可能等待网络写入。
 				// 真正写完后再给完整的响应头等待预算。
-				budget.advance("等待响应头", 0)
+				budget.advance(headerPhaseWaitHeader, 0)
 			}
 		},
 	})
@@ -207,55 +209,73 @@ func (t *responseHeaderTransport) RoundTrip(req *http.Request) (*http.Response, 
 	return resp, nil
 }
 
-type headerBudget struct {
-	mu           sync.Mutex
-	timer        *time.Timer
-	timeout      time.Duration
-	phase        string
-	total        int64
-	sent         int64
-	lastProgress time.Time
-	done         bool
+const (
+	headerPhaseGetConn int32 = iota
+	headerPhaseUpload
+	headerPhaseWaitHeader
+)
+
+func headerPhaseName(phase int32) string {
+	switch phase {
+	case headerPhaseUpload:
+		return "上传请求"
+	case headerPhaseWaitHeader:
+		return "等待响应头"
+	default:
+		return "获取连接"
+	}
 }
 
-func (b *headerBudget) advance(phase string, n int) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if b.done {
+// headerBudget 用无锁原子记录上传进展，仅在计时器实际到期时才加锁核对并按剩余期限重新 Reset，
+// 避免大请求体每次 32KB Read 都持锁重置全局时间轮。
+type headerBudget struct {
+	mu               sync.Mutex
+	timer            *time.Timer
+	timeout          time.Duration
+	start            time.Time
+	total            int64
+	phase            atomic.Int32
+	sent             atomic.Int64
+	lastProgressNano atomic.Int64
+	done             atomic.Bool
+}
+
+func (b *headerBudget) advance(phase int32, n int) {
+	if b.done.Load() {
 		return
 	}
-	b.phase = phase
-	b.sent += int64(n)
-	b.lastProgress = time.Now()
-	b.timer.Reset(b.timeout)
+	b.phase.Store(phase)
+	if n > 0 {
+		b.sent.Add(int64(n))
+	}
+	b.lastProgressNano.Store(int64(time.Since(b.start)))
 }
 
 func (b *headerBudget) restart() {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.sent = 0
-	b.phase = "获取连接"
+	b.sent.Store(0)
+	b.phase.Store(headerPhaseGetConn)
+	b.lastProgressNano.Store(int64(time.Since(b.start)))
 }
 
 func (b *headerBudget) expire(cancel context.CancelCauseFunc) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.done {
+	if b.done.Load() {
 		return
 	}
-	// Reset 不会撤回已排队的 AfterFunc 回调；用最近进展重新核对期限。
-	if remaining := b.timeout - time.Since(b.lastProgress); remaining > 0 {
+	elapsed := time.Since(b.start) - time.Duration(b.lastProgressNano.Load())
+	if remaining := b.timeout - elapsed; remaining > 0 {
 		b.timer.Reset(remaining)
 		return
 	}
-	b.done = true
-	cancel(responseHeaderTimeoutError{phase: b.phase, sent: b.sent, total: b.total})
+	b.done.Store(true)
+	cancel(responseHeaderTimeoutError{phase: headerPhaseName(b.phase.Load()), sent: b.sent.Load(), total: b.total})
 }
 
 func (b *headerBudget) finish() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.done = true
+	b.done.Store(true)
 	b.timer.Stop()
 }
 
@@ -267,7 +287,7 @@ type progressBody struct {
 func (b *progressBody) Read(p []byte) (int, error) {
 	n, err := b.ReadCloser.Read(p)
 	if n > 0 {
-		b.budget.advance("上传请求", n)
+		b.budget.advance(headerPhaseUpload, n)
 	}
 	return n, err
 }

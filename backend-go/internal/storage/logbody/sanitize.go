@@ -60,20 +60,91 @@ func PrepareBodyWithLimit(raw []byte, limit int) (body string, originalBytes int
 	return string(sanitized[:limit]), originalBytes, true
 }
 
-func mayContainImagePayload(raw []byte) bool {
-	// 内联媒体必须带 data 字段、b64 字段或 data URL；转义可能隐藏这些标记。
-	return bytes.Contains(raw, []byte(`\u`)) ||
+func firstNonSpaceByte(raw []byte) byte {
+	for _, b := range raw {
+		if b != ' ' && b != '\t' && b != '\r' && b != '\n' {
+			return b
+		}
+	}
+	return 0
+}
+
+func hexNibble(b byte) (byte, bool) {
+	switch {
+	case b >= '0' && b <= '9':
+		return b - '0', true
+	case b >= 'a' && b <= 'f':
+		return b - 'a' + 10, true
+	case b >= 'A' && b <= 'F':
+		return b - 'A' + 10, true
+	default:
+		return 0, false
+	}
+}
+
+// containsSuspiciousASCIIEscape 检查是否存在可隐藏媒体字段名或 data: 前缀的 \u00XX 转义
+// （数字、冒号、字母、下划线），跳过中文 \u4e00+ 与 Go 默认 HTML 转义 \u003c/\u003e/\u0026。
+func containsSuspiciousASCIIEscape(raw []byte) bool {
+	marker := []byte(`\u00`)
+	rest := raw
+	for {
+		idx := bytes.Index(rest, marker)
+		if idx < 0 || idx+6 > len(rest) {
+			return false
+		}
+		hi, ok1 := hexNibble(rest[idx+4])
+		lo, ok2 := hexNibble(rest[idx+5])
+		if ok1 && ok2 {
+			ch := (hi << 4) | lo
+			if (ch >= '0' && ch <= ':') || (ch >= 'A' && ch <= 'Z') || ch == '_' || (ch >= 'a' && ch <= 'z') {
+				return true
+			}
+		}
+		rest = rest[idx+4:]
+	}
+}
+
+func mayContainJSONImagePayload(raw []byte) bool {
+	if bytes.Contains(raw, []byte("b64")) ||
 		bytes.Contains(raw, []byte("data:")) ||
-		bytes.Contains(raw, []byte(`"data"`)) ||
-		bytes.Contains(raw, []byte("b64"))
+		containsSuspiciousASCIIEscape(raw) {
+		return true
+	}
+	if !bytes.Contains(raw, []byte(`"data"`)) {
+		return false
+	}
+	return bytes.Contains(raw, []byte("inline")) || bytes.Contains(raw, []byte(`"source"`))
+}
+
+func mayContainTextImageDataURL(raw []byte) bool {
+	if bytes.Contains(raw, []byte(";base64,")) {
+		return true
+	}
+	if bytes.HasPrefix(raw, []byte("data:image/")) {
+		return bytes.IndexByte(raw[11:], ',') >= 0
+	}
+	return false
 }
 
 func stripImages(raw []byte) []byte {
-	if !mayContainImagePayload(raw) {
+	first := firstNonSpaceByte(raw)
+	if first != '{' && first != '[' {
+		if !mayContainTextImageDataURL(raw) {
+			return raw
+		}
+		if replaced, did := replaceImageString(string(raw)); did {
+			return []byte(replaced)
+		}
+		return raw
+	}
+	if !mayContainJSONImagePayload(raw) {
 		return raw
 	}
 	var payload interface{}
 	if err := json.Unmarshal(raw, &payload); err != nil {
+		if !mayContainTextImageDataURL(raw) {
+			return raw
+		}
 		if replaced, did := replaceImageString(string(raw)); did {
 			return []byte(replaced)
 		}

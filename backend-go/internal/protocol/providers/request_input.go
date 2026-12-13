@@ -1,14 +1,12 @@
 package providers
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"insistanan/api-proxy/internal/infra/conversion"
 	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"insistanan/api-proxy/internal/protocol/converters"
 	"insistanan/api-proxy/internal/protocol/types"
-	"io"
 	"net/http"
 )
 
@@ -79,17 +77,22 @@ func (e *buildRequestError) Error() string { return e.message }
 func buildMessagesConversionRequest(input RequestInput, upstream *conversion.ConversionOptions, targetURL, protocol string, body []byte, apiKey string, stream bool) (*RequestOutcome, error) {
 	req, err := buildConversionRequest(input, upstream, targetURL, protocol, body, apiKey, stream, true)
 	if err != nil {
-		return nil, fmt.Errorf("创建%s请求失败: %w", map[string]string{"openai": "OpenAI", "gemini": "Gemini", "responses": "Responses"}[protocol], err)
+		label := ""
+		switch protocol {
+		case "openai":
+			label = "OpenAI"
+		case "gemini":
+			label = "Gemini"
+		case "responses":
+			label = "Responses"
+		}
+		return nil, fmt.Errorf("创建%s请求失败: %w", label, err)
 	}
 	return &RequestOutcome{Request: req}, nil
 }
 
 func buildConversionRequest(input RequestInput, upstream *conversion.ConversionOptions, targetURL, protocol string, body []byte, apiKey string, stream, fromMessages bool) (*http.Request, error) {
-	var reader io.Reader
-	if fromMessages {
-		reader = bytes.NewReader(body)
-	}
-	req, err := http.NewRequestWithContext(input.Ctx, http.MethodPost, targetURL, reader)
+	req, err := http.NewRequestWithContext(input.Ctx, http.MethodPost, targetURL, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -112,9 +115,7 @@ func buildConversionRequest(input RequestInput, upstream *conversion.ConversionO
 		upstreamreq.SeedDisguiseSession(req.Header, input.ConversationID, identity)
 		body = upstreamreq.ApplyDisguisedIdentity(req.Header, body, identity, upstreamreq.BodyFormatForServiceType(protocol), stream)
 	}
-	if compatibility || !fromMessages {
-		upstreamreq.SetReplayableBody(req, body)
-	}
+	upstreamreq.SetReplayableBody(req, body)
 	if protocol == "gemini" {
 		upstreamreq.SetGeminiAuthenticationHeader(req.Header, apiKey)
 	} else {

@@ -39,22 +39,24 @@ func (s *Store) ListLogCalls(ctx context.Context, opts LogConversationListOption
 	}
 	limit := logPageLimit(opts.Limit, 50)
 	filter, args := requestIndexPredicate(opts, s.bootID)
-	query := `SELECT summary_json, boot_id,
-		(SELECT COUNT(DISTINCT ` + attemptRecordKeySQL + `) FROM request_logs r WHERE r.request_id = i.request_id),
-		COALESCE((SELECT MAX(id) FROM request_logs r WHERE r.request_id = i.request_id), 0)
-		FROM log_request_index i WHERE 1 = 1` + filter
+	query := `SELECT summary_json, boot_id FROM log_request_index i WHERE 1 = 1` + filter
 	query, args, err := startedLogPage(query, args, opts.Cursor, logCursor{}, limit)
 	if err != nil {
 		return page, err
 	}
-	rows, err := s.readDB.QueryContext(ctx, query, args...)
+	tx, err := s.readDB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return page, fmt.Errorf("开启模型调用查询事务失败: %w", err)
+	}
+	defer sqlitedb.Rollback(tx, "Logger")
+	rows, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {
 		return page, fmt.Errorf("查询模型调用失败: %w", err)
 	}
 	err = sqlitedb.VisitRows(rows, func(row sqlitedb.Scanner) error {
 		var call LogCallSummary
 		var body, bootID string
-		if err := row.Scan(&body, &bootID, &call.AttemptCount, &call.AttemptsVersion); err != nil {
+		if err := row.Scan(&body, &bootID); err != nil {
 			return err
 		}
 		var err error
@@ -71,6 +73,48 @@ func (s *Store) ListLogCalls(ctx context.Context, opts LogConversationListOption
 		page.Calls = page.Calls[:limit]
 		last := page.Calls[len(page.Calls)-1].Summary
 		page.NextCursor = encodeLogCursor(last.StartedAt, last.RequestID)
+	}
+	if len(page.Calls) > 0 {
+		ids := make([]string, 0, len(page.Calls))
+		for i := range page.Calls {
+			if page.Calls[i].Summary.RequestID != "" {
+				ids = append(ids, page.Calls[i].Summary.RequestID)
+			}
+		}
+		if len(ids) > 0 {
+			placeholders, batchArgs := sqlInPlaceholders(ids)
+			statsRows, err := tx.QueryContext(ctx, `SELECT request_id, COUNT(DISTINCT `+attemptRecordKeySQL+`), COALESCE(MAX(id), 0)
+				FROM request_logs WHERE request_id IN (`+placeholders+`) GROUP BY request_id`, batchArgs...)
+			if err != nil {
+				return page, fmt.Errorf("查询调用尝试汇总失败: %w", err)
+			}
+			type attemptStat struct {
+				count   int64
+				version int64
+			}
+			statsByReq := make(map[string]attemptStat, len(ids))
+			err = sqlitedb.VisitRows(statsRows, func(row sqlitedb.Scanner) error {
+				var reqID string
+				var st attemptStat
+				if err := row.Scan(&reqID, &st.count, &st.version); err != nil {
+					return err
+				}
+				statsByReq[reqID] = st
+				return nil
+			})
+			if err != nil {
+				return page, err
+			}
+			for i := range page.Calls {
+				if st, ok := statsByReq[page.Calls[i].Summary.RequestID]; ok {
+					page.Calls[i].AttemptCount = st.count
+					page.Calls[i].AttemptsVersion = st.version
+				}
+			}
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return page, err
 	}
 	return page, nil
 }

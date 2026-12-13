@@ -41,17 +41,23 @@ func (cm *ConfigManager) FindChannelByIDForKind(kind, id string) (LocatedChannel
 
 // GetChannelAtIndex 只复制指定下标的渠道，保留删除占位；下标不存在时返回 nil。
 func (cm *ConfigManager) GetChannelAtIndex(kind string, index int) (*UpstreamConfig, error) {
+	upstream, _, err := cm.GetChannelAtIndexWithCount(kind, index)
+	return upstream, err
+}
+
+// GetChannelAtIndexWithCount 返回指定下标渠道的深拷贝及该协议下的渠道总数，不克隆其余渠道。
+func (cm *ConfigManager) GetChannelAtIndexWithCount(kind string, index int) (*UpstreamConfig, int, error) {
 	snapshot := cm.readSnapshot()
 
 	set, err := snapshot.config.channelSetFor(kind)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	upstreams := *set.upstreams
 	if index < 0 || index >= len(upstreams) {
-		return nil, nil
+		return nil, len(upstreams), nil
 	}
-	return upstreams[index].Clone(), nil
+	return upstreams[index].Clone(), len(upstreams), nil
 }
 
 func findChannelInSlice(upstreams []UpstreamConfig, kind, id string, exactID bool) (LocatedChannel, bool) {

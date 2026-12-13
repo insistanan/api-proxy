@@ -93,7 +93,7 @@ func shouldFlushOpenAITextDelta(buffer string, latest string) bool {
 	if trimmed == "" {
 		return false
 	}
-	for _, r := range []rune(trimmed) {
+	for _, r := range trimmed {
 		switch r {
 		case '。', '！', '？', '；', '：', '.', '!', '?', ';', ':':
 			return true

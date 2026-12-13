@@ -6,7 +6,7 @@ api-proxy is a self-hosted LLM API gateway that bundles multi-protocol routing, 
 
 Built for individuals or small trusted setups managing multiple AI coding clients and upstream providers. Proxy API and console access use separate credentials (`PROXY_ACCESS_KEY` and `PROXY_LOGIN_KEY`), with no users, roles, or tenant isolation. Legacy configurations must verify the existing proxy key before setting a console password—complete setup before sharing the proxy key.
 
-[Quick Start](#quick-start) · [API Endpoints](#endpoints) · [Development Docs](#development-and-docs) · [Current Version](VERSION)
+[Quick Start](#quick-start) · [API Endpoints](#endpoints) · [Development Docs](#development-and-docs) · [Current Version](VERSION) · [Changelog](CHANGELOG.md)
 
 ## Features
 

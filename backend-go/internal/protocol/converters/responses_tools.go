@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 
+	"github.com/tidwall/gjson"
 	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/types"
 )
@@ -41,15 +42,39 @@ func (s responseToolSpec) ExecutionOrDefault() string {
 }
 
 func buildResponseToolContextFromRawRequest(raw []byte) map[string]responseToolSpec {
-	if len(raw) == 0 {
+	if len(raw) == 0 || !gjson.ValidBytes(raw) {
 		return nil
 	}
+	root := gjson.ParseBytes(raw)
+	if !root.IsObject() {
+		return nil
+	}
+	var toolsRes, inputRes gjson.Result
+	root.ForEach(func(k, v gjson.Result) bool {
+		switch k.String() {
+		case "tools":
+			toolsRes = v
+		case "input":
+			inputRes = v
+		}
+		return true
+	})
 
-	var request map[string]interface{}
-	if err := json.Unmarshal(raw, &request); err != nil {
+	var toolsRaw, inputRaw interface{}
+	if toolsRes.Exists() && toolsRes.Type != gjson.Null {
+		if err := json.Unmarshal([]byte(toolsRes.Raw), &toolsRaw); err != nil {
+			return nil
+		}
+	}
+	if inputRes.IsArray() && (strings.Contains(inputRes.Raw, "tool_search_output") || strings.Contains(inputRes.Raw, "additional_tools") || strings.Contains(inputRes.Raw, `\u`)) {
+		if err := json.Unmarshal([]byte(inputRes.Raw), &inputRaw); err != nil {
+			return nil
+		}
+	}
+	if toolsRaw == nil && inputRaw == nil {
 		return nil
 	}
-	return buildResponseToolContext(request["tools"], request["input"])
+	return buildResponseToolContext(toolsRaw, inputRaw)
 }
 
 func buildResponseToolContext(toolsRaw interface{}, inputRaw interface{}) map[string]responseToolSpec {

@@ -55,6 +55,9 @@ func (s *SQLiteStore) deleteExpiredRecords(ctx context.Context, tx *sql.Tx, cuto
 	if err != nil {
 		return nil, err
 	}
+	if len(ids) == 0 {
+		return ids, nil
+	}
 	encoded, err := json.Marshal(ids)
 	if err != nil {
 		return nil, err

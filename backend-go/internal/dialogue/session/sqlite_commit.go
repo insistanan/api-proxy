@@ -84,7 +84,13 @@ func (s *sqliteStore) commit(ctx context.Context, next *Session, write historyWr
 			}
 		}
 		headHash = headHashOf(full)
-		historyHash = extendHistoryHash("", full)
+		var prefixHashes []string
+		if !replace && format == historyFormatItems && len(full) > 0 && (!sameVersion || existingCount <= 0) {
+			prefixHashes = computeHistoryPrefixHashes(full)
+			historyHash = prefixHashes[len(prefixHashes)-1]
+		} else {
+			historyHash = extendHistoryHash("", full)
+		}
 		parentID, prefix = "", 0
 		switch {
 		case sameVersion && existingCount > 0:
@@ -102,7 +108,7 @@ func (s *sqliteStore) commit(ctx context.Context, next *Session, write historyWr
 			if !sameVersion {
 				preferred = next.ID
 			}
-			parentID, prefix, err = chooseSessionParent(ctx, tx, next.ConversationID, headHash, full, next.ID, preferred)
+			parentID, prefix, err = chooseSessionParent(ctx, tx, next.ConversationID, headHash, full, prefixHashes, next.ID, preferred)
 		}
 		if err != nil {
 			return err

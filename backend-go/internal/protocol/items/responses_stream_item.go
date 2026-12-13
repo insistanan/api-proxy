@@ -4,45 +4,77 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 
 	"insistanan/api-proxy/internal/protocol/types"
 )
 
+var indexAliasKeys = [...]string{
+	"index:0", "index:1", "index:2", "index:3", "index:4", "index:5", "index:6", "index:7",
+	"index:8", "index:9", "index:10", "index:11", "index:12", "index:13", "index:14", "index:15",
+	"index:16", "index:17", "index:18", "index:19", "index:20", "index:21", "index:22", "index:23",
+	"index:24", "index:25", "index:26", "index:27", "index:28", "index:29", "index:30", "index:31",
+}
+
+func outputIndexAliasKey(index int) string {
+	if index >= 0 && index < len(indexAliasKeys) {
+		return indexAliasKeys[index]
+	}
+	return "index:" + strconv.Itoa(index)
+}
+
 func (c *ResponsesOutputCollector) entry(data, item map[string]interface{}, kind string) (*responseOutputEntry, error) {
-	keys := []string{}
+	var keysBuf [5]string
+	keys := keysBuf[:0]
+	hasOutputIndex := false
+	outputIndex := 0
 	if value, exists := data["output_index"]; exists {
 		index, err := responsePartIndex(value, "output_index")
 		if err != nil {
 			return nil, err
 		}
-		keys = append(keys, fmt.Sprintf("index:%d", index))
+		hasOutputIndex = true
+		outputIndex = index
+		keys = append(keys, outputIndexAliasKey(index))
 	}
-	identities := make(map[string]string, 2)
-	for _, pair := range []struct {
-		field  string
-		prefix string
-		value  interface{}
-	}{
-		{"item_id", "id", data["item_id"]}, {"item.id", "id", item["id"]},
-		{"call_id", "call_id", data["call_id"]}, {"item.call_id", "call_id", item["call_id"]},
-	} {
-		if pair.value == nil {
-			continue
+
+	var idVal, callIDVal string
+	checkIdent := func(field, prefix string, raw interface{}, target *string) error {
+		if raw == nil {
+			return nil
 		}
-		value, ok := pair.value.(string)
+		value, ok := raw.(string)
 		if !ok {
-			return nil, fmt.Errorf("Responses %s 必须是字符串", pair.field)
+			return fmt.Errorf("Responses %s 必须是字符串", field)
 		}
 		if value == "" {
-			continue
+			return nil
 		}
-		if previous := identities[pair.prefix]; previous != "" && previous != value {
-			return nil, fmt.Errorf("Responses 同一事件的 %s 不一致", pair.field)
+		if *target != "" && *target != value {
+			return fmt.Errorf("Responses 同一事件的 %s 不一致", field)
 		}
-		identities[pair.prefix] = value
-		keys = append(keys, pair.prefix+":"+value)
+		*target = value
+		keys = append(keys, prefix+value)
+		return nil
 	}
+	if err := checkIdent("item_id", "id:", data["item_id"], &idVal); err != nil {
+		return nil, err
+	}
+	if item != nil {
+		if err := checkIdent("item.id", "id:", item["id"], &idVal); err != nil {
+			return nil, err
+		}
+	}
+	if err := checkIdent("call_id", "call_id:", data["call_id"], &callIDVal); err != nil {
+		return nil, err
+	}
+	if item != nil {
+		if err := checkIdent("item.call_id", "call_id:", item["call_id"], &callIDVal); err != nil {
+			return nil, err
+		}
+	}
+
 	var entry *responseOutputEntry
 	for _, key := range keys {
 		if found := c.aliases[key]; found != nil {
@@ -72,29 +104,32 @@ func (c *ResponsesOutputCollector) entry(data, item map[string]interface{}, kind
 	if previous, _ := entry.raw["type"].(string); previous != kind {
 		return nil, fmt.Errorf("Responses item 类型由 %q 变为 %q", previous, kind)
 	}
-	for field, value := range identities {
-		if previous, _ := entry.raw[field].(string); previous != "" && previous != value {
-			return nil, fmt.Errorf("Responses item 的 %s 发生变化", field)
+	if idVal != "" {
+		if previous, _ := entry.raw["id"].(string); previous != "" && previous != idVal {
+			return nil, fmt.Errorf("Responses item 的 id 发生变化")
 		}
-		entry.raw[field] = value
+		entry.raw["id"] = idVal
 	}
-	if value, exists := data["output_index"]; exists {
-		index, err := responsePartIndex(value, "output_index")
-		if err != nil {
-			return nil, err
+	if callIDVal != "" {
+		if previous, _ := entry.raw["call_id"].(string); previous != "" && previous != callIDVal {
+			return nil, fmt.Errorf("Responses item 的 call_id 发生变化")
 		}
-		if entry.hasIndex && entry.index != index {
+		entry.raw["call_id"] = callIDVal
+	}
+	if hasOutputIndex {
+		if entry.hasIndex && entry.index != outputIndex {
 			return nil, fmt.Errorf("Responses item 的 output_index 发生变化")
 		}
-		entry.index, entry.hasIndex = index, true
+		entry.index, entry.hasIndex = outputIndex, true
 	}
 	for _, key := range keys {
 		c.aliases[key] = entry
 	}
-	for _, field := range []string{"call_id", "name"} {
-		if value, ok := data[field].(string); ok && value != "" {
-			entry.raw[field] = value
-		}
+	if value, ok := data["call_id"].(string); ok && value != "" {
+		entry.raw["call_id"] = value
+	}
+	if value, ok := data["name"].(string); ok && value != "" {
+		entry.raw["name"] = value
 	}
 	if id, ok := data["item_id"].(string); ok && id != "" {
 		entry.raw["id"] = id

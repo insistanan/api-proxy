@@ -6,6 +6,68 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestMergeOpenCodeProviders_KeepAPIKeyAcrossFormats(t *testing.T) {
+	v1, v2 := openCodeProviderFields(openCodeFormatV1), openCodeProviderFields(openCodeFormatV2)
+	for _, test := range []struct {
+		name         string
+		source, dest openCodeFields
+		existing     map[string]interface{}
+	}{
+		{"V1 to V2", v1, v2, map[string]interface{}{
+			"npm":     "@ai-sdk/openai-compatible",
+			"options": map[string]interface{}{"apiKey": "original-secret", "baseURL": "https://old.example/v1", "headers": map[string]interface{}{"X-Old": "1"}},
+		}},
+		{"V2 to V1", v2, v1, map[string]interface{}{
+			"package":  "aisdk:@ai-sdk/openai-compatible",
+			"settings": map[string]interface{}{"apiKey": "original-secret", "baseURL": "https://old.example/v1"},
+			"headers":  map[string]interface{}{"X-Old": "1"},
+		}},
+		{"V2 to V2", v2, v2, map[string]interface{}{
+			"package":  "aisdk:@ai-sdk/openai-compatible",
+			"settings": map[string]interface{}{"apiKey": "original-secret", "baseURL": "https://old.example/v1"},
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			merged := mergeOpenCodeProviders(map[string]interface{}{"route": test.existing}, []SaveOpenCodeProvider{{
+				ID: "route", Protocol: "chat", BaseURL: "https://new.example/v1", APIKeyAction: "keep",
+			}}, test.source, test.dest)
+			provider := objectValue(merged["route"])
+			options := objectValue(provider[test.dest.options])
+			require.Equal(t, "original-secret", options["apiKey"])
+			require.Equal(t, "https://new.example/v1", options["baseURL"])
+			require.NotContains(t, test.dest.headers(provider, options), "headers")
+			if test.source != test.dest {
+				require.NotContains(t, provider, test.source.options)
+				require.NotContains(t, provider, test.source.sdk)
+			}
+		})
+	}
+}
+
+func TestMergeOpenCodeModel_MigratesV2ModelToV1(t *testing.T) {
+	merged := mergeOpenCodeModel(map[string]interface{}{
+		"modelID":      "native-model",
+		"settings":     map[string]interface{}{"temperature": 0.4},
+		"capabilities": map[string]interface{}{"input": []interface{}{"text"}},
+		"variants": []interface{}{map[string]interface{}{
+			"id": "high", "settings": map[string]interface{}{"reasoningEffort": "high", "budget": 8}, "extension": true,
+		}},
+		"limit": map[string]interface{}{"context": float64(1000)},
+	}, SaveOpenCodeModel{
+		Key: "model", APIModelID: "native-model", ContextLimit: 1000,
+		Options:  map[string]interface{}{"temperature": 0.4, "attachment": false},
+		Variants: map[string]SaveOpenCodeVariant{"high": {ReasoningEffort: "high"}},
+	})
+	for _, key := range []string{"modelID", "settings", "capabilities"} {
+		require.NotContains(t, merged, key)
+	}
+	require.Equal(t, "native-model", merged["id"])
+	require.Equal(t, map[string]interface{}{"temperature": 0.4, "attachment": false}, merged["options"])
+	require.Equal(t, map[string]interface{}{
+		"high": map[string]interface{}{"reasoningEffort": "high", "budget": 8, "extension": true},
+	}, merged["variants"])
+}
+
 func TestOpenCodeModelViews_NormalizeV1AndV2(t *testing.T) {
 	for _, test := range []struct {
 		name         string

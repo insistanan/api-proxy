@@ -12,15 +12,35 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strconv"
 	"sync"
 	"time"
 	"unicode/utf8"
+	"unsafe"
 )
 
-var gzipWriterPool = sync.Pool{
-	New: func() interface{} {
-		return gzip.NewWriter(io.Discard)
-	},
+var (
+	gzipWriterPool = sync.Pool{
+		New: func() interface{} {
+			return gzip.NewWriter(io.Discard)
+		},
+	}
+	gzipReaderPool sync.Pool
+	bodyBufPool    = sync.Pool{
+		New: func() interface{} {
+			return new(bytes.Buffer)
+		},
+	}
+	emptyGzipStream []byte
+)
+
+func init() {
+	var b bytes.Buffer
+	w := gzip.NewWriter(&b)
+	if err := w.Close(); err != nil {
+		panic(err)
+	}
+	emptyGzipStream = b.Bytes()
 }
 
 const (
@@ -33,12 +53,14 @@ const (
 	minDeltaSharedBytes = 4 << 10
 	// 解压结果上限，防止损坏数据被解释成超大正文。
 	maxDecodedBodyBytes = 8 << 20
+	maxPooledBodyBuf    = 512 << 10
 
 	bodyEncodingRaw  = ""
 	bodyEncodingGzip = "gzip"
 
-	maxDeltaBaseCache = 2
-	deltaBaseIdleTTL  = 15 * time.Second
+	maxDeltaBaseCache      = 32
+	maxDeltaBaseCacheBytes = 8 << 20
+	deltaBaseIdleTTL       = 15 * time.Second
 )
 
 type cachedDeltaBase struct {
@@ -53,16 +75,32 @@ func (s *Store) rememberDeltaBaseLocked(requestID, hash, body string) {
 	}
 	for i := range s.deltaBases {
 		if s.deltaBases[i].requestID == requestID {
-			s.deltaBases[i] = cachedDeltaBase{requestID: requestID, hash: hash, body: body}
+			s.deltaBaseBytes -= len(s.deltaBases[i].body)
+			copy(s.deltaBases[i:], s.deltaBases[i+1:])
+			s.deltaBases[len(s.deltaBases)-1] = cachedDeltaBase{requestID: requestID, hash: hash, body: body}
+			s.deltaBaseBytes += len(body)
+			s.evictDeltaBasesLocked()
 			return
 		}
 	}
-	if len(s.deltaBases) >= maxDeltaBaseCache {
-		copy(s.deltaBases, s.deltaBases[1:])
-		s.deltaBases[len(s.deltaBases)-1] = cachedDeltaBase{requestID: requestID, hash: hash, body: body}
-		return
-	}
 	s.deltaBases = append(s.deltaBases, cachedDeltaBase{requestID: requestID, hash: hash, body: body})
+	s.deltaBaseBytes += len(body)
+	s.evictDeltaBasesLocked()
+}
+
+func (s *Store) evictDeltaBasesLocked() {
+	evict := 0
+	for len(s.deltaBases)-evict > 1 &&
+		(len(s.deltaBases)-evict > maxDeltaBaseCache || s.deltaBaseBytes > maxDeltaBaseCacheBytes) {
+		s.deltaBaseBytes -= len(s.deltaBases[evict].body)
+		s.deltaBases[evict] = cachedDeltaBase{}
+		evict++
+	}
+	if evict > 0 {
+		remaining := copy(s.deltaBases, s.deltaBases[evict:])
+		clear(s.deltaBases[remaining:])
+		s.deltaBases = s.deltaBases[:remaining]
+	}
 }
 
 func (s *Store) lookupDeltaBaseLocked(requestID string) (string, string, bool) {
@@ -72,9 +110,12 @@ func (s *Store) lookupDeltaBaseLocked(requestID string) (string, string, bool) {
 	for i := len(s.deltaBases) - 1; i >= 0; i-- {
 		if s.deltaBases[i].requestID == requestID {
 			cached := s.deltaBases[i]
-			copy(s.deltaBases[i:], s.deltaBases[i+1:])
-			s.deltaBases[len(s.deltaBases)-1] = cachedDeltaBase{}
-			s.deltaBases = s.deltaBases[:len(s.deltaBases)-1]
+			// 命中不删除，移至尾部（MRU），使同请求重试与多轮故障转移仍能命中内存基准；
+			// 空闲 deltaBaseIdleTTL 或事务回滚时统一清空。
+			if i != len(s.deltaBases)-1 {
+				copy(s.deltaBases[i:], s.deltaBases[i+1:])
+				s.deltaBases[len(s.deltaBases)-1] = cached
+			}
 			return cached.hash, cached.body, true
 		}
 	}
@@ -93,6 +134,7 @@ func (s *Store) clearDeltaBases() {
 func (s *Store) clearDeltaBasesLocked() {
 	clear(s.deltaBases)
 	s.deltaBases = nil
+	s.deltaBaseBytes = 0
 }
 
 func (s *Store) hasDeltaBases() bool {
@@ -229,10 +271,13 @@ func encodeStoredBody(body []byte) ([]byte, string, error) {
 	if len(body) < minCompressedBodyBytes {
 		return body, bodyEncodingRaw, nil
 	}
-	var buf bytes.Buffer
-	buf.Grow(len(body) / 2)
+	buf := bodyBufPool.Get().(*bytes.Buffer)
+	buf.Reset()
+	if want := len(body) / 2; buf.Cap() < want {
+		buf.Grow(want)
+	}
 	writer := gzipWriterPool.Get().(*gzip.Writer)
-	writer.Reset(&buf)
+	writer.Reset(buf)
 	_, err := writer.Write(body)
 	if err == nil {
 		err = writer.Close()
@@ -240,12 +285,27 @@ func encodeStoredBody(body []byte) ([]byte, string, error) {
 	writer.Reset(io.Discard)
 	gzipWriterPool.Put(writer)
 	if err != nil {
+		recycleBodyBuf(buf)
 		return nil, "", fmt.Errorf("压缩日志正文失败: %w", err)
 	}
 	if buf.Len() >= len(body) {
+		recycleBodyBuf(buf)
 		return body, bodyEncodingRaw, nil
 	}
-	return buf.Bytes(), bodyEncodingGzip, nil
+	out := make([]byte, buf.Len())
+	copy(out, buf.Bytes())
+	recycleBodyBuf(buf)
+	return out, bodyEncodingGzip, nil
+}
+
+func recycleBodyBuf(buf *bytes.Buffer) {
+	if buf == nil {
+		return
+	}
+	if buf.Cap() <= maxPooledBodyBuf {
+		buf.Reset()
+		bodyBufPool.Put(buf)
+	}
 }
 
 func decodeStoredBody(raw []byte, encoding string) (string, error) {
@@ -253,21 +313,44 @@ func decodeStoredBody(raw []byte, encoding string) (string, error) {
 	case bodyEncodingRaw:
 		return string(raw), nil
 	case bodyEncodingGzip:
-		reader, err := gzip.NewReader(bytes.NewReader(raw))
+		var reader *gzip.Reader
+		var err error
+		if pooled := gzipReaderPool.Get(); pooled != nil {
+			reader = pooled.(*gzip.Reader)
+			err = reader.Reset(bytes.NewReader(raw))
+		} else {
+			reader, err = gzip.NewReader(bytes.NewReader(raw))
+		}
 		if err != nil {
+			if reader != nil && reader.Reset(bytes.NewReader(emptyGzipStream)) == nil {
+				gzipReaderPool.Put(reader)
+			}
 			return "", fmt.Errorf("解压日志正文失败: %w", err)
 		}
-		defer func() { _ = reader.Close() }()
-		var out bytes.Buffer
-		out.Grow(min(len(raw)*3, maxDecodedBodyBytes))
-		written, err := io.Copy(&out, io.LimitReader(reader, maxDecodedBodyBytes+1))
+		defer func() {
+			_ = reader.Close()
+			// 重置到静态空 gzip 流，释放对 raw 大缓冲的引用后再回收到对象池。
+			if reader.Reset(bytes.NewReader(emptyGzipStream)) == nil {
+				gzipReaderPool.Put(reader)
+			}
+		}()
+		out := bodyBufPool.Get().(*bytes.Buffer)
+		out.Reset()
+		if want := min(len(raw)*3, maxDecodedBodyBytes); out.Cap() < want {
+			out.Grow(want)
+		}
+		written, err := io.Copy(out, io.LimitReader(reader, maxDecodedBodyBytes+1))
 		if err != nil {
+			recycleBodyBuf(out)
 			return "", fmt.Errorf("读取压缩日志正文失败: %w", err)
 		}
 		if written > maxDecodedBodyBytes {
+			recycleBodyBuf(out)
 			return "", fmt.Errorf("解压后的日志正文超过 %d 字节上限", maxDecodedBodyBytes)
 		}
-		return out.String(), nil
+		result := out.String()
+		recycleBodyBuf(out)
+		return result, nil
 	default:
 		return "", fmt.Errorf("未知的日志正文编码 %q", encoding)
 	}
@@ -353,7 +436,8 @@ type bodyRecord struct {
 // 完整正文沿用全文哈希继续按内容去重；差分行的键由基准、边界和中间段原文决定，与压缩结果无关。
 func buildBodyRecord(ctx context.Context, tx *sql.Tx, store *Store, traffic TrafficLog, fullHash string) (bodyRecord, error) {
 	record := bodyRecord{hash: fullHash}
-	payload := []byte(traffic.Body)
+	var payload []byte
+	usedDelta := false
 	if traffic.Phase == PhaseUpstreamRequest {
 		baseHash, baseBody, found := store.lookupDeltaBaseLocked(traffic.RequestID)
 		var err error
@@ -367,12 +451,35 @@ func buildBodyRecord(ctx context.Context, tx *sql.Tx, store *Store, traffic Traf
 			if delta, middle, ok := sharedBodyDelta(baseBody, traffic.Body); ok {
 				delta.baseHash = baseHash
 				digest := sha256.New()
-				fmt.Fprintf(digest, "%s|%d|%d|", baseHash, delta.prefixRunes, delta.suffixRunes)
-				digest.Write(middle)
-				record.hash = deltaHashPrefix + hex.EncodeToString(digest.Sum(nil))
+				var headerBuf [128]byte
+				hdr := append(headerBuf[:0], baseHash...)
+				hdr = append(hdr, '|')
+				hdr = strconv.AppendInt(hdr, int64(delta.prefixRunes), 10)
+				hdr = append(hdr, '|')
+				hdr = strconv.AppendInt(hdr, int64(delta.suffixRunes), 10)
+				hdr = append(hdr, '|')
+				_, _ = digest.Write(hdr)
+				_, _ = digest.Write(middle)
+				var sum [sha256.Size]byte
+				record.hash = deltaHashPrefix + hex.EncodeToString(digest.Sum(sum[:0]))
 				record.delta, payload = delta, middle
+				usedDelta = true
 			}
 		}
+	}
+	if !usedDelta {
+		// 压缩路径只读入参，用只读视图避免对 1MB 正文先拷贝再压缩；
+		// 若最终未压缩，再拷出独立切片供 SQLite 绑定。
+		view := unsafe.Slice(unsafe.StringData(traffic.Body), len(traffic.Body))
+		var err error
+		record.stored, record.encoding, err = encodeStoredBody(view)
+		if err != nil {
+			return record, err
+		}
+		if record.encoding == bodyEncodingRaw {
+			record.stored = []byte(traffic.Body)
+		}
+		return record, nil
 	}
 	var err error
 	record.stored, record.encoding, err = encodeStoredBody(payload)

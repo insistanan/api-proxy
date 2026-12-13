@@ -1,21 +1,28 @@
 package tokenusage
 
 import (
+	"bytes"
 	"encoding/json"
 
+	"github.com/tidwall/gjson"
 	"insistanan/api-proxy/internal/protocol/types"
 )
 
 // ExtractJSONUsage 从原样透传响应体中提取 usage 字段，并统一 Prompt/Completion 与 Input/Output 命名。
 // 解析失败或缺少 usage 时返回 nil，由调用方决定兜底策略。
 func ExtractJSONUsage(bodyBytes []byte) *types.Usage {
-	var envelope struct {
-		Usage json.RawMessage `json:"usage"`
-	}
-	if err := json.Unmarshal(bodyBytes, &envelope); err != nil {
+	if len(bodyBytes) == 0 || !bytes.Contains(bodyBytes, []byte(`"usage"`)) {
 		return nil
 	}
-	usage, err := ParseJSONUsage(envelope.Usage)
+	trimmed := bytes.TrimSpace(bodyBytes)
+	if len(trimmed) == 0 || trimmed[0] != '{' || !gjson.ValidBytes(trimmed) {
+		return nil
+	}
+	rawUsage := gjson.GetBytes(trimmed, "usage")
+	if !rawUsage.Exists() || rawUsage.Type == gjson.Null {
+		return nil
+	}
+	usage, err := ParseJSONUsage([]byte(rawUsage.Raw))
 	if err != nil {
 		return nil
 	}
@@ -25,13 +32,22 @@ func ExtractJSONUsage(bodyBytes []byte) *types.Usage {
 // ExtractGeminiUsage 从 Gemini 响应或流式 chunk 中提取 usageMetadata，口径与原生 Gemini 入口一致：
 // promptTokenCount 含缓存，拆成未缓存余量并单独保留总量。解析失败或缺少 usageMetadata 时返回 nil。
 func ExtractGeminiUsage(bodyBytes []byte) *types.Usage {
-	var envelope struct {
-		UsageMetadata *types.GeminiUsageMetadata `json:"usageMetadata"`
-	}
-	if err := json.Unmarshal(bodyBytes, &envelope); err != nil || envelope.UsageMetadata == nil {
+	if len(bodyBytes) == 0 || !bytes.Contains(bodyBytes, []byte(`"usageMetadata"`)) {
 		return nil
 	}
-	usage := geminiUsageCounts(envelope.UsageMetadata)
+	trimmed := bytes.TrimSpace(bodyBytes)
+	if len(trimmed) == 0 || trimmed[0] != '{' || !gjson.ValidBytes(trimmed) {
+		return nil
+	}
+	rawMeta := gjson.GetBytes(trimmed, "usageMetadata")
+	if !rawMeta.IsObject() {
+		return nil
+	}
+	var meta types.GeminiUsageMetadata
+	if err := json.Unmarshal([]byte(rawMeta.Raw), &meta); err != nil {
+		return nil
+	}
+	usage := geminiUsageCounts(&meta)
 	return &usage
 }
 

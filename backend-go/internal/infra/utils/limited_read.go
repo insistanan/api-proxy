@@ -12,6 +12,8 @@ func ReadAllWithLimit(reader io.Reader, contentLength, limit int64) ([]byte, err
 	var buf bytes.Buffer
 	if contentLength > 0 {
 		buf.Grow(int(min(contentLength, limit)) + bytes.MinRead)
+	} else if limit >= 4096 {
+		buf.Grow(4096)
 	}
 	if _, err := buf.ReadFrom(io.LimitReader(reader, limit+1)); err != nil {
 		return nil, err

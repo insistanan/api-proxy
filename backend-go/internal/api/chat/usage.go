@@ -1,14 +1,24 @@
 package chat
 
 import (
+	"bytes"
 	"encoding/json"
+	"strings"
 
 	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/tokenusage"
 	"insistanan/api-proxy/internal/protocol/types"
 )
 
+var (
+	chatUsageKeyNeedle = []byte(`"usage"`)
+	chatUsageEscNeedle = []byte(`\u`)
+)
+
 func extractChatUsage(bodyBytes []byte) *types.Usage {
+	if !bytes.Contains(bodyBytes, chatUsageKeyNeedle) && !bytes.Contains(bodyBytes, chatUsageEscNeedle) {
+		return nil
+	}
 	var envelope struct {
 		Usage *struct {
 			PromptTokens       int `json:"prompt_tokens"`
@@ -57,6 +67,9 @@ func extractChatUsage(bodyBytes []byte) *types.Usage {
 }
 
 func extractChatUsageFromSSELine(line string) *types.Usage {
+	if !strings.Contains(line, `"usage"`) && !strings.Contains(line, `\u`) {
+		return nil
+	}
 	data, ok := codec.SSEDataJSON(line)
 	if !ok {
 		return nil

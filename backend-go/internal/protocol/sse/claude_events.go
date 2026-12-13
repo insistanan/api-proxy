@@ -1,5 +1,11 @@
 package sse
 
+import (
+	"strconv"
+
+	"insistanan/api-proxy/internal/protocol/codec"
+)
+
 type claudeMessageStart struct {
 	Type    string        `json:"type"`
 	Message claudeMessage `json:"message"`
@@ -16,23 +22,6 @@ type claudeMessage struct {
 	Usage        map[string]any `json:"usage"`
 }
 
-type claudeContentBlockStart struct {
-	Type         string `json:"type"`
-	Index        int    `json:"index"`
-	ContentBlock any    `json:"content_block"`
-}
-
-type claudeContentBlockDelta struct {
-	Type  string `json:"type"`
-	Index int    `json:"index"`
-	Delta any    `json:"delta"`
-}
-
-type claudeContentBlockStop struct {
-	Type  string `json:"type"`
-	Index int    `json:"index"`
-}
-
 type claudeMessageDelta struct {
 	Type  string          `json:"type"`
 	Delta claudeStopDelta `json:"delta"`
@@ -44,41 +33,7 @@ type claudeStopDelta struct {
 	StopSequence any    `json:"stop_sequence"`
 }
 
-type claudeMessageStop struct {
-	Type string `json:"type"`
-}
-
-type claudeTextBlock struct {
-	Type string `json:"type"`
-	Text string `json:"text"`
-}
-
-type claudeThinkingBlock struct {
-	Type     string `json:"type"`
-	Thinking string `json:"thinking"`
-}
-
-type claudeToolUseBlock struct {
-	Type  string `json:"type"`
-	ID    string `json:"id"`
-	Name  string `json:"name"`
-	Input any    `json:"input"`
-}
-
-type claudeTextDelta struct {
-	Type string `json:"type"`
-	Text string `json:"text"`
-}
-
-type claudeThinkingDelta struct {
-	Type     string `json:"type"`
-	Thinking string `json:"thinking"`
-}
-
-type claudeInputJSONDelta struct {
-	Type        string `json:"type"`
-	PartialJSON string `json:"partial_json"`
-}
+const claudeStopWire = "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
 
 func ClaudeStart(id, model string, usage map[string]any) string {
 	const name = "message_start"
@@ -93,45 +48,75 @@ func ClaudeFinish(reason string, usage map[string]any) string {
 }
 
 func ClaudeStop() string {
-	const name = "message_stop"
-	return Event{Name: name, Payload: claudeMessageStop{Type: name}}.Encode()
-}
-
-func claudeBlockStart(index int, block any) string {
-	const name = "content_block_start"
-	return Event{Name: name, Payload: claudeContentBlockStart{Type: name, Index: index, ContentBlock: block}}.Encode()
+	return claudeStopWire
 }
 
 func ClaudeTextStart(index int) string {
-	return claudeBlockStart(index, claudeTextBlock{Type: "text"})
+	var stack [128]byte
+	buf := append(stack[:0], "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":"...)
+	buf = strconv.AppendInt(buf, int64(index), 10)
+	buf = append(buf, ",\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n"...)
+	return string(buf)
 }
 
 func ClaudeThinkingStart(index int) string {
-	return claudeBlockStart(index, claudeThinkingBlock{Type: "thinking"})
+	var stack [128]byte
+	buf := append(stack[:0], "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":"...)
+	buf = strconv.AppendInt(buf, int64(index), 10)
+	buf = append(buf, ",\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\"}}\n\n"...)
+	return string(buf)
 }
 
 func ClaudeToolStart(index int, id, name string) string {
-	return claudeBlockStart(index, claudeToolUseBlock{Type: "tool_use", ID: id, Name: name, Input: map[string]any{}})
-}
-
-func claudeBlockDelta(index int, delta any) string {
-	const name = "content_block_delta"
-	return Event{Name: name, Payload: claudeContentBlockDelta{Type: name, Index: index, Delta: delta}}.Encode()
+	var stack [256]byte
+	buf := stack[:0]
+	if need := len(id) + len(name) + 140; need > len(stack) {
+		buf = make([]byte, 0, need)
+	}
+	buf = append(buf, "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":"...)
+	buf = strconv.AppendInt(buf, int64(index), 10)
+	buf = append(buf, ",\"content_block\":{\"type\":\"tool_use\",\"id\":"...)
+	buf = codec.AppendJSONString(buf, id)
+	buf = append(buf, ",\"name\":"...)
+	buf = codec.AppendJSONString(buf, name)
+	buf = append(buf, ",\"input\":{}}}\n\n"...)
+	return string(buf)
 }
 
 func ClaudeText(index int, text string) string {
-	return claudeBlockDelta(index, claudeTextDelta{Type: "text_delta", Text: text})
+	return encodeClaudeSimpleDelta(index, "text_delta", "text", text)
 }
 
 func ClaudeThinking(index int, text string) string {
-	return claudeBlockDelta(index, claudeThinkingDelta{Type: "thinking_delta", Thinking: text})
+	return encodeClaudeSimpleDelta(index, "thinking_delta", "thinking", text)
 }
 
 func ClaudeToolInput(index int, inputJSON string) string {
-	return claudeBlockDelta(index, claudeInputJSONDelta{Type: "input_json_delta", PartialJSON: inputJSON})
+	return encodeClaudeSimpleDelta(index, "input_json_delta", "partial_json", inputJSON)
+}
+
+func encodeClaudeSimpleDelta(index int, deltaType, field, value string) string {
+	var stack [256]byte
+	buf := stack[:0]
+	if need := len(deltaType) + len(field) + len(value) + 112; need > len(stack) {
+		buf = make([]byte, 0, need)
+	}
+	buf = append(buf, "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":"...)
+	buf = strconv.AppendInt(buf, int64(index), 10)
+	buf = append(buf, ",\"delta\":{\"type\":\""...)
+	buf = append(buf, deltaType...)
+	buf = append(buf, "\",\""...)
+	buf = append(buf, field...)
+	buf = append(buf, "\":"...)
+	buf = codec.AppendJSONString(buf, value)
+	buf = append(buf, "}}\n\n"...)
+	return string(buf)
 }
 
 func ClaudeBlockStop(index int) string {
-	const name = "content_block_stop"
-	return Event{Name: name, Payload: claudeContentBlockStop{Type: name, Index: index}}.Encode()
+	var stack [96]byte
+	buf := append(stack[:0], "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":"...)
+	buf = strconv.AppendInt(buf, int64(index), 10)
+	buf = append(buf, "}\n\n"...)
+	return string(buf)
 }

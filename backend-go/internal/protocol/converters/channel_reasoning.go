@@ -5,6 +5,7 @@ import (
 	"insistanan/api-proxy/internal/infra/conversion"
 	"strings"
 
+	"github.com/tidwall/gjson"
 	"insistanan/api-proxy/internal/protocol/types"
 )
 
@@ -26,15 +27,40 @@ func RemoveRequestReasoningParameters(body []byte) ([]byte, error) {
 	return editor.bytes()
 }
 
+func isEmptyJSONObject(value gjson.Result) bool {
+	if !value.IsObject() {
+		return true
+	}
+	empty := true
+	value.ForEach(func(_, _ gjson.Result) bool {
+		empty = false
+		return false
+	})
+	return empty
+}
+
+var (
+	reasoningRemovePaths      = [...]string{"thinking", "reasoning_effort", "reasoning.effort", "output_config.effort", "generationConfig.thinkingConfig"}
+	reasoningContainerParents = [...]string{"reasoning", "output_config"}
+	reasoningContainerOwners  = [...]struct {
+		field string
+		owner string
+	}{
+		{field: "reasoning", owner: "responses"},
+		{field: "output_config", owner: "claude"},
+		{field: "generationConfig", owner: "gemini"},
+	}
+)
+
 func removeRequestReasoningParameters(editor *channelRequestEditor) error {
-	for _, path := range []string{"thinking", "reasoning_effort", "reasoning.effort", "output_config.effort", "generationConfig.thinkingConfig"} {
+	for _, path := range reasoningRemovePaths {
 		if err := editor.delete(path); err != nil {
 			return err
 		}
 	}
-	for _, path := range []string{"reasoning", "output_config"} {
+	for _, path := range reasoningContainerParents {
 		value := editor.get(path)
-		if value.Exists() && (!value.IsObject() || len(value.Map()) == 0) {
+		if value.Exists() && isEmptyJSONObject(value) {
 			if err := editor.delete(path); err != nil {
 				return err
 			}
@@ -71,9 +97,9 @@ func applyChannelReasoning(editor *channelRequestEditor, upstream *conversion.Co
 		model = resolved
 	}
 	// 只保留目标协议的配置容器，避免兼容扩展通过原生透传混入另一种协议。
-	for field, owner := range map[string]string{"reasoning": "responses", "output_config": "claude", "generationConfig": "gemini"} {
-		if upstream.ServiceType != owner {
-			if err := editor.delete(field); err != nil {
+	for _, entry := range reasoningContainerOwners {
+		if upstream.ServiceType != entry.owner {
+			if err := editor.delete(entry.field); err != nil {
 				return err
 			}
 		}

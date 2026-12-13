@@ -19,29 +19,18 @@ type InfoMatch struct {
 	End         int    `json:"end"`
 }
 
-// FindField 让依赖邻近提示词的规则看见 JSON 字段名，返回偏移仍相对值本身。
+// FindField 让依赖邻近提示词的规则看见 JSON 字段名，返回偏移仍相对值本身；
+// 仅在命中位置落入前向语境窗口时局部拼接字段前缀，避免复制整段正文。
 func (d *InfoDetector) FindField(field, text string) []InfoMatch {
 	if field == "" {
-		return d.FindAll(text)
+		return d.findAllWithPrefix("", text)
 	}
-	prefix := field + "="
-	matches := d.FindAll(prefix + text)
-	result := make([]InfoMatch, 0, len(matches))
-	for _, match := range matches {
-		if match.Start < len(prefix) {
-			continue
-		}
-		match.Start -= len(prefix)
-		match.End -= len(prefix)
-		match.Original = text[match.Start:match.End]
-		result = append(result, match)
-	}
-	return result
+	return d.findAllWithPrefix(field+"=", text)
 }
 
 type infoRule struct {
 	name string
-	find func(string) []infoCandidate
+	find func(prefix, text string) []infoCandidate
 	// gate 是规则的必要条件预筛：文本结构特征不满足时该规则必然无命中，
 	// 跳过整段正则扫描。只允许"拦截必无命中"的保守条件，gate 放行仅代表
 	// 需要跑正则，不改变任何检测结果。
@@ -191,19 +180,26 @@ func NewInfoDetector(settings config.SensitiveInfoConfig) (*InfoDetector, error)
 
 // FindAll 返回按文本位置排序且不重叠的敏感信息命中。
 func (d *InfoDetector) FindAll(text string) []InfoMatch {
+	return d.findAllWithPrefix("", text)
+}
+
+func (d *InfoDetector) findAllWithPrefix(prefix, text string) []InfoMatch {
 	if d == nil || !d.enabled || len(d.rules) == 0 || text == "" {
 		return nil
 	}
 
 	features := scanTextFeatures(text)
-	candidates := make([]detectorHit[infoCandidate], 0)
+	var candidates []detectorHit[infoCandidate]
 	for _, rule := range d.rules {
 		if rule.gate != nil && !rule.gate(features) {
 			continue
 		}
-		for _, candidate := range rule.find(text) {
+		for _, candidate := range rule.find(prefix, text) {
 			candidates = append(candidates, detectorHit[infoCandidate]{candidate, rule.name})
 		}
+	}
+	if len(candidates) == 0 {
+		return nil
 	}
 	sortDetectorHits(candidates)
 
@@ -267,19 +263,19 @@ func allInfoRules(ipMaskScope string) []infoRule {
 		},
 		{
 			name: config.SensitiveInfoRuleIDCard,
-			find: findIDCardCandidates,
+			find: func(_ string, text string) []infoCandidate { return findIDCardCandidates(text) },
 			// 身份证为 17 位数字 + 校验位（校验位可为 X），纯数字块不足 17 必无命中。
 			gate: func(f textFeatures) bool { return f.maxDigitRun >= 17 },
 		},
 		{
 			name: config.SensitiveInfoRuleEmail,
-			find: findEmailCandidates,
+			find: func(_ string, text string) []infoCandidate { return findEmailCandidates(text) },
 			gate: func(f textFeatures) bool { return f.hasAt },
 		},
 		{
 			name: config.SensitiveInfoRuleIPAddress,
-			find: func(text string) []infoCandidate {
-				return findIPCandidates(text, ipMaskScope)
+			find: func(prefix, text string) []infoCandidate {
+				return findIPCandidates(prefix, text, ipMaskScope)
 			},
 			// IPv4 依赖点分四段、IPv6 依赖冒号，两者皆无时必无命中。
 			gate: func(f textFeatures) bool { return f.hasDot || f.hasColon },
@@ -326,11 +322,11 @@ func isSCPPathByte(value byte) bool {
 		value == '/' || value == '~' || value == '.' || value == '_' || value == '-'
 }
 
-func findPhoneCandidates(text string) []infoCandidate {
+func findPhoneCandidates(prefix, text string) []infoCandidate {
 	indices := phonePattern.FindAllStringIndex(text, -1)
 	candidates := make([]infoCandidate, 0, len(indices))
 	for _, index := range indices {
-		if !hasNearbyContext(text, index[0], index[1], phoneContextPattern, 48, 24) {
+		if !hasNearbyContextWithPrefix(prefix, text, index[0], index[1], phoneContextPattern, 48, 24) {
 			continue
 		}
 		candidates = append(candidates, infoCandidate{
@@ -345,13 +341,13 @@ func findPhoneCandidates(text string) []infoCandidate {
 // 起点边界；并且只校验贪婪最长的一个候选，Luhn 失败后不会回退到更短的合法终点。
 // 这里分隔符不参与匹配，每个起点从最长到最短尝试各终点，取第一个同时通过
 // Luhn 与上下文校验的候选。
-func findBankCardCandidates(text string) []infoCandidate {
-	candidates := make([]infoCandidate, 0)
+func findBankCardCandidates(prefix, text string) []infoCandidate {
+	var candidates []infoCandidate
 	for start := 0; start < len(text); start++ {
 		if !isASCIIDigit(text[start]) || start > 0 && isASCIIDigit(text[start-1]) {
 			continue
 		}
-		end, ok := matchBankCardAt(text, start)
+		end, ok := matchBankCardAt(prefix, text, start)
 		if !ok {
 			continue
 		}
@@ -371,7 +367,7 @@ const (
 
 // matchBankCardAt 要求 text[start] 是数字串起点。数字之间允许单个空格或横线，
 // 候选终点之后不能紧跟数字。
-func matchBankCardAt(text string, start int) (int, bool) {
+func matchBankCardAt(prefix, text string, start int) (int, bool) {
 	var ends [bankCardMaxDigits]int
 	digits, pos := 0, start
 	for digits < bankCardMaxDigits {
@@ -395,7 +391,7 @@ func matchBankCardAt(text string, start int) (int, bool) {
 		if !validLuhn(bankCardCompactor.Replace(text[start:end])) {
 			continue
 		}
-		if !hasNearbyContext(text, start, end, bankCardContextPattern, 48, 24) {
+		if !hasNearbyContextWithPrefix(prefix, text, start, end, bankCardContextPattern, 48, 24) {
 			continue
 		}
 		return end, true
@@ -403,16 +399,24 @@ func matchBankCardAt(text string, start int) (int, bool) {
 	return 0, false
 }
 
-func hasNearbyContext(text string, start, end int, pattern *regexp.Regexp, before, after int) bool {
-	windowStart := start - before
-	if windowStart < 0 {
-		windowStart = 0
-	}
+func hasNearbyContextWithPrefix(prefix, text string, start, end int, pattern *regexp.Regexp, before, after int) bool {
 	windowEnd := end + after
 	if windowEnd > len(text) {
 		windowEnd = len(text)
 	}
-	return pattern.MatchString(text[windowStart:windowEnd])
+	if prefix == "" || start >= before {
+		windowStart := start - before
+		if windowStart < 0 {
+			windowStart = 0
+		}
+		return pattern.MatchString(text[windowStart:windowEnd])
+	}
+	need := before - start
+	prefixStart := len(prefix) - need
+	if prefixStart < 0 {
+		prefixStart = 0
+	}
+	return pattern.MatchString(prefix[prefixStart:] + text[:windowEnd])
 }
 
 func validLuhn(value string) bool {
@@ -484,9 +488,9 @@ func validChineseIDCard(value string) bool {
 
 // findIPCandidates 查找文本中的 IP 地址候选。public 范围下跳过私网、保留、
 // 文档与组播等无个人定位价值的地址；版本号语境中的四段数字视为版本号放行。
-func findIPCandidates(text string, ipMaskScope string) []infoCandidate {
+func findIPCandidates(prefix, text string, ipMaskScope string) []infoCandidate {
 	maskAll := ipMaskScope == config.SensitiveInfoIPMaskScopeAll
-	candidates := make([]infoCandidate, 0)
+	var candidates []infoCandidate
 	for _, index := range findIPv4Spans(text) {
 		if isPartOfLongerDottedNumber(text, index[0], index[1]) {
 			continue
@@ -499,7 +503,7 @@ func findIPCandidates(text string, ipMaskScope string) []infoCandidate {
 		if !maskAll && isNonPublicIP(ip) {
 			continue
 		}
-		if hasVersionNumberHint(text, index[0]) {
+		if hasVersionNumberHintWithPrefix(prefix, text, index[0]) {
 			continue
 		}
 		candidates = append(candidates, infoCandidate{start: index[0], end: index[1], replacement: "[MASKED_PII:ip_address]"})
@@ -586,14 +590,22 @@ func containsIPNet(nets []*net.IPNet, ip net.IP) bool {
 	return false
 }
 
-// hasVersionNumberHint 判断 IPv4 命中位置之前是否紧跟版本号语境词。
+// hasVersionNumberHintWithPrefix 判断 IPv4 命中位置之前是否紧跟版本号语境词。
 // 只认高置信度关键词，不做语义猜测：宁可少放行，也不漏掉真实公网 IP 的掩码。
-func hasVersionNumberHint(text string, matchStart int) bool {
-	windowStart := matchStart - versionHintWindow
-	if windowStart < 0 {
-		windowStart = 0
+func hasVersionNumberHintWithPrefix(prefix, text string, matchStart int) bool {
+	if prefix == "" || matchStart >= versionHintWindow {
+		windowStart := matchStart - versionHintWindow
+		if windowStart < 0 {
+			windowStart = 0
+		}
+		return versionHintPattern.MatchString(text[windowStart:matchStart])
 	}
-	return versionHintPattern.MatchString(text[windowStart:matchStart])
+	need := versionHintWindow - matchStart
+	prefixStart := len(prefix) - need
+	if prefixStart < 0 {
+		prefixStart = 0
+	}
+	return versionHintPattern.MatchString(prefix[prefixStart:] + text[:matchStart])
 }
 
 func maskPhone(value string) string {

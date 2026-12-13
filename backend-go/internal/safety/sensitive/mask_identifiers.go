@@ -27,11 +27,12 @@ func (v *Vault) maskKnownIdentifiers(matcher *maskMatcher, text string) (string,
 
 func (m *maskMatcher) appendIdentifierMatches(text string, offset int, matches []RedactionMatch) []RedactionMatch {
 	for index := 0; index < len(text); {
-		if !m.first[text[index]] {
+		firstNode := m.root[text[index]]
+		if firstNode == 0 {
 			index++
 			continue
 		}
-		end, _, err := m.matchAt(text, index)
+		end, _, err := m.matchAt(text, index, firstNode)
 		if err != nil {
 			end = err.end
 		}

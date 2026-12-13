@@ -20,13 +20,16 @@ type geminiStreamCall struct {
 type StreamTools struct{ calls map[int]*geminiStreamCall }
 
 func (s *StreamTools) Feed(protocol string, payload []byte) ([]types.GeminiPart, error) {
-	if err := contract.ResponseContent(protocol, payload); err != nil {
+	return s.feedRoot(protocol, gjson.ParseBytes(payload))
+}
+
+func (s *StreamTools) feedRoot(protocol string, root gjson.Result) ([]types.GeminiPart, error) {
+	if err := contract.ResponseContentResult(protocol, root); err != nil {
 		return nil, err
 	}
 	if s.calls == nil {
 		s.calls = make(map[int]*geminiStreamCall)
 	}
-	root := gjson.ParseBytes(payload)
 	if root.Get("content_block.type").String() == "redacted_thinking" {
 		return nil, contract.Unsupported("Gemini 无法表示 Claude redacted_thinking")
 	}
@@ -53,15 +56,25 @@ func (s *StreamTools) Feed(protocol string, payload []byte) ([]types.GeminiPart,
 		}
 		return nil, nil
 	}
-	choices := root.Get("choices").Array()
-	if len(choices) > 1 {
+	choices := root.Get("choices")
+	choiceCount := 0
+	var firstChoice gjson.Result
+	choices.ForEach(func(_, choice gjson.Result) bool {
+		choiceCount++
+		if choiceCount == 1 {
+			firstChoice = choice
+			return true
+		}
+		return false
+	})
+	if choiceCount > 1 {
 		return nil, fmt.Errorf("Chat → Gemini 流只支持一个候选")
 	}
-	for _, choice := range choices {
-		if choice.Get("index").Int() != 0 {
+	if choiceCount == 1 {
+		if firstChoice.Get("index").Int() != 0 {
 			return nil, fmt.Errorf("Chat → Gemini 出现额外候选")
 		}
-		for _, delta := range choice.Get("delta.tool_calls").Array() {
+		firstChoice.Get("delta.tool_calls").ForEach(func(_, delta gjson.Result) bool {
 			index := int(delta.Get("index").Int())
 			call := s.calls[index]
 			if call == nil {
@@ -70,8 +83,9 @@ func (s *StreamTools) Feed(protocol string, payload []byte) ([]types.GeminiPart,
 			}
 			call.SetIdentity(delta.Get("id").String(), "")
 			call.AppendChatFragments(delta.Get("function.name").String(), delta.Get("function.arguments").String())
-		}
-		if choice.Get("finish_reason").String() != "" {
+			return true
+		})
+		if firstChoice.Get("finish_reason").String() != "" {
 			return s.finish(slices.Sorted(maps.Keys(s.calls)))
 		}
 	}

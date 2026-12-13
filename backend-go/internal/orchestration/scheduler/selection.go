@@ -58,62 +58,75 @@ func (s *ChannelScheduler) selectChannel(ctx context.Context, conversationID str
 		}
 	}
 
-	// 仅在读取 conversationRegistry 时短暂持锁，提取引用后立即释放
-	s.mu.RLock()
-	registry := s.conversationRegistry
-	s.mu.RUnlock()
+	registry := s.conversationRegistrySnapshot()
 
-	poolRoute, err := s.selectionPoolRoute(kind, requestedModel, poolID)
+	poolRoute, poolSlots, err := s.configManager.SelectSchedulablePools(string(kind), requestedModel, poolID)
 	if err != nil {
 		return nil, fmt.Errorf("选择 %s 分组失败: %w", kind, err)
 	}
 
 	// 严格按“命中分组 -> 兜底分组”的顺序选择。只有前一分组没有可实际尝试的渠道时，
 	// 才进入下一分组，避免兜底分组中的渠道抢占正常模型路由。
-	poolIDs := make([]string, 0, len(poolRoute))
-	for _, pool := range poolRoute {
-		poolIDs = append(poolIDs, pool.ID)
-	}
-	channelsByPool := s.getActiveChannelsByPool(kind, poolIDs)
-	var routedChannels []ChannelInfo
-	for _, pool := range poolRoute {
-		routedChannels = append(routedChannels, channelsByPool[pool.ID]...)
+	totalSlots := 0
+	for _, slots := range poolSlots {
+		totalSlots += len(slots)
 	}
 
-	if selected, hasOverride, err := s.selectConversationRouteOverride(ctx, conversationID, kind, func() []ChannelInfo { return routedChannels }, failedChannels, registry); err != nil {
-		return nil, err
-	} else if hasOverride {
-		result, err := s.reserveAndReturn(selected, kind)
-		if err != nil {
-			return nil, fmt.Errorf("对话固定渠道 [%d] %s 暂不可准入: %w", selected.ChannelIndex, selected.Upstream.Name, err)
+	channelsByPool := make([][]ChannelInfo, len(poolRoute))
+	hasPromotedByPool := make([]bool, len(poolRoute))
+	for i, slots := range poolSlots {
+		channelsByPool[i], hasPromotedByPool[i] = buildChannelInfosFromSlots(slots)
+	}
+
+	if conversationID != "" && registry != nil {
+		routedChannels := func() []ChannelInfo {
+			all := make([]ChannelInfo, 0, totalSlots)
+			for _, chs := range channelsByPool {
+				all = append(all, chs...)
+			}
+			return all
 		}
-		return result, nil
+		if selected, hasOverride, err := s.selectConversationRouteOverride(ctx, conversationID, kind, routedChannels, failedChannels, registry); err != nil {
+			return nil, err
+		} else if hasOverride {
+			result, err := s.reserveAndReturn(selected, kind)
+			if err != nil {
+				return nil, fmt.Errorf("对话固定渠道 [%d] %s 暂不可准入: %w", selected.ChannelIndex, selected.Upstream.Name, err)
+			}
+			return result, nil
+		}
 	}
 
-	if len(routedChannels) == 0 {
+	if totalSlots == 0 {
 		return nil, noActiveChannelError(kind)
 	}
 	// 准入竞争只排除本轮候选，不改写调用方记录的真实请求失败，也不递归重读配置。
-	excluded := make(map[int]bool, len(failedChannels))
-	for index, failed := range failedChannels {
-		excluded[index] = failed
+	var excluded map[int]bool
+	if len(failedChannels) > 0 {
+		excluded = make(map[int]bool, len(failedChannels))
+		for index, failed := range failedChannels {
+			excluded[index] = failed
+		}
 	}
 	manager := s.getMetricsManager(kind)
 	for poolIndex, pool := range poolRoute {
-		channels := channelsByPool[pool.ID]
+		channels := channelsByPool[poolIndex]
 		for range len(channels) {
 			if ctx != nil && ctx.Err() != nil {
 				return nil, ctx.Err()
 			}
 			selected := s.selectPriorityChannel(channels, excluded, kind, manager)
 			if selected == nil {
-				selected = s.selectFallbackChannel(channels, excluded, kind)
+				selected = s.selectFallbackChannelOrdered(channels, hasPromotedByPool[poolIndex], excluded, kind)
 			}
 			if selected == nil {
 				break
 			}
 			result, err := s.reserveAndReturn(selected, kind)
 			if IsCandidateUnavailable(err) {
+				if excluded == nil {
+					excluded = make(map[int]bool, 2)
+				}
 				excluded[selected.ChannelIndex] = true
 				continue
 			}
@@ -129,28 +142,12 @@ func (s *ChannelScheduler) selectChannel(ctx context.Context, conversationID str
 
 	// 所有未失败的活跃渠道均被熔断器挡在冷却期内时，放行 1 个兜底探测请求，
 	// 避免局部网络短暂恢复后全部渠道仍锁死在 Open 状态。
-	for _, pool := range poolRoute {
-		if result := s.selectFallbackProbeChannel(ctx, channelsByPool[pool.ID], excluded, kind); result != nil {
+	for poolIndex := range poolRoute {
+		if result := s.selectFallbackProbeChannel(ctx, channelsByPool[poolIndex], excluded, kind); result != nil {
 			return result, nil
 		}
 	}
 	return nil, fmt.Errorf("所有渠道都不可用")
-}
-
-func (s *ChannelScheduler) selectionPoolRoute(kind ChannelKind, model, poolID string) ([]config.ChannelPool, error) {
-	pools := s.getChannelPools(kind)
-	if poolID == "" {
-		return config.SelectChannelPoolRoute(pools, model)
-	}
-	if config.IsFreeModel(model) != (poolID == config.FreeChannelPoolID) {
-		return nil, fmt.Errorf("免费模型只能使用免费分组，免费分组仅接受 free 或 free/模型ID")
-	}
-	for _, pool := range pools {
-		if pool.ID == poolID {
-			return []config.ChannelPool{pool}, nil
-		}
-	}
-	return nil, fmt.Errorf("指定分组 %q 不存在", poolID)
 }
 
 // FixedChannelForRequest 在普通调度前解析人工固定的渠道，未绑定时不复制渠道配置。
@@ -206,7 +203,7 @@ func (s *ChannelScheduler) selectConversationRouteOverride(
 		prefix := kindSchedulerLogPrefix(kind)
 		log.Printf("[%s-Override] 对话固定渠道: [%d] %s", prefix, ch.Index, ch.Name)
 		return &SelectionResult{
-			Upstream:     upstream,
+			Upstream:     upstream.Clone(),
 			ChannelIndex: ch.Index,
 			Reason:       "conversation_route_override",
 		}, true, nil
@@ -268,7 +265,7 @@ func (s *ChannelScheduler) selectPriorityChannel(
 			reason = "promotion"
 		}
 		return &SelectionResult{
-			Upstream:     upstream,
+			Upstream:     upstream.Clone(),
 			ChannelIndex: ch.Index,
 			Reason:       reason,
 		}
@@ -290,14 +287,34 @@ func (s *ChannelScheduler) selectFallbackChannel(
 	failedChannels map[int]bool,
 	kind ChannelKind,
 ) *SelectionResult {
-	// 不健康渠道只按配置顺序参与恢复探测，促销不会增加探测优先级。
-	candidates := append([]ChannelInfo(nil), activeChannels...)
-	sort.SliceStable(candidates, func(i, j int) bool {
-		if candidates[i].Priority != candidates[j].Priority {
-			return candidates[i].Priority < candidates[j].Priority
+	hasPromoted := false
+	for i := range activeChannels {
+		if activeChannels[i].Promoted {
+			hasPromoted = true
+			break
 		}
-		return candidates[i].Index < candidates[j].Index
-	})
+	}
+	return s.selectFallbackChannelOrdered(activeChannels, hasPromoted, failedChannels, kind)
+}
+
+func (s *ChannelScheduler) selectFallbackChannelOrdered(
+	activeChannels []ChannelInfo,
+	hasPromoted bool,
+	failedChannels map[int]bool,
+	kind ChannelKind,
+) *SelectionResult {
+	// 不健康渠道只按配置顺序参与恢复探测，促销不会增加探测优先级；
+	// 无促销渠道时原切片已严格按配置顺序排列，无需拷贝排序。
+	candidates := activeChannels
+	if hasPromoted {
+		candidates = append([]ChannelInfo(nil), activeChannels...)
+		sort.SliceStable(candidates, func(i, j int) bool {
+			if candidates[i].Priority != candidates[j].Priority {
+				return candidates[i].Priority < candidates[j].Priority
+			}
+			return candidates[i].Index < candidates[j].Index
+		})
+	}
 	for _, channel := range candidates {
 		if !canSelectChannel(channel, failedChannels) {
 			continue
@@ -309,7 +326,7 @@ func (s *ChannelScheduler) selectFallbackChannel(
 		prefix := kindSchedulerLogPrefix(kind)
 		log.Printf("[%s-Fallback] 警告: 按配置顺序选择探测渠道: [%d] %s", prefix, channel.Index, channel.Name)
 		return &SelectionResult{
-			Upstream:     channel.upstream,
+			Upstream:     channel.upstream.Clone(),
 			ChannelIndex: channel.Index,
 			Reason:       "fallback",
 		}
@@ -357,7 +374,7 @@ func (s *ChannelScheduler) selectFallbackProbeChannel(
 			return nil
 		}
 		result, err := s.reserveAndReturnFallbackProbe(&SelectionResult{
-			Upstream:     cand.ch.upstream,
+			Upstream:     cand.ch.upstream.Clone(),
 			ChannelIndex: cand.ch.Index,
 			Reason:       "circuit_fallback_probe",
 		}, kind)

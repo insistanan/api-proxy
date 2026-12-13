@@ -13,7 +13,6 @@
 package providers
 
 import (
-	"encoding/json"
 	"fmt"
 	"maps"
 	"slices"
@@ -91,71 +90,72 @@ func (s *chatToClaudeStreamState) ProcessLine(line string) []string {
 		return s.Finish()
 	}
 
-	var chunk map[string]interface{}
-	if !s.decodeChatChunk(jsonStr, &chunk) {
+	root, firstChoice, hasChoice, ok := s.decodeChatChunk(jsonStr)
+	if !ok {
 		return nil
 	}
 	// finish_reason 后只吸收 usage，不能重新打开正文或工具块。
 	if s.pendingStopReason != "" {
 		return nil
 	}
+	if !hasChoice {
+		return nil
+	}
 
 	var out []string
-	choices, ok := chunk["choices"].([]interface{})
-	if !ok || len(choices) == 0 {
-		return nil
-	}
-	choice, ok := choices[0].(map[string]interface{})
-	if !ok {
-		return nil
-	}
 
 	// 首个有效 chunk 发 message_start
 	if !s.messageStartEmitted {
-		if m, ok := chunk["model"].(string); ok {
-			s.streamModel = m
+		if m := root.Get("model"); m.Type == gjson.String {
+			s.streamModel = m.Str
 		}
 		out = append(out, s.emitMessageStart())
 	}
 
-	delta, ok := choice["delta"].(map[string]interface{})
-	if !ok {
-		delta = nil
-	}
-
-	// 推理与正文独立输出，兼容 reasoning / thinking 别名。
-	if reasoningContent := extractOpenAIReasoningContent(delta); reasoningContent != "" {
-		if s.hasEmbeddedReasoning {
-			s.streamFailed = true
-			s.streamError = fmt.Errorf("上游在嵌入思考之后又返回独立推理字段，无法保证原始推理历史一致")
-			return nil
+	delta := firstChoice.Get("delta")
+	if delta.IsObject() {
+		// 推理与正文独立输出，兼容 reasoning / thinking 别名。
+		if reasoningContent := extractOpenAIReasoningContentGJSON(delta); reasoningContent != "" {
+			if s.hasEmbeddedReasoning {
+				s.streamFailed = true
+				s.streamError = fmt.Errorf("上游在嵌入思考之后又返回独立推理字段，无法保证原始推理历史一致")
+				return nil
+			}
+			s.hasDedicatedReasoning = true
+			out = s.appendReasoning(out, reasoningContent)
 		}
-		s.hasDedicatedReasoning = true
-		out = append(out, s.acceptReasoning(reasoningContent)...)
-	}
 
-	// 文本内容
-	if content, ok := delta["content"].(string); ok && content != "" {
-		parts := []reasoningTextPart{{text: content}}
-		if s.parseEmbeddedReasoning {
-			parts = s.embeddedReasoning.feed(content)
+		// 文本内容
+		if content := delta.Get("content"); content.Type == gjson.String && content.Str != "" {
+			if s.parseEmbeddedReasoning {
+				parts := s.embeddedReasoning.feed(content.Str)
+				out = s.appendContentParts(out, parts)
+			} else {
+				out = s.blocks.reasoning.stop(out)
+				s.assistantTextBuffer.WriteString(content.Str)
+				out = s.blocks.text.start(out, &s.blocks, sse.ClaudeTextStart)
+				s.textDeltaBuffer.WriteString(content.Str)
+				if shouldFlushOpenAITextDelta(s.textDeltaBuffer.String(), content.Str) {
+					out = s.appendFlushTextDelta(out)
+				}
+			}
 		}
-		out = append(out, s.acceptContentParts(parts)...)
-	}
 
-	// 工具调用。空 tool_calls: [] 不能关闭文本块（部分上游在文本 delta 中携带），
-	// 否则 Claude Code 会把连续文本拆成多个 content block。
-	if toolCalls, ok := delta["tool_calls"].([]interface{}); ok && len(toolCalls) > 0 {
-		// 工具调用是正文边界，标签尾部必须先定稿，不能延迟到工具块之后。
-		tail, ok := s.finishEmbedded()
-		if !ok {
-			return nil
-		}
-		out = append(out, s.acceptContentParts(tail)...)
-		out = append(out, s.closeThinkingBlock()...)
-		out = append(out, s.closeTextBlock()...)
-		for _, tc := range toolCalls {
-			if !s.accumulateToolCall(tc) {
+		// 工具调用。空 tool_calls: [] 不能关闭文本块（部分上游在文本 delta 中携带），
+		// 否则 Claude Code 会把连续文本拆成多个 content block。
+		if toolCalls := delta.Get("tool_calls"); toolCalls.IsArray() && toolCalls.Get("0").Exists() {
+			// 工具调用是正文边界，标签尾部必须先定稿，不能延迟到工具块之后。
+			tail, ok := s.finishEmbedded()
+			if !ok {
+				return nil
+			}
+			out = s.appendContentParts(out, tail)
+			out = s.blocks.reasoning.stop(out)
+			out = s.appendCloseTextBlock(out)
+			toolCalls.ForEach(func(_, tc gjson.Result) bool {
+				return s.accumulateToolCallGJSON(tc)
+			})
+			if s.streamFailed {
 				return nil
 			}
 		}
@@ -163,69 +163,91 @@ func (s *chatToClaudeStreamState) ProcessLine(line string) []string {
 
 	// finish_reason：只关闭块 + 记 stopReason（首个生效），message_delta 延迟到流尾。
 	// 不再因 tool_use 提前结束流——其后可能还有 usage chunk。
-	if finishReason, ok := choice["finish_reason"].(string); ok && finishReason != "" && finishReason != "none" && finishReason != "null" {
+	if fr := firstChoice.Get("finish_reason"); fr.Type == gjson.String && fr.Str != "" && fr.Str != "none" && fr.Str != "null" {
 		tail, ok := s.finishEmbedded()
 		if !ok {
 			return nil
 		}
-		out = append(out, s.acceptContentParts(tail)...)
-		out = append(out, s.closeThinkingBlock()...)
-		out = append(out, s.closeTextBlock()...)
-		out = append(out, s.closeAllToolCalls()...)
+		out = s.appendContentParts(out, tail)
+		out = s.blocks.reasoning.stop(out)
+		out = s.appendCloseTextBlock(out)
+		out = s.appendCloseAllToolCalls(out)
 		if s.streamFailed {
 			return nil
 		}
 		if s.pendingStopReason == "" {
-			s.pendingStopReason = chatStopReasonFromFinish(finishReason)
+			s.pendingStopReason = chatStopReasonFromFinish(fr.Str)
 		}
 	}
 
 	return out
 }
 
-// decodeChatChunk 校验并解析一行 Chat SSE 数据，合并 usage；失败时写入 streamFailed/streamError 并返回 ok=false。
-func (s *chatToClaudeStreamState) decodeChatChunk(jsonStr string, chunkOut *map[string]interface{}) bool {
-	if err := contract.ResponseContent("openai", []byte(jsonStr)); err != nil {
+// decodeChatChunk 单次 gjson 校验并解析一行 Chat SSE 数据，合并 usage；失败时写入 streamFailed/streamError 并返回 ok=false。
+func (s *chatToClaudeStreamState) decodeChatChunk(jsonStr string) (gjson.Result, gjson.Result, bool, bool) {
+	if !gjson.Valid(jsonStr) {
+		s.streamFailed = true
+		s.streamError = fmt.Errorf("解析 Chat SSE 数据失败: 无效 JSON")
+		return gjson.Result{}, gjson.Result{}, false, false
+	}
+	root := gjson.Parse(jsonStr)
+	if !root.IsObject() {
+		s.streamFailed = true
+		if root.Type == gjson.Null {
+			s.streamError = fmt.Errorf("上游 Chat SSE 数据不是 JSON 对象")
+		} else {
+			s.streamError = fmt.Errorf("解析 Chat SSE 数据失败: 载荷不是 JSON 对象")
+		}
+		return gjson.Result{}, gjson.Result{}, false, false
+	}
+	if err := contract.ResponseContentResult("openai", root); err != nil {
 		s.streamFailed, s.streamError = true, err
-		return false
-	}
-	if err := json.Unmarshal([]byte(jsonStr), chunkOut); err != nil {
-		s.streamFailed = true
-		s.streamError = fmt.Errorf("解析 Chat SSE 数据失败: %w", err)
-		return false
-	}
-	chunk := *chunkOut
-	if chunk == nil {
-		s.streamFailed = true
-		s.streamError = fmt.Errorf("上游 Chat SSE 数据不是 JSON 对象")
-		return false
+		return gjson.Result{}, gjson.Result{}, false, false
 	}
 
-	if mergeOpenAIUsageFromChunk(chunk, &s.streamUsage) {
-		s.hasStreamUsage = true
+	if usageNode := root.Get("usage"); usageNode.Exists() && usageNode.IsObject() {
+		if mergeOpenAIUsageFromGJSON(usageNode, &s.streamUsage) {
+			s.hasStreamUsage = true
+		}
 	}
 
 	// 上游错误：只标记失败，事件由消费端统一写（ProcessStreamEvents 的
 	// BuildStreamErrorEvent 会按协议补终止序列）。不再伪造 message_stop。
-	if upstreamError, ok := chunk["error"]; ok && upstreamError != nil {
+	if errNode := root.Get("error"); errNode.Exists() && errNode.Type != gjson.Null {
 		s.streamFailed = true
-		s.streamError = NewUpstreamStreamFailedError(upstreamreq.IsUpstreamModelCapacityErrorBody([]byte(jsonStr)), jsonStr)
-		return false
+		s.streamError = NewUpstreamStreamFailedError(upstreamreq.IsUpstreamModelCapacityMessage(jsonStr), jsonStr)
+		return gjson.Result{}, gjson.Result{}, false, false
 	}
-	if choices, ok := chunk["choices"].([]interface{}); ok && len(choices) > 0 {
-		if len(choices) != 1 {
+
+	var firstChoice gjson.Result
+	choiceCount := 0
+	if choices := root.Get("choices"); choices.IsArray() {
+		choices.ForEach(func(_, v gjson.Result) bool {
+			if choiceCount == 0 {
+				firstChoice = v
+			}
+			choiceCount++
+			return choiceCount < 2
+		})
+		if choiceCount > 1 {
 			s.streamFailed = true
 			s.streamError = fmt.Errorf("Chat 转 Messages 不支持多个 choice")
-			return false
+			return gjson.Result{}, gjson.Result{}, false, false
 		}
-		choice, ok := choices[0].(map[string]interface{})
-		if !ok || (choice["index"] != nil && choice["index"] != float64(0)) {
-			s.streamFailed = true
-			s.streamError = fmt.Errorf("Chat 转 Messages 只支持 index 为 0 的 choice")
-			return false
+		if choiceCount == 1 {
+			if !firstChoice.IsObject() {
+				s.streamFailed = true
+				s.streamError = fmt.Errorf("Chat 转 Messages 只支持 index 为 0 的 choice")
+				return gjson.Result{}, gjson.Result{}, false, false
+			}
+			if idx := firstChoice.Get("index"); idx.Exists() && idx.Type != gjson.Null && (idx.Type != gjson.Number || idx.Float() != 0) {
+				s.streamFailed = true
+				s.streamError = fmt.Errorf("Chat 转 Messages 只支持 index 为 0 的 choice")
+				return gjson.Result{}, gjson.Result{}, false, false
+			}
 		}
 	}
-	return true
+	return root, firstChoice, choiceCount == 1, true
 }
 
 // finishEmbedded 定稿嵌入思考标签的尾部；失败时写入 streamFailed/streamError 并返回 ok=false。
@@ -240,26 +262,33 @@ func (s *chatToClaudeStreamState) finishEmbedded() ([]reasoningTextPart, bool) {
 	return tail, true
 }
 
-func (s *chatToClaudeStreamState) accumulateToolCall(raw any) bool {
-	tool, ok := raw.(map[string]any)
-	if !ok {
+func (s *chatToClaudeStreamState) accumulateToolCallGJSON(tool gjson.Result) bool {
+	if !tool.IsObject() {
 		s.streamFailed, s.streamError = true, fmt.Errorf("上游 Chat 工具增量必须是对象")
 		return false
 	}
-	rawIndex, _ := tool["index"].(float64)
-	index := int(rawIndex)
+	index := 0
+	if idx := tool.Get("index"); idx.Type == gjson.Number {
+		index = int(idx.Float())
+	}
 	call := s.toolCallAccumulator[index]
 	if call == nil {
 		call = &contract.ToolCallBuffer{}
 		s.toolCallAccumulator[index] = call
 	}
-	if id, ok := tool["id"].(string); ok {
-		call.CallID = id
+	if id := tool.Get("id"); id.Type == gjson.String {
+		call.CallID = id.Str
 	}
-	function, _ := tool["function"].(map[string]any)
-	name, _ := function["name"].(string)
-	arguments, _ := function["arguments"].(string)
-	call.AppendChatFragments(name, arguments)
+	if fn := tool.Get("function"); fn.IsObject() {
+		var name, arguments string
+		if n := fn.Get("name"); n.Type == gjson.String {
+			name = n.Str
+		}
+		if a := fn.Get("arguments"); a.Type == gjson.String {
+			arguments = a.Str
+		}
+		call.AppendChatFragments(name, arguments)
+	}
 	return true
 }
 
@@ -278,7 +307,7 @@ func (s *chatToClaudeStreamState) Finish() []string {
 		s.streamError = err
 		return nil
 	}
-	out := s.acceptContentParts(tail)
+	out := s.appendContentParts(nil, tail)
 	// 正常结束却只有推理内容，客户端得不到回答。保留长度截断语义，
 	// 也不误伤只调用工具的有效回合；错误交给消费端输出并记录失败。
 	if s.reasoningDeltaBuffer.Len() > 0 && strings.TrimSpace(s.assistantTextBuffer.String()) == "" &&
@@ -287,9 +316,9 @@ func (s *chatToClaudeStreamState) Finish() []string {
 		s.streamError = NewUpstreamStreamFailedError(false, "上游模型仅返回思考内容，没有回复正文或工具调用；请重试或更换模型")
 		return nil
 	}
-	out = append(out, s.closeTextBlock()...)
-	out = append(out, s.closeThinkingBlock()...)
-	out = append(out, s.closeAllToolCalls()...)
+	out = s.appendCloseTextBlock(out)
+	out = s.blocks.reasoning.stop(out)
+	out = s.appendCloseAllToolCalls(out)
 	if s.streamFailed {
 		return nil
 	}
@@ -309,40 +338,35 @@ func (s *chatToClaudeStreamState) Finish() []string {
 	return out
 }
 
-func (s *chatToClaudeStreamState) acceptContentParts(parts []reasoningTextPart) []string {
-	var out []string
+func (s *chatToClaudeStreamState) appendContentParts(out []string, parts []reasoningTextPart) []string {
 	for _, part := range parts {
 		if part.thinking {
 			if s.hasDedicatedReasoning {
 				continue
 			}
 			s.hasEmbeddedReasoning = true
-			out = append(out, s.acceptReasoning(part.text)...)
+			out = s.appendReasoning(out, part.text)
 			continue
 		}
-		out = append(out, s.closeThinkingBlock()...)
+		out = s.blocks.reasoning.stop(out)
 		s.assistantTextBuffer.WriteString(part.text)
 		out = s.blocks.text.start(out, &s.blocks, sse.ClaudeTextStart)
 		s.textDeltaBuffer.WriteString(part.text)
 		if shouldFlushOpenAITextDelta(s.textDeltaBuffer.String(), part.text) {
-			out = append(out, s.flushTextDelta()...)
+			out = s.appendFlushTextDelta(out)
 		}
 	}
 	return out
 }
 
-func (s *chatToClaudeStreamState) acceptReasoning(text string) []string {
+func (s *chatToClaudeStreamState) appendReasoning(out []string, text string) []string {
 	s.reasoningDeltaBuffer.WriteString(text)
 	if s.hideReasoning || text == "" {
-		return nil
+		return out
 	}
-	out := s.closeTextBlock()
+	out = s.appendCloseTextBlock(out)
 	out = s.blocks.reasoning.start(out, &s.blocks, sse.ClaudeThinkingStart)
 	return append(out, sse.ClaudeThinking(s.blocks.reasoning.index, text))
-}
-
-func (s *chatToClaudeStreamState) closeThinkingBlock() []string {
-	return s.blocks.reasoning.stop(nil)
 }
 
 // Failed 报告本次流是否以错误告终（上游 error 事件）。
@@ -370,24 +394,34 @@ func (s *chatToClaudeStreamState) emitMessageStart() string {
 	return sse.ClaudeStart(fmt.Sprintf("msg_%s", uuid.New().String()), s.streamModel, map[string]interface{}{"input_tokens": 0, "output_tokens": 1})
 }
 
-func (s *chatToClaudeStreamState) flushTextDelta() []string {
+func (s *chatToClaudeStreamState) appendFlushTextDelta(out []string) []string {
 	if !s.blocks.text.active || s.textDeltaBuffer.Len() == 0 {
-		return nil
+		return out
 	}
 	event := sse.ClaudeText(s.blocks.text.index, s.textDeltaBuffer.String())
 	s.textDeltaBuffer.Reset()
-	return []string{event}
+	return append(out, event)
 }
 
-func (s *chatToClaudeStreamState) closeTextBlock() []string {
-	return s.blocks.text.stop(s.flushTextDelta())
+func (s *chatToClaudeStreamState) appendCloseTextBlock(out []string) []string {
+	return s.blocks.text.stop(s.appendFlushTextDelta(out))
 }
 
-func (s *chatToClaudeStreamState) closeAllToolCalls() []string {
-	if len(s.toolCallAccumulator) == 0 {
-		return nil
+func (s *chatToClaudeStreamState) appendCloseAllToolCalls(out []string) []string {
+	n := len(s.toolCallAccumulator)
+	if n == 0 {
+		return out
 	}
-	indices := slices.Sorted(maps.Keys(s.toolCallAccumulator))
+	var singleIdx [1]int
+	var indices []int
+	if n == 1 {
+		for k := range s.toolCallAccumulator {
+			singleIdx[0] = k
+		}
+		indices = singleIdx[:]
+	} else {
+		indices = slices.Sorted(maps.Keys(s.toolCallAccumulator))
+	}
 	// 同批全部校验后才交付，避免部分工具已被客户端执行。
 	for _, index := range indices {
 		call := s.toolCallAccumulator[index]
@@ -401,14 +435,18 @@ func (s *chatToClaudeStreamState) closeAllToolCalls() []string {
 			return nil
 		}
 	}
-	var out []string
 	for _, index := range indices {
 		call := s.toolCallAccumulator[index]
 		arguments := call.Arguments.String()
 		s.assistantToolCalls = append(s.assistantToolCalls, types.OpenAIToolCall{
 			ID: call.CallID, Type: "function", Function: types.OpenAIToolCallFunction{Name: call.Name, Arguments: arguments},
 		})
-		out = append(out, claudeToolEvents(s.blocks.takeIndex(), call.CallID, call.Name, arguments)...)
+		blockIndex := s.blocks.takeIndex()
+		out = append(out,
+			sse.ClaudeToolStart(blockIndex, call.CallID, call.Name),
+			sse.ClaudeToolInput(blockIndex, arguments),
+			sse.ClaudeBlockStop(blockIndex),
+		)
 	}
 	clear(s.toolCallAccumulator)
 	return out

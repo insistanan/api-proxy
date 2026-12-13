@@ -104,10 +104,11 @@ type Store struct {
 	checkpointSkipUntil time.Time
 	checkpointError     error
 
-	// 短期缓存刚落库的 client_request 原文（最多 2 条，空闲 15 秒自动清空），
-	// 让紧随其后的 upstream_request 差分直接命中内存，避免刚压完立刻从 SQLite 读出解压。
+	// 短期缓存刚落库的 client_request 原文（按条数与字节预算 LRU 管理，空闲 15 秒自动清空），
+	// 让紧随其后的 upstream_request 差分（含同请求多轮重试/故障转移）直接命中内存，避免刚压完立刻从 SQLite 读出解压。
 	// 只在持有 s.mu 时访问。
-	deltaBases []cachedDeltaBase
+	deltaBases     []cachedDeltaBase
+	deltaBaseBytes int
 }
 
 func logDatabaseURI(path string) (string, error) {
@@ -244,6 +245,7 @@ func logSchemaStatements() []string {
 			cooldown_until INTEGER NOT NULL DEFAULT 0
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_availability_window ON availability_samples(kind, unix_milli)`,
+		`CREATE INDEX IF NOT EXISTS idx_availability_kind_channel_time ON availability_samples(kind, channel_id, unix_milli)`,
 		`CREATE TRIGGER IF NOT EXISTS delete_availability_sample AFTER DELETE ON request_logs
 			BEGIN DELETE FROM availability_samples WHERE request_log_id = OLD.id; END`,
 	}
@@ -299,8 +301,8 @@ func openWithPolicy(path string, provider func() StoragePolicy, cleanupInterval 
 		return nil, err
 	}
 	writeMode, readMode := "rwc", "ro"
-	// 与其他业务库统一页缓存预算，避免多连接各自持有默认 2 MiB 页缓存。
-	pragmas := "&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=busy_timeout(3000)&_pragma=cache_size(-512)"
+	// 与其他业务库统一页缓存与内存临时表预算。
+	pragmas := "&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=busy_timeout(3000)&_pragma=cache_size(-4096)&_pragma=temp_store(MEMORY)"
 	if path == ":memory:" {
 		writeMode, readMode = "memory&cache=shared", "memory&cache=shared"
 	} else {
@@ -321,7 +323,7 @@ func openWithPolicy(path string, provider func() StoragePolicy, cleanupInterval 
 		_ = db.Close()
 		return nil, err
 	}
-	readDB, err := openSQLite(uri+"?mode="+readMode+"&_pragma=query_only(1)&_pragma=busy_timeout(3000)&_pragma=cache_size(-512)", 2)
+	readDB, err := openSQLite(uri+"?mode="+readMode+"&_pragma=query_only(1)&_pragma=busy_timeout(3000)&_pragma=cache_size(-4096)&_pragma=temp_store(MEMORY)", 2)
 	if err != nil {
 		_ = db.Close()
 		return nil, err
@@ -375,7 +377,7 @@ func OpenReadOnly(path string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	db, err := openSQLite(uri+"?mode=ro&_pragma=query_only(1)&_pragma=busy_timeout(3000)&_pragma=cache_size(-512)", 2)
+	db, err := openSQLite(uri+"?mode=ro&_pragma=query_only(1)&_pragma=busy_timeout(3000)&_pragma=cache_size(-4096)&_pragma=temp_store(MEMORY)", 2)
 	if err != nil {
 		return nil, err
 	}

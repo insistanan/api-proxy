@@ -12,7 +12,11 @@ import (
 
 // ConvertToClaudeResponse 转换为 Claude 响应
 func (p *GeminiProvider) ConvertToClaudeResponse(providerResp *types.ProviderResponse) (*types.ClaudeResponse, error) {
-	if err := contract.ValidateResponse("gemini", providerResp.Body); err != nil {
+	if !gjson.ValidBytes(providerResp.Body) {
+		return nil, fmt.Errorf("上游 gemini 响应 不是有效 JSON 对象")
+	}
+	root := gjson.ParseBytes(providerResp.Body)
+	if err := contract.ValidateResponseResult("gemini", root); err != nil {
 		return nil, err
 	}
 	var geminiResp map[string]interface{}
@@ -35,7 +39,7 @@ func (p *GeminiProvider) ConvertToClaudeResponse(providerResp *types.ProviderRes
 	// 安全拒绝可不带正文，仍要处理终态与用量。
 	content, _ := candidate["content"].(map[string]interface{})
 	parts, _ := content["parts"].([]interface{})
-	if err := preserveGeminiToolArguments(providerResp.Body, parts); err != nil {
+	if err := preserveGeminiToolArgumentsResult(root, parts); err != nil {
 		return nil, err
 	}
 
@@ -108,32 +112,42 @@ func (p *GeminiProvider) ConvertToClaudeResponse(providerResp *types.ProviderRes
 	return claudeResp, nil
 }
 
-func preserveGeminiToolArguments(body []byte, parts []interface{}) error {
-	rawParts := gjson.GetBytes(body, "candidates.0.content.parts").Array()
-	for i, rawPart := range rawParts {
+func preserveGeminiToolArgumentsResult(root gjson.Result, parts []interface{}) error {
+	if len(parts) == 0 {
+		return nil
+	}
+	var preserveErr error
+	i := 0
+	root.Get("candidates.0.content.parts").ForEach(func(_, rawPart gjson.Result) bool {
 		if i >= len(parts) {
-			break
+			return false
 		}
+		idx := i
+		i++
 		rawArgs := rawPart.Get("functionCall.args")
 		if !rawArgs.Exists() {
-			continue
+			return true
 		}
-		part, ok := parts[i].(map[string]interface{})
+		part, ok := parts[idx].(map[string]interface{})
 		if !ok {
-			return fmt.Errorf("Gemini 内容块必须是对象")
+			preserveErr = fmt.Errorf("Gemini 内容块必须是对象")
+			return false
 		}
 		call, ok := part["functionCall"].(map[string]interface{})
 		if !ok {
-			return fmt.Errorf("Gemini functionCall 必须是对象")
+			preserveErr = fmt.Errorf("Gemini functionCall 必须是对象")
+			return false
 		}
 		name, _ := call["name"].(string)
 		args, err := contract.Arguments(rawArgs.Raw, name)
 		if err != nil {
-			return err
+			preserveErr = err
+			return false
 		}
 		call["args"] = args
-	}
-	return nil
+		return true
+	})
+	return preserveErr
 }
 
 // Gemini 的 MAX_TOKENS 必须在工具交付前判断，流式与非流式共用同一映射。

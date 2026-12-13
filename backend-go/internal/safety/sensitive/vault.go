@@ -7,9 +7,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base32"
-	"encoding/json"
 	"fmt"
-	"io"
 	"maps"
 	"regexp"
 	"strings"
@@ -39,119 +37,6 @@ type RedactionMatch struct {
 	Original string
 	Start    int
 	End      int
-}
-
-// RestoreJSON 还原协议正文，保留协议身份、签名和不透明载荷。
-func (v *Vault) RestoreJSON(body []byte) ([]byte, error) {
-	return v.restoreJSONBody(body, false)
-}
-
-// RestoreToolJSON 还原工具业务值，name/id/type 等业务键的值也必须恢复。
-func (v *Vault) RestoreToolJSON(body []byte) ([]byte, error) {
-	if err := v.ValidateToolJSON(body); err != nil {
-		return nil, err
-	}
-	return v.restoreJSONBody(body, true)
-}
-
-func (v *Vault) restoreJSONBody(body []byte, business bool) ([]byte, error) {
-	if v == nil || len(body) == 0 {
-		return body, nil
-	}
-	if err := v.Err(); err != nil {
-		return nil, err
-	}
-	if !bytes.Contains(body, []byte("MASKED_")) && !bytes.ContainsRune(body, '\\') {
-		return body, nil
-	}
-	var value interface{}
-	decoder := json.NewDecoder(bytes.NewReader(body))
-	decoder.UseNumber()
-	if err := decoder.Decode(&value); err != nil {
-		restored := v.Restore(string(body))
-		return []byte(restored), v.Err()
-	}
-	var trailing interface{}
-	if err := decoder.Decode(&trailing); err != nil {
-		if err != io.EOF {
-			return nil, fmt.Errorf("解析待还原响应体尾部失败: %w", err)
-		}
-	} else {
-		return nil, fmt.Errorf("解析待还原响应体失败: JSON 包含多个顶层值")
-	}
-	value = restoreJSONValue(value, v, business)
-	if err := v.Err(); err != nil {
-		return nil, err
-	}
-	var output bytes.Buffer
-	encoder := json.NewEncoder(&output)
-	encoder.SetEscapeHTML(false)
-	if err := encoder.Encode(value); err != nil {
-		return nil, fmt.Errorf("序列化已还原响应体失败: %w", err)
-	}
-	return bytes.TrimSuffix(output.Bytes(), []byte("\n")), nil
-}
-
-func restoreJSONValue(value interface{}, vault *Vault, business bool) interface{} {
-	switch typed := value.(type) {
-	case map[string]interface{}:
-		if !business && IsSignedProtocolValue(typed) {
-			// 签名工具调用不能同时提供改写参数与有效签名，明确拒绝这种交付。
-			if call, ok := typed["functionCall"].(map[string]interface{}); ok {
-				encoded, err := json.Marshal(call["args"])
-				if err != nil || ContainsPlaceholderCandidate(string(encoded)) {
-					vault.setError(fmt.Errorf("签名工具参数包含脱敏占位符，无法安全还原并保持签名"))
-				}
-			}
-			return value
-		}
-		for key, item := range typed {
-			if !business && IsProtocolStructuralField(key) {
-				continue
-			}
-			toolValue := !business && (key == "args" && typed["name"] != nil ||
-				key == "input" && (typed["type"] == "tool_use" || typed["type"] == "custom_tool_call" || typed["type"] == "tool_search_call") ||
-				key == "arguments" && (typed["type"] == "function_call" || typed["type"] == "tool_search_call" || typed["name"] != nil))
-			// Chat/Responses 的工具参数是 JSON 内嵌字符串；先还原其 JSON 值，
-			// 避免明文中的引号、反斜杠或换行破坏客户端将要解析的参数。
-			if toolValue && key == "arguments" {
-				if encoded, ok := item.(string); ok {
-					restored, err := vault.RestoreToolJSON([]byte(encoded))
-					if err != nil {
-						vault.setError(err)
-						return value
-					}
-					typed[key] = string(restored)
-					continue
-				}
-			}
-			if toolValue {
-				if err := vault.validateToolValue(item); err != nil {
-					vault.setError(err)
-					return value
-				}
-			}
-			typed[key] = restoreJSONValue(item, vault, business || toolValue)
-		}
-	case []interface{}:
-		for index, item := range typed {
-			typed[index] = restoreJSONValue(item, vault, business)
-		}
-	case string:
-		if business && (strings.Contains(typed, "MASKED_") || strings.Contains(typed, "\\")) {
-			trimmed := strings.TrimSpace(typed)
-			if (strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[")) && json.Valid([]byte(trimmed)) {
-				restored, err := vault.RestoreToolJSON([]byte(typed))
-				if err != nil {
-					vault.setError(err)
-					return value
-				}
-				return string(restored)
-			}
-		}
-		return vault.Restore(typed)
-	}
-	return value
 }
 
 func (v *Vault) setError(err error) {
@@ -190,9 +75,33 @@ func (v *Vault) ReserveText(text string) {
 	v.reserveCandidates(text)
 }
 
+var maskedPrefixBytes = []byte("MASKED_")
+
 func (v *Vault) ReserveBytes(body []byte) {
-	if v != nil && bytes.Contains(body, []byte("MASKED_")) {
-		v.reserveCandidates(string(body))
+	if v != nil && bytes.Contains(body, maskedPrefixBytes) {
+		v.reserveCandidatesBytes(body)
+	}
+}
+
+func (v *Vault) reserveCandidatesBytes(body []byte) {
+	matches := reservedPlaceholderPattern.FindAll(body, -1)
+	if len(matches) == 0 {
+		return
+	}
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	for _, match := range matches {
+		if len(match) > maxPlaceholderBytes {
+			v.err = fmt.Errorf("请求中的占位符超过 %d 字节上限", maxPlaceholderBytes)
+			return
+		}
+		if _, exists := v.reserved[string(match)]; exists {
+			continue
+		}
+		if v.reserved == nil {
+			v.reserved = make(map[string]struct{}, len(matches))
+		}
+		v.reserved[string(match)] = struct{}{}
 	}
 }
 
@@ -210,6 +119,9 @@ func (v *Vault) reserveCandidates(text string) {
 		}
 		if _, exists := v.reserved[placeholder]; exists {
 			continue
+		}
+		if v.reserved == nil {
+			v.reserved = make(map[string]struct{}, len(placeholders))
 		}
 		v.reserved[strings.Clone(placeholder)] = struct{}{}
 	}
@@ -242,8 +154,6 @@ func newVault(ctx context.Context, state *placeholderKeyState, restoreMiss func(
 	return &Vault{
 		byOriginal:    make(map[string]string),
 		byPlaceholder: make(map[string]string),
-		reserved:      make(map[string]struct{}),
-		missing:       make(map[string]struct{}),
 		state:         state,
 		ctx:           ctx,
 		restoreMiss:   restoreMiss,
@@ -551,6 +461,9 @@ func (v *Vault) lookupPlaceholder(placeholder string) (string, bool) {
 		return "", false
 	}
 	// 不能凭模型返回的占位符解密全库；只有本次识别或已加载的会话映射可恢复。
+	if v.missing == nil {
+		v.missing = make(map[string]struct{})
+	}
 	v.missing[strings.Clone(placeholder)] = struct{}{}
 	v.mu.Unlock()
 	if v.restoreMiss != nil {
@@ -648,135 +561,4 @@ func maskKnownText(matcher *maskMatcher, text string) (string, error) {
 	}
 	out.WriteString(piece)
 	return out.String(), nil
-}
-
-// StreamRestorer 对一个逻辑文本通道执行增量精确还原。它只暂存可能成为
-// 当前 Vault 占位符的尾部前缀，普通文本立即返回。
-type StreamRestorer struct {
-	vault              *Vault
-	pending            string
-	previousSourceByte byte
-	hasPreviousSource  bool
-	jsonEncoded        bool
-}
-
-func NewStreamRestorer(vault *Vault) *StreamRestorer {
-	return &StreamRestorer{vault: vault}
-}
-
-// NewJSONStreamRestorer 用于工具参数的 JSON 文本增量，只对还原的明文做 JSON 字符串转义。
-func NewJSONStreamRestorer(vault *Vault) *StreamRestorer {
-	return &StreamRestorer{vault: vault, jsonEncoded: true}
-}
-
-func (r *StreamRestorer) encodeOriginal(original string) string {
-	if !r.jsonEncoded {
-		return original
-	}
-	encoded, err := json.Marshal(original)
-	if err != nil {
-		r.vault.mu.Lock()
-		r.vault.err = fmt.Errorf("编码已还原工具参数失败: %w", err)
-		r.vault.mu.Unlock()
-		return ""
-	}
-	return string(encoded[1 : len(encoded)-1])
-}
-
-func (r *StreamRestorer) Feed(fragment string) string {
-	if r == nil || r.vault == nil {
-		return fragment
-	}
-	// 普通片段直接返回，仍更新源文本边界，避免把下一片段的标识符后缀误还原。
-	if r.pending == "" && !strings.Contains(fragment, "M") {
-		r.consumeSource(fragment)
-		return fragment
-	}
-	input := r.pending + fragment
-	r.pending = ""
-	var output strings.Builder
-	for len(input) > 0 {
-		if input[0] != 'M' {
-			end := strings.IndexByte(input, 'M')
-			if end < 0 {
-				end = len(input)
-			}
-			output.WriteString(input[:end])
-			r.consumeSource(input[:end])
-			input = input[end:]
-			continue
-		}
-		if input[0] == 'M' && r.validLeftBoundary() {
-			const prefix = "MASKED_"
-			if len(input) < len(prefix) && strings.HasPrefix(prefix, input) {
-				r.pending = strings.Clone(input)
-				break
-			}
-			if strings.HasPrefix(input, prefix) {
-				end := len(prefix)
-				for end < len(input) && end <= maxPlaceholderBytes && isPlaceholderIdentifierByte(input[end]) {
-					end++
-				}
-				if end == len(input) && end <= maxPlaceholderBytes {
-					r.pending = strings.Clone(input)
-					break
-				}
-				if end <= maxPlaceholderBytes {
-					token := input[:end]
-					if reservedPlaceholderPattern.FindString(token) == token {
-						if original, ok := r.vault.lookupPlaceholder(token); ok {
-							output.WriteString(r.encodeOriginal(original))
-							r.consumeSource(token)
-							input = input[end:]
-							continue
-						}
-					}
-				}
-			}
-		}
-		output.WriteByte(input[0])
-		r.previousSourceByte = input[0]
-		r.hasPreviousSource = true
-		input = input[1:]
-	}
-	return output.String()
-}
-
-func (r *StreamRestorer) validLeftBoundary() bool {
-	return !r.hasPreviousSource || !isPlaceholderIdentifierByte(r.previousSourceByte)
-}
-
-func (r *StreamRestorer) consumeSource(value string) {
-	if value == "" {
-		return
-	}
-	r.previousSourceByte = value[len(value)-1]
-	r.hasPreviousSource = true
-}
-
-func isPlaceholderIdentifierByte(value byte) bool {
-	return value >= 'a' && value <= 'z' ||
-		value >= 'A' && value <= 'Z' ||
-		value >= '0' && value <= '9' ||
-		value == '_'
-}
-
-func (r *StreamRestorer) Pending() bool {
-	return r != nil && r.pending != ""
-}
-
-func (r *StreamRestorer) Flush() string {
-	if r == nil {
-		return ""
-	}
-	pending := r.pending
-	r.pending = ""
-	if pending != "" && r.vault != nil && r.validLeftBoundary() && reservedPlaceholderPattern.FindString(pending) == pending {
-		if original, ok := r.vault.lookupPlaceholder(pending); ok {
-			r.consumeSource(pending)
-			return r.encodeOriginal(original)
-		}
-	}
-	r.consumeSource(pending)
-	return pending
 }

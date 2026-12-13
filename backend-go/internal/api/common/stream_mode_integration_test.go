@@ -21,7 +21,7 @@ import (
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/orchestration/scheduler"
 	"insistanan/api-proxy/internal/orchestration/urlhealth"
-	"insistanan/api-proxy/internal/protocol/converters"
+	"insistanan/api-proxy/internal/protocol/streammode"
 	"insistanan/api-proxy/internal/storage/metrics"
 )
 
@@ -55,7 +55,7 @@ func TestChannelStreamMode_ClientDeliveryAcrossProtocols(t *testing.T) {
 						outbound <- stream
 						payload := []byte(fixtures[protocol])
 						if stream {
-							payload, err = converters.ResponseJSONToSSE(protocol, payload)
+							payload, err = streammode.ResponseJSONToSSE(protocol, payload)
 							if err != nil {
 								http.Error(w, err.Error(), 500)
 								return

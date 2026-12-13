@@ -2,10 +2,13 @@ package logger
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
-	"insistanan/api-proxy/internal/storage/sqlitedb"
+	"slices"
 	"strings"
 	"time"
+
+	"insistanan/api-proxy/internal/storage/sqlitedb"
 )
 
 // RequestStatsFilter 与请求日志共用筛选口径，统计对象是一行一次上游尝试。
@@ -119,194 +122,54 @@ const normalizedInputSQL = `COALESCE(json_extract(payload_json, '$.inputTotalTok
 		)
 	END)`
 
-const requestSummarySelect = `SELECT
-	COUNT(*),
-	COUNT(DISTINCT NULLIF(request_id, '')),
-	COALESCE(SUM(CASE WHEN COALESCE(json_extract(payload_json, '$.success'), 0) = 1 THEN 1 ELSE 0 END), 0),
-	COALESCE(SUM(CASE WHEN COALESCE(json_extract(payload_json, '$.success'), 0) != 1 THEN 1 ELSE 0 END), 0),
-	COALESCE(SUM(CASE WHEN COALESCE(json_extract(payload_json, '$.retried'), 0) = 1 THEN 1 ELSE 0 END), 0),
-	COALESCE(SUM(` + normalizedInputSQL + `), 0),
-	COALESCE(SUM(COALESCE(CAST(json_extract(payload_json, '$.outputTokens') AS INTEGER), 0)), 0),
-	COALESCE(SUM(COALESCE(CAST(json_extract(payload_json, '$.cacheCreationTokens') AS INTEGER), 0)), 0),
-	COALESCE(SUM(COALESCE(CAST(json_extract(payload_json, '$.cacheReadTokens') AS INTEGER), 0)), 0),
-	COALESCE(AVG(CASE WHEN COALESCE(json_extract(payload_json, '$.durationMs'), 0) > 0 THEN json_extract(payload_json, '$.durationMs') END), 0),
-	COALESCE(MAX(COALESCE(json_extract(payload_json, '$.durationMs'), 0)), 0),
-	COALESCE(AVG(CASE WHEN COALESCE(json_extract(payload_json, '$.firstTokenMs'), 0) > 0 THEN json_extract(payload_json, '$.firstTokenMs') END), 0),
-	COALESCE(AVG(CASE
-		WHEN COALESCE(json_extract(payload_json, '$.tps'), 0) > 0
-			AND COALESCE(json_extract(payload_json, '$.tps'), 0) <= 2000
-			AND (
-				COALESCE(json_extract(payload_json, '$.stream'), 0) != 1
-				OR COALESCE(json_extract(payload_json, '$.firstTokenMs'), 0) <= 0
-				OR (COALESCE(json_extract(payload_json, '$.durationMs'), 0) - COALESCE(json_extract(payload_json, '$.firstTokenMs'), 0)) >= 200
-			)
-		THEN json_extract(payload_json, '$.tps')
-	END), 0),
-	COALESCE(SUM(CASE WHEN COALESCE(json_extract(payload_json, '$.durationMs'), 0) > 0 THEN 1 ELSE 0 END), 0),
-	COALESCE(SUM(CASE WHEN COALESCE(json_extract(payload_json, '$.firstTokenMs'), 0) > 0 THEN 1 ELSE 0 END), 0)
-	FROM request_logs`
-
-type requestStatsQuery struct {
-	RequestStatsFilter
-	where string
-	args  []any
+func queryStatsRows(ctx context.Context, tx *sql.Tx, f *preparedStatsFilter) (*sql.Rows, error) {
+	query := `SELECT unix_milli, request_id, api_type, payload_json FROM request_logs WHERE unix_milli >= ? AND unix_milli <= ?`
+	args := make([]any, 0, 3)
+	args = append(args, f.from, f.to)
+	if f.apiType != "" {
+		query += ` AND api_type = ?`
+		args = append(args, f.apiType)
+	}
+	return tx.QueryContext(ctx, query, args...)
 }
 
-func (filter RequestStatsFilter) query() requestStatsQuery {
-	where, args := requestLogWhere(RequestLogPageOptions{
-		From: filter.From, To: filter.To, APIType: filter.APIType, Search: filter.Search,
-		Channel: filter.Channel, Model: filter.Model, Status: filter.Status, ErrorType: filter.ErrorType,
-		Upstream: filter.Upstream, KeyMask: filter.KeyMask,
-	})
-	return requestStatsQuery{RequestStatsFilter: filter, where: where, args: args}
-}
-
-func (s *Store) queryRequestStatsSummary(ctx context.Context, filter requestStatsQuery) (RequestStatsSummary, error) {
-	summary := RequestStatsSummary{Duration: (time.Duration(max(filter.To-filter.From, 0)) * time.Millisecond).String()}
-	err := s.readDB.QueryRowContext(ctx, requestSummarySelect+filter.where, filter.args...).Scan(
-		&summary.TotalRequests, &summary.TotalCalls, &summary.TotalSuccess, &summary.TotalFailure,
-		&summary.TotalRetried, &summary.TotalInputTokens, &summary.TotalOutputTokens,
-		&summary.TotalCacheCreationTokens, &summary.TotalCacheReadTokens,
-		&summary.AvgDurationMs, &summary.MaxDurationMs, &summary.AvgFirstTokenMs,
-		&summary.AvgTPS, &summary.DurationSamples, &summary.FirstTokenSamples,
-	)
+func scanSummaryOnly(ctx context.Context, tx *sql.Tx, filter RequestStatsFilter) (RequestStatsSummary, error) {
+	pf := prepareStatsFilter(filter)
+	rows, err := queryStatsRows(ctx, tx, &pf)
 	if err != nil {
-		return summary, fmt.Errorf("汇总请求统计失败: %w", err)
+		return RequestStatsSummary{}, fmt.Errorf("汇总请求统计失败: %w", err)
 	}
-	if summary.TotalRequests > 0 {
-		summary.AvgSuccessRate = float64(summary.TotalSuccess) / float64(summary.TotalRequests) * 100
-		summary.RetryRate = float64(summary.TotalRetried) / float64(summary.TotalRequests) * 100
-	}
-	if summary.TotalInputTokens > 0 {
-		summary.CacheHitRate = float64(summary.TotalCacheReadTokens) / float64(summary.TotalInputTokens) * 100
-	}
-	if summary.DurationSamples > 0 {
-		if summary.P50DurationMs, summary.P95DurationMs, err = queryRequestLogPercentiles(ctx, s.readDB, filter.where, filter.args, "durationMs"); err != nil {
-			return summary, fmt.Errorf("计算耗时分位数失败: %w", err)
-		}
-	}
-	if summary.FirstTokenSamples > 0 {
-		if summary.P50FirstTokenMs, summary.P95FirstTokenMs, err = queryRequestLogPercentiles(ctx, s.readDB, filter.where, filter.args, "firstTokenMs"); err != nil {
-			return summary, fmt.Errorf("计算首字分位数失败: %w", err)
-		}
-	}
-	return summary, nil
-}
-
-func (s *Store) queryRequestStatsPoints(ctx context.Context, filter requestStatsQuery, interval time.Duration) ([]RequestStatsPoint, error) {
-	intervalMs := interval.Milliseconds()
-	bucketExpr := `(((unix_milli - ?) / ?) * ? + ?)`
-	bucketArgs := []any{filter.From, intervalMs, intervalMs, filter.From}
-	query := `SELECT ` + bucketExpr + ` AS bucket,
-		COUNT(*),
-		COALESCE(SUM(CASE WHEN COALESCE(json_extract(payload_json, '$.success'), 0) = 1 THEN 1 ELSE 0 END), 0),
-		COALESCE(SUM(` + normalizedInputSQL + `), 0),
-		COALESCE(SUM(COALESCE(CAST(json_extract(payload_json, '$.outputTokens') AS INTEGER), 0)), 0),
-		COALESCE(SUM(COALESCE(CAST(json_extract(payload_json, '$.cacheCreationTokens') AS INTEGER), 0)), 0),
-		COALESCE(SUM(COALESCE(CAST(json_extract(payload_json, '$.cacheReadTokens') AS INTEGER), 0)), 0),
-		COALESCE(SUM(CASE WHEN COALESCE(json_extract(payload_json, '$.retried'), 0) = 1 THEN 1 ELSE 0 END), 0),
-		COALESCE(AVG(CASE WHEN COALESCE(json_extract(payload_json, '$.durationMs'), 0) > 0 THEN json_extract(payload_json, '$.durationMs') END), 0),
-		COALESCE(AVG(CASE WHEN COALESCE(json_extract(payload_json, '$.firstTokenMs'), 0) > 0 THEN json_extract(payload_json, '$.firstTokenMs') END), 0)
-		FROM request_logs` + filter.where + ` GROUP BY bucket ORDER BY bucket`
-	queryArgs := append(bucketArgs, filter.args...)
-	rows, err := s.readDB.QueryContext(ctx, query, queryArgs...)
-	if err != nil {
-		return nil, fmt.Errorf("查询请求趋势失败: %w", err)
-	}
-	points := make([]RequestStatsPoint, (filter.To-filter.From)/intervalMs+1)
-	if err := sqlitedb.VisitRows(rows, func(row sqlitedb.Scanner) error {
-		var bucket int64
-		var point RequestStatsPoint
-		if err := row.Scan(&bucket, &point.RequestCount, &point.SuccessCount, &point.InputTokens, &point.OutputTokens,
-			&point.CacheCreationTokens, &point.CacheReadTokens, &point.RetriedCount,
-			&point.AvgDurationMs, &point.AvgFirstTokenMs); err != nil {
+	acc := newSummaryAccumulator(pf.from, pf.to)
+	err = sqlitedb.VisitRows(rows, func(row sqlitedb.Scanner) error {
+		var unixMilli int64
+		var requestID, apiType, payload string
+		if err := row.Scan(&unixMilli, &requestID, &apiType, &payload); err != nil {
 			return err
 		}
-		point.FailureCount = point.RequestCount - point.SuccessCount
-		point.SuccessRate = float64(point.SuccessCount) / float64(point.RequestCount) * 100
-		if point.InputTokens > 0 {
-			point.CacheHitRate = float64(point.CacheReadTokens) / float64(point.InputTokens) * 100
-		}
-		points[(bucket-filter.From)/intervalMs] = point
-		return nil
-	}); err != nil {
-		return nil, err
-	}
-	for i := range points {
-		points[i].Timestamp = time.UnixMilli(filter.From + int64(i)*intervalMs)
-	}
-	return points, nil
-}
-
-func (s *Store) queryRequestStatsDimensions(ctx context.Context, filter requestStatsQuery, expression, extraWhere string) ([]RequestStatsDimension, error) {
-	where := filter.where + extraWhere
-	orderBy := "COUNT(*) DESC"
-	switch filter.DimensionSort {
-	case "failures":
-		orderBy = "(COUNT(*) - successes) DESC, COUNT(*) DESC"
-	case "failureRate":
-		orderBy = "(1.0 - 1.0 * successes / COUNT(*)) DESC, COUNT(*) DESC"
-	case "tokens":
-		orderBy = "(input_tokens + output_tokens) DESC"
-	case "duration":
-		orderBy = "avg_duration DESC"
-	}
-
-	query := `SELECT ` + expression + ` AS name, COUNT(*),
-		COALESCE(SUM(CASE WHEN COALESCE(json_extract(payload_json, '$.success'), 0) = 1 THEN 1 ELSE 0 END), 0) AS successes,
-		COALESCE(SUM(` + normalizedInputSQL + `), 0) AS input_tokens,
-		COALESCE(SUM(COALESCE(CAST(json_extract(payload_json, '$.outputTokens') AS INTEGER), 0)), 0) AS output_tokens,
-		COALESCE(AVG(CASE WHEN COALESCE(json_extract(payload_json, '$.durationMs'), 0) > 0 THEN json_extract(payload_json, '$.durationMs') END), 0) AS avg_duration
-		FROM request_logs` + where + ` GROUP BY name ORDER BY ` + orderBy + `, name`
-	rows, err := s.readDB.QueryContext(ctx, query, filter.args...)
-	if err != nil {
-		return nil, fmt.Errorf("查询统计维度失败: %w", err)
-	}
-	return sqlitedb.CollectRows(rows, make([]RequestStatsDimension, 0), func(row sqlitedb.Scanner, item *RequestStatsDimension) error {
-		if err := row.Scan(&item.Name, &item.RequestCount, &item.SuccessCount, &item.InputTokens, &item.OutputTokens, &item.AvgDurationMs); err != nil {
-			return err
-		}
-		item.FailureCount = item.RequestCount - item.SuccessCount
-		item.TotalTokens = item.InputTokens + item.OutputTokens
-		if item.RequestCount > 0 {
-			item.SuccessRate = float64(item.SuccessCount) / float64(item.RequestCount) * 100
-		}
-		return nil
-	})
-}
-
-func (s *Store) queryRequestStatsFacets(ctx context.Context, filter RequestStatsFilter) (RequestStatsFacets, error) {
-	facets := RequestStatsFacets{Channels: []string{}, Models: []string{}}
-	// 候选项只受时间和协议限制，当前选中的渠道或模型不能把其他选项隐藏。
-	where, args := requestLogWhere(RequestLogPageOptions{From: filter.From, To: filter.To, APIType: filter.APIType})
-	for _, item := range []struct {
-		expression string
-		target     *[]string
-	}{{requestChannelExpr, &facets.Channels}, {requestModelExpr, &facets.Models}} {
-		rows, err := s.readDB.QueryContext(ctx, `SELECT DISTINCT `+item.expression+` AS name FROM request_logs`+where+` ORDER BY name`, args...)
-		if err != nil {
-			return facets, fmt.Errorf("读取统计筛选项失败: %w", err)
-		}
-		if err := sqlitedb.VisitRows(rows, func(row sqlitedb.Scanner) error {
-			var value string
-			if err := row.Scan(&value); err != nil {
-				return err
-			}
-			if strings.TrimSpace(value) != "" {
-				*item.target = append(*item.target, value)
-			}
+		parsed := parseRequestStatPayload(payload)
+		ch := parsed.channelLabel()
+		model := parsed.modelLabel()
+		status := parsed.statusLabel()
+		errLabel := parsed.errorLabel()
+		upstream := parsed.upstreamLabel()
+		keyMask := parsed.keyMaskLabel()
+		if !pf.matches(requestID, &parsed, ch, model, status, errLabel, upstream, keyMask) {
 			return nil
-		}); err != nil {
-			return facets, err
 		}
+		acc.add(requestID, &parsed, parsed.normalizedInput())
+		return nil
+	})
+	if err != nil {
+		return RequestStatsSummary{}, fmt.Errorf("汇总请求统计失败: %w", err)
 	}
-	return facets, nil
+	return acc.finalize(), nil
 }
 
 func (s *Store) QueryRequestStats(ctx context.Context, filter RequestStatsFilter, interval time.Duration, previous *RequestStatsFilter) (RequestStatsResult, error) {
 	result := RequestStatsResult{
 		From: time.UnixMilli(filter.From), To: time.UnixMilli(filter.To), Interval: interval.String(),
 		DataPoints: []RequestStatsPoint{}, Channels: []RequestStatsDimension{}, Models: []RequestStatsDimension{}, Errors: []RequestStatsDimension{},
+		Protocols: []RequestStatsDimension{}, Statuses: []RequestStatsDimension{}, Upstreams: []RequestStatsDimension{}, Keys: []RequestStatsDimension{},
 		Facets: RequestStatsFacets{Channels: []string{}, Models: []string{}},
 	}
 	if s == nil || s.readDB == nil {
@@ -315,44 +178,117 @@ func (s *Store) QueryRequestStats(ctx context.Context, filter RequestStatsFilter
 	if filter.From <= 0 || filter.To < filter.From || interval < time.Minute {
 		return result, fmt.Errorf("统计时间范围或聚合粒度无效")
 	}
-	if count := (filter.To-filter.From)/interval.Milliseconds() + 1; count > 200 {
+	intervalMs := interval.Milliseconds()
+	bucketCount := int((filter.To-filter.From)/intervalMs + 1)
+	if bucketCount > 200 {
 		return result, fmt.Errorf("统计数据点超过 200 个，请增大聚合粒度")
 	}
 	result.RetentionDays = s.storagePolicy().CallDays
-	query := filter.query()
-	var err error
-	if result.Summary, err = s.queryRequestStatsSummary(ctx, query); err != nil {
-		return result, err
+
+	tx, err := s.readDB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return result, fmt.Errorf("开启请求统计只读事务失败: %w", err)
 	}
-	if result.DataPoints, err = s.queryRequestStatsPoints(ctx, query, interval); err != nil {
-		return result, err
+	defer sqlitedb.Rollback(tx, "Logger")
+
+	pf := prepareStatsFilter(filter)
+	rows, err := queryStatsRows(ctx, tx, &pf)
+	if err != nil {
+		return result, fmt.Errorf("查询请求统计失败: %w", err)
 	}
-	for _, dimension := range []struct {
-		items      *[]RequestStatsDimension
-		expression string
-		predicate  string
-	}{
-		{&result.Channels, requestChannelExpr, ""},
-		{&result.Models, requestModelExpr, ""},
-		{&result.Errors, requestErrorExpr, requestErrorWhere},
-		{&result.Protocols, "api_type", ` AND api_type <> ''`},
-		{&result.Statuses, requestStatusExpr, ""},
-		{&result.Upstreams, requestUpstreamExpr, ""},
-		{&result.Keys, requestKeyMaskExpr, ""},
-	} {
-		if *dimension.items, err = s.queryRequestStatsDimensions(ctx, query, dimension.expression, dimension.predicate); err != nil {
-			return result, err
+
+	summaryAcc := newSummaryAccumulator(pf.from, pf.to)
+	pointAccs := make([]pointAccumulator, bucketCount)
+	dimChannels := make(map[string]*dimAccumulator)
+	dimModels := make(map[string]*dimAccumulator)
+	dimErrors := make(map[string]*dimAccumulator)
+	dimProtocols := make(map[string]*dimAccumulator)
+	dimStatuses := make(map[string]*dimAccumulator)
+	dimUpstreams := make(map[string]*dimAccumulator)
+	dimKeys := make(map[string]*dimAccumulator)
+	facetChannels := make(map[string]struct{})
+	facetModels := make(map[string]struct{})
+
+	err = sqlitedb.VisitRows(rows, func(row sqlitedb.Scanner) error {
+		var unixMilli int64
+		var requestID, apiType, payload string
+		if err := row.Scan(&unixMilli, &requestID, &apiType, &payload); err != nil {
+			return err
 		}
+		parsed := parseRequestStatPayload(payload)
+		ch := parsed.channelLabel()
+		model := parsed.modelLabel()
+		// 候选项只受时间和协议限制，当前选中的渠道或模型不能把其他选项隐藏。
+		if strings.TrimSpace(ch) != "" {
+			facetChannels[ch] = struct{}{}
+		}
+		if strings.TrimSpace(model) != "" {
+			facetModels[model] = struct{}{}
+		}
+
+		status := parsed.statusLabel()
+		errLabel := parsed.errorLabel()
+		upstream := parsed.upstreamLabel()
+		keyMask := parsed.keyMaskLabel()
+		if !pf.matches(requestID, &parsed, ch, model, status, errLabel, upstream, keyMask) {
+			return nil
+		}
+
+		normInput := parsed.normalizedInput()
+		summaryAcc.add(requestID, &parsed, normInput)
+
+		if idx := int((unixMilli - pf.from) / intervalMs); idx >= 0 && idx < len(pointAccs) {
+			pointAccs[idx].add(&parsed, normInput)
+		}
+
+		addDimension(dimChannels, ch, &parsed, normInput)
+		addDimension(dimModels, model, &parsed, normInput)
+		if parsed.isError() {
+			addDimension(dimErrors, errLabel, &parsed, normInput)
+		}
+		if apiType != "" {
+			addDimension(dimProtocols, apiType, &parsed, normInput)
+		}
+		addDimension(dimStatuses, status, &parsed, normInput)
+		addDimension(dimUpstreams, upstream, &parsed, normInput)
+		addDimension(dimKeys, keyMask, &parsed, normInput)
+		return nil
+	})
+	if err != nil {
+		return result, fmt.Errorf("聚合请求统计失败: %w", err)
 	}
-	if result.Facets, err = s.queryRequestStatsFacets(ctx, filter); err != nil {
-		return result, err
-	}
+
+	result.Summary = summaryAcc.finalize()
+	result.DataPoints = finalizeStatsPoints(pointAccs, pf.from, intervalMs)
+	result.Channels = finalizeDimensions(dimChannels, pf.dimSort)
+	result.Models = finalizeDimensions(dimModels, pf.dimSort)
+	result.Errors = finalizeDimensions(dimErrors, pf.dimSort)
+	result.Protocols = finalizeDimensions(dimProtocols, pf.dimSort)
+	result.Statuses = finalizeDimensions(dimStatuses, pf.dimSort)
+	result.Upstreams = finalizeDimensions(dimUpstreams, pf.dimSort)
+	result.Keys = finalizeDimensions(dimKeys, pf.dimSort)
+
+	result.Facets.Channels = sortedFacetKeys(facetChannels)
+	result.Facets.Models = sortedFacetKeys(facetModels)
+
 	if previous != nil {
-		value, err := s.queryRequestStatsSummary(ctx, previous.query())
+		value, err := scanSummaryOnly(ctx, tx, *previous)
 		if err != nil {
 			return result, err
 		}
 		result.PreviousSummary = &value
 	}
+	if err := tx.Commit(); err != nil {
+		return result, err
+	}
 	return result, nil
+}
+
+func sortedFacetKeys(set map[string]struct{}) []string {
+	keys := make([]string, 0, len(set))
+	for k := range set {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	return keys
 }

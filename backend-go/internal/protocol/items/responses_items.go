@@ -43,10 +43,30 @@ func ResponsesItemsPrefixMatch(history, current []types.ResponsesItem) (int, boo
 	if remaining == 0 {
 		return 0, false
 	}
-	// 每个候选起点都会比较当前首项，只规范一次；不缓存整份历史的 JSON 树。
-	first, err := canonicalResponsesItem(current[0])
-	if err != nil {
-		return 0, false
+	// 惰性缓存每个条目的规范化结果，避免不同候选起点重复 Marshal+Decode 同一条目。
+	histCanon := make([]map[string]interface{}, len(history))
+	curCanon := make([]map[string]interface{}, len(current))
+	getHist := func(idx int) (map[string]interface{}, bool) {
+		if histCanon[idx] != nil {
+			return histCanon[idx], true
+		}
+		c, err := canonicalResponsesItem(history[idx])
+		if err != nil {
+			return nil, false
+		}
+		histCanon[idx] = c
+		return c, true
+	}
+	getCur := func(idx int) (map[string]interface{}, bool) {
+		if curCanon[idx] != nil {
+			return curCanon[idx], true
+		}
+		c, err := canonicalResponsesItem(current[idx])
+		if err != nil {
+			return nil, false
+		}
+		curCanon[idx] = c
+		return c, true
 	}
 	for start := range history {
 		if remaining == 0 {
@@ -59,7 +79,7 @@ func ResponsesItemsPrefixMatch(history, current []types.ResponsesItem) (int, boo
 		if !canFit {
 			continue
 		}
-		end, stable, ok := matchResponsesPrefix(history[start:], current, first)
+		end, stable, ok := matchResponsesPrefix(history, start, current, getHist, getCur)
 		if ok && (start == 0 || stable) {
 			return end, true
 		}
@@ -67,9 +87,47 @@ func ResponsesItemsPrefixMatch(history, current []types.ResponsesItem) (int, boo
 	return 0, false
 }
 
-func matchResponsesPrefix(history, current []types.ResponsesItem, first map[string]interface{}) (end int, stable, ok bool) {
+// canonicalItemQuickCompatible 在昂贵的 JSON 规范化之前，按等价类型与角色快速排除不可能相等的条目。
+func canonicalItemQuickCompatible(a, b types.ResponsesItem) bool {
+	typeA := a.Type
+	if typeA == "tool_call" && a.ToolUse != nil {
+		typeA = "function_call"
+	} else if typeA == "" || typeA == "text" {
+		typeA = "message"
+	}
+	typeB := b.Type
+	if typeB == "tool_call" && b.ToolUse != nil {
+		typeB = "function_call"
+	} else if typeB == "" || typeB == "text" {
+		typeB = "message"
+	}
+	if typeA != typeB {
+		return false
+	}
+	if typeA == "message" {
+		roleA := a.Role
+		if roleA == "" {
+			roleA = "user"
+		}
+		roleB := b.Role
+		if roleB == "" {
+			roleB = "user"
+		}
+		return roleA == roleB
+	}
+	return true
+}
+
+func matchResponsesPrefix(
+	history []types.ResponsesItem,
+	start int,
+	current []types.ResponsesItem,
+	getHist func(int) (map[string]interface{}, bool),
+	getCur func(int) (map[string]interface{}, bool),
+) (end int, stable, ok bool) {
 	matched := 0
-	for _, previous := range history {
+	for hi := start; hi < len(history); hi++ {
+		previous := history[hi]
 		// 只允许省略历史推理，不能略过客户端显式提供的不同推理。
 		if isResponsesReasoningItem(previous) && (end >= len(current) || !isResponsesReasoningItem(current[end])) {
 			continue
@@ -77,15 +135,18 @@ func matchResponsesPrefix(history, current []types.ResponsesItem, first map[stri
 		if end >= len(current) {
 			return 0, false, false
 		}
-		if end == 0 {
-			canonical, err := canonicalResponsesItem(previous)
-			if err != nil || !reflect.DeepEqual(canonical, first) {
-				return 0, false, false
-			}
-		} else if !responsesItemEqual(previous, current[end]) {
+		next := current[end]
+		if !canonicalItemQuickCompatible(previous, next) {
 			return 0, false, false
 		}
-		next := current[end]
+		a, okA := getHist(hi)
+		if !okA {
+			return 0, false, false
+		}
+		b, okB := getCur(end)
+		if !okB || !reflect.DeepEqual(a, b) {
+			return 0, false, false
+		}
 		stable = stable || previous.ID != "" && previous.ID == next.ID || previous.CallID != "" && previous.CallID == next.CallID
 		if !isResponsesReasoningItem(previous) {
 			matched++
@@ -97,6 +158,9 @@ func matchResponsesPrefix(history, current []types.ResponsesItem, first map[stri
 
 // ResponsesItemsPrefixMatchRaw 共用同一比较规则，返回原始数组的下标供调用方裁剪。
 func ResponsesItemsPrefixMatchRaw(history []types.ResponsesItem, raw []json.RawMessage) (int, bool) {
+	if len(history) == 0 || len(raw) == 0 {
+		return 0, false
+	}
 	current := make([]types.ResponsesItem, len(raw))
 	for index := range raw {
 		if err := json.Unmarshal(raw[index], &current[index]); err != nil {
@@ -213,25 +277,11 @@ func ResponsesItemsContainCompactionFromInput(input interface{}) bool {
 // 原始 item 必须保留原样，这里只读取 type，不重新编码任何字段。
 func ResponsesRawItemsContainCompaction(items []json.RawMessage) bool {
 	for _, rawItem := range items {
-		var item map[string]interface{}
-		if err := json.Unmarshal(rawItem, &item); err != nil {
-			continue
-		}
-		typ, _ := item["type"].(string)
-		if IsResponsesCompactionType(typ) {
+		if t := gjson.GetBytes(rawItem, "type"); t.Type == gjson.String && IsResponsesCompactionType(t.String()) {
 			return true
 		}
 	}
 	return false
-}
-
-func responsesItemEqual(left, right types.ResponsesItem) bool {
-	a, err := canonicalResponsesItem(left)
-	if err != nil {
-		return false
-	}
-	b, err := canonicalResponsesItem(right)
-	return err == nil && reflect.DeepEqual(a, b)
 }
 
 // canonicalResponsesItem 只规范协议定义的等价位置。工具参数、未知扩展字段和

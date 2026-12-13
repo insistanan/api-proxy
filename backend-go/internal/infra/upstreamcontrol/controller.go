@@ -93,7 +93,9 @@ func (l *Lease) Release() {
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		l.state.running--
-		c.dispatchLocked(l.id, l.state)
+		if len(l.state.queue) > 0 || l.state.wake != nil {
+			c.dispatchLocked(l.id, l.state)
+		}
 		if !l.state.active && l.state.running == 0 && c.entries[l.id] == l.state {
 			delete(c.entries, l.id)
 		}
@@ -102,7 +104,9 @@ func (l *Lease) Release() {
 
 // Acquire 的三十秒截止只覆盖等待阶段，不改变上游请求的 context。
 func (c *Controller) Acquire(ctx context.Context, id Identity) (*Lease, time.Duration, error) {
-	started := time.Now()
+	if err := ctx.Err(); err != nil {
+		return nil, 0, err
+	}
 	c.mu.Lock()
 	state, exists := c.entries[id]
 	if err := ctx.Err(); err != nil {
@@ -113,9 +117,19 @@ func (c *Controller) Acquire(ctx context.Context, id Identity) (*Lease, time.Dur
 		c.mu.Unlock()
 		return nil, 0, ErrRemoved
 	}
+	// 无排队、有余量且无冷却的常态快路径：不调用 time.Now() 也不执行 dispatchLocked。
+	if len(state.queue) == 0 && state.running < state.limit && state.cooldown.IsZero() {
+		state.running++
+		c.mu.Unlock()
+		return &Lease{controller: c, id: id, state: state}, 0, nil
+	}
+	started := time.Now()
 	// 先清除已经取消、过期的队首，再决定是否准入，后来者不能插队。
-	c.dispatchLocked(id, state)
-	if len(state.queue) == 0 && state.running < state.limit && !time.Now().Before(state.cooldown) {
+	if len(state.queue) > 0 || state.wake != nil {
+		c.dispatchLocked(id, state)
+	}
+	if len(state.queue) == 0 && state.running < state.limit && !started.Before(state.cooldown) {
+		state.cooldown = time.Time{}
 		state.running++
 		c.mu.Unlock()
 		return &Lease{controller: c, id: id, state: state}, 0, nil

@@ -30,7 +30,7 @@ func (ctx *Context) trackDeliveredBlocks(events string) {
 		!strings.Contains(events, `\u`) {
 		return
 	}
-	for _, line := range strings.Split(events, "\n") {
+	for line := range strings.SplitSeq(events, "\n") {
 		payload, ok := codec.ParseSSEDataLine(line)
 		if !ok {
 			continue
@@ -71,7 +71,7 @@ func (ctx *Context) closeDeliveredBlocks(w gin.ResponseWriter, flusher http.Flus
 	sort.Ints(indexes)
 	for _, index := range indexes {
 		event := fmt.Sprintf("event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":%d}\n\n", index)
-		if err := common.WriteStream(w, flusher, []byte(event)); err != nil {
+		if err := common.WriteStreamString(w, flusher, event); err != nil {
 			ctx.ClientGone = true
 			return fmt.Errorf("关闭中断的内容块失败: %w", err)
 		}

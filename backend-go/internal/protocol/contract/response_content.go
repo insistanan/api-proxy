@@ -9,85 +9,146 @@ import (
 // ResponseContent 校验跨协议转换实际读取的内容块。原生透传不调用，扩展字段仍保留。
 // 请求选项不能保证上游输出一定可表达，因此普通响应和每个流式载荷都需要检查。
 func ResponseContent(protocol string, body []byte) error {
-	root := gjson.ParseBytes(body)
+	return ResponseContentResult(protocol, gjson.ParseBytes(body))
+}
+
+// ResponseContentResult 对调用方已解析的 gjson 根节点执行跨协议内容块校验，避免重复解析。
+func ResponseContentResult(protocol string, root gjson.Result) error {
 	switch protocol {
 	case "gemini":
-		for _, candidate := range root.Get("candidates").Array() {
-			for _, part := range candidate.Get("content.parts").Array() {
+		var checkErr error
+		root.Get("candidates").ForEach(func(_, candidate gjson.Result) bool {
+			candidate.Get("content.parts").ForEach(func(_, part gjson.Result) bool {
 				if !part.IsObject() {
-					return fmt.Errorf("Gemini 响应 part 必须是对象")
+					checkErr = fmt.Errorf("Gemini 响应 part 必须是对象")
+					return false
 				}
-				for key := range part.Map() {
-					switch key {
-					case "text", "thought", "thoughtSignature", "thought_signature", "functionCall":
+				var call gjson.Result
+				part.ForEach(func(k, v gjson.Result) bool {
+					switch k.String() {
+					case "text", "thought", "thoughtSignature", "thought_signature":
+					case "functionCall":
+						call = v
 					default:
-						return Unsupported("跨协议响应无法表示 Gemini part 字段 %q", key)
+						checkErr = Unsupported("跨协议响应无法表示 Gemini part 字段 %q", k.String())
+						return false
 					}
+					return true
+				})
+				if checkErr != nil {
+					return false
 				}
-				if call := part.Get("functionCall"); call.Exists() {
-					if call.Get("name").String() == "" {
-						return fmt.Errorf("Gemini 响应工具缺少名称")
+				if call.Exists() {
+					name := call.Get("name").String()
+					if name == "" {
+						checkErr = fmt.Errorf("Gemini 响应工具缺少名称")
+						return false
 					}
-					if _, err := Arguments(call.Get("args").Raw, call.Get("name").String()); err != nil {
-						return err
+					if err := ValidateArguments(call.Get("args").Raw, name); err != nil {
+						checkErr = err
+						return false
 					}
 					if call.Get("partialArgs").Exists() || call.Get("willContinue").Bool() {
-						return Unsupported("跨协议响应尚不支持 Gemini 增量 functionCall")
+						checkErr = Unsupported("跨协议响应尚不支持 Gemini 增量 functionCall")
+						return false
 					}
 				}
-			}
-		}
+				return true
+			})
+			return checkErr == nil
+		})
+		return checkErr
 	case "claude":
-		blocks := root.Get("content").Array()
 		if root.Get("type").String() == "content_block_start" {
-			blocks = []gjson.Result{root.Get("content_block")}
-		}
-		for _, block := range blocks {
-			switch block.Get("type").String() {
+			blockType := root.Get("content_block.type").String()
+			switch blockType {
 			case "text", "thinking", "redacted_thinking", "tool_use":
+				return nil
 			default:
-				return Unsupported("跨协议响应无法表示 Claude 内容块 %q", block.Get("type").String())
+				return Unsupported("跨协议响应无法表示 Claude 内容块 %q", blockType)
 			}
 		}
+		var checkErr error
+		root.Get("content").ForEach(func(_, block gjson.Result) bool {
+			blockType := block.Get("type").String()
+			switch blockType {
+			case "text", "thinking", "redacted_thinking", "tool_use":
+				return true
+			default:
+				checkErr = Unsupported("跨协议响应无法表示 Claude 内容块 %q", blockType)
+				return false
+			}
+		})
+		return checkErr
 	case "openai":
-		for _, choice := range root.Get("choices").Array() {
+		var checkErr error
+		root.Get("choices").ForEach(func(_, choice gjson.Result) bool {
 			message := choice.Get("message")
 			if !message.Exists() {
 				message = choice.Get("delta")
 			}
-			if content := message.Get("content"); content.Exists() && content.Type != gjson.Null && content.Type != gjson.String {
-				return Unsupported("跨协议响应尚不支持 Chat 非文本 content")
+			if !message.IsObject() {
+				return true
 			}
-			for _, key := range []string{"audio", "images", "function_call", "refusal"} {
-				if value := message.Get(key); value.Exists() && value.Type != gjson.Null {
-					if value.Type == gjson.String && value.String() == "" {
-						continue
+			message.ForEach(func(k, value gjson.Result) bool {
+				switch k.String() {
+				case "content":
+					if value.Type != gjson.Null && value.Type != gjson.String {
+						checkErr = Unsupported("跨协议响应尚不支持 Chat 非文本 content")
+						return false
 					}
-					return Unsupported("跨协议响应尚不支持 Chat %s", key)
+				case "audio", "images", "function_call", "refusal":
+					if value.Type != gjson.Null && (value.Type != gjson.String || value.String() != "") {
+						checkErr = Unsupported("跨协议响应尚不支持 Chat %s", k.String())
+						return false
+					}
 				}
-			}
-		}
+				return true
+			})
+			return checkErr == nil
+		})
+		return checkErr
 	case "responses":
-		output := root.Get("output").Array()
-		if root.Get("response").Exists() {
-			output = root.Get("response.output").Array()
-		}
-		if item := root.Get("item"); item.IsObject() {
-			output = append(output, item)
-		}
-		for _, item := range output {
+		checkItem := func(item gjson.Result) error {
 			switch item.Get("type").String() {
 			case "reasoning", "function_call", "custom_tool_call":
+				return nil
 			case "message":
-				for _, block := range item.Get("content").Array() {
+				var blockErr error
+				item.Get("content").ForEach(func(_, block gjson.Result) bool {
 					switch block.Get("type").String() {
 					case "text", "input_text", "output_text", "refusal":
+						return true
 					default:
-						return Unsupported("Messages 无法表示 Responses 内容块 %q", block.Get("type").String())
+						blockErr = Unsupported("Messages 无法表示 Responses 内容块 %q", block.Get("type").String())
+						return false
 					}
-				}
+				})
+				return blockErr
 			default:
 				return Unsupported("Messages 无法表示 Responses 输出条目 %q", item.Get("type").String())
+			}
+		}
+		output := root.Get("output")
+		if resp := root.Get("response"); resp.Exists() {
+			output = resp.Get("output")
+		}
+		var checkErr error
+		if output.IsArray() {
+			output.ForEach(func(_, item gjson.Result) bool {
+				if err := checkItem(item); err != nil {
+					checkErr = err
+					return false
+				}
+				return true
+			})
+			if checkErr != nil {
+				return checkErr
+			}
+		}
+		if item := root.Get("item"); item.IsObject() {
+			if err := checkItem(item); err != nil {
+				return err
 			}
 		}
 	}

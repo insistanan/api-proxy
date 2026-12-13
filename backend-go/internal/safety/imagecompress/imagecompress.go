@@ -78,10 +78,16 @@ func CompressHistory(body []byte, maxEdge int) ([]byte, Result, error) {
 	return out, result, nil
 }
 
+var (
+	imageNeedleBase64     = []byte(`"base64"`)
+	imageNeedleInlineData = []byte(`"inlineData"`)
+	imageNeedleDataURL    = []byte(`data:image/`)
+)
+
 func mayContainImages(body []byte) bool {
-	return bytes.Contains(body, []byte(`"base64"`)) ||
-		bytes.Contains(body, []byte(`"inlineData"`)) ||
-		bytes.Contains(body, []byte(`data:image/`))
+	return bytes.Contains(body, imageNeedleBase64) ||
+		bytes.Contains(body, imageNeedleInlineData) ||
+		bytes.Contains(body, imageNeedleDataURL)
 }
 
 type walker struct {

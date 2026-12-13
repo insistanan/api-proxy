@@ -5,10 +5,12 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/tidwall/gjson"
 	"insistanan/api-proxy/internal/api/common"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/infra/upstreamreq"
@@ -92,6 +94,27 @@ func (s *chatStreamCompletion) consume(line string) error {
 		s.done = true
 		return nil
 	}
+	// 高频 chunk 走 gjson 零反射路径；含 Unicode 转义或非标准对象时回退 json.Unmarshal 保持原报错语义。
+	if !strings.Contains(payload, `\u`) {
+		trimmed := strings.TrimLeft(payload, " \t\r\n")
+		if len(trimmed) > 0 && trimmed[0] == '{' && gjson.Valid(payload) {
+			if strings.Contains(payload, `"error"`) {
+				if errRes := gjson.Get(payload, "error"); errRes.Exists() && errRes.Type != gjson.Null {
+					return fmt.Errorf("上游 Chat 流返回错误: %s", utils.TruncateErrorPayload(payload))
+				}
+			}
+			if choices := gjson.Get(payload, "choices"); choices.IsArray() {
+				choices.ForEach(func(_, ch gjson.Result) bool {
+					idx := int(ch.Get("index").Int())
+					fr := ch.Get("finish_reason").Str
+					finished := fr != "" && fr != "none" && fr != "null"
+					s.choices[idx] = s.choices[idx] || finished
+					return true
+				})
+			}
+			return nil
+		}
+	}
 	var chunk struct {
 		Error   json.RawMessage `json:"error"`
 		Choices []struct {
@@ -138,7 +161,7 @@ type chatStreamToolArgumentFragment struct {
 
 func chatStreamToolFragments(event map[string]any) []chatStreamToolArgumentFragment {
 	choices, _ := event["choices"].([]interface{})
-	toolArguments := make([]chatStreamToolArgumentFragment, 0)
+	var toolArguments []chatStreamToolArgumentFragment
 	for choiceOffset, choice := range choices {
 		choiceMap, _ := choice.(map[string]interface{})
 		choiceKey := streamFragmentKeyPart(choiceMap["index"], choiceOffset)
@@ -152,7 +175,7 @@ func chatStreamToolFragments(event map[string]any) []chatStreamToolArgumentFragm
 			if arguments != "" || name != "" {
 				toolKey := streamFragmentKeyPart(callMap["index"], toolOffset)
 				toolArguments = append(toolArguments, chatStreamToolArgumentFragment{
-					key:      fmt.Sprintf("chat.choice.%s.tool.%s", choiceKey, toolKey),
+					key:      "chat.choice." + choiceKey + ".tool." + toolKey,
 					fragment: arguments,
 					name:     name,
 				})
@@ -163,7 +186,7 @@ func chatStreamToolFragments(event map[string]any) []chatStreamToolArgumentFragm
 			name, _ := functionCall["name"].(string)
 			if arguments != "" || name != "" {
 				toolArguments = append(toolArguments, chatStreamToolArgumentFragment{
-					key:      fmt.Sprintf("chat.choice.%s.function_call", choiceKey),
+					key:      "chat.choice." + choiceKey + ".function_call",
 					fragment: arguments,
 					name:     name,
 				})
@@ -174,10 +197,23 @@ func chatStreamToolFragments(event map[string]any) []chatStreamToolArgumentFragm
 }
 
 func streamFragmentKeyPart(value interface{}, fallback int) string {
-	if value != nil {
+	switch v := value.(type) {
+	case float64:
+		if float64(int(v)) == v {
+			return strconv.Itoa(int(v))
+		}
+		return strconv.FormatFloat(v, 'f', -1, 64)
+	case int:
+		return strconv.Itoa(v)
+	case string:
+		if key := strings.TrimSpace(v); key != "" {
+			return key
+		}
+	case nil:
+	default:
 		if key := strings.TrimSpace(fmt.Sprint(value)); key != "" {
 			return key
 		}
 	}
-	return fmt.Sprintf("%d", fallback)
+	return strconv.Itoa(fallback)
 }

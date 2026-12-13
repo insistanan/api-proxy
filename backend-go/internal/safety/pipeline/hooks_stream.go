@@ -585,7 +585,8 @@ func ensureAttachedStreamScanner(attached *attachedHookPipeline) error {
 		return nil
 	}
 	if hook := attached.pipeline.postResponse; hook != nil {
-		snapshot, err := hook.currentSnapshot(attached.currentMetadata().safetySettings)
+		meta := attached.currentMetadata()
+		snapshot, err := hook.currentSnapshot(meta.safetySettings, meta.safetyRevision)
 		if err != nil {
 			return err
 		}

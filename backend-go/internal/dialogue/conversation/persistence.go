@@ -50,6 +50,28 @@ func (r *Registry) persistLocked(ctx context.Context, rec *Record) error {
 	return nil
 }
 
+// persistStateLocked 用于 MarkAttempt/MarkSuccess/MarkFailure/MarkComplete：
+// 当记录此前未处于 dirty 状态时走轻量单条 UPDATE，否则退回完整 Upsert 以补齐历史变更。
+func (r *Registry) persistStateLocked(ctx context.Context, rec *Record) error {
+	if r.store == nil || rec == nil {
+		return nil
+	}
+	if !rec.dirty {
+		updated, err := r.store.UpdateState(ctx, rec)
+		if err != nil {
+			rec.dirty = true
+			rec.PersistenceError = err.Error()
+			log.Printf("[Conversation] 更新对话状态失败: %v", err)
+			return err
+		}
+		if updated {
+			rec.PersistenceError = ""
+			return nil
+		}
+	}
+	return r.persistLocked(ctx, rec)
+}
+
 // 只重试观测数据的本地写入，不重新发起模型调用。控制操作失败会回滚候选副本。
 func (r *Registry) retryDirtyLocked(ctx context.Context) error {
 	for _, record := range r.records {

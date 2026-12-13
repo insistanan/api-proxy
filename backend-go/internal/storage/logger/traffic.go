@@ -79,13 +79,15 @@ func MaskedHeaderJSON(header http.Header) string {
 	if header == nil {
 		return ""
 	}
-	plain := make(map[string]string, len(header))
+	if len(header) == 0 {
+		return "{}"
+	}
+	masked := make(map[string]string, len(header))
 	for key, values := range header {
 		if len(values) > 0 {
-			plain[key] = values[0]
+			masked[key] = codec.MaskSensitiveHeaderValue(key, values[0])
 		}
 	}
-	masked := codec.MaskSensitiveHeaders(plain)
 	encoded, err := json.Marshal(masked)
 	if err != nil {
 		return ""
@@ -131,13 +133,21 @@ func (c *responseCapture) Read(p []byte) (int, error) {
 			return n, err
 		}
 		c.entry.OriginalBytes += n
-		take := n
-		if take > c.remaining {
-			take = c.remaining
-		}
-		c.buf = append(c.buf, p[:take]...)
-		c.remaining -= take
-		if take < n {
+		if c.remaining > 0 {
+			take := n
+			if take > c.remaining {
+				take = c.remaining
+			}
+			if c.buf == nil && take > 0 {
+				initCap := min(c.remaining, max(take, 4096))
+				c.buf = make([]byte, 0, initCap)
+			}
+			c.buf = append(c.buf, p[:take]...)
+			c.remaining -= take
+			if take < n {
+				c.entry.Truncated = true
+			}
+		} else {
 			c.entry.Truncated = true
 		}
 	}

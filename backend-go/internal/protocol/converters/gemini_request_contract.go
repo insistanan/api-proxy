@@ -7,9 +7,30 @@ import (
 )
 
 func validateGeminiConversion(req *types.GeminiRequest, target string) error {
-	for _, field := range []string{"maxOutputTokens", "candidateCount"} {
-		if value := gjson.GetBytes(req.RawJSON, "generationConfig."+field); value.Exists() && value.Int() <= 0 {
-			return contract.Invalid("generationConfig.%s 必须为正整数", field)
+	var rawRoot gjson.Result
+	var genCfgRaw, toolCfgRaw, toolsRaw, contentsRaw gjson.Result
+	if len(req.RawJSON) > 0 {
+		rawRoot = gjson.ParseBytes(req.RawJSON)
+		rawRoot.ForEach(func(k, v gjson.Result) bool {
+			switch k.String() {
+			case "generationConfig":
+				genCfgRaw = v
+			case "toolConfig":
+				toolCfgRaw = v
+			case "tools":
+				toolsRaw = v
+			case "contents":
+				contentsRaw = v
+			}
+			return true
+		})
+	}
+	if genCfgRaw.IsObject() {
+		if value := genCfgRaw.Get("maxOutputTokens"); value.Exists() && value.Int() <= 0 {
+			return contract.Invalid("generationConfig.maxOutputTokens 必须为正整数")
+		}
+		if value := genCfgRaw.Get("candidateCount"); value.Exists() && value.Int() <= 0 {
+			return contract.Invalid("generationConfig.candidateCount 必须为正整数")
 		}
 	}
 	if len(req.SafetySettings) > 0 {
@@ -71,35 +92,87 @@ func validateGeminiConversion(req *types.GeminiRequest, target string) error {
 			}
 		}
 	}
-	for _, key := range []string{"generationConfig.audioTimestamp", "generationConfig.speechConfig", "generationConfig.mediaResolution", "generationConfig.responseLogprobs", "generationConfig.logprobs", "toolConfig.retrievalConfig"} {
-		if gjson.GetBytes(req.RawJSON, key).Exists() {
-			return contract.Unsupported("Gemini → %s 尚不支持 %s", target, key)
+	if genCfgRaw.IsObject() {
+		var cfgErr error
+		genCfgRaw.ForEach(func(k, _ gjson.Result) bool {
+			switch k.String() {
+			case "audioTimestamp", "speechConfig", "mediaResolution", "responseLogprobs", "logprobs":
+				cfgErr = contract.Unsupported("Gemini → %s 尚不支持 generationConfig.%s", target, k.String())
+				return false
+			}
+			return true
+		})
+		if cfgErr != nil {
+			return cfgErr
 		}
 	}
-	for _, tool := range gjson.GetBytes(req.RawJSON, "tools").Array() {
-		for field := range tool.Map() {
-			if field != "functionDeclarations" {
-				return contract.Unsupported("Gemini → %s 不支持工具 %q", target, field)
-			}
+	if toolCfgRaw.IsObject() && toolCfgRaw.Get("retrievalConfig").Exists() {
+		return contract.Unsupported("Gemini → %s 尚不支持 toolConfig.retrievalConfig", target)
+	}
+	if toolsRaw.IsArray() {
+		var toolErr error
+		toolsRaw.ForEach(func(_, tool gjson.Result) bool {
+			tool.ForEach(func(k, _ gjson.Result) bool {
+				if field := k.String(); field != "functionDeclarations" {
+					toolErr = contract.Unsupported("Gemini → %s 不支持工具 %q", target, field)
+					return false
+				}
+				return true
+			})
+			return toolErr == nil
+		})
+		if toolErr != nil {
+			return toolErr
 		}
 	}
-	for _, content := range gjson.GetBytes(req.RawJSON, "contents").Array() {
-		for _, part := range content.Get("parts").Array() {
-			for _, key := range []string{"functionResponse.parts", "functionResponse.scheduling", "functionResponse.willContinue", "functionCall.partialArgs", "functionCall.willContinue"} {
-				if part.Get(key).Exists() {
-					return contract.Unsupported("Gemini → %s 尚不支持 %s", target, key)
-				}
-			}
-			for field := range part.Map() {
-				switch field {
-				case "text", "thought", "thoughtSignature", "thought_signature", "inlineData", "fileData", "functionCall", "functionResponse":
-				default:
-					return contract.Unsupported("Gemini → %s 不支持 part 字段 %q", target, field)
-				}
-			}
+	if contentsRaw.IsArray() {
+		if err := validateGeminiRawContents(contentsRaw, target); err != nil {
+			return err
 		}
 	}
 	return nil
+}
+
+func validateGeminiRawContents(contentsRaw gjson.Result, target string) error {
+	var contentErr error
+	contentsRaw.ForEach(func(_, content gjson.Result) bool {
+		content.Get("parts").ForEach(func(_, part gjson.Result) bool {
+			part.ForEach(func(k, v gjson.Result) bool {
+				switch field := k.String(); field {
+				case "text", "thought", "thoughtSignature", "thought_signature", "inlineData", "fileData":
+				case "functionCall":
+					if v.Get("partialArgs").Exists() {
+						contentErr = contract.Unsupported("Gemini → %s 尚不支持 functionCall.partialArgs", target)
+						return false
+					}
+					if v.Get("willContinue").Exists() {
+						contentErr = contract.Unsupported("Gemini → %s 尚不支持 functionCall.willContinue", target)
+						return false
+					}
+				case "functionResponse":
+					if v.Get("parts").Exists() {
+						contentErr = contract.Unsupported("Gemini → %s 尚不支持 functionResponse.parts", target)
+						return false
+					}
+					if v.Get("scheduling").Exists() {
+						contentErr = contract.Unsupported("Gemini → %s 尚不支持 functionResponse.scheduling", target)
+						return false
+					}
+					if v.Get("willContinue").Exists() {
+						contentErr = contract.Unsupported("Gemini → %s 尚不支持 functionResponse.willContinue", target)
+						return false
+					}
+				default:
+					contentErr = contract.Unsupported("Gemini → %s 不支持 part 字段 %q", target, field)
+					return false
+				}
+				return true
+			})
+			return contentErr == nil
+		})
+		return contentErr == nil
+	})
+	return contentErr
 }
 
 func applyGeminiToolChoice(req *types.GeminiRequest, target string, payload map[string]interface{}) error {

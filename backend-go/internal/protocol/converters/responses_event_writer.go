@@ -1,6 +1,7 @@
 package converters
 
 import (
+	"encoding/json"
 	"slices"
 
 	"github.com/tidwall/gjson"
@@ -149,33 +150,58 @@ func (w *responsesEvents) customInputDone(index int, id string, input any) sse.E
 }
 
 func echoResponsesRequest(resp map[string]any, raw []byte, chat bool) {
-	if raw == nil {
+	if len(raw) == 0 {
 		return
 	}
+	validRaw := gjson.ValidBytes(raw)
 	req := gjson.ParseBytes(raw)
-	for _, key := range [...]string{"model", "instructions", "max_output_tokens", "parallel_tool_calls", "previous_response_id", "reasoning", "tool_choice", "tools", "top_p", "temperature", "metadata"} {
-		v := req.Get(key)
-		if !v.Exists() {
-			continue
-		}
-		if chat {
-			switch key {
-			case "model", "instructions", "previous_response_id":
+	if !req.IsObject() {
+		return
+	}
+	req.ForEach(func(k, v gjson.Result) bool {
+		key := k.String()
+		switch key {
+		case "model", "instructions", "previous_response_id":
+			if chat {
 				resp[key] = v.String()
-				continue
-			case "max_output_tokens":
+			} else if validRaw && v.Raw != "" {
+				resp[key] = json.RawMessage(v.Raw)
+			} else {
+				resp[key] = v.Value()
+			}
+		case "max_output_tokens":
+			if chat {
 				resp[key] = v.Int()
-				continue
-			case "parallel_tool_calls":
+			} else if validRaw && v.Raw != "" {
+				resp[key] = json.RawMessage(v.Raw)
+			} else {
+				resp[key] = v.Value()
+			}
+		case "parallel_tool_calls":
+			if chat {
 				resp[key] = v.Bool()
-				continue
-			case "top_p", "temperature":
+			} else if validRaw && v.Raw != "" {
+				resp[key] = json.RawMessage(v.Raw)
+			} else {
+				resp[key] = v.Value()
+			}
+		case "top_p", "temperature":
+			if chat {
 				resp[key] = v.Float()
-				continue
+			} else if validRaw && v.Raw != "" {
+				resp[key] = json.RawMessage(v.Raw)
+			} else {
+				resp[key] = v.Value()
+			}
+		case "reasoning", "tool_choice", "tools", "metadata":
+			if validRaw && v.Raw != "" {
+				resp[key] = json.RawMessage(v.Raw)
+			} else {
+				resp[key] = v.Value()
 			}
 		}
-		resp[key] = v.Value()
-	}
+		return true
+	})
 }
 
 func sortedResponseIndices[T any](entries map[int]T) []int {

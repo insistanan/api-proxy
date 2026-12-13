@@ -17,15 +17,34 @@ type embeddedReasoningParser struct {
 	closeTag string
 }
 
+var embeddedOpenTags = [...]string{"<think>", "<thinking>"}
+
 func (p *embeddedReasoningParser) feed(text string) []reasoningTextPart {
-	text = p.pending + text
-	p.pending = ""
+	// 快速路径：无待定标签前缀且本块不含 '<'，必不可能出现开/闭标签，直接零拷贝返回。
+	if p.pending == "" && strings.IndexByte(text, '<') < 0 {
+		if text == "" {
+			return nil
+		}
+		return []reasoningTextPart{{text: text, thinking: p.closeTag != ""}}
+	}
+	if p.pending != "" {
+		text = p.pending + text
+		p.pending = ""
+	}
 	var parts []reasoningTextPart
+	var singleTag [1]string
 	for text != "" {
-		tags := []string{"<think>", "<thinking>"}
 		thinking := p.closeTag != ""
+		var tags []string
 		if thinking {
-			tags = []string{p.closeTag}
+			singleTag[0] = p.closeTag
+			tags = singleTag[:]
+		} else {
+			tags = embeddedOpenTags[:]
+		}
+		if strings.IndexByte(text, '<') < 0 {
+			parts = append(parts, reasoningTextPart{text: text, thinking: thinking})
+			break
 		}
 		// 只折叠 ASCII 标签字符，避免 Unicode 大小写转换改变字节索引。
 		lowerBytes := []byte(text)

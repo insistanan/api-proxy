@@ -44,9 +44,22 @@ func (manager *ResponseChainManager) Get(conversationID string) (*ResponseChainS
 	if manager == nil || conversationID == "" {
 		return nil, false
 	}
+	manager.mu.RLock()
+	state, exists := manager.items[conversationID]
+	if !exists || state == nil {
+		manager.mu.RUnlock()
+		return nil, false
+	}
+	if time.Since(state.UpdatedAt) <= manager.ttl {
+		copied := *state
+		manager.mu.RUnlock()
+		return &copied, true
+	}
+	manager.mu.RUnlock()
+
 	manager.mu.Lock()
 	defer manager.mu.Unlock()
-	state, exists := manager.items[conversationID]
+	state, exists = manager.items[conversationID]
 	if !exists || state == nil {
 		return nil, false
 	}

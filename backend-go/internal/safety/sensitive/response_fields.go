@@ -58,6 +58,15 @@ func ContainsPlaceholderCandidate(text string) bool {
 
 // IsProtocolStructuralField 仅用于协议外壳，工具业务对象中的同名键不适用。
 func IsProtocolStructuralField(key string) bool {
+	switch key {
+	case "type", "object", "id", "item_id", "call_id", "model", "role", "name", "status", "finish_reason", "stop_reason",
+		"signature", "thoughtSignature", "thoughtsignature", "thought_signature", "encrypted_content", "data", "image_url", "url":
+		return true
+	case "delta", "text", "content", "choices", "candidates", "parts", "index", "output_index", "content_index",
+		"summary_index", "sequence_number", "arguments", "input", "args", "partial_json", "tool_calls", "function",
+		"functionCall", "function_call", "item", "response", "message", "usage", "logprobs", "finishReason":
+		return false
+	}
 	switch strings.ToLower(key) {
 	case "type", "object", "id", "item_id", "call_id", "model", "role", "name", "status", "finish_reason", "stop_reason",
 		"signature", "thoughtsignature", "thought_signature", "encrypted_content", "data", "image_url", "url":

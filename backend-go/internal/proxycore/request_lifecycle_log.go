@@ -36,6 +36,9 @@ func requestLifecycle(c *ProxyContext) *logger.RequestLifecycle {
 }
 
 func recordRequestLifecycle(c *ProxyContext, env *config.EnvConfig, apiType, phase string, state *logger.RequestLifecycle) {
+	if logger.Default() == nil {
+		return
+	}
 	policy := bindCapturePolicy(c, env)
 	snapshot := *state
 	if policy.BodyState(false) != "" {

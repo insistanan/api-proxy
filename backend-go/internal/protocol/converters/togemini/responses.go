@@ -27,10 +27,10 @@ func newResponsesStreamState() *responsesStreamState {
 
 // ResponsesResponse 将 OpenAI Responses 非流式响应转换为 Gemini 格式。
 func ResponsesResponse(body []byte) (*types.GeminiResponse, error) {
-	if err := contract.ResponseContent("responses", body); err != nil {
+	root := gjson.ParseBytes(body)
+	if err := contract.ResponseContentResult("responses", root); err != nil {
 		return nil, err
 	}
-	root := gjson.ParseBytes(body)
 	status := root.Get("status").String()
 	incompleteReason := root.Get("incomplete_details.reason").String()
 	completion, err := contract.ResponsesCompletion(status, incompleteReason)
@@ -40,13 +40,19 @@ func ResponsesResponse(body []byte) (*types.GeminiResponse, error) {
 
 	parts := []types.GeminiPart{}
 	refused := false
-	for _, item := range root.Get("output").Array() {
+	var itemErr error
+	root.Get("output").ForEach(func(_, item gjson.Result) bool {
 		itemParts, itemRefused, err := responsesOutputItemParts(item)
 		if err != nil {
-			return nil, err
+			itemErr = err
+			return false
 		}
 		refused = refused || itemRefused
 		parts = append(parts, itemParts...)
+		return true
+	})
+	if itemErr != nil {
+		return nil, itemErr
 	}
 
 	finishReason := geminiFinishFromCompletion(completion)
@@ -54,7 +60,7 @@ func ResponsesResponse(body []byte) (*types.GeminiResponse, error) {
 		finishReason = "SAFETY"
 	}
 
-	return buildResponse(parts, finishReason, root.Get("usage").Value())
+	return buildResponseWithUsageResult(parts, finishReason, root.Get("usage"))
 }
 
 func responsesOutputItemParts(item gjson.Result) ([]types.GeminiPart, bool, error) {
@@ -161,7 +167,7 @@ func (s *Stream) feedResponses(root gjson.Result, payload []byte) ([]types.Gemin
 	if s.responses == nil {
 		s.responses = newResponsesStreamState()
 	}
-	if err := contract.ResponseContent("responses", payload); err != nil {
+	if err := contract.ResponseContentResult("responses", root); err != nil {
 		return nil, err
 	}
 	eventType := root.Get("type").String()

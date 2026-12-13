@@ -507,27 +507,27 @@ func formatJSONWithCompactArrays(data any, indent string) string {
 	}
 }
 
+// MaskSensitiveHeaderValue 脱敏单个敏感请求头的值。
+func MaskSensitiveHeaderValue(key, value string) string {
+	switch {
+	case len(key) == len("authorization") && strings.EqualFold(key, "authorization"):
+		if strings.HasPrefix(value, "Bearer ") {
+			return "Bearer " + MaskAPIKey(value[7:])
+		}
+		return MaskAPIKey(value)
+	case (len(key) == len("x-api-key") && strings.EqualFold(key, "x-api-key")) ||
+		(len(key) == len("x-goog-api-key") && strings.EqualFold(key, "x-goog-api-key")):
+		return MaskAPIKey(value)
+	default:
+		return value
+	}
+}
+
 // MaskSensitiveHeaders 脱敏敏感请求头
 func MaskSensitiveHeaders(headers map[string]string) map[string]string {
-	sensitiveKeys := map[string]bool{
-		"authorization":  true,
-		"x-api-key":      true,
-		"x-goog-api-key": true,
-	}
-
 	masked := make(map[string]string, len(headers))
 	for key, value := range headers {
-		lowerKey := strings.ToLower(key)
-		if sensitiveKeys[lowerKey] {
-			if lowerKey == "authorization" && strings.HasPrefix(value, "Bearer ") {
-				token := value[7:]
-				masked[key] = "Bearer " + MaskAPIKey(token)
-			} else {
-				masked[key] = MaskAPIKey(value)
-			}
-		} else {
-			masked[key] = value
-		}
+		masked[key] = MaskSensitiveHeaderValue(key, value)
 	}
 	return masked
 }

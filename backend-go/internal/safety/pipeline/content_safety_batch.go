@@ -27,8 +27,8 @@ func (m HookContext) safetyEventSeen(key string) bool {
 	if m.eventDeduper.contains(key) {
 		return true
 	}
-	if m.auditBatch != nil {
-		_, exists := m.auditBatch.pending[sha256.Sum256([]byte(key))]
+	if m.auditBatch != nil && len(m.auditBatch.pending) > 0 {
+		_, exists := m.auditBatch.pending[sha256String(key)]
 		return exists
 	}
 	return false
@@ -65,7 +65,7 @@ func (b *safetyAuditBatch) add(ctx context.Context, key string, entry sensitive.
 	}
 	b.entries = append(b.entries, entry)
 	b.keys = append(b.keys, key)
-	b.pending[sha256.Sum256([]byte(key))] = struct{}{}
+	b.pending[sha256String(key)] = struct{}{}
 	b.bytes += size
 	if b.bytes >= 1<<20 {
 		// 单条较大的记录直接提交；批量阈值只控制刷新时机，不拒绝合法内容。

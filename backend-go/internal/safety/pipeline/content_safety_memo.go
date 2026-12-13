@@ -3,11 +3,28 @@ package pipeline
 import (
 	"crypto/sha256"
 	"encoding/binary"
+	"hash"
 	"sync"
 	"time"
+	"unsafe"
 
 	"insistanan/api-proxy/internal/safety/sensitive"
 )
+
+var sha256HashPool = sync.Pool{
+	New: func() any { return sha256.New() },
+}
+
+// sha256String 零拷贝计算字符串 SHA-256，避免将大段正文转换为 []byte 产生堆拷贝。
+func sha256String(text string) [sha256.Size]byte {
+	h := sha256HashPool.Get().(hash.Hash)
+	h.Reset()
+	_, _ = h.Write(unsafe.Slice(unsafe.StringData(text), len(text)))
+	var sum [sha256.Size]byte
+	h.Sum(sum[:0])
+	sha256HashPool.Put(h)
+	return sum
+}
 
 // 缓存只保存摘要、规则名和区间，不持有历史正文或原值。
 // 生命周期绑定不可变配置快照；两代容量同时受条目数与命中数约束。
@@ -25,10 +42,33 @@ type segmentDigest struct {
 
 func (d *segmentDigest) hash(text string) [sha256.Size]byte {
 	if !d.ready {
-		d.sum = sha256.Sum256([]byte(text))
+		d.sum = sha256String(text)
 		d.ready = true
 	}
 	return d.sum
+}
+
+func memoCacheKey(kind byte, version int64, sum [sha256.Size]byte, field string) [sha256.Size]byte {
+	const headerLen = 1 + 8 + sha256.Size // 41
+	var stack [128]byte
+	if headerLen+len(field) <= len(stack) {
+		stack[0] = kind
+		binary.LittleEndian.PutUint64(stack[1:9], uint64(version))
+		copy(stack[9:41], sum[:])
+		n := headerLen + copy(stack[headerLen:], field)
+		return sha256.Sum256(stack[:n])
+	}
+	h := sha256HashPool.Get().(hash.Hash)
+	h.Reset()
+	stack[0] = kind
+	binary.LittleEndian.PutUint64(stack[1:9], uint64(version))
+	copy(stack[9:41], sum[:])
+	_, _ = h.Write(stack[:headerLen])
+	_, _ = h.Write(unsafe.Slice(unsafe.StringData(field), len(field)))
+	var key [sha256.Size]byte
+	h.Sum(key[:0])
+	sha256HashPool.Put(h)
+	return key
 }
 
 func (m *safetyDetectionMemo) find(kind byte, field, text string, version int64, digest *segmentDigest, detect func() []sensitive.RedactionMatch) []sensitive.RedactionMatch {
@@ -36,15 +76,7 @@ func (m *safetyDetectionMemo) find(kind byte, field, text string, version int64,
 		return detect()
 	}
 	sum := digest.hash(text)
-	h := sha256.New()
-	_, _ = h.Write([]byte{kind})
-	var stamp [8]byte
-	binary.LittleEndian.PutUint64(stamp[:], uint64(version))
-	_, _ = h.Write(stamp[:])
-	_, _ = h.Write(sum[:])
-	_, _ = h.Write([]byte(field))
-	var key [32]byte
-	copy(key[:], h.Sum(key[:0]))
+	key := memoCacheKey(kind, version, sum, field)
 	m.mu.Lock()
 	stored, ok := m.current[key]
 	if !ok {
@@ -55,6 +87,9 @@ func (m *safetyDetectionMemo) find(kind byte, field, text string, version int64,
 	}
 	m.mu.Unlock()
 	if ok {
+		if len(stored) == 0 {
+			return nil
+		}
 		matches := append([]sensitive.RedactionMatch(nil), stored...)
 		for i := range matches {
 			matches[i].Original = text[matches[i].Start:matches[i].End]
@@ -65,9 +100,13 @@ func (m *safetyDetectionMemo) find(kind byte, field, text string, version int64,
 	if len(matches) > 512 {
 		return matches
 	}
-	stored = append([]sensitive.RedactionMatch(nil), matches...)
-	for i := range stored {
-		stored[i].Original = ""
+	if len(matches) > 0 {
+		stored = append([]sensitive.RedactionMatch(nil), matches...)
+		for i := range stored {
+			stored[i].Original = ""
+		}
+	} else {
+		stored = nil
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()

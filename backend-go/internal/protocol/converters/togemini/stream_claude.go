@@ -5,8 +5,8 @@ import (
 	"insistanan/api-proxy/internal/protocol/types"
 )
 
-func (s *Stream) feedClaude(root gjson.Result, payload []byte) ([]types.GeminiStreamChunk, error) {
-	parts, err := s.tools.Feed("claude", payload)
+func (s *Stream) feedClaude(root gjson.Result) ([]types.GeminiStreamChunk, error) {
+	parts, err := s.tools.feedRoot("claude", root)
 	if err != nil {
 		return nil, err
 	}

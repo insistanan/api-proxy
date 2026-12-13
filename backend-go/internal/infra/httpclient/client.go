@@ -28,6 +28,7 @@ type clientKey struct {
 	timeout       time.Duration
 	headerTimeout time.Duration
 	insecure      bool
+	hasProxy      bool
 	proxyDigest   [32]byte
 }
 
@@ -39,7 +40,7 @@ type cachedClient struct {
 // ClientManager 有界复用客户端。淘汰仅关闭空闲连接，已取得客户端的请求可以继续完成。
 // 返回的客户端及 Transport 由管理器共享，调用方不得修改。
 type ClientManager struct {
-	mu      sync.Mutex
+	mu      sync.RWMutex
 	clients map[clientKey]*list.Element
 	recent  list.List
 }
@@ -68,8 +69,24 @@ func (cm *ClientManager) GetClient(opts ClientOptions) (*http.Client, error) {
 	opts.ProxyURL = strings.TrimSpace(opts.ProxyURL)
 	key := clientKey{
 		stream: opts.IsStream, timeout: opts.Timeout, headerTimeout: opts.ResponseHeaderTimeout,
-		insecure: opts.InsecureSkipVerify, proxyDigest: sha256.Sum256([]byte(opts.ProxyURL)),
+		insecure: opts.InsecureSkipVerify,
 	}
+	if opts.ProxyURL != "" {
+		key.hasProxy = true
+		key.proxyDigest = sha256.Sum256([]byte(opts.ProxyURL))
+	}
+
+	// 常态缓存未满或已位于队首时走 RLock 快路径，避免并发请求互相阻塞；
+	// 满缓存且非队首命中时再升写锁更新 LRU 位置，保持精确淘汰顺序。
+	cm.mu.RLock()
+	if element, ok := cm.clients[key]; ok {
+		if len(cm.clients) < maxCachedClients || element == cm.recent.Front() {
+			client := element.Value.(cachedClient).client
+			cm.mu.RUnlock()
+			return client, nil
+		}
+	}
+	cm.mu.RUnlock()
 
 	cm.mu.Lock()
 	defer cm.mu.Unlock()

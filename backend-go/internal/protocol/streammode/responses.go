@@ -1,4 +1,4 @@
-package converters
+package streammode
 
 import "fmt"
 

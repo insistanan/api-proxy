@@ -9,7 +9,25 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"sync"
 )
+
+type sseCompactScratch struct {
+	in  []byte
+	out bytes.Buffer
+}
+
+var sseCompactPool = sync.Pool{
+	New: func() any {
+		return &sseCompactScratch{in: make([]byte, 0, 512)}
+	},
+}
+
+var sseBufioReaderPool = sync.Pool{
+	New: func() any {
+		return bufio.NewReader(nil)
+	},
+}
 
 // SSEEvent 保留原始事件供透传，Data 只合并 SSE data 字段，不重编码 JSON。
 type SSEEvent struct {
@@ -20,22 +38,54 @@ type SSEEvent struct {
 
 // DataLine 将完整 JSON 载荷交给现有转换器，不让多行 data 被当作多个片段。
 func (e SSEEvent) DataLine() (string, error) {
+	return e.compactDataLine(nil)
+}
+
+func (e SSEEvent) compactDataLine(scratch *sseCompactScratch) (string, error) {
 	if e.Data == "" {
 		return "", nil
 	}
 	if strings.TrimSpace(e.Data) == SSEDoneMarker {
 		return SSEDataLinePrefix + SSEDoneMarker, nil
 	}
-	var compact bytes.Buffer
-	if err := json.Compact(&compact, []byte(e.Data)); err != nil {
+	pooled := false
+	if scratch == nil {
+		scratch = sseCompactPool.Get().(*sseCompactScratch)
+		pooled = true
+	}
+	scratch.in = append(scratch.in[:0], e.Data...)
+	scratch.out.Reset()
+	scratch.out.WriteString(SSEDataLinePrefix)
+	err := json.Compact(&scratch.out, scratch.in)
+	var line string
+	if err == nil {
+		line = scratch.out.String()
+	}
+	if pooled {
+		if cap(scratch.in) <= 64*1024 && scratch.out.Cap() <= 64*1024 {
+			sseCompactPool.Put(scratch)
+		}
+	} else {
+		if cap(scratch.in) > 64*1024 {
+			scratch.in = nil
+		}
+		if scratch.out.Cap() > 64*1024 {
+			scratch.out = bytes.Buffer{}
+		}
+	}
+	if err != nil {
 		return "", fmt.Errorf("上游 SSE 事件包含无效 JSON: %w", err)
 	}
-	return SSEDataLinePrefix + compact.String(), nil
+	return line, nil
 }
 
 // DataLineWithReadError 允许没有末尾空行的完整终态，只有解析失败时才合并读错误。
 func (e SSEEvent) DataLineWithReadError(readErr error) (string, error) {
-	line, err := e.DataLine()
+	return e.dataLineWithReadErrorScratch(readErr, nil)
+}
+
+func (e SSEEvent) dataLineWithReadErrorScratch(readErr error, scratch *sseCompactScratch) (string, error) {
+	line, err := e.compactDataLine(scratch)
 	if err != nil && readErr != nil {
 		return "", truncatedEventError(readErr)
 	}
@@ -51,12 +101,32 @@ func truncatedEventError(readErr error) error {
 
 // WithDataLine 用已校验的规范 data 行重建完整事件。
 func (e SSEEvent) WithDataLine(data string) string {
-	var result strings.Builder
-	result.Grow(len(e.Raw) + 2)
-	written := false
 	if data == "" {
 		data = sseDataPrefix
 	}
+	// 快路径：标准 LF 格式且唯一 data 行已与目标完全一致时零分配原样返回。
+	if strings.HasSuffix(e.Raw, "\n\n") && strings.IndexByte(e.Raw, '\r') < 0 {
+		trimmed := e.Raw[:len(e.Raw)-2]
+		if !strings.HasSuffix(trimmed, "\n") {
+			dataLines := 0
+			matched := false
+			for line := range strings.SplitSeq(trimmed, "\n") {
+				if strings.HasPrefix(line, sseDataPrefix) {
+					dataLines++
+					if dataLines > 1 {
+						break
+					}
+					matched = line == data
+				}
+			}
+			if dataLines == 1 && matched {
+				return e.Raw
+			}
+		}
+	}
+	var result strings.Builder
+	result.Grow(len(e.Raw) + 2)
+	written := false
 	for line := range strings.SplitSeq(strings.TrimRight(e.Raw, "\r\n"), "\n") {
 		line = strings.TrimSuffix(line, "\r")
 		if strings.HasPrefix(line, sseDataPrefix) {
@@ -75,18 +145,38 @@ func (e SSEEvent) WithDataLine(data string) string {
 
 // SSEEventReader 保留与最终事件同时出现的读取错误，交由协议终态判定处理。
 type SSEEventReader struct {
-	ctx    context.Context
-	reader *bufio.Reader
-	event  SSEEvent
-	err    error
+	ctx     context.Context
+	reader  *bufio.Reader
+	pooled  bool
+	scratch sseCompactScratch
+	event   SSEEvent
+	err     error
 }
 
 func NewSSEEventReader(ctx context.Context, reader io.Reader) *SSEEventReader {
-	return &SSEEventReader{ctx: ctx, reader: bufio.NewReader(reader)}
+	br := sseBufioReaderPool.Get().(*bufio.Reader)
+	br.Reset(reader)
+	return &SSEEventReader{ctx: ctx, reader: br, pooled: true}
+}
+
+// Release 将内部 bufio.Reader 归还缓冲池并断开上游 reader 引用，建议在流结束时 defer 调用。
+func (r *SSEEventReader) Release() {
+	if r == nil || !r.pooled || r.reader == nil {
+		return
+	}
+	r.reader.Reset(nil)
+	sseBufioReaderPool.Put(r.reader)
+	r.reader = nil
+	r.pooled = false
+	r.scratch = sseCompactScratch{}
 }
 
 // Reset 开始读取新输入并复用缓冲区。
 func (r *SSEEventReader) Reset(reader io.Reader) {
+	if r.reader == nil {
+		r.reader = sseBufioReaderPool.Get().(*bufio.Reader)
+		r.pooled = true
+	}
 	r.reader.Reset(reader)
 	r.event, r.err = SSEEvent{}, nil
 }
@@ -101,7 +191,7 @@ func (r *SSEEventReader) Scan() bool {
 
 func (r *SSEEventReader) Event() SSEEvent { return r.event }
 func (r *SSEEventReader) DataLine() (string, error) {
-	return r.event.DataLineWithReadError(r.err)
+	return r.event.dataLineWithReadErrorScratch(r.err, &r.scratch)
 }
 
 // DataError 供直接解析事件载荷的汇总器使用。
@@ -131,8 +221,38 @@ func (r *SSEEventReader) Err() error {
 // EOF 或读取错误可与最后一个事件同时返回，调用方先判定事件再处理读错误。
 func ReadSSEEvent(ctx context.Context, reader *bufio.Reader) (SSEEvent, error) {
 	var raw strings.Builder
-	err, captureErr := readSSEFrame(ctx, reader, func(fragment []byte, _, _ bool) error {
+	dataCount := 0
+	dataStart, dataEnd := 0, 0
+	nameStart, nameEnd := 0, 0
+	needFallback := false
+
+	err, captureErr := readSSEFrame(ctx, reader, func(fragment []byte, first, last bool) error {
+		offset := raw.Len()
 		raw.Write(fragment)
+		if !first || !last {
+			needFallback = true
+			return nil
+		}
+		if needFallback {
+			return nil
+		}
+		trimmed := trimLineEndingBytes(fragment)
+		if bytes.HasPrefix(trimmed, []byte(sseDataPrefix)) {
+			dataCount++
+			if dataCount == 1 {
+				payload := trimmed[len(sseDataPrefix):]
+				lead, trail := trimSpaceBounds(payload)
+				dataStart = offset + len(sseDataPrefix) + lead
+				dataEnd = offset + len(sseDataPrefix) + trail
+			} else {
+				needFallback = true
+			}
+		} else if bytes.HasPrefix(trimmed, []byte("event:")) {
+			namePart := trimmed[len("event:"):]
+			lead, trail := trimSpaceBounds(namePart)
+			nameStart = offset + len("event:") + lead
+			nameEnd = offset + len("event:") + trail
+		}
 		return nil
 	})
 	if captureErr != nil {
@@ -141,7 +261,18 @@ func ReadSSEEvent(ctx context.Context, reader *bufio.Reader) (SSEEvent, error) {
 	if cancelErr := ctx.Err(); cancelErr != nil {
 		return SSEEvent{}, cancelErr
 	}
-	event := SSEEvent{Raw: raw.String()}
+	rawStr := raw.String()
+	event := SSEEvent{Raw: rawStr}
+	if !needFallback {
+		if dataCount == 1 && dataEnd >= dataStart {
+			event.Data = rawStr[dataStart:dataEnd]
+		}
+		if nameEnd > nameStart {
+			event.Name = rawStr[nameStart:nameEnd]
+		}
+		return event, err
+	}
+
 	var data []string
 	for field := range strings.SplitSeq(event.Raw, "\n") {
 		field = strings.TrimSuffix(field, "\r")
@@ -153,6 +284,43 @@ func ReadSSEEvent(ctx context.Context, reader *bufio.Reader) (SSEEvent, error) {
 	}
 	event.Data = strings.Join(data, "\n")
 	return event, err
+}
+
+func trimLineEndingBytes(b []byte) []byte {
+	if n := len(b); n > 0 && b[n-1] == '\n' {
+		b = b[:n-1]
+	}
+	if n := len(b); n > 0 && b[n-1] == '\r' {
+		b = b[:n-1]
+	}
+	return b
+}
+
+func trimSpaceBounds(b []byte) (int, int) {
+	start := 0
+	for start < len(b) && isASCIISpace(b[start]) {
+		start++
+	}
+	end := len(b)
+	for end > start && isASCIISpace(b[end-1]) {
+		end--
+	}
+	// 非 ASCII 空白交由标准 TrimSpace 精确处理（极罕见），此处快速返回后检查边界字节。
+	if start < end && (b[start] >= 0x80 || b[end-1] >= 0x80) {
+		trimmed := bytes.TrimSpace(b)
+		if len(trimmed) == 0 {
+			return 0, 0
+		}
+		idx := bytes.Index(b, trimmed)
+		if idx >= 0 {
+			return idx, idx + len(trimmed)
+		}
+	}
+	return start, end
+}
+
+func isASCIISpace(c byte) bool {
+	return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\v' || c == '\f'
 }
 
 // ReadBoundedSSEData 丢弃不相关的 data 字段，不保留 Raw；图片载荷可能跨多个缓冲区。

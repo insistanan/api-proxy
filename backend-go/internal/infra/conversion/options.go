@@ -1,6 +1,9 @@
 package conversion
 
-import "insistanan/api-proxy/internal/infra/upstreamcontrol"
+import (
+	"insistanan/api-proxy/internal/infra/upstreamcontrol"
+	"strings"
+)
 
 // ConversionSource 只向协议构建器提供已解析的渠道选项。
 type ConversionSource interface{ ConversionOptions() *ConversionOptions }
@@ -9,6 +12,14 @@ type ConversionSource interface{ ConversionOptions() *ConversionOptions }
 type OptionsError struct{ Message string }
 
 func (e *OptionsError) Error() string { return e.Message }
+
+// ParsedExtraParam 保存预解析后的自定义参数和原始文本值，
+// 消费前核对原值未变即可跳过重复校验、排序与 JSON 解析。
+type ParsedExtraParam struct {
+	Key      string
+	RawValue string
+	Value    any
+}
 
 // ConversionOptions 不包含调度、密钥列表、代理连接或持久化配置。
 type ConversionOptions struct {
@@ -20,10 +31,43 @@ type ConversionOptions struct {
 	StripThoughtSignature, InjectDummyThoughtSignature                         bool
 	ReasoningOutputMode, ReasoningEffort                                       string
 	ExtraParams                                                                map[string]string
+	ParsedExtraParams                                                          []ParsedExtraParam
 	Compatibility                                                              bool
 	ClientIdentity                                                             string
 	ResolveModel                                                               func(string) string
 	Identity                                                                   func(string) upstreamcontrol.Identity
+}
+
+// ResolveExtraParams 返回按路径排序后的解析结果；若预解析快照与当前 ExtraParams 逐项匹配则零分配复用。
+func (o *ConversionOptions) ResolveExtraParams() ([]ParsedExtraParam, error) {
+	if o == nil || len(o.ExtraParams) == 0 {
+		return nil, nil
+	}
+	if len(o.ParsedExtraParams) == len(o.ExtraParams) {
+		matched := true
+		for _, item := range o.ParsedExtraParams {
+			if raw, ok := o.ExtraParams[item.Key]; !ok || raw != item.RawValue {
+				matched = false
+				break
+			}
+		}
+		if matched {
+			return o.ParsedExtraParams, nil
+		}
+	}
+	parsed, err := ParseExtraParams(o.ExtraParams)
+	if err != nil {
+		return nil, err
+	}
+	keys := sortedParamKeys(o.ExtraParams)
+	result := make([]ParsedExtraParam, 0, len(parsed))
+	for _, rawKey := range keys {
+		key := strings.TrimSpace(rawKey)
+		if val, ok := parsed[key]; ok {
+			result = append(result, ParsedExtraParam{Key: key, RawValue: o.ExtraParams[rawKey], Value: val})
+		}
+	}
+	return result, nil
 }
 
 func (o *ConversionOptions) ConversionOptions() *ConversionOptions { return o }

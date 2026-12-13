@@ -7,12 +7,59 @@ import (
 	"log"
 )
 
+var (
+	signatureKeyNeedle  = []byte(`"signature"`)
+	signatureEscNeedle  = []byte(`\u0073`)
+	signatureNullNeedle = []byte("null")
+)
+
+// mayContainEmptySignature 快速预检请求体中是否可能存在空或 null 的 signature 字段。
+// 正常带非空思考签名的多轮对话直接跳过整包解码与重序列化；遇到 Unicode 转义键时保守放行。
+func mayContainEmptySignature(body []byte) bool {
+	if bytes.Contains(body, signatureEscNeedle) {
+		return true
+	}
+	offset := 0
+	for offset < len(body) {
+		idx := bytes.Index(body[offset:], signatureKeyNeedle)
+		if idx < 0 {
+			return false
+		}
+		pos := offset + idx + len(signatureKeyNeedle)
+		offset = pos
+		for pos < len(body) && isJSONSpace(body[pos]) {
+			pos++
+		}
+		if pos >= len(body) || body[pos] != ':' {
+			continue
+		}
+		pos++
+		for pos < len(body) && isJSONSpace(body[pos]) {
+			pos++
+		}
+		if pos+1 < len(body) && body[pos] == '"' && body[pos+1] == '"' {
+			return true
+		}
+		if pos+4 <= len(body) && bytes.Equal(body[pos:pos+4], signatureNullNeedle) {
+			return true
+		}
+	}
+	return false
+}
+
+func isJSONSpace(b byte) bool {
+	return b == ' ' || b == '\t' || b == '\r' || b == '\n'
+}
+
 // RemoveEmptySignatures 移除请求体中 messages[*].content[*].signature 的空值
 // 用于预防 Claude API 返回 400 错误
 // 仅处理已知路径：messages 数组中各消息的 content 数组中的 signature 字段
 // enableLog: 是否输出日志（由 envCfg.Current().EnableRequestLogs 控制）
 // apiType: 接口类型（Messages/Responses/Gemini），用于日志标签前缀
 func RemoveEmptySignatures(bodyBytes []byte, enableLog bool, apiType string) ([]byte, bool) {
+	if len(bodyBytes) == 0 || !mayContainEmptySignature(bodyBytes) {
+		return bodyBytes, false
+	}
 	decoder := json.NewDecoder(bytes.NewReader(bodyBytes))
 	decoder.UseNumber() // 保留数字精度
 

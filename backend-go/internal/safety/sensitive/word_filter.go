@@ -1,6 +1,7 @@
 package sensitive
 
 import (
+	"sort"
 	"sync/atomic"
 
 	"insistanan/api-proxy/internal/infra/config"
@@ -84,81 +85,228 @@ func (f *WordFilter) FindAll(text string) []WordMatch {
 	return matches
 }
 
+const acDenseThreshold = 16
+
 type acAutomaton struct {
-	nodes    []acNode
-	patterns []compiledPattern
+	nodes       []acNode
+	dense       [][256]int32 // dense[0] 恒为根节点状态 0 的直接跳转表
+	edgeBytes   []byte
+	edgeTargets []int32
+	outputs     []int32
+	patterns    []compiledPattern
 }
 
+// acNode 使用无指针紧凑布局，减少 GC 扫描并消除每个节点的 map 哈希开销。
 type acNode struct {
-	next    map[byte]int
-	failure int
-	outputs []int
+	failure   int32
+	denseIdx  int32 // >= 0 表示通过 dense[denseIdx][b] 直接跳转；< 0 表示查 edgeBytes 切片
+	edgeStart int32
+	outStart  int32
+	outLen    int32
+	edgeLen   uint16
+}
+
+type acBuildEdge struct {
+	b    byte
+	next int32
+}
+
+type acBuildNode struct {
+	edges   []acBuildEdge
+	failure int32
+	outputs []int32
+}
+
+func (n *acBuildNode) findEdge(b byte) (int32, bool) {
+	for _, edge := range n.edges {
+		if edge.b == b {
+			return edge.next, true
+		}
+	}
+	return 0, false
 }
 
 func buildACAutomaton(patterns []compiledPattern) *acAutomaton {
-	automaton := &acAutomaton{
-		nodes:    []acNode{{next: make(map[byte]int)}},
-		patterns: append([]compiledPattern(nil), patterns...),
-	}
+	buildNodes := make([]acBuildNode, 1, max(1, len(patterns)*4))
+	copiedPatterns := append([]compiledPattern(nil), patterns...)
 
-	for patternIndex, pattern := range automaton.patterns {
-		state := 0
-		for _, value := range []byte(pattern.text) {
-			nextState, exists := automaton.nodes[state].next[value]
+	for patternIndex, pattern := range copiedPatterns {
+		state := int32(0)
+		for i := 0; i < len(pattern.text); i++ {
+			value := pattern.text[i]
+			nextState, exists := buildNodes[state].findEdge(value)
 			if !exists {
-				nextState = len(automaton.nodes)
-				automaton.nodes[state].next[value] = nextState
-				automaton.nodes = append(automaton.nodes, acNode{next: make(map[byte]int)})
+				nextState = int32(len(buildNodes))
+				buildNodes[state].edges = append(buildNodes[state].edges, acBuildEdge{b: value, next: nextState})
+				buildNodes = append(buildNodes, acBuildNode{})
 			}
 			state = nextState
 		}
-		automaton.nodes[state].outputs = append(automaton.nodes[state].outputs, patternIndex)
+		buildNodes[state].outputs = append(buildNodes[state].outputs, int32(patternIndex))
 	}
 
-	queue := make([]int, 0, len(automaton.nodes))
-	for _, child := range automaton.nodes[0].next {
-		queue = append(queue, child)
+	// 按字节排序边表，保证 BFS 与二分查找稳定有序。
+	for i := range buildNodes {
+		edges := buildNodes[i].edges
+		if len(edges) > 1 {
+			sort.Slice(edges, func(a, b int) bool { return edges[a].b < edges[b].b })
+		}
+	}
+
+	queue := make([]int32, 0, len(buildNodes))
+	for _, edge := range buildNodes[0].edges {
+		queue = append(queue, edge.next)
 	}
 	for head := 0; head < len(queue); head++ {
 		state := queue[head]
-		for value, nextState := range automaton.nodes[state].next {
+		for _, edge := range buildNodes[state].edges {
+			value, nextState := edge.b, edge.next
 			queue = append(queue, nextState)
-			failure := automaton.nodes[state].failure
+			failure := buildNodes[state].failure
 			for failure != 0 {
-				if _, exists := automaton.nodes[failure].next[value]; exists {
+				if _, exists := buildNodes[failure].findEdge(value); exists {
 					break
 				}
-				failure = automaton.nodes[failure].failure
+				failure = buildNodes[failure].failure
 			}
-			if candidate, exists := automaton.nodes[failure].next[value]; exists && candidate != nextState {
-				automaton.nodes[nextState].failure = candidate
+			if candidate, exists := buildNodes[failure].findEdge(value); exists && candidate != nextState {
+				buildNodes[nextState].failure = candidate
 			}
-			failureOutputs := automaton.nodes[automaton.nodes[nextState].failure].outputs
-			automaton.nodes[nextState].outputs = append(automaton.nodes[nextState].outputs, failureOutputs...)
+			failureOutputs := buildNodes[buildNodes[nextState].failure].outputs
+			if len(failureOutputs) > 0 {
+				buildNodes[nextState].outputs = append(buildNodes[nextState].outputs, failureOutputs...)
+			}
+		}
+	}
+
+	totalSparseEdges := 0
+	totalOutputs := 0
+	denseCount := 1 // 根节点始终使用 dense[0]
+	for i := range buildNodes {
+		totalOutputs += len(buildNodes[i].outputs)
+		if i == 0 {
+			continue
+		}
+		if len(buildNodes[i].edges) >= acDenseThreshold {
+			denseCount++
+		} else {
+			totalSparseEdges += len(buildNodes[i].edges)
+		}
+	}
+
+	automaton := &acAutomaton{
+		nodes:       make([]acNode, len(buildNodes)),
+		dense:       make([][256]int32, denseCount),
+		edgeBytes:   make([]byte, 0, totalSparseEdges),
+		edgeTargets: make([]int32, 0, totalSparseEdges),
+		outputs:     make([]int32, 0, totalOutputs),
+		patterns:    copiedPatterns,
+	}
+
+	nextDense := int32(1)
+	for i := range buildNodes {
+		src := &buildNodes[i]
+		dst := &automaton.nodes[i]
+		dst.failure = src.failure
+		dst.denseIdx = -1
+		if len(src.outputs) > 0 {
+			dst.outStart = int32(len(automaton.outputs))
+			dst.outLen = int32(len(src.outputs))
+			automaton.outputs = append(automaton.outputs, src.outputs...)
+		}
+		if i == 0 {
+			dst.denseIdx = 0
+			for _, edge := range src.edges {
+				automaton.dense[0][edge.b] = edge.next
+			}
+		} else if len(src.edges) >= acDenseThreshold {
+			dst.denseIdx = nextDense
+			for _, edge := range src.edges {
+				automaton.dense[nextDense][edge.b] = edge.next
+			}
+			nextDense++
+		} else if len(src.edges) > 0 {
+			dst.edgeStart = int32(len(automaton.edgeBytes))
+			dst.edgeLen = uint16(len(src.edges))
+			for _, edge := range src.edges {
+				automaton.edgeBytes = append(automaton.edgeBytes, edge.b)
+				automaton.edgeTargets = append(automaton.edgeTargets, edge.next)
+			}
 		}
 	}
 	return automaton
 }
 
+func (a *acAutomaton) transition(state int32, value byte) (int32, bool) {
+	node := &a.nodes[state]
+	if node.denseIdx >= 0 {
+		next := a.dense[node.denseIdx][value]
+		return next, next > 0
+	}
+	start := int(node.edgeStart)
+	n := int(node.edgeLen)
+	if n == 0 {
+		return 0, false
+	}
+	end := start + n
+	if n <= 8 {
+		for i := start; i < end; i++ {
+			if a.edgeBytes[i] == value {
+				return a.edgeTargets[i], true
+			}
+		}
+		return 0, false
+	}
+	lo, hi := start, end
+	for lo < hi {
+		mid := int(uint(lo+hi) >> 1)
+		if a.edgeBytes[mid] < value {
+			lo = mid + 1
+		} else {
+			hi = mid
+		}
+	}
+	if lo < end && a.edgeBytes[lo] == value {
+		return a.edgeTargets[lo], true
+	}
+	return 0, false
+}
+
 func (a *acAutomaton) scan(text string, yield func(WordMatch) bool) {
-	state := 0
+	if len(a.patterns) == 0 || len(a.dense) == 0 {
+		return
+	}
+	root := &a.dense[0]
+	state := int32(0)
 	for index := 0; index < len(text); index++ {
 		value := text[index]
-		for state != 0 {
-			if _, exists := a.nodes[state].next[value]; exists {
-				break
+		if state == 0 {
+			state = root[value]
+			if state == 0 {
+				continue
 			}
-			state = a.nodes[state].failure
-		}
-		if nextState, exists := a.nodes[state].next[value]; exists {
-			state = nextState
 		} else {
-			state = 0
+			for {
+				if next, exists := a.transition(state, value); exists {
+					state = next
+					break
+				}
+				state = a.nodes[state].failure
+				if state == 0 {
+					state = root[value]
+					break
+				}
+			}
 		}
 
-		for _, patternIndex := range a.nodes[state].outputs {
+		node := &a.nodes[state]
+		if node.outLen == 0 {
+			continue
+		}
+		outs := a.outputs[node.outStart : node.outStart+node.outLen]
+		end := index + 1
+		for _, patternIndex := range outs {
 			pattern := a.patterns[patternIndex]
-			end := index + 1
 			if !yield(WordMatch{
 				Word:      pattern.text,
 				Canonical: pattern.canonical,

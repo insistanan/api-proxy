@@ -1,6 +1,7 @@
 package converters
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -14,9 +15,12 @@ import (
 	"insistanan/api-proxy/internal/protocol/types"
 )
 
+var sseDoneMarkerBytes = []byte(codec.SSEDoneMarker)
+
 type responsesStreamState struct {
 	Output            map[int]interface{}
 	Tools             map[string]responseToolSpec
+	ToolsLoaded       bool
 	Completion        contract.Completion
 	Err               error
 	Candidate         *int
@@ -46,15 +50,29 @@ type responsesStreamBlock struct {
 }
 
 func ConvertClaudeStreamToResponses(_ context.Context, model string, originalRequestJSON []byte, line []byte, state *any, toolContexts ...*ResponseToolContext) ([]string, error) {
-	st, data, isData := prepareResponsesStreamLine(state, model, originalRequestJSON, line, toolContexts...)
+	st, payload, isData := prepareResponsesStreamLine(state, model, originalRequestJSON, line, toolContexts...)
 	if !isData {
 		return nil, nil
 	}
-
-	root := gjson.Parse(data)
-	if !gjson.Valid(data) || !root.IsObject() {
+	if !gjson.ValidBytes(payload) {
 		return nil, fmt.Errorf("上游 Claude SSE 数据不是有效 JSON 对象")
 	}
+	root := gjson.ParseBytes(payload)
+	if !root.IsObject() {
+		return nil, fmt.Errorf("上游 Claude SSE 数据不是有效 JSON 对象")
+	}
+	return convertClaudeStreamRootToResponses(st, originalRequestJSON, root)
+}
+
+func convertClaudeRootToResponses(model string, originalRequestJSON []byte, root gjson.Result, state *any, toolContexts ...*ResponseToolContext) ([]string, error) {
+	st := ensureResponsesStreamState(state, model, originalRequestJSON, toolContexts...)
+	if st.Completed {
+		return nil, nil
+	}
+	return convertClaudeStreamRootToResponses(st, originalRequestJSON, root)
+}
+
+func convertClaudeStreamRootToResponses(st *responsesStreamState, originalRequestJSON []byte, root gjson.Result) ([]string, error) {
 	eventType := root.Get("type").String()
 	var out []sse.Event
 
@@ -103,12 +121,24 @@ func ConvertClaudeStreamToResponses(_ context.Context, model string, originalReq
 }
 
 func ConvertGeminiStreamToResponses(_ context.Context, model string, originalRequestJSON []byte, line []byte, state *any, toolContexts ...*ResponseToolContext) ([]string, error) {
-	st, data, isData := prepareResponsesStreamLine(state, model, originalRequestJSON, line, toolContexts...)
+	st, payload, isData := prepareResponsesStreamLine(state, model, originalRequestJSON, line, toolContexts...)
 	if !isData {
 		return nil, nil
 	}
+	return convertGeminiStreamPayloadToResponses(st, originalRequestJSON, payload)
+}
+
+func convertGeminiPayloadToResponses(model string, originalRequestJSON []byte, payload []byte, state *any, toolContexts ...*ResponseToolContext) ([]string, error) {
+	st := ensureResponsesStreamState(state, model, originalRequestJSON, toolContexts...)
+	if st.Completed {
+		return nil, nil
+	}
+	return convertGeminiStreamPayloadToResponses(st, originalRequestJSON, payload)
+}
+
+func convertGeminiStreamPayloadToResponses(st *responsesStreamState, originalRequestJSON []byte, payload []byte) ([]string, error) {
 	var chunk types.GeminiStreamChunk
-	if err := json.Unmarshal([]byte(data), &chunk); err != nil {
+	if err := json.Unmarshal(payload, &chunk); err != nil {
 		return nil, fmt.Errorf("解析 Gemini 流式响应失败: %w", err)
 	}
 	// usage 必须在 candidates 循环之前无条件吸收，并且不能拿"有没有 usage"当定稿信号。
@@ -168,17 +198,26 @@ func ConvertGeminiStreamToResponses(_ context.Context, model string, originalReq
 	return sse.EncodeAll(out), nil
 }
 
-func prepareResponsesStreamLine(state *any, model string, original []byte, line []byte, contexts ...*ResponseToolContext) (*responsesStreamState, string, bool) {
+func ensureResponsesStreamState(state *any, model string, original []byte, contexts ...*ResponseToolContext) *responsesStreamState {
 	if *state == nil {
 		*state = &responsesStreamState{Model: model, Blocks: map[int]*responsesStreamBlock{}, Output: map[int]interface{}{}, Completion: contract.Completion{Status: "completed"}}
 	}
 	st := (*state).(*responsesStreamState)
-	if st.Tools == nil {
+	if !st.ToolsLoaded {
 		st.Tools = responseTools(original, contexts...)
+		st.ToolsLoaded = true
 	}
+	return st
+}
+
+func prepareResponsesStreamLine(state *any, model string, original []byte, line []byte, contexts ...*ResponseToolContext) (*responsesStreamState, []byte, bool) {
+	st := ensureResponsesStreamState(state, model, original, contexts...)
 	if st.Completed {
-		return st, "", false
+		return st, nil, false
 	}
-	data, isData := codec.SSEDataJSON(strings.TrimSpace(string(line)))
-	return st, data, isData
+	payload, isData := codec.ParseSSEDataLineBytes(bytes.TrimSpace(line))
+	if !isData || len(payload) == 0 || bytes.Equal(payload, sseDoneMarkerBytes) {
+		return st, nil, false
+	}
+	return st, payload, true
 }

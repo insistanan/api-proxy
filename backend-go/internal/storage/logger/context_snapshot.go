@@ -124,16 +124,28 @@ func AnalyzeContext(entry TrafficLog) *ContextSnapshot {
 	}
 	partIndex := make(map[string]int)
 	add := func(path, kind string, value gjson.Result, owners ...gjson.Result) {
-		// 对象字段顺序变化不应被误报为内容替换。
-		var decoded any
-		decoder := json.NewDecoder(strings.NewReader(value.Raw))
-		decoder.UseNumber()
-		if err := decoder.Decode(&decoded); err != nil {
-			snapshot.Completeness = "unavailable"
-			snapshot.Notice = "无法解析上下文内容块：" + err.Error()
-			return
+		// 对象字段顺序变化不应被误报为内容替换；不含 HTML 特殊字符的简单标量已天然规范化，跳过重复编解码。
+		var canonical string
+		switch {
+		case value.Type == gjson.True:
+			canonical = "true"
+		case value.Type == gjson.False:
+			canonical = "false"
+		case value.Type == gjson.Null:
+			canonical = "null"
+		case value.Type == gjson.String && !strings.ContainsAny(value.Raw, "<>&\\"):
+			canonical = value.Raw
+		default:
+			var decoded any
+			decoder := json.NewDecoder(strings.NewReader(value.Raw))
+			decoder.UseNumber()
+			if err := decoder.Decode(&decoded); err != nil {
+				snapshot.Completeness = "unavailable"
+				snapshot.Notice = "无法解析上下文内容块：" + err.Error()
+				return
+			}
+			canonical = string(codec.MustMarshal(decoded))
 		}
-		canonical := string(codec.MustMarshal(decoded))
 		fingerprint := canonical
 		if len(owners) > 0 {
 			// 正文相同但角色或工具结果归属变化，也属于上下文变化。
@@ -247,12 +259,16 @@ func CompareContexts(previousID string, previous, current *ContextSnapshot) *Con
 	}
 	change.Comparable = true
 	change.EstimatedDelta = current.EstimatedTokens - previous.EstimatedTokens
-	counts := make(map[string]int)
+	type contextItemKey struct {
+		kind string
+		hash string
+	}
+	counts := make(map[contextItemKey]int, len(previous.Items))
 	for _, item := range previous.Items {
-		counts[item.Kind+":"+item.Hash]++
+		counts[contextItemKey{kind: item.Kind, hash: item.Hash}]++
 	}
 	for _, item := range current.Items {
-		key := item.Kind + ":" + item.Hash
+		key := contextItemKey{kind: item.Kind, hash: item.Hash}
 		if counts[key] > 0 {
 			counts[key]--
 		} else {

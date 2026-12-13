@@ -86,6 +86,7 @@ func newSQLiteStore(db *sql.DB) (*SQLiteStore, error) {
 	}
 	for _, statement := range []string{
 		`CREATE INDEX IF NOT EXISTS idx_conversations_last_seen ON conversations(last_seen_at)`,
+		`CREATE INDEX IF NOT EXISTS idx_conversations_last_request ON conversations(last_request_at)`,
 		`CREATE INDEX IF NOT EXISTS idx_conversations_created ON conversations(first_seen_at DESC, id)`,
 		`CREATE INDEX IF NOT EXISTS idx_conversation_aliases_record ON conversation_aliases(conversation_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_conversation_parent ON conversation_lineages(parent_conversation_id)`,
@@ -170,6 +171,32 @@ func upsertLineage(ctx context.Context, execer sqlExecer, conversationID string,
 		conversationID, normalizeClientFamily(lineage.ClientFamily), lineage.IdentitySource, lineage.ScopeHash,
 		lineage.LaneHash, lineage.FrontierHash, lineage.FrontierDepth, lineage.ParentConversationID, lineage.UpdatedAt.Unix())
 	return err
+}
+
+// UpdateState 仅更新请求流转阶段变化的标量字段与最近解析结果，避免每次 Mark* 重写大 JSON 与关联表。
+func (s *SQLiteStore) UpdateState(ctx context.Context, rec *Record) (bool, error) {
+	var resolution *storedResolution
+	if rec.LastResolved != nil {
+		resolution = &storedResolution{ChannelRef: *rec.LastResolved, Delivered: &rec.LastDelivered}
+	}
+	resolved, err := marshalOptional(resolution)
+	if err != nil {
+		return false, err
+	}
+	res, err := s.db.ExecContext(ctx, `UPDATE conversations
+		SET api_kind=?, last_model=?, last_resolved_model=?, stream=?,
+		    last_seen_at=?, last_completed_at=?, error_count=?, last_error=?, last_resolved_json=?
+		WHERE id=?`,
+		rec.APIKind, rec.LastModel, rec.LastResolvedModel, boolToInt(rec.Stream),
+		rec.LastSeenAt.Unix(), rec.LastCompletedAt.Unix(), rec.ErrorCount, rec.LastError, resolved, rec.ID)
+	if err != nil {
+		return false, err
+	}
+	rows, err := res.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	return rows > 0, nil
 }
 
 func (s *SQLiteStore) LoadConversationImageUnderstanding(ctx context.Context, conversationID string, cacheKey string) (string, bool, error) {

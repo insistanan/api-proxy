@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"insistanan/api-proxy/internal/infra/conversion"
 	"insistanan/api-proxy/internal/infra/upstreamcontrol"
 	"insistanan/api-proxy/internal/infra/upstreamreq"
 )
@@ -84,6 +85,7 @@ func (cm *ConfigManager) publishConfigLocked(candidate Config) {
 			upstream.channelKind = set.kind
 			upstream.clientIdentitySupported = supportsClientIdentityKind(set.kind)
 			upstream.inheritedClientIdentity = candidate.ClientDisguiseIdentity(set.kind)
+			upstream.parsedExtraParams = conversion.PreparseExtraParams(upstream.ExtraParams)
 			if GetChannelStatus(upstream) == ChannelStatusDeleted {
 				continue
 			}
@@ -160,6 +162,9 @@ func (cm *ConfigManager) publishConfigLocked(candidate Config) {
 	keepaliveChanged := configChanged || !maps.Equal(cm.keepaliveSince, keepaliveSince)
 	cm.keepaliveEnabled = keepaliveEnabled
 	cm.keepaliveSince = keepaliveSince
+	if cm.contentSafetyRevision == 0 || !reflect.DeepEqual(cm.config.Settings.ContentSafety, candidate.Settings.ContentSafety) {
+		cm.contentSafetyRevision++
+	}
 	cm.config = candidate
 	disguise := candidate.Settings.Disguise
 	upstreamreq.SetDisguiseSettings(disguise.ClaudeCodeVersion, disguise.CodexVersion,

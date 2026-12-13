@@ -2,7 +2,6 @@ package logger
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"insistanan/api-proxy/internal/storage/sqlitedb"
@@ -153,22 +152,4 @@ func (s *Store) QueryRequestLogPage(ctx context.Context, opts RequestLogPageOpti
 		return nil
 	})
 	return page, err
-}
-
-// queryRequestLogPercentiles 在数据库内共用一次排序计算 P50/P95，不把耗时样本载入 Go 堆。
-func queryRequestLogPercentiles(ctx context.Context, db *sql.DB, where string, args []any, field string) (float64, float64, error) {
-	if field != "durationMs" && field != "firstTokenMs" {
-		return 0, 0, fmt.Errorf("不支持的统计字段 %s", field)
-	}
-	expression := `COALESCE(CAST(json_extract(payload_json, '$.` + field + `') AS REAL), 0)`
-	filteredWhere := where + ` AND ` + expression + ` > 0`
-	query := `WITH samples AS (SELECT ` + expression + ` AS value FROM request_logs` + filteredWhere + `),
-		ranked AS (SELECT value, ROW_NUMBER() OVER (ORDER BY value) AS rank, COUNT(*) OVER () AS total FROM samples)
-		SELECT COALESCE(MAX(CASE WHEN rank = (total + 1) / 2 THEN value END), 0),
-		COALESCE(MAX(CASE WHEN rank = (total * 95 + 99) / 100 THEN value END), 0) FROM ranked`
-	var p50, p95 float64
-	if err := db.QueryRowContext(ctx, query, args...).Scan(&p50, &p95); err != nil {
-		return 0, 0, err
-	}
-	return p50, p95, nil
 }

@@ -33,12 +33,13 @@ func (r *Registry) QueryPage(ctx context.Context, options ListOptions) (Page, er
 	if err := r.mu.LockContext(ctx); err != nil {
 		return page, err
 	}
-	defer r.mu.Unlock()
 	if err := r.retryDirtyLocked(ctx); err != nil {
+		r.mu.Unlock()
 		return page, err
 	}
 	q := strings.ToLower(strings.TrimSpace(options.Query))
 	if r.store == nil {
+		defer r.mu.Unlock()
 		for _, rec := range r.records {
 			if options.Kind != "" && options.Kind != rec.APIKind {
 				continue
@@ -70,12 +71,16 @@ func (r *Registry) QueryPage(ctx context.Context, options ListOptions) (Page, er
 		page.Conversations = page.Conversations[start:min(start+options.PageSize, page.Total)]
 		return page, nil
 	}
+	store := r.store
 	activeIDs := make([]string, 0)
 	for id, rec := range r.records {
 		if rec.ActiveRequests > 0 {
 			activeIDs = append(activeIDs, id)
 		}
 	}
+	// 释放全局锁后再执行 SQLite 分页与全文过滤查询，避免慢查询阻塞线上代理请求观测。
+	r.mu.Unlock()
+
 	active, err := json.Marshal(activeIDs)
 	if err != nil {
 		return page, err
@@ -105,7 +110,7 @@ func (r *Registry) QueryPage(ctx context.Context, options ListOptions) (Page, er
  OR EXISTS (SELECT 1 FROM json_each(c.prompts_json) WHERE instr(lower(value), ?) > 0))`
 		args = append(args, q, q)
 	}
-	if err := r.store.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM conversations c `+where, args...).Scan(&page.Total); err != nil {
+	if err := store.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM conversations c `+where, args...).Scan(&page.Total); err != nil {
 		return page, err
 	}
 	if options.Page-1 > page.Total/options.PageSize {
@@ -118,10 +123,14 @@ func (r *Registry) QueryPage(ctx context.Context, options ListOptions) (Page, er
 	}
 	order += `c.first_seen_at DESC, c.id ASC LIMIT ? OFFSET ?`
 	args = append(args, options.PageSize, (options.Page-1)*options.PageSize)
-	records, err := r.store.loadRecords(ctx, where+order, args...)
+	records, err := store.loadRecords(ctx, where+order, args...)
 	if err != nil {
 		return page, err
 	}
+	if err := r.mu.LockContext(ctx); err != nil {
+		return page, err
+	}
+	defer r.mu.Unlock()
 	for _, rec := range records {
 		if cached := r.records[rec.ID]; cached != nil {
 			rec = cloneRecord(cached)

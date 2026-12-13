@@ -1,4 +1,4 @@
-package converters
+package streammode
 
 import (
 	"context"
@@ -66,7 +66,7 @@ func ResponseSSEToJSON(ctx context.Context, protocol string, body io.Reader, max
 	if err != nil {
 		return nil, err
 	}
-	if err := validateNativeStreamResponse(protocol, encoded); err != nil {
+	if err := validateNativeStreamPayload(protocol, payload, encoded); err != nil {
 		return nil, err
 	}
 	return encoded, nil

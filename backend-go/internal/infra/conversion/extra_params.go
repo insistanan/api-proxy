@@ -43,6 +43,28 @@ func ParseExtraParams(params map[string]string) (map[string]any, error) {
 	return parsed, err
 }
 
+// PreparseExtraParams 在配置发布阶段预解析自定义参数，供请求热路径核对原值后直接复用。
+// 遇到无效配置时返回 nil，留待请求期由 ParseExtraParams 报出原始错误。
+func PreparseExtraParams(params map[string]string) []ParsedExtraParam {
+	if len(params) == 0 {
+		return nil
+	}
+	normalized, parsed, err := collectExtraParams(params, conversationParams, true)
+	if err != nil || len(parsed) == 0 {
+		return nil
+	}
+	keys := sortedParamKeys(normalized)
+	result := make([]ParsedExtraParam, 0, len(keys))
+	for _, key := range keys {
+		raw, ok := params[key]
+		if !ok {
+			raw = normalized[key]
+		}
+		result = append(result, ParsedExtraParam{Key: key, RawValue: raw, Value: parsed[key]})
+	}
+	return result
+}
+
 func ParseImagesExtraParams(params map[string]string) (map[string]any, error) {
 	_, parsed, err := collectExtraParams(params, imagesParams, true)
 	return parsed, err

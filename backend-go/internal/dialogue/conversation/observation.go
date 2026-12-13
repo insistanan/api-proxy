@@ -34,6 +34,11 @@ func (r *Registry) ObserveRequestWithError(ctx context.Context, obs Observation)
 	}
 
 	previous := cloneRecord(rec)
+	obsPrompts := promptsFromObservation(obs)
+	firstPrompt := ""
+	if len(obsPrompts) > 0 {
+		firstPrompt = obsPrompts[0]
+	}
 	if rec == nil {
 		id, err := generateID("conv")
 		if err != nil {
@@ -46,7 +51,7 @@ func (r *Registry) ObserveRequestWithError(ctx context.Context, obs Observation)
 			ID:            id,
 			APIKind:       firstNonEmpty(obs.APIKind, "unknown"),
 			LastModel:     obs.Model,
-			FirstPrompt:   firstPromptFromObservation(obs),
+			FirstPrompt:   firstPrompt,
 			Stream:        obs.Stream,
 			IsSending:     true,
 			FirstSeenAt:   now,
@@ -55,7 +60,7 @@ func (r *Registry) ObserveRequestWithError(ctx context.Context, obs Observation)
 			identityKey:   identityKey,
 		}
 		rec.ParentConversationID = parentID
-		appendPrompts(rec, promptsFromObservation(obs)...)
+		appendNormalizedPrompts(rec, obsPrompts)
 		r.records[rec.ID] = rec
 		r.identityIndex[identityKey] = rec.ID
 	}
@@ -65,9 +70,9 @@ func (r *Registry) ObserveRequestWithError(ctx context.Context, obs Observation)
 	rec.APIKind = firstNonEmpty(obs.APIKind, rec.APIKind)
 	rec.LastModel = firstNonEmpty(obs.Model, rec.LastModel)
 	if rec.FirstPrompt == "" {
-		rec.FirstPrompt = firstPromptFromObservation(obs)
+		rec.FirstPrompt = firstPrompt
 	}
-	appendPrompts(rec, promptsFromObservation(obs)...)
+	appendNormalizedPrompts(rec, obsPrompts)
 	appendImageFingerprints(rec, obs.ImageFingerprints...)
 	rec.Stream = obs.Stream
 	if rec.ActiveRequests < 0 {
@@ -159,16 +164,8 @@ func (r *Registry) mark(recordID, kind string, trim bool, update func(*Record, t
 	}
 	rec.APIKind = firstNonEmpty(kind, rec.APIKind)
 	rec.LastSeenAt = now
-	//nolint:errcheck // persistLocked 内部已记录日志并标记 dirty 由后台重试
-	_ = r.persistLocked(ctx, rec)
-}
-
-func firstPromptFromObservation(obs Observation) string {
-	prompts := promptsFromObservation(obs)
-	if len(prompts) > 0 {
-		return prompts[0]
-	}
-	return ""
+	//nolint:errcheck // persistStateLocked 内部已记录日志并标记 dirty 由后台重试
+	_ = r.persistStateLocked(ctx, rec)
 }
 
 func promptsFromObservation(obs Observation) []string {
@@ -180,12 +177,8 @@ func promptsFromObservation(obs Observation) []string {
 	return cleanPromptList(values, 3)
 }
 
-func appendPrompts(rec *Record, prompts ...string) {
-	if rec == nil {
-		return
-	}
-	candidates := cleanPromptList(prompts, 3)
-	if len(rec.Prompts) >= 3 {
+func appendNormalizedPrompts(rec *Record, candidates []string) {
+	if rec == nil || len(candidates) == 0 || len(rec.Prompts) >= 3 {
 		return
 	}
 	for _, prompt := range candidates {
@@ -206,7 +199,7 @@ func appendPrompts(rec *Record, prompts ...string) {
 }
 
 func appendImageFingerprints(rec *Record, fingerprints ...string) {
-	if rec == nil {
+	if rec == nil || len(fingerprints) == 0 {
 		return
 	}
 	seen := make(map[string]bool, len(rec.ImageFingerprints))

@@ -3,7 +3,6 @@ package converters
 import (
 	"fmt"
 	"log"
-	"sort"
 	"strings"
 
 	"insistanan/api-proxy/internal/infra/conversion"
@@ -51,13 +50,24 @@ func ApplyChannelRequestOverrides(body []byte, source conversion.ConversionSourc
 }
 
 func applyChannelExtraParams(editor *channelRequestEditor, upstream *conversion.ConversionOptions) error {
-	params, err := conversion.ParseExtraParams(upstream.ExtraParams)
+	params, err := upstream.ResolveExtraParams()
 	if err != nil {
 		return err
 	}
+	if len(params) == 0 {
+		return nil
+	}
 	if upstream.ServiceType == "openai" || upstream.ServiceType == "chat" {
-		_, maxTokens := params["max_tokens"]
-		_, maxCompletion := params["max_completion_tokens"]
+		maxTokens := false
+		maxCompletion := false
+		for _, item := range params {
+			switch item.Key {
+			case "max_tokens":
+				maxTokens = true
+			case "max_completion_tokens":
+				maxCompletion = true
+			}
+		}
 		if maxTokens && maxCompletion {
 			return &conversion.OptionsError{Message: "Chat 渠道不能同时设置 max_tokens 和 max_completion_tokens"}
 		}
@@ -72,16 +82,26 @@ func applyChannelExtraParams(editor *channelRequestEditor, upstream *conversion.
 			}
 		}
 	}
-	keys := make([]string, 0, len(params))
-	for key := range params {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	for _, key := range keys {
-		if err := editor.set(key, params[key]); err != nil {
-			return fmt.Errorf("写入渠道自定义参数 %s 失败: %w", key, err)
+	var keysSummary string
+	if len(params) == 1 {
+		item := params[0]
+		if err := editor.set(item.Key, item.Value); err != nil {
+			return fmt.Errorf("写入渠道自定义参数 %s 失败: %w", item.Key, err)
 		}
+		keysSummary = item.Key
+	} else {
+		var sb strings.Builder
+		for i, item := range params {
+			if err := editor.set(item.Key, item.Value); err != nil {
+				return fmt.Errorf("写入渠道自定义参数 %s 失败: %w", item.Key, err)
+			}
+			if i > 0 {
+				sb.WriteString(", ")
+			}
+			sb.WriteString(item.Key)
+		}
+		keysSummary = sb.String()
 	}
-	log.Printf("[ExtraParams] 渠道 %s 已覆盖请求参数: %s", upstream.Name, strings.Join(keys, ", "))
+	log.Printf("[ExtraParams] 渠道 %s 已覆盖请求参数: %s", upstream.Name, keysSummary)
 	return nil
 }

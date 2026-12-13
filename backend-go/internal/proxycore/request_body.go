@@ -90,13 +90,12 @@ func LogOriginalRequest(c *ProxyContext, bodyBytes []byte, envCfg *config.EnvCon
 		log.Printf("[Request-OriginalBody] requestId=%s 原始正文 %d 字节，截断=%t；正文见结构化日志", requestID, originalBytes, truncated)
 	}
 
-	sanitizedHeaders := make(map[string]string)
+	maskedHeaders := make(map[string]string, len(c.Request.Header))
 	for key, values := range c.Request.Header {
 		if len(values) > 0 {
-			sanitizedHeaders[key] = values[0]
+			maskedHeaders[key] = codec.MaskSensitiveHeaderValue(key, values[0])
 		}
 	}
-	maskedHeaders := codec.MaskSensitiveHeaders(sanitizedHeaders)
 	var headersJSON []byte
 	if envCfg.RawLogOutput {
 		headersJSON = codec.MustMarshal(maskedHeaders)

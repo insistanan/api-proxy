@@ -89,21 +89,21 @@ func SanityCheckedAnthropicUsageForRequest(
 	cacheCreation5m int,
 	cacheCreation1h int,
 ) (AnthropicUsageCorrection, bool) {
-	if RequestContainsOpaqueMedia(requestBody) {
-		return AnthropicUsageCorrection{}, false
-	}
 	upstreamCached := AnthropicCachedInputTokens(
 		cacheRead,
 		cacheCreation,
 		cacheCreation5m,
 		cacheCreation1h,
 	)
-	correctedInput, needsCorrection := SanityCheckedInputTokens(
+	correctedInput, needsCorrection := sanityCheckedInputTokensCore(
 		estimatedTotal,
 		upstreamInput,
 		upstreamCached,
 	)
 	if !needsCorrection {
+		return AnthropicUsageCorrection{}, false
+	}
+	if len(requestBody) > 0 && RequestContainsOpaqueMedia(requestBody) {
 		return AnthropicUsageCorrection{}, false
 	}
 
@@ -115,6 +115,30 @@ func SanityCheckedAnthropicUsageForRequest(
 	}
 
 	return AnthropicUsageCorrection{InputTokens: correctedInput}, true
+}
+
+// SanityCheckedAnthropicUsageWithOpaque 复用调用方已通过 AnalyzeRequest 得到的媒体标记，避免再次扫描请求体。
+func SanityCheckedAnthropicUsageWithOpaque(
+	hasOpaqueMedia bool,
+	estimatedTotal int,
+	upstreamInput int,
+	cacheRead int,
+	cacheCreation int,
+	cacheCreation5m int,
+	cacheCreation1h int,
+) (AnthropicUsageCorrection, bool) {
+	if hasOpaqueMedia {
+		return AnthropicUsageCorrection{}, false
+	}
+	return SanityCheckedAnthropicUsageForRequest(
+		nil,
+		estimatedTotal,
+		upstreamInput,
+		cacheRead,
+		cacheCreation,
+		cacheCreation5m,
+		cacheCreation1h,
+	)
 }
 
 // SanityCheckedInputTokens 交叉验证上游回报的上下文规模，返回应当下发给客户端的 input_tokens。
@@ -131,15 +155,31 @@ func SanityCheckedAnthropicUsageForRequest(
 // 返回值按 Anthropic 语义给出（不含缓存部分），使 input + cached 之和回到真实规模，
 // 不与调用方保留的缓存字段重叠。
 func SanityCheckedInputTokens(estimatedTotal, upstreamInput, upstreamCached int) (int, bool) {
-	return SanityCheckedInputTokensForRequest(nil, estimatedTotal, upstreamInput, upstreamCached)
+	return sanityCheckedInputTokensCore(estimatedTotal, upstreamInput, upstreamCached)
+}
+
+// SanityCheckedInputTokensWithOpaque 复用调用方已知的不透明媒体标记，零额外请求扫描。
+func SanityCheckedInputTokensWithOpaque(hasOpaqueMedia bool, estimatedTotal, upstreamInput, upstreamCached int) (int, bool) {
+	if hasOpaqueMedia {
+		return 0, false
+	}
+	return sanityCheckedInputTokensCore(estimatedTotal, upstreamInput, upstreamCached)
 }
 
 // SanityCheckedInputTokensForRequest 与 SanityCheckedInputTokens 相同，
 // 但请求含图片/PDF/文件时直接信任上游 usage，避免把 base64 估算当成长文本覆盖客户端。
 func SanityCheckedInputTokensForRequest(requestBody []byte, estimatedTotal, upstreamInput, upstreamCached int) (int, bool) {
-	if RequestContainsOpaqueMedia(requestBody) {
+	corrected, needsCorrection := sanityCheckedInputTokensCore(estimatedTotal, upstreamInput, upstreamCached)
+	if !needsCorrection {
 		return 0, false
 	}
+	if len(requestBody) > 0 && RequestContainsOpaqueMedia(requestBody) {
+		return 0, false
+	}
+	return corrected, true
+}
+
+func sanityCheckedInputTokensCore(estimatedTotal, upstreamInput, upstreamCached int) (int, bool) {
 	if estimatedTotal <= 0 {
 		return 0, false
 	}

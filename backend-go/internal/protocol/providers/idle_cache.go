@@ -1,21 +1,25 @@
 package providers
 
 import (
-	"slices"
 	"sync"
 	"time"
 )
 
-type idleCacheEntry[V any] struct {
+type idleCacheEntry[K comparable, V any] struct {
+	key      K
 	value    V
 	size     int
 	accessed time.Time
+	prev     *idleCacheEntry[K, V]
+	next     *idleCacheEntry[K, V]
 }
 
 // idleCache is guarded by its owner's lock. Persistence and key policy stay with the owner.
+// 使用双向链表维护精确 LRU 顺序（head 为最久未访问，tail 为最新访问），所有插入/命中/淘汰均 O(1)。
 type idleCache[K comparable, V any] struct {
-	entries    map[K]idleCacheEntry[V]
-	order      []K
+	entries    map[K]*idleCacheEntry[K, V]
+	head       *idleCacheEntry[K, V]
+	tail       *idleCacheEntry[K, V]
 	maxEntries int
 	maxBytes   int
 	usedBytes  int
@@ -26,51 +30,81 @@ type idleCache[K comparable, V any] struct {
 }
 
 func newIdleCache[K comparable, V any](maxEntries, maxBytes int, ttl []time.Duration) idleCache[K, V] {
-	c := idleCache[K, V]{entries: make(map[K]idleCacheEntry[V]), maxEntries: maxEntries, maxBytes: maxBytes}
+	c := idleCache[K, V]{entries: make(map[K]*idleCacheEntry[K, V]), maxEntries: maxEntries, maxBytes: maxBytes}
 	if len(ttl) > 0 {
 		c.idleTTL = ttl[0]
 	}
 	return c
 }
 
-func (c *idleCache[K, V]) remember(key K, value V, size int, now time.Time) {
-	c.usedBytes += size - c.entries[key].size
-	c.entries[key] = idleCacheEntry[V]{value: value, size: size, accessed: now}
-	if i := slices.Index(c.order, key); i >= 0 {
-		copy(c.order[i:], c.order[i+1:])
-		c.order[len(c.order)-1] = key
-		return
+func (c *idleCache[K, V]) unlink(node *idleCacheEntry[K, V]) {
+	if node.prev != nil {
+		node.prev.next = node.next
+	} else {
+		c.head = node.next
 	}
-	c.order = append(c.order, key)
+	if node.next != nil {
+		node.next.prev = node.prev
+	} else {
+		c.tail = node.prev
+	}
+	node.prev = nil
+	node.next = nil
 }
 
-func (c *idleCache[K, V]) drop(key K) {
-	c.usedBytes -= c.entries[key].size
-	delete(c.entries, key)
+func (c *idleCache[K, V]) pushTail(node *idleCacheEntry[K, V]) {
+	node.prev = c.tail
+	node.next = nil
+	if c.tail != nil {
+		c.tail.next = node
+	} else {
+		c.head = node
+	}
+	c.tail = node
+}
+
+func (c *idleCache[K, V]) remember(key K, value V, size int, now time.Time) {
+	if node, exists := c.entries[key]; exists {
+		c.usedBytes += size - node.size
+		node.value = value
+		node.size = size
+		node.accessed = now
+		if node != c.tail {
+			c.unlink(node)
+			c.pushTail(node)
+		}
+		return
+	}
+	node := &idleCacheEntry[K, V]{key: key, value: value, size: size, accessed: now}
+	c.entries[key] = node
+	c.usedBytes += size
+	c.pushTail(node)
+}
+
+func (c *idleCache[K, V]) dropNode(node *idleCacheEntry[K, V]) {
+	c.usedBytes -= node.size
+	c.unlink(node)
+	delete(c.entries, node.key)
 }
 
 func (c *idleCache[K, V]) dropFirst() {
-	c.drop(c.order[0])
-	var zero K
-	c.order[0] = zero
-	c.order = c.order[1:]
+	if c.head != nil {
+		c.dropNode(c.head)
+	}
 }
 
 func (c *idleCache[K, V]) dropMatching(match func(K) bool) {
-	kept := c.order[:0]
-	for _, key := range c.order {
-		if match(key) {
-			c.drop(key)
-		} else {
-			kept = append(kept, key)
+	for node := c.head; node != nil; {
+		next := node.next
+		if match(node.key) {
+			c.dropNode(node)
 		}
+		node = next
 	}
-	clear(c.order[len(kept):])
-	c.order = kept
 }
 
 func (c *idleCache[K, V]) prune() (evicted int) {
-	for len(c.order) > 0 && (len(c.order) > c.maxEntries || c.usedBytes > c.maxBytes) {
+	for c.head != nil && (len(c.entries) > c.maxEntries || c.usedBytes > c.maxBytes) {
 		c.dropFirst()
 		evicted++
 	}
@@ -80,7 +114,7 @@ func (c *idleCache[K, V]) prune() (evicted int) {
 func (c *idleCache[K, V]) evictExpired(mu *sync.Mutex, now time.Time) {
 	if c.idleTTL > 0 {
 		cutoff := now.Add(-c.idleTTL)
-		for len(c.order) > 0 && !c.entries[c.order[0]].accessed.After(cutoff) {
+		for c.head != nil && !c.head.accessed.After(cutoff) {
 			c.dropFirst()
 		}
 	}
@@ -96,11 +130,11 @@ func (c *idleCache[K, V]) stop() {
 }
 
 func (c *idleCache[K, V]) schedule(mu *sync.Mutex) {
-	if c.idleTTL <= 0 || len(c.order) == 0 {
+	if c.idleTTL <= 0 || c.head == nil {
 		c.stop()
 		return
 	}
-	next := c.entries[c.order[0]].accessed.Add(c.idleTTL)
+	next := c.head.accessed.Add(c.idleTTL)
 	if c.idleTimer != nil && c.deadline.Equal(next) {
 		return
 	}

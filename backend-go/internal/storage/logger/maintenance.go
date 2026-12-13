@@ -211,18 +211,54 @@ func (s *Store) expireTrafficBodies(cutoff int64) (bool, int64, error) {
 	if err != nil {
 		return s.bodyCleanupFailure(ctx, batch, err)
 	}
-	for _, body := range bodies {
-		if _, err = tx.ExecContext(ctx, `UPDATE traffic_logs SET body = '', headers_json = '' WHERE id = ?`, body.id); err != nil {
+	if len(bodies) > 0 {
+		clearTrafficStmt, err := tx.PrepareContext(ctx, `UPDATE traffic_logs SET body = '', headers_json = '' WHERE id = ?`)
+		if err != nil {
 			return s.bodyCleanupFailure(ctx, batch, err)
 		}
-		if _, err = tx.ExecContext(ctx, `UPDATE traffic_body_state SET state = 'expired' WHERE traffic_id = ?`, body.id); err != nil {
+		defer func() { _ = clearTrafficStmt.Close() }()
+		expireStateStmt, err := tx.PrepareContext(ctx, `UPDATE traffic_body_state SET state = 'expired' WHERE traffic_id = ?`)
+		if err != nil {
 			return s.bodyCleanupFailure(ctx, batch, err)
 		}
-		if _, err = tx.ExecContext(ctx, `DELETE FROM traffic_body_refs WHERE traffic_id = ?`, body.id); err != nil {
-			return s.bodyCleanupFailure(ctx, batch, err)
-		}
-		if err = deleteUnreferencedBody(ctx, tx, body.hash); err != nil {
-			return s.bodyCleanupFailure(ctx, batch, err)
+		defer func() { _ = expireStateStmt.Close() }()
+		var delRefStmt, delBodyStmt *sql.Stmt
+		defer func() {
+			if delRefStmt != nil {
+				_ = delRefStmt.Close()
+			}
+			if delBodyStmt != nil {
+				_ = delBodyStmt.Close()
+			}
+		}()
+		for _, body := range bodies {
+			if _, err = clearTrafficStmt.ExecContext(ctx, body.id); err != nil {
+				return s.bodyCleanupFailure(ctx, batch, err)
+			}
+			if _, err = expireStateStmt.ExecContext(ctx, body.id); err != nil {
+				return s.bodyCleanupFailure(ctx, batch, err)
+			}
+			if body.hash == "" {
+				continue
+			}
+			if delRefStmt == nil {
+				delRefStmt, err = tx.PrepareContext(ctx, `DELETE FROM traffic_body_refs WHERE traffic_id = ?`)
+				if err != nil {
+					return s.bodyCleanupFailure(ctx, batch, err)
+				}
+			}
+			if _, err = delRefStmt.ExecContext(ctx, body.id); err != nil {
+				return s.bodyCleanupFailure(ctx, batch, err)
+			}
+			if delBodyStmt == nil {
+				delBodyStmt, err = tx.PrepareContext(ctx, deleteUnreferencedBodySQL)
+				if err != nil {
+					return s.bodyCleanupFailure(ctx, batch, err)
+				}
+			}
+			if err = deleteUnreferencedBodyStmt(ctx, delBodyStmt, body.hash); err != nil {
+				return s.bodyCleanupFailure(ctx, batch, err)
+			}
 		}
 	}
 	if err = tx.Commit(); err != nil {
@@ -233,15 +269,30 @@ func (s *Store) expireTrafficBodies(cutoff int64) (bool, int64, error) {
 	return len(bodies) == batch, int64(len(bodies)), nil
 }
 
-// deleteUnreferencedBody 删除不再被引用、也不是差分基准的正文行。删掉的是差分行时，
-// 它的基准可能随之失去最后一个依赖，接着按同一条件尝试删除基准；基准自身不是差分，最多两轮。
+const deleteUnreferencedBodySQL = `DELETE FROM traffic_bodies WHERE body_hash = ?
+	AND NOT EXISTS (SELECT 1 FROM traffic_body_refs WHERE body_hash = ?)
+	AND NOT EXISTS (SELECT 1 FROM traffic_bodies d WHERE d.base_hash = ?)
+	RETURNING base_hash`
+
+// deleteUnreferencedBody 删除不再被引用、也不是差分基准的正文行。
 func deleteUnreferencedBody(ctx context.Context, tx *sql.Tx, hash string) error {
+	if hash == "" {
+		return nil
+	}
+	stmt, err := tx.PrepareContext(ctx, deleteUnreferencedBodySQL)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = stmt.Close() }()
+	return deleteUnreferencedBodyStmt(ctx, stmt, hash)
+}
+
+// deleteUnreferencedBodyStmt 删除不再被引用、也不是差分基准的正文行。删掉的是差分行时，
+// 它的基准可能随之失去最后一个依赖，接着按同一条件尝试删除基准；基准自身不是差分，最多两轮。
+func deleteUnreferencedBodyStmt(ctx context.Context, stmt *sql.Stmt, hash string) error {
 	for hash != "" {
 		var base string
-		err := tx.QueryRowContext(ctx, `DELETE FROM traffic_bodies WHERE body_hash = ?
-			AND NOT EXISTS (SELECT 1 FROM traffic_body_refs WHERE body_hash = ?)
-			AND NOT EXISTS (SELECT 1 FROM traffic_bodies d WHERE d.base_hash = ?)
-			RETURNING base_hash`, hash, hash, hash).Scan(&base)
+		err := stmt.QueryRowContext(ctx, hash, hash, hash).Scan(&base)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}

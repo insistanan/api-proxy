@@ -2,7 +2,6 @@ package metrics
 
 import (
 	"log"
-	"math"
 	"slices"
 	"strings"
 	"sync"
@@ -19,12 +18,29 @@ type PerformanceProfile struct {
 	credentialDigest   string
 	AvgErrorRecoveryMs float64 `json:"avgErrorRecoveryMs"`
 
-	// 原始采样数据（用于计算百分位）
+	// 原始采样数据（用于计算百分位；满窗后按环形游标原地覆写，避免切片搬移与重分配）
 	ttfbSamples         []float64   // TTFB 采样（保留最近1000个）
 	responseTimeSamples []float64   // 响应时间采样
 	tokenSpeedSamples   []float64   // Token 速度采样
 	tpsTimestamps       []time.Time // TPS 计算用的时间戳（最近1分钟）
-	recentResults       []bool      // 最近100次请求结果（用于计算最近成功率）
+	tpsHead             int
+	recentResults       []bool // 最近100次请求结果（用于计算最近成功率）
+
+	// 环形窗口游标与增量统计状态（惰性初始化，兼容测试直接填充切片）
+	ttfbPos        int
+	ttfbSum        float64
+	ttfbInit       bool
+	respPos        int
+	respSum        float64
+	respInit       bool
+	latencyDirty   bool
+	sortScratch    []float64
+	speedPos       int
+	speedSum       float64
+	speedInit      bool
+	recentPos      int
+	recentFailures int
+	recentInit     bool
 
 	// 统计窗口
 	sampleWindowSize int // 采样窗口大小（默认1000）
@@ -113,23 +129,45 @@ func normalizeModel(model string) string {
 	return strings.TrimSpace(model)
 }
 
+// generateProfileKeyAndCreds 生成画像键与凭据摘要，避免创建画像时重复计算凭据哈希。
+func generateProfileKeyAndCreds(baseURL string, apiKeys []string, model string, identity ProfileIdentity) (string, string) {
+	creds := ProfileCredentials(apiKeys)
+	parts := [5]string{identity.Kind, identity.ID, baseURL, normalizeModel(model), creds}
+	var stack [512]byte
+	if buf, ok := appendSimpleJSONStringArray(stack[:0], parts[:]); ok {
+		return string(buf), creds
+	}
+	// 用 JSON 字符串数组编码，字段边界不会被 URL/模型中的分隔符混淆。
+	return string(codec.MustMarshal(parts[:])), creds
+}
+
 // generateProfileKey 生成画像键（包含模型与渠道维度）
 func generateProfileKey(baseURL string, apiKeys []string, model string, identity ProfileIdentity) string {
-	// 用 JSON 字符串数组编码，字段边界不会被 URL/模型中的分隔符混淆。
-	return string(codec.MustMarshal([]string{identity.Kind, identity.ID, baseURL, normalizeModel(model), ProfileCredentials(apiKeys)}))
+	key, _ := generateProfileKeyAndCreds(baseURL, apiKeys, model, identity)
+	return key
 }
 
 // GetOrCreateProfile 获取或创建性能画像（模型级别）
 func (pm *ProfileManager) GetOrCreateProfile(baseURL string, apiKeys []string, model string, identity ProfileIdentity) *PerformanceProfile {
-	key := generateProfileKey(baseURL, apiKeys, model, identity)
+	key, creds := generateProfileKeyAndCreds(baseURL, apiKeys, model, identity)
+
+	pm.mu.RLock()
+	profile, exists := pm.profiles[key]
+	pm.mu.RUnlock()
+	if exists {
+		profile.mu.Lock()
+		profile.lastUsed = time.Now()
+		profile.ChannelIdx, profile.Identity = identity.Index, identity
+		profile.mu.Unlock()
+		return profile
+	}
 
 	pm.mu.Lock()
 	defer pm.mu.Unlock()
-	return pm.getOrCreateLocked(baseURL, apiKeys, model, identity, key)
+	return pm.getOrCreateLocked(baseURL, creds, model, identity, key)
 }
 
-func (pm *ProfileManager) getOrCreateLocked(baseURL string, apiKeys []string, model string, identity ProfileIdentity, key string) *PerformanceProfile {
-
+func (pm *ProfileManager) getOrCreateLocked(baseURL string, creds string, model string, identity ProfileIdentity, key string) *PerformanceProfile {
 	if profile, exists := pm.profiles[key]; exists {
 		profile.mu.Lock()
 		profile.lastUsed = time.Now()
@@ -155,14 +193,9 @@ func (pm *ProfileManager) getOrCreateLocked(baseURL string, apiKeys []string, mo
 			BaseURL: baseURL, Model: normalizedModel, Identity: identity, ChannelIdx: identity.Index,
 			HealthScore: 80, PerformanceTier: "A", SuccessRate: 100, RecentSuccessRate: 100,
 		},
-		lastUsed:            time.Now(),
-		credentialDigest:    ProfileCredentials(apiKeys),
-		sampleWindowSize:    1000,
-		ttfbSamples:         make([]float64, 0, 1000),
-		responseTimeSamples: make([]float64, 0, 1000),
-		tokenSpeedSamples:   make([]float64, 0, 1000),
-		tpsTimestamps:       make([]time.Time, 0, 100),
-		recentResults:       make([]bool, 0, 100),
+		lastUsed:         time.Now(),
+		credentialDigest: creds,
+		sampleWindowSize: 1000,
 	}
 
 	pm.profiles[key] = profile
@@ -210,17 +243,50 @@ func (p *PerformanceProfile) Snapshot() PerformanceSnapshotView {
 		return PerformanceSnapshotView{}
 	}
 	p.mu.RLock()
-	defer p.mu.RUnlock()
+	if !p.latencyDirty {
+		view := p.PerformanceSnapshotView
+		p.mu.RUnlock()
+		return view
+	}
+	p.mu.RUnlock()
 
-	return p.PerformanceSnapshotView
+	p.mu.Lock()
+	p.refreshLatencyPercentilesLocked()
+	view := p.PerformanceSnapshotView
+	p.mu.Unlock()
+	return view
+}
+
+func (p *PerformanceProfile) refreshLatencyPercentilesLocked() {
+	if !p.latencyDirty {
+		return
+	}
+	p.latencyDirty = false
+	n := len(p.responseTimeSamples)
+	if n == 0 {
+		p.P50Latency, p.P95Latency, p.P99Latency = 0, 0, 0
+		return
+	}
+	if cap(p.sortScratch) < n {
+		p.sortScratch = make([]float64, n)
+	}
+	sorted := p.sortScratch[:n]
+	copy(sorted, p.responseTimeSamples)
+	slices.Sort(sorted)
+	p.P50Latency = sorted[int(float64(n)*0.50)]
+	p.P95Latency = sorted[int(float64(n)*0.95)]
+	p.P99Latency = sorted[int(float64(n)*0.99)]
 }
 
 // StartRequest 开始追踪请求
 func (pm *ProfileManager) StartRequest(baseURL string, apiKeys []string, model string, identity ProfileIdentity, requestID uint64) {
+	key, creds := generateProfileKeyAndCreds(baseURL, apiKeys, model, identity)
+	now := time.Now()
+
 	pm.mu.Lock()
-	defer pm.mu.Unlock()
-	profile := pm.getOrCreateLocked(baseURL, apiKeys, model, identity, generateProfileKey(baseURL, apiKeys, model, identity))
+	profile := pm.getOrCreateLocked(baseURL, creds, model, identity, key)
 	if profile == nil {
+		pm.mu.Unlock()
 		return
 	}
 
@@ -233,8 +299,9 @@ func (pm *ProfileManager) StartRequest(baseURL string, apiKeys []string, model s
 	pm.activeSnapshots[requestID] = &PerformanceSnapshot{
 		profile:   profile,
 		RequestID: requestID,
-		StartTime: time.Now(),
+		StartTime: now,
 	}
+	pm.mu.Unlock()
 }
 
 // RecordFirstByte 记录首字节时间
@@ -280,13 +347,6 @@ func (pm *ProfileManager) EndRequestWithOutcome(requestID uint64, outcome Reques
 	}
 	profile := snapshot.profile
 
-	// 减少活跃计数
-	profile.mu.Lock()
-	if profile.ActiveRequests > 0 {
-		profile.ActiveRequests--
-	}
-	profile.mu.Unlock()
-
 	// 完善快照数据
 	now := time.Now()
 	snapshot.EndTime = &now
@@ -300,226 +360,12 @@ func (pm *ProfileManager) EndRequestWithOutcome(requestID uint64, outcome Reques
 		snapshot.TokenSpeed = float64(outputTokens) / durationSec
 	}
 
-	// 更新性能画像
-	pm.updateProfileWithSnapshot(profile, snapshot, outcome)
-}
-
-// updateProfileWithSnapshot 用快照数据更新画像
-func (pm *ProfileManager) updateProfileWithSnapshot(profile *PerformanceProfile, snapshot *PerformanceSnapshot, outcome RequestOutcome) {
-	profile.mu.Lock()
-	defer profile.mu.Unlock()
-
-	now := time.Now()
-
-	// 更新 TPS
-	profile.tpsTimestamps = append(profile.tpsTimestamps, now)
-	// 只保留最近1分钟的时间戳
-	cutoff := now.Add(-1 * time.Minute)
-	validIdx := 0
-	for i, ts := range profile.tpsTimestamps {
-		if ts.After(cutoff) {
-			validIdx = i
-			break
-		}
-	}
-	profile.tpsTimestamps = profile.tpsTimestamps[validIdx:]
-
-	// 计算 TPS
-	if len(profile.tpsTimestamps) > 0 {
-		duration := now.Sub(profile.tpsTimestamps[0]).Seconds()
-		if duration > 0 {
-			tps := float64(len(profile.tpsTimestamps)) / duration
-			profile.RecentTPS = tps
-			profile.LastTPSUpdate = now
-
-			// 更新峰值
-			if tps > profile.Peak1MinTPS {
-				profile.Peak1MinTPS = tps
-			}
-			if tps > profile.Peak5MinTPS {
-				profile.Peak5MinTPS = tps
-			}
-		}
-	}
-
-	if outcome != RequestOutcomeNeutral {
-		// 更新成功率（最近100次）
-		profile.recentResults = append(profile.recentResults, snapshot.Success)
-		if len(profile.recentResults) > 100 {
-			profile.recentResults = profile.recentResults[1:]
-		}
-		recentSuccessCount := len(profile.recentResults) - countFailures(profile.recentResults)
-		profile.RecentSuccessRate = float64(recentSuccessCount) / float64(len(profile.recentResults)) * 100
-	}
-
-	// 更新延迟指标（只记录成功的请求）
-	if outcome == RequestOutcomeSuccess {
-		// TTFB
-		if snapshot.TTFBMs > 0 {
-			profile.ttfbSamples = appendProfileSample(profile.ttfbSamples, snapshot.TTFBMs, profile.sampleWindowSize)
-			profile.AvgTTFB = calculateAverage(profile.ttfbSamples)
-		}
-
-		if snapshot.TotalDurationMs > 0 {
-			profile.responseTimeSamples = appendProfileSample(profile.responseTimeSamples, snapshot.TotalDurationMs, profile.sampleWindowSize)
-			profile.AvgResponseTime = calculateAverage(profile.responseTimeSamples)
-			profile.P50Latency, profile.P95Latency, profile.P99Latency = latencyPercentiles(profile.responseTimeSamples)
-		}
-
-		if snapshot.TokenSpeed > 0 {
-			profile.tokenSpeedSamples = appendProfileSample(profile.tokenSpeedSamples, snapshot.TokenSpeed, profile.sampleWindowSize)
-			profile.AvgTokenSpeed = calculateAverage(profile.tokenSpeedSamples)
-			profile.MinTokenSpeed = slices.Min(profile.tokenSpeedSamples)
-			profile.MaxTokenSpeed = slices.Max(profile.tokenSpeedSamples)
-		}
-	}
-}
-
-// backgroundScoreUpdater 后台定期更新健康评分
-func (pm *ProfileManager) backgroundScoreUpdater() {
-	defer close(pm.doneCh)
-	ticker := time.NewTicker(5 * time.Second)
-	defer ticker.Stop()
-	lastUpdate := time.Now()
-
-	for {
-		select {
-		case <-pm.stopCh:
-			return
-		case now := <-ticker.C:
-			if now.Sub(lastUpdate) >= pm.updateInterval() {
-				pm.updateAllScores()
-				lastUpdate = now
-			}
-		}
-	}
-}
-
-// updateAllScores 更新所有渠道的健康评分
-func (pm *ProfileManager) updateAllScores() {
-	pm.mu.Lock()
-	pm.pruneLocked(time.Now(), false)
-	profiles := make([]*PerformanceProfile, 0, len(pm.profiles))
-	for _, p := range pm.profiles {
-		profiles = append(profiles, p)
-	}
-	pm.mu.Unlock()
-
-	for _, profile := range profiles {
-		pm.calculateHealthScore(profile)
-	}
-}
-
-// calculateHealthScore 计算健康评分（0-100）
-func (pm *ProfileManager) calculateHealthScore(profile *PerformanceProfile) {
-	profile.mu.Lock()
-	defer profile.mu.Unlock()
-
-	now := time.Now()
-
-	// 成功率 40%，延迟 30%，生成速度与吞吐量各 15%；无样本时给中性分。
-	// 保持延迟子项先相加的顺序，避免改变浮点舍入。
-	score := profile.RecentSuccessRate*0.4 +
-		(latencyScore(profile.AvgTTFB, 500, 1000, 2000) + latencyScore(profile.P95Latency, 2000, 5000, 10000)) +
-		throughputScore(profile.AvgTokenSpeed, 10, 30, 50) +
-		throughputScore(profile.RecentTPS, 1, 5, 10)
-
-	// 惩罚因子：活跃请求过多时降分
-	if profile.ActiveRequests > 20 {
-		overloadPenalty := math.Min(20.0, float64(profile.ActiveRequests-20)*0.5)
-		score -= overloadPenalty
-	}
-
-	// 确保分数在 0-100 范围内
-	score = math.Max(0, math.Min(100, score))
-
-	profile.HealthScore = score
-	profile.LastScoreUpdate = now
-
-	// 自动分级
-	profile.PerformanceTier = calculateTierFromScore(score)
-}
-
-func latencyScore(value, low, middle, high float64) float64 {
-	switch {
-	case !(value > 0):
-		return 10
-	case value < low:
-		return 15
-	case value < middle:
-		return 15 - (value-low)/(middle-low)*5
-	case value < high:
-		return 10 - (value-middle)/(high-middle)*5
-	default:
-		return math.Max(0, 5-(value-high)/(high-middle))
-	}
-}
-
-func throughputScore(value, low, middle, high float64) float64 {
-	switch {
-	case !(value > 0):
-		return 8
-	case value >= high:
-		return 15
-	case value >= middle:
-		return 10 + (value-middle)/(high-middle)*5
-	case value >= low:
-		return 5 + (value-low)/(middle-low)*5
-	default:
-		return value / low * 5
-	}
-}
-
-func calculateTierFromScore(score float64) string {
-	switch {
-	case score >= 90:
-		return "S"
-	case score >= 75:
-		return "A"
-	case score >= 60:
-		return "B"
-	case score >= 40:
-		return "C"
-	default:
-		return "D"
-	}
+	// 在同一次加锁中递减活跃计数并更新性能画像
+	pm.updateProfileLockedWithActiveDec(profile, snapshot, outcome, now, true)
 }
 
 // Stop 停止并等待后台评分退出；并发或重复调用共享同一次关闭。
 func (pm *ProfileManager) Stop() {
 	pm.stopOnce.Do(func() { close(pm.stopCh) })
 	<-pm.doneCh
-}
-
-// ============== 统计辅助函数 ==============
-
-func calculateAverage(samples []float64) float64 {
-	if len(samples) == 0 {
-		return 0
-	}
-	sum := 0.0
-	for _, v := range samples {
-		sum += v
-	}
-	return sum / float64(len(samples))
-}
-
-func appendProfileSample(samples []float64, value float64, maximum int) []float64 {
-	samples = append(samples, value)
-	if len(samples) > maximum {
-		samples = samples[1:]
-	}
-	return samples
-}
-
-// latencyPercentiles 共用一份排序副本，不改变按请求时间排列的采样窗口。
-func latencyPercentiles(samples []float64) (p50, p95, p99 float64) {
-	if len(samples) == 0 {
-		return 0, 0, 0
-	}
-	sorted := slices.Clone(samples)
-	slices.Sort(sorted)
-	return sorted[int(float64(len(sorted))*0.50)],
-		sorted[int(float64(len(sorted))*0.95)],
-		sorted[int(float64(len(sorted))*0.99)]
 }

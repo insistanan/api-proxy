@@ -42,9 +42,8 @@ func (m *MetricsManager) IsChannelHealthyWithKeys(baseURL string, activeKeys []s
 	minRequests := max(3, m.windowSize/2)
 
 	for _, apiKey := range activeKeys {
-		metricsKey := generateMetricsKey(baseURL, apiKey, channelIndex)
-		metrics, exists := m.keyMetrics[metricsKey]
-		if !exists || len(metrics.recentResults) < minRequests {
+		metrics := m.lookupKeyLocked(baseURL, apiKey, channelIndex)
+		if metrics == nil || len(metrics.recentResults) < minRequests {
 			continue
 		}
 
@@ -99,8 +98,7 @@ func (m *MetricsManager) ResetKeyFailureState(baseURL, apiKey string, channelInd
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	metricsKey := generateMetricsKey(baseURL, apiKey, channelIndex)
-	if metrics, exists := m.keyMetrics[metricsKey]; exists {
+	if metrics := m.lookupKeyLocked(baseURL, apiKey, channelIndex); metrics != nil {
 		metrics.ConsecutiveFailures = 0
 		metrics.recentResults = make([]bool, 0, m.windowSize)
 		metrics.CircuitBrokenAt = nil
@@ -128,6 +126,7 @@ func (m *MetricsManager) DeleteKeysForChannel(baseURLs, apiKeys []string, channe
 
 	for _, baseURL := range baseURLs {
 		for _, apiKey := range apiKeys {
+			delete(m.keyByTuple, keyLookup{baseURL: baseURL, apiKey: apiKey, channelIndex: channelIndex})
 			metricsKey := generateMetricsKey(baseURL, apiKey, channelIndex)
 			allKeys = append(allKeys, metricsKey)
 			if _, exists := m.keyMetrics[metricsKey]; exists {
@@ -218,6 +217,7 @@ func (m *MetricsManager) cleanupStaleKeys() {
 	now := time.Now()
 	staleThreshold := 48 * time.Hour
 	var removed []string
+	var removedSet map[*KeyMetrics]struct{}
 
 	for key, metrics := range m.keyMetrics {
 		// 判断最后活动时间
@@ -233,6 +233,17 @@ func (m *MetricsManager) cleanupStaleKeys() {
 		if lastActivity.IsZero() || now.Sub(lastActivity) > staleThreshold {
 			delete(m.keyMetrics, key)
 			removed = append(removed, metrics.KeyMask)
+			if removedSet == nil {
+				removedSet = make(map[*KeyMetrics]struct{})
+			}
+			removedSet[metrics] = struct{}{}
+		}
+	}
+	if len(removedSet) > 0 {
+		for tuple, metrics := range m.keyByTuple {
+			if _, dropped := removedSet[metrics]; dropped {
+				delete(m.keyByTuple, tuple)
+			}
 		}
 	}
 
@@ -265,9 +276,8 @@ func (m *MetricsManager) ShouldSuspendKey(baseURL, apiKey string, channelIndex i
 		return false
 	}
 
-	metricsKey := generateMetricsKey(baseURL, apiKey, channelIndex)
-	metrics, exists := m.keyMetrics[metricsKey]
-	if !exists {
+	metrics := m.lookupKeyLocked(baseURL, apiKey, channelIndex)
+	if metrics == nil {
 		return false
 	}
 

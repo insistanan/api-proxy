@@ -71,6 +71,7 @@ func SendRequest(req *http.Request, upstream *config.UpstreamConfig, envCfg *con
 		StreamIdleTimeout:        streamIdleTimeout,
 		StreamContentIdleTimeout: time.Duration(settings.StreamContentIdleTimeout) * time.Second,
 		StreamLabel:              apiType,
+		HeadersPrepared:          true,
 	})
 	trace.record(req, resp, apiType, proxyURL != "")
 	if err != nil {

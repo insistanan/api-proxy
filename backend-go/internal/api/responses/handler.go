@@ -211,12 +211,16 @@ func handleSuccess(
 	if err != nil {
 		return &metricsUsage, fmt.Errorf("序列化 Responses 响应失败: %w", err)
 	}
-	responseBody, err = pipeline.RunAttachedPostResponseHooks(c.Request.Context(), common.SafetyContext(c), responseBody, resp)
+	checkedBody, err := pipeline.RunAttachedPostResponseHooks(c.Request.Context(), common.SafetyContext(c), responseBody, resp)
 	if err != nil {
 		return &metricsUsage, err
 	}
-	if err := json.Unmarshal(responseBody, responsesResp); err != nil {
-		return &metricsUsage, fmt.Errorf("解析已还原 Responses 响应失败: %w", err)
+	// 后置 Hook 未改写正文时跳过整包反序列化，直接复用已有结构体。
+	bodyChanged := len(checkedBody) != len(responseBody) || (len(checkedBody) > 0 && &checkedBody[0] != &responseBody[0])
+	if bodyChanged {
+		if err := json.Unmarshal(checkedBody, responsesResp); err != nil {
+			return &metricsUsage, fmt.Errorf("解析已还原 Responses 响应失败: %w", err)
+		}
 	}
 	if originalReq != nil {
 		historyOutput, err := respitems.ResponsesHistoryOutput(responsesResp.Output, responsesResp.Status == "incomplete")

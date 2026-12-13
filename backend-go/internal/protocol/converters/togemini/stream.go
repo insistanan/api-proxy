@@ -14,14 +14,15 @@ import (
 // Stream 只处理协议事件，不持有 HTTP、取消或安全管线状态。
 // Feed 返回内容和用量，Final 在调用方完成安全交付后提供唯一终态。
 type Stream struct {
-	protocol    string
-	tools       StreamTools
-	responses   *responsesStreamState
-	usageFields map[string]json.RawMessage
-	usage       *types.Usage
-	stopReason  string
-	messageSeen bool
-	terminated  bool
+	protocol      string
+	tools         StreamTools
+	responses     *responsesStreamState
+	firstUsageRaw string
+	usageFields   map[string]json.RawMessage
+	usage         *types.Usage
+	stopReason    string
+	messageSeen   bool
+	terminated    bool
 }
 
 func NewStream(protocol string) (*Stream, error) {
@@ -57,11 +58,11 @@ func (s *Stream) Feed(payload []byte) ([]types.GeminiStreamChunk, error) {
 	}
 	switch s.protocol {
 	case "claude":
-		return s.feedClaude(root, payload)
+		return s.feedClaude(root)
 	case "responses":
 		return s.feedResponses(root, payload)
 	default:
-		return s.feedChat(root, payload)
+		return s.feedChat(root)
 	}
 }
 
@@ -102,13 +103,28 @@ func (s *Stream) updateUsage(raw gjson.Result) (*types.GeminiUsageMetadata, erro
 	if !raw.IsObject() {
 		return nil, fmt.Errorf("上游 usage 必须是对象")
 	}
+	// 单次 usage 块（Chat/Responses 常见路径）直接解析原始片段，避免 map 构建与二次编码。
+	if s.usageFields == nil && s.firstUsageRaw == "" {
+		usage, err := tokenusage.ParseJSONUsage([]byte(raw.Raw))
+		if err != nil {
+			return nil, err
+		}
+		s.firstUsageRaw = raw.Raw
+		s.usage = usage
+		return geminiUsage(s.usage), nil
+	}
 	if s.usageFields == nil {
-		s.usageFields = make(map[string]json.RawMessage)
+		s.usageFields = make(map[string]json.RawMessage, 8)
+		gjson.Parse(s.firstUsageRaw).ForEach(func(key, value gjson.Result) bool {
+			s.usageFields[key.String()] = json.RawMessage(value.Raw)
+			return true
+		})
 	}
 	// Claude message_delta 只携带变更的用量字段，保留 message_start 的输入和缓存量。
-	for key, value := range raw.Map() {
-		s.usageFields[key] = json.RawMessage(value.Raw)
-	}
+	raw.ForEach(func(key, value gjson.Result) bool {
+		s.usageFields[key.String()] = json.RawMessage(value.Raw)
+		return true
+	})
 	encoded, err := json.Marshal(s.usageFields)
 	if err != nil {
 		return nil, err

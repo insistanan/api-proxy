@@ -12,7 +12,11 @@ import (
 // MaxCacheBreakpoints 是 Anthropic / Bedrock Prompt Caching 允许的最大断点数。
 const MaxCacheBreakpoints = 4
 
-var ephemeralCacheControlRaw = []byte(`{"type":"ephemeral"}`)
+var (
+	ephemeralCacheControlRaw = []byte(`{"type":"ephemeral"}`)
+	cacheControlNeedle       = []byte("cache_control")
+	unicodeEscapeNeedle      = []byte(`\u`)
+)
 
 // InjectionStats 记录断点注入的结果与详情。
 type InjectionStats struct {
@@ -24,8 +28,16 @@ type InjectionStats struct {
 	InjectedPriorUserMsg bool
 }
 
-func makeCacheControl() map[string]string {
-	return map[string]string{"type": "ephemeral"}
+// buildEphemeralTextBlockArrayRaw 直接拼装单元素文本块数组，复用原始 JSON 字符串字面量，
+// 避免经 map/slice 走反射 JSON 编码。
+func buildEphemeralTextBlockArrayRaw(rawTextLiteral string) []byte {
+	const prefix = `[{"type":"text","text":`
+	const suffix = `,"cache_control":{"type":"ephemeral"}}]`
+	out := make([]byte, 0, len(prefix)+len(rawTextLiteral)+len(suffix))
+	out = append(out, prefix...)
+	out = append(out, rawTextLiteral...)
+	out = append(out, suffix...)
+	return out
 }
 
 // InjectPromptCacheBreakpoints 在请求体关键位置智能注入 cache_control: {"type": "ephemeral"} 断点：
@@ -37,29 +49,30 @@ func makeCacheControl() map[string]string {
 // 若请求体已有断点 >= 4 则原样返回，保留调用方自主设定的断点。
 func InjectPromptCacheBreakpoints(requestBodyBytes []byte) ([]byte, bool, InjectionStats) {
 	var stats InjectionStats
-	if len(requestBodyBytes) == 0 || !gjson.ValidBytes(requestBodyBytes) {
+	if len(requestBodyBytes) == 0 {
 		return requestBodyBytes, false, stats
 	}
-	root := gjson.ParseBytes(requestBodyBytes)
-	if !root.IsObject() {
+	editor, err := codec.ParseRawObject(requestBodyBytes)
+	if err != nil {
 		return requestBodyBytes, false, stats
 	}
 
-	toolsVal := lastTopLevelField(root, "tools")
-	systemVal := lastTopLevelField(root, "system")
-	messagesVal := lastTopLevelField(root, "messages")
+	toolsVal, _ := editor.Get("tools")
+	systemVal, _ := editor.Get("system")
+	messagesVal, _ := editor.Get("messages")
 
-	stats.ExistingCount = countExistingBreakpointsGJSON(toolsVal, systemVal, messagesVal)
-	if stats.ExistingCount >= MaxCacheBreakpoints {
-		return requestBodyBytes, false, stats
+	if bytes.Contains(requestBodyBytes, cacheControlNeedle) || bytes.Contains(requestBodyBytes, unicodeEscapeNeedle) {
+		stats.ExistingCount = countExistingBreakpointsGJSON(toolsVal, systemVal, messagesVal)
+		if stats.ExistingCount >= MaxCacheBreakpoints {
+			return requestBodyBytes, false, stats
+		}
 	}
 
 	budget := MaxCacheBreakpoints - stats.ExistingCount
-	overrides := make(map[string][]byte, 3)
 
 	if budget > 0 {
 		if updated, ok := injectToolsBreakpointRaw(toolsVal); ok {
-			overrides["tools"] = updated
+			editor.SetRaw("tools", updated)
 			budget--
 			stats.InjectedCount++
 			stats.InjectedTools = true
@@ -67,20 +80,21 @@ func InjectPromptCacheBreakpoints(requestBodyBytes []byte) ([]byte, bool, Inject
 	}
 	if budget > 0 {
 		if updated, ok := injectSystemBreakpointRaw(systemVal); ok {
-			overrides["system"] = updated
+			editor.SetRaw("system", updated)
 			budget--
 			stats.InjectedCount++
 			stats.InjectedSystem = true
 		}
 	}
 
-	msgOverrides := make(map[int][]byte, 2)
+	var msgOverrides map[int][]byte
 	injectedLatestIdx := -1
 	var msgElems []gjson.Result
 	if budget > 0 && messagesVal.IsArray() {
 		msgElems = messagesVal.Array()
 		for i := len(msgElems) - 1; i >= 0; i-- {
 			if updated, ok := injectMessageBreakpointRaw(msgElems[i]); ok {
+				msgOverrides = make(map[int][]byte, 2)
 				msgOverrides[i] = updated
 				injectedLatestIdx = i
 				budget--
@@ -100,6 +114,9 @@ func InjectPromptCacheBreakpoints(requestBodyBytes []byte) ([]byte, bool, Inject
 			if userCount == 2 {
 				if i != injectedLatestIdx {
 					if updated, ok := injectMessageBreakpointRaw(msgElems[i]); ok {
+						if msgOverrides == nil {
+							msgOverrides = make(map[int][]byte, 1)
+						}
 						msgOverrides[i] = updated
 						stats.InjectedCount++
 						stats.InjectedPriorUserMsg = true
@@ -110,25 +127,14 @@ func InjectPromptCacheBreakpoints(requestBodyBytes []byte) ([]byte, bool, Inject
 		}
 	}
 	if len(msgOverrides) > 0 {
-		overrides["messages"] = rebuildArrayRaw(msgElems, msgOverrides)
+		editor.SetRaw("messages", rebuildArrayRaw(msgElems, msgOverrides))
 	}
 
-	if len(overrides) == 0 {
+	if !editor.Modified() {
 		return requestBodyBytes, false, stats
 	}
 
-	return rebuildObjectRaw(root, overrides, len(requestBodyBytes)+256), true, stats
-}
-
-func lastTopLevelField(root gjson.Result, target string) gjson.Result {
-	var found gjson.Result
-	root.ForEach(func(key, value gjson.Result) bool {
-		if key.String() == target {
-			found = value
-		}
-		return true
-	})
-	return found
+	return editor.Bytes(), true, stats
 }
 
 func countExistingBreakpointsGJSON(toolsVal, systemVal, messagesVal gjson.Result) int {
@@ -183,17 +189,7 @@ func injectSystemBreakpointRaw(systemVal gjson.Result) ([]byte, bool) {
 		if systemVal.Str == "" {
 			return nil, false
 		}
-		encoded, err := codec.MarshalJSONNoEscape([]interface{}{
-			map[string]interface{}{
-				"type":          "text",
-				"text":          systemVal.Str,
-				"cache_control": makeCacheControl(),
-			},
-		})
-		if err != nil {
-			return nil, false
-		}
-		return encoded, true
+		return buildEphemeralTextBlockArrayRaw(systemVal.Raw), true
 	}
 	return injectToolsBreakpointRaw(systemVal)
 }
@@ -207,16 +203,7 @@ func injectMessageBreakpointRaw(msg gjson.Result) ([]byte, bool) {
 		return nil, false
 	}
 	if content.Type == gjson.String {
-		blocks, err := codec.MarshalJSONNoEscape([]interface{}{
-			map[string]interface{}{
-				"type":          "text",
-				"text":          content.Str,
-				"cache_control": makeCacheControl(),
-			},
-		})
-		if err != nil {
-			return nil, false
-		}
+		blocks := buildEphemeralTextBlockArrayRaw(content.Raw)
 		updated, err := sjson.SetRawBytes([]byte(msg.Raw), "content", blocks)
 		if err != nil {
 			return nil, false
@@ -274,44 +261,5 @@ func rebuildArrayRaw(elems []gjson.Result, overrides map[int][]byte) []byte {
 		}
 	}
 	buf.WriteByte(']')
-	return buf.Bytes()
-}
-
-func rebuildObjectRaw(root gjson.Result, overrides map[string][]byte, estimatedSize int) []byte {
-	type rawField struct {
-		key    string
-		rawKey string
-		raw    string
-	}
-	order := make([]rawField, 0, 16)
-	indexByKey := make(map[string]int, 16)
-	root.ForEach(func(key, value gjson.Result) bool {
-		k := key.String()
-		if idx, exists := indexByKey[k]; exists {
-			order[idx].raw = value.Raw
-		} else {
-			indexByKey[k] = len(order)
-			order = append(order, rawField{key: k, rawKey: key.Raw, raw: value.Raw})
-		}
-		return true
-	})
-
-	var buf bytes.Buffer
-	buf.Grow(estimatedSize)
-	buf.WriteByte('{')
-	for i, field := range order {
-		if i > 0 {
-			buf.WriteByte(',')
-		}
-		// 字段均来自已验证的 JSON 对象，直接保留原始键及其转义。
-		buf.WriteString(field.rawKey)
-		buf.WriteByte(':')
-		if rep, ok := overrides[field.key]; ok {
-			buf.Write(rep)
-		} else {
-			buf.WriteString(field.raw)
-		}
-	}
-	buf.WriteByte('}')
 	return buf.Bytes()
 }

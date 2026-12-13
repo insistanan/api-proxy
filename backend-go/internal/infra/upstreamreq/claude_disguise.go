@@ -1,6 +1,7 @@
 package upstreamreq
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -8,6 +9,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/tidwall/gjson"
 	"insistanan/api-proxy/internal/protocol/codec"
 )
 
@@ -71,88 +73,129 @@ func mergeClaudeCodeBetaHeaders(existingHeaderValues []string) string {
 
 // ApplyClaudeCodeBodyDisguise 补齐严格 Claude Code 网关用于识别客户端的请求体特征。
 // 原有 system 和 metadata 内容会被保留，仅在缺少计费标记或合法 user_id 时补充。
+// 仅按需读取并局部改写顶层 system/metadata，不反序列化 messages 和 tools。
 func ApplyClaudeCodeBodyDisguise(bodyBytes []byte, sessionID string) []byte {
 	if len(bodyBytes) == 0 {
 		return bodyBytes
 	}
-
-	decoder := json.NewDecoder(strings.NewReader(string(bodyBytes)))
-	decoder.UseNumber()
-
-	var requestPayload map[string]interface{}
-	if err := decoder.Decode(&requestPayload); err != nil || requestPayload == nil {
-		return bodyBytes
-	}
-
-	if sessionID == "" {
-		sessionID = fallbackDisguiseSessionID
-	}
-
-	ensureClaudeCodeBillingSystemBlock(requestPayload)
-	ensureClaudeCodeMetadataUserID(requestPayload, sessionID)
-
-	modifiedBodyBytes, err := codec.MarshalJSONNoEscape(requestPayload)
+	editor, err := codec.ParseRawObject(bodyBytes)
 	if err != nil {
 		return bodyBytes
 	}
-
-	return modifiedBodyBytes
+	ApplyClaudeCodeBodyDisguiseEditor(editor, sessionID)
+	return editor.Bytes()
 }
 
-func ensureClaudeCodeBillingSystemBlock(requestPayload map[string]interface{}) {
-	existingSystemValue := requestPayload["system"]
-	if hasClaudeCodeBillingSystemBlock(existingSystemValue) {
+// ApplyClaudeCodeBodyDisguiseEditor 在已解析的顶层 RawObjectEditor 上原地应用 Claude Code 伪装。
+func ApplyClaudeCodeBodyDisguiseEditor(editor *codec.RawObjectEditor, sessionID string) {
+	if editor == nil {
+		return
+	}
+	if sessionID == "" {
+		sessionID = fallbackDisguiseSessionID
+	}
+	ensureClaudeCodeBillingSystemBlockEditor(editor)
+	ensureClaudeCodeMetadataUserIDEditor(editor, sessionID)
+}
+
+func ensureClaudeCodeBillingSystemBlockEditor(editor *codec.RawObjectEditor) {
+	existingSystem, hasSystem := editor.Get("system")
+	if hasSystem && existingSystem.IsArray() && hasClaudeCodeBillingSystemBlockGJSON(existingSystem) {
 		return
 	}
 
-	billingSystemBlock := map[string]interface{}{
+	billingBlockBytes, err := codec.MarshalJSONNoEscape(map[string]interface{}{
 		"type": "text",
-		"text": buildClaudeCodeBillingText(requestPayload),
+		"text": buildClaudeCodeBillingTextFromEditor(editor),
+	})
+	if err != nil {
+		return
 	}
 
-	switch typedSystemValue := existingSystemValue.(type) {
-	case []interface{}:
-		requestPayload["system"] = append([]interface{}{billingSystemBlock}, typedSystemValue...)
-	case string:
-		systemBlocks := []interface{}{billingSystemBlock}
-		if typedSystemValue != "" {
-			systemBlocks = append(systemBlocks, map[string]interface{}{
-				"type": "text",
-				"text": typedSystemValue,
-			})
+	switch {
+	case !hasSystem || existingSystem.Type == gjson.Null:
+		var buf bytes.Buffer
+		buf.Grow(len(billingBlockBytes) + 2)
+		buf.WriteByte('[')
+		buf.Write(billingBlockBytes)
+		buf.WriteByte(']')
+		editor.SetRaw("system", buf.Bytes())
+	case existingSystem.IsArray():
+		raw := strings.TrimSpace(existingSystem.Raw)
+		hasElem := false
+		existingSystem.ForEach(func(_, _ gjson.Result) bool {
+			hasElem = true
+			return false
+		})
+		var buf bytes.Buffer
+		if !hasElem {
+			buf.Grow(len(billingBlockBytes) + 2)
+			buf.WriteByte('[')
+			buf.Write(billingBlockBytes)
+			buf.WriteByte(']')
+		} else {
+			openIdx := strings.IndexByte(raw, '[')
+			if openIdx < 0 {
+				return
+			}
+			buf.Grow(len(raw) + len(billingBlockBytes) + 2)
+			buf.WriteByte('[')
+			buf.Write(billingBlockBytes)
+			buf.WriteByte(',')
+			buf.WriteString(raw[openIdx+1:])
 		}
-		requestPayload["system"] = systemBlocks
-	case nil:
-		requestPayload["system"] = []interface{}{billingSystemBlock}
+		editor.SetRaw("system", buf.Bytes())
+	case existingSystem.Type == gjson.String:
+		text := existingSystem.String()
+		var buf bytes.Buffer
+		if text == "" {
+			buf.Grow(len(billingBlockBytes) + 2)
+			buf.WriteByte('[')
+			buf.Write(billingBlockBytes)
+			buf.WriteByte(']')
+		} else {
+			origBlock, err := codec.MarshalJSONNoEscape(map[string]interface{}{
+				"type": "text",
+				"text": text,
+			})
+			if err != nil {
+				return
+			}
+			buf.Grow(len(billingBlockBytes) + len(origBlock) + 3)
+			buf.WriteByte('[')
+			buf.Write(billingBlockBytes)
+			buf.WriteByte(',')
+			buf.Write(origBlock)
+			buf.WriteByte(']')
+		}
+		editor.SetRaw("system", buf.Bytes())
 	default:
 		// 非标准 system 类型交由上游按原有行为校验，避免伪装逻辑静默丢弃用户内容。
 		return
 	}
 }
 
-func hasClaudeCodeBillingSystemBlock(systemValue interface{}) bool {
-	systemBlocks, isSystemBlockList := systemValue.([]interface{})
-	if !isSystemBlockList {
-		return false
-	}
-
-	for _, systemBlockValue := range systemBlocks {
-		systemBlock, isSystemBlock := systemBlockValue.(map[string]interface{})
-		if !isSystemBlock {
-			continue
-		}
-
-		textValue, hasTextValue := systemBlock["text"].(string)
-		if hasTextValue && strings.HasPrefix(textValue, claudeCodeBillingPrefix) && strings.Contains(textValue, "cc_entrypoint=") {
+func hasClaudeCodeBillingSystemBlockGJSON(systemValue gjson.Result) bool {
+	found := false
+	systemValue.ForEach(func(_, item gjson.Result) bool {
+		if !item.IsObject() {
 			return true
 		}
-	}
-
-	return false
+		textField := item.Get("text")
+		if textField.Type == gjson.String {
+			textValue := textField.String()
+			if strings.HasPrefix(textValue, claudeCodeBillingPrefix) && strings.Contains(textValue, "cc_entrypoint=") {
+				found = true
+				return false
+			}
+		}
+		return true
+	})
+	return found
 }
 
-func buildClaudeCodeBillingText(requestPayload map[string]interface{}) string {
-	fingerprint := computeClaudeCodeFingerprint(requestPayload)
+func buildClaudeCodeBillingTextFromEditor(editor *codec.RawObjectEditor) string {
+	fingerprint := computeClaudeCodeFingerprintFromEditor(editor)
 	return fmt.Sprintf(
 		"%s cc_version=%s.%s; cc_entrypoint=cli;",
 		claudeCodeBillingPrefix,
@@ -161,10 +204,10 @@ func buildClaudeCodeBillingText(requestPayload map[string]interface{}) string {
 	)
 }
 
-func computeClaudeCodeFingerprint(requestPayload map[string]interface{}) string {
-	firstUserText := extractFirstClaudeCodeUserText(requestPayload)
-	fingerprintCharacters := []byte{'0', '0', '0'}
-	characterIndices := []int{4, 7, 20}
+func computeClaudeCodeFingerprintFromEditor(editor *codec.RawObjectEditor) string {
+	firstUserText := extractFirstClaudeCodeUserTextFromEditor(editor)
+	fingerprintCharacters := [3]byte{'0', '0', '0'}
+	characterIndices := [3]int{4, 7, 20}
 
 	for characterPosition, characterIndex := range characterIndices {
 		if characterIndex < len(firstUserText) {
@@ -173,53 +216,63 @@ func computeClaudeCodeFingerprint(requestPayload map[string]interface{}) string 
 	}
 
 	fingerprintDigest := sha256.Sum256([]byte(
-		claudeCodeFingerprintSalt + string(fingerprintCharacters) + claudeCodeDisguiseVersion(),
+		claudeCodeFingerprintSalt + string(fingerprintCharacters[:]) + claudeCodeDisguiseVersion(),
 	))
 	return hex.EncodeToString(fingerprintDigest[:])[:3]
 }
 
-func extractFirstClaudeCodeUserText(requestPayload map[string]interface{}) string {
-	messages, hasMessages := requestPayload["messages"].([]interface{})
-	if !hasMessages {
+func extractFirstClaudeCodeUserTextFromEditor(editor *codec.RawObjectEditor) string {
+	messages, hasMessages := editor.Get("messages")
+	if !hasMessages || !messages.IsArray() {
 		return ""
 	}
-
-	for _, messageValue := range messages {
-		message, isMessage := messageValue.(map[string]interface{})
-		if !isMessage || message["role"] != "user" {
-			continue
+	var firstText string
+	messages.ForEach(func(_, msg gjson.Result) bool {
+		if !msg.IsObject() {
+			return true
 		}
-
-		switch contentValue := message["content"].(type) {
-		case string:
-			return contentValue
-		case []interface{}:
-			for _, contentBlockValue := range contentValue {
-				contentBlock, isContentBlock := contentBlockValue.(map[string]interface{})
-				if !isContentBlock || contentBlock["type"] != "text" {
-					continue
-				}
-				if textValue, hasTextValue := contentBlock["text"].(string); hasTextValue {
-					return textValue
-				}
-			}
+		role := msg.Get("role")
+		if role.Type != gjson.String || role.String() != "user" {
+			return true
 		}
-
-		return ""
-	}
-
-	return ""
+		content := msg.Get("content")
+		switch {
+		case content.Type == gjson.String:
+			firstText = content.String()
+		case content.IsArray():
+			content.ForEach(func(_, block gjson.Result) bool {
+				if !block.IsObject() {
+					return true
+				}
+				if t := block.Get("type"); t.Type != gjson.String || t.String() != "text" {
+					return true
+				}
+				if textVal := block.Get("text"); textVal.Type == gjson.String {
+					firstText = textVal.String()
+					return false
+				}
+				return true
+			})
+		}
+		return false
+	})
+	return firstText
 }
 
-func ensureClaudeCodeMetadataUserID(requestPayload map[string]interface{}, sessionID string) {
-	metadata, hasMetadata := requestPayload["metadata"].(map[string]interface{})
-	if !hasMetadata {
-		metadata = make(map[string]interface{})
-		requestPayload["metadata"] = metadata
-	}
-
-	if existingUserID, hasUserID := metadata["user_id"].(string); hasUserID && isValidClaudeCodeMetadataUserID(existingUserID) {
-		return
+func ensureClaudeCodeMetadataUserIDEditor(editor *codec.RawObjectEditor, sessionID string) {
+	existingMeta, hasMeta := editor.Get("metadata")
+	var metadata map[string]interface{}
+	if hasMeta && existingMeta.IsObject() {
+		if existingUID := existingMeta.Get("user_id"); existingUID.Type == gjson.String && isValidClaudeCodeMetadataUserID(existingUID.String()) {
+			return
+		}
+		dec := json.NewDecoder(strings.NewReader(existingMeta.Raw))
+		dec.UseNumber()
+		if err := dec.Decode(&metadata); err != nil || metadata == nil {
+			metadata = make(map[string]interface{}, 1)
+		}
+	} else {
+		metadata = make(map[string]interface{}, 1)
 	}
 
 	deviceIDDigest := sha256.Sum256([]byte("api-proxy:" + sessionID))
@@ -233,6 +286,11 @@ func ensureClaudeCodeMetadataUserID(requestPayload map[string]interface{}, sessi
 	}
 
 	metadata["user_id"] = string(metadataUserIDBytes)
+	encoded, err := codec.MarshalJSONNoEscape(metadata)
+	if err != nil {
+		return
+	}
+	editor.SetRaw("metadata", encoded)
 }
 
 func isValidClaudeCodeMetadataUserID(userID string) bool {

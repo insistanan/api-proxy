@@ -1,6 +1,7 @@
 package contract
 
 import (
+	"encoding/json"
 	"fmt"
 
 	"github.com/tidwall/gjson"
@@ -8,36 +9,82 @@ import (
 
 // ValidateResponse 校验转换前必需的响应结构，原生未知字段不受影响。
 func ValidateResponse(protocol string, data []byte) error {
-	root, err := Object(data, "上游 "+protocol+" 响应")
-	if err != nil {
-		return err
+	if !gjson.ValidBytes(data) {
+		return fmt.Errorf("上游 %s 响应 不是有效 JSON 对象", protocol)
 	}
-	if failure := root["error"]; failure != nil {
-		return fmt.Errorf("上游 %s 返回错误: %v", protocol, failure)
+	return ValidateResponseResult(protocol, gjson.ParseBytes(data))
+}
+
+// ValidateResponseResult 对已通过语法校验的 gjson 根节点执行响应结构校验，避免调用方重复解析。
+func ValidateResponseResult(protocol string, root gjson.Result) error {
+	if root.Type == gjson.Null {
+		return fmt.Errorf("上游 %s 响应 不能为 null", protocol)
+	}
+	if !root.IsObject() {
+		return fmt.Errorf("上游 %s 响应 不是有效 JSON 对象", protocol)
+	}
+	if failure := root.Get("error"); failure.Exists() && failure.Type != gjson.Null {
+		var val any
+		if json.Unmarshal([]byte(failure.Raw), &val) == nil {
+			return fmt.Errorf("上游 %s 返回错误: %v", protocol, val)
+		}
+		return fmt.Errorf("上游 %s 返回错误: %s", protocol, failure.Raw)
 	}
 	switch protocol {
 	case "openai":
-		choices := gjson.GetBytes(data, "choices")
-		if !choices.IsArray() || len(choices.Array()) != 1 {
+		choices := root.Get("choices")
+		if !choices.IsArray() {
 			return fmt.Errorf("转换 Chat 响应需要恰好一个 choice")
 		}
-		if !choices.Array()[0].Get("message").IsObject() {
+		var firstChoice gjson.Result
+		choiceCount := 0
+		choices.ForEach(func(_, item gjson.Result) bool {
+			choiceCount++
+			if choiceCount == 1 {
+				firstChoice = item
+				return true
+			}
+			return false
+		})
+		if choiceCount != 1 {
+			return fmt.Errorf("转换 Chat 响应需要恰好一个 choice")
+		}
+		message := firstChoice.Get("message")
+		if !message.IsObject() {
 			return fmt.Errorf("Chat choice 缺少 message 对象")
 		}
-		if err := responseFinish(protocol, choices.Array()[0].Get("finish_reason")); err != nil {
+		if err := responseFinish(protocol, firstChoice.Get("finish_reason")); err != nil {
 			return err
 		}
-		for _, call := range choices.Array()[0].Get("message.tool_calls").Array() {
-			if _, err := Arguments(call.Get("function.arguments").String(), call.Get("id").String()); err != nil {
-				return err
+		var toolErr error
+		message.Get("tool_calls").ForEach(func(_, call gjson.Result) bool {
+			if err := ValidateArguments(call.Get("function.arguments").String(), call.Get("id").String()); err != nil {
+				toolErr = err
+				return false
 			}
+			return true
+		})
+		if toolErr != nil {
+			return toolErr
 		}
 	case "gemini":
-		candidates := gjson.GetBytes(data, "candidates")
-		if !candidates.IsArray() || len(candidates.Array()) != 1 {
+		candidates := root.Get("candidates")
+		if !candidates.IsArray() {
 			return fmt.Errorf("转换 Gemini 响应需要恰好一个 candidate")
 		}
-		candidate := candidates.Array()[0]
+		var candidate gjson.Result
+		candCount := 0
+		candidates.ForEach(func(_, item gjson.Result) bool {
+			candCount++
+			if candCount == 1 {
+				candidate = item
+				return true
+			}
+			return false
+		})
+		if candCount != 1 {
+			return fmt.Errorf("转换 Gemini 响应需要恰好一个 candidate")
+		}
 		if !candidate.IsObject() {
 			return fmt.Errorf("Gemini candidate 必须是对象")
 		}
@@ -53,17 +100,17 @@ func ValidateResponse(protocol string, data []byte) error {
 			return err
 		}
 	case "claude":
-		if !gjson.GetBytes(data, "content").IsArray() {
+		if !root.Get("content").IsArray() {
 			return fmt.Errorf("Claude 响应缺少 content 数组")
 		}
-		if err := responseFinish(protocol, gjson.GetBytes(data, "stop_reason")); err != nil {
+		if err := responseFinish(protocol, root.Get("stop_reason")); err != nil {
 			return err
 		}
 	}
 	if protocol == "responses" {
 		return nil
 	}
-	return ResponseContent(protocol, data)
+	return ResponseContentResult(protocol, root)
 }
 
 // 普通响应必须自带完成证据；流式增量可以暂缺终态，不能套用此校验。

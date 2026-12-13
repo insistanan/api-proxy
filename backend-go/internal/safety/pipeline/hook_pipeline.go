@@ -33,6 +33,7 @@ type HookContext struct {
 	redactionVault     *sensitive.Vault
 	preRequestSnapshot *contentSafetySnapshot
 	safetySettings     *config.ContentSafetyConfig
+	safetyRevision     uint64
 	auditBatch         *safetyAuditBatch
 }
 
@@ -44,7 +45,7 @@ type safetyEventDeduper struct {
 }
 
 func newSafetyEventDeduper() *safetyEventDeduper {
-	return &safetyEventDeduper{seen: make(map[[sha256.Size]byte]struct{})}
+	return &safetyEventDeduper{}
 }
 
 func (d *safetyEventDeduper) contains(key string) bool {
@@ -52,8 +53,12 @@ func (d *safetyEventDeduper) contains(key string) bool {
 		return false
 	}
 	d.mu.Lock()
-	defer d.mu.Unlock()
-	_, exists := d.seen[sha256.Sum256([]byte(key))]
+	if len(d.seen) == 0 {
+		d.mu.Unlock()
+		return false
+	}
+	_, exists := d.seen[sha256String(key)]
+	d.mu.Unlock()
 	return exists
 }
 
@@ -61,13 +66,16 @@ func (d *safetyEventDeduper) mark(key string, unassigned bool) {
 	if d == nil {
 		return
 	}
+	hash := sha256String(key)
 	d.mu.Lock()
-	defer d.mu.Unlock()
-	hash := sha256.Sum256([]byte(key))
+	if d.seen == nil {
+		d.seen = make(map[[sha256.Size]byte]struct{}, 4)
+	}
 	d.seen[hash] = struct{}{}
 	if unassigned {
 		d.unassigned = true
 	}
+	d.mu.Unlock()
 }
 
 func (d *safetyEventDeduper) hasUnassigned() bool {

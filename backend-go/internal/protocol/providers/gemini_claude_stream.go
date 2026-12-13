@@ -15,12 +15,12 @@
 package providers
 
 import (
-	"encoding/json"
 	"fmt"
 	"log"
 	"strings"
 
 	"github.com/google/uuid"
+	"github.com/tidwall/gjson"
 	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/contract"
@@ -107,6 +107,42 @@ func (s *geminiUsageState) captureUsage(chunk map[string]interface{}) {
 	}
 }
 
+func (s *geminiUsageState) captureUsageGJSON(meta gjson.Result) {
+	if !meta.IsObject() {
+		return
+	}
+	s.usageSeen = true
+	var hasPrompt, hasCandidates bool
+	var promptVal, candidatesVal int
+	meta.ForEach(func(k, v gjson.Result) bool {
+		if v.Type != gjson.Number {
+			return true
+		}
+		switch k.Str {
+		case "cachedContentTokenCount":
+			s.usageCacheRead = int(v.Float())
+		case "promptTokenCount":
+			hasPrompt = true
+			promptVal = int(v.Float())
+		case "thoughtsTokenCount":
+			s.usageThoughts = int(v.Float())
+		case "candidatesTokenCount":
+			hasCandidates = true
+			candidatesVal = int(v.Float())
+		}
+		return true
+	})
+	if hasPrompt {
+		s.usageInput = tokenusage.UncachedInputTokens(promptVal, s.usageCacheRead)
+		s.usageInputTotal = promptVal
+	}
+	if hasCandidates {
+		s.usageOutput = tokenusage.GeminiOutputTokens(candidatesVal, s.usageThoughts)
+	} else if s.usageThoughts > 0 {
+		s.usageOutput = s.usageThoughts
+	}
+}
+
 // buildMessageDeltaUsage 构造 message_delta 的 usage 负载。
 // 上游没给 usageMetadata 时保持 0：不猜测、不用请求体估算（客户端每轮全量重发，
 // 估算值会离真实输入差一个数量级），由流结束后的日志留痕。
@@ -137,13 +173,13 @@ func (s *geminiToClaudeStreamState) emitMessageDelta(stopReason string) string {
 
 // ProcessChunk 处理一个上游 SSE data JSON，返回要发给客户端的 Claude SSE 事件。
 func (s *geminiToClaudeStreamState) ProcessChunk(jsonStr string) []string {
-	chunk, ok := s.decodeChunk(jsonStr)
+	root, candidate, hasCandidate, ok := s.decodeChunk(jsonStr)
 	if !ok {
 		return nil
 	}
 	// 定稿后仍可接收纯 usage 尾包，不再接收正文或工具调用。
 	if s.pendingStopReason != "" {
-		s.captureUsage(chunk)
+		s.captureUsageGJSON(root.Get("usageMetadata"))
 		return nil
 	}
 
@@ -151,57 +187,51 @@ func (s *geminiToClaudeStreamState) ProcessChunk(jsonStr string) []string {
 
 	// 首次收到有效 chunk 时，提取 model 并发送 message_start
 	if !s.messageStartEmitted {
-		out = append(out, s.startMessage(chunk))
+		out = append(out, s.startMessageGJSON(root))
 	}
 
 	// usage 抓取必须在 candidates 守卫之前（见 struct 注释）。
-	s.captureUsage(chunk)
+	s.captureUsageGJSON(root.Get("usageMetadata"))
 
-	candidates, ok := chunk["candidates"].([]interface{})
-	if !ok || len(candidates) == 0 {
+	if !hasCandidate {
 		return out
 	}
 
-	candidate, ok := candidates[0].(map[string]interface{})
-	if !ok {
-		return out
-	}
-
-	content, _ := candidate["content"].(map[string]interface{})
-	parts, _ := content["parts"].([]interface{})
-	if err := preserveGeminiToolArguments([]byte(jsonStr), parts); err != nil {
-		s.streamError = err
-		return nil
-	}
-
-	for _, p := range parts {
-		part, ok := p.(map[string]interface{})
-		if !ok {
-			continue
-		}
-
-		// 处理 thinking/thought 内容（Gemini 2.5 thinking 模型）。
-		// 思考只登记到代理内部缓存，绝不转换为客户端可重放的
-		// Claude thinking block。
-		if isGeminiThoughtPart(part) {
-			thought, _ := part["text"].(string)
-			if thought != "" {
-				s.reasoningText.WriteString(thought)
+	parts := candidate.Get("content.parts")
+	if parts.IsArray() {
+		parts.ForEach(func(_, part gjson.Result) bool {
+			if !part.IsObject() {
+				return true
 			}
-			continue
-		}
+			// 处理 thinking/thought 内容（Gemini 2.5 thinking 模型）。
+			// 思考只登记到代理内部缓存，绝不转换为客户端可重放的
+			// Claude thinking block。
+			if isGeminiThoughtPartGJSON(part) {
+				if thought := part.Get("text"); thought.Type == gjson.String && thought.Str != "" {
+					s.reasoningText.WriteString(thought.Str)
+				}
+				return true
+			}
 
-		if text, ok := part["text"].(string); ok {
-			out = s.processTextPart(out, part, text)
-		}
-		if fc, ok := part["functionCall"].(map[string]interface{}); ok {
-			out = s.processFunctionCallPart(out, part, fc)
+			if text := part.Get("text"); text.Type == gjson.String {
+				out = s.processTextPartGJSON(out, part, text.Str)
+			}
+			if fc := part.Get("functionCall"); fc.IsObject() {
+				out = s.processFunctionCallPartGJSON(out, part, fc)
+				if s.streamError != nil {
+					return false
+				}
+			}
+			return true
+		})
+		if s.streamError != nil {
+			return nil
 		}
 	}
 
 	// 处理结束原因
-	if finishReason, ok := candidate["finishReason"].(string); ok && finishReason != "" {
-		stopReason, err := geminiStopReasonFromFinish(finishReason, s.hasToolCall)
+	if fr := candidate.Get("finishReason"); fr.Type == gjson.String && fr.Str != "" {
+		stopReason, err := geminiStopReasonFromFinish(fr.Str, s.hasToolCall)
 		if err != nil {
 			s.streamError = err
 			return nil
@@ -213,68 +243,129 @@ func (s *geminiToClaudeStreamState) ProcessChunk(jsonStr string) []string {
 	return out
 }
 
-// decodeChunk 校验并解析上游 chunk；失败时写入 streamError 并返回 false。
-func (s *geminiToClaudeStreamState) decodeChunk(jsonStr string) (map[string]interface{}, bool) {
-	if err := contract.ResponseContent("gemini", []byte(jsonStr)); err != nil {
-		s.streamError = err
-		return nil, false
-	}
+// decodeChunk 单次 gjson 校验并解析上游 chunk；失败时写入 streamError 并返回 ok=false。
+func (s *geminiToClaudeStreamState) decodeChunk(jsonStr string) (gjson.Result, gjson.Result, bool, bool) {
 	if s.streamError != nil || s.messageStopped {
-		return nil, false
+		return gjson.Result{}, gjson.Result{}, false, false
 	}
-	var chunk map[string]interface{}
-	if err := json.Unmarshal([]byte(jsonStr), &chunk); err != nil {
-		s.streamError = fmt.Errorf("解析 Gemini SSE 数据失败: %w", err)
-		return nil, false
+	if !gjson.Valid(jsonStr) {
+		s.streamError = fmt.Errorf("解析 Gemini SSE 数据失败: 无效 JSON")
+		return gjson.Result{}, gjson.Result{}, false, false
 	}
-	if chunk == nil {
-		s.streamError = fmt.Errorf("上游 Gemini SSE 数据不是 JSON 对象")
-		return nil, false
+	root := gjson.Parse(jsonStr)
+	if !root.IsObject() {
+		if root.Type == gjson.Null {
+			s.streamError = fmt.Errorf("上游 Gemini SSE 数据不是 JSON 对象")
+		} else {
+			s.streamError = fmt.Errorf("解析 Gemini SSE 数据失败: 载荷不是 JSON 对象")
+		}
+		return gjson.Result{}, gjson.Result{}, false, false
 	}
-	if upstreamError, exists := chunk["error"]; exists && upstreamError != nil {
-		s.streamError = NewUpstreamStreamFailedError(upstreamreq.IsUpstreamModelCapacityErrorBody([]byte(jsonStr)), jsonStr)
-		return nil, false
+	if err := contract.ResponseContentResult("gemini", root); err != nil {
+		s.streamError = err
+		return gjson.Result{}, gjson.Result{}, false, false
 	}
-	if candidates, ok := chunk["candidates"].([]interface{}); ok && len(candidates) > 0 {
-		if len(candidates) != 1 {
+	if errNode := root.Get("error"); errNode.Exists() && errNode.Type != gjson.Null {
+		s.streamError = NewUpstreamStreamFailedError(upstreamreq.IsUpstreamModelCapacityMessage(jsonStr), jsonStr)
+		return gjson.Result{}, gjson.Result{}, false, false
+	}
+	var firstCandidate gjson.Result
+	candidateCount := 0
+	if candidates := root.Get("candidates"); candidates.IsArray() {
+		candidates.ForEach(func(_, v gjson.Result) bool {
+			if candidateCount == 0 {
+				firstCandidate = v
+			}
+			candidateCount++
+			return candidateCount < 2
+		})
+		if candidateCount > 1 {
 			s.streamError = fmt.Errorf("Gemini 转 Messages 不支持多个 candidate")
-			return nil, false
+			return gjson.Result{}, gjson.Result{}, false, false
 		}
-		candidate, ok := candidates[0].(map[string]interface{})
-		if !ok || (candidate["index"] != nil && candidate["index"] != float64(0)) {
-			s.streamError = fmt.Errorf("Gemini 转 Messages 只支持 index 为 0 的 candidate")
-			return nil, false
+		if candidateCount == 1 {
+			if !firstCandidate.IsObject() {
+				s.streamError = fmt.Errorf("Gemini 转 Messages 只支持 index 为 0 的 candidate")
+				return gjson.Result{}, gjson.Result{}, false, false
+			}
+			if idx := firstCandidate.Get("index"); idx.Exists() && idx.Type != gjson.Null && (idx.Type != gjson.Number || idx.Float() != 0) {
+				s.streamError = fmt.Errorf("Gemini 转 Messages 只支持 index 为 0 的 candidate")
+				return gjson.Result{}, gjson.Result{}, false, false
+			}
 		}
 	}
-	return chunk, true
+	return root, firstCandidate, candidateCount == 1, true
 }
 
-func (s *geminiToClaudeStreamState) startMessage(chunk map[string]interface{}) string {
-	if m, ok := chunk["model"].(string); ok {
-		s.streamModel = m
+func (s *geminiToClaudeStreamState) startMessageGJSON(root gjson.Result) string {
+	if m := root.Get("model"); m.Type == gjson.String {
+		s.streamModel = m.Str
 	}
 	s.messageStartEmitted = true
 	return sse.ClaudeStart(fmt.Sprintf("msg_%s", uuid.New().String()), s.streamModel, map[string]interface{}{"input_tokens": 0, "output_tokens": 1})
 }
 
-func (s *geminiToClaudeStreamState) processTextPart(out []string, part map[string]interface{}, text string) []string {
+func isGeminiThoughtPartGJSON(part gjson.Result) bool {
+	thought := part.Get("thought")
+	if thought.Type == gjson.True {
+		return true
+	}
+	if thought.Type == gjson.String {
+		return thought.Str != "" && thought.Str != "false"
+	}
+	return false
+}
+
+func extractGeminiThoughtSignatureGJSON(part, fc gjson.Result) string {
+	for _, key := range [...]string{"thoughtSignature", "thought_signature"} {
+		if sig := part.Get(key); sig.Type == gjson.String && sig.Str != "" {
+			return sig.Str
+		}
+	}
+	for _, key := range [...]string{"thoughtSignature", "thought_signature"} {
+		if sig := fc.Get(key); sig.Type == gjson.String && sig.Str != "" {
+			return sig.Str
+		}
+	}
+	return ""
+}
+
+func (s *geminiToClaudeStreamState) processTextPartGJSON(out []string, part gjson.Result, text string) []string {
 	out = s.blocks.text.start(out, &s.blocks, sse.ClaudeTextStart)
 	if text != "" {
 		s.assistantText.WriteString(text)
-		s.shadowParts = append(s.shadowParts, cloneMapStringInterface(part))
+		shadowPart := make(map[string]interface{}, 2)
+		part.ForEach(func(k, v gjson.Result) bool {
+			shadowPart[k.Str] = v.Value()
+			return true
+		})
+		s.shadowParts = append(s.shadowParts, shadowPart)
 	}
 	return append(out, sse.ClaudeText(s.blocks.text.index, text))
 }
 
-func (s *geminiToClaudeStreamState) processFunctionCallPart(out []string, part, fc map[string]interface{}) []string {
-	name, _ := fc["name"].(string)
-	args := fc["args"]
-	streamToolCallKey, _ := fc["id"].(string)
+func (s *geminiToClaudeStreamState) processFunctionCallPartGJSON(out []string, part, fc gjson.Result) []string {
+	var name, streamToolCallKey string
+	if n := fc.Get("name"); n.Type == gjson.String {
+		name = n.Str
+	}
+	if idNode := fc.Get("id"); idNode.Type == gjson.String {
+		streamToolCallKey = idNode.Str
+	}
 	if _, exists := s.seenStreamToolCalls[streamToolCallKey]; streamToolCallKey != "" && exists {
 		// Gemini 兼容网关可能在多个 chunk 重复发送同一个完整
 		// functionCall。它不是参数 delta，不能重复转成多个
 		// Claude tool_use 或 shadow tool call。
 		return out
+	}
+	var args interface{}
+	if rawArgs := fc.Get("args"); rawArgs.Exists() {
+		parsedArgs, err := contract.Arguments(rawArgs.Raw, name)
+		if err != nil {
+			s.streamError = err
+			return nil
+		}
+		args = parsedArgs
 	}
 	if streamToolCallKey != "" {
 		s.seenStreamToolCalls[streamToolCallKey] = struct{}{}
@@ -282,22 +373,36 @@ func (s *geminiToClaudeStreamState) processFunctionCallPart(out []string, part, 
 	out = s.blocks.text.stop(out)
 
 	toolUseBlockIndex := s.blocks.takeIndex()
-	id, _ := fc["id"].(string)
+	id := streamToolCallKey
 	if id == "" {
 		id = synthesizeGeminiToolCallID()
-		fc["id"] = id
 	}
 	s.hasToolCall = true
-	shadowPart := cloneMapStringInterface(part)
-	if shadowFC, ok := shadowPart["functionCall"].(map[string]interface{}); ok {
-		shadowFC["id"] = id
-	}
+	shadowFC := make(map[string]interface{}, 3)
+	fc.ForEach(func(k, v gjson.Result) bool {
+		if k.Str == "args" {
+			shadowFC["args"] = args
+		} else {
+			shadowFC[k.Str] = v.Value()
+		}
+		return true
+	})
+	shadowFC["id"] = id
+	shadowPart := make(map[string]interface{}, 2)
+	part.ForEach(func(k, v gjson.Result) bool {
+		if k.Str == "functionCall" {
+			shadowPart["functionCall"] = shadowFC
+		} else {
+			shadowPart[k.Str] = v.Value()
+		}
+		return true
+	})
 	s.shadowParts = append(s.shadowParts, shadowPart)
 	s.shadowToolCalls = append(s.shadowToolCalls, GeminiShadowToolCall{
 		ID:               id,
 		Name:             name,
 		Args:             args,
-		ThoughtSignature: extractGeminiThoughtSignature(part),
+		ThoughtSignature: extractGeminiThoughtSignatureGJSON(part, fc),
 	})
 	s.toolUseParts = append(s.toolUseParts, types.ClaudeContent{
 		Type:  "tool_use",

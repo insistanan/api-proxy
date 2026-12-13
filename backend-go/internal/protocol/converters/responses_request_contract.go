@@ -11,14 +11,17 @@ import (
 )
 
 func validateResponsesConversion(req *types.ResponsesRequest, sess *types.Session, body []byte, target string) error {
-	if err := validateSamplingAndBudget(body, target); err != nil {
+	root := gjson.ParseBytes(body)
+	if err := validateSamplingAndBudgetRoot(root, target); err != nil {
 		return err
 	}
-	if format, err := parseResponsesTextFormat(gjson.GetBytes(body, "text").Value()); err != nil {
-		return err
-	} else if format != nil && target == "claude" {
-		if err := format.requireSchema("Responses", target); err != nil {
+	if textVal := root.Get("text"); textVal.Exists() && textVal.Type != gjson.Null {
+		if format, err := parseResponsesTextFormat(textVal.Value()); err != nil {
 			return err
+		} else if format != nil && target == "claude" {
+			if err := format.requireSchema("Responses", target); err != nil {
+				return err
+			}
 		}
 	}
 	if target == "gemini" && req.ParallelToolCalls != nil && !*req.ParallelToolCalls {
@@ -66,6 +69,12 @@ func validateResponsesItems(items []types.ResponsesItem, target string) error {
 			default:
 				return contract.Invalid("Responses 消息 role 无效: %q", item.Role)
 			}
+			if item.Content == nil {
+				continue
+			}
+			if _, isStr := item.Content.(string); isStr {
+				continue
+			}
 			content, err := json.Marshal(item.Content)
 			if err != nil {
 				return err
@@ -74,27 +83,44 @@ func validateResponsesItems(items []types.ResponsesItem, target string) error {
 				return err
 			}
 		case "function_call_output", "custom_tool_call_output":
+			if item.Content == nil {
+				continue
+			}
+			if _, isStr := item.Content.(string); isStr {
+				continue
+			}
 			raw, err := json.Marshal(item.Content)
 			if err != nil {
 				return err
 			}
-			for _, block := range arrayContentBlocks(gjson.ParseBytes(raw)) {
-				typ := block.Get("type").String()
-				if typ == "" || typ == "text" || typ == "input_text" || typ == "output_text" {
-					continue
-				}
-				// Claude tool_result 与 Gemini functionResponse.parts 能承载图片；Chat 把图片放进紧随其后的 user 消息。
-				if !isImageBlockType(typ) {
-					return contract.Unsupported("Responses → %s 尚不支持多模态工具输出 %q", target, typ)
-				}
-				image, _ := block.Value().(map[string]interface{})
-				if _, ok := visionmedia.ToClaudeImageContentBlock(image); !ok {
-					return contract.Invalid("工具输出中的图片缺少有效图片数据或 URL")
-				}
-				if target == "gemini" {
-					if _, ok := visionmedia.ToGeminiImagePart(image, false); !ok {
-						return contract.Unsupported("Responses → Gemini 工具输出图片只支持 data URL 或 base64")
+			var outputErr error
+			parsed := gjson.ParseBytes(raw)
+			if parsed.IsArray() {
+				parsed.ForEach(func(_, block gjson.Result) bool {
+					typ := block.Get("type").String()
+					if typ == "" || typ == "text" || typ == "input_text" || typ == "output_text" {
+						return true
 					}
+					// Claude tool_result 与 Gemini functionResponse.parts 能承载图片；Chat 把图片放进紧随其后的 user 消息。
+					if !isImageBlockType(typ) {
+						outputErr = contract.Unsupported("Responses → %s 尚不支持多模态工具输出 %q", target, typ)
+						return false
+					}
+					image, _ := block.Value().(map[string]interface{})
+					if _, ok := visionmedia.ToClaudeImageContentBlock(image); !ok {
+						outputErr = contract.Invalid("工具输出中的图片缺少有效图片数据或 URL")
+						return false
+					}
+					if target == "gemini" {
+						if _, ok := visionmedia.ToGeminiImagePart(image, false); !ok {
+							outputErr = contract.Unsupported("Responses → Gemini 工具输出图片只支持 data URL 或 base64")
+							return false
+						}
+					}
+					return true
+				})
+				if outputErr != nil {
+					return outputErr
 				}
 			}
 		case "function_call", "tool_search_call":
@@ -127,13 +153,24 @@ func extractResponsesSystem(items []types.ResponsesItem, instructions string) ([
 	}
 	for _, item := range items {
 		if (item.Type == "message" || item.Type == "text") && (item.Role == "system" || item.Role == "developer") {
-			raw, err := json.Marshal(item.Content)
-			if err != nil {
-				return nil, "", err
-			}
-			for _, block := range arrayContentBlocks(gjson.ParseBytes(raw)) {
-				if typ := block.Get("type").String(); typ != "text" && typ != "input_text" && typ != "output_text" {
-					return nil, "", contract.Unsupported("系统指令不能包含非文本内容块 %q", typ)
+			if _, isStr := item.Content.(string); !isStr && item.Content != nil {
+				raw, err := json.Marshal(item.Content)
+				if err != nil {
+					return nil, "", err
+				}
+				parsed := gjson.ParseBytes(raw)
+				if parsed.IsArray() {
+					var sysErr error
+					parsed.ForEach(func(_, block gjson.Result) bool {
+						if typ := block.Get("type").String(); typ != "text" && typ != "input_text" && typ != "output_text" {
+							sysErr = contract.Unsupported("系统指令不能包含非文本内容块 %q", typ)
+							return false
+						}
+						return true
+					})
+					if sysErr != nil {
+						return nil, "", sysErr
+					}
 				}
 			}
 			text := extractTextFromContent(item.Content)

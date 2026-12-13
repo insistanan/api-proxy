@@ -32,7 +32,7 @@ func IsQuickTestRequest(c *ProxyContext, bodyBytes []byte) bool {
 	}
 
 	var purpose string
-	if err := json.Unmarshal(metadata.Purpose, &purpose); err != nil {
+	if len(metadata.Purpose) == 0 || json.Unmarshal(metadata.Purpose, &purpose) != nil {
 		return false
 	}
 	return strings.ToLower(strings.TrimSpace(purpose)) == "quick_test"
@@ -44,40 +44,55 @@ type requestMetadata struct {
 	ChannelIndex json.RawMessage
 }
 
+var (
+	metadataKeyNeedle     = []byte(`"metadata"`)
+	metadataUnicodeNeedle = []byte(`\u`)
+)
+
 func extractRequestMetadata(bodyBytes []byte) (requestMetadata, error) {
-	if !json.Valid(bodyBytes) {
-		return requestMetadata{}, nil // 非法 JSON 由协议解析阶段报错。
-	}
-	if trimmed := bytes.TrimSpace(bodyBytes); len(trimmed) == 0 || trimmed[0] != '{' {
+	if len(bodyBytes) == 0 {
 		return requestMetadata{}, nil
 	}
-	// 只收集根字段名，不复制文本和 base64；字段名保持大小写敏感。
-	metadataCount := 0
-	gjson.GetBytes(bodyBytes, "@keys").ForEach(func(_, key gjson.Result) bool {
-		if key.String() == "metadata" {
-			metadataCount++
+	// 无 "metadata" 字面量且无 \u 转义时，无论 JSON 合法与否均无 metadata 字段。
+	if !bytes.Contains(bodyBytes, metadataKeyNeedle) && !bytes.Contains(bodyBytes, metadataUnicodeNeedle) {
+		return requestMetadata{}, nil
+	}
+	if !gjson.ValidBytes(bodyBytes) {
+		return requestMetadata{}, nil // 非法 JSON 由协议解析阶段报错。
+	}
+	trimmed := bytes.TrimLeft(bodyBytes, " \t\r\n")
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return requestMetadata{}, nil
+	}
+	// 单次顶层扫描保留重复根字段"最后值生效"语义，无需整包反序列化。
+	var (
+		metaVal gjson.Result
+		hasMeta bool
+	)
+	gjson.ParseBytes(bodyBytes).ForEach(func(key, val gjson.Result) bool {
+		if key.Str == "metadata" {
+			metaVal = val
+			hasMeta = true
 		}
 		return true
 	})
-	if metadataCount == 0 {
+	if !hasMeta || metaVal.Type == gjson.Null {
 		return requestMetadata{}, nil
 	}
-	var rawMetadata []byte
-	if metadataCount == 1 {
-		rawMetadata = []byte(gjson.GetBytes(bodyBytes, "metadata").Raw)
-	} else {
-		// gjson 路径查询取第一个匹配；仅重复根字段时使用 RawMessage 保留最后值语义。
-		var payload map[string]json.RawMessage
-		if err := json.Unmarshal(bodyBytes, &payload); err != nil {
-			return requestMetadata{}, fmt.Errorf("解析请求元数据失败: %w", err)
-		}
-		rawMetadata = payload["metadata"]
-	}
-	var metadata map[string]json.RawMessage
-	if err := json.Unmarshal(rawMetadata, &metadata); err != nil {
+	if !metaVal.IsObject() {
 		return requestMetadata{}, fmt.Errorf("metadata 必须是对象")
 	}
-	return requestMetadata{Purpose: metadata["purpose"], ChannelIndex: metadata["channel_index"]}, nil
+	var result requestMetadata
+	metaVal.ForEach(func(key, val gjson.Result) bool {
+		switch key.Str {
+		case "purpose":
+			result.Purpose = json.RawMessage(val.Raw)
+		case "channel_index":
+			result.ChannelIndex = json.RawMessage(val.Raw)
+		}
+		return true
+	})
+	return result, nil
 }
 
 // AreAllKeysSuspended 检查渠道的所有 Key 是否都处于熔断状态
@@ -130,24 +145,22 @@ func ResolveRequestedUpstream(
 	channelIndex int,
 	expectedID ...string,
 ) (*config.UpstreamConfig, int, error) {
-	upstreams, _, err := cfgManager.GetChannelConfig(string(kind))
+	upstream, total, err := cfgManager.GetChannelAtIndexWithCount(string(kind), channelIndex)
 	if err != nil {
 		return nil, -1, err
 	}
 
-	if len(upstreams) == 0 {
+	if total == 0 {
 		return nil, -1, fmt.Errorf("当前未配置任何 %s 渠道", kind)
 	}
-	if channelIndex < 0 || channelIndex >= len(upstreams) {
+	if channelIndex < 0 || channelIndex >= total {
 		return nil, -1, fmt.Errorf("metadata.channel_index [%d] 超出 %s 渠道范围", channelIndex, kind)
 	}
-	if len(expectedID) > 0 && expectedID[0] != "" && upstreams[channelIndex].ID != expectedID[0] {
-		return nil, -1, fmt.Errorf("渠道配置已变化，指定索引不再对应原渠道，请重新测试")
-	}
-
-	upstream := upstreams[channelIndex].Clone()
 	if upstream == nil {
 		return nil, -1, fmt.Errorf("无法解析 %s 渠道 [%d]", kind, channelIndex)
+	}
+	if len(expectedID) > 0 && expectedID[0] != "" && upstream.ID != expectedID[0] {
+		return nil, -1, fmt.Errorf("渠道配置已变化，指定索引不再对应原渠道，请重新测试")
 	}
 	if config.GetChannelStatus(upstream) == config.ChannelStatusDeleted {
 		return nil, -1, fmt.Errorf("%s 渠道 [%d] 已删除", kind, channelIndex)

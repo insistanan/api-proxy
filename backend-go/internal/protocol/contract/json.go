@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/tidwall/gjson"
 	"insistanan/api-proxy/internal/protocol/types"
 )
 
@@ -47,11 +48,26 @@ func Arguments(raw, callID string) (map[string]interface{}, error) {
 	return value, nil
 }
 
+// ValidateArguments 校验工具参数是否为有效 JSON 对象（非 null/数组/标量），不构造中间 map。
+func ValidateArguments(raw, callID string) error {
+	if !gjson.Valid(raw) {
+		return fmt.Errorf("工具 %s 的参数不是有效 JSON 对象", callID)
+	}
+	parsed := gjson.Parse(raw)
+	if parsed.Type == gjson.Null {
+		return fmt.Errorf("工具 %s 的参数不能为 null", callID)
+	}
+	if !parsed.IsObject() {
+		return fmt.Errorf("工具 %s 的参数不是有效 JSON 对象", callID)
+	}
+	return nil
+}
+
 func RequestToolCall(callID, name, raw string) error {
 	if strings.TrimSpace(callID) == "" || strings.TrimSpace(name) == "" {
 		return Invalid("历史工具调用必须包含调用 ID 和名称")
 	}
-	if _, err := Arguments(raw, callID); err != nil {
+	if err := ValidateArguments(raw, callID); err != nil {
 		return Invalid("历史工具调用无效: %w", err)
 	}
 	return nil

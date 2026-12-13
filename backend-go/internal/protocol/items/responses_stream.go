@@ -1,9 +1,11 @@
 package respitems
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 
+	"github.com/tidwall/gjson"
 	"insistanan/api-proxy/internal/protocol/types"
 )
 
@@ -33,6 +35,145 @@ func (c *ResponsesOutputCollector) Consume(data map[string]interface{}) error {
 	}
 	c.err = c.consume(data)
 	return c.err
+}
+
+// ConsumeJSON 消费单条 Responses SSE data JSON，为高频文本/参数 delta 提供零 map 反射的快路径。
+func (c *ResponsesOutputCollector) ConsumeJSON(payload string) error {
+	if c.err != nil {
+		return c.err
+	}
+	if handled, err := c.tryConsumeDeltaJSON(payload); handled {
+		c.err = err
+		return err
+	}
+	var data map[string]interface{}
+	decoder := json.NewDecoder(strings.NewReader(payload))
+	decoder.UseNumber()
+	if err := decoder.Decode(&data); err != nil {
+		c.err = err
+		return err
+	}
+	c.err = c.consume(data)
+	return c.err
+}
+
+func (c *ResponsesOutputCollector) tryConsumeDeltaJSON(payload string) (bool, error) {
+	if strings.Contains(payload, `\u`) || !gjson.Valid(payload) {
+		return false, nil
+	}
+	root := gjson.Parse(payload)
+	if !root.IsObject() {
+		return false, nil
+	}
+	typeRes := root.Get("type")
+	if typeRes.Exists() && typeRes.Type != gjson.String {
+		return false, nil
+	}
+	kind := typeRes.Str
+	switch kind {
+	case "response.completed", "response.incomplete",
+		"response.output_item.added", "response.output_item.done",
+		"response.output_text.done", "response.content_part.added", "response.content_part.done", "response.refusal.done",
+		"response.reasoning_summary_text.done", "response.reasoning_summary_part.added", "response.reasoning_summary_part.done",
+		"response.function_call_arguments.done", "response.custom_tool_call_input.done":
+		return false, nil
+	case "response.output_text.delta", "response.refusal.delta",
+		"response.reasoning_summary_text.delta",
+		"response.function_call_arguments.delta", "response.custom_tool_call_input.delta":
+		// 继续走下方快路径
+	default:
+		// 未参与输出归并的事件（如 response.created / response.in_progress / ping）直接跳过。
+		return true, nil
+	}
+
+	if root.Get("item").Exists() || root.Get("part").Exists() || root.Get("call_id").Exists() {
+		return false, nil
+	}
+	deltaRes := root.Get("delta")
+	if deltaRes.Type != gjson.String {
+		return false, nil
+	}
+
+	// 定位已注册的条目；若任一别名尚未登记或出现冲突，回退通用路径保持完整建项与校验语义。
+	var entry *responseOutputEntry
+	hasIdent := false
+	if outIdxRes := root.Get("output_index"); outIdxRes.Exists() {
+		if outIdxRes.Type != gjson.Number {
+			return false, nil
+		}
+		f := outIdxRes.Num
+		idx := int(f)
+		if idx < 0 || float64(idx) != f {
+			return false, nil
+		}
+		found := c.aliases[outputIndexAliasKey(idx)]
+		if found == nil {
+			return false, nil
+		}
+		entry = found
+		hasIdent = true
+	}
+	if itemIDRes := root.Get("item_id"); itemIDRes.Exists() && itemIDRes.Type != gjson.Null {
+		if itemIDRes.Type != gjson.String {
+			return false, nil
+		}
+		if itemIDRes.Str != "" {
+			found := c.aliases["id:"+itemIDRes.Str]
+			if found == nil || (entry != nil && entry != found) {
+				return false, nil
+			}
+			entry = found
+			hasIdent = true
+		}
+	}
+	if !hasIdent || entry == nil {
+		return false, nil
+	}
+
+	switch kind {
+	case "response.function_call_arguments.delta":
+		setCollectedText(entry.raw, "arguments", deltaRes.Str, true)
+		return true, nil
+	case "response.custom_tool_call_input.delta":
+		setCollectedText(entry.raw, "input", deltaRes.Str, true)
+		return true, nil
+	}
+
+	section, indexField := "content", "content_index"
+	if kind == "response.reasoning_summary_text.delta" {
+		section, indexField = "summary", "summary_index"
+	}
+	partIndex := 0
+	if idxRes := root.Get(indexField); idxRes.Exists() && idxRes.Type != gjson.Null {
+		if idxRes.Type != gjson.Number {
+			return false, nil
+		}
+		f := idxRes.Num
+		idx := int(f)
+		if idx < 0 || float64(idx) != f {
+			return false, nil
+		}
+		partIndex = idx
+	}
+	if entry.parts[section] == nil {
+		entry.parts[section] = make(map[int]map[string]interface{})
+	}
+	part := entry.parts[section][partIndex]
+	if part == nil {
+		part = map[string]interface{}{"type": "output_text", "text": ""}
+		if section == "summary" {
+			part["type"] = "summary_text"
+		}
+		entry.parts[section][partIndex] = part
+	}
+	field := "text"
+	if kind == "response.refusal.delta" {
+		field = "refusal"
+		part["type"] = "refusal"
+		delete(part, "text")
+	}
+	setCollectedText(part, field, deltaRes.Str, true)
+	return true, nil
 }
 func (c *ResponsesOutputCollector) consume(data map[string]interface{}) error {
 	kind, _ := data["type"].(string)

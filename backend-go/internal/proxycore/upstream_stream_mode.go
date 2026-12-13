@@ -1,16 +1,15 @@
 package proxycore
 
 import (
-	"bytes"
 	"context"
 	"fmt"
-	"io"
 	"net/http"
 	"strings"
 
 	"insistanan/api-proxy/internal/infra/config"
+	"insistanan/api-proxy/internal/infra/upstreamreq"
 	"insistanan/api-proxy/internal/protocol/codec"
-	"insistanan/api-proxy/internal/protocol/converters"
+	"insistanan/api-proxy/internal/protocol/streammode"
 )
 
 // compact 是控制请求，不能被对话渠道的流式偏好改为 SSE。
@@ -26,22 +25,18 @@ func applyUpstreamStreamMode(req *http.Request, up *config.UpstreamConfig) error
 	if req.Body == nil {
 		return fmt.Errorf("设置上游响应方式失败: 请求体为空")
 	}
-	body, err := io.ReadAll(req.Body)
-	closeErr := req.Body.Close()
+	body, err := upstreamreq.ReadBufferedBody(req)
 	if err != nil {
 		return fmt.Errorf("读取流式模式请求失败: %w", err)
 	}
-	if closeErr != nil {
+	if closeErr := req.Body.Close(); closeErr != nil {
 		return fmt.Errorf("关闭流式模式请求失败: %w", closeErr)
 	}
-	body, err = converters.SetUpstreamRequestStream(body, up.ServiceType, up.ResolveStreamMode(false))
+	body, err = streammode.SetUpstreamRequestStream(body, up.ServiceType, up.ResolveStreamMode(false))
 	if err != nil {
 		return err
 	}
-	req.Body = io.NopCloser(bytes.NewReader(body))
-	req.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(body)), nil }
-	req.ContentLength = int64(len(body))
-	req.Header.Del("Content-Length")
+	upstreamreq.SetReplayableBody(req, body)
 	stream := up.ResolveStreamMode(false)
 	if up.ServiceType == "gemini" {
 		path := req.URL.Path
@@ -80,10 +75,10 @@ func adaptUpstreamStreamMode(ctx context.Context, resp *http.Response, up *confi
 	if requested {
 		body, err = codec.ReadWithOutputLimit(reader, maximum)
 		if err == nil {
-			body, err = converters.ResponseJSONToSSE(up.ServiceType, body)
+			body, err = streammode.ResponseJSONToSSE(up.ServiceType, body)
 		}
 	} else {
-		body, err = converters.ResponseSSEToJSON(ctx, up.ServiceType, reader, maximum)
+		body, err = streammode.ResponseSSEToJSON(ctx, up.ServiceType, reader, maximum)
 	}
 	if err != nil {
 		return fmt.Errorf("转换上游响应方式失败: %w", err)
@@ -91,7 +86,7 @@ func adaptUpstreamStreamMode(ctx context.Context, resp *http.Response, up *confi
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	resp.Body = io.NopCloser(bytes.NewReader(body))
+	resp.Body = upstreamreq.NewImmutableBody(body)
 	resp.ContentLength = -1
 	resp.Header.Del("Content-Length")
 	resp.Header.Del("Content-Encoding")

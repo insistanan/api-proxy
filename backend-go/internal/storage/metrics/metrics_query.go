@@ -5,6 +5,7 @@ import (
 	"iter"
 	"slices"
 	"sort"
+	"sync/atomic"
 	"time"
 )
 
@@ -13,8 +14,7 @@ func (m *MetricsManager) GetKeyMetrics(baseURL, apiKey string, channelIndex int)
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 
-	metricsKey := generateMetricsKey(baseURL, apiKey, channelIndex)
-	if metrics, exists := m.keyMetrics[metricsKey]; exists {
+	if metrics := m.lookupKeyLocked(baseURL, apiKey, channelIndex); metrics != nil {
 		// 返回副本
 		return &KeyMetrics{
 			MetricsKey:          metrics.MetricsKey,
@@ -24,6 +24,7 @@ func (m *MetricsManager) GetKeyMetrics(baseURL, apiKey string, channelIndex int)
 			SuccessCount:        metrics.SuccessCount,
 			FailureCount:        metrics.FailureCount,
 			ConsecutiveFailures: metrics.ConsecutiveFailures,
+			ActiveRequests:      atomic.LoadInt64(&metrics.ActiveRequests),
 			LastSuccessAt:       metrics.LastSuccessAt,
 			LastFailureAt:       metrics.LastFailureAt,
 			CircuitBrokenAt:     metrics.CircuitBrokenAt,
@@ -37,7 +38,7 @@ func (m *MetricsManager) existingKeyMetrics(baseURLs, keys []string, channelInde
 	return func(yield func(string, *KeyMetrics) bool) {
 		for _, baseURL := range baseURLs {
 			for _, key := range keys {
-				if metrics, exists := m.keyMetrics[generateMetricsKey(baseURL, key, channelIndex)]; exists && !yield(key, metrics) {
+				if metrics := m.lookupKeyLocked(baseURL, key, channelIndex); metrics != nil && !yield(key, metrics) {
 					return
 				}
 			}
@@ -176,7 +177,7 @@ func (m *MetricsManager) ToResponseMultiURL(channelIndex int, baseURLs []string,
 	var totalRecent, failedRecent int
 	for apiKey, metrics := range m.existingKeyMetrics(baseURLs, activeKeys, channelIndex) {
 		addRequestCounts(resp, metrics)
-		resp.ActiveRequests += metrics.ActiveRequests
+		resp.ActiveRequests += atomic.LoadInt64(&metrics.ActiveRequests)
 		resp.ConsecutiveFailures = max(resp.ConsecutiveFailures, metrics.ConsecutiveFailures)
 		totalRecent += len(metrics.recentResults)
 		failedRecent += countFailures(metrics.recentResults)

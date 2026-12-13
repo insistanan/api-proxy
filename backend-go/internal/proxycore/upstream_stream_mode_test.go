@@ -12,7 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
 	"insistanan/api-proxy/internal/infra/config"
-	"insistanan/api-proxy/internal/protocol/converters"
+	"insistanan/api-proxy/internal/protocol/streammode"
 )
 
 func TestUpstreamStreamMode_ChangesOnlyOutboundRequest(t *testing.T) {
@@ -92,7 +92,7 @@ func TestUpstreamStreamMode_AdaptsCompressedBodyAndClosesOriginal(t *testing.T) 
 			body := []byte(jsonBody)
 			if mode == "stream" {
 				var err error
-				body, err = converters.ResponseJSONToSSE("claude", body)
+				body, err = streammode.ResponseJSONToSSE("claude", body)
 				require.NoError(t, err)
 			}
 			var compressed bytes.Buffer

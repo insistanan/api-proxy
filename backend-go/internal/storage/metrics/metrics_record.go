@@ -2,6 +2,7 @@ package metrics
 
 import (
 	"log"
+	"sync/atomic"
 	"time"
 
 	"insistanan/api-proxy/internal/infra/upstreamreq"
@@ -24,9 +25,13 @@ func (m *MetricsManager) RecordFailure(baseURL, apiKey string, channelIndex int)
 
 func (m *MetricsManager) recordDirectResult(baseURL, apiKey string, channelIndex int, success bool, usage *types.Usage) {
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	metrics := m.getOrCreateKey(baseURL, apiKey, channelIndex)
-	m.recordResultLocked(metrics, baseURL, -1, success, usage)
+	rec, persist := m.recordResultLocked(metrics, baseURL, -1, success, usage)
+	store := m.store
+	m.mu.Unlock()
+	if persist && store != nil {
+		store.AddRecord(rec)
+	}
 }
 
 // RecordRequestConnected 记录“开始发起上游请求（TCP 建连阶段）”的请求（用于更实时的活跃度统计）。
@@ -74,9 +79,13 @@ func (m *MetricsManager) RecordRequestFinalizeFailure(baseURL, apiKey string, ch
 
 func (m *MetricsManager) finalizeResult(baseURL, apiKey string, channelIndex int, requestID uint64, success bool, usage *types.Usage) {
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	metrics := m.getOrCreateKey(baseURL, apiKey, channelIndex)
-	m.recordResultLocked(metrics, baseURL, takePendingRequest(metrics, requestID), success, usage)
+	rec, persist := m.recordResultLocked(metrics, baseURL, takePendingRequest(metrics, requestID), success, usage)
+	store := m.store
+	m.mu.Unlock()
+	if persist && store != nil {
+		store.AddRecord(rec)
+	}
 }
 
 func takePendingRequest(metrics *KeyMetrics, requestID uint64) int {
@@ -89,7 +98,7 @@ func takePendingRequest(metrics *KeyMetrics, requestID uint64) int {
 	return -1
 }
 
-func (m *MetricsManager) recordResultLocked(metrics *KeyMetrics, baseURL string, idx int, success bool, usage *types.Usage) {
+func (m *MetricsManager) recordResultLocked(metrics *KeyMetrics, baseURL string, idx int, success bool, usage *types.Usage) (PersistentRecord, bool) {
 	now := time.Now()
 	metrics.RequestCount++
 	if success {
@@ -123,21 +132,17 @@ func (m *MetricsManager) recordResultLocked(metrics *KeyMetrics, baseURL string,
 		metrics.requestHistory[idx] = record
 	} else {
 		metrics.requestHistory = append(metrics.requestHistory, record)
-		m.cleanupHistoryLocked(metrics)
+		m.cleanupHistoryAtLocked(metrics, now)
 	}
-	m.persistResult(baseURL, metrics, record)
-}
-
-func (m *MetricsManager) persistResult(baseURL string, metrics *KeyMetrics, record RequestRecord) {
 	if m.store == nil {
-		return
+		return PersistentRecord{}, false
 	}
 	// 历史曲线保留失败请求的模型，持久化的失败记录历来不写模型。
 	model := ""
 	if record.Success {
 		model = record.Model
 	}
-	m.store.AddRecord(PersistentRecord{
+	return PersistentRecord{
 		MetricsKey:          metrics.MetricsKey,
 		BaseURL:             baseURL,
 		KeyMask:             metrics.KeyMask,
@@ -150,7 +155,7 @@ func (m *MetricsManager) persistResult(baseURL string, metrics *KeyMetrics, reco
 		CacheCreationTokens: record.CacheCreationInputTokens,
 		CacheReadTokens:     record.CacheReadInputTokens,
 		APIType:             m.apiType,
-	})
+	}, true
 }
 
 // RecordRequestFinalizeNeutral 结束不代表上游质量的请求，不计入成功率或熔断。
@@ -167,7 +172,7 @@ func (m *MetricsManager) recordRequestFinalizeNeutral(baseURL, apiKey string, ch
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	metrics := m.keyMetrics[generateMetricsKey(baseURL, apiKey, channelIndex)]
+	metrics := m.lookupKeyLocked(baseURL, apiKey, channelIndex)
 	idx := takePendingRequest(metrics, requestID)
 	if idx < 0 {
 		return
@@ -188,24 +193,37 @@ func (m *MetricsManager) recordRequestFinalizeNeutral(baseURL, apiKey string, ch
 
 // RecordRequestStart 记录请求开始（增加进行中计数）
 func (m *MetricsManager) RecordRequestStart(baseURL, apiKey string, channelIndex int) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	tuple := keyLookup{baseURL: baseURL, apiKey: apiKey, channelIndex: channelIndex}
+	m.mu.RLock()
+	if metrics, exists := m.keyByTuple[tuple]; exists {
+		atomic.AddInt64(&metrics.ActiveRequests, 1)
+		m.mu.RUnlock()
+		return
+	}
+	m.mu.RUnlock()
 
+	m.mu.Lock()
 	metrics := m.getOrCreateKey(baseURL, apiKey, channelIndex)
-	metrics.ActiveRequests++
+	atomic.AddInt64(&metrics.ActiveRequests, 1)
+	m.mu.Unlock()
 }
 
 // RecordRequestEnd 记录请求结束（减少进行中计数）
 func (m *MetricsManager) RecordRequestEnd(baseURL, apiKey string, channelIndex int) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
-	metricsKey := generateMetricsKey(baseURL, apiKey, channelIndex)
-	if metrics, exists := m.keyMetrics[metricsKey]; exists {
-		if metrics.ActiveRequests > 0 {
-			metrics.ActiveRequests--
+	m.mu.RLock()
+	metrics := m.lookupKeyLocked(baseURL, apiKey, channelIndex)
+	if metrics != nil {
+		for {
+			cur := atomic.LoadInt64(&metrics.ActiveRequests)
+			if cur <= 0 {
+				break
+			}
+			if atomic.CompareAndSwapInt64(&metrics.ActiveRequests, cur, cur-1) {
+				break
+			}
 		}
 	}
+	m.mu.RUnlock()
 }
 
 // isKeyCircuitBroken 判断 Key 是否达到熔断条件（内部方法，调用前需持有锁）
@@ -239,21 +257,26 @@ func countFailures(results []bool) int {
 	return failures
 }
 
-// appendToWindowKey 向 Key 滑动窗口添加记录
+// appendToWindowKey 向 Key 滑动窗口添加记录（满窗原地左移，避免底层数组漂移重分配）
 func (m *MetricsManager) appendToWindowKey(metrics *KeyMetrics, success bool) {
-	metrics.recentResults = append(metrics.recentResults, success)
-	// 保持窗口大小
-	if len(metrics.recentResults) > m.windowSize {
-		metrics.recentResults = metrics.recentResults[1:]
+	if len(metrics.recentResults) < m.windowSize {
+		metrics.recentResults = append(metrics.recentResults, success)
+		return
 	}
+	copy(metrics.recentResults, metrics.recentResults[1:])
+	metrics.recentResults[len(metrics.recentResults)-1] = success
 }
 
 // cleanupHistoryLocked 按时间和数量保留历史，并按同一个偏移修正待处理索引。
 func (m *MetricsManager) cleanupHistoryLocked(metrics *KeyMetrics) {
+	m.cleanupHistoryAtLocked(metrics, time.Now())
+}
+
+func (m *MetricsManager) cleanupHistoryAtLocked(metrics *KeyMetrics, now time.Time) {
 	if metrics == nil || len(metrics.requestHistory) == 0 {
 		return
 	}
-	cutoff := time.Now().Add(-24 * time.Hour)
+	cutoff := now.Add(-24 * time.Hour)
 	history := metrics.requestHistory
 	first := 0
 	for first < len(history) && !history[first].Timestamp.After(cutoff) {

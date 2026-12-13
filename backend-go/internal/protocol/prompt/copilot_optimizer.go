@@ -44,25 +44,44 @@ func ClassifyRequest(
 		return CopilotClassification{Initiator: "user"}
 	}
 
-	messagesVal := lastTopLevelField(root, "messages")
-	var msgElems []gjson.Result
+	var messagesVal, systemVal, toolsVal gjson.Result
+	root.ForEach(func(k, v gjson.Result) bool {
+		switch k.String() {
+		case "messages":
+			messagesVal = v
+		case "system":
+			systemVal = v
+		case "tools":
+			toolsVal = v
+		}
+		return true
+	})
+
+	var firstMsg, lastMsg gjson.Result
+	msgCount := 0
 	if messagesVal.IsArray() {
-		msgElems = messagesVal.Array()
+		messagesVal.ForEach(func(_, msg gjson.Result) bool {
+			if msgCount == 0 {
+				firstMsg = msg
+			}
+			lastMsg = msg
+			msgCount++
+			return true
+		})
 	}
 
-	isCompact := compactDetection && isCompactRequestGJSON(root, msgElems)
-	isSubagent := subagentDetection && detectSubagentGJSON(msgElems)
+	isCompact := compactDetection && isCompactRequestGJSON(systemVal, msgCount, lastMsg)
+	isSubagent := subagentDetection && msgCount > 0 && detectSubagentMsgGJSON(firstMsg)
 
-	if len(msgElems) == 0 {
+	if msgCount == 0 {
 		return CopilotClassification{
 			Initiator:  "user",
-			IsWarmup:   isWarmupRequestGJSON(root, hasAnthropicBeta, false),
+			IsWarmup:   isWarmupToolsGJSON(toolsVal, hasAnthropicBeta, false),
 			IsCompact:  false,
 			IsSubagent: isSubagent,
 		}
 	}
 
-	lastMsg := msgElems[len(msgElems)-1]
 	if !lastMsg.IsObject() {
 		return CopilotClassification{
 			Initiator:  "user",
@@ -104,35 +123,41 @@ func ClassifyRequest(
 
 	return CopilotClassification{
 		Initiator:  initiator,
-		IsWarmup:   initiator == "user" && isWarmupRequestGJSON(root, hasAnthropicBeta, isCompact),
+		IsWarmup:   initiator == "user" && isWarmupToolsGJSON(toolsVal, hasAnthropicBeta, isCompact),
 		IsCompact:  isCompact,
 		IsSubagent: isSubagent,
 	}
 }
 
-func isWarmupRequestGJSON(root gjson.Result, hasAnthropicBeta bool, isCompact bool) bool {
+func isWarmupToolsGJSON(tools gjson.Result, hasAnthropicBeta bool, isCompact bool) bool {
 	if !hasAnthropicBeta || isCompact {
 		return false
 	}
-	tools := lastTopLevelField(root, "tools")
 	if !tools.Exists() {
 		return true
 	}
-	return !tools.IsArray() || len(tools.Array()) == 0
+	if !tools.IsArray() {
+		return true
+	}
+	hasAny := false
+	tools.ForEach(func(_, _ gjson.Result) bool {
+		hasAny = true
+		return false
+	})
+	return !hasAny
 }
 
-func isCompactRequestGJSON(root gjson.Result, msgElems []gjson.Result) bool {
+func isCompactRequestGJSON(systemVal gjson.Result, msgCount int, lastMsg gjson.Result) bool {
 	// 信号 1: 专用 system prompt 前缀
-	systemText := extractSystemTextGJSON(lastTopLevelField(root, "system"))
+	systemText := extractSystemTextGJSON(systemVal)
 	if strings.HasPrefix(systemText, "You are a helpful AI assistant tasked with summarizing conversations") {
 		return true
 	}
 
 	// 信号 2 & 3: 检查最后一条用户消息中的机器生成特征
-	if len(msgElems) == 0 {
+	if msgCount == 0 {
 		return false
 	}
-	lastMsg := msgElems[len(msgElems)-1]
 	if !lastMsg.IsObject() || lastMsg.Get("role").Str != "user" {
 		return false
 	}
@@ -146,11 +171,7 @@ func isCompactRequestGJSON(root gjson.Result, msgElems []gjson.Result) bool {
 	return false
 }
 
-func detectSubagentGJSON(msgElems []gjson.Result) bool {
-	if len(msgElems) == 0 {
-		return false
-	}
-	firstMsg := msgElems[0]
+func detectSubagentMsgGJSON(firstMsg gjson.Result) bool {
 	if !firstMsg.IsObject() {
 		return false
 	}
@@ -186,34 +207,23 @@ func extractTextFromMessageGJSON(msg gjson.Result) string {
 // MergeToolResults 将单条 user 消息内的 [tool_result, text] 混合形态吸收合并为纯 tool_result 块，
 // 并将连续的 tool_result 用户消息合并为单条，避免 Copilot 将工具续写判定为新的计费交互。
 func MergeToolResults(requestBodyBytes []byte) ([]byte, bool) {
-	if len(requestBodyBytes) == 0 || (!bytes.Contains(requestBodyBytes, []byte("tool_result")) && !bytes.Contains(requestBodyBytes, []byte(`\u`))) {
+	if len(requestBodyBytes) == 0 || (!bytes.Contains(requestBodyBytes, []byte("tool_result")) && !bytes.Contains(requestBodyBytes, unicodeEscapeNeedle)) {
 		return requestBodyBytes, false
 	}
-	if !gjson.ValidBytes(requestBodyBytes) {
+	editor, err := codec.ParseRawObject(requestBodyBytes)
+	if err != nil {
 		return requestBodyBytes, false
 	}
-	root := gjson.ParseBytes(requestBodyBytes)
-	if !root.IsObject() {
-		return requestBodyBytes, false
-	}
-	messagesVal := lastTopLevelField(root, "messages")
-	if !messagesVal.IsArray() || !needsToolResultMergeGJSON(messagesVal) {
+	messagesVal, ok := editor.Get("messages")
+	if !ok || !messagesVal.IsArray() || !needsToolResultMergeGJSON(messagesVal) {
 		return requestBodyBytes, false
 	}
 
-	var payload map[string]interface{}
-	decoder := json.NewDecoder(bytes.NewReader(requestBodyBytes))
+	// 只反序列化 messages 数组，避免全量解析 system、tools 等大字段。
+	var messagesSlice []interface{}
+	decoder := json.NewDecoder(strings.NewReader(messagesVal.Raw))
 	decoder.UseNumber()
-	if err := decoder.Decode(&payload); err != nil {
-		return requestBodyBytes, false
-	}
-
-	rawMessages, exists := payload["messages"]
-	if !exists {
-		return requestBodyBytes, false
-	}
-	messagesSlice, ok := rawMessages.([]interface{})
-	if !ok || len(messagesSlice) == 0 {
+	if err := decoder.Decode(&messagesSlice); err != nil || len(messagesSlice) == 0 {
 		return requestBodyBytes, false
 	}
 
@@ -265,9 +275,9 @@ func MergeToolResults(requestBodyBytes []byte) ([]byte, bool) {
 			lastToolResult := toolResults[len(toolResults)-1]
 			absorbTextIntoToolResult(lastToolResult, mergedText)
 
-			var newContent []interface{}
-			for _, tr := range toolResults {
-				newContent = append(newContent, tr)
+			newContent := make([]interface{}, len(toolResults))
+			for i, tr := range toolResults {
+				newContent[i] = tr
 			}
 			msgMap["content"] = newContent
 			modified = true
@@ -276,7 +286,7 @@ func MergeToolResults(requestBodyBytes []byte) ([]byte, bool) {
 
 	// Phase 2: 跨消息合并 — 连续的纯 tool_result 用户消息合并为一条
 	if len(messagesSlice) > 1 {
-		var mergedMessages []interface{}
+		mergedMessages := make([]interface{}, 0, len(messagesSlice))
 		i := 0
 		for i < len(messagesSlice) {
 			currentMsg, ok := messagesSlice[i].(map[string]interface{})
@@ -307,18 +317,19 @@ func MergeToolResults(requestBodyBytes []byte) ([]byte, bool) {
 				"content": combinedContent,
 			})
 		}
-		payload["messages"] = mergedMessages
+		messagesSlice = mergedMessages
 	}
 
 	if !modified {
 		return requestBodyBytes, false
 	}
 
-	modifiedBytes, err := codec.MarshalJSONNoEscape(payload)
+	encodedMessages, err := codec.MarshalJSONNoEscape(messagesSlice)
 	if err != nil {
 		return requestBodyBytes, false
 	}
-	return modifiedBytes, true
+	editor.SetRaw("messages", encodedMessages)
+	return editor.Bytes(), true
 }
 
 func absorbTextIntoToolResult(toolResult map[string]interface{}, textToAbsorb string) {

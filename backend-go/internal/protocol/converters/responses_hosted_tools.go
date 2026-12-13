@@ -1,6 +1,7 @@
 package converters
 
 import (
+	"bytes"
 	"fmt"
 	"maps"
 	"strings"
@@ -8,6 +9,11 @@ import (
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 	"insistanan/api-proxy/internal/protocol/types"
+)
+
+var (
+	hostedWebSearchNeedle = []byte("web_search")
+	hostedUnicodeNeedle   = []byte(`\u`)
 )
 
 // Responses 内置托管搜索无法由非 Responses 上游执行。转换前按目标协议
@@ -123,6 +129,9 @@ func filterHostedResponsesItems(items []types.ResponsesItem) ([]types.ResponsesI
 // stripHostedToolsForConvertedUpstream 只修改 Responses 请求中受影响的字段，
 // 保留其他扩展字段的原始形态。返回移除项数量，供上层记录显式降级日志。
 func stripHostedToolsForConvertedUpstream(body []byte) ([]byte, int, error) {
+	if !bytes.Contains(body, hostedWebSearchNeedle) && !bytes.Contains(body, hostedUnicodeNeedle) {
+		return body, 0, nil
+	}
 	if !gjson.ValidBytes(body) {
 		// 非法 JSON 交给既有校验给出明确错误。
 		return body, 0, nil
@@ -130,7 +139,7 @@ func stripHostedToolsForConvertedUpstream(body []byte) ([]byte, int, error) {
 	result := body
 	removed := 0
 
-	if tools := gjson.GetBytes(result, "tools"); tools.Exists() {
+	if tools := gjson.GetBytes(result, "tools"); tools.Exists() && (strings.Contains(tools.Raw, "web_search") || strings.Contains(tools.Raw, `\u`)) {
 		filtered, count := filterHostedResponsesToolList(tools.Value())
 		if count > 0 {
 			removed += count

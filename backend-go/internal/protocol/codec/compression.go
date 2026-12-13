@@ -26,6 +26,69 @@ var ErrUnsupportedContentEncoding = errors.New("unsupported content-encoding")
 // minZstdDecoderMemory 保证输出很小但声明常规窗口的 zstd 帧也能解码。
 const minZstdDecoderMemory = 8 << 20
 
+const defaultZstdPoolMemory = 64 << 20
+
+type pooledGzipReader struct {
+	gr *gzip.Reader
+	br bytes.Reader
+}
+
+var gzipReaderPool sync.Pool
+
+var zstdDefaultDecoderPool sync.Pool
+var zstdMinDecoderPool sync.Pool
+
+func acquirePooledZstdDecoder(decoderMemory uint64) (*zstd.Decoder, *sync.Pool, error) {
+	var pool *sync.Pool
+	switch decoderMemory {
+	case defaultZstdPoolMemory:
+		pool = &zstdDefaultDecoderPool
+	case minZstdDecoderMemory:
+		pool = &zstdMinDecoderPool
+	}
+	if pool != nil {
+		if cached, ok := pool.Get().(*zstd.Decoder); ok {
+			return cached, pool, nil
+		}
+	}
+	dec, err := zstd.NewReader(nil, zstd.WithDecoderMaxMemory(decoderMemory), zstd.WithDecoderConcurrency(1))
+	if err != nil {
+		return nil, nil, err
+	}
+	return dec, pool, nil
+}
+
+func releasePooledZstdDecoder(dec *zstd.Decoder, pool *sync.Pool) {
+	if dec == nil {
+		return
+	}
+	if pool != nil {
+		if err := dec.Reset(nil); err == nil {
+			pool.Put(dec)
+			return
+		}
+	}
+	dec.Close()
+}
+
+func splitHeaderCodings(headers http.Header) []string {
+	if headers == nil {
+		return nil
+	}
+	values := headers.Values("Content-Encoding")
+	if len(values) == 0 {
+		return nil
+	}
+	if len(values) == 1 {
+		return SplitContentCodings(values[0])
+	}
+	codings := make([]string, 0, len(values))
+	for _, headerValue := range values {
+		codings = append(codings, SplitContentCodings(headerValue)...)
+	}
+	return codings
+}
+
 // SplitContentCodings 将 Content-Encoding 头部值按逗号拆分为小写且去除 identity 和空值的 coding 列表。
 func SplitContentCodings(contentEncoding string) []string {
 	trimmedEncoding := strings.TrimSpace(contentEncoding)
@@ -33,9 +96,16 @@ func SplitContentCodings(contentEncoding string) []string {
 		return nil
 	}
 
-	rawSegments := strings.Split(trimmedEncoding, ",")
-	parsedCodings := make([]string, 0, len(rawSegments))
-	for _, segment := range rawSegments {
+	if !strings.ContainsRune(trimmedEncoding, ',') {
+		cleaned := strings.ToLower(trimmedEncoding)
+		if cleaned == "" || cleaned == "identity" {
+			return nil
+		}
+		return []string{cleaned}
+	}
+
+	parsedCodings := make([]string, 0, 2)
+	for segment := range strings.SplitSeq(trimmedEncoding, ",") {
 		cleanedCoding := strings.ToLower(strings.TrimSpace(segment))
 		if cleanedCoding != "" && cleanedCoding != "identity" {
 			parsedCodings = append(parsedCodings, cleanedCoding)
@@ -58,6 +128,10 @@ func IsSingleSupportedCoding(coding string) bool {
 // 若包含未支持的编码或为空则返回 false。
 func IsSupportedContentEncoding(contentEncoding string) bool {
 	codings := SplitContentCodings(contentEncoding)
+	return allCodingsSupported(codings)
+}
+
+func allCodingsSupported(codings []string) bool {
 	if len(codings) == 0 {
 		return false
 	}
@@ -72,23 +146,12 @@ func IsSupportedContentEncoding(contentEncoding string) bool {
 // GetContentEncoding 从 HTTP Header 提取并规范化 Content-Encoding。
 // 支持多个 Content-Encoding 头部值拼接；忽略 identity 和空值。
 func GetContentEncoding(headers http.Header) string {
-	if headers == nil {
-		return ""
-	}
-	var rawValues []string
-	for _, headerValue := range headers.Values("Content-Encoding") {
-		trimmedValue := strings.TrimSpace(headerValue)
-		if trimmedValue != "" {
-			rawValues = append(rawValues, trimmedValue)
-		}
-	}
-	if len(rawValues) == 0 {
-		return ""
-	}
-	combinedValues := strings.Join(rawValues, ", ")
-	codings := SplitContentCodings(combinedValues)
+	codings := splitHeaderCodings(headers)
 	if len(codings) == 0 {
 		return ""
+	}
+	if len(codings) == 1 {
+		return codings[0]
 	}
 	return strings.Join(codings, ", ")
 }
@@ -97,14 +160,31 @@ func GetContentEncoding(headers http.Header) string {
 // 一旦解压输出超过预算立即截停并返回 ErrDecompressedBodyTooLarge，
 // 防御压缩炸弹在内存中完全展开导致 OOM。
 func ReadWithOutputLimit(reader io.Reader, maximumBytes int64) ([]byte, error) {
+	return readWithOutputLimitHint(reader, maximumBytes, 0)
+}
+
+func readWithOutputLimitHint(reader io.Reader, maximumBytes, compressedHint int64) ([]byte, error) {
 	if maximumBytes <= 0 {
 		return nil, ErrDecompressedBodyTooLarge
 	}
-	limitedReader := io.LimitReader(reader, maximumBytes+1)
-	decompressedBytes, readErr := io.ReadAll(limitedReader)
-	if readErr != nil {
-		return nil, readErr
+	var buf bytes.Buffer
+	if compressedHint > 0 {
+		initial := compressedHint * 2
+		if initial < 4096 {
+			initial = 4096
+		}
+		if initial > 1<<20 {
+			initial = 1 << 20
+		}
+		if initial > maximumBytes {
+			initial = maximumBytes
+		}
+		buf.Grow(int(initial))
 	}
+	if _, err := buf.ReadFrom(io.LimitReader(reader, maximumBytes+1)); err != nil {
+		return nil, err
+	}
+	decompressedBytes := buf.Bytes()
 	if int64(len(decompressedBytes)) > maximumBytes {
 		return nil, ErrDecompressedBodyTooLarge
 	}
@@ -113,21 +193,40 @@ func ReadWithOutputLimit(reader io.Reader, maximumBytes int64) ([]byte, error) {
 
 // DecompressSingle 解压单个 content-coding，输出受 maximumBytes 限制。
 func DecompressSingle(coding string, bodyBytes []byte, maximumBytes int64) ([]byte, error) {
+	hint := int64(len(bodyBytes))
 	switch strings.ToLower(strings.TrimSpace(coding)) {
 	case "gzip", "x-gzip":
-		gzipReader, err := gzip.NewReader(bytes.NewReader(bodyBytes))
-		if err != nil {
-			return nil, fmt.Errorf("创建 gzip 解码器失败: %w", err)
+		var entry *pooledGzipReader
+		if cached, ok := gzipReaderPool.Get().(*pooledGzipReader); ok {
+			entry = cached
+			entry.br.Reset(bodyBytes)
+			if err := entry.gr.Reset(&entry.br); err != nil {
+				entry.br.Reset(nil)
+				gzipReaderPool.Put(entry)
+				return nil, fmt.Errorf("创建 gzip 解码器失败: %w", err)
+			}
+		} else {
+			entry = &pooledGzipReader{}
+			entry.br.Reset(bodyBytes)
+			gr, err := gzip.NewReader(&entry.br)
+			if err != nil {
+				entry.br.Reset(nil)
+				return nil, fmt.Errorf("创建 gzip 解码器失败: %w", err)
+			}
+			entry.gr = gr
 		}
-		defer gzipReader.Close()
-		return ReadWithOutputLimit(gzipReader, maximumBytes)
+		decompressed, err := readWithOutputLimitHint(entry.gr, maximumBytes, hint)
+		_ = entry.gr.Close()
+		entry.br.Reset(nil)
+		gzipReaderPool.Put(entry)
+		return decompressed, err
 
 	case "deflate":
 		// RFC 9110: deflate 指 zlib 包裹格式；但部分上游/客户端违规发送 raw deflate 流。
 		// 先按规范尝试 zlib，失败再回退 raw deflate。
 		zlibReader, zlibErr := zlib.NewReader(bytes.NewReader(bodyBytes))
 		if zlibErr == nil {
-			decompressedBytes, readErr := ReadWithOutputLimit(zlibReader, maximumBytes)
+			decompressedBytes, readErr := readWithOutputLimitHint(zlibReader, maximumBytes, hint)
 			_ = zlibReader.Close()
 			if readErr == nil {
 				return decompressedBytes, nil
@@ -140,7 +239,7 @@ func DecompressSingle(coding string, bodyBytes []byte, maximumBytes int64) ([]by
 		// 回退到 raw deflate
 		flateReader := flate.NewReader(bytes.NewReader(bodyBytes))
 		defer flateReader.Close()
-		decompressedBytes, flateErr := ReadWithOutputLimit(flateReader, maximumBytes)
+		decompressedBytes, flateErr := readWithOutputLimitHint(flateReader, maximumBytes, hint)
 		if flateErr != nil {
 			if zlibErr != nil {
 				return nil, fmt.Errorf("deflate 解压失败: zlib 错误 (%v), raw deflate 错误 (%w)", zlibErr, flateErr)
@@ -151,7 +250,7 @@ func DecompressSingle(coding string, bodyBytes []byte, maximumBytes int64) ([]by
 
 	case "br":
 		brotliReader := brotli.NewReader(bytes.NewReader(bodyBytes))
-		return ReadWithOutputLimit(brotliReader, maximumBytes)
+		return readWithOutputLimitHint(brotliReader, maximumBytes, hint)
 
 	case "zstd", "zst":
 		if maximumBytes <= 0 {
@@ -162,24 +261,24 @@ func DecompressSingle(coding string, bodyBytes []byte, maximumBytes int64) ([]by
 		if decoderMemory < minZstdDecoderMemory {
 			decoderMemory = minZstdDecoderMemory
 		}
-		zstdDecoder, err := zstd.NewReader(bytes.NewReader(bodyBytes), zstd.WithDecoderMaxMemory(decoderMemory), zstd.WithDecoderConcurrency(1))
+		zstdDecoder, pool, err := acquirePooledZstdDecoder(decoderMemory)
 		if err != nil {
 			return nil, fmt.Errorf("创建 zstd 解码器失败: %w", err)
 		}
-		defer zstdDecoder.Close()
-		return ReadWithOutputLimit(zstdDecoder, maximumBytes)
+		if err := zstdDecoder.Reset(bytes.NewReader(bodyBytes)); err != nil {
+			releasePooledZstdDecoder(zstdDecoder, pool)
+			return nil, fmt.Errorf("创建 zstd 解码器失败: %w", err)
+		}
+		decompressed, readErr := readWithOutputLimitHint(zstdDecoder, maximumBytes, hint)
+		releasePooledZstdDecoder(zstdDecoder, pool)
+		return decompressed, readErr
 
 	default:
 		return nil, fmt.Errorf("%w: %s", ErrUnsupportedContentEncoding, coding)
 	}
 }
 
-// DecompressBodyWithLimit 根据 content-encoding 解压 body 字节。
-// 支持堆叠编码（如 "gzip, zstd"），按 RFC 9110 §8.4 反向解码（最后应用的先解）。
-// 每个 coding 的解压输出都受 maximumBytes 限制，超限立即中止并返回 ErrDecompressedBodyTooLarge。
-// 返回: (decompressedBytes, wasDecompressed, error)
-func DecompressBodyWithLimit(contentEncoding string, bodyBytes []byte, maximumBytes int64) ([]byte, bool, error) {
-	codings := SplitContentCodings(contentEncoding)
+func decompressCodingsWithLimit(codings []string, bodyBytes []byte, maximumBytes int64) ([]byte, bool, error) {
 	if len(codings) == 0 {
 		return bodyBytes, false, nil
 	}
@@ -204,6 +303,14 @@ func DecompressBodyWithLimit(contentEncoding string, bodyBytes []byte, maximumBy
 	return currentBytes, true, nil
 }
 
+// DecompressBodyWithLimit 根据 content-encoding 解压 body 字节。
+// 支持堆叠编码（如 "gzip, zstd"），按 RFC 9110 §8.4 反向解码（最后应用的先解）。
+// 每个 coding 的解压输出都受 maximumBytes 限制，超限立即中止并返回 ErrDecompressedBodyTooLarge。
+// 返回: (decompressedBytes, wasDecompressed, error)
+func DecompressBodyWithLimit(contentEncoding string, bodyBytes []byte, maximumBytes int64) ([]byte, bool, error) {
+	return decompressCodingsWithLimit(SplitContentCodings(contentEncoding), bodyBytes, maximumBytes)
+}
+
 // DecompressResponseBodyIfNeeded 检测并解压缩 HTTP 响应体。
 // 当响应包含受支持的 Content-Encoding 时进行安全有界解压；
 // 若解压成功，返回 (decompressedBytes, true, nil)；
@@ -215,22 +322,22 @@ func DecompressResponseBodyIfNeeded(response *http.Response, bodyBytes []byte, m
 		return bodyBytes, false, nil
 	}
 
-	encoding := GetContentEncoding(response.Header)
-	if encoding == "" {
+	codings := splitHeaderCodings(response.Header)
+	if len(codings) == 0 {
 		return bodyBytes, false, nil
 	}
 
-	if !IsSupportedContentEncoding(encoding) {
-		return nil, false, fmt.Errorf("%w: %s", ErrUnsupportedContentEncoding, encoding)
+	if !allCodingsSupported(codings) {
+		return nil, false, fmt.Errorf("%w: %s", ErrUnsupportedContentEncoding, strings.Join(codings, ", "))
 	}
 
-	decompressedResult, decodedSuccessfully, decompressErr := DecompressBodyWithLimit(encoding, bodyBytes, maximumBytes)
+	decompressedResult, decodedSuccessfully, decompressErr := decompressCodingsWithLimit(codings, bodyBytes, maximumBytes)
 	if decompressErr != nil {
 		if errors.Is(decompressErr, ErrDecompressedBodyTooLarge) {
 			log.Printf("[Gzip-Limit] 上游响应体解压输出超过限制 (%d 字节): %v", maximumBytes, decompressErr)
 			return nil, false, decompressErr
 		}
-		log.Printf("[Gzip-Warning] 解压上游响应体失败 (%s): %v", encoding, decompressErr)
+		log.Printf("[Gzip-Warning] 解压上游响应体失败 (%s): %v", strings.Join(codings, ", "), decompressErr)
 		return bodyBytes, false, decompressErr
 	}
 
@@ -290,14 +397,12 @@ func WrapStreamReaderIfNeeded(response *http.Response) (io.ReadCloser, bool, err
 	if response == nil || response.Body == nil {
 		return nil, false, nil
 	}
-	encoding := GetContentEncoding(response.Header)
-	if encoding == "" {
+	codings := splitHeaderCodings(response.Header)
+	if len(codings) == 0 {
 		return response.Body, false, nil
 	}
-
-	codings := SplitContentCodings(encoding)
 	if len(codings) != 1 {
-		return response.Body, false, fmt.Errorf("不支持多层堆叠流式编码: %s", encoding)
+		return response.Body, false, fmt.Errorf("不支持多层堆叠流式编码: %s", strings.Join(codings, ", "))
 	}
 
 	singleCoding := codings[0]

@@ -2,6 +2,8 @@ package usageledger
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"insistanan/api-proxy/internal/storage/sqlitedb"
 	"time"
 
@@ -21,23 +23,39 @@ FROM usage_facts WHERE seq > ? AND source = 'upstream' ORDER BY seq LIMIT ?`, af
 
 // GrowthReplayBoundary 在同一个快照中固定历史游标和最新活动时间；同毫秒或迟到事实不会延长重放。
 func (s *Store) GrowthReplayBoundary(ctx context.Context) (cursor, at int64, err error) {
-	err = s.db.QueryRowContext(ctx, `SELECT COALESCE(MAX(seq),0),COALESCE(MAX(CASE WHEN input_total + output > 0 THEN at_ms ELSE 0 END),0) FROM usage_facts WHERE source='upstream'`).Scan(&cursor, &at)
-	return
+	type boundary struct{ cursor, at int64 }
+	res, err := sqlitedb.TxResult(ctx, s.db, &sql.TxOptions{ReadOnly: true}, "UsageLedger", func(tx *sql.Tx) (boundary, error) {
+		var out boundary
+		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(seq), 0) FROM usage_facts WHERE source = 'upstream'`).Scan(&out.cursor); err != nil {
+			return out, err
+		}
+		if err := tx.QueryRowContext(ctx, `SELECT at_ms FROM usage_facts WHERE source = 'upstream' AND input_total + output > 0 ORDER BY at_ms DESC LIMIT 1`).Scan(&out.at); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return out, err
+		}
+		return out, nil
+	})
+	return res.cursor, res.at, err
 }
 
 // LatestGrowthUsage 用于回访时核对尚未被森林消费的用量，避免把消费延迟误判为闲置。
 func (s *Store) LatestGrowthUsage(ctx context.Context) (int64, error) {
 	var at int64
-	err := s.db.QueryRowContext(ctx, `SELECT COALESCE(MAX(at_ms),0) FROM usage_facts
-WHERE source='upstream' AND input_total + output > 0`).Scan(&at)
+	err := s.db.QueryRowContext(ctx, `SELECT at_ms FROM usage_facts
+WHERE source = 'upstream' AND input_total + output > 0 ORDER BY at_ms DESC LIMIT 1`).Scan(&at)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
 	return at, err
 }
 
 // PreviousGrowthUsage 按实际时间查找前一次用量，不受森林消费分页和事实入账顺序影响。
 func (s *Store) PreviousGrowthUsage(ctx context.Context, before int64) (int64, error) {
 	var at int64
-	err := s.db.QueryRowContext(ctx, `SELECT COALESCE(MAX(at_ms),0) FROM usage_facts
-WHERE at_ms<? AND source='upstream' AND input_total + output > 0`, before).Scan(&at)
+	err := s.db.QueryRowContext(ctx, `SELECT at_ms FROM usage_facts
+WHERE source = 'upstream' AND at_ms < ? AND input_total + output > 0 ORDER BY at_ms DESC LIMIT 1`, before).Scan(&at)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
 	return at, err
 }
 
@@ -60,22 +78,19 @@ func (s *Store) GrowthBaseline(ctx context.Context, now time.Time) (value int64,
 		return 0, false, err
 	}
 	first := today.AddDate(0, 0, -28)
-	firstDay := first.Format(dayFormat)
+	days, err := s.daysInRange(ctx, first, today, now)
+	if err != nil {
+		return 0, false, err
+	}
 	var total, recorded, activeDays int64
-	for year := first.Year(); year <= today.Year(); year++ {
-		days, err := s.Calendar(ctx, year, now)
-		if err != nil {
-			return 0, false, err
+	for _, day := range days {
+		if day.Coverage != "complete" {
+			continue
 		}
-		for _, day := range days {
-			if day.Date < firstDay || day.Date >= status.Today || day.Coverage != "complete" {
-				continue
-			}
-			recorded++
-			total += day.Tokens
-			if day.Tokens > 0 {
-				activeDays++
-			}
+		recorded++
+		total += day.Tokens
+		if day.Tokens > 0 {
+			activeDays++
 		}
 	}
 	if s.Status(now).SyncIssue {

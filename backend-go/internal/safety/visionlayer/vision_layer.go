@@ -16,6 +16,8 @@ import (
 	"mime"
 	"net/http"
 	"strings"
+
+	"github.com/tidwall/gjson"
 )
 
 // PrepareRequest 在 Provider 完成协议转换后处理最终上游请求。
@@ -52,6 +54,12 @@ func PrepareRequest(
 	body, err := upstreamreq.ReadBufferedBody(request)
 	if err != nil {
 		return wrapRequestError(http.StatusInternalServerError, "VISION_LAYER_INTERNAL_ERROR", fmt.Errorf("读取最终上游请求失败: %w", err))
+	}
+	// 纯文本快路径：已确认是单一完整 JSON 对象且不含图片标记时，跳过整包解码与遍历；
+	// 任何畸形 JSON、非对象或尾随数据继续落入下方标准解码器以保留精确错误信息。
+	trimmed := bytes.TrimLeft(body, " \t\r\n")
+	if len(trimmed) > 0 && trimmed[0] == '{' && gjson.ValidBytes(body) && !visionmedia.MayContainVisionBytes(body) {
+		return nil
 	}
 	var payload interface{}
 	decoder := json.NewDecoder(bytes.NewReader(body))
@@ -153,13 +161,8 @@ func PrepareRequest(
 	if err != nil {
 		return wrapRequestError(http.StatusInternalServerError, "VISION_LAYER_INTERNAL_ERROR", fmt.Errorf("序列化图片理解层请求失败: %w", err))
 	}
-	upstreamreq.SetBufferedBody(request, transformedBody)
-	// 重放与保活必须读取实际发送的最终正文，不能沿用图片替换前的 GetBody。
-	request.GetBody = func() (io.ReadCloser, error) {
-		return io.NopCloser(bytes.NewReader(transformedBody)), nil
-	}
-	request.ContentLength = int64(len(transformedBody))
-	request.Header.Del("Content-Length")
+	// 重放与保活必须读取实际发送的最终正文，同时保留 ImmutableBytesBody 零拷贝契约。
+	upstreamreq.SetReplayableBody(request, transformedBody)
 	request.Header.Set("Content-Type", "application/json")
 	return nil
 }

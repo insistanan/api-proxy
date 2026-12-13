@@ -8,7 +8,7 @@ import (
 	"github.com/tidwall/gjson"
 	"insistanan/api-proxy/internal/insights"
 	"insistanan/api-proxy/internal/protocol/codec"
-	"insistanan/api-proxy/internal/protocol/converters"
+	"insistanan/api-proxy/internal/protocol/streammode"
 	"insistanan/api-proxy/internal/storage/logger"
 )
 
@@ -22,7 +22,7 @@ func insightsReplyText(ctx context.Context, entry logger.TrafficLog) (string, er
 		if err != nil {
 			return "", err
 		}
-		encoded, err := converters.ResponseSSEToJSON(ctx, protocol, strings.NewReader(body), int64(len(body)))
+		encoded, err := streammode.ResponseSSEToJSON(ctx, protocol, strings.NewReader(body), int64(len(body)))
 		if err != nil {
 			return "", fmt.Errorf("汇总末轮响应流失败: %w", err)
 		}

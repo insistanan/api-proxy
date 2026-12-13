@@ -2,6 +2,7 @@
 package messages
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"insistanan/api-proxy/internal/protocol/codec"
@@ -40,7 +41,10 @@ func Handler(
 		LogName:      "Messages",
 		HookPipeline: contentSafetyPipeline,
 		ParseRequest: func(c *proxycore.ProxyContext, body []byte) (string, bool, []string, bool) {
-			body, _ = proxycore.RemoveEmptySignatures(body, envCfg.Current().EnableRequestLogs, "Messages")
+			if sanitized, modified := proxycore.RemoveEmptySignatures(body, envCfg.Current().EnableRequestLogs, "Messages"); modified {
+				body = sanitized
+				proxycore.RestoreRequestBody(c, body)
+			}
 			var claudeReq types.ClaudeRequest
 			if len(body) > 0 {
 				if err := json.Unmarshal(body, &claudeReq); err != nil {
@@ -72,16 +76,26 @@ func Handler(
 			if provider == nil {
 				return nil, fmt.Errorf("Messages 请求缺少已构建的 Provider")
 			}
-			// 成功回调只需要改写后的模型与流式标志，不再解码请求历史和工具定义。
-			var delivery struct {
-				Model  string `json:"model"`
-				Stream bool   `json:"stream"`
+			// 成功回调只需要改写后的模型与流式标志，避免整包反序列化请求历史和工具定义。
+			var deliveryModel string
+			var deliveryStream bool
+			trimmed := bytes.TrimLeft(body, " \t\r\n")
+			if len(trimmed) > 0 && trimmed[0] == '{' && gjson.ValidBytes(body) {
+				deliveryModel = gjson.GetBytes(body, "model").String()
+				deliveryStream = gjson.GetBytes(body, "stream").Bool()
+			} else {
+				var delivery struct {
+					Model  string `json:"model"`
+					Stream bool   `json:"stream"`
+				}
+				if err := json.Unmarshal(body, &delivery); err != nil {
+					return nil, fmt.Errorf("解析 Messages 交付参数失败: %w", err)
+				}
+				deliveryModel = delivery.Model
+				deliveryStream = delivery.Stream
 			}
-			if err := json.Unmarshal(body, &delivery); err != nil {
-				return nil, fmt.Errorf("解析 Messages 交付参数失败: %w", err)
-			}
-			if delivery.Stream {
-				return messagestreams.HandleStreamResponse(c, resp, provider, envCfg, startTime, up, body, delivery.Model)
+			if deliveryStream {
+				return messagestreams.HandleStreamResponse(c, resp, provider, envCfg, startTime, up, body, deliveryModel)
 			}
 			return handleNormalResponse(c, resp, provider, envCfg, startTime, body, up, apiKey)
 		},
@@ -143,27 +157,41 @@ func handleNormalResponse(
 	}
 	preserveCompactionUsage := tokenusage.PreserveCompactionUsage(requestBody) ||
 		claudeResp.Usage != nil && len(claudeResp.Usage.Iterations) > 0
-	usageRewrite := patchClaudeUsage(claudeResp, requestBody, preserveCompactionUsage, envCfg.Current().EnableResponseLogs)
+	var (
+		estimatedTokens    int
+		hasOpaqueMedia     bool
+		tokenAnalysisReady bool
+	)
+	analyzeRequest := func() (int, bool) {
+		if !tokenAnalysisReady {
+			estimatedTokens, hasOpaqueMedia = tokenusage.AnalyzeRequestTokens(requestBody)
+			tokenAnalysisReady = true
+		}
+		return estimatedTokens, hasOpaqueMedia
+	}
+	enableResponseLogs := envCfg.Current().EnableResponseLogs
+	usageRewrite := patchClaudeUsageWithEstimate(claudeResp, func() int {
+		tokens, _ := analyzeRequest()
+		return tokens
+	}, preserveCompactionUsage, enableResponseLogs)
 
-	// 监听客户端断开连接。
-	// 通过 channel 传递"响应已写出"信号，goroutine 内不再访问 c.Writer：
-	// request context 在 handler 返回后随即取消，而 gin.Context 会被归还
-	// sync.Pool 回收复用，届时读取 c.Writer.Written() 是 use-after-recycle 竞态。
-	responded := make(chan struct{})
-	ctx := c.Request.Context()
-	statusCode := resp.StatusCode
-	go func() {
-		<-ctx.Done()
-		select {
-		case <-responded:
-			// 响应已写出，正常结束
-		default:
-			if envCfg.Current().EnableResponseLogs {
+	// 仅在启用响应日志时监听客户端断开，避免常规非流式请求额外起 goroutine 和 channel。
+	var responded chan struct{}
+	if enableResponseLogs {
+		responded = make(chan struct{})
+		ctx := c.Request.Context()
+		statusCode := resp.StatusCode
+		go func() {
+			<-ctx.Done()
+			select {
+			case <-responded:
+				// 响应已写出，正常结束
+			default:
 				responseTime := time.Since(startTime).Milliseconds()
 				log.Printf("[Messages-Timing] 响应中断: %dms, 状态: %d", responseTime, statusCode)
 			}
-		}
-	}()
+		}()
+	}
 
 	// 客户端与内部指标使用不同副本。正常 Anthropic usage 必须完整保留缓存创建和读取量，
 	// 客户端会按 input + cache_read + cache_creation 计算上下文规模；TTL 字段只是创建量明细。
@@ -174,29 +202,32 @@ func handleNormalResponse(
 		// messages+claude 上游是全代理唯一完全不校验、原样透传的路径，实测中转渠道会
 		// 双向错报（448KB 报 26032 / 压缩后 24KB 报 209736），客户端据此误判压缩时机。
 		// 只改客户端副本；上方 claudeResp.Usage 原件继续供指标与请求日志使用。
-		if correction, need := tokenusage.SanityCheckedAnthropicUsageForRequest(
-			requestBody,
-			tokenusage.EstimateRequestTokens(requestBody),
-			claudeResp.Usage.InputTokens,
-			claudeResp.Usage.CacheReadInputTokens,
-			claudeResp.Usage.CacheCreationInputTokens,
-			claudeResp.Usage.CacheCreation5mInputTokens,
-			claudeResp.Usage.CacheCreation1hInputTokens,
-		); need && !preserveCompactionUsage {
-			if envCfg.Current().EnableResponseLogs {
-				log.Printf("[Messages-Token] 上游 usage 错报校正: input_tokens=%d->%d, clear_cache=%v（本地估算，仅改下发值）",
-					claudeResp.Usage.InputTokens, correction.InputTokens, correction.ClearCache)
+		if !preserveCompactionUsage {
+			tokens, hasOpaque := analyzeRequest()
+			if correction, need := tokenusage.SanityCheckedAnthropicUsageWithOpaque(
+				hasOpaque,
+				tokens,
+				claudeResp.Usage.InputTokens,
+				claudeResp.Usage.CacheReadInputTokens,
+				claudeResp.Usage.CacheCreationInputTokens,
+				claudeResp.Usage.CacheCreation5mInputTokens,
+				claudeResp.Usage.CacheCreation1hInputTokens,
+			); need {
+				if enableResponseLogs {
+					log.Printf("[Messages-Token] 上游 usage 错报校正: input_tokens=%d->%d, clear_cache=%v（本地估算，仅改下发值）",
+						claudeResp.Usage.InputTokens, correction.InputTokens, correction.ClearCache)
+				}
+				clientUsage.InputTokens = correction.InputTokens
+				if correction.ClearCache {
+					usageRewrite.clearCache = true
+					clientUsage.CacheReadInputTokens = 0
+					clientUsage.CacheCreationInputTokens = 0
+					clientUsage.CacheCreation5mInputTokens = 0
+					clientUsage.CacheCreation1hInputTokens = 0
+					clientUsage.CacheTTL = ""
+				}
+				usageRewrite.patchInput = true
 			}
-			clientUsage.InputTokens = correction.InputTokens
-			if correction.ClearCache {
-				usageRewrite.clearCache = true
-				clientUsage.CacheReadInputTokens = 0
-				clientUsage.CacheCreationInputTokens = 0
-				clientUsage.CacheCreation5mInputTokens = 0
-				clientUsage.CacheCreation1hInputTokens = 0
-				clientUsage.CacheTTL = ""
-			}
-			usageRewrite.patchInput = true
 		}
 		clientResp.Usage = &clientUsage
 	}
@@ -221,12 +252,14 @@ func handleNormalResponse(
 	}
 
 	writeErr := common.WriteUpstreamJSON(c, resp, http.StatusOK, clientBody)
-	close(responded) // 响应已写出，解除断连监听 goroutine 的等待条件
+	if responded != nil {
+		close(responded) // 响应已写出，解除断连监听 goroutine 的等待条件
+	}
 	if writeErr != nil {
 		return metricsUsage, writeErr
 	}
 
-	if envCfg.Current().EnableResponseLogs {
+	if enableResponseLogs {
 		responseTime := time.Since(startTime).Milliseconds()
 		log.Printf("[Messages-Timing] 响应发送完成: %dms, 状态: %d", responseTime, resp.StatusCode)
 	}
@@ -237,12 +270,18 @@ func handleNormalResponse(
 // patchClaudeUsage 在上游缺失 usage 时本地估算，在 usage 为虚假值（<=1）时补全，
 // 返回客户端响应需要改写的字段。压缩请求保留上游 usage 原样。
 func patchClaudeUsage(claudeResp *types.ClaudeResponse, requestBody []byte, preserveCompactionUsage bool, logEnabled bool) claudeUsageRewrite {
+	return patchClaudeUsageWithEstimate(claudeResp, func() int {
+		return tokenusage.EstimateRequestTokens(requestBody)
+	}, preserveCompactionUsage, logEnabled)
+}
+
+func patchClaudeUsageWithEstimate(claudeResp *types.ClaudeResponse, estimateInput func() int, preserveCompactionUsage bool, logEnabled bool) claudeUsageRewrite {
 	var usageRewrite claudeUsageRewrite
 	if preserveCompactionUsage {
 		return usageRewrite
 	}
 	if claudeResp.Usage == nil {
-		estimatedInput := tokenusage.SafeEstimatedInputTokens(tokenusage.EstimateRequestTokens(requestBody))
+		estimatedInput := tokenusage.SafeEstimatedInputTokens(estimateInput())
 		estimatedOutput := tokenusage.EstimateResponseTokens(claudeResp.Content)
 		claudeResp.Usage = &types.Usage{
 			InputTokens:  estimatedInput,
@@ -267,7 +306,7 @@ func patchClaudeUsage(claudeResp *types.ClaudeResponse, requestBody []byte, pres
 	) > 0
 
 	if claudeResp.Usage.InputTokens <= 1 && !hasCacheTokens {
-		claudeResp.Usage.InputTokens = tokenusage.SafeEstimatedInputTokens(tokenusage.EstimateRequestTokens(requestBody))
+		claudeResp.Usage.InputTokens = tokenusage.SafeEstimatedInputTokens(estimateInput())
 		patched = true
 		usageRewrite.patchInput = true
 	}
@@ -305,13 +344,18 @@ func CountTokensHandler(envCfg *config.EnvConfig, cfgManager *config.ConfigManag
 			return
 		}
 
-		var req struct {
-			Model    string      `json:"model"`
-			System   interface{} `json:"system"`
-			Messages interface{} `json:"messages"`
-			Tools    interface{} `json:"tools"`
-		}
-		if err := json.Unmarshal(bodyBytes, &req); err != nil {
+		var model string
+		trimmed := bytes.TrimSpace(bodyBytes)
+		if len(trimmed) > 0 && (trimmed[0] == '{' || bytes.Equal(trimmed, []byte("null"))) && gjson.ValidBytes(bodyBytes) {
+			if trimmed[0] == '{' {
+				modelRes := gjson.GetBytes(bodyBytes, "model")
+				if modelRes.Exists() && modelRes.Type != gjson.String && modelRes.Type != gjson.Null {
+					c.JSON(400, gin.H{"error": "Invalid JSON"})
+					return
+				}
+				model = modelRes.Str
+			}
+		} else {
 			c.JSON(400, gin.H{"error": "Invalid JSON"})
 			return
 		}
@@ -323,7 +367,7 @@ func CountTokensHandler(envCfg *config.EnvConfig, cfgManager *config.ConfigManag
 		})
 
 		if envCfg.Current().EnableResponseLogs {
-			log.Printf("[Messages-Token] CountTokens本地估算: model=%s, input_tokens=%d", req.Model, inputTokens)
+			log.Printf("[Messages-Token] CountTokens本地估算: model=%s, input_tokens=%d", model, inputTokens)
 		}
 	}
 }

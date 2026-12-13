@@ -140,22 +140,28 @@ func (p *ClaudeProvider) HandleStreamResponseCtx(ctx context.Context, body io.Re
 	return startStream(ctx, body, func(pump *streamPump, scanner *codec.SSEEventReader) {
 		if pump.read(scanner, func(event codec.SSEEvent, line string) streamStep {
 			payload, _ := codec.SSEDataJSON(line)
-			var data struct {
-				Type  string          `json:"type"`
-				Error json.RawMessage `json:"error"`
-			}
+			var eventType string
+			hasError := false
 			if payload != "" {
-				if err := json.Unmarshal([]byte(payload), &data); err != nil {
-					pump.fail(err)
+				if !gjson.Valid(payload) {
+					pump.fail(fmt.Errorf("解析 Claude SSE 数据失败: 无效 JSON"))
 					return streamDone
 				}
+				root := gjson.Parse(payload)
+				if !root.IsObject() {
+					pump.fail(fmt.Errorf("解析 Claude SSE 数据失败: 载荷不是 JSON 对象"))
+					return streamDone
+				}
+				eventType = root.Get("type").Str
+				errField := root.Get("error")
+				hasError = errField.Exists() && errField.Type != gjson.Null
 			}
-			if event.Name == "error" || data.Type == "error" || (len(data.Error) > 0 && string(data.Error) != "null") {
+			if event.Name == "error" || eventType == "error" || hasError {
 				pump.fail(NewUpstreamStreamFailedError(proxycoreIsModelCapacity(payload), payload))
 				return streamDone
 			}
 			// 下游安全与用量钩子共享一个已校验的载荷；未知字段保持原样。
-			if !pump.send(event.WithDataLine(line)) || data.Type == "message_stop" {
+			if !pump.send(event.WithDataLine(line)) || eventType == "message_stop" {
 				return streamDone
 			}
 			return streamNext

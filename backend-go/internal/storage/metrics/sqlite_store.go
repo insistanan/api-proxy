@@ -90,9 +90,9 @@ func NewSQLiteStore(cfg *SQLiteStoreConfig) (*SQLiteStore, error) {
 		return nil, fmt.Errorf("创建数据库目录失败: %w", err)
 	}
 
-	// 打开数据库连接（WAL 模式 + NORMAL 同步 + 512 KiB 页缓存上限）
+	// 打开数据库连接（WAL 模式 + NORMAL 同步 + 4 MiB 页缓存 + 内存临时表）
 	// modernc.org/sqlite 使用 _pragma= 语法设置 PRAGMA
-	dsn := cfg.DBPath + "?_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=busy_timeout(5000)&_pragma=cache_size(-512)"
+	dsn := cfg.DBPath + "?_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=busy_timeout(5000)&_pragma=cache_size(-4096)&_pragma=temp_store(MEMORY)"
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("打开数据库失败: %w", err)
@@ -158,6 +158,10 @@ func initSchema(db *sql.DB) error {
 		-- 索引：按 metrics_key 查询
 		CREATE INDEX IF NOT EXISTS idx_records_metrics_key
 			ON request_records(metrics_key);
+
+		-- 索引：按时间戳清理过期记录
+		CREATE INDEX IF NOT EXISTS idx_records_timestamp
+			ON request_records(timestamp);
 
 		-- 历史 API Key 注册表：换 Key 后的旧 Key 用于统计聚合，属于运行时数据
 		CREATE TABLE IF NOT EXISTS channel_historical_keys (
@@ -324,18 +328,30 @@ func (s *SQLiteStore) LoadRecords(since time.Time, apiType string) ([]Persistent
 	})
 }
 
-// CleanupOldRecords 清理过期数据
+// CleanupOldRecords 清理过期数据（分批删除，避免大批量清理长时间占锁）
 func (s *SQLiteStore) CleanupOldRecords(before time.Time) (int64, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), metricsWriteTimeout)
-	defer cancel()
-	result, err := s.db.ExecContext(ctx,
-		"DELETE FROM request_records WHERE timestamp < ?",
-		before.Unix(),
-	)
-	if err != nil {
-		return 0, err
+	const cleanupBatch = 10000
+	cutoff := before.Unix()
+	var total int64
+	for {
+		ctx, cancel := context.WithTimeout(context.Background(), metricsWriteTimeout)
+		result, err := s.db.ExecContext(ctx,
+			"DELETE FROM request_records WHERE id IN (SELECT id FROM request_records WHERE timestamp < ? LIMIT ?)",
+			cutoff, cleanupBatch,
+		)
+		cancel()
+		if err != nil {
+			return total, err
+		}
+		affected, err := result.RowsAffected()
+		if err != nil {
+			return total, err
+		}
+		total += affected
+		if affected < cleanupBatch {
+			return total, nil
+		}
 	}
-	return result.RowsAffected()
 }
 
 // DeleteRecordsByMetricsKeys 按 metrics_key 和 api_type 批量删除记录

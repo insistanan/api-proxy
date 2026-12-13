@@ -8,10 +8,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"insistanan/api-proxy/internal/storage/sqlitedb"
 	"log"
+	"slices"
+	"strings"
+	"unsafe"
 
 	"insistanan/api-proxy/internal/protocol/types"
+	"insistanan/api-proxy/internal/storage/sqlitedb"
 )
 
 // sessionQuerier 同时适用于 *sql.DB 与 *sql.Tx，读取路径与提交事务共用同一套解析逻辑。
@@ -73,54 +76,162 @@ func corruptHistory(format string, args ...any) error {
 // itemStringsFromSession 返回完整历史逐条编码后的 JSON，供比较与写入共用。
 // 父链只在只读查询中展开；缺失父或序号不连续都显式报错，不返回半份历史。
 func itemStringsFromSession(ctx context.Context, q sessionQuerier, row *sessionRow) ([]string, error) {
-	return itemStringsFromRow(ctx, q, row, map[string]bool{})
-}
-
-func itemStringsFromRow(ctx context.Context, q sessionQuerier, row *sessionRow, visited map[string]bool) ([]string, error) {
-	if visited[row.ID] {
-		return nil, corruptHistory("会话 %s 的父链存在循环", row.ID)
+	if row.ParentID == "" {
+		return loadSingleRowItems(ctx, q, row)
 	}
-	visited[row.ID] = true
-	start := 0
-	var prefix []string
-	if row.ParentID != "" {
-		parent, err := loadSessionRow(ctx, q, `WHERE rs.id=?`, row.ParentID)
-		if err != nil {
-			return nil, err
-		}
-		if parent == nil {
-			return nil, corruptHistory("会话 %s 的父会话 %s 不存在", row.ID, row.ParentID)
-		}
-		prefix, err = itemStringsFromRow(ctx, q, parent, visited)
-		if err != nil {
-			return nil, err
-		}
-		if row.PrefixCount < 0 || row.PrefixCount > len(prefix) {
-			return nil, corruptHistory("会话 %s 的共享前缀 %d 超过父会话历史长度 %d", row.ID, row.PrefixCount, len(prefix))
-		}
-		start = row.PrefixCount
-		prefix = prefix[:start]
-	}
-	var own []string
-	var err error
-	if row.Format == historyFormatItems {
-		own, err = loadOwnItems(ctx, q, row.ID, start)
-	} else {
-		if start != 0 {
-			return nil, corruptHistory("旧格式会话 %s 不能作为共享前缀的子会话", row.ID)
-		}
-		own, err = legacyItems(row.MessagesJSON)
-	}
+	ancestors, err := loadAncestorRows(ctx, q, row.ParentID)
 	if err != nil {
 		return nil, err
 	}
-	if row.Format == historyFormatItems && start+len(own) != row.MessageCount {
-		return nil, corruptHistory("会话 %s 的历史条数不符: 期望 %d，实际 %d", row.ID, row.MessageCount, start+len(own))
+	chain := []*sessionRow{row}
+	visited := map[string]bool{row.ID: true}
+	for cur := row; cur.ParentID != ""; {
+		if visited[cur.ParentID] {
+			return nil, corruptHistory("会话 %s 的父链存在循环", cur.ParentID)
+		}
+		parent := ancestors[cur.ParentID]
+		if parent == nil {
+			return nil, corruptHistory("会话 %s 的父会话 %s 不存在", cur.ID, cur.ParentID)
+		}
+		visited[parent.ID] = true
+		chain = append(chain, parent)
+		cur = parent
 	}
-	if prefix == nil {
+	slices.Reverse(chain)
+
+	itemSessionIDs := make([]string, 0, len(chain))
+	for _, node := range chain {
+		if node.Format == historyFormatItems {
+			itemSessionIDs = append(itemSessionIDs, node.ID)
+		}
+	}
+	ownByID, err := loadOwnItemsBatch(ctx, q, itemSessionIDs)
+	if err != nil {
+		return nil, err
+	}
+
+	var result []string
+	for i, node := range chain {
+		start := 0
+		if i > 0 {
+			if node.PrefixCount < 0 || node.PrefixCount > len(result) {
+				return nil, corruptHistory("会话 %s 的共享前缀 %d 超过父会话历史长度 %d", node.ID, node.PrefixCount, len(result))
+			}
+			start = node.PrefixCount
+			result = result[:start]
+		}
+		if node.Format == historyFormatItems {
+			entries := ownByID[node.ID]
+			for idx, entry := range entries {
+				if entry.seq != start+idx {
+					return nil, corruptHistory("会话 %s 的历史条目序号不连续: 期望 %d，实际 %d", node.ID, start+idx, entry.seq)
+				}
+			}
+			if start+len(entries) != node.MessageCount {
+				return nil, corruptHistory("会话 %s 的历史条数不符: 期望 %d，实际 %d", node.ID, node.MessageCount, start+len(entries))
+			}
+			if result == nil {
+				result = make([]string, 0, len(entries))
+			}
+			for _, entry := range entries {
+				result = append(result, entry.text)
+			}
+		} else {
+			if start != 0 {
+				return nil, corruptHistory("旧格式会话 %s 不能作为共享前缀的子会话", node.ID)
+			}
+			own, err := legacyItems(node.MessagesJSON)
+			if err != nil {
+				return nil, err
+			}
+			result = own
+		}
+	}
+	if result == nil {
+		return []string{}, nil
+	}
+	return result, nil
+}
+
+func loadSingleRowItems(ctx context.Context, q sessionQuerier, row *sessionRow) ([]string, error) {
+	if row.Format == historyFormatItems {
+		own, err := loadOwnItems(ctx, q, row.ID, 0)
+		if err != nil {
+			return nil, err
+		}
+		if len(own) != row.MessageCount {
+			return nil, corruptHistory("会话 %s 的历史条数不符: 期望 %d，实际 %d", row.ID, row.MessageCount, len(own))
+		}
 		return own, nil
 	}
-	return append(prefix, own...), nil
+	return legacyItems(row.MessagesJSON)
+}
+
+func loadAncestorRows(ctx context.Context, q sessionQuerier, firstParentID string) (map[string]*sessionRow, error) {
+	rows, err := q.QueryContext(ctx, `WITH RECURSIVE chain(id) AS (
+		SELECT ?
+		UNION
+		SELECT rs.parent_id FROM chain c JOIN response_sessions rs ON rs.id = c.id WHERE rs.parent_id <> ''
+	)
+	SELECT rs.id, rs.conversation_id, rs.messages_json, rs.last_response_id,
+		rs.created_at, COALESCE(rsa.last_access_at, rs.last_access_at), rs.total_tokens, rs.has_vision_content,
+		rs.version, rs.history_format, rs.parent_id, rs.prefix_count, rs.head_hash, rs.history_hash, rs.message_count
+	FROM chain c
+	JOIN response_sessions rs ON rs.id = c.id
+	LEFT JOIN response_session_access rsa ON rsa.session_id = rs.id`, firstParentID)
+	if err != nil {
+		return nil, err
+	}
+	ancestors := make(map[string]*sessionRow)
+	err = sqlitedb.VisitRows(rows, func(r sqlitedb.Scanner) error {
+		var result sessionRow
+		if err := r.Scan(&result.ID, &result.Conversation, &result.MessagesJSON, &result.LastResponse,
+			&result.Created, &result.Accessed, &result.TotalTokens, &result.Vision, &result.Version, &result.Format,
+			&result.ParentID, &result.PrefixCount, &result.HeadHash, &result.HistoryHash, &result.MessageCount); err != nil {
+			return err
+		}
+		ancestors[result.ID] = &result
+		return nil
+	})
+	return ancestors, err
+}
+
+type ownItemEntry struct {
+	seq  int
+	text string
+}
+
+func loadOwnItemsBatch(ctx context.Context, q sessionQuerier, sessionIDs []string) (map[string][]ownItemEntry, error) {
+	grouped := make(map[string][]ownItemEntry, len(sessionIDs))
+	if len(sessionIDs) == 0 {
+		return grouped, nil
+	}
+	const batchLimit = 500
+	for start := 0; start < len(sessionIDs); start += batchLimit {
+		end := min(start+batchLimit, len(sessionIDs))
+		batch := sessionIDs[start:end]
+		args := make([]any, len(batch))
+		for i, id := range batch {
+			args[i] = id
+		}
+		placeholders := strings.Repeat("?,", len(batch)-1) + "?"
+		rows, err := q.QueryContext(ctx, `SELECT session_id, seq, item_json FROM response_session_items WHERE session_id IN (`+placeholders+`) ORDER BY session_id, seq`, args...)
+		if err != nil {
+			return nil, err
+		}
+		if err := sqlitedb.VisitRows(rows, func(r sqlitedb.Scanner) error {
+			var sid string
+			var entry ownItemEntry
+			if err := r.Scan(&sid, &entry.seq, &entry.text); err != nil {
+				return err
+			}
+			grouped[sid] = append(grouped[sid], entry)
+			return nil
+		}); err != nil {
+			return nil, err
+		}
+	}
+	return grouped, nil
 }
 
 func loadOwnItems(ctx context.Context, q sessionQuerier, sessionID string, start int) ([]string, error) {
@@ -174,15 +285,53 @@ func headHashOf(items []string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+var historyHashSep = []byte{0}
+
 // extendHistoryHash 逐条串联哈希：H_i = sha256(H_{i-1} || 条目 JSON)。
 // 追加只依赖旧哈希与新增条目，不必重编码整份历史。
 func extendHistoryHash(previous string, items []string) string {
-	digest := previous
-	for _, item := range items {
-		sum := sha256.Sum256([]byte(digest + "\x00" + item))
-		digest = hex.EncodeToString(sum[:])
+	if len(items) == 0 {
+		return previous
 	}
-	return digest
+	h := sha256.New()
+	var sum [sha256.Size]byte
+	var hexBuf [sha256.Size * 2]byte
+	prevBytes := []byte(previous)
+	for _, item := range items {
+		h.Reset()
+		_, _ = h.Write(prevBytes)
+		_, _ = h.Write(historyHashSep)
+		_, _ = h.Write(unsafe.Slice(unsafe.StringData(item), len(item)))
+		h.Sum(sum[:0])
+		hex.Encode(hexBuf[:], sum[:])
+		prevBytes = hexBuf[:]
+	}
+	return string(hexBuf[:])
+}
+
+// computeHistoryPrefixHashes 单遍计算 full 所有前缀的串联哈希（hashes[i] 为 full[:i+1] 的哈希）。
+func computeHistoryPrefixHashes(items []string) []string {
+	if len(items) == 0 {
+		return nil
+	}
+	hashes := make([]string, len(items))
+	h := sha256.New()
+	var sum [sha256.Size]byte
+	var hexBuf [sha256.Size * 2]byte
+	var prevBytes []byte
+	for i, item := range items {
+		h.Reset()
+		if len(prevBytes) > 0 {
+			_, _ = h.Write(prevBytes)
+		}
+		_, _ = h.Write(historyHashSep)
+		_, _ = h.Write(unsafe.Slice(unsafe.StringData(item), len(item)))
+		h.Sum(sum[:0])
+		hex.Encode(hexBuf[:], sum[:])
+		hashes[i] = string(hexBuf[:])
+		prevBytes = hexBuf[:]
+	}
+	return hashes
 }
 
 func commonPrefix(prefix, full []string) int {
@@ -201,7 +350,7 @@ func commonPrefix(prefix, full []string) int {
 // 独立新会话的历史通常完整覆盖上一轮，先用历史哈希校验，避免逐层展开父链；
 // 分支等覆盖关系不成立时再退回逐条比较。前缀为 0 表示按根保存。
 // 调用方保证 full 非空；preferredID 非空时先尝试该会话，再查其余候选（排除 excludeID）。
-func chooseSessionParent(ctx context.Context, q sessionQuerier, conversationID, headHash string, full []string, excludeID, preferredID string) (string, int, error) {
+func chooseSessionParent(ctx context.Context, q sessionQuerier, conversationID, headHash string, full []string, prefixHashes []string, excludeID, preferredID string) (string, int, error) {
 	if conversationID == "" {
 		return "", 0, nil
 	}
@@ -209,9 +358,16 @@ func chooseSessionParent(ctx context.Context, q sessionQuerier, conversationID, 
 		if candidate == nil || candidate.HeadHash != headHash {
 			return "", 0, nil
 		}
-		if candidate.MessageCount <= len(full) && candidate.HistoryHash != "" &&
-			extendHistoryHash("", full[:candidate.MessageCount]) == candidate.HistoryHash {
-			return candidate.ID, candidate.MessageCount, nil
+		if candidate.MessageCount > 0 && candidate.MessageCount <= len(full) && candidate.HistoryHash != "" {
+			var prefixHash string
+			if candidate.MessageCount <= len(prefixHashes) {
+				prefixHash = prefixHashes[candidate.MessageCount-1]
+			} else {
+				prefixHash = extendHistoryHash("", full[:candidate.MessageCount])
+			}
+			if prefixHash == candidate.HistoryHash {
+				return candidate.ID, candidate.MessageCount, nil
+			}
 		}
 		candidateItems, err := itemStringsFromSession(ctx, q, candidate)
 		if errors.Is(err, errCorruptHistory) {

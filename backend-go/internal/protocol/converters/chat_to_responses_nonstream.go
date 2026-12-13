@@ -62,6 +62,10 @@ func ConvertOpenAIChatToResponsesNonStream(_ context.Context, _ string, original
 	if err := contract.ValidateResponse("openai", rawJSON); err != nil {
 		return "", err
 	}
+	return convertOpenAIChatToResponsesNonStreamValidated(originalRequestRawJSON, rawJSON, toolContexts...)
+}
+
+func convertOpenAIChatToResponsesNonStreamValidated(originalRequestRawJSON, rawJSON []byte, toolContexts ...*ResponseToolContext) (string, error) {
 	root := gjson.ParseBytes(rawJSON)
 	toolContext := responseTools(originalRequestRawJSON, toolContexts...)
 

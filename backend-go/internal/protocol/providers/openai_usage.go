@@ -4,6 +4,7 @@ package providers
 import (
 	"encoding/json"
 
+	"github.com/tidwall/gjson"
 	"insistanan/api-proxy/internal/protocol/tokenusage"
 	"insistanan/api-proxy/internal/protocol/types"
 )
@@ -80,6 +81,58 @@ func normalizeOpenAIUsage(base *types.Usage, details *openAIUsageDetails) types.
 		}
 	}
 	return usage
+}
+
+func parseOpenAIUsageDetailsGJSON(usageNode gjson.Result) *openAIUsageDetails {
+	if !usageNode.IsObject() {
+		return nil
+	}
+	var details openAIUsageDetails
+	usageNode.ForEach(func(k, v gjson.Result) bool {
+		switch k.Str {
+		case "input_tokens":
+			details.InputTokens = int(v.Int())
+		case "output_tokens":
+			details.OutputTokens = int(v.Int())
+		case "prompt_tokens":
+			details.PromptTokens = int(v.Int())
+		case "completion_tokens":
+			details.CompletionTokens = int(v.Int())
+		case "cache_creation_input_tokens":
+			details.CacheCreationInputTokens = int(v.Int())
+		case "cache_read_input_tokens":
+			details.CacheReadInputTokens = int(v.Int())
+		case "cache_creation_5m_input_tokens":
+			details.CacheCreation5mInputTokens = int(v.Int())
+		case "cache_creation_1h_input_tokens":
+			details.CacheCreation1hInputTokens = int(v.Int())
+		case "cache_ttl":
+			if v.Type == gjson.String {
+				details.CacheTTL = v.Str
+			}
+		case "cachedContentTokenCount":
+			details.CachedContentTokenCount = int(v.Int())
+		case "prompt_tokens_details":
+			details.PromptTokenDetails.CachedTokens = int(v.Get("cached_tokens").Int())
+		case "input_tokens_details":
+			details.InputTokenDetails.CachedTokens = int(v.Get("cached_tokens").Int())
+		}
+		return true
+	})
+	return &details
+}
+
+func mergeOpenAIUsageFromGJSON(usageNode gjson.Result, dst *types.Usage) bool {
+	if dst == nil {
+		return false
+	}
+	details := parseOpenAIUsageDetailsGJSON(usageNode)
+	if details == nil {
+		return false
+	}
+	normalized := normalizeOpenAIUsage(dst, details)
+	*dst = normalized
+	return openAIUsageHasData(normalized)
 }
 
 func mergeOpenAIUsageFromChunk(chunk map[string]interface{}, dst *types.Usage) bool {

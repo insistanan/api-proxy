@@ -1,9 +1,10 @@
 package contract
 
 import (
-	"encoding/json"
 	"fmt"
 	"strings"
+
+	"github.com/tidwall/gjson"
 )
 
 // CompactionRequest 区分原生控制、自动策略与历史重放。
@@ -16,94 +17,157 @@ func (r CompactionRequest) Native() bool {
 	return r.Kind == "native" || r.Kind == "automatic" || r.Kind == "history"
 }
 
-// compactionJSONView 仅供同步识别过程借用入参中的字段，不复制长正文。
-// 只能配合 json.Unmarshal 使用；视图不得逃逸到请求状态或交给会复用缓冲的 Decoder。
-type compactionJSONView []byte
-
-func (v *compactionJSONView) UnmarshalJSON(data []byte) error {
-	*v = data
-	return nil
-}
-
 // DetectCompaction 只检查协议位置；工具数据和用户文本中的同名字段不是控制信号。
 func DetectCompaction(protocol, path string, body []byte) (CompactionRequest, error) {
-	var root map[string]compactionJSONView
-	if err := json.Unmarshal(body, &root); err != nil {
-		return CompactionRequest{}, err
+	if !gjson.ValidBytes(body) {
+		return CompactionRequest{}, fmt.Errorf("解析请求体 JSON 失败")
 	}
+	root := gjson.ParseBytes(body)
+	if root.Type == gjson.Null {
+		return CompactionRequest{}, nil
+	}
+	if !root.IsObject() {
+		return CompactionRequest{}, fmt.Errorf("请求体必须是 JSON 对象")
+	}
+
+	var compactionVal, contextMgmtVal, inputVal, messagesVal gjson.Result
+	root.ForEach(func(k, v gjson.Result) bool {
+		switch k.String() {
+		case "compaction":
+			compactionVal = v
+		case "context_management":
+			contextMgmtVal = v
+		case "input":
+			inputVal = v
+		case "messages":
+			messagesVal = v
+		}
+		return true
+	})
+
 	r := CompactionRequest{}
 	if protocol == "responses" && strings.HasSuffix(strings.TrimRight(path, "/"), "/responses/compact") {
 		r.Kind, r.Evidence = "native", "responses/compact"
 	}
-	var control struct {
-		Type string `json:"type"`
-	}
-	if protocol == "messages" && json.Unmarshal(root["compaction"], &control) == nil && control.Type == "summarize" {
+	if protocol == "messages" && compactionVal.IsObject() && compactionVal.Get("type").String() == "summarize" {
 		r.Kind, r.Evidence = "native", "compaction:summarize"
 	}
-	if r.Kind == "" && hasCompactionPolicy(root["context_management"]) {
+	if r.Kind == "" && hasCompactionPolicyGJSON(contextMgmtVal) {
 		r.Kind, r.Evidence = "automatic", "context_management"
 	}
-	var items []map[string]compactionJSONView
-	if protocol == "responses" {
-		// 字符串形式的 input 是合法的纯文本输入，不含压缩控制项。
-		if raw := root["input"]; len(raw) > 0 && raw[0] != '"' {
-			if err := json.Unmarshal(raw, &items); err != nil {
-				return CompactionRequest{}, fmt.Errorf("解析 input 失败: %w", err)
-			}
+
+	inspectItem := func(item gjson.Result) error {
+		if item.Type == gjson.Null {
+			return nil
 		}
-	} else {
-		var messages []struct {
-			Content compactionJSONView `json:"content"`
+		if !item.IsObject() {
+			return fmt.Errorf("解析 input 失败: 条目必须是 JSON 对象")
 		}
-		if raw := root["messages"]; len(raw) > 0 {
-			if err := json.Unmarshal(raw, &messages); err != nil {
-				return CompactionRequest{}, fmt.Errorf("解析 messages 失败: %w", err)
-			}
+		typeVal := item.Get("type")
+		if !typeVal.Exists() || typeVal.Type == gjson.Null {
+			return nil
 		}
-		for _, message := range messages {
-			var blocks []map[string]compactionJSONView
-			if json.Unmarshal(message.Content, &blocks) == nil {
-				items = append(items, blocks...)
-			}
+		if typeVal.Type != gjson.String {
+			return fmt.Errorf("解析 item type 失败: type 必须是字符串")
 		}
-	}
-	for _, item := range items {
-		var typ string
-		if raw := item["type"]; len(raw) > 0 {
-			if err := json.Unmarshal(raw, &typ); err != nil {
-				return CompactionRequest{}, fmt.Errorf("解析 item type 失败: %w", err)
-			}
-		}
+		typ := typeVal.String()
 		if typ == "compaction_trigger" && protocol == "responses" {
 			r.Kind, r.Evidence = "native", "compaction_trigger"
 		}
 		if r.Kind == "" && (typ == "compaction" || typ == "compaction_summary") {
 			r.Kind, r.Evidence = "history", typ
 		}
+		return nil
+	}
+
+	var inspectErr error
+	if protocol == "responses" {
+		// 字符串形式的 input 是合法的纯文本输入，不含压缩控制项。
+		if inputVal.Exists() && inputVal.Type != gjson.Null && inputVal.Type != gjson.String {
+			if !inputVal.IsArray() {
+				return CompactionRequest{}, fmt.Errorf("解析 input 失败: input 必须是字符串或数组")
+			}
+			inputVal.ForEach(func(_, item gjson.Result) bool {
+				if err := inspectItem(item); err != nil {
+					inspectErr = err
+					return false
+				}
+				return true
+			})
+			if inspectErr != nil {
+				return CompactionRequest{}, inspectErr
+			}
+		}
+	} else if messagesVal.Exists() && messagesVal.Type != gjson.Null {
+		if !messagesVal.IsArray() {
+			return CompactionRequest{}, fmt.Errorf("解析 messages 失败: messages 必须是数组")
+		}
+		messagesVal.ForEach(func(_, msg gjson.Result) bool {
+			if msg.Type == gjson.Null {
+				return true
+			}
+			if !msg.IsObject() {
+				inspectErr = fmt.Errorf("解析 messages 失败: 消息必须是对象")
+				return false
+			}
+			content := msg.Get("content")
+			if !content.IsArray() {
+				return true
+			}
+			// 仅当 content 数组全为对象/null 时检查块类型，与原 json.Unmarshal(message.Content, &blocks) == nil 保持一致。
+			allObjects := true
+			content.ForEach(func(_, block gjson.Result) bool {
+				if !block.IsObject() && block.Type != gjson.Null {
+					allObjects = false
+					return false
+				}
+				return true
+			})
+			if !allObjects {
+				return true
+			}
+			content.ForEach(func(_, block gjson.Result) bool {
+				if err := inspectItem(block); err != nil {
+					inspectErr = err
+					return false
+				}
+				return true
+			})
+			return inspectErr == nil
+		})
+		if inspectErr != nil {
+			return CompactionRequest{}, inspectErr
+		}
 	}
 	return r, nil
 }
 
-func hasCompactionPolicy(raw []byte) bool {
-	var policies []struct {
-		Type string `json:"type"`
+func hasCompactionPolicyGJSON(val gjson.Result) bool {
+	if !val.Exists() {
+		return false
 	}
-	if json.Unmarshal(raw, &policies) != nil {
-		var object struct {
-			Edits []struct {
-				Type string `json:"type"`
-			} `json:"edits"`
-		}
-		if json.Unmarshal(raw, &object) != nil {
+	var list gjson.Result
+	if val.IsArray() {
+		list = val
+	} else if val.IsObject() {
+		list = val.Get("edits")
+		if !list.IsArray() {
 			return false
 		}
-		policies = object.Edits
+	} else {
+		return false
 	}
-	for _, policy := range policies {
-		if policy.Type == "compaction" || strings.HasPrefix(policy.Type, "compact_") {
+	matched := false
+	list.ForEach(func(_, policy gjson.Result) bool {
+		if !policy.IsObject() {
 			return true
 		}
-	}
-	return false
+		typ := policy.Get("type").String()
+		if typ == "compaction" || strings.HasPrefix(typ, "compact_") {
+			matched = true
+			return false
+		}
+		return true
+	})
+	return matched
 }

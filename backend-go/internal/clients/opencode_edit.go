@@ -28,8 +28,10 @@ func saveOpenCodeConfiguration(req SaveOpenCodeConfigRequest) (string, string, e
 		root["$schema"] = openCodeSchemaURL
 	}
 	// 写入格式跟随已安装的 OpenCode 主版本；跨代保存时迁移并移除旧字段。
-	fields := openCodeProviderFields(openCodeTargetFormat(openCodeConfigFormat(root)))
-	root[fields.providers] = mergeOpenCodeProviders(objectValue(root[fields.providers]), req.Providers, fields)
+	fileFormat := openCodeConfigFormat(root)
+	source := openCodeProviderFields(fileFormat)
+	fields := openCodeProviderFields(openCodeTargetFormat(fileFormat))
+	root[fields.providers] = mergeOpenCodeProviders(objectValue(root[source.providers]), req.Providers, source, fields)
 	for _, field := range []string{"provider", "providers"} {
 		if field != fields.providers {
 			delete(root, field)

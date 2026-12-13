@@ -2,6 +2,7 @@ package sensitive
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 )
 
@@ -22,13 +23,28 @@ func (e *embeddedOriginalError) Error() string {
 
 // maskMatcher 按最长优先替换已登记原值，并要求原值两端落在标识符边界上。
 // 原值首尾若本身是标点，则该侧不要求边界。
+// 使用扁平数组紧凑 Trie + 根节点直接索引表，消除每节点的 map 哈希与内存开销。
 type maskMatcher struct {
-	first [256]bool
-	nodes []maskNode
+	root        [256]int32 // 0 表示该首字节无登记原值，>0 直接指向深度 1 节点
+	nodes       []maskNode
+	edgeBytes   []byte
+	edgeTargets []int32
 }
 
 type maskNode struct {
-	next        map[byte]int32
+	placeholder string
+	edgeStart   int32
+	edgeLen     uint16
+	terminal    bool
+}
+
+type maskBuildEdge struct {
+	b    byte
+	next int32
+}
+
+type maskBuildNode struct {
+	edges       []maskBuildEdge
 	placeholder string
 	terminal    bool
 }
@@ -39,25 +55,62 @@ type maskCandidate struct {
 }
 
 func newMaskMatcher(byOriginal map[string]string) *maskMatcher {
-	matcher := &maskMatcher{nodes: []maskNode{{next: make(map[byte]int32)}}}
+	buildNodes := make([]maskBuildNode, 1, max(1, len(byOriginal)*8))
 	for original, placeholder := range byOriginal {
 		if original == "" {
 			continue
 		}
-		matcher.first[original[0]] = true
 		node := int32(0)
 		for index := 0; index < len(original); index++ {
 			value := original[index]
-			child, exists := matcher.nodes[node].next[value]
-			if !exists {
-				child = int32(len(matcher.nodes))
-				matcher.nodes[node].next[value] = child
-				matcher.nodes = append(matcher.nodes, maskNode{next: make(map[byte]int32)})
+			child := int32(0)
+			for _, edge := range buildNodes[node].edges {
+				if edge.b == value {
+					child = edge.next
+					break
+				}
+			}
+			if child == 0 {
+				child = int32(len(buildNodes))
+				buildNodes[node].edges = append(buildNodes[node].edges, maskBuildEdge{b: value, next: child})
+				buildNodes = append(buildNodes, maskBuildNode{})
 			}
 			node = child
 		}
-		matcher.nodes[node].terminal = true
-		matcher.nodes[node].placeholder = placeholder
+		buildNodes[node].terminal = true
+		buildNodes[node].placeholder = placeholder
+	}
+
+	totalEdges := 0
+	for i := 1; i < len(buildNodes); i++ {
+		edges := buildNodes[i].edges
+		if len(edges) > 1 {
+			sort.Slice(edges, func(a, b int) bool { return edges[a].b < edges[b].b })
+		}
+		totalEdges += len(edges)
+	}
+
+	matcher := &maskMatcher{
+		nodes:       make([]maskNode, len(buildNodes)),
+		edgeBytes:   make([]byte, 0, totalEdges),
+		edgeTargets: make([]int32, 0, totalEdges),
+	}
+	for _, edge := range buildNodes[0].edges {
+		matcher.root[edge.b] = edge.next
+	}
+	for i := 1; i < len(buildNodes); i++ {
+		src := &buildNodes[i]
+		dst := &matcher.nodes[i]
+		dst.placeholder = src.placeholder
+		dst.terminal = src.terminal
+		if len(src.edges) > 0 {
+			dst.edgeStart = int32(len(matcher.edgeBytes))
+			dst.edgeLen = uint16(len(src.edges))
+			for _, edge := range src.edges {
+				matcher.edgeBytes = append(matcher.edgeBytes, edge.b)
+				matcher.edgeTargets = append(matcher.edgeTargets, edge.next)
+			}
+		}
 	}
 	return matcher
 }
@@ -67,11 +120,12 @@ func (m *maskMatcher) replace(text string) (string, error) {
 	var out strings.Builder
 	last := 0
 	for index := 0; index < len(text); {
-		if !m.first[text[index]] {
+		firstNode := m.root[text[index]]
+		if firstNode == 0 {
 			index++
 			continue
 		}
-		end, placeholder, err := m.matchAt(text, index)
+		end, placeholder, err := m.matchAt(text, index, firstNode)
 		if err != nil {
 			return text, err
 		}
@@ -81,10 +135,11 @@ func (m *maskMatcher) replace(text string) (string, error) {
 		}
 		// 另一个原值可能起于当前命中内部并延伸到外部，交由区间合并保护完整并集。
 		for next := index + 1; next < end; next++ {
-			if !m.first[text[next]] {
+			nextNode := m.root[text[next]]
+			if nextNode == 0 {
 				continue
 			}
-			overlapEnd, _, overlapErr := m.matchAt(text, next)
+			overlapEnd, _, overlapErr := m.matchAt(text, next, nextNode)
 			if overlapErr != nil && overlapErr.end > end {
 				return text, overlapErr
 			}
@@ -103,14 +158,57 @@ func (m *maskMatcher) replace(text string) (string, error) {
 	return out.String(), nil
 }
 
-func (m *maskMatcher) matchAt(text string, start int) (int, string, *embeddedOriginalError) {
+func (m *maskMatcher) lookupEdge(node *maskNode, b byte) int32 {
+	start := int(node.edgeStart)
+	n := int(node.edgeLen)
+	end := start + n
+	if n <= 8 {
+		for i := start; i < end; i++ {
+			if m.edgeBytes[i] == b {
+				return m.edgeTargets[i]
+			}
+		}
+		return 0
+	}
+	lo, hi := start, end
+	for lo < hi {
+		mid := int(uint(lo+hi) >> 1)
+		if m.edgeBytes[mid] < b {
+			lo = mid + 1
+		} else {
+			hi = mid
+		}
+	}
+	if lo < end && m.edgeBytes[lo] == b {
+		return m.edgeTargets[lo]
+	}
+	return 0
+}
+
+func (m *maskMatcher) matchAt(text string, start int, firstNode int32) (int, string, *embeddedOriginalError) {
 	var buffer [8]maskCandidate
 	candidates := buffer[:0]
-	node := int32(0)
-	for index := start; index < len(text); index++ {
-		child, exists := m.nodes[node].next[text[index]]
-		if !exists {
+	node := firstNode
+	if m.nodes[node].terminal {
+		candidates = append(candidates, maskCandidate{end: start + 1, node: node})
+	}
+	for index := start + 1; index < len(text); index++ {
+		n := &m.nodes[node]
+		if n.edgeLen == 0 {
 			break
+		}
+		b := text[index]
+		var child int32
+		if n.edgeLen == 1 {
+			if m.edgeBytes[n.edgeStart] != b {
+				break
+			}
+			child = m.edgeTargets[n.edgeStart]
+		} else {
+			child = m.lookupEdge(n, b)
+			if child == 0 {
+				break
+			}
 		}
 		node = child
 		if m.nodes[node].terminal {

@@ -17,7 +17,7 @@ import (
 
 func (ctx *Context) writeEvent(c *gin.Context, w gin.ResponseWriter, flusher http.Flusher, event string) error {
 	common.MarkRequestLogFirstToken(c)
-	if err := common.WriteStream(w, flusher, []byte(event)); err != nil {
+	if err := common.WriteStreamString(w, flusher, event); err != nil {
 		ctx.ClientGone = true
 		return err
 	}
@@ -45,7 +45,7 @@ func streamEventError(event string) error {
 		return nil
 	}
 	payload := event
-	for _, line := range strings.Split(event, "\n") {
+	for line := range strings.SplitSeq(event, "\n") {
 		if data, ok := codec.SSEDataJSON(line); ok {
 			payload = data
 			break
@@ -56,7 +56,7 @@ func streamEventError(event string) error {
 
 // 无 data 的控制帧和 ping 不能单独触发 HTTP 提交；未知业务载荷仍保留。
 func isStreamControlEvent(event string) bool {
-	for _, line := range strings.Split(event, "\n") {
+	for line := range strings.SplitSeq(event, "\n") {
 		if data, ok := codec.SSEDataJSON(line); ok {
 			parsed, valid := ParseSSEEventData("data: " + data)
 			return valid && parsed["type"] == "ping"

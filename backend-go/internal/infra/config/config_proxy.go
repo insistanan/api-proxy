@@ -138,6 +138,17 @@ func (cm *ConfigManager) GetContentSafetyConfig() ContentSafetyConfig {
 	return cloneContentSafetyConfig(snapshot.config.Settings.ContentSafety)
 }
 
+// ContentSafetyRevision 返回内容安全配置的单调递增版本号，供调用方做零拷贝变更检测。
+func (cm *ConfigManager) ContentSafetyRevision() uint64 {
+	return cm.readSnapshot().contentSafetyRevision
+}
+
+// GetContentSafetySnapshot 返回同一快照版本的内容安全策略与单调版本号。
+func (cm *ConfigManager) GetContentSafetySnapshot() (ContentSafetyConfig, uint64) {
+	snapshot := cm.readSnapshot()
+	return cloneContentSafetyConfig(snapshot.config.Settings.ContentSafety), snapshot.contentSafetyRevision
+}
+
 // UpdateSettings 原子更新可由管理界面维护的全部全局设置。
 func (cm *ConfigManager) UpdateSettings(settings SettingsConfig) error {
 	settings.Disguise = normalizeDisguiseSettings(settings.Disguise)

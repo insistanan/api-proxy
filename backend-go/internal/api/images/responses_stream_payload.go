@@ -102,8 +102,9 @@ func imageStreamItemKey(item toimages.ImageItem) string {
 	}
 	// 缺少 ID 的兼容上游按图片原始 JSON 计算摘要，不把大图片字符串当 map 键。
 	digest := sha256.New()
-	buffer := utils.GetChunkBuffer32KB()
-	defer utils.PutChunkBuffer32KB(buffer)
+	bufPtr := utils.GetChunkBufferPtr32KB()
+	defer utils.PutChunkBufferPtr32KB(bufPtr)
+	buffer := bufPtr[:]
 	remaining := item.ResultJSON
 	for len(remaining) > 0 {
 		n := copy(buffer, remaining)

@@ -109,8 +109,11 @@ func (s *GeminiShadowStore) Get(ctx context.Context, providerID string, sessionI
 	}
 	s.evictExpired(&s.mu, time.Now())
 	gate.sessionID, gate.invalidated = sessionID, false
+	var encoded []json.RawMessage
 	entry, found := s.entries[key]
-	encoded := entry.value
+	if found {
+		encoded = entry.value
+	}
 	s.mu.Unlock()
 	if !found && s.persistence != nil {
 		var err error
@@ -128,12 +131,11 @@ func (s *GeminiShadowStore) Get(ctx context.Context, providerID string, sessionI
 	s.mu.Lock()
 	// 删除可与加载交错，但已失效的结果不能重新进入缓存。
 	if !gate.invalidated && len(encoded) > 0 {
-		entry, cached := s.entries[key]
-		if !cached {
-			entry.value = encoded
-			entry.size = shadowBytes(key, encoded)
+		if existing, cached := s.entries[key]; cached {
+			s.remember(key, existing.value, existing.size, time.Now())
+		} else {
+			s.remember(key, encoded, shadowBytes(key, encoded), time.Now())
 		}
-		s.remember(key, entry.value, entry.size, time.Now())
 		s.prune()
 		s.schedule(&s.mu)
 	}
@@ -181,10 +183,15 @@ func (s *GeminiShadowStore) Record(ctx context.Context, providerID string, sessi
 	if !loaded && s.persistence != nil {
 		return nil
 	}
-	if !loaded {
-		entry.size = shadowBytes(key, nil)
+	var currentValue []json.RawMessage
+	var currentSize int
+	if loaded {
+		currentValue = entry.value
+		currentSize = entry.size
+	} else {
+		currentSize = shadowBytes(key, nil)
 	}
-	s.remember(key, append(entry.value, encoded), entry.size+len(encoded)+24, time.Now())
+	s.remember(key, append(currentValue, encoded), currentSize+len(encoded)+24, time.Now())
 	s.prune()
 	s.schedule(&s.mu)
 	return nil

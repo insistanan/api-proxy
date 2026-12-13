@@ -53,6 +53,8 @@ type SendOptions struct {
 	StreamContentIdleTimeout time.Duration
 	// StreamLabel 流式空闲超时日志的协议前缀（如 "Messages"）。
 	StreamLabel string
+	// HeadersPrepared 为 true 表示调用方已对当前 req 完成 PrepareInferenceHeaders，避免重复清理与伪装。
+	HeadersPrepared bool
 }
 
 // ShouldForceIdentityEncoding 判定是否应强制上游使用 identity 编码（禁止压缩）。
@@ -79,10 +81,15 @@ func ShouldForceIdentityEncoding(req *http.Request, isStream bool) bool {
 // 返回错误时 resp 恒为 nil（无资源泄漏窗口）。
 func Send(req *http.Request, opts SendOptions) (response *http.Response, resultErr error) {
 	defer func() {
+		if resultErr == nil {
+			return
+		}
 		resultErr = upstreamreq.RedactError(resultErr, []string{req.URL.String(), opts.ProxyURL},
 			strings.TrimPrefix(req.Header.Get("Authorization"), "Bearer "), req.Header.Get("X-Api-Key"), req.Header.Get("X-Goog-Api-Key"))
 	}()
-	PrepareInferenceHeaders(req, opts.IsStream)
+	if !opts.HeadersPrepared {
+		PrepareInferenceHeaders(req, opts.IsStream)
+	}
 	manager := GetManager()
 
 	client, err := manager.GetClient(ClientOptions{
@@ -127,7 +134,7 @@ func PrepareInferenceHeaders(req *http.Request, stream bool) {
 	if !bound {
 		return
 	}
-	req.Header = upstreamreq.PrepareUpstreamHeadersFromHeader(req.Header, req.URL.Host)
+	req.Header = upstreamreq.PrepareUpstreamHeadersInPlace(req.Header, req.URL.Host)
 	upstreamreq.PrepareTargetIdentity(req.Header, candidate.Identity.Protocol, candidate.Compatibility, candidate.IdentityKind)
 	if candidate.Compatibility {
 		// 显式身份与上游协议可能不同（跨协议伪装），优先按身份类型注入；

@@ -1,21 +1,70 @@
 package visionmedia
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
 	"io"
 	"strings"
 
 	"insistanan/api-proxy/internal/protocol/types"
 )
 
-var visionContentTypes = map[string]struct{}{
-	"image":       {},
-	"image_url":   {},
-	"input_image": {},
+var (
+	visionNeedleInlineData = []byte("inlineData")
+	visionNeedleFileData   = []byte("fileData")
+	visionNeedleUnicode    = []byte(`\u`)
+)
+
+func containsFoldASCII(haystack []byte, lowerNeedle string) bool {
+	n := len(lowerNeedle)
+	if n == 0 || len(haystack) < n {
+		return false
+	}
+	firstLower := lowerNeedle[0]
+	firstUpper := firstLower
+	if firstLower >= 'a' && firstLower <= 'z' {
+		firstUpper = firstLower - ('a' - 'A')
+	}
+	limit := len(haystack) - n
+	for i := 0; i <= limit; i++ {
+		c := haystack[i]
+		if c != firstLower && c != firstUpper {
+			continue
+		}
+		matched := true
+		for j := 1; j < n; j++ {
+			b := haystack[i+j]
+			if b >= 'A' && b <= 'Z' {
+				b += 'a' - 'A'
+			}
+			if b != lowerNeedle[j] {
+				matched = false
+				break
+			}
+		}
+		if matched {
+			return true
+		}
+	}
+	return false
+}
+
+// MayContainVisionBytes 快速预检 JSON 字节中是否可能存在图片块（含 Unicode 转义保守放行）。
+func MayContainVisionBytes(body []byte) bool {
+	return containsFoldASCII(body, "image") ||
+		bytes.Contains(body, visionNeedleInlineData) ||
+		bytes.Contains(body, visionNeedleFileData) ||
+		bytes.Contains(body, visionNeedleUnicode)
+}
+
+func formatPrefixedSHA256(prefix string, sum [sha256.Size]byte) string {
+	var buf [16 + sha256.Size*2]byte
+	n := copy(buf[:], prefix)
+	hex.Encode(buf[n:], sum[:])
+	return string(buf[:n+sha256.Size*2])
 }
 
 // ImageFingerprinter 仅在一次同步处理内复用图片指纹；零值可用，不支持并发访问。
@@ -41,7 +90,7 @@ func (f *ImageFingerprinter) fingerprint(value string, inline bool) string {
 		result = base64Fingerprint(value)
 	} else {
 		sum := sha256.Sum256([]byte(value))
-		result = "url-sha256:" + hex.EncodeToString(sum[:])
+		result = formatPrefixedSHA256("url-sha256:", sum)
 	}
 	if f != nil {
 		if f.values == nil {
@@ -66,7 +115,7 @@ func (f *ImageFingerprinter) FromValue(payload any) []string {
 // 内嵌图片按解码后的原始字节计算 SHA-256；远程图片不会下载，
 // 仅记录 URL 的 SHA-256，避免代理因会话记录额外访问外部地址。
 func ExtractImageFingerprints(body []byte) []string {
-	if len(body) == 0 {
+	if len(body) == 0 || !MayContainVisionBytes(body) {
 		return nil
 	}
 
@@ -138,31 +187,33 @@ func visitBlockImageFingerprints(block map[string]interface{}, fingerprints *Ima
 	}
 
 	typeValue, _ := block["type"].(string)
-	typeValue = strings.ToLower(strings.TrimSpace(typeValue))
-	if typeValue == "image" {
+	typeValue = strings.TrimSpace(typeValue)
+	if strings.EqualFold(typeValue, "image") {
 		if source, ok := block["source"].(map[string]interface{}); ok {
 			sourceType, _ := source["type"].(string)
-			switch strings.ToLower(strings.TrimSpace(sourceType)) {
-			case "base64":
+			sourceType = strings.TrimSpace(sourceType)
+			switch {
+			case strings.EqualFold(sourceType, "base64"):
 				if data, ok := source["data"].(string); ok && !yield(fingerprints.fingerprint(data, true)) {
 					return
 				}
-			case "url":
+			case strings.EqualFold(sourceType, "url"):
 				if url, ok := source["url"].(string); ok && !yield(fingerprints.reference(url)) {
 					return
 				}
 			}
 		}
 	}
-	if typeValue == "image_url" || typeValue == "input_image" {
-		if reference, mediaType, data, ok := extractImageParts(block, typeValue); ok && !yield(fingerprints.parts(reference, mediaType, data)) {
+	if strings.EqualFold(typeValue, "image_url") || strings.EqualFold(typeValue, "input_image") {
+		if reference, mediaType, data, ok := extractImageParts(block, strings.ToLower(typeValue)); ok && !yield(fingerprints.parts(reference, mediaType, data)) {
 			return
 		}
 	}
 	if fileData, ok := block["fileData"].(map[string]interface{}); ok {
 		mimeType, _ := fileData["mimeType"].(string)
 		fileURI, _ := fileData["fileUri"].(string)
-		if strings.HasPrefix(strings.ToLower(strings.TrimSpace(mimeType)), "image/") {
+		trimmedMime := strings.TrimSpace(mimeType)
+		if len(trimmedMime) >= 6 && strings.EqualFold(trimmedMime[:6], "image/") {
 			yield(fingerprints.reference(fileURI))
 		}
 	}
@@ -197,7 +248,9 @@ func base64Fingerprint(value string) string {
 	if _, err := io.CopyBuffer(hash, base64.NewDecoder(encoding, strings.NewReader(value)), buffer[:]); err != nil {
 		return ""
 	}
-	return "sha256:" + hex.EncodeToString(hash.Sum(nil))
+	var sum [sha256.Size]byte
+	hash.Sum(sum[:0])
+	return formatPrefixedSHA256("sha256:", sum)
 }
 
 func (f *ImageFingerprinter) parts(reference, mediaType, data string) string {
@@ -206,7 +259,7 @@ func (f *ImageFingerprinter) parts(reference, mediaType, data string) string {
 	}
 	if strings.ContainsAny(mediaType, ",;") {
 		// 保留非标准媒体类型经 data URL 解析后的历史指纹语义。
-		return f.reference(fmt.Sprintf("data:%s;base64,%s", mediaType, data))
+		return f.reference("data:" + mediaType + ";base64," + data)
 	}
 	return f.fingerprint(data, true)
 }
@@ -420,9 +473,10 @@ func ToClaudeImageContentBlock(block map[string]interface{}) (map[string]interfa
 }
 
 func isVisionContentType(typeVal string) bool {
-	typeVal = strings.ToLower(strings.TrimSpace(typeVal))
-	_, ok := visionContentTypes[typeVal]
-	return ok
+	typeVal = strings.TrimSpace(typeVal)
+	return strings.EqualFold(typeVal, "image") ||
+		strings.EqualFold(typeVal, "image_url") ||
+		strings.EqualFold(typeVal, "input_image")
 }
 
 func extractImageURL(block map[string]interface{}, typeVal string) (string, bool) {
@@ -431,7 +485,7 @@ func extractImageURL(block map[string]interface{}, typeVal string) (string, bool
 		return "", false
 	}
 	if data != "" {
-		return fmt.Sprintf("data:%s;base64,%s", mediaType, data), true
+		return "data:" + mediaType + ";base64," + data, true
 	}
 	return reference, true
 }

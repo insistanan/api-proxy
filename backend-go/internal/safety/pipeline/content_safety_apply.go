@@ -55,16 +55,19 @@ func applyContentSafetySegments(
 	}
 	pass := newSegmentSafetyPass(ctx, metadata, segments, snapshot, recorder, prompts)
 
-	originals := make([]string, len(segments))
-	// JSON 转义可能把占位符隐藏在原始字节中，解码后的文本仍需冲突登记。
-	for index := range segments {
-		originals[index] = segments[index].Text
-		if redactionEnabled && (!segmentsPreReserved || strings.Contains(segments[index].Text, "MASKED_")) {
-			pass.vault.ReserveText(segments[index].Text)
+	var originals []string
+	if redactionEnabled {
+		originals = make([]string, len(segments))
+		// JSON 转义可能把占位符隐藏在原始字节中，解码后的文本仍需冲突登记。
+		for index := range segments {
+			originals[index] = segments[index].Text
+			if !segmentsPreReserved || strings.Contains(segments[index].Text, "MASKED_") {
+				pass.vault.ReserveText(segments[index].Text)
+			}
 		}
-	}
-	if err := pass.vault.Err(); err != nil {
-		return false, err
+		if err := pass.vault.Err(); err != nil {
+			return false, err
+		}
 	}
 
 	for index := range segments {
@@ -278,27 +281,29 @@ func (p *segmentSafetyPass) verifyUnclassifiedRemnants(segment *SafetySegment, i
 // 语境的同值。此步骤不缓存，后续轮次新识别出的秘密也必须重新保护旧历史。
 // 随后回写可变片段并收集 user/system 提示词。
 func (p *segmentSafetyPass) applyKnownMask(segments []SafetySegment, originals []string, redactionEnabled bool) error {
-	for index := range segments {
-		segment := &segments[index]
-		if p.skipped[index] || !redactionEnabled {
-			continue
-		}
-		masked := p.vault.MaskKnown(originals[index])
-		if err := p.vault.ValidateRequestPlaceholders(masked); err != nil {
-			return err
-		}
-		if masked == segment.Text {
-			continue
-		}
-		if !segment.Mutable || segment.Signed {
-			return &ContentSafetyError{
-				BlockType: sensitive.BlockTypeSensitiveInfo,
-				RuleName:  "known_sensitive_immutable",
-				Snippet:   knownImmutableSnippet(*segment, originals[index], masked),
+	if redactionEnabled {
+		for index := range segments {
+			segment := &segments[index]
+			if p.skipped[index] {
+				continue
 			}
+			masked := p.vault.MaskKnown(originals[index])
+			if err := p.vault.ValidateRequestPlaceholders(masked); err != nil {
+				return err
+			}
+			if masked == segment.Text {
+				continue
+			}
+			if !segment.Mutable || segment.Signed {
+				return &ContentSafetyError{
+					BlockType: sensitive.BlockTypeSensitiveInfo,
+					RuleName:  "known_sensitive_immutable",
+					Snippet:   knownImmutableSnippet(*segment, originals[index], masked),
+				}
+			}
+			segment.Text = masked
+			p.changed = true
 		}
-		segment.Text = masked
-		p.changed = true
 	}
 	for index := range segments {
 		segment := &segments[index]
@@ -340,11 +345,19 @@ func redactionMatch[T detectedMatch](match T) sensitive.RedactionMatch {
 	case sensitive.CredentialMatch:
 		return sensitive.RedactionMatch{Type: credentialPlaceholderType(m.Rule), Rule: m.Rule, Original: m.Original, Start: m.Start, End: m.End}
 	case sensitive.InfoMatch:
-		kind := map[string]string{
-			config.SensitiveInfoRulePhone: "PHONE", config.SensitiveInfoRuleIDCard: "ID_CARD",
-			config.SensitiveInfoRuleEmail: "EMAIL", config.SensitiveInfoRuleIPAddress: "PRIVATE_IP",
-			config.SensitiveInfoRuleBankCard: "BANK_CARD",
-		}[m.Rule]
+		var kind string
+		switch m.Rule {
+		case config.SensitiveInfoRulePhone:
+			kind = "PHONE"
+		case config.SensitiveInfoRuleIDCard:
+			kind = "ID_CARD"
+		case config.SensitiveInfoRuleEmail:
+			kind = "EMAIL"
+		case config.SensitiveInfoRuleIPAddress:
+			kind = "PRIVATE_IP"
+		case config.SensitiveInfoRuleBankCard:
+			kind = "BANK_CARD"
+		}
 		return sensitive.RedactionMatch{Type: kind, Rule: m.Rule, Original: m.Original, Start: m.Start, End: m.End}
 	case sensitive.CustomMatch:
 		return sensitive.RedactionMatch{Type: m.Type, Rule: m.Rule, Original: m.Original, Start: m.Start, End: m.End}

@@ -12,15 +12,52 @@ import (
 	"insistanan/api-proxy/internal/protocol/visionmedia"
 )
 
+func validateResponsesOutputContract(resp *types.ResponsesResponse) error {
+	for _, item := range resp.Output {
+		switch item.Type {
+		case "reasoning", "function_call", "custom_tool_call":
+		case "message":
+			switch content := item.Content.(type) {
+			case nil:
+			case []interface{}:
+				for _, raw := range content {
+					block, _ := raw.(map[string]interface{})
+					blockType, _ := block["type"].(string)
+					switch blockType {
+					case "text", "input_text", "output_text", "refusal":
+					default:
+						return contract.Unsupported("Messages 无法表示 Responses 内容块 %q", blockType)
+					}
+				}
+			case []map[string]interface{}:
+				for _, block := range content {
+					blockType, _ := block["type"].(string)
+					switch blockType {
+					case "text", "input_text", "output_text", "refusal":
+					default:
+						return contract.Unsupported("Messages 无法表示 Responses 内容块 %q", blockType)
+					}
+				}
+			default:
+				// 非常规形态回退到通用 JSON 契约校验以保持语义一致。
+				body, err := json.Marshal(resp)
+				if err != nil {
+					return err
+				}
+				return contract.ResponseContent("responses", body)
+			}
+		default:
+			return contract.Unsupported("Messages 无法表示 Responses 输出条目 %q", item.Type)
+		}
+	}
+	return nil
+}
+
 func responsesResponseToClaude(resp *types.ResponsesResponse) (*types.ClaudeResponse, error) {
 	if resp == nil || (resp.Status != "completed" && resp.Status != "incomplete") {
 		return nil, fmt.Errorf("Responses 上游没有返回 completed 或 incomplete 响应")
 	}
-	body, err := json.Marshal(resp)
-	if err != nil {
-		return nil, err
-	}
-	if err := contract.ResponseContent("responses", body); err != nil {
+	if err := validateResponsesOutputContract(resp); err != nil {
 		return nil, err
 	}
 	refused := false

@@ -60,8 +60,9 @@ func ForwardUpstreamResponseBody(c *gin.Context, resp *http.Response, defaultCon
 	if flush {
 		flusher = c.Writer
 	}
-	buffer := utils.GetChunkBuffer32KB()
-	defer utils.PutChunkBuffer32KB(buffer)
+	bufPtr := utils.GetChunkBufferPtr32KB()
+	defer utils.PutChunkBufferPtr32KB(bufPtr)
+	buffer := bufPtr[:]
 	markedFirstChunk := false
 
 	for {

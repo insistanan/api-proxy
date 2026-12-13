@@ -100,16 +100,16 @@ func ConvertUpstreamResponseToResponses(serviceType string, originalRequestJSON 
 			return nil, fmt.Errorf("解析 Responses 响应失败: %w", err)
 		}
 		// 只把用量映射到统一口径，未知输出字段保留原始 JSON 数字精度。
-		var usage struct {
-			Usage map[string]interface{} `json:"usage"`
+		if usageRaw := gjson.GetBytes(upstreamResponseJSON, "usage"); usageRaw.Exists() && usageRaw.Type != gjson.Null {
+			var usageMap map[string]interface{}
+			if err := json.Unmarshal([]byte(usageRaw.Raw), &usageMap); err != nil {
+				return nil, err
+			}
+			response.Usage = ExtractUsageMetrics(usageMap)
 		}
-		if err := json.Unmarshal(upstreamResponseJSON, &usage); err != nil {
-			return nil, err
-		}
-		response.Usage = ExtractUsageMetrics(usage.Usage)
 		return &response, nil
 	case ResponsesUpstreamOpenAI:
-		converted, err := ConvertOpenAIChatToResponsesNonStream(context.Background(), "", originalRequestJSON, nil, upstreamResponseJSON, nil, toolContexts...)
+		converted, err := convertOpenAIChatToResponsesNonStreamValidated(originalRequestJSON, upstreamResponseJSON, toolContexts...)
 		if err != nil {
 			return nil, err
 		}
@@ -123,7 +123,7 @@ func ConvertUpstreamResponseToResponses(serviceType string, originalRequestJSON 
 		}
 		for _, item := range resp.Output {
 			if item.Type == "function_call" {
-				if _, err := contract.Arguments(item.Arguments, item.CallID); err != nil {
+				if err := contract.ValidateArguments(item.Arguments, item.CallID); err != nil {
 					return nil, err
 				}
 			}
@@ -162,21 +162,50 @@ func ConvertUpstreamResponseToResponses(serviceType string, originalRequestJSON 
 
 // ConvertUpstreamStreamLineToResponses 将单行上游 SSE 转换为 Responses SSE。
 func ConvertUpstreamStreamLineToResponses(ctx context.Context, serviceType string, model string, originalRequestJSON []byte, line []byte, state *any, toolContexts ...*ResponseToolContext) ([]string, error) {
-	if payload, isData := codec.ParseSSEDataLineBytes(line); isData && len(payload) > 0 && string(payload) != codec.SSEDoneMarker {
-		root := gjson.ParseBytes(payload)
-		if !gjson.ValidBytes(payload) || !root.IsObject() {
-			return nil, fmt.Errorf("上游 %s SSE 数据不是有效 JSON 对象", serviceType)
-		}
-		if serviceType != ResponsesUpstreamResponses {
-			if err := contract.ResponseContent(serviceType, payload); err != nil {
-				return nil, err
+	payload, isData := codec.ParseSSEDataLineBytes(line)
+	if isData {
+		if string(payload) == codec.SSEDoneMarker {
+			switch serviceType {
+			case ResponsesUpstreamResponses:
+				return []string{strings.TrimRight(string(line), "\r\n") + "\n\n"}, nil
+			case ResponsesUpstreamOpenAI:
+				return convertOpenAIChatDoneToResponses(originalRequestJSON, state)
+			case ResponsesUpstreamClaude, ResponsesUpstreamGemini:
+				return nil, nil
+			default:
+				return nil, fmt.Errorf("Responses 上游 serviceType %q 不支持", serviceType)
 			}
 		}
-		if serviceType != ResponsesUpstreamResponses && (root.Get("type").String() == "error" ||
-			(root.Get("error").Exists() && root.Get("error").Type != gjson.Null)) {
-			return sse.EncodeAll([]sse.Event{{Name: "response.failed", Payload: sse.ResponsesLifecycle{
-				Type: "response.failed", Response: map[string]interface{}{"error": root.Value()},
-			}}}), nil
+		if len(payload) > 0 {
+			if !gjson.ValidBytes(payload) {
+				return nil, fmt.Errorf("上游 %s SSE 数据不是有效 JSON 对象", serviceType)
+			}
+			root := gjson.ParseBytes(payload)
+			if !root.IsObject() {
+				return nil, fmt.Errorf("上游 %s SSE 数据不是有效 JSON 对象", serviceType)
+			}
+			if serviceType == ResponsesUpstreamResponses {
+				return []string{strings.TrimRight(string(line), "\r\n") + "\n\n"}, nil
+			}
+			if err := contract.ResponseContentResult(serviceType, root); err != nil {
+				return nil, err
+			}
+			if root.Get("type").String() == "error" ||
+				(root.Get("error").Exists() && root.Get("error").Type != gjson.Null) {
+				return sse.EncodeAll([]sse.Event{{Name: "response.failed", Payload: sse.ResponsesLifecycle{
+					Type: "response.failed", Response: map[string]interface{}{"error": root.Value()},
+				}}}), nil
+			}
+			switch serviceType {
+			case ResponsesUpstreamOpenAI:
+				return convertOpenAIChatRootToResponses(originalRequestJSON, root, state, toolContexts...)
+			case ResponsesUpstreamClaude:
+				return convertClaudeRootToResponses(model, originalRequestJSON, root, state, toolContexts...)
+			case ResponsesUpstreamGemini:
+				return convertGeminiPayloadToResponses(model, originalRequestJSON, payload, state, toolContexts...)
+			default:
+				return nil, fmt.Errorf("Responses 上游 serviceType %q 不支持", serviceType)
+			}
 		}
 	}
 	switch serviceType {
@@ -244,7 +273,7 @@ func convertResponsesPassthroughRequestWithSession(
 	result := bodyBytes
 	var err error
 
-	// 只原位修改顶层字段，避免为模型映射重排整份 Responses 请求。
+	// 只原位修改顶层字段，避免为模型映射重排整份 Responses 请求或破坏原始字节格式。
 	if model != "" && gjson.GetBytes(result, "model").String() != model {
 		result, err = sjson.SetBytes(result, "model", model)
 		if err != nil {
@@ -446,5 +475,5 @@ func convertResponsesRequestToClaude(sess *types.Session, req *types.ResponsesRe
 }
 
 func ResponsesRequestStream(bodyBytes []byte) bool {
-	return gjson.ParseBytes(bodyBytes).Get("stream").Bool()
+	return gjson.GetBytes(bodyBytes, "stream").Bool()
 }

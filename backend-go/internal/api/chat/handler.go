@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/tidwall/gjson"
 	"insistanan/api-proxy/internal/api/common"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/management/modelcatalog"
@@ -69,11 +70,18 @@ func Handler(
 		},
 		HandleSuccess: func(core *proxycore.ProxyContext, resp *http.Response, up *config.UpstreamConfig, apiKey string, body []byte, startTime time.Time) (*types.Usage, error) {
 			c := common.HTTPContext(core)
-			var chatReq types.OpenAIRequest
-			if err := json.Unmarshal(body, &chatReq); err != nil {
-				return nil, fmt.Errorf("解析 chat 请求体失败: %w", err)
+			var isStream bool
+			trimmed := bytes.TrimLeft(body, " \t\r\n")
+			if len(trimmed) > 0 && trimmed[0] == '{' && gjson.ValidBytes(body) {
+				isStream = gjson.GetBytes(body, "stream").Bool()
+			} else {
+				var chatReq types.OpenAIRequest
+				if err := json.Unmarshal(body, &chatReq); err != nil {
+					return nil, fmt.Errorf("解析 chat 请求体失败: %w", err)
+				}
+				isStream = chatReq.Stream
 			}
-			return handleSuccess(c, resp, envCfg, startTime, chatReq.Stream, body)
+			return handleSuccess(c, resp, envCfg, startTime, isStream, body)
 		},
 	}
 	return func(c *gin.Context) {
@@ -88,10 +96,11 @@ func buildChatUpstreamRequest(c *gin.Context, upstream *config.UpstreamConfig, a
 	}
 
 	url := upstreamreq.BuildUpstreamURL(upstream.GetEffectiveBaseURL(), "/v1", "/chat/completions", upstream.UseFullURL)
-	req, err := http.NewRequestWithContext(c.Request.Context(), http.MethodPost, url, bytes.NewReader(bodyBytes))
+	req, err := http.NewRequestWithContext(c.Request.Context(), http.MethodPost, url, http.NoBody)
 	if err != nil {
 		return nil, fmt.Errorf("创建 Chat 请求失败: %w", err)
 	}
+	upstreamreq.SetReplayableBody(req, bodyBytes)
 
 	req.Header = upstreamreq.PrepareUpstreamHeadersFromHeader(c.Request.Header, req.URL.Host)
 	upstreamreq.SetAuthenticationHeader(req.Header, apiKey)

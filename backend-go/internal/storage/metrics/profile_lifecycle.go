@@ -19,11 +19,65 @@ type ProfileIdentity struct {
 	Index int
 }
 
+func isSimpleJSONString(s string) bool {
+	for i := 0; i < len(s); i++ {
+		b := s[i]
+		if b < 0x20 || b >= 0x7f || b == '"' || b == '\\' || b == '<' || b == '>' || b == '&' {
+			return false
+		}
+	}
+	return true
+}
+
+func appendSimpleJSONStringArray(dst []byte, items []string) ([]byte, bool) {
+	dst = append(dst, '[')
+	for i, item := range items {
+		if !isSimpleJSONString(item) {
+			return nil, false
+		}
+		if i > 0 {
+			dst = append(dst, ',')
+		}
+		dst = append(dst, '"')
+		dst = append(dst, item...)
+		dst = append(dst, '"')
+	}
+	dst = append(dst, ']')
+	return dst, true
+}
+
 func ProfileCredentials(keys []string) string {
-	ordered := slices.Clone(keys)
-	slices.Sort(ordered)
-	digest := sha256.Sum256(codec.MustMarshal(ordered))
-	return hex.EncodeToString(digest[:])
+	var encoded []byte
+	var stack [256]byte
+	switch len(keys) {
+	case 0:
+		if keys == nil {
+			encoded = []byte("null")
+		} else {
+			encoded = []byte("[]")
+		}
+	case 1:
+		if buf, ok := appendSimpleJSONStringArray(stack[:0], keys); ok {
+			encoded = buf
+		} else {
+			encoded = codec.MustMarshal(keys)
+		}
+	default:
+		ordered := keys
+		if !slices.IsSorted(keys) {
+			ordered = slices.Clone(keys)
+			slices.Sort(ordered)
+		}
+		if buf, ok := appendSimpleJSONStringArray(stack[:0], ordered); ok {
+			encoded = buf
+		} else {
+			encoded = codec.MustMarshal(ordered)
+		}
+	}
+	digest := sha256.Sum256(encoded)
+	var hexBuf [64]byte
+	hex.Encode(hexBuf[:], digest[:])
+	return string(hexBuf[:])
 }
 
 func (pm *ProfileManager) SetIdentityValidator(valid func(ProfileIdentity, string, string) bool) {

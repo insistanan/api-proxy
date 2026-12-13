@@ -11,25 +11,36 @@ import (
 )
 
 func validateSamplingAndBudget(body []byte, target string) error {
-	for _, field := range []string{"max_output_tokens", "max_tokens"} {
-		value := gjson.GetBytes(body, field)
-		if value.Exists() && (value.Type != gjson.Number || value.Float() <= 0 || value.Float() != math.Trunc(value.Float())) {
-			return contract.Invalid("%s 必须是正整数", field)
+	return validateSamplingAndBudgetRoot(gjson.ParseBytes(body), target)
+}
+
+func validateSamplingAndBudgetRoot(root gjson.Result, target string) error {
+	var checkErr error
+	root.ForEach(func(k, value gjson.Result) bool {
+		switch k.String() {
+		case "max_output_tokens", "max_tokens":
+			if value.Type != gjson.Number || value.Float() <= 0 || value.Float() != math.Trunc(value.Float()) {
+				checkErr = contract.Invalid("%s 必须是正整数", k.String())
+				return false
+			}
+		case "temperature":
+			if value.Type != gjson.Number || value.Float() < 0 || value.Float() > 2 {
+				checkErr = contract.Invalid("temperature 必须在 0 到 2 之间")
+				return false
+			}
+			if target == "claude" && value.Float() > 1 {
+				checkErr = contract.Unsupported("Claude 无法接受 temperature > 1")
+				return false
+			}
+		case "top_p":
+			if value.Type != gjson.Number || value.Float() < 0 || value.Float() > 1 {
+				checkErr = contract.Invalid("top_p 必须在 0 到 1 之间")
+				return false
+			}
 		}
-	}
-	for field, maximum := range map[string]float64{"temperature": 2, "top_p": 1} {
-		value := gjson.GetBytes(body, field)
-		if !value.Exists() {
-			continue
-		}
-		if value.Type != gjson.Number || value.Float() < 0 || value.Float() > maximum {
-			return contract.Invalid("%s 必须在 0 到 %v 之间", field, maximum)
-		}
-		if field == "temperature" && target == "claude" && value.Float() > 1 {
-			return contract.Unsupported("Claude 无法接受 temperature > 1")
-		}
-	}
-	return nil
+		return true
+	})
+	return checkErr
 }
 
 const defaultClaudeOutputBudget = 65536
@@ -42,12 +53,20 @@ func claudeOutputBudgetFromSource(source conversion.ConversionSource) (int, erro
 	if options == nil || len(options.ExtraParams) == 0 {
 		return 0, nil
 	}
-	params, err := conversion.ParseExtraParams(options.ExtraParams)
+	params, err := options.ResolveExtraParams()
 	if err != nil {
 		return 0, err
 	}
-	raw, ok := params["max_tokens"]
-	if !ok {
+	var raw any
+	found := false
+	for _, item := range params {
+		if item.Key == "max_tokens" {
+			raw = item.Value
+			found = true
+			break
+		}
+	}
+	if !found {
 		return 0, nil
 	}
 	number, ok := raw.(json.Number)

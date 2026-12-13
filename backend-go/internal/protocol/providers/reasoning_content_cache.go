@@ -100,11 +100,13 @@ func (c *reasoningContentCache) lookup(key string) (string, bool) {
 	now := time.Now()
 	c.evictExpired(&c.mu, now)
 	entry, exists := c.entries[key]
-	if exists {
-		c.remember(key, entry.value, entry.size, now)
-		c.schedule(&c.mu)
+	if !exists {
+		return "", false
 	}
-	return entry.value, exists
+	value := entry.value
+	c.remember(key, value, entry.size, now)
+	c.schedule(&c.mu)
+	return value, true
 }
 
 // reset 仅供测试清理全局状态。
@@ -122,7 +124,9 @@ func (c *reasoningContentCache) reset() {
 // 使用 sha256 前 24 位十六进制，避免用完整内容做键占用内存。
 func reasoningFingerprint(text string) string {
 	sum := sha256.Sum256([]byte(text))
-	return hex.EncodeToString(sum[:])[:24]
+	var hexBuf [24]byte
+	hex.Encode(hexBuf[:], sum[:12])
+	return string(hexBuf[:])
 }
 
 // reasoningToolCallIdentity 是用于关联同一条 assistant 工具调用消息的稳定表示。

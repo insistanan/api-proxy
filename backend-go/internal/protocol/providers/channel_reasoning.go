@@ -47,13 +47,19 @@ func buildWithChannelReasoning(input RequestInput, source conversion.ConversionS
 	if outcome == nil || outcome.Request == nil || outcome.Request.GetBody == nil {
 		return outcome, fmt.Errorf("渠道请求体覆盖需要可重放的上游请求体")
 	}
-	replay, err := outcome.Request.GetBody()
-	if err != nil {
-		return outcome, fmt.Errorf("读取上游请求副本失败: %w", err)
-	}
-	body, readErr := io.ReadAll(replay)
-	if err := errors.Join(readErr, replay.Close()); err != nil {
-		return outcome, fmt.Errorf("读取上游请求副本失败: %w", err)
+	var body []byte
+	if immBody, ok := upstreamreq.BodyImmutableBytes(outcome.Request.Body); ok {
+		body = immBody
+	} else {
+		replay, err := outcome.Request.GetBody()
+		if err != nil {
+			return outcome, fmt.Errorf("读取上游请求副本失败: %w", err)
+		}
+		readBody, readErr := io.ReadAll(replay)
+		if err := errors.Join(readErr, replay.Close()); err != nil {
+			return outcome, fmt.Errorf("读取上游请求副本失败: %w", err)
+		}
+		body = readBody
 	}
 	model := ""
 	if overrideReasoning {

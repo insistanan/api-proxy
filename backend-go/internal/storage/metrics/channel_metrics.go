@@ -3,10 +3,10 @@ package metrics
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"fmt"
 	"insistanan/api-proxy/internal/protocol/codec"
 	"log"
 	"slices"
+	"strconv"
 	"time"
 )
 
@@ -39,6 +39,7 @@ func newMetricsManager(windowSize int, failureThreshold float64) *MetricsManager
 	}
 	return &MetricsManager{
 		keyMetrics:              make(map[string]*KeyMetrics),
+		keyByTuple:              make(map[keyLookup]*KeyMetrics),
 		windowSize:              windowSize,
 		failureThreshold:        failureThreshold,
 		circuitRecoveryTime:     defaultCircuitRecovery,
@@ -160,21 +161,46 @@ func (m *MetricsManager) getOrCreateKeyLocked(baseURL, metricsKey, keyMask strin
 
 // generateMetricsKey 生成指标键 hash(baseURL + apiKey + channelIndex)（内部使用）
 func generateMetricsKey(baseURL, apiKey string, channelIndex int) string {
-	h := sha256.New()
-	if channelIndex == 0 {
-		// 索引 0 保持不含渠道索引的键格式，与已落盘的指标键一致；其他索引必须隔离。
-		h.Write([]byte(baseURL + "|" + apiKey))
-	} else {
-		h.Write([]byte(fmt.Sprintf("%s|%s|%d", baseURL, apiKey, channelIndex)))
+	var stack [256]byte
+	buf := stack[:0]
+	need := len(baseURL) + len(apiKey) + 24
+	if need > len(stack) {
+		buf = make([]byte, 0, need)
 	}
-	return hex.EncodeToString(h.Sum(nil))[:16] // 取前16位作为键
+	buf = append(buf, baseURL...)
+	buf = append(buf, '|')
+	buf = append(buf, apiKey...)
+	if channelIndex != 0 {
+		// 索引 0 保持不含渠道索引的键格式，与已落盘的指标键一致；其他索引必须隔离。
+		buf = append(buf, '|')
+		buf = strconv.AppendInt(buf, int64(channelIndex), 10)
+	}
+	sum := sha256.Sum256(buf)
+	var hexBuf [16]byte
+	hex.Encode(hexBuf[:], sum[:8])
+	return string(hexBuf[:])
 }
 
-// getOrCreateKey 获取或创建 Key 指标
-func (m *MetricsManager) getOrCreateKey(baseURL, apiKey string, channelIndex int) *KeyMetrics {
-	metricsKey := generateMetricsKey(baseURL, apiKey, channelIndex)
-	if metrics, exists := m.keyMetrics[metricsKey]; exists {
+// lookupKeyLocked 在持有 RLock 或 Lock 时查找已有 Key 指标；热路径命中 keyByTuple 零 SHA-256。
+func (m *MetricsManager) lookupKeyLocked(baseURL, apiKey string, channelIndex int) *KeyMetrics {
+	if metrics, exists := m.keyByTuple[keyLookup{baseURL: baseURL, apiKey: apiKey, channelIndex: channelIndex}]; exists {
 		return metrics
 	}
-	return m.getOrCreateKeyLocked(baseURL, metricsKey, codec.MaskAPIKey(apiKey))
+	return m.keyMetrics[generateMetricsKey(baseURL, apiKey, channelIndex)]
+}
+
+// getOrCreateKey 获取或创建 Key 指标（需持有 m.mu.Lock）。
+func (m *MetricsManager) getOrCreateKey(baseURL, apiKey string, channelIndex int) *KeyMetrics {
+	tuple := keyLookup{baseURL: baseURL, apiKey: apiKey, channelIndex: channelIndex}
+	if metrics, exists := m.keyByTuple[tuple]; exists {
+		return metrics
+	}
+	metricsKey := generateMetricsKey(baseURL, apiKey, channelIndex)
+	if metrics, exists := m.keyMetrics[metricsKey]; exists {
+		m.keyByTuple[tuple] = metrics
+		return metrics
+	}
+	metrics := m.getOrCreateKeyLocked(baseURL, metricsKey, codec.MaskAPIKey(apiKey))
+	m.keyByTuple[tuple] = metrics
+	return metrics
 }

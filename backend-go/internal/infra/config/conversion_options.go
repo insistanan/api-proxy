@@ -17,8 +17,9 @@ func (u *UpstreamConfig) ConversionOptions() *conversion.ConversionOptions {
 		EnablePreviousResponseID: u.EnablePreviousResponseID,
 		StripThoughtSignature:    u.StripThoughtSignature, InjectDummyThoughtSignature: u.InjectDummyThoughtSignature,
 		ReasoningOutputMode: u.ReasoningOutputMode, ReasoningEffort: u.ReasoningEffort,
-		ExtraParams:   u.ExtraParams,
-		Compatibility: compatibility, ClientIdentity: identity,
+		ExtraParams:       u.ExtraParams,
+		ParsedExtraParams: u.parsedExtraParams,
+		Compatibility:     compatibility, ClientIdentity: identity,
 		ResolveModel: func(model string) string { return ResolveUpstreamModel(model, u) },
 		Identity:     u.RequestIdentity,
 	}

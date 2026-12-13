@@ -160,7 +160,7 @@ func (d *CredentialDetector) FindAll(text string) []CredentialMatch {
 	if d == nil || !d.enabled || len(d.rules) == 0 || text == "" {
 		return nil
 	}
-	candidates := make([]detectorHit[credentialCandidate], 0)
+	var candidates []detectorHit[credentialCandidate]
 	for _, rule := range d.rules {
 		if rule.gate != nil && !rule.gate(text) {
 			continue
@@ -174,6 +174,9 @@ func (d *CredentialDetector) FindAll(text string) []CredentialMatch {
 			}
 			candidates = append(candidates, detectorHit[credentialCandidate]{candidate, rule.name})
 		}
+	}
+	if len(candidates) == 0 {
+		return nil
 	}
 	sortDetectorHits(candidates)
 
@@ -249,10 +252,10 @@ func allCredentialRules() []credentialRule {
 	}
 }
 
-// hasColonOrEquals 是赋值型规则在含 Unicode 大小写折叠字符时的宽松回退 gate：
+// hasColonOrEquals 是赋值型规则的必要条件预筛：
 // 它们都要求 "key := value" 形态，无冒号与等号的文本必然无命中。
 func hasColonOrEquals(text string) bool {
-	return strings.ContainsAny(text, ":=")
+	return strings.IndexByte(text, ':') >= 0 || strings.IndexByte(text, '=') >= 0
 }
 
 func findAPIKeyCandidates(text string) []credentialCandidate {
@@ -307,15 +310,26 @@ func findURIConnectionStringCandidates(text string) []credentialCandidate {
 }
 
 func findNamedSecretCandidates(text string) []credentialCandidate {
+	if !hasColonOrEquals(text) {
+		return nil
+	}
 	if hasCaseFoldSpecials(text) {
 		return namedSecretCandidatesFromIndices(text, namedSecretPattern.FindAllStringSubmatchIndex(text, -1))
 	}
 	spans := scanNamedSecretAssignments(text)
-	indices := make([][]int, len(spans))
-	for index, span := range spans {
-		indices[index] = []int{span.nameStart, span.valueEnd, span.nameStart, span.nameEnd, span.valueStart, span.valueEnd}
+	if len(spans) == 0 {
+		return nil
 	}
-	return namedSecretCandidatesFromIndices(text, indices)
+	result := make([]credentialCandidate, 0, len(spans))
+	for _, span := range spans {
+		name := text[span.nameStart:span.nameEnd]
+		value := text[span.valueStart:span.valueEnd]
+		quoted := span.valueStart > 0 && (text[span.valueStart-1] == '"' || text[span.valueStart-1] == '\'')
+		if isLikelyNamedSecretValue(name, value, quoted) {
+			result = append(result, credentialCandidate{start: span.valueStart, end: span.valueEnd})
+		}
+	}
+	return result
 }
 
 func namedSecretCandidatesFromIndices(text string, indices [][]int) []credentialCandidate {
@@ -346,7 +360,13 @@ func regexpCredentialCandidates(pattern *regexp.Regexp) func(string) []credentia
 }
 
 func findHighEntropyCandidates(text string) []credentialCandidate {
+	if !hasColonOrEquals(text) {
+		return nil
+	}
 	spans := scanHighEntropyAssignments(text)
+	if len(spans) == 0 {
+		return nil
+	}
 	result := make([]credentialCandidate, 0, len(spans))
 	for _, span := range spans {
 		name := text[span.nameStart:span.nameEnd]
@@ -438,12 +458,20 @@ func isLikelyConnectionSecret(value string) bool {
 	return len(match) == 2 && !isCredentialPlaceholder(match[1])
 }
 
+var nonSecretAssignmentMarkers = [...]string{
+	"commit", "checksum", "digest", "fingerprint", "etag", "build_id",
+	"request_id", "trace_id", "span_id", "version", "revision",
+}
+
+var secretAssignmentMarkers = [...]string{
+	"password", "passwd", "secret", "token", "credential",
+	"privatekey", "apikey", "accesskey", "accesstoken",
+	"clientsecret", "awssecretaccesskey", "encryptionkey", "signingkey",
+}
+
 func isClearlyNonSecretAssignmentName(name string) bool {
 	normalized := strings.ToLower(strings.TrimSpace(name))
-	for _, marker := range []string{
-		"commit", "checksum", "digest", "fingerprint", "etag", "build_id",
-		"request_id", "trace_id", "span_id", "version", "revision",
-	} {
+	for _, marker := range nonSecretAssignmentMarkers {
 		if strings.Contains(normalized, marker) {
 			return true
 		}
@@ -469,11 +497,7 @@ func isLikelySecretAssignmentName(name string) bool {
 		"tokenlimit", "tokenbudget", "tokenizer":
 		return false
 	}
-	for _, marker := range []string{
-		"password", "passwd", "secret", "token", "credential",
-		"privatekey", "apikey", "accesskey", "accesstoken",
-		"clientsecret", "awssecretaccesskey", "encryptionkey", "signingkey",
-	} {
+	for _, marker := range secretAssignmentMarkers {
 		if strings.Contains(compact, marker) {
 			return true
 		}
@@ -486,9 +510,8 @@ func isLikelySecretValue(value string) bool {
 		return false
 	}
 	allHex := true
-	classes := 0
 	var lower, upper, digit, symbol bool
-	counts := make(map[byte]int)
+	var counts [256]int
 	for i := 0; i < len(value); i++ {
 		ch := value[i]
 		counts[ch]++
@@ -506,10 +529,18 @@ func isLikelySecretValue(value string) bool {
 			allHex = false
 		}
 	}
-	for _, present := range []bool{lower, upper, digit, symbol} {
-		if present {
-			classes++
-		}
+	classes := 0
+	if lower {
+		classes++
+	}
+	if upper {
+		classes++
+	}
+	if digit {
+		classes++
+	}
+	if symbol {
+		classes++
 	}
 	if allHex || classes < 3 {
 		return false
@@ -517,6 +548,9 @@ func isLikelySecretValue(value string) bool {
 	entropy := 0.0
 	length := float64(len(value))
 	for _, count := range counts {
+		if count == 0 {
+			continue
+		}
 		probability := float64(count) / length
 		entropy -= probability * math.Log2(probability)
 	}

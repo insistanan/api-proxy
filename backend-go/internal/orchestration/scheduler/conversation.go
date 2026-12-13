@@ -61,9 +61,7 @@ func (s *ChannelScheduler) ValidateFixedChannel(ctx context.Context, conversatio
 	if conversationID == "" || s == nil {
 		return nil
 	}
-	s.mu.RLock()
-	registry := s.conversationRegistry
-	s.mu.RUnlock()
+	registry := s.conversationRegistrySnapshot()
 	if registry == nil {
 		return nil
 	}

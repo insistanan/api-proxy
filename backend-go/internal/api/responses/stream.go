@@ -3,15 +3,11 @@ package responses
 import (
 	"bufio"
 	"bytes"
-	"context"
-	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
-	"iter"
 	"log"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -19,8 +15,6 @@ import (
 	"insistanan/api-proxy/internal/dialogue/session"
 	"insistanan/api-proxy/internal/infra/config"
 	"insistanan/api-proxy/internal/infra/httpclient"
-	"insistanan/api-proxy/internal/infra/upstreamreq"
-	"insistanan/api-proxy/internal/infra/utils"
 	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/converters"
 	respitems "insistanan/api-proxy/internal/protocol/items"
@@ -33,6 +27,15 @@ import (
 
 // maxBufferedEventBytes 是进入内容阶段前允许暂存的元数据上限。
 const maxBufferedEventBytes = 256 * 1024
+
+var (
+	responsesReaderPool = sync.Pool{
+		New: func() any {
+			return bufio.NewReaderSize(nil, 64*1024)
+		},
+	}
+	responsesUsagePrefixNeedle = []byte(`"usage`)
+)
 
 // responsesStreamInput 汇总一次流式交付的固定输入。
 // 用结构体替代长参数列表，调用方不必按位置记住 11 个参数。
@@ -126,8 +129,14 @@ func newResponsesStreamRun(in responsesStreamInput) (*responsesStreamRun, error)
 	if err != nil {
 		return nil, err
 	}
-	run.closeUpstream = closeUpstream
-	run.reader = bufio.NewReaderSize(in.Resp.Body, 64*1024)
+	reader := responsesReaderPool.Get().(*bufio.Reader)
+	reader.Reset(in.Resp.Body)
+	run.reader = reader
+	run.closeUpstream = func() {
+		reader.Reset(nil)
+		responsesReaderPool.Put(reader)
+		closeUpstream()
+	}
 	run.sessionCollector = newResponsesStreamSessionCollector()
 	// Chat 与 Gemini 转换后的事件只剩未缓存余量，总量与无法归属的缓存要从上游原始行读取。
 	run.readReported = in.UpstreamType == converters.ResponsesUpstreamOpenAI ||
@@ -145,7 +154,7 @@ func (r *responsesStreamRun) run() (usage *types.Usage, resultErr error) {
 			return nil, err
 		}
 
-		rawLine, upstreamEvent, finalizing, readErr, fatalErr, skip := r.readLine()
+		line, upstreamEvent, finalizing, readErr, fatalErr, skip := r.readLine()
 		if fatalErr != nil {
 			return nil, fatalErr
 		}
@@ -155,8 +164,7 @@ func (r *responsesStreamRun) run() (usage *types.Usage, resultErr error) {
 		if err := pipeline.AttachedStreamVetoError(common.SafetyContext(r.in.GinCtx)); err != nil {
 			return nil, err
 		}
-		line := strings.TrimSuffix(strings.TrimSuffix(string(rawLine), "\n"), "\r")
-		r.collectReportedUsage(rawLine)
+		r.collectReportedUsage(line)
 		if finalizing {
 			r.streamReadErr = readErr
 			// 工具调用交付后的取消由后面的成功例外处理，不能继续补发完成事件。
@@ -193,42 +201,45 @@ func (r *responsesStreamRun) run() (usage *types.Usage, resultErr error) {
 
 // readLine 读取一条上游 SSE 事件并判定是否进入定稿阶段。
 // skip 对应原实现中“空 data 行且非 Responses 上游”的继续分支。
-func (r *responsesStreamRun) readLine() (rawLine []byte, upstreamEvent codec.SSEEvent, finalizing bool, readErr, fatalErr error, skip bool) {
+func (r *responsesStreamRun) readLine() (line string, upstreamEvent codec.SSEEvent, finalizing bool, readErr, fatalErr error, skip bool) {
 	readErr = r.streamReadErr
 	if readErr == nil {
 		upstreamEvent, readErr = codec.ReadSSEEvent(r.in.GinCtx.Request.Context(), r.reader)
-		var line string
-		line, fatalErr = upstreamEvent.DataLineWithReadError(readErr)
+		var rawLine string
+		rawLine, fatalErr = upstreamEvent.DataLineWithReadError(readErr)
 		if fatalErr != nil {
-			return nil, upstreamEvent, false, readErr, fatalErr, false
+			return "", upstreamEvent, false, readErr, fatalErr, false
 		}
 		if upstreamEvent.Raw != "" {
-			rawLine = []byte(line)
+			line = rawLine
 		}
-		if upstreamEvent.Raw != "" && line == "" && readErr == nil && r.in.UpstreamType != converters.ResponsesUpstreamResponses {
-			return nil, upstreamEvent, false, readErr, nil, true
+		if upstreamEvent.Raw != "" && rawLine == "" && readErr == nil && r.in.UpstreamType != converters.ResponsesUpstreamResponses {
+			return "", upstreamEvent, false, readErr, nil, true
 		}
 	}
 
-	line := strings.TrimSuffix(strings.TrimSuffix(string(rawLine), "\n"), "\r")
-	finalizing = len(rawLine) == 0 && readErr != nil
+	line = strings.TrimSuffix(strings.TrimSuffix(line, "\n"), "\r")
+	finalizing = len(line) == 0 && readErr != nil
 	if payload, isData := codec.ParseSSEDataLine(line); isData &&
 		payload == codec.SSEDoneMarker && r.in.UpstreamType == converters.ResponsesUpstreamGemini {
 		finalizing = true
 	}
-	return rawLine, upstreamEvent, finalizing, readErr, nil, false
+	return line, upstreamEvent, finalizing, readErr, nil, false
 }
 
-func (r *responsesStreamRun) collectReportedUsage(rawLine []byte) {
-	if !r.readReported {
+func (r *responsesStreamRun) collectReportedUsage(line string) {
+	if !r.readReported || !strings.Contains(line, `"usage`) {
 		return
 	}
-	payload, ok := codec.ParseSSEDataLineBytes(rawLine)
-	// `"usage` 同时匹配 Chat 的 "usage" 与 Gemini 的 "usageMetadata"。
-	if !ok || !bytes.Contains(payload, []byte(`"usage`)) {
+	payload, ok := codec.ParseSSEDataLine(line)
+	if !ok {
 		return
 	}
-	if snapshot := reportedUpstreamUsage(r.in.UpstreamType, payload); snapshot != nil {
+	payloadBytes := []byte(payload)
+	if !bytes.Contains(payloadBytes, responsesUsagePrefixNeedle) {
+		return
+	}
+	if snapshot := reportedUpstreamUsage(r.in.UpstreamType, payloadBytes); snapshot != nil {
 		r.reportedUsage = snapshot
 	}
 }
@@ -396,496 +407,4 @@ func (r *responsesStreamRun) prepareEventForClient(event, kind string) (string, 
 		}
 		return nil
 	})
-}
-
-func (r *responsesStreamRun) startStream() {
-	if r.streamStarted {
-		return
-	}
-	upstreamreq.ForwardResponseHeaders(r.in.Resp.Header, r.in.GinCtx.Writer)
-	common.SetSSEHeaders(r.in.GinCtx)
-	r.in.GinCtx.Status(r.in.Resp.StatusCode)
-	r.streamStarted = true
-}
-
-func (r *responsesStreamRun) writeEvent(event string, terminal bool) bool {
-	if r.clientGone {
-		return false
-	}
-	if err := r.in.GinCtx.Request.Context().Err(); err != nil {
-		r.clientGone = true
-		r.streamWriteErr = err
-		return false
-	}
-	r.startStream()
-	common.MarkRequestLogFirstToken(r.in.GinCtx)
-	if err := common.WriteStream(r.in.GinCtx.Writer, r.flusher, []byte(event)); err != nil {
-		r.clientGone = true
-		r.streamWriteErr = err
-		if !isClientDisconnectError(err) {
-			log.Printf("[Responses-Stream] 警告: 流式响应传输错误: %v", err)
-		}
-		return false
-	}
-	if !terminal {
-		r.sessionCollector.consumeEvent(event)
-	}
-	return true
-}
-
-func (r *responsesStreamRun) flushBufferedEvents() {
-	for _, buffered := range r.bufferedEvents {
-		if !r.writeEvent(buffered, isResponsesTerminalType(responsesEventType(buffered))) {
-			break
-		}
-	}
-	r.bufferedEvents = nil
-	r.bufferedBytes = 0
-}
-
-func (r *responsesStreamRun) commitStream(delivered bool) error {
-	if r.in.OriginalReq == nil || r.committed {
-		return nil
-	}
-	if err := r.sessionCollector.Err(); err != nil {
-		return &sessionCommitError{Err: err}
-	}
-	sessionTokens := r.upstreamUsage.TotalTokens
-	if sessionTokens <= 0 {
-		sessionTokens = r.upstreamUsage.InputTokens + r.upstreamUsage.OutputTokens
-	}
-	if !r.hasUsage {
-		sessionTokens = r.collectedUsage.TotalTokens
-	}
-	outputItems := r.sessionCollector.Items()
-	if err := r.sessionCollector.Err(); err != nil {
-		return &sessionCommitError{Err: err}
-	}
-	if delivered {
-		hasTool := false
-		for _, item := range outputItems {
-			if item.Type == "function_call" || item.Type == "custom_tool_call" {
-				hasTool = true
-			}
-		}
-		if !hasTool {
-			return &sessionCommitError{Err: fmt.Errorf("已交付工具前仍有未完成条目，无法提交完整历史前缀")}
-		}
-	}
-	if err := commitResponsesTurn(r.in.GinCtx, r.in.SessionManager, r.in.OriginalReq,
-		outputItems, sessionTokens, r.streamResponseID, responseUpstreamOwner(r.in.Resp), false, delivered); err != nil {
-		return err
-	}
-	r.committed = true
-	return nil
-}
-
-// attachUsageFallback 在失败时保留上游已上报的 usage，并合并上游原始行里的输入总量。
-func (r *responsesStreamRun) attachUsageFallback(usage **types.Usage, resultErr *error) {
-	if *resultErr != nil && r.hasUsage {
-		*usage = r.upstreamUsage.snapshot(false)
-	}
-	if r.reportedUsage == nil {
-		return
-	}
-	if *usage == nil || !r.hasUsage {
-		*usage = r.reportedUsage
-	} else {
-		(*usage).UnattributedCacheInput = r.reportedUsage.UnattributedCacheInput
-		(*usage).InputTotalTokens = r.reportedUsage.InputTotalTokens
-	}
-}
-
-// finalize 处理流结束后的取消判定、补发、日志与用量返回。
-func (r *responsesStreamRun) finalize() (*types.Usage, error) {
-	contextErr := r.in.GinCtx.Request.Context().Err()
-	toolCallCompletedCancellation := r.toolCallDelivered && errors.Is(contextErr, context.Canceled)
-	// 已成功写出终止事件后，客户端关闭 SSE 属于正常收尾；仍未交付的
-	// 流以及写出失败继续按取消或传输错误处理，不能仅凭 HTTP 200 判成功。
-	if contextErr != nil && !r.streamCompleted && !toolCallCompletedCancellation {
-		return nil, contextErr
-	}
-	if r.streamWriteErr != nil && !toolCallCompletedCancellation {
-		return nil, r.streamWriteErr
-	}
-	if toolCallCompletedCancellation && r.envCfg.ShouldLog("info") {
-		log.Printf("[Responses-Stream] 工具调用已完整交付，客户端结束当前流，按成功回合记录")
-	}
-
-	// 流正常结束但没有内容时才按瞬时空响应重试；不要覆盖转换或读取错误。
-	if r.buffering && !r.in.GinCtx.Writer.Written() && (r.streamReadErr == nil || errors.Is(r.streamReadErr, io.EOF)) {
-		log.Printf("[Responses-Stream] 流结束仍无内容，判定为空响应 (buffered=%d)", len(r.bufferedEvents))
-		return nil, proxycore.NewRetrySameCandidateError(ErrEmptyStreamResponse)
-	}
-	if !r.streamCompleted && !toolCallCompletedCancellation {
-		if err := codec.CheckStreamCompletion(r.in.GinCtx.Request.Context(), r.streamCompleted, r.streamReadErr); err != nil {
-			return nil, err
-		}
-	}
-	remaining, err := pipeline.DrainAttachedStreamRestoration(common.SafetyContext(r.in.GinCtx))
-	if err != nil {
-		return nil, err
-	}
-	for _, event := range remaining {
-		if !r.writeEvent(event, isResponsesTerminalType(responsesEventType(event))) && !toolCallCompletedCancellation {
-			return nil, r.streamWriteErr
-		}
-	}
-	if err := pipeline.FlushAttachedStreamHooks(common.SafetyContext(r.in.GinCtx)); err != nil {
-		return nil, err
-	}
-
-	r.logCompletion()
-
-	if !r.committed && toolCallCompletedCancellation {
-		if err := r.commitStream(true); err != nil {
-			return nil, err
-		}
-	}
-	// 返回上游 usage 快照；仅在上游完全没有 usage 时返回受限的本地补全值。
-	if r.hasUsage {
-		return r.upstreamUsage.snapshot(false), nil
-	}
-	return r.collectedUsage.snapshot(true), nil
-}
-
-func (r *responsesStreamRun) logCompletion() {
-	if !r.envCfg.Current().EnableResponseLogs {
-		return
-	}
-	log.Printf("[Responses-Stream] Responses 流式响应完成: %dms", time.Since(r.in.StartTime).Milliseconds())
-
-	loggedUsage := r.upstreamUsage
-	if !r.hasUsage {
-		loggedUsage = r.collectedUsage
-	}
-	if r.hasUsage || loggedUsage.InputTokens > 0 || loggedUsage.OutputTokens > 0 {
-		log.Printf("[Responses-Stream-Token] InputTokens=%d, OutputTokens=%d, CacheCreation=%d, CacheRead=%d, CacheCreation5m=%d, CacheCreation1h=%d, CacheTTL=%s",
-			loggedUsage.InputTokens, loggedUsage.OutputTokens,
-			loggedUsage.CacheCreationInputTokens, loggedUsage.CacheReadInputTokens,
-			loggedUsage.CacheCreation5mInputTokens, loggedUsage.CacheCreation1hInputTokens,
-			loggedUsage.CacheTTL)
-	}
-
-	if r.synthesizer != nil {
-		synthesizedContent := r.synthesizer.GetSynthesizedContent()
-		parseFailed := r.synthesizer.IsParseFailed()
-		if synthesizedContent != "" && !parseFailed {
-			r.recordStreamLog(strings.TrimSpace(synthesizedContent), "合成正文", r.synthesizer.Truncated())
-		} else if r.logBuffer.Len() > 0 {
-			r.recordStreamLog(r.logBuffer.String(), "原始流", r.logBuffer.Truncated)
-		}
-	} else if r.logBuffer.Len() > 0 {
-		r.recordStreamLog(r.logBuffer.String(), "原始流", r.logBuffer.Truncated)
-	}
-}
-
-func (r *responsesStreamRun) recordStreamLog(content, label string, truncated bool) {
-	if r.envCfg.ShouldLog("debug") {
-		log.Printf("[Responses-Stream] requestId=%s attemptId=%s %s=%d 字节；内容见结构化日志",
-			logger.RequestIDFromContext(r.in.GinCtx.Request.Context()),
-			logger.AttemptIDFromContext(r.in.GinCtx.Request.Context()), label, len(content))
-	}
-	logger.RecordStreamSynth(r.in.GinCtx.Request.Context(), "Responses", content, truncated)
-}
-
-// 保留原始行号，缺少工具索引的旧上游仍按原行定位参数片段。
-func responsesDataLines(event string) iter.Seq2[int, string] {
-	return func(yield func(int, string) bool) {
-		index := 0
-		for line := range strings.SplitSeq(event, "\n") {
-			if payload, ok := codec.SSEDataJSON(line); ok && !yield(index, payload) {
-				return
-			}
-			index++
-		}
-	}
-}
-
-// hasResponsesContent 判断 SSE 事件是否包含实际 output。兼容只在
-// response.completed 中返回完整 output、没有逐段 delta 的上游。
-func hasResponsesContent(event string) bool {
-	for _, jsonStr := range responsesDataLines(event) {
-		var data map[string]interface{}
-		if err := json.Unmarshal([]byte(jsonStr), &data); err != nil {
-			continue
-		}
-		eventType, _ := data["type"].(string)
-		if isResponsesTerminalType(eventType) {
-			if response, ok := data["response"].(map[string]interface{}); ok {
-				if output, ok := response["output"].([]interface{}); ok && len(output) > 0 {
-					return true
-				}
-			}
-		}
-		switch eventType {
-		case "response.image_generation_call.partial_image",
-			"response.output_text.delta",
-			"response.function_call_arguments.delta",
-			"response.custom_tool_call_input.delta",
-			"response.reasoning_summary_text.delta",
-			"response.output_json.delta",
-			"response.content_part.delta",
-			"response.audio.delta",
-			"response.audio_transcript.delta",
-			"response.output_item.added",
-			"response.output_text.done",
-			"response.reasoning_summary_text.done",
-			"response.function_call_arguments.done",
-			"response.custom_tool_call_input.done",
-			"response.output_item.done":
-			return true
-		}
-	}
-	return false
-}
-
-type responsesStreamEventInfo struct {
-	kind      string
-	hasUsage  bool
-	needPatch bool
-	usage     responsesStreamUsage
-}
-
-// 改写前的错误、用量和类型共享解码结果；即使事件失败，也保留其中已报告的用量。
-func inspectResponsesStreamEvent(event string, enableLog bool) (info responsesStreamEventInfo, firstErr error) {
-	typed := false
-	for _, payload := range responsesDataLines(event) {
-		var data map[string]interface{}
-		if err := json.Unmarshal([]byte(payload), &data); err != nil {
-			if firstErr == nil {
-				firstErr = fmt.Errorf("解析 Responses SSE 数据失败: %w", err)
-			}
-			continue
-		}
-		if data == nil {
-			if firstErr == nil {
-				firstErr = fmt.Errorf("上游 Responses SSE 数据不是 JSON 对象")
-			}
-			continue
-		}
-		kind, isString := data["type"].(string)
-		if !typed && (isString || data["type"] == nil) {
-			info.kind, typed = kind, true
-		}
-		if !info.hasUsage {
-			info.hasUsage, info.needPatch, info.usage = responsesEventUsage(data, kind, enableLog)
-		}
-		if firstErr != nil {
-			continue
-		}
-		failed := kind == "response.failed" || kind == "error" || data["error"] != nil
-		if response, ok := data["response"].(map[string]interface{}); ok && response["status"] == "failed" {
-			failed = true
-		}
-		if !failed {
-			continue
-		}
-		if proxycore.IsUpstreamModelCapacityError([]byte(payload)) {
-			firstErr = proxycore.NewRetrySameCandidateError(ErrEmptyStreamResponse)
-		} else {
-			firstErr = fmt.Errorf("upstream stream failed: %s", utils.TruncateErrorPayload(payload))
-		}
-	}
-	return info, firstErr
-}
-
-func (u responsesStreamUsage) snapshot(estimated bool) *types.Usage {
-	usage := u.MetricsUsage()
-	usage.Estimated = estimated
-	return &usage
-}
-
-// responsesStreamUsage 在协议用量外保留缓存来源，供客户端补全判断使用。
-type responsesStreamUsage struct {
-	types.ResponsesUsage
-	HasClaudeCache bool
-}
-
-type responsesStreamToolArgumentFragment struct {
-	key      string
-	fragment string
-	name     string
-	snapshot bool
-	rawInput bool
-}
-
-func responsesToolFragments(lineIndex int, data map[string]any) ([]responsesStreamToolArgumentFragment, error) {
-	var toolArguments []responsesStreamToolArgumentFragment
-	eventType, _ := data["type"].(string)
-	delta, _ := data["delta"].(string)
-	switch eventType {
-	case "response.function_call_arguments.delta", "response.custom_tool_call_input.delta":
-		if delta != "" {
-			toolArguments = append(toolArguments, responsesStreamToolArgumentFragment{
-				key:      responsesStreamToolArgumentKey(data, lineIndex),
-				fragment: delta,
-				rawInput: eventType == "response.custom_tool_call_input.delta",
-			})
-		}
-	case "response.function_call_arguments.done", "response.custom_tool_call_input.done":
-		arguments, _ := data["arguments"].(string)
-		if eventType == "response.custom_tool_call_input.done" {
-			arguments, _ = data["input"].(string)
-		}
-		toolArguments = append(toolArguments, responsesStreamToolArgumentFragment{
-			key: responsesStreamToolArgumentKey(data, lineIndex), fragment: arguments, snapshot: true,
-			rawInput: eventType == "response.custom_tool_call_input.done",
-		})
-	case "response.output_item.added", "response.output_item.done":
-		item, _ := codec.MapField(data, "item")
-		if err := appendResponsesToolItem(&toolArguments, item, responsesStreamToolArgumentKey(data, lineIndex), eventType == "response.output_item.done"); err != nil {
-			return nil, err
-		}
-	case "response.completed", "response.incomplete":
-		response, _ := codec.MapField(data, "response")
-		outputs, _ := codec.SliceField(response, "output")
-		for index, rawItem := range outputs {
-			item, _ := codec.AsMap(rawItem)
-			key := fmt.Sprintf("responses.tool.%d", index)
-			if err := appendResponsesToolItem(&toolArguments, item, key, true); err != nil {
-				return nil, err
-			}
-		}
-	}
-	return toolArguments, nil
-}
-
-func appendResponsesToolItem(out *[]responsesStreamToolArgumentFragment, item map[string]any, key string, snapshot bool) error {
-	fragment := responsesStreamToolArgumentFragment{key: key}
-	fragment.name, _ = codec.StringField(item, "name")
-	switch item["type"] {
-	case "function_call":
-		fragment.fragment, _ = codec.StringField(item, "arguments")
-	case "custom_tool_call":
-		fragment.fragment, _ = codec.StringField(item, "input")
-		fragment.rawInput = true
-	case "tool_search_call":
-		if fragment.name == "" {
-			fragment.name = "tool_search"
-		}
-		var err error
-		fragment.fragment, err = responsesToolSearchArguments(item)
-		if err != nil {
-			return err
-		}
-	default:
-		return nil
-	}
-	fragment.snapshot = snapshot || fragment.fragment != ""
-	*out = append(*out, fragment)
-	return nil
-}
-
-func responsesToolSearchArguments(item map[string]interface{}) (string, error) {
-	// 同时校验两个业务字段，不能因 arguments 存在而漏过 input。
-	values := make(map[string]interface{}, 2)
-	for _, field := range []string{"arguments", "input"} {
-		if value, exists := item[field]; exists {
-			values[field] = value
-		}
-	}
-	if len(values) == 0 {
-		return "", nil // added 事件可能尚未携带参数。
-	}
-	body, err := codec.MarshalJSONNoEscape(values)
-	if err != nil {
-		return "", fmt.Errorf("编码 Responses 工具搜索参数失败: %w", err)
-	}
-	return string(body), nil
-}
-
-func responsesStreamToolArgumentKey(data map[string]interface{}, fallback int) string {
-	for _, field := range []string{"output_index", "item_id", "call_id"} {
-		if value, exists := data[field]; exists {
-			if key := strings.TrimSpace(fmt.Sprint(value)); key != "" {
-				return "responses.tool." + key
-			}
-		}
-	}
-	return fmt.Sprintf("responses.tool.default.%d", fallback)
-}
-
-func isResponsesTerminalType(kind string) bool {
-	return kind == "response.completed" || kind == "response.incomplete"
-}
-
-func responsesEventType(event string) string {
-	for _, payload := range responsesDataLines(event) {
-		var data struct {
-			Type string `json:"type"`
-		}
-		if json.Unmarshal([]byte(payload), &data) == nil {
-			return data.Type
-		}
-	}
-	return ""
-}
-
-func extractResponsesStreamResponseID(event string) string {
-	for _, jsonStr := range responsesDataLines(event) {
-
-		var data map[string]interface{}
-		if err := json.Unmarshal([]byte(jsonStr), &data); err != nil {
-			continue
-		}
-
-		switch data["type"] {
-		case "response.created", "response.in_progress", "response.incomplete", "response.completed":
-		default:
-			continue
-		}
-
-		response, ok := data["response"].(map[string]interface{})
-		if ok {
-			if responseID, _ := response["id"].(string); strings.TrimSpace(responseID) != "" {
-				return strings.TrimSpace(responseID)
-			}
-		}
-		// 少数兼容上游把 response id 放在生命周期事件顶层。只对
-		// response.created/in_progress/completed 读取，绝不把 output item
-		// 的 id 误当成 response id。
-		if responseID, _ := data["id"].(string); strings.TrimSpace(responseID) != "" {
-			return strings.TrimSpace(responseID)
-		}
-	}
-
-	return ""
-}
-
-func clearResponsesPreviousIDsFromCompletedEvent(event string) string {
-	rewritten, _ := codec.RewriteSSEDataLines(event, func(payload string) (string, bool) {
-		var data map[string]interface{}
-		if err := json.Unmarshal([]byte(payload), &data); err != nil {
-			return "", false
-		}
-		if data["type"] != "response.completed" {
-			return "", false
-		}
-		response, _ := codec.MapField(data, "response")
-		changed := false
-		for _, target := range [...]map[string]any{data, response} {
-			for _, key := range [...]string{"previous_id", "previous_response_id"} {
-				if _, exists := target[key]; exists {
-					delete(target, key)
-					changed = true
-				}
-			}
-		}
-		if !changed {
-			return "", false
-		}
-		patched, err := json.Marshal(data)
-		if err != nil {
-			return "", false
-		}
-		return string(patched), true
-	})
-	return rewritten
-}
-
-// isClientDisconnectError 判断是否为客户端断开连接错误
-func isClientDisconnectError(err error) bool {
-	msg := err.Error()
-	return strings.Contains(msg, "broken pipe") || strings.Contains(msg, "connection reset")
 }

@@ -195,16 +195,31 @@ func refreshRequestIndex(ctx context.Context, tx *sql.Tx, ids []string) error {
 	if err != nil {
 		return err
 	}
+	var deleteStmt, upsertStmt *sql.Stmt
+	defer func() {
+		if deleteStmt != nil {
+			_ = deleteStmt.Close()
+		}
+		if upsertStmt != nil {
+			_ = upsertStmt.Close()
+		}
+	}()
 	for _, id := range ids {
 		rows := metas[id]
 		meta := requestMetas[id]
 		if len(rows) == 0 && meta == nil {
-			if _, err := tx.ExecContext(ctx, `DELETE FROM log_request_index WHERE request_id = ?`, id); err != nil {
+			if deleteStmt == nil {
+				deleteStmt, err = tx.PrepareContext(ctx, `DELETE FROM log_request_index WHERE request_id = ?`)
+				if err != nil {
+					return fmt.Errorf("准备删除调用索引语句失败: %w", err)
+				}
+			}
+			if _, err := deleteStmt.ExecContext(ctx, id); err != nil {
 				return fmt.Errorf("删除已清理的调用索引失败: %w", err)
 			}
 			continue
 		}
-		summary := buildSystemLogSummary(id, rows, requestMetas[id])
+		summary := buildSystemLogSummary(id, rows, meta)
 		startedAt := summary.StartedAt
 		var lastID int64
 		if len(rows) == 0 {
@@ -217,13 +232,19 @@ func refreshRequestIndex(ctx context.Context, tx *sql.Tx, ids []string) error {
 				bootID = row.Lifecycle.BootID
 			}
 		}
+		if upsertStmt == nil {
+			upsertStmt, err = tx.PrepareContext(ctx, `INSERT INTO log_request_index
+				(request_id, group_key, api_type, last_unix, last_id, started_at, summary_json, boot_id)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(request_id) DO UPDATE SET
+				group_key = excluded.group_key, api_type = excluded.api_type, last_unix = excluded.last_unix,
+				last_id = excluded.last_id, started_at = excluded.started_at,
+				summary_json = excluded.summary_json, boot_id = excluded.boot_id`)
+			if err != nil {
+				return fmt.Errorf("准备更新日志摘要索引语句失败: %w", err)
+			}
+		}
 		body := codec.MustMarshal(summary)
-		_, err := tx.ExecContext(ctx, `INSERT INTO log_request_index
-			(request_id, group_key, api_type, last_unix, last_id, started_at, summary_json, boot_id)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(request_id) DO UPDATE SET
-			group_key = excluded.group_key, api_type = excluded.api_type, last_unix = excluded.last_unix,
-			last_id = excluded.last_id, started_at = excluded.started_at,
-			summary_json = excluded.summary_json, boot_id = excluded.boot_id`,
+		_, err := upsertStmt.ExecContext(ctx,
 			id, logGroupKey(summary), summary.APIType, summary.UnixMilli, lastID, startedAt, string(body), bootID)
 		if err != nil {
 			return fmt.Errorf("更新日志摘要索引失败: %w", err)

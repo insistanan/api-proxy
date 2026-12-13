@@ -263,7 +263,7 @@ func TestHeaderTimeout_ExpiredCallbackRechecksRecentProgress(t *testing.T) {
 		budget.timer = time.AfterFunc(time.Hour, func() {})
 		defer budget.finish()
 		time.Sleep(900 * time.Millisecond)
-		budget.advance("上传请求", 1)
+		budget.advance(headerPhaseUpload, 1)
 		time.Sleep(100 * time.Millisecond)
 		// 旧计时器回调已经排队时，Reset 无法撤回它；回调必须重新检查最近进展。
 		budget.expire(cancel)
@@ -278,7 +278,7 @@ func BenchmarkHeaderBudgetProgress(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		budget.advance("上传请求", 1024)
+		budget.advance(headerPhaseUpload, 1024)
 	}
 }
 

@@ -55,10 +55,19 @@ func ReadDecodedUpstreamBody(resp *http.Response, maximumBytes int64) ([]byte, e
 	if maximumBytes <= 0 {
 		return nil, codec.ErrDecompressedBodyTooLarge
 	}
-	// 预读 maximumBytes+1 字节即可判断是否超限，不会把超额响应体整块读进内存。
-	body, err := utils.ReadAllWithLimit(resp.Body, resp.ContentLength, maximumBytes)
-	if err != nil {
-		return nil, fmt.Errorf("读取上游响应失败: %w", err)
+	var (
+		body []byte
+		err  error
+	)
+	// 上游嗅探阶段已整包读入并包装为不可变响应体时直接复用，避免整包二次拷贝。
+	if immutable, ok := upstreamreq.BodyImmutableBytes(resp.Body); ok {
+		body = immutable
+	} else {
+		// 预读 maximumBytes+1 字节即可判断是否超限，不会把超额响应体整块读进内存。
+		body, err = utils.ReadAllWithLimit(resp.Body, resp.ContentLength, maximumBytes)
+		if err != nil {
+			return nil, fmt.Errorf("读取上游响应失败: %w", err)
+		}
 	}
 	if int64(len(body)) > maximumBytes {
 		return nil, codec.ErrDecompressedBodyTooLarge

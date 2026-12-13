@@ -7,13 +7,24 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"hash"
+	"strconv"
+	"strings"
+	"unsafe"
+
 	"insistanan/api-proxy/internal/dialogue/conversation"
 	"insistanan/api-proxy/internal/infra/utils"
 	"insistanan/api-proxy/internal/protocol/codec"
 	"insistanan/api-proxy/internal/protocol/visionmedia"
-	"strconv"
-	"strings"
 )
+
+func writeLengthPrefixedField(h hash.Hash, field string) {
+	var lenBuf [24]byte
+	b := strconv.AppendInt(lenBuf[:0], int64(len(field)), 10)
+	b = append(b, ':')
+	_, _ = h.Write(b)
+	_, _ = h.Write(unsafe.Slice(unsafe.StringData(field), len(field)))
+}
 
 // conversationBranchKey 只使用稳定的执行身份，不使用轮次、请求、缓存键或父节点标识。
 // 分字段编码避免不同维度或包含分隔符的标识相撞；空键表示客户端未提供分支身份。
@@ -21,11 +32,13 @@ func conversationBranchKey(identity conversation.Identity) string {
 	if identity.ThreadID == "" && identity.BranchID == "" && identity.AgentID == "" {
 		return ""
 	}
-	hash := sha256.New()
-	for _, field := range []string{identity.ThreadID, identity.BranchID, identity.AgentID} {
-		_, _ = hash.Write([]byte(strconv.Itoa(len(field)) + ":" + field))
-	}
-	return hex.EncodeToString(hash.Sum(nil))
+	h := sha256.New()
+	writeLengthPrefixedField(h, identity.ThreadID)
+	writeLengthPrefixedField(h, identity.BranchID)
+	writeLengthPrefixedField(h, identity.AgentID)
+	var sum [sha256.Size]byte
+	h.Sum(sum[:0])
+	return hex.EncodeToString(sum[:])
 }
 
 // RedactionScope 只接受已认证调用方和明确、稳定的会话身份。
@@ -35,10 +48,12 @@ func RedactionScope(identity conversation.Identity, accessKey string) string {
 		return ""
 	}
 	mac := hmac.New(sha256.New, []byte(accessKey))
-	for _, field := range []string{"redaction-scope-v1", identity.ClientFamily, identity.ExplicitID} {
-		_, _ = mac.Write([]byte(strconv.Itoa(len(field)) + ":" + field))
-	}
-	return hex.EncodeToString(mac.Sum(nil))
+	writeLengthPrefixedField(mac, "redaction-scope-v1")
+	writeLengthPrefixedField(mac, identity.ClientFamily)
+	writeLengthPrefixedField(mac, identity.ExplicitID)
+	var sum [sha256.Size]byte
+	mac.Sum(sum[:0])
+	return hex.EncodeToString(sum[:])
 }
 
 // ResolveConversationIdentity 只把语义明确的 conversation/thread/composer 标识
@@ -212,10 +227,17 @@ func BuildConversationTranscript(apiKind string, bodyBytes []byte) conversation.
 	return buildConversationTranscript(apiKind, root, &images)
 }
 
+var (
+	transcriptInitState = []byte("conversation-transcript-v1")
+	transcriptSeparator = [1]byte{0}
+)
+
 func buildConversationTranscript(apiKind string, root map[string]any, images *visionmedia.ImageFingerprinter) conversation.Transcript {
 	items := conversationItems(strings.ToLower(strings.TrimSpace(apiKind)), root)
 	prefixes := make([]string, 0, len(items))
-	state := []byte("conversation-transcript-v1")
+	state := transcriptInitState
+	h := sha256.New()
+	var sum [sha256.Size]byte
 	for _, item := range items {
 		normalized := normalizeConversationItem(item, images)
 		if normalized == nil || !hasConversationSemanticContent(normalized) {
@@ -225,12 +247,12 @@ func buildConversationTranscript(apiKind string, root map[string]any, images *vi
 		if err != nil {
 			continue
 		}
-		payload := make([]byte, 0, len(state)+len(encoded)+1)
-		payload = append(payload, state...)
-		payload = append(payload, 0)
-		payload = append(payload, encoded...)
-		sum := sha256.Sum256(payload)
-		state = append(state[:0], sum[:]...)
+		h.Reset()
+		_, _ = h.Write(state)
+		_, _ = h.Write(transcriptSeparator[:])
+		_, _ = h.Write(encoded)
+		h.Sum(sum[:0])
+		state = sum[:]
 		prefixes = append(prefixes, hex.EncodeToString(sum[:]))
 	}
 	return conversation.Transcript{PrefixHashes: prefixes}
@@ -268,12 +290,40 @@ func normalizeConversationLaneValue(value interface{}, images *visionmedia.Image
 	return normalizeConversationValueMode(value, false, images)
 }
 
+func isIgnoredConversationKey(key string) bool {
+	switch len(key) {
+	case 9:
+		return strings.EqualFold(key, "signature") || strings.EqualFold(key, "reasoning")
+	case 13:
+		return strings.EqualFold(key, "cache_control")
+	case 17:
+		return strings.EqualFold(key, "thought_signature") || strings.EqualFold(key, "reasoning_content")
+	}
+	return false
+}
+
+func isMetadataConversationKey(key string) bool {
+	switch len(key) {
+	case 2:
+		return strings.EqualFold(key, "id")
+	case 4:
+		return strings.EqualFold(key, "role") || strings.EqualFold(key, "type")
+	case 6:
+		return strings.EqualFold(key, "status")
+	}
+	return false
+}
+
 func normalizeConversationValueMode(value interface{}, stripInjected bool, images *visionmedia.ImageFingerprinter) interface{} {
 	switch current := value.(type) {
 	case nil:
 		return nil
 	case string:
-		text := strings.TrimSpace(strings.ReplaceAll(current, "\r\n", "\n"))
+		text := current
+		if strings.IndexByte(text, '\r') >= 0 {
+			text = strings.ReplaceAll(text, "\r\n", "\n")
+		}
+		text = strings.TrimSpace(text)
 		if stripInjected {
 			text = cleanAndExtractRealPrompt(text)
 		}
@@ -281,7 +331,10 @@ func normalizeConversationValueMode(value interface{}, stripInjected bool, image
 			return nil
 		}
 		if len(text) > 4096 {
-			sum := sha256.Sum256([]byte(text))
+			h := sha256.New()
+			_, _ = h.Write(unsafe.Slice(unsafe.StringData(text), len(text)))
+			var sum [sha256.Size]byte
+			h.Sum(sum[:0])
 			return "sha256:" + hex.EncodeToString(sum[:])
 		}
 		return text
@@ -302,8 +355,7 @@ func normalizeConversationValueMode(value interface{}, stripInjected bool, image
 		}
 		result := make(map[string]interface{}, len(current))
 		for key, item := range current {
-			switch strings.ToLower(key) {
-			case "cache_control", "signature", "thought_signature", "reasoning", "reasoning_content":
+			if isIgnoredConversationKey(key) {
 				continue
 			}
 			if normalized := normalizeConversationValueMode(item, stripInjected, images); normalized != nil {
@@ -331,8 +383,7 @@ func hasConversationSemanticContent(value interface{}) bool {
 		return false
 	case map[string]interface{}:
 		for key, item := range current {
-			switch strings.ToLower(key) {
-			case "role", "type", "status", "id":
+			if isMetadataConversationKey(key) {
 				continue
 			}
 			if hasConversationSemanticContent(item) {
@@ -384,36 +435,81 @@ func collectToolNames(value interface{}, names *[]string) {
 	}
 }
 
-func detectConversationClient(c *ProxyContext, bodyBytes []byte) string {
-	bodyLooksLikeCursor := bytes.Contains(bodyBytes, []byte("<agent_transcripts>")) || bytes.Contains(bodyBytes, []byte("<user_info>"))
-	if c != nil {
-		all := strings.ToLower(strings.Join([]string{
-			c.GetHeader("User-Agent"),
-			c.GetHeader("X-Client-Name"),
-			c.GetHeader("X-App"),
-		}, " "))
-		switch {
-		case strings.Contains(all, "cursor") || hasHeaderPrefix(c, "x-cursor-") || bodyLooksLikeCursor:
-			return "cursor"
-		case strings.Contains(all, "claude-code") || c.GetHeader("X-Claude-Code-Session-Id") != "":
-			return "claude-code"
-		case strings.Contains(all, "codex") || c.GetHeader("X-Codex-Turn-Metadata") != "":
-			return "codex"
+var (
+	cursorAgentTranscriptsNeedle = []byte("<agent_transcripts>")
+	cursorUserInfoNeedle         = []byte("<user_info>")
+)
+
+func containsFoldASCII(haystack, lowerNeedle string) bool {
+	if len(haystack) < len(lowerNeedle) {
+		return false
+	}
+	limit := len(haystack) - len(lowerNeedle)
+	for i := 0; i <= limit; i++ {
+		matched := true
+		for j := 0; j < len(lowerNeedle); j++ {
+			c := haystack[i+j]
+			if c >= 'A' && c <= 'Z' {
+				c += 'a' - 'A'
+			}
+			if c != lowerNeedle[j] {
+				matched = false
+				break
+			}
+		}
+		if matched {
+			return true
 		}
 	}
-	if bodyLooksLikeCursor {
+	return false
+}
+
+func detectConversationClient(c *ProxyContext, bodyBytes []byte) string {
+	var ua, clientName, app string
+	if c != nil {
+		ua = c.GetHeader("User-Agent")
+		clientName = c.GetHeader("X-Client-Name")
+		app = c.GetHeader("X-App")
+		// 请求头已明确标识 Cursor 时跳过整包扫描。
+		if containsFoldASCII(ua, "cursor") || containsFoldASCII(clientName, "cursor") || containsFoldASCII(app, "cursor") || hasHeaderPrefix(c, "x-cursor-") {
+			return "cursor"
+		}
+	}
+	if bytes.Contains(bodyBytes, cursorAgentTranscriptsNeedle) || bytes.Contains(bodyBytes, cursorUserInfoNeedle) {
 		return "cursor"
+	}
+	if c != nil {
+		if containsFoldASCII(ua, "claude-code") || containsFoldASCII(clientName, "claude-code") || containsFoldASCII(app, "claude-code") || c.GetHeader("X-Claude-Code-Session-Id") != "" {
+			return "claude-code"
+		}
+		if containsFoldASCII(ua, "codex") || containsFoldASCII(clientName, "codex") || containsFoldASCII(app, "codex") || c.GetHeader("X-Codex-Turn-Metadata") != "" {
+			return "codex"
+		}
 	}
 	return "unknown"
 }
 
-func hasHeaderPrefix(c *ProxyContext, prefix string) bool {
+func hasHeaderPrefix(c *ProxyContext, lowerPrefix string) bool {
 	if c == nil || c.Request == nil {
 		return false
 	}
-	prefix = strings.ToLower(prefix)
+	n := len(lowerPrefix)
 	for key := range c.Request.Header {
-		if strings.HasPrefix(strings.ToLower(key), prefix) {
+		if len(key) < n {
+			continue
+		}
+		matched := true
+		for i := 0; i < n; i++ {
+			ch := key[i]
+			if ch >= 'A' && ch <= 'Z' {
+				ch += 'a' - 'A'
+			}
+			if ch != lowerPrefix[i] {
+				matched = false
+				break
+			}
+		}
+		if matched {
 			return true
 		}
 	}
