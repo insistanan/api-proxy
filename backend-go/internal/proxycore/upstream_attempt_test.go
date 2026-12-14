@@ -258,17 +258,36 @@ func TestReadImagesErrorEnvelopePrefixRestoresLargeBody(t *testing.T) {
 	require.False(t, string(restored) != original, "恢复后的正文不完整: got=%d want=%d", len(restored), len(original))
 }
 
+func TestRectifyThinking_NoRetryOnOverrideOrShiftedMessage(t *testing.T) {
+	body := []byte(`{"thinking":{"type":"enabled","budget_tokens":512},"max_tokens":8192}`)
+	rejection := []byte(`{"error":{"message":"thinking.budget_tokens must be >= 1024"}}`)
+	for _, key := range []string{"max_tokens", "thinking", "thinking.type", "thinking.budget_tokens"} {
+		got, operation, err := rectifyThinking(body, rejection, map[string]string{key: "1024"}, nil)
+		require.NoError(t, err)
+		require.Empty(t, operation)
+		require.Equal(t, body, got)
+	}
+	body = []byte(`{"messages":[{"role":"assistant","content":[{"type":"thinking","thinking":"first"},{"type":"text","text":"done"}]},{"role":"user","content":"next"}]}`)
+	rejection = []byte(`{"error":{"message":"messages.0.content.0.signature: Field required"}}`)
+	sent, err := http.NewRequest(http.MethodPost, "https://example.com", strings.NewReader(strings.Replace(string(body), "first", "other", 1)))
+	require.NoError(t, err)
+	got, operation, err := rectifyThinking(body, rejection, nil, sent)
+	require.NoError(t, err)
+	require.Empty(t, operation)
+	require.Equal(t, body, got)
+}
+
 func TestUpstreamAttemptThinkingBudgetRectifierRetriesSuccessfully(t *testing.T) {
 	testUpstreamAttemptRepair(t, "claude-3-7-sonnet-20250219",
-		`{"model":"claude-3-7-sonnet-20250219","thinking":{"type":"enabled","budget_tokens":500},"max_tokens":1000}`,
+		`{"model":"claude-3-7-sonnet-20250219","thinking":{"type":"enabled","budget_tokens":500},"max_tokens":8192}`,
 		`{"error":{"type":"invalid_request_error","message":"thinking.budget_tokens: Input should be greater than or equal to 1024"}}`,
-		`{"id":"msg_ok","content":[{"type":"text","text":"budget ok"}]}`, []string{`"budget_tokens":32000`}, nil, false)
+		`{"id":"msg_ok","content":[{"type":"text","text":"budget ok"}]}`, []string{`"budget_tokens":1024`, `"max_tokens":8192`}, nil, false)
 }
 
 func TestUpstreamAttemptThinkingSignatureRectifierRetriesSuccessfully(t *testing.T) {
 	testUpstreamAttemptRepair(t, "claude-3-7-sonnet-20250219",
-		`{"model":"claude-3-7-sonnet-20250219","messages":[{"role":"assistant","content":[{"type":"thinking","thinking":"text","signature":"bad_signature"},{"type":"text","text":"hi"}]}]}`,
-		`{"error":{"message":"Invalid 'signature' in 'thinking' block"}}`,
+		`{"model":"claude-3-7-sonnet-20250219","messages":[{"role":"assistant","content":[{"type":"thinking","thinking":"text","signature":"bad_signature"},{"type":"text","text":"hi"}]},{"role":"user","content":"next"}]}`,
+		`{"error":{"message":"messages.0.content.0: Invalid 'signature' in 'thinking' block"}}`,
 		`{"id":"msg_sig_ok","content":[{"type":"text","text":"signature rectified"}]}`, nil, []string{`"bad_signature"`}, false)
 }
 
@@ -312,9 +331,7 @@ func testUpstreamAttemptRepair(t *testing.T, model, initialBody, rejection, succ
 		UpstreamIdentity: config.UpstreamIdentity{BaseURL: server.URL, APIKeys: []string{"key-a"}},
 		UpstreamVision:   config.UpstreamVision{VisionCapable: vision},
 	}
-	if vision {
-		upstream.ServiceType = "claude"
-	}
+	upstream.ServiceType = "claude"
 	attempt := newTestUpstreamAttempt(env, upstream)
 	attempt.RequestedModel = model
 	attempt.RequestBody = []byte(initialBody)

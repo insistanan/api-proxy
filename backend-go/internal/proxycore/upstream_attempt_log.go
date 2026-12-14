@@ -95,7 +95,9 @@ func (a UpstreamAttempt) recordAttemptLog(
 	var sent *bool
 	var responseHeadersMs *int64
 	upstreamStatusCode := 0
+	var thinkingRepair string
 	if observation := currentAvailabilityObservation(c); observation != nil {
+		thinkingRepair = observation.thinkingRepair
 		value := observation.sent
 		sent, responseHeadersMs = &value, observation.responseHeadersMs
 		upstreamStatusCode = observation.upstreamStatusCode
@@ -141,6 +143,7 @@ func (a UpstreamAttempt) recordAttemptLog(
 	if logCtx.RequestLogStore != nil {
 		logCtx.RequestLogStore.Record(metrics.RequestLogEntry{
 			AttemptLog:         attempt,
+			ThinkingRepair:     thinkingRepair,
 			Availability:       sample,
 			FirstTokenMs:       firstTokenMs,
 			StartedAt:          start.UnixMilli(),

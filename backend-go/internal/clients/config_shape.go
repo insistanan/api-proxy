@@ -139,6 +139,15 @@ func validateOpenCodeModelShape(model map[string]interface{}, path string, field
 		return err
 	}
 	if fields.v2 {
+		compat, err := configObjectField(model, "compatibility", path+".compatibility")
+		if err != nil {
+			return err
+		}
+		if value, exists := compat["requireSignature"]; exists {
+			if _, ok := value.(bool); !ok {
+				return fmt.Errorf("%s.compatibility.requireSignature 必须是布尔值", path)
+			}
+		}
 		if err := validateOpenCodeCapabilities(model, path); err != nil {
 			return err
 		}

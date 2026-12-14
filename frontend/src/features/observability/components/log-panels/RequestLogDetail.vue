@@ -35,6 +35,7 @@
               <span class="attempt-timeline__content">
                 <span class="attempt-timeline__heading">
                   <strong>第 {{ index + 1 }} 次</strong>
+                  <span v-if="attempt.thinkingRepair" class="text-xs text-muted-foreground">{{ attempt.thinkingRepair }}</span>
                   <UiBadge size="x-small" :color="attempt.success ? 'success' : 'error'" variant="tonal">{{ attempt.success ? '成功' : (attempt.status || '失败') }}</UiBadge>
                   <time>{{ formatAttemptTime(attempt.timestamp) }}</time>
                 </span>
@@ -62,6 +63,13 @@
       <UiSelect v-if="attempts.length > 1" v-model="selectedAttempt" :items="attemptItems" label="上游尝试" class="mb-4" />
       <UiAlert v-if="currentAttempt?.admission" type="info" class="mb-4">{{ currentAttempt.admission.body }}</UiAlert>
       <UiAlert v-if="currentAttempt?.error" type="warning" class="mb-4">{{ currentAttempt.error.body }}</UiAlert>
+      <ThinkingSummaryPanel
+        v-if="detail.summary.apiType?.toLowerCase() === 'messages'"
+        :input="requestInputLog(detail.trafficLogs)?.thinking"
+        :sent="currentAttempt?.request?.thinking"
+        :output="currentAttempt?.response?.thinking"
+        :repair="callAttempts.find(item => item.attemptId === currentAttempt?.key)?.thinkingRepair"
+      />
       <UiTabs v-model="phase" aria-label="请求阶段">
         <UiButton role="tab" variant="text" value="client">入口输入</UiButton>
         <UiButton role="tab" variant="text" value="upstream">发送上游</UiButton>
@@ -96,6 +104,7 @@ import type { RequestLogEntry, SystemLogDetail } from '@/types/logs'
 import SessionInspector from '@/features/observability/components/conversation/SessionInspector.vue'
 import JsonBodyPane from '@/features/observability/components/common/JsonBodyPane.vue'
 import ContextSnapshotPanel from '@/features/observability/components/context/ContextSnapshotPanel.vue'
+import ThinkingSummaryPanel from '@/features/observability/components/log-panels/ThinkingSummaryPanel.vue'
 import ToolTraceLinks from '@/features/observability/components/conversation/ToolTraceLinks.vue'
 import { useClipboard } from '@/shared/composables/useClipboard'
 import { formatDuration } from '@/shared/utils/format'

@@ -236,6 +236,11 @@ func (s *Store) GetSystemLogDetail(ctx context.Context, requestID string) (*Syst
 	if err != nil {
 		return nil, err
 	}
+	if strings.EqualFold(summary.APIType, "messages") {
+		if err := s.attachThinking(ctx, trafficLogs, change); err != nil {
+			return nil, err
+		}
+	}
 	links, err := s.toolLinks(ctx, summary)
 	if err != nil {
 		return nil, err

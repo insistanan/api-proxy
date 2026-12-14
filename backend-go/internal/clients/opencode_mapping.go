@@ -109,6 +109,16 @@ func flattenOpenCodeV2Variant(entry map[string]interface{}) map[string]interface
 // mergeOpenCodeV2Model 写入 V2 原生模型字段，并把 V1 的 options/id/variants
 // 结构就地迁移为本代字段，避免同一模型混用两代嵌套格式。
 func mergeOpenCodeV2Model(existing map[string]interface{}, model SaveOpenCodeModel) map[string]interface{} {
+	// 旧版编辑器不发送该字段，只有显式选择跟随时才移除模型级覆盖。
+	if model.ThinkingSignature != "" {
+		compat := copyObject(objectValue(existing["compatibility"]))
+		if model.ThinkingSignature == "inherit" {
+			delete(compat, "requireSignature")
+		} else {
+			compat["requireSignature"] = model.ThinkingSignature == "require"
+		}
+		setOptionalObject(existing, "compatibility", compat)
+	}
 	settings := copyObject(openCodeModelSettings(existing, openCodeFormatV2))
 	inputs, outputs := openCodeCapabilityValues(model.Options)
 	for _, key := range []string{"attachment", "modalities", "reasoningEffort"} {
@@ -230,12 +240,19 @@ func openCodeProviderViews(root map[string]interface{}, format string) []OpenCod
 		if !fields.v2 {
 			delete(viewOptions, "headers")
 		}
+		protocol := fields.protocolForPackage(sdk)
+		models := openCodeModelViews(objectValue(provider["models"]), format)
+		if !fields.v2 || protocol != "messages" {
+			for i := range models {
+				models[i].ThinkingSignature = ""
+			}
+		}
 		result = append(result, OpenCodeProviderView{
-			ID: id, Name: codec.StringValue(provider["name"]), Protocol: fields.protocolForPackage(sdk), NPM: sdk,
+			ID: id, Name: codec.StringValue(provider["name"]), Protocol: protocol, NPM: sdk,
 			Headers: stringMapValue(fields.headers(provider, options)["headers"]),
 			BaseURL: codec.StringValue(options["baseURL"]), APIKeyMasked: maskOpenCodeSecret(apiKey),
 			APIKeyPresent: apiKey != "", Options: viewOptions,
-			Models: openCodeModelViews(objectValue(provider["models"]), format),
+			Models: models,
 		})
 	}
 	return result
@@ -262,11 +279,18 @@ func openCodeModelViews(models map[string]interface{}, format string) []OpenCode
 		if format == openCodeFormatV2 {
 			viewOptions = openCodeV2ModelOptions(model, viewOptions)
 		}
+		signature := "inherit"
+		if required, ok := objectValue(model["compatibility"])["requireSignature"].(bool); ok {
+			signature = "allow"
+			if required {
+				signature = "require"
+			}
+		}
 		viewVariants := openCodeVariantViewsForFormat(model["variants"], format == openCodeFormatV2)
 		result = append(result, OpenCodeModelView{
 			Key: key, APIModelID: apiModelID, Name: codec.StringValue(model["name"]),
 			ContextLimit: intValue(limits["context"]), InputLimit: intValue(limits["input"]), OutputLimit: intValue(limits["output"]),
-			DefaultReasoningEffort: reasoningEffort, Options: viewOptions, Variants: viewVariants,
+			DefaultReasoningEffort: reasoningEffort, ThinkingSignature: signature, Options: viewOptions, Variants: viewVariants,
 		})
 	}
 	return result

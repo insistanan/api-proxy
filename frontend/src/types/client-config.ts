@@ -86,6 +86,7 @@ export interface OpenCodeModel {
   outputLimit: number
   /** 默认思考等级；V2 写入模型 settings.reasoningEffort，V1 写入 options.reasoningEffort */
   defaultReasoningEffort: string
+  thinkingSignature?: 'inherit' | 'allow' | 'require'
   options: Record<string, unknown>
   variants?: Record<string, OpenCodeVariant>
 }

@@ -31,6 +31,15 @@ func saveOpenCodeConfiguration(req SaveOpenCodeConfigRequest) (string, string, e
 	fileFormat := openCodeConfigFormat(root)
 	source := openCodeProviderFields(fileFormat)
 	fields := openCodeProviderFields(openCodeTargetFormat(fileFormat))
+	if !fields.v2 {
+		for _, provider := range req.Providers {
+			for _, model := range provider.Models {
+				if model.ThinkingSignature != "" {
+					return path, "", invalidClientInput(fmt.Errorf("历史思考签名需要 OpenCode V2，请刷新配置"))
+				}
+			}
+		}
+	}
 	root[fields.providers] = mergeOpenCodeProviders(objectValue(root[source.providers]), req.Providers, source, fields)
 	for _, field := range []string{"provider", "providers"} {
 		if field != fields.providers {

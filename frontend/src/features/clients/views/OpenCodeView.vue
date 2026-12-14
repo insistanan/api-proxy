@@ -80,6 +80,11 @@ v-model="selectedProvider.apiKey"
                 </div>
               </div>
 
+              <div v-if="config?.writeFormat === 'v2' && selectedProvider.protocol === 'messages'" class="mt-3 flex flex-wrap items-center gap-3">
+                <UiSelect v-model="model.thinkingSignature" label="历史思考签名" :items="signatureOptions" class="w-full sm:max-w-60" />
+                <span class="text-xs text-muted-foreground">跟随客户端会沿用提供商设置或自动判断。仅当该模型的所有候选渠道都接受无签名思考时，才允许回传。</span>
+              </div>
+
               <!-- 思考等级：V2 写 variants 数组与模型 settings.reasoningEffort，读取时兼容 V1 的 variants 对象 -->
               <div class="variants-section mt-4">
                 <div class="flex items-center justify-between mb-2">
@@ -195,6 +200,11 @@ const reasoningEfforts = [
   { title: '最高', value: 'max' }
 ]
 
+const signatureOptions = [
+  { title: '跟随客户端', value: 'inherit' },
+  { title: '允许无签名思考', value: 'allow' },
+  { title: '要求签名', value: 'require' }
+]
 // 默认思考等级可以为空，表示沿用模型自身的默认设置。
 const defaultReasoningEfforts = [
   { title: '不设置（跟随模型默认）', value: '' },
@@ -293,7 +303,7 @@ const toEditableProvider = (provider: OpenCodeProvider): EditableProvider => ({
     const variants = variantNames.length
       ? variantNames.map(name => ({ name, reasoningEffort: rawVariants[name]?.reasoningEffort ?? 'high', enabled: true }))
       : reasoningEffortOrder.map(name => ({ name, reasoningEffort: name, enabled: !model.defaultReasoningEffort || name === model.defaultReasoningEffort }))
-    return { ...model, localId: localID(), variantsEnabled, variants, supportsImage, optionsText: stringifyJSON(options) }
+    return { ...model, thinkingSignature: model.thinkingSignature ?? 'inherit' as const, localId: localID(), variantsEnabled, variants, supportsImage, optionsText: stringifyJSON(options) }
   })
 })
 
@@ -361,6 +371,7 @@ const newModelDraft = (model: ReturnType<typeof buildOpenCodeModel>, variantsEna
   ...model,
   localId: localID(),
   defaultReasoningEffort: '',
+  thinkingSignature: 'inherit',
   variantsEnabled,
   variants: Object.entries(model.variants).map(([name, variant]) => ({ name, reasoningEffort: variant.reasoningEffort, enabled: true })),
   optionsText: ''
@@ -391,7 +402,10 @@ const applyProtocolNpm = (provider: EditableProvider) => {
     messages: '@ai-sdk/anthropic',
     gemini: '@ai-sdk/google'
   }
-  if (provider.protocol !== 'custom') provider.npm = npm[provider.protocol]
+  if (provider.protocol === 'custom') return
+  const saved = config.value?.providers.find(item => item.id === provider.id)
+  if (saved?.protocol === provider.protocol && saved.npm === provider.npm) return
+  provider.npm = npm[provider.protocol]
 }
 
 const protocolLabel = (protocol: OpenCodeProtocol) => protocols.find(item => item.value === protocol)?.title ?? '自定义 SDK'
@@ -441,6 +455,7 @@ const prepareProvider = (provider: EditableProvider): SaveOpenCodeProvider => {
         inputLimit: optionalModelLimit(model.inputLimit, '模型 ' + model.key + ' 的最大输入') ?? 0,
         outputLimit: optionalModelLimit(model.outputLimit, '模型 ' + model.key + ' 的最大输出') ?? 0,
         defaultReasoningEffort: model.defaultReasoningEffort,
+        thinkingSignature: config.value?.writeFormat === 'v2' && provider.protocol === 'messages' ? model.thinkingSignature : undefined,
         options,
         variants: model.variantsEnabled ? variants : {}
       }

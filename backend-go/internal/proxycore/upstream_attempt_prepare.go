@@ -118,9 +118,13 @@ func (a UpstreamAttempt) retrySameCandidateRequest(
 	upstreamCopy *config.UpstreamConfig,
 	apiKey string,
 	proxyURL string,
+	logs compatRetryLogs,
 ) compatibilityRetryResult {
 	a.Upstream = upstreamCopy
 	req, preparationStage, err := a.buildPreparedAttemptRequest(upstreamCopy, apiKey)
+	if logs.component == "Rectifier" {
+		currentAvailabilityObservation(a.Context).thinkingRepair = logs.operation
+	}
 	if err != nil {
 		if preparationStage != "build_request" && req != nil && req.Body != nil {
 			_ = req.Body.Close()

@@ -40,7 +40,7 @@ func (step candidateAttempt) retryCompatibility(
 		if restoreAfter {
 			defer RestoreRequestBody(c, requestBody)
 		}
-		retryResult := a.retrySameCandidateRequest(upstreamCopy, apiKey, proxyURL)
+		retryResult := a.retrySameCandidateRequest(upstreamCopy, apiKey, proxyURL, logs)
 		if cancelErr := c.Request.Context().Err(); retryResult.Err != nil && cancelErr != nil {
 			step.lifecycle.finalizeClientCancelled()
 			step.finish(attemptResult{status: attemptCancelled, errorType: "client_cancelled", errorMessage: cancelErr.Error()})
@@ -109,37 +109,15 @@ func (step candidateAttempt) retryCompatibility(
 		}
 	}
 
-	// Thinking Signature 整流自愈：当上游报错提示 signature 校验失败或块结构不合规时，
-	// 清理历史消息中的非法 signature 与 thinking 块，并在同一渠道就地重试一次。
-	if !retrySucceeded && !compactionRequest(c).Native() && !converters.HasChannelReasoningOverride(upstreamCopy) && rectifier.ShouldRectifyThinkingSignature(respBodyBytes) {
-		rectifiedBody, applied, stats := rectifier.RectifyThinkingSignature(requestBody)
-		if applied {
-			log.Printf("[%s-Rectifier] 触发 Thinking 签名整流重试 (移除了 %d 个 thinking 块, %d 个 redacted_thinking 块, %d 个 signature 字段, topLevelThinkingRemoved=%v)",
-				apiType, stats.RemovedThinkingBlocks, stats.RemovedRedactedThinkingBlocks, stats.RemovedSignatureFields, stats.RemovedTopLevelThinking)
-			if aborted := retry(rectifiedBody, true, compatRetryLogs{
-				component:     "Rectifier",
-				operation:     "签名整流",
-				successAction: "Thinking 签名整流重试成功",
-			}); aborted != nil {
-				return resp, respBodyBytes, retrySucceeded, aborted
-			}
-		}
-	}
-
-	// Thinking Budget 参数整流自愈：当上游报错提示 budget_tokens 约束失败（如 < 1024 或 max_tokens <= budget_tokens）时，
-	// 自动整流 budget_tokens=32000, max_tokens=64000，并在同一渠道就地重试一次。
-	if !retrySucceeded && !converters.HasChannelReasoningOverride(upstreamCopy) && rectifier.ShouldRectifyThinkingBudget(respBodyBytes) {
-		rectifiedBody, applied, stats, err := rectifier.RectifyThinkingBudget(requestBody)
+	// 只有 Messages 直连的参数拒绝可直接映射回原请求，且每次只修一类错误。
+	if !retrySucceeded && (resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusUnprocessableEntity) &&
+		kind == scheduler.ChannelKindMessages && upstreamCopy.ServiceType == "claude" && !compactionRequest(c).Native() && !converters.HasChannelReasoningOverride(upstreamCopy) {
+		body, operation, err := rectifyThinking(requestBody, respBodyBytes, upstreamCopy.ExtraParams, resp.Request)
 		if err != nil {
-			log.Printf("[%s-Rectifier] 跳过 Thinking Budget 整流，保留上游响应: %v", apiType, err)
-		} else if applied {
-			log.Printf("[%s-Rectifier] 触发 Thinking Budget 整流重试 (budget: %d -> %d, max_tokens: %d -> %d)",
-				apiType, stats.PreviousBudgetTokens, stats.NewBudgetTokens, stats.PreviousMaxTokens, stats.NewMaxTokens)
-			if aborted := retry(rectifiedBody, true, compatRetryLogs{
-				component:     "Rectifier",
-				operation:     "Budget 整流",
-				successAction: "Thinking Budget 整流重试成功",
-			}); aborted != nil {
+			log.Printf("[%s-Rectifier] 跳过思考整流，保留上游响应: %v", apiType, err)
+		} else if operation != "" {
+			log.Printf("[%s-Rectifier] %s后在同一渠道重试一次", apiType, operation)
+			if aborted := retry(body, true, compatRetryLogs{component: "Rectifier", operation: operation, successAction: operation + "重试成功"}); aborted != nil {
 				return resp, respBodyBytes, retrySucceeded, aborted
 			}
 		}
@@ -165,7 +143,39 @@ func (step candidateAttempt) retryCompatibility(
 	return resp, respBodyBytes, retrySucceeded, nil
 }
 
-// compatRetryLogs 描述同候选兼容性重试各失败阶段的日志文案，
+// 渠道覆盖的预算会在重建时再次生效，不能仅修改入口值后重复发送。
+func rectifyThinking(body, rejection []byte, params map[string]string, sent *http.Request) ([]byte, string, error) {
+	if rectifier.IsSignatureRejection(rejection) {
+		if sent == nil || sent.GetBody == nil {
+			return body, "", nil
+		}
+		replay, err := sent.GetBody()
+		if err != nil {
+			return body, "", err
+		}
+		defer replay.Close()
+		wire, err := upstreamreq.ReadBufferedBody(&http.Request{Body: replay})
+		if err != nil {
+			return body, "", err
+		}
+		updated, applied, err := rectifier.RectifyThinkingSignature(body, rejection, wire)
+		if applied {
+			return updated, "思考签名整流", nil
+		}
+		return body, "", err
+	}
+	for _, field := range []string{"thinking", "thinking.type", "thinking.budget_tokens", "max_tokens"} {
+		if _, overridden := params[field]; overridden {
+			return body, "", nil
+		}
+	}
+	updated, applied, err := rectifier.RectifyThinkingBudget(body, rejection)
+	if applied {
+		return updated, "思考预算整流", nil
+	}
+	return body, "", err
+}
+
 type compatRetryLogs struct {
 	component     string // 日志组件名，如 "ChannelCapability"
 	operation     string // 同候选重试操作

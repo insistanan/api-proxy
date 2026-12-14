@@ -13,6 +13,7 @@ import (
 // 每次构建分配独立观测，兼容重试也不能覆盖上一次 HTTP 失败。
 type availabilityObservation struct {
 	attemptID          string
+	thinkingRepair     string
 	startedAt          time.Time
 	upstream           *config.UpstreamConfig
 	apiKey             string

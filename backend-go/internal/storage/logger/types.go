@@ -41,22 +41,23 @@ type AppLog struct {
 
 // TrafficLog 是一次请求或响应的结构化正文。
 type TrafficLog struct {
-	ID               int64  `json:"id,omitempty"`
-	Timestamp        string `json:"timestamp"`
-	UnixMilli        int64  `json:"unixMilli,omitempty"`
-	RequestID        string `json:"requestId"`
-	AttemptID        string `json:"attemptId,omitempty"`
-	Phase            string `json:"phase"`
-	APIType          string `json:"apiType,omitempty"`
-	Method           string `json:"method,omitempty"`
-	URL              string `json:"url,omitempty"`
-	StatusCode       int    `json:"statusCode,omitempty"`
-	Stream           bool   `json:"stream,omitempty"`
-	HeadersJSON      string `json:"headers,omitempty"`
-	Body             string `json:"body,omitempty"`
-	Truncated        bool   `json:"truncated,omitempty"`
-	OriginalBytes    int    `json:"originalBytes,omitempty"`
-	BodyState        string `json:"bodyState,omitempty"`
+	ID               int64            `json:"id,omitempty"`
+	Timestamp        string           `json:"timestamp"`
+	UnixMilli        int64            `json:"unixMilli,omitempty"`
+	RequestID        string           `json:"requestId"`
+	AttemptID        string           `json:"attemptId,omitempty"`
+	Phase            string           `json:"phase"`
+	APIType          string           `json:"apiType,omitempty"`
+	Method           string           `json:"method,omitempty"`
+	URL              string           `json:"url,omitempty"`
+	StatusCode       int              `json:"statusCode,omitempty"`
+	Stream           bool             `json:"stream,omitempty"`
+	HeadersJSON      string           `json:"headers,omitempty"`
+	Body             string           `json:"body,omitempty"`
+	Truncated        bool             `json:"truncated,omitempty"`
+	OriginalBytes    int              `json:"originalBytes,omitempty"`
+	BodyState        string           `json:"bodyState,omitempty"`
+	Thinking         *ThinkingSummary `json:"thinking,omitempty"`
 	capture          *CapturePolicy
 	bodyPrepared     bool
 	toolObservations []ToolObservation

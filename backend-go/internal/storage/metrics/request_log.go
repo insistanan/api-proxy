@@ -17,6 +17,7 @@ const defaultRequestLogLimit = 50
 
 type RequestLogEntry struct {
 	AttemptLog
+	ThinkingRepair     string             `json:"thinkingRepair,omitempty"`
 	SearchUsage        map[string]float64 `json:"searchUsage,omitempty"`
 	SearchChannelID    string             `json:"searchChannelId,omitempty"`
 	Entry              string             `json:"entry"`

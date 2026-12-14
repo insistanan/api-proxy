@@ -10,8 +10,10 @@ const presence = preset('presence_penalty', '话题重复惩罚', '常见范围 
 const toolChoice = preset('tool_choice', '工具选择策略', 'auto 由模型决定，none 禁用工具，required 要求调用工具。指定具体工具需按上游格式输入 JSON 对象。', ['auto', 'none', 'required'])
 const user = preset('user', '终端用户标识', '供应商用于滥用检测的用户标识，建议使用匿名值，避免填写个人信息。', [])
 
+const compatibleEffort = preset('reasoning_effort', '兼容接口思考强度', '只在上游接受顶层 reasoning_effort 时使用。与 output_config.effort 二选一，可在请求详情核对出站值。', ['low', 'high', 'max'])
+const clearThinking = preset('thinking.clear_thinking', '清除历史思考', '仅适用于支持此选项的兼容接口。false 请求上游保留已回传的历史思考，无法恢复客户端漏传的内容。', ['false', 'true'])
 const chat: ParameterPreset[] = [
-  temperature, topP, maxTokens,
+  temperature, topP, maxTokens, compatibleEffort, clearThinking,
   preset('max_completion_tokens', '生成 token 上限', '正整数，部分模型使用该字段，可能同时计入推理与可见输出 token。', ['1024', '4096', '8192', '16384']),
   frequency, presence,
   preset('stop', '停止字符串', '字符串或字符串数组；常见接口最多 4 个，部分推理模型不支持。数组需使用合法 JSON。', ['["END"]', '["STOP", "DONE"]']),
@@ -37,7 +39,10 @@ const responses: ParameterPreset[] = [
 ]
 const claude: ParameterPreset[] = [
   { ...temperature, description: '常见范围 0–1，越低越稳定。部分模型或思考模式限制该参数；通常只调整 temperature 或 top_p 之一。', values: ['0', '0.2', '0.5', '0.7', '1'] },
-  topP, maxTokens,
+  topP, maxTokens, compatibleEffort, clearThinking,
+  preset('thinking.type', '思考模式', '按上游支持的模式填写。固定预算使用 enabled，自适应使用 adaptive。', ['enabled', 'adaptive', 'disabled']),
+  preset('thinking.budget_tokens', '固定思考预算', 'Claude 固定预算需至少 1024 且小于 max_tokens。请勿与自适应模式混用。', ['1024', '2048', '4096', '8192']),
+  preset('output_config.effort', '自适应思考强度', '适用于支持 Claude 自适应思考的接口。', ['low', 'medium', 'high', 'max']),
   preset('top_k', '采样候选数量', '正整数，限制参与采样的候选 token 数；部分模型不支持。', ['1', '20', '40', '50']),
   preset('stop_sequences', '停止序列', '字符串数组；遇到任一序列时停止生成。需填写合法 JSON。', ['["END"]', '["STOP", "DONE"]']),
   preset('tool_choice', '工具选择策略', 'JSON 对象：auto 自动选择、any 要求使用工具、none 禁用工具；具体工具需填写 name。', ['{"type":"auto"}', '{"type":"any"}', '{"type":"none"}']),

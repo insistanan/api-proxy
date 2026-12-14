@@ -80,6 +80,7 @@ type SaveOpenCodeModel struct {
 	InputLimit             int                            `json:"inputLimit"`
 	OutputLimit            int                            `json:"outputLimit"`
 	DefaultReasoningEffort string                         `json:"defaultReasoningEffort"`
+	ThinkingSignature      string                         `json:"thinkingSignature,omitempty"`
 	Options                map[string]interface{}         `json:"options"`
 	Variants               map[string]SaveOpenCodeVariant `json:"variants"`
 }
@@ -229,6 +230,15 @@ func validateOpenCodeRequest(req SaveOpenCodeConfigRequest) error {
 				return fmt.Errorf("提供商 %s 的模型标识重复: %s", provider.ID, model.Key)
 			}
 			modelKeys[model.Key] = struct{}{}
+			switch model.ThinkingSignature {
+			case "":
+			case "inherit", "allow", "require":
+				if provider.Protocol != "messages" {
+					return fmt.Errorf("模型 %s 的历史思考签名仅适用于 Messages", model.Key)
+				}
+			default:
+				return fmt.Errorf("模型 %s 的历史思考签名设置无效", model.Key)
+			}
 			if model.ContextLimit < 0 || model.InputLimit < 0 || model.OutputLimit < 0 {
 				return fmt.Errorf("提供商 %s 的模型限制不能小于 0", provider.ID)
 			}
@@ -280,7 +290,11 @@ func normalizeOpenCodePackage(pkg string) string {
 
 func (f openCodeFields) protocolForPackage(name string) string {
 	if f.v2 {
-		name = strings.TrimPrefix(strings.TrimSpace(name), "aisdk:")
+		name = strings.TrimSpace(name)
+		if name == "@opencode/ai/providers/anthropic-compatible" || name == "@opencode/ai/providers/zai-coding-plan/messages" {
+			return "messages"
+		}
+		name = strings.TrimPrefix(name, "aisdk:")
 		name = strings.TrimPrefix(name, "@opencode/ai/providers/")
 		if name == "gemini" {
 			return "gemini"

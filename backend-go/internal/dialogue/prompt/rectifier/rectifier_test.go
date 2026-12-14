@@ -1,204 +1,106 @@
 package rectifier
 
 import (
-	"encoding/json"
-	"strings"
+	"fmt"
 	"testing"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
 )
 
-func TestShouldRectifyThinkingBudget(t *testing.T) {
-	cases := []struct {
-		name     string
-		body     string
-		expected bool
+func TestRectifyThinkingBudget_OnlyRejectedConstraint(t *testing.T) {
+	const minimum = `{"error":{"message":"thinking.budget_tokens: Input should be greater than or equal to 1024"}}`
+	const maximum = `{"error":{"message":"max_tokens must be greater than budget_tokens"}}`
+	for _, tc := range []struct {
+		mode, budget, limit, rejection, want string
 	}{
-		{
-			name:     "1024 constraint error",
-			body:     `{"error":{"type":"invalid_request_error","message":"thinking.budget_tokens: Input should be greater than or equal to 1024"}}`,
-			expected: true,
-		},
-		{
-			name:     "1024 constraint error with >= 1024",
-			body:     `{"error":{"message":"budget_tokens must be >= 1024 for thinking"}}`,
-			expected: true,
-		},
-		{
-			name:     "max_tokens must be greater than budget_tokens",
-			body:     `{"error":{"message":"max_tokens must be greater than budget_tokens"}}`,
-			expected: true,
-		},
-		{
-			name:     "unrelated error",
-			body:     `{"error":{"message":"rate limit exceeded"}}`,
-			expected: false,
-		},
-		{
-			name:     "empty body",
-			body:     ``,
-			expected: false,
-		},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			got := ShouldRectifyThinkingBudget([]byte(tc.body))
-			assert.False(t, got != tc.expected, "ShouldRectifyThinkingBudget() = %v, want %v", got, tc.expected)
-		})
-	}
-}
-
-func TestRectifyThinkingBudget(t *testing.T) {
-	t.Run("normal rectification", func(t *testing.T) {
-		input := `{"model":"claude-3-7-sonnet-20250219","thinking":{"type":"enabled","budget_tokens":500},"max_tokens":1000}`
-		rectified, applied, stats, err := RectifyThinkingBudget([]byte(input))
+		{"enabled", "500", "8192", minimum, "1024"},
+		{"enabled", "512", "1025", `{"error":{"message":"budget_tokens must be >= 1024 for thinking"}}`, "1024"},
+		{"enabled", "8192", "8192", maximum, "8191"},
+		{"enabled", "8193", "8192", maximum, "8191"},
+		{"enabled", "500", "1024", minimum, ""},
+		{"enabled", "500", "1000", minimum, ""},
+		{"enabled", "4096", "8192", minimum, ""},
+		{"enabled", "500", "8192", maximum, ""},
+		{"adaptive", "500", "8192", minimum, ""},
+		{"disabled", "500", "8192", minimum, ""},
+		{"enabled", "500", "8192", `{"error":{"message":"rate limit exceeded"},"request":"budget_tokens >= 1024"}`, ""},
+		{"enabled", "500", "8192", `{"error":{"message":"budget_tokens must be >= 10240"}}`, ""},
+		{"enabled", "500", "8192", "", ""},
+	} {
+		body := fmt.Sprintf(`{"thinking":{"type":"%s","budget_tokens":%s},"max_tokens":%s,"id":9007199254740993}`, tc.mode, tc.budget, tc.limit)
+		out, applied, err := RectifyThinkingBudget([]byte(body), []byte(tc.rejection))
 		require.NoError(t, err)
-		require.True(t, applied, "expected applied = true")
-		assert.False(t, stats.PreviousBudgetTokens != 500 || stats.NewBudgetTokens != DefaultThinkingBudgetTokens, "unexpected budget tokens stats: %+v", stats)
-		assert.False(t, stats.NewMaxTokens != DefaultMaxTokensForBudget, "unexpected max tokens stats: %+v", stats)
-
-		var payload map[string]interface{}
-		require.NoError(t, json.Unmarshal(rectified, &payload), "unmarshal rectified failed")
-		thinking := payload["thinking"].(map[string]interface{})
-		if thinking["budget_tokens"].(float64) != DefaultThinkingBudgetTokens {
-			t.Errorf("budget_tokens = %v, want %v", thinking["budget_tokens"], DefaultThinkingBudgetTokens)
+		require.Equal(t, tc.want != "", applied, body)
+		if !applied {
+			require.Equal(t, body, string(out))
+			continue
 		}
-		if payload["max_tokens"].(float64) != DefaultMaxTokensForBudget {
-			t.Errorf("max_tokens = %v, want %v", payload["max_tokens"], DefaultMaxTokensForBudget)
-		}
-	})
-
-	t.Run("invalid budget_tokens still rectifies", func(t *testing.T) {
-		input := `{"thinking":{"type":"enabled","budget_tokens":500.5},"max_tokens":1000}`
-		rectified, applied, stats, err := RectifyThinkingBudget([]byte(input))
-		require.False(t, err != nil || !applied, "非法 budget_tokens 应继续整流：applied=%v, err=%v", applied, err)
-		assert.False(t, stats.PreviousBudgetTokens != 0 || stats.PreviousMaxTokens != 1000, "unexpected stats: %+v", stats)
-		var payload map[string]interface{}
-		require.NoError(t, json.Unmarshal(rectified, &payload), "unmarshal rectified failed")
-		if got := payload["thinking"].(map[string]interface{})["budget_tokens"]; got != float64(DefaultThinkingBudgetTokens) {
-			t.Errorf("budget_tokens = %v, want %v", got, DefaultThinkingBudgetTokens)
-		}
-	})
-
-	t.Run("adaptive thinking skips rectification", func(t *testing.T) {
-		input := `{"model":"claude-3-7-sonnet-20250219","thinking":{"type":"adaptive"},"max_tokens":4000}`
-		_, applied, _, err := RectifyThinkingBudget([]byte(input))
-		require.False(t, applied || err != nil, "adaptive thinking 应跳过整流：applied=%v, err=%v", applied, err)
-	})
-
-	for _, input := range []string{
+		require.Equal(t, tc.want, gjson.GetBytes(out, "thinking.budget_tokens").Raw)
+		require.Equal(t, tc.limit, gjson.GetBytes(out, "max_tokens").Raw)
+		require.Equal(t, "9007199254740993", gjson.GetBytes(out, "id").Raw)
+	}
+	for _, body := range []string{`{}`, `{"thinking":{"type":"enabled"},"max_tokens":8192}`, `{"thinking":{"type":"enabled","budget_tokens":512}}`} {
+		out, applied, err := RectifyThinkingBudget([]byte(body), []byte(minimum))
+		require.NoError(t, err)
+		require.False(t, applied)
+		require.Equal(t, body, string(out))
+	}
+	for _, body := range []string{
+		`{"thinking":{"type":"enabled","budget_tokens":500.5},"max_tokens":8192}`,
 		`{"thinking":{"type":"enabled","budget_tokens":500},"max_tokens":9223372036854775808}`,
 		`{"thinking":{"type":"enabled","budget_tokens":500},"max_tokens":1000.5}`,
 		`{"thinking":{"type":"enabled","budget_tokens":500},"max_tokens":"1000"}`,
 	} {
-		t.Run(input, func(t *testing.T) {
-			rectified, applied, _, err := RectifyThinkingBudget([]byte(input))
-			require.False(t, err == nil || applied || string(rectified) != input, "非法 max_tokens 应报错并保留原请求：applied=%v, body=%s, err=%v", applied, rectified, err)
-		})
+		out, applied, err := RectifyThinkingBudget([]byte(body), []byte(minimum))
+		require.Error(t, err)
+		require.False(t, applied)
+		require.Equal(t, body, string(out))
 	}
 }
 
-func TestShouldRectifyThinkingSignature(t *testing.T) {
-	cases := []struct {
-		name     string
-		body     string
-		expected bool
-	}{
-		{
-			name:     "invalid signature in thinking block",
-			body:     `{"error":{"message":"Invalid 'signature' in 'thinking' block"}}`,
-			expected: true,
-		},
-		{
-			name:     "thought signature not valid",
-			body:     `{"error":{"message":"Unable to submit request because Thought signature is not valid"}}`,
-			expected: true,
-		},
-		{
-			name:     "must start with a thinking block",
-			body:     `{"error":{"message":"assistant message must start with a thinking block"}}`,
-			expected: true,
-		},
-		{
-			name:     "expected thinking found tool_use",
-			body:     "{\"error\":{\"message\":\"Expected `thinking` or `redacted_thinking`, but found `tool_use`\"}}",
-			expected: true,
-		},
-		{
-			name:     "signature field required",
-			body:     `{"error":{"message":"signature: Field required"}}`,
-			expected: true,
-		},
-		{
-			name:     "signature extra inputs not permitted",
-			body:     `{"error":{"message":"content.0.signature: Extra inputs are not permitted"}}`,
-			expected: true,
-		},
-		{
-			name:     "cannot be modified",
-			body:     `{"error":{"message":"thinking or redacted_thinking blocks cannot be modified"}}`,
-			expected: true,
-		},
-		{
-			name:     "unrelated 400",
-			body:     `{"error":{"message":"invalid model name"}}`,
-			expected: false,
-		},
+func TestRectifyThinkingSignature_OnlyLocatedHistory(t *testing.T) {
+	const invalid = `messages.0.content.0: Invalid 'signature' in 'thinking' block`
+	const history = `{"role":"assistant","content":[{"type":"thinking","thinking":"first","signature":"bad"},{"type":"redacted_thinking","data":"opaque"},{"type":"text","text":"hello","signature":"stray"}]}`
+	const next = `{"role":"user","content":"next"}`
+	const call = `{"role":"assistant","content":[{"type":"thinking","thinking":"current","signature":"keep"},{"type":"text","text":"ok"},{"type":"tool_use","id":"a"}]}`
+	const result = `{"role":"user","content":[{"type":"tool_result","tool_use_id":"a"}]}`
+	const full = history + "," + next + "," + call + "," + result
+	for _, tc := range []struct{ messages, message, removed string }{
+		{full, invalid, "bad"},
+		{full, "messages.0.content.2.signature: Extra inputs are not permitted", "stray"},
+		{full, "messages.0.content.1.signature: Field required", ""},
+		{full, "messages.8.content.0: Invalid 'signature' in 'thinking' block", ""},
+		{full, "Invalid 'signature' in 'thinking' block", ""},
+		{full, "Unable to submit request because Thought signature is not valid", ""},
+		{full, "assistant message must start with a thinking block", ""},
+		{full, "Expected `thinking` or `redacted_thinking`, but found `tool_use`", ""},
+		{full, "signature: Field required", ""},
+		{full, "content.0.signature: Extra inputs are not permitted", ""},
+		{full, "thinking or redacted_thinking blocks cannot be modified", ""},
+		{full, "invalid model name", ""},
+		{history, invalid, ""},
+		{history + "," + result, invalid, ""},
+		{call + "," + result + "," + next, invalid, ""},
+		{`{"role":"assistant","content":[{"type":"thinking","thinking":"only"}]},` + next, invalid, ""},
+	} {
+		body := `{"thinking":{"type":"enabled"},"messages":[` + tc.messages + `]}`
+		rejection := fmt.Sprintf(`{"error":{"message":%q}}`, tc.message)
+		out, applied, err := RectifyThinkingSignature([]byte(body), []byte(rejection), []byte(body))
+		require.NoError(t, err)
+		require.Equal(t, tc.removed != "", applied, tc.message)
+		if !applied {
+			require.Equal(t, body, string(out))
+			continue
+		}
+		require.NotContains(t, string(out), tc.removed)
+		require.Contains(t, string(out), call)
+		require.Contains(t, string(out), `"data":"opaque"`)
+		require.Contains(t, string(out), `"thinking":{"type":"enabled"}`)
+		if tc.removed == "stray" {
+			require.Contains(t, string(out), `"signature":"bad"`)
+		} else {
+			require.Contains(t, string(out), `"signature":"stray"`)
+		}
 	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			got := ShouldRectifyThinkingSignature([]byte(tc.body))
-			assert.False(t, got != tc.expected, "ShouldRectifyThinkingSignature() = %v, want %v", got, tc.expected)
-		})
-	}
-}
-
-func TestRectifyThinkingSignature(t *testing.T) {
-	t.Run("removes thinking and extra signature", func(t *testing.T) {
-		input := `{
-			"model": "claude-3-7-sonnet-20250219",
-			"messages": [
-				{
-					"role": "assistant",
-					"content": [
-						{"type": "thinking", "thinking": "some thinking text", "signature": "sig123"},
-						{"type": "redacted_thinking", "data": "abc"},
-						{"type": "text", "text": "hello", "signature": "stray_sig"}
-					]
-				}
-			]
-		}`
-
-		rectified, applied, stats := RectifyThinkingSignature([]byte(input))
-		require.True(t, applied, "expected applied = true")
-		assert.False(t, stats.RemovedThinkingBlocks != 1, "RemovedThinkingBlocks = %d, want 1", stats.RemovedThinkingBlocks)
-		assert.False(t, stats.RemovedRedactedThinkingBlocks != 1, "RemovedRedactedThinkingBlocks = %d, want 1", stats.RemovedRedactedThinkingBlocks)
-		assert.False(t, stats.RemovedSignatureFields != 1, "RemovedSignatureFields = %d, want 1", stats.RemovedSignatureFields)
-
-		assert.False(t, strings.Contains(string(rectified), "stray_sig"), "expected stray_sig to be removed")
-		assert.False(t, strings.Contains(string(rectified), "some thinking text"), "expected thinking block to be removed")
-	})
-
-	t.Run("removes top level thinking if tool_use turn lacks thinking block", func(t *testing.T) {
-		input := `{
-			"model": "claude-3-7-sonnet-20250219",
-			"thinking": {"type": "enabled", "budget_tokens": 4000},
-			"messages": [
-				{
-					"role": "assistant",
-					"content": [
-						{"type": "tool_use", "id": "call_1", "name": "test_tool", "input": {}}
-					]
-				}
-			]
-		}`
-
-		rectified, applied, stats := RectifyThinkingSignature([]byte(input))
-		require.True(t, applied, "expected applied = true")
-		assert.False(t, !stats.RemovedTopLevelThinking, "expected RemovedTopLevelThinking = true")
-		assert.False(t, strings.Contains(string(rectified), `"thinking"`), "expected top level thinking to be removed")
-	})
 }

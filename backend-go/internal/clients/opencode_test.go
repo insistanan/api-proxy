@@ -6,6 +6,35 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestOpenCodeModel_ThinkingSignature(t *testing.T) {
+	fields := openCodeProviderFields(openCodeFormatV2)
+	for _, pkg := range []string{"@opencode/ai/providers/anthropic", "@opencode/ai/providers/anthropic-compatible", "@opencode/ai/providers/zai-coding-plan/messages", "aisdk:@ai-sdk/anthropic"} {
+		require.Equal(t, "messages", fields.protocolForPackage(pkg))
+		require.Equal(t, pkg, fields.packageForProtocol("messages", pkg))
+	}
+	model := map[string]any{"compatibility": map[string]any{"extension": true}}
+	for _, mode := range []string{"allow", "require", "inherit"} {
+		model = mergeOpenCodeV2Model(model, SaveOpenCodeModel{ThinkingSignature: mode})
+		compat := objectValue(model["compatibility"])
+		require.Equal(t, true, compat["extension"])
+		if mode == "inherit" {
+			require.NotContains(t, compat, "requireSignature")
+		} else {
+			require.Equal(t, mode == "require", compat["requireSignature"])
+		}
+		model = mergeOpenCodeV2Model(model, SaveOpenCodeModel{})
+		views := openCodeModelViews(map[string]any{"m": model}, openCodeFormatV2)
+		require.Equal(t, mode, views[0].ThinkingSignature)
+		require.NotContains(t, views[0].Options, "compatibility")
+	}
+	invalid := map[string]any{"compatibility": map[string]any{"requireSignature": "false"}}
+	require.ErrorContains(t, validateOpenCodeModelShape(invalid, "m", fields), "compatibility.requireSignature")
+	for _, tc := range []struct{ protocol, mode string }{{"messages", "invalid"}, {"chat", "allow"}} {
+		provider := SaveOpenCodeProvider{ID: "provider", Protocol: tc.protocol, Models: []SaveOpenCodeModel{{Key: "m", ThinkingSignature: tc.mode}}}
+		require.ErrorContains(t, validateOpenCodeRequest(SaveOpenCodeConfigRequest{Providers: []SaveOpenCodeProvider{provider}}), "历史思考签名")
+	}
+}
+
 func TestMergeOpenCodeProviders_KeepAPIKeyAcrossFormats(t *testing.T) {
 	v1, v2 := openCodeProviderFields(openCodeFormatV1), openCodeProviderFields(openCodeFormatV2)
 	for _, test := range []struct {

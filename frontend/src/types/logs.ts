@@ -50,6 +50,7 @@ export interface ChannelLogsResponse {
 }
 
 export interface RequestLogEntry extends ChannelLogEntry {
+  thinkingRepair?: string
   startedAt?: number
   upstreamSent?: boolean
   responseHeadersMs?: number
@@ -122,7 +123,25 @@ export interface LogCallFilters {
 
 export type TrafficLogPhase = 'client_request' | 'upstream_request' | 'upstream_response' | 'stream_synth'
 
+export interface ThinkingSummary {
+  model?: string
+  mode?: string
+  effort?: string
+  reasoningEffort?: string
+  clearThinking?: boolean
+  budget?: string
+  maxTokens?: string
+  blocks: number
+  characters: number
+  signed: number
+  emptySignature: number
+  redacted: number
+  toolCalls: number
+  missingHistory?: boolean
+}
+
 export interface TrafficLog {
+  thinking?: ThinkingSummary
   id?: number
   timestamp: string
   unixMilli?: number
