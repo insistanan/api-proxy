@@ -212,24 +212,10 @@ func (s *ChannelScheduler) selectConversationRouteOverride(
 }
 
 func noActiveChannelError(kind ChannelKind) error {
-	switch kind {
-	case ChannelKindMessages:
-		return fmt.Errorf("没有可用的活跃 Messages 渠道")
-	case ChannelKindGemini:
-		return fmt.Errorf("没有可用的活跃 Gemini 渠道")
-	case ChannelKindResponses:
-		return fmt.Errorf("没有可用的活跃 Responses 渠道")
-	case ChannelKindChat:
-		return fmt.Errorf("没有可用的活跃 Chat 渠道")
-	case ChannelKindImages:
-		return fmt.Errorf("没有可用的活跃 Images 渠道")
-	case ChannelKindEmbeddings:
-		return fmt.Errorf("没有可用的活跃 Embeddings 渠道")
-	case ChannelKindDecisions:
-		return fmt.Errorf("没有可用的活跃 Decisions 渠道")
-	default:
-		return fmt.Errorf("不支持的渠道类型: %s", kind)
+	if label, ok := channelLabels[kind]; ok {
+		return fmt.Errorf("没有可用的活跃 %s 渠道", label.name)
 	}
+	return fmt.Errorf("不支持的渠道类型: %s", kind)
 }
 
 func (s *ChannelScheduler) selectPriorityChannel(
@@ -279,24 +265,9 @@ func canSelectChannel(channel ChannelInfo, failedChannels map[int]bool) bool {
 		channel.upstream.HasEnabledConnections()
 }
 
-// selectFallbackChannel 在正常候选都被健康检查过滤后，按配置顺序选择首个
+// selectFallbackChannelOrdered 在正常候选都被健康检查过滤后，按配置顺序选择首个
 // 可探测渠道。这里不能再按失败率或负载择优，否则会绕过用户指定的故障转移顺序。
 // 熔断预检用 Peek（不占探测名额），选中后由 reserveAndReturn 正式占位。
-func (s *ChannelScheduler) selectFallbackChannel(
-	activeChannels []ChannelInfo,
-	failedChannels map[int]bool,
-	kind ChannelKind,
-) *SelectionResult {
-	hasPromoted := false
-	for i := range activeChannels {
-		if activeChannels[i].Promoted {
-			hasPromoted = true
-			break
-		}
-	}
-	return s.selectFallbackChannelOrdered(activeChannels, hasPromoted, failedChannels, kind)
-}
-
 func (s *ChannelScheduler) selectFallbackChannelOrdered(
 	activeChannels []ChannelInfo,
 	hasPromoted bool,

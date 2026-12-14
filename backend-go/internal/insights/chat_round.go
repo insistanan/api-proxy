@@ -140,9 +140,12 @@ func (s *Service) runRound(ctx context.Context, state chatSchedule, newest int64
 	if err != nil {
 		return err
 	}
+	finish := func(opener string, success int, runErr error) error {
+		return s.finishRound(ctx, round, state, newest, active, opener, runErr, success)
+	}
 	members, err := s.store.Members(ctx)
 	if err != nil {
-		return s.finishRound(ctx, round, state, newest, active, "", err, 0)
+		return finish("", 0, err)
 	}
 	names := make(map[string]string, len(members))
 	for _, m := range members {
@@ -154,22 +157,22 @@ func (s *Service) runRound(ctx context.Context, state chatSchedule, newest int64
 	}
 	var lastSpeaker string
 	if err := s.store.db.QueryRowContext(ctx, `SELECT COALESCE((SELECT member_key FROM chat_messages WHERE kind='text' ORDER BY id DESC LIMIT 1),'')`).Scan(&lastSpeaker); err != nil {
-		return s.finishRound(ctx, round, state, newest, active, "", err, 0)
+		return finish("", 0, err)
 	}
 	sequence := planRound(members, lastSpeaker, welcome, s.random)
 	if len(sequence) < 2 {
-		return s.finishRound(ctx, round, state, newest, active, "", fmt.Errorf("至少需要两名成员才能聊天"), 0)
+		return finish("", 0, fmt.Errorf("至少需要两名成员才能聊天"))
 	}
 	mode, topic := roundMode(round.Trigger, sequence[0], s.random), ""
 	if mode == "free" {
 		topics, err := chatTopics()
 		if err != nil {
-			return s.finishRound(ctx, round, state, newest, active, "", err, 0)
+			return finish("", 0, err)
 		}
 		topic = topics[min(int(s.random()*float64(len(topics))), len(topics)-1)]
 	}
 	bubbles, success := 0, 0
-	failures := []error{}
+	var failures []error
 	for i, member := range sequence {
 		// 另一位调用失败时也不能让同一成员跨轮次连续独白。
 		if member.Key == lastSpeaker {
@@ -195,13 +198,7 @@ func (s *Service) runRound(ctx context.Context, state chatSchedule, newest int64
 				lastSpeaker = member.Key
 				continue
 			}
-			if errors.Is(err, upstreamcontrol.ErrBackgroundBusy) {
-				break
-			}
-			if errors.Is(err, ErrDailyLimit) {
-				break
-			}
-			if ctx.Err() != nil {
+			if errors.Is(err, upstreamcontrol.ErrBackgroundBusy) || errors.Is(err, ErrDailyLimit) || ctx.Err() != nil {
 				break
 			}
 			// 具体原因留在成员资料和轮次错误里；群里只放一句提示，也不会进入后续发言的上下文。
@@ -220,7 +217,7 @@ func (s *Service) runRound(ctx context.Context, state chatSchedule, newest int64
 		success++
 		lastSpeaker = member.Key
 	}
-	return s.finishRound(ctx, round, state, newest, active, sequence[0].Key, errors.Join(failures...), success)
+	return finish(sequence[0].Key, success, errors.Join(failures...))
 }
 
 func memberName(m Member) string {

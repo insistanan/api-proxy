@@ -186,6 +186,7 @@ func TestKeepalive_StopsAtFirstConfiguredLimitAndNeverRetriesFailures(t *testing
 			status := m.Status("channel-test")[0]
 			require.Equal(t, "stopped", status.State)
 			require.Equal(t, 1, status.Attempts, "发送失败也算一次尝试，不退还后重发")
+			require.EqualValues(t, 1000, status.CacheRead, "发送失败仍须记录已经返回的用量")
 			require.Equal(t, 1, sends)
 			require.Empty(t, m.jobs)
 			require.Empty(t, m.queue)

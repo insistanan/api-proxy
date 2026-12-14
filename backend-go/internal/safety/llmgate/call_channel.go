@@ -3,6 +3,7 @@ package llmgate
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -29,7 +30,7 @@ func (c *Caller) callOnChannel(ctx context.Context, selection *SelectedChannel, 
 			return
 		}
 		var rateLimitErr *gateAttemptError
-		rateLimited := asGateAttemptError(err, &rateLimitErr) && rateLimitErr.StatusCode == http.StatusTooManyRequests
+		rateLimited := errors.As(err, &rateLimitErr) && rateLimitErr.StatusCode == http.StatusTooManyRequests
 		outcome := scheduler.ChannelHealthSuccess
 		switch {
 		case ctx.Err() != nil || upstreamcontrol.IsLocalError(err) || rateLimited:
@@ -144,7 +145,7 @@ func (c *Caller) callOnChannel(ctx context.Context, selection *SelectedChannel, 
 				return nil, lastErr
 			}
 			var responseErr *gateAttemptError
-			if asGateAttemptError(attemptErr, &responseErr) && responseErr.StatusCode == 0 {
+			if errors.As(attemptErr, &responseErr) && responseErr.StatusCode == 0 {
 				// 网络或响应读取失败与 Key 无关，直接推进到下一个 URL。
 				break
 			}
@@ -179,7 +180,7 @@ func (e *gateAttemptError) Unwrap() error { return e.Err }
 
 func isRetryable(err error) bool {
 	var gateErr *gateAttemptError
-	if !asGateAttemptError(err, &gateErr) || gateErr == nil {
+	if !errors.As(err, &gateErr) || gateErr == nil {
 		// 网络错误等非上游响应失败：值得换 Key/URL 重试。
 		return true
 	}
@@ -191,21 +192,6 @@ func isRetryable(err error) bool {
 	}
 	retryable, _ := upstreamreq.ClassifyUpstreamStatus(gateErr.StatusCode)
 	return retryable
-}
-
-func asGateAttemptError(err error, target **gateAttemptError) bool {
-	for err != nil {
-		if typed, ok := err.(*gateAttemptError); ok {
-			*target = typed
-			return true
-		}
-		unwrapper, ok := err.(interface{ Unwrap() error })
-		if !ok {
-			return false
-		}
-		err = unwrapper.Unwrap()
-	}
-	return false
 }
 
 // sendRequest 发送一次上游请求并解析响应。超时与取消由 request 自带的

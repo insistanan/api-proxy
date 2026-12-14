@@ -199,7 +199,8 @@ const options = computed(() =>
       raw,
       subtitle: typeof record?.subtitle === 'string' ? record.subtitle : undefined,
       title: String(title),
-      value
+      value,
+      selection: props.returnObject ? raw : value
     }
   })
 )
@@ -209,9 +210,11 @@ const values = computed<unknown[]>(() =>
 const same = (a: unknown, b: unknown) =>
   a === b ||
   (a != null && b != null && typeof a === 'object' && typeof b === 'object' && JSON.stringify(a) === JSON.stringify(b))
+const optionFor = (value: unknown) => options.value.find(option => same(value, option.selection))
+const isSelected = (selection: unknown) => values.value.some(value => same(value, selection))
 const keys = computed(() => {
   const selected = options.value
-    .filter(option => values.value.some(value => same(value, props.returnObject ? option.raw : option.value)))
+    .filter(option => isSelected(option.selection))
     .map(option => option.key)
   return props.multiple ? selected : selected[0]
 })
@@ -225,8 +228,8 @@ const customValue = computed(() => {
   return props.creatable &&
     !props.editable &&
     value &&
-    !options.value.some(item => item.title === value || item.value === value) &&
-    !values.value.includes(value)
+    !options.value.some(item => item.title === value || same(value, item.value)) &&
+    !isSelected(value)
     ? value
     : ''
 })
@@ -235,7 +238,7 @@ const hasValue = computed(() =>
 )
 function titleFor(value: unknown) {
   return (
-    options.value.find(option => same(value, props.returnObject ? option.raw : option.value))?.title ??
+    optionFor(value)?.title ??
     (value == null ? '' : typeof value === 'object' ? JSON.stringify(value) : String(value))
   )
 }
@@ -250,11 +253,13 @@ function select(value: AcceptableValue | AcceptableValue[]) {
   const chosen = (Array.isArray(value) ? value : [value])
     .map(key => options.value.find(item => item.key === key))
     .filter(item => item !== undefined)
-  const result = chosen.map(item => (props.returnObject ? item.raw : item.value))
-  const custom = values.value.filter(
-    value => !options.value.some(item => same(value, props.returnObject ? item.raw : item.value))
-  )
-  emit('update:modelValue', (props.multiple ? [...custom, ...result] : chosen.length ? result[0] : null) as T)
+  if (props.multiple) {
+    // 自定义值和失效选项没有菜单键，不能随其他选项的切换丢失。
+    const custom = values.value.filter(value => !optionFor(value))
+    emit('update:modelValue', [...custom, ...chosen.map(item => item.selection)] as T)
+  } else {
+    emit('update:modelValue', (chosen.length ? chosen[0].selection : null) as T)
+  }
   query.value = null
 }
 function clear() {

@@ -190,9 +190,7 @@ func (s *GateStore) ListWaiting(ctx context.Context) ([]GatePending, error) {
 	if err := s.ensureOpen(); err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT id, created_at, conversation_id, request_id, api_type, model,
-		rule, command, command_hash, tool_name, execution_context, source, ai_verdict, ai_reason, expires_at, status
-		FROM gate_pending WHERE status = 'waiting' AND expires_at > ? ORDER BY id ASC LIMIT 256`, time.Now().UTC().Format(gateTimeLayout))
+	rows, err := s.db.QueryContext(ctx, selectGatePending+` WHERE status = 'waiting' AND expires_at > ? ORDER BY id ASC LIMIT 256`, time.Now().UTC().Format(gateTimeLayout))
 	if err != nil {
 		return nil, fmt.Errorf("查询闸门待确认记录失败: %w", err)
 	}
@@ -228,10 +226,19 @@ func (s *GateStore) GetPending(ctx context.Context, id int64) (GatePending, erro
 	if err := s.ensureOpen(); err != nil {
 		return GatePending{}, err
 	}
-	row := s.db.QueryRowContext(ctx, `SELECT id, created_at, conversation_id, request_id, api_type, model,
-		rule, command, command_hash, tool_name, execution_context, source, ai_verdict, ai_reason, expires_at, status
-		FROM gate_pending WHERE id = ?`, id)
-	entry, err := scanGatePending(row)
+	return readGatePending(ctx, s.db, id)
+}
+
+const selectGatePending = `SELECT id, created_at, conversation_id, request_id, api_type, model,
+	rule, command, command_hash, tool_name, execution_context, source, ai_verdict, ai_reason, expires_at, status
+	FROM gate_pending`
+
+type gatePendingReader interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
+func readGatePending(ctx context.Context, db gatePendingReader, id int64) (GatePending, error) {
+	entry, err := scanGatePending(db.QueryRowContext(ctx, selectGatePending+` WHERE id = ?`, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return GatePending{}, ErrGatePendingNotFound
 	}
@@ -248,11 +255,7 @@ func (s *GateStore) AddDecision(ctx context.Context, entry GateDecision) (GateDe
 		return GateDecision{}, nil, fmt.Errorf("开始命令授权事务失败: %w", err)
 	}
 	defer sqlitedb.Rollback(tx, "Sensitive")
-	entry, err = writeGateDecision(ctx, tx, entry)
-	if err != nil {
-		return GateDecision{}, nil, err
-	}
-	resolved, err := resolveCommandPendings(ctx, tx, entry)
+	entry, resolved, err := applyGateDecision(ctx, tx, entry)
 	if err != nil {
 		return GateDecision{}, nil, err
 	}
@@ -262,12 +265,25 @@ func (s *GateStore) AddDecision(ctx context.Context, entry GateDecision) (GateDe
 	return entry, resolved, nil
 }
 
-// resolveCommandPendings 与名单写入共用事务，只结束同会话同命令尚未过期的等待。
-func resolveCommandPendings(ctx context.Context, tx *sql.Tx, entry GateDecision) ([]int64, error) {
-	status := "blocked"
-	if entry.Decision == GateDecisionAllow {
-		status = "allowed"
+func pendingStatusForDecision(decision string) string {
+	if decision == GateDecisionAllow {
+		return "allowed"
 	}
+	return "blocked"
+}
+
+// 名单写入和同会话同命令的等待项必须同时提交。
+func applyGateDecision(ctx context.Context, tx *sql.Tx, entry GateDecision) (GateDecision, []int64, error) {
+	entry, err := writeGateDecision(ctx, tx, entry)
+	if err != nil {
+		return GateDecision{}, nil, err
+	}
+	resolved, err := resolveCommandPendings(ctx, tx, entry)
+	return entry, resolved, err
+}
+
+func resolveCommandPendings(ctx context.Context, tx *sql.Tx, entry GateDecision) ([]int64, error) {
+	status := pendingStatusForDecision(entry.Decision)
 	rows, err := tx.QueryContext(ctx, `UPDATE gate_pending SET status = ?
 		WHERE conversation_id = ? AND command_hash = ? AND status = 'waiting' AND expires_at > ? RETURNING id`,
 		status, entry.ConversationID, entry.CommandHash, time.Now().UTC().Format(gateTimeLayout))
@@ -335,10 +351,7 @@ func (s *GateStore) DecidePending(ctx context.Context, id int64, decision string
 		return GatePending{}, nil, fmt.Errorf("开始命令决定事务失败: %w", err)
 	}
 	defer sqlitedb.Rollback(tx, "Sensitive")
-	pending, err := scanGatePending(tx.QueryRowContext(ctx, "SELECT id, created_at, conversation_id, request_id, api_type, model, rule, command, command_hash, tool_name, execution_context, source, ai_verdict, ai_reason, expires_at, status FROM gate_pending WHERE id = ?", id))
-	if errors.Is(err, sql.ErrNoRows) {
-		return GatePending{}, nil, ErrGatePendingNotFound
-	}
+	pending, err := readGatePending(ctx, tx, id)
 	if err != nil {
 		return GatePending{}, nil, err
 	}
@@ -351,10 +364,7 @@ func (s *GateStore) DecidePending(ctx context.Context, id int64, decision string
 	if pending.AIVerdict == GateDecisionAllow && decision != GateDecisionBlock {
 		return GatePending{}, nil, fmt.Errorf("%w: AI 已放行的命令只接受否决", ErrGateConflict)
 	}
-	status := "blocked"
-	if decision == GateDecisionAllow {
-		status = "allowed"
-	}
+	status := pendingStatusForDecision(decision)
 	result, err := tx.ExecContext(ctx, "UPDATE gate_pending SET status = ? WHERE id = ? AND status = 'waiting' AND expires_at > ?", status, id, time.Now().UTC().Format(gateTimeLayout))
 	if err != nil {
 		return GatePending{}, nil, fmt.Errorf("保存命令决定失败: %w", err)
@@ -366,17 +376,13 @@ func (s *GateStore) DecidePending(ctx context.Context, id int64, decision string
 	}
 	resolved := []int64{id}
 	if strings.TrimSpace(pending.ConversationID) != "" {
-		entry, err := writeGateDecision(ctx, tx, GateDecision{
+		_, others, err := applyGateDecision(ctx, tx, GateDecision{
 			ConversationID: pending.ConversationID,
 			Decision:       decision,
 			Rule:           pending.Rule,
 			CommandSnippet: pending.Command,
 			CommandHash:    pending.CommandHash,
 		})
-		if err != nil {
-			return GatePending{}, nil, err
-		}
-		others, err := resolveCommandPendings(ctx, tx, entry)
 		if err != nil {
 			return GatePending{}, nil, err
 		}

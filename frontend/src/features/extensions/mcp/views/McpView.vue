@@ -182,12 +182,12 @@ import { ApiError, apiErrorText } from '@/shared/services/http'
 import { mcpApi } from '@/api/mcp'
 
 import { useAuthStore } from '@/shared/stores/auth'
-import { AGENT_OPTIONS, emptyForm, parseKeyValueLines, parseArgs, validateHttpUrl, toPayload, connectionOf, configForAgent, configKey, formFromServer, type McpFormState } from '@/features/extensions/mcp/utils/mcpForm'
+import { AGENT_OPTIONS, emptyForm, parseKeyValueLines, parseArgs, buildMcpServer, toPayload, connectionOf, configForAgent, configKey, formFromServer, type McpFormState } from '@/features/extensions/mcp/utils/mcpForm'
 import { discoverRows, sourceKey, withDetectedConfigs, type DiscoveredRow } from '@/features/extensions/mcp/utils/mcpDiscovery'
+import { buildMcpRows, filterMcpRows, mcpSearchItem, type McpTableRow } from '@/features/extensions/mcp/utils/mcpTable'
 import { formatMcpCommand, parseMcpCommand } from '@/features/extensions/mcp/utils/mcpCommand'
 import type { AgentResult, AgentStatus, DetectedMcpServer, McpAdoption, McpAgentKey, McpServer, McpTransport } from '@/types'
 
-// 智能体顺序与展示名固定。保存时 agents 按此顺序输出，使草稿与服务端快照可直接比较。
 const { askConfirm, dialog: confirmDialog, cancelConfirm } = useConfirm()
 const { copyText } = useClipboard()
 const auth = useAuthStore()
@@ -195,8 +195,6 @@ const TRANSPORT_OPTIONS: { title: string; value: McpTransport }[] = [
   { title: 'stdio（本地命令）', value: 'stdio' },
   { title: 'http（远程地址）', value: 'http' }
 ]
-// 与后端契约一致：名称只允许 ASCII 字母、数字、下划线与连字符。
-const NAME_PATTERN = /^[A-Za-z0-9_-]{1,64}$/
 
 const loading = ref(false)
 const saving = ref(false)
@@ -235,64 +233,14 @@ const toggling = ref('')
 const toggleNotice = ref('')
 
 const editable = computed(() => loaded.value && !saving.value && !loading.value)
-const hasDraftChanges = computed(() => pendingChanges.value.length > 0 || JSON.stringify(servers.value.map(toPayload)) !== JSON.stringify(baseline.value.map(toPayload)))
-const dirty = hasDraftChanges
+const dirty = computed(() => pendingChanges.value.length > 0 || JSON.stringify(servers.value.map(toPayload)) !== JSON.stringify(baseline.value.map(toPayload)))
 const saveResultsAllOk = computed(() => saveResults.value?.every(result => result.ok) ?? false)
 const deletingServer = computed(() => deletingSource.value?.server ?? (deletingIndex.value === null ? null : servers.value[deletingIndex.value] ?? null))
 
-const variantDetails = (server: McpServer): string => AGENT_OPTIONS
-  .filter(agent => server.agentConfigs?.[agent.key])
-  .map(agent => `${agent.label}：${targetText(configForAgent(server, agent.key))}`).join('\n')
-
 const discoveredRows = computed(() => discoverRows(detected.value, baseline.value, servers.value, pendingChanges.value))
-
-const matchesSearch = (name: string, server?: McpServer) => {
-  const query = (search.value ?? '').trim().toLocaleLowerCase()
-  return !query || `${name} ${server ? `${targetText(server)} ${variantDetails(server)}` : ''}`.toLocaleLowerCase().includes(query)
-}
-// 保留原数组下标；搜索后编辑或勾选不能误操作其它行。
-type McpTableRow = { key: string; name: string; target?: string; variants?: string } & (
-  | { server: McpServer; index: number; discovery?: undefined }
-  | { server?: McpServer; discovery: DiscoveredRow }
-)
-
-const allTableRows = computed<McpTableRow[]>(() => {
-  const rows: McpTableRow[] = []
-  for (const [index, server] of servers.value.entries()) {
-    rows.push({
-      key: `managed:${index}`, server, index, name: server.name, target: targetText(server),
-      variants: server.agentConfigs ? variantDetails(server) : undefined
-    })
-  }
-  for (const discovery of discoveredRows.value) {
-    const { key, name, server, sources } = discovery
-    rows.push({
-      key, name, server, discovery, target: server && targetText(server),
-      variants: server && sources.length > 1 ? variantDetails(server) : undefined
-    })
-  }
-  return rows
-})
-function searchTarget(server?: McpServer) {
-  if (!server) return ''
-  if (server.url && URL.canParse(server.url)) return new URL(server.url).hostname
-  const command = server.command?.split(/[\\/]/).pop() ?? ''
-  const packageName = server.args?.find(arg => /^(@[\w.-]+\/)?[\w.-]*mcp[\w.-]*(@[\w.-]+)?$/i.test(arg) && !arg.startsWith('-'))
-  return [command, packageName].filter(Boolean).join(' ')
-}
-const aiItems = computed(() => allTableRows.value.map(row => ({
-  id: JSON.stringify([row.discovery ? "discovered" : "managed", row.name]),
-  title: row.name,
-  content: searchTarget(row.server),
-  group: row.discovery ? '从应用发现' : '已管理',
-  tags: row.discovery?.sources ?? row.server?.agents ?? [],
-  category: row.server?.transport ?? '从应用发现'
-})))
-const tableRows = computed(() => {
-  const byId = new Map(aiItems.value.map((item, index) => [item.id, allTableRows.value[index]]))
-  const rows = aiSelectedIds.value === null ? allTableRows.value : aiSelectedIds.value.flatMap(id => byId.get(id) ?? [])
-  return rows.filter(row => matchesSearch(row.name, row.server))
-})
+const allTableRows = computed(() => buildMcpRows(servers.value, discoveredRows.value))
+const aiItems = computed(() => allTableRows.value.map(mcpSearchItem))
+const tableRows = computed(() => filterMcpRows(allTableRows.value, aiSelectedIds.value, search.value))
 useSearchReturn(aiSelectedIds, () => {
   const previous = [search.value] as const
   search.value = ''
@@ -394,7 +342,7 @@ const toggleServer = async (server: McpServer, agent: McpAgentKey, enabled: bool
   }
   const status = agentStatuses.value.find(item => item.key === agent)
   if (!status) return
-  const hadDrafts = hasDraftChanges.value
+  const hadDrafts = dirty.value
   const previousNames = new Set(baseline.value.map(item => item.name))
   toggling.value = toggleKey(server, agent)
   saveError.value = ''
@@ -489,42 +437,6 @@ const setInputMode = (mode: 'command' | 'fields') => {
   inputMode.value = mode
 }
 
-const buildServerFromForm = (): McpServer => {
-  const name = form.name.trim()
-  if (!NAME_PATTERN.test(name)) throw new Error('名称只能包含字母、数字、下划线和连字符，长度为 1–64 个字符')
-  if (servers.value.some((server, index) => server.name === name && index !== editingIndex.value)) {
-    throw new Error(`名称 ${name} 已存在`)
-  }
-  const agents = [...form.agents]
-  if (agents.includes('dsh') && name.length > 32) throw new Error('DSH 的 MCP 名称最长为 32 个字符')
-  if (form.transport === 'stdio') {
-    const command = form.command.trim()
-    if (!command) throw new Error('stdio 传输必须填写命令')
-    return toPayload({
-      name,
-      transport: 'stdio',
-      command,
-      args: parseArgs(form.argsText),
-      env: parseKeyValueLines(form.envText, '环境变量'),
-      agents
-    })
-  }
-  const url = form.url.trim()
-  if (!url) throw new Error('http 传输必须填写 URL')
-  validateHttpUrl(url)
-  return toPayload({
-    name,
-    transport: 'http',
-    url,
-    headers: parseKeyValueLines(form.headersText, '请求头'),
-    agents
-  })
-}
-
-const targetText = (server: McpServer) => server.transport === 'stdio'
-  ? [server.command ?? '', ...(server.args ?? [])].join(' ').trim()
-  : (server.url ?? '')
-
 const agentStatusLabel = (status: AgentStatus) => {
   if (status.error) return '读取失败'
   if (!status.path) return '路径未知'
@@ -553,7 +465,7 @@ const loadList = async () => {
 
 const reloadList = async () => {
   if (saving.value || loading.value || dialogOpen.value) return
-  if (!hasDraftChanges.value) {
+  if (!dirty.value) {
     await loadList()
     return
   }
@@ -676,7 +588,7 @@ const submitForm = () => {
       applyCommandText(commandText.value)
       if (commandParseError.value) throw new Error(commandParseError.value)
     }
-    const server = buildServerFromForm()
+    const server = buildMcpServer(form, servers.value, editingIndex.value)
     const previous = editingIndex.value === null ? editingSource.value?.server : servers.value[editingIndex.value]
     if (previous && configKey({ ...server, name: previous.name }) === configKey(previous)) {
       server.agentConfigs = toPayload(previous).agentConfigs

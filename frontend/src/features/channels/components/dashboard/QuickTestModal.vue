@@ -16,7 +16,7 @@
           class="flex min-h-10 items-center justify-center gap-2 rounded-control px-3 text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50"
           :class="testMode === mode.value ? 'bg-card text-primary shadow-sm' : 'text-muted-foreground hover:text-foreground'"
           :aria-pressed="testMode === mode.value"
-          :disabled="isSending || fingerprintBusy || reasoningBusy || capabilityBusy"
+          :disabled="modalBusy"
           @click="testMode = mode.value"
         >
           <UiIcon :icon="mode.icon" :size="17" />
@@ -36,7 +36,7 @@
           :label="isSpecialTest ? '上游模型' : '模型'"
           placeholder="选择或输入模型名称"
           prepend-inner-icon="mdi-robot-outline"
-          :disabled="isSending || fingerprintBusy || reasoningBusy || capabilityBusy"
+          :disabled="modalBusy"
           :loading="isLoadingModels"
           clearable
         >
@@ -53,13 +53,13 @@
           :items="thinkingOptions"
           label="思考档位"
           prepend-inner-icon="mdi-brain"
-          :disabled="isSending || fingerprintBusy || reasoningBusy || capabilityBusy"
+          :disabled="modalBusy"
         />
       </div>
 
       <UiAlert v-if="modelLoadError" type="warning">
         <span class="min-w-0 flex-1 break-words leading-6">{{ modelLoadError }}</span>
-        <UiButton size="x-small" variant="text" color="warning" :loading="isLoadingModels" :disabled="isSending || fingerprintBusy || reasoningBusy || capabilityBusy" @click="loadModels">重新获取</UiButton>
+        <UiButton size="x-small" variant="text" color="warning" :loading="isLoadingModels" :disabled="modalBusy" @click="loadModels">重新获取</UiButton>
       </UiAlert>
 
       <ModelFingerprintPanel
@@ -69,7 +69,7 @@
         :model="selectedModel"
         :effort="selectedThinking"
         @busy="fingerprintBusy = $event"
-        @target="restoreFingerprintTarget"
+        @target="restoreTarget"
         @background="close"
       />
 
@@ -82,7 +82,7 @@
         :effort="selectedThinking"
         @busy="reasoningBusy = $event"
         @background="close"
-        @target="restoreTestTarget"
+        @target="restoreTarget"
       />
 
       <CapabilityProbePanel
@@ -94,7 +94,7 @@
         :effort="selectedThinking"
         @busy="capabilityBusy = $event"
         @background="close"
-        @target="restoreTestTarget"
+        @target="restoreTarget"
       />
 
       <template v-else>
@@ -153,7 +153,6 @@ import CandyReasoningPanel from '@/features/channels/components/dashboard/CandyR
 import CapabilityProbePanel from '@/features/channels/components/dashboard/CapabilityProbePanel.vue'
 import TestTelemetry from '@/features/channels/components/dashboard/TestTelemetry.vue'
 import type { TestTelemetry as Telemetry } from '@/features/channels/services/channel-probe'
-import type { FingerprintTask } from '@/types/model-fingerprint'
 
 const props = defineProps<{
   modelValue: boolean
@@ -181,9 +180,10 @@ const testMode = ref<'message' | 'capabilities' | 'fingerprint' | 'reasoning'>('
 const fingerprintBusy = ref(false)
 const reasoningBusy = ref(false)
 const capabilityBusy = ref(false)
-const supportsFingerprint = computed(() => !props.channel?.builtinProvider && ['messages', 'responses', 'chat', 'gemini'].includes(props.apiType))
+const CHAT_TEST_PROTOCOLS = ['messages', 'responses', 'chat', 'gemini']
+const supportsFingerprint = computed(() => !props.channel?.builtinProvider && CHAT_TEST_PROTOCOLS.includes(props.apiType))
 // 推理题只需要对话入口；内置渠道也能向指定渠道发题。
-const showReasoning = computed(() => ['messages', 'responses', 'chat', 'gemini'].includes(props.apiType))
+const showReasoning = computed(() => CHAT_TEST_PROTOCOLS.includes(props.apiType))
 // 对话测试共用思考档位，包括内置渠道。
 const showThinking = computed(() => supportsFingerprint.value || showReasoning.value)
 const availableModes = computed(() => testModes.filter(mode => mode.value === 'message' || (mode.value === 'fingerprint' ? supportsFingerprint.value : showReasoning.value)))
@@ -259,20 +259,20 @@ const thinkingOptions = computed(() => [
 const canSend = computed(() => {
   return !!(props.channel?.id && selectedModel.value?.trim() && testMessage.value.trim() && !isSending.value)
 })
+const modalBusy = computed(() => isSending.value || fingerprintBusy.value || reasoningBusy.value || capabilityBusy.value)
 
 const close = () => {
   modelLoadRequestId++
   isOpen.value = false
 }
 
-function restoreTestTarget(target: { model: string; effort: string }) {
+function restoreTarget(target: { model: string; effort: string }) {
   selectedModel.value = target.model
   selectedThinking.value = target.effort
 }
 
-function restoreFingerprintTarget(target: FingerprintTask['target']) {
-  selectedModel.value = target.model
-  selectedThinking.value = target.effort
+function mappedModels(channel: Channel) {
+  return Object.entries(channel.modelMapping || {}).flatMap(([source, targets]) => targets.filter(target => !channel.modelMappingChannels?.[source]?.[target]))
 }
 
 const loadModels = async () => {
@@ -310,11 +310,10 @@ const loadModels = async () => {
     if (requestId !== modelLoadRequestId) return
 
     const defaultModel = channel.defaultModel?.trim() || ''
-    const mappedModels = Object.entries(channel.modelMapping || {}).flatMap(([source, targets]) => targets.filter(target => !channel.modelMappingChannels?.[source]?.[target]))
     const discoveredModels = response.data
       .map(item => item.id?.trim())
       .filter((model): model is string => !!model)
-    const models = Array.from(new Set([defaultModel, ...mappedModels, ...discoveredModels].filter(Boolean)))
+    const models = Array.from(new Set([defaultModel, ...mappedModels(channel), ...discoveredModels].filter(Boolean)))
 
     modelOptions.value = models.map(model => ({ title: model, value: model }))
     if (!selectedModel.value && models.length > 0) {
@@ -377,7 +376,7 @@ watch([() => props.modelValue, () => props.channel?.id, () => props.apiType], ([
     decisionQuestion.value = defaultDecisionQuestion
     decisionOptions.value = defaultDecisionCriteria
     const channel = props.channel
-    const configuredModels = [channel.defaultModel, ...Object.entries(channel.modelMapping || {}).flatMap(([source, targets]) => targets.filter(target => !channel.modelMappingChannels?.[source]?.[target]))].filter((model): model is string => !!model?.trim())
+    const configuredModels = [channel.defaultModel, ...mappedModels(channel)].filter((model): model is string => !!model?.trim())
     selectedModel.value = configuredModels[0] || null
     modelOptions.value = [...new Set(configuredModels)].map(model => ({ title: model, value: model }))
     selectedThinking.value = ''

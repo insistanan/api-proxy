@@ -174,72 +174,79 @@ func (m *Manager) run(job work) {
 		m.mu.Unlock()
 		return
 	}
-	if job.prepare {
-		_, revision := m.state()
-		m.mu.Lock()
-		valid := m.validWork(job, revision)
-		m.mu.Unlock()
-		if !valid {
-			return
-		}
-		body, model, ttl, err := prepareBody(job.snapshot)
-		if err == nil && job.snapshot.mode != "explicit" && m.checkPrompt != nil {
-			err = m.checkPrompt(job.ctx, job.snapshot.policy.Prompt, job.snapshot.source.ConversationID)
-		}
-		_, revision = m.state()
-		m.mu.Lock()
-		defer m.mu.Unlock()
-		if !m.validWork(job, revision) {
-			return
-		}
-		e, s := job.entry, job.snapshot
-		if job.ctx.Err() != nil {
-			m.stopEntry(e, "保活准备已超时或达到持续时间上限")
-			return
-		}
-		e.cancel()
-		e.cancel = nil
-		if err != nil {
-			m.stopEntry(e, err.Error())
-			return
-		}
-		s.body, s.ttl, s.source.Open, s.model = body, ttl, nil, model
-		e.status.SnapshotAt = m.now().UnixMilli()
-		e.status.Model, e.status.State, e.status.CacheMode = model, "ready", s.mode
-		if reason := stopReason(e, m.now()); reason != "" {
-			m.stopEntry(e, reason)
-			return
-		}
-		due := firstHeartbeatDue(e, m.now())
-		if s.ttl > 0 && !due.Before(s.lastSent.Add(s.ttl-expiryMargin)) {
-			m.stopEntry(e, "已错过缓存续期窗口，不重建过期缓存")
-			return
-		}
-		// 第一轮从请求发出后计算间隔；若尚未空闲满一分钟，则等到空闲后再发送。
-		m.schedule(e, minTime(due, e.deadline))
+	if !m.canStartWork(job) {
 		return
 	}
+	if job.prepare {
+		m.prepareHeartbeat(job)
+		return
+	}
+	result := m.send(job.ctx, job.snapshot)
+	m.finishHeartbeat(job, result)
+}
 
+func (m *Manager) canStartWork(job work) bool {
 	_, revision := m.state()
 	m.mu.Lock()
+	defer m.mu.Unlock()
 	if !m.validWork(job, revision) {
-		m.mu.Unlock()
-		return
+		return false
+	}
+	if job.prepare {
+		return true
 	}
 	// 调度和执行之间可能发生等待；真正发送前再次检查额度与期限。
 	if reason := stopReason(job.entry, m.now()); reason != "" {
 		m.stopEntry(job.entry, reason)
-		m.mu.Unlock()
-		return
+		return false
 	}
 	if job.ctx.Err() != nil {
 		m.stopEntry(job.entry, "保活任务已取消或执行超时")
-		m.mu.Unlock()
+		return false
+	}
+	return true
+}
+
+func (m *Manager) prepareHeartbeat(job work) {
+	e, s := job.entry, job.snapshot
+	body, model, ttl, err := prepareBody(s)
+	if err == nil && s.mode != "explicit" && m.checkPrompt != nil {
+		err = m.checkPrompt(job.ctx, s.policy.Prompt, s.source.ConversationID)
+	}
+	_, revision := m.state()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !m.validWork(job, revision) {
 		return
 	}
-	m.mu.Unlock()
-	result := m.send(job.ctx, job.snapshot)
-	_, revision = m.state()
+	if job.ctx.Err() != nil {
+		m.stopEntry(e, "保活准备已超时或达到持续时间上限")
+		return
+	}
+	e.cancel()
+	e.cancel = nil
+	if err != nil {
+		m.stopEntry(e, err.Error())
+		return
+	}
+	s.body, s.ttl, s.source.Open, s.model = body, ttl, nil, model
+	e.status.SnapshotAt = m.now().UnixMilli()
+	e.status.Model, e.status.State, e.status.CacheMode = model, "ready", s.mode
+	if reason := stopReason(e, m.now()); reason != "" {
+		m.stopEntry(e, reason)
+		return
+	}
+	due := firstHeartbeatDue(e, m.now())
+	if s.ttl > 0 && !due.Before(s.lastSent.Add(s.ttl-expiryMargin)) {
+		m.stopEntry(e, "已错过缓存续期窗口，不重建过期缓存")
+		return
+	}
+	// 第一轮从请求发出后计算间隔；若尚未空闲满一分钟，则等到空闲后再发送。
+	m.schedule(e, minTime(due, e.deadline))
+}
+
+func (m *Manager) finishHeartbeat(job work, result sendResult) {
+	_, revision := m.state()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if !m.validWork(job, revision) {
@@ -284,26 +291,19 @@ func (m *Manager) run(job work) {
 			return
 		}
 		e.status.ExpiresAt = result.expiresAt.UnixMilli()
-		s.lastSent = result.sentAt
-		if reason := stopReason(e, m.now()); reason != "" {
-			m.stopEntry(e, reason)
+	} else {
+		if usageErr != nil {
+			m.stopEntry(e, usageErr.Error())
 			return
 		}
-		e.status.State = "ready"
-		m.schedule(e, minTime(s.lastSent.Add(time.Duration(s.policy.IntervalSeconds)*time.Second), e.deadline))
-		return
+		threshold := int64(s.policy.MinCacheHitPercent)
+		if tokens.CacheRead == 0 || tokens.CacheRead*100 < s.baseline*threshold || e.status.CacheHit*100 < s.baselineHit*float64(threshold) ||
+			s.read > 0 && tokens.CacheRead*100 < s.read*threshold {
+			m.stopEntry(e, fmt.Sprintf("缓存覆盖不足（本次 %.1f%%），停止继续付费保活", e.status.CacheHit))
+			return
+		}
+		s.read = tokens.CacheRead
 	}
-	if usageErr != nil {
-		m.stopEntry(e, usageErr.Error())
-		return
-	}
-	threshold := int64(s.policy.MinCacheHitPercent)
-	if tokens.CacheRead == 0 || tokens.CacheRead*100 < s.baseline*threshold || e.status.CacheHit*100 < s.baselineHit*float64(threshold) ||
-		s.read > 0 && tokens.CacheRead*100 < s.read*threshold {
-		m.stopEntry(e, fmt.Sprintf("缓存覆盖不足（本次 %.1f%%），停止继续付费保活", e.status.CacheHit))
-		return
-	}
-	s.read = tokens.CacheRead
 	s.lastSent = result.sentAt
 	if reason := stopReason(e, m.now()); reason != "" {
 		m.stopEntry(e, reason)

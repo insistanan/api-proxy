@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createSSRApp, type Ref, type SetupContext } from 'vue'
 import { renderToString } from '@vue/server-renderer'
 import { mcpApi } from '@/api/mcp'
-import type { McpAgentKey, McpListResponse, McpServer } from '@/types'
+import type { McpAdoption, McpAgentKey, McpListResponse, McpServer } from '@/types'
 import McpView from '@/features/extensions/mcp/views/McpView.vue'
 
 vi.mock('@/shared/stores/auth', () => ({ useAuthStore: () => ({ generation: 0 }) }))
@@ -14,6 +14,7 @@ type State = {
   confirmDialog: Ref<{ message: string; onConfirm: () => Promise<void> }>
   servers: Ref<McpServer[]>
   baseline: Ref<McpServer[]>
+  pendingChanges: Ref<McpAdoption[]>
   dirty: Ref<boolean>
   loaded: Ref<boolean>
   saveError: Ref<string>
@@ -76,6 +77,56 @@ describe('MCP 统一管理', () => {
     expect(state.dirty.value).toBe(true)
     expect(state.loaded.value).toBe(false)
     expect(state.saveError.value).toContain('外部修改')
+    await state.saveList()
+    expect(save).toHaveBeenCalledTimes(1)
+  })
+
+  it('部分应用保存失败时只保留未成功的来源及版本', async () => {
+    vi.spyOn(mcpApi, 'getMcp').mockResolvedValue(listing())
+    vi.spyOn(mcpApi, 'saveMcp').mockResolvedValue({
+      success: true, revision: 'list-v2', agents: [
+        { key: 'claude-code', name: 'Claude Code', path: '/claude.json', ok: true },
+        { key: 'codex', name: 'Codex', path: '/config.toml', ok: false, error: '写入失败' }
+      ]
+    })
+    const state = await setupView()
+    await state.loadList()
+    const failed = { agent: 'codex', agentRevision: 'codex-v1', server, replacement: '' } as const
+    state.pendingChanges.value = [{ agent: 'claude-code', agentRevision: 'claude-v1', server, replacement: '' }, failed]
+    await state.saveList()
+    await state.confirmDialog.value.onConfirm()
+    expect(state.pendingChanges.value).toEqual([failed])
+    expect(state.dirty.value).toBe(true)
+    expect(state.loaded.value).toBe(false)
+  })
+
+  it('从发现行启停后保留其它草稿，补入新登记的托管项', async () => {
+    const updated = listing(true)
+    updated.servers[0] = { ...server, agents: [] }
+    updated.detected[0] = { ...updated.detected[0]!, enabled: false }
+    vi.spyOn(mcpApi, 'getMcp').mockResolvedValueOnce(listing()).mockResolvedValueOnce(updated)
+    vi.spyOn(mcpApi, 'toggleMcp').mockResolvedValue({ success: true, revision: 'list-v2', agents: [{ key: 'claude-code', name: 'Claude Code', path: '/claude.json', ok: true }] })
+    const state = await setupView()
+    await state.loadList()
+    const draft = { ...server, name: 'draft' }
+    state.servers.value.push(draft)
+    await state.toggleServer(server, 'claude-code', false)
+    expect(state.servers.value).toEqual([draft, ...state.baseline.value])
+    expect(state.dirty.value).toBe(true)
+  })
+
+  it('保存已成功但状态刷新失败时保留提交基线，阻止再次写入', async () => {
+    vi.spyOn(mcpApi, 'getMcp').mockResolvedValueOnce(listing()).mockRejectedValueOnce(new Error('刷新失败'))
+    const save = vi.spyOn(mcpApi, 'saveMcp').mockResolvedValue({ success: true, revision: 'list-v2', agents: [] })
+    const state = await setupView()
+    await state.loadList()
+    state.servers.value.push({ ...server, agents: [] })
+    await state.saveList()
+    expect(state.baseline.value).toEqual(state.servers.value)
+    expect(state.dirty.value).toBe(false)
+    expect(state.loaded.value).toBe(false)
+    expect(state.loadError.value).toContain('列表已保存')
+    expect(state.saveError.value).toBe('')
     await state.saveList()
     expect(save).toHaveBeenCalledTimes(1)
   })

@@ -104,6 +104,7 @@ const authStore = useAuthStore()
 const notifications = useNotificationStore()
 const pendingItems = ref<GatePending[]>([])
 const decidingId = ref<number | null>(null)
+const verifyingId = ref<number | null>(null)
 const now = ref(Date.now())
 const pollError = ref('')
 const decisionError = ref('')
@@ -144,6 +145,13 @@ const clearPendingState = () => {
   knownIds.clear()
   pollError.value = ''
   syncProgressTimer()
+}
+
+const stopPollingAndClear = () => {
+  pendingRevision++
+  clearPollTimer()
+  pollController?.abort()
+  clearPendingState()
 }
 
 const poll = async () => {
@@ -221,7 +229,6 @@ const schedule = (delay: number) => {
   pollTimer = setTimeout(poll, delay)
 }
 
-const verifyingId = ref<number | null>(null)
 function canDecide(item: GatePending, time: number) {
   return isPendingActionAvailable(item, time, verifyingId.value)
 }
@@ -323,10 +330,7 @@ const handleGateConfigChanged = (event: Event) => {
   const detail = (event as CustomEvent<{ enabled?: boolean }>).detail
   if (detail?.enabled === false) {
     gateEnabled = false
-    pendingRevision++
-    clearPollTimer()
-    pollController?.abort()
-    clearPendingState()
+    stopPollingAndClear()
     return
   }
   gateEnabled = null
@@ -336,15 +340,11 @@ const handleGateConfigChanged = (event: Event) => {
 }
 
 watch(isAuthenticated, authed => {
+  gateEnabled = null
   if (!authed) {
-    gateEnabled = null
-    pendingRevision++
-    clearPollTimer()
-    pollController?.abort()
-    clearPendingState()
+    stopPollingAndClear()
     return
   }
-  gateEnabled = null
   if (!document.hidden) {
     schedule(0)
   }

@@ -71,6 +71,31 @@ export const validateHttpUrl = (value: string): void => {
   }
 }
 
+const NAME_PATTERN = /^[A-Za-z0-9_-]{1,64}$/
+
+export function buildMcpServer(form: McpFormState, servers: McpServer[], editingIndex: number | null): McpServer {
+  const name = form.name.trim()
+  if (!NAME_PATTERN.test(name)) throw new Error('名称只能包含字母、数字、下划线和连字符，长度为 1–64 个字符')
+  if (servers.some((server, index) => server.name === name && index !== editingIndex)) {
+    throw new Error(`名称 ${name} 已存在`)
+  }
+  const agents = form.agents
+  if (agents.includes('dsh') && name.length > 32) throw new Error('DSH 的 MCP 名称最长为 32 个字符')
+  if (form.transport === 'stdio') {
+    const command = form.command.trim()
+    if (!command) throw new Error('stdio 传输必须填写命令')
+    return toPayload({
+      name, transport: 'stdio', command, agents,
+      args: parseArgs(form.argsText),
+      env: parseKeyValueLines(form.envText, '环境变量')
+    })
+  }
+  const url = form.url.trim()
+  if (!url) throw new Error('http 传输必须填写 URL')
+  validateHttpUrl(url)
+  return toPayload({ name, transport: 'http', url, agents, headers: parseKeyValueLines(form.headersText, '请求头') })
+}
+
 // 统一生成提交与比较用的规范结构：字段顺序固定、空的可选字段省略、agents 按 AGENT_OPTIONS 排序。
 // 切换传输方式时已清空的字段不会出现在结构中，避免残留值被提交。
 export const toPayload = (server: McpServer): McpServer => {

@@ -175,62 +175,8 @@ func (s *Store) advanceBatch(ctx context.Context, now time.Time) (bool, error) {
 		if err != nil {
 			return false, err
 		}
-		budget := 128
-		plantedAny := false
-		refreshBaseline := func(at time.Time) error {
-			ms := at.UnixMilli()
-			if ms-g.baselineAt < (7*24*time.Hour).Milliseconds() && (g.baseline != 0 || ms-g.baselineAt < (24*time.Hour).Milliseconds()) {
-				return nil
-			}
-			value, available, err := s.usage.GrowthBaseline(ctx, at)
-			if err != nil {
-				return err
-			}
-			if available {
-				g.baseline, g.baselineAt = value, ms
-			}
-			return nil
-		}
-		settle := func() error {
-			if !g.pending() {
-				return nil
-			}
-			if g.creditAt <= 0 || g.creditDay == "" {
-				return fmt.Errorf("成长积压缺少对应事实时间")
-			}
-			at := time.UnixMilli(g.creditAt)
-			var today int64
-			if err := tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT tokens FROM growth_days WHERE day=?),0)`, g.creditDay).Scan(&today); err != nil {
-				return err
-			}
-			for budget > 0 && g.progress >= g.goal {
-				g.progress -= g.goal
-				g.level++
-				budget--
-				g.goal = levelGoal(g.level, g.baseline)
-				if err := reward(ctx, tx, fmt.Sprintf("level:%d", g.level), 3); err != nil {
-					return err
-				}
-				if title := levelTitles[g.level]; title != "" {
-					if err := event(ctx, tx, fmt.Sprintf("level:%d", g.level), g.creditDay, at, 0, title, "新的树种会在接下来的生长中出现，口袋里也多了 3 点成就。"); err != nil {
-						return err
-					}
-				}
-			}
-			for budget > 0 && g.seed >= g.seedGoal {
-				g.seed -= g.seedGoal
-				today += g.seedGoal
-				budget--
-				g.seedGoal = max(250000, today/12, g.baseline/12)
-				if err := plant(ctx, tx, "usage", g.creditDay, at, g.level); err != nil {
-					return err
-				}
-				plantedAny = true
-			}
-			_, err := tx.ExecContext(ctx, `INSERT INTO growth_days VALUES(?,?) ON CONFLICT(day) DO UPDATE SET tokens=excluded.tokens`, g.creditDay, today)
-			return err
-		}
-		if err := settle(); err != nil {
+		batch := growthBatch{budget: 128}
+		if err := batch.settle(ctx, tx, &g); err != nil {
 			return false, err
 		}
 		consumed := 0
@@ -239,7 +185,7 @@ func (s *Store) advanceBatch(ctx context.Context, now time.Time) (bool, error) {
 				consumed++
 				continue
 			}
-			if g.pending() || budget == 0 {
+			if g.pending() || batch.budget == 0 {
 				break
 			}
 			if credit.Tokens < 0 || credit.At <= 0 {
@@ -250,7 +196,7 @@ func (s *Store) advanceBatch(ctx context.Context, now time.Time) (bool, error) {
 			if day == "" {
 				return false, fmt.Errorf("用量 %d 无法确定账本日期", credit.Cursor)
 			}
-			if err := refreshBaseline(at); err != nil {
+			if err := g.refreshBaseline(ctx, s.usage, at); err != nil {
 				return false, err
 			}
 			if err := activity.record(ctx, tx, s.usage, credit, at); err != nil {
@@ -261,13 +207,13 @@ func (s *Store) advanceBatch(ctx context.Context, now time.Time) (bool, error) {
 			g.tokens += credit.Tokens
 			g.seed += credit.Tokens
 			g.progress += credit.Tokens
-			if err := settle(); err != nil {
+			if err := batch.settle(ctx, tx, &g); err != nil {
 				return false, err
 			}
 			consumed++
 		}
 		if len(credits) == 0 && !g.pending() {
-			if err := refreshBaseline(now); err != nil {
+			if err := g.refreshBaseline(ctx, s.usage, now); err != nil {
 				return false, err
 			}
 		}
@@ -282,7 +228,7 @@ func (s *Store) advanceBatch(ctx context.Context, now time.Time) (bool, error) {
 		if err := g.save(ctx, tx); err != nil {
 			return false, err
 		}
-		if plantedAny {
+		if batch.planted {
 			if err := settleAchievements(ctx, tx); err != nil {
 				return false, err
 			}
@@ -290,6 +236,71 @@ func (s *Store) advanceBatch(ctx context.Context, now time.Time) (bool, error) {
 		more := consumed < len(credits) || len(credits) >= tokenusage.GrowthCreditBatchSize || g.pending()
 		return more, nil
 	})
+}
+
+func (g *growth) refreshBaseline(ctx context.Context, usage UsageSource, at time.Time) error {
+	interval := 7 * 24 * time.Hour
+	if g.baseline == 0 {
+		interval = 24 * time.Hour
+	}
+	if at.UnixMilli()-g.baselineAt < interval.Milliseconds() {
+		return nil
+	}
+	value, available, err := usage.GrowthBaseline(ctx, at)
+	if err != nil {
+		return err
+	}
+	if available {
+		g.baseline, g.baselineAt = value, at.UnixMilli()
+	}
+	return nil
+}
+
+// 积压和新用量共用一次事务的额度，升级优先于种树。
+type growthBatch struct {
+	budget  int
+	planted bool
+}
+
+func (b *growthBatch) settle(ctx context.Context, tx *sql.Tx, g *growth) error {
+	if !g.pending() {
+		return nil
+	}
+	if g.creditAt <= 0 || g.creditDay == "" {
+		return fmt.Errorf("成长积压缺少对应事实时间")
+	}
+	at := time.UnixMilli(g.creditAt)
+	var today int64
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT tokens FROM growth_days WHERE day=?),0)`, g.creditDay).Scan(&today); err != nil {
+		return err
+	}
+	for b.budget > 0 && g.progress >= g.goal {
+		g.progress -= g.goal
+		g.level++
+		b.budget--
+		g.goal = levelGoal(g.level, g.baseline)
+		key := fmt.Sprintf("level:%d", g.level)
+		if err := reward(ctx, tx, key, 3); err != nil {
+			return err
+		}
+		if title := levelTitles[g.level]; title != "" {
+			if err := event(ctx, tx, key, g.creditDay, at, 0, title, "新的树种会在接下来的生长中出现，口袋里也多了 3 点成就。"); err != nil {
+				return err
+			}
+		}
+	}
+	for b.budget > 0 && g.seed >= g.seedGoal {
+		g.seed -= g.seedGoal
+		today += g.seedGoal
+		b.budget--
+		g.seedGoal = max(250000, today/12, g.baseline/12)
+		if err := plant(ctx, tx, "usage", g.creditDay, at, g.level); err != nil {
+			return err
+		}
+		b.planted = true
+	}
+	_, err := tx.ExecContext(ctx, `INSERT INTO growth_days VALUES(?,?) ON CONFLICT(day) DO UPDATE SET tokens=excluded.tokens`, g.creditDay, today)
+	return err
 }
 
 var levelTitles = map[int64]string{5: "风里多了松针的香气", 15: "白桦在林间舒展", 30: "花期悄悄到了"}

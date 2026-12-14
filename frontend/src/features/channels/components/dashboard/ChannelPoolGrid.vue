@@ -190,7 +190,7 @@
         <UiIcon size="small" color="primary">mdi-image-search-outline</UiIcon>
         <ChannelStatusBadge :status="channel.status || 'active'" />
         <UiButton
-          v-if="isActiveOrSuspended(channel) && channel.status === 'suspended'"
+          v-if="channel.status === 'suspended'"
           size="x-small"
           color="success"
           variant="tonal"
@@ -886,11 +886,6 @@ const deletePool = async () => {
 .vision-channel-list {
   @apply flex flex-col gap-1.5 p-2.5 [border:1px_solid_color-mix(in_srgb,_var(--outline)_24%,_transparent)] rounded-control [background:var(--surface)];
 }
-.vision-status-toggle {
-  @apply inline-flex p-0 border-0 [background:transparent] cursor-pointer;
-}
-.vision-status-toggle:focus-visible { @apply [outline:2px_solid_var(--primary)] [outline-offset:2px]; }
-.vision-status-toggle :deep(.badge-content) { @apply cursor-pointer; }
 @container channel-pools (max-width: 1120px) {
   /* inline-size 容器不提供内容宽度，单列必须拉伸，避免缩放后卡片收缩到零宽。 */
   .pool-grid { @apply flex flex-col items-stretch; }
@@ -899,8 +894,6 @@ const deletePool = async () => {
 }
 @media (max-width: 900px) {
   .section-header, .vision-pool-header { @apply items-start flex-col; }
-  /* 列布局下 flex-basis 会变成高度，说明文字不能继续占用桌面的 320px 基准。 */
-  .pool-guide { @apply [flex:initial]; }
   .pool-channel-row, .vision-channel-row { @apply flex-wrap; }
 }
 

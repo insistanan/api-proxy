@@ -84,29 +84,15 @@ func (v *Vault) ReserveBytes(body []byte) {
 }
 
 func (v *Vault) reserveCandidatesBytes(body []byte) {
-	matches := reservedPlaceholderPattern.FindAll(body, -1)
-	if len(matches) == 0 {
-		return
-	}
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	for _, match := range matches {
-		if len(match) > maxPlaceholderBytes {
-			v.err = fmt.Errorf("请求中的占位符超过 %d 字节上限", maxPlaceholderBytes)
-			return
-		}
-		if _, exists := v.reserved[string(match)]; exists {
-			continue
-		}
-		if v.reserved == nil {
-			v.reserved = make(map[string]struct{}, len(matches))
-		}
-		v.reserved[string(match)] = struct{}{}
-	}
+	reservePlaceholders(v, reservedPlaceholderPattern.FindAll(body, -1), func(b []byte) string { return string(b) })
 }
 
 func (v *Vault) reserveCandidates(text string) {
-	placeholders := reservedPlaceholderPattern.FindAllString(text, -1)
+	reservePlaceholders(v, reservedPlaceholderPattern.FindAllString(text, -1), strings.Clone)
+}
+
+// 只在首次登记时复制，避免保留请求正文或为重复占位符分配内存。
+func reservePlaceholders[T string | []byte](v *Vault, placeholders []T, clone func(T) string) {
 	if len(placeholders) == 0 {
 		return
 	}
@@ -117,13 +103,13 @@ func (v *Vault) reserveCandidates(text string) {
 			v.err = fmt.Errorf("请求中的占位符超过 %d 字节上限", maxPlaceholderBytes)
 			return
 		}
-		if _, exists := v.reserved[placeholder]; exists {
+		if _, exists := v.reserved[string(placeholder)]; exists {
 			continue
 		}
 		if v.reserved == nil {
 			v.reserved = make(map[string]struct{}, len(placeholders))
 		}
-		v.reserved[strings.Clone(placeholder)] = struct{}{}
+		v.reserved[clone(placeholder)] = struct{}{}
 	}
 }
 

@@ -386,12 +386,25 @@ func OpenReadOnly(path string) (*Store, error) {
 		dbPath:   path,
 		readOnly: true,
 	}
-	var count int
-	if err := db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'traffic_body_refs'`).Scan(&count); err != nil {
+	tables := map[string]bool{}
+	rows, err := db.Query(`SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('traffic_body_refs','log_request_index','log_tool_observations','traffic_body_state')`)
+	if err != nil {
 		_ = db.Close()
-		return nil, fmt.Errorf("读取日志正文存储结构失败: %w", err)
+		return nil, fmt.Errorf("读取日志数据库结构失败: %w", err)
 	}
-	store.bodyRefs = count > 0
+	err = sqlitedb.VisitRows(rows, func(row sqlitedb.Scanner) error {
+		var name string
+		if err := row.Scan(&name); err != nil {
+			return err
+		}
+		tables[name] = true
+		return nil
+	})
+	if err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("读取日志数据库结构失败: %w", err)
+	}
+	store.bodyRefs = tables["traffic_body_refs"]
 	// 旧库可能没有 base_hash 等差分层列；只有材料齐备时才按差分读取。
 	store.bodyParts = false
 	if store.bodyRefs {
@@ -403,21 +416,9 @@ func OpenReadOnly(path string) (*Store, error) {
 		}
 		store.bodyParts = partColumns == 4
 	}
-	if err := db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'log_request_index'`).Scan(&count); err != nil {
-		_ = db.Close()
-		return nil, fmt.Errorf("读取日志摘要索引结构失败: %w", err)
-	}
-	store.requestIndex = count > 0
-	if err := db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'log_tool_observations'`).Scan(&count); err != nil {
-		_ = db.Close()
-		return nil, fmt.Errorf("读取工具关联索引结构失败: %w", err)
-	}
-	store.toolIndex = store.requestIndex && count > 0
-	if err := db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'traffic_body_state'`).Scan(&count); err != nil {
-		_ = db.Close()
-		return nil, fmt.Errorf("读取正文采集状态结构失败: %w", err)
-	}
-	store.bodyStates = count > 0
+	store.requestIndex = tables["log_request_index"]
+	store.toolIndex = store.requestIndex && tables["log_tool_observations"]
+	store.bodyStates = tables["traffic_body_state"]
 	return store, nil
 }
 

@@ -266,6 +266,19 @@ func isFastSkippableJSONValue(v gjson.Result) bool {
 	}
 }
 
+func isFastAllowedNestedField(key string, v gjson.Result) bool {
+	switch key {
+	case "thought":
+		return v.Type != gjson.True
+	case "thoughtSignature", "thought_signature":
+		return v.Type == gjson.Null
+	}
+	if isStreamIdentityField(key) {
+		return false
+	}
+	return isStreamStructuralField(key) || isFastSkippableJSONValue(v)
+}
+
 type fastIdentityPair struct {
 	key string
 	val string
@@ -327,6 +340,12 @@ func tryFastTouchPlainDeltaGJSON(attached *attachedHookPipeline, eventName strin
 	root.ForEach(func(k, v gjson.Result) bool {
 		key := k.Str
 		switch key {
+		case "thought":
+			ok = v.Type != gjson.True
+			return ok
+		case "thoughtSignature", "thought_signature":
+			ok = v.Type == gjson.Null
+			return ok
 		case "type":
 			if v.Type != gjson.String {
 				ok = false
@@ -339,16 +358,6 @@ func tryFastTouchPlainDeltaGJSON(attached *attachedHookPipeline, eventName strin
 				return false
 			}
 			if isSignedStreamType(eventType) {
-				ok = false
-				return false
-			}
-		case "thought":
-			if v.Type == gjson.True {
-				ok = false
-				return false
-			}
-		case "thoughtSignature", "thought_signature":
-			if v.Type != gjson.Null {
 				ok = false
 				return false
 			}
@@ -444,22 +453,8 @@ func tryFastTouchMessagesDelta(attached *attachedHookPipeline, eventName string,
 			}
 			text = dv.String()
 			hasText = true
-		case "thought":
-			if dv.Type == gjson.True {
-				deltaOK = false
-				return false
-			}
-		case "thoughtSignature", "thought_signature":
-			if dv.Type != gjson.Null {
-				deltaOK = false
-				return false
-			}
 		default:
-			if isStreamIdentityField(key) {
-				deltaOK = false
-				return false
-			}
-			if isStreamStructuralField(key) || isFastSkippableJSONValue(dv) {
+			if isFastAllowedNestedField(key, dv) {
 				return true
 			}
 			deltaOK = false
@@ -517,16 +512,6 @@ func tryFastTouchChatDelta(attached *attachedHookPipeline, eventName string, cho
 					chatOK = false
 					return false
 				}
-			case "thought":
-				if cv.Type == gjson.True {
-					chatOK = false
-					return false
-				}
-			case "thoughtSignature", "thought_signature":
-				if cv.Type != gjson.Null {
-					chatOK = false
-					return false
-				}
 			case "delta":
 				if !cv.IsObject() {
 					chatOK = false
@@ -537,11 +522,7 @@ func tryFastTouchChatDelta(attached *attachedHookPipeline, eventName string, cho
 					return false
 				}
 			default:
-				if isStreamIdentityField(key) {
-					chatOK = false
-					return false
-				}
-				if isStreamStructuralField(key) || isFastSkippableJSONValue(cv) {
+				if isFastAllowedNestedField(key, cv) {
 					return true
 				}
 				chatOK = false
@@ -591,22 +572,8 @@ func scanFastChatDeltaObject(delta gjson.Result, text string, hasContent bool) (
 				chatOK = false
 				return false
 			}
-		case "thought":
-			if dv.Type == gjson.True {
-				chatOK = false
-				return false
-			}
-		case "thoughtSignature", "thought_signature":
-			if dv.Type != gjson.Null {
-				chatOK = false
-				return false
-			}
 		default:
-			if isStreamIdentityField(dkey) {
-				chatOK = false
-				return false
-			}
-			if isStreamStructuralField(dkey) || isFastSkippableJSONValue(dv) {
+			if isFastAllowedNestedField(dkey, dv) {
 				return true
 			}
 			chatOK = false

@@ -133,6 +133,37 @@ func queryStatsRows(ctx context.Context, tx *sql.Tx, f *preparedStatsFilter) (*s
 	return tx.QueryContext(ctx, query, args...)
 }
 
+type statsRow struct {
+	unixMilli int64
+	requestID string
+	apiType   string
+	parsed    parsedRequestStatRow
+	channel   string
+	model     string
+	status    string
+	errLabel  string
+	upstream  string
+	keyMask   string
+}
+
+func scanStatRow(row sqlitedb.Scanner) (statsRow, error) {
+	var (
+		r       statsRow
+		payload string
+	)
+	if err := row.Scan(&r.unixMilli, &r.requestID, &r.apiType, &payload); err != nil {
+		return statsRow{}, err
+	}
+	r.parsed = parseRequestStatPayload(payload)
+	r.channel = r.parsed.channelLabel()
+	r.model = r.parsed.modelLabel(r.apiType)
+	r.status = r.parsed.statusLabel()
+	r.errLabel = r.parsed.errorLabel()
+	r.upstream = r.parsed.upstreamLabel()
+	r.keyMask = r.parsed.keyMaskLabel()
+	return r, nil
+}
+
 func scanSummaryOnly(ctx context.Context, tx *sql.Tx, filter RequestStatsFilter) (RequestStatsSummary, error) {
 	pf := prepareStatsFilter(filter)
 	rows, err := queryStatsRows(ctx, tx, &pf)
@@ -141,22 +172,14 @@ func scanSummaryOnly(ctx context.Context, tx *sql.Tx, filter RequestStatsFilter)
 	}
 	acc := newSummaryAccumulator(pf.from, pf.to)
 	err = sqlitedb.VisitRows(rows, func(row sqlitedb.Scanner) error {
-		var unixMilli int64
-		var requestID, apiType, payload string
-		if err := row.Scan(&unixMilli, &requestID, &apiType, &payload); err != nil {
+		r, err := scanStatRow(row)
+		if err != nil {
 			return err
 		}
-		parsed := parseRequestStatPayload(payload)
-		ch := parsed.channelLabel()
-		model := parsed.modelLabel(apiType)
-		status := parsed.statusLabel()
-		errLabel := parsed.errorLabel()
-		upstream := parsed.upstreamLabel()
-		keyMask := parsed.keyMaskLabel()
-		if !pf.matches(requestID, &parsed, ch, model, status, errLabel, upstream, keyMask) {
+		if !pf.matches(r.requestID, &r.parsed, r.channel, r.model, r.status, r.errLabel, r.upstream, r.keyMask) {
 			return nil
 		}
-		acc.add(requestID, &parsed, parsed.normalizedInput())
+		acc.add(r.requestID, &r.parsed, r.parsed.normalizedInput())
 		return nil
 	})
 	if err != nil {
@@ -210,48 +233,39 @@ func (s *Store) QueryRequestStats(ctx context.Context, filter RequestStatsFilter
 	facetModels := make(map[string]struct{})
 
 	err = sqlitedb.VisitRows(rows, func(row sqlitedb.Scanner) error {
-		var unixMilli int64
-		var requestID, apiType, payload string
-		if err := row.Scan(&unixMilli, &requestID, &apiType, &payload); err != nil {
+		r, err := scanStatRow(row)
+		if err != nil {
 			return err
 		}
-		parsed := parseRequestStatPayload(payload)
-		ch := parsed.channelLabel()
-		model := parsed.modelLabel(apiType)
 		// 候选项只受时间和协议限制，当前选中的渠道或模型不能把其他选项隐藏。
-		if strings.TrimSpace(ch) != "" {
-			facetChannels[ch] = struct{}{}
+		if strings.TrimSpace(r.channel) != "" {
+			facetChannels[r.channel] = struct{}{}
 		}
-		if strings.TrimSpace(model) != "" {
-			facetModels[model] = struct{}{}
+		if strings.TrimSpace(r.model) != "" {
+			facetModels[r.model] = struct{}{}
 		}
-
-		status := parsed.statusLabel()
-		errLabel := parsed.errorLabel()
-		upstream := parsed.upstreamLabel()
-		keyMask := parsed.keyMaskLabel()
-		if !pf.matches(requestID, &parsed, ch, model, status, errLabel, upstream, keyMask) {
+		if !pf.matches(r.requestID, &r.parsed, r.channel, r.model, r.status, r.errLabel, r.upstream, r.keyMask) {
 			return nil
 		}
 
-		normInput := parsed.normalizedInput()
-		summaryAcc.add(requestID, &parsed, normInput)
+		normInput := r.parsed.normalizedInput()
+		summaryAcc.add(r.requestID, &r.parsed, normInput)
 
-		if idx := int((unixMilli - pf.from) / intervalMs); idx >= 0 && idx < len(pointAccs) {
-			pointAccs[idx].add(&parsed, normInput)
+		if idx := int((r.unixMilli - pf.from) / intervalMs); idx >= 0 && idx < len(pointAccs) {
+			pointAccs[idx].add(&r.parsed, normInput)
 		}
 
-		addDimension(dimChannels, ch, &parsed, normInput)
-		addDimension(dimModels, model, &parsed, normInput)
-		if parsed.isError() {
-			addDimension(dimErrors, errLabel, &parsed, normInput)
+		addDimension(dimChannels, r.channel, &r.parsed, normInput)
+		addDimension(dimModels, r.model, &r.parsed, normInput)
+		if r.parsed.isError() {
+			addDimension(dimErrors, r.errLabel, &r.parsed, normInput)
 		}
-		if apiType != "" {
-			addDimension(dimProtocols, apiType, &parsed, normInput)
+		if r.apiType != "" {
+			addDimension(dimProtocols, r.apiType, &r.parsed, normInput)
 		}
-		addDimension(dimStatuses, status, &parsed, normInput)
-		addDimension(dimUpstreams, upstream, &parsed, normInput)
-		addDimension(dimKeys, keyMask, &parsed, normInput)
+		addDimension(dimStatuses, r.status, &r.parsed, normInput)
+		addDimension(dimUpstreams, r.upstream, &r.parsed, normInput)
+		addDimension(dimKeys, r.keyMask, &r.parsed, normInput)
 		return nil
 	})
 	if err != nil {

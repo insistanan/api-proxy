@@ -144,26 +144,14 @@ type codexModelEntryMeta struct {
 }
 
 func (meta codexModelEntryMeta) hasEffort(effort string) bool {
-	for _, level := range meta.SupportedReasoningLevels {
-		if level.Effort == effort {
-			return true
-		}
-	}
-	return false
+	return codexReasoningLevelsHas(meta.SupportedReasoningLevels, effort)
 }
 
 func (meta codexModelEntryMeta) supportsFast() bool {
-	for _, tier := range meta.ServiceTiers {
-		if codexIsFastTierID(tier.ID) {
-			return true
-		}
+	if slices.ContainsFunc(meta.ServiceTiers, func(tier codexServiceTier) bool { return codexIsFastTierID(tier.ID) }) {
+		return true
 	}
-	for _, tier := range meta.AdditionalSpeedTiers {
-		if codexIsFastTierID(tier) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(meta.AdditionalSpeedTiers, codexIsFastTierID)
 }
 
 func (meta codexModelEntryMeta) supportsPersistent() bool {
@@ -320,7 +308,7 @@ func (catalog *codexModelCatalog) enableModelModes(slug string, enableFast, enab
 		if needPersistent {
 			nextLevels, _ := codexReasoningLevelsWithPersistent(meta.SupportedReasoningLevels, true)
 			fields["supported_reasoning_levels"] = codec.MustMarshal(nextLevels)
-			if existingMessages, ok := fields["model_messages"]; ok && len(bytes.TrimSpace(existingMessages)) > 0 && !bytes.Equal(bytes.TrimSpace(existingMessages), []byte("null")) {
+			if existingMessages, ok := fields["model_messages"]; ok && codexJSONHasValue(existingMessages) {
 				fields["model_messages"] = mergeCodexPersistentMessages(existingMessages, builtin)
 			}
 			if tools, updated := ensureCodexExperimentalTool(fields["experimental_supported_tools"], codexClockToolName); updated {
@@ -447,7 +435,7 @@ func (catalog *codexModelCatalog) updateModel(index int, meta codexModelEntryMet
 		overrides["supported_reasoning_levels"] = nextLevels
 	}
 	if input.SupportsPersistent {
-		if existingMessages, ok := fields["model_messages"]; ok && len(bytes.TrimSpace(existingMessages)) > 0 && !bytes.Equal(bytes.TrimSpace(existingMessages), []byte("null")) {
+		if existingMessages, ok := fields["model_messages"]; ok && codexJSONHasValue(existingMessages) {
 			fields["model_messages"] = mergeCodexPersistentMessages(existingMessages, builtin)
 		}
 		if tools, updated := ensureCodexExperimentalTool(fields["experimental_supported_tools"], codexClockToolName); updated {
@@ -606,12 +594,7 @@ func buildCodexModelEntry(input codexModelUpsertInput, messages json.RawMessage)
 }
 
 func codexReasoningLevelsHas(levels []codexReasoningLevel, effort string) bool {
-	for _, level := range levels {
-		if level.Effort == effort {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(levels, func(level codexReasoningLevel) bool { return level.Effort == effort })
 }
 
 func codexReasoningLevelsWithPersistent(levels []codexReasoningLevel, enabled bool) ([]codexReasoningLevel, bool) {
@@ -635,38 +618,29 @@ func codexReasoningLevelsWithPersistent(levels []codexReasoningLevel, enabled bo
 }
 
 func codexFastTiers(existingService []codexServiceTier, existingSpeed []string, enabled bool) ([]codexServiceTier, []string) {
-	service := make([]codexServiceTier, 0, len(existingService)+1)
-	hasFastService := false
-	for _, tier := range existingService {
-		if codexIsFastTierID(tier.ID) {
-			if enabled {
-				service = append(service, tier)
-				hasFastService = true
-			}
-			continue
-		}
-		service = append(service, tier)
-	}
-	if enabled && !hasFastService {
-		service = append(service, codexFastServiceTier)
-	}
-
-	speed := make([]string, 0, len(existingSpeed)+1)
-	hasFastSpeed := false
-	for _, tier := range existingSpeed {
-		if codexIsFastTierID(tier) {
-			if enabled {
-				speed = append(speed, tier)
-				hasFastSpeed = true
-			}
-			continue
-		}
-		speed = append(speed, tier)
-	}
-	if enabled && !hasFastSpeed {
-		speed = append(speed, codexFastSpeedTier)
-	}
+	service := reconcileFastTiers(existingService,
+		func(tier codexServiceTier) bool { return codexIsFastTierID(tier.ID) }, codexFastServiceTier, enabled)
+	speed := reconcileFastTiers(existingSpeed, codexIsFastTierID, codexFastSpeedTier, enabled)
 	return service, speed
+}
+
+func reconcileFastTiers[T any](existing []T, isFast func(T) bool, fallback T, enabled bool) []T {
+	tiers := make([]T, 0, len(existing)+1)
+	hasFast := false
+	for _, tier := range existing {
+		if isFast(tier) {
+			if enabled {
+				tiers = append(tiers, tier)
+				hasFast = true
+			}
+			continue
+		}
+		tiers = append(tiers, tier)
+	}
+	if enabled && !hasFast {
+		tiers = append(tiers, fallback)
+	}
+	return tiers
 }
 
 func mergeCodexPersistentMessages(raw json.RawMessage, builtin *codexBuiltinCatalog) json.RawMessage {
@@ -680,8 +654,7 @@ func mergeCodexPersistentMessages(raw json.RawMessage, builtin *codexBuiltinCata
 	}
 	changed := false
 	for key, value := range extra {
-		existing, ok := messages[key]
-		if !ok || len(bytes.TrimSpace(existing)) == 0 || bytes.Equal(bytes.TrimSpace(existing), []byte("null")) {
+		if !codexJSONHasValue(messages[key]) {
 			messages[key] = value
 			changed = true
 		}
@@ -696,9 +669,14 @@ func mergeCodexPersistentMessages(raw json.RawMessage, builtin *codexBuiltinCata
 	return encoded
 }
 
+func codexJSONHasValue(raw json.RawMessage) bool {
+	trimmed := bytes.TrimSpace(raw)
+	return len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null"))
+}
+
 func ensureCodexExperimentalTool(raw json.RawMessage, tool string) ([]string, bool) {
 	var tools []string
-	if len(bytes.TrimSpace(raw)) > 0 && !bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+	if codexJSONHasValue(raw) {
 		if err := json.Unmarshal(raw, &tools); err != nil {
 			return nil, false
 		}

@@ -9,7 +9,6 @@ import (
 	"io"
 	"log"
 	"net/http"
-	"reflect"
 	"strconv"
 	"strings"
 	"sync"
@@ -320,82 +319,20 @@ func (h *contentSafetyPreRequestHook) Run(ctx context.Context, metadata HookCont
 	return result, nil
 }
 
+var preRequestAccess = snapshotAccessor[contentSafetySnapshot]{
+	revision: func(s *contentSafetySnapshot) uint64 { return s.revision },
+	settings: func(s *contentSafetySnapshot) config.ContentSafetyConfig { return s.settings },
+}
+
 func (h *contentSafetyPreRequestHook) storeDisabledSnapshot(settings config.ContentSafetyConfig, rev uint64) {
-	if rev == 0 {
-		return
-	}
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if cur := h.snapshot.Load(); cur != nil && cur.revision >= rev {
-		return
-	}
-	h.snapshot.Store(&contentSafetySnapshot{revision: rev, settings: settings})
+	storeSnapshot(&h.snapshot, &h.mu, preRequestAccess, rev, &contentSafetySnapshot{revision: rev, settings: settings})
 }
 
 func (h *contentSafetyPreRequestHook) currentSnapshot(requestSettings *config.ContentSafetyConfig, requestRevision uint64) (*contentSafetySnapshot, error) {
 	if h.cfgManager == nil {
 		return nil, fmt.Errorf("内容安全 Hook 未绑定配置管理器")
 	}
-	if requestSettings == nil {
-		if rev := h.cfgManager.ContentSafetyRevision(); rev > 0 {
-			if cur := h.snapshot.Load(); cur != nil && cur.revision == rev {
-				return cur, nil
-			}
-		}
-	} else if requestRevision > 0 {
-		if cur := h.snapshot.Load(); cur != nil && cur.revision == requestRevision {
-			return cur, nil
-		}
-	}
-	var (
-		settings config.ContentSafetyConfig
-		rev      uint64
-	)
-	if requestSettings != nil {
-		settings = *requestSettings
-		rev = requestRevision
-	} else {
-		settings, rev = h.cfgManager.GetContentSafetySnapshot()
-	}
-	if !settings.Enabled {
-		disabled := &contentSafetySnapshot{revision: rev, settings: settings}
-		if rev > 0 {
-			h.storeDisabledSnapshot(settings, rev)
-		}
-		return disabled, nil
-	}
-	current := h.snapshot.Load()
-	if current != nil && ((rev > 0 && current.revision == rev) || (rev == 0 && reflect.DeepEqual(current.settings, settings))) {
-		return current, nil
-	}
-
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	current = h.snapshot.Load()
-	if current != nil && ((rev > 0 && current.revision == rev) || (rev == 0 && reflect.DeepEqual(current.settings, settings))) {
-		return current, nil
-	}
-	words, err := sensitive.NewWordFilter(settings.SensitiveWord)
-	if err != nil {
-		return nil, fmt.Errorf("初始化敏感词检测器失败: %w", err)
-	}
-	info, err := sensitive.NewInfoDetector(settings.SensitiveInfo)
-	if err != nil {
-		return nil, fmt.Errorf("初始化敏感信息检测器失败: %w", err)
-	}
-	credential, err := sensitive.NewCredentialDetector(settings.Credential)
-	if err != nil {
-		return nil, fmt.Errorf("初始化凭据检测器失败: %w", err)
-	}
-	custom, err := sensitive.NewCustomDetector(settings.CustomRules)
-	if err != nil {
-		return nil, fmt.Errorf("初始化自定义规则检测器失败: %w", err)
-	}
-	next := &contentSafetySnapshot{revision: rev, settings: settings, allow: buildAllowlistIndex(settings), words: words, info: info, credential: credential, custom: custom}
-	if current == nil || rev == 0 || rev >= current.revision {
-		h.snapshot.Store(next)
-	}
-	return next, nil
+	return cachedSnapshot(requestSettings, requestRevision, h.cfgManager, &h.snapshot, &h.mu, preRequestAccess, buildContentSafetySnapshot)
 }
 
 func isJSONContentType(contentType string, body []byte) bool {

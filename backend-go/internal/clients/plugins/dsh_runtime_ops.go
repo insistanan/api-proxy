@@ -121,54 +121,18 @@ func (s *Service) executeDSHRuntime(ctx context.Context, runtime *dshRuntime, ac
 		return Outcome{}, fmt.Errorf("运行时不支持此操作")
 	}
 	// 取消安装不能证明更新后的旧版恢复已结束，因此保留原始 HTTP 请求等待完整结算。
-	cancellationMessage := ""
-	call := func(destination any) error {
+	call := func(destination any) (string, error) {
 		if err := ctx.Err(); err != nil {
-			return err
+			return "", err
 		}
-		if method != "installBundle" && method != "updateBundle" {
-			return runtime.rpc(ctx, "pluginManager/"+method, args, destination)
-		}
-		nativeCtx, finish := context.WithTimeout(context.Background(), 8*time.Minute)
-		defer finish()
-		done := make(chan struct{})
-		monitorDone := make(chan struct{})
-		go func() {
-			defer close(monitorDone)
-			select {
-			case <-done:
-				return
-			case <-ctx.Done():
-			}
-			cancelCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			var result struct {
-				Status string `json:"status"`
-			}
-			cancelErr := runtime.rpc(cancelCtx, "pluginManager/cancelInstall", map[string]string{"requestId": requestID}, &result)
-			cancel()
-			if cancelErr != nil {
-				cancellationMessage = "原生取消请求失败: " + cancelErr.Error()
-			} else {
-				cancellationMessage = "原生取消状态: " + result.Status
-			}
-			grace := time.NewTimer(90 * time.Second)
-			defer grace.Stop()
-			select {
-			case <-done:
-			case <-grace.C:
-				finish()
-			}
-		}()
-		err := runtime.rpc(nativeCtx, "pluginManager/"+method, args, destination)
-		close(done)
-		<-monitorDone
-		if err != nil {
+		cancellationMessage, err := callDSHInvoke(ctx, runtime, method, args, requestID, destination)
+		if err != nil && (method == "installBundle" || method == "updateBundle") {
 			runtime.mu.Lock()
 			runtime.unconfirmed = requestID
 			runtime.mu.Unlock()
-			return errors.Join(err, fmt.Errorf("%s；原生操作与恢复的最终结果未确认（请求 %s）。后续变更已暂停；请在原生端核对并停止、重新启动 DSH，再重新连接", cancellationMessage, requestID))
+			return cancellationMessage, errors.Join(err, fmt.Errorf("%s；原生操作与恢复的最终结果未确认（请求 %s）。后续变更已暂停；请在原生端核对并停止、重新启动 DSH，再重新连接", cancellationMessage, requestID))
 		}
-		return nil
+		return cancellationMessage, err
 	}
 	if method == "updateBundle" {
 		var result struct {
@@ -178,8 +142,9 @@ func (s *Service) executeDSHRuntime(ctx context.Context, runtime *dshRuntime, ac
 			Result  dshChangeResult  `json:"result"`
 			Restore *dshChangeResult `json:"restore"`
 		}
-		if err := call(&result); err != nil {
-			return Outcome{Committed: true, NativeRequestID: requestID}, err
+		cancellationMessage, callErr := call(&result)
+		if callErr != nil {
+			return Outcome{Committed: true, NativeRequestID: requestID}, callErr
 		}
 		outcome, err := dshChangeOutcome(result.Result)
 		outcome.NativeRequestID = requestID
@@ -197,8 +162,9 @@ func (s *Service) executeDSHRuntime(ctx context.Context, runtime *dshRuntime, ac
 		return outcome, err
 	}
 	var result dshChangeResult
-	if err := call(&result); err != nil {
-		return Outcome{Committed: true, NativeRequestID: requestID}, err
+	cancellationMessage, callErr := call(&result)
+	if callErr != nil {
+		return Outcome{Committed: true, NativeRequestID: requestID}, callErr
 	}
 	outcome, err := dshChangeOutcome(result)
 	if method == "installBundle" {
@@ -208,6 +174,47 @@ func (s *Service) executeDSHRuntime(ctx context.Context, runtime *dshRuntime, ac
 		outcome.Message += "\n" + cancellationMessage + "；安装状态以原始请求的完整返回为准。"
 	}
 	return outcome, err
+}
+
+func callDSHInvoke(ctx context.Context, runtime *dshRuntime, method string, args map[string]any, requestID string, destination any) (string, error) {
+	if method != "installBundle" && method != "updateBundle" {
+		return "", runtime.rpc(ctx, "pluginManager/"+method, args, destination)
+	}
+	nativeCtx, finish := context.WithTimeout(context.Background(), 8*time.Minute)
+	defer finish()
+	done := make(chan struct{})
+	monitorDone := make(chan struct{})
+	cancellationMessage := ""
+	go func() {
+		defer close(monitorDone)
+		select {
+		case <-done:
+			return
+		case <-ctx.Done():
+		}
+		cancelCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		var result struct {
+			Status string `json:"status"`
+		}
+		cancelErr := runtime.rpc(cancelCtx, "pluginManager/cancelInstall", map[string]string{"requestId": requestID}, &result)
+		cancel()
+		if cancelErr != nil {
+			cancellationMessage = "原生取消请求失败: " + cancelErr.Error()
+		} else {
+			cancellationMessage = "原生取消状态: " + result.Status
+		}
+		grace := time.NewTimer(90 * time.Second)
+		defer grace.Stop()
+		select {
+		case <-done:
+		case <-grace.C:
+			finish()
+		}
+	}()
+	err := runtime.rpc(nativeCtx, "pluginManager/"+method, args, destination)
+	close(done)
+	<-monitorDone
+	return cancellationMessage, err
 }
 
 func (s *Service) executeRemoteDSH(ctx context.Context, action Action) (Outcome, error) {

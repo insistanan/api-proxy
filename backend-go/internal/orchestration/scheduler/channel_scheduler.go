@@ -231,21 +231,27 @@ func (s *ChannelScheduler) GetTraceAffinityManager() *session.TraceAffinityManag
 	return s.traceAffinity
 }
 
+type channelLabel struct {
+	name, logPrefix string
+}
+
+func schedulerLabel(name string) channelLabel {
+	return channelLabel{name: name, logPrefix: "Scheduler-" + name}
+}
+
+var channelLabels = map[ChannelKind]channelLabel{
+	ChannelKindMessages:   schedulerLabel("Messages"),
+	ChannelKindResponses:  schedulerLabel("Responses"),
+	ChannelKindGemini:     schedulerLabel("Gemini"),
+	ChannelKindChat:       schedulerLabel("Chat"),
+	ChannelKindImages:     schedulerLabel("Images"),
+	ChannelKindEmbeddings: schedulerLabel("Embeddings"),
+	ChannelKindDecisions:  schedulerLabel("Decisions"),
+}
+
 func kindSchedulerLogPrefix(kind ChannelKind) string {
-	switch kind {
-	case ChannelKindResponses:
-		return "Scheduler-Responses"
-	case ChannelKindGemini:
-		return "Scheduler-Gemini"
-	case ChannelKindChat:
-		return "Scheduler-Chat"
-	case ChannelKindImages:
-		return "Scheduler-Images"
-	case ChannelKindEmbeddings:
-		return "Scheduler-Embeddings"
-	case ChannelKindDecisions:
-		return "Scheduler-Decisions"
-	default:
-		return "Scheduler-Unknown"
+	if label, ok := channelLabels[kind]; ok {
+		return label.logPrefix
 	}
+	return "Scheduler-Unknown"
 }

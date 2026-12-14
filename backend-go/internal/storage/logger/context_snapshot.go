@@ -88,6 +88,59 @@ func contextKind(item gjson.Result) string {
 	}
 }
 
+type contextSnapshotRecorder struct {
+	snapshot    *ContextSnapshot
+	partIndices map[string]int
+}
+
+func (r *contextSnapshotRecorder) add(path, kind string, value gjson.Result, owners ...gjson.Result) {
+	// 对象字段顺序变化不应被误报为内容替换；不含 HTML 特殊字符的简单标量已天然规范化，跳过重复编解码。
+	var canonical string
+	switch {
+	case value.Type == gjson.True:
+		canonical = "true"
+	case value.Type == gjson.False:
+		canonical = "false"
+	case value.Type == gjson.Null:
+		canonical = "null"
+	case value.Type == gjson.String && !strings.ContainsAny(value.Raw, "<>&\\"):
+		canonical = value.Raw
+	default:
+		var decoded any
+		decoder := json.NewDecoder(strings.NewReader(value.Raw))
+		decoder.UseNumber()
+		if err := decoder.Decode(&decoded); err != nil {
+			r.snapshot.Completeness = "unavailable"
+			r.snapshot.Notice = "无法解析上下文内容块：" + err.Error()
+			return
+		}
+		canonical = string(codec.MustMarshal(decoded))
+	}
+	fingerprint := canonical
+	if len(owners) > 0 {
+		// 正文相同但角色或工具结果归属变化，也属于上下文变化。
+		owner := owners[0]
+		fingerprint = owner.Get("role").String() + "\x00" + owner.Get("tool_call_id").String() + "\x00" + owner.Get("name").String() + "\x00" + canonical
+	}
+	tokens := tokenusage.EstimateTokens(canonical)
+	index, exists := r.partIndices[kind]
+	if !exists {
+		index = len(r.snapshot.Parts)
+		r.partIndices[kind] = index
+		r.snapshot.Parts = append(r.snapshot.Parts, ContextPart{Kind: kind})
+	}
+	part := &r.snapshot.Parts[index]
+	part.Items++
+	part.Bytes += len(canonical)
+	part.EstimatedTokens += tokens
+	r.snapshot.EstimatedTokens += tokens
+	if len(r.snapshot.Items) < maxContextItems {
+		r.snapshot.Items = append(r.snapshot.Items, ContextItem{Path: path, Kind: kind, Hash: logbody.HashLogText(fingerprint), EstimatedTokens: tokens})
+	} else {
+		r.snapshot.ItemsLimited = true
+	}
+}
+
 // AnalyzeContext 只读取已经清洗且受采集上限约束的正文，不触碰转发数据。
 func AnalyzeContext(entry TrafficLog) *ContextSnapshot {
 	snapshot := &ContextSnapshot{
@@ -122,67 +175,20 @@ func AnalyzeContext(entry TrafficLog) *ContextSnapshot {
 		snapshot.PreviousResponseID = LogPreview(value.Str, 256)
 		snapshot.Notice += "；包含服务端历史引用，未将引用历史计入本次正文"
 	}
-	partIndex := make(map[string]int)
-	add := func(path, kind string, value gjson.Result, owners ...gjson.Result) {
-		// 对象字段顺序变化不应被误报为内容替换；不含 HTML 特殊字符的简单标量已天然规范化，跳过重复编解码。
-		var canonical string
-		switch {
-		case value.Type == gjson.True:
-			canonical = "true"
-		case value.Type == gjson.False:
-			canonical = "false"
-		case value.Type == gjson.Null:
-			canonical = "null"
-		case value.Type == gjson.String && !strings.ContainsAny(value.Raw, "<>&\\"):
-			canonical = value.Raw
-		default:
-			var decoded any
-			decoder := json.NewDecoder(strings.NewReader(value.Raw))
-			decoder.UseNumber()
-			if err := decoder.Decode(&decoded); err != nil {
-				snapshot.Completeness = "unavailable"
-				snapshot.Notice = "无法解析上下文内容块：" + err.Error()
-				return
-			}
-			canonical = string(codec.MustMarshal(decoded))
-		}
-		fingerprint := canonical
-		if len(owners) > 0 {
-			// 正文相同但角色或工具结果归属变化，也属于上下文变化。
-			owner := owners[0]
-			fingerprint = owner.Get("role").String() + "\x00" + owner.Get("tool_call_id").String() + "\x00" + owner.Get("name").String() + "\x00" + canonical
-		}
-		tokens := tokenusage.EstimateTokens(canonical)
-		index, exists := partIndex[kind]
-		if !exists {
-			index = len(snapshot.Parts)
-			partIndex[kind] = index
-			snapshot.Parts = append(snapshot.Parts, ContextPart{Kind: kind})
-		}
-		part := &snapshot.Parts[index]
-		part.Items++
-		part.Bytes += len(canonical)
-		part.EstimatedTokens += tokens
-		snapshot.EstimatedTokens += tokens
-		if len(snapshot.Items) < maxContextItems {
-			snapshot.Items = append(snapshot.Items, ContextItem{Path: path, Kind: kind, Hash: logbody.HashLogText(fingerprint), EstimatedTokens: tokens})
-		} else {
-			snapshot.ItemsLimited = true
-		}
-	}
+	recorder := &contextSnapshotRecorder{snapshot: snapshot, partIndices: make(map[string]int)}
 	for _, key := range []string{"system", "instructions", "systemInstruction", "system_instruction"} {
 		if value := root.Get(key); value.Exists() {
-			add(key, "system", value)
+			recorder.add(key, "system", value)
 		}
 	}
 	root.Get("tools").ForEach(func(key, value gjson.Result) bool {
-		add(fmt.Sprintf("tools.%d", key.Int()), "tools", value)
+		recorder.add(fmt.Sprintf("tools.%d", key.Int()), "tools", value)
 		return true
 	})
 	messages := root.Get(field)
 	if messages.Type == gjson.String {
 		snapshot.MessageCount = 1
-		add(field, "user", messages)
+		recorder.add(field, "user", messages)
 	} else {
 		messages.ForEach(func(key, item gjson.Result) bool {
 			snapshot.MessageCount++
@@ -212,21 +218,21 @@ func AnalyzeContext(entry TrafficLog) *ContextSnapshot {
 					if block.Get("functionResponse").Exists() {
 						kind = "tool_result"
 					}
-					add(fmt.Sprintf("%s.%s.%d", path, blockField, blockKey.Int()), kind, block, item)
+					recorder.add(fmt.Sprintf("%s.%s.%d", path, blockField, blockKey.Int()), kind, block, item)
 					return true
 				})
 			} else {
 				if content := item.Get("content"); content.Exists() {
-					add(path+".content", contextKind(item), content, item)
+					recorder.add(path+".content", contextKind(item), content, item)
 				} else if !item.Get("tool_calls").IsArray() {
-					add(path, contextKind(item), item)
+					recorder.add(path, contextKind(item), item)
 				}
 			}
 			if calls := item.Get("tool_calls"); calls.IsArray() {
-				add(path+".tool_calls", "tool_call", calls, item)
+				recorder.add(path+".tool_calls", "tool_call", calls, item)
 			}
 			if reasoning := item.Get("reasoning_content"); reasoning.Type == gjson.String {
-				add(path+".reasoning_content", "reasoning", reasoning, item)
+				recorder.add(path+".reasoning_content", "reasoning", reasoning, item)
 			}
 			return true
 		})

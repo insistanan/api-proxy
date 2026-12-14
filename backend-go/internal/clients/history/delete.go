@@ -277,15 +277,27 @@ func (s *Service) invalidateHistory(agent string) {
 	s.mu.Unlock()
 }
 
-func (s *Service) Delete(ctx context.Context, id, token string) (DeleteResult, error) {
+func (s *Service) lockLoadGate(ctx context.Context) error {
 	s.scanMu.Lock()
-	defer s.scanMu.Unlock()
 	select {
 	case s.loadGate <- struct{}{}:
-		defer func() { <-s.loadGate }()
+		return nil
 	case <-ctx.Done():
-		return DeleteResult{}, ctx.Err()
+		s.scanMu.Unlock()
+		return ctx.Err()
 	}
+}
+
+func (s *Service) unlockLoadGate() {
+	<-s.loadGate
+	s.scanMu.Unlock()
+}
+
+func (s *Service) Delete(ctx context.Context, id, token string) (DeleteResult, error) {
+	if err := s.lockLoadGate(ctx); err != nil {
+		return DeleteResult{}, err
+	}
+	defer s.unlockLoadGate()
 	s.mu.Lock()
 	plan := s.deletes[token]
 	delete(s.deletes, token)
@@ -341,17 +353,10 @@ func (s *Service) Delete(ctx context.Context, id, token string) (DeleteResult, e
 		if err := writeReceipt(receipt); err != nil {
 			return result, err
 		}
-		moved := 0
-		for _, path := range receipt.Paths {
-			if err := ctx.Err(); err != nil {
-				result.Committed = moved > 0
-				return result, rollbackMoves(receipt.Paths[:moved], err)
-			}
-			if err := moveExclusive(path.From, path.To); err != nil {
-				result.Committed = moved > 0
-				return result, rollbackMoves(receipt.Paths[:moved], err)
-			}
-			moved++
+		moved, err := movePaths(ctx, receipt.Paths)
+		if err != nil {
+			result.Committed = moved
+			return result, err
 		}
 		result.Committed = true
 		// 用户取消只停止请求，已经移走的备份必须保留；自动撤销仅接收完整校验的备份。
@@ -384,6 +389,18 @@ func (s *Service) Delete(ctx context.Context, id, token string) (DeleteResult, e
 	return result, nil
 }
 
+func movePaths(ctx context.Context, paths []movedPath) (bool, error) {
+	for i, path := range paths {
+		if err := ctx.Err(); err != nil {
+			return i > 0, rollbackMoves(paths[:i], err)
+		}
+		if err := moveExclusive(path.From, path.To); err != nil {
+			return i > 0, rollbackMoves(paths[:i], err)
+		}
+	}
+	return len(paths) > 0, nil
+}
+
 func rollbackMoves(paths []movedPath, cause error) error {
 	for index := len(paths) - 1; index >= 0; index-- {
 		path := paths[index]
@@ -399,14 +416,10 @@ func rollbackMoves(paths []movedPath, cause error) error {
 }
 
 func (s *Service) UndoDelete(ctx context.Context, token string) (DeleteResult, error) {
-	s.scanMu.Lock()
-	defer s.scanMu.Unlock()
-	select {
-	case s.loadGate <- struct{}{}:
-		defer func() { <-s.loadGate }()
-	case <-ctx.Done():
-		return DeleteResult{}, ctx.Err()
+	if err := s.lockLoadGate(ctx); err != nil {
+		return DeleteResult{}, err
 	}
+	defer s.unlockLoadGate()
 	s.mu.Lock()
 	receipt := s.undo[token]
 	s.mu.Unlock()
@@ -460,17 +473,14 @@ func (s *Service) UndoDelete(ctx context.Context, token string) (DeleteResult, e
 		if revision != receipt.revision {
 			return result, fmt.Errorf("备份文件已被外部修改，拒绝自动恢复")
 		}
-		restored := []movedPath{}
+		undoPaths := make([]movedPath, 0, len(receipt.Paths))
 		for _, path := range receipt.Paths {
-			if err := ctx.Err(); err != nil {
-				result.Committed = len(restored) > 0
-				return result, rollbackMoves(restored, err)
-			}
-			if err := moveExclusive(path.To, path.From); err != nil {
-				result.Committed = len(restored) > 0
-				return result, rollbackMoves(restored, err)
-			}
-			restored = append(restored, movedPath{From: path.To, To: path.From})
+			undoPaths = append(undoPaths, movedPath{From: path.To, To: path.From})
+		}
+		restored, err := movePaths(ctx, undoPaths)
+		if err != nil {
+			result.Committed = restored
+			return result, err
 		}
 	}
 	s.mu.Lock()

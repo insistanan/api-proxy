@@ -191,7 +191,7 @@ function createSkillsView(sources: SkillsViewSources) {
     const keys =
       managedAgents.value.length > 0
         ? managedAgents.value
-        : ['agents', 'claude-code', 'codex', 'opencode', 'pi', 'cursor']
+        : Object.keys(AGENT_SHORT_LABELS)
     return keys.map(key => ({
       key,
       label: AGENT_SHORT_LABELS[key] || locations.value.find(item => item.key === key)?.agent || key
@@ -223,9 +223,8 @@ interface SkillBatchDeps {
   write: SkillWriter
 }
 
-// 选择按 Skill 名聚合，分组由同名副本共享。
+// 选择按 Skill 名聚合：同名 Skill 的分组是项目级共享元数据，跨目录副本视为同一条。
 function createSkillBatchOps({ skills, visibleSkills, write }: SkillBatchDeps) {
-  // 选择按 Skill 名聚合：同名 Skill 的分组是项目级共享元数据，跨目录副本视为同一条。
   const selectedNames = ref<Set<string>>(new Set())
   const groupDialog = ref(false)
   const groupInput = ref('')

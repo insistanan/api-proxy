@@ -17,7 +17,7 @@
         >
           同步内置（{{ settings.builtinUpdateCount }}）
         </UiButton>
-        <UiButton color="primary" variant="tonal" prepend-icon="mdi-plus" :disabled="catalogBusy" @click="openCreateForm">新增模型</UiButton>
+        <UiButton color="primary" variant="tonal" prepend-icon="mdi-plus" :disabled="catalogBusy" @click="openModelForm()">新增模型</UiButton>
       </div>
     </div>
     <hr class="border-0 border-t border-border" />
@@ -73,13 +73,13 @@
               v-model="defaultFastMode"
               label="Fast 模式"
               :hint="defaultFastHint"
-              :disabled="defaultFastDisabled"
+              :disabled="defaultModeDisabled"
             />
             <UiSwitch
               v-model="defaultPersistentMode"
               label="Persistent 模式"
               :hint="defaultPersistentHint"
-              :disabled="defaultPersistentDisabled"
+              :disabled="defaultModeDisabled"
             />
           </div>
         </div>
@@ -182,7 +182,7 @@
                   :disabled="catalogBusy"
                   @click="resetBuiltin(model)"
                 />
-                <UiButton icon="mdi-pencil" size="small" variant="text" title="编辑" :disabled="catalogBusy" @click="openEditForm(model)" />
+                <UiButton icon="mdi-pencil" size="small" variant="text" title="编辑" :disabled="catalogBusy" @click="openModelForm(model)" />
                 <UiButton
                   v-if="!model.builtin"
                   icon="mdi-delete"
@@ -404,8 +404,7 @@ const effortOptions = computed(() => [
 
 const defaultFastSupported = computed(() => !!selectedDefaultModel.value?.supportsFast)
 const defaultPersistentSupported = computed(() => !!selectedDefaultModel.value?.supportsPersistent)
-const defaultFastDisabled = computed(() => catalogBusy.value || !defaultModel.value)
-const defaultPersistentDisabled = computed(() => catalogBusy.value || !defaultModel.value)
+const defaultModeDisabled = computed(() => catalogBusy.value || !defaultModel.value)
 const defaultFastHint = computed(() => {
   if (!defaultModel.value) return ''
   if (defaultFastMode.value && !defaultFastSupported.value) return '保存时同步为该模型启用 Fast'
@@ -514,8 +513,6 @@ function openModelForm(model?: CodexCatalogModel) {
   })
   rememberModel()
 }
-const openCreateForm = () => openModelForm()
-const openEditForm = (model: CodexCatalogModel) => openModelForm(model)
 
 const closeForm = () => {
   form.visible = false

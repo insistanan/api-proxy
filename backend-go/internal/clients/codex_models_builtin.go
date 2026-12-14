@@ -82,7 +82,7 @@ func (b *codexBuiltinCatalog) persistentMessages() map[string]json.RawMessage {
 		extracted := map[string]json.RawMessage{}
 		for _, key := range []string{"persistent_instructions", "persistent_turn_budget"} {
 			raw, ok := wrapper.ModelMessages[key]
-			if ok && len(bytes.TrimSpace(raw)) > 0 && !bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+			if ok && codexJSONHasValue(raw) {
 				extracted[key] = append(json.RawMessage(nil), raw...)
 			}
 		}

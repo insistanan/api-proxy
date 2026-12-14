@@ -135,56 +135,7 @@ func (s *Service) listDSH(ctx context.Context, profile string, discover bool) (L
 		return listing, fmt.Errorf("profile dependencies 必须为对象")
 	}
 	dependencies.ForEach(func(name, version gjson.Result) bool {
-		entry := Entry{ID: name.String(), Name: name.String(), Version: version.String(), Scope: profile, Installed: true, Enabled: selected[name.String()], Manageable: profile != "desktop" && !dshProtected(name.String()), Removable: profile != "desktop" && !dshProtected(name.String()), Updateable: false, Revision: listing.Revision}
-		if !npmName.MatchString(entry.Name) {
-			entry.Manageable = false
-			entry.Removable = false
-			entry.Reason = "profile 包名无效"
-			listing.Installed = append(listing.Installed, entry)
-			return true
-		}
-		packagePath := filepath.Join(filepath.Dir(path), "node_modules", filepath.FromSlash(name.String()), "package.json")
-		packageRaw, readErr := os.ReadFile(packagePath)
-		if readErr != nil {
-			entry.Manageable = false
-			entry.Removable = false
-			entry.Reason = "依赖已登记，但无法读取实际安装包: " + readErr.Error()
-		} else if !gjson.ValidBytes(packageRaw) {
-			entry.Manageable = false
-			entry.Removable = false
-			entry.Reason = "安装包 package.json 无效"
-		} else {
-			pkg := gjson.ParseBytes(packageRaw)
-			entry.Version = pkg.Get("version").String()
-			entry.Description = pkg.Get("description").String()
-			if !pkg.Get("dsh.bundle.patch").Exists() {
-				entry.Manageable = false
-				entry.Removable = false
-				entry.Reason = "此包是依赖，不是可选择的 DSH 组合包"
-			} else {
-				protected, inspectErr := dshBundleProtection(filepath.Dir(packagePath), pkg)
-				if inspectErr != nil {
-					entry.Manageable = false
-					entry.Removable = false
-					entry.Reason = "无法核验组合包贡献: " + inspectErr.Error()
-				} else if protected {
-					entry.Manageable = false
-					entry.Removable = false
-					entry.Reason = "此组合包提供原生管理组件，仅展示状态"
-				}
-				if reason := dshPlatformReason(pkg); reason != "" && !entry.Enabled {
-					entry.Manageable = false
-					entry.Reason = reason
-				}
-			}
-		}
-		if dshProtected(entry.ID) {
-			entry.Reason = "原生管理基础组合包，仅展示状态"
-		}
-		if profile == "desktop" {
-			entry.Reason = "desktop 由 DSH Desktop 自带载体管理，普通 CLI 不支持"
-		}
-		listing.Installed = append(listing.Installed, entry)
+		listing.Installed = append(listing.Installed, buildDSHInstalledEntry(profile, filepath.Dir(path), name.String(), version.String(), selected, listing.Revision))
 		return true
 	})
 	sort.Slice(listing.Installed, func(i, j int) bool { return listing.Installed[i].Name < listing.Installed[j].Name })
@@ -236,6 +187,62 @@ func (s *Service) listDSH(ctx context.Context, profile string, discover bool) (L
 	}
 	listing.Notices = append(listing.Notices, "DSH 不内置市场索引。可在发现页安装指定版本，也可替换已安装版本；保留已有停用选择。已选中表示加载配置，实际加载、版本兼容性及失败恢复由 DSH 判定。")
 	return listing, nil
+}
+
+func buildDSHInstalledEntry(profile, profileDir, name, version string, selected map[string]bool, revision string) Entry {
+	entry := Entry{
+		ID: name, Name: name, Version: version, Scope: profile, Installed: true, Enabled: selected[name],
+		Manageable: profile != "desktop" && !dshProtected(name), Removable: profile != "desktop" && !dshProtected(name),
+		Updateable: false, Revision: revision,
+	}
+	if !npmName.MatchString(entry.Name) {
+		entry.Manageable = false
+		entry.Removable = false
+		entry.Reason = "profile 包名无效"
+		return entry
+	}
+	packagePath := filepath.Join(profileDir, "node_modules", filepath.FromSlash(name), "package.json")
+	packageRaw, readErr := os.ReadFile(packagePath)
+	if readErr != nil {
+		entry.Manageable = false
+		entry.Removable = false
+		entry.Reason = "依赖已登记，但无法读取实际安装包: " + readErr.Error()
+	} else if !gjson.ValidBytes(packageRaw) {
+		entry.Manageable = false
+		entry.Removable = false
+		entry.Reason = "安装包 package.json 无效"
+	} else {
+		pkg := gjson.ParseBytes(packageRaw)
+		entry.Version = pkg.Get("version").String()
+		entry.Description = pkg.Get("description").String()
+		if !pkg.Get("dsh.bundle.patch").Exists() {
+			entry.Manageable = false
+			entry.Removable = false
+			entry.Reason = "此包是依赖，不是可选择的 DSH 组合包"
+		} else {
+			protected, inspectErr := dshBundleProtection(filepath.Dir(packagePath), pkg)
+			if inspectErr != nil {
+				entry.Manageable = false
+				entry.Removable = false
+				entry.Reason = "无法核验组合包贡献: " + inspectErr.Error()
+			} else if protected {
+				entry.Manageable = false
+				entry.Removable = false
+				entry.Reason = "此组合包提供原生管理组件，仅展示状态"
+			}
+			if reason := dshPlatformReason(pkg); reason != "" && !entry.Enabled {
+				entry.Manageable = false
+				entry.Reason = reason
+			}
+		}
+	}
+	if dshProtected(entry.ID) {
+		entry.Reason = "原生管理基础组合包，仅展示状态"
+	}
+	if profile == "desktop" {
+		entry.Reason = "desktop 由 DSH Desktop 自带载体管理，普通 CLI 不支持"
+	}
+	return entry
 }
 
 // dshIndex 是 DSH 市场索引（format 1）。

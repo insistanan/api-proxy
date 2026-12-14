@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"insistanan/api-proxy/internal/protocol/codec"
 	"io"
-	"reflect"
 	"sort"
 	"strings"
 	"sync"
@@ -139,73 +138,14 @@ func commandGateRejection(match sensitive.CommandMatch, commandHash string, verd
 	}
 }
 
-func (h *contentSafetyPostResponseHook) storeDisabledSnapshot(settings config.ContentSafetyConfig, rev uint64) {
-	if rev == 0 {
-		return
-	}
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if cur := h.snapshot.Load(); cur != nil && cur.revision >= rev {
-		return
-	}
-	h.snapshot.Store(&dangerousCmdSnapshot{revision: rev, settings: settings})
-}
-
 func (h *contentSafetyPostResponseHook) currentSnapshot(requestSettings *config.ContentSafetyConfig, requestRevision uint64) (*dangerousCmdSnapshot, error) {
 	if h.cfgManager == nil {
 		return nil, fmt.Errorf("响应安全 Hook 未绑定配置管理器")
 	}
-	if requestSettings == nil {
-		if rev := h.cfgManager.ContentSafetyRevision(); rev > 0 {
-			if cur := h.snapshot.Load(); cur != nil && cur.revision == rev {
-				return cur, nil
-			}
-		}
-	} else if requestRevision > 0 {
-		if cur := h.snapshot.Load(); cur != nil && cur.revision == requestRevision {
-			return cur, nil
-		}
-	}
-	var (
-		settings config.ContentSafetyConfig
-		rev      uint64
-	)
-	if requestSettings != nil {
-		settings = *requestSettings
-		rev = requestRevision
-	} else {
-		settings, rev = h.cfgManager.GetContentSafetySnapshot()
-	}
-	if !settings.Enabled {
-		disabled := &dangerousCmdSnapshot{revision: rev, settings: settings}
-		if rev > 0 {
-			h.storeDisabledSnapshot(settings, rev)
-		}
-		return disabled, nil
-	}
-	current := h.snapshot.Load()
-	if current != nil && ((rev > 0 && current.revision == rev) || (rev == 0 && reflect.DeepEqual(current.settings, settings))) {
-		return current, nil
-	}
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	current = h.snapshot.Load()
-	if current != nil && ((rev > 0 && current.revision == rev) || (rev == 0 && reflect.DeepEqual(current.settings, settings))) {
-		return current, nil
-	}
-	detector, err := sensitive.NewCmdDetector(settings.DangerousCmd)
-	if err != nil {
-		return nil, fmt.Errorf("初始化危险命令检测器失败: %w", err)
-	}
-	credential, err := sensitive.NewCredentialDetector(settings.Credential)
-	if err != nil {
-		return nil, fmt.Errorf("初始化响应凭据检测器失败: %w", err)
-	}
-	next := &dangerousCmdSnapshot{revision: rev, settings: settings, allow: buildAllowlistIndex(settings), detector: detector, credential: credential}
-	if current == nil || rev == 0 || rev >= current.revision {
-		h.snapshot.Store(next)
-	}
-	return next, nil
+	return cachedSnapshot(requestSettings, requestRevision, h.cfgManager, &h.snapshot, &h.mu, snapshotAccessor[dangerousCmdSnapshot]{
+		revision: func(s *dangerousCmdSnapshot) uint64 { return s.revision },
+		settings: func(s *dangerousCmdSnapshot) config.ContentSafetyConfig { return s.settings },
+	}, buildDangerousCmdSnapshot)
 }
 
 func decodeJSONValue(body []byte) (interface{}, bool) {
