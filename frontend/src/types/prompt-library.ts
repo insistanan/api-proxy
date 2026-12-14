@@ -32,6 +32,17 @@ export interface PromptChain extends PromptChainInput {
   updatedAt: number
 }
 
+export interface ChainDraftRef {
+  id: string
+  updatedAt: number
+}
+
+export interface ChainDraft extends ChainDraftRef {
+  chainId: string
+  baseRevision: number
+  graph: PromptChainInput
+}
+
 export interface PromptImportResult {
   entries: PromptSnippet[]
   added: number

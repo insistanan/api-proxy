@@ -56,12 +56,43 @@ func ApplyDisguisedIdentity(headers http.Header, body []byte, identityKind, body
 	return body
 }
 
+// SetClaudeFastBeta 仅增删 Fast 能力，保留其他 beta 声明和客户端身份。
+func SetClaudeFastBeta(headers http.Header, enabled bool) {
+	const beta = "fast-mode-2026-02-01"
+	var flags []string
+	found := false
+	for _, line := range headers.Values("Anthropic-Beta") {
+		for _, flag := range strings.Split(line, ",") {
+			flag = strings.TrimSpace(flag)
+			if strings.EqualFold(flag, beta) {
+				found = true
+			} else if flag != "" {
+				flags = append(flags, flag)
+			}
+		}
+	}
+	if enabled {
+		flags = append(flags, beta)
+	} else if !found {
+		return
+	}
+	if len(flags) == 0 {
+		headers.Del("Anthropic-Beta")
+	} else {
+		headers.Set("Anthropic-Beta", strings.Join(flags, ","))
+	}
+}
+
 // PrepareTargetIdentity 清除与目标协议不匹配的能力、身份和账号头。
 // identityKind 非空时表示显式选择的伪装身份：对应身份的头组在任意协议上保留，
 // 即使与 protocol 不同（跨协议伪装）；为空时保持按协议匹配的历史行为。
 func PrepareTargetIdentity(headers http.Header, protocol string, compatibility bool, identityKind string) {
 	for name := range headers {
 		lower := strings.ToLower(name)
+		// Messages 的能力声明属于目标协议，切换客户端身份时仍需保留。
+		if protocol == "claude" && lower == "anthropic-beta" {
+			continue
+		}
 		claudeHeader := strings.HasPrefix(lower, "x-claude-code-") || strings.HasPrefix(lower, "x-stainless-") || strings.HasPrefix(lower, "anthropic-") || lower == "x-app"
 		codexHeader := strings.HasPrefix(lower, "x-codex-") || lower == "originator" || lower == "version" || lower == "session_id" || lower == "openai-beta"
 		antigravityHeader := strings.HasPrefix(lower, "x-antigravity-")
@@ -88,6 +119,10 @@ func PrepareTargetIdentity(headers http.Header, protocol string, compatibility b
 			openCodeHeader) {
 			headers.Del(name)
 		}
+	}
+	if protocol != "claude" && identityKind == IdentityKindClaude {
+		// 跨协议保留 Claude Code 身份，但 Fast 声明仅适用于 Messages。
+		SetClaudeFastBeta(headers, false)
 	}
 	if !compatibility {
 		headers.Set("User-Agent", "api-proxy")

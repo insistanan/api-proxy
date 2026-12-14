@@ -9,7 +9,7 @@ import (
 )
 
 // ApplyChannelExtraParams 把渠道自定义参数写入最终上游请求体。
-// 调用点必须在模型映射、协议转换、思考覆盖等所有改写之后，渠道值覆盖客户端同名字段。
+// 模型映射、协议转换与思考强度覆盖之后生效，强制推理模式仍可覆盖对应字段。
 // 参数名是上游协议自己的字段路径；无法写入时显式报错，不跳过。
 func ApplyChannelExtraParams(body []byte, source conversion.ConversionSource) ([]byte, error) {
 	upstream := conversion.ConversionOptionsOf(source)
@@ -82,6 +82,8 @@ func applyChannelExtraParams(editor *channelRequestEditor, upstream *conversion.
 			}
 		}
 	}
+	followPersistent := upstream.ServiceType == "responses" && (upstream.PersistentMode == "" || upstream.PersistentMode == "inherit")
+	hadPersistent := followPersistent && editor.get(persistentPath).IsObject()
 	var keysSummary string
 	if len(params) == 1 {
 		item := params[0]
@@ -101,6 +103,11 @@ func applyChannelExtraParams(editor *channelRequestEditor, upstream *conversion.
 			sb.WriteString(item.Key)
 		}
 		keysSummary = sb.String()
+	}
+	if followPersistent {
+		if err := reconcileExtraReasoning(editor, params, hadPersistent); err != nil {
+			return err
+		}
 	}
 	log.Printf("[ExtraParams] 渠道 %s 已覆盖请求参数: %s", upstream.Name, keysSummary)
 	return nil

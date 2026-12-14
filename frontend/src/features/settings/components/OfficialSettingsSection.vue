@@ -17,7 +17,10 @@
         <UiInput v-model="draft.key" label="代理访问密钥" :readonly="draft.local" type="password" autocomplete="new-password" :password-toggle="!draft.local" :placeholder="draft.hasKey ? draft.local ? '使用本机代理 Key' : '已保存，留空不更换' : '未配置代理 Key'" />
       </div>
       <div v-if="image" class="mt-5 grid gap-4 md:grid-cols-2">
-        <UiSelect :model-value="draft.model" label="默认图片模型" :items="models" searchable editable placeholder="请选择或输入模型" @update:model-value="draft.model = $event ?? ''" />
+        <div class="min-w-0">
+          <UiSelect :model-value="draft.model" label="默认图片模型" :items="models" :loading="suggestionsLoading" searchable editable placeholder="请选择或输入模型" @update:model-value="draft.model = $event ?? ''" />
+          <p v-if="suggestionsError" class="mt-1 text-xs text-warning" role="status">读取模型建议失败：{{ suggestionsError }}</p>
+        </div>
         <UiInput v-model="draft.download_proxy" label="图片下载代理" placeholder="留空直接下载" />
         <UiSelect :model-value="draft.size" label="图片尺寸" :items="['auto','1K','2K','4K','1024x1024','1536x1024','1024x1536']" searchable editable clearable placeholder="默认尺寸或输入宽x高" @update:model-value="draft.size = $event ?? ''" />
         <UiSelect v-model="draft.quality" label="图片质量" :items="qualities" item-value="value" item-title="title" />
@@ -44,7 +47,8 @@ import ResearchPreferences from '@/features/settings/components/ResearchPreferen
 import type { useOfficialSettings } from '@/features/settings/composables/useOfficialSettings'
 
 const props = defineProps<{ editor: ReturnType<typeof useOfficialSettings>; title: string; saving: boolean }>()
-const { id, loading, draft, local, sources, notice, checking, check, models, load, changeConnection, save, dirty } = props.editor
+const { id, loading, draft, local, sources, notice, checking, check, load, changeConnection, save, dirty } = props.editor
+const { models, suggestionsLoading, suggestionsError } = props.editor
 const image = id === 'generate-image'
 const legacyInput = ref<HTMLInputElement>()
 const qualities = [{ title: '自动', value: '' }, { title: '低', value: 'low' }, { title: '中', value: 'medium' }, { title: '高', value: 'high' }]

@@ -73,6 +73,26 @@ describe('渠道编辑器草稿与提交', () => {
     expect(editor.form.streamMode).toBe('inherit')
   })
 
+  it('按转换后的上游保存模式，切换协议不沿用另一家的付费设置', () => {
+    const editor = useChannelEditor('messages')
+    editor.loadChannelData({ ...source, serviceType: 'responses', gptFastMode: 'off', persistentMode: 'on' })
+    expect(editor.buildPayload(true)).toMatchObject({ gptFastMode: 'off', persistentMode: 'on', reasoningEffort: 'high' })
+    expect(editor.buildPayload(true)).not.toHaveProperty('claudeFastMode')
+    editor.form.serviceType = 'claude'
+    expect(editor.form.claudeFastMode).toBe('inherit')
+    editor.form.claudeFastMode = 'on'
+    const claude = editor.buildPayload(true)
+    expect(claude.claudeFastMode).toBe('on')
+    expect(claude).not.toHaveProperty('gptFastMode')
+    expect(claude).not.toHaveProperty('persistentMode')
+    editor.form.serviceType = 'openai'
+    expect(editor.buildPayload(true)).not.toHaveProperty('claudeFastMode')
+    const images = useChannelEditor('images')
+    images.loadChannelData({ ...source, serviceType: 'responses', gptFastMode: 'on', persistentMode: 'on' })
+    expect(images.buildPayload(true)).not.toHaveProperty('gptFastMode')
+    expect(images.buildPayload(true)).not.toHaveProperty('persistentMode')
+  })
+
   it.each(['images', 'embeddings', 'decisions'] as const)('%s 不携带对话流式模式', protocol => {
     const editor = useChannelEditor(protocol)
     editor.loadChannelData({ ...source, streamMode: 'stream' })

@@ -42,12 +42,17 @@ type Chain struct {
 
 var nodeID = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
 
-func (input *ChainInput) validate() error {
-	input.Name = strings.TrimSpace(input.Name)
-	if input.Name == "" || utf8.RuneCountInString(input.Name) > 200 || strings.ContainsAny(input.Name, "\r\n\x00") {
+func (input *ChainInput) validate(draft bool) error {
+	if !draft {
+		input.Name = strings.TrimSpace(input.Name)
+	}
+	if (!draft && input.Name == "") || utf8.RuneCountInString(input.Name) > 200 || strings.ContainsAny(input.Name, "\r\n\x00") {
 		return fmt.Errorf("%w: 模板名称须为 1–200 个字符且不能含换行或空字符", ErrInvalid)
 	}
-	if len(input.Nodes) == 0 || len(input.Nodes) > 200 || len(input.Edges) > 1000 {
+	if input.Nodes == nil && draft {
+		input.Nodes = []ChainNode{}
+	}
+	if (!draft && len(input.Nodes) == 0) || len(input.Nodes) > 200 || len(input.Edges) > 1000 {
 		return fmt.Errorf("%w: 每个模板须有 1–200 个节点，最多 1000 条连线", ErrInvalid)
 	}
 	ids := make(map[string]bool, len(input.Nodes))
@@ -59,7 +64,7 @@ func (input *ChainInput) validate() error {
 		if utf8.RuneCountInString(n.Title) > 200 || strings.ContainsAny(n.Title, "\r\n\x00") {
 			return fmt.Errorf("%w: 节点 %d 的标题不能超过 200 个字符或包含换行、空字符", ErrInvalid, i+1)
 		}
-		if strings.TrimSpace(n.Content) == "" || len(n.Content) > MaxContentBytes || strings.ContainsRune(n.Content, 0) {
+		if (!draft && strings.TrimSpace(n.Content) == "") || len(n.Content) > MaxContentBytes || strings.ContainsRune(n.Content, 0) {
 			return fmt.Errorf("%w: 节点 %d 的内容不能为空、包含空字符或超过 64 KiB", ErrInvalid, i+1)
 		}
 	}
@@ -105,8 +110,8 @@ func checkChain(ctx context.Context, tx *sql.Tx, id string, revision int64) erro
 	return nil
 }
 
-func (s *Store) SaveChain(ctx context.Context, id string, revision int64, input ChainInput) (Chain, error) {
-	if err := input.validate(); err != nil {
+func (s *Store) SaveChain(ctx context.Context, id string, revision int64, input ChainInput, draft *ChainDraftRef) (Chain, error) {
+	if err := input.validate(false); err != nil {
 		return Chain{}, err
 	}
 	graph, err := json.Marshal(input)
@@ -114,6 +119,9 @@ func (s *Store) SaveChain(ctx context.Context, id string, revision int64, input 
 		return Chain{}, err
 	}
 	return sqlitedb.TxResult(ctx, s.db, nil, "PromptLibrary", func(tx *sql.Tx) (Chain, error) {
+		if err := clearChainDraft(ctx, tx, draft, id); err != nil {
+			return Chain{}, err
+		}
 		entry := Chain{ChainInput: input, ID: id, UpdatedAt: time.Now().UnixMilli()}
 		if id == "" {
 			entry.ID = rand.Text()
@@ -129,9 +137,12 @@ func (s *Store) SaveChain(ctx context.Context, id string, revision int64, input 
 	})
 }
 
-func (s *Store) DeleteChain(ctx context.Context, id string, revision int64) error {
+func (s *Store) DeleteChain(ctx context.Context, id string, revision int64, draft *ChainDraftRef) error {
 	return sqlitedb.WithWriteTx(ctx, s.db, "PromptLibrary", func(tx *sql.Tx) error {
 		if err := checkChain(ctx, tx, id, revision); err != nil {
+			return err
+		}
+		if err := clearChainDraft(ctx, tx, draft, id); err != nil {
 			return err
 		}
 		_, err := tx.ExecContext(ctx, "DELETE FROM prompt_chains WHERE id=?", id)

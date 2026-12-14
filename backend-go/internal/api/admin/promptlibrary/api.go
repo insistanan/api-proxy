@@ -17,6 +17,11 @@ type promptEdit struct {
 	UpdatedAt int64 `json:"updatedAt"`
 }
 
+type chainEdit struct {
+	domain.Chain
+	Draft *domain.ChainDraftRef `json:"draft"`
+}
+
 type promptImport struct {
 	Prompts []domain.Input `json:"prompts"`
 }
@@ -32,13 +37,33 @@ func Register(group *gin.RouterGroup, store *domain.Store) {
 	routes.GET("", common.JSONQuery(store.List, respondError))
 	chains := routes.Group("/chains")
 	chains.GET("", common.JSONQuery(store.ListChains, respondError))
-	chains.POST("", common.JSONBody(201, bind, func(c *gin.Context, req domain.ChainInput) (domain.Chain, error) {
-		return store.SaveChain(c.Request.Context(), "", 0, req)
+	chains.POST("", common.JSONBody(201, bind, func(c *gin.Context, req chainEdit) (domain.Chain, error) {
+		return store.SaveChain(c.Request.Context(), "", 0, req.ChainInput, req.Draft)
 	}, respondError))
-	chains.PUT("/:id", common.JSONBody(200, bind, func(c *gin.Context, req domain.Chain) (domain.Chain, error) {
-		return store.SaveChain(c.Request.Context(), c.Param("id"), req.UpdatedAt, req.ChainInput)
+	chains.PUT("/:id", common.JSONBody(200, bind, func(c *gin.Context, req chainEdit) (domain.Chain, error) {
+		return store.SaveChain(c.Request.Context(), c.Param("id"), req.UpdatedAt, req.ChainInput, req.Draft)
 	}, respondError))
-	chains.DELETE("/:id", deleteWithRevision(store.DeleteChain))
+	chains.DELETE("/:id", common.JSONHandler(204, func(c *gin.Context) (any, error) {
+		revision, err := strconv.ParseInt(c.Query("updatedAt"), 10, 64)
+		if err != nil || revision <= 0 {
+			return nil, domain.ErrInvalid
+		}
+		var draft *domain.ChainDraftRef
+		if id := c.Query("draftId"); id != "" {
+			stamp, err := strconv.ParseInt(c.Query("draftUpdatedAt"), 10, 64)
+			if err != nil || stamp <= 0 {
+				return nil, domain.ErrInvalid
+			}
+			draft = &domain.ChainDraftRef{ID: id, UpdatedAt: stamp}
+		}
+		return nil, store.DeleteChain(c.Request.Context(), c.Param("id"), revision, draft)
+	}, respondError))
+	drafts := routes.Group("/chain-drafts")
+	drafts.GET("", common.JSONQuery(store.ListChainDrafts, respondError))
+	drafts.PUT("", common.JSONBody(200, bind, func(c *gin.Context, req domain.ChainDraft) (domain.ChainDraftRef, error) {
+		return store.SaveChainDraft(c.Request.Context(), req)
+	}, respondError))
+	drafts.DELETE("/:id", deleteWithRevision(store.DeleteChainDraft))
 	routes.POST("", common.JSONBody(201, bind, func(c *gin.Context, req domain.Input) (domain.Entry, error) {
 		return store.Create(c.Request.Context(), req)
 	}, respondError))

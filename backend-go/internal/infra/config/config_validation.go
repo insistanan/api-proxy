@@ -138,6 +138,9 @@ func validateChannelBasics(kind string, upstream *UpstreamConfig) error {
 }
 
 func validateChannelProtocol(kind string, upstream *UpstreamConfig) error {
+	if err := validateChannelInferenceModes(kind, upstream); err != nil {
+		return err
+	}
 	if err := validateChannelStreamMode(kind, upstream); err != nil {
 		return err
 	}

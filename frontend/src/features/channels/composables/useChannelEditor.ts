@@ -62,6 +62,9 @@ function defaultProtocolForm(channelType: ApiTab) {
     reasoningOutputMode: 'preserve' as 'preserve' | 'hide',
     reasoningEffort: 'inherit' as NonNullable<Channel['reasoningEffort']>,
     streamMode: 'inherit' as NonNullable<Channel['streamMode']>,
+    gptFastMode: 'inherit' as NonNullable<Channel['gptFastMode']>,
+    claudeFastMode: 'inherit' as NonNullable<Channel['claudeFastMode']>,
+    persistentMode: 'inherit' as NonNullable<Channel['persistentMode']>,
     parseEmbeddedReasoning: false,
     defaultModel: '',
     responsesModel: '',
@@ -229,6 +232,9 @@ export function buildChannelPayload(
     reasoningOutputMode: form.reasoningOutputMode,
     reasoningEffort: supportsConversationFeatures ? form.reasoningEffort : 'inherit',
     ...(supportsConversationFeatures ? { streamMode: form.streamMode } : {}),
+    ...(supportsConversationFeatures && form.serviceType === 'responses'
+      ? { gptFastMode: form.gptFastMode, persistentMode: form.persistentMode } : {}),
+    ...(supportsConversationFeatures && form.serviceType === 'claude' ? { claudeFastMode: form.claudeFastMode } : {}),
     parseEmbeddedReasoning: form.parseEmbeddedReasoning,
     description: form.description.trim(),
     apiKeys: form.apiKeys.filter(key => key.trim()),
@@ -308,6 +314,10 @@ export function useChannelEditor(channelType: MaybeRefOrGetter<ApiTab>) {
     form.reasoningOutputMode = channel.reasoningOutputMode || 'preserve'
     form.reasoningEffort = supportsConversationFeatures ? channel.reasoningEffort || 'inherit' : 'inherit'
     form.streamMode = supportsConversationFeatures ? channel.streamMode || 'inherit' : 'inherit'
+    const upstream = supportsConversationFeatures ? form.serviceType : ''
+    form.gptFastMode = upstream === 'responses' ? channel.gptFastMode || 'inherit' : 'inherit'
+    form.persistentMode = upstream === 'responses' ? channel.persistentMode || 'inherit' : 'inherit'
+    form.claudeFastMode = upstream === 'claude' ? channel.claudeFastMode || 'inherit' : 'inherit'
     form.parseEmbeddedReasoning = !!channel.parseEmbeddedReasoning
     form.description = channel.description || ''
     form.apiKeys = [...channel.apiKeys]

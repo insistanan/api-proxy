@@ -16,7 +16,7 @@ func (u *UpstreamConfig) ConversionOptions() *conversion.ConversionOptions {
 		RequireReasoningContent: u.RequireReasoningContent, ParseEmbeddedReasoning: u.ParseEmbeddedReasoning,
 		EnablePreviousResponseID: u.EnablePreviousResponseID,
 		StripThoughtSignature:    u.StripThoughtSignature, InjectDummyThoughtSignature: u.InjectDummyThoughtSignature,
-		ReasoningOutputMode: u.ReasoningOutputMode, ReasoningEffort: u.ReasoningEffort,
+		ReasoningOutputMode: u.ReasoningOutputMode, ReasoningEffort: u.ReasoningEffort, PersistentMode: u.PersistentMode,
 		ExtraParams:       u.ExtraParams,
 		ParsedExtraParams: u.parsedExtraParams,
 		Compatibility:     compatibility, ClientIdentity: identity,

@@ -58,7 +58,10 @@ func RegisterOfficial(api *gin.RouterGroup, service *clients.SkillsAPI, env *con
 		if err != nil {
 			return nil, err
 		}
-		return gin.H{"url": local.URL, "hasKey": local.Key != "", "models": local.Models, "researchDir": local.ResearchDir}, nil
+		return gin.H{
+			"url": local.URL, "hasKey": local.Key != "", "researchDir": local.ResearchDir,
+			"models": local.Models, "defaultImageModel": official.DefaultImageModel,
+		}, nil
 	}))
 	g.GET("/official/:id/settings", readOperation(func(c *gin.Context) (any, error) {
 		local, err := localDefaults(env, cfg)

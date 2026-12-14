@@ -99,6 +99,9 @@ type UpstreamVision struct {
 
 // UpstreamReasoning 思考输出、缓存注入与 Gemini 兼容配置。
 type UpstreamReasoning struct {
+	GPTFastMode                 string `json:"gptFastMode,omitempty"`
+	ClaudeFastMode              string `json:"claudeFastMode,omitempty"`
+	PersistentMode              string `json:"persistentMode,omitempty"`
 	InjectDummyThoughtSignature bool   `json:"injectDummyThoughtSignature,omitempty"` // 给空 thought_signature 注入 dummy 值
 	StripThoughtSignature       bool   `json:"stripThoughtSignature,omitempty"`       // 移除 thought_signature 字段
 	IncludeHistoryThinking      bool   `json:"includeHistoryThinking,omitempty"`      // 是否将历史 reasoning/thinking 回灌上游
@@ -192,6 +195,9 @@ type UpstreamUpdateVision struct {
 
 // UpstreamUpdateReasoning 是 UpstreamReasoning 的部分更新镜像。
 type UpstreamUpdateReasoning struct {
+	GPTFastMode                 *string `json:"gptFastMode"`
+	ClaudeFastMode              *string `json:"claudeFastMode"`
+	PersistentMode              *string `json:"persistentMode"`
 	InjectDummyThoughtSignature *bool   `json:"injectDummyThoughtSignature"`
 	StripThoughtSignature       *bool   `json:"stripThoughtSignature"`
 	IncludeHistoryThinking      *bool   `json:"includeHistoryThinking"`

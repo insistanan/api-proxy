@@ -29,7 +29,7 @@ type ConversionOptions struct {
 	IncludeHistoryThinking, DisablePromptCacheInjection, DisablePromptCacheKey bool
 	RequireReasoningContent, ParseEmbeddedReasoning, EnablePreviousResponseID  bool
 	StripThoughtSignature, InjectDummyThoughtSignature                         bool
-	ReasoningOutputMode, ReasoningEffort                                       string
+	ReasoningOutputMode, ReasoningEffort, PersistentMode                       string
 	ExtraParams                                                                map[string]string
 	ParsedExtraParams                                                          []ParsedExtraParam
 	Compatibility                                                              bool

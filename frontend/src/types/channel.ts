@@ -108,6 +108,9 @@ export interface Channel {
   extraParams?: Record<string, string> // Messages / Responses / Gemini / Chat 通用自定义上游参数，键为上游请求体点号路径，值为发送前再解析类型的文本
   imagesExtraParams?: Record<string, string> // Images 自定义上游参数，值为发送前再解析的文本
   streamMode?: 'inherit' | 'stream' | 'non_stream' // 对话上游响应方式；客户端交付方式保持原请求
+  gptFastMode?: 'inherit' | 'on' | 'off'
+  claudeFastMode?: 'inherit' | 'on' | 'off'
+  persistentMode?: 'inherit' | 'on' | 'off'
   imagesForceNonStream?: boolean // Images 强制上游非流式，回程仍按客户端要求返回 JSON 或 completed SSE
   imagesOutputFormat?: ImagesOutputFormat // 空值跟随请求，显式格式在两种上游协议中都生效
   imagesFrameCount?: number // GIF 帧数，零表示不覆盖

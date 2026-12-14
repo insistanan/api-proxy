@@ -1,5 +1,7 @@
-import { ref, type Ref } from 'vue'
+import { computed, ref, type Ref } from 'vue'
+import { settingsApi } from '@/api/settings'
 import { apiErrorText } from '@/shared/services/http'
+import { useLatestLoad } from '@/shared/composables/useLatestLoad'
 import { useDraftSnapshot } from '@/shared/composables/useDraftSnapshot'
 import { runWithBusy } from '@/shared/composables/runWithBusy'
 import { officialSettingsApi as api } from '@/api/officialSettings'
@@ -13,24 +15,46 @@ export function useOfficialSettings(id: OfficialId, saving: Ref<boolean>, reload
   const notice = ref<SettingsNotice>(null)
   const loading = ref(false)
   const checking = ref(false)
-  const models = ref<string[]>([])
+  const gatewayModels = ref<string[]>([])
+  const suggestedModels = ref<string[]>([])
+  const suggestionsLoading = ref(false)
+  const suggestionsError = ref('')
+  const suggestions = useLatestLoad(suggestionsLoading)
+  const models = computed(() => [...new Set([...suggestedModels.value, ...gatewayModels.value])])
   const sources = ref<AvailableSource[]>()
   const { dirty, markSaved } = useDraftSnapshot(() => draft.value)
 
   function apply(data: OfficialSettings) {
     draft.value = data
     markSaved()
-    if (data.local) models.value = local.value!.models
   }
 
   async function load() {
+    if (id !== 'generate-image') return loadProfile()
+    suggestionsError.value = ''
+    await Promise.all([
+      loadProfile(),
+      suggestions.run(
+        signal => settingsApi.getModelSuggestions(signal),
+        entries => {
+          suggestedModels.value = entries.filter(entry => entry.protocols.includes('images')).map(entry => entry.name)
+        },
+        cause => {
+          suggestedModels.value = []
+          suggestionsError.value = apiErrorText(cause)
+        }
+      )
+    ])
+  }
+
+  async function loadProfile() {
     if (loading.value || (dirty.value && !reloadRequired.value)) return
     notice.value = null
     return runWithBusy(loading, async () => {
       const [defaults, data] = await Promise.all([api.defaults(), api.get(id)])
       local.value = defaults
       sources.value = undefined
-      models.value = []
+      gatewayModels.value = data.local ? defaults.models : []
       apply(data)
       if (id === 'web-research' && data.local && data.hasKey) await check()
     }, cause => {
@@ -52,11 +76,11 @@ export function useOfficialSettings(id: OfficialId, saving: Ref<boolean>, reload
     current.channels = []
     current.searchId = ''
     current.readId = ''
-    current.model = useLocal && defaults.models.length === 1 ? defaults.models[0] : ''
+    if (id === 'generate-image') current.model = defaults.defaultImageModel
     if (id === 'web-research' && useLocal && !current.saveDir?.trim() && defaults.researchDir) {
       current.saveDir = defaults.researchDir
     }
-    models.value = useLocal ? defaults.models : []
+    gatewayModels.value = useLocal ? defaults.models : []
     sources.value = undefined
     notice.value = null
   }
@@ -71,13 +95,12 @@ export function useOfficialSettings(id: OfficialId, saving: Ref<boolean>, reload
         sources.value = result.channels
       } else {
         if (!Array.isArray(result.models)) throw new Error('未返回可用的图片模型清单')
-        models.value = result.models
-        if (!draft.value.model && models.value.length === 1) draft.value.model = models.value[0]
+        gatewayModels.value = result.models
       }
       notice.value = { type: 'success', message: '已连接网关' }
     } catch (cause) {
       sources.value = undefined
-      models.value = []
+      gatewayModels.value = []
       notice.value = { type: 'error', message: apiErrorText(cause) }
     } finally {
       checking.value = false
@@ -95,5 +118,8 @@ export function useOfficialSettings(id: OfficialId, saving: Ref<boolean>, reload
     notice.value = { type: 'success', message: '技能设置已保存' }
   }, () => loading.value || checking.value || !dirty.value)
 
-  return { id, draft, local, models, sources, dirty, notice, loading, checking, load, save, changeConnection, check }
+  return {
+    id, draft, local, models, suggestionsLoading, suggestionsError, sources,
+    dirty, notice, loading, checking, load, save, changeConnection, check
+  }
 }

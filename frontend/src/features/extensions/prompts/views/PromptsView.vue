@@ -59,6 +59,7 @@
   </div>
 </template>
 <script setup lang="ts">
+import { useRoute, useRouter } from 'vue-router'
 import { useSearchReturn } from '@/shared/composables/useSearchReturn'
 import { computed, nextTick, defineAsyncComponent, onMounted, onScopeDispose, ref, watch } from 'vue'
 import ResourceToolbar from '@/shared/components/layout/ResourceToolbar.vue'
@@ -86,8 +87,12 @@ import AISearchPanel from '@/shared/components/ai/AISearchPanel.vue'
 import { aiApi } from '@/api/ai'
 
 const PromptChains = defineAsyncComponent(() => import('@/features/extensions/prompts/components/PromptChains.vue'))
-const tab = ref('library')
-const chainsOpened = ref(false)
+const route = useRoute(), router = useRouter()
+const tab = computed<string>({
+  get: () => route.query.tab === 'chains' ? 'chains' : 'library',
+  set: (value: string) => { void router.replace({ query: { ...route.query, tab: value === 'chains' ? value : undefined } }) }
+})
+const chainsOpened = ref(tab.value === 'chains')
 watch(tab, value => { if (value === 'chains') chainsOpened.value = true })
 
 const { store, search, tag, loading, error, batchError, busy, selection, tags, filtered: matched, selected, load, togglePin, remove, removeMany, updateTags } = usePromptLibrary()

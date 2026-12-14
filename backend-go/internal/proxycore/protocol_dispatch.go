@@ -212,6 +212,9 @@ func handleSingleChannelProxy(req singleChannelRequest, upstream *config.Upstrea
 			effort = "auto"
 		}
 		upstream.ReasoningEffort = effort
+		if upstream.ServiceType == "responses" {
+			upstream.PersistentMode = "off"
+		}
 	}
 
 	// 渠道级熔断检查（internal/orchestration/circuit）：非快捷测试且已熔断（Open）时直接拦截并返回 503 CIRCUIT_OPEN。

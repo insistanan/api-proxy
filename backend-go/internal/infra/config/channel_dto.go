@@ -11,6 +11,9 @@ type ChannelDTO struct {
 	EffectiveConcurrency        []EffectiveConcurrencyLimit  `json:"effectiveConcurrency"`
 	ClientIdentityMode          string                       `json:"clientIdentityMode"`
 	StreamMode                  string                       `json:"streamMode"`
+	GPTFastMode                 string                       `json:"gptFastMode"`
+	ClaudeFastMode              string                       `json:"claudeFastMode"`
+	PersistentMode              string                       `json:"persistentMode"`
 	ID                          string                       `json:"id"`
 	PoolID                      string                       `json:"poolId"`
 	Index                       int                          `json:"index"`
@@ -81,6 +84,7 @@ func ChannelToDTO(up *UpstreamConfig, index int) ChannelDTO {
 		CacheKeepalive: up.CacheKeepalive, CacheKeepalivePaused: up.CacheKeepalivePaused,
 		MaxConcurrency: up.MaxConcurrency, MaxBranchConcurrency: up.BranchConcurrencyLimit(),
 		EffectiveConcurrency: up.EffectiveConcurrency, ClientIdentityMode: up.ClientIdentityMode,
+		GPTFastMode: up.GPTFastMode, ClaudeFastMode: up.ClaudeFastMode, PersistentMode: up.PersistentMode,
 		StreamMode: up.StreamMode, ID: up.ID, PoolID: up.PoolID, Index: index, Name: up.Name,
 		ServiceType: up.ServiceType, BaseURL: up.BaseURL, BaseURLs: up.BaseURLs, UseFullURL: up.UseFullURL,
 		APIKeys: keys, APIKeyNames: up.APIKeyNames, DisabledBaseURLs: up.DisabledBaseURLs,

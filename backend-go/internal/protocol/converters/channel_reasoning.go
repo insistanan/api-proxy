@@ -104,6 +104,12 @@ func applyChannelReasoning(editor *channelRequestEditor, upstream *conversion.Co
 			}
 		}
 	}
+	// 渠道显式指定普通强度时，一并清除客户端持续思考所需的托管工具。
+	if upstream.ServiceType == "responses" && editor.get(persistentPath).Exists() {
+		if err := setPersistentMode(editor, false); err != nil {
+			return err
+		}
+	}
 	effort := upstream.ReasoningEffort
 	if effort == "auto" {
 		// 渠道自动与跟随请求不同：不发送请求级思考控制，使用模型默认。

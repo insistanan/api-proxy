@@ -12,6 +12,8 @@ import (
 	"strings"
 )
 
+const DefaultImageModel = "gpt-image-2"
+
 type Profile struct {
 	Local         bool     `json:"local"`
 	URL           string   `json:"url"`
@@ -71,11 +73,11 @@ func load(id string, local Local) (Profile, []byte, error) {
 			return Profile{}, nil, fmt.Errorf("读取技能连接: %w", err)
 		}
 	}
+	if id == "generate-image" && strings.TrimSpace(p.Model) == "" {
+		p.Model = DefaultImageModel
+	}
 	if p.Local {
 		p.URL, p.Key = local.URL, local.Key
-		if id == "generate-image" && p.Model == "" && len(local.Models) == 1 {
-			p.Model = local.Models[0]
-		}
 		if id == "web-research" && strings.TrimSpace(p.SaveDir) == "" && local.ResearchDir != "" {
 			p.SaveDir = local.ResearchDir
 		}

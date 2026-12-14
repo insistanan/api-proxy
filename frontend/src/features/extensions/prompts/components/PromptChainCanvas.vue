@@ -1,7 +1,7 @@
 <template>
   <div role="group" aria-label="节点操作" class="flex flex-wrap items-end gap-2">
     <UiSelect
-v-if="nodes.length" class="min-w-0 flex-[1_1_12rem]" label="定位节点" :items="nodeOptions"
+      v-if="nodes.length" class="min-w-0 flex-[1_1_12rem]" label="定位节点" :items="nodeOptions"
       :model-value="selectedNode?.id" :disabled="busy" @update:model-value="focusNode" />
     <UiButton size="small" variant="text" :disabled="busy || !selectedNode" @click="editOpen = true">编辑节点</UiButton>
     <UiButton v-if="selectedEdge" size="small" color="error" :disabled="busy" @click="unlink(selectedEdge.id)">删除连线</UiButton>
@@ -15,14 +15,15 @@ v-if="nodes.length" class="min-w-0 flex-[1_1_12rem]" label="定位节点" :items
   <div ref="panel" class="chain-canvas relative isolate overflow-hidden rounded-card border border-border bg-muted/25" :inert="busy">
     <ContextMenuRoot :modal="false">
       <ContextMenuTrigger
-as="div" class="size-full" :disabled="busy"
+        as="div" class="size-full" :disabled="busy"
         @contextmenu.capture="prepareMenu" @pointerdown.capture="prepareTouchMenu">
         <VueFlow
           v-model:nodes="nodes"
           v-model:edges="edges" :pro-options="{ hideAttribution: true }" fit-view
           :fit-view-options="fitOptions" :min-zoom="0.15" :max-zoom="2"
-          :delete-key-code="null" :connect-on-click="true" :is-valid-connection="canLink"
+          :delete-key-code="null" :connect-on-click="true" :connection-radius="25"
           :aria-label-config="labels" @connect="connect"
+          @connect-end="connectionEnded" @click-connect-end="connectionEnded"
         >
           <Background :gap="22" :size="1.1" />
           <Controls :show-interactive="false" :fit-view-options="fitOptions" />
@@ -31,12 +32,15 @@ as="div" class="size-full" :disabled="busy"
               class="w-72 rounded-lg border bg-(--surface) text-foreground shadow-sm transition-[border-color,box-shadow] focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/15"
               :class="selected ? 'border-primary ring-2 ring-primary/15' : 'border-border hover:border-primary/50'"
             >
-              <Handle type="target" :position="Position.Left" title="输入" aria-label="输入" />
+              <Handle
+                type="target" :position="Position.Left" :is-valid-connection="canLink"
+                title="输入 · 可接收多个上游节点" :aria-label="`节点 ${numbers.get(id)} 输入`"
+              />
               <header class="flex items-center gap-1 border-b border-border/80 px-2 py-1.5 text-muted-foreground">
                 <UiIcon icon="mdi-drag-vertical" :size="18" />
                 <span class="pr-1 text-xs font-semibold tabular-nums text-primary">{{ numbers.get(id) }}</span>
                 <input
-v-model="data.title" aria-label="节点标题" placeholder="标题（可选）" maxlength="200"
+                  v-model="data.title" aria-label="节点标题" placeholder="标题（可选）" maxlength="200"
                   class="nodrag min-w-0 flex-1 bg-transparent text-sm font-semibold text-foreground outline-none placeholder:font-normal placeholder:text-muted-foreground" />
                 <div class="nodrag flex">
                   <TooltipButton icon="mdi-content-copy" text="复制正文" aria-label="复制正文" :disabled="!data.content" @click="copyText(data.content, '正文已复制')" />
@@ -44,9 +48,12 @@ v-model="data.title" aria-label="节点标题" placeholder="标题（可选）" 
                 </div>
               </header>
               <textarea
-v-model="data.content" aria-label="节点内容" placeholder="提示词或预期产出" rows="5"
+                v-model="data.content" aria-label="节点内容" placeholder="提示词或预期产出" rows="5"
                 class="nodrag nowheel nopan block w-full resize-none bg-transparent px-4 py-3 text-sm leading-6 outline-none placeholder:text-muted-foreground" ></textarea>
-              <Handle type="source" :position="Position.Right" title="输出" aria-label="输出" />
+              <Handle
+                type="source" :position="Position.Right" :is-valid-connection="canLink"
+                title="输出 · 可连接多个下游节点" :aria-label="`节点 ${numbers.get(id)} 输出`"
+              />
             </article>
           </template>
         </VueFlow>
@@ -72,7 +79,7 @@ v-model="data.content" aria-label="节点内容" placeholder="提示词或预期
 <script setup lang="ts">
 import { computed, nextTick, ref, shallowRef } from 'vue'
 import { ContextMenuContent, ContextMenuItem, ContextMenuPortal, ContextMenuRoot, ContextMenuTrigger } from 'reka-ui'
-import { Background, Controls, Handle, Position, VueFlow, setupVueFlow, type Connection, type Edge } from '@xyflow/vue'
+import { Background, Controls, Handle, Position, VueFlow, setupVueFlow, type ConnectEndEvent, type Connection, type Edge } from '@xyflow/vue'
 import '@xyflow/vue/style.css'
 import AppDialog from '@/shared/components/overlay/AppDialog.vue'
 import UiInput from '@/shared/ui/field/Input.vue'
@@ -142,8 +149,19 @@ function prepareMenu(event: MouseEvent) {
   }
 }
 
+// 只在端口校验新连接。VueFlow 的全局校验还会收到已写入草稿的边。
 function canLink({ source, target }: Pick<Edge, 'source' | 'target'>) {
-  return source !== target && !edges.value.some(e => e.source === source && e.target === target)
+  return source !== target && numbers.value.has(source) && numbers.value.has(target) &&
+    !edges.value.some(e => e.source === source && e.target === target)
+}
+
+function connectionEnded({ connectionState }: ConnectEndEvent) {
+  const { isValid, fromHandle, toHandle } = connectionState
+  if (isValid || !fromHandle || !toHandle) return
+  if (fromHandle.type === toHandle.type) showToast('请连接一个输出端和一个输入端')
+  else if (fromHandle.nodeId === toHandle.nodeId) showToast('请选择另一个节点')
+  else if (numbers.value.has(fromHandle.nodeId) && numbers.value.has(toHandle.nodeId)) showToast('这两个节点已有同方向的连线')
+  else showToast('节点已删除，请重新选择连接端口')
 }
 
 function connect(connection: Connection) {
@@ -217,12 +235,30 @@ async function add(source?: CardNode) {
   border: 3px solid var(--primary);
   transition: box-shadow 150ms;
 }
+.chain-canvas :deep(.vue-flow__handle::before) {
+  content: '';
+  position: absolute;
+  inset: -12px;
+  border-radius: 50%;
+}
+@media (pointer: coarse) {
+  .chain-canvas :deep(.vue-flow__handle::before) { inset: -18px; }
+}
 .chain-canvas :deep(.vue-flow__handle.source) {
   background: var(--primary);
 }
 .chain-canvas :deep(.vue-flow__handle:hover),
-.chain-canvas :deep(.vue-flow__handle.valid) {
+.chain-canvas :deep(.vue-flow__handle.connecting),
+.chain-canvas :deep(.vue-flow__handle.connectingfrom) {
   box-shadow: 0 0 0 6px color-mix(in srgb, var(--primary) 18%, transparent);
+}
+.chain-canvas :deep(.vue-flow__handle.valid) {
+  outline: 2px solid var(--primary);
+  outline-offset: 4px;
+}
+.chain-canvas :deep(.vue-flow__handle.connectingto:not(.valid)) {
+  border-color: var(--destructive);
+  cursor: not-allowed;
 }
 .chain-canvas :deep(.vue-flow__edge.selected .vue-flow__edge-path) {
   stroke-width: 3;

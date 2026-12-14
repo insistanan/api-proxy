@@ -53,6 +53,12 @@ func (a UpstreamAttempt) buildPreparedAttemptRequest(
 	}
 	// 最终上游请求必须继承入站取消和共享预算，避免构建器意外使用 Background。
 	req = req.WithContext(a.Context.Request.Context())
+	if compactionRequest(a.Context).Kind != "native" {
+		if err := applyUpstreamInferenceModes(req, upstreamCopy); err != nil {
+			closeRequestBody(a.APIType, req)
+			return nil, "build_request", err
+		}
+	}
 	if err := applyUpstreamStreamMode(req, upstreamCopy); err != nil {
 		return req, "build_request", err
 	}
@@ -100,6 +106,10 @@ func (a UpstreamAttempt) prepareCandidateUpstream(
 	upstreamCopy.ClientIdentityMode = a.ConfigManager.ClientIdentityModeFor(a.Upstream)
 	upstreamCopy.DisablePromptCacheKey = capabilities.disablePromptCacheKey
 	upstreamCopy.RequireReasoningContent = capabilities.requireReasoningContent
+	if upstreamCopy.ServiceType == "responses" && upstreamCopy.PersistentMode == "on" && compactionRequest(a.Context).Kind != "native" {
+		// 只暂停本次候选的普通档位，避免 auto 在写入持续思考前删除整个 reasoning。
+		upstreamCopy.ReasoningEffort = "inherit"
+	}
 	recordConversationAttempt(a.Context.Services.Conversations, a.Kind, a.Upstream, a.LogContext, a.IsStream)
 	return upstreamCopy
 }

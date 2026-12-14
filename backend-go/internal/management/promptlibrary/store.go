@@ -35,6 +35,9 @@ func initialize(ctx context.Context, db *sql.DB) error {
 	// 独立表也需要在已有的 v1 提示词库上创建。
 	_, err = db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS prompt_chains (
 		id TEXT PRIMARY KEY, graph TEXT NOT NULL, updated_at INTEGER NOT NULL
+	); CREATE TABLE IF NOT EXISTS prompt_chain_drafts (
+		id TEXT PRIMARY KEY, chain_id TEXT NOT NULL, base_revision INTEGER NOT NULL,
+		graph TEXT NOT NULL, updated_at INTEGER NOT NULL
 	)`)
 	return err
 }

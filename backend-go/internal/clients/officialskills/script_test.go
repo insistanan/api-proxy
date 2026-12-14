@@ -55,6 +55,10 @@ func TestOfficialScripts(t *testing.T) {
 		require.NoError(t, err)
 		require.Empty(t, edit.Key)
 		edit.Searches = 1
+		if pkg.ID == "generate-image" {
+			require.Equal(t, "gpt-image-2", edit.Model)
+			edit.Model = "demo"
+		}
 		if pkg.ID == "web-research" {
 			edit.Language = "zh"
 			edit.SaveSources = true
@@ -105,7 +109,12 @@ func TestOfficialConnectionRefresh(t *testing.T) {
 		view, err := View(p.ID, local)
 		require.NoError(t, err)
 		require.Equal(t, "missing", view.Revision)
+		if p.ID == "generate-image" {
+			require.Equal(t, "gpt-image-2", view.Model)
+			view.Model = "saved-image-model"
+		}
 		if p.ID == "web-research" {
+			require.Empty(t, view.Model)
 			view.Local = false
 			view.URL = "https://example.org/v1"
 			view.Key = "custom"
@@ -126,6 +135,7 @@ func TestOfficialConnectionRefresh(t *testing.T) {
 			require.Equal(t, "https://example.org", saved.URL)
 		} else {
 			require.Equal(t, "second", saved.Key)
+			require.Equal(t, "saved-image-model", saved.Model)
 		}
 	}
 }

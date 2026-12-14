@@ -1,12 +1,23 @@
-import { apiRequest } from '@/shared/services/http'
-import type { PromptChain, PromptChainInput, PromptSnippet, PromptSnippetInput, PromptImportResult, SharedPrompt } from '@/types/prompt-library'
+import { apiJSON, apiRequest } from '@/shared/services/http'
+import type { ChainDraft, ChainDraftRef, PromptChain, PromptChainInput, PromptSnippet, PromptSnippetInput, PromptImportResult, SharedPrompt } from '@/types/prompt-library'
 
 const chains = '/prompt-library/chains'
+const drafts = '/prompt-library/chain-drafts'
 export const promptChainsApi = {
   list: (signal: AbortSignal) => apiRequest<PromptChain[]>(chains, { signal }),
-  create: (input: PromptChainInput) => apiRequest<PromptChain>(chains, { method: 'POST', body: JSON.stringify(input) }),
-  update: (entry: PromptChain) => apiRequest<PromptChain>(`${chains}/${encodeURIComponent(entry.id)}`, { method: 'PUT', body: JSON.stringify(entry) }),
-  remove: (entry: PromptChain) => apiRequest<null>(`${chains}/${encodeURIComponent(entry.id)}?updatedAt=${entry.updatedAt}`, { method: 'DELETE' })
+  create: (input: PromptChainInput, draft?: ChainDraftRef) => apiJSON<PromptChain>(chains, 'POST', { ...input, draft }),
+  update: (entry: PromptChain, draft?: ChainDraftRef) => apiJSON<PromptChain>(`${chains}/${encodeURIComponent(entry.id)}`, 'PUT', { ...entry, draft }),
+  remove: (entry: PromptChain, draft?: ChainDraftRef) => {
+    const query = new URLSearchParams({ updatedAt: String(entry.updatedAt) })
+    if (draft) {
+      query.set('draftId', draft.id)
+      query.set('draftUpdatedAt', String(draft.updatedAt))
+    }
+    return apiRequest<null>(`${chains}/${encodeURIComponent(entry.id)}?${query}`, { method: 'DELETE' })
+  },
+  listDrafts: (signal: AbortSignal) => apiRequest<ChainDraft[]>(drafts, { signal }),
+  saveDraft: (draft: ChainDraft, signal: AbortSignal) => apiJSON<ChainDraftRef>(drafts, 'PUT', draft, { signal }),
+  discardDraft: (draft: ChainDraftRef) => apiRequest<null>(`${drafts}/${encodeURIComponent(draft.id)}?updatedAt=${draft.updatedAt}`, { method: 'DELETE' })
 }
 
 export const promptsApi = {

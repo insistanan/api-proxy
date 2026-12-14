@@ -78,11 +78,36 @@ v-model="form.name"
         v-model="form.reasoningEffort"
         label="思考控制"
         :items="reasoningEffortItems"
-        :hint="reasoningEffortHint"
+        :disabled="persistentEnabled"
+        :hint="persistentEnabled ? '持续思考开启时暂停使用此设置，关闭后恢复。' : reasoningEffortHint"
       />
     </div>
 
-    <div v-if="supportsConversationFeatures" class="min-w-0 col-span-12">
+    <template v-if="supportsConversationFeatures && form.serviceType === 'responses'">
+      <UiSelect
+        v-model="form.gptFastMode"
+        class="min-w-0 col-span-12 md:col-span-6"
+        label="GPT Fast 模式"
+        :items="inferenceModeItems"
+        hint="加速生成，需上游支持，可能额外计费。"
+      />
+      <UiSelect
+        v-model="form.persistentMode"
+        class="min-w-0 col-span-12 md:col-span-6"
+        label="GPT 持续思考（Persistent）"
+        :items="inferenceModeItems"
+        hint="请求 24 小时思考期限，可能显著增加用量。实际时长受模型和连接超时限制。"
+      />
+    </template>
+    <UiSelect
+      v-if="supportsConversationFeatures && form.serviceType === 'claude'"
+      v-model="form.claudeFastMode"
+      class="min-w-0 col-span-12 md:col-span-6"
+      label="Claude Fast 模式"
+      :items="inferenceModeItems"
+      hint="加速生成，需上游支持，可能额外计费。"
+    />
+    <div v-if="supportsConversationFeatures" class="min-w-0 col-span-12" :class="{ 'md:col-span-6': form.serviceType === 'claude' }">
       <UiSelect
         v-model="form.streamMode"
         label="上游响应方式"
@@ -349,6 +374,12 @@ const chatModelOptions = computed(() => {
 const supportsConversationFeatures = computed(() =>
   isConversationProtocol(channelType.value)
 )
+const persistentEnabled = computed(() => form.serviceType === 'responses' && form.persistentMode === 'on')
+const inferenceModeItems = [
+  { title: '跟随请求', value: 'inherit' },
+  { title: '强制开启', value: 'on' },
+  { title: '强制关闭', value: 'off' }
+]
 const streamModeItems = [
   { title: '跟随请求', value: 'inherit' },
   { title: '强制流式', value: 'stream' },

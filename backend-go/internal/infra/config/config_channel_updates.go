@@ -106,6 +106,9 @@ func applyChannelBasicUpdates(upstream *UpstreamConfig, index int, updates Upstr
 	if updates.DisabledAPIKeys != nil {
 		upstream.DisabledAPIKeys = updates.DisabledAPIKeys
 	}
+	if updates.ServiceType != nil && *updates.ServiceType != upstream.ServiceType {
+		upstream.GPTFastMode, upstream.ClaudeFastMode, upstream.PersistentMode = "", "", ""
+	}
 	assignWhenSet(&upstream.ServiceType, updates.ServiceType)
 	assignTrimmedWhenSet(&upstream.ResponsesModel, updates.ResponsesModel)
 	if updates.ExtraParams != nil {
@@ -216,6 +219,9 @@ func applyChannelReasoningUpdates(upstream *UpstreamConfig, updates UpstreamUpda
 	assignWhenSet(&upstream.RequireReasoningContent, updates.RequireReasoningContent)
 	assignWhenSet(&upstream.ReasoningOutputMode, updates.ReasoningOutputMode)
 	assignWhenSet(&upstream.ReasoningEffort, updates.ReasoningEffort)
+	assignTrimmedWhenSet(&upstream.GPTFastMode, updates.GPTFastMode)
+	assignTrimmedWhenSet(&upstream.ClaudeFastMode, updates.ClaudeFastMode)
+	assignTrimmedWhenSet(&upstream.PersistentMode, updates.PersistentMode)
 	assignWhenSet(&upstream.ParseEmbeddedReasoning, updates.ParseEmbeddedReasoning)
 	if err := ValidateReasoningOptions(upstream); err != nil {
 		return err

@@ -31,6 +31,7 @@ export interface LocalConnection {
   url: string
   hasKey: boolean
   models: string[]
+  defaultImageModel: string
   researchDir?: string
 }
 
