@@ -39,6 +39,15 @@ describe('提示词库列表状态', () => {
     state.selectVisible()
     expect(state.selected.value.map(item => item.id)).toEqual(['2'])
   })
+  it('多条置顶共存，全部排在未标记条目之前且保持更新时间倒序', async () => {
+    vi.spyOn(promptsApi, 'list').mockResolvedValue([
+      { ...base, id: '1', title: '置顶旧', pinned: true, updatedAt: 2 },
+      { ...base, id: '2', title: '置顶新', pinned: true, updatedAt: 8 },
+      { ...base, id: '3', title: '普通', updatedAt: 9 }
+    ])
+    const { state } = await setup()
+    expect(state.filtered.value.map(item => item.title)).toEqual(['置顶新', '置顶旧', '普通'])
+  })
   it('认证代次变化时同步清理已提交列表', async () => {
     vi.spyOn(promptsApi, 'list').mockResolvedValue([{ ...base, id: '1', title: '私有提示词' }])
     const { state, auth } = await setup()

@@ -44,7 +44,8 @@ const (
 	requestErrorWhere   = ` AND (COALESCE(json_extract(payload_json, '$.success'), 0) != 1 OR COALESCE(json_extract(payload_json, '$.errorMessage'), '') != '')`
 	requestUpstreamExpr = `COALESCE(NULLIF(json_extract(payload_json, '$.baseUrl'), ''), '未记录')`
 	requestKeyMaskExpr  = `COALESCE(NULLIF(json_extract(payload_json, '$.keyMask'), ''), '未记录')`
-	requestModelExpr    = `COALESCE(NULLIF(json_extract(payload_json, '$.resolvedModel'), ''), NULLIF(json_extract(payload_json, '$.model'), ''), '未知模型')`
+	// 搜索请求没有模型字段，回落到搜索渠道名，与统计面板的模型维度同口径。
+	requestModelExpr = `COALESCE(NULLIF(json_extract(payload_json, '$.resolvedModel'), ''), NULLIF(json_extract(payload_json, '$.model'), ''), CASE WHEN api_type = 'search' THEN NULLIF(json_extract(payload_json, '$.channelName'), '') END, '未知模型')`
 )
 
 func requestLogWhere(filter RequestLogPageOptions) (string, []any) {

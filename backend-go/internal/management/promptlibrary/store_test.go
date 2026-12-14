@@ -129,3 +129,29 @@ func TestLibrary_PinnedFirst(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, pinned.ID, entries[0].ID)
 }
+
+// 置顶是优先级标记而非唯一状态：多条置顶共存，全部排在未标记之前，组内按更新时间倒序。
+func TestLibrary_MultiplePinnedKeepOrder(t *testing.T) {
+	store := testStore(t)
+	ctx := context.Background()
+	for _, input := range []Input{
+		{Title: "置顶旧", Content: "正文", Pinned: true},
+		{Title: "普通", Content: "正文"},
+	} {
+		_, err := store.Create(ctx, input)
+		require.NoError(t, err)
+	}
+	newer, err := store.Create(ctx, Input{Title: "置顶新", Content: "正文", Pinned: true})
+	require.NoError(t, err)
+	// 同一毫秒内创建时修订号相同，显式更新一次保证它比“置顶旧”更新。
+	newer, err = store.Update(ctx, newer.ID, newer.UpdatedAt, newer.Input)
+	require.NoError(t, err)
+	entries, err := store.List(ctx)
+	require.NoError(t, err)
+	titles := make([]string, len(entries))
+	for i, entry := range entries {
+		titles[i] = entry.Title
+	}
+	require.Equal(t, []string{"置顶新", "置顶旧", "普通"}, titles)
+	require.False(t, entries[2].Pinned)
+}

@@ -148,7 +148,7 @@ func scanSummaryOnly(ctx context.Context, tx *sql.Tx, filter RequestStatsFilter)
 		}
 		parsed := parseRequestStatPayload(payload)
 		ch := parsed.channelLabel()
-		model := parsed.modelLabel()
+		model := parsed.modelLabel(apiType)
 		status := parsed.statusLabel()
 		errLabel := parsed.errorLabel()
 		upstream := parsed.upstreamLabel()
@@ -217,7 +217,7 @@ func (s *Store) QueryRequestStats(ctx context.Context, filter RequestStatsFilter
 		}
 		parsed := parseRequestStatPayload(payload)
 		ch := parsed.channelLabel()
-		model := parsed.modelLabel()
+		model := parsed.modelLabel(apiType)
 		// 候选项只受时间和协议限制，当前选中的渠道或模型不能把其他选项隐藏。
 		if strings.TrimSpace(ch) != "" {
 			facetChannels[ch] = struct{}{}

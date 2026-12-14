@@ -9,7 +9,7 @@
         <summary class="text-primary">预览正文</summary>
         <p class="mt-2 max-h-60 overflow-auto whitespace-pre-wrap [overflow-wrap:anywhere]">{{ draft.content }}</p>
       </details>
-      <label class="flex min-h-11 items-center gap-2 text-sm"><input v-model="draft.pinned" :disabled="saving" type="checkbox" class="size-4 accent-primary" />置顶这条提示词</label>
+      <label class="flex min-h-11 items-center gap-2 text-sm"><input v-model="draft.pinned" :disabled="saving" type="checkbox" class="size-4 accent-primary" />优先展示（可多条，排在未标记之前）</label>
     </div>
 
   </AppDialog>

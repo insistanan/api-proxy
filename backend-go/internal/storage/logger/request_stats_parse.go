@@ -133,7 +133,11 @@ func (r *parsedRequestStatRow) channelLabel() string {
 	return "#?"
 }
 
-func (r *parsedRequestStatRow) modelLabel() string {
+func (r *parsedRequestStatRow) modelLabel(apiType string) string {
+	// 搜索请求没有模型维度，用搜索渠道名归属，避免落进“未知模型”。
+	if r.resolvedModel == "" && r.model == "" && apiType == "search" && r.channelName != "" {
+		return r.channelName
+	}
 	if r.resolvedModel != "" {
 		return r.resolvedModel
 	}

@@ -56,9 +56,10 @@ describe('提示词库列表操作', () => {
     const update = vi.spyOn(promptsApi, 'update').mockResolvedValue({ ...original, pinned: true, updatedAt: 2 })
     const remove = vi.spyOn(promptsApi, 'remove').mockResolvedValue(null)
     const { host } = await mount()
-    button(host, '置顶').click(); await settle()
+    button(host, '优先展示').click(); await settle()
     expect(update).toHaveBeenCalledWith({ ...original, pinned: true })
-    expect(host.textContent).toContain('已置顶')
+    expect(host.textContent).toContain('优先展示')
+    expect(host.textContent).not.toContain('已置顶')
     button(host, '删除').click(); await nextTick()
     expect(remove).not.toHaveBeenCalled()
     expect(host.querySelector('[data-confirm]')?.textContent).toContain('提示词 1')
@@ -66,6 +67,22 @@ describe('提示词库列表操作', () => {
     expect(remove).toHaveBeenCalledWith(expect.objectContaining({ id: '1', updatedAt: 2 }))
     expect(host.querySelector('article')).toBeNull()
     expect(button(host, '导出全部').disabled).toBe(true)
+  })
+  it('多条优先展示共存并排在未标记之前', async () => {
+    vi.spyOn(promptsApi, 'list').mockResolvedValue([
+      { ...entry(1), pinned: true, updatedAt: 1 },
+      { ...entry(2), pinned: true, updatedAt: 9 },
+      { ...entry(3), pinned: true, updatedAt: 5 },
+      entry(4)
+    ])
+    const { host } = await mount()
+    const articles = [...host.querySelectorAll('article')]
+    expect(articles).toHaveLength(4)
+    // 卡片按列分桶渲染，DOM 顺序不代表排序；断言三条置顶都在未标记之前，顺序细节由 composable 用例覆盖。
+    expect(articles.slice(0, 3).every(item => item.textContent?.includes('优先展示'))).toBe(true)
+    expect(articles[3].textContent).not.toContain('优先展示')
+    expect(articles[3].querySelector('h2')?.textContent?.trim()).toBe('提示词 4')
+    expect(host.querySelectorAll('article span.text-primary')).toHaveLength(3)
   })
   it('多选后可统一替换标签并批量删除', async () => {
     const entries = [entry(1), entry(2)]
