@@ -7,7 +7,7 @@
     <UiButton v-if="selectedEdge" size="small" color="error" :disabled="busy" @click="unlink(selectedEdge.id)">删除连线</UiButton>
     <UiButton size="small" prepend-icon="mdi-plus" variant="outlined" :disabled="busy" @click="add()">添加节点</UiButton>
   </div>
-  <AppDialog v-if="selectedNode" v-model="editOpen" title="编辑节点" description="修改保留在当前模板草稿中。">
+  <AppDialog v-if="selectedNode" v-model="editOpen" title="编辑节点">
     <UiInput v-model="selectedNode.data.title" label="节点标题" maxlength="200" :disabled="busy" />
     <UiTextarea v-model="selectedNode.data.content" label="节点内容" class="mt-3" :rows="10" :disabled="busy" />
     <template #actions><UiButton color="primary" @click="editOpen = false">返回画布</UiButton></template>
@@ -28,8 +28,11 @@
           <Background :gap="22" :size="1.1" />
           <Controls :show-interactive="false" :fit-view-options="fitOptions" />
           <template #node-prompt="{ id, data, selected }">
+            <NodeResizer
+              v-if="selected" :node-id="id" color="var(--primary)" :min-width="224" :min-height="120"
+              :max-width="2048" :max-height="2048" />
             <article
-              class="w-72 rounded-lg border bg-(--surface) text-foreground shadow-sm transition-[border-color,box-shadow] focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/15"
+              class="flex size-full flex-col rounded-lg border bg-(--surface) text-foreground shadow-sm transition-[border-color,box-shadow] focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/15"
               :class="selected ? 'border-primary ring-2 ring-primary/15' : 'border-border hover:border-primary/50'"
             >
               <Handle
@@ -48,8 +51,8 @@
                 </div>
               </header>
               <textarea
-                v-model="data.content" aria-label="节点内容" placeholder="提示词或预期产出" rows="5"
-                class="nodrag nowheel nopan block w-full resize-none bg-transparent px-4 py-3 text-sm leading-6 outline-none placeholder:text-muted-foreground" ></textarea>
+                v-model="data.content" aria-label="节点内容" placeholder="提示词或预期产出"
+                class="nodrag nowheel nopan min-h-0 w-full flex-1 resize-none bg-transparent px-4 py-3 text-sm leading-6 outline-none placeholder:text-muted-foreground"></textarea>
               <Handle
                 type="source" :position="Position.Right" :is-valid-connection="canLink"
                 title="输出 · 可连接多个下游节点" :aria-label="`节点 ${numbers.get(id)} 输出`"
@@ -79,7 +82,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, shallowRef } from 'vue'
 import { ContextMenuContent, ContextMenuItem, ContextMenuPortal, ContextMenuRoot, ContextMenuTrigger } from 'reka-ui'
-import { Background, Controls, Handle, Position, VueFlow, setupVueFlow, type ConnectEndEvent, type Connection, type Edge } from '@xyflow/vue'
+import { Background, Controls, Handle, NodeResizer, Position, VueFlow, setupVueFlow, type ConnectEndEvent, type Connection, type Edge } from '@xyflow/vue'
 import '@xyflow/vue/style.css'
 import AppDialog from '@/shared/components/overlay/AppDialog.vue'
 import UiInput from '@/shared/ui/field/Input.vue'
@@ -90,7 +93,7 @@ import UiButton from '@/shared/ui/button/Button.vue'
 import TooltipButton from '@/shared/ui/button/TooltipButton.vue'
 import { useClipboard } from '@/shared/composables/useClipboard'
 import { useToast } from '@/shared/composables/useToast'
-import { emptyCard, link, type CardNode } from '@/features/extensions/prompts/utils/promptChain'
+import { cardHeight, cardWidth, emptyCard, link, type CardNode } from '@/features/extensions/prompts/utils/promptChain'
 
 defineProps<{ busy: boolean }>()
 const emit = defineEmits<{ remove: [id: string] }>()
@@ -108,7 +111,7 @@ function focusNode(id: string) {
   const selected = nodes.value.find(node => node.id === id)
   if (!selected) return
   nodes.value = nodes.value.map(node => ({ ...node, selected: node.id === id }))
-  void flow.setCenter(selected.position.x + 144, selected.position.y + 96, { zoom: 1, duration: duration() })
+  void flow.fitView({ ...fitOptions, nodes: [selected], duration: duration() })
 }
 const fitOptions = { padding: 0.2, maxZoom: 1 }
 const labels = {
@@ -143,7 +146,7 @@ function prepareMenu(event: MouseEvent) {
   } else {
     const point = flow.screenToFlowPosition({ x: event.clientX, y: event.clientY })
     actions.value = [
-      { label: '添加节点', icon: 'mdi-plus', run: () => insert(point.x - 144, point.y - 96) },
+      { label: '添加节点', icon: 'mdi-plus', run: () => insert(point.x - cardWidth / 2, point.y - cardHeight / 2) },
       { label: '适应画布', icon: 'mdi-fullscreen', disabled: !nodes.value.length, run: () => flow.fitView(fitOptions) }
     ]
   }
@@ -166,7 +169,7 @@ function connectionEnded({ connectionState }: ConnectEndEvent) {
 
 function connect(connection: Connection) {
   if (edges.value.length >= 1000) {
-    showToast('每个模板最多 1000 条连线', 'info')
+    showToast('每条提示词链最多 1000 条连线', 'info')
     return
   }
   if (canLink(connection)) edges.value = [...edges.value, link(connection)]
@@ -178,7 +181,7 @@ function unlink(id: string) {
 
 function insert(x: number, y: number) {
   if (nodes.value.length >= 200) {
-    showToast('每个模板最多 200 个节点', 'info')
+    showToast('每条提示词链最多 200 个节点', 'info')
     return
   }
   const node = emptyCard(x, y)
@@ -188,17 +191,18 @@ function insert(x: number, y: number) {
 
 async function add(source?: CardNode) {
   if (source && edges.value.length >= 1000) {
-    showToast('每个模板最多 1000 条连线', 'info')
+    showToast('每条提示词链最多 1000 条连线', 'info')
     return
   }
   const rect = panel.value!.getBoundingClientRect()
   const center = flow.screenToFlowPosition({ x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 })
   const anchor = source ?? nodes.value.find(n => n.selected) ?? nodes.value[nodes.value.length - 1]
-  const x = anchor ? anchor.position.x + 384 : center.x - 144
-  let y = anchor ? anchor.position.y : center.y - 96
-  const column = nodes.value.filter(n => Math.abs(n.position.x - x) < 330)
-  if (column.some(n => Math.abs(n.position.y - y) < 220)) {
-    y = Math.max(...column.map(n => n.position.y)) + 248
+  const x = anchor ? anchor.position.x + (anchor.width ?? cardWidth) + 96 : center.x - cardWidth / 2
+  let y = anchor ? anchor.position.y : center.y - cardHeight / 2
+  const column = nodes.value.filter(n => n.position.x < x + cardWidth + 42 && n.position.x + (n.width ?? cardWidth) + 42 > x)
+  for (const n of column.sort((a, b) => a.position.y - b.position.y)) {
+    const bottom = n.position.y + (n.height ?? cardHeight)
+    if (n.position.y < y + cardHeight + 28 && bottom + 28 > y) y = bottom + 56
   }
   const node = insert(x, y)
   if (!node) return
@@ -208,7 +212,7 @@ async function add(source?: CardNode) {
   if (anchor && rect.width >= 740) {
     await flow.fitView({ ...fitOptions, nodes: [anchor, node], duration: duration() })
   } else {
-    await flow.setCenter(x + 144, y + 96, { zoom, duration: duration() })
+    await flow.setCenter(x + cardWidth / 2, y + cardHeight / 2, { zoom, duration: duration() })
   }
 }
 </script>
@@ -228,7 +232,25 @@ async function add(source?: CardNode) {
   --xy-controls-button-color-hover: var(--primary);
   --xy-controls-button-border-color: var(--border);
 }
+.chain-canvas :deep(.vue-flow__resize-control.handle) {
+  width: 10px;
+  height: 10px;
+  border-color: var(--surface);
+  border-radius: 3px;
+  z-index: 1;
+}
+.chain-canvas :deep(.vue-flow__resize-control.line::before) {
+  content: '';
+  position: absolute;
+  inset: -5px;
+}
+.chain-canvas :deep(.vue-flow__resize-control.handle::before) {
+  content: '';
+  position: absolute;
+  inset: -8px;
+}
 .chain-canvas :deep(.vue-flow__handle) {
+  z-index: 2;
   width: 15px;
   height: 15px;
   background: var(--surface);
@@ -242,6 +264,7 @@ async function add(source?: CardNode) {
   border-radius: 50%;
 }
 @media (pointer: coarse) {
+  .chain-canvas :deep(.vue-flow__resize-control.handle::before) { inset: -18px; }
   .chain-canvas :deep(.vue-flow__handle::before) { inset: -18px; }
 }
 .chain-canvas :deep(.vue-flow__handle.source) {

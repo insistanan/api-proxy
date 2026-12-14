@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useAuthStore } from '@/shared/stores/auth'
 import { useToast } from '@/shared/composables/useToast'
 import { apiErrorText } from '@/shared/services/http'
@@ -9,6 +9,8 @@ export const chainRecoveryKey = 'prompt-chain-editor-v1'
 
 export const usePromptChainsStore = defineStore('prompt-chains', () => {
   const entries = ref<PromptChain[]>([])
+  const records = computed(() => entries.value.filter(entry => !entry.isTemplate))
+  const templates = computed(() => entries.value.filter(entry => entry.isTemplate))
   const auth = useAuthStore()
   const { showToast } = useToast()
   watch(() => auth.generation, () => {
@@ -29,5 +31,5 @@ export const usePromptChainsStore = defineStore('prompt-chains', () => {
     entries.value.unshift(entry)
   }
 
-  return { entries, remove, upsert }
+  return { entries, records, templates, remove, upsert }
 })

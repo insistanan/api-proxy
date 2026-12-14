@@ -4,9 +4,12 @@ import type { ChainNode, PromptChainInput } from '@/types/prompt-library'
 
 export type CardNode = Node<Pick<ChainNode, 'title' | 'content'>, 'prompt'>
 
-export function card({ id, title, content, x, y }: ChainNode): CardNode {
+export const cardWidth = 288
+export const cardHeight = 192
+
+export function card({ id, title, content, x, y, width = cardWidth, height = cardHeight }: ChainNode): CardNode {
   // VueFlow 会对节点本身执行 markRaw，文本编辑仍需触发草稿快照更新。
-  return { id, type: 'prompt', position: { x, y }, data: reactive({ title, content }) }
+  return { id, type: 'prompt', position: { x, y }, width, height, data: reactive({ title, content }) }
 }
 
 export function chainItemId() {
@@ -28,8 +31,10 @@ export function link({ source, target }: Pick<Edge, 'source' | 'target'>): Edge 
 export function toChain(name: string, nodes: CardNode[], edges: Edge[]): PromptChainInput {
   return {
     name,
-    nodes: nodes.map(({ id, data, position }) => ({
-      id, x: position.x, y: position.y, title: data.title, content: data.content
+    nodes: nodes.map(({ id, data, position, width, height }) => ({
+      id, x: position.x, y: position.y, title: data.title, content: data.content,
+      width: width && width !== cardWidth ? Math.round(width) : undefined,
+      height: height && height !== cardHeight ? Math.round(height) : undefined
     })),
     edges: edges.map(({ source, target }) => ({ source, target }))
   }

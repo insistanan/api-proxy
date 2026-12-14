@@ -38,8 +38,13 @@ func initialize(ctx context.Context, db *sql.DB) error {
 	); CREATE TABLE IF NOT EXISTS prompt_chain_drafts (
 		id TEXT PRIMARY KEY, chain_id TEXT NOT NULL, base_revision INTEGER NOT NULL,
 		graph TEXT NOT NULL, updated_at INTEGER NOT NULL
+	); CREATE TABLE IF NOT EXISTS prompt_library_seeds (
+		name TEXT PRIMARY KEY
 	)`)
-	return err
+	if err != nil {
+		return err
+	}
+	return seedChainTemplates(ctx, db)
 }
 
 func (s *Store) Close() error { return s.db.Close() }

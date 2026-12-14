@@ -81,7 +81,7 @@ func clearChainDraft(ctx context.Context, tx *sql.Tx, draft *ChainDraftRef, chai
 	if draft == nil {
 		return nil
 	}
-	// 另存为可以从任意模板的草稿创建新模板，更新原模板时只清理自己的草稿。
+	// 另存为可以从任意记录的草稿创建新记录，更新原记录时只清理自己的草稿。
 	return draftWriteResult(tx.ExecContext(ctx, `DELETE FROM prompt_chain_drafts WHERE id=? AND updated_at=? AND (?='' OR chain_id=?)`,
 		draft.ID, draft.UpdatedAt, chainID, chainID))
 }

@@ -19,10 +19,13 @@ export interface ChainNode {
   content: string
   x: number
   y: number
+  width?: number
+  height?: number
 }
 
 export interface PromptChainInput {
   name: string
+  isTemplate?: boolean
   nodes: ChainNode[]
   edges: { source: string; target: string }[]
 }
