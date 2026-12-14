@@ -29,10 +29,10 @@
             <p v-if="!remote" class="text-xs text-muted-foreground">{{ sourceHint }}</p>
           </div>
           <div class="min-w-0 space-y-2">
-            <UiSelect v-model="ranker" label="深度搜索 · 精排渠道" :items="rankers" :disabled="blocked" />
-            <UiInput v-if="ranker" v-model="form.model" :disabled="blocked" label="精排模型" :list="rankList" placeholder="使用渠道默认模型" />
+            <UiSelect v-model="ranker" label="智能搜索 · AI 模型渠道" :items="rankers" :disabled="blocked" />
+            <UiInput v-if="ranker" v-model="form.model" :disabled="blocked" label="AI 模型" :list="rankList" placeholder="使用渠道默认模型" />
             <datalist :id="rankList"><option v-for="m in textChannel?.models" :key="m" :value="m"></option></datalist>
-            <p v-if="!ranker" class="text-xs text-muted-foreground">使用全局 AI 对最多 15 条候选摘要排序。</p>
+            <p v-if="!ranker" class="text-xs text-muted-foreground">初筛与向量结果不满 10 条时，使用全局 AI 按意图补充。</p>
           </div>
         </div>
         <UiAlert v-if="remote" type="warning">建索引及后续更新会发送技能、提示词、备忘录和 MCP 摘要等脱敏资料。语义搜索会发送查询，渠道可能按量收费。</UiAlert>
@@ -254,7 +254,7 @@ async function act(action: string, id = '', settings = state.value?.settings) {
 }
 function apply(action: string) {
   if (!form.value) return
-  if (ranker.value && !textChannel.value) { error.value = '精排渠道不可用，请重新选择'; return }
+  if (ranker.value && !textChannel.value) { error.value = 'AI 渠道不可用，请重新选择'; return }
   const draft = { ...form.value, disabled: provider.value === 'off', channelId: textChannel.value?.id ?? '', protocol: textChannel.value?.kind ?? '' }
   const local = installed.value.find(m => 'local:' + m.id === provider.value)
   if (remote.value) {

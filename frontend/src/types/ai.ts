@@ -12,6 +12,8 @@ export interface AISearchResult {
   reasons: Record<string, string>
   answer: string
   semantic?: boolean
+  canExpand?: boolean
+  docCount?: number
   warning?: string
 }
 
@@ -21,6 +23,8 @@ export interface AISearchRequest {
   items?: AISearchItem[]
   mode?: string
   candidates?: string[]
+  localOnly?: boolean
+  expand?: boolean
 }
 
 export type AISearch = (request: AISearchRequest, signal: AbortSignal) => Promise<AISearchResult>

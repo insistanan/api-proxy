@@ -158,14 +158,20 @@ func (s *Store) Build(ctx context.Context, source Source, force bool, progress f
 		return nil
 	})
 }
+func (s *Store) HasVectorIndex(ctx context.Context, scope string, source Source) (bool, error) {
+	var exists bool
+	err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM vectors JOIN docs ON doc=docs.id WHERE key=? AND scope=?)`, source.Key(), scope).Scan(&exists)
+	return exists, err
+}
+
 func (s *Store) nearest(ctx context.Context, scope, q string, source Source) (map[int64]float64, error) {
 	key := source.Key()
-	var n int
-	if err := s.db.QueryRowContext(ctx, `SELECT count(distinct doc) FROM vectors JOIN docs ON doc=docs.id WHERE key=? AND scope=?`, key, scope).Scan(&n); err != nil {
+	has, err := s.HasVectorIndex(ctx, scope, source)
+	if err != nil {
 		return nil, err
 	}
-	if n == 0 {
-		return nil, fmt.Errorf("该模型尚未建立此范围的向量索引")
+	if !has {
+		return nil, nil
 	}
 	vs, err := s.Embed(ctx, source, []string{q}, true)
 	if err != nil {

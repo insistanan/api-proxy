@@ -423,6 +423,21 @@ func (s *Service) refresh(c *gin.Context) {
 func textSettings(p aisearch.Settings) config.GlobalAISettings {
 	return config.GlobalAISettings{Enabled: true, Protocol: p.Protocol, ChannelID: p.ChannelID, Model: p.Model}
 }
+
+func (s *Service) resolveTextAI(prefs aisearch.Settings) (config.GlobalAISettings, bool) {
+	if s.caller == nil || s.caller.CfgManager == nil {
+		return config.GlobalAISettings{}, false
+	}
+	if strings.TrimSpace(prefs.ChannelID) != "" {
+		return textSettings(prefs), true
+	}
+	global := s.caller.CfgManager.GetGlobalAISettings()
+	if !global.Enabled || strings.TrimSpace(global.ChannelID) == "" {
+		return config.GlobalAISettings{}, false
+	}
+	return global, true
+}
+
 func (s *Service) search(c *gin.Context) {
 	var req aisearch.Request
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 8<<20)
@@ -440,6 +455,17 @@ func (s *Service) search(c *gin.Context) {
 		c.JSON(400, gin.H{"error": "不支持该搜索范围"})
 		return
 	}
+	mode := req.Mode
+	if mode == "" {
+		mode = "smart"
+	}
+	switch mode {
+	case "keyword", "smart", "expand", "deep":
+		req.Mode = mode
+	default:
+		c.JSON(400, gin.H{"error": "不支持该搜索模式"})
+		return
+	}
 	select {
 	case s.slots <- struct{}{}:
 		defer func() { <-s.slots }()
@@ -447,7 +473,7 @@ func (s *Service) search(c *gin.Context) {
 		c.JSON(429, gin.H{"error": "请稍后再搜索"})
 		return
 	}
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 90*time.Second)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 60*time.Second)
 	defer cancel()
 	prefs, err := s.store.Settings(ctx)
 	if err != nil {
@@ -456,33 +482,39 @@ func (s *Service) search(c *gin.Context) {
 	}
 	var src *aisearch.Source
 	var warning string
-	if req.Mode == "keyword" || req.Mode == "smart" {
+	if req.Mode == "smart" {
 		src, err = s.active(prefs)
 		if err != nil {
 			warning = err.Error()
 		}
 	}
-	semantic := src != nil
-	response, err := s.store.Rank(ctx, req, src, func(ctx context.Context, system, input string) (string, error) {
-		global := s.caller.CfgManager.GetGlobalAISettings()
-		if prefs.ChannelID != "" {
-			global = textSettings(prefs)
+	var call aisearch.Call
+	if global, ok := s.resolveTextAI(prefs); ok {
+		// 仅经由 llmgate 调用已配置的文本模型，绝不调用联网 search 协议。
+		call = func(ctx context.Context, system, input string) (string, error) {
+			result, err := s.caller.CallGlobal(ctx, global, llmgate.Prompt{
+				System:    system,
+				Messages:  []llmgate.PromptMessage{{Role: "user", Content: input}},
+				Metadata:  llmgate.CallMetadata{APIType: "ai_search"},
+				MaxTokens: 1024,
+				Stream:    true,
+			})
+			if err != nil {
+				return "", err
+			}
+			if result.StopReason == "max_tokens" {
+				return "", fmt.Errorf("AI 搜索输出被截断，请换用其他模型")
+			}
+			return result.Text, nil
 		}
-		if !global.Enabled {
-			return "", fmt.Errorf("请在搜索设置中选择精排模型或启用全局 AI")
-		}
-		result, err := s.caller.CallGlobal(ctx, global, llmgate.Prompt{System: system, Messages: []llmgate.PromptMessage{{Role: "user", Content: input}}, Metadata: llmgate.CallMetadata{APIType: "ai_search"}, MaxTokens: 2048})
-		if err != nil {
-			return "", err
-		}
-		if result.StopReason == "max_tokens" {
-			return "", fmt.Errorf("精排输出被截断，请换用其他模型")
-		}
-		return result.Text, nil
-	})
-	response.Semantic = semantic
+	}
+	response, err := s.store.Rank(ctx, req, src, call)
 	if warning != "" {
-		response.Warning = warning
+		if response.Warning != "" {
+			response.Warning = warning + " " + response.Warning
+		} else {
+			response.Warning = warning
+		}
 	}
 	response.Warning = sensitive.RedactAuditText(response.Warning)
 	common.WriteJSON(c, 200, response, err, respondError)

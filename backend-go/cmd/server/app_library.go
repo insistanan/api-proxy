@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	adminai "insistanan/api-proxy/internal/api/admin/ai"
+	"insistanan/api-proxy/internal/clients/skills"
 
 	"insistanan/api-proxy/internal/management/aisearch"
 	"insistanan/api-proxy/internal/management/localembed"
@@ -45,7 +46,7 @@ func (a *app) searchDocuments(ctx context.Context, scope string) ([]aisearch.Ite
 			if !v.Valid {
 				continue
 			}
-			out = append(out, aisearch.Item{ID: v.LocationKey + ":" + v.Name, Title: v.Name, Tags: []string{v.DisplayName, v.TranslatedName, v.Description, v.TranslatedDescription, v.Note}, Group: v.Group, Content: strings.ReplaceAll(v.SearchContent, "\r\n", "\n")})
+			out = append(out, skillSearchItem(v))
 		}
 	case "提示词":
 		if a.promptLibrary == nil {
@@ -82,4 +83,57 @@ func (a *app) searchDocuments(ctx context.Context, scope string) ([]aisearch.Ite
 		return nil, fmt.Errorf("未知搜索范围")
 	}
 	return out, nil
+}
+
+// Skills 索引只提取名称、译名、摘要与备注，避免把整篇 SKILL.md 正文里的示例和规则词灌进检索。
+func skillSearchItem(v skills.Item) aisearch.Item {
+	tags := uniqueSearchValues(v.Name, v.DisplayName, v.TranslatedName, v.Note)
+	summary := uniqueSearchValues("", v.Description, v.TranslatedDescription)
+	content := strings.Join(summary, "\n")
+	if content == "" {
+		content = skillFallbackSummary(v.SearchContent, 240)
+	}
+	return aisearch.Item{
+		ID:      v.LocationKey + ":" + v.Name,
+		Title:   v.Name,
+		Tags:    tags,
+		Group:   v.Group,
+		Content: content,
+	}
+}
+
+func uniqueSearchValues(skip string, values ...string) []string {
+	var out []string
+	seen := map[string]bool{}
+	if s := strings.ToLower(strings.TrimSpace(skip)); s != "" {
+		seen[s] = true
+	}
+	for _, value := range values {
+		clean := strings.TrimSpace(strings.ReplaceAll(value, "\r\n", "\n"))
+		if clean == "" {
+			continue
+		}
+		key := strings.ToLower(clean)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, clean)
+	}
+	return out
+}
+
+func skillFallbackSummary(raw string, maxRunes int) string {
+	text := strings.TrimSpace(strings.ReplaceAll(raw, "\r\n", "\n"))
+	if strings.HasPrefix(text, "---\n") {
+		if end := strings.Index(text[4:], "\n---"); end >= 0 {
+			text = strings.TrimSpace(text[4+end+4:])
+		}
+	}
+	text = strings.Join(strings.Fields(text), " ")
+	runes := []rune(text)
+	if len(runes) > maxRunes {
+		return string(runes[:maxRunes])
+	}
+	return text
 }

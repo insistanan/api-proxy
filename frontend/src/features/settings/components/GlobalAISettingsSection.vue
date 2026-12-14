@@ -2,7 +2,7 @@
   <section aria-labelledby="global-ai-title">
     <div class="section-heading"><div><h2 id="global-ai-title" class="text-lg font-bold">全局 AI</h2><p class="mt-1 text-sm text-muted-foreground">为内容安全、对话复盘和 Skills、MCP、提示词、备忘录的 AI 搜索提供默认模型。</p></div></div>
     <UiForm @submit.prevent="save">
-      <SettingRow v-model="state.enabled" title="启用全局 AI" description="为深度搜索、命令安全审核和对话复盘提供默认模型。" switch-label="启用全局 AI" />
+      <SettingRow v-model="state.enabled" title="启用全局 AI" description="为智能搜索、命令安全审核和对话复盘提供默认模型。" switch-label="启用全局 AI" />
       <p v-if="loading" role="status" class="my-4 text-sm">正在读取可用渠道…</p>
       <UiAlert v-else-if="channelError" type="error" class="my-4">{{ channelError }}<UiButton variant="text" @click="editor.loadChannels">重新读取</UiButton></UiAlert>
       <div v-else class="my-4 space-y-3">
