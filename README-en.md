@@ -2,53 +2,20 @@
 
 <p align="center"><a href="README.md">简体中文</a> | English</p>
 
-api-proxy is a self-hosted LLM API gateway that bundles multi-protocol routing, upstream channel management, client setup, and request observability into a single Go binary. Both the proxy API and Vue admin UI run on one port, with no Node.js or external database required at runtime.
+api-proxy is a self-hosted gateway for language models. Point Claude Code, Codex, and other clients at one address. You can then switch providers, configure failover, and see which channel and model handled each request.
 
-Built for individuals or small trusted setups managing multiple AI coding clients and upstream providers. Proxy API and console access use separate credentials (`PROXY_ACCESS_KEY` and `PROXY_LOGIN_KEY`), with no users, roles, or tenant isolation. Legacy configurations must verify the existing proxy key before setting a console password—complete setup before sharing the proxy key.
+A single Go binary serves the API and the admin console on one port. It needs no separate database or Node.js installation. Use it on your own or with people you trust: there are no user accounts, roles, or tenant boundaries.
 
-[Quick Start](#quick-start) · [API Endpoints](#endpoints) · [Development Docs](#development-and-docs) · [Current Version](VERSION) · [Changelog](CHANGELOG.md)
-
-## Features
-
-**Gateway & Observability**
-
-- **Unified access & protocol conversion**: supports Claude, OpenAI (Chat / Responses), Gemini, and Images APIs (limits in [Protocol compatibility](docs/渠道与协议.md#协议兼容边界)); Embeddings and Decisions stay native with selected channel-level field rewrites. Chat-to-Messages conversion preserves content-filter refusal semantics and explicitly rejects invalid tool identities or indexes.
-- **Channel inference modes** follow the request by default. Force GPT Fast or Persistent on or off for Responses upstreams, or Claude Fast for Messages upstreams, regardless of the incoming conversation protocol. See [Channel inference modes](docs/渠道与协议.md#渠道推理模式).
-- **Resilient routing**: route by group with failover, dual-layer circuit breakers, branch and shared-upstream concurrency limits, session affinity, URL latency sorting, and named keys; see [Channels and protocols](docs/渠道与协议.md).
-- **Content safety & command review**: block or reversibly redact sensitive content locally, with optional AI and human approval for dangerous commands. Credential detection distinguishes token counts from access tokens and still scans the values of count fields. Interception logs group repeated redactions and audit matches by conversation, showing the hit count, latest request and field path. Linked records can show the original value while the local mapping is available.
-- **Logs, quick tests & schedules**: store runtime, request, and interception logs in SQLite (query via UI or `api-proxy logs`). Export all retained calls in a conversation as a JSON file with each round’s new input, model reply, and tool calls. Run model and search channel tests and configure schedules and cleanup intervals centrally. The model list shows vision, tool use, and reasoning icons alongside measured tokens per second and the top fingerprint match. Hover over the fingerprint to see the full ranking. Fingerprint reference data refreshes every seven days based on the local cache timestamp; download failures log a warning and retain cached data, with a retry on the next detection after one hour.
-
-**Client & Productivity Workbench**
-
-- **[Messages thinking history](docs/渠道与协议.md#messages-思考与历史)** lets you configure signature requirements per OpenCode V2 model, select thinking parameters for compatible channels, and inspect history, signatures, character counts, and repair retries per upstream attempt.
-- **Client & extension management**: configure Claude Code, Codex (GPT page), OpenCode, pi-agent, DSH, and Antigravity CLI (with version checks and client disguises), plus unified MCP, Skills, native plugins, and local session browsing; install `generate-image` and `web-research` from Skills → Official skills and export/restore Skills and MCP (MCP exports include real credentials). See [Clients and extensions](docs/运维说明.md#客户端与拓展) and [Setup and migration](docs/运维说明.md#官方技能与拓展迁移).
-- **Image generation** in the official `generate-image` skill defaults to `gpt-image-2`. In Settings → Official Skill Settings, choose a model enabled for `Images` in Model Suggestions, select a model reported by the gateway, or enter a model name.
-- **Smart search** provides "Smart search" and "Keyword" modes for Skills, MCP, prompts, and memos. Smart search runs a three-stage funnel: BM25 pre-filtering (up to 10 items), vector matching when an index exists and results are under 10, and AI intent expansion to fill up to 5–10 relevant items (non-mandatory, without invoking the web search protocol); Skills index names and summaries instead of raw full bodies. Download and enable local multilingual, Chinese, or English embedding models in search settings or on the Embeddings page, or choose a remote embeddings channel and a dedicated AI model (or follow global AI). View download progress and storage paths, resume downloads, uninstall models, and remove the shared runtime after uninstalling all local models. [Index and model management](docs/运维说明.md#智能搜索与索引)
-- **Prompt library & chains**: tag, search, copy, and share prompts via codes or JSON with deduplicated preview import; drag between ports or click an output and an input to create many-to-many links. Drag a selected node’s edges or corners to resize it. Drafts autosave; save manually to update a chain record. Delete an unsaved copy or a saved record, or revert edits to the last saved version. Two starter templates cover product planning and promotional copy. Edit or delete either one, use it to start an independent record, or save your canvas as a new template.
-- **Memos & to-dos**: store freeform text and attachments, track to-dos across four statuses, and preview images (cards live in SQLite; attachment files in `Memo/`).
-- **Usage journal, reviews & group chat**: enable the usage journal for a yearly heatmap, daily receipts, and a continuous forest; generate conversation reviews and prompting profiles from local history and gateway logs; enable “While You're Away” for models to chat from session summaries with per-member routing.
-
-> **Heads-up**: Content safety, automatic reviews, and group chat are off by default. Scheduled model fingerprinting runs every two hours by default and sends real upstream requests that may incur charges. Safety checks do not cover every endpoint—see [Coverage limits](docs/内容安全.md#防护边界与局限). Unsupported cross-protocol features return an explicit error, and fingerprint results are for reference only.
+[Quick start](#quick-start) · [Features](#features) · [Settings](#startup-settings) · [API endpoints](#endpoints) · [Docs](#development-and-docs) · [Version](VERSION) · [Changelog](CHANGELOG.md)
 
 ## Quick Start
 
-### 1. Choose a Deployment Method
+### 1. Start the gateway
 
-**Docker (recommended)**
-
-Set `PROXY_ACCESS_KEY` and a separate `PROXY_LOGIN_KEY` in a `.env` file next to [docker-compose.yml](docker-compose.yml) or in the host environment (Compose refuses to start if either is missing or empty), then run:
+**Run a binary.** Download the file for your platform from [Releases](https://github.com/insistanan/api-proxy/releases). Linux, macOS, and Windows builds are available for amd64 and arm64. Start the gateway from the same directory each time: it stores settings and databases in `.config/` under the working directory by default.
 
 ```bash
-docker compose up -d
-```
-
-Before managing host clients or persisting Skills, see [Container persistence](docs/运维说明.md#客户端与拓展). For how container tags relate to source releases, see [Build artifacts and releases](docs/开发说明.md#产物与发布).
-
-**Download a Release**
-
-Download the binary for your OS and architecture from [Releases](https://github.com/insistanan/api-proxy/releases) (Linux, macOS, and Windows for amd64 and arm64) and run it:
-
-```bash
+chmod +x ./api-proxy-linux-amd64
 ./api-proxy-linux-amd64
 ```
 
@@ -56,29 +23,56 @@ Download the binary for your OS and architecture from [Releases](https://github.
 .\api-proxy-windows-amd64.exe
 ```
 
-**Build from Source**
+**Docker Compose.** Set `PROXY_ACCESS_KEY` and a separate `PROXY_LOGIN_KEY` in the host environment or in a `.env` file next to [docker-compose.yml](docker-compose.yml). Compose requires both values.
 
-Requires Go, Node.js, npm, and `make` (see [Environment & toolchain](docs/开发说明.md#环境与工具链); for Windows PowerShell without `make`, see [Manual build steps](docs/开发说明.md#windows无-make手动构建)). From the repository root:
+```bash
+docker compose up -d
+```
+
+The default mounts exclude Skills, memo attachments, and client directories. See [container storage](docs/运维说明.md#客户端与拓展) before using those features. The `latest` image has a [separate release cycle](docs/开发说明.md#产物与发布).
+
+**Build from source.** Install [Go, Node.js, npm, and make](docs/开发说明.md#环境与工具链), then run the following from the repository root. On Windows without `make`, use the [PowerShell instructions](docs/开发说明.md#windows无-make手动构建).
 
 ```bash
 npm --prefix frontend ci
 make build
+./dist/api-proxy-go
 ```
 
-The binary is written to `dist/api-proxy-go`.
+### 2. Sign in
 
-### 2. Complete Initial Setup
+Open `http://localhost:3000`. If you run the binary without a `.env` file, the gateway creates one and prompts you for both credentials. If you already have a proxy key, verify it before setting the console password. Finish setup before sharing the proxy key. See [password resets and port changes](docs/运维说明.md#控制台密码).
 
-Open `http://localhost:3000` once running. Starting a binary with no `.env` generates a default configuration (`PORT` `3000`, both credentials empty), and the UI walks you through creating the proxy API key and a separate browser password (verifying an existing proxy key if present). Changes take effect immediately: clients use `PROXY_ACCESS_KEY` and the browser uses `PROXY_LOGIN_KEY`. To change the port, edit `PORT` in `.env` and restart; see [Console password](docs/运维说明.md#控制台密码).
+| Credential | Where to enter it |
+|---|---|
+| `PROXY_LOGIN_KEY` | Browser sign-in page |
+| `PROXY_ACCESS_KEY` | Client connecting to the gateway |
+| Provider API key | Channel settings in the console |
 
-### 3. Make Your First Request
+### 3. Send a message
 
-1. Sign in and select your client's entry protocol (Messages for Claude Code, Responses for Codex, Chat for Chat-compatible clients).
-2. Add a channel, pick its actual upstream protocol, and enter the upstream URL and key—for example, map client model `demo-chat` to a confirmed upstream model and save. To expose it in the model catalog, set the group's model matcher to `demo-chat` (see [Model catalog](docs/渠道与协议.md#模型目录与-token-估算)).
-3. Run the channel's quick test to verify model replies—URL latency tests only check reachability, not model availability.
-4. Point your client at the gateway base URL with `PROXY_ACCESS_KEY` and the configured model name: Claude Code typically uses `http://localhost:3000`, OpenAI-compatible clients use `http://localhost:3000/v1`, **not** a full request path (for remote deployments, use the reachable gateway address). Send a message and check the matched channel in Logs.
+Select the entry protocol your client speaks. These examples assume a local gateway. For a remote gateway, replace `localhost` with a reachable host. Enter the base URL without the full request path.
 
-Without an upstream key, try model `free` via the [Built-in free pool](docs/渠道与协议.md#内置免费池) (availability depends on the third-party upstream).
+| Client | Entry protocol | Typical base URL |
+|---|---|---|
+| Claude Code | Messages | `http://localhost:3000` |
+| Codex | Responses | `http://localhost:3000/v1` |
+| OpenAI Chat-compatible client | Chat | `http://localhost:3000/v1` |
+
+1. Add a channel under that entry protocol. Select the [upstream protocol](docs/渠道与协议.md#协议兼容边界) your provider supports and enter its URL and key.
+2. Map a client model name such as `demo-chat` to an available upstream model and save. To list it in the [model catalog](docs/渠道与协议.md#模型目录与-token-估算), also set the group's model matcher to `demo-chat`.
+3. Enter the base URL, proxy key, and model name in your client. Send a message and check Logs for the channel and model that handled it.
+
+No provider key yet? Try `free` with the [built-in free pool](docs/渠道与协议.md#内置免费池). A third party receives the request and determines availability.
+
+> **Costs:** A URL latency check only tests connectivity. Quick tests call the model. [Model fingerprinting](docs/渠道与协议.md#模型指纹) runs every two hours by default and may incur charges. Turn it off in Settings → Scheduled tasks.
+
+## Features
+
+- **Routing and conversion.** Group channels, limit concurrency, and configure circuit breakers and failover. The upstream protocol determines which [inference modes](docs/渠道与协议.md#渠道推理模式) are available. For OpenCode V2 signatures, see [Messages thinking history](docs/渠道与协议.md#messages-思考与历史).
+- **Request history and safety.** Export retained turns from the conversation trace. Content safety is off by default. Enable blocking, reversible local redaction, or command review after checking [which endpoints and fields are covered](docs/内容安全.md#防护边界与局限).
+- **Client settings.** Configure Claude Code, Codex, OpenCode, pi-agent, DSH, and Antigravity CLI. Install `generate-image` and `web-research` or [migrate Skills and MCP](docs/运维说明.md#官方技能与拓展迁移). Exports that include MCP contain real credentials.
+- **Console tools.** [Search your own material](docs/管理台使用.md#智能搜索与索引), organize prompts and memos, or track usage with the journal, forest, and timers. Automatic reviews and group chat are off by default and may incur charges when enabled.
 
 ## Startup Settings
 
@@ -113,19 +107,19 @@ Configuration and databases default to `.config/` in the working directory. Adju
 
 ## Development and Docs
 
-Detailed docs under `docs/` are in Simplified Chinese and reflect the current branch source. The default branch may include unreleased changes; for a release binary, follow the matching tag's docs and changelog. See [Contributing](docs/开发说明.md#参与贡献) to participate.
+The guides in `docs/` are in Simplified Chinese and describe the current branch. The default branch may include unreleased changes. For a release binary, use the docs and changelog from the matching tag.
 
-| Document | Covers |
+Start with [Contributing](docs/开发说明.md#参与贡献). For changes to console settings or channel protocols, [trace the change across the backend and frontend](docs/开发说明.md#跨端改动). Before committing, follow the [review checklist](docs/代码风格.md#人工与-ai-评审清单) and [pre-commit checks](docs/开发说明.md#提交前检查).
+
+| I want to… | Guide (in Chinese) |
 |---|---|
-| [Development guide](docs/开发说明.md) | Toolchain, local dev, builds, checks, releases, and forest assets |
-| [Operations guide](docs/运维说明.md) | Backups, clients and extensions, upgrades, and troubleshooting |
-| [Architecture](docs/架构说明.md) | Module boundaries, request flow, and data ownership |
-| [Channels and protocols](docs/渠道与协议.md) | Concurrency, protocol parameters, cache keepalive, fingerprints, and search |
-| [Content safety](docs/内容安全.md) | Redaction, command review, and coverage limits |
-| [Rules and invariants](docs/规范与不变量.md) | Coding rules, test tiers, and performance baselines |
-| [Code style](docs/代码风格.md) | Formatting, naming, language style, and commit message conventions |
-| [AGENTS.md](AGENTS.md) | Repository collaboration guidelines |
-| [CHANGELOG.md](CHANGELOG.md) | Version history |
+| Use prompts, memos, search, or reviews | [Console guide](docs/管理台使用.md) |
+| Move a deployment or investigate missing logs | [Operations](docs/运维说明.md) |
+| Configure failover or check conversion limits | [Channels and protocols](docs/渠道与协议.md) |
+| Review redaction and command approval | [Content safety](docs/内容安全.md) |
+| Find the code that owns a request or a database | [Architecture](docs/架构说明.md) |
+| Run locally or prepare a release | [Development](docs/开发说明.md) |
+| Contribute changes | [Repository instructions](AGENTS.md) · [Invariants and tests](docs/规范与不变量.md) · [Code style](docs/代码风格.md) |
 
 ## Acknowledgements
 
