@@ -5,20 +5,35 @@
     <template v-else-if="detail">
       <div class="detail-meta">
         <code>{{ requestId }}</code>
-        <UiBadge v-if="detail.summary.compactionKind" size="small" :title="detail.summary.compactionEvidence" variant="tonal">
-          {{ ({ native: '原生压缩', automatic: '自动压缩策略', history: '压缩历史重放' } as Record<string, string>)[detail.summary.compactionKind] || detail.summary.compactionKind }}
+        <UiBadge
+          v-if="detail.summary.compactionKind"
+          size="small"
+          :title="detail.summary.compactionEvidence"
+          variant="tonal"
+        >
+          {{ compactionKindLabel(detail.summary.compactionKind) }}
         </UiBadge>
-        <UiBadge size="small" :color="logStatus(detail.summary).color" variant="tonal">{{ logStatus(detail.summary).label }}</UiBadge>
-        <span v-if="detail.summary.durationMs != null" class="text-xs">网关总耗时 {{ formatDuration(detail.summary.durationMs) }}</span>
-        <span v-if="detail.summary.clientStatusCode" class="text-xs">网关写出 HTTP {{ detail.summary.clientStatusCode }}</span>
+        <UiBadge size="small" :color="logStatus(detail.summary).color" variant="tonal">{{
+          logStatus(detail.summary).label
+        }}</UiBadge>
+        <span v-if="detail.summary.durationMs != null" class="text-xs"
+          >网关总耗时 {{ formatDuration(detail.summary.durationMs) }}</span
+        >
+        <span v-if="detail.summary.clientStatusCode" class="text-xs"
+          >网关写出 HTTP {{ detail.summary.clientStatusCode }}</span
+        >
         <UiButton size="small" variant="text" @click="copyId">复制 ID</UiButton>
         <UiButton size="small" variant="text" :loading="loading" @click="load(true)">刷新</UiButton>
-        <UiButton v-if="parentRequestId" size="small" variant="text" @click="emit('locate', parentRequestId)">查看原请求</UiButton>
+        <UiButton v-if="parentRequestId" size="small" variant="text" @click="emit('locate', parentRequestId)"
+          >查看原请求</UiButton
+        >
       </div>
       <div v-if="detail.summary.errorMessage || currentCallAttempt?.errorMessage" class="attempt-error mb-4">
         <div class="attempt-error__heading">
           <strong>{{ currentCallAttempt?.errorType || detail.summary.errorType || '调用未正常完成' }}</strong>
-          <UiButton size="x-small" variant="text" prepend-icon="mdi-content-copy" @click="copyError">复制完整原因</UiButton>
+          <UiButton size="x-small" variant="text" prepend-icon="mdi-content-copy" @click="copyError"
+            >复制完整原因</UiButton
+          >
         </div>
         <pre>{{ currentCallAttempt?.errorMessage || detail.summary.errorMessage }}</pre>
       </div>
@@ -29,18 +44,32 @@
           <span>{{ callAttempts.length }} 次尝试 · 网关总耗时与单次上游耗时分别展示</span>
         </div>
         <ol class="attempt-timeline">
-          <li v-for="(attempt, index) in callAttempts" :key="attempt.attemptId || index" :class="{ active: attempt.attemptId === selectedCallAttemptId, failed: !attempt.success }">
+          <li
+            v-for="(attempt, index) in callAttempts"
+            :key="attempt.attemptId || index"
+            :class="{ active: attempt.attemptId === selectedCallAttemptId, failed: !attempt.success }"
+          >
             <button type="button" @click="selectCallAttempt(attempt)">
               <span class="attempt-timeline__rail" aria-hidden="true"></span>
               <span class="attempt-timeline__content">
                 <span class="attempt-timeline__heading">
                   <strong>第 {{ index + 1 }} 次</strong>
-                  <span v-if="attempt.thinkingRepair" class="text-xs text-muted-foreground">{{ attempt.thinkingRepair }}</span>
-                  <UiBadge size="x-small" :color="attempt.success ? 'success' : 'error'" variant="tonal">{{ attempt.success ? '成功' : (attempt.status || '失败') }}</UiBadge>
+                  <span v-if="attempt.thinkingRepair" class="text-xs text-muted-foreground">{{
+                    attempt.thinkingRepair
+                  }}</span>
+                  <UiBadge size="x-small" :color="attempt.success ? 'success' : 'error'" variant="tonal">{{
+                    attempt.success ? '成功' : attempt.status || '失败'
+                  }}</UiBadge>
                   <time>{{ formatAttemptTime(attempt.timestamp) }}</time>
                 </span>
-                <span class="attempt-timeline__meta">{{ attempt.channelName || '无渠道' }} · {{ attempt.resolvedModel || attempt.model || '--' }} · 上游 {{ formatDuration(attempt.durationMs) }} · 首字 {{ formatDuration(attempt.firstTokenMs) }}</span>
-                <span class="attempt-timeline__tokens">输入 {{ attempt.inputTokens || 0 }} · 输出 {{ attempt.outputTokens || 0 }} · 缓存读取 {{ attempt.cacheReadTokens || 0 }}</span>
+                <span class="attempt-timeline__meta"
+                  >{{ attempt.channelName || '无渠道' }} · {{ attempt.resolvedModel || attempt.model || '--' }} · 上游
+                  {{ formatDuration(attempt.durationMs) }} · 首字 {{ formatDuration(attempt.firstTokenMs) }}</span
+                >
+                <span class="attempt-timeline__tokens"
+                  >输入 {{ attempt.inputTokens || 0 }} · 输出 {{ attempt.outputTokens || 0 }} · 缓存读取
+                  {{ attempt.cacheReadTokens || 0 }}</span
+                >
               </span>
             </button>
           </li>
@@ -55,12 +84,24 @@
         </div>
       </section>
       <div v-if="phase === 'client' && detail.contextChange" class="context-change">
-        <span v-if="detail.contextChange.comparable">与前序调用相比：新增 {{ detail.contextChange.added }} 块 · 移除 {{ detail.contextChange.removed }} 块 · 估算净变化 {{ detail.contextChange.estimatedDelta > 0 ? '+' : '' }}{{ detail.contextChange.estimatedDelta.toLocaleString() }} Token</span>
+        <span v-if="detail.contextChange.comparable"
+          >与前序调用相比：新增 {{ detail.contextChange.added }} 块 · 移除 {{ detail.contextChange.removed }} 块 ·
+          估算净变化 {{ detail.contextChange.estimatedDelta > 0 ? '+' : ''
+          }}{{ detail.contextChange.estimatedDelta.toLocaleString() }} Token</span
+        >
         <p>{{ detail.contextChange.notice }}</p>
         <p v-if="detail.contextChange.orderChanged">内容块相同，但排列顺序发生变化。</p>
-        <UiButton size="small" variant="text" @click="emit('locate', detail.contextChange.previousRequestId)">查看前序调用</UiButton>
+        <UiButton size="small" variant="text" @click="emit('locate', detail.contextChange.previousRequestId)"
+          >查看前序调用</UiButton
+        >
       </div>
-      <UiSelect v-if="attempts.length > 1" v-model="selectedAttempt" :items="attemptItems" label="上游尝试" class="mb-4" />
+      <UiSelect
+        v-if="attempts.length > 1"
+        v-model="selectedAttempt"
+        :items="attemptItems"
+        label="上游尝试"
+        class="mb-4"
+      />
       <UiAlert v-if="currentAttempt?.admission" type="info" class="mb-4">{{ currentAttempt.admission.body }}</UiAlert>
       <UiAlert v-if="currentAttempt?.error" type="warning" class="mb-4">{{ currentAttempt.error.body }}</UiAlert>
       <ThinkingSummaryPanel
@@ -76,15 +117,47 @@
         <UiButton role="tab" variant="text" value="response">上游响应</UiButton>
       </UiTabs>
       <div v-if="currentLog" class="phase-content">
-        <p v-if="phase === 'client'" class="text-xs text-muted-foreground mb-3">入口输入在内容安全处理后采集，媒体已省略；摘要不能用于重放请求。</p>
-        <ContextSnapshotPanel v-if="currentContext && bodyAvailable" :snapshot="currentContext" :body="currentLog.body || ''" />
-        <div class="text-xs text-muted-foreground phase-meta">{{ currentLog.method }} {{ currentLog.url }} <span v-if="currentLog.statusCode"> · HTTP {{ currentLog.statusCode }}</span></div>
+        <p v-if="phase === 'client'" class="text-xs text-muted-foreground mb-3">
+          入口输入在内容安全处理后采集，媒体已省略；摘要不能用于重放请求。
+        </p>
+        <ContextSnapshotPanel
+          v-if="currentContext && bodyAvailable"
+          :snapshot="currentContext"
+          :body="currentLog.body || ''"
+        />
+        <div class="text-xs text-muted-foreground phase-meta">
+          {{ currentLog.method }} {{ currentLog.url }}
+          <span v-if="currentLog.statusCode"> · HTTP {{ currentLog.statusCode }}</span>
+        </div>
         <UiAlert v-if="bodyNotice" type="info" class="mb-3">{{ bodyNotice }}</UiAlert>
-        <SessionInspector v-if="bodyAvailable" :body="currentLog.body || ''" :method="currentLog.method" :url="currentLog.url" :replayable="phase !== 'response' && currentLog.phase !== 'client_input' && !currentLog.truncated" wrap />
-        <details v-if="currentLog.headers" class="mt-4" :open="headersOpen" @toggle="headersOpen = ($event.target as HTMLElement).hasAttribute('open')"><summary>请求头与响应头</summary><JsonBodyPane v-if="headersOpen" :body="currentLog.headers" title="请求头与响应头" :meta="requestId" wrap /></details>
+        <SessionInspector
+          v-if="bodyAvailable"
+          :body="currentLog.body || ''"
+          :method="currentLog.method"
+          :url="currentLog.url"
+          :replayable="phase !== 'response' && currentLog.phase !== 'client_input' && !currentLog.truncated"
+          wrap
+        />
+        <details
+          v-if="currentLog.headers"
+          class="mt-4"
+          :open="headersOpen"
+          @toggle="headersOpen = ($event.target as HTMLElement).hasAttribute('open')"
+        >
+          <summary>请求头与响应头</summary>
+          <JsonBodyPane v-if="headersOpen" :body="currentLog.headers" title="请求头与响应头" :meta="requestId" wrap />
+        </details>
       </div>
       <div v-else class="p-4 text-muted-foreground">此阶段没有正文记录。</div>
-      <details v-if="synth?.body" class="mt-4" :open="synthOpen" @toggle="synthOpen = ($event.target as HTMLElement).hasAttribute('open')"><summary>流式响应的结构化合成</summary><SessionInspector v-if="synthOpen" :body="synth.body" :replayable="false" wrap /></details>
+      <details
+        v-if="synth?.body"
+        class="mt-4"
+        :open="synthOpen"
+        @toggle="synthOpen = ($event.target as HTMLElement).hasAttribute('open')"
+      >
+        <summary>流式响应的结构化合成</summary>
+        <SessionInspector v-if="synthOpen" :body="synth.body" :replayable="false" wrap />
+      </details>
     </template>
   </div>
 </template>
@@ -99,7 +172,13 @@ import UiSelect from '@/shared/ui/select/Select.vue'
 import { computed, ref, shallowRef, watch } from 'vue'
 import { useLatestLoad } from '@/shared/composables/useLatestLoad'
 import { useLogSession } from '@/features/observability/composables/useLogSession'
-import { getLogAttempts, latestStreamOutput, logStatus, requestInputLog } from '@/features/observability/utils/logConversation'
+import {
+  compactionKindLabel,
+  getLogAttempts,
+  latestStreamOutput,
+  logStatus,
+  requestInputLog
+} from '@/features/observability/utils/logConversation'
 import type { RequestLogEntry, SystemLogDetail } from '@/types/logs'
 import SessionInspector from '@/features/observability/components/conversation/SessionInspector.vue'
 import JsonBodyPane from '@/features/observability/components/common/JsonBodyPane.vue'
@@ -126,12 +205,18 @@ const attempts = computed(() => getLogAttempts(detail.value?.trafficLogs || []))
 const attemptItems = computed(() => attempts.value.map((attempt, index) => ({ title: attempt.label, value: index })))
 const currentAttempt = computed(() => attempts.value[selectedAttempt.value])
 const callAttempts = computed(() => detail.value?.requestLogs || [])
-const currentCallAttempt = computed(() => callAttempts.value.find(attempt => attempt.attemptId === selectedCallAttemptId.value) || callAttempts.value[callAttempts.value.length - 1])
+const currentCallAttempt = computed(
+  () =>
+    callAttempts.value.find(attempt => attempt.attemptId === selectedCallAttemptId.value) ||
+    callAttempts.value[callAttempts.value.length - 1]
+)
 const currentLog = computed(() => {
   if (phase.value === 'client') return requestInputLog(detail.value?.trafficLogs ?? [])
   return phase.value === 'upstream' ? currentAttempt.value?.request : currentAttempt.value?.response
 })
-const bodyAvailable = computed(() => !['disabled', 'metadata', 'budget', 'expired'].includes(currentLog.value?.bodyState || ''))
+const bodyAvailable = computed(
+  () => !['disabled', 'metadata', 'budget', 'expired'].includes(currentLog.value?.bodyState || '')
+)
 const bodyNotice = computed(() => {
   const state = currentLog.value?.bodyState
   if (state === 'disabled') return '该请求开始时正文采集开关已关闭。'
@@ -141,28 +226,47 @@ const bodyNotice = computed(() => {
   if (state === 'summary') return '原始正文已省略，当前仅展示受大小限制的入口摘要，无法重放。'
   return currentLog.value?.truncated ? '正文超过采集上限或不完整；这里展示实际保存的内容。' : ''
 })
-const currentContext = computed(() => phase.value === 'response' ? undefined : detail.value?.contexts?.find(snapshot => snapshot.trafficId === currentLog.value?.id))
-const synth = computed(() => latestStreamOutput(detail.value?.trafficLogs || [], currentAttempt.value?.request?.attemptId))
-const parentRequestId = computed(() => detail.value?.requestLogs?.find(log => log.parentRequestId)?.parentRequestId || '')
+const currentContext = computed(() =>
+  phase.value === 'response'
+    ? undefined
+    : detail.value?.contexts?.find(snapshot => snapshot.trafficId === currentLog.value?.id)
+)
+const synth = computed(() =>
+  latestStreamOutput(detail.value?.trafficLogs || [], currentAttempt.value?.request?.attemptId)
+)
+const parentRequestId = computed(
+  () => detail.value?.requestLogs?.find(log => log.parentRequestId)?.parentRequestId || ''
+)
 
 async function load(force = false) {
   error.value = ''
-  return reads.run(() => logs.loadDetail(props.requestId, undefined, force), result => {
-    detail.value = result
-    selectedAttempt.value = Math.max(0, attempts.value.length - 1)
-    selectedCallAttemptId.value = result.requestLogs?.[result.requestLogs.length - 1]?.attemptId || ''
-  }, failure => { error.value = failure instanceof Error ? failure.message : '加载请求详情失败' })
+  return reads.run(
+    () => logs.loadDetail(props.requestId, undefined, force),
+    result => {
+      detail.value = result
+      selectedAttempt.value = Math.max(0, attempts.value.length - 1)
+      selectedCallAttemptId.value = result.requestLogs?.[result.requestLogs.length - 1]?.attemptId || ''
+    },
+    failure => {
+      error.value = failure instanceof Error ? failure.message : '加载请求详情失败'
+    }
+  )
 }
 async function copyId() {
-  if (!await copyText(props.requestId, '请求 ID 已复制')) error.value = '复制请求 ID 失败'
+  if (!(await copyText(props.requestId, '请求 ID 已复制'))) error.value = '复制请求 ID 失败'
 }
 async function copyError() {
   const message = currentCallAttempt.value?.errorMessage || detail.value?.summary.errorMessage
-  if (message && !await copyText(message, '完整失败原因已复制')) error.value = '复制失败原因失败'
+  if (message && !(await copyText(message, '完整失败原因已复制'))) error.value = '复制失败原因失败'
 }
 function selectCallAttempt(attempt: RequestLogEntry) {
   selectedCallAttemptId.value = attempt.attemptId
-  const index = attempts.value.findIndex(item => item.key === attempt.attemptId || item.request?.attemptId === attempt.attemptId || item.response?.attemptId === attempt.attemptId)
+  const index = attempts.value.findIndex(
+    item =>
+      item.key === attempt.attemptId ||
+      item.request?.attemptId === attempt.attemptId ||
+      item.response?.attemptId === attempt.attemptId
+  )
   if (index >= 0) {
     selectedAttempt.value = index
     phase.value = 'upstream'
@@ -176,50 +280,116 @@ watch(selectedAttempt, index => {
   const id = attempts.value[index]?.request?.attemptId || attempts.value[index]?.response?.attemptId
   if (id) selectedCallAttemptId.value = id
 })
-watch(() => [props.requestId, props.sourceVersion], () => {
-  detail.value = null
-  phase.value = 'client'
-  // 聚合列表已观测到指标版本时，正文详情也要刷新，避免继续显示旧的尝试结果。
-  void load(Boolean(props.sourceVersion))
-}, { immediate: true })
-watch(() => [logs.storage?.maintenance.expiredBodies, logs.storage?.maintenance.deletedRows], (next, previous) => {
-  if (detail.value && previous[0] !== undefined && (next[0] !== previous[0] || next[1] !== previous[1])) {
+watch(
+  () => [props.requestId, props.sourceVersion],
+  () => {
     detail.value = null
-    void load(true)
+    phase.value = 'client'
+    // 聚合列表已观测到指标版本时，正文详情也要刷新，避免继续显示旧的尝试结果。
+    void load(Boolean(props.sourceVersion))
+  },
+  { immediate: true }
+)
+watch(
+  () => [logs.storage?.maintenance.expiredBodies, logs.storage?.maintenance.deletedRows],
+  (next, previous) => {
+    if (detail.value && previous[0] !== undefined && (next[0] !== previous[0] || next[1] !== previous[1])) {
+      detail.value = null
+      void load(true)
+    }
   }
-})
+)
 </script>
 
 <style scoped>
 @reference "@/styles/index.css";
 
-.detail-meta { @apply flex items-center gap-2 flex-wrap mb-4; }
-.detail-meta code { @apply [overflow-wrap:anywhere]; }
-.attempt-error { @apply [padding:12px_14px] text-destructive [border:1px_solid_color-mix(in_srgb,_var(--destructive)_28%,_transparent)] rounded-control [background:color-mix(in_srgb,_var(--destructive)_8%,_transparent)]; }
-.attempt-error__heading { @apply flex items-center justify-between gap-3; }
-.attempt-error pre { @apply max-h-55 [margin:8px_0_0] overflow-auto [font:12px/1.6_inherit] whitespace-pre-wrap [overflow-wrap:anywhere]; }
-.attempt-section { @apply [margin:18px_0] p-3.5 [border:1px_solid_color-mix(in_srgb,_var(--outline)_18%,_transparent)] rounded-control [background:color-mix(in_srgb,_var(--surface-bright)_30%,_transparent)]; }
-.attempt-section__heading { @apply flex justify-between gap-3 flex-wrap mb-2.5 [font-size:12px]; }
-.attempt-section__heading span { @apply text-muted-foreground; }
-.attempt-timeline { @apply m-0 p-0 [list-style:none]; }
-.attempt-timeline li { @apply relative; }
-.attempt-timeline button { @apply flex w-full p-0 [color:inherit] text-left [background:transparent] border-0 cursor-pointer; }
-.attempt-timeline__rail { @apply relative w-6 [flex:0_0_24px]; }
-.attempt-timeline__rail::before { @apply absolute [z-index:1] top-4.5 [left:7px] [width:9px] [height:9px] bg-success [border:2px_solid_var(--surface)] rounded-full [content:''] [box-shadow:0_0_0_1px_color-mix(in_srgb,_var(--success)_40%,_transparent)]; }
-.attempt-timeline__rail::after { @apply absolute top-7 [bottom:-8px] [left:11px] [width:1px] [background:color-mix(in_srgb,_var(--outline)_35%,_transparent)] [content:'']; }
-.attempt-timeline li:last-child .attempt-timeline__rail::after { @apply hidden; }
-.attempt-timeline li.failed .attempt-timeline__rail::before { @apply bg-destructive [box-shadow:0_0_0_1px_color-mix(in_srgb,_var(--destructive)_40%,_transparent)]; }
-.attempt-timeline__content { @apply flex min-w-0 [flex:1] flex-col gap-1 [padding:10px_12px] [border:1px_solid_transparent] rounded-control; }
-.attempt-timeline li.active .attempt-timeline__content { @apply [border-color:color-mix(in_srgb,_var(--primary)_35%,_transparent)] [background:color-mix(in_srgb,_var(--primary)_7%,_transparent)]; }
-.attempt-timeline button:hover .attempt-timeline__content { @apply [background:color-mix(in_srgb,_var(--primary)_5%,_transparent)]; }
-.attempt-timeline__heading { @apply flex items-center gap-2; }
-.attempt-timeline__heading time { @apply ml-auto text-muted-foreground [font-size:11px] tabular-nums; }
-.attempt-timeline__meta, .attempt-timeline__tokens { @apply text-muted-foreground [font-size:12px] [overflow-wrap:anywhere]; }
-.selected-attempt-meta { @apply flex [gap:8px_16px] flex-wrap [margin:8px_0_0_24px] [padding:10px_12px] text-muted-foreground [font-size:11px] [border-top:1px_solid_color-mix(in_srgb,_var(--outline)_16%,_transparent)]; }
-.selected-attempt-meta code { @apply [overflow-wrap:anywhere]; }
-.phase-content { @apply pt-4; }
-.phase-meta { @apply [overflow-wrap:anywhere] mb-3; }
-.context-change { @apply mb-4 [font-size:13px]; }
-.context-change p { @apply [color:color-mix(in_srgb,_var(--foreground)_65%,_transparent)] mt-1.5; }
-summary { @apply cursor-pointer [padding:8px_0]; }
+.detail-meta {
+  @apply flex items-center gap-2 flex-wrap mb-4;
+}
+.detail-meta code {
+  @apply [overflow-wrap:anywhere];
+}
+.attempt-error {
+  @apply [padding:12px_14px] text-destructive [border:1px_solid_color-mix(in_srgb,_var(--destructive)_28%,_transparent)] rounded-control [background:color-mix(in_srgb,_var(--destructive)_8%,_transparent)];
+}
+.attempt-error__heading {
+  @apply flex items-center justify-between gap-3;
+}
+.attempt-error pre {
+  @apply max-h-55 [margin:8px_0_0] overflow-auto [font:12px/1.6_inherit] whitespace-pre-wrap [overflow-wrap:anywhere];
+}
+.attempt-section {
+  @apply [margin:18px_0] p-3.5 [border:1px_solid_color-mix(in_srgb,_var(--outline)_18%,_transparent)] rounded-control [background:color-mix(in_srgb,_var(--surface-bright)_30%,_transparent)];
+}
+.attempt-section__heading {
+  @apply flex justify-between gap-3 flex-wrap mb-2.5 [font-size:12px];
+}
+.attempt-section__heading span {
+  @apply text-muted-foreground;
+}
+.attempt-timeline {
+  @apply m-0 p-0 [list-style:none];
+}
+.attempt-timeline li {
+  @apply relative;
+}
+.attempt-timeline button {
+  @apply flex w-full p-0 [color:inherit] text-left [background:transparent] border-0 cursor-pointer;
+}
+.attempt-timeline__rail {
+  @apply relative w-6 [flex:0_0_24px];
+}
+.attempt-timeline__rail::before {
+  @apply absolute [z-index:1] top-4.5 [left:7px] [width:9px] [height:9px] bg-success [border:2px_solid_var(--surface)] rounded-full [content:''] [box-shadow:0_0_0_1px_color-mix(in_srgb,_var(--success)_40%,_transparent)];
+}
+.attempt-timeline__rail::after {
+  @apply absolute top-7 [bottom:-8px] [left:11px] [width:1px] [background:color-mix(in_srgb,_var(--outline)_35%,_transparent)] [content:''];
+}
+.attempt-timeline li:last-child .attempt-timeline__rail::after {
+  @apply hidden;
+}
+.attempt-timeline li.failed .attempt-timeline__rail::before {
+  @apply bg-destructive [box-shadow:0_0_0_1px_color-mix(in_srgb,_var(--destructive)_40%,_transparent)];
+}
+.attempt-timeline__content {
+  @apply flex min-w-0 [flex:1] flex-col gap-1 [padding:10px_12px] [border:1px_solid_transparent] rounded-control;
+}
+.attempt-timeline li.active .attempt-timeline__content {
+  @apply [border-color:color-mix(in_srgb,_var(--primary)_35%,_transparent)] [background:color-mix(in_srgb,_var(--primary)_7%,_transparent)];
+}
+.attempt-timeline button:hover .attempt-timeline__content {
+  @apply [background:color-mix(in_srgb,_var(--primary)_5%,_transparent)];
+}
+.attempt-timeline__heading {
+  @apply flex items-center gap-2;
+}
+.attempt-timeline__heading time {
+  @apply ml-auto text-muted-foreground [font-size:11px] tabular-nums;
+}
+.attempt-timeline__meta,
+.attempt-timeline__tokens {
+  @apply text-muted-foreground [font-size:12px] [overflow-wrap:anywhere];
+}
+.selected-attempt-meta {
+  @apply flex [gap:8px_16px] flex-wrap [margin:8px_0_0_24px] [padding:10px_12px] text-muted-foreground [font-size:11px] [border-top:1px_solid_color-mix(in_srgb,_var(--outline)_16%,_transparent)];
+}
+.selected-attempt-meta code {
+  @apply [overflow-wrap:anywhere];
+}
+.phase-content {
+  @apply pt-4;
+}
+.phase-meta {
+  @apply [overflow-wrap:anywhere] mb-3;
+}
+.context-change {
+  @apply mb-4 [font-size:13px];
+}
+.context-change p {
+  @apply [color:color-mix(in_srgb,_var(--foreground)_65%,_transparent)] mt-1.5;
+}
+summary {
+  @apply cursor-pointer [padding:8px_0];
+}
 </style>

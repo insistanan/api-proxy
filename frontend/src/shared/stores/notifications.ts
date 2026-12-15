@@ -29,23 +29,33 @@ export function notificationLevel(item: AppNotification): NotificationLevel {
 function showInCenter(item: AppNotification) {
   if (item.level) return true
   // 旧版自动归档的提醒仍保存在本地，但不再占用列表和未读数。
-  return item.source !== '操作消息' && item.source !== '页面提示'
-    && item.key !== 'version-check-error' && !item.key?.startsWith('gate-error:')
+  return (
+    item.source !== '操作消息' &&
+    item.source !== '页面提示' &&
+    item.key !== 'version-check-error' &&
+    !item.key?.startsWith('gate-error:')
+  )
 }
 
-const describeError = (error: unknown) => error instanceof Error ? error.message : String(error)
+const describeError = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
 function isValidNotificationRow(item: unknown): item is AppNotification {
   if (!item || typeof item !== 'object') return false
   const row = item as Record<string, unknown>
-  return typeof row.id === 'string' && typeof row.message === 'string' && typeof row.source === 'string'
-    && typeof row.createdAt === 'number' && Number.isFinite(row.createdAt)
-    && (row.readAt === null || (typeof row.readAt === 'number' && Number.isFinite(row.readAt)))
-    && ['success', 'error', 'warning', 'info'].includes(String(row.type))
-    && (row.level === undefined || row.level === 'notice' || row.level === 'warning')
-    && (row.key === undefined || typeof row.key === 'string')
-    && (row.link === undefined || typeof row.link === 'string')
-    && (row.route === undefined || (typeof row.route === 'string' && row.route.startsWith('/') && !row.route.startsWith('//')))
+  return (
+    typeof row.id === 'string' &&
+    typeof row.message === 'string' &&
+    typeof row.source === 'string' &&
+    typeof row.createdAt === 'number' &&
+    Number.isFinite(row.createdAt) &&
+    (row.readAt === null || (typeof row.readAt === 'number' && Number.isFinite(row.readAt))) &&
+    ['success', 'error', 'warning', 'info'].includes(String(row.type)) &&
+    (row.level === undefined || row.level === 'notice' || row.level === 'warning') &&
+    (row.key === undefined || typeof row.key === 'string') &&
+    (row.link === undefined || typeof row.link === 'string') &&
+    (row.route === undefined ||
+      (typeof row.route === 'string' && row.route.startsWith('/') && !row.route.startsWith('//')))
+  )
 }
 
 function readInitialDesktopMode(): { mode: DesktopNotificationMode; error: string } {
@@ -69,16 +79,61 @@ function dispatchDesktopNotification(message: AppNotification | undefined, onErr
   if (typeof Notification === 'undefined') throw new Error('当前浏览器不支持系统通知')
   if (Notification.permission !== 'granted') throw new Error('尚未获得系统通知权限，请在浏览器站点设置中允许')
   // 锁屏和系统通知历史可被他人看到，不发送命令、凭据或消息正文。
-  const notification = new Notification(message?.source === '命令审核' ? 'api-proxy · 命令审核' : 'api-proxy · 消息提醒', {
-    body: message ? '有新的消息需要关注，请打开管理台消息中心查看。' : '这是一条测试通知。',
-    tag: message ? `api-proxy-${message.id}` : 'api-proxy-notification-test'
-  })
+  const notification = new Notification(
+    message?.source === '命令审核' ? 'api-proxy · 命令审核' : 'api-proxy · 消息提醒',
+    {
+      body: message ? '有新的消息需要关注，请打开管理台消息中心查看。' : '这是一条测试通知。',
+      tag: message ? `api-proxy-${message.id}` : 'api-proxy-notification-test'
+    }
+  )
   notification.onclick = () => {
     window.focus()
     window.dispatchEvent(new CustomEvent('api-proxy-open-notifications', { detail: message?.id }))
     notification.close()
   }
-  notification.onerror = () => { onError('浏览器未能显示系统通知，请检查浏览器和操作系统的通知设置') }
+  notification.onerror = () => {
+    onError('浏览器未能显示系统通知，请检查浏览器和操作系统的通知设置')
+  }
+}
+
+async function ensureDesktopPermission() {
+  if (!window.isSecureContext) throw new Error('系统通知需要 HTTPS 或 localhost；普通 HTTP 局域网地址不支持')
+  if (typeof Notification === 'undefined') throw new Error('当前浏览器不支持系统通知')
+  const permission =
+    Notification.permission === 'default' ? await Notification.requestPermission() : Notification.permission
+  if (permission !== 'granted') throw new Error('未获得通知权限，请在浏览器站点设置中允许后重试')
+}
+
+function shouldSendDesktopNotification(
+  item: AppNotification,
+  mode: DesktopNotificationMode,
+  override?: boolean
+): boolean {
+  if (override === true) return true
+  if (override === false) return false
+  return (
+    mode === 'all' ||
+    (mode === 'warning' && notificationLevel(item) === 'warning') ||
+    (mode === 'gate' && !!item.key?.startsWith('gate:'))
+  )
+}
+
+interface AddNotificationOptions {
+  source?: string
+  key?: string
+  link?: string
+  route?: string
+  createdAt?: number
+  level: NotificationLevel
+  desktop?: boolean
+}
+
+function readStoredNotifications(): AppNotification[] {
+  const raw = localStorage.getItem(STORAGE_KEY)
+  if (!raw) return []
+  const parsed: unknown = JSON.parse(raw)
+  if (!Array.isArray(parsed) || !parsed.every(isValidNotificationRow)) throw new Error('本地消息记录格式无效')
+  return parsed
 }
 
 export const useNotificationStore = defineStore('notifications', () => {
@@ -92,17 +147,15 @@ export const useNotificationStore = defineStore('notifications', () => {
   const storageError = computed(() => [readError.value, writeError.value].filter(Boolean).join('；'))
   const unreadCount = computed(() => messages.value.filter(item => item.readAt === null).length)
 
-  const showDesktop = (message?: AppNotification) => dispatchDesktopNotification(message, msg => { desktopError.value = msg })
+  const showDesktop = (message?: AppNotification) =>
+    dispatchDesktopNotification(message, msg => {
+      desktopError.value = msg
+    })
 
   async function setDesktopMode(mode: DesktopNotificationMode) {
     desktopError.value = ''
     try {
-      if (mode !== 'off') {
-        if (!window.isSecureContext) throw new Error('系统通知需要 HTTPS 或 localhost；普通 HTTP 局域网地址不支持')
-        if (typeof Notification === 'undefined') throw new Error('当前浏览器不支持系统通知')
-        const permission = Notification.permission === 'default' ? await Notification.requestPermission() : Notification.permission
-        if (permission !== 'granted') throw new Error('未获得通知权限，请在浏览器站点设置中允许后重试')
-      }
+      if (mode !== 'off') await ensureDesktopPermission()
       localStorage.setItem(DESKTOP_STORAGE_KEY, mode)
       desktopMode.value = mode
     } catch (error) {
@@ -140,25 +193,29 @@ export const useNotificationStore = defineStore('notifications', () => {
     persist()
   }
 
-  function addMessage(message: string, type: ToastType, options: { source?: string; key?: string; link?: string; route?: string; createdAt?: number; level: NotificationLevel; desktop?: boolean }) {
+  function addMessage(message: string, type: ToastType, options: AddNotificationOptions) {
     pruneRead()
     if (options.key) {
-      const existing = messages.value.find(item => item.key === options.key && item.message === message && item.type === type)
+      const existing = messages.value.find(
+        item => item.key === options.key && item.message === message && item.type === type
+      )
       if (existing) {
         if (writeError.value) persist()
         return existing.id
       }
     }
     const item: AppNotification = {
-      id: `${Date.now()}-${Math.random().toString(36).slice(2)}`, message, type,
-      createdAt: Date.now(), readAt: null, ...options, source: options.source || '操作消息'
+      id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+      message,
+      type,
+      createdAt: Date.now(),
+      readAt: null,
+      ...options,
+      source: options.source || '操作消息'
     }
     storedMessages.value.unshift(item)
     persist()
-    const shouldNotify = options.desktop === true || (options.desktop !== false && (desktopMode.value === 'all' ||
-      (desktopMode.value === 'warning' && notificationLevel(item) === 'warning') ||
-      (desktopMode.value === 'gate' && item.key?.startsWith('gate:'))))
-    if (shouldNotify) {
+    if (shouldSendDesktopNotification(item, desktopMode.value, options.desktop)) {
       try {
         showDesktop(item)
       } catch (error) {
@@ -188,7 +245,9 @@ export const useNotificationStore = defineStore('notifications', () => {
   function markAllRead() {
     reload()
     const now = Date.now()
-    messages.value.forEach(item => { item.readAt ??= now })
+    messages.value.forEach(item => {
+      item.readAt ??= now
+    })
     persist()
   }
 
@@ -196,14 +255,7 @@ export const useNotificationStore = defineStore('notifications', () => {
     // 写入失败的消息仍留在当前页，不能被其他标签页的旧快照覆盖。
     if (writeError.value) return
     try {
-      const raw = localStorage.getItem(STORAGE_KEY)
-      if (raw) {
-        const parsed: unknown = JSON.parse(raw)
-        if (!Array.isArray(parsed) || !parsed.every(isValidNotificationRow)) throw new Error('本地消息记录格式无效')
-        storedMessages.value = parsed
-      } else {
-        storedMessages.value = []
-      }
+      storedMessages.value = readStoredNotifications()
       readError.value = ''
     } catch (error) {
       readError.value = `消息记录读取失败：${describeError(error)}`
@@ -214,12 +266,26 @@ export const useNotificationStore = defineStore('notifications', () => {
     if (event.key === STORAGE_KEY || event.key === null) reload()
     if (event.key === DESKTOP_STORAGE_KEY || event.key === null) {
       const value = readInitialDesktopMode()
-      desktopMode.value = value.mode; desktopError.value = value.error
+      desktopMode.value = value.mode
+      desktopError.value = value.error
     }
   }
   pruneRead()
   window.addEventListener('storage', storageChanged)
   onScopeDispose(() => window.removeEventListener('storage', storageChanged))
 
-  return { messages, storageError, unreadCount, addMessage, removeByPrefix, setRead, markAllRead, pruneRead, desktopMode, desktopError, setDesktopMode, testDesktopNotification }
+  return {
+    messages,
+    storageError,
+    unreadCount,
+    addMessage,
+    removeByPrefix,
+    setRead,
+    markAllRead,
+    pruneRead,
+    desktopMode,
+    desktopError,
+    setDesktopMode,
+    testDesktopNotification
+  }
 })

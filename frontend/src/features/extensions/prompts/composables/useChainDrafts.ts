@@ -8,7 +8,12 @@ import type { ChainDraft, ChainDraftRef, PromptChain, PromptChainInput } from '@
 
 type Recovery = { selection?: string; pending?: ChainDraft }
 
-function restoreDrafts(list: ChainDraft[], drafts: Ref<ChainDraft[]>, storageError: Ref<string>, notice: Ref<string>): Recovery {
+function restoreDrafts(
+  list: ChainDraft[],
+  drafts: Ref<ChainDraft[]>,
+  storageError: Ref<string>,
+  notice: Ref<string>
+): Recovery {
   drafts.value = list
   let recovery: Recovery
   try {
@@ -33,10 +38,19 @@ function restoreDrafts(list: ChainDraft[], drafts: Ref<ChainDraft[]>, storageErr
 }
 
 function bindLifecycle(
-  graph: Ref<PromptChainInput>, isReady: () => boolean, generation: () => number,
-  controller: AbortController, remember: () => void, autosave: () => void,
-  checkpoint: () => void, reset: () => void
+  graph: Ref<PromptChainInput>,
+  isReady: () => boolean,
+  generation: () => number,
+  controller: AbortController,
+  remember: () => void,
+  autosave: () => void,
+  reset: () => void
 ) {
+  const checkpoint = () => {
+    if (document.visibilityState !== 'hidden') return
+    remember()
+    autosave()
+  }
   watch(graph, (_, __, onCleanup) => {
     if (!isReady() || controller.signal.aborted) return
     const task = window.setTimeout(remember, 250)
@@ -55,18 +69,60 @@ function bindLifecycle(
   watch(generation, reset, { flush: 'sync' })
 }
 
+function buildDraftSnapshot(
+  id: string,
+  active: ChainDraft | undefined,
+  current: PromptChain | undefined,
+  graph: PromptChainInput
+): ChainDraft {
+  return {
+    id,
+    updatedAt: active?.updatedAt ?? 0,
+    chainId: active?.chainId ?? current?.id ?? '',
+    baseRevision: active?.baseRevision ?? current?.updatedAt ?? 0,
+    graph
+  }
+}
+
+function saveRecoverySnapshot(recovery: Recovery, storageError: Ref<string>) {
+  try {
+    sessionStorage.setItem(recoveryKey, JSON.stringify(recovery))
+    storageError.value = ''
+  } catch (cause) {
+    storageError.value = `无法在当前标签页保留修改，请等草稿同步后再刷新。${apiErrorText(cause)}`
+  }
+}
+
+function classifyDraftSyncFailure(cause: unknown, input: ChainDraft) {
+  if (cause instanceof ApiError && cause.committed) {
+    return { kind: 'committed' as const, error: apiErrorText(cause) }
+  }
+  if (cause instanceof ApiError && cause.status === 409) {
+    return { kind: 'conflict' as const, id: chainItemId(), error: '' }
+  }
+  return {
+    kind: 'retryable' as const,
+    rejected: cause instanceof ApiError && cause.status < 500 ? input.graph : undefined,
+    retryAfter: cause instanceof ApiError && cause.status < 500 ? 0 : Date.now() + 12_000,
+    error: `草稿同步失败。${apiErrorText(cause)}`
+  }
+}
+
 export function useChainDrafts(graph: Ref<PromptChainInput>, dirty: Ref<boolean>, busy: Ref<boolean>) {
   const auth = useAuthStore()
   const drafts = shallowRef<ChainDraft[]>([])
   const current = shallowRef<PromptChain>()
   const active = shallowRef<ChainDraft>()
-  const syncing = ref(false), syncError = ref(''), storageError = ref(''), notice = ref('')
-  const selection = computed(() => active.value ? `draft:${active.value.id}` : current.value?.id)
+  const syncing = ref(false),
+    syncError = ref(''),
+    storageError = ref(''),
+    notice = ref('')
+  const selection = computed(() => (active.value ? `draft:${active.value.id}` : current.value?.id))
   const hasDraft = computed(() => !!active.value || dirty.value)
   const savedGraph = computed(() => JSON.stringify(active.value?.graph))
-  const pending = computed(() => active.value
-    ? !active.value.updatedAt || JSON.stringify(graph.value) !== savedGraph.value
-    : dirty.value)
+  const pending = computed(() =>
+    active.value ? !active.value.updatedAt || JSON.stringify(graph.value) !== savedGraph.value : dirty.value
+  )
   let id = chainItemId()
   let ready = false
   const canRetry = ref(true)
@@ -75,14 +131,7 @@ export function useChainDrafts(graph: Ref<PromptChainInput>, dirty: Ref<boolean>
   let inFlight: Promise<void> | undefined
   const controller = new AbortController()
 
-  function snapshot(): ChainDraft {
-    return {
-      id, updatedAt: active.value?.updatedAt ?? 0,
-      chainId: active.value?.chainId ?? current.value?.id ?? '',
-      baseRevision: active.value?.baseRevision ?? current.value?.updatedAt ?? 0,
-      graph: graph.value
-    }
-  }
+  const snapshot = () => buildDraftSnapshot(id, active.value, current.value, graph.value)
 
   function draftRef(): ChainDraftRef | undefined {
     const saved = active.value
@@ -91,18 +140,13 @@ export function useChainDrafts(graph: Ref<PromptChainInput>, dirty: Ref<boolean>
 
   function remember() {
     if (!ready || controller.signal.aborted) return
-    try {
-      const recovery: Recovery = { selection: selection.value, pending: pending.value || syncing.value ? snapshot() : undefined }
-      sessionStorage.setItem(recoveryKey, JSON.stringify(recovery))
-      storageError.value = ''
-    } catch (cause) {
-      storageError.value = `无法在当前标签页保留修改，请等草稿同步后再刷新。${apiErrorText(cause)}`
-    }
+    saveRecoverySnapshot(
+      { selection: selection.value, pending: pending.value || syncing.value ? snapshot() : undefined },
+      storageError
+    )
   }
 
-  function restore(list: ChainDraft[]): Recovery {
-    return restoreDrafts(list, drafts, storageError, notice)
-  }
+  const restore = (list: ChainDraft[]) => restoreDrafts(list, drafts, storageError, notice)
 
   function select(entry?: PromptChain, draft?: ChainDraft) {
     ready = true
@@ -133,18 +177,19 @@ export function useChainDrafts(graph: Ref<PromptChainInput>, dirty: Ref<boolean>
       drafts.value = [saved, ...drafts.value.filter(item => item.id !== saved.id)]
     } catch (cause) {
       if (signal.aborted) return
-      if (cause instanceof ApiError && cause.committed) {
+      const outcome = classifyDraftSyncFailure(cause, input)
+      if (outcome.kind === 'committed') {
         canRetry.value = false
-        syncError.value = apiErrorText(cause)
-      } else if (cause instanceof ApiError && cause.status === 409) {
-        id = chainItemId()
+        syncError.value = outcome.error
+      } else if (outcome.kind === 'conflict') {
+        id = outcome.id
         active.value = { ...input, id, updatedAt: 0 }
         notice.value = '原草稿已更改或删除，本页修改将保存为独立草稿。'
         drafts.value = [active.value, ...drafts.value.filter(item => item.id !== input.id)]
       } else {
-        if (cause instanceof ApiError && cause.status < 500) rejectedGraph = input.graph
-        else retryAfter = Date.now() + 12_000
-        syncError.value = `草稿同步失败。${apiErrorText(cause)}`
+        rejectedGraph = outcome.rejected
+        retryAfter = outcome.retryAfter
+        syncError.value = outcome.error
       }
     } finally {
       if (!signal.aborted) {
@@ -179,24 +224,41 @@ export function useChainDrafts(graph: Ref<PromptChainInput>, dirty: Ref<boolean>
     void sync()
   }
 
-  function checkpoint() {
-    if (document.visibilityState !== 'hidden') return
-    remember()
-    autosave()
-  }
-
   // 拖动时合并连续更新，刷新或切到后台时立即补记最后一帧。
-  bindLifecycle(graph, () => ready, () => auth.generation, controller, remember, autosave, checkpoint, () => {
-    controller.abort()
-    drafts.value = []
-    select()
-    syncing.value = false
-    notice.value = ''
-    storageError.value = ''
-  })
+  bindLifecycle(
+    graph,
+    () => ready,
+    () => auth.generation,
+    controller,
+    remember,
+    autosave,
+    () => {
+      controller.abort()
+      drafts.value = []
+      select()
+      syncing.value = false
+      notice.value = ''
+      storageError.value = ''
+    }
+  )
 
   return {
-    drafts, current, selection, hasDraft, pending, syncing, syncError, storageError, notice, canRetry,
-    draftRef, restore, select, forget, remember, settle, sync
+    drafts,
+    current,
+    selection,
+    hasDraft,
+    pending,
+    syncing,
+    syncError,
+    storageError,
+    notice,
+    canRetry,
+    draftRef,
+    restore,
+    select,
+    forget,
+    remember,
+    settle,
+    sync
   }
 }

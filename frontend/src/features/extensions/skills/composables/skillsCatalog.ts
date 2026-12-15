@@ -19,7 +19,8 @@ const AGENT_SHORT_LABELS: Record<string, string> = {
   cursor: 'Cursor'
 }
 
-export const sourceName = (name: string) => name.replace(/\s*用户目录$/, '').replace(/^项目 Skills 目录$/, '项目 Skills')
+export const sourceName = (name: string) =>
+  name.replace(/\s*用户目录$/, '').replace(/^项目 Skills 目录$/, '项目 Skills')
 
 const showsCounterpart = (skill: ManagedSkill, language: SkillLanguage) =>
   skill.language !== language && skill.translationLanguage === language
@@ -49,17 +50,21 @@ function createSkillWriter(loadSkills: () => Promise<void>, showToast: ShowToast
     options: { failure?: string; dialog?: Ref<boolean>; after?: () => void } = {}
   ) => {
     if (busy.value) return
-    return runWithBusy(busy, async () => {
-      const result = await change()
-      if (typeof result === 'string') showToast(result, 'success')
-      else showToast(result.message, result.type ?? 'success')
-      if (options.dialog) options.dialog.value = false
-      options.after?.()
-      await loadSkills()
-    }, (error) => {
-      if (!options.failure) throw error
-      showToast(error instanceof Error ? error.message : options.failure, 'error')
-    })
+    return runWithBusy(
+      busy,
+      async () => {
+        const result = await change()
+        if (typeof result === 'string') showToast(result, 'success')
+        else showToast(result.message, result.type ?? 'success')
+        if (options.dialog) options.dialog.value = false
+        options.after?.()
+        await loadSkills()
+      },
+      error => {
+        if (!options.failure) throw error
+        showToast(error instanceof Error ? error.message : options.failure, 'error')
+      }
+    )
   }
 }
 
@@ -77,9 +82,64 @@ interface SkillsViewSources {
   aiSelectedIds: Ref<string[] | null>
 }
 
+function normalizeSkillSearch(value: string) {
+  return value.normalize('NFKC').toLowerCase().trim()
+}
+
+function buildSkillSearchMap(skills: ManagedSkill[]) {
+  return new Map(
+    skills.map(skill => [
+      skill,
+      normalizeSkillSearch(
+        [
+          skill.name,
+          skill.displayName,
+          skill.description,
+          skill.translatedName,
+          skill.translatedDescription,
+          skill.agent,
+          skill.path,
+          skill.group
+        ].join(' ')
+      )
+    ])
+  )
+}
+
+function buildAiRank(selectedIds: string[] | null) {
+  if (selectedIds === null) return null
+  const exact = new Map<string, number>()
+  const byName = new Map<string, number>()
+  selectedIds.forEach((id, index) => {
+    if (!exact.has(id)) exact.set(id, index)
+    const sep = id.indexOf(':')
+    const name = sep >= 0 ? id.slice(sep + 1) : id
+    if (!byName.has(name)) byName.set(name, index)
+  })
+  return { exact, byName }
+}
+
+function compareSkillCopyOrder(left: ManagedSkill, right: ManagedSkill) {
+  const byName = left.name.localeCompare(right.name)
+  if (byName !== 0) return byName
+  if (left.locationKey === 'project' && right.locationKey !== 'project') return -1
+  if (right.locationKey === 'project' && left.locationKey !== 'project') return 1
+  return left.agent.localeCompare(right.agent)
+}
+
 // 列表派生视图：筛选项、搜索、分页与 Agent 开关状态。须在 setup 中同步调用。
 function createSkillsView(sources: SkillsViewSources) {
-  const { locations, skills, manifest, managedAgents, displayLanguage, query, agentFilter, groupFilter, aiSelectedIds } = sources
+  const {
+    locations,
+    skills,
+    manifest,
+    managedAgents,
+    displayLanguage,
+    query,
+    agentFilter,
+    groupFilter,
+    aiSelectedIds
+  } = sources
   const agentOptions = computed(() => [
     { title: '全部来源', value: '' },
     ...locations.value.map(location => ({ title: sourceName(location.agent), value: location.key }))
@@ -97,14 +157,7 @@ function createSkillsView(sources: SkillsViewSources) {
       .map(location => ({ ...location, agent: sourceName(location.agent) }))
   )
   const extraInstallLocations = computed(() => writableLocations.value.filter(location => location.key !== 'project'))
-  const normalizeSearch = (value: string) => value.normalize('NFKC').toLowerCase().trim()
-  const searchText = computed(() => new Map(skills.value.map(skill => [
-    skill,
-    normalizeSearch([
-      skill.name, skill.displayName, skill.description, skill.translatedName, skill.translatedDescription,
-      skill.agent, skill.path, skill.group
-    ].join(' '))
-  ])))
+  const searchText = computed(() => buildSkillSearchMap(skills.value))
   const projectSkillByName = computed(() => {
     const map = new Map<string, ManagedSkill>()
     for (const skill of skills.value) {
@@ -112,27 +165,9 @@ function createSkillsView(sources: SkillsViewSources) {
     }
     return map
   })
-  const aiRank = computed(() => {
-    if (aiSelectedIds.value === null) return null
-    const exact = new Map<string, number>()
-    const byName = new Map<string, number>()
-    aiSelectedIds.value.forEach((id, index) => {
-      if (!exact.has(id)) exact.set(id, index)
-      const sep = id.indexOf(':')
-      const name = sep >= 0 ? id.slice(sep + 1) : id
-      if (!byName.has(name)) byName.set(name, index)
-    })
-    return { exact, byName }
-  })
-  const compareCopyOrder = (left: ManagedSkill, right: ManagedSkill) => {
-    const byName = left.name.localeCompare(right.name)
-    if (byName !== 0) return byName
-    if (left.locationKey === 'project' && right.locationKey !== 'project') return -1
-    if (right.locationKey === 'project' && left.locationKey !== 'project') return 1
-    return left.agent.localeCompare(right.agent)
-  }
+  const aiRank = computed(() => buildAiRank(aiSelectedIds.value))
   const matches = computed(() => {
-    const keyword = normalizeSearch(query.value)
+    const keyword = normalizeSkillSearch(query.value)
     const rank = aiRank.value
     const found = skills.value.filter(
       skill =>
@@ -144,9 +179,9 @@ function createSkillsView(sources: SkillsViewSources) {
     if (rank) {
       const exactPos = (skill: ManagedSkill) => rank.exact.get(`${skill.locationKey}:${skill.name}`) ?? Infinity
       const namePos = (skill: ManagedSkill) => rank.byName.get(skill.name) ?? Infinity
-      return found.sort((a, b) => namePos(a) - namePos(b) || exactPos(a) - exactPos(b) || compareCopyOrder(a, b))
+      return found.sort((a, b) => namePos(a) - namePos(b) || exactPos(a) - exactPos(b) || compareSkillCopyOrder(a, b))
     }
-    return found.sort(compareCopyOrder)
+    return found.sort(compareSkillCopyOrder)
   })
   const mergeCopies = ref(true)
   const grouped = computed(() => {
@@ -164,7 +199,10 @@ function createSkillsView(sources: SkillsViewSources) {
     const merged = Array.from(grouped.value.values(), copies => copies[0]!)
     const rank = aiRank.value
     if (rank) {
-      return merged.sort((a, b) => (rank.byName.get(a.name) ?? Infinity) - (rank.byName.get(b.name) ?? Infinity) || a.name.localeCompare(b.name))
+      return merged.sort(
+        (a, b) =>
+          (rank.byName.get(a.name) ?? Infinity) - (rank.byName.get(b.name) ?? Infinity) || a.name.localeCompare(b.name)
+      )
     }
     return merged.sort((a, b) => a.name.localeCompare(b.name))
   })
@@ -176,7 +214,13 @@ function createSkillsView(sources: SkillsViewSources) {
   const visibleSkills = computed(() =>
     filteredSkills.value.slice((skillsPage.value - 1) * skillsPageSize, skillsPage.value * skillsPageSize)
   )
-  watch([query, agentFilter, groupFilter, mergeCopies], () => { skillsPage.value = 1 }, { flush: 'sync' })
+  watch(
+    [query, agentFilter, groupFilter, mergeCopies],
+    () => {
+      skillsPage.value = 1
+    },
+    { flush: 'sync' }
+  )
   useSearchReturn(aiSelectedIds, () => {
     const previousPage = skillsPage.value
     skillsPage.value = 1
@@ -188,10 +232,7 @@ function createSkillsView(sources: SkillsViewSources) {
     skillsPage.value = Math.min(skillsPage.value, count)
   })
   const managedAgentItems = computed(() => {
-    const keys =
-      managedAgents.value.length > 0
-        ? managedAgents.value
-        : Object.keys(AGENT_SHORT_LABELS)
+    const keys = managedAgents.value.length > 0 ? managedAgents.value : Object.keys(AGENT_SHORT_LABELS)
     return keys.map(key => ({
       key,
       label: AGENT_SHORT_LABELS[key] || locations.value.find(item => item.key === key)?.agent || key
@@ -211,9 +252,26 @@ function createSkillsView(sources: SkillsViewSources) {
   const displaySkillDescription = (skill: ManagedSkill) => skillDescriptionInLanguage(skill, displayLanguage.value)
 
   return {
-    agentOptions, groupOptions, writableLocations, extraInstallLocations, filteredSkills, grouped, mergeCopies, searchSession,
-    skillsPage, skillsPageSize, skillsPageCount, visibleSkills, managedAgentItems, isAgentEnabled, isAgentCopyMissing,
-    hasUnmanagedAgentCopy, hasProjectCopy, canManageAgents, displaySkillName, displaySkillDescription
+    agentOptions,
+    groupOptions,
+    writableLocations,
+    extraInstallLocations,
+    filteredSkills,
+    grouped,
+    mergeCopies,
+    searchSession,
+    skillsPage,
+    skillsPageSize,
+    skillsPageCount,
+    visibleSkills,
+    managedAgentItems,
+    isAgentEnabled,
+    isAgentCopyMissing,
+    hasUnmanagedAgentCopy,
+    hasProjectCopy,
+    canManageAgents,
+    displaySkillName,
+    displaySkillDescription
   }
 }
 
@@ -264,15 +322,29 @@ function createSkillBatchOps({ skills, visibleSkills, write }: SkillBatchDeps) {
     const names = [...selectedNames.value]
     if (names.length === 0) return
     const group = (groupInput.value || '').trim()
-    return write(groupSaving, async () => {
-      await skillsApi.setSkillGroup(names, group)
-      return group ? `已将 ${names.length} 个 Skill 归入「${group}」` : `已清除 ${names.length} 个 Skill 的分组`
-    }, { failure: '保存分组失败', dialog: groupDialog, after: clearSelection })
+    return write(
+      groupSaving,
+      async () => {
+        await skillsApi.setSkillGroup(names, group)
+        return group ? `已将 ${names.length} 个 Skill 归入「${group}」` : `已清除 ${names.length} 个 Skill 的分组`
+      },
+      { failure: '保存分组失败', dialog: groupDialog, after: clearSelection }
+    )
   }
 
   return {
-    selectedNames, selectedCount, isNameSelected, toggleSelectName, allVisibleSelected, toggleSelectAllVisible, clearSelection,
-    groupDialog, groupInput, groupSaving, openBatchGroup, applyBatchGroup
+    selectedNames,
+    selectedCount,
+    isNameSelected,
+    toggleSelectName,
+    allVisibleSelected,
+    toggleSelectAllVisible,
+    clearSelection,
+    groupDialog,
+    groupInput,
+    groupSaving,
+    openBatchGroup,
+    applyBatchGroup
   }
 }
 
@@ -285,7 +357,14 @@ interface SkillTransferDeps {
   write: SkillWriter
 }
 
-function createSkillTransferOps({ skills, selectedSkill, selectedNames, clearSelection, writableLocations, write }: SkillTransferDeps) {
+function createSkillTransferOps({
+  skills,
+  selectedSkill,
+  selectedNames,
+  clearSelection,
+  writableLocations,
+  write
+}: SkillTransferDeps) {
   // null 表示按名称处理选中项；单项操作固定弹窗打开时的副本。
   const copySource = ref<ManagedSkill | null>(null)
   const deleteSource = ref<ManagedSkill | null>(null)
@@ -317,35 +396,45 @@ function createSkillTransferOps({ skills, selectedSkill, selectedNames, clearSel
     const names = single ? [single.name] : [...selectedNames.value]
     const targetKeys = [...copyTargets.value]
     if (names.length === 0 || targetKeys.length === 0) return
-    return write(copying, async () => {
-      const failures: string[] = []
-      let copied = 0
-      let destinations = 0
-      for (const name of names) {
-        const source = single ?? batchSourceFor(name)
-        if (!source) {
-          failures.push(`${name}: 没有可写的来源副本`)
-          continue
+    return write(
+      copying,
+      async () => {
+        const failures: string[] = []
+        let copied = 0
+        let destinations = 0
+        for (const name of names) {
+          const source = single ?? batchSourceFor(name)
+          if (!source) {
+            failures.push(`${name}: 没有可写的来源副本`)
+            continue
+          }
+          const targets = single ? targetKeys : targetKeys.filter(key => key !== source.locationKey)
+          if (targets.length === 0) {
+            failures.push(`${name}: 复制目标与来源目录相同`)
+            continue
+          }
+          try {
+            const result = await skillsApi.copySkill(source.locationKey, name, targets)
+            if (single) return `已复制 ${result.name} 到 ${result.targets.length} 个 Agent`
+            destinations += result.targets.length
+            copied++
+          } catch (copyError) {
+            if (single) throw copyError
+            failures.push(
+              `${name} → ${targets.join('、')} · ${copyError instanceof Error ? copyError.message : String(copyError)}`
+            )
+          }
         }
-        const targets = single ? targetKeys : targetKeys.filter(key => key !== source.locationKey)
-        if (targets.length === 0) {
-          failures.push(`${name}: 复制目标与来源目录相同`)
-          continue
-        }
-        try {
-          const result = await skillsApi.copySkill(source.locationKey, name, targets)
-          if (single) return `已复制 ${result.name} 到 ${result.targets.length} 个 Agent`
-          destinations += result.targets.length
-          copied++
-        } catch (copyError) {
-          if (single) throw copyError
-          failures.push(`${name} → ${targets.join('、')} · ${copyError instanceof Error ? copyError.message : String(copyError)}`)
-        }
+        return failures.length
+          ? { message: `批量复制存在失败（成功 ${copied}）：${failures.join('；')}`, type: 'error' }
+          : `已复制 ${copied} 个 Skill，共 ${destinations} 份`
+      },
+      {
+        failure: single ? '复制 Skill 失败' : undefined,
+        dialog: copyDialog,
+        after: single ? undefined : clearSelection
       }
-      return failures.length
-        ? { message: `批量复制存在失败（成功 ${copied}）：${failures.join('；')}`, type: 'error' }
-        : `已复制 ${copied} 个 Skill，共 ${destinations} 份`
-    }, { failure: single ? '复制 Skill 失败' : undefined, dialog: copyDialog, after: single ? undefined : clearSelection })
+    )
   }
   const confirmDelete = (skill: ManagedSkill | null = null) => {
     if (!skill && selectedNames.value.size === 0) return
@@ -358,33 +447,55 @@ function createSkillTransferOps({ skills, selectedSkill, selectedNames, clearSel
     const single = deleteSource.value
     const names = single ? [single.name] : [...selectedNames.value]
     if (names.length === 0) return
-    return write(deleting, async () => {
-      const failures: string[] = []
-      for (const name of names) {
-        const copies = single ? [single] : skills.value.filter(skill => skill.name === name)
-        // Agent 目录副本先删，项目副本最后删，保证 manifest 收敛。
-        const ordered = [...copies.filter(copy => copy.locationKey !== 'project'), ...copies.filter(copy => copy.locationKey === 'project')]
-        for (const copy of ordered) {
-          if (!single && copy.readOnly) continue
-          try {
-            await skillsApi.deleteSkill(copy.locationKey, name)
-          } catch (deleteError) {
-            if (single) throw deleteError
-            failures.push(`${name} / ${sourceName(copy.agent)}: ${deleteError instanceof Error ? deleteError.message : String(deleteError)}`)
+    return write(
+      deleting,
+      async () => {
+        const failures: string[] = []
+        for (const name of names) {
+          const copies = single ? [single] : skills.value.filter(skill => skill.name === name)
+          // Agent 目录副本先删，项目副本最后删，保证 manifest 收敛。
+          const ordered = [
+            ...copies.filter(copy => copy.locationKey !== 'project'),
+            ...copies.filter(copy => copy.locationKey === 'project')
+          ]
+          for (const copy of ordered) {
+            if (!single && copy.readOnly) continue
+            try {
+              await skillsApi.deleteSkill(copy.locationKey, name)
+            } catch (deleteError) {
+              if (single) throw deleteError
+              failures.push(
+                `${name} / ${sourceName(copy.agent)}: ${deleteError instanceof Error ? deleteError.message : String(deleteError)}`
+              )
+            }
           }
         }
-      }
-      if (single) return 'Skill 已删除'
-      return failures.length
-        ? { message: `批量删除存在失败：${failures.join('；')}`, type: 'error' }
-        : `已删除 ${names.length} 个 Skill 的全部副本`
-    }, { failure: single ? '删除失败' : undefined, dialog: deleteDialog, after: single ? undefined : clearSelection })
+        if (single) return 'Skill 已删除'
+        return failures.length
+          ? { message: `批量删除存在失败：${failures.join('；')}`, type: 'error' }
+          : `已删除 ${names.length} 个 Skill 的全部副本`
+      },
+      { failure: single ? '删除失败' : undefined, dialog: deleteDialog, after: single ? undefined : clearSelection }
+    )
   }
 
   return {
-    copySource, copyDialog, copyTargets, copyTargetLocations, copying, batchSourceFor,
-    openCopy, openSelectedCopy, openBatchCopy, copySkills,
-    deleteSource, deleteDialog, deleting, confirmDelete, openBatchDelete, deleteSkills
+    copySource,
+    copyDialog,
+    copyTargets,
+    copyTargetLocations,
+    copying,
+    batchSourceFor,
+    openCopy,
+    openSelectedCopy,
+    openBatchCopy,
+    copySkills,
+    deleteSource,
+    deleteDialog,
+    deleting,
+    confirmDelete,
+    openBatchDelete,
+    deleteSkills
   }
 }
 
@@ -401,14 +512,55 @@ function createSkillImport(write: SkillWriter) {
   const importSelected = () => {
     const file = importFile.value
     if (!file) return
-    return write(importing, async () => {
-      const result = await skillsApi.importSkill(file.name, await fileToBase64(file), importTargets.value)
-      return `已安装 ${result.name}`
-    }, { failure: '导入 Skill 失败', dialog: importDialog })
+    return write(
+      importing,
+      async () => {
+        const result = await skillsApi.importSkill(file.name, await fileToBase64(file), importTargets.value)
+        return `已安装 ${result.name}`
+      },
+      { failure: '导入 Skill 失败', dialog: importDialog }
+    )
   }
   return {
-    importDialog, importFile, importTargets, importing, openImport, importSelected
+    importDialog,
+    importFile,
+    importTargets,
+    importing,
+    openImport,
+    importSelected
   }
+}
+
+function createSkillManifestOps(write: SkillWriter, syncing: Ref<boolean>, consolidating: Ref<boolean>) {
+  const syncManifest = () =>
+    write(
+      syncing,
+      async () => {
+        const {
+          report: { synced, removed, skipped, errors }
+        } = await skillsApi.syncSkills()
+        const summary = `同步 ${synced}，清理 ${removed}，跳过 ${skipped}${errors?.length ? `，失败 ${errors.length}` : ''}`
+        return { message: [summary, ...(errors ?? [])].join('\n'), type: errors?.length ? 'warning' : 'success' }
+      },
+      { failure: '同步 Skills 失败' }
+    )
+
+  const consolidateInstalledSkills = () =>
+    write(
+      consolidating,
+      async () => {
+        const { imported, duplicates, errors } = await skillsApi.consolidateSkills()
+        const summary = imported ? `已收集 ${imported} 个新 Skill` : '没有需要收集的新 Skill'
+        const skipped = duplicates ? `，跳过 ${duplicates} 个同名来源` : ''
+        return {
+          message: [`${summary}${skipped}`, ...(errors ?? [])].join('\n'),
+          type: errors?.length ? 'warning' : 'success'
+        }
+      },
+      { failure: '收集本机 Skill 失败' }
+    )
+
+  return { syncManifest, consolidateInstalledSkills }
 }
 
 export function createSkillsCatalog() {
@@ -432,23 +584,37 @@ export function createSkillsCatalog() {
   const managedAgents = ref<string[]>([])
   const selectedSkill = ref<ManagedSkill | null>(null)
   const displayLanguage = ref<SkillLanguage>('zh')
-  const view = createSkillsView({ locations, skills, manifest, managedAgents, displayLanguage, query, agentFilter, groupFilter, aiSelectedIds })
+  const view = createSkillsView({
+    locations,
+    skills,
+    manifest,
+    managedAgents,
+    displayLanguage,
+    query,
+    agentFilter,
+    groupFilter,
+    aiSelectedIds
+  })
   const { isAgentEnabled, hasProjectCopy } = view
 
   const reads = useLatestLoad(loading)
   const loadSkills = (options: { keepSearch?: boolean } = {}) => {
     error.value = ''
-    return reads.run(skillsApi.getSkills, data => {
-      locations.value = data.locations
-      skills.value = data.skills
-      if (!options.keepSearch || searchIndexSkills.value.length === 0) {
-        searchIndexSkills.value = data.skills
+    return reads.run(
+      skillsApi.getSkills,
+      data => {
+        locations.value = data.locations
+        skills.value = data.skills
+        if (!options.keepSearch || searchIndexSkills.value.length === 0) {
+          searchIndexSkills.value = data.skills
+        }
+        manifest.value = data.manifest ?? {}
+        managedAgents.value = data.managedAgents ?? []
+      },
+      cause => {
+        error.value = cause instanceof Error ? cause.message : '加载 Skills 失败'
       }
-      manifest.value = data.manifest ?? {}
-      managedAgents.value = data.managedAgents ?? []
-    }, cause => {
-      error.value = cause instanceof Error ? cause.message : '加载 Skills 失败'
-    })
+    )
   }
 
   const write = createSkillWriter(loadSkills, showToast)
@@ -478,9 +644,10 @@ export function createSkillsCatalog() {
       const message = toggleError instanceof Error ? toggleError.message : String(toggleError)
       toggleFailure.value = { name: skillName, message: `${AGENT_SHORT_LABELS[agentKey] || agentKey} · ${message}` }
       if (archived || (toggleError instanceof ApiError && toggleError.committed)) {
-        const notice = toggleError instanceof ApiError && toggleError.committed
-          ? `清单已写入，请核对同步结果。\n${message}`
-          : `已归档到项目，但切换 Agent 失败。\n${message}`
+        const notice =
+          toggleError instanceof ApiError && toggleError.committed
+            ? `清单已写入，请核对同步结果。\n${message}`
+            : `已归档到项目，但切换 Agent 失败。\n${message}`
         showToast(notice, 'warning')
         await loadSkills({ keepSearch: true })
       } else {
@@ -491,18 +658,7 @@ export function createSkillsCatalog() {
     }
   }
 
-  const syncManifest = () => write(syncing, async () => {
-    const { report: { synced, removed, skipped, errors } } = await skillsApi.syncSkills()
-    const summary = `同步 ${synced}，清理 ${removed}，跳过 ${skipped}${errors?.length ? `，失败 ${errors.length}` : ''}`
-    return { message: [summary, ...(errors ?? [])].join('\n'), type: errors?.length ? 'warning' : 'success' }
-  }, { failure: '同步 Skills 失败' })
-
-  const consolidateInstalledSkills = () => write(consolidating, async () => {
-    const { imported, duplicates, errors } = await skillsApi.consolidateSkills()
-    const summary = imported ? `已收集 ${imported} 个新 Skill` : '没有需要收集的新 Skill'
-    const skipped = duplicates ? `，跳过 ${duplicates} 个同名来源` : ''
-    return { message: [`${summary}${skipped}`, ...(errors ?? [])].join('\n'), type: errors?.length ? 'warning' : 'success' }
-  }, { failure: '收集本机 Skill 失败' })
+  const { syncManifest, consolidateInstalledSkills } = createSkillManifestOps(write, syncing, consolidating)
 
   const filterByAgent = (locationKey: string) => {
     agentFilter.value = agentFilter.value === locationKey ? '' : locationKey
@@ -512,18 +668,42 @@ export function createSkillsCatalog() {
   }
 
   const batch = createSkillBatchOps({ skills, visibleSkills: view.visibleSkills, write })
-  const transfer = createSkillTransferOps({ skills, selectedSkill, selectedNames: batch.selectedNames,
-    clearSelection: batch.clearSelection, writableLocations: view.writableLocations, write })
+  const transfer = createSkillTransferOps({
+    skills,
+    selectedSkill,
+    selectedNames: batch.selectedNames,
+    clearSelection: batch.clearSelection,
+    writableLocations: view.writableLocations,
+    write
+  })
 
   const copySkillPath = (path: string) => {
     void copyText(path, '路径已复制')
   }
 
   return {
-    loading, syncing, consolidating, togglingKey, toggleFailure, error, query, agentFilter, groupFilter, locations, skills,
-    searchIndexSkills, selectedSkill, displayLanguage, aiSelectedIds,
+    loading,
+    syncing,
+    consolidating,
+    togglingKey,
+    toggleFailure,
+    error,
+    query,
+    agentFilter,
+    groupFilter,
+    locations,
+    skills,
+    searchIndexSkills,
+    selectedSkill,
+    displayLanguage,
+    aiSelectedIds,
     ...view,
-    loadSkills, toggleSkillAgent, syncManifest, consolidateInstalledSkills, filterByAgent, filterByGroup,
+    loadSkills,
+    toggleSkillAgent,
+    syncManifest,
+    consolidateInstalledSkills,
+    filterByAgent,
+    filterByGroup,
     ...batch,
     ...transfer,
     ...createSkillImport(write),

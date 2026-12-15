@@ -3,6 +3,41 @@ import { ref, shallowRef, computed } from 'vue'
 
 const STORAGE_KEY = 'api-proxy-auth'
 
+interface ParsedSavedAuth {
+  apiKey: string | null
+  authAttempts?: number
+  authLockoutTime?: number
+}
+
+function parseSavedAuth(raw: string, invalidMessage: string): ParsedSavedAuth {
+  const saved: unknown = JSON.parse(raw)
+  if (
+    !saved ||
+    typeof saved !== 'object' ||
+    !('apiKey' in saved) ||
+    (saved.apiKey !== null && typeof saved.apiKey !== 'string')
+  ) {
+    throw new Error(invalidMessage)
+  }
+  const result: ParsedSavedAuth = { apiKey: saved.apiKey }
+  if (
+    'authAttempts' in saved &&
+    typeof saved.authAttempts === 'number' &&
+    Number.isSafeInteger(saved.authAttempts) &&
+    saved.authAttempts >= 0
+  ) {
+    result.authAttempts = saved.authAttempts
+  }
+  if (
+    'authLockoutTime' in saved &&
+    typeof saved.authLockoutTime === 'number' &&
+    Number.isFinite(saved.authLockoutTime)
+  ) {
+    result.authLockoutTime = saved.authLockoutTime
+  }
+  return result
+}
+
 // 凭据恢复与验证分开；每次更换会话都取消上一代请求。
 export const useAuthStore = defineStore('auth', () => {
   const apiKey = ref<string | null>(null)
@@ -21,7 +56,14 @@ export const useAuthStore = defineStore('auth', () => {
 
   function persist() {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify({ apiKey: apiKey.value, authAttempts: authAttempts.value, authLockoutTime: authLockoutTime.value }))
+      localStorage.setItem(
+        STORAGE_KEY,
+        JSON.stringify({
+          apiKey: apiKey.value,
+          authAttempts: authAttempts.value,
+          authLockoutTime: authLockoutTime.value
+        })
+      )
     } catch {
       throw new Error('无法保存认证状态，请检查浏览器存储权限')
     }
@@ -48,19 +90,20 @@ export const useAuthStore = defineStore('auth', () => {
   function clearAuth() {
     setApiKey(null)
     authKeyInput.value = ''
-    try { persist() } catch (error) { authError.value = (error as Error).message }
+    try {
+      persist()
+    } catch (error) {
+      authError.value = (error as Error).message
+    }
   }
   function initializeAuth() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY)
       if (raw !== null) {
-        const saved: unknown = JSON.parse(raw)
-        if (!saved || typeof saved !== 'object' || !('apiKey' in saved) || (saved.apiKey !== null && typeof saved.apiKey !== 'string')) {
-          throw new Error('已保存的认证状态格式无效，请重新登录')
-        }
+        const saved = parseSavedAuth(raw, '已保存的认证状态格式无效，请重新登录')
         apiKey.value = saved.apiKey
-        if ('authAttempts' in saved && typeof saved.authAttempts === 'number' && Number.isSafeInteger(saved.authAttempts) && saved.authAttempts >= 0) authAttempts.value = saved.authAttempts
-        if ('authLockoutTime' in saved && typeof saved.authLockoutTime === 'number' && Number.isFinite(saved.authLockoutTime)) authLockoutTime.value = saved.authLockoutTime
+        if (saved.authAttempts !== undefined) authAttempts.value = saved.authAttempts
+        if (saved.authLockoutTime !== undefined) authLockoutTime.value = saved.authLockoutTime
       } else {
         apiKey.value = localStorage.getItem('proxyAccessKey')
         persist()
@@ -76,12 +119,10 @@ export const useAuthStore = defineStore('auth', () => {
   function handleStorageChange(event: StorageEvent) {
     if (event.key !== STORAGE_KEY && event.key !== null) return
     try {
-      const saved = event.newValue === null ? { apiKey: null } : JSON.parse(event.newValue)
-      if (!saved || typeof saved !== 'object' || !('apiKey' in saved) || (saved.apiKey !== null && typeof saved.apiKey !== 'string')) {
-        throw new Error('其他标签页保存的认证状态格式无效')
-      }
-      authAttempts.value = Number.isSafeInteger(saved.authAttempts) && saved.authAttempts >= 0 ? saved.authAttempts : 0
-      authLockoutTime.value = typeof saved.authLockoutTime === 'number' && Number.isFinite(saved.authLockoutTime) ? saved.authLockoutTime : null
+      const saved =
+        event.newValue === null ? { apiKey: null } : parseSavedAuth(event.newValue, '其他标签页保存的认证状态格式无效')
+      authAttempts.value = saved.authAttempts ?? 0
+      authLockoutTime.value = saved.authLockoutTime ?? null
       // 仅锁定计数变化时，不打断其他标签页的有效会话。
       if (saved.apiKey === apiKey.value) return
       setApiKey(saved.apiKey)
@@ -96,8 +137,12 @@ export const useAuthStore = defineStore('auth', () => {
     isInitialized.value = true
   }
   // 墙上时钟不是响应式依赖，提交时实时计算。
-  function lockoutSeconds() { return Math.max(0, Math.ceil(((authLockoutTime.value ?? 0) - Date.now()) / 1000)) }
-  function setAuthError(error: string) { authError.value = error }
+  function lockoutSeconds() {
+    return Math.max(0, Math.ceil(((authLockoutTime.value ?? 0) - Date.now()) / 1000))
+  }
+  function setAuthError(error: string) {
+    authError.value = error
+  }
   function rejectAuthentication(automatic: boolean, maxAttempts: number) {
     apiKey.value = null
     if (!automatic) authAttempts.value++
@@ -110,11 +155,43 @@ export const useAuthStore = defineStore('auth', () => {
     authLockoutTime.value = null
     persist()
   }
-  function setAutoAuthenticating(value: boolean) { isAutoAuthenticating.value = value }
-  function setInitialized(value: boolean) { isInitialized.value = value }
-  function setAuthLoading(value: boolean) { authLoading.value = value }
-  function setAuthKeyInput(value: string) { authKeyInput.value = value }
+  function setAutoAuthenticating(value: boolean) {
+    isAutoAuthenticating.value = value
+  }
+  function setInitialized(value: boolean) {
+    isInitialized.value = value
+  }
+  function setAuthLoading(value: boolean) {
+    authLoading.value = value
+  }
+  function setAuthKeyInput(value: string) {
+    authKeyInput.value = value
+  }
 
-  return { apiKey, generation, requestSignal, authError, authAttempts, authLockoutTime, isAutoAuthenticating, isInitialized, authLoading, authKeyInput, isAuthenticated,
-    setApiKey, confirmAuthentication, clearAuth, initializeAuth, handleStorageChange, lockoutSeconds, setAuthError, rejectAuthentication, clearExpiredLockout, setAutoAuthenticating, setInitialized, setAuthLoading, setAuthKeyInput }
+  return {
+    apiKey,
+    generation,
+    requestSignal,
+    authError,
+    authAttempts,
+    authLockoutTime,
+    isAutoAuthenticating,
+    isInitialized,
+    authLoading,
+    authKeyInput,
+    isAuthenticated,
+    setApiKey,
+    confirmAuthentication,
+    clearAuth,
+    initializeAuth,
+    handleStorageChange,
+    lockoutSeconds,
+    setAuthError,
+    rejectAuthentication,
+    clearExpiredLockout,
+    setAutoAuthenticating,
+    setInitialized,
+    setAuthLoading,
+    setAuthKeyInput
+  }
 })

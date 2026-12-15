@@ -62,7 +62,9 @@
             <div class="mt-4 flex flex-wrap items-center justify-between gap-2 text-sm">
               <strong class="text-primary">✦ {{ item.price }}</strong>
               <span class="text-xs text-muted-foreground">Lv. {{ item.level }} {{ resourceText(item.cost) }}</span>
-              <span v-if="!item.owned" class="text-xs">{{ world.level < item.level ? '等级不足' : affordable(item) ? '可兑换' : '材料或成就点不足' }}</span>
+              <span v-if="!item.owned" class="text-xs">{{
+                world.level < item.level ? '等级不足' : affordable(item) ? '可兑换' : '材料或成就点不足'
+              }}</span>
             </div>
           </div>
         </button>
@@ -144,12 +146,18 @@
                 : '购买后，选一棵喜欢的树为它佩戴。'
           }}
         </p>
-        <p v-if="selectedItem.owned" role="status" class="mt-3 text-center text-sm text-success">已收藏 {{ selectedItem.name }}</p>
-        <p v-else class="mt-3 text-center text-sm">当前 Lv. {{ world.level }} · 可用 {{ formatNumber(world.balance) }} 成就点</p>
+        <p v-if="selectedItem.owned" role="status" class="mt-3 text-center text-sm text-success">
+          已收藏 {{ selectedItem.name }}
+        </p>
+        <p v-else class="mt-3 text-center text-sm">
+          当前 Lv. {{ world.level }} · 可用 {{ formatNumber(world.balance) }} 成就点
+        </p>
         <UiAlert v-if="purchaseError" class="mt-4" type="error">{{ purchaseError }}</UiAlert>
       </template>
       <template #actions>
-        <UiButton v-if="selectedItem?.owned" @click="goForest">{{ selectedItem.category === 'accessory' ? '戴到树上' : '去森林看看' }}</UiButton>
+        <UiButton v-if="selectedItem?.owned" @click="goForest">{{
+          selectedItem.category === 'accessory' ? '戴到树上' : '去森林看看'
+        }}</UiButton>
         <UiButton v-else :disabled="!selectedItem || !affordable(selectedItem)" :loading="buying" @click="buy">
           {{
             selectedItem && world.level < selectedItem.level
@@ -188,12 +196,7 @@
         </p>
       </div>
       <template #actions>
-        <UiButton
-          v-if="selectedBadge?.treeId"
-          @click="emit('locate', selectedBadge.treeId); selectedBadge = undefined"
-        >
-          去看看那棵树
-        </UiButton>
+        <UiButton v-if="selectedBadge?.treeId" @click="locateSelectedBadge"> 去看看那棵树 </UiButton>
         <UiButton variant="text" @click="selectedBadge = undefined">收好</UiButton>
       </template>
     </AppDialog>
@@ -214,7 +217,9 @@ import { forestApi, hasMaterials, resourceText, styles, useForest } from '@/feat
 import ForestPreview from '@/features/usage-journal/forest/ForestPreview.vue'
 const props = defineProps<{ shop: boolean; timeZone: string }>()
 const emit = defineEmits<{ locate: [id: number]; forest: [] }>()
-const forest = useForest(), route = useRoute(), router = useRouter()
+const forest = useForest(),
+  route = useRoute(),
+  router = useRouter()
 const { world } = storeToRefs(forest)
 const selectedItem = ref<ForestShopItem>()
 const selectedBadge = ref<ForestAchievement>()
@@ -244,13 +249,23 @@ const symbols: Record<string, string> = {
   'rest-grove': '♧'
 }
 const date = (at: number) => formatDate(at, props.timeZone)
+// 徽章弹窗内的按钮：先取当前徽章的树，再关闭弹窗，避免在模板闭包里依赖可空引用。
+function locateSelectedBadge() {
+  const treeId = selectedBadge.value?.treeId
+  if (!treeId) return
+  emit('locate', treeId)
+  selectedBadge.value = undefined
+}
 function affordable(item: ForestShopItem) {
   const w = world.value
   return !!w && w.level >= item.level && w.balance >= item.price && hasMaterials(w.resources, item.cost)
 }
-watch(() => selectedItem.value?.id, () => {
-  purchaseError.value = ''
-})
+watch(
+  () => selectedItem.value?.id,
+  () => {
+    purchaseError.value = ''
+  }
+)
 async function buy() {
   if (!selectedItem.value || buying.value || selectedItem.value.owned || !affordable(selectedItem.value)) return
   buying.value = true
@@ -287,7 +302,9 @@ async function goForest() {
     const equip = selectedItem.value?.category === 'accessory' ? selectedItem.value.id : undefined
     await router.replace({ query: { ...route.query, tab: 'forest', equip } })
     selectedItem.value = undefined
-  } catch (cause) { purchaseError.value = cause instanceof Error ? cause.message : String(cause) }
+  } catch (cause) {
+    purchaseError.value = cause instanceof Error ? cause.message : String(cause)
+  }
 }
 </script>
 <style scoped>

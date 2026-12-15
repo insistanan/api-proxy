@@ -6,8 +6,26 @@
         <p class="mt-1.5 text-[13px] text-muted-foreground">查看每日 Token 用量、缓存命中率与森林成长。</p>
       </div>
       <UiButton variant="outlined" size="small" :loading="loading" @click="refresh()">刷新</UiButton>
-      <nav v-if="status?.enabledAt" class="flex w-full flex-wrap gap-1" role="tablist" aria-label="用量" @keydown="moveTab">
-        <button v-for="item in tabs" :id="`usage-tab-${item.id}`" :key="item.id" class="usage-tab" role="tab" :aria-selected="tab === item.id" :aria-controls="`usage-panel-${item.id}`" :tabindex="tab === item.id ? 0 : -1" @click="go(item.id)">{{ item.label }}</button>
+      <nav
+        v-if="status?.enabledAt"
+        class="flex w-full flex-wrap gap-1"
+        role="tablist"
+        aria-label="用量"
+        @keydown="moveTab"
+      >
+        <button
+          v-for="item in tabs"
+          :id="`usage-tab-${item.id}`"
+          :key="item.id"
+          class="usage-tab"
+          role="tab"
+          :aria-selected="tab === item.id"
+          :aria-controls="`usage-panel-${item.id}`"
+          :tabindex="tab === item.id ? 0 : -1"
+          @click="go(item.id)"
+        >
+          {{ item.label }}
+        </button>
       </nav>
     </header>
     <UiAlert v-if="error" type="error">{{ error }}</UiAlert>
@@ -30,7 +48,8 @@
       >
         <template v-if="tab === 'overview'">
           <UsageCalendar
-            v-if="days.length" ref="calendar"
+            v-if="days.length"
+            ref="calendar"
             :days="days"
             :selected="ticketDate || detail?.date || status.today"
             :first-year="firstYear"
@@ -136,13 +155,7 @@
         </div>
       </article>
       <template #actions>
-        <UiButton
-          v-if="growth?.trees.length"
-          variant="text"
-          @click="locate(growth.trees[0].id); ticketOpen = false"
-        >
-          去看看
-        </UiButton>
+        <UiButton v-if="growth?.trees.length" variant="text" @click="openTreeFromTicket"> 去看看 </UiButton>
         <UiButton :loading="exporting" :disabled="ticketLoading || !ticketReady" @click="download">保存票据</UiButton>
       </template>
     </AppDialog>
@@ -271,10 +284,7 @@ const eventLoading = ref(false),
   eventError = ref('')
 const eventOpen = computed(() => typeof route.query.event === 'string')
 const eventChanges = computed(() => (eventDetail.value ? effectItems(eventDetail.value.effects) : []))
-const eventDate = computed(
-  () =>
-    eventDetail.value && formatDateTime(eventDetail.value.at, status.value?.timeZone)
-)
+const eventDate = computed(() => eventDetail.value && formatDateTime(eventDetail.value.at, status.value?.timeZone))
 const year = computed(() => Number(days.value[0]?.date.slice(0, 4)))
 const currentYear = computed(() => Number(status.value?.today.slice(0, 4)))
 const firstYear = computed(() => Number(status.value?.enabledAt?.slice(0, 4)))
@@ -399,13 +409,23 @@ async function locate(id: number) {
   await nextTick()
   targetTree.value = id
 }
+// 票据弹窗的「去看看」：先取首棵树再关闭弹窗，避免在模板闭包里依赖可空引用。
+function openTreeFromTicket() {
+  const treeId = growth.value?.trees[0]?.id
+  if (!treeId) return
+  void locate(treeId)
+  ticketOpen.value = false
+}
 async function closeEvent(value: boolean) {
   if (value) return
   try {
     await router.replace({ query: { ...route.query, event: undefined } })
     if (!status.value?.enabledAt || eventOpen.value) return
-    try { await forest.refreshTimer() }
-    catch (cause) { forestError.value = `计时状态读取失败：${message(cause)}` }
+    try {
+      await forest.refreshTimer()
+    } catch (cause) {
+      forestError.value = `计时状态读取失败：${message(cause)}`
+    }
   } catch (cause) {
     eventError.value = message(cause)
   }

@@ -1,4 +1,4 @@
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch, type Ref } from 'vue'
 import type { Edge } from '@xyflow/vue'
 import { promptChainsApi } from '@/api/prompts'
 import { useChainDrafts } from '@/features/extensions/prompts/composables/useChainDrafts'
@@ -13,18 +13,55 @@ import { apiErrorText } from '@/shared/services/http'
 import { useAuthStore } from '@/shared/stores/auth'
 import type { PromptChainInput } from '@/types/prompt-library'
 
+function createTemplateSwitchers(
+  store: ReturnType<typeof usePromptChainsStore>,
+  editor: ReturnType<typeof useChainDrafts>,
+  pickingTemplate: Ref<boolean>,
+  switchTo: (key?: string, initial?: PromptChainInput) => Promise<void> | undefined
+) {
+  function applyTemplate(id: string) {
+    const template = store.templates.find(item => item.id === id)
+    if (!template) return
+    return switchTo(undefined, {
+      name: `${template.name.slice(0, 195)} 副本`,
+      nodes: template.nodes,
+      edges: template.edges
+    })
+  }
+
+  function editTemplate(id: string) {
+    const entry = store.templates.find(item => item.id === id)
+    if (!entry) return
+    if (editor.current.value?.id === id) {
+      pickingTemplate.value = false
+      return
+    }
+    const draft = editor.drafts.value.find(item => item.chainId === id && item.baseRevision === entry.updatedAt)
+    return switchTo(draft ? `draft:${draft.id}` : id)
+  }
+
+  return { applyTemplate, editTemplate }
+}
+
 export function usePromptChains() {
   const store = usePromptChainsStore()
   const auth = useAuthStore()
   const { askConfirm, cancelConfirm, dialog } = useConfirm()
   const { showToast } = useToast()
-  const loading = ref(true), busy = ref(false), error = ref(''), loadError = ref('')
-  const reads = useLatestLoad(loading), writes = useLatestLoad(busy)
-  const name = ref(''), nodes = ref<CardNode[]>([]), edges = ref<Edge[]>([])
+  const loading = ref(true),
+    busy = ref(false),
+    error = ref(''),
+    loadError = ref('')
+  const reads = useLatestLoad(loading),
+    writes = useLatestLoad(busy)
+  const name = ref(''),
+    nodes = ref<CardNode[]>([]),
+    edges = ref<Edge[]>([])
   const graph = computed(() => toChain(name.value, nodes.value, edges.value))
   const { dirty, markSaved } = useDraftSnapshot(() => graph.value)
   const editor = useChainDrafts(graph, dirty, busy)
-  const { drafts, current, selection, hasDraft, pending, syncing, syncError, storageError, notice, canRetry, sync } = editor
+  const { drafts, current, selection, hasDraft, pending, syncing, syncError, storageError, notice, canRetry, sync } =
+    editor
   const canvasKey = ref(0)
   const saveAs = ref<{ kind: 'record' | 'template'; name: string } | null>(null)
   const pickingTemplate = ref(false)
@@ -53,39 +90,33 @@ export function usePromptChains() {
 
   function switchTo(key?: string, initial?: PromptChainInput) {
     if (busy.value || (key && key === selection.value)) return
-    return write(() => editor.settle(true), () => {
-      notice.value = ''
-      open(key, initial)
-    })
+    return write(
+      () => editor.settle(true),
+      () => {
+        notice.value = ''
+        open(key, initial)
+      }
+    )
   }
 
-  function applyTemplate(id: string) {
-    const template = store.templates.find(item => item.id === id)
-    if (!template) return
-    return switchTo(undefined, { name: `${template.name.slice(0, 195)} 副本`, nodes: template.nodes, edges: template.edges })
-  }
-
-  function editTemplate(id: string) {
-    const entry = store.templates.find(item => item.id === id)
-    if (!entry) return
-    if (current.value?.id === id) {
-      pickingTemplate.value = false
-      return
-    }
-    const draft = drafts.value.find(item => item.chainId === id && item.baseRevision === entry.updatedAt)
-    return switchTo(draft ? `draft:${draft.id}` : id)
-  }
+  const { applyTemplate, editTemplate } = createTemplateSwitchers(store, editor, pickingTemplate, switchTo)
 
   function load() {
     loadError.value = ''
-    return reads.run(signal => Promise.all([promptChainsApi.list(signal), promptChainsApi.listDrafts(signal)]), ([entries, list]) => {
-      store.entries = entries
-      const recovery = editor.restore(list)
-      const key = recovery.selection
-      const exists = entries.some(entry => entry.id === key) || drafts.value.some(item => `draft:${item.id}` === key)
-      const latest = list.length ? `draft:${list[0].id}` : store.records[0]?.id
-      open(exists ? key : latest, recovery.pending?.graph)
-    }, cause => { loadError.value = apiErrorText(cause) })
+    return reads.run(
+      signal => Promise.all([promptChainsApi.list(signal), promptChainsApi.listDrafts(signal)]),
+      ([entries, list]) => {
+        store.entries = entries
+        const recovery = editor.restore(list)
+        const key = recovery.selection
+        const exists = entries.some(entry => entry.id === key) || drafts.value.some(item => `draft:${item.id}` === key)
+        const latest = list.length ? `draft:${list[0].id}` : store.records[0]?.id
+        open(exists ? key : latest, recovery.pending?.graph)
+      },
+      cause => {
+        loadError.value = apiErrorText(cause)
+      }
+    )
   }
 
   function write<T>(action: () => Promise<T>, apply: (result: T) => void) {
@@ -109,19 +140,64 @@ export function usePromptChains() {
   }
 
   const { save, discard, remove, removeTemplate } = useChainMutations({
-    graph, name, error, saveAs, store, editor, write, markSaved, open, showToast, askConfirm
+    graph,
+    name,
+    error,
+    saveAs,
+    store,
+    editor,
+    write,
+    markSaved,
+    open,
+    showToast,
+    askConfirm
   })
 
-  watch(() => auth.generation, () => {
-    reads.invalidate(); writes.invalidate()
-    cancelConfirm()
-    open()
-  }, { flush: 'sync' })
+  watch(
+    () => auth.generation,
+    () => {
+      reads.invalidate()
+      writes.invalidate()
+      cancelConfirm()
+      open()
+    },
+    { flush: 'sync' }
+  )
   onMounted(load)
 
   return {
-    store, loading, busy, error, loadError, current, name, nodes, edges, dirty, dialog, canvasKey,
-    drafts, selection, hasDraft, pending, syncing, syncError, storageError, notice, canRetry, sync,
-    saveAs, pickingTemplate, applyTemplate, editTemplate, removeTemplate, load, switchTo, save, remove, removeNode, discard
+    store,
+    loading,
+    busy,
+    error,
+    loadError,
+    current,
+    name,
+    nodes,
+    edges,
+    dirty,
+    dialog,
+    canvasKey,
+    drafts,
+    selection,
+    hasDraft,
+    pending,
+    syncing,
+    syncError,
+    storageError,
+    notice,
+    canRetry,
+    sync,
+    saveAs,
+    pickingTemplate,
+    applyTemplate,
+    editTemplate,
+    removeTemplate,
+    load,
+    switchTo,
+    save,
+    remove,
+    removeNode,
+    discard
   }
 }

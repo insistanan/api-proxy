@@ -23,9 +23,20 @@
         <Icon v-if="prependInnerIcon" :icon="prependInnerIcon" :size="16" class="text-muted-foreground" />
         <div :class="multiple && inlineChips ? 'flex min-w-0 flex-1 flex-wrap items-center gap-1 py-1' : 'contents'">
           <template v-if="multiple && inlineChips && Array.isArray(modelValue)">
-            <span v-for="(value, index) in modelValue" :key="index" class="inline-flex max-w-full items-center gap-1 rounded-badge bg-primary/10 px-2 py-1 text-xs text-primary">
+            <span
+              v-for="(value, index) in modelValue"
+              :key="index"
+              class="inline-flex max-w-full items-center gap-1 rounded-badge bg-primary/10 px-2 py-1 text-xs text-primary"
+            >
               <span class="truncate" :title="titleFor(value)">{{ titleFor(value) }}</span>
-              <button v-if="closableChips" type="button" :disabled="disabled || readonly" :aria-label="`移除 ${titleFor(value)}`" class="shrink-0" @click.stop="remove(index)">
+              <button
+                v-if="closableChips"
+                type="button"
+                :disabled="disabled || readonly"
+                :aria-label="`移除 ${titleFor(value)}`"
+                class="shrink-0"
+                @click.stop="remove(index)"
+              >
                 <Icon icon="mdi-close" :size="12" />
               </button>
             </span>
@@ -35,8 +46,8 @@
             :model-value="inputText"
             :readonly="readonly || !searchable"
             :placeholder="multiple && inlineChips && hasValue ? undefined : placeholder"
-            :aria-label="($attrs['aria-label'] as string) || label"
-            :aria-labelledby="($attrs['aria-labelledby'] as string | undefined)"
+            :aria-label="ariaLabel"
+            :aria-labelledby="ariaLabelledby"
             :aria-required="required || undefined"
             :aria-invalid="!!message"
             :aria-describedby="message || hint ? `${id}-message` : undefined"
@@ -60,7 +71,10 @@
           ><Icon :icon="loading ? 'mdi-loading' : 'mdi-chevron-down'" :class="loading ? 'animate-spin' : ''" :size="16"
         /></ComboboxTrigger>
       </ComboboxAnchor>
-      <div v-if="multiple && !inlineChips && Array.isArray(modelValue) && modelValue.length" class="mt-1 flex flex-wrap gap-1">
+      <div
+        v-if="multiple && !inlineChips && Array.isArray(modelValue) && modelValue.length"
+        class="mt-1 flex flex-wrap gap-1"
+      >
         <span
           v-for="(value, index) in modelValue"
           :key="index"
@@ -91,11 +105,13 @@
               :value="item.key"
               class="flex min-h-9 cursor-pointer items-center gap-2 rounded-control px-3 py-2 text-sm break-words outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring data-highlighted:bg-primary/10 data-highlighted:text-primary data-[state=checked]:bg-primary/5 data-[state=checked]:font-medium"
               ><ComboboxItemIndicator><Icon icon="mdi-check" :size="14" /></ComboboxItemIndicator
-              ><span class="min-w-0 flex-1 [overflow-wrap:anywhere]"><slot
-                name="item"
-                :item="{ raw: item.raw, title: item.title, value: item.value, subtitle: item.subtitle }"
-                :props="{}"
-                >{{ item.title }}</slot></span
+              ><span class="min-w-0 flex-1 [overflow-wrap:anywhere]"
+                ><slot
+                  name="item"
+                  :item="{ raw: item.raw, title: item.title, value: item.value, subtitle: item.subtitle }"
+                  :props="{}"
+                  >{{ item.title }}</slot
+                ></span
               ></ComboboxItem
             >
             <ComboboxItem
@@ -124,7 +140,7 @@
   </div>
 </template>
 <script setup lang="ts" generic="T">
-import { computed, ref, useId, watch } from 'vue'
+import { computed, ref, useAttrs, useId, watch } from 'vue'
 import {
   ComboboxRoot,
   ComboboxAnchor,
@@ -175,6 +191,13 @@ const emit = defineEmits<{
   'update:menu': [value: boolean]
   focus: [event: Event]
 }>()
+const attrs = useAttrs()
+const ariaLabel = computed(() =>
+  typeof attrs['aria-label'] === 'string' && attrs['aria-label'] ? attrs['aria-label'] : props.label
+)
+const ariaLabelledby = computed(() =>
+  typeof attrs['aria-labelledby'] === 'string' ? attrs['aria-labelledby'] : undefined
+)
 const id = useId()
 const query = ref<string | null>(null)
 const localOpen = ref(false)
@@ -213,9 +236,7 @@ const same = (a: unknown, b: unknown) =>
 const optionFor = (value: unknown) => options.value.find(option => same(value, option.selection))
 const isSelected = (selection: unknown) => values.value.some(value => same(value, selection))
 const keys = computed(() => {
-  const selected = options.value
-    .filter(option => isSelected(option.selection))
-    .map(option => option.key)
+  const selected = options.value.filter(option => isSelected(option.selection)).map(option => option.key)
   return props.multiple ? selected : selected[0]
 })
 const filtered = computed(() => {
@@ -238,8 +259,7 @@ const hasValue = computed(() =>
 )
 function titleFor(value: unknown) {
   return (
-    optionFor(value)?.title ??
-    (value == null ? '' : typeof value === 'object' ? JSON.stringify(value) : String(value))
+    optionFor(value)?.title ?? (value == null ? '' : typeof value === 'object' ? JSON.stringify(value) : String(value))
   )
 }
 const inputText = computed(

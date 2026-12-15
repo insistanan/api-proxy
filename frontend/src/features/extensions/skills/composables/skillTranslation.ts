@@ -7,7 +7,11 @@ import { skillsApi } from '@/api/skills'
 import { useAuthStore } from '@/shared/stores/auth'
 import { useToast } from '@/shared/composables/useToast'
 import { translateSkillDocument } from '@/features/extensions/skills/services/translation'
-import { batchRunning, batchStarting, translationInProgress } from '@/features/extensions/skills/composables/translationBatch'
+import {
+  batchRunning,
+  batchStarting,
+  translationInProgress
+} from '@/features/extensions/skills/composables/translationBatch'
 import {
   TRANSLATION_PROTOCOL_LABELS,
   createTranslationState,
@@ -78,8 +82,19 @@ function createActiveStateView(
     }
   })
   return {
-    translationLabel, originalContent, translatedContent, detailError, translating, savingBackup, translationChannel,
-    translationModel, translationModelOptions, translationModelsLoading, translationModelsError, selectedDisplayName, skillNote
+    translationLabel,
+    originalContent,
+    translatedContent,
+    detailError,
+    translating,
+    savingBackup,
+    translationChannel,
+    translationModel,
+    translationModelOptions,
+    translationModelsLoading,
+    translationModelsError,
+    selectedDisplayName,
+    skillNote
   }
 }
 
@@ -121,7 +136,15 @@ interface TranslationRun {
 }
 
 // 单条翻译：页面、会话或原文变化后丢弃结果；完成后自动保存备份。
-async function runTranslation({ channels, showToast, skill, state, isDisposed, setController, save }: TranslationRun): Promise<void> {
+async function runTranslation({
+  channels,
+  showToast,
+  skill,
+  state,
+  isDisposed,
+  setController,
+  save
+}: TranslationRun): Promise<void> {
   if (!state.original || state.translating || translationInProgress.value) {
     state.error = !state.original ? 'Skill 内容为空，无法翻译' : '已有翻译任务正在执行'
     throw new Error(state.error)
@@ -193,7 +216,12 @@ async function persistBackup(
   channels: TranslationCatalog,
   catalog: SkillsCatalog,
   showToast: ShowToast,
-  { skill, state, original, automatic }: { skill: ManagedSkill; state: TranslationState; original: string; automatic: boolean }
+  {
+    skill,
+    state,
+    original,
+    automatic
+  }: { skill: ManagedSkill; state: TranslationState; original: string; automatic: boolean }
 ) {
   state.saving = true
   try {
@@ -232,6 +260,17 @@ async function persistBackup(
   }
 }
 
+function prepareTranslationChannel(channels: TranslationCatalog, state: TranslationState) {
+  if (!state.channel || !channels.translationChannelByKey(state.channel)) {
+    state.channel = channels.defaultChannelKey.value
+    state.model = channels.recommendedTranslation.value?.row.model ?? ''
+    state.modelOptions = []
+  }
+  return state.channel && !state.modelOptions.length && !state.modelsLoading
+    ? channels.loadTranslationModels(state.channel, state)
+    : undefined
+}
+
 export function createSkillTranslation(channels: TranslationCatalog, catalog: SkillsCatalog) {
   const { showToast } = useToast()
 
@@ -249,10 +288,23 @@ export function createSkillTranslation(channels: TranslationCatalog, catalog: Sk
     }
     return translationStates[key]
   }
-  const selectedSkillKey = computed(() => (catalog.selectedSkill.value ? skillStateKey(catalog.selectedSkill.value) : ''))
+  const selectedSkillKey = computed(() =>
+    catalog.selectedSkill.value ? skillStateKey(catalog.selectedSkill.value) : ''
+  )
   const {
-    translationLabel, originalContent, translatedContent, detailError, translating, savingBackup, translationChannel,
-    translationModel, translationModelOptions, translationModelsLoading, translationModelsError, selectedDisplayName, skillNote
+    translationLabel,
+    originalContent,
+    translatedContent,
+    detailError,
+    translating,
+    savingBackup,
+    translationChannel,
+    translationModel,
+    translationModelOptions,
+    translationModelsLoading,
+    translationModelsError,
+    selectedDisplayName,
+    skillNote
   } = createActiveStateView(channels, catalog, ensureTranslationState, inactiveTranslationState)
 
   const openSkill = async (skill: ManagedSkill, translateImmediately = false) => {
@@ -262,15 +314,7 @@ export function createSkillTranslation(channels: TranslationCatalog, catalog: Sk
       detailDialog.value = true
       return
     }
-    if (!state.channel || !channels.translationChannelByKey(state.channel)) {
-      state.channel = channels.defaultChannelKey.value
-      state.model = channels.recommendedTranslation.value?.row.model ?? ''
-      state.modelOptions = []
-    }
-    const modelLoad =
-      state.channel && !state.modelOptions.length && !state.modelsLoading
-        ? channels.loadTranslationModels(state.channel, state)
-        : undefined
+    const modelLoad = prepareTranslationChannel(channels, state)
     state.error = ''
     detailDialog.value = true
     try {
@@ -292,15 +336,19 @@ export function createSkillTranslation(channels: TranslationCatalog, catalog: Sk
   const saveSkillNote = async () => {
     const skill = catalog.selectedSkill.value
     if (!skill) return
-    return runWithBusy(savingNote, async () => {
-      const result = await skillsApi.updateSkillNote(skill.name, skill.note || '')
-      catalog.skills.value.forEach(item => {
-        if (item.name === skill.name) item.note = result.note
-      })
-      showToast(result.note ? '全局备注已保存' : '全局备注已清空', 'success')
-    }, (noteError) => {
-      showToast(noteError instanceof Error ? noteError.message : '保存备注失败', 'error')
-    })
+    return runWithBusy(
+      savingNote,
+      async () => {
+        const result = await skillsApi.updateSkillNote(skill.name, skill.note || '')
+        catalog.skills.value.forEach(item => {
+          if (item.name === skill.name) item.note = result.note
+        })
+        showToast(result.note ? '全局备注已保存' : '全局备注已清空', 'success')
+      },
+      noteError => {
+        showToast(noteError instanceof Error ? noteError.message : '保存备注失败', 'error')
+      }
+    )
   }
 
   const performTranslation = (skill: ManagedSkill): Promise<void> =>
@@ -310,12 +358,18 @@ export function createSkillTranslation(channels: TranslationCatalog, catalog: Sk
       skill,
       state: ensureTranslationState(skill),
       isDisposed: () => disposed,
-      setController: controller => { translationController = controller },
+      setController: controller => {
+        translationController = controller
+      },
       save: (state, original) => saveBackup({ automatic: true, skill, state, original })
     })
 
   const canTranslate = (skill: ManagedSkill | null): skill is ManagedSkill =>
-    !!skill?.valid && !skill.hasTranslation && !batchStarting.value && !batchRunning.value && !translationInProgress.value
+    !!skill?.valid &&
+    !skill.hasTranslation &&
+    !batchStarting.value &&
+    !batchRunning.value &&
+    !translationInProgress.value
 
   const translateSkill = async () => {
     const skill = catalog.selectedSkill.value

@@ -4,7 +4,15 @@ import { useRouter } from 'vue-router'
 import { ApiError } from '@/shared/services/http'
 import { API_TABS } from '@/features/channels/services/channel-api'
 import { channelApiByType, channelsApi } from '@/features/channels/services/channels'
-import type { ApiTab, Channel, ChannelsResponse, ChannelMetrics, ChannelRecentActivity, ChannelDashboardResponse, VisionChannel } from '@/types'
+import type {
+  ApiTab,
+  Channel,
+  ChannelsResponse,
+  ChannelMetrics,
+  ChannelRecentActivity,
+  ChannelDashboardResponse,
+  VisionChannel
+} from '@/types'
 import type { ChannelPool } from '@/types/channel'
 
 // Dashboard 是只读响应快照，整体替换；不为大量统计段创建深层响应式代理。
@@ -14,8 +22,7 @@ interface DashboardCache {
   otherPoolActivity?: ChannelDashboardResponse['otherPoolActivity']
 }
 
-const perTab = <T>(create: () => T) =>
-  Object.fromEntries(API_TABS.map(tab => [tab, create()])) as Record<ApiTab, T>
+const perTab = <T>(create: () => T) => Object.fromEntries(API_TABS.map(tab => [tab, create()])) as Record<ApiTab, T>
 const emptyChannels = (): ChannelsResponse => ({ channels: [], current: -1, loadBalance: 'failover' })
 const emptyDashboard = (): DashboardCache => ({ metrics: [], recentActivity: undefined })
 
@@ -33,7 +40,7 @@ function mergeChannelsWithLocalData(newChannels: Channel[], existingChannels: Ch
     const existingCh = newCh.id ? existingByID.get(newCh.id) : undefined
     let merged = newCh
     // 只有在 5 分钟有效期内才保留本地延迟测试结果
-    if (existingCh?.latencyTestTime && (now - existingCh.latencyTestTime) < LATENCY_VALID_DURATION) {
+    if (existingCh?.latencyTestTime && now - existingCh.latencyTestTime < LATENCY_VALID_DURATION) {
       merged = {
         ...newCh,
         latency: existingCh.latency,
@@ -43,7 +50,8 @@ function mergeChannelsWithLocalData(newChannels: Channel[], existingChannels: Ch
     // 渠道是 JSON 配置；内容未变时复用对象，避免统计刷新触发全部渠道表单和菜单更新。
     return existingCh && JSON.stringify(merged) === JSON.stringify(existingCh) ? existingCh : merged
   })
-  return mergedChannels.length === existingChannels.length && mergedChannels.every((channel, index) => channel === existingChannels[index])
+  return mergedChannels.length === existingChannels.length &&
+    mergedChannels.every((channel, index) => channel === existingChannels[index])
     ? existingChannels
     : mergedChannels
 }
@@ -127,7 +135,8 @@ function createChannelPing(
     const result = await channelApiByType(tab).pingChannel(channelId)
     if (generation !== currentLifetime()) return { success: false }
 
-    const channel = targetId === undefined ? undefined : channelsDataMap.value[tab].channels.find(c => c.id === targetId)
+    const channel =
+      targetId === undefined ? undefined : channelsDataMap.value[tab].channels.find(c => c.id === targetId)
     if (channel) {
       channel.latency = result.latency
       channel.latencyTestTime = Date.now()
@@ -172,10 +181,13 @@ function createChannelPing(
 
 // 存在活跃会话或最新分段有请求时视为活跃。
 function isDashboardActive(snapshot: DashboardCache) {
-  const latestBucketHasRequests = (item: ChannelRecentActivity) => (item.segments[item.segments.length - 1]?.requestCount ?? 0) > 0
-  return snapshot.metrics.some(item => (item.activeConversations ?? 0) > 0 || (item.activeKeepaliveSessions ?? 0) > 0) ||
+  const latestBucketHasRequests = (item: ChannelRecentActivity) =>
+    (item.segments[item.segments.length - 1]?.requestCount ?? 0) > 0
+  return (
+    snapshot.metrics.some(item => (item.activeConversations ?? 0) > 0 || (item.activeKeepaliveSessions ?? 0) > 0) ||
     snapshot.recentActivity?.some(latestBucketHasRequests) ||
     Object.values(snapshot.otherPoolActivity ?? {}).some(latestBucketHasRequests)
+  )
 }
 
 // 自动刷新定时器（串行 setTimeout，避免重入）；页面隐藏时暂停刷新并按空闲间隔轮询。
@@ -282,8 +294,25 @@ function applyDashboardSnapshot(
   // shallowRef 必须替换根对象；其余协议继续复用各自快照。
   dashboardCache.value = {
     ...dashboardCache.value,
-    [tab]: { metrics: dashboard.metrics, recentActivity: dashboard.recentActivity, otherPoolActivity: dashboard.otherPoolActivity }
+    [tab]: {
+      metrics: dashboard.metrics,
+      recentActivity: dashboard.recentActivity,
+      otherPoolActivity: dashboard.otherPoolActivity
+    }
   }
+}
+
+function countActiveChannels(channels: Channel[]) {
+  return channels.filter(
+    ch => !ch.excludeFromConversation && (ch.status === 'active' || ch.status === undefined || ch.status === '')
+  ).length
+}
+
+function countFailoverChannels(channels: Channel[]) {
+  return channels.filter(
+    ch =>
+      !ch.excludeFromConversation && ch.status !== 'disabled' && ch.status !== 'deprecated' && ch.status !== 'deleted'
+  ).length
 }
 
 /**
@@ -301,9 +330,13 @@ export const useChannelStore = defineStore('channel', () => {
   // 当前协议跟随路由参数；非法参数回落到 Messages。
   const router = useRouter()
   const activeTab = ref<ApiTab>('messages')
-  watch(() => router.currentRoute.value.params.type, type => {
-    activeTab.value = API_TABS.find(tab => tab === type) ?? 'messages'
-  }, { immediate: true })
+  watch(
+    () => router.currentRoute.value.params.type,
+    type => {
+      activeTab.value = API_TABS.find(tab => tab === type) ?? 'messages'
+    },
+    { immediate: true }
+  )
 
   // 各协议的渠道配置与 Dashboard 快照分别缓存，切换协议时不闪烁。
   const channelsDataMap = ref(perTab(emptyChannels))
@@ -318,7 +351,7 @@ export const useChannelStore = defineStore('channel', () => {
   // 最近一次刷新是否成功；null 表示尚未完成首次刷新。
   const refreshState = ref(perTab(() => ({ loaded: false, error: '' })))
   const currentRefresh = computed(() => refreshState.value[activeTab.value])
-  const lastRefreshSuccess = computed(() => currentRefresh.value.error ? false : currentRefresh.value.loaded || null)
+  const lastRefreshSuccess = computed(() => (currentRefresh.value.error ? false : currentRefresh.value.loaded || null))
 
   let lifetime = 0
   const refreshQueue = createRefreshQueue()
@@ -340,14 +373,10 @@ export const useChannelStore = defineStore('channel', () => {
   )
 
   // 活跃渠道数（仅 active 状态）
-  const activeChannelCount = computed(() => {
-    return currentChannelsData.value.channels.filter(ch => !ch.excludeFromConversation && (ch.status === 'active' || ch.status === undefined || ch.status === '')).length
-  })
+  const activeChannelCount = computed(() => countActiveChannels(currentChannelsData.value.channels))
 
   // 参与故障转移的渠道数（active + suspended）
-  const failoverChannelCount = computed(() => {
-    return currentChannelsData.value.channels.filter(ch => !ch.excludeFromConversation && ch.status !== 'disabled' && ch.status !== 'deprecated' && ch.status !== 'deleted').length
-  })
+  const failoverChannelCount = computed(() => countFailoverChannels(currentChannelsData.value.channels))
 
   // ===== 操作方法 =====
 
@@ -356,17 +385,22 @@ export const useChannelStore = defineStore('channel', () => {
    */
   async function refreshChannels(tab: ApiTab = activeTab.value) {
     const generation = lifetime
-    return refreshQueue.enqueue(tab, () => generation !== lifetime, async () => {
-      try {
-        const dashboard = await channelsApi.getChannelDashboard(tab)
-        if (generation !== lifetime) return
-        applyDashboardSnapshot(tab, dashboard, channelsDataMap, dashboardCache)
-        refreshState.value[tab] = { loaded: true, error: '' }
-      } catch (error) {
-        if (generation === lifetime) refreshState.value[tab].error = error instanceof Error ? error.message : String(error)
-        throw error
+    return refreshQueue.enqueue(
+      tab,
+      () => generation !== lifetime,
+      async () => {
+        try {
+          const dashboard = await channelsApi.getChannelDashboard(tab)
+          if (generation !== lifetime) return
+          applyDashboardSnapshot(tab, dashboard, channelsDataMap, dashboardCache)
+          refreshState.value[tab] = { loaded: true, error: '' }
+        } catch (error) {
+          if (generation === lifetime)
+            refreshState.value[tab].error = error instanceof Error ? error.message : String(error)
+          throw error
+        }
       }
-    })
+    )
   }
 
   /**
@@ -444,6 +478,6 @@ export const useChannelStore = defineStore('channel', () => {
     pingAllChannels,
     startAutoRefresh,
     stopAutoRefresh,
-    clearChannels,
+    clearChannels
   }
 })

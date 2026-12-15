@@ -3,21 +3,37 @@
     <DraftGuard :dirty="dirty" :busy="saving || (loading && !!draft)" />
     <PageHeader v-if="!draft" title="搜索渠道" description="Search · 联网搜索与网页正文读取">
       <UiButton variant="outlined" prepend-icon="mdi-cog" to="/settings?section=search">联网搜索设置</UiButton>
-      <UiButton prepend-icon="mdi-plus" color="primary" :disabled="!config || saving || reloadRequired" @click="edit()">添加渠道</UiButton>
+      <UiButton prepend-icon="mdi-plus" color="primary" :disabled="!config || saving || reloadRequired" @click="edit()"
+        >添加渠道</UiButton
+      >
     </PageHeader>
     <PageHeader v-else :title="editing ? '编辑搜索渠道' : '添加搜索渠道'" :description="draft.id" />
     <UiAlert v-if="error" :type="reloadRequired ? 'warning' : 'error'" class="mb-4">
       {{ error }}
-      <UiButton v-if="!config || reloadRequired" size="small" :loading="loading" @click="requestReload">重新加载</UiButton>
+      <UiButton v-if="!config || reloadRequired" size="small" :loading="loading" @click="requestReload"
+        >重新加载</UiButton
+      >
     </UiAlert>
-    <UiAlert v-if="!draft && activityError" type="warning" class="mb-4">
-      活跃度刷新失败：{{ activityError }}
-    </UiAlert>
+    <UiAlert v-if="!draft && activityError" type="warning" class="mb-4"> 活跃度刷新失败：{{ activityError }} </UiAlert>
     <p v-if="loading" role="status">正在读取搜索渠道…</p>
-    <SearchChannelForm v-else-if="draft" v-model="draft" :saving="saving" :readonly="reloadRequired" @cancel="cancel" @submit="saveDraft" />
+    <SearchChannelForm
+      v-else-if="draft"
+      v-model="draft"
+      :saving="saving"
+      :readonly="reloadRequired"
+      @cancel="cancel"
+      @submit="saveDraft"
+    />
     <div v-else-if="config" class="space-y-3">
       <div v-if="channels.length" class="flex flex-wrap items-center gap-2 border-y border-border py-3">
-        <UiInput v-model="query" class="max-w-96 grow" density="compact" clearable aria-label="搜索渠道" placeholder="名称、服务商、ID 或专业方向" />
+        <UiInput
+          v-model="query"
+          class="max-w-96 grow"
+          density="compact"
+          clearable
+          aria-label="搜索渠道"
+          placeholder="名称、服务商、ID 或专业方向"
+        />
         <UiToggleGroup v-model="operation" aria-label="按能力筛选">
           <UiButton size="small" value="all">全部</UiButton>
           <UiButton size="small" value="search">搜索</UiButton>
@@ -27,7 +43,16 @@
       </div>
       <EmptyState v-else title="尚未添加搜索渠道" icon="mdi-magnify" description="添加可搜索网页或读取正文的服务商。" />
       <EmptyState v-if="channels.length && !filtered.length" title="没有匹配的渠道" icon="mdi-magnify-close">
-        <UiButton variant="outlined" @click="query = ''; operation = 'all'">重置筛选</UiButton>
+        <UiButton
+          variant="outlined"
+          @click="
+            () => {
+              query = ''
+              operation = 'all'
+            }
+          "
+          >重置筛选</UiButton
+        >
       </EmptyState>
       <div v-if="filtered.length" class="flex flex-col gap-2">
         <article
@@ -48,19 +73,36 @@
                 <UiBadge v-if="isRunning(channel.id)" size="x-small" color="success" variant="tonal">
                   调用中 · {{ activityOf(channel.id)?.running }}
                 </UiBadge>
-                <UiBadge v-else-if="recentCount(channel.id) > 0" size="x-small" :color="recentTone(channel.id)" variant="tonal">
+                <UiBadge
+                  v-else-if="recentCount(channel.id) > 0"
+                  size="x-small"
+                  :color="recentTone(channel.id)"
+                  variant="tonal"
+                >
                   近期已调用
                 </UiBadge>
               </div>
               <div class="mt-1 flex flex-wrap items-center gap-1 text-xs text-muted-foreground">
                 <span>{{ searchProviders[channel.provider].title }} · </span>
                 <code class="break-all">{{ channel.id }}</code>
-                <UiButton icon="mdi-content-copy" variant="text" size="x-small" aria-label="复制渠道 ID" title="复制渠道 ID" @click="copyText(channel.id, '已复制渠道 ID')" />
+                <UiButton
+                  icon="mdi-content-copy"
+                  variant="text"
+                  size="x-small"
+                  aria-label="复制渠道 ID"
+                  title="复制渠道 ID"
+                  @click="copyText(channel.id, '已复制渠道 ID')"
+                />
               </div>
             </div>
             <div class="min-w-0 space-y-1 text-sm">
               <div class="flex flex-wrap items-center gap-2">
-                <span v-for="op in channel.capabilities" :key="op" class="text-xs font-medium" :class="isDefault(channel.id, op) ? 'text-primary' : ''">
+                <span
+                  v-for="op in channel.capabilities"
+                  :key="op"
+                  class="text-xs font-medium"
+                  :class="isDefault(channel.id, op) ? 'text-primary' : ''"
+                >
                   {{ isDefault(channel.id, op) ? '默认' : '' }}{{ operationTitles[op] }}
                 </span>
                 <span class="text-xs text-muted-foreground">优先级 {{ channel.priority }}</span>
@@ -68,13 +110,43 @@
                   并发 {{ activityOf(channel.id)?.running ?? 0 }} / {{ channel.maxConcurrent }}
                 </span>
               </div>
-              <p v-if="channel.tags?.length" class="break-words text-xs text-muted-foreground">{{ channel.tags.join(' · ') }}</p>
+              <p v-if="channel.tags?.length" class="break-words text-xs text-muted-foreground">
+                {{ channel.tags.join(' · ') }}
+              </p>
             </div>
             <div class="flex items-center gap-2">
-              <UiSwitch :label="channel.enabled ? '已启用' : '已停用'" :model-value="channel.enabled" :aria-label="'启用 ' + channel.name" :disabled="saving || reloadRequired" @update:model-value="replace({ ...channel, enabled: $event })" />
-              <UiButton icon="mdi-test-tube" variant="text" :title="channel.enabled ? '快捷测试' : '启用后可测试'" :aria-label="'测试 ' + channel.name" :disabled="!channel.enabled || saving || reloadRequired" @click="testing = channel" />
-              <UiButton icon="mdi-pencil" variant="text" title="编辑" :aria-label="'编辑 ' + channel.name" :disabled="saving || reloadRequired" @click="edit(channel)" />
-              <UiButton icon="mdi-delete" color="error" variant="text" title="删除" :aria-label="'删除 ' + channel.name" :disabled="saving || reloadRequired" @click="remove(channel)" />
+              <UiSwitch
+                :label="channel.enabled ? '已启用' : '已停用'"
+                :model-value="channel.enabled"
+                :aria-label="'启用 ' + channel.name"
+                :disabled="saving || reloadRequired"
+                @update:model-value="replace({ ...channel, enabled: $event })"
+              />
+              <UiButton
+                icon="mdi-test-tube"
+                variant="text"
+                :title="channel.enabled ? '快捷测试' : '启用后可测试'"
+                :aria-label="'测试 ' + channel.name"
+                :disabled="!channel.enabled || saving || reloadRequired"
+                @click="testing = channel"
+              />
+              <UiButton
+                icon="mdi-pencil"
+                variant="text"
+                title="编辑"
+                :aria-label="'编辑 ' + channel.name"
+                :disabled="saving || reloadRequired"
+                @click="edit(channel)"
+              />
+              <UiButton
+                icon="mdi-delete"
+                color="error"
+                variant="text"
+                title="删除"
+                :aria-label="'删除 ' + channel.name"
+                :disabled="saving || reloadRequired"
+                @click="remove(channel)"
+              />
             </div>
           </div>
 
@@ -149,14 +221,18 @@ const config = shallowRef<SearchConfig>()
 const activityMap = shallowRef<Record<string, SearchChannelActivity>>({})
 const activityError = ref('')
 const now = ref(Date.now())
-const channels = computed(() => [...(config.value?.channels ?? [])].sort((a, b) => b.priority - a.priority || a.id.localeCompare(b.id)))
+const channels = computed(() =>
+  [...(config.value?.channels ?? [])].sort((a, b) => b.priority - a.priority || a.id.localeCompare(b.id))
+)
 const operation = ref<SearchOperation | 'all'>('all')
 const query = ref<string | null>('')
 const filtered = computed(() => {
   const term = query.value?.trim().toLowerCase()
-  return channels.value.filter(item =>
-    (operation.value === 'all' || item.capabilities.includes(operation.value))
-    && (!term || [item.name, item.id, searchProviders[item.provider].title, ...item.tags].join(' ').toLowerCase().includes(term))
+  return channels.value.filter(
+    item =>
+      (operation.value === 'all' || item.capabilities.includes(operation.value)) &&
+      (!term ||
+        [item.name, item.id, searchProviders[item.provider].title, ...item.tags].join(' ').toLowerCase().includes(term))
   )
 })
 const draft = ref<SearchChannel>()
@@ -251,18 +327,21 @@ function stopPolling() {
 }
 
 function hasLiveActivity() {
-  return Object.values(activityMap.value).some(item =>
-    item.running > 0 || (item.segments?.[item.segments.length - 1]?.requestCount ?? 0) > 0
+  return Object.values(activityMap.value).some(
+    item => item.running > 0 || (item.segments?.[item.segments.length - 1]?.requestCount ?? 0) > 0
   )
 }
 
 function scheduleNextPoll() {
   if (disposed || draft.value || !config.value || document.hidden) return
   if (pollTimer) clearTimeout(pollTimer)
-  pollTimer = setTimeout(() => {
-    pollTimer = null
-    void loadActivity()
-  }, hasLiveActivity() ? ACTIVE_POLL_MS : IDLE_POLL_MS)
+  pollTimer = setTimeout(
+    () => {
+      pollTimer = null
+      void loadActivity()
+    },
+    hasLiveActivity() ? ACTIVE_POLL_MS : IDLE_POLL_MS
+  )
 }
 
 async function loadActivity() {
@@ -308,7 +387,8 @@ function handleVisibilityChange() {
 function requestReload() {
   if (!dirty.value) return load()
   askConfirm({
-    title: '重新加载搜索渠道', confirmText: '放弃并重载',
+    title: '重新加载搜索渠道',
+    confirmText: '放弃并重载',
     message: '重新加载成功后将清除当前渠道草稿，使用服务器上的搜索配置。',
     action: load
   })
@@ -338,7 +418,9 @@ function reset() {
 function edit(channel?: SearchChannel) {
   error.value = ''
   stopPolling()
-  draft.value = channel ? { ...channel, tags: [...channel.tags], capabilities: [...channel.capabilities] } : newSearchChannel()
+  draft.value = channel
+    ? { ...channel, tags: [...channel.tags], capabilities: [...channel.capabilities] }
+    : newSearchChannel()
   markSaved()
 }
 
@@ -400,13 +482,16 @@ watch(draft, next => {
   }
 })
 
-watch(() => authStore.apiKey, key => {
-  if (!key) {
-    stopPolling()
-    activityMap.value = {}
-    activityError.value = ''
+watch(
+  () => authStore.apiKey,
+  key => {
+    if (!key) {
+      stopPolling()
+      activityMap.value = {}
+      activityError.value = ''
+    }
   }
-})
+)
 
 onMounted(() => {
   document.addEventListener('visibilitychange', handleVisibilityChange)

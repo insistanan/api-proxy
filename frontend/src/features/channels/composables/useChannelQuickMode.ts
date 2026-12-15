@@ -7,7 +7,11 @@ import { supportsChannelClientIdentity, type ChannelFormState } from '@/features
 import { channelEditorOptions } from '@/features/channels/composables/useChannelModalOptions'
 import { splitChannelBaseUrls } from '@/features/channels/composables/useChannelFormValidation'
 import { useQuickChannelDraft } from '@/features/channels/composables/useQuickChannelDraft'
-import { resolveChannelPreset, type ChannelPreset, type ChannelPresetEndpoint } from '@/features/channels/utils/channelPresets'
+import {
+  resolveChannelPreset,
+  type ChannelPreset,
+  type ChannelPresetEndpoint
+} from '@/features/channels/utils/channelPresets'
 import type { ChannelModalProps } from '@/features/channels/composables/useChannelModal'
 
 /** 快速输入与详细表单之间往返同步的字段集合。 */
@@ -51,8 +55,68 @@ function useClientIdentityOptions({ props, form }: UseChannelQuickModeDeps) {
   return { supportsClientIdentity, clientIdentityModeItems, clientIdentityHint }
 }
 
+function parseQuickChannelInput(
+  deps: Pick<UseChannelQuickModeDeps, 'props' | 'form' | 'serviceTypeOptions'>,
+  quickDraft: ReturnType<typeof useQuickChannelDraft>,
+  preset: ChannelPresetEndpoint | undefined,
+  value?: string
+) {
+  // 组件 v-model 与 update 事件可能同批触发，显式接收新值避免解析到上一次输入。
+  if (typeof value === 'string') quickDraft.quickInput.value = value
+  quickDraft.parse(deps.form.useFullUrl)
+  if (preset && !quickDraft.detectedServiceType.value && quickDraft.detectedBaseUrl.value === preset.url) {
+    quickDraft.detectedServiceType.value = preset.serviceType
+  }
+  const detected = quickDraft.detectedServiceType.value
+  if (!detected) return
+  const matchesImages = deps.props.channelType === 'images' && isImagesServiceType(detected)
+  const matchesPreset =
+    deps.props.draftPreset && deps.serviceTypeOptions.value.some(option => option.value === detected)
+  if (matchesImages || matchesPreset) deps.form.serviceType = detected
+}
+
+function applyPresetToChannelDraft(
+  preset: ChannelPreset,
+  endpoint: ChannelPresetEndpoint,
+  form: UseChannelQuickModeDeps['form'],
+  keys: string[],
+  name: string
+) {
+  Object.assign(form, {
+    name: name || preset.name,
+    serviceType: endpoint.serviceType,
+    useFullUrl: endpoint.useFullUrl,
+    website: preset.website,
+    baseUrl: endpoint.url,
+    baseUrls: [],
+    apiKeys: keys
+  })
+}
+
+function syncQuickDraftFields(
+  deps: Pick<UseChannelQuickModeDeps, 'form' | 'baseUrlsText'>,
+  quickDraft: ReturnType<typeof useQuickChannelDraft>,
+  next: QuickTransferValues,
+  quickServiceType: Channel['serviceType'] | '',
+  previous: QuickTransferValues | null
+) {
+  const { form, baseUrlsText } = deps
+  if (next.urls && next.urls !== previous?.urls) {
+    form.baseUrl = quickDraft.detectedBaseUrls.value[0] || quickDraft.detectedBaseUrl.value
+    form.baseUrls = [...quickDraft.detectedBaseUrls.value]
+    baseUrlsText.value = next.urls
+  }
+  if (next.keys !== previous?.keys && quickDraft.detectedApiKeys.value.length) {
+    form.apiKeys = [...quickDraft.detectedApiKeys.value]
+  }
+  if (next.name !== previous?.name && quickDraft.generatedChannelName.value) {
+    form.name = quickDraft.generatedChannelName.value
+  }
+  if (quickServiceType !== previous?.serviceType) form.serviceType = quickServiceType
+}
+
 export function useChannelQuickMode(deps: UseChannelQuickModeDeps) {
-  const { props, form, saveQuickDraft, isEditing, serviceTypeOptions, isImagesProtocolValid, poolsLoading, poolLoadError, baseUrlsText, submitError } = deps
+  const { props, form, saveQuickDraft, isEditing, isImagesProtocolValid, baseUrlsText } = deps
 
   // 模式切换: 快速添加 vs 详细表单
   const isQuickMode = ref(true)
@@ -61,12 +125,23 @@ export function useChannelQuickMode(deps: UseChannelQuickModeDeps) {
   const quickValuesBeforeReturn = ref<QuickTransferValues | null>(null)
 
   const quickDraft = useQuickChannelDraft()
-  const { quickInput, quickChannelName, detectedBaseUrl, detectedBaseUrls, detectedApiKeys, detectedChannelName, detectedServiceType, generatedChannelName } = quickDraft
+  const {
+    quickInput,
+    quickChannelName,
+    detectedBaseUrl,
+    detectedBaseUrls,
+    detectedApiKeys,
+    detectedChannelName,
+    detectedServiceType,
+    generatedChannelName
+  } = quickDraft
 
   // Embeddings / Decisions 只接受 OpenAI 兼容上游，不允许从快速输入推断服务类型。
   const isFixedOpenAIProtocol = computed(() => props.channelType === 'embeddings' || props.channelType === 'decisions')
   const getDefaultServiceTypeValue = () => channelEditorOptions(props.channelType).quickDefault
-  const inferredServiceType = computed(() => isFixedOpenAIProtocol.value ? 'openai' : detectedServiceType.value || getDefaultServiceTypeValue())
+  const inferredServiceType = computed(() =>
+    isFixedOpenAIProtocol.value ? 'openai' : detectedServiceType.value || getDefaultServiceTypeValue()
+  )
   const quickTransferValues = computed<QuickTransferValues>(() => ({
     urls: detectedBaseUrls.value.length ? detectedBaseUrls.value.join('\n') : detectedBaseUrl.value,
     keys: JSON.stringify(detectedApiKeys.value),
@@ -76,17 +151,14 @@ export function useChannelQuickMode(deps: UseChannelQuickModeDeps) {
   const quickChanged = (field: keyof QuickTransferValues) =>
     quickTransferValues.value[field] !== quickValuesBeforeReturn.value?.[field]
   // 预览与回填共用本次输入变更，未改字段继续使用详细草稿。
-  const syncQuickDraft = () => {
-    const next = quickTransferValues.value
-    if (next.urls && quickChanged('urls')) {
-      form.baseUrl = detectedBaseUrls.value[0] || detectedBaseUrl.value
-      form.baseUrls = [...detectedBaseUrls.value]
-      baseUrlsText.value = next.urls
-    }
-    if (quickChanged('keys') && detectedApiKeys.value.length) form.apiKeys = [...detectedApiKeys.value]
-    if (quickChanged('name') && generatedChannelName.value) form.name = generatedChannelName.value
-    if (quickServiceType.value !== quickValuesBeforeReturn.value?.serviceType) form.serviceType = quickServiceType.value
-  }
+  const syncQuickDraft = () =>
+    syncQuickDraftFields(
+      deps,
+      quickDraft,
+      quickTransferValues.value,
+      quickServiceType.value,
+      quickValuesBeforeReturn.value
+    )
 
   // 返回详细模式时，只同步本次在快速模式中改变的字段，保留详细草稿的其余编辑。
   const toggleMode = () => {
@@ -103,20 +175,7 @@ export function useChannelQuickMode(deps: UseChannelQuickModeDeps) {
   }
 
   // 解析快速输入内容
-  const parseQuickInput = (value?: string) => {
-    // 组件 v-model 与 update 事件可能同批触发，显式接收新值避免解析到上一次输入。
-    if (typeof value === 'string') quickInput.value = value
-    quickDraft.parse(form.useFullUrl)
-    const preset = quickPresetEndpoint.value
-    if (preset && !detectedServiceType.value && detectedBaseUrl.value === preset.url) {
-      detectedServiceType.value = preset.serviceType
-    }
-    const detected = detectedServiceType.value
-    if (!detected) return
-    const matchesImages = props.channelType === 'images' && isImagesServiceType(detected)
-    const matchesPreset = props.draftPreset && serviceTypeOptions.value.some(option => option.value === detected)
-    if (matchesImages || matchesPreset) form.serviceType = detected
-  }
+  const parseQuickInput = (value?: string) => parseQuickChannelInput(deps, quickDraft, quickPresetEndpoint.value, value)
 
   // 快速模式的预览和提交使用同一协议，避免界面只显示入口默认值。
   const quickServiceType = computed(() => {
@@ -134,9 +193,14 @@ export function useChannelQuickMode(deps: UseChannelQuickModeDeps) {
 
   // 快速模式表单验证：公用图片理解渠道不依赖常规分组加载，避免分组异常挡住快速创建。
   const isQuickFormValid = computed(() => {
-    const poolReady = !!props.draftPreset || (!poolsLoading.value && !poolLoadError.value)
-    return poolReady && quickPreview.value.urls.length > 0 && quickPreview.value.keyCount > 0 && !!quickPreview.value.name && isImagesProtocolValid.value && (
-      props.channelType !== 'images' || !validateImagesOutputSettings(form)
+    const poolReady = !!props.draftPreset || (!deps.poolsLoading.value && !deps.poolLoadError.value)
+    return (
+      poolReady &&
+      quickPreview.value.urls.length > 0 &&
+      quickPreview.value.keyCount > 0 &&
+      !!quickPreview.value.name &&
+      isImagesProtocolValid.value &&
+      (props.channelType !== 'images' || !validateImagesOutputSettings(form))
     )
   })
 
@@ -154,16 +218,13 @@ export function useChannelQuickMode(deps: UseChannelQuickModeDeps) {
     if (props.saving || props.channel || props.copySource) return
     const endpoint = resolveChannelPreset(preset, props.channelType)
     if (!endpoint) {
-      submitError.value = '当前入口暂不支持此渠道商的上游协议'
+      deps.submitError.value = '当前入口暂不支持此渠道商的上游协议'
       return
     }
     // 详细模式修改过的密钥不能被快速模式中未变的旧输入覆盖。
     const keys = [...(isQuickMode.value && quickChanged('keys') ? detectedApiKeys.value : form.apiKeys)]
     const name = isQuickMode.value ? quickChannelName.value.trim() || detectedChannelName.value || form.name : form.name
-    Object.assign(form, {
-      name: name || preset.name, serviceType: endpoint.serviceType, useFullUrl: endpoint.useFullUrl,
-      website: preset.website, baseUrl: endpoint.url, baseUrls: [], apiKeys: keys
-    })
+    applyPresetToChannelDraft(preset, endpoint, form, keys, name)
     baseUrlsText.value = endpoint.url
     quickPresetEndpoint.value = endpoint
     quickChannelName.value = form.name
@@ -176,17 +237,31 @@ export function useChannelQuickMode(deps: UseChannelQuickModeDeps) {
   // 开关以“自动补全”表达，配置只记录是否使用完整地址，旧渠道默认保持开启。
   const autoCompleteUrl = computed({
     get: () => !form.useFullUrl,
-    set: (enabled: boolean) => { form.useFullUrl = !enabled }
+    set: (enabled: boolean) => {
+      form.useFullUrl = !enabled
+    }
   })
 
-  watch(() => form.useFullUrl, () => {
-    if (!isEditing.value && isQuickMode.value) parseQuickInput()
-  })
+  watch(
+    () => form.useFullUrl,
+    () => {
+      if (!isEditing.value && isQuickMode.value) parseQuickInput()
+    }
+  )
 
   return {
-    isQuickMode, providerDrawerOpen, quickPresetEndpoint, quickValuesBeforeReturn,
-    quickDraft, quickInput, quickChannelName,
-    detectedBaseUrl, detectedBaseUrls, detectedApiKeys, detectedChannelName, generatedChannelName,
+    isQuickMode,
+    providerDrawerOpen,
+    quickPresetEndpoint,
+    quickValuesBeforeReturn,
+    quickDraft,
+    quickInput,
+    quickChannelName,
+    detectedBaseUrl,
+    detectedBaseUrls,
+    detectedApiKeys,
+    detectedChannelName,
+    generatedChannelName,
     quickServiceType,
     quickPreview,
     isQuickFormValid,

@@ -18,7 +18,9 @@ export interface LogUpstreamAttempt {
 }
 
 export function logConversationKey(entry: SystemLogSummary): string {
-  return entry.conversationId ? `${(entry.apiType || '').toLowerCase()}:${entry.conversationId}` : `request:${entry.requestId}`
+  return entry.conversationId
+    ? `${(entry.apiType || '').toLowerCase()}:${entry.conversationId}`
+    : `request:${entry.requestId}`
 }
 
 export function requestInputLog(logs: TrafficLog[]): TrafficLog | undefined {
@@ -41,15 +43,20 @@ export function groupLogConversations(entries: SystemLogSummary[]): LogConversat
     if (entry.unixMilli > group.latest.unixMilli) group.latest = entry
     groups.set(key, group)
   }
-  return Array.from(groups.values()).map(group => ({
-    ...group,
-    requests: group.requests.sort((a, b) => (a.startedAt || a.unixMilli) - (b.startedAt || b.unixMilli))
-  })).sort((a, b) => b.latest.unixMilli - a.latest.unixMilli)
+  return Array.from(groups.values())
+    .map(group => ({
+      ...group,
+      requests: group.requests.sort((a, b) => (a.startedAt || a.unixMilli) - (b.startedAt || b.unixMilli))
+    }))
+    .sort((a, b) => b.latest.unixMilli - a.latest.unixMilli)
 }
 
 const attemptFields = new Map<string, Exclude<keyof LogUpstreamAttempt, 'key' | 'label'>>([
-  ['upstream_request', 'request'], ['upstream_response', 'response'], ['upstream_error', 'error'],
-  ['upstream_headers', 'headers'], ['upstream_admission', 'admission']
+  ['upstream_request', 'request'],
+  ['upstream_response', 'response'],
+  ['upstream_error', 'error'],
+  ['upstream_headers', 'headers'],
+  ['upstream_admission', 'admission']
 ])
 
 // 旧日志没有尝试 ID。只有一个请求、至多一个响应时才可安全归为同一次尝试。
@@ -72,7 +79,8 @@ export function getLogAttempts(logs: TrafficLog[]): LogUpstreamAttempt[] {
   for (const entry of logs) {
     const field = attemptFields.get(entry.phase)
     if (!field) continue
-    const key = entry.attemptId || (singleLegacy ? 'legacy-single' : `legacy-${entry.id || entry.timestamp}-${entry.phase}`)
+    const key =
+      entry.attemptId || (singleLegacy ? 'legacy-single' : `legacy-${entry.id || entry.timestamp}-${entry.phase}`)
     let group = groups.get(key)
     if (!group) {
       const label = key.startsWith('legacy-') && !singleLegacy ? '历史记录（尝试关联未知）' : `尝试 ${groups.size + 1}`
@@ -96,7 +104,8 @@ export function traceContent(logs: TrafficLog[]) {
 
 function stableJSON(value: unknown): string {
   return JSON.stringify(value, (_key, item: unknown) => {
-    if (item && typeof item === 'object' && !Array.isArray(item)) return Object.fromEntries(Object.entries(item).sort(([a], [b]) => a.localeCompare(b)))
+    if (item && typeof item === 'object' && !Array.isArray(item))
+      return Object.fromEntries(Object.entries(item).sort(([a], [b]) => a.localeCompare(b)))
     return item
   })
 }
@@ -120,18 +129,36 @@ const requestPartsCache = new WeakMap<TrafficLog, { body: string; parts?: Reques
 function parseRequestParts(body: string, phase: string): RequestParts | undefined {
   const data = JSON.parse(body) as Record<string, unknown> | null
   if (!data || typeof data !== 'object' || Array.isArray(data)) return undefined
-  const field = ['messages', 'input', 'contents'].find(key => Array.isArray(data[key]) || (key === 'input' && typeof data[key] === 'string'))
+  const field = ['messages', 'input', 'contents'].find(
+    key => Array.isArray(data[key]) || (key === 'input' && typeof data[key] === 'string')
+  )
   if (!field) return undefined
   const top = { ...data }
-  const messages = typeof top[field] === 'string' ? [{ role: 'user', content: top[field] }] : top[field] as unknown[]
+  const messages = typeof top[field] === 'string' ? [{ role: 'user', content: top[field] }] : (top[field] as unknown[])
   delete top[field]
-  const meta = phase === 'client_input' && top._log && typeof top._log === 'object' ? top._log as Record<string, unknown> : undefined
+  const meta =
+    phase === 'client_input' && top._log && typeof top._log === 'object'
+      ? (top._log as Record<string, unknown>)
+      : undefined
   if (meta) delete top._log
-  const offset = typeof meta?.messageOffset === 'number' && Number.isSafeInteger(meta.messageOffset) && meta.messageOffset >= 0 ? meta.messageOffset : 0
-  const hashes = Array.isArray(meta?.messageHashes) && meta.messageHashes.length === messages.length && meta.messageHashes.every(hash => typeof hash === 'string' && /^[a-f0-9]{64}$/.test(hash)) ? meta.messageHashes as string[] : []
+  const offset =
+    typeof meta?.messageOffset === 'number' && Number.isSafeInteger(meta.messageOffset) && meta.messageOffset >= 0
+      ? meta.messageOffset
+      : 0
+  const hashes =
+    Array.isArray(meta?.messageHashes) &&
+    meta.messageHashes.length === messages.length &&
+    meta.messageHashes.every(hash => typeof hash === 'string' && /^[a-f0-9]{64}$/.test(hash))
+      ? (meta.messageHashes as string[])
+      : []
   return {
-    top, topJSON: stableJSON(top),
-    messages, messageJSON: messages.map(stableJSON), hashes, field, offset,
+    top,
+    topJSON: stableJSON(top),
+    messages,
+    messageJSON: messages.map(stableJSON),
+    hashes,
+    field,
+    offset,
     total: typeof meta?.originalMessages === 'number' ? meta.originalMessages : messages.length,
     topHash: typeof meta?.topHash === 'string' ? meta.topHash : '',
     requestHash: typeof meta?.requestHash === 'string' ? meta.requestHash : '',
@@ -154,7 +181,9 @@ function splitRequest(log?: TrafficLog): RequestParts | undefined {
 }
 
 function topFieldValues(parts: RequestParts) {
-  return parts.topValues ??= Object.fromEntries(Object.entries(parts.top).map(([key, value]) => [key, stableJSON(value)]))
+  return (parts.topValues ??= Object.fromEntries(
+    Object.entries(parts.top).map(([key, value]) => [key, stableJSON(value)])
+  ))
 }
 
 function formatTopChanges(prior: RequestParts | undefined, next: RequestParts, removed: string[]): string {
@@ -164,7 +193,11 @@ function formatTopChanges(prior: RequestParts | undefined, next: RequestParts, r
     const after = topFieldValues(next)
     changed = Object.fromEntries(Object.entries(next.top).filter(([key]) => before[key] !== after[key]))
   }
-  return JSON.stringify(Object.keys(changed).length || removed.length ? changed : { 提示: '配置发生变化，已保存的摘要未包含具体差异字段' }, null, 2)
+  return JSON.stringify(
+    Object.keys(changed).length || removed.length ? changed : { 提示: '配置发生变化，已保存的摘要未包含具体差异字段' },
+    null,
+    2
+  )
 }
 
 function compareRequestHistory(prior: RequestParts | undefined, next: RequestParts, sameTop: boolean) {
@@ -180,7 +213,10 @@ function compareRequestHistory(prior: RequestParts | undefined, next: RequestPar
     const previousMessages = useHashes ? prior.hashes : prior.messageJSON
     const currentMessages = useHashes ? next.hashes : next.messageJSON
     sharedCount = commonOffset
-    while (sharedCount < end && previousMessages[sharedCount - prior.offset] === currentMessages[sharedCount - next.offset]) {
+    while (
+      sharedCount < end &&
+      previousMessages[sharedCount - prior.offset] === currentMessages[sharedCount - next.offset]
+    ) {
       sharedCount++
     }
   }
@@ -195,7 +231,9 @@ function compareRequestHistory(prior: RequestParts | undefined, next: RequestPar
   if ((comparable && sharedCount < priorEnd) || next.total < prior.total) {
     return { sharedCount, repeated, notice: `历史从第 ${sharedCount + 1} 条起发生变化，展示实际替换内容` }
   }
-  const notice = comparable ? `已折叠 ${sharedCount - commonOffset} 条相同历史` : '上一轮没有可比较的历史，展示已保存输入'
+  const notice = comparable
+    ? `已折叠 ${sharedCount - commonOffset} 条相同历史`
+    : '上一轮没有可比较的历史，展示已保存输入'
   return { sharedCount, repeated, notice }
 }
 
@@ -203,30 +241,57 @@ export function getRequestDelta(previous: TrafficLog | undefined, current: Traff
   const next = splitRequest(current)
   if (!next) {
     const notice = current.truncated ? '正文已截断，无法可靠比较历史' : '正文无法按消息拆分，展示原始记录'
-    return { top: '', removedTopFields: [] as string[], body: current.body || '', notice, sharedCount: 0, repeated: false }
+    return {
+      top: '',
+      removedTopFields: [] as string[],
+      body: current.body || '',
+      notice,
+      sharedCount: 0,
+      repeated: false
+    }
   }
 
   const prior = splitRequest(previous)
-  const sameTop = Boolean(prior && (prior.topHash && next.topHash ? prior.topHash === next.topHash : prior.topJSON === next.topJSON))
-  const removedTopFields = prior && Boolean(prior.notice) === Boolean(next.notice)
-    ? Object.keys(prior.top).filter(key => !Object.prototype.hasOwnProperty.call(next.top, key))
-    : []
+  const sameTop = Boolean(
+    prior && (prior.topHash && next.topHash ? prior.topHash === next.topHash : prior.topJSON === next.topJSON)
+  )
+  const removedTopFields =
+    prior && Boolean(prior.notice) === Boolean(next.notice)
+      ? Object.keys(prior.top).filter(key => !Object.prototype.hasOwnProperty.call(next.top, key))
+      : []
   const { sharedCount, repeated, notice: historyNotice } = compareRequestHistory(prior, next, sameTop)
-  const notice = next.notice ? `${historyNotice}。第 ${next.offset + 1}～${next.total} 条消息的摘要：${next.notice}` : historyNotice
+  const notice = next.notice
+    ? `${historyNotice}。第 ${next.offset + 1}～${next.total} 条消息的摘要：${next.notice}`
+    : historyNotice
   const top = sameTop ? '' : formatTopChanges(prior, next, removedTopFields)
   const body = JSON.stringify({ [next.field]: next.messages.slice(Math.max(0, sharedCount - next.offset)) })
   return { top, removedTopFields, body, notice, sharedCount, repeated }
 }
 
+const compactionKindLabels: Record<string, string> = {
+  native: '原生压缩',
+  automatic: '自动压缩策略',
+  history: '压缩历史重放'
+}
+
+/** 压缩方式的中文名；未知取值原样返回，便于发现上游新增的类型。 */
+export function compactionKindLabel(kind?: string): string {
+  return (kind && compactionKindLabels[kind]) || kind || ''
+}
+
 export function logStatus(entry: SystemLogSummary): { label: string; color: string } {
   const statuses: Record<string, { label: string; color: string }> = {
-    processing: { label: '处理中', color: 'info' }, retrying: { label: '上游重试中', color: 'warning' },
-    completed: { label: '已完成', color: 'success' }, cancelled: { label: '已取消', color: 'secondary' },
-    interrupted: { label: '未正常收尾', color: 'warning' }, blocked: { label: '已拦截', color: 'warning' }
+    processing: { label: '处理中', color: 'info' },
+    retrying: { label: '上游重试中', color: 'warning' },
+    completed: { label: '已完成', color: 'success' },
+    cancelled: { label: '已取消', color: 'secondary' },
+    interrupted: { label: '未正常收尾', color: 'warning' },
+    blocked: { label: '已拦截', color: 'warning' }
   }
   if (entry.status && statuses[entry.status]) return statuses[entry.status]!
   if (entry.status === 'failed') {
-    if (entry.errorMessage?.includes('timeout awaiting response headers')) return { label: '上游响应头超时', color: 'error' }
+    if (entry.errorMessage?.includes('timeout awaiting response headers'))
+      return { label: '上游响应头超时', color: 'error' }
     if (entry.errorType === 'network') return { label: '网络请求失败', color: 'error' }
     if (entry.statusCode === 429) return { label: '上游限流', color: 'warning' }
     return { label: '失败', color: 'error' }
